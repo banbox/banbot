@@ -14,8 +14,10 @@ import (
 	accountpkg "github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
+	faccount "github.com/banbox/banbot/factor/account"
 	"github.com/banbox/banbot/factor/backtest"
 	fcore "github.com/banbox/banbot/factor/core"
+	finput "github.com/banbox/banbot/factor/input"
 	fportfolio "github.com/banbox/banbot/factor/portfolio"
 	"github.com/banbox/banbot/factor/research"
 	fstore "github.com/banbox/banbot/factor/store"
@@ -23,7 +25,7 @@ import (
 )
 
 type benchFanout struct {
-	sinks   []*AccountSink
+	sinks   []*faccount.AccountSink
 	budgets []float64
 	peak    uint64
 }
@@ -123,7 +125,7 @@ func BenchmarkSharedArchivePipeline(b *testing.B) {
 		symbols[sid] = fmt.Sprintf("asset-%d", sid)
 		instruments[sid] = ledger.Instrument{ID: symbols[sid], Version: "v1", Valuation: "linear_perpetual", SettlementCurrency: "USD", QuantityStep: dnum.RequireFromString("0.001"), ContractSize: dnum.NewFromInt(1), PriceTick: dnum.RequireFromString("0.000001"), MoneyScale: 8}
 	}
-	chunks := []Chunk{}
+	chunks := []finput.Chunk{}
 	for start := 1; start <= hours; start += chunkBars {
 		end := min(hours, start+chunkBars-1)
 		store, _ := fstore.NewVersionStore(assets * chunkBars * 2)
@@ -148,7 +150,7 @@ func BenchmarkSharedArchivePipeline(b *testing.B) {
 		if _, err := store.Export(path); err != nil {
 			b.Fatal(err)
 		}
-		chunks = append(chunks, Chunk{Path: path, From: int64(start) * hour, To: int64(end)*hour + 1})
+		chunks = append(chunks, finput.Chunk{Path: path, From: int64(start) * hour, To: int64(end)*hour + 1})
 	}
 	closeNode := fcore.Field("kline", "close", "1h")
 	builder := fcore.New().Add("momentum", fcore.Return(closeNode, 24)).Add("volatility", fcore.StdDev(fcore.Return(closeNode, 1), 24, 1))
@@ -167,14 +169,14 @@ func BenchmarkSharedArchivePipeline(b *testing.B) {
 		registry := &accountpkg.AccountRegistry{}
 		fan := &benchFanout{budgets: make([]float64, consumers*2)}
 		services := []*accountpkg.SharedAccount{}
-		adapters := []*PaperAdapter{}
+		adapters := []*faccount.PaperAdapter{}
 		limits := map[ledger.StrategyID]dnum.Dec{}
 		for i := 0; i < consumers; i++ {
 			limits[ledger.StrategyID(fmt.Sprintf("strategy-%d", i))] = dnum.NewFromInt(1000000000)
 		}
 		for account := 0; account < 2; account++ {
 			nav := dnum.NewFromInt(int64(consumers * 10000))
-			adapter, err := NewPaperAdapter(nav, dnum.RequireFromString("0.0001"), dnum.RequireFromString("0.0001"))
+			adapter, err := faccount.NewPaperAdapter(nav, dnum.RequireFromString("0.0001"), dnum.RequireFromString("0.0001"))
 			if err != nil {
 				b.Fatal(err)
 			}
@@ -199,7 +201,7 @@ func BenchmarkSharedArchivePipeline(b *testing.B) {
 				if err = borrow.CashEvent(ledger.CashEvent{ID: string(id) + "/capital", Kind: ledger.CapitalTransfer, Postings: []ledger.CashPosting{{Amount: capital.Neg()}, {Strategy: id, Amount: capital}}}); err != nil {
 					b.Fatal(err)
 				}
-				sink := &AccountSink{Account: service.Borrow(), AccountID: key.Account, StrategyID: string(id), Currency: "USD", Instruments: instruments, Paper: adapter, QuoteTTLMS: cfg.DecisionInterval + cfg.ExpiryMS, Risk: ledger.PortfolioRisk{MarginRate: dnum.RequireFromString("0.1"), MaxAccountMargin: nav, MaxVirtualGross: dnum.NewFromInt(1000000000), StrategyGrossLimits: limits}}
+				sink := &faccount.AccountSink{Account: service.Borrow(), AccountID: key.Account, StrategyID: string(id), Currency: "USD", Instruments: instruments, Paper: adapter, QuoteTTLMS: cfg.DecisionInterval + cfg.ExpiryMS, Risk: ledger.PortfolioRisk{MarginRate: dnum.RequireFromString("0.1"), MaxAccountMargin: nav, MaxVirtualGross: dnum.NewFromInt(1000000000), StrategyGrossLimits: limits}}
 				if err := sink.RegisterExecution(); err != nil {
 					b.Fatal(err)
 				}

@@ -7,13 +7,14 @@ import (
 	"testing"
 
 	fcore "github.com/banbox/banbot/factor/core"
+	finput "github.com/banbox/banbot/factor/input"
 	"github.com/banbox/banbot/factor/research"
 	fstore "github.com/banbox/banbot/factor/store"
 	"github.com/banbox/banbot/orm"
 )
 
 func TestReplayReportsMissingAndStaleStreamsWithoutAdmittingPartialFrames(t *testing.T) {
-	c := archiveConfig(t, false)
+	c := ArchiveConfig(t, false)
 	c.Mode = Research
 	c.Manifest.Costs.FundingPolicy = "explicit-zero"
 	c.Manifest.Portfolio.K = 1
@@ -45,7 +46,7 @@ func TestReplayReportsMissingAndStaleStreamsWithoutAdmittingPartialFrames(t *tes
 	if _, err = store.Export(path); err != nil {
 		t.Fatal(err)
 	}
-	c.Chunks = []Chunk{{Path: path, From: hour, To: 4*hour + 2}}
+	c.Chunks = []finput.Chunk{{Path: path, From: hour, To: 4*hour + 2}}
 	result, err := Run(context.Background(), c, nil, nil)
 	if err != nil {
 		t.Fatal(err)

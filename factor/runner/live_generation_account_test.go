@@ -12,7 +12,7 @@ import (
 )
 
 func TestLiveGenerationSettledScopeRemovalFillsThroughFreshAccountSink(t *testing.T) {
-	c := paperConfig(t, archiveConfig(t, false))
+	c := paperConfig(t, ArchiveConfig(t, false))
 	c.Mode = Trade
 	c.Chunks = nil
 	c.Manifest.Costs.FundingPolicy = "explicit-zero"
@@ -69,7 +69,7 @@ func TestLiveGenerationSettledScopeRemovalFillsThroughFreshAccountSink(t *testin
 		t.Fatal(err)
 	}
 	defer old.Stop()
-	old.previous = sink.previous
+	old.previous = sink.Previous
 	old.sequence = 2
 	old.lastDecision = 10
 	nextCfg := c
@@ -77,7 +77,7 @@ func TestLiveGenerationSettledScopeRemovalFillsThroughFreshAccountSink(t *testin
 	nextCfg.Execution.Instruments = map[int32]ledger.Instrument{2: sink.Instruments[2]}
 	fresh := *sink
 	fresh.Instruments = nextCfg.Execution.Instruments
-	fresh.previous = nil
+	fresh.Previous = nil
 	next, err := NewLive(nextCfg, &fresh, func() int64 { return 30 }, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -86,10 +86,10 @@ func TestLiveGenerationSettledScopeRemovalFillsThroughFreshAccountSink(t *testin
 	if err := next.InheritAdmission(old); err != nil {
 		t.Fatal(err)
 	}
-	if _, exists := fresh.previous.Targets()[1]; exists {
+	if _, exists := fresh.Previous.Targets()[1]; exists {
 		t.Fatal("fresh AccountSink retained settled old scope")
 	}
-	if _, exists := sink.previous.Targets()[1]; !exists {
+	if _, exists := sink.Previous.Targets()[1]; !exists {
 		t.Fatal("inheritance mutated old AccountSink scope")
 	}
 	quote = backtest.Quote{AtMS: 30, AvailableAt: 30, Price: 100}

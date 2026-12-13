@@ -2,6 +2,8 @@ package runner
 
 import (
 	"context"
+	faccount "github.com/banbox/banbot/factor/account"
+	finput "github.com/banbox/banbot/factor/input"
 	fstore "github.com/banbox/banbot/factor/store"
 	"github.com/banbox/banbot/orm"
 	"io"
@@ -11,10 +13,10 @@ import (
 
 func TestTerminalArchiveSourcePublicationReceiptAndIdentity(t *testing.T) {
 	r := fstore.VersionRecord{Series: orm.DataSeries{Source: "terminal", TimeFrame: "event", Sid: 1, TimeMS: 10, EndMS: 10, Closed: true, Values: map[string]any{"terminal_cash_value": "0"}}, EventTime: 10, AvailableAt: 20, IngestedAt: 30, Revision: 1, SourceVersion: "v1"}
-	if _, err := terminalRecord(r, 29); err == nil {
+	if _, err := faccount.TerminalRecord(r, 29); err == nil {
 		t.Fatal("future receipt accepted")
 	}
-	if _, err := terminalRecord(r, 30); err != nil {
+	if _, err := faccount.TerminalRecord(r, 30); err != nil {
 		t.Fatal(err)
 	}
 	c := Config{MaxRecords: 10, TerminalSettlementSource: "terminal", Prices: PriceStream{Source: "prices"}}
@@ -26,7 +28,7 @@ func TestTerminalArchiveSourcePublicationReceiptAndIdentity(t *testing.T) {
 	if _, err := store.Export(path); err != nil {
 		t.Fatal(err)
 	}
-	input, err := openArchiveInput(context.Background(), c.InputRules(), Chunk{Path: path, From: 1, To: 40})
+	input, err := finput.OpenArchiveInput(context.Background(), c.InputRules(), finput.Chunk{Path: path, From: 1, To: 40})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,7 +51,7 @@ func TestTerminalArchiveSourcePublicationReceiptAndIdentity(t *testing.T) {
 	}
 	for _, value := range []any{nil, 0., "-1", "NaN"} {
 		r.Series.Values["terminal_cash_value"] = value
-		if _, err := terminalRecord(r, 30); err == nil {
+		if _, err := faccount.TerminalRecord(r, 30); err == nil {
 			t.Fatal("inferred/invalid value accepted", value)
 		}
 	}

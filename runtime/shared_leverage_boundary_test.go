@@ -7,13 +7,13 @@ import (
 
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution/ledger"
-	"github.com/banbox/banbot/factor/runner"
+	faccount "github.com/banbox/banbot/factor/account"
 	"github.com/banbox/banbot/strat"
 )
 
 func TestSharedLiveRejectsStrategyLeverageBeforeAllocation(t *testing.T) {
 	var capture *sharedCaptureAdapter
-	f := newSharedTriggerFixtureWithAdapter(t, func(paper *runner.PaperAdapter) ledger.ExecutionAdapter {
+	f := newSharedTriggerFixtureWithAdapter(t, func(paper *faccount.PaperAdapter) ledger.ExecutionAdapter {
 		capture = &sharedCaptureAdapter{ExecutionAdapter: paper}
 		return capture
 	})

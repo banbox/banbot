@@ -10,6 +10,7 @@ import (
 	"slices"
 
 	"github.com/banbox/banbot/execution/ledger"
+	faccount "github.com/banbox/banbot/factor/account"
 	fportfolio "github.com/banbox/banbot/factor/portfolio"
 )
 
@@ -18,11 +19,11 @@ import (
 // The returned owned config must also be used by the subscription planner.
 func (l *Live) RetainPolicyScope(previous *Live, snapshot ledger.AccountSnapshot) (Config, error) {
 	var old Config
-	var oldAccount *AccountSink
+	var oldAccount *faccount.AccountSink
 	if previous != nil {
 		previous.mu.Lock()
 		old = previous.c
-		if account, ok := previous.sink.(*AccountSink); ok {
+		if account, ok := previous.sink.(*faccount.AccountSink); ok {
 			oldAccount = account
 		}
 		previous.mu.Unlock()
@@ -42,7 +43,7 @@ func (l *Live) RetainPolicyScope(previous *Live, snapshot ledger.AccountSnapshot
 	if previous != nil && (config.StrategyID != old.StrategyID || config.AccountID != old.AccountID) {
 		return Config{}, errors.New("runner: policy scope owner changed")
 	}
-	account, ok := l.sink.(*AccountSink)
+	account, ok := l.sink.(*faccount.AccountSink)
 	if !ok {
 		return Config{}, errors.New("runner: automatic policy scope requires native account evidence")
 	}

@@ -6,6 +6,7 @@ import (
 	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/factor/backtest"
 	fcore "github.com/banbox/banbot/factor/core"
+	finput "github.com/banbox/banbot/factor/input"
 	fportfolio "github.com/banbox/banbot/factor/portfolio"
 	"github.com/banbox/banbot/factor/research"
 	fstore "github.com/banbox/banbot/factor/store"
@@ -45,7 +46,7 @@ func (s *bookPolicySink) AcceptProposal(_ context.Context, p fportfolio.Portfoli
 
 func TestLivePolicyExpiryWithIncompleteScoresAndSameGridRetry(t *testing.T) {
 	const hour = int64(3600000)
-	c := archiveConfig(t, false)
+	c := ArchiveConfig(t, false)
 	c.Manifest.Labels = nil
 	c.Manifest.Costs.FundingPolicy = "explicit-zero"
 	c.Plan, _ = fcore.New().Add("close", fcore.Field("kline", "close", "1h")).Compile()
@@ -118,7 +119,7 @@ func TestLivePolicyExpiryWithIncompleteScoresAndSameGridRetry(t *testing.T) {
 }
 
 func TestPortfolioParameterScanBoundAndIsolation(t *testing.T) {
-	c := archiveConfig(t, false)
+	c := ArchiveConfig(t, false)
 	direct := c.Manifest.Portfolio
 	direct.Policy = "lifecycle-v1"
 	cohort := direct
@@ -137,7 +138,7 @@ func TestPortfolioParameterScanBoundAndIsolation(t *testing.T) {
 }
 
 func TestSharedAccountLifecycleStrategiesRemainIndependent(t *testing.T) {
-	base := paperConfig(t, archiveConfig(t, false))
+	base := paperConfig(t, ArchiveConfig(t, false))
 	base.Mode = Events
 	base.Manifest.Portfolio.Policy = "lifecycle-v1"
 	base.InitialNAV = 5000
@@ -181,7 +182,7 @@ func TestSharedAccountLifecycleStrategiesRemainIndependent(t *testing.T) {
 }
 
 type allocationCapture struct {
-	capture
+	Capture
 	allocations []map[int32]fportfolio.Allocation
 }
 
@@ -195,7 +196,7 @@ func (o *allocationCapture) AllocationAccepted(target *fportfolio.PortfolioTarge
 
 func TestLifecycleReplayLiveParity(t *testing.T) {
 	const hour = int64(3600000)
-	c := archiveConfig(t, false)
+	c := ArchiveConfig(t, false)
 	c.Manifest.Labels = nil
 	c.Manifest.Costs = research.CostSpec{FundingPolicy: "explicit-zero"}
 	c.FundingSource = ""
@@ -232,7 +233,7 @@ func TestLifecycleReplayLiveParity(t *testing.T) {
 	if _, err := store.Export(path); err != nil {
 		t.Fatal(err)
 	}
-	c.Chunks = []Chunk{{Path: path, From: hour, To: 8*hour + 1}}
+	c.Chunks = []finput.Chunk{{Path: path, From: hour, To: 8*hour + 1}}
 	replay := &allocationCapture{}
 	if _, err := Run(context.Background(), c, nil, replay); err != nil {
 		t.Fatal(err)
@@ -268,7 +269,7 @@ func TestLifecycleReplayLiveParity(t *testing.T) {
 }
 
 func TestNewLiveOwnsLifecycleConfiguration(t *testing.T) {
-	c := paperConfig(t, archiveConfig(t, false))
+	c := paperConfig(t, ArchiveConfig(t, false))
 	c.Manifest.Portfolio.Policy = "lifecycle-v1"
 	c.Manifest.Portfolio.Allocation = &fportfolio.AllocationConfig{Method: "equal"}
 	book, _ := backtest.NewBook(c.InitialNAV)

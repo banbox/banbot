@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	fcore "github.com/banbox/banbot/factor/core"
+	finput "github.com/banbox/banbot/factor/input"
 	"github.com/banbox/banbot/orm"
 )
 
@@ -25,13 +26,13 @@ func BenchmarkStorageReplay1m(b *testing.B) {
 		}
 		return rows, nil
 	}
-	var streams []StorageStream
+	var streams []finput.StorageStream
 	for sid := int32(1); sid <= streamsN; sid++ {
-		streams = append(streams, StorageStream{Subscription: orm.Subscription{Source: orm.SeriesSourceKline, TimeFrame: tf, Ins: &orm.Instrument{ID: sid}}, SourceVersion: "v1", SchemaHash: "s1"})
+		streams = append(streams, finput.StorageStream{Subscription: orm.Subscription{Source: orm.SeriesSourceKline, TimeFrame: tf, Ins: &orm.Instrument{ID: sid}}, SourceVersion: "v1", SchemaHash: "s1"})
 	}
-	options := StorageInputOptions{Namespace: "bench", PITPolicy: "static-approximation", FromMS: from, ToMS: from + int64(rowsPer)*60000, PageRows: 1000, PrefetchRows: 20000, Streams: streams, QueryPage: query}
+	options := finput.StorageInputOptions{Namespace: "bench", PITPolicy: "static-approximation", FromMS: from, ToMS: from + int64(rowsPer)*60000, PageRows: 1000, PrefetchRows: 20000, Streams: streams, QueryPage: query}
 	setOwnedPages(&options)
-	factory, err := NewStorageInputFactory(options)
+	factory, err := finput.NewStorageInputFactory(options)
 	if err != nil {
 		b.Fatal(err)
 	}

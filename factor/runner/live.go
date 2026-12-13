@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 
 	"github.com/banbox/banbot/execution/ledger"
+	faccount "github.com/banbox/banbot/factor/account"
 	"github.com/banbox/banbot/factor/backtest"
 	fcore "github.com/banbox/banbot/factor/core"
 	fportfolio "github.com/banbox/banbot/factor/portfolio"
@@ -92,7 +93,7 @@ func NewLive(c Config, sink Sink, clock func() int64, out Output) (*Live, error)
 	}
 	if policy == nil {
 		if d := c.Manifest.Portfolio.EffectiveDriftThreshold(); d > 0 {
-			if account, ok := sink.(*AccountSink); ok {
+			if account, ok := sink.(*faccount.AccountSink); ok {
 				account.DriftThreshold = d
 			}
 		}
@@ -112,7 +113,7 @@ func (l *Live) ScopedInputs() []fcore.ScopedInputSpec { return l.engine.plan.Sco
 // ExecutionOwnsFunding separates account settlement from model inputs. A hub
 // strategy may still explicitly subscribe to funding data in its factor DAG.
 func (l *Live) ExecutionOwnsFunding() bool {
-	account, ok := l.sink.(*AccountSink)
+	account, ok := l.sink.(*faccount.AccountSink)
 	if !ok {
 		return false
 	}
@@ -194,8 +195,8 @@ func (l *Live) InheritAdmission(previous *Live) error {
 		if err != nil {
 			return err
 		}
-		if nextAccount, ok := l.sink.(*AccountSink); ok {
-			if previousAccount, wasAccount := previous.sink.(*AccountSink); wasAccount && previousAccount == nextAccount {
+		if nextAccount, ok := l.sink.(*faccount.AccountSink); ok {
+			if previousAccount, wasAccount := previous.sink.(*faccount.AccountSink); wasAccount && previousAccount == nextAccount {
 				if removed {
 					return errors.New("runner: execution scope removal requires a fresh AccountSink wrapper")
 				}
@@ -213,7 +214,7 @@ func (l *Live) FundingSIDs() []int32 {
 	for _, sid := range l.ExecutionSIDs() {
 		seen[sid] = true
 	}
-	if account, ok := l.sink.(*AccountSink); ok {
+	if account, ok := l.sink.(*faccount.AccountSink); ok {
 		for sid := range account.FundingInstruments {
 			seen[sid] = true
 		}
@@ -230,7 +231,7 @@ func (l *Live) HasFundingSID(sid int32) bool { return slices.Contains(l.FundingS
 // InstrumentForSID resolves the actual execution identity, which may differ
 // from the market-data symbol. Account-level funding SIDs use their own map.
 func (l *Live) InstrumentForSID(sid int32) (ledger.Instrument, bool) {
-	if account, ok := l.sink.(*AccountSink); ok {
+	if account, ok := l.sink.(*faccount.AccountSink); ok {
 		if instrument, exists := account.FundingInstruments[sid]; exists {
 			return instrument, true
 		}
@@ -512,7 +513,7 @@ func (l *Live) process(ctx context.Context) error {
 		if observer, ok := l.sink.(interface {
 			ObserveFundingRecord(context.Context, fstore.VersionRecord, int64) error
 		}); ok {
-			if account, ok := l.sink.(*AccountSink); !ok || account.AuthoritativeFunding {
+			if account, ok := l.sink.(*faccount.AccountSink); !ok || account.AuthoritativeFunding {
 				if err := observer.ObserveFundingRecord(ctx, r, now); err != nil {
 					return err
 				}

@@ -16,7 +16,7 @@ func ValidateLiveConfig(c Config) error {
 	if err != nil {
 		return err
 	}
-	c, err = resolveDecisionPortfolio(c)
+	c, err = ResolveDecisionPortfolio(c)
 	if err != nil {
 		return err
 	}

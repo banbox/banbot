@@ -5,7 +5,7 @@ import (
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution/ledger"
-	"github.com/banbox/banbot/factor/runner"
+	faccount "github.com/banbox/banbot/factor/account"
 	"github.com/banbox/banbot/strat"
 	"testing"
 )
@@ -48,7 +48,7 @@ func TestSharedExitRequestConsumesOneGlobalBudget(t *testing.T) {
 
 func TestSharedGlobalExitBudgetRefreshesFinalCancelFillAndSurvivesRestart(t *testing.T) {
 	var adapter *partialRuntimeAdapter
-	f := newSharedTriggerFixtureWithAdapter(t, func(p *runner.PaperAdapter) ledger.ExecutionAdapter {
+	f := newSharedTriggerFixtureWithAdapter(t, func(p *faccount.PaperAdapter) ledger.ExecutionAdapter {
 		adapter = &partialRuntimeAdapter{paper: p, orders: map[string]*partialRuntimeOrder{}, partialEntry: true}
 		return &feedRevisionAdapter{adapter}
 	})

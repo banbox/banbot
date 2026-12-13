@@ -16,7 +16,7 @@ import (
 // unsettled one must still wait for it.
 func TestLiveExecuteExemptsSettledOptionQuote(t *testing.T) {
 	ctx := context.Background()
-	c := paperConfig(t, archiveConfig(t, false))
+	c := paperConfig(t, ArchiveConfig(t, false))
 	c.Mode = Events
 	c.Manifest.Costs.FeeRate = 0
 	c.Manifest.Costs.SlippageRate = 0

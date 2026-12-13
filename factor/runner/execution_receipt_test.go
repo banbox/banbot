@@ -8,7 +8,9 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/execution/ledger"
+	faccount "github.com/banbox/banbot/factor/account"
 	"github.com/banbox/banbot/factor/backtest"
+	finput "github.com/banbox/banbot/factor/input"
 	fportfolio "github.com/banbox/banbot/factor/portfolio"
 	fstore "github.com/banbox/banbot/factor/store"
 	"github.com/banbox/banbot/orm"
@@ -20,7 +22,7 @@ type executionReceiptPages struct {
 }
 
 func (f executionReceiptPages) Identity() string { return "execution-receipt-fixture" }
-func (f executionReceiptPages) Open(_ context.Context, stream StorageStream, _, _ int64, receipt bool) (VersionPageReader, error) {
+func (f executionReceiptPages) Open(_ context.Context, stream finput.StorageStream, _, _ int64, receipt bool) (finput.VersionPageReader, error) {
 	f.flags[stream.Subscription.Key().String()] = receipt
 	var rows []fstore.VersionRecord
 	for _, r := range f.rows {
@@ -34,16 +36,16 @@ func (f executionReceiptPages) Open(_ context.Context, stream StorageStream, _, 
 
 func receiptPagedConfig(t *testing.T, c Config, rows []fstore.VersionRecord, flags map[string]bool) Config {
 	t.Helper()
-	streams := map[string]StorageStream{}
+	streams := map[string]finput.StorageStream{}
 	for _, r := range rows {
 		sub := orm.Subscription{Source: r.Series.Source, TimeFrame: r.Series.TimeFrame, Ins: &orm.Instrument{ID: r.Series.Sid}}
-		streams[sub.Key().String()] = StorageStream{Subscription: sub, SourceVersion: "v1", SchemaHash: "s1"}
+		streams[sub.Key().String()] = finput.StorageStream{Subscription: sub, SourceVersion: "v1", SchemaHash: "s1"}
 	}
-	var list []StorageStream
+	var list []finput.StorageStream
 	for _, stream := range streams {
 		list = append(list, stream)
 	}
-	factory, err := NewStorageInputFactory(StorageInputOptions{Namespace: "receipt", PITPolicy: "strict", FromMS: c.Chunks[0].From, ToMS: c.Chunks[0].To, PageRows: 1, Streams: list, VersionPages: executionReceiptPages{rows, flags}})
+	factory, err := finput.NewStorageInputFactory(finput.StorageInputOptions{Namespace: "receipt", PITPolicy: "strict", FromMS: c.Chunks[0].From, ToMS: c.Chunks[0].To, PageRows: 1, Streams: list, VersionPages: executionReceiptPages{rows, flags}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,7 +120,7 @@ func TestExecutionReceiptRawVisibilityRetainsPendingReceipt(t *testing.T) {
 }
 
 type executionReceiptWitness struct {
-	base     *AccountSink
+	base     *faccount.AccountSink
 	quotes   []backtest.Quote
 	quoteNow []int64
 	funding  int
@@ -186,11 +188,11 @@ func TestOrdinaryRunnerDelayedExecutionQuoteReceipt(t *testing.T) {
 					defer done()
 					w.base = base
 				}
-				c.ObserveBatch = func(ctx context.Context, b HistoricalBatch) error {
+				c.ObserveBatch = func(ctx context.Context, b finput.HistoricalBatch) error {
 					if b.AtMS < 125 && len(w.quotes) != 0 {
 						t.Fatal("quote marked before receipt", b.AtMS, w.quotes)
 					}
-					if w.base != nil && b.AtMS < 125 && (len(w.base.marks) != 0 || w.base.Paper.Metrics().Fills != 0) {
+					if w.base != nil && b.AtMS < 125 && (len(w.base.Marks) != 0 || w.base.Paper.Metrics().Fills != 0) {
 						t.Fatal("account changed before receipt")
 					}
 					if w.base != nil && b.AtMS == 150 {
@@ -201,7 +203,7 @@ func TestOrdinaryRunnerDelayedExecutionQuoteReceipt(t *testing.T) {
 					}
 					return nil
 				}
-				out := &capture{targets: map[int64]map[int32]float64{}}
+				out := &Capture{Targets: map[int64]map[int32]float64{}}
 				r, err := Run(context.Background(), c, w, out)
 				if err != nil {
 					t.Fatal(err)
@@ -254,7 +256,7 @@ func TestOrdinaryRunnerDelayedFundingRejectsBeforeMutation(t *testing.T) {
 					defer done()
 					w.base = base
 				}
-				c.ObserveBatch = func(ctx context.Context, b HistoricalBatch) error {
+				c.ObserveBatch = func(ctx context.Context, b finput.HistoricalBatch) error {
 					lastObserved = b.AtMS
 					if b.AtMS < 200 && w.funding != 0 {
 						t.Fatal("premature funding")

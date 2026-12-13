@@ -11,19 +11,19 @@ import (
 )
 
 func TestLiveRejectsColdExecutionHistory(t *testing.T) {
-	c := archiveConfig(t, false)
+	c := ArchiveConfig(t, false)
 	c.Execution.HistoryPath = "cold-history"
-	if live, err := NewLive(c, &liveSink{}, func() int64 { return 100 }, nil); live != nil || err == nil || !strings.Contains(err.Error(), "only by simulated replay") {
+	if live, err := NewLive(c, &LiveSink{}, func() int64 { return 100 }, nil); live != nil || err == nil || !strings.Contains(err.Error(), "only by simulated replay") {
 		t.Fatalf("live cold history accepted: %v %v", live, err)
 	}
 }
 
 func TestLiveWarmupBoundsSIDMajorHistoryAndNeverAdmitsHistoricalTargets(t *testing.T) {
-	c := archiveConfig(t, false)
+	c := ArchiveConfig(t, false)
 	c.Factor.Window = 2
 	c.Manifest.Costs.FundingPolicy = "explicit-zero"
 	clock := int64(1000000000)
-	live, err := NewLive(c, &liveSink{}, func() int64 { return clock }, nil)
+	live, err := NewLive(c, &LiveSink{}, func() int64 { return clock }, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -50,12 +50,12 @@ func TestLiveWarmupBoundsSIDMajorHistoryAndNeverAdmitsHistoricalTargets(t *testi
 func TestLiveWarmupReadinessRequiresCompleteDecisionSnapshots(t *testing.T) {
 	for _, scenario := range []string{"complete", "missing-sid", "unaligned-events", "old-boundary", "too-few-grids"} {
 		t.Run(scenario, func(t *testing.T) {
-			c := archiveConfig(t, false)
+			c := ArchiveConfig(t, false)
 			c.Factor.Window = 2
 			c.Manifest.Costs.FundingPolicy = "explicit-zero"
 			step := c.DecisionInterval
 			clock := 3*step + 2
-			sink := &liveSink{}
+			sink := &LiveSink{}
 			live, err := NewLive(c, sink, func() int64 { return clock }, nil)
 			if err != nil {
 				t.Fatal(err)

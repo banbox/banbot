@@ -19,8 +19,10 @@ import (
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/exg"
+	faccount "github.com/banbox/banbot/factor/account"
 	"github.com/banbox/banbot/factor/backtest"
 	fcore "github.com/banbox/banbot/factor/core"
+	finput "github.com/banbox/banbot/factor/input"
 	"github.com/banbox/banbot/factor/research"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/orm"
@@ -477,7 +479,7 @@ func (rp *sharedReplay) wireExecution() error {
 			return err
 		}
 		configs[i].Execution.Instruments = units
-		sink := rp.sinks[i].(*runner.AccountSink)
+		sink := rp.sinks[i].(*faccount.AccountSink)
 		sink.Instruments = units
 		if err := sink.RegisterExecution(); err != nil {
 			return err
@@ -537,7 +539,7 @@ func (rp *sharedReplay) attachObservers() {
 			continue
 		}
 		observer, previous := rp.observeConsumers(selected), configs[i].ObserveBatch
-		configs[i].ObserveBatch = func(ctx context.Context, batch runner.HistoricalBatch) error {
+		configs[i].ObserveBatch = func(ctx context.Context, batch finput.HistoricalBatch) error {
 			if previous != nil {
 				if err := previous(ctx, batch); err != nil {
 					return err
@@ -548,8 +550,8 @@ func (rp *sharedReplay) attachObservers() {
 	}
 }
 
-func (rp *sharedReplay) observeConsumers(selected []mixedConsumer) func(context.Context, runner.HistoricalBatch) error {
-	return func(ctx context.Context, batch runner.HistoricalBatch) error {
+func (rp *sharedReplay) observeConsumers(selected []mixedConsumer) func(context.Context, finput.HistoricalBatch) error {
+	return func(ctx context.Context, batch finput.HistoricalBatch) error {
 		for _, consumer := range selected {
 			consumer.task.Clock.SetTimeMS(batch.AtMS)
 			if err := rp.observeQuotes(ctx, consumer, batch); err != nil {
@@ -571,7 +573,7 @@ func (rp *sharedReplay) observeConsumers(selected []mixedConsumer) func(context.
 }
 
 // observeQuotes records the visible quotes of the batch for the consumer and its paper sink.
-func (rp *sharedReplay) observeQuotes(ctx context.Context, consumer mixedConsumer, batch runner.HistoricalBatch) error {
+func (rp *sharedReplay) observeQuotes(ctx context.Context, consumer mixedConsumer, batch finput.HistoricalBatch) error {
 	for _, row := range batch.Records {
 		if row.Series.Source != consumer.base.Prices.Source || row.Series.TimeFrame != consumer.base.Prices.TimeFrame {
 			continue
@@ -599,7 +601,7 @@ func (rp *sharedReplay) observeQuotes(ctx context.Context, consumer mixedConsume
 }
 
 // observeFunding settles the required funding stream of the batch on the consumer's paper sink.
-func (rp *sharedReplay) observeFunding(ctx context.Context, consumer mixedConsumer, batch runner.HistoricalBatch) error {
+func (rp *sharedReplay) observeFunding(ctx context.Context, consumer mixedConsumer, batch finput.HistoricalBatch) error {
 	sink := rp.accounts[consumer.account].paperSink
 	if sink == nil || consumer.base.Manifest.Costs.FundingPolicy != "required-stream" {
 		return nil
@@ -621,7 +623,7 @@ func (rp *sharedReplay) observeFunding(ctx context.Context, consumer mixedConsum
 }
 
 // feedConsumer feeds the batch's DataSeries (Values map[string]any kept intact) to the consumer's order manager and trader.
-func feedConsumer(ctx context.Context, consumer mixedConsumer, batch runner.HistoricalBatch) error {
+func feedConsumer(ctx context.Context, consumer mixedConsumer, batch finput.HistoricalBatch) error {
 	for _, row := range batch.Records {
 		if err := ctx.Err(); err != nil {
 			return err

@@ -24,7 +24,7 @@ func TestPolicyScopeRetainsOpaqueCustomCheckpoint(t *testing.T) {
 	}
 	for _, raw := range []string{`[1,2]`, `42`, `"opaque"`} {
 		t.Run(raw, func(t *testing.T) {
-			c := paperConfig(t, archiveConfig(t, false))
+			c := paperConfig(t, ArchiveConfig(t, false))
 			c.Registry = rg
 			c.Chunks = nil
 			c.Manifest.Portfolio.Policy = name

@@ -9,9 +9,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/banbox/banbot/execution/ledger"
+	faccount "github.com/banbox/banbot/factor/account"
 	"github.com/banbox/banbot/factor/backtest"
 	fcore "github.com/banbox/banbot/factor/core"
 	"github.com/banbox/banbot/factor/expr"
+	finput "github.com/banbox/banbot/factor/input"
 	finputs "github.com/banbox/banbot/factor/inputs"
 	fportfolio "github.com/banbox/banbot/factor/portfolio"
 	"github.com/banbox/banbot/factor/research"
@@ -45,7 +47,7 @@ type Config struct {
 	Expressions             *expr.Spec        `json:"expressions,omitempty"`
 	ComputationGroup        *ComputationGroup `json:"-"`
 	ComputationContext      ComputationContext
-	Execution               ExecutionConfig
+	Execution               faccount.ExecutionConfig
 	Plan                    *fcore.Plan                                               `json:"-"`
 	PortfolioBuilder        PortfolioBuilder                                          `json:"-"`
 	PolicyContext           func(context.Context, *fportfolio.PortfolioContext) error `json:"-"`
@@ -68,9 +70,9 @@ type Config struct {
 	// UnavailableSymbols (BtFeatureLevel 11): pool symbols the engine left out of this run because they have no stored
 	// data inside its window (symbol -> reason). A pairs strategy skips the pairs that use them instead of failing.
 	UnavailableSymbols                                 map[string]string `json:"-"`
-	Chunks                                             []Chunk
-	HistoricalInput                                    HistoricalInputFactory                       `json:"-"`
-	ObserveBatch                                       func(context.Context, HistoricalBatch) error `json:"-"`
+	Chunks                                             []finput.Chunk
+	HistoricalInput                                    finput.HistoricalInputFactory                       `json:"-"`
+	ObserveBatch                                       func(context.Context, finput.HistoricalBatch) error `json:"-"`
 	MaxRecords, MaxPending                             int
 	DecisionInterval, LatencyMS, ExpiryMS, LabelWaitMS int64
 	DecisionDelayMS                                    int64
@@ -224,7 +226,7 @@ func (c Config) isSpotSID(sid int32) bool {
 	return false
 }
 
-func (c Config) spotSIDList() []int32 {
+func (c Config) SpotSIDList() []int32 {
 	seen := make(map[int32]bool, len(c.SpotSIDs))
 	var out []int32
 	for _, sid := range c.SpotSIDs {
@@ -243,7 +245,7 @@ func (c Config) spotSIDList() []int32 {
 	return out
 }
 
-func windowEndMS(chunks []Chunk) int64 {
+func windowEndMS(chunks []finput.Chunk) int64 {
 	if len(chunks) == 0 {
 		return 0
 	}
@@ -274,7 +276,7 @@ func runAssumptions(c Config) (string, error) {
 		ExpiryMS, LabelWaitMS                                       int64
 		ReceptionReplay                                             bool
 		Ranges                                                      [][2]int64
-		Execution                                                   ExecutionConfig
+		Execution                                                   faccount.ExecutionConfig
 	}{c.Prices, c.FundingSource, c.OptionExpirySource, c.TerminalSettlementSource, c.SourceEventDecisions, c.Factor.Source, c.Factor.TimeFrame, c.InitialNAV, c.ExpiryMS, c.LabelWaitMS, c.Snapshot.ReplayTime != 0, ranges, e})
 	if err != nil {
 		return "", err
@@ -341,8 +343,8 @@ func barGridOrigin(intervalMS int64) int64 {
 }
 
 // InputRules derives what an input needs from the run configuration.
-func (c Config) InputRules() Rules {
-	return Rules{
+func (c Config) InputRules() finput.Rules {
+	return finput.Rules{
 		Snapshot: c.Snapshot, MaxRecords: c.MaxRecords,
 		AllSources:           c.ObserveBatch != nil || c.timeline != nil && c.timeline.allSourceEvents,
 		SourceEventDecisions: c.SourceEventDecisions, RequiredFundingStream: c.Manifest.Costs.FundingPolicy == "required-stream",

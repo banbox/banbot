@@ -8,8 +8,10 @@ import (
 	"strings"
 	"testing"
 
+	faccount "github.com/banbox/banbot/factor/account"
 	"github.com/banbox/banbot/factor/backtest"
 	fcore "github.com/banbox/banbot/factor/core"
+	finput "github.com/banbox/banbot/factor/input"
 	"github.com/banbox/banbot/factor/research"
 	fstore "github.com/banbox/banbot/factor/store"
 	"github.com/banbox/banbot/orm"
@@ -17,7 +19,7 @@ import (
 
 func eventClockConfig(t *testing.T, rows []fstore.VersionRecord) Config {
 	t.Helper()
-	c := archiveConfig(t, false)
+	c := ArchiveConfig(t, false)
 	c.Mode = Weights
 	c.SourceEventDecisions = true
 	c.DecisionInterval = 50
@@ -54,7 +56,7 @@ func eventClockConfig(t *testing.T, rows []fstore.VersionRecord) Config {
 	if _, err := store.Export(path); err != nil {
 		t.Fatal(err)
 	}
-	c.Chunks = []Chunk{{Path: path, From: 90, To: 330}}
+	c.Chunks = []finput.Chunk{{Path: path, From: 90, To: 330}}
 	return c
 }
 
@@ -85,7 +87,7 @@ func TestSourceEventClockIrregularPITAndPendingExecution(t *testing.T) {
 			if mode == Research {
 				c.Manifest.Labels = []research.LabelSpec{{Name: "10ms", Kind: research.ExecutableReturn, Horizon: 10, PeriodsPerYear: 100, Overlapping: true}}
 			}
-			out := &parityOutput{capture: capture{targets: map[int64]map[int32]float64{}}}
+			out := &parityOutput{Capture: Capture{Targets: map[int64]map[int32]float64{}}}
 			r, err := Run(context.Background(), c, nil, out)
 			if err != nil {
 				t.Fatal(err)
@@ -114,7 +116,7 @@ func TestSourceEventClockIrregularPITAndPendingExecution(t *testing.T) {
 func TestSourceEventClockIncompleteSIDBarrierRetriesSameGrid(t *testing.T) {
 	rows := []fstore.VersionRecord{clockRow("signal", 1, 100, 110, 110, true), clockRow("signal", 2, 100, 113, 113, true), clockRow("signal", 1, 175, 180, 180, true), clockRow("signal", 2, 275, 280, 280, true)}
 	c := eventClockConfig(t, rows)
-	out := &parityOutput{capture: capture{targets: map[int64]map[int32]float64{}}}
+	out := &parityOutput{Capture: Capture{Targets: map[int64]map[int32]float64{}}}
 	r, err := Run(context.Background(), c, nil, out)
 	if err != nil {
 		t.Fatal(err)
@@ -186,12 +188,12 @@ func TestSourceEventClockConfigurationAndIdentitySeparation(t *testing.T) {
 	if sameReplayTimeline(c, different) {
 		t.Fatal("different source clocks shared a timeline")
 	}
-	input, err := openArchiveInput(context.Background(), c.InputRules(), c.Chunks[0])
+	input, err := finput.OpenArchiveInput(context.Background(), c.InputRules(), c.Chunks[0])
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer input.Close()
-	driver := newReplayInput(input, c.InputRules(), c.Chunks[0])
+	driver := finput.NewReplayInput(input, c.InputRules(), c.Chunks[0])
 	batch, err := driver.Next(context.Background())
 	if err != nil || batch.AtMS != 100 {
 		t.Fatal(batch, err)
@@ -209,20 +211,20 @@ func TestSourceDecisionGridIgnoresNonDecisionBatchesAndRejectsUnreceivedRecord(t
 	otherTimeFrame := clockRow("signal", 1, 100, 100, 100, true)
 	otherTimeFrame.Series.TimeFrame = "1h"
 	rows = append(rows, otherTimeFrame)
-	if grid, err := sourceDecisionGrid(c, HistoricalBatch{AtMS: 100, Records: rows}); err != nil || grid != 0 {
+	if grid, err := sourceDecisionGrid(c, finput.HistoricalBatch{AtMS: 100, Records: rows}); err != nil || grid != 0 {
 		t.Fatal(grid, err)
 	}
 	rows = append(rows, clockRow("signal", 1, 90, 91, 100, true))
-	if grid, err := sourceDecisionGrid(c, HistoricalBatch{AtMS: 100, Records: rows}); err != nil || grid != 90 {
+	if grid, err := sourceDecisionGrid(c, finput.HistoricalBatch{AtMS: 100, Records: rows}); err != nil || grid != 90 {
 		t.Fatal(grid, err)
 	}
-	if _, err := sourceDecisionGrid(c, HistoricalBatch{AtMS: 99, Records: rows}); err == nil {
+	if _, err := sourceDecisionGrid(c, finput.HistoricalBatch{AtMS: 99, Records: rows}); err == nil {
 		t.Fatal("future local receipt used for source decision")
 	}
 }
 
 type sourceClockQuoteWitness struct {
-	*AccountSink
+	*faccount.AccountSink
 	observed []int64
 }
 

@@ -82,7 +82,7 @@ func validateReplayConfig(c Config, requireExecutionMetadata, checkInputs bool) 
 	if len(c.Manifest.Labels) == 0 && (c.Mode == Research || research.IsHistoryMethod(combo.Method)) {
 		return errors.New("runner: research and history-IC require executable-return labels")
 	}
-	if _, err := resolveDecisionPortfolio(c); err != nil {
+	if _, err := ResolveDecisionPortfolio(c); err != nil {
 		return err
 	}
 	ranges := c.Chunks
@@ -153,9 +153,9 @@ func validateReplayConfig(c Config, requireExecutionMetadata, checkInputs bool) 
 	return nil
 }
 
-func resolveDecisionPortfolio(c Config) (Config, error) {
+func ResolveDecisionPortfolio(c Config) (Config, error) {
 	if c.Manifest.Portfolio.Builder == "" && c.PortfolioBuilder == nil && c.Expressions == nil && c.Plan == nil {
-		c.Manifest.Portfolio.Builder = c.registry().boundDefinitionBuilder(c.Definition)
+		c.Manifest.Portfolio.Builder = c.registry().BoundDefinitionBuilder(c.Definition)
 	}
 	if identity := c.registry().portfolioBuilderIdentity(c.Manifest.Portfolio.Builder); identity != "" {
 		if c.Manifest.Portfolio.BuilderConfigHash != "" && c.Manifest.Portfolio.BuilderConfigHash != identity {
@@ -216,7 +216,7 @@ func resolveDecisionPortfolio(c Config) (Config, error) {
 	if c.PortfolioBuilder == nil && c.Manifest.Portfolio.Builder != "" && c.Manifest.Portfolio.Builder != "top-bottom-k-v1" {
 		var ok bool
 		var err error
-		c.PortfolioBuilder, ok, err = c.registry().validatePortfolioBuilder(c.Manifest.Portfolio.Builder, c)
+		c.PortfolioBuilder, ok, err = c.registry().ValidatePortfolioBuilder(c.Manifest.Portfolio.Builder, c)
 		if err != nil {
 			return c, err
 		}

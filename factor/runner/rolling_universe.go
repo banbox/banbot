@@ -6,6 +6,7 @@ import (
 
 	"github.com/banbox/banbot/factor/backtest"
 	fcore "github.com/banbox/banbot/factor/core"
+	finput "github.com/banbox/banbot/factor/input"
 	finputs "github.com/banbox/banbot/factor/inputs"
 	fportfolio "github.com/banbox/banbot/factor/portfolio"
 	fstore "github.com/banbox/banbot/factor/store"
@@ -45,7 +46,7 @@ func newRunnerRollingUniverse(c Config, plan *fcore.Plan) (*finputs.RollingUnive
 	return selector, nil
 }
 
-func seedArchiveRollingUniverse(c Config, chunk Chunk, rolling *finputs.RollingUniverseSelector) error {
+func seedArchiveRollingUniverse(c Config, chunk finput.Chunk, rolling *finputs.RollingUniverseSelector) error {
 	if rolling == nil || c.HistoricalInput != nil || chunk.Path == "" {
 		return nil
 	}
@@ -67,7 +68,7 @@ func seedArchiveRollingUniverse(c Config, chunk Chunk, rolling *finputs.RollingU
 	if len(pre) == 0 {
 		return nil
 	}
-	sortHistoricalRecords(pre)
+	finput.SortHistoricalRecords(pre)
 	rolling.Observe(pre, chunk.From, cutoff, c.Snapshot.ReplayTime)
 	return nil
 }

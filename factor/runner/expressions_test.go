@@ -41,9 +41,9 @@ func TestExpressionDefinitionAndComboValidation(t *testing.T) {
 }
 
 func TestExpressionReplayMatchesGoDefinition(t *testing.T) {
-	c := archiveConfig(t, false)
+	c := ArchiveConfig(t, false)
 	c.Expressions = expressionConfig()
-	dsl := &capture{targets: map[int64]map[int32]float64{}}
+	dsl := &Capture{Targets: map[int64]map[int32]float64{}}
 	r, err := Run(context.Background(), c, nil, dsl)
 	if err != nil {
 		t.Fatal(err)
@@ -54,12 +54,12 @@ func TestExpressionReplayMatchesGoDefinition(t *testing.T) {
 		t.Fatal(err)
 	}
 	c.Combo = research.ComboSpec{Method: research.Fixed, Columns: []string{"momentum"}, Weights: map[string]float64{"momentum": 1}}
-	goOutput := &capture{targets: map[int64]map[int32]float64{}}
+	goOutput := &Capture{Targets: map[int64]map[int32]float64{}}
 	other, err := Run(context.Background(), c, nil, goOutput)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r.StrategyHash != other.StrategyHash || !reflect.DeepEqual(r.Book, other.Book) || !reflect.DeepEqual(dsl.targets, goOutput.targets) {
+	if r.StrategyHash != other.StrategyHash || !reflect.DeepEqual(r.Book, other.Book) || !reflect.DeepEqual(dsl.Targets, goOutput.Targets) {
 		t.Fatal("expression replay differs from Go builder")
 	}
 	if r.Decisions != 28 || r.Executions == 0 || len(dsl.reports) == 0 {
@@ -68,7 +68,7 @@ func TestExpressionReplayMatchesGoDefinition(t *testing.T) {
 }
 
 func TestExpressionLiveDecisionMatchesGo(t *testing.T) {
-	c := archiveConfig(t, false)
+	c := ArchiveConfig(t, false)
 	c.Manifest.Costs.FundingPolicy = "explicit-zero"
 	c.Manifest.Portfolio.K = 1
 	sids := []int32{1, 2, 3, 4}
@@ -89,7 +89,7 @@ func TestExpressionLiveDecisionMatchesGo(t *testing.T) {
 			}
 			c.Combo = research.ComboSpec{Method: research.Fixed, Columns: []string{"momentum"}, Weights: map[string]float64{"momentum": 1}}
 		}
-		out := &capture{targets: map[int64]map[int32]float64{}}
+		out := &Capture{Targets: map[int64]map[int32]float64{}}
 		live, err := NewLive(c, &scopedQuoteSink{}, func() int64 { return 3600002 }, out)
 		if err != nil {
 			t.Fatal(err)
@@ -104,12 +104,12 @@ func TestExpressionLiveDecisionMatchesGo(t *testing.T) {
 			t.Fatal(err)
 		}
 		live.Stop()
-		if len(out.targets) != 1 {
+		if len(out.Targets) != 1 {
 			t.Fatal("live expression decision absent")
 		}
 		if !expressions {
-			baseline = out.targets
-		} else if !reflect.DeepEqual(baseline, out.targets) {
+			baseline = out.Targets
+		} else if !reflect.DeepEqual(baseline, out.Targets) {
 			t.Fatal("live expression targets differ from Go targets")
 		}
 	}

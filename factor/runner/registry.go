@@ -36,7 +36,7 @@ func DefaultBuiltins() Builtins {
 // tests) can coexist in one process. A Config selects its registry through
 // Config.Registry; nil falls back to Default().
 type Registry struct {
-	definitions *defs.Registry[DefinitionBuilder]
+	Definitions *defs.Registry[DefinitionBuilder]
 	inputs      *registry.Registry[string, []DefinitionInput] // declared default data requirements by definition
 	portfolios  *registry.Registry[string, PortfolioBuilder]
 	factories   *registry.Registry[string, portfolioFactoryRegistration]
@@ -54,7 +54,7 @@ type Registry struct {
 // NewRegistry returns a registry seeded with b.
 func NewRegistry(b Builtins) *Registry {
 	rg := &Registry{
-		definitions: defs.NewRegistry[DefinitionBuilder]("runner.definition"),
+		Definitions: defs.NewRegistry[DefinitionBuilder]("runner.definition"),
 		inputs:      registry.New[string, []DefinitionInput]("runner.definition-inputs"),
 		portfolios:  registry.New[string, PortfolioBuilder]("runner.portfolio"),
 		factories:   registry.New[string, portfolioFactoryRegistration]("runner.portfolio-factory"),
@@ -69,7 +69,7 @@ func NewRegistry(b Builtins) *Registry {
 		rg.Models = b.Models()
 	}
 	for name, builder := range b.Definitions {
-		if err := rg.definitions.Register(defs.Definition[DefinitionBuilder]{Name: name, Build: builder}); err != nil {
+		if err := rg.Definitions.Register(defs.Definition[DefinitionBuilder]{Name: name, Build: builder}); err != nil {
 			panic(err)
 		}
 	}
@@ -105,7 +105,7 @@ func (rg *Registry) RegisterPairLegs(builderName string, resolve func(Config) []
 func registeredPairLegs(c Config) [][2]int32 {
 	name := c.Manifest.Portfolio.Builder
 	if name == "" {
-		name = c.registry().boundDefinitionBuilder(c.Definition)
+		name = c.registry().BoundDefinitionBuilder(c.Definition)
 	}
 	resolve, ok := c.registry().pairLegs.Lookup(name)
 	if !ok || resolve == nil {

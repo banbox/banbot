@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/execution/ledger"
+	faccount "github.com/banbox/banbot/factor/account"
 	fcore "github.com/banbox/banbot/factor/core"
 	fportfolio "github.com/banbox/banbot/factor/portfolio"
 	"github.com/banbox/banbot/factor/runner"
@@ -20,7 +21,7 @@ func TestPolicyReplacementRetainsExecutionTailOutsideRankingPool(t *testing.T) {
 			oldCfg.Manifest.Portfolio.Policy = "lifecycle-v1"
 			oldCfg.Manifest.Portfolio.Transition = &fportfolio.TransitionConfig{Mode: "linear-exit", ExitSteps: 8, Basis: "quantity"}
 			oldCfg.Manifest.Costs.FundingPolicy = "required-stream"
-			oldSink := &runner.AccountSink{Account: f.rt.SharedExecution(), AccountID: oldCfg.AccountID, StrategyID: oldCfg.StrategyID, Currency: oldCfg.Manifest.Currency, Instruments: oldCfg.Execution.Instruments}
+			oldSink := &faccount.AccountSink{Account: f.rt.SharedExecution(), AccountID: oldCfg.AccountID, StrategyID: oldCfg.StrategyID, Currency: oldCfg.Manifest.Currency, Instruments: oldCfg.Execution.Instruments}
 			old, err := runner.NewLive(oldCfg, oldSink, f.rt.Clock.TimeMS, nil)
 			if err != nil {
 				t.Fatal(err)

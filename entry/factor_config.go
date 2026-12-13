@@ -21,7 +21,9 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/dnum"
+	faccount "github.com/banbox/banbot/factor/account"
 	fcore "github.com/banbox/banbot/factor/core"
+	finput "github.com/banbox/banbot/factor/input"
 	finputs "github.com/banbox/banbot/factor/inputs"
 	fportfolio "github.com/banbox/banbot/factor/portfolio"
 	"github.com/banbox/banbot/factor/research"
@@ -137,7 +139,7 @@ func buildOneFactorConfig(spec *config.Spec, u *config.Config, mode runner.Mode,
 		return zero, err
 	}
 	if path, ok := policy.Factor["archive"].(string); ok && path != "" {
-		c.Chunks = []runner.Chunk{{Path: path}}
+		c.Chunks = []finput.Chunk{{Path: path}}
 	}
 	c.Mode = mode
 	if err := applyFactorExpressions(index, policy, timeframe, &c); err != nil {
@@ -437,7 +439,7 @@ func applyFactorDataAndExecution(spec *config.Spec, u *config.Config, index int,
 		if err != nil {
 			return err
 		}
-		c.Chunks = []runner.Chunk{{Path: path}}
+		c.Chunks = []finput.Chunk{{Path: path}}
 		_ = archive
 	}
 	for key := range u.Data {
@@ -776,7 +778,7 @@ func runFactorConfigs(ctx context.Context, configs []runner.Config, factory Fact
 func archiveFactorAccounts(ctx context.Context, configs []runner.Config, sinks []runner.Sink) error {
 	seen := map[*account.SharedAccount]bool{}
 	for i, sink := range sinks {
-		account, ok := sink.(*runner.AccountSink)
+		account, ok := sink.(*faccount.AccountSink)
 		if !ok || configs[i].ArtifactPath == "" || seen[account.Account.Service()] {
 			continue
 		}

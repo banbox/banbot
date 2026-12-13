@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	fcore "github.com/banbox/banbot/factor/core"
+	finput "github.com/banbox/banbot/factor/input"
 	fportfolio "github.com/banbox/banbot/factor/portfolio"
 	"github.com/banbox/banbot/factor/research"
 	fstore "github.com/banbox/banbot/factor/store"
@@ -27,7 +28,7 @@ func TestArchivePatchReadinessOnlyRequiresExplicitTargets(t *testing.T) {
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
 			const hour int64 = 3600000
-			c := archiveConfig(t, false)
+			c := ArchiveConfig(t, false)
 			u := &c.Snapshot.Universe
 			u.Investable = []int32{1, 2, 3}
 			u.Reference = u.Investable
@@ -75,7 +76,7 @@ func TestArchivePatchReadinessOnlyRequiresExplicitTargets(t *testing.T) {
 			if _, err = store.Export(path); err != nil {
 				t.Fatal(err)
 			}
-			c.Chunks = []Chunk{{Path: path, From: hour, To: 2*hour + 3}}
+			c.Chunks = []finput.Chunk{{Path: path, From: hour, To: 2*hour + 3}}
 			c.MaxRecords = 30
 			result, err := Run(context.Background(), c, nil, nil)
 			if err != nil {

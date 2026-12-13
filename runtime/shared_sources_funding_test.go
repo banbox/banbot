@@ -12,6 +12,7 @@ import (
 	datasource "github.com/banbox/banbot/data/source"
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
+	faccount "github.com/banbox/banbot/factor/account"
 	fcore "github.com/banbox/banbot/factor/core"
 	"github.com/banbox/banbot/factor/research"
 	"github.com/banbox/banbot/factor/runner"
@@ -83,7 +84,7 @@ func TestFactorLiveSourceSubscribesAndSettlesFundingOutsideFactorPool(t *testing
 	unit := f.bridge.Instruments["BTC"]
 	factorUnit := unit
 	factorUnit.ID = "factor-only"
-	sink := &runner.AccountSink{Account: f.rt.SharedExecution(), AccountID: "default", StrategyID: "cs", Currency: "USDT", Instruments: map[int32]ledger.Instrument{2: factorUnit}, FundingInstruments: map[int32]ledger.Instrument{1: unit}, AuthoritativeFunding: true}
+	sink := &faccount.AccountSink{Account: f.rt.SharedExecution(), AccountID: "default", StrategyID: "cs", Currency: "USDT", Instruments: map[int32]ledger.Instrument{2: factorUnit}, FundingInstruments: map[int32]ledger.Instrument{1: unit}, AuthoritativeFunding: true}
 	engine, err := runner.NewLive(c, sink, f.rt.Clock.TimeMS, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -136,7 +137,7 @@ func TestFactorLiveSourceSubscribesAndSettlesFundingOutsideFactorPool(t *testing
 	}
 }
 
-type hubOwnedFundingApplication struct{ runner.AccountApplication }
+type hubOwnedFundingApplication struct{ faccount.AccountApplication }
 
 func (hubOwnedFundingApplication) ExecutionOwnsFunding() bool { return true }
 
@@ -151,7 +152,7 @@ func TestHubFactorFundingOwnedByExecutionPreservesExplicitDAGInput(t *testing.T)
 		}
 	}
 	application := hubOwnedFundingApplication{AccountApplication: f.rt.SharedExecution()}
-	sink := &runner.AccountSink{Application: application, AccountID: c.AccountID, StrategyID: c.StrategyID, Currency: c.Manifest.Currency, Instruments: c.Execution.Instruments, AuthoritativeFunding: true}
+	sink := &faccount.AccountSink{Application: application, AccountID: c.AccountID, StrategyID: c.StrategyID, Currency: c.Manifest.Currency, Instruments: c.Execution.Instruments, AuthoritativeFunding: true}
 	engine, err := runner.NewLive(c, sink, f.rt.Clock.TimeMS, nil)
 	if err != nil {
 		t.Fatal(err)

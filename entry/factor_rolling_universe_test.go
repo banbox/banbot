@@ -18,6 +18,7 @@ import (
 	datasource "github.com/banbox/banbot/data/source"
 	fcore "github.com/banbox/banbot/factor/core"
 	"github.com/banbox/banbot/factor/expr"
+	finput "github.com/banbox/banbot/factor/input"
 	finputs "github.com/banbox/banbot/factor/inputs"
 	fportfolio "github.com/banbox/banbot/factor/portfolio"
 	"github.com/banbox/banbot/factor/research"
@@ -151,7 +152,7 @@ func TestRollingUniverseListingEntryAndGracefulDropoutExit(t *testing.T) {
 			InitialNAV:       10_000,
 			StrategyID:       "roll-test",
 			AccountID:        "default",
-			Chunks:           []runner.Chunk{{Path: archivePath, From: fromMS, To: toMS}},
+			Chunks:           []finput.Chunk{{Path: archivePath, From: fromMS, To: toMS}},
 			Prices:           runner.PriceStream{Source: "tick", TimeFrame: "event", Field: "price"},
 			Expressions: &expr.Spec{
 				SchemaVersion: 1,
@@ -287,7 +288,7 @@ func TestRollingUniverseStrictPITNoLookaheadReplay(t *testing.T) {
 			InitialNAV:       10_000,
 			StrategyID:       "pit-check",
 			AccountID:        "default",
-			Chunks:           []runner.Chunk{{Path: path, From: fromMS, To: midToMS}},
+			Chunks:           []finput.Chunk{{Path: path, From: fromMS, To: midToMS}},
 			Prices:           runner.PriceStream{Source: "tick", TimeFrame: "event", Field: "price"},
 			Expressions: &expr.Spec{
 				SchemaVersion: 1,

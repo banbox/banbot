@@ -19,6 +19,7 @@ import (
 	venuepkg "github.com/banbox/banbot/execution/venue"
 	"github.com/banbox/banbot/exg"
 	fcore "github.com/banbox/banbot/factor/core"
+	finput "github.com/banbox/banbot/factor/input"
 	finputs "github.com/banbox/banbot/factor/inputs"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/goods"
@@ -135,7 +136,7 @@ func validateFactorKlineTimeframes(inputs []fcore.InputSpec, prices runner.Price
 }
 
 type factorStorageInput struct {
-	runner.HistoricalInputFactory
+	finput.HistoricalInputFactory
 	assembly      *factorStorageAssembly
 	plan          *datasource.SubscriptionPlan
 	bootstrapOnce sync.Once
@@ -144,7 +145,7 @@ type factorStorageInput struct {
 
 func (f *factorStorageInput) InputBudgetReport() any { return f.plan.BudgetReport() }
 
-func (f *factorStorageInput) Open(ctx context.Context, c runner.Rules, chunk runner.Chunk) (runner.HistoricalInput, error) {
+func (f *factorStorageInput) Open(ctx context.Context, c finput.Rules, chunk finput.Chunk) (finput.HistoricalInput, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -650,8 +651,8 @@ func (a *factorStorageAssembly) storageReadOptions(configs []runner.Config) (fac
 
 // storageStreams builds the runner streams of a compiled plan; one source identity is shared across every
 // timeframe of that source.
-func (a *factorStorageAssembly) storageStreams(ctx context.Context, plan *datasource.SubscriptionPlan) ([]runner.StorageStream, map[string]datasource.SubscriptionSourceMetadata, error) {
-	streams := []runner.StorageStream{}
+func (a *factorStorageAssembly) storageStreams(ctx context.Context, plan *datasource.SubscriptionPlan) ([]finput.StorageStream, map[string]datasource.SubscriptionSourceMetadata, error) {
+	streams := []finput.StorageStream{}
 	meta := plan.SourceMetadata()
 	if _, exists := meta[orm.SeriesSourceKline]; exists {
 		schema, err := a.klineSchemaHash(ctx, plan)
@@ -666,7 +667,7 @@ func (a *factorStorageAssembly) storageStreams(ctx context.Context, plan *dataso
 			identity.Version = "storage-latest:" + identity.SchemaHash
 		}
 		meta[stream.Subscription.Source] = identity
-		streams = append(streams, runner.StorageStream{Subscription: stream.Subscription, WarmupStartMS: stream.WarmupStartMS, SourceVersion: identity.Version, SchemaHash: identity.SchemaHash})
+		streams = append(streams, finput.StorageStream{Subscription: stream.Subscription, WarmupStartMS: stream.WarmupStartMS, SourceVersion: identity.Version, SchemaHash: identity.SchemaHash})
 	}
 	for i := range streams {
 		identity := meta[streams[i].Subscription.Source]
@@ -725,7 +726,7 @@ func (a *factorStorageAssembly) install(ctx context.Context, configs []runner.Co
 		}
 		return rows, nil
 	}
-	factory, err := runner.NewStorageInputFactory(runner.StorageInputOptions{Namespace: namespace, PITPolicy: "static-approximation", FromMS: timeRange.StartMS, ToMS: timeRange.EndMS, PageRows: options.PageRows, PrefetchRows: options.PrefetchRows, PrefetchConcurrency: ro.concurrency, Streams: streams, QueryPage: queryPage, OwnedPages: true})
+	factory, err := finput.NewStorageInputFactory(finput.StorageInputOptions{Namespace: namespace, PITPolicy: "static-approximation", FromMS: timeRange.StartMS, ToMS: timeRange.EndMS, PageRows: options.PageRows, PrefetchRows: options.PrefetchRows, PrefetchConcurrency: ro.concurrency, Streams: streams, QueryPage: queryPage, OwnedPages: true})
 	if err != nil {
 		return nil, err
 	}

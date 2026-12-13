@@ -75,9 +75,9 @@ func TestRegisteredBuilderConfigurationEntersStrategyHash(t *testing.T) {
 	if err := RegisterRiskPortfolioBuilder(name, RiskBuilderConfig{RiskAversion: 1, Gross: 1, VolatilityColumn: "volatility"}); err != nil {
 		t.Fatal(err)
 	}
-	c := archiveConfig(t, false)
+	c := ArchiveConfig(t, false)
 	c.Manifest.Portfolio.Builder = name
-	resolved, err := resolveDecisionPortfolio(c)
+	resolved, err := ResolveDecisionPortfolio(c)
 	if err != nil {
 		t.Fatal(err)
 	}

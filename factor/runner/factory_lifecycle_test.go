@@ -14,7 +14,7 @@ import (
 )
 
 func TestFactoryLifecyclePreflightAndReplayIsolation(t *testing.T) {
-	c := archiveConfig(t, false)
+	c := ArchiveConfig(t, false)
 	name := fmt.Sprintf("lifecycle-test-%d-v1", riskTestSequence.Add(1))
 	c.Manifest.Portfolio.Builder = name
 	constructed := 0
@@ -54,7 +54,7 @@ func TestFactoryLifecyclePreflightAndReplayIsolation(t *testing.T) {
 }
 
 func TestFactoryLifecycleValidatorRejectsBeforeConstruction(t *testing.T) {
-	c := archiveConfig(t, false)
+	c := ArchiveConfig(t, false)
 	c.Manifest.Parameters = map[string]float64{"window": 3}
 	name := fmt.Sprintf("validator-test-%d-v1", riskTestSequence.Add(1))
 	c.Manifest.Portfolio.Builder = name
@@ -82,7 +82,7 @@ func TestFactoryLifecycleValidatorRejectsBeforeConstruction(t *testing.T) {
 func TestFactoryLifecycleLegacyErrorsPrecedeExecutionResources(t *testing.T) {
 	for _, nilBuilder := range []bool{false, true} {
 		t.Run(fmt.Sprint(nilBuilder), func(t *testing.T) {
-			c := paperConfig(t, archiveConfig(t, false))
+			c := paperConfig(t, ArchiveConfig(t, false))
 			c.Mode = Events
 			name := fmt.Sprintf("assembly-error-test-%d-v1", riskTestSequence.Add(1))
 			c.Manifest.Portfolio.Builder = name
@@ -111,7 +111,7 @@ func TestFactoryLifecycleLegacyErrorsPrecedeExecutionResources(t *testing.T) {
 }
 
 func TestFactoryLifecyclePreparedLiveAndStatelessCompatibility(t *testing.T) {
-	c := archiveConfig(t, false)
+	c := ArchiveConfig(t, false)
 	name := fmt.Sprintf("prepared-live-test-%d-v1", riskTestSequence.Add(1))
 	c.Manifest.Portfolio.Builder = name
 	constructed := 0
@@ -125,7 +125,7 @@ func TestFactoryLifecyclePreparedLiveAndStatelessCompatibility(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	live, err := NewLive(prepared, &liveSink{}, func() int64 { return 3600001 }, nil)
+	live, err := NewLive(prepared, &LiveSink{}, func() int64 { return 3600001 }, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,7 +141,7 @@ func TestFactoryLifecyclePreparedLiveAndStatelessCompatibility(t *testing.T) {
 		t.Fatal(err)
 	}
 	c.Manifest.Portfolio.Builder = stateless
-	if resolved, err := resolveDecisionPortfolio(c); err != nil || resolved.PortfolioBuilder == nil {
+	if resolved, err := ResolveDecisionPortfolio(c); err != nil || resolved.PortfolioBuilder == nil {
 		t.Fatalf("stateless registration contract changed: %v", err)
 	}
 }

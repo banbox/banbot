@@ -10,6 +10,7 @@ import (
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/factor/backtest"
 	fcore "github.com/banbox/banbot/factor/core"
+	finput "github.com/banbox/banbot/factor/input"
 	fportfolio "github.com/banbox/banbot/factor/portfolio"
 	fstore "github.com/banbox/banbot/factor/store"
 	"github.com/banbox/banbot/orm"
@@ -17,7 +18,7 @@ import (
 
 func TestOptionSinkPremiumNAVAndPublishedExpiry(t *testing.T) {
 	ctx := context.Background()
-	c := paperConfig(t, archiveConfig(t, false))
+	c := paperConfig(t, ArchiveConfig(t, false))
 	c.Mode = Events
 	c.Manifest.Costs.FeeRate = 0
 	c.Manifest.Costs.SlippageRate = 0
@@ -144,7 +145,7 @@ func TestOptionExpiryArchiveSourceRetainsPublicationClock(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := Config{MaxRecords: 10, OptionExpirySource: "option-expiry", Prices: PriceStream{Source: "prices"}, Snapshot: fcore.SnapshotSpec{ReplayTime: 1}}
-	input, err := openArchiveInput(ctx, c.InputRules(), Chunk{Path: path, From: 999, To: 1005})
+	input, err := finput.OpenArchiveInput(ctx, c.InputRules(), finput.Chunk{Path: path, From: 999, To: 1005})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -50,7 +50,7 @@ func TestPolicyPITDisabledStillSkips(t *testing.T) {
 func TestFundingAprChargesLongBook(t *testing.T) {
 	const bars = 14
 	for _, apr := range []float64{0, 50} {
-		c := pitConfig(t, map[int32]int64{1: bars, 2: bars, 3: bars}, bars, 0)
+		c := PitConfig(t, map[int32]int64{1: bars, 2: bars, 3: bars}, bars, 0)
 		c.Manifest.Portfolio.ShortNotional = 0
 		c.Manifest.Costs.FundingApr = apr
 		result, err := Run(context.Background(), c, nil, nil)
@@ -68,7 +68,7 @@ func TestFundingAprChargesLongBook(t *testing.T) {
 func TestFundingAprHedgedBookChargesNet(t *testing.T) {
 	const bars = 14
 	run := func(short float64) Result {
-		c := pitConfig(t, map[int32]int64{1: bars, 2: bars, 3: bars}, bars, 0)
+		c := PitConfig(t, map[int32]int64{1: bars, 2: bars, 3: bars}, bars, 0)
 		c.Manifest.Costs.FundingApr = 50
 		c.Manifest.Portfolio.ShortNotional = short
 		result, err := Run(context.Background(), c, nil, nil)

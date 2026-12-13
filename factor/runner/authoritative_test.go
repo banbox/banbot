@@ -15,7 +15,7 @@ import (
 )
 
 func TestAuthoritativeFundingUsesActualCashAndStableIdentity(t *testing.T) {
-	c := paperConfig(t, archiveConfig(t, false))
+	c := paperConfig(t, ArchiveConfig(t, false))
 	sink, done, err := NewPaperSink(context.Background(), c)
 	if err != nil {
 		t.Fatal(err)
@@ -51,7 +51,7 @@ func TestAuthoritativeFundingUsesActualCashAndStableIdentity(t *testing.T) {
 }
 
 func TestLiveFundingSourceAlsoFeedsFactorFields(t *testing.T) {
-	c := paperConfig(t, archiveConfig(t, false))
+	c := paperConfig(t, ArchiveConfig(t, false))
 	c.FundingSource = "funding"
 	c.Manifest.Costs.FundingPolicy = "required-stream"
 	plan, err := fcore.New().Add("signal", fcore.Field("funding", "signal", "event")).Compile()
@@ -82,7 +82,7 @@ func TestLiveFundingSourceAlsoFeedsFactorFields(t *testing.T) {
 }
 
 func TestAccountSinkFetchedQuoteUsesCompletionClockAndMidpointSizing(t *testing.T) {
-	c := paperConfig(t, archiveConfig(t, false))
+	c := paperConfig(t, ArchiveConfig(t, false))
 	sink, done, err := NewPaperSink(context.Background(), c)
 	if err != nil {
 		t.Fatal(err)

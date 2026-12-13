@@ -20,7 +20,7 @@ func TestLifecycleReplayAllBuiltinModes(t *testing.T) {
 		{Mode: "target-step", Alpha: .5},
 	} {
 		t.Run(transition.Mode+transition.Basis+transition.Startup, func(t *testing.T) {
-			c := archiveConfig(t, false)
+			c := ArchiveConfig(t, false)
 			c.Manifest.Portfolio.Policy = "lifecycle-v1"
 			c.Manifest.Portfolio.LongNotional = 1
 			c.Manifest.Portfolio.ShortNotional = 0
@@ -42,17 +42,17 @@ func TestLifecycleReplayAllBuiltinModes(t *testing.T) {
 }
 
 func TestLifecycleRefusesOutputLosingQuantityFacts(t *testing.T) {
-	c := archiveConfig(t, false)
+	c := ArchiveConfig(t, false)
 	c.Manifest.Portfolio.Policy = "lifecycle-v1"
 	c.Manifest.Portfolio.Transition = &fportfolio.TransitionConfig{Mode: "cohort", PeriodBars: 2}
-	_, err := Run(context.Background(), c, nil, &capture{targets: map[int64]map[int32]float64{}})
+	_, err := Run(context.Background(), c, nil, &Capture{Targets: map[int64]map[int32]float64{}})
 	if err == nil || !strings.Contains(err.Error(), "output does not support quantity") {
 		t.Fatalf("quantity silently converted: %v", err)
 	}
 }
 
 func TestLifecycleAssetOverridesUseDataSymbols(t *testing.T) {
-	c := paperConfig(t, archiveConfig(t, false))
+	c := paperConfig(t, ArchiveConfig(t, false))
 	c.Manifest.Portfolio.Policy = "lifecycle-v1"
 	for sid, instrument := range c.Execution.Instruments {
 		instrument.ID = "venue-" + instrument.ID
@@ -93,7 +93,7 @@ func TestCustomPolicyAndQuantilesDoNotRequireLegacyK(t *testing.T) {
 	}
 	for _, name := range []string{"lifecycle-v1", custom} {
 		t.Run(name, func(t *testing.T) {
-			c := archiveConfig(t, false)
+			c := ArchiveConfig(t, false)
 			c.Registry = rg
 			c.Manifest.Portfolio.Policy = name
 			c.Manifest.Portfolio.K = 0

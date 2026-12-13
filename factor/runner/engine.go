@@ -13,8 +13,10 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/ledger"
+	faccount "github.com/banbox/banbot/factor/account"
 	"github.com/banbox/banbot/factor/backtest"
 	fcore "github.com/banbox/banbot/factor/core"
+	finput "github.com/banbox/banbot/factor/input"
 	finputs "github.com/banbox/banbot/factor/inputs"
 	fportfolio "github.com/banbox/banbot/factor/portfolio"
 	"github.com/banbox/banbot/factor/research"
@@ -42,7 +44,7 @@ type replayRun struct {
 	out    Output
 	result Result
 
-	inputDigest       *inputDigester
+	inputDigest       *finput.InputDigester
 	incompleteIndexes map[fcore.StreamKey]int
 	plan              *fcore.Plan
 	combo             research.ComboSpec
@@ -74,9 +76,9 @@ type replayRun struct {
 
 // round is the per-batch scratch shared by the stages of one replay round.
 type round struct {
-	input           HistoricalInput
-	chunk           Chunk
-	batch           HistoricalBatch
+	input           finput.HistoricalInput
+	chunk           finput.Chunk
+	batch           finput.HistoricalBatch
 	now, sourceGrid int64
 	grid            int64
 	warming         bool
@@ -94,7 +96,7 @@ func newReplayRun(c Config, sink Sink, out Output) *replayRun {
 	rt.result.Engine, rt.result.StrategyID, rt.result.AccountID = "factor", c.StrategyID, c.AccountID
 	rt.c.Snapshot = fcore.CloneSnapshotSpec(rt.c.Snapshot)
 	rt.c.Snapshot.TrackedQuotesOnly = true
-	rt.inputDigest = newInputDigester(c.HistoricalInput != nil && c.ObserveBatch == nil)
+	rt.inputDigest = finput.NewInputDigester(c.HistoricalInput != nil && c.ObserveBatch == nil)
 	rt.incompleteIndexes = make(map[fcore.StreamKey]int)
 	rt.terminalSIDs = map[int32]bool{}
 	rt.quotes = map[int32]backtest.Quote{}
@@ -166,7 +168,7 @@ func (rt *replayRun) finalize(runErr error) error {
 			}
 		}
 	}
-	if paper, ok := rt.sink.(*AccountSink); ok && paper.Paper != nil {
+	if paper, ok := rt.sink.(*faccount.AccountSink); ok && paper.Paper != nil {
 		rt.result.AccountFills = paper.Paper.Metrics().Fills
 		rt.result.Fills = paper.Paper.StrategyFillCount(ledger.StrategyID(rt.c.StrategyID))
 	}
@@ -315,7 +317,7 @@ func (rt *replayRun) buildAccounting() (err error) {
 		if err != nil {
 			return err
 		}
-		rt.book.SetSpotSIDs(rt.c.spotSIDList()...)
+		rt.book.SetSpotSIDs(rt.c.SpotSIDList()...)
 		if !isStreamFundingPolicy(rt.c.Manifest.Costs.FundingPolicy) {
 			rt.book.SetFundingApr(rt.c.Manifest.Costs.FundingApr)
 		}
@@ -344,7 +346,7 @@ func (rt *replayRun) buildAccounting() (err error) {
 			if rt.book != nil {
 				rt.book.SetDriftThreshold(d)
 			}
-			if account, ok := rt.sink.(*AccountSink); ok {
+			if account, ok := rt.sink.(*faccount.AccountSink); ok {
 				account.DriftThreshold = d
 			}
 		}
@@ -465,12 +467,12 @@ func (rt *replayRun) settleLabels(now int64) error {
 }
 
 // replayChunk opens one archive chunk and runs its rounds.
-func (rt *replayRun) replayChunk(ctx context.Context, chunk Chunk) (err error) {
-	var input HistoricalInput
+func (rt *replayRun) replayChunk(ctx context.Context, chunk finput.Chunk) (err error) {
+	var input finput.HistoricalInput
 	if rt.c.HistoricalInput != nil {
 		input, err = rt.c.HistoricalInput.Open(ctx, rt.c.InputRules(), chunk)
 	} else {
-		input, err = openArchiveInput(ctx, rt.c.InputRules(), chunk)
+		input, err = finput.OpenArchiveInput(ctx, rt.c.InputRules(), chunk)
 	}
 	if err != nil {
 		return err
@@ -486,7 +488,7 @@ func (rt *replayRun) replayChunk(ctx context.Context, chunk Chunk) (err error) {
 			sharer.ShareBatchRecords()
 		}
 	}
-	driver := newReplayInput(input, rt.c.InputRules(), chunk)
+	driver := finput.NewReplayInput(input, rt.c.InputRules(), chunk)
 	for {
 		batch, nextErr := driver.Next(ctx)
 		if errors.Is(nextErr, io.EOF) {
@@ -601,7 +603,7 @@ func (rt *replayRun) feed(ctx context.Context, rd *round) (err error) {
 	return nil
 }
 
-func (rt *replayRun) feedPrices(ctx context.Context, batch HistoricalBatch, now int64, warming bool) (err error) {
+func (rt *replayRun) feedPrices(ctx context.Context, batch finput.HistoricalBatch, now int64, warming bool) (err error) {
 	for _, r := range batch.Records {
 		if r.Series.Source == rt.c.Prices.Source && r.Series.TimeFrame == rt.c.Prices.TimeFrame {
 			if r.EventTime > now || r.AvailableAt > now || r.IngestedAt > now {
@@ -644,7 +646,7 @@ func (rt *replayRun) feedPrices(ctx context.Context, batch HistoricalBatch, now 
 	return nil
 }
 
-func (rt *replayRun) feedFunding(ctx context.Context, batch HistoricalBatch, now int64, warming bool) (err error) {
+func (rt *replayRun) feedFunding(ctx context.Context, batch finput.HistoricalBatch, now int64, warming bool) (err error) {
 	for _, r := range batch.Records {
 		if r.Series.Source == rt.c.FundingSource && isStreamFundingPolicy(rt.c.Manifest.Costs.FundingPolicy) {
 			if rt.c.isSpotSID(r.Series.Sid) {
@@ -661,7 +663,7 @@ func (rt *replayRun) feedFunding(ctx context.Context, batch HistoricalBatch, now
 			if observer, ok := rt.sink.(FundingObserver); ok && !warming {
 				skipFlatUnmarked := false
 				if rt.c.HistoricalInput != nil || rt.c.Manifest.Costs.FundingPolicy == "storage" {
-					if accSink, isAcc := rt.sink.(*AccountSink); isAcc {
+					if accSink, isAcc := rt.sink.(*faccount.AccountSink); isAcc {
 						ready, readyErr := accSink.HasMarkOrActiveExposure(ctx, r.Series.Sid)
 						if readyErr != nil {
 							return readyErr
@@ -688,13 +690,13 @@ func (rt *replayRun) feedFunding(ctx context.Context, batch HistoricalBatch, now
 	return nil
 }
 
-func (rt *replayRun) feedSettlements(ctx context.Context, batch HistoricalBatch, now int64, warming bool) (err error) {
+func (rt *replayRun) feedSettlements(ctx context.Context, batch finput.HistoricalBatch, now int64, warming bool) (err error) {
 	if rt.c.TerminalSettlementSource != "" && !warming {
 		for _, r := range batch.Records {
 			if r.Series.Source != rt.c.TerminalSettlementSource {
 				continue
 			}
-			e, parseErr := terminalRecord(r, now)
+			e, parseErr := faccount.TerminalRecord(r, now)
 			if parseErr != nil {
 				return parseErr
 			}
@@ -1494,7 +1496,7 @@ func (rt *replayRun) finalizeResult(ctx context.Context) (err error) {
 			return err
 		}
 	}
-	if account, ok := rt.sink.(*AccountSink); ok {
+	if account, ok := rt.sink.(*faccount.AccountSink); ok {
 		snapshot, snapshotErr := account.Account.Snapshot(ctx)
 		if snapshotErr != nil {
 			return snapshotErr

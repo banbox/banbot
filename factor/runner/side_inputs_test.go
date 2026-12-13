@@ -101,7 +101,7 @@ func finPlan(t testing.TB) *fcore.Plan {
 // finArchiveConfig is the archive replay with a fundamentals score: every instrument has an old report and
 // publishes a new one somewhere inside the replayed day.
 func finArchiveConfig(t *testing.T) (Config, *memoryFin) {
-	c := archiveConfig(t, false)
+	c := ArchiveConfig(t, false)
 	c.Plan = finPlan(t)
 	c.Combo = research.ComboSpec{Method: research.Fixed, Columns: []string{"quality"}, Weights: map[string]float64{"quality": 1}}
 	db := &memoryFin{rows: map[string][]*orm.FinRow{}}
@@ -115,11 +115,11 @@ func finArchiveConfig(t *testing.T) (Config, *memoryFin) {
 
 func TestReplayReadsFundamentalsPointInTime(t *testing.T) {
 	c, db := finArchiveConfig(t)
-	if _, err := Run(context.Background(), c, nil, &capture{targets: map[int64]map[int32]float64{}}); err == nil {
+	if _, err := Run(context.Background(), c, nil, &Capture{Targets: map[int64]map[int32]float64{}}); err == nil {
 		t.Fatal("a plan reading fundamentals must not run without a source or a loader")
 	}
 	c.FinLoader = NewOrmFin(db)
-	loaded := &capture{targets: map[int64]map[int32]float64{}}
+	loaded := &Capture{Targets: map[int64]map[int32]float64{}}
 	result, err := Run(context.Background(), c, nil, loaded)
 	if err != nil {
 		t.Fatal(err)
@@ -127,11 +127,11 @@ func TestReplayReadsFundamentalsPointInTime(t *testing.T) {
 	if len(db.loads) != 1 || db.loads[0].Statement != orm.FinIncome || len(db.loads[0].Sids) != 24 || db.loads[0].FromMS != sideHour || db.loads[0].ToMS != 28*sideHour+2 || !reflect.DeepEqual(db.loads[0].Fields, []string{"net_income"}) {
 		t.Fatalf("the replay loads each view once for its window: %+v", db.loads)
 	}
-	if result.Decisions != 28 || len(loaded.targets) == 0 {
-		t.Fatalf("decisions %d targets %d", result.Decisions, len(loaded.targets))
+	if result.Decisions != 28 || len(loaded.Targets) == 0 {
+		t.Fatalf("decisions %d targets %d", result.Decisions, len(loaded.Targets))
 	}
 	distinct := map[string]bool{}
-	for _, targets := range loaded.targets {
+	for _, targets := range loaded.Targets {
 		distinct[reflect.ValueOf(targets).String()+sprintTargets(targets)] = true
 	}
 	if len(distinct) < 5 {
@@ -145,12 +145,12 @@ func TestReplayReadsFundamentalsPointInTime(t *testing.T) {
 	}
 	fixed := c
 	fixed.FinLoader, fixed.Fin = nil, set
-	preset := &capture{targets: map[int64]map[int32]float64{}}
+	preset := &Capture{Targets: map[int64]map[int32]float64{}}
 	other, err := Run(context.Background(), fixed, nil, preset)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(loaded.targets, preset.targets) || other.StrategyHash != result.StrategyHash {
+	if !reflect.DeepEqual(loaded.Targets, preset.Targets) || other.StrategyHash != result.StrategyHash {
 		t.Fatal("a preset source and the loader must give the same replay")
 	}
 
@@ -160,11 +160,11 @@ func TestReplayReadsFundamentalsPointInTime(t *testing.T) {
 	dsl.Expressions = &expr.Spec{SchemaVersion: 1, TimeFrame: "1h", Bindings: map[string]expr.Binding{"kline": {Source: "kline", TimeFrame: "1h"}},
 		Outputs: map[string]string{"quality": "cs.zscore(fin_income.net_income)", "price": "kline.close"},
 		Combine: research.ComboSpec{Method: research.Fixed, Weights: map[string]float64{"quality": 1, "price": 0}}}
-	fromText := &capture{targets: map[int64]map[int32]float64{}}
+	fromText := &Capture{Targets: map[int64]map[int32]float64{}}
 	if _, err = Run(context.Background(), dsl, nil, fromText); err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(loaded.targets, fromText.targets) {
+	if !reflect.DeepEqual(loaded.Targets, fromText.Targets) {
 		t.Fatal("expression replay differs from the Go plan")
 	}
 
@@ -174,13 +174,13 @@ func TestReplayReadsFundamentalsPointInTime(t *testing.T) {
 		db.add(sid, cut+int64(sid)*60_000, time.Date(1969, 9, 30, 0, 0, 0, 0, time.UTC).UnixMilli(), float64(100-sid*9))
 	}
 	db.loads = nil
-	later := &capture{targets: map[int64]map[int32]float64{}}
+	later := &Capture{Targets: map[int64]map[int32]float64{}}
 	if _, err = Run(context.Background(), c, nil, later); err != nil {
 		t.Fatal(err)
 	}
 	changed := false
-	for at, targets := range loaded.targets {
-		same := reflect.DeepEqual(targets, later.targets[at])
+	for at, targets := range loaded.Targets {
+		same := reflect.DeepEqual(targets, later.Targets[at])
 		if at <= cut+sideHour/2 && !same {
 			t.Fatalf("decision at %d changed by rows published after %d", at, cut)
 		}
@@ -191,7 +191,7 @@ func TestReplayReadsFundamentalsPointInTime(t *testing.T) {
 	}
 
 	db.fail = true
-	if _, err = Run(context.Background(), c, nil, &capture{targets: map[int64]map[int32]float64{}}); err == nil {
+	if _, err = Run(context.Background(), c, nil, &Capture{Targets: map[int64]map[int32]float64{}}); err == nil {
 		t.Fatal("a loader failure must fail the run")
 	}
 	feed := NewOrmFin(db)
@@ -221,7 +221,7 @@ func sprintTargets(targets map[int32]float64) string {
 }
 
 func TestReplayMembershipUniverse(t *testing.T) {
-	c := archiveConfig(t, false)
+	c := ArchiveConfig(t, false)
 	index := orm.IndexGroup("TESTIDX")
 	halted := orm.FlagGroup("halted")
 	// The book is first built at 25h. One constituent joins at 26h, one leaves at 27h, one is flagged from 27h.
@@ -235,40 +235,40 @@ func TestReplayMembershipUniverse(t *testing.T) {
 	}
 	c.Snapshot.Universe.Static = false
 	c.RollingUniverse = &finputs.RollingUniverseConfig{Group: index, ExcludeGroups: []string{halted}}
-	if _, err := Run(context.Background(), c, nil, &capture{targets: map[int64]map[int32]float64{}}); err == nil {
+	if _, err := Run(context.Background(), c, nil, &Capture{Targets: map[int64]map[int32]float64{}}); err == nil {
 		t.Fatal("a membership universe needs a membership input")
 	}
 	members := orm.NewMembershipIndex(rows)
 	c.Membership = members
-	out := &capture{targets: map[int64]map[int32]float64{}}
+	out := &Capture{Targets: map[int64]map[int32]float64{}}
 	result, err := Run(context.Background(), c, nil, out)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.UniverseNominal != 24 || len(out.targets) != 4 {
-		t.Fatalf("nominal %d, %d target sets", result.UniverseNominal, len(out.targets))
+	if result.UniverseNominal != 24 || len(out.Targets) != 4 {
+		t.Fatalf("nominal %d, %d target sets", result.UniverseNominal, len(out.Targets))
 	}
-	for at, targets := range out.targets {
+	for at, targets := range out.Targets {
 		for sid := range targets {
 			if !members.Contains(index, sid, at) || members.Contains(halted, sid, at) {
 				t.Fatalf("decision at %dh holds sid %d outside the point-in-time universe", at/sideHour, sid)
 			}
 		}
 	}
-	held := func(hour int64, sid int32) bool { _, ok := out.targets[hour*sideHour][sid]; return ok }
+	held := func(hour int64, sid int32) bool { _, ok := out.Targets[hour*sideHour][sid]; return ok }
 	if held(25, 20) || !held(26, 20) {
-		t.Fatalf("the joiner enters at its start: %v", out.targets)
+		t.Fatalf("the joiner enters at its start: %v", out.Targets)
 	}
 	if !held(25, 8) || !held(26, 8) || held(27, 8) || held(28, 8) {
-		t.Fatalf("the leaver is dropped at its end: %v", out.targets)
+		t.Fatalf("the leaver is dropped at its end: %v", out.Targets)
 	}
 	if !held(26, 4) || held(27, 4) {
-		t.Fatalf("a flagged constituent is excluded while flagged: %v", out.targets)
+		t.Fatalf("a flagged constituent is excluded while flagged: %v", out.Targets)
 	}
 }
 
 func TestLiveRefreshFundamentalsSwapsAtomically(t *testing.T) {
-	c := archiveConfig(t, false)
+	c := ArchiveConfig(t, false)
 	c.Manifest.Costs.FundingPolicy = "explicit-zero"
 	c.Manifest.Portfolio.K = 1
 	sids := []int32{1, 2, 3, 4}
@@ -283,7 +283,7 @@ func TestLiveRefreshFundamentalsSwapsAtomically(t *testing.T) {
 	}
 	c.FinLoader = NewOrmFin(db)
 	now := sideHour + 2
-	out := &capture{targets: map[int64]map[int32]float64{}}
+	out := &Capture{Targets: map[int64]map[int32]float64{}}
 	live, err := NewLive(c, &scopedQuoteSink{}, func() int64 { return now }, out)
 	if err != nil {
 		t.Fatal(err)
@@ -305,13 +305,13 @@ func TestLiveRefreshFundamentalsSwapsAtomically(t *testing.T) {
 			t.Fatal(err)
 		}
 		var latest int64
-		for at := range out.targets {
+		for at := range out.Targets {
 			latest = max(latest, at)
 		}
 		if latest < bar*sideHour {
 			t.Fatalf("no decision for bar %d", bar)
 		}
-		return out.targets[latest]
+		return out.Targets[latest]
 	}
 	first := decide(1)
 	if first[4] <= 0 || first[1] >= 0 {

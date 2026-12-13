@@ -5,7 +5,7 @@ import (
 	"errors"
 	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/ledger"
-	"github.com/banbox/banbot/factor/runner"
+	faccount "github.com/banbox/banbot/factor/account"
 	"testing"
 	"time"
 )
@@ -89,7 +89,7 @@ func TestSharedAccountCloseCancelsPrivateSetupBeforeMutexWait(t *testing.T) {
 
 func TestSharedAcceptedReportsSurviveStartupCallerAndBorrowerStop(t *testing.T) {
 	var adapter *reportRuntimeAdapter
-	f := newSharedTriggerFixtureWithAdapter(t, func(p *runner.PaperAdapter) ledger.ExecutionAdapter {
+	f := newSharedTriggerFixtureWithAdapter(t, func(p *faccount.PaperAdapter) ledger.ExecutionAdapter {
 		adapter = &reportRuntimeAdapter{PaperAdapter: p, input: make(chan account.BanexgStreamReport, 4), joined: make(chan struct{})}
 		return adapter
 	})

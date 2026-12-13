@@ -9,7 +9,7 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
-	"github.com/banbox/banbot/factor/runner"
+	faccount "github.com/banbox/banbot/factor/account"
 	"github.com/banbox/banbot/strat"
 )
 
@@ -30,7 +30,7 @@ func (a *sharedModeTraceAdapter) Query(ctx context.Context, client, id string) (
 
 func TestSharedIndependentPendingLotRevokesExchangeLimit(t *testing.T) {
 	var trace *sharedModeTraceAdapter
-	f := newSharedTriggerFixtureWithAdapter(t, func(adapter *runner.PaperAdapter) ledger.ExecutionAdapter {
+	f := newSharedTriggerFixtureWithAdapter(t, func(adapter *faccount.PaperAdapter) ledger.ExecutionAdapter {
 		trace = &sharedModeTraceAdapter{ExecutionAdapter: adapter}
 		return trace
 	})

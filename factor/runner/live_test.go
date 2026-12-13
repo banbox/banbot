@@ -13,13 +13,13 @@ import (
 	"testing"
 )
 
-type liveSink struct {
+type LiveSink struct {
 	targets []*fportfolio.TargetPortfolio
 	at      []int64
 }
 
 type scopedQuoteSink struct {
-	liveSink
+	LiveSink
 	quoted   []int32
 	navCalls int
 }
@@ -35,7 +35,7 @@ func (s *scopedQuoteSink) ObserveQuote(_ context.Context, sid int32, _ backtest.
 }
 
 func TestLiveReferencePriceRowsFeedDAGWithoutExecutionQuote(t *testing.T) {
-	c := archiveConfig(t, false)
+	c := ArchiveConfig(t, false)
 	c.Manifest.Costs.FundingPolicy = "explicit-zero"
 	c.Snapshot.Universe = fcore.Universe{Version: "scoped", Static: true, Investable: []int32{2}, Tradable: []int32{2}, Tracked: []int32{1}, Reference: []int32{3}, Evaluation: []int32{4}}
 	c.Snapshot.SIDMap[4] = "asset-4"
@@ -79,7 +79,7 @@ func TestLiveEvaluationOnlyRowsDoNotChangeTradingReadinessOrTargets(t *testing.T
 	var baseline map[int32]float64
 	for _, mode := range []string{"absent", "current", "future"} {
 		t.Run(mode, func(t *testing.T) {
-			c := archiveConfig(t, false)
+			c := ArchiveConfig(t, false)
 			c.Manifest.Costs.FundingPolicy = "explicit-zero"
 			c.Manifest.Portfolio.K = 1
 			c.Snapshot.Universe = fcore.Universe{Version: "scoped", Static: true, Investable: []int32{1, 2}, Tradable: []int32{1, 2}, Tracked: []int32{1, 2}, Reference: []int32{3}, Evaluation: []int32{4}}
@@ -151,14 +151,14 @@ func TestLiveEvaluationOnlyRowsDoNotChangeTradingReadinessOrTargets(t *testing.T
 	}
 }
 
-func (s *liveSink) StrategyNAV(context.Context, int64) (float64, error) { return 10000, nil }
-func (s *liveSink) ProcessSnapshot(_ context.Context, p *fportfolio.TargetPortfolio, _ map[int32]backtest.Quote, at int64) error {
+func (s *LiveSink) StrategyNAV(context.Context, int64) (float64, error) { return 10000, nil }
+func (s *LiveSink) ProcessSnapshot(_ context.Context, p *fportfolio.TargetPortfolio, _ map[int32]backtest.Quote, at int64) error {
 	s.targets = append(s.targets, p)
 	s.at = append(s.at, at)
 	return nil
 }
 func TestLiveDelayedBarrierAndStrictAfterCompletion(t *testing.T) {
-	c := archiveConfig(t, false)
+	c := ArchiveConfig(t, false)
 	c.Manifest.Costs.FundingPolicy = "explicit-zero"
 	c.Manifest.Portfolio.K = 1
 	u := &c.Snapshot.Universe
@@ -174,7 +174,7 @@ func TestLiveDelayedBarrierAndStrictAfterCompletion(t *testing.T) {
 	c.Plan = plan
 	c.Combo = research.ComboSpec{Method: research.Fixed, Columns: []string{"close"}, Weights: map[string]float64{"close": 1}}
 	clock := int64(3600002)
-	sink := &liveSink{}
+	sink := &LiveSink{}
 	live, err := NewLive(c, sink, func() int64 { return clock }, nil)
 	if err != nil {
 		t.Fatal(err)

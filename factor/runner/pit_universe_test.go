@@ -8,19 +8,20 @@ import (
 
 	"github.com/banbox/banbot/factor/backtest"
 	fcore "github.com/banbox/banbot/factor/core"
+	finput "github.com/banbox/banbot/factor/input"
 	"github.com/banbox/banbot/factor/research"
 	fstore "github.com/banbox/banbot/factor/store"
 	"github.com/banbox/banbot/orm"
 )
 
 type navCapture struct {
-	capture
+	Capture
 	navs []float64
 }
 
 func (o *navCapture) Nav(s backtest.State, _ int64) error { o.navs = append(o.navs, s.NAV); return nil }
 
-func pitConfig(t *testing.T, lastBar map[int32]int64, bars int64, minRatio float64) Config {
+func PitConfig(t *testing.T, lastBar map[int32]int64, bars int64, minRatio float64) Config {
 	t.Helper()
 	return pitConfigFrom(t, nil, lastBar, bars, minRatio)
 }
@@ -34,7 +35,7 @@ func pitConfigFrom(t *testing.T, firstBar, lastBar map[int32]int64, bars int64, 
 // pitConfigFn is pitConfig with an arbitrary per-instrument presence function (late listing, delisting, holes).
 func pitConfigFn(t *testing.T, present func(sid int32, bar int64) bool, bars int64, minRatio float64) Config {
 	t.Helper()
-	c := archiveConfig(t, false)
+	c := ArchiveConfig(t, false)
 	c.Mode = Weights
 	c.Manifest.Costs.FundingPolicy = "explicit-zero"
 	c.Manifest.Portfolio.K = 1
@@ -79,7 +80,7 @@ func pitConfigFn(t *testing.T, present func(sid int32, bar int64) bool, bars int
 	if _, err = store.Export(path); err != nil {
 		t.Fatal(err)
 	}
-	c.Chunks = []Chunk{{Path: path, From: hour, To: bars*hour + 2}}
+	c.Chunks = []finput.Chunk{{Path: path, From: hour, To: bars*hour + 2}}
 	return c
 }
 
@@ -87,8 +88,8 @@ func pitConfigFn(t *testing.T, present func(sid int32, bar int64) bool, bars int
 // NAV stays continuous, the dead position is closed at its last mark (cost only) and the drops are counted.
 func TestPITUniverseDropsDelistedInstrumentAndContinues(t *testing.T) {
 	const bars = 14
-	c := pitConfig(t, map[int32]int64{1: bars, 2: bars, 3: 6}, bars, 0)
-	out := &navCapture{capture: capture{targets: map[int64]map[int32]float64{}}}
+	c := PitConfig(t, map[int32]int64{1: bars, 2: bars, 3: 6}, bars, 0)
+	out := &navCapture{Capture: Capture{Targets: map[int64]map[int32]float64{}}}
 	result, err := Run(context.Background(), c, nil, out)
 	if err != nil {
 		t.Fatal(err)
@@ -106,7 +107,7 @@ func TestPITUniverseDropsDelistedInstrumentAndContinues(t *testing.T) {
 		t.Fatalf("drop log: %+v", result.UniverseDropLog)
 	}
 	// weights of SID 3 are zero from the first dropped decision on
-	for at, w := range out.targets {
+	for at, w := range out.Targets {
 		if at > 8*3600000 {
 			if _, ok := w[3]; ok {
 				t.Fatalf("dropped instrument still targeted at %d: %v", at, w)
@@ -131,7 +132,7 @@ func TestPITUniverseDropsDelistedInstrumentAndContinues(t *testing.T) {
 // With PIT disabled (ratio < 0) the old behaviour stays: every decision after the data end is skipped.
 func TestPITUniverseDisabledKeepsSkippingDecisions(t *testing.T) {
 	const bars = 14
-	c := pitConfig(t, map[int32]int64{1: bars, 2: bars, 3: 6}, bars, -1)
+	c := PitConfig(t, map[int32]int64{1: bars, 2: bars, 3: 6}, bars, -1)
 	result, err := Run(context.Background(), c, nil, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -144,7 +145,7 @@ func TestPITUniverseDisabledKeepsSkippingDecisions(t *testing.T) {
 // Too few remaining names (here 1 of 3 < 50%): the decision is still skipped and counted as incomplete.
 func TestPITUniverseRefusesTooSmallRemainder(t *testing.T) {
 	const bars = 14
-	c := pitConfig(t, map[int32]int64{1: bars, 2: 6, 3: 6}, bars, 0)
+	c := PitConfig(t, map[int32]int64{1: bars, 2: 6, 3: 6}, bars, 0)
 	result, err := Run(context.Background(), c, nil, nil)
 	if err != nil {
 		t.Fatal(err)

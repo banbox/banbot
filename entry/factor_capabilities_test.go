@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/execution/venue"
+	faccount "github.com/banbox/banbot/factor/account"
 	"github.com/banbox/banbot/factor/runner"
 	fstore "github.com/banbox/banbot/factor/store"
 	"gopkg.in/yaml.v3"
@@ -156,7 +157,7 @@ func TestYAMLSourceEventClockUsesExplicitIrregularStream(t *testing.T) {
 }
 
 func TestYAMLNestedOptionDecoderPreservesExplicitContract(t *testing.T) {
-	var c runner.ExecutionConfig
+	var c faccount.ExecutionConfig
 	err := decodeFactorFields(map[string]any{"instruments": map[int]any{1: map[string]any{"option": map[string]any{"strike": "123.45"}}}}, &c)
 	if err != nil {
 		t.Fatal(err)

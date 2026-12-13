@@ -11,7 +11,7 @@ import (
 )
 
 func TestLiveComputationGroupReleasesJoinedGenerationsAndKeepsOtherBorrowers(t *testing.T) {
-	c := archiveConfig(t, false)
+	c := ArchiveConfig(t, false)
 	c.Manifest.Costs.FundingPolicy = "explicit-zero"
 	c.Manifest.Portfolio.K = 1
 	c.Snapshot.Universe = fcore.Universe{Version: "lifecycle", Static: true, Investable: []int32{1, 2}, Reference: []int32{1, 2}, Tradable: []int32{1, 2}}
@@ -20,7 +20,7 @@ func TestLiveComputationGroupReleasesJoinedGenerationsAndKeepsOtherBorrowers(t *
 	const grid int64 = 3600000
 	newLive := func() *Live {
 		t.Helper()
-		live, err := NewLive(c, &liveSink{}, func() int64 { return grid + 1 }, nil)
+		live, err := NewLive(c, &LiveSink{}, func() int64 { return grid + 1 }, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -64,12 +64,12 @@ func TestLiveComputationGroupReleasesJoinedGenerationsAndKeepsOtherBorrowers(t *
 }
 
 func TestLiveComputationBorrowRemainsOwnedUntilActualJoin(t *testing.T) {
-	c := archiveConfig(t, false)
+	c := ArchiveConfig(t, false)
 	c.Manifest.Costs.FundingPolicy = "explicit-zero"
 	c.Manifest.Portfolio.K = 1
 	c.ComputationGroup = NewComputationGroup()
 	c.ComputationContext = ComputationContext{DataNamespace: "fixture", ClockDomain: "clock", SamplingIdentity: "closed-hour"}
-	live, err := NewLive(c, &liveSink{}, func() int64 { return 3600001 }, nil)
+	live, err := NewLive(c, &LiveSink{}, func() int64 { return 3600001 }, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

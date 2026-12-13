@@ -13,6 +13,7 @@ import (
 	"github.com/banbox/banbot/core"
 	datasource "github.com/banbox/banbot/data/source"
 	fcore "github.com/banbox/banbot/factor/core"
+	finput "github.com/banbox/banbot/factor/input"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/rtenv"
@@ -198,7 +199,7 @@ func TestStorageEntryAssemblyPagesTypedRowsAndExtendsActualTSNeeds(t *testing.T)
 		return plan.Bootstrap(ctx, orm.NewSeriesRepo(nil))
 	}
 	gotTS := false
-	prepared[0].ObserveBatch = func(_ context.Context, b runner.HistoricalBatch) error {
+	prepared[0].ObserveBatch = func(_ context.Context, b finput.HistoricalBatch) error {
 		for _, r := range b.Records {
 			if r.Series.Source == "ts_only" {
 				gotTS = true

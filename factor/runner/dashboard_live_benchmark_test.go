@@ -23,7 +23,7 @@ func (dashboardBenchSink) ProcessSnapshot(context.Context, *fportfolio.TargetPor
 }
 
 func BenchmarkLiveFactorBarAndTick(b *testing.B) {
-	c := archiveConfig(b, false)
+	c := ArchiveConfig(b, false)
 	c.Manifest.Costs.FundingPolicy = "explicit-zero"
 	c.Manifest.Portfolio.K = 1
 	c.Snapshot.Universe = fcore.Universe{

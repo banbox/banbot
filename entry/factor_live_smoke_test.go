@@ -17,9 +17,9 @@ import (
 	ledgerpkg "github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/execution/venue"
 	"github.com/banbox/banbot/exg"
+	faccount "github.com/banbox/banbot/factor/account"
 	"github.com/banbox/banbot/factor/backtest"
 	fportfolio "github.com/banbox/banbot/factor/portfolio"
-	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/runtime"
 	"github.com/banbox/banexg"
 	"gopkg.in/yaml.v3"
@@ -202,8 +202,8 @@ func TestFactorLiveProductionSmoke(t *testing.T) {
 		t.Fatal("venue minimum cannot fit the 10 USDT smoke cap")
 	}
 	risk := ledgerpkg.PortfolioRisk{MarginRate: dnum.NewFromInt(1), MaxAccountMargin: dnum.NewFromInt(10), MaxVirtualGross: dnum.NewFromInt(20), StrategyGrossLimits: map[ledgerpkg.StrategyID]dnum.Dec{"smoke-long": dnum.NewFromInt(10), "smoke-short": dnum.NewFromInt(10)}}
-	makeSink := func(id string) *runner.AccountSink {
-		sink := &runner.AccountSink{Account: account, AccountID: accountName, StrategyID: id, Currency: "USDT", Instruments: map[int32]ledgerpkg.Instrument{1: unit}, Risk: risk, Clock: func() int64 { return time.Now().UnixMilli() }, VisibleQuote: func(ctx context.Context, id string, _ int64) (ledgerpkg.VisibleQuote, error) {
+	makeSink := func(id string) *faccount.AccountSink {
+		sink := &faccount.AccountSink{Account: account, AccountID: accountName, StrategyID: id, Currency: "USDT", Instruments: map[int32]ledgerpkg.Instrument{1: unit}, Risk: risk, Clock: func() int64 { return time.Now().UnixMilli() }, VisibleQuote: func(ctx context.Context, id string, _ int64) (ledgerpkg.VisibleQuote, error) {
 			return adapter.Observe(ctx, id)
 		}}
 		if err := sink.RegisterExecution(); err != nil {
@@ -213,7 +213,7 @@ func TestFactorLiveProductionSmoke(t *testing.T) {
 	}
 	long := makeSink("smoke-long")
 	short := makeSink("smoke-short")
-	apply := func(sink *runner.AccountSink, sequence uint64, steps int64) {
+	apply := func(sink *faccount.AccountSink, sequence uint64, steps int64) {
 		now := time.Now().UnixMilli()
 		quote, err := adapter.Observe(ctx, unit.ID)
 		if err != nil {

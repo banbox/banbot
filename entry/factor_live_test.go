@@ -23,8 +23,10 @@ import (
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/execution/store"
 	"github.com/banbox/banbot/execution/venue"
+	faccount "github.com/banbox/banbot/factor/account"
 	"github.com/banbox/banbot/factor/backtest"
 	fcore "github.com/banbox/banbot/factor/core"
+	finput "github.com/banbox/banbot/factor/input"
 	fportfolio "github.com/banbox/banbot/factor/portfolio"
 	"github.com/banbox/banbot/factor/research"
 	"github.com/banbox/banbot/factor/runner"
@@ -41,7 +43,7 @@ func TestFactorLiveUnsupportedBindingFailsClosedBeforeRuntimeIO(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), `binding "unsupported-binding" is not registered`) {
 		t.Fatalf("unsupported binding: %v", err)
 	}
-	err = validateFactorLiveConfig(runner.Config{Chunks: []runner.Chunk{{Path: "archive.gob"}}})
+	err = validateFactorLiveConfig(runner.Config{Chunks: []finput.Chunk{{Path: "archive.gob"}}})
 	if err == nil || !strings.Contains(err.Error(), "refuses archive") {
 		t.Fatalf("real archive execution admitted: %v", err)
 	}
@@ -60,7 +62,7 @@ func TestFactorLiveStaticPreflightRunsBeforeSessionAndFunding(t *testing.T) {
 	c := configs[0]
 	c.Mode = runner.Trade
 	c.Chunks = nil
-	c.Execution = runner.ExecutionConfig{StorePath: filepath.Join(dir, "ledger", "live.db"), SenderLeaseDir: filepath.Join(dir, "leases"), Instruments: map[int32]ledger.Instrument{}, MarginRate: dnum.RequireFromString("0.1"), MaxAccountMargin: dnum.NewFromInt(10000), MaxVirtualGross: dnum.NewFromInt(20000), StrategyGrossLimit: dnum.NewFromInt(10000)}
+	c.Execution = faccount.ExecutionConfig{StorePath: filepath.Join(dir, "ledger", "live.db"), SenderLeaseDir: filepath.Join(dir, "leases"), Instruments: map[int32]ledger.Instrument{}, MarginRate: dnum.RequireFromString("0.1"), MaxAccountMargin: dnum.NewFromInt(10000), MaxVirtualGross: dnum.NewFromInt(20000), StrategyGrossLimit: dnum.NewFromInt(10000)}
 	for sid, symbol := range c.Snapshot.SIDMap {
 		c.Execution.Instruments[sid] = ledger.Instrument{ID: symbol, Version: "v1", Valuation: "linear_perpetual", SettlementCurrency: "USD", QuantityStep: dnum.RequireFromString("0.01"), PriceTick: dnum.RequireFromString("0.01"), ContractSize: dnum.NewFromInt(1), MoneyScale: 8}
 	}

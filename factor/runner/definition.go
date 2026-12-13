@@ -68,7 +68,7 @@ func (rg *Registry) RegisterPortfolioFactory(name string, factory PortfolioFacto
 	return nil
 }
 
-func (rg *Registry) newPortfolioBuilder(name string, config Config) (PortfolioBuilder, bool, error) {
+func (rg *Registry) NewPortfolioBuilder(name string, config Config) (PortfolioBuilder, bool, error) {
 	factory, _ := rg.factories.Lookup(name)
 	builder := rg.portfolios.Get(name)
 	if factory.create != nil {
@@ -85,7 +85,7 @@ func (rg *Registry) newPortfolioBuilder(name string, config Config) (PortfolioBu
 	return builder, builder != nil, nil
 }
 
-func (rg *Registry) validatePortfolioBuilder(name string, config Config) (PortfolioBuilder, bool, error) {
+func (rg *Registry) ValidatePortfolioBuilder(name string, config Config) (PortfolioBuilder, bool, error) {
 	factory, _ := rg.factories.Lookup(name)
 	builder := rg.portfolios.Get(name)
 	if factory.create == nil {
@@ -107,7 +107,7 @@ func (rg *Registry) validatePortfolioBuilder(name string, config Config) (Portfo
 // Call after preflight and before borrowing accounts or opening execution
 // stores, and pass the returned Config through that run only.
 func PreparePortfolioConfig(c Config) (Config, error) {
-	c, err := resolveDecisionPortfolio(c)
+	c, err := ResolveDecisionPortfolio(c)
 	if err != nil {
 		return c, err
 	}
@@ -116,7 +116,7 @@ func PreparePortfolioConfig(c Config) (Config, error) {
 	}
 	name := c.Manifest.Portfolio.Builder
 	if c.PortfolioBuilder == nil && name != "" && name != "top-bottom-k-v1" {
-		c.PortfolioBuilder, _, err = c.registry().newPortfolioBuilder(name, c)
+		c.PortfolioBuilder, _, err = c.registry().NewPortfolioBuilder(name, c)
 	}
 	return c, err
 }
@@ -160,8 +160,8 @@ func (rg *Registry) RegisterDefinitionSpec(def defs.Definition[DefinitionBuilder
 			return err
 		}
 	}
-	if err := rg.definitions.Register(def); err != nil {
-		if _, exists := rg.definitions.Lookup(def.Name); exists {
+	if err := rg.Definitions.Register(def); err != nil {
+		if _, exists := rg.Definitions.Lookup(def.Name); exists {
 			return errors.New("runner: definition already registered")
 		}
 		return err
@@ -172,13 +172,13 @@ func (rg *Registry) RegisterDefinitionSpec(def defs.Definition[DefinitionBuilder
 // bindDefinitionBuilder makes `definition` use `builder` whenever the run does
 // not name a portfolio builder itself, so a strategy that ships its own
 // portfolio logic (for example RegisterPairs) needs only one name in YAML.
-func (rg *Registry) bindDefinitionBuilder(definition, builder string) {
+func (rg *Registry) BindDefinitionBuilder(definition, builder string) {
 	rg.mu.Lock()
 	defer rg.mu.Unlock()
 	rg.bound[definition] = builder
 }
 
-func (rg *Registry) boundDefinitionBuilder(definition string) string {
+func (rg *Registry) BoundDefinitionBuilder(definition string) string {
 	rg.mu.Lock()
 	defer rg.mu.Unlock()
 	return rg.bound[definition]
@@ -188,7 +188,7 @@ func (rg *Registry) definitionBuilder(name string) (DefinitionBuilder, bool) {
 	if name == "" {
 		name = "momentum-vol"
 	}
-	def, ok := rg.definitions.Lookup(name)
+	def, ok := rg.Definitions.Lookup(name)
 	return def.Build, ok
 }
 
@@ -198,7 +198,7 @@ func CompileDefinition(c Config) (*fcore.Plan, research.ComboSpec, error) { retu
 // DefinitionCatalog returns names from this registry's actual registrations.
 // Copies keep clients from mutating the registry and sorting stabilizes the UI.
 func (rg *Registry) DefinitionCatalog() (builders, portfolios []string) {
-	builders = rg.definitions.Names()
+	builders = rg.Definitions.Names()
 	portfolios = append(portfolios, "top-bottom-k-v1")
 	portfolios = append(portfolios, registry.Names(rg.portfolios)...)
 	portfolios = append(portfolios, registry.Names(rg.factories)...)
@@ -222,7 +222,7 @@ type Registration struct {
 }
 
 // declaredSchema probes build with default parameters and returns the parameters it reads.
-func declaredSchema[S any](build func(*Params) (S, error)) defs.Schema {
+func DeclaredSchema[S any](build func(*Params) (S, error)) defs.Schema {
 	p := Config{}.Params()
 	_, _ = build(p)
 	return p.Declared()
@@ -251,6 +251,6 @@ func (rg *Registry) Install(r Registration) error {
 	if err != nil {
 		return err
 	}
-	rg.bindDefinitionBuilder(r.Name, r.BuilderName)
+	rg.BindDefinitionBuilder(r.Name, r.BuilderName)
 	return nil
 }

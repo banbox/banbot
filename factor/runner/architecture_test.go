@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/store"
+	faccount "github.com/banbox/banbot/factor/account"
 	fcore "github.com/banbox/banbot/factor/core"
+	finput "github.com/banbox/banbot/factor/input"
 	fportfolio "github.com/banbox/banbot/factor/portfolio"
 	"github.com/banbox/banbot/factor/research"
 	fstore "github.com/banbox/banbot/factor/store"
@@ -44,7 +46,7 @@ func TestRegisteredDefinitionBypassesPreset(t *testing.T) {
 }
 
 func TestRegisteredPortfolioBuilderUsesActualManifest(t *testing.T) {
-	c := archiveConfig(t, false)
+	c := ArchiveConfig(t, false)
 	c.Mode = Research
 	c.Manifest.Costs.FundingPolicy = "explicit-zero"
 	name := fmt.Sprintf("single-long-%d", time.Now().UnixNano())
@@ -56,7 +58,7 @@ func TestRegisteredPortfolioBuilderUsesActualManifest(t *testing.T) {
 		t.Fatal(err)
 	}
 	c.Manifest.Portfolio = research.PortfolioDefinition{Builder: name, Mode: fportfolio.Full}
-	output := &capture{targets: map[int64]map[int32]float64{}}
+	output := &Capture{Targets: map[int64]map[int32]float64{}}
 	result, err := Run(context.Background(), c, nil, output)
 	if err != nil {
 		t.Fatal(err)
@@ -64,7 +66,7 @@ func TestRegisteredPortfolioBuilderUsesActualManifest(t *testing.T) {
 	if result.Manifest.Portfolio.Builder != name || result.Manifest.Portfolio.K != 0 || c.Snapshot.Universe.Investable[0] != 1 {
 		t.Fatal("custom builder identity or immutable universe changed")
 	}
-	for _, weights := range output.targets {
+	for _, weights := range output.Targets {
 		if len(weights) != 1 || weights[1] != .25 {
 			t.Fatalf("custom builder targets %v", weights)
 		}
@@ -72,7 +74,7 @@ func TestRegisteredPortfolioBuilderUsesActualManifest(t *testing.T) {
 }
 
 func TestRunManySharesActualComputationAndIsolatesConsumers(t *testing.T) {
-	c := archiveConfig(t, false)
+	c := ArchiveConfig(t, false)
 	c.Mode = Research
 	c.Manifest.Costs.FundingPolicy = "explicit-zero"
 	var calls atomic.Int64
@@ -94,7 +96,7 @@ func TestRunManySharesActualComputationAndIsolatesConsumers(t *testing.T) {
 	for i := range configs {
 		configs[i] = c
 		configs[i].StrategyID = fmt.Sprint("s", i)
-		outputs[i] = &capture{targets: map[int64]map[int32]float64{}}
+		outputs[i] = &Capture{Targets: map[int64]map[int32]float64{}}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -111,7 +113,7 @@ func TestRunManySharesActualComputationAndIsolatesConsumers(t *testing.T) {
 		}
 	}
 	for i := 1; i < 10; i++ {
-		if !reflect.DeepEqual(outputs[0].(*capture).targets, outputs[i].(*capture).targets) {
+		if !reflect.DeepEqual(outputs[0].(*Capture).Targets, outputs[i].(*Capture).Targets) {
 			t.Fatal("consumer portfolios differ")
 		}
 	}
@@ -142,19 +144,19 @@ func TestCanceledRunArtifactPreservesFailure(t *testing.T) {
 }
 
 type blockingDecisionOutput struct {
-	capture
+	Capture
 	entered, release chan struct{}
 }
 
 func (o *blockingDecisionOutput) Decision(f fcore.Frame, p *fportfolio.TargetPortfolio, d []fportfolio.Diagnostic) error {
 	close(o.entered)
 	<-o.release
-	return o.capture.Decision(f, p, d)
+	return o.Capture.Decision(f, p, d)
 }
 func TestLiveSlowWorkDoesNotHoldIntakeAndStopJoin(t *testing.T) {
 	for _, stage := range []string{"compute", "output"} {
 		t.Run(stage, func(t *testing.T) {
-			c := archiveConfig(t, false)
+			c := ArchiveConfig(t, false)
 			c.Manifest.Costs.FundingPolicy = "explicit-zero"
 			c.Manifest.Portfolio.K = 1
 			c.Snapshot.Universe = fcore.Universe{Version: "slow", Static: true, Investable: []int32{1, 2}, Reference: []int32{1, 2}, Tradable: []int32{1, 2}}
@@ -178,10 +180,10 @@ func TestLiveSlowWorkDoesNotHoldIntakeAndStopJoin(t *testing.T) {
 			c.Combo = research.ComboSpec{Method: research.Fixed, Columns: []string{"close"}, Weights: map[string]float64{"close": 1}}
 			var out Output
 			if stage == "output" {
-				out = &blockingDecisionOutput{capture: capture{targets: map[int64]map[int32]float64{}}, entered: entered, release: release}
+				out = &blockingDecisionOutput{Capture: Capture{Targets: map[int64]map[int32]float64{}}, entered: entered, release: release}
 			}
 			const grid int64 = 3600000
-			live, err := NewLive(c, &liveSink{}, func() int64 { return grid + 1 }, out)
+			live, err := NewLive(c, &LiveSink{}, func() int64 { return grid + 1 }, out)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -245,7 +247,7 @@ func TestLiveSlowWorkDoesNotHoldIntakeAndStopJoin(t *testing.T) {
 }
 
 func TestLiveCompatibleGroupSharesActualNodes(t *testing.T) {
-	c := archiveConfig(t, false)
+	c := ArchiveConfig(t, false)
 	c.Manifest.Costs.FundingPolicy = "explicit-zero"
 	c.Manifest.Portfolio.K = 1
 	c.Snapshot.Universe = fcore.Universe{Version: "shared-live", Static: true, Investable: []int32{1, 2}, Reference: []int32{1, 2}, Tradable: []int32{1, 2}}
@@ -263,7 +265,7 @@ func TestLiveCompatibleGroupSharesActualNodes(t *testing.T) {
 	lives := make([]*Live, 10)
 	for i := range lives {
 		c.StrategyID = fmt.Sprint("live", i)
-		lives[i], err = NewLive(c, &liveSink{}, func() int64 { return grid + 1 }, nil)
+		lives[i], err = NewLive(c, &LiveSink{}, func() int64 { return grid + 1 }, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -290,7 +292,7 @@ func TestLiveCompatibleGroupSharesActualNodes(t *testing.T) {
 }
 
 func TestLiveNewGenerationDiscardsSlowOlderCompute(t *testing.T) {
-	c := archiveConfig(t, false)
+	c := ArchiveConfig(t, false)
 	c.Manifest.Costs.FundingPolicy = "explicit-zero"
 	c.Manifest.Portfolio.K = 1
 	c.Snapshot.Universe = fcore.Universe{Version: "generation", Static: true, Investable: []int32{1, 2}, Reference: []int32{1, 2}, Tradable: []int32{1, 2}}
@@ -312,7 +314,7 @@ func TestLiveNewGenerationDiscardsSlowOlderCompute(t *testing.T) {
 	const grid int64 = 3600000
 	var clock atomic.Int64
 	clock.Store(grid + 1)
-	live, err := NewLive(c, &liveSink{}, clock.Load, nil)
+	live, err := NewLive(c, &LiveSink{}, clock.Load, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -360,7 +362,7 @@ func TestLiveNewGenerationDiscardsSlowOlderCompute(t *testing.T) {
 }
 
 func TestExplicitPlanDoesNotRequirePreset(t *testing.T) {
-	c := archiveConfig(t, false)
+	c := ArchiveConfig(t, false)
 	c.Factor = research.MomentumVolConfig{}
 	var err error
 	c.Plan, err = fcore.New().Add("close", fcore.Field("kline", "close", "1h")).Compile()
@@ -374,9 +376,9 @@ func TestExplicitPlanDoesNotRequirePreset(t *testing.T) {
 }
 
 func TestActualPortfolioAllocation(t *testing.T) {
-	c := archiveConfig(t, false)
+	c := ArchiveConfig(t, false)
 	c.Manifest.Portfolio.LongNotional, c.Manifest.Portfolio.ShortNotional = .8, .2
-	output := &capture{targets: map[int64]map[int32]float64{}}
+	output := &Capture{Targets: map[int64]map[int32]float64{}}
 	result, err := Run(context.Background(), c, nil, output)
 	if err != nil {
 		t.Fatal(err)
@@ -384,7 +386,7 @@ func TestActualPortfolioAllocation(t *testing.T) {
 	if result.Manifest.Portfolio.LongNotional != .8 {
 		t.Fatal("manifest lost actual allocation")
 	}
-	for _, weights := range output.targets {
+	for _, weights := range output.Targets {
 		var long, short float64
 		for _, w := range weights {
 			if w > 0 {
@@ -400,7 +402,7 @@ func TestActualPortfolioAllocation(t *testing.T) {
 }
 
 func TestEventsDefaultMemoryMatchesExplicitLedger(t *testing.T) {
-	c := paperConfig(t, archiveConfig(t, false))
+	c := paperConfig(t, ArchiveConfig(t, false))
 	c.Mode = Events
 	durable, err := Run(context.Background(), c, nil, nil)
 	if err != nil {
@@ -432,14 +434,14 @@ func TestEventsDefaultMemoryMatchesExplicitLedger(t *testing.T) {
 func TestRunManyUnequalArchivesAndEarlyFailureDoNotHang(t *testing.T) {
 	for _, kind := range []string{"shorter", "missing", "failed"} {
 		t.Run(kind, func(t *testing.T) {
-			c := archiveConfig(t, false)
+			c := ArchiveConfig(t, false)
 			c.Mode = Research
 			c.Manifest.Costs.FundingPolicy = "explicit-zero"
 			other := c
 			other.StrategyID = "other"
 			switch kind {
 			case "shorter":
-				other.Chunks = append([]Chunk(nil), c.Chunks...)
+				other.Chunks = append([]finput.Chunk(nil), c.Chunks...)
 				other.Chunks[0].To = 10 * c.DecisionInterval
 			case "missing":
 				store, err := fstore.OpenVersionStore(c.Chunks[0].Path, c.MaxRecords)
@@ -463,7 +465,7 @@ func TestRunManyUnequalArchivesAndEarlyFailureDoNotHang(t *testing.T) {
 				if _, err = missing.Export(path); err != nil {
 					t.Fatal(err)
 				}
-				other.Chunks = append([]Chunk(nil), c.Chunks...)
+				other.Chunks = append([]finput.Chunk(nil), c.Chunks...)
 				other.Chunks[0].Path = path
 			case "failed":
 				other.MaxRecords = 1
@@ -497,7 +499,7 @@ func TestRunManyUnequalArchivesAndEarlyFailureDoNotHang(t *testing.T) {
 }
 
 func TestPaperGroupSharesOwnerCapitalAndReplayTimeline(t *testing.T) {
-	first := paperConfig(t, archiveConfig(t, false))
+	first := paperConfig(t, ArchiveConfig(t, false))
 	first.Mode = Events
 	first.Manifest.Costs.FundingPolicy = "explicit-zero"
 	first.Execution.StorePath = ""
@@ -513,7 +515,7 @@ func TestPaperGroupSharesOwnerCapitalAndReplayTimeline(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer cleanup()
-	a, b := sinks[0].(*AccountSink), sinks[1].(*AccountSink)
+	a, b := sinks[0].(*faccount.AccountSink), sinks[1].(*faccount.AccountSink)
 	if a.Account.Service() != b.Account.Service() || a.Paper != b.Paper {
 		t.Fatal("strategies did not share one simulated account owner")
 	}

@@ -16,6 +16,7 @@ import (
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/execution/venue"
 	"github.com/banbox/banbot/exg"
+	faccount "github.com/banbox/banbot/factor/account"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/opt"
 	"github.com/banbox/banbot/orm"
@@ -29,7 +30,7 @@ type replayAccount struct {
 	opts           account.SharedExecutionOptions
 	base           runner.Config
 	seededStrategy string
-	paperSink      *runner.AccountSink
+	paperSink      *faccount.AccountSink
 }
 
 // mixedPairs resolves configured pair names to the instruments of the runtime (each name in every market that

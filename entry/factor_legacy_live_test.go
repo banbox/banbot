@@ -27,6 +27,7 @@ import (
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/execution/store"
 	"github.com/banbox/banbot/execution/venue"
+	faccount "github.com/banbox/banbot/factor/account"
 	fcore "github.com/banbox/banbot/factor/core"
 	"github.com/banbox/banbot/factor/research"
 	"github.com/banbox/banbot/factor/runner"
@@ -207,7 +208,7 @@ func TestRegisteredFactorLiveRestoresLegacyOutsideUniverse(t *testing.T) {
 	}}
 	symbol := &orm.Instrument{ID: 1, Symbol: basis.ID, Scope: "entrytest", Kind: orm.KindPerp}
 	seed := runtime.NewProcess()
-	paper, err := runner.NewPaperAdapter(dnum.NewFromInt(1000), dnum.Zero, dnum.Zero)
+	paper, err := faccount.NewPaperAdapter(dnum.NewFromInt(1000), dnum.Zero, dnum.Zero)
 	if err != nil {
 		t.Fatal(err)
 	}

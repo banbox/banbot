@@ -23,11 +23,11 @@ func TestPortfolioFactoryOwnsEachRunsStateAndConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := Config{Manifest: research.ManifestSpec{Parameters: map[string]float64{"window": 3}}}
-	a, ok, err := Default().newPortfolioBuilder(name, c)
+	a, ok, err := Default().NewPortfolioBuilder(name, c)
 	if !ok || err != nil {
 		t.Fatal(err)
 	}
-	b, ok, err := Default().newPortfolioBuilder(name, c)
+	b, ok, err := Default().NewPortfolioBuilder(name, c)
 	if !ok || err != nil {
 		t.Fatal(err)
 	}
@@ -54,14 +54,14 @@ func TestPortfolioFactoryPropagatesConstructionFailure(t *testing.T) {
 	if err := RegisterPortfolioFactory("test-factory-error-v1", func(Config) (PortfolioBuilder, error) { return nil, want }); err != nil {
 		t.Fatal(err)
 	}
-	_, ok, err := Default().newPortfolioBuilder("test-factory-error-v1", Config{})
+	_, ok, err := Default().NewPortfolioBuilder("test-factory-error-v1", Config{})
 	if !ok || !errors.Is(err, want) {
 		t.Fatal("lost factory error")
 	}
 	if err := RegisterPortfolioFactory("test-factory-nil-v1", func(Config) (PortfolioBuilder, error) { return nil, nil }); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err = Default().newPortfolioBuilder("test-factory-nil-v1", Config{}); err == nil {
+	if _, _, err = Default().NewPortfolioBuilder("test-factory-nil-v1", Config{}); err == nil {
 		t.Fatal("nil builder accepted")
 	}
 }

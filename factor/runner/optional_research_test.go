@@ -15,16 +15,16 @@ import (
 func TestReplayOptionalResearchPreservesTrading(t *testing.T) {
 	for _, mode := range []Mode{Weights, Events, Trade} {
 		t.Run(string(mode), func(t *testing.T) {
-			c := archiveConfig(t, false)
+			c := ArchiveConfig(t, false)
 			c.Mode = mode
-			var baseline *capture
+			var baseline *Capture
 			for _, enabled := range []bool{true, false} {
 				cfg := c
 				if !enabled {
 					cfg.Manifest.Labels = nil
 					cfg.MaxPending = 1
 				}
-				out := &capture{targets: map[int64]map[int32]float64{}}
+				out := &Capture{Targets: map[int64]map[int32]float64{}}
 				var sink Sink
 				if mode != Weights {
 					cfg = paperConfig(t, cfg)
@@ -52,7 +52,7 @@ func TestReplayOptionalResearchPreservesTrading(t *testing.T) {
 					if result.MaxPendingEvaluations != 0 || result.Unresolved != 0 || len(result.Summary) != 0 || len(out.reports) != 0 {
 						t.Fatalf("disabled research retained evaluations: %+v", result)
 					}
-					if !reflect.DeepEqual(baseline.targets, out.targets) || !reflect.DeepEqual(baseline.executed, out.executed) {
+					if !reflect.DeepEqual(baseline.Targets, out.Targets) || !reflect.DeepEqual(baseline.executed, out.executed) {
 						t.Fatal("disabling research changed decisions or acceptance times")
 					}
 				}
@@ -62,7 +62,7 @@ func TestReplayOptionalResearchPreservesTrading(t *testing.T) {
 }
 
 func TestOptionalResearchKeepsResearchAndHistoryICStrict(t *testing.T) {
-	c := archiveConfig(t, false)
+	c := ArchiveConfig(t, false)
 	c.Manifest.Labels = nil
 	c.Mode = Research
 	if err := ValidateReplayConfig(c, false); err == nil {
@@ -79,7 +79,7 @@ func TestOptionalResearchKeepsResearchAndHistoryICStrict(t *testing.T) {
 }
 
 func TestLiveOptionalResearchBuildsAndPublishesTargets(t *testing.T) {
-	c := archiveConfig(t, false)
+	c := ArchiveConfig(t, false)
 	c.Manifest.Labels = nil
 	c.Manifest.Costs.FundingPolicy = "explicit-zero"
 	c.Manifest.Portfolio.K = 1
@@ -89,7 +89,7 @@ func TestLiveOptionalResearchBuildsAndPublishesTargets(t *testing.T) {
 		t.Fatal(err)
 	}
 	clock := int64(3600002)
-	sink := &liveSink{}
+	sink := &LiveSink{}
 	live, err := NewLive(c, sink, func() int64 { return clock }, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -122,7 +122,7 @@ func TestLiveOptionalResearchBuildsAndPublishesTargets(t *testing.T) {
 }
 
 func BenchmarkReplayOptionalResearch(b *testing.B) {
-	c := archiveConfig(b, false)
+	c := ArchiveConfig(b, false)
 	for _, enabled := range []bool{true, false} {
 		name := "disabled"
 		if enabled {

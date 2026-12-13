@@ -19,6 +19,7 @@ import (
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/exg"
+	faccount "github.com/banbox/banbot/factor/account"
 	"github.com/banbox/banbot/factor/backtest"
 	fcore "github.com/banbox/banbot/factor/core"
 	fportfolio "github.com/banbox/banbot/factor/portfolio"
@@ -49,7 +50,7 @@ func (s *generationRuntimeSink) ProcessSnapshot(_ context.Context, p *fportfolio
 func generationRuntimeFixture(t *testing.T) (*runtimectx.Runtime, runner.Config, map[int32]*orm.Instrument) {
 	t.Helper()
 	dir := t.TempDir()
-	adapter, err := runner.NewPaperAdapter(dnum.NewFromInt(1000), dnum.Zero, dnum.Zero)
+	adapter, err := faccount.NewPaperAdapter(dnum.NewFromInt(1000), dnum.Zero, dnum.Zero)
 	if err != nil {
 		t.Fatal(err)
 	}

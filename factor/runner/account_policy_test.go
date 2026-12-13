@@ -9,7 +9,7 @@ import (
 )
 
 func TestPaperValuationMarksExpireAtBoundedGridWindow(t *testing.T) {
-	c := paperConfig(t, archiveConfig(t, false))
+	c := paperConfig(t, ArchiveConfig(t, false))
 	c.Manifest.Costs.FeeRate = 0
 	c.Manifest.Costs.SlippageRate = 0
 	sink, done, err := NewPaperSink(context.Background(), c)

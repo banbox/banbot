@@ -7,6 +7,7 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/execution/venue"
+	faccount "github.com/banbox/banbot/factor/account"
 	fcore "github.com/banbox/banbot/factor/core"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/orm"
@@ -45,7 +46,7 @@ func TestRobotPublicBindingHasNoPrivateExecutionAndPreservesFields(t *testing.T)
 	if public.View().Accounts != nil || public.View().Venues != nil || snapshot.View().Accounts == nil || snapshot.View().Venues == nil {
 		t.Fatal("credentials retained or original snapshot mutated")
 	}
-	c := runner.Config{AccountID: "a", Manifest: runner.Config{}.Manifest, Snapshot: fcore.SnapshotSpec{SIDMap: map[int32]string{1: market.Symbol}, SourceVersions: map[string]string{"custom": "v1"}}, Execution: runner.ExecutionConfig{Instruments: map[int32]ledger.Instrument{1: unit}}}
+	c := runner.Config{AccountID: "a", Manifest: runner.Config{}.Manifest, Snapshot: fcore.SnapshotSpec{SIDMap: map[int32]string{1: market.Symbol}, SourceVersions: map[string]string{"custom": "v1"}}, Execution: faccount.ExecutionConfig{Instruments: map[int32]ledger.Instrument{1: unit}}}
 	c.Manifest.Currency = "USDT"
 	markets := fakeAccountMarkets(exchange, "linear", "a")
 	venue, venueErr := resolveAccountVenue(snapshot.View(), markets, "a")

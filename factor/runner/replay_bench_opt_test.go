@@ -3,10 +3,11 @@ package runner
 import (
 	"io"
 
+	finput "github.com/banbox/banbot/factor/input"
 	fstore "github.com/banbox/banbot/factor/store"
 )
 
-func setOwnedPages(o *StorageInputOptions) { o.OwnedPages = true }
+func setOwnedPages(o *finput.StorageInputOptions) { o.OwnedPages = true }
 
 type benchHasher struct{ h fstore.RecordHasher }
 

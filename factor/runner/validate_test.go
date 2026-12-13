@@ -10,10 +10,12 @@ import (
 
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
+	faccount "github.com/banbox/banbot/factor/account"
+	finput "github.com/banbox/banbot/factor/input"
 )
 
 func TestReplayPreflightRejectsInvalidChoicesBeforeExecutionResources(t *testing.T) {
-	base := paperConfig(t, archiveConfig(t, false))
+	base := paperConfig(t, ArchiveConfig(t, false))
 	base.Mode = Events
 	tests := []struct {
 		name, reason string
@@ -63,20 +65,20 @@ func TestReplayPreflightRejectsInvalidChoicesBeforeExecutionResources(t *testing
 }
 
 type validationInputFactory struct {
-	ranges []Chunk
+	ranges []finput.Chunk
 	opened bool
 }
 
-func (*validationInputFactory) Identity() string  { return "validation-input" }
-func (f *validationInputFactory) Ranges() []Chunk { return f.ranges }
-func (f *validationInputFactory) Open(context.Context, Rules, Chunk) (HistoricalInput, error) {
+func (*validationInputFactory) Identity() string         { return "validation-input" }
+func (f *validationInputFactory) Ranges() []finput.Chunk { return f.ranges }
+func (f *validationInputFactory) Open(context.Context, finput.Rules, finput.Chunk) (finput.HistoricalInput, error) {
 	f.opened = true
 	return nil, errors.New("validation must not open input")
 }
 
 func TestReplayPreflightDefersStorageMetadataAndChecksFactoryRanges(t *testing.T) {
-	c := archiveConfig(t, false)
-	c.Mode, c.Chunks, c.Execution = Events, nil, ExecutionConfig{}
+	c := ArchiveConfig(t, false)
+	c.Mode, c.Chunks, c.Execution = Events, nil, faccount.ExecutionConfig{}
 	if err := ValidateReplayConfig(c, false); err != nil {
 		t.Fatalf("ordinary storage preflight required unassembled metadata: %v", err)
 	}
@@ -84,7 +86,7 @@ func TestReplayPreflightDefersStorageMetadataAndChecksFactoryRanges(t *testing.T
 		t.Fatal("execution accepted absent normalized metadata")
 	}
 	c.Mode = Weights
-	for _, ranges := range [][]Chunk{nil, {{From: 10, To: 20}, {From: 20, To: 30}}, {{From: 10, To: 20}, {From: 21, To: 30}}} {
+	for _, ranges := range [][]finput.Chunk{nil, {{From: 10, To: 20}, {From: 20, To: 30}}, {{From: 10, To: 20}, {From: 21, To: 30}}} {
 		factory := &validationInputFactory{ranges: ranges}
 		c.HistoricalInput = factory
 		err := ValidateReplayConfig(c, false)

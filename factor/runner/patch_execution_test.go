@@ -6,6 +6,7 @@ import (
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/execution/store"
+	faccount "github.com/banbox/banbot/factor/account"
 	"github.com/banbox/banbot/factor/backtest"
 	fportfolio "github.com/banbox/banbot/factor/portfolio"
 	"path/filepath"
@@ -22,7 +23,7 @@ func patchPortfolio(t *testing.T, sequence uint64, mode fportfolio.PortfolioMode
 }
 
 func TestLivePatchDoesNotWaitForOmittedQuote(t *testing.T) {
-	sink := &liveSink{}
+	sink := &LiveSink{}
 	l := &Live{sink: sink, previous: patchPortfolio(t, 1, fportfolio.Full, 1000, map[int32]float64{1: .5}), pending: patchPortfolio(t, 2, fportfolio.Patch, 1500, map[int32]float64{2: .2}), quotes: map[int32]backtest.Quote{2: {AtMS: 20, AvailableAt: 20, Price: 100}}}
 	if err := l.execute(context.Background(), 20); err != nil {
 		t.Fatal(err)
@@ -33,7 +34,7 @@ func TestLivePatchDoesNotWaitForOmittedQuote(t *testing.T) {
 }
 
 func TestAccountPatchKeepsDriftedQuantityAndAbsoluteTarget(t *testing.T) {
-	c := paperConfig(t, archiveConfig(t, false))
+	c := paperConfig(t, ArchiveConfig(t, false))
 	c.Manifest.Costs.FeeRate = 0
 	c.Manifest.Costs.SlippageRate = 0
 	sink, done, err := NewPaperSink(context.Background(), c)
@@ -96,7 +97,7 @@ func TestPaperLimitRestsAcrossSlippageAndTickCrossingWithoutMutation(t *testing.
 	for _, side := range []ledger.OrderSide{ledger.Buy, ledger.Sell} {
 		for _, slip := range []string{"0.01", "0"} {
 			t.Run(string(side)+slip, func(t *testing.T) {
-				a, _ := NewPaperAdapter(dnum.NewFromInt(1000), dnum.RequireFromString("0.01"), dnum.RequireFromString(slip))
+				a, _ := faccount.NewPaperAdapter(dnum.NewFromInt(1000), dnum.RequireFromString("0.01"), dnum.RequireFromString(slip))
 				price, limit := "100", "100"
 				if slip == "0" {
 					if side == ledger.Buy {
@@ -174,7 +175,7 @@ func TestPaperLimitRestingAndCancellationPersistWithoutLedgerFill(t *testing.T) 
 		t.Fatal(err)
 	}
 	defer registry.Close()
-	a, _ := NewPaperAdapter(dnum.NewFromInt(1000), dnum.RequireFromString("0.01"), dnum.RequireFromString("0.01"))
+	a, _ := faccount.NewPaperAdapter(dnum.NewFromInt(1000), dnum.RequireFromString("0.01"), dnum.RequireFromString("0.01"))
 	i := ledger.Instrument{ID: "i", Version: "v", Valuation: "linear_perpetual", SettlementCurrency: "USD", QuantityStep: dnum.NewFromInt(1), ContractSize: dnum.NewFromInt(1), PriceTick: dnum.NewFromInt(1), MoneyScale: 8}
 	intent := ledger.EligibleIntent{ID: "intent", Account: key, Strategy: "s", Lot: "lot", Instrument: i.ID, Side: ledger.Buy, Kind: ledger.EntryIntent, QuantitySteps: 1, State: ledger.Eligible, Conditions: ledger.IntentConditions{Limit: dnum.NewFromInt(100)}}
 	plan := ledger.Plan{ID: "plan", Sequence: 1, DecisionMS: 10, ExpiresMS: 100, Intents: []ledger.EligibleIntent{intent}}
@@ -228,7 +229,7 @@ func TestPaperRestingLimitRoundsHighPrecisionBoundsExactly(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			ctx := context.Background()
-			adapter, err := NewPaperAdapter(dnum.NewFromInt(1000), dnum.Zero, dnum.Zero)
+			adapter, err := faccount.NewPaperAdapter(dnum.NewFromInt(1000), dnum.Zero, dnum.Zero)
 			if err != nil {
 				t.Fatal(err)
 			}

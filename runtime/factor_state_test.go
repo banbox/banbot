@@ -7,8 +7,10 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/core"
+	faccount "github.com/banbox/banbot/factor/account"
 	fcore "github.com/banbox/banbot/factor/core"
 	"github.com/banbox/banbot/factor/expr"
+	finput "github.com/banbox/banbot/factor/input"
 	fportfolio "github.com/banbox/banbot/factor/portfolio"
 	"github.com/banbox/banbot/factor/research"
 	"github.com/banbox/banbot/factor/runner"
@@ -45,8 +47,8 @@ func TestFactorComponentIsOptionalOwnedAndJoined(t *testing.T) {
 type factorOwnedInput struct{}
 
 func (*factorOwnedInput) Identity() string       { return "borrowed" }
-func (*factorOwnedInput) Ranges() []runner.Chunk { return nil }
-func (*factorOwnedInput) Open(context.Context, runner.Rules, runner.Chunk) (runner.HistoricalInput, error) {
+func (*factorOwnedInput) Ranges() []finput.Chunk { return nil }
+func (*factorOwnedInput) Open(context.Context, finput.Rules, finput.Chunk) (finput.HistoricalInput, error) {
 	return nil, nil
 }
 
@@ -65,14 +67,14 @@ func TestFactorComponentClonesNestedConfigAndBorrowsHandles(t *testing.T) {
 		Expressions: &expr.Spec{Params: map[string]float64{"window": 2}, Outputs: map[string]string{"score": "close"}},
 		Combo:       research.ComboSpec{Columns: []string{"score"}, Weights: map[string]float64{"score": 1}},
 		Manifest:    research.ManifestSpec{Parameters: map[string]float64{"window": 2}, Snapshots: []research.SnapshotReference{{Schemas: map[string]string{"custom": "v1"}, Revisions: map[string]uint64{"custom": 3}}}},
-		Chunks:      []runner.Chunk{{Path: "original"}},
+		Chunks:      []finput.Chunk{{Path: "original"}},
 		Plan:        &fcore.Plan{}, ComputationGroup: &runner.ComputationGroup{}, HistoricalInput: &factorOwnedInput{},
 	}
 	cfg.PortfolioBuilder = func(fcore.Frame, fcore.Universe, fportfolio.PortfolioSpec, research.PortfolioDefinition) (*fportfolio.TargetPortfolio, []fportfolio.Diagnostic, error) {
 		return nil, nil, nil
 	}
-	cfg.ObserveBatch = func(context.Context, runner.HistoricalBatch) error { return nil }
-	sink, output := &runner.AccountSink{}, &runner.JSONOutput{}
+	cfg.ObserveBatch = func(context.Context, finput.HistoricalBatch) error { return nil }
+	sink, output := &faccount.AccountSink{}, &runner.JSONOutput{}
 	sinks, outputs := []runner.Sink{sink}, []runner.Output{output}
 	if err := r.InstallFactorReplay([]runner.Config{cfg}, sinks, outputs); err != nil {
 		t.Fatal(err)

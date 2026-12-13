@@ -8,6 +8,7 @@ import (
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/execution/venue"
+	faccount "github.com/banbox/banbot/factor/account"
 	fcore "github.com/banbox/banbot/factor/core"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/orm"
@@ -35,7 +36,7 @@ func TestDefaultFactorLiveBindingRejectsIncorrectEconomicUnitsAndRetainsFields(t
 	if err != nil {
 		t.Fatal(err)
 	}
-	c := runner.Config{AccountID: "account", FundingSource: "funding", Snapshot: fcore.SnapshotSpec{SIDMap: map[int32]string{1: market.Symbol}, SourceVersions: map[string]string{"kline": "v1", "funding": "v1"}}, Execution: runner.ExecutionConfig{Instruments: map[int32]ledger.Instrument{1: unit}}}
+	c := runner.Config{AccountID: "account", FundingSource: "funding", Snapshot: fcore.SnapshotSpec{SIDMap: map[int32]string{1: market.Symbol}, SourceVersions: map[string]string{"kline": "v1", "funding": "v1"}}, Execution: faccount.ExecutionConfig{Instruments: map[int32]ledger.Instrument{1: unit}}}
 	c.Manifest.Currency, c.Manifest.Costs.FundingPolicy = "USD", "required-stream"
 	snapshot := config.NewSpec(&config.Config{Env: "prod", Markets: config.SingleMarket("crypto", "venue", "linear")})
 	factory, err := factorLiveFactory("")

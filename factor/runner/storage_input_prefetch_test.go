@@ -11,11 +11,12 @@ import (
 	"testing"
 	"time"
 
+	finput "github.com/banbox/banbot/factor/input"
 	"github.com/banbox/banbot/orm"
 )
 
-func prefetchDrain(t *testing.T, in HistoricalInput, ctx context.Context) ([]HistoricalBatch, error) {
-	var out []HistoricalBatch
+func prefetchDrain(t *testing.T, in finput.HistoricalInput, ctx context.Context) ([]finput.HistoricalBatch, error) {
+	var out []finput.HistoricalBatch
 	for {
 		b, err := in.Next(ctx)
 		if errors.Is(err, io.EOF) {
@@ -31,16 +32,16 @@ func prefetchDrain(t *testing.T, in HistoricalInput, ctx context.Context) ([]His
 	}
 }
 
-func prefetchOpenN(t *testing.T, concurrency int, wrap func(orm.Subscription, int64, int64, int, func() ([]*orm.DataSeries, error)) ([]*orm.DataSeries, error), page int) (HistoricalInput, Config) {
-	c := archiveConfig(t, false)
+func prefetchOpenN(t *testing.T, concurrency int, wrap func(orm.Subscription, int64, int64, int, func() ([]*orm.DataSeries, error)) ([]*orm.DataSeries, error), page int) (finput.HistoricalInput, Config) {
+	c := ArchiveConfig(t, false)
 	factory, _ := storageFixture(t, c, page)
-	opts := factory.(*storageInputFactory).options
+	opts := factory.(*finput.StorageInputFactory).Options
 	opts.PrefetchConcurrency = concurrency
 	base := opts.QueryPage
 	opts.QueryPage = func(ctx context.Context, sub orm.Subscription, a, b int64, l int) ([]*orm.DataSeries, error) {
 		return wrap(sub, a, b, l, func() ([]*orm.DataSeries, error) { return base(ctx, sub, a, b, l) })
 	}
-	f2, err := NewStorageInputFactory(opts)
+	f2, err := finput.NewStorageInputFactory(opts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,7 +54,7 @@ func prefetchOpenN(t *testing.T, concurrency int, wrap func(orm.Subscription, in
 	return in, c
 }
 
-func prefetchOpen(t *testing.T, wrap func(orm.Subscription, int64, int64, int, func() ([]*orm.DataSeries, error)) ([]*orm.DataSeries, error), page int) (HistoricalInput, Config) {
+func prefetchOpen(t *testing.T, wrap func(orm.Subscription, int64, int64, int, func() ([]*orm.DataSeries, error)) ([]*orm.DataSeries, error), page int) (finput.HistoricalInput, Config) {
 	return prefetchOpenN(t, 0, wrap, page)
 }
 
@@ -93,8 +94,8 @@ func TestPrefetchOrderMatchesSlowAndFast(t *testing.T) {
 		}
 	}
 	// background reads are bounded by the factory limit, plus the one synchronous read
-	if maxConc > DefaultPrefetchConcurrency+1 {
-		t.Fatalf("concurrent reads %d exceed bound %d", maxConc, DefaultPrefetchConcurrency+1)
+	if maxConc > finput.DefaultPrefetchConcurrency+1 {
+		t.Fatalf("concurrent reads %d exceed bound %d", maxConc, finput.DefaultPrefetchConcurrency+1)
 	}
 	t.Logf("batches=%d maxConc=%d", len(a), maxConc)
 	_ = slow.Close()
@@ -196,12 +197,12 @@ func TestPrefetchConcurrencyOptionBoundsReads(t *testing.T) {
 }
 
 func TestPrefetchConcurrencyRejectsOutOfRange(t *testing.T) {
-	c := archiveConfig(t, false)
+	c := ArchiveConfig(t, false)
 	factory, _ := storageFixture(t, c, 3)
-	opts := factory.(*storageInputFactory).options
+	opts := factory.(*finput.StorageInputFactory).Options
 	for _, bad := range []int{-1, 33} {
 		opts.PrefetchConcurrency = bad
-		if _, err := NewStorageInputFactory(opts); err == nil {
+		if _, err := finput.NewStorageInputFactory(opts); err == nil {
 			t.Fatalf("concurrency %d accepted", bad)
 		}
 	}

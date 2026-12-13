@@ -124,7 +124,7 @@ func (a *ScriptHookAudit) Snapshot() ScriptHookStats {
 	return ScriptHookStats{a.script, a.hash, a.calls, a.allowed, a.denied, a.failed, slices.Clone(a.events)}
 }
 
-func (a *ScriptHookAudit) record(allowed bool, ev *ScriptHookEvent) {
+func (a *ScriptHookAudit) Record(allowed bool, ev *ScriptHookEvent) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.calls++
@@ -144,11 +144,11 @@ func (a *ScriptHookAudit) record(allowed bool, ev *ScriptHookEvent) {
 	}
 }
 
-func newScriptAudit(ref ScriptRef) *ScriptHookAudit {
+func NewScriptAudit(ref ScriptRef) *ScriptHookAudit {
 	return &ScriptHookAudit{script: ref.Name, hash: ref.Hash}
 }
 
-func (r ScriptRef) validate(slot string) error {
+func (r ScriptRef) Validate(slot string) error {
 	if r.Caller == nil {
 		return errors.New("runner: script hook needs a compiled script caller")
 	}
@@ -164,7 +164,7 @@ func (r ScriptRef) validate(slot string) error {
 	return nil
 }
 
-func (o ScriptHookOptions) validate() error {
+func (o ScriptHookOptions) Validate() error {
 	switch o.OnError {
 	case "", ScriptOnErrorDeny, ScriptOnErrorAllow:
 	default:
@@ -241,7 +241,7 @@ func scriptSeed(identity string, decision int64, subject string) int64 {
 
 // callPure invokes a pure slot: no capabilities, effects captured not
 // dispatched, deterministic clock and seed. A panic is converted to an error.
-func callPure(ref ScriptRef, opts ScriptHookOptions, identity string, asOf int64, subject string, input map[string]any) (out any, err error) {
+func CallPure(ref ScriptRef, opts ScriptHookOptions, identity string, asOf int64, subject string, input map[string]any) (out any, err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			out, err = nil, fmt.Errorf("script %q panicked: %v", ref.Name, r)
@@ -268,7 +268,7 @@ type scriptRegistration struct {
 
 // claimScriptName makes registration idempotent for the same identity and
 // rejects a 12-hex-prefix collision between different identities.
-func (rg *Registry) claimScriptName(name, identity string, audit *ScriptHookAudit) (*ScriptHookAudit, bool, error) {
+func (rg *Registry) ClaimScriptName(name, identity string, audit *ScriptHookAudit) (*ScriptHookAudit, bool, error) {
 	rg.mu.Lock()
 	defer rg.mu.Unlock()
 	if prior, ok := rg.scripts[name]; ok {
@@ -281,7 +281,7 @@ func (rg *Registry) claimScriptName(name, identity string, audit *ScriptHookAudi
 	return audit, false, nil
 }
 
-func (rg *Registry) releaseScriptName(name string) {
+func (rg *Registry) ReleaseScriptName(name string) {
 	rg.mu.Lock()
 	delete(rg.scripts, name)
 	rg.mu.Unlock()
@@ -298,14 +298,14 @@ func scriptHookHint(name, marker string) string {
 }
 
 // markScriptParamsUsed stops the loader from flagging script params as typos.
-func markScriptParamsUsed(p *Params, ref ScriptRef) {
+func MarkScriptParamsUsed(p *Params, ref ScriptRef) {
 	for k := range ref.Params {
 		p.used[k] = true
 	}
 }
 
 // finiteOrNil exports NaN/Inf as null so "unavailable" stays distinguishable from 0.
-func finiteOrNil(v float64) any {
+func FiniteOrNil(v float64) any {
 	if !stats.IsFinite(v) {
 		return nil
 	}
@@ -353,7 +353,7 @@ func scriptPortfolioInput(frame fcore.Frame, universe fcore.Universe, spec fport
 			}
 			vs[sym], ls[sym] = nil, n.Validity.String()
 			if n.Validity == fcore.Valid {
-				vs[sym] = finiteOrNil(n.Value)
+				vs[sym] = FiniteOrNil(n.Value)
 			}
 		}
 		values[col], validity[col] = vs, ls
@@ -427,10 +427,10 @@ func parseScriptWeights(raw any, universe fcore.Universe, bySymbol map[string]in
 // frozen Frame/Universe and returns target weights. Any script error fails the
 // decision (no silent fallback weights).
 func (rg *Registry) RegisterScriptPortfolio(ref ScriptRef, opts ScriptHookOptions) (string, *ScriptHookAudit, error) {
-	if err := ref.validate(ScriptSlotPortfolio); err != nil {
+	if err := ref.Validate(ScriptSlotPortfolio); err != nil {
 		return "", nil, err
 	}
-	if err := opts.validate(); err != nil {
+	if err := opts.Validate(); err != nil {
 		return "", nil, err
 	}
 	identity, err := ScriptHookIdentity(ref, opts)
@@ -438,8 +438,8 @@ func (rg *Registry) RegisterScriptPortfolio(ref ScriptRef, opts ScriptHookOption
 		return "", nil, err
 	}
 	name := "js-" + ref.Name + "-v" + identity[:12]
-	audit := newScriptAudit(ref)
-	audit, existed, err := rg.claimScriptName(name, identity, audit)
+	audit := NewScriptAudit(ref)
+	audit, existed, err := rg.ClaimScriptName(name, identity, audit)
 	if err != nil || existed {
 		return name, audit, err
 	}
@@ -457,13 +457,13 @@ func (rg *Registry) RegisterScriptPortfolio(ref ScriptRef, opts ScriptHookOption
 			}
 			for k, v := range c.Manifest.Parameters {
 				if _, set := callOpts.Params[k]; !set {
-					callOpts.Params[k] = finiteOrNil(v)
+					callOpts.Params[k] = FiniteOrNil(v)
 				}
 			}
 		}
 		return func(frame fcore.Frame, universe fcore.Universe, spec fportfolio.PortfolioSpec, _ research.PortfolioDefinition) (*fportfolio.TargetPortfolio, []fportfolio.Diagnostic, error) {
 			fail := func(err error) (*fportfolio.TargetPortfolio, []fportfolio.Diagnostic, error) {
-				audit.record(false, &ScriptHookEvent{spec.DecisionTime, name, "error", err.Error(), "fail"})
+				audit.Record(false, &ScriptHookEvent{spec.DecisionTime, name, "error", err.Error(), "fail"})
 				return nil, nil, fmt.Errorf("runner: script portfolio %s: %w", name, err)
 			}
 			if frame.SnapshotID != spec.SnapshotID || frame.PlanHash != spec.FactorPlanHash || frame.DecisionTime != spec.DecisionTime || universe.Version != spec.UniverseVersion {
@@ -473,7 +473,7 @@ func (rg *Registry) RegisterScriptPortfolio(ref ScriptRef, opts ScriptHookOption
 			if err != nil {
 				return fail(err)
 			}
-			raw, err := callPure(ref, callOpts, identity, spec.DecisionTime, name, input)
+			raw, err := CallPure(ref, callOpts, identity, spec.DecisionTime, name, input)
 			if err != nil {
 				return fail(err)
 			}
@@ -487,7 +487,7 @@ func (rg *Registry) RegisterScriptPortfolio(ref ScriptRef, opts ScriptHookOption
 			if err != nil {
 				return fail(err)
 			}
-			audit.record(true, nil)
+			audit.Record(true, nil)
 			return target, diag, nil
 		}, nil
 	}, func(c Config) error {
@@ -499,7 +499,7 @@ func (rg *Registry) RegisterScriptPortfolio(ref ScriptRef, opts ScriptHookOption
 		return nil
 	})
 	if err != nil {
-		rg.releaseScriptName(name)
+		rg.ReleaseScriptName(name)
 		return "", nil, err
 	}
 	return name, audit, nil

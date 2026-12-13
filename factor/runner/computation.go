@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"github.com/banbox/banbot/execution/account"
+	faccount "github.com/banbox/banbot/factor/account"
 	fcore "github.com/banbox/banbot/factor/core"
 	finputs "github.com/banbox/banbot/factor/inputs"
 	"io"
@@ -175,7 +176,7 @@ func RunMany(ctx context.Context, configs []Config, sinks []Sink, outputs []Outp
 	configs = append([]Config(nil), configs...)
 	accounts := map[*account.SharedAccount][]int{}
 	for i, sink := range sinks {
-		if account, ok := sink.(*AccountSink); ok {
+		if account, ok := sink.(*faccount.AccountSink); ok {
 			accounts[account.Account.Service()] = append(accounts[account.Account.Service()], i)
 		}
 	}

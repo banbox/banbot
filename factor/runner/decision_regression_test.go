@@ -9,13 +9,14 @@ import (
 	"testing"
 
 	fcore "github.com/banbox/banbot/factor/core"
+	finput "github.com/banbox/banbot/factor/input"
 	"github.com/banbox/banbot/factor/research"
 	fstore "github.com/banbox/banbot/factor/store"
 	"github.com/banbox/banbot/orm"
 )
 
 func TestArchiveLiveRecursiveDecisionParityAcrossChunks(t *testing.T) {
-	c := archiveConfig(t, false)
+	c := ArchiveConfig(t, false)
 	c.Mode = Research
 	c.Manifest.Costs.FundingPolicy = "explicit-zero"
 	c.Manifest.Portfolio.K = 1
@@ -46,16 +47,16 @@ func TestArchiveLiveRecursiveDecisionParityAcrossChunks(t *testing.T) {
 		if _, err := store.Export(path); err != nil {
 			t.Fatal(err)
 		}
-		c.Chunks = append(c.Chunks, Chunk{Path: path, From: int64(chunk*2+1) * c.DecisionInterval, To: int64(chunk*2+2) * c.DecisionInterval})
+		c.Chunks = append(c.Chunks, finput.Chunk{Path: path, From: int64(chunk*2+1) * c.DecisionInterval, To: int64(chunk*2+2) * c.DecisionInterval})
 	}
-	archive := &parityOutput{capture: capture{targets: map[int64]map[int32]float64{}}}
+	archive := &parityOutput{Capture: Capture{Targets: map[int64]map[int32]float64{}}}
 	result, err := Run(context.Background(), c, nil, archive)
 	if err != nil {
 		t.Fatal(err)
 	}
 	clock := int64(0)
-	liveOutput := &parityOutput{capture: capture{targets: map[int64]map[int32]float64{}}}
-	live, err := NewLive(c, &liveSink{}, func() int64 { return clock }, liveOutput)
+	liveOutput := &parityOutput{Capture: Capture{Targets: map[int64]map[int32]float64{}}}
+	live, err := NewLive(c, &LiveSink{}, func() int64 { return clock }, liveOutput)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,7 +72,7 @@ func TestArchiveLiveRecursiveDecisionParityAcrossChunks(t *testing.T) {
 			}
 		}
 	}
-	if result.Decisions != 6 || len(archive.targets) == 0 || len(archive.frames) != len(liveOutput.frames) || !reflect.DeepEqual(archive.targets, liveOutput.targets) {
+	if result.Decisions != 6 || len(archive.Targets) == 0 || len(archive.frames) != len(liveOutput.frames) || !reflect.DeepEqual(archive.Targets, liveOutput.Targets) {
 		t.Fatal("recursive state or decisions differ between chunks and live publication")
 	}
 	for i, expected := range archive.frames {
@@ -93,9 +94,9 @@ func TestArchiveLiveRecursiveDecisionParityAcrossChunks(t *testing.T) {
 func TestLiveRecordRetentionOwnsTypedValues(t *testing.T) {
 	for _, warmup := range []bool{false, true} {
 		t.Run(map[bool]string{false: "observe", true: "warmup"}[warmup], func(t *testing.T) {
-			c := archiveConfig(t, false)
+			c := ArchiveConfig(t, false)
 			c.Manifest.Costs.FundingPolicy = "explicit-zero"
-			live, err := NewLive(c, &liveSink{}, func() int64 { return 3600001 }, nil)
+			live, err := NewLive(c, &LiveSink{}, func() int64 { return 3600001 }, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -136,7 +137,7 @@ func TestLiveRecordRetentionOwnsTypedValues(t *testing.T) {
 func TestLiveDecisionCompletionAndExpiryKeepPublicationSemantics(t *testing.T) {
 	for _, expired := range []bool{false, true} {
 		t.Run(map[bool]string{false: "completed", true: "expired"}[expired], func(t *testing.T) {
-			c := archiveConfig(t, false)
+			c := ArchiveConfig(t, false)
 			c.Manifest.Costs.FundingPolicy = "explicit-zero"
 			c.Manifest.Portfolio.K = 1
 			c.Snapshot.Universe = fcore.Universe{Version: "completion", Static: true, Investable: []int32{1, 2, 3}, Reference: []int32{1, 2, 3}, Tradable: []int32{1, 2, 3}}
@@ -157,7 +158,7 @@ func TestLiveDecisionCompletionAndExpiryKeepPublicationSemantics(t *testing.T) {
 				t.Fatal(err)
 			}
 			c.Combo = research.ComboSpec{Method: research.Fixed, Columns: []string{"close"}, Weights: map[string]float64{"close": 1}}
-			live, err := NewLive(c, &liveSink{}, func() int64 { return clock }, nil)
+			live, err := NewLive(c, &LiveSink{}, func() int64 { return clock }, nil)
 			if err != nil {
 				t.Fatal(err)
 			}

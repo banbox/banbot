@@ -13,7 +13,7 @@ import (
 func TestSharedFundingSameTickPendingReplay(t *testing.T) {
 	for _, backend := range []string{"memory", "history", "sqlite"} {
 		t.Run(backend, func(t *testing.T) {
-			c := paperConfig(t, archiveConfig(t, false))
+			c := paperConfig(t, ArchiveConfig(t, false))
 			c.Mode = Events
 			// Put funding on the quote which executes each pending target. Runner one
 			// trades before runner two observes that same funding identity.
@@ -72,7 +72,7 @@ func TestSharedFundingSameTickPendingReplay(t *testing.T) {
 }
 
 func TestSharedFundingRequiresVisibleMark(t *testing.T) {
-	c := paperConfig(t, archiveConfig(t, false))
+	c := paperConfig(t, ArchiveConfig(t, false))
 	c.Mode = Events
 	c.Execution.StorePath = ""
 	c.Execution.SenderLeaseDir = ""
@@ -88,9 +88,9 @@ func TestSharedFundingRequiresVisibleMark(t *testing.T) {
 		t.Fatal("funding before first quote accepted")
 	}
 	i := sink.Instruments[1]
-	sink.marks = map[string]dnum.Dec{i.ID: dnum.NewFromInt(100)}
+	sink.Marks = map[string]dnum.Dec{i.ID: dnum.NewFromInt(100)}
 	for _, quote := range []ledger.VisibleQuote{{AtMS: 13, ReceivedMS: 13}, {AtMS: 11, ReceivedMS: 13}, {AtMS: 11, ReceivedMS: 10}} {
-		sink.observed = map[string]ledger.VisibleQuote{i.ID: quote}
+		sink.Observed = map[string]ledger.VisibleQuote{i.ID: quote}
 		if err := sink.ObserveFunding(ctx, f, 12); err == nil {
 			t.Fatal("unavailable mark accepted", quote)
 		}
@@ -99,7 +99,7 @@ func TestSharedFundingRequiresVisibleMark(t *testing.T) {
 	if before.Checkpoint != after.Checkpoint || !before.AccountSettledCash.Equal(after.AccountSettledCash) {
 		t.Fatal("invalid mark mutated funding")
 	}
-	sink.observed = map[string]ledger.VisibleQuote{i.ID: {AtMS: 11, ReceivedMS: 11}}
+	sink.Observed = map[string]ledger.VisibleQuote{i.ID: {AtMS: 11, ReceivedMS: 11}}
 	if err := sink.ObserveFunding(ctx, f, 12); err != nil {
 		t.Fatal("visible preceding quote rejected", err)
 	}

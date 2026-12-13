@@ -10,6 +10,7 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/factor/stat"
+	fstatarb "github.com/banbox/banbot/factor/strategies/statarb"
 )
 
 func TestFactorYAMLEmptyLabelsDisablesResearch(t *testing.T) {
@@ -86,8 +87,8 @@ func TestFactorYAMLResearchPanelSwitch(t *testing.T) {
 
 // The production entry path prepares the portfolio config before Run; the pairs result must still be reported.
 func TestFactorYAMLPairsStrategyReportsPairs(t *testing.T) {
-	err := runner.RegisterPairs(runner.Default(), "test-entry-pairs", func(p *runner.Params) (runner.PairsSpec, error) {
-		return runner.PairsSpec{Pairs: []runner.Pair{{Y: "sid:1", X: "sid:2"}}, Window: 3, Band: stat.BandConfig{Entry: 1, Exit: .2}}, p.Err()
+	err := fstatarb.RegisterPairs(runner.Default(), "test-entry-pairs", func(p *runner.Params) (fstatarb.PairsSpec, error) {
+		return fstatarb.PairsSpec{Pairs: []fstatarb.Pair{{Y: "sid:1", X: "sid:2"}}, Window: 3, Band: stat.BandConfig{Entry: 1, Exit: .2}}, p.Err()
 	})
 	if err != nil {
 		t.Fatal(err)

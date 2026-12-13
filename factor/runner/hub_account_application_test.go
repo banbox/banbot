@@ -17,6 +17,7 @@ import (
 	hubpkg "github.com/banbox/banbot/execution/hub"
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/execution/venue"
+	faccount "github.com/banbox/banbot/factor/account"
 	"github.com/banbox/banbot/factor/backtest"
 	fportfolio "github.com/banbox/banbot/factor/portfolio"
 )
@@ -74,7 +75,7 @@ func factorHubLostACKProxy(t *testing.T, upstream string) string {
 
 func TestHubAccountSinkPolicyLostACKRestorePatchAndNetting(t *testing.T) {
 	ctx := context.Background()
-	c := paperConfig(t, archiveConfig(t, false))
+	c := paperConfig(t, ArchiveConfig(t, false))
 	key := ledger.AccountKey{VenueSessionIdentity: "factor-hub", Account: c.AccountID, SettlementDomain: c.Manifest.Currency}
 	venue, err := venue.NewPaperAdapter(dnum.NewFromInt(10000), dnum.Zero, dnum.Zero)
 	if err != nil {
@@ -138,7 +139,7 @@ func TestHubAccountSinkPolicyLostACKRestorePatchAndNetting(t *testing.T) {
 	if err := sink.RegisterExecution(); err != nil {
 		t.Fatal(err)
 	}
-	makeProposal := func(sink *AccountSink, seq uint64, mode fportfolio.PortfolioMode, allocations map[int32]fportfolio.Allocation) (fportfolio.PortfolioProposal, map[int32]backtest.Quote, int64) {
+	makeProposal := func(sink *faccount.AccountSink, seq uint64, mode fportfolio.PortfolioMode, allocations map[int32]fportfolio.Allocation) (fportfolio.PortfolioProposal, map[int32]backtest.Quote, int64) {
 		t.Helper()
 		now := time.Now().UnixMilli()
 		sp := patchPortfolio(t, seq, mode, 5000, nil).Spec()
@@ -167,7 +168,7 @@ func TestHubAccountSinkPolicyLostACKRestorePatchAndNetting(t *testing.T) {
 	if fills != 1 {
 		t.Fatal("policy and state were not committed before lost ACK", venue.Metrics())
 	}
-	if receipt, err := sink.AcceptProposal(ctx, proposal, evidence.StateVersion, evidence.LedgerCursor, quotes, now); err != nil || !receipt.Accepted || receipt.SendError != nil || venue.Metrics().Fills != fills || sink.previousAllocation == nil {
+	if receipt, err := sink.AcceptProposal(ctx, proposal, evidence.StateVersion, evidence.LedgerCursor, quotes, now); err != nil || !receipt.Accepted || receipt.SendError != nil || venue.Metrics().Fills != fills || sink.PreviousAllocation == nil {
 		t.Fatal("resume did not restore target scope without resending", receipt, err)
 	}
 	proposal, quotes, now = makeProposal(sink, 2, fportfolio.Patch, map[int32]fportfolio.Allocation{2: {Basis: fportfolio.AbsoluteQuantity, Value: "2"}})
@@ -212,7 +213,7 @@ func TestHubAccountSinkPolicyLostACKRestorePatchAndNetting(t *testing.T) {
 		t.Fatal(err)
 	}
 	raw, version, sequence, err := restored.RestorePolicy(ctx, "")
-	if err != nil || version != 2 || sequence != 2 || string(raw) != `{"step":1}` || restored.previousAllocation.Allocations()[1].Value != "4" {
+	if err != nil || version != 2 || sequence != 2 || string(raw) != `{"step":1}` || restored.PreviousAllocation.Allocations()[1].Value != "4" {
 		t.Fatal("remote checkpoint restoration", string(raw), version, sequence, err)
 	}
 	evidence, err = restored.PolicyEvidence(ctx, time.Now().UnixMilli())
@@ -256,7 +257,7 @@ func TestHubAccountSinkPolicyLostACKRestorePatchAndNetting(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := plainRestarted.ProcessSnapshot(ctx, plain, nil, sp.ExpireAt+1); err != nil || venue.Metrics().Fills != fills || plainRestarted.previous == nil {
+	if err := plainRestarted.ProcessSnapshot(ctx, plain, nil, sp.ExpireAt+1); err != nil || venue.Metrics().Fills != fills || plainRestarted.Previous == nil {
 		t.Fatal("restarted weight robot did not recover accepted command", err)
 	}
 	now = time.Now().UnixMilli()
@@ -270,11 +271,11 @@ func TestHubAccountSinkPolicyLostACKRestorePatchAndNetting(t *testing.T) {
 		t.Fatal("restarted weights Patch", err)
 	}
 	state, err = plainRestarted.StrategyState(ctx, time.Now().UnixMilli())
-	if err != nil || state.Quantities[1] != 5 || state.Quantities[2] != 1 || plainRestarted.previous.Targets()[1] != .1 {
+	if err != nil || state.Quantities[1] != 5 || state.Quantities[2] != 1 || plainRestarted.Previous.Targets()[1] != .1 {
 		t.Fatal("weight source checkpoint lost full scope", state, err)
 	}
 	fills = venue.Metrics().Fills
-	if err := plainRestarted.ProcessSnapshot(ctx, plain, nil, sp.ExpireAt+1); err != nil || venue.Metrics().Fills != fills || plainRestarted.previous.Spec().PlanSequence != 2 {
+	if err := plainRestarted.ProcessSnapshot(ctx, plain, nil, sp.ExpireAt+1); err != nil || venue.Metrics().Fills != fills || plainRestarted.Previous.Spec().PlanSequence != 2 {
 		t.Fatal("historical weight ACK restored stale scope", err)
 	}
 }

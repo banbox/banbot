@@ -19,6 +19,7 @@ import (
 	"github.com/banbox/banbot/factor/research"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/factor/stat"
+	fstatarb "github.com/banbox/banbot/factor/strategies/statarb"
 	"github.com/banbox/banbot/orm"
 	runtimectx "github.com/banbox/banbot/runtime"
 	"github.com/banbox/banexg"
@@ -33,9 +34,9 @@ func ensureSpotCarryStrategiesRegistered(t *testing.T) {
 	registerSpotCarryStrategiesOnce.Do(func() {
 		// 1. RegisterPairs Cash-and-Carry strategy: Y = BTC/USDT:USDT (perp), X = BTC/USDT (spot).
 		// Shorting the spread (-1) when perp trades at a premium goes Short Y (perp) + Long X (spot).
-		regErr = runner.RegisterPairs(runner.Default(), "test-spot-perp-pairs-d05", func(p *runner.Params) (runner.PairsSpec, error) {
-			return runner.PairsSpec{
-				Pairs:        []runner.Pair{{Y: "BTC/USDT:USDT", X: "BTC/USDT"}},
+		regErr = fstatarb.RegisterPairs(runner.Default(), "test-spot-perp-pairs-d05", func(p *runner.Params) (fstatarb.PairsSpec, error) {
+			return fstatarb.PairsSpec{
+				Pairs:        []fstatarb.Pair{{Y: "BTC/USDT:USDT", X: "BTC/USDT"}},
 				Window:       p.Int("window", 4),
 				Band:         stat.BandConfig{Entry: p.Float("entry", 1.0), Exit: p.Float("exit", 0.2)},
 				Gross:        1.0,

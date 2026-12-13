@@ -9,6 +9,7 @@ import (
 
 	"github.com/banbox/banbot/factor/backtest"
 	fcore "github.com/banbox/banbot/factor/core"
+	finput "github.com/banbox/banbot/factor/input"
 	fportfolio "github.com/banbox/banbot/factor/portfolio"
 	"github.com/banbox/banbot/factor/research"
 	fstore "github.com/banbox/banbot/factor/store"
@@ -102,7 +103,7 @@ func buildOrthogonalArchive(t *testing.T, prices [][]float64) Config {
 	end := int64(len(prices))*hour + 2
 	return Config{
 		Mode:             Weights,
-		Chunks:           []Chunk{{Path: path, From: hour, To: end}},
+		Chunks:           []finput.Chunk{{Path: path, From: hour, To: end}},
 		MaxRecords:       max(4000, len(prices)*nAssets*3),
 		MaxPending:       16,
 		DecisionInterval: hour,
