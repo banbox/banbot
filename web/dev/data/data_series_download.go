@@ -9,7 +9,6 @@ import (
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormu"
-	ormSeries "github.com/banbox/banbot/orm/series"
 	"github.com/banbox/banbot/web/base"
 	"github.com/banbox/banbot/web/dev/common"
 	"github.com/banbox/banbot/web/mcp"
@@ -132,7 +131,7 @@ func (s *Handlers) submitCatalogSeriesDownload(ctx context.Context, deps *data.R
 		defer lease.Close()
 		defer cancel()
 		run.Stage(common.MaintenanceDownloading)
-		runErr := deps.Catalog.EnsureSeriesSubsRange(runCtx, ormSeries.NewSeriesRepo(deps.Storage),
+		runErr := deps.Catalog.EnsureSeriesSubsRange(runCtx, s.seriesRepo(deps.Storage),
 			[]*orm.Subscription{sub}, args.StartMS, args.EndMS)
 		if runCtx.Err() == context.DeadlineExceeded {
 			runErr = errs.NewMsg(errs.CodeTimeout, "series download timed out")

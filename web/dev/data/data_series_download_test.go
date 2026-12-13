@@ -22,6 +22,7 @@ import (
 	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banbot/orm/series"
+	"github.com/banbox/banbot/orm/series/seriestest"
 	ormStorage "github.com/banbox/banbot/orm/storage"
 	"github.com/banbox/banbot/web/dev/common"
 	"github.com/banbox/banbot/web/op"
@@ -188,11 +189,29 @@ func TestSeriesDownloadCatalogCapability(t *testing.T) {
 
 func TestSeriesDownloadQueuesCatalogTask(t *testing.T) {
 	storage, sid := seriesTestPg(t)
+	runSeriesDownloadQueuesCatalogTask(t, storage, sid)
+}
+
+// TestSeriesDownloadQueuesCatalogTaskInMemory runs the same task flow with the series stored in an in-memory repo.
+func TestSeriesDownloadQueuesCatalogTaskInMemory(t *testing.T) {
+	runSeriesDownloadQueuesCatalogTask(t, nil, 4242)
+}
+
+// runSeriesDownloadQueuesCatalogTask drives a catalog series download through the HTTP task API; a nil storage
+// keeps the series in memory.
+func runSeriesDownloadQueuesCatalogTask(t *testing.T, storage *ormStorage.Storage, sid int32) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	s, app := newSeriesDownloadTestServer(t)
 	defer func() { s.Stop(); s.Join() }()
-	s.Data.Storage = storage
+	var repo series.SeriesRepo
+	if storage != nil {
+		s.Data.Storage = storage
+		repo = series.NewSeriesRepo(storage)
+	} else {
+		mem := seriestest.NewMemRepo()
+		s.series, repo = mem, mem
+	}
 	symbol := &orm.Instrument{ID: sid, Scope: "fixture", Kind: orm.KindSpot, Symbol: fmt.Sprintf("S%d/USDT", sid), Base: fmt.Sprintf("S%d", sid), Quote: "USDT"}
 	if err := s.Data.Symbols.CacheChecked(symbol); err != nil {
 		t.Fatal(err)
@@ -200,15 +219,17 @@ func TestSeriesDownloadQueuesCatalogTask(t *testing.T) {
 	// The source and its table belong to this run; coverage goes to the production sranges table.
 	source := fmt.Sprintf("test_download_%d", sid)
 	info := orm.NewSeriesInfo(source, "1m", []orm.SeriesField{{Name: "label", Type: "string"}})
-	t.Cleanup(func() {
-		pool := storage.Pool()
-		if _, err := pool.Exec(context.Background(), "DROP TABLE IF EXISTS "+pgx.Identifier{info.Binding.Table}.Sanitize()); err != nil {
-			t.Error(err)
-		}
-		if _, err := pool.Exec(context.Background(), "DELETE FROM sranges WHERE sid = $1", sid); err != nil {
-			t.Error(err)
-		}
-	})
+	if storage != nil {
+		t.Cleanup(func() {
+			pool := storage.Pool()
+			if _, err := pool.Exec(context.Background(), "DROP TABLE IF EXISTS "+pgx.Identifier{info.Binding.Table}.Sanitize()); err != nil {
+				t.Error(err)
+			}
+			if _, err := pool.Exec(context.Background(), "DELETE FROM sranges WHERE sid = $1", sid); err != nil {
+				t.Error(err)
+			}
+		})
+	}
 	if err := s.Data.Catalog.RegisterFuncDataSource(info, func(_ context.Context, sub *orm.Subscription, startMS, endMS int64) ([]*orm.DataRecord, error) {
 		if sub.Ins.ID != sid || startMS != 1704067200000 || endMS != 1704067320000 {
 			return nil, fmt.Errorf("unexpected subscription range")
@@ -237,7 +258,7 @@ func TestSeriesDownloadQueuesCatalogTask(t *testing.T) {
 	}
 	callSeriesDownload(t, app, http.MethodPost, testSeriesDownloadPath, sidBody, 409)
 	callSeriesDownload(t, app, http.MethodGet, fmt.Sprintf("/api/dev/download_task?id=%d", id), "", 200)
-	rows, readErr := series.NewSeriesRepo(s.Data.Storage).QuerySeriesRange(ctx, info, sid, 1704067200000, 1704067320000, 10)
+	rows, readErr := repo.QuerySeriesRange(ctx, info, sid, 1704067200000, 1704067320000, 10)
 	if readErr != nil || len(rows) != 1 || rows[0].Values["label"] != "downloaded" {
 		t.Fatalf("stored rows = %+v, error = %v", rows, readErr)
 	}

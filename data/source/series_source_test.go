@@ -21,6 +21,7 @@ import (
 	"github.com/banbox/banbot/internal/testutil"
 	"github.com/banbox/banbot/orm"
 	ormSeries "github.com/banbox/banbot/orm/series"
+	"github.com/banbox/banbot/orm/series/seriestest"
 	ormStorage "github.com/banbox/banbot/orm/storage"
 	"github.com/banbox/banbot/series"
 	"github.com/banbox/banbot/strat"
@@ -1063,13 +1064,18 @@ func TestRegisteredSourceLookupsStayActivationFree(t *testing.T) {
 func TestEnsureSeriesRangeTimescale(t *testing.T) {
 	testutil.RequireIntegration(t)
 	storage := initSeriesSourceTestApp(t, mustFindSeriesSourceConfig(t, "config.local.yml"))
-	runEnsureSeriesRangeTest(t, "timescale", storage)
+	runEnsureSeriesRangeTest(t, "timescale", ormSeries.NewSeriesRepo(storage))
 }
 
 func TestEnsureSeriesRangeQuestDB(t *testing.T) {
 	testutil.RequireIntegration(t)
 	storage := initSeriesSourceTestApp(t, mustFindSeriesSourceConfig(t, "config.yml"))
-	runEnsureSeriesRangeTest(t, "quest", storage)
+	runEnsureSeriesRangeTest(t, "quest", ormSeries.NewSeriesRepo(storage))
+}
+
+// TestEnsureSeriesRangeInMemory runs the backfill/coverage contract of EnsureSeriesRange without a database.
+func TestEnsureSeriesRangeInMemory(t *testing.T) {
+	runEnsureSeriesRangeTest(t, "mem", seriestest.NewMemRepo())
 }
 
 func mustFindSeriesSourceConfig(t *testing.T, name string) string {
@@ -1092,7 +1098,7 @@ func mustFindSeriesSourceConfig(t *testing.T, name string) string {
 	return ""
 }
 
-func runEnsureSeriesRangeTest(t *testing.T, backend string, storage *ormStorage.Storage) {
+func runEnsureSeriesRangeTest(t *testing.T, backend string, repo ormSeries.SeriesRepo) {
 	t.Helper()
 	now := time.Now().UnixNano()
 	info := &orm.SeriesInfo{
@@ -1129,7 +1135,7 @@ func runEnsureSeriesRangeTest(t *testing.T, backend string, storage *ormStorage.
 		TimeFrame: info.TimeFrame,
 	}
 	ctx := context.Background()
-	catalog, repo := NewDataSourceCatalog(), ormSeries.NewSeriesRepo(storage)
+	catalog := NewDataSourceCatalog()
 	if err := catalog.EnsureSeriesRange(ctx, repo, src, sub, startMS, startMS+172_800_000); err != nil {
 		t.Fatalf("EnsureSeriesRange failed: %v", err)
 	}
