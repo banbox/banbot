@@ -17,7 +17,8 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	datasource "github.com/banbox/banbot/data/source"
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
+	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
@@ -135,8 +136,8 @@ func TestRuntimeBizDepsProjectsAllRuntimeOwners(t *testing.T) {
 	}
 	process := NewProcess()
 	defer process.Close()
-	exchange := exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "test", MarketType: banexg.MarketSpot}})
-	markets := exg.MarketsOf(exchange)
+	exchange := exgvenue.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "test", MarketType: banexg.MarketSpot}})
+	markets := exgmarket.MarketsOf(exchange)
 	catalog := datasource.NewDataSourceCatalog()
 	dump := &orm.DumpSink{}
 	rt, err := process.NewRuntime(Options{
@@ -316,7 +317,7 @@ func TestRuntimeRejectsVenueIdentityMismatch(t *testing.T) {
 	process := NewProcess()
 	defer process.Close()
 	cfg := &config.Config{Markets: config.SingleMarket("crypto", "runtime", banexg.MarketSpot)}
-	markets, mErr := exg.NewMarkets(cfg, exg.MarketOptions{New: func(string, map[string]interface{}) (banexg.Venue, *errs.Error) {
+	markets, mErr := exgmarket.NewMarkets(cfg, exgmarket.MarketOptions{New: func(string, map[string]interface{}) (banexg.Venue, *errs.Error) {
 		return newFakeVenue("adapter", banexg.MarketSpot), nil
 	}})
 	if mErr != nil {
@@ -852,7 +853,7 @@ func TestProcessCloseRejectsConcurrentRuntimeConstructionWithoutLeak(t *testing.
 	}, 1)
 	go func() {
 		rt, err := process.NewRuntime(Options{
-			Markets:   exg.MarketsOf(exchange),
+			Markets:   exgmarket.MarketsOf(exchange),
 			Pairs:     []string{"BTC/USDT"},
 			Scheduler: scheduler,
 		})

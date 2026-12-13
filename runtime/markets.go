@@ -7,7 +7,8 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
+	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
@@ -71,7 +72,7 @@ func (r *Runtime) SyncMarkets(ctx context.Context) ([]*orm.MarketSyncReport, *er
 		if ins == nil || exchange == nil {
 			return reports, errs.NewMsg(core.ErrInvalidSymbol, "instrument %d is not an instrument of markets %v", sid, r.Markets.Labels())
 		}
-		if _, err := exg.ResolveRuntimePriceSymbol(exchange, ins.Symbol); err != nil {
+		if _, err := exgvenue.ResolveRuntimePriceSymbol(exchange, ins.Symbol); err != nil {
 			return reports, errs.NewMsg(err.Code, "validate configured symbols: %s", err.Short())
 		}
 	}
@@ -147,7 +148,7 @@ func (r *Runtime) quoteCurrencies() []string {
 
 // MarketOf returns the market of an instrument of this runtime (venues, accounts, profile); nil when no market
 // serves it.
-func (r *Runtime) MarketOf(ins *orm.Instrument) *exg.MarketCtx {
+func (r *Runtime) MarketOf(ins *orm.Instrument) *exgmarket.MarketCtx {
 	if r == nil || r.Symbols == nil {
 		return nil
 	}

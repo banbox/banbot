@@ -2,14 +2,13 @@ package common
 
 import (
 	"cmp"
+	exgmarket "github.com/banbox/banbot/exg/market"
+	"github.com/banbox/banbot/strat"
+	"github.com/banbox/banexg/utils"
 	"math"
 	"slices"
 	"strings"
 	"sync"
-
-	"github.com/banbox/banbot/exg"
-	"github.com/banbox/banbot/strat"
-	"github.com/banbox/banexg/utils"
 )
 
 type StrategyJobStatus struct {
@@ -45,7 +44,7 @@ func (h *Core) ReadStrategyStatus(account string, nowMS int64) []StrategyJobStat
 	}
 	rows := make([]StrategyJobStatus, 0, len(jobs))
 	// a market trades continuously when its data venue reports a full day and no holidays
-	continuousOf := make(map[*exg.MarketCtx]bool)
+	continuousOf := make(map[*exgmarket.MarketCtx]bool)
 	isContinuous := func(pair string) bool {
 		market := h.SymbolMarket(pair)
 		if market == nil || market.DataExchange() == nil {

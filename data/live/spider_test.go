@@ -11,7 +11,7 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/data/spider"
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/internal/testutil"
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
@@ -107,7 +107,7 @@ func TestWatchOhlcv(t *testing.T) {
 }
 
 // initApp loads the configuration of an integration test, creates its markets and opens its storage.
-func initApp() (*config.Spec, *exg.Markets, *orm.Storage, *errs.Error) {
+func initApp() (*config.Spec, *exgmarket.Markets, *orm.Storage, *errs.Error) {
 	var args config.CmdArgs
 	args.Init()
 	errs.PrintErr = textx.PrintErr
@@ -122,7 +122,7 @@ func initApp() (*config.Spec, *exg.Markets, *orm.Storage, *errs.Error) {
 		return nil, nil, nil, err
 	}
 	args.SetLog(true)
-	markets, err := exg.NewMarkets(snapshot.View(), exg.MarketOptions{})
+	markets, err := exgmarket.NewMarkets(snapshot.View(), exgmarket.MarketOptions{})
 	if err != nil {
 		return nil, nil, nil, err
 	}

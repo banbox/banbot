@@ -3,16 +3,15 @@ package source
 import (
 	"context"
 	"fmt"
-	"math"
-	"strings"
-	"sync"
-	"time"
-
-	"github.com/banbox/banbot/exg"
+	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	utils2 "github.com/banbox/banexg/utils"
+	"math"
+	"strings"
+	"sync"
+	"time"
 )
 
 const (
@@ -264,7 +263,7 @@ func (s *PriceKlineDataSource) fetchHistoryBounded(ctx context.Context, sub *orm
 	if curSince < archiveCutover {
 		archStop := min(closedEndMS, archiveCutover)
 		if limit <= 0 {
-			archBars, avail, archErr := exg.FetchPriceOHLCVArchive(ctx, exchange, s.priceType, symbol, tf, curSince, archStop)
+			archBars, avail, archErr := exgvenue.FetchPriceOHLCVArchive(ctx, exchange, s.priceType, symbol, tf, curSince, archStop)
 			if archErr != nil {
 				if archErr.Code == errs.CodeNotSupport {
 					return nil, nil
@@ -287,7 +286,7 @@ func (s *PriceKlineDataSource) fetchHistoryBounded(ctx context.Context, sub *orm
 				if winEnd > archStop {
 					winEnd = archStop
 				}
-				archBars, avail, archErr := exg.FetchPriceOHLCVArchive(ctx, exchange, s.priceType, symbol, tf, curSince, winEnd)
+				archBars, avail, archErr := exgvenue.FetchPriceOHLCVArchive(ctx, exchange, s.priceType, symbol, tf, curSince, winEnd)
 				if archErr != nil {
 					if archErr.Code == errs.CodeNotSupport {
 						return nil, nil

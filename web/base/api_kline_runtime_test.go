@@ -20,7 +20,7 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
 	datasource "github.com/banbox/banbot/data/source"
-	"github.com/banbox/banbot/exg"
+	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/web/op"
@@ -264,7 +264,7 @@ func runtimeKlineDeps(t *testing.T, price int) data.RuntimeDeps {
 		Env: &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeBacktest)), Clock: clock, Config: config.NewSpec(&config.Config{BTNoKlineDownload: true}), Symbols: symbols, Storage: runtimeKlineStorage(t, price)},
 
 		Catalog:  datasource.NewDataSourceCatalog(),
-		Exchange: exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "binance", MarketType: banexg.MarketLinear}}),
+		Exchange: exgvenue.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "binance", MarketType: banexg.MarketLinear}}),
 	}
 	return deps
 }

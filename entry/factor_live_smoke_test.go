@@ -16,7 +16,7 @@ import (
 	"github.com/banbox/banbot/execution/dnum"
 	ledgerpkg "github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/execution/venue"
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
 	faccount "github.com/banbox/banbot/factor/account"
 	"github.com/banbox/banbot/factor/backtest"
 	fportfolio "github.com/banbox/banbot/factor/portfolio"
@@ -73,7 +73,7 @@ func TestFactorLiveProductionSmoke(t *testing.T) {
 	if cfg.Accounts[accountName] == nil || cfg.Accounts[accountName].NoTrade {
 		t.Fatal("unknown or nontrading smoke account")
 	}
-	smokeMarkets, sdkErr := exg.NewMarkets(&cfg, exg.MarketOptions{Env: cfg.Env, RealAccounts: true})
+	smokeMarkets, sdkErr := exgmarket.NewMarkets(&cfg, exgmarket.MarketOptions{Env: cfg.Env, RealAccounts: true})
 	if sdkErr != nil {
 		t.Fatal(sdkErr.Short())
 	}

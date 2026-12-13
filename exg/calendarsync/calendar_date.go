@@ -1,4 +1,4 @@
-package exg
+package calendarsync
 
 import "time"
 

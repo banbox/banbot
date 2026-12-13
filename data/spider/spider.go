@@ -13,7 +13,7 @@ import (
 	"github.com/banbox/banbot/colls"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
@@ -174,7 +174,7 @@ type Miner struct {
 	retryWaits   *btime.RetryWaits
 	lockBarState sync.Mutex
 	// syncMarkets replaces the catalog's SyncMarkets in tests
-	syncMarkets func(context.Context, *exg.Markets, orm.MarketSyncOptions) ([]*orm.MarketSyncReport, *errs.Error)
+	syncMarkets func(context.Context, *exgmarket.Markets, orm.MarketSyncOptions) ([]*orm.MarketSyncReport, *errs.Error)
 }
 
 type PairSubs struct {
@@ -488,8 +488,8 @@ func (m *Miner) init() {
 
 // minerMarkets is the market the miner serves: the whole market type of its venue session, unfiltered (the
 // spider owns the public data of a venue for every client).
-func (m *Miner) minerMarkets() *exg.Markets {
-	return exg.MarketsOf(m.exchange)
+func (m *Miner) minerMarkets() *exgmarket.Markets {
+	return exgmarket.MarketsOf(m.exchange)
 }
 
 // syncInstruments loads the venue's market table and refreshes the instrument master from it through the one

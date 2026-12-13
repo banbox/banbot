@@ -4,7 +4,7 @@ import (
 	"math"
 
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/exg"
+	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
@@ -117,7 +117,7 @@ func (i *InOutOrder) UpdateFee(price float64, forEnter bool) *errs.Error {
 	if !forEnter {
 		exOrder = i.Exit
 	}
-	fee, err := exg.OrderFee(exchange, i.Symbol, &exOrder.OrderType,
+	fee, err := exgvenue.OrderFee(exchange, i.Symbol, &exOrder.OrderType,
 		exOrder.Side, exOrder.Filled, price)
 	if err != nil {
 		return err

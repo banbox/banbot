@@ -13,7 +13,8 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/derive"
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
+	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/series"
@@ -487,6 +488,6 @@ func TestDerivedTraderSharingHiddenLegsAndRotation(t *testing.T) {
 }
 
 // derivedMarketsForTest is the spot market of the venue the fixture instruments are scoped to.
-func derivedMarketsForTest() *exg.Markets {
-	return marketsTyped(exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "test", MarketType: banexg.MarketSpot}}), banexg.MarketSpot)
+func derivedMarketsForTest() *exgmarket.Markets {
+	return marketsTyped(exgvenue.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "test", MarketType: banexg.MarketSpot}}), banexg.MarketSpot)
 }

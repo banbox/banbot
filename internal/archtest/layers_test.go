@@ -36,7 +36,7 @@ var layerOf = map[string]int{
 	"data":   3, "execution": 3,
 	"derive": 2, "orm": 2, "orm/sqlitex": 0, "rtenv": 2, "series": 2, "execution/dnum": 2,
 	"opt/metrics": 2, "opt/report": 2, "opt/tools": 2,
-	"calendar": 1, "exg": 1, "pricing": 1, "rule": 1,
+	"calendar": 1, "exg": 1, "exg/venue": 1, "exg/market": 1, "exg/calendarsync": 1, "exg/rulemap": 1, "pricing": 1, "rule": 1,
 	"marketstate": 2,
 	"banio":       0, "btime": 0, "cliui": 0, "colls": 0, "config": 0, "core": 0, "fsx": 0, "internal": 0, "internal/testenv": 8, "notify": 0,
 	"kb": 0, "llm": 0, "sched": 0, "stats": 0, "sysx": 0, "textx": 0, "tools": 0,
@@ -408,6 +408,39 @@ var pureAllowed = map[string][]string{
 	"pricing":        {},
 	"rule/profile":   {modPath + "/rule", "gopkg.in/yaml.v3"},
 	"calendar/ohlcv": {modPath + "/calendar", "github.com/banbox/banexg", "github.com/banbox/banexg/utils"},
+}
+
+// exgMayImport is the dependency order inside exg/: venue (capability access over banexg.Venue) is the base,
+// market (Markets/MarketCtx) builds on it, and calendarsync and rulemap are leaves that import no exg package.
+var exgMayImport = map[string][]string{
+	"exg/venue":        {},
+	"exg/market":       {"exg/venue"},
+	"exg/calendarsync": {},
+	"exg/rulemap":      {},
+}
+
+func TestExgLayering(t *testing.T) {
+	for e := range loadEdges(t) {
+		allowed, ok := exgMayImport[e.from]
+		if !ok || !hasPrefixPkg(e.to, "exg") {
+			continue
+		}
+		if !slices.Contains(allowed, e.to) {
+			t.Errorf("%s imports %s; exg packages only import venue <- market, calendarsync and rulemap are leaves", e.from, e.to)
+		}
+	}
+	cmd := exec.Command("go", "list", "./exg/...")
+	cmd.Dir = "../.."
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("go list: %v", err)
+	}
+	for _, p := range strings.Fields(string(out)) {
+		r, _ := rel(p)
+		if _, ok := exgMayImport[r]; !ok {
+			t.Errorf("package %s is not registered in exgMayImport", r)
+		}
+	}
 }
 
 func TestPurePackagesImportStdlibOnly(t *testing.T) {

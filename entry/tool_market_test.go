@@ -4,20 +4,20 @@ import (
 	"strings"
 	"testing"
 
+	exgmarket "github.com/banbox/banbot/exg/market"
+	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/rtenv"
-
-	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/runtime"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 )
 
 func toolVenue(id, marketType string) banexg.BanExchange {
-	return exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: id, MarketType: marketType}})
+	return exgvenue.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: id, MarketType: marketType}})
 }
 
 func TestRuntimeToolQueriesNeedsAMarketLabelWithSeveralMarkets(t *testing.T) {
-	rt := &runtime.Runtime{Env: &rtenv.Env{Markets: exg.MarketsOf(toolVenue("alpha", banexg.MarketSpot), toolVenue("beta", banexg.MarketLinear))}}
+	rt := &runtime.Runtime{Env: &rtenv.Env{Markets: exgmarket.MarketsOf(toolVenue("alpha", banexg.MarketSpot), toolVenue("beta", banexg.MarketLinear))}}
 	_, _, err := runtimeToolQueries(rt, nil, "kline maintenance", "")
 	if err == nil || err.Code != errs.CodeNotSupport {
 		t.Fatalf("several markets without a label = %v, want a not-supported error", err)

@@ -11,7 +11,7 @@ import (
 	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/ledger"
 	venuepkg "github.com/banbox/banbot/execution/venue"
-	"github.com/banbox/banbot/exg"
+	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/factor/runner"
 	fstore "github.com/banbox/banbot/factor/store"
 	"github.com/banbox/banbot/orm"
@@ -42,7 +42,7 @@ func newBanexgFactorLiveBinding(ctx context.Context, exchange banexg.BanExchange
 	}
 	// exchange is the session of the account's broker (accountVenue): the identity of the execution account is
 	// that session, whatever other markets the runtime reads.
-	venue := exg.VenueID(exchange)
+	venue := exgvenue.VenueID(exchange)
 	marketType := ""
 	if info := exchange.Info(); info != nil {
 		marketType = info.MarketType

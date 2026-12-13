@@ -1,4 +1,4 @@
-package exg
+package venue
 
 import (
 	"github.com/banbox/banbot/core"
@@ -6,11 +6,8 @@ import (
 	"github.com/banbox/banexg/errs"
 )
 
-// PriceSymbolCapability is an optional exchange-owned symbol parser. It is
-// intentionally local to banbot so older banexg releases remain supported.
-type PriceSymbolCapability interface {
-	PriceSymbolParts(symbol string) ([4]string, *errs.Error)
-}
+// PriceSymbolCapability is banexg's optional exchange-owned symbol parser.
+type PriceSymbolCapability = banexg.PriceSymbolCapability
 
 // PriceSymbolParserWithError is the checked form used at runtime composition
 // boundaries. It resolves one raw pair lazily so core's hot parser cache can

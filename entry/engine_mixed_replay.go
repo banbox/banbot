@@ -22,7 +22,7 @@ import (
 	"github.com/banbox/banbot/core"
 	datasource "github.com/banbox/banbot/data/source"
 	"github.com/banbox/banbot/execution/dnum"
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
 	faccount "github.com/banbox/banbot/factor/account"
 	"github.com/banbox/banbot/factor/backtest"
 	fcore "github.com/banbox/banbot/factor/core"
@@ -50,7 +50,7 @@ type sharedReplay struct {
 	ctx           context.Context
 	spec          *config.Spec
 	snapshot      *config.Spec
-	markets       *exg.Markets
+	markets       *exgmarket.Markets
 	u             *config.Config
 	p             *runtimepkg.Process
 	exchange      banexg.BanExchange
@@ -79,7 +79,7 @@ type mixedAccountAssembly struct {
 }
 
 // planMixedReplay validates the configs and derives the single replay venue.
-func planMixedReplay(markets *exg.Markets, configs []runner.Config) (banexg.BanExchange, []runner.Config, error) {
+func planMixedReplay(markets *exgmarket.Markets, configs []runner.Config) (banexg.BanExchange, []runner.Config, error) {
 	if len(configs) == 0 || configs[0].Mode != runner.Events {
 		return nil, nil, errors.New("mixed backtest requires execution.mode: events")
 	}
@@ -114,7 +114,7 @@ func (rp *sharedReplay) closeAll(resultErr *error) {
 
 // replayMixedEngines replays factor and time-series strategies over one shared account owner. The shared
 // execution composition drives ONE trading venue: markets must be a single market (typed error of Markets.Sole).
-func replayMixedEngines(ctx context.Context, spec *config.Spec, snapshot *config.Spec, markets *exg.Markets, configs []runner.Config, guests []ReplayGuest, writer io.Writer) (results []runner.Result, resultErr error) {
+func replayMixedEngines(ctx context.Context, spec *config.Spec, snapshot *config.Spec, markets *exgmarket.Markets, configs []runner.Config, guests []ReplayGuest, writer io.Writer) (results []runner.Result, resultErr error) {
 	exchange, configs, err := planMixedReplay(markets, configs)
 	if err != nil {
 		return nil, err

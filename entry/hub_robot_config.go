@@ -15,7 +15,7 @@ import (
 	"github.com/banbox/banbot/execution/hub"
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/execution/venue"
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/factor/runner"
 	fstore "github.com/banbox/banbot/factor/store"
 	"github.com/banbox/banbot/orm"
@@ -71,7 +71,7 @@ func ensureRobotPublicExchange(session *explicitEntrySession, public *config.Spe
 // account key (broker session, account, settlement currency), the instruments the account trades and the ones
 // it refuses. c keeps the supported units and its settlement currency (bindingUnits); a time-series account is
 // completed by its caller before (completeTimeSeriesAccount).
-func robotPublicBinding(ctx context.Context, venue *accountVenue, markets *exg.Markets, snapshot *config.Spec, c *runner.Config) (FactorLiveBinding, error) {
+func robotPublicBinding(ctx context.Context, venue *accountVenue, markets *exgmarket.Markets, snapshot *config.Spec, c *runner.Config) (FactorLiveBinding, error) {
 	var binding FactorLiveBinding
 	if snapshot == nil || snapshot.View() == nil || len(snapshot.View().Markets) == 0 || venue == nil || venue.Exchange == nil || c == nil {
 		return binding, errors.New("hub robot: public exchange required")
@@ -108,7 +108,7 @@ func robotPublicBinding(ctx context.Context, venue *accountVenue, markets *exg.M
 // robotTSBinding is robotPublicBinding for a pure time-series account: once its instruments and settlement
 // currency are resolved, the declaration is completed with its capital and funding policy and the account key
 // is rebuilt for the completed declaration.
-func robotTSBinding(ctx context.Context, venue *accountVenue, markets *exg.Markets, root *config.Config, public *config.Spec, c *runner.Config) (FactorLiveBinding, error) {
+func robotTSBinding(ctx context.Context, venue *accountVenue, markets *exgmarket.Markets, root *config.Config, public *config.Spec, c *runner.Config) (FactorLiveBinding, error) {
 	binding, err := robotPublicBinding(ctx, venue, markets, public, c)
 	if err != nil {
 		return binding, err

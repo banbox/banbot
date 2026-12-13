@@ -19,7 +19,7 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
 	datasource "github.com/banbox/banbot/data/source"
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/web/base"
 	"github.com/banbox/banbot/web/dev"
@@ -39,7 +39,7 @@ func TestFactorFormSubmissionMatchesCLI(t *testing.T) {
 	t.Cleanup(state.Stop)
 	server, serverErr := dev.NewDevServer(dev.DevDeps{
 		Data: &data.RuntimeDeps{
-			Env: &rtenv.Env{Config: config.NewSpecWithDirs(nil, dir, ""), Core: state, Clock: btime.NewClockState(false, time.UTC), Storage: &orm.Storage{}, Symbols: &orm.Catalog{}, Markets: exg.MarketsOf(&mixedReplayExchange{})},
+			Env: &rtenv.Env{Config: config.NewSpecWithDirs(nil, dir, ""), Core: state, Clock: btime.NewClockState(false, time.UTC), Storage: &orm.Storage{}, Symbols: &orm.Catalog{}, Markets: exgmarket.MarketsOf(&mixedReplayExchange{})},
 
 			Catalog: &datasource.DataSourceCatalog{},
 		},

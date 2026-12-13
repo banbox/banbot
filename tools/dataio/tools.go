@@ -27,7 +27,8 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
 	datareplay "github.com/banbox/banbot/data/replay"
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
+	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/fsx"
 	"github.com/banbox/banbot/goods"
 	"github.com/banbox/banbot/orm"
@@ -50,9 +51,9 @@ type KlineLoadRuntimeDeps struct {
 	Context context.Context
 	Queries *orm.Queries
 	Symbols *orm.Catalog
-	Markets *exg.Markets
+	Markets *exgmarket.Markets
 	// Market is the market the archive belongs to; nil = the runtime's only market (typed error with several).
-	Market *exg.MarketCtx
+	Market *exgmarket.MarketCtx
 }
 
 func LoadZipSeries(deps *KlineLoadRuntimeDeps) fsx.FuncReadZipItem {
@@ -310,10 +311,10 @@ type KlineAggRuntimeDeps struct {
 	Context context.Context
 	Queries *orm.Queries
 	Symbols *orm.Catalog
-	Markets *exg.Markets
+	Markets *exgmarket.Markets
 	// Market is the market to aggregate: only its instruments are touched. nil = the runtime's only market
 	// (typed error with several).
-	Market  *exg.MarketCtx
+	Market  *exgmarket.MarketCtx
 	StartMS int64
 	EndMS   int64
 	Confirm func([]string, string, string, bool) bool
@@ -322,23 +323,23 @@ type KlineAggRuntimeDeps struct {
 // scopeMarkets is the market a data tool works on: the selected one, else the runtime's only market. With several
 // markets and none selected it is the typed CodeNotSupport error naming the labels and `--market`: a tool never
 // guesses which market's instruments (and bar family) it reads, rewrites or deletes.
-func ScopeMarkets(markets *exg.Markets, selected *exg.MarketCtx, operation string) ([]*exg.MarketCtx, *errs.Error) {
+func ScopeMarkets(markets *exgmarket.Markets, selected *exgmarket.MarketCtx, operation string) ([]*exgmarket.MarketCtx, *errs.Error) {
 	if selected != nil {
 		if markets.Len() > 0 && markets.Get(selected.Label) != selected {
 			return nil, errs.NewMsg(errs.CodeParamInvalid, "%s: market %q is not a market of this runtime (%s)", operation, selected.Label, strings.Join(markets.Labels(), ", "))
 		}
-		return []*exg.MarketCtx{selected}, nil
+		return []*exgmarket.MarketCtx{selected}, nil
 	}
 	market, err := markets.Pick(operation, "", "--market <label>")
 	if err != nil {
 		return nil, err
 	}
-	return []*exg.MarketCtx{market}, nil
+	return []*exgmarket.MarketCtx{market}, nil
 }
 
 // marketInstruments lists the instruments of the markets, by symbol. Symbols are unique within one market; a
 // duplicate across several markets keeps the first market in label order, as Catalog.Resolve does.
-func marketInstruments(symbols *orm.Catalog, markets []*exg.MarketCtx) map[string]*orm.Instrument {
+func marketInstruments(symbols *orm.Catalog, markets []*exgmarket.MarketCtx) map[string]*orm.Instrument {
 	res := make(map[string]*orm.Instrument)
 	for _, market := range markets {
 		for symbol, exs := range symbols.MarketSymbols(market) {
@@ -351,7 +352,7 @@ func marketInstruments(symbols *orm.Catalog, markets []*exg.MarketCtx) map[strin
 }
 
 // marketNames describes the markets for a prompt: "label (data venue)".
-func marketNames(markets []*exg.MarketCtx) string {
+func marketNames(markets []*exgmarket.MarketCtx) string {
 	names := make([]string, 0, len(markets))
 	for _, market := range markets {
 		names = append(names, fmt.Sprintf("%s (%s)", market.Label, market.DataVenueID()))
@@ -360,7 +361,7 @@ func marketNames(markets []*exg.MarketCtx) string {
 }
 
 // resolveInMarkets looks a canonical symbol up in the markets, in label order.
-func resolveInMarkets(symbols *orm.Catalog, markets []*exg.MarketCtx, symbol string) (*orm.Instrument, *exg.MarketCtx, *errs.Error) {
+func resolveInMarkets(symbols *orm.Catalog, markets []*exgmarket.MarketCtx, symbol string) (*orm.Instrument, *exgmarket.MarketCtx, *errs.Error) {
 	labels := make([]string, 0, len(markets))
 	for _, market := range markets {
 		if exs, err := symbols.ResolveIn(market, symbol); err == nil {
@@ -449,10 +450,10 @@ type KlineMaintenanceDeps struct {
 	Queries *orm.Queries
 	Symbols *orm.Catalog
 	Config  *config.Config
-	Markets *exg.Markets
+	Markets *exgmarket.Markets
 	// Market is the market the tool works on: only its instruments are exported, purged or listed. nil = the
 	// runtime's only market (typed error with several).
-	Market   *exg.MarketCtx
+	Market   *exgmarket.MarketCtx
 	Logger   *zap.Logger
 	Location *time.Location
 	Confirm  func([]string, string, string, bool) bool
@@ -689,7 +690,7 @@ type CorrelationRuntimeDeps struct {
 	Runtime *biz.RuntimeDeps
 	// Market is the market whose instruments are correlated; nil = the runtime's only market (typed error with
 	// several).
-	Market *exg.MarketCtx
+	Market *exgmarket.MarketCtx
 	Logger *zap.Logger
 }
 
@@ -1357,7 +1358,7 @@ type KlineConsistencyDeps struct {
 	Symbols *orm.Catalog
 	// Market is the market the dump was recorded on: its symbols resolve inside it only. nil = look the symbol
 	// up in every market of the catalog (Catalog.Resolve).
-	Market   *exg.MarketCtx
+	Market   *exgmarket.MarketCtx
 	Logger   *zap.Logger
 	Location *time.Location
 }
@@ -1393,7 +1394,7 @@ func TestKLineConsistency(path string, deps KlineConsistencyDeps) error {
 		gob.Register(banexg.Kline{})
 		gob.Register([]*orm.DumpRow{})
 		gob.Register(banexg.MyTrade{})
-		gob.Register(exg.PutOrderRes{})
+		gob.Register(exgvenue.PutOrderRes{})
 	})
 	dec := gob.NewDecoder(file)
 	gpKlines := make(map[string][]*banexg.Kline) // map[pair_tf]klines

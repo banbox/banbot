@@ -7,14 +7,13 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/sasha-s/go-deadlock"
-
-	"github.com/banbox/banbot/exg"
+	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/stats"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
 	utils2 "github.com/banbox/banexg/utils"
+	"github.com/sasha-s/go-deadlock"
 	"go.uber.org/zap"
 )
 
@@ -238,7 +237,7 @@ The exchange boundary selects the format required by the adapter.
 */
 func (i *InOutOrder) ClientId(random bool) string {
 	client := i.GetInfoString(OdInfoClientID)
-	return exg.BuildClientOrderID(i.runtimeExchange(), i.runtimeExchangeName(), i.runtimeNamespace(), i.ID, client, random)
+	return exgvenue.BuildClientOrderID(i.runtimeExchange(), i.runtimeExchangeName(), i.runtimeNamespace(), i.ID, client, random)
 }
 
 func fireOdEdit(od *InOutOrder, action string) {

@@ -63,15 +63,18 @@ execution/dnum: pow10f  # mutated
 execution/dnum: pow10i  # mutated
 execution/dnum: pow10u  # mutated
 
-exg: calendarBarKinds  # map
-exg: calendarKinds  # map
-exg: contractTypes  # map
-exg: nameClientOrderCaps  # map,mutated
-exg: nameClientOrderLock  # sync.Mutex,mutated
-exg: ruleCovers  # map
-exg: ruleDeliveries  # map
-exg: ruleExercises  # map
-exg: ruleOddLots  # map
+exg/calendarsync: calendarBarKinds  # map
+exg/calendarsync: calendarKinds  # map
+
+exg/market: contractTypes  # map
+
+exg/rulemap: ruleCovers  # map
+exg/rulemap: ruleDeliveries  # map
+exg/rulemap: ruleExercises  # map
+exg/rulemap: ruleOddLots  # map
+
+exg/venue: nameClientOrderCaps  # map,mutated
+exg/venue: nameClientOrderLock  # sync.Mutex,mutated
 
 factor/inputs: finStoreSeq  # atomic.Uint64,mutated
 

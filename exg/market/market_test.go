@@ -1,6 +1,7 @@
-package exg
+package market
 
 import (
+	exgvenue "github.com/banbox/banbot/exg/venue"
 	"slices"
 	"strings"
 	"testing"
@@ -211,26 +212,26 @@ func TestNewMarketsDataVenueDiffersFromBroker(t *testing.T) {
 	if data == trade {
 		t.Fatal("data and trade exchange must be different sessions")
 	}
-	if VenueID(data) != "feed" || VenueID(trade) != "brk" {
-		t.Fatalf("venue ids = %q/%q, want feed/brk", VenueID(data), VenueID(trade))
+	if exgvenue.VenueID(data) != "feed" || exgvenue.VenueID(trade) != "brk" {
+		t.Fatalf("venue ids = %q/%q, want feed/brk", exgvenue.VenueID(data), exgvenue.VenueID(trade))
 	}
 	if market.DataVenueID() != "feed" || market.TradeVenueID() != "brk" {
 		t.Fatalf("market venue ids = %q/%q", market.DataVenueID(), market.TradeVenueID())
 	}
-	if _, ok := Underlying(data).(*feedVenueStub); !ok {
-		t.Fatalf("data adapter = %T, want the feed stub", Underlying(data))
+	if _, ok := exgvenue.Underlying(data).(*feedVenueStub); !ok {
+		t.Fatalf("data adapter = %T, want the feed stub", exgvenue.Underlying(data))
 	}
-	if _, ok := Underlying(trade).(*brokerVenueStub); !ok {
-		t.Fatalf("trade adapter = %T, want the broker stub", Underlying(trade))
+	if _, ok := exgvenue.Underlying(trade).(*brokerVenueStub); !ok {
+		t.Fatalf("trade adapter = %T, want the broker stub", exgvenue.Underlying(trade))
 	}
 	if market.PaperExchange() != trade {
 		t.Fatal("simulated fills must use the broker's rules when there is a broker")
 	}
 	// the data venue cannot trade, and says so
-	if Supports[banexg.OrderTrader](data) {
+	if exgvenue.Supports[banexg.OrderTrader](data) {
 		t.Fatal("the data venue must not report OrderTrader")
 	}
-	if !Supports[banexg.OrderTrader](trade) || !Supports[banexg.OHLCVFetcher](data) {
+	if !exgvenue.Supports[banexg.OrderTrader](trade) || !exgvenue.Supports[banexg.OHLCVFetcher](data) {
 		t.Fatal("capabilities of the two sessions were not resolved from their adapters")
 	}
 	if got := markets.Refs(); len(got) != 1 || got[0] != (core.MarketRef{Label: "us_stock", Profile: "us_stock", DataVenue: "feed", TradeVenue: "brk"}) {
@@ -264,7 +265,7 @@ func TestNewMarketsDataOnlyMarketCannotTrade(t *testing.T) {
 	if exchange != nil || err == nil {
 		t.Fatalf("TradeExchange = %v, %v; want a typed error", exchange, err)
 	}
-	if !IsNotSupported(err) || err.Code != errs.CodeNotSupport {
+	if !exgvenue.IsNotSupported(err) || err.Code != errs.CodeNotSupport {
 		t.Fatalf("error code = %d, want CodeNotSupport", err.Code)
 	}
 	if !strings.Contains(err.Short(), "cn_stock") {
@@ -273,14 +274,14 @@ func TestNewMarketsDataOnlyMarketCannotTrade(t *testing.T) {
 	if market.PaperExchange() != market.DataExchange() || market.DataExchange() == nil {
 		t.Fatal("simulated fills of a data-only market use the data venue")
 	}
-	if _, err = markets.AccountExchange(config.DefAcc); !IsNotSupported(err) {
+	if _, err = markets.AccountExchange(config.DefAcc); !exgvenue.IsNotSupported(err) {
 		t.Fatalf("AccountExchange without any broker = %v, want not supported", err)
 	}
 	if len(markets.TradeVenues()) != 0 {
 		t.Fatalf("trade venues = %d, want 0", len(markets.TradeVenues()))
 	}
 	var none *MarketCtx
-	if _, err = none.TradeExchange(); !IsNotSupported(err) {
+	if _, err = none.TradeExchange(); !exgvenue.IsNotSupported(err) {
 		t.Fatalf("nil market TradeExchange = %v, want not supported", err)
 	}
 }
@@ -438,7 +439,7 @@ func TestMarketCtxParamsAndCalendars(t *testing.T) {
 func TestMarketsSelectAndSole(t *testing.T) {
 	spot := &brokerVenueStub{feedVenueStub: feedVenueStub{bareVenueStub: bareVenueStub{id: "fakex", marketType: banexg.MarketSpot}}}
 	linear := &brokerVenueStub{feedVenueStub: feedVenueStub{bareVenueStub: bareVenueStub{id: "fakex", marketType: banexg.MarketLinear}}}
-	one := MarketsOf(AsBanExchange(spot))
+	one := MarketsOf(exgvenue.AsBanExchange(spot))
 	if got := one.Labels(); !slices.Equal(got, []string{"fakex_spot"}) {
 		t.Fatalf("MarketsOf labels = %v, want [fakex_spot]", got)
 	}
@@ -447,7 +448,7 @@ func TestMarketsSelectAndSole(t *testing.T) {
 		t.Fatalf("Sole on one market = %v, %v", sole, err)
 	}
 
-	two := MarketsOf(AsBanExchange(spot), nil, AsBanExchange(linear))
+	two := MarketsOf(exgvenue.AsBanExchange(spot), nil, exgvenue.AsBanExchange(linear))
 	if got := two.Labels(); !slices.Equal(got, []string{"fakex_linear", "fakex_spot"}) {
 		t.Fatalf("MarketsOf labels = %v, want label order", got)
 	}
@@ -488,8 +489,8 @@ func TestMarketsSelectAndSole(t *testing.T) {
 
 func TestMarketsOfBindsDataAndTradeToTheGivenExchange(t *testing.T) {
 	stub := &brokerVenueStub{feedVenueStub: feedVenueStub{bareVenueStub: bareVenueStub{id: "fakex", marketType: banexg.MarketLinear}}}
-	exchange := AsBanExchange(stub)
-	typeless := AsBanExchange(&brokerVenueStub{feedVenueStub: feedVenueStub{bareVenueStub: bareVenueStub{id: "plain"}}})
+	exchange := exgvenue.AsBanExchange(stub)
+	typeless := exgvenue.AsBanExchange(&brokerVenueStub{feedVenueStub: feedVenueStub{bareVenueStub: bareVenueStub{id: "plain"}}})
 	markets := MarketsOf(exchange, typeless)
 	market := markets.Get("fakex_linear")
 	if market == nil || markets.Get("plain") == nil {
@@ -521,8 +522,8 @@ func TestMarketsOfBindsDataAndTradeToTheGivenExchange(t *testing.T) {
 }
 
 func TestMarketsAddMarketSharesSessionsAndReplacesLabels(t *testing.T) {
-	feed := AsBanExchange(&feedVenueStub{bareVenueStub: bareVenueStub{id: "feed"}})
-	broker := AsBanExchange(&brokerVenueStub{feedVenueStub: feedVenueStub{bareVenueStub: bareVenueStub{id: "brk"}}})
+	feed := exgvenue.AsBanExchange(&feedVenueStub{bareVenueStub: bareVenueStub{id: "feed"}})
+	broker := exgvenue.AsBanExchange(&brokerVenueStub{feedVenueStub: feedVenueStub{bareVenueStub: bareVenueStub{id: "brk"}}})
 	set := &Markets{}
 	if set.AddMarket(nil, feed, nil) != nil || set.AddMarket(&MarketCtx{Label: "x"}, nil, nil) != nil {
 		t.Fatal("AddMarket without a context or a data exchange must add nothing")
@@ -578,16 +579,16 @@ func TestMarketsAccountExchange(t *testing.T) {
 		t.Fatal(err)
 	}
 	want, _ := live.Get("us").TradeExchange()
-	if exchange != want || VenueID(exchange) != "brk" {
-		t.Fatalf("account venue = %q, want the brk session", VenueID(exchange))
+	if exchange != want || exgvenue.VenueID(exchange) != "brk" {
+		t.Fatalf("account venue = %q, want the brk session", exgvenue.VenueID(exchange))
 	}
 	// us and uz share the broker session only when their options match; either way the account has one venue id
-	if exchange, err = live.AccountExchange("second"); err != nil || VenueID(exchange) != "brk2" {
-		t.Fatalf("second account venue = %q, %v", VenueID(exchange), err)
+	if exchange, err = live.AccountExchange("second"); err != nil || exgvenue.VenueID(exchange) != "brk2" {
+		t.Fatalf("second account venue = %q, %v", exgvenue.VenueID(exchange), err)
 	}
 	for _, name := range []string{"viewer", "ghost"} {
 		_, err = live.AccountExchange(name)
-		if !IsNotSupported(err) || !strings.Contains(err.Short(), "account "+name+" has no trading venue") {
+		if !exgvenue.IsNotSupported(err) || !strings.Contains(err.Short(), "account "+name+" has no trading venue") {
 			t.Fatalf("AccountExchange(%s) = %v, want a typed error naming the account", name, err)
 		}
 	}
@@ -604,14 +605,14 @@ func TestMarketsAccountExchange(t *testing.T) {
 		}
 	}
 	_, err = paper.AccountExchange(config.DefAcc)
-	if !IsNotSupported(err) || !strings.Contains(err.Short(), "several venues") ||
+	if !exgvenue.IsNotSupported(err) || !strings.Contains(err.Short(), "several venues") ||
 		!strings.Contains(err.Short(), "brk") || !strings.Contains(err.Short(), "brk2") {
 		t.Fatalf("paper account over two brokers = %v, want a several-venues error", err)
 	}
 
-	single := MarketsOf(AsBanExchange(&brokerVenueStub{feedVenueStub: feedVenueStub{bareVenueStub: bareVenueStub{id: "solo"}}}))
-	if exchange, err = single.AccountExchange(config.DefAcc); err != nil || VenueID(exchange) != "solo" {
-		t.Fatalf("paper account of a single-venue set = %q, %v", VenueID(exchange), err)
+	single := MarketsOf(exgvenue.AsBanExchange(&brokerVenueStub{feedVenueStub: feedVenueStub{bareVenueStub: bareVenueStub{id: "solo"}}}))
+	if exchange, err = single.AccountExchange(config.DefAcc); err != nil || exgvenue.VenueID(exchange) != "solo" {
+		t.Fatalf("paper account of a single-venue set = %q, %v", exgvenue.VenueID(exchange), err)
 	}
 }
 
@@ -629,8 +630,8 @@ func (f *fenceStub) CreateOrder(symbol, odType, side string, amount, price float
 }
 
 func TestMarketsRebindSwapsOneSessionInACopy(t *testing.T) {
-	feed := AsBanExchange(&feedVenueStub{bareVenueStub: bareVenueStub{id: "feed"}})
-	broker := AsBanExchange(&brokerVenueStub{feedVenueStub: feedVenueStub{bareVenueStub: bareVenueStub{id: "brk"}}})
+	feed := exgvenue.AsBanExchange(&feedVenueStub{bareVenueStub: bareVenueStub{id: "feed"}})
+	broker := exgvenue.AsBanExchange(&brokerVenueStub{feedVenueStub: feedVenueStub{bareVenueStub: bareVenueStub{id: "brk"}}})
 	set := &Markets{}
 	set.AddMarket(&MarketCtx{Label: "us", Profile: "us_stock", Type: banexg.MarketSpot, Quotes: []string{"USD"}, Accounts: []string{"main"}}, feed, broker)
 	set.AddMarket(&MarketCtx{Label: "cn", Accounts: []string{"main"}}, feed, nil)
@@ -681,14 +682,14 @@ func TestMarketsRebindSwapsOneSessionInACopy(t *testing.T) {
 func TestMarketsPickSelectsByLabelOrSoleMarket(t *testing.T) {
 	spot := &brokerVenueStub{feedVenueStub: feedVenueStub{bareVenueStub: bareVenueStub{id: "fakex", marketType: banexg.MarketSpot}}}
 	linear := &brokerVenueStub{feedVenueStub: feedVenueStub{bareVenueStub: bareVenueStub{id: "fakex", marketType: banexg.MarketLinear}}}
-	one := MarketsOf(AsBanExchange(spot))
+	one := MarketsOf(exgvenue.AsBanExchange(spot))
 	if got, err := one.Pick("tool", "", "--market <label>"); err != nil || got != one.First() {
 		t.Fatalf("Pick on one market = %v, %v", got, err)
 	}
 	if got, err := one.Pick("tool", "fakex_spot", "--market <label>"); err != nil || got != one.First() {
 		t.Fatalf("Pick by label on one market = %v, %v", got, err)
 	}
-	two := MarketsOf(AsBanExchange(spot), nil, AsBanExchange(linear))
+	two := MarketsOf(exgvenue.AsBanExchange(spot), nil, exgvenue.AsBanExchange(linear))
 	if got, err := two.Pick("tool", "fakex_spot", "--market <label>"); err != nil || got != two.Get("fakex_spot") {
 		t.Fatalf("Pick by label = %v, %v", got, err)
 	}

@@ -7,7 +7,7 @@ import (
 	"strings"
 
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/exg"
+	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 )
@@ -137,7 +137,7 @@ func FetchBondInfoRecord(exchange banexg.BanExchange, symbol string, ins *Instru
 	if ins == nil || ins.ID <= 0 || symbol == "" {
 		return nil, errs.NewMsg(errs.CodeParamRequired, "bond info: a registered bond instrument and a venue symbol are required")
 	}
-	fetcher, err := exg.Require[banexg.BondInfoFetcher](exchange)
+	fetcher, err := exgvenue.Require[banexg.BondInfoFetcher](exchange)
 	if err != nil {
 		return nil, err
 	}

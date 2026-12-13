@@ -1,9 +1,10 @@
-package exg
+package market
 
 import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	exgvenue "github.com/banbox/banbot/exg/venue"
 	"maps"
 	"reflect"
 	"slices"
@@ -269,7 +270,7 @@ func NewMarkets(cfg *config.Config, opts MarketOptions) (*Markets, *errs.Error) 
 		if opts.NetDisable {
 			raw.SetNetDisable(true)
 		}
-		venue := &Venue{ID: id, Key: key, Type: market.Type, exchange: &BotExchange{BanExchange: AsBanExchange(raw)}}
+		venue := &Venue{ID: id, Key: key, Type: market.Type, exchange: &exgvenue.BotExchange{BanExchange: exgvenue.AsBanExchange(raw)}}
 		sessions[key] = venue
 		set.venues = append(set.venues, venue)
 		return venue, nil
@@ -306,7 +307,7 @@ func NewMarkets(cfg *config.Config, opts MarketOptions) (*Markets, *errs.Error) 
 				set.Close()
 				return nil, err
 			}
-			if _, ok := Capability[banexg.OHLCVFetcher](ctx.Data.exchange); !ok {
+			if _, ok := exgvenue.Capability[banexg.OHLCVFetcher](ctx.Data.exchange); !ok {
 				set.Close()
 				return nil, errs.NewMsg(errs.CodeNotSupport, "markets.%s: data venue %s cannot serve klines (OHLCVFetcher is not supported by venue %s)", label, ctx.Data.ID, ctx.Data.ID)
 			}
@@ -316,7 +317,7 @@ func NewMarkets(cfg *config.Config, opts MarketOptions) (*Markets, *errs.Error) 
 				set.Close()
 				return nil, err
 			}
-			if _, ok := Capability[banexg.OrderTrader](ctx.Trade.exchange); !ok {
+			if _, ok := exgvenue.Capability[banexg.OrderTrader](ctx.Trade.exchange); !ok {
 				set.Close()
 				return nil, errs.NewMsg(errs.CodeNotSupport, "markets.%s: broker %s cannot trade (OrderTrader is not supported by venue %s)", label, ctx.Trade.ID, ctx.Trade.ID)
 			}
@@ -458,7 +459,7 @@ func MarketsOf(exchanges ...banexg.BanExchange) *Markets {
 		if exchange == nil {
 			continue
 		}
-		id, marketType := VenueID(exchange), ""
+		id, marketType := exgvenue.VenueID(exchange), ""
 		func() {
 			defer func() { _ = recover() }()
 			if info := exchange.Info(); info != nil {
@@ -508,7 +509,7 @@ func (s *Markets) session(exchange banexg.BanExchange, marketType string) *Venue
 			return venue
 		}
 	}
-	id := VenueID(exchange)
+	id := exgvenue.VenueID(exchange)
 	venue := &Venue{ID: id, Key: id + "|" + marketType, Type: marketType, exchange: exchange}
 	s.venues = append(s.venues, venue)
 	return venue

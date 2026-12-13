@@ -8,14 +8,14 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/exg"
+	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/runtime"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 )
 
-// entryFakeVenue is a venue session the entry composition can create through exg.MarketOptions.New: it lists a
+// entryFakeVenue is a venue session the entry composition can create through exgmarket.MarketOptions.New: it lists a
 // market table and nothing else. Any other exchange call panics (nil interface).
 type entryFakeVenue struct {
 	banexg.BanExchange
@@ -175,7 +175,7 @@ func TestEntryRuntimeSharesVenueSessionAndJoinsDataBrokerOnOneSID(t *testing.T) 
 	if usdt == nil || usdc == nil || stock == nil {
 		t.Fatalf("markets by label: %v %v %v", usdt, usdc, stock)
 	}
-	if exg.Underlying(usdt.DataExchange()) != any(f.crypto) || usdt.DataExchange() != usdc.DataExchange() {
+	if exgvenue.Underlying(usdt.DataExchange()) != any(f.crypto) || usdt.DataExchange() != usdc.DataExchange() {
 		t.Fatal("the two markets of one venue do not share its session")
 	}
 	usdtTrade, usdtErr := usdt.TradeExchange()
@@ -214,10 +214,10 @@ func TestEntryRuntimeSharesVenueSessionAndJoinsDataBrokerOnOneSID(t *testing.T) 
 	if aapl.Tick != 0.01 {
 		t.Fatalf("AAPL tick = %v, want the broker's 0.01", aapl.Tick)
 	}
-	if dataVenue, dataErr := rt.Symbols.DataExchange(aapl); dataErr != nil || exg.Underlying(dataVenue) != any(f.feed) {
+	if dataVenue, dataErr := rt.Symbols.DataExchange(aapl); dataErr != nil || exgvenue.Underlying(dataVenue) != any(f.feed) {
 		t.Fatalf("data venue of AAPL: %v", dataErr)
 	}
-	if broker, brokerErr := rt.Symbols.TradeExchange(aapl); brokerErr != nil || exg.Underlying(broker) != any(f.brk) {
+	if broker, brokerErr := rt.Symbols.TradeExchange(aapl); brokerErr != nil || exgvenue.Underlying(broker) != any(f.brk) {
 		t.Fatalf("trading venue of AAPL: %v", brokerErr)
 	}
 	// a second composition of the session reuses the venue sessions
@@ -278,7 +278,7 @@ func TestEntryBacktestAndLiveRuntimesRunSyncMarkets(t *testing.T) {
 func TestSingleVenueCompositionsRejectTwoTradingVenues(t *testing.T) {
 	assertSeveral := func(t *testing.T, err *errs.Error, operation string) {
 		t.Helper()
-		if err == nil || !exg.IsNotSupported(err) {
+		if err == nil || !exgvenue.IsNotSupported(err) {
 			t.Fatalf("%s with two trading venues: %v, want the typed not-supported error", operation, err)
 		}
 		if msg := err.Message(); !strings.HasPrefix(msg, operation+" works on one market, this ") || !strings.Contains(msg, "has 2 (crypto, us_stock)") {

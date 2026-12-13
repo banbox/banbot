@@ -21,7 +21,8 @@ import (
 	"github.com/banbox/banbot/calendar"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
+	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
@@ -240,7 +241,7 @@ func newScenario(t testing.TB, setup scnSetup) *scnEnv {
 			Precision: &banexg.Precision{Amount: 1e-8, Price: 1e-8, ModeAmount: banexg.PrecModeTickSize, ModePrice: banexg.PrecModeTickSize},
 			Limits:    banexg.MarketLimits{Amount: banexg.LimitRange{Min: 1e-8, Max: 1e12}, Cost: banexg.LimitRange{Min: 0, Max: 1e15}}}
 	}
-	base := exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: scnVenue, MarketType: setup.Market}, MarketStore: banexg.MarketStore{Markets: markets}})
+	base := exgvenue.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: scnVenue, MarketType: setup.Market}, MarketStore: banexg.MarketStore{Markets: markets}})
 	exchange := &scnExchange{BanExchange: base, market: setup.Market, markets: markets}
 
 	account := &config.AccountConfig{Leverage: setup.Leverage, MaxOpenOrders: 60}
@@ -261,8 +262,8 @@ func newScenario(t testing.TB, setup scnSetup) *scnEnv {
 		Policies:      []*config.RunPolicyConfig{{Name: stratName, Params: setup.Params}},
 	}
 	cfg := config.NewSpecWithDirs(cfgData, t.TempDir(), "")
-	set := &exg.Markets{}
-	simMarket := set.AddMarket(&exg.MarketCtx{Label: "sim", Profile: scnProfile(setup), Type: setup.Market, Kinds: setup.Kinds, Accounts: []string{"default"}}, exchange, exchange)
+	set := &exgmarket.Markets{}
+	simMarket := set.AddMarket(&exgmarket.MarketCtx{Label: "sim", Profile: scnProfile(setup), Type: setup.Market, Kinds: setup.Kinds, Accounts: []string{"default"}}, exchange, exchange)
 	if setup.Rules != nil {
 		rawClass, rawOwn := setup.Rules.Raw()
 		class, own, ruleErr := profile.ParseMarketPatches("markets.sim.rules", rawClass, rawOwn)

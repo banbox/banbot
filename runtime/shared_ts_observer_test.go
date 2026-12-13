@@ -3,7 +3,8 @@ package runtime
 import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
+	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/series"
 	"github.com/banbox/banbot/strat"
@@ -18,15 +19,15 @@ func (*observerRuntimeExchange) Info() *banexg.ExgInfo {
 }
 
 // observerMarkets is the one market of a runtime over the fake "observer" linear venue (label observer_linear).
-func observerMarkets() *exg.Markets { return exg.MarketsOf(&observerRuntimeExchange{}) }
+func observerMarkets() *exgmarket.Markets { return exgmarket.MarketsOf(&observerRuntimeExchange{}) }
 
 func observerConfig() *config.Config {
 	return &config.Config{Markets: config.SingleMarket("observer_linear", "observer", banexg.MarketLinear)}
 }
 
 // bareMarkets is one market over an adapter that carries only an identity (no market table, no network).
-func bareMarkets(id, marketType string) *exg.Markets {
-	return exg.MarketsOf(exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: id, MarketType: marketType}}))
+func bareMarkets(id, marketType string) *exgmarket.Markets {
+	return exgmarket.MarketsOf(exgvenue.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: id, MarketType: marketType}}))
 }
 
 func TestSharedLegacyTimeframeJobsBothObserveSharedReferenceOnce(t *testing.T) {
