@@ -447,9 +447,8 @@ func (m *TSOrderMgr) foldEventLocked(event exacct.CommittedEvent, records map[st
 	return deliveries, nil
 }
 
-// foldLotLocked applies one committed event to one lot of the journal and returns the callbacks it produces.
-func (m *TSOrderMgr) foldLotLocked(event exacct.CommittedEvent, key exacct.TimeSeriesLotKey, record exacct.TimeSeriesProjectionRecord, accepted exacct.StrategyAcceptedEvent, fillOrderID string, costs map[int64]dnum.Dec, restore bool) ([]hubOrderDelivery, error) {
-	var out []hubOrderDelivery
+// seatLotLocked finds or creates the journal lot an event touches and installs the metadata the event carries.
+func (m *TSOrderMgr) seatLotLocked(event exacct.CommittedEvent, key exacct.TimeSeriesLotKey, record exacct.TimeSeriesProjectionRecord, accepted exacct.StrategyAcceptedEvent) (string, *HubProjectedLot) {
 	k := hubLotKey(key.Strategy, key.Lot)
 	if accepted.Metadata != nil && accepted.Strategy == key.Strategy && accepted.Lot == key.Lot {
 		record.Metadata = *accepted.Metadata
@@ -470,6 +469,13 @@ func (m *TSOrderMgr) foldLotLocked(event exacct.CommittedEvent, key exacct.TimeS
 	if event.Kind == "StrategyAccepted" && accepted.Strategy == key.Strategy && accepted.Lot == key.Lot {
 		m.captureEntryEndLocked(lot, accepted)
 	}
+	return k, lot
+}
+
+// foldLotLocked applies one committed event to one lot of the journal and returns the callbacks it produces.
+func (m *TSOrderMgr) foldLotLocked(event exacct.CommittedEvent, key exacct.TimeSeriesLotKey, record exacct.TimeSeriesProjectionRecord, accepted exacct.StrategyAcceptedEvent, fillOrderID string, costs map[int64]dnum.Dec, restore bool) ([]hubOrderDelivery, error) {
+	var out []hubOrderDelivery
+	k, lot := m.seatLotLocked(event, key, record, accepted)
 	for _, entry := range event.Ledger {
 		if entry.Strategy != key.Strategy || entry.Lot != key.Lot {
 			continue
@@ -833,20 +839,11 @@ func (m *TSOrderMgr) deliver(d hubOrderDelivery) {
 	}
 }
 
-func (m *TSOrderMgr) viewLocked(lot *HubProjectedLot, latest bool) (*ormo.InOutOrder, error) {
-	r := lot.Record.Metadata
-	var payload TimeSeriesEntryPayload
-	if err := json.Unmarshal(r.Payload, &payload); err != nil {
-		return nil, err
-	}
-	req := payload.Request
-	instrument, ok := m.Config.Bridge.Instruments[r.Symbol]
-	if !ok {
-		return nil, errors.New("biz: projected Hub instrument is undeclared")
-	}
-	p := m.Pending[hubLotKey(lot.Record.Strategy, lot.Record.Lot)]
-	m.captureExitScopeLocked(lot)
-	amount := req.Amount
+// viewEntryAmount is the order size a view shows: the size the entry was submitted with, shrunk to what the
+// owner still holds when part of the unfilled entry was cancelled, and the filled size once the remainder can
+// never fill.
+func viewEntryAmount(payload *TimeSeriesEntryPayload, requested float64, p ledger.PendingDefinition, lot *HubProjectedLot, instrument ledger.Instrument, latest bool) float64 {
+	amount := requested
 	if payload.QuantitySteps > 0 {
 		amount = dnum.NewFromInt(payload.QuantitySteps).Mul(instrument.QuantityStep).InexactFloat64()
 	}
@@ -865,6 +862,89 @@ func (m *TSOrderMgr) viewLocked(lot *HubProjectedLot, latest bool) (*ormo.InOutO
 	if amount == 0 {
 		amount = dnum.NewFromInt(lot.Entered).Mul(instrument.QuantityStep).InexactFloat64()
 	}
+	return amount
+}
+
+// viewExit builds the exit leg of a view from the lot's exit fills and the owner's exit definition.
+func viewExit(od *ormo.InOutOrder, lot *HubProjectedLot, p ledger.PendingDefinition, instrument ledger.Instrument, quantity dnum.Dec, latest bool) {
+	r := lot.Record.Metadata
+	od.ExitAt = lot.ExitMS
+	od.Exit = &ormo.ExOrder{Symbol: r.Symbol, Amount: quantity.InexactFloat64(), Filled: dnum.NewFromInt(lot.Exited).Mul(instrument.QuantityStep).InexactFloat64(), UpdateAt: lot.ExitMS, Fee: lot.ExitFees.InexactFloat64(), FeeQuote: lot.ExitFees.InexactFloat64(), OrderType: banexg.OdTypeMarket, Side: banexg.OdSideSell}
+	if r.Short {
+		od.Exit.Side = banexg.OdSideBuy
+	}
+	if r.ExitQuantitySteps > 0 {
+		od.Exit.Amount = dnum.NewFromInt(r.ExitQuantitySteps).Mul(instrument.QuantityStep).InexactFloat64()
+	}
+	if r.ExitConditions != nil {
+		od.Exit.Price = r.ExitConditions.Limit.InexactFloat64()
+		if od.Exit.Price > 0 {
+			od.Exit.OrderType = banexg.OdTypeLimit
+		}
+		if r.ExitConditions.PostOnly {
+			od.Exit.OrderType = core.OdTypeLimitMaker
+		}
+	}
+
+	if lot.Exited > 0 {
+		od.Exit.Average = lot.ExitCost.Div(dnum.NewFromInt(lot.Exited).Mul(instrument.QuantityStep).Mul(instrument.ContractSize)).InexactFloat64()
+		status, exitStatus, _ := exitProgress(lot.Entered, lot.Exited)
+		od.Status = status
+		if exitStatus == ormo.OdStatusClosed {
+			od.Exit.Status = exitStatus
+		}
+	}
+	if latest && p.Order.Exit != nil {
+		od.Exit.Price = p.Order.Exit.Conditions.Limit.InexactFloat64()
+		if od.Exit.Price > 0 {
+			od.Exit.OrderType = banexg.OdTypeLimit
+			if p.Order.Exit.Conditions.PostOnly {
+				od.Exit.OrderType = core.OdTypeLimitMaker
+			}
+		}
+	}
+}
+
+// viewExitTags labels a protection-closed lot with the reason of its last reduction.
+func viewExitTags(od *ormo.InOutOrder, lot *HubProjectedLot) {
+	r := lot.Record.Metadata
+	// Partial reductions stay untagged (a tag marks the order closed for
+	// CanClose); their sequence is kept in Info. Explicit exit tags win.
+	tags := append([]string(nil), lot.AutoExitTags...)
+	if od.ExitTag != "" && r.ExitQuantitySteps > 0 && !lot.ExitFull {
+		// The explicit command reduced only part of the position. In backtest the
+		// reduced part is split off and the rest stays untagged, so the remainder
+		// remains open to custom exits (CanClose). A protection that ends the lot
+		// later labels it; otherwise the last explicit tag stays.
+		if od.Status == ormo.InOutStatusFullExit && lot.AutoExitTag != "" {
+			od.ExitTag = lot.AutoExitTag
+		} else if od.Status != ormo.InOutStatusFullExit {
+			tags = append(tags, od.ExitTag)
+			od.ExitTag = ""
+		}
+	}
+	if len(tags) > 0 {
+		od.Info["exit_tags"] = tags
+	}
+	if od.ExitTag == "" && od.Status == ormo.InOutStatusFullExit {
+		od.ExitTag = lot.AutoExitTag
+	}
+}
+
+func (m *TSOrderMgr) viewLocked(lot *HubProjectedLot, latest bool) (*ormo.InOutOrder, error) {
+	r := lot.Record.Metadata
+	var payload TimeSeriesEntryPayload
+	if err := json.Unmarshal(r.Payload, &payload); err != nil {
+		return nil, err
+	}
+	req := payload.Request
+	instrument, ok := m.Config.Bridge.Instruments[r.Symbol]
+	if !ok {
+		return nil, errors.New("biz: projected Hub instrument is undeclared")
+	}
+	p := m.Pending[hubLotKey(lot.Record.Strategy, lot.Record.Lot)]
+	m.captureExitScopeLocked(lot)
+	amount := viewEntryAmount(&payload, req.Amount, p, lot, instrument, latest)
 	quantity := dnum.NewFromInt(lot.Entered).Mul(instrument.QuantityStep)
 	od := &ormo.InOutOrder{IOrder: &ormo.IOrder{ID: r.OrderID, TaskID: m.Deps.Orders.GetTaskID(m.Deps.DefaultAccount), Symbol: r.Symbol, Sid: int64(payload.SID), Timeframe: r.TimeFrame, Short: r.Short, Strategy: r.StrategyName, EnterTag: r.EnterTag, ExitTag: r.ExitTag, Leverage: req.Leverage, Profit: lot.Realized.Add(lot.Funding).Sub(lot.Fees).InexactFloat64()}, Enter: &ormo.ExOrder{Enter: true, Symbol: r.Symbol, Amount: amount, Filled: quantity.InexactFloat64(), Price: req.Limit, Fee: lot.Fees.Sub(lot.ExitFees).InexactFloat64(), FeeQuote: lot.Fees.Sub(lot.ExitFees).InexactFloat64(), CreateAt: r.CreatedMS, UpdateAt: lot.EntryMS}, Info: map[string]any{}}
 	for k, v := range payload.SourceInfo {
@@ -888,41 +968,7 @@ func (m *TSOrderMgr) viewLocked(lot *HubProjectedLot, latest bool) (*ormo.InOutO
 		od.Enter.Average = lot.EntryCost.Div(quantity.Mul(instrument.ContractSize)).InexactFloat64()
 	}
 	if lot.Exited > 0 || r.ExitQuantitySteps > 0 || latest && p.Order.Exit != nil {
-		od.ExitAt = lot.ExitMS
-		od.Exit = &ormo.ExOrder{Symbol: r.Symbol, Amount: quantity.InexactFloat64(), Filled: dnum.NewFromInt(lot.Exited).Mul(instrument.QuantityStep).InexactFloat64(), UpdateAt: lot.ExitMS, Fee: lot.ExitFees.InexactFloat64(), FeeQuote: lot.ExitFees.InexactFloat64(), OrderType: banexg.OdTypeMarket, Side: banexg.OdSideSell}
-		if r.Short {
-			od.Exit.Side = banexg.OdSideBuy
-		}
-		if r.ExitQuantitySteps > 0 {
-			od.Exit.Amount = dnum.NewFromInt(r.ExitQuantitySteps).Mul(instrument.QuantityStep).InexactFloat64()
-		}
-		if r.ExitConditions != nil {
-			od.Exit.Price = r.ExitConditions.Limit.InexactFloat64()
-			if od.Exit.Price > 0 {
-				od.Exit.OrderType = banexg.OdTypeLimit
-			}
-			if r.ExitConditions.PostOnly {
-				od.Exit.OrderType = core.OdTypeLimitMaker
-			}
-		}
-
-		if lot.Exited > 0 {
-			od.Exit.Average = lot.ExitCost.Div(dnum.NewFromInt(lot.Exited).Mul(instrument.QuantityStep).Mul(instrument.ContractSize)).InexactFloat64()
-			status, exitStatus, _ := exitProgress(lot.Entered, lot.Exited)
-			od.Status = status
-			if exitStatus == ormo.OdStatusClosed {
-				od.Exit.Status = exitStatus
-			}
-		}
-		if latest && p.Order.Exit != nil {
-			od.Exit.Price = p.Order.Exit.Conditions.Limit.InexactFloat64()
-			if od.Exit.Price > 0 {
-				od.Exit.OrderType = banexg.OdTypeLimit
-				if p.Order.Exit.Conditions.PostOnly {
-					od.Exit.OrderType = core.OdTypeLimitMaker
-				}
-			}
-		}
+		viewExit(od, lot, p, instrument, quantity, latest)
 	}
 	if latest && (p.Order.Canceled || lot.Terminal) && lot.Entered == 0 {
 		od.Status = ormo.InOutStatusDelete
@@ -939,28 +985,7 @@ func (m *TSOrderMgr) viewLocked(lot *HubProjectedLot, latest bool) (*ormo.InOutO
 		od.Info[key] = trigger
 	}
 	od.Info[ormo.OdInfoCallbackPct], od.Info[ormo.OdInfoActivePrice] = req.CallbackPct, req.ActivationPrice
-	// A protection-closed lot is labelled with the reason of its last reduction.
-	// Partial reductions stay untagged (a tag marks the order closed for
-	// CanClose); their sequence is kept in Info. Explicit exit tags win.
-	tags := append([]string(nil), lot.AutoExitTags...)
-	if od.ExitTag != "" && r.ExitQuantitySteps > 0 && !lot.ExitFull {
-		// The explicit command reduced only part of the position. In backtest the
-		// reduced part is split off and the rest stays untagged, so the remainder
-		// remains open to custom exits (CanClose). A protection that ends the lot
-		// later labels it; otherwise the last explicit tag stays.
-		if od.Status == ormo.InOutStatusFullExit && lot.AutoExitTag != "" {
-			od.ExitTag = lot.AutoExitTag
-		} else if od.Status != ormo.InOutStatusFullExit {
-			tags = append(tags, od.ExitTag)
-			od.ExitTag = ""
-		}
-	}
-	if len(tags) > 0 {
-		od.Info["exit_tags"] = tags
-	}
-	if od.ExitTag == "" && od.Status == ormo.InOutStatusFullExit {
-		od.ExitTag = lot.AutoExitTag
-	}
+	viewExitTags(od, lot)
 	if latest {
 		m.applyEntryEndLocked(lot, od)
 	}

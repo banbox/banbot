@@ -3,10 +3,9 @@
 banio/banio.go 1  # wall-clock: timeouts, deadlines, audit/log stamps (not strategy time)
 banio/wire.go 1  # wall-clock: timeouts, deadlines, audit/log stamps (not strategy time)
 biz/account/wallet.go 3  # pending cleanup: biz is being restructured, clean up after its split lands
-biz/orders/hub_order_ladder.go 3  # pending cleanup: biz is being restructured, clean up after its split lands
-biz/orders/hub_order_mgr.go 1  # pending cleanup: biz is being restructured, clean up after its split lands
-biz/orders/hub_order_send.go 6  # pending cleanup: biz is being restructured, clean up after its split lands
+biz/orders/ts_committer.go 1  # wall-clock: the live journal committer's clock (the replay committer uses the simulated clock)
 biz/orders/ts_order_archive.go 2  # pending cleanup: biz is being restructured, clean up after its split lands
+biz/orders/ts_order_send.go 2  # pending cleanup
 biz/rolls/roll_live.go 3  # pending cleanup: biz is being restructured, clean up after its split lands
 biz/trader/equity_curve.go 1  # pending cleanup: biz is being restructured, clean up after its split lands
 control/killswitch_guard.go 1  # wall-clock: timeouts, deadlines, audit/log stamps (not strategy time)
@@ -37,14 +36,7 @@ execution/account/settle_remote.go 1  # pending cleanup: execution/account is be
 execution/account/settle_transport.go 1  # pending cleanup
 execution/account/submit_policy.go 1  # pending cleanup: execution/account is being restructured, clean up after its split lands
 execution/hub/embedded_hub.go 1  # wall-clock: live account hub/venue (not on the sim/backtest path); quote freshness and venue stamps
-execution/hub/hub.go 4  # wall-clock: live account hub/venue (not on the sim/backtest path); quote freshness and venue stamps
-execution/hub/hub_contributor.go 1  # wall-clock: live account hub/venue (not on the sim/backtest path); quote freshness and venue stamps
-execution/hub/hub_feed.go 1  # wall-clock: live account hub/venue (not on the sim/backtest path); quote freshness and venue stamps
-execution/hub/hub_policy.go 3  # wall-clock: live account hub/venue (not on the sim/backtest path); quote freshness and venue stamps
-execution/hub/hub_policy_cancel.go 1  # wall-clock: live account hub/venue (not on the sim/backtest path); quote freshness and venue stamps
-execution/hub/hub_queries.go 3  # wall-clock: live account hub/venue (not on the sim/backtest path); quote freshness and venue stamps
-execution/hub/hub_target_resume.go 1  # wall-clock: live account hub/venue (not on the sim/backtest path); quote freshness and venue stamps
-execution/hub/loss_stop.go 1  # wall-clock: live account hub/venue (not on the sim/backtest path); quote freshness and venue stamps
+execution/hub/hub.go 1  # wall-clock: live account hub/venue (not on the sim/backtest path); quote freshness and venue stamps
 execution/venue/banexg_adapter.go 2  # wall-clock: live account hub/venue (not on the sim/backtest path); quote freshness and venue stamps
 execution/venue/banexg_funding.go 1  # wall-clock: live account hub/venue (not on the sim/backtest path); quote freshness and venue stamps
 execution/venue/banexg_limit_price.go 2  # wall-clock: live account hub/venue (not on the sim/backtest path); quote freshness and venue stamps

@@ -2,11 +2,9 @@
 # Format: <file> <count>  # reason
 banio/banio.go 3  # connection lifecycle owner: derives its own cancelable root when no parent context was bound
 biz/account/ledger_option_bond.go 1  # pending cleanup: biz is being restructured, clean up after its split lands
-biz/orders/hub_account_reader.go 1  # pending cleanup: biz is being restructured, clean up after its split lands
 biz/orders/odmgr.go 1  # pending cleanup: biz is being restructured, clean up after its split lands
 biz/orders/shared_metrics.go 1  # pending cleanup: biz is being restructured, clean up after its split lands
-biz/orders/shared_order_mgr.go 8  # pending cleanup: biz is being restructured, clean up after its split lands
-biz/orders/shared_projection.go 8  # pending cleanup: biz is being restructured, clean up after its split lands
+biz/orders/ts_account_reader.go 1  # pending cleanup
 biz/trader/equity_curve.go 1  # pending cleanup: biz is being restructured, clean up after its split lands
 config/common.go 1  # bounded host probe at config load, no runtime exists yet
 control/killswitch_guard.go 1  # detached best-effort approval notification, must outlive the request
@@ -43,6 +41,7 @@ rpc/channel.go 2  # channel lifecycle root
 rpc/session.go 3  # session lifecycle root and ctx-less SendMsg convenience
 rpc/telegram.go 2  # telegram lifecycle root
 rtenv/env.go 1  # the one sanctioned fallback for an Env with no bound runtime State
+runtime/exec.go 1  # pending cleanup: the replay hub is owned by the runtime and has no caller context at construction
 runtime/order_notify.go 1  # notifier start outside a request
 runtime/shared_sources_update.go 1  # generation join during runtime swap, detached from callers
 script/signal/runner.go 1  # runner lifecycle root
