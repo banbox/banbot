@@ -37,6 +37,7 @@ const (
 // balance of a real account). BucketsKnown is false when Today / Yesterday / Sellable of the positions are not
 // known (a Hub snapshot carries signed quantities only); they are then 0.
 type AccountSnapshotPayload struct {
+	SchemaVersion      int    `json:"schema_version"`
 	Account            string `json:"account"`
 	Source             string `json:"source"`
 	PositionsAvailable bool   `json:"positions_available"`
@@ -55,7 +56,7 @@ func (f markFunc) Mark(id string) (dnum.Dec, bool) { return f(id) }
 // endpoint uses: the gateway's Hub snapshot, the embedded execution account, a Hub account, the simulated
 // ledger, else the venue balance of a real account.
 func (h *Portfolio) readAccountSnapshot(ctx context.Context, account string) (*AccountSnapshotPayload, error) {
-	payload := &AccountSnapshotPayload{Account: account}
+	payload := &AccountSnapshotPayload{SchemaVersion: common.SchemaAccountSnapshot, Account: account}
 	symbols := h.DashboardInstrumentSymbols()
 	localMarks := markFunc(func(id string) (dnum.Dec, bool) {
 		mark := h.DashboardLocalMark(symbols, ledger.Instrument{ID: id})
@@ -155,8 +156,8 @@ func (h *Portfolio) walletCashView(wallet *acct.VenueBalances) ledger.AccountVie
 // unsettled, receivable and rate. total includes the open profit of margined positions (upol); free is settled
 // cash less order reservations and margin; total_fiat is the total in the base currency (0 while the currency
 // has no rate).
-func balanceItems(view ledger.AccountView) []map[string]any {
-	items := make([]map[string]any, 0, len(view.Cash))
+func balanceItems(view ledger.AccountView) []BalanceItem {
+	items := make([]BalanceItem, 0, len(view.Cash))
 	for _, c := range view.Cash {
 		upol, margin := 0.0, 0.0
 		if c.Unrealized != nil {
@@ -171,13 +172,36 @@ func balanceItems(view ledger.AccountView) []map[string]any {
 		if c.Rate != nil {
 			fiat = total * *c.Rate
 		}
-		item := map[string]any{
-			"symbol": c.Currency, "total": total, "upol": upol, "free": free, "used": c.Total - free,
-			"total_fiat": fiat, "frozen": c.Frozen, "unsettled": c.Unsettled, "receivable": c.Receivable, "rate": c.Rate,
-		}
-		items = append(items, item)
+		items = append(items, BalanceItem{
+			Symbol: c.Currency, Total: total, Upol: upol, Free: free, Used: c.Total - free, TotalFiat: fiat,
+			Frozen: &c.Frozen, Unsettled: &c.Unsettled, Receivable: &c.Receivable, Rate: c.Rate,
+		})
 	}
 	return items
+}
+
+// BalancePayload is the reply of GET /balance (and of the wallet refresh): one item per currency and the
+// account total in the base currency.
+type BalancePayload struct {
+	SchemaVersion int           `json:"schema_version"`
+	Items         []BalanceItem `json:"items"`
+	Total         float64       `json:"total"`
+}
+
+// BalanceItem is the balance of one currency. Ledger-backed accounts (simulated, execution) add frozen /
+// unsettled / receivable and, while the currency has a conversion rate, rate; the venue balance of a real
+// account has only the six base fields.
+type BalanceItem struct {
+	Symbol     string   `json:"symbol"`
+	Total      float64  `json:"total"`
+	Upol       float64  `json:"upol"`
+	Free       float64  `json:"free"`
+	Used       float64  `json:"used"`
+	TotalFiat  float64  `json:"total_fiat"`
+	Frozen     *float64 `json:"frozen,omitempty"`
+	Unsettled  *float64 `json:"unsettled,omitempty"`
+	Receivable *float64 `json:"receivable,omitempty"`
+	Rate       *float64 `json:"rate,omitempty"`
 }
 
 // impliedBaseMargin fills the unknown margin of the base-currency cash row from the account's available

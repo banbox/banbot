@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "name": "bot1",
+  "token": "jwt.token.value",
+  "env": "prod",
+  "markets": [
+    {
+      "label": "crypto",
+      "profile": "crypto",
+      "data_venue": "binance",
+      "trade_venue": "binance"
+    }
+  ],
+  "accounts": {
+    "acc": "admin"
+  }
+}
