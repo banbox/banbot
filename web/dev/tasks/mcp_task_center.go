@@ -40,8 +40,7 @@ func (s *Handlers) mcpCenterTaskStatus(ctx context.Context, id int64) (taskStatu
 	if err != nil {
 		return taskStatusOut{}, mcpCenterTasksUnavailable()
 	}
-	stage, _ := tasks.Lifecycle(task.Status)
-	return taskStatusOut{ID: id, Mode: task.Mode, Status: task.Status, Stage: stage, Progress: task.Progress, CreatedMS: task.CreateAt}, nil
+	return tasks.StatusOf(task), nil
 }
 
 func mcpCenterTaskNotFound(field string) error {

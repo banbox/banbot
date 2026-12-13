@@ -3,6 +3,7 @@ package tasks
 import (
 	"encoding/json"
 	"fmt"
+	tasks "github.com/banbox/banbot/web/workspace/task"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -52,8 +53,8 @@ func TestMCPTaskCenter(t *testing.T) {
 	}
 	list(taskListIn{PageIn: op.PageIn{Limit: 1}}, common.DataImportMode, op.IntCursor(ids[common.DataImportMode]))
 	list(taskListIn{PageIn: op.PageIn{Cursor: op.IntCursor(ids[common.DataImportMode]), Limit: 1}}, common.BuildTaskMode, nil)
-	list(taskListIn{Mode: common.BuildTaskMode, Status: ormu.BtStatusDone}, common.BuildTaskMode, nil)
-	if got := callMCP(t, r, mcp.Read, "list_tasks", taskListIn{Mode: "unrelated"}); got.Error == nil || got.Error.Code != mcp.CodeInvalidArgument {
+	list(taskListIn{ListArgs: tasks.ListArgs{Mode: common.BuildTaskMode, Status: ormu.BtStatusDone}}, common.BuildTaskMode, nil)
+	if got := callMCP(t, r, mcp.Read, "list_tasks", taskListIn{ListArgs: tasks.ListArgs{Mode: "unrelated"}}); got.Error == nil || got.Error.Code != mcp.CodeInvalidArgument {
 		t.Fatalf("unsupported mode = %+v", got)
 	}
 	if got := callMCP(t, r, mcp.Read, "get_task_center_status", common.McpTaskArgs{TaskID: ids["unrelated"]}); got.Error == nil || got.Error.Code != mcp.CodeNotFound {

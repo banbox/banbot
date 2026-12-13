@@ -10,19 +10,15 @@ import (
 	"github.com/gofiber/fiber/v2"
 )
 
-// taskListIn filters the task center list.
+// taskListIn filters and pages the task center list.
 type taskListIn struct {
-	Mode   string `json:"mode,omitempty" query:"mode" jsonschema:"Filter by data_download, data_import, build, backtest, optimize or script_run"`
-	Status int64  `json:"status,omitempty" query:"status" jsonschema:"Task status code, or zero for all statuses"`
+	tasks.ListArgs
 	op.PageIn
 }
 
 func (in *taskListIn) Validate() error {
-	switch {
-	case in.Mode != "" && !common.TaskCenterMode(in.Mode):
-		return op.Invalid("mode", "unknown task center mode")
-	case in.Status < 0 || in.Status > btStatusInterrupted:
-		return op.Invalid("status", "unknown task status")
+	if field, reason := in.Problem(common.TaskCenterMode); field != "" {
+		return op.Invalid(field, reason)
 	}
 	return nil
 }
@@ -32,22 +28,7 @@ type taskIDIn struct {
 	ID int64 `json:"task_id" query:"id" validate:"required,gt=0" jsonschema:"Task ID"`
 }
 
-// cancelIn names the task to cancel.
-type cancelIn struct {
-	ID int64 `json:"task_id" validate:"required,gt=0" jsonschema:"Task ID"`
-}
-
-// taskStatusOut is the compact status of one task.
-type taskStatusOut struct {
-	ID        int64   `json:"id"`
-	Mode      string  `json:"mode"`
-	Status    int64   `json:"status"`
-	Stage     string  `json:"stage"`
-	Progress  float64 `json:"progress"`
-	CreatedMS int64   `json:"created_at_ms"`
-}
-
-func (t taskStatusOut) RefTaskID() int64 { return t.ID }
+type taskStatusOut = tasks.StatusOut
 
 // TaskOps are the task center operations.
 func (s *Handlers) TaskOps() []op.Op {
@@ -74,10 +55,10 @@ func (s *Handlers) TaskOps() []op.Op {
 				return s.mcpCenterTaskStatus(ctx, in.ID)
 			},
 		}.Bind(s),
-		op.Operation[*Handlers, cancelIn, common.CancelOut]{
+		op.Operation[*Handlers, taskIDIn, common.CancelOut]{
 			Meta: op.Meta{Name: "cancel_task", Method: "POST", Path: "/cancel_task", Level: op.Run, Exposure: op.ExposeLocal | op.ExposeRemote,
 				Summary: "Cancel a running research, download, import or script task"},
-			Handle: func(ctx context.Context, s *Handlers, in cancelIn) (common.CancelOut, error) {
+			Handle: func(ctx context.Context, s *Handlers, in taskIDIn) (common.CancelOut, error) {
 				return s.cancelCenterTask(ctx, in.ID)
 			},
 		}.Bind(s),
