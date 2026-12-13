@@ -210,7 +210,7 @@ func xc7ElapsedSink(call *ast.CallExpr) bool {
 		name = fn.Name
 	}
 	return name == "Since" || name == "Until" || name == "WithDeadline" || xc7TimeCompare(name) ||
-		(strings.HasPrefix(name, "Set") && strings.HasSuffix(name, "Deadline"))
+		name == "WriteControl" || (strings.HasPrefix(name, "Set") && strings.HasSuffix(name, "Deadline"))
 }
 
 // xc7ElapsedOnly judges the time.Now() call at the top of stack: its value (optionally shifted by .Add) must be

@@ -1,6 +1,6 @@
 # time.Now() call sites. Allowed only for wall-clock concerns; business time uses btime.ClockState.
 # Format: <file> <count>  # reason (why wall-clock is correct, or 'pending cleanup')
-banio/wire.go 1  # wall-clock: timeouts, deadlines, audit/log stamps (not strategy time)
+banio/wire.go 1  # rate limit of the drop warning log (5s window); a log throttle, not business time
 biz/account/wallet.go 3  # pending cleanup: biz is being restructured, clean up after its split lands
 biz/orders/hub_order_ladder.go 3  # pending cleanup: biz is being restructured, clean up after its split lands
 biz/orders/hub_order_mgr.go 1  # pending cleanup: biz is being restructured, clean up after its split lands
@@ -8,20 +8,20 @@ biz/orders/hub_order_send.go 3  # pending cleanup: biz is being restructured, cl
 biz/orders/ts_order_archive.go 1  # pending cleanup: biz is being restructured, clean up after its split lands
 biz/rolls/roll_live.go 1  # pending cleanup: biz is being restructured, clean up after its split lands
 biz/trader/equity_curve.go 1  # pending cleanup: biz is being restructured, clean up after its split lands
-control/killswitch_guard.go 1  # wall-clock: timeouts, deadlines, audit/log stamps (not strategy time)
-control/script_preauth.go 1  # wall-clock: timeouts, deadlines, audit/log stamps (not strategy time)
+control/killswitch_guard.go 1  # UpdatedAt audit stamp written into the kill-switch state file (operator-facing, real time)
+control/script_preauth.go 1  # default of the injectable ScriptPreAuthGuard.Now; production guards run live and tests inject a clock
 core/killswitch.go 2  # wall-clock: timeouts, deadlines, audit/log stamps (not strategy time)
-data/live/ingress_mailbox.go 1  # wall-clock: timeouts, deadlines, audit/log stamps (not strategy time)
-data/source/funding_rate_source.go 2  # wall-clock: operation status stamps; business time already prefers envNowMS(runtime clock)
-data/source/history_page.go 2  # wall-clock: operation status stamps; business time already prefers envNowMS(runtime clock)
+data/live/ingress_mailbox.go 1  # rate limit of the mailbox-full warning log; live ingress only, never reached by replay
+data/source/funding_rate_source.go 2  # archive cutover = start of the real current month (exchange archives exist up to the real month regardless of simulated time) and the fallback of an unbound env clock
+data/source/history_page.go 2  # DataSourceOpStatus.AtMS: diagnostic stamp of when a backfill ran, surfaced by status APIs; never read by strategy logic
 data/source/live_poll.go 1  # wall-clock: fallback when the runtime clock is unset; business time already prefers envNowMS(runtime clock)
-data/source/price_kline_source.go 1  # wall-clock: operation status stamps; business time already prefers envNowMS(runtime clock)
-data/source/refseries_runner.go 1  # wall-clock: operation status stamps; business time already prefers envNowMS(runtime clock)
-data/source/refseries_sources.go 1  # wall-clock: operation status stamps; business time already prefers envNowMS(runtime clock)
-data/source/series_source.go 6  # wall-clock: operation status stamps; business time already prefers envNowMS(runtime clock)
-entry/engine_factor_banexg.go 3  # wall-clock: timeouts, deadlines, audit/log stamps (not strategy time)
-entry/hub_account.go 2  # wall-clock: timeouts, deadlines, audit/log stamps (not strategy time)
-entry/hub_registration.go 1  # wall-clock: timeouts, deadlines, audit/log stamps (not strategy time)
+data/source/price_kline_source.go 1  # last-resort fallback when the venue exposes no clock; the archive cutover is a real-world publication boundary
+data/source/refseries_runner.go 1  # SyncReferenceData fallback when the caller passes no NowMS (CLI/offline sync); runtime callers always pass the runtime clock
+data/source/refseries_sources.go 1  # RefSeriesSource.nowMS fallback of an unbound env (library/test use); a bound env always supplies its runtime clock
+data/source/series_source.go 6  # DataSourceOpStatus.AtMS/RegisteredAtMS: diagnostic stamps of when a source was (un)subscribed or registered; never read by strategy logic
+entry/engine_factor_banexg.go 3  # live factor venue only: funding-cash verification window and the funding poll cursor are real exchange time
+entry/hub_account.go 2  # hub process startup stamps (capital bootstrap, startup reconcile): the hub is a live process with no simulated clock
+entry/hub_registration.go 1  # contributor registration stamp of a live hub process (no simulated clock)
 execution/account/account_report_worker.go 24  # pending cleanup: execution/account is being restructured, clean up after its split lands
 execution/account/account_service_reports.go 2  # pending cleanup: execution/account is being restructured, clean up after its split lands
 execution/account/account_transient.go 4  # pending cleanup: execution/account is being restructured, clean up after its split lands
@@ -45,9 +45,9 @@ execution/venue/banexg_adapter.go 2  # wall-clock: live account hub/venue (not o
 execution/venue/banexg_funding.go 1  # wall-clock: live account hub/venue (not on the sim/backtest path); quote freshness and venue stamps
 execution/venue/banexg_limit_price.go 2  # wall-clock: live account hub/venue (not on the sim/backtest path); quote freshness and venue stamps
 execution/venue/market_stream.go 4  # wall-clock: live account hub/venue (not on the sim/backtest path); quote freshness and venue stamps
-fsx/file_util.go 1  # wall-clock: timeouts, deadlines, audit/log stamps (not strategy time)
-internal/lifecycle/journal.go 4  # wall-clock: timeouts, deadlines, audit/log stamps (not strategy time)
-opt/backtest_lifecycle.go 1  # wall-clock: timeouts, deadlines, audit/log stamps (not strategy time)
+fsx/file_util.go 1  # zip entry Modified header: the archive file mtime is real time
+internal/lifecycle/journal.go 4  # process lifecycle journal stamps (start, events, stop) of the real process, written for operators and crash forensics
+opt/backtest_lifecycle.go 1  # file mtime of the lifecycle sidecar (os.Chtimes must make it newer than the report on disk)
 orm/adjust/adj_factor_store.go 1  # wall-clock: valid-until stamp of a purge; storage versions are physical write times, not strategy time
 orm/calendarstore/calendar_store.go 1  # wall-clock: UpdatedMS audit stamp of a stored calendar coverage row
 orm/catalog/backend_catalog_pg.go 3  # wall-clock: instrument version = physical write time in UTC microseconds (kept monotonic with cur.Ver+1), identical across run modes
@@ -66,46 +66,45 @@ orm/storage/ilp.go 2  # wall-clock: ILP sender backoff deadline
 orm/storage/kline_insert_lock.go 1  # wall-clock: staleness of an insert lock file (inactivity measured against file mtimes)
 orm/storage/metadata_migration.go 1  # wall-clock: applied_ts stamp of a schema_migrations row
 orm/storage/metadata_version.go 1  # wall-clock: QuestDB metadata version = physical write time in UTC microseconds, floor-raised by the allocator
-research/matrix.go 1  # wall-clock: timeouts, deadlines, audit/log stamps (not strategy time)
-research/protocol.go 1  # wall-clock: timeouts, deadlines, audit/log stamps (not strategy time)
-research/stages.go 1  # wall-clock: timeouts, deadlines, audit/log stamps (not strategy time)
-rpc/exc_notify.go 2  # wall-clock: timeouts, deadlines, audit/log stamps (not strategy time)
-rpc/telegram_commands.go 1  # wall-clock: timeouts, deadlines, audit/log stamps (not strategy time)
-rpc/telegram_runtime.go 1  # wall-clock: timeouts, deadlines, audit/log stamps (not strategy time)
+research/matrix.go 1  # withdrawal history audit stamp of the on-disk research matrix
+research/protocol.go 1  # protocol revision audit stamp of the on-disk research protocol
+research/stages.go 1  # stage start/finish audit stamps of the on-disk research run
+rpc/exc_notify.go 2  # dedup window of exception notifications (rate limit on the live notifier)
+rpc/telegram_commands.go 1  # display clock of a Telegram reply; commands run only in live/paper sessions
+rpc/telegram_runtime.go 1  # fallback of Telegram.nowMS for a session without a bound runtime Clock (tests); a bound session uses its Clock
 runtime/script_signal.go 1  # wall-clock: timeouts, deadlines, audit/log stamps (not strategy time)
-script/engine.go 2  # wall-clock: timeouts, deadlines, audit/log stamps (not strategy time)
-script/events.go 1  # wall-clock: timeouts, deadlines, audit/log stamps (not strategy time)
-script/store.go 2  # wall-clock: timeouts, deadlines, audit/log stamps (not strategy time)
+script/engine.go 2  # call start instant: becomes the call deadline (start+timeout) and Result.Duration, wall-clock execution budget of the JS call; and the live-only script time source for a call without as-of (backtest/as-of calls return their own as-of or epoch, never wall time)
+script/events.go 1  # AtMS audit stamp of an auto-rollback event written to the script store (live registry operation)
+script/store.go 2  # CreatedMS/ActivatedMS audit stamps of script versions in the on-disk script store
 strat/base.go 1  # wall-clock: output date stamp of a strategy with no bound runtime clock (a bound job always stamps with the runtime clock)
-web/approval/dispatch.go 4  # wall-clock: HTTP/WS deadlines, audit and approval stamps (live web layer)
-web/approval/flow.go 5  # wall-clock: HTTP/WS deadlines, audit and approval stamps (live web layer)
-web/approval/policy.go 1  # wall-clock: HTTP/WS deadlines, audit and approval stamps (live web layer)
-web/approval/reconcile.go 2  # wall-clock: HTTP/WS deadlines, audit and approval stamps (live web layer)
-web/approval/store.go 2  # wall-clock: HTTP/WS deadlines, audit and approval stamps (live web layer)
-web/approval/view.go 3  # wall-clock: HTTP/WS deadlines, audit and approval stamps (live web layer)
-web/dev/data/data_series_download.go 1  # wall-clock: HTTP/WS deadlines, audit and approval stamps (live web layer)
-web/inspect/inspect.go 1  # wall-clock: HTTP/WS deadlines, audit and approval stamps (live web layer)
-web/live/dashboard/events_ws.go 3  # wall-clock: HTTP/WS deadlines, audit and approval stamps (live web layer)
-web/live/gwlink/gateway_link.go 2  # wall-clock: HTTP/WS deadlines, audit and approval stamps (live web layer)
-web/live/gwlink/mcp_gateway_read.go 1  # wall-clock: HTTP/WS deadlines, audit and approval stamps (live web layer)
-web/live/safeguard/approval.go 1  # wall-clock: HTTP/WS deadlines, audit and approval stamps (live web layer)
-web/live/safeguard/approval_ops.go 2  # wall-clock: HTTP/WS deadlines, audit and approval stamps (live web layer)
-web/live/safeguard/config_edit.go 2  # wall-clock: HTTP/WS deadlines, audit and approval stamps (live web layer)
-web/live/safeguard/mcp_script_preauth.go 1  # wall-clock: HTTP/WS deadlines, audit and approval stamps (live web layer)
-web/live/safeguard/script_preauth_ops.go 2  # wall-clock: HTTP/WS deadlines, audit and approval stamps (live web layer)
-web/mcp/gateway/link.go 2  # wall-clock: HTTP/WS deadlines, audit and approval stamps (live web layer)
-web/mcp/gateway/node.go 2  # wall-clock: HTTP/WS deadlines, audit and approval stamps (live web layer)
-web/mcp/gateway/nodeauth.go 1  # wall-clock: HTTP/WS deadlines, audit and approval stamps (live web layer)
-web/mcp/gateway/ws.go 4  # wall-clock: HTTP/WS deadlines, audit and approval stamps (live web layer)
-web/mcp/pairing/store.go 1  # wall-clock: HTTP/WS deadlines, audit and approval stamps (live web layer)
-web/scriptmcp/backend.go 1  # wall-clock: HTTP/WS deadlines, audit and approval stamps (live web layer)
-web/scriptmcp/runlog.go 1  # wall-clock: HTTP/WS deadlines, audit and approval stamps (live web layer)
-web/scriptmcp/types.go 1  # wall-clock: HTTP/WS deadlines, audit and approval stamps (live web layer)
-web/workspace/deploy/deploy_process.go 1  # wall-clock: HTTP/WS deadlines, audit and approval stamps (live web layer)
-web/workspace/deploy/paper.go 1  # wall-clock: HTTP/WS deadlines, audit and approval stamps (live web layer)
-web/workspace/pkg/service.go 1  # wall-clock: HTTP/WS deadlines, audit and approval stamps (live web layer)
-web/workspace/research/redact.go 1  # wall-clock: HTTP/WS deadlines, audit and approval stamps (live web layer)
-web/workspace/scriptrun/fromscript.go 2  # wall-clock: HTTP/WS deadlines, audit and approval stamps (live web layer)
-web/workspace/task/build.go 1  # wall-clock: HTTP/WS deadlines, audit and approval stamps (live web layer)
-web/workspace/task/sched/backtest.go 2  # wall-clock: HTTP/WS deadlines, audit and approval stamps (live web layer)
-web/wshub/hub.go 3  # wall-clock: HTTP/WS deadlines, audit and approval stamps (live web layer)
+web/approval/dispatch.go 4  # approval expiry, completion stamps and dispatch pause: approvals are an operator workflow in real time
+web/approval/flow.go 5  # approval verify/expiry/completion stamps: operator workflow in real time
+web/approval/policy.go 1  # approval policy window (time-of-day/daily rules) evaluated at the operator action time
+web/approval/reconcile.go 2  # approval reconcile cursor and expiry sweep at real time
+web/approval/store.go 2  # approval store expiry/usage windows at real time
+web/approval/view.go 3  # approval view expiry and daily-usage windows at real time
+web/dev/data/data_series_download.go 1  # download plan is anchored at the real current time (dev server downloads real exchange history)
+web/inspect/inspect.go 1  # inspection report timestamp of the live process health probe
+web/live/gwlink/gateway_link.go 2  # gateway link clock-skew sample and replay window of signed frames: both compare against the remote gateway wall clock
+web/live/gwlink/mcp_gateway_read.go 1  # DataAt stamp of an MCP read result served to the gateway (live)
+web/live/safeguard/approval.go 1  # approval request creation stamp (operator workflow in real time)
+web/live/safeguard/approval_ops.go 2  # approval expiry check and list cutoff at the operator action time
+web/live/safeguard/config_edit.go 2  # config-edit approval stamps (operator workflow in real time)
+web/live/safeguard/mcp_script_preauth.go 1  # ValidFromMS of a script pre-authorization granted now by an operator
+web/live/safeguard/script_preauth_ops.go 2  # ValidFromMS/now of script pre-authorization operations granted by an operator
+web/mcp/gateway/link.go 2  # gateway link connectedAt stamp and signed-frame nonce timestamp (compared with the peer wall clock)
+web/mcp/gateway/node.go 2  # snapshot updatedAt and lastOK liveness stamps of a gateway node
+web/mcp/gateway/nodeauth.go 1  # node auth token issue/expiry against the peer wall clock
+web/mcp/gateway/ws.go 4  # node liveness (lastOK/lastSeen), ping and hello stamps of the gateway websocket; compared with the peer wall clock
+web/mcp/pairing/store.go 1  # default of the injectable pairing Store.Now; production runs live and tests inject a clock
+web/scriptmcp/backend.go 1  # scope activation stamp of the live MCP script backend
+web/scriptmcp/runlog.go 1  # run log entry stamp when the writer carries no explicit time
+web/scriptmcp/types.go 1  # default of the injectable scriptmcp Env.Now; production runs live and tests inject a clock
+web/workspace/deploy/deploy_process.go 1  # StartedMS stamp of a deployed child process (real process start)
+web/workspace/deploy/paper.go 1  # created stamp of a paper deployment session (real time, idle expiry)
+web/workspace/pkg/service.go 1  # default of the injectable package Service.Now; production runs live and tests inject a clock
+web/workspace/research/redact.go 1  # secret-redaction cache expiry (TTL cache)
+web/workspace/scriptrun/fromscript.go 2  # as-of fallback of an ad hoc script run without as-of and env clock (ad hoc runs query the present) and the auto idempotency key suffix
+web/workspace/task/build.go 1  # CreateAt of a build task row (real creation time)
+web/workspace/task/sched/backtest.go 2  # progress write throttle and last-write stamp of a backtest task (UI cadence, not simulated time)
+web/wshub/hub.go 3  # slow-client detection stamp of websocket queues (backpressure timing)
