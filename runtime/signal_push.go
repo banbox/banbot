@@ -6,8 +6,8 @@ import (
 	ords "github.com/banbox/banbot/biz/orders"
 
 	"github.com/banbox/banbot/config"
+	rpc "github.com/banbox/banbot/notify/channel"
 	"github.com/banbox/banbot/orm/ormo"
-	"github.com/banbox/banbot/rpc"
 	"go.uber.org/zap"
 )
 

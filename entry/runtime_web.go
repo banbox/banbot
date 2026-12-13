@@ -6,9 +6,9 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/banbox/banbot/cliui"
+	"github.com/banbox/banbot/pkg/cliui"
+	"github.com/banbox/banbot/pkg/sysx"
 	"github.com/banbox/banbot/rtenv"
-	"github.com/banbox/banbot/sysx"
 
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"

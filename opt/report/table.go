@@ -10,7 +10,7 @@ import (
 
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm/ormo"
-	"github.com/banbox/banbot/stats"
+	"github.com/banbox/banbot/pkg/stats"
 	"github.com/olekukonko/tablewriter"
 	"github.com/olekukonko/tablewriter/renderer"
 	"github.com/olekukonko/tablewriter/tw"

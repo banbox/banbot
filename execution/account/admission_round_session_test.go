@@ -4,8 +4,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/banbox/banbot/calendar"
 	"github.com/banbox/banbot/execution/store"
+	"github.com/banbox/banbot/market/calendar"
 )
 
 // The owner's max_simul_open round is the robot-supplied session bar label when there is one.

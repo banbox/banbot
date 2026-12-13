@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/banbox/banbot/cliui"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/ormtest"
@@ -19,6 +18,7 @@ import (
 	"github.com/banbox/banbot/orm/series/seriestest"
 	ormStorage "github.com/banbox/banbot/orm/storage"
 	"github.com/banbox/banbot/orm/storage/storagetest"
+	"github.com/banbox/banbot/pkg/cliui"
 )
 
 func TestTransferExportNeedsNoExchangeAdapter(t *testing.T) {

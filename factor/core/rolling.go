@@ -3,7 +3,7 @@ package fcore
 import (
 	"math"
 
-	"github.com/banbox/banbot/stats"
+	"github.com/banbox/banbot/pkg/stats"
 )
 
 // centeredDeviations returns (w[i] - mean) and sum((w[i] - mean)^2) over finite

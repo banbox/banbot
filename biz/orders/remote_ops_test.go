@@ -13,9 +13,9 @@ import (
 	acct "github.com/banbox/banbot/biz/account"
 
 	"github.com/banbox/banbot/biz"
+	"github.com/banbox/banbot/biz/control"
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/control"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"

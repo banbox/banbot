@@ -8,9 +8,9 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/banbox/banbot/calendar"
 	"github.com/banbox/banbot/execution/dnum"
-	"github.com/banbox/banbot/rule"
+	"github.com/banbox/banbot/market/calendar"
+	"github.com/banbox/banbot/market/rule"
 )
 
 // SettleEmitter turns time, market data and reference data into the ledger events a Book (or a Store) needs

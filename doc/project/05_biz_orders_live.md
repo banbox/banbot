@@ -6,7 +6,7 @@
 
 ## 定位与职责
 
-- **业务层按依赖方向拆成编译器强制的包**（`internal/archtest` 的 `bizDirection` 锁定，向下依赖、同级互不依赖）：`biz/dashboard` < `biz/account` < `biz`（共享运行时状态）< `control` | `tools/dataio` < `biz/rolls` < `biz/orders` < `biz/trader`。
+- **业务层按依赖方向拆成编译器强制的包**（`internal/archtest` 的 `bizDirection` 锁定，向下依赖、同级互不依赖）：`biz/dashboard` < `biz/account` < `biz`（共享运行时状态）< `control` | `biz/dataio` < `biz/rolls` < `biz/orders` < `biz/trader`。
   - `biz/dashboard`：按运行时和账户分发只读的订单/余额变动流（`Hub`/`Stream`/`Change`），不依赖其他业务包。
   - `biz/account`：账户的记账与估值层——`AccountLedger`（模拟账户账本，每账户一个 `ledger.Book`）、`VenueBalances` 读视图、`Account`（订单管理器 + 钱包 + 估值来源 + 可选钩子）、订单管理器契约 `IOrderMgr` 与审批证据类型；只依赖 `biz/dashboard`，不认识 `RuntimeDeps`（钱包经 `WalletEnv` 取运行时句柄，账户经 `OpenOrderSource`/`AccountValuation` 取未平订单与权益来源）。
   - `biz`（根包，共享运行时状态）：`RuntimeDeps`、`TradingState`（按账户的管理器/钱包注册表与泛型服务槽 `SlotOf[T]`）、`ExecBinding` 与 Hub/Shared 桥配置、`Forker`、`NotificationTester`、批量平单 `CloseAccOrders`；不包含任何订单管理器或策略分发。
@@ -14,7 +14,7 @@
   - `biz/rolls`：连续合约换月状态机（`RollBook` 与 `RollExec`/`rollStore` 接口、`LiveRoll`、对账与状态查询），不依赖具体订单管理器。
   - `biz/orders`：订单管理器与订单内核——`SimBroker`（回测/模拟）、`TSOrderMgr`（唯一的时序订单管理器）、时序投影/阶梯止盈/准入（`ts_*`、`EntryGate`）、意图桥、检查点与接管、回测确定性辅助、回测换月旧腿 `localRoll`。
   - `biz/trader`：`Trader`（K 线/数据系列分发、派生序列、批量回调、每 bar 账户快照 `accountRunSet`、估值来源选择）、任务刷新与批量任务、权益曲线、回测订单生命周期采集；依赖以上全部。
-  - 离线工具与 gRPC 服务已移出运行时包：`tools/dataio`（K 线导入导出、清理、聚合、相关性、历史回放、交易所订单缓存）、`data/feaserver`（gRPC 特征服务，监听地址与消息上限可配置）、`entry/datadir`（数据目录初始化与嵌入的默认配置/文案）、`preflight`（实盘启动前账户体检）。
+  - 离线工具与 gRPC 服务已移出运行时包：`biz/dataio`（K 线导入导出、清理、聚合、相关性、历史回放、交易所订单缓存）、`data/feaserver`（gRPC 特征服务，监听地址与消息上限可配置）、`entry/datadir`（数据目录初始化与嵌入的默认配置/文案）、`preflight`（实盘启动前账户体检）。
 - **biz**（上述包合称）：交易执行核心。包括 `Trader`、订单管理器（`odmgr` 系列：本地回测 `SimBroker`、实盘/dry_run/混合因子+时序回放的 `TSOrderMgr`（内嵌或 Hub 远端；混合回放经进程内 `ReplayHub` + 同步 committer）；实盘与 dry_run 一律经 execution 模块）、模拟账户账本 `AccountLedger`（每账户一个 `ledger.Book`，回测记账的唯一入口，见「9. 账本与钱包视图」）与只读钱包视图 `VenueBalances`、共享账户检查点/接管/迁移、连续合约移仓与到期保护（`biz/rolls`、`biz/orders/roll_close.go`）、远程命令（web/telegram/cli/mcp/script 平仓、入场、任务控制与交易开关）、审计、时序命令桥与投影、回测确定性辅助。
 - **runtime 中的 live 部分**（包 `live` 已并入 `runtime`）：execution 机器人借用的外壳 `LiveShell`（仪表盘 API、scheduler、关停相位，`runtime/live_shell.go`）、运行时定时任务与 execution 机器人任务注册表（`runtime/live_crons.go`）、脚本信号接入（`runtime/script_signal*.go`；内核在 `script/signal/`）。启动前账户体检在 `preflight`，平仓工具在 `control`。不再有行情循环、订单管理器注册与账户同步。
 - 边界原则：biz 只有一条显式路径，状态经 `biz.RuntimeDeps`（`Core`、`Clock`、`Market`、`Strategies`、`Orders`、`Trading`、`Config`、`Symbols`、`Exchange`、`Notifications` 等）传入；没有包级订单管理器、钱包或任务注册表，缺依赖时返回错误或中性值。运行时服务（Hub 读取器、结算管理器、仪表盘流、脚本控制器、审计写入器、脚本预授权守卫）挂在 `TradingState` 上随运行时释放：由拥有该服务的包经 `biz.SlotOf[T](trading)` 取槽（`orders` 的 Hub 账户读取器与结算管理器、`control` 的脚本控制器/审计写入器/预授权守卫），`TradingState` 本身不引用上层类型，`Reset` 清空全部槽；每 bar 账户快照由 `trader` 经 `TradingState.Snapshot/SetSnapshot` 缓存。通知经 `RuntimeDeps.Notifications`（`notify.Notifier` 端口，biz 不导入 `rpc`）注入；脚本预授权守卫经 `control.ScriptPreAuthOf(trading)` / `control.BindScriptPreAuth` 存取。熔断开关 `core.KillSwitch` 属于进程根（见「真实账户审批与熔断」），经 `rtenv.Env.Kill` 到达 biz；订阅它的 `EnableKillSwitchPersistence` 守卫与 `ScriptPreAuthGuard` 是实例，`KillSwitch.Subscribe` 无退订，停止后守卫变为惰性。
@@ -69,17 +69,17 @@
 
 | 文件 | 作用 |
 |---|---|
-| `control/remote_command.go` | `RemoteCommandService`：`run` = 校验 `validateCommand` → 准入 `admit`（幂等/限频）→ 审批 → 执行 → 记录 `record`；动作表 `newRemoteActionTable`（`internal/registry`，动作名 → `remoteAction{run, digest}`）；平仓与交易开关 |
-| `control/remote_command_script.go` | 脚本动作：`script_activate/disable/rollback`（控制信号运行器）与 `script_enter/exit`（脚本交易意图）；`RemoteScriptController` 接口、`BindScriptController`、账户模式与交易闸门 |
-| `control/remote_command_approval.go` | MCP 写入审批的派发：`DispatchApprovedMCP`、`checkMCPBoundary`、审批平仓与审批入场暂停（见「MCP 写入审批」） |
-| `control/remote_command_enter.go` | `force_enter`（`runForceEnter`）与账户入场暂停 `set_entry_pause`（`runEntryPause`、`EntryPauseUntil`） |
-| `control/remote_command_job.go` | 策略任务控制：`RemoteJobID`/`RemoteJobControl`、`set_job_params`、`set_job_enabled`（`runJobControl`、`JobControls`） |
-| `control/remote_audit.go` | 远程命令审计：`RemoteAuditRecord`、异步写入队列与 JSONL 文件、按账户查询 |
-| `control/script_preauth.go` | 脚本预授权守卫 `ScriptPreAuthGuard`：规则存储、全局闸门、意图预留（`CheckIntent`/`ScriptReservation`）、随熔断闩锁；`ScriptPreAuthOf`/`BindScriptPreAuth` 存取运行时的守卫 |
-| `control/killswitch_guard.go` | 熔断守卫：`CheckKillSwitch(k, source)`、`EnableKillSwitchPersistence(k, dataDir, notifier)`、`NotifyApproval` |
-| `control/remote_notification_test_action.go` | 设置页通知测试动作 |
-| `control/telegram_order_manager.go` | 实现 `notify.OrderManagerInterface`，Telegram 命令转 `RemoteCommandService`；`NewRuntimeWalletInfoProvider` 提供钱包端口；`runtime.newNotificationSession` 把二者装入 `rpc.Session` |
-| `control/trade_close.go` | CLI/运维平仓 `CloseOrders` 经 `RemoteCommandService` 执行；只接受已绑定 execution 账户（内嵌 `SharedExecution` 或 Hub 桥）的 runtime，否则报 `closing orders requires a bound execution account`；经账户管理器的 `ExitOrder` 平仓（`account.IdentityExiter`：Hub/Shared），不触碰交易所原始持仓 |
+| `biz/control/remote_command.go` | `RemoteCommandService`：`run` = 校验 `validateCommand` → 准入 `admit`（幂等/限频）→ 审批 → 执行 → 记录 `record`；动作表 `newRemoteActionTable`（`internal/registry`，动作名 → `remoteAction{run, digest}`）；平仓与交易开关 |
+| `biz/control/remote_command_script.go` | 脚本动作：`script_activate/disable/rollback`（控制信号运行器）与 `script_enter/exit`（脚本交易意图）；`RemoteScriptController` 接口、`BindScriptController`、账户模式与交易闸门 |
+| `biz/control/remote_command_approval.go` | MCP 写入审批的派发：`DispatchApprovedMCP`、`checkMCPBoundary`、审批平仓与审批入场暂停（见「MCP 写入审批」） |
+| `biz/control/remote_command_enter.go` | `force_enter`（`runForceEnter`）与账户入场暂停 `set_entry_pause`（`runEntryPause`、`EntryPauseUntil`） |
+| `biz/control/remote_command_job.go` | 策略任务控制：`RemoteJobID`/`RemoteJobControl`、`set_job_params`、`set_job_enabled`（`runJobControl`、`JobControls`） |
+| `biz/control/remote_audit.go` | 远程命令审计：`RemoteAuditRecord`、异步写入队列与 JSONL 文件、按账户查询 |
+| `biz/control/script_preauth.go` | 脚本预授权守卫 `ScriptPreAuthGuard`：规则存储、全局闸门、意图预留（`CheckIntent`/`ScriptReservation`）、随熔断闩锁；`ScriptPreAuthOf`/`BindScriptPreAuth` 存取运行时的守卫 |
+| `biz/control/killswitch_guard.go` | 熔断守卫：`CheckKillSwitch(k, source)`、`EnableKillSwitchPersistence(k, dataDir, notifier)`、`NotifyApproval` |
+| `biz/control/remote_notification_test_action.go` | 设置页通知测试动作 |
+| `biz/control/telegram_order_manager.go` | 实现 `notify.OrderManagerInterface`，Telegram 命令转 `RemoteCommandService`；`NewRuntimeWalletInfoProvider` 提供钱包端口；`runtime.newNotificationSession` 把二者装入 `channel.Session` |
+| `biz/control/trade_close.go` | CLI/运维平仓 `CloseOrders` 经 `RemoteCommandService` 执行；只接受已绑定 execution 账户（内嵌 `SharedExecution` 或 Hub 桥）的 runtime，否则报 `closing orders requires a bound execution account`；经账户管理器的 `ExitOrder` 平仓（`account.IdentityExiter`：Hub/Shared），不触碰交易所原始持仓 |
 
 审批对管理器的访问只经 `account` 的接口：`ApprovedCloser`（`SimBroker` 冻结并提交已批准的整笔平仓）、`IdentityExiter`（Hub/Shared 以订单身份副本提交）、`ApprovalEvidencer`（Hub journal 证据）。
 
@@ -157,11 +157,11 @@
 
 | 文件 | 作用 |
 |---|---|
-| `tools/dataio/tools.go` | 离线工具：zip K 线导入、日历导入、K 线导出/清理/聚合、相关性、历史回放、交易所订单缓存（gob；条件单历史查询返回 `CodeNotSupport` 的市场视为没有条件单，普通订单照常下载） |
+| `biz/dataio/tools.go` | 离线工具：zip K 线导入、日历导入、K 线导出/清理/聚合、相关性、历史回放、交易所订单缓存（gob；条件单历史查询返回 `CodeNotSupport` 的市场视为没有条件单，普通订单照常下载） |
 | `data/feaserver/server.go` | gRPC FeaFeeder 服务 `DataServer`：监听地址与收发消息上限由 `Options{Address, MaxMsgBytes}` 配置（默认 `:6789`、100MB；CLI `data-server --listen --max-msg-mb`）；特征任务实现登记在 `DataServer` 实例上（`RegisterFeaGenerator`/`GetFeaGenerator`/`SnapshotFeaGenerators`） |
 | `data/feaserver/aifea.pb.go` / `aifea_grpc.pb.go` | 生成代码（`doc/aifea.proto`，不纳入人工维护） |
 | `entry/datadir/datadir.go` | `InitDataDirAt(dir)`：写入嵌入的默认配置与文案；`config.yml`、`config.local.yml`、`zh-CN/`、`en-US/`（两份 `messages.json` key 集合一致，各 154 个）嵌入该包 |
-| `preflight/account_check.go` | 启动前账户体检：`VerifyLiveAccounts` 返回错误（内嵌 provider 机器人失败即终止启动）；`CheckAccount` 对显式交易所返回无副作用的 `AccountCheckReport`（Hub 生产账户注册用）。检查项：交易/提币/IP 权限、余额与 `wallet_amounts` 对比、持仓/账户/保证金模式 |
+| `entry/preflight/account_check.go` | 启动前账户体检：`VerifyLiveAccounts` 返回错误（内嵌 provider 机器人失败即终止启动）；`CheckAccount` 对显式交易所返回无副作用的 `AccountCheckReport`（Hub 生产账户注册用）。检查项：交易/提币/IP 权限、余额与 `wallet_amounts` 对比、持仓/账户/保证金模式 |
 
 ### runtime 中的 live 外壳 / 定时任务 / 脚本信号（非测试文件）
 
@@ -193,14 +193,14 @@
 - **报表辅助**（`orm/ormo/dayreport.go`）：`BaseConv`（基础货币折算，缺汇率返回 `ok=false`）、`DayGrid`/`NewDayGrid`、`TradingDate`、`CalcDayReturns`、`CalcUnitReturnsConv`；规则见 `08_entry_opt_web_rpc.md` “报表的交易日与基础货币”。`trade_summary.go` 的币种来自订单账本币种，不解析符号字符串。
 - **`ormo.OrderState.ArchiveOrder`**（`orm/ormo/archive.go`）：把一个已平仓订单视图复制为订单库的新历史行（自增 ID，入场/出场腿归属同一任务，不修改传入视图），按 `Info["archive_key"]` 与平仓时间去重；未成交或未平仓的视图返回 0。
 - **`TimeSeriesEntryPayload`**（`biz/orders/time_series_command_bridge.go`）：持久化与投递的入场载荷。
-- **`RemoteCommand` / `RemoteCommandService`**（`control/remote_command.go`）：含 seen 幂等表与 lastHit 限频表。
+- **`RemoteCommand` / `RemoteCommandService`**（`biz/control/remote_command.go`）：含 seen 幂等表与 lastHit 限频表。
 - **`IntentBridgeContext` / `EntryIntentBridge` / `ExitIntentBridge`**（`biz/orders/intent_bridge.go`）。
 - **`LiveShell`**（`runtime/live_shell.go`）：嵌入 `trader.Trader`，另持 `dataDeps`、`apiServer`、`scheduler`、`runtime`（`RuntimeLifecycle`）、`shutdownJoins/Stops`。构造 `NewShell` 要求 `deps.Callbacks` 实现 `RuntimeLifecycle` 且 `deps.Markets` 至少有一个市场，否则拒绝。
 - **`RuntimeLifecycle`**（`runtime/live_shell.go`）：`Context()`、`OnClose(fn)`（取消阶段执行）、`OnCloseWait(fn)`（等待阶段执行）。实现方为 `runtime.Runtime`，经 `runtimeShutdownLifecycle` 以 `ShellLifecycle` 交给 entry 注入的 `WebAPIStarter`（默认 `web.StartApi`）。
 - **关停两段式**：`OnClose` 注册的停止钩子在取消阶段运行；`runShutdownPhases`（由 `OnCloseWait` 注册）调用 `stopAndJoinRegisteredResources`，逆序先 stop 后 join。关停开始后再注册的钩子立即执行。
 - **`runtimeRunGate`**（`runtime/live_crons.go`）：包装 `sync.Mutex`，`run` 用 `TryLock`（重入则跳过本次 cron）。
-- **`accCheckResult`**（`preflight/account_check.go`）：权限三元组（`*Allowed`/`*Known`）、IP、持仓/账户/保证金模式、余额摘要、`errors`（触发禁用）与 `warns`（仅告警）。
-- **`TradeCloseRequest` / `TradeCloseResult`**（`control/trade_close.go`）：CLI 平仓请求（Accounts/Pairs/Strategies 过滤、Exchange、Confirmed）与结果计数。
+- **`accCheckResult`**（`entry/preflight/account_check.go`）：权限三元组（`*Allowed`/`*Known`）、IP、持仓/账户/保证金模式、余额摘要、`errors`（触发禁用）与 `warns`（仅告警）。
+- **`TradeCloseRequest` / `TradeCloseResult`**（`biz/control/trade_close.go`）：CLI 平仓请求（Accounts/Pairs/Strategies 过滤、Exchange、Confirmed）与结果计数。
 
 ## 关键流程
 
@@ -272,7 +272,7 @@
 - **品种注册**（`accountUnits` / `bindingUnits`）：账户按声明逐个解析品种；`execution.instruments` 的条目只写 `id` 时由 broker 元数据 + 市场规则 profile 派生带规则的描述，写全单位时按原样使用并与元数据比对。不属于该账户市场的品种、无 broker 市场的品种（`errs.CodeNotSupport`）与账本不能承载的品种（`*ledger.UnsupportedError`：实物交割的合约（期权除外）、结算币种不同于账户结算币种、无法解析标的的期权）逐个记入 `refused` 并告警，不阻止账户启动。账户结算币种取其品种共同的结算币种，否则取 `base_currency`（`settlementDomain`）；资金费策略只在账户含永续品种时要求。
 - **下单时路由**（`biz/orders/ts_order_mgr.go:RouteLocked`）：入场先查 `HubOrderBridgeConfig.Refused`，再按 `Catalog.MarketOf(品种)` → `MarketCtx.TradeExchange()` 与 `TradedBy(账户)` 判定；被拒的订单返回 `errs.CodeNotSupport`（账本原因附带 `*ledger.UnsupportedError`），记 WARN，不发送、不冻结账户，其他品种照常交易。
 - **旧发送器**：生产 Runtime 的每个交易场所会话各有一个 `venue.FencedExchange`（`runtime.bindFencedVenues`），账户只在自己 broker 的会话上拥有 sender；写请求指向其他会话的账户或缺省账户不在该场所交易时返回 `errs.CodeParamInvalid`。
-- **仍限单一场所**：混合回放（`replayMixedEngines`）、K 线维护类命令行工具（`runtimeToolQueries`、`tools/dataio/tools.go` zip 导入、复权因子计算）与 dev 接口未指定市场标签时使用 `Markets.Sole`。
+- **仍限单一场所**：混合回放（`replayMixedEngines`）、K 线维护类命令行工具（`runtimeToolQueries`、`biz/dataio/tools.go` zip 导入、复权因子计算）与 dev 接口未指定市场标签时使用 `Markets.Sole`。
 
 ### 5b. 连续合约：信号与成交分离、移仓、到期保护（`biz/rolls/roll.go`、`biz/trader/trader.go`）
 
@@ -350,8 +350,8 @@
 #### 真实账户审批与熔断
 
 - **总开关**：`api_server.mcp.allow_real_account` 默认 `false`。`RemoteCommandService.approvalEnvOK` 对 `dry_run` 恒放行；真实账户（`RunEnv != dry_run` 或 `EnvReal`）仅在 API 层 `InitApprovals` 校验通过后调用 `SetRealAccountApprovals(true)` 才放行，并且运行时仍须恰有一个可交易账户（`DispatchApprovedMCP` 与 `checkMCPBoundary` 每次复查）。`MCP` 来源未经服务端审批仍在 `run` 入口被拒绝。
-- **统一熔断**：`core.KillSwitch`（`Trip/Reset`）是进程根 `entry.Root` 持有的实例，经 `rtenv.Env.Kill` 到达其名下的每个 Runtime（`runtime.Process` 缺省自带私有开关，`WithKillSwitch` 共享）；`RemoteCommandService`、审批域（`approval.Ports.Kill()`）、`safeguard` 与 `ScriptPreAuthGuard` 都读同一个实例，两个互相独立的进程根互不影响。`control/killswitch_guard.go` 的 `CheckKillSwitch(deps.Kill, source)` 在 `RemoteCommandService.run` 入口（来源 `mcp`、`script`）与 `checkMCPBoundary` 拒绝写入，审计状态 `rejected`。来源 `web`、`telegram`、`cli` 的人工操作（含平仓）不受影响。状态由 `EnableKillSwitchPersistence(k, dataDir, n)` 写入 `<data_dir>/kill-switch.json`（0600，临时文件加 fsync 加重命名），启动时若为开则重新触发；文件损坏按触发处理（fail closed）。触发与复位经 `NotifyApproval` 发送 `approval_notify`，并以 `source=system` 写入远程审计。
-- **通知**：`NotifyApproval(notifier, event, account, text, extra)` 异步调用传入的 `notify.Notifier`（调用方传 `deps.Notifications`，nil 则丢弃），文本只含 ID、动作、申请人、币种金额和原因。消息类型 `approval_notify` 在 `rpc/webhook.go` 带内置模板，`event` 取值：`requested`、`approved`、`rejected`、`rule_limit`、`dispatch_succeeded`、`dispatch_failed`、`dispatch_partial`、`unknown`、`reconciled`、`kill_switch_tripped`、`kill_switch_reset`。审批类事件仅在真实账户发送，熔断事件总是发送。
+- **统一熔断**：`core.KillSwitch`（`Trip/Reset`）是进程根 `entry.Root` 持有的实例，经 `rtenv.Env.Kill` 到达其名下的每个 Runtime（`runtime.Process` 缺省自带私有开关，`WithKillSwitch` 共享）；`RemoteCommandService`、审批域（`approval.Ports.Kill()`）、`safeguard` 与 `ScriptPreAuthGuard` 都读同一个实例，两个互相独立的进程根互不影响。`biz/control/killswitch_guard.go` 的 `CheckKillSwitch(deps.Kill, source)` 在 `RemoteCommandService.run` 入口（来源 `mcp`、`script`）与 `checkMCPBoundary` 拒绝写入，审计状态 `rejected`。来源 `web`、`telegram`、`cli` 的人工操作（含平仓）不受影响。状态由 `EnableKillSwitchPersistence(k, dataDir, n)` 写入 `<data_dir>/kill-switch.json`（0600，临时文件加 fsync 加重命名），启动时若为开则重新触发；文件损坏按触发处理（fail closed）。触发与复位经 `NotifyApproval` 发送 `approval_notify`，并以 `source=system` 写入远程审计。
+- **通知**：`NotifyApproval(notifier, event, account, text, extra)` 异步调用传入的 `notify.Notifier`（调用方传 `deps.Notifications`，nil 则丢弃），文本只含 ID、动作、申请人、币种金额和原因。消息类型 `approval_notify` 在 `notify/channel/webhook.go` 带内置模板，`event` 取值：`requested`、`approved`、`rejected`、`rule_limit`、`dispatch_succeeded`、`dispatch_failed`、`dispatch_partial`、`unknown`、`reconciled`、`kill_switch_tripped`、`kill_switch_reset`。审批类事件仅在真实账户发送，熔断事件总是发送。
 
 
 #### 脚本信号运行器与脚本动作
@@ -359,10 +359,10 @@
 - **触发**：`script/signal.Runner` 管理 slot=signal 且已启用的脚本。每个脚本按启用配置的 `pairs`×`timeframes`（缺省取 meta.timeframes / meta.subs）在 bar 收盘并等待 `core.DelayBatchMS` 后触发，只读已收盘 K 线；激活前已收盘的 bar 不补触发，停顿后只触发最新一根。可选 `cron`（6 段，秒在前）经运行时调度器触发，回调只入队，脚本在脚本自己的工作协程内运行；上一轮 cron 未结束则跳过（`runGate` 语义）。cron 触发的脚本同样只产出通知与意图，不碰运行时状态。
 - **并发**：每个脚本一个队列（默认 64，满则丢弃并计数）和一个工作协程，因此单脚本串行；脚本之间并发，全局信号量限制同时运行的脚本数（默认 4），单次调用超时默认 5s，等待 K 线最多 20s。失败、panic、超时只影响该脚本；`data_missing` 不计为脚本失败。失败经 `registryFailures` 汇报到 `script.Registry`（只算当前 live 版本），连续失败达阈值由注册表自动回滚，运行器通过注册表订阅热切换到回滚后的版本，无需重启。运行中新增、更新、移除脚本通过 `Apply/Remove/Sync` 完成，正在执行的调用沿用启动时的版本。
 - **已收盘 K 线读取**（`script_signal_reader.go`）：先读本地存储（只读，不下载；spider 已采集的品种命中这里，不产生交易所请求）。首次缺失 5 秒后，对该 {品种,周期,bar} 最多一次经交易所 REST 拉取窗口（`download.FetchApiOHLCVWithOptions`，走 banexg 限速，并发上限 2），结果只返回给脚本，不写 K 线表，因此不涉及 QuestDB WAL 可见性，也不改变策略订阅。脚本里 `ctx.data` 仍是只读本地读取。
-- **通知**：`ctx.notify` 经 `notify.Notifier` 发送 `script_notify` 消息（脚本名、版本、哈希前 8 位、品种、周期、级别、正文）。无 `webhook.script_notify` 配置时使用内置模板（`rpc.DefaultWebhook`）；渠道的 `msg_types` 若有白名单需加入 `script_notify`。按脚本+品种节流（默认 60s），被抑制的条数附在下一条消息上；运行器自身的失败与交易被拒通知使用独立的节流键。
+- **通知**：`ctx.notify` 经 `notify.Notifier` 发送 `script_notify` 消息（脚本名、版本、哈希前 8 位、品种、周期、级别、正文）。无 `webhook.script_notify` 配置时使用内置模板（`channel.DefaultWebhook`）；渠道的 `msg_types` 若有白名单需加入 `script_notify`。按脚本+品种节流（默认 60s），被抑制的条数附在下一条消息上；运行器自身的失败与交易被拒通知使用独立的节流键。
 - **交易意图**：`ctx.enter/exit` 不直接下单。运行器先做本地闸门（有 `trade` 授权、账户非只读/接管/NoTrade、`script.Confirm(run_effects)` 未 Blocked 且已确认启用（真实账户须有人工预授权规则覆盖该脚本哈希，由 `Options.PreAuth` 判断；`Options.Paused` 在熔断期间整体暂停）、品种在启用的 pairs 内、每次最多 3 个意图），再生成 `script_enter/script_exit` 远程命令（`Source=script`，`CommandID=script/<id>/<哈希前12位>/<bar 开盘或 cron 时刻>/<序号>/<品种>` 同时作为幂等键）。`RemoteCommandService` 在执行前再次独立检查：真实账户（`EnvReal`）由 `control.ScriptPreAuthGuard.CheckIntent` 逐条意图检查（见下文“脚本预授权”），伪造命令同样绕不过，被拒绝时发 `script_notify` 且不算脚本失败，无订单管理器/Hub 管理账户视为只读，`Confirm` 的 Blocked/Required 同样生效，入场金额不得超过启用时的 `max_cost`。入场经承载策略（启用时的 `carrier`）在该品种上的策略任务走 `runForceEnter` 路径；平仓只平承载策略在该品种上的未平订单（可按 side 过滤）。
 - **控制动作**：`script_activate/disable/rollback` 的幂等键默认为 `script:<id>:<哈希>:<动作>:<代数>`，代数在每次状态变化后递增（相同请求重试被去重，状态变化后的重复请求会重新执行）；限频按脚本单独计（同一脚本 100ms，不同脚本互不影响），`script_enter/exit` 不限频（由幂等 CommandID 与运行器单次上限约束）。启用需 `Confirm(activate)`：含 trade 的启用在 dry_run 需 `Confirmed`，真实账户在无有效预授权规则（或 `allow_real_account=false`、熔断）时 Blocked，有规则时仍需 `Confirmed`；停用永不被阻止。需要确认而未确认时向通知渠道发送预览（`script_notify`，提示去 Web/MCP 确认；Telegram 没有审批原语，不能确认）。动作写入既有远程审计（附 `script/script_hash/script_symbol/script_command_id`）。`BindScriptController` 把控制器绑定到运行时的 `*TradingState`，同一运行时的所有 `RemoteCommandService` 都能找到它。
-- **脚本预授权（`control/script_preauth.go`）**：真实账户上脚本交易的唯一放行条件。规则 `ScriptPreAuth` 存于 `<data_dir>/scripts/script-preauth.sqlite`（`BEGIN IMMEDIATE` 事务，重启不丢），字段：id、脚本名与程序哈希（哈希变化即失效）、账户、`carrier`（空为不限）、品种白名单（不接受通配）、`max_cost`（单笔名义）、`daily_max_notional`、`daily_max_count`（按 UTC 日）、`reduce_only`（只允许平仓）、`valid_from/valid_until`（至多 7 天）、`created_by`（人工）、`proposed_by`（Agent 提案人）、状态 `active/revoked/expired`。`CheckIntent(intent, account, script, hash, notional, carrier)` 依次校验：`allow_real_account`、熔断（触发时由 `KillSwitch.Subscribe` 的订阅者置位锁存，复位不自动恢复，须人工 `POST /script_preauth/resume`）、规则存在且哈希一致、有效期、carrier、品种、动作与 `reduce_only`、入场名义金额已知且不超 `max_cost`，最后在同一事务内检查并预占每日额度与次数；返回 `ScriptReservation`，订单未入队时 `Release()` 归还。平仓意图需要有效规则但不占额度。拒绝返回结构化 `ScriptIntentDenied{code,reason,rule_id}`（`no_rule/hash_mismatch/rule_expired/symbol_not_allowed/max_cost_exceeded/daily_notional_exceeded/daily_count_exceeded/real_account_disabled/kill_switch/...`），同一账户+脚本+原因每分钟最多发一次 `script_notify`。三处共用：策略槽（`entry/script_host.go` 向共享的 `stratjs.Host` 注入 `SetTradeAuthorizer`）、信号运行器（`Options.PreAuth/Paused` 只做粗闸门）与 `RemoteCommandService.runScriptIntent`（逐意图预占）。`script.Confirm` 的 `PreAuthorized` 来自规则存在性；含 trade 的激活指纹额外覆盖账户、carrier、max_cost、被替换版本哈希与预授权规则 id，批准时重算指纹，规则被撤销或脚本变化则视为过期。创建规则与批准提案只能由 admin 重新输入密码完成（`web/live/safeguard/script_preauth_ops.go`，复用 `checkPassword`），Agent 只有 `propose_script_preauth`、`list_script_preauth`、`revoke_script_preauth`（`web/live/safeguard/mcp_script_preauth.go`）；待批准项（提案与需确认的激活/回滚）保存在进程内存，TTL 10 分钟（`scriptProposalTTL`），重启后丢弃。
+- **脚本预授权（`biz/control/script_preauth.go`）**：真实账户上脚本交易的唯一放行条件。规则 `ScriptPreAuth` 存于 `<data_dir>/scripts/script-preauth.sqlite`（`BEGIN IMMEDIATE` 事务，重启不丢），字段：id、脚本名与程序哈希（哈希变化即失效）、账户、`carrier`（空为不限）、品种白名单（不接受通配）、`max_cost`（单笔名义）、`daily_max_notional`、`daily_max_count`（按 UTC 日）、`reduce_only`（只允许平仓）、`valid_from/valid_until`（至多 7 天）、`created_by`（人工）、`proposed_by`（Agent 提案人）、状态 `active/revoked/expired`。`CheckIntent(intent, account, script, hash, notional, carrier)` 依次校验：`allow_real_account`、熔断（触发时由 `KillSwitch.Subscribe` 的订阅者置位锁存，复位不自动恢复，须人工 `POST /script_preauth/resume`）、规则存在且哈希一致、有效期、carrier、品种、动作与 `reduce_only`、入场名义金额已知且不超 `max_cost`，最后在同一事务内检查并预占每日额度与次数；返回 `ScriptReservation`，订单未入队时 `Release()` 归还。平仓意图需要有效规则但不占额度。拒绝返回结构化 `ScriptIntentDenied{code,reason,rule_id}`（`no_rule/hash_mismatch/rule_expired/symbol_not_allowed/max_cost_exceeded/daily_notional_exceeded/daily_count_exceeded/real_account_disabled/kill_switch/...`），同一账户+脚本+原因每分钟最多发一次 `script_notify`。三处共用：策略槽（`entry/script_host.go` 向共享的 `stratjs.Host` 注入 `SetTradeAuthorizer`）、信号运行器（`Options.PreAuth/Paused` 只做粗闸门）与 `RemoteCommandService.runScriptIntent`（逐意图预占）。`script.Confirm` 的 `PreAuthorized` 来自规则存在性；含 trade 的激活指纹额外覆盖账户、carrier、max_cost、被替换版本哈希与预授权规则 id，批准时重算指纹，规则被撤销或脚本变化则视为过期。创建规则与批准提案只能由 admin 重新输入密码完成（`web/live/safeguard/script_preauth_ops.go`，复用 `checkPassword`），Agent 只有 `propose_script_preauth`、`list_script_preauth`、`revoke_script_preauth`（`web/live/safeguard/mcp_script_preauth.go`）；待批准项（提案与需确认的激活/回滚）保存在进程内存，TTL 10 分钟（`scriptProposalTTL`），重启后丢弃。
 - **状态与恢复**：`ctx.state` 按脚本与 {品种,周期} 存于 `<data_dir>/scripts/signal/state/<id>.json`，只在调用成功后写入（失败回滚到调用前），meta.stateVersion 变化时丢弃旧状态；订单 journal 只覆盖订单/账户，不含脚本状态。启用配置（账户、pairs、周期、cron、能力、承载策略、max_cost、是否已确认）存于 `activations.json`；重启时对每条记录读取注册表的 live 版本并重新启用（真实账户上交易仍被闸门拒绝）。
 - **Telegram**：`/scripts` 列出当前账户已启用脚本与最近运行状态；`/script_off <id>` 经 `RemoteCommandService`（`script_disable`，来源 `telegram`）停用。不提供启用命令，含交易能力的启用与变更只能在 Web/MCP 确认。
 
@@ -492,16 +492,16 @@ K 线延迟监控只在交易时段内告警：时段日历品种的收数进度
 - **配置键**（`config/types.go`，默认值见 `config/runtime_config.go`）：`base_currency`、`take_over_strat`、`order_type`、`limit_vol_secs`（默认 10）、`stop_enter_bars`、`max_open_orders`、`max_simul_open`、`bt_net_cost`（秒，`odmgr_local.go` 乘 1000）、`bt_legacy_intrabar`、`bt_legacy_approx_funding`、`bt_slippage_bps`、`bt_funding_apr`、`bt_gap_bars`、`bt_gap_min_hours`、`bt_delist_penalty_bps`、`fatal_stop_hours`（默认 8）、`leverage`、`wallet_amounts`、`accounts[*].leverage/margin_mode/max_open_orders/no_trade`、`markets.<标签>.margin_mode`、`margin_mode`、`close_on_stuck`。`put_limit_secs`、`odbook_ttl`、`account_pull_secs`、`margin_add_rate`、`charge_on_bomb`、`min_open_rate`、`pairlists`、`pairmgr.cron`、`bt_in_live` 在 execution 路径被忽略并告警，见「支持矩阵」。
 - **运行时快照**：`runtimeOrderConfig`（含 `SlippageBps/gapBars/gapMinHours/fundingApr/legacyApproxFunding/delistPenaltyBps`） 与 `RuntimeDeps.Config.View()`；biz 不读 `config` 包级变量。
 - **策略级**：`RunPolicyConfig.MaxOpen` / `MaxSimulOpen`（`strat.TradeStrat.Policy`）。
-- **环境变量**：数据目录 `BanDataDir`（由 `config.ResolveDataDir` 解析后传给 `datadir.InitDataDirAt(dir)`）。`biz/*`、`control`、`tools/dataio` 中其余文件无 Getenv。
+- **环境变量**：数据目录 `BanDataDir`（由 `config.ResolveDataDir` 解析后传给 `datadir.InitDataDirAt(dir)`）。`biz/*`、`control`、`biz/dataio` 中其余文件无 Getenv。
 - **交易所（banexg）**：execution 适配器（`execution/venue/banexg_adapter.go`）使用 `FetchOpenOrders`、`FetchPositions`、`CreateOrder`、`CancelOrder`、`SetLeverage`、`FetchBalance` 等；参数 `ParamAccount`、`ParamClientOrderId` 等。`exg/venue` 仅保留 `BuildClientOrderID`（经 banexg 能力接口，回退 legacy 格式）。
-- **存储**：K 线与 QuestDB/Timescale（`orm`）；交易订单 `(*ormo.OrderState).Conn(write)`（SQLite `ormo.DBName`，`orm/ormo/base.go`，连接池由 `OrderState` 的 `sqlitex.Registry` 持有；订单只能经所属 `OrderState` 读写，未绑定 `OrderState` 的 `InOutOrder.Save(ctx)` 返回错误；实盘写库在 ctx 的值下执行但不随其取消（订单行先于下单落库，须写完），回测只改内存；`SimBroker` 用绑定的运行时 ctx）；交易所订单缓存 gob 文件 `{DataDir}/exgOrders/{exg}_{market}_{account}_{apiKey前5位}.gob`（`tools/dataio/tools.go`）；Hub journal JSON 文件（绝对路径 `StatePath`）。
-- **通知/远控**：Telegram（`rpc/telegram.go`，secret 需为 UUID4；`config/desensitize.go` 的公开配置剔除 token）；i18n：`entry/datadir` 嵌入并合并文案，`rpc/telegram_runtime.go` 的 `langMsg` 取用。
+- **存储**：K 线与 QuestDB/Timescale（`orm`）；交易订单 `(*ormo.OrderState).Conn(write)`（SQLite `ormo.DBName`，`orm/ormo/base.go`，连接池由 `OrderState` 的 `sqlitex.Registry` 持有；订单只能经所属 `OrderState` 读写，未绑定 `OrderState` 的 `InOutOrder.Save(ctx)` 返回错误；实盘写库在 ctx 的值下执行但不随其取消（订单行先于下单落库，须写完），回测只改内存；`SimBroker` 用绑定的运行时 ctx）；交易所订单缓存 gob 文件 `{DataDir}/exgOrders/{exg}_{market}_{account}_{apiKey前5位}.gob`（`biz/dataio/tools.go`）；Hub journal JSON 文件（绝对路径 `StatePath`）。
+- **通知/远控**：Telegram（`notify/channel/telegram.go`，secret 需为 UUID4；`config/desensitize.go` 的公开配置剔除 token）；i18n：`entry/datadir` 嵌入并合并文案，`notify/channel/telegram_runtime.go` 的 `langMsg` 取用。
 - **gRPC**：`data/feaserver/server.go`，`Options{Address, MaxMsgBytes}`，默认 `:6789`、收发上限 100MB；`data-server` 命令的 `--listen`、`--max-msg-mb` 覆盖（`cli/tool` 的 `data-server` 选项 `Listen`/`MaxMsgMB`）。
 - **配置文件中的敏感示例**：`entry/datadir/config.yml` 中的数据库 URL 与 `corp_secret` 为示例值，不是真实凭据。
 
 ## 与其他模块的交互边界
 
-- **被调用方**：`entry/runtime_tools.go`（`feaserver.NewDataServer`）、`entry/engine_mixed_support.go`、`runtime/runtime.go`、`runtime/shared_live.go`、`runtime/live_crons.go`、`control/trade_close.go`（`CloseAccOrders`）、`opt/backtest.go`、`web/live/*`、`rpc/telegram.go`（经 OrderManagerInterface）。
+- **被调用方**：`entry/runtime_tools.go`（`feaserver.NewDataServer`）、`entry/engine_mixed_support.go`、`runtime/runtime.go`、`runtime/shared_live.go`、`runtime/live_crons.go`、`biz/control/trade_close.go`（`CloseAccOrders`）、`opt/backtest.go`、`web/live/*`、`notify/channel/telegram.go`（经 OrderManagerInterface）。
 - **依赖方**：`execution/account` 的能力接口与记录词汇（`HubPort`、`SettlePort`、`RecordStore`、`SettleHost`、`ValueSnapshot`、`CommittedEvent` 等；biz 不导入 `execution/store|hub|venue`，由 archtest 守卫）与 `execution/ledger`/`dnum`（EligibleIntent、PendingCommand、ExitSelection、OHLCProfile、SharedAccountBorrow）、`strat`（StratJob 的 DrainOrderRequests / FinishOrderProcessing、FireOdChange、CalcJobScores）、`orm` / `orm/ormo`（订单与钱包快照）、`data`（DataDeps、DataSeries）、`goods`、`exg`、`com`（PriceState）、`btime`（ClockState）、`core`（State、常量、ExitTag）、`banexg`。
 - **runtime(live 外壳) → biz**：`LiveShell` 只做装配与编排，不含订单状态机。通过 `trader.Trader`/`RuntimeDeps`、`biz.CloseAccOrders`、`control.NewRemoteCommandService` 调用；启动前体检在 `preflight`。
 - **live → strat/data**：`strat.DrainOutputs`；`data/live.DownEmitHourKlines`（小时线补齐）、`dp.GetJobs("ohlcv")`。
@@ -515,7 +515,7 @@ K 线延迟监控只在交易时段内告警：时段日历品种的收数进度
 - **新增订单管理器方法**：需同步实现 `SimBroker`、`TSOrderMgr` 两类（`EditOrder` 只有 `TSOrderMgr` 有）。
 - **新增订单配置**：加入 `runtimeOrderConfig` 与 `MakeRuntimeOrderConfig`（`odmgr.go`），访问器只读该快照。
 - **撮合/止损/强平**：三处都要调 `callBack` 与 `fireOdChange`，漏一处回调不一致。修改订单字段后置 `DirtyMain`/`DirtyEnter`/`DirtyExit`/`DirtyInfo`，否则不落库。
-- **新增远程动作**：`control/remote_command.go` 加常量、在 `newRemoteActionTable` 注册 `remoteAction{run, digest}`、写 runner 方法；注意 `resolveIdempotency` 与限频。Telegram 新命令：先在 `rpc/telegram_commands.go` 的命令表注册，再加入 `notify.OrderManagerInterface`（`notify/ports.go`），实现走 `RemoteCommandService.Run`，不要直接调 ormo。
+- **新增远程动作**：`biz/control/remote_command.go` 加常量、在 `newRemoteActionTable` 注册 `remoteAction{run, digest}`、写 runner 方法；注意 `resolveIdempotency` 与限频。Telegram 新命令：先在 `notify/channel/telegram_commands.go` 的命令表注册，再加入 `notify.OrderManagerInterface`（`notify/ports.go`），实现走 `RemoteCommandService.Run`，不要直接调 ormo。
 - **新增/移动业务包内的符号**：先看依赖方向（`internal/archtest` 的 `bizDirection`）。跨包被实现的钩子须是导出方法并定义在使用方所在的低层包（`account` 的接口）；运行时服务不要加到 `TradingState` 字段，用 `biz.SlotOf[T]` 由拥有它的包存取；不要给被 JSON/gob 序列化的结构体加导出字段（跨包访问用方法）。
 - **改回测记账**：记账只在 `biz/account/ledger.go`/`biz/orders/odmgr_ledger.go` 经 `ledger.Book` 完成，`biz/account/wallet.go` 是只读视图。改动后检查 `biz/trader/bt_baseline_test.go`（黄金回归，`BANBOT_UPDATE_BASELINE=1` 重录，`BANBOT_BASELINE_DIR` 可指向另一组结果做对比）、`scenario_*_test.go`、`wallet_*_test.go`。
 - **改实盘/dry-run 下单与换月重启**：`live_fake_venue_test.go`（harness 在 `live_fake_venue_harness_test.go`）经真实 `TSOrderMgr`、内嵌 Hub、sqlite 执行库和确定性假券商（无网络）端到端覆盖：两个市场分属不同券商且数据场所不等于券商、连续合约信号落在映射合约并在换月时发出两腿（命令 ID 由旧腿派生）、换月中途重启只补缺失的腿、分红/拆股只重述账本一次（含重复投递与重启）、执行结果未知（`CodeExecutionUnknown`）不自动重发且按客户端 ID 对账。已知限制：除权日与派息日之间重启，派息事件不会重新排程。

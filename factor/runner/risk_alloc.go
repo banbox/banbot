@@ -5,7 +5,7 @@ import (
 	"math"
 	"slices"
 
-	"github.com/banbox/banbot/stats"
+	"github.com/banbox/banbot/pkg/stats"
 
 	"github.com/banbox/banbot/factor/backtest"
 	fcore "github.com/banbox/banbot/factor/core"

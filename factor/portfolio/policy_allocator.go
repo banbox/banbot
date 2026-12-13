@@ -6,7 +6,7 @@ import (
 	"math"
 
 	"github.com/banbox/banbot/internal/registry"
-	"github.com/banbox/banbot/stats"
+	"github.com/banbox/banbot/pkg/stats"
 )
 
 // SideRequest is one side's (long or short) allocation problem: the chosen SIDs in

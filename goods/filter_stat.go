@@ -5,8 +5,8 @@ import (
 
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm/catalog"
-	"github.com/banbox/banbot/stats"
-	"github.com/banbox/banbot/stats/corr"
+	"github.com/banbox/banbot/pkg/stats"
+	"github.com/banbox/banbot/pkg/stats/corr"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"

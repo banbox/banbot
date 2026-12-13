@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/banbox/banbot/control"
+	"github.com/banbox/banbot/biz/control"
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/internal/lifecycle"

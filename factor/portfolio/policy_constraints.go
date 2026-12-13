@@ -6,7 +6,7 @@ import (
 	"slices"
 
 	"github.com/banbox/banbot/internal/registry"
-	"github.com/banbox/banbot/stats"
+	"github.com/banbox/banbot/pkg/stats"
 )
 
 func (p *LifecyclePolicy) allocateRemainder(c PortfolioContext, s LifecycleState, desired map[int32]float64, targets map[int32]Allocation, hard map[int32]bool, reasons *[]Diagnostic, cfg PortfolioPolicyConfig) {

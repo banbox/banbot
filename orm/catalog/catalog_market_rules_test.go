@@ -3,8 +3,8 @@ package catalog
 import (
 	"testing"
 
-	"github.com/banbox/banbot/rule"
-	"github.com/banbox/banbot/rule/profile"
+	"github.com/banbox/banbot/market/rule"
+	"github.com/banbox/banbot/market/rule/profile"
 )
 
 // The rules of an instrument layer the market's `rules` patches around the instrument's stored overrides:

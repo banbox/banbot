@@ -13,9 +13,9 @@ import (
 
 	"github.com/banbox/banbot/biz"
 	accountpkg "github.com/banbox/banbot/biz/account"
-	"github.com/banbox/banbot/calendar"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/market/calendar"
 	"github.com/banbox/banbot/notify"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"

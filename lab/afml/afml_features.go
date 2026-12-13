@@ -5,7 +5,7 @@ import (
 	"math"
 	"sort"
 
-	"github.com/banbox/banbot/stats"
+	"github.com/banbox/banbot/pkg/stats"
 )
 
 // ReturnEncoder retains only fitted training boundaries. Equal quantiles may

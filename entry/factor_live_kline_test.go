@@ -17,7 +17,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/banbox/banbot/banio"
 	"github.com/banbox/banbot/config"
 	dataspider "github.com/banbox/banbot/data/spider"
 	"github.com/banbox/banbot/execution/ledger"
@@ -27,6 +26,7 @@ import (
 	fstore "github.com/banbox/banbot/factor/store"
 	"github.com/banbox/banbot/orm"
 	ormStorage "github.com/banbox/banbot/orm/storage"
+	"github.com/banbox/banbot/pkg/banio"
 	"github.com/banbox/banbot/runtime"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"

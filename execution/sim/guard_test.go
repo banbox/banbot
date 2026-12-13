@@ -4,9 +4,9 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/execution/ledger"
+	"github.com/banbox/banbot/market/rule"
+	"github.com/banbox/banbot/market/rule/profile"
 	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banbot/rule"
-	"github.com/banbox/banbot/rule/profile"
 )
 
 func aShare(t testing.TB) ledger.Instrument {

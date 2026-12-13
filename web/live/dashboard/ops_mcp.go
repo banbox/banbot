@@ -6,8 +6,8 @@ import (
 	"strings"
 
 	"github.com/banbox/banbot/core"
+	rpc "github.com/banbox/banbot/notify/channel"
 	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banbot/rpc"
 	"github.com/banbox/banbot/web/base"
 	"github.com/banbox/banbot/web/live/common"
 	"github.com/banbox/banbot/web/live/portfolio"

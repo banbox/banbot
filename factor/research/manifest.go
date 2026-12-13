@@ -13,7 +13,7 @@ import (
 	fcore "github.com/banbox/banbot/factor/core"
 	finputs "github.com/banbox/banbot/factor/inputs"
 	fportfolio "github.com/banbox/banbot/factor/portfolio"
-	"github.com/banbox/banbot/stats"
+	"github.com/banbox/banbot/pkg/stats"
 )
 
 type PortfolioDefinition struct {

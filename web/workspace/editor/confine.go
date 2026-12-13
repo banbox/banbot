@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/banbox/banbot/fsx"
+	"github.com/banbox/banbot/pkg/fsx"
 	workspacetask "github.com/banbox/banbot/web/workspace/task"
 )
 

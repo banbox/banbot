@@ -6,12 +6,12 @@ import (
 	"io"
 	"math"
 
-	"github.com/banbox/banbot/stats"
+	"github.com/banbox/banbot/pkg/stats"
 
 	"gonum.org/v1/gonum/mat"
 
 	stat "github.com/banbox/banbot/factor/stat"
-	"github.com/banbox/banbot/quant/risk"
+	"github.com/banbox/banbot/pkg/stats/risk"
 )
 
 // FitStreamingPCA consumes one row chunk at a time until io.EOF, never retaining

@@ -359,9 +359,9 @@ func RegisterResidualStatArbParams(rg *runner.Registry, name string, build func(
 - **信号生成**：`"pca"` 对标准化收益率运行 `stat.FitPCA` 构造特征组合收益率并逐币种 OLS 提取残差；`"benchmarks"` 对显式基准收益率做多元 OLS 提取残差。在 `OUWindow` 累计残差 `X_i` 上运行 `FitOU`，计算 `sigma_eq = InnovationStd / sqrt(1 - (1+Slope)^2)` 并去截面偏离均值得到中心化 `s_i = (X_{i,last} - m_eq_centered) / sigma_eq`。
 - **双中性投影与 PIT**：经 `stat.FactorNeutralWeights`（活跃币种不足以张成约束核空间时自动引入基准或宇宙内可交易被动对冲腿）严格满足 `|Σ w_i| < 1e-9`（美元中性）与 `|B^T w| < 1e-9`（因子 Beta 中性）；品种离开 `Investable` 或缺失数据时当轮立即清零该腿并保持其余组合双中性。
 
-## 3. 数值 API（`factor/stat`、`lab/chan`、`quant/risk`）
+## 3. 数值 API（`factor/stat`、`lab/chan`、`pkg/stats/risk`）
 
-> 生产内核：`factor/stat`（配对、Johansen、Copula、PCA、随机森林）；协方差与组合分配：`quant/risk`。下列仅研究用的 AFML/Chan/期权/微观结构函数位于 `lab/afml`、`lab/chan`，生产包不可 import。
+> 生产内核：`factor/stat`（配对、Johansen、Copula、PCA、随机森林）；协方差与组合分配：`pkg/stats/risk`。下列仅研究用的 AFML/Chan/期权/微观结构函数位于 `lab/afml`、`lab/chan`，生产包不可 import。
 
 约定：观测按时间升序；矩阵行=观测、列=变量，列序拟合与预测一致。非有限输入、不可识别、维度不符、超预算均返回 error。
 
@@ -563,7 +563,7 @@ func BootstrapDurations(intervals []int, draws int, seed uint64, lower, upper fl
 
 ### 3.7 组合、因子与轮动
 
-`FactorNeutralWeights`、`FitPCA`/`PCAModel` 在 `factor/stat`；`HierarchicalRiskParity`、`LongOnlyMinVariance` 在 `quant/risk`（另有 `EqualRiskContribution`、`EstimateCovariance`、`Optimize`）；`FitFactorAnalysis`、`VarimaxLoadings`、`WinnerMinusLoserReturn`、`Chan*` 在 `lab/chan`（仅研究）。
+`FactorNeutralWeights`、`FitPCA`/`PCAModel` 在 `factor/stat`；`HierarchicalRiskParity`、`LongOnlyMinVariance` 在 `pkg/stats/risk`（另有 `EqualRiskContribution`、`EstimateCovariance`、`Optimize`）；`FitFactorAnalysis`、`VarimaxLoadings`、`WinnerMinusLoserReturn`、`Chan*` 在 `lab/chan`（仅研究）。
 
 ```go
 type NeutralAllocation struct { Weights []float64; ConstraintRank int; Gross float64; Scaled, NoResidualAlpha bool }

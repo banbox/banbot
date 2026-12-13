@@ -7,8 +7,8 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/entry/preflight"
 	"github.com/banbox/banbot/execution/hub"
-	"github.com/banbox/banbot/preflight"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/log"
 	"go.uber.org/zap"

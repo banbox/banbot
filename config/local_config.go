@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/fsx"
+	"github.com/banbox/banbot/pkg/fsx"
 	"github.com/banbox/banexg/errs"
 )
 

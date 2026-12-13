@@ -13,8 +13,8 @@ import (
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/execution/venue"
 	exgvenue "github.com/banbox/banbot/exg/venue"
-	"github.com/banbox/banbot/rule"
-	"github.com/banbox/banbot/rule/profile"
+	"github.com/banbox/banbot/market/rule"
+	"github.com/banbox/banbot/market/rule/profile"
 	"github.com/banbox/banexg/errs"
 )
 

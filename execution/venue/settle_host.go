@@ -3,10 +3,10 @@ package venue
 import (
 	"context"
 
-	"github.com/banbox/banbot/calendar"
 	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/execution/store"
+	"github.com/banbox/banbot/market/calendar"
 )
 
 // SettleHost is the account-boundary settlement driver (execution/account); the venue package keeps the

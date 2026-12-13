@@ -8,7 +8,7 @@ import (
 	"strings"
 
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/rule/profile"
+	"github.com/banbox/banbot/market/rule/profile"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/bex"
 	"github.com/banbox/banexg/errs"

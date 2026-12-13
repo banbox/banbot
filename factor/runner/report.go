@@ -4,7 +4,7 @@ import (
 	"math"
 	"strconv"
 
-	"github.com/banbox/banbot/stats"
+	"github.com/banbox/banbot/pkg/stats"
 
 	"github.com/banbox/banbot/factor/backtest"
 )

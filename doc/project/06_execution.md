@@ -46,7 +46,7 @@ dnum ← ledger ← store ← account ← {hub, venue}        sim（旁支，可
 
 ### 债券与期权账本（`ledger/bond.go`、`ledger/book_exercise.go`、`ledger/book_margin.go`、`ledger/book_events.go`）
 
-- **债券**：`BondTerms{Face, Coupon, Freq, IssueMS, MaturityMS, DayCount, QtyUnit, Zone}`（来自 banexg `BondInfo` / `bond_info` 序列，不来自代码）。`QtyUnit` 为 `face`（数量为面值单位，价格按每 100 面值，乘数 0.01）或 `bonds`（数量为张数，乘数 Face/100）；空表示数据源未声明，回退到 profile 的面值约定并以 `Known()==false` 标示。价格口径由规则 `settlement.accrued` 决定（净价报价：买方另付应计利息）。`Trade.Accrued` 是成交按交收日计的应计利息总额：现金流出 = 净价 × 数量 × 乘数 + 应计，持仓 `Accrued` 随头寸携带，卖出时按比例归还。`Book.SetValuationTime` + `AccruedInterest(id, atMS)` 给出估值日应计（15 分钟缓存），`AccountValue.Accrued` 单列，`Unrealized` 与 `PositionValue` 为净价口径，`Equity` 含应计。日算法 ACT/ACT、ACT/365F、ACT/360、30/360 系列见 `pricing/`（11_pricing.md）；零息券/贴现券 `Coupon=0` 无应计，到期按 100 兑付。
+- **债券**：`BondTerms{Face, Coupon, Freq, IssueMS, MaturityMS, DayCount, QtyUnit, Zone}`（来自 banexg `BondInfo` / `bond_info` 序列，不来自代码）。`QtyUnit` 为 `face`（数量为面值单位，价格按每 100 面值，乘数 0.01）或 `bonds`（数量为张数，乘数 Face/100）；空表示数据源未声明，回退到 profile 的面值约定并以 `Known()==false` 标示。价格口径由规则 `settlement.accrued` 决定（净价报价：买方另付应计利息）。`Trade.Accrued` 是成交按交收日计的应计利息总额：现金流出 = 净价 × 数量 × 乘数 + 应计，持仓 `Accrued` 随头寸携带，卖出时按比例归还。`Book.SetValuationTime` + `AccruedInterest(id, atMS)` 给出估值日应计（15 分钟缓存），`AccountValue.Accrued` 单列，`Unrealized` 与 `PositionValue` 为净价口径，`Equity` 含应计。日算法 ACT/ACT、ACT/365F、ACT/360、30/360 系列见 `market/pricing/`（11_pricing.md）；零息券/贴现券 `Coupon=0` 无应计，到期按 100 兑付。
 - **事件**：`Coupon`（`PerUnit`；`PayAtMS > AtMS` 时在登记日声明应收，`Receivable.Accrued` 记入已买入的应计份额）→ `CouponPay`（付息日现金到账；收入 = 票息 − 买入时支付的应计）；`Redeem`（到期日按面值 100 兑付，需债券条款且已到期，未收回的应计从已实现盈亏中扣除）。`SettleEmitter.Track` 对带 `Bond` 的品种按条款排期票息与兑付，登记日偏移来自 `settlement.coupon_record_days`（任何 profile 均未设置，默认付息日当天）。
 - **期权**：`EuropeanOption{UnderlyingID, Right, Strike, ExpiryMS, Exercise, Delivery, UnderlyingStressMax}`。权利金：多头全额支付无保证金；空头保证金取场所金额（保证金模式非 cash 时），否则规则集 `margin.option`（`OptionMargin.PerUnit`：权利金 + max(Rate×标的价 − 虚值额, Floor×(看涨取标的价/看跌取行权价))，是 FINRA 4210(f)(2)(A)/Cboe 公式的**近似**，数值为未核实的 profile 默认），都没有则 `CheckOrder` 以 `RejectNoMarginModel` 拒绝、`AccountValue.MarginUnknown` 报告，不会按 0 计。空头估值需要标的价（`RejectUnderlyingUnavailable`，估值缺标的加入 `MissingMarks`）。
 - **到期**：现金交割按标的 fixing 的内在价值结算（`EventExpiry`）；实物交割按 `settlement.exercise_policy`：`auto_close`（默认）在到期时点以期权最近成交价平仓（`EventExpiryClose`，日志注记 "closed before physical delivery"）；`exercise` 行权入标的（`EventExercise`：期权腿按内在价值平仓、标的腿按行权价成交并以 fixing 建仓，标的须已登记、为现货估值且同结算币种，空头方需 `short_allowed`），行权失败回退为平仓。美式期权由持有方以显式 `EventExercise`（`Price` 为标的价，`Steps`）提前行权，欧式返回 `ErrExerciseNotPossible`。未知交割按现金。
@@ -286,7 +286,7 @@ dnum ← ledger ← store ← account ← {hub, venue}        sim（旁支，可
 
 ### 纸面交易与回测能力矩阵（A 股、港股、期货、加密货币）
 
-“纸面”指 `env: dry_run`：Hub 账户 + `PaperAdapter`（`execution/venue/paper*.go`），策略侧订单管理器 `TSOrderMgr`；“回测”指 `SimBroker` + `AccountLedger`。二者都经 `ledger.Book` 记账、都用同一套规则集（`rule/resolver.go` 合并 profile → 类别/产品 → 场所事实 → 品种 → 补丁，`rule/profile.go:265-296`）。以下每格都由代码核对；未能证明的写 `UNVERIFIED`。用户版见 bandoc `paper_matrix.md`。
+“纸面”指 `env: dry_run`：Hub 账户 + `PaperAdapter`（`execution/venue/paper*.go`），策略侧订单管理器 `TSOrderMgr`；“回测”指 `SimBroker` + `AccountLedger`。二者都经 `ledger.Book` 记账、都用同一套规则集（`market/rule/resolver.go` 合并 profile → 类别/产品 → 场所事实 → 品种 → 补丁，`rule/profile.go:265-296`）。以下每格都由代码核对；未能证明的写 `UNVERIFIED`。用户版见 bandoc `paper_matrix.md`。
 
 **可用性**（逐市场）：
 
@@ -356,7 +356,7 @@ dnum ← ledger ← store ← account ← {hub, venue}        sim（旁支，可
 | 市场 | 纸面 | 回测 |
 |---|---|---|
 | A 股、港股、加密现货 | 现金账户（`cn_stock.yml:65-66`、`hk_stock.yml:101-102`、`crypto.yml:31-32`） | 同；现金品种不强平（`biz/account/ledger.go:95`） |
-| 国内期货 | 固定保证金率 12%、逐日盯市（`cn_future.yml:32-40`）；`margin.maint_is_init: true`：未声明维持保证金时维持＝初始（交易所只有一档保证金，权益低于占用保证金即强平）；`LossStopStatus` 对模拟账户同时做 `LiquidationDue` 检查（`execution/account/maintenance.go`，权益取中间价估值，维持保证金取各持仓 `Rules.MaintMargin` 之和），触发时写入 10 分钟的开仓暂停（持续触发则顺延，状态写入至多约 5 分钟一次，原因 `maintenance_margin`，首次 ERROR 日志），不平仓；缺报价或结算币不一致时不作判定 | 同规则；强平判定 `LiquidationDue` 需维持保证金为正（`execution/ledger/book_view.go:95`、`rule/ruleset.go` `MaintMargin`），期货现在有（`maint_is_init`），回测终止于 `ErrLiquidation`（`opt/backtest.go:506-524`） |
+| 国内期货 | 固定保证金率 12%、逐日盯市（`cn_future.yml:32-40`）；`margin.maint_is_init: true`：未声明维持保证金时维持＝初始（交易所只有一档保证金，权益低于占用保证金即强平）；`LossStopStatus` 对模拟账户同时做 `LiquidationDue` 检查（`execution/account/maintenance.go`，权益取中间价估值，维持保证金取各持仓 `Rules.MaintMargin` 之和），触发时写入 10 分钟的开仓暂停（持续触发则顺延，状态写入至多约 5 分钟一次，原因 `maintenance_margin`，首次 ERROR 日志），不平仓；缺报价或结算币不一致时不作判定 | 同规则；强平判定 `LiquidationDue` 需维持保证金为正（`execution/ledger/book_view.go:95`、`market/rule/ruleset.go` `MaintMargin`），期货现在有（`maint_is_init`），回测终止于 `ErrLiquidation`（`opt/backtest.go:506-524`） |
 | 美国期货 | 10%（`us_future.yml:47-50`）；维持保证金低于初始且按品种而异，profile 不虚构数值：仅取场所事实 `MarginSpec.MaintLong/MaintShort`（banexg 中 tiger、alpaca 提供，tradovate 与 china 适配器不提供）；无数据即无维持要求，**数据缺口** | 同左；无维持要求时仅 NAV≤0 终止回测 |
 | 加密永续 | `mode: leverage`，默认 1×、最大 20×、维持 0.5%（`crypto.yml:49-53`）；杠杆按账户固定、注册时设置（`entry/hub_robot_config.go:268-282`） | 全仓默认；权益低于维持保证金即爆仓并终止（`biz/orders/odmgr_ledger.go:619-633`），`charge_on_bomb` 重置钱包继续（`opt/backtest.go:435-465`），逐仓支持（`odmgr_ledger.go:638-664`） |
 

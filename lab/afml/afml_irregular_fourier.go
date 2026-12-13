@@ -5,7 +5,7 @@ import (
 	"math"
 	"sort"
 
-	"github.com/banbox/banbot/stats"
+	"github.com/banbox/banbot/pkg/stats"
 )
 
 // PITScalar is an explicitly observed scalar. Both publication and receipt must

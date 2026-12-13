@@ -263,7 +263,7 @@ func RegisterRiskPortfolioBuilder(name string, config RiskBuilderConfig) error
 - 类型：`Frame{GridTime, SnapshotID, PlanHash, DecisionTime, Values map[列名]map[SID]Numeric}`（含输出列与合成列 `score`）；`Universe{Version, Investable, Reference, Tradable, Evaluation, Tracked []int32, Static}`；`Numeric{Value, Validity}`（`valid missing null not-numeric non-finite warmup`）；`Diagnostic{Code, Detail}`；`PortfolioSpec` 含 StrategyID/AccountID/DecisionTime/ExecutableAt/ExpireAt/Budget{Version,Currency,NAV}/Mode 等。
 - `PortfolioContext` 含 Frame、Universe、Ideal、Spec、ScoreName、Positions(`map[SID]PositionEvidence{Quantity,PendingQuantity,FirstFillTime,FillEvents..}`)、Marks、Groups、Volatility、Beta、AssetNames、ForceExit、Previous、HoldingRules、TransitionRules、RebalanceDue、CapitalLimit 等；`PortfolioProposal{Target, NextState, Reasons, AcceptanceID, ReconcileSIDs, PlanSequence, DecisionTime, ExpireAt}`。
 - `TargetPortfolio`：`NewTargetPortfolio(spec, targets)`、`Spec/ID/Targets/EffectiveTargets(prev)/Notional(sid)`。`PortfolioTarget`：`NewPortfolioTarget(spec, map[SID]Allocation)`；`Allocation{Basis: nav-fraction|absolute-quantity, Value string}`；`Allocations()`、`AsWeightPortfolio()`（数量目标报错）、`PortfolioTargetFromWeights`、`EffectiveAllocations(prev)`。
-- 生命周期：`fportfolio.SelectPortfolio(frame, universe, spec, cfg)`、`SelectPortfolioScore(..., scoreName, groups)`、`AllocateSelected(selected, cfg, nav, scores, vol)`、`AllocateSelectedContext(selected, cfg, ctx, scores)`、`risk.EqualRiskContribution(cov)`（`quant/risk`）、`NewLifecyclePolicy`。
+- 生命周期：`fportfolio.SelectPortfolio(frame, universe, spec, cfg)`、`SelectPortfolioScore(..., scoreName, groups)`、`AllocateSelected(selected, cfg, nav, scores, vol)`、`AllocateSelectedContext(selected, cfg, ctx, scores)`、`risk.EqualRiskContribution(cov)`（`pkg/stats/risk`）、`NewLifecyclePolicy`。
 - 注册名须带版本（如 `rotation-v1`），参数/实现变化须升版本或改 identity hash。
 
 ## 5. Go 注册入口与接口
@@ -328,7 +328,7 @@ func BuildManifest(spec ManifestSpec) (*Manifest, error)
 type PortfolioDefinition struct{ /* 字段同 4.1 portfolio 键；Rebalance/Selection/Holding/Transition/Allocation 为 *fportfolio.XxxConfig */ }
 ```
 - `Report`：每列 Coverage、缺失原因计数、每标签 IC/RankIC/五分位收益/单调性、换手、排名自相关、风险暴露；截面相关矩阵；`Performance`（毛/净收益、单边换手、成本）；`EvaluationSpec`：`AsOf PrimaryLabel CostRate CurrentWeights PreviousWeights PreviousColumns Exposures`。
-- 滚动训练：`VisibleTrainingRows(rows, window)`、`RollingWindows(start, end, trainMS, testMS, stepMS, embargoMS, minSamples)`；模型：`research.DefaultModels()` 返回 `*Models`（`Register/Fit/Restore/Publish/Load`）、`LinearModel`；试验：`OpenTrialLedger(path, max)`、`CompareTrials`、`SelectParameters`、`ResolveParameters`、`ResearchCache`；风险（`quant/risk`）：`risk.EstimateCovariance(returns, CovOptions{Kind, Shrinkage})`、`risk.Optimize(OptimizeSpec)`（超限结果不可作普通目标）。
+- 滚动训练：`VisibleTrainingRows(rows, window)`、`RollingWindows(start, end, trainMS, testMS, stepMS, embargoMS, minSamples)`；模型：`research.DefaultModels()` 返回 `*Models`（`Register/Fit/Restore/Publish/Load`）、`LinearModel`；试验：`OpenTrialLedger(path, max)`、`CompareTrials`、`SelectParameters`、`ResolveParameters`、`ResearchCache`；风险（`pkg/stats/risk`）：`risk.EstimateCovariance(returns, CovOptions{Kind, Shrinkage})`、`risk.Optimize(OptimizeSpec)`（超限结果不可作普通目标）。
 - 其它：`HACMean(values, lag)`（重叠收益用 Newey-West）、`RankAutocorrelation`、`SummarizeLifecycles`、`Attribute`、`EstimateCapacityCost`。
 
 ### 5.5 内置 `momentum-vol`
@@ -445,10 +445,10 @@ func (p *Plan) Hash/TimeFrame/Outputs/Inputs/ScopedInputs/ReferenceSymbols/Warmu
 ## 8. 研究侧要点与统计工具
 
 - 不得用全样本最优参数反推历史表现。
-- 研究数值工具（`factor/stat`、`lab/afml`、`lab/chan`、`quant/risk`；`lab/*` 仅研究，生产包不可 import）：
+- 研究数值工具（`factor/stat`、`lab/afml`、`lab/chan`、`pkg/stats/risk`；`lab/*` 仅研究，生产包不可 import）：
   - 标签（`lab/afml`；`EventUniqueness`、`SequentialBootstrap` 在 `factor/stat`）：`TripleBarrierLabel`、`CalendarBarrierLabels`、`EventUniqueness`、`SequentialBootstrap`、`FractionalDifference`、`SelectStationaryFFD`。
   - 交叉验证（`lab/afml`；`TrainRandomForest` 在 `factor/stat`）：`PurgedKFold(spans, folds, embargoBars)`、`CombinatorialPurgedCV`、`RunCPCVResearch`；模型：`TrainRandomForest`、`TrainSequentialBaggedClassifier`、`PurgedParameterSearch`、`RefitPurgedSearch`、`PurgedFeatureImportance`（拟合须在训练折内完成）。
-  - 降维/组合/检验：`stat.FitPCA`、`stat.FactorNeutralWeights`、`chanlab.FitFactorAnalysis`（`lab/chan`）、`risk.HierarchicalRiskParity`、`risk.LongOnlyMinVariance`（`quant/risk`）、`afml.PCARiskWeights`、`afml.ProbabilisticSharpe`、`afml.DeflatedSharpe`、`afml.CombinatorialSymmetricCV`。
+  - 降维/组合/检验：`stat.FitPCA`、`stat.FactorNeutralWeights`、`chanlab.FitFactorAnalysis`（`lab/chan`）、`risk.HierarchicalRiskParity`、`risk.LongOnlyMinVariance`（`pkg/stats/risk`）、`afml.PCARiskWeights`、`afml.ProbabilisticSharpe`、`afml.DeflatedSharpe`、`afml.CombinatorialSymmetricCV`。
 - 迭代拟合与组合实验须显式设迭代/工作/试验上限。
 
 ## 9. 完整示例

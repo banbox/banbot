@@ -14,7 +14,7 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banbot/orm/sqlitex"
-	"github.com/banbox/banbot/textx"
+	"github.com/banbox/banbot/pkg/textx"
 	"github.com/banbox/banbot/web/workspace/report"
 )
 

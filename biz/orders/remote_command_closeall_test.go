@@ -7,8 +7,8 @@ import (
 	acct "github.com/banbox/banbot/biz/account"
 
 	"github.com/banbox/banbot/biz"
+	"github.com/banbox/banbot/biz/control"
 	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/control"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/strat"

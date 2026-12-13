@@ -12,11 +12,11 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/internal/testutil"
+	"github.com/banbox/banbot/market/rule"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormtest"
 	ormStorage "github.com/banbox/banbot/orm/storage"
 	"github.com/banbox/banbot/orm/storage/storagetest"
-	"github.com/banbox/banbot/rule"
 	"github.com/banbox/banexg"
 	"github.com/jackc/pgx/v5"
 )

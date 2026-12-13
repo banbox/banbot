@@ -3,9 +3,9 @@ package strat
 import (
 	"sync"
 
-	"github.com/banbox/banbot/calendar"
+	"github.com/banbox/banbot/market/calendar"
+	"github.com/banbox/banbot/market/rule"
 	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banbot/rule"
 )
 
 // EventKind is the kind of an Event delivered to TradeStrat.OnEvent.

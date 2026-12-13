@@ -1,7 +1,7 @@
 package backtest
 
 import (
-	"github.com/banbox/banbot/stats"
+	"github.com/banbox/banbot/pkg/stats"
 	"math"
 	"sort"
 )

@@ -6,9 +6,9 @@ import (
 	"errors"
 	"math"
 
-	"github.com/banbox/banbot/stats"
+	"github.com/banbox/banbot/pkg/stats"
 
-	"github.com/banbox/banbot/quant/risk"
+	"github.com/banbox/banbot/pkg/stats/risk"
 )
 
 // MeanStd returns the arithmetic mean and standard deviation, with explicit

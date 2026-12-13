@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/banbox/banbot/tools"
+	tools "github.com/banbox/banbot/cli/tool/offline"
 )
 
 func TestIsRawContractEmptyName(t *testing.T) {

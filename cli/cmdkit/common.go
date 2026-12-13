@@ -10,7 +10,7 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/entry"
-	"github.com/banbox/banbot/textx"
+	"github.com/banbox/banbot/pkg/textx"
 	"github.com/spf13/pflag"
 )
 

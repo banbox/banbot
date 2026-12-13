@@ -6,7 +6,7 @@ import (
 
 	"github.com/banbox/banbot/internal/testenv/klinefx"
 	"github.com/banbox/banbot/orm/ormo"
-	"github.com/banbox/banbot/stats"
+	"github.com/banbox/banbot/pkg/stats"
 	ta "github.com/banbox/banta"
 )
 

@@ -14,8 +14,8 @@ import (
 	acct "github.com/banbox/banbot/biz/account"
 
 	"github.com/banbox/banbot/opt/report"
+	"github.com/banbox/banbot/pkg/stats"
 	"github.com/banbox/banbot/rtenv"
-	"github.com/banbox/banbot/stats"
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/btime"

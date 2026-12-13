@@ -9,10 +9,10 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/banbox/banbot/colls"
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/internal/goroutine"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/pkg/colls"
 	"github.com/banbox/banexg/errs"
 	"go.uber.org/zap"
 	"google.golang.org/grpc"

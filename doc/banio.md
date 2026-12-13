@@ -57,7 +57,7 @@ Spider 与机器人之间的行情流不走 JSON payload，而是 `Action == "wi
 
 DataSeries 编码：批内首行的 `Source/TimeFrame/Sid` 为默认值，行内仅在不同时写出；`TimeMS`/`EndMS-TimeMS` 为 varint；Values 写为 `(字段 id, 值)`。运行时字段 `Ins`/`Adj` 不上线，接收端挂接自己目录中的品种。解码对截断/损坏的帧返回错误，计数按剩余字节数限界。
 
-行情流 kind：`ohlcv`（入库后的已收盘源 bar）、`uohlcv`（未收盘 bar 的更新）、`price`（symbol→价格）、`trade`、`depth`；成交与深度也是定长数值编码（成交的 Fee/Info 为可选 JSON 块）。编解码见 `data/spider/wire.go`，帧与握手见 `banio/wire.go`、`banio/wire_codec.go`。
+行情流 kind：`ohlcv`（入库后的已收盘源 bar）、`uohlcv`（未收盘 bar 的更新）、`price`（symbol→价格）、`trade`、`depth`；成交与深度也是定长数值编码（成交的 Fee/Info 为可选 JSON 块）。编解码见 `data/spider/wire.go`，帧与握手见 `pkg/banio/wire.go`、`pkg/banio/wire_codec.go`。
 
 ## BanConn
 

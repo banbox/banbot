@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/internal/registry"
-	"github.com/banbox/banbot/stats"
+	"github.com/banbox/banbot/pkg/stats"
 )
 
 // aggRules are the resampling aggregation rules by name (RegisterAggRule); fieldAggRules the default rule name of

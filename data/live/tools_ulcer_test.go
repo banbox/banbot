@@ -6,9 +6,9 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/banbox/banbot/fsx"
-	"github.com/banbox/banbot/stats"
-	"github.com/banbox/banbot/tools"
+	tools "github.com/banbox/banbot/cli/tool/offline"
+	"github.com/banbox/banbot/pkg/fsx"
+	"github.com/banbox/banbot/pkg/stats"
 	"go.uber.org/zap"
 )
 

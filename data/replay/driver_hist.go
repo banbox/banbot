@@ -5,9 +5,9 @@ import (
 	"encoding/binary"
 	"math"
 
-	"github.com/banbox/banbot/cliui"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
+	"github.com/banbox/banbot/pkg/cliui"
 	"github.com/banbox/banexg/errs"
 )
 

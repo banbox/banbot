@@ -1,7 +1,7 @@
 package ledger
 
 import (
-	"github.com/banbox/banbot/stats"
+	"github.com/banbox/banbot/pkg/stats"
 )
 
 // Funding, fill-cost and write-off rules of a strategy sleeve. Both Ledger implementations (the float64 Sleeve

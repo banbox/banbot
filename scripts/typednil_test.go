@@ -50,7 +50,7 @@ var typedNilAllowlist = map[string]string{
 	"entry/engine_factor_backtest.go|unifiedFactorBacktestOutputContext|assign: primary = resultErr": "only executed inside `if resultErr != nil`",
 	"execution/venue/banexg_adapter.go|(*BanexgAdapter).Submit|assign: sdkErr = e":                   "only executed inside `if e != nil`",
 	"execution/venue/banexg_adapter.go|(*BanexgAdapter).fetchAccount|assign: e = oe":                 "only executed inside `if oe != nil`",
-	"rpc/telegram.go|(*Telegram).send|assign: err = err2":                                            "only executed inside `if err2 != nil`",
+	"notify/channel/telegram.go|(*Telegram).send|assign: err = err2":                                 "only executed inside `if err2 != nil`",
 }
 
 func TestNoUnguardedErrsErrorToError(t *testing.T) {

@@ -5,7 +5,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/banbox/banbot/fsx"
+	"github.com/banbox/banbot/pkg/fsx"
 )
 
 // SearchLog returns the lines of one byte window of a log file that contain query. The window is limit

@@ -1,6 +1,6 @@
-# rpc 包
+# notify/channel 包
 
-通知和远程控制通过每个 Runtime 的 rpc.Session 绑定任务，避免通知频道、订单管理器、钱包或语言配置跨任务串用。
+通知和远程控制通过每个 Runtime 的 channel.Session 绑定任务，避免通知频道、订单管理器、钱包或语言配置跨任务串用。
 
 ## Session
 

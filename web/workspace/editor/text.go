@@ -7,7 +7,7 @@ import (
 	"strings"
 
 	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/fsx"
+	"github.com/banbox/banbot/pkg/fsx"
 )
 
 // LocalConfig is the editor path of the local configuration overlay; it may be created by a first save.

@@ -9,10 +9,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/banbox/banbot/colls"
 	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/fsx"
 	"github.com/banbox/banbot/orm/ormo"
+	"github.com/banbox/banbot/pkg/colls"
+	"github.com/banbox/banbot/pkg/fsx"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
 	"go.uber.org/zap"

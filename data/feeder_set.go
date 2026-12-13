@@ -7,11 +7,11 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/banbox/banbot/cliui"
-	"github.com/banbox/banbot/colls"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/catalog"
+	"github.com/banbox/banbot/pkg/cliui"
+	"github.com/banbox/banbot/pkg/colls"
 	"github.com/banbox/banbot/series"
 	"github.com/banbox/banexg/errs"
 	utils2 "github.com/banbox/banexg/utils"

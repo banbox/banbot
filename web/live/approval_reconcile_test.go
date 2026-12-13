@@ -11,7 +11,7 @@ import (
 	"time"
 
 	acct "github.com/banbox/banbot/biz/account"
-	"github.com/banbox/banbot/control"
+	"github.com/banbox/banbot/biz/control"
 
 	"github.com/banbox/banbot/web/approval"
 	"github.com/banbox/banexg/errs"

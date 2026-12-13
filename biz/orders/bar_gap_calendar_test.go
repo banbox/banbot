@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/banbox/banbot/calendar"
+	"github.com/banbox/banbot/market/calendar"
 )
 
 func gapTestCalendar(t *testing.T, known bool, holidays ...int32) *calendar.Calendar {

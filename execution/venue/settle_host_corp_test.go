@@ -4,9 +4,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/banbox/banbot/calendar"
 	"github.com/banbox/banbot/execution/ledger"
-	"github.com/banbox/banbot/rule"
+	"github.com/banbox/banbot/market/calendar"
+	"github.com/banbox/banbot/market/rule"
 )
 
 // ScheduleCorpActions is the push feed of ex-date events of an embedded (live, dry-run) account: the dividend is

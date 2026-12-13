@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/banbox/banbot/cliui"
 	bdata "github.com/banbox/banbot/data"
 	exgmarket "github.com/banbox/banbot/exg/market"
 	exgvenue "github.com/banbox/banbot/exg/venue"
@@ -17,6 +16,7 @@ import (
 	"github.com/banbox/banbot/orm/ormu"
 	ormSeries "github.com/banbox/banbot/orm/series"
 	"github.com/banbox/banbot/orm/sqlitex"
+	"github.com/banbox/banbot/pkg/cliui"
 	"github.com/banbox/banbot/web/mcp"
 	"github.com/banbox/banbot/web/workspace/fail"
 	tasks "github.com/banbox/banbot/web/workspace/task"

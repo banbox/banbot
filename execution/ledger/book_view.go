@@ -8,7 +8,7 @@ import (
 	"sort"
 
 	"github.com/banbox/banbot/execution/dnum"
-	"github.com/banbox/banbot/rule"
+	"github.com/banbox/banbot/market/rule"
 )
 
 // FXRates converts between currencies. Rate returns how many units of to one unit of from is worth; ok is

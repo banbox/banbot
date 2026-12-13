@@ -113,6 +113,6 @@ Built-in K-lines read the smallest physical period and aggregate derived periods
 
 ## Data Tools
 
-`fsx.FindPathNames` and `fsx.ReadZipCSVs` handle files; the offline tools live in the `tools` package: `tools.RunFormatTick/Build1mWithTicks` handle trades and `tools.CalcFilePerfs` analyzes files. See [Custom Time-Series Data](../guide/custom_data.md) for storage and registration and [Factor API](factor.md) for native factor graphs and backtest/live composition.
+`fsx.FindPathNames` and `fsx.ReadZipCSVs` handle files; the offline tools live in the `cli/tool/offline` package: `offline.RunFormatTick/Build1mWithTicks` handle trades and `offline.CalcFilePerfs` analyzes files. See [Custom Time-Series Data](../guide/custom_data.md) for storage and registration and [Factor API](factor.md) for native factor graphs and backtest/live composition.
 
 Use `bot series list` to inspect registered definitions and `bot series down --tables funding_rate --pairs BTC --timerange 20240101-20250101` for explicit backfill. Here `--tables` selects source names; this CLI does not support event timeframes. See [Series Tools](../advanced/kline_tools.md) for K-lines and coverage repair.

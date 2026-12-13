@@ -3,9 +3,9 @@ package live
 import (
 	"testing"
 
-	"github.com/banbox/banbot/banio"
 	"github.com/banbox/banbot/data/spider"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/pkg/banio"
 )
 
 // seriesFrame builds the frame the spider would send for rows of one pair.

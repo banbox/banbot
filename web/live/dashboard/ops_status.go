@@ -6,8 +6,8 @@ import (
 	"math"
 	"time"
 
+	"github.com/banbox/banbot/biz/control"
 	"github.com/banbox/banbot/biz/orders"
-	"github.com/banbox/banbot/control"
 
 	"github.com/banbox/banbot/core"
 	accountpkg "github.com/banbox/banbot/execution/account"

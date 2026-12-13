@@ -12,7 +12,6 @@ import (
 
 	"github.com/banbox/banbot/strat/engine"
 
-	"github.com/banbox/banbot/banio"
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
@@ -21,6 +20,7 @@ import (
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/catalog"
+	"github.com/banbox/banbot/pkg/banio"
 	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banexg/errs"
 )

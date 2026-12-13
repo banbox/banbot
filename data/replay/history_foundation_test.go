@@ -5,7 +5,6 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/banbox/banbot/cliui"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
@@ -13,6 +12,7 @@ import (
 	"github.com/banbox/banbot/data/source"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/storage"
+	"github.com/banbox/banbot/pkg/cliui"
 	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/series"
 	"github.com/banbox/banexg"

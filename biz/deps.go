@@ -14,8 +14,8 @@ import (
 	"github.com/banbox/banbot/notify"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
+	"github.com/banbox/banbot/pkg/sched"
 	"github.com/banbox/banbot/rtenv"
-	"github.com/banbox/banbot/sched"
 	"github.com/banbox/banexg/errs"
 )
 

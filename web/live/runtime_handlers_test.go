@@ -13,7 +13,7 @@ import (
 
 	"github.com/banbox/banbot/strat/engine"
 
-	"github.com/banbox/banbot/control"
+	"github.com/banbox/banbot/biz/control"
 
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/rtenv"

@@ -6,9 +6,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/banbox/banbot/calendar"
 	"github.com/banbox/banbot/execution/ledger"
-	"github.com/banbox/banbot/rule"
+	"github.com/banbox/banbot/market/calendar"
+	"github.com/banbox/banbot/market/rule"
 )
 
 // emitterFixture drives a SettleEmitter against a real Book: every emitted event is recorded and applied.

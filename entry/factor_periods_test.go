@@ -3,8 +3,8 @@ package entry
 import (
 	"testing"
 
-	"github.com/banbox/banbot/calendar"
 	"github.com/banbox/banbot/factor/research"
+	"github.com/banbox/banbot/market/calendar"
 )
 
 func periodsAShare(t *testing.T) *calendar.Calendar {

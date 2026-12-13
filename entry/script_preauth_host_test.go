@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/banbox/banbot/control"
+	"github.com/banbox/banbot/biz/control"
 	"github.com/banbox/banbot/script/stratjs"
 
 	"github.com/banbox/banbot/core"

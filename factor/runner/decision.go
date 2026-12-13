@@ -5,7 +5,7 @@ import (
 	"github.com/banbox/banbot/internal/defs"
 	"slices"
 
-	"github.com/banbox/banbot/stats"
+	"github.com/banbox/banbot/pkg/stats"
 
 	fcore "github.com/banbox/banbot/factor/core"
 	"github.com/banbox/banbot/factor/expr"

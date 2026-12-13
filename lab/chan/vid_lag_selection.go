@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"math"
 
-	"github.com/banbox/banbot/stats"
+	"github.com/banbox/banbot/pkg/stats"
 )
 
 // SelectSpreadLag minimizes the Chapter 12 sum of squared measurement and

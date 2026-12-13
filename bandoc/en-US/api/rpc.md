@@ -1,6 +1,6 @@
-# rpc Package
+# notify/channel Package
 
-Notifications and remote commands bind to a per-Runtime rpc.Session, preventing channels, order managers, wallets and language settings from crossing task boundaries.
+Notifications and remote commands bind to a per-Runtime channel.Session, preventing channels, order managers, wallets and language settings from crossing task boundaries.
 
 ## Session
 

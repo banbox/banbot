@@ -1,8 +1,8 @@
 package series
 
 import (
-	"github.com/banbox/banbot/calendar"
 	exgvenue "github.com/banbox/banbot/exg/venue"
+	"github.com/banbox/banbot/market/calendar"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"

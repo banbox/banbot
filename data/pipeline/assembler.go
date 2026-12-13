@@ -15,7 +15,7 @@ package pipeline
 import (
 	"cmp"
 
-	"github.com/banbox/banbot/calendar"
+	"github.com/banbox/banbot/market/calendar"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banexg/errs"
 	utils2 "github.com/banbox/banexg/utils"

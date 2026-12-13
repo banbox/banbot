@@ -8,6 +8,7 @@ import (
 
 	"github.com/banbox/banbot/biz"
 	accountpkg "github.com/banbox/banbot/biz/account"
+	"github.com/banbox/banbot/biz/dataio"
 	"github.com/banbox/banbot/biz/orders"
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
@@ -20,7 +21,6 @@ import (
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/strat"
-	"github.com/banbox/banbot/tools/dataio"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 )

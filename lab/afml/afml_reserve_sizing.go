@@ -6,7 +6,7 @@ import (
 	"slices"
 	"sort"
 
-	"github.com/banbox/banbot/stats"
+	"github.com/banbox/banbot/pkg/stats"
 )
 
 // GaussianMixture2 is a frozen two-component distribution. AFML10.2 permits a

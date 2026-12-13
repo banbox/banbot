@@ -1,6 +1,6 @@
 # rule 模块：数据驱动的市场规则
 
-> 基准：当前工作区源码（`rule/`、`rule/profile/`）。核心包 `rule` 是纯包：只依赖标准库，只处理 Go 结构体（`ProfileDoc`、`Tree`、`Patch`），不依赖任何 banbot 包、banexg 与 YAML 解析器（`internal/archtest` 的 `TestPurePackagesImportStdlibOnly` 由编译器依赖图验证）。YAML 解码与内嵌 profile 在子包 `rule/profile`（只依赖 `rule` 与 `gopkg.in/yaml.v3`）。可独立编译与测试（`go test ./rule/...`）。
+> 基准：当前工作区源码（`market/rule/`、`market/rule/profile/`）。核心包 `rule` 是纯包：只依赖标准库，只处理 Go 结构体（`ProfileDoc`、`Tree`、`Patch`），不依赖任何 banbot 包、banexg 与 YAML 解析器（`internal/archtest` 的 `TestPurePackagesImportStdlibOnly` 由编译器依赖图验证）。YAML 解码与内嵌 profile 在子包 `market/rule/profile`（只依赖 `rule` 与 `gopkg.in/yaml.v3`）。可独立编译与测试（`go test ./rule/...`）。
 
 ## 定位与职责
 
@@ -19,8 +19,8 @@
 | `tree.go` | 声明结构体与 `Tree` 之间的严格反射编解码（`rule` 标签） |
 | `ruleset.go` | `RuleSet` 编译：`build` = 解析（`resolveDef`：合并分层并严格解码）→ 校验（`validate`：非负、枚举、阶梯）→ 展开（`expand`：网格、tick 阶梯、保证金率与阶梯）→ 冻结（`freeze`：编译费用组件）四个纯函数；数量/价格规整、名义价值、保证金、盈亏、可交易性、平仓拆分 |
 | `fee.go` | 费用组件编译与逐笔计算（`Fill`、`FeeState`、`FeeResult`） |
-| `profile/profile.go` | `rule/profile`：YAML 文档解码（`ParseDoc`，已知键严格）为 `ProfileDoc`、`Load(resolver, yaml)`、`NewResolver`（内嵌 profile）、`ParsePatch`（YAML/JSON 补丁） |
-| `profile/catalog.go` | `ParseMarketPatches`（`markets.<label>.rules` 的 class/symbol 补丁解析与校验）与 `Profiles()`（内嵌 profile 名，`sync.OnceValue` 首次使用时解析）、`ValidatePatches`（补丁校验）：`config` 的 `NormalizeMarkets` 直接调用，`rule` 与 `rule/profile` 因此位于 L0 |
+| `profile/profile.go` | `market/rule/profile`：YAML 文档解码（`ParseDoc`，已知键严格）为 `ProfileDoc`、`Load(resolver, yaml)`、`NewResolver`（内嵌 profile）、`ParsePatch`（YAML/JSON 补丁） |
+| `profile/catalog.go` | `ParseMarketPatches`（`markets.<label>.rules` 的 class/symbol 补丁解析与校验）与 `Profiles()`（内嵌 profile 名，`sync.OnceValue` 首次使用时解析）、`ValidatePatches`（补丁校验）：`config` 的 `NormalizeMarkets` 直接调用，`rule` 与 `market/rule/profile` 因此位于 L0 |
 | `profile/profiles/*.yml` | 内嵌 profile：`crypto`、`us_stock`、`hk_stock`、`cn_stock`、`cn_future`、`us_future`、`forex`、`bond` |
 
 ## 输入：`Spec`
@@ -83,7 +83,7 @@
 
 ### 配置覆盖：`markets.<label>.rules`
 
-- `config.MarketRules{Class map, Symbols map[symbol]map}`（`config/market_rules.go`）：补丁写法同 `set`，`Raw()` 取出的补丁经 `profile.ParseMarketPatches`（`rule/profile/catalog.go`）校验（未知键/非法值/空的品种补丁/`class`、`symbols` 之外的键均在配置加载时报错，`config/shallow.go`、`NormalizeMarkets` 经 `profile.ValidatePatches`）。`symbols` 的键是 `Instrument.Symbol`（区分大小写）。
+- `config.MarketRules{Class map, Symbols map[symbol]map}`（`config/market_rules.go`）：补丁写法同 `set`，`Raw()` 取出的补丁经 `profile.ParseMarketPatches`（`market/rule/profile/catalog.go`）校验（未知键/非法值/空的品种补丁/`class`、`symbols` 之外的键均在配置加载时报错，`config/shallow.go`、`NormalizeMarkets` 经 `profile.ValidatePatches`）。`symbols` 的键是 `Instrument.Symbol`（区分大小写）。
 - `market.NewMarkets` 把补丁解析进 `MarketCtx`（`SetRulePatches`/`RulePatches(symbol)`，`Rebind` 保留）。
 - 生效路径一致：`catalog.Catalog.RuleSet`（回测、`s.Facts().Rules()`）在 `item.Spec()` 之后令 `Spec.Override = MergePatches(class, 存储 rule_overrides, symbol)`；Hub/执行路径 `entry.marketRuleOverride`（`marketRules`/`profileRules`）按同一顺序合成并传给 `BanexgRules.Override`，机器人经 `HubInstrumentMarket.Override`（`Patch.String()` 的单行 YAML 流式文档，键有序）把补丁发给宿主，宿主按它重新推导并比对规则版本。Hub 路径没有目录，读不到存储的 `rule_overrides`，只应用配置补丁。
 - 不提供自定义 profile 文件的配置键；叠加 profile 仍只能在 Go 侧用 `profile.Load`。
@@ -180,7 +180,7 @@ profile 只是兜底：交易所的公开规则（各板块的买入最小量与
 
 ## 来源表（已核实的规则值）
 
-来源均为交易所、监管机构或券商的公开页面/文件。**强制**：交易所/监管规定，必须精确且带生效日期；**默认**：券商或场所协商值，profile 只给出带标注的起点，用 `markets.<label>.rules`（见 `config/market_rules.go`）或场所费用表（`venues.<id>.fees`）覆盖。`rule/verified_values_test.go` 以表驱动断言下表中进入 profile 的数值。
+来源均为交易所、监管机构或券商的公开页面/文件。**强制**：交易所/监管规定，必须精确且带生效日期；**默认**：券商或场所协商值，profile 只给出带标注的起点，用 `markets.<label>.rules`（见 `config/market_rules.go`）或场所费用表（`venues.<id>.fees`）覆盖。`market/rule/verified_values_test.go` 以表驱动断言下表中进入 profile 的数值。
 
 | 值（profile） | 来源 | 生效日期 | 类型 / 状态 |
 |---|---|---|---|
@@ -225,7 +225,7 @@ profile 只是兜底：交易所的公开规则（各板块的买入最小量与
 
 ## 扩展与修改指南
 
-- **新增市场**：在 `rule/profile/profiles/` 加一个 YAML 文件即可，无需改 Go 代码；文件名不参与解析，以 `name` 为准。内嵌后即可作为 `markets` 的标签或 `profile` 值使用。
+- **新增市场**：在 `market/rule/profile/profiles/` 加一个 YAML 文件即可，无需改 Go 代码；文件名不参与解析，以 `name` 为准。内嵌后即可作为 `markets` 的标签或 `profile` 值使用。
 - **调整**（Go 侧；`markets.<label>.profile` 只接受内嵌 profile 名，配置没有加载 profile YAML 的键）：在 YAML 中写同名 profile 叠加，或用 `extends` 派生新 profile；单个品种用 `match.symbol` 规则或 `Spec.Override`（`profile.ParsePatch` 接受 YAML/JSON）。
 - **新增规则字段**：在 `types.go` 的组件类型加字段（带 `rule` 标签），在 `ruleset.go` 的 `validate` 校验、`expand` 编译为 `RuleSet` 的私有字段，同步更新本文与 profile。若场所元数据能提供它，再给 `Spec` 加对应事实（0 有意义时用 `Tri`/`Count`/`Rate`）、在 `profile.go` 的 `specFacts` 写入事实层、在 `types.go` 的 `specScalarsOf` 加入比较，并在 `rulemap.RuleSpec` 填值。
 - **新增费用计费方式**：扩展 `fee.go` 的 `basis` 枚举与 `Fee` 中的分支。

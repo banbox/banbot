@@ -3,8 +3,8 @@
 `factor/stat` holds the numerical primitives the factor runner, research and
 audit code call in production. Everything research-only lives in `lab/`
 ([index](../../lab/README.md)); covariance estimation, linear algebra and
-allocators live in [`quant/risk`](../../quant/risk). The package must not import
-`factor` (the factor package depends on it through `quant/risk`, not the reverse)
+allocators live in [`pkg/stats/risk`](../../pkg/stats/risk). The package must not import
+`factor` (the factor package depends on it through `pkg/stats/risk`, not the reverse)
 and no production package may import `lab/`.
 
 | Task | Entry points | File |

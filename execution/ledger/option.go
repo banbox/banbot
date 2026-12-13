@@ -2,7 +2,7 @@ package ledger
 
 import (
 	"github.com/banbox/banbot/execution/dnum"
-	"github.com/banbox/banbot/rule"
+	"github.com/banbox/banbot/market/rule"
 )
 
 // EuropeanOption is a research/paper cash-settled European payoff. Premium and

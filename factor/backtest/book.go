@@ -10,7 +10,7 @@ import (
 
 	"github.com/banbox/banbot/execution/ledger"
 	fportfolio "github.com/banbox/banbot/factor/portfolio"
-	"github.com/banbox/banbot/stats"
+	"github.com/banbox/banbot/pkg/stats"
 )
 
 type Quote = ledger.Quote

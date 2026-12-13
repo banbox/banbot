@@ -4,7 +4,7 @@ import (
 	"context"
 	"strings"
 
-	ctl "github.com/banbox/banbot/control"
+	ctl "github.com/banbox/banbot/biz/control"
 
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/web/mcp"

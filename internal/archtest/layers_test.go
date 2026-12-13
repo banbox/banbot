@@ -30,26 +30,25 @@ const modPath = "github.com/banbox/banbot"
 //	L8 lab (research toolbox, never imported by production packages)
 var layerOf = map[string]int{
 	"": 7, "cmd": 7, "cli": 7, "entry": 7, "web": 7, "research": 7, "packaging": 7, "scripts": 7,
-	"runtime": 6,
-	"audit":   5, "biz": 5, "preflight": 5, "control": 5, "tools/dataio": 5, "goods": 5, "opt": 5, "rpc": 5, "runtimeplan": 5,
+	"runtime":   6,
+	"biz/audit": 5, "biz": 5, "entry/preflight": 5, "biz/control": 5, "biz/dataio": 5, "goods": 5, "opt": 5, "notify/channel": 5, "runtime/plan": 5,
 	"script": 5, "script/signal": 5, "script/stratjs": 5, "strat": 5, "strat/engine": 5, "strat/kit": 5, "strat/perf": 5,
 	"factor": 4,
-	"quant":  1,
 	"lab":    8,
 	"data":   3, "execution": 3,
-	"derive": 2, "orm": 2, "orm/sqlitex": 0, "rtenv": 2, "series": 2, "execution/dnum": 2,
+	"orm/derive": 2, "orm": 2, "orm/sqlitex": 0, "rtenv": 2, "series": 2, "execution/dnum": 2,
 	"opt/metrics": 2, "opt/report": 2, "opt/tools": 2,
-	"calendar": 1, "exg": 1, "exg/venue": 1, "exg/market": 1, "exg/calendarsync": 1, "exg/rulemap": 1, "pricing": 1,
+	"market/calendar": 1, "exg": 1, "exg/venue": 1, "exg/market": 1, "exg/calendarsync": 1, "exg/rulemap": 1, "market/pricing": 1,
 	"marketstate": 2,
-	"banio":       0, "rule": 0, "btime": 0, "cliui": 0, "colls": 0, "config": 0, "core": 0, "fsx": 0, "internal": 0, "internal/testenv": 8, "notify": 0,
-	"kb": 0, "pkg/exprlang": 0, "sched": 0, "stats": 0, "sysx": 0, "textx": 0, "tools": 0,
+	"pkg/banio":   0, "market/rule": 0, "btime": 0, "pkg/cliui": 0, "pkg/colls": 0, "config": 0, "core": 0, "pkg/fsx": 0, "internal": 0, "internal/testenv": 8, "notify": 0,
+	"kb": 0, "pkg/exprlang": 0, "pkg/sched": 0, "pkg/stats": 0, "pkg/sysx": 0, "pkg/textx": 0, "cli/tool/offline": 0,
 }
 
 // sidewaysForbidden lists same-layer edges that must not exist (plan §4).
 var sidewaysForbidden = map[edge]bool{
 	{"entry", "cli"}:            true, // the command line sits above the composition root: cli imports entry, never the reverse
 	{"web", "cli"}:              true, // the Web server is started by the command line, it never reaches back into it
-	{"biz", "rpc"}:              true, // business layer goes through a notify port
+	{"biz", "notify/channel"}:   true, // business layer goes through a notify port
 	{"script/hosts", "opt"}:     true,
 	{"script/hosts", "web"}:     true, // prefix: script/hosts must not import web/*
 	{"data", "strat"}:           true,
@@ -66,7 +65,7 @@ var bizDirection = [][]string{
 	{"biz/dashboard"},
 	{"biz/account"},
 	{"biz"},
-	{"control", "tools/dataio"},
+	{"biz/control", "biz/dataio"},
 	{"biz/rolls"},
 	{"biz/orders"},
 	{"biz/trader"},
@@ -93,7 +92,7 @@ func bizUpward(from, to string) bool {
 		return true
 	}
 	// control and orders do not know each other either way
-	return rf == rt || from == "control" && to == "biz/orders" || from == "biz/orders" && to == "control"
+	return rf == rt || from == "biz/control" && to == "biz/orders" || from == "biz/orders" && to == "biz/control"
 }
 
 type edge struct{ from, to string }
@@ -411,11 +410,11 @@ func TestFactorLayering(t *testing.T) {
 //	rule/profile      the YAML reader and embedded profiles of rule: rule and the YAML parser
 //	calendar/ohlcv    kline aggregation: calendar and banexg
 var pureAllowed = map[string][]string{
-	"calendar":       {},
-	"rule":           {},
-	"pricing":        {},
-	"rule/profile":   {modPath + "/rule", "gopkg.in/yaml.v3"},
-	"calendar/ohlcv": {modPath + "/calendar", "github.com/banbox/banexg", "github.com/banbox/banexg/utils"},
+	"market/calendar":       {},
+	"market/rule":           {},
+	"market/pricing":        {},
+	"market/rule/profile":   {modPath + "/market/rule", "gopkg.in/yaml.v3"},
+	"market/calendar/ohlcv": {modPath + "/market/calendar", "github.com/banbox/banexg", "github.com/banbox/banexg/utils"},
 }
 
 // exgMayImport is the dependency order inside exg/: venue (capability access over banexg.Venue) is the base,
@@ -452,7 +451,7 @@ func TestExgLayering(t *testing.T) {
 }
 
 func TestPurePackagesImportStdlibOnly(t *testing.T) {
-	cmd := exec.Command("go", "list", "-e", "-json=ImportPath,Imports", "./calendar/...", "./rule/...", "./pricing/...")
+	cmd := exec.Command("go", "list", "-e", "-json=ImportPath,Imports", "./market/calendar/...", "./market/rule/...", "./market/pricing/...")
 	cmd.Dir = "../.."
 	out, err := cmd.Output()
 	if err != nil {

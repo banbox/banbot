@@ -5,9 +5,9 @@ import (
 	"fmt"
 
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/market/pricing"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/series"
-	"github.com/banbox/banbot/pricing"
 	"github.com/banbox/banexg/errs"
 )
 

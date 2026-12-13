@@ -20,12 +20,12 @@
 | L8 | `lab`（研究工具箱，生产包不得 import）、`internal/testenv` |
 | L7 | 根包（`main.go`）、`cmd`、`cli`、`entry`、`web`、`research`、`packaging`、`scripts` |
 | L6 | `runtime` |
-| L5 | `audit`、`biz`、`preflight`、`control`、`tools/dataio`、`goods`、`opt`、`rpc`、`runtimeplan`、`script`、`script/signal`、`script/stratjs`、`strat`、`strat/engine`、`strat/kit`、`strat/perf` |
+| L5 | `audit`、`biz`、`preflight`、`control`、`biz/dataio`、`goods`、`opt`、`rpc`、`runtimeplan`、`script`、`script/signal`、`script/stratjs`、`strat`、`strat/engine`、`strat/kit`、`strat/perf` |
 | L4 | `factor` |
 | L3 | `data`、`execution` |
 | L2 | `derive`、`orm`、`rtenv`、`series`、`marketstate`、`execution/dnum`、`opt/metrics`、`opt/report`、`opt/tools` |
 | L1 | `quant`、`calendar`、`exg`（含 `exg/venue`、`exg/market`、`exg/calendarsync`、`exg/rulemap`）、`pricing` |
-| L0 | `orm/sqlitex`、`banio`、`rule`（含 `rule/profile`）、`btime`、`cliui`、`colls`、`config`、`core`、`fsx`、`internal`、`notify`、`kb`、`pkg/exprlang`、`sched`、`stats`、`sysx`、`textx`、`tools` |
+| L0 | `orm/sqlitex`、`banio`、`rule`（含 `market/rule/profile`）、`btime`、`cliui`、`colls`、`config`、`core`、`fsx`、`internal`、`notify`、`kb`、`pkg/exprlang`、`sched`、`stats`、`sysx`、`textx`、`tools` |
 
 同层内被禁止的边：`entry→cli`、`web→cli`（命令行在组合根之上）、`biz→rpc`（业务层只经 `notify` 端口）、`script/hosts→{opt,web}`、`data→strat`、`execution→strat`、`factor/runner→script`、`strat→script`（JS 适配器在 `script/stratjs`，向 `strat` 注册）、`strat→strat/engine`（SDK 不 import 运行它的引擎）。
 
@@ -40,7 +40,7 @@
 | `exg` | `venue < market`；`calendarsync`、`rulemap` 是叶子 | `TestExgLayering` |
 | `biz` | `biz/dashboard < biz/account < biz < {control, tools/dataio} < biz/rolls < biz/orders < biz/trader`；`control` 与 `orders` 互不知晓 | `TestLayerRules`（`bizDirection`） |
 | `biz` → `execution` | 业务层不得 import `execution/{store,hub,venue}`，只用 `execution/account` 的能力接口 | `TestBizDoesNotImportExecutionInternals`、`TestExecutionInternalsOnlyImportedByRootsAndDomain` |
-| 纯包 | `calendar`、`rule`、`pricing` 只依赖标准库；`rule/profile` 只加 yaml.v3；`calendar/ohlcv` 只加 banexg | `TestPurePackagesImportStdlibOnly` |
+| 纯包 | `calendar`、`rule`、`pricing` 只依赖标准库；`market/rule/profile` 只加 yaml.v3；`market/calendar/ohlcv` 只加 banexg | `TestPurePackagesImportStdlibOnly` |
 
 ### 目录总览
 

@@ -6,7 +6,7 @@ import (
 	"slices"
 
 	"github.com/banbox/banbot/internal/defs"
-	"github.com/banbox/banbot/stats"
+	"github.com/banbox/banbot/pkg/stats"
 )
 
 // Params reads the numeric `params:` of one run_policy item with defaults,

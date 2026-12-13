@@ -6,7 +6,7 @@ import (
 	"sort"
 	"time"
 
-	"github.com/banbox/banbot/stats"
+	"github.com/banbox/banbot/pkg/stats"
 )
 
 type BoundaryFlowPeriod struct {

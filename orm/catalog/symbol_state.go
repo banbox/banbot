@@ -12,10 +12,10 @@ import (
 	exgmarket "github.com/banbox/banbot/exg/market"
 
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/market/rule"
+	"github.com/banbox/banbot/market/rule/profile"
 	"github.com/banbox/banbot/orm"
 	ormStorage "github.com/banbox/banbot/orm/storage"
-	"github.com/banbox/banbot/rule"
-	"github.com/banbox/banbot/rule/profile"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 )

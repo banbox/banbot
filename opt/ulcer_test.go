@@ -9,7 +9,7 @@ import (
 	"github.com/banbox/banbot/biz/account"
 
 	"github.com/banbox/banbot/biz"
-	"github.com/banbox/banbot/stats"
+	"github.com/banbox/banbot/pkg/stats"
 )
 
 func TestReportUlcerDoesNotDoubleCountWithdrawals(t *testing.T) {

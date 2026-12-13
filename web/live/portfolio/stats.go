@@ -10,8 +10,8 @@ import (
 
 	acct "github.com/banbox/banbot/biz/account"
 
-	"github.com/banbox/banbot/colls"
-	"github.com/banbox/banbot/stats"
+	"github.com/banbox/banbot/pkg/colls"
+	"github.com/banbox/banbot/pkg/stats"
 
 	"github.com/banbox/banbot/opt/metrics"
 	"github.com/banbox/banbot/orm/ormo"

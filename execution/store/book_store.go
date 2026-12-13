@@ -9,7 +9,7 @@ import (
 
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
-	"github.com/banbox/banbot/rule"
+	"github.com/banbox/banbot/market/rule"
 )
 
 // bookStrategy is the reserved checkpoint namespace of the account's Book inside the store: cash/<currency>,

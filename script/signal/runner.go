@@ -15,7 +15,7 @@ import (
 
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/internal/goroutine"
-	"github.com/banbox/banbot/sched"
+	"github.com/banbox/banbot/pkg/sched"
 	"github.com/banbox/banbot/script"
 	"github.com/banbox/banexg/log"
 	"github.com/banbox/banexg/utils"

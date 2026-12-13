@@ -6,7 +6,7 @@ import (
 
 	fcore "github.com/banbox/banbot/factor/core"
 	"github.com/banbox/banbot/internal/registry"
-	"github.com/banbox/banbot/stats"
+	"github.com/banbox/banbot/pkg/stats"
 )
 
 // Transition decides how a deselected held asset leaves the portfolio and how selected weights

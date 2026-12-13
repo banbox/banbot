@@ -13,7 +13,6 @@ import (
 
 	"github.com/banbox/banbot/rtenv"
 
-	"github.com/banbox/banbot/calendar"
 	"github.com/banbox/banbot/config"
 	datasource "github.com/banbox/banbot/data/source"
 	"github.com/banbox/banbot/execution/dnum"
@@ -25,6 +24,7 @@ import (
 	finputs "github.com/banbox/banbot/factor/inputs"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/goods"
+	"github.com/banbox/banbot/market/calendar"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/download"
 	"github.com/banbox/banbot/orm/refdata"

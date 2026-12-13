@@ -3,7 +3,7 @@ package metrics
 import (
 	"math"
 
-	"github.com/banbox/banbot/calendar"
+	"github.com/banbox/banbot/market/calendar"
 )
 
 // AnnualFactor is the annualisation factor (observations per year) of the daily series of a portfolio that
