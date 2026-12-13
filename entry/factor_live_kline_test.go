@@ -19,7 +19,7 @@ import (
 
 	"github.com/banbox/banbot/banio"
 	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/data"
+	dataspider "github.com/banbox/banbot/data/spider"
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/research"
@@ -296,7 +296,7 @@ func TestFactorLiveEntryKlineStorageWarmupAndTypedLiveCallback(t *testing.T) {
 			}
 		}
 		row := &orm.DataSeries{Source: "kline", Sid: 1, TimeFrame: "1m", TimeMS: minute - 60000, EndMS: minute, Closed: true, Values: map[string]any{"open": 100.0, "high": 100.0, "low": 100.0, "close": 100.0, "volume": 1.0}}
-		if err := writer.WriteMsg(&banio.IOMsg{Action: "ohlcv_entrytest_linear_asset-1", Data: &data.NotifySeries{TFSecs: 60, Interval: 60, Rows: []*orm.DataSeries{row}}}); err != nil {
+		if err := writer.WriteMsg(&banio.IOMsg{Action: "ohlcv_entrytest_linear_asset-1", Data: &dataspider.NotifySeries{TFSecs: 60, Interval: 60, Rows: []*orm.DataSeries{row}}}); err != nil {
 			if ctx.Err() == nil {
 				t.Errorf("spider fixture write: %v", err)
 			}

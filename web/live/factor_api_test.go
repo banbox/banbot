@@ -16,6 +16,8 @@ import (
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/execution/venue"
 	"github.com/banbox/banbot/factor/runner"
+	"github.com/banbox/banbot/web/live/dashboard"
+	"github.com/banbox/banbot/web/live/portfolio"
 	"github.com/gofiber/fiber/v2"
 )
 
@@ -44,7 +46,7 @@ func TestFactorStatePairSourceScopeAndOptOut(t *testing.T) {
 	app := fiber.New()
 	RegisterBotAPI(app, deps)
 	status, body := doReq(t, app, http.MethodGet, "/factor_state", "")
-	var state factorDashboardState
+	var state portfolio.FactorDashboardState
 	if err := json.Unmarshal([]byte(body), &state); status != http.StatusOK || err != nil ||
 		len(state.PairStates) != 2 || !state.PairStates[0].Available || state.PairStates[0].Pairs[0].Position != -1 ||
 		state.PairStates[1].Available || source.reads != 1 {
@@ -69,7 +71,7 @@ func TestFactorStateTimeSeriesAndAccountScope(t *testing.T) {
 	app := fiber.New()
 	RegisterBotAPI(app, deps)
 	status, body := doReq(t, app, http.MethodGet, "/factor_state", "")
-	var result factorDashboardState
+	var result portfolio.FactorDashboardState
 	if err := json.Unmarshal([]byte(body), &result); status != http.StatusOK || err != nil || result.Enabled || result.Positions == nil || len(result.Positions) != 0 {
 		t.Fatalf("unexpected time-series response %d %s (%v)", status, body, err)
 	}
@@ -93,7 +95,7 @@ func TestFactorStateComparesStrategyLotsAndPreservesMissingValues(t *testing.T) 
 		{Strategy: "alpha", Lot: "factor:1", Instrument: "BTC", SignedSteps: -10},
 		{Strategy: "beta", Lot: "factor:1", Instrument: "BTC", SignedSteps: 4},
 	}}
-	state := factorStateFromLedger(false, plan, snapshot)
+	state := portfolio.FactorStateFromLedger(false, plan, snapshot)
 	if !state.Enabled || !state.LedgerReady || state.RebalanceMS != 42 || len(state.Positions) != 3 {
 		t.Fatalf("unexpected ledger state %+v", state)
 	}
@@ -103,7 +105,7 @@ func TestFactorStateComparesStrategyLotsAndPreservesMissingValues(t *testing.T) 
 		*beta.ActualSteps != "0" || *beta.DeltaSteps != "4" {
 		t.Fatalf("unexpected comparison %+v", state.Positions)
 	}
-	state = factorStateFromLedger(false, plan, nil)
+	state = portfolio.FactorStateFromLedger(false, plan, nil)
 	if state.LedgerReady || state.Positions[0].ActualSteps != nil || state.Positions[0].DeltaSteps != nil {
 		t.Fatalf("missing ledger treated as flat %+v", state)
 	}
@@ -157,12 +159,12 @@ func TestFactorStateHubTargetsAndOldHubFallback(t *testing.T) {
 		Policies: []*config.RunPolicyConfig{{More: map[string]any{"engine": config.EngineFactor}}},
 	})
 	deps.HubOrderBridge = &biz.HubOrderBridgeConfig{Account: key, Client: client}
-	read := func() factorDashboardState {
+	read := func() portfolio.FactorDashboardState {
 		t.Helper()
 		app := fiber.New()
 		RegisterBotAPI(app, deps)
 		status, body := doReq(t, app, http.MethodGet, "/factor_state", "")
-		var result factorDashboardState
+		var result portfolio.FactorDashboardState
 		if err := json.Unmarshal([]byte(body), &result); status != http.StatusOK || err != nil {
 			t.Fatalf("factor state %d: %s (%v)", status, body, err)
 		}
@@ -203,7 +205,7 @@ func TestFactorStateHubTargetsAndOldHubFallback(t *testing.T) {
 	app := fiber.New()
 	RegisterBotAPI(app, deps)
 	status, body := doReq(t, app, http.MethodGet, "/exec_status?factor_targets=1", "")
-	var detail executionStatus
+	var detail dashboard.ExecutionStatus
 	if err := json.Unmarshal([]byte(body), &detail); status != http.StatusOK || err != nil ||
 		detail.Mode != "hub" || detail.Lots == nil || detail.Orders == nil || detail.FactorTargets == nil ||
 		detail.FactorTargets.RebalanceMS != 42 || len(detail.FactorTargets.Positions) != 2 {

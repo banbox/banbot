@@ -7,11 +7,10 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/banbox/banbot/data"
-	"github.com/banbox/banbot/series"
-
+	datalive "github.com/banbox/banbot/data/live"
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/series"
 )
 
 // The fixed TS sessions share the canonical current source generation with
@@ -152,7 +151,7 @@ func (s *legacyLiveIngress) warmup(g *factorLiveGeneration, sub *orm.Subscriptio
 			return err
 		}
 		if g.provider != nil && raw.Source == orm.SeriesSourceKline {
-			g.provider.RememberSeriesRevision(raw, data.LiveSeriesRevision{Revision: record.Revision, EventTime: record.EventTime, SourceVersion: record.SourceVersion, Warmup: true})
+			g.provider.RememberSeriesRevision(raw, datalive.LiveSeriesRevision{Revision: record.Revision, EventTime: record.EventTime, SourceVersion: record.SourceVersion, Warmup: true})
 		}
 	}
 	return nil
@@ -177,7 +176,7 @@ func (s *legacyLiveIngress) emit(g *factorLiveGeneration, sub *orm.Subscription,
 		}
 		s.remember(event, record.Revision)
 		if g.provider != nil && raw.Source == orm.SeriesSourceKline {
-			g.provider.RememberSeriesRevision(raw, data.LiveSeriesRevision{Revision: record.Revision, EventTime: record.EventTime, SourceVersion: record.SourceVersion})
+			g.provider.RememberSeriesRevision(raw, datalive.LiveSeriesRevision{Revision: record.Revision, EventTime: record.EventTime, SourceVersion: record.SourceVersion})
 		}
 	}
 	return nil

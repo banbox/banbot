@@ -460,7 +460,7 @@ func toFloat(v any) (float64, bool) {
 // is a no-download backtest (the only policy under which that function is
 // guaranteed not to download). Any other runtime gets an error, so callers
 // fall back to the default read-only ranking.
-func GoodsVols(deps *goods.RuntimeDeps) VolsFunc {
+func GoodsVols(deps *goods.FilterContext) VolsFunc {
 	return func(ctx context.Context, symbols []string, tf string, num int, endMS int64) ([]*goods.SymbolVol, error) {
 		if deps == nil || deps.Core == nil || deps.ConfigView() == nil || !deps.Core.IsBacktest() || !deps.ConfigView().BTNoKlineDownload {
 			return nil, errors.New("goods volume ranking may download; only allowed in no-download backtest runtimes")

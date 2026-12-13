@@ -1,11 +1,12 @@
 package biz
 
 import (
-	"github.com/banbox/banbot/rtenv"
-	"github.com/banbox/banbot/series"
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/banbox/banbot/rtenv"
+	"github.com/banbox/banbot/series"
 
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"

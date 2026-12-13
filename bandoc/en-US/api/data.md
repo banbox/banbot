@@ -1,6 +1,6 @@
 # data Package
 
-`data` manages historical replay, live ingestion, subscription requirements, and source lifecycles. Providers, feeders, and watchers carry `orm.DataSeries`; both standard K-line fields and extension fields use `Values map[string]any`. `FnDataSeries` and `FuncEnvEnd` are `func(*orm.DataSeries)`.
+`data` manages historical replay, live ingestion, subscription requirements, and source lifecycles, split into sub-packages by responsibility: `data/source` (`DataSource`, the catalog and built-in sources: the extension point for custom data), the root `data` (`RuntimeDeps`, the feeder core `SeriesFeeder`/`DBSeriesFeeder`/`TfSeriesLoader`/`FeederSet`, `BarWindowCache`, `QuerySeries`), `data/replay` (`HistProvider`, `HistSeriesFeeder`, trade replay), `data/live` (`LiveProvider`, `SeriesWatcher`, subscription installation), `data/spider` (`LiveSpider`, `SeriesMsg`/`NotifySeries`), `data/fundamentals` (fundamentals sync) and `data/pipeline` (bar assembly). Type names below carry no package prefix. Providers, feeders, and watchers carry `orm.DataSeries`; both standard K-line fields and extension fields use `Values map[string]any`. `FnDataSeries` and `FuncEnvEnd` are `func(*orm.DataSeries)`.
 
 ## Generic Time-Series Data
 
@@ -113,6 +113,6 @@ Built-in K-lines read the smallest physical period and aggregate derived periods
 
 ## Data Tools
 
-`FindPathNames` and `ReadZipCSVs` handle files; `RunFormatTick/Build1mWithTicks` handle trades; `CalcFilePerfs` analyzes files. See [Custom Time-Series Data](../guide/custom_data.md) for storage and registration and [Factor API](factor.md) for native factor graphs and backtest/live composition.
+`fsx.FindPathNames` and `fsx.ReadZipCSVs` handle files; the offline tools live in the `tools` package: `tools.RunFormatTick/Build1mWithTicks` handle trades and `tools.CalcFilePerfs` analyzes files. See [Custom Time-Series Data](../guide/custom_data.md) for storage and registration and [Factor API](factor.md) for native factor graphs and backtest/live composition.
 
 Use `bot series list` to inspect registered definitions and `bot series down --tables funding_rate --pairs BTC --timerange 20240101-20250101` for explicit backfill. Here `--tables` selects source names; this CLI does not support event timeframes. See [Series Tools](../advanced/kline_tools.md) for K-lines and coverage repair.

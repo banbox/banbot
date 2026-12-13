@@ -17,9 +17,9 @@ Hub 账户生命周期独立于机器人。Stop/Join 机器人仅关闭自己的
 | API | 用途 |
 | --- | --- |
 | `(*LiveShell).StartWebAPI(start WebAPIStarter) *errs.Error` | 经 entry 提供的 `WebAPIStarter` 启动 Dashboard API（`live` 不依赖 `web`）；`api_server` 未启用时不做任何事 |
-| `(*LiveShell).PublishSeries(msg *data.SeriesMsg)` | 向 Dashboard 订阅者推送一行实时数据 |
+| `(*LiveShell).PublishSeries(msg *spider.SeriesMsg)` | 向 Dashboard 订阅者推送一行实时数据 |
 | `(*LiveShell).SetDashboardLifecycle(account, journal, owner)` | 在 `StartWebAPI` 之前绑定只读的账户时间轴 |
-| `StartExecutionRobotCrons(trader, dp *data.LiveProvider, opts ExecutionRobotCronOptions) *errs.Error` | 注册维护任务并启动任务的 scheduler |
+| `StartExecutionRobotCrons(trader, dp *data/live.LiveProvider, opts ExecutionRobotCronOptions) *errs.Error` | 注册维护任务并启动任务的 scheduler |
 | `VerifyLiveAccounts(deps *biz.RuntimeDeps) error` | 启动时的账户体检，以错误返回失败项 |
 | `CheckAccount(exchange, account, expected, settleCoins, marginAware) AccountCheckReport` | 对一个场所会话上的单个账户执行体检 |
 | `CloseOrders(deps, TradeCloseRequest) (*TradeCloseResult, *errs.Error)` | 按账户、品种、策略平仓；`TradeCloseResult{Closed, Failed}` |

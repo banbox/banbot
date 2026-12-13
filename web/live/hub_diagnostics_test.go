@@ -11,6 +11,7 @@ import (
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/execution/hub"
 	"github.com/banbox/banbot/execution/ledger"
+	"github.com/banbox/banbot/web/live/dashboard"
 	"github.com/gofiber/fiber/v2"
 )
 
@@ -60,7 +61,7 @@ func TestHubDiagnosticsAccountAccess(t *testing.T) {
 			if res.Header.Get("Cache-Control") != "no-store" || strings.Contains(string(body.Diagnostics), privateText) {
 				t.Fatal("diagnostics must be non-cacheable and exclude unknown labels")
 			}
-			var diagnostic hubDiagnostics
+			var diagnostic dashboard.HubDiagnostics
 			if err := json.Unmarshal(body.Diagnostics, &diagnostic); err != nil {
 				t.Fatal(err)
 			}
@@ -122,7 +123,7 @@ func TestHubDiagnosticsUsesBoundLedger(t *testing.T) {
 				c.Locals("accounts", map[string]string{"acc": "read", "other": "read"})
 				return c.Next()
 			})
-			h.mountDashboardOps(api)
+			h.MountDashboardOps(api)
 			req := httptest.NewRequest(http.MethodGet, "/api/bot/hub_diagnostics", nil)
 			req.Header.Set("X-Account", tc.account)
 			res := wp12Request(t, app, req)
@@ -136,7 +137,7 @@ func TestHubDiagnosticsUsesBoundLedger(t *testing.T) {
 				}
 				return
 			}
-			var body executionStatus
+			var body dashboard.ExecutionStatus
 			if err := json.NewDecoder(res.Body).Decode(&body); err != nil {
 				t.Fatal(err)
 			}
@@ -146,7 +147,7 @@ func TestHubDiagnosticsUsesBoundLedger(t *testing.T) {
 			}
 			if tc.state == "ready" {
 				if d.AccountStatus != "missing" || d.Owner.State != "missing" || d.Backlog == nil ||
-					*d.Backlog != (hubLedgerBacklog{InFlight: 2, Uncertain: 2, UnassignedPosition: 1}) {
+					*d.Backlog != (dashboard.HubLedgerBacklog{InFlight: 2, Uncertain: 2, UnassignedPosition: 1}) {
 					t.Fatalf("unexpected account or backlog evidence: %+v", d)
 				}
 			} else if d.Backlog != nil || d.Owner.State != tc.state {

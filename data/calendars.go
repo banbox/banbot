@@ -31,15 +31,15 @@ func EnsureCalendars(deps *RuntimeDeps, instruments []*orm.Instrument) *errs.Err
 		if calendars.Ref(ins) == nil {
 			continue
 		}
-		exchange := deps.For(ins).exchange()
+		exchange := deps.For(ins).Venue()
 		groups[exchange] = append(groups[exchange], ins)
 	}
 	if len(groups) == 0 {
 		return nil
 	}
-	ctx := deps.context()
-	live := deps.isLive()
-	timeRange := deps.timeRange()
+	ctx := deps.Context()
+	live := deps.IsLive()
+	timeRange := deps.TimeRange()
 	var firstErr *errs.Error
 	for exchange, group := range groups {
 		need := orm.CalendarNeed{Instruments: group}
@@ -57,13 +57,13 @@ func EnsureCalendars(deps *RuntimeDeps, instruments []*orm.Instrument) *errs.Err
 		var err *errs.Error
 		switch {
 		case live:
-			err = calendars.EnsureLive(ctx, need, deps.utcStamp())
+			err = calendars.EnsureLive(ctx, need, deps.UTCStamp())
 		case timeRange != nil && timeRange.EndMS > timeRange.StartMS:
 			need.StartMS, need.EndMS = timeRange.StartMS, timeRange.EndMS
 			if err = calendars.Ensure(ctx, need); err == nil {
 				need.StartMS -= orm.CalendarLiveLookback
 				if warmErr := calendars.Ensure(ctx, need); warmErr != nil {
-					deps.logger().Info("calendars do not cover the warm-up margin before the back-test range",
+					deps.Logger().Info("calendars do not cover the warm-up margin before the back-test range",
 						zap.String("detail", warmErr.Short()))
 				}
 			}

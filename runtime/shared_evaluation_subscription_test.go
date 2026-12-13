@@ -6,7 +6,8 @@ import (
 	"os"
 	"testing"
 
-	"github.com/banbox/banbot/data"
+	datalive "github.com/banbox/banbot/data/live"
+	datasource "github.com/banbox/banbot/data/source"
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/orm"
@@ -67,7 +68,7 @@ func TestFactorLiveEvaluationOnlyHistoryCannotBlockInstallation(t *testing.T) {
 			}()
 			side := &missingEvaluationHistorySource{liveHistorySource: liveHistorySource{name: "side", timeframe: "1h", field: "close"}}
 			tick := &liveHistorySource{name: "tick", timeframe: "event", field: "price"}
-			for _, source := range []data.DataSource{side, tick} {
+			for _, source := range []datasource.DataSource{side, tick} {
 				if err := f.rt.Catalog.RegisterDataSource(source); err != nil {
 					t.Fatal(err)
 				}
@@ -75,7 +76,7 @@ func TestFactorLiveEvaluationOnlyHistoryCannotBlockInstallation(t *testing.T) {
 			mapper := func(row *orm.DataSeries, received int64) (factor.VersionRecord, error) {
 				return factor.VersionRecord{Series: *row, EventTime: row.EndMS, AvailableAt: row.EndMS, IngestedAt: received, Revision: 1, SourceVersion: "v1"}, nil
 			}
-			_, err = f.rt.SubscribeFactorLive(data.NewLiveSourceProvider(f.rt.Catalog), engine, c, mapper)
+			_, err = f.rt.SubscribeFactorLive(datalive.NewLiveSourceProvider(f.rt.Catalog), engine, c, mapper)
 			if reference {
 				if err == nil || side.missingFetches == 0 {
 					t.Fatal("missing reference history did not block startup")

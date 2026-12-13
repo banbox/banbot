@@ -3,21 +3,22 @@ package base
 import (
 	"bytes"
 	"context"
-	"github.com/banbox/banbot/rtenv"
 	"net"
 	"testing"
 	"time"
 
+	"github.com/banbox/banbot/data"
+	datasource "github.com/banbox/banbot/data/source"
+	dataspider "github.com/banbox/banbot/data/spider"
+	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/series"
 	"github.com/fasthttp/websocket"
 	"github.com/gofiber/fiber/v2"
-
-	"github.com/banbox/banbot/data"
-	"github.com/banbox/banbot/orm"
 )
 
 func TestRuntimeSeriesCatalogDoesNotReadLegacyCatalog(t *testing.T) {
-	first, second := data.NewDataSourceCatalog(), data.NewDataSourceCatalog()
+	first, second := datasource.NewDataSourceCatalog(), datasource.NewDataSourceCatalog()
 	info := &orm.SeriesInfo{Name: "runtime_web_metric", TimeFrame: "1d", Binding: orm.SeriesBinding{Table: "runtime_web_metric", TimeColumn: "time", EndColumn: "end_ms", Fields: []orm.SeriesField{{Name: "value", Type: "float"}, {Name: "label", Type: "string"}}}}
 	if err := first.RegisterFuncDataSource(info, func(context.Context, *series.DataSub, int64, int64) ([]*orm.DataRecord, error) { return nil, nil }, nil); err != nil {
 		t.Fatal(err)
@@ -73,7 +74,7 @@ func TestRuntimeWsHubPreservesFieldsAndJoinsConcurrentClose(t *testing.T) {
 		}
 		time.Sleep(time.Millisecond)
 	}
-	msg := &data.SeriesMsg{Sid: 7, Market: "spot", NotifySeries: data.NotifySeries{TFSecs: 60, Rows: []*orm.DataSeries{{Sid: 7, TimeMS: 100, EndMS: 200, Values: map[string]any{"label": "custom", "nullable": nil, "count": int64(3)}}}}}
+	msg := &dataspider.SeriesMsg{Sid: 7, Market: "spot", NotifySeries: dataspider.NotifySeries{TFSecs: 60, Rows: []*orm.DataSeries{{Sid: 7, TimeMS: 100, EndMS: 200, Values: map[string]any{"label": "custom", "nullable": nil, "count": int64(3)}}}}}
 	hub.Publish(msg)
 	_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
 	_, raw, err := conn.ReadMessage()

@@ -6,7 +6,6 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
-	"github.com/banbox/banbot/rtenv"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -16,6 +15,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/banbox/banbot/rtenv"
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"

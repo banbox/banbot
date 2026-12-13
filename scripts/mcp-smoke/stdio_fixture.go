@@ -5,7 +5,6 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"github.com/banbox/banbot/rtenv"
 	"maps"
 	"os"
 	"slices"
@@ -16,9 +15,11 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
+	datasource "github.com/banbox/banbot/data/source"
 	"github.com/banbox/banbot/entry"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banbot/web/dev"
 	"github.com/banbox/banbot/web/mcp"
@@ -88,7 +89,7 @@ func runStdioFixture(args []string) error {
 		Data: &data.RuntimeDeps{
 			Env: &rtenv.Env{Config: snapshot, Core: state, Clock: btime.NewClockState(false, time.UTC), Storage: orm.NewStorage(nil, false, ""), Symbols: symbols, Markets: markets},
 
-			Catalog: data.NewDataSourceCatalog(),
+			Catalog: datasource.NewDataSourceCatalog(),
 		},
 		BacktestPreflight: entry.ValidateBacktestRunSpec,
 	})

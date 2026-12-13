@@ -638,8 +638,8 @@ v, err := rows[0].FloatValue("netflow")
 - QuestDB WAL 表写后读异步可见：写入后立即读可能看不到新行，需等待可见。
 
 ### 5.2 数据源注册（回测/实盘自动补齐与推送）
-- `data.RegisterFuncDataSource(info, fetchHistory, subscribeLive)`：`FetchHistoryFunc func(ctx, sub *strat.DataSub, startMS, endMS int64) ([]*orm.DataRecord, error)`；`SubscribeLiveFunc func(ctx, subs []*strat.DataSub, sink data.DataSink) error`（可 nil）。
-- `data.RegisterDataSourceFactory(name, func() data.DataSource)`：`DataSource{Info(); FetchHistory(); SubscribeLive()}`。
+- `source.RegisterFuncDataSource(info, fetchHistory, subscribeLive)`：`FetchHistoryFunc func(ctx, sub *strat.DataSub, startMS, endMS int64) ([]*orm.DataRecord, error)`；`SubscribeLiveFunc func(ctx, subs []*strat.DataSub, sink source.DataSink) error`（可 nil）。
+- `source.RegisterDataSourceFactory(name, func() source.DataSource)`：`DataSource{Info(); FetchHistory(); SubscribeLive()}`。
 - 无历史拉取的源回测不可用。
 
 ### 5.3 策略消费

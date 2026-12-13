@@ -23,7 +23,7 @@ type Universe struct {
 	static  bool
 	rank    *VolumePairFilter
 	max     int // keep the first N without a ranking
-	filters []IFilter
+	filters []Filter
 	// legacy marks the `pairlists` form: pairmgr offset/limit apply to its result.
 	legacy bool
 }
@@ -87,7 +87,7 @@ func allowEmptyOf(cfg *config.Config) bool {
 
 // Select produces the instruments of the scoped market at timeMS: producer, registration of the produced
 // instruments, ranking, filters.
-func (u *Universe) Select(deps *RuntimeDeps, timeMS int64) (*Production, *errs.Error) {
+func (u *Universe) Select(deps *FilterContext, timeMS int64) (*Production, *errs.Error) {
 	prod, err := u.producer.Produce(deps, timeMS)
 	if err != nil {
 		return nil, err
@@ -104,7 +104,7 @@ func (u *Universe) Select(deps *RuntimeDeps, timeMS int64) (*Production, *errs.E
 		return nil, err
 	}
 	if u.rank != nil {
-		if symbols, err = u.rank.FilterRuntime(deps, symbols, timeMS); err != nil {
+		if symbols, err = u.rank.Apply(deps, symbols, timeMS); err != nil {
 			return nil, err
 		}
 	} else if u.max > 0 && u.max < len(symbols) {
@@ -119,7 +119,7 @@ func (u *Universe) Select(deps *RuntimeDeps, timeMS int64) (*Production, *errs.E
 
 // aroundTheClock reports whether the scoped market has no trading calendar of its own (every instrument it has
 // seen trades 24x7).
-func (d *RuntimeDeps) aroundTheClock() bool {
+func (d *FilterContext) aroundTheClock() bool {
 	if d.Market == nil {
 		return true
 	}
@@ -131,9 +131,9 @@ func (d *RuntimeDeps) aroundTheClock() bool {
 	return true
 }
 
-func (d *RuntimeDeps) marketLabel() string { return marketLabelOf(d) }
+func (d *FilterContext) marketLabel() string { return marketLabelOf(d) }
 
-func marketLabelOf(d *RuntimeDeps) string {
+func marketLabelOf(d *FilterContext) string {
 	if d != nil && d.Market != nil {
 		return d.Market.Label
 	}
@@ -143,7 +143,7 @@ func marketLabelOf(d *RuntimeDeps) string {
 // priceTimeframe is the timeframe the last price of an instrument is read from when only a price is needed: the
 // hourly bar of a market that trades around the clock (every venue has it), else the daily bar, which exists for
 // every market whatever finer timeframes were stored.
-func (d *RuntimeDeps) priceTimeframe() string {
+func (d *FilterContext) priceTimeframe() string {
 	if d.aroundTheClock() {
 		return "1h"
 	}
@@ -152,7 +152,7 @@ func (d *RuntimeDeps) priceTimeframe() string {
 
 // fxRate converts one unit of currency into the account base currency as of tMS. A currency equal to the base
 // (or an unknown base) needs no rate; any other without a rate is an error, never assumed to be 1.
-func (d *RuntimeDeps) fxRate(currency string, tMS int64) (float64, *errs.Error) {
+func (d *FilterContext) fxRate(currency string, tMS int64) (float64, *errs.Error) {
 	base := ""
 	if d.ConfigView() != nil {
 		base = d.ConfigView().BaseCurrency
@@ -176,7 +176,7 @@ func (d *RuntimeDeps) fxRate(currency string, tMS int64) (float64, *errs.Error) 
 // currency (Vol) and records the rate for the price (Rate). A volume ranking counts units and is not converted.
 // strict: a currency without a rate is an error; otherwise (the default close * volume ranking and the cost check
 // of named pairs, which compared quote-currency amounts before) it stays unconverted with a warning.
-func (d *RuntimeDeps) toBaseCurrency(vols []*SymbolVol, topBy string, tMS int64, strict bool) *errs.Error {
+func (d *FilterContext) toBaseCurrency(vols []*SymbolVol, topBy string, tMS int64, strict bool) *errs.Error {
 	rates := make(map[string]float64)
 	for _, item := range vols {
 		ins, err := d.instrument(item.Symbol)
@@ -222,7 +222,7 @@ func marketsByLabel(list []*exg.MarketCtx, labels []string) ([]*exg.MarketCtx, *
 }
 
 // fxFunc is the stored-rate provider of the runtime (nil without storage): the fx_rate series, as of the asked time.
-func (r *RefData) fxFunc(d *RuntimeDeps) orm.FXRateFunc {
+func (r *RefData) fxFunc(d *FilterContext) orm.FXRateFunc {
 	storage := d.Storage
 	if storage == nil && d.Symbols != nil {
 		storage = d.Symbols.Storage()

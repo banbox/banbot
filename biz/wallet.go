@@ -2,7 +2,6 @@ package biz
 
 import (
 	"fmt"
-	"github.com/banbox/banbot/rtenv"
 	"maps"
 	"math"
 	"slices"
@@ -10,6 +9,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/banbox/banbot/rtenv"
 
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/marketstate"

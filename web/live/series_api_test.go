@@ -8,11 +8,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/banbox/banbot/series"
-
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/data"
+	datasource "github.com/banbox/banbot/data/source"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/series"
 	"github.com/banbox/banbot/web/base"
 	"github.com/gofiber/fiber/v2"
 	"github.com/golang-jwt/jwt/v5"
@@ -30,7 +30,7 @@ func TestDashboardSeriesAliasesAuthenticateAccountsAndUseRuntimeCatalog(t *testi
 		deps.Symbols = orm.NewCatalogForVenue("runtime-api")
 		deps.Storage = orm.NewStorage(nil, false, source)
 		bindTestMarket(deps, &apiExchangeStub{}, "acc")
-		deps.Catalog = data.NewDataSourceCatalog()
+		deps.Catalog = datasource.NewDataSourceCatalog()
 		info := &orm.SeriesInfo{Name: source, TimeFrame: "1d", Binding: orm.SeriesBinding{Table: source, TimeColumn: "time", EndColumn: "end_ms", Fields: []orm.SeriesField{{Name: "label", Type: "string"}, {Name: "flag", Type: "bool"}}}}
 		if err := deps.Catalog.RegisterFuncDataSource(info, func(context.Context, *series.DataSub, int64, int64) ([]*orm.DataRecord, error) { return nil, nil }, nil); err != nil {
 			t.Fatal(err)
@@ -38,7 +38,7 @@ func TestDashboardSeriesAliasesAuthenticateAccountsAndUseRuntimeCatalog(t *testi
 		deps.Data = data.NewRuntimeDeps(deps.Env, deps.Market, deps.Strategies, deps.Catalog, deps.Dump, deps.Callbacks)
 		h := newAPIHandlers(deps)
 		app := fiber.New(fiber.Config{ErrorHandler: base.ErrHandler})
-		h.regApiBiz(app.Group("/api/bot", h.authMiddleware(secret)))
+		h.RegApiBiz(app.Group("/api/bot", h.AuthMiddleware(secret)))
 		for _, test := range []struct {
 			name, path, account, bearer string
 			status                      int

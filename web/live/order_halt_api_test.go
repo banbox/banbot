@@ -3,18 +3,21 @@ package live
 import (
 	"context"
 	"encoding/json"
-	"github.com/banbox/banbot/core"
 	"net/http"
 	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/banbox/banbot/core"
+
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/execution/hub"
 	hubpkg "github.com/banbox/banbot/execution/hub"
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/execution/venue"
+	"github.com/banbox/banbot/web/live/orders"
 	"github.com/gofiber/fiber/v2"
 )
 
@@ -59,8 +62,8 @@ func TestOrderHaltStatusAndResetAfterRestart(t *testing.T) {
 			service, closeService := open()
 			t.Cleanup(closeService)
 			if mode == "hub" {
-				hub, err := hubpkg.NewHub(func(context.Context, hubpkg.HubAccountRegistration) (hubpkg.HubAccountBinding, error) {
-					return hubpkg.HubAccountBinding{Account: service, Shutdown: func() error { return nil }}, nil
+				hub, err := hub.NewHub(func(context.Context, hub.HubAccountRegistration) (hub.HubAccountBinding, error) {
+					return hub.HubAccountBinding{Account: service, Shutdown: func() error { return nil }}, nil
 				})
 				if err != nil {
 					t.Fatal(err)
@@ -77,12 +80,12 @@ func TestOrderHaltStatusAndResetAfterRestart(t *testing.T) {
 			}
 			app := fiber.New()
 			RegisterBotAPI(app.Group("/api/bot"), deps)
-			read := func() (halt orderHaltStatus, canReset bool) {
+			read := func() (halt orders.OrderHaltStatus, canReset bool) {
 				t.Helper()
 				code, body := doReq(t, app, http.MethodGet, "/api/bot/order_halt", "")
 				var out struct {
-					OrderHalt orderHaltStatus `json:"order_halt"`
-					CanReset  bool            `json:"can_reset"`
+					OrderHalt orders.OrderHaltStatus `json:"order_halt"`
+					CanReset  bool                   `json:"can_reset"`
 				}
 				if code != http.StatusOK || json.Unmarshal([]byte(body), &out) != nil {
 					t.Fatalf("GET order_halt %d: %s", code, body)

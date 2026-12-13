@@ -8,15 +8,6 @@ import (
 	"go.uber.org/zap"
 )
 
-// Bars whose price band is unknown. The bar family of an instrument may carry the price band of the trading
-// day (orm.BarFamily.LimitBandFields, e.g. limit_up / limit_down of the stock family). Those columns are filled
-// from a venue capability when bars are downloaded; a bar stored without them (the venue cannot serve them, the
-// request failed and the enrichment gap is still pending, or the bar came from a live feed) carries NULL.
-// NULL means UNKNOWN, never "no limit": a consumer that matches orders must not treat such a bar as unbounded.
-//
-// The feeder notes every instrument that delivers such a bar outside warm-up, once per run, here. Outside live
-// mode it also logs one warning per instrument.
-
 // limitGapSet is the set of instruments that delivered a traded bar without its price band.
 type limitGapSet struct {
 	mu   sync.Mutex
@@ -93,7 +84,7 @@ func (f *Feeder) noteLimitBand(evt *orm.DataSeries) {
 		return
 	case limitBandUnknown:
 		f.limitCols = f.Instrument.BarFamily().LimitBandFields()
-		if len(f.limitCols) == 0 || (f.deps != nil && f.deps.IsReference(f.Instrument)) {
+		if len(f.limitCols) == 0 || (f.Deps != nil && f.Deps.IsReference(f.Instrument)) {
 			f.limitBand = limitBandNone
 			return
 		}
@@ -110,15 +101,15 @@ func (f *Feeder) noteLimitBand(evt *orm.DataSeries) {
 		return
 	}
 	f.limitBand = limitBandMissing
-	if f.deps != nil && f.deps.limitGaps != nil && !f.deps.limitGaps.add(f.ID) {
+	if f.Deps != nil && f.Deps.limitGaps != nil && !f.Deps.limitGaps.add(f.ID) {
 		// another feeder of the instrument reported it
 		return
 	}
-	if f.deps.isLive() {
+	if f.Deps.IsLive() {
 		// live bars are never enriched: the set answers for them, a warning per instrument would be noise
 		return
 	}
-	f.deps.logger().Warn("bars carry no price limits: the price band is unknown (not absent) for this instrument",
+	f.Deps.Logger().Warn("bars carry no price limits: the price band is unknown (not absent) for this instrument",
 		zap.String("pair", f.Symbol), zap.Int32("sid", f.ID), zap.String("tf", evt.TimeFrame),
 		zap.Int64("bar", evt.TimeMS), zap.String("column", missing))
 }

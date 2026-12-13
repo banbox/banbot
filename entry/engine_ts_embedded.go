@@ -13,11 +13,12 @@ import (
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/data"
+	datalive "github.com/banbox/banbot/data/live"
 	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/hub"
 	"github.com/banbox/banbot/execution/ledger"
+	"github.com/banbox/banbot/execution/venue"
 	venuepkg "github.com/banbox/banbot/execution/venue"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/internal/lifecycle"
@@ -213,7 +214,7 @@ func (s *explicitEntrySession) runTimeSeriesExecutionAccount(ctx context.Context
 // timeSeriesExecutionPlan is the validated account facts of an embedded time-series robot.
 type timeSeriesExecutionPlan struct {
 	venue *accountVenue
-	units []venuepkg.BanexgInstrument
+	units []venue.BanexgInstrument
 }
 
 // planTimeSeriesExecution validates the account binding and resolves its instrument units. It creates no
@@ -255,9 +256,9 @@ func (s *explicitEntrySession) planTimeSeriesExecution(ctx context.Context, snap
 // timeSeriesExecutionAssembly is the wired (not yet started) account owner of an embedded robot.
 type timeSeriesExecutionAssembly struct {
 	options runtimepkg.Options
-	adapter *venuepkg.BanexgAdapter
+	adapter *venue.BanexgAdapter
 	bridge  biz.SharedOrderBridgeConfig
-	units   []venuepkg.BanexgInstrument
+	units   []venue.BanexgInstrument
 	observe func(context.Context, string) (ledger.VisibleQuote, error)
 	release func() error
 }
@@ -267,7 +268,7 @@ type timeSeriesExecutionAssembly struct {
 // release closes the Hub port and the borrowed account after the runtime has shut down.
 func (s *explicitEntrySession) assembleTimeSeriesExecution(ctx context.Context, snapshot *config.Spec, c runner.Config, binding *FactorLiveBinding, plan timeSeriesExecutionPlan) (asm *timeSeriesExecutionAssembly, err error) {
 	asm = &timeSeriesExecutionAssembly{units: plan.units, release: func() error { return nil }}
-	asm.adapter, err = venuepkg.NewBanexgAdapter(ctx, plan.venue.Exchange, venuepkg.BanexgAdapterConfig{Account: binding.Account, Instruments: plan.units, Transport: binding.Transport, Absence: binding.Absence})
+	asm.adapter, err = venue.NewBanexgAdapter(ctx, plan.venue.Exchange, venue.BanexgAdapterConfig{Account: binding.Account, Instruments: plan.units, Transport: binding.Transport, Absence: binding.Absence})
 	if err != nil {
 		return nil, err
 	}
@@ -393,7 +394,7 @@ func (a *timeSeriesExecutionAssembly) bringUp(ctx context.Context, rt *runtimepk
 // Funding is recovered by the account's private report worker (on demand after a cash mismatch and at least
 // every few minutes, tolerating transient venue errors). A separate 5s poll here exhausted the venue's income
 // rate limit and froze the account on the first transient failure.
-func waitTimeSeriesEmbedded(ctx context.Context, rt *runtimepkg.Runtime, account *account.SharedAccountBorrow, installation *data.SubscriptionInstallation, reports <-chan error, accountID string) error {
+func waitTimeSeriesEmbedded(ctx context.Context, rt *runtimepkg.Runtime, account *account.SharedAccountBorrow, installation *datalive.SubscriptionInstallation, reports <-chan error, accountID string) error {
 	runtimeDone := rt.Context().Done()
 	select {
 	case <-ctx.Done():

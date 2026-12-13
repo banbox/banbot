@@ -13,7 +13,7 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/data"
+	datasource "github.com/banbox/banbot/data/source"
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
 	storepkg "github.com/banbox/banbot/execution/store"
@@ -102,7 +102,7 @@ func TestMixedStorageReplayTradesTSAssetOutsideFactorUniverse(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			source, err := data.NewFuncDataSource(orm.NewSeriesInfo("funding", "event", []orm.SeriesField{{Name: "rate", Type: "float"}}), func(context.Context, *orm.Subscription, int64, int64) ([]*orm.DataRecord, error) { return nil, nil }, nil)
+			source, err := datasource.NewFuncDataSource(orm.NewSeriesInfo("funding", "event", []orm.SeriesField{{Name: "rate", Type: "float"}}), func(context.Context, *orm.Subscription, int64, int64) ([]*orm.DataRecord, error) { return nil, nil }, nil)
 			if err != nil {
 				t.Fatal(err)
 			}

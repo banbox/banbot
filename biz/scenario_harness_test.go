@@ -9,14 +9,15 @@ package biz
 // are computed by hand from the rule profiles (rule/profiles/*.yml), not read back from the program.
 
 import (
-	"github.com/banbox/banbot/marketstate"
-	"github.com/banbox/banbot/rtenv"
-	"github.com/banbox/banbot/rule"
-	"github.com/banbox/banbot/series"
 	"math"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/banbox/banbot/marketstate"
+	"github.com/banbox/banbot/rtenv"
+	"github.com/banbox/banbot/rule"
+	"github.com/banbox/banbot/series"
 
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/calendar"

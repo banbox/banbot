@@ -34,17 +34,17 @@ func NewSourceSeriesFeeder(deps *RuntimeDeps, ins *orm.Instrument, tfs []string,
 	deps = deps.For(ins)
 	f := &SeriesFeeder{Feeder: Feeder{
 		Instrument: ins,
-		symbols:    deps.Symbols,
-		deps:       deps,
+		Symbols:    deps.Symbols,
+		Deps:       deps,
 		CallBack:   cb,
-		tfBars:     make(map[string][]*orm.DataSeries),
-		readWarm:   src.Warm,
+		TfBars:     make(map[string][]*orm.DataSeries),
+		ReadWarm:   src.Warm,
 		actionsAt:  src.Actions,
-		adjust: feederAdjust{line: src.Line, mode: src.Mode, appliedMS: math.MinInt64,
-			live: deps.isLive()},
+		Adjust: FeederAdjust{Line: src.Line, Mode: src.Mode, AppliedMS: math.MinInt64,
+			Live: deps.IsLive()},
 	}}
 	if src.Warm == nil {
-		f.readWarm = func(string, int64, int) ([]*orm.DataSeries, *errs.Error) { return nil, nil }
+		f.ReadWarm = func(string, int64, int) ([]*orm.DataSeries, *errs.Error) { return nil, nil }
 	}
 	f.States = nil
 	for _, tf := range tfs {
@@ -56,5 +56,5 @@ func NewSourceSeriesFeeder(deps *RuntimeDeps, ins *orm.Instrument, tfs []string,
 // Feed processes closed source bars of timeframe tfMS (raw, ascending) as the live and back-test loops do:
 // re-anchoring on a factor change, aggregation, callbacks.
 func (f *SeriesFeeder) Feed(tfMS int64, rows []*orm.DataSeries) (bool, *errs.Error) {
-	return f.onNewData(tfMS, rows)
+	return f.OnNewData(tfMS, rows)
 }

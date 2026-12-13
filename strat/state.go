@@ -2,13 +2,14 @@ package strat
 
 import (
 	"fmt"
-	"github.com/banbox/banbot/rtenv"
 	"maps"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
+
+	"github.com/banbox/banbot/rtenv"
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
@@ -89,7 +90,7 @@ type State struct {
 	jobsMu         sync.RWMutex
 	infoJobsMu     sync.RWMutex
 	policyMu       sync.Mutex
-	policyFilters  map[string][]goods.IFilter
+	policyFilters  map[string][]goods.Filter
 	refineMu       sync.RWMutex
 	refineTF       map[string]map[string]string
 	strategyRefine map[string]any
@@ -145,7 +146,7 @@ func NewState() *State {
 		AccOdSubs:           make(map[string][]FnOdChange),
 		AccFailOpens:        make(map[string]map[string]int),
 		cacheStrats:         make(map[string]*TradeStrat),
-		policyFilters:       make(map[string][]goods.IFilter),
+		policyFilters:       make(map[string][]goods.Filter),
 		refineTF:            make(map[string]map[string]string),
 		strategyRefine:      make(map[string]any),
 		accountPeakEquities: make(map[string]float64),
@@ -633,7 +634,7 @@ func (s *State) ensureMaps() {
 		s.factories = snapshotStratFactories()
 	}
 	if s.policyFilters == nil {
-		s.policyFilters = make(map[string][]goods.IFilter)
+		s.policyFilters = make(map[string][]goods.Filter)
 	}
 	if s.refineTF == nil {
 		s.refineTF = make(map[string]map[string]string)
@@ -687,7 +688,7 @@ func (s *State) Reset() {
 	s.cacheMu.Unlock()
 	s.infoJobsMu.Lock()
 	s.policyMu.Lock()
-	s.policyFilters = make(map[string][]goods.IFilter)
+	s.policyFilters = make(map[string][]goods.Filter)
 	s.policyMu.Unlock()
 	s.refineMu.Lock()
 	s.refineTF = make(map[string]map[string]string)

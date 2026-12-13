@@ -194,7 +194,7 @@ func TestRankDefaultReadsDailyBarsWithPIT(t *testing.T) {
 }
 
 func TestGoodsVolsRefusesDownloadCapableRuntime(t *testing.T) {
-	if _, err := GoodsVols(&goods.RuntimeDeps{
+	if _, err := GoodsVols(&goods.FilterContext{
 		Env: &rtenv.Env{},
 	})(t.Context(), nil, "1d", 1, 1); err == nil {
 		t.Fatal("must refuse a runtime that may download")

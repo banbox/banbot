@@ -16,6 +16,8 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/web/base"
+	"github.com/banbox/banbot/web/live/access"
+	"github.com/banbox/banbot/web/live/dashboard"
 	"github.com/gofiber/fiber/v2"
 )
 
@@ -23,7 +25,7 @@ const inspectTestReport = `{"node":"node-id","account":"acc","snapshot_at":"2026
 
 func TestInspectResultAuthorization(t *testing.T) {
 	dir := t.TempDir()
-	t.Setenv(inspectResultsEnv, dir)
+	t.Setenv(dashboard.InspectResultsEnv, dir)
 	writeInspectTestResult(t, dir, "acc", strings.TrimSuffix(inspectTestReport, "}")+`,"summary":"private summary"}`)
 	app, token := inspectTestApp(t, "acc", map[string]string{"acc": "guest", "other": "admin"})
 
@@ -48,7 +50,7 @@ func TestInspectResultUsesHashedFilenameAndReadsLatest(t *testing.T) {
 	checkInspectError(t, os.WriteFile(filepath.Join(parent, "escape.json"), []byte(payload), 0600))
 
 	for _, selectedDir := range []string{"", dir} {
-		t.Setenv(inspectResultsEnv, selectedDir)
+		t.Setenv(dashboard.InspectResultsEnv, selectedDir)
 		body := inspectTestRequest(t, app, account, token, "", http.StatusOK)
 		checkInspectJSON(t, `{"available":false}`, body)
 	}
@@ -72,14 +74,14 @@ func TestInspectResultRejectsUnsafeOrInvalidFiles(t *testing.T) {
 		{"incomplete report", `{"account":"acc"}`},
 		{"invalid timestamp", strings.Replace(inspectTestReport, "2026-12-05T12:00:00Z", "invalid", 1)},
 		{"other account", strings.Replace(inspectTestReport, `"acc"`, `"other"`, 1)},
-		{"oversized", inspectTestReport + strings.Repeat(" ", maxInspectResultBytes)},
+		{"oversized", inspectTestReport + strings.Repeat(" ", dashboard.MaxInspectResultBytes)},
 		{"symlink outside results", ""},
 		{"symlink inside results", ""},
 		{"directory", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
-			t.Setenv(inspectResultsEnv, dir)
+			t.Setenv(dashboard.InspectResultsEnv, dir)
 			path := inspectTestPath(dir, "acc")
 			switch tc.name {
 			case "directory":
@@ -118,9 +120,9 @@ func inspectTestApp(t *testing.T, defaultAccount string, roles map[string]string
 	}, t.TempDir(), "")
 	h := newAPIHandlers(deps)
 	app := fiber.New(fiber.Config{ErrorHandler: base.ErrHandler})
-	h.regApiPub(app.Group("/api"))
-	h.regInspectAPI(app, h.authMiddleware(secret))
-	token, err := CreateAuthToken("observer", secret, 1)
+	h.RegApiPub(app.Group("/api"))
+	h.RegInspectAPI(app, h.AuthMiddleware(secret))
+	token, err := access.CreateAuthToken("observer", secret, 1)
 	checkInspectError(t, err)
 	return app, token
 }
