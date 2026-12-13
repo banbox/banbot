@@ -130,7 +130,7 @@ pending tick that only logs failures. It has no socket and no market stream. The
   payload after a lost ACK. This is not an all-strategy atomic batch.
 - `Snapshot`, `VisibleQuote`: read-only queries. Factor-only Hub robots and the
   time-series path read account metrics through them with a 1 s cache and a 3 s
-  timeout per refresh (`biz/hub_account_reader.go`); a robot never sends commands
+  timeout per refresh (`biz/ts_account_reader.go`); a robot never sends commands
   through that reader.
 - `TimeSeriesProjection`: captures snapshot, pending book, TS metadata and a
   bounded committed-event page inside account admission. An explicit terminal
@@ -265,7 +265,7 @@ deterministic refusal to one admitted, increasing, not-yet-working entry
 (`account/pending_isolation.go`: at most 8 exclusions, the entry ends `Canceled` with a
 `pending-isolated:<lot>` checkpoint and a `StrategyAcceptedEvent` carrying
 `Rejected`). Unclassified errors, errors after commit, reductions and entries
-that never passed owner admission (the backtest-only `SharedOrderMgr` writes its
+that never passed owner admission (the former backtest-only `SharedOrderMgr`, now removed, wrote its
 pending book directly) still fail the step and freeze the account.
 
 Recovered contributor/instrument bindings are validated before a market worker
@@ -400,13 +400,13 @@ failure, a lost acknowledgement, or a later-lot callback failure replays the
 unacknowledged event with stable per-event/per-strategy/per-lot IDs. Consumers
 must deduplicate callback side effects durably. Restore hydrates first and then
 acknowledges the captured snapshot without dispatching historical callbacks.
-`biz.HubOrderMgr` now owns the robot-side remote facade. Its private journal under
+`biz.TSOrderMgr` now owns the robot-side remote facade. Its private journal under
 `<datadir>/execution/robots` freezes commands, writer identity/sequence and
 projection/callback progress; it is not an execution ledger. Keep it across
 robot restarts, and do not invent new command identities to resolve lost ACKs.
 Each journal has a single-process file lease. The embedded facade's journal is
 `execution/robots/ts-local-<hash>.json`, distinct from a socket robot's and
-never shared with it. The journal is only ever created by `HubOrderMgr`: the one-time import of an old
+never shared with it. The journal is only ever created by `TSOrderMgr`: the one-time import of an old
 `SharedOrderMgr` checkpoint (`Migrated`, `Imported` commands) and `BindTimeSeriesLegacy` no longer exist, so an
 account that held positions through the old shared facade must be flattened and its robot journal removed before
 upgrading (a journal that still carries those records is refused at start). Default liquidity-based limit
@@ -415,7 +415,7 @@ SDK calls. Legacy arbitrary RelayOrders imports are explicitly rejected.
 Take-profit ladders (`TakeProfits`) are not an owner concept and the robot
 orchestrates them over `set_protections` follow-ups; OCO entry groups
 (`OCOGroup`, carried by `PendingCreateSpec.OCOGroup`) are enforced by the owner
-and the robot additionally sends `cancel_entry` follow-ups (see `biz/hub_order_ladder.go`). The owner keeps one
+and the robot additionally sends `cancel_entry` follow-ups (see `biz/ts_order_ladder.go`). The owner keeps one
 take-profit per lot, and `set_protections` resets the lot's protection runtime
 state, including the trailing anchor. Two OCO members executable in the same
 owner tick are not both filled: the owner resolves OCO groups itself

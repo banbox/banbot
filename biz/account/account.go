@@ -13,7 +13,7 @@ type AccountKind uint8
 const (
 	// AccountSim: a simulated ledger (SimBroker + wallet): backtest, optimisation, dry-run.
 	AccountSim AccountKind = iota
-	// AccountShared: a borrowed SharedAccount (SharedOrderMgr); equity is read from its ledger.
+	// AccountShared: a borrowed SharedAccount (TSOrderMgr on a ReplayHub in replay); equity is read from its ledger.
 	AccountShared
 	// AccountHub: a Hub account (TSOrderMgr, or a read-only HubAccountReader); equity is read from the Hub.
 	AccountHub

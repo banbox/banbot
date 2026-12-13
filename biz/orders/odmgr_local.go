@@ -31,7 +31,7 @@ import (
 
 // SimBroker is the backtest / simulation order manager: bar-driven matching (execution/sim), the account ledger
 // and strategy callbacks, all in process. Live and dry-run accounts never use it; they are served by
-// TSOrderMgr / SharedOrderMgr. The run mode is decided once when the broker is bound (backtest).
+// TSOrderMgr. The run mode is decided once when the broker is bound (backtest).
 type SimBroker struct {
 	EntryGate
 	CallBack        func(order *ormo.InOutOrder, isEnter bool)
@@ -84,7 +84,7 @@ type FnOdCb = func(od *ormo.InOutOrder, isEnter bool)
 
 // InitSimOrderMgr installs a SimBroker for every tradable account of the runtime: order matching and wallet
 // symbol accounting bound to one explicit Runtime. Backtest and optimisation use it; accounts served by an
-// account owner (Hub / Shared) use InitTSOrderMgr / InitSharedOrderMgr instead.
+// account owner (Hub / Shared) use InitTSOrderMgr instead.
 func InitSimOrderMgr(deps *biz.RuntimeDeps, callBack FnOdCb, showLog bool, stops ...func()) {
 	biz.RequireRuntimeDeps(deps)
 	var stopBacktest func()

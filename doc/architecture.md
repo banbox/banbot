@@ -214,7 +214,7 @@ internal/{archtest,lock,registry,defs,trial,lifecycle,shutdown,strathooks,testen
 ## 6. 待用户决定的事项
 
 1. ~~**banexg 侧能力接口（DATA-11）**~~ **已完成**（W11-BANEXG）：banexg 删除 `BanExchange` 全接口，`Venue` 为核心（身份、市场/币种目录 `AllMarkets`/`CurrencyByCode`、精度与手续费、录制回放），其余能力是适配器按需实现的小接口，调用方类型断言（`banexg.As[T]`、`exg/venue` 的 `Capability`/`Require`）；`AccountDownloadCapability`、`ArchiveURLCapability`、`MarketHistoryProvider`、`MarketSetter` 迁入 banexg；`Venue.GetExg()` 删除；`banexg.LastPrices` 给出 tickers 回退。banbot 删除 `VenueExchange`/`BotExchange`（约 30 个转发方法）与 `GetExg()` 后门，`internal/archtest` 新增守卫禁止断言具体交易所类型。`RuleSource` 与 `calendar_id` 规则有意不迁入 banexg：`rule.Spec`/`calendar.Template` 是 banbot 类型，banexg 已以中性事实（`Market` 字段）提供，`rulemap.RuleSpec`/`CalendarRefOf` 是唯一映射层。
-2. **`TSOrderMgr` 统一（BIZ-1）**：Shared 与 Hub 两套投影已共用纯投影内核与单一 TP 阶梯，但仍是两种提交语义。若要合成一个，需要先决定：混合回放中 TP 触发时机允许改变；回放热路径是否接受 journal 写。
+2. **`TSOrderMgr` 统一（BIZ-1）：已解决（W11-TSORDER）**。只剩一个 `TSOrderMgr`，提交语义由 `tsCommitter` 区分（实盘 journal committer；混合回放 `ReplayHub` + 内存同步 committer，不写文件、无协程）。TP 触发时机的决定：阶梯止盈每个观察 bar 最多触发一档，入场 `StopBars` 按观察到的 feed 收盘 bar 计数，到期入场在推进模拟场所前处理；混合回放的黄金输出因此在这些边界上与旧 Shared 不同（见 `doc/project/05_biz_orders_live.md` §10a）。回放热路径不写 journal 文件。
 3. **有意保留、无需决定但需知晓**：回测撮合与 dry_run 本地撮合分离（统一会让回测内存 +27%、带 journal 约 16× 慢，见 [match_decision.md](arch_review/match_decision.md)）；执行库保留内存实现（SQLite `:memory:` 约慢 7×，EXE-2）；因子 Batch 不改为全量重放 Step（Step 已是单一语义、Batch 缺省重放，43 个 tav 向量化覆盖由性质测试守护；全量重放实测 +87% 时间、allocs ×24，FAC-9）；全局白名单余 29 项均为进程唯一资源、启动期端口、脚本宿主共享、命令注册、身份计数器与性能池（runtime_context.md §9）。
 
 ---
@@ -236,7 +236,7 @@ internal/{archtest,lock,registry,defs,trial,lifecycle,shutdown,strathooks,testen
 | [横切](arch_review/xcut.md)（XC，12 条） | 11 | 1 | 0 | 0 |
 | **合计（113 条）** | **108** | **5** | **0** | **0** |
 
-余下的“部分完成”全部是第 6 节列出的待决事项（BIZ-1）或有意保留的设计（EXE-2、FAC-9、FAC-11、XC-5 的进程级单例），没有未排期的工作。
+余下的“部分完成”全部是第 6 节列出的待决事项或有意保留的设计（EXE-2、FAC-9、FAC-11、XC-5 的进程级单例），没有未排期的工作。
 
 ---
 

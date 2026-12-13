@@ -23,7 +23,7 @@ type HubOrderBridgeConfig struct {
 	// LocalAccount marks a bridge whose Client is an in-process hub.LocalHubPort
 	// serving the SAME account this runtime already borrows as SharedExecution
 	// (biz.TSOrderMgr on an embedded account, hub.EmbeddedHub). It is the only case in which a
-	// Hub bridge may coexist with SharedExecution; no SharedOrderMgr is built.
+	// Hub bridge may coexist with SharedExecution; the replay TSOrderMgr is not built.
 	// Nobody else observes public feeds then, so this manager forwards closed
 	// bars to the account itself (UpdateByDataSeries).
 	LocalAccount bool

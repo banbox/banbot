@@ -51,8 +51,8 @@ func hubHexDigit(c byte) int {
 }
 
 // adoptTakeoversLocked renders lots the account owner adopted from external
-// trades (take_over_strat) as strategy orders, like SharedOrderMgr
-// restoreTakeovers: tag EnterTagThird, SourceInfo external_takeover, bound to
+// trades (take_over_strat) as strategy orders
+// (the replay manager did the same): tag EnterTagThird, SourceInfo external_takeover, bound to
 // the unique job of the strategy/symbol. Quantity, cost and ownership were
 // committed by the owner; the robot only commits presentation metadata (so the
 // regular exit can select the lot) and seeds its fill totals from the adoption

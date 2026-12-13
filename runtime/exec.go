@@ -180,7 +180,7 @@ func validateSharedBridgeOptions(opts *Options) error {
 		// ords.TSOrderMgr is the backtest order manager. Live and dry-run
 		// accounts trade through ords.TSOrderMgr (HubOrderBridge).
 		if opts.Mode != core.RunModeBackTest {
-			return fmt.Errorf("runtime: shared legacy bridge (SharedOrderMgr) is backtest-only; live accounts use a Hub order bridge")
+			return fmt.Errorf("runtime: shared order bridge (mixed replay) is backtest-only; live accounts use a Hub order bridge")
 		}
 		if err := opts.SharedOrderBridge.Validate(); err != nil {
 			return err

@@ -27,7 +27,7 @@ type OrderCloser interface {
 	CleanUp() *errs.Error
 }
 
-// IOrderMgr is the account order manager every runtime kind (SimBroker, TSOrderMgr, SharedOrderMgr) provides.
+// IOrderMgr is the account order manager every runtime kind (SimBroker, TSOrderMgr) provides.
 type IOrderMgr interface {
 	OrderSubmitter
 	BarProcessor

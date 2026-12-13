@@ -13,7 +13,7 @@ const (
 	// ExecLocal: orders run against this process's own ledger and wallet (SimBroker), or the runtime holds no
 	// trading account at all.
 	ExecLocal ExecKind = iota
-	// ExecShared: the runtime borrows a process-owned SharedAccount (SharedOrderMgr when a bridge is attached).
+	// ExecShared: the runtime borrows a process-owned SharedAccount (a TSOrderMgr on an in-process ReplayHub when a bridge is attached).
 	ExecShared
 	// ExecHub: orders go through a Hub port (TSOrderMgr), remote or in-process on the borrowed account.
 	ExecHub
@@ -23,7 +23,7 @@ const (
 // SharedExec or HubExec, which fix the legal field combinations:
 //
 //	local   no field set
-//	shared  SharedExecution (+ SharedOrderBridge for the backtest SharedOrderMgr)
+//	shared  SharedExecution (+ SharedOrderBridge for the replay TSOrderMgr)
 //	hub     HubOrderBridge; plus SharedExecution only for an embedded Hub (HubOrderBridge.LocalAccount)
 type ExecBinding struct {
 	HubOrderBridge    *HubOrderBridgeConfig
@@ -55,7 +55,7 @@ func (b ExecBinding) ExecKind() ExecKind {
 	return ExecLocal
 }
 
-// ExecBridge is the strategy/instrument bridge of the account: the SharedOrderMgr bridge, or the one a Hub
+// ExecBridge is the strategy/instrument bridge of the account: the replay TSOrderMgr bridge, or the one a Hub
 // carries when its account is the embedded one.
 func (b ExecBinding) ExecBridge() *SharedOrderBridgeConfig {
 	if b.SharedOrderBridge != nil {

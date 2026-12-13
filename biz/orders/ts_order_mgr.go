@@ -1022,7 +1022,7 @@ func (m *TSOrderMgr) UpdateByDataSeries(_ []*ormo.InOutOrder, evt *orm.DataSerie
 		}
 	} else if m.Config.LocalAccount && evt != nil && evt.Closed && !evt.IsWarmUp {
 		// No Hub host observes this robot's feeds: persist the closed bar so
-		// StopBars expiry advances, as SharedOrderMgr does for its account.
+		// StopBars expiry advances (a replay account is advanced by the simulated clock instead).
 		if observer, ok := m.Config.Client.(interface {
 			ObservePendingFeed(context.Context, ledger.AccountKey, exacct.PendingFeedObservation) (bool, error)
 		}); ok {

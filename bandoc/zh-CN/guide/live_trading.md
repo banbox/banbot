@@ -88,7 +88,7 @@ nohup /ban/bot trade --datadir /ban/data --config /ban/live.yml > /ban/data/trad
 
 停止单个机器人不会自动平仓，Hub 继续处理账户已有挂单和保护。Hub 重启后等待机器人重新认证，认证前本地保护未激活；保留执行目录和 journal，按[恢复步骤](./execution.md#重启与恢复)操作。不能把进程存在当作账户已恢复。
 
-内嵌生产时序机器人（自定义 `execution.live_provider`）无需单独的 Hub 进程，恒使用进程内 Hub 订单管理器（`execution.ts_facade` 不是配置键，配置它会报错）；同账户混合因子+时序机器人的时序部分也使用它（`SharedOrderMgr` 仅用于回测）。详见[执行](./execution.md)。
+内嵌生产时序机器人（自定义 `execution.live_provider`）无需单独的 Hub 进程，恒使用进程内 Hub 订单管理器（`execution.ts_facade` 不是配置键，配置它会报错）；同账户混合因子+时序机器人的时序部分也使用它（混合回放使用同一个订单管理器，仅提交方式不同）。详见[执行](./execution.md)。
 
 ### 用开发端导出部署包
 
@@ -137,13 +137,13 @@ Stop-Limit 入场、OCO 组、多级止盈和追踪止损在回测与实盘（�
 
 ### 订单提交失败策略与下单速率保护
 
-策略回调不等待场所 I/O：命令先冻结进 journal，由唯一的发送协程异步交给 owner；未被 owner 受理前订单为 pending，结果未知时为 unknown（`HubOrderMgr.SubmitState(orderID)`），对账完成后再投影。每类失败的处理固定如下：
+策略回调不等待场所 I/O：命令先冻结进 journal，由唯一的发送协程异步交给 owner；未被 owner 受理前订单为 pending，结果未知时为 unknown（`TSOrderMgr.SubmitState(orderID)`），对账完成后再投影。每类失败的处理固定如下：
 
 | 失败类别 | 判定（适配器报告） | 自动重试 | 对策略的呈现 |
 | --- | --- | --- | --- |
 | 业务拒绝 `refused` | `SubmitReceipt{Rejected, Reason}`：场所针对本次请求作答且未创建订单（资金/保证金不足、涨跌停、不可交易、手数/最小金额、禁止做空、T+N、reduce-only、精度、账户受限、持仓模式） | 永不重试 | 一次类型化拒绝（`EvtOrderRejected`，原因 `venue_*`），对应 pending 入场/退出终结 |
 | 限流/临时错误 `throttled` | `*SubmitThrottled`（场所明确限流/临时封禁，未创建订单） | 带抖动的指数退避，同一 client id；次数与总时长有上限（`order_guard.throttle_*`） | 用尽后订单以 `venue_throttled` 终结，一次类型化失败 |
-| 结果未知 `unknown` | 其他错误（`CodeExecutionUnknown`、超时、写入后网络错误、5xx） | 永不重发；订单为 Unknown，阻断普通提交，由 owner 按 client order id 对账 | 订单视图为 pending/unknown（`HubOrderMgr.SubmitState`）；超过 `order_guard.unknown_deadline_secs` 后一次类型化失败 `venue_unknown_outcome`（订单仍为 Unknown，继续对账） |
+| 结果未知 `unknown` | 其他错误（`CodeExecutionUnknown`、超时、写入后网络错误、5xx） | 永不重发；订单为 Unknown，阻断普通提交，由 owner 按 client order id 对账 | 订单视图为 pending/unknown（`TSOrderMgr.SubmitState`）；超过 `order_guard.unknown_deadline_secs` 后一次类型化失败 `venue_unknown_outcome`（订单仍为 Unknown，继续对账） |
 | 熔断 `halted` | 账户下单速率保护跳闸（`order_guard.max_orders`/`window_secs`） | 不发送，直到显式重置；熔断状态存入账户存储，重启后仍然熔断 | 订单被 `order_halted` 拒绝；状态接口 `order_halt` 可见（`halted`、`since_ms`、`reason`、`restored`），ERROR 日志一次 |
 
 保护性退出（止损/止盈触发）被业务拒绝后：按 `order_guard.protection_retry_secs` 间隔重新触发，最多 `protection_attempts` 次，用尽后放弃并给出类型化拒绝；入场与普通退出被拒绝即终结，下一个策略信号才会重新入场。换月旧腿平仓被拒绝：不会以毫秒节奏重发，按 K 线节奏有界重试，见[连续合约](./continuous_futures.md)。

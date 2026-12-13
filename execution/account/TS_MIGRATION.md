@@ -5,7 +5,7 @@
 See [HUB.md](../hub/HUB.md) for the request-owned account host, private Unix RPC,
 `hub` command (`spider` compatibility alias), and the current cutover checklist.
 Default prod/dry-run TS, factor and mixed entries now use remote execution.
-`biz.HubOrderMgr` retains strategy-facing commands and committed projections
+`biz.TSOrderMgr` retains strategy-facing commands and committed projections
 without borrowing a Store/SharedAccount or owning a private adapter. Its private
 robot journal freezes request sizing and writer sequence across lost ACK/restart.
 A missing Hub fails closed, never selecting the old local manager. Explicit
@@ -39,9 +39,9 @@ equivalent execution-owned implementation and regression coverage. Removing a
 legacy constructor, rejecting its configuration, or changing a native stop into
 a software stop does not establish parity.
 
-`SharedOrderMgr` is the backtest-only strategy-facing request/projection adapter
-(mixed factor + time-series replay); live and dry-run accounts, including the
-time-series part of a mixed account, use `HubOrderMgr`. It does not send SDK orders. The execution account owner owns submission,
+`TSOrderMgr` is the one strategy-facing request/projection adapter: live, dry-run and
+mixed factor + time-series replay (the replay runs it on an in-process `ReplayHub`
+with a synchronous committer). It does not send SDK orders. The execution account owner owns submission,
 stable client IDs, durable attempts, fills, balances and reconciliation.
 Pending entries, exits, protection checkpoints and placement policy now live in
 `execution/pending_*.go`. The account-owned registry is committed atomically with
@@ -138,7 +138,7 @@ the migration notes per feature are in `doc/project/05_biz_orders_live.md`.
 | Opposite deltas of one strategy and refusal isolation in the autonomous tick | `execution/venue/pending_sequence_test.go`, `execution/venue/pending_isolation_test.go` | Reductions execute and the opposite increase waits one tick; an admitted, increasing, not-yet-working entry refused deterministically is canceled (audited) instead of freezing the account. Embedded `SharedOrderMgr` entries are not admitted by the owner and are not isolated |
 | Account metrics of factor-only Hub robots and time-series Hub robots | `runtime/hub_account_reader_test.go` | Read-only cached view (1 s TTL, 3 s timeout); metrics inside sub-second callbacks may be up to 1 s old |
 | Fill and status notifications, batch callbacks, strategy shutdown hooks | `runtime/order_notify_test.go`, `runtime/live_hooks_test.go` | Execution-backed runtimes: asynchronous bounded notification queue (drop on overflow), batch firing after `core.DelayBatchMS`, `OnShutDown`/`OnStratExit` at shutdown; per-order `strat_perf` score updates run in `runtime/perf_update.go` (`runtime/perf_update_test.go`): bounded per-job ring of `max_od_num` closed orders, deduplicated by lot, seeded from archived rows on the Hub path only (`SharedOrderMgr` does not archive, so its ring starts empty after a restart), `strat_perfs.yml` dumped in live mode, inert when `strat_perf` is disabled |
-| Hub-facing facade for an embedded production time-series robot (the only facade; the former `execution.ts_facade` key was removed) | `execution/venue/hub_port_test.go`, `execution/venue/hub_error_observer_test.go`, `runtime/hub_port_parity_test.go`, `runtime/embedded_hub_facade_test.go`, `entry/ts_facade_test.go` | `HubOrderMgr` over an in-process `LocalHubPort` (same JSON round trip, error mapping and size limits as the socket) onto the robot's own `SharedAccount` through `EmbeddedHub`; used by every prod embedded time-series account with a custom `live_provider`; `ts_facade` is rejected at config load (`entry/ts_facade_test.go`) and `SharedOrderMgr` is no longer built for that path (`entry/ts_facade_default_test.go`); the first start without a journal imports the `__legacy_bridge` checkpoint once and leaves the legacy data untouched (`biz/hub_order_legacy_import.go`, `runtime/hub_legacy_migration_test.go`); `take_over_strat` is supported; journal `execution/robots/ts-local-<hash>.json` |
+| Hub-facing facade for an embedded production time-series robot (the only facade; the former `execution.ts_facade` key was removed) | `execution/venue/hub_port_test.go`, `execution/venue/hub_error_observer_test.go`, `runtime/hub_port_parity_test.go`, `runtime/embedded_hub_facade_test.go`, `entry/ts_facade_test.go` | `TSOrderMgr` over an in-process `LocalHubPort` (same JSON round trip, error mapping and size limits as the socket) onto the robot's own `SharedAccount` through `EmbeddedHub`; used by every prod embedded time-series account with a custom `live_provider`; `ts_facade` is rejected at config load (`entry/ts_facade_test.go`) and `SharedOrderMgr` is no longer built for that path (`entry/ts_facade_default_test.go`); the first start without a journal imports the `__legacy_bridge` checkpoint once and leaves the legacy data untouched (`biz/hub_order_legacy_import.go`, `runtime/hub_legacy_migration_test.go`); `take_over_strat` is supported; journal `execution/robots/ts-local-<hash>.json` |
 | Fatal-stop loss windows | `execution/venue/loss_stop_test.go`, `biz/ts_loss_stop_test.go` | Account-owned equity loss breaker (`LossStopPolicy`): realized results, fees, funding and floating losses count; durable pause shared by all robots; robot-side admission enforces it before a command is frozen. Measured on equity change, not on closed-order profit, so values differ from the legacy cron |
 
 ## Cutover safety
