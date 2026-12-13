@@ -160,7 +160,37 @@
 | W5-ENGINE | `Engine` 接口 + `RegisterEngine`，mixed 作为 Composite；research 默认进程内后端；opt 拆 `opt/metrics`、`opt/report` | ENT-4, ENT-10(续), ENT-7(续) | 已合并 | refactor/w5-engine 0cb213fa..；`Engine`+`RegisterEngine`，mixed=factor 宿主+TS 客体的 Composite，统一 live 驱动；research/dev 回测默认进程内（`sched.Executor`）；opt 拆 metrics/report/tools，报告输出由重构前写好的 golden 测试保证逐字节一致 |
 | W5-FLEDGER | `factor/backtest.Book` 并入 execution `Ledger` 接口（float64 快速实现 + 共用资金费/爆仓规则），指标统一到 `stats` | FAC-7 | 已合并 | refactor/w5-fledger …e5aef0b3；`execution.Ledger`：float64 `Sleeve`（因子回放，具体类型调用无接口分派）与 dnum `BookLedger`（仅对拍测试）共用资金费规则；因子 golden/opt/repro 逐位不变 |
 
-第 6 波：配置 2 层化（FND-8，单独进行，全仓消费方改动）。第 7 波：包拆分（ORM-3、EXE-1、DATA-4、BIZ-5、WEB-10）。
+## 第 1–5 波累计性能（串行交替 A/B，8 轮中位数，18c8f67 → 第 5 波合并后）
+
+全量测试（真实 TimescaleDB/QuestDB）96 个包通过。最大回退 +4.3%（TS 8 列热路径），另做第 4→5 波 10 轮 A/B：该项 −2.5%（最小值 431k vs 424k ns），判定为跨轮噪声（历次 −0.1%～+4.3%），在 5% 预算内。
+
+| benchmark | base ns/op | cand ns/op | Δ time | base allocs | cand allocs |
+|---|---:|---:|---:|---:|---:|
+| BenchmarkArchitectureHotPath/CS/columns-8/consumers-1 | 8,055,906 | 6,569,334 | -18.5% | 0 | 0 |
+| BenchmarkArchitectureHotPath/CS/columns-8/consumers-10 | 9,204,136 | 7,674,167 | -16.6% | 0 | 0 |
+| BenchmarkArchitectureHotPath/TS/columns-8/consumers-1 | 453,604 | 473,282 | +4.3% | 0 | 0 |
+| BenchmarkArchitectureHotPath/TS/columns-8/consumers-10 | 2,684,115 | 2,713,156 | +1.1% | 0 | 0 |
+| BenchmarkArchitectureHotPath/mixed/columns-8/consumers-1 | 8,439,823 | 6,686,740 | -20.8% | 0 | 0 |
+| BenchmarkArchitectureHotPath/mixed/columns-8/consumers-10 | 11,689,271 | 9,817,302 | -16.0% | 0 | 0 |
+| BenchmarkBacktestBaseline | 152,690,771 | 145,943,916 | -4.4% | 0 | 0 |
+| BenchmarkBookTrade | 248 | 234 | -5.4% | 0 | 0 |
+| BenchmarkClosedBarOpenOrders/cached/256 | 1,381 | 1,427 | +3.3% | 1 | 1 |
+| BenchmarkCoreSignalsReplay | 139,993,757 | 132,209,375 | -5.6% | 0 | 0 |
+| BenchmarkFeedNoFactors | 86,766 | 83,375 | -3.9% | 1,148 | 977 |
+| BenchmarkMomentumVolatility500Assets/consumers-1 | 2,226,004 | 1,464,304 | -34.2% | 0 | 0 |
+| BenchmarkMomentumVolatility500Assets/consumers-10 | 2,286,196 | 1,505,612 | -34.1% | 0 | 0 |
+| BenchmarkSessionMarket1m | 176,006,427 | 160,652,313 | -8.7% | 0 | 0 |
+| BenchmarkSessionMarketDaily | 58,465,360 | 54,745,666 | -6.4% | 0 | 0 |
+| BenchmarkStoreFill/MemoryStore | 35,665 | 33,070 | -7.3% | 550 | 326 |
+| BenchmarkStoreFill/SQLite | 391,120 | 378,438 | -3.2% | 1,061 | 1,182 |
+
+## 第 6 波（单独进行）
+
+| 任务 | 范围 | 条目 | 状态 | 分支/提交 |
+|---|---|---|---|---|
+| W6-CONFIG | 配置 `Raw → Spec` 两层（运行时持不可变 `*Spec`，删 `Config`/`Snapshot` 双视图与手写深拷贝）、结构体 tag 驱动校验/默认值/JSON Schema/文档、`biz.go` 拆分、引擎差异由 `Spec.Policies[i].Engine` 表达 | FND-8 | 进行中 | |
+
+第 7 波：包拆分（ORM-3、EXE-1、DATA-4、BIZ-5、WEB-10）与 `strat/engine` 物理迁出。
 
 ## 运维记录
 
