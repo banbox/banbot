@@ -1,13 +1,12 @@
 package examples
 
 import (
-	"github.com/banbox/banbot/strat/kit"
 	"math"
 
 	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/strat"
+	"github.com/banbox/banbot/strat/kit"
 	"github.com/banbox/banexg/log"
 	"go.uber.org/zap"
 )
@@ -69,14 +68,15 @@ func QualityStock(pol *config.RunPolicyConfig) *strat.TradeStrat {
 				closing := hasClose && toClose <= exitBefore
 
 				if x, ok := s.Exposure(); ok && x.Long.Sellable > 0 && (!good || closing) {
-					req := &strat.ExitReq{Tag: "quality_lost", Dirt: core.OdDirtLong}
+					tag := "quality_lost"
 					if closing {
-						req.Tag = "pre_close"
+						tag = "pre_close"
 					}
+					opts := []strat.Opt{strat.Tag(tag), strat.OnSide(strat.Long)}
 					if x.Long.Sellable < x.Long.Qty { // part of it is locked by T+N
-						req.Amount = x.Long.Sellable
+						opts = append(opts, strat.Amount(x.Long.Sellable))
 					}
-					_ = s.CloseOrders(req)
+					_ = s.Exit(opts...)
 					return
 				}
 				if !good || closing || st.triedToday || len(s.LongOrders) > 0 {
@@ -86,7 +86,7 @@ func QualityStock(pol *config.RunPolicyConfig) *strat.TradeStrat {
 					return
 				}
 				st.triedToday = true
-				_ = s.OpenOrder(&strat.EnterReq{Tag: "quality", LegalCost: stake})
+				_ = s.Enter(strat.Long, strat.Tag("quality"), strat.Notional(stake))
 			},
 			OnEvent: func(s *strat.StratJob, evt *strat.Event) {
 				st := stateOf(s)

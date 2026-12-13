@@ -2,9 +2,9 @@ package stratjs
 
 import (
 	"context"
+	_ "embed"
 	"errors"
 	"fmt"
-	"github.com/banbox/banbot/strat"
 	"math"
 	"strings"
 	"sync"
@@ -17,16 +17,14 @@ import (
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/script"
+	"github.com/banbox/banbot/strat"
 	ta "github.com/banbox/banta"
 )
 
-const dualMAScript = `const meta = {name:'dual_ma', slot:'strategy', capabilities:['trade'], timeframes:['1h'], warmup:30,
-  stateVersion:1, params:{fast:{default:5,min:2,max:30,int:true}, slow:{default:20,min:10,max:100,int:true}}};
-function onData(ctx){
-  const c = ctx.ta.cross(['sma', ctx.params.fast], ['sma', ctx.params.slow]);
-  if (c === 1) ctx.enter({side:'long', tag:'ma_up'});
-  else if (c === -1) ctx.exit({side:'long', tag:'ma_dn'});
-}`
+// dualMAScript is the documented example strategy (examples/ma_cross.js).
+//
+//go:embed examples/ma_cross.js
+var dualMAScript string
 
 type scriptTestEnv struct {
 	t     *testing.T

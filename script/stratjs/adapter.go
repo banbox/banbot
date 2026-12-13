@@ -3,7 +3,6 @@ package stratjs
 import (
 	"context"
 	"fmt"
-	"github.com/banbox/banbot/strat"
 	"hash/fnv"
 	"math"
 	"regexp"
@@ -15,6 +14,7 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/script"
+	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg/log"
 	ta "github.com/banbox/banta"
 	"go.uber.org/zap"

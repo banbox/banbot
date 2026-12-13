@@ -1,11 +1,11 @@
 package entry
 
 import (
-	"github.com/banbox/banbot/script/stratjs"
 	"testing"
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/script"
+	"github.com/banbox/banbot/script/stratjs"
 	"github.com/banbox/banbot/strat"
 )
 

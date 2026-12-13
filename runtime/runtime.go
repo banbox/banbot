@@ -11,13 +11,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/banbox/banbot/marketstate"
-	"github.com/banbox/banbot/rtenv"
-	"github.com/banbox/banbot/sched"
-	"github.com/banbox/banbot/series"
-
-	"github.com/banbox/bntp"
-
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
@@ -25,13 +18,18 @@ import (
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/exg"
+	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/rpc"
+	"github.com/banbox/banbot/rtenv"
+	"github.com/banbox/banbot/sched"
 	"github.com/banbox/banbot/script/stratjs"
+	"github.com/banbox/banbot/series"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/log"
+	"github.com/banbox/bntp"
 	"go.uber.org/zap"
 )
 

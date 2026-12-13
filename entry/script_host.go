@@ -3,7 +3,6 @@ package entry
 import (
 	"context"
 	"errors"
-	"github.com/banbox/banbot/script/stratjs"
 	"path/filepath"
 	"sync"
 	"sync/atomic"
@@ -14,6 +13,7 @@ import (
 	"github.com/banbox/banbot/notify"
 	"github.com/banbox/banbot/script"
 	"github.com/banbox/banbot/script/hosts"
+	"github.com/banbox/banbot/script/stratjs"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banbot/web/scriptmcp"
 	"go.uber.org/zap"

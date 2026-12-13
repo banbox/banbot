@@ -3,7 +3,6 @@ package strat
 import (
 	"errors"
 	"fmt"
-	jobperf "github.com/banbox/banbot/strat/perf"
 	"runtime"
 	"slices"
 	"strings"
@@ -12,6 +11,7 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm/ormo"
+	jobperf "github.com/banbox/banbot/strat/perf"
 	"github.com/banbox/banbot/textx"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"

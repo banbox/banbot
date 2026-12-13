@@ -1,5 +1,6 @@
 // Package examples holds the built-in example strategies (strategy group "examples"). They use only the
 // generic strategy API, so the same code runs on every market; the market is chosen in the configuration.
+// Each file is a minimal, runnable pattern and is exercised by a test (biz/examples_*_test.go, examples_test.go).
 package examples
 
 import (
@@ -13,8 +14,13 @@ import (
 
 func init() {
 	strat.AddStratGroup("examples", map[string]strat.FuncMakeStrat{
-		"ma_cross":      MACross,
-		"quality_stock": QualityStock,
+		"ma_cross":         MACross,
+		"quality_stock":    QualityStock,
+		"multi_tf":         MultiTF,
+		"session_breakout": SessionBreakout,
+		"rank_pick":        RankPick,
+		"ws_flow":          WsFlow,
+		"derived_spread":   DerivedSpread,
 	})
 }
 
@@ -50,19 +56,19 @@ func MACross(pol *config.RunPolicyConfig) *strat.TradeStrat {
 					return
 				}
 				if f < sl && len(s.LongOrders) > 0 {
-					_ = s.CloseOrders(&strat.ExitReq{Tag: "ma_down", Dirt: core.OdDirtLong})
+					_ = s.Exit(strat.OnSide(strat.Long), strat.Tag("ma_down"))
 				}
 				if f > sl && len(s.ShortOrders) > 0 {
-					_ = s.CloseOrders(&strat.ExitReq{Tag: "ma_up", Dirt: core.OdDirtShort})
+					_ = s.Exit(strat.OnSide(strat.Short), strat.Tag("ma_up"))
 				}
 				switch ta.Cross(fastMA, slowMA) {
 				case 1:
 					if len(s.LongOrders) == 0 {
-						_ = s.OpenOrder(&strat.EnterReq{Tag: "ma_up", LegalCost: stake})
+						_ = s.Enter(strat.Long, strat.Tag("ma_up"), strat.Notional(stake))
 					}
 				case -1:
 					if s.Rules().ShortAllowed && len(s.ShortOrders) == 0 {
-						_ = s.OpenOrder(&strat.EnterReq{Tag: "ma_down", Short: true, LegalCost: stake})
+						_ = s.Enter(strat.Short, strat.Tag("ma_down"), strat.Notional(stake))
 					}
 				}
 			},
