@@ -35,8 +35,12 @@ func (s *DevServer) openAPIDoc() []byte {
 
 // OpMounts lists the operation routes the dev server can serve, with a runtime that holds no data yet.
 // The OpenAPI document and the generated TypeScript types describe exactly these routes.
-func OpMounts() []op.Mount {
+func OpMounts() []op.Mount { return NewEmptyServer().apiMounts() }
+
+// NewEmptyServer composes a dev server over an empty runtime: it declares every route and tool but serves no
+// data. The route and tool declarations (OpenAPI, TypeScript, MCP tool list) are read from it.
+func NewEmptyServer() *DevServer {
 	return newDevServer(DevDeps{Data: &data.RuntimeDeps{
 		Env: &rtenv.Env{},
-	}}).apiMounts()
+	}})
 }

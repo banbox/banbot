@@ -89,7 +89,7 @@ func newMCPDoctorCommand() *cobra.Command {
 
 func checkMCPTools(ctx context.Context, session *protocol.ClientSession, research bool) (int, error) {
 	tools := make(map[string]bool)
-	declared := (&dev.DevServer{}).MCPRegistry()
+	declared := dev.NewEmptyServer().MCPRegistry()
 	for tool, err := range session.Tools(ctx, nil) {
 		if err != nil {
 			return 0, fmt.Errorf("MCP tools/list failed")
