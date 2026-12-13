@@ -82,8 +82,9 @@ func (p *plan) importRewriter() func(string) string {
 func (p *plan) rewriteGo() error {
 	rewrite := p.importRewriter()
 	changed, renamed := 0, 0
+	fileKey := p.fileKeyRewriter()
 	err := p.walkFiles([]string{".go"}, func(rel string, data []byte) error {
-		out := rewrite(string(data))
+		out := fileKey(rewrite(string(data)))
 		out, n, err := p.renameQualifiers(rel, out)
 		if err != nil {
 			return err
@@ -189,4 +190,16 @@ func identUsed(f *ast.File, name string) bool {
 		return !found
 	})
 	return found
+}
+
+// fileKeyRewriter rewrites allowlist keys of the form "<file>.go|<site>" that Go tests keep for moved files.
+func (p *plan) fileKeyRewriter() func(string) string {
+	re := regexp.MustCompile(`"` + p.pathAlt() + `((?:/[\w.-]+)*\.go)\|`)
+	return func(s string) string {
+		return re.ReplaceAllStringFunc(s, func(hit string) string {
+			sub := re.FindStringSubmatch(hit)
+			mapped, _ := p.mapPath(sub[1] + sub[2])
+			return `"` + mapped + `|`
+		})
+	}
 }
