@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/banbox/banbot/series"
+
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"
 	datalive "github.com/banbox/banbot/data/live"
@@ -28,7 +30,6 @@ import (
 	"github.com/banbox/banbot/live"
 	"github.com/banbox/banbot/orm"
 	runtimepkg "github.com/banbox/banbot/runtime"
-	"github.com/banbox/banbot/series"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
 )

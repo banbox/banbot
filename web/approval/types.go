@@ -3,7 +3,7 @@ package approval
 import (
 	"time"
 
-	"github.com/banbox/banbot/biz"
+	"github.com/banbox/banbot/control"
 )
 
 type DispatchLimits struct {
@@ -17,13 +17,13 @@ type DispatchLimits struct {
 }
 
 type Command struct {
-	OrderID      int64              `json:"order_id,omitempty"`
-	All          bool               `json:"all,omitempty"`
-	Enable       bool               `json:"enabled"`
-	DisableHours int                `json:"disable_hours,omitempty"`
-	Job          *biz.RemoteJobID   `json:"job,omitempty"`
-	Entry        *biz.RemoteEntry   `json:"entry,omitempty"`
-	Params       map[string]float64 `json:"params,omitempty"`
+	OrderID      int64                `json:"order_id,omitempty"`
+	All          bool                 `json:"all,omitempty"`
+	Enable       bool                 `json:"enabled"`
+	DisableHours int                  `json:"disable_hours,omitempty"`
+	Job          *control.RemoteJobID `json:"job,omitempty"`
+	Entry        *control.RemoteEntry `json:"entry,omitempty"`
+	Params       map[string]float64   `json:"params,omitempty"`
 }
 
 type Target struct {
@@ -44,11 +44,11 @@ type Preview struct {
 }
 
 type Result struct {
-	Submitted    bool                     `json:"submitted"`
-	CloseCount   int                      `json:"close_count"`
-	FailedCount  int                      `json:"failed_count"`
-	EntryUntilMS int64                    `json:"entry_until_ms,omitempty"`
-	Targets      []biz.RemoteCloseOutcome `json:"targets,omitempty"`
+	Submitted    bool                         `json:"submitted"`
+	CloseCount   int                          `json:"close_count"`
+	FailedCount  int                          `json:"failed_count"`
+	EntryUntilMS int64                        `json:"entry_until_ms,omitempty"`
+	Targets      []control.RemoteCloseOutcome `json:"targets,omitempty"`
 }
 
 type Record struct {
@@ -74,18 +74,18 @@ type Record struct {
 	Command        Command         `json:"command"`
 }
 
-func (r Record) RemoteCommand() biz.RemoteCommand {
+func (r Record) RemoteCommand() control.RemoteCommand {
 	c := r.Command
-	cmd := biz.RemoteCommand{Source: biz.RemoteSourceMCP, Action: r.Action, Account: r.Account, Principal: r.Applicant,
+	cmd := control.RemoteCommand{Source: control.RemoteSourceMCP, Action: r.Action, Account: r.Account, Principal: r.Applicant,
 		Actor: r.Actor, Idempotency: r.IdempotencyKey, OrderID: c.OrderID, All: c.All,
 		Enable: c.Enable, DisableHours: c.DisableHours, Params: c.Params}
 	switch r.Action {
 	case "close_all_orders":
-		cmd.Action = biz.RemoteActionCloseOrder
+		cmd.Action = control.RemoteActionCloseOrder
 	case "pause_entries", "resume_entries":
-		cmd.Action = biz.RemoteActionSetEntryPause
+		cmd.Action = control.RemoteActionSetEntryPause
 	case "enable_job", "disable_job":
-		cmd.Action = biz.RemoteActionSetJobEnabled
+		cmd.Action = control.RemoteActionSetJobEnabled
 	}
 	if c.Job != nil {
 		cmd.Job = *c.Job

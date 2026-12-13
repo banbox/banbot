@@ -11,7 +11,9 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/banbox/banbot/biz"
+	acct "github.com/banbox/banbot/biz/account"
+	"github.com/banbox/banbot/control"
+
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/notify"
@@ -24,11 +26,11 @@ import (
 type Remote interface {
 	CanOperate(account string) bool
 	EntryPauseUntil(account string) int64
-	MCPApprovalJobState(account string, id biz.RemoteJobID) (biz.RemoteJobControl, bool)
-	MCPApprovalEvidence(account, strategy, commandID string, orderID int64) (biz.RemoteApprovalEvidence, bool)
-	MCPApprovalOutcome(cmd biz.RemoteCommand) (*biz.RemoteCommandResult, bool)
-	MCPApprovalAudit(account string, ids []string) (map[string]biz.RemoteAuditRecord, error)
-	DispatchApprovedMCP(cmd biz.RemoteCommand, id string, closeIDs []int64, check, admit func() *errs.Error, boundary func(biz.RemoteMCPDispatchState) *errs.Error) (*biz.RemoteMCPResult, *errs.Error)
+	MCPApprovalJobState(account string, id control.RemoteJobID) (control.RemoteJobControl, bool)
+	MCPApprovalEvidence(account, strategy, commandID string, orderID int64) (acct.RemoteApprovalEvidence, bool)
+	MCPApprovalOutcome(cmd control.RemoteCommand) (*control.RemoteCommandResult, bool)
+	MCPApprovalAudit(account string, ids []string) (map[string]control.RemoteAuditRecord, error)
+	DispatchApprovedMCP(cmd control.RemoteCommand, id string, closeIDs []int64, check, admit func() *errs.Error, boundary func(control.RemoteMCPDispatchState) *errs.Error) (*control.RemoteMCPResult, *errs.Error)
 }
 
 // Ports are the runtime services the approval domain needs from its host.

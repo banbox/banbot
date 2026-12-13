@@ -1,18 +1,19 @@
 package entry
 
 import (
-	"github.com/banbox/banbot/script/stratjs"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/banbox/banbot/biz"
+	"github.com/banbox/banbot/control"
+	"github.com/banbox/banbot/script/stratjs"
+
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/script"
 )
 
 func TestScriptTradeAuthorizerUsesPreAuthGuard(t *testing.T) {
-	g, err := biz.OpenScriptPreAuthGuard(t.TempDir())
+	g, err := control.OpenScriptPreAuthGuard(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -25,7 +26,7 @@ func TestScriptTradeAuthorizerUsesPreAuthGuard(t *testing.T) {
 	if _, err := scriptTradeAuthorizer(req); err == nil || !strings.Contains(err.Error(), "no_rule") {
 		t.Fatalf("no rule must deny: %v", err)
 	}
-	if _, err := g.Create(biz.ScriptPreAuth{Script: "s", Hash: "h", Account: "acc", Symbols: []string{"BTC/USDT"}, MaxCost: 50,
+	if _, err := g.Create(control.ScriptPreAuth{Script: "s", Hash: "h", Account: "acc", Symbols: []string{"BTC/USDT"}, MaxCost: 50,
 		DailyMaxNotional: 60, DailyMaxCount: 2, ValidUntilMS: time.Now().Add(time.Hour).UnixMilli()}, "admin"); err != nil {
 		t.Fatal(err)
 	}

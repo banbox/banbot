@@ -7,13 +7,10 @@ banio: banServer  # mutated
 banio: tipRetryTimes  # map,mutated
 banio: tipRetryTimesLock  # mutated
 
-biz: adjMap  # map
-biz: hubSystemInfoKeys  # map
-biz: notificationTestBatch  # sync.Mutex,mutated
-biz: openSnapshotPool  # sync.Pool,mutated
-biz: registerConsistencyGobTypes  # sync.Once,mutated
-biz: remoteAuditFileMu  # sync.Mutex,mutated
-biz: runtimeDepsBindMu  # sync.Mutex,mutated
+biz/orders: hubSystemInfoKeys  # map
+
+biz/trader: openSnapshotPool  # sync.Pool,mutated
+biz/trader: runtimeDepsBindMu  # sync.Mutex,mutated
 
 calendar: kindBits  # map
 
@@ -27,6 +24,9 @@ config: systemProxyOnce  # sync.Once,mutated
 config: systemProxyURL  # mutated
 config: venueCredsCache  # map,mutated
 config: venueCredsLock  # sync.Mutex,mutated
+
+control: notificationTestBatch  # sync.Mutex,mutated
+control: remoteAuditFileMu  # sync.Mutex,mutated
 
 core: ExitCalls  # mutated
 core: OdTypeMap  # map
@@ -151,6 +151,9 @@ sysx: dockerStatus  # mutated
 sysx: fgprofRouteOnce  # sync.Once,mutated
 sysx: langCache  # mutated
 sysx: langCacheMu  # sync.Mutex,mutated
+
+tools/dataio: adjMap  # map
+tools/dataio: registerConsistencyGobTypes  # sync.Once,mutated
 
 web/agent: uiLiveRoutes  # map
 web/agent: uiResearchRoutes  # map

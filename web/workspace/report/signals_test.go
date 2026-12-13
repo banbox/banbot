@@ -6,7 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/banbox/banbot/biz"
+	"github.com/banbox/banbot/biz/orders"
+
 	"github.com/banbox/banbot/orm/ormu"
 )
 
@@ -18,7 +19,7 @@ func writeSignals(t *testing.T, l Layout, dir, contents string) {
 	if err := os.MkdirAll(path, 0755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(path, biz.BacktestSignalsFile), []byte(contents), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(path, orders.BacktestSignalsFile), []byte(contents), 0600); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -71,11 +72,11 @@ func TestSignalsRejectsReportSymlinkEscape(t *testing.T) {
 	l := Layout{BacktestDir: t.TempDir()}
 	task := &ormu.Task{Path: "symlink", Status: ormu.BtStatusDone}
 	writeSignals(t, l, task.Path, signalsHeader)
-	outside := filepath.Join(t.TempDir(), biz.BacktestSignalsFile)
+	outside := filepath.Join(t.TempDir(), orders.BacktestSignalsFile)
 	if err := os.WriteFile(outside, []byte(signalsHeader), 0600); err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(l.BacktestDir, task.Path, biz.BacktestSignalsFile)
+	path := filepath.Join(l.BacktestDir, task.Path, orders.BacktestSignalsFile)
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
 	}

@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/banbox/banbot/rtenv"
+
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
@@ -19,7 +21,6 @@ import (
 	datasource "github.com/banbox/banbot/data/source"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/web/base"
 	"github.com/banbox/banbot/web/dev"
 	"github.com/gofiber/fiber/v2"

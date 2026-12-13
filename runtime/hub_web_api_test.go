@@ -9,7 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/banbox/banbot/biz"
+	ords "github.com/banbox/banbot/biz/orders"
+
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/strat"
@@ -23,7 +24,7 @@ import (
 func TestHubRobotDashboardAPIUsesExecutionLedger(t *testing.T) {
 	f := newHubTSFixture(t, nil)
 	f.rt.Orders.BindTradesPath(filepath.Join(t.TempDir(), "orders.db"))
-	biz.EnsureTimeSeriesOrderTask(f.rt.BizDeps())
+	ords.EnsureTimeSeriesOrderTask(f.rt.BizDeps())
 	app := fiber.New()
 	weblive.RegisterBotAPI(app.Group("/api/bot"), f.rt.BizDeps())
 

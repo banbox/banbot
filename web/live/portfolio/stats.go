@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 
+	acct "github.com/banbox/banbot/biz/account"
+
 	"github.com/banbox/banbot/colls"
 	"github.com/banbox/banbot/stats"
 
@@ -16,7 +18,6 @@ import (
 	"github.com/banbox/banexg/log"
 	"go.uber.org/zap"
 
-	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/web/live/common"
@@ -40,8 +41,8 @@ func (h *Portfolio) StrategyVersions() map[string]int {
 }
 
 // syncWallet fetches the latest exchange balances into wallet. Unless force is set,
-// it only fetches when the last fetch is older than biz.WalletStaleMS.
-func (h *Portfolio) SyncWallet(wallet *biz.VenueBalances, force bool) error {
+// it only fetches when the last fetch is older than acct.WalletStaleMS.
+func (h *Portfolio) SyncWallet(wallet *acct.VenueBalances, force bool) error {
 	if h.Deps.Core == nil {
 		return errs.NewMsg(core.ErrBadConfig, "runtime core is required")
 	}
@@ -53,7 +54,7 @@ func (h *Portfolio) SyncWallet(wallet *biz.VenueBalances, force bool) error {
 		return exgErr
 	}
 	if !force {
-		if err := wallet.RefreshIfStaleWith(exchange, biz.WalletStaleMS); err != nil {
+		if err := wallet.RefreshIfStaleWith(exchange, acct.WalletStaleMS); err != nil {
 			return err
 		}
 		return nil
@@ -69,7 +70,7 @@ func (h *Portfolio) SyncWallet(wallet *biz.VenueBalances, force bool) error {
 
 // walletItems are the balance items of a real account: the venue's per-coin balance report (a simulated
 // account answers from its ledger instead, see walletBalance).
-func (h *Portfolio) walletItems(wallet *biz.VenueBalances) []map[string]interface{} {
+func (h *Portfolio) walletItems(wallet *acct.VenueBalances) []map[string]interface{} {
 	items := make([]map[string]interface{}, 0)
 	for coin, item := range wallet.Items {
 		total := item.Total(true)
@@ -202,7 +203,7 @@ func (h *Portfolio) statisticsCore(ctx context.Context, acc string) (*accountSta
 		return nil, err
 	}
 	_, _, backed, _ := h.ExecutionAccount(acc)
-	var wallets *biz.VenueBalances
+	var wallets *acct.VenueBalances
 	if !backed {
 		if h.UnboundAccount(acc) {
 			return nil, errs.NewMsg(core.ErrBadConfig, common.ErrNoAccountBinding)

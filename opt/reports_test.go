@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	acct "github.com/banbox/banbot/biz/account"
+
 	"github.com/banbox/banbot/opt/report"
 	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/stats"
@@ -37,7 +39,7 @@ func TestBTResultLoggerIsScopedToReportRuntime(t *testing.T) {
 		lastPlotMS: 3,
 		reportDeps: &ReportDeps{Core: core.NewStateWith(core.WithLogger(zap.New(secondCore)))},
 	}
-	wallets := &biz.VenueBalances{}
+	wallets := &acct.VenueBalances{}
 
 	first.logPlot(wallets, 1, 0, 0)
 	if got := firstLogs.Len(); got != 1 {

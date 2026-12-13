@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	ords "github.com/banbox/banbot/biz/orders"
+
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
@@ -82,15 +84,15 @@ func newHubTakeoverFixture(t *testing.T) *hubTakeoverFixture {
 
 // robot starts a Hub robot runtime + manager + bound job; takeover is the
 // robot's take_over_strat and strategy the strategy name of its job.
-func (f *hubTakeoverFixture) robot(t *testing.T, takeover, strategy string) (*Runtime, *biz.HubOrderMgr, *strat.StratJob) {
+func (f *hubTakeoverFixture) robot(t *testing.T, takeover, strategy string) (*Runtime, *ords.HubOrderMgr, *strat.StratJob) {
 	t.Helper()
 	rt, err := f.proc.NewRuntime(Options{Config: &config.Config{TakeOverStrat: takeover}, Mode: core.RunModeLive, Env: core.RunEnvDryRun, HubOrderBridge: f.bridge})
 	if err != nil {
 		t.Fatal(err)
 	}
 	rt.Orders.BindTradesPath(filepath.Join(t.TempDir(), "orders.db"))
-	biz.EnsureTimeSeriesOrderTask(rt.BizDeps())
-	manager, err := biz.NewHubOrderMgr(rt.BizDeps(), f.bridge, nil)
+	ords.EnsureTimeSeriesOrderTask(rt.BizDeps())
+	manager, err := ords.NewHubOrderMgr(rt.BizDeps(), f.bridge, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

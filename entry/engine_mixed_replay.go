@@ -1,6 +1,8 @@
 package entry
 
 import (
+	exacct "github.com/banbox/banbot/execution/account"
+
 	"context"
 	"errors"
 	"fmt"
@@ -10,14 +12,16 @@ import (
 	"slices"
 	"sort"
 
+	"github.com/banbox/banbot/execution/ledger"
+
+	ords "github.com/banbox/banbot/biz/orders"
+	trd "github.com/banbox/banbot/biz/trader"
+
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	datasource "github.com/banbox/banbot/data/source"
-	"github.com/banbox/banbot/execution/account"
-	accountpkg "github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/dnum"
-	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/backtest"
@@ -33,7 +37,7 @@ import (
 // mixedConsumer is one account's TS runtime, fed by the shared historical batches.
 type mixedConsumer struct {
 	task    *runtimepkg.Runtime
-	trader  biz.Trader
+	trader  trd.Trader
 	quotes  map[string]ledger.VisibleQuote
 	base    runner.Config
 	account string
@@ -140,7 +144,7 @@ func (rp *sharedReplay) assemble() error {
 			rp.p.SetScriptHost(scripts.host)
 		}
 	}
-	sinks, cleanup, err := runner.NewPaperSinksWithAccounts(rp.ctx, rp.configs, func(key ledger.AccountKey, opts account.SharedExecutionOptions) (*account.SharedAccountBorrow, error) {
+	sinks, cleanup, err := runner.NewPaperSinksWithAccounts(rp.ctx, rp.configs, func(key ledger.AccountKey, opts exacct.SharedExecutionOptions) (*exacct.SharedAccountBorrow, error) {
 		rp.accounts[key.Account] = replayAccount{key: key, opts: opts}
 		return rp.p.BorrowAccount(key, opts)
 	})
@@ -177,7 +181,7 @@ func (rp *sharedReplay) openTSOnlyAccounts() error {
 		if err != nil {
 			return err
 		}
-		paperSink, close, err := runner.NewPaperSinkWithAccount(rp.ctx, base, func(key ledger.AccountKey, opts accountpkg.SharedExecutionOptions) (*accountpkg.SharedAccountBorrow, error) {
+		paperSink, close, err := runner.NewPaperSinkWithAccount(rp.ctx, base, func(key ledger.AccountKey, opts exacct.SharedExecutionOptions) (*exacct.SharedAccountBorrow, error) {
 			rp.accounts[account] = replayAccount{key: key, opts: opts, base: base, seededStrategy: base.StrategyID}
 			return rp.p.BorrowAccount(key, opts)
 		})
@@ -360,7 +364,7 @@ func (rp *sharedReplay) assembleAccount(account string) (*mixedConsumer, error) 
 	if err := rp.loadTSJobs(rt, ac); err != nil {
 		return nil, err
 	}
-	trader, traderErr := biz.NewTrader(rt.BizDeps())
+	trader, traderErr := trd.NewTrader(rt.BizDeps())
 	if traderErr != nil {
 		return nil, traderErr
 	}
@@ -430,11 +434,11 @@ func (rp *sharedReplay) loadTSJobs(rt *runtimepkg.Runtime, ac *mixedAccountAssem
 		return err
 	}
 	biz.InitFakeWallets(rt.BizDeps())
-	biz.InitSharedOrderMgr(rt.BizDeps(), nil)
+	ords.InitSharedOrderMgr(rt.BizDeps(), nil)
 	if _, _, err := rt.Strategies.LoadJobs(instruments, scores, rt.Orders); err != nil {
 		return err
 	}
-	manager, ok := biz.GetOdMgr(rt.Trading, ac.account).(*biz.SharedOrderMgr)
+	manager, ok := biz.GetOdMgr(rt.Trading, ac.account).(*ords.SharedOrderMgr)
 	if !ok {
 		return errors.New("mixed replay: shared TS order manager is required")
 	}
@@ -564,7 +568,7 @@ func (rp *sharedReplay) observeConsumers(selected []mixedConsumer) func(context.
 			if err := consumer.trader.FlushDerived(batch.AtMS, false); err != nil {
 				return err
 			}
-			biz.TryFireBatches(consumer.trader.RuntimeDependencies(), consumer.task.Batch, batch.AtMS+1, false)
+			trd.TryFireBatches(consumer.trader.RuntimeDependencies(), consumer.task.Batch, batch.AtMS+1, false)
 		}
 		return nil
 	}

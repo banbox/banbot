@@ -4,7 +4,8 @@ import (
 	"context"
 	"strings"
 
-	"github.com/banbox/banbot/biz"
+	ctl "github.com/banbox/banbot/control"
+
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/web/mcp"
 	"github.com/banbox/banbot/web/op"
@@ -20,19 +21,19 @@ type remoteOpIn struct {
 
 type forceEnterReq struct {
 	remoteOpIn
-	biz.RemoteJobID
-	biz.RemoteEntry
+	ctl.RemoteJobID
+	ctl.RemoteEntry
 }
 
 type jobParamsReq struct {
 	remoteOpIn
-	biz.RemoteJobID
+	ctl.RemoteJobID
 	Params map[string]*float64 `json:"params"`
 }
 
 type jobEnabledReq struct {
 	remoteOpIn
-	biz.RemoteJobID
+	ctl.RemoteJobID
 	Enabled *bool `json:"enabled" validate:"required"`
 }
 
@@ -61,7 +62,7 @@ func (a adminOnly) Call(ctx context.Context, decode func(any) error) (any, error
 }
 
 // runRemote runs one remote control action of the caller's account through the command service.
-func (h *Orders) runRemote(ctx context.Context, in remoteOpIn, cmd biz.RemoteCommand) (remoteResult, error) {
+func (h *Orders) runRemote(ctx context.Context, in remoteOpIn, cmd ctl.RemoteCommand) (remoteResult, error) {
 	p, err := op.RequireAccount(ctx)
 	if err != nil {
 		return remoteResult{}, err
@@ -78,7 +79,7 @@ func (h *Orders) runRemote(ctx context.Context, in remoteOpIn, cmd biz.RemoteCom
 		actor = p.IP
 	}
 	// the request buffer is pooled while the command outlives the request
-	cmd.Source, cmd.Actor, cmd.Account = biz.RemoteSourceWeb, strings.Clone(actor), strings.Clone(p.Account)
+	cmd.Source, cmd.Actor, cmd.Account = ctl.RemoteSourceWeb, strings.Clone(actor), strings.Clone(p.Account)
 	cmd.Idempotency, cmd.Confirmed = strings.Clone(key), in.Confirm
 	res, rerr := h.Remote.Run(cmd)
 	if rerr != nil {
@@ -101,7 +102,7 @@ func (h *Orders) remoteControlOps() []op.Op {
 		adminOnly{op.Operation[*Orders, forceEnterReq, remoteResult]{
 			Meta: meta("remote_force_enter", "Submit a manual entry through an active strategy task", "/force_enter", op.Trade),
 			Handle: func(ctx context.Context, h *Orders, in forceEnterReq) (remoteResult, error) {
-				return h.runRemote(ctx, in.remoteOpIn, biz.RemoteCommand{Action: biz.RemoteActionForceEnter, Job: in.RemoteJobID, Entry: in.RemoteEntry})
+				return h.runRemote(ctx, in.remoteOpIn, ctl.RemoteCommand{Action: ctl.RemoteActionForceEnter, Job: in.RemoteJobID, Entry: in.RemoteEntry})
 			}}.Bind(h)},
 		adminOnly{op.Operation[*Orders, jobParamsReq, remoteResult]{
 			Meta: meta("remote_set_job_params", "Set declared numeric parameters on one active strategy task", "/set_job_params", op.Trade),
@@ -113,17 +114,17 @@ func (h *Orders) remoteControlOps() []op.Op {
 					}
 					params[name] = *value
 				}
-				return h.runRemote(ctx, in.remoteOpIn, biz.RemoteCommand{Action: biz.RemoteActionSetJobParams, Job: in.RemoteJobID, Params: params})
+				return h.runRemote(ctx, in.remoteOpIn, ctl.RemoteCommand{Action: ctl.RemoteActionSetJobParams, Job: in.RemoteJobID, Params: params})
 			}}.Bind(h)},
 		adminOnly{op.Operation[*Orders, jobEnabledReq, remoteResult]{
 			Meta: meta("remote_set_job_enabled", "Pause or resume new entries for a strategy task", "/set_job_enabled", op.Operate),
 			Handle: func(ctx context.Context, h *Orders, in jobEnabledReq) (remoteResult, error) {
-				return h.runRemote(ctx, in.remoteOpIn, biz.RemoteCommand{Action: biz.RemoteActionSetJobEnabled, Job: in.RemoteJobID, Enable: *in.Enabled})
+				return h.runRemote(ctx, in.remoteOpIn, ctl.RemoteCommand{Action: ctl.RemoteActionSetJobEnabled, Job: in.RemoteJobID, Enable: *in.Enabled})
 			}}.Bind(h)},
 		adminOnly{op.Operation[*Orders, entryPauseReq, remoteResult]{
 			Meta: meta("remote_set_entry_pause", "Resume new entries or pause them for a number of hours", "/set_entry_pause", op.Operate),
 			Handle: func(ctx context.Context, h *Orders, in entryPauseReq) (remoteResult, error) {
-				return h.runRemote(ctx, in.remoteOpIn, biz.RemoteCommand{Action: biz.RemoteActionSetEntryPause, Enable: *in.Enabled, DisableHours: in.DisableHours})
+				return h.runRemote(ctx, in.remoteOpIn, ctl.RemoteCommand{Action: ctl.RemoteActionSetEntryPause, Enable: *in.Enabled, DisableHours: in.DisableHours})
 			}}.Bind(h)},
 	}
 }

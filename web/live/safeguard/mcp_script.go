@@ -3,6 +3,8 @@ package safeguard
 import (
 	"context"
 
+	"github.com/banbox/banbot/control"
+
 	"github.com/banbox/banbot/web/live/access"
 	"github.com/banbox/banbot/web/mcp"
 	"github.com/banbox/banbot/web/scriptmcp"
@@ -48,7 +50,7 @@ func (h *Safeguard) ScriptEnv() *scriptmcp.Env {
 		return ""
 	}
 	env.PreAuth = func(account, name, hash string) ([]string, string) {
-		g := h.Deps.Trading.ScriptPreAuth()
+		g := control.ScriptPreAuthOf(h.Deps.Trading)
 		if g == nil || account == "" || g.Paused() != "" {
 			return nil, ""
 		}

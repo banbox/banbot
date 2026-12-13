@@ -251,7 +251,7 @@ QuestDB WAL writes are asynchronously visible. Wait for expected rows/ranges bef
 
 Return `s.DeriveSub("1h", "BTC-ETH")` from `OnDataSubs` and read `d.Float64("value")` or `d.Series("value")` in the `DataRoleDerived` branch of `OnData`. The runtime subscribes to and aligns the closed K-lines, then shares evaluation across jobs.
 
-`strat.NewDeriveSub(&derive.Spec{...})` supports named outputs, rolling functions, and synthetic OHLC. With OHLC enabled, use `d.BarEnv()` for indicators. The synthetic high and low approximate the range. Missing legs are forward-filled by default with a count in `d.Int64("stale")`. Select `derive.FillSkip` to drop incomplete bars. Call `biz.ProcessJobOrders(s)` explicitly for order requests from this callback.
+`strat.NewDeriveSub(&derive.Spec{...})` supports named outputs, rolling functions, and synthetic OHLC. With OHLC enabled, use `d.BarEnv()` for indicators. The synthetic high and low approximate the range. Missing legs are forward-filled by default with a count in `d.Int64("stale")`. Select `derive.FillSkip` to drop incomplete bars. Call `orders.ProcessJobOrders(s)` explicitly for order requests from this callback.
 
 ## Fundamentals: Financial Statements and Valuation
 

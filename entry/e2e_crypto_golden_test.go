@@ -1,7 +1,7 @@
 package entry
 
 // Scenario (a): crypto spot and linear perpetuals, regression against the golden files of biz.TestBacktestCryptoGolden
-// (biz/testdata/bt_baseline, never modified). The workload (six symbols, 4000 15m bars, four strategies, delist and
+// (biz/trader/testdata/bt_baseline, never modified). The workload (six symbols, 4000 15m bars, four strategies, delist and
 // data-gap symbols) is the one of biz/bt_baseline_test.go, but the bars live in a real database and the run goes
 // through runExplicitBackTest: venue sessions (real binance adapter on a market snapshot), instrument master and bars read
 // from the database, feeder, strategies, order manager, ledger, report. The golden orders must come out of that
@@ -326,7 +326,7 @@ type glVariant struct {
 	syms   []string
 	dirt   string
 	lever  float64
-	golden string // prefix of biz/testdata/bt_baseline files ("" = the linear baseline files)
+	golden string // prefix of biz/trader/testdata/bt_baseline files ("" = the linear baseline files)
 }
 
 var glVariants = []glVariant{
@@ -354,7 +354,7 @@ func glMarketOf(symbol, marketType string) *banexg.Market {
 
 func glReadGolden(t *testing.T, name string) string {
 	t.Helper()
-	path := filepath.Join("..", "biz", "testdata", "bt_baseline", name)
+	path := filepath.Join("..", "biz", "trader", "testdata", "bt_baseline", name)
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatalf("golden %s: %v", name, err)

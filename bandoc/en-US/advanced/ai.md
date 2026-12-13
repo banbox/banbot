@@ -8,6 +8,8 @@ Banbot exposes a gRPC data service:
 bot tool data-server --config strategy.yml
 ```
 
+The service listens on `:6789` and accepts messages up to 100 MiB by default; use `--listen host:port` and `--max-msg-mb N` to change them.
+
 Define features in the Go strategy project, fetch them from a Python or other client and train a model. Deploy a prediction service, then have the Go strategy prepare features, call the model and generate trading intents. Your application supplies features, training, model serving and trading logic. See the example strategy project's `rpc_ai` directory for a reference.
 
 Keep field definitions, warmup, missing values and data availability rules consistent between historical training and online inference. See [Custom time-series data](../guide/custom_data.md).

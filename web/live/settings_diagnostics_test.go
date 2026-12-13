@@ -8,7 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/banbox/banbot/biz"
+	"github.com/banbox/banbot/control"
+
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/rpc"
 	"github.com/banbox/banbot/web/live/access"
@@ -156,9 +157,9 @@ func TestSettingsNotificationTestDispatch(t *testing.T) {
 		}
 	}
 	configEditTestRequest(t, app, fiber.MethodPost, endpoint, "acc", admin, `{"idempotency_key":"another-key"}`, 429)
-	records := configEditTestRequest(t, app, fiber.MethodGet, "/api/bot/remote_audit?action="+biz.RemoteActionTestNotifications, "acc", admin, "", 200)
+	records := configEditTestRequest(t, app, fiber.MethodGet, "/api/bot/remote_audit?action="+control.RemoteActionTestNotifications, "acc", admin, "", 200)
 	var audit struct {
-		Records []biz.RemoteAuditRecord `json:"records"`
+		Records []control.RemoteAuditRecord `json:"records"`
 	}
 	if strings.Contains(string(records), "private") || strings.Contains(string(records), "test-key-one") ||
 		json.Unmarshal(records, &audit) != nil || len(audit.Records) != 3 {
@@ -167,7 +168,7 @@ func TestSettingsNotificationTestDispatch(t *testing.T) {
 	for i, status := range []string{"rate_limited", "idempotent", "ok"} {
 		record := audit.Records[i]
 		if record.Status != status || record.Account != "acc" || record.Actor != "admin" ||
-			record.Action != biz.RemoteActionTestNotifications || record.Source != biz.RemoteSourceWeb ||
+			record.Action != control.RemoteActionTestNotifications || record.Source != control.RemoteSourceWeb ||
 			(i > 0 && (record.NotificationSkipped != 2 || record.NotificationFailed != 1)) {
 			t.Fatalf("unexpected audit item: %+v", record)
 		}

@@ -2,9 +2,12 @@ package runtime
 
 import (
 	"errors"
-	"github.com/banbox/banbot/series"
 	"maps"
 	"slices"
+
+	"github.com/banbox/banbot/biz/orders"
+	trd "github.com/banbox/banbot/biz/trader"
+	"github.com/banbox/banbot/series"
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/orm"
@@ -123,21 +126,21 @@ func (r *Runtime) BindFactorLegacyJobs(jobs []*strat.StratJob, subs []*series.Da
 	for key, jobs := range infos {
 		r.Strategies.SetInfoJobMap(r.defaultAccount, key, slices.Collect(maps.Values(jobs))...)
 	}
-	biz.EnsureTimeSeriesOrderTask(r.BizDeps())
+	orders.EnsureTimeSeriesOrderTask(r.BizDeps())
 	// Fill notifications (rpc_channels) for execution-backed robots; the callback
 	// only enqueues, see Runtime.OrderNotifyCallback.
-	biz.InitBridgeOrderMgr(r.BizDeps(), r.OrderNotifyCallback())
+	orders.InitBridgeOrderMgr(r.BizDeps(), r.OrderNotifyCallback())
 	manager, ok := biz.GetOdMgr(r.Trading, r.defaultAccount).(interface{ BindJobs([]*strat.StratJob) error })
 	if !ok {
 		return errors.New("runtime: legacy shared facade unavailable")
 	}
-	if remote, ok := manager.(*biz.HubOrderMgr); ok && r.factorLegacyTrader == nil {
+	if remote, ok := manager.(*orders.HubOrderMgr); ok && r.factorLegacyTrader == nil {
 		r.OnCloseWait(func() { _ = remote.CleanUp() })
 	}
 	if err := manager.BindJobs(jobs); err != nil {
 		return err
 	}
-	trader, err := biz.NewTrader(r.BizDeps())
+	trader, err := trd.NewTrader(r.BizDeps())
 	if err != nil {
 		return err
 	}

@@ -1,6 +1,8 @@
 package entry
 
 import (
+	exacct "github.com/banbox/banbot/execution/account"
+
 	"context"
 	"encoding/json"
 	"errors"
@@ -13,10 +15,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/banbox/banbot/biz/orders"
+
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"
 	datasource "github.com/banbox/banbot/data/source"
-	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/hub"
 	"github.com/banbox/banbot/execution/ledger"
@@ -209,13 +212,13 @@ func (s *explicitEntrySession) assembleFactorLive(ctx context.Context, snapshot 
 		return nil, err
 	}
 	// One reuse window shared by the bridge quote and the account quote source.
-	asm.observe = account.ReuseRecentQuotes(asm.adapter.Observe, account.EmbeddedQuoteReuse)
+	asm.observe = exacct.ReuseRecentQuotes(asm.adapter.Observe, exacct.EmbeddedQuoteReuse)
 	catalog, err := bindingCatalog(binding)
 	if err != nil {
 		return nil, err
 	}
 	asm.cfg = s.liveAccountConfig(snapshot, plan.c.AccountID)
-	opts := account.SharedExecutionOptions{StorePath: e.StorePath, SenderLeaseDir: e.SenderLeaseDir, Adapter: asm.adapter, AuthoritativeSnapshot: true, Instruments: ruleBoundUnits(plan.units), SubmitGuard: biz.SubmitGuardOf(asm.cfg)}
+	opts := exacct.SharedExecutionOptions{StorePath: e.StorePath, SenderLeaseDir: e.SenderLeaseDir, Adapter: asm.adapter, AuthoritativeSnapshot: true, Instruments: ruleBoundUnits(plan.units), SubmitGuard: orders.SubmitGuardOf(asm.cfg)}
 	if binding.Legacy != nil {
 		if asm.bridge, err = asm.legacyBridge(binding, plan); err != nil {
 			return nil, err
@@ -229,7 +232,7 @@ func (s *explicitEntrySession) assembleFactorLive(ctx context.Context, snapshot 
 	if asm.bridge == nil {
 		return asm, nil
 	}
-	// The time-series part of a mixed account trades through biz.HubOrderMgr
+	// The time-series part of a mixed account trades through orders.HubOrderMgr
 	// over an in-process Hub port onto this very account (SharedOrderMgr is
 	// backtest-only). The factor runner keeps using the borrowed account
 	// directly, with strategy IDs distinct from the bridge's.
@@ -359,7 +362,7 @@ func (p *factorLivePlan) capital() (map[ledger.StrategyID]dnum.Dec, error) {
 }
 
 // newEmbeddedFactorEngines builds one live engine per strategy over the account's shared execution.
-func newEmbeddedFactorEngines(rt *runtimepkg.Runtime, account *account.SharedAccountBorrow, plan *factorLivePlan, binding *FactorLiveBinding, out io.Writer) (*factorEngines, error) {
+func newEmbeddedFactorEngines(rt *runtimepkg.Runtime, account *exacct.SharedAccountBorrow, plan *factorLivePlan, binding *FactorLiveBinding, out io.Writer) (*factorEngines, error) {
 	group := runner.NewComputationGroup()
 	f := &factorEngines{configs: slices.Clone(plan.configs)}
 	writer := &factorLiveWriter{Writer: out}
@@ -383,7 +386,7 @@ func newEmbeddedFactorEngines(rt *runtimepkg.Runtime, account *account.SharedAcc
 }
 
 // newEmbeddedFactorSink is the account sink of one strategy.
-func newEmbeddedFactorSink(rt *runtimepkg.Runtime, account *account.SharedAccountBorrow, plan *factorLivePlan, binding *FactorLiveBinding, cfg runner.Config) (*runner.AccountSink, error) {
+func newEmbeddedFactorSink(rt *runtimepkg.Runtime, account *exacct.SharedAccountBorrow, plan *factorLivePlan, binding *FactorLiveBinding, cfg runner.Config) (*runner.AccountSink, error) {
 	e := cfg.Execution
 	sink := &runner.AccountSink{Account: account, AccountID: cfg.AccountID, StrategyID: cfg.StrategyID, Currency: cfg.Manifest.Currency, Instruments: e.Instruments, Clock: rt.Clock.TimeMS, AuthoritativeFunding: true,
 		VisibleQuote: func(ctx context.Context, instrument string, _ int64) (ledger.VisibleQuote, error) {
@@ -462,7 +465,7 @@ func runEmbeddedFactorEngines(ctx context.Context, launcher *Launcher, handle *L
 	case <-runtimeDone:
 		// A failed HubOrderMgr stops the runtime; the account is frozen.
 		result = hubRobotRuntimeError(rt, plan.c.AccountID)
-		if manager, ok := biz.GetOdMgr(rt.Trading, plan.c.AccountID).(*biz.HubOrderMgr); ok && manager.LastError() != nil {
+		if manager, ok := biz.GetOdMgr(rt.Trading, plan.c.AccountID).(*orders.HubOrderMgr); ok && manager.LastError() != nil {
 			result = errors.Join(result, account.FreezeFailure("time-series-hub-facade-error", rt.Clock.TimeMS()))
 		}
 	case <-ctx.Done():

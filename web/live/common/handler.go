@@ -3,6 +3,8 @@ package common
 import (
 	"sync"
 
+	"github.com/banbox/banbot/control"
+
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/web/approval"
 	"github.com/banbox/banbot/web/connect"
@@ -14,7 +16,7 @@ import (
 type Core struct {
 	Deps           *biz.RuntimeDeps
 	GatewayRead    bool
-	Remote         *biz.RemoteCommandService
+	Remote         *control.RemoteCommandService
 	StrategyStatus strategyStatusTracker
 	Lifecycle      DashboardLifecycle
 	Approvals      *approval.Service
