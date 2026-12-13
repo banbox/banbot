@@ -91,41 +91,12 @@ func hashJSON(v any) (string, error) {
 	return hex.EncodeToString(sum[:]), nil
 }
 func BuildManifest(spec ManifestSpec) (*Manifest, error) {
-	if err := spec.Portfolio.ValidatePolicy(); err != nil {
+	if err := validateManifestSpec(spec); err != nil {
 		return nil, err
 	}
-	legacyBuilder := spec.Portfolio.EffectivePolicy() == "" || spec.Portfolio.Builder == "top-bottom-k-v1"
-	if spec.Currency == "" || spec.CodeRevision == "" || spec.FactorPlanHash == "" || spec.UniverseVersion == "" || spec.VisibilityPolicy == "" || spec.ExecutionMode == "" || spec.LatencyAssumption == "" || (legacyBuilder && spec.Portfolio.K <= 0 && spec.Portfolio.Builder == "") || spec.Costs.FundingPolicy == "" {
-		return nil, errors.New("research: incomplete reproducibility manifest")
-	}
-	if len(spec.Labels) == 0 && (spec.ExecutionMode == "research" || IsHistoryMethod(spec.Combo.Method)) {
-		return nil, errors.New("research: research and history-IC manifests require labels")
-	}
-	if spec.Portfolio.LongNotional < 0 || spec.Portfolio.ShortNotional < 0 || (legacyBuilder && spec.Portfolio.LongNotional+spec.Portfolio.ShortNotional <= 0 && spec.Portfolio.Builder == "") || !stats.IsFinite(spec.Portfolio.LongNotional+spec.Portfolio.ShortNotional) {
-		return nil, errors.New("research: invalid portfolio notional fractions")
-	}
-	if spec.Costs.FeeRate < 0 || spec.Costs.SlippageRate < 0 {
-		return nil, errors.New("research: negative cost rate")
-	}
-	for _, label := range spec.Labels {
-		if err := validateLabelSpec(label); err != nil {
-			return nil, err
-		}
-	}
-	spec = CloneManifestSpec(spec)
-	sort.Strings(spec.Combo.Columns)
-	spec.Combo.Columns = slices.Compact(spec.Combo.Columns)
-	sort.Slice(spec.Labels, func(i, j int) bool { return spec.Labels[i].Name < spec.Labels[j].Name })
-	sort.Slice(spec.Snapshots, func(i, j int) bool { return spec.Snapshots[i].ID < spec.Snapshots[j].ID })
-	for i, ref := range spec.Snapshots {
-		if ref.ID == "" || ref.ContentDigest == "" || len(ref.Schemas) == 0 || len(ref.SourceVersions) == 0 || (i > 0 && spec.Snapshots[i-1].ID == ref.ID) {
-			return nil, errors.New("research: invalid snapshot lineage")
-		}
-	}
-	for i, label := range spec.Labels {
-		if i > 0 && spec.Labels[i-1].Name == label.Name {
-			return nil, errors.New("research: duplicate manifest label")
-		}
+	spec, err := canonicalManifestSpec(spec)
+	if err != nil {
+		return nil, err
 	}
 	// The definition is mode-independent; execution assumptions, snapshot
 	// lineage and the realized universe belong only to the run manifest.
@@ -155,6 +126,53 @@ func BuildManifest(spec ManifestSpec) (*Manifest, error) {
 		}
 	}
 	return m, nil
+}
+
+// validateManifestSpec checks completeness, portfolio/cost bounds and label specs.
+func validateManifestSpec(spec ManifestSpec) error {
+	if err := spec.Portfolio.ValidatePolicy(); err != nil {
+		return err
+	}
+	legacyBuilder := spec.Portfolio.EffectivePolicy() == "" || spec.Portfolio.Builder == "top-bottom-k-v1"
+	if spec.Currency == "" || spec.CodeRevision == "" || spec.FactorPlanHash == "" || spec.UniverseVersion == "" || spec.VisibilityPolicy == "" || spec.ExecutionMode == "" || spec.LatencyAssumption == "" || (legacyBuilder && spec.Portfolio.K <= 0 && spec.Portfolio.Builder == "") || spec.Costs.FundingPolicy == "" {
+		return errors.New("research: incomplete reproducibility manifest")
+	}
+	if len(spec.Labels) == 0 && (spec.ExecutionMode == "research" || IsHistoryMethod(spec.Combo.Method)) {
+		return errors.New("research: research and history-IC manifests require labels")
+	}
+	if spec.Portfolio.LongNotional < 0 || spec.Portfolio.ShortNotional < 0 || (legacyBuilder && spec.Portfolio.LongNotional+spec.Portfolio.ShortNotional <= 0 && spec.Portfolio.Builder == "") || !stats.IsFinite(spec.Portfolio.LongNotional+spec.Portfolio.ShortNotional) {
+		return errors.New("research: invalid portfolio notional fractions")
+	}
+	if spec.Costs.FeeRate < 0 || spec.Costs.SlippageRate < 0 {
+		return errors.New("research: negative cost rate")
+	}
+	for _, label := range spec.Labels {
+		if err := validateLabelSpec(label); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// canonicalManifestSpec clones the spec, sorts/deduplicates columns, labels and
+// snapshots, and rejects duplicate or incomplete lineage.
+func canonicalManifestSpec(spec ManifestSpec) (ManifestSpec, error) {
+	spec = CloneManifestSpec(spec)
+	sort.Strings(spec.Combo.Columns)
+	spec.Combo.Columns = slices.Compact(spec.Combo.Columns)
+	sort.Slice(spec.Labels, func(i, j int) bool { return spec.Labels[i].Name < spec.Labels[j].Name })
+	sort.Slice(spec.Snapshots, func(i, j int) bool { return spec.Snapshots[i].ID < spec.Snapshots[j].ID })
+	for i, ref := range spec.Snapshots {
+		if ref.ID == "" || ref.ContentDigest == "" || len(ref.Schemas) == 0 || len(ref.SourceVersions) == 0 || (i > 0 && spec.Snapshots[i-1].ID == ref.ID) {
+			return ManifestSpec{}, errors.New("research: invalid snapshot lineage")
+		}
+	}
+	for i, label := range spec.Labels {
+		if i > 0 && spec.Labels[i-1].Name == label.Name {
+			return ManifestSpec{}, errors.New("research: duplicate manifest label")
+		}
+	}
+	return spec, nil
 }
 func (m *Manifest) ID() string                           { return m.id }
 func (m *Manifest) StrategyHash() string                 { return m.strategyHash }
