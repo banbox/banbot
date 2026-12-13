@@ -62,7 +62,7 @@ func (q *Queries) insLocks() *insKlineLocks {
 	if q.storage == nil {
 		return &insKlineLocks{}
 	}
-	return &q.storage.insLocks
+	return Attached[insKlineLocks](q.storage)
 }
 
 func insKlineLockKey(sid int32, timeframe string) string {

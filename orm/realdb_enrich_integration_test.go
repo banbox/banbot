@@ -58,7 +58,7 @@ func realDBBarEnrichGap(t *testing.T, storage *Storage) {
 	quest := storage.IsQuestDB()
 	var enrichWarnings []string
 	warnings := &enrichWarnings
-	storage.opts.Hooks.WarnBarEnrich = func(msg string, _ ...zap.Field) { enrichWarnings = append(enrichWarnings, msg) }
+	Attached[barEnrichHooks](storage).Warn = func(msg string, _ ...zap.Field) { enrichWarnings = append(enrichWarnings, msg) }
 
 	const tz = "Asia/Shanghai"
 	at := func(text string) int64 { return testCalMS(t, tz, text) }

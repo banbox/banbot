@@ -265,7 +265,7 @@ func (q *Queries) AppendAdjFactors(ctx context.Context, sid int32, points []AdjP
 			return nil, errs.NewMsg(core.ErrBadConfig, "append adjustment factors: sid %d: invalid or repeated point start_ms=%d factor=%v", sid, p.StartMS, p.Factor)
 		}
 	}
-	defer q.storage.lockAdjustWriter(q.backend().Table(adjFactorSpec), sid)()
+	defer lockAdjustWriter(q.storage, q.backend().Table(adjFactorSpec), sid)()
 	// The line is re-read by the next reader also when nothing is written: a retry after a visibility timeout
 	// writes nothing, and only now knows that the rows of the first attempt are readable.
 	defer q.noteFactorWrite(sid)

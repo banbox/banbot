@@ -202,9 +202,15 @@ func confirmBarEnrichGapQuest(ctx context.Context, q *Queries, sid int32, timeFr
 	return nil
 }
 
-// warnBarEnrich logs an enrichment problem (StorageHooks.WarnBarEnrich replaces it in tests).
-func (s *Storage) warnBarEnrich(msg string, fields ...zap.Field) {
-	if hook := s.hooks().WarnBarEnrich; hook != nil {
+// barEnrichHooks are the test seams of the bar enrichment.
+type barEnrichHooks struct {
+	// Warn replaces the log of an enrichment problem.
+	Warn func(msg string, fields ...zap.Field)
+}
+
+// warnBarEnrich logs an enrichment problem (barEnrichHooks.Warn replaces it in tests).
+func warnBarEnrich(s *Storage, msg string, fields ...zap.Field) {
+	if hook := Attached[barEnrichHooks](s).Warn; hook != nil {
 		hook(msg, fields...)
 		return
 	}
@@ -242,7 +248,7 @@ func (b *barBatchEnricher) rows(batch []*banexg.Kline) ([]*DataSeries, *errs.Err
 	kinds := b.enricher.FailedKinds()
 	if !b.warned {
 		b.warned = true
-		b.storage.warnBarEnrich("bar enrichment fail, bars are stored without it and retried by the next download",
+		warnBarEnrich(b.storage, "bar enrichment fail, bars are stored without it and retried by the next download",
 			zap.String("symbol", b.exs.Symbol), zap.Int32("sid", b.exs.ID), zap.String("tf", b.timeFrame),
 			zap.Strings("kinds", kinds), zap.String("err", enrichErr.Short()))
 	}
@@ -356,7 +362,7 @@ func (q *Queries) confirmBarEnrichGapsQuest(ctx context.Context, b *barBatchEnri
 	for kind, hull := range b.recorded {
 		// Batches in between may have been enriched: only the first recorded bar is certain to be pending.
 		if err := confirmBarEnrichGap(ctx, q, b.exs.ID, b.timeFrame, kind, hull.Start, hull.Start+1, true); err != nil {
-			q.storage.warnBarEnrich("bar enrichment gap is recorded but not visible yet", zap.String("symbol", b.exs.Symbol),
+			warnBarEnrich(q.storage, "bar enrichment gap is recorded but not visible yet", zap.String("symbol", b.exs.Symbol),
 				zap.Int32("sid", b.exs.ID), zap.String("tf", b.timeFrame), zap.String("kind", kind), zap.String("err", err.Short()))
 		}
 	}

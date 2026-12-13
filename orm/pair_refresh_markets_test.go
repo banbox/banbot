@@ -2,11 +2,12 @@ package orm_test
 
 import (
 	"context"
-	"github.com/banbox/banbot/rtenv"
 	"maps"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/banbox/banbot/rtenv"
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"

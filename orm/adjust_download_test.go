@@ -15,7 +15,7 @@ func TestDownloadSyncsAdjustmentsByCapability(t *testing.T) {
 		env := newAdjSyncEnv(t, quest)
 		ctx := context.Background()
 		env.days(10, 10, 5, 5.1)
-		seen := &env.q.Storage().adjSeen
+		seen := &Attached[adjSeen](env.q.Storage()).LastSeen
 		seen.Forget(env.ins.ID)
 		isSeen := func() bool { _, ok := seen.Last(env.ins.ID); return ok }
 

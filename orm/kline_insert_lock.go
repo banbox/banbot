@@ -62,7 +62,7 @@ func (q *Queries) heldInserts() *heldInsertLocks {
 	if q.storage == nil {
 		return &heldInsertLocks{}
 	}
-	return &q.storage.heldInserts
+	return Attached[heldInsertLocks](q.storage)
 }
 
 func klineInsertLockRoot() string {

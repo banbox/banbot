@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/banbox/banbot/exg"
+	"github.com/banbox/banbot/internal/lock"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
@@ -171,7 +172,7 @@ func SyncFundamentalsDue(ctx context.Context, q *Queries, exchange banexg.BanExc
 	if ins == nil || ins.ID <= 0 || ins.Combined || !exg.Supports[banexg.FundamentalsFetcher](exchange) {
 		return false
 	}
-	seen := &q.storage.finSeen // when this process last ran SyncFundamentalsDue per instrument: the watermark rows are not even read more than once per interval
+	seen := &Attached[finSeen](q.storage).LastSeen // when this process last ran SyncFundamentalsDue per instrument: the watermark rows are not even read more than once per interval
 	interval := opts.MinIntervalMS
 	if interval == 0 {
 		interval = FinSyncIntervalMS
@@ -192,3 +193,6 @@ func SyncFundamentalsDue(ctx context.Context, q *Queries, exchange banexg.BanExc
 	}
 	return false
 }
+
+// finSeen is when this process last ran SyncFundamentalsDue per instrument.
+type finSeen struct{ lock.LastSeen[int32] }

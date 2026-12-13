@@ -330,7 +330,7 @@ func ensureCurSymbolsWithRuntimeConfig(state *Catalog, exchange banexg.BanExchan
 // catalogSymbolLookup reads one symbol identity from the stored catalog (exsymbol); nil = the catalog does not
 // know it. StorageHooks.CatalogSymbolLookup replaces it in tests.
 func catalogSymbolLookup(state *Catalog, exchangeName, symbol string) (*Instrument, error) {
-	if hook := state.Storage().hooks().CatalogSymbolLookup; hook != nil {
+	if hook := Attached[catalogHooks](state.Storage()).SymbolLookup; hook != nil {
 		return hook(state, exchangeName, symbol)
 	}
 	q, conn, cerr := state.Conn(context.Background())
@@ -371,7 +371,7 @@ var retiredRangeTimeFrames = []string{"1d", "1h", "15m", "5m", "1m"}
 // klineRangeLookup returns the stored [start, stop) range of a symbol/timeframe (0, 0 = none).
 // StorageHooks.KlineRangeLookup replaces it in tests.
 func klineRangeLookup(state *Catalog, sid int32, timeFrame string) (int64, int64, error) {
-	if hook := state.Storage().hooks().KlineRangeLookup; hook != nil {
+	if hook := Attached[catalogHooks](state.Storage()).KlineRangeLookup; hook != nil {
 		return hook(state, sid, timeFrame)
 	}
 	q, conn, err := state.Conn(context.Background())
@@ -1178,4 +1178,11 @@ func LookupVenueMarket(exchange banexg.BanExchange, symbol string) (*banexg.Mark
 		}
 	}
 	return exchange.GetMarket(symbol)
+}
+
+// catalogHooks are the test seams of the symbol listing: SymbolLookup replaces the read of one symbol identity
+// from the stored catalog, KlineRangeLookup the stored [start, stop) range of a symbol/timeframe.
+type catalogHooks struct {
+	SymbolLookup     func(state *Catalog, exchangeName, symbol string) (*Instrument, error)
+	KlineRangeLookup func(state *Catalog, sid int32, timeFrame string) (int64, int64, error)
 }

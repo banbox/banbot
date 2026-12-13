@@ -11,6 +11,7 @@ import (
 	"github.com/banbox/banbot/calendar"
 	"github.com/banbox/banbot/cliui"
 	"github.com/banbox/banbot/colls"
+	"github.com/banbox/banbot/internal/lock"
 
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/core"
@@ -697,7 +698,7 @@ func retryBarEnrichGapsOnDownload(ctx context.Context, sess *Queries, exchange b
 		}
 		tfs, err := sess.barEnrichGapTimeframes(ctx, exs.ID, kind)
 		if err != nil {
-			sess.storage.warnBarEnrich("read bar enrichment gaps fail", zap.String("symbol", exs.Symbol), zap.Int32("sid", exs.ID),
+			warnBarEnrich(sess.storage, "read bar enrichment gaps fail", zap.String("symbol", exs.Symbol), zap.Int32("sid", exs.ID),
 				zap.String("err", err.Short()))
 			return true
 		}
@@ -715,7 +716,7 @@ func retryBarEnrichGapsOnDownload(ctx context.Context, sess *Queries, exchange b
 				zap.String("tf", tf), zap.Int("bars", filled))
 		}
 		if err != nil {
-			sess.storage.warnBarEnrich("bar enrichment retry fail, the gap is kept for the next download", zap.String("symbol", exs.Symbol),
+			warnBarEnrich(sess.storage, "bar enrichment retry fail, the gap is kept for the next download", zap.String("symbol", exs.Symbol),
 				zap.Int32("sid", exs.ID), zap.String("tf", tf), zap.String("err", err.Short()))
 			return true
 		}
@@ -1314,7 +1315,7 @@ func syncAdjustmentsAfterDownload(ctx context.Context, sess *Queries, exchange b
 	if !exg.Supports[banexg.CorpActionFetcher](exchange) && !exg.Supports[banexg.AdjFactorFetcher](exchange) {
 		return
 	}
-	seen := &sess.storage.adjSeen // ms of the last attempt per instrument
+	seen := &Attached[adjSeen](sess.storage).LastSeen // ms of the last attempt per instrument
 	if last, ok := seen.Last(exs.ID); ok && nowMS-last < adjSyncEveryMS && nowMS >= last {
 		return
 	}
@@ -1338,3 +1339,6 @@ func connFor(ctx context.Context, options KlineRuntimeOptions, state *Catalog) (
 	}
 	return state.Conn(ctx)
 }
+
+// adjSeen is the ms of the last adjustment sync attempt per instrument.
+type adjSeen struct{ lock.LastSeen[int32] }

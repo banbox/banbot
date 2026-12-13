@@ -70,7 +70,7 @@ type AdjustmentSyncResult struct {
 // adjDailyBars reads the stored raw 1d bars of ins that start before endMS, ascending. StorageHooks.AdjDailyBars
 // replaces it in tests without bar tables.
 func adjDailyBars(_ context.Context, q *Queries, ins *Instrument, endMS int64) ([]*banexg.Kline, *errs.Error) {
-	if fn := q.storage.hooks().AdjDailyBars; fn != nil {
+	if fn := Attached[adjSyncHooks](q.storage).DailyBars; fn != nil {
 		return fn(context.Background(), q, ins, endMS)
 	}
 	rows, err := q.Read(context.Background(), ReadRequest{Ins: ins, TimeFrame: "1d", StartMS: 1, EndMS: endMS, Limit: 0, WithUnfinished: false})
@@ -87,7 +87,7 @@ func adjDailyBars(_ context.Context, q *Queries, ins *Instrument, endMS int64) (
 // adjKnownDailyRanges returns the parts of [startMS, endMS) for which the 1d bars of ins are known: downloaded,
 // or downloaded and found empty. StorageHooks.AdjKnownDailyRanges replaces it in tests.
 func adjKnownDailyRanges(ctx context.Context, q *Queries, ins *Instrument, startMS, endMS int64) ([]MSRange, *errs.Error) {
-	if fn := q.storage.hooks().AdjKnownDailyRanges; fn != nil {
+	if fn := Attached[adjSyncHooks](q.storage).KnownDailyRanges; fn != nil {
 		return fn(ctx, q, ins, startMS, endMS)
 	}
 	rows, err := q.ListSRanges(ctx, ins.ID, ins.BarTable("1d"), "1d", startMS, endMS)
@@ -518,4 +518,12 @@ func (p *adjSyncPlan) fromVendor(fetcher banexg.AdjFactorFetcher, res *AdjSyncRe
 		state = next
 	}
 	return points, nil
+}
+
+// adjSyncHooks are the test seams of the adjustment sync: DailyBars replaces the read of the stored raw 1d bars
+// of ins that start before endMS (ascending); KnownDailyRanges the parts of [startMS, endMS) whose 1d bars are
+// known. They stand in for the derivation reads in tests without bar tables.
+type adjSyncHooks struct {
+	DailyBars        func(ctx context.Context, q *Queries, ins *Instrument, endMS int64) ([]*banexg.Kline, *errs.Error)
+	KnownDailyRanges func(ctx context.Context, q *Queries, ins *Instrument, startMS, endMS int64) ([]MSRange, *errs.Error)
 }

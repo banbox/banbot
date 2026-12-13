@@ -389,7 +389,7 @@ func TestDelistedCarriedOverInstrumentResolvesForBacktest(t *testing.T) {
 		if len(cfg.Pairs) != 2 || cfg.Pairs[0] != "LUNA/USDT:USDT" || cfg.Pairs[1] != "BTC/USDT:USDT" {
 			t.Fatalf("resolved pairs = %v", cfg.Pairs)
 		}
-		run.catalog.Storage().hooks().KlineRangeLookup = func(_ *Catalog, sid int32, tf string) (int64, int64, error) {
+		Attached[catalogHooks](run.catalog.Storage()).KlineRangeLookup = func(_ *Catalog, sid int32, tf string) (int64, int64, error) {
 			if sid == 8 && tf == "1h" {
 				return 100, 5000, nil
 			}

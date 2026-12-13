@@ -112,7 +112,7 @@ func (q *Queries) sranges() *srangesCache {
 	if q == nil || q.storage == nil {
 		return nil
 	}
-	return &q.storage.sranges
+	return Attached[srangesCache](q.storage)
 }
 
 func (q *Queries) cachedSRanges(sid int32, tbl, tf string) []MSRange {

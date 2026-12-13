@@ -66,7 +66,7 @@ func LastClosedRollDay(cal *calendar.Calendar, nowMS, delayMS int64) (RollDay, b
 // rollHasBar tells whether a stored daily bar of ins starts at dayMS. StorageHooks.RollHasBar replaces it in
 // tests without bar tables.
 func rollHasBar(ctx context.Context, q *Queries, ins *Instrument, dayMS int64) (bool, *errs.Error) {
-	if hook := q.storage.hooks().RollHasBar; hook != nil {
+	if hook := Attached[rollHooks](q.storage).HasBar; hook != nil {
 		return hook(ctx, q, ins, dayMS)
 	}
 	rows, err := q.Read(ctx, ReadRequest{Ins: ins, TimeFrame: "1d", Fields: []string{klineClose}, StartMS: dayMS, EndMS: dayMS + 1, Limit: 1, WithUnfinished: false})
@@ -103,4 +103,11 @@ func (q *Queries) RollInputGaps(ctx context.Context, cont *Instrument, dayMS int
 		}
 	}
 	return gaps, nil
+}
+
+// rollHooks are the test seams of the roll sync: HasBar replaces the stored-daily-bar probe, ReadBars the read of
+// the raw daily bars of a contract that start before endMS.
+type rollHooks struct {
+	HasBar   func(ctx context.Context, q *Queries, ins *Instrument, dayMS int64) (bool, *errs.Error)
+	ReadBars func(ctx context.Context, q *Queries, ins *Instrument, endMS int64) ([]RollBar, *errs.Error)
 }

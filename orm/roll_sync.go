@@ -8,6 +8,7 @@ import (
 
 	"github.com/banbox/banbot/calendar"
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/internal/lock"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
@@ -33,7 +34,7 @@ type RollSyncResult struct {
 // rollReadBars reads the stored raw daily bars of a contract that start before endMS, ascending.
 // StorageHooks.RollReadBars replaces it in tests without bar tables.
 func rollReadBars(ctx context.Context, q *Queries, ins *Instrument, endMS int64) ([]RollBar, *errs.Error) {
-	if hook := q.storage.hooks().RollReadBars; hook != nil {
+	if hook := Attached[rollHooks](q.storage).ReadBars; hook != nil {
 		return hook(ctx, q, ins, endMS)
 	}
 	fields := []string{klineClose, klineVolume}
@@ -431,7 +432,7 @@ func syncRollsAfterDownload(ctx context.Context, sess *Queries, ins *Instrument,
 		conts = sess.symbols.continuousOf(ins)
 	}
 	for _, cont := range conts {
-		if last, ok := sess.storage.rollSeen.Last(cont.ID); ok && nowMS-last < adjSyncEveryMS && nowMS >= last {
+		if last, ok := Attached[rollSeen](sess.storage).Last(cont.ID); ok && nowMS-last < adjSyncEveryMS && nowMS >= last {
 			continue
 		}
 		line, err := sess.GetFactorLine(ctx, cont.ID)
@@ -447,10 +448,10 @@ func syncRollsAfterDownload(ctx context.Context, sess *Queries, ins *Instrument,
 			}
 			rule = RollRule{}
 		}
-		sess.storage.rollSeen.Mark(cont.ID, nowMS)
+		Attached[rollSeen](sess.storage).Mark(cont.ID, nowMS)
 		res, err := sess.SyncRollTable(ctx, cont, rule)
 		if err != nil {
-			sess.storage.rollSeen.Forget(cont.ID)
+			Attached[rollSeen](sess.storage).Forget(cont.ID)
 			log.Warn("sync roll table fail", zap.String("symbol", cont.Symbol), zap.Int32("sid", cont.ID), zap.String("err", err.Short()))
 			continue
 		}
@@ -459,3 +460,6 @@ func syncRollsAfterDownload(ctx context.Context, sess *Queries, ins *Instrument,
 		}
 	}
 }
+
+// rollSeen is the ms of the last roll sync attempt per continuous instrument.
+type rollSeen struct{ lock.LastSeen[int32] }

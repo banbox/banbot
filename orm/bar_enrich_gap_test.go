@@ -61,9 +61,8 @@ func (v *enrichFlakyVenue) FetchSettlements(_ string, since int64, _ int, params
 func countEnrichWarnings(t *testing.T) (*Storage, *[]string) {
 	t.Helper()
 	var msgs []string
-	storage := testStorage(t, false, WithStorageOptions(func(o *StorageOptions) {
-		o.Hooks.WarnBarEnrich = func(msg string, _ ...zap.Field) { msgs = append(msgs, msg) }
-	}))
+	storage := testStorage(t, false)
+	Attached[barEnrichHooks](storage).Warn = func(msg string, _ ...zap.Field) { msgs = append(msgs, msg) }
 	return storage, &msgs
 }
 

@@ -146,7 +146,7 @@ func (q *Queries) SaveFinReports(ctx context.Context, statement string, sid int3
 	}
 	sort.SliceStable(valid, func(i, j int) bool { return valid[i].PubMS < valid[j].PubMS })
 
-	defer q.storage.lockAdjustWriter(table, sid)()
+	defer lockAdjustWriter(q.storage, table, sid)()
 	if err := q.backend().AwaitApplied(ctx, q, table, fmt.Sprintf("sid=%d", sid)); err != nil {
 		return res, NewDbErr(core.ErrDbReadFail, err)
 	}

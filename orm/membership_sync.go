@@ -8,6 +8,7 @@ import (
 
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/exg"
+	"github.com/banbox/banbot/internal/lock"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 )
@@ -159,7 +160,7 @@ func syncMembership(ctx context.Context, q *Queries, fetcher banexg.ConstituentF
 		return nil, errs.NewMsg(core.ErrBadConfig, "sync membership of %s: a source and a time are required", group)
 	}
 	// One sync per group of this storage inside the process.
-	defer q.storage.membershipSync.Lock(group)()
+	defer Attached[membershipSyncLocks](q.storage).Lock(group)()
 
 	// An earlier sync may have written a watermark that was not applied when it returned.
 	release, waitErr := q.backend().BeginWrite(ctx, q, membershipSyncSpec, "group="+group)
@@ -321,3 +322,6 @@ func membershipFromSnapshots(group string, stored []*Membership, snaps []members
 	})
 	return out, afterMS
 }
+
+// membershipSyncLocks serializes the syncs of one membership group inside the process.
+type membershipSyncLocks struct{ lock.KeyedMutex[string] }

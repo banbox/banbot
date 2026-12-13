@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"reflect"
 	"strings"
 	"sync"
 	"time"
@@ -12,10 +13,8 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/internal/lock"
 	"github.com/banbox/banbot/orm/qdbx"
-	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"go.uber.org/zap"
 )
 
 // Storage owns one database pool, the immutable backend/coordination identity of that pool and every piece of
@@ -38,30 +37,28 @@ type Storage struct {
 	backendOnce sync.Once
 	backend     Backend
 
-	sranges      srangesCache // segment cache of the K-line holes (see srange.go)
-	insLocks     insKlineLocks
-	heldInserts  heldInsertLocks
+	attached     sync.Map // reflect.Type -> *T, the per-storage state of the domains (see Attached)
 	ilp          ilpState
 	placeholders sync.Map // [2]int{cols, rows} -> "($1,..),($n,..)" (see placeholderRows)
 
 	cpt     compactState
 	workers compactWorker
 
-	adjustWriters  lock.KeyedMutex[adjustWriterKey]
 	versionedWrite lock.KeyedMutex[versionedLockKey]
-	membershipSync lock.KeyedMutex[string]
-	finSeen        lock.LastSeen[int32]
-	adjSeen        lock.LastSeen[int32]
-	rollSeen       lock.LastSeen[int32]
 
 	schemaMu    sync.Mutex
 	schemaReady bool
 }
 
-// adjustWriterKey identifies the writers of one instrument's adjustment data in one table.
-type adjustWriterKey struct {
-	table string
-	sid   int32
+// Attached returns the state of type T that belongs to storage s, created as the zero value on first use. The
+// domains keep their caches and lock tables here, so a Storage knows none of their types.
+func Attached[T any](s *Storage) *T {
+	key := reflect.TypeFor[T]()
+	if v, ok := s.attached.Load(key); ok {
+		return v.(*T)
+	}
+	v, _ := s.attached.LoadOrStore(key, new(T))
+	return v.(*T)
 }
 
 // AdjustConfig holds the tolerances and cache lifetime of corporate-action and adjustment-factor handling.
@@ -77,22 +74,12 @@ type AdjustConfig struct {
 
 // StorageHooks are the test seams of a Storage. A nil hook selects the production behaviour.
 type StorageHooks struct {
-	WarnBarEnrich       func(msg string, fields ...zap.Field)
-	CatalogSymbolLookup func(state *Catalog, exchangeName, symbol string) (*Instrument, error)
-	KlineRangeLookup    func(state *Catalog, sid int32, timeFrame string) (int64, int64, error)
-	RollHasBar          func(ctx context.Context, q *Queries, ins *Instrument, dayMS int64) (bool, *errs.Error)
-	RollReadBars        func(ctx context.Context, q *Queries, ins *Instrument, endMS int64) ([]RollBar, *errs.Error)
-	RunPgMigrations     func(ctx context.Context, pool *pgxpool.Pool) *errs.Error
-	RunQdbMigrations    func(ctx context.Context, s *Storage) *errs.Error
+	RunPgMigrations  func(ctx context.Context, pool *pgxpool.Pool) *errs.Error
+	RunQdbMigrations func(ctx context.Context, s *Storage) *errs.Error
 	// SyncRecoveryFile and SyncRecoveryDir replace the fsync of SID/exsymbol recovery marker files and of their
 	// directories.
 	SyncRecoveryFile func(*os.File) error
 	SyncRecoveryDir  func(path string) error
-	// AdjDailyBars reads the stored raw 1d bars of ins that start before endMS, ascending; AdjKnownDailyRanges
-	// returns the parts of [startMS, endMS) whose 1d bars are known. They replace the derivation reads in tests
-	// without bar tables.
-	AdjDailyBars        func(ctx context.Context, q *Queries, ins *Instrument, endMS int64) ([]*banexg.Kline, *errs.Error)
-	AdjKnownDailyRanges func(ctx context.Context, q *Queries, ins *Instrument, startMS, endMS int64) ([]MSRange, *errs.Error)
 	// Intents replaces the file-backed store of QuestDB table swap intents.
 	Intents qdbx.IntentStore
 }

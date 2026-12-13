@@ -22,7 +22,7 @@ type rollFakeEnv struct {
 func newRollFakeEnv(t *testing.T, quest bool) *rollFakeEnv {
 	t.Helper()
 	env := &rollFakeEnv{adjTestEnv: newAdjTestEnv(t, quest, 5), cal: rollCal(t), days: rollDays(t, 40), bars: map[int32][]RollBar{}}
-	env.storage.opts.Hooks.RollReadBars = func(_ context.Context, _ *Queries, ins *Instrument, endMS int64) ([]RollBar, *errs.Error) {
+	Attached[rollHooks](env.storage).ReadBars = func(_ context.Context, _ *Queries, ins *Instrument, endMS int64) ([]RollBar, *errs.Error) {
 		var out []RollBar
 		for _, b := range env.bars[ins.ID] {
 			if b.DayMS < endMS {
@@ -370,7 +370,7 @@ func TestRollInputGapsListsContractsWithoutTheDaysBar(t *testing.T) {
 	adjBothBackends(t, func(t *testing.T, quest bool) {
 		env := newRollFakeEnv(t, quest)
 		a, b := env.contract(1, "rb2403", "2024-03-29"), env.contract(2, "rb2405", "2024-05-15")
-		env.storage.opts.Hooks.RollHasBar = func(_ context.Context, _ *Queries, ins *Instrument, dayMS int64) (bool, *errs.Error) {
+		Attached[rollHooks](env.storage).HasBar = func(_ context.Context, _ *Queries, ins *Instrument, dayMS int64) (bool, *errs.Error) {
 			for _, bar := range env.bars[ins.ID] {
 				if bar.DayMS == dayMS {
 					return true, nil

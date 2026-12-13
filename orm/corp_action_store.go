@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/internal/lock"
 	"github.com/banbox/banexg/errs"
 	"github.com/jackc/pgx/v5"
 )
@@ -32,8 +33,19 @@ const (
 // lockAdjustWriter serializes the writers of one instrument's adjustment data (corporate actions and factors)
 // of this storage inside the process, so a writer never plans from rows another local writer has inserted but
 // QuestDB has not applied.
-func (s *Storage) lockAdjustWriter(table string, sid int32) func() {
-	return s.adjustWriters.Lock(adjustWriterKey{table: table, sid: sid})
+func lockAdjustWriter(s *Storage, table string, sid int32) func() {
+	return Attached[adjustWriters](s).Lock(adjustWriterKey{table: table, sid: sid})
+}
+
+// adjustWriterKey identifies the writers of one instrument's adjustment data in one table.
+type adjustWriterKey struct {
+	table string
+	sid   int32
+}
+
+// adjustWriters is the lock table of lockAdjustWriter.
+type adjustWriters struct {
+	lock.KeyedMutex[adjustWriterKey]
 }
 
 // CorpActionKey identifies a corporate action of an instrument.
