@@ -172,6 +172,15 @@ func TestHubOrderBridgeReentrantFillAndJournalLease(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("reentrant remote callback deadlocked")
 	}
+	// the entry returns without waiting for the fill callback of the poll loop: wait for it and its nested entry
+	for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+		mu.Lock()
+		ready := seen >= 1 && reentered != nil
+		mu.Unlock()
+		if ready {
+			break
+		}
+	}
 	mu.Lock()
 	defer mu.Unlock()
 	if seen != 1 || reentered == nil || reenterErr != nil {
@@ -408,6 +417,8 @@ func TestHubOrderBridgeRestartDefersDurableCallbackOutboxUntilJobsBound(t *testi
 	if e != nil {
 		t.Fatal(e)
 	}
+	// the entry returns before its fill is projected; settle it so the injected outbox entry is the only callback
+	hubIdle(t, f)
 	f.manager.CleanUp()
 	body, err := os.ReadFile(f.bridge.StatePath)
 	if err != nil {
