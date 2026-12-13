@@ -1,6 +1,6 @@
 # 策略 API 迁移（SDK 与引擎拆分）
 
-策略 SDK 与引擎拆开：策略作者只面对 `TradeStrat`（`Spec` + `Handlers`）、单一数据入口 `OnData`、选项式 `Enter/Exit` 和 `strat/kit` 会话函数；引擎内部方法移到 `job.Eng()`。旧策略需要按下表修改，行为不变。
+策略 SDK 与引擎拆开：策略作者只面对 `TradeStrat`（`Spec` + `Handlers`）、单一数据入口 `OnData`、选项式 `Enter/Exit` 和 `strat/kit` 会话函数；引擎内部方法与 `State`/注册表/批量池移到 `strat/engine`（`engine.Of(job)`、`engine.State`），逐 bar 少数入口在 `job.Eng()`。旧策略需要按下表修改，行为不变。
 
 | 旧写法 | 新写法 |
 | --- | --- |
@@ -15,7 +15,9 @@
 | `s.CloseOrders(&strat.ExitReq{Tag: "y", Dirt: core.OdDirtLong})` | `s.Exit(strat.Tag("y"), strat.OnSide(strat.Long))` |
 | `s.OpeningRange(a, n)`、`SessionRange`、`PrevDayOHLC`、`PrevNDaysStats`、`DualThrustBands`、`RBreakerLevels(By)` | `kit.OpeningRange(s, a, n)` 等（`github.com/banbox/banbot/strat/kit`） |
 | `s.MinutesSinceOpen()` / `s.MinutesToClose()` | `kit.MinutesSinceOpen(s)` / `kit.MinutesToClose(s)` |
-| `s.SetData`、`s.InitBar`、`s.BeginOrderProcessing` 等引擎方法 | `s.Eng().…`（只给 biz/runtime/opt，策略不应调用） |
+| `s.SetData`、`s.InitBar`、`s.BeginOrderProcessing` 等引擎方法 | `s.Eng().…` 或 `engine.Of(s).…`（只给 biz/runtime/opt，策略不应调用） |
+| `strat.State`、`strat.NewState`、`strat.NewBatchState`、`strat.FinalizePairRotation`、`strat.CheckPolicy`、`strat.DataJobs`、`(*TradeStrat).UpdatePairs` | `engine.State`、`engine.NewState`、`engine.NewBatchState`、`engine.FinalizePairRotation`、`engine.CheckPolicy`、`engine.DataJobs`、`engine.UpdatePairs(stgy, req)`（`github.com/banbox/banbot/strat/engine`） |
+| `s.BarHistory()`、`s.Local(key, mk)`、`s.JobKey()`、`s.LastBarEndMS()`、`s.OrderCounts()` | `s.Eng().BarHistory()`、`s.Eng().Local(key, mk)`；`engine.Of(s).JobKey()/LastBarEndMS()/OrderCounts()` |
 | `strat.ScriptHost`、`strat.NewScriptRegistrySource`、`state.SetScriptSource` | `stratjs.Host`、`stratjs.NewRegistrySource`、`stratjs.SetSource(state, src)`（`github.com/banbox/banbot/script/stratjs`，先调用 `stratjs.Register()`） |
 | `strat.ListStrats` / `NewListStratsCommand` | 命令行 `list-strats` 在 `entry`；程序内用 `strat.SnapshotStrategyFactories()` |
 

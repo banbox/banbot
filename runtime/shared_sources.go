@@ -7,8 +7,9 @@ import (
 
 	datalive "github.com/banbox/banbot/data/live"
 	datasource "github.com/banbox/banbot/data/source"
-	"github.com/banbox/banbot/factor"
+	fcore "github.com/banbox/banbot/factor/core"
 	"github.com/banbox/banbot/factor/runner"
+	fstore "github.com/banbox/banbot/factor/store"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/series"
 )
@@ -17,11 +18,11 @@ type factorLiveSourceSink struct {
 	runtime          *Runtime
 	engine           *runner.Live
 	cfg              runner.Config
-	mapper           func(*orm.DataSeries, int64) (factor.VersionRecord, error)
+	mapper           func(*orm.DataSeries, int64) (fstore.VersionRecord, error)
 	fail             func(error)
 	streams          map[string]bool
 	warmupThrough    map[orm.StreamKey]int64
-	rememberRevision func(*orm.DataSeries, factor.VersionRecord)
+	rememberRevision func(*orm.DataSeries, fstore.VersionRecord)
 	mappings         preparedSeriesMappings
 }
 
@@ -75,7 +76,7 @@ func (r *Runtime) factorLiveRequests(engine *runner.Live, cfg runner.Config) ([]
 		return nil, errors.New("runtime: complete factor realtime source composition required")
 	}
 	type scopedInput struct {
-		input    factor.InputSpec
+		input    fcore.InputSpec
 		sids     []int32
 		consumer string
 	}
@@ -103,9 +104,9 @@ func (r *Runtime) factorLiveRequests(engine *runner.Live, cfg runner.Config) ([]
 		}
 		inputs = append(inputs, scopedInput{input.InputSpec, dedup, "factor:" + cfg.StrategyID})
 	}
-	inputs = append(inputs, scopedInput{factor.InputSpec{Source: cfg.Prices.Source, TimeFrame: cfg.Prices.TimeFrame, Fields: []string{cfg.Prices.Field}}, engine.ExecutionSIDs(), "execution-price:" + cfg.StrategyID})
+	inputs = append(inputs, scopedInput{fcore.InputSpec{Source: cfg.Prices.Source, TimeFrame: cfg.Prices.TimeFrame, Fields: []string{cfg.Prices.Field}}, engine.ExecutionSIDs(), "execution-price:" + cfg.StrategyID})
 	if cfg.Manifest.Costs.FundingPolicy == "required-stream" && !engine.ExecutionOwnsFunding() {
-		inputs = append(inputs, scopedInput{factor.InputSpec{Source: cfg.FundingSource, TimeFrame: "event", Fields: []string{"rate", "mark", "account_amount", "settlement_id"}}, engine.FundingSIDs(), "execution-funding:" + cfg.StrategyID})
+		inputs = append(inputs, scopedInput{fcore.InputSpec{Source: cfg.FundingSource, TimeFrame: "event", Fields: []string{"rate", "mark", "account_amount", "settlement_id"}}, engine.FundingSIDs(), "execution-funding:" + cfg.StrategyID})
 	}
 	var requests []datasource.SubscriptionRequest
 	for _, scope := range inputs {
@@ -175,8 +176,8 @@ func (r *Runtime) CompileFactorsLivePlan(engines []*runner.Live, cfgs []runner.C
 	return r.Catalog.CompileSubscriptionPlan(r.Context(), requests, options)
 }
 
-func (r *Runtime) SubscribeFactorLive(provider *datalive.LiveProvider, engine *runner.Live, cfg runner.Config, mapper func(*orm.DataSeries, int64) (factor.VersionRecord, error)) (<-chan error, error) {
-	return r.SubscribeFactorsLive(provider, []*runner.Live{engine}, []runner.Config{cfg}, []func(*orm.DataSeries, int64) (factor.VersionRecord, error){mapper})
+func (r *Runtime) SubscribeFactorLive(provider *datalive.LiveProvider, engine *runner.Live, cfg runner.Config, mapper func(*orm.DataSeries, int64) (fstore.VersionRecord, error)) (<-chan error, error) {
+	return r.SubscribeFactorsLive(provider, []*runner.Live{engine}, []runner.Config{cfg}, []func(*orm.DataSeries, int64) (fstore.VersionRecord, error){mapper})
 }
 
 type factorsLiveSourceSink struct {
@@ -316,7 +317,7 @@ func (s *factorsLiveSourceSink) EmitSeries(sub *series.DataSub, rows []*orm.Data
 	return nil
 }
 
-func (r *Runtime) SubscribeFactorsLive(provider *datalive.LiveProvider, engines []*runner.Live, cfgs []runner.Config, mappers []func(*orm.DataSeries, int64) (factor.VersionRecord, error)) (<-chan error, error) {
+func (r *Runtime) SubscribeFactorsLive(provider *datalive.LiveProvider, engines []*runner.Live, cfgs []runner.Config, mappers []func(*orm.DataSeries, int64) (fstore.VersionRecord, error)) (<-chan error, error) {
 	installation, err := r.InstallFactorsLive(provider, engines, cfgs, mappers)
 	if err != nil {
 		return nil, err

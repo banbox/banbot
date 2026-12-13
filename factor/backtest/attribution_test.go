@@ -5,12 +5,12 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/execution/dnum"
-	"github.com/banbox/banbot/factor"
+	fportfolio "github.com/banbox/banbot/factor/portfolio"
 )
 
-func attrPortfolio(t *testing.T, seq uint64, decision int64, w map[int32]float64, nav float64) *factor.TargetPortfolio {
+func attrPortfolio(t *testing.T, seq uint64, decision int64, w map[int32]float64, nav float64) *fportfolio.TargetPortfolio {
 	t.Helper()
-	p, err := factor.NewTargetPortfolio(factor.PortfolioSpec{StrategyID: "s", AccountID: "a", DecisionTime: decision, ExecutableAt: decision + 1, ExpireAt: decision + 1000, PlanSequence: seq, SnapshotID: "snap", PlanHash: "p", FactorPlanHash: "dag", UniverseVersion: "u", Budget: factor.FrozenBudget{Version: "v", Currency: "USD", NAV: nav}, Mode: factor.Full}, w)
+	p, err := fportfolio.NewTargetPortfolio(fportfolio.PortfolioSpec{StrategyID: "s", AccountID: "a", DecisionTime: decision, ExecutableAt: decision + 1, ExpireAt: decision + 1000, PlanSequence: seq, SnapshotID: "snap", PlanHash: "p", FactorPlanHash: "dag", UniverseVersion: "u", Budget: fportfolio.FrozenBudget{Version: "v", Currency: "USD", NAV: nav}, Mode: fportfolio.Full}, w)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -2,6 +2,7 @@ package runtime
 
 import (
 	exacct "github.com/banbox/banbot/execution/account"
+	"github.com/banbox/banbot/strat/engine"
 
 	"context"
 	"path/filepath"
@@ -14,7 +15,7 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
-	"github.com/banbox/banbot/factor/runner"
+	faccount "github.com/banbox/banbot/factor/account"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
@@ -28,7 +29,7 @@ type sharedTriggerFixture struct {
 	rt         *Runtime
 	manager    account.IOrderMgr
 	job        *strat.StratJob
-	adapter    *runner.PaperAdapter
+	adapter    *faccount.PaperAdapter
 	price      dnum.Dec
 	bar        int64
 	cutoverErr error
@@ -37,7 +38,7 @@ type sharedTriggerFixture struct {
 func newSharedTriggerFixture(t *testing.T) *sharedTriggerFixture {
 	return newSharedTriggerFixtureWithAdapter(t, nil)
 }
-func newSharedTriggerFixtureWithAdapter(t *testing.T, wrap func(*runner.PaperAdapter) ledger.ExecutionAdapter, manualProjection ...bool) *sharedTriggerFixture {
+func newSharedTriggerFixtureWithAdapter(t *testing.T, wrap func(*faccount.PaperAdapter) ledger.ExecutionAdapter, manualProjection ...bool) *sharedTriggerFixture {
 	t.Helper()
 	f := &sharedTriggerFixture{price: dnum.NewFromInt(100), bar: 1}
 	dir := t.TempDir()
@@ -46,7 +47,7 @@ func newSharedTriggerFixtureWithAdapter(t *testing.T, wrap func(*runner.PaperAda
 	t.Cleanup(p.Close)
 	i := ledger.Instrument{ID: "BTC", Version: "v1", Valuation: "linear_perpetual", SettlementCurrency: "USDT", QuantityStep: dnum.RequireFromString("0.1"), ContractSize: dnum.NewFromInt(1), PriceTick: dnum.NewFromInt(1), MoneyScale: 3}
 	var err error
-	f.adapter, err = runner.NewPaperAdapter(dnum.NewFromInt(1000), dnum.Zero, dnum.Zero)
+	f.adapter, err = faccount.NewPaperAdapter(dnum.NewFromInt(1000), dnum.Zero, dnum.Zero)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,8 +82,8 @@ func newSharedTriggerFixtureWithAdapter(t *testing.T, wrap func(*runner.PaperAda
 			Name: "legacy",
 		},
 	}, Ins: &orm.Instrument{ID: 1, Symbol: "BTC"}, TimeFrame: "ws", Account: "default", CloseLong: true, CloseShort: true, ExgStopLoss: true, ExgTakeProfit: true}
-	f.job.Eng().BindRuntimeState(f.rt.Strategies, f.rt.Core, f.rt.Clock)
-	f.job.Eng().BindRuntimeMarket(f.rt.Market.Prices, f.rt.Clock)
+	engine.Of(f.job).BindRuntimeState(f.rt.Strategies, f.rt.Core, f.rt.Clock)
+	engine.Of(f.job).BindRuntimeMarket(f.rt.Market.Prices, f.rt.Clock)
 	f.rt.Market.Prices.SetBarPriceAt(100, f.job.Ins, 100)
 	return f
 }

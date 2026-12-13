@@ -11,8 +11,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/banbox/banbot/strat/engine"
+
 	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banbot/web/base"
 	"github.com/banbox/banbot/web/live/access"
 	"github.com/gofiber/fiber/v2"
@@ -162,7 +163,7 @@ func TestStrategyCallStrictWriteRoles(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			deps := testHandlerDeps(t)
-			deps.Strategies = strat.NewState()
+			deps.Strategies = engine.NewState()
 			deps.Config = config.NewSpec(&config.Config{APIServer: &config.APIServerConfig{
 				EnforceLegacyWriteRoles: tc.strict,
 				Users:                   []*config.UserConfig{{Username: "fixture", Password: "fixture-password", AccRoles: map[string]string{"acc": tc.role}}},

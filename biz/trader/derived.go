@@ -5,6 +5,8 @@ import (
 	"sync"
 	"unsafe"
 
+	"github.com/banbox/banbot/strat/engine"
+
 	"github.com/banbox/banbot/biz/orders"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/derive"
@@ -150,7 +152,7 @@ func (t *Trader) deliverDerived(stream *derivedStream, row *orm.DataSeries) {
 	accounts := orders.ExecutionAccountConfigs(t.runtime)
 	for _, consumer := range stream.Consumers {
 		account, job := consumer.Account, consumer.Job
-		if cfg := accounts[account]; cfg != nil && cfg.NoTrade || job.Eng().PairRemovalPending() {
+		if cfg := accounts[account]; cfg != nil && cfg.NoTrade || engine.Of(job).PairRemovalPending() {
 			continue
 		}
 		t.bindJobRuntime(job)

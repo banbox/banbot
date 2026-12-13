@@ -9,7 +9,7 @@ import (
 
 	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/ledger"
-	"github.com/banbox/banbot/factor/runner"
+	faccount "github.com/banbox/banbot/factor/account"
 )
 
 type canceledNonclosingSetupAdapter struct{ *neverClosingReportAdapter }
@@ -27,7 +27,7 @@ func TestSharedPrivateFreezeSurvivesTwoReconciledServiceLifecycles(t *testing.T)
 		}
 		t.Run(name, func(t *testing.T) {
 			var adapter *neverClosingReportAdapter
-			f := newSharedTriggerFixtureWithAdapter(t, func(paper *runner.PaperAdapter) ledger.ExecutionAdapter {
+			f := newSharedTriggerFixtureWithAdapter(t, func(paper *faccount.PaperAdapter) ledger.ExecutionAdapter {
 				adapter = &neverClosingReportAdapter{partialRuntimeAdapter: &partialRuntimeAdapter{paper: paper, orders: map[string]*partialRuntimeOrder{}}, reports: make(chan account.BanexgStreamReport)}
 				if setup {
 					return &canceledNonclosingSetupAdapter{adapter}

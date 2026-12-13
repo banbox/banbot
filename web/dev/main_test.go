@@ -223,10 +223,11 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/strat"
+	"github.com/banbox/banbot/strat/engine"
 )
 
 func TestGeneratedStrategyLoadsAndRuns(t *testing.T) {
-	strategy := strat.NewState().NewStrategy(&config.RunPolicyConfig{Name: "scratch:Demo"})
+	strategy := engine.NewState().NewStrategy(&config.RunPolicyConfig{Name: "scratch:Demo"})
 	if strategy.OnBar == nil {
 		t.Fatal("generated strategy has no OnBar rule")
 	}

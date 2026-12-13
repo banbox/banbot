@@ -1,7 +1,6 @@
 package spider
 
 import (
-	"context"
 	"sync"
 	"time"
 
@@ -164,7 +163,7 @@ func trySaveSeries(deps *data.RuntimeDeps, job *SaveSeries, tfSecs int,
 			addRows = addRows[cutIdx:]
 		}
 		if err == nil && len(addRows) > 0 {
-			_, err = sess.Insert(context.Background(), orm.InsertRequest{TimeFrame: job.TimeFrame, Ins: exs, Rows: addRows, AggBig: true})
+			_, err = sess.Insert(deps.Context(), orm.InsertRequest{TimeFrame: job.TimeFrame, Ins: exs, Rows: addRows, AggBig: true})
 			if err == nil {
 				savedNewBars = true
 				storedEnd := endMS
@@ -252,7 +251,7 @@ func EnsureSeriesTo(deps *data.RuntimeDeps, sess *orm.Queries, sid int32, tf str
 			_, oldEndMS = sess.GetKlineRange(sid, tf)
 			return oldEndMS, nil, err
 		}
-		saveRows, err := sess.Read(context.Background(), orm.ReadRequest{Ins: exs, TimeFrame: tf, StartMS: 0, EndMS: 0, Limit: 1, WithUnfinished: false})
+		saveRows, err := sess.Read(deps.Context(), orm.ReadRequest{Ins: exs, TimeFrame: tf, StartMS: 0, EndMS: 0, Limit: 1, WithUnfinished: false})
 		if err != nil {
 			_, oldEndMS = sess.GetKlineRange(sid, tf)
 			return oldEndMS, nil, err

@@ -35,7 +35,7 @@ func (s *TradeStrat) GetStakeAmount(j *StratJob) float64 {
 	if j != nil {
 		account = j.Account
 	}
-	if cfg := s.runtimeConfigFor(j); cfg != nil {
+	if cfg := s.RuntimeConfigFor(j); cfg != nil {
 		amount = runtimeStakeAmount(cfg, s.runtimeAccountsFor(j), account)
 	}
 	// 乘以策略倍率
@@ -58,9 +58,9 @@ func (s *TradeStrat) GetStakeAmount(j *StratJob) float64 {
 	return amount
 }
 
-func (s *TradeStrat) runtimeConfigFor(j *StratJob) *config.Config {
-	if j != nil && j.jobState() != nil && j.jobState().ConfigView() != nil {
-		return j.jobState().ConfigView()
+func (s *TradeStrat) RuntimeConfigFor(j *StratJob) *config.Config {
+	if h := j.host(); h != nil && h.ConfigView() != nil {
+		return h.ConfigView()
 	}
 	if s != nil && s.runtimeConfig != nil {
 		return s.runtimeConfig
@@ -69,10 +69,8 @@ func (s *TradeStrat) runtimeConfigFor(j *StratJob) *config.Config {
 }
 
 func (s *TradeStrat) runtimeAccountsFor(j *StratJob) *rtenv.AccountBook {
-	if j != nil && j.jobState() != nil {
-		if j.jobState().runtimeAccounts != nil {
-			return j.jobState().runtimeAccounts
-		}
+	if h := j.host(); h != nil && h.AccountBook() != nil {
+		return h.AccountBook()
 	}
 	if s != nil {
 		return s.runtimeAccounts
@@ -130,8 +128,8 @@ func (s *StratJob) NowMS() int64 {
 }
 
 func (s *StratJob) addFailOpen(tag string) {
-	if s != nil && s.jobState() != nil {
-		s.jobState().AddAccFailOpen(s.Account, tag)
+	if h := s.host(); h != nil {
+		h.AddFailOpen(s.Account, tag)
 	}
 }
 
@@ -176,7 +174,7 @@ func (s *TradeStrat) WriteOutput(line string, date bool) {
 Select the time period to trade from several candidate time periods. This method is called by the system
 从若干候选时间周期中选择要交易的时间周期。此方法由系统调用
 */
-func (s *TradeStrat) pickTimeFrame(symbol string, tfScores map[string]float64) string {
+func (s *TradeStrat) ChooseTimeFrame(symbol string, tfScores map[string]float64) string {
 	if len(tfScores) == 0 {
 		return ""
 	}
@@ -217,7 +215,7 @@ func (s *TradeStrat) pickTimeFrame(symbol string, tfScores map[string]float64) s
 	return ""
 }
 
-func (s *TradeStrat) orderBarMax() int {
+func (s *TradeStrat) OrderBarMax() int {
 	if s.OdBarMax > 0 {
 		return s.OdBarMax
 	}
@@ -233,7 +231,7 @@ func (s *TradeStrat) orderBarMax() int {
 func (s *StratJob) CanOpen(short bool) bool {
 	disable := false
 	state := s.executionState()
-	state.mu.Lock()
+	state.Mu.Lock()
 	if short {
 		disable = s.MaxOpenShort < 0 || s.MaxOpenShort > 0 && len(s.ShortOrders) >= s.MaxOpenShort
 		if !s.shortAllowed() {
@@ -242,7 +240,7 @@ func (s *StratJob) CanOpen(short bool) bool {
 	} else {
 		disable = s.MaxOpenLong < 0 || s.MaxOpenLong > 0 && len(s.LongOrders) >= s.MaxOpenLong
 	}
-	state.mu.Unlock()
+	state.Mu.Unlock()
 	return !disable
 }
 
@@ -262,7 +260,7 @@ func (s *StratJob) OpenOrder(req *EnterReq) *errs.Error {
 		q = req.Clone()
 	}
 	err := s.openOrder(req)
-	if err != nil && req != nil && s.jobState() != nil && s.jobState().orderRequestObserver != nil {
+	if err != nil && req != nil && s.observesRequests() {
 		s.observeOrderRequest(req, nil, nil, err.Short())
 	}
 	if err != nil && q != nil {
@@ -417,7 +415,7 @@ func (s *StratJob) openOrder(req *EnterReq) *errs.Error {
 		avgVol := s.avgVolume(5) // 最近5个蜡烛成交量
 		reqAmt := req.LegalCost / unit
 		openVolRate := 1.0
-		if cfg := s.Strat.runtimeConfigFor(s); cfg != nil {
+		if cfg := s.Strat.RuntimeConfigFor(s); cfg != nil {
 			openVolRate = cfg.OpenVolRate
 			if openVolRate == 0 {
 				openVolRate = 1
@@ -634,7 +632,7 @@ func (s *StratJob) CloseOrders(req *ExitReq) *errs.Error {
 		q = req.Clone()
 	}
 	err := s.closeOrders(req)
-	if err != nil && req != nil && s.jobState() != nil && s.jobState().orderRequestObserver != nil {
+	if err != nil && req != nil && s.observesRequests() {
 		s.observeOrderRequest(nil, req, nil, err.Short())
 	}
 	if err != nil && q != nil {
@@ -973,15 +971,9 @@ func (s *StratJob) GetAvgCostPrice(odList ...*ormo.InOutOrder) float64 {
 func (s *StratJob) GetTmpEnv(stamp int64, o, h, l, c, v, quote, buyVolume float64, tradeNum int64) *ta.BarEnv {
 	envKey := Key(s.Ins, s.TimeFrame)
 	var e *ta.BarEnv
-	if state := s.jobState(); state != nil {
-		state.ensureMaps()
-		state.tmpEnvLock.Lock()
-		e = state.tmpEnvs[envKey]
-		if e == nil {
-			e = s.Env.Clone()
-			state.tmpEnvs[envKey] = e
-		}
-		state.tmpEnvLock.Unlock()
+	host := s.host()
+	if host != nil {
+		e = host.TmpEnv(envKey, s.Env.Clone)
 	} else {
 		// A job without strategy state has no registry to keep the temporary
 		// environment in; it gets a private clone of its own environment.
@@ -993,10 +985,8 @@ func (s *StratJob) GetTmpEnv(stamp int64, o, h, l, c, v, quote, buyVolume float6
 		if barMs > e.TimeStart && barMs == s.Env.TimeStop {
 			// enter new kline
 			e = s.Env.Clone()
-			if state := s.jobState(); state != nil {
-				state.tmpEnvLock.Lock()
-				state.tmpEnvs[envKey] = e
-				state.tmpEnvLock.Unlock()
+			if host != nil {
+				host.SetTmpEnv(envKey, e)
 			}
 			e.OnBar2(barMs, stamp, o, o, o, o, 0, 0, 0, 0)
 		} else {
@@ -1134,4 +1124,16 @@ func errCloseDisabled() *errs.Error { return closeDisabledErr }
 
 func stacklessErr(code int, msg string) *errs.Error {
 	return errs.NewMsgNoStack(code, "%s", msg)
+}
+
+func (s *StratJob) observesRequests() bool {
+	h := s.host()
+	return h != nil && h.ObservesRequests()
+}
+
+// observeOrderRequest hands a resolved request to the engine's observer (back-test recorders); warm-up requests are not observed.
+func (s *StratJob) observeOrderRequest(entry *EnterReq, exit *ExitReq, orders []*ormo.InOutOrder, rejection string) {
+	if h := s.host(); h != nil && h.ObservesRequests() && !s.IsWarmUpState() {
+		h.ObserveRequest(s, entry, exit, orders, rejection)
+	}
 }

@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/banbox/banbot/factor"
+	fcore "github.com/banbox/banbot/factor/core"
 )
 
 // Every function the registry declares must be documented, and every documented ts.* indicator must exist.
@@ -20,14 +20,14 @@ func TestDocumentationCoversRegistry(t *testing.T) {
 		docs.Write(raw)
 	}
 	text := docs.String()
-	for _, name := range factor.ExprNames() {
+	for _, name := range fcore.ExprNames() {
 		leaf := name[strings.LastIndex(name, ".")+1:]
 		if ok, _ := regexp.MatchString(`\b`+regexp.QuoteMeta(leaf)+`\b`, text); !ok {
 			t.Errorf("function %s is registered but not documented", name)
 		}
 	}
 	known := map[string]bool{}
-	for _, name := range factor.ExprNames() {
+	for _, name := range fcore.ExprNames() {
 		known[name] = true
 	}
 	for _, m := range regexp.MustCompile("`ts\\.([a-z0-9_]+)").FindAllStringSubmatch(text, -1) {
@@ -39,7 +39,7 @@ func TestDocumentationCoversRegistry(t *testing.T) {
 
 func TestCatalogGeneratedFromRegistry(t *testing.T) {
 	catalog := Catalog()
-	seen := map[string]factor.ExprHelp{}
+	seen := map[string]fcore.ExprHelp{}
 	for _, h := range catalog {
 		seen[h.Name] = h
 	}

@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/banbox/banbot/strat/engine"
+
 	"github.com/banbox/banbot/biz"
 	orderspkg "github.com/banbox/banbot/biz/orders"
 	"github.com/banbox/banbot/btime"
@@ -18,7 +20,6 @@ import (
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/rtenv"
-	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
 	"github.com/sasha-s/go-deadlock"
 )
@@ -75,8 +76,8 @@ func runCoreSignalsExact(t *testing.T, configure func(*orderspkg.SimBroker)) blR
 		Env: &rtenv.Env{Core: coreState, Clock: clock, Config: cfg, Symbols: symbols, Markets: marketsTyped(exchange, banexg.MarketLinear)},
 
 		Market:     marketstate.NewMarketState(),
-		Batch:      strat.NewBatchState(),
-		Strategies: strat.NewState(),
+		Batch:      engine.NewBatchState(),
+		Strategies: engine.NewState(),
 		Orders:     ormo.NewOrderState(),
 		Trading:    biz.NewTradingState(),
 

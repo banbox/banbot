@@ -14,8 +14,8 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/execution/ledger"
-	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/runner"
+	fstore "github.com/banbox/banbot/factor/store"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/runtime"
 )
@@ -65,7 +65,7 @@ func TestFactorLiveFactoryFailurePrecedesAllExecutionResources(t *testing.T) {
 			verifiedFunding.Add(1)
 			return "verified", nil
 		},
-		Record: func(*orm.DataSeries, int64) (factor.VersionRecord, error) { return factor.VersionRecord{}, nil },
+		Record: func(*orm.DataSeries, int64) (fstore.VersionRecord, error) { return fstore.VersionRecord{}, nil },
 	}
 	for sid, symbol := range c.Snapshot.SIDMap {
 		binding.Symbols[sid] = &orm.Instrument{ID: sid, Scope: "entrytest", Kind: orm.KindPerp, Symbol: symbol}

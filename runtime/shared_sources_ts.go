@@ -8,7 +8,7 @@ import (
 	"sync"
 
 	datalive "github.com/banbox/banbot/data/live"
-	"github.com/banbox/banbot/factor"
+	fstore "github.com/banbox/banbot/factor/store"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/series"
 )
@@ -99,9 +99,9 @@ func (s *legacyLiveIngress) overlapReady() error {
 	return nil
 }
 
-func (s *legacyLiveIngress) mapped(g *factorLiveGeneration, sub *orm.Subscription, raw *orm.DataSeries, received int64, warm bool) (factor.VersionRecord, legacyLiveEvent, error) {
+func (s *legacyLiveIngress) mapped(g *factorLiveGeneration, sub *orm.Subscription, raw *orm.DataSeries, received int64, warm bool) (fstore.VersionRecord, legacyLiveEvent, error) {
 	if raw == nil {
-		return factor.VersionRecord{}, legacyLiveEvent{}, errors.New("runtime: legacy ingress nil series")
+		return fstore.VersionRecord{}, legacyLiveEvent{}, errors.New("runtime: legacy ingress nil series")
 	}
 	original := *raw
 	original.IsWarmUp = warm

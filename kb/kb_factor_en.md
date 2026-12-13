@@ -161,15 +161,15 @@ Operators `+ - * /` and comparisons `> >= < <=` (precedence `* /` > `+ -` > `> >
   - `ref.field("BTC/USDT:USDT", "close")` / `ref.field("BTC/USDT:USDT", "funding_rate", "rate")`: reads a specific named benchmark/reference symbol's field and broadcasts its scalar value to every active asset at `t` (2-arg form defaults source to `kline`; 3-arg form accepts a declared binding alias or raw source name). Composes directly with `ts.corr`/`ts.beta` and `mtf.asof`, e.g. altcoin rolling Beta against BTC `ts.beta(ts.ret(close, 1), ts.ret(ref.field("BTC/USDT:USDT", "close"), 1), 20)` or BTC daily regime gate `mtf.asof("1d", ref.field("BTC/USDT:USDT", "close") > ts.sma(ref.field("BTC/USDT:USDT", "close"), 200))`; even when `"BTC/USDT:USDT"` is absent from `pairs`/`Investable`, storage replay resolves it via `SIDMap` and preloads its required streams without adding it to the tradable universe.
 - Regression/grouping: `group.residual(y,x)` (univariate cross-sectional OLS residual with intercept, fitted on the reference pool, needs >=2 valid pairs), `group.ols(y,x1,...)` (multivariate, at least one exposure), `group.wls(y,w,x1,...)` (weights must be positive and valid), `group.demean(x,"alias","field")` / `group.zscore(...)` (within-group demean/z-score (population std) by a categorical field; field original type/NULL preserved, sampled via binding; missing field = Missing, NULL = Null), built-in crypto sector neutralization `cs.sector_demean(x)` / `cs.sector_zscore(x)` (aliases `group.sector_demean(x)` / `group.sector_zscore(x)` or `group.demean(x, sector)` / `group.zscore(x, sector)`; classifies normalized base tickers from `snapshot.sid_map` into `L1`/`L2`/`DeFi`/`AI_DePin`/`Meme`/`Gaming`/`Infra`/`Other`, stripping `/USDT:USDT`, `/USDT`, and `1000` prefixes such as `1000PEPE`->`PEPE` with zero external DB table; `sector_code()` emits numeric sector ID `0..7`), and dynamic quantile bucket neutralization `group.quantile_demean(x,metric,n_buckets)` / `group.quantile_zscore(x,metric,n_buckets)` / `group.quantile_rank(x,metric,n_buckets)` / `group.quantile_pct_rank(x,metric,n_buckets)` (partitions valid reference-pool assets at each timestamp into `n_buckets in [2,1000]` deterministic rank-based quantile tiers of `metric`, e.g. liquidity/size proxy `ts.sma(kline.quote,30)`, and demeans/z-scores/ranks `x` within each bucket).
 
-- Go equivalents: `ts.x`/`cs.x` -> `factor.X` (MACD/BBands return three nodes; `group.ols/wls` -> `MultiResidual/WeightedResidual`; `group.demean/zscore` -> `...ByField`), see section 6.
-- Arbitrary acyclic multi-stage `TS <-> CS/GROUP` pipelines are supported (`factor.Compile` partitions execution into alternating `StageTS`/`StageCS` topological barriers): scalar time-series windows, technical indicators, and pointwise operators can directly consume cross-sectional or group/regression outputs, e.g. idiosyncratic volatility `cs.zscore(ts.std(group.residual(ts.return(kline.close,1), kline.open), 20, 0))`, residual momentum `ts.sum(group.demean(ts.return(kline.close,1), "info", "sector"), 20)`, turnover-smoothed rank `ts.sma(cs.pct_rank(kline.volume), 5)`, and dual-rank rolling correlation `ts.corr(cs.pct_rank(kline.close), cs.pct_rank(kline.volume), 10)`; warmup length accumulates across stage boundaries (`upstream warmup + downstream window warmup`), and `ts.lag(x,0)` returns the input as is.
+- Go equivalents: `ts.x`/`cs.x` -> `fcore.X` (MACD/BBands return three nodes; `group.ols/wls` -> `MultiResidual/WeightedResidual`; `group.demean/zscore` -> `...ByField`), see section 6.
+- Arbitrary acyclic multi-stage `TS <-> CS/GROUP` pipelines are supported (`fcore.Compile` partitions execution into alternating `StageTS`/`StageCS` topological barriers): scalar time-series windows, technical indicators, and pointwise operators can directly consume cross-sectional or group/regression outputs, e.g. idiosyncratic volatility `cs.zscore(ts.std(group.residual(ts.return(kline.close,1), kline.open), 20, 0))`, residual momentum `ts.sum(group.demean(ts.return(kline.close,1), "info", "sector"), 20)`, turnover-smoothed rank `ts.sma(cs.pct_rank(kline.volume), 5)`, and dual-rank rolling correlation `ts.corr(cs.pct_rank(kline.close), cs.pct_rank(kline.volume), 10)`; warmup length accumulates across stage boundaries (`upstream warmup + downstream window warmup`), and `ts.lag(x,0)` returns the input as is.
 - Lower bounds such as `max(x,1e-8)` only apply to valid values, they do not fill NULL/missing fields/insufficient warmup.
 - Cross-sectional/regression statistics are fitted on the frozen `Universe.Reference`; outputs are only meaningful for `Investable` valid assets.
 - Warmup example: `ts.macd_hist(..,12,26,9)`=33; missing input tuples extend warmup but do not advance state.
 
 ## 3. Pipeline, Inputs, and Snapshots
 
-- Archive: `banbot data archive --input records.jsonl --out chunk.gob [--schema fields.yml] [--max-records N]`, outputs `{"archive":path,"digest":content hash}`. Each JSON line is a `factor.VersionRecord` (unknown fields forbidden, keys case-sensitive):
+- Archive: `banbot data archive --input records.jsonl --out chunk.gob [--schema fields.yml] [--max-records N]`, outputs `{"archive":path,"digest":content hash}`. Each JSON line is a `fstore.VersionRecord` (unknown fields forbidden, keys case-sensitive):
   `{"Series":{"Source":"kline","Sid":1,"TimeMS":0,"EndMS":3600000,"TimeFrame":"1h","Closed":true,"Values":{"close":100.5}},"EventTime":3600000,"Revision":1,"AvailableAt":3600000,"IngestedAt":3600000,"SourceVersion":"v1"}`
   `Series` is a DataSeries (`Source Sid TimeMS EndMS TimeFrame Closed IsWarmUp Values`). If `--out` already exists: identical hash succeeds idempotently, different reports `immutable archive content conflict`.
 - Tick stream convention: `Source:"tick"`, `TimeFrame:"event"`, `Values:{price}` (`TimeMS=EventTime`, usually close +1ms so fills occur after the decision); funding stream `Source:"funding"`, `TimeFrame:"event"`, `Values:{rate}`.
@@ -245,15 +245,15 @@ Fixed-lifetime cohorts (replace `transition`, drop `holding.min_bars`): `transit
 ### 4.4 Go portfolio extensions
 
 ```go
-type PortfolioBuilder func(factor.Frame, factor.Universe, factor.PortfolioSpec, research.PortfolioDefinition) (*factor.TargetPortfolio, []factor.Diagnostic, error)
+type PortfolioBuilder func(fcore.Frame, fcore.Universe, fportfolio.PortfolioSpec, research.PortfolioDefinition) (*fportfolio.TargetPortfolio, []fportfolio.Diagnostic, error)
 func RegisterPortfolioBuilder(name string, builder PortfolioBuilder) error          // name unique, must not be top-bottom-k-v1
 func RegisterPortfolioBuilderIdentity(name, hash string) error                    // builder must be registered first
 type PortfolioFactory func(Config) (PortfolioBuilder, error)
 type PortfolioValidator func(Config) error
 func RegisterPortfolioFactory(name string, factory PortfolioFactory, validators ...PortfolioValidator) error // name contains "-v", at most one validator
-func RegisterPortfolioPolicy(name string, factory factor.PortfolioPolicyFactory) error   // name contains "-v"; only lifecycle-v1 built in
-type PortfolioPolicy interface { Propose(factor.PortfolioContext, json.RawMessage) (factor.PortfolioProposal, error) }
-type PortfolioPolicyFactory func(factor.PortfolioPolicyConfig) (PortfolioPolicy, error)
+func RegisterPortfolioPolicy(name string, factory fportfolio.PortfolioPolicyFactory) error   // name contains "-v"; only lifecycle-v1 built in
+type PortfolioPolicy interface { Propose(fportfolio.PortfolioContext, json.RawMessage) (fportfolio.PortfolioProposal, error) }
+type PortfolioPolicyFactory func(fportfolio.PortfolioPolicyConfig) (PortfolioPolicy, error)
 func RegisterModelPortfolioBuilder(name string, config ModelBuilderConfig) error  // ModelBuilderConfig{ManifestID, Artifacts []research.ModelArtifact}
 func RegisterRiskPortfolioBuilder(name string, config RiskBuilderConfig) error  
 ```
@@ -263,7 +263,7 @@ func RegisterRiskPortfolioBuilder(name string, config RiskBuilderConfig) error
 - Types: `Frame{GridTime, SnapshotID, PlanHash, DecisionTime, Values map[column name]map[SID]Numeric}` (includes output columns and the combined column `score`); `Universe{Version, Investable, Reference, Tradable, Evaluation, Tracked []int32, Static}`; `Numeric{Value, Validity}` (`valid missing null not-numeric non-finite warmup`); `Diagnostic{Code, Detail}`; `PortfolioSpec` includes StrategyID/AccountID/DecisionTime/ExecutableAt/ExpireAt/Budget{Version,Currency,NAV}/Mode etc.
 - `PortfolioContext` includes Frame, Universe, Ideal, Spec, ScoreName, Positions (`map[SID]PositionEvidence{Quantity,PendingQuantity,FirstFillTime,FillEvents..}`), Marks, Groups, Volatility, Beta, AssetNames, ForceExit, Previous, HoldingRules, TransitionRules, RebalanceDue, CapitalLimit, etc.; `PortfolioProposal{Target, NextState, Reasons, AcceptanceID, ReconcileSIDs, PlanSequence, DecisionTime, ExpireAt}`.
 - `TargetPortfolio`: `NewTargetPortfolio(spec, targets)`, `Spec/ID/Targets/EffectiveTargets(prev)/Notional(sid)`. `PortfolioTarget`: `NewPortfolioTarget(spec, map[SID]Allocation)`; `Allocation{Basis: nav-fraction|absolute-quantity, Value string}`; `Allocations()`, `AsWeightPortfolio()` (errors on quantity targets), `PortfolioTargetFromWeights`, `EffectiveAllocations(prev)`.
-- Lifecycle: `factor.SelectPortfolio(frame, universe, spec, cfg)`, `SelectPortfolioScore(..., scoreName, groups)`, `AllocateSelected(selected, cfg, nav, scores, vol)`, `AllocateSelectedContext(selected, cfg, ctx, scores)`, `EqualRiskContribution(cov)`, `NewLifecyclePolicy`.
+- Lifecycle: `fportfolio.SelectPortfolio(frame, universe, spec, cfg)`, `SelectPortfolioScore(..., scoreName, groups)`, `AllocateSelected(selected, cfg, nav, scores, vol)`, `AllocateSelectedContext(selected, cfg, ctx, scores)`, `EqualRiskContribution(cov)`, `NewLifecyclePolicy`.
 - Registered names must carry a version (e.g. `rotation-v1`); when parameters/implementation change, bump the version or change the identity hash.
 
 ## 5. Go Registration Entry Points and Interfaces
@@ -272,14 +272,14 @@ func RegisterRiskPortfolioBuilder(name string, config RiskBuilderConfig) error
 
 ```go
 type FactorContext struct { TimeFrame string; Params *Params }
-func (f FactorContext) Open() / High() / Low() / Close() / Volume() / Quote() / BuyVolume() *factor.Node
-func (f FactorContext) Field(name string) *factor.Node               // factor.Field("kline", name, TimeFrame)
-func (f FactorContext) SourceField(source, name string) *factor.Node // non-kline source (e.g. "funding_rate"/"rate", "open_interest"/"oi_value", "premium_kline"/"close"; auto causal AsOf alignment across cadences)
-func (f FactorContext) RefField(symbol, name string) *factor.Node
-func (f FactorContext) RefSourceField(symbol, source, name string) *factor.Node
-func (f FactorContext) SubTF(sourceTF string, build func(FactorContext) *factor.Node, maxAge ...int64) *factor.Node
-func (f FactorContext) SectorCode() *factor.Node                     // factor.SectorCode(TimeFrame)
-type FactorSpec struct { Outputs map[string]*factor.Node; Combine research.ComboSpec }
+func (f FactorContext) Open() / High() / Low() / Close() / Volume() / Quote() / BuyVolume() *fcore.Node
+func (f FactorContext) Field(name string) *fcore.Node               // fcore.Field("kline", name, TimeFrame)
+func (f FactorContext) SourceField(source, name string) *fcore.Node // non-kline source (e.g. "funding_rate"/"rate", "open_interest"/"oi_value", "premium_kline"/"close"; auto causal AsOf alignment across cadences)
+func (f FactorContext) RefField(symbol, name string) *fcore.Node
+func (f FactorContext) RefSourceField(symbol, source, name string) *fcore.Node
+func (f FactorContext) SubTF(sourceTF string, build func(FactorContext) *fcore.Node, maxAge ...int64) *fcore.Node
+func (f FactorContext) SectorCode() *fcore.Node                     // fcore.SectorCode(TimeFrame)
+type FactorSpec struct { Outputs map[string]*fcore.Node; Combine research.ComboSpec }
 func RegisterFactor(name string, build func(FactorContext) (FactorSpec, error)) error
 ```
 - `Outputs` must be non-empty; defaults to `equal` + all outputs except reserved columns (`exposure_scale`/`long_scale`/`short_scale`/`volatility`/`beta` and `allocation.volatility_column`/`beta_column`), can be specified via `Combine` (YAML `combo` overrides).
@@ -288,9 +288,9 @@ func RegisterFactor(name string, build func(FactorContext) (FactorSpec, error)) 
 ### 5.2 `runner.RegisterDefinition`
 
 ```go
-type DefinitionBuilder func(runner.Config) (*factor.Plan, research.ComboSpec, error)
+type DefinitionBuilder func(runner.Config) (*fcore.Plan, research.ComboSpec, error)
 func RegisterDefinition(name string, builder DefinitionBuilder) error   
-func CompileDefinition(c runner.Config) (*factor.Plan, research.ComboSpec, error)
+func CompileDefinition(c runner.Config) (*fcore.Plan, research.ComboSpec, error)
 func DefinitionCatalog() (builders, portfolios []string)
 ```
 - Built-in `momentum-vol` (5.5); `definition` defaults to `run_policy.name`; `expressions`/`Plan`/`definition` are mutually exclusive (passing `Plan` requires explicit `Combo`).
@@ -299,12 +299,12 @@ func DefinitionCatalog() (builders, portfolios []string)
 
 ```go
 type Config struct {
-    Definition string; Expressions *expr.Spec; Plan *factor.Plan
+    Definition string; Expressions *expr.Spec; Plan *fcore.Plan
     Combo research.ComboSpec          // outer override
     Manifest research.ManifestSpec    // Parameters, Labels, Portfolio, Costs, Currency
     Factor research.MomentumVolConfig // Source, Field, TimeFrame, Window, DDOF, WinsorTail, Standardize
     PortfolioBuilder PortfolioBuilder // overrides YAML when non-nil
-    PolicyContext func(context.Context, *factor.PortfolioContext) error
+    PolicyContext func(context.Context, *fportfolio.PortfolioContext) error
     Prices PriceStream; FundingSource, OptionExpirySource, TerminalSettlementSource string
     DecisionInterval, LatencyMS, ExpiryMS, LabelWaitMS, DecisionDelayMS int64
     MaxRecords, MaxPending int; InitialNAV, AccountInitialNAV float64
@@ -318,14 +318,14 @@ func (c Config) Params() *Params   // reads Manifest.Parameters (private copy)
 
 ```go
 type LabelSpec struct{ /* same as 1.5 labels; Kind: executable-return|close-to-close */ }
-func ReturnLabel(spec LabelSpec, sid int32, decision, begin, end, available int64, beginPrice, endPrice factor.Numeric) (Label, error)
+func ReturnLabel(spec LabelSpec, sid int32, decision, begin, end, available int64, beginPrice, endPrice fcore.Numeric) (Label, error)
 type ComboSpec struct{ /* fields same as 1.4, Method is ComboMethod */ }
-func Combine(frame factor.Frame, universe factor.Universe, spec ComboSpec, history *ICHistory) (map[int32]factor.Numeric, []factor.Diagnostic, error)
+func Combine(frame fcore.Frame, universe fcore.Universe, spec ComboSpec, history *ICHistory) (map[int32]fcore.Numeric, []fportfolio.Diagnostic, error)
 func NewICHistory(window int, label string, columns []string) (*ICHistory, error)
-func Evaluate(frame factor.Frame, universe factor.Universe, labels []Label, spec EvaluationSpec) (Report, error)
+func Evaluate(frame fcore.Frame, universe fcore.Universe, labels []Label, spec EvaluationSpec) (Report, error)
 type ManifestSpec struct{ /* fields same as 1.9 manifest keys */ }
 func BuildManifest(spec ManifestSpec) (*Manifest, error)
-type PortfolioDefinition struct{ /* fields same as 4.1 portfolio keys; Rebalance/Selection/Holding/Transition/Allocation are *factor.XxxConfig */ }
+type PortfolioDefinition struct{ /* fields same as 4.1 portfolio keys; Rebalance/Selection/Holding/Transition/Allocation are *fportfolio.XxxConfig */ }
 ```
 - `Report`: per-column Coverage, missing-reason counts, per-label IC/RankIC/quintile returns/monotonicity, turnover, rank autocorrelation, risk exposures; cross-sectional correlation matrix; `Performance` (gross/net return, one-way turnover, cost); `EvaluationSpec`: `AsOf PrimaryLabel CostRate CurrentWeights PreviousWeights PreviousColumns Exposures`.
 - Rolling training: `VisibleTrainingRows(rows, window)`, `RollingWindows(start, end, trainMS, testMS, stepMS, embargoMS, minSamples)`; models: `RegisterModel`, `FitModel`, `RestoreModel/PublishModel/LoadModel`, `LinearModel`; trials: `OpenTrialLedger(path, max)`, `CompareTrials`, `SelectParameters`, `ResolveParameters`, `ResearchCache`; risk: `EstimateCovariance(returns, shrinkage, diagonal)`, `risk.Optimize(OptimizationSpec)` (over-limit results cannot be used as ordinary targets).
@@ -341,14 +341,14 @@ Price `kline.close`; `Window=24` (`params.window`, integer >=2), `DDOF=1`, `Wins
 package factors
 
 import (
-    "github.com/banbox/banbot/factor"
+    fcore "github.com/banbox/banbot/factor/core"
     "github.com/banbox/banbot/factor/runner"
 )
 
 func init() {
     if err := runner.RegisterFactor("my-mom-v1", func(c runner.FactorContext) (runner.FactorSpec, error) {
-        ret := factor.Return(c.Close(), c.Params.Int("window", 24))
-        return runner.FactorSpec{Outputs: map[string]*factor.Node{"mom": factor.ZScore(ret)}}, c.Params.Err()
+        ret := fcore.Return(c.Close(), c.Params.Int("window", 24))
+        return runner.FactorSpec{Outputs: map[string]*fcore.Node{"mom": fcore.ZScore(ret)}}, c.Params.Err()
     }); err != nil {
         panic(err)
     }
@@ -395,7 +395,7 @@ func Rank/PctRank/ZScore/RobustZScore/CsMean/CsSum(x *Node) *Node
 func Winsorize(x *Node, tail float64) *Node; MADWinsorize(x *Node, k float64) *Node; Quantile(x *Node, q float64) *Node
 func GroupDemeanByField(x, field *Node) *Node; GroupZScoreByField(x, field *Node) *Node
 func SectorCode(timeframe string) *Node; SectorDemean(x *Node) *Node; SectorZScore(x *Node) *Node
-func NormalizeCryptoBaseSymbol(symbol string) string; CryptoSector(symbol string) string; CryptoSectorCode(symbol string) int
+// data/sector (package sector): func NormalizeBase(symbol string) string; Crypto(symbol string) string; CryptoCode(symbol string) int
 func QuantileGroupDemean/QuantileGroupZScore/QuantileGroupRank/QuantileGroupPctRank(x, metric *Node, nBuckets int) *Node
 func Residual(y, x *Node) *Node; MultiResidual(y *Node, xs ...*Node) *Node; WeightedResidual(y, w *Node, xs ...*Node) *Node
 func Linear(inputs []*Node, weights []float64) *Node
@@ -405,7 +405,7 @@ func Compile(outputs map[string]*Node) (*Plan, error)
 type StageKind string; type Stage struct { Index int; Kind StageKind; Nodes []string } // StageTS="TS", StageCS="CS"
 func (p *Plan) Hash/TimeFrame/Outputs/Inputs/ScopedInputs/ReferenceSymbols/WarmupLength/StateRetention/NodeCount/StageCount/Stages
 ```
-- `GroupDemean`/`GroupZScore` (without ByField) are legacy interfaces with no age limit; new code uses `...ByField`, and the categorical field must be `factor.Field` or `AsOfField`.
+- `GroupDemean`/`GroupZScore` (without ByField) are legacy interfaces with no age limit; new code uses `...ByField`, and the categorical field must be `fcore.Field` or `AsOfField`.
 - `Custom` must not keep rolling state in the closure; history-dependent operators require extending the kernel.
 - Indicator windows [1,10000]; MACD requires fast<slow; BBands multipliers non-negative. `Session`/`Plan.Batch` are held by the runtime, strategies do not call them directly.
 

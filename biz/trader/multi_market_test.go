@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/banbox/banbot/strat/engine"
+
 	"github.com/banbox/banbot/biz"
 	accountpkg "github.com/banbox/banbot/biz/account"
 	"github.com/banbox/banbot/biz/orders"
@@ -80,7 +82,7 @@ func TestStratJobsArePerMarketAndAccount(t *testing.T) {
 	accounts := func() map[string]*config.AccountConfig {
 		return map[string]*config.AccountConfig{"acc-a": {Venue: "venue-a"}, "acc-b": {Venue: "venue-b"}}
 	}
-	load := func(t *testing.T, policyMarkets []string) *strat.State {
+	load := func(t *testing.T, policyMarkets []string) *engine.State {
 		t.Helper()
 		markets, symbols := twoMarketRuntimeForTest(t, true)
 		coreState, _ := core.NewState(nil)
@@ -91,7 +93,7 @@ func TestStratJobsArePerMarketAndAccount(t *testing.T) {
 			Accounts:      accounts(),
 			Policies:      []*config.RunPolicyConfig{{Name: stratKey, Markets: policyMarkets}},
 		}, t.TempDir(), "")
-		state := strat.NewStateWithEnv(&rtenv.Env{Core: coreState, Clock: btime.NewClockState(true, nil), Config: cfg, Symbols: symbols, Markets: markets})
+		state := engine.NewStateWithEnv(&rtenv.Env{Core: coreState, Clock: btime.NewClockState(true, nil), Config: cfg, Symbols: symbols, Markets: markets})
 		state.BindRuntimeAccounts(rtenv.NewAccountBook(accounts()))
 		var instruments []*orm.Instrument
 		for _, pair := range pairs {
@@ -106,7 +108,7 @@ func TestStratJobsArePerMarketAndAccount(t *testing.T) {
 		}
 		return state
 	}
-	has := func(state *strat.State, account, pair string) bool {
+	has := func(state *engine.State, account, pair string) bool {
 		return state.LookupJob(account, strat.EnvKey{Sid: sids[pair], TF: "1h"}, stratKey) != nil
 	}
 
@@ -275,7 +277,7 @@ func TestSameSymbolInTwoMarketsKeepsStateApart(t *testing.T) {
 		RunTimeframes: []string{"1h"}, Pairs: []string{"a@" + symbol, "b@" + symbol}, Accounts: accounts,
 		Policies: []*config.RunPolicyConfig{{Name: stratKey}},
 	}, t.TempDir(), "")
-	state := strat.NewStateWithEnv(&rtenv.Env{Core: coreState, Clock: btime.NewClockState(true, nil), Config: cfg, Symbols: symbols, Markets: markets})
+	state := engine.NewStateWithEnv(&rtenv.Env{Core: coreState, Clock: btime.NewClockState(true, nil), Config: cfg, Symbols: symbols, Markets: markets})
 	state.BindRuntimeAccounts(rtenv.NewAccountBook(accounts))
 	scores := map[int32]map[string]float64{insA.ID: {"1h": 1}, insB.ID: {"1h": 1}}
 	if _, _, err := state.LoadJobs([]*orm.Instrument{insA, insB}, scores, ormo.NewOrderState()); err != nil {

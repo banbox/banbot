@@ -80,7 +80,7 @@ func verifyTurnstile(ctx context.Context, client HttpDoer, endpoint, secret, tok
 		_ = resp.Body.Close()
 		cancel()
 		if rerr != nil || resp.StatusCode >= 500 {
-			lastErr = fmt.Errorf("siteverify status=%d err=%v", resp.StatusCode, rerr)
+			lastErr = fmt.Errorf("siteverify status=%d err=%w", resp.StatusCode, rerr)
 			continue
 		}
 		if resp.StatusCode != http.StatusOK {

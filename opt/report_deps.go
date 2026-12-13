@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/banbox/banbot/strat/engine"
+
 	acct "github.com/banbox/banbot/biz/account"
 
 	"github.com/banbox/banbot/biz"
@@ -19,7 +21,6 @@ import (
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/rtenv"
-	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
@@ -36,7 +37,7 @@ type ReportDeps struct {
 	Market         *marketstate.MarketState
 	Symbols        *orm.Catalog
 	Storage        *orm.Storage
-	Strategies     *strat.State
+	Strategies     *engine.State
 	Orders         *ormo.OrderState
 	Trading        *biz.TradingState
 	Markets        *exgmarket.Markets // an instrument is read through the data venue of its market
@@ -202,12 +203,7 @@ func (d *ReportDeps) wallet() *acct.VenueBalances {
 }
 
 func (d *ReportDeps) context() context.Context {
-	if d.Core != nil {
-		if ctx := d.Core.Context(); ctx != nil {
-			return ctx
-		}
-	}
-	return context.Background()
+	return (&rtenv.Env{Core: d.Core}).Context()
 }
 
 func (d *ReportDeps) logger() *zap.Logger {
@@ -343,7 +339,7 @@ func (d *ReportDeps) queries(ins *orm.Instrument) (*orm.Queries, func(), *errs.E
 		// detail and order evidence instead of failing with DbConnFail/context
 		// canceled. The storage itself is still released by the callback below.
 		if err != nil && ctx != nil && ctx.Err() != nil {
-			queries, conn, err = d.Storage.Conn(context.Background())
+			queries, conn, err = d.Storage.Conn(context.WithoutCancel(ctx))
 		}
 		if err != nil {
 			return nil, nil, err

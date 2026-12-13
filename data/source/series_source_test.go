@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/banbox/banbot/strat/engine"
+
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	exgmarket "github.com/banbox/banbot/exg/market"
@@ -497,7 +499,7 @@ func TestSeriesRuntimeSyncLiveEnsuresThenActivatesNewSubs(t *testing.T) {
 		return subs, nil
 	}
 
-	plan, err := rt.SyncLive(context.Background(), strat.DataJobs([]*strat.StratJob{job}), 200_000_000)
+	plan, err := rt.SyncLive(context.Background(), engine.DataJobs([]*strat.StratJob{job}), 200_000_000)
 	if err != nil {
 		t.Fatalf("SyncLive failed: %v", err)
 	}
@@ -510,7 +512,7 @@ func TestSeriesRuntimeSyncLiveEnsuresThenActivatesNewSubs(t *testing.T) {
 	}
 
 	steps = steps[:0]
-	if _, err := rt.SyncLive(context.Background(), strat.DataJobs([]*strat.StratJob{job}), 200_000_000); err != nil {
+	if _, err := rt.SyncLive(context.Background(), engine.DataJobs([]*strat.StratJob{job}), 200_000_000); err != nil {
 		t.Fatalf("second SyncLive failed: %v", err)
 	}
 	want = []string{"ensure:27200000:200000000"}
@@ -591,7 +593,7 @@ func TestCollectRuntimeDataSubsFiltersKlinesAndDeduplicates(t *testing.T) {
 		},
 	}
 
-	subs, err := catalog.CollectRuntimeDataSubs(strat.DataJobs(jobs))
+	subs, err := catalog.CollectRuntimeDataSubs(engine.DataJobs(jobs))
 	if err != nil {
 		t.Fatalf("CollectRuntimeDataSubs failed: %v", err)
 	}
@@ -642,7 +644,7 @@ func TestCollectRuntimeDataSubsRejectsMalformedSubs(t *testing.T) {
 		Ins: &orm.Instrument{ID: 7, Scope: "binance", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"},
 	}}
 
-	_, err := catalog.CollectRuntimeDataSubs(strat.DataJobs(jobs))
+	_, err := catalog.CollectRuntimeDataSubs(engine.DataJobs(jobs))
 	if err == nil {
 		t.Fatalf("expected malformed sub collection to fail")
 	}
@@ -670,8 +672,8 @@ func TestRuntimeSeriesSourcesAndKlineFieldsStayOwned(t *testing.T) {
 	sourceB := newSource("macro_runtime_b", "runtime_source_b")
 	sourceGlobal := newSource("macro_runtime_global", "runtime_source_global")
 
-	makeState := func(sourceName, sourceField, klineField string) *strat.State {
-		state := strat.NewState()
+	makeState := func(sourceName, sourceField, klineField string) *engine.State {
+		state := engine.NewState()
 		seriesJob := &strat.StratJob{
 			Ins: exs,
 			Strat: &strat.TradeStrat{
@@ -704,9 +706,9 @@ func TestRuntimeSeriesSourcesAndKlineFieldsStayOwned(t *testing.T) {
 	// A third runtime owns the "global" source and field; neither may leak into the first two.
 	makeState(sourceGlobal.info.Name, "runtime_source_global", "global_field")
 
-	activate := func(name string, state *strat.State, wantSource *stubSeriesSource) {
+	activate := func(name string, state *engine.State, wantSource *stubSeriesSource) {
 		t.Helper()
-		subs, err := catalog.CollectRuntimeDataSubs(strat.DataJobs(state.CollectJobs()))
+		subs, err := catalog.CollectRuntimeDataSubs(engine.DataJobs(state.CollectJobs()))
 		if err != nil {
 			t.Fatalf("%s collect: %v", name, err)
 		}
@@ -743,7 +745,7 @@ func TestNewSeriesPlanWithCatalogPlansWarmupOnce(t *testing.T) {
 		Ins: &orm.Instrument{ID: 7, Scope: "binance", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"},
 	}}
 
-	plan, err := NewSeriesPlanWithCatalog(NewDataSourceCatalog(), strat.DataJobs(jobs), 200_000_000, 300_000_000)
+	plan, err := NewSeriesPlanWithCatalog(NewDataSourceCatalog(), engine.DataJobs(jobs), 200_000_000, 300_000_000)
 	if err != nil {
 		t.Fatalf("NewSeriesPlanWithCatalog failed: %v", err)
 	}
@@ -831,7 +833,7 @@ func TestEnsureThirdPartySeriesRangeDeduplicatesAndUsesCoverage(t *testing.T) {
 	ctx := context.Background()
 	startMS := int64(1_700_000_000_000)
 	endMS := int64(1_700_086_400_000)
-	subs, err := catalog.EnsureRuntimeSeriesRange(ctx, repo, strat.DataJobs(jobs), startMS, endMS)
+	subs, err := catalog.EnsureRuntimeSeriesRange(ctx, repo, engine.DataJobs(jobs), startMS, endMS)
 	if err != nil {
 		t.Fatalf("EnsureThirdPartySeriesRange failed: %v", err)
 	}
@@ -841,7 +843,7 @@ func TestEnsureThirdPartySeriesRangeDeduplicatesAndUsesCoverage(t *testing.T) {
 	if src.fetchCount != 1 {
 		t.Fatalf("expected one deduped fetch, got %d", src.fetchCount)
 	}
-	if _, err := catalog.EnsureRuntimeSeriesRange(ctx, repo, strat.DataJobs(jobs), startMS, endMS); err != nil {
+	if _, err := catalog.EnsureRuntimeSeriesRange(ctx, repo, engine.DataJobs(jobs), startMS, endMS); err != nil {
 		t.Fatalf("EnsureThirdPartySeriesRange second pass failed: %v", err)
 	}
 	if src.fetchCount != 1 {
@@ -862,7 +864,7 @@ func TestEnsureThirdPartySeriesRangeUnknownSource(t *testing.T) {
 		Ins: &orm.Instrument{ID: 42, Scope: "binance", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"},
 	}}
 
-	_, err := catalog.EnsureRuntimeSeriesRange(context.Background(), &stubSeriesRepo{}, strat.DataJobs(jobs), 100, 200)
+	_, err := catalog.EnsureRuntimeSeriesRange(context.Background(), &stubSeriesRepo{}, engine.DataJobs(jobs), 100, 200)
 	if err == nil {
 		t.Fatalf("expected unknown source bootstrap to fail")
 	}
@@ -891,7 +893,7 @@ func TestEnsureThirdPartySeriesRangePropagatesFetchFailure(t *testing.T) {
 	}}
 	repo := &stubSeriesRepo{}
 
-	_, err := catalog.EnsureRuntimeSeriesRange(context.Background(), repo, strat.DataJobs(jobs), 100, 200)
+	_, err := catalog.EnsureRuntimeSeriesRange(context.Background(), repo, engine.DataJobs(jobs), 100, 200)
 	if err == nil {
 		t.Fatalf("expected fetch failure bootstrap to fail")
 	}
@@ -928,7 +930,7 @@ func TestEnsureRuntimeSeriesRangeUsesInjectedRepositoryCoverage(t *testing.T) {
 		Ins: &orm.Instrument{ID: 55, Scope: orm.ScopeCustom, Asset: "index", Symbol: "CPI_US"},
 	}}
 
-	subs, err := catalog.EnsureRuntimeSeriesRange(context.Background(), repo, strat.DataJobs(jobs), 100, 500)
+	subs, err := catalog.EnsureRuntimeSeriesRange(context.Background(), repo, engine.DataJobs(jobs), 100, 500)
 	if err != nil {
 		t.Fatalf("EnsureRuntimeSeriesRange failed: %v", err)
 	}
@@ -963,7 +965,7 @@ func TestEnsureRuntimeSeriesRangeMarksEmptyFetchAsHole(t *testing.T) {
 		Ins: &orm.Instrument{ID: 56, Scope: orm.ScopeCustom, Asset: "index", Symbol: "PMI_CN"},
 	}}
 
-	_, err := catalog.EnsureRuntimeSeriesRange(context.Background(), repo, strat.DataJobs(jobs), 100, 500)
+	_, err := catalog.EnsureRuntimeSeriesRange(context.Background(), repo, engine.DataJobs(jobs), 100, 500)
 	if err != nil {
 		t.Fatalf("EnsureRuntimeSeriesRange failed: %v", err)
 	}
@@ -993,7 +995,7 @@ func TestEnsureThirdPartySeriesRangeRejectsSourceMetadataMismatch(t *testing.T) 
 		Ins: &orm.Instrument{ID: 88, Scope: "binance", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"},
 	}}
 
-	_, err := catalog.EnsureRuntimeSeriesRange(context.Background(), &stubSeriesRepo{}, strat.DataJobs(jobs), 100, 200)
+	_, err := catalog.EnsureRuntimeSeriesRange(context.Background(), &stubSeriesRepo{}, engine.DataJobs(jobs), 100, 200)
 	if err == nil {
 		t.Fatalf("expected timeframe mismatch bootstrap to fail")
 	}
@@ -1022,7 +1024,7 @@ func TestEnsureThirdPartySeriesRangePropagatesRepoFailure(t *testing.T) {
 	src.rows = []*orm.DataRecord{{TimeMS: 100, EndMS: 200, Values: map[string]any{"value": 1.0}}}
 	repo := &stubSeriesRepo{insertErr: errs.NewMsg(core.ErrDbExecFail, "repo boom")}
 
-	_, err := catalog.EnsureRuntimeSeriesRange(context.Background(), repo, strat.DataJobs(jobs), 100, 200)
+	_, err := catalog.EnsureRuntimeSeriesRange(context.Background(), repo, engine.DataJobs(jobs), 100, 200)
 	if err == nil {
 		t.Fatalf("expected repo failure bootstrap to fail")
 	}

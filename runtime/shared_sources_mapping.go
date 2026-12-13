@@ -5,7 +5,7 @@ import (
 	"errors"
 	"sync"
 
-	"github.com/banbox/banbot/factor"
+	fstore "github.com/banbox/banbot/factor/store"
 	"github.com/banbox/banbot/orm"
 )
 
@@ -15,7 +15,7 @@ type seriesMappingKey struct {
 	closed     bool
 }
 type preparedSeriesMapping struct {
-	record   factor.VersionRecord
+	record   fstore.VersionRecord
 	received int64
 	reads    int
 }
@@ -32,7 +32,7 @@ type preparedSeriesMappings struct {
 func mappingKey(row *orm.DataSeries) seriesMappingKey {
 	return seriesMappingKey{stream: orm.StreamKey{Source: orm.NormalizeSeriesSource(row.Source), SID: row.Sid, TimeFrame: row.TimeFrame}, start: row.TimeMS, end: row.EndMS, closed: row.Closed}
 }
-func (m *preparedSeriesMappings) stage(row *orm.DataSeries, record factor.VersionRecord, received int64, reads int) error {
+func (m *preparedSeriesMappings) stage(row *orm.DataSeries, record fstore.VersionRecord, received int64, reads int) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.closed {
@@ -98,8 +98,8 @@ func (m *preparedSeriesMappings) close() {
 	m.rows = nil
 	m.count = 0
 }
-func (s *factorLiveSourceSink) mapRecord(row *orm.DataSeries, received int64) (factor.VersionRecord, error) {
-	var record factor.VersionRecord
+func (s *factorLiveSourceSink) mapRecord(row *orm.DataSeries, received int64) (fstore.VersionRecord, error) {
+	var record fstore.VersionRecord
 	var err error
 	mappedAt := received
 	prepared, ok, takeErr := s.mappings.take(row)

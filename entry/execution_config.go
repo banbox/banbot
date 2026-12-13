@@ -3,7 +3,7 @@ package entry
 import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/execution/ledger"
-	"github.com/banbox/banbot/factor/runner"
+	faccount "github.com/banbox/banbot/factor/account"
 )
 
 func accountExecutionFields(u *config.Config, account string) map[string]any {
@@ -21,7 +21,7 @@ func accountExecutionFields(u *config.Config, account string) map[string]any {
 // The removed execution.ts_facade key is rejected at config load
 // (config.validateAdvanced); the embedded production time-series robot always
 // uses the Hub order manager.
-func applyAccountExecutionConfig(spec *config.Spec, account string, settingsConfig *runner.ExecutionConfig) error {
+func applyAccountExecutionConfig(spec *config.Spec, account string, settingsConfig *faccount.ExecutionConfig) error {
 	u := spec.View()
 	fields := accountExecutionFields(u, account)
 	settings := make(map[string]any)

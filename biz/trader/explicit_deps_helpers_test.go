@@ -6,6 +6,8 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/banbox/banbot/strat/engine"
+
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/biz/account"
 	orderspkg "github.com/banbox/banbot/biz/orders"
@@ -113,7 +115,7 @@ func processDepsForTest(t testing.TB) *biz.RuntimeDeps {
 func explicitTraderForTest(t testing.TB, symbols ...*orm.Instrument) (*Trader, *biz.RuntimeDeps) {
 	t.Helper()
 	deps := explicitDepsForTest(t, banexg.MarketSpot)
-	deps.Strategies = strat.NewState()
+	deps.Strategies = engine.NewState()
 	deps.Orders = ormo.NewOrderState()
 	deps.Trading = biz.NewTradingState()
 	deps.Symbols = orm.NewCatalog()
@@ -227,7 +229,7 @@ func newLedgerRigForTest(t testing.TB, cfg *config.Config, instruments ...*orm.I
 		Env: &rtenv.Env{Core: coreState, Clock: clock, Config: config.NewSpecWithDirs(cfg, t.TempDir(), ""), Symbols: symbols, Markets: marketsTyped(exchange, market, "default")},
 
 		Market: marketstate.NewMarketState(),
-		Batch:  strat.NewBatchState(), Strategies: strat.NewState(), Orders: ormo.NewOrderState(),
+		Batch:  engine.NewBatchState(), Strategies: engine.NewState(), Orders: ormo.NewOrderState(),
 		Trading:        biz.NewTradingState(),
 		Accounts:       rtenv.NewAccountBook(accounts),
 		DefaultAccount: "default",

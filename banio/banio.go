@@ -237,9 +237,6 @@ func (c *BanConn) canReconnect() bool {
 // SetContext binds the connection to an owner lifecycle. It must be called
 // before starting RunForever, LoopPing, or any reconnecting operation.
 func (c *BanConn) SetContext(ctx context.Context) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	derived, cancel := context.WithCancel(ctx)
 	c.lockConnect.Lock()
 	oldCancel := c.cancel
@@ -279,9 +276,6 @@ func (c *BanConn) contextCancelled() *errs.Error {
 }
 
 func waitBanConnContext(ctx context.Context, delay time.Duration) bool {
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	timer := time.NewTimer(delay)
 	defer timer.Stop()
 	select {
@@ -793,9 +787,6 @@ func (c *BanConn) loopPing(ctx context.Context, intvSecs int) {
 		return
 	}
 	defer c.leaveHandler()
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	id := 0
 	failNum := 0
 	addrField := zap.String("addr", c.Remote)
@@ -823,7 +814,7 @@ func (c *BanConn) loopPing(ctx context.Context, intvSecs int) {
 			failNum += 1
 			if failNum >= 2 {
 				failNum = 0
-				log.Warn("write ping fail twice", addrField, zap.String("err", err.Short()))
+				log.Warn("write ping fail twice", addrField, zap.String("error", err.Short()))
 			}
 			// 客户端不应该因为ping失败就退出，网络问题会自动重连
 		} else {
@@ -1232,7 +1223,7 @@ func (s *ServerIO) RunForever(intvSecs, timeoutSecs int) *errs.Error {
 			err := conn.runForever(core.RunModeLive)
 			if err != nil {
 				log.Warn("read client fail", zap.String("remote", conn.GetRemote()),
-					zap.String("err", err.Message()))
+					zap.String("error", err.Message()))
 			}
 			s.RemoveConnection(conn)
 			conn.CloseAllWaits()
@@ -1498,9 +1489,6 @@ func NewClientIOWithContext(ctx context.Context, addr, aesKey string) (*ClientIO
 }
 
 func newClientIOWithContext(ctx context.Context, addr, aesKey string, installLegacy bool) (*ClientIO, *errs.Error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	dialer := net.Dialer{}
 	conn, err_ := dialer.DialContext(ctx, "tcp", addr)
 	if err_ != nil {
@@ -1605,7 +1593,7 @@ func (c *ClientIO) GetVal(key string, timeout int) (string, *errs.Error) {
 	if timeout == 0 {
 		timeout = readTimeout
 	}
-	res, err := c.WaitResult(context.Background(), key, time.Second*time.Duration(timeout))
+	res, err := c.WaitResult(c.context(), key, time.Second*time.Duration(timeout))
 	if err != nil {
 		return "", err
 	}

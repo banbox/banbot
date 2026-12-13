@@ -206,7 +206,7 @@ func (p *SignalPusher) run() {
 			continue
 		}
 		p.warn("signal push send failed, will retry", zap.String("local_id", msg.LocalID),
-			zap.Duration("retry_in", delay), zap.String("err", err.Error()))
+			zap.Duration("retry_in", delay), zap.String("error", err.Error()))
 		select {
 		case <-p.stop:
 			return
@@ -300,17 +300,17 @@ func StartSignalPushWith(state *core.State, cfg *config.SignalPushConfig, botNam
 			ready.Store(false)
 			key, err2 := fetchToken(proxy, name)
 			if err2 != nil {
-				log.Error("signal push: re-init failed, get banconn token fail", zap.String("err", err2.Short()))
+				log.Error("signal push: re-init failed, get banconn token fail", zap.String("error", err2.Short()))
 				return
 			}
 			cli.SetAesKey(key)
 			if err2 = sendInit(); err2 != nil {
-				log.Error("signal push: re-init failed", zap.String("err", err2.Short()))
+				log.Error("signal push: re-init failed", zap.String("error", err2.Short()))
 			}
 		}
 		go func() {
 			if err2 := cli.RunForever(); err2 != nil {
-				log.Warn("signal push: connection ended", zap.String("remote", addr), zap.String("err", err2.Short()))
+				log.Warn("signal push: connection ended", zap.String("remote", addr), zap.String("error", err2.Short()))
 			}
 		}()
 		if err = sendInit(); err != nil {

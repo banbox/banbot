@@ -5,15 +5,15 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/banbox/banbot/factor"
+	fstore "github.com/banbox/banbot/factor/store"
 	"github.com/banbox/banbot/orm"
 )
 
 func TestLiveSubscriptionPreparedMappingsKeepFIFOReceiptAndSealOnStop(t *testing.T) {
 	mapperCalls := 0
-	sink := &factorLiveSourceSink{mapper: func(*orm.DataSeries, int64) (factor.VersionRecord, error) {
+	sink := &factorLiveSourceSink{mapper: func(*orm.DataSeries, int64) (fstore.VersionRecord, error) {
 		mapperCalls++
-		return factor.VersionRecord{}, errors.New("queued callback must reuse its original mapping")
+		return fstore.VersionRecord{}, errors.New("queued callback must reuse its original mapping")
 	}}
 	sink.mappings.limit = 2
 	row := &orm.DataSeries{Source: "kline", Sid: 1, TimeFrame: "1m", TimeMS: 0, EndMS: 60_000, Closed: true}
@@ -21,7 +21,7 @@ func TestLiveSubscriptionPreparedMappingsKeepFIFOReceiptAndSealOnStop(t *testing
 		received := int64(60_001 + i)
 		mapped := *row
 		mapped.Values = map[string]any{"integer": int64(revision), "nullable": nil}
-		record := factor.VersionRecord{Series: mapped, EventTime: 60_000, AvailableAt: 60_000, IngestedAt: received, Revision: revision, SourceVersion: "v1"}
+		record := fstore.VersionRecord{Series: mapped, EventTime: 60_000, AvailableAt: 60_000, IngestedAt: received, Revision: revision, SourceVersion: "v1"}
 		reads := 1
 		if revision == 2 {
 			reads = 2 // Factor and fixed legacy consume the same accepted mapping.
@@ -48,7 +48,7 @@ func TestLiveSubscriptionPreparedMappingsKeepFIFOReceiptAndSealOnStop(t *testing
 
 	// A callback received before shutdown must never fall back to a mapper after
 	// its generation has stopped; neither may late ingress stage another record.
-	record := factor.VersionRecord{Series: *row, IngestedAt: 90_000}
+	record := fstore.VersionRecord{Series: *row, IngestedAt: 90_000}
 	if err := sink.mappings.stage(row, record, 90_000, 1); err != nil {
 		t.Fatal(err)
 	}

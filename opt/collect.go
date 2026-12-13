@@ -213,7 +213,7 @@ func collectOptLogWithRuntime(paths []string, minScore float64, picker, pairSel 
 				dumpPath := filepath.Join(detailDir, best.ID+".json")
 				btRes, err := ParseBtResult(dumpPath)
 				if err != nil {
-					log.Warn("parse BtResult fail", zap.String("err", err.Short()))
+					log.Warn("parse BtResult fail", zap.String("error", err.Short()))
 					needRun = true
 				} else {
 					best.BTResult = btRes

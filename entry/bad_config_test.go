@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/banbox/banbot/strat/engine"
+
 	"github.com/banbox/banbot/rtenv"
 
 	"github.com/banbox/banbot/btime"
@@ -83,7 +85,7 @@ func TestEntryPropagatesStrategyBadConfigAndPreservesRuntimePanics(t *testing.T)
 			Accounts:      map[string]*config.AccountConfig{"default": {}},
 			Policies:      []*config.RunPolicyConfig{pol},
 		}
-		state := strat.NewStateWithEnv(&rtenv.Env{Core: runtimeCore, Clock: clock, Config: config.WrapSpec(cfg, ""), Symbols: symbols})
+		state := engine.NewStateWithEnv(&rtenv.Env{Core: runtimeCore, Clock: clock, Config: config.WrapSpec(cfg, ""), Symbols: symbols})
 		if directNew {
 			_ = state.NewStrategy(pol)
 			return nil

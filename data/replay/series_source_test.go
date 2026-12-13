@@ -6,6 +6,8 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/banbox/banbot/strat/engine"
+
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/data"
@@ -236,11 +238,11 @@ func TestDataSourceCatalogIsolatesRuntimeLookupActivationAndHistory(t *testing.T
 	runtimeB := source.NewSeriesRuntimeWithCatalog(catalogB, stubDataSink{})
 	runtimeA.Repo = &stubSeriesRepo{}
 	runtimeB.Repo = &stubSeriesRepo{}
-	planA, err := runtimeA.Plan(strat.DataJobs([]*strat.StratJob{job("runtime_a")}), 100, 200)
+	planA, err := runtimeA.Plan(engine.DataJobs([]*strat.StratJob{job("runtime_a")}), 100, 200)
 	if err != nil {
 		t.Fatalf("plan catalog A: %v", err)
 	}
-	planB, err := runtimeB.Plan(strat.DataJobs([]*strat.StratJob{job("runtime_b")}), 100, 200)
+	planB, err := runtimeB.Plan(engine.DataJobs([]*strat.StratJob{job("runtime_b")}), 100, 200)
 	if err != nil {
 		t.Fatalf("plan catalog B: %v", err)
 	}
@@ -275,7 +277,7 @@ func TestDataSourceCatalogIsolatesRuntimeLookupActivationAndHistory(t *testing.T
 	providerA, providerErr := NewHistProvider(&data.RuntimeDeps{
 		Env: &rtenv.Env{Clock: clockA, Config: configSnapshot},
 
-		Catalog: catalogA, Strategies: strat.NewState(),
+		Catalog: catalogA, Strategies: engine.NewState(),
 	}, nil, nil, nil, false, nil)
 	if providerErr != nil {
 		t.Fatal(providerErr)

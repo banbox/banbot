@@ -10,27 +10,29 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/banbox/banbot/factor"
+	fcore "github.com/banbox/banbot/factor/core"
+	finput "github.com/banbox/banbot/factor/input"
+	fstore "github.com/banbox/banbot/factor/store"
 	"github.com/banbox/banbot/orm"
 )
 
 type strictFixtureFactory struct {
-	rows   []factor.VersionRecord
+	rows   []fstore.VersionRecord
 	closed *bool
 }
 
 func (s strictFixtureFactory) Identity() string { return "immutable-test-revisions" }
-func (s strictFixtureFactory) Open(context.Context, StorageStream, int64, int64, bool) (VersionPageReader, error) {
+func (s strictFixtureFactory) Open(context.Context, finput.StorageStream, int64, int64, bool) (finput.VersionPageReader, error) {
 	return &strictFixtureReader{rows: s.rows, closed: s.closed}, nil
 }
 
 type strictFixtureReader struct {
-	rows   []factor.VersionRecord
+	rows   []fstore.VersionRecord
 	at     int
 	closed *bool
 }
 
-func (s *strictFixtureReader) NextPage(ctx context.Context, limit int) ([]factor.VersionRecord, error) {
+func (s *strictFixtureReader) NextPage(ctx context.Context, limit int) ([]fstore.VersionRecord, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -50,18 +52,18 @@ func (s *strictFixtureReader) Close() error {
 }
 
 func TestStorageStrictRevisionsDelayAndBoundedOwnership(t *testing.T) {
-	record := func(event, available, ingested int64, revision uint64, value int64) factor.VersionRecord {
-		return factor.VersionRecord{Series: orm.DataSeries{Source: "source", TimeFrame: "event", Sid: 1, TimeMS: event, EndMS: event, Closed: true, Values: map[string]any{"value": value, "null": nil}}, EventTime: event, AvailableAt: available, IngestedAt: ingested, Revision: revision, SourceVersion: "v1"}
+	record := func(event, available, ingested int64, revision uint64, value int64) fstore.VersionRecord {
+		return fstore.VersionRecord{Series: orm.DataSeries{Source: "source", TimeFrame: "event", Sid: 1, TimeMS: event, EndMS: event, Closed: true, Values: map[string]any{"value": value, "null": nil}}, EventTime: event, AvailableAt: available, IngestedAt: ingested, Revision: revision, SourceVersion: "v1"}
 	}
-	rows := []factor.VersionRecord{record(100, 100, 200, 1, 9007199254740993), record(150, 150, 250, 1, 2), record(100, 160, 260, 2, 3), record(180, 180, 270, 1, 4)}
+	rows := []fstore.VersionRecord{record(100, 100, 200, 1, 9007199254740993), record(150, 150, 250, 1, 2), record(100, 160, 260, 2, 3), record(180, 180, 270, 1, 4)}
 	closed := false
-	options := StorageInputOptions{Namespace: "strict", PITPolicy: "strict", FromMS: 100, ToMS: 300, PageRows: 1, PrefetchRows: 1, Streams: []StorageStream{{Subscription: orm.Subscription{Source: "source", TimeFrame: "event", Ins: &orm.Instrument{ID: 1}}, SourceVersion: "v1", SchemaHash: "s1"}}, VersionPages: strictFixtureFactory{rows: rows, closed: &closed}}
-	factory, err := NewStorageInputFactory(options)
+	options := finput.StorageInputOptions{Namespace: "strict", PITPolicy: "strict", FromMS: 100, ToMS: 300, PageRows: 1, PrefetchRows: 1, Streams: []finput.StorageStream{{Subscription: orm.Subscription{Source: "source", TimeFrame: "event", Ins: &orm.Instrument{ID: 1}}, SourceVersion: "v1", SchemaHash: "s1"}}, VersionPages: strictFixtureFactory{rows: rows, closed: &closed}}
+	factory, err := finput.NewStorageInputFactory(options)
 	if err != nil {
 		t.Fatal(err)
 	}
-	c := Config{MaxRecords: 5, Snapshot: factor.SnapshotSpec{VisibilityPolicy: "strict", ReplayTime: 1, SourceVersions: map[string]string{"source": "v1"}, Schemas: map[string]string{"source": "s1"}}}
-	input, err := factory.Open(context.Background(), c, factory.Ranges()[0])
+	c := Config{MaxRecords: 5, Snapshot: fcore.SnapshotSpec{VisibilityPolicy: "strict", ReplayTime: 1, SourceVersions: map[string]string{"source": "v1"}, Schemas: map[string]string{"source": "s1"}}}
+	input, err := factory.Open(context.Background(), c.InputRules(), factory.Ranges()[0])
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,13 +97,13 @@ func TestStorageStrictRevisionsDelayAndBoundedOwnership(t *testing.T) {
 	if err = input.Close(); err != nil || !closed {
 		t.Fatal("strict reader not closed")
 	}
-	options.VersionPages = strictFixtureFactory{rows: []factor.VersionRecord{record(100, 100, 100, 1, 1), record(101, 101, 101, 1, 2), record(102, 102, 102, 1, 3), record(103, 103, 103, 1, 4)}}
-	factory, err = NewStorageInputFactory(options)
+	options.VersionPages = strictFixtureFactory{rows: []fstore.VersionRecord{record(100, 100, 100, 1, 1), record(101, 101, 101, 1, 2), record(102, 102, 102, 1, 3), record(103, 103, 103, 1, 4)}}
+	factory, err = finput.NewStorageInputFactory(options)
 	if err != nil {
 		t.Fatal(err)
 	}
 	c.MaxRecords = 2
-	input, err = factory.Open(context.Background(), c, factory.Ranges()[0])
+	input, err = factory.Open(context.Background(), c.InputRules(), factory.Ranges()[0])
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,8 +120,8 @@ func TestStorageStrictRevisionsDelayAndBoundedOwnership(t *testing.T) {
 }
 
 func TestReplayInputDelayedDecisionAndMaxTimestamp(t *testing.T) {
-	input := &archiveInput{batches: []HistoricalBatch{{AtMS: 100}, {AtMS: 103}, {AtMS: 110}}}
-	driver := newReplayInput(input, Config{DecisionInterval: 10, DecisionDelayMS: 3}, Chunk{From: 100, To: 115})
+	input := &finput.ArchiveInput{Batches: []finput.HistoricalBatch{{AtMS: 100}, {AtMS: 103}, {AtMS: 110}}}
+	driver := finput.NewReplayInput(input, finput.Rules{DecisionInterval: 10, DecisionDelayMS: 3}, finput.Chunk{From: 100, To: 115})
 	var times []int64
 	for {
 		batch, err := driver.Next(context.Background())
@@ -134,15 +136,15 @@ func TestReplayInputDelayedDecisionAndMaxTimestamp(t *testing.T) {
 	if !reflect.DeepEqual(times, []int64{100, 103, 110, 113}) {
 		t.Fatalf("wrong delayed timeline %v", times)
 	}
-	driver = newReplayInput(&archiveInput{}, Config{DecisionInterval: 10, DecisionDelayMS: 3}, Chunk{From: math.MaxInt64 - 1, To: math.MaxInt64})
+	driver = finput.NewReplayInput(&finput.ArchiveInput{}, finput.Rules{DecisionInterval: 10, DecisionDelayMS: 3}, finput.Chunk{From: math.MaxInt64 - 1, To: math.MaxInt64})
 	if _, err := driver.Next(context.Background()); !errors.Is(err, io.EOF) {
 		t.Fatal("decision overflow")
 	}
 }
 
-func storageFixture(t *testing.T, c Config, page int) (HistoricalInputFactory, int) {
+func storageFixture(t *testing.T, c Config, page int) (finput.HistoricalInputFactory, int) {
 	t.Helper()
-	store, err := factor.OpenVersionStore(c.Chunks[0].Path, c.MaxRecords)
+	store, err := fstore.OpenVersionStore(c.Chunks[0].Path, c.MaxRecords)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -151,20 +153,20 @@ func storageFixture(t *testing.T, c Config, page int) (HistoricalInputFactory, i
 		t.Fatal(err)
 	}
 	rows := map[string][]*orm.DataSeries{}
-	streams := map[string]StorageStream{}
+	streams := map[string]finput.StorageStream{}
 	for _, r := range records {
 		sub := orm.Subscription{Source: r.Series.Source, TimeFrame: r.Series.TimeFrame, Ins: &orm.Instrument{ID: r.Series.Sid, Symbol: c.Snapshot.SIDMap[r.Series.Sid]}}
 		key := sub.Key().String()
 		copySeries := r.Series
 		rows[key] = append(rows[key], &copySeries)
-		streams[key] = StorageStream{Subscription: sub, SourceVersion: r.SourceVersion, SchemaHash: c.Snapshot.Schemas[r.Series.Source]}
+		streams[key] = finput.StorageStream{Subscription: sub, SourceVersion: r.SourceVersion, SchemaHash: c.Snapshot.Schemas[r.Series.Source]}
 	}
-	list := make([]StorageStream, 0, len(streams))
+	list := make([]finput.StorageStream, 0, len(streams))
 	for _, s := range streams {
 		list = append(list, s)
 	}
 	var calls atomic.Int64
-	factory, err := NewStorageInputFactory(StorageInputOptions{Namespace: "fixture", PITPolicy: "static-approximation", FromMS: c.Chunks[0].From, ToMS: c.Chunks[0].To, PageRows: page, Streams: list, QueryPage: func(ctx context.Context, sub orm.Subscription, start, end int64, limit int) ([]*orm.DataSeries, error) {
+	factory, err := finput.NewStorageInputFactory(finput.StorageInputOptions{Namespace: "fixture", PITPolicy: "static-approximation", FromMS: c.Chunks[0].From, ToMS: c.Chunks[0].To, PageRows: page, Streams: list, QueryPage: func(ctx context.Context, sub orm.Subscription, start, end int64, limit int) ([]*orm.DataSeries, error) {
 		calls.Add(1)
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -187,8 +189,8 @@ func storageFixture(t *testing.T, c Config, page int) (HistoricalInputFactory, i
 }
 
 func TestStorageReplayMatchesFixedArchiveAndBounds(t *testing.T) {
-	c := archiveConfig(t, false)
-	archive := &capture{targets: map[int64]map[int32]float64{}}
+	c := ArchiveConfig(t, false)
+	archive := &Capture{Targets: map[int64]map[int32]float64{}}
 	expected, err := Run(context.Background(), c, nil, archive)
 	if err != nil {
 		t.Fatal(err)
@@ -197,13 +199,13 @@ func TestStorageReplayMatchesFixedArchiveAndBounds(t *testing.T) {
 	c.HistoricalInput = factory
 	c.Chunks = nil
 	c.Snapshot.VisibilityPolicy = "static-approximation"
-	actual := &capture{targets: map[int64]map[int32]float64{}}
+	actual := &Capture{Targets: map[int64]map[int32]float64{}}
 	result, err := Run(context.Background(), c, nil, actual)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(archive.targets, actual.targets) || !reflect.DeepEqual(archive.executed, actual.executed) || !reflect.DeepEqual(expected.Book, result.Book) || expected.Decisions != result.Decisions || expected.Unresolved != result.Unresolved || !reflect.DeepEqual(expected.Summary, result.Summary) {
-		t.Fatalf("paged replay differs: targets=%v execution=%v book=%v decisions=%d/%d unresolved=%d/%d summary=%v\\narchive=%+v\\nstorage=%+v", reflect.DeepEqual(archive.targets, actual.targets), reflect.DeepEqual(archive.executed, actual.executed), reflect.DeepEqual(expected.Book, result.Book), expected.Decisions, result.Decisions, expected.Unresolved, result.Unresolved, reflect.DeepEqual(expected.Summary, result.Summary), expected.Book, result.Book)
+	if !reflect.DeepEqual(archive.Targets, actual.Targets) || !reflect.DeepEqual(archive.executed, actual.executed) || !reflect.DeepEqual(expected.Book, result.Book) || expected.Decisions != result.Decisions || expected.Unresolved != result.Unresolved || !reflect.DeepEqual(expected.Summary, result.Summary) {
+		t.Fatalf("paged replay differs: targets=%v execution=%v book=%v decisions=%d/%d unresolved=%d/%d summary=%v\\narchive=%+v\\nstorage=%+v", reflect.DeepEqual(archive.Targets, actual.Targets), reflect.DeepEqual(archive.executed, actual.executed), reflect.DeepEqual(expected.Book, result.Book), expected.Decisions, result.Decisions, expected.Unresolved, result.Unresolved, reflect.DeepEqual(expected.Summary, result.Summary), expected.Book, result.Book)
 	}
 	if result.MaxRawRecords >= total || result.MaxRawRecords > c.MaxRecords {
 		t.Fatalf("unbounded retention %d/%d", result.MaxRawRecords, total)
@@ -217,9 +219,9 @@ func TestStorageReplayMatchesFixedArchiveAndBounds(t *testing.T) {
 }
 
 func TestStorageContentLineageTracksConsumedTypesNullsAndPageIndependence(t *testing.T) {
-	c := archiveConfig(t, false)
+	c := ArchiveConfig(t, false)
 	factory, _ := storageFixture(t, c, 3)
-	options := factory.(*storageInputFactory).options
+	options := factory.(*finput.StorageInputFactory).Options
 	query := options.QueryPage
 	c.Chunks = nil
 	c.Snapshot.VisibilityPolicy = "static-approximation"
@@ -238,7 +240,7 @@ func TestStorageContentLineageTracksConsumedTypesNullsAndPageIndependence(t *tes
 			}
 			return rows, err
 		}
-		input, err := NewStorageInputFactory(opts)
+		input, err := finput.NewStorageInputFactory(opts)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -261,7 +263,7 @@ func TestStorageContentLineageTracksConsumedTypesNullsAndPageIndependence(t *tes
 	failed := c
 	failed.HistoricalInput = factory
 	failure := errors.New("observer stopped replay")
-	failed.ObserveBatch = func(context.Context, HistoricalBatch) error { return failure }
+	failed.ObserveBatch = func(context.Context, finput.HistoricalBatch) error { return failure }
 	result, err := Run(context.Background(), failed, nil, nil)
 	if !errors.Is(err, failure) || len(result.Manifest.Snapshots) != 1 || result.Manifest.Snapshots[0].ID != factory.Identity() || result.Manifest.Snapshots[0].ContentDigest != "" || result.ManifestID != "" {
 		t.Fatalf("partial replay claimed complete content lineage: result=%+v err=%v", result.Manifest, err)
@@ -269,22 +271,22 @@ func TestStorageContentLineageTracksConsumedTypesNullsAndPageIndependence(t *tes
 }
 
 func TestStorageWarmupAdvancesIndicatorsWithoutEarlyTargetsOrFills(t *testing.T) {
-	c := archiveConfig(t, false)
+	c := ArchiveConfig(t, false)
 	c.Chunks[0].From = 6 * 3600000
 	c.Factor.Window = 2
 	factory, _ := storageFixture(t, c, 3)
 	c.HistoricalInput = factory
 	c.Chunks = nil
 	c.Snapshot.VisibilityPolicy = "static-approximation"
-	o := &capture{targets: map[int64]map[int32]float64{}}
+	o := &Capture{Targets: map[int64]map[int32]float64{}}
 	result, err := Run(context.Background(), c, nil, o)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(o.targets[6*3600000]) == 0 {
+	if len(o.Targets[6*3600000]) == 0 {
 		t.Fatal("pre-range observations did not warm the first decision")
 	}
-	for at := range o.targets {
+	for at := range o.Targets {
 		if at < 6*3600000 {
 			t.Fatal("warmup produced a portfolio")
 		}
@@ -300,11 +302,11 @@ func TestStorageWarmupAdvancesIndicatorsWithoutEarlyTargetsOrFills(t *testing.T)
 }
 
 func TestStoragePolicyIdentityCancellationAndFinalPage(t *testing.T) {
-	c := archiveConfig(t, false)
+	c := ArchiveConfig(t, false)
 	factory, total := storageFixture(t, c, 2)
 	c.Chunks = nil
 	c.Snapshot.VisibilityPolicy = "static-approximation"
-	input, err := factory.Open(context.Background(), c, factory.Ranges()[0])
+	input, err := factory.Open(context.Background(), c.InputRules(), factory.Ranges()[0])
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -335,17 +337,17 @@ func TestStoragePolicyIdentityCancellationAndFinalPage(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err = factory.Open(ctx, c, factory.Ranges()[0]); !errors.Is(err, context.Canceled) {
+	if _, err = factory.Open(ctx, c.InputRules(), factory.Ranges()[0]); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
-	bad := factory.(*storageInputFactory).options
+	bad := factory.(*finput.StorageInputFactory).Options
 	bad.PITPolicy = "strict"
-	if _, err = NewStorageInputFactory(bad); err == nil {
+	if _, err = finput.NewStorageInputFactory(bad); err == nil {
 		t.Fatal("strict PIT fabricated from latest values")
 	}
-	other := factory.(*storageInputFactory).options
+	other := factory.(*finput.StorageInputFactory).Options
 	other.Namespace = "other"
-	second, err := NewStorageInputFactory(other)
+	second, err := finput.NewStorageInputFactory(other)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -361,10 +363,10 @@ func TestStoragePolicyIdentityCancellationAndFinalPage(t *testing.T) {
 }
 
 func TestArchiveObserveBatchIncludesAllSourcesOnce(t *testing.T) {
-	c := archiveConfig(t, false)
+	c := ArchiveConfig(t, false)
 	count := 0
 	seen := map[string]int{}
-	c.ObserveBatch = func(_ context.Context, b HistoricalBatch) error {
+	c.ObserveBatch = func(_ context.Context, b finput.HistoricalBatch) error {
 		count++
 		for _, r := range b.Records {
 			seen[r.Series.Source]++
@@ -378,16 +380,16 @@ func TestArchiveObserveBatchIncludesAllSourcesOnce(t *testing.T) {
 		t.Fatalf("observer omitted or repeated source rows: %v batches=%d", seen, count)
 	}
 	fail := errors.New("observer fail")
-	c.ObserveBatch = func(context.Context, HistoricalBatch) error { return fail }
+	c.ObserveBatch = func(context.Context, finput.HistoricalBatch) error { return fail }
 	if _, err := Run(context.Background(), c, nil, nil); !errors.Is(err, fail) {
 		t.Fatal("observer failure ignored")
 	}
 }
 
 func TestStorageRejectsUnorderedForeignAndOverBudgetPages(t *testing.T) {
-	c := archiveConfig(t, false)
+	c := ArchiveConfig(t, false)
 	factory, _ := storageFixture(t, c, 2)
-	base := factory.(*storageInputFactory).options
+	base := factory.(*finput.StorageInputFactory).Options
 	c.Chunks = nil
 	c.Snapshot.VisibilityPolicy = "static-approximation"
 	for _, kind := range []string{"foreign", "unordered", "oversize"} {
@@ -414,11 +416,11 @@ func TestStorageRejectsUnorderedForeignAndOverBudgetPages(t *testing.T) {
 				}
 				return cloned, nil
 			}
-			f, err := NewStorageInputFactory(options)
+			f, err := finput.NewStorageInputFactory(options)
 			if err != nil {
 				t.Fatal(err)
 			}
-			input, err := f.Open(context.Background(), c, f.Ranges()[0])
+			input, err := f.Open(context.Background(), c.InputRules(), f.Ranges()[0])
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -432,16 +434,16 @@ func TestStorageRejectsUnorderedForeignAndOverBudgetPages(t *testing.T) {
 
 func TestStorageOpenClosesEarlierReadersOnMetadataMismatch(t *testing.T) {
 	closed := false
-	stream := func(source string) StorageStream {
-		return StorageStream{Subscription: orm.Subscription{Source: source, TimeFrame: "event", Ins: &orm.Instrument{ID: 1}}, SourceVersion: "v1", SchemaHash: "s1"}
+	stream := func(source string) finput.StorageStream {
+		return finput.StorageStream{Subscription: orm.Subscription{Source: source, TimeFrame: "event", Ins: &orm.Instrument{ID: 1}}, SourceVersion: "v1", SchemaHash: "s1"}
 	}
-	options := StorageInputOptions{Namespace: "strict", PITPolicy: "strict", FromMS: 100, ToMS: 300, PageRows: 1, PrefetchRows: 2, Streams: []StorageStream{stream("a"), stream("b")}, VersionPages: strictFixtureFactory{closed: &closed}}
-	factory, err := NewStorageInputFactory(options)
+	options := finput.StorageInputOptions{Namespace: "strict", PITPolicy: "strict", FromMS: 100, ToMS: 300, PageRows: 1, PrefetchRows: 2, Streams: []finput.StorageStream{stream("a"), stream("b")}, VersionPages: strictFixtureFactory{closed: &closed}}
+	factory, err := finput.NewStorageInputFactory(options)
 	if err != nil {
 		t.Fatal(err)
 	}
-	c := Config{MaxRecords: 10, Snapshot: factor.SnapshotSpec{VisibilityPolicy: "strict", ReplayTime: 1, SourceVersions: map[string]string{"a": "v1", "b": "other"}, Schemas: map[string]string{"a": "s1", "b": "s1"}}}
-	if _, err = factory.Open(context.Background(), c, factory.Ranges()[0]); err == nil {
+	c := Config{MaxRecords: 10, Snapshot: fcore.SnapshotSpec{VisibilityPolicy: "strict", ReplayTime: 1, SourceVersions: map[string]string{"a": "v1", "b": "other"}, Schemas: map[string]string{"a": "s1", "b": "s1"}}}
+	if _, err = factory.Open(context.Background(), c.InputRules(), factory.Ranges()[0]); err == nil {
 		t.Fatal("metadata mismatch accepted")
 	}
 	if !closed {
@@ -450,7 +452,7 @@ func TestStorageOpenClosesEarlierReadersOnMetadataMismatch(t *testing.T) {
 }
 
 func TestStorageVisibleRejectsClosedInput(t *testing.T) {
-	s := &storageInput{latest: map[factor.StreamKey]*latestStream{}}
+	s := &finput.StorageInput{Latest: map[fcore.StreamKey]*finput.LatestStream{}}
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -477,17 +479,17 @@ func TestStorageOwnedPagesMatchCopiedPages(t *testing.T) {
 			return rows, nil
 		}
 	}
-	replay := func(owned, nonScalar bool) (batches []HistoricalBatch, visible [][]factor.VersionRecord, maxRetained int) {
-		var streams []StorageStream
+	replay := func(owned, nonScalar bool) (batches []finput.HistoricalBatch, visible [][]fstore.VersionRecord, maxRetained int) {
+		var streams []finput.StorageStream
 		for sid := int32(1); sid <= 3; sid++ {
-			streams = append(streams, StorageStream{Subscription: orm.Subscription{Source: orm.SeriesSourceKline, TimeFrame: tf, Ins: &orm.Instrument{ID: sid}}, SourceVersion: "v1", SchemaHash: "s1"})
+			streams = append(streams, finput.StorageStream{Subscription: orm.Subscription{Source: orm.SeriesSourceKline, TimeFrame: tf, Ins: &orm.Instrument{ID: sid}}, SourceVersion: "v1", SchemaHash: "s1"})
 		}
-		factory, err := NewStorageInputFactory(StorageInputOptions{Namespace: "own", PITPolicy: "static-approximation", FromMS: 60000, ToMS: 600000, PageRows: 3, PrefetchRows: 9, Streams: streams, QueryPage: build(nonScalar), OwnedPages: owned})
+		factory, err := finput.NewStorageInputFactory(finput.StorageInputOptions{Namespace: "own", PITPolicy: "static-approximation", FromMS: 60000, ToMS: 600000, PageRows: 3, PrefetchRows: 9, Streams: streams, QueryPage: build(nonScalar), OwnedPages: owned})
 		if err != nil {
 			t.Fatal(err)
 		}
-		c := Config{MaxRecords: 100, Snapshot: factor.SnapshotSpec{VisibilityPolicy: "static-approximation", SourceVersions: map[string]string{orm.SeriesSourceKline: "v1"}, Schemas: map[string]string{orm.SeriesSourceKline: "s1"}}}
-		input, err := factory.Open(context.Background(), c, factory.Ranges()[0])
+		c := Config{MaxRecords: 100, Snapshot: fcore.SnapshotSpec{VisibilityPolicy: "static-approximation", SourceVersions: map[string]string{orm.SeriesSourceKline: "v1"}, Schemas: map[string]string{orm.SeriesSourceKline: "s1"}}}
+		input, err := factory.Open(context.Background(), c.InputRules(), factory.Ranges()[0])
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -510,7 +512,7 @@ func TestStorageOwnedPagesMatchCopiedPages(t *testing.T) {
 			}
 			batches, visible = append(batches, batch), append(visible, v)
 		}
-		return batches, visible, input.(*storageInput).MaxRetainedRecords()
+		return batches, visible, input.(*finput.StorageInput).MaxRetainedRecords()
 	}
 	for _, nonScalar := range []bool{false, true} {
 		wb, wv, wm := replay(false, nonScalar)
@@ -542,23 +544,23 @@ func TestStoragePruneMatchesFullHistory(t *testing.T) {
 		}
 		return rows, nil
 	}
-	replay := func(prune, share bool, delay int64) (batches []HistoricalBatch, visible [][]factor.VersionRecord, maxRetained, listLen int) {
-		var streams []StorageStream
+	replay := func(prune, share bool, delay int64) (batches []finput.HistoricalBatch, visible [][]fstore.VersionRecord, maxRetained, listLen int) {
+		var streams []finput.StorageStream
 		for sid := int32(1); sid <= 3; sid++ {
-			streams = append(streams, StorageStream{Subscription: orm.Subscription{Source: orm.SeriesSourceKline, TimeFrame: tf, Ins: &orm.Instrument{ID: sid}}, SourceVersion: "v1", SchemaHash: "s1"})
+			streams = append(streams, finput.StorageStream{Subscription: orm.Subscription{Source: orm.SeriesSourceKline, TimeFrame: tf, Ins: &orm.Instrument{ID: sid}}, SourceVersion: "v1", SchemaHash: "s1"})
 		}
-		factory, err := NewStorageInputFactory(StorageInputOptions{Namespace: "prune", PITPolicy: "static-approximation", FromMS: 60000, ToMS: 3000000, PageRows: 7, PrefetchRows: 21, Streams: streams, QueryPage: query, OwnedPages: true})
+		factory, err := finput.NewStorageInputFactory(finput.StorageInputOptions{Namespace: "prune", PITPolicy: "static-approximation", FromMS: 60000, ToMS: 3000000, PageRows: 7, PrefetchRows: 21, Streams: streams, QueryPage: query, OwnedPages: true})
 		if err != nil {
 			t.Fatal(err)
 		}
-		c := Config{MaxRecords: 100000, DecisionDelayMS: delay, Snapshot: factor.SnapshotSpec{VisibilityPolicy: "static-approximation", SourceVersions: map[string]string{orm.SeriesSourceKline: "v1"}, Schemas: map[string]string{orm.SeriesSourceKline: "s1"}}}
-		in, err := factory.Open(context.Background(), c, factory.Ranges()[0])
+		c := Config{MaxRecords: 100000, DecisionDelayMS: delay, Snapshot: fcore.SnapshotSpec{VisibilityPolicy: "static-approximation", SourceVersions: map[string]string{orm.SeriesSourceKline: "v1"}, Schemas: map[string]string{orm.SeriesSourceKline: "s1"}}}
+		in, err := factory.Open(context.Background(), c.InputRules(), factory.Ranges()[0])
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer in.Close()
-		input := in.(*storageInput)
-		input.prune = prune
+		input := in.(*finput.StorageInput)
+		input.Prune = prune
 		if share {
 			input.ShareBatchRecords()
 		}
@@ -579,8 +581,8 @@ func TestStoragePruneMatchesFullHistory(t *testing.T) {
 				visible = append(visible, v)
 			}
 		}
-		for _, st := range input.latest {
-			listLen = max(listLen, len(st.rows))
+		for _, st := range input.Latest {
+			listLen = max(listLen, len(st.Rows))
 		}
 		return batches, visible, input.MaxRetainedRecords(), listLen
 	}

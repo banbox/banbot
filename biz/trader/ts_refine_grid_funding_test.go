@@ -6,6 +6,8 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/banbox/banbot/strat/engine"
+
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/biz/orders"
 	"github.com/banbox/banbot/btime"
@@ -309,8 +311,8 @@ func TestCoarse1hBarWith5mRefineTFKlineGridAndReplenishment(t *testing.T) {
 		Env: &rtenv.Env{Core: coreState, Clock: clock, Config: cfg, Symbols: symbols, Markets: marketsTyped(exgMock, banexg.MarketLinear)},
 
 		Market:     market,
-		Batch:      strat.NewBatchState(),
-		Strategies: strat.NewState(),
+		Batch:      engine.NewBatchState(),
+		Strategies: engine.NewState(),
 		Orders:     ormo.NewOrderState(),
 		Trading:    biz.NewTradingState(),
 
@@ -537,7 +539,7 @@ func TestTradeStratRefineTFGracefulDegradationAndYAMLOverride(t *testing.T) {
 			t.Fatal(cErr)
 		}
 		exgMock := newTSGridFundingMockExchange(banexg.MarketLinear, symbol)
-		stState := strat.NewStateWithEnv(&rtenv.Env{Core: coreState, Clock: btime.NewClockState(true, nil), Config: cfg, Symbols: symbols, Markets: marketsTyped(exgMock, banexg.MarketLinear)})
+		stState := engine.NewStateWithEnv(&rtenv.Env{Core: coreState, Clock: btime.NewClockState(true, nil), Config: cfg, Symbols: symbols, Markets: marketsTyped(exgMock, banexg.MarketLinear)})
 		stState.BindRuntimeAccounts(rtenv.NewAccountBook(map[string]*config.AccountConfig{"default": {}}))
 		warms, _, err := stState.LoadJobs([]*orm.Instrument{refIns}, map[int32]map[string]float64{refIns.ID: {"1h": 1}}, ormo.NewOrderState())
 		if err != nil {
@@ -576,7 +578,7 @@ func TestTradeStratRefineTFGracefulDegradationAndYAMLOverride(t *testing.T) {
 			Env: &rtenv.Env{Core: coreState, Clock: clock, Config: cfg, Symbols: symbols, Markets: marketsTyped(exgMock, banexg.MarketLinear)},
 
 			Market: marketstate.NewMarketState(),
-			Batch:  strat.NewBatchState(), Strategies: strat.NewState(), Orders: ormo.NewOrderState(),
+			Batch:  engine.NewBatchState(), Strategies: engine.NewState(), Orders: ormo.NewOrderState(),
 			Trading: biz.NewTradingState(), Accounts: rtenv.NewAccountBook(map[string]*config.AccountConfig{"default": {Leverage: 5}}),
 			DefaultAccount: "default",
 		}
@@ -659,7 +661,7 @@ func TestBilateralSymmetricApproxFundingAndDeltaNeutralHedge(t *testing.T) {
 			Env: &rtenv.Env{Core: coreState, Clock: clock, Config: cfg, Symbols: symbols, Markets: marketsTyped(exgMock, banexg.MarketLinear)},
 
 			Market: marketstate.NewMarketState(),
-			Batch:  strat.NewBatchState(), Strategies: strat.NewState(), Orders: ormo.NewOrderState(),
+			Batch:  engine.NewBatchState(), Strategies: engine.NewState(), Orders: ormo.NewOrderState(),
 			Trading: biz.NewTradingState(), Accounts: rtenv.NewAccountBook(map[string]*config.AccountConfig{"default": {Leverage: 5}}),
 			DefaultAccount: "default",
 		}

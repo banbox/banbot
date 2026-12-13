@@ -5,7 +5,6 @@ import (
 
 	"github.com/banbox/banbot/calendar"
 	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/rule"
 )
 
@@ -259,144 +258,13 @@ func (s *StratJob) deliverAdjEvent(adj *orm.AdjEvent) {
 	s.emit(&Event{Kind: kind, TimeMS: adj.TimeMS, Corp: adj})
 }
 
-// ---- rejections ----
-
-// rejectBook counts rejections by reason and by instrument and reason.
-type rejectBook struct {
-	mu       sync.Mutex
-	byReason map[string]int
-	bySymbol map[string]int
-}
-
-func (b *rejectBook) add(symbol, reason string) {
-	b.mu.Lock()
-	if b.byReason == nil {
-		b.byReason = make(map[string]int)
-		b.bySymbol = make(map[string]int)
-	}
-	b.byReason[reason]++
-	b.bySymbol[symbol+" "+reason]++
-	b.mu.Unlock()
-}
-
-func copyCounts(src map[string]int) map[string]int {
-	res := make(map[string]int, len(src))
-	for k, v := range src {
-		res[k] = v
-	}
-	return res
-}
-
-// RejectCounts returns how many entries and exits were refused, by typed reason. Pre-checks of OpenOrder and
-// refusals of the order manager's ledger are counted together.
-func (s *State) RejectCounts() map[string]int {
-	if s == nil {
-		return map[string]int{}
-	}
-	s.rejects.mu.Lock()
-	defer s.rejects.mu.Unlock()
-	return copyCounts(s.rejects.byReason)
-}
-
-// RejectCountsBySymbol is RejectCounts keyed by "symbol reason".
-func (s *State) RejectCountsBySymbol() map[string]int {
-	if s == nil {
-		return map[string]int{}
-	}
-	s.rejects.mu.Lock()
-	defer s.rejects.mu.Unlock()
-	return copyCounts(s.rejects.bySymbol)
-}
-
-// jobIndexKey identifies the job of an order.
-type jobIndexKey struct {
-	account, strategy, tf string
-	sid                   int32
-}
-
-type jobIndex struct {
-	snap *jobRegistrySnapshot
-	jobs map[jobIndexKey]*StratJob
-}
-
-// jobFor finds the primary job of an account, strategy, instrument and timeframe.
-func (s *State) jobFor(key jobIndexKey) *StratJob {
-	snap := s.registrySnapshot()
-	if snap == nil {
-		return nil
-	}
-	s.eventIdxMu.Lock()
-	idx := s.eventIdx
-	if idx == nil || idx.snap != snap {
-		idx = &jobIndex{snap: snap, jobs: make(map[jobIndexKey]*StratJob)}
-		for _, job := range s.CollectJobs() {
-			if job == nil || job.Strat == nil || job.Ins == nil {
-				continue
-			}
-			k := jobIndexKey{account: job.Account, strategy: job.Strat.Name, tf: job.TimeFrame, sid: job.Ins.ID}
-			if _, dup := idx.jobs[k]; !dup {
-				idx.jobs[k] = job
-			}
-		}
-		s.eventIdx = idx
-	}
-	job := idx.jobs[key]
-	s.eventIdxMu.Unlock()
-	return job
-}
-
-func (s *State) nowMS() int64 {
-	if s != nil && s.Clock != nil {
-		return s.Clock.TimeMS()
-	}
-	return 0
-}
-
-// NotifyOrderRejected records that the order manager refused an entry or an exit of od (typed code) and
-// queues EvtOrderRejected for the job that placed it. The one entry point for refusals after OpenOrder.
-func (s *State) NotifyOrderRejected(account string, od *ormo.InOutOrder, code string, enter bool) {
-	if s == nil || od == nil || od.IOrder == nil || code == "" {
-		return
-	}
-	s.rejects.add(od.Symbol, code)
-	s.observeReject(account, od, code, enter)
-	job := s.jobFor(jobIndexKey{account: account, strategy: od.Strategy, tf: od.Timeframe, sid: od.SignalSid()})
-	if job == nil || !job.wantsEvents() {
-		return
-	}
-	rej := &Rejection{Reason: code, Enter: enter, Short: od.Short, Tag: od.EnterTag, OrderID: od.ID,
-		Cost: od.GetInfoFloat64(ormo.OdInfoLegalCost)}
-	if od.Enter != nil {
-		rej.Qty, rej.Price = od.Enter.Amount, od.InitPrice
-	}
-	job.queueEvent(&Event{Kind: EvtOrderRejected, TimeMS: s.nowMS(), Reject: rej})
-}
-
-// NotifyRequestRejected is NotifyOrderRejected for an entry request refused before an order existed.
-func (s *State) NotifyRequestRejected(account string, ins *orm.Instrument, strategy, tf string, req *EnterReq, code, msg string) {
-	if s == nil || ins == nil || req == nil || code == "" {
-		return
-	}
-	s.rejects.add(ins.Symbol, code)
-	sid := ins.ID
-	if req.SignalSid > 0 {
-		sid = req.SignalSid
-	}
-	job := s.jobFor(jobIndexKey{account: account, strategy: strategy, tf: tf, sid: sid})
-	if job == nil || !job.wantsEvents() {
-		return
-	}
-	job.queueEvent(&Event{Kind: EvtOrderRejected, TimeMS: s.nowMS(), Reject: &Rejection{Reason: code, Enter: true,
-		Short: req.Short, Tag: req.Tag, Cost: req.LegalCost, Qty: req.Amount, Msg: msg}})
-}
-
 // rejectEntry refuses an entry request of the job during OpenOrder: counted and queued as EvtOrderRejected.
 func (s *StratJob) rejectEntry(req *EnterReq, reason string, qty, price float64, msg string) {
 	if s.IsWarmUpState() {
 		return // a warm-up places no orders: nothing is refused, nothing is delivered
 	}
-	if state := s.jobState(); state != nil {
-		state.rejects.add(s.Ins.Symbol, reason)
+	if h := s.host(); h != nil {
+		h.CountReject(s.Ins.Symbol, reason)
 	}
 	s.queueEvent(&Event{Kind: EvtOrderRejected, TimeMS: s.NowMS(), Reject: &Rejection{Reason: reason, Enter: true,
 		Short: req.Short, Tag: req.Tag, Cost: req.LegalCost, Qty: qty, Price: price, Msg: msg}})

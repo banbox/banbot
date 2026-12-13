@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/banbox/banbot/factor"
+	fportfolio "github.com/banbox/banbot/factor/portfolio"
 )
 
 func TestBookSpotRejectsShortAndNeverAccruesPerpetualFunding(t *testing.T) {
@@ -21,10 +21,10 @@ func TestBookSpotRejectsShortAndNeverAccruesPerpetualFunding(t *testing.T) {
 	b.EnableAttribution()
 
 	// 1. Attempting to short the spot SID via Execute is deterministically rejected without mutating state.
-	shortSpotTarget, err := factor.NewTargetPortfolio(factor.PortfolioSpec{
+	shortSpotTarget, err := fportfolio.NewTargetPortfolio(fportfolio.PortfolioSpec{
 		StrategyID: "carry", AccountID: "a", DecisionTime: 10, ExecutableAt: 11, ExpireAt: 100,
 		PlanSequence: 1, SnapshotID: "s", PlanHash: "p", FactorPlanHash: "f", UniverseVersion: "u",
-		Budget: factor.FrozenBudget{Version: "v", Currency: "USDT", NAV: 10000}, Mode: factor.Full,
+		Budget: fportfolio.FrozenBudget{Version: "v", Currency: "USDT", NAV: 10000}, Mode: fportfolio.Full,
 	}, map[int32]float64{sidSpot: -0.5, sidPerp: 0.5})
 	if err != nil {
 		t.Fatal(err)
@@ -41,12 +41,12 @@ func TestBookSpotRejectsShortAndNeverAccruesPerpetualFunding(t *testing.T) {
 	}
 
 	// 2. Attempting to short the spot SID via ExecuteAllocation is also rejected.
-	allocTarget, err := factor.NewPortfolioTarget(factor.PortfolioSpec{
+	allocTarget, err := fportfolio.NewPortfolioTarget(fportfolio.PortfolioSpec{
 		StrategyID: "carry", AccountID: "a", DecisionTime: 10, ExecutableAt: 11, ExpireAt: 100,
 		PlanSequence: 1, SnapshotID: "s", PlanHash: "p", FactorPlanHash: "f", UniverseVersion: "u",
-		Budget: factor.FrozenBudget{Version: "v", Currency: "USDT", NAV: 10000}, Mode: factor.Full,
-	}, map[int32]factor.Allocation{
-		sidSpot: {Basis: factor.AbsoluteQuantity, Value: "-0.1"},
+		Budget: fportfolio.FrozenBudget{Version: "v", Currency: "USDT", NAV: 10000}, Mode: fportfolio.Full,
+	}, map[int32]fportfolio.Allocation{
+		sidSpot: {Basis: fportfolio.AbsoluteQuantity, Value: "-0.1"},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -56,10 +56,10 @@ func TestBookSpotRejectsShortAndNeverAccruesPerpetualFunding(t *testing.T) {
 	}
 
 	// 3. Execute delta-neutral Cash-and-Carry: +0.5 Long Spot (0.1 BTC @ $50,000) + -0.501 Short Perp (-0.1 BTC @ $50,100).
-	carryTarget, err := factor.NewTargetPortfolio(factor.PortfolioSpec{
+	carryTarget, err := fportfolio.NewTargetPortfolio(fportfolio.PortfolioSpec{
 		StrategyID: "carry", AccountID: "a", DecisionTime: 10, ExecutableAt: 11, ExpireAt: 100,
 		PlanSequence: 1, SnapshotID: "s", PlanHash: "p", FactorPlanHash: "f", UniverseVersion: "u",
-		Budget: factor.FrozenBudget{Version: "v", Currency: "USDT", NAV: 10000}, Mode: factor.Full,
+		Budget: fportfolio.FrozenBudget{Version: "v", Currency: "USDT", NAV: 10000}, Mode: fportfolio.Full,
 	}, map[int32]float64{sidSpot: 0.5, sidPerp: -0.501})
 	if err != nil {
 		t.Fatal(err)
@@ -113,10 +113,10 @@ func TestBookSpotRejectsShortAndNeverAccruesPerpetualFunding(t *testing.T) {
 	}
 	bSpotOnly.SetSpotSIDs(sidSpot)
 	bSpotOnly.SetFundingApr(20) // 20% APR on net long contract notional — must NOT charge spot!
-	spotOnlyTarget, err := factor.NewTargetPortfolio(factor.PortfolioSpec{
+	spotOnlyTarget, err := fportfolio.NewTargetPortfolio(fportfolio.PortfolioSpec{
 		StrategyID: "spot-hold", AccountID: "a", DecisionTime: 10, ExecutableAt: 11, ExpireAt: 100,
 		PlanSequence: 1, SnapshotID: "s", PlanHash: "p", FactorPlanHash: "f", UniverseVersion: "u",
-		Budget: factor.FrozenBudget{Version: "v", Currency: "USDT", NAV: 10000}, Mode: factor.Full,
+		Budget: fportfolio.FrozenBudget{Version: "v", Currency: "USDT", NAV: 10000}, Mode: fportfolio.Full,
 	}, map[int32]float64{sidSpot: 1.0})
 	if err != nil {
 		t.Fatal(err)

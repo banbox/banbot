@@ -23,7 +23,7 @@ disabled. Disabled research reports zero retained pending frames. This is a
 configuration comparison within the candidate, not an old/new regression
 certificate; archive decoding is included, input generation excluded.
 
-`factor/architecture_benchmark_test.go` runs the same deterministic map-based feed
+`factor/core/architecture_benchmark_test.go` runs the same deterministic map-based feed
 through TS `StratJob.SetData → DataHub → OnBar`, CS immutable snapshots and a real
 20-output Session, and both paths together. It covers 8/32/128 columns and 1/10
 consumers, checking int64 above JavaScript precision, string, bool, nested JSON,

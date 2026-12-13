@@ -4,6 +4,8 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/banbox/banbot/strat/engine"
+
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/biz/orders"
 	"github.com/banbox/banbot/core"
@@ -16,7 +18,7 @@ import (
 func TestObserveLocalBacktestOrdersUsesExistingCallbacks(t *testing.T) {
 	deps := &biz.RuntimeDeps{
 		Env:     &rtenv.Env{},
-		Trading: biz.NewTradingState(), Strategies: &strat.State{}}
+		Trading: biz.NewTradingState(), Strategies: &engine.State{}}
 	manager := &orders.SimBroker{EntryGate: orders.EntryGate{RuntimeCore: core.NewStateWith(core.WithMode(core.ModeBacktest))}, Backtest: true}
 	deps.Trading.SetOrderManager("test", manager)
 	var observed []int

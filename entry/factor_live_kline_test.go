@@ -21,9 +21,10 @@ import (
 	"github.com/banbox/banbot/config"
 	dataspider "github.com/banbox/banbot/data/spider"
 	"github.com/banbox/banbot/execution/ledger"
-	"github.com/banbox/banbot/factor"
+	fcore "github.com/banbox/banbot/factor/core"
 	"github.com/banbox/banbot/factor/research"
 	"github.com/banbox/banbot/factor/runner"
+	fstore "github.com/banbox/banbot/factor/store"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/runtime"
 	"github.com/banbox/banexg"
@@ -327,25 +328,25 @@ func TestFactorLiveEntryKlineStorageWarmupAndTypedLiveCallback(t *testing.T) {
 	}
 	c.Chunks = nil
 	c.Manifest.Costs.FundingPolicy = "explicit-zero"
-	c.Snapshot.Universe = factor.Universe{Version: "single", Static: true, Investable: []int32{1}, Reference: []int32{1}, Tradable: []int32{1}, Tracked: []int32{1}, Evaluation: []int32{1}}
+	c.Snapshot.Universe = fcore.Universe{Version: "single", Static: true, Investable: []int32{1}, Reference: []int32{1}, Tradable: []int32{1}, Tracked: []int32{1}, Evaluation: []int32{1}}
 	c.Snapshot.SIDMap = map[int32]string{1: "asset-1"}
 	delete(c.Execution.Instruments, 2)
 	delete(c.Execution.Instruments, 3)
 	c.Execution.StorePath, c.Execution.SenderLeaseDir = filepath.Join(dir, "account.db"), filepath.Join(dir, "lease")
 	c.DecisionInterval = 60000
 	c.Prices = runner.PriceStream{Source: "kline", TimeFrame: "1m", Field: "close"}
-	c.Plan, err = factor.New().Add("integer", factor.Lag(factor.Field("kline", "integer", "1m"), 3)).Add("label", factor.Field("kline", "label", "1m")).Add("flag", factor.Field("kline", "flag", "1m")).Add("nullable", factor.Field("kline", "nullable", "1m")).Compile()
+	c.Plan, err = fcore.New().Add("integer", fcore.Lag(fcore.Field("kline", "integer", "1m"), 3)).Add("label", fcore.Field("kline", "label", "1m")).Add("flag", fcore.Field("kline", "flag", "1m")).Add("nullable", fcore.Field("kline", "nullable", "1m")).Compile()
 	if err != nil {
 		t.Fatal(err)
 	}
 	c.Combo = research.ComboSpec{Method: research.Fixed, Columns: []string{"integer"}, Weights: map[string]float64{"integer": 1}}
 	key := ledger.AccountKey{VenueSessionIdentity: dir, Account: c.AccountID, SettlementDomain: "USD"}
-	binding := FactorLiveBinding{Account: key, Transport: &liveEntryTransport{key: key}, Symbols: map[int32]*orm.Instrument{1: {ID: 1, Symbol: "asset-1", Scope: "entrytest", Kind: orm.KindPerp, Combined: true}}, VerifyFunding: func(context.Context, string) (string, error) { return "fixture-explicit-zero", nil }, Record: func(s *orm.DataSeries, received int64) (factor.VersionRecord, error) {
+	binding := FactorLiveBinding{Account: key, Transport: &liveEntryTransport{key: key}, Symbols: map[int32]*orm.Instrument{1: {ID: 1, Symbol: "asset-1", Scope: "entrytest", Kind: orm.KindPerp, Combined: true}}, VerifyFunding: func(context.Context, string) (string, error) { return "fixture-explicit-zero", nil }, Record: func(s *orm.DataSeries, received int64) (fstore.VersionRecord, error) {
 		if s.Values["integer"] != int64(17) || s.Values["label"] != "typed" || s.Values["flag"] != true {
-			return factor.VersionRecord{}, fmt.Errorf("typed projection lost: %#v", s.Values)
+			return fstore.VersionRecord{}, fmt.Errorf("typed projection lost: %#v", s.Values)
 		}
 		if value, ok := s.Values["nullable"]; !ok || value != nil {
-			return factor.VersionRecord{}, errors.New("NULL projection lost")
+			return fstore.VersionRecord{}, errors.New("NULL projection lost")
 		}
 		if s.IsWarmUp {
 			if warmCount.Add(1) == 3 {
@@ -355,7 +356,7 @@ func TestFactorLiveEntryKlineStorageWarmupAndTypedLiveCallback(t *testing.T) {
 			liveCount.Add(1)
 			cancel()
 		}
-		return factor.VersionRecord{Series: *s, EventTime: s.EndMS, AvailableAt: s.EndMS, IngestedAt: received, Revision: 1, SourceVersion: "v1"}, nil
+		return fstore.VersionRecord{Series: *s, EventTime: s.EndMS, AvailableAt: s.EndMS, IngestedAt: received, Revision: 1, SourceVersion: "v1"}, nil
 	}}
 	exchange := &klineEntryExchange{liveEntryExchange: liveEntryExchange{trades: make(chan *banexg.MyTrade)}}
 	cfg := &config.Config{Markets: config.SingleMarket("crypto", "entrytest", "linear"), SpiderAddr: spider.Addr().String()}

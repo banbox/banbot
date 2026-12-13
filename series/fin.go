@@ -27,9 +27,6 @@ func FinStorageLoader(storage *orm.Storage) FinLoadFunc {
 		if storage == nil {
 			return nil, errs.NewMsg(core.ErrDbConnFail, "fundamentals need a storage")
 		}
-		if ctx == nil {
-			ctx = context.Background()
-		}
 		sess, conn, err := storage.Conn(ctx)
 		if err != nil {
 			return nil, err

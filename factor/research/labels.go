@@ -2,12 +2,11 @@ package research
 
 import (
 	"errors"
+	fcore "github.com/banbox/banbot/factor/core"
 	"github.com/banbox/banbot/stats"
 	"maps"
 	"math"
 	"sort"
-
-	"github.com/banbox/banbot/factor"
 )
 
 type LabelKind string
@@ -29,12 +28,12 @@ type Label struct {
 	Kind                                                LabelKind
 	SID                                                 int32
 	DecisionTime, BeginAt, EndAt, MatureAt, AvailableAt int64
-	Value                                               factor.Numeric
+	Value                                               fcore.Numeric
 	Resolved                                            bool
 }
 type LabelObservation struct {
 	Label   Label
-	Factors map[string]factor.Numeric
+	Factors map[string]fcore.Numeric
 }
 
 func validateLabelSpec(s LabelSpec) error {
@@ -43,16 +42,16 @@ func validateLabelSpec(s LabelSpec) error {
 	}
 	return nil
 }
-func ReturnLabel(spec LabelSpec, sid int32, decision, begin, end, available int64, beginPrice, endPrice factor.Numeric) (Label, error) {
+func ReturnLabel(spec LabelSpec, sid int32, decision, begin, end, available int64, beginPrice, endPrice fcore.Numeric) (Label, error) {
 	if err := validateLabelSpec(spec); err != nil {
 		return Label{}, err
 	}
 	if sid <= 0 || decision <= 0 || end <= begin || end-begin != spec.Horizon || available < end || (spec.Kind == ExecutableReturn && begin <= decision) || (spec.Kind == CloseToClose && begin != decision) {
 		return Label{}, errors.New("research: label execution/statistical time mismatch")
 	}
-	n := factor.Numeric{Value: math.NaN(), Validity: factor.Missing}
+	n := fcore.Numeric{Value: math.NaN(), Validity: fcore.Missing}
 	if valid(beginPrice) && valid(endPrice) && beginPrice.Value > 0 && endPrice.Value > 0 {
-		n = factor.Numeric{Value: endPrice.Value/beginPrice.Value - 1, Validity: factor.Valid}
+		n = fcore.Numeric{Value: endPrice.Value/beginPrice.Value - 1, Validity: fcore.Valid}
 	}
 	return Label{Name: spec.Name, Kind: spec.Kind, SID: sid, DecisionTime: decision, BeginAt: begin, EndAt: end, MatureAt: end, AvailableAt: available, Value: n, Resolved: true}, nil
 }
@@ -103,12 +102,12 @@ func (q *LabelQueue) Add(row LabelObservation) error {
 func (q *LabelQueue) Len() int { return len(q.rows) }
 
 // Schedule freezes an inference cross section without knowing future returns.
-func (q *LabelQueue) Schedule(name string, sid int32, decision, begin int64, values map[string]factor.Numeric) error {
+func (q *LabelQueue) Schedule(name string, sid int32, decision, begin int64, values map[string]fcore.Numeric) error {
 	spec, ok := q.specs[name]
 	if !ok {
 		return errors.New("research: unknown label")
 	}
-	return q.Add(LabelObservation{Label: Label{Name: name, Kind: spec.Kind, SID: sid, DecisionTime: decision, BeginAt: begin, EndAt: begin + spec.Horizon, MatureAt: begin + spec.Horizon, AvailableAt: begin + spec.Horizon, Value: factor.Numeric{Value: math.NaN(), Validity: factor.Missing}}, Factors: values})
+	return q.Add(LabelObservation{Label: Label{Name: name, Kind: spec.Kind, SID: sid, DecisionTime: decision, BeginAt: begin, EndAt: begin + spec.Horizon, MatureAt: begin + spec.Horizon, AvailableAt: begin + spec.Horizon, Value: fcore.Numeric{Value: math.NaN(), Validity: fcore.Missing}}, Factors: values})
 }
 
 // Resolve accepts a realized return (or explicit missing return) for a queued

@@ -5,6 +5,8 @@ import (
 	"maps"
 	"slices"
 
+	"github.com/banbox/banbot/strat/engine"
+
 	"github.com/banbox/banbot/biz/orders"
 	trd "github.com/banbox/banbot/biz/trader"
 	"github.com/banbox/banbot/series"
@@ -52,8 +54,8 @@ func (r *Runtime) BindFactorLegacyJobs(jobs []*strat.StratJob, subs []*series.Da
 		if symbol == nil || symbol.Symbol != job.Ins.Symbol {
 			return errors.New("runtime: legacy job symbol not bound")
 		}
-		job.Eng().BindRuntimeState(r.Strategies, r.Core, r.Clock)
-		job.Eng().BindRuntimeMarket(r.Market.Prices, r.Clock)
+		engine.Of(job).BindRuntimeState(r.Strategies, r.Core, r.Clock)
+		engine.Of(job).BindRuntimeMarket(r.Market.Prices, r.Clock)
 		key := strat.Key(job.Ins, job.TimeFrame)
 		if groups[key] == nil {
 			groups[key] = map[string]*strat.StratJob{}
@@ -117,7 +119,7 @@ func (r *Runtime) BindFactorLegacyJobs(jobs []*strat.StratJob, subs []*series.Da
 			}
 			// A reference stream can be shared by jobs of the same strategy at
 			// different primary timeframes; the job registers once per strategy and instrument.
-			infos[key][job.JobKey()] = job
+			infos[key][engine.Of(job).JobKey()] = job
 		}
 	}
 	for key, jobs := range groups {

@@ -34,9 +34,6 @@ func NewServer(parent context.Context, cfg interface {
 	llm.ModelConfigProvider
 	llm.ModelNamesProvider
 }) *Server {
-	if parent == nil {
-		parent = context.Background()
-	}
 	s := &Server{parent: parent, timeout: 90 * time.Second, steps: 8, slots: make(chan struct{}, 4)}
 	for _, name := range cfg.GetLLMModelNames() {
 		item, err := cfg.GetLLMModel(name)

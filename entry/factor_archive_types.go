@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/banbox/banbot/factor"
+	fstore "github.com/banbox/banbot/factor/store"
 	"gopkg.in/yaml.v3"
 )
 
@@ -51,7 +51,7 @@ func validArchiveType(kind string) bool {
 	return false
 }
 
-func restoreArchiveRecordTypes(row *factor.VersionRecord, schema archiveFieldTypes) error {
+func restoreArchiveRecordTypes(row *fstore.VersionRecord, schema archiveFieldTypes) error {
 	fields, declared := schema[row.Series.Source]
 	if schema != nil && !declared {
 		return fmt.Errorf("archive schema missing source %s", row.Series.Source)
