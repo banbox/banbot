@@ -8,7 +8,6 @@ import (
 	"github.com/banbox/banbot/rule"
 )
 
-
 // Live pre-check of an order against what is already known about the market, shared by the roll legs of a
 // continuous contract and any live path that wants to avoid sending an order the market cannot take. It reads no
 // clock and no venue name: every input is data the caller holds (the latest bar's limit_up / limit_down columns
@@ -23,7 +22,6 @@ type LiveQuote struct {
 	LimitUp, LimitDown float64 // the day's price band, 0 = that side unknown
 	Status             string  // rule.Status*, "" = normally tradable
 }
-
 
 // PreCheck decides whether an order on side (opening or reducing) is worth sending at atMS: it is deferred while
 // the instrument is outside a tradable session (calendar), locked against the order's side at a price limit
@@ -56,7 +54,6 @@ func (i Instrument) PreCheck(side OrderSide, opening bool, q LiveQuote, cal *cal
 	}
 	return FillAllowed, ""
 }
-
 
 // MarketableLimit prices a limit order that behaves like a market order: ticks ticks beyond ref on the
 // aggressive side (up for a buy, down for a sell), clamped into the day's price band and snapped to the price

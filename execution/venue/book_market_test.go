@@ -11,9 +11,7 @@ import (
 	"github.com/banbox/banbot/rule/profile"
 )
 
-
 func bd(s string) dnum.Dec { return dnum.RequireFromString(s) }
-
 
 var bookResolver = func() *rule.Resolver {
 	r, err := profile.NewResolver()
@@ -22,7 +20,6 @@ var bookResolver = func() *rule.Resolver {
 	}
 	return r
 }()
-
 
 func bookInstrument(t testing.TB, id, profile string, spec rule.Spec, scale int32, mod func(*ledger.InstrumentSpec)) ledger.Instrument {
 	t.Helper()
@@ -41,13 +38,11 @@ func bookInstrument(t testing.TB, id, profile string, spec rule.Spec, scale int3
 	return inst
 }
 
-
 type bookFixture struct {
 	t *testing.T
 	b *ledger.Book
 	n int
 }
-
 
 func newBookFixture(t *testing.T, base string, instruments ...ledger.Instrument) *bookFixture {
 	t.Helper()
@@ -61,12 +56,10 @@ func newBookFixture(t *testing.T, base string, instruments ...ledger.Instrument)
 	return &bookFixture{t: t, b: b}
 }
 
-
 func (f *bookFixture) id(prefix string) string {
 	f.n++
 	return prefix + "-" + dnum.NewFromInt(int64(f.n)).String()
 }
-
 
 func (f *bookFixture) event(ev ledger.BookEvent) ledger.EventResult {
 	f.t.Helper()
@@ -80,18 +73,15 @@ func (f *bookFixture) event(ev ledger.BookEvent) ledger.EventResult {
 	return res
 }
 
-
 func (f *bookFixture) deposit(currency, amount string) {
 	f.t.Helper()
 	f.event(ledger.BookEvent{Kind: ledger.EventDeposit, Currency: currency, Amount: bd(amount)})
 }
 
-
 func (f *bookFixture) roll(calendar string, day int32) {
 	f.t.Helper()
 	f.event(ledger.BookEvent{Kind: ledger.EventRollDay, Calendar: calendar, TradingDay: day})
 }
-
 
 // fill books a trade given quantity in instrument units.
 func (f *bookFixture) fill(order, instrument string, side ledger.OrderSide, offset rule.Offset, qty, price string) ledger.TradeResult {
@@ -105,14 +95,12 @@ func (f *bookFixture) fill(order, instrument string, side ledger.OrderSide, offs
 	return res
 }
 
-
 func wantDec(t *testing.T, name string, got dnum.Dec, want string) {
 	t.Helper()
 	if !got.Equal(bd(want)) {
 		t.Fatalf("%s = %s, want %s", name, got, want)
 	}
 }
-
 
 func wantFee(t *testing.T, name string, got ledger.FeeBreakdown, total, commission, tax, transfer, exchange, other string) {
 	t.Helper()
@@ -124,7 +112,6 @@ func wantFee(t *testing.T, name string, got ledger.FeeBreakdown, total, commissi
 	wantDec(t, name+" other", got.Other, other)
 }
 
-
 func wantReject(t *testing.T, err error, code string) {
 	t.Helper()
 	var rej *ledger.OrderRejection
@@ -133,11 +120,9 @@ func wantReject(t *testing.T, err error, code string) {
 	}
 }
 
-
 func aShare(t testing.TB) ledger.Instrument {
 	return bookInstrument(t, "600519.SH", "cn_stock", rule.Spec{Symbol: "600519.SH", Scope: "XSHG", Asset: "stock", Kind: rule.KindSpot, Quote: "CNY"}, 2, nil)
 }
-
 
 // A-share: 100-share lots, T+1 sell lock, minimum commission once per order, stamp duty on sells, T+1 cash,
 // dividend and bonus split on the ex-date, odd lot only when selling everything.
@@ -245,7 +230,6 @@ func TestBookAShareLifecycle(t *testing.T) {
 	}
 }
 
-
 // Hong Kong: board lot from the venue, tiered tick, stamp duty rounded up to the dollar, T+2 cash.
 func TestBookHongKongBoardLotAndTick(t *testing.T) {
 	inst := bookInstrument(t, "0700.HK", "hk_stock", rule.Spec{Symbol: "0700.HK", Scope: "XHKG", Asset: "stock", Kind: rule.KindSpot, Quote: "HKD", Lot: 100}, 2, nil)
@@ -273,7 +257,6 @@ func TestBookHongKongBoardLotAndTick(t *testing.T) {
 	f.roll("hk_stock", 20240104)
 	wantDec(t, "T+2 settled", f.b.Cash("HKD").Available, "101773.47")
 }
-
 
 // US stock: fractional quantity, short selling where the venue allows it, sell-side regulatory fees.
 func TestBookUSStockFractionalAndShort(t *testing.T) {
@@ -312,7 +295,6 @@ func TestBookUSStockFractionalAndShort(t *testing.T) {
 	wantDec(t, "total cash", f.b.Cash("USD").Total(), "11100.48")
 }
 
-
 func cnFuture(t testing.TB, id, product, mic string, mult, tick float64, mod func(*rule.Spec)) ledger.Instrument {
 	spec := rule.Spec{Symbol: id, Scope: mic, Asset: "future", Kind: rule.KindFuture, Product: product, Quote: "CNY", Settle: "CNY", Multiplier: mult, Tick: tick, Delivery: "cash"}
 	if mod != nil {
@@ -320,7 +302,6 @@ func cnFuture(t testing.TB, id, product, mic string, mult, tick float64, mod fun
 	}
 	return bookInstrument(t, id, "cn_future", spec, 2, nil)
 }
-
 
 // China futures on an exchange with a close-today flag: two-sided position, open / close-yesterday /
 // close-today, by-notional fees, daily mark-to-market, a night session booked into the next trading day.
@@ -379,7 +360,6 @@ func TestBookChinaFuturesCloseTodayExchange(t *testing.T) {
 	wantDec(t, "initial margin 12%", v.InitMargin, "12780")
 }
 
-
 // China futures where the exchange takes one close flag: the rules do not know the bucket. The simulation
 // books oldest-first, flags the split as assumed and reports the fee of the other extreme; the venue's
 // position report restates the buckets.
@@ -432,7 +412,6 @@ func TestBookChinaFuturesUnknownCover(t *testing.T) {
 	}
 }
 
-
 // US futures: one-way position, per-contract fees, multiplier PnL, daily mark, cash settlement at expiry,
 // and the explicit refusal of physical delivery.
 func TestBookUSFuturesExpiry(t *testing.T) {
@@ -474,7 +453,6 @@ func TestBookUSFuturesExpiry(t *testing.T) {
 		t.Fatalf("refused delivery must leave the position: %+v", p)
 	}
 }
-
 
 // Crypto: spot through cash, linear and inverse perpetuals through PnL, funding on both.
 func TestBookCryptoSpotLinearInverse(t *testing.T) {
@@ -519,7 +497,6 @@ func TestBookCryptoSpotLinearInverse(t *testing.T) {
 	wantDec(t, "inverse funding total", p.Funding, "-0.00002")
 	wantDec(t, "inverse fees", p.Fees, "0.00018")
 }
-
 
 // Margin FX: PnL in the quote currency, overnight swap, the account valued in another base currency through
 // the injected FX rates. A missing rate makes the value unavailable, never zero.
@@ -576,7 +553,6 @@ func TestBookForexSwapAndFXValuation(t *testing.T) {
 	}
 }
 
-
 // Bond: clean price plus accrued interest on trade, coupon, T+1 cash.
 func TestBookBondAccruedAndCoupon(t *testing.T) {
 	inst := bookInstrument(t, "US10Y", "bond", rule.Spec{Symbol: "US10Y", Scope: "XNYS", Asset: "bond", Kind: rule.KindSpot, Quote: "USD", Tick: 0.01}, 2, nil)
@@ -611,7 +587,6 @@ func TestBookBondAccruedAndCoupon(t *testing.T) {
 	wantDec(t, "fees", p.Fees, "10")
 }
 
-
 // Rights issue and delisting cash-out on a cash stock.
 func TestBookRightsAndDelisting(t *testing.T) {
 	inst := aShare(t)
@@ -634,7 +609,6 @@ func TestBookRightsAndDelisting(t *testing.T) {
 	wantDec(t, "delisting loss", res.Realized, "-9800")
 	wantDec(t, "cash", f.b.Cash("CNY").Available, "90194.90") // 100000 - 10000 - 5.10 - 2400 + 2600
 }
-
 
 // Events are idempotent, atomic, and the whole state round-trips through its stored form.
 func TestBookIdempotencyAtomicityAndRoundTrip(t *testing.T) {
@@ -743,7 +717,6 @@ func TestBookIdempotencyAtomicityAndRoundTrip(t *testing.T) {
 		t.Fatal("ledgers diverged after the round trip")
 	}
 }
-
 
 func TestInstrumentDerivationAndUnsupported(t *testing.T) {
 	if _, err := ledger.NewInstrument(ledger.InstrumentSpec{ID: "x"}); err == nil {

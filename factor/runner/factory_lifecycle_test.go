@@ -8,12 +8,13 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/banbox/banbot/factor"
+	fcore "github.com/banbox/banbot/factor/core"
+	fportfolio "github.com/banbox/banbot/factor/portfolio"
 	"github.com/banbox/banbot/factor/research"
 )
 
 func TestFactoryLifecyclePreflightAndReplayIsolation(t *testing.T) {
-	c := archiveConfig(t, false)
+	c := ArchiveConfig(t, false)
 	name := fmt.Sprintf("lifecycle-test-%d-v1", riskTestSequence.Add(1))
 	c.Manifest.Portfolio.Builder = name
 	constructed := 0
@@ -23,10 +24,10 @@ func TestFactoryLifecyclePreflightAndReplayIsolation(t *testing.T) {
 		constructed++
 		calls = append(calls, nil)
 		count := 0
-		return func(f factor.Frame, u factor.Universe, s factor.PortfolioSpec, p research.PortfolioDefinition) (*factor.TargetPortfolio, []factor.Diagnostic, error) {
+		return func(f fcore.Frame, u fcore.Universe, s fportfolio.PortfolioSpec, p research.PortfolioDefinition) (*fportfolio.TargetPortfolio, []fportfolio.Diagnostic, error) {
 			count++
 			calls[index] = append(calls[index], count)
-			return factor.TopBottomKNotional(f, "score", u, s, p.K, p.LongNotional, p.ShortNotional)
+			return fportfolio.TopBottomKNotional(f, "score", u, s, p.K, p.LongNotional, p.ShortNotional)
 		}, nil
 	}); err != nil {
 		t.Fatal(err)
@@ -53,7 +54,7 @@ func TestFactoryLifecyclePreflightAndReplayIsolation(t *testing.T) {
 }
 
 func TestFactoryLifecycleValidatorRejectsBeforeConstruction(t *testing.T) {
-	c := archiveConfig(t, false)
+	c := ArchiveConfig(t, false)
 	c.Manifest.Parameters = map[string]float64{"window": 3}
 	name := fmt.Sprintf("validator-test-%d-v1", riskTestSequence.Add(1))
 	c.Manifest.Portfolio.Builder = name
@@ -81,7 +82,7 @@ func TestFactoryLifecycleValidatorRejectsBeforeConstruction(t *testing.T) {
 func TestFactoryLifecycleLegacyErrorsPrecedeExecutionResources(t *testing.T) {
 	for _, nilBuilder := range []bool{false, true} {
 		t.Run(fmt.Sprint(nilBuilder), func(t *testing.T) {
-			c := paperConfig(t, archiveConfig(t, false))
+			c := paperConfig(t, ArchiveConfig(t, false))
 			c.Mode = Events
 			name := fmt.Sprintf("assembly-error-test-%d-v1", riskTestSequence.Add(1))
 			c.Manifest.Portfolio.Builder = name
@@ -110,12 +111,12 @@ func TestFactoryLifecycleLegacyErrorsPrecedeExecutionResources(t *testing.T) {
 }
 
 func TestFactoryLifecyclePreparedLiveAndStatelessCompatibility(t *testing.T) {
-	c := archiveConfig(t, false)
+	c := ArchiveConfig(t, false)
 	name := fmt.Sprintf("prepared-live-test-%d-v1", riskTestSequence.Add(1))
 	c.Manifest.Portfolio.Builder = name
 	constructed := 0
-	builder := func(f factor.Frame, u factor.Universe, s factor.PortfolioSpec, p research.PortfolioDefinition) (*factor.TargetPortfolio, []factor.Diagnostic, error) {
-		return factor.TopBottomKNotional(f, "score", u, s, p.K, p.LongNotional, p.ShortNotional)
+	builder := func(f fcore.Frame, u fcore.Universe, s fportfolio.PortfolioSpec, p research.PortfolioDefinition) (*fportfolio.TargetPortfolio, []fportfolio.Diagnostic, error) {
+		return fportfolio.TopBottomKNotional(f, "score", u, s, p.K, p.LongNotional, p.ShortNotional)
 	}
 	if err := RegisterPortfolioFactory(name, func(Config) (PortfolioBuilder, error) { constructed++; return builder, nil }); err != nil {
 		t.Fatal(err)
@@ -124,7 +125,7 @@ func TestFactoryLifecyclePreparedLiveAndStatelessCompatibility(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	live, err := NewLive(prepared, &liveSink{}, func() int64 { return 3600001 }, nil)
+	live, err := NewLive(context.Background(), prepared, &LiveSink{}, func() int64 { return 3600001 }, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -140,7 +141,7 @@ func TestFactoryLifecyclePreparedLiveAndStatelessCompatibility(t *testing.T) {
 		t.Fatal(err)
 	}
 	c.Manifest.Portfolio.Builder = stateless
-	if resolved, err := resolveDecisionPortfolio(c); err != nil || resolved.PortfolioBuilder == nil {
+	if resolved, err := ResolveDecisionPortfolio(c); err != nil || resolved.PortfolioBuilder == nil {
 		t.Fatalf("stateless registration contract changed: %v", err)
 	}
 }

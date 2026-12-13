@@ -1,11 +1,13 @@
 package kit
 
 import (
-	"github.com/banbox/banbot/strat"
 	"math"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/banbox/banbot/strat"
+	"github.com/banbox/banbot/strat/engine"
 
 	"github.com/banbox/banbot/calendar"
 	"github.com/banbox/banbot/orm"
@@ -40,7 +42,7 @@ func makeTestJob(t *testing.T, stgy *strat.TradeStrat, symbol, tf string, sid in
 }
 
 func feedJobBar(job *strat.StratJob, startMS, tfMS int64, o, h, l, c, v float64, warmup bool) {
-	job.Eng().SetWarmUp(warmup)
+	engine.Of(job).SetWarmUp(warmup)
 	job.Env.OnBar2(startMS, startMS+tfMS, o, h, l, c, v, c*v, v*0.5, 10)
 	job.Eng().InitBar(nil)
 }

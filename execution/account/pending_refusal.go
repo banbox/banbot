@@ -11,14 +11,12 @@ import (
 	"go.uber.org/zap"
 )
 
-
 // A venue refusal ends the pending entry or exit that planned the order (submit_policy.go). Without it the
 // autonomous tick would plan the unmet target again on its next beat and send a new order every time: the
 // refusal is final for that request, the strategy hears about it once and decides what to do next.
 
 // RejectOrderHalted is the code of a command refused while the account's order-rate guard is tripped.
 const RejectOrderHalted = "order_halted"
-
 
 // refusalRecord is the audit payload kept with the terminated lot.
 type refusalRecord struct {
@@ -28,7 +26,6 @@ type refusalRecord struct {
 	Kind       ledger.IntentKind
 	AtMS       int64
 }
-
 
 // requireSending refuses new commands and ticks while the order-rate guard of the account is tripped. Nothing is
 // committed before this check, so a refused command leaves no pending definition behind.
@@ -42,25 +39,20 @@ func (s *SharedAccount) RequireSending(command bool) error {
 	return errOrderHaltedTick
 }
 
-
 // errOrderHaltedTick marks a tick that planned nothing because sending is halted; callers treat it as a no-op.
 var errOrderHaltedTick = fmt.Errorf("%w (tick skipped)", ErrOrderRateHalted)
-
 
 // OrderHalt is the state of the account's order-rate guard.
 func (s *SharedAccount) OrderHalt() store.OrderHalt { return s.Guard.State() }
 
-
 // SubmitGuard is the order-rate guard of the account.
 func (s *SharedAccount) SubmitGuard() *SubmitGuard { return s.Guard }
-
 
 // refusedOrder is an order that ended without reaching the market, with the code the strategy is told.
 type refusedOrder struct {
 	order ledger.StoredOrder
 	code  string
 }
-
 
 // endRefusedPending terminates the pending entries and exits whose order the venue refused (state Rejected) and
 // commits one StrategyAcceptedEvent{Rejected: code} per lot, so the robot reports a single typed rejection.

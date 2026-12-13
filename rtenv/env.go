@@ -17,6 +17,8 @@ import (
 	"github.com/banbox/banbot/core"
 	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
+	"github.com/banbox/banbot/orm/storage"
 )
 
 // Env is the shared, read-only runtime context.
@@ -28,9 +30,9 @@ type Env struct {
 	// Config is the runtime's immutable configuration snapshot.
 	Config *config.Spec
 	// Symbols is the instrument catalog, bound to Markets.
-	Symbols *orm.Catalog
+	Symbols *catalog.Catalog
 	// Storage is the explicit database handle set.
-	Storage *orm.Storage
+	Storage *storage.Storage
 	// Markets are the runtime's markets. A venue is reached from an
 	// instrument through Markets.MarketOf / Symbols.MarketFor.
 	Markets *exgmarket.Markets

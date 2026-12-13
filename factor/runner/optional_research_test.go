@@ -6,24 +6,25 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/banbox/banbot/factor"
+	fcore "github.com/banbox/banbot/factor/core"
 	"github.com/banbox/banbot/factor/research"
+	fstore "github.com/banbox/banbot/factor/store"
 	"github.com/banbox/banbot/orm"
 )
 
 func TestReplayOptionalResearchPreservesTrading(t *testing.T) {
 	for _, mode := range []Mode{Weights, Events, Trade} {
 		t.Run(string(mode), func(t *testing.T) {
-			c := archiveConfig(t, false)
+			c := ArchiveConfig(t, false)
 			c.Mode = mode
-			var baseline *capture
+			var baseline *Capture
 			for _, enabled := range []bool{true, false} {
 				cfg := c
 				if !enabled {
 					cfg.Manifest.Labels = nil
 					cfg.MaxPending = 1
 				}
-				out := &capture{targets: map[int64]map[int32]float64{}}
+				out := &Capture{Targets: map[int64]map[int32]float64{}}
 				var sink Sink
 				if mode != Weights {
 					cfg = paperConfig(t, cfg)
@@ -51,7 +52,7 @@ func TestReplayOptionalResearchPreservesTrading(t *testing.T) {
 					if result.MaxPendingEvaluations != 0 || result.Unresolved != 0 || len(result.Summary) != 0 || len(out.reports) != 0 {
 						t.Fatalf("disabled research retained evaluations: %+v", result)
 					}
-					if !reflect.DeepEqual(baseline.targets, out.targets) || !reflect.DeepEqual(baseline.executed, out.executed) {
+					if !reflect.DeepEqual(baseline.Targets, out.Targets) || !reflect.DeepEqual(baseline.executed, out.executed) {
 						t.Fatal("disabling research changed decisions or acceptance times")
 					}
 				}
@@ -61,7 +62,7 @@ func TestReplayOptionalResearchPreservesTrading(t *testing.T) {
 }
 
 func TestOptionalResearchKeepsResearchAndHistoryICStrict(t *testing.T) {
-	c := archiveConfig(t, false)
+	c := ArchiveConfig(t, false)
 	c.Manifest.Labels = nil
 	c.Mode = Research
 	if err := ValidateReplayConfig(c, false); err == nil {
@@ -78,18 +79,18 @@ func TestOptionalResearchKeepsResearchAndHistoryICStrict(t *testing.T) {
 }
 
 func TestLiveOptionalResearchBuildsAndPublishesTargets(t *testing.T) {
-	c := archiveConfig(t, false)
+	c := ArchiveConfig(t, false)
 	c.Manifest.Labels = nil
 	c.Manifest.Costs.FundingPolicy = "explicit-zero"
 	c.Manifest.Portfolio.K = 1
-	c.Plan, _ = factor.New().Add("close", factor.Field("kline", "close", "1h")).Compile()
+	c.Plan, _ = fcore.New().Add("close", fcore.Field("kline", "close", "1h")).Compile()
 	c.Combo = research.ComboSpec{Method: research.Fixed, Columns: []string{"close"}, Weights: map[string]float64{"close": 1}}
 	if err := ValidateLiveConfig(c); err != nil {
 		t.Fatal(err)
 	}
 	clock := int64(3600002)
-	sink := &liveSink{}
-	live, err := NewLive(c, sink, func() int64 { return clock }, nil)
+	sink := &LiveSink{}
+	live, err := NewLive(context.Background(), c, sink, func() int64 { return clock }, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,7 +101,7 @@ func TestLiveOptionalResearchBuildsAndPublishesTargets(t *testing.T) {
 		}
 	}()
 	for _, sid := range c.Snapshot.Universe.Investable {
-		row := factor.VersionRecord{Series: orm.DataSeries{Source: "kline", TimeFrame: "1h", Sid: sid, EndMS: 3600000, Closed: true, Values: map[string]any{"close": float64(sid) * 100}}, EventTime: 3600000, AvailableAt: clock, IngestedAt: clock, Revision: 1, SourceVersion: "v1"}
+		row := fstore.VersionRecord{Series: orm.DataSeries{Source: "kline", TimeFrame: "1h", Sid: sid, EndMS: 3600000, Closed: true, Values: map[string]any{"close": float64(sid) * 100}}, EventTime: 3600000, AvailableAt: clock, IngestedAt: clock, Revision: 1, SourceVersion: "v1"}
 		if err := live.Observe(context.Background(), row); err != nil {
 			t.Fatal(err)
 		}
@@ -110,7 +111,7 @@ func TestLiveOptionalResearchBuildsAndPublishesTargets(t *testing.T) {
 	}
 	clock += 2
 	for _, sid := range c.Snapshot.Universe.Investable {
-		row := factor.VersionRecord{Series: orm.DataSeries{Source: "tick", TimeFrame: "event", Sid: sid, TimeMS: clock, EndMS: clock, Closed: true, Values: map[string]any{"price": float64(sid) * 100}}, EventTime: clock, AvailableAt: clock, IngestedAt: clock, Revision: 1, SourceVersion: "v1"}
+		row := fstore.VersionRecord{Series: orm.DataSeries{Source: "tick", TimeFrame: "event", Sid: sid, TimeMS: clock, EndMS: clock, Closed: true, Values: map[string]any{"price": float64(sid) * 100}}, EventTime: clock, AvailableAt: clock, IngestedAt: clock, Revision: 1, SourceVersion: "v1"}
 		if err := live.Observe(context.Background(), row); err != nil {
 			t.Fatal(err)
 		}
@@ -121,7 +122,7 @@ func TestLiveOptionalResearchBuildsAndPublishesTargets(t *testing.T) {
 }
 
 func BenchmarkReplayOptionalResearch(b *testing.B) {
-	c := archiveConfig(b, false)
+	c := ArchiveConfig(b, false)
 	for _, enabled := range []bool{true, false} {
 		name := "disabled"
 		if enabled {

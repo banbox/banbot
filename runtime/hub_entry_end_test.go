@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/banbox/banbot/strat/engine"
+
 	"github.com/banbox/banbot/biz/orders"
 
 	"github.com/banbox/banbot/config"
@@ -169,7 +171,7 @@ func TestHubEntryExpiryDeliversExitFillOnceAcrossRestart(t *testing.T) {
 			Name: "legacy",
 		},
 	}, Ins: endSymbol, TimeFrame: "1m"}
-	job.Eng().BindRuntimeState(f.rt.Strategies, f.rt.Core, f.rt.Clock)
+	engine.Of(job).BindRuntimeState(f.rt.Strategies, f.rt.Core, f.rt.Clock)
 	if err = restarted.BindJobs([]*strat.StratJob{job}); err != nil {
 		t.Fatal(err)
 	}
@@ -227,7 +229,7 @@ func TestHubEntryEndDeliveryIsDurableUntilJobsBound(t *testing.T) {
 			},
 		},
 	}, Ins: endSymbol, TimeFrame: "1m"}
-	job.Eng().BindRuntimeState(f.rt.Strategies, f.rt.Core, f.rt.Clock)
+	engine.Of(job).BindRuntimeState(f.rt.Strategies, f.rt.Core, f.rt.Clock)
 	if err = restarted.BindJobs([]*strat.StratJob{job}); err != nil {
 		t.Fatal(err)
 	}
@@ -337,7 +339,7 @@ func TestHubEntryRefusedByOwnerDeliversExitFill(t *testing.T) {
 			Name: "legacy",
 		},
 	}, Ins: endSymbol, TimeFrame: "ws"}
-	job.Eng().BindRuntimeState(f.rt.Strategies, f.rt.Core, f.rt.Clock)
+	engine.Of(job).BindRuntimeState(f.rt.Strategies, f.rt.Core, f.rt.Clock)
 	_ = restarted.BindJobs([]*strat.StratJob{job})
 	time.Sleep(250 * time.Millisecond)
 	if n := len(ends.exitFills(0)); n != 1 {
@@ -402,8 +404,8 @@ func TestHubEntryEndCallbackCanReenter(t *testing.T) {
 			}
 		}
 	}
-	job.Eng().BindRuntimeState(f.rt.Strategies, f.rt.Core, f.rt.Clock)
-	job.Eng().BindRuntimeMarket(f.rt.Market.Prices, f.rt.Clock)
+	engine.Of(job).BindRuntimeState(f.rt.Strategies, f.rt.Core, f.rt.Clock)
+	engine.Of(job).BindRuntimeMarket(f.rt.Market.Prices, f.rt.Clock)
 	if err = mgr.BindJobs([]*strat.StratJob{job}); err != nil {
 		t.Fatal(err)
 	}
@@ -456,8 +458,8 @@ func TestHubDroppedEntryCallbackRequestIsFlushed(t *testing.T) {
 			_ = j.OpenOrder(&strat.EnterReq{Tag: "retry-bigger", Amount: 1})
 		}
 	}
-	job.Eng().BindRuntimeState(f.rt.Strategies, f.rt.Core, f.rt.Clock)
-	job.Eng().BindRuntimeMarket(f.rt.Market.Prices, f.rt.Clock)
+	engine.Of(job).BindRuntimeState(f.rt.Strategies, f.rt.Core, f.rt.Clock)
+	engine.Of(job).BindRuntimeMarket(f.rt.Market.Prices, f.rt.Clock)
 	if err = mgr.BindJobs([]*strat.StratJob{job}); err != nil {
 		t.Fatal(err)
 	}

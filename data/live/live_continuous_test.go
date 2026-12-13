@@ -11,6 +11,8 @@ import (
 	"github.com/banbox/banbot/data/pipeline"
 	"github.com/banbox/banbot/data/spider"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
+	"github.com/banbox/banbot/orm/download"
 	"github.com/banbox/banexg/errs"
 )
 
@@ -37,7 +39,7 @@ func (f *recordFeeder) got() []*orm.DataSeries {
 	return slices.Clone(f.rows)
 }
 
-func contFixture() (*orm.Catalog, *orm.Instrument, *orm.Instrument, *orm.Instrument) {
+func contFixture() (*catalog.Catalog, *orm.Instrument, *orm.Instrument, *orm.Instrument) {
 	mk := func(id int32, sym string, combined bool) *orm.Instrument {
 		return &orm.Instrument{ID: id, Scope: "test", Kind: orm.KindFuture, Product: "ag", Symbol: sym, Base: "ag", Quote: "CNY", Combined: combined}
 	}
@@ -137,22 +139,22 @@ func TestLastClosedRollDay(t *testing.T) {
 	}
 	delay := int64(10 * 60_000)
 	// 03-06 (Wed) ends 15:00; the night session of the evening of 03-06 belongs to 03-07
-	if day, ok := orm.LastClosedRollDay(cal, at("2024-03-06 15:05"), delay); !ok || day.Date != 20240305 {
+	if day, ok := download.LastClosedRollDay(cal, at("2024-03-06 15:05"), delay); !ok || day.Date != 20240305 {
 		t.Fatalf("a day is not final before the delay passed: %+v %v", day, ok)
 	}
-	day, ok := orm.LastClosedRollDay(cal, at("2024-03-06 15:11"), delay)
+	day, ok := download.LastClosedRollDay(cal, at("2024-03-06 15:11"), delay)
 	if !ok || day.Date != 20240306 || day.CloseMS != at("2024-03-06 15:00") {
 		t.Fatalf("closed day at 15:11: %+v %v", day, ok)
 	}
 	// during the night session of the next trading day the newest closed day is still 03-06
-	if day, ok = orm.LastClosedRollDay(cal, at("2024-03-06 22:00"), delay); !ok || day.Date != 20240306 {
+	if day, ok = download.LastClosedRollDay(cal, at("2024-03-06 22:00"), delay); !ok || day.Date != 20240306 {
 		t.Fatalf("closed day at night: %+v %v", day, ok)
 	}
 	// a break inside the day does not close it
-	if day, ok = orm.LastClosedRollDay(cal, at("2024-03-07 10:25"), delay); !ok || day.Date != 20240306 {
+	if day, ok = download.LastClosedRollDay(cal, at("2024-03-07 10:25"), delay); !ok || day.Date != 20240306 {
 		t.Fatalf("closed day in the morning break: %+v %v", day, ok)
 	}
-	if day, ok = orm.LastClosedRollDay(cal, at("2024-03-07 15:20"), delay); !ok || day.Date != 20240307 {
+	if day, ok = download.LastClosedRollDay(cal, at("2024-03-07 15:20"), delay); !ok || day.Date != 20240307 {
 		t.Fatalf("closed day on 03-07: %+v %v", day, ok)
 	}
 }

@@ -9,19 +9,21 @@ import (
 
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/refdata"
+	ormSeries "github.com/banbox/banbot/orm/series"
 )
 
 // SetBondInfo sets the source of bond terms. The default reads the bond_info series of the default series
 // store; a host (or a test) with its own source replaces it. ok false means the terms were never synced.
-func (l *AccountLedger) SetBondInfo(fn func(ins *orm.Instrument) (facts orm.BondFacts, ok bool, err error)) {
+func (l *AccountLedger) SetBondInfo(fn func(ins *orm.Instrument) (facts refdata.BondFacts, ok bool, err error)) {
 	l.bondFacts = fn
 }
 
-func (l *AccountLedger) loadBondFacts(ins *orm.Instrument) (orm.BondFacts, bool, error) {
+func (l *AccountLedger) loadBondFacts(ins *orm.Instrument) (refdata.BondFacts, bool, error) {
 	if l.bondFacts != nil {
 		return l.bondFacts(ins)
 	}
-	facts, ok, err := orm.LoadBondFacts(context.Background(), orm.SeriesStoreOf(l.Symbols), ins)
+	facts, ok, err := refdata.LoadBondFacts(context.Background(), ormSeries.SeriesStoreOf(l.Symbols), ins)
 	if err != nil {
 		return facts, false, err
 	}

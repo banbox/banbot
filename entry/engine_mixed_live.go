@@ -103,6 +103,7 @@ func mixedLivePolicyAccount(u *config.Config, policy *config.RunPolicyConfig, ac
 	accounts, err := u.PolicyAccounts(policy)
 	return err == nil && slices.Contains(accounts, account)
 }
+
 // mixedPolicyNAV is the account NAV the TS policies' capital weights apply to.
 func mixedPolicyNAV(c runner.Config) float64 {
 	if c.AccountInitialNAV > 0 {

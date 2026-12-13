@@ -8,7 +8,6 @@ import (
 	"github.com/banbox/banbot/execution/ledger"
 )
 
-
 func TestQuantityStepsShrinkAndPrecision(t *testing.T) {
 	for _, tc := range []struct {
 		quantity, step string
@@ -25,7 +24,6 @@ func TestQuantityStepsShrinkAndPrecision(t *testing.T) {
 		}
 	}
 }
-
 
 func TestAllocateStepsDeterministicAndConserved(t *testing.T) {
 	for n := 0; n < 50; n++ {

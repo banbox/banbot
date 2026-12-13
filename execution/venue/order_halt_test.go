@@ -7,12 +7,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/banbox/banbot/execution/ledger"
-	"github.com/banbox/banbot/execution/store"
 	accountpkg "github.com/banbox/banbot/execution/account"
 	hubpkg "github.com/banbox/banbot/execution/hub"
+	"github.com/banbox/banbot/execution/ledger"
+	"github.com/banbox/banbot/execution/store"
 )
-
 
 // haltedAccount opens (or reopens, with the same paths) the account of testIntent over a SQLite store.
 func haltedAccount(t *testing.T, path, leaseDir string, guard accountpkg.SubmitGuardConfig) (*accountpkg.SharedAccount, func()) {
@@ -30,7 +29,6 @@ func haltedAccount(t *testing.T, path, leaseDir string, guard accountpkg.SubmitG
 	return service, func() { registry.Close(); service.Close() }
 }
 
-
 func tripGuard(t *testing.T, g *accountpkg.SubmitGuard, max int) {
 	t.Helper()
 	now := time.Now()
@@ -41,7 +39,6 @@ func tripGuard(t *testing.T, g *accountpkg.SubmitGuard, max int) {
 		t.Fatal("the guard did not trip")
 	}
 }
-
 
 // halt -> restart -> still halted -> reset -> orders flow -> restart -> not halted (SQLite store).
 func TestOrderHaltSurvivesRestartUntilReset(t *testing.T) {
@@ -103,7 +100,6 @@ func TestOrderHaltSurvivesRestartUntilReset(t *testing.T) {
 	}
 }
 
-
 // The memory store keeps the same record; a guard bound to the same store (the restart of the account over a
 // surviving store) comes back halted, the reset clears it, an unreadable record fails closed.
 func TestOrderHaltMemoryStore(t *testing.T) {
@@ -150,7 +146,6 @@ func TestOrderHaltMemoryStore(t *testing.T) {
 	}
 }
 
-
 // A failed store write keeps the account halted (the reset reports the error instead of resuming on memory only).
 func TestOrderHaltResetFailureKeepsHalt(t *testing.T) {
 	account, _ := strategyService(t, true)
@@ -165,7 +160,6 @@ func TestOrderHaltResetFailureKeepsHalt(t *testing.T) {
 		t.Fatalf("reset = %v", err)
 	}
 }
-
 
 // The Hub RPC reads and resets the order halt of its account.
 func TestHubOrderHaltRPC(t *testing.T) {

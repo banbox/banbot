@@ -8,6 +8,7 @@ import (
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/biz/account"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/adjust"
 )
 
 // corpCatchupSource is the ledger.CorpEventSource over the runtime's corp_action store: a restarted embedded
@@ -46,7 +47,7 @@ func (c corpCatchup) CorpActions(instrument string, afterMS, untilMS int64) ([]l
 			return nil, err
 		}
 		defer conn.Release()
-		if rows, err = sess.ListCorpActions(c.ctx, sid, afterMS+1, untilMS+1); err != nil {
+		if rows, err = adjust.On(sess).ListCorpActions(c.ctx, sid, afterMS+1, untilMS+1); err != nil {
 			return nil, err
 		}
 	}

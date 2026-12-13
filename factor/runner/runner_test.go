@@ -3,44 +3,49 @@ package runner
 import (
 	"context"
 	"fmt"
-	"github.com/banbox/banbot/execution/dnum"
-	"github.com/banbox/banbot/execution/ledger"
-	"github.com/banbox/banbot/factor"
-	"github.com/banbox/banbot/factor/backtest"
-	"github.com/banbox/banbot/factor/research"
-	"github.com/banbox/banbot/orm"
 	"math"
 	"path/filepath"
 	"reflect"
 	"testing"
+
+	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/execution/ledger"
+	faccount "github.com/banbox/banbot/factor/account"
+	"github.com/banbox/banbot/factor/backtest"
+	fcore "github.com/banbox/banbot/factor/core"
+	finput "github.com/banbox/banbot/factor/input"
+	fportfolio "github.com/banbox/banbot/factor/portfolio"
+	"github.com/banbox/banbot/factor/research"
+	fstore "github.com/banbox/banbot/factor/store"
+	"github.com/banbox/banbot/orm"
 )
 
-type capture struct {
-	targets  map[int64]map[int32]float64
+type Capture struct {
+	Targets  map[int64]map[int32]float64
 	reports  []research.Report
 	executed []int64
 }
 
-func (o *capture) Decision(f factor.Frame, p *factor.TargetPortfolio, _ []factor.Diagnostic) error {
+func (o *Capture) Decision(f fcore.Frame, p *fportfolio.TargetPortfolio, _ []fportfolio.Diagnostic) error {
 	if p != nil {
-		o.targets[f.DecisionTime] = p.Targets()
+		o.Targets[f.DecisionTime] = p.Targets()
 	}
 	return nil
 }
-func (o *capture) Evaluation(r research.Report) error { o.reports = append(o.reports, r); return nil }
-func (o *capture) Executed(_ *factor.TargetPortfolio, _ backtest.State, at int64) error {
+func (o *Capture) Evaluation(r research.Report) error { o.reports = append(o.reports, r); return nil }
+func (o *Capture) Executed(_ *fportfolio.TargetPortfolio, _ backtest.State, at int64) error {
 	o.executed = append(o.executed, at)
 	return nil
 }
-func archiveConfig(t testing.TB, perturb bool) Config {
+func ArchiveConfig(t testing.TB, perturb bool) Config {
 	t.Helper()
-	store, _ := factor.NewVersionStore(3000)
+	store, _ := fstore.NewVersionStore(3000)
 	sids := make([]int32, 24)
 	symbols := map[int32]string{}
 	const hour int64 = 3600000
 	put := func(source, freq string, sid int32, at, available int64, values map[string]any) {
 		t.Helper()
-		err := store.Put(factor.VersionRecord{Series: orm.DataSeries{Source: source, TimeFrame: freq, Sid: sid, TimeMS: at, EndMS: at, Closed: true, Values: values}, EventTime: at, AvailableAt: available, IngestedAt: available, Revision: 1, SourceVersion: "v1"})
+		err := store.Put(fstore.VersionRecord{Series: orm.DataSeries{Source: source, TimeFrame: freq, Sid: sid, TimeMS: at, EndMS: at, Closed: true, Values: values}, EventTime: at, AvailableAt: available, IngestedAt: available, Revision: 1, SourceVersion: "v1"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -71,11 +76,11 @@ func archiveConfig(t testing.TB, perturb bool) Config {
 	if _, err := store.Export(path); err != nil {
 		t.Fatal(err)
 	}
-	return Config{Mode: Weights, Chunks: []Chunk{{path, hour, 28*hour + 2}}, MaxRecords: 3000, MaxPending: 10, DecisionInterval: hour, LatencyMS: 1, ExpiryMS: 60000, Snapshot: factor.SnapshotSpec{Universe: factor.Universe{Version: "u", Investable: sids, Reference: sids, Tradable: sids, Evaluation: sids, Tracked: sids, Static: true}, SIDMap: symbols, Schemas: map[string]string{"kline": "s1", "tick": "s1", "funding": "s1"}, SourceVersions: map[string]string{"kline": "v1", "tick": "v1", "funding": "v1"}, VisibilityPolicy: "available-at", AdjustmentVersion: "raw"}, Factor: research.DefaultMomentumVolConfig(), Manifest: research.ManifestSpec{CodeRevision: "test", Currency: "USD", Portfolio: research.PortfolioDefinition{K: 5, LongNotional: .5, ShortNotional: .5, Mode: factor.Full}, Labels: []research.LabelSpec{{Name: "1h", Kind: research.ExecutableReturn, Horizon: hour, PeriodsPerYear: 8760, Overlapping: true}}, Costs: research.CostSpec{FeeRate: .001, SlippageRate: .001, FundingPolicy: "required-stream"}}, StrategyID: "s", AccountID: "a", InitialNAV: 10000, Prices: PriceStream{"tick", "event", "price"}, FundingSource: "funding"}
+	return Config{Mode: Weights, Chunks: []finput.Chunk{{Path: path, From: hour, To: 28*hour + 2}}, MaxRecords: 3000, MaxPending: 10, DecisionInterval: hour, LatencyMS: 1, ExpiryMS: 60000, Snapshot: fcore.SnapshotSpec{Universe: fcore.Universe{Version: "u", Investable: sids, Reference: sids, Tradable: sids, Evaluation: sids, Tracked: sids, Static: true}, SIDMap: symbols, Schemas: map[string]string{"kline": "s1", "tick": "s1", "funding": "s1"}, SourceVersions: map[string]string{"kline": "v1", "tick": "v1", "funding": "v1"}, VisibilityPolicy: "available-at", AdjustmentVersion: "raw"}, Factor: research.DefaultMomentumVolConfig(), Manifest: research.ManifestSpec{CodeRevision: "test", Currency: "USD", Portfolio: research.PortfolioDefinition{K: 5, LongNotional: .5, ShortNotional: .5, Mode: fportfolio.Full}, Labels: []research.LabelSpec{{Name: "1h", Kind: research.ExecutableReturn, Horizon: hour, PeriodsPerYear: 8760, Overlapping: true}}, Costs: research.CostSpec{FeeRate: .001, SlippageRate: .001, FundingPolicy: "required-stream"}}, StrategyID: "s", AccountID: "a", InitialNAV: 10000, Prices: PriceStream{Source: "tick", TimeFrame: "event", Field: "price"}, FundingSource: "funding"}
 }
 func TestRealArchivePipelineGoldenAndFutureIsolation(t *testing.T) {
-	cfg := archiveConfig(t, false)
-	o := &capture{targets: map[int64]map[int32]float64{}}
+	cfg := ArchiveConfig(t, false)
+	o := &Capture{Targets: map[int64]map[int32]float64{}}
 	r, err := Run(context.Background(), cfg, nil, o)
 	if err != nil {
 		t.Fatal(err)
@@ -88,14 +93,14 @@ func TestRealArchivePipelineGoldenAndFutureIsolation(t *testing.T) {
 			t.Fatal("same decision execution")
 		}
 	}
-	changed := archiveConfig(t, true)
-	other := &capture{targets: map[int64]map[int32]float64{}}
+	changed := ArchiveConfig(t, true)
+	other := &Capture{Targets: map[int64]map[int32]float64{}}
 	r2, err := Run(context.Background(), changed, nil, other)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for at, targets := range o.targets {
-		if at < 27*3600000 && !reflect.DeepEqual(targets, other.targets[at]) {
+	for at, targets := range o.Targets {
+		if at < 27*3600000 && !reflect.DeepEqual(targets, other.Targets[at]) {
 			t.Fatalf("future leaked at %d", at)
 		}
 	}
@@ -103,7 +108,7 @@ func TestRealArchivePipelineGoldenAndFutureIsolation(t *testing.T) {
 		t.Fatal("definition/lineage identity wrong")
 	}
 	cfg.Mode = Research
-	rr, err := Run(context.Background(), cfg, nil, &capture{targets: map[int64]map[int32]float64{}})
+	rr, err := Run(context.Background(), cfg, nil, &Capture{Targets: map[int64]map[int32]float64{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +117,7 @@ func TestRealArchivePipelineGoldenAndFutureIsolation(t *testing.T) {
 	}
 }
 func TestRejectAbsentSinkFundingAndBounds(t *testing.T) {
-	cfg := archiveConfig(t, false)
+	cfg := ArchiveConfig(t, false)
 	cfg.Mode = Events
 	if _, err := Run(context.Background(), cfg, nil, nil); err == nil {
 		t.Fatal("events silently downgraded to weights")
@@ -137,14 +142,14 @@ func TestRejectAbsentSinkFundingAndBounds(t *testing.T) {
 func paperConfig(t *testing.T, c Config) Config {
 	t.Helper()
 	dir := t.TempDir()
-	c.Execution = ExecutionConfig{StorePath: filepath.Join(dir, "execution.db"), SenderLeaseDir: filepath.Join(dir, "lease"), Instruments: map[int32]ledger.Instrument{}, MarginRate: dnum.RequireFromString("0.1"), MaxAccountMargin: dnum.NewFromInt(100000), MaxVirtualGross: dnum.NewFromInt(100000), StrategyGrossLimit: dnum.NewFromInt(20000)}
+	c.Execution = faccount.ExecutionConfig{StorePath: filepath.Join(dir, "execution.db"), SenderLeaseDir: filepath.Join(dir, "lease"), Instruments: map[int32]ledger.Instrument{}, MarginRate: dnum.RequireFromString("0.1"), MaxAccountMargin: dnum.NewFromInt(100000), MaxVirtualGross: dnum.NewFromInt(100000), StrategyGrossLimit: dnum.NewFromInt(20000)}
 	for _, sid := range c.Snapshot.Universe.Investable {
 		c.Execution.Instruments[sid] = ledger.Instrument{ID: c.Snapshot.SIDMap[sid], Version: "v1", Valuation: "linear_perpetual", SettlementCurrency: "USD", QuantityStep: dnum.RequireFromString("0.01"), ContractSize: dnum.NewFromInt(1), PriceTick: dnum.RequireFromString("0.01"), MoneyScale: 8}
 	}
 	return c
 }
 func TestEventsAndTradeDryRunUseSharedLedgerConstraints(t *testing.T) {
-	c := paperConfig(t, archiveConfig(t, false))
+	c := paperConfig(t, ArchiveConfig(t, false))
 	c.Mode = Events
 	sink, close, err := NewPaperSink(context.Background(), c)
 	if err != nil {
@@ -189,7 +194,7 @@ func TestEventsAndTradeDryRunUseSharedLedgerConstraints(t *testing.T) {
 	}
 }
 func TestPaperLedgerHandCalculatedDriftFundingAndDelayedArrival(t *testing.T) {
-	c := paperConfig(t, archiveConfig(t, false))
+	c := paperConfig(t, ArchiveConfig(t, false))
 	sink, done, err := NewPaperSink(context.Background(), c)
 	if err != nil {
 		t.Fatal(err)
@@ -202,7 +207,7 @@ func TestPaperLedgerHandCalculatedDriftFundingAndDelayedArrival(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	p, err := factor.NewTargetPortfolio(factor.PortfolioSpec{StrategyID: c.StrategyID, AccountID: c.AccountID, DecisionTime: 10, ExecutableAt: 11, ExpireAt: 100, PlanSequence: 1, SnapshotID: "snapshot", PlanHash: "definition", FactorPlanHash: "dag", UniverseVersion: "u", Budget: factor.FrozenBudget{Version: "budget", Currency: "USD", NAV: 10000}, Mode: factor.Full}, map[int32]float64{1: -.5, 3: .5})
+	p, err := fportfolio.NewTargetPortfolio(fportfolio.PortfolioSpec{StrategyID: c.StrategyID, AccountID: c.AccountID, DecisionTime: 10, ExecutableAt: 11, ExpireAt: 100, PlanSequence: 1, SnapshotID: "snapshot", PlanHash: "definition", FactorPlanHash: "dag", UniverseVersion: "u", Budget: fportfolio.FrozenBudget{Version: "budget", Currency: "USD", NAV: 10000}, Mode: fportfolio.Full}, map[int32]float64{1: -.5, 3: .5})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -257,7 +262,7 @@ func TestPaperLedgerHandCalculatedDriftFundingAndDelayedArrival(t *testing.T) {
 func TestPaperTargetsEnforceRiskAndVenueMinimumBeforeSend(t *testing.T) {
 	for _, kind := range []string{"gross", "margin", "minimum"} {
 		t.Run(kind, func(t *testing.T) {
-			c := paperConfig(t, archiveConfig(t, false))
+			c := paperConfig(t, ArchiveConfig(t, false))
 			switch kind {
 			case "gross":
 				c.Execution.StrategyGrossLimit = dnum.NewFromInt(1)
@@ -277,7 +282,7 @@ func TestPaperTargetsEnforceRiskAndVenueMinimumBeforeSend(t *testing.T) {
 			if err = sink.ObserveQuote(context.Background(), 1, q, 11); err != nil {
 				t.Fatal(err)
 			}
-			p, err := factor.NewTargetPortfolio(factor.PortfolioSpec{StrategyID: c.StrategyID, AccountID: c.AccountID, DecisionTime: 10, ExecutableAt: 11, ExpireAt: 100, PlanSequence: 1, SnapshotID: "snapshot", PlanHash: "definition", FactorPlanHash: "dag", UniverseVersion: "u", Budget: factor.FrozenBudget{Version: "budget", Currency: "USD", NAV: 10000}, Mode: factor.Full}, map[int32]float64{1: .5})
+			p, err := fportfolio.NewTargetPortfolio(fportfolio.PortfolioSpec{StrategyID: c.StrategyID, AccountID: c.AccountID, DecisionTime: 10, ExecutableAt: 11, ExpireAt: 100, PlanSequence: 1, SnapshotID: "snapshot", PlanHash: "definition", FactorPlanHash: "dag", UniverseVersion: "u", Budget: fportfolio.FrozenBudget{Version: "budget", Currency: "USD", NAV: 10000}, Mode: fportfolio.Full}, map[int32]float64{1: .5})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -295,7 +300,7 @@ func TestPaperTargetsEnforceRiskAndVenueMinimumBeforeSend(t *testing.T) {
 	}
 }
 func TestAccountSinkPreservesUntouchedUnfilledTargets(t *testing.T) {
-	c := paperConfig(t, archiveConfig(t, false))
+	c := paperConfig(t, ArchiveConfig(t, false))
 	sink, done, err := NewPaperSink(context.Background(), c)
 	if err != nil {
 		t.Fatal(err)
@@ -325,7 +330,7 @@ func TestAccountSinkPreservesUntouchedUnfilledTargets(t *testing.T) {
 	if len(prepared.OrderIDs) == 0 {
 		t.Fatal("fixture lacks pending real order")
 	}
-	p, err := factor.NewTargetPortfolio(factor.PortfolioSpec{StrategyID: c.StrategyID, AccountID: c.AccountID, DecisionTime: 10, ExecutableAt: 11, ExpireAt: 100, PlanSequence: 1, SnapshotID: "snapshot", PlanHash: "definition", FactorPlanHash: "dag", UniverseVersion: "u", Budget: factor.FrozenBudget{Version: "budget", Currency: "USD", NAV: 8000}, Mode: factor.Patch}, map[int32]float64{1: .5})
+	p, err := fportfolio.NewTargetPortfolio(fportfolio.PortfolioSpec{StrategyID: c.StrategyID, AccountID: c.AccountID, DecisionTime: 10, ExecutableAt: 11, ExpireAt: 100, PlanSequence: 1, SnapshotID: "snapshot", PlanHash: "definition", FactorPlanHash: "dag", UniverseVersion: "u", Budget: fportfolio.FrozenBudget{Version: "budget", Currency: "USD", NAV: 8000}, Mode: fportfolio.Patch}, map[int32]float64{1: .5})
 	if err != nil {
 		t.Fatal(err)
 	}

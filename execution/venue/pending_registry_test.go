@@ -13,7 +13,6 @@ import (
 	storepkg "github.com/banbox/banbot/execution/store"
 )
 
-
 func TestPendingBookRejectsInvalidDefinitions(t *testing.T) {
 	store, _, _, _ := testStore(t)
 	for name, mutate := range map[string]func(*[]ledger.PendingDefinition){
@@ -48,7 +47,6 @@ func TestPendingBookRejectsInvalidDefinitions(t *testing.T) {
 	}
 }
 
-
 func saveTestPendingBook(t *testing.T, store *storepkg.Store, definitions []ledger.PendingDefinition) {
 	t.Helper()
 	checkpoint, err := storepkg.PendingBookCheckpoint(definitions)
@@ -59,7 +57,6 @@ func saveTestPendingBook(t *testing.T, store *storepkg.Store, definitions []ledg
 		t.Fatal(err)
 	}
 }
-
 
 func TestPendingBookPersistsExecutionDefinitions(t *testing.T) {
 	store, _, _, path := testStore(t)
@@ -90,7 +87,6 @@ func TestPendingBookPersistsExecutionDefinitions(t *testing.T) {
 	}
 }
 
-
 func TestPendingExecutionEmptyBookDoesNotPreparePlan(t *testing.T) {
 	borrow, _ := strategyService(t, true)
 	for _, persisted := range []bool{false, true} {
@@ -105,7 +101,6 @@ func TestPendingExecutionEmptyBookDoesNotPreparePlan(t *testing.T) {
 		}
 	}
 }
-
 
 func TestPendingExecutionUsesQuoteReceiptDecisionTime(t *testing.T) {
 	borrow, _ := strategyService(t, true)
@@ -124,7 +119,6 @@ func TestPendingExecutionUsesQuoteReceiptDecisionTime(t *testing.T) {
 		t.Fatal("decision precedes quote receipt", plan.DecisionMS, err)
 	}
 }
-
 
 func TestPendingExecutionRiskFailureDoesNotAdvanceBook(t *testing.T) {
 	borrow, _ := strategyService(t, true)
@@ -147,7 +141,6 @@ func TestPendingExecutionRiskFailureDoesNotAdvanceBook(t *testing.T) {
 		t.Fatal("risk rejection committed a plan", err)
 	}
 }
-
 
 func TestPendingExecutionRestartTickNeedsNoFacade(t *testing.T) {
 	borrow, venue := strategyService(t, false)
@@ -209,7 +202,6 @@ func TestPendingExecutionRestartTickNeedsNoFacade(t *testing.T) {
 		t.Fatal("standalone stop did not close venue exposure", venueSnapshot, err)
 	}
 }
-
 
 func TestPendingExecutionUnavailableSymbolRiskBoundary(t *testing.T) {
 	for _, scenario := range []string{"dormant-missing", "dormant-stale", "carried-missing"} {

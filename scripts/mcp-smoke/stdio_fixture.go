@@ -18,7 +18,8 @@ import (
 	datasource "github.com/banbox/banbot/data/source"
 	"github.com/banbox/banbot/entry"
 	exgmarket "github.com/banbox/banbot/exg/market"
-	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
+	"github.com/banbox/banbot/orm/storage"
 	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banbot/web/dev"
@@ -76,7 +77,7 @@ func runStdioFixture(args []string) error {
 		return exErr
 	}
 	defer markets.Close()
-	symbols := orm.NewCatalog()
+	symbols := catalog.NewCatalog()
 	symbols.BindMarkets(markets)
 	ctx := context.Background()
 	state, stateErr := core.NewState(ctx)
@@ -87,7 +88,7 @@ func runStdioFixture(args []string) error {
 	state.SetLogger(logger)
 	server, serverErr := dev.NewDevServer(dev.DevDeps{
 		Data: &data.RuntimeDeps{
-			Env: &rtenv.Env{Config: snapshot, Core: state, Clock: btime.NewClockState(false, time.UTC), Storage: orm.NewStorage(nil, false, ""), Symbols: symbols, Markets: markets},
+			Env: &rtenv.Env{Config: snapshot, Core: state, Clock: btime.NewClockState(false, time.UTC), Storage: storage.NewStorage(nil, false, ""), Symbols: symbols, Markets: markets},
 
 			Catalog: datasource.NewDataSourceCatalog(),
 		},

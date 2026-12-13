@@ -14,8 +14,8 @@ import (
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/sqlitex"
+	"github.com/banbox/banbot/orm/storage"
 	"github.com/banbox/banbot/web/workspace/fail"
 	"gopkg.in/yaml.v3"
 )
@@ -517,7 +517,7 @@ type Deps struct {
 	// SetupOnly marks a server started without a usable configuration.
 	SetupOnly bool
 	// Storage is the running database; nil when none is open (setup-only servers).
-	Storage *orm.Storage
+	Storage *storage.Storage
 	// PubDBPath is the path of the shared task database.
 	PubDBPath func() string
 	// SQLite returns the registry owning the SQLite pools.

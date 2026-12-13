@@ -5,12 +5,15 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/banbox/banbot/strat/engine"
+
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
+
 	runtimepkg "github.com/banbox/banbot/runtime"
-	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 )
@@ -54,7 +57,7 @@ func TestRelayRuntimeKeepsPerInstrumentVenues(t *testing.T) {
 	if got := markets.Labels(); !slices.Equal(got, []string{"alpha_spot", "beta_spot"}) {
 		t.Fatalf("market labels = %v", got)
 	}
-	symbols := orm.NewCatalog()
+	symbols := catalog.NewCatalog()
 	if err := symbols.SetInstruments([]*orm.Instrument{
 		{ID: 1, Scope: "alpha", Kind: orm.KindSpot, Symbol: "AAA/USDT", Base: "AAA", Quote: "USDT"},
 		{ID: 2, Scope: "beta", Kind: orm.KindSpot, Symbol: "0700.HK", Base: "0700", Quote: "HKD"},
@@ -80,7 +83,7 @@ func TestRelayRuntimeKeepsPerInstrumentVenues(t *testing.T) {
 	parent := rt.BizDeps()
 	state := parent.Core
 
-	group := &strat.PolicyGroup{StartMS: 60_000}
+	group := &engine.PolicyGroup{StartMS: 60_000}
 	relay, lite, cleanup, relayErr := newRelayRuntime(parent, symbols, group, 120_000, nil, nil)
 	if relayErr != nil {
 		t.Fatal(relayErr)

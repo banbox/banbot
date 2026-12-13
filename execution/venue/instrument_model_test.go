@@ -9,13 +9,11 @@ import (
 	"github.com/banbox/banbot/rule"
 )
 
-
 func modelInst(valuation string) ledger.Instrument {
 	i := ledgerInstrument()
 	i.Valuation = valuation
 	return i
 }
-
 
 func TestInstrumentModelSelection(t *testing.T) {
 	opt := modelInst(ledger.ValuationCashOption)
@@ -53,7 +51,6 @@ func TestInstrumentModelSelection(t *testing.T) {
 		}
 	}
 }
-
 
 func TestValuationStrategiesTable(t *testing.T) {
 	basis, value := intentPrice("100"), intentPrice("110")
@@ -98,7 +95,6 @@ func TestValuationStrategiesTable(t *testing.T) {
 	}
 }
 
-
 func TestOptionAdmitShortDecisionWithoutStore(t *testing.T) {
 	opt := modelInst(ledger.ValuationCashOption)
 	opt.Option = &ledger.EuropeanOption{UnderlyingID: "U", Right: "put", Strike: intentPrice("100"), ExpiryMS: 1000}
@@ -122,7 +118,6 @@ func TestOptionAdmitShortDecisionWithoutStore(t *testing.T) {
 		t.Error(err)
 	}
 }
-
 
 func rejectionCodeOf(err error) string {
 	if r, ok := err.(*ledger.OrderRejection); ok {

@@ -7,15 +7,17 @@ import (
 
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
-	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/backtest"
+	fcore "github.com/banbox/banbot/factor/core"
+	finput "github.com/banbox/banbot/factor/input"
 	"github.com/banbox/banbot/factor/research"
+	fstore "github.com/banbox/banbot/factor/store"
 	"github.com/banbox/banbot/orm"
 )
 
 func TestOptionFundingRejectedWithoutCashMutation(t *testing.T) {
 	ctx := context.Background()
-	c := paperConfig(t, archiveConfig(t, false))
+	c := paperConfig(t, ArchiveConfig(t, false))
 	c.Mode = Events
 	i := c.Execution.Instruments[1]
 	i.Valuation = "cash_european_option"
@@ -34,22 +36,22 @@ func TestOptionFundingRejectedWithoutCashMutation(t *testing.T) {
 		t.Fatal("cash option funding accepted")
 	}
 	sink.AuthoritativeFunding = true
-	if err = sink.ObserveFundingRecord(ctx, factor.VersionRecord{Series: orm.DataSeries{Sid: 1}}, 12); err == nil {
+	if err = sink.ObserveFundingRecord(ctx, fstore.VersionRecord{Series: orm.DataSeries{Sid: 1}}, 12); err == nil {
 		t.Fatal("authoritative cash option funding accepted")
 	}
 	after, err := sink.Account.Snapshot(ctx)
 	if err != nil || before.Checkpoint != after.Checkpoint || !before.AccountSettledCash.Equal(after.AccountSettledCash) {
 		t.Fatal("rejected funding mutated account", err)
 	}
-	if _, err = openArchiveInput(ctx, c, c.Chunks[0]); err == nil {
+	if _, err = finput.OpenArchiveInput(ctx, c.InputRules(), c.Chunks[0]); err == nil {
 		t.Fatal("archived option perpetual funding stream accepted")
 	}
 }
 
 func TestOptionFundingCompletenessOnlyRequiresPerpetualSIDs(t *testing.T) {
 	ctx := context.Background()
-	c := paperConfig(t, archiveConfig(t, false))
-	store, err := factor.OpenVersionStore(c.Chunks[0].Path, c.MaxRecords)
+	c := paperConfig(t, ArchiveConfig(t, false))
+	store, err := fstore.OpenVersionStore(c.Chunks[0].Path, c.MaxRecords)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -57,7 +59,7 @@ func TestOptionFundingCompletenessOnlyRequiresPerpetualSIDs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	clean, err := factor.NewVersionStore(c.MaxRecords)
+	clean, err := fstore.NewVersionStore(c.MaxRecords)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,7 +80,7 @@ func TestOptionFundingCompletenessOnlyRequiresPerpetualSIDs(t *testing.T) {
 		i.Option = &ledger.EuropeanOption{UnderlyingID: "underlying", Right: "put", Strike: dnum.NewFromInt(100), ExpiryMS: 1000000000, UnderlyingStressMax: dnum.NewFromInt(200)}
 		c.Execution.Instruments[sid] = i
 	}
-	input, err := openArchiveInput(ctx, c, c.Chunks[0])
+	input, err := finput.OpenArchiveInput(ctx, c.InputRules(), c.Chunks[0])
 	if err != nil {
 		t.Fatal("option-only book required perpetual payments", err)
 	}
@@ -87,16 +89,16 @@ func TestOptionFundingCompletenessOnlyRequiresPerpetualSIDs(t *testing.T) {
 	i.Valuation = "linear_perpetual"
 	i.Option = nil
 	c.Execution.Instruments[2] = i
-	if _, err = openArchiveInput(ctx, c, c.Chunks[0]); err == nil {
+	if _, err = finput.OpenArchiveInput(ctx, c.InputRules(), c.Chunks[0]); err == nil {
 		t.Fatal("mixed book lost actual perpetual completeness requirement")
 	}
 }
 
 func TestLivePreflightRejectsAllOptionEntrySurfaces(t *testing.T) {
-	c := archiveConfig(t, false)
+	c := ArchiveConfig(t, false)
 	c.Manifest.Costs.FundingPolicy = "explicit-zero"
 	c.Manifest.Labels = nil
-	c.Plan, _ = factor.New().Add("close", factor.Field("kline", "close", "1h")).Compile()
+	c.Plan, _ = fcore.New().Add("close", fcore.Field("kline", "close", "1h")).Compile()
 	c.Combo = research.ComboSpec{Method: research.Fixed, Columns: []string{"close"}, Weights: map[string]float64{"close": 1}}
 	if err := ValidateLiveConfig(c); err != nil {
 		t.Fatal("ordinary live baseline", err)

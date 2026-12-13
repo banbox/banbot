@@ -4,9 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+
 	"github.com/banbox/banbot/factor/research"
 	"github.com/banbox/banbot/internal/defs"
-	"maps"
 )
 
 type PortfolioTrial struct {

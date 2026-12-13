@@ -12,6 +12,7 @@ import (
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/strat"
+	"github.com/banbox/banbot/strat/engine"
 )
 
 func (r *Runtime) FactorLegacySubscriptions() []*series.DataSub {
@@ -40,8 +41,8 @@ func (r *Runtime) BindFactorLegacyJobs(jobs []*strat.StratJob, subs []*series.Da
 		if err := r.checkLegacyJob(job, subs, bridge); err != nil {
 			return err
 		}
-		job.Eng().BindRuntimeState(r.Strategies, r.Core, r.Clock)
-		job.Eng().BindRuntimeMarket(r.Market.Prices, r.Clock)
+		engine.Of(job).BindRuntimeState(r.Strategies, r.Core, r.Clock)
+		engine.Of(job).BindRuntimeMarket(r.Market.Prices, r.Clock)
 		key := strat.Key(job.Ins, job.TimeFrame)
 		if groups[key] == nil {
 			groups[key] = map[string]*strat.StratJob{}
@@ -145,7 +146,7 @@ func registerLegacyJobSubs(infos map[string]map[strat.JobKey]*strat.StratJob, jo
 		}
 		// A reference stream can be shared by jobs of the same strategy at
 		// different primary timeframes; the job registers once per strategy and instrument.
-		infos[key][job.JobKey()] = job
+		infos[key][engine.Of(job).JobKey()] = job
 	}
 	return nil
 }

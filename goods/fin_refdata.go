@@ -9,6 +9,10 @@ import (
 
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
+	ormCatalog "github.com/banbox/banbot/orm/catalog"
+	ormFin "github.com/banbox/banbot/orm/fin"
+	"github.com/banbox/banbot/orm/refdata"
+	ormStorage "github.com/banbox/banbot/orm/storage"
 	"github.com/banbox/banexg/errs"
 )
 
@@ -32,12 +36,12 @@ type RefData struct {
 	mu      sync.Mutex
 	members map[string]*memberEntry
 	fins    map[string]*finEntry
-	pinned  *orm.MembershipIndex
-	fx      *orm.FXRates // stored fx_rate series, built on first use (universe.go)
+	pinned  *refdata.MembershipIndex
+	fx      *refdata.FXRates // stored fx_rate series, built on first use (universe.go)
 }
 
 type memberEntry struct {
-	idx      *orm.MembershipIndex
+	idx      *refdata.MembershipIndex
 	loadedMS int64
 }
 
@@ -49,8 +53,8 @@ type finEntry struct {
 	toMS       int64    // latest one, 0 = open end
 	lookbackMS int64    // daily views: how far before fromMS rows were read
 	checkedMS  int64
-	print      orm.FinFingerprint
-	lines      map[int32]*orm.FinTimeline
+	print      ormFin.FinFingerprint
+	lines      map[int32]*ormFin.FinTimeline
 }
 
 // finRequest is what a filter needs from the fundamentals store at one evaluation time.
@@ -68,7 +72,7 @@ func NewRefData() *RefData {
 
 // SetMembership makes idx the answer to every membership request: nothing is read from the store. For callers
 // that already hold the memberships (research, tests). nil removes it.
-func (r *RefData) SetMembership(idx *orm.MembershipIndex) {
+func (r *RefData) SetMembership(idx *refdata.MembershipIndex) {
 	r.mu.Lock()
 	r.pinned = idx
 	r.mu.Unlock()
@@ -76,7 +80,7 @@ func (r *RefData) SetMembership(idx *orm.MembershipIndex) {
 
 // SetFinTimelines makes lines (by sid) the fundamentals of one statement view: nothing is read from the store
 // for it. period "" is the statement's default view. nil removes them.
-func (r *RefData) SetFinTimelines(statement, period string, lines map[int32]*orm.FinTimeline) {
+func (r *RefData) SetFinTimelines(statement, period string, lines map[int32]*ormFin.FinTimeline) {
 	key := finKey(statement, period)
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -89,14 +93,14 @@ func (r *RefData) SetFinTimelines(statement, period string, lines map[int32]*orm
 
 func finKey(statement, period string) string {
 	if period == "" {
-		period = orm.FinDefaultPeriod(statement)
+		period = ormFin.FinDefaultPeriod(statement)
 	}
 	return statement + "|" + period
 }
 
 // catalogRefs holds the cache of every runtime whose dependency set names no Refs, keyed by the runtime's
 // instrument catalog (one per runtime). The key is weak and the entry is dropped when the catalog is collected.
-var catalogRefs sync.Map // weak.Pointer[orm.Catalog] -> *RefData
+var catalogRefs sync.Map // weak.Pointer[ormCatalog.Catalog] -> *RefData
 
 // refData returns the runtime's cache: FilterContext.Refs when set, else the one bound to the runtime's catalog,
 // else one that lives for this call.
@@ -113,7 +117,7 @@ func (d *FilterContext) refData() *RefData {
 	}
 	refs, loaded := catalogRefs.LoadOrStore(key, NewRefData())
 	if !loaded {
-		runtime.AddCleanup(d.Symbols, func(k weak.Pointer[orm.Catalog]) { catalogRefs.Delete(k) }, key)
+		runtime.AddCleanup(d.Symbols, func(k weak.Pointer[ormCatalog.Catalog]) { catalogRefs.Delete(k) }, key)
 	}
 	return refs.(*RefData)
 }
@@ -135,7 +139,7 @@ func (d *FilterContext) evalTime(name string, timeMS int64) (int64, *errs.Error)
 }
 
 // withQueries runs fn on a connection of the runtime's storage.
-func (d *FilterContext) withQueries(name string, fn func(q *orm.Queries) *errs.Error) *errs.Error {
+func (d *FilterContext) withQueries(name string, fn func(q *ormStorage.Queries) *errs.Error) *errs.Error {
 	storage := d.Storage
 	if storage == nil && d.Symbols != nil {
 		storage = d.Symbols.Storage()
@@ -188,7 +192,7 @@ func absDiff(a, b int64) int64 {
 
 // membership returns an index of groups (group ids, or prefixes ending with ":") that is valid at tMS. A
 // back-test reads the store once per group list; otherwise the index is reloaded when older than refRecheckMS.
-func (r *RefData) membership(deps *FilterContext, name string, groups []string, tMS int64) (*orm.MembershipIndex, *errs.Error) {
+func (r *RefData) membership(deps *FilterContext, name string, groups []string, tMS int64) (*refdata.MembershipIndex, *errs.Error) {
 	groups = slices.Clone(groups)
 	slices.Sort(groups)
 	groups = slices.Compact(groups)
@@ -201,10 +205,10 @@ func (r *RefData) membership(deps *FilterContext, name string, groups []string, 
 	if e := r.members[key]; e != nil && (deps.backTest() || absDiff(tMS, e.loadedMS) < refRecheckMS) {
 		return e.idx, nil
 	}
-	var idx *orm.MembershipIndex
-	err := deps.withQueries(name, func(q *orm.Queries) *errs.Error {
+	var idx *refdata.MembershipIndex
+	err := deps.withQueries(name, func(q *ormStorage.Queries) *errs.Error {
 		var loadErr *errs.Error
-		idx, loadErr = orm.LoadMembershipIndex(deps.context(), q, groups...)
+		idx, loadErr = refdata.LoadMembershipIndex(deps.context(), q, groups...)
 		return loadErr
 	})
 	if err != nil {
@@ -240,7 +244,7 @@ func (e *finEntry) covers(req *finRequest) bool {
 
 // printFrom is the start of the publication window whose fingerprint tells whether the loaded rows are current.
 func (e *finEntry) printFrom(statement, period string) int64 {
-	if finKey(statement, period) != finKey(statement, orm.FinPeriodDaily) {
+	if finKey(statement, period) != finKey(statement, ormFin.FinPeriodDaily) {
 		return 0 // fiscal views read their whole history
 	}
 	return max(e.fromMS-e.lookbackMS, 0)
@@ -250,7 +254,7 @@ func (e *finEntry) printFrom(statement, period string) int64 {
 // LoadFinTimelines for all instruments when the cached rows do not cover the request: another field or
 // instrument, an evaluation time outside the loaded window, or, outside a back-test, a changed fingerprint
 // (checked at most every refRecheckMS). A reload carries the fields and instruments of the previous load along.
-func (r *RefData) fin(deps *FilterContext, name string, req finRequest) (map[int32]*orm.FinTimeline, *errs.Error) {
+func (r *RefData) fin(deps *FilterContext, name string, req finRequest) (map[int32]*ormFin.FinTimeline, *errs.Error) {
 	key := finKey(req.statement, req.period)
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -258,19 +262,19 @@ func (r *RefData) fin(deps *FilterContext, name string, req finRequest) (map[int
 	if old != nil && old.pinned {
 		return old.lines, nil
 	}
-	if req.lookbackMS <= 0 || key != finKey(req.statement, orm.FinPeriodDaily) {
+	if req.lookbackMS <= 0 || key != finKey(req.statement, ormFin.FinPeriodDaily) {
 		req.lookbackMS = finDailyLookbackMS // fiscal views read their whole history: the lookback does not apply
 	}
 	backTest := deps.backTest()
-	var lines map[int32]*orm.FinTimeline
-	err := deps.withQueries(name, func(q *orm.Queries) *errs.Error {
+	var lines map[int32]*ormFin.FinTimeline
+	err := deps.withQueries(name, func(q *ormStorage.Queries) *errs.Error {
 		ctx := deps.context()
 		if old != nil && old.covers(&req) {
 			if backTest || absDiff(req.tMS, old.checkedMS) < refRecheckMS {
 				lines = old.lines
 				return nil
 			}
-			print, err := q.GetFinFingerprint(ctx, req.statement, old.printFrom(req.statement, req.period), 0)
+			print, err := ormFin.On(q).GetFinFingerprint(ctx, req.statement, old.printFrom(req.statement, req.period), 0)
 			if err != nil {
 				return err
 			}
@@ -294,13 +298,13 @@ func (r *RefData) fin(deps *FilterContext, name string, req finRequest) (map[int
 			next.toMS = req.tMS + finLoadAheadMS
 		} else {
 			// read the fingerprint first: rows appended while loading then show up as a change at the next check
-			print, err := q.GetFinFingerprint(ctx, req.statement, next.printFrom(req.statement, req.period), 0)
+			print, err := ormFin.On(q).GetFinFingerprint(ctx, req.statement, next.printFrom(req.statement, req.period), 0)
 			if err != nil {
 				return err
 			}
 			next.print = print
 		}
-		loaded, err := q.LoadFinTimelines(ctx, orm.FinLoadOptions{Statement: req.statement, Period: req.period,
+		loaded, err := ormFin.On(q).LoadFinTimelines(ctx, ormFin.FinLoadOptions{Statement: req.statement, Period: req.period,
 			Sids: next.sids, Fields: next.fields, FromMS: next.fromMS, ToMS: next.toMS, LookbackMS: next.lookbackMS})
 		if err != nil {
 			return err

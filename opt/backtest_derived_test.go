@@ -3,6 +3,8 @@ package opt
 import (
 	"testing"
 
+	"github.com/banbox/banbot/strat/engine"
+
 	ords "github.com/banbox/banbot/biz/orders"
 
 	"github.com/banbox/banbot/rtenv"
@@ -13,6 +15,7 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/derive"
 	"github.com/banbox/banbot/orm"
+	ormCatalog "github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
@@ -30,7 +33,7 @@ func TestBacktestDerivedHandlerProcessesEntry(t *testing.T) {
 	t.Cleanup(state.Close)
 	state.SetMode(core.ModeBacktest)
 	state.SetBotRunning(true)
-	symbols := orm.NewCatalogForVenue("test")
+	symbols := ormCatalog.NewCatalogForVenue("test")
 	a := &orm.Instrument{ID: 1, Scope: "test", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}
 	b := &orm.Instrument{ID: 2, Scope: "test", Kind: orm.KindSpot, Symbol: "ETH/USDT", Base: "ETH", Quote: "USDT"}
 	if err := symbols.SetInstruments([]*orm.Instrument{a, b}); err != nil {
@@ -89,7 +92,7 @@ func TestBacktestDerivedHandlerProcessesEntry(t *testing.T) {
 	}
 	job := &strat.StratJob{Account: deps.DefaultAccount, TimeFrame: tf, Ins: a, Strat: strategy,
 		Env: env, DataHub: strat.NewDataHub()}
-	job.Eng().BindRuntimeState(deps.Strategies, deps.Core, deps.Clock)
+	engine.Of(job).BindRuntimeState(deps.Strategies, deps.Core, deps.Clock)
 	subs := strat.CollectDataSubsWithSymbolState(symbols, job)
 	job.DataHub.Configure(subs)
 	if err := deps.Strategies.ConfigureDerivedJob(job.Account, job, subs); err != nil {
@@ -124,7 +127,7 @@ func TestBacktestDerivedHandlerProcessesEntry(t *testing.T) {
 
 // testMarketLabel is the label of the market listing an instrument ("" outside every market): the market a bar
 // environment names.
-func testMarketLabel(catalog *orm.Catalog, ins *orm.Instrument) string {
+func testMarketLabel(catalog *ormCatalog.Catalog, ins *orm.Instrument) string {
 	if market := catalog.MarketOf(ins); market != nil {
 		return market.Label
 	}

@@ -14,7 +14,6 @@ import (
 	storepkg "github.com/banbox/banbot/execution/store"
 )
 
-
 func TestReadOrderLifecycleUsesPersistedFacts(t *testing.T) {
 	store, _, owner, path := testStore(t)
 	ctx := context.Background()
@@ -107,7 +106,6 @@ func TestReadOrderLifecycleUsesPersistedFacts(t *testing.T) {
 		t.Fatalf("foreign facade order ID: %v", err)
 	}
 }
-
 
 func TestReadOrderLifecycleLimitsFactsAndNeverCreatesLedger(t *testing.T) {
 	store, _, _, path := testStore(t)

@@ -4,7 +4,7 @@ import (
 	"math"
 	"strings"
 
-	"github.com/banbox/banbot/factor"
+	fcore "github.com/banbox/banbot/factor/core"
 )
 
 func (c *compiler) currentTF() string {
@@ -30,7 +30,7 @@ func isDefaultKlineField(name string) bool {
 	}
 }
 
-func (c *compiler) mtfOrRefCall(path string, e *expression) (*factor.Node, bool, error) {
+func (c *compiler) mtfOrRefCall(path string, e *expression) (*fcore.Node, bool, error) {
 	switch e.text {
 	case "mtf.asof", "asof_tf":
 		if len(e.args) != 2 && len(e.args) != 3 {
@@ -41,8 +41,8 @@ func (c *compiler) mtfOrRefCall(path string, e *expression) (*factor.Node, bool,
 		}
 		srcTF := strings.TrimSpace(e.args[0].text)
 		targetTF := c.currentTF()
-		srcMS, okSrc := factor.ParseTimeFrameMS(srcTF)
-		dstMS, okDst := factor.ParseTimeFrameMS(targetTF)
+		srcMS, okSrc := fcore.ParseTimeFrameMS(srcTF)
+		dstMS, okDst := fcore.ParseTimeFrameMS(targetTF)
 		if !okSrc || !okDst {
 			return nil, true, c.error(path, e.args[0], "invalid bar timeframe %q (target %q)", srcTF, targetTF)
 		}
@@ -67,7 +67,7 @@ func (c *compiler) mtfOrRefCall(path string, e *expression) (*factor.Node, bool,
 		if err != nil {
 			return nil, true, err
 		}
-		return factor.AsOfNode(inner, targetTF, maxAge), true, nil
+		return fcore.AsOfNode(inner, targetTF, maxAge), true, nil
 
 	case "ref.field":
 		if len(e.args) != 2 && len(e.args) != 3 {
@@ -92,10 +92,10 @@ func (c *compiler) mtfOrRefCall(path string, e *expression) (*factor.Node, bool,
 			if b, ok := c.spec.Bindings["kline"]; ok {
 				source = b.Source
 				if b.Sampling == "asof" || b.Sampling == "asof-latest" {
-					return factor.AsOfRefAssetField(symbol, source, fieldName, b.TimeFrame, activeTF, b.MaxAgeMS), true, nil
+					return fcore.AsOfRefAssetField(symbol, source, fieldName, b.TimeFrame, activeTF, b.MaxAgeMS), true, nil
 				}
 			}
-			return factor.RefAssetField(symbol, source, fieldName, activeTF), true, nil
+			return fcore.RefAssetField(symbol, source, fieldName, activeTF), true, nil
 		}
 		sourceOrAlias := strings.TrimSpace(e.args[1].text)
 		fieldName := e.args[2].text
@@ -104,15 +104,15 @@ func (c *compiler) mtfOrRefCall(path string, e *expression) (*factor.Node, bool,
 		}
 		if b, ok := c.spec.Bindings[sourceOrAlias]; ok {
 			if b.Sampling == "asof" || b.Sampling == "asof-latest" {
-				return factor.AsOfRefAssetField(symbol, b.Source, fieldName, b.TimeFrame, activeTF, b.MaxAgeMS), true, nil
+				return fcore.AsOfRefAssetField(symbol, b.Source, fieldName, b.TimeFrame, activeTF, b.MaxAgeMS), true, nil
 			}
 			tf := activeTF
 			if c.tfOverride == "" {
 				tf = b.TimeFrame
 			}
-			return factor.RefAssetField(symbol, b.Source, fieldName, tf), true, nil
+			return fcore.RefAssetField(symbol, b.Source, fieldName, tf), true, nil
 		}
-		return factor.RefAssetField(symbol, sourceOrAlias, fieldName, activeTF), true, nil
+		return fcore.RefAssetField(symbol, sourceOrAlias, fieldName, activeTF), true, nil
 
 	default:
 		return nil, false, nil

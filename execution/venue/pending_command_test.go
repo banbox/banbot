@@ -9,12 +9,10 @@ import (
 	"github.com/banbox/banbot/execution/ledger"
 )
 
-
 func pendingCreate(id string, strategy ledger.StrategyID) account.PendingCommand {
 	return account.PendingCommand{ID: id, Strategy: strategy, Lot: ledger.VirtualLotID("lot-" + string(strategy)), Action: account.PendingCreate,
 		Create: &account.PendingCreateSpec{Instrument: "BTC", Side: ledger.Buy, QuantitySteps: 10, Conditions: ledger.IntentConditions{Limit: intentPrice("90")}}}
 }
-
 
 func TestPendingCommandAtomicReplayAndStrategyIsolation(t *testing.T) {
 	for _, memory := range []bool{true, false} {
@@ -62,7 +60,6 @@ func TestPendingCommandAtomicReplayAndStrategyIsolation(t *testing.T) {
 	}
 }
 
-
 func TestPendingCommandInvalidAndFailedAdmissionLeaveNoReceipt(t *testing.T) {
 	b, _ := strategyService(t, true)
 	ctx := context.Background()
@@ -87,7 +84,6 @@ func TestPendingCommandInvalidAndFailedAdmissionLeaveNoReceipt(t *testing.T) {
 		t.Fatal("failed admission consumed identity", revision, err)
 	}
 }
-
 
 func TestPendingCommandCancelSettlesFinalFillBeforeTarget(t *testing.T) {
 	b, _ := strategyService(t, true)
@@ -120,7 +116,6 @@ func TestPendingCommandCancelSettlesFinalFillBeforeTarget(t *testing.T) {
 	}
 }
 
-
 func TestPendingCommandEditAndProtectionReplacement(t *testing.T) {
 	b, _ := strategyService(t, true)
 	ctx := context.Background()
@@ -146,7 +141,6 @@ func TestPendingCommandEditAndProtectionReplacement(t *testing.T) {
 		t.Fatal(book)
 	}
 }
-
 
 func TestPendingCommandRetryResumesCommittedUnsentPlan(t *testing.T) {
 	for _, supersede := range []bool{false, true} {
@@ -199,7 +193,6 @@ func TestPendingCommandRetryResumesCommittedUnsentPlan(t *testing.T) {
 	}
 }
 
-
 func TestPendingCommandUncertainSendRetryDoesNotResubmit(t *testing.T) {
 	b, _ := strategyService(t, true)
 	adapter := &fakeExecutionAdapter{capabilities: ledger.AdapterCapabilities{QueryClientID: true, CumulativeReports: true}}
@@ -227,7 +220,6 @@ func TestPendingCommandUncertainSendRetryDoesNotResubmit(t *testing.T) {
 		t.Fatal("unknown send lost durable admission", book, err)
 	}
 }
-
 
 func TestPendingCommandProtectionRunsWithoutStrategyFacade(t *testing.T) {
 	b, _ := strategyService(t, true)

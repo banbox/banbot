@@ -9,11 +9,9 @@ import (
 	"github.com/banbox/banbot/execution/ledger"
 )
 
-
 func ownerTestKey() ledger.AccountKey {
 	return ledger.AccountKey{VenueSessionIdentity: "paper-session", Account: "trader", SettlementDomain: "USDT"}
 }
-
 
 func TestAccountOwnerIdentityReleaseAndGeneration(t *testing.T) {
 	var registry AccountRegistry
@@ -79,7 +77,6 @@ func TestAccountOwnerIdentityReleaseAndGeneration(t *testing.T) {
 	}
 }
 
-
 func TestAccountOwnerSerializesConcurrentBorrowers(t *testing.T) {
 	var registry AccountRegistry
 	defer registry.Close()
@@ -104,7 +101,6 @@ func TestAccountOwnerSerializesConcurrentBorrowers(t *testing.T) {
 		t.Fatalf("writes = %d", count)
 	}
 }
-
 
 func TestAccountKeyRequiresCanonicalIdentity(t *testing.T) {
 	var registry AccountRegistry

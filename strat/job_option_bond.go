@@ -1,12 +1,14 @@
 package strat
 
 import (
-	"context"
 	"fmt"
 	"math"
 	"time"
 
 	"github.com/banbox/banbot/orm"
+	ormCatalog "github.com/banbox/banbot/orm/catalog"
+	"github.com/banbox/banbot/orm/refdata"
+	ormSeries "github.com/banbox/banbot/orm/series"
 	"github.com/banbox/banbot/pricing"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
@@ -80,8 +82,8 @@ func (s *StratJob) Option() (OptionFacts, bool) {
 
 // OptionChain lists the options of an underlying as listed at atMS (0 = the job's current time): by default of
 // the job's instrument, or of the underlying of the job's option. q.UnderlyingSid and q.AtMS override. The
-// chain is point-in-time (see orm.Catalog.OptionChain); pass q.UnderlyingPrice for a moneyness window.
-func (s *StratJob) OptionChain(q orm.OptionChainQuery) ([]orm.OptionContract, error) {
+// chain is point-in-time (see ormCatalog.Catalog.OptionChain); pass q.UnderlyingPrice for a moneyness window.
+func (s *StratJob) OptionChain(q ormCatalog.OptionChainQuery) ([]ormCatalog.OptionContract, error) {
 	symbols := s.effectiveSymbols()
 	if s == nil || s.Ins == nil || symbols == nil {
 		return nil, fmt.Errorf("option chain: the job has no instrument catalog")
@@ -101,7 +103,7 @@ func (s *StratJob) OptionChain(q orm.OptionChainQuery) ([]orm.OptionContract, er
 }
 
 // BondFacts are the stored terms of a bond (the bond_info series).
-type BondFacts = orm.BondFacts
+type BondFacts = refdata.BondFacts
 
 // BondView binds the terms of a bond to the analytics of package pricing. Prices are per 100 of face; dates are
 // civil dates of the bond's time zone.
@@ -174,14 +176,6 @@ func (v *BondView) CarryPct(atMS int64, days int) float64 {
 	return carry
 }
 
-// SetBondLoader replaces how jobs read the stored terms of a bond instrument. The default reads the bond_info
-// series of the default series store.
-func (s *State) SetBondLoader(load func(ins *orm.Instrument) (BondFacts, bool, error)) {
-	if s != nil {
-		s.bondLoad.Store(&load)
-	}
-}
-
 // Bond returns the terms and analytics of the job's instrument when it is a bond with stored terms. A bond
 // whose terms were never synced (bond_info series) returns ok false with the reason.
 func (s *StratJob) Bond() (*BondView, bool, error) {
@@ -191,12 +185,8 @@ func (s *StratJob) Bond() (*BondView, bool, error) {
 	var facts BondFacts
 	var ok bool
 	var err error
-	if s.jobState() != nil {
-		if load := s.jobState().bondLoad.Load(); load != nil && *load != nil {
-			facts, ok, err = (*load)(s.Ins)
-		} else {
-			facts, ok, err = s.loadBondFacts()
-		}
+	if h := s.host(); h != nil && h.BondLoader() != nil {
+		facts, ok, err = h.BondLoader()(s.Ins)
 	} else {
 		facts, ok, err = s.loadBondFacts()
 	}
@@ -211,28 +201,24 @@ func (s *StratJob) Bond() (*BondView, bool, error) {
 }
 
 // seriesStore is the series store of the job's runtime (the storage of its catalog).
-func (s *StratJob) seriesStore() *orm.SeriesStore {
-	var symbols *orm.Catalog
-	if s.jobState() != nil {
-		symbols = s.jobState().Symbols
-	}
-	return orm.SeriesStoreOf(symbols)
+func (s *StratJob) seriesStore() *ormSeries.SeriesStore {
+	return ormSeries.SeriesStoreOf(s.rtSymbols())
 }
 
 func (s *StratJob) loadBondFacts() (BondFacts, bool, error) {
-	facts, ok, err := orm.LoadBondFacts(context.Background(), s.seriesStore(), s.Ins)
+	facts, ok, err := refdata.LoadBondFacts(s.jobContext(), s.seriesStore(), s.Ins)
 	if err != nil {
 		return facts, false, err
 	}
 	return facts, ok, nil
 }
 
-// YieldCurve reads the curve of ins (orm.YieldCurveInstrument) published by atMS (0 = the job's time) with
+// YieldCurve reads the curve of ins (refdata.YieldCurveInstrument) published by atMS (0 = the job's time) with
 // linear interpolation between tenors: curve.AtTenor("7Y"), curve.At(years).
 func (s *StratJob) YieldCurve(ins *orm.Instrument, atMS int64) (*pricing.Curve, *errs.Error) {
 	if atMS == 0 {
 		atMS = s.NowMS()
 	}
-	curve, _, err := orm.LoadYieldCurve(context.Background(), s.seriesStore(), ins, atMS)
+	curve, _, err := refdata.LoadYieldCurve(s.jobContext(), s.seriesStore(), ins, atMS)
 	return curve, err
 }

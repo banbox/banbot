@@ -3,19 +3,20 @@ package runtime
 import (
 	"context"
 	"errors"
+	"sync/atomic"
+	"testing"
+	"time"
+
 	accountpkg "github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/execution/store"
-	"github.com/banbox/banbot/factor/runner"
+	faccount "github.com/banbox/banbot/factor/account"
 	"github.com/banbox/banbot/strat"
-	"sync/atomic"
-	"testing"
-	"time"
 )
 
 type reportRuntimeAdapter struct {
-	*runner.PaperAdapter
+	*faccount.PaperAdapter
 	input  chan accountpkg.BanexgStreamReport
 	joined chan struct{}
 	starts atomic.Int64
@@ -55,7 +56,7 @@ func (a *reportRuntimeAdapter) Close() error {
 
 func TestSharedAccountPrivateStreamAndEmergencyFunding(t *testing.T) {
 	var adapter *reportRuntimeAdapter
-	f := newSharedTriggerFixtureWithAdapter(t, func(p *runner.PaperAdapter) ledger.ExecutionAdapter {
+	f := newSharedTriggerFixtureWithAdapter(t, func(p *faccount.PaperAdapter) ledger.ExecutionAdapter {
 		adapter = &reportRuntimeAdapter{PaperAdapter: p, input: make(chan accountpkg.BanexgStreamReport, 4), joined: make(chan struct{})}
 		return adapter
 	})

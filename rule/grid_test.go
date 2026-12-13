@@ -1,10 +1,11 @@
 package rule_test
 
 import (
-	. "github.com/banbox/banbot/rule"
-	"github.com/banbox/banbot/rule/profile"
 	"math/big"
 	"testing"
+
+	. "github.com/banbox/banbot/rule"
+	"github.com/banbox/banbot/rule/profile"
 )
 
 func TestFineStepCallers(t *testing.T) {

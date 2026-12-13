@@ -11,7 +11,6 @@ import (
 	"github.com/banbox/banexg/errs"
 )
 
-
 type limitPriceSession struct {
 	*fakeBanexgSession
 	load       func(string, string, int64, int, map[string]any) ([]*banexg.Kline, *errs.Error)
@@ -19,18 +18,15 @@ type limitPriceSession struct {
 	bookParams map[string]any
 }
 
-
 func (s *limitPriceSession) FetchOHLCV(symbol, timeframe string, since int64, limit int, params map[string]any) ([]*banexg.Kline, *errs.Error) {
 	return s.load(symbol, timeframe, since, limit, params)
 }
-
 
 func (s *limitPriceSession) FetchOrderBook(symbol string, limit int, params map[string]any) (*banexg.OrderBook, *errs.Error) {
 	s.bookCalls++
 	s.bookParams = params
 	return s.fakeBanexgSession.FetchOrderBook(symbol, limit, params)
 }
-
 
 func TestBanexgDefaultLimitPriceClosedVolumeAndTick(t *testing.T) {
 	_, _, base, transport, config := banexgFixture(t)
@@ -82,7 +78,6 @@ func TestBanexgDefaultLimitPriceClosedVolumeAndTick(t *testing.T) {
 		t.Fatalf("canceled call = %v; invokes=%d", err, invokes)
 	}
 }
-
 
 func TestBanexgDefaultLimitPriceFailsClosed(t *testing.T) {
 	for _, scenario := range []string{"missing-volume", "open-only", "duplicate", "invalid-volume", "missing-book", "stale-book", "malformed-book", "cancel-after-volume"} {

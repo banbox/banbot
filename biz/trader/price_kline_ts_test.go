@@ -2,13 +2,15 @@ package trader
 
 import (
 	"context"
+	"math"
+	"sync"
+	"testing"
+
 	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/series"
-	"math"
-	"sync"
-	"testing"
+	"github.com/banbox/banbot/strat/engine"
 
 	"github.com/banbox/banbot/biz"
 	orderspkg "github.com/banbox/banbot/biz/orders"
@@ -16,6 +18,7 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
@@ -112,14 +115,14 @@ func TestTSDataSubPremiumAndIndexKlineZeroLookahead(t *testing.T) {
 	coreState, _ := core.NewState(context.Background())
 	t.Cleanup(coreState.Close)
 	coreState.SetMode(core.ModeBacktest)
-	symbols := orm.NewCatalogWithAllocatorForVenue(orm.NewSIDAllocator(), "binance")
+	symbols := catalog.NewCatalogWithAllocatorForVenue(catalog.NewSIDAllocator(), "binance")
 	btc := &orm.Instrument{ID: 401, Symbol: symbol, Scope: "binance", Kind: orm.KindPerp}
 	if err := symbols.CacheChecked(btc); err != nil {
 		t.Fatal(err)
 	}
 	coreState.SetPairs([]int32{btc.ID}, nil)
 
-	strategies := strat.NewState()
+	strategies := engine.NewState()
 	orders := ormo.NewOrderState()
 	trading := biz.NewTradingState()
 	clock := btime.NewClockState(true, nil)
@@ -137,7 +140,7 @@ func TestTSDataSubPremiumAndIndexKlineZeroLookahead(t *testing.T) {
 		Env: &rtenv.Env{Core: coreState, Clock: clock, Config: snap, Symbols: symbols, Markets: marketsTyped(mockExg, banexg.MarketLinear)},
 
 		Market:     market,
-		Batch:      strat.NewBatchState(),
+		Batch:      engine.NewBatchState(),
 		Strategies: strategies,
 		Orders:     orders,
 		Trading:    trading,

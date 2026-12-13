@@ -4,17 +4,17 @@ import (
 	"math"
 	"testing"
 
-	"github.com/banbox/banbot/factor"
+	fcore "github.com/banbox/banbot/factor/core"
 )
 
 func TestICHistoryDuplicateInvalidNumericIsIdempotent(t *testing.T) {
-	for _, reason := range []factor.Validity{factor.Missing, factor.Null, factor.NotNumeric, factor.NonFinite, factor.Warmup} {
+	for _, reason := range []fcore.Validity{fcore.Missing, fcore.Null, fcore.NotNumeric, fcore.NonFinite, fcore.Warmup} {
 		t.Run(string(reason), func(t *testing.T) {
 			h, err := NewICHistory(2, "forward", []string{"momentum"})
 			if err != nil {
 				t.Fatal(err)
 			}
-			sample := ICSample{Column: "momentum", Label: "forward", DecisionTime: 100, MatureAt: 110, AvailableAt: 115, IC: number(.2), RankIC: factor.Numeric{Value: math.NaN(), Validity: reason}, Samples: 24}
+			sample := ICSample{Column: "momentum", Label: "forward", DecisionTime: 100, MatureAt: 110, AvailableAt: 115, IC: number(.2), RankIC: fcore.Numeric{Value: math.NaN(), Validity: reason}, Samples: 24}
 			if err := h.Add(120, sample); err != nil {
 				t.Fatal(err)
 			}
@@ -46,9 +46,9 @@ func TestICHistoryDuplicateRejectsRealConflicts(t *testing.T) {
 	changes := map[string]func(*ICSample){
 		"ic":      func(s *ICSample) { s.IC = number(.3) },
 		"rank_ic": func(s *ICSample) { s.RankIC = number(.2) },
-		"reason":  func(s *ICSample) { s.RankIC.Validity = factor.Null },
+		"reason":  func(s *ICSample) { s.RankIC.Validity = fcore.Null },
 		"fully_invalid": func(s *ICSample) {
-			s.IC = factor.Numeric{Value: math.NaN(), Validity: factor.Missing}
+			s.IC = fcore.Numeric{Value: math.NaN(), Validity: fcore.Missing}
 		},
 		"mature_at":    func(s *ICSample) { s.MatureAt++ },
 		"available_at": func(s *ICSample) { s.AvailableAt++ },
@@ -57,7 +57,7 @@ func TestICHistoryDuplicateRejectsRealConflicts(t *testing.T) {
 	for name, change := range changes {
 		t.Run(name, func(t *testing.T) {
 			h, _ := NewICHistory(2, "forward", []string{"momentum"})
-			sample := ICSample{Column: "momentum", Label: "forward", DecisionTime: 100, MatureAt: 110, AvailableAt: 115, IC: number(.2), RankIC: factor.Numeric{Value: math.NaN(), Validity: factor.Missing}, Samples: 24}
+			sample := ICSample{Column: "momentum", Label: "forward", DecisionTime: 100, MatureAt: 110, AvailableAt: 115, IC: number(.2), RankIC: fcore.Numeric{Value: math.NaN(), Validity: fcore.Missing}, Samples: 24}
 			if err := h.Add(120, sample); err != nil {
 				t.Fatal(err)
 			}
@@ -67,7 +67,7 @@ func TestICHistoryDuplicateRejectsRealConflicts(t *testing.T) {
 				t.Fatal("conflicting sample admitted")
 			}
 			stored := h.samples[sample.Column][0]
-			if h.Retained() != 1 || h.lastAsOf != 120 || stored.IC != sample.IC || stored.MatureAt != sample.MatureAt || stored.AvailableAt != sample.AvailableAt || stored.Samples != sample.Samples || stored.RankIC.Validity != factor.Missing {
+			if h.Retained() != 1 || h.lastAsOf != 120 || stored.IC != sample.IC || stored.MatureAt != sample.MatureAt || stored.AvailableAt != sample.AvailableAt || stored.Samples != sample.Samples || stored.RankIC.Validity != fcore.Missing {
 				t.Fatal("conflict changed history")
 			}
 			if _, ready, err := h.Weights(120, []string{"momentum"}); err != nil || !ready {
@@ -79,7 +79,7 @@ func TestICHistoryDuplicateRejectsRealConflicts(t *testing.T) {
 
 func TestICHistorySkipsFullyInvalidSamples(t *testing.T) {
 	h, _ := NewICHistory(2, "forward", []string{"momentum"})
-	sample := ICSample{Column: "momentum", Label: "forward", DecisionTime: 100, MatureAt: 110, AvailableAt: 115, IC: factor.Numeric{Value: math.NaN(), Validity: factor.Missing}, RankIC: factor.Numeric{Value: math.NaN(), Validity: factor.Null}, Samples: 24}
+	sample := ICSample{Column: "momentum", Label: "forward", DecisionTime: 100, MatureAt: 110, AvailableAt: 115, IC: fcore.Numeric{Value: math.NaN(), Validity: fcore.Missing}, RankIC: fcore.Numeric{Value: math.NaN(), Validity: fcore.Null}, Samples: 24}
 	for i := 0; i < 2; i++ {
 		if err := h.Add(120, sample); err != nil {
 			t.Fatal(err)

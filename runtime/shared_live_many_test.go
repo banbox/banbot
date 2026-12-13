@@ -8,9 +8,10 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/banbox/banbot/factor"
+	fcore "github.com/banbox/banbot/factor/core"
 	"github.com/banbox/banbot/factor/research"
 	"github.com/banbox/banbot/factor/runner"
+	fstore "github.com/banbox/banbot/factor/store"
 	"github.com/banbox/banbot/orm"
 )
 
@@ -25,9 +26,9 @@ func TestFactorsLiveProviderConsumerSharesComputationAcrossTenStrategies(t *test
 		t.Fatal(err)
 	}
 	cfg.Manifest.Costs.FundingPolicy = "explicit-zero"
-	cfg.Snapshot.Universe = factor.Universe{Version: "ten", Static: true, Investable: []int32{1, 2}, Tradable: []int32{1, 2}, Reference: []int32{1, 2}, Evaluation: []int32{1, 2}, Tracked: []int32{3}}
+	cfg.Snapshot.Universe = fcore.Universe{Version: "ten", Static: true, Investable: []int32{1, 2}, Tradable: []int32{1, 2}, Reference: []int32{1, 2}, Evaluation: []int32{1, 2}, Tracked: []int32{3}}
 	var calls atomic.Int64
-	cfg.Plan, err = factor.New().Add("close", factor.Custom("live-provider-shared-v1", []*factor.Node{factor.Field("kline", "close", "1h")}, func(values []factor.Numeric) factor.Numeric { calls.Add(1); return values[0] })).Compile()
+	cfg.Plan, err = fcore.New().Add("close", fcore.Custom("live-provider-shared-v1", []*fcore.Node{fcore.Field("kline", "close", "1h")}, func(values []fcore.Numeric) fcore.Numeric { calls.Add(1); return values[0] })).Compile()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,7 +45,7 @@ func TestFactorsLiveProviderConsumerSharesComputationAcrossTenStrategies(t *test
 		sinks[i] = &closedGridSink{}
 		// Real work clocks can advance between consumers. FlushAt keeps one
 		// receipt cutoff without replacing their actual deadline clocks.
-		engines[i], err = runner.NewLive(cfg, sinks[i], func() int64 { return f.rt.Clock.TimeMS() + int64(i) }, nil)
+		engines[i], err = runner.NewLive(context.Background(), cfg, sinks[i], func() int64 { return f.rt.Clock.TimeMS() + int64(i) }, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -52,12 +53,12 @@ func TestFactorsLiveProviderConsumerSharesComputationAcrossTenStrategies(t *test
 		intervals[i] = cfg.DecisionInterval
 	}
 	var mapped int
-	consume := f.rt.factorsLiveConsumer(engines, func(series *orm.DataSeries, received int64) (factor.VersionRecord, error) {
+	consume := f.rt.factorsLiveConsumer(engines, func(series *orm.DataSeries, received int64) (fstore.VersionRecord, error) {
 		mapped++
 		if series.Values["custom"] != int64(7) || series.Values["nullable"] != nil {
 			t.Fatal("arbitrary fields changed")
 		}
-		return factor.VersionRecord{Series: *series, EventTime: series.EndMS, AvailableAt: series.EndMS, IngestedAt: received, Revision: 1, SourceVersion: "v1"}, nil
+		return fstore.VersionRecord{Series: *series, EventTime: series.EndMS, AvailableAt: series.EndMS, IngestedAt: received, Revision: 1, SourceVersion: "v1"}, nil
 	}, intervals, func(err error) {
 		if err != nil {
 			t.Fatal(err)

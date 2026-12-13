@@ -10,23 +10,20 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/execution/account"
+	hubpkg "github.com/banbox/banbot/execution/hub"
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/execution/store"
-	hubpkg "github.com/banbox/banbot/execution/hub"
 )
-
 
 type observedHubError struct {
 	path string
 	err  error
 }
 
-
 type hubErrorRecorder struct {
 	mu   sync.Mutex
 	seen []observedHubError
 }
-
 
 func (r *hubErrorRecorder) Observe(path string, err error) {
 	r.mu.Lock()
@@ -34,13 +31,11 @@ func (r *hubErrorRecorder) Observe(path string, err error) {
 	r.mu.Unlock()
 }
 
-
 func (r *hubErrorRecorder) snapshot() []observedHubError {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return append([]observedHubError(nil), r.seen...)
 }
-
 
 // The RPC reply never carries error text (factory/SDK errors may embed
 // credentials), so the host-side observer is the only place an operator can see
@@ -109,7 +104,6 @@ func TestHubServerErrorObserverReceivesRawErrorWhileClientGetsGenericText(t *tes
 		t.Fatalf("observer still called after removal: %d", n)
 	}
 }
-
 
 // A below-minimum command is refused with a fixed code over RPC and must come
 // back to the client as the typed ErrVenueMinimum so the robot can drop (not

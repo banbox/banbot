@@ -14,12 +14,12 @@ import (
 	datasource "github.com/banbox/banbot/data/source"
 	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/marketstate"
-	"github.com/banbox/banbot/orm"
+	ormCatalog "github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/sched"
 	"github.com/banbox/banbot/script/stratjs"
-	"github.com/banbox/banbot/strat"
+	"github.com/banbox/banbot/strat/engine"
 	"github.com/banbox/bntp"
 )
 
@@ -37,8 +37,8 @@ type runtimeBuild struct {
 	pairsFromCfg   bool
 
 	sidRegistryURL         string
-	sidRegistry            *orm.SymbolSIDRegistry
-	allocator              *orm.SIDAllocator
+	sidRegistry            *ormCatalog.SymbolSIDRegistry
+	allocator              *ormCatalog.SIDAllocator
 	allocatorNamespace     string
 	schedulerClaim         *schedulerClaim
 	schedulerClaimReleased bool
@@ -275,7 +275,7 @@ func coreOptions(opts Options) []core.Option {
 }
 
 // symbolCatalog allocates the symbol-ID allocator and returns the shared or a fresh symbol catalog.
-func (rb *runtimeBuild) symbolCatalog(storageNamespace string) (*orm.Catalog, error) {
+func (rb *runtimeBuild) symbolCatalog(storageNamespace string) (*ormCatalog.Catalog, error) {
 	opts := &rb.opts
 	// Keep venue-free runtimes usable for non-symbol capabilities: their catalog resolves bare symbols on a
 	// venue no exchange has. A runtime with markets resolves symbols through them (Catalog.BindMarkets).
@@ -292,7 +292,7 @@ func (rb *runtimeBuild) symbolCatalog(storageNamespace string) (*orm.Catalog, er
 	if symbols != nil {
 		return symbols, nil
 	}
-	symbols = orm.NewCatalogWithAllocatorForVenue(rb.allocator, symbolExchange)
+	symbols = ormCatalog.NewCatalogWithAllocatorForVenue(rb.allocator, symbolExchange)
 	if rb.hasMarkets {
 		// sid -> Instrument -> MarketCtx; the rule profile of an instrument is its market's profile
 		symbols.BindMarkets(opts.Markets)
@@ -301,7 +301,7 @@ func (rb *runtimeBuild) symbolCatalog(storageNamespace string) (*orm.Catalog, er
 		return nil, fmt.Errorf("runtime: bind storage: %w", err)
 	}
 	if opts.DataDir != "" {
-		if err := orm.BindExSymbolRecoveryDir(symbols, opts.DataDir); err != nil {
+		if err := ormCatalog.BindExSymbolRecoveryDir(symbols, opts.DataDir); err != nil {
 			return nil, fmt.Errorf("runtime: bind symbol recovery directory: %w", err)
 		}
 	}
@@ -354,7 +354,7 @@ func resolveRuntimeAccounts(opts Options, snapshotConfig *config.Config) (string
 }
 
 // assemble creates the Runtime value from the resolved parts.
-func (rb *runtimeBuild) assemble(coreState *core.State, clock *btime.ClockState, symbols *orm.Catalog, scheduler sched.Scheduler,
+func (rb *runtimeBuild) assemble(coreState *core.State, clock *btime.ClockState, symbols *ormCatalog.Catalog, scheduler sched.Scheduler,
 	defaultAccount string, accounts map[string]*config.AccountConfig) *Runtime {
 	p, opts := rb.p, &rb.opts
 	catalog := opts.Catalog
@@ -367,7 +367,7 @@ func (rb *runtimeBuild) assemble(coreState *core.State, clock *btime.ClockState,
 	}
 	market := marketstate.NewMarketState()
 	market.Prices.SetParityCurrencies(rb.snapshotConfig.ParityCurrencies()...)
-	strategies := strat.NewState()
+	strategies := engine.NewState()
 	stratjs.Attach(strategies, p.scripts.Load())
 	runtime := &Runtime{
 		sourcePlanOptions: opts.SourcePlanOptions,
@@ -378,7 +378,7 @@ func (rb *runtimeBuild) assemble(coreState *core.State, clock *btime.ClockState,
 			Storage: opts.Storage, Markets: opts.Markets,
 		},
 		Market:            market,
-		Batch:             strat.NewBatchState(),
+		Batch:             engine.NewBatchState(),
 		Strategies:        strategies,
 		Accounts:          rtenv.NewAccountBook(accounts),
 		defaultAccount:    defaultAccount,
@@ -402,7 +402,7 @@ func (rb *runtimeBuild) assemble(coreState *core.State, clock *btime.ClockState,
 
 // bindLegacy fences every trading venue session of the markets for this runtime only: each account
 // writes through the session of its own broker.
-func (rb *runtimeBuild) bindLegacy(runtime *Runtime, symbols *orm.Catalog) (func(bool), error) {
+func (rb *runtimeBuild) bindLegacy(runtime *Runtime, symbols *ormCatalog.Catalog) (func(bool), error) {
 	opts := &rb.opts
 	view, wrappers, finishBinding, err := rb.p.bindLegacyVenues(runtime, opts.Markets, *opts.LegacyExecution)
 	if err != nil {

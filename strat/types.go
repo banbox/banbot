@@ -1,14 +1,16 @@
 package strat
 
 import (
-	"github.com/banbox/banbot/rtenv"
 	"sync/atomic"
+
+	"github.com/banbox/banbot/rtenv"
 
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/series"
 	"github.com/banbox/banexg"
@@ -139,7 +141,6 @@ type StratJob struct {
 	Strat         *TradeStrat
 	Env           *ta.BarEnv
 	DataHub       *DataHub
-	rollEntries   []*EnterReq // entries of the position moved at a contract roll, held until the new contract has a price
 	Entrys        []*EnterReq
 	Exits         []*ExitReq
 	LongOrders    []*ormo.InOutOrder
@@ -165,20 +166,19 @@ type StratJob struct {
 	IsWarmUp      bool              // whether in a preheating state 当前是否处于预热状态
 	More          interface{}       // Additional information for policy customization 策略自定义的额外信息
 
-	// rt is the runtime context the job is bound to: one pointer shared by the jobs bound in one pass (see jobRuntime).
-	rt *jobRuntime
+	// rt is the runtime context the job is bound to: one pointer shared by the jobs bound in one pass (see Runtime).
+	rt *Runtime
 	// flags is the per-job fast-path word computed once at bind time (see jobFlags); read on every event.
 	flags atomic.Uint32
 	// inspect records the side effects of a startup inspection job. It is set at construction by
 	// NewInspectionJob and is nil on every real job; no event-path code reads it.
-	inspect            func(string)
-	fin                *jobFin // point-in-time fundamentals views; nil until the first event, finNone when none
-	derivedSubs        atomic.Pointer[derivedJobSubs]
-	pairRemovalPending bool
-	executionStateMu   atomic.Pointer[executionStateMu]
-	ev                 jobEvents // queued events and the session tracker of OnEvent
-	evt                DataEvent // reusable payload of OnData (one goroutine owns a job)
-	facts              jobFacts  // cached rule view (see Rules)
+	inspect     func(string)
+	fin         *jobFin // point-in-time fundamentals views; nil until the first event, finNone when none
+	derivedSubs atomic.Pointer[derivedJobSubs]
+	exec        atomic.Pointer[ExecState]
+	ev          jobEvents // queued events and the session tracker of OnEvent
+	evt         DataEvent // reusable payload of OnData (one goroutine owns a job)
+	facts       jobFacts  // cached rule view (see Rules)
 }
 
 // jobFlags are the properties of a job that are fixed once its data hub is configured (the first SetData). They
@@ -192,108 +192,84 @@ const (
 	jobFlagEvents
 )
 
-// jobRuntime is the runtime context of the jobs bound in one pass: the strategy state and the handles callbacks
-// read on every event. It is immutable once published; a rebind publishes a new value.
-type jobRuntime struct {
-	state    *State
-	core     *core.State
-	clock    *btime.ClockState
-	prices   *marketstate.PriceState
-	symbols  *orm.Catalog
-	exchange banexg.BanExchange
+// Runtime is the runtime context of the jobs bound in one pass: the handles callbacks read on every event and the
+// engine Host. It is immutable once published (SetRuntime replaces it); the engine builds it, strategies never see it.
+type Runtime struct {
+	Host     Host
+	Core     *core.State
+	Clock    *btime.ClockState
+	Prices   *marketstate.PriceState
+	Symbols  *catalog.Catalog
+	Exchange banexg.BanExchange
 }
 
-func (s *StratJob) jobState() *State {
+func (s *StratJob) runtime() Runtime {
+	if s == nil || s.rt == nil {
+		return Runtime{}
+	}
+	return *s.rt
+}
+
+func (s *StratJob) setRuntime(rt Runtime) {
+	if s == nil {
+		return
+	}
+	if s.rt != nil && *s.rt == rt {
+		return
+	}
+	next := rt // allocated only when the context changed
+	s.rt = &next
+}
+
+// rebindMarket attaches the price state and market clock to the job, keeping the rest of its context. The trader
+// calls it on every bar: an unchanged context allocates nothing.
+func (s *StratJob) rebindMarket(prices *marketstate.PriceState, clock *btime.ClockState) {
+	if s == nil {
+		return
+	}
+	if s.rt != nil && s.rt.Prices == prices && s.rt.Clock == clock {
+		return
+	}
+	next := Runtime{Prices: prices, Clock: clock}
+	if cur := s.rt; cur != nil {
+		next.Host, next.Core, next.Symbols, next.Exchange = cur.Host, cur.Core, cur.Symbols, cur.Exchange
+	}
+	s.rt = &next
+}
+
+func (s *StratJob) host() Host {
 	if s == nil || s.rt == nil {
 		return nil
 	}
-	return s.rt.state
+	return s.rt.Host
 }
 
 func (s *StratJob) rtCore() *core.State {
 	if s == nil || s.rt == nil {
 		return nil
 	}
-	return s.rt.core
+	return s.rt.Core
 }
 
 func (s *StratJob) rtClock() *btime.ClockState {
 	if s == nil || s.rt == nil {
 		return nil
 	}
-	return s.rt.clock
+	return s.rt.Clock
 }
 
 func (s *StratJob) rtPrices() *marketstate.PriceState {
 	if s == nil || s.rt == nil {
 		return nil
 	}
-	return s.rt.prices
+	return s.rt.Prices
 }
 
-func (s *StratJob) rtSymbols() *orm.Catalog {
+func (s *StratJob) rtSymbols() *catalog.Catalog {
 	if s == nil || s.rt == nil {
 		return nil
 	}
-	return s.rt.symbols
-}
-
-// BindRuntimeMarket attaches the runtime's price state and market clock to a
-// job. Strategy callbacks keep using direct receiver fields.
-func (e JobEngine) BindRuntimeMarket(prices *marketstate.PriceState, clock *btime.ClockState) {
-	s := e.job
-	if s == nil {
-		return
-	}
-	if s.rt != nil && s.rt.prices == prices && s.rt.clock == clock {
-		// the trader rebinds on every bar: an unchanged context allocates nothing
-		return
-	}
-	next := jobRuntime{}
-	if s.rt != nil {
-		next = *s.rt
-	}
-	next.prices = prices
-	next.clock = clock
-	s.rt = &next
-}
-
-// BindRuntimeState attaches the explicit state used by strategy callbacks.
-func (e JobEngine) BindRuntimeState(state *State, coreState *core.State, clock *btime.ClockState) {
-	s := e.job
-	if s == nil {
-		return
-	}
-	next := jobRuntime{}
-	if s.rt != nil {
-		next = *s.rt
-	}
-	next.state, next.core, next.clock = state, coreState, clock
-	if state != nil {
-		if next.symbols == nil {
-			next.symbols = state.Symbols
-		}
-		if next.exchange == nil {
-			next.exchange = state.exchangeOf(s.Ins)
-		}
-		if s.Strat != nil && s.Strat.Name != "" {
-			if s.Strat.Policy != nil && s.Strat.Policy.RefineTF != nil {
-				state.setStrategyRefineDefault(s.Strat.Name, s.Strat.Policy.RefineTF)
-			} else if !s.Strat.RefineTF.IsZero() {
-				state.setStrategyRefineDefault(s.Strat.Name, s.Strat.RefineTF.Selector())
-			}
-		}
-	}
-	s.rt = &next
-}
-
-// OpenOrdersSnapshot returns this job account's runtime-owned order view.
-func (e JobEngine) OpenOrdersSnapshot() ([]*ormo.InOutOrder, bool) {
-	s := e.job
-	if s == nil || s.jobState() == nil {
-		return nil, false
-	}
-	return s.jobState().OpenOrdersSnapshot(s.Account)
+	return s.rt.Symbols
 }
 
 // NewInspectionJob creates the inert job state passed to startup-time
@@ -391,9 +367,15 @@ type ExitReq struct {
 	SignalSid int32
 }
 
-type accStratLimits map[string]*stgLimits
-
-type stgLimits struct {
-	limit  int
-	strats map[string]int
-}
+// Reasons counted by Host.AddFailOpen when an entry is refused.
+var (
+	FailOpenCostTooLess    = "CostTooLess"
+	FailOpenBadDirtOrLimit = "BadDirtOrLimit"
+	FailOpenNanNum         = "NanNum"
+	FailOpenBadStopLoss    = "BadStopLoss"
+	FailOpenBadTakeProfit  = "BadTakeProfit"
+	FailOpenBarTooLate     = "BarTooLate"
+	FailOpenNoEntry        = "NoEntry"
+	FailOpenNumLimit       = "NumLimit"
+	FailOpenNumLimitPol    = "NumLimitPol"
+)

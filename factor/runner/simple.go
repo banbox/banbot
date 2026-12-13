@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/banbox/banbot/factor"
+	fcore "github.com/banbox/banbot/factor/core"
 	"github.com/banbox/banbot/factor/research"
 )
 
@@ -13,7 +13,7 @@ import (
 // factor outputs. Combine is optional; the default is an equal-weight mix of
 // all outputs, exactly what the expression path does.
 type FactorSpec struct {
-	Outputs map[string]*factor.Node
+	Outputs map[string]*fcore.Node
 	Combine research.ComboSpec
 }
 
@@ -24,63 +24,63 @@ type FactorContext struct {
 }
 
 // Open returns the kline open price node on the decision timeframe.
-func (f FactorContext) Open() *factor.Node { return f.Field("open") }
+func (f FactorContext) Open() *fcore.Node { return f.Field("open") }
 
 // High returns the kline high price node on the decision timeframe.
-func (f FactorContext) High() *factor.Node { return f.Field("high") }
+func (f FactorContext) High() *fcore.Node { return f.Field("high") }
 
 // Low returns the kline low price node on the decision timeframe.
-func (f FactorContext) Low() *factor.Node { return f.Field("low") }
+func (f FactorContext) Low() *fcore.Node { return f.Field("low") }
 
 // Close is the usual starting node: the closed `field` of the default kline source.
-func (f FactorContext) Close() *factor.Node { return f.Field("close") }
+func (f FactorContext) Close() *fcore.Node { return f.Field("close") }
 
 // Volume returns the kline base volume node on the decision timeframe.
-func (f FactorContext) Volume() *factor.Node { return f.Field("volume") }
+func (f FactorContext) Volume() *fcore.Node { return f.Field("volume") }
 
 // Quote returns the kline quote turnover node on the decision timeframe.
-func (f FactorContext) Quote() *factor.Node { return f.Field("quote") }
+func (f FactorContext) Quote() *fcore.Node { return f.Field("quote") }
 
 // BuyVolume returns the kline taker buy base volume node on the decision timeframe.
-func (f FactorContext) BuyVolume() *factor.Node { return f.Field("buy_volume") }
+func (f FactorContext) BuyVolume() *fcore.Node { return f.Field("buy_volume") }
 
 // Field is a kline field on the decision timeframe.
-func (f FactorContext) Field(name string) *factor.Node {
-	return factor.Field("kline", name, f.TimeFrame)
+func (f FactorContext) Field(name string) *fcore.Node {
+	return fcore.Field("kline", name, f.TimeFrame)
 }
 
 // SourceField reads a field from a non-kline data source (such as "funding_rate",
 // "open_interest", "premium_kline", "index_kline", or "mark_kline") on f.TimeFrame,
 // automatically applying causal AsOf alignment when a built-in source is stored on
 // a different cadence (for example "funding_rate" at "8h").
-func (f FactorContext) SourceField(source, name string) *factor.Node {
+func (f FactorContext) SourceField(source, name string) *fcore.Node {
 	src, fld, srcTF, maxAge := resolveContextSourceSpec(source, name, f.TimeFrame)
 	if srcTF != "" && srcTF != strings.TrimSpace(f.TimeFrame) {
-		return factor.AsOfField(src, fld, srcTF, f.TimeFrame, maxAge)
+		return fcore.AsOfField(src, fld, srcTF, f.TimeFrame, maxAge)
 	}
-	return factor.Field(src, fld, f.TimeFrame)
+	return fcore.Field(src, fld, f.TimeFrame)
 }
 
 // RefField reads a kline field of a specific benchmark symbol on f.TimeFrame.
-func (f FactorContext) RefField(symbol, name string) *factor.Node {
-	return factor.RefAssetField(symbol, "kline", name, f.TimeFrame)
+func (f FactorContext) RefField(symbol, name string) *fcore.Node {
+	return fcore.RefAssetField(symbol, "kline", name, f.TimeFrame)
 }
 
 // RefSourceField reads any source field of a specific benchmark symbol on f.TimeFrame,
 // applying causal AsOf alignment when a built-in source has a distinct native timeframe.
-func (f FactorContext) RefSourceField(symbol, source, name string) *factor.Node {
+func (f FactorContext) RefSourceField(symbol, source, name string) *fcore.Node {
 	src, fld, srcTF, maxAge := resolveContextSourceSpec(source, name, f.TimeFrame)
 	if srcTF != "" && srcTF != strings.TrimSpace(f.TimeFrame) {
-		return factor.AsOfRefAssetField(symbol, src, fld, srcTF, f.TimeFrame, maxAge)
+		return fcore.AsOfRefAssetField(symbol, src, fld, srcTF, f.TimeFrame, maxAge)
 	}
-	return factor.RefAssetField(symbol, src, fld, f.TimeFrame)
+	return fcore.RefAssetField(symbol, src, fld, f.TimeFrame)
 }
 
 func resolveContextSourceSpec(source, name, decisionTF string) (src, fld, sourceTF string, maxAge int64) {
 	src = strings.TrimSpace(source)
 	fld = strings.TrimSpace(name)
 	tf := strings.TrimSpace(decisionTF)
-	tfMS, hasTF := factor.ParseTimeFrameMS(tf)
+	tfMS, hasTF := fcore.ParseTimeFrameMS(tf)
 	switch src {
 	case "funding_rate":
 		if fld == "" {
@@ -131,21 +131,21 @@ func isBuiltinOpenInterestTF(tf string) bool {
 }
 
 // SubTF evaluates a source-timeframe subgraph and causally aligns it onto f.TimeFrame.
-func (f FactorContext) SubTF(sourceTimeFrame string, build func(FactorContext) *factor.Node, maxAge ...int64) *factor.Node {
+func (f FactorContext) SubTF(sourceTimeFrame string, build func(FactorContext) *fcore.Node, maxAge ...int64) *fcore.Node {
 	var age int64
 	if len(maxAge) > 0 {
 		age = maxAge[0]
 	}
-	var inner *factor.Node
+	var inner *fcore.Node
 	if build != nil {
 		inner = build(FactorContext{TimeFrame: sourceTimeFrame, Params: f.Params})
 	}
-	return factor.AsOfNode(inner, f.TimeFrame, age)
+	return fcore.AsOfNode(inner, f.TimeFrame, age)
 }
 
 // SectorCode returns the built-in per-asset numeric crypto sector ID node on the decision timeframe.
-func (f FactorContext) SectorCode() *factor.Node {
-	return factor.SectorCode(f.TimeFrame)
+func (f FactorContext) SectorCode() *fcore.Node {
+	return fcore.SectorCode(f.TimeFrame)
 }
 
 // RegisterFactor registers a cross-section strategy in one call:
@@ -164,7 +164,7 @@ func (rg *Registry) RegisterFactor(name string, build func(FactorContext) (Facto
 	if name == "" || build == nil {
 		return errors.New("runner: factor needs name and build function")
 	}
-	return rg.RegisterDefinition(name, func(c Config) (*factor.Plan, research.ComboSpec, error) {
+	return rg.RegisterDefinition(name, func(c Config) (*fcore.Plan, research.ComboSpec, error) {
 		params := c.Params()
 		spec, err := build(FactorContext{TimeFrame: c.Factor.TimeFrame, Params: params})
 		if err != nil {
@@ -177,7 +177,7 @@ func (rg *Registry) RegisterFactor(name string, build func(FactorContext) (Facto
 		if len(spec.Outputs) == 0 {
 			return nil, research.ComboSpec{}, fmt.Errorf("runner: factor %q declares no outputs", name)
 		}
-		plan, err := factor.Compile(spec.Outputs)
+		plan, err := fcore.Compile(spec.Outputs)
 		if err != nil {
 			return nil, research.ComboSpec{}, err
 		}

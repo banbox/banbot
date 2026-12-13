@@ -1,11 +1,12 @@
 package biz
 
 import (
+	exacct "github.com/banbox/banbot/execution/account"
+
 	"context"
 	"errors"
 	"path/filepath"
 
-	"github.com/banbox/banbot/execution/hub"
 	"github.com/banbox/banbot/execution/ledger"
 )
 
@@ -13,7 +14,7 @@ import (
 // private exchange adapter, or execution ledger. StatePath is a private robot
 // outbox/projection journal; the Hub remains the only execution authority.
 type HubOrderBridgeConfig struct {
-	Client        hub.HubPort
+	Client        exacct.HubPort
 	Account       ledger.AccountKey
 	Bridge        SharedOrderBridgeConfig
 	WriterID      string
@@ -40,7 +41,7 @@ func (c *HubOrderBridgeConfig) Validate() error {
 		return errors.New("biz: incomplete Hub order bridge")
 	}
 	if c.LocalAccount {
-		if _, ok := c.Client.(*hub.LocalHubPort); !ok {
+		if _, ok := c.Client.(exacct.InProcessPort); !ok {
 			return errors.New("biz: local-account Hub bridge requires an in-process Hub port")
 		}
 	}
@@ -54,16 +55,6 @@ func (c *HubOrderBridgeConfig) Validate() error {
 	return b.Validate()
 }
 
-// hubPortNil reports a nil port, including a typed-nil pointer stored in the
-// interface (a nil *HubClient or *LocalHubPort would otherwise pass == nil).
-func HubPortNil(p hub.HubPort) bool {
-	switch v := p.(type) {
-	case nil:
-		return true
-	case *hub.HubClient:
-		return v == nil
-	case *hub.LocalHubPort:
-		return v == nil
-	}
-	return false
-}
+// HubPortNil reports a nil port, including a typed-nil pointer stored in the interface (a nil *HubClient or
+// *LocalHubPort would otherwise pass == nil).
+func HubPortNil(p exacct.HubPort) bool { return exacct.HubPortNil(p) }

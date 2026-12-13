@@ -2,16 +2,18 @@ package research
 
 import (
 	"bytes"
-	"github.com/banbox/banbot/factor"
 	"math"
 	"reflect"
 	"testing"
+
+	fcore "github.com/banbox/banbot/factor/core"
+	fportfolio "github.com/banbox/banbot/factor/portfolio"
 )
 
-func number(v float64) factor.Numeric { return factor.Numeric{Value: v, Validity: factor.Valid} }
-func researchFixture() (factor.Frame, factor.Universe) {
-	u := factor.Universe{Version: "static-v1", Static: true}
-	f := factor.Frame{SnapshotID: "snapshot", PlanHash: "dag", DecisionTime: 100, Values: map[string]map[int32]factor.Numeric{"momentum": {}, "volatility": {}}}
+func number(v float64) fcore.Numeric { return fcore.Numeric{Value: v, Validity: fcore.Valid} }
+func researchFixture() (fcore.Frame, fcore.Universe) {
+	u := fcore.Universe{Version: "static-v1", Static: true}
+	f := fcore.Frame{SnapshotID: "snapshot", PlanHash: "dag", DecisionTime: 100, Values: map[string]map[int32]fcore.Numeric{"momentum": {}, "volatility": {}}}
 	for sid := int32(1); sid <= 24; sid++ {
 		u.Investable = append(u.Investable, sid)
 		u.Reference = append(u.Reference, sid)
@@ -35,9 +37,9 @@ func TestCombinationExactAndImmatureICFuturePerturbations(t *testing.T) {
 	if err != nil || scores[24] != number(18) {
 		t.Fatalf("equal combination: %+v %v", scores[24], err)
 	}
-	f.Values["volatility"][12] = factor.Numeric{Validity: factor.Null}
+	f.Values["volatility"][12] = fcore.Numeric{Validity: fcore.Null}
 	scores, _, err = Combine(f, u, fixed, nil)
-	if err != nil || scores[12].Validity != factor.Null || len(scores) != 24 {
+	if err != nil || scores[12].Validity != fcore.Null || len(scores) != 24 {
 		t.Fatal("missing factor changed inference pool")
 	}
 	h, err := NewICHistory(2, "forward", fixed.Columns)
@@ -97,7 +99,7 @@ func TestLabelQueueStreamingMaturityTypesAndBounds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	features := map[string]factor.Numeric{"momentum": number(1)}
+	features := map[string]fcore.Numeric{"momentum": number(1)}
 	if err := q.Schedule(spec.Name, 1, 100, 101, features); err != nil {
 		t.Fatal(err)
 	}
@@ -143,7 +145,7 @@ func TestLabelQueueStreamingMaturityTypesAndBounds(t *testing.T) {
 }
 func TestDiagnosticsCoverageRankICDecayRiskAndAfterCosts(t *testing.T) {
 	f, u := researchFixture()
-	f.Values["momentum"][12] = factor.Numeric{Validity: factor.Null}
+	f.Values["momentum"][12] = fcore.Numeric{Validity: fcore.Null}
 	definition := LabelSpec{Name: "close", Kind: CloseToClose, Horizon: 10, PeriodsPerYear: 8760}
 	var labels []Label
 	for sid := int32(1); sid <= 24; sid++ {
@@ -154,20 +156,20 @@ func TestDiagnosticsCoverageRankICDecayRiskAndAfterCosts(t *testing.T) {
 		labels = append(labels, l)
 	}
 	labels[23].AvailableAt = 200
-	spec := EvaluationSpec{AsOf: 120, PrimaryLabel: "close", CostRate: .001, CurrentWeights: map[int32]float64{1: -.5, 24: .5}, Exposures: map[string]map[int32]factor.Numeric{"size": f.Values["volatility"]}}
+	spec := EvaluationSpec{AsOf: 120, PrimaryLabel: "close", CostRate: .001, CurrentWeights: map[int32]float64{1: -.5, 24: .5}, Exposures: map[string]map[int32]fcore.Numeric{"size": f.Values["volatility"]}}
 	r, err := Evaluate(f, u, labels, spec)
 	if err != nil {
 		t.Fatal(err)
 	}
 	m := r.Columns["momentum"]
 	lm := m.Labels["close"]
-	if m.Expected != 24 || m.Valid != 23 || m.Missing[factor.Null] != 1 || m.Coverage != 23.0/24 || lm.Pairs != 22 || math.Abs(lm.IC.Value-1) > 1e-12 || math.Abs(lm.RankIC.Value-1) > 1e-12 {
+	if m.Expected != 24 || m.Valid != 23 || m.Missing[fcore.Null] != 1 || m.Coverage != 23.0/24 || lm.Pairs != 22 || math.Abs(lm.IC.Value-1) > 1e-12 || math.Abs(lm.RankIC.Value-1) > 1e-12 {
 		t.Fatalf("diagnostics: %+v", m)
 	}
-	if lm.Monotonicity.Validity != factor.Valid || lm.Monotonicity.Value < .99 || m.Decay()["close"].Value != lm.IC.Value || m.RiskExposures["size"].Value < .999 || len(r.Correlations) != 1 {
+	if lm.Monotonicity.Validity != fcore.Valid || lm.Monotonicity.Value < .99 || m.Decay()["close"].Value != lm.IC.Value || m.RiskExposures["size"].Value < .999 || len(r.Correlations) != 1 {
 		t.Fatalf("missing §8 metrics: %+v", r)
 	}
-	if r.Performance.Net.Validity != factor.Missing {
+	if r.Performance.Net.Validity != fcore.Missing {
 		t.Fatal("incomplete labels reported complete PnL")
 	}
 	labels[23].AvailableAt = 110
@@ -205,7 +207,7 @@ func TestDiagnosticsCoverageRankICDecayRiskAndAfterCosts(t *testing.T) {
 	}
 }
 func manifestFixture() ManifestSpec {
-	return ManifestSpec{Currency: "USDT", CodeRevision: "rev", FactorPlanHash: "dag", UniverseVersion: "u1", VisibilityPolicy: "published-as-of", ExecutionMode: "research", LatencyAssumption: "evaluation only", StaticUniverse: true, Combo: ComboSpec{Method: Fixed, Columns: []string{"momentum", "volatility"}, Weights: map[string]float64{"momentum": 1, "volatility": -1}}, Portfolio: PortfolioDefinition{K: 10, LongNotional: .5, ShortNotional: .5, Mode: factor.Full}, Labels: []LabelSpec{{Name: "forward", Kind: ExecutableReturn, Horizon: 3600000, Overlapping: true, PeriodsPerYear: 8760}}, Parameters: map[string]float64{"window": 24, "ddof": 1}, Costs: CostSpec{FeeRate: .001, SlippageRate: .002, FundingPolicy: "required-real-series"}, Snapshots: []SnapshotReference{{ID: "snapshot", ContentDigest: "digest", Schemas: map[string]string{"kline": "schema"}, SourceVersions: map[string]string{"kline": "v1"}, Revisions: map[string]uint64{"kline": 1}}}}
+	return ManifestSpec{Currency: "USDT", CodeRevision: "rev", FactorPlanHash: "dag", UniverseVersion: "u1", VisibilityPolicy: "published-as-of", ExecutionMode: "research", LatencyAssumption: "evaluation only", StaticUniverse: true, Combo: ComboSpec{Method: Fixed, Columns: []string{"momentum", "volatility"}, Weights: map[string]float64{"momentum": 1, "volatility": -1}}, Portfolio: PortfolioDefinition{K: 10, LongNotional: .5, ShortNotional: .5, Mode: fportfolio.Full}, Labels: []LabelSpec{{Name: "forward", Kind: ExecutableReturn, Horizon: 3600000, Overlapping: true, PeriodsPerYear: 8760}}, Parameters: map[string]float64{"window": 24, "ddof": 1}, Costs: CostSpec{FeeRate: .001, SlippageRate: .002, FundingPolicy: "required-real-series"}, Snapshots: []SnapshotReference{{ID: "snapshot", ContentDigest: "digest", Schemas: map[string]string{"kline": "schema"}, SourceVersions: map[string]string{"kline": "v1"}, Revisions: map[string]uint64{"kline": 1}}}}
 }
 func TestManifestCompositeIdentityImmutabilityAndPanelStreaming(t *testing.T) {
 	s := manifestFixture()
@@ -257,7 +259,7 @@ func TestManifestCompositeIdentityImmutabilityAndPanelStreaming(t *testing.T) {
 		t.Fatal("manifest maps leaked")
 	}
 	f, u := researchFixture()
-	f.Values["momentum"][1] = factor.Numeric{Value: math.NaN(), Validity: factor.Null}
+	f.Values["momentum"][1] = fcore.Numeric{Value: math.NaN(), Validity: fcore.Null}
 	var panel bytes.Buffer
 	if err := WritePanel(&panel, f, []string{"momentum"}, u.Investable[:2]); err != nil {
 		t.Fatal(err)

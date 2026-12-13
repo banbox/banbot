@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/ormo"
 )
 
@@ -14,7 +15,7 @@ func TestReportAggregatesSameSymbolOfTwoMarketsBySid(t *testing.T) {
 	insA := &orm.Instrument{ID: 11, Scope: "venue_a", Kind: orm.KindSpot, Symbol: "AAA", Base: "AAA", Quote: "USD"}
 	insB := &orm.Instrument{ID: 12, Scope: "venue_b", Kind: orm.KindSpot, Symbol: "AAA", Base: "AAA", Quote: "USD"}
 	insC := &orm.Instrument{ID: 5, Scope: "venue_a", Kind: orm.KindSpot, Symbol: "ZZZ", Base: "ZZZ", Quote: "USD"}
-	symbols := orm.NewCatalogForVenue("venue_a")
+	symbols := catalog.NewCatalogForVenue("venue_a")
 	for _, ins := range []*orm.Instrument{insA, insB, insC} {
 		symbols.Cache(ins)
 	}

@@ -3,11 +3,12 @@ package rpc
 import (
 	"context"
 	"errors"
-	"github.com/banbox/banbot/internal/registry"
 	"net/http"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/banbox/banbot/internal/registry"
 
 	"github.com/go-telegram/bot"
 )

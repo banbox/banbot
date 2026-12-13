@@ -3,12 +3,14 @@ package goods
 import (
 	"context"
 	"errors"
+
 	"github.com/banbox/banbot/internal/registry"
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	exgmarket "github.com/banbox/banbot/exg/market"
-	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/download"
+	"github.com/banbox/banbot/orm/refdata"
 	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
@@ -37,20 +39,20 @@ type FilterContext struct {
 	Exchange banexg.BanExchange
 	ShowLog  bool
 	// AllowRetiredPairs (factor Weights backtests only): static pairs the exchange no longer lists stay in the pool
-	// when the catalog has their data inside the backtest window (orm.RetiredSymbolReplayable).
+	// when the catalog has their data inside the backtest window (download.RetiredSymbolReplayable).
 	AllowRetiredPairs bool
 	// Refs caches the reference data point-in-time filters read (group memberships, fundamentals) across the
 	// refreshes of one runtime. nil = every refresh reads what it needs from the storage again.
 	Refs *RefData
 	// FX converts the quote currency of an instrument into the account base currency as of a time (min_value of
 	// a turnover ranking is in the base currency). nil = the rates stored in the runtime's storage.
-	FX orm.FXRateFunc
+	FX refdata.FXRateFunc
 	// LoadBars replaces the stored-bar reader of turnover rankings (research and tests). nil = the stored bars,
 	// downloaded first when the runtime allows it.
 	LoadBars BarLoader
 	// SkippedPairs is set by RefreshPairList (AllowRetiredPairs only): static pairs with no stored data inside
 	// the backtest window (retired before it / listed after it) that were left out of the pool (BtFeatureLevel 9).
-	SkippedPairs []orm.SkippedPair
+	SkippedPairs []download.SkippedPair
 }
 
 // BarLoader hands the last num bars of timeframe tf that ended before endMS of every symbol to handle (symbols

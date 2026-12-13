@@ -19,4 +19,3 @@ func TestMixedPairList(t *testing.T) {
 		t.Fatalf("fallback to bound symbols: %v", got)
 	}
 }
-

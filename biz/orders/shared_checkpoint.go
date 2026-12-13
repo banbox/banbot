@@ -1,6 +1,8 @@
 package orders
 
 import (
+	exacct "github.com/banbox/banbot/execution/account"
+
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -15,7 +17,6 @@ import (
 	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
-	"github.com/banbox/banbot/execution/store"
 	"github.com/banbox/banbot/orm/ormo"
 )
 
@@ -35,9 +36,9 @@ func sharedLotName(strategy ledger.StrategyID, lot ledger.VirtualLotID) string {
 // Old checkpoints are imported in memory and split by the next accepted
 // mutation. New checkpoints retain only active keys; individual compatibility
 // records remain point-readable after their lots close or callbacks lag.
-func loadSharedCheckpoint(store *store.Store, ctx context.Context, version string) (sharedTSCheckpoint, error) {
-	state := sharedTSCheckpoint{Version: version, Orders: map[string]*sharedTSOrder{}, Commands: map[string]sharedTSCommand{}, store: store, ctx: ctx}
-	body, err := store.StrategyCheckpoint(ctx, sharedCheckpointStrategy, "legacy-ts")
+func loadSharedCheckpoint(records exacct.RecordStore, ctx context.Context, version string) (sharedTSCheckpoint, error) {
+	state := sharedTSCheckpoint{Version: version, Orders: map[string]*sharedTSOrder{}, Commands: map[string]sharedTSCommand{}, records: records, ctx: ctx}
+	body, err := records.StrategyCheckpoint(ctx, sharedCheckpointStrategy, "legacy-ts")
 	if errors.Is(err, sql.ErrNoRows) {
 		return state, nil
 	}
@@ -76,7 +77,7 @@ func (state *sharedTSCheckpoint) loadPendingIndex() error {
 	if state.pendingOrders != nil {
 		return nil
 	}
-	definitions, err := state.store.LoadPendingBook(state.ctx)
+	definitions, err := state.records.LoadPendingBook(state.ctx)
 	if err != nil {
 		return err
 	}
@@ -106,7 +107,7 @@ func (state *sharedTSCheckpoint) loadOrder(key string) (*sharedTSOrder, error) {
 	if order := state.Orders[key]; order != nil {
 		return order, nil
 	}
-	body, err := state.store.StrategyCheckpoint(state.ctx, sharedCheckpointStrategy, "legacy-ts/order:id:"+key)
+	body, err := state.records.StrategyCheckpoint(state.ctx, sharedCheckpointStrategy, "legacy-ts/order:id:"+key)
 	if err != nil {
 		return nil, err
 	}
@@ -133,7 +134,7 @@ func (state *sharedTSCheckpoint) loadLot(strategy ledger.StrategyID, lot ledger.
 			return nil
 		}
 	}
-	body, err := state.store.StrategyCheckpoint(state.ctx, sharedCheckpointStrategy, sharedLotName(strategy, lot))
+	body, err := state.records.StrategyCheckpoint(state.ctx, sharedCheckpointStrategy, sharedLotName(strategy, lot))
 	if err != nil {
 		return err
 	}
@@ -160,10 +161,10 @@ func (state *sharedTSCheckpoint) loadCommand(key string) (sharedTSCommand, bool,
 	if command, ok := state.Commands[key]; ok {
 		return command, true, nil
 	}
-	if state.store == nil {
+	if state.records == nil {
 		return sharedTSCommand{}, false, nil
 	}
-	body, err := state.store.StrategyCheckpoint(state.ctx, sharedCheckpointStrategy, sharedCommandName(key))
+	body, err := state.records.StrategyCheckpoint(state.ctx, sharedCheckpointStrategy, sharedCommandName(key))
 	if errors.Is(err, sql.ErrNoRows) {
 		return sharedTSCommand{}, false, nil
 	}
@@ -181,8 +182,8 @@ func (state *sharedTSCheckpoint) loadCommand(key string) (sharedTSCommand, bool,
 	return record.sharedTSCommand, true, nil
 }
 
-func splitSharedCheckpoint(state sharedTSCheckpoint, snapshot ledger.AccountSnapshot) (store.StrategyCheckpoint, error) {
-	checkpoint := store.StrategyCheckpoint{Strategy: sharedCheckpointStrategy, Name: "legacy-ts", Events: state.Accepted}
+func splitSharedCheckpoint(state sharedTSCheckpoint, snapshot ledger.AccountSnapshot) (exacct.StrategyCheckpoint, error) {
+	checkpoint := exacct.StrategyCheckpoint{Strategy: sharedCheckpointStrategy, Name: "legacy-ts", Events: state.Accepted}
 	active := map[string]bool{}
 	for _, lot := range snapshot.Lots {
 		if lot.SignedSteps != 0 {
@@ -205,7 +206,7 @@ func splitSharedCheckpoint(state sharedTSCheckpoint, snapshot ledger.AccountSnap
 		if err != nil {
 			return err
 		}
-		checkpoint.Records = append(checkpoint.Records, store.StrategyCheckpoint{Strategy: sharedCheckpointStrategy, Name: name, Payload: body})
+		checkpoint.Records = append(checkpoint.Records, exacct.StrategyCheckpoint{Strategy: sharedCheckpointStrategy, Name: name, Payload: body})
 		return nil
 	}
 	for _, key := range keys {
@@ -236,7 +237,7 @@ func splitSharedCheckpoint(state sharedTSCheckpoint, snapshot ledger.AccountSnap
 	return checkpoint, nil
 }
 
-func (m *SharedOrderMgr) loadProjectionOrders(state *sharedTSCheckpoint, event store.CommittedEvent) error {
+func (m *SharedOrderMgr) loadProjectionOrders(state *sharedTSCheckpoint, event exacct.CommittedEvent) error {
 	load := func(strategy ledger.StrategyID, lot ledger.VirtualLotID) error {
 		for _, binding := range m.config.Strategies {
 			if binding.ID == strategy {
@@ -258,13 +259,13 @@ func (m *SharedOrderMgr) loadProjectionOrders(state *sharedTSCheckpoint, event s
 	}
 	switch event.Kind {
 	case "StrategyAccepted":
-		var accepted store.StrategyAcceptedEvent
+		var accepted exacct.StrategyAcceptedEvent
 		if err := json.Unmarshal(event.Payload, &accepted); err != nil {
 			return err
 		}
 		return load(accepted.Strategy, accepted.Lot)
 	case "OrderState":
-		var changed store.OrderStateEvent
+		var changed exacct.OrderStateEvent
 		if err := json.Unmarshal(event.Payload, &changed); err != nil {
 			return err
 		}
@@ -281,7 +282,7 @@ func (m *SharedOrderMgr) loadProjectionOrders(state *sharedTSCheckpoint, event s
 // A command can still return its row, and callbacks retain their own values,
 // without the runtime registry holding every settled order.
 func (m *SharedOrderMgr) pruneClosedFacades() {
-	if !m.account.Service().Store().HasMemoryHistory() {
+	if !m.account.Service().Records().HasMemoryHistory() {
 		return
 	}
 	orders, lock := m.deps.Orders.GetOpenODs(m.deps.DefaultAccount)
@@ -297,17 +298,17 @@ func (m *SharedOrderMgr) pruneClosedFacades() {
 // Open lot quantity is a net balance. Entry quantity is an immutable fill
 // total, including entries followed by partial exits and resumed pending legs.
 // Imported genesis predates typed postings and remains explicit source evidence.
-func sharedEnteredSteps(store *store.Store, ctx context.Context, record *sharedTSOrder, instrument ledger.Instrument) (int64, error) {
+func sharedEnteredSteps(records exacct.RecordStore, ctx context.Context, record *sharedTSOrder, instrument ledger.Instrument) (int64, error) {
 	side := ledger.Buy
 	if record.Request.Short {
 		side = ledger.Sell
 	}
-	steps, err := store.LotEntrySteps(ctx, record.Strategy, record.Lot, side)
+	steps, err := records.LotEntrySteps(ctx, record.Strategy, record.Lot, side)
 	if err != nil {
 		return 0, err
 	}
 	if record.SourceEntrySteps == nil && record.SourceTaskID != 0 {
-		source, err := store.LegacySource(ctx, record.Strategy, record.Lot)
+		source, err := records.LegacySource(ctx, record.Strategy, record.Lot)
 		if err != nil {
 			return 0, err
 		}
@@ -361,7 +362,7 @@ func (m *SharedOrderMgr) VisitOrderViews(ctx context.Context, visit func(*ormo.I
 	var old sharedTSCheckpoint
 	if err := m.account.WithState(func(s *account.SharedAccount) error {
 		var err error
-		old, err = loadSharedCheckpoint(s.Store(), ctx, m.config.Version)
+		old, err = loadSharedCheckpoint(s.Records(), ctx, m.config.Version)
 		return err
 	}); err != nil {
 		return err
@@ -382,10 +383,10 @@ func (m *SharedOrderMgr) VisitOrderViews(ctx context.Context, visit func(*ormo.I
 	const prefix = "legacy-ts/order:id:"
 	after := ""
 	for {
-		var page []store.StrategyCheckpoint
+		var page []exacct.StrategyCheckpoint
 		if err := m.account.WithState(func(s *account.SharedAccount) error {
 			var err error
-			page, err = s.Store().StrategyCheckpointsAfter(ctx, sharedCheckpointStrategy, prefix, after, 64)
+			page, err = s.Records().StrategyCheckpointsAfter(ctx, sharedCheckpointStrategy, prefix, after, 64)
 			return err
 		}); err != nil {
 			return err

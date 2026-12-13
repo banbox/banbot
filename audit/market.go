@@ -8,7 +8,7 @@ import (
 	"reflect"
 	"sort"
 
-	"github.com/banbox/banbot/factor"
+	fstore "github.com/banbox/banbot/factor/store"
 	"github.com/banbox/banbot/orm"
 )
 
@@ -19,14 +19,14 @@ type rowKey struct {
 }
 
 func key(row *orm.DataSeries) rowKey { return rowKey{row.Source, row.TimeFrame, row.Sid, row.TimeMS} }
-func clone(row *orm.DataSeries) (factor.VersionRecord, error) {
+func clone(row *orm.DataSeries) (fstore.VersionRecord, error) {
 	if row == nil || row.TimeMS < 0 {
-		return factor.VersionRecord{}, fmt.Errorf("audit: invalid series row")
+		return fstore.VersionRecord{}, fmt.Errorf("audit: invalid series row")
 	}
-	return factor.CloneVersionRecord(factor.VersionRecord{Series: *row, EventTime: row.TimeMS, Revision: 1, SourceVersion: "refresh-review-v1"})
+	return fstore.CloneVersionRecord(fstore.VersionRecord{Series: *row, EventTime: row.TimeMS, Revision: 1, SourceVersion: "refresh-review-v1"})
 }
-func index(rows []*orm.DataSeries) (map[rowKey]factor.VersionRecord, error) {
-	out := make(map[rowKey]factor.VersionRecord, len(rows))
+func index(rows []*orm.DataSeries) (map[rowKey]fstore.VersionRecord, error) {
+	out := make(map[rowKey]fstore.VersionRecord, len(rows))
 	for _, row := range rows {
 		copy, err := clone(row)
 		if err != nil {
@@ -63,7 +63,7 @@ type RefreshReport struct {
 // StageRefresh owns all values in its result. A candidate's absent fields retain
 // their baseline values; explicit NULL remains an intentional candidate value.
 // Baseline-only rows are reported, never interpreted as deletion requests.
-func StageRefresh(baseline, candidate []*orm.DataSeries) ([]factor.VersionRecord, RefreshReport, error) {
+func StageRefresh(baseline, candidate []*orm.DataSeries) ([]fstore.VersionRecord, RefreshReport, error) {
 	report := RefreshReport{BaselineRows: len(baseline), CandidateRows: len(candidate)}
 	old, err := index(baseline)
 	if err != nil {
@@ -78,7 +78,7 @@ func StageRefresh(baseline, candidate []*orm.DataSeries) ([]factor.VersionRecord
 			report.BaselineOnly++
 		}
 	}
-	staged := make([]factor.VersionRecord, 0, len(candidate))
+	staged := make([]fstore.VersionRecord, 0, len(candidate))
 	for _, input := range candidate {
 		k := key(input)
 		row := fresh[k]
@@ -87,7 +87,7 @@ func StageRefresh(baseline, candidate []*orm.DataSeries) ([]factor.VersionRecord
 		if exists {
 			change.Kind = "changed"
 			change.MetadataChanged = previous.Series.EndMS != row.Series.EndMS || previous.Series.Closed != row.Series.Closed || previous.Series.IsWarmUp != row.Series.IsWarmUp
-			change.BeforeHash, err = factor.ContentHash(previous.Series)
+			change.BeforeHash, err = fstore.ContentHash(previous.Series)
 			if err != nil {
 				return nil, report, err
 			}
@@ -103,11 +103,11 @@ func StageRefresh(baseline, candidate []*orm.DataSeries) ([]factor.VersionRecord
 		}
 		for field, value := range row.Series.Values {
 			before, present := previous.Series.Values[field]
-			beforeHash, hashErr := factor.ContentHash(before)
+			beforeHash, hashErr := fstore.ContentHash(before)
 			if hashErr != nil {
 				return nil, report, hashErr
 			}
-			afterHash, hashErr := factor.ContentHash(value)
+			afterHash, hashErr := fstore.ContentHash(value)
 			if hashErr != nil {
 				return nil, report, hashErr
 			}
@@ -117,7 +117,7 @@ func StageRefresh(baseline, candidate []*orm.DataSeries) ([]factor.VersionRecord
 		}
 		sort.Strings(change.ChangedFields)
 		sort.Strings(change.RetainedFields)
-		change.AfterHash, err = factor.ContentHash(row.Series)
+		change.AfterHash, err = fstore.ContentHash(row.Series)
 		if err != nil {
 			return nil, report, err
 		}

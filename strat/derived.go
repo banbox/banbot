@@ -3,8 +3,8 @@ package strat
 import (
 	"encoding/json"
 	"fmt"
-	"sort"
 	"strings"
+	"sync"
 
 	"github.com/banbox/banbot/derive"
 	"github.com/banbox/banbot/orm"
@@ -82,28 +82,15 @@ func (s *StratJob) DeriveSub(tf, expression string, aliases ...Legs) *DataSub {
 			}
 		}
 	}
-	if s == nil || s.jobState() == nil {
+	host := s.host()
+	if host == nil {
 		return NewDeriveSub(spec)
 	}
 	key, err := json.Marshal(spec)
 	if err != nil {
 		panic(err)
 	}
-	return s.jobState().inlineDerivedDeclaration(string(key), spec).subscription()
-}
-
-func (s *State) inlineDerivedDeclaration(key string, spec *derive.Spec) *derivedDeclaration {
-	s.derivedCompilerMu.Lock()
-	defer s.derivedCompilerMu.Unlock()
-	if decl := s.derivedPrograms[key]; decl != nil {
-		return decl
-	}
-	decl := newDerivedDeclaration(spec)
-	if s.derivedPrograms == nil {
-		s.derivedPrograms = make(map[string]*derivedDeclaration)
-	}
-	s.derivedPrograms[key] = decl
-	return decl
+	return host.InlineDerived(string(key), spec)
 }
 
 // ExpandDerivedSub returns the runtime stream and the K-line dependencies.
@@ -186,29 +173,39 @@ func (e JobEngine) HiddenDataSub(key string) bool {
 
 func (e JobEngine) HasDerivedSubscriptions() bool { s := e.job; return s.derivedSubs.Load() != nil }
 
-func (s *State) removeDerivedJob(account string, job *StratJob) {
-	if job.derivedSubs.Load() == nil {
-		return
-	}
-	lockInfoJobsWrite(s)
-	defer unlockInfoJobsWrite(s)
-	for key, jobs := range s.accInfoJobs[account] {
-		if !strings.HasPrefix(key, orm.SeriesSourceDerived+":") && !job.Eng().HiddenDataSub(key) {
-			continue
-		}
-		for name, registered := range jobs {
-			if registered == job {
-				delete(jobs, name)
-			}
-		}
-		if len(jobs) == 0 {
-			delete(s.accInfoJobs[account], key)
-		}
-	}
+// InlineDerivedCache keeps the compiled declarations of inline DeriveSub expressions, one per expression key; an
+// engine holds one per runtime so that every job of the runtime shares the compiled program.
+type InlineDerivedCache struct {
+	mu       sync.Mutex
+	programs map[string]*derivedDeclaration
 }
 
-// ConfigureDerivedJob registers resolved derived streams for an externally bound job.
-func (s *State) ConfigureDerivedJob(account string, job *StratJob, subs []*DataSub) error {
+// Reset forgets every compiled declaration.
+func (c *InlineDerivedCache) Reset() {
+	c.mu.Lock()
+	c.programs = nil
+	c.mu.Unlock()
+}
+
+// Subscription returns the subscription of the expression with key, compiling it on first use.
+func (c *InlineDerivedCache) Subscription(key string, spec *derive.Spec) *DataSub {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	decl := c.programs[key]
+	if decl == nil {
+		decl = newDerivedDeclaration(spec)
+		if c.programs == nil {
+			c.programs = make(map[string]*derivedDeclaration)
+		}
+		c.programs[key] = decl
+	}
+	return decl.subscription()
+}
+
+// SetDerived resolves the derived streams of a job's subscriptions and publishes them on the job. It reports
+// whether the job has any derived stream.
+func (e JobEngine) SetDerived(subs []*DataSub) (bool, error) {
+	job := e.job
 	view := &derivedJobSubs{make(map[string]*DerivedSubscription), make(map[string]bool)}
 	for _, sub := range subs {
 		if sub == nil {
@@ -222,83 +219,24 @@ func (s *State) ConfigureDerivedJob(account string, job *StratJob, subs []*DataS
 		}
 	}
 	if len(view.byDeclaration) == 0 {
-		return nil
+		return false, nil
 	}
 	if job.Strat.OnData == nil {
-		return fmt.Errorf("%s: derived subscriptions require OnData", job.Strat.Name)
+		return false, fmt.Errorf("%s: derived subscriptions require OnData", job.Strat.Name)
 	}
-	lockInfoJobsWrite(s)
-	defer unlockInfoJobsWrite(s)
 	job.derivedSubs.Store(view)
-	s.derivedDirty.Store(true)
-	infos := s.infoJobsLocked(account)
-	jobKey := job.JobKey()
-	for _, sub := range view.byDeclaration {
-		key := sub.Stream.String()
-		if infos[key] == nil {
-			infos[key] = make(map[JobKey]*StratJob)
-		}
-		infos[key][jobKey] = job
-	}
-	return nil
+	return true, nil
 }
 
-func (s *State) DerivedSubscriptions() *DerivedRegistry {
-	if s == nil {
+// DerivedSubs lists the derived streams the job consumes.
+func (e JobEngine) DerivedSubs() []*DerivedSubscription {
+	view := e.job.derivedSubs.Load()
+	if view == nil {
 		return nil
 	}
-	if s.derivedDirty.Load() {
-		s.infoJobsMu.Lock()
-		s.rebuildDerivedRegistryLocked()
-		s.infoJobsMu.Unlock()
+	out := make([]*DerivedSubscription, 0, len(view.byDeclaration))
+	for _, sub := range view.byDeclaration {
+		out = append(out, sub)
 	}
-	return s.derivedRegistry.Load()
-}
-
-func (s *State) rebuildDerivedRegistryLocked() {
-	if !s.derivedDirty.Load() {
-		return
-	}
-	registry := &DerivedRegistry{}
-	bySID := make(map[int32]int)
-	for _, account := range sortedMapKeys(s.accInfoJobs) {
-		for key, jobs := range s.accInfoJobs[account] {
-			if !strings.HasPrefix(key, orm.SeriesSourceDerived+":") {
-				continue
-			}
-			for name := range orderedJobKeys(s, jobs, true) {
-				job := jobs[name]
-				view := job.derivedSubs.Load()
-				if view == nil {
-					continue
-				}
-				for _, sub := range view.byDeclaration {
-					if sub.Stream.String() != key {
-						continue
-					}
-					i, ok := bySID[sub.Stream.SID]
-					if !ok {
-						i = len(registry.Streams)
-						bySID[sub.Stream.SID] = i
-						registry.Streams = append(registry.Streams, DerivedRegistration{Sub: sub})
-					} else if registry.Streams[i].Sub.ID != sub.ID {
-						registry.Collision = fmt.Sprintf("derived SID %d collides for %s and %s", sub.Stream.SID, registry.Streams[i].Sub.ID, sub.ID)
-						continue
-					}
-					items := &registry.Streams[i].Consumers
-					consumer := DerivedConsumer{account, job}
-					if len(*items) == 0 || (*items)[len(*items)-1] != consumer {
-						*items = append(*items, consumer)
-					}
-				}
-			}
-		}
-	}
-	if len(registry.Streams) == 0 {
-		registry = nil
-	} else {
-		sort.Slice(registry.Streams, func(i, j int) bool { return registry.Streams[i].Sub.ID < registry.Streams[j].Sub.ID })
-	}
-	s.derivedRegistry.Store(registry)
-	s.derivedDirty.Store(false)
+	return out
 }

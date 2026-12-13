@@ -9,7 +9,6 @@ import (
 	"github.com/banbox/banbot/rule"
 )
 
-
 // A delisting time set on the host cashes the open holding out at the last observed close when the clock passes
 // it, exactly once; before the time nothing happens.
 func TestSettleHostDelistCashesOutTheHolding(t *testing.T) {
@@ -63,7 +62,6 @@ func TestSettleHostDelistCashesOutTheHolding(t *testing.T) {
 	wantDec(t, "cash-out proceeds at the last close", f.b.Cash("CNY").Available.Sub(cash), "12000")
 }
 
-
 // The terms of a bond or an option on the descriptor reach the emitter, which schedules the coupons and the
 // expiry from them.
 func TestSettleHostTracksBondAndOptionTerms(t *testing.T) {
@@ -74,7 +72,7 @@ func TestSettleHostTracksBondAndOptionTerms(t *testing.T) {
 	cal := emitterStockCalendar(t)
 	host := NewSettleHost([]BanexgInstrument{{Symbol: "600000", Instrument: inst}}, func(string) (*calendar.Calendar, bool) { return cal, true }, nil,
 		func(ledger.BookEvent) error { return nil })
-	si := host.emitter.Insts["bd"]
+	si := host.Emitter().Insts["bd"]
 	if si == nil || si.Bond != inst.Bond || si.Option != inst.Option {
 		t.Fatalf("tracked terms = %+v", si)
 	}

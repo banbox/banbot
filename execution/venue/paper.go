@@ -15,7 +15,6 @@ import (
 	"github.com/banbox/banbot/rule"
 )
 
-
 type paperPosition struct {
 	steps      int64
 	costBasis  dnum.Dec
@@ -26,7 +25,6 @@ type paperTotals struct {
 	slippage, turnover dnum.Dec
 	fills              int
 }
-
 
 // PaperAdapter is a deterministic local venue simulator. Full market fills
 // include directional slippage, tick rounding and fees. It has no network I/O;
@@ -46,11 +44,9 @@ type paperOrder struct {
 	feeState rule.FeeState
 }
 
-
 func (o *paperOrder) Open() bool {
 	return !o.result.Canceled && !o.result.Receipt.Rejected && o.filled < o.intent.Steps
 }
-
 
 type PaperAdapter struct {
 	journal             *paperJournal
@@ -75,15 +71,14 @@ type PaperAdapter struct {
 	// Rule-bound instruments are held as ledger positions: both directions, today / yesterday buckets,
 	// sell locks. positions keeps their net quantity for the paths that only need it.
 	detail    map[string]ledger.Position
-	days      map[string]int32      // trading day per calendar (RollDay)
+	days      map[string]int32             // trading day per calendar (RollDay)
 	recv      map[string]ledger.Receivable // declared, unpaid dividends
-	liquidity map[string]int64      // steps one fill can take per instrument (SetLiquidity); 0 = all
-	currency  string                // the account's settlement domain once bound to a store
-	cashFx    map[string]dnum.Dec   // cash in other currencies
-	events    map[string]string     // applied ledger events by id (ApplyBookEvent)
+	liquidity map[string]int64             // steps one fill can take per instrument (SetLiquidity); 0 = all
+	currency  string                       // the account's settlement domain once bound to a store
+	cashFx    map[string]dnum.Dec          // cash in other currencies
+	events    map[string]string            // applied ledger events by id (ApplyBookEvent)
 	cals      ledger.Calendars             // trading calendars for the settlement date of bond trades (SetCalendars)
 }
-
 
 // Simulated implements SimulatedVenue.
 func (a *PaperAdapter) Simulated() account.SimulatedVenue {
@@ -93,15 +88,12 @@ func (a *PaperAdapter) Simulated() account.SimulatedVenue {
 	return a
 }
 
-
 // Bound reports whether the receiver is non-nil.
 func (a *PaperAdapter) Bound() bool { return a != nil }
-
 
 // SetCalendars gives the simulated venue the trading calendars it counts the accrued interest of a bond trade
 // to the settlement date by (the account store takes the same source).
 func (a *PaperAdapter) SetCalendars(src ledger.CalendarSource) { a.cals.Set(src) }
-
 
 // SetMarketState tells the simulator the instrument's price band, status and session for the fills that
 // follow. It applies to rule-bound instruments only: a suspended instrument (or an opening order on a
@@ -127,7 +119,6 @@ func (a *PaperAdapter) SetMarketState(instrument string, state ledger.MarketStat
 	return err
 }
 
-
 // MarkToMarket is the simulated venue's daily settlement of an instrument whose rule set settles by daily
 // mark: the variation against the position's basis moves to cash and the basis becomes the settlement
 // price. It returns the variation. The account ledger books the same event with Store.ApplyBookEvent.
@@ -149,7 +140,6 @@ func (a *PaperAdapter) MarkToMarket(instrument string, price dnum.Dec) (dnum.Dec
 	return variation, err
 }
 
-
 func (a *PaperAdapter) markLocked(instrument string, price dnum.Dec) dnum.Dec {
 	p := a.positions[instrument]
 	if _, held := a.detail[instrument]; held {
@@ -168,7 +158,6 @@ func (a *PaperAdapter) markLocked(instrument string, price dnum.Dec) dnum.Dec {
 	return variation
 }
 
-
 func (a *PaperAdapter) setMarketLocked(instrument string, state ledger.MarketState) {
 	if a.market == nil {
 		a.market = make(map[string]ledger.MarketState)
@@ -176,9 +165,7 @@ func (a *PaperAdapter) setMarketLocked(instrument string, state ledger.MarketSta
 	a.market[instrument] = state
 }
 
-
 type PaperFillModel string
-
 
 const (
 	PaperMidpoint PaperFillModel = "midpoint"
@@ -188,7 +175,6 @@ const (
 	PaperMidEntryMarketExit PaperFillModel = "mid-entry-market-exit"
 )
 
-
 func (m PaperFillModel) Validate() error {
 	if m != "" && m != PaperMidpoint && m != PaperBidAsk && m != PaperMidEntryMarketExit {
 		return errors.New("execution: unknown paper fill model")
@@ -196,17 +182,14 @@ func (m PaperFillModel) Validate() error {
 	return nil
 }
 
-
 type PaperMetrics struct {
 	Fills        int
 	LastFill     ledger.FillReport
 	LastSourceAt int64
 }
 
-
 // FillModel is immutable after construction.
 func (a *PaperAdapter) FillModel() PaperFillModel { return a.fillModel }
-
 
 func (a *PaperAdapter) Metrics() PaperMetrics {
 	a.mu.Lock()
@@ -221,7 +204,6 @@ func (a *PaperAdapter) StrategyCosts(id ledger.StrategyID) (float64, float64) {
 	return t.slippage.InexactFloat64(), t.turnover.InexactFloat64()
 }
 
-
 // StrategyFillCount counts a venue fill once for each strategy with a nonzero
 // frozen allocation, even when that strategy contributes several lots.
 func (a *PaperAdapter) StrategyFillCount(id ledger.StrategyID) int {
@@ -230,11 +212,9 @@ func (a *PaperAdapter) StrategyFillCount(id ledger.StrategyID) int {
 	return a.totals[id].fills
 }
 
-
 func NewPaperAdapter(cash, fee, slip dnum.Dec) (*PaperAdapter, error) {
 	return NewPaperAdapterWithFillModel(cash, fee, slip, PaperMidpoint)
 }
-
 
 func NewPaperAdapterWithFillModel(cash, fee, slip dnum.Dec, model PaperFillModel) (*PaperAdapter, error) {
 	if err := model.Validate(); err != nil {
@@ -532,7 +512,6 @@ func (a *PaperAdapter) fillLocked(order *paperOrder, price dnum.Dec, nowMS, sour
 	return receipt, nil
 }
 
-
 // applyTrade shares the ledger's exact basis and partial-close rounding rules.
 // The position remains unchanged if quantity validation fails.
 func (p *paperPosition) applyTrade(side ledger.OrderSide, kind ledger.IntentKind, steps int64, cost, fee dnum.Dec) (dnum.Dec, error) {
@@ -544,7 +523,6 @@ func (p *paperPosition) applyTrade(side ledger.OrderSide, kind ledger.IntentKind
 	p.steps, p.costBasis = lot.SignedSteps, lot.CostBasis
 	return realized, nil
 }
-
 
 // AdvanceQuote consumes only a subsequent visible top-of-book observation.
 // Returned order IDs must be recovered by their account owner to persist fills.
@@ -561,7 +539,6 @@ func (a *PaperAdapter) advanceQuoteLocked(ctx context.Context, instrument string
 	return ids, nil
 }
 
-
 // checkQuoteLocked validates a quote and reports whether it is older than the
 // stored one (a no-op). It mutates nothing.
 func (a *PaperAdapter) checkQuoteLocked(ctx context.Context, instrument string, q ledger.VisibleQuote, nowMS int64) (stale bool, err error) {
@@ -576,7 +553,6 @@ func (a *PaperAdapter) checkQuoteLocked(ctx context.Context, instrument string, 
 	}
 	return false, nil
 }
-
 
 // quoteFillsLocked returns the sorted resting orders the quote would fill and
 // their bound prices, without mutating anything.
@@ -615,7 +591,6 @@ func (a *PaperAdapter) quoteFillsLocked(instrument string, q ledger.VisibleQuote
 	sort.Strings(ids)
 	return ids, prices
 }
-
 
 func (a *PaperAdapter) fillQuoteOrdersLocked(ids []string, prices map[string]dnum.Dec, nowMS, atMS int64) error {
 	for _, id := range ids {
@@ -713,7 +688,6 @@ func (a *PaperAdapter) Snapshot(ctx context.Context) (ledger.VenueSnapshot, erro
 	return ledger.VenueSnapshot{Cash: a.cash.String(), Positions: positions, Buckets: a.bucketsLocked(), OpenOrders: open}, nil
 }
 
-
 // ApplyCash is an explicit simulated venue adjustment. Account funding uses
 // the same operation under its shared ledger/journal transaction.
 func (a *PaperAdapter) ApplyCash(amount dnum.Dec) error {
@@ -721,7 +695,6 @@ func (a *PaperAdapter) ApplyCash(amount dnum.Dec) error {
 	defer a.mu.Unlock()
 	return a.mutatePaperLocked(context.Background(), paperOperation{Kind: "cash", Cash: &amount}, func(context.Context) error { a.cash = a.cash.Add(amount); return nil })
 }
-
 
 func (a *PaperAdapter) Submit(ctx context.Context, order ledger.OrderIntent, client string) (ledger.SubmitReceipt, error) {
 	a.mu.Lock()
@@ -734,7 +707,6 @@ func (a *PaperAdapter) Submit(ctx context.Context, order ledger.OrderIntent, cli
 	})
 	return receipt, err
 }
-
 
 func (a *PaperAdapter) AdvanceQuote(ctx context.Context, instrument string, quote ledger.VisibleQuote, nowMS int64) ([]string, error) {
 	a.mu.Lock()
@@ -770,7 +742,6 @@ func (a *PaperAdapter) AdvanceQuote(ctx context.Context, instrument string, quot
 	return ids, err
 }
 
-
 func (a *PaperAdapter) Cancel(ctx context.Context, exchangeID string) (bool, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -782,7 +753,6 @@ func (a *PaperAdapter) Cancel(ctx context.Context, exchangeID string) (bool, err
 	})
 	return canceled && err == nil, err
 }
-
 
 // Reports is the private account stream of the simulated venue. Paper fills are
 // produced by Submit and AdvancePaperQuote and settled through the owner's

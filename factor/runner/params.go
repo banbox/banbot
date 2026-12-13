@@ -2,10 +2,11 @@ package runner
 
 import (
 	"fmt"
-	"github.com/banbox/banbot/internal/defs"
-	"github.com/banbox/banbot/stats"
 	"math"
 	"slices"
+
+	"github.com/banbox/banbot/internal/defs"
+	"github.com/banbox/banbot/stats"
 )
 
 // Params reads the numeric `params:` of one run_policy item with defaults,
@@ -16,7 +17,7 @@ import (
 // after reading everything. Unused lists parameters nobody asked for, which
 // catches typos such as `windw: 30` that would otherwise fall back silently.
 type Params struct {
-	values map[string]float64
+	Values map[string]float64
 	used   map[string]bool
 	errs   []error
 	schema map[string]defs.Param // declared by reads: name -> type and default
@@ -25,9 +26,9 @@ type Params struct {
 
 // Params returns an accessor over this Config's parameters.
 func (c Config) Params() *Params {
-	p := &Params{values: make(map[string]float64, len(c.Manifest.Parameters)), used: map[string]bool{}, schema: map[string]defs.Param{}}
+	p := &Params{Values: make(map[string]float64, len(c.Manifest.Parameters)), used: map[string]bool{}, schema: map[string]defs.Param{}}
 	for k, v := range c.Manifest.Parameters {
-		p.values[k] = v
+		p.Values[k] = v
 	}
 	return p
 }
@@ -67,12 +68,12 @@ func (p *Params) Declared() defs.Schema {
 }
 
 // Validate checks the supplied values against a schema (unknown names, bounds, integrality, booleans).
-func (p *Params) Validate(schema defs.Schema) error { return schema.Validate(p.values) }
+func (p *Params) Validate(schema defs.Schema) error { return schema.Validate(p.Values) }
 
 func (p *Params) read(name, typ string, def float64) float64 {
 	p.declare(name, typ, def)
 	p.used[name] = true
-	v, ok := p.values[name]
+	v, ok := p.Values[name]
 	if !ok {
 		return def
 	}
@@ -123,7 +124,7 @@ func (p *Params) Err() error {
 // `window` and `k` are consumed by the loader itself and are not reported.
 func (p *Params) Unused() []string {
 	var out []string
-	for name := range p.values {
+	for name := range p.Values {
 		if !p.used[name] && name != "window" && name != "k" {
 			out = append(out, name)
 		}

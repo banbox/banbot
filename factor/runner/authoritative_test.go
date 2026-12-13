@@ -6,14 +6,16 @@ import (
 
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
-	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/backtest"
+	fcore "github.com/banbox/banbot/factor/core"
+	fportfolio "github.com/banbox/banbot/factor/portfolio"
 	"github.com/banbox/banbot/factor/research"
+	fstore "github.com/banbox/banbot/factor/store"
 	"github.com/banbox/banbot/orm"
 )
 
 func TestAuthoritativeFundingUsesActualCashAndStableIdentity(t *testing.T) {
-	c := paperConfig(t, archiveConfig(t, false))
+	c := paperConfig(t, ArchiveConfig(t, false))
 	sink, done, err := NewPaperSink(context.Background(), c)
 	if err != nil {
 		t.Fatal(err)
@@ -21,7 +23,7 @@ func TestAuthoritativeFundingUsesActualCashAndStableIdentity(t *testing.T) {
 	defer done()
 	sink.AuthoritativeFunding = true
 	ctx := context.Background()
-	r := factor.VersionRecord{Series: orm.DataSeries{Sid: 1, Values: map[string]any{"settlement_id": "venue-funding-1", "mark": "100", "rate": "0.001", "account_amount": "1.23456789"}}, EventTime: 10, AvailableAt: 11, IngestedAt: 12}
+	r := fstore.VersionRecord{Series: orm.DataSeries{Sid: 1, Values: map[string]any{"settlement_id": "venue-funding-1", "mark": "100", "rate": "0.001", "account_amount": "1.23456789"}}, EventTime: 10, AvailableAt: 11, IngestedAt: 12}
 	if err := sink.ObserveFundingRecord(ctx, r, 12); err != nil {
 		t.Fatal(err)
 	}
@@ -49,10 +51,10 @@ func TestAuthoritativeFundingUsesActualCashAndStableIdentity(t *testing.T) {
 }
 
 func TestLiveFundingSourceAlsoFeedsFactorFields(t *testing.T) {
-	c := paperConfig(t, archiveConfig(t, false))
+	c := paperConfig(t, ArchiveConfig(t, false))
 	c.FundingSource = "funding"
 	c.Manifest.Costs.FundingPolicy = "required-stream"
-	plan, err := factor.New().Add("signal", factor.Field("funding", "signal", "event")).Compile()
+	plan, err := fcore.New().Add("signal", fcore.Field("funding", "signal", "event")).Compile()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,23 +66,23 @@ func TestLiveFundingSourceAlsoFeedsFactorFields(t *testing.T) {
 	}
 	defer done()
 	sink.AuthoritativeFunding = true
-	live, err := NewLive(c, sink, func() int64 { return 12 }, nil)
+	live, err := NewLive(context.Background(), c, sink, func() int64 { return 12 }, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer live.Stop()
-	r := factor.VersionRecord{Series: orm.DataSeries{Source: "funding", TimeFrame: "event", Sid: 1, TimeMS: 10, EndMS: 10, Values: map[string]any{"settlement_id": "factor-funding", "mark": "100", "rate": "0.001", "account_amount": "0", "signal": 42.0}}, EventTime: 10, AvailableAt: 11, IngestedAt: 12, Revision: 1, SourceVersion: "v1"}
+	r := fstore.VersionRecord{Series: orm.DataSeries{Source: "funding", TimeFrame: "event", Sid: 1, TimeMS: 10, EndMS: 10, Values: map[string]any{"settlement_id": "factor-funding", "mark": "100", "rate": "0.001", "account_amount": "0", "signal": 42.0}}, EventTime: 10, AvailableAt: 11, IngestedAt: 12, Revision: 1, SourceVersion: "v1"}
 	if err = live.Observe(context.Background(), r); err != nil {
 		t.Fatal(err)
 	}
-	row, ok := live.rows[factor.StreamKey{SID: 1, Source: "funding", TimeFrame: "event"}]
+	row, ok := live.rows[fcore.StreamKey{SID: 1, Source: "funding", TimeFrame: "event"}]
 	if !ok || row.Series.Values["signal"] != 42.0 {
 		t.Fatal("settlement callback swallowed factor fields")
 	}
 }
 
 func TestAccountSinkFetchedQuoteUsesCompletionClockAndMidpointSizing(t *testing.T) {
-	c := paperConfig(t, archiveConfig(t, false))
+	c := paperConfig(t, ArchiveConfig(t, false))
 	sink, done, err := NewPaperSink(context.Background(), c)
 	if err != nil {
 		t.Fatal(err)
@@ -97,7 +99,7 @@ func TestAccountSinkFetchedQuoteUsesCompletionClockAndMidpointSizing(t *testing.
 	if err = sink.ObserveQuote(ctx, 1, quotes[1], 12); err != nil {
 		t.Fatal(err)
 	}
-	p, err := factor.NewTargetPortfolio(factor.PortfolioSpec{StrategyID: c.StrategyID, AccountID: c.AccountID, DecisionTime: 10, ExecutableAt: 11, ExpireAt: 100, PlanSequence: 1, SnapshotID: "s", PlanHash: "p", FactorPlanHash: "f", UniverseVersion: "u", Budget: factor.FrozenBudget{Version: "b", Currency: "USD", NAV: 10000}, Mode: factor.Patch}, map[int32]float64{1: .5})
+	p, err := fportfolio.NewTargetPortfolio(fportfolio.PortfolioSpec{StrategyID: c.StrategyID, AccountID: c.AccountID, DecisionTime: 10, ExecutableAt: 11, ExpireAt: 100, PlanSequence: 1, SnapshotID: "s", PlanHash: "p", FactorPlanHash: "f", UniverseVersion: "u", Budget: fportfolio.FrozenBudget{Version: "b", Currency: "USD", NAV: 10000}, Mode: fportfolio.Patch}, map[int32]float64{1: .5})
 	if err != nil {
 		t.Fatal(err)
 	}

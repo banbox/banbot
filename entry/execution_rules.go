@@ -8,6 +8,7 @@ import (
 	venuepkg "github.com/banbox/banbot/execution/venue"
 	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/orm"
+	ormCatalog "github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/rule"
 	"github.com/banbox/banbot/rule/profile"
 	"github.com/banbox/banexg"
@@ -15,14 +16,14 @@ import (
 
 // banexgRules is how this composition root turns venue market metadata into execution instruments: the
 // embedded rule profiles, the profile named by the instrument's asset class and currency
-// (orm.DefaultRuleProfile). The trading calendar id is left to the caller.
+// (ormCatalog.DefaultRuleProfile). The trading calendar id is left to the caller.
 func banexgRules(venue string, market *banexg.Market) venuepkg.BanexgRules {
 	return venuepkg.BanexgRules{Venue: venue, Resolve: func(spec *rule.Spec) (*rule.RuleSet, error) {
-		resolver, err := orm.EmbeddedRuleResolver()
+		resolver, err := ormCatalog.EmbeddedRuleResolver()
 		if err != nil {
 			return nil, err
 		}
-		profile := orm.DefaultRuleProfile(&orm.Instrument{Symbol: spec.Symbol, Scope: spec.Scope, Asset: spec.Asset, Quote: spec.Quote, Settle: spec.Settle})
+		profile := ormCatalog.DefaultRuleProfile(&orm.Instrument{Symbol: spec.Symbol, Scope: spec.Scope, Asset: spec.Asset, Quote: spec.Quote, Settle: spec.Settle})
 		if profile == "" {
 			return nil, fmt.Errorf("execution: no rule profile is known for %s (asset %q)", spec.Symbol, spec.Asset)
 		}
@@ -35,13 +36,13 @@ func banexgRules(venue string, market *banexg.Market) venuepkg.BanexgRules {
 // the default of its asset class. override is the layer above everything else (marketRuleOverride).
 func profileRules(venue, profile, calendar string, override *rule.Patch) venuepkg.BanexgRules {
 	return venuepkg.BanexgRules{Venue: venue, Calendar: calendar, Override: override, Resolve: func(spec *rule.Spec) (*rule.RuleSet, error) {
-		resolver, err := orm.EmbeddedRuleResolver()
+		resolver, err := ormCatalog.EmbeddedRuleResolver()
 		if err != nil {
 			return nil, err
 		}
 		name := profile
 		if name == "" || !config.IsRuleProfile(name) {
-			name = orm.DefaultRuleProfile(&orm.Instrument{Symbol: spec.Symbol, Scope: spec.Scope, Asset: spec.Asset, Quote: spec.Quote, Settle: spec.Settle})
+			name = ormCatalog.DefaultRuleProfile(&orm.Instrument{Symbol: spec.Symbol, Scope: spec.Scope, Asset: spec.Asset, Quote: spec.Quote, Settle: spec.Settle})
 		}
 		if name == "" {
 			return nil, fmt.Errorf("execution: no rule profile is known for %s (asset %q)", spec.Symbol, spec.Asset)
@@ -64,7 +65,7 @@ func marketRules(venue string, market *exgmarket.MarketCtx, ins *orm.Instrument)
 }
 
 // marketRuleOverride is the rule patch an instrument gets on top of its profile and the venue facts, in the
-// precedence of the catalog (orm.Catalog.RuleSet): the market's class patch, the instrument's stored
+// precedence of the catalog (ormCatalog.Catalog.RuleSet): the market's class patch, the instrument's stored
 // rule_overrides, then the market's patch for the symbol. nil = none. A stored patch that does not parse is
 // ignored here: the catalog reports it when it resolves the instrument.
 func marketRuleOverride(market *exgmarket.MarketCtx, ins *orm.Instrument) *rule.Patch {

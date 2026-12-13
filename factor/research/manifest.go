@@ -5,13 +5,15 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"github.com/banbox/banbot/stats"
 	"io"
 	"maps"
 	"slices"
 	"sort"
 
-	"github.com/banbox/banbot/factor"
+	fcore "github.com/banbox/banbot/factor/core"
+	finputs "github.com/banbox/banbot/factor/inputs"
+	fportfolio "github.com/banbox/banbot/factor/portfolio"
+	"github.com/banbox/banbot/stats"
 )
 
 type PortfolioDefinition struct {
@@ -24,15 +26,15 @@ type PortfolioDefinition struct {
 	UnfilledSlotPolicy          string   `json:",omitempty"`
 	AssetCap                    float64  `json:",omitempty"`
 	DriftThreshold              float64  `json:",omitempty"`
-	Mode                        factor.PortfolioMode
-	Policy                      string                        `json:",omitempty"`
-	PolicyParams                json.RawMessage               `json:",omitempty"`
-	Rebalance                   *factor.RebalanceConfig       `json:",omitempty"`
-	Selection                   *factor.SelectionConfig       `json:",omitempty"`
-	Holding                     *factor.HoldingConfig         `json:",omitempty"`
-	Transition                  *factor.TransitionConfig      `json:",omitempty"`
-	Allocation                  *factor.AllocationConfig      `json:",omitempty"`
-	Universe                    *factor.RollingUniverseConfig `json:",omitempty"`
+	Mode                        fportfolio.PortfolioMode
+	Policy                      string                         `json:",omitempty"`
+	PolicyParams                json.RawMessage                `json:",omitempty"`
+	Rebalance                   *fportfolio.RebalanceConfig    `json:",omitempty"`
+	Selection                   *fportfolio.SelectionConfig    `json:",omitempty"`
+	Holding                     *fportfolio.HoldingConfig      `json:",omitempty"`
+	Transition                  *fportfolio.TransitionConfig   `json:",omitempty"`
+	Allocation                  *fportfolio.AllocationConfig   `json:",omitempty"`
+	Universe                    *finputs.RollingUniverseConfig `json:",omitempty"`
 }
 type CostSpec struct {
 	FeeRate, SlippageRate float64
@@ -62,7 +64,7 @@ type ManifestSpec struct {
 type Manifest struct {
 	spec             ManifestSpec
 	id, strategyHash string
-	diagnostics      []factor.Diagnostic
+	diagnostics      []fportfolio.Diagnostic
 }
 
 // CloneManifestSpec copies owned containers without validation or normalization.
@@ -145,23 +147,23 @@ func BuildManifest(spec ManifestSpec) (*Manifest, error) {
 	}
 	m := &Manifest{spec: spec, id: id, strategyHash: sh}
 	if spec.StaticUniverse {
-		m.diagnostics = append(m.diagnostics, factor.Diagnostic{Code: "static-universe", Detail: "static membership may contain survivorship bias"})
+		m.diagnostics = append(m.diagnostics, fportfolio.Diagnostic{Code: "static-universe", Detail: "static membership may contain survivorship bias"})
 	}
 	for _, label := range spec.Labels {
 		if label.Overlapping {
-			m.diagnostics = append(m.diagnostics, factor.Diagnostic{Code: "overlapping-labels", Detail: label.Name + ": ICIR is descriptive; no independent-sample significance claim"})
+			m.diagnostics = append(m.diagnostics, fportfolio.Diagnostic{Code: "overlapping-labels", Detail: label.Name + ": ICIR is descriptive; no independent-sample significance claim"})
 		}
 	}
 	return m, nil
 }
-func (m *Manifest) ID() string                       { return m.id }
-func (m *Manifest) StrategyHash() string             { return m.strategyHash }
-func (m *Manifest) Spec() ManifestSpec               { return CloneManifestSpec(m.spec) }
-func (m *Manifest) Diagnostics() []factor.Diagnostic { return slices.Clone(m.diagnostics) }
+func (m *Manifest) ID() string                           { return m.id }
+func (m *Manifest) StrategyHash() string                 { return m.strategyHash }
+func (m *Manifest) Spec() ManifestSpec                   { return CloneManifestSpec(m.spec) }
+func (m *Manifest) Diagnostics() []fportfolio.Diagnostic { return slices.Clone(m.diagnostics) }
 
 // WritePanel emits one deterministic JSON row per selected scalar. Invalid
 // numbers encode as null plus validity, retaining missing/NULL distinctions.
-func WritePanel(w io.Writer, frame factor.Frame, columns []string, sids []int32) error {
+func WritePanel(w io.Writer, frame fcore.Frame, columns []string, sids []int32) error {
 	columns = slices.Clone(columns)
 	sort.Strings(columns)
 	columns = slices.Compact(columns)
@@ -170,7 +172,7 @@ func WritePanel(w io.Writer, frame factor.Frame, columns []string, sids []int32)
 		for _, name := range columns {
 			n, exists := frame.Values[name][sid]
 			if !exists {
-				n.Validity = factor.Missing
+				n.Validity = fcore.Missing
 			}
 			var value *float64
 			if valid(n) {
@@ -183,7 +185,7 @@ func WritePanel(w io.Writer, frame factor.Frame, columns []string, sids []int32)
 				SID          int32
 				Column       string
 				Value        *float64
-				Validity     factor.Validity
+				Validity     fcore.Validity
 			}{frame.SnapshotID, frame.DecisionTime, sid, name, value, n.Validity}
 			if err := encoder.Encode(row); err != nil {
 				return err

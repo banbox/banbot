@@ -9,7 +9,6 @@ import (
 	"github.com/banbox/banbot/execution/ledger"
 )
 
-
 func TestPendingRestingLifetimeUsesSourceExpiryNotQuoteTTL(t *testing.T) {
 	for _, memory := range []bool{false, true} {
 		backend := "SQLite"

@@ -3,9 +3,10 @@ package opt
 import (
 	"errors"
 	"fmt"
-	"github.com/banbox/banbot/internal/registry"
 	"maps"
 	"slices"
+
+	"github.com/banbox/banbot/internal/registry"
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/cliui"
@@ -14,9 +15,12 @@ import (
 	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/fsx"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/download"
 	"github.com/banbox/banbot/orm/ormo"
+	"github.com/banbox/banbot/orm/storage"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
+
 	utils2 "github.com/banbox/banexg/utils"
 	"github.com/spf13/cobra"
 	"go.uber.org/zap"
@@ -255,7 +259,7 @@ func btFactorsWithReportDeps(options *btFactorsOptions, deps *ReportDeps) error 
 				pBar.Add(int(add))
 			}
 		}
-		options := orm.NewKlineRuntimeOptions(deps.Core, cfg, deps.reportNowMS(), deps.Storage)
+		options := storage.NewKlineRuntimeOptions(deps.Core, cfg, deps.reportNowMS(), deps.Storage)
 		// every instrument is downloaded from the data venue of its own market
 		venues := make(map[string]banexg.BanExchange)
 		venueItems := make(map[string]map[int32]*orm.Instrument)
@@ -271,7 +275,7 @@ func btFactorsWithReportDeps(options *btFactorsOptions, deps *ReportDeps) error 
 			venueItems[id][sid] = exs
 		}
 		for _, id := range slices.Sorted(maps.Keys(venues)) {
-			err = orm.BulkDownOHLCVWithOptions(venues[id], venueItems[id], tf, startMs, endMS, 0, progress, options)
+			err = download.BulkDownOHLCVWithOptions(venues[id], venueItems[id], tf, startMs, endMS, 0, progress, options)
 			if err != nil {
 				return err
 			}

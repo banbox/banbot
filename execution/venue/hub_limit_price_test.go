@@ -10,16 +10,14 @@ import (
 
 	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/dnum"
-	"github.com/banbox/banbot/execution/ledger"
 	hubpkg "github.com/banbox/banbot/execution/hub"
+	"github.com/banbox/banbot/execution/ledger"
 )
-
 
 type hubLimitProvider struct {
 	*PaperAdapter
 	calls atomic.Int32
 }
-
 
 func (p *hubLimitProvider) DefaultLimitPrice(ctx context.Context, id string, side ledger.OrderSide, seconds int) (float64, error) {
 	p.calls.Add(1)
@@ -31,7 +29,6 @@ func (p *hubLimitProvider) DefaultLimitPrice(ctx context.Context, id string, sid
 	}
 	return 123, nil
 }
-
 
 func TestHubDefaultLimitPriceUsesAdapterLiquidityProvider(t *testing.T) {
 	request := hubTestRegistration()
@@ -67,7 +64,6 @@ func TestHubDefaultLimitPriceUsesAdapterLiquidityProvider(t *testing.T) {
 		t.Fatalf("owner algorithm not used: %v, %v, %d", price, err, provider.calls.Load())
 	}
 }
-
 
 func TestHubDefaultLimitPriceRPCUsesOwnerQuoteAndRejectsStale(t *testing.T) {
 	var closed atomic.Int32

@@ -11,6 +11,7 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
+	ormDownload "github.com/banbox/banbot/orm/download"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
@@ -96,7 +97,7 @@ func (f *VolumePairFilter) Produce(deps *FilterContext, timeMS int64) (*Producti
 		return nil, errs.NewMsg(core.ErrExgNotInit, "runtime exchange is required for volume pair producer")
 	}
 	pairs := volumeMarketSymbols(deps, exchange, cfg)
-	if err := orm.EnsureCurSymbolsWithRuntimeConfig(state, exchange, pairs, cfg, deps.DataDir(), deps.Core); err != nil {
+	if err := ormDownload.EnsureCurSymbolsWithRuntimeConfig(state, exchange, pairs, cfg, deps.DataDir(), deps.Core); err != nil {
 		return nil, err
 	}
 	ranked, err := f.filter(deps, pairs, timeMS)
@@ -212,7 +213,7 @@ func filterByMinCostWithRuntime(exchange banexg.BanExchange, symbols []*SymbolVo
 		accCost = stakeAmount(cfg, "default", nil)
 	}
 	for _, item := range symbols {
-		mar, err := orm.LookupVenueMarket(exchange, item.Symbol)
+		mar, err := ormDownload.LookupVenueMarket(exchange, item.Symbol)
 		if err != nil {
 			if showLog {
 				log.Warn("no market found", zap.String("symbol", item.Symbol))

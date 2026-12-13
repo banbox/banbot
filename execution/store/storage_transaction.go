@@ -6,7 +6,6 @@ import (
 	"errors"
 )
 
-
 // storeTxn is the commit boundary of execution records: the typed repository of one transaction plus the
 // Book posting session of the event in progress. SQLite and memory own their commit mechanics (Store.commit).
 type StoreTxn struct {
@@ -14,7 +13,6 @@ type StoreTxn struct {
 	ctx  context.Context
 	bk   bookSession
 }
-
 
 // readRecord retains the serialized, allocation-consistent view used by Order
 // without adding a SQLite transaction to this previously direct read path.
@@ -44,7 +42,6 @@ func (s *Store) ReadRecord(ctx context.Context, fn func(*StoreTxn) error) error 
 	}
 	return ctx.Err()
 }
-
 
 func (s *Store) Commit(ctx context.Context, fn func(*StoreTxn) error) error {
 	if scope, ok := ctx.Value(StoreTxContextKey{}).(ScopedStoreTx); ok {
@@ -93,7 +90,6 @@ func (s *Store) Commit(ctx context.Context, fn func(*StoreTxn) error) error {
 	s.Memory.evictHistory()
 	return nil
 }
-
 
 // canceledRead reports caller cancellation as such. database/sql closes the
 // rows of a transaction as soon as the transaction context is cancelled, so a

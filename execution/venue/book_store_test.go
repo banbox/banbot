@@ -10,10 +10,9 @@ import (
 	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
-	"github.com/banbox/banbot/rule"
 	storepkg "github.com/banbox/banbot/execution/store"
+	"github.com/banbox/banbot/rule"
 )
-
 
 type ruleAccount struct {
 	t      *testing.T
@@ -25,14 +24,12 @@ type ruleAccount struct {
 	plans  int
 }
 
-
 // ruleService is a shared paper account in CNY trading rule-bound instruments: strategies a and b hold
 // 500,000 each.
 func ruleService(t *testing.T, memory bool, instruments ...ledger.Instrument) *ruleAccount {
 	t.Helper()
 	return ruleServiceIn(t, memory, "CNY", nil, instruments...)
 }
-
 
 // ruleServiceIn is ruleService for an account whose settlement domain (base currency) is domain; fx values
 // instruments settled in another currency.
@@ -83,12 +80,10 @@ func ruleServiceIn(t *testing.T, memory bool, domain string, fx ledger.FXRates, 
 	return a
 }
 
-
 func (a *ruleAccount) quote(id string, at int64) ledger.VisibleQuote {
 	p := bd(a.price[id])
 	return ledger.VisibleQuote{Bid: p, Ask: p, AtMS: at, ReceivedMS: at, ValidUntilMS: 1 << 50, Bar: at}
 }
-
 
 // target moves strategy's lot of inst to steps at price and returns the venue orders it sent.
 func (a *ruleAccount) target(strategy ledger.StrategyID, inst ledger.Instrument, steps int64, price string) ([]ledger.OrderIntent, error) {
@@ -119,7 +114,6 @@ func (a *ruleAccount) target(strategy ledger.StrategyID, inst ledger.Instrument,
 	return orders, nil
 }
 
-
 // event applies a ledger event to the account and its simulated venue together.
 func (a *ruleAccount) event(ev ledger.BookEvent) {
 	a.t.Helper()
@@ -128,14 +122,12 @@ func (a *ruleAccount) event(ev ledger.BookEvent) {
 	}
 }
 
-
 func (a *ruleAccount) view(fn func(*ledger.Book)) {
 	a.t.Helper()
 	if err := a.store.BookView(context.Background(), func(b *ledger.Book) error { fn(b); return nil }); err != nil {
 		a.t.Fatal(err)
 	}
 }
-
 
 // settled checks the invariant that ties the two ledgers together: the Book's cash in the settlement domain
 // (available + unsettled) is the account cash the strategy ledger and the venue reconcile to.
@@ -153,7 +145,6 @@ func (a *ruleAccount) settled(want string) {
 	}
 }
 
-
 func eachBackend(t *testing.T, run func(t *testing.T, memory bool)) {
 	for _, memory := range []bool{false, true} {
 		name := "SQLite"
@@ -163,7 +154,6 @@ func eachBackend(t *testing.T, run func(t *testing.T, memory bool)) {
 		t.Run(name, func(t *testing.T) { run(t, memory) })
 	}
 }
-
 
 // An A-share through the whole account path on both backends: rule-set admission, rule fees itemised per
 // fill, the T+1 sell lock, T+1 cash, explicit day rolls, idempotent settlement events.
@@ -267,7 +257,6 @@ func TestStoreAShareThroughSharedAccount(t *testing.T) {
 	})
 }
 
-
 // China futures through the account path: venue orders carry open / close-yesterday / close-today, a daily
 // mark is realised per strategy lot, the night session's opens are today's bucket of the next trading day.
 func TestStoreChinaFuturesOffsetsAndDailyMark(t *testing.T) {
@@ -316,7 +305,6 @@ func TestStoreChinaFuturesOffsetsAndDailyMark(t *testing.T) {
 		wantDec(t, "strategy fees", totals.Fees, "95.13")
 	})
 }
-
 
 // The stored Book survives closing and reopening the SQLite store; rule sets are re-bound by identity and a
 // rule-derived descriptor without its rules is refused.

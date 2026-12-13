@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/banbox/banbot/strat/engine"
+
 	"github.com/banbox/banbot/biz"
 	accountpkg "github.com/banbox/banbot/biz/account"
 	"github.com/banbox/banbot/biz/orders"
@@ -14,6 +16,7 @@ import (
 	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
+	ormCatalog "github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/strat"
@@ -36,7 +39,7 @@ func venueForTest(id string, symbols ...string) banexg.BanExchange {
 
 // twoMarketRuntimeForTest builds two markets on two venues: market "a" (venue-a, AAA/USDT, traded by acc-a) and
 // market "b" (venue-b, BBB/USDT, traded by acc-b unless it is data-only), with a catalog bound to them.
-func twoMarketRuntimeForTest(t *testing.T, brokerB bool) (*exgmarket.Markets, *orm.Catalog) {
+func twoMarketRuntimeForTest(t *testing.T, brokerB bool) (*exgmarket.Markets, *ormCatalog.Catalog) {
 	t.Helper()
 	venueA, venueB := venueForTest("venue-a", "AAA/USDT"), venueForTest("venue-b", "BBB/USDT")
 	markets := &exgmarket.Markets{}
@@ -46,7 +49,7 @@ func twoMarketRuntimeForTest(t *testing.T, brokerB bool) (*exgmarket.Markets, *o
 	} else {
 		markets.AddMarket(&exgmarket.MarketCtx{Label: "b", Type: banexg.MarketSpot}, venueB, nil)
 	}
-	symbols := orm.NewCatalog()
+	symbols := ormCatalog.NewCatalog()
 	if err := symbols.SetInstruments([]*orm.Instrument{
 		{ID: 1, Scope: "venue-a", Kind: orm.KindSpot, Symbol: "AAA/USDT", Base: "AAA", Quote: "USDT"},
 		{ID: 2, Scope: "venue-b", Kind: orm.KindSpot, Symbol: "BBB/USDT", Base: "BBB", Quote: "USDT"},
@@ -80,7 +83,7 @@ func TestStratJobsArePerMarketAndAccount(t *testing.T) {
 	accounts := func() map[string]*config.AccountConfig {
 		return map[string]*config.AccountConfig{"acc-a": {Venue: "venue-a"}, "acc-b": {Venue: "venue-b"}}
 	}
-	load := func(t *testing.T, policyMarkets []string) *strat.State {
+	load := func(t *testing.T, policyMarkets []string) *engine.State {
 		t.Helper()
 		markets, symbols := twoMarketRuntimeForTest(t, true)
 		coreState, _ := core.NewState(nil)
@@ -91,7 +94,7 @@ func TestStratJobsArePerMarketAndAccount(t *testing.T) {
 			Accounts:      accounts(),
 			Policies:      []*config.RunPolicyConfig{{Name: stratKey, Markets: policyMarkets}},
 		}, t.TempDir(), "")
-		state := strat.NewStateWithEnv(&rtenv.Env{Core: coreState, Clock: btime.NewClockState(true, nil), Config: cfg, Symbols: symbols, Markets: markets})
+		state := engine.NewStateWithEnv(&rtenv.Env{Core: coreState, Clock: btime.NewClockState(true, nil), Config: cfg, Symbols: symbols, Markets: markets})
 		state.BindRuntimeAccounts(rtenv.NewAccountBook(accounts()))
 		var instruments []*orm.Instrument
 		for _, pair := range pairs {
@@ -106,7 +109,7 @@ func TestStratJobsArePerMarketAndAccount(t *testing.T) {
 		}
 		return state
 	}
-	has := func(state *strat.State, account, pair string) bool {
+	has := func(state *engine.State, account, pair string) bool {
 		return state.LookupJob(account, strat.EnvKey{Sid: sids[pair], TF: "1h"}, stratKey) != nil
 	}
 
@@ -252,7 +255,7 @@ func TestSameSymbolInTwoMarketsKeepsStateApart(t *testing.T) {
 	accounts := map[string]*config.AccountConfig{"acc-a": {Venue: "venue-a"}, "acc-b": {Venue: "venue-b"}}
 	markets.AddMarket(&exgmarket.MarketCtx{Label: "a", Type: banexg.MarketSpot, Accounts: []string{"acc-a"}}, venueA, venueA)
 	markets.AddMarket(&exgmarket.MarketCtx{Label: "b", Type: banexg.MarketSpot, Accounts: []string{"acc-b"}}, venueB, venueB)
-	symbols := orm.NewCatalog()
+	symbols := ormCatalog.NewCatalog()
 	insA := &orm.Instrument{ID: 1, Scope: "venue-a", Kind: orm.KindSpot, Symbol: symbol, Base: "AAA", Quote: "USDT"}
 	insB := &orm.Instrument{ID: 2, Scope: "venue-b", Kind: orm.KindSpot, Symbol: symbol, Base: "AAA", Quote: "USDT"}
 	if err := symbols.SetInstruments([]*orm.Instrument{insA, insB}); err != nil {
@@ -275,7 +278,7 @@ func TestSameSymbolInTwoMarketsKeepsStateApart(t *testing.T) {
 		RunTimeframes: []string{"1h"}, Pairs: []string{"a@" + symbol, "b@" + symbol}, Accounts: accounts,
 		Policies: []*config.RunPolicyConfig{{Name: stratKey}},
 	}, t.TempDir(), "")
-	state := strat.NewStateWithEnv(&rtenv.Env{Core: coreState, Clock: btime.NewClockState(true, nil), Config: cfg, Symbols: symbols, Markets: markets})
+	state := engine.NewStateWithEnv(&rtenv.Env{Core: coreState, Clock: btime.NewClockState(true, nil), Config: cfg, Symbols: symbols, Markets: markets})
 	state.BindRuntimeAccounts(rtenv.NewAccountBook(accounts))
 	scores := map[int32]map[string]float64{insA.ID: {"1h": 1}, insB.ID: {"1h": 1}}
 	if _, _, err := state.LoadJobs([]*orm.Instrument{insA, insB}, scores, ormo.NewOrderState()); err != nil {

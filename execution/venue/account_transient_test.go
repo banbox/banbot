@@ -15,7 +15,6 @@ import (
 	"github.com/banbox/banexg/errs"
 )
 
-
 func TestTransientAccountReadErrorTable(t *testing.T) {
 	codes := map[string]int{
 		"NetFail": errs.CodeNetFail, "Timeout": errs.CodeTimeout, "SystemBusy": errs.CodeSystemBusy,
@@ -59,7 +58,6 @@ func TestTransientAccountReadErrorTable(t *testing.T) {
 	}
 }
 
-
 // reportFake wraps the paper venue with a controllable private report stream,
 // snapshot and funding recovery.
 type reportFake struct {
@@ -74,7 +72,6 @@ type reportFake struct {
 	snapCalls    int
 	onRecover    func(context.Context, *account.SharedAccountBorrow) error
 }
-
 
 func (a *reportFake) Reports(ctx context.Context) (<-chan account.BanexgStreamReport, error) {
 	go func() { <-ctx.Done(); close(a.reports) }()
@@ -114,7 +111,6 @@ func (a *reportFake) counts() (recover, snap int) {
 	return a.recoverCalls, a.snapCalls
 }
 
-
 type reportRig struct {
 	t         *testing.T
 	b         *account.SharedAccountBorrow
@@ -122,7 +118,6 @@ type reportRig struct {
 	committed chan struct{}
 	errs      <-chan error
 }
-
 
 func newReportRig(t *testing.T, timing ...account.ExecutionTiming) *reportRig {
 	t.Helper()
@@ -152,7 +147,6 @@ func newReportRig(t *testing.T, timing ...account.ExecutionTiming) *reportRig {
 	return rig
 }
 
-
 func (r *reportRig) drain() {
 	for {
 		select {
@@ -162,7 +156,6 @@ func (r *reportRig) drain() {
 		}
 	}
 }
-
 
 // wake drives the same reconcile("private-account") closure as a periodic tick.
 func (r *reportRig) wake() {
@@ -178,7 +171,6 @@ func (r *reportRig) wake() {
 	}
 	r.drain()
 }
-
 
 func (r *reportRig) ready() bool {
 	r.b.Service().Mu.Lock()
@@ -215,9 +207,7 @@ func (r *reportRig) assertHealthy(what string) {
 	}
 }
 
-
 var seq int
-
 
 func (r *reportRig) createCommand() account.PendingCommand {
 	seq++
@@ -225,7 +215,6 @@ func (r *reportRig) createCommand() account.PendingCommand {
 	c.Lot = ledger.VirtualLotID(fmt.Sprintf("lot-a-%d", seq))
 	return c
 }
-
 
 func (r *reportRig) wantNotReady() {
 	r.t.Helper()
@@ -250,7 +239,6 @@ func (r *reportRig) wantAccepted() {
 	}
 }
 
-
 func TestReportWorkerTransientFundingFailureDoesNotFreeze(t *testing.T) {
 	rig := newReportRig(t)
 	rig.fake.Set(func() { rig.fake.recoverErr = error(errs.NewMsg(errs.CodeRateLimit, "income rate limited")) })
@@ -271,7 +259,6 @@ func TestReportWorkerTransientFundingFailureDoesNotFreeze(t *testing.T) {
 	rig.assertHealthy("after funding recovered")
 	rig.wantAccepted()
 }
-
 
 func TestReportWorkerTransientSnapshotFailureSkipsTick(t *testing.T) {
 	for name, cause := range map[string]error{
@@ -302,7 +289,6 @@ func TestReportWorkerTransientSnapshotFailureSkipsTick(t *testing.T) {
 	}
 }
 
-
 func TestReportWorkerNonTransientFundingFailureFreezesAndStops(t *testing.T) {
 	rig := newReportRig(t)
 	rig.fake.Set(func() { rig.fake.recoverErr = errors.New("funding payload corrupt") })
@@ -324,7 +310,6 @@ func TestReportWorkerNonTransientFundingFailureFreezesAndStops(t *testing.T) {
 		t.Fatal("failure not reported")
 	}
 }
-
 
 func TestReportWorkerPersistentCashMismatchFreezesAndStops(t *testing.T) {
 	rig := newReportRig(t)
@@ -348,7 +333,6 @@ func TestReportWorkerPersistentCashMismatchFreezesAndStops(t *testing.T) {
 	}
 }
 
-
 func TestReportWorkerSnapshotFailureNonTransientFreezes(t *testing.T) {
 	rig := newReportRig(t)
 	rig.fake.Set(func() { rig.fake.snapErr = errors.New("balance payload corrupt") })
@@ -362,7 +346,6 @@ func TestReportWorkerSnapshotFailureNonTransientFreezes(t *testing.T) {
 		t.Fatal("non-transient snapshot failure did not freeze")
 	}
 }
-
 
 func TestReportWorkerFundingFetchedOnDemandAfterCashChange(t *testing.T) {
 	rig := newReportRig(t)
@@ -406,7 +389,6 @@ func TestReportWorkerFundingFetchedOnDemandAfterCashChange(t *testing.T) {
 	rig.wantAccepted()
 }
 
-
 // Real 5s ticks: the first periodic tick reconciles (one venue snapshot) and
 // fetches funding; later ticks within ReconcileInterval take no venue
 // snapshot and do not refetch funding, and a transient failure never freezes.
@@ -435,7 +417,6 @@ func TestReportWorkerPeriodicTicksFetchFundingAtMostPerInterval(t *testing.T) {
 		t.Fatal("periodic reconcile did not ready the account")
 	}
 }
-
 
 func TestReportWorkerOrderReportCommitsRecoveredFillDespiteTransientReconcileFailure(t *testing.T) {
 	rig := newReportRig(t)

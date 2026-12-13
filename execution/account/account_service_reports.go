@@ -12,21 +12,17 @@ import (
 	"github.com/banbox/banbot/internal/lifecycle"
 )
 
-
 const privateReportJoinTimeout = 15 * time.Second
-
 
 // reconcileRaceAttempts bounds refresh+reconcile runs per tick when the venue
 // state moved between the two steps; reconcileRacePause separates them.
 const ReconcileRaceAttempts = 3
-
 
 // reconcileRaceError excludes the cash mismatch, which settleAndReconcile
 // already retries after an on-demand funding fetch.
 func reconcileRaceError(err error) bool {
 	return errors.Is(err, ErrReconciliationOrderAbsent) || errors.Is(err, store.ErrReconciliationPositionMismatch)
 }
-
 
 // Serialize checkpoint capture and commit under the service's exclusive store
 // lease. Each committed failure advances the durable checkpoint; a later
@@ -43,7 +39,6 @@ func (s *SharedAccount) FreezeFailure(ctx context.Context, reason string, now in
 	_, err = s.AccountStore.ApplyCashEvent(ctx, event)
 	return err
 }
-
 
 // The source must close its report channel after cancellation and join its
 // transport in Adapter.Close. A broken source cannot hold the core Join forever.
@@ -62,7 +57,6 @@ func (s *SharedAccount) reportShutdownFailure(cause error) {
 	default:
 	}
 }
-
 
 func drainReportSource(stream <-chan BanexgStreamReport) error {
 	timer := time.NewTimer(privateReportJoinTimeout)
@@ -84,13 +78,11 @@ func drainReportSource(stream <-chan BanexgStreamReport) error {
 	}
 }
 
-
 func (s *SharedAccount) joinReportSource(stream <-chan BanexgStreamReport) {
 	if err := drainReportSource(stream); err != nil {
 		s.reportShutdownFailure(err)
 	}
 }
-
 
 // StartReports starts exactly one process-owned private account stream. The
 // adapter stream provides identity wake-ups; only authoritative recovery queries
@@ -99,13 +91,11 @@ func (b *SharedAccountBorrow) StartReports() error {
 	return b.StartReportsContext(b.Ctx)
 }
 
-
 // Startup cancellation applies only until registration completes. The accepted
 // stream then belongs to the account service, independently of its borrower.
 func (b *SharedAccountBorrow) StartReportsContext(callerCtx context.Context) error {
 	return b.StartObservedReports(callerCtx, nil)
 }
-
 
 // StartObservedReports starts the private report worker once: check the state of a previous start, open the
 // stream under the owner, then hand it to the worker goroutine (account_report_worker.go).
@@ -123,7 +113,6 @@ func (b *SharedAccountBorrow) StartObservedReports(callerCtx context.Context, jo
 	})
 }
 
-
 // reportWorkerStarted reports a worker that already runs; a worker that stopped leaves the account unready.
 func (s *SharedAccount) reportWorkerStarted() (bool, error) {
 	if s.ReportDone == nil {
@@ -138,14 +127,12 @@ func (s *SharedAccount) reportWorkerStarted() (bool, error) {
 	}
 }
 
-
 // openedReports is an accepted private stream with the context and cancel that own it.
 type openedReports struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 	stream <-chan BanexgStreamReport
 }
-
 
 // openReportStream subscribes to the adapter's private reports under the owner. Startup cancellation (the
 // borrower's or the caller's context) applies only until the subscription completes; the accepted stream then
@@ -206,7 +193,6 @@ func (s *SharedAccount) openReportStream(b *SharedAccountBorrow, callerCtx conte
 	return opened, nil
 }
 
-
 // launchReportWorker records the worker's lifetime on the service and runs it on its own goroutine.
 func (s *SharedAccount) launchReportWorker(opened openedReports, journal *lifecycle.Journal) {
 	s.reportCancel = opened.cancel
@@ -221,7 +207,6 @@ func (s *SharedAccount) launchReportWorker(opened openedReports, journal *lifecy
 	}()
 }
 
-
 func (b *SharedAccountBorrow) ReportErrors() (<-chan error, error) {
 	var result <-chan error
 	err := b.Use(func(s *SharedAccount) error {
@@ -233,7 +218,6 @@ func (b *SharedAccountBorrow) ReportErrors() (<-chan error, error) {
 	})
 	return result, err
 }
-
 
 // SubscribeCommitted projects already committed events outside the owner lock.
 // Runtime callers must wrap callback admission and unregister at Stop.
@@ -270,7 +254,6 @@ func (s *SharedAccount) NotifyCommitted() {
 	}
 }
 
-
 // FreezeFailure records a distinct internally detected failure occurrence, even
 // when a prior occurrence was reconciled at the same clock timestamp. Explicit
 // externally supplied immutable events continue to use Freeze or CashEvent.
@@ -281,7 +264,6 @@ func (b *SharedAccountBorrow) FreezeFailure(reason string, now int64) error {
 	})
 }
 
-
 func (b *SharedAccountBorrow) Freeze(id string, now int64) error {
 	return b.Use(func(s *SharedAccount) error {
 		s.Ready = false
@@ -291,7 +273,6 @@ func (b *SharedAccountBorrow) Freeze(id string, now int64) error {
 		})
 	})
 }
-
 
 // ApplyExternalPosition is the explicit manual/forced trade path. Attribution
 // remains unassigned unless configured takeover proves its opening history;
@@ -314,7 +295,6 @@ func (b *SharedAccountBorrow) ApplyExternalPosition(event store.ExternalPosition
 	}
 	return applied, err
 }
-
 
 // ApplyFunding receives an authoritative signed account settlement. Late
 // delivery is safe only while the affected virtual lots have not changed after

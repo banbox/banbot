@@ -8,14 +8,16 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/banbox/banbot/factor"
+	fcore "github.com/banbox/banbot/factor/core"
+	finput "github.com/banbox/banbot/factor/input"
 	"github.com/banbox/banbot/factor/research"
+	fstore "github.com/banbox/banbot/factor/store"
 	"github.com/banbox/banbot/orm"
 )
 
-func archiveVisibilityFixture(t *testing.T, reception bool) (HistoricalInput, *factor.VersionStore) {
+func archiveVisibilityFixture(t *testing.T, reception bool) (finput.HistoricalInput, *fstore.VersionStore) {
 	t.Helper()
-	store, err := factor.NewVersionStore(20)
+	store, err := fstore.NewVersionStore(20)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -30,7 +32,7 @@ func archiveVisibilityFixture(t *testing.T, reception bool) (HistoricalInput, *f
 		{10, 30, 31, 2, "event"}, {20, 32, 33, 2, "event"},
 		{50, 14, 15, 1, "event"}, {20, 22, 23, 1, "1h"},
 	} {
-		row := factor.VersionRecord{Series: orm.DataSeries{
+		row := fstore.VersionRecord{Series: orm.DataSeries{
 			Source: "series", Sid: 1, TimeFrame: item.timeframe,
 			TimeMS: item.event, EndMS: item.event, Closed: true,
 			Values: map[string]any{"integer": int64(9007199254740993), "null": nil, "nested": map[string]any{"flag": true}, "revision": item.revision},
@@ -43,11 +45,11 @@ func archiveVisibilityFixture(t *testing.T, reception bool) (HistoricalInput, *f
 	if _, err = store.Export(path); err != nil {
 		t.Fatal(err)
 	}
-	c := Config{MaxRecords: 20, ObserveBatch: func(context.Context, HistoricalBatch) error { return nil }}
+	c := Config{MaxRecords: 20, ObserveBatch: func(context.Context, finput.HistoricalBatch) error { return nil }}
 	if reception {
 		c.Snapshot.ReplayTime = 1
 	}
-	input, err := openArchiveInput(context.Background(), c, Chunk{Path: path, From: 1, To: 100})
+	input, err := finput.OpenArchiveInput(context.Background(), c.InputRules(), finput.Chunk{Path: path, From: 1, To: 100})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,14 +90,14 @@ func TestArchiveVisibilityMatchesFrozenRawHistoryAtEveryCutoff(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				spec := factor.SnapshotSpec{GridTime: grid, DecisionTime: now, ReplayTime: replay,
-					Universe: factor.Universe{Version: "u1", Investable: []int32{1}}, SIDMap: map[int32]string{1: "one"},
+				spec := fcore.SnapshotSpec{GridTime: grid, DecisionTime: now, ReplayTime: replay,
+					Universe: fcore.Universe{Version: "u1", Investable: []int32{1}}, SIDMap: map[int32]string{1: "one"},
 					Schemas: map[string]string{"series": "s1"}, SourceVersions: map[string]string{"series": "v1"}, VisibilityPolicy: "pit"}
-				actual, err := factor.Freeze(spec, got, nil)
+				actual, err := fcore.Freeze(spec, got, nil)
 				if err != nil {
 					t.Fatal(err)
 				}
-				expected, err := factor.Freeze(spec, want, nil)
+				expected, err := fcore.Freeze(spec, want, nil)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -118,7 +120,7 @@ func TestArchiveBatchesKeepEveryRevisionAndIsolateConsumerWrites(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var got []factor.VersionRecord
+	var got []fstore.VersionRecord
 	for {
 		batch, err := input.Next(context.Background())
 		if errors.Is(err, io.EOF) {
@@ -131,7 +133,7 @@ func TestArchiveBatchesKeepEveryRevisionAndIsolateConsumerWrites(t *testing.T) {
 			if batch.AtMS != max(row.EventTime, row.AvailableAt, row.IngestedAt) {
 				t.Fatalf("incorrect visibility timestamp: %+v", row)
 			}
-			clone, err := factor.CloneVersionRecord(row)
+			clone, err := fstore.CloneVersionRecord(row)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -139,7 +141,7 @@ func TestArchiveBatchesKeepEveryRevisionAndIsolateConsumerWrites(t *testing.T) {
 			row.Series.Values["nested"].(map[string]any)["flag"] = false
 		}
 	}
-	sortHistoricalRecords(got)
+	finput.SortHistoricalRecords(got)
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("raw revision stream changed: got %v, want %v", got, want)
 	}
@@ -156,19 +158,19 @@ func TestArchiveBatchesKeepEveryRevisionAndIsolateConsumerWrites(t *testing.T) {
 
 func TestArchiveVisibilityCursorAdvancesOnceAndBoundsDecisionRowsByStreams(t *testing.T) {
 	reader, _ := archiveVisibilityFixture(t, true)
-	input := reader.(*archiveInput)
+	input := reader.(*finput.ArchiveInput)
 	visible, err := input.Visible(context.Background(), 20, 25, 25)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(visible) != 2 || input.visibleIndex != 4 || input.pending.Len() != 1 {
-		t.Fatalf("cursor did not separate publication from event time: rows=%d progressed=%d future=%d", len(visible), input.visibleIndex, input.pending.Len())
+	if len(visible) != 2 || input.VisibleIndex != 4 || input.Pending.Len() != 1 {
+		t.Fatalf("cursor did not separate publication from event time: rows=%d progressed=%d future=%d", len(visible), input.VisibleIndex, input.Pending.Len())
 	}
 	visible, err = input.Visible(context.Background(), 50, 100, 100)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(visible) != 2 || len(input.latest) != 2 || input.visibleIndex != len(input.rows) || input.pending.Len() != 0 {
+	if len(visible) != 2 || len(input.Latest) != 2 || input.VisibleIndex != len(input.Rows) || input.Pending.Len() != 0 {
 		t.Fatal("decision view retained raw history or failed to drain the cursor")
 	}
 	// A historical query uses the immutable raw fallback and never resets the
@@ -176,13 +178,13 @@ func TestArchiveVisibilityCursorAdvancesOnceAndBoundsDecisionRowsByStreams(t *te
 	if _, err = input.Visible(context.Background(), 10, 12, 12); err != nil {
 		t.Fatal(err)
 	}
-	if input.visibleIndex != len(input.rows) || input.grid != 50 || input.now != 100 {
+	if input.VisibleIndex != len(input.Rows) || input.Grid != 50 || input.Now != 100 {
 		t.Fatal("backward query rewound the replay cursor")
 	}
 	if err = input.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if input.rows != nil || input.pending.rows != nil || input.latest != nil || input.batches != nil {
+	if input.Rows != nil || input.Pending.Rows != nil || input.Latest != nil || input.Batches != nil {
 		t.Fatal("closed archive reader retained chunk state")
 	}
 	if _, err = input.Next(context.Background()); err == nil {
@@ -195,15 +197,15 @@ func TestArchiveVisibilityCursorAdvancesOnceAndBoundsDecisionRowsByStreams(t *te
 
 func TestArchiveLatestPreservesBarrierReceptionInPublicationReplay(t *testing.T) {
 	input, store := archiveVisibilityFixture(t, false)
-	spec := factor.SnapshotSpec{GridTime: 20, DecisionTime: 23,
-		Universe: factor.Universe{Version: "u1", Investable: []int32{1}}, SIDMap: map[int32]string{1: "one"},
+	spec := fcore.SnapshotSpec{GridTime: 20, DecisionTime: 23,
+		Universe: fcore.Universe{Version: "u1", Investable: []int32{1}}, SIDMap: map[int32]string{1: "one"},
 		Schemas: map[string]string{"series": "s1"}, SourceVersions: map[string]string{"series": "v1"}, VisibilityPolicy: "publication"}
-	needs := []factor.Requirement{{SID: 1, Source: "series", TimeFrame: "event", EventTime: 20, AsOfLatest: true}}
-	freeze := func(rows []factor.VersionRecord) *factor.Snapshot {
+	needs := []fcore.Requirement{{SID: 1, Source: "series", TimeFrame: "event", EventTime: 20, AsOfLatest: true}}
+	freeze := func(rows []fstore.VersionRecord) *fcore.Snapshot {
 		t.Helper()
-		var barrier factor.RoundBarrier
+		var barrier fcore.RoundBarrier
 		defer func() { barrier.Stop(); barrier.Join() }()
-		token, err := barrier.Begin("plan", spec, needs, 100)
+		token, err := barrier.Begin(context.Background(), "plan", spec, needs, 100)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -236,19 +238,19 @@ func TestArchiveLatestPreservesBarrierReceptionInPublicationReplay(t *testing.T)
 }
 
 func TestArchiveRunAsOfKeepsReceivedOlderEventWhenLatestReceptionIsFuture(t *testing.T) {
-	c := archiveConfig(t, false)
+	c := ArchiveConfig(t, false)
 	c.Mode = Research
 	c.Manifest.Costs.FundingPolicy = "explicit-zero"
 	c.Manifest.Portfolio.K = 1
-	c.Snapshot.Universe = factor.Universe{Version: "delayed", Static: true, Investable: []int32{1, 2}, Reference: []int32{1, 2}, Tradable: []int32{1, 2}, Evaluation: []int32{1, 2}}
+	c.Snapshot.Universe = fcore.Universe{Version: "delayed", Static: true, Investable: []int32{1, 2}, Reference: []int32{1, 2}, Tradable: []int32{1, 2}, Evaluation: []int32{1, 2}}
 	const hour int64 = 3600000
 	var err error
-	c.Plan, err = factor.New().Add("close", factor.AsOfField("kline", "close", "event", "1h", 2*hour)).Compile()
+	c.Plan, err = fcore.New().Add("close", fcore.AsOfField("kline", "close", "event", "1h", 2*hour)).Compile()
 	if err != nil {
 		t.Fatal(err)
 	}
 	c.Combo = research.ComboSpec{Method: research.Fixed, Columns: []string{"close"}, Weights: map[string]float64{"close": 1}}
-	store, err := factor.NewVersionStore(4)
+	store, err := fstore.NewVersionStore(4)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -258,7 +260,7 @@ func TestArchiveRunAsOfKeepsReceivedOlderEventWhenLatestReceptionIsFuture(t *tes
 			if sid == 1 && event == 2*hour {
 				ingested = 100 * hour
 			}
-			row := factor.VersionRecord{Series: orm.DataSeries{Source: "kline", Sid: sid, TimeFrame: "event", TimeMS: event, EndMS: event, Closed: true, Values: map[string]any{"close": float64(sid) * float64(event/hour)}}, EventTime: event, AvailableAt: event, IngestedAt: ingested, Revision: 1, SourceVersion: "v1"}
+			row := fstore.VersionRecord{Series: orm.DataSeries{Source: "kline", Sid: sid, TimeFrame: "event", TimeMS: event, EndMS: event, Closed: true, Values: map[string]any{"close": float64(sid) * float64(event/hour)}}, EventTime: event, AvailableAt: event, IngestedAt: ingested, Revision: 1, SourceVersion: "v1"}
 			if err = store.Put(row); err != nil {
 				t.Fatal(err)
 			}
@@ -268,8 +270,8 @@ func TestArchiveRunAsOfKeepsReceivedOlderEventWhenLatestReceptionIsFuture(t *tes
 	if _, err = store.Export(path); err != nil {
 		t.Fatal(err)
 	}
-	c.Chunks = []Chunk{{Path: path, From: hour, To: 2 * hour}}
-	output := &parityOutput{capture: capture{targets: map[int64]map[int32]float64{}}}
+	c.Chunks = []finput.Chunk{{Path: path, From: hour, To: 2 * hour}}
+	output := &parityOutput{Capture: Capture{Targets: map[int64]map[int32]float64{}}}
 	result, err := Run(context.Background(), c, nil, output)
 	if err != nil {
 		t.Fatal(err)

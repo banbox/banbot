@@ -74,7 +74,7 @@ OnBatchJobs: func(jobs []*strat.StratJob) {
 
 正负权重分别为多空名义敞口/权益。先减或平再增仓，可用 `InverseVolWeights` 生成波动率权重。组合候选从生效配置取得，先核对实际注册的交易 job。顶层 `pairs` 生效时，策略级 `pol.Pairs` 可为空。用缺一腿、两腿到齐和零信号短跑，区分同步门控错误与无交易条件。调仓与多腿成交无原子保证。显式处理缺腿、部分成交、敞口超限、限价撤单和失败补偿。动态品种看 `TradeStrat.UpdatePairs`，纯回测优先用可复现的 PIT universe。
 
-跨截面排名/因子图用 `factor/runner.RegisterDefinition`、`RegisterPortfolioBuilder` 或 `RegisterFactor`。配对与篮子查 `RegisterPairs`、`RegisterRollingPairs`、`RegisterBasketsParams` 和 `banstrats/examples/statarb/`。用 PIT 数据、滚动估计、同步报价与合适的 `weights` / `events` 执行账本。详情见 Banbot `doc/project/07_factor_engine.md` 与 `08_entry_opt_web_rpc.md`。先根据原逻辑选执行路径，再确认相应原始报告能支持审计和 UPI 计算。
+跨截面排名/因子图用 `factor/runner.RegisterDefinition`、`RegisterPortfolioBuilder` 或 `RegisterFactor`。配对与篮子查 `factor/strategies/statarb` 的 `RegisterPairs`、`RegisterRollingPairs`、`RegisterBasketsParams`（首参 `runner.Default()`）和 `banstrats/examples/statarb/`。用 PIT 数据、滚动估计、同步报价与合适的 `weights` / `events` 执行账本。详情见 Banbot `doc/project/07_factor_engine.md` 与 `08_entry_opt_web_rpc.md`。先根据原逻辑选执行路径，再确认相应原始报告能支持审计和 UPI 计算。
 
 v0.9 研究侧的观察入口见 `biz/backtest_signals.go`、`opt/backtest_lifecycle.go` 和 `doc/project/08_entry_opt_web_rpc.md`。信号准入和模拟成交独立记录，可用订单 ID 关联。`StratJob.LastBarEndMS` 提供执行状态观察。回调内持续使用自己的 job 数据和时钟，参考环境与决策输入的时间记录见[因果检查](lookahead.md)。
 

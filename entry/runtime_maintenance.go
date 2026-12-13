@@ -10,6 +10,10 @@ import (
 	"github.com/banbox/banbot/core"
 	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/archive"
+	"github.com/banbox/banbot/orm/catalog"
+	"github.com/banbox/banbot/orm/download"
+	"github.com/banbox/banbot/orm/storage"
 	"github.com/banbox/banexg/errs"
 )
 
@@ -41,9 +45,9 @@ func runExplicitDataExport(args *config.CmdArgs) *errs.Error {
 	if err != nil {
 		return err
 	}
-	options := orm.NewKlineRuntimeOptions(rt.Core, snapshot.View(), rt.Clock.TimeMS(), rt.Storage)
-	return orm.ExportKDataWithDeps(snapshot.ParsePath(configPath), args.OutPath, args.Concur,
-		orm.KDataTransferDeps{Context: rt.Context(), Storage: rt.Storage, Symbols: symbols, Logger: rt.Core.Log(), KlineOptions: &options}, nil)
+	options := storage.NewKlineRuntimeOptions(rt.Core, snapshot.View(), rt.Clock.TimeMS(), rt.Storage)
+	return archive.ExportKDataWithDeps(snapshot.ParsePath(configPath), args.OutPath, args.Concur,
+		archive.KDataTransferDeps{Context: rt.Context(), Storage: rt.Storage, Symbols: symbols, Logger: rt.Core.Log(), KlineOptions: &options}, nil)
 }
 
 func runExplicitDataImport(args *config.CmdArgs) *errs.Error {
@@ -69,17 +73,17 @@ func runExplicitDataImport(args *config.CmdArgs) *errs.Error {
 	if err != nil {
 		return err
 	}
-	options := orm.NewKlineRuntimeOptions(rt.Core, snapshot.View(), rt.Clock.TimeMS(), rt.Storage)
-	return orm.ImportDataWithDeps(args.InPath, args.Concur,
-		orm.KDataTransferDeps{Context: rt.Context(), Storage: rt.Storage, Symbols: symbols, Logger: rt.Core.Log(), KlineOptions: &options}, nil)
+	options := storage.NewKlineRuntimeOptions(rt.Core, snapshot.View(), rt.Clock.TimeMS(), rt.Storage)
+	return archive.ImportDataWithDeps(args.InPath, args.Concur,
+		archive.KDataTransferDeps{Context: rt.Context(), Storage: rt.Storage, Symbols: symbols, Logger: rt.Core.Log(), KlineOptions: &options}, nil)
 }
 
-func loadDataTransferSymbols(ctx context.Context, q *orm.Queries, allocator *orm.SIDAllocator) (*orm.Catalog, *errs.Error) {
+func loadDataTransferSymbols(ctx context.Context, q *storage.Queries, allocator *catalog.SIDAllocator) (*catalog.Catalog, *errs.Error) {
 	items, err := loadStoredKlineSyncSymbols(ctx, q)
 	if err != nil {
 		return nil, err
 	}
-	symbols := orm.NewCatalogWithAllocator(allocator)
+	symbols := catalog.NewCatalogWithAllocator(allocator)
 	if err := symbols.SetInstruments(items); err != nil {
 		return nil, errs.New(core.ErrBadConfig, err)
 	}
@@ -127,7 +131,7 @@ func runExplicitRepairKlineRanges(args *config.CmdArgs) *errs.Error {
 	if cfg.TimeRange != nil {
 		startMS, endMS = cfg.TimeRange.StartMS, cfg.TimeRange.EndMS
 	}
-	return orm.RepairKlineRangesWithQueries(sess, exsList, args.TimeFrames, startMS, endMS)
+	return download.RepairKlineRangesWithQueries(sess, exsList, args.TimeFrames, startMS, endMS)
 }
 
 func runExplicitVerifyData(args *config.CmdArgs) *errs.Error {
@@ -151,11 +155,11 @@ func runExplicitVerifyData(args *config.CmdArgs) *errs.Error {
 		return err
 	}
 	defer conn.Release()
-	sess = sess.WithSeriesCatalog(rt.Symbols)
+	sess = catalog.On(sess).WithSeriesCatalog(rt.Symbols)
 	// the stored master of the venues of the selected market
 	venues := venueIDsOf([]*exgmarket.MarketCtx{market})
 	for _, venue := range venues {
-		if err := sess.LoadVenue(venue); err != nil {
+		if err := catalog.On(sess).LoadVenue(venue); err != nil {
 			return err
 		}
 	}
@@ -172,7 +176,7 @@ func runExplicitVerifyData(args *config.CmdArgs) *errs.Error {
 		}
 		verifyArgs.Pairs = append(verifyArgs.Pairs, pair)
 	}
-	vArgs, err := orm.ParseVerifyArgsWithSymbolState(&verifyArgs, rt.Symbols, "", "")
+	vArgs, err := archive.ParseVerifyArgsWithSymbolState(&verifyArgs, rt.Symbols, "", "")
 	if err != nil {
 		return err
 	}
@@ -190,10 +194,10 @@ func runExplicitVerifyData(args *config.CmdArgs) *errs.Error {
 			return errs.NewMsg(errs.CodeRunTime, "market %s has no instruments to verify", market.Label)
 		}
 	}
-	results, err := orm.VerifyDataRangesWithQueries(sess, rt.Symbols, vArgs)
+	results, err := archive.VerifyDataRangesWithQueries(sess, rt.Symbols, vArgs)
 	if err != nil {
 		return err
 	}
-	orm.PrintVerifyResultsWithLocation(results, snapshot.Location())
+	archive.PrintVerifyResultsWithLocation(results, snapshot.Location())
 	return nil
 }

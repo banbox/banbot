@@ -16,11 +16,16 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	datasource "github.com/banbox/banbot/data/source"
-	"github.com/banbox/banbot/factor"
+	fcore "github.com/banbox/banbot/factor/core"
 	"github.com/banbox/banbot/factor/expr"
+	finput "github.com/banbox/banbot/factor/input"
+	finputs "github.com/banbox/banbot/factor/inputs"
+	fportfolio "github.com/banbox/banbot/factor/portfolio"
 	"github.com/banbox/banbot/factor/research"
 	"github.com/banbox/banbot/factor/runner"
+	fstore "github.com/banbox/banbot/factor/store"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/series"
 	runtimectx "github.com/banbox/banbot/runtime"
 )
 
@@ -34,14 +39,14 @@ func writeRollingThreeMonthArchive(t *testing.T, totalDays int, mutateAfterDay i
 	t.Helper()
 	day := int64(86_400_000)
 	t0 := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC).UnixMilli()
-	store, err := factor.NewVersionStore(200000)
+	store, err := fstore.NewVersionStore(200000)
 	if err != nil {
 		t.Fatal(err)
 	}
 	addBar := func(sid int32, d int, closePrice, quoteVol float64) {
 		openMS := t0 + int64(d)*day
 		endMS := openMS + day
-		if err := store.Put(factor.VersionRecord{
+		if err := store.Put(fstore.VersionRecord{
 			Series: orm.DataSeries{
 				Source:    orm.SeriesSourceKline,
 				Sid:       sid,
@@ -61,7 +66,7 @@ func writeRollingThreeMonthArchive(t *testing.T, totalDays int, mutateAfterDay i
 		}
 		// Observable tick at endMS + 1000ms for trade execution.
 		execAt := endMS + 1000
-		if err := store.Put(factor.VersionRecord{
+		if err := store.Put(fstore.VersionRecord{
 			Series: orm.DataSeries{
 				Source:    "tick",
 				Sid:       sid,
@@ -148,7 +153,7 @@ func TestRollingUniverseListingEntryAndGracefulDropoutExit(t *testing.T) {
 			InitialNAV:       10_000,
 			StrategyID:       "roll-test",
 			AccountID:        "default",
-			Chunks:           []runner.Chunk{{Path: archivePath, From: fromMS, To: toMS}},
+			Chunks:           []finput.Chunk{{Path: archivePath, From: fromMS, To: toMS}},
 			Prices:           runner.PriceStream{Source: "tick", TimeFrame: "event", Field: "price"},
 			Expressions: &expr.Spec{
 				SchemaVersion: 1,
@@ -156,15 +161,15 @@ func TestRollingUniverseListingEntryAndGracefulDropoutExit(t *testing.T) {
 				Bindings:      map[string]expr.Binding{"kline": {Source: orm.SeriesSourceKline, TimeFrame: "1d"}},
 				Outputs:       map[string]string{"mom": "ts.return(positive(kline.close), 5)"},
 			},
-			RollingUniverse: &factor.RollingUniverseConfig{
+			RollingUniverse: &finputs.RollingUniverseConfig{
 				Mode:             "rolling_liquid_top",
 				TopN:             2, // Top-2 pool: Month 1=[AAA,BBB], Month 2=[AAA/BBB,CCC], Month 3=[CCC,DDD] (AAA dropped!)
 				LookbackDays:     15,
 				MinListingDays:   14,
 				ReconstituteDays: 30,
 			},
-			Snapshot: factor.SnapshotSpec{
-				Universe:          factor.Universe{Version: "cand-v1", Investable: sids, Reference: sids, Tradable: sids, Evaluation: sids, Tracked: sids, Static: false},
+			Snapshot: fcore.SnapshotSpec{
+				Universe:          fcore.Universe{Version: "cand-v1", Investable: sids, Reference: sids, Tradable: sids, Evaluation: sids, Tracked: sids, Static: false},
 				SIDMap:            sidMap,
 				Schemas:           map[string]string{orm.SeriesSourceKline: "k1", "tick": "t1"},
 				SourceVersions:    map[string]string{orm.SeriesSourceKline: "v1", "tick": "v1"},
@@ -176,7 +181,7 @@ func TestRollingUniverseListingEntryAndGracefulDropoutExit(t *testing.T) {
 				Currency:     "USDT",
 				Costs:        research.CostSpec{FeeRate: 0.0005, SlippageRate: 0.0002, FundingPolicy: "explicit-zero"},
 				Labels:       []research.LabelSpec{{Name: "1d", Kind: research.ExecutableReturn, Horizon: day, PeriodsPerYear: 365.25}},
-				Portfolio:    research.PortfolioDefinition{K: 1, LongNotional: 0.5, ShortNotional: 0.5, Mode: factor.Full},
+				Portfolio:    research.PortfolioDefinition{K: 1, LongNotional: 0.5, ShortNotional: 0.5, Mode: fportfolio.Full},
 			},
 		}
 	}
@@ -240,12 +245,12 @@ func TestRollingUniverseListingEntryAndGracefulDropoutExit(t *testing.T) {
 	lifeCfg := makeBaseConfig()
 	lifeCfg.Manifest.Portfolio = research.PortfolioDefinition{
 		Policy:        "lifecycle-v1",
-		Mode:          factor.Full,
+		Mode:          fportfolio.Full,
 		LongNotional:  1.0,
 		ShortNotional: 0.0,
-		Rebalance:     &factor.RebalanceConfig{EveryBars: 5},
-		Selection:     &factor.SelectionConfig{LongK: 2},
-		Holding:       &factor.HoldingConfig{MinBars: 10},
+		Rebalance:     &fportfolio.RebalanceConfig{EveryBars: 5},
+		Selection:     &fportfolio.SelectionConfig{LongK: 2},
+		Holding:       &fportfolio.HoldingConfig{MinBars: 10},
 	}
 	var lifeBuf bytes.Buffer
 	lifeRes, err := runner.Run(context.Background(), lifeCfg, nil, &runner.JSONOutput{Writer: &lifeBuf, SIDs: sids, NoPanel: true})
@@ -284,7 +289,7 @@ func TestRollingUniverseStrictPITNoLookaheadReplay(t *testing.T) {
 			InitialNAV:       10_000,
 			StrategyID:       "pit-check",
 			AccountID:        "default",
-			Chunks:           []runner.Chunk{{Path: path, From: fromMS, To: midToMS}},
+			Chunks:           []finput.Chunk{{Path: path, From: fromMS, To: midToMS}},
 			Prices:           runner.PriceStream{Source: "tick", TimeFrame: "event", Field: "price"},
 			Expressions: &expr.Spec{
 				SchemaVersion: 1,
@@ -292,15 +297,15 @@ func TestRollingUniverseStrictPITNoLookaheadReplay(t *testing.T) {
 				Bindings:      map[string]expr.Binding{"kline": {Source: orm.SeriesSourceKline, TimeFrame: "1d"}},
 				Outputs:       map[string]string{"mom": "ts.return(positive(kline.close), 5)"},
 			},
-			RollingUniverse: &factor.RollingUniverseConfig{
+			RollingUniverse: &finputs.RollingUniverseConfig{
 				Mode:             "rolling_liquid_top",
 				TopN:             2,
 				LookbackDays:     15,
 				MinListingDays:   14,
 				ReconstituteDays: 30,
 			},
-			Snapshot: factor.SnapshotSpec{
-				Universe:          factor.Universe{Version: "cand-v1", Investable: sids, Reference: sids, Tradable: sids, Evaluation: sids, Tracked: sids},
+			Snapshot: fcore.SnapshotSpec{
+				Universe:          fcore.Universe{Version: "cand-v1", Investable: sids, Reference: sids, Tradable: sids, Evaluation: sids, Tracked: sids},
 				SIDMap:            sidMap,
 				Schemas:           map[string]string{orm.SeriesSourceKline: "k1", "tick": "t1"},
 				SourceVersions:    map[string]string{orm.SeriesSourceKline: "v1", "tick": "v1"},
@@ -312,7 +317,7 @@ func TestRollingUniverseStrictPITNoLookaheadReplay(t *testing.T) {
 				Currency:     "USDT",
 				Costs:        research.CostSpec{FeeRate: 0.0005, SlippageRate: 0.0002, FundingPolicy: "explicit-zero"},
 				Labels:       []research.LabelSpec{{Name: "1d", Kind: research.ExecutableReturn, Horizon: day, PeriodsPerYear: 365.25}},
-				Portfolio:    research.PortfolioDefinition{K: 1, LongNotional: 0.5, ShortNotional: 0.5, Mode: factor.Full},
+				Portfolio:    research.PortfolioDefinition{K: 1, LongNotional: 0.5, ShortNotional: 0.5, Mode: fportfolio.Full},
 			},
 		}
 		var buf bytes.Buffer
@@ -517,7 +522,7 @@ run_policy:
 		t.Fatalf("assembleFactorStorageInputs: %v", err)
 	}
 	prepared[0].HistoricalInput.(*factorStorageInput).assembly.bootstrap = func(ctx context.Context, plan *datasource.SubscriptionPlan) error {
-		return plan.Bootstrap(ctx, orm.NewSeriesRepo(nil))
+		return plan.Bootstrap(ctx, series.NewSeriesRepo(nil))
 	}
 	results, err := runFactorConfigs(context.Background(), prepared, nil, io.Discard)
 	if err != nil {

@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/banbox/banbot/strat/engine"
+
 	"github.com/banbox/banbot/biz"
 	orderspkg "github.com/banbox/banbot/biz/orders"
 	"github.com/banbox/banbot/btime"
@@ -16,9 +18,9 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/rtenv"
-	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
 	"github.com/sasha-s/go-deadlock"
 )
@@ -43,7 +45,7 @@ func runCoreSignalsExact(t *testing.T, configure func(*orderspkg.SimBroker)) blR
 
 	clock := btime.NewClockState(true, nil)
 	clock.SetTimeMS(blStartMS - blWarmBars*blTFMS)
-	symbols := orm.NewCatalogWithAllocatorForVenue(orm.NewSIDAllocator(), "binance")
+	symbols := catalog.NewCatalogWithAllocatorForVenue(catalog.NewSIDAllocator(), "binance")
 	// the instrument facts a venue sync would store: the grid and fee rates of the fake venue (newBLExchange)
 	exs := ledgerInsForTest(1, symbol, orm.KindPerp)
 	exs.Maker, exs.Taker = 0.0002, 0.0005
@@ -75,8 +77,8 @@ func runCoreSignalsExact(t *testing.T, configure func(*orderspkg.SimBroker)) blR
 		Env: &rtenv.Env{Core: coreState, Clock: clock, Config: cfg, Symbols: symbols, Markets: marketsTyped(exchange, banexg.MarketLinear)},
 
 		Market:     marketstate.NewMarketState(),
-		Batch:      strat.NewBatchState(),
-		Strategies: strat.NewState(),
+		Batch:      engine.NewBatchState(),
+		Strategies: engine.NewState(),
 		Orders:     ormo.NewOrderState(),
 		Trading:    biz.NewTradingState(),
 

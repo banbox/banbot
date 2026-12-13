@@ -2,11 +2,13 @@ package stratjs
 
 import (
 	"errors"
+
 	"github.com/banbox/banexg/log"
 	"go.uber.org/zap/zapcore"
 
-	"github.com/banbox/banbot/script"
 	"testing"
+
+	"github.com/banbox/banbot/script"
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/strat"

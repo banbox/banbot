@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/banbox/banbot/strat/engine"
+
 	exacct "github.com/banbox/banbot/execution/account"
 
 	"github.com/banbox/banbot/execution/hub"
@@ -31,6 +33,7 @@ import (
 	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
+	ormCatalog "github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/strat"
@@ -632,7 +635,7 @@ type fvAccountRT struct {
 type fvRuntime struct {
 	w        *fvWorld
 	env      *scnEnv
-	symbols  *orm.Catalog
+	symbols  *ormCatalog.Catalog
 	markets  *exgmarket.Markets
 	accounts map[string]*fvAccountRT
 	byIns    map[string]*orm.Instrument
@@ -770,7 +773,7 @@ func (w *fvWorld) start(opts ...func(*fvRuntime)) *fvRuntime {
 	w.clockMu.Lock()
 	w.clock = clock.TimeMS
 	w.clockMu.Unlock()
-	symbols := orm.NewCatalogWithAllocatorForVenue(orm.NewSIDAllocator(), dataVenue)
+	symbols := ormCatalog.NewCatalogWithAllocatorForVenue(ormCatalog.NewSIDAllocator(), dataVenue)
 	symbols.Calendars().Set("SHFE", shfe)
 	symbols.Calendars().Set("XSHG", xshg)
 	inss := fvInstruments(t)
@@ -831,7 +834,7 @@ func (w *fvWorld) start(opts ...func(*fvRuntime)) *fvRuntime {
 	deps := &biz.RuntimeDeps{
 		Env: &rtenv.Env{Core: coreState, Clock: clock, Config: cfg, Symbols: symbols, Markets: markets},
 
-		Market: marketstate.NewMarketState(), Batch: strat.NewBatchState(), Strategies: strat.NewState(),
+		Market: marketstate.NewMarketState(), Batch: engine.NewBatchState(), Strategies: engine.NewState(),
 		Orders: ormo.NewOrderState(), Trading: biz.NewTradingState(), Accounts: rtenv.NewAccountBook(accounts),
 		DefaultAccount: fvAccCrypt,
 		CorpActions: func(_ context.Context, sid int32, startMS, endMS int64) ([]*orm.CorpAction, error) {

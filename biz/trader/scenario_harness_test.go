@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/banbox/banbot/strat/engine"
+
 	"github.com/banbox/banbot/biz"
 	accountpkg "github.com/banbox/banbot/biz/account"
 	"github.com/banbox/banbot/biz/orders"
@@ -25,6 +27,7 @@ import (
 	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
+	ormCatalog "github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/rule/profile"
@@ -72,7 +75,7 @@ type scnSetup struct {
 	Kinds []string
 	// Rules are the market's own rule patches (`markets.<label>.rules`).
 	Rules *config.MarketRules
-	// FinLoader serves fundamentals to the strategies (strat.State.SetFinLoader).
+	// FinLoader serves fundamentals to the strategies (engine.State.SetFinLoader).
 	FinLoader series.FinLoadFunc
 }
 
@@ -222,7 +225,7 @@ func newScenario(t testing.TB, setup scnSetup) *scnEnv {
 
 	clock := btime.NewClockState(true, nil)
 
-	symbols := orm.NewCatalogWithAllocatorForVenue(orm.NewSIDAllocator(), scnVenue)
+	symbols := ormCatalog.NewCatalogWithAllocatorForVenue(ormCatalog.NewSIDAllocator(), scnVenue)
 	for id, cal := range setup.Calendars {
 		symbols.Calendars().Set(id, cal)
 	}
@@ -276,8 +279,8 @@ func newScenario(t testing.TB, setup scnSetup) *scnEnv {
 		Env: &rtenv.Env{Core: coreState, Clock: clock, Config: cfg, Symbols: symbols, Markets: set},
 
 		Market:     marketstate.NewMarketState(),
-		Batch:      strat.NewBatchState(),
-		Strategies: strat.NewState(),
+		Batch:      engine.NewBatchState(),
+		Strategies: engine.NewState(),
 		Orders:     ormo.NewOrderState(),
 		Trading:    biz.NewTradingState(),
 
@@ -522,5 +525,5 @@ func scnProfile(setup scnSetup) string {
 			return "cn_stock"
 		}
 	}
-	return "" // crypto, forex, bond: the asset class names its profile (orm.DefaultRuleProfile)
+	return "" // crypto, forex, bond: the asset class names its profile (ormCatalog.DefaultRuleProfile)
 }

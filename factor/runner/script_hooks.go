@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/banbox/banbot/stats"
 	"maps"
 	"math"
 	"regexp"
@@ -19,7 +18,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/banbox/banbot/factor"
+	"github.com/banbox/banbot/stats"
+
+	fcore "github.com/banbox/banbot/factor/core"
+	fportfolio "github.com/banbox/banbot/factor/portfolio"
 	"github.com/banbox/banbot/factor/research"
 )
 
@@ -122,7 +124,7 @@ func (a *ScriptHookAudit) Snapshot() ScriptHookStats {
 	return ScriptHookStats{a.script, a.hash, a.calls, a.allowed, a.denied, a.failed, slices.Clone(a.events)}
 }
 
-func (a *ScriptHookAudit) record(allowed bool, ev *ScriptHookEvent) {
+func (a *ScriptHookAudit) Record(allowed bool, ev *ScriptHookEvent) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.calls++
@@ -142,11 +144,11 @@ func (a *ScriptHookAudit) record(allowed bool, ev *ScriptHookEvent) {
 	}
 }
 
-func newScriptAudit(ref ScriptRef) *ScriptHookAudit {
+func NewScriptAudit(ref ScriptRef) *ScriptHookAudit {
 	return &ScriptHookAudit{script: ref.Name, hash: ref.Hash}
 }
 
-func (r ScriptRef) validate(slot string) error {
+func (r ScriptRef) Validate(slot string) error {
 	if r.Caller == nil {
 		return errors.New("runner: script hook needs a compiled script caller")
 	}
@@ -162,7 +164,7 @@ func (r ScriptRef) validate(slot string) error {
 	return nil
 }
 
-func (o ScriptHookOptions) validate() error {
+func (o ScriptHookOptions) Validate() error {
 	switch o.OnError {
 	case "", ScriptOnErrorDeny, ScriptOnErrorAllow:
 	default:
@@ -239,7 +241,7 @@ func scriptSeed(identity string, decision int64, subject string) int64 {
 
 // callPure invokes a pure slot: no capabilities, effects captured not
 // dispatched, deterministic clock and seed. A panic is converted to an error.
-func callPure(ref ScriptRef, opts ScriptHookOptions, identity string, asOf int64, subject string, input map[string]any) (out any, err error) {
+func CallPure(ref ScriptRef, opts ScriptHookOptions, identity string, asOf int64, subject string, input map[string]any) (out any, err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			out, err = nil, fmt.Errorf("script %q panicked: %v", ref.Name, r)
@@ -259,99 +261,6 @@ func callPure(ref ScriptRef, opts ScriptHookOptions, identity string, asOf int64
 	return out, nil
 }
 
-func finiteOrNil(v float64) any {
-	if !stats.IsFinite(v) {
-		return nil
-	}
-	return v
-}
-
-func featureMap(m map[string]float64) map[string]any {
-	out := make(map[string]any, len(m))
-	for k, v := range m {
-		out[k] = finiteOrNil(v)
-	}
-	return out
-}
-
-// scriptFilterInput exports PairFilterContext. NaN/Inf become null so
-// "unavailable" stays distinguishable from 0.
-func scriptFilterInput(c PairFilterContext) map[string]any {
-	return map[string]any{
-		"decisionTime": c.DecisionTime, "y": c.Pair.Y, "x": c.Pair.X,
-		"proposedSide": int64(c.ProposedSide), "z": finiteOrNil(c.Z), "beta": finiteOrNil(c.Beta),
-		"halfLife": finiteOrNil(c.HalfLife), "rollingCorr": finiteOrNil(c.RollingCorr),
-		"hurst": finiteOrNil(c.Hurst), "spreadRSI": finiteOrNil(c.SpreadRSI),
-		"copulaProbYGivenX": finiteOrNil(c.CopulaProbYGivenX), "copulaProbXGivenY": finiteOrNil(c.CopulaProbXGivenY),
-		"featuresY": featureMap(c.FeaturesY), "featuresX": featureMap(c.FeaturesX),
-	}
-}
-
-func scriptBool(raw any) (bool, error) {
-	if b, ok := raw.(bool); ok {
-		return b, nil
-	}
-	enc, err := json.Marshal(raw)
-	var b bool
-	if err == nil {
-		err = json.Unmarshal(enc, &b)
-	}
-	if err != nil {
-		return false, fmt.Errorf("allow(ctx) must return a boolean, got %T", raw)
-	}
-	return b, nil
-}
-
-// NewScriptEntryFilter adapts an entry_filter script to PairsSpec.EntryFilter.
-// It is evaluated only when a flat pair would open, so exits are never blocked.
-// A script error, timeout, effect or non-boolean return denies the entry
-// (default) or allows it (opts.OnError="allow"), and is always recorded in the
-// returned audit.
-func NewScriptEntryFilter(ref ScriptRef, opts ScriptHookOptions) (func(PairFilterContext) bool, *ScriptHookAudit, error) {
-	if err := ref.validate(ScriptSlotEntryFilter); err != nil {
-		return nil, nil, err
-	}
-	if err := opts.validate(); err != nil {
-		return nil, nil, err
-	}
-	identity, err := ScriptHookIdentity(ref, opts)
-	if err != nil {
-		return nil, nil, err
-	}
-	audit := newScriptAudit(ref)
-	return scriptEntryFilter(ref, opts, identity, audit), audit, nil
-}
-
-func scriptEntryFilter(ref ScriptRef, opts ScriptHookOptions, identity string, audit *ScriptHookAudit) func(PairFilterContext) bool {
-	failAllow := opts.OnError == ScriptOnErrorAllow
-	return func(c PairFilterContext) bool {
-		subject := c.Pair.Y + "/" + c.Pair.X
-		raw, err := callPure(ref, opts, identity, c.DecisionTime, subject, scriptFilterInput(c))
-		var allow bool
-		if err == nil {
-			allow, err = scriptBool(raw)
-		}
-		if err != nil {
-			allow = failAllow
-			action := "deny"
-			if allow {
-				action = "allow"
-			}
-			audit.record(allow, &ScriptHookEvent{c.DecisionTime, subject, "error", err.Error(), action})
-			return allow
-		}
-		audit.record(allow, nil)
-		return allow
-	}
-}
-
-func andEntryFilter(native, scripted func(PairFilterContext) bool) func(PairFilterContext) bool {
-	if native == nil {
-		return scripted
-	}
-	return func(c PairFilterContext) bool { return native(c) && scripted(c) }
-}
-
 type scriptRegistration struct {
 	identity string
 	audit    *ScriptHookAudit
@@ -359,7 +268,7 @@ type scriptRegistration struct {
 
 // claimScriptName makes registration idempotent for the same identity and
 // rejects a 12-hex-prefix collision between different identities.
-func (rg *Registry) claimScriptName(name, identity string, audit *ScriptHookAudit) (*ScriptHookAudit, bool, error) {
+func (rg *Registry) ClaimScriptName(name, identity string, audit *ScriptHookAudit) (*ScriptHookAudit, bool, error) {
 	rg.mu.Lock()
 	defer rg.mu.Unlock()
 	if prior, ok := rg.scripts[name]; ok {
@@ -372,7 +281,7 @@ func (rg *Registry) claimScriptName(name, identity string, audit *ScriptHookAudi
 	return audit, false, nil
 }
 
-func (rg *Registry) releaseScriptName(name string) {
+func (rg *Registry) ReleaseScriptName(name string) {
 	rg.mu.Lock()
 	delete(rg.scripts, name)
 	rg.mu.Unlock()
@@ -389,68 +298,18 @@ func scriptHookHint(name, marker string) string {
 }
 
 // markScriptParamsUsed stops the loader from flagging script params as typos.
-func markScriptParamsUsed(p *Params, ref ScriptRef) {
+func MarkScriptParamsUsed(p *Params, ref ScriptRef) {
 	for k := range ref.Params {
 		p.used[k] = true
 	}
 }
 
-// RegisterScriptPairs registers `base` as a fixed-pairs strategy whose
-// EntryFilter is the script, under the name base+"-js-"+identity12. Put that
-// returned name in YAML `definition`. Another script version registers another
-// name, so earlier positions and archives stay bound to the version that opened
-// them. An existing spec.EntryFilter is ANDed before the script.
-func (rg *Registry) RegisterScriptPairs(base string, ref ScriptRef, opts ScriptHookOptions, build func(*Params) (PairsSpec, error)) (string, *ScriptHookAudit, error) {
-	return registerScriptPairs(rg, base, ref, opts, build, rg.RegisterPairs)
-}
-
-// RegisterScriptRollingPairs is RegisterScriptPairs for RegisterRollingPairs.
-func (rg *Registry) RegisterScriptRollingPairs(base string, ref ScriptRef, opts ScriptHookOptions, build func(*Params) (RollingPairsSpec, error)) (string, *ScriptHookAudit, error) {
-	return registerScriptPairs(rg, base, ref, opts, build, rg.RegisterRollingPairs)
-}
-
-type pairsSpecLike interface{ PairsSpec | RollingPairsSpec }
-
-func registerScriptPairs[S pairsSpecLike](rg *Registry, base string, ref ScriptRef, opts ScriptHookOptions, build func(*Params) (S, error), register func(string, func(*Params) (S, error)) error) (string, *ScriptHookAudit, error) {
-	if base == "" || build == nil {
-		return "", nil, errors.New("runner: script pairs needs base name and build function")
+// finiteOrNil exports NaN/Inf as null so "unavailable" stays distinguishable from 0.
+func FiniteOrNil(v float64) any {
+	if !stats.IsFinite(v) {
+		return nil
 	}
-	if err := ref.validate(ScriptSlotEntryFilter); err != nil {
-		return "", nil, err
-	}
-	if err := opts.validate(); err != nil {
-		return "", nil, err
-	}
-	identity, err := ScriptHookIdentity(ref, opts)
-	if err != nil {
-		return "", nil, err
-	}
-	name := base + "-js-" + identity[:12]
-	audit := newScriptAudit(ref)
-	audit, existed, err := rg.claimScriptName(name, identity, audit)
-	if err != nil || existed {
-		return name, audit, err
-	}
-	wrapped := func(p *Params) (S, error) {
-		markScriptParamsUsed(p, ref)
-		spec, err := build(p)
-		if err != nil {
-			return spec, err
-		}
-		filter := scriptEntryFilter(ref, opts, identity, audit)
-		switch s := any(&spec).(type) {
-		case *PairsSpec:
-			s.EntryFilter = andEntryFilter(s.EntryFilter, filter)
-		case *RollingPairsSpec:
-			s.EntryFilter = andEntryFilter(s.EntryFilter, filter)
-		}
-		return spec, nil
-	}
-	if err := register(name, wrapped); err != nil {
-		rg.releaseScriptName(name)
-		return "", nil, err
-	}
-	return name, audit, nil
+	return v
 }
 
 // ---------------------------------------------------------------- portfolio
@@ -458,7 +317,7 @@ func registerScriptPairs[S pairsSpecLike](rg *Registry, base string, ref ScriptR
 // scriptPortfolioInput freezes one decision for the script. Values keep the
 // factor Validity semantics: values[col][symbol] is a number only when the
 // cell is valid, otherwise null, and validity[col][symbol] names the reason.
-func scriptPortfolioInput(frame factor.Frame, universe factor.Universe, spec factor.PortfolioSpec, names map[int32]string) (map[string]any, error) {
+func scriptPortfolioInput(frame fcore.Frame, universe fcore.Universe, spec fportfolio.PortfolioSpec, names map[int32]string) (map[string]any, error) {
 	symbols := func(sids []int32, what string) ([]any, error) {
 		out := make([]any, 0, len(sids))
 		for _, sid := range sids {
@@ -493,8 +352,8 @@ func scriptPortfolioInput(frame factor.Frame, universe factor.Universe, spec fac
 				continue // frame-only identity not part of the run's symbol map
 			}
 			vs[sym], ls[sym] = nil, n.Validity.String()
-			if n.Validity == factor.Valid {
-				vs[sym] = finiteOrNil(n.Value)
+			if n.Validity == fcore.Valid {
+				vs[sym] = FiniteOrNil(n.Value)
 			}
 		}
 		values[col], validity[col] = vs, ls
@@ -512,7 +371,7 @@ type scriptPortfolioOutput struct {
 
 // parseScriptWeights validates {weights:{symbol:number}} against the frozen
 // universe and the declared exposure bounds.
-func parseScriptWeights(raw any, universe factor.Universe, bySymbol map[string]int32, opts ScriptHookOptions, mode factor.PortfolioMode) (map[int32]float64, error) {
+func parseScriptWeights(raw any, universe fcore.Universe, bySymbol map[string]int32, opts ScriptHookOptions, mode fportfolio.PortfolioMode) (map[int32]float64, error) {
 	enc, err := json.Marshal(raw)
 	if err != nil {
 		return nil, fmt.Errorf("script output is not finite JSON: %w", err)
@@ -550,7 +409,7 @@ func parseScriptWeights(raw any, universe factor.Universe, bySymbol map[string]i
 		case math.Abs(*w) > opts.maxWeight()+1e-12:
 			return nil, fmt.Errorf("|weight| of %q is %g, above max_weight %g", s, *w, opts.maxWeight())
 		}
-		if *w == 0 && mode != factor.Patch {
+		if *w == 0 && mode != fportfolio.Patch {
 			continue
 		}
 		targets[sid] = *w
@@ -568,10 +427,10 @@ func parseScriptWeights(raw any, universe factor.Universe, bySymbol map[string]i
 // frozen Frame/Universe and returns target weights. Any script error fails the
 // decision (no silent fallback weights).
 func (rg *Registry) RegisterScriptPortfolio(ref ScriptRef, opts ScriptHookOptions) (string, *ScriptHookAudit, error) {
-	if err := ref.validate(ScriptSlotPortfolio); err != nil {
+	if err := ref.Validate(ScriptSlotPortfolio); err != nil {
 		return "", nil, err
 	}
-	if err := opts.validate(); err != nil {
+	if err := opts.Validate(); err != nil {
 		return "", nil, err
 	}
 	identity, err := ScriptHookIdentity(ref, opts)
@@ -579,8 +438,8 @@ func (rg *Registry) RegisterScriptPortfolio(ref ScriptRef, opts ScriptHookOption
 		return "", nil, err
 	}
 	name := "js-" + ref.Name + "-v" + identity[:12]
-	audit := newScriptAudit(ref)
-	audit, existed, err := rg.claimScriptName(name, identity, audit)
+	audit := NewScriptAudit(ref)
+	audit, existed, err := rg.ClaimScriptName(name, identity, audit)
 	if err != nil || existed {
 		return name, audit, err
 	}
@@ -598,13 +457,13 @@ func (rg *Registry) RegisterScriptPortfolio(ref ScriptRef, opts ScriptHookOption
 			}
 			for k, v := range c.Manifest.Parameters {
 				if _, set := callOpts.Params[k]; !set {
-					callOpts.Params[k] = finiteOrNil(v)
+					callOpts.Params[k] = FiniteOrNil(v)
 				}
 			}
 		}
-		return func(frame factor.Frame, universe factor.Universe, spec factor.PortfolioSpec, _ research.PortfolioDefinition) (*factor.TargetPortfolio, []factor.Diagnostic, error) {
-			fail := func(err error) (*factor.TargetPortfolio, []factor.Diagnostic, error) {
-				audit.record(false, &ScriptHookEvent{spec.DecisionTime, name, "error", err.Error(), "fail"})
+		return func(frame fcore.Frame, universe fcore.Universe, spec fportfolio.PortfolioSpec, _ research.PortfolioDefinition) (*fportfolio.TargetPortfolio, []fportfolio.Diagnostic, error) {
+			fail := func(err error) (*fportfolio.TargetPortfolio, []fportfolio.Diagnostic, error) {
+				audit.Record(false, &ScriptHookEvent{spec.DecisionTime, name, "error", err.Error(), "fail"})
 				return nil, nil, fmt.Errorf("runner: script portfolio %s: %w", name, err)
 			}
 			if frame.SnapshotID != spec.SnapshotID || frame.PlanHash != spec.FactorPlanHash || frame.DecisionTime != spec.DecisionTime || universe.Version != spec.UniverseVersion {
@@ -614,7 +473,7 @@ func (rg *Registry) RegisterScriptPortfolio(ref ScriptRef, opts ScriptHookOption
 			if err != nil {
 				return fail(err)
 			}
-			raw, err := callPure(ref, callOpts, identity, spec.DecisionTime, name, input)
+			raw, err := CallPure(ref, callOpts, identity, spec.DecisionTime, name, input)
 			if err != nil {
 				return fail(err)
 			}
@@ -622,13 +481,13 @@ func (rg *Registry) RegisterScriptPortfolio(ref ScriptRef, opts ScriptHookOption
 			if err != nil {
 				return fail(err)
 			}
-			diag := []factor.Diagnostic{{Code: "script-portfolio-v1", Detail: fmt.Sprintf("script=%s hash=%s identity=%s", ref.Name, ref.Hash, identity)}}
+			diag := []fportfolio.Diagnostic{{Code: "script-portfolio-v1", Detail: fmt.Sprintf("script=%s hash=%s identity=%s", ref.Name, ref.Hash, identity)}}
 			spec.Diagnostics = append(spec.Diagnostics, diag...)
-			target, err := factor.NewTargetPortfolio(spec, targets)
+			target, err := fportfolio.NewTargetPortfolio(spec, targets)
 			if err != nil {
 				return fail(err)
 			}
-			audit.record(true, nil)
+			audit.Record(true, nil)
 			return target, diag, nil
 		}, nil
 	}, func(c Config) error {
@@ -640,7 +499,7 @@ func (rg *Registry) RegisterScriptPortfolio(ref ScriptRef, opts ScriptHookOption
 		return nil
 	})
 	if err != nil {
-		rg.releaseScriptName(name)
+		rg.ReleaseScriptName(name)
 		return "", nil, err
 	}
 	return name, audit, nil

@@ -59,12 +59,12 @@ func (c *bootstrapCountingContext) Err() error {
 func TestSequentialBootstrapMidPathCancellation(t *testing.T) {
 	ctx := &bootstrapCountingContext{Context: context.Background()}
 	spans := []stat.EventSpan{{Start: 0, End: 99999}, {Start: 0, End: 99999}}
-	out, err := stat.SequentialBootstrapContext(ctx, 100000, spans, 10, 21)
+	out, err := stat.SequentialBootstrap(ctx, 100000, spans, 10, 21)
 	if err != context.Canceled || out != nil || ctx.calls > 22 {
 		t.Fatal(out, err, ctx.calls)
 	}
-	plain, err := stat.SequentialBootstrap(100000, spans, 3, 21)
-	causal, e := stat.SequentialBootstrapContext(context.Background(), 100000, spans, 3, 21)
+	plain, err := stat.SequentialBootstrap(context.Background(), 100000, spans, 3, 21)
+	causal, e := stat.SequentialBootstrap(context.Background(), 100000, spans, 3, 21)
 	if err != nil || e != nil || !reflect.DeepEqual(plain, causal) {
 		t.Fatal(plain, causal, err, e)
 	}

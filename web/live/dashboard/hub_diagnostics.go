@@ -5,7 +5,7 @@ import (
 	"errors"
 	"net"
 
-	"github.com/banbox/banbot/execution/hub"
+	exacct "github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/internal/lifecycle"
 	"github.com/banbox/banbot/web/live/common"
@@ -66,7 +66,7 @@ func (d *HubDiagnostics) applyLedger(ledger common.DashboardLedger) {
 
 func hubTransportOffline(err error) bool {
 	var networkErr net.Error
-	return errors.Is(err, hub.ErrHubRequestFailed) || errors.Is(err, context.DeadlineExceeded) ||
+	return errors.Is(err, exacct.ErrHubRequestFailed) || errors.Is(err, context.DeadlineExceeded) ||
 		errors.As(err, &networkErr)
 }
 

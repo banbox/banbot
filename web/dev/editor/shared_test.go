@@ -2,13 +2,14 @@ package editor
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
+	"testing"
+
 	exgmarket "github.com/banbox/banbot/exg/market"
 	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/web/mcp"
 	"github.com/banbox/banexg"
-	"os"
-	"path/filepath"
-	"testing"
 )
 
 // wireData returns a tool result as a client reads it: its JSON form.

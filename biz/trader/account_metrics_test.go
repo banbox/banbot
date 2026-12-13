@@ -2,13 +2,15 @@ package trader
 
 import (
 	exacct "github.com/banbox/banbot/execution/account"
+	"github.com/banbox/banbot/strat/engine"
 
 	"context"
+	"math"
+	"testing"
+
 	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/rtenv"
-	"math"
-	"testing"
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/biz/account"
@@ -20,6 +22,7 @@ import (
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/execution/venue"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
@@ -140,7 +143,7 @@ func TestStratJobAccountMetricsCompoundingAndSameStepMultiSymbol(t *testing.T) {
 
 	ex := newRiskSizingMockExchange(banexg.MarketLinear, symA, symB)
 	market := marketstate.NewMarketState()
-	symbols := orm.NewCatalogForVenue("binance")
+	symbols := catalog.NewCatalogForVenue("binance")
 	exsA := ledgerInsForTest(101, symA, orm.KindPerp)
 	exsB := ledgerInsForTest(102, symB, orm.KindPerp)
 	if setErr := symbols.SetInstruments([]*orm.Instrument{exsA, exsB}); setErr != nil {
@@ -222,8 +225,8 @@ func TestStratJobAccountMetricsCompoundingAndSameStepMultiSymbol(t *testing.T) {
 		Env: &rtenv.Env{Core: coreState, Clock: clock, Config: config.NewSpec(cfg), Symbols: symbols, Markets: marketsTyped(ex, banexg.MarketLinear)},
 
 		Market:     market,
-		Batch:      strat.NewBatchState(),
-		Strategies: strat.NewState(),
+		Batch:      engine.NewBatchState(),
+		Strategies: engine.NewState(),
 		Orders:     ormo.NewOrderState(),
 		Trading:    biz.NewTradingState(),
 
@@ -254,8 +257,8 @@ func TestStratJobAccountMetricsCompoundingAndSameStepMultiSymbol(t *testing.T) {
 		TimeFrame: tf, Account: "default", TPMaxs: map[int64]float64{},
 		CloseLong: true, CloseShort: true, ExgStopLoss: true, ExgTakeProfit: true,
 	}
-	jobA.Eng().BindRuntimeState(deps.Strategies, deps.Core, deps.Clock)
-	jobB.Eng().BindRuntimeState(deps.Strategies, deps.Core, deps.Clock)
+	engine.Of(jobA).BindRuntimeState(deps.Strategies, deps.Core, deps.Clock)
+	engine.Of(jobB).BindRuntimeState(deps.Strategies, deps.Core, deps.Clock)
 	deps.Strategies.SetJobMap("default", strat.Key(exsA, tf), map[string]*strat.StratJob{stgy.Name: jobA})
 	deps.Strategies.SetJobMap("default", strat.Key(exsB, tf), map[string]*strat.StratJob{stgy.Name: jobB})
 	coreState.SetOrderMatchEnabled(tf, true)
@@ -364,7 +367,7 @@ func TestStratJobAccountMetricsLiveSpotAndSharedAccount(t *testing.T) {
 				Name: "live",
 			},
 		}}
-		job.Eng().BindRuntimeState(deps.Strategies, deps.Core, deps.Clock)
+		engine.Of(job).BindRuntimeState(deps.Strategies, deps.Core, deps.Clock)
 
 		if eq, ava, dd := job.AccountEquity(), job.AvailableBalance(), job.AccountDrawdown(); math.Abs(eq-10500) > 1e-9 || math.Abs(ava-7000) > 1e-9 || dd != 0 {
 			t.Fatalf("live initial metrics = (%v, %v, %v), want (10500, 7000, 0)", eq, ava, dd)
@@ -398,7 +401,7 @@ func TestStratJobAccountMetricsLiveSpotAndSharedAccount(t *testing.T) {
 		// a simulated account lives on its ledger: a base currency and the traded instrument's facts
 		btc := ledgerInsForTest(1, "BTC/USDT", orm.KindSpot)
 		market.Prices.SetBarPriceAt(clock.TimeMS(), btc, 7000)
-		symbols := orm.NewCatalogForVenue("binance")
+		symbols := catalog.NewCatalogForVenue("binance")
 		if setErr := symbols.SetInstruments([]*orm.Instrument{btc}); setErr != nil {
 			t.Fatal(setErr)
 		}
@@ -444,7 +447,7 @@ func TestStratJobAccountMetricsLiveSpotAndSharedAccount(t *testing.T) {
 				Name: "spot",
 			},
 		}}
-		job.Eng().BindRuntimeState(deps.Strategies, deps.Core, deps.Clock)
+		engine.Of(job).BindRuntimeState(deps.Strategies, deps.Core, deps.Clock)
 
 		// Equity = 4000 USDT + 1 BTC * 7000 = 11000 (order Profit=+1000 is NOT double-counted).
 		// AvailableBalance = 4000 USDT (the 1 BTC held by open spot order is excluded from free cash).
@@ -510,7 +513,7 @@ func TestStratJobAccountMetricsLiveSpotAndSharedAccount(t *testing.T) {
 				Name: "shared",
 			},
 		}}
-		job.Eng().BindRuntimeState(deps.Strategies, deps.Core, deps.Clock)
+		engine.Of(job).BindRuntimeState(deps.Strategies, deps.Core, deps.Clock)
 
 		if eq, ava, dd := job.AccountEquity(), job.AvailableBalance(), job.AccountDrawdown(); math.Abs(eq-20000) > 1e-9 || math.Abs(ava-20000) > 1e-9 || dd != 0 {
 			t.Fatalf("account.SharedAccount initial metrics = (%v, %v, %v), want (20000, 20000, 0)", eq, ava, dd)

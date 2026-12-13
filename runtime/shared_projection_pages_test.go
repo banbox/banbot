@@ -5,13 +5,15 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/banbox/banbot/strat/engine"
+
 	ords "github.com/banbox/banbot/biz/orders"
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
-	"github.com/banbox/banbot/factor/runner"
+	faccount "github.com/banbox/banbot/factor/account"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
@@ -19,7 +21,7 @@ import (
 
 func TestSharedProjectionDrainsFillPagesAndReentrantTail(t *testing.T) {
 	var adapter *partialRuntimeAdapter
-	f := newSharedTriggerFixtureWithAdapter(t, func(p *runner.PaperAdapter) ledger.ExecutionAdapter {
+	f := newSharedTriggerFixtureWithAdapter(t, func(p *faccount.PaperAdapter) ledger.ExecutionAdapter {
 		adapter = &partialRuntimeAdapter{paper: p, orders: map[string]*partialRuntimeOrder{}, partialEntry: true}
 		return adapter
 	}, true)
@@ -53,8 +55,8 @@ func TestSharedProjectionDrainsFillPagesAndReentrantTail(t *testing.T) {
 				Name: "legacy",
 			},
 		}, Ins: &orm.Instrument{ID: 1, Symbol: "BTC"}, TimeFrame: tf, Account: "default"}
-		job.Eng().BindRuntimeState(f.rt.Strategies, f.rt.Core, f.rt.Clock)
-		job.Eng().BindRuntimeMarket(f.rt.Market.Prices, f.rt.Clock)
+		engine.Of(job).BindRuntimeState(f.rt.Strategies, f.rt.Core, f.rt.Clock)
+		engine.Of(job).BindRuntimeMarket(f.rt.Market.Prices, f.rt.Clock)
 		job.Strat.OnOrderChange = func(job *strat.StratJob, od *ormo.InOutOrder, kind int) {
 			if kind != strat.OdChgEnterFill && kind != strat.OdChgExitFill {
 				return
@@ -169,8 +171,8 @@ func TestSharedProjectionDrainsFillPagesAndReentrantTail(t *testing.T) {
 	ords.InitBridgeOrderMgr(f.rt.BizDeps(), func(od *ormo.InOutOrder, _ bool) { managerEvents = append(managerEvents, od.Clone()) })
 	manager = biz.GetOdMgr(f.rt.Trading, "default").(*ords.SharedOrderMgr)
 	for _, job := range jobs {
-		job.Eng().BindRuntimeState(f.rt.Strategies, f.rt.Core, f.rt.Clock)
-		job.Eng().BindRuntimeMarket(f.rt.Market.Prices, f.rt.Clock)
+		engine.Of(job).BindRuntimeState(f.rt.Strategies, f.rt.Core, f.rt.Clock)
+		engine.Of(job).BindRuntimeMarket(f.rt.Market.Prices, f.rt.Clock)
 	}
 	if err := manager.BindJobs(jobs); err != nil {
 		t.Fatal(err)

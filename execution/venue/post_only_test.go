@@ -13,7 +13,6 @@ import (
 	"github.com/banbox/banexg/errs"
 )
 
-
 func TestPostOnlyUnsupportedRollsBackAndCannotDropCondition(t *testing.T) {
 	for _, backend := range []string{"SQLite", "MemoryStore"} {
 		t.Run(backend, func(t *testing.T) {
@@ -55,7 +54,6 @@ func TestPostOnlyUnsupportedRollsBackAndCannotDropCondition(t *testing.T) {
 		})
 	}
 }
-
 
 func TestPaperPostOnlyRestsThenSettlesFromVisibleQuote(t *testing.T) {
 	for _, memory := range []bool{false, true} {
@@ -100,7 +98,6 @@ func TestPaperPostOnlyRestsThenSettlesFromVisibleQuote(t *testing.T) {
 	}
 }
 
-
 func TestPaperPostOnlyCrossedQuotesAndCancelNeverFill(t *testing.T) {
 	ctx := context.Background()
 	for _, side := range []ledger.OrderSide{ledger.Buy, ledger.Sell} {
@@ -138,7 +135,6 @@ func TestPaperPostOnlyCrossedQuotesAndCancelNeverFill(t *testing.T) {
 	}
 }
 
-
 func TestBanexgPostOnlyRequiresProofAndDurableStore(t *testing.T) {
 	s, _, venue, transport, config := banexgFixture(t)
 	adapter, err := NewBanexgAdapter(context.Background(), venue, config)
@@ -173,7 +169,6 @@ func TestBanexgPostOnlyRequiresProofAndDurableStore(t *testing.T) {
 		t.Fatal("real adapter constructed with memory store")
 	}
 }
-
 
 func TestPaperMakerFillPersistenceFailureRecoversOnSameQuote(t *testing.T) {
 	borrow, paper := strategyService(t, false)

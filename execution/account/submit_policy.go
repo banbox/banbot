@@ -10,28 +10,27 @@ import (
 	"github.com/banbox/banbot/execution/store"
 )
 
-const RejectVenueInsufficient    = "venue_insufficient_funds"
+const RejectVenueInsufficient = "venue_insufficient_funds"
 
-const RejectVenueMargin          = "venue_insufficient_margin"
+const RejectVenueMargin = "venue_insufficient_margin"
 
-const RejectVenueRiskLimit       = "venue_risk_limit"
+const RejectVenueRiskLimit = "venue_risk_limit"
 
-const RejectVenuePrecision       = "venue_precision"
+const RejectVenuePrecision = "venue_precision"
 
-const RejectVenueReduceOnly      = "venue_reduce_only"
+const RejectVenueReduceOnly = "venue_reduce_only"
 
-const RejectVenueWouldTrigger    = "venue_would_trigger"
+const RejectVenueWouldTrigger = "venue_would_trigger"
 
-const RejectVenueNotTradable     = "venue_not_tradable"
+const RejectVenueNotTradable = "venue_not_tradable"
 
-const RejectVenueAccount         = "venue_account_restricted"
+const RejectVenueAccount = "venue_account_restricted"
 
-const RejectVenuePositionMode    = "venue_position_mode"
+const RejectVenuePositionMode = "venue_position_mode"
 
-const RejectVenueThrottled       = "venue_throttled"
+const RejectVenueThrottled = "venue_throttled"
 
 const RejectVenueUnknownDeadline = "venue_unknown_outcome"
-
 
 var venueRejectCodes = map[string]bool{
 	store.RejectVenueRefused: true, RejectVenueInsufficient: true, RejectVenueMargin: true, RejectVenueRiskLimit: true,
@@ -39,15 +38,12 @@ var venueRejectCodes = map[string]bool{
 	RejectVenueAccount: true, RejectVenuePositionMode: true, RejectVenueThrottled: true, RejectVenueUnknownDeadline: true,
 }
 
-
 // IsVenueRejection reports whether code is a refusal that came from the venue (or from the submit policy) rather
 // than from the ledger's pre-trade checks.
 func IsVenueRejection(code string) bool { return venueRejectCodes[code] }
 
-
 // SubmitClass is a row of the policy table.
 type SubmitClass string
-
 
 const (
 	ClassRefused   SubmitClass = "refused"
@@ -56,7 +52,6 @@ const (
 	ClassHalted    SubmitClass = "halted"
 )
 
-
 // SubmitPolicyRow documents one class of submission failure.
 type SubmitPolicyRow struct {
 	Class    SubmitClass
@@ -64,7 +59,6 @@ type SubmitPolicyRow struct {
 	Retry    string
 	Surfaced string
 }
-
 
 // SubmitPolicyTable is the one table of the submission failure policy.
 var SubmitPolicyTable = []SubmitPolicyRow{
@@ -78,13 +72,12 @@ var SubmitPolicyTable = []SubmitPolicyRow{
 		"nothing is sent until reset", "ErrOrderRateHalted; visible in the dashboard status"},
 }
 
-
 // ErrOrderRateHalted is returned for every submission of an account whose order-rate guard tripped.
 var ErrOrderRateHalted = errors.New("execution: order submission halted by the account order-rate guard")
 
-
-func haltedRejection() error { return &ledger.RejectedError{Code: RejectOrderHalted, Err: ErrOrderRateHalted} }
-
+func haltedRejection() error {
+	return &ledger.RejectedError{Code: RejectOrderHalted, Err: ErrOrderRateHalted}
+}
 
 // SubmitThrottled is the error an adapter returns when the venue answered a submit with a rate limit or a
 // temporary ban: nothing was created, so the same request (same client order id) may be sent again later.
@@ -92,7 +85,6 @@ type SubmitThrottled struct {
 	Cause      error
 	RetryAfter time.Duration // the venue's hint, 0 when none
 }
-
 
 func (e *SubmitThrottled) Error() string {
 	if e.Cause == nil {
@@ -102,7 +94,6 @@ func (e *SubmitThrottled) Error() string {
 }
 
 func (e *SubmitThrottled) Unwrap() error { return e.Cause }
-
 
 // SubmitGuardConfig bounds the retry of throttled submits and the order rate of one account. Zero fields take
 // the defaults of DefaultSubmitGuard; a negative MaxOrders disables the rate guard.
@@ -119,13 +110,11 @@ type SubmitGuardConfig struct {
 	ProtectionAttempts int
 }
 
-
 // DefaultSubmitGuard is the policy of an account that sets nothing: 300 orders per minute, 4 sends of a
 // throttled order within 10 s.
 var DefaultSubmitGuard = SubmitGuardConfig{MaxOrders: 300, Window: time.Minute, ThrottleAttempts: 4,
 	ThrottleBase: 250 * time.Millisecond, ThrottleCap: 4 * time.Second, ThrottleTotal: 10 * time.Second,
 	ProtectionRetry: time.Minute, ProtectionAttempts: 3}
-
 
 func (c SubmitGuardConfig) normalized() SubmitGuardConfig {
 	d := DefaultSubmitGuard
@@ -156,10 +145,8 @@ func (c SubmitGuardConfig) normalized() SubmitGuardConfig {
 	return d
 }
 
-
 // HaltReasonRate is the reason of a halt the order-rate guard set itself.
 const HaltReasonRate = "order_rate"
-
 
 // SubmitGuard is the sliding-window order counter of one account and the state it trips to. It is the last line
 // of defence against a loop that sends orders faster than any strategy decision can explain: the account stops
@@ -175,12 +162,10 @@ type SubmitGuard struct {
 	rng    *rand.Rand
 }
 
-
 // NewSubmitGuard builds the guard of one account.
 func NewSubmitGuard(cfg SubmitGuardConfig) *SubmitGuard {
 	return &SubmitGuard{cfg: cfg.normalized(), rng: rand.New(rand.NewSource(time.Now().UnixNano()))}
 }
-
 
 // Config returns the effective (defaulted) configuration.
 func (g *SubmitGuard) Config() SubmitGuardConfig {
@@ -189,7 +174,6 @@ func (g *SubmitGuard) Config() SubmitGuardConfig {
 	}
 	return g.cfg
 }
-
 
 // admit counts one send at now and refuses it when the account is halted or this send trips the guard.
 func (g *SubmitGuard) Admit(now time.Time) error {
@@ -226,7 +210,6 @@ func (g *SubmitGuard) Admit(now time.Time) error {
 	return haltedRejection()
 }
 
-
 // State returns the halted state.
 func (g *SubmitGuard) State() store.OrderHalt {
 	if g == nil {
@@ -237,7 +220,6 @@ func (g *SubmitGuard) State() store.OrderHalt {
 	return g.halt
 }
 
-
 // Reset clears the halted state and the window (an operator action).
 func (g *SubmitGuard) Reset() {
 	if g == nil {
@@ -247,7 +229,6 @@ func (g *SubmitGuard) Reset() {
 	g.halt, g.sent = store.OrderHalt{}, nil
 	g.mu.Unlock()
 }
-
 
 // restore installs a halted state read back from the account store (a restart keeps the account halted until an
 // explicit reset). The send window is not restored: it only counts recent sends and a halted guard admits none.
@@ -260,7 +241,6 @@ func (g *SubmitGuard) restore(halt store.OrderHalt) {
 	g.halt, g.sent = halt, nil
 	g.mu.Unlock()
 }
-
 
 // backoff is the wait before send number attempt+1 (attempt >= 1): exponential from ThrottleBase, capped by
 // ThrottleCap, with up to 25% jitter, never shorter than the venue's own hint.
@@ -282,7 +262,6 @@ func (g *SubmitGuard) backoff(attempt int, hint time.Duration) time.Duration {
 	return max(d, hint)
 }
 
-
 // throttleBudget reports whether another send is allowed after sends sends that used up spent of backoff time,
 // and the wait before it.
 func (g *SubmitGuard) throttleBudget(sends int, spent time.Duration, hint time.Duration) (time.Duration, bool) {
@@ -296,7 +275,6 @@ func (g *SubmitGuard) throttleBudget(sends int, spent time.Duration, hint time.D
 	}
 	return wait, true
 }
-
 
 // Refusal classes of the close of the old leg of a contract roll (biz/roll_state.go). A roll close is a
 // reduce-only market (or marketable limit) order that the venue may refuse for a reason that goes away with time
@@ -323,7 +301,6 @@ var rollCloseFailFast = map[string]bool{
 	RejectVenueReduceOnly: true, RejectVenuePrecision: true, RejectVenueInsufficient: true, RejectVenueMargin: true,
 	RejectVenueAccount: true, RejectVenuePositionMode: true,
 }
-
 
 // RollCloseRetryable reports whether a venue refusal of the old-leg close of a roll is worth trying again on a
 // later bar. An unknown outcome (RejectVenueUnknownDeadline) is not a refusal and is never resent: the roll waits

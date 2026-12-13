@@ -2,23 +2,26 @@ package runner
 
 import (
 	"context"
-	"github.com/banbox/banbot/factor"
-	"github.com/banbox/banbot/orm"
 	"io"
 	"path/filepath"
 	"testing"
+
+	faccount "github.com/banbox/banbot/factor/account"
+	finput "github.com/banbox/banbot/factor/input"
+	fstore "github.com/banbox/banbot/factor/store"
+	"github.com/banbox/banbot/orm"
 )
 
 func TestTerminalArchiveSourcePublicationReceiptAndIdentity(t *testing.T) {
-	r := factor.VersionRecord{Series: orm.DataSeries{Source: "terminal", TimeFrame: "event", Sid: 1, TimeMS: 10, EndMS: 10, Closed: true, Values: map[string]any{"terminal_cash_value": "0"}}, EventTime: 10, AvailableAt: 20, IngestedAt: 30, Revision: 1, SourceVersion: "v1"}
-	if _, err := terminalRecord(r, 29); err == nil {
+	r := fstore.VersionRecord{Series: orm.DataSeries{Source: "terminal", TimeFrame: "event", Sid: 1, TimeMS: 10, EndMS: 10, Closed: true, Values: map[string]any{"terminal_cash_value": "0"}}, EventTime: 10, AvailableAt: 20, IngestedAt: 30, Revision: 1, SourceVersion: "v1"}
+	if _, err := faccount.TerminalRecord(r, 29); err == nil {
 		t.Fatal("future receipt accepted")
 	}
-	if _, err := terminalRecord(r, 30); err != nil {
+	if _, err := faccount.TerminalRecord(r, 30); err != nil {
 		t.Fatal(err)
 	}
 	c := Config{MaxRecords: 10, TerminalSettlementSource: "terminal", Prices: PriceStream{Source: "prices"}}
-	store, _ := factor.NewVersionStore(10)
+	store, _ := fstore.NewVersionStore(10)
 	if err := store.Put(r); err != nil {
 		t.Fatal(err)
 	}
@@ -26,7 +29,7 @@ func TestTerminalArchiveSourcePublicationReceiptAndIdentity(t *testing.T) {
 	if _, err := store.Export(path); err != nil {
 		t.Fatal(err)
 	}
-	input, err := openArchiveInput(context.Background(), c, Chunk{Path: path, From: 1, To: 40})
+	input, err := finput.OpenArchiveInput(context.Background(), c.InputRules(), finput.Chunk{Path: path, From: 1, To: 40})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,7 +52,7 @@ func TestTerminalArchiveSourcePublicationReceiptAndIdentity(t *testing.T) {
 	}
 	for _, value := range []any{nil, 0., "-1", "NaN"} {
 		r.Series.Values["terminal_cash_value"] = value
-		if _, err := terminalRecord(r, 30); err == nil {
+		if _, err := faccount.TerminalRecord(r, 30); err == nil {
 			t.Fatal("inferred/invalid value accepted", value)
 		}
 	}

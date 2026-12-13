@@ -6,6 +6,8 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/banbox/banbot/strat/engine"
+
 	trd "github.com/banbox/banbot/biz/trader"
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/rtenv"
@@ -17,7 +19,7 @@ import (
 	datalive "github.com/banbox/banbot/data/live"
 	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banbot/strat"
+	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banexg"
 	"github.com/banbox/cron/v3"
 )
@@ -48,9 +50,9 @@ type fakeCronExchange struct{ banexg.BanExchange }
 
 func executionCronDeps() *biz.RuntimeDeps {
 	return &biz.RuntimeDeps{
-		Env: &rtenv.Env{Core: &core.State{}, Clock: btime.NewClockState(false, nil), Config: config.NewSpecWithDirs(&config.Config{Name: "t"}, execCronTestDir, execCronTestDir), Symbols: orm.NewCatalog(), Markets: exgmarket.MarketsOf(fakeCronExchange{})},
+		Env: &rtenv.Env{Core: &core.State{}, Clock: btime.NewClockState(false, nil), Config: config.NewSpecWithDirs(&config.Config{Name: "t"}, execCronTestDir, execCronTestDir), Symbols: catalog.NewCatalog(), Markets: exgmarket.MarketsOf(fakeCronExchange{})},
 
-		Strategies: strat.NewState(),
+		Strategies: engine.NewState(),
 	}
 }
 

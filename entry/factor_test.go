@@ -7,15 +7,15 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/runner"
+	fstore "github.com/banbox/banbot/factor/store"
 	"github.com/banbox/banbot/orm"
 )
 
 func TestFactorArchiveCLIAndFreshRegistration(t *testing.T) {
 	dir := t.TempDir()
 	input, path := filepath.Join(dir, "input.jsonl"), filepath.Join(dir, "archive.gob")
-	r := factor.VersionRecord{Series: orm.DataSeries{Source: "custom", Sid: 1, TimeMS: 10, EndMS: 11, TimeFrame: "event", Values: map[string]any{"price": 100.0, "nullable": nil, "label": "x"}}, EventTime: 11, AvailableAt: 11, IngestedAt: 12, Revision: 1, SourceVersion: "v1"}
+	r := fstore.VersionRecord{Series: orm.DataSeries{Source: "custom", Sid: 1, TimeMS: 10, EndMS: 11, TimeFrame: "event", Values: map[string]any{"price": 100.0, "nullable": nil, "label": "x"}}, EventTime: 11, AvailableAt: 11, IngestedAt: 12, Revision: 1, SourceVersion: "v1"}
 	raw, err := json.Marshal(r)
 	if err != nil {
 		t.Fatal(err)
@@ -30,7 +30,7 @@ func TestFactorArchiveCLIAndFreshRegistration(t *testing.T) {
 	if err = root.Execute(); err != nil {
 		t.Fatal(err)
 	}
-	store, err := factor.OpenVersionStore(path, 1)
+	store, err := fstore.OpenVersionStore(path, 1)
 	if err != nil {
 		t.Fatal(err)
 	}

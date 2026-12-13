@@ -12,6 +12,8 @@ import (
 	"github.com/banbox/banbot/data"
 	datasource "github.com/banbox/banbot/data/source"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
+	"github.com/banbox/banbot/orm/storage"
 	"github.com/banbox/banbot/series"
 	"github.com/banbox/banbot/web/base"
 	"github.com/gofiber/fiber/v2"
@@ -27,8 +29,8 @@ func TestDashboardSeriesAliasesAuthenticateAccountsAndUseRuntimeCatalog(t *testi
 	for _, source := range []string{"first_metric", "second_metric"} {
 		deps := testHandlerDeps(t)
 		deps.Config = config.NewSpec(&config.Config{APIServer: &config.APIServerConfig{Users: []*config.UserConfig{{Username: "reader", AccRoles: map[string]string{"acc": "reader"}}}}})
-		deps.Symbols = orm.NewCatalogForVenue("runtime-api")
-		deps.Storage = orm.NewStorage(nil, false, source)
+		deps.Symbols = catalog.NewCatalogForVenue("runtime-api")
+		deps.Storage = storage.NewStorage(nil, false, source)
 		bindTestMarket(deps, &apiExchangeStub{}, "acc")
 		deps.Catalog = datasource.NewDataSourceCatalog()
 		info := &orm.SeriesInfo{Name: source, TimeFrame: "1d", Binding: orm.SeriesBinding{Table: source, TimeColumn: "time", EndColumn: "end_ms", Fields: []orm.SeriesField{{Name: "label", Type: "string"}, {Name: "flag", Type: "bool"}}}}

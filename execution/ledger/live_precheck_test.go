@@ -9,7 +9,6 @@ import (
 	"github.com/banbox/banbot/rule"
 )
 
-
 func TestPreCheckWithoutRulesUsesDefaultLockSemantics(t *testing.T) {
 	inst := Instrument{ID: "x"}
 	cases := []struct {
@@ -36,7 +35,6 @@ func TestPreCheckWithoutRulesUsesDefaultLockSemantics(t *testing.T) {
 	}
 }
 
-
 func TestPreCheckDefersOutsideSessions(t *testing.T) {
 	cal, err := calendar.NewFromTemplates(calendar.TemplateSpec{TZ: "Asia/Shanghai", From: 20240101, To: 20241231,
 		Sessions: []calendar.Template{{Kind: calendar.KindRegular, Start: 9 * 60, End: 11 * 60}}}, nil)
@@ -52,7 +50,6 @@ func TestPreCheckDefersOutsideSessions(t *testing.T) {
 		t.Fatalf("outside the session: %v %q", v, code)
 	}
 }
-
 
 func TestMarketableLimitStaysInsideTheBandAndOnTheTickGrid(t *testing.T) {
 	tick := dnum.RequireFromString("0.2")

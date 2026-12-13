@@ -12,12 +12,10 @@ import (
 	"github.com/banbox/banbot/rule"
 )
 
-
 // bookStrategy is the reserved checkpoint namespace of the account's Book inside the store: cash/<currency>,
 // pos/<instrument>, ord/<order>, rcv/<event>, days, and the journal jnl/<event>/<seq>. The records share the
 // store's commit boundary on both backends (SQLite exec_checkpoint, memory records and cold history).
 const bookStrategy = "account-book"
-
 
 // BindInstruments tells the store which rule-derived descriptors its account trades. Lots, orders and plans
 // persist an instrument without its rule set; the store re-binds them here by identity and version. A
@@ -44,7 +42,6 @@ func (s *Store) BindInstruments(instruments ...ledger.Instrument) error {
 	return nil
 }
 
-
 // boundByID returns the descriptor bound under id (BindInstruments).
 func (s *Store) BoundByID(id string) (ledger.Instrument, bool) {
 	s.boundMu.RLock()
@@ -52,7 +49,6 @@ func (s *Store) BoundByID(id string) (ledger.Instrument, bool) {
 	known, ok := s.bound[id]
 	return known, ok
 }
-
 
 // boundInstrument returns the descriptor with its rule set attached.
 func (s *Store) BoundInstrument(inst ledger.Instrument) (ledger.Instrument, error) {
@@ -71,7 +67,6 @@ func (s *Store) BoundInstrument(inst ledger.Instrument) (ledger.Instrument, erro
 	return inst, nil
 }
 
-
 func (s *Store) rememberInstrument(inst ledger.Instrument) {
 	if inst.Rules == nil {
 		return
@@ -86,12 +81,10 @@ func (s *Store) rememberInstrument(inst ledger.Instrument) {
 	s.boundMu.Unlock()
 }
 
-
 type storeBookBackend struct {
 	s  *Store
 	tx *StoreTxn
 }
-
 
 func (k *storeBookBackend) read(name string, into any) (bool, error) {
 	body, err := k.tx.Repo.StrategyCheckpoint(bookStrategy, name)
@@ -104,7 +97,6 @@ func (k *storeBookBackend) read(name string, into any) (bool, error) {
 	return true, json.Unmarshal([]byte(body), into)
 }
 
-
 func (k *storeBookBackend) write(name string, value any) error {
 	body, err := ledger.Payload(value)
 	if err != nil {
@@ -113,7 +105,6 @@ func (k *storeBookBackend) write(name string, value any) error {
 	err = k.tx.Repo.PutStrategyCheckpoint(ledger.StrategyID(bookStrategy), name, body)
 	return err
 }
-
 
 func (k *storeBookBackend) LoadPosition(id string) (*ledger.Position, error) {
 	p := new(ledger.Position)
@@ -153,7 +144,6 @@ func (k *storeBookBackend) LoadDays() (map[string]int32, error) {
 	return days, err
 }
 
-
 func (k *storeBookBackend) page(prefix string, each func(body string) error) error {
 	after := ""
 	for {
@@ -180,7 +170,6 @@ func (k *storeBookBackend) page(prefix string, each func(body string) error) err
 	}
 }
 
-
 func (k *storeBookBackend) LoadAll(b *ledger.Book) error {
 	if err := k.page("pos/", func(body string) error {
 		p := new(ledger.Position)
@@ -206,7 +195,6 @@ func (k *storeBookBackend) LoadAll(b *ledger.Book) error {
 	})
 }
 
-
 // txBook returns the account's Book bound to the transaction. Records load on demand and are written back
 // by bookFlush, so a rolled-back transaction leaves no trace.
 func (s *Store) txBook(tx *StoreTxn) *ledger.Book {
@@ -217,7 +205,6 @@ func (s *Store) txBook(tx *StoreTxn) *ledger.Book {
 	}
 	return tx.bk.book
 }
-
 
 func (s *Store) txBookFor(tx *StoreTxn, inst ledger.Instrument) (*ledger.Book, *ledger.BookInst, error) {
 	b := s.txBook(tx)
@@ -233,7 +220,6 @@ func (s *Store) txBookFor(tx *StoreTxn, inst ledger.Instrument) (*ledger.Book, *
 	}
 	return b, b.Insts[inst.ID], nil
 }
-
 
 // bookFlush writes the Book records changed since the last flush and the journal entries of the event.
 func (s *Store) bookFlush(tx *StoreTxn) error {
@@ -283,7 +269,6 @@ func (s *Store) bookFlush(tx *StoreTxn) error {
 	return nil
 }
 
-
 // bookSession is the Book posting state of the store event in progress: the Book bound to the transaction, the
 // event scope its entries carry, and what a detailed trade already posted so that the account-cash and
 // position syncs post only the remainder. The accounting rules themselves live in Book; the session only
@@ -299,13 +284,11 @@ type bookSession struct {
 	cashFx    map[string]dnum.Dec // the same for currencies other than the settlement domain
 }
 
-
 // start scopes the Book postings of one store event.
 func (k *bookSession) start(id, kind string) {
 	k.event, k.eventKind, k.eventAt = id, kind, 0
 	k.cash, k.synced, k.seq, k.cashFx = dnum.Zero, nil, 0, nil
 }
-
 
 // posted records cash a detailed Book trade already booked, so the account-cash sync skips it.
 func (k *bookSession) posted(domain, currency string, amount dnum.Dec) {
@@ -322,7 +305,6 @@ func (k *bookSession) posted(domain, currency string, amount dnum.Dec) {
 	k.cashFx[currency] = k.cashFx[currency].Add(amount)
 }
 
-
 // markSynced notes that the event already restated the Book position of the instrument.
 func (k *bookSession) markSynced(id string) {
 	if k.synced == nil {
@@ -330,7 +312,6 @@ func (k *bookSession) markSynced(id string) {
 	}
 	k.synced[id] = true
 }
-
 
 // bookFill posts a real-account fill to the Book: buckets, basis, itemised fee, settled / unsettled cash.
 // The fill is a venue fact, so locks and bucket sizes are not enforced (Trade.Venue).
@@ -364,7 +345,6 @@ func (s *Store) bookFill(tx *StoreTxn, order ledger.StoredOrder, report ledger.F
 	tx.bk.markSynced(bi.ID)
 	return res, s.bookFlush(tx)
 }
-
 
 // bookSyncPosition keeps the Book's net quantity equal to the store's actual position for every path that
 // did not post a detailed trade (external positions, terminal settlement, option expiry).
@@ -400,7 +380,6 @@ func (s *Store) bookSyncPosition(tx *StoreTxn, position *ledger.VirtualLot) erro
 	return nil
 }
 
-
 // bookSyncCash posts to the Book whatever part of an event's account cash change was not already posted by
 // a detailed trade, so that the Book's cash in the settlement domain always equals the account cash.
 func (s *Store) bookSyncCash(tx *StoreTxn, delta dnum.Dec) error {
@@ -420,13 +399,11 @@ func (s *Store) bookSyncCash(tx *StoreTxn, delta dnum.Dec) error {
 	return s.bookFlush(tx)
 }
 
-
 // hedged reports whether the account holds both directions of the instrument at once.
 func (s *Store) hedged(inst ledger.Instrument) bool {
 	bound, err := s.BoundInstrument(inst)
 	return err == nil && bound.Hedged()
 }
-
 
 // bookVenueTrade posts a trade the venue reports outside the owner's orders (manual, forced) to the Book.
 func (s *Store) bookVenueTrade(tx *StoreTxn, inst ledger.Instrument, id string, side ledger.OrderSide, offset rule.Offset, steps int64, price, cost, fee dnum.Dec, atMS int64) (ledger.TradeResult, error) {
@@ -448,7 +425,6 @@ func (s *Store) bookVenueTrade(tx *StoreTxn, inst ledger.Instrument, id string, 
 	tx.bk.markSynced(bi.ID)
 	return res, s.bookFlush(tx)
 }
-
 
 // BookView runs fn on a read-only view of the account's Book with every record loaded and every held
 // instrument registered: positions with buckets, the cash book, CheckOrder, Value. Changes fn makes are
@@ -505,7 +481,6 @@ func (s *Store) BookView(ctx context.Context, fn func(*ledger.Book) error) error
 	})
 }
 
-
 // BookJournalPage pages through the whole Book journal in event-identity order: up to limit entries after
 // the cursor ("" to start), and the cursor of the next page ("" when the journal is exhausted).
 func (s *Store) BookJournalPage(ctx context.Context, cursor string, limit int) ([]ledger.BookEntry, string, error) {
@@ -535,7 +510,6 @@ func (s *Store) BookJournalPage(ctx context.Context, cursor string, limit int) (
 	return entries, next, err
 }
 
-
 // BookJournal returns the journal entries the Book wrote for one committed store event (the identity in
 // the committed event log; a venue fill is committed under its normalised report identity), in order.
 func (s *Store) BookJournal(ctx context.Context, eventID string) ([]ledger.BookEntry, error) {
@@ -554,12 +528,10 @@ func (s *Store) BookJournal(ctx context.Context, eventID string) ([]ledger.BookE
 	return entries, err
 }
 
-
 func StripRules(inst ledger.Instrument) ledger.Instrument {
 	inst.Rules = nil
 	return inst
 }
-
 
 // offsetLegs gives every coordinated leg of an instrument whose market uses open/close flags the flag its
 // venue order carries: openings are flagged open, a reduction is split by rule.SplitClose over the account's
@@ -647,7 +619,6 @@ func (s *Store) OffsetLegs(ctx context.Context, inst ledger.Instrument, legs []l
 	return out, offsets, err
 }
 
-
 // bookVenueBuckets restates the Book's today / yesterday buckets from a reconciled venue report, for bound
 // instruments whose market distinguishes them. A side whose total disagrees fails the reconciliation.
 func (s *Store) bookVenueBuckets(tx *StoreTxn, event AccountReconciliation) error {
@@ -680,7 +651,6 @@ func (s *Store) bookVenueBuckets(tx *StoreTxn, event AccountReconciliation) erro
 	}
 	return nil
 }
-
 
 // admitByRules is the rule-set entry check of a real order on a rule-bound instrument, with typed
 // rejections (*OrderRejection): status and short-selling permission, the lot / step grid and minimums, the
@@ -754,7 +724,6 @@ func (s *Store) admitByRules(ctx context.Context, tx *StoreTxn, order ledger.Ord
 	return nil
 }
 
-
 // SideExposure is one direction of an instrument in the account's ledger, in steps.
 type SideExposure struct {
 	Total, Today, Yesterday int64
@@ -762,7 +731,6 @@ type SideExposure struct {
 	Frozen                  int64 // reserved by working reductions
 	Cost                    dnum.Dec
 }
-
 
 // InstrumentExposure is the account's holding of an instrument per direction.
 type InstrumentExposure struct {
@@ -772,10 +740,8 @@ type InstrumentExposure struct {
 	BucketsAssumed bool
 }
 
-
 // Net is the signed quantity.
 func (e InstrumentExposure) Net() int64 { return e.Long.Total - e.Short.Total }
-
 
 // Exposure reads the account's holding of an instrument per direction from its ledger: total, today /
 // yesterday, sellable and frozen quantity. An instrument never held is all zeros.
@@ -791,7 +757,6 @@ func (s *Store) Exposure(ctx context.Context, instrument string) (InstrumentExpo
 	})
 	return out, err
 }
-
 
 // SettleState is the persisted settlement schedule of the account's Book: the last rolled trading day per
 // calendar and the declared, unpaid receivables (the input of SettleHost.SetSource).

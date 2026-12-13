@@ -19,15 +19,14 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-
 // Store is the account-scoped execution record facade for durable SQLite or
 // process-local memory. AccountHandle serializes mutations and network attempts.
 type Store struct {
 	Db           *sql.DB `json:"-"`
 	stmts        *stmtCache
-	Memory       *memoryState `json:"-"`
+	Memory       *memoryState      `json:"-"`
 	Key          ledger.AccountKey `json:"-"`
-	AccountID    string `json:"-"`
+	AccountID    string            `json:"-"`
 	mu           sync.Mutex
 	closed       bool
 	closing      bool
@@ -38,23 +37,22 @@ type Store struct {
 
 	boundMu sync.RWMutex
 	bound   map[string]ledger.Instrument // rule-derived descriptors by identity (BindInstruments)
-	extras  atomic.Int32          // whether per-currency attribution / receivable records exist
+	extras  atomic.Int32                 // whether per-currency attribution / receivable records exist
 	env     *ledger.LedgerEnv            // FX rates, calendars and marks injected by the account layer (UseEnv)
 }
-
 
 type StoreTxContextKey struct{}
 
 type ScopedStoreTx struct {
-	Store *Store `json:"-"`
+	Store *Store    `json:"-"`
 	Tx    *StoreTxn `json:"-"`
 }
 
-
 func (s *Store) Atomically(ctx context.Context, fn func(context.Context) error) error {
-	return s.Commit(ctx, func(tx *StoreTxn) error { return fn(context.WithValue(ctx, StoreTxContextKey{}, ScopedStoreTx{Store: s, Tx: tx})) })
+	return s.Commit(ctx, func(tx *StoreTxn) error {
+		return fn(context.WithValue(ctx, StoreTxContextKey{}, ScopedStoreTx{Store: s, Tx: tx}))
+	})
 }
-
 
 const executionSchema = `
 CREATE TABLE IF NOT EXISTS exec_schema(version INTEGER PRIMARY KEY);
@@ -87,14 +85,12 @@ CREATE INDEX IF NOT EXISTS exec_ledger_lot_entry ON exec_ledger(account,strategy
 
 `
 
-
 func OpenStore(path string, key ledger.AccountKey) (*Store, error) {
 	// This default only fences processes sharing this host's temp directory.
 	// Deployments must configure a stable shared lease directory explicitly;
 	// neither variant provides a distributed or cross-host network fence.
 	return OpenStoreWithLeaseDir(path, key, filepath.Join(os.TempDir(), "banbot", "execution-owner"))
 }
-
 
 func OpenStoreWithLeaseDir(path string, key ledger.AccountKey, leaseDir string) (*Store, error) {
 	if err := key.Validate(); err != nil {
@@ -147,9 +143,7 @@ func OpenStoreWithLeaseDir(path string, key ledger.AccountKey, leaseDir string) 
 	return s, nil
 }
 
-
 func (s *Store) Account() ledger.AccountKey { return s.Key }
-
 
 // LatestPlanSequence is account wide; a strategy's own sequence must not be
 // reused as the sequence of a combined account plan. Empty stores return -1.
@@ -194,7 +188,6 @@ func (s *Store) BeginOwnerOperation() error {
 	s.Work.Add(1)
 	return nil
 }
-
 
 func (s *Store) Transaction(ctx context.Context, fn func(*sql.Tx) error) error {
 	s.mu.Lock()
@@ -242,7 +235,6 @@ func (s *Store) Transaction(ctx context.Context, fn func(*sql.Tx) error) error {
 	}
 	return nil // committed: a cancellation arriving afterwards does not undo it
 }
-
 
 func (s *Store) SavePlan(ctx context.Context, plan ledger.Plan) error {
 	if !ledger.CanonicalID(plan.ID) || plan.Sequence < 0 || plan.DecisionMS < 0 || plan.ExpiresMS <= plan.DecisionMS {
@@ -353,7 +345,6 @@ func (s *Store) SavePlan(ctx context.Context, plan ledger.Plan) error {
 		return nil
 	})
 }
-
 
 func (s *Store) PrepareOrder(ctx context.Context, order ledger.OrderIntent, nowMS int64) error {
 	if err := order.Instrument.CheckExecutionTime(nowMS); err != nil {
@@ -485,7 +476,6 @@ func (s *Store) PrepareOrder(ctx context.Context, order ledger.OrderIntent, nowM
 	})
 }
 
-
 func (s *Store) Plan(ctx context.Context, id string) (ledger.Plan, error) {
 	var plan ledger.Plan
 	err := s.Commit(ctx, func(tx *StoreTxn) error {
@@ -497,7 +487,6 @@ func (s *Store) Plan(ctx context.Context, id string) (ledger.Plan, error) {
 	})
 	return plan, err
 }
-
 
 func (s *Store) ReadOrder(ctx context.Context, db *StoreTxn, id string) (ledger.StoredOrder, error) {
 	var o ledger.StoredOrder
@@ -534,14 +523,12 @@ func (s *Store) Order(ctx context.Context, id string) (ledger.StoredOrder, error
 	return order, err
 }
 
-
 func (s *Store) SetOrderState(tx *StoreTxn, id string, state ledger.RealOrderState) error {
 	if err := tx.Repo.SetOrderState(id, state); err != nil {
 		return err
 	}
 	return s.recordOrderState(tx, id)
 }
-
 
 func (s *Store) recordOrderState(tx *StoreTxn, id string) error {
 	order, err := s.ReadOrder(context.Background(), tx, id)

@@ -12,11 +12,9 @@ import (
 	"github.com/banbox/banbot/execution/ledger"
 )
 
-
 // ErrWorkingState marks a corporate action refused because the instrument still has working state the
 // owner cannot restate. errors.Is matches every *WorkingStateError.
 var ErrWorkingState = errors.New("execution: working orders block the corporate action")
-
 
 // WorkingStateError lists what blocks a split or rights issue: orders that reached the venue and are not
 // final, and pending-book lots with a live entry, exit or native protection. A venue cancels or restates
@@ -28,13 +26,11 @@ type WorkingStateError struct {
 	Pending    []string // "strategy/lot" of pending-book definitions
 }
 
-
 func (e *WorkingStateError) Error() string {
 	return fmt.Sprintf("execution: working orders block the corporate action (%s: orders %v, pending %v)", e.Instrument, e.Orders, e.Pending)
 }
 
 func (e *WorkingStateError) Is(target error) bool { return target == ErrWorkingState }
-
 
 // ApplyBookEvent books a ledger event on the account, atomically with its strategy attribution and
 // idempotently by ev.ID like every other store event. A failed event leaves no trace.
@@ -201,7 +197,6 @@ func (s *Store) ApplyBookEvent(ctx context.Context, ev ledger.BookEvent) (bool, 
 	return applied, err
 }
 
-
 // applyTerminalEvent settles an expiry or delisting through the terminal-settlement path, which closes the
 // strategy lots with the account position.
 func (s *Store) applyTerminalEvent(ctx context.Context, ev ledger.BookEvent) (bool, error) {
@@ -237,7 +232,6 @@ func (s *Store) applyTerminalEvent(ctx context.Context, ev ledger.BookEvent) (bo
 		CashValue: ev.Price, EventMS: ev.AtMS, PublishedMS: ev.AtMS, ReceivedMS: ev.AtMS, AtMS: ev.AtMS})
 }
 
-
 func (s *Store) applyFundingEvent(ctx context.Context, ev ledger.BookEvent) (bool, error) {
 	s.boundMu.RLock()
 	inst, ok := s.bound[ev.Instrument]
@@ -251,7 +245,6 @@ func (s *Store) applyFundingEvent(ctx context.Context, ev ledger.BookEvent) (boo
 	return s.ApplyFunding(ctx, FundingSettlement{ID: ev.ID, Instrument: StripRules(inst), Mark: ev.Price, Rate: ev.Rate,
 		AccountAmount: ev.Amount, Modelled: ev.Amount.IsZero(), AtMS: ev.AtMS})
 }
-
 
 // bookTerminal cashes out both sides of a two-sided position in the Book at price and returns the realised
 // profit, which is also the cash paid for a contract.
@@ -274,7 +267,6 @@ func (s *Store) bookTerminal(tx *StoreTxn, inst ledger.Instrument, price dnum.De
 	return res.Cash[bi.SettlementCurrency], s.bookFlush(tx)
 }
 
-
 // ---- holders ----
 
 // holder is one owner of an instrument's quantity: a strategy lot, or the quarantined external position
@@ -285,9 +277,7 @@ type holder struct {
 	old      int64 // signed steps before the event
 }
 
-
 func (h *holder) long() bool { return h.old > 0 }
-
 
 // holders lists the lots of an instrument in a stable order (strategy, lot; the external position last)
 // and checks that they add up to the account's position.
@@ -329,7 +319,6 @@ func (s *Store) holders(tx *StoreTxn, inst ledger.Instrument, position ledger.Po
 	return out, nil
 }
 
-
 func (s *Store) writeHolder(tx *StoreTxn, h *holder) error {
 	if !h.external {
 		return s.WriteLot(tx, h.lot)
@@ -341,7 +330,6 @@ func (s *Store) writeHolder(tx *StoreTxn, h *holder) error {
 	err = tx.Repo.PutExternalPosition(h.lot.Instrument.ID, h.lot.SignedSteps, body)
 	return err
 }
-
 
 // allocate splits total over weights: each share is total × weight / Σweights truncated at scale, and the
 // units left over go one each to the largest remainders (the earlier holder on a tie). The shares always
@@ -384,7 +372,6 @@ func allocate(total dnum.Dec, weights []int64, scale int32) []dnum.Dec {
 	return out
 }
 
-
 // sideShares attributes an amount paid per held unit: longs share perLong × their quantity, shorts
 // perShort × theirs, each side rounded once at scale and split by allocate.
 func sideShares(inst ledger.Instrument, holders []holder, perLong, perShort dnum.Dec, scale int32) []dnum.Dec {
@@ -411,7 +398,6 @@ func sideShares(inst ledger.Instrument, holders []holder, perLong, perShort dnum
 	return out
 }
 
-
 func (s *Store) moneyScale(inst ledger.Instrument, currency string) int32 {
 	if currency == inst.SettlementCurrency {
 		return inst.MoneyScale
@@ -425,7 +411,6 @@ func (s *Store) moneyScale(inst ledger.Instrument, currency string) int32 {
 	}
 	return 8
 }
-
 
 // ---- daily mark ----
 
@@ -469,13 +454,11 @@ func (s *Store) markLots(tx *StoreTxn, ev ledger.BookEvent, inst ledger.Instrume
 	return s.Ledger(tx, ledger.LedgerEntry{EventID: ev.ID, Kind: "RealAccountMarkToMarket", CashDelta: accountDelta, RealizedPnL: accountDelta, AtMS: ev.AtMS})
 }
 
-
 // writeRestatedActual stores an actual position the Book has already been updated for by a ledger event.
 func (s *Store) writeRestatedActual(tx *StoreTxn, actual ledger.VirtualLot) error {
 	tx.bk.markSynced(actual.Instrument.ID)
 	return s.WriteActual(tx, actual)
 }
-
 
 // ---- swap, coupon, dividend ----
 
@@ -502,7 +485,6 @@ func (s *Store) attributeIncome(tx *StoreTxn, ev ledger.BookEvent, inst ledger.I
 	}
 	return s.payShares(tx, ev, currency, holders, shares, account, ev.Kind == ledger.EventSwap && currency == inst.SettlementCurrency)
 }
-
 
 // payShares credits each holder's share and posts what the holders do not explain (an internally crossed
 // quantity, a venue total that differs from the model) to the unassigned balance.
@@ -542,7 +524,6 @@ func (s *Store) payShares(tx *StoreTxn, ev ledger.BookEvent, currency string, ho
 	return nil
 }
 
-
 type receivableShare struct {
 	Strategy ledger.StrategyID   `json:",omitempty"`
 	Lot      ledger.VirtualLotID `json:",omitempty"`
@@ -550,7 +531,6 @@ type receivableShare struct {
 	// Accrued is the interest bought with the lot's bonds that a coupon repays (not income).
 	Accrued dnum.Dec `json:",omitzero"`
 }
-
 
 // receivableShares is the attribution of a declared, unpaid amount (rcvattr/<event>).
 type receivableShares struct {
@@ -560,7 +540,6 @@ type receivableShares struct {
 	Shares     []receivableShare
 	Paid       bool `json:",omitempty"`
 }
-
 
 func (s *Store) declareDividend(tx *StoreTxn, ev ledger.BookEvent, inst ledger.Instrument, holders []holder, declared *ledger.Receivable) error {
 	if declared == nil || declared.Amount.IsZero() {
@@ -583,7 +562,6 @@ func (s *Store) declareDividend(tx *StoreTxn, ev ledger.BookEvent, inst ledger.I
 	s.extras.Store(extrasPresent)
 	return (&storeBookBackend{s: s, tx: tx}).write(receivablePrefix+ev.ID, record)
 }
-
 
 func (s *Store) payDividend(tx *StoreTxn, ev ledger.BookEvent, res ledger.EventResult) error {
 	k := &storeBookBackend{s: s, tx: tx}
@@ -611,7 +589,6 @@ func (s *Store) payDividend(tx *StoreTxn, ev ledger.BookEvent, res ledger.EventR
 	record.Paid = true
 	return k.write(receivablePrefix+ev.Ref, record)
 }
-
 
 // ---- split and rights ----
 
@@ -753,7 +730,6 @@ func (s *Store) restateSplit(tx *StoreTxn, ev ledger.BookEvent, inst ledger.Inst
 	return s.restateWorking(tx, inst, holders, ev.Ratio, true)
 }
 
-
 // restateRights books a subscribed rights issue on the lots: the subscribed steps go to the long lots pro
 // rata by held quantity (allocate), each paying its steps at the subscription price into its basis.
 func (s *Store) restateRights(tx *StoreTxn, ev ledger.BookEvent, inst ledger.Instrument, holders []holder, res ledger.EventResult) error {
@@ -800,7 +776,6 @@ func (s *Store) restateRights(tx *StoreTxn, ev ledger.BookEvent, inst ledger.Ins
 	return s.restateWorking(tx, inst, holders, dnum.NewFromInt(1), false)
 }
 
-
 // restateActual moves the account's actual position to what the Book holds after a corporate action.
 func (s *Store) restateActual(tx *StoreTxn, ev ledger.BookEvent, inst ledger.Instrument, after ledger.Position, res ledger.EventResult, kind string) error {
 	actual, err := s.ActualPosition(tx, StripRules(inst))
@@ -823,7 +798,6 @@ func (s *Store) restateActual(tx *StoreTxn, ev ledger.BookEvent, inst ledger.Ins
 	}
 	return s.Ledger(tx, ledger.LedgerEntry{EventID: ev.ID, Kind: kind, QuantityDelta: actual.SignedSteps - old, CashDelta: res.Cash[inst.SettlementCurrency], RealizedPnL: res.Realized, AtMS: ev.AtMS})
 }
-
 
 // ---- working state around a corporate action ----
 
@@ -870,16 +844,13 @@ func (s *Store) clearWorkingOrders(ctx context.Context, tx *StoreTxn, inst ledge
 	return nil
 }
 
-
 func intentLive(i *ledger.EligibleIntent) bool {
 	return i != nil && i.State != ledger.Filled && i.State != ledger.Canceled && i.State != ledger.Expired
 }
 
-
 func pendingWorking(o ledger.PendingOrder) bool {
 	return !o.Canceled && intentLive(&o.Entry) || intentLive(o.Exit) || o.ResumeEntrySteps > 0 || o.NativeProtectionID != ""
 }
-
 
 func (s *Store) pendingBook(tx *StoreTxn) ([]ledger.PendingDefinition, error) {
 	body, err := tx.Repo.StrategyCheckpoint(PendingBookStrategy, PendingBookName)
@@ -896,7 +867,6 @@ func (s *Store) pendingBook(tx *StoreTxn) ([]ledger.PendingDefinition, error) {
 	return definitions, nil
 }
 
-
 // targetRestatement tells later plans how the targets of plans made before a corporate action translate.
 type targetRestatement struct {
 	Instrument string
@@ -905,16 +875,13 @@ type targetRestatement struct {
 	Lots       []restatedLot
 }
 
-
 type restatedLot struct {
 	Strategy ledger.StrategyID
 	Lot      ledger.VirtualLotID
 	Old, New int64
 }
 
-
 const restatePrefix = "restate/"
-
 
 // restateWorking carries what the owner keeps for the instrument across the action:
 //
@@ -1014,7 +981,6 @@ func (s *Store) restateWorking(tx *StoreTxn, inst ledger.Instrument, holders []h
 	return err
 }
 
-
 func scaleSteps(steps int64, ratio dnum.Dec) int64 {
 	scaled := dnum.NewFromInt(ledger.AbsSteps(steps)).Mul(ratio).Floor().IntPart()
 	if steps < 0 {
@@ -1022,7 +988,6 @@ func scaleSteps(steps int64, ratio dnum.Dec) int64 {
 	}
 	return scaled
 }
-
 
 // restatedTargets translates the targets of a plan made before a corporate action into current units.
 func (s *Store) RestatedTargets(ctx context.Context, plan ledger.Plan) ([]ledger.ExecutableTarget, error) {

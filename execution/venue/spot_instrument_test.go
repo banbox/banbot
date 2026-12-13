@@ -8,10 +8,9 @@ import (
 	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
-	"github.com/banbox/banexg"
 	storepkg "github.com/banbox/banbot/execution/store"
+	"github.com/banbox/banexg"
 )
-
 
 func testSpotInstrument() ledger.Instrument {
 	return ledger.Instrument{
@@ -28,7 +27,6 @@ func testSpotInstrument() ledger.Instrument {
 	}
 }
 
-
 func testPerpInstrument() ledger.Instrument {
 	return ledger.Instrument{
 		ID:                 "BTC/USDT:USDT",
@@ -43,7 +41,6 @@ func testPerpInstrument() ledger.Instrument {
 		MinNotional:        intentPrice("5"),
 	}
 }
-
 
 func TestBanexgSpotInstrumentMetadataAndCollateral(t *testing.T) {
 	spotMarket := &banexg.Market{
@@ -95,7 +92,6 @@ func TestBanexgSpotInstrumentMetadataAndCollateral(t *testing.T) {
 		})
 	}
 }
-
 
 func TestSpotShortingAndFundingAreDeterministicallyRejected(t *testing.T) {
 	ctx := context.Background()
@@ -157,7 +153,6 @@ func TestSpotShortingAndFundingAreDeterministicallyRejected(t *testing.T) {
 		t.Fatalf("expected Store.ApplyFunding to reject spot funding, got %v", err)
 	}
 }
-
 
 func TestUnifiedSpotAndLinearCashAndCarryLedgerReconcilesToTheCent(t *testing.T) {
 	ctx := context.Background()

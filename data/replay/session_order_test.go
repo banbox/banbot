@@ -8,6 +8,7 @@ import (
 	"github.com/banbox/banbot/calendar"
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/orm"
+	ormSeries "github.com/banbox/banbot/orm/series"
 	"github.com/banbox/banexg"
 )
 
@@ -52,7 +53,7 @@ func sessionTestSeries(t *testing.T, exs *orm.Instrument, cal *calendar.Calendar
 	for label := cal.Bind(minute).First(startMS); label < endMS; label = cal.Bind(minute).Next(label) {
 		bars = append(bars, &banexg.Kline{Time: label, Open: 1, High: 2, Low: 1, Close: 2, Volume: 1})
 	}
-	rows, _, err := orm.ResampleDataSeries(exs, tf, orm.KLinesToSeries(exs, "1m", bars, nil, false, true), nil, tfMS, 0, minute, cal, false)
+	rows, _, err := orm.ResampleDataSeries(exs, tf, ormSeries.KLinesToSeries(exs, "1m", bars, nil, false, true), nil, tfMS, 0, minute, cal, false)
 	if err != nil {
 		t.Fatal(err)
 	}

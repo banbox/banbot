@@ -10,7 +10,6 @@ import (
 	"github.com/banbox/banbot/execution/store"
 )
 
-
 // The simulated venue keeps rule-bound instruments as ledger positions (Position): both directions of a
 // two-sided market, today / yesterday buckets, sell locks, and the fee state of each working order. Every
 // change runs on a scratch Book seeded with the venue's state and is absorbed on success, so a failed fill
@@ -20,7 +19,6 @@ func (a *PaperAdapter) detailOpen(instrument string) bool {
 	p, ok := a.detail[instrument]
 	return ok && (p.Long.Total() != 0 || p.Short.Total() != 0)
 }
-
 
 // addCashLocked credits venue cash of a currency. A venue not bound to an account has one currency.
 func (a *PaperAdapter) addCashLocked(currency string, amount dnum.Dec) {
@@ -34,7 +32,6 @@ func (a *PaperAdapter) addCashLocked(currency string, amount dnum.Dec) {
 	a.cashFx[currency] = a.cashFx[currency].Add(amount)
 }
 
-
 // Cash returns the venue's cash of a currency ("" = the account's settlement domain).
 func (a *PaperAdapter) Cash(currency string) dnum.Dec {
 	a.mu.Lock()
@@ -45,7 +42,6 @@ func (a *PaperAdapter) Cash(currency string) dnum.Dec {
 	return a.cashFx[currency]
 }
 
-
 // Position returns the venue's holding of a rule-bound instrument: both sides with their buckets.
 func (a *PaperAdapter) Position(instrument string) ledger.Position {
 	a.mu.Lock()
@@ -55,7 +51,6 @@ func (a *PaperAdapter) Position(instrument string) ledger.Position {
 	}
 	return ledger.Position{Instrument: instrument}
 }
-
 
 // scratchLocked builds a Book holding the venue's state of the given instruments.
 func (a *PaperAdapter) scratchLocked(instruments ...ledger.Instrument) (*ledger.Book, error) {
@@ -94,7 +89,6 @@ func (a *PaperAdapter) scratchLocked(instruments ...ledger.Instrument) (*ledger.
 	return b, nil
 }
 
-
 // absorbLocked takes the scratch Book's positions, days and receivables back as the venue's state.
 func (a *PaperAdapter) absorbLocked(b *ledger.Book) {
 	for id, p := range b.Pos {
@@ -126,7 +120,6 @@ func (a *PaperAdapter) absorbLocked(b *ledger.Book) {
 		a.recv[id] = *r
 	}
 }
-
 
 // bookFillLocked books one fill of a rule-bound order. venue relaxes the bucket and lock checks for markets
 // without open/close flags, where the account owner's admission is the gate.
@@ -162,7 +155,6 @@ func (a *PaperAdapter) bookFillLocked(order *paperOrder, event string, steps int
 	return res, nil
 }
 
-
 // bookEventLocked applies a ledger event to the venue's own state.
 func (a *PaperAdapter) bookEventLocked(ev ledger.BookEvent) (ledger.EventResult, error) {
 	var instruments []ledger.Instrument
@@ -192,7 +184,6 @@ func (a *PaperAdapter) bookEventLocked(ev ledger.BookEvent) (ledger.EventResult,
 	return res, nil
 }
 
-
 // bucketsLocked reports both sides of every instrument whose market distinguishes them.
 func (a *PaperAdapter) bucketsLocked() map[string]ledger.VenuePosition {
 	var out map[string]ledger.VenuePosition
@@ -216,12 +207,10 @@ func (a *PaperAdapter) bucketsLocked() map[string]ledger.VenuePosition {
 	return out
 }
 
-
 type paperLiquidityOperation struct {
 	Instrument string
 	Steps      int64
 }
-
 
 // SetLiquidity caps the quantity one fill of the instrument can take (0 removes the cap). An order larger
 // than the cap fills in parts: the first at submission, the rest one per later quote that reaches it (a
@@ -238,7 +227,6 @@ func (a *PaperAdapter) SetLiquidity(instrument string, steps int64) error {
 	})
 }
 
-
 func (a *PaperAdapter) setLiquidityLocked(instrument string, steps int64) {
 	// copy on write: the journal's undo keeps the previous map
 	next := make(map[string]int64, len(a.liquidity)+1)
@@ -253,14 +241,12 @@ func (a *PaperAdapter) setLiquidityLocked(instrument string, steps int64) {
 	a.liquidity = next
 }
 
-
 // RollDay begins a trading day of a calendar at the venue: today's quantities become yesterday's and sell
 // locks age. The account ledger books the same day with Store.ApplyBookEvent.
 func (a *PaperAdapter) RollDay(calendar string, tradingDay int32) error {
 	_, err := a.ApplyBookEvent(context.Background(), ledger.BookEvent{ID: fmt.Sprintf("paper-roll:%s:%d", calendar, tradingDay), Kind: ledger.EventRollDay, Calendar: calendar, TradingDay: tradingDay})
 	return err
 }
-
 
 // ApplyBookEvent applies a ledger event to the simulated venue: day roll, daily mark, swap, dividend
 // declaration and payment, split, rights, coupon, funding and currency conversion. It is idempotent by
@@ -281,7 +267,6 @@ func (a *PaperAdapter) ApplyBookEvent(ctx context.Context, ev ledger.BookEvent) 
 	})
 	return err == nil, err
 }
-
 
 func (a *PaperAdapter) checkBookEventLocked(ev ledger.BookEvent) error {
 	if !ledger.CanonicalID(ev.ID) {
@@ -309,7 +294,6 @@ func (a *PaperAdapter) checkBookEventLocked(ev ledger.BookEvent) error {
 	return nil
 }
 
-
 func (a *PaperAdapter) applyBookEventLocked(ev ledger.BookEvent) error {
 	if _, done := a.events[ev.ID]; done {
 		return nil
@@ -330,7 +314,6 @@ func (a *PaperAdapter) applyBookEventLocked(ev ledger.BookEvent) error {
 	a.events = next
 	return nil
 }
-
 
 // ApplyBookEventWith applies a ledger event to the venue under its lock, with commit posting the ledger side
 // inside the venue's mutation boundary: both change or neither does.
@@ -360,7 +343,6 @@ func (a *PaperAdapter) ApplyBookEventWith(ctx context.Context, ev ledger.BookEve
 	}
 	return applied, err
 }
-
 
 // SettleState is the venue's persisted settlement schedule: the last rolled trading day per calendar and the
 // declared, unpaid receivables (the input of SettleHost.SetSource).

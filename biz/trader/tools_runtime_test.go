@@ -18,6 +18,8 @@ import (
 	exgmarket "github.com/banbox/banbot/exg/market"
 	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
+	"github.com/banbox/banbot/orm/storage"
 	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/tools/dataio"
 	"github.com/banbox/banexg"
@@ -30,7 +32,7 @@ func TestKlineConsistencyRegistersDumpTypesOnlyOnce(t *testing.T) {
 	if err := os.WriteFile(path, nil, 0600); err != nil {
 		t.Fatal(err)
 	}
-	deps := dataio.KlineConsistencyDeps{Queries: orm.NewWithStorage(nil, orm.NewStorage(nil, false, "test:biz-tools")), Symbols: orm.NewCatalog(), Logger: zap.NewNop()}
+	deps := dataio.KlineConsistencyDeps{Queries: storage.NewWithStorage(nil, storage.NewStorage(nil, false, "test:biz-tools")), Symbols: catalog.NewCatalog(), Logger: zap.NewNop()}
 	for i := 0; i < 2; i++ {
 		if err := dataio.TestKLineConsistency(path, deps); err != nil {
 			t.Fatalf("run %d: %v", i, err)
@@ -167,13 +169,13 @@ func TestNewExgOrderSetWithRuntimeDepsRejectsCorruptCache(t *testing.T) {
 
 func TestPurgeKlinesWithRuntimeDepsDeclinesBeforeQuery(t *testing.T) {
 	exchange := exgvenue.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "owned-exchange", MarketType: banexg.MarketSpot}})
-	symbols := orm.NewCatalog()
+	symbols := catalog.NewCatalog()
 	if err := symbols.SetInstruments([]*orm.Instrument{{ID: 1, Scope: "owned-exchange", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}}); err != nil {
 		t.Fatal(err)
 	}
 	var prompt []string
 	err := dataio.PurgeKlines(&config.CmdArgs{Pairs: []string{"BTC/USDT"}, TimeFrames: []string{"1m"}}, &dataio.KlineMaintenanceDeps{
-		Context: context.Background(), Queries: orm.NewWithStorage(nil, orm.NewStorage(nil, false, "test:biz-tools")), Symbols: symbols,
+		Context: context.Background(), Queries: storage.NewWithStorage(nil, storage.NewStorage(nil, false, "test:biz-tools")), Symbols: symbols,
 		Config:  &config.Config{Markets: config.SingleMarket("crypto", "owned-exchange", banexg.MarketSpot)},
 		Markets: exgmarket.MarketsOf(exchange), Logger: zap.NewNop(), Location: time.UTC,
 		Confirm: func(lines []string, _, _ string, _ bool) bool { prompt = append([]string(nil), lines...); return false },
@@ -194,7 +196,7 @@ func TestLoadZipSeriesNeedsOneMarketWhenSeveralAreConfigured(t *testing.T) {
 		return exgvenue.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: id, MarketType: marketType}})
 	}
 	deps := &dataio.KlineLoadRuntimeDeps{
-		Queries: &orm.Queries{}, Symbols: orm.NewCatalog(),
+		Queries: &storage.Queries{}, Symbols: catalog.NewCatalog(),
 		Markets: exgmarket.MarketsOf(venue("alpha", banexg.MarketSpot), venue("beta", banexg.MarketLinear)),
 	}
 	err := dataio.LoadZipFile("2024.zip", 0, &zip.File{}, deps)
@@ -208,7 +210,7 @@ func TestKlineToolsWorkOnTheSelectedMarketOnly(t *testing.T) {
 		return exgvenue.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: id, MarketType: banexg.MarketSpot}})
 	}
 	markets := exgmarket.MarketsOf(venue("alpha"), venue("beta"))
-	symbols := orm.NewCatalog()
+	symbols := catalog.NewCatalog()
 	if err := symbols.SetInstruments([]*orm.Instrument{
 		{ID: 1, Scope: "alpha", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"},
 		{ID: 2, Scope: "beta", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"},
@@ -218,7 +220,7 @@ func TestKlineToolsWorkOnTheSelectedMarketOnly(t *testing.T) {
 	}
 	deps := func(market *exgmarket.MarketCtx, prompt *[]string) *dataio.KlineMaintenanceDeps {
 		return &dataio.KlineMaintenanceDeps{
-			Context: context.Background(), Queries: orm.NewWithStorage(nil, orm.NewStorage(nil, false, "test:biz-tools")), Symbols: symbols, Config: &config.Config{},
+			Context: context.Background(), Queries: storage.NewWithStorage(nil, storage.NewStorage(nil, false, "test:biz-tools")), Symbols: symbols, Config: &config.Config{},
 			Markets: markets, Market: market, Logger: zap.NewNop(), Location: time.UTC,
 			Confirm: func(lines []string, _, _ string, _ bool) bool {
 				*prompt = append([]string(nil), lines...)

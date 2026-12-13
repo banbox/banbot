@@ -10,7 +10,6 @@ import (
 	"github.com/banbox/banbot/execution/ledger"
 )
 
-
 // BootstrapCapital imports settled cash and explicit strategy allocations in
 // one transaction. Restart never repeats allocations or adopts manual exposure.
 func (b *SharedAccountBorrow) BootstrapCapital(caller context.Context, capital map[ledger.StrategyID]dnum.Dec, now int64) error {

@@ -11,7 +11,6 @@ import (
 	"github.com/banbox/banbot/execution/store"
 )
 
-
 func TestTerminalSettlementAccountCashQuantitiesAndDedup(t *testing.T) {
 	for _, backend := range []string{"SQLite", "MemoryStore", "MemoryHistory"} {
 		for _, value := range []string{"0", "60"} {
@@ -122,7 +121,6 @@ func TestTerminalSettlementPendingAndChronology(t *testing.T) {
 		t.Fatal("negative recovery accepted")
 	}
 }
-
 
 func TestTerminalSettlementUncertainOrderBlocksAfterIntentExpiry(t *testing.T) {
 	s, _, h, _ := testStore(t)

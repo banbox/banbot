@@ -3,18 +3,19 @@ package runtime
 import (
 	"context"
 	"database/sql"
+	"testing"
+
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution/ledger"
-	"github.com/banbox/banbot/factor/runner"
+	faccount "github.com/banbox/banbot/factor/account"
 	"github.com/banbox/banbot/strat"
-	"testing"
 )
 
 func TestStartupRecoversOfflineFillBeforeRepeatReconciliation(t *testing.T) {
 	for _, state := range []ledger.RealOrderState{ledger.OrderPartial, ledger.OrderSending, ledger.OrderUnknown, ledger.OrderCancelPending} {
 		t.Run(string(state), func(t *testing.T) {
 			var adapter *partialRuntimeAdapter
-			f := newSharedTriggerFixtureWithAdapter(t, func(p *runner.PaperAdapter) ledger.ExecutionAdapter {
+			f := newSharedTriggerFixtureWithAdapter(t, func(p *faccount.PaperAdapter) ledger.ExecutionAdapter {
 				adapter = &partialRuntimeAdapter{paper: p, orders: map[string]*partialRuntimeOrder{}, partialEntry: true}
 				return adapter
 			})

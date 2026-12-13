@@ -5,11 +5,14 @@ import (
 	"math/rand"
 	"testing"
 
+	"github.com/banbox/banbot/strat/engine"
+
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/data/pipeline"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/strat"
@@ -99,7 +102,7 @@ type adjRec struct {
 type adjRun struct {
 	t       *testing.T
 	deps    *data.RuntimeDeps
-	state   *strat.State
+	state   *engine.State
 	jobs    map[int32]*strat.StratJob
 	feeders map[int32]*data.SeriesFeeder
 	recs    map[int32][]adjRec
@@ -112,12 +115,12 @@ type adjRun struct {
 }
 
 func newAdjRun(t *testing.T, live bool) *adjRun {
-	state := strat.NewState()
+	state := engine.NewState()
 	state.BindRuntimeOrders(ormo.NewOrderState())
 	coreState := core.NewStateWith(core.WithMode(core.ModeBy(!live, live)))
 	r := &adjRun{t: t, state: state, jobs: map[int32]*strat.StratJob{}, feeders: map[int32]*data.SeriesFeeder{},
 		recs: map[int32][]adjRec{}, orders: map[int32][]int64{}, slAtReplay: map[int32]float64{}}
-	symbols := orm.NewCatalogForVenue("test")
+	symbols := catalog.NewCatalogForVenue("test")
 	symbols.Cache(adjInsA)
 	symbols.Cache(adjInsB)
 	r.deps = &data.RuntimeDeps{

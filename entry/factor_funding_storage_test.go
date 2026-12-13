@@ -10,8 +10,9 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	datasource "github.com/banbox/banbot/data/source"
-	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/backtest"
+	fcore "github.com/banbox/banbot/factor/core"
+	fportfolio "github.com/banbox/banbot/factor/portfolio"
 	"github.com/banbox/banbot/factor/research"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/orm"
@@ -26,8 +27,8 @@ func ensureCarryFactorRegistered(t *testing.T) {
 	registerCarryFactorOnce.Do(func() {
 		regErr = runner.RegisterFactor("test-funding-carry-d01", func(c runner.FactorContext) (runner.FactorSpec, error) {
 			return runner.FactorSpec{
-				Outputs: map[string]*factor.Node{
-					"funding": factor.AsOfField(orm.SeriesSourceFundingRate, "rate", orm.DefaultFundingRateTF, c.TimeFrame, 12*3600*1000),
+				Outputs: map[string]*fcore.Node{
+					"funding": fcore.AsOfField(orm.SeriesSourceFundingRate, "rate", orm.DefaultFundingRateTF, c.TimeFrame, 12*3600*1000),
 				},
 			}, c.Params.Err()
 		})
@@ -40,17 +41,17 @@ func ensureCarryFactorRegistered(t *testing.T) {
 type captureNavOutput struct {
 	lastState backtest.State
 	states    []backtest.State
-	diags     [][]factor.Diagnostic
+	diags     [][]fportfolio.Diagnostic
 }
 
-func (o *captureNavOutput) Decision(_ factor.Frame, _ *factor.TargetPortfolio, diags []factor.Diagnostic) error {
+func (o *captureNavOutput) Decision(_ fcore.Frame, _ *fportfolio.TargetPortfolio, diags []fportfolio.Diagnostic) error {
 	if len(diags) > 0 {
 		o.diags = append(o.diags, diags)
 	}
 	return nil
 }
 func (o *captureNavOutput) Evaluation(research.Report) error { return nil }
-func (o *captureNavOutput) Executed(_ *factor.TargetPortfolio, state backtest.State, _ int64) error {
+func (o *captureNavOutput) Executed(_ *fportfolio.TargetPortfolio, state backtest.State, _ int64) error {
 	o.lastState = state
 	return nil
 }

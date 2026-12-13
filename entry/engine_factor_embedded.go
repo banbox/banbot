@@ -24,6 +24,7 @@ import (
 	"github.com/banbox/banbot/execution/hub"
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/execution/venue"
+	faccount "github.com/banbox/banbot/factor/account"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/internal/lifecycle"
 	"github.com/banbox/banbot/live"
@@ -371,12 +372,12 @@ func newEmbeddedFactorEngines(rt *runtimepkg.Runtime, account *exacct.SharedAcco
 		if err != nil {
 			return f, err
 		}
-		if err := sink.RegisterExecution(); err != nil {
+		if err := sink.RegisterExecution(rt.Context()); err != nil {
 			return f, err
 		}
 		f.configs[index].ComputationGroup = group
 		f.configs[index].ComputationContext = runner.ComputationContext{DataNamespace: rt.ID, ClockDomain: rt.ID, SamplingIdentity: "live-publication-v1"}
-		engine, err := runner.NewLive(f.configs[index], sink, rt.Clock.TimeMS, &runner.JSONOutput{Writer: writer, SIDs: cfg.Snapshot.Universe.Evaluation, NoPanel: cfg.Panel == "none"})
+		engine, err := runner.NewLive(rt.Context(), f.configs[index], sink, rt.Clock.TimeMS, &runner.JSONOutput{Writer: writer, SIDs: cfg.Snapshot.Universe.Evaluation, NoPanel: cfg.Panel == "none"})
 		if err != nil {
 			return f, err
 		}
@@ -386,9 +387,9 @@ func newEmbeddedFactorEngines(rt *runtimepkg.Runtime, account *exacct.SharedAcco
 }
 
 // newEmbeddedFactorSink is the account sink of one strategy.
-func newEmbeddedFactorSink(rt *runtimepkg.Runtime, account *exacct.SharedAccountBorrow, plan *factorLivePlan, binding *FactorLiveBinding, cfg runner.Config) (*runner.AccountSink, error) {
+func newEmbeddedFactorSink(rt *runtimepkg.Runtime, account *exacct.SharedAccountBorrow, plan *factorLivePlan, binding *FactorLiveBinding, cfg runner.Config) (*faccount.AccountSink, error) {
 	e := cfg.Execution
-	sink := &runner.AccountSink{Account: account, AccountID: cfg.AccountID, StrategyID: cfg.StrategyID, Currency: cfg.Manifest.Currency, Instruments: e.Instruments, Clock: rt.Clock.TimeMS, AuthoritativeFunding: true,
+	sink := &faccount.AccountSink{Account: account, AccountID: cfg.AccountID, StrategyID: cfg.StrategyID, Currency: cfg.Manifest.Currency, Instruments: e.Instruments, Clock: rt.Clock.TimeMS, AuthoritativeFunding: true,
 		VisibleQuote: func(ctx context.Context, instrument string, _ int64) (ledger.VisibleQuote, error) {
 			return account.VisibleQuote(ctx, instrument, rt.Clock.TimeMS())
 		},

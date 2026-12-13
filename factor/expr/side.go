@@ -5,8 +5,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/banbox/banbot/factor"
-	"github.com/banbox/banbot/orm"
+	fcore "github.com/banbox/banbot/factor/core"
+	ormFin "github.com/banbox/banbot/orm/fin"
 )
 
 // Fundamentals, group membership and staleness in the expression language.
@@ -30,7 +30,7 @@ func reservedSideAlias(name string) bool {
 	if name == "fin" {
 		return true
 	}
-	_, isTable := orm.FinStatementOfTable(name)
+	_, isTable := ormFin.FinStatementOfTable(name)
 	return isTable
 }
 
@@ -40,7 +40,7 @@ type finLeaf struct {
 
 // finReference resolves a dotted name whose first part is a fundamentals table.
 func finReference(parts []string) (finLeaf, bool, string) {
-	statement, isTable := orm.FinStatementOfTable(parts[0])
+	statement, isTable := ormFin.FinStatementOfTable(parts[0])
 	if !isTable {
 		return finLeaf{}, false, ""
 	}
@@ -48,7 +48,7 @@ func finReference(parts []string) (finLeaf, bool, string) {
 	case 2:
 		return finLeaf{statement: statement, field: parts[1]}, true, ""
 	case 3:
-		if _, period, ok := orm.ParseFinSource(parts[0] + "." + parts[1]); ok {
+		if _, period, ok := ormFin.ParseFinSource(parts[0] + "." + parts[1]); ok {
 			return finLeaf{statement: statement, period: period, field: parts[2]}, true, ""
 		}
 		return finLeaf{}, true, "statement " + parts[0] + " has no view \"" + parts[1] + "\""
@@ -56,7 +56,7 @@ func finReference(parts []string) (finLeaf, bool, string) {
 	return finLeaf{}, true, "expected " + parts[0] + ".field or " + parts[0] + ".view.field"
 }
 
-func (c *compiler) finNode(path string, e *expression, leaf finLeaf, view string, maxAge int64) (*factor.Node, error) {
+func (c *compiler) finNode(path string, e *expression, leaf finLeaf, view string, maxAge int64) (*fcore.Node, error) {
 	if c.tfOverride != "" {
 		return nil, c.error(path, e, "fundamentals are sampled on the decision grid and cannot be used inside mtf.asof")
 	}
@@ -64,10 +64,10 @@ func (c *compiler) finNode(path string, e *expression, leaf finLeaf, view string
 	if view != "" {
 		field += "@" + view
 	}
-	if _, err := orm.ParseFinFieldRef(field); err != nil || strings.Contains(leaf.field, "@") {
+	if _, err := ormFin.ParseFinFieldRef(field); err != nil || strings.Contains(leaf.field, "@") {
 		return nil, c.error(path, e, "invalid fundamentals field %q", leaf.field)
 	}
-	return factor.Fin(leaf.statement, leaf.period, field, c.currentTF(), maxAge), nil
+	return fcore.Fin(leaf.statement, leaf.period, field, c.currentTF(), maxAge), nil
 }
 
 // finArgument resolves the fundamentals leaf a fin.* function is applied to.
@@ -84,7 +84,7 @@ func (c *compiler) finArgument(path string, e *expression) (finLeaf, error) {
 		}
 	}
 	if e != nil && e.kind == 'c' && e.text == "fin.field" && (len(e.args) == 2) && e.args[0].kind == 's' && e.args[1].kind == 's' {
-		statement, period, ok := orm.ParseFinSource(strings.TrimSpace(e.args[0].text))
+		statement, period, ok := ormFin.ParseFinSource(strings.TrimSpace(e.args[0].text))
 		if !ok {
 			return finLeaf{}, c.error(path, e.args[0], "unknown fundamentals view %q", e.args[0].text)
 		}
@@ -134,7 +134,7 @@ func (c *compiler) stringArg(path string, e *expression, what string) (string, e
 }
 
 // staleFlag builds the staleness flag of a binding.
-func (c *compiler) staleFlag(path string, e *expression) (*factor.Node, error) {
+func (c *compiler) staleFlag(path string, e *expression) (*fcore.Node, error) {
 	alias := ""
 	switch e.kind {
 	case 'r', 's':
@@ -148,12 +148,12 @@ func (c *compiler) staleFlag(path string, e *expression) (*factor.Node, error) {
 		return nil, c.error(path, e, "staleness is sampled on the decision grid and cannot be used inside mtf.asof")
 	}
 	if b.Sampling == "asof" || b.Sampling == "asof-latest" {
-		return factor.StaleFlag(b.Source, b.TimeFrame, c.currentTF(), b.MaxAgeMS), nil
+		return fcore.StaleFlag(b.Source, b.TimeFrame, c.currentTF(), b.MaxAgeMS), nil
 	}
-	return factor.StaleFlag(b.Source, b.TimeFrame, c.currentTF(), 0), nil
+	return fcore.StaleFlag(b.Source, b.TimeFrame, c.currentTF(), 0), nil
 }
 
-func (c *compiler) sideCall(path string, e *expression) (*factor.Node, bool, error) {
+func (c *compiler) sideCall(path string, e *expression) (*fcore.Node, bool, error) {
 	switch e.text {
 	case "fin.prev", "fin.yoy", "fin.growth", "fin.yoy_growth", "fin.asof":
 		if len(e.args) != 1 && len(e.args) != 2 {
@@ -210,11 +210,11 @@ func (c *compiler) sideCall(path string, e *expression) (*factor.Node, bool, err
 		}
 		switch e.text {
 		case "in_index":
-			return factor.IndexMember(name, c.currentTF()), true, nil
+			return fcore.IndexMember(name, c.currentTF()), true, nil
 		case "has_flag":
-			return factor.FlagMember(name, c.currentTF()), true, nil
+			return fcore.FlagMember(name, c.currentTF()), true, nil
 		}
-		return factor.Member(name, c.currentTF()), true, nil
+		return fcore.Member(name, c.currentTF()), true, nil
 
 	case "stale":
 		if len(e.args) != 1 {
@@ -235,7 +235,7 @@ func (c *compiler) sideCall(path string, e *expression) (*factor.Node, bool, err
 		if err != nil {
 			return nil, true, err
 		}
-		return factor.Fresh(x, flag), true, nil
+		return fcore.Fresh(x, flag), true, nil
 
 	case "group.demean", "group.zscore", "group.rank", "group.pct_rank":
 		ranked := e.text == "group.rank" || e.text == "group.pct_rank"
@@ -270,13 +270,13 @@ func (c *compiler) sideCall(path string, e *expression) (*factor.Node, bool, err
 		}
 		switch e.text {
 		case "group.demean":
-			return factor.SectorDemeanBy(x, scheme), true, nil
+			return fcore.SectorDemeanBy(x, scheme), true, nil
 		case "group.zscore":
-			return factor.SectorZScoreBy(x, scheme), true, nil
+			return fcore.SectorZScoreBy(x, scheme), true, nil
 		case "group.rank":
-			return factor.SectorRankBy(x, scheme), true, nil
+			return fcore.SectorRankBy(x, scheme), true, nil
 		}
-		return factor.SectorPctRankBy(x, scheme), true, nil
+		return fcore.SectorPctRankBy(x, scheme), true, nil
 	}
 	return nil, false, nil
 }

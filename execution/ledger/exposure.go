@@ -6,7 +6,6 @@ import (
 	"github.com/banbox/banbot/execution/dnum"
 )
 
-
 // confirmedExposure projects every instrument, including instruments omitted
 // from a new rebalance, using only acknowledged remaining allocations.
 func ConfirmedExposure(snapshot AccountSnapshot) ([]VirtualLot, []VirtualLot, error) {
@@ -77,14 +76,12 @@ func ConfirmedExposure(snapshot AccountSnapshot) ([]VirtualLot, []VirtualLot, er
 	return virtual, actual, nil
 }
 
-
 // exposureReservation separates quantity projection from conservative risk.
 // Both gross and collateral reserve the maximum across possible carried states.
 type ExposureReservation struct {
 	VirtualLot
 	Alternatives []int64 `json:"-"`
 }
-
 
 func (r ExposureReservation) RiskGross(mark dnum.Dec) dnum.Dec {
 	amount := r.Instrument.RiskGross(r.SignedSteps, mark)
@@ -101,7 +98,6 @@ func (r ExposureReservation) Collateral(mark, rate dnum.Dec) dnum.Dec {
 	}
 	return amount
 }
-
 
 // Untouched declarations reserve possible exposure without granting risk freed
 // by reductions that this plan will never execute. Non-carried orders retain

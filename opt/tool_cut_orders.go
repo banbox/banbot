@@ -5,7 +5,9 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
+	"github.com/banbox/banbot/orm/series"
 	"github.com/banbox/banexg/errs"
+
 	utils2 "github.com/banbox/banexg/utils"
 )
 
@@ -62,7 +64,7 @@ func cutOrdersInRange(orders []*ormo.InOutOrder, startMS, endMS int64, deps *Rep
 		if queryErr != nil {
 			return nil, queryErr
 		}
-		_, rows, err = queries.GetSeries(exs, minTF, startMS, endMS, 1, false)
+		_, rows, err = series.On(queries).GetSeries(exs, minTF, startMS, endMS, 1, false)
 		release()
 		if err != nil {
 			return nil, err
@@ -79,7 +81,7 @@ func cutOrdersInRange(orders []*ormo.InOutOrder, startMS, endMS int64, deps *Rep
 		if queryErr != nil {
 			return nil, queryErr
 		}
-		_, rows, err = queries.GetSeries(exs, minTF, 0, endMS, 1, false)
+		_, rows, err = series.On(queries).GetSeries(exs, minTF, 0, endMS, 1, false)
 		release()
 		if err != nil {
 			return nil, err

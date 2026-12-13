@@ -7,11 +7,14 @@ import (
 
 	_ "embed"
 
+	"github.com/banbox/banbot/strat/engine"
+
 	"github.com/banbox/banbot/cliui"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/goods"
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg/errs"
@@ -25,7 +28,7 @@ import (
 
 // RefreshJobs loads strategy jobs for one runtime. Every
 // mutable registry used by job loading and pair-rotation exits comes from deps.
-func RefreshJobs(deps *biz.RuntimeDeps, symbols *orm.Catalog, pairs []*orm.Instrument,
+func RefreshJobs(deps *biz.RuntimeDeps, symbols *catalog.Catalog, pairs []*orm.Instrument,
 	pairTfScores map[int32]map[string]float64, showLog bool, pBar *cliui.StagedPrg) (strat.Warms, *errs.Error) {
 	if deps == nil {
 		return nil, errs.NewMsg(core.ErrRunTime, "runtime dependencies are required to refresh jobs")
@@ -44,7 +47,7 @@ func RefreshJobs(deps *biz.RuntimeDeps, symbols *orm.Catalog, pairs []*orm.Instr
 			if err = odMgr.ExitAndFill(odList, &strat.ExitReq{Tag: core.ExitTagPairDel}); err != nil {
 				return nil, err
 			}
-			strat.FinalizePairRotation(deps.Strategies, deps.Core)
+			engine.FinalizePairRotation(deps.Strategies, deps.Core)
 			log.Info("exit old orders as pair rotation", zap.Int("num", len(odList)))
 		}
 	}
@@ -153,7 +156,7 @@ func InitOdSubs(deps *biz.RuntimeDeps) {
 					log.Warn("refresh latest price fail", zap.String("pair", job.Ins.Symbol), zap.Error(err))
 				}
 			}
-			pending := job.Eng().PendingEntryCount()
+			pending := engine.Of(job).PendingEntryCount()
 			if deps.Orders != nil {
 				openOds, lock := deps.Orders.GetOpenODs(account)
 				lock.Lock()
@@ -169,7 +172,7 @@ func InitOdSubs(deps *biz.RuntimeDeps) {
 				job.Eng().UpdateOrders(nil)
 			}
 			if pending > 0 {
-				job.Eng().AddOrderCount(pending)
+				engine.Of(job).AddOrderCount(pending)
 			}
 			if stgy.HedgeOff && evt == strat.OdChgEnterFill {
 				orders.CloseSideOrders(job, !od.Short)
@@ -177,7 +180,7 @@ func InitOdSubs(deps *biz.RuntimeDeps) {
 			if stgy.OnOrderChange != nil {
 				stgy.OnOrderChange(job, od, evt)
 			}
-			requests := job.Eng().ExecutionSnapshot()
+			requests := engine.Of(job).ExecutionSnapshot()
 			if len(requests.Entrys) > 0 || len(requests.Exits) > 0 {
 				mgr := biz.GetOdMgr(deps.Trading, account)
 				if mgr != nil {
@@ -188,7 +191,7 @@ func InitOdSubs(deps *biz.RuntimeDeps) {
 			}
 			// A close-on-remove job remains in AccJobs until its terminal
 			// callback so this route stays valid across pair rotation.
-			strat.FinalizePairRotation(state, deps.Core)
+			engine.FinalizePairRotation(state, deps.Core)
 		})
 	}
 }
@@ -200,7 +203,7 @@ Even if the job has no entry tasks, this method should be called to postpone the
 添加批量入场任务（使用运行时时钟）。
 即使job没有入场任务，也应该调用此方法，用于推迟入场时间TFEnterMS
 */
-func AddBatchJob(deps *biz.RuntimeDeps, state *strat.BatchState, account, tf string, job *strat.StratJob, infoEnv *ta.BarEnv) {
+func AddBatchJob(deps *biz.RuntimeDeps, state *engine.BatchState, account, tf string, job *strat.StratJob, infoEnv *ta.BarEnv) {
 	if deps == nil || deps.Clock == nil {
 		log.Error("batch job requires runtime dependencies with a clock")
 		return
@@ -210,10 +213,10 @@ func AddBatchJob(deps *biz.RuntimeDeps, state *strat.BatchState, account, tf str
 	}
 	key := tf + "_" + account + "_" + job.Strat.Name
 	pair, sid := job.Ins.Symbol, job.Ins.ID
-	pairKey := strat.BatchTaskKey(sid, false)
+	pairKey := engine.BatchTaskKey(sid, false)
 	if infoEnv != nil {
 		pair, sid = infoEnv.Symbol, strat.EnvSid(infoEnv)
-		pairKey = strat.BatchTaskKey(sid, true)
+		pairKey = engine.BatchTaskKey(sid, true)
 	}
 	nowMS := deps.Clock.TimeMS()
 	state.AddTask(key, pairKey, &strat.JobEnv{Job: job, Env: infoEnv, Sid: sid, Symbol: pair},
@@ -223,7 +226,7 @@ func AddBatchJob(deps *biz.RuntimeDeps, state *strat.BatchState, account, tf str
 // TryFireBatches is the explicit-runtime batch execution path.
 // It resolves both open orders and order managers from the supplied runtime;
 // no package-level order registry is consulted on this hot path.
-func TryFireBatches(deps *biz.RuntimeDeps, state *strat.BatchState, currMS int64, isWarmUp bool) int {
+func TryFireBatches(deps *biz.RuntimeDeps, state *engine.BatchState, currMS int64, isWarmUp bool) int {
 	if deps == nil || deps.Orders == nil || deps.Trading == nil {
 		log.Error("runtime batch execution requires typed order and trading state")
 		return 0
@@ -231,7 +234,7 @@ func TryFireBatches(deps *biz.RuntimeDeps, state *strat.BatchState, currMS int64
 	return tryFireBatches(state, currMS, isWarmUp, deps)
 }
 
-func tryFireBatches(state *strat.BatchState, currMS int64, isWarmUp bool,
+func tryFireBatches(state *engine.BatchState, currMS int64, isWarmUp bool,
 	deps *biz.RuntimeDeps) int {
 	if state == nil {
 		return 0
@@ -305,5 +308,5 @@ func bindBatchJobRuntime(job *strat.StratJob, deps *biz.RuntimeDeps) {
 	if deps.Market != nil {
 		prices = deps.Market.Prices
 	}
-	job.Eng().BindRuntimeMarket(prices, deps.Clock)
+	engine.Of(job).BindRuntimeMarket(prices, deps.Clock)
 }

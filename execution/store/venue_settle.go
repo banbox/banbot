@@ -12,7 +12,6 @@ import (
 	"github.com/banbox/banbot/execution/ledger"
 )
 
-
 // Venue-side settlement facts. A venue settles its own options and bonds: coupon payments, redemption at
 // maturity, expiry (cash-settled intrinsic, worthless or delivered). Those happen while the engine runs or while
 // it is down, and the account only learns of them from the venue's snapshot (cash and positions). The precedence
@@ -141,7 +140,6 @@ func (s *Store) ExplainVenueSettlement(ctx context.Context, venueCash dnum.Dec, 
 	return applied, nil
 }
 
-
 func bondsOf(insts []ledger.Instrument) []ledger.Instrument {
 	var out []ledger.Instrument
 	for _, inst := range insts {
@@ -152,12 +150,10 @@ func bondsOf(insts []ledger.Instrument) []ledger.Instrument {
 	return out
 }
 
-
 type dueCoupon struct {
 	event  ledger.BookEvent
 	amount dnum.Dec
 }
-
 
 // dueCoupons lists the scheduled coupons of the bonds that are due (their pay date has passed), later than the
 // last trading day the ledger rolled for the bond's calendar, and not booked yet, in time order. A coupon before
@@ -205,7 +201,6 @@ func (s *Store) dueCoupons(ctx context.Context, bonds []ledger.Instrument, held 
 	return out, nil
 }
 
-
 // eventKnown reports whether an event id is recorded on the account.
 func (s *Store) eventKnown(ctx context.Context, id string) (bool, error) {
 	known := false
@@ -219,7 +214,6 @@ func (s *Store) eventKnown(ctx context.Context, id string) (bool, error) {
 	})
 	return known, err
 }
-
 
 // explainOption proves the expiry of one option from the venue's cash (and, for a delivery, the underlying).
 func (s *Store) explainOption(ctx context.Context, inst ledger.Instrument, held map[string]int64, byID map[string]ledger.Instrument,
@@ -249,7 +243,6 @@ func (s *Store) explainOption(ctx context.Context, inst ledger.Instrument, held 
 	}
 	return ledger.BookEvent{ID: "expiry:" + inst.ID, Kind: ledger.EventExpiry, Instrument: inst.ID, AtMS: opt.ExpiryMS, Price: fixing}, true
 }
-
 
 // explainPhysical proves the expiry of a physically delivered option: worthless (nothing moved) or delivered.
 func (s *Store) explainPhysical(ctx context.Context, inst ledger.Instrument, held map[string]int64, venuePositions map[string]int64,

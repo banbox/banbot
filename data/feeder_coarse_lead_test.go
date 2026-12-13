@@ -10,6 +10,7 @@ import (
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
 )
 
 type coarseLeadEvent struct {
@@ -30,7 +31,7 @@ const (
 func coarseLeadFeeder(t *testing.T, hours int, fineHours func(h int) bool) (*DBSeriesFeeder, *RuntimeDeps, *[]coarseLeadEvent) {
 	t.Helper()
 	exs := &orm.Instrument{ID: 7, Scope: "runtime", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}
-	symbols := orm.NewCatalogForVenue("runtime")
+	symbols := catalog.NewCatalogForVenue("runtime")
 	symbols.Cache(exs)
 	clock := btime.NewClockState(true, nil)
 	deps := &RuntimeDeps{

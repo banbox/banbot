@@ -9,27 +9,28 @@ import (
 
 	"github.com/banbox/banbot/series"
 
-	"github.com/banbox/banbot/calendar"
 	"github.com/banbox/banbot/orm"
+	ormCatalog "github.com/banbox/banbot/orm/catalog"
+	"github.com/banbox/banbot/orm/fin"
+	ormStorage "github.com/banbox/banbot/orm/storage"
 	"github.com/banbox/banexg/errs"
-	utils2 "github.com/banbox/banexg/utils"
 )
 
-// FinKey identifies one point-in-time timeline of a runtime: a statement view (orm.FinSource) of one instrument.
+// FinKey identifies one point-in-time timeline of a runtime: a statement view (fin.FinSource) of one instrument.
 type FinKey struct {
 	Source string
 	Sid    int32
 }
 
-// finStore is the fundamentals cache of one runtime: the immutable timelines every job of the State reads
+// FinStore is the fundamentals cache of one runtime: the immutable timelines every job of the State reads
 // through its own cursors. A timeline is shared by all jobs and accounts that read the same statement view of
 // the same instrument, and survives pair refreshes.
 //
 // Readers never lock: they compare gen and read the snapshot map. A load and a refresh build a new map and
 // swap it in; jobs notice the new generation at their next event and re-seek their views.
-type finStore struct {
+type FinStore struct {
 	gen  atomic.Uint64
-	snap atomic.Pointer[map[FinKey]*orm.FinTimeline]
+	snap atomic.Pointer[map[FinKey]*fin.FinTimeline]
 
 	mu     sync.Mutex // serializes loads and swaps
 	groups map[string]*finGroup
@@ -45,8 +46,8 @@ type finGroup struct {
 	ins               map[int32]*orm.Instrument
 }
 
-func (g *finGroup) options(sids []int32) orm.FinLoadOptions {
-	return orm.FinLoadOptions{Statement: g.statement, Period: g.period, Sids: sids, Fields: g.fields,
+func (g *finGroup) options(sids []int32) fin.FinLoadOptions {
+	return fin.FinLoadOptions{Statement: g.statement, Period: g.period, Sids: sids, Fields: g.fields,
 		FromMS: g.fromMS, ToMS: g.toMS}
 }
 
@@ -55,17 +56,17 @@ func finSubFields(statement string, sub *DataSub) []string {
 	if len(sub.Fields) > 0 {
 		return sub.Fields
 	}
-	return orm.FinStdFields(statement)
+	return fin.FinStdFields(statement)
 }
 
-func (st *finStore) timeline(key FinKey) *orm.FinTimeline {
+func (st *FinStore) timeline(key FinKey) *fin.FinTimeline {
 	if snap := st.snap.Load(); snap != nil {
 		return (*snap)[key]
 	}
 	return nil
 }
 
-func (st *finStore) reset() {
+func (st *FinStore) Reset() {
 	st.mu.Lock()
 	st.groups = nil
 	st.snap.Store(nil)
@@ -74,15 +75,15 @@ func (st *finStore) reset() {
 }
 
 // swapLocked publishes a new snapshot: the current one with updates applied.
-func (st *finStore) swapLocked(updates map[FinKey]*orm.FinTimeline) {
+func (st *FinStore) swapLocked(updates map[FinKey]*fin.FinTimeline) {
 	if len(updates) == 0 {
 		return
 	}
-	var cur map[FinKey]*orm.FinTimeline
+	var cur map[FinKey]*fin.FinTimeline
 	if snap := st.snap.Load(); snap != nil {
 		cur = *snap
 	}
-	next := make(map[FinKey]*orm.FinTimeline, len(cur)+len(updates))
+	next := make(map[FinKey]*fin.FinTimeline, len(cur)+len(updates))
 	for key, tl := range cur {
 		next[key] = tl
 	}
@@ -93,11 +94,11 @@ func (st *finStore) swapLocked(updates map[FinKey]*orm.FinTimeline) {
 	st.gen.Add(1)
 }
 
-func emptyFinTimeline(sid int32, statement, period string, fields []string) *orm.FinTimeline {
-	tl, err := orm.BuildFinTimeline(sid, statement, period, slices.Clone(fields), []*orm.FinRow{})
+func emptyFinTimeline(sid int32, statement, period string, fields []string) *fin.FinTimeline {
+	tl, err := fin.BuildFinTimeline(sid, statement, period, slices.Clone(fields), []*fin.FinRow{})
 	if err != nil {
 		// duplicate names: an empty timeline of the distinct ones
-		tl, _ = orm.BuildFinTimeline(sid, statement, period, orm.MergeSeriesFields(fields), []*orm.FinRow{})
+		tl, _ = fin.BuildFinTimeline(sid, statement, period, orm.MergeSeriesFields(fields), []*fin.FinRow{})
 	}
 	return tl
 }
@@ -106,7 +107,7 @@ func emptyFinTimeline(sid int32, statement, period string, fields []string) *orm
 // the loaded timelines do not carry) are synced through the sync hook and read with one query per statement
 // view. An instrument without stored rows gets an empty timeline. [fromMS, toMS] is the window of a statement
 // view that is loaded for the first time; with grow it also widens the window of a loaded one.
-func (st *finStore) ensure(ctx context.Context, state *State, subs []*DataSub, fromMS, toMS int64, grow bool) *errs.Error {
+func (st *FinStore) Ensure(ctx context.Context, symbols *ormCatalog.Catalog, subs []*DataSub, fromMS, toMS int64, grow bool) *errs.Error {
 	if len(subs) == 0 {
 		return nil
 	}
@@ -123,11 +124,11 @@ func (st *finStore) ensure(ctx context.Context, state *State, subs []*DataSub, f
 		if sub == nil || sub.Ins == nil || sub.Ins.ID <= 0 {
 			continue
 		}
-		statement, period, ok := orm.ParseFinSource(sub.Source)
+		statement, period, ok := fin.ParseFinSource(sub.Source)
 		if !ok {
 			continue
 		}
-		source := orm.FinSource(statement, period)
+		source := fin.FinSource(statement, period)
 		p := plans[source]
 		if p == nil {
 			next := &finGroup{statement: statement, period: period, fromMS: fromMS, toMS: toMS,
@@ -150,7 +151,7 @@ func (st *finStore) ensure(ctx context.Context, state *State, subs []*DataSub, f
 		}
 		if grow && st.groups[source] != nil {
 			// the window of a loaded view only grows; fiscal statements are read whole whatever its start
-			if period == orm.FinPeriodDaily && g.fromMS > 0 && fromMS < g.fromMS {
+			if period == fin.FinPeriodDaily && g.fromMS > 0 && fromMS < g.fromMS {
 				g.fromMS = fromMS
 			}
 			if g.toMS > 0 && (toMS == 0 || toMS > g.toMS) {
@@ -200,8 +201,8 @@ func (st *finStore) ensure(ctx context.Context, state *State, subs []*DataSub, f
 	if st.sync != nil && len(demands) > 0 {
 		st.sync(ctx, sortedFinDemands(demands))
 	}
-	load := st.loader(state)
-	updates := make(map[FinKey]*orm.FinTimeline)
+	load := st.loader(symbols)
+	updates := make(map[FinKey]*fin.FinTimeline)
 	for _, source := range sources {
 		p := plans[source]
 		g := p.group
@@ -227,13 +228,13 @@ func (st *finStore) ensure(ctx context.Context, state *State, subs []*DataSub, f
 	return nil
 }
 
-func (st *finStore) loader(state *State) series.FinLoadFunc {
+func (st *FinStore) loader(symbols *ormCatalog.Catalog) series.FinLoadFunc {
 	if st.load != nil {
 		return st.load
 	}
-	var storage *orm.Storage
-	if state != nil && state.Symbols != nil {
-		storage = state.Symbols.Storage()
+	var storage *ormStorage.Storage
+	if symbols != nil {
+		storage = symbols.Storage()
 	}
 	return series.FinStorageLoader(storage)
 }
@@ -248,105 +249,36 @@ func sortedFinDemands(demands map[int32]*series.FinDemand) []series.FinDemand {
 	return out
 }
 
-// SetFinLoader replaces how the State reads fundamentals timelines. The default reads the storage of the
-// State's catalog.
-func (s *State) SetFinLoader(load series.FinLoadFunc) {
-	if s == nil {
-		return
-	}
-	s.fin.mu.Lock()
-	s.fin.load = load
-	s.fin.mu.Unlock()
+// SetLoader replaces how the store reads timelines; nil restores the storage of the catalog.
+func (st *FinStore) SetLoader(load series.FinLoadFunc) {
+	st.mu.Lock()
+	st.load = load
+	st.mu.Unlock()
 }
 
-// SetFinSync installs the hook that downloads missing fundamentals before the State loads the timelines of
-// instruments it did not read before (data.InstallFundamentals).
-func (s *State) SetFinSync(sync series.FinSyncFunc) {
-	if s == nil {
-		return
-	}
-	s.fin.mu.Lock()
-	s.fin.sync = sync
-	s.fin.mu.Unlock()
+// SetSync installs the hook that downloads missing fundamentals before unread instruments are loaded.
+func (st *FinStore) SetSync(sync series.FinSyncFunc) {
+	st.mu.Lock()
+	st.sync = sync
+	st.mu.Unlock()
 }
 
-// HasFinSync reports whether a sync hook is installed.
-func (s *State) HasFinSync() bool {
-	if s == nil {
-		return false
-	}
-	s.fin.mu.Lock()
-	defer s.fin.mu.Unlock()
-	return s.fin.sync != nil
+// HasSync reports whether a sync hook is installed.
+func (st *FinStore) HasSync() bool {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return st.sync != nil
 }
 
-// LoadJobFundamentals loads the fundamentals of a run before its first event: the views the jobs declared are
-// read into the State of each job (LoadFundamentals) for the window that starts at the warm-up of the jobs
-// before startMS and ends at endMS. A live State has no upper bound, whatever endMS says. Jobs without
-// fundamentals subscriptions cost one OnDataSubs call each.
-func LoadJobFundamentals(ctx context.Context, jobs []*StratJob, startMS, endMS int64) *errs.Error {
-	byState := make(map[*State][]*StratJob)
-	var states []*State
-	for _, job := range jobs {
-		if job == nil || job.jobState() == nil || job.Strat == nil || job.Strat.OnDataSubs == nil {
-			continue
-		}
-		if byState[job.jobState()] == nil {
-			states = append(states, job.jobState())
-		}
-		byState[job.jobState()] = append(byState[job.jobState()], job)
-	}
-	for _, state := range states {
-		if err := loadStateFundamentals(ctx, state, byState[state], startMS, endMS); err != nil {
-			return err
-		}
-	}
-	return nil
-}
+// Timeline returns the loaded timeline of a statement view of an instrument, nil when it is not loaded.
+func (st *FinStore) Timeline(key FinKey) *fin.FinTimeline { return st.timeline(key) }
 
-// loadStateFundamentals loads the fundamentals of the jobs of one state for the window that starts at their warm-up.
-func loadStateFundamentals(ctx context.Context, state *State, jobs []*StratJob, startMS, endMS int64) *errs.Error {
-	fromMS, toMS := startMS, endMS
-	if state.Core == nil || !state.Core.IsBacktest() {
-		toMS = 0
-	}
-	for _, job := range jobs {
-		secs, err := utils2.TFToSecSafe(job.TimeFrame)
-		if err != nil || secs <= 0 || job.Strat.WarmupNum <= 0 || startMS <= 0 {
-			continue
-		}
-		var cal *calendar.Calendar
-		if job.Ins != nil {
-			cal = job.Ins.Calendar()
-		}
-		fromMS = min(fromMS, cal.Bind(int64(secs)*1000).Back(startMS, job.Strat.WarmupNum))
-	}
-	return state.LoadFundamentals(ctx, jobs, fromMS, toMS)
-}
+// Gen is the generation of the published snapshot; it changes whenever a timeline was swapped in.
+func (st *FinStore) Gen() uint64 { return st.gen.Load() }
 
-// LoadFundamentals loads the timelines of every fundamentals view the jobs declared, for a run that asks about
-// times in [fromMS, toMS] (toMS 0 = no upper bound: live). It is the batch form of what a job does on its first
-// event: one query per statement view for all instruments. Timelines that are already loaded are kept.
-func (s *State) LoadFundamentals(ctx context.Context, jobs []*StratJob, fromMS, toMS int64) *errs.Error {
-	if s == nil {
-		return nil
-	}
-	var subs []*DataSub
-	for _, job := range jobs {
-		subs = append(subs, CollectFinSubs(job)...)
-	}
-	return s.fin.ensure(ctx, s, subs, fromMS, toMS, true)
-}
-
-// RefreshFundamentals reads the loaded statement views again and swaps in the timelines that gained rows; it
-// returns how many changed. Live calls it after a sync wrote rows and on a timer. Jobs pick a new timeline up
-// at their next event and re-seek to that event's time, so a view never shows a report published after the
-// event it is read at. Nothing is swapped when a read fails.
-func (s *State) RefreshFundamentals(ctx context.Context) (int, *errs.Error) {
-	if s == nil {
-		return 0, nil
-	}
-	st := &s.fin
+// Refresh reads the loaded statement views again and swaps in the timelines that gained rows; it returns how
+// many changed. Nothing is swapped when a read fails.
+func (st *FinStore) Refresh(ctx context.Context, symbols *ormCatalog.Catalog) (int, *errs.Error) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	if len(st.groups) == 0 {
@@ -357,8 +289,8 @@ func (s *State) RefreshFundamentals(ctx context.Context) (int, *errs.Error) {
 		sources = append(sources, source)
 	}
 	sort.Strings(sources)
-	load := st.loader(s)
-	updates := make(map[FinKey]*orm.FinTimeline)
+	load := st.loader(symbols)
+	updates := make(map[FinKey]*fin.FinTimeline)
 	for _, source := range sources {
 		g := st.groups[source]
 		sids := make([]int32, 0, len(g.ins))
@@ -387,24 +319,13 @@ func (s *State) RefreshFundamentals(ctx context.Context) (int, *errs.Error) {
 	return len(updates), nil
 }
 
-// FinTimeline returns the loaded timeline of a statement view of an instrument, nil when it is not loaded.
-func (s *State) FinTimeline(source string, sid int32) *orm.FinTimeline {
-	if s == nil {
-		return nil
-	}
-	return s.fin.timeline(FinKey{Source: source, Sid: sid})
-}
-
 // FinDemands lists the instruments whose fundamentals the State loaded, with the statements read for each: what
 // a scheduled sync has to keep up to date.
-func (s *State) FinDemands() []series.FinDemand {
-	if s == nil {
-		return nil
-	}
-	s.fin.mu.Lock()
-	defer s.fin.mu.Unlock()
+func (st *FinStore) Demands() []series.FinDemand {
+	st.mu.Lock()
+	defer st.mu.Unlock()
 	demands := make(map[int32]*series.FinDemand)
-	for _, g := range s.fin.groups {
+	for _, g := range st.groups {
 		for sid, ins := range g.ins {
 			d := demands[sid]
 			if d == nil {

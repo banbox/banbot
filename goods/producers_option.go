@@ -4,7 +4,7 @@ import (
 	"math"
 
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 )
@@ -106,7 +106,7 @@ func (p *optionChainProducer) Produce(deps *FilterContext, timeMS int64) (*Produ
 	if err != nil {
 		return nil, err
 	}
-	q := orm.OptionChainQuery{UnderlyingSid: under.ID, AtMS: tMS, StrikeLow: p.strikeLow, StrikeHigh: p.strikeHigh,
+	q := catalog.OptionChainQuery{UnderlyingSid: under.ID, AtMS: tMS, StrikeLow: p.strikeLow, StrikeHigh: p.strikeHigh,
 		MoneynessLow: p.moneynessLow, MoneynessHigh: p.moneynessHigh, Right: p.right}
 	if p.minDays > 0 {
 		q.ExpiryFromMS = tMS + int64(p.minDays*float64(dayMS))

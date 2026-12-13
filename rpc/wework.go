@@ -2,6 +2,7 @@ package rpc
 
 import (
 	"fmt"
+
 	"github.com/banbox/banbot/internal/registry"
 	"github.com/sasha-s/go-deadlock"
 

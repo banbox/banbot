@@ -4,7 +4,7 @@ import (
 	"math"
 
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/stats"
 	"github.com/banbox/banbot/stats/corr"
 	"github.com/banbox/banexg"
@@ -21,7 +21,7 @@ func (f *CorrelationFilter) Apply(deps *FilterContext, symbols []string, timeMS 
 	return f.filter(deps, deps.Symbols, deps.Exchange, symbols, timeMS)
 }
 
-func (f *CorrelationFilter) filter(deps *FilterContext, state *orm.Catalog,
+func (f *CorrelationFilter) filter(deps *FilterContext, state *catalog.Catalog,
 	exchange banexg.BanExchange, symbols []string, timeMS int64) ([]string, *errs.Error) {
 	if exchange == nil {
 		return nil, errs.NewMsg(core.ErrExgNotInit, "runtime exchange is required for correlation filter")

@@ -5,27 +5,30 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/banbox/banbot/factor"
+	fcore "github.com/banbox/banbot/factor/core"
+	finput "github.com/banbox/banbot/factor/input"
+	fportfolio "github.com/banbox/banbot/factor/portfolio"
 	"github.com/banbox/banbot/factor/research"
+	fstore "github.com/banbox/banbot/factor/store"
 	"github.com/banbox/banbot/orm"
 )
 
 func TestArchivePatchReadinessOnlyRequiresExplicitTargets(t *testing.T) {
 	for _, scenario := range []struct {
 		name           string
-		mode           factor.PortfolioMode
+		mode           fportfolio.PortfolioMode
 		freshA, freshB bool
 		executions     int
 		remainingB     float64
 	}{
-		{"patch-omitted-B", factor.Patch, true, false, 2, 50},
-		{"patch-stale-explicit-A", factor.Patch, false, false, 1, 50},
-		{"full-stale-closing-B", factor.Full, true, false, 1, 50},
-		{"full-fresh-closing-B", factor.Full, true, true, 2, 0},
+		{"patch-omitted-B", fportfolio.Patch, true, false, 2, 50},
+		{"patch-stale-explicit-A", fportfolio.Patch, false, false, 1, 50},
+		{"full-stale-closing-B", fportfolio.Full, true, false, 1, 50},
+		{"full-fresh-closing-B", fportfolio.Full, true, true, 2, 0},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
 			const hour int64 = 3600000
-			c := archiveConfig(t, false)
+			c := ArchiveConfig(t, false)
 			u := &c.Snapshot.Universe
 			u.Investable = []int32{1, 2, 3}
 			u.Reference = u.Investable
@@ -39,15 +42,15 @@ func TestArchivePatchReadinessOnlyRequiresExplicitTargets(t *testing.T) {
 			c.Manifest.Portfolio.Mode = scenario.mode
 			c.Manifest.Portfolio.K = 1
 			var err error
-			c.Plan, err = factor.New().Add("signal", factor.Field("kline", "signal", "1h")).Compile()
+			c.Plan, err = fcore.New().Add("signal", fcore.Field("kline", "signal", "1h")).Compile()
 			if err != nil {
 				t.Fatal(err)
 			}
 			c.Combo = research.ComboSpec{Method: research.Fixed, Columns: []string{"signal"}, Weights: map[string]float64{"signal": 1}}
-			store, _ := factor.NewVersionStore(30)
+			store, _ := fstore.NewVersionStore(30)
 			put := func(sid int32, source, freq string, at int64, values map[string]any) {
 				t.Helper()
-				if err := store.Put(factor.VersionRecord{Series: orm.DataSeries{Source: source, Sid: sid, TimeMS: at, EndMS: at, TimeFrame: freq, Closed: true, Values: values}, EventTime: at, AvailableAt: at, IngestedAt: at, Revision: 1, SourceVersion: "v1"}); err != nil {
+				if err := store.Put(fstore.VersionRecord{Series: orm.DataSeries{Source: source, Sid: sid, TimeMS: at, EndMS: at, TimeFrame: freq, Closed: true, Values: values}, EventTime: at, AvailableAt: at, IngestedAt: at, Revision: 1, SourceVersion: "v1"}); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -73,7 +76,7 @@ func TestArchivePatchReadinessOnlyRequiresExplicitTargets(t *testing.T) {
 			if _, err = store.Export(path); err != nil {
 				t.Fatal(err)
 			}
-			c.Chunks = []Chunk{{Path: path, From: hour, To: 2*hour + 3}}
+			c.Chunks = []finput.Chunk{{Path: path, From: hour, To: 2*hour + 3}}
 			c.MaxRecords = 30
 			result, err := Run(context.Background(), c, nil, nil)
 			if err != nil {

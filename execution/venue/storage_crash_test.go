@@ -14,7 +14,6 @@ import (
 	"github.com/banbox/banbot/execution/store"
 )
 
-
 // Exit from inside an admitted operation skips all Store/owner cleanup. This
 // validates process-crash WAL recovery and OS lease release, not power-loss or
 // real venue durability.
@@ -119,7 +118,6 @@ func TestExecutionAbruptProcessRecovery(t *testing.T) {
 		})
 	}
 }
-
 
 func TestExecutionAbruptProcessChild(t *testing.T) {
 	boundary := os.Getenv("BANBOT_EXEC_CRASH_BOUNDARY")

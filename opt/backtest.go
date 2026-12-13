@@ -12,6 +12,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/banbox/banbot/strat/engine"
+
 	"github.com/banbox/banbot/biz"
 	acct "github.com/banbox/banbot/biz/account"
 	ords "github.com/banbox/banbot/biz/orders"
@@ -25,7 +27,10 @@ import (
 	datareplay "github.com/banbox/banbot/data/replay"
 	datasource "github.com/banbox/banbot/data/source"
 	"github.com/banbox/banbot/orm"
+	ormCatalog "github.com/banbox/banbot/orm/catalog"
+	"github.com/banbox/banbot/orm/download"
 	"github.com/banbox/banbot/orm/ormo"
+	ormSeries "github.com/banbox/banbot/orm/series"
 	"github.com/banbox/banbot/sched"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg/errs"
@@ -50,7 +55,7 @@ type BackTestLite struct {
 	trd.Trader
 	*BTResult
 	dp           *datareplay.HistProvider
-	symbols      *orm.Catalog
+	symbols      *ormCatalog.Catalog
 	mode         BacktestMode // Full (reported run) or Trial (hyper optimization evaluation)
 	runErr       *errs.Error
 	stoppedEarly bool
@@ -200,7 +205,7 @@ func NewBackTestLite(deps *biz.RuntimeDeps, mode BacktestMode, onBar data.FnData
 	return lite, nil
 }
 
-func newBackTestLite(trader trd.Trader, symbols *orm.Catalog, mode BacktestMode, onBar data.FnDataSeries, getEnd data.FnGetInt64, pBar *cliui.StagedPrg, dataDeps *data.RuntimeDeps) *BackTestLite {
+func newBackTestLite(trader trd.Trader, symbols *ormCatalog.Catalog, mode BacktestMode, onBar data.FnDataSeries, getEnd data.FnGetInt64, pBar *cliui.StagedPrg, dataDeps *data.RuntimeDeps) *BackTestLite {
 	b := &BackTestLite{
 		Trader:   trader,
 		BTResult: NewBTResult(),
@@ -249,7 +254,7 @@ func newBackTestLite(trader trd.Trader, symbols *orm.Catalog, mode BacktestMode,
 	})
 	b.dp.SetAllowDownload(backtestKlineDownloadAllowed(mode, deps))
 	deps.Core.OnExit(b.dp.Terminate)
-	pairHooks := strat.PairUpdateHooks{
+	pairHooks := engine.PairUpdateHooks{
 		SubWarmPairs:  b.dp.SubWarmPairs,
 		SymbolState:   symbols,
 		Core:          deps.Core,
@@ -407,7 +412,7 @@ func (b *BackTestLite) botRunning() bool {
 	return false
 }
 
-func (b *BackTestLite) batchStateForRun() *strat.BatchState {
+func (b *BackTestLite) batchStateForRun() *engine.BatchState {
 	return b.Trader.BatchState()
 }
 
@@ -576,7 +581,7 @@ func NewBackTest(deps *biz.RuntimeDeps, opts BacktestOptions) (*BackTest, *errs.
 	return newBackTest(trader, bound.Symbols, opts.Mode, opts.OutDir, dataDeps)
 }
 
-func newBackTest(trader trd.Trader, symbols *orm.Catalog, mode BacktestMode, outDir string, dataDeps *data.RuntimeDeps) (*BackTest, *errs.Error) {
+func newBackTest(trader trd.Trader, symbols *ormCatalog.Catalog, mode BacktestMode, outDir string, dataDeps *data.RuntimeDeps) (*BackTest, *errs.Error) {
 	deps := trader.RuntimeDependencies()
 	if deps == nil {
 		return nil, errs.NewMsg(core.ErrRunTime, "explicit runtime dependencies are required for backtest")
@@ -718,7 +723,7 @@ func (b *BackTest) Init() *errs.Error {
 	}
 	// listing dates come from the data venue of every market
 	for _, venue := range deps.Markets.DataVenues() {
-		if err = orm.InitListDatesWithExchange(b.symbols, venue.Exchange()); err != nil {
+		if err = download.InitListDatesWithExchange(b.symbols, venue.Exchange()); err != nil {
 			return err
 		}
 	}
@@ -770,7 +775,7 @@ func (b *BackTest) thirdPartyRuntime() *datasource.SeriesRuntime {
 		}
 		b.seriesRuntime = datasource.NewSeriesRuntimeWithCatalog(catalog, nil)
 		if deps := b.RuntimeDependencies(); deps != nil {
-			b.seriesRuntime.Repo = orm.NewSeriesRepo(deps.Storage)
+			b.seriesRuntime.Repo = ormSeries.NewSeriesRepo(deps.Storage)
 		}
 	}
 	return b.seriesRuntime
@@ -804,7 +809,7 @@ func collectBacktestJobsForBacktest(b *BackTest) ([]*strat.StratJob, *errs.Error
 	return collectBacktestJobsFromMap(deps.Strategies, deps.Strategies.JobMapsView(deps.DefaultAccount)), nil
 }
 
-func collectBacktestJobsFromMap(state *strat.State, jobsByEnv map[strat.EnvKey]map[string]*strat.StratJob) []*strat.StratJob {
+func collectBacktestJobsFromMap(state *engine.State, jobsByEnv map[strat.EnvKey]map[string]*strat.StratJob) []*strat.StratJob {
 	seen := make(map[*strat.StratJob]bool)
 	var jobs []*strat.StratJob
 	// the legacy order: the "symbol_timeframe" label, then the instrument id
@@ -850,7 +855,7 @@ func backtestBootstrapPlanWithCatalog(catalog *datasource.DataSourceCatalog, job
 	if catalog == nil {
 		return nil, fmt.Errorf("bootstrap collect phase=collect: explicit data source catalog is required")
 	}
-	return datasource.NewSeriesPlanWithCatalog(catalog, strat.DataJobs(jobs), tr.StartMS, tr.EndMS)
+	return datasource.NewSeriesPlanWithCatalog(catalog, engine.DataJobs(jobs), tr.StartMS, tr.EndMS)
 }
 
 func (b *BackTest) FeedDataSeries(evt *orm.DataSeries) {
@@ -1259,7 +1264,7 @@ func (b *BackTest) initRefreshCron() *errs.Error {
 }
 
 // refreshPairJobs refreshes jobs and relay state for one owner.
-func refreshPairJobs(dp data.IProvider, symbols *orm.Catalog, deps *biz.RuntimeDeps, showLog, isFirst bool, pBar *cliui.StagedPrg) *errs.Error {
+func refreshPairJobs(dp data.IProvider, symbols *ormCatalog.Catalog, deps *biz.RuntimeDeps, showLog, isFirst bool, pBar *cliui.StagedPrg) *errs.Error {
 	if deps == nil {
 		return errs.NewMsg(core.ErrRunTime, "explicit runtime dependencies are required for pair refresh")
 	}
@@ -1338,7 +1343,7 @@ func venueIdentityErr(dataDeps *data.RuntimeDeps) error {
 	return nil
 }
 
-func validateBacktestRuntimeDeps(deps *biz.RuntimeDeps, symbols *orm.Catalog) *errs.Error {
+func validateBacktestRuntimeDeps(deps *biz.RuntimeDeps, symbols *ormCatalog.Catalog) *errs.Error {
 	if deps == nil {
 		return errs.NewMsg(core.ErrRunTime, "explicit runtime dependencies are required for backtest")
 	}
@@ -1350,7 +1355,7 @@ func validateBacktestRuntimeDeps(deps *biz.RuntimeDeps, symbols *orm.Catalog) *e
 	return nil
 }
 
-func syncRuntimePairsWithConfig(state *core.State, symbols *orm.Catalog, pairs []*orm.Instrument, cfg *config.Config) *errs.Error {
+func syncRuntimePairsWithConfig(state *core.State, symbols *ormCatalog.Catalog, pairs []*orm.Instrument, cfg *config.Config) *errs.Error {
 	if state == nil {
 		return nil
 	}
@@ -1384,7 +1389,7 @@ func syncRuntimePairsWithConfig(state *core.State, symbols *orm.Catalog, pairs [
 */
 
 func relayUnFinishOrdersWithDeps(pairTfScores map[int32]map[string]float64, forbidJobs map[strat.EnvKey]map[string]bool,
-	isFirst bool, symbols *orm.Catalog, deps *biz.RuntimeDeps) *errs.Error {
+	isFirst bool, symbols *ormCatalog.Catalog, deps *biz.RuntimeDeps) *errs.Error {
 	if deps == nil {
 		return errs.NewMsg(core.ErrRunTime, "relay requires explicit runtime dependencies")
 	}
@@ -1435,7 +1440,7 @@ func relayUnFinishOrdersWithDeps(pairTfScores map[int32]map[string]float64, forb
 
 // newRelayRuntime forks the parent runtime for the replay of one policy group: the fork shares the parent's
 // venues, catalog and storage and owns its core, clock, strategy, order and wallet state (biz.Forker).
-func newRelayRuntime(parent *biz.RuntimeDeps, symbols *orm.Catalog, group *strat.PolicyGroup,
+func newRelayRuntime(parent *biz.RuntimeDeps, symbols *ormCatalog.Catalog, group *engine.PolicyGroup,
 	simEndMS int64, forbidJobs map[strat.EnvKey]map[string]bool, pairTfScores map[int32]map[string]float64,
 ) (*biz.RuntimeDeps, *BackTestLite, func(), *errs.Error) {
 	if parent.Forker == nil {
@@ -1575,7 +1580,7 @@ func syncSimOrdersWithDeps(deps *biz.RuntimeDeps, isFirst bool, relayOpens, rela
 			}
 			if strategyJobs := jobs[strat.EnvKey{Sid: int32(order.Sid), TF: order.Timeframe}]; strategyJobs != nil {
 				if job := strategyJobs[order.Strategy]; job != nil {
-					job.Eng().AddOrderCount(1)
+					engine.Of(job).AddOrderCount(1)
 					allowed = append(allowed, order)
 				}
 			}

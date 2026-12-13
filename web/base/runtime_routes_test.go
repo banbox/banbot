@@ -11,6 +11,7 @@ import (
 	datasource "github.com/banbox/banbot/data/source"
 	dataspider "github.com/banbox/banbot/data/spider"
 	"github.com/banbox/banbot/orm"
+	ormCatalog "github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/series"
 	"github.com/fasthttp/websocket"
@@ -39,7 +40,7 @@ func TestRuntimeSeriesCatalogDoesNotReadLegacyCatalog(t *testing.T) {
 }
 
 func TestRuntimeWsHubPreservesFieldsAndJoinsConcurrentClose(t *testing.T) {
-	symbols := orm.NewCatalog()
+	symbols := ormCatalog.NewCatalog()
 	if err := symbols.SetInstruments([]*orm.Instrument{{ID: 7, Scope: "owned", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}}); err != nil {
 		t.Fatal(err)
 	}

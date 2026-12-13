@@ -13,6 +13,7 @@ import (
 	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
+	ormCatalog "github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/rule"
 	"github.com/banbox/banexg"
@@ -39,7 +40,7 @@ func runtimeLedgerWallet(t *testing.T, prices *marketstate.PriceState, cfg *conf
 	t.Cleanup(state.Close)
 	state.SetMode(core.ModeLive)
 	state.SetEnv(core.EnvDryRun)
-	symbols := orm.NewCatalogForVenue("binance")
+	symbols := ormCatalog.NewCatalogForVenue("binance")
 	for _, ins := range instruments {
 		if cErr := symbols.CacheChecked(ins); cErr != nil {
 			t.Fatal(cErr)

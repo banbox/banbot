@@ -9,7 +9,6 @@ import (
 	"github.com/banbox/banbot/execution/store"
 )
 
-
 // DashboardAccountStatus contains observations from the local ledger and
 // owner. Zero times and nil peaks indicate unavailable evidence.
 type DashboardAccountStatus struct {
@@ -23,7 +22,6 @@ type DashboardAccountStatus struct {
 	Settle *SettleStatus
 }
 
-
 // DashboardLossStop is the most recent trip retained by the loss-stop checkpoint.
 type DashboardLossStop struct {
 	TrippedAtMS   int64    `json:"tripped_at_ms"`
@@ -31,7 +29,6 @@ type DashboardLossStop struct {
 	WindowMS      int64    `json:"window_ms"`
 	LossRate      dnum.Dec `json:"loss_rate"`
 }
-
 
 // DashboardStatus reads bounded history without moving a projection cursor
 // or opening a venue connection.

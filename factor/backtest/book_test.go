@@ -1,14 +1,15 @@
 package backtest
 
 import (
-	"github.com/banbox/banbot/factor"
 	"math"
 	"testing"
+
+	fportfolio "github.com/banbox/banbot/factor/portfolio"
 )
 
-func portfolio(t *testing.T, seq uint64, w map[int32]float64) *factor.TargetPortfolio {
+func portfolio(t *testing.T, seq uint64, w map[int32]float64) *fportfolio.TargetPortfolio {
 	t.Helper()
-	p, e := factor.NewTargetPortfolio(factor.PortfolioSpec{StrategyID: "s", AccountID: "a", DecisionTime: 10, ExecutableAt: 11, ExpireAt: 100, PlanSequence: seq, SnapshotID: "snap", PlanHash: "p", FactorPlanHash: "dag", UniverseVersion: "u", Budget: factor.FrozenBudget{Version: "v", Currency: "USD", NAV: 1000}, Mode: factor.Full}, w)
+	p, e := fportfolio.NewTargetPortfolio(fportfolio.PortfolioSpec{StrategyID: "s", AccountID: "a", DecisionTime: 10, ExecutableAt: 11, ExpireAt: 100, PlanSequence: seq, SnapshotID: "snap", PlanHash: "p", FactorPlanHash: "dag", UniverseVersion: "u", Budget: fportfolio.FrozenBudget{Version: "v", Currency: "USD", NAV: 1000}, Mode: fportfolio.Full}, w)
 	if e != nil {
 		t.Fatal(e)
 	}

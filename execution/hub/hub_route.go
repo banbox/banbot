@@ -10,7 +10,6 @@ import (
 	"github.com/banbox/banbot/execution/store"
 )
 
-
 // A Hub command is declared once as a hubRoute: its wire name, its own request and response types, the Hub
 // handler and the options of its error mapping. The Unix-socket server dispatches by name, HubClient calls the
 // same value through callHub, and LocalHubPort runs the handler directly on deep copies (hub_clone.go). The
@@ -31,11 +30,9 @@ type hubRoute[Req, Resp any] struct {
 	cloneResp   func(Resp) Resp
 }
 
-
 func NewHubRoute[Req, Resp any](name string, serve func(context.Context, *Hub, Req) (Resp, error)) hubRoute[Req, Resp] {
 	return hubRoute[Req, Resp]{name: name, serve: serve, cloneReq: HubCloner[Req](), cloneResp: HubCloner[Resp]()}
 }
-
 
 // withEntryRejections lets plan rejection codes through for the requests that match.
 func (r hubRoute[Req, Resp]) WithEntryRejections(entry func(Req) bool) hubRoute[Req, Resp] {
@@ -43,17 +40,14 @@ func (r hubRoute[Req, Resp]) WithEntryRejections(entry func(Req) bool) hubRoute[
 	return r
 }
 
-
 // withUnsupported types the reply of a Hub that does not serve the route.
 func (r hubRoute[Req, Resp]) withUnsupported(err error) hubRoute[Req, Resp] {
 	r.unsupported = err
 	return r
 }
 
-
 // hubNone is the request or response of a command without payload.
 type HubNone struct{}
-
 
 // hubReply is the wire reply of every command: the result, plus a fault when the command was refused or
 // completed with a flagged outcome. A failure without a fault has no reply at all (generic failure).
@@ -61,7 +55,6 @@ type HubReply[Resp any] struct {
 	Result Resp
 	Fault  *HubFault `json:",omitempty"`
 }
-
 
 // hubFault carries only fixed codes and flags, never error text (factory and SDK errors may embed credentials).
 type HubFault struct {
@@ -78,23 +71,19 @@ type HubFault struct {
 	SettleClient int `json:",omitempty"`
 }
 
-
 const (
 	HubRejectedVenueMinimum = "venue_minimum"
 	hubRejectedStaleWriter  = "stale_strategy_writer"
 	hubRejectedSettleProto  = "settle_protocol"
 )
 
-
 // errHubSendFailed is the client-side form of hubFault.SendFailed; the command methods that can commit before
 // they send translate it (a policy receipt carries it as SendError, a target resume as a recovery error).
 var ErrHubSendFailed = errors.New("execution: accepted hub command send requires account recovery")
 
-
 // hubSendFailer is implemented by a response that reports a committed command whose send failed, on success
 // (the owner returned the failure beside the receipt) or on error (it returned the committed outcome).
 type hubSendFailer interface{ HubSendFailed(err error) bool }
-
 
 // hubCore is what answers commands: a Hub plus the host's error observer. HubServer (socket) and LocalHubPort
 // (in process) share it, so both classify failures identically.
@@ -102,7 +91,6 @@ type HubCore struct {
 	hub     *Hub
 	onError atomic.Pointer[func(path string, err error)]
 }
-
 
 // SetErrorObserver installs the host's sink for operation failures. The reply never carries their text (factory
 // and SDK errors may embed credentials), so without a host-side record an operator cannot tell why an account
@@ -115,7 +103,6 @@ func (c *HubCore) SetErrorObserver(observe func(path string, err error)) {
 	}
 	c.onError.Store(&observe)
 }
-
 
 // execute runs the command and maps its outcome to the only thing a robot may learn about it: a reply carrying
 // fixed flags/codes (ok), or nothing (!ok), which is the generic failure.
@@ -156,13 +143,11 @@ func (r hubRoute[Req, Resp]) Execute(ctx context.Context, c *HubCore, req Req) (
 	return HubReply[Resp]{}, false
 }
 
-
 // callerGaveUp reports an error that is only the cancellation of the request's own context.
 func callerGaveUp(ctx context.Context, err error) bool {
 	cause := ctx.Err()
 	return cause != nil && errors.Is(err, cause)
 }
-
 
 // err is the client-side decoding of a reply's fixed flags and codes.
 func (f *HubFault) Err() error {
@@ -189,12 +174,10 @@ func (f *HubFault) Err() error {
 	return nil
 }
 
-
 // decode turns a reply into the caller's result and typed error.
 func (r hubRoute[Req, Resp]) Decode(reply HubReply[Resp]) (Resp, error) {
 	return reply.Result, reply.Fault.Err()
 }
-
 
 // callHub runs a command through c: over the socket, or directly (on deep copies) for a LocalHubPort.
 func CallHub[Req, Resp any](ctx context.Context, c *HubClient, r hubRoute[Req, Resp], req Req) (Resp, error) {
@@ -203,7 +186,6 @@ func CallHub[Req, Resp any](ctx context.Context, c *HubClient, r hubRoute[Req, R
 	}
 	return callHubSocket(ctx, c, r, req)
 }
-
 
 func callHubLocal[Req, Resp any](ctx context.Context, core *HubCore, r hubRoute[Req, Resp], req Req) (Resp, error) {
 	var zero Resp

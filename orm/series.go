@@ -292,11 +292,11 @@ func ResolveSeriesExSymbol(evt *DataSeries, extras ...*Instrument) *Instrument {
 
 // ResolveSeriesExSymbolWithSymbolState resolves SID-only series against the
 // supplied runtime catalog; a nil state resolves only from extras.
-func ResolveSeriesExSymbolWithSymbolState(state *Catalog, evt *DataSeries, extras ...*Instrument) *Instrument {
+func ResolveSeriesExSymbolWithSymbolState(state SymbolSource, evt *DataSeries, extras ...*Instrument) *Instrument {
 	return resolveSeriesExSymbol(state, evt, extras...)
 }
 
-func resolveSeriesExSymbol(state *Catalog, evt *DataSeries, extras ...*Instrument) *Instrument {
+func resolveSeriesExSymbol(state SymbolSource, evt *DataSeries, extras ...*Instrument) *Instrument {
 	if evt == nil {
 		return nil
 	}
@@ -308,7 +308,7 @@ func resolveSeriesExSymbol(state *Catalog, evt *DataSeries, extras ...*Instrumen
 			return exs
 		}
 	}
-	if evt.Sid > 0 {
+	if evt.Sid > 0 && state != nil {
 		return state.BySID(evt.Sid)
 	}
 	return nil
@@ -550,7 +550,7 @@ func (evt *DataSeries) readOHLCVFields() (seriesOHLCVFields, error) {
 	}, nil
 }
 
-func (evt *DataSeries) resolveOHLCV(extras ...*Instrument) (*Instrument, seriesOHLCVFields, error) {
+func (evt *DataSeries) ResolveOHLCV(extras ...*Instrument) (*Instrument, seriesOHLCVFields, error) {
 	if evt == nil {
 		return nil, seriesOHLCVFields{}, fmt.Errorf("series event is nil")
 	}
@@ -565,7 +565,7 @@ func (evt *DataSeries) resolveOHLCV(extras ...*Instrument) (*Instrument, seriesO
 	return exs, fields, nil
 }
 
-func (fields seriesOHLCVFields) klineValue(timeMS int64) banexg.Kline {
+func (fields seriesOHLCVFields) KlineValue(timeMS int64) banexg.Kline {
 	return banexg.Kline{
 		Time:      timeMS,
 		Open:      fields.open,
@@ -580,7 +580,7 @@ func (fields seriesOHLCVFields) klineValue(timeMS int64) banexg.Kline {
 }
 
 func (evt *DataSeries) OHLCV(extras ...*Instrument) (*SeriesOHLCV, error) {
-	exs, fields, err := evt.resolveOHLCV(extras...)
+	exs, fields, err := evt.ResolveOHLCV(extras...)
 	if err != nil {
 		return nil, err
 	}
@@ -636,7 +636,7 @@ func ResampleSeriesRecords(info *SeriesInfo, exs *Instrument, rows []*DataRecord
 	if len(rows) == 0 {
 		return nil, nil
 	}
-	fields := normalizedSeriesBinding(info.Binding).Fields
+	fields := NormalizedSeriesBinding(info.Binding).Fields
 	var out []*DataRecord
 	var bucket []*DataRecord
 	var bucketTime, bucketEnd int64
@@ -697,7 +697,7 @@ func ResampleDataSeries(exs *Instrument, tf string, rows, prev []*DataSeries, to
 
 // ResampleDataSeriesWithSymbolState keeps SID-only rows on the supplied
 // runtime symbol catalog.
-func ResampleDataSeriesWithSymbolState(state *Catalog, exs *Instrument, tf string,
+func ResampleDataSeriesWithSymbolState(state SymbolSource, exs *Instrument, tf string,
 	rows, prev []*DataSeries, toTFMS int64, preFire float64, fromTFMS int64, cal *calendar.Calendar, isWarmUp bool,
 ) ([]*DataSeries, bool, error) {
 	if len(rows) == 0 {
@@ -782,7 +782,7 @@ func resampleSeriesWithSources(info *SeriesInfo, exs *Instrument, rows []*DataSe
 	if len(rows) == 0 {
 		return nil, nil, nil
 	}
-	fields := normalizedSeriesBinding(info.Binding).Fields
+	fields := NormalizedSeriesBinding(info.Binding).Fields
 	var records []*DataRecord
 	var sources [][]*DataSeries
 	var bucket []*DataRecord

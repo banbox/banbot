@@ -2,6 +2,7 @@ package orders
 
 import (
 	exacct "github.com/banbox/banbot/execution/account"
+	"github.com/banbox/banbot/strat/engine"
 
 	"bytes"
 	"context"
@@ -22,8 +23,6 @@ import (
 	"github.com/banbox/banbot/biz"
 	rollspkg "github.com/banbox/banbot/biz/rolls"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/execution/hub"
-	"github.com/banbox/banbot/execution/venue"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
@@ -116,10 +115,10 @@ type HubOrderMgr struct {
 	// strategy callbacks run (hub_order_projection.go, "Delivery ownership").
 	delivery hubDeliveryOwner
 	// settle drives the ledger events of an embedded account (hub_roll.go)
-	settle       *venue.SettleHost
+	settle       *exacct.SettleHost
 	settleOnce   sync.Once
-	settleRemote *hub.RemoteSettle // remote Hub: the delivery of the host's events (hub_settle.go)
-	settleDone   chan struct{}     // closed when the remote host's retry loop has stopped
+	settleRemote *exacct.RemoteSettle // remote Hub: the delivery of the host's events (hub_settle.go)
+	settleDone   chan struct{}        // closed when the remote host's retry loop has stopped
 	// rolls is the roll state machine of the account (hub_roll.go, roll_state.go); its records live in the journal
 	rolls    *rollspkg.RollBook
 	rollOnce sync.Once
@@ -557,7 +556,7 @@ var HubRetryBase = time.Second
 // hubRetryable reports a generic hub failure (unreachable hub or a failed
 // owner operation, usually an unstable exchange network) that may succeed later.
 func hubRetryable(err error) bool {
-	return errors.Is(err, hub.ErrHubRequestFailed) || errors.Is(err, hub.ErrHubOperationFailed)
+	return errors.Is(err, exacct.ErrHubRequestFailed) || errors.Is(err, exacct.ErrHubOperationFailed)
 }
 
 // retryHub runs op, retrying transient hub failures with capped backoff until it
@@ -983,13 +982,13 @@ func (m *HubOrderMgr) BindJobs(jobs []*strat.StratJob) error {
 }
 
 func (m *HubOrderMgr) ProcessOrders(job *strat.StratJob) ([]*ormo.InOutOrder, []*ormo.InOutOrder, *errs.Error) {
-	if job == nil || !job.Eng().BeginOrderProcessing() {
+	if job == nil || !engine.Of(job).BeginOrderProcessing() {
 		return nil, nil, nil
 	}
 	finished := false
 	defer func() {
 		if !finished {
-			job.Eng().EndOrderProcessing()
+			engine.Of(job).EndOrderProcessing()
 		}
 	}()
 	if job.Strat != nil && job.Ins != nil {
@@ -1007,9 +1006,9 @@ func (m *HubOrderMgr) ProcessOrders(job *strat.StratJob) ([]*ormo.InOutOrder, []
 	// for it and exits on every contract it holds (hub_roll.go).
 	exs, source, pairs := hubJobTarget(job)
 	for {
-		ent, ext := job.Eng().DrainOrderRequests()
+		ent, ext := engine.Of(job).DrainOrderRequests()
 		if len(ent) == 0 && len(ext) == 0 {
-			if job.Eng().FinishOrderProcessing() {
+			if engine.Of(job).FinishOrderProcessing() {
 				finished = true
 				break
 			}
@@ -1056,7 +1055,7 @@ func (m *HubOrderMgr) ProcessOrders(job *strat.StratJob) ([]*ormo.InOutOrder, []
 // frozen into the journal without sending and a restart resends them. Entries
 // are dropped with a warning: a fresh entry after a failure would be stale.
 func (m *HubOrderMgr) salvageQueued(job *strat.StratJob, ent []*strat.EnterReq, ext []*strat.ExitReq) {
-	qe, qx := job.Eng().DrainOrderRequests()
+	qe, qx := engine.Of(job).DrainOrderRequests()
 	ent, ext = append(ent, qe...), append(ext, qx...)
 	for _, r := range ent {
 		if r == nil {

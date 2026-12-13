@@ -8,7 +8,6 @@ import (
 	"github.com/banbox/banbot/execution/ledger"
 )
 
-
 func TestPolicyEntryReconciliationPreservesSharedStrategyRemainder(t *testing.T) {
 	for _, memory := range []bool{false, true} {
 		name := "SQLite"

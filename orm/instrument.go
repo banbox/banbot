@@ -3,13 +3,14 @@ package orm
 import (
 	"encoding/json"
 	"fmt"
+	"reflect"
+	"time"
+
 	"github.com/banbox/banbot/exg/calendarsync"
 	"github.com/banbox/banbot/exg/rulemap"
 	"github.com/banbox/banbot/rule"
 	"github.com/banbox/banbot/rule/profile"
 	"github.com/banbox/banexg"
-	"reflect"
-	"time"
 )
 
 // Contract forms of Instrument.Kind (orthogonal to Asset).
@@ -127,13 +128,13 @@ type SymbolAlias struct {
 	EndMs   int64  `json:"end_ms"`
 }
 
-func instrumentKey(scope, symbol string) string {
+func InstrumentKey(scope, symbol string) string {
 	return scope + ":" + symbol
 }
 
 // Key is the logical identity "scope:symbol".
 func (s *Instrument) Key() string {
-	return instrumentKey(s.Scope, s.Symbol)
+	return InstrumentKey(s.Scope, s.Symbol)
 }
 
 // IsContract reports whether positions of the instrument are contracts (perp, dated future or option).
@@ -142,7 +143,7 @@ func (s *Instrument) IsContract() bool {
 }
 
 // normalize fills the defaults of identity fields: an empty Asset is crypto (banexg's default), an empty Kind spot.
-func (s *Instrument) normalize() {
+func (s *Instrument) Normalize() {
 	if s.Asset == "" {
 		s.Asset = banexg.AssetCrypto
 	}
@@ -176,12 +177,12 @@ func (s *Instrument) SameFacts(o *Instrument) bool {
 	a, b := *s, *o
 	a.ID, a.Ver, b.ID, b.Ver = 0, 0, 0, 0
 	a.cal, b.cal = nil, nil
-	a.normalize()
-	b.normalize()
+	a.Normalize()
+	b.Normalize()
 	return reflect.DeepEqual(&a, &b)
 }
 
-func sameInstrument(a, b *Instrument) bool {
+func SameInstrument(a, b *Instrument) bool {
 	if a == nil || b == nil {
 		return a == b
 	}
@@ -241,7 +242,7 @@ func (s *Instrument) setSpec(spec *rule.Spec) {
 		Exercise: spec.Exercise, Accrued: spec.Accrued, QtyUnit: spec.QtyUnit, Underlying: spec.Underlying}
 	s.Fees = InsFees{RatesKnown: spec.RatesKnown, Items: append([]rule.SpecFee(nil), spec.Fees...),
 		Source: spec.FeeSource, Currency: spec.FeeCurrency}
-	s.normalize()
+	s.Normalize()
 }
 
 // NewInstrument builds the instrument a venue's market describes (ID and Ver unset). Scope is the listing MIC
@@ -267,13 +268,13 @@ func NewInstrument(venueID string, info *banexg.ExgInfo, market *banexg.Market) 
 
 // instrumentColumns is the column list shared by instrument_q (QuestDB), instrument and instrument_ver
 // (TimescaleDB), in scan order. ts is the version time: a TIMESTAMP on QuestDB, UTC microseconds on TimescaleDB.
-const instrumentColumns = `sid, ts, symbol, scope, asset, kind, inverse, product, base, quote, settle, ` +
+const InstrumentColumns = `sid, ts, symbol, scope, asset, kind, inverse, product, base, quote, settle, ` +
 	`multiplier, tick, tick_ladder, lot, min_qty, fractional, margin_rate, max_leverage, maker, taker, ` +
 	`list_ms, delist_ms, expiry, strike, opt_type, underlying_sid, calendar_id, tz, status, rule_overrides, ` +
 	`combined, agg_rules, rules, fees, margin`
 
 // instrumentParams is "$1, ..., $36" for instrumentColumns.
-var instrumentParams = func() string {
+var InstrumentParams = func() string {
 	out := ""
 	for i := 1; i <= 36; i++ {
 		if i > 1 {
@@ -301,7 +302,7 @@ func parseJSONColumn(text *string, out any) error {
 
 // instrumentArgs returns the insert arguments of one version in instrumentColumns order. ts is the version
 // time in the representation of the backend (time.Time for QuestDB, microseconds for TimescaleDB).
-func instrumentArgs(s *Instrument, ts any) ([]any, error) {
+func InstrumentArgs(s *Instrument, ts any) ([]any, error) {
 	ladder, err := jsonColumn(s.TickLadder, len(s.TickLadder) == 0)
 	if err != nil {
 		return nil, err
@@ -326,7 +327,7 @@ func instrumentArgs(s *Instrument, ts any) ([]any, error) {
 
 // scanInstrument reads one row selected with instrumentColumns; ts must be selected as UTC microseconds
 // (see instrumentSelect). NULLs (columns added to old rows, QuestDB) read as zero values.
-func scanInstrument(row rowScanner) (*Instrument, error) {
+func ScanInstrument(row RowScanner) (*Instrument, error) {
 	var s Instrument
 	var ver, listMs, delistMs, expiry *int64
 	var sym, scope, asset, kind, product, base, quote, settle, ladder, optType, calID, tz, status, overrides, agg, rules, fees, margin *string
@@ -380,6 +381,6 @@ func scanInstrument(row rowScanner) (*Instrument, error) {
 	if err := parseJSONColumn(margin, &s.Margin); err != nil {
 		return nil, fmt.Errorf("instrument sid %d margin: %w", s.ID, err)
 	}
-	s.normalize()
+	s.Normalize()
 	return &s, nil
 }

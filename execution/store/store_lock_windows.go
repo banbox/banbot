@@ -3,8 +3,9 @@
 package store
 
 import (
-	"golang.org/x/sys/windows"
 	"os"
+
+	"golang.org/x/sys/windows"
 )
 
 func lockStoreFile(file *os.File) error {

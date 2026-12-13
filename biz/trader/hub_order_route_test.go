@@ -11,6 +11,7 @@ import (
 	exgmarket "github.com/banbox/banbot/exg/market"
 	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/orm"
+	ormCatalog "github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
@@ -31,7 +32,7 @@ func TestHubOrderRoutesByInstrumentMarket(t *testing.T) {
 	markets.AddMarket(&exgmarket.MarketCtx{Label: "crypto", Accounts: []string{"perp"}}, routeVenue("a"), routeVenue("a"))
 	markets.AddMarket(&exgmarket.MarketCtx{Label: "us_stock"}, routeVenue("feed"), routeVenue("brk"))
 	markets.AddMarket(&exgmarket.MarketCtx{Label: "cn_index"}, routeVenue("idx"), nil)
-	catalog := orm.NewCatalog()
+	catalog := ormCatalog.NewCatalog()
 	catalog.BindMarkets(markets)
 	m.Deps.Symbols, m.Deps.Markets = catalog, markets
 	m.Config.Account = ledger.AccountKey{VenueSessionIdentity: "a/dry_run", Account: "perp", SettlementDomain: "USDT"}

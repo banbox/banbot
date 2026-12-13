@@ -4,7 +4,7 @@ The goods package chooses the instruments of every (policy, market): universes, 
 
 ## Runtime-aware filters and pools
 
-`FilterContext` binds selection to one runtime: `Core`, `Clock`, `Config`, `DataDir`, `Symbols *orm.Catalog`, `Storage`, `Markets *exg.Markets`, `ShowLog`, plus the optional `Refs *RefData` (point-in-time cache of memberships and fundamentals), `FX orm.FXRateFunc` (quote currency to base currency rate, nil uses the rates in the storage) and `LoadBars BarLoader` (replaces the bar reader of turnover rankings). Selection runs per market: each market produces and filters its own instruments from its data venue, and the results are joined in label order. While it walks the markets the package sets `Market *exg.MarketCtx` and `Exchange` to the current market and its data venue; a caller sets `Exchange` itself only to work on one venue directly. goods has no package-level filter or pair state and returns an error when a dependency is missing.
+`FilterContext` binds selection to one runtime: `Core`, `Clock`, `Config`, `DataDir`, `Symbols *catalog.Catalog`, `Storage`, `Markets *exg.Markets`, `ShowLog`, plus the optional `Refs *RefData` (point-in-time cache of memberships and fundamentals), `FX refdata.FXRateFunc` (quote currency to base currency rate, nil uses the rates in the storage) and `LoadBars BarLoader` (replaces the bar reader of turnover rankings). Selection runs per market: each market produces and filters its own instruments from its data venue, and the results are joined in label order. While it walks the markets the package sets `Market *exg.MarketCtx` and `Exchange` to the current market and its data venue; a caller sets `Exchange` itself only to work on one venue directly. goods has no package-level filter or pair state and returns an error when a dependency is missing.
 
 `RefreshSelection(deps *FilterContext, timeMS int64) (*Selection, *errs.Error)` is the selection entry and returns a `Selection` per (policy, market). filters have a single entry `Filter.Apply(ctx *FilterContext, pairs, timeMS)`, where `ctx` carries the task state (configuration, symbols, history, venue metadata); producers implement `Producer.Produce(deps, timeMS)` (deps is already scoped to one market; `timeMS` is the refresh time, the simulated clock in a back-test, and a producer must answer with what was true at that time).
 
@@ -193,7 +193,7 @@ func init() {
 
 Filters all use `Apply`; producers all use `Produce`.
 
-`FilterContext` also has `AllowRetiredPairs bool` and `SkippedPairs []orm.SkippedPair`, used only by factor Weights backtests: the first keeps static pairs the exchange no longer lists in the pool when the catalog has their data inside the backtest window; the second is filled by `RefreshPairList` with the static pairs left out because they have no data inside the window.
+`FilterContext` also has `AllowRetiredPairs bool` and `SkippedPairs []download.SkippedPair`, used only by factor Weights backtests: the first keeps static pairs the exchange no longer lists in the pool when the catalog has their data inside the backtest window; the second is filled by `RefreshPairList` with the static pairs left out because they have no data inside the window.
 
 Embedded applications use `RefreshPairList(deps *FilterContext, timeMS int64)`, returning `([]*orm.Instrument, *errs.Error)`. Supply Core/Clock/Config/Symbols/Storage/Markets and other dependencies from one task. Custom filters implement `Apply(ctx *FilterContext, pairs []string, timeMS int64) ([]string, *errs.Error)`.
 

@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 
 	"github.com/banbox/banbot/execution/ledger"
-	"github.com/banbox/banbot/execution/store"
 
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution/dnum"
@@ -123,7 +122,7 @@ func (m *HubOrderMgr) adoptTakeoversLocked(page exacct.TimeSeriesProjectionPage,
 			if err != nil {
 				return err
 			}
-			metadata := store.TimeSeriesMetadata{OrderID: hubTakeoverOrderID(request.Strategy, request.Lot), StrategyName: name, Symbol: symbol, TimeFrame: job.TimeFrame, EnterTag: core.EnterTagThird, Short: short, CreatedMS: request.AtMS, InitPrice: price, Payload: payload}
+			metadata := exacct.TimeSeriesMetadata{OrderID: hubTakeoverOrderID(request.Strategy, request.Lot), StrategyName: name, Symbol: symbol, TimeFrame: job.TimeFrame, EnterTag: core.EnterTagThird, Short: short, CreatedMS: request.AtMS, InitPrice: price, Payload: payload}
 			if err = m.Config.Client.BindTimeSeriesTakeover(m.Ctx, m.Config.Account, exacct.TimeSeriesTakeoverBinding{Strategy: request.Strategy, Lot: request.Lot, Metadata: metadata}); err != nil {
 				if m.Ctx.Err() != nil {
 					return m.Ctx.Err()

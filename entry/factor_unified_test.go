@@ -10,8 +10,8 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/runner"
+	fstore "github.com/banbox/banbot/factor/store"
 	"github.com/banbox/banbot/orm"
 )
 
@@ -30,7 +30,7 @@ func factorYAMLFixture(t *testing.T) (string, string) {
 	t.Helper()
 	dir := realTempDir(t)
 	archive := filepath.Join(dir, "data.gob")
-	store, _ := factor.NewVersionStore(100)
+	store, _ := fstore.NewVersionStore(100)
 	const hour int64 = 3600000
 	for bar := int64(1); bar <= 8; bar++ {
 		for sid := int32(1); sid <= 4; sid++ {
@@ -41,7 +41,7 @@ func factorYAMLFixture(t *testing.T) (string, string) {
 					at++
 					timeframe, field = "event", "price"
 				}
-				if err := store.Put(factor.VersionRecord{Series: orm.DataSeries{Source: source, Sid: sid, TimeMS: at - 1, EndMS: at, TimeFrame: timeframe, Closed: true, Values: map[string]any{field: price, "big": int64(9007199254740993), "nullable": nil}}, EventTime: at, AvailableAt: at, IngestedAt: at, Revision: 1, SourceVersion: "v1"}); err != nil {
+				if err := store.Put(fstore.VersionRecord{Series: orm.DataSeries{Source: source, Sid: sid, TimeMS: at - 1, EndMS: at, TimeFrame: timeframe, Closed: true, Values: map[string]any{field: price, "big": int64(9007199254740993), "nullable": nil}}, EventTime: at, AvailableAt: at, IngestedAt: at, Revision: 1, SourceVersion: "v1"}); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -169,7 +169,7 @@ func TestFactorArchiveSchemaPreservesLargeIntegerAndRejectsLoss(t *testing.T) {
 	if err := cmd.Execute(); err != nil {
 		t.Fatal(err)
 	}
-	store, err := factor.OpenVersionStore(archive, 1)
+	store, err := fstore.OpenVersionStore(archive, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -188,7 +188,7 @@ func TestFactorArchiveSchemaPreservesLargeIntegerAndRejectsLoss(t *testing.T) {
 
 func TestFactorArchiveFundingIdentityAndAccountOverrides(t *testing.T) {
 	dir, path := factorYAMLFixture(t)
-	store, err := factor.OpenVersionStore(filepath.Join(dir, "data.gob"), 100)
+	store, err := fstore.OpenVersionStore(filepath.Join(dir, "data.gob"), 100)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -196,13 +196,13 @@ func TestFactorArchiveFundingIdentityAndAccountOverrides(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	augmented, _ := factor.NewVersionStore(100)
+	augmented, _ := fstore.NewVersionStore(100)
 	for _, row := range rows {
 		if err := augmented.Put(row); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := augmented.Put(factor.VersionRecord{Series: orm.DataSeries{Source: "funding", Sid: 9, TimeMS: 3600000, EndMS: 3600001, TimeFrame: "event", Values: map[string]any{"rate": 0.0}}, EventTime: 3600001, AvailableAt: 3600001, IngestedAt: 3600001, Revision: 1, SourceVersion: "v1"}); err != nil {
+	if err := augmented.Put(fstore.VersionRecord{Series: orm.DataSeries{Source: "funding", Sid: 9, TimeMS: 3600000, EndMS: 3600001, TimeFrame: "event", Values: map[string]any{"rate": 0.0}}, EventTime: 3600001, AvailableAt: 3600001, IngestedAt: 3600001, Revision: 1, SourceVersion: "v1"}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := augmented.Export(filepath.Join(dir, "extra.gob")); err != nil {

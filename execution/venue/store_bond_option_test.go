@@ -8,10 +8,9 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/execution/ledger"
-	"github.com/banbox/banbot/rule"
 	storepkg "github.com/banbox/banbot/execution/store"
+	"github.com/banbox/banbot/rule"
 )
-
 
 // A bond and an option survive the account store on both backends: their descriptors (bond terms, option
 // payoff, exercise and delivery) are stored with the book, the accrued interest of a position and a coupon

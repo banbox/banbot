@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/banbox/banbot/strat/engine"
+
 	trd "github.com/banbox/banbot/biz/trader"
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/rtenv"
@@ -18,10 +20,9 @@ import (
 	datasource "github.com/banbox/banbot/data/source"
 	exgmarket "github.com/banbox/banbot/exg/market"
 	exgvenue "github.com/banbox/banbot/exg/venue"
-	"github.com/banbox/banbot/orm"
+	ormCatalog "github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/ormo"
 	runtimepkg "github.com/banbox/banbot/runtime"
-	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
 )
 
@@ -49,10 +50,10 @@ func completeLiveShellDepsForTest(deps *biz.RuntimeDeps) *biz.RuntimeDeps {
 		deps.Market = marketstate.NewMarketState()
 	}
 	if deps.Batch == nil {
-		deps.Batch = strat.NewBatchState()
+		deps.Batch = engine.NewBatchState()
 	}
 	if deps.Strategies == nil {
-		deps.Strategies = strat.NewState()
+		deps.Strategies = engine.NewState()
 	}
 	if deps.Orders == nil {
 		deps.Orders = ormo.NewOrderState()
@@ -70,7 +71,7 @@ func completeLiveShellDepsForTest(deps *biz.RuntimeDeps) *biz.RuntimeDeps {
 		deps.Accounts = rtenv.NewAccountBook(map[string]*config.AccountConfig{"default": {}})
 	}
 	if deps.Symbols == nil {
-		deps.Symbols = orm.NewCatalog()
+		deps.Symbols = ormCatalog.NewCatalog()
 	}
 	if deps.Markets.Len() == 0 {
 		deps.Markets = exgmarket.MarketsOf(exgvenue.AsBanExchange(&banexg.Exchange{}))
@@ -249,7 +250,7 @@ func TestExplicitPairRefreshRequiresOwnedOrderState(t *testing.T) {
 }
 
 func TestLiveShellRuntimeDepsRetainOneSymbolState(t *testing.T) {
-	symbols := orm.NewCatalog()
+	symbols := ormCatalog.NewCatalog()
 	catalog := datasource.NewDataSourceCatalog()
 	callbacks := runtimeDepsCallbackTracker{}
 	trader := newLiveShellForTest(&biz.RuntimeDeps{

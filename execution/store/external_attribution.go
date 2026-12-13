@@ -11,7 +11,6 @@ import (
 	"github.com/banbox/banbot/execution/ledger"
 )
 
-
 // ExternalAttribution explicitly assigns the complete quarantined instrument
 // book, including its historical economics, to one previously unused lot.
 type ExternalAttribution struct {
@@ -22,7 +21,6 @@ type ExternalAttribution struct {
 	ExpectedSignedSteps int64
 	AtMS                int64
 }
-
 
 // AttributeExternal changes attribution only. A separate authoritative
 // reconciliation is still required before account risk can be unfrozen.

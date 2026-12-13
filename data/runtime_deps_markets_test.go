@@ -11,6 +11,7 @@ import (
 	exgmarket "github.com/banbox/banbot/exg/market"
 	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/orm"
+	ormCatalog "github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banexg"
 )
 
@@ -36,8 +37,8 @@ func testVenue(id, marketType string) *marketTestVenue {
 }
 
 // testMarketCatalog returns a catalog that holds the instruments and is bound to the markets.
-func testMarketCatalog(markets *exgmarket.Markets, instruments ...*orm.Instrument) *orm.Catalog {
-	symbols := orm.NewCatalog()
+func testMarketCatalog(markets *exgmarket.Markets, instruments ...*orm.Instrument) *ormCatalog.Catalog {
+	symbols := ormCatalog.NewCatalog()
 	if len(instruments) > 0 {
 		if err := symbols.SetInstruments(instruments); err != nil {
 			panic(err)
@@ -50,7 +51,7 @@ func testMarketCatalog(markets *exgmarket.Markets, instruments ...*orm.Instrumen
 type twoMarketFixture struct {
 	alpha, beta                *marketTestVenue
 	markets                    *exgmarket.Markets
-	symbols                    *orm.Catalog
+	symbols                    *ormCatalog.Catalog
 	deps                       *RuntimeDeps
 	alphaIns, betaIns, outside *orm.Instrument
 }
@@ -157,7 +158,7 @@ func TestRuntimeDepsIsReference(t *testing.T) {
 	}
 	// a runtime without markets has no reference instruments
 	bare := &RuntimeDeps{
-		Env: &rtenv.Env{Symbols: orm.NewCatalogForVenue("alpha")},
+		Env: &rtenv.Env{Symbols: ormCatalog.NewCatalogForVenue("alpha")},
 	}
 	if bare.IsReference(f.outside) {
 		t.Fatal("a runtime without markets reported reference data")

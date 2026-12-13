@@ -17,11 +17,9 @@ import (
 	"github.com/banbox/banbot/execution/store"
 )
 
-
 const paperJournalStrategy ledger.StrategyID = "execution-paper-venue"
 
 const paperJournalHeadName = "journal-v1"
-
 
 type paperJournalConfig struct {
 	Cash, Fee, Slippage dnum.Dec
@@ -71,18 +69,17 @@ type paperOperation struct {
 	Quote  *paperQuoteOperation  `json:",omitempty"`
 	// Quotes is a batch of non-filling quotes (latest per instrument, sorted by
 	// instrument id) journaled as one operation of kind "quotes".
-	Quotes   []paperQuoteOperation `json:",omitempty"`
-	Cancel   string                `json:",omitempty"`
-	Cash     *dnum.Dec             `json:",omitempty"`
-	Option   *store.OptionExpiry         `json:",omitempty"`
-	Terminal *store.TerminalSettlement   `json:",omitempty"`
+	Quotes   []paperQuoteOperation     `json:",omitempty"`
+	Cancel   string                    `json:",omitempty"`
+	Cash     *dnum.Dec                 `json:",omitempty"`
+	Option   *store.OptionExpiry       `json:",omitempty"`
+	Terminal *store.TerminalSettlement `json:",omitempty"`
 	// Liquidity is a fill-size cap (SetLiquidity); Event a ledger event applied to the venue (ApplyBookEvent).
 	Liquidity *paperLiquidityOperation `json:",omitempty"`
-	Event     *ledger.BookEvent               `json:",omitempty"`
+	Event     *ledger.BookEvent        `json:",omitempty"`
 	Orders    []string
 	Proof     [32]byte
 }
-
 
 // NewDurablePaperAdapter opts into a venue journal in the account's own SQLite
 // transaction domain. BindStore must complete before the venue can be used.
@@ -96,11 +93,9 @@ func NewDurablePaperAdapter(cash, fee, slip dnum.Dec, model PaperFillModel) (*Pa
 	return adapter, nil
 }
 
-
 func paperJournalOperationName(sequence int64) string {
 	return fmt.Sprintf("operation:%020d", sequence)
 }
-
 
 func (a *PaperAdapter) durableReadyLocked() error {
 	if a.journal == nil {
@@ -114,7 +109,6 @@ func (a *PaperAdapter) durableReadyLocked() error {
 	}
 	return nil
 }
-
 
 func (a *PaperAdapter) bindJournalLocked(store *store.Store) error {
 	if store == nil || store.Memory != nil {
@@ -185,7 +179,6 @@ func (a *PaperAdapter) bindJournalLocked(store *store.Store) error {
 	a.journal.store = store
 	return nil
 }
-
 
 func (a *PaperAdapter) replayPaperOperationLocked(ctx context.Context, operation paperOperation) error {
 	switch operation.Kind {
@@ -278,7 +271,6 @@ func (a *PaperAdapter) replayPaperOperationLocked(ctx context.Context, operation
 	}
 }
 
-
 func (a *PaperAdapter) touchedPaperOrders(operation paperOperation) []string {
 	var ids []string
 	switch operation.Kind {
@@ -307,7 +299,6 @@ func (a *PaperAdapter) touchedPaperOrders(operation paperOperation) []string {
 	return ids
 }
 
-
 // The proof covers financial state and touched receipts, not a full historical
 // snapshot written after success. Old orders remain in the append-only journal.
 func (a *PaperAdapter) paperProofLocked(ids []string) ([32]byte, error) {
@@ -333,11 +324,11 @@ func (a *PaperAdapter) paperProofLocked(ids []string) ([32]byte, error) {
 		OrderCount, ClientCount             int
 		// state of rule-bound instruments; absent for a venue that never held one
 		Detail    map[string]ledger.Position   `json:",omitempty"`
-		Days      map[string]int32      `json:",omitempty"`
+		Days      map[string]int32             `json:",omitempty"`
 		Recv      map[string]ledger.Receivable `json:",omitempty"`
-		Liquidity map[string]int64      `json:",omitempty"`
-		CashFx    map[string]dnum.Dec   `json:",omitempty"`
-		Events    int                   `json:",omitempty"`
+		Liquidity map[string]int64             `json:",omitempty"`
+		CashFx    map[string]dnum.Dec          `json:",omitempty"`
+		Events    int                          `json:",omitempty"`
 	}{Detail: a.detail, Days: a.days, Recv: a.recv, Liquidity: a.liquidity, CashFx: a.cashFx, Events: len(a.events), Cash: a.cash, Fills: a.fills, LastFill: a.lastFill, LastSourceAt: a.lastSourceAt, Positions: map[string]position{}, Totals: map[ledger.StrategyID]totals{}, Quotes: a.quotes, Orders: map[string]*archivedPaperOrder{}, OptionExpiries: a.optionExpiries, TerminalSettlements: a.terminalSettlements, OrderCount: len(a.orders), ClientCount: len(a.clients)}
 	for id, p := range a.positions {
 		proof.Positions[id] = position{p.steps, p.costBasis, p.instrument}
@@ -355,7 +346,6 @@ func (a *PaperAdapter) paperProofLocked(ids []string) ([32]byte, error) {
 	body, err := json.Marshal(proof)
 	return sha256.Sum256(body), err
 }
-
 
 type paperUndo struct {
 	cash                                dnum.Dec
@@ -377,7 +367,6 @@ type paperUndo struct {
 	cashFx                              map[string]dnum.Dec
 	events                              map[string]string
 }
-
 
 func (a *PaperAdapter) paperUndoLocked(operation paperOperation) paperUndo {
 	undo := paperUndo{cash: a.cash, fills: a.fills, lastFill: a.lastFill, lastSource: a.lastSourceAt, positions: clonePaperMap(a.positions), totals: clonePaperMap(a.totals), quotes: clonePaperMap(a.quotes), orders: map[string]*paperOrder{}, pending: clonePaperMap(a.pending), optionExpiries: clonePaperMap(a.optionExpiries), terminalSettlements: clonePaperMap(a.terminalSettlements),
@@ -432,7 +421,6 @@ func (u paperUndo) restore(a *PaperAdapter) {
 	}
 }
 
-
 // mutatePaperLocked owns the outer transaction, including any account posting
 // made by funding or settlement callbacks. Receipt publication follows commit.
 func (a *PaperAdapter) mutatePaperLocked(ctx context.Context, operation paperOperation, mutate func(context.Context) error) error {
@@ -452,7 +440,6 @@ func (a *PaperAdapter) mutatePaperLocked(ctx context.Context, operation paperOpe
 	}
 	return a.commitPaperLocked(ctx, operation, mutate)
 }
-
 
 // flushDeferredQuotesLocked journals the deferred quotes as one "quotes"
 // operation. Memory already holds them, so the mutate step is a no-op and the
@@ -480,7 +467,6 @@ func (a *PaperAdapter) flushDeferredQuotesLocked(ctx context.Context) error {
 	}
 	return err
 }
-
 
 func (a *PaperAdapter) commitPaperLocked(ctx context.Context, operation paperOperation, mutate func(context.Context) error) error {
 	if a.journal.head.Sequence == math.MaxInt64 {

@@ -4,19 +4,23 @@ import (
 	"slices"
 	"sort"
 
-	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/backtest"
+	fcore "github.com/banbox/banbot/factor/core"
+	finput "github.com/banbox/banbot/factor/input"
+	finputs "github.com/banbox/banbot/factor/inputs"
+	fportfolio "github.com/banbox/banbot/factor/portfolio"
+	fstore "github.com/banbox/banbot/factor/store"
 	"github.com/banbox/banbot/orm"
 )
 
-func (c Config) EffectiveRollingUniverse() *factor.RollingUniverseConfig {
+func (c Config) EffectiveRollingUniverse() *finputs.RollingUniverseConfig {
 	if c.RollingUniverse != nil {
 		return c.RollingUniverse
 	}
 	return c.Manifest.Portfolio.Universe
 }
 
-func newRunnerRollingUniverse(c Config, plan *factor.Plan) (*factor.RollingUniverseSelector, error) {
+func newRunnerRollingUniverse(c Config, plan *fcore.Plan) (*finputs.RollingUniverseSelector, error) {
 	raw := c.EffectiveRollingUniverse()
 	if raw == nil || !raw.Enabled() {
 		return nil, nil
@@ -32,7 +36,7 @@ func newRunnerRollingUniverse(c Config, plan *factor.Plan) (*factor.RollingUnive
 	if volSource == "" && len(inputs) > 0 {
 		volSource, volTF = inputs[0].Source, inputs[0].TimeFrame
 	}
-	selector, err := factor.NewRollingUniverseSelector(*raw, c.Snapshot.Universe, c.Snapshot.SIDMap, c.DecisionInterval, volSource, volTF)
+	selector, err := finputs.NewRollingUniverseSelector(*raw, c.Snapshot.Universe, c.Snapshot.SIDMap, c.DecisionInterval, volSource, volTF)
 	if err != nil {
 		return nil, err
 	}
@@ -42,11 +46,11 @@ func newRunnerRollingUniverse(c Config, plan *factor.Plan) (*factor.RollingUnive
 	return selector, nil
 }
 
-func seedArchiveRollingUniverse(c Config, chunk Chunk, rolling *factor.RollingUniverseSelector) error {
+func seedArchiveRollingUniverse(c Config, chunk finput.Chunk, rolling *finputs.RollingUniverseSelector) error {
 	if rolling == nil || c.HistoricalInput != nil || chunk.Path == "" {
 		return nil
 	}
-	store, err := factor.OpenVersionStore(chunk.Path, c.MaxRecords)
+	store, err := fstore.OpenVersionStore(chunk.Path, c.MaxRecords)
 	if err != nil {
 		return err
 	}
@@ -54,7 +58,7 @@ func seedArchiveRollingUniverse(c Config, chunk Chunk, rolling *factor.RollingUn
 	if err != nil {
 		return err
 	}
-	var pre []factor.VersionRecord
+	var pre []fstore.VersionRecord
 	cutoff := chunk.From + c.DecisionDelayMS
 	for _, r := range rows {
 		if r.EventTime > 0 && r.EventTime < chunk.From && r.AvailableAt <= cutoff && (c.Snapshot.ReplayTime == 0 || r.IngestedAt <= cutoff) {
@@ -64,14 +68,14 @@ func seedArchiveRollingUniverse(c Config, chunk Chunk, rolling *factor.RollingUn
 	if len(pre) == 0 {
 		return nil
 	}
-	sortHistoricalRecords(pre)
+	finput.SortHistoricalRecords(pre)
 	rolling.Observe(pre, chunk.From, cutoff, c.Snapshot.ReplayTime)
 	return nil
 }
 
 // rollingAliveSIDs returns the candidate SIDs whose required plan inputs are present,
 // closed and within declared age at (grid, now, replay).
-func rollingAliveSIDs(plan *factor.Plan, candidates []int32, visible []factor.VersionRecord, grid, now, replay int64) map[int32]bool {
+func rollingAliveSIDs(plan *fcore.Plan, candidates []int32, visible []fstore.VersionRecord, grid, now, replay int64) map[int32]bool {
 	inputs := plan.Inputs()
 	if len(inputs) == 0 {
 		alive := make(map[int32]bool, len(candidates))
@@ -84,7 +88,7 @@ func rollingAliveSIDs(plan *factor.Plan, candidates []int32, visible []factor.Ve
 	for _, sid := range candidates {
 		candSet[sid] = true
 	}
-	latest := make(map[factor.StreamKey]factor.VersionRecord, len(visible))
+	latest := make(map[fcore.StreamKey]fstore.VersionRecord, len(visible))
 	for _, row := range visible {
 		if !candSet[row.Series.Sid] {
 			continue
@@ -92,7 +96,7 @@ func rollingAliveSIDs(plan *factor.Plan, candidates []int32, visible []factor.Ve
 		if row.EventTime > grid || row.AvailableAt > now || (replay != 0 && row.IngestedAt > replay) {
 			continue
 		}
-		key := factor.StreamKey{SID: row.Series.Sid, Source: row.Series.Source, TimeFrame: row.Series.TimeFrame}
+		key := fcore.StreamKey{SID: row.Series.Sid, Source: row.Series.Source, TimeFrame: row.Series.TimeFrame}
 		prev, ok := latest[key]
 		if !ok || row.EventTime > prev.EventTime || (row.EventTime == prev.EventTime && row.Revision > prev.Revision) {
 			latest[key] = row
@@ -102,7 +106,7 @@ func rollingAliveSIDs(plan *factor.Plan, candidates []int32, visible []factor.Ve
 	for _, sid := range candidates {
 		okAll := true
 		for _, in := range inputs {
-			row, ok := latest[factor.StreamKey{SID: sid, Source: in.Source, TimeFrame: in.TimeFrame}]
+			row, ok := latest[fcore.StreamKey{SID: sid, Source: in.Source, TimeFrame: in.TimeFrame}]
 			if !ok {
 				okAll = false
 				break
@@ -126,7 +130,7 @@ func rollingAliveSIDs(plan *factor.Plan, candidates []int32, visible []factor.Ve
 
 // rollingDeadHeldSIDs identifies instruments that are outside the current Investable set,
 // lack visible data at the current grid (delisted/halted), and still carry open book/target state.
-func rollingDeadHeldSIDs(book *backtest.Book, pending, executed *factor.TargetPortfolio, policy *policyRun, investable []int32, alive map[int32]bool) []int32 {
+func rollingDeadHeldSIDs(book *backtest.Book, pending, executed *fportfolio.TargetPortfolio, policy *policyRun, investable []int32, alive map[int32]bool) []int32 {
 	if book == nil {
 		return nil
 	}
@@ -177,7 +181,7 @@ func rollingDeadHeldSIDs(book *backtest.Book, pending, executed *factor.TargetPo
 
 // ensureRollingGracefulExit ensures non-policy portfolios cleanly liquidate any held instrument
 // that rotated out of Universe.Investable, even under Patch mode or when selection returned nil.
-func ensureRollingGracefulExit(p *factor.TargetPortfolio, executed *factor.TargetPortfolio, book *backtest.Book, universe factor.Universe, spec factor.PortfolioSpec) (*factor.TargetPortfolio, []factor.Diagnostic, error) {
+func ensureRollingGracefulExit(p *fportfolio.TargetPortfolio, executed *fportfolio.TargetPortfolio, book *backtest.Book, universe fcore.Universe, spec fportfolio.PortfolioSpec) (*fportfolio.TargetPortfolio, []fportfolio.Diagnostic, error) {
 	inv := make(map[int32]bool, len(universe.Investable))
 	for _, sid := range universe.Investable {
 		inv[sid] = true
@@ -202,7 +206,7 @@ func ensureRollingGracefulExit(p *factor.TargetPortfolio, executed *factor.Targe
 	}
 	if p != nil {
 		ps := p.Spec()
-		if ps.Mode == factor.Full {
+		if ps.Mode == fportfolio.Full {
 			// Full mode EffectiveTargets already zeroes every omitted previous holding.
 			// If book held a position not in executed, include an explicit 0 only when needed.
 			if executed != nil {
@@ -232,12 +236,12 @@ func ensureRollingGracefulExit(p *factor.TargetPortfolio, executed *factor.Targe
 		if !changed {
 			return p, nil, nil
 		}
-		next, err := factor.NewTargetPortfolio(ps, targets)
-		return next, []factor.Diagnostic{{Code: "rolling-universe-exit", Detail: "zeroed holdings removed from rolling investable universe"}}, err
+		next, err := fportfolio.NewTargetPortfolio(ps, targets)
+		return next, []fportfolio.Diagnostic{{Code: "rolling-universe-exit", Detail: "zeroed holdings removed from rolling investable universe"}}, err
 	}
 	// p == nil (e.g. insufficient-scores or constant-scores): preserve still-investable targets while zeroing dropped ones.
 	targets := map[int32]float64{}
-	if spec.Mode == factor.Patch {
+	if spec.Mode == fportfolio.Patch {
 		for sid := range heldDropped {
 			targets[sid] = 0
 		}
@@ -254,11 +258,11 @@ func ensureRollingGracefulExit(p *factor.TargetPortfolio, executed *factor.Targe
 			targets[sid] = 0
 		}
 	}
-	next, err := factor.NewTargetPortfolio(spec, targets)
+	next, err := fportfolio.NewTargetPortfolio(spec, targets)
 	if err != nil {
 		return nil, nil, err
 	}
-	return next, []factor.Diagnostic{{Code: "rolling-universe-exit", Detail: "liquidating holdings removed from rolling investable universe"}}, nil
+	return next, []fportfolio.Diagnostic{{Code: "rolling-universe-exit", Detail: "liquidating holdings removed from rolling investable universe"}}, nil
 }
 
 func sameSIDSlice(a, b []int32) bool {

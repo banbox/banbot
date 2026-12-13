@@ -18,7 +18,7 @@ biz 包族提供业务逻辑层，依赖只向下（由 `internal/archtest` 强�
 
 当前交易器通过 `biz.RuntimeDeps` 接收一个 Runtime 的核心状态、时钟、市场、策略、订单、钱包、配置、存储与交易所依赖；`NewTrader` 不会回退查找缺失状态。订单处理和钱包等可变业务状态因此归属创建它们的任务。
 
-订单管理器、钱包和交易器只能通过 `RuntimeDeps` 构造，没有未绑定任务的模式。依赖的取用约定：市场为 `deps.Markets`（品种所在市场 `deps.Symbols.MarketOf(ins)`，其行情场所 `DataExchange()`、下单场所 `TradeExchange()`，后者在市场没有 broker 时返回错误；账户的场所 `deps.Markets.AccountExchange(account)`），市场身份为 `deps.Core.Markets`（`[]core.MarketRef`），品种为 `deps.Symbols`（`*orm.Catalog`，按 sid 标识品种），价格为 `deps.Market.Prices`，订单为 `deps.Orders`，策略为 `deps.Strategies`，配置为 `deps.Config` 快照，时钟为 `deps.Clock`。
+订单管理器、钱包和交易器只能通过 `RuntimeDeps` 构造，没有未绑定任务的模式。依赖的取用约定：市场为 `deps.Markets`（品种所在市场 `deps.Symbols.MarketOf(ins)`，其行情场所 `DataExchange()`、下单场所 `TradeExchange()`，后者在市场没有 broker 时返回错误；账户的场所 `deps.Markets.AccountExchange(account)`），市场身份为 `deps.Core.Markets`（`[]core.MarketRef`），品种为 `deps.Symbols`（`*catalog.Catalog`，按 sid 标识品种），价格为 `deps.Market.Prices`，订单为 `deps.Orders`，策略为 `deps.Strategies`，配置为 `deps.Config` 快照，时钟为 `deps.Clock`。
 
 ## 主要结构体
 
@@ -99,11 +99,11 @@ biz 包族提供业务逻辑层，依赖只向下（由 `internal/archtest` 强�
 - 用于实时监控订单状态变化
 
 ### AddBatchJob
-`AddBatchJob(deps *RuntimeDeps, state *strat.BatchState, account, tf string, job *strat.StratJob, infoEnv *ta.BarEnv)` 添加批量任务。
+`AddBatchJob(deps *RuntimeDeps, state *engine.BatchState, account, tf string, job *strat.StratJob, infoEnv *ta.BarEnv)` 添加批量任务。
 
 参数：
 - `deps`: *RuntimeDeps - 所属任务依赖
-- `state`: *strat.BatchState - 所属任务的批量队列
+- `state`: *engine.BatchState - 所属任务的批量队列
 - `account`: string - 账户名
 - `tf`: string - 时间周期
 - `job`: *strat.StratJob - 策略任务
@@ -111,7 +111,7 @@ biz 包族提供业务逻辑层，依赖只向下（由 `internal/archtest` 强�
 
 ### TryFireBatches
 
-`TryFireBatches(deps *RuntimeDeps, state *strat.BatchState, currMS int64, isWarmUp bool) int`
+`TryFireBatches(deps *RuntimeDeps, state *engine.BatchState, currMS int64, isWarmUp bool) int`
 尝试触发批量任务。
 
 参数：

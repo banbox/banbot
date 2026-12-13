@@ -18,7 +18,7 @@ Offline tools live in `tools/dataio`, the gRPC feature server in `data/feaserver
 
 Current traders receive one Runtime's core state, clock, market, strategies, orders, wallets, configuration, storage, and exchange dependencies through `biz.RuntimeDeps`; `NewTrader` never falls back to dynamically finding missing state. Mutable business state such as order processing and wallets therefore belongs to the task that created it.
 
-Order managers, wallets and traders are constructed only from `RuntimeDeps`; there is no mode unbound from a task. How dependencies are reached: markets are `deps.Markets` (an instrument's market is `deps.Symbols.MarketOf(ins)`, with its data venue `DataExchange()` and trading venue `TradeExchange()`, the latter returning an error when the market has no broker; an account's venue is `deps.Markets.AccountExchange(account)`), market identities are `deps.Core.Markets` (`[]core.MarketRef`), symbols are `deps.Symbols` (`*orm.Catalog`, instruments identified by sid), prices are `deps.Market.Prices`, orders are `deps.Orders`, strategies are `deps.Strategies`, configuration is the `deps.Config` snapshot and the clock is `deps.Clock`.
+Order managers, wallets and traders are constructed only from `RuntimeDeps`; there is no mode unbound from a task. How dependencies are reached: markets are `deps.Markets` (an instrument's market is `deps.Symbols.MarketOf(ins)`, with its data venue `DataExchange()` and trading venue `TradeExchange()`, the latter returning an error when the market has no broker; an account's venue is `deps.Markets.AccountExchange(account)`), market identities are `deps.Core.Markets` (`[]core.MarketRef`), symbols are `deps.Symbols` (`*catalog.Catalog`, instruments identified by sid), prices are `deps.Market.Prices`, orders are `deps.Orders`, strategies are `deps.Strategies`, configuration is the `deps.Config` snapshot and the clock is `deps.Clock`.
 
 ## Main Structures
 
@@ -99,11 +99,11 @@ Implementation Details:
 - Used for real-time order status monitoring
 
 ### AddBatchJob
-`AddBatchJob(deps *RuntimeDeps, state *strat.BatchState, account, tf string, job *strat.StratJob, infoEnv *ta.BarEnv)` adds a batch job.
+`AddBatchJob(deps *RuntimeDeps, state *engine.BatchState, account, tf string, job *strat.StratJob, infoEnv *ta.BarEnv)` adds a batch job.
 
 Parameters:
 - `deps`: *RuntimeDeps - Dependencies of the owning task
-- `state`: *strat.BatchState - Batch queue of the owning task
+- `state`: *engine.BatchState - Batch queue of the owning task
 - `account`: string - Account name
 - `tf`: string - Time frame
 - `job`: *strat.StratJob - Strategy job
@@ -111,7 +111,7 @@ Parameters:
 
 ### TryFireBatches
 
-`TryFireBatches(deps *RuntimeDeps, state *strat.BatchState, currMS int64, isWarmUp bool) int`
+`TryFireBatches(deps *RuntimeDeps, state *engine.BatchState, currMS int64, isWarmUp bool) int`
 Try to trigger batch jobs.
 
 Parameters:

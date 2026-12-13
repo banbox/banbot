@@ -6,7 +6,6 @@ import (
 	"testing"
 )
 
-
 // Both Ledger implementations follow the same rules: the same script gives the same state up to the decimal
 // rounding of BookLedger (quantities in 1e-8 steps, amounts at 8 decimals).
 func runLedgerScript(t *testing.T, l Ledger, seed int64, apr float64, spot int32) LedgerState {
@@ -54,7 +53,6 @@ func runLedgerScript(t *testing.T, l Ledger, seed int64, apr float64, spot int32
 	return l.State()
 }
 
-
 func TestLedgerImplementationsAgree(t *testing.T) {
 	for _, apr := range []float64{0, 12} {
 		for seed := int64(1); seed <= 6; seed++ {
@@ -93,7 +91,6 @@ func TestLedgerImplementationsAgree(t *testing.T) {
 	}
 }
 
-
 func TestLedgerLiquidateWritesOff(t *testing.T) {
 	for _, mk := range []func() Ledger{
 		func() Ledger { l, _ := NewSleeve(1000); return l },
@@ -119,7 +116,6 @@ func TestLedgerLiquidateWritesOff(t *testing.T) {
 		}
 	}
 }
-
 
 func TestLedgerRules(t *testing.T) {
 	if dt, ok := FundingAccrualMS(10, 100, 50, true); !ok || dt != 50 {

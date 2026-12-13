@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/banbox/banbot/strat/engine"
+
 	"github.com/banbox/banbot/biz"
 	accountpkg "github.com/banbox/banbot/biz/account"
 	"github.com/banbox/banbot/btime"
@@ -16,7 +18,9 @@ import (
 	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
+	ormCatalog "github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/ormo"
+	ormStorage "github.com/banbox/banbot/orm/storage"
 	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/series"
 	"github.com/banbox/banbot/strat"
@@ -44,10 +48,10 @@ func completeTraderDepsForTest(overrides *biz.RuntimeDeps) *biz.RuntimeDeps {
 		overrides.Market = marketstate.NewMarketState()
 	}
 	if overrides.Batch == nil {
-		overrides.Batch = strat.NewBatchState()
+		overrides.Batch = engine.NewBatchState()
 	}
 	if overrides.Strategies == nil {
-		overrides.Strategies = strat.NewState()
+		overrides.Strategies = engine.NewState()
 	}
 	if overrides.Orders == nil {
 		overrides.Orders = ormo.NewOrderState()
@@ -65,7 +69,7 @@ func completeTraderDepsForTest(overrides *biz.RuntimeDeps) *biz.RuntimeDeps {
 		overrides.Accounts = rtenv.NewAccountBook(map[string]*config.AccountConfig{"default": {}})
 	}
 	if overrides.Symbols == nil {
-		overrides.Symbols = orm.NewCatalog()
+		overrides.Symbols = ormCatalog.NewCatalog()
 	}
 	if overrides.DefaultAccount == "" {
 		overrides.DefaultAccount = "default"
@@ -131,9 +135,9 @@ func TestRuntimeDepsDataProjectionRetainsAllDataDependencies(t *testing.T) {
 	clock := btime.NewClockState(false, nil)
 	snapshot := config.NewSpec(&config.Config{})
 	market := marketstate.NewMarketState()
-	symbols := orm.NewCatalog()
-	storage := &orm.Storage{}
-	strategies := strat.NewState()
+	symbols := ormCatalog.NewCatalog()
+	storage := &ormStorage.Storage{}
+	strategies := engine.NewState()
 	catalog := datasource.NewDataSourceCatalog()
 	dump := &orm.DumpSink{}
 	callbacks := runtimeDepsCallbackStub{}
@@ -183,7 +187,7 @@ func structFieldNames(typ reflect.Type) []string {
 }
 
 func TestBindRuntimeDepsDoesNotLeaveStrategyHalfBound(t *testing.T) {
-	strategies := strat.NewState()
+	strategies := engine.NewState()
 	orders := ormo.NewOrderState()
 	first := completeTraderDepsForTest(&biz.RuntimeDeps{
 		Env: &rtenv.Env{},
@@ -282,7 +286,7 @@ func TestNewTraderWithRuntimeDepsOwnsAccountsForWalletUpdates(t *testing.T) {
 }
 
 func TestRefreshPairsWithRuntimeDepsRejectsIncompleteDeps(t *testing.T) {
-	symbols := orm.NewCatalogForVenue("runtime")
+	symbols := ormCatalog.NewCatalogForVenue("runtime")
 	state, stateErr := core.NewState(nil)
 	if stateErr != nil {
 		t.Fatal(stateErr)
@@ -311,11 +315,11 @@ func TestRefreshPairsWithRuntimeDepsRejectsIncompleteDeps(t *testing.T) {
 func TestNewTraderWithRuntimeDepsToleratesNonComparableBoundExchange(t *testing.T) {
 	exchange := nonComparableRuntimeExchange{values: []string{"runtime"}}
 	deps := &biz.RuntimeDeps{
-		Env: &rtenv.Env{Core: &core.State{}, Clock: btime.NewClockState(false, nil), Config: config.NewSpec(&config.Config{Accounts: map[string]*config.AccountConfig{"default": {}}}), Symbols: orm.NewCatalog(), Markets: exgmarket.MarketsOf(exchange)},
+		Env: &rtenv.Env{Core: &core.State{}, Clock: btime.NewClockState(false, nil), Config: config.NewSpec(&config.Config{Accounts: map[string]*config.AccountConfig{"default": {}}}), Symbols: ormCatalog.NewCatalog(), Markets: exgmarket.MarketsOf(exchange)},
 
 		Market:     marketstate.NewMarketState(),
-		Batch:      strat.NewBatchState(),
-		Strategies: strat.NewState(),
+		Batch:      engine.NewBatchState(),
+		Strategies: engine.NewState(),
 		Orders:     ormo.NewOrderState(),
 		Trading:    biz.NewTradingState(),
 
@@ -334,14 +338,14 @@ func TestNewTraderWithRuntimeDepsToleratesNonComparableBoundExchange(t *testing.
 }
 
 func TestBindRuntimeDepsClaimsSharedStateOnce(t *testing.T) {
-	strategies := strat.NewState()
+	strategies := engine.NewState()
 	orders := ormo.NewOrderState()
 	makeDeps := func(exchange banexg.BanExchange) *biz.RuntimeDeps {
 		return &biz.RuntimeDeps{
-			Env: &rtenv.Env{Core: &core.State{}, Clock: btime.NewClockState(false, nil), Config: config.NewSpec(&config.Config{Accounts: map[string]*config.AccountConfig{"default": {}}}), Symbols: orm.NewCatalog(), Markets: exgmarket.MarketsOf(exchange)},
+			Env: &rtenv.Env{Core: &core.State{}, Clock: btime.NewClockState(false, nil), Config: config.NewSpec(&config.Config{Accounts: map[string]*config.AccountConfig{"default": {}}}), Symbols: ormCatalog.NewCatalog(), Markets: exgmarket.MarketsOf(exchange)},
 
 			Market:     marketstate.NewMarketState(),
-			Batch:      strat.NewBatchState(),
+			Batch:      engine.NewBatchState(),
 			Strategies: strategies,
 			Orders:     orders,
 			Trading:    biz.NewTradingState(),
@@ -374,7 +378,7 @@ func TestTraderWithoutStrategyStateDispatchesNoJobs(t *testing.T) {
 	testAccounts = map[string]*config.AccountConfig{config.DefAcc: {}}
 	t.Cleanup(func() { testAccounts = oldAccounts })
 	called := 0
-	other := strat.NewState()
+	other := engine.NewState()
 	other.SetInfoJobMap(config.DefAcc, series.DataSubKey("macro", 1, "1d"), &strat.StratJob{
 		Strat: &strat.TradeStrat{
 			Handlers: strat.Handlers{

@@ -9,8 +9,8 @@ import (
 
 	datalive "github.com/banbox/banbot/data/live"
 	datasource "github.com/banbox/banbot/data/source"
-	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/runner"
+	fstore "github.com/banbox/banbot/factor/store"
 	"github.com/banbox/banbot/orm"
 )
 
@@ -81,7 +81,7 @@ func TestFactorLiveSideHistoryWarmsBeforeFirstAdmission(t *testing.T) {
 	const hour int64 = 3600000
 	f.rt.Clock.SetTimeMS(24*hour + 2)
 	targets := &closedGridSink{}
-	engine, err := runner.NewLive(c, targets, f.rt.Clock.TimeMS, nil)
+	engine, err := runner.NewLive(context.Background(), c, targets, f.rt.Clock.TimeMS, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,7 +94,7 @@ func TestFactorLiveSideHistoryWarmsBeforeFirstAdmission(t *testing.T) {
 		}
 	}
 	warmups := 0
-	mapper := func(s *orm.DataSeries, received int64) (factor.VersionRecord, error) {
+	mapper := func(s *orm.DataSeries, received int64) (fstore.VersionRecord, error) {
 		if s.IsWarmUp {
 			warmups++
 			if s.Values["custom_int"] != int64(9007199254740993) {
@@ -104,7 +104,7 @@ func TestFactorLiveSideHistoryWarmsBeforeFirstAdmission(t *testing.T) {
 				t.Fatal("warmup NULL lost")
 			}
 		}
-		return factor.VersionRecord{Series: *s, EventTime: s.EndMS, AvailableAt: s.EndMS, IngestedAt: received, Revision: 1, SourceVersion: "v1"}, nil
+		return fstore.VersionRecord{Series: *s, EventTime: s.EndMS, AvailableAt: s.EndMS, IngestedAt: received, Revision: 1, SourceVersion: "v1"}, nil
 	}
 	failures, err := f.rt.SubscribeFactorLive(datalive.NewLiveSourceProvider(f.rt.Catalog), engine, c, mapper)
 	if err != nil {
@@ -162,7 +162,7 @@ func TestFactorLiveSideObservationCountCannotSubstituteForReadyGrids(t *testing.
 	}
 	f.rt.Clock.SetTimeMS(3*3600000 + 2)
 	targets := &closedGridSink{}
-	engine, err := runner.NewLive(c, targets, f.rt.Clock.TimeMS, nil)
+	engine, err := runner.NewLive(context.Background(), c, targets, f.rt.Clock.TimeMS, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -174,10 +174,10 @@ func TestFactorLiveSideObservationCountCannotSubstituteForReadyGrids(t *testing.
 			t.Fatal(err)
 		}
 	}
-	mapper := func(s *orm.DataSeries, received int64) (factor.VersionRecord, error) {
+	mapper := func(s *orm.DataSeries, received int64) (fstore.VersionRecord, error) {
 		// Every fetched source observation is complete and visible, but this
 		// publication mapping cannot complete the declared hourly grid.
-		return factor.VersionRecord{Series: *s, EventTime: s.EndMS + 1, AvailableAt: s.EndMS + 1, IngestedAt: received, Revision: 1, SourceVersion: "v1"}, nil
+		return fstore.VersionRecord{Series: *s, EventTime: s.EndMS + 1, AvailableAt: s.EndMS + 1, IngestedAt: received, Revision: 1, SourceVersion: "v1"}, nil
 	}
 	_, err = f.rt.SubscribeFactorLive(datalive.NewLiveSourceProvider(f.rt.Catalog), engine, c, mapper)
 	if err == nil || !strings.Contains(err.Error(), "startup history incomplete") {

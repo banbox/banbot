@@ -10,7 +10,6 @@ import (
 	"github.com/banbox/banbot/execution/store"
 )
 
-
 // The pure steps of a pending tick (advancePendingDefinitions): selection of the instruments with a current
 // quote, reduction-hold bookkeeping, the identity of an autonomous plan and the per-strategy updates. None of
 // them touches storage, the adapter or the clock.
@@ -29,7 +28,6 @@ func PendingQuoteIDs(definitions []ledger.PendingDefinition) []string {
 	return ids
 }
 
-
 // activePendingDefinitions returns the book entries whose instrument has a current quote, with their indices.
 func ActivePendingDefinitions(all []ledger.PendingDefinition, quotes map[string]ledger.VisibleQuote) ([]int, []ledger.PendingDefinition) {
 	indices := make([]int, 0, len(all))
@@ -43,14 +41,12 @@ func ActivePendingDefinitions(all []ledger.PendingDefinition, quotes map[string]
 	return indices, defs
 }
 
-
 // writeBackActive copies the revised active entries over their places in the full book.
 func WriteBackActive(all []ledger.PendingDefinition, indices []int, defs []ledger.PendingDefinition) {
 	for n, index := range indices {
 		all[index] = defs[n]
 	}
 }
-
 
 // valuationRequest is the request that makes account risk value every instrument with carried exposure.
 func ValuationRequest(definitions []ledger.PendingDefinition, quotes map[string]ledger.VisibleQuote, now, expires int64) ledger.CombinedRebalance {
@@ -64,7 +60,6 @@ func ValuationRequest(definitions []ledger.PendingDefinition, quotes map[string]
 	}
 	return valuation
 }
-
 
 // reductionHolds returns the hold counters of the lots and, for an autonomous tick, resets them in the book. A
 // reduction hold mark lives for one tick: it only orders a conflict in the tick right after the hold (a retry
@@ -82,7 +77,6 @@ func ReductionHolds(definitions []ledger.PendingDefinition, reset bool) map[LotR
 	}
 	return holds
 }
-
 
 // markHeldReductions applies the outcome of sequenceOpposite to the book: a held reduction counts one more hold,
 // an executed one is cleared. It reports whether a definition changed.
@@ -106,7 +100,6 @@ func MarkHeldReductions(definitions []ledger.PendingDefinition, holds map[LotRef
 	return marked
 }
 
-
 // pendingTickPlanID is the identity of the combined plan: a command plan keeps its own, an autonomous tick is
 // identified by its inputs, so a repeated tick over the same state is the same plan.
 func PendingTickPlanID(commandPlanID string, now, checkpoint int64, book json.RawMessage, requests []ledger.InstrumentRebalance, checkpoints []store.StrategyCheckpoint) (string, error) {
@@ -124,7 +117,6 @@ func PendingTickPlanID(commandPlanID string, now, checkpoint int64, book json.Ra
 	}
 	return fmt.Sprintf("pending-tick-%x", sha256.Sum256(identity)), nil
 }
-
 
 // strategyUpdates splits the instrument requests into one patch rebalance per strategy of the book; a strategy
 // without a target in a request does not take part in it.

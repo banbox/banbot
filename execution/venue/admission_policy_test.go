@@ -12,7 +12,6 @@ import (
 	"github.com/banbox/banbot/execution/store"
 )
 
-
 // tsCreate is a time-series create (it carries TimeSeriesMetadata) of one lot.
 // The limit is below the 100 quote, so the entry rests as an open pending lot.
 func admTSCreate(strategy ledger.StrategyID, lot string, orderID int64, createdMS int64, tf string) account.PendingCommand {
@@ -23,7 +22,6 @@ func admTSCreate(strategy ledger.StrategyID, lot string, orderID int64, createdM
 	return c
 }
 
-
 func requireAdmissionRejected(t *testing.T, err error) {
 	t.Helper()
 	code, ok := account.RejectionCode(err)
@@ -31,7 +29,6 @@ func requireAdmissionRejected(t *testing.T, err error) {
 		t.Fatalf("expected %s rejection, got %v", account.RejectAdmissionLimit, err)
 	}
 }
-
 
 func TestAdmissionMaxOpenOrdersAcrossStrategies(t *testing.T) {
 	for _, memory := range []bool{true, false} {
@@ -82,7 +79,6 @@ func TestAdmissionMaxOpenOrdersAcrossStrategies(t *testing.T) {
 	}
 }
 
-
 func TestAdmissionMaxSimulOpenRoundWindow(t *testing.T) {
 	b, _ := strategyService(t, true)
 	ctx := context.Background()
@@ -123,7 +119,6 @@ func TestAdmissionMaxSimulOpenRoundWindow(t *testing.T) {
 		}
 	}
 }
-
 
 func TestAdmissionConflictingRegistrationsKeepMostRestrictive(t *testing.T) {
 	b, _ := strategyService(t, true)
@@ -167,7 +162,6 @@ func TestAdmissionConflictingRegistrationsKeepMostRestrictive(t *testing.T) {
 		t.Fatal("invalid registrant accepted")
 	}
 }
-
 
 func TestAdmissionPolicyAndRoundSurviveRestart(t *testing.T) {
 	b, _ := strategyService(t, false)
@@ -215,7 +209,6 @@ func TestAdmissionPolicyAndRoundSurviveRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 }
-
 
 func TestAdmissionRPCRoundTripAndTypedRejection(t *testing.T) {
 	// The wire carries the new code like the other typed refusals.

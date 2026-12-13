@@ -1,10 +1,10 @@
 package strat
 
 import (
-	"context"
 	"math"
 
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/fin"
 	"github.com/banbox/banexg/log"
 	"go.uber.org/zap"
 )
@@ -29,8 +29,8 @@ type FinView struct {
 	names     []string       // the view's fields, in declaration order
 	nameIdx   map[string]int // name -> index into names
 	cols      []int          // names index -> column of tl, -1 when the timeline lacks the field
-	tl        *orm.FinTimeline
-	cur       orm.FinCursor
+	tl        *fin.FinTimeline
+	cur       fin.FinCursor
 	pubRow    int // timeline row published to the DataHub, -1 = none
 	fields    *DataFields
 }
@@ -39,7 +39,7 @@ type FinView struct {
 // subscriptions shares finNone and pays one nil-slice check per event.
 type jobFin struct {
 	views  []FinView
-	store  *finStore
+	store  *FinStore
 	gen    uint64
 	lastMS int64 // the time the views are positioned at; MaxInt64 until the first event
 }
@@ -68,11 +68,11 @@ func (s *StratJob) Fin(sub *DataSub) *FinView {
 	for pass := 0; pass < 2; pass++ {
 		source := sub.Source
 		if pass == 1 {
-			statement, period, ok := orm.ParseFinSource(sub.Source)
+			statement, period, ok := fin.ParseFinSource(sub.Source)
 			if !ok {
 				return nil
 			}
-			source = orm.FinSource(statement, period)
+			source = fin.FinSource(statement, period)
 		}
 		for i := range st.views {
 			if v := &st.views[i]; v.ins.ID == sid && v.source == source {
@@ -98,23 +98,20 @@ func (s *StratJob) bindFinSubs(subs []*DataSub, tMS int64) *jobFin {
 		return finNone
 	}
 	st := &jobFin{lastMS: math.MaxInt64}
-	if state := s.jobState(); state != nil {
-		st.store = &state.fin
+	if host := s.host(); host != nil {
+		st.store = host.FinStore()
 		fromMS := tMS
 		if fromMS <= 0 {
 			fromMS = s.NowMS()
 		}
-		var ctx context.Context
-		if state.Core != nil {
-			ctx = state.Core.Context()
-		}
-		if err := st.store.ensure(ctx, state, subs, fromMS, state.finRunEndMS(), false); err != nil {
-			if state.Core != nil && state.Core.IsBacktest() {
+		rtCore := s.effectiveCore()
+		if err := st.store.Ensure(s.jobContext(), s.rtSymbols(), subs, fromMS, host.FinRunEndMS(), false); err != nil {
+			if rtCore != nil && rtCore.IsBacktest() {
 				// a back-test that declared fundamentals must not run without them
 				panic(err)
 			}
-			log.Error("load fundamentals fail, retry on the next event", zap.String("strat", s.Strat.Name),
-				zap.String("err", err.Short()))
+			log.Error("load fundamentals fail, retry on the next event", zap.String("strategy", s.Strat.Name),
+				zap.String("error", err.Short()))
 			return finNone
 		}
 		st.gen = st.store.gen.Load()
@@ -134,7 +131,7 @@ func (s *StratJob) bindFinSubs(subs []*DataSub, tMS int64) *jobFin {
 		if dup {
 			continue
 		}
-		statement, period, _ := orm.ParseFinSource(sub.Source)
+		statement, period, _ := fin.ParseFinSource(sub.Source)
 		names := orm.MergeSeriesFields(finSubFields(statement, sub))
 		v := FinView{job: st, source: sub.Source, statement: statement, period: period, ins: sub.Ins,
 			names: names, nameIdx: make(map[string]int, len(names)), cols: make([]int, len(names)), pubRow: -1}
@@ -149,15 +146,7 @@ func (s *StratJob) bindFinSubs(subs []*DataSub, tMS int64) *jobFin {
 	return st
 }
 
-// finRunEndMS is the last time a back-test asks about (0 = unknown or live: no upper bound).
-func (s *State) finRunEndMS() int64 {
-	if s == nil || s.Core == nil || !s.Core.IsBacktest() || s.ConfigView() == nil || s.ConfigView().TimeRange == nil {
-		return 0
-	}
-	return s.ConfigView().TimeRange.EndMS
-}
-
-func (st *jobFin) lookup(v *FinView) *orm.FinTimeline {
+func (st *jobFin) lookup(v *FinView) *fin.FinTimeline {
 	if st.store != nil {
 		if tl := st.store.timeline(FinKey{Source: v.source, Sid: v.ins.ID}); tl != nil {
 			return tl
@@ -166,7 +155,7 @@ func (st *jobFin) lookup(v *FinView) *orm.FinTimeline {
 	return emptyFinTimeline(v.ins.ID, v.statement, v.period, v.names)
 }
 
-func (v *FinView) setTimeline(tl *orm.FinTimeline) {
+func (v *FinView) setTimeline(tl *fin.FinTimeline) {
 	v.tl = tl
 	v.cur = tl.Cursor()
 	for i, name := range v.names {
@@ -231,7 +220,7 @@ func (s *StratJob) advanceFin(tMS int64, warmUp bool) {
 func (v *FinView) publish(warmUp bool) {
 	pubMS := v.cur.PubMS()
 	v.pubRow = v.cur.Row()
-	v.fields.update(&orm.DataSeries{Source: v.source, Sid: v.ins.ID, TimeFrame: orm.FinTimeFrame, TimeMS: pubMS,
+	v.fields.update(&orm.DataSeries{Source: v.source, Sid: v.ins.ID, TimeFrame: fin.FinTimeFrame, TimeMS: pubMS,
 		EndMS: pubMS + 1, Closed: true, IsWarmUp: warmUp, Values: v.cur.Values(), Ins: v.ins}, pubMS+1)
 }
 
@@ -441,3 +430,6 @@ func (v *FinView) Instrument() *orm.Instrument {
 	}
 	return v.ins
 }
+
+// Timeline returns the fundamentals timeline the view reads, nil when none is loaded.
+func (v *FinView) Timeline() *fin.FinTimeline { return v.tl }

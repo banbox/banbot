@@ -7,34 +7,27 @@ import (
 	"github.com/banbox/banbot/execution/dnum"
 )
 
-
 type StrategyID string
 
 type VirtualLotID string
 
 type VirtualIntentID string
 
-
 type OrderSide string
-
 
 const (
 	Buy  OrderSide = "buy"
 	Sell OrderSide = "sell"
 )
 
-
 type IntentKind string
-
 
 const (
 	EntryIntent IntentKind = "entry"
 	ExitIntent  IntentKind = "exit"
 )
 
-
 type IntentState string
-
 
 const (
 	PendingCondition IntentState = "PendingCondition"
@@ -45,7 +38,6 @@ const (
 	Expired          IntentState = "Expired"
 	Canceled         IntentState = "Canceled"
 )
-
 
 // IntentConditions use trade side: buy limits require price <= limit and buy
 // stops require price >= stop; sell comparisons are reversed. TrailingPercent
@@ -60,7 +52,6 @@ type IntentConditions struct {
 	StopBars        int64
 	ExpiresAtMS     int64 // exclusive; zero means no timestamp expiry
 }
-
 
 // EligibleIntent is a local execution contract, serialized by its account
 // owner. Triggered/TrailingActive/TrailingAnchor are checkpointable trigger
@@ -83,7 +74,6 @@ type EligibleIntent struct {
 	TrailingAnchor dnum.Dec
 	VenueLimit     *OrderPolicy `json:",omitempty"` // submission permission; never changes internal matching
 }
-
 
 func (i *EligibleIntent) Validate() error {
 	if i == nil {
@@ -116,7 +106,6 @@ func (i *EligibleIntent) Validate() error {
 	}
 	return nil
 }
-
 
 // Evaluate consumes a visible execution price, never an OHLC future range.
 // Stop activation latches, but a stop-limit must still satisfy its limit on each
@@ -174,7 +163,6 @@ func (i *EligibleIntent) Evaluate(price dnum.Dec, nowMS, bar int64) (int64, erro
 	return i.QuantitySteps - i.FilledSteps - i.ReservedSteps, nil
 }
 
-
 func (i *EligibleIntent) Reserve(steps int64, price dnum.Dec, nowMS, bar int64) error {
 	available, err := i.Evaluate(price, nowMS, bar)
 	if err != nil {
@@ -190,7 +178,6 @@ func (i *EligibleIntent) Reserve(steps int64, price dnum.Dec, nowMS, bar int64) 
 	}
 	return nil
 }
-
 
 func (i *EligibleIntent) ApplyFill(steps int64) error {
 	if err := i.Validate(); err != nil {
@@ -209,7 +196,6 @@ func (i *EligibleIntent) ApplyFill(steps int64) error {
 	return nil
 }
 
-
 // Cancel ends only the local unfilled remainder, preserving all prior fills.
 func (i *EligibleIntent) Cancel() error {
 	if err := i.Validate(); err != nil {
@@ -222,7 +208,6 @@ func (i *EligibleIntent) Cancel() error {
 	return nil
 }
 
-
 type LotSelection struct {
 	Account           AccountKey
 	Strategy          StrategyID
@@ -232,7 +217,6 @@ type LotSelection struct {
 	PendingEntrySteps int64
 }
 
-
 type ExitSelection struct {
 	Account    AccountKey
 	Strategy   StrategyID
@@ -241,7 +225,6 @@ type ExitSelection struct {
 	FilledOnly bool
 	UnFillOnly bool
 }
-
 
 // Select returns independent filled reduction and pending-entry cancellation.
 // The caller must apply price conditions before creating executable reductions.

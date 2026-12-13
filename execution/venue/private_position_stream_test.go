@@ -9,7 +9,6 @@ import (
 	"github.com/banbox/banexg/errs"
 )
 
-
 func TestBanexgPositionPushOnlyWakesAuthoritativeRecovery(t *testing.T) {
 	store, _, exchange, _, config := banexgFixture(t)
 	exchange.trades = make(chan *banexg.MyTrade)
@@ -44,7 +43,6 @@ func TestBanexgPositionPushOnlyWakesAuthoritativeRecovery(t *testing.T) {
 	}
 }
 
-
 func TestBanexgPositionSubscriptionFailureCancelsSiblingSources(t *testing.T) {
 	for _, mode := range []string{"error", "nil"} {
 		t.Run(mode, func(t *testing.T) {
@@ -69,7 +67,6 @@ func TestBanexgPositionSubscriptionFailureCancelsSiblingSources(t *testing.T) {
 		})
 	}
 }
-
 
 func TestBanexgPositionSourceClosureAndNilPayloadFenceAdmission(t *testing.T) {
 	for _, mode := range []string{"closed", "nil"} {

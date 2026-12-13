@@ -15,37 +15,32 @@ import (
 	"sync"
 	"time"
 
+	accountpkg "github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/execution/store"
 	"github.com/banbox/banbot/internal/lifecycle"
-	accountpkg "github.com/banbox/banbot/execution/account"
 )
-
 
 const HubMaxRequestBytes = 4 << 20
 
-
 const hubClientTimeout = 30 * time.Second
-
 
 // ErrHubRequestFailed / ErrHubOperationFailed are the generic, credential-free
 // failures a robot sees when the hub is unreachable or its owner operation
 // failed (typically a transient exchange/network problem). Callers may retry.
 var (
-	ErrHubRequestFailed   = errors.New("execution: hub request failed; outcome may require recovery")
-	ErrHubOperationFailed = errors.New("execution: hub operation failed; inspect account recovery state before retrying")
+	ErrHubRequestFailed   = accountpkg.ErrHubRequestFailed
+	ErrHubOperationFailed = accountpkg.ErrHubOperationFailed
 )
-
 
 // errHubStatusUnknownRoute is a 404 or 400 reply: the Hub does not know the path or the request shape. For
 // every other message it is the generic operation failure (ErrHubOperationFailed); a route's `unsupported` types it.
 var errHubStatusUnknownRoute = fmt.Errorf("%w: the hub does not know this request", ErrHubOperationFailed)
 
-
 // HubServer uses a private local socket, not the spider's public subscription
 // broadcast. Possession of this same-user socket authorizes account operations.
 type HubServer struct {
-	HubCore `json:"-"`
+	HubCore   `json:"-"`
 	routes    map[string]hubEndpoint
 	server    *http.Server
 	listener  *net.UnixListener
@@ -55,7 +50,6 @@ type HubServer struct {
 	closeOnce sync.Once
 	closeErr  error
 }
-
 
 func ListenHubUnix(path string, hub *Hub) (*HubServer, error) {
 	if hub == nil || !filepath.IsAbs(path) {
@@ -93,7 +87,6 @@ func ListenHubUnix(path string, hub *Hub) (*HubServer, error) {
 	return result, nil
 }
 
-
 func (s *HubServer) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
@@ -109,13 +102,11 @@ func (s *HubServer) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	endpoint.serveHTTP(&s.HubCore, w, r)
 }
 
-
 // hubEndpoint is a route as the socket server sees it.
 type hubEndpoint struct {
 	name      string
 	serveHTTP func(c *HubCore, w http.ResponseWriter, r *http.Request)
 }
-
 
 // endpoint decodes the request strictly (4 MiB cap, no unknown fields, no trailing data), runs the command and
 // writes the reply; a failure without a fixed code is the generic 409.
@@ -142,7 +133,6 @@ func (r hubRoute[Req, Resp]) endpoint() hubEndpoint {
 	}}
 }
 
-
 func (s *HubServer) Close() error {
 	s.closeOnce.Do(func() {
 		s.closeErr = s.server.Close()
@@ -155,14 +145,12 @@ func (s *HubServer) Close() error {
 	return s.closeErr
 }
 
-
 type HubClient struct {
-	Client    *http.Client `json:"-"`
+	Client    *http.Client    `json:"-"`
 	Transport *http.Transport `json:"-"`
 	// local, when set, answers calls in process (LocalHubPort) instead of over the socket.
 	local *HubCore
 }
-
 
 // NewHubClient returns a client of the Hub socket. It owns one keep-alive transport: calls from any number of
 // goroutines reuse its connections.
@@ -176,14 +164,12 @@ func NewHubClient(socketPath string) *HubClient {
 	return &HubClient{Client: &http.Client{Transport: transport, Timeout: hubClientTimeout}, Transport: transport}
 }
 
-
 // Close only releases client connections. Accepted hub accounts remain active.
 func (c *HubClient) Close() {
 	if c.Transport != nil {
 		c.Transport.CloseIdleConnections()
 	}
 }
-
 
 func callHubSocket[Req, Resp any](ctx context.Context, c *HubClient, route hubRoute[Req, Resp], req Req) (Resp, error) {
 	var zero Resp
@@ -223,7 +209,6 @@ func callHubSocket[Req, Resp any](ctx context.Context, c *HubClient, route hubRo
 	return route.Decode(reply)
 }
 
-
 func (c *HubClient) LifecycleReader(account ledger.AccountKey) func(context.Context) *lifecycle.Snapshot {
 	return func(ctx context.Context) *lifecycle.Snapshot {
 		reply, err := CallHub(ctx, c, routeLifecycle, hubAccountReq{account})
@@ -234,7 +219,6 @@ func (c *HubClient) LifecycleReader(account ledger.AccountKey) func(context.Cont
 	}
 }
 
-
 // The typed command surface: each method is its route's call.
 
 func (c *HubClient) Register(ctx context.Context, request HubAccountRegistration) error {
@@ -242,23 +226,19 @@ func (c *HubClient) Register(ctx context.Context, request HubAccountRegistration
 	return err
 }
 
-
 func (c *HubClient) RegisterContributor(ctx context.Context, account ledger.AccountKey, request accountpkg.HubContributorRegistration) error {
 	_, err := CallHub(ctx, c, routeRegisterContributor, HubAccountCmd[accountpkg.HubContributorRegistration]{account, request})
 	return err
 }
 
-
 func (c *HubClient) Snapshot(ctx context.Context, account ledger.AccountKey) (ledger.AccountSnapshot, error) {
 	return CallHub(ctx, c, routeSnapshot, hubAccountReq{account})
 }
-
 
 func (c *HubClient) RebalanceStrategy(ctx context.Context, account ledger.AccountKey, request accountpkg.StrategyRebalance, nowMS int64) error {
 	_, err := CallHub(ctx, c, RouteRebalance, hubRebalanceReq{account, request, nowMS})
 	return err
 }
-
 
 // ResumeStrategyTarget returns the zero recovery with an error when the accepted target's send failed.
 func (c *HubClient) ResumeStrategyTarget(ctx context.Context, account ledger.AccountKey, request HubTargetResume) (HubTargetRecovery, error) {
@@ -272,90 +252,73 @@ func (c *HubClient) ResumeStrategyTarget(ctx context.Context, account ledger.Acc
 	return recovery, nil
 }
 
-
 func (c *HubClient) ProjectionEvents(ctx context.Context, account ledger.AccountKey, name string, limit int) ([]store.CommittedEvent, error) {
 	return CallHub(ctx, c, routeEvents, hubEventsReq{account, name, limit})
 }
-
 
 func (c *HubClient) AdvanceProjection(ctx context.Context, account ledger.AccountKey, name string, through int64) error {
 	_, err := CallHub(ctx, c, routeAdvance, hubAdvanceReq{account, name, through})
 	return err
 }
 
-
 func (c *HubClient) ObservePendingFeed(ctx context.Context, account ledger.AccountKey, observation accountpkg.PendingFeedObservation) (bool, error) {
 	return CallHub(ctx, c, routeFeed, HubAccountCmd[accountpkg.PendingFeedObservation]{account, observation})
 }
-
 
 func (c *HubClient) ApplyPendingCommand(ctx context.Context, account ledger.AccountKey, command accountpkg.PendingCommand) (int64, error) {
 	return CallHub(ctx, c, RoutePendingCommand, HubAccountCmd[accountpkg.PendingCommand]{account, command})
 }
 
-
 func (c *HubClient) PendingOrders(ctx context.Context, account ledger.AccountKey) ([]ledger.PendingDefinition, error) {
 	return CallHub(ctx, c, routePendingOrders, hubAccountReq{account})
 }
 
-
 func (c *HubClient) ApplyTimeSeriesExit(ctx context.Context, account ledger.AccountKey, command accountpkg.TimeSeriesExitCommand) ([]accountpkg.TimeSeriesExitResult, error) {
 	return CallHub(ctx, c, RouteTSExit, HubAccountCmd[accountpkg.TimeSeriesExitCommand]{account, command})
 }
-
 
 func (c *HubClient) BindTimeSeriesTakeover(ctx context.Context, account ledger.AccountKey, binding accountpkg.TimeSeriesTakeoverBinding) error {
 	_, err := CallHub(ctx, c, routeTSTakeoverBind, HubAccountCmd[accountpkg.TimeSeriesTakeoverBinding]{account, binding})
 	return err
 }
 
-
 func (c *HubClient) TimeSeriesProjection(ctx context.Context, account ledger.AccountKey, request accountpkg.TimeSeriesProjectionRequest) (accountpkg.TimeSeriesProjectionPage, error) {
 	return CallHub(ctx, c, routeTSProjection, HubAccountCmd[accountpkg.TimeSeriesProjectionRequest]{account, request})
 }
-
 
 func (c *HubClient) ClaimStrategyWriter(ctx context.Context, account ledger.AccountKey, request accountpkg.StrategyWriterClaim) (accountpkg.StrategyWriterLease, error) {
 	return CallHub(ctx, c, routeClaimWriter, HubAccountCmd[accountpkg.StrategyWriterClaim]{account, request})
 }
 
-
 func (c *HubClient) WriterLease(ctx context.Context, account ledger.AccountKey, strategy ledger.StrategyID) (HubWriterLease, error) {
 	return CallHub(ctx, c, routeWriterLease, hubStrategyReq{account, strategy})
 }
-
 
 func (c *HubClient) RecoveryStatuses(ctx context.Context) ([]HubRecoveryStatus, error) {
 	return CallHub(ctx, c, routeRecoveryStatus, HubNone{})
 }
 
-
 func (c *HubClient) DashboardStatus(ctx context.Context, account ledger.AccountKey, checkpoint int64) (accountpkg.DashboardAccountStatus, error) {
 	return CallHub(ctx, c, routeDashboardStatus, hubThroughReq{account, checkpoint})
 }
 
-
 func (c *HubClient) DashboardTargets(ctx context.Context, account ledger.AccountKey) (*DashboardTargetPlan, error) {
 	return CallHub(ctx, c, routeDashboardTargets, hubAccountReq{account})
 }
-
 
 func (c *HubClient) SetLossStopPolicy(ctx context.Context, account ledger.AccountKey, policy store.LossStopPolicy) error {
 	_, err := CallHub(ctx, c, routeSetLossStop, HubAccountCmd[store.LossStopPolicy]{account, policy})
 	return err
 }
 
-
 func (c *HubClient) LossStopStatus(ctx context.Context, account ledger.AccountKey) (store.LossStopStatus, error) {
 	return CallHub(ctx, c, routeLossStop, hubAccountReq{account})
 }
-
 
 // OrderHaltStatus reads the order-rate halt of the Hub account.
 func (c *HubClient) OrderHaltStatus(ctx context.Context, account ledger.AccountKey) (store.OrderHalt, error) {
 	return CallHub(ctx, c, routeOrderHalt, hubAccountReq{account})
 }
-
 
 // ResetOrderHalt clears the order-rate halt of the Hub account; by names the operator.
 func (c *HubClient) ResetOrderHalt(ctx context.Context, account ledger.AccountKey, by string) error {
@@ -363,49 +326,40 @@ func (c *HubClient) ResetOrderHalt(ctx context.Context, account ledger.AccountKe
 	return err
 }
 
-
 // ReopenRejectedOrder is the audited operator command that moves a rejected order that later received a fill
 // back to Unknown for recovery (order_reopen.go). It reports false for a replay of a recorded command.
 func (c *HubClient) ReopenRejectedOrder(ctx context.Context, account ledger.AccountKey, cmd store.OrderReopen) (bool, error) {
 	return CallHub(ctx, c, routeOrderReopen, HubAccountCmd[store.OrderReopen]{account, cmd})
 }
 
-
 func (c *HubClient) SetAdmissionPolicy(ctx context.Context, account ledger.AccountKey, registrant string, policy store.AdmissionPolicy) error {
 	_, err := CallHub(ctx, c, routeSetAdmission, hubAdmissionReq{account, registrant, policy})
 	return err
 }
 
-
 func (c *HubClient) AdmissionStatus(ctx context.Context, account ledger.AccountKey) (store.AdmissionStatus, error) {
 	return CallHub(ctx, c, routeAdmission, hubAccountReq{account})
 }
-
 
 func (c *HubClient) AccountRisk(ctx context.Context, account ledger.AccountKey) (ledger.PortfolioRisk, error) {
 	return CallHub(ctx, c, routeAccountRisk, hubAccountReq{account})
 }
 
-
 func (c *HubClient) StrategyTotals(ctx context.Context, account ledger.AccountKey, strategy ledger.StrategyID) (store.StrategyTotals, error) {
 	return CallHub(ctx, c, routeStrategyTotals, hubStrategyReq{account, strategy})
 }
-
 
 func (c *HubClient) VisibleQuote(ctx context.Context, account ledger.AccountKey, instrument string) (ledger.VisibleQuote, error) {
 	return CallHub(ctx, c, routeVisibleQuote, hubInstrumentReq{account, instrument})
 }
 
-
 func (c *HubClient) DefaultLimitPrice(ctx context.Context, account ledger.AccountKey, instrument string, side ledger.OrderSide, seconds int) (float64, error) {
 	return CallHub(ctx, c, routeDefaultLimitPrice, hubLimitPriceReq{account, instrument, side, seconds})
 }
 
-
 func (c *HubClient) InstrumentSettled(ctx context.Context, account ledger.AccountKey, instrument ledger.Instrument, option bool) (bool, error) {
 	return CallHub(ctx, c, routeInstrumentSettled, hubSettledReq{account, instrument, option})
 }
-
 
 // policyReceipt gives a committed-but-unsent policy back as its receipt's SendError, never as a call failure.
 func policyReceipt(receipt accountpkg.PolicyReceipt, err error) (accountpkg.PolicyReceipt, error) {
@@ -416,22 +370,18 @@ func policyReceipt(receipt accountpkg.PolicyReceipt, err error) (accountpkg.Poli
 	return receipt, err
 }
 
-
 func (c *HubClient) AcceptPolicyBatch(ctx context.Context, account ledger.AccountKey, request accountpkg.PolicyAcceptance) (accountpkg.PolicyReceipt, error) {
 	return policyReceipt(CallHub(ctx, c, routePolicyAccept, HubAccountCmd[accountpkg.PolicyAcceptance]{account, request}))
 }
-
 
 func (c *HubClient) CancelPolicyEntries(ctx context.Context, account ledger.AccountKey, request store.HubPolicyEntriesCancel) error {
 	_, err := CallHub(ctx, c, routePolicyCancelEntries, HubAccountCmd[store.HubPolicyEntriesCancel]{account, request})
 	return err
 }
 
-
 func (c *HubClient) PolicyEvidence(ctx context.Context, account ledger.AccountKey, strategy ledger.StrategyID) (accountpkg.PolicyEvidence, error) {
 	return CallHub(ctx, c, routePolicyEvidence, hubStrategyReq{account, strategy})
 }
-
 
 func (c *HubClient) ResumePolicy(ctx context.Context, account ledger.AccountKey, request HubPolicyResume) (accountpkg.PolicyReceipt, bool, error) {
 	reply, err := CallHub(ctx, c, routePolicyResume, HubAccountCmd[HubPolicyResume]{account, request})
@@ -439,20 +389,17 @@ func (c *HubClient) ResumePolicy(ctx context.Context, account ledger.AccountKey,
 	return receipt, reply.Found, err
 }
 
-
 // ApplySettleEvent delivers one ledger event to the Hub account. The event identity is the idempotency key: a
 // repeat from any sender is answered with Applied false.
 func (c *HubClient) ApplySettleEvent(ctx context.Context, account ledger.AccountKey, sender string, event ledger.BookEvent) (accountpkg.SettleOutcome, error) {
 	return CallHub(ctx, c, RouteSettleEvent, HubAccountCmd[SettleEnvelope]{account, SettleEnvelope{Version: accountpkg.SettleProtocolVersion, Sender: sender, Event: event}})
 }
 
-
 // SettleState reads the ledger's persisted settlement schedule.
 func (c *HubClient) SettleState(ctx context.Context, account ledger.AccountKey) (store.SettleState, error) {
 	reply, err := CallHub(ctx, c, RouteSettleState, HubSettleStateReq{account, accountpkg.SettleProtocolVersion})
 	return reply.State, err
 }
-
 
 // SettleStatus reads the Hub's settle-event delivery record of the account.
 func (c *HubClient) SettleStatus(ctx context.Context, account ledger.AccountKey) (accountpkg.SettleStatus, error) {

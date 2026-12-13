@@ -7,11 +7,10 @@ import (
 	"reflect"
 	"testing"
 
+	accountpkg "github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/execution/store"
-	accountpkg "github.com/banbox/banbot/execution/account"
 )
-
 
 // isolationFixture extends sequenceFixture with helpers for stop entries.
 func (f *sequenceFixture) createStop(t *testing.T, strategy ledger.StrategyID, lot string, steps int64, stop string, now int64) {
@@ -22,7 +21,6 @@ func (f *sequenceFixture) createStop(t *testing.T, strategy ledger.StrategyID, l
 		t.Fatal(err)
 	}
 }
-
 
 func (f *sequenceFixture) book(t *testing.T, lot string) ledger.PendingDefinition {
 	t.Helper()
@@ -38,7 +36,6 @@ func (f *sequenceFixture) book(t *testing.T, lot string) ledger.PendingDefinitio
 	t.Fatal("lot missing from pending book", lot)
 	return ledger.PendingDefinition{}
 }
-
 
 func (f *sequenceFixture) requireIsolated(t *testing.T, strategy ledger.StrategyID, lot, code string) {
 	t.Helper()
@@ -64,7 +61,6 @@ func (f *sequenceFixture) requireIsolated(t *testing.T, strategy ledger.Strategy
 	t.Fatal("audit event with the rejection code missing")
 }
 
-
 func requireNotFrozen(t *testing.T, f *sequenceFixture) {
 	t.Helper()
 	snapshot, err := f.b.Snapshot(context.Background())
@@ -72,7 +68,6 @@ func requireNotFrozen(t *testing.T, f *sequenceFixture) {
 		t.Fatal("account frozen", err)
 	}
 }
-
 
 // An entry that becomes executable while breaching its strategy budget is
 // excluded; the other strategy's entry in the same tick fills; nothing freezes.
@@ -96,7 +91,6 @@ func TestIsolationRiskLimitExcludesEntryOthersProceed(t *testing.T) {
 	})
 }
 
-
 func TestIsolationVenueMinimumExcludesAutonomousEntry(t *testing.T) {
 	eachStore(t, func(t *testing.T, memory bool) {
 		f := newSequenceFixture(t, memory)
@@ -115,7 +109,6 @@ func TestIsolationVenueMinimumExcludesAutonomousEntry(t *testing.T) {
 	})
 }
 
-
 func (f *sequenceFixture) createProtected(t *testing.T, strategy ledger.StrategyID, lot string, side ledger.OrderSide, kind ledger.ProtectionKind, level string, now int64) {
 	t.Helper()
 	command := accountpkg.PendingCommand{ID: lot, Strategy: strategy, Lot: ledger.VirtualLotID(lot), Action: accountpkg.PendingCreate,
@@ -124,7 +117,6 @@ func (f *sequenceFixture) createProtected(t *testing.T, strategy ledger.Strategy
 		t.Fatal(err)
 	}
 }
-
 
 // A long lot's take-profit and a short lot's stop of one strategy fire in the
 // same tick. The two exits cross internally: both lots close in that tick at
@@ -148,7 +140,6 @@ func TestIsolationOppositeReductionsSequenced(t *testing.T) {
 		requireNotFrozen(t, f)
 	})
 }
-
 
 func TestSequenceOppositeReductionsRule(t *testing.T) {
 	instrument := ledgerInstrument()
@@ -188,7 +179,6 @@ func TestSequenceOppositeReductionsRule(t *testing.T) {
 	}
 }
 
-
 // Only a reduction can trip the refusal: nothing is excludable, so the tick
 // still fails exactly as before and nothing is written. The refusal is the
 // minimum quantity, which applies to reductions (the minimum notional does not):
@@ -226,7 +216,6 @@ func TestIsolationNeverExcludesReduction(t *testing.T) {
 	})
 }
 
-
 // A stop whose closing sell is worth less than the minimum notional is a
 // reduce-only exit: it is prepared and sent, the venue is the judge.
 func TestReduceOnlyStopBelowMinNotionalExecutes(t *testing.T) {
@@ -250,7 +239,6 @@ func TestReduceOnlyStopBelowMinNotionalExecutes(t *testing.T) {
 		requireNotFrozen(t, f)
 	})
 }
-
 
 // PrepareOrder keeps the minimum quantity for every order and the minimum
 // notional for every order that is not reduce-only.
@@ -295,7 +283,6 @@ func TestPrepareOrderMinimums(t *testing.T) {
 	}
 }
 
-
 func isolationUnit() (ledger.AccountSnapshot, []ledger.PendingDefinition, []ledger.InstrumentRebalance) {
 	instrument := ledgerInstrument()
 	var definitions []ledger.PendingDefinition
@@ -306,7 +293,6 @@ func isolationUnit() (ledger.AccountSnapshot, []ledger.PendingDefinition, []ledg
 	}
 	return ledger.AccountSnapshot{}, definitions, []ledger.InstrumentRebalance{{Instrument: instrument, Targets: targets}}
 }
-
 
 func TestIsolationUnclassifiedAndBoundedFallBackToFreeze(t *testing.T) {
 	snapshot, definitions, requests := isolationUnit()
@@ -359,7 +345,6 @@ func TestIsolationUnclassifiedAndBoundedFallBackToFreeze(t *testing.T) {
 	}
 }
 
-
 // The terminal entry survives a restart and is not resent.
 func TestIsolationRestartKeepsEntryTerminal(t *testing.T) {
 	f := newSequenceFixture(t, false)
@@ -409,7 +394,6 @@ func TestIsolationRestartKeepsEntryTerminal(t *testing.T) {
 		t.Fatal("audit record lost", string(body), err)
 	}
 }
-
 
 // Command admission has no isolation: the caller gets the rejection and
 // nothing is persisted.

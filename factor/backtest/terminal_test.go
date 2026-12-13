@@ -1,9 +1,10 @@
 package backtest
 
 import (
-	"github.com/banbox/banbot/execution/dnum"
-	"github.com/banbox/banbot/factor"
 	"testing"
+
+	"github.com/banbox/banbot/execution/dnum"
+	fportfolio "github.com/banbox/banbot/factor/portfolio"
 )
 
 func TestTerminalSettlementSignedCashZeroAndNoResurrection(t *testing.T) {
@@ -11,7 +12,7 @@ func TestTerminalSettlementSignedCashZeroAndNoResurrection(t *testing.T) {
 		for _, value := range []int64{0, 60} {
 			t.Run(qty+dnum.NewFromInt(value).String(), func(t *testing.T) {
 				b, _ := NewBook(1000)
-				p := allocationPortfolio(t, 1, factor.Full, 1000, map[int32]factor.Allocation{1: {Basis: factor.AbsoluteQuantity, Value: qty}, 2: {Basis: factor.AbsoluteQuantity, Value: "1"}})
+				p := allocationPortfolio(t, 1, fportfolio.Full, 1000, map[int32]fportfolio.Allocation{1: {Basis: fportfolio.AbsoluteQuantity, Value: qty}, 2: {Basis: fportfolio.AbsoluteQuantity, Value: "1"}})
 				quotes := map[int32]Quote{1: {Price: 100, AtMS: 11, AvailableAt: 11}, 2: {Price: 100, AtMS: 11, AvailableAt: 11}}
 				if err := b.ExecuteAllocation(p, quotes, 11, .001, 0); err != nil {
 					t.Fatal(err)
@@ -37,11 +38,11 @@ func TestTerminalSettlementSignedCashZeroAndNoResurrection(t *testing.T) {
 				if _, err := b.ApplyTerminalSettlement(e, 27); err == nil {
 					t.Fatal("conflict accepted")
 				}
-				flat := allocationPortfolio(t, 2, factor.Full, after.NAV, map[int32]factor.Allocation{2: {Basis: factor.AbsoluteQuantity, Value: "1"}})
+				flat := allocationPortfolio(t, 2, fportfolio.Full, after.NAV, map[int32]fportfolio.Allocation{2: {Basis: fportfolio.AbsoluteQuantity, Value: "1"}})
 				if err := b.ExecuteAllocation(flat, map[int32]Quote{2: {Price: 100, AtMS: 12, AvailableAt: 12}}, 27, 0, 0); err != nil {
 					t.Fatal("settled Full omission required quote", err)
 				}
-				rebuy := allocationPortfolio(t, 3, factor.Patch, after.NAV, map[int32]factor.Allocation{1: {Basis: factor.AbsoluteQuantity, Value: "1"}})
+				rebuy := allocationPortfolio(t, 3, fportfolio.Patch, after.NAV, map[int32]fportfolio.Allocation{1: {Basis: fportfolio.AbsoluteQuantity, Value: "1"}})
 				if err := b.ExecuteAllocation(rebuy, quotes, 27, 0, 0); err == nil {
 					t.Fatal("terminal resurrected")
 				}

@@ -10,6 +10,7 @@ import (
 
 	bdata "github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/orm"
+	ormSeries "github.com/banbox/banbot/orm/series"
 	"github.com/banbox/banexg"
 	utils2 "github.com/banbox/banexg/utils"
 )
@@ -197,7 +198,7 @@ func validateKlineDownload(timeframe string, span int64) error {
 	if interval == 0 {
 		return badTF
 	}
-	downTF, err := orm.GetDownTF(timeframe)
+	downTF, err := ormSeries.GetDownTF(timeframe)
 	if err != nil {
 		return badTF
 	}
@@ -220,7 +221,7 @@ func downloadSupportsTimeframe(src datasource.DataSource, timeframe string) bool
 		return false
 	}
 	info, ok := multi.SeriesInfoForTimeFrame(timeframe)
-	return ok && info != nil && info.TimeFrame == timeframe && orm.ValidateSeriesInfo(info) == nil
+	return ok && info != nil && info.TimeFrame == timeframe && ormSeries.ValidateSeriesInfo(info) == nil
 }
 
 func DownloadSupportsSymbol(exchange banexg.BanExchange, source string, symbol *orm.Instrument) bool {

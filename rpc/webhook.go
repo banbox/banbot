@@ -4,13 +4,14 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"github.com/banbox/banbot/internal/registry"
 	"io"
 	"net/http"
 	"net/url"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/banbox/banbot/internal/registry"
 
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/core"

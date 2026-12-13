@@ -16,7 +16,6 @@ import (
 	"github.com/banbox/banexg/errs"
 )
 
-
 func completeExternalOrder() *banexg.Order {
 	return &banexg.Order{
 		ID: "manual-order", ClientOrderID: "manual-client", Symbol: "BTC/USDT:USDT", Side: string(ledger.Buy),
@@ -28,12 +27,10 @@ func completeExternalOrder() *banexg.Order {
 	}
 }
 
-
 func externalHint() account.BanexgStreamReport {
 	return account.BanexgStreamReport{UnassignedExchangeID: "manual-order", Err: sql.ErrNoRows,
 		ExternalOrder: &account.ExternalOrderHint{Symbol: "BTC/USDT:USDT", ExchangeID: "manual-order", ClientID: "manual-client"}}
 }
-
 
 func TestBanexgExternalRecoveryRequiresCompleteTerminalEconomics(t *testing.T) {
 	for _, scenario := range []string{"filled", "canceled-partial", "active", "missing-trades", "duplicate-trade", "foreign-fee", "missing-trade-fee", "quantity", "trade-order", "symbol", "cost", "sum-cost", "sum-fee", "client", "bot-client", "hint-conflict", "unknown-symbol"} {
@@ -99,7 +96,6 @@ func TestBanexgExternalRecoveryRequiresCompleteTerminalEconomics(t *testing.T) {
 	}
 }
 
-
 func TestBanexgExternalRecoveryRejectsKnownClientAndHonorsCancellation(t *testing.T) {
 	s, _, exchange, transport, config := banexgFixture(t)
 	adapter, err := NewBanexgAdapter(context.Background(), exchange, config)
@@ -132,7 +128,6 @@ func TestBanexgExternalRecoveryRejectsKnownClientAndHonorsCancellation(t *testin
 		t.Fatal("external query escaped cancellation", events, err, called)
 	}
 }
-
 
 func TestBanexgExternalCompletedOrderBatchIsAtomicAndReplaySafe(t *testing.T) {
 	// A real venue adapter intentionally rejects process-local storage. Its
@@ -252,7 +247,6 @@ func TestBanexgExternalCompletedOrderBatchIsAtomicAndReplaySafe(t *testing.T) {
 		}
 	}
 }
-
 
 func TestBanexgReportsOnlyOfferUnknownIdentityRecovery(t *testing.T) {
 	s, _, exchange, _, config := banexgFixture(t)

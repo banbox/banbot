@@ -12,7 +12,6 @@ import (
 	"github.com/banbox/banbot/rule/profile"
 )
 
-
 func utcMS(t testing.TB, at string) int64 {
 	t.Helper()
 	v, err := time.ParseInLocation("2006-01-02 15:04", at, time.UTC)
@@ -21,7 +20,6 @@ func utcMS(t testing.TB, at string) int64 {
 	}
 	return v.UnixMilli()
 }
-
 
 // A 4% semi-annual ACT/ACT note (coupon dates 15 January and 15 July) of USD 100,000 face, quoted clean per 100 of
 // face, quantity in units of face value.
@@ -32,9 +30,7 @@ func treasuryNote(t testing.TB, id string, override *rule.Patch) ledger.Instrume
 		Tick: 0.001, QtyStep: 1, QtyUnit: "face", Accrued: rule.Yes, Override: override}, 2, func(is *ledger.InstrumentSpec) { is.Bond, is.Calendar = terms, ledgerDay })
 }
 
-
 const ledgerDay = "24x7"
-
 
 // bondFixture holds a note bought on 2024-03-01 (settling 2024-03-04) and an emitter scheduling its coupons.
 func bondFixture(t *testing.T, override *rule.Patch) (*emitterFixture, ledger.Instrument) {
@@ -45,7 +41,6 @@ func bondFixture(t *testing.T, override *rule.Patch) (*emitterFixture, ledger.In
 	x.advance("2024-03-01 00:00")
 	return x, inst
 }
-
 
 func (x *emitterFixture) buyBond(inst ledger.Instrument, steps int64, price, settle string) ledger.TradeResult {
 	x.t.Helper()
@@ -60,7 +55,6 @@ func (x *emitterFixture) buyBond(inst ledger.Instrument, steps int64, price, set
 	}
 	return res
 }
-
 
 // Accrual to the cent: ACT/ACT, period 2024-01-15..2024-07-15 is 182 days, 49 days elapse to the 2024-03-04
 // settlement date, so the accrued interest of USD 100,000 face is 2,000 x 49 / 182 = 538.46.
@@ -120,7 +114,6 @@ func TestBondTradeCouponAndRedemptionToTheCent(t *testing.T) {
 	}
 }
 
-
 // Selling before the coupon returns the accrued interest the buyer bought plus the interest earned since.
 func TestBondSaleCarriesAccrued(t *testing.T) {
 	x, inst := bondFixture(t, nil)
@@ -137,7 +130,6 @@ func TestBondSaleCarriesAccrued(t *testing.T) {
 	p := x.f.b.Position(inst.ID)
 	wantDec(t, "interest earned while held", p.Income, "791.21") // 1,329.67 - 538.46
 }
-
 
 // A market whose holder of record is fixed before the pay date: the coupon is declared as a receivable and paid
 // on the pay date.
@@ -164,7 +156,6 @@ func TestBondCouponRecordDate(t *testing.T) {
 		t.Fatalf("payment without a declaration: %v", err)
 	}
 }
-
 
 // A bill is a zero-coupon discount instrument counted in bonds: 10 bills of 1,000 face bought at 98.7 per 100
 // are redeemed at 100.
@@ -193,7 +184,6 @@ func TestBondDiscountBill(t *testing.T) {
 	wantDec(t, "realised: discount earned", p.Realized, "130")
 	wantDec(t, "cash", x.f.b.Cash("USD").Total(), "20125") // 20,000 - 9,870 - 5 + 10,000
 }
-
 
 // Bond terms and conventions that are unknown are reported, not assumed; terms must be valid.
 func TestBondTermsValidationAndUnknownUnit(t *testing.T) {
@@ -227,7 +217,6 @@ func TestBondTermsValidationAndUnknownUnit(t *testing.T) {
 	}
 }
 
-
 func optionFixture(t *testing.T, right string, strike string, mod func(*ledger.EuropeanOption), override *rule.Patch) (*emitterFixture, ledger.Instrument, ledger.Instrument) {
 	t.Helper()
 	under := bookInstrument(t, "AAPL", "us_stock", rule.Spec{Symbol: "AAPL", Scope: "XNAS", Asset: "stock", Kind: rule.KindSpot, Quote: "USD", Settle: "USD",
@@ -247,11 +236,9 @@ func optionFixture(t *testing.T, right string, strike string, mod func(*ledger.E
 	return x, under, option
 }
 
-
 func (x *emitterFixture) Observe(id string, at string, close float64) {
 	x.e.ObserveBar(id, utcMS(x.t, at), map[string]any{"close": close})
 }
-
 
 // Long call: the premium is paid in full (no margin), marked to market, and cash-settled at expiry at the
 // intrinsic value of the underlying's price - in the money and out of the money.
@@ -294,12 +281,10 @@ func TestOptionLongCallLifecycleCashSettled(t *testing.T) {
 	}
 }
 
-
 func mustFloat(s string) float64 {
 	v, _ := bd(s).Float64()
 	return v
 }
-
 
 // Short option: the margin comes from the rule set's model (premium + max(20% S - OTM, 10% S)) and the
 // underlying's price; without a model or without the price the order is refused, never margined at zero.
@@ -362,7 +347,6 @@ func TestOptionShortMarginAndAdmission(t *testing.T) {
 	}
 }
 
-
 // A short call is cash-settled at expiry: the writer pays the intrinsic value out of the premium received.
 func TestOptionShortCallExpiry(t *testing.T) {
 	x, _, option := optionFixture(t, "call", "100", nil, nil)
@@ -377,7 +361,6 @@ func TestOptionShortCallExpiry(t *testing.T) {
 		t.Fatal("expired")
 	}
 }
-
 
 // Physically delivered options: by default the position is closed before delivery at the last price with its own
 // event; a rule set can ask for exercise into the underlying, and an exercise the account cannot carry out falls
@@ -479,10 +462,11 @@ func TestOptionPhysicalAutoCloseAndExercise(t *testing.T) {
 	})
 }
 
-
 // Early exercise of an American option by the holder; a European option refuses it.
 func TestOptionEarlyExercise(t *testing.T) {
-	american := func(o *ledger.EuropeanOption) { o.Exercise, o.Delivery = ledger.ExerciseAmerican, ledger.DeliveryPhysical }
+	american := func(o *ledger.EuropeanOption) {
+		o.Exercise, o.Delivery = ledger.ExerciseAmerican, ledger.DeliveryPhysical
+	}
 	x, _, option := optionFixture(t, "call", "100", american, nil)
 	if _, err := x.f.b.ApplyTrade(ledger.Trade{ID: "b", Instrument: option.ID, Side: ledger.Buy, Steps: 3, Price: bd("3")}); err != nil {
 		t.Fatal(err)
@@ -512,7 +496,6 @@ func TestOptionEarlyExercise(t *testing.T) {
 	}
 }
 
-
 // A physically delivered option expiry that was not routed (a direct Expiry event) is a typed unsupported error,
 // as is an inverse option, and an option without its underlying.
 func TestOptionTypedUnsupported(t *testing.T) {
@@ -535,7 +518,6 @@ func TestOptionTypedUnsupported(t *testing.T) {
 		t.Fatalf("inverse option: %v", err)
 	}
 }
-
 
 // The descriptor with its bond terms and option payoff survives JSON (the stored form of lots and plans) and
 // changes the version hash when a term changes.
@@ -580,7 +562,6 @@ func TestInstrumentFactsRoundTrip(t *testing.T) {
 	}
 }
 
-
 // The Book state of a coupon receivable and carried accrued interest survives a snapshot and restore.
 func TestBondStateSnapshotRoundTrip(t *testing.T) {
 	patch, _ := profile.ParsePatch([]byte(`{settlement: {coupon_record_days: 7}}`))
@@ -598,9 +579,7 @@ func TestBondStateSnapshotRoundTrip(t *testing.T) {
 	wantDec(t, "income net of the accrued bought, after restore", restored.Position(inst.ID).Income, "1461.54")
 }
 
-
 func itoa(v int64) string { return dnum.NewFromInt(v).String() }
-
 
 // of filters the events of one kind out of advance's "Kind@time" lines.
 func of(lines []string, kind string) []string {
@@ -612,7 +591,6 @@ func of(lines []string, kind string) []string {
 	}
 	return out
 }
-
 
 func mustPatch(t testing.TB, doc string) *rule.Patch {
 	t.Helper()

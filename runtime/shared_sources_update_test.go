@@ -17,9 +17,11 @@ import (
 	datasource "github.com/banbox/banbot/data/source"
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
-	"github.com/banbox/banbot/factor"
+	fcore "github.com/banbox/banbot/factor/core"
+	fportfolio "github.com/banbox/banbot/factor/portfolio"
 	"github.com/banbox/banbot/factor/research"
 	"github.com/banbox/banbot/factor/runner"
+	fstore "github.com/banbox/banbot/factor/store"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/series"
@@ -161,7 +163,7 @@ func replacementConfig(t *testing.T, f *sharedTriggerFixture, source string, dat
 	}
 	c.Manifest.Costs.FundingPolicy = "explicit-zero"
 	c.DecisionInterval, c.LatencyMS, c.ExpiryMS = 10, 1, 60
-	c.Snapshot.Universe = factor.Universe{Version: source, Static: true, Investable: dataSIDs, Reference: dataSIDs, Tradable: dataSIDs, Evaluation: dataSIDs, Tracked: tracked}
+	c.Snapshot.Universe = fcore.Universe{Version: source, Static: true, Investable: dataSIDs, Reference: dataSIDs, Tradable: dataSIDs, Evaluation: dataSIDs, Tracked: tracked}
 	c.Snapshot.SIDMap = map[int32]string{1: "BTC", 2: "ETH", 3: "SOL"}
 	for sid, symbol := range c.Snapshot.SIDMap {
 		instrument := c.Execution.Instruments[sid]
@@ -172,7 +174,7 @@ func replacementConfig(t *testing.T, f *sharedTriggerFixture, source string, dat
 	c.Snapshot.SourceVersions = map[string]string{source: "v1", "price": "v1", "funding": "v1"}
 	c.Prices = runner.PriceStream{Source: "price", TimeFrame: "event", Field: "price"}
 	c.FundingSource = "funding"
-	c.Plan, err = factor.New().Add("value", factor.Field(source, "value", "event")).Compile()
+	c.Plan, err = fcore.New().Add("value", fcore.Field(source, "value", "event")).Compile()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -191,14 +193,14 @@ func replacementConfig(t *testing.T, f *sharedTriggerFixture, source string, dat
 	}
 	return c
 }
-func replacementMapper(s *orm.DataSeries, received int64) (factor.VersionRecord, error) {
+func replacementMapper(s *orm.DataSeries, received int64) (fstore.VersionRecord, error) {
 	if value, ok := s.Values["custom"]; ok && value != int64(9007199254740993) {
-		return factor.VersionRecord{}, errors.New("custom type/precision lost")
+		return fstore.VersionRecord{}, errors.New("custom type/precision lost")
 	}
 	if value, ok := s.Values["null"]; ok && value != nil {
-		return factor.VersionRecord{}, errors.New("NULL lost")
+		return fstore.VersionRecord{}, errors.New("NULL lost")
 	}
-	return factor.VersionRecord{Series: *s, EventTime: s.EndMS, AvailableAt: s.EndMS, IngestedAt: received, Revision: 1, SourceVersion: "v1"}, nil
+	return fstore.VersionRecord{Series: *s, EventTime: s.EndMS, AvailableAt: s.EndMS, IngestedAt: received, Revision: 1, SourceVersion: "v1"}, nil
 }
 func registerReplacementSources(t *testing.T, f *sharedTriggerFixture, sources ...*replacementSource) {
 	t.Helper()
@@ -210,22 +212,22 @@ func registerReplacementSources(t *testing.T, f *sharedTriggerFixture, sources .
 }
 func replacementEngine(t *testing.T, f *sharedTriggerFixture, c runner.Config, sink *closedGridSink) *runner.Live {
 	t.Helper()
-	engine, err := runner.NewLive(c, sink, f.rt.Clock.TimeMS, nil)
+	engine, err := runner.NewLive(context.Background(), c, sink, f.rt.Clock.TimeMS, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return engine
 }
-func installReplacement(t *testing.T, f *sharedTriggerFixture, c runner.Config, engine *runner.Live, mapper func(*orm.DataSeries, int64) (factor.VersionRecord, error)) *FactorLiveSubscription {
+func installReplacement(t *testing.T, f *sharedTriggerFixture, c runner.Config, engine *runner.Live, mapper func(*orm.DataSeries, int64) (fstore.VersionRecord, error)) *FactorLiveSubscription {
 	t.Helper()
-	owner, err := f.rt.InstallFactorsLive(datalive.NewLiveSourceProvider(f.rt.Catalog), []*runner.Live{engine}, []runner.Config{c}, []func(*orm.DataSeries, int64) (factor.VersionRecord, error){mapper})
+	owner, err := f.rt.InstallFactorsLive(datalive.NewLiveSourceProvider(f.rt.Catalog), []*runner.Live{engine}, []runner.Config{c}, []func(*orm.DataSeries, int64) (fstore.VersionRecord, error){mapper})
 	if err != nil {
 		t.Fatal(err)
 	}
 	return owner
 }
 func updateReplacement(owner *FactorLiveSubscription, ctx context.Context, c runner.Config, engine *runner.Live) (bool, error) {
-	return owner.Update(ctx, []*runner.Live{engine}, []runner.Config{c}, []func(*orm.DataSeries, int64) (factor.VersionRecord, error){replacementMapper})
+	return owner.Update(ctx, []*runner.Live{engine}, []runner.Config{c}, []func(*orm.DataSeries, int64) (fstore.VersionRecord, error){replacementMapper})
 }
 
 func TestLiveSubscriptionUpdatePreservesActiveOrdersAndNonzeroLots(t *testing.T) {
@@ -335,7 +337,7 @@ func TestLiveSubscriptionCandidateFailureRetainsOldPlanAndAdmission(t *testing.T
 	registerReplacementSources(t, f, oldSource, newSource, price)
 	oldCfg := replacementConfig(t, f, "old_signal", []int32{1}, []int32{1})
 	var mapped atomic.Int32
-	mapper := func(s *orm.DataSeries, at int64) (factor.VersionRecord, error) {
+	mapper := func(s *orm.DataSeries, at int64) (fstore.VersionRecord, error) {
 		mapped.Add(1)
 		return replacementMapper(s, at)
 	}
@@ -373,7 +375,7 @@ func TestLiveSubscriptionUpdateWaitsCallbackBoundaryThenJoinsOutsideIt(t *testin
 	var callbackOnce sync.Once
 	releaseCallback := func() { callbackOnce.Do(func() { close(release) }) }
 	defer releaseCallback()
-	mapper := func(s *orm.DataSeries, at int64) (factor.VersionRecord, error) {
+	mapper := func(s *orm.DataSeries, at int64) (fstore.VersionRecord, error) {
 		close(entered)
 		<-release
 		return replacementMapper(s, at)
@@ -474,7 +476,7 @@ func TestLiveSubscriptionUpdateCarriesMonotonicTargetSequence(t *testing.T) {
 }
 
 func TestLiveSubscriptionSettledScopeRemovalStillAcceptsNewTargets(t *testing.T) {
-	for _, mode := range []factor.PortfolioMode{factor.Full, factor.Patch} {
+	for _, mode := range []fportfolio.PortfolioMode{fportfolio.Full, fportfolio.Patch} {
 		t.Run(string(mode), func(t *testing.T) {
 			f := newSharedTriggerFixture(t)
 			oldSource, newSource, price := &replacementSource{name: "old_signal"}, &replacementSource{name: "new_signal"}, &replacementSource{name: "price"}
@@ -499,7 +501,7 @@ func TestLiveSubscriptionSettledScopeRemovalStillAcceptsNewTargets(t *testing.T)
 			}
 			nextCfg := replacementConfig(t, f, newSource.name, []int32{2, 3}, []int32{2, 3})
 			// A Full successor also removes stale scope inherited from a Patch predecessor.
-			nextCfg.Manifest.Portfolio.Mode = factor.Full
+			nextCfg.Manifest.Portfolio.Mode = fportfolio.Full
 			nextSink := &closedGridSink{}
 			committed, err := updateReplacement(owner, context.Background(), nextCfg, replacementEngine(t, f, nextCfg, nextSink))
 			if !committed || err != nil {
@@ -548,14 +550,14 @@ func TestLiveSubscriptionStrategyActiveMembershipCannotUseSiblingQuotes(t *testi
 			oldA.StrategyID = "ts"
 			oldB := oldA
 			oldB.StrategyID = "sibling"
-			owner, err := f.rt.InstallFactorsLive(datalive.NewLiveSourceProvider(f.rt.Catalog), []*runner.Live{replacementEngine(t, f, oldA, &closedGridSink{}), replacementEngine(t, f, oldB, &closedGridSink{})}, []runner.Config{oldA, oldB}, []func(*orm.DataSeries, int64) (factor.VersionRecord, error){replacementMapper, replacementMapper})
+			owner, err := f.rt.InstallFactorsLive(datalive.NewLiveSourceProvider(f.rt.Catalog), []*runner.Live{replacementEngine(t, f, oldA, &closedGridSink{}), replacementEngine(t, f, oldB, &closedGridSink{})}, []runner.Config{oldA, oldB}, []func(*orm.DataSeries, int64) (fstore.VersionRecord, error){replacementMapper, replacementMapper})
 			if err != nil {
 				t.Fatal(err)
 			}
 			nextA := replacementConfig(t, f, signal.name, []int32{2}, []int32{2})
 			nextA.StrategyID = "ts"
 			nextB := oldB
-			committed, err := owner.Update(context.Background(), []*runner.Live{replacementEngine(t, f, nextA, &closedGridSink{}), replacementEngine(t, f, nextB, &closedGridSink{})}, []runner.Config{nextA, nextB}, []func(*orm.DataSeries, int64) (factor.VersionRecord, error){replacementMapper, replacementMapper})
+			committed, err := owner.Update(context.Background(), []*runner.Live{replacementEngine(t, f, nextA, &closedGridSink{}), replacementEngine(t, f, nextB, &closedGridSink{})}, []runner.Config{nextA, nextB}, []func(*orm.DataSeries, int64) (fstore.VersionRecord, error){replacementMapper, replacementMapper})
 			if scenario == "settled" {
 				if !committed || err != nil {
 					t.Fatalf("settled strategy scope could not be removed: %v", err)
@@ -614,7 +616,7 @@ func TestLiveSubscriptionRejectsCrossGenerationComputationAliasAndAllowsCandidat
 	a.Chunks = nil
 	b := a
 	b.StrategyID = "second"
-	pairOwner, err := f2.rt.InstallFactorsLive(datalive.NewLiveSourceProvider(f2.rt.Catalog), []*runner.Live{replacementEngine(t, f2, a, &closedGridSink{}), replacementEngine(t, f2, b, &closedGridSink{})}, []runner.Config{a, b}, []func(*orm.DataSeries, int64) (factor.VersionRecord, error){replacementMapper, replacementMapper})
+	pairOwner, err := f2.rt.InstallFactorsLive(datalive.NewLiveSourceProvider(f2.rt.Catalog), []*runner.Live{replacementEngine(t, f2, a, &closedGridSink{}), replacementEngine(t, f2, b, &closedGridSink{})}, []runner.Config{a, b}, []func(*orm.DataSeries, int64) (fstore.VersionRecord, error){replacementMapper, replacementMapper})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -626,7 +628,7 @@ func TestLiveSubscriptionRejectsCrossGenerationComputationAliasAndAllowsCandidat
 	if !nextA.SharesComputation(nextB) {
 		t.Fatal("candidate consumers did not share intended session")
 	}
-	if committed, err := pairOwner.Update(context.Background(), []*runner.Live{nextA, nextB}, []runner.Config{a, b}, []func(*orm.DataSeries, int64) (factor.VersionRecord, error){replacementMapper, replacementMapper}); !committed || err != nil {
+	if committed, err := pairOwner.Update(context.Background(), []*runner.Live{nextA, nextB}, []runner.Config{a, b}, []func(*orm.DataSeries, int64) (fstore.VersionRecord, error){replacementMapper, replacementMapper}); !committed || err != nil {
 		t.Fatalf("independent candidate sharing rejected: %v %v", committed, err)
 	}
 }
@@ -727,7 +729,7 @@ func TestLiveSubscriptionCandidateCancellationAndMetadataChangesKeepOldGeneratio
 			}
 			if strings.HasPrefix(scenario, "history-") || scenario == "stale-warmup" {
 				var err error
-				nextCfg.Plan, err = factor.New().Add("value", factor.EMA(factor.Field(nextSource.name, "value", "event"), 2)).Compile()
+				nextCfg.Plan, err = fcore.New().Add("value", fcore.EMA(fcore.Field(nextSource.name, "value", "event"), 2)).Compile()
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -840,7 +842,7 @@ func TestLiveSubscriptionUpdateRemovesSettledExecutionMembershipAndRejectsMissin
 			want := "independent kline provider generation factory"
 			if scenario == "kline" {
 				var err error
-				nextCfg.Plan, err = factor.New().Add("value", factor.Field(orm.SeriesSourceKline, "close", "1m")).Compile()
+				nextCfg.Plan, err = fcore.New().Add("value", fcore.Field(orm.SeriesSourceKline, "close", "1m")).Compile()
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -911,7 +913,7 @@ func TestLiveSubscriptionFixedLegacyCanonicalIngressSurvivesUpdateAndRollback(t 
 				}
 				return rows, nil
 			}
-			mapper := func(series *orm.DataSeries, received int64) (factor.VersionRecord, error) {
+			mapper := func(series *orm.DataSeries, received int64) (fstore.VersionRecord, error) {
 				record, err := replacementMapper(series, received)
 				if revision, exists := series.Values["revision"]; exists {
 					record.Revision = revision.(uint64)
@@ -940,7 +942,7 @@ func TestLiveSubscriptionFixedLegacyCanonicalIngressSurvivesUpdateAndRollback(t 
 			}
 			nextCfg := replacementConfig(t, f, nextSource.name, []int32{2}, []int32{1, 2})
 			next := replacementEngine(t, f, nextCfg, &closedGridSink{})
-			committed, err := owner.Update(context.Background(), []*runner.Live{next}, []runner.Config{nextCfg}, []func(*orm.DataSeries, int64) (factor.VersionRecord, error){mapper})
+			committed, err := owner.Update(context.Background(), []*runner.Live{next}, []runner.Config{nextCfg}, []func(*orm.DataSeries, int64) (fstore.VersionRecord, error){mapper})
 			if committed == failure || (err != nil) != failure {
 				t.Fatalf("update: %v %v", committed, err)
 			}

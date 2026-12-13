@@ -304,7 +304,7 @@ cmd → entry/cli → web → runtime → engine/{ts,factor} → biz | factor | 
 | 回测 feeder | 构造期冻结 `feedMode`；默认字段时跳过 enrich（`klineFieldPlan`）；只在出口克隆一次；堆项缓存 `nextMS`，`Less` 不走接口；删除 `syncSymbolState` | 回测 CPU −5~15% | `BenchmarkFeedNoFactors`、`BenchmarkStorageReplay1m` | DATA-2 |
 | Trader 分发 | 绑定时生成不可变 `[]accountRun`（atomic 替换），每 bar 零 map 查找、零 RLock；`feedClosedSeries` 拆成阶段流水线；`curMap` 改为复用缓冲；`simMu` 构造期选 noop | +3~8% | `BenchmarkBacktestBaseline`、`BenchmarkSessionMarketDaily`、`BenchmarkClosedBarOpenOrders` | BIZ-4/13 |
 | StratJob 派发 | 绑定期算出 `flags`，`SetData/BeforeBar/AfterBar` 走快速路径；稠密 `[]*jobSlot` 替代三层 map；热冷字段分离；Inspect 模式改为独立 `PlanJob`，热路径去掉检查分支 | −5~15%/bar | `strat/architecture_dualma_benchmark_test.go`、`BenchmarkDataHubConsume` | FND-5/12 |
-| 因子 Session | `Validity uint8`，`Numeric` 16 字节、不含指针；稠密列 `[]float64 + []uint8`，跨轮复用 slab；CS 排序复用缓冲并一次产出 rank；`linear` 权重编译期展开；fork/commit 写时复制；Freeze 时一次抽取所需字段列（`Values` 仍是边界） | 分配 −80%，CS/TS 节点快 20~40% | `factor/architecture_benchmark_test.go`、`BenchmarkMomentumVolatility500Assets` | FAC-3/11 |
+| 因子 Session | `Validity uint8`，`Numeric` 16 字节、不含指针；稠密列 `[]float64 + []uint8`，跨轮复用 slab；CS 排序复用缓冲并一次产出 rank；`linear` 权重编译期展开；fork/commit 写时复制；Freeze 时一次抽取所需字段列（`Values` 仍是边界） | 分配 −80%，CS/TS 节点快 20~40% | `factor/core/architecture_benchmark_test.go`、`BenchmarkMomentumVolatility500Assets` | FAC-3/11 |
 | 算子分派 | 编译期绑定 `OpDef`，去掉字符串比较链 | evaluateTS 快 5~10% | 同上 | FAC-2 |
 | derive | opcode 化；输出 map 预建 key 顺序，用块分配装箱 | 纯计算快 2~4× | `BenchmarkEval`、`BenchmarkAligner` | ORM-7 |
 | K 线读取 | 每次查询共享列名切片，map 按精确容量创建；块分配 `[]any` 扩展到所有类型；字节预算用 type switch 快速路径或按页估算；`Float(name)` 单次查找 | 读取分配 −20~40% | `BenchmarkSeriesToKLines`、`BenchmarkOHLCVThenBar` | ORM-6 |
@@ -347,7 +347,7 @@ cmd → entry/cli → web → runtime → engine/{ts,factor} → biz | factor | 
 ## 6. 性能治理
 
 1. **基线冻结**：在第 0 阶段开始前，用 `scripts/perf/compare.py`（中位数配对采样，5% 门禁）冻结当前 HEAD 的基线，并补齐下列缺失的基准：
-   - 现有：`BenchmarkBacktestBaseline`、`BenchmarkSessionMarketDaily/1m`、`BenchmarkFeedNoFactors`、`BenchmarkStorageReplay1m`、`BenchmarkDataHubConsume`、`BenchmarkClosedBarOpenOrders`、`BenchmarkStoreFill`、`BenchmarkBookTrade`、`BenchmarkAddMulRound`、`BenchmarkEval`、`BenchmarkAligner`、`BenchmarkMomentumVolatility500Assets`、`factor/architecture_benchmark_test.go`、`strat/architecture_dualma_benchmark_test.go`、`BenchmarkSeriesToKLines`。
+   - 现有：`BenchmarkBacktestBaseline`、`BenchmarkSessionMarketDaily/1m`、`BenchmarkFeedNoFactors`、`BenchmarkStorageReplay1m`、`BenchmarkDataHubConsume`、`BenchmarkClosedBarOpenOrders`、`BenchmarkStoreFill`、`BenchmarkBookTrade`、`BenchmarkAddMulRound`、`BenchmarkEval`、`BenchmarkAligner`、`BenchmarkMomentumVolatility500Assets`、`factor/core/architecture_benchmark_test.go`、`strat/architecture_dualma_benchmark_test.go`、`BenchmarkSeriesToKLines`。
    - 新增：QuestDB/PG 批写、实盘 ingress、Hub 同进程 RPC、hyperopt 端到端（N trial 总耗时）、Web `bt_tasks` 列表。
 2. **门禁规则**：每个 PR 跑受影响基准，中位数回退超过 5% 即阻断，超过 10% 一律拒绝；`-benchmem` 的 allocs/op 也纳入门禁。
 3. **结构性重构的性能纪律**：

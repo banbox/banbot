@@ -13,7 +13,7 @@ import (
 // A weights-mode run whose strategy NAV reaches <= 0 (here: costs eat the account at every full rebalance) ends as a
 // bankruptcy: positions closed at the marks, NAV 0, no further decisions, run.json liquidated fields, no error.
 func TestWeightsRunNavDepletedIsLiquidation(t *testing.T) {
-	cfg := archiveConfig(t, false)
+	cfg := ArchiveConfig(t, false)
 	cfg.Manifest.Costs.FeeRate = 0.45
 	var buf bytes.Buffer
 	out := &JSONOutput{Writer: &buf, SIDs: cfg.Snapshot.Universe.Evaluation}
@@ -45,7 +45,7 @@ func TestWeightsRunNavDepletedIsLiquidation(t *testing.T) {
 		t.Fatalf("last nav event %v at %d, want 0 at %d", lastNav, lastAt, res.LiquidatedAtMS)
 	}
 	// a healthy run is unchanged
-	healthy, err := Run(context.Background(), archiveConfig(t, false), nil, &JSONOutput{Writer: &bytes.Buffer{}})
+	healthy, err := Run(context.Background(), ArchiveConfig(t, false), nil, &JSONOutput{Writer: &bytes.Buffer{}})
 	if err != nil || healthy.Liquidated || healthy.Book.NAV <= 0 {
 		t.Fatalf("healthy run: %v %+v", err, healthy.Book)
 	}

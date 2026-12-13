@@ -8,11 +8,9 @@ import (
 	"github.com/banbox/banbot/execution/store"
 )
 
-
 func contributor(s *store.Store, strategy ledger.StrategyID, lot ledger.VirtualLotID, side ledger.OrderSide, steps int64, limit, stop string) ledger.EligibleIntent {
 	return ledger.EligibleIntent{ID: ledger.VirtualIntentID("original-" + string(strategy)), Account: s.Key, Strategy: strategy, Lot: lot, Instrument: "BTC", Side: side, Kind: ledger.EntryIntent, QuantitySteps: steps, State: ledger.PendingCondition, Conditions: ledger.IntentConditions{Limit: intentPrice(limit), Stop: intentPrice(stop)}}
 }
-
 
 func TestContributorConditionsPreservedThroughCrossingAndResidualCaps(t *testing.T) {
 	for _, scenario := range []string{"buy-cap", "sell-cap", "crossing"} {
@@ -64,7 +62,6 @@ func TestContributorConditionsPreservedThroughCrossingAndResidualCaps(t *testing
 		})
 	}
 }
-
 
 func TestContributorIneligibleAndExpiredSendNeverSubmit(t *testing.T) {
 	for _, scenario := range []string{"limit", "stop", "duplicate", "foreign", "expiry"} {

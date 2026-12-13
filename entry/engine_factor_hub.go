@@ -15,8 +15,8 @@ import (
 	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/hub"
 	"github.com/banbox/banbot/execution/ledger"
-	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/runner"
+	fstore "github.com/banbox/banbot/factor/store"
 	"github.com/banbox/banbot/internal/lifecycle"
 	"github.com/banbox/banbot/live"
 	"github.com/banbox/banbot/orm"
@@ -83,11 +83,11 @@ type factorEngines struct {
 	engines   []*runner.Live
 	configs   []runner.Config
 	intervals []int64
-	mappers   []func(*orm.DataSeries, int64) (factor.VersionRecord, error)
+	mappers   []func(*orm.DataSeries, int64) (fstore.VersionRecord, error)
 }
 
 // add registers a built engine of config index i.
-func (f *factorEngines) add(engine *runner.Live, interval int64, record func(*orm.DataSeries, int64) (factor.VersionRecord, error)) {
+func (f *factorEngines) add(engine *runner.Live, interval int64, record func(*orm.DataSeries, int64) (fstore.VersionRecord, error)) {
 	f.engines = append(f.engines, engine)
 	f.intervals = append(f.intervals, interval)
 	f.mappers = append(f.mappers, record)
@@ -123,14 +123,13 @@ func newHubFactorEngines(ctx context.Context, rt *runtimepkg.Runtime, configs []
 			return f, err
 		}
 		claim := account.StrategyWriterClaim{Strategy: ledger.StrategyID(c.StrategyID), WriterID: "factor-" + hex.EncodeToString(nonce[:]), ExpectedEpoch: writer.Epoch}
-		sink, err := runner.NewHubAccountSink(ctx, client, binding.Account, claim, prepared)
+		sink, err := runner.NewHubAccountSink(ctx, client, binding.Account, claim, prepared, rt.Clock.TimeMS)
 		if err != nil {
 			return f, err
 		}
-		sink.Clock = rt.Clock.TimeMS
 		f.configs[i].ComputationGroup = group
 		f.configs[i].ComputationContext = runner.ComputationContext{DataNamespace: rt.ID, ClockDomain: rt.ID, SamplingIdentity: "live-publication-v1"}
-		engine, err := runner.NewLive(f.configs[i], sink, rt.Clock.TimeMS, &runner.JSONOutput{Writer: out, SIDs: c.Snapshot.Universe.Evaluation, NoPanel: c.Panel == "none"})
+		engine, err := runner.NewLive(rt.Context(), f.configs[i], sink, rt.Clock.TimeMS, &runner.JSONOutput{Writer: out, SIDs: c.Snapshot.Universe.Evaluation, NoPanel: c.Panel == "none"})
 		if err != nil {
 			return f, err
 		}

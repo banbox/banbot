@@ -10,13 +10,15 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/banbox/banbot/factor"
+	fcore "github.com/banbox/banbot/factor/core"
 	"github.com/banbox/banbot/factor/expr"
+	finput "github.com/banbox/banbot/factor/input"
+	fportfolio "github.com/banbox/banbot/factor/portfolio"
 	"github.com/banbox/banbot/factor/research"
 )
 
 func TestDecisionSessionSharingIsolationAndFailedBorrow(t *testing.T) {
-	c := archiveConfig(t, false)
+	c := ArchiveConfig(t, false)
 	c.Manifest.ExecutionMode, c.Manifest.LatencyAssumption = "weights", "test"
 	plan, combo, err := compileDecision(c)
 	if err != nil {
@@ -40,7 +42,7 @@ func TestDecisionSessionSharingIsolationAndFailedBorrow(t *testing.T) {
 		t.Fatal("compatible sessions not shared")
 	}
 	changed := c
-	changed.Snapshot = factor.CloneSnapshotSpec(c.Snapshot)
+	changed.Snapshot = fcore.CloneSnapshotSpec(c.Snapshot)
 	changed.Snapshot.Universe.Version = "different"
 	if makeEngine(changed).session == first.session {
 		t.Fatal("different keys shared")
@@ -48,7 +50,7 @@ func TestDecisionSessionSharingIsolationAndFailedBorrow(t *testing.T) {
 	before := len(c.ComputationGroup.sessions)
 	bad := c
 	bad.Manifest.Currency = ""
-	bad.Chunks = []Chunk{{Path: "missing-input"}}
+	bad.Chunks = []finput.Chunk{{Path: "missing-input"}}
 	if _, err := newDecisionEngine(bad, plan, combo); err == nil || !strings.Contains(err.Error(), "manifest") {
 		t.Fatalf("manifest must fail before input: %v", err)
 	}
@@ -62,7 +64,7 @@ func TestDecisionSessionSharingIsolationAndFailedBorrow(t *testing.T) {
 }
 
 func TestLivePreflightManifestParityWithoutResourceBorrow(t *testing.T) {
-	base := archiveConfig(t, false)
+	base := ArchiveConfig(t, false)
 	base.ComputationGroup = NewComputationGroup()
 	base.ComputationContext = ComputationContext{"fixture", "clock", "sample"}
 	cases := []struct {
@@ -84,7 +86,7 @@ func TestLivePreflightManifestParityWithoutResourceBorrow(t *testing.T) {
 			if len(c.ComputationGroup.sessions) != before {
 				t.Fatal("preflight borrowed Session")
 			}
-			live, actual := NewLive(c, &liveSink{}, func() int64 { return 3600001 }, nil)
+			live, actual := NewLive(context.Background(), c, &LiveSink{}, func() int64 { return 3600001 }, nil)
 			if fmt.Sprint(preflight) != fmt.Sprint(actual) {
 				t.Fatalf("preflight=%v construct=%v", preflight, actual)
 			}
@@ -96,7 +98,7 @@ func TestLivePreflightManifestParityWithoutResourceBorrow(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			c, err = resolveDecisionPortfolio(c)
+			c, err = ResolveDecisionPortfolio(c)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -142,7 +144,7 @@ func TestExpressionMultiColumnValidation(t *testing.T) {
 }
 
 func TestCloneConfigOwnedFieldsAndBorrowedHandles(t *testing.T) {
-	c := paperConfig(t, archiveConfig(t, false))
+	c := paperConfig(t, ArchiveConfig(t, false))
 	c.Expressions = expressionConfig()
 	var err error
 	c.Plan, _, err = compileDecision(Config{Factor: c.Factor})
@@ -152,8 +154,8 @@ func TestCloneConfigOwnedFieldsAndBorrowedHandles(t *testing.T) {
 	c.ComputationGroup = NewComputationGroup()
 	factory := &validationInputFactory{}
 	c.HistoricalInput = factory
-	c.ObserveBatch = func(context.Context, HistoricalBatch) error { return nil }
-	c.PortfolioBuilder = func(factor.Frame, factor.Universe, factor.PortfolioSpec, research.PortfolioDefinition) (*factor.TargetPortfolio, []factor.Diagnostic, error) {
+	c.ObserveBatch = func(context.Context, finput.HistoricalBatch) error { return nil }
+	c.PortfolioBuilder = func(fcore.Frame, fcore.Universe, fportfolio.PortfolioSpec, research.PortfolioDefinition) (*fportfolio.TargetPortfolio, []fportfolio.Diagnostic, error) {
 		return nil, nil, nil
 	}
 	c.Combo = research.ComboSpec{Columns: []string{"x"}, Weights: map[string]float64{"x": 1}}
@@ -210,7 +212,7 @@ func TestCloneConfigRejectsNonfiniteAndPreservesEmpty(t *testing.T) {
 			t.Fatal("nonfinite config accepted")
 		}
 	}
-	for _, c := range []Config{{}, {Chunks: []Chunk{}, Snapshot: factor.SnapshotSpec{SIDMap: map[int32]string{}, Universe: factor.Universe{Tracked: []int32{}}}, Combo: research.ComboSpec{Columns: []string{}, Weights: map[string]float64{}}, Manifest: research.ManifestSpec{Snapshots: []research.SnapshotReference{}}}} {
+	for _, c := range []Config{{}, {Chunks: []finput.Chunk{}, Snapshot: fcore.SnapshotSpec{SIDMap: map[int32]string{}, Universe: fcore.Universe{Tracked: []int32{}}}, Combo: research.ComboSpec{Columns: []string{}, Weights: map[string]float64{}}, Manifest: research.ManifestSpec{Snapshots: []research.SnapshotReference{}}}} {
 		copy, err := CloneConfig(c)
 		if err != nil {
 			t.Fatal(err)
@@ -223,7 +225,7 @@ func TestCloneConfigRejectsNonfiniteAndPreservesEmpty(t *testing.T) {
 
 func TestCloneConfigPreservesUniverseOrderDuplicatesAndInternalBorrow(t *testing.T) {
 	timeline := &replayTimeline{}
-	c := Config{timeline: timeline, timelineIndex: 2, Snapshot: factor.SnapshotSpec{Universe: factor.Universe{Tracked: []int32{3, 1, 3, 2}}}}
+	c := Config{timeline: timeline, timelineIndex: 2, Snapshot: fcore.SnapshotSpec{Universe: fcore.Universe{Tracked: []int32{3, 1, 3, 2}}}}
 	copy, err := CloneConfig(c)
 	if err != nil {
 		t.Fatal(err)

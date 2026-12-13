@@ -145,7 +145,7 @@ if err != nil {
 target := items[0] // target.ID is the sid; then store.Write(ctx, info, target, row)
 ```
 
-`catalog` is the owning task's `*orm.Catalog`: `Runtime.Symbols` inside a task, or `deps.Symbols` for a data source that implements `data.RuntimeDepsBinder`; a standalone tool that only uses the process default connection pool can use `orm.NewCatalog()`.
+`catalog` is the owning task's `*catalog.Catalog`: `Runtime.Symbols` inside a task, or `deps.Symbols` for a data source that implements `data.RuntimeDepsBinder`; a standalone tool that only uses the process default connection pool can use `catalog.NewCatalog()`.
 
 ## Subscribing and Consuming Data in a Strategy
 
@@ -198,15 +198,15 @@ Use `job.DataHub.Get(timeframe, source, sid)` to obtain the corresponding `DataF
 
 ## K-Line Extension Fields
 
-When data is strictly aligned with K-line timestamps, use `orm.NewKLineSeriesInfo(...)` and `orm.NewKLineSeriesStore(...)` to write extension columns and read them through the same subscription entry point.
+When data is strictly aligned with K-line timestamps, use `series.NewKLineSeriesInfo(...)` and `orm.NewKLineSeriesStore(...)` to write extension columns and read them through the same subscription entry point.
 
 Download or write the target K-lines first. Extension writes only UPDATE existing `(sid,time)` rows and fail when a target row is missing; they never create K-lines. Use `NewKLineSeriesInfo` rather than binding a physical K-line table with the independent-series `NewSeriesInfo("kline", ...)`:
 
 ```go
-info := orm.NewKLineSeriesInfo("oi_ext", "1h", []orm.SeriesField{
+info := series.NewKLineSeriesInfo("oi_ext", "1h", []orm.SeriesField{
     {Name: "oi_ext", Type: "float"},
 })
-store := orm.NewKLineSeriesStoreWithStorage(info, storage)
+store := series.NewKLineSeriesStoreWithStorage(info, storage)
 if err := store.Write(ctx, target, []*orm.DataRecord{{
     TimeMS: barStartMS,
     Values: map[string]any{"oi_ext": 12345.0},

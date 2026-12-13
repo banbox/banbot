@@ -8,13 +8,11 @@ import (
 	"github.com/banbox/banbot/execution/ledger"
 )
 
-
 func intentPrice(s string) dnum.Dec { return dnum.RequireFromString(s) }
 
 func testIntent(side ledger.OrderSide) ledger.EligibleIntent {
 	return ledger.EligibleIntent{ID: "intent", Account: ledger.AccountKey{VenueSessionIdentity: "paper", Account: "account", SettlementDomain: "USDT"}, Strategy: "strategy", Lot: "lot", Instrument: "BTC", Kind: ledger.EntryIntent, Side: side, QuantitySteps: 10}
 }
-
 
 func TestIntentConditionsBothSides(t *testing.T) {
 	for _, tc := range []struct {
@@ -46,7 +44,6 @@ func TestIntentConditionsBothSides(t *testing.T) {
 		})
 	}
 }
-
 
 func TestIntentPartialCancellationAndExpiry(t *testing.T) {
 	for _, expire := range []string{"cancel", "bar", "time"} {
@@ -108,7 +105,6 @@ func TestIntentPartialCancellationAndExpiry(t *testing.T) {
 	}
 }
 
-
 func TestLimitEligibilityChangesWithPrice(t *testing.T) {
 	for _, side := range []ledger.OrderSide{ledger.Buy, ledger.Sell} {
 		i := testIntent(side)
@@ -125,7 +121,6 @@ func TestLimitEligibilityChangesWithPrice(t *testing.T) {
 		}
 	}
 }
-
 
 func TestTrailingCheckpointBothSides(t *testing.T) {
 	for _, tc := range []struct {
@@ -159,7 +154,6 @@ func TestTrailingCheckpointBothSides(t *testing.T) {
 	}
 }
 
-
 func TestExitSelectionOwnershipAndModes(t *testing.T) {
 	i := testIntent(ledger.Buy)
 	lot := ledger.LotSelection{Account: i.Account, Strategy: i.Strategy, Lot: i.Lot, Instrument: i.Instrument, FilledSteps: 4, PendingEntrySteps: 6}
@@ -187,7 +181,6 @@ func TestExitSelectionOwnershipAndModes(t *testing.T) {
 		}
 	}
 }
-
 
 func TestIntentInvalidConditions(t *testing.T) {
 	for _, conditions := range []ledger.IntentConditions{{Limit: intentPrice("-1")}, {StopBars: -1}, {TrailingPercent: intentPrice("100")}, {ActivationPrice: intentPrice("10")}, {Stop: intentPrice("10"), TrailingPercent: intentPrice("1")}} {

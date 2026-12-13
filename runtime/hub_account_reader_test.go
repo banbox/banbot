@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/banbox/banbot/strat/engine"
+
 	"github.com/banbox/banbot/execution/ledger"
 
 	"github.com/banbox/banbot/biz/orders"
@@ -53,7 +55,7 @@ func TestFactorOnlyHubRobotReadsLedgerReadOnly(t *testing.T) {
 			Name: "factor",
 		},
 	}}
-	job.Eng().BindRuntimeState(rt.Strategies, rt.Core, rt.Clock)
+	engine.Of(job).BindRuntimeState(rt.Strategies, rt.Core, rt.Clock)
 	if eq, av := job.AccountEquity(), job.AvailableBalance(); eq != 1000 || av != 1000 {
 		t.Fatalf("strategy-facing metrics: equity=%v available=%v", eq, av)
 	}

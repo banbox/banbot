@@ -5,20 +5,21 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/execution/ledger"
-	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/backtest"
+	fcore "github.com/banbox/banbot/factor/core"
+	fportfolio "github.com/banbox/banbot/factor/portfolio"
 	"github.com/banbox/banbot/factor/research"
 )
 
 func TestLiveGenerationSettledScopeRemovalFillsThroughFreshAccountSink(t *testing.T) {
-	c := paperConfig(t, archiveConfig(t, false))
+	c := paperConfig(t, ArchiveConfig(t, false))
 	c.Mode = Trade
 	c.Chunks = nil
 	c.Manifest.Costs.FundingPolicy = "explicit-zero"
 	c.Manifest.Costs.FeeRate = 0
 	c.Manifest.Costs.SlippageRate = 0
 	var err error
-	c.Plan, err = factor.New().Add("value", factor.Field("kline", "close", "1h")).Compile()
+	c.Plan, err = fcore.New().Add("value", fcore.Field("kline", "close", "1h")).Compile()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -29,12 +30,12 @@ func TestLiveGenerationSettledScopeRemovalFillsThroughFreshAccountSink(t *testin
 	}
 	defer closeAccount()
 	ctx := context.Background()
-	portfolio := func(sequence uint64, targets map[int32]float64) *factor.TargetPortfolio {
-		p := patchPortfolio(t, sequence, factor.Full, 10000, targets)
+	portfolio := func(sequence uint64, targets map[int32]float64) *fportfolio.TargetPortfolio {
+		p := patchPortfolio(t, sequence, fportfolio.Full, 10000, targets)
 		spec := p.Spec()
 		spec.AccountID = c.AccountID
 		spec.StrategyID = c.StrategyID
-		p, err = factor.NewTargetPortfolio(spec, targets)
+		p, err = fportfolio.NewTargetPortfolio(spec, targets)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -63,21 +64,21 @@ func TestLiveGenerationSettledScopeRemovalFillsThroughFreshAccountSink(t *testin
 			t.Fatal("old SID did not settle")
 		}
 	}
-	old, err := NewLive(c, sink, func() int64 { return 30 }, nil)
+	old, err := NewLive(context.Background(), c, sink, func() int64 { return 30 }, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer old.Stop()
-	old.previous = sink.previous
+	old.previous = sink.Previous
 	old.sequence = 2
 	old.lastDecision = 10
 	nextCfg := c
-	nextCfg.Snapshot.Universe = factor.Universe{Version: "next", Static: true, Investable: []int32{2}, Reference: []int32{2}, Evaluation: []int32{2}, Tradable: []int32{2}, Tracked: []int32{2}}
+	nextCfg.Snapshot.Universe = fcore.Universe{Version: "next", Static: true, Investable: []int32{2}, Reference: []int32{2}, Evaluation: []int32{2}, Tradable: []int32{2}, Tracked: []int32{2}}
 	nextCfg.Execution.Instruments = map[int32]ledger.Instrument{2: sink.Instruments[2]}
 	fresh := *sink
 	fresh.Instruments = nextCfg.Execution.Instruments
-	fresh.previous = nil
-	next, err := NewLive(nextCfg, &fresh, func() int64 { return 30 }, nil)
+	fresh.Previous = nil
+	next, err := NewLive(context.Background(), nextCfg, &fresh, func() int64 { return 30 }, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,10 +86,10 @@ func TestLiveGenerationSettledScopeRemovalFillsThroughFreshAccountSink(t *testin
 	if err := next.InheritAdmission(old); err != nil {
 		t.Fatal(err)
 	}
-	if _, exists := fresh.previous.Targets()[1]; exists {
+	if _, exists := fresh.Previous.Targets()[1]; exists {
 		t.Fatal("fresh AccountSink retained settled old scope")
 	}
-	if _, exists := sink.previous.Targets()[1]; !exists {
+	if _, exists := sink.Previous.Targets()[1]; !exists {
 		t.Fatal("inheritance mutated old AccountSink scope")
 	}
 	quote = backtest.Quote{AtMS: 30, AvailableAt: 30, Price: 100}

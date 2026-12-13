@@ -7,6 +7,7 @@ import (
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/calendar"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/download"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banexg/errs"
 )
@@ -92,7 +93,7 @@ func reportDayCloses(deps *ReportDeps, ins *orm.Instrument, grid *ormo.DayGrid, 
 	}
 	defer release()
 	// a trading day can begin (night session, local midnight) before the UTC-aligned start of the window
-	_, bars, err := queries.GetOHLCV(ins, "1d", startMS-2*dayMS, queryEnd, 0, false)
+	_, bars, err := download.On(queries).GetOHLCV(ins, "1d", startMS-2*dayMS, queryEnd, 0, false)
 	if err != nil {
 		return nil, err
 	}

@@ -1,8 +1,9 @@
 package backtest
 
 import (
-	"github.com/banbox/banbot/factor"
 	"testing"
+
+	fportfolio "github.com/banbox/banbot/factor/portfolio"
 )
 
 func TestPatchKeepsDriftedQuantityAndFullHistory(t *testing.T) {
@@ -15,10 +16,10 @@ func TestPatchKeepsDriftedQuantityAndFullHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	sp := first.Spec()
-	sp.Mode = factor.Patch
+	sp.Mode = fportfolio.Patch
 	sp.PlanSequence = 2
 	sp.Budget.NAV = b.State().NAV
-	patch, err := factor.NewTargetPortfolio(sp, map[int32]float64{2: .2})
+	patch, err := fportfolio.NewTargetPortfolio(sp, map[int32]float64{2: .2})
 	if err != nil {
 		t.Fatal(err)
 	}

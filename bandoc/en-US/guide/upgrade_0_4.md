@@ -113,7 +113,7 @@ The other keys (`stake_amount`, `wallet_amounts`, `run_policy`, `pairs`, `pairli
 | `ExSymbol.Exchange`, `ExSymbol.ExgReal` | `Instrument.Scope` (the listing scope of the instrument) |
 | `ExSymbol.Market` (spot/linear/inverse/option) | `Instrument.Asset`, `Instrument.Kind`, `Instrument.Inverse`, plus `Quote`, `Settle` and more |
 
-The type `orm.ExSymbol` and package functions such as `orm.GetExSymbol`, `orm.GetExSymbolCur` and `orm.GetSymbolByID` no longer exist. Instruments are looked up through the runtime's `orm.Catalog`: `BySID(sid)`, `Lookup(symbol, market...)`, `Resolve(symbol)`.
+The type `orm.ExSymbol` and package functions such as `orm.GetExSymbol`, `orm.GetExSymbolCur` and `orm.GetSymbolByID` no longer exist. Instruments are looked up through the runtime's `catalog.Catalog`: `BySID(sid)`, `Lookup(symbol, market...)`, `Resolve(symbol)`.
 
 ### Keys are sids
 

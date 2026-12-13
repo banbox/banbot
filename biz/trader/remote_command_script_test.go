@@ -1,11 +1,12 @@
 package trader
 
 import (
-	acct "github.com/banbox/banbot/biz/account"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	acct "github.com/banbox/banbot/biz/account"
 
 	"github.com/banbox/banbot/biz"
 	accountpkg "github.com/banbox/banbot/biz/account"

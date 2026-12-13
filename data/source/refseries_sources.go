@@ -3,22 +3,24 @@ package source
 import (
 	"context"
 	"fmt"
-	exgvenue "github.com/banbox/banbot/exg/venue"
-	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banexg"
-	"github.com/banbox/banexg/errs"
 	"sync"
 	"time"
+
+	exgvenue "github.com/banbox/banbot/exg/venue"
+	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/refdata"
+	"github.com/banbox/banexg"
+	"github.com/banbox/banexg/errs"
 )
 
 // Built-in data sources of the daily reference series: "yield_curve", "swap_rate" and "fx_rate". A strategy
 // subscribes them like any other series and the normal backfill downloads what is missing:
 //
-//	yield_curve  target = orm.YieldCurveInstrument; venue = the data venue named by the instrument's Product
+//	yield_curve  target = refdata.YieldCurveInstrument; venue = the data venue named by the instrument's Product
 //	             with banexg.YieldCurveFetcher (else the first data venue that has the capability)
 //	swap_rate    target = a venue instrument; venue = the data venue of its market with banexg.SwapRateFetcher.
 //	             The capability publishes current rates only: history accumulates, it cannot be backfilled.
-//	fx_rate      target = orm.FXInstrument "BASE/QUOTE"; venue = the first data venue that lists an instrument
+//	fx_rate      target = refdata.FXInstrument "BASE/QUOTE"; venue = the first data venue that lists an instrument
 //	             BASE/QUOTE (the venue named by Product when it is set), rates are its daily closes
 //
 // A backfill records the range it asked for as answered, also when the venue has not published the newest day
@@ -47,15 +49,15 @@ type RefSeriesSource struct {
 }
 
 func newYieldCurveSource() *RefSeriesSource {
-	return &RefSeriesSource{info: orm.NewYieldCurveSeriesInfo(), fetch: fetchYieldCurveHistory}
+	return &RefSeriesSource{info: refdata.NewYieldCurveSeriesInfo(), fetch: fetchYieldCurveHistory}
 }
 
 func newSwapRateSource() *RefSeriesSource {
-	return &RefSeriesSource{info: orm.NewSwapRateSeriesInfo(), fetch: fetchSwapRateHistory}
+	return &RefSeriesSource{info: refdata.NewSwapRateSeriesInfo(), fetch: fetchSwapRateHistory}
 }
 
 func newFXRateSource() *RefSeriesSource {
-	return &RefSeriesSource{info: orm.NewFXRateSeriesInfo(), fetch: fetchFXRateHistory}
+	return &RefSeriesSource{info: refdata.NewFXRateSeriesInfo(), fetch: fetchFXRateHistory}
 }
 
 func (s *RefSeriesSource) Info() *orm.SeriesInfo { return s.info }
@@ -197,7 +199,7 @@ func fetchYieldCurveHistory(s *RefSeriesSource, ins *orm.Instrument, startMS, en
 			break // the curve names its venue: another venue's curve of the same name is a different curve
 		}
 		if exgvenue.Supports[banexg.YieldCurveFetcher](exchange) {
-			return orm.FetchYieldCurveRecords(exchange, ins, startMS, endMS)
+			return refdata.FetchYieldCurveRecords(exchange, ins, startMS, endMS)
 		}
 	}
 	return nil, notSupported("yield curve " + ins.Symbol)
@@ -212,7 +214,7 @@ func fetchSwapRateHistory(s *RefSeriesSource, ins *orm.Instrument, startMS, endM
 	if exchange == nil {
 		return nil, notSupported("swap rates of " + ins.Symbol)
 	}
-	rows, err := orm.FetchSwapRateRecords(exchange, []*orm.Instrument{ins}, nowMS)
+	rows, err := refdata.FetchSwapRateRecords(exchange, []*orm.Instrument{ins}, nowMS)
 	if err != nil || rows[ins.ID] == nil {
 		return nil, err
 	}
@@ -237,5 +239,5 @@ func fetchFXRateHistory(s *RefSeriesSource, ins *orm.Instrument, startMS, endMS 
 	if exchange == nil {
 		return nil, notSupported("fx pair " + ins.Symbol)
 	}
-	return orm.FetchFXRateRecords(exchange, symbol, ins, startMS, min(endMS, s.nowMS()))
+	return refdata.FetchFXRateRecords(exchange, symbol, ins, startMS, min(endMS, s.nowMS()))
 }

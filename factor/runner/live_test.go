@@ -2,22 +2,25 @@ package runner
 
 import (
 	"context"
-	"github.com/banbox/banbot/factor"
-	"github.com/banbox/banbot/factor/backtest"
-	"github.com/banbox/banbot/factor/research"
-	"github.com/banbox/banbot/orm"
 	"reflect"
 	"slices"
 	"testing"
+
+	"github.com/banbox/banbot/factor/backtest"
+	fcore "github.com/banbox/banbot/factor/core"
+	fportfolio "github.com/banbox/banbot/factor/portfolio"
+	"github.com/banbox/banbot/factor/research"
+	fstore "github.com/banbox/banbot/factor/store"
+	"github.com/banbox/banbot/orm"
 )
 
-type liveSink struct {
-	targets []*factor.TargetPortfolio
+type LiveSink struct {
+	targets []*fportfolio.TargetPortfolio
 	at      []int64
 }
 
 type scopedQuoteSink struct {
-	liveSink
+	LiveSink
 	quoted   []int32
 	navCalls int
 }
@@ -33,11 +36,11 @@ func (s *scopedQuoteSink) ObserveQuote(_ context.Context, sid int32, _ backtest.
 }
 
 func TestLiveReferencePriceRowsFeedDAGWithoutExecutionQuote(t *testing.T) {
-	c := archiveConfig(t, false)
+	c := ArchiveConfig(t, false)
 	c.Manifest.Costs.FundingPolicy = "explicit-zero"
-	c.Snapshot.Universe = factor.Universe{Version: "scoped", Static: true, Investable: []int32{2}, Tradable: []int32{2}, Tracked: []int32{1}, Reference: []int32{3}, Evaluation: []int32{4}}
+	c.Snapshot.Universe = fcore.Universe{Version: "scoped", Static: true, Investable: []int32{2}, Tradable: []int32{2}, Tracked: []int32{1}, Reference: []int32{3}, Evaluation: []int32{4}}
 	c.Snapshot.SIDMap[4] = "asset-4"
-	plan, err := factor.New().Add("close", factor.Field("kline", "close", "1h")).Compile()
+	plan, err := fcore.New().Add("close", fcore.Field("kline", "close", "1h")).Compile()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -45,13 +48,13 @@ func TestLiveReferencePriceRowsFeedDAGWithoutExecutionQuote(t *testing.T) {
 	c.Combo = research.ComboSpec{Method: research.Fixed, Columns: []string{"close"}, Weights: map[string]float64{"close": 1}}
 	c.Prices = PriceStream{Source: "kline", TimeFrame: "1h", Field: "close"}
 	sink := &scopedQuoteSink{}
-	live, err := NewLive(c, sink, func() int64 { return 3600002 }, nil)
+	live, err := NewLive(context.Background(), c, sink, func() int64 { return 3600002 }, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer live.Stop()
 	for _, sid := range []int32{1, 2, 3, 4} {
-		r := factor.VersionRecord{Series: orm.DataSeries{Source: "kline", TimeFrame: "1h", Sid: sid, Closed: true, TimeMS: 0, EndMS: 3600000, Values: map[string]any{"close": 100.0}}, EventTime: 3600000, AvailableAt: 3600001, IngestedAt: 3600002, Revision: 1, SourceVersion: "v1"}
+		r := fstore.VersionRecord{Series: orm.DataSeries{Source: "kline", TimeFrame: "1h", Sid: sid, Closed: true, TimeMS: 0, EndMS: 3600000, Values: map[string]any{"close": 100.0}}, EventTime: 3600000, AvailableAt: 3600001, IngestedAt: 3600002, Revision: 1, SourceVersion: "v1"}
 		if err := live.Observe(context.Background(), r); err != nil {
 			t.Fatal(err)
 		}
@@ -77,12 +80,12 @@ func TestLiveEvaluationOnlyRowsDoNotChangeTradingReadinessOrTargets(t *testing.T
 	var baseline map[int32]float64
 	for _, mode := range []string{"absent", "current", "future"} {
 		t.Run(mode, func(t *testing.T) {
-			c := archiveConfig(t, false)
+			c := ArchiveConfig(t, false)
 			c.Manifest.Costs.FundingPolicy = "explicit-zero"
 			c.Manifest.Portfolio.K = 1
-			c.Snapshot.Universe = factor.Universe{Version: "scoped", Static: true, Investable: []int32{1, 2}, Tradable: []int32{1, 2}, Tracked: []int32{1, 2}, Reference: []int32{3}, Evaluation: []int32{4}}
+			c.Snapshot.Universe = fcore.Universe{Version: "scoped", Static: true, Investable: []int32{1, 2}, Tradable: []int32{1, 2}, Tracked: []int32{1, 2}, Reference: []int32{3}, Evaluation: []int32{4}}
 			c.Snapshot.SIDMap[4] = "asset-4"
-			plan, err := factor.New().Add("close", factor.Field("kline", "close", "1h")).Compile()
+			plan, err := fcore.New().Add("close", fcore.Field("kline", "close", "1h")).Compile()
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -90,13 +93,13 @@ func TestLiveEvaluationOnlyRowsDoNotChangeTradingReadinessOrTargets(t *testing.T
 			c.Combo = research.ComboSpec{Method: research.Fixed, Columns: []string{"close"}, Weights: map[string]float64{"close": 1}}
 			clock := int64(3600002)
 			sink := &scopedQuoteSink{}
-			live, err := NewLive(c, sink, func() int64 { return clock }, nil)
+			live, err := NewLive(context.Background(), c, sink, func() int64 { return clock }, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
 			defer live.Stop()
-			row := func(sid int32, source, timeframe, field string, event int64, value float64) factor.VersionRecord {
-				return factor.VersionRecord{Series: orm.DataSeries{Source: source, TimeFrame: timeframe, Sid: sid, Closed: true, TimeMS: event - 1, EndMS: event, Values: map[string]any{field: value}}, EventTime: event, AvailableAt: event, IngestedAt: clock, Revision: 1, SourceVersion: "v1"}
+			row := func(sid int32, source, timeframe, field string, event int64, value float64) fstore.VersionRecord {
+				return fstore.VersionRecord{Series: orm.DataSeries{Source: source, TimeFrame: timeframe, Sid: sid, Closed: true, TimeMS: event - 1, EndMS: event, Values: map[string]any{field: value}}, EventTime: event, AvailableAt: event, IngestedAt: clock, Revision: 1, SourceVersion: "v1"}
 			}
 			if mode != "absent" {
 				event := int64(3600000)
@@ -149,14 +152,14 @@ func TestLiveEvaluationOnlyRowsDoNotChangeTradingReadinessOrTargets(t *testing.T
 	}
 }
 
-func (s *liveSink) StrategyNAV(context.Context, int64) (float64, error) { return 10000, nil }
-func (s *liveSink) ProcessSnapshot(_ context.Context, p *factor.TargetPortfolio, _ map[int32]backtest.Quote, at int64) error {
+func (s *LiveSink) StrategyNAV(context.Context, int64) (float64, error) { return 10000, nil }
+func (s *LiveSink) ProcessSnapshot(_ context.Context, p *fportfolio.TargetPortfolio, _ map[int32]backtest.Quote, at int64) error {
 	s.targets = append(s.targets, p)
 	s.at = append(s.at, at)
 	return nil
 }
 func TestLiveDelayedBarrierAndStrictAfterCompletion(t *testing.T) {
-	c := archiveConfig(t, false)
+	c := ArchiveConfig(t, false)
 	c.Manifest.Costs.FundingPolicy = "explicit-zero"
 	c.Manifest.Portfolio.K = 1
 	u := &c.Snapshot.Universe
@@ -165,22 +168,22 @@ func TestLiveDelayedBarrierAndStrictAfterCompletion(t *testing.T) {
 	u.Tradable = u.Tradable[:3]
 	u.Tracked = u.Tracked[:3]
 	u.Evaluation = u.Evaluation[:3]
-	plan, err := factor.New().Add("close", factor.Field("kline", "close", "1h")).Compile()
+	plan, err := fcore.New().Add("close", fcore.Field("kline", "close", "1h")).Compile()
 	if err != nil {
 		t.Fatal(err)
 	}
 	c.Plan = plan
 	c.Combo = research.ComboSpec{Method: research.Fixed, Columns: []string{"close"}, Weights: map[string]float64{"close": 1}}
 	clock := int64(3600002)
-	sink := &liveSink{}
-	live, err := NewLive(c, sink, func() int64 { return clock }, nil)
+	sink := &LiveSink{}
+	live, err := NewLive(context.Background(), c, sink, func() int64 { return clock }, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer live.Stop()
 	ctx := context.Background()
-	row := func(sid int32, source, freq, field string, at, available int64, value float64) factor.VersionRecord {
-		return factor.VersionRecord{Series: orm.DataSeries{Source: source, TimeFrame: freq, Sid: sid, Closed: true, TimeMS: at - 3600000, EndMS: at, Values: map[string]any{field: value}}, EventTime: at, AvailableAt: available, IngestedAt: available, Revision: 1, SourceVersion: "v1"}
+	row := func(sid int32, source, freq, field string, at, available int64, value float64) fstore.VersionRecord {
+		return fstore.VersionRecord{Series: orm.DataSeries{Source: source, TimeFrame: freq, Sid: sid, Closed: true, TimeMS: at - 3600000, EndMS: at, Values: map[string]any{field: value}}, EventTime: at, AvailableAt: available, IngestedAt: available, Revision: 1, SourceVersion: "v1"}
 	}
 	for _, sid := range []int32{1, 2} {
 		if err = live.Observe(ctx, row(sid, "kline", "1h", "close", 3600000, clock, float64(sid)*100)); err != nil {

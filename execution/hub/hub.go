@@ -10,12 +10,11 @@ import (
 	"sync"
 	"time"
 
+	accountpkg "github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/execution/store"
 	"github.com/banbox/banbot/internal/lifecycle"
-	accountpkg "github.com/banbox/banbot/execution/account"
 )
-
 
 // HubAccountRegistration is supplied by a robot, never loaded from hub YAML.
 // Configuration may contain credentials and must not be logged or echoed.
@@ -24,7 +23,6 @@ type HubAccountRegistration struct {
 	Env           string
 	Configuration json.RawMessage
 }
-
 
 // HubAccountBinding transfers a fully initialized account to the hub. Shutdown
 // must stop and join its owner/workers before closing its store and transport.
@@ -38,9 +36,7 @@ type HubAccountBinding struct {
 	RegisterAdditional func(context.Context, HubAccountRegistration) error
 }
 
-
 type HubAccountFactory func(context.Context, HubAccountRegistration) (HubAccountBinding, error)
-
 
 type hubAccount struct {
 	hash    [32]byte
@@ -49,7 +45,6 @@ type hubAccount struct {
 	binding HubAccountBinding
 	err     error
 }
-
 
 // Hub owns account lifetimes independently of robot connections. Its API only
 // accepts account-level commands; SDK calls and ledger transactions stay local.
@@ -68,7 +63,6 @@ type Hub struct {
 	closeErr      error
 }
 
-
 func NewHub(factory HubAccountFactory) (*Hub, error) {
 	if factory == nil {
 		return nil, errors.New("execution: hub account factory required")
@@ -76,7 +70,6 @@ func NewHub(factory HubAccountFactory) (*Hub, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Hub{ctx: ctx, cancel: cancel, factory: factory, accounts: map[ledger.AccountKey]*hubAccount{}}, nil
 }
-
 
 func hubRegistrationHash(request HubAccountRegistration) ([32]byte, error) {
 	if err := request.Account.Validate(); err != nil {
@@ -101,7 +94,6 @@ func hubRegistrationHash(request HubAccountRegistration) ([32]byte, error) {
 	}
 	return sha256.Sum256(body), nil
 }
-
 
 func (h *Hub) Register(ctx context.Context, request HubAccountRegistration) error {
 	if err := ctx.Err(); err != nil {
@@ -180,7 +172,6 @@ func (h *Hub) Register(ctx context.Context, request HubAccountRegistration) erro
 	return err
 }
 
-
 func (h *Hub) Use(ctx context.Context, key ledger.AccountKey, call func(*accountpkg.SharedAccountBorrow) error) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -215,7 +206,6 @@ func (h *Hub) Use(ctx context.Context, key ledger.AccountKey, call func(*account
 	return call(borrow)
 }
 
-
 func (h *Hub) Snapshot(ctx context.Context, key ledger.AccountKey) (ledger.AccountSnapshot, error) {
 	var result ledger.AccountSnapshot
 	err := h.Use(ctx, key, func(account *accountpkg.SharedAccountBorrow) error {
@@ -226,12 +216,10 @@ func (h *Hub) Snapshot(ctx context.Context, key ledger.AccountKey) (ledger.Accou
 	return result, err
 }
 
-
 type hubTargetRevision struct {
 	Hash    [32]byte
 	Request accountpkg.StrategyRebalance
 }
-
 
 func (h *Hub) ClaimStrategyWriter(ctx context.Context, key ledger.AccountKey, claim accountpkg.StrategyWriterClaim) (accountpkg.StrategyWriterLease, error) {
 	var lease accountpkg.StrategyWriterLease
@@ -242,7 +230,6 @@ func (h *Hub) ClaimStrategyWriter(ctx context.Context, key ledger.AccountKey, cl
 	})
 	return lease, err
 }
-
 
 func (h *Hub) RebalanceStrategy(ctx context.Context, key ledger.AccountKey, request accountpkg.StrategyRebalance, _ int64) error {
 	if request.ProposalHash != "" && !accountpkg.ValidProposalHash(request.ProposalHash) || len(request.ProposalState) > accountpkg.MaxPolicyStateBytes || len(request.ProposalState) > 0 && (!json.Valid(request.ProposalState) || request.ProposalHash == "") {
@@ -311,7 +298,6 @@ func (h *Hub) RebalanceStrategy(ctx context.Context, key ledger.AccountKey, requ
 	})
 }
 
-
 func (h *Hub) ProjectionEvents(ctx context.Context, key ledger.AccountKey, name string, limit int) ([]store.CommittedEvent, error) {
 	var result []store.CommittedEvent
 	err := h.Use(ctx, key, func(account *accountpkg.SharedAccountBorrow) error {
@@ -322,13 +308,11 @@ func (h *Hub) ProjectionEvents(ctx context.Context, key ledger.AccountKey, name 
 	return result, err
 }
 
-
 func (h *Hub) AdvanceProjection(ctx context.Context, key ledger.AccountKey, name string, through int64) error {
 	return h.Use(ctx, key, func(account *accountpkg.SharedAccountBorrow) error {
 		return account.AdvanceProjection(ctx, name, through)
 	})
 }
-
 
 func (h *Hub) ObservePendingFeed(ctx context.Context, key ledger.AccountKey, observation accountpkg.PendingFeedObservation) (bool, error) {
 	var accepted bool
@@ -339,7 +323,6 @@ func (h *Hub) ObservePendingFeed(ctx context.Context, key ledger.AccountKey, obs
 	})
 	return accepted, err
 }
-
 
 func (h *Hub) ApplyPendingCommand(ctx context.Context, key ledger.AccountKey, command accountpkg.PendingCommand) (int64, error) {
 	if command.StrategyEpoch == 0 || command.StrategySequence == 0 {
@@ -354,7 +337,6 @@ func (h *Hub) ApplyPendingCommand(ctx context.Context, key ledger.AccountKey, co
 	return revision, err
 }
 
-
 func (h *Hub) PendingOrders(ctx context.Context, key ledger.AccountKey) ([]ledger.PendingDefinition, error) {
 	var book []ledger.PendingDefinition
 	err := h.Use(ctx, key, func(account *accountpkg.SharedAccountBorrow) error {
@@ -364,7 +346,6 @@ func (h *Hub) PendingOrders(ctx context.Context, key ledger.AccountKey) ([]ledge
 	})
 	return book, err
 }
-
 
 // ApplyTimeSeriesExit resolves the selector and shared quantity budget at the
 // account owner, not by issuing independent per-lot RPC reductions.
@@ -380,7 +361,6 @@ func (h *Hub) ApplyTimeSeriesExit(ctx context.Context, key ledger.AccountKey, co
 	})
 	return result, err
 }
-
 
 func (h *Hub) Close() error {
 	h.closeOnce.Do(func() {

@@ -10,13 +10,11 @@ import (
 	"github.com/banbox/banbot/execution/store"
 )
 
-
 type archivedPaperOrder struct {
 	Intent ledger.OrderIntent
 	Client string
 	Result ledger.QueryResult
 }
-
 
 // BindStore restores the opt-in durable venue journal or enables indexed cold
 // receipt read-through. File-free paper sessions retain their existing path.
@@ -38,7 +36,6 @@ func (a *PaperAdapter) BindStore(store *store.Store) error {
 	}
 	return nil
 }
-
 
 func (a *PaperAdapter) archiveSettled(ctx context.Context) error {
 	if a.history == nil {
@@ -73,7 +70,6 @@ func (a *PaperAdapter) archiveSettled(ctx context.Context) error {
 	}
 	return nil
 }
-
 
 func (a *PaperAdapter) archivedOrder(ctx context.Context, id, client string) (*paperOrder, error) {
 	if a.history == nil {

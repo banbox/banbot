@@ -1,6 +1,6 @@
 # 截面与多因子策略使用指南
 
-截面与多因子策略支持两种定义方式：表达式配置，以及常规 Go builder。两者生成同一种 `factor.Plan`，再由统一 runner 完成组合、持仓目标、回测和实盘决策。底层编译与执行过程见 [核心架构原理](factor_expression_architecture.md)。
+截面与多因子策略支持两种定义方式：表达式配置，以及常规 Go builder。两者生成同一种 `fcore.Plan`，再由统一 runner 完成组合、持仓目标、回测和实盘决策。底层编译与执行过程见 [核心架构原理](factor_expression_architecture.md)。
 
 直接写公式从第 1 节开始；用 Go 构建和注册策略见第 6 节；两种方式如何运行权重回测、事件回测及实盘见第 7 节；小样本数值和研究检验见第 9 节。
 
@@ -233,12 +233,12 @@ import (
     "math"
 
     "github.com/banbox/banbot/entry"
-    "github.com/banbox/banbot/factor"
+    fcore "github.com/banbox/banbot/factor/core"
     "github.com/banbox/banbot/factor/research"
     "github.com/banbox/banbot/factor/runner"
 )
 
-func buildCodeFactors(c runner.Config, multi bool) (*factor.Plan, research.ComboSpec, error) {
+func buildCodeFactors(c runner.Config, multi bool) (*fcore.Plan, research.ComboSpec, error) {
     window := 24
     for name, value := range c.Manifest.Parameters {
         if name == "k" { continue } // 持仓选择由入口和 portfolio 负责。
@@ -254,13 +254,13 @@ func buildCodeFactors(c runner.Config, multi bool) (*factor.Plan, research.Combo
     if c.Factor.Source == "" || c.Factor.Field == "" || c.Factor.TimeFrame == "" {
         return nil, research.ComboSpec{}, fmt.Errorf("source, field and timeframe are required")
     }
-    price := factor.Positive(factor.Field(c.Factor.Source, c.Factor.Field, c.Factor.TimeFrame))
-    momentum := factor.Return(price, window)
-    builder := factor.New().Add("momentum", factor.ZScore(momentum))
+    price := fcore.Positive(fcore.Field(c.Factor.Source, c.Factor.Field, c.Factor.TimeFrame))
+    momentum := fcore.Return(price, window)
+    builder := fcore.New().Add("momentum", fcore.ZScore(momentum))
     combo := research.ComboSpec{Method: research.Equal, Columns: []string{"momentum"}}
     if multi {
-        volatility := factor.StdDev(factor.Return(price, 1), window, 0)
-        builder.Add("low_volatility", factor.ZScore(factor.Neg(volatility)))
+        volatility := fcore.StdDev(fcore.Return(price, 1), window, 0)
+        builder.Add("low_volatility", fcore.ZScore(fcore.Neg(volatility)))
         combo = research.ComboSpec{
             Method: research.Fixed,
             Columns: []string{"momentum", "low_volatility"},
@@ -272,10 +272,10 @@ func buildCodeFactors(c runner.Config, multi bool) (*factor.Plan, research.Combo
 }
 
 func init() {
-    if err := runner.RegisterDefinition("CodeMomentumV1", func(c runner.Config) (*factor.Plan, research.ComboSpec, error) {
+    if err := runner.RegisterDefinition("CodeMomentumV1", func(c runner.Config) (*fcore.Plan, research.ComboSpec, error) {
         return buildCodeFactors(c, false)
     }); err != nil { panic(err) }
-    if err := runner.RegisterDefinition("CodeMultiFactorV1", func(c runner.Config) (*factor.Plan, research.ComboSpec, error) {
+    if err := runner.RegisterDefinition("CodeMultiFactorV1", func(c runner.Config) (*fcore.Plan, research.ComboSpec, error) {
         return buildCodeFactors(c, true)
     }); err != nil { panic(err) }
 }
@@ -316,7 +316,7 @@ go build -o factorbot ./cmd/factorbot
 
 原生 Go builder 支持表达式白名单以外的节点，例如 `GroupDemean`、`GroupZScore`；其源周期、分类字段和可见性契约仍需由调用方明确提供，不能推断任意混合周期已经可用。新公式优先组合现有原生 `Add/Sub/Mul/Div/Neg/Abs/Log/Sqrt/Pow/Min/Max` 等节点，预热和公共子图仍由 Compile 推导。
 
-只有缺少原子计算时，才使用 `factor.Custom(version, inputs, evaluate)` 编写可信纯逐点函数。`inputs` 声明依赖，回调消费 `[]factor.Numeric` 并返回 Numeric；必须保留无效原因，不能偷偷读取账户、最新行情或修改共享状态。不同实现必须使用不同版本，编译器不会自动识别闭包代码。涉及历史状态的新算子需要内核支持和 Session/Batch、克隆与恢复测试，不能在 Custom 闭包中自建隐式滚动状态。
+只有缺少原子计算时，才使用 `fcore.Custom(version, inputs, evaluate)` 编写可信纯逐点函数。`inputs` 声明依赖，回调消费 `[]fcore.Numeric` 并返回 Numeric；必须保留无效原因，不能偷偷读取账户、最新行情或修改共享状态。不同实现必须使用不同版本，编译器不会自动识别闭包代码。涉及历史状态的新算子需要内核支持和 Session/Batch、克隆与恢复测试，不能在 Custom 闭包中自建隐式滚动状态。
 
 因子和组合分数确定后，默认持仓构建器按 `score` 选择最高/最低各 `k` 个有效、可投资且可交易资产，根据 `long_notional`、`short_notional` 分配冻结 NAV 的名义权重。至少需要 `2*k` 个有效候选；不足或全部分数相同时跳过替换并保持已有组合，同时输出诊断。它输出的是目标组合，不是策略逐资产自行下单。
 
@@ -380,7 +380,7 @@ run_policy:
 
 `code_live.yml` 可沿用上面的 Go 选择或表达式配置，但须移除 `archive`，使用实时行情源，并提供或由已验证绑定补齐 Universe、SID 映射、schema 和 source version。多策略共用账户时明确 `capital_weight` 和账户/策略风险限制；预算来自对账后的账户状态。实盘使用 `equal`/`fixed`，当前驱动拒绝 `history-ic`。
 
-在自己维护行情与账户生命周期的 Go 应用中，可以调用 `runner.NewLive(c, sink, clock, output)`，启动时通过 `Warmup` 提交完整历史、用 `ValidateWarmup` 确认预热到目标网格，再用 `Observe` 提交带版本/可见时间的实时记录、`Flush` 推进决策、`Stop` 释放资源。历史驱动对应 `runner.Run(ctx,c,sink,output)`。这些是装配 API：仍须提供有效 Config、必要的预算/执行 sink 和输入，不是将 Plan 传进去就可以自动获得账户或行情。
+在自己维护行情与账户生命周期的 Go 应用中，可以调用 `runner.NewLive(ctx, c, sink, clock, output)`（`ctx` 是引擎生命周期的父 ctx），启动时通过 `Warmup` 提交完整历史、用 `ValidateWarmup` 确认预热到目标网格，再用 `Observe` 提交带版本/可见时间的实时记录、`Flush` 推进决策、`Stop` 释放资源。历史驱动对应 `runner.Run(ctx,c,sink,output)`。这些是装配 API：仍须提供有效 Config、必要的预算/执行 sink 和输入，不是将 Plan 传进去就可以自动获得账户或行情。
 
 ## 8. 多源与显式采样
 
@@ -406,7 +406,7 @@ combine:
 
 `sampling: asof` 与 `asof-latest` 等效。它在决策网格取当时可见且未超过 `max_age_ms` 的观测；发布、接收、事件时间与屏障仍由数据输入和快照负责。超龄或缺少所需流会阻止求值，不会自动读取未来观测。
 
-叶节点 `sampling: asof` 后的时序窗口计数为决策观察次数：在小时决策上对 `asof` 字段计算 24 个观察的窗口，不等于 24 个交易日。需要原生日频/4 小时指标时，使用 `mtf.asof("1d", ts.ema(close, 20))`（Go 侧对应 `factor.AsOfNode` / `factor.SubTF`），使内部时序窗口仅在源周期已闭合 bar（`barEnd <= GridTime`）到达时步进一次，再因果 `AsOf` 投影到决策网格。需要引用特定基准品种（如 `"BTC/USDT:USDT"`）计算滚动 Beta/相关系数或市场状态门控时，使用 `ref.field("BTC/USDT:USDT", "close")`（Go 侧 `factor.RefAssetField`）。
+叶节点 `sampling: asof` 后的时序窗口计数为决策观察次数：在小时决策上对 `asof` 字段计算 24 个观察的窗口，不等于 24 个交易日。需要原生日频/4 小时指标时，使用 `mtf.asof("1d", ts.ema(close, 20))`（Go 侧对应 `fcore.AsOfNode` / `fcore.SubTF`），使内部时序窗口仅在源周期已闭合 bar（`barEnd <= GridTime`）到达时步进一次，再因果 `AsOf` 投影到决策网格。需要引用特定基准品种（如 `"BTC/USDT:USDT"`）计算滚动 Beta/相关系数或市场状态门控时，使用 `ref.field("BTC/USDT:USDT", "close")`（Go 侧 `fcore.RefAssetField`）。
 
 ### 基本面、成分与混合日历
 
@@ -450,7 +450,7 @@ combine: {method: fixed, weights: {value: 1, momentum: 1}}
 
 限制：这些引用只能在决策周期上使用，不能放进 `mtf.asof`；绑定别名不能叫 `fin` 或基本面表名；公式至少要引用一个数据流字段（例如 `kline.close`），否则没有可驱动决策网格的输入。
 
-提供输入（Go 装配）：`runner.Config.FinLoader = runner.NewOrmFin(q)` 或直接给 `Config.Fin`；`runner.Config.Membership` 给 `orm.LoadMembershipIndex` 的结果。实盘在新报告入库后调用 `Live.RefreshFundamentals`。配置文件入口目前不注入这两项。
+提供输入（Go 装配）：`runner.Config.FinLoader = runner.NewOrmFin(q)` 或直接给 `Config.Fin`；`runner.Config.Membership` 给 `refdata.LoadMembershipIndex` 的结果。实盘在新报告入库后调用 `Live.RefreshFundamentals`。配置文件入口目前不注入这两项。
 
 ## 9. 检查数值、有效性和因子效果
 
@@ -472,8 +472,9 @@ import (
     "fmt"
     "math"
 
-    "github.com/banbox/banbot/factor"
+    fcore "github.com/banbox/banbot/factor/core"
     "github.com/banbox/banbot/factor/expr"
+    fstore "github.com/banbox/banbot/factor/store"
     "github.com/banbox/banbot/orm"
 )
 
@@ -488,28 +489,28 @@ func main() {
         },
     })
     if err != nil { panic(err) }
-    session, err := factor.NewSession(plan)
+    session, err := fcore.NewSession(plan)
     if err != nil { panic(err) }
     sids := []int32{1, 2, 3}
-    var frame factor.Frame
+    var frame fcore.Frame
     for bar := 0; bar < 2; bar++ {
         at := int64(bar+1) * 3600000
-        var rows []factor.VersionRecord
-        var requirements []factor.Requirement
+        var rows []fstore.VersionRecord
+        var requirements []fcore.Requirement
         for _, sid := range sids {
             price := 100.0 + float64(bar)*10*float64(sid-1)
-            rows = append(rows, factor.Record(orm.DataSeries{
+            rows = append(rows, fcore.Record(orm.DataSeries{
                 Source: "kline", Sid: sid, TimeMS: at-3600000,
                 EndMS: at, TimeFrame: "1h", Closed: true,
                 Values: map[string]any{"close": price, "nullable": nil},
             }, 1, at, at, "v1"))
-            requirements = append(requirements, factor.Requirement{
+            requirements = append(requirements, fcore.Requirement{
                 SID: sid, Source: "kline", TimeFrame: "1h", EventTime: at,
             })
         }
-        snapshot, err := factor.Freeze(factor.SnapshotSpec{
+        snapshot, err := fcore.Freeze(fcore.SnapshotSpec{
             DecisionTime: at, ReplayTime: at,
-            Universe: factor.Universe{
+            Universe: fcore.Universe{
                 Version: "demo", Investable: sids, Reference: sids,
                 Tradable: sids, Evaluation: sids, Static: true,
             },
@@ -525,7 +526,7 @@ func main() {
     for _, sid := range sids {
         got := frame.Values["momentum"][sid]
         want := float64(sid-2) * math.Sqrt(1.5)
-        if got.Validity != factor.Valid || math.Abs(got.Value-want) > 1e-10 {
+        if got.Validity != fcore.Valid || math.Abs(got.Value-want) > 1e-10 {
             panic(fmt.Sprintf("SID %d: got %+v, want %g", sid, got, want))
         }
     }
@@ -535,7 +536,7 @@ func main() {
 
 `expr.Compile` 返回计划，组合应由 `runner.CompileDefinition(runner.Config{Expressions: &spec})` 解析，或单独调用 `research.Combine` 并提供完整 ComboSpec。直接运行 Session 不会自动读取 `Spec.Combine`，也不会下单。
 
-Go 代码版采用相同的小样本快照和 Session 检查：将示例中的表达式编译替换为 `factor.New().Add("momentum", factor.ZScore(factor.Return(factor.Positive(factor.Field("kline", "close", "1h")), 1))).Compile()`，其余数据、断言都保持一致。测试已注册定义时，通过 `runner.CompileDefinition` 提供 `Definition`、`Factor` 和 `Manifest.Parameters` 获取 Plan/ComboSpec；逐 bar 对照因子列，再用 `research.Combine` 对照组合分数。这样可以分别检查计算、组合和 runner 运行行为，避免只用最终收益证明实现正确。
+Go 代码版采用相同的小样本快照和 Session 检查：将示例中的表达式编译替换为 `fcore.New().Add("momentum", fcore.ZScore(fcore.Return(fcore.Positive(fcore.Field("kline", "close", "1h")), 1))).Compile()`，其余数据、断言都保持一致。测试已注册定义时，通过 `runner.CompileDefinition` 提供 `Definition`、`Factor` 和 `Manifest.Parameters` 获取 Plan/ComboSpec；逐 bar 对照因子列，再用 `research.Combine` 对照组合分数。这样可以分别检查计算、组合和 runner 运行行为，避免只用最终收益证明实现正确。
 
 与当前实现配套的测试：
 
@@ -543,7 +544,7 @@ Go 代码版采用相同的小样本快照和 Session 检查：将示例中的�
 go test ./factor/... ./entry -run 'Expression|Arithmetic|Pointwise|Constant|SessionBatch' -count=1
 ```
 
-完整的编译、手算、CSE、错误边界测试见 [compile_test.go](../factor/expr/compile_test.go)；原生算子测试见 [pointwise_test.go](../factor/pointwise_test.go)；归档/实盘决策一致性见 [expressions_test.go](../factor/runner/expressions_test.go)；配置和命令示例见 [factor_expressions_test.go](../entry/factor_expressions_test.go)。
+完整的编译、手算、CSE、错误边界测试见 [compile_test.go](../factor/expr/compile_test.go)；原生算子测试见 [pointwise_test.go](../factor/core/pointwise_test.go)；归档/实盘决策一致性见 [expressions_test.go](../factor/runner/expressions_test.go)；配置和命令示例见 [factor_expressions_test.go](../entry/factor_expressions_test.go)。
 
 如果本地同时有 `../banstrats`，其 `examples/crosssection` 保留了原 Go 策略，并在独立 `expressions.go` 中提供六个 `Expr` 后缀版本。可在 banstrats 根目录运行：
 

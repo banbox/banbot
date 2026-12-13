@@ -11,6 +11,8 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/banbox/banbot/strat/engine"
+
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm/ormo"
@@ -123,7 +125,7 @@ type TradeRequest struct {
 // when the order is then not queued. A refusal is never a script failure.
 type TradeAuthorizer func(req TradeRequest) (release func(), err error)
 
-// Host is the script wiring one strat.State resolves "js:" strategies through: the version source, the
+// Host is the script wiring one engine.State resolves "js:" strategies through: the version source, the
 // ctx.notify delivery and the trade pre-authorization. A host is shared by reference, so every State it is
 // attached to (State.SetScriptHost) sees later setter calls; two States with different hosts are fully isolated.
 type Host struct {
@@ -188,14 +190,14 @@ func (h *Host) authorize() TradeAuthorizer {
 type hostKey struct{}
 
 // Attach binds a host to a State (nil detaches it).
-func Attach(s *strat.State, h *Host) {
+func Attach(s *engine.State, h *Host) {
 	if s != nil {
 		s.SetExt(hostKey{}, h)
 	}
 }
 
 // HostOf returns the host attached to the State, creating an empty one on first use.
-func HostOf(s *strat.State) *Host {
+func HostOf(s *engine.State) *Host {
 	if s == nil {
 		return nil
 	}
@@ -207,7 +209,7 @@ func HostOf(s *strat.State) *Host {
 }
 
 // hostOrNil is the attached script wiring (nil when none; its readers are nil-safe).
-func hostOrNil(s *strat.State) *Host {
+func hostOrNil(s *engine.State) *Host {
 	if s == nil {
 		return nil
 	}
@@ -216,15 +218,15 @@ func hostOrNil(s *strat.State) *Host {
 }
 
 // SetSource installs the script version source of a State.
-func SetSource(s *strat.State, src Source) { HostOf(s).SetSource(src) }
+func SetSource(s *engine.State, src Source) { HostOf(s).SetSource(src) }
 
 // SetNotifier injects the ctx.notify delivery function of a State.
-func SetNotifier(s *strat.State, fn Notifier) { HostOf(s).SetNotifier(fn) }
+func SetNotifier(s *engine.State, fn Notifier) { HostOf(s).SetNotifier(fn) }
 
 // SetTradeAuthorizer injects the pre-authorization check of a State.
-func SetTradeAuthorizer(s *strat.State, fn TradeAuthorizer) { HostOf(s).SetTradeAuthorizer(fn) }
+func SetTradeAuthorizer(s *engine.State, fn TradeAuthorizer) { HostOf(s).SetTradeAuthorizer(fn) }
 
-func sourceOf(s *strat.State) Source {
+func sourceOf(s *engine.State) Source {
 	if s == nil {
 		return nil
 	}
@@ -235,12 +237,18 @@ func sourceOf(s *strat.State) Source {
 // point and Runtime call it, the table the resolver consults belongs to the State asking.
 func Register() {
 	strat.RegisterStrategyResolver(Prefix, strat.StrategyResolver{
-		Resolve: resolveScriptStrategy,
-		Prepare: prepareScriptPolicy,
+		Resolve: func(host strat.Host, name string) (strat.FuncMakeStrat, bool) {
+			state, _ := host.(*engine.State)
+			return resolveScriptStrategy(state, name)
+		},
+		Prepare: func(host strat.Host, pol *config.RunPolicyConfig) {
+			state, _ := host.(*engine.State)
+			prepareScriptPolicy(state, pol)
+		},
 	})
 }
 
-func resolveScriptStrategy(state *strat.State, name string) (strat.FuncMakeStrat, bool) {
+func resolveScriptStrategy(state *engine.State, name string) (strat.FuncMakeStrat, bool) {
 	src := sourceOf(state)
 	if src == nil {
 		return nil, false
@@ -252,7 +260,7 @@ func resolveScriptStrategy(state *strat.State, name string) (strat.FuncMakeStrat
 	return newScriptStratFactory(state, sname), true
 }
 
-func prepareScriptPolicy(state *strat.State, pol *config.RunPolicyConfig) {
+func prepareScriptPolicy(state *engine.State, pol *config.RunPolicyConfig) {
 	src := sourceOf(state)
 	if src == nil {
 		return
@@ -327,7 +335,7 @@ func parseScriptParam(raw any) scriptParamSpec {
 
 // scriptStrat is the per-TradeStrat adapter state shared by all its jobs.
 type scriptStrat struct {
-	state  *strat.State
+	state  *engine.State
 	name   string
 	pol    *config.RunPolicyConfig
 	pinned *Version
@@ -469,7 +477,7 @@ func scriptIncompatible(pinned, next *Version) string {
 	return ""
 }
 
-func newScriptStratFactory(state *strat.State, sname string) strat.FuncMakeStrat {
+func newScriptStratFactory(state *engine.State, sname string) strat.FuncMakeStrat {
 	return func(pol *config.RunPolicyConfig) *strat.TradeStrat {
 		src := sourceOf(state)
 		pol.Require(src != nil, "script source is not configured")
@@ -966,7 +974,7 @@ func (h *scriptStrat) call(job *strat.StratJob, v *Version, entry string, input 
 
 // scriptNotifySink forwards ctx.notify to the injected Notifier.
 type scriptNotifySink struct {
-	state  *strat.State
+	state  *engine.State
 	job    *strat.StratJob
 	name   string
 	warmup bool

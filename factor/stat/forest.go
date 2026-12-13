@@ -1,6 +1,7 @@
 package stat
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"math"
@@ -72,24 +73,27 @@ func afmlForestConfig(config RandomForestConfig, features int) (RandomForestConf
 // Samples must be already visible/matured and purged by the caller. Zero-weight
 // samples are omitted before bootstrapping; nil weights means unit weight.
 func TrainRandomForest(features [][]float64, labels []int, weights []float64, config RandomForestConfig) (*RandomForest, error) {
-	return trainAFMLForest(features, labels, weights, config, 0, nil)
+	return trainAFMLForest(features, labels, weights, config, 0, nil, nil)
 }
 
 // TrainSequentialBootstrapForest replaces each ordinary bootstrap with AFML
 // snippet4.5's overlap-aware draws. Set MaxFeatures to the feature count for
 // bagged decision trees, or a smaller subset for a sequentially sampled RF.
 // Spans are mature training-label metadata and are not retained by the model.
-func TrainSequentialBootstrapForest(features [][]float64, labels []int, weights []float64, config RandomForestConfig, barCount int, spans []EventSpan) (*RandomForest, error) {
+func TrainSequentialBootstrapForest(ctx context.Context, features [][]float64, labels []int, weights []float64, config RandomForestConfig, barCount int, spans []EventSpan) (*RandomForest, error) {
 	if len(spans) != len(features) {
 		return nil, errors.New("stat: sequential forest event dimensions mismatch")
 	}
 	if err := ValidateSpans(barCount, spans); err != nil {
 		return nil, err
 	}
-	return trainAFMLForest(features, labels, weights, config, barCount, spans)
+	draw := func(active []EventSpan, n int, seed int64) ([]int, error) {
+		return SequentialBootstrap(ctx, barCount, active, n, seed)
+	}
+	return trainAFMLForest(features, labels, weights, config, barCount, spans, draw)
 }
 
-func trainAFMLForest(features [][]float64, labels []int, weights []float64, config RandomForestConfig, barCount int, spans []EventSpan) (*RandomForest, error) {
+func trainAFMLForest(features [][]float64, labels []int, weights []float64, config RandomForestConfig, barCount int, spans []EventSpan, draw func(active []EventSpan, n int, seed int64) ([]int, error)) (*RandomForest, error) {
 	if len(features) == 0 || len(features) != len(labels) || len(features[0]) == 0 || (weights != nil && len(weights) != len(labels)) {
 		return nil, errors.New("stat: invalid random forest training dimensions")
 	}
@@ -159,7 +163,7 @@ func trainAFMLForest(features [][]float64, labels []int, weights []float64, conf
 				rows[i] = active[rng.Intn(len(active))]
 			}
 		} else {
-			draws, err := SequentialBootstrap(barCount, activeSpans, sampleCount, rng.Int63())
+			draws, err := draw(activeSpans, sampleCount, rng.Int63())
 			if err != nil {
 				return nil, err
 			}

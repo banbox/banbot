@@ -9,12 +9,14 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/banbox/banbot/strat/engine"
+
 	"github.com/banbox/banbot/web/base"
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banbot/web/live/access"
 	"github.com/banbox/banbot/web/live/dashboard"
@@ -104,8 +106,8 @@ func TestPaletteScopedLiteralSearch(t *testing.T) {
 	deps := testHandlerDeps(t)
 	deps.Core.SetMode(core.ModeLive)
 	deps.Core.SetEnv(core.EnvProd)
-	deps.Strategies = strat.NewState()
-	deps.Symbols = orm.NewCatalogForVenue("test")
+	deps.Strategies = engine.NewState()
+	deps.Symbols = catalog.NewCatalogForVenue("test")
 	job := &strat.StratJob{}
 	deps.Strategies.SetJobMap("acc", testJobKey(deps.Symbols, "test", "BTC/USD:USD", "1m"), map[string]*strat.StratJob{"Trend": job, "ignored": nil})
 	deps.Strategies.SetJobMap("acc", testJobKey(deps.Symbols, "test", "BTC/USD:USD", "5m"), map[string]*strat.StratJob{"Signal": job})
@@ -160,8 +162,8 @@ func TestPaletteScopedLiteralSearch(t *testing.T) {
 
 func TestPaletteLimitAndPrivatePageCapabilities(t *testing.T) {
 	deps := testHandlerDeps(t)
-	deps.Strategies = strat.NewState()
-	deps.Symbols = orm.NewCatalogForVenue("test")
+	deps.Strategies = engine.NewState()
+	deps.Symbols = catalog.NewCatalogForVenue("test")
 	members := make(map[string]*strat.StratJob)
 	for i := dashboard.PaletteLimit + 2; i >= 0; i-- {
 		members[fmt.Sprintf("job%02d", i)] = &strat.StratJob{}

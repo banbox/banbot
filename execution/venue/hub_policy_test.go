@@ -11,18 +11,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/banbox/banbot/execution/ledger"
-	"github.com/banbox/banbot/execution/store"
 	accountpkg "github.com/banbox/banbot/execution/account"
 	hubpkg "github.com/banbox/banbot/execution/hub"
+	"github.com/banbox/banbot/execution/ledger"
+	"github.com/banbox/banbot/execution/store"
 )
-
 
 type hubPolicyRoundTrip func(*http.Request) (*http.Response, error)
 
-
 func (f hubPolicyRoundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
-
 
 func TestHubPolicyAtomicLostACKRestartAndEvidence(t *testing.T) {
 	ctx := context.Background()
@@ -178,7 +175,6 @@ func TestHubPolicyAtomicLostACKRestartAndEvidence(t *testing.T) {
 	}
 }
 
-
 func TestHubPolicyBatchRejectsAtomicallyAndPreservesUnknownSend(t *testing.T) {
 	ctx := context.Background()
 	borrow, _ := strategyService(t, true)
@@ -255,7 +251,6 @@ func TestHubPolicyBatchRejectsAtomicallyAndPreservesUnknownSend(t *testing.T) {
 	}
 }
 
-
 func TestHubPolicyStateOnlyFencesOldWriterAndReservedNames(t *testing.T) {
 	ctx := context.Background()
 	borrow, venue := strategyService(t, true)
@@ -308,7 +303,6 @@ func TestHubPolicyStateOnlyFencesOldWriterAndReservedNames(t *testing.T) {
 		t.Fatal("failed state update consumed writer highwater", receipt, err)
 	}
 }
-
 
 func TestHubWriterLeaseReadOnlyRPC(t *testing.T) {
 	hub, account, _ := policyCancelHub(t, true)

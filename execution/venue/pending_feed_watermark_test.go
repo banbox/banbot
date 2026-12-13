@@ -11,7 +11,6 @@ import (
 	storepkg "github.com/banbox/banbot/execution/store"
 )
 
-
 func watermarkOrders(t *testing.T, memory bool) *account.SharedAccountBorrow {
 	t.Helper()
 	b, _ := strategyService(t, memory)
@@ -35,7 +34,6 @@ func watermarkOrders(t *testing.T, memory bool) *account.SharedAccountBorrow {
 	saveTestPendingBook(t, b.Service().AccountStore, book)
 	return b
 }
-
 
 func TestPendingFeedAcceptanceWatermarkIgnoresBacklogWithoutLosingLegacyProgress(t *testing.T) {
 	for _, memory := range []bool{false, true} {
@@ -97,7 +95,6 @@ func TestPendingFeedAcceptanceWatermarkIgnoresBacklogWithoutLosingLegacyProgress
 	}
 }
 
-
 func TestPendingFeedAcceptanceWatermarkOffsetOverflowIsAtomic(t *testing.T) {
 	ctx := context.Background()
 	b := watermarkOrders(t, true)
@@ -112,7 +109,6 @@ func TestPendingFeedAcceptanceWatermarkOffsetOverflowIsAtomic(t *testing.T) {
 		t.Fatal("overflow advanced shared feed without its order offset", feeds)
 	}
 }
-
 
 func TestPendingFeedAcceptanceWatermarkPersistenceFailureRollsBackFeedAndBook(t *testing.T) {
 	ctx := context.Background()
