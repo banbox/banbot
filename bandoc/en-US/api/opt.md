@@ -50,7 +50,7 @@ These entries require a Snapshot and isolated factory. Each factory call creates
 | `MaxDrawDownPct` / `maxDrawDownPct` | Maximum drawdown percentage over the full equity path |
 | `ShowDrawDownPct` / `showDrawDownPct` | Chart-sampled drawdown, which may differ |
 | `SharpeRatio`, `SortinoRatio` | Risk-adjusted return ratios |
-| `AnnualDays` / `annualDays` | Annualisation factor of Sharpe/Sortino (daily observations per year), computed by `AnnualFactor(endMS, cals...)` from the calendars of the traded instruments: 365 for round-the-clock markets, the trading days per year otherwise |
+| `AnnualDays` / `annualDays` | Annualisation factor of Sharpe/Sortino (daily observations per year), computed by `metrics.AnnualFactor(endMS, cals...)` (`opt/metrics`) from the calendars of the traded instruments: 365 for round-the-clock markets, the trading days per year otherwise |
 | `UlcerIndex`, `UlcerPerformanceIndex` | Pointer metrics; may be null when undefined |
 | `DailyEquity` / `dailyEquity` | `[UTC day-end milliseconds, equity]`, daily without decimation |
 | `GapExits`, `DelistExits` | Data-gap/delisting forced-exit counts |

@@ -8,6 +8,7 @@ import (
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/opt/metrics"
 	"github.com/banbox/banbot/orm/ormo"
 )
 
@@ -68,7 +69,7 @@ func TestApplyLiquidationZeroEquityMetrics(t *testing.T) {
 	wallet.Items["USDT"].Available = 3
 	r.applyLiquidation(wallet, liqMS, "BTC/USDT:USDT", "wallet BTC/USDT:USDT BOMB at x, exit", core.LiquidationMargin)
 	r.collectUlcer()
-	sharpe, sortino, err := CalcMeasuresByReal(r.Plots.Real, (endMS-start)/1000, "", 0, 0)
+	sharpe, sortino, err := metrics.CalcMeasuresByReal(r.Plots.Real, (endMS-start)/1000, "", 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -134,7 +135,7 @@ func TestApplyLiquidationClampsNonPositiveDailyCloses(t *testing.T) {
 	}
 	r.EndMS = start + 20*day
 	wallet.Items["USDT"].Available = 0
-	if !r.ulcerDaily.Invalid() {
+	if !r.Invalid() {
 		t.Fatal("fixture: the non-positive closes should have made the Ulcer accumulator invalid")
 	}
 	r.applyLiquidation(wallet, start+9*day, "", "wallet equity -60 <= 0, exit", core.LiquidationEquityDepleted)

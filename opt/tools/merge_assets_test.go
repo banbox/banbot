@@ -1,4 +1,4 @@
-package opt
+package tools
 
 import (
 	"os"

@@ -11,7 +11,7 @@ import (
 // assigned to it is *errs.Error; with `var err error` a nil pointer becomes a
 // non-nil interface and every `if err != nil` fires on success.
 func TestBtFactorsWithReportDepsErrIsConcrete(t *testing.T) {
-	f, perr := parser.ParseFile(token.NewFileSet(), "tools.go", nil, 0)
+	f, perr := parser.ParseFile(token.NewFileSet(), "tool_btfactors.go", nil, 0)
 	if perr != nil {
 		t.Fatal(perr)
 	}
