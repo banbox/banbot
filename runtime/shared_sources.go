@@ -5,7 +5,8 @@ import (
 	"fmt"
 	"sort"
 
-	"github.com/banbox/banbot/data"
+	datalive "github.com/banbox/banbot/data/live"
+	datasource "github.com/banbox/banbot/data/source"
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/orm"
@@ -69,7 +70,7 @@ func (s *factorLiveSourceSink) flushAt(grids []int64, received int64) error {
 
 // CompileFactorLivePlan collects factor, execution, funding and legacy needs
 // into one normalized plan before installing any source or warming a feeder.
-func (r *Runtime) factorLiveRequests(engine *runner.Live, cfg runner.Config) ([]data.SubscriptionRequest, error) {
+func (r *Runtime) factorLiveRequests(engine *runner.Live, cfg runner.Config) ([]datasource.SubscriptionRequest, error) {
 	if r == nil || engine == nil || r.Catalog == nil || r.Symbols == nil || r.Clock == nil || cfg.DecisionInterval <= 0 {
 		return nil, errors.New("runtime: complete factor realtime source composition required")
 	}
@@ -106,7 +107,7 @@ func (r *Runtime) factorLiveRequests(engine *runner.Live, cfg runner.Config) ([]
 	if cfg.Manifest.Costs.FundingPolicy == "required-stream" && !engine.ExecutionOwnsFunding() {
 		inputs = append(inputs, scopedInput{factor.InputSpec{Source: cfg.FundingSource, TimeFrame: "event", Fields: []string{"rate", "mark", "account_amount", "settlement_id"}}, engine.FundingSIDs(), "execution-funding:" + cfg.StrategyID})
 	}
-	var requests []data.SubscriptionRequest
+	var requests []datasource.SubscriptionRequest
 	for _, scope := range inputs {
 		input := scope.input
 		if input.Source != orm.SeriesSourceKline {
@@ -124,7 +125,7 @@ func (r *Runtime) factorLiveRequests(engine *runner.Live, cfg runner.Config) ([]
 			if symbol == nil || !accountFunding && cfg.Snapshot.SIDMap[sid] != symbol.Symbol {
 				return nil, fmt.Errorf("runtime: factor live SID %d identity mismatch", sid)
 			}
-			requests = append(requests, data.SubscriptionRequest{Subscription: data.Subscription{Source: input.Source, TimeFrame: input.TimeFrame, Ins: symbol, WarmupNum: input.WarmupLength, Fields: input.Fields}, Consumer: scope.consumer, Required: true, MaxAgeMS: input.MaxAge})
+			requests = append(requests, datasource.SubscriptionRequest{Subscription: datasource.Subscription{Source: input.Source, TimeFrame: input.TimeFrame, Ins: symbol, WarmupNum: input.WarmupLength, Fields: input.Fields}, Consumer: scope.consumer, Required: true, MaxAgeMS: input.MaxAge})
 		}
 	}
 	for _, legacy := range r.FactorLegacySubscriptions() {
@@ -135,22 +136,22 @@ func (r *Runtime) factorLiveRequests(engine *runner.Live, cfg runner.Config) ([]
 		if symbol == nil || symbol != legacy.Ins && !symbol.SameFacts(legacy.Ins) {
 			return nil, fmt.Errorf("runtime: legacy live SID %d identity mismatch", legacy.Ins.ID)
 		}
-		requests = append(requests, data.SubscriptionRequest{Subscription: *legacy, Consumer: "legacy-time-series", Required: true})
+		requests = append(requests, datasource.SubscriptionRequest{Subscription: *legacy, Consumer: "legacy-time-series", Required: true})
 	}
 	return requests, nil
 }
 
 // SubscribeFactorLive installs the complete compiled kline/side-source plan.
 // The runtime owns its stop and join phases and receives source failures.
-func (r *Runtime) CompileFactorLivePlan(engine *runner.Live, cfg runner.Config) (*data.SubscriptionPlan, error) {
+func (r *Runtime) CompileFactorLivePlan(engine *runner.Live, cfg runner.Config) (*datasource.SubscriptionPlan, error) {
 	return r.CompileFactorsLivePlan([]*runner.Live{engine}, []runner.Config{cfg})
 }
 
-func (r *Runtime) CompileFactorsLivePlan(engines []*runner.Live, cfgs []runner.Config) (*data.SubscriptionPlan, error) {
+func (r *Runtime) CompileFactorsLivePlan(engines []*runner.Live, cfgs []runner.Config) (*datasource.SubscriptionPlan, error) {
 	if r == nil || len(engines) == 0 || len(engines) != len(cfgs) {
 		return nil, errors.New("runtime: aligned factor realtime consumers required")
 	}
-	var requests []data.SubscriptionRequest
+	var requests []datasource.SubscriptionRequest
 	strict := false
 	for i, engine := range engines {
 		items, err := r.factorLiveRequests(engine, cfgs[i])
@@ -174,7 +175,7 @@ func (r *Runtime) CompileFactorsLivePlan(engines []*runner.Live, cfgs []runner.C
 	return r.Catalog.CompileSubscriptionPlan(r.Context(), requests, options)
 }
 
-func (r *Runtime) SubscribeFactorLive(provider *data.LiveProvider, engine *runner.Live, cfg runner.Config, mapper func(*orm.DataSeries, int64) (factor.VersionRecord, error)) (<-chan error, error) {
+func (r *Runtime) SubscribeFactorLive(provider *datalive.LiveProvider, engine *runner.Live, cfg runner.Config, mapper func(*orm.DataSeries, int64) (factor.VersionRecord, error)) (<-chan error, error) {
 	return r.SubscribeFactorsLive(provider, []*runner.Live{engine}, []runner.Config{cfg}, []func(*orm.DataSeries, int64) (factor.VersionRecord, error){mapper})
 }
 
@@ -315,7 +316,7 @@ func (s *factorsLiveSourceSink) EmitSeries(sub *series.DataSub, rows []*orm.Data
 	return nil
 }
 
-func (r *Runtime) SubscribeFactorsLive(provider *data.LiveProvider, engines []*runner.Live, cfgs []runner.Config, mappers []func(*orm.DataSeries, int64) (factor.VersionRecord, error)) (<-chan error, error) {
+func (r *Runtime) SubscribeFactorsLive(provider *datalive.LiveProvider, engines []*runner.Live, cfgs []runner.Config, mappers []func(*orm.DataSeries, int64) (factor.VersionRecord, error)) (<-chan error, error) {
 	installation, err := r.InstallFactorsLive(provider, engines, cfgs, mappers)
 	if err != nil {
 		return nil, err

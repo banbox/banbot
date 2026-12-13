@@ -8,7 +8,7 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/data"
+	datasource "github.com/banbox/banbot/data/source"
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/orm"
@@ -80,7 +80,7 @@ func TestFactorPremiumIndexAndMarkKlineStorageReplay(t *testing.T) {
 	if snapErr != nil {
 		t.Fatal(snapErr)
 	}
-	cat, catErr := data.RuntimeCatalogFromRegisteredSources()
+	cat, catErr := datasource.RuntimeCatalogFromRegisteredSources()
 	if catErr != nil {
 		t.Fatal(catErr)
 	}

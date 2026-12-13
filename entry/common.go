@@ -5,8 +5,8 @@ import (
 	"sync"
 
 	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/opt"
+	"github.com/banbox/banbot/tools"
 	"github.com/banbox/banbot/web"
 	"github.com/banbox/banexg/errs"
 	"github.com/spf13/cobra"
@@ -185,8 +185,8 @@ func registerBuiltInCommands(root *cobra.Command, groups map[string]*cobra.Comma
 
 	add("instrument", newImportRulesCommand())
 
-	add("tick", newRuntimeConfigCommand("convert", "convert tick data formats", data.RunFormatTick, true, bindIn, bindOut))
-	add("tick", withAliases(newRuntimeConfigCommand("to-kline", "build klines from tick data", data.Build1mWithTicks, true, bindIn, bindOut), "to_kline"))
+	add("tick", newRuntimeConfigCommand("convert", "convert tick data formats", tools.RunFormatTick, true, bindIn, bindOut))
+	add("tick", withAliases(newRuntimeConfigCommand("to-kline", "build klines from tick data", tools.Build1mWithTicks, true, bindIn, bindOut), "to_kline"))
 
 	add("tool", withAliases(newRuntimeConfigCommand("collect-opt", "collect and rank optimization results", func(args *config.CmdArgs) *errs.Error { return runExplicitOptimization(args, opt.CollectOptLog) }, true,
 		bindIn, bindPicker), "collect_opt"))
@@ -196,7 +196,7 @@ func registerBuiltInCommands(root *cobra.Command, groups map[string]*cobra.Comma
 		bindReviewPeriod, bindRunPeriod, bindOptRounds, bindSampler, bindSamplerSeed, bindEachPairs, bindConcur, bindParallel, bindPicker, bindPairPicker,
 		bindBTStrict, bindOptInternal), "test_pickers"))
 	add("tool", withAliases(newRuntimeConfigCommand("data-server", "serve a gRPC data feeder", runExplicitDataServer, true), "data_server"))
-	add("tool", withAliases(newRuntimeConfigCommand("calc-perfs", "calculate Sharpe, Sortino, Ulcer Index and UPI for input data", data.CalcFilePerfs, true,
+	add("tool", withAliases(newRuntimeConfigCommand("calc-perfs", "calculate Sharpe, Sortino, Ulcer Index and UPI for input data", tools.CalcFilePerfs, true,
 		bindIn, bindInType, bindOut), "calc_perfs"))
 	add("tool", newRuntimeConfigCommand("corr", "calculate a symbol correlation matrix", runExplicitCorrelation, true,
 		bindOut, bindOutType, bindTimeFrames, bindBatchSize, bindRunEvery, bindMarket))

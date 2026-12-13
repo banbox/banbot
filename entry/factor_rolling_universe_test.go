@@ -15,7 +15,7 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/data"
+	datasource "github.com/banbox/banbot/data/source"
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/expr"
 	"github.com/banbox/banbot/factor/research"
@@ -516,7 +516,7 @@ run_policy:
 	if err != nil {
 		t.Fatalf("assembleFactorStorageInputs: %v", err)
 	}
-	prepared[0].HistoricalInput.(*factorStorageInput).assembly.bootstrap = func(ctx context.Context, plan *data.SubscriptionPlan) error {
+	prepared[0].HistoricalInput.(*factorStorageInput).assembly.bootstrap = func(ctx context.Context, plan *datasource.SubscriptionPlan) error {
 		return plan.Bootstrap(ctx, orm.NewSeriesRepo(nil))
 	}
 	results, err := runFactorConfigs(context.Background(), prepared, nil, io.Discard)

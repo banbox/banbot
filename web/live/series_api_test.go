@@ -8,11 +8,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/banbox/banbot/series"
-
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/data"
+	datasource "github.com/banbox/banbot/data/source"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/series"
 	"github.com/banbox/banbot/web/base"
 	"github.com/gofiber/fiber/v2"
 	"github.com/golang-jwt/jwt/v5"
@@ -30,7 +30,7 @@ func TestDashboardSeriesAliasesAuthenticateAccountsAndUseRuntimeCatalog(t *testi
 		deps.Symbols = orm.NewCatalogForVenue("runtime-api")
 		deps.Storage = orm.NewStorage(nil, false, source)
 		bindTestMarket(deps, &apiExchangeStub{}, "acc")
-		deps.Catalog = data.NewDataSourceCatalog()
+		deps.Catalog = datasource.NewDataSourceCatalog()
 		info := &orm.SeriesInfo{Name: source, TimeFrame: "1d", Binding: orm.SeriesBinding{Table: source, TimeColumn: "time", EndColumn: "end_ms", Fields: []orm.SeriesField{{Name: "label", Type: "string"}, {Name: "flag", Type: "bool"}}}}
 		if err := deps.Catalog.RegisterFuncDataSource(info, func(context.Context, *series.DataSub, int64, int64) ([]*orm.DataRecord, error) { return nil, nil }, nil); err != nil {
 			t.Fatal(err)

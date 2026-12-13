@@ -7,14 +7,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/banbox/banbot/rtenv"
 	"slices"
 	"sort"
 	"sync"
 
 	"github.com/banbox/banbot/calendar"
 	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/data"
+	datasource "github.com/banbox/banbot/data/source"
 	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/exg"
@@ -22,6 +21,7 @@ import (
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/goods"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/rtenv"
 	runtimectx "github.com/banbox/banbot/runtime"
 	"github.com/banbox/banexg/utils"
 )
@@ -135,7 +135,7 @@ func validateFactorKlineTimeframes(inputs []factor.InputSpec, prices runner.Pric
 type factorStorageInput struct {
 	runner.HistoricalInputFactory
 	assembly      *factorStorageAssembly
-	plan          *data.SubscriptionPlan
+	plan          *datasource.SubscriptionPlan
 	bootstrapOnce sync.Once
 	bootstrapErr  error
 }
@@ -175,9 +175,9 @@ func (f *factorStorageInput) Open(ctx context.Context, c runner.Config, chunk ru
 type factorStorageAssembly struct {
 	spec      *config.RunSpec
 	runtime   *runtimectx.Runtime
-	requests  []data.SubscriptionRequest
+	requests  []datasource.SubscriptionRequest
 	query     func(context.Context, orm.Subscription, int64, int64, int) ([]*orm.DataSeries, error)
-	bootstrap func(context.Context, *data.SubscriptionPlan) error
+	bootstrap func(context.Context, *datasource.SubscriptionPlan) error
 }
 
 // weightsOnlyFactorRun reports whether the run is factor Weights replay only (no time-series policy, no Events/Trade
@@ -324,7 +324,7 @@ func assembleFactorStorageInputs(ctx context.Context, spec *config.RunSpec, task
 	}
 	assembly := &factorStorageAssembly{spec: spec, runtime: task, query: query}
 	if task.Storage != nil {
-		assembly.bootstrap = func(ctx context.Context, plan *data.SubscriptionPlan) error {
+		assembly.bootstrap = func(ctx context.Context, plan *datasource.SubscriptionPlan) error {
 			return plan.Bootstrap(ctx, orm.NewSeriesRepo(task.Storage))
 		}
 	}
@@ -491,7 +491,7 @@ func (a *factorStorageAssembly) addRequest(source, freq string, fields []string,
 		if symbol == nil {
 			return fmt.Errorf("factor: storage SID %d missing source identity", sid)
 		}
-		a.requests = append(a.requests, data.SubscriptionRequest{Subscription: orm.Subscription{Source: source, TimeFrame: freq, Fields: fields, WarmupNum: warm, Ins: symbol}, Consumer: consumer, Required: true, MaxAgeMS: maxAge})
+		a.requests = append(a.requests, datasource.SubscriptionRequest{Subscription: orm.Subscription{Source: source, TimeFrame: freq, Fields: fields, WarmupNum: warm, Ins: symbol}, Consumer: consumer, Required: true, MaxAgeMS: maxAge})
 	}
 	return nil
 }
@@ -648,7 +648,7 @@ func (a *factorStorageAssembly) storageReadOptions(configs []runner.Config) (fac
 
 // storageStreams builds the runner streams of a compiled plan; one source identity is shared across every
 // timeframe of that source.
-func (a *factorStorageAssembly) storageStreams(ctx context.Context, plan *data.SubscriptionPlan) ([]runner.StorageStream, map[string]data.SubscriptionSourceMetadata, error) {
+func (a *factorStorageAssembly) storageStreams(ctx context.Context, plan *datasource.SubscriptionPlan) ([]runner.StorageStream, map[string]datasource.SubscriptionSourceMetadata, error) {
 	streams := []runner.StorageStream{}
 	meta := plan.SourceMetadata()
 	if _, exists := meta[orm.SeriesSourceKline]; exists {
@@ -656,7 +656,7 @@ func (a *factorStorageAssembly) storageStreams(ctx context.Context, plan *data.S
 		if err != nil {
 			return nil, nil, err
 		}
-		meta[orm.SeriesSourceKline] = data.SubscriptionSourceMetadata{Version: "storage-latest:" + schema, SchemaHash: schema}
+		meta[orm.SeriesSourceKline] = datasource.SubscriptionSourceMetadata{Version: "storage-latest:" + schema, SchemaHash: schema}
 	}
 	for _, stream := range plan.Streams() {
 		identity := meta[stream.Subscription.Source]
@@ -684,7 +684,7 @@ func (a *factorStorageAssembly) install(ctx context.Context, configs []runner.Co
 	requests := slices.Clone(a.requests)
 	for _, sub := range extra {
 		if sub != nil {
-			requests = append(requests, data.SubscriptionRequest{Subscription: *sub, Consumer: "legacy-time-series", Required: true})
+			requests = append(requests, datasource.SubscriptionRequest{Subscription: *sub, Consumer: "legacy-time-series", Required: true})
 		}
 	}
 	namespace := a.runtime.ID
@@ -698,7 +698,7 @@ func (a *factorStorageAssembly) install(ctx context.Context, configs []runner.Co
 	if err != nil {
 		return nil, err
 	}
-	plan, err := a.runtime.Catalog.CompileSubscriptionPlan(ctx, requests, data.SubscriptionPlanOptions{Namespace: namespace, AnchorMS: timeRange.StartMS, EndMS: timeRange.EndMS, PageRows: ro.page, PrefetchRows: ro.prefetch, PageBytes: ro.pageBytes})
+	plan, err := a.runtime.Catalog.CompileSubscriptionPlan(ctx, requests, datasource.SubscriptionPlanOptions{Namespace: namespace, AnchorMS: timeRange.StartMS, EndMS: timeRange.EndMS, PageRows: ro.page, PrefetchRows: ro.prefetch, PageBytes: ro.pageBytes})
 	if err != nil {
 		return nil, err
 	}
@@ -732,7 +732,7 @@ func (a *factorStorageAssembly) install(ctx context.Context, configs []runner.Co
 }
 
 // attachFactorStorageInput clones configs and stamps source identities, the shared input and the namespace.
-func attachFactorStorageInput(configs []runner.Config, input *factorStorageInput, meta map[string]data.SubscriptionSourceMetadata, namespace string) []runner.Config {
+func attachFactorStorageInput(configs []runner.Config, input *factorStorageInput, meta map[string]datasource.SubscriptionSourceMetadata, namespace string) []runner.Config {
 	configs = slices.Clone(configs)
 	for i := range configs {
 		c := &configs[i]
@@ -759,7 +759,7 @@ func attachFactorStorageInput(configs []runner.Config, input *factorStorageInput
 // klineSchemaHash identifies the physical K-line projection the plan reads. Bars are stored per bar family, so
 // the projection is described per (timeframe, family of the subscribed instruments). The default family keeps
 // the bare timeframe as its projection key; other families are keyed "<family>:<timeframe>".
-func (a *factorStorageAssembly) klineSchemaHash(ctx context.Context, plan *data.SubscriptionPlan) (string, error) {
+func (a *factorStorageAssembly) klineSchemaHash(ctx context.Context, plan *datasource.SubscriptionPlan) (string, error) {
 	type projection struct {
 		key, tf string
 		ins     *orm.Instrument // one instrument of the family: it selects the bar table

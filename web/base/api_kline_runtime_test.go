@@ -4,9 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/banbox/banbot/exg"
-	"github.com/banbox/banbot/rtenv"
-	"github.com/banbox/banbot/web/op"
 	"io"
 	"net"
 	"net/http/httptest"
@@ -22,7 +19,11 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
+	datasource "github.com/banbox/banbot/data/source"
+	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/rtenv"
+	"github.com/banbox/banbot/web/op"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	"github.com/gofiber/fiber/v2"
@@ -262,7 +263,7 @@ func runtimeKlineDeps(t *testing.T, price int) data.RuntimeDeps {
 	deps := data.RuntimeDeps{
 		Env: &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeBacktest)), Clock: clock, Config: config.NewSnapshot(&config.Config{BTNoKlineDownload: true}), Symbols: symbols, Storage: runtimeKlineStorage(t, price)},
 
-		Catalog:  data.NewDataSourceCatalog(),
+		Catalog:  datasource.NewDataSourceCatalog(),
 		Exchange: exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "binance", MarketType: banexg.MarketLinear}}),
 	}
 	return deps

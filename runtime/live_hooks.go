@@ -2,15 +2,15 @@ package runtime
 
 import (
 	"fmt"
-	"github.com/banbox/banbot/series"
 	"sync"
 	"time"
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/data"
+	dataspider "github.com/banbox/banbot/data/spider"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/series"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg/utils"
 	"go.uber.org/zap"
@@ -36,8 +36,8 @@ type liveHooks struct {
 	derivedDispatch sync.Mutex
 	timers          map[*time.Timer]struct{}
 	shutdown        bool // strategy shutdown hooks registered
-	observer        func(*data.SeriesMsg)
-	queue           chan *data.SeriesMsg
+	observer        func(*dataspider.SeriesMsg)
+	queue           chan *dataspider.SeriesMsg
 	stop            chan struct{}
 }
 
@@ -281,7 +281,7 @@ func (r *Runtime) flushLiveDerived(h *liveHooks) {
 // Delivery is decoupled from the feed: rows go through a bounded queue to one
 // worker goroutine; a full queue drops rows, a slow observer never delays the
 // feed and a panicking observer is recovered.
-func (r *Runtime) SetSeriesObserver(fn func(*data.SeriesMsg)) {
+func (r *Runtime) SetSeriesObserver(fn func(*dataspider.SeriesMsg)) {
 	if r == nil {
 		return
 	}
@@ -290,7 +290,7 @@ func (r *Runtime) SetSeriesObserver(fn func(*data.SeriesMsg)) {
 	h.observer = fn
 	start := fn != nil && h.queue == nil && !h.closed
 	if start {
-		h.queue = make(chan *data.SeriesMsg, seriesObserverQueueSize)
+		h.queue = make(chan *dataspider.SeriesMsg, seriesObserverQueueSize)
 	}
 	queue := h.queue
 	h.mu.Unlock()
@@ -299,7 +299,7 @@ func (r *Runtime) SetSeriesObserver(fn func(*data.SeriesMsg)) {
 	}
 }
 
-func (r *Runtime) runSeriesObserver(h *liveHooks, queue chan *data.SeriesMsg) {
+func (r *Runtime) runSeriesObserver(h *liveHooks, queue chan *dataspider.SeriesMsg) {
 	for {
 		select {
 		case <-h.stop:
@@ -351,9 +351,9 @@ func (r *Runtime) publishSeries(sub *series.DataSub, series *orm.DataSeries) {
 	if market := r.Symbols.MarketOf(exs); market != nil {
 		label = market.Label
 	}
-	msg := &data.SeriesMsg{
+	msg := &dataspider.SeriesMsg{
 		Sid: exs.ID, Market: label,
-		NotifySeries: data.NotifySeries{TFSecs: int((series.EndMS - series.TimeMS) / 1000), Rows: []*orm.DataSeries{&row}},
+		NotifySeries: dataspider.NotifySeries{TFSecs: int((series.EndMS - series.TimeMS) / 1000), Rows: []*orm.DataSeries{&row}},
 	}
 	select {
 	case queue <- msg:

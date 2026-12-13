@@ -3,8 +3,6 @@ package live
 import (
 	"context"
 	"encoding/json"
-	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/rtenv"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -12,17 +10,19 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/biz"
-	"github.com/banbox/banbot/data"
+	"github.com/banbox/banbot/core"
+	dataspider "github.com/banbox/banbot/data/spider"
 	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/rtenv"
 	"github.com/gofiber/fiber/v2"
 )
 
 func TestDashboardMarketSteadyPublication(t *testing.T) {
 	now := int64(1_000_000)
 	market := &dashboardMarket{nowMS: func() int64 { return now }}
-	msg := &data.SeriesMsg{Sid: 1, NotifySeries: data.NotifySeries{
+	msg := &dataspider.SeriesMsg{Sid: 1, NotifySeries: dataspider.NotifySeries{
 		TFSecs: 60, Rows: []*orm.DataSeries{{IsWarmUp: true}},
 	}}
 	h := &apiHandlers{deps: &biz.RuntimeDeps{
@@ -128,7 +128,7 @@ func TestDashboardStatusRuntimeForms(t *testing.T) {
 			app := fiber.New()
 			market := registerDashboardMarket(app, deps)
 			server := &apiServer{marketFeed: market}
-			server.PublishSeries(&data.SeriesMsg{Sid: 1, NotifySeries: data.NotifySeries{
+			server.PublishSeries(&dataspider.SeriesMsg{Sid: 1, NotifySeries: dataspider.NotifySeries{
 				TFSecs: 5, Rows: []*orm.DataSeries{{EndMS: now}},
 			}})
 			RegisterBotAPI(app.Group("/api/bot"), deps)

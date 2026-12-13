@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/biz"
-	"github.com/banbox/banbot/data"
+	dataspider "github.com/banbox/banbot/data/spider"
 	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/marketstate"
@@ -138,7 +138,7 @@ func registerDashboardMarket(app *fiber.App, deps *biz.RuntimeDeps) *dashboardMa
 	return tracker
 }
 
-func (m *dashboardMarket) observe(msg *data.SeriesMsg) {
+func (m *dashboardMarket) observe(msg *dataspider.SeriesMsg) {
 	if m == nil || msg == nil || len(msg.Rows) == 0 {
 		return
 	}

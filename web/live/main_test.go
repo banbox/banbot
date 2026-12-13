@@ -1,11 +1,6 @@
 package live
 
 import (
-	"github.com/banbox/banbot/biz"
-	"github.com/banbox/banbot/data"
-	"github.com/banbox/banbot/marketstate"
-	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banbot/strat"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -13,8 +8,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/data"
+	datasource "github.com/banbox/banbot/data/source"
+	"github.com/banbox/banbot/marketstate"
+	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/strat"
 	"github.com/gofiber/fiber/v2"
 )
 
@@ -104,7 +105,7 @@ func startableAPIDeps(t *testing.T) *biz.RuntimeDeps {
 	}}, dataDir, "")
 	deps.Symbols = orm.NewCatalogForVenue("start-api")
 	deps.Storage = orm.NewStorage(nil, false, "start-api-test")
-	deps.Catalog = data.NewDataSourceCatalog()
+	deps.Catalog = datasource.NewDataSourceCatalog()
 	exchange := &apiExchangeStub{}
 	bindTestMarket(deps, exchange, "acc")
 	deps.Strategies = strat.NewState()

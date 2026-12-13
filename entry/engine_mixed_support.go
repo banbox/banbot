@@ -11,7 +11,7 @@ import (
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/data"
+	datasource "github.com/banbox/banbot/data/source"
 	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/factor/runner"
@@ -128,7 +128,7 @@ func mergeMixedReplayUnits(base, extra map[int32]execution.Instrument) (map[int3
 	return units, nil
 }
 
-func mixedReplayExecutionSubscriptions(c runner.Config, catalog *data.DataSourceCatalog, symbol *orm.Instrument) []*orm.Subscription {
+func mixedReplayExecutionSubscriptions(c runner.Config, catalog *datasource.DataSourceCatalog, symbol *orm.Instrument) []*orm.Subscription {
 	subs := []*orm.Subscription{{Source: c.Prices.Source, TimeFrame: c.Prices.TimeFrame, Fields: []string{c.Prices.Field}, Ins: symbol}}
 	if c.Manifest.Costs.FundingPolicy == "required-stream" || c.Manifest.Costs.FundingPolicy == "storage" {
 		fundingTF := "event"

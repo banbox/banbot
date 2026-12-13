@@ -4,7 +4,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/banbox/banbot/data"
+	datasource "github.com/banbox/banbot/data/source"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banexg"
 )
@@ -35,8 +35,8 @@ func TestDiagnosticCoverageDistinguishesConfirmedAndUnverifiedGaps(t *testing.T)
 }
 
 func TestResolveDiagnosticSeriesUsesCatalogTimeframeBinding(t *testing.T) {
-	catalog := data.NewDataSourceCatalog()
-	if err := catalog.RegisterDataSource(data.NewOpenInterestDataSource(nil)); err != nil {
+	catalog := datasource.NewDataSourceCatalog()
+	if err := catalog.RegisterDataSource(datasource.NewOpenInterestDataSource(nil)); err != nil {
 		t.Fatal(err)
 	}
 	info, tf, err := ResolveDiagnosticSeries(catalog, "open_interest", "30m", nil)
@@ -54,7 +54,7 @@ func TestResolveDiagnosticSeriesUsesCatalogTimeframeBinding(t *testing.T) {
 
 // K-lines resolve to the bar table of the instrument's family; a derived timeframe to its stored one.
 func TestResolveDiagnosticSeriesUsesInstrumentBarFamily(t *testing.T) {
-	catalog := data.NewDataSourceCatalog()
+	catalog := datasource.NewDataSourceCatalog()
 	stock := &orm.Instrument{ID: 9, Asset: banexg.AssetStock, Kind: orm.KindSpot, Symbol: "600000.SH"}
 	for _, tc := range []struct {
 		target        *orm.Instrument

@@ -13,18 +13,17 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/biz"
-	"github.com/banbox/banbot/rtenv"
-
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/data"
+	datasource "github.com/banbox/banbot/data/source"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/goods"
 	"github.com/banbox/banbot/live"
 	"github.com/banbox/banbot/opt"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/rpc"
+	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/runtime"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
@@ -447,7 +446,7 @@ func (s *explicitEntrySession) composeRuntime(ctx context.Context, snapshot *con
 		return nil, errs.NewMsg(core.ErrBadConfig, "runtime session is not configured")
 	}
 	cfg := snapshot.View()
-	catalog, catalogErr := data.RuntimeCatalogFromRegisteredSources()
+	catalog, catalogErr := datasource.RuntimeCatalogFromRegisteredSources()
 	if catalogErr != nil {
 		return nil, errs.New(core.ErrRunTime, catalogErr)
 	}

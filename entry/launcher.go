@@ -6,7 +6,8 @@ import (
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/data"
+	datalive "github.com/banbox/banbot/data/live"
+	datasource "github.com/banbox/banbot/data/source"
 	"github.com/banbox/banbot/internal/lifecycle"
 	"github.com/banbox/banbot/live"
 	"github.com/banbox/banbot/orm"
@@ -252,7 +253,7 @@ func startDashboardAPI(lifecycle live.ShellLifecycle, deps *biz.RuntimeDeps) (li
 
 // StartCrons starts the maintenance jobs of a started robot when the plan asks for them. They are auxiliary: a
 // failure is logged and never stops trading.
-func (l *Launcher) StartCrons(h *LiveHandle, provider *data.LiveProvider, subs []*series.DataSub) {
+func (l *Launcher) StartCrons(h *LiveHandle, provider *datalive.LiveProvider, subs []*series.DataSub) {
 	if l.Plan.Services.Crons {
 		startExecutionRobotCrons(h.Runtime, h.Shell, provider, subs)
 	}
@@ -285,8 +286,8 @@ func (s *explicitEntrySession) openRuntime(profile Profile, snapshot *config.Sna
 }
 
 // bindingCatalog is a fresh data catalog with the account-local sources of the binding.
-func bindingCatalog(binding *FactorLiveBinding) (*data.DataSourceCatalog, error) {
-	catalog, err := data.RuntimeCatalogFromRegisteredSources()
+func bindingCatalog(binding *FactorLiveBinding) (*datasource.DataSourceCatalog, error) {
+	catalog, err := datasource.RuntimeCatalogFromRegisteredSources()
 	if err != nil {
 		return nil, err
 	}
@@ -311,7 +312,7 @@ func (s *explicitEntrySession) liveAccountConfig(snapshot *config.Snapshot, acco
 
 // liveRuntimeOptions are the runtime options every live robot shares; the caller adds its account owner or Hub
 // wiring.
-func (s *explicitEntrySession) liveRuntimeOptions(ctx context.Context, snapshot *config.Snapshot, cfg *config.Config, venue *accountVenue, catalog *data.DataSourceCatalog, sourceOptions data.SubscriptionPlanOptions) runtimepkg.Options {
+func (s *explicitEntrySession) liveRuntimeOptions(ctx context.Context, snapshot *config.Snapshot, cfg *config.Config, venue *accountVenue, catalog *datasource.DataSourceCatalog, sourceOptions datasource.SubscriptionPlanOptions) runtimepkg.Options {
 	return runtimepkg.Options{Context: ctx, Logger: s.logger, Config: cfg, DataDir: snapshot.DataDir, StrategyDir: snapshot.StrategyDir, Mode: core.RunModeLive, Env: cfg.Env, Markets: s.accountMarkets(venue), Storage: s.storage, Catalog: catalog, SourcePlanOptions: sourceOptions, NetDisable: s.netDisable, DisplayLocation: snapshot.Location()}
 }
 

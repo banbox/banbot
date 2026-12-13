@@ -3,9 +3,11 @@ package data
 import (
 	"context"
 	"fmt"
-	"github.com/banbox/banbot/web/workspace/fail"
 	"slices"
 	"time"
+
+	datasource "github.com/banbox/banbot/data/source"
+	"github.com/banbox/banbot/web/workspace/fail"
 
 	bdata "github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/orm"
@@ -62,7 +64,7 @@ func SourceCapabilities(deps *bdata.RuntimeDeps) (SourceCapabilitiesOut, error) 
 			default:
 				frames = []string{frame}
 			}
-			_, multi := source.(bdata.TimeFrameSeriesSource)
+			_, multi := source.(datasource.TimeFrameSeriesSource)
 			flexible = len(frames) == 1 && multi
 			tables = make(map[string]string, len(frames))
 			for _, tf := range frames {

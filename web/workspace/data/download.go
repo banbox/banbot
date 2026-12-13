@@ -1,10 +1,12 @@
 package data
 
 import (
-	"github.com/banbox/banbot/web/workspace/fail"
 	"strconv"
 	"strings"
 	"time"
+
+	datasource "github.com/banbox/banbot/data/source"
+	"github.com/banbox/banbot/web/workspace/fail"
 
 	bdata "github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/orm"
@@ -56,7 +58,7 @@ func DownloadAvailable(deps *bdata.RuntimeDeps, source string) bool {
 	if info == nil || DownloadIntervalMS(info.TimeFrame) == 0 {
 		return false
 	}
-	if ctrl, ok := src.(bdata.HistoryDownloadController); ok && !ctrl.AllowHistoryDownload() {
+	if ctrl, ok := src.(datasource.HistoryDownloadController); ok && !ctrl.AllowHistoryDownload() {
 		return false
 	}
 	switch source {
@@ -209,11 +211,11 @@ func downloadSpanAllowed(span, interval, workInterval int64) bool {
 	return span >= interval && span <= downloadMaxSpan.Milliseconds() && span <= downloadMaxBars*workInterval
 }
 
-func downloadSupportsTimeframe(src bdata.DataSource, timeframe string) bool {
+func downloadSupportsTimeframe(src datasource.DataSource, timeframe string) bool {
 	if src.Info().TimeFrame == timeframe {
 		return true
 	}
-	multi, ok := src.(bdata.TimeFrameSeriesSource)
+	multi, ok := src.(datasource.TimeFrameSeriesSource)
 	if !ok {
 		return false
 	}
