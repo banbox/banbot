@@ -127,12 +127,12 @@ func (e *InProcessBacktests) Run(ctx context.Context, task *ormu.Task, progress 
 	if err := validateLegacyHistory(spec); err != nil {
 		return errs.New(core.ErrBadConfig, err)
 	}
-	snapshot, snapErr := spec.RuntimeSnapshot()
+	snapshot, snapErr := spec.ForRuntime()
 	if snapErr != nil {
 		return snapErr
 	}
 	// the workspace of the server decides the directories, not the environment of this process
-	snapshot = config.NewSnapshotWithDirs(snapshot.View(), e.dataDir, e.strategyDir, snapshot.Location())
+	snapshot = config.NewSpecWithDirs(snapshot.View(), e.dataDir, e.strategyDir, snapshot.Location())
 	cfg := snapshot.View()
 	outPath := snapshot.ParsePath(args.OutPath)
 	logArgs := config.CmdArgs{LogLevel: args.LogLevel, BufferedLog: true, Logfile: filepath.Join(outPath, "out.log")}
@@ -147,16 +147,16 @@ func (e *InProcessBacktests) Run(ctx context.Context, task *ormu.Task, progress 
 	}
 	defer e.release(group)
 	orderLifecycle := orderLifecycleEnabled(args)
-	if args.Separate && len(cfg.RunPolicy) > 1 {
-		logger.Info("run backtest separately for policies", zap.Int("num", len(cfg.RunPolicy)))
-		for i, policy := range cfg.RunPolicy {
+	if args.Separate && len(cfg.TimeSeriesPolicies()) > 1 {
+		logger.Info("run backtest separately for policies", zap.Int("num", len(cfg.TimeSeriesPolicies())))
+		for i, policy := range cfg.TimeSeriesPolicies() {
 			if policy == nil {
 				return errs.NewMsg(core.ErrBadConfig, "nil run policy")
 			}
 			logger.Info("start backtest", zap.Int("id", i+1), zap.String("name", policy.Name))
-			policyCfg := cfg.Clone()
-			policyCfg.RunPolicy = []*config.RunPolicyConfig{policy.Clone()}
-			policySnapshot := config.NewSnapshotWithDirs(policyCfg, snapshot.DataDir, snapshot.StrategyDir, snapshot.Location())
+			policyCfg := cfg.CloneForRun()
+			policyCfg.Policies = []*config.RunPolicyConfig{policy.Clone()}
+			policySnapshot := config.NewSpecWithDirs(policyCfg, snapshot.DataDir(), snapshot.StrategyDir(), snapshot.Location())
 			policyOut := filepath.Join(outPath, fmt.Sprintf("policy_%d", i+1))
 			if runErr := e.runOne(ctx, group, policySnapshot, policyOut, orderLifecycle, logger, progress); runErr != nil {
 				return runErr
@@ -175,7 +175,7 @@ func (e *InProcessBacktests) Run(ctx context.Context, task *ormu.Task, progress 
 
 // runOne runs one full back-test on a fork of the group's base runtime. *errs.Error stays in its own variable
 // so a nil pointer never becomes a non-nil error.
-func (e *InProcessBacktests) runOne(ctx context.Context, group *backtestGroup, snapshot *config.Snapshot, outDir string, orderLifecycle bool, logger *zap.Logger, progress func(float64)) error {
+func (e *InProcessBacktests) runOne(ctx context.Context, group *backtestGroup, snapshot *config.Spec, outDir string, orderLifecycle bool, logger *zap.Logger, progress func(float64)) error {
 	b, cleanup, err := group.runner.Backtest(snapshot, opt.BacktestOptions{Mode: opt.ModeFull, OutDir: outDir, Logger: logger})
 	if err != nil {
 		return err
@@ -201,7 +201,7 @@ func (e *InProcessBacktests) runOne(ctx context.Context, group *backtestGroup, s
 
 // groupKey fingerprints what the runs of a group must share: the synced markets (venue sessions, data
 // directory, rule policy) and the database.
-func groupKey(snapshot *config.Snapshot, netDisable bool) string {
+func groupKey(snapshot *config.Spec, netDisable bool) string {
 	db, err := json.Marshal(snapshot.View().Database)
 	if err != nil {
 		return fmt.Sprintf("%p", snapshot)
@@ -211,7 +211,7 @@ func groupKey(snapshot *config.Snapshot, netDisable bool) string {
 
 // acquire returns the group of the run, opening it (session, storage, base runtime on first fork) when the run
 // is the first of its key.
-func (e *InProcessBacktests) acquire(spec *config.RunSpec, args *config.CmdArgs, snapshot *config.Snapshot) (*backtestGroup, error) {
+func (e *InProcessBacktests) acquire(spec *config.Spec, args *config.CmdArgs, snapshot *config.Spec) (*backtestGroup, error) {
 	key := groupKey(snapshot, args.NetDisable)
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -269,10 +269,10 @@ const BacktestExecutorEnv = "BANBOT_BACKTEST_EXECUTOR"
 
 // newBacktestExecutor is the scheduler executor of a workspace server and the function that closes it. A nil
 // executor keeps the child-process backend.
-func newBacktestExecutor(snapshot *config.Snapshot, logger *zap.Logger) (sched.Executor, func()) {
+func newBacktestExecutor(snapshot *config.Spec, logger *zap.Logger) (sched.Executor, func()) {
 	if strings.EqualFold(os.Getenv(BacktestExecutorEnv), "subprocess") || snapshot == nil {
 		return nil, func() {}
 	}
-	executor := NewInProcessBacktests(snapshot.DataDir, snapshot.StrategyDir, logger)
+	executor := NewInProcessBacktests(snapshot.DataDir(), snapshot.StrategyDir(), logger)
 	return executor, executor.Close
 }

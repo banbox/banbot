@@ -58,7 +58,7 @@ func TestPaletteSourcesAndLiteralSearch(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := newDevServer(DevDeps{Data: &data.RuntimeDeps{
-		Env: &rtenv.Env{Config: config.NewSnapshotWithDirs(nil, t.TempDir(), root), Symbols: symbols},
+		Env: &rtenv.Env{Config: config.NewSpecWithDirs(nil, t.TempDir(), root), Symbols: symbols},
 	}})
 	bindLabelledMarket(s, "crypto", fakeVenue("binance", banexg.MarketSpot))
 	t.Cleanup(s.Stop)
@@ -126,7 +126,7 @@ func TestPalettePartialAndBounded(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := newDevServer(DevDeps{Data: &data.RuntimeDeps{
-		Env: &rtenv.Env{Config: config.NewSnapshotWithDirs(nil, brokenDataDir, root), Symbols: orm.NewCatalog()},
+		Env: &rtenv.Env{Config: config.NewSpecWithDirs(nil, brokenDataDir, root), Symbols: orm.NewCatalog()},
 	}})
 	t.Cleanup(s.Stop)
 	var got base.PaletteOut

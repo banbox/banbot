@@ -1,6 +1,6 @@
 # config package
 
-See [configuration](../guide/configuration.md) for user workflows. Embedded programs should load unified configuration with `LoadRunSpec` and then assemble the selected engines. A running task reads only its own `config.Snapshot` (`deps.Config` in dependencies), never config package variables.
+See [configuration](../guide/configuration.md) for user workflows. Embedded programs should load unified configuration with `LoadSpec` and then assemble the selected engines. A running task reads only its own `config.Spec` (`deps.Config` in dependencies), never config package variables.
 
 ## Load unified configuration
 
@@ -9,7 +9,7 @@ args := &config.CmdArgs{
     DataDir: "/path/to/data",
     Configs: config.ArrString{"experiment.yml"},
 }
-spec, err := config.LoadRunSpec(args, false)
+spec, err := config.LoadSpec(args, false)
 if err != nil {
     return err
 }
@@ -20,35 +20,35 @@ if yamlErr != nil {
 _ = effective
 ```
 
-`LoadRunSpec(args *CmdArgs, showLog bool) (*RunSpec, *errs.Error)` reads default files, explicit files, inline YAML, and explicit CLI overrides. `LoadUnifiedConfigs(paths []string, showLog bool)` loads a known list of YAML files; it does not replace CLI layering or task assembly. Ordinary loading does not migrate, back up, or rewrite user files.
+`LoadSpec(args *CmdArgs, showLog bool) (*Spec, *errs.Error)` reads default files, explicit files, inline YAML, and explicit CLI overrides. `LoadRaw` returns the merged YAML tree and per-key origins before validation (`Raw.Spec()` validates and freezes it); `ParseSpec(data, path)` and `ParseSpecFiles(paths, showLog)` parse documents without CLI arguments. Ordinary loading does not migrate, back up, or rewrite user files. Unknown configuration keys are errors that name the closest known key; root keys starting with `x-` are ignored (YAML anchors).
 
 | Type | Contract |
 | --- | --- |
 | `CmdArgs` | CLI inputs including `Configs`, `ConfigData`, `DataDir`, `NoDefault`, time/symbol and optimization options; a field does not imply every subcommand exposes its flag |
-| `UnifiedConfig` | `Root *Config` holds shared root fields; the single policy list is `RunPolicy []*PolicyV2`, not `Root.RunPolicy` |
-| `PolicyV2` | Embeds `*RunPolicyConfig`, with `Engine`, `ID`, `Account`, `CapitalWeight *float64`, `Factor`, and `ExplicitEngine` |
-| `RunPolicyConfig` | Time-series name, `Markets` (market labels it runs on, empty for every market), timeframes, `refine_tf`, direction, pairs, `Universe`, `Roll`, `Params map[string]float64`, `PairParams`, sizing/filter options; `Def` / `DefInt` declare search parameters, and `PairDup(market, symbol)` returns the policy with one instrument's parameters (`pair_params` keyed `market@symbol` or by the symbol) |
-| `RunSpec` | Merged values, origins, and path bases; exported configuration/origin accessors return copies |
-| `Snapshot` | Task-owned read-only configuration and explicit directories; `View()` is read-only, `Clone()` copies mutable containers |
+| `Raw` | Parsed YAML layers merged into one tree with the origin (file / inline / CLI / env / default) of every key; `Spec()` validates it |
+| `Config` | The typed configuration body. `Policies []*RunPolicyConfig` is the single policy list; `Policies[i].Engine` selects the engine, and `TimeSeriesPolicies()` / `PoliciesOf(engine)` filter it. Keys, enums, ranges, defaults and docs are declared by struct tags (`yaml`, `schema`, `doc`) |
+| `RunPolicyConfig` | Strategy name, `Engine` (`time_series` default / `factor`), `StrategyID`, `Account`, `CapitalWeight`, `Factor` (factor engine keys), `Markets` (market labels it runs on, empty for every market), timeframes, `refine_tf`, direction, pairs, `Universe`, `Roll`, `Params map[string]float64`, `PairParams`, sizing/filter options; `Def` / `DefInt` declare search parameters, and `PairDup(market, symbol)` returns the policy with one instrument's parameters (`pair_params` keyed `market@symbol` or by the symbol) |
+| `Spec` | The validated, frozen configuration of one run: `View() *Config` (shared, read-only), origins, content hash, directories and display location. Engines and runtimes all hold a `*Spec`; changes derive a new one |
 
 `CmdArgs.ExplicitFlags` records flags actually supplied. Go callers overriding YAML with zero/empty values must also set the relevant marker. `RawPairs` and `RawTimeFrames` are comma-separated CLI strings corresponding to parsed `Pairs` and `TimeFrames`.
 
-## RunSpec API
+## Spec API
 
 | API | Result/purpose |
 | --- | --- |
-| `Config() *UnifiedConfig` | Return an owned configuration copy |
+| `View() *Config` | The read-only configuration; never write through it (`internal/archtest` rejects it) |
+| `Derive(change func(*Config)) *Spec` / `DeriveForRun` / `WithDirs` / `Clone` | New spec with a changed deep copy; `DeriveForRun` also drops `api_server`, `rpc_channels` and `mail` |
 | `Engines() []string` | Engines required by current policies |
-| `Origin(field) (FieldOrigin, bool)` / `Origins()` | Field origins including `Source` and `Kind` |
+| `Origin(field) (FieldOrigin, bool)` / `Origins()` | Field origins including `Source`, `Kind` (`file`, `inline`, `cli`, `default`) and `Env` (value came from `${VAR}`) |
 | `EffectiveYAML(redact bool) ([]byte, error)` | Effective YAML; true redacts secrets, and advanced paths resolve for independently loadable output |
 | `Hash() (string, error)` | Effective configuration identity hash |
 | `ResolvePath(field string) (string, error)` | Resolve relative to the final supplying file; `@` / `$` needs a data directory, `:memory:` keeps its meaning |
-| `WithExecutionMode(mode, source string) *RunSpec` | Return a copy recording execution-mode override and origin |
-| `RuntimeSnapshot() (*Snapshot, *errs.Error)` | Normalize common settings and project only time-series policies; does not run factor tasks |
+| `WithExecutionMode(mode, source string) *Spec` | Return a copy recording execution-mode override and origin |
+| `ForRuntime() (*Spec, *errs.Error)` | Fill the declared defaults, validate markets, venues and accounts against the banexg registry and prepare the time-series policies; factor policies are carried unchanged |
 
 For example, `spec.ResolvePath("data.archive")` follows the file actually supplying that field. Inline/CLI layers use the data directory or, when absent, the working directory. Missing fields, empty paths, or required path bases return errors.
 
-`LoadRuntimeSnapshot(args *CmdArgs)` retains time-series loading. `UnifiedConfig.TimeSeriesConfig()` is a restricted legacy projection: it rejects factors, advanced overrides, and new account/identity/budget fields. It is not the unified engine entry point.
+`LoadRuntimeSpec(args *CmdArgs)` loads a process data directory and returns the normalized spec. `Config.CheckTimeSeriesOnly()` is the guard of time-series-only tools (the optimizer): it refuses factor policies, `data`/`execution` overrides and the `capital_weight` / `account` / `id` fields.
 
 ## Structure and validation
 
@@ -115,7 +115,7 @@ func Demo(pol *config.RunPolicyConfig) *strat.TradeStrat {
 | `GetConfig(args, showLog)` / `ParseConfig(path)` / `ParseConfigs(paths, showLog)` | Return legacy time-series `Config`; not unified factor/mixed dispatch |
 | `GetDataDir()` / `GetDataDirSafe()` | Legacy global directory access; the former panics when absent (asking for `BanDataDir` or `-datadir`), the latter may return an empty string |
 | `ResolveDataDir(explicit)` / `GetStratDir()` | Explicit data directory precedes `BanDataDir`; strategy directory comes from `BanStratDir` |
-| `ParsePath(path)` | Legacy data-directory prefix resolution; new fields use `RunSpec.ResolvePath` |
+| `ParsePath(path)` | Legacy data-directory prefix resolution; new fields use `Spec.ResolvePath` |
 | `(*Config).DumpYaml() ([]byte, *errs.Error)` / `(*Config).Desensitize() *Config` | Export the configuration as YAML / return a copy with credentials, venue options and other sensitive values masked |
 | `ParseTimeRange(raw)` | Return start/end milliseconds and an error |
 | `GetExportConfig(path)` / `LoadPerfsWithCoreState(inDir, state *core.State, perfCfg *StratPerfConfig)` | Export configuration / load persisted strategy performance into the given task state |

@@ -28,10 +28,10 @@ run_policy:
 		t.Fatal(err)
 	}
 	cfg := snapshot.View()
-	if got := cfg.RunPolicy[0].Universe; got == nil || got.ProducerKind() != "symbols" || !reflect.DeepEqual(got.Symbols, []string{"AAPL", "MSFT"}) {
+	if got := cfg.Policies[0].Universe; got == nil || got.ProducerKind() != "symbols" || !reflect.DeepEqual(got.Symbols, []string{"AAPL", "MSFT"}) {
 		t.Fatalf("symbols universe = %+v", got)
 	}
-	fut := cfg.RunPolicy[1].Universe
+	fut := cfg.Policies[1].Universe
 	if fut == nil || fut.ProducerKind() != "future" || fut.Future.Mode != FutureModeChain || fut.Future.Depth != 3 ||
 		fut.Future.MinDays != 5 || !reflect.DeepEqual(fut.Future.FutureProducts(), []string{"rb"}) || len(fut.Filters) != 1 {
 		t.Fatalf("future universe = %+v / %+v", fut, fut.Future)
@@ -67,10 +67,10 @@ run_policy:
 		t.Fatalf("us_stock universe = %+v", got)
 	}
 	// a policy's universe overrides the market's, otherwise the market's applies
-	if got := cfg.UniverseOf(cfg.RunPolicy[0], "us_stock"); got != cfg.Markets["us_stock"].Universe {
+	if got := cfg.UniverseOf(cfg.Policies[0], "us_stock"); got != cfg.Markets["us_stock"].Universe {
 		t.Fatalf("UniverseOf(plain) = %+v, want the market's", got)
 	}
-	if got := cfg.UniverseOf(cfg.RunPolicy[1], "us_stock"); got != cfg.RunPolicy[1].Universe {
+	if got := cfg.UniverseOf(cfg.Policies[1], "us_stock"); got != cfg.Policies[1].Universe {
 		t.Fatalf("UniverseOf(own) = %+v, want the policy's", got)
 	}
 	if got := cfg.UniverseOf(nil, "none"); got != nil {
@@ -142,10 +142,10 @@ func TestStaticPairsPerPolicy(t *testing.T) {
 	}{
 		{"nothing", &Config{}, nil, false},
 		{"global pairs", &Config{Pairs: []string{"A", "B"}}, []string{"A", "B"}, false},
-		{"policy pairs only", &Config{RunPolicy: []*RunPolicyConfig{{Pairs: []string{"A"}}}}, []string{"A"}, false},
-		{"policy without pairs next to one with", &Config{RunPolicy: []*RunPolicyConfig{{Pairs: []string{"A"}}, {Name: "x"}}}, []string{"A"}, true},
-		{"global pairs cover a policy without pairs", &Config{Pairs: []string{"A"}, RunPolicy: []*RunPolicyConfig{{Name: "x"}}}, []string{"A"}, false},
-		{"a policy universe is dynamic even with global pairs", &Config{Pairs: []string{"A"}, RunPolicy: []*RunPolicyConfig{{Name: "x", Universe: &UniverseConfig{}}}}, []string{"A"}, true},
+		{"policy pairs only", &Config{Policies: []*RunPolicyConfig{{Pairs: []string{"A"}}}}, []string{"A"}, false},
+		{"policy without pairs next to one with", &Config{Policies: []*RunPolicyConfig{{Pairs: []string{"A"}}, {Name: "x"}}}, []string{"A"}, true},
+		{"global pairs cover a policy without pairs", &Config{Pairs: []string{"A"}, Policies: []*RunPolicyConfig{{Name: "x"}}}, []string{"A"}, false},
+		{"a policy universe is dynamic even with global pairs", &Config{Pairs: []string{"A"}, Policies: []*RunPolicyConfig{{Name: "x", Universe: &UniverseConfig{}}}}, []string{"A"}, true},
 	}
 	for _, c := range cases {
 		pairs, dynamic := c.cfg.StaticPairs()

@@ -13,6 +13,6 @@ import (
 // RegisterFactorLiveBinding runs that account through the embedded execution
 // path (env: prod, execution.live_provider: <name>) with the same SDK
 // capabilities, instead of the default Hub.
-func NewBanexgLiveBinding(ctx context.Context, exchange banexg.BanExchange, snapshot *config.Snapshot, c runner.Config) (FactorLiveBinding, error) {
+func NewBanexgLiveBinding(ctx context.Context, exchange banexg.BanExchange, snapshot *config.Spec, c runner.Config) (FactorLiveBinding, error) {
 	return newBanexgFactorLiveBinding(ctx, exchange, snapshot, c)
 }

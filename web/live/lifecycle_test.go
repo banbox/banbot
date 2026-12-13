@@ -43,7 +43,7 @@ func lifecycleDashboardApp(t *testing.T, readOwner func(context.Context) *lifecy
 	journal.Record("startup", "started")
 	deps := testHandlerDeps(t)
 	deps.DefaultAccount = "acc"
-	deps.Config = config.NewSnapshot(&config.Config{APIServer: &config.APIServerConfig{
+	deps.Config = config.NewSpec(&config.Config{APIServer: &config.APIServerConfig{
 		Users: []*config.UserConfig{{Username: "viewer", AccRoles: map[string]string{"acc": "read", "other": "read"}}},
 	}})
 	h := newAPIHandlers(deps)

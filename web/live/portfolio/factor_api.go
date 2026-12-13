@@ -34,8 +34,8 @@ type FactorDashboardState struct {
 
 func (h *Portfolio) FactorConfigured() bool {
 	cfg := h.ConfigView()
-	return cfg != nil && slices.ContainsFunc(cfg.RunPolicy, func(p *config.RunPolicyConfig) bool {
-		return p != nil && p.More["engine"] == config.EngineFactor
+	return cfg != nil && slices.ContainsFunc(cfg.Policies, func(p *config.RunPolicyConfig) bool {
+		return p != nil && (p.IsEngine(config.EngineFactor) || p.More["engine"] == config.EngineFactor)
 	})
 }
 

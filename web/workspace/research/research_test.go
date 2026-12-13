@@ -159,12 +159,12 @@ run_policy:
 	if err != nil || args.Configs[draft.Path] != raw || !strings.Contains(edited.Config, "# Keep this comment") {
 		t.Fatalf("edit = %+v, %v", edited, err)
 	}
-	unified, parseErr := config.ParseUnifiedYAML([]byte(edited.Config), edited.Path)
+	unified, parseErr := config.ParseSpec([]byte(edited.Config), edited.Path)
 	if parseErr != nil {
 		t.Fatal(parseErr)
 	}
-	policy := unified.RunPolicy[1]
-	if unified.RunPolicy[0].Name != "other" || policy.Name != "named-run" || policy.Params["window"] != 30 ||
+	policy := unified.View().Policies[1]
+	if unified.View().Policies[0].Name != "other" || policy.Name != "named-run" || policy.Params["window"] != 30 ||
 		policy.Params["k"] != 5 || policy.Factor["research"].(map[string]any)["panel"] != "none" ||
 		policy.Factor["decision"].(map[string]any)["source_event_decisions"] != false || policy.Factor["portfolio"] != nil {
 		t.Fatalf("CLI YAML did not preserve policy: %+v", policy)
@@ -199,11 +199,11 @@ func TestFactorDraftClearsOptionalDecisionFields(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	spec, parseErr := config.ParseUnifiedYAML([]byte(result.Config), result.Path)
+	spec, parseErr := config.ParseSpec([]byte(result.Config), result.Path)
 	if parseErr != nil {
 		t.Fatal(parseErr)
 	}
-	decision := spec.RunPolicy[0].Factor["decision"].(map[string]any)
+	decision := spec.View().Policies[0].Factor["decision"].(map[string]any)
 	if !reflect.DeepEqual(decision, map[string]any{"source_event_decisions": false, "delay_ms": 0}) {
 		t.Fatalf("decision = %+v", decision)
 	}

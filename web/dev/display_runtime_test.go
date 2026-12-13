@@ -52,7 +52,7 @@ func TestDevWebUsesRuntimeUIDirectoryAndRecoversPanic(t *testing.T) {
 		}
 		t.Cleanup(state.Close)
 		server := newDevServer(DevDeps{Data: &data.RuntimeDeps{
-			Env: &rtenv.Env{Config: config.NewSnapshotWithDirs(nil, directory, ""), Core: state},
+			Env: &rtenv.Env{Config: config.NewSpecWithDirs(nil, directory, ""), Core: state},
 		}})
 		t.Cleanup(server.Stop)
 		app := newWebApp()

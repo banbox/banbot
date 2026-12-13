@@ -37,7 +37,7 @@ func TestFactorFormSubmissionMatchesCLI(t *testing.T) {
 	t.Cleanup(state.Stop)
 	server, serverErr := dev.NewDevServer(dev.DevDeps{
 		Data: &data.RuntimeDeps{
-			Env: &rtenv.Env{Config: config.NewSnapshotWithDirs(nil, dir, ""), Core: state, Clock: btime.NewClockState(false, time.UTC), Storage: &orm.Storage{}, Symbols: &orm.Catalog{}, Markets: exg.MarketsOf(&mixedReplayExchange{})},
+			Env: &rtenv.Env{Config: config.NewSpecWithDirs(nil, dir, ""), Core: state, Clock: btime.NewClockState(false, time.UTC), Storage: &orm.Storage{}, Symbols: &orm.Catalog{}, Markets: exg.MarketsOf(&mixedReplayExchange{})},
 
 			Catalog: &data.DataSourceCatalog{},
 		},

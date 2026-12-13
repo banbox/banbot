@@ -14,7 +14,7 @@ import (
 
 // BaseOpener opens the base runtime of a trial run for a snapshot: a runtime whose markets are synced and that
 // can be forked (biz.RuntimeDeps.Forker). The returned function shuts it down.
-type BaseOpener func(snapshot *config.Snapshot) (*biz.RuntimeDeps, func(), *errs.Error)
+type BaseOpener func(snapshot *config.Spec) (*biz.RuntimeDeps, func(), *errs.Error)
 
 // TrialRunnerOptions tune a TrialRunner.
 type TrialRunnerOptions struct {
@@ -31,7 +31,7 @@ func DefaultParallel() int { return min(runtime.NumCPU(), 8) }
 // (synced markets, venue sessions, catalog, storage, leverage brackets; forked once per trial) and the read-only
 // history window cache. It is immutable after Prepare; every trial owns its fork.
 type SharedBacktestContext struct {
-	snapshot  *config.Snapshot
+	snapshot  *config.Spec
 	base      *biz.RuntimeDeps
 	cache     *data.BarWindowCache
 	closeBase func()
@@ -80,7 +80,7 @@ func (r *TrialRunner) Parallel() int {
 // the run needs. The download is the runtime data plan: the jobs of the configured policies are built exactly as a
 // run builds them (pair selection, strategy jobs, warm-up windows, the refresh schedule of dynamic pair lists) with
 // downloads allowed and nothing is replayed. Prepare runs once; later calls return the same context.
-func (r *TrialRunner) Prepare(snapshot *config.Snapshot) (*SharedBacktestContext, *errs.Error) {
+func (r *TrialRunner) Prepare(snapshot *config.Spec) (*SharedBacktestContext, *errs.Error) {
 	if r == nil {
 		return nil, errs.NewMsg(core.ErrRunTime, "trial runner is required")
 	}
@@ -100,7 +100,7 @@ func (r *TrialRunner) Prepare(snapshot *config.Snapshot) (*SharedBacktestContext
 	return r.shared, nil
 }
 
-func (r *TrialRunner) openSharedLocked(snapshot *config.Snapshot) *errs.Error {
+func (r *TrialRunner) openSharedLocked(snapshot *config.Spec) *errs.Error {
 	if r.open == nil || r.shared != nil {
 		return nil
 	}
@@ -125,7 +125,7 @@ func (r *TrialRunner) openSharedLocked(snapshot *config.Snapshot) *errs.Error {
 	return nil
 }
 
-func (r *TrialRunner) prepareDataLocked(snapshot *config.Snapshot) *errs.Error {
+func (r *TrialRunner) prepareDataLocked(snapshot *config.Spec) *errs.Error {
 	bt, cleanup, err := r.backtestLocked(snapshot.Clone(), BacktestOptions{Mode: ModeTrial})
 	if err != nil {
 		return err
@@ -138,7 +138,7 @@ func (r *TrialRunner) prepareDataLocked(snapshot *config.Snapshot) *errs.Error {
 
 // Backtest builds one isolated back-test for the snapshot. The returned function releases everything the run owns
 // (never the shared base). With a shared runner the snapshot is forked from the prepared context.
-func (r *TrialRunner) Backtest(snapshot *config.Snapshot, opts BacktestOptions) (*BackTest, func(), *errs.Error) {
+func (r *TrialRunner) Backtest(snapshot *config.Spec, opts BacktestOptions) (*BackTest, func(), *errs.Error) {
 	if r == nil {
 		return nil, nil, errs.NewMsg(core.ErrRunTime, "trial runner is required")
 	}
@@ -154,7 +154,7 @@ func (r *TrialRunner) Backtest(snapshot *config.Snapshot, opts BacktestOptions) 
 }
 
 // backtestLocked does not hold the lock for the run: r.shared is immutable once set.
-func (r *TrialRunner) backtestLocked(snapshot *config.Snapshot, opts BacktestOptions) (*BackTest, func(), *errs.Error) {
+func (r *TrialRunner) backtestLocked(snapshot *config.Spec, opts BacktestOptions) (*BackTest, func(), *errs.Error) {
 	if snapshot == nil || snapshot.View() == nil || snapshot.View().TimeRange == nil {
 		return nil, nil, errs.NewMsg(core.ErrBadConfig, "backtest time range is required")
 	}

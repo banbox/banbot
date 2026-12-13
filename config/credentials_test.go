@@ -237,9 +237,8 @@ func credentialTestAccounts() map[string]*AccountConfig {
 func TestAccountClonesDoNotShareExtra(t *testing.T) {
 	src := credentialTestAccounts()
 	clones := map[string]map[string]*AccountConfig{
-		"cloneAccountConfigs":           cloneAccountConfigs(src),
-		"CloneAccountConfigsForRuntime": CloneAccountConfigsForRuntime(src),
-		"Snapshot.View":                 NewSnapshot(&Config{Accounts: src}).View().Accounts,
+		"AccountConfig.Clone": {"main": src["main"].Clone()},
+		"Spec.View":           NewSpec(&Config{Accounts: src}).View().Accounts,
 	}
 	for name, accounts := range clones {
 		got := accounts["main"]
@@ -309,7 +308,7 @@ func TestDesensitizedDumpCarriesNoCredential(t *testing.T) {
 }
 
 func TestEffectiveYAMLRedactsCredentials(t *testing.T) {
-	spec, err := LoadRunSpec(&CmdArgs{NoDefault: true, DataDir: t.TempDir(),
+	spec, err := LoadSpec(&CmdArgs{NoDefault: true, DataDir: t.TempDir(),
 		ConfigData: "time_start: '20240101'\ntime_end: '20240201'\n" + credentialSecretYAML}, false)
 	if err != nil {
 		t.Fatal(err)

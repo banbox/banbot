@@ -24,14 +24,14 @@ func marketsTestProfiles() string {
 
 // loadMarketsYAML loads a YAML document through the runtime entry point (files -> layers -> Config ->
 // NormalizeRuntime), the path every command uses.
-func loadMarketsYAML(t *testing.T, body string) (*Snapshot, *errs.Error) {
+func loadMarketsYAML(t *testing.T, body string) (*Spec, *errs.Error) {
 	t.Helper()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "markets.yml")
 	if err := os.WriteFile(path, []byte("time_start: '20240101'\ntime_end: '20240201'\n"+body), 0600); err != nil {
 		t.Fatal(err)
 	}
-	return LoadRuntimeSnapshot(&CmdArgs{DataDir: dir, NoDefault: true, Configs: ArrString{path}})
+	return LoadRuntimeSpec(&CmdArgs{DataDir: dir, NoDefault: true, Configs: ArrString{path}})
 }
 
 // The registry facts the cases below rely on. They are asserted, so a registry change shows up here instead of
@@ -306,7 +306,7 @@ func TestNormalizeMarketsAcceptsValidConfigs(t *testing.T) {
 					"cn_stock": {Data: "tushare"},
 				},
 				BaseCurrency: "USD",
-				RunPolicy: []*RunPolicyConfig{
+				Policies: []*RunPolicyConfig{
 					{Name: "all"},
 					{Name: "empty", Markets: []string{}},
 					{Name: "subset", Markets: []string{"us_stock", " crypto ", "us_stock"}},
@@ -317,20 +317,20 @@ func TestNormalizeMarketsAcceptsValidConfigs(t *testing.T) {
 			check: func(t *testing.T, cfg *Config) {
 				all := []string{"cn_stock", "crypto", "us_stock"}
 				for index, want := range map[int][]string{0: all, 1: all, 2: {"us_stock", "crypto"}, 4: {"cn_stock"}} {
-					if got := cfg.PolicyMarkets(cfg.RunPolicy[index]); !reflect.DeepEqual(got, want) {
+					if got := cfg.PolicyMarkets(cfg.Policies[index]); !reflect.DeepEqual(got, want) {
 						t.Fatalf("policy %d markets = %v, want %v", index, got, want)
 					}
 				}
 				if got := cfg.PolicyMarkets(nil); !reflect.DeepEqual(got, all) {
 					t.Fatalf("nil policy markets = %v", got)
 				}
-				if cfg.RunPolicy[0].Markets != nil || !reflect.DeepEqual(cfg.RunPolicy[2].Markets, []string{"us_stock", "crypto"}) {
-					t.Fatalf("stored policy markets: %v %v", cfg.RunPolicy[0].Markets, cfg.RunPolicy[2].Markets)
+				if cfg.Policies[0].Markets != nil || !reflect.DeepEqual(cfg.Policies[2].Markets, []string{"us_stock", "crypto"}) {
+					t.Fatalf("stored policy markets: %v %v", cfg.Policies[0].Markets, cfg.Policies[2].Markets)
 				}
 				// the result is a copy: callers may edit it
-				got := cfg.PolicyMarkets(cfg.RunPolicy[2])
+				got := cfg.PolicyMarkets(cfg.Policies[2])
 				got[0] = "changed"
-				if cfg.RunPolicy[2].Markets[0] != "us_stock" {
+				if cfg.Policies[2].Markets[0] != "us_stock" {
 					t.Fatal("PolicyMarkets returned the policy's own slice")
 				}
 			},
@@ -497,10 +497,10 @@ func TestNormalizeMarketsRejectsInvalidConfigs(t *testing.T) {
 			"us_stock": {Data: "eodhd", Broker: "longbridge", Quote: []string{"USD"}},
 		}}, needBase},
 		{"policy naming an unknown market", &Config{Markets: twoBrokers(), BaseCurrency: "USD",
-			RunPolicy: []*RunPolicyConfig{{Name: "ok", Markets: []string{"crypto"}}, {Name: "bad", Markets: []string{"us_stock", "fx"}}}},
+			Policies: []*RunPolicyConfig{{Name: "ok", Markets: []string{"crypto"}}, {Name: "bad", Markets: []string{"us_stock", "fx"}}}},
 			`run_policy[1].markets: unknown market "fx", configured markets: crypto, us_stock`},
 		{"policy naming a venue instead of a market", &Config{Markets: binance(), BaseCurrency: "USDT",
-			RunPolicy: []*RunPolicyConfig{{Name: "bad", Markets: []string{"binance"}}}},
+			Policies: []*RunPolicyConfig{{Name: "bad", Markets: []string{"binance"}}}},
 			`run_policy[0].markets: unknown market "binance", configured markets: crypto`},
 		{"account naming an unknown venue", &Config{Markets: binance(), BaseCurrency: "USDT",
 			Accounts: map[string]*AccountConfig{"main": {Venue: "nope"}}},
@@ -789,11 +789,11 @@ run_policy:
 	}
 	all := []string{"cn_stock", "crypto", "growth", "us_stock"}
 	for index, want := range [][]string{all, {"crypto"}, {"us_stock", "crypto"}} {
-		if got := cfg.PolicyMarkets(cfg.RunPolicy[index]); !reflect.DeepEqual(got, want) {
-			t.Fatalf("policy %s markets = %v, want %v", cfg.RunPolicy[index].Name, got, want)
+		if got := cfg.PolicyMarkets(cfg.Policies[index]); !reflect.DeepEqual(got, want) {
+			t.Fatalf("policy %s markets = %v, want %v", cfg.Policies[index].Name, got, want)
 		}
-		if len(cfg.RunPolicy[index].More) != 0 {
-			t.Fatalf("policy %s leaked `markets` into its open parameters: %v", cfg.RunPolicy[index].Name, cfg.RunPolicy[index].More)
+		if len(cfg.Policies[index].More) != 0 {
+			t.Fatalf("policy %s leaked `markets` into its open parameters: %v", cfg.Policies[index].Name, cfg.Policies[index].More)
 		}
 	}
 	coins, stocks, paper := cfg.Accounts["coins"], cfg.Accounts["stocks"], cfg.Accounts["paper"]
@@ -829,7 +829,7 @@ run_policy:
 		t.Fatal(err)
 	}
 	if !reflect.DeepEqual(again.Markets, cfg.Markets) || !reflect.DeepEqual(again.Venues, cfg.Venues) ||
-		again.BaseCurrency != cfg.BaseCurrency || !reflect.DeepEqual(again.RunPolicy[2].Markets, []string{"us_stock", "crypto"}) ||
+		again.BaseCurrency != cfg.BaseCurrency || !reflect.DeepEqual(again.Policies[2].Markets, []string{"us_stock", "crypto"}) ||
 		again.Accounts["coins"].Venue != "binance" || again.Accounts["coins"].Test.APISecret != "bts" {
 		t.Fatalf("dump round trip changed the markets:\n%s", dumped)
 	}
@@ -849,7 +849,7 @@ run_policy:
 	}
 	cfg := snapshot.View()
 	if cfg.BaseCurrency != "USDT" || cfg.Markets["crypto"].Profile != "crypto" || cfg.Accounts["main"].Venue != "binance" ||
-		cfg.Env != core.RunEnvDryRun || !reflect.DeepEqual(cfg.PolicyMarkets(cfg.RunPolicy[0]), []string{"crypto"}) {
+		cfg.Env != core.RunEnvDryRun || !reflect.DeepEqual(cfg.PolicyMarkets(cfg.Policies[0]), []string{"crypto"}) {
 		t.Fatalf("single-market defaults: base %q market %#v account %#v", cfg.BaseCurrency, cfg.Markets["crypto"], cfg.Accounts["main"])
 	}
 	if got := cfg.Accounts["main"].Secret("binance", cfg.Env).APIKey; got != "k" {
@@ -867,7 +867,7 @@ func TestMarketsYAMLLayersMergeByLabel(t *testing.T) {
 	if err := os.WriteFile(overlay, []byte("markets:\n  crypto: {type: spot}\n  us_stock: {data: eodhd, broker: longbridge, quote: USD}\nvenues:\n  binance: {timeout: 5}\nbase_currency: USD\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	snapshot, err := LoadRuntimeSnapshot(&CmdArgs{DataDir: dir, NoDefault: true, Configs: ArrString{base, overlay}})
+	snapshot, err := LoadRuntimeSpec(&CmdArgs{DataDir: dir, NoDefault: true, Configs: ArrString{base, overlay}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1069,9 +1069,9 @@ func TestConfigCloneDeepCopiesMarketsAndVenues(t *testing.T) {
 			"longbridge": nil,
 		},
 		BaseCurrency: "USD",
-		RunPolicy:    []*RunPolicyConfig{{Name: "demo", Markets: []string{"crypto", "us_stock"}}},
+		Policies:     []*RunPolicyConfig{{Name: "demo", Markets: []string{"crypto", "us_stock"}}},
 	}
-	for name, clone := range map[string]*Config{"Clone": source.Clone(), "Snapshot": NewSnapshot(source).View()} {
+	for name, clone := range map[string]*Config{"Clone": source.Clone(), "Snapshot": NewSpec(source).View()} {
 		if !reflect.DeepEqual(clone.Markets, source.Markets) || !reflect.DeepEqual(clone.Venues, source.Venues) ||
 			clone.BaseCurrency != "USD" {
 			t.Fatalf("%s lost market fields:\n got: %#v %#v\nwant: %#v %#v", name, clone.Markets, clone.Venues, source.Markets, source.Venues)
@@ -1110,14 +1110,14 @@ func TestConfigCloneDeepCopiesMarketsAndVenues(t *testing.T) {
 		}
 	}
 	// the snapshot also owns the policy market lists
-	view := NewSnapshot(source).View()
-	view.RunPolicy[0].Markets[0] = "changed"
-	if source.RunPolicy[0].Markets[0] != "crypto" {
+	view := NewSpec(source).View()
+	view.Policies[0].Markets[0] = "changed"
+	if source.Policies[0].Markets[0] != "crypto" {
 		t.Fatal("snapshot shares policy markets with its source")
 	}
-	policy := source.RunPolicy[0].Clone()
+	policy := source.Policies[0].Clone()
 	policy.Markets[1] = "changed"
-	if source.RunPolicy[0].Markets[1] != "us_stock" {
+	if source.Policies[0].Markets[1] != "us_stock" {
 		t.Fatal("policy clone shares its markets")
 	}
 
@@ -1159,7 +1159,7 @@ func TestDesensitizeStripsCredentialsAndVenueOptions(t *testing.T) {
 			"stocks": {Venue: "longbridge", Prod: &ApiSecretConfig{APIKey: "lb-key", APISecret: "lb-secret"}},
 			"paper":  {},
 		},
-		RunPolicy: []*RunPolicyConfig{{Name: "demo", Markets: []string{"crypto"}}},
+		Policies: []*RunPolicyConfig{{Name: "demo", Markets: []string{"crypto"}}},
 	}
 	safe := source.Desensitize()
 
@@ -1183,7 +1183,7 @@ func TestDesensitizeStripsCredentialsAndVenueOptions(t *testing.T) {
 		safe.Accounts["stocks"].Venue != "longbridge" || len(safe.Accounts) != 3 {
 		t.Fatalf("non-sensitive account fields were dropped: %#v", safe.Accounts)
 	}
-	if safe.BaseCurrency != "USD" || !reflect.DeepEqual(safe.RunPolicy[0].Markets, []string{"crypto"}) {
+	if safe.BaseCurrency != "USD" || !reflect.DeepEqual(safe.Policies[0].Markets, []string{"crypto"}) {
 		t.Fatal("non-sensitive market settings were dropped")
 	}
 	dumped, err := safe.DumpYaml()

@@ -23,7 +23,7 @@ func (h *Access) connectService() *connect.Service {
 			if h.Deps.Config == nil {
 				return ""
 			}
-			return h.Deps.Config.DataDir
+			return h.Deps.Config.DataDir()
 		})
 	}
 	return h.ConnectSvc

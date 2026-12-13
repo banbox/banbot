@@ -43,7 +43,7 @@ func TestSettingsNotificationsAccountIsolation(t *testing.T) {
 		},
 	}
 	deps := testHandlerDeps(t)
-	deps.Config = config.NewSnapshotWithDirs(cfg, t.TempDir(), "")
+	deps.Config = config.NewSpecWithDirs(cfg, t.TempDir(), "")
 	h := newAPIHandlers(deps)
 	app := fiber.New()
 	h.RegApiBiz(app.Group("/api/bot", h.AuthMiddleware(secret)))
@@ -82,7 +82,7 @@ func TestSettingsNotificationTestDispatch(t *testing.T) {
 	deps.DefaultAccount = "acc"
 	deps.Accounts.Map()["other"] = &config.AccountConfig{}
 	deps.Accounts.Map()["blocked"] = &config.AccountConfig{NoTrade: true}
-	deps.Config = config.NewSnapshotWithDirs(&config.Config{
+	deps.Config = config.NewSpecWithDirs(&config.Config{
 		Accounts: deps.AccountConfigs(),
 		APIServer: &config.APIServerConfig{Users: []*config.UserConfig{
 			{Username: "admin", AccRoles: map[string]string{"acc": "admin", "other": "admin", "blocked": "admin"}},

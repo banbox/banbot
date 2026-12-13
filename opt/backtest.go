@@ -96,7 +96,7 @@ func (b *BackTestLite) runConfig() *config.Config {
 	return nil
 }
 
-func (b *BackTestLite) runSnapshot() *config.Snapshot {
+func (b *BackTestLite) runSnapshot() *config.Spec {
 	if b != nil && b.RuntimeDependencies() != nil {
 		return b.RuntimeDependencies().Config
 	}
@@ -612,7 +612,7 @@ func newBackTest(trader biz.Trader, symbols *orm.Catalog, mode BacktestMode, out
 		if snapshot == nil {
 			return nil, errs.NewMsg(core.ErrBadConfig, "backtest runtime configuration is required")
 		}
-		baseDir := filepath.Join(snapshot.DataDir, "backtest", hash)
+		baseDir := filepath.Join(snapshot.DataDir(), "backtest", hash)
 		allocatedDir, outputErr := config.AllocateOutputDir(baseDir)
 		if outputErr != nil {
 			return nil, errs.New(core.ErrIOWriteFail, outputErr)
@@ -626,7 +626,7 @@ func newBackTest(trader biz.Trader, symbols *orm.Catalog, mode BacktestMode, out
 	}
 	b.OutDir = snapshot.ParsePath(outDir)
 	if cfg := b.runConfig(); cfg != nil {
-		config.LoadPerfsWithCoreState(snapshot.DataDir, b.runtimeCore(), cfg.StratPerf)
+		config.LoadPerfsWithCoreState(snapshot.DataDir(), b.runtimeCore(), cfg.StratPerf)
 	}
 	return b, nil
 }
@@ -666,7 +666,7 @@ func (b *BackTest) Init() *errs.Error {
 	if snapshot == nil {
 		return errs.NewMsg(core.ErrBadConfig, "backtest runtime configuration is required")
 	}
-	dataDir := snapshot.DataDir
+	dataDir := snapshot.DataDir()
 	b.Logger().Info("backtest config summary",
 		zap.Bool("questdb", b.runtimeQuestDB()),
 		zap.String("data_dir", dataDir),
@@ -674,7 +674,7 @@ func (b *BackTest) Init() *errs.Error {
 		zap.String("time_start", cfg.TimeStart),
 		zap.String("time_end", cfg.TimeEnd),
 		zap.Int("pair_count", len(cfg.Pairs)),
-		zap.Int("run_policy_count", len(cfg.RunPolicy)),
+		zap.Int("run_policy_count", len(cfg.TimeSeriesPolicies())),
 		zap.Int("pair_filter_count", len(cfg.PairFilters)),
 		zap.Int("run_tf_count", len(cfg.RunTimeframes)),
 		zap.Float64("stake_amount", cfg.StakeAmount),
@@ -1356,7 +1356,7 @@ func syncRuntimePairsWithConfig(state *core.State, symbols *orm.Catalog, pairs [
 	}
 	additionalAllowed := make([]int32, 0)
 	if cfg != nil {
-		for _, policy := range cfg.RunPolicy {
+		for _, policy := range cfg.TimeSeriesPolicies() {
 			if policy == nil || len(policy.Pairs) == 0 {
 				continue
 			}
@@ -1437,12 +1437,12 @@ func newRelayRuntime(parent *biz.RuntimeDeps, symbols *orm.Catalog, group *strat
 	if parent.Forker == nil {
 		return nil, nil, func() {}, errs.NewMsg(core.ErrRunTime, "relay requires a forkable runtime")
 	}
-	runConfig := parent.Config.Clone().View()
+	runConfig := parent.Config.View().Clone()
 	runConfig.TimeRange = &config.TimeTuple{StartMS: group.StartMS, EndMS: simEndMS}
-	runConfig.RunPolicy = make([]*config.RunPolicyConfig, len(group.Policies))
+	runConfig.Policies = make([]*config.RunPolicyConfig, len(group.Policies))
 	for i, policy := range group.Policies {
 		if policy != nil {
-			runConfig.RunPolicy[i] = policy.Clone()
+			runConfig.Policies[i] = policy.Clone()
 		}
 	}
 	forked, shutdown, err := parent.Forker.ForkDeps(biz.ForkSpec{Config: runConfig, StartAt: group.StartMS,

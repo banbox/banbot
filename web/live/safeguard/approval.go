@@ -34,7 +34,7 @@ func (h *Safeguard) InitApprovals(cfg config.LiveMCPConfig) {
 		log.Warn("live approvals require api_server.enforce_legacy_write_roles")
 		return
 	}
-	svc, err := approval.New(approval.Options{Policy: policy, Level: common.LiveMCPLevel(cfg.Level), DataDir: h.Deps.Config.DataDir,
+	svc, err := approval.New(approval.Options{Policy: policy, Level: common.LiveMCPLevel(cfg.Level), DataDir: h.Deps.Config.DataDir(),
 		Real: real, RealAccount: realAccount, Notifier: h.Deps.Notifications}, approvalPorts{h})
 	if err != nil {
 		log.Warn("live approval journal unavailable")

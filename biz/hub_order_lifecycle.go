@@ -50,11 +50,11 @@ func (m *HubOrderMgr) lifecycleLedgerPath() string {
 		}
 		return m.deps.SharedExecution.LifecycleReadPath()
 	}
-	if m.deps.Config == nil || !filepath.IsAbs(m.deps.Config.DataDir) {
+	if m.deps.Config == nil || !filepath.IsAbs(m.deps.Config.DataDir()) {
 		return ""
 	}
 	// The host keeps its account directory under DataDir/execution, even
 	// when its Unix socket is configured at a different location.
 	account, _ := json.Marshal(m.config.Account)
-	return filepath.Join(m.deps.Config.DataDir, "execution", fmt.Sprintf("%x", sha256.Sum256(account)), "ledger.db")
+	return filepath.Join(m.deps.Config.DataDir(), "execution", fmt.Sprintf("%x", sha256.Sum256(account)), "ledger.db")
 }

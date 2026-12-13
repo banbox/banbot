@@ -48,7 +48,7 @@ var (
 	_ notify.ScriptBinder = (*Session)(nil)
 )
 
-func NewSession(snapshot *config.Snapshot, accounts map[string]*config.AccountConfig) *Session {
+func NewSession(snapshot *config.Spec, accounts map[string]*config.AccountConfig) *Session {
 	cfg := &config.Config{}
 	if snapshot != nil && snapshot.View() != nil {
 		cfg = snapshot.View()
@@ -56,8 +56,8 @@ func NewSession(snapshot *config.Snapshot, accounts map[string]*config.AccountCo
 	session := &Session{config: cfg, accounts: maps.Clone(accounts), stopDone: make(chan struct{})}
 	if snapshot != nil {
 		session.location = snapshot.Location()
-		session.dataDir = snapshot.DataDir
-		if contents, err := config.ReadLangFileFrom(session.dataDir, cfg.ShowLangCode, "messages.json"); err == nil {
+		session.dataDir = snapshot.DataDir()
+		if contents, err := readLangFileFrom(session.dataDir, cfg.ShowLangCode, "messages.json"); err == nil {
 			_ = json.Unmarshal([]byte(contents), &session.messages)
 		}
 	}

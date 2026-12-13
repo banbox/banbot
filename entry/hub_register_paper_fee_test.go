@@ -53,7 +53,7 @@ func TestRegisterRobotHubAccountCarriesConfiguredTakerFeeForTimeSeriesDryRun(t *
 	cfg := &config.Config{Name: "t", Env: core.RunEnvDryRun, Markets: config.SingleMarket("crypto", "binance", "linear"),
 		Venues: map[string]map[string]any{"binance": {"fees": map[string]any{"linear": map[string]any{"taker": 0.0005}}}}}
 	dir2 := t.TempDir()
-	snapshot := config.NewSnapshotWithDirs(cfg, dir2, dir2)
+	snapshot := config.NewSpecWithDirs(cfg, dir2, dir2)
 	key := execution.AccountKey{VenueSessionIdentity: "binance/linear/dry_run", Account: "a", SettlementDomain: "USDT"}
 	configs := []runner.Config{{AccountID: "a", InitialNAV: 1000}}
 	configs[0].Manifest.Currency = "USDT"

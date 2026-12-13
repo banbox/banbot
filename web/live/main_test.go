@@ -101,7 +101,7 @@ func startableAPIDeps(t *testing.T) *biz.RuntimeDeps {
 			t.Fatal(err)
 		}
 	}
-	deps.Config = config.NewSnapshotWithDirs(&config.Config{APIServer: &config.APIServerConfig{
+	deps.Config = config.NewSpecWithDirs(&config.Config{APIServer: &config.APIServerConfig{
 		Enable: true, BindIPAddr: "127.0.0.1", Port: -1, JWTSecretKey: "test-secret",
 	}}, dataDir, "")
 	deps.Symbols = orm.NewCatalogForVenue("start-api")
@@ -134,7 +134,7 @@ func TestStartAPIWithDepsFinishesAfterListenFailure(t *testing.T) {
 
 func TestStartApiWithDepsAllowsDisabledAPI(t *testing.T) {
 	deps := testHandlerDeps(t)
-	deps.Config = config.NewSnapshot(&config.Config{})
+	deps.Config = config.NewSpec(&config.Config{})
 	server, err := startApiWithDeps(nil, deps)
 	if err != nil || server != nil {
 		t.Fatalf("disabled API start = %v, %v; want nil, nil", server, err)

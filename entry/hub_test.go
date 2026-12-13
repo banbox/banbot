@@ -32,24 +32,24 @@ func TestHubCommandAndSpiderCompatibility(t *testing.T) {
 }
 
 func TestHubPublicSnapshotDoesNotInheritPrivateAccounts(t *testing.T) {
-	cfg := &config.Config{Env: core.RunEnvProd, Markets: map[string]*config.MarketConfig{"crypto": {Venue: "example", Type: "linear", Options: map[string]any{"api_secret": "secret"}}}, Venues: map[string]map[string]any{"example": {"api_key": "secret"}}, Accounts: map[string]*config.AccountConfig{"private": {}}, RunPolicy: []*config.RunPolicyConfig{{Name: "robot"}}}
-	original := config.NewSnapshotWithDirs(cfg, t.TempDir(), "strategies")
+	cfg := &config.Config{Env: core.RunEnvProd, Markets: map[string]*config.MarketConfig{"crypto": {Venue: "example", Type: "linear", Options: map[string]any{"api_secret": "secret"}}}, Venues: map[string]map[string]any{"example": {"api_key": "secret"}}, Accounts: map[string]*config.AccountConfig{"private": {}}, Policies: []*config.RunPolicyConfig{{Name: "robot"}}}
+	original := config.NewSpecWithDirs(cfg, t.TempDir(), "strategies")
 	public, err := publicHubSnapshot(original)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(public.View().Accounts) != 0 || len(public.View().Venues) != 0 || len(public.View().Markets["crypto"].Options) != 0 || public.View().Markets["crypto"].Venue != "example" || len(public.View().RunPolicy) != 0 {
+	if len(public.View().Accounts) != 0 || len(public.View().Venues) != 0 || len(public.View().Markets["crypto"].Options) != 0 || public.View().Markets["crypto"].Venue != "example" || len(public.View().Policies) != 0 {
 		t.Fatal("public miner inherited private configuration")
 	}
-	if original.View().Accounts["private"] == nil || len(original.View().Venues) == 0 || len(original.View().Markets["crypto"].Options) == 0 || len(original.View().RunPolicy) == 0 {
+	if original.View().Accounts["private"] == nil || len(original.View().Venues) == 0 || len(original.View().Markets["crypto"].Options) == 0 || len(original.View().Policies) == 0 {
 		t.Fatal("public snapshot mutated robot configuration")
 	}
-	if public.DataDir != original.DataDir || public.StrategyDir != original.StrategyDir {
+	if public.DataDir() != original.DataDir() || public.StrategyDir() != original.StrategyDir() {
 		t.Fatal("lost storage identity")
 	}
 	for _, env := range []string{"backtest", "test", ""} {
 		cfg.Env = env
-		if _, err := publicHubSnapshot(config.NewSnapshotWithDirs(cfg, "", "")); err == nil {
+		if _, err := publicHubSnapshot(config.NewSpecWithDirs(cfg, "", "")); err == nil {
 			t.Fatalf("hub accepted non-live environment %q", env)
 		}
 	}

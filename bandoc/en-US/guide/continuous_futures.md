@@ -94,7 +94,7 @@ This configuration is the same as example 6 (`continuous_future`) of `doc/config
 
 ```yaml
 name: continuous_future
-env: backtest
+env: dry_run
 markets:
   cn_future:
     data: tushare

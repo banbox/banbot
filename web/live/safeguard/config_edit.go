@@ -198,7 +198,7 @@ type configEditApplyOut struct {
 }
 
 func (h *Safeguard) ConfigEditPath(cfg *config.Config, account string) string {
-	if h.Deps.Config == nil || h.Deps.Config.DataDir == "" || cfg.APIServer == nil {
+	if h.Deps.Config == nil || h.Deps.Config.DataDir() == "" || cfg.APIServer == nil {
 		return ""
 	}
 	if acct := h.Deps.AccountConfigs()[account]; acct == nil || acct.NoTrade {
@@ -207,7 +207,7 @@ func (h *Safeguard) ConfigEditPath(cfg *config.Config, account string) string {
 	// Only the operator-selected restart command consumes this account's overlay.
 	identity, _ := json.Marshal([]any{cfg.Name, cfg.Env, cfg.MarketLabels(), cfg.APIServer.BindIPAddr, cfg.APIServer.Port, account})
 	digest := sha256.Sum256(identity)
-	dir, err := filepath.Abs(h.Deps.Config.DataDir)
+	dir, err := filepath.Abs(h.Deps.Config.DataDir())
 	if err != nil {
 		return ""
 	}

@@ -14,7 +14,7 @@ import (
 )
 
 func hubCloseDeps(deps *biz.RuntimeDeps) *biz.RuntimeDeps {
-	deps.Config = config.NewSnapshot(&config.Config{BaseCurrency: "USDT"})
+	deps.Config = config.NewSpec(&config.Config{BaseCurrency: "USDT"})
 	deps.Accounts = rtenv.NewAccountBook(map[string]*config.AccountConfig{"default": {}})
 	return deps
 }

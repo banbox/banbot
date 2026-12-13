@@ -377,7 +377,7 @@ func TestSnapshotForOrderIdentityDoesNotMutatePrimarySnapshot(t *testing.T) {
 	if err := cfg.NormalizeMarkets(); err != nil {
 		t.Fatal(err)
 	}
-	primary := config.NewSnapshotWithDirs(cfg, t.TempDir(), "")
+	primary := config.NewSpecWithDirs(cfg, t.TempDir(), "")
 	child, err := snapshotForOrderIdentity(primary, "binance", "linear")
 	if err != nil {
 		t.Fatal(err)
@@ -393,8 +393,8 @@ func TestSnapshotForOrderIdentityDoesNotMutatePrimarySnapshot(t *testing.T) {
 	if label != "binance_linear" || market.TradeVenue() != "binance" || market.Type != "linear" || market.Profile != "crypto" {
 		t.Fatalf("child snapshot identity = %s %#v", label, market)
 	}
-	if child.DataDir != primary.DataDir {
-		t.Fatalf("child data dir = %q", child.DataDir)
+	if child.DataDir() != primary.DataDir() {
+		t.Fatalf("child data dir = %q", child.DataDir())
 	}
 }
 

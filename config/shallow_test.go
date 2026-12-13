@@ -23,7 +23,7 @@ func TestV05ConfigTemplateNeedsOnlyTheMarketsRewrite(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.Chmod(path, 0600) })
-	_, loadErr := LoadRunSpec(&CmdArgs{NoDefault: true, Configs: []string{path}}, false)
+	_, loadErr := LoadSpec(&CmdArgs{NoDefault: true, Configs: []string{path}}, false)
 	want := "`contract_type` is no longer a configuration key: set `kind` (perp / future / option) on the market entry under `markets`"
 	if loadErr == nil || !strings.Contains(loadErr.Short(), want) || !strings.Contains(loadErr.Short(), path) {
 		t.Fatalf("v0.5.7 template error = %v, want %q naming %s", loadErr, want, path)
@@ -62,14 +62,14 @@ func TestV05ConfigTemplateNeedsOnlyTheMarketsRewrite(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	spec, loadErr := LoadRunSpec(&CmdArgs{NoDefault: true, Configs: []string{migrationFixture(t, "config.yml", string(rewritten))}}, false)
+	spec, loadErr := LoadSpec(&CmdArgs{NoDefault: true, Configs: []string{migrationFixture(t, "config.yml", string(rewritten))}}, false)
 	if loadErr != nil {
 		t.Fatal(loadErr)
 	}
-	if spec.Config().RunPolicy[0].Engine != EngineTimeSeries || spec.Config().RunPolicy[0].CapitalWeight != nil {
+	if spec.View().Policies[0].Engine != EngineTimeSeries || spec.View().Policies[0].CapitalWeight != nil {
 		t.Fatal("legacy sizing changed")
 	}
-	root := spec.Config().Root
+	root := spec.View()
 	account := root.Accounts["user1"]
 	if root.Markets["crypto"].Venue != "binance" || root.Markets["crypto"].Type != "spot" ||
 		!reflect.DeepEqual(root.Markets["crypto"].Quote, []string{"USDT", "TUSD"}) || root.BaseCurrency != "USDT" ||
@@ -77,7 +77,7 @@ func TestV05ConfigTemplateNeedsOnlyTheMarketsRewrite(t *testing.T) {
 		account.Prod.APIKey != "vvv" || account.Test.APISecret != "vvv" || account.APIServer.Role != "admin" {
 		t.Fatalf("rewritten template lost market, venue or account fields: %#v", root)
 	}
-	snapshot, loadErr := spec.RuntimeSnapshot()
+	snapshot, loadErr := spec.ForRuntime()
 	if loadErr != nil {
 		t.Fatal(loadErr)
 	}
@@ -101,13 +101,13 @@ run_policy:
 	if err != nil {
 		t.Fatal(err)
 	}
-	spec, err := LoadRunSpec(&CmdArgs{NoDefault: true, ConfigData: string(raw)}, false)
+	spec, err := LoadSpec(&CmdArgs{NoDefault: true, ConfigData: string(raw)}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	view, err := spec.Config().TimeSeriesConfig()
-	if err != nil || !reflect.DeepEqual(old.RunPolicy, view.RunPolicy) {
-		t.Fatalf("legacy More changed: %v", err)
+	view := spec.View()
+	if !reflect.DeepEqual(old.Policies, view.Policies) {
+		t.Fatal("legacy More changed")
 	}
 	exported, exportErr := spec.EffectiveYAML(false)
 	if exportErr != nil {
@@ -116,8 +116,8 @@ run_policy:
 	if bytes.Contains(exported, []byte("config_version:")) || bytes.Contains(exported, []byte("engine: time_series")) {
 		t.Fatalf("export reinterprets legacy More:\n%s", exported)
 	}
-	copy, err := ParseUnifiedYAML(exported, "copy.yml")
-	if err != nil || !reflect.DeepEqual(copy.RunPolicy[0].More, old.RunPolicy[0].More) {
+	copy, err := ParseSpec(exported, "copy.yml")
+	if err != nil || !reflect.DeepEqual(copy.View().Policies[0].More, old.Policies[0].More) {
 		t.Fatalf("round trip changed More: %v", err)
 	}
 }
@@ -125,7 +125,7 @@ run_policy:
 func TestShallowFactorAliasesCanonicalOriginsAndAccounts(t *testing.T) {
 	base := migrationFixture(t, "base.yml", "accounts: {a: {leverage: 3, venue: binance, prod: {api_key: key, api_secret: secret}}}\nexecution: {history: global.sqlite, margin_rate: '0.1'}\n")
 	overlay := migrationFixture(t, "overlay.yml", "execution: {accounts: {a: {history: cold/a.sqlite}}}\nrun_policy: [{name: CS, engine: factor, account: a, factor: {archive: input.gob, portfolio: {k: 3}}}]\n")
-	spec, err := LoadRunSpec(&CmdArgs{NoDefault: true, Configs: []string{base, overlay}}, false)
+	spec, err := LoadSpec(&CmdArgs{NoDefault: true, Configs: []string{base, overlay}}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -136,19 +136,19 @@ func TestShallowFactorAliasesCanonicalOriginsAndAccounts(t *testing.T) {
 			t.Fatalf("canonical origin %s: %s %v %v", field, path, origin, pathErr)
 		}
 	}
-	cfg := spec.Config()
-	if cfg.Root.Accounts["a"].Leverage != 3 || cfg.Root.Accounts["a"].Venue != "binance" || cfg.Root.Accounts["a"].Prod.APIKey != "key" || cfg.AccountExecution["a"]["history"] != "cold/a.sqlite" {
+	cfg := spec.View()
+	if cfg.Accounts["a"].Leverage != 3 || cfg.Accounts["a"].Venue != "binance" || cfg.Accounts["a"].Prod.APIKey != "key" || cfg.AccountExecution["a"]["history"] != "cold/a.sqlite" {
 		t.Fatal("account execution displaced legacy account fields")
 	}
 	if _, exists := cfg.Execution["accounts"]; exists {
 		t.Fatal("second account map survived normalization")
 	}
-	raw, marshalErr := yaml.Marshal(cfg)
+	raw, marshalErr := yaml.Marshal(spec)
 	if marshalErr != nil {
 		t.Fatal(marshalErr)
 	}
-	copy, err := ParseUnifiedYAML(raw, "copy.yml")
-	if err != nil || !reflect.DeepEqual(cfg, copy) {
+	copy, err := ParseSpec(raw, "copy.yml")
+	if err != nil || !reflect.DeepEqual(cfg, copy.View()) {
 		t.Fatalf("shallow config round trip differs: %v\n%s", err, raw)
 	}
 	effective, exportErr := spec.EffectiveYAML(true)
@@ -170,7 +170,7 @@ func TestShallowFactorAliasesCanonicalOriginsAndAccounts(t *testing.T) {
 		t.Fatal("shallow export leaked secrets")
 	}
 	path := migrationFixture(t, "effective.yml", string(effective))
-	reloaded, err := LoadRunSpec(&CmdArgs{NoDefault: true, Configs: []string{path}}, false)
+	reloaded, err := LoadSpec(&CmdArgs{NoDefault: true, Configs: []string{path}}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -191,23 +191,23 @@ func TestShallowConfigRejectsConflictsAndInvalidAdvancedValues(t *testing.T) {
 		"run_policy: [{name: CS, engine: factor, expressions: {frequency: 1h}}]",
 		"run_policy: [{name: CS, engine: factor, decision: {latency_ms: -1}}]",
 	} {
-		if _, err := ParseUnifiedYAML([]byte(raw), "invalid.yml"); err == nil {
+		if _, err := ParseSpec([]byte(raw), "invalid.yml"); err == nil {
 			t.Fatalf("accepted %s", raw)
 		}
 	}
 	for _, raw := range []string{
 		"{run_policy: [{name: Demo, account: custom-value}]}",
-		"template: &p {name: Demo, id: {legacy: true}}\nrun_policy: [*p]",
-		"fields: &p {factor: [custom]}\nrun_policy: [{name: Demo, <<: *p}]",
+		"x-template: &p {name: Demo, id: {legacy: true}}\nrun_policy: [*p]",
+		"x-fields: &p {factor: [custom]}\nrun_policy: [{name: Demo, <<: *p}]",
 	} {
-		if _, err := ParseUnifiedYAML([]byte(raw), "old.yml"); err != nil {
+		if _, err := ParseSpec([]byte(raw), "old.yml"); err != nil {
 			t.Fatalf("rejected old YAML syntax %s: %v", raw, err)
 		}
 	}
 }
 
 func TestExplicitTimeSeriesIdentitySurvivesMarkerlessRoundTrip(t *testing.T) {
-	u, err := ParseUnifiedYAML([]byte("accounts: {a: {}}\nrun_policy: [{name: TS, engine: time_series, id: ts, account: a, capital_weight: 0.5}]"), "ts.yml")
+	u, err := ParseSpec([]byte("accounts: {a: {}}\nrun_policy: [{name: TS, engine: time_series, id: ts, account: a, capital_weight: 0.5}]"), "ts.yml")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -218,8 +218,8 @@ func TestExplicitTimeSeriesIdentitySurvivesMarkerlessRoundTrip(t *testing.T) {
 	if strings.Contains(string(raw), "config_version") || !strings.Contains(string(raw), "engine: time_series") {
 		t.Fatalf("identity activation lost:\n%s", raw)
 	}
-	again, err := ParseUnifiedYAML(raw, "copy.yml")
-	if err != nil || !reflect.DeepEqual(u, again) {
+	again, err := ParseSpec(raw, "copy.yml")
+	if err != nil || !reflect.DeepEqual(u.View(), again.View()) {
 		t.Fatalf("TS identity round trip changed: %v", err)
 	}
 }
@@ -242,7 +242,7 @@ func TestLegacyParsersRejectUnsupportedMarkerlessExecution(t *testing.T) {
 
 func TestFactorNestedListsUseTheirOwnFieldValidation(t *testing.T) {
 	valid := "run_policy: [{name: CS, engine: factor, chunks: [{path: bars.gob, from: 0, to: 1000}], research: {labels: [{name: forward_return, kind: return, horizon: 1}]}}]"
-	if _, err := ParseUnifiedYAML([]byte(valid), "factor.yml"); err != nil {
+	if _, err := ParseSpec([]byte(valid), "factor.yml"); err != nil {
 		t.Fatal(err)
 	}
 	for _, invalid := range []string{
@@ -250,7 +250,7 @@ func TestFactorNestedListsUseTheirOwnFieldValidation(t *testing.T) {
 		strings.Replace(valid, "path: bars.gob", "unexpected: bars.gob", 1),
 		strings.Replace(valid, "name: forward_return", "unexpected: forward_return", 1),
 	} {
-		if _, err := ParseUnifiedYAML([]byte(invalid), "factor.yml"); err == nil {
+		if _, err := ParseSpec([]byte(invalid), "factor.yml"); err == nil {
 			t.Fatalf("accepted invalid nested list: %s", invalid)
 		}
 	}

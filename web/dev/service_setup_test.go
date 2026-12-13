@@ -267,11 +267,11 @@ func TestSetupCreatesFirstBacktestPolicyWithoutReplacingExistingPolicy(t *testin
 		"starter.pair": "BTC/USDT", "starter.balance": 1000,
 	}}
 	saved := setupRequest(t, app, http.MethodPost, "/config", payload, 200)
-	spec, err := config.LoadRunSpec(&config.CmdArgs{DataDir: dir}, false)
+	spec, err := config.LoadSpec(&config.CmdArgs{DataDir: dir}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	snapshot, err := spec.RuntimeSnapshot()
+	snapshot, err := spec.ForRuntime()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -279,8 +279,8 @@ func TestSetupCreatesFirstBacktestPolicyWithoutReplacingExistingPolicy(t *testin
 	if market := cfg.Markets["crypto"]; market == nil || market.Venue != "binance" || market.Type != "spot" || cfg.BaseCurrency != "USDT" {
 		t.Fatalf("saved values did not produce the markets schema: %+v", cfg.Markets)
 	}
-	if cfg.WalletAmounts["USDT"] != 1000 || len(cfg.RunPolicy) != 1 || cfg.RunPolicy[0].Name != name ||
-		cfg.RunPolicy[0].RunTimeframes[0] != "5m" || cfg.RunPolicy[0].Pairs[0] != "BTC/USDT" {
+	if cfg.WalletAmounts["USDT"] != 1000 || len(cfg.Policies) != 1 || cfg.Policies[0].Name != name ||
+		cfg.Policies[0].RunTimeframes[0] != "5m" || cfg.Policies[0].Pairs[0] != "BTC/USDT" {
 		t.Fatal("saved values did not produce a normalized example backtest")
 	}
 	payload["digest"] = saved["digest"]

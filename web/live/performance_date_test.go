@@ -19,7 +19,7 @@ func TestPerformanceDateUsesRuntimeLocation(t *testing.T) {
 	previous := btime.LocShow
 	btime.LocShow = time.FixedZone("legacy", -8*60*60)
 	t.Cleanup(func() { btime.LocShow = previous })
-	snapshot, err := config.LoadRuntimeSnapshot(&config.CmdArgs{
+	snapshot, err := config.LoadRuntimeSpec(&config.CmdArgs{
 		DataDir: t.TempDir(), NoDefault: true, TimeZone: "Asia/Shanghai",
 		ConfigData: `
 markets:

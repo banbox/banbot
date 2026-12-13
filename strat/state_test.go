@@ -23,7 +23,7 @@ func TestExplicitStrategyStateUsesOwnSelectionClockAndStrictMode(t *testing.T) {
 	firstCore.SetMode(core.ModeBacktest)
 	firstClock := btime.NewClockState(true, nil)
 	firstClock.SetTimeMS(111)
-	first := NewStateWithEnv(&rtenv.Env{Core: firstCore, Clock: firstClock, Config: config.WrapSnapshot(&config.Config{BTStrict: true}, "")})
+	first := NewStateWithEnv(&rtenv.Env{Core: firstCore, Clock: firstClock, Config: config.WrapSpec(&config.Config{BTStrict: true}, "")})
 
 	secondCore, err := core.NewState(nil)
 	if err != nil {
@@ -32,14 +32,14 @@ func TestExplicitStrategyStateUsesOwnSelectionClockAndStrictMode(t *testing.T) {
 	secondCore.SetMode(core.ModeBacktest)
 	secondClock := btime.NewClockState(true, nil)
 	secondClock.SetTimeMS(222)
-	second := NewStateWithEnv(&rtenv.Env{Core: secondCore, Clock: secondClock, Config: config.WrapSnapshot(&config.Config{BTStrict: false}, "")})
+	second := NewStateWithEnv(&rtenv.Env{Core: secondCore, Clock: secondClock, Config: config.WrapSpec(&config.Config{BTStrict: false}, "")})
 
 	// stable iteration order is on for every backtest runtime (issue 111), bt_strict or not; a live runtime is not.
 	liveCore, err := core.NewState(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	live := NewStateWithEnv(&rtenv.Env{Core: liveCore, Clock: btime.NewClockState(true, nil), Config: config.WrapSnapshot(&config.Config{BTStrict: true}, "")})
+	live := NewStateWithEnv(&rtenv.Env{Core: liveCore, Clock: btime.NewClockState(true, nil), Config: config.WrapSpec(&config.Config{BTStrict: true}, "")})
 	if !strictBacktestFor(first, firstCore) || !strictBacktestFor(second, secondCore) || strictBacktestFor(live, liveCore) {
 		t.Fatalf("ordered mode wrong: first=%v second=%v live=%v",
 			strictBacktestFor(first, firstCore), strictBacktestFor(second, secondCore), strictBacktestFor(live, liveCore))
@@ -130,12 +130,13 @@ func TestExplicitStrategyReadsRuntimeStakeAmount(t *testing.T) {
 	cfg := &config.Config{
 		StakeAmount: 100,
 		Accounts: map[string]*config.AccountConfig{
-			"live": {StakePctAmt: 42},
+			"live": {},
 		},
 	}
-	state := NewStateWithEnv(&rtenv.Env{Core: coreState, Config: config.WrapSnapshot(cfg, "")})
-	accounts := map[string]*config.AccountConfig{"live": {StakePctAmt: 42}}
+	state := NewStateWithEnv(&rtenv.Env{Core: coreState, Config: config.WrapSpec(cfg, "")})
+	accounts := map[string]*config.AccountConfig{"live": {}}
 	book := rtenv.NewAccountBook(accounts)
+	book.SetStakePctAmt("live", 42)
 	state.BindRuntimeAccounts(book)
 	job := &StratJob{rt: &jobRuntime{state: state},
 		Strat: &TradeStrat{
@@ -146,9 +147,7 @@ func TestExplicitStrategyReadsRuntimeStakeAmount(t *testing.T) {
 	if got := job.Strat.GetStakeAmount(job); got != 42 {
 		t.Fatalf("initial runtime stake amount = %v, want 42", got)
 	}
-	book.Lock()
-	accounts["live"].StakePctAmt = 17
-	book.Unlock()
+	book.SetStakePctAmt("live", 17)
 	if got := job.Strat.GetStakeAmount(job); got != 17 {
 		t.Fatalf("updated runtime stake amount = %v, want 17", got)
 	}
@@ -157,9 +156,7 @@ func TestExplicitStrategyReadsRuntimeStakeAmount(t *testing.T) {
 	go func() {
 		defer group.Done()
 		for i := 0; i < 1000; i++ {
-			book.Lock()
-			accounts["live"].StakePctAmt = float64(i + 1)
-			book.Unlock()
+			book.SetStakePctAmt("live", float64(i+1))
 		}
 	}()
 	go func() {
@@ -185,7 +182,7 @@ func TestExplicitStrategyStateNormalizesNonRealAccounts(t *testing.T) {
 		"z-account": {},
 		"a-account": {},
 	}}
-	state := NewStateWithEnv(&rtenv.Env{Core: runtimeCore, Config: config.WrapSnapshot(cfg, "")})
+	state := NewStateWithEnv(&rtenv.Env{Core: runtimeCore, Config: config.WrapSpec(cfg, "")})
 	accounts := runtimeAccountsFor(state)
 	if len(accounts) != 1 {
 		t.Fatalf("normalized account count = %d, want 1: %v", len(accounts), accounts)

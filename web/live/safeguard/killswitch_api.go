@@ -26,10 +26,10 @@ var (
 // initKillSwitch binds the process-wide kill switch to this runtime: state file under the data directory,
 // approval notifications through the runtime notifier, and restoration of a switch tripped before the last restart.
 func (h *Safeguard) InitKillSwitch() {
-	if h.Deps.Config == nil || h.Deps.Config.DataDir == "" {
+	if h.Deps.Config == nil || h.Deps.Config.DataDir() == "" {
 		return
 	}
-	stop, err := biz.EnableKillSwitchPersistence(h.Deps.Config.DataDir, h.Deps.Notifications)
+	stop, err := biz.EnableKillSwitchPersistence(h.Deps.Config.DataDir(), h.Deps.Notifications)
 	if err != nil {
 		log.Warn("kill switch state file problem; the switch is tripped until an admin resets it", zap.Error(err))
 	}

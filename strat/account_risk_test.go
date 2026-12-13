@@ -107,7 +107,7 @@ func TestStratJobAccountAPIsFallbackAndDrawdown(t *testing.T) {
 	defer emptyCore.Close()
 	emptyCore.SetMode(core.ModeBacktest)
 	emptyClock := btime.NewClockState(true, nil)
-	emptyState := NewStateWithEnv(&rtenv.Env{Core: emptyCore, Clock: emptyClock, Config: config.WrapSnapshot(&config.Config{}, ""), Symbols: orm.NewCatalog()})
+	emptyState := NewStateWithEnv(&rtenv.Env{Core: emptyCore, Clock: emptyClock, Config: config.WrapSpec(&config.Config{}, ""), Symbols: orm.NewCatalog()})
 	zeroJob := &StratJob{Strat: &TradeStrat{
 		runtimeExplicit: true,
 		Spec: Spec{
@@ -132,7 +132,7 @@ func TestStratJobAccountAPIsFallbackAndDrawdown(t *testing.T) {
 		WalletAmounts: map[string]float64{"USDT": 10000},
 		Accounts:      map[string]*config.AccountConfig{"default": {}},
 	}
-	stateWithWallet := NewStateWithEnv(&rtenv.Env{Core: emptyCore, Clock: emptyClock, Config: config.WrapSnapshot(cfgWithWallet, ""), Symbols: orm.NewCatalog()})
+	stateWithWallet := NewStateWithEnv(&rtenv.Env{Core: emptyCore, Clock: emptyClock, Config: config.WrapSpec(cfgWithWallet, ""), Symbols: orm.NewCatalog()})
 	job := &StratJob{
 		Strat: &TradeStrat{
 			runtimeConfig:   cfgWithWallet,
@@ -156,7 +156,7 @@ func TestStratJobAccountAPIsFallbackAndDrawdown(t *testing.T) {
 		StakeAmount: 350,
 		Accounts:    map[string]*config.AccountConfig{"default": {}},
 	}
-	stateStake := NewStateWithEnv(&rtenv.Env{Core: emptyCore, Clock: emptyClock, Config: config.WrapSnapshot(cfgStakeOnly, ""), Symbols: orm.NewCatalog()})
+	stateStake := NewStateWithEnv(&rtenv.Env{Core: emptyCore, Clock: emptyClock, Config: config.WrapSpec(cfgStakeOnly, ""), Symbols: orm.NewCatalog()})
 	stakeJob := &StratJob{
 		Strat: &TradeStrat{
 			runtimeConfig:   cfgStakeOnly,
@@ -273,7 +273,7 @@ func newRiskSizingTestJob(t *testing.T, market string, cfg *config.Config, equit
 		}
 	}
 
-	state := NewStateWithEnv(&rtenv.Env{Core: coreState, Clock: clock, Config: config.WrapSnapshot(cfg, ""), Symbols: symbols})
+	state := NewStateWithEnv(&rtenv.Env{Core: coreState, Clock: clock, Config: config.WrapSpec(cfg, ""), Symbols: symbols})
 	metrics := &AccountMetrics{Equity: equity, Available: equity, Valid: true}
 	owner := new(int)
 	if bindErr := state.BindAccountMetrics(owner, "default", func(string) AccountMetrics {
