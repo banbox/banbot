@@ -102,6 +102,7 @@ type TSOrderMgr struct {
 	// staging area of strategy SetInfo writes (see hub_order_view_state.go); it is
 	// never held together with, or waited for under, mu.
 	marks      map[string]float64
+	sids       map[string]int32
 	infoMu     sync.Mutex
 	infoStage  map[int64]map[string]hubInfoWrite
 	infoWarned map[string]bool

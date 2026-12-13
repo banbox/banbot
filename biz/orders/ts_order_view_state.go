@@ -138,12 +138,26 @@ func cloneJSONValue(v any) any {
 
 // markPriceLocked is the latest price this manager has for a symbol: the last
 // bar it was driven with, else the runtime's last bar price. 0 means unknown.
+// symbolSidLocked resolves a symbol's sid once: the catalog is fixed while the manager runs, and an unknown
+// symbol (sid 0) would otherwise build a lookup error on every view.
+func (m *TSOrderMgr) symbolSidLocked(symbol string) int32 {
+	if sid, ok := m.sids[symbol]; ok {
+		return sid
+	}
+	if m.sids == nil {
+		m.sids = map[string]int32{}
+	}
+	sid := m.Deps.SymbolSid(symbol)
+	m.sids[symbol] = sid
+	return sid
+}
+
 func (m *TSOrderMgr) markPriceLocked(symbol string) float64 {
 	if p := m.marks[symbol]; p > 0 {
 		return p
 	}
 	if m.Deps.Market != nil && m.Deps.Market.Prices != nil {
-		if p := m.Deps.Market.Prices.GetLastBarPriceAt(m.Deps.SymbolSid(symbol)); p > 0 {
+		if p := m.Deps.Market.Prices.GetLastBarPriceAt(m.symbolSidLocked(symbol)); p > 0 {
 			return p
 		}
 	}
