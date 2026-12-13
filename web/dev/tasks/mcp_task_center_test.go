@@ -69,14 +69,14 @@ func TestMCPTaskCenter(t *testing.T) {
 	defer server.Close()
 	session := connectDevMCP(t, server.URL, server.Client())
 	defer session.Close()
-	uri := fmt.Sprintf("%s%d/status", mcpTaskCenterResource, ids[common.BuildTaskMode])
+	uri := fmt.Sprintf("%s%d/status", devapi.TaskCenterResource, ids[common.BuildTaskMode])
 	res, readErr := session.ReadResource(t.Context(), &protocol.ReadResourceParams{URI: uri})
 	want, _ := json.Marshal(task.Data)
 	if readErr != nil || len(res.Contents) != 1 || !sameJSON(res.Contents[0].Text, string(want)) || strings.Contains(string(want), "private") {
 		t.Fatalf("resource = %+v, %v, want %s got %v", res, readErr, want, res.Contents[0].Text)
 	}
 	for _, suffix := range []string{"01/status", "../1/status", fmt.Sprintf("%d/status", ids["unrelated"])} {
-		if _, err := session.ReadResource(t.Context(), &protocol.ReadResourceParams{URI: mcpTaskCenterResource + suffix}); err == nil {
+		if _, err := session.ReadResource(t.Context(), &protocol.ReadResourceParams{URI: devapi.TaskCenterResource + suffix}); err == nil {
 			t.Errorf("unexpectedly read %q", suffix)
 		}
 	}

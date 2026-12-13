@@ -4,6 +4,7 @@ package research
 
 import (
 	"context"
+	"github.com/banbox/banbot/web/workspace/btops"
 	"github.com/banbox/banbot/web/workspace/devapi"
 
 	"github.com/banbox/banbot/research"
@@ -75,7 +76,7 @@ func (s *Handlers) ResearchBackend() research.BacktestBackend {
 			return s.bt.McpGetTask(ctx, backtest.McpTaskStatusArgs{TaskID: id}, &mcp.Source{})
 		},
 		SummaryFn: func(ctx context.Context, id int64) (any, string, error) {
-			report, err := s.bt.BacktestSummary(ctx, &backtest.BacktestTaskArgs{TaskID: id, Research: true})
+			report, err := s.bt.Report.Detail(ctx, btops.DetailArgs{TaskID: id, Research: true})
 			return report["detail"], wresearch.ResultSource(report), err
 		},
 	}

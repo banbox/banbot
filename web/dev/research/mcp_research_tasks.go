@@ -2,6 +2,7 @@ package research
 
 import (
 	"context"
+	"github.com/banbox/banbot/web/workspace/btops"
 	"github.com/banbox/banbot/web/workspace/devapi"
 	"strings"
 
@@ -24,7 +25,7 @@ func (in *mcpOptimizeIn) Validate() error {
 		return op.Invalid("idempotency_key", "expected a nonempty key of at most 128 bytes")
 	}
 	if len(in.Configs) != 0 || len(in.Paths) != 0 {
-		return backtest.ArtifactErr(artifact.ValidateConfigs(in.Configs, in.Paths))
+		return btops.ArtifactErr(artifact.ValidateConfigs(in.Configs, in.Paths))
 	}
 	return nil
 }
@@ -35,8 +36,8 @@ func (s *Handlers) RegisterMCPResearchTasks(r *mcp.Registry) { op.MCP(r, s.resea
 func (s *Handlers) researchTaskOps() []op.Op {
 	return []op.Op{
 		devapi.Bind(s, devapi.McpMeta("compare_backtest_results", "Compare two completed backtest results and return the first differing JSON Pointer", op.Read),
-			func(ctx context.Context, in backtest.BtDeterminismArgs) (repro.Comparison, error) {
-				comparison, err := s.bt.GetBacktestDeterminism(ctx, in)
+			func(ctx context.Context, in btops.DeterminismArgs) (repro.Comparison, error) {
+				comparison, err := s.bt.Report.Determinism(ctx, in)
 				if err != nil {
 					return repro.Comparison{}, devapi.McpResearchTaskError(err, "comparison", "left_task_id,right_task_id")
 				}
@@ -44,7 +45,7 @@ func (s *Handlers) researchTaskOps() []op.Op {
 			}),
 		devapi.Bind(s, devapi.McpMeta("compare_backtests", "Compare backtest inputs and metrics, with deltas against the first task", op.Read),
 			func(ctx context.Context, in report.CompareIn) (report.DeltaComparison, error) {
-				comparison, err := s.bt.CompareBacktests(ctx, in.TaskIDs)
+				comparison, err := s.bt.Report.Compare(ctx, in.TaskIDs)
 				if err != nil {
 					return report.DeltaComparison{}, devapi.McpResearchTaskError(err, "comparison", "task_ids")
 				}
@@ -69,7 +70,7 @@ func (s *Handlers) researchTaskOps() []op.Op {
 // optimizeTrialOps are the optimization result routes shared by the web UI and the MCP tools.
 func (s *Handlers) optimizeTrialOps() []op.Op {
 	return []op.Op{
-		devapi.Bind(s, backtest.WithPaging(op.Meta{Name: "get_optimize_trials", Path: "/opt_trials", Level: op.Read, Idempotent: true, MaxBytes: devapi.McpToolMaxBytes,
+		devapi.Bind(s, btops.WithPaging(op.Meta{Name: "get_optimize_trials", Path: "/opt_trials", Level: op.Read, Idempotent: true, MaxBytes: devapi.McpToolMaxBytes,
 			Summary: "Read optimization progress and a bounded page of trials and rolling windows"}, 500, 100), s.optimizeTrialsPage),
 		devapi.Bind(s, op.Meta{Name: "get_opt_trial_detail", Path: "/opt_trial_detail", Level: op.Read, Idempotent: true, MaxBytes: devapi.McpToolMaxBytes,
 			Summary: "Read the stored detail of one optimization trial, including its parameters and per-window metrics. Use it after get_optimize_trials to examine a promising trial"},

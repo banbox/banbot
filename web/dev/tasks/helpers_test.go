@@ -3,6 +3,7 @@ package tasks
 import (
 	"context"
 	"github.com/banbox/banbot/web/workspace/devapi"
+	tasks "github.com/banbox/banbot/web/workspace/task"
 	"os"
 	"slices"
 	"sync"
@@ -84,3 +85,8 @@ func mcpRegistry(s *Handlers) *mcp.Registry {
 	op.MCP(r, slices.Concat(s.TaskOps(), p.bt.BtReportOps(), p.bt.BtExtOps(p.data.DownloadTaskOp()), p.research.OptimizeOps())...)
 	return r
 }
+
+type (
+	taskCenterRow = tasks.Row
+	taskStatusOut = tasks.StatusOut
+)

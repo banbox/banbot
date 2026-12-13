@@ -66,7 +66,7 @@ func TestTaskCenterLogBoundariesAndRedaction(t *testing.T) {
 		t.Fatal(err)
 	}
 	task := &ormu.Task{Mode: "backtest", Path: "run", Status: ormu.BtStatusFail, Info: `{"batchId":"group","info":"authentication failed: token=private-value"}`}
-	log, partial := s.researchTaskLog(task)
+	log, partial := tasks.ResearchLog(s.DataDir(), task)
 	if !partial || len(log) > tasks.LogLimit || strings.Contains(log, "db-credential") || strings.Contains(log, "hidden value") ||
 		!strings.Contains(log, "api_key: [redacted]") {
 		t.Fatalf("unexpected bounded log (%d bytes, partial=%t)", len(log), partial)
@@ -84,11 +84,11 @@ func TestTaskCenterLogBoundariesAndRedaction(t *testing.T) {
 	if err := os.Symlink(outside, filepath.Join(dir, "out.log")); err != nil {
 		t.Fatal(err)
 	}
-	if log, _ := s.researchTaskLog(task); log != "" {
+	if log, _ := tasks.ResearchLog(s.DataDir(), task); log != "" {
 		t.Fatal("log followed an external symlink")
 	}
 	task.Path = "../run"
-	if log, _ := s.researchTaskLog(task); log != "" {
+	if log, _ := tasks.ResearchLog(s.DataDir(), task); log != "" {
 		t.Fatal("log followed a parent path")
 	}
 }

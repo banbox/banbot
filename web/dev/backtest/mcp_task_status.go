@@ -12,6 +12,7 @@ import (
 	"github.com/banbox/banbot/web/dev/common"
 	"github.com/banbox/banbot/web/mcp"
 	"github.com/banbox/banbot/web/workspace/artifact"
+	"github.com/banbox/banbot/web/workspace/btops"
 	tasks "github.com/banbox/banbot/web/workspace/task"
 )
 
@@ -49,7 +50,7 @@ func (s *Handlers) McpGetTask(ctx context.Context, args McpTaskStatusArgs, sourc
 		task    *ormu.Task
 		updated sql.NullInt64
 	}
-	got, err := withDB(s, func(_ *ormu.Queries, conn *sqlitex.TrackedDB) (loaded, error) {
+	got, err := btops.WithDB(s.dbConn, func(_ *ormu.Queries, conn *sqlitex.TrackedDB) (loaded, error) {
 		task, updated, err := tasks.ReadStatus(ctx, conn.DB, args.TaskID, time.Duration(args.WaitMS)*time.Millisecond, progress)
 		return loaded{task, updated}, err
 	})
@@ -60,12 +61,10 @@ func (s *Handlers) McpGetTask(ctx context.Context, args McpTaskStatusArgs, sourc
 	return s.mcpTaskStatusView(got.task, got.updated), nil
 }
 
-func mcpTaskLifecycle(status int64) (stage string, terminal bool) { return tasks.Lifecycle(status) }
-
 func (s *Handlers) mcpTaskStatusView(task *ormu.Task, updated sql.NullInt64) map[string]any {
 	view := devapi.McpTaskView(task)
 	tasks.StampStatus(view, task, updated)
-	view["artifacts"] = s.artifactStore().Resources(task,
+	view["artifacts"] = s.Report.Store.Resources(task,
 		artifact.ResourceBases{Backtest: devapi.McpBacktestResourceBase, Optimize: devapi.McpOptimizeResourceBase},
 		func(task *ormu.Task) bool {
 			dir, err := s.OptimizeDir(task)
