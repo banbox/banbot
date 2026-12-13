@@ -52,7 +52,7 @@ type hubEntry struct {
 	command   exacct.PendingCommand
 }
 
-func (m *HubOrderMgr) enterLocked(exs *orm.Instrument, tf string, req *strat.EnterReq, source map[string]any) (int64, error) {
+func (m *TSOrderMgr) enterLocked(exs *orm.Instrument, tf string, req *strat.EnterReq, source map[string]any) (int64, error) {
 	e := &hubEntry{exs: exs, tf: tf, req: req, source: source}
 	if id, replayed, err := m.validateEntryLocked(e); replayed || err != nil {
 		return id, err
@@ -71,7 +71,7 @@ func (m *HubOrderMgr) enterLocked(exs *orm.Instrument, tf string, req *strat.Ent
 
 // validateEntryLocked checks the request against this robot's declarations and replays a command ID it already
 // froze: replayed is true when id/err are the answer.
-func (m *HubOrderMgr) validateEntryLocked(e *hubEntry) (id int64, replayed bool, err error) {
+func (m *TSOrderMgr) validateEntryLocked(e *hubEntry) (id int64, replayed bool, err error) {
 	if m.lastError != nil {
 		return 0, true, m.lastError
 	}
@@ -116,7 +116,7 @@ func (m *HubOrderMgr) validateEntryLocked(e *hubEntry) (id int64, replayed bool,
 }
 
 // normalizeEntryLocked applies the account's order defaults to a copy of the request and prices it.
-func (m *HubOrderMgr) normalizeEntryLocked(e *hubEntry) error {
+func (m *TSOrderMgr) normalizeEntryLocked(e *hubEntry) error {
 	e.req2 = *e.req
 	e.req2.StratName = e.name
 	req := &e.req2
@@ -162,7 +162,7 @@ func (m *HubOrderMgr) normalizeEntryLocked(e *hubEntry) error {
 
 // admitEntryLocked runs the account/strategy/job admission against the owner's book, plans the take-profit ladder
 // and OCO group, and values the strategy for sizing.
-func (m *HubOrderMgr) admitEntryLocked(e *hubEntry) error {
+func (m *TSOrderMgr) admitEntryLocked(e *hubEntry) error {
 	var err error
 	if e.snapshot, err = m.Config.Client.Snapshot(m.Ctx, m.Config.Account); err != nil {
 		return err
@@ -241,7 +241,7 @@ func hubFacadeOrderID() (int64, error) {
 
 // buildEntryLocked allocates the command identity, sizes the order and builds the owner command. An order below
 // the tradable minimum is dropped here, with its identity given back, before anything is frozen or sent.
-func (m *HubOrderMgr) buildEntryLocked(e *hubEntry) error {
+func (m *TSOrderMgr) buildEntryLocked(e *hubEntry) error {
 	var err error
 	if e.commandID, e.epoch, e.sequence, err = m.nextLocked(e.binding.ID); err != nil {
 		return err
@@ -292,7 +292,7 @@ func (m *HubOrderMgr) buildEntryLocked(e *hubEntry) error {
 }
 
 // submitEntryLocked freezes the command in the journal (persist before send), then hands it to the sender.
-func (m *HubOrderMgr) submitEntryLocked(e *hubEntry) (int64, error) {
+func (m *TSOrderMgr) submitEntryLocked(e *hubEntry) (int64, error) {
 	frozen := &HubFrozenCommand{Hash: e.hash, Pending: &e.command, OrderID: e.orderID}
 	m.Journal.Commands[e.key] = frozen
 	if e.plan != nil {

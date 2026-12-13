@@ -23,7 +23,7 @@ import (
 // accountVenue is the trading side of ONE execution account: the account is bound to one broker
 // (`accounts.<name>.venue`), reaches it through one venue session, and trades the markets of the runtime whose
 // broker is that session. Every other market of the runtime is data only for this account: an order on one of
-// their instruments is refused when it is placed (HubOrderMgr), never at start-up.
+// their instruments is refused when it is placed (TSOrderMgr), never at start-up.
 type accountVenue struct {
 	Account string
 	VenueID string

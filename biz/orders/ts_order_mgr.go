@@ -85,7 +85,7 @@ type HubOrderJournal struct {
 	RollIntents map[string]*HubRollIntent `json:",omitempty"`
 }
 
-type HubOrderMgr struct {
+type TSOrderMgr struct {
 	Deps     *biz.RuntimeDeps
 	Config   biz.HubOrderBridgeConfig
 	callback FnOdCb
@@ -140,7 +140,7 @@ func hubRandomID() (string, error) {
 	return hex.EncodeToString(b[:]), nil
 }
 
-func NewHubOrderMgr(deps *biz.RuntimeDeps, cfg *biz.HubOrderBridgeConfig, callback FnOdCb) (*HubOrderMgr, error) {
+func NewTSOrderMgr(deps *biz.RuntimeDeps, cfg *biz.HubOrderBridgeConfig, callback FnOdCb) (*TSOrderMgr, error) {
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
@@ -158,7 +158,7 @@ func NewHubOrderMgr(deps *biz.RuntimeDeps, cfg *biz.HubOrderBridgeConfig, callba
 		return c.Client.DefaultLimitPrice(ctx, c.Account, id, side, secs)
 	}
 	ctx, cancel := context.WithCancel(deps.Core.Context())
-	m := &HubOrderMgr{Deps: deps, Config: c, callback: callback, Jobs: map[SharedJobIdentity]*strat.StratJob{}, Pending: map[string]ledger.PendingDefinition{}, Ctx: ctx, cancel: cancel, done: make(chan struct{}), sendWake: make(chan struct{}, 1), sendDone: make(chan struct{}), unknownLots: map[int64]bool{}, UnknownSince: map[string]int64{}, UnknownNotified: map[string]bool{}}
+	m := &TSOrderMgr{Deps: deps, Config: c, callback: callback, Jobs: map[SharedJobIdentity]*strat.StratJob{}, Pending: map[string]ledger.PendingDefinition{}, Ctx: ctx, cancel: cancel, done: make(chan struct{}), sendWake: make(chan struct{}, 1), sendDone: make(chan struct{}), unknownLots: map[int64]bool{}, UnknownSince: map[string]int64{}, UnknownNotified: map[string]bool{}}
 	if err := os.MkdirAll(filepath.Dir(c.StatePath), 0700); err != nil {
 		cancel()
 		return nil, err
@@ -229,7 +229,7 @@ func NewHubOrderMgr(deps *biz.RuntimeDeps, cfg *biz.HubOrderBridgeConfig, callba
 
 // loadJournal reads the robot journal, or creates it with the writers' expected epochs on a first start. It
 // reports whether the journal is new (its history is then replayed from the first event, without callbacks).
-func (m *HubOrderMgr) loadJournal(ctx context.Context) (bool, error) {
+func (m *TSOrderMgr) loadJournal(ctx context.Context) (bool, error) {
 	c := m.Config
 	body, err := os.ReadFile(c.StatePath)
 	fresh := errors.Is(err, os.ErrNotExist)
@@ -269,7 +269,7 @@ func (m *HubOrderMgr) loadJournal(ctx context.Context) (bool, error) {
 
 // claimWriters claims every strategy's writer lease and checks it against what the journal remembers: a fenced
 // writer or a lease that lost commands stops the robot.
-func (m *HubOrderMgr) claimWriters(ctx context.Context) error {
+func (m *TSOrderMgr) claimWriters(ctx context.Context) error {
 	c := m.Config
 	for _, b := range c.Bridge.Strategies {
 		writer := m.Journal.Writers[b.ID]
@@ -296,7 +296,7 @@ func (m *HubOrderMgr) claimWriters(ctx context.Context) error {
 }
 
 // registerPolicies hands the owner this robot's loss-stop and admission policies.
-func (m *HubOrderMgr) registerPolicies(ctx context.Context, deps *biz.RuntimeDeps) error {
+func (m *TSOrderMgr) registerPolicies(ctx context.Context, deps *biz.RuntimeDeps) error {
 	c := m.Config
 	if policy, active, e := timeSeriesLossStop(deps); e != nil {
 		return e
@@ -314,7 +314,7 @@ func (m *HubOrderMgr) registerPolicies(ctx context.Context, deps *biz.RuntimeDep
 	return nil
 }
 
-func (m *HubOrderMgr) saveLocked() error {
+func (m *TSOrderMgr) saveLocked() error {
 	body, err := json.Marshal(m.Journal)
 	if err != nil {
 		return err
@@ -352,7 +352,7 @@ func (m *HubOrderMgr) saveLocked() error {
 	return err
 }
 
-func (m *HubOrderMgr) RunWithBotClose() {
+func (m *TSOrderMgr) RunWithBotClose() {
 	defer close(m.done)
 	defer func() {
 		if m.lockFile != nil {
@@ -395,7 +395,7 @@ func (m *HubOrderMgr) RunWithBotClose() {
 	}
 }
 
-func (m *HubOrderMgr) fail(err error) {
+func (m *TSOrderMgr) fail(err error) {
 	m.Mu.Lock()
 	m.lastError = err
 	m.Mu.Unlock()
@@ -405,9 +405,9 @@ func (m *HubOrderMgr) fail(err error) {
 	}
 }
 
-func (m *HubOrderMgr) LastError() error { m.Mu.Lock(); defer m.Mu.Unlock(); return m.lastError }
+func (m *TSOrderMgr) LastError() error { m.Mu.Lock(); defer m.Mu.Unlock(); return m.lastError }
 
-func (m *HubOrderMgr) CleanUp() *errs.Error {
+func (m *TSOrderMgr) CleanUp() *errs.Error {
 	m.cancel()
 	<-m.done
 	<-m.sendDone
@@ -415,7 +415,7 @@ func (m *HubOrderMgr) CleanUp() *errs.Error {
 	return nil
 }
 
-func (m *HubOrderMgr) ResumeCommands() error {
+func (m *TSOrderMgr) ResumeCommands() error {
 	// The owner accepts a strategy's commands only with a strictly increasing
 	// sequence, so unsent frozen commands are resent in sequence order (several
 	// can be pending after exits were frozen without sending).
@@ -448,7 +448,7 @@ func hubCommandSequence(c *HubFrozenCommand) uint64 {
 // logResend records that a restart or retry resends a frozen command, so a late
 // fill from an old attempt is traceable. Age is measured from the time-series
 // signal time (metadata CreatedMS); it is omitted when the command carries none.
-func (m *HubOrderMgr) logResend(command *HubFrozenCommand) {
+func (m *TSOrderMgr) logResend(command *HubFrozenCommand) {
 	fields := []zap.Field{zap.Int64("order_id", command.OrderID)}
 	kind := "exit"
 	if command.Pending != nil {
@@ -468,7 +468,7 @@ func (m *HubOrderMgr) logResend(command *HubFrozenCommand) {
 	m.Deps.Logger().Info("hub resends a frozen command", fields...)
 }
 
-func (m *HubOrderMgr) sendLocked(command *HubFrozenCommand) error {
+func (m *TSOrderMgr) sendLocked(command *HubFrozenCommand) error {
 	results, err := m.callHub(command)
 	return m.finishSendLocked(command, results, err)
 }
@@ -477,7 +477,7 @@ func (m *HubOrderMgr) sendLocked(command *HubFrozenCommand) error {
 // command keeps its CommandID/sequence, so a resend is idempotent. Edits are advisory and bounded by
 // hubEditAttempts instead. It reads only the immutable command body, so the asynchronous sender runs it without
 // m.mu.
-func (m *HubOrderMgr) callHub(command *HubFrozenCommand) ([]exacct.TimeSeriesExitResult, error) {
+func (m *TSOrderMgr) callHub(command *HubFrozenCommand) ([]exacct.TimeSeriesExitResult, error) {
 	var err error
 	var results []exacct.TimeSeriesExitResult
 	advisory := command.Pending != nil && command.Pending.Action != exacct.PendingCreate
@@ -497,7 +497,7 @@ func (m *HubOrderMgr) callHub(command *HubFrozenCommand) ([]exacct.TimeSeriesExi
 
 // finishSendLocked records the owner's answer of one send (m.mu held): done, refused for good, or left for a later
 // send.
-func (m *HubOrderMgr) finishSendLocked(command *HubFrozenCommand, results []exacct.TimeSeriesExitResult, err error) error {
+func (m *TSOrderMgr) finishSendLocked(command *HubFrozenCommand, results []exacct.TimeSeriesExitResult, err error) error {
 	if command.Exit != nil && err == nil {
 		command.Results = results
 	}
@@ -561,7 +561,7 @@ func hubRetryable(err error) bool {
 
 // retryHub runs op, retrying transient hub failures with capped backoff until it
 // succeeds, fails permanently or the manager stops. Skipped when once is set.
-func (m *HubOrderMgr) retryHub(what string, once bool, op func() error) error {
+func (m *TSOrderMgr) retryHub(what string, once bool, op func() error) error {
 	delay := HubRetryBase
 	for attempt := 1; ; attempt++ {
 		err := op()
@@ -578,14 +578,14 @@ func (m *HubOrderMgr) retryHub(what string, once bool, op func() error) error {
 	}
 }
 
-func (m *HubOrderMgr) nextLocked(strategy ledger.StrategyID) (string, uint64, uint64, error) {
+func (m *TSOrderMgr) nextLocked(strategy ledger.StrategyID) (string, uint64, uint64, error) {
 	return m.nextSeqLocked(strategy, true)
 }
 
 // nextSeqLocked allocates the next command id and sequence. With resume it
 // first retries unacknowledged frozen commands (a lost acknowledgement blocks
 // newer commands); without it the caller only journals and sends nothing.
-func (m *HubOrderMgr) nextSeqLocked(strategy ledger.StrategyID, resume bool) (string, uint64, uint64, error) {
+func (m *TSOrderMgr) nextSeqLocked(strategy ledger.StrategyID, resume bool) (string, uint64, uint64, error) {
 	w := m.Journal.Writers[strategy]
 	if w == nil || w.Sequence == ^uint64(0) {
 		return "", 0, 0, errors.New("biz: Hub writer sequence unavailable")
@@ -601,7 +601,7 @@ func (m *HubOrderMgr) nextSeqLocked(strategy ledger.StrategyID, resume bool) (st
 	return fmt.Sprintf("ts/%s/%d", m.Journal.Session, m.Journal.Serial), w.Lease.Epoch, w.Sequence, nil
 }
 
-func (m *HubOrderMgr) strategy(name string) (string, biz.SharedStrategyBinding, error) {
+func (m *TSOrderMgr) strategy(name string) (string, biz.SharedStrategyBinding, error) {
 	if name == "" && len(m.Config.Bridge.Strategies) == 1 {
 		for n := range m.Config.Bridge.Strategies {
 			name = n
@@ -618,7 +618,7 @@ func (m *HubOrderMgr) strategy(name string) (string, biz.SharedStrategyBinding, 
 // (Catalog.MarketOf) must have a broker and be traded by the account, and the account must not have refused the
 // instrument when it registered its units. The refusal is typed and concerns this order only; the account and
 // its other instruments keep trading.
-func (m *HubOrderMgr) RouteLocked(exs *orm.Instrument) error {
+func (m *TSOrderMgr) RouteLocked(exs *orm.Instrument) error {
 	if refusal := m.Config.Refused[exs.Symbol]; refusal != nil {
 		return refusal
 	}
@@ -642,11 +642,11 @@ func (m *HubOrderMgr) RouteLocked(exs *orm.Instrument) error {
 	return nil
 }
 
-func (m *HubOrderMgr) EnterOrder(exs *orm.Instrument, tf string, req *strat.EnterReq) (*ormo.InOutOrder, *errs.Error) {
+func (m *TSOrderMgr) EnterOrder(exs *orm.Instrument, tf string, req *strat.EnterReq) (*ormo.InOutOrder, *errs.Error) {
 	return m.enter(exs, tf, req, nil)
 }
 
-func (m *HubOrderMgr) enter(exs *orm.Instrument, tf string, req *strat.EnterReq, source map[string]any) (*ormo.InOutOrder, *errs.Error) {
+func (m *TSOrderMgr) enter(exs *orm.Instrument, tf string, req *strat.EnterReq, source map[string]any) (*ormo.InOutOrder, *errs.Error) {
 	if exs == nil || req == nil {
 		return nil, sharedBridgeError(errors.New("biz: missing Hub entry"))
 	}
@@ -703,18 +703,18 @@ func (m *HubOrderMgr) enter(exs *orm.Instrument, tf string, req *strat.EnterReq,
 	return od, nil
 }
 
-func (m *HubOrderMgr) Order(id int64) *ormo.InOutOrder {
+func (m *TSOrderMgr) Order(id int64) *ormo.InOutOrder {
 	ods, lock := m.Deps.Orders.GetOpenODs(m.Deps.DefaultAccount)
 	lock.Lock()
 	defer lock.Unlock()
 	return ods[id]
 }
 
-func (m *HubOrderMgr) ExitOpenOrders(pairs string, req *strat.ExitReq) ([]*ormo.InOutOrder, *errs.Error) {
+func (m *TSOrderMgr) ExitOpenOrders(pairs string, req *strat.ExitReq) ([]*ormo.InOutOrder, *errs.Error) {
 	return m.exit(pairs, "", req)
 }
 
-func (m *HubOrderMgr) exit(pairs, tf string, req *strat.ExitReq) ([]*ormo.InOutOrder, *errs.Error) {
+func (m *TSOrderMgr) exit(pairs, tf string, req *strat.ExitReq) ([]*ormo.InOutOrder, *errs.Error) {
 	if req == nil {
 		return nil, sharedBridgeError(errors.New("biz: missing Hub exit"))
 	}
@@ -747,7 +747,7 @@ func (m *HubOrderMgr) exit(pairs, tf string, req *strat.ExitReq) ([]*ormo.InOutO
 }
 
 // exitTargets lists the open order views an exit request names (an order id, or symbols and a direction).
-func (m *HubOrderMgr) exitTargets(pairs string, req *strat.ExitReq) []*ormo.InOutOrder {
+func (m *TSOrderMgr) exitTargets(pairs string, req *strat.ExitReq) []*ormo.InOutOrder {
 	symbols := map[string]bool{}
 	for _, symbol := range strings.Split(pairs, ",") {
 		if symbol = strings.TrimSpace(symbol); symbol != "" {
@@ -772,14 +772,14 @@ func (m *HubOrderMgr) exitTargets(pairs string, req *strat.ExitReq) []*ormo.InOu
 	return out
 }
 
-func (m *HubOrderMgr) exitLocked(pairs, tf string, req *strat.ExitReq) ([]exacct.TimeSeriesExitResult, error) {
+func (m *TSOrderMgr) exitLocked(pairs, tf string, req *strat.ExitReq) ([]exacct.TimeSeriesExitResult, error) {
 	return m.exitLockedMode(pairs, tf, req, true)
 }
 
 // exitLockedMode is exitLocked; with send=false the exit is only frozen into the
 // journal (same key, hash, CommandID and sequence as the normal path) so a
 // restart resends it. A duplicate with the same hash is not frozen twice.
-func (m *HubOrderMgr) exitLockedMode(pairs, tf string, req *strat.ExitReq, send bool) ([]exacct.TimeSeriesExitResult, error) {
+func (m *TSOrderMgr) exitLockedMode(pairs, tf string, req *strat.ExitReq, send bool) ([]exacct.TimeSeriesExitResult, error) {
 	// A stopped robot or an unsendable older frozen command must not lose this
 	// exit: it is still journaled (not sent) and the cause is returned.
 	var deferred error
@@ -857,7 +857,7 @@ func (m *HubOrderMgr) exitLockedMode(pairs, tf string, req *strat.ExitReq, send 
 	return frozen.Results, err
 }
 
-func (m *HubOrderMgr) ExitOrder(od *ormo.InOutOrder, req *strat.ExitReq) (*ormo.InOutOrder, *errs.Error) {
+func (m *TSOrderMgr) ExitOrder(od *ormo.InOutOrder, req *strat.ExitReq) (*ormo.InOutOrder, *errs.Error) {
 	if od == nil || req == nil {
 		return nil, sharedBridgeError(errors.New("biz: missing Hub exit order"))
 	}
@@ -871,7 +871,7 @@ func (m *HubOrderMgr) ExitOrder(od *ormo.InOutOrder, req *strat.ExitReq) (*ormo.
 	return nil, err
 }
 
-func (m *HubOrderMgr) ExitAndFill(ods []*ormo.InOutOrder, req *strat.ExitReq) *errs.Error {
+func (m *TSOrderMgr) ExitAndFill(ods []*ormo.InOutOrder, req *strat.ExitReq) *errs.Error {
 	rollExit := req != nil && (req.Tag == core.ExitTagRoll || req.Tag == core.ExitTagExpiryGuard)
 	if req != nil && req.Tag == core.ExitTagRoll {
 		// the entry leg that follows is recorded before the old leg is sent
@@ -895,14 +895,14 @@ func (m *HubOrderMgr) ExitAndFill(ods []*ormo.InOutOrder, req *strat.ExitReq) *e
 	return nil
 }
 
-func (m *HubOrderMgr) RelayOrders(ods []*ormo.InOutOrder) *errs.Error {
+func (m *TSOrderMgr) RelayOrders(ods []*ormo.InOutOrder) *errs.Error {
 	if len(ods) > 0 {
 		return sharedBridgeError(errors.New("biz: Hub relay requires explicit execution takeover policy"))
 	}
 	return nil
 }
 
-func (m *HubOrderMgr) UpdateByDataSeries(_ []*ormo.InOutOrder, evt *orm.DataSeries) *errs.Error {
+func (m *TSOrderMgr) UpdateByDataSeries(_ []*ormo.InOutOrder, evt *orm.DataSeries) *errs.Error {
 	if err := m.observeLedgerBar(evt); err != nil {
 		return sharedBridgeError(err)
 	}
@@ -937,7 +937,7 @@ func (m *HubOrderMgr) UpdateByDataSeries(_ []*ormo.InOutOrder, evt *orm.DataSeri
 	return nil
 }
 
-func (m *HubOrderMgr) OnEnvEnd(row *orm.DataSeries) *errs.Error {
+func (m *TSOrderMgr) OnEnvEnd(row *orm.DataSeries) *errs.Error {
 	if row == nil || row.IsWarmUp {
 		return nil
 	}
@@ -953,7 +953,7 @@ func (m *HubOrderMgr) OnEnvEnd(row *orm.DataSeries) *errs.Error {
 	return nil
 }
 
-func (m *HubOrderMgr) BindJobs(jobs []*strat.StratJob) error {
+func (m *TSOrderMgr) BindJobs(jobs []*strat.StratJob) error {
 	if err := m.CheckContinuous(jobs); err != nil {
 		return err
 	}
@@ -981,7 +981,7 @@ func (m *HubOrderMgr) BindJobs(jobs []*strat.StratJob) error {
 	return m.Poll(false)
 }
 
-func (m *HubOrderMgr) ProcessOrders(job *strat.StratJob) ([]*ormo.InOutOrder, []*ormo.InOutOrder, *errs.Error) {
+func (m *TSOrderMgr) ProcessOrders(job *strat.StratJob) ([]*ormo.InOutOrder, []*ormo.InOutOrder, *errs.Error) {
 	if job == nil || !engine.Of(job).BeginOrderProcessing() {
 		return nil, nil, nil
 	}
@@ -1054,7 +1054,7 @@ func (m *HubOrderMgr) ProcessOrders(job *strat.StratJob) ([]*ormo.InOutOrder, []
 // anything still queued) was already acknowledged to the strategy, so exits are
 // frozen into the journal without sending and a restart resends them. Entries
 // are dropped with a warning: a fresh entry after a failure would be stale.
-func (m *HubOrderMgr) salvageQueued(job *strat.StratJob, ent []*strat.EnterReq, ext []*strat.ExitReq) {
+func (m *TSOrderMgr) salvageQueued(job *strat.StratJob, ent []*strat.EnterReq, ext []*strat.ExitReq) {
 	qe, qx := engine.Of(job).DrainOrderRequests()
 	ent, ext = append(ent, qe...), append(ext, qx...)
 	for _, r := range ent {

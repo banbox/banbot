@@ -623,7 +623,7 @@ type fvAccountRT struct {
 	borrow   *exacct.SharedAccountBorrow
 	hub      *testkit.EmbeddedHub
 	bridge   *biz.HubOrderBridgeConfig
-	mgr      *orderspkg.HubOrderMgr
+	mgr      *orderspkg.TSOrderMgr
 	units    []testkit.BanexgInstrument
 	deps     *biz.RuntimeDeps
 	jobs     []*strat.StratJob
@@ -1043,7 +1043,7 @@ func (rt *fvRuntime) startAccount(spec fvAccountSpec, base *biz.RuntimeDeps) *fv
 	a.deps.SharedExecution = a.borrow
 	a.deps.DefaultAccount = spec.Name
 	a.deps.HubOrderBridge = a.bridge
-	a.mgr, err = orderspkg.NewHubOrderMgr(a.deps, a.bridge, nil)
+	a.mgr, err = orderspkg.NewTSOrderMgr(a.deps, a.bridge, nil)
 	if err != nil {
 		t.Fatalf("%s manager: %v", spec.Name, err)
 	}

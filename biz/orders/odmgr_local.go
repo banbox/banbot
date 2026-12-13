@@ -31,7 +31,7 @@ import (
 
 // SimBroker is the backtest / simulation order manager: bar-driven matching (execution/sim), the account ledger
 // and strategy callbacks, all in process. Live and dry-run accounts never use it; they are served by
-// HubOrderMgr / SharedOrderMgr. The run mode is decided once when the broker is bound (backtest).
+// TSOrderMgr / SharedOrderMgr. The run mode is decided once when the broker is bound (backtest).
 type SimBroker struct {
 	EntryGate
 	CallBack        func(order *ormo.InOutOrder, isEnter bool)
@@ -84,7 +84,7 @@ type FnOdCb = func(od *ormo.InOutOrder, isEnter bool)
 
 // InitSimOrderMgr installs a SimBroker for every tradable account of the runtime: order matching and wallet
 // symbol accounting bound to one explicit Runtime. Backtest and optimisation use it; accounts served by an
-// account owner (Hub / Shared) use InitHubOrderMgr / InitSharedOrderMgr instead.
+// account owner (Hub / Shared) use InitTSOrderMgr / InitSharedOrderMgr instead.
 func InitSimOrderMgr(deps *biz.RuntimeDeps, callBack FnOdCb, showLog bool, stops ...func()) {
 	biz.RequireRuntimeDeps(deps)
 	var stopBacktest func()
@@ -124,12 +124,12 @@ func InitSimOrderMgr(deps *biz.RuntimeDeps, callBack FnOdCb, showLog bool, stops
 	}
 }
 
-// InitHubOrderMgr installs the HubOrderMgr of a runtime whose account is served by a Hub (deps.HubOrderBridge).
-func InitHubOrderMgr(deps *biz.RuntimeDeps, callBack FnOdCb) {
+// InitTSOrderMgr installs the TSOrderMgr of a runtime whose account is served by a Hub (deps.HubOrderBridge).
+func InitTSOrderMgr(deps *biz.RuntimeDeps, callBack FnOdCb) {
 	if deps.ExecKind() != biz.ExecHub {
-		panic("biz: InitHubOrderMgr requires a Hub order bridge")
+		panic("biz: InitTSOrderMgr requires a Hub order bridge")
 	}
-	initHubOrderMgr(deps, callBack)
+	initTSOrderMgr(deps, callBack)
 }
 
 // InitSharedOrderMgr installs the SharedOrderMgr of a runtime that borrows a shared account (deps.SharedExecution).
@@ -145,7 +145,7 @@ func InitSharedOrderMgr(deps *biz.RuntimeDeps, callBack FnOdCb) {
 // account and must use InitSimOrderMgr.
 func InitBridgeOrderMgr(deps *biz.RuntimeDeps, callBack FnOdCb) {
 	if deps.ExecKind() == biz.ExecHub {
-		InitHubOrderMgr(deps, callBack)
+		InitTSOrderMgr(deps, callBack)
 		return
 	}
 	InitSharedOrderMgr(deps, callBack)

@@ -72,7 +72,7 @@ type HubProjectedLot struct {
 // per poll page, which holds because a ladder's next rung is only installed after
 // the previous one was observed. Empty means: not a protection exit, or the
 // definition is gone and nothing could be determined.
-func (m *HubOrderMgr) protectionExitTagLocked(k string, lot *HubProjectedLot) string {
+func (m *TSOrderMgr) protectionExitTagLocked(k string, lot *HubProjectedLot) string {
 	p, ok := m.Pending[k]
 	if !ok {
 		return ""
@@ -110,7 +110,7 @@ func (m *HubOrderMgr) protectionExitTagLocked(k string, lot *HubProjectedLot) st
 	return ""
 }
 
-func (m *HubOrderMgr) projectionName() string { return "hub-ts/" + m.Journal.Session }
+func (m *TSOrderMgr) projectionName() string { return "hub-ts/" + m.Journal.Session }
 
 func hubLotKey(strategy ledger.StrategyID, lot ledger.VirtualLotID) string {
 	return string(strategy) + "\x00" + string(lot)
@@ -159,7 +159,7 @@ func hubGoroutineID() uint64 {
 // acquireDelivery takes the delivery ownership for the calling goroutine,
 // waiting while another goroutine holds it. It fails only when the manager is
 // shut down while waiting. Every success is paired with releaseDelivery.
-func (m *HubOrderMgr) acquireDelivery() error {
+func (m *TSOrderMgr) acquireDelivery() error {
 	me := hubGoroutineID()
 	m.Mu.Lock()
 	for m.delivery.gid != 0 && m.delivery.gid != me {
@@ -180,7 +180,7 @@ func (m *HubOrderMgr) acquireDelivery() error {
 	return nil
 }
 
-func (m *HubOrderMgr) releaseDelivery() {
+func (m *TSOrderMgr) releaseDelivery() {
 	m.Mu.Lock()
 	if m.delivery.depth--; m.delivery.depth == 0 {
 		m.delivery.gid = 0
@@ -192,7 +192,7 @@ func (m *HubOrderMgr) releaseDelivery() {
 // poll folds committed facts in order. Snapshot hydration never supplies a
 // historical callback's fill totals, prices, fees, or status. The journal is
 // fsynced before ACK; callbacks carry stable IDs for crash-time deduplication.
-func (m *HubOrderMgr) Poll(restore bool) error {
+func (m *TSOrderMgr) Poll(restore bool) error {
 	if err := m.acquireDelivery(); err != nil {
 		return err
 	}
@@ -306,7 +306,7 @@ type hubPage struct {
 }
 
 // fetchPage reads the next page of committed events from the owner and validates its sequence.
-func (m *HubOrderMgr) fetchPage() (*hubPage, error) {
+func (m *TSOrderMgr) fetchPage() (*hubPage, error) {
 	m.Mu.Lock()
 	keys := make([]exacct.TimeSeriesLotKey, 0, len(m.Journal.Lots))
 	for _, l := range m.Journal.Lots {
@@ -358,7 +358,7 @@ func (m *HubOrderMgr) fetchPage() (*hubPage, error) {
 
 // foldEventLocked applies one committed event to the journal's lots (page events -> fold lots -> allocate fees ->
 // build views) and returns the callbacks it produces, in order. The caller holds m.mu and saves the journal.
-func (m *HubOrderMgr) foldEventLocked(event exacct.CommittedEvent, records map[string]exacct.TimeSeriesProjectionRecord, restore bool) ([]hubOrderDelivery, error) {
+func (m *TSOrderMgr) foldEventLocked(event exacct.CommittedEvent, records map[string]exacct.TimeSeriesProjectionRecord, restore bool) ([]hubOrderDelivery, error) {
 	var err error
 	var accepted exacct.StrategyAcceptedEvent
 	if event.Kind == "StrategyAccepted" {
@@ -419,7 +419,7 @@ func (m *HubOrderMgr) foldEventLocked(event exacct.CommittedEvent, records map[s
 }
 
 // foldLotLocked applies one committed event to one lot of the journal and returns the callbacks it produces.
-func (m *HubOrderMgr) foldLotLocked(event exacct.CommittedEvent, key exacct.TimeSeriesLotKey, record exacct.TimeSeriesProjectionRecord, accepted exacct.StrategyAcceptedEvent, fillOrderID string, costs map[int64]dnum.Dec, restore bool) ([]hubOrderDelivery, error) {
+func (m *TSOrderMgr) foldLotLocked(event exacct.CommittedEvent, key exacct.TimeSeriesLotKey, record exacct.TimeSeriesProjectionRecord, accepted exacct.StrategyAcceptedEvent, fillOrderID string, costs map[int64]dnum.Dec, restore bool) ([]hubOrderDelivery, error) {
 	var out []hubOrderDelivery
 	k := hubLotKey(key.Strategy, key.Lot)
 	if accepted.Metadata != nil && accepted.Strategy == key.Strategy && accepted.Lot == key.Lot {
@@ -514,7 +514,7 @@ func (m *HubOrderMgr) foldLotLocked(event exacct.CommittedEvent, key exacct.Time
 
 // settlePageLocked runs once the page's events were folded: it installs the owner's latest definitions, reconciles
 // ladders/OCO groups, rebuilds every lot's latest view and reports the entries that ended. The caller holds m.mu.
-func (m *HubOrderMgr) settlePageLocked(page exacct.TimeSeriesProjectionPage, records map[string]exacct.TimeSeriesProjectionRecord, restore bool) ([]hubOrderDelivery, error) {
+func (m *TSOrderMgr) settlePageLocked(page exacct.TimeSeriesProjectionPage, records map[string]exacct.TimeSeriesProjectionRecord, restore bool) ([]hubOrderDelivery, error) {
 	// Latest metadata/protection definitions are presentation only, installed
 	// after event replay so later exits cannot leak into earlier entry callbacks.
 	for k, r := range records {
@@ -596,7 +596,7 @@ type hubFillTotal struct {
 // Reconstruct the same exact notional allocation used by the account ledger.
 // Cumulative reports are differences of frozen venue highwaters, not a new
 // execution at the lifetime average price.
-func (m *HubOrderMgr) eventCostsLocked(event exacct.CommittedEvent, records map[string]exacct.TimeSeriesProjectionRecord) (map[int64]dnum.Dec, error) {
+func (m *TSOrderMgr) eventCostsLocked(event exacct.CommittedEvent, records map[string]exacct.TimeSeriesProjectionRecord) (map[int64]dnum.Dec, error) {
 	costs := map[int64]dnum.Dec{}
 	var instrument ledger.Instrument
 	for _, e := range event.Ledger {
@@ -748,7 +748,7 @@ func appendDashboardDeliveries(changes []dashboardProjectionChange, deliveries [
 	return changes
 }
 
-func (m *HubOrderMgr) deliver(d hubOrderDelivery) {
+func (m *TSOrderMgr) deliver(d hubOrderDelivery) {
 	d.Order = d.Order.Clone()
 	d.Order.BindState(m.Deps.Orders)
 	d.Order.SetInfoHook(m.infoHook(d.Order.ID))
@@ -795,7 +795,7 @@ func (m *HubOrderMgr) deliver(d hubOrderDelivery) {
 	}
 }
 
-func (m *HubOrderMgr) viewLocked(lot *HubProjectedLot, latest bool) (*ormo.InOutOrder, error) {
+func (m *TSOrderMgr) viewLocked(lot *HubProjectedLot, latest bool) (*ormo.InOutOrder, error) {
 	r := lot.Record.Metadata
 	var payload TimeSeriesEntryPayload
 	if err := json.Unmarshal(r.Payload, &payload); err != nil {
@@ -925,13 +925,13 @@ func (m *HubOrderMgr) viewLocked(lot *HubProjectedLot, latest bool) (*ormo.InOut
 }
 
 // PublishJobs hands the open orders to the bound jobs (see reconcileRolls).
-func (m *HubOrderMgr) PublishJobs() {
+func (m *TSOrderMgr) PublishJobs() {
 	m.Mu.Lock()
 	defer m.Mu.Unlock()
 	m.publishJobsLocked()
 }
 
-func (m *HubOrderMgr) publishJobsLocked() {
+func (m *TSOrderMgr) publishJobsLocked() {
 	ods, lock := m.Deps.Orders.GetOpenODs(m.Deps.DefaultAccount)
 	lock.Lock()
 	copy := make([]*ormo.InOutOrder, 0, len(ods))
@@ -955,14 +955,14 @@ func (m *HubOrderMgr) publishJobsLocked() {
 	}
 }
 
-func initHubOrderMgr(deps *biz.RuntimeDeps, callback FnOdCb) {
+func initTSOrderMgr(deps *biz.RuntimeDeps, callback FnOdCb) {
 	if existing := deps.Trading.OrderManager(deps.DefaultAccount); existing != nil {
 		if k, ok := existing.(account.KindedMgr); !ok || k.AccountKind() != account.AccountHub {
 			panic("biz: local manager must stop before Hub cutover")
 		}
 		return
 	}
-	manager, err := NewHubOrderMgr(deps, deps.HubOrderBridge, callback)
+	manager, err := NewTSOrderMgr(deps, deps.HubOrderBridge, callback)
 	if err != nil {
 		panic(err)
 	}
@@ -974,7 +974,7 @@ func initHubOrderMgr(deps *biz.RuntimeDeps, callback FnOdCb) {
 	}
 }
 
-func (m *HubOrderMgr) deliverPending() error {
+func (m *TSOrderMgr) deliverPending() error {
 	m.Mu.Lock()
 	pending := append([]hubOrderDelivery(nil), m.Journal.PendingDeliveries...)
 	m.Mu.Unlock()
@@ -992,7 +992,7 @@ func (m *HubOrderMgr) deliverPending() error {
 
 // Restart hydration is deliberately callback-free. New committed events and a
 // durable callback outbox are consumed only after the runtime binds its jobs.
-func (m *HubOrderMgr) restoreViewsLocked() error {
+func (m *TSOrderMgr) restoreViewsLocked() error {
 	orders, lock := m.Deps.Orders.GetOpenODs(m.Deps.DefaultAccount)
 	for _, lot := range m.Journal.Lots {
 		od, err := m.viewLocked(lot, true)

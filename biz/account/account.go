@@ -15,7 +15,7 @@ const (
 	AccountSim AccountKind = iota
 	// AccountShared: a borrowed SharedAccount (SharedOrderMgr); equity is read from its ledger.
 	AccountShared
-	// AccountHub: a Hub account (HubOrderMgr, or a read-only HubAccountReader); equity is read from the Hub.
+	// AccountHub: a Hub account (TSOrderMgr, or a read-only HubAccountReader); equity is read from the Hub.
 	AccountHub
 )
 

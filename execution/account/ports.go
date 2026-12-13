@@ -97,7 +97,7 @@ type HubPolicies interface {
 	AdmissionStatus(ctx context.Context, account ledger.AccountKey) (store.AdmissionStatus, error)
 }
 
-// HubPort is the robot-side command/query surface of a Hub account: exactly what biz.HubOrderMgr and
+// HubPort is the robot-side command/query surface of a Hub account: exactly what biz.TSOrderMgr and
 // biz.HubAccountReader use.
 type HubPort interface {
 	HubOrders

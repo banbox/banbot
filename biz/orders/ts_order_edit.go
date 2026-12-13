@@ -42,7 +42,7 @@ func (e *errHubEditSkipped) Unwrap() error { return e.err }
 
 func hubEditSkip(err error) error { return &errHubEditSkipped{err} }
 
-func (m *HubOrderMgr) EditOrder(od *ormo.InOutOrder, action string) {
+func (m *TSOrderMgr) EditOrder(od *ormo.InOutOrder, action string) {
 	if od == nil {
 		return
 	}
@@ -69,7 +69,7 @@ func (m *HubOrderMgr) EditOrder(od *ormo.InOutOrder, action string) {
 	}
 }
 
-func (m *HubOrderMgr) editLocked(od *ormo.InOutOrder, action string) error {
+func (m *TSOrderMgr) editLocked(od *ormo.InOutOrder, action string) error {
 	_, b, err := m.strategy(od.Strategy)
 	if err != nil {
 		return hubEditSkip(err)

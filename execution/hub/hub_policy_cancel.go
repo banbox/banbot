@@ -97,7 +97,7 @@ func (h *Hub) CancelPolicyEntries(ctx context.Context, key ledger.AccountKey, re
 			}); err != nil {
 				return err
 			}
-			now := time.Now().UnixMilli()
+			now := h.nowMS()
 			service.PolicyCancellationID = request.ID
 			defer func() { service.PolicyCancellationID = "" }()
 			err = service.CancelPolicyEntries(ownerCtx, request.Strategy, request.Instruments, now)

@@ -32,7 +32,7 @@ type hubTSFixture struct {
 	rt      *Runtime
 	client  *hubpkg.HubClient
 	bridge  *biz.HubOrderBridgeConfig
-	manager *ords.HubOrderMgr
+	manager *ords.TSOrderMgr
 	hub     *hub.Hub
 	server  *hub.HubServer
 }
@@ -73,7 +73,7 @@ func newHubTSFixtureWithLogger(t *testing.T, callback ords.FnOdCb, logger *zap.L
 	if err != nil {
 		t.Fatal(err)
 	}
-	manager, err := ords.NewHubOrderMgr(rt.BizDeps(), bridge, callback)
+	manager, err := ords.NewTSOrderMgr(rt.BizDeps(), bridge, callback)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -115,7 +115,7 @@ func TestHubOrderBridgeRemoteEntryExitRestartAndNoLocalOwner(t *testing.T) {
 	if e := f.manager.CleanUp(); e != nil {
 		t.Fatal(e)
 	}
-	restarted, e2 := ords.NewHubOrderMgr(f.rt.BizDeps(), f.bridge, nil)
+	restarted, e2 := ords.NewTSOrderMgr(f.rt.BizDeps(), f.bridge, nil)
 	if e2 != nil {
 		t.Fatal(e2)
 	}
@@ -131,7 +131,7 @@ func TestHubOrderBridgeRemoteEntryExitRestartAndNoLocalOwner(t *testing.T) {
 }
 func TestHubOrderBridgeReentrantFillAndJournalLease(t *testing.T) {
 	var mu sync.Mutex
-	var manager *ords.HubOrderMgr
+	var manager *ords.TSOrderMgr
 	var reentered *ormo.InOutOrder
 	var reenterErr error
 	var seen int
@@ -151,7 +151,7 @@ func TestHubOrderBridgeReentrantFillAndJournalLease(t *testing.T) {
 		mu.Unlock()
 	})
 	manager = f.manager
-	if duplicate, e := ords.NewHubOrderMgr(f.rt.BizDeps(), f.bridge, nil); e == nil {
+	if duplicate, e := ords.NewTSOrderMgr(f.rt.BizDeps(), f.bridge, nil); e == nil {
 		duplicate.CleanUp()
 		t.Fatal("two robots acquired same journal")
 	}
@@ -298,7 +298,7 @@ func TestHubOrderBridgeLostOutboxAckRestartsWithoutDuplicateFill(t *testing.T) {
 	if err = os.WriteFile(f.bridge.StatePath, body, 0600); err != nil {
 		t.Fatal(err)
 	}
-	restarted, err := ords.NewHubOrderMgr(f.rt.BizDeps(), f.bridge, nil)
+	restarted, err := ords.NewTSOrderMgr(f.rt.BizDeps(), f.bridge, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -357,7 +357,7 @@ func TestHubOrderBridgeRestartDefersOfflineFillUntilJobsBound(t *testing.T) {
 	hubTSObserve(t, f, 85)
 	var mu sync.Mutex
 	fills, jobFills := 0, 0
-	restarted, err := ords.NewHubOrderMgr(f.rt.BizDeps(), f.bridge, func(_ *ormo.InOutOrder, enter bool) {
+	restarted, err := ords.NewTSOrderMgr(f.rt.BizDeps(), f.bridge, func(_ *ormo.InOutOrder, enter bool) {
 		if enter {
 			mu.Lock()
 			fills++
@@ -427,7 +427,7 @@ func TestHubOrderBridgeRestartDefersDurableCallbackOutboxUntilJobsBound(t *testi
 	}
 	var mu sync.Mutex
 	calls := 0
-	restarted, err := ords.NewHubOrderMgr(f.rt.BizDeps(), f.bridge, nil)
+	restarted, err := ords.NewTSOrderMgr(f.rt.BizDeps(), f.bridge, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

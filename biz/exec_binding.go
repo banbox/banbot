@@ -15,7 +15,7 @@ const (
 	ExecLocal ExecKind = iota
 	// ExecShared: the runtime borrows a process-owned SharedAccount (SharedOrderMgr when a bridge is attached).
 	ExecShared
-	// ExecHub: orders go through a Hub port (HubOrderMgr), remote or in-process on the borrowed account.
+	// ExecHub: orders go through a Hub port (TSOrderMgr), remote or in-process on the borrowed account.
 	ExecHub
 )
 

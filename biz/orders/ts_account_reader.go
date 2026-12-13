@@ -212,7 +212,7 @@ func hubOrderStamp(state *biz.TradingState) (v [2]int64, ok bool) {
 }
 
 // orderStamp is the manager's command serial and ledger cursor; ok=false while a command is in flight.
-func (m *HubOrderMgr) OrderStamp() (v [2]int64, ok bool) {
+func (m *TSOrderMgr) OrderStamp() (v [2]int64, ok bool) {
 	if !m.Mu.TryLock() {
 		return v, false
 	}

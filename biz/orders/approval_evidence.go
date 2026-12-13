@@ -8,7 +8,7 @@ import (
 	"github.com/banbox/banbot/biz/account"
 )
 
-func (hub *HubOrderMgr) McpApprovalEvidence(strategy, commandID string, orderID int64) (account.RemoteApprovalEvidence, bool) {
+func (hub *TSOrderMgr) McpApprovalEvidence(strategy, commandID string, orderID int64) (account.RemoteApprovalEvidence, bool) {
 	if !hub.Mu.TryLock() {
 		return account.RemoteApprovalEvidence{}, false
 	}

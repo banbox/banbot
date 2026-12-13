@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"time"
 
 	accountpkg "github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/ledger"
@@ -61,7 +60,7 @@ func (h *Hub) ResumeStrategyTarget(ctx context.Context, key ledger.AccountKey, r
 				if err != nil {
 					return err
 				}
-				if err := service.SendPrepared(prepared, time.Now().UnixMilli(), ownerCtx); err != nil {
+				if err := service.SendPrepared(prepared, h.nowMS(), ownerCtx); err != nil {
 					return err
 				}
 			}

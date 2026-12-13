@@ -182,7 +182,7 @@ func (od *sharedTSOrder) activeRung() (strat.TakeProfitTarget, bool) {
 // trade through a SharedAccount (mixed factor + time-series replay). It
 // implements the existing request facade without a Local/LiveOrderMgr network
 // path; all fills and cash remain in SharedAccount. Live and dry-run accounts
-// never build it: they use HubOrderMgr (runtime.Options rejects a
+// never build it: they use TSOrderMgr (runtime.Options rejects a
 // SharedOrderBridge outside backtest mode).
 type SharedOrderMgr struct {
 	mu                sync.Mutex

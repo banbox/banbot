@@ -161,7 +161,7 @@ func TestHubEntryExpiryDeliversExitFillOnceAcrossRestart(t *testing.T) {
 	}
 	// A restart replays nothing.
 	f.manager.CleanUp()
-	restarted, err := orders.NewHubOrderMgr(f.rt.BizDeps(), f.bridge, nil)
+	restarted, err := orders.NewTSOrderMgr(f.rt.BizDeps(), f.bridge, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -208,7 +208,7 @@ func TestHubEntryEndDeliveryIsDurableUntilJobsBound(t *testing.T) {
 	if err = os.WriteFile(f.bridge.StatePath, body, 0600); err != nil {
 		t.Fatal(err)
 	}
-	restarted, err := orders.NewHubOrderMgr(f.rt.BizDeps(), f.bridge, nil)
+	restarted, err := orders.NewTSOrderMgr(f.rt.BizDeps(), f.bridge, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -329,7 +329,7 @@ func TestHubEntryRefusedByOwnerDeliversExitFill(t *testing.T) {
 		t.Fatal(od, err)
 	}
 	f.manager.CleanUp()
-	restarted, rerr := orders.NewHubOrderMgr(f.rt.BizDeps(), f.bridge, nil)
+	restarted, rerr := orders.NewTSOrderMgr(f.rt.BizDeps(), f.bridge, nil)
 	if rerr != nil {
 		t.Fatal(rerr)
 	}
@@ -382,7 +382,7 @@ func TestHubEntryEndCallbackCanReenter(t *testing.T) {
 	deps := f.rt.BizDeps()
 	var mu sync.Mutex
 	var reentered int
-	mgr, err := orders.NewHubOrderMgr(deps, f.bridge, nil)
+	mgr, err := orders.NewTSOrderMgr(deps, f.bridge, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -438,7 +438,7 @@ func TestHubDroppedEntryCallbackRequestIsFlushed(t *testing.T) {
 	f := newHubMinimumFixture(t, 10)
 	f.manager.CleanUp()
 	deps := f.rt.BizDeps()
-	mgr, err := orders.NewHubOrderMgr(deps, f.bridge, nil)
+	mgr, err := orders.NewTSOrderMgr(deps, f.bridge, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

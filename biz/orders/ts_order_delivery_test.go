@@ -14,7 +14,7 @@ import (
 func TestHubDeliveryOwnershipIsPerGoroutine(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	m := &HubOrderMgr{Ctx: ctx}
+	m := &TSOrderMgr{Ctx: ctx}
 
 	if err := m.acquireDelivery(); err != nil {
 		t.Fatal(err)
@@ -74,7 +74,7 @@ func TestHubDeliveryOwnershipIsPerGoroutine(t *testing.T) {
 // A goroutine waiting for the ownership is released by the manager's shutdown and does not take it.
 func TestHubDeliveryWaitEndsOnShutdown(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
-	m := &HubOrderMgr{Ctx: ctx}
+	m := &TSOrderMgr{Ctx: ctx}
 	if err := m.acquireDelivery(); err != nil {
 		t.Fatal(err)
 	}
@@ -105,7 +105,7 @@ func TestHubDeliveryWaitEndsOnShutdown(t *testing.T) {
 func TestHubPollReentryIsOwnerOnly(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	m := &HubOrderMgr{Ctx: ctx}
+	m := &TSOrderMgr{Ctx: ctx}
 	if err := m.acquireDelivery(); err != nil {
 		t.Fatal(err)
 	}

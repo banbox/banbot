@@ -48,7 +48,7 @@ func hubOwnsOrder(job *strat.StratJob, od *ormo.InOutOrder) bool {
 }
 
 // jobOfOrderLocked is the job that owns the order. m.mu is held.
-func (m *HubOrderMgr) jobOfOrderLocked(od *ormo.InOutOrder) *strat.StratJob {
+func (m *TSOrderMgr) jobOfOrderLocked(od *ormo.InOutOrder) *strat.StratJob {
 	if od == nil {
 		return nil
 	}
@@ -59,7 +59,7 @@ func (m *HubOrderMgr) jobOfOrderLocked(od *ormo.InOutOrder) *strat.StratJob {
 }
 
 // noteRollExits records the entry legs that follow the exit of the orders at a roll (policy auto) in the journal.
-func (m *HubOrderMgr) NoteRollExits(ods []*ormo.InOutOrder) error {
+func (m *TSOrderMgr) NoteRollExits(ods []*ormo.InOutOrder) error {
 	m.Mu.Lock()
 	defer m.Mu.Unlock()
 	changed := false
@@ -99,7 +99,7 @@ func (m *HubOrderMgr) NoteRollExits(ods []*ormo.InOutOrder) error {
 
 // markRollDoneLocked closes the intent of an entry request that continues a rolled order once the request has an
 // outcome (placed, or refused for good: the strategy was told). A transient error leaves it for the retry.
-func (m *HubOrderMgr) MarkRollDoneLocked(req *strat.EnterReq, err error) {
+func (m *TSOrderMgr) MarkRollDoneLocked(req *strat.EnterReq, err error) {
 	if req == nil || !req.Rolled || req.CommandID == "" {
 		return
 	}
@@ -125,7 +125,7 @@ func (m *HubOrderMgr) MarkRollDoneLocked(req *strat.EnterReq, err error) {
 
 // PendingRollEntries returns the entry legs of rolled orders of the job that were recorded and never placed,
 // converted to the contract in effect (see rollIntentStore, roll_reconcile.go).
-func (m *HubOrderMgr) PendingRollEntries(job *strat.StratJob, state *engine.State) []*strat.EnterReq {
+func (m *TSOrderMgr) PendingRollEntries(job *strat.StratJob, state *engine.State) []*strat.EnterReq {
 	if job == nil || !job.Facts().Continuous() || state == nil {
 		return nil
 	}
@@ -155,7 +155,7 @@ func (m *HubOrderMgr) PendingRollEntries(job *strat.StratJob, state *engine.Stat
 
 // observeAdjEvent is the Hub end of the data layer's events: a contract roll runs the roll handler of the account's
 // jobs, an ex-date schedules the settlement of the holding on an embedded account.
-func (m *HubOrderMgr) ObserveAdjEvent(evt *orm.AdjEvent) {
+func (m *TSOrderMgr) ObserveAdjEvent(evt *orm.AdjEvent) {
 	if evt == nil {
 		return
 	}
@@ -191,7 +191,7 @@ func (m *HubOrderMgr) ObserveAdjEvent(evt *orm.AdjEvent) {
 // continuous instrument that the account does not declare, when the roll table already names them; the contracts
 // of the product that are declared nowhere are only warned about, since the table may never switch to them.
 // On a remote Hub it also checks that the Hub serves the settle-event protocol (checkSettleTransport).
-func (m *HubOrderMgr) CheckContinuous(jobs []*strat.StratJob) error {
+func (m *TSOrderMgr) CheckContinuous(jobs []*strat.StratJob) error {
 	if err := m.checkSettleTransport(); err != nil {
 		return err
 	}
@@ -233,7 +233,7 @@ func (m *HubOrderMgr) CheckContinuous(jobs []*strat.StratJob) error {
 }
 
 // hubRollStore keeps the roll records in the Hub journal, under the manager's lock.
-type hubRollStore struct{ m *HubOrderMgr }
+type hubRollStore struct{ m *TSOrderMgr }
 
 func (s hubRollStore) LockRolls() func() { s.m.Mu.Lock(); return s.m.Mu.Unlock }
 
@@ -247,7 +247,7 @@ func (s hubRollStore) RollMap() map[string]*rollspkg.RollLeg {
 func (s hubRollStore) SaveRolls() error { return s.m.saveLocked() }
 
 // rollBook is the account's roll state machine, built on first use.
-func (m *HubOrderMgr) RollBook() *rollspkg.RollBook {
+func (m *TSOrderMgr) RollBook() *rollspkg.RollBook {
 	m.rollOnce.Do(func() {
 		env := rollspkg.RollEnv{Deps: m.Deps, Account: m.Deps.DefaultAccount, Mgr: func() accountpkg.IOrderMgr { return m }, KeepOnFail: true,
 			Clock: m.Deps.Clock.TimeMS,
@@ -278,7 +278,7 @@ func (m *HubOrderMgr) RollBook() *rollspkg.RollBook {
 }
 
 // rollExitWorking reports that a close of the order is frozen, unknown at the venue, or resting there.
-func (m *HubOrderMgr) rollExitWorking(od *ormo.InOutOrder) bool {
+func (m *TSOrderMgr) rollExitWorking(od *ormo.InOutOrder) bool {
 	m.Mu.Lock()
 	defer m.Mu.Unlock()
 	if m.submitStateLocked(od.ID) != "" {
