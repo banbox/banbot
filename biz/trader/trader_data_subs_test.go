@@ -87,7 +87,7 @@ func TestFeedSeriesRoutesNonKlineDataSubs(t *testing.T) {
 		if err := trader.FeedDataSeries(evt); err != nil {
 			t.Fatalf("FeedSeries returned error for source=%s sid=%d tf=%s: %v", evt.Source, evt.Sid, evt.TimeFrame, err)
 		}
-		if idx == 0 && !job.IsWarmUp {
+		if idx == 0 && !job.IsWarmUp() {
 			t.Fatalf("expected first warmup event to mark job warmup")
 		}
 	}
@@ -97,7 +97,7 @@ func TestFeedSeriesRoutesNonKlineDataSubs(t *testing.T) {
 	if !gotWarmups[0] {
 		t.Fatalf("expected warmup event to reach OnData, got %+v", got[0])
 	}
-	if job.IsWarmUp {
+	if job.IsWarmUp() {
 		t.Fatalf("expected latest non-warmup event to clear job warmup state")
 	}
 	latest := job.DataHub.Get("1d", "macro", 11)

@@ -77,8 +77,8 @@ func TestCollectDataSubsResolvesOnlyThroughGivenSymbolState(t *testing.T) {
 		Ins: &orm.Instrument{ID: 5, Scope: exgName, Kind: orm.KindSpot, Symbol: "MAIN/USDT", Base: "MAIN", Quote: "USDT"},
 		Strat: &strat.TradeStrat{
 			Handlers: strat.Handlers{
-				OnPairInfos: func(*strat.StratJob) []*strat.PairSub {
-					return []*strat.PairSub{{Pair: "SIDE/USDT", TimeFrame: "1h"}}
+				OnDataSubs: func(s *strat.StratJob) []*strat.DataSub {
+					return []*strat.DataSub{s.Feeds().Ref("SIDE/USDT", "1h", 0)}
 				},
 			},
 		},
@@ -92,8 +92,8 @@ func TestCollectDataSubsResolvesOnlyThroughGivenSymbolState(t *testing.T) {
 	if len(otherSubs) != 1 || otherSubs[0].Ins.ID != 3 {
 		t.Fatalf("second state subscription returned %+v, want sid 3", otherSubs)
 	}
-	// A job without a symbol state has no catalog to resolve the side pair against.
-	if unbound := strat.CollectDataSubs(job); len(unbound) != 0 {
+	// A job without a symbol state has no catalog to resolve the side pair against: it stays an unresolved name.
+	if unbound := strat.CollectDataSubs(job); len(unbound) != 1 || unbound[0].Ins.ID != 0 {
 		t.Fatalf("unbound job resolved %+v without a symbol state", unbound)
 	}
 }
@@ -111,8 +111,8 @@ func TestBoundStratJobUsesExplicitSymbolStateForSubsAndSetData(t *testing.T) {
 		TimeFrame: "1m",
 		Strat: &strat.TradeStrat{
 			Handlers: strat.Handlers{
-				OnPairInfos: func(*strat.StratJob) []*strat.PairSub {
-					return []*strat.PairSub{{Pair: "SIDE/USDT", TimeFrame: "1h"}}
+				OnDataSubs: func(s *strat.StratJob) []*strat.DataSub {
+					return []*strat.DataSub{s.Feeds().Ref("SIDE/USDT", "1h", 0)}
 				},
 			},
 		},

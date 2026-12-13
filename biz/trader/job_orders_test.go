@@ -24,7 +24,7 @@ type jobOrderProcessorStub struct {
 
 func (s *jobOrderProcessorStub) ProcessOrders(job *strat.StratJob) ([]*ormo.InOutOrder, []*ormo.InOutOrder, *errs.Error) {
 	s.jobs = append(s.jobs, job)
-	return job.LongOrders, job.ShortOrders, s.err
+	return engine.Of(job).ExecutionSnapshot().LongOrders, engine.Of(job).ExecutionSnapshot().ShortOrders, s.err
 }
 
 func TestProcessJobOrdersRespectsRuntimeAccountOwnership(t *testing.T) {
@@ -34,7 +34,8 @@ func TestProcessJobOrdersRespectsRuntimeAccountOwnership(t *testing.T) {
 		})
 		manager := &jobOrderProcessorStub{err: errs.NewMsg(core.ErrBadConfig, "sentinel")}
 		deps.Trading.SetOrderManager("same", manager)
-		job := &strat.StratJob{Account: "same", LongOrders: []*ormo.InOutOrder{{}}}
+		job := &strat.StratJob{Account: "same"}
+		engine.Of(job).SetProjectedOrders([]*ormo.InOutOrder{{}}, nil)
 		engine.Of(job).BindRuntimeState(deps.Strategies, deps.Core, deps.Clock)
 		entered, _, err := orders.ProcessJobOrders(job)
 		if err != manager.err || len(entered) != 1 || len(manager.jobs) != 1 || manager.jobs[0] != job {

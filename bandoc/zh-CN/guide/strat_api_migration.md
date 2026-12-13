@@ -1,6 +1,10 @@
-# 策略 API 迁移（SDK 与引擎拆分）
+# 策略 API 迁移（v0.9.6 及以后）
 
-策略 SDK 与引擎拆开：策略作者只面对 `TradeStrat`（`Spec` + `Handlers`）、单一数据入口 `OnData`、选项式 `Enter/Exit` 和 `strat/kit` 会话函数；引擎内部方法与 `State`/注册表/批量池移到 `strat/engine`（`engine.Of(job)`、`engine.State`），逐 bar 少数入口在 `engine.Of(job).Eng()`。旧策略需要按下表修改，行为不变。
+策略 SDK 与引擎拆开：策略作者只面对 `TradeStrat`（`Spec` + `Handlers`）、单一数据入口 `OnData`、选项式 `Enter/Exit` 和 `strat/kit` 会话函数；引擎内部方法与 `State`/注册表/批量池移到 `strat/engine`（`engine.Of(job)`、`engine.State`），逐 bar 少数入口在 `engine.Of(job).Eng()`。旧策略需要按下表修改，行为不变（行内另有说明的除外）。
+
+**应用顺序**：各表串联，v0.9.6 的策略依次应用第 1 步、第 2 步、第 3 步，最终落在最后一张表的 API 上。除非“新写法”列以 `manual:` 开头（需要人工判断，后面写明原因），每一行都是机械改写；行内给出改写前后的调用或字段形式，`…` 表示不变的参数。最后一节按常见的 v0.9.6 写法给出端到端对照。
+
+## 第 1 步：SDK 与引擎拆分
 
 | 旧写法 | 新写法 |
 | --- | --- |
@@ -11,7 +15,7 @@
 | `OnInfoBar(s, e, pair, tf)` | `OnData` 里 `ev.Role == strat.DataRoleInfo`：`ev.Env`、`ev.Symbol.Symbol`、`ev.TimeFrame` |
 | `OnWsTrades` / `OnWsDepth` / `OnWsKline` / `OnWsData` | `OnData` 里 `DataRoleTrades`（`ev.Trades`）、`DataRoleDepth`（`ev.Depth`）、`DataRoleLive`（`ev.Row`、`ev.LiveBar()`） |
 | `OnData` 与 `OnBar` 互斥 | 可同时设置：主周期交给 `OnBar`，其余进 `OnData` |
-| `s.Orders().Open(&strat.EnterReq{Tag: "x", CostRate: 1.5, StopLoss: p})` | `s.Enter(strat.Long, strat.Tag("x"), strat.Cost(1.5), strat.StopLoss(p))`（原写法仍可用） |
+| `s.Orders().Open(&strat.EnterReq{Tag: "x", CostRate: 1.5, StopLoss: p})` | `s.Enter(strat.Long, strat.Tag("x"), strat.Cost(1.5), strat.StopLoss(p))`（`Orders().Open` 在第 3 步删除） |
 | `s.Orders().Close(&strat.ExitReq{Tag: "y", Dirt: core.OdDirtLong})` | `s.Exit(strat.Tag("y"), strat.OnSide(strat.Long))` |
 | `s.OpeningRange(a, n)`、`SessionRange`、`PrevDayOHLC`、`PrevNDaysStats`、`DualThrustBands`、`RBreakerLevels(By)` | `kit.OpeningRange(s, a, n)` 等（`github.com/banbox/banbot/strat/kit`） |
 | `s.MinutesSinceOpen()` / `s.MinutesToClose()` | `kit.MinutesSinceOpen(s)` / `kit.MinutesToClose(s)` |
@@ -21,7 +25,9 @@
 | `strat.ScriptHost`、`strat.NewScriptRegistrySource`、`state.SetScriptSource` | `stratjs.Host`、`stratjs.NewRegistrySource`、`stratjs.SetSource(state, src)`（`github.com/banbox/banbot/script/stratjs`，先调用 `stratjs.Register()`） |
 | `strat.ListStrats` / `NewListStratsCommand` | 命令行 `tool list-strats` 在 `cli/tool`；程序内用 `strat.SnapshotStrategyFactories()` |
 
-分面 API：`StratJob` 面向作者的方法收敛为四个值视图（零分配、访问器可内联，开销与原直接调用相同）。顶层保留 `Enter/Exit`、`Data(sub)`、`Position`、`IsLive/IsBacktest/IsRealLive`、`NowMS`。
+## 第 2 步：分面 API
+
+`StratJob` 面向作者的方法收敛为四个值视图（零分配、访问器可内联，开销与原直接调用相同）。顶层保留 `Enter/Exit`、`Data(sub)`、`Position`、`IsWarmUp`、`IsLive/IsBacktest/IsRealLive`、`NowMS`。
 
 | 旧 | 新 |
 | --- | --- |
@@ -29,7 +35,153 @@
 | `s.RefKlineSub` / `RefEnv` / `DeriveSub` / `Fin` / `RefFinSub` / `GetTmpEnv` | `s.Feeds().Ref` / `Env` / `Derive` / `Fin` / `RefFin` / `TmpEnv` |
 | `s.Rules` / `Cal` / `TradingDay` / `IsOpen` / `Exposure` / `Option` / `OptionChain` / `Bond` / `YieldCurve` / `Continuous` / `Mapped` / `RollPolicy` / `ContractSymbols` | `s.Facts().Rules` / `Cal` / ...（同名） |
 | `s.AccountEquity` / `AvailableBalance` / `AccountDrawdown` / `MarginMode` | `s.Wallet().Equity` / `Available` / `Drawdown` / `MarginMode` |
-| `s.IsWarmUpState()` | 字段 `s.IsWarmUp`（引擎代码用 `engine.Of(s).IsWarmUpState()`） |
+| `s.IsWarmUpState()` | `s.IsWarmUp()`（引擎代码用 `engine.Of(s).IsWarmUpState()`） |
+
+## 第 3 步：每件事只有一种写法
+
+`EnterReq`/`ExitReq` 是引擎内部的请求值，不再是作者 API，策略用 `Enter`/`Exit` 选项下单。止损/止盈默认值只在 `Spec` 和单笔订单选项里。`StratJob` 只导出 `Strat`、`Env`、`DataHub`、`Ins`、`TimeFrame`、`Account` 和 `More`。数据订阅只在 `OnDataSubs` 声明。批量模式由批量回调是否存在决定。`OnShutDown` 是唯一的停止钩子。
+
+### 3.1 下单
+
+| 旧写法 | 新写法 |
+| --- | --- |
+| `s.Orders().Open(&strat.EnterReq{K1: v1, K2: v2, ...})`（带字段名的字面量） | `s.Enter(side, opt1, opt2, ...)`：字面量含 `Short: true` 时 `side` 为 `strat.Short`，否则为 `strat.Long`；其余每个字段变成一个选项（见 3.2 表），顺序任意，零值字段省略；字面量没写 `Log: true` 时追加 `strat.Quiet()`（旧字面量请求失败不自动记日志，`Enter` 默认记录）。返回值同为 `*errs.Error` |
+| `s.Orders().Close(&strat.ExitReq{K1: v1, ...})`（带字段名的字面量） | `s.Exit(opt1, opt2, ...)`：每个字段变成一个选项（见 3.3 表）；字面量没写 `Log: true` 时追加 `strat.Quiet()` |
+| `s.Orders().Open(req)` / `s.Orders().Close(req)`，`req` 是变量、函数返回值或被修改过的结构体 | manual: 请求是动态构造的，改成选项列表（`opts := []strat.Opt{...}` 后 `s.Enter(side, opts...)`） |
+| `&strat.EnterReq{...}` / `&strat.ExitReq{...}` 被保存、返回或传给除 `Orders().Open/Close` 以外的地方 | manual: 用 `[]strat.Opt` 代替结构体 |
+| 引擎侧/测试代码用预先构造的请求调用 `s.Orders().Open(req)` / `s.Orders().Close(req)` | `engine.Of(s).SubmitEnter(req)` / `engine.Of(s).SubmitExit(req)`（引擎入口，策略不应调用） |
+| `OnCheckExit: func(s *strat.StratJob, od *ormo.InOutOrder) *strat.ExitReq { ...; return &strat.ExitReq{Tag: t, ...}; ...; return nil }` | `OnCheckExit: func(s *strat.StratJob, od *ormo.InOutOrder) []strat.Opt { ...; return []strat.Opt{strat.Tag(t), ...}; ...; return nil }`；字段按 3.3 表映射；删除 `OrderID` 和 `Dirt`（引擎把两者设为被检查的订单） |
+
+### 3.2 `EnterReq` 字段 → `Enter` 选项
+
+| 旧 | 新 |
+| --- | --- |
+| `Short: true` / `Short: false` | side 参数 `strat.Short` / `strat.Long` |
+| `Tag: x` | `strat.Tag(x)` |
+| `Amount: x` | `strat.Amount(x)` |
+| `CostRate: x` | `strat.Cost(x)` |
+| `LegalCost: x` | `strat.Notional(x)` |
+| `RiskRate: x` | `strat.Risk(x)` |
+| `Leverage: x` | `strat.Leverage(x)` |
+| `Limit: x` | `strat.Limit(x)` |
+| `Stop: x` | `strat.Stop(x)` |
+| `OCOGroup: x` | `strat.OCO(x)` |
+| `StopLoss: x` | `strat.StopLoss(x)` |
+| `StopLossVal: x` | `strat.StopLossDist(x)` |
+| `StopLossLimit: x` | `strat.StopLossLimit(x)` |
+| `StopLossRate: x` | `strat.StopLossRate(x)` |
+| `StopLossTag: x` | `strat.StopLossTag(x)` |
+| `ActivationPrice: a, CallbackPct: c` | `strat.Trail(a, c)`（两个字段合成一个选项；只写其一时另一个参数为 `0`） |
+| `TakeProfit: x` | `strat.TakeProfit(x)` |
+| `TakeProfitVal: x` | `strat.TakeProfitDist(x)` |
+| `TakeProfitLimit: x` | `strat.TakeProfitLimit(x)` |
+| `TakeProfitRate: x` | `strat.TakeProfitRate(x)` |
+| `TakeProfitTag: x` | `strat.TakeProfitTag(x)` |
+| `TakeProfits: []strat.TakeProfitTarget{t1, t2}` | `strat.TakeProfitLadder(t1, t2)` |
+| `StopBars: n` | `strat.StopBars(n)` |
+| `ClientID: x` | `strat.ClientID(x)` |
+| `Infos: map[string]string{k: v, ...}` | 每个键值一个 `strat.Info(k, v)` |
+| `OrderType: x` | `strat.OrderType(x)` |
+| `CommandID: x` | `strat.CommandID(x)` |
+| `Log: true` | 无选项（默认）；`Log: false` 或未写：`strat.Quiet()` |
+| `StratName: x` | 删除该字段（引擎按策略名设置） |
+| `Rolled`、`SignalSid` | manual: 引擎自有字段（合约换月与连续合约路由），策略用 `s.Orders().RollEntry` 移仓 |
+
+选项互斥规则不变：`Amount/Cost/Notional/Risk` 至多一个，`StopLoss/StopLossDist` 至多一个，`TakeProfit/TakeProfitDist` 至多一个；字面量里同组写了两个（旧结构体按隐含优先级取其一）现在是参数错误：manual: 保留原来生效的那个（`StopLossVal` 优先于 `StopLoss`，`TakeProfitVal` 优先于 `TakeProfit`，`LegalCost` 优先于 `CostRate`）。
+
+### 3.3 `ExitReq` 字段 → `Exit` 选项
+
+| 旧 | 新 |
+| --- | --- |
+| `Tag: x` | `strat.Tag(x)` |
+| `EnterTag: x` | `strat.EnterTag(x)` |
+| `Dirt: core.OdDirtLong` / `core.OdDirtShort` / `core.OdDirtBoth`（或 `1` / `-1` / `0`） | `strat.OnSide(strat.Long)` / `strat.OnSide(strat.Short)` / 无选项（默认双向） |
+| `ExitRate: x` | `strat.Rate(x)` |
+| `Amount: x` | `strat.Amount(x)` |
+| `Limit: x` | `strat.Limit(x)` |
+| `OrderType: x` | `strat.OrderType(x)` |
+| `OrderID: x` | `strat.OrderID(x)` |
+| `UnFillOnly: true` | `strat.UnfilledOnly()` |
+| `FilledOnly: true` | `strat.FilledOnly()` |
+| `Force: true` | `strat.Force()` |
+| `CommandID: x` | `strat.CommandID(x)` |
+| `Log: true` | 无选项（默认）；`Log: false` 或未写：`strat.Quiet()` |
+| `StratName: x` | 删除该字段 |
+| `GapNextOpen`、`GapRecoverMS`、`SignalSid` | manual: 引擎自有字段（数据缺口退出、连续合约路由），从策略代码中删除 |
+
+### 3.4 `StratJob` 字段
+
+| 旧 | 新 |
+| --- | --- |
+| `s.IsWarmUp`（字段读取） | `s.IsWarmUp()`（`*strat.DataEvent` 的 `ev.IsWarmUp` 字段不变） |
+| `len(s.LongOrders)` / `len(s.ShortOrders)` | `s.Orders().Count(strat.Long)` / `s.Orders().Count(strat.Short)` |
+| `s.LongOrders` / `s.ShortOrders`（读取） | `s.Orders().List(strat.Long)` / `s.Orders().List(strat.Short)`；两个列表一起用 `s.Orders().Lists()` |
+| `s.OrderNum`（读取） | `s.Orders().Count(strat.Both)`（仅在同一回调内更早排队的入场单上有差异；依赖该差异时 manual） |
+| `s.EnteredNum`（读取） | manual: 对 `s.Orders().List(strat.Both)` 统计 `od.Enter != nil && od.Enter.Filled > 0` |
+| `s.CheckMS`（读取） | `s.NowMS()` |
+| `s.LastBarMS`（读取） | `s.Env.TimeStop` |
+| `s.MaxOpenLong` / `s.MaxOpenShort`（读取） | 用于判断方向是否被禁用时改为 `s.Orders().CanOpen(false)` / `s.Orders().CanOpen(true)`；其他用途 manual |
+| `s.MaxOpenLong = n` / `s.MaxOpenShort = n`（写入） | manual: 在策略声明里设置 `Spec.EachMaxLong` / `Spec.EachMaxShort`（`-1` 禁用该方向，`0` 不限） |
+| `s.Entrys` / `s.Exits` / `s.TPMaxs` | manual: 引擎自有的请求队列与回撤记录，作者没有对应物 |
+| `s.ExgStopLoss = false`（或 job 字面量里的 `ExgStopLoss: false`） | 策略声明里 `Spec.LocalStopLoss: true` |
+| `s.ExgTakeProfit = false`（或 `ExgTakeProfit: false`） | 策略声明里 `Spec.LocalTakeProfit: true` |
+| `s.ExgStopLoss = true` / `s.ExgTakeProfit = true` / `s.CloseLong = true` / `s.CloseShort = true`（或 job 字面量里的同名项） | 删除（本来就是默认值） |
+| `s.CloseLong = false` / `s.CloseShort = false` | manual: 不能再按 job 关闭平仓，改为在调用 `Exit` 前自行判断 |
+| `s.LongSLPrice = p` / `s.ShortSLPrice = p` | manual: 每个 job 的绝对默认止损价没有对应物；用 `Spec.StopLoss`（入场价比例）或给每次 `Enter` 传 `strat.StopLoss(p)` |
+| `s.LongTPPrice = p` / `s.ShortTPPrice = p` | manual: 用 `Spec.TakeProfit`（入场价比例）或给每次 `Enter` 传 `strat.TakeProfit(p)` |
+
+### 3.5 Spec 与 Handlers
+
+| 旧 | 新 |
+| --- | --- |
+| <code v-pre>Spec{BatchInOut: true}</code> | 删除该字段；批量模式由 `Handlers.OnBatchJobs != nil` 决定 |
+| 没有 `BatchInOut: true` 却设置了 `OnBatchJobs: f` | 删除该回调（它从未运行） |
+| <code v-pre>Spec{BatchInfo: true}</code> | 删除该字段；批量模式由 `Handlers.OnBatchInfos != nil` 决定 |
+| 没有 `BatchInfo: true` 却设置了 `OnBatchInfos: f` | 删除该回调（它从未运行） |
+| `OnStratExit: f`（没有 `OnShutDown`） | `OnShutDown: func(_ *strat.StratJob) { f() }`；现在按 job 各运行一次而不是每个策略一次：`f` 不幂等时 manual |
+| `OnStratExit: f` 与 `OnShutDown: g` 同时存在 | manual: 把两段逻辑合并到一个 `OnShutDown`（先做 job 级工作，再做 `f` 的工作） |
+| `OnPairInfos: func(s *strat.StratJob) []*strat.PairSub { return []*strat.PairSub{ {Pair: p, TimeFrame: tf, WarmupNum: w}, ... } }`（没有 `OnDataSubs`） | `OnDataSubs: func(s *strat.StratJob) []*strat.DataSub { return []*strat.DataSub{ s.Feeds().Ref(p, tf, w), ... } }`；省略的 `WarmupNum` 是 `0`，需显式传入（省略 `Ref` 的预热参数会默认取 `Spec.WarmupNum`）；`Market: m` 写成品种名 `m + "@" + p` |
+| `OnPairInfos: f` 与 `OnDataSubs: g` 同时存在 | manual: 合成一个 `OnDataSubs`，先返回 `Ref` 订阅，再接 `g` 的结果（`append(refs, g(s)...)`） |
+| 在 `OnPairInfos` 之外构造的 `PairSub` | `s.Feeds().Ref(pair, tf, warmup)` |
+| <code v-pre>Spec{WsSubs: []strat.WsSub{ {Kind: K, Pairs: []string{p1, p2}} }}</code> | 删除该字段；在 `OnDataSubs` 里返回 `s.Feeds().Ws(K, p1), s.Feeds().Ws(K, p2)`（并入已有的 `OnDataSubs`）；`Pairs` 为空或 `_cur_` 写成 `s.Feeds().Ws(K, "")` |
+| `strat.WsSub{...}` 值 | `s.Feeds().Ws(kind, pair)` |
+
+### 3.6 带方向类型的订单查询
+
+`Orders().List/Count/AvgPrice/SetStopLoss/SetTakeProfit` 与 `Position` 的方向参数由浮点数改为 `strat.Side`。
+
+| 旧 | 新 |
+| --- | --- |
+| `s.Orders().List(d)` / `Count(d)` / `AvgPrice(d, tag)` / `SetStopLoss(d, args)` / `SetTakeProfit(d, args)` / `s.Position(d, tag)`，`d` 为 `1` 或 `core.OdDirtLong` | 同一调用改传 `strat.Long` |
+| 同样的调用，`d` 为 `-1` 或 `core.OdDirtShort` | 改传 `strat.Short` |
+| 同样的调用，`d` 为 `0` 或 `core.OdDirtBoth` | 改传 `strat.Both` |
+| 同样的调用，`d` 是 `float64` 变量 | manual: 确认取值为 `-1`、`0`、`1` 后在调用处用 `strat.Side(d)` 转换 |
+
+## 从 v0.9.6 到现在（端到端）
+
+按第 1 到第 3 步依次应用。常见 v0.9.6 写法及最终形式：
+
+| v0.9.6 | 现在 |
+| --- | --- |
+| `&strat.TradeStrat{Name: "x", WarmupNum: 100, OnBar: f}` | `&strat.TradeStrat{Spec: strat.Spec{Name: "x", WarmupNum: 100}, Handlers: strat.Handlers{OnBar: f}}` |
+| `s.OpenOrder(&strat.EnterReq{Tag: "x", CostRate: 1.5, StopLossVal: d})` | `s.Enter(strat.Long, strat.Tag("x"), strat.Cost(1.5), strat.StopLossDist(d))`（要保留旧的不记日志行为再加 `strat.Quiet()`） |
+| `s.OpenOrder(&strat.EnterReq{Tag: "x", Short: true, ...})` | `s.Enter(strat.Short, strat.Tag("x"), ...)` |
+| `s.CloseOrders(&strat.ExitReq{Tag: "y", Dirt: core.OdDirtLong})` | `s.Exit(strat.Tag("y"), strat.OnSide(strat.Long))` |
+| `s.GetOrders(dirt)` / `s.GetOrderNum(dirt)` | `s.Orders().List(side)` / `s.Orders().Count(side)`，`side` 取 `strat.Long/Short/Both` |
+| `s.PositionAvgPrice(dirt, tag)` / `s.SetAllStopLoss(dirt, args)` / `s.SetAllTakeProfit(dirt, args)` | `s.Orders().AvgPrice(side, tag)` / `SetStopLoss(side, args)` / `SetTakeProfit(side, args)` |
+| `s.AccountEquity()` | `s.Wallet().Equity()` |
+| `s.RefKlineSub(sym, tf)` | `s.Feeds().Ref(sym, tf)` |
+| `s.IsWarmUp` | `s.IsWarmUp()` |
+| `OnPairInfos` 返回 `[]*strat.PairSub` | `OnDataSubs` 返回 `s.Feeds().Ref(...)` |
+| `OnInfoBar(s, e, pair, tf)` | `OnData` 里 `ev.Role == strat.DataRoleInfo` |
+| `OnWsTrades` / `OnWsDepth` / `OnWsKline` 加 `WsSubs` | `OnData` 里的 `DataRoleTrades/Depth/Live`，在 `OnDataSubs` 里用 `s.Feeds().Ws(strat.WsTrade/WsDepth/WsKline, "")` 订阅 |
+| `BatchInOut: true` / `BatchInfo: true` 加 `OnBatchJobs` / `OnBatchInfos` | 只保留 `OnBatchJobs` / `OnBatchInfos` |
+| `OnShutDown` / `OnStratExit` | `OnShutDown`（每个 job 一次） |
+| `OnCheckExit` 返回 `*strat.ExitReq` | `OnCheckExit` 返回 `[]strat.Opt` |
+| job 上的 `ExgStopLoss = false` / `ExgTakeProfit = false` | `Spec.LocalStopLoss` / `Spec.LocalTakeProfit` |
+| `len(s.LongOrders) == 0` | `s.Orders().Count(strat.Long) == 0` |
+
+其余 v0.9.6 方法（`OpeningRange`、`MinutesSinceOpen`、引擎方法、`strat.State`）按第 1、2 步的表处理。
 
 `Enter/Exit` 的选项互斥规则：尺寸选项 `Amount/Cost/Notional/Risk` 至多一个，`StopLoss/StopLossDist` 与 `TakeProfit/TakeProfitDist` 各二选一；放错位置的选项（入场用 `Rate`）或冲突会在入队前返回参数错误。
 

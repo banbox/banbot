@@ -85,7 +85,7 @@ Any dated futures contract with an open position (not the continuous contract it
 | `job.Facts().RollPolicy()` | Roll policy of the strategy: `auto` / `manual` / `close_only` |
 | `job.Facts().ContractSymbols()` | Symbols of the contracts the job holds orders on, the one in effect first |
 | `job.Orders().On(symbol)` | Open orders of the job on one contract |
-| `od.SignalSid()` / `od.SignalSymbol()` | Signal source of an order, i.e. the continuous contract; `od.Symbol` is the actual contract. A job owns its orders by signal source, `Orders().Close` and `ExitReq.SignalSid` filter by it |
+| `od.SignalSid()` / `od.SignalSymbol()` | Signal source of an order, i.e. the continuous contract; `od.Symbol` is the actual contract. A job owns its orders by signal source, `Exit` filters by it |
 | `EvtContractRoll` | Received by `TradeStrat.OnEvent` before the bar that crosses the roll; in `evt.Corp` (`*orm.AdjEvent`, `Kind` is `orm.AdjEventRoll`) `PrevSubIns` / `SubIns` are the old and new contracts and `PriceRatio` is new contract price ÷ old contract price |
 
 ## Complete example
@@ -130,7 +130,7 @@ func Demo(pol *config.RunPolicyConfig) *strat.TradeStrat {
         Handlers: strat.Handlers{
             OnBar: func(job *strat.StratJob) {
                 // indicators and signals use the bars of the continuous contract (stitched, adjusted)
-                if job.Env.Close.Get(0) > ta.SMA(job.Env.Close, 20).Get(0) && len(job.LongOrders) == 0 {
+                if job.Env.Close.Get(0) > ta.SMA(job.Env.Close, 20).Get(0) && job.Orders().Count(strat.Long) == 0 {
                     job.Enter(strat.Long, strat.Tag("ma_up"), strat.Notional(20000))
                 }
             },
@@ -156,7 +156,7 @@ OnBar: func(job *strat.StratJob) {
     if m == nil {
         return
     }
-    for _, od := range job.LongOrders {
+    for _, od := range job.Orders().List(strat.Long) {
         if od.Symbol != m.Symbol { // the position is still on the old contract
             job.Exit(strat.Tag("my_roll"))
             return

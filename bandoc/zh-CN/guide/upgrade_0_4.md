@@ -124,7 +124,7 @@ pairs: ['perp@BTC/USDT:USDT']
 | `strat.Warms` | `map[string]map[string]int` | `map[int32]map[string]int` |
 | `TradeStrat.OnBatchInfos` 的 `jobs` | `map[string]*JobEnv` | `map[int32]*JobEnv`；`JobEnv` 增加 `Sid` |
 
-同一代码出现在两个市场时是两个品种、两个 sid、两个任务。`strat.PairSub` 增加 `Market` 字段，`Pair` 也可写成 `label@symbol`。
+同一代码出现在两个市场时是两个品种、两个 sid、两个任务。参考订阅 `s.Feeds().Ref(symbol, tf)` 的 symbol 可写成 `label@symbol` 以指定市场。
 
 ### 包级全局与门面函数
 
@@ -139,11 +139,11 @@ pairs: ['perp@BTC/USDT:USDT']
 
 ### 下单
 
-- `EnterReq.LegalCost` 是 `base_currency` 金额，框架按汇率、乘数和手数换算数量。
+- `strat.Notional` 是 `base_currency` 金额，框架按汇率、乘数和手数换算数量。
 - 全局最小下单金额已取消，原来的 `legal cost must >= ...` 错误不再出现。最小下单量由品种规则集决定，不足时订单被拒（`below_lot`、`below_min_qty`、`below_min_notional`、`rounds_to_zero`）。
 - 能否做空由 `s.Facts().Rules().ShortAllowed` 决定，不再按“现货市场”判断。
-- `EnterReq.Leverage` 只在规则集允许调整杠杆的品种上生效。
-- 被规则集或账本拒绝的请求不再让 `Orders().Open` 返回错误：`Orders().Open` 返回 `nil`，拒绝原因以 `EvtOrderRejected` 事件投递给新增的 `TradeStrat.OnEvent` 回调（`evt.Reject.Reason`），并计入报告的 `rejectCounts`。只靠返回值判断下单失败的代码需要补上 `OnEvent`。
+- `strat.Leverage` 只在规则集允许调整杠杆的品种上生效。
+- 被规则集或账本拒绝的请求不再让 `Enter` 返回错误：`Enter` 返回 `nil`，拒绝原因以 `EvtOrderRejected` 事件投递给新增的 `TradeStrat.OnEvent` 回调（`evt.Reject.Reason`），并计入报告的 `rejectCounts`。只靠返回值判断下单失败的代码需要补上 `OnEvent`。
 
 ```go
 OnEvent: func(s *strat.StratJob, evt *strat.Event) {

@@ -2,6 +2,7 @@ package trader
 
 import (
 	"fmt"
+	"github.com/banbox/banbot/strat/engine"
 	"testing"
 
 	"github.com/banbox/banbot/orm"
@@ -73,8 +74,8 @@ func (r *manyRun) feed(b testing.TB, from, rounds int) int {
 			if rd == from && i < manyHeld {
 				idx := i
 				e.script = func(job *strat.StratJob) {
-					if !job.IsWarmUp && job.Ins.ID == e.setup.Instruments[idx].ID {
-						_ = job.Orders().Open(&strat.EnterReq{Tag: "hold", LegalCost: 1000})
+					if !job.IsWarmUp() && job.Ins.ID == e.setup.Instruments[idx].ID {
+						_ = engine.Of(job).SubmitEnter(&strat.EnterReq{Tag: "hold", LegalCost: 1000})
 					}
 				}
 			} else {

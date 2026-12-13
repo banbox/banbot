@@ -144,17 +144,19 @@ func TestApplyAdjEventDeliversCorpActionAndRollAfterRescale(t *testing.T) {
 	var seen []string
 	var slAtEvent float64
 	mk := func(ins *orm.Instrument) *strat.StratJob {
-		return &strat.StratJob{Strat: &strat.TradeStrat{
+		job := &strat.StratJob{Strat: &strat.TradeStrat{
 			Spec: strat.Spec{
 				Name: "s",
 			},
 			Handlers: strat.Handlers{
 				OnEvent: func(s *strat.StratJob, e *strat.Event) {
 					seen = append(seen, ins.Symbol+"/"+evLabel(e))
-					slAtEvent = s.LongSLPrice
+					slAtEvent = Of(s).Eng().OrderExtreme(1)
 				},
 			},
-		}, Ins: ins, TimeFrame: "1m", Account: "acc", LongSLPrice: 90}
+		}, Ins: ins, TimeFrame: "1m", Account: "acc"}
+		Of(job).Eng().SetOrderExtreme(1, 90)
+		return job
 	}
 	jobA, jobB := mk(insA), mk(insB)
 	state.SetJobMap("acc", strat.Key(insA, "1m"), map[string]*strat.StratJob{"s": jobA})

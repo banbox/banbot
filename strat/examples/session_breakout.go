@@ -39,7 +39,7 @@ func SessionBreakout(pol *config.RunPolicyConfig) *strat.TradeStrat {
 				if !orb.Ready || !orb.InPostRange {
 					return
 				}
-				if st.armed && len(s.LongOrders) == 0 && s.Env.Close.Get(0) > orb.High {
+				if st.armed && s.Orders().Count(strat.Long) == 0 && s.Env.Close.Get(0) > orb.High {
 					st.armed = false
 					_ = s.Enter(strat.Long, strat.Tag("orb_up"), strat.StopLoss(orb.Low))
 				}
@@ -51,7 +51,7 @@ func SessionBreakout(pol *config.RunPolicyConfig) *strat.TradeStrat {
 				st := stateOf(s)
 				st.armed = true
 				st.days++
-				if len(s.LongOrders) > 0 {
+				if s.Orders().Count(strat.Long) > 0 {
 					_ = s.Exit(strat.Tag("day_end"))
 				}
 			},

@@ -105,43 +105,5 @@ func (s *State) ApplyAdjEvent(evt *orm.AdjEvent) {
 	}
 }
 
-// RescaleLevels multiplies the price levels the job holds by ratio: the default stop-loss and take-profit
-// prices, the best prices tracked per order (TPMaxs) and the prices of entry and exit requests not yet handed
-// to the order manager. Distances (StopLossVal, TakeProfitVal, ladder Val) scale too; rates do not.
-func (e Job) RescaleLevels(ratio float64) {
-	s := e.StratJob
-	if s == nil || ratio <= 0 || ratio == 1 {
-		return
-	}
-	s.LongSLPrice *= ratio
-	s.ShortSLPrice *= ratio
-	s.LongTPPrice *= ratio
-	s.ShortTPPrice *= ratio
-	for id, price := range s.TPMaxs {
-		s.TPMaxs[id] = price * ratio
-	}
-	for _, req := range s.Entrys {
-		if req == nil {
-			continue
-		}
-		req.Limit *= ratio
-		req.Stop *= ratio
-		req.StopLossVal *= ratio
-		req.StopLoss *= ratio
-		req.StopLossLimit *= ratio
-		req.ActivationPrice *= ratio
-		req.TakeProfitVal *= ratio
-		req.TakeProfit *= ratio
-		req.TakeProfitLimit *= ratio
-		for i := range req.TakeProfits {
-			req.TakeProfits[i].Price *= ratio
-			req.TakeProfits[i].Val *= ratio
-			req.TakeProfits[i].Limit *= ratio
-		}
-	}
-	for _, req := range s.Exits {
-		if req != nil {
-			req.Limit *= ratio
-		}
-	}
-}
+// RescaleLevels multiplies the price levels the job holds by ratio (see strat.JobEngine.RescaleLevels).
+func (e Job) RescaleLevels(ratio float64) { e.Eng().RescaleLevels(ratio) }

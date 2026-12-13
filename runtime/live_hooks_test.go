@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"github.com/banbox/banbot/strat/engine"
 	"os"
 	"path/filepath"
 	"sync"
@@ -127,20 +128,19 @@ func TestExecutionPathFiresBatchJobsOncePerBarAfterDelayAndNotInWarmup(t *testin
 	var warmCalls, liveCalls atomic.Int32
 	var x *liveHooksFixture
 	x = newLiveHooksFixture(t, func(s *strat.TradeStrat) {
-		s.BatchInOut = true
 		s.OnBatchJobs = func(jobs []*strat.StratJob) {
 			if len(jobs) != 1 {
 				t.Error("batch must collect the bound job once", len(jobs))
 				return
 			}
-			if jobs[0].IsWarmUp {
+			if jobs[0].IsWarmUp() {
 				warmCalls.Add(1)
 				// Opening during warmup must stay without effect.
-				_ = jobs[0].Orders().Open(&strat.EnterReq{Tag: "warm", Amount: 1, StopLoss: 95})
+				_ = engine.Of(jobs[0]).SubmitEnter(&strat.EnterReq{Tag: "warm", Amount: 1, StopLoss: 95})
 				return
 			}
 			liveCalls.Add(1)
-			if err := jobs[0].Orders().Open(&strat.EnterReq{Tag: "batch", Amount: 1, StopLoss: 95}); err != nil {
+			if err := engine.Of(jobs[0]).SubmitEnter(&strat.EnterReq{Tag: "batch", Amount: 1, StopLoss: 95}); err != nil {
 				t.Error(err)
 			}
 		}
@@ -180,7 +180,6 @@ func TestExecutionPathFiresBatchJobsOncePerBarAfterDelayAndNotInWarmup(t *testin
 func TestExecutionPathBatchTimerIsStoppedOnClose(t *testing.T) {
 	var calls atomic.Int32
 	x := newLiveHooksFixture(t, func(s *strat.TradeStrat) {
-		s.BatchInOut = true
 		s.OnBatchJobs = func([]*strat.StratJob) { calls.Add(1) }
 	})
 	rt := x.f.rt
@@ -215,10 +214,9 @@ func TestExecutionPathWithoutBatchStrategiesArmsNoTimers(t *testing.T) {
 }
 
 func TestExecutionPathRunsStrategyShutdownHooksOnce(t *testing.T) {
-	var shut, exit atomic.Int32
+	var shut atomic.Int32
 	x := newLiveHooksFixture(t, func(s *strat.TradeStrat) {
 		s.OnShutDown = func(*strat.StratJob) { shut.Add(1) }
-		s.OnStratExit = func() { exit.Add(1) }
 	})
 	if shut.Load() != 0 {
 		t.Fatal("shutdown hook ran before close")
@@ -226,10 +224,8 @@ func TestExecutionPathRunsStrategyShutdownHooksOnce(t *testing.T) {
 	x.f.rt.Close()
 	x.f.rt.Close()
 	x.f.rt.Join()
-	// OnStratExit runs for strategies cached by the job loader, which this
-	// fixture bypasses; the per-job hook is what is bound here.
-	if shut.Load() != 1 || exit.Load() != 0 {
-		t.Fatalf("OnShutDown=%d OnStratExit=%d, want 1 and 0", shut.Load(), exit.Load())
+	if shut.Load() != 1 {
+		t.Fatalf("OnShutDown=%d, want 1", shut.Load())
 	}
 }
 

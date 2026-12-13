@@ -145,7 +145,7 @@ func TestInspectionJobSkipsFinBindingAtConstruction(t *testing.T) {
 	if !Of(job).Eng().FinUnbound() {
 		t.Fatal("an inspection job must start with no fundamentals views")
 	}
-	_ = job.Orders().Open(&strat.EnterReq{})
+	_ = Of(job).SubmitEnter(&strat.EnterReq{})
 	real := &strat.StratJob{}
 	if Of(real).Eng().Planning() {
 		t.Fatal("real jobs are not planning jobs")

@@ -49,7 +49,7 @@ func TestJournalRestartRoutesExitCallbackToOwningJob(t *testing.T) {
 	f := newHubTSFixture(t, nil)
 	var seen []string
 	build := func(tf string) *strat.StratJob {
-		j := &strat.StratJob{Strat: &strat.TradeStrat{Spec: strat.Spec{Name: "legacy"}}, Ins: endSymbol, TimeFrame: tf, Account: "default", CloseLong: true, CloseShort: true}
+		j := &strat.StratJob{Strat: &strat.TradeStrat{Spec: strat.Spec{Name: "legacy"}}, Ins: endSymbol, TimeFrame: tf, Account: "default"}
 		engine.Of(j).BindRuntimeState(f.rt.Strategies, f.rt.Core, f.rt.Clock)
 		engine.Of(j).BindRuntimeMarket(f.rt.Market.Prices, f.rt.Clock)
 		j.Strat.OnOrderChange = func(_ *strat.StratJob, od *ormo.InOutOrder, kind int) {
@@ -68,7 +68,7 @@ func TestJournalRestartRoutesExitCallbackToOwningJob(t *testing.T) {
 	}
 	var fastOrder *ormo.InOutOrder
 	for _, j := range []*strat.StratJob{fast, slow} {
-		if err := j.Orders().Open(&strat.EnterReq{Tag: j.TimeFrame, Amount: 1}); err != nil {
+		if err := engine.Of(j).SubmitEnter(&strat.EnterReq{Tag: j.TimeFrame, Amount: 1}); err != nil {
 			t.Fatal(err)
 		}
 		rows, _, err := f.manager.ProcessOrders(j)

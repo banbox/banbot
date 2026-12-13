@@ -2,6 +2,7 @@ package trader
 
 import (
 	"fmt"
+	"github.com/banbox/banbot/strat/engine"
 	"reflect"
 	"testing"
 	"time"
@@ -118,7 +119,7 @@ func TestStrategySizesInTheAccountBaseCurrency(t *testing.T) {
 			env.feed(scnBar{At: tc.open, C: tc.price}) // one earlier bar so the strategy has a price
 			req := tc.req
 			env.feedWith(scnBar{At: tc.fill, C: tc.price}, func(s *strat.StratJob) {
-				if err := s.Orders().Open(&req); err != nil {
+				if err := engine.Of(s).SubmitEnter(&req); err != nil {
 					t.Fatalf("OpenOrder: %v", err.Short())
 				}
 			})
@@ -163,7 +164,7 @@ func TestEveryRejectionReasonIsDeliveredAndCounted(t *testing.T) {
 		{name: "no_short", env: scnAShare, want: []string{"no_short"}, script: func(t *testing.T, env *scnEnv) {
 			env.feed(scnBar{At: "2024-03-04 10:00", C: 10})
 			env.feedWith(scnBar{At: "2024-03-04 13:00", C: 10}, func(s *strat.StratJob) {
-				if err := s.Orders().Open(&strat.EnterReq{Tag: "t", Short: true, Amount: 100}); err != nil {
+				if err := engine.Of(s).SubmitEnter(&strat.EnterReq{Tag: "t", Short: true, Amount: 100}); err != nil {
 					t.Fatalf("OpenOrder: %v", err.Short())
 				}
 			})
@@ -172,30 +173,30 @@ func TestEveryRejectionReasonIsDeliveredAndCounted(t *testing.T) {
 		{name: "below_lot", env: scnAShare, want: []string{"below_lot"}, script: func(t *testing.T, env *scnEnv) {
 			env.feed(scnBar{At: "2024-03-04 10:00", C: 10})
 			env.feedWith(scnBar{At: "2024-03-04 13:00", C: 10}, func(s *strat.StratJob) {
-				_ = s.Orders().Open(&strat.EnterReq{Tag: "t", LegalCost: 500})
+				_ = engine.Of(s).SubmitEnter(&strat.EnterReq{Tag: "t", LegalCost: 500})
 			})
 			env.feed(scnBar{At: "2024-03-04 14:00", C: 10})
 		}},
 		{name: "not_sellable (T+1)", env: scnAShare, want: []string{"not_sellable"}, script: func(t *testing.T, env *scnEnv) {
 			env.feedWith(scnBar{At: "2024-03-04 10:00", C: 10}, func(s *strat.StratJob) {
-				_ = s.Orders().Open(&strat.EnterReq{Tag: "t", Amount: 1000})
+				_ = engine.Of(s).SubmitEnter(&strat.EnterReq{Tag: "t", Amount: 1000})
 			})
 			env.feed(scnBar{At: "2024-03-04 13:00", C: 10})
 			env.feedWith(scnBar{At: "2024-03-04 14:00", C: 10}, func(s *strat.StratJob) {
-				_ = s.Orders().Close(&strat.ExitReq{Tag: "same_day"})
+				_ = engine.Of(s).SubmitExit(&strat.ExitReq{Tag: "same_day"})
 			})
 			env.feed(scnBar{At: "2024-03-05 10:00", C: 10}) // delivered with the next bar
 		}},
 		{name: "suspended", env: scnAShare, want: []string{"suspended"}, script: func(t *testing.T, env *scnEnv) {
 			env.feedWith(scnBar{At: "2024-03-04 10:00", C: 10}, func(s *strat.StratJob) {
-				_ = s.Orders().Open(&strat.EnterReq{Tag: "t", Amount: 1000})
+				_ = engine.Of(s).SubmitEnter(&strat.EnterReq{Tag: "t", Amount: 1000})
 			})
 			env.feed(scnBar{At: "2024-03-04 13:00", C: 10, Values: map[string]any{"status": "suspended"}})
 		}},
 		{name: "insufficient_funds", env: func(t *testing.T) *scnEnv { return scnAShareWithWallet(t, 500) }, want: []string{"insufficient_funds"},
 			script: func(t *testing.T, env *scnEnv) {
 				env.feedWith(scnBar{At: "2024-03-04 10:00", C: 10}, func(s *strat.StratJob) {
-					_ = s.Orders().Open(&strat.EnterReq{Tag: "t", LegalCost: 10_000})
+					_ = engine.Of(s).SubmitEnter(&strat.EnterReq{Tag: "t", LegalCost: 10_000})
 				})
 				env.feed(scnBar{At: "2024-03-04 13:00", C: 10})
 			}},
@@ -204,7 +205,7 @@ func TestEveryRejectionReasonIsDeliveredAndCounted(t *testing.T) {
 		}, want: []string{"fx_unavailable"}, script: func(t *testing.T, env *scnEnv) {
 			env.feed(scnBar{At: "2024-03-05 20:00", C: 150})
 			env.feedWith(scnBar{At: "2024-03-05 21:00", C: 150}, func(s *strat.StratJob) {
-				_ = s.Orders().Open(&strat.EnterReq{Tag: "t", LegalCost: 5_000})
+				_ = engine.Of(s).SubmitEnter(&strat.EnterReq{Tag: "t", LegalCost: 5_000})
 			})
 			env.feed(scnBar{At: "2024-03-05 22:00", C: 150})
 		}},
@@ -213,7 +214,7 @@ func TestEveryRejectionReasonIsDeliveredAndCounted(t *testing.T) {
 		}, want: []string{"value_unavailable"}, script: func(t *testing.T, env *scnEnv) {
 			env.feed(scnBar{At: "2024-03-05 20:00", C: 150})
 			env.feedWith(scnBar{At: "2024-03-05 21:00", C: 150}, func(s *strat.StratJob) {
-				_ = s.Orders().Open(&strat.EnterReq{Tag: "t", Amount: 10_000})
+				_ = engine.Of(s).SubmitEnter(&strat.EnterReq{Tag: "t", Amount: 10_000})
 			})
 			env.feed(scnBar{At: "2024-03-05 22:00", C: 150})
 		}},
@@ -277,7 +278,7 @@ func TestJobExposureFacts(t *testing.T) {
 	t.Run("A-share T+1", func(t *testing.T) {
 		env := scnAShare(t)
 		env.feedWith(scnBar{At: "2024-03-04 10:00", C: 10}, func(s *strat.StratJob) {
-			if err := s.Orders().Open(&strat.EnterReq{Tag: "buy", Amount: 1000}); err != nil {
+			if err := engine.Of(s).SubmitEnter(&strat.EnterReq{Tag: "buy", Amount: 1000}); err != nil {
 				t.Fatal(err.Short())
 			}
 		})
@@ -311,7 +312,7 @@ func TestJobExposureFacts(t *testing.T) {
 	t.Run("USD stock in a CNY account", func(t *testing.T) {
 		env := scnCNYAccountUSStock(t)
 		env.feedWith(scnBar{At: "2024-06-03 10:00", C: 100}, func(s *strat.StratJob) {
-			if err := s.Orders().Open(&strat.EnterReq{Tag: "buy", LegalCost: 7_000}); err != nil {
+			if err := engine.Of(s).SubmitEnter(&strat.EnterReq{Tag: "buy", LegalCost: 7_000}); err != nil {
 				t.Fatal(err.Short())
 			}
 		})

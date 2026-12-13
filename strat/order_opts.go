@@ -353,26 +353,39 @@ func buildExit(opts []Opt) (*ExitReq, error) {
 //
 //	job.Enter(strat.Long, strat.Tag("ma_up"), strat.Cost(1.5), strat.StopLoss(price))
 //
-// It is the option form of OpenOrder: the options become one EnterReq, so validation and queuing are identical.
-// Conflicting or misplaced options are returned as a parameter error before anything is queued.
+// The options become one EnterReq (the request value the engine queues, validates and journals), so Enter is
+// the only way a strategy submits an entry. Conflicting or misplaced options are returned as a parameter error before anything is queued.
 func (s *StratJob) Enter(side Side, opts ...Opt) *errs.Error {
 	req, err := buildEnter(side, opts)
 	if err != nil {
 		return errs.NewMsgNoStack(errs.CodeParamInvalid, "%s", err.Error())
 	}
-	return s.Orders().Open(req)
+	return s.submitEnter(req)
+}
+
+// ResolveEnter builds the entry request that Enter would queue, without queuing it (for tests and tooling).
+func ResolveEnter(side Side, opts ...Opt) (*EnterReq, error) { return buildEnter(side, opts) }
+
+// ResolveExit builds the exit request that Exit would queue, without queuing it (for tests and tooling).
+func ResolveExit(opts ...Opt) (*ExitReq, error) { return buildExit(opts) }
+
+// buildExitReq is buildExit with the parameter error typed for the callers that return *errs.Error.
+func buildExitReq(opts []Opt) (*ExitReq, *errs.Error) {
+	req, err := buildExit(opts)
+	if err != nil {
+		return nil, errs.NewMsgNoStack(errs.CodeParamInvalid, "%s", err.Error())
+	}
+	return req, nil
 }
 
 // Exit closes orders of the job. Without options it exits every order of both directions; options narrow it:
 //
 //	job.Exit(strat.OnSide(strat.Long), strat.Tag("ma_dn"))
 //	job.Exit(strat.EnterTag("breakout"), strat.Rate(0.5))
-//
-// It is the option form of CloseOrders.
 func (s *StratJob) Exit(opts ...Opt) *errs.Error {
-	req, err := buildExit(opts)
+	req, err := buildExitReq(opts)
 	if err != nil {
-		return errs.NewMsgNoStack(errs.CodeParamInvalid, "%s", err.Error())
+		return err
 	}
-	return s.Orders().Close(req)
+	return s.submitExit(req)
 }

@@ -11,6 +11,7 @@ import (
 	"github.com/banbox/banbot/opt/report"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/stats"
+	"github.com/banbox/banbot/strat/engine"
 	"go.uber.org/zap"
 )
 
@@ -256,7 +257,7 @@ func (r *BTResult) logPlot(wallets *acct.VenueBalances, timeMS int64, odNum int,
 	jobMap := r.strategyJobs(wallets.Account)
 	for _, jobs := range jobMap {
 		for _, j := range jobs {
-			if j.CheckMS+j.Env.TFMSecs >= timeMS {
+			if engine.Of(j).CheckMS()+j.Env.TFMSecs >= timeMS {
 				jobNum += 1
 			}
 		}

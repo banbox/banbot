@@ -284,16 +284,12 @@ func newRiskSizingTestJob(t *testing.T, market string, cfg *config.Config, equit
 		},
 	}, cfg, nil, coreState, clock)
 	job := jobWith(&strat.StratJob{
-		Strat:         stgy,
-		Env:           env,
-		DataHub:       strat.NewDataHub(),
-		Ins:           exs,
-		TimeFrame:     "1h",
-		Account:       "default",
-		CloseLong:     true,
-		CloseShort:    true,
-		ExgStopLoss:   true,
-		ExgTakeProfit: true,
+		Strat:     stgy,
+		Env:       env,
+		DataHub:   strat.NewDataHub(),
+		Ins:       exs,
+		TimeFrame: "1h",
+		Account:   "default",
 	}, strat.Runtime{Symbols: symbols})
 	Of(job).BindRuntimeState(state, coreState, clock)
 	Of(job).BindRuntimeMarket(prices, clock)
@@ -311,7 +307,7 @@ func TestOpenOrderRiskRateSizingAndSafetyGates(t *testing.T) {
 
 	// 1) Long ATR StopLossVal: equity=10000, risk=1% ($100), price=2000, SL distance=80 (4%) => LegalCost=2500, SL=1920.
 	reqLong := &strat.EnterReq{Tag: "long_atr", RiskRate: 0.01, StopLossVal: 80}
-	if err := job.Orders().Open(reqLong); err != nil {
+	if err := Of(job).SubmitEnter(reqLong); err != nil {
 		t.Fatalf("OpenOrder long_atr failed: %v", err)
 	}
 	if math.Abs(reqLong.LegalCost-2500) > 1e-9 || math.Abs(reqLong.StopLoss-1920) > 1e-9 {
@@ -321,7 +317,7 @@ func TestOpenOrderRiskRateSizingAndSafetyGates(t *testing.T) {
 	// 2) Compounding: equity grows to 15000 => LegalCost scales to 3750.
 	metrics.Equity = 15000
 	reqCompound := &strat.EnterReq{Tag: "long_compound", RiskRate: 0.01, StopLossVal: 80}
-	if err := job.Orders().Open(reqCompound); err != nil {
+	if err := Of(job).SubmitEnter(reqCompound); err != nil {
 		t.Fatalf("OpenOrder long_compound failed: %v", err)
 	}
 	if math.Abs(reqCompound.LegalCost-3750) > 1e-9 {
@@ -331,7 +327,7 @@ func TestOpenOrderRiskRateSizingAndSafetyGates(t *testing.T) {
 
 	// 3) Short with StopLossVal=100 (5% of 2000), risk=1% ($100) => LegalCost=2000, SL=2100.
 	reqShort := &strat.EnterReq{Tag: "short_atr", Short: true, RiskRate: 0.01, StopLossVal: 100}
-	if err := job.Orders().Open(reqShort); err != nil {
+	if err := Of(job).SubmitEnter(reqShort); err != nil {
 		t.Fatalf("OpenOrder short_atr failed: %v", err)
 	}
 	if math.Abs(reqShort.LegalCost-2000) > 1e-9 || math.Abs(reqShort.StopLoss-2100) > 1e-9 {
@@ -340,7 +336,7 @@ func TestOpenOrderRiskRateSizingAndSafetyGates(t *testing.T) {
 
 	// 4) Limit entry + explicit StopLoss price: Limit=1950 (<2000), StopLoss=1872 (4% of 1950) => LegalCost=2500.
 	reqLimit := &strat.EnterReq{Tag: "limit_sl", Limit: 1950, StopLoss: 1872, RiskRate: 0.01}
-	if err := job.Orders().Open(reqLimit); err != nil {
+	if err := Of(job).SubmitEnter(reqLimit); err != nil {
 		t.Fatalf("OpenOrder limit_sl failed: %v", err)
 	}
 	if math.Abs(reqLimit.LegalCost-2500) > 1e-9 || math.Abs(reqLimit.StopLoss-1872) > 1e-9 {
@@ -350,7 +346,7 @@ func TestOpenOrderRiskRateSizingAndSafetyGates(t *testing.T) {
 	// 5) Strategy default StopLoss (2%) + RiskRate (1%) => LegalCost = 100 / 0.02 = 5000.
 	job.Strat.StopLoss = 0.02
 	reqStratSL := &strat.EnterReq{Tag: "strat_sl", RiskRate: 0.01}
-	if err := job.Orders().Open(reqStratSL); err != nil {
+	if err := Of(job).SubmitEnter(reqStratSL); err != nil {
 		t.Fatalf("OpenOrder strat_sl failed: %v", err)
 	}
 	if math.Abs(reqStratSL.LegalCost-5000) > 1e-9 {
@@ -360,7 +356,7 @@ func TestOpenOrderRiskRateSizingAndSafetyGates(t *testing.T) {
 
 	// 6) Explicit Amount overrides RiskRate.
 	reqAmt := &strat.EnterReq{Tag: "explicit_amt", Amount: 0.75, RiskRate: 0.01, StopLossVal: 80}
-	if err := job.Orders().Open(reqAmt); err != nil {
+	if err := Of(job).SubmitEnter(reqAmt); err != nil {
 		t.Fatalf("OpenOrder explicit_amt failed: %v", err)
 	}
 	if reqAmt.Amount != 0.75 || reqAmt.LegalCost != 0 {
@@ -369,7 +365,7 @@ func TestOpenOrderRiskRateSizingAndSafetyGates(t *testing.T) {
 
 	// 7) RiskRate without any stop-loss falls back to StakeAmount * CostRate (100 * 1 = 100).
 	reqNoSL := &strat.EnterReq{Tag: "no_sl_fallback", RiskRate: 0.01}
-	if err := job.Orders().Open(reqNoSL); err != nil {
+	if err := Of(job).SubmitEnter(reqNoSL); err != nil {
 		t.Fatalf("OpenOrder no_sl_fallback failed: %v", err)
 	}
 	if math.Abs(reqNoSL.LegalCost-100) > 1e-9 {
@@ -378,7 +374,7 @@ func TestOpenOrderRiskRateSizingAndSafetyGates(t *testing.T) {
 
 	// 8) Max leverage cap: StopLossVal=1 (0.05%) => raw LegalCost=200,000, capped at equity * leverage = 50,000 (or req.Leverage=3 => 30,000).
 	reqLvgCap := &strat.EnterReq{Tag: "lvg_cap", Leverage: 3, RiskRate: 0.01, StopLossVal: 1}
-	if err := job.Orders().Open(reqLvgCap); err != nil {
+	if err := Of(job).SubmitEnter(reqLvgCap); err != nil {
 		t.Fatalf("OpenOrder lvg_cap failed: %v", err)
 	}
 	if math.Abs(reqLvgCap.LegalCost-30000) > 1e-9 {
@@ -388,7 +384,7 @@ func TestOpenOrderRiskRateSizingAndSafetyGates(t *testing.T) {
 	// Spot leverage cap is 1x equity (10000).
 	spotJob, _ := newRiskSizingTestJob(t, banexg.MarketSpot, baseCfg, 10000, 2000, 1000)
 	reqSpotCap := &strat.EnterReq{Tag: "spot_cap", RiskRate: 0.01, StopLossVal: 1}
-	if err := spotJob.Orders().Open(reqSpotCap); err != nil {
+	if err := Of(spotJob).SubmitEnter(reqSpotCap); err != nil {
 		t.Fatalf("OpenOrder spot_cap failed: %v", err)
 	}
 	if math.Abs(reqSpotCap.LegalCost-10000) > 1e-9 {
@@ -405,7 +401,7 @@ func TestOpenOrderRiskRateSizingAndSafetyGates(t *testing.T) {
 	}
 	maxStakeJob, _ := newRiskSizingTestJob(t, banexg.MarketLinear, cappedCfg, 10000, 2000, 1000)
 	reqMaxStake := &strat.EnterReq{Tag: "max_stake_cap", RiskRate: 0.01, StopLossVal: 80}
-	if err := maxStakeJob.Orders().Open(reqMaxStake); err != nil {
+	if err := Of(maxStakeJob).SubmitEnter(reqMaxStake); err != nil {
 		t.Fatalf("OpenOrder max_stake_cap failed: %v", err)
 	}
 	if math.Abs(reqMaxStake.LegalCost-1800) > 1e-9 {
@@ -415,7 +411,7 @@ func TestOpenOrderRiskRateSizingAndSafetyGates(t *testing.T) {
 	// 10) open_vol_rate cap: avgVol=0.4 ETH, openVolRate=1.0, price=2000 => max notional=800.
 	lowVolJob, _ := newRiskSizingTestJob(t, banexg.MarketLinear, baseCfg, 10000, 2000, 0.4)
 	reqVolCap := &strat.EnterReq{Tag: "vol_cap", RiskRate: 0.01, StopLossVal: 80}
-	if err := lowVolJob.Orders().Open(reqVolCap); err != nil {
+	if err := Of(lowVolJob).SubmitEnter(reqVolCap); err != nil {
 		t.Fatalf("OpenOrder vol_cap failed: %v", err)
 	}
 	if math.Abs(reqVolCap.LegalCost-800) > 1e-9 {
@@ -432,7 +428,7 @@ func TestOpenOrderRiskRateSizingAndSafetyGates(t *testing.T) {
 		}
 		return strat.EntryVerdict{}
 	}})
-	if err := tinyJob.Orders().Open(&strat.EnterReq{Tag: "too_small", RiskRate: 0.001, StopLossVal: 200}); err != nil {
+	if err := Of(tinyJob).SubmitEnter(&strat.EnterReq{Tag: "too_small", RiskRate: 0.001, StopLossVal: 200}); err != nil {
 		t.Fatalf("a typed refusal is not an error: %v", err.Short())
 	}
 	if Of(tinyJob).PendingEntryCount() != 0 || jobStateOf(tinyJob).RejectCounts()["below_min_notional"] != 1 {
@@ -441,11 +437,11 @@ func TestOpenOrderRiskRateSizingAndSafetyGates(t *testing.T) {
 
 	// 12) Invalid RiskRate and invalid stop-loss direction rejected.
 	for _, badRate := range []float64{-0.01, 1.01, math.NaN(), math.Inf(1)} {
-		if err := job.Orders().Open(&strat.EnterReq{Tag: "bad_rate", RiskRate: badRate, StopLossVal: 80}); err == nil {
+		if err := Of(job).SubmitEnter(&strat.EnterReq{Tag: "bad_rate", RiskRate: badRate, StopLossVal: 80}); err == nil {
 			t.Fatalf("expected error for invalid RiskRate=%v", badRate)
 		}
 	}
-	if err := job.Orders().Open(&strat.EnterReq{Tag: "bad_sl_dir", RiskRate: 0.01, StopLoss: 2100}); err == nil {
+	if err := Of(job).SubmitEnter(&strat.EnterReq{Tag: "bad_sl_dir", RiskRate: 0.01, StopLoss: 2100}); err == nil {
 		t.Fatal("expected error for long StopLoss above entry price")
 	}
 }

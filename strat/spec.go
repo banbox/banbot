@@ -21,13 +21,6 @@ const (
 	WsTrade WsKind = core.WsSubTrade
 )
 
-// WsSub is one websocket subscription of a strategy. Pairs names the instruments, an empty list is the job's own
-// instrument; `_cur_` also means the job's own instrument.
-type WsSub struct {
-	Kind  WsKind   `json:"kind"`
-	Pairs []string `json:"pairs,omitempty"`
-}
-
 // Refine selects the order matching timeframe of a strategy: a fixed timeframe (RefineTo), a number of equal
 // parts of the run timeframe (RefineSplit) or a range of parts (RefineRange). The zero value means no refinement.
 // A run_policy `refine_tf` in the config takes priority over it.
@@ -65,22 +58,13 @@ func (r Refine) Selector() any {
 
 // Clone returns a copy that shares no slice with the original.
 func (s Spec) Clone() Spec {
-	s.WsSubs = slices.Clone(s.WsSubs)
-	for i := range s.WsSubs {
-		s.WsSubs[i].Pairs = slices.Clone(s.WsSubs[i].Pairs)
-	}
 	s.RunTimeFrames = slices.Clone(s.RunTimeFrames)
 	s.Outputs = slices.Clone(s.Outputs)
 	return s
 }
 
-// Validate checks the declarative fields that need no runtime: websocket kinds and the refine selector.
+// Validate checks the declarative fields that need no runtime: the refine selector.
 func (s Spec) Validate() error {
-	for _, sub := range s.WsSubs {
-		if _, ok := core.WsSubMap[sub.Kind]; !ok {
-			return fmt.Errorf("%s: WsSubs kind %q is invalid", s.Name, sub.Kind)
-		}
-	}
 	if s.RefineTF.Max > 0 && s.RefineTF.Max < s.RefineTF.Min {
 		return fmt.Errorf("%s: RefineTF range %d-%d is empty", s.Name, s.RefineTF.Min, s.RefineTF.Max)
 	}

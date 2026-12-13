@@ -51,13 +51,14 @@ func (s *StratJob) executionState() *ExecState {
 	return state
 }
 
-func (s *StratJob) isWarmUp() bool {
+// IsWarmUp reports whether the job is replaying warm-up bars: callbacks still run, but order requests are dropped.
+func (s *StratJob) IsWarmUp() bool {
 	if s == nil {
 		return false
 	}
 	state := s.executionState()
 	state.Mu.Lock()
-	warmup := s.IsWarmUp
+	warmup := s.warmUp
 	state.Mu.Unlock()
 	return warmup
 }
@@ -68,7 +69,7 @@ func (s *StratJob) enqueueEntry(req *EnterReq) bool {
 	}
 	state := s.executionState()
 	state.Mu.Lock()
-	if s.IsWarmUp {
+	if s.warmUp {
 		state.Mu.Unlock()
 		return false
 	}
@@ -77,8 +78,8 @@ func (s *StratJob) enqueueEntry(req *EnterReq) bool {
 		req = req.Clone()
 		req.CommandID = fmt.Sprintf("%s/entry/%d", state.CallbackEvent, state.CallbackOrdinal)
 	}
-	s.Entrys = append(s.Entrys, req)
-	s.OrderNum++
+	s.entrys = append(s.entrys, req)
+	s.orderNum++
 	state.Mu.Unlock()
 	return true
 }
@@ -89,7 +90,7 @@ func (s *StratJob) enqueueExit(req *ExitReq) bool {
 	}
 	state := s.executionState()
 	state.Mu.Lock()
-	if s.IsWarmUp {
+	if s.warmUp {
 		state.Mu.Unlock()
 		return false
 	}
@@ -98,7 +99,7 @@ func (s *StratJob) enqueueExit(req *ExitReq) bool {
 		req = req.Clone()
 		req.CommandID = fmt.Sprintf("%s/exit/%d", state.CallbackEvent, state.CallbackOrdinal)
 	}
-	s.Exits = append(s.Exits, req)
+	s.exits = append(s.exits, req)
 	state.Mu.Unlock()
 	return true
 }

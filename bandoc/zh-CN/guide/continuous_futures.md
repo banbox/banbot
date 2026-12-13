@@ -85,7 +85,7 @@ markets:
 | `job.Facts().RollPolicy()` | 策略的移仓策略：`auto` / `manual` / `close_only` |
 | `job.Facts().ContractSymbols()` | 任务持有订单的合约代码，当前生效的排在最前 |
 | `job.Orders().On(symbol)` | 任务在某个合约上的未平订单 |
-| `od.SignalSid()` / `od.SignalSymbol()` | 订单的信号来源，即连续合约；`od.Symbol` 是真实合约。任务按信号来源拥有订单，`Orders().Close` 与 `ExitReq.SignalSid` 按它过滤 |
+| `od.SignalSid()` / `od.SignalSymbol()` | 订单的信号来源，即连续合约；`od.Symbol` 是真实合约。任务按信号来源拥有订单，`Exit` 按它过滤 |
 | `EvtContractRoll` | `TradeStrat.OnEvent` 在跨越换月点的那根 K 线之前收到；`evt.Corp`（`*orm.AdjEvent`，`Kind` 为 `orm.AdjEventRoll`）中 `PrevSubIns` / `SubIns` 是旧、新合约，`PriceRatio` 是新合约价 ÷ 旧合约价 |
 
 ## 完整示例
@@ -130,7 +130,7 @@ func Demo(pol *config.RunPolicyConfig) *strat.TradeStrat {
         Handlers: strat.Handlers{
             OnBar: func(job *strat.StratJob) {
                 // 指标与信号基于连续合约（拼接、已复权）的 K 线
-                if job.Env.Close.Get(0) > ta.SMA(job.Env.Close, 20).Get(0) && len(job.LongOrders) == 0 {
+                if job.Env.Close.Get(0) > ta.SMA(job.Env.Close, 20).Get(0) && job.Orders().Count(strat.Long) == 0 {
                     job.Enter(strat.Long, strat.Tag("ma_up"), strat.Notional(20000))
                 }
             },
@@ -156,7 +156,7 @@ OnBar: func(job *strat.StratJob) {
     if m == nil {
         return
     }
-    for _, od := range job.LongOrders {
+    for _, od := range job.Orders().List(strat.Long) {
         if od.Symbol != m.Symbol { // 持仓仍在旧合约上
             job.Exit(strat.Tag("my_roll"))
             return

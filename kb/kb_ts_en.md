@@ -39,10 +39,10 @@ Command `banbot <cmd> --config x.yml` (`--config` is repeatable; `--config-data`
 
 ### 1.3 Numeric and Unit Conventions
 - Prices/amounts are `float64`; not ready = `NaN`;
-- Ratio fields: `TradeStrat.StopLoss`, `EnterReq.RiskRate/StopLossRate/TakeProfitRate`, `TakeProfitTarget.Rate/ExitRate`, `ExitRate`, `CallbackPct` (percentage, [0.05,50]); `0.05` = 5% (`RiskRate: 0.01` = 1% account equity risk), leverage not applied.
-- Distance fields: `StopLossVal`/`TakeProfitVal` are **price distances** (absolute values, not multiples), e.g. `atr*2`; `StopLoss`/`TakeProfit`/`ActivationPrice` are **prices**.
+- Ratio fields: `Spec.StopLoss/TakeProfit`, the options `Risk/StopLossRate/TakeProfitRate/Rate`, `TakeProfitTarget.Rate/ExitRate`, the `Trail` callback (percentage, [0.05,50]); `0.05` = 5% (`Risk(0.01)` = 1% account equity risk), leverage not applied.
+- Distance fields: the options `StopLossDist`/`TakeProfitDist` are **price distances** (absolute values, not multiples), e.g. `atr*2`; `StopLoss`/`TakeProfit` and the `Trail` activation are **prices**.
 - `InOutOrder.ProfitRate` **excludes leverage** (PnL / entry notional value); `Profit` is the quote-currency amount after fees.
-- `core.AmtDust=1e-8`. There is no global minimum order amount: the minimum order comes from the instrument rule set (`s.Facts().Rules().Lot/MinQty/MinNotional`, §3.5). `LegalCost` is an amount in the account base currency (`base_currency`), `Amount` is the quantity of the asset.
+- `core.AmtDust=1e-8`. There is no global minimum order amount: the minimum order comes from the instrument rule set (`s.Facts().Rules().Lot/MinQty/MinNotional`, §3.5). `Notional` is an amount in the account base currency (`base_currency`), `Amount` is the quantity of the asset.
 
 ### 1.4 banexg Common Types
 - `banexg.Kline`: `Time int64`(ms) `Open High Low Close Volume Quote BuyVolume float64` `TradeNum int64` (same as `ta.Kline`); `PairTFKline` = Kline + `Symbol TimeFrame`
@@ -54,7 +54,7 @@ Command `banbot <cmd> --config x.yml` (`--config` is repeatable; `--config-data`
 Constants: side `OdSideBuy="buy" OdSideSell="sell"`; order types `OdTypeMarket OdTypeLimit OdTypeStopMarket OdTypeStopLimit OdTypeTakeProfitMarket OdTypeTakeProfitLimit OdTypeTrailingStopMarket` (the post-only type is banbot's `core.OdTypeLimitMaker="limit_maker"`); statuses `OdStatusOpen/PartFilled/Filled/Canceled/Canceling/Rejected/Expired` (strings); position side `PosSideLong/Short/Both`; margin `MarginCross/MarginIsolated`; position mode `PosModeHedge/PosModeOneWay`; TimeInForce `GTC IOC FOK GTX GTD PO`.
 
 ### 1.5 core Constants
-- `core.OdDirt*`: `OdDirtShort=-1 OdDirtBoth=0 OdDirtLong=1`. **The zero value is Both** (`ExitReq{}` closes all directions by default).
+- `core.OdDirt*`: `OdDirtShort=-1 OdDirtBoth=0 OdDirtLong=1`. **The zero value is Both** (`Exit()` without `OnSide` closes all directions by default).
 - `core.OrderType*`: `OrderTypeEmpty=0` (market price), `OrderTypeMarket/Limit/LimitMaker`; `core.IsLimitOrder(t)`.
 - `core.RunEnvProd="prod" RunEnvTest="test" RunEnvDryRun="dry_run"`.
 - Distributions `core.VTypeUniform/VTypeNorm`; `PNorm(min,max)` (mean is the default initial value), `PNormF(min,max,mean,rate)`, `PUniform(min,max)`.
@@ -94,7 +94,7 @@ Layering: data-dir `config.yml` + `config.local.yml`, then overlaid by `--config
 - `min_tf_score`: overrides `TradeStrat.MinTfScore`; `0` keeps every pair of a fixed universe regardless of its K-line quality score
 - `stake_rate`: order multiplier (>0 overrides `TradeStrat.StakeRate`)
 - `stop_loss`: strategy default stop-loss ratio: `0.05` or `"5%"` (overrides `TradeStrat.StopLoss`); integer form (e.g. `5`) errors, 0 is ignored, negative errors
-- `dirt`: `any/long/short`
+- `side`: `any/long/short`
 - `params`: scalar hyperparameters `{name: float}`, read via `pol.Def/DefInt`
 - `pair_params`: `{pair: {name: value}}` per-symbol hyperparameters; when present, the factory is **called again** for that symbol, so closure variables are independent per symbol
 - `strat_perf`: automatic strategy-symbol performance down-weighting: `enable min_od_num max_od_num min_job_num mid_weight bad_weight`
@@ -322,89 +322,82 @@ One strategy is shared by the jobs of all its symbols. All callbacks of one job 
 
 - `Name` (string): written by the framework
 - `Version` (int): written to the order's `StgVer`
-- `WarmupNum` (int): number of warmup bars; during warmup `IsWarmUp=true`, and order/exit enqueues are ignored
+- `WarmupNum` (int): number of warmup bars; during warmup `IsWarmUp()` is true, and order/exit enqueues are ignored
 - `OdBarMax` (int): max bars simulated backward in backtest when searching for unfinished positions; priority `run_policy.order_bar_max` > this field > global `order_bar_max`(500)
 - `MinTfScore` (float64): timeframe quality threshold, 0 means 0.75 (the comment saying 0.8 is outdated)
 - `DrawDownExit` (bool): default false; true enables "profit drawdown exit" for fully-entered orders (§4.2)
 - `HedgeOff` (bool): disable contract hedge (two-way) positions (one-way mode)
-- `BatchInOut`/`BatchInfo` (bool): whether jobs enter the batch pool after OnData of the main/auxiliary timeframe (requires `OnBatchJobs`/`OnBatchInfos`)
 - `StakeRate` (float64): order multiplier (multiplied onto stake); overridden by `run_policy.stake_rate>0`
-- `StopLoss` (float64): default stop-loss ratio (without leverage); overridden by `run_policy.stop_loss`
+- `StopLoss` (float64): default stop-loss ratio of the entry price (without leverage); overridden by `run_policy.stop_loss`; a per-order `StopLoss/StopLossDist` option wins
+- `TakeProfit` (float64): default take-profit ratio of the entry price; per-order `TakeProfit/TakeProfitDist` options win, a `TakeProfitLadder` ignores it
+- `LocalStopLoss`/`LocalTakeProfit` (bool): monitor the stop-loss/take-profit locally by price instead of resting an exchange conditional order (backtest and live; `Trail` follows `LocalStopLoss`)
 - `StopEnterBars` (int): cancel a limit entry order not filled within this many bars (0 = disabled)
 - `OrderOnRotation` (string): for the old job when a symbol is rotated out: `close` close positions / `hold` keep holding without opening new orders / `open` allow both opening and holding
-- `EachMaxLong`/`EachMaxShort` (int): max same-direction orders per symbol; 0 unlimited, -1 forbids that direction
+- `EachMaxLong`/`EachMaxShort` (int): max same-direction orders per symbol (the only per-pair open-count limits); 0 unlimited, -1 forbids that direction
 - `TimeFrames` (string): legacy form: comma-separated timeframes
 - `RunTimeFrames` ([]Timeframe): allowed timeframes (if empty use `run_policy.run_timeframes`, then `TimeFrames`, then root config)
 - `RefineTF` (`strat.Refine`): strategy-level default sub-bar matching timeframe, built with `strat.RefineTo("5m")` (fixed timeframe), `strat.RefineSplit(12)` (equal parts of the run timeframe) or `strat.RefineRange(3, 6)` (range of parts); takes effect when YAML `run_policy[].refine_tf` is unset, which overrides it when set
-- `WsSubs` ([]`strat.WsSub{Kind, Pairs}`): live websocket push subscriptions; `Kind` is `strat.WsTrade/WsDepth/WsKline`, empty `Pairs` means the current symbol (`_cur_` is the same); pushes arrive in `OnData` as `DataRoleTrades/DataRoleDepth/DataRoleLive`
 - `Outputs` ([]string): strategy output text
 
 #### Handlers
 - `OnStartUp` (`func(*StratJob)`): called once when each job is created; initialize `s.More` here
-- `OnDataSubs` (`func(*StratJob) []*DataSub`): declare extra subscriptions (auxiliary timeframes, other symbols, custom series)
+- `OnDataSubs` (`func(*StratJob) []*DataSub`): **the single subscription mechanism**: auxiliary timeframes/other symbols `s.Feeds().Ref(symbol, tf, warmup...)`, custom/derived series, and websocket push streams `s.Feeds().Ws(strat.WsTrade|strat.WsDepth|strat.WsKline, pair)` (pair `""` or `_cur_` = the job's own instrument; push streams need `OnData`)
 - `OnSymbols` (`func([]string) []string`): rewrite the symbol list
 - `OnData` (`FnOnData`): **the single data entry** `func(s *StratJob, ev *DataEvent)`: main/auxiliary K-lines, custom and derived series, pushed trades, order books and live K-lines all arrive here (`ev.Role` tells them apart); used with `RouteData`. The event belongs to the job and is reused: valid only during the callback
 - `OnBar` (`func(*StratJob)`): sugar for the closed main-timeframe K-line; when set, main events go to `OnBar` and all other events still go to `OnData` (both may be set)
-- `OnPairInfos` (`func(*StratJob) []*PairSub`): declare K-line subscriptions of other symbols/timeframes (`OnDataSubs` can do the same)
-- `OnCheckExit` (`func(*StratJob,*ormo.InOutOrder) *ExitReq`): called on every main bar (non-warmup) for each fully-entered order with `CanClose()`; a non-nil return closes it, and the framework forcibly sets the returned `OrderID` = that order and `Dirt` = that order's direction
+- `OnCheckExit` (`func(*StratJob,*ormo.InOutOrder) []strat.Opt`): called on every main bar (non-warmup) for each fully-entered order with `CanClose()`; nil keeps the order, otherwise return `Exit` options (e.g. `[]strat.Opt{strat.Tag("timeout"), strat.Rate(0.5)}`) and the framework forcibly sets `OrderID` and side to that order
 - `GetDrawDownExitRate` (`func(*StratJob,*ormo.InOutOrder,maxChg float64) float64`): drawdown ratio r; `>0` is used, `0` means not set, `<0`/callback unset uses the default table
 - `OnOrderChange` (`func(*StratJob,*ormo.InOutOrder,chgType int)`): §3.7
 - `OnEvent` (`func(*StratJob, *Event)`): trading-day/session/corporate-action/contract-roll/suspension/rejection events, §3.7
-- `OnBatchJobs` (`func([]*StratJob)`): all main-timeframe jobs at the same timestamp (requires `BatchInOut`; ordered in deterministic backtests by neutral `strat.BarPriority(barMS, symbol, bt_bar_order_seed)` hash priority rather than alphabetical order)
-- `OnBatchInfos` (`func(tf string, jobs map[int32]*JobEnv)`): all auxiliary jobs at the same timestamp (requires `BatchInfo`); keyed by sid, `JobEnv{Job, Env, Sid, Symbol, Data}`
+- `OnBatchJobs` (`func([]*StratJob)`): all main-timeframe jobs at the same timestamp (setting it enables main-timeframe batch mode, which holds each job's own entries/exits until the callback ran; ordered in deterministic backtests by neutral `strat.BarPriority(barMS, symbol, bt_bar_order_seed)` hash priority rather than alphabetical order)
+- `OnBatchInfos` (`func(tf string, jobs map[int32]*JobEnv)`): all auxiliary jobs at the same timestamp (setting it enables auxiliary batch processing); keyed by sid, `JobEnv{Job, Env, Sid, Symbol, Data}`
 - `PickTimeFrame` (`func(symbol string, tfScores []*core.TfScore) string`): choose a timeframe for a symbol (default: the first with Score≥MinTfScore)
 - `OnPostApi` (`func(*core.ApiClient, map[string]interface{}, jobs) error`): PostAPI callback
-- `OnShutDown` (`func(*StratJob)`): called when a job is removed; `OnStratExit` (`func()`): called once when the strategy exits
+- `OnShutDown` (`func(*StratJob)`): the single stop hook, called once per job when it stops (pair rotated out or the runtime closes); counterpart of `OnStartUp`
 
 Registration: `strat.RegisterStrategy(name, fn)`, `strat.AddStratGroup(group, map[string]FuncMakeStrat)`, `strat.GetStrategyFactory(name)`.
 
 ### 3.2 Callback Lifecycle (sequence)
 1. Factory `fn(pol)` (called again per symbol when `pair_params` exist).
 2. For each (timeframe, symbol), create a `StratJob` → `OnStartUp(job)` → `OnDataSubs(job)` (recomputed when the symbol list changes).
-3. For each data event (in time order): `job.SetData(evt)` updates `DataFields` (Series appended automatically) and sets `IsWarmUp` → `OnData(job, DataEvent{Role, Symbol, DataFields})`: `DataRoleMain` main bar, `DataRoleInfo` auxiliary bar, `DataRoleCustom` custom series. After a main bar, if `BatchInOut` the job enters the batch pool; likewise for auxiliary bars with `BatchInfo`.
+3. For each data event (in time order): `job.SetData(evt)` updates `DataFields` (Series appended automatically) and sets the warm-up flag → `OnData(job, DataEvent{Role, Symbol, DataFields})`: `DataRoleMain` main bar, `DataRoleInfo` auxiliary bar, `DataRoleCustom` custom series. After a main bar, if `OnBatchJobs` is set the job enters the batch pool; likewise for auxiliary bars with `OnBatchInfos`.
 4. At the end of a main-bar event (non-warmup): `OnCheckExit` and drawdown exits → process the request queue (backtest matching / live submission).
 5. Batch: jobs at the same timestamp are collected and then `OnBatchJobs`/`OnBatchInfos` are called together (live has a `DelayBatchMS`=3000ms wait window), then requests are processed.
 6. `OnOrderChange(job, od, chg)`: triggered on order creation/entry/exit/real-order changes.
 7. Live websocket pushes (`DataRoleTrades/Depth/Live`) are independent of bar driving and also enter `OnData`.
-8. Stop: `OnShutDown(job)` (job removed), `OnStratExit()` (strategy exit).
+8. Stop: `OnShutDown(job)` once per job when it stops.
 
 - A request is valid only **within the event that triggered it**: it is processed at the end of this event after being enqueued; unprocessed ones are discarded at the next `InitBar` (live WARN `ignore unhandle Entry/Exit`).
 - Warmup: OnData is still called, but order/exit enqueues are ignored and return nil.
-- `Orders().Open` may be called multiple times in the same bar producing multiple requests; deduplicate yourself (`len(s.Entrys)`, `s.Orders().Count(0)`; `s.OrderNum` includes enqueued requests).
+- `Enter` may be called multiple times in the same bar producing multiple requests; deduplicate yourself (`s.Orders().Count(strat.Both)` counts existing orders only, not requests queued earlier in the same callback).
 
 ### 3.3 StratJob (runtime context for each (strategy, timeframe, symbol))
 - `Strat *TradeStrat`: owning strategy
 - `Env *ta.BarEnv`: main-timeframe bar environment (`Env.Close/High/Low/Open/Volume/Quote/BuyVolume/TradeNum`, `Env.TimeStop` = end of this bar)
 - `DataHub *DataHub`: multi-subscription data view; use `s.Data(sub)` or `data.Series()`
-- `Entrys []*EnterReq`, `Exits []*ExitReq`: pending requests within this event (read-only)
-- `LongOrders`, `ShortOrders []*ormo.InOutOrder`: snapshot of unfinished orders (`Orders().List` is authoritative); `IsWarmUp bool` whether warming up
 - `Ins *orm.Instrument`, `TimeFrame`, `Account string`: current instrument (symbol name `s.Ins.Symbol`, sid `s.Ins.ID`), timeframe, account
-- `OrderNum`, `EnteredNum int`: number of unfinished orders (including queued); number of (partially) entered orders
-- `CheckMS`, `LastBarMS int64`: last processing time, end time of the previous bar
-- `MaxOpenLong`, `MaxOpenShort int`: 0 unlimited, -1 forbidden, >0 upper limit (initialized from EachMaxLong/Short, modifiable in callbacks)
-- `CloseLong`, `CloseShort bool`: whether closing longs/shorts is allowed (when false, closing in that direction errors with `close order disabled`)
-- `ExgStopLoss`, `ExgTakeProfit bool`: default true. When false, live trading **does not pre-post conditional stop-loss/take-profit orders on the remote exchange order book, while still enforcing local price-monitored stop-loss/take-profit in both backtest and live** (`StopLoss==0` still means no stop-loss)
-- `LongSLPrice`, `ShortSLPrice`: job-level default stop-loss price (used when the request doesn't specify one at order time)
-- `LongTPPrice`, `ShortTPPrice`: job-level default take-profit price (used when the request doesn't specify `TakeProfit/TakeProfitVal/TakeProfits` at order time)
 - `More interface{}`: mutable state independent per job (initialize in OnStartUp)
 
+These are all the exported fields. Order lists, counters, request queues, open limits, the warm-up flag, the last bar time and best prices are private and reached through the facets/methods below (engine side: `strat.JobEngine`).
+
 Methods:
-- `Orders().Open(req *EnterReq) *errs.Error` / `Orders().Close(req *ExitReq) *errs.Error`: enqueue open/close, §3.5/§3.6
-- `Orders().List(dirt float64) []*ormo.InOutOrder`: `dirt>0` long, `<0` short, `0` all (shorts first); snapshot
-- `Orders().Count(dirt float64) int`: number of unfinished orders in the same direction
-- `Position(dirt float64, enterTag string) float64`: held cost ÷ base stake amount (a multiple, not a quantity); empty `enterTag` doesn't filter
-- `Orders().AvgPrice(dirt float64, enterTag string) float64`: average position price; **panics** when dirt is 0, must be long or short
+- `Enter(side strat.Side, opts ...strat.Opt) *errs.Error` / `Exit(opts ...strat.Opt) *errs.Error`: enqueue open/close, §3.5/§3.6; `IsWarmUp() bool`: whether warming up
+- `Orders().List(side strat.Side) []*ormo.InOutOrder`: `strat.Long`, `strat.Short`, or `strat.Both` (all, shorts first); snapshot; `Orders().Lists()` returns (long, short)
+- `Orders().Count(side strat.Side) int`: number of unfinished orders on that side (`strat.Both` includes enqueued requests)
+- `Position(side strat.Side, enterTag string) float64`: held cost ÷ base stake amount (a multiple, not a quantity); empty `enterTag` doesn't filter
+- `Orders().AvgPrice(side strat.Side, enterTag string) float64`: average position price; **panics** when side is `strat.Both`, must be long or short
 - `Orders().AvgCost(ods ...*ormo.InOutOrder) float64`: weighted average entry price of the specified orders
-- `Orders().CanOpen(short bool) bool`: judged by MaxOpenLong/Short and the rule set (an instrument with `Facts().Rules().ShortAllowed=false` cannot be shorted)
-- `Orders().SetStopLoss(dirt float64, args *ormo.ExitTrigger) *errs.Error` / `Orders().SetTakeProfit(...)`: set stop-loss/take-profit triggers for orders in a direction; `args=nil` cancels; only applies to orders whose status is between partially-entered and partially-exited; when `args.Rate∈(0,1)`, allocated across orders by total position×Rate; panics when `dirt=0` and both long and short exist
+- `Orders().CanOpen(short bool) bool`: judged by `Spec.EachMaxLong/Short` and the rule set (an instrument with `Facts().Rules().ShortAllowed=false` cannot be shorted)
+- `Orders().SetStopLoss(side strat.Side, args *ormo.ExitTrigger) *errs.Error` / `Orders().SetTakeProfit(...)`: set stop-loss/take-profit triggers for orders on a side; `args=nil` cancels; only applies to orders whose status is between partially-entered and partially-exited; when `args.Rate∈(0,1)`, allocated across orders by total position×Rate; panics when `side=strat.Both` and both long and short exist
 - `Data(sub *DataSub) *DataFields`: get a subscription view; `sub.Ins==nil` means the current symbol
 - `Feeds().Ref(symbol, timeframe string, warmupNum ...int) *DataSub` (or `strat.NewRefKlineSub(s, symbol, tf, warmupNum...)`): build a read-only auxiliary-timeframe or cross-symbol K-line subscription for `OnDataSubs`. `symbol==""` or `"_cur_"` targets the current `s.Ins`; non-empty symbols such as `"BTC"` or `"BTC/USDT:USDT"` are resolved in the job's own market first (a short name is expanded by that market's `quote`), then in the other markets (`label@symbol` names the market; a name listed by several markets without a label is an ambiguity error), and resolved/ensured as read-only `*orm.Instrument` in `orm.Catalog` (warmed up and delivered even when absent from trading `pairs`, **without creating a trading StratJob or placing orders on it**); when `warmupNum` is omitted it defaults to `s.Strat.WarmupNum`
+- `Feeds().Ws(kind strat.WsKind, pair string) *DataSub`: websocket push stream (`WsTrade/WsDepth/WsKline`) for `OnDataSubs`; pushes arrive in `OnData` as `DataRoleTrades/Depth/Live`
 - `Feeds().Env(symbol, timeframe string) *ta.BarEnv`: read the synchronized `*ta.BarEnv` of an auxiliary timeframe or reference symbol directly from `s.DataHub`; returns `nil` before the first bar arrives, and once non-`nil` guarantees `Open/High/Low/Close/Volume/Quote/BuyVolume/TradeNum` are all non-`nil` for `ta.SMA(env.Close, ...)`, `ta.ATR(env.High, env.Low, env.Close, ...)`, `ta.MFI(env, 14)`, `ta.WillR(env, 14)`, `ta.HeikinAshi(env)`
 - `Wallet().Equity() float64`: real-time total equity of the owning account (account base currency, cash balance + unrealized PnL); during warmup or before wallet initialization, falls back to configured initial capital or a finite positive `GetStakeAmount(s)` value (never 0)
 - `Wallet().Available() float64`: current available balance / available margin of the owning account (account base currency). Cross (`margin_mode: cross`, the default): equity less the initial margin of all positions (open profit is usable). Isolated: cash less the margin each position reserved when opened (open PnL is not counted)
 - `Wallet().MarginMode() string`: margin mode of the job's instrument, `"cross"` or `"isolated"` (config `margin_mode`: `markets.<label>` > `accounts.<name>` > root, default `cross`); `""` for fully paid instruments (spot). Under isolated a position loses at most its margin and a breached position is liquidated alone (`exitTag=liquidation`) while the account runs on; under cross the whole account is liquidated. Strategies that size from `Wallet().Available()`/`Wallet().Equity()` or go all-in behave differently in the two modes
 - `Wallet().Drawdown() float64`: current drawdown ratio in `[0, 1]` relative to the account's run-to-date peak equity (High-Water Mark; 0 when no drawdown)
-- `GetStakeAmount`: `s.Strat.GetStakeAmount(s)` base stake amount (base currency); `OrderCounts() (orderNum, enteredNum int)` same as OrderNum/EnteredNum
+- `GetStakeAmount`: `s.Strat.GetStakeAmount(s)` base stake amount (base currency)
 - `Facts().Rules() strat.Rules`: read-only view of the instrument rules: `Known`, `ShortAllowed`, `SellLockDays` (T+N), `Lot`, `QtyStep`, `MinQty`, `MinNotional`, `Tick`, `Multiplier`, `Inverse`, `Fractional`, `AdjustableLeverage`, `Margined`, `MaxLeverage`, `PriceLimit`, `LimitUpPct/LimitDownPct`. Sizing, rounding and admission are done by the framework; a strategy only adapts to it (e.g. pre-filter by `MinNotional`). In a backtest it returns the rule version in force at the current bar's time (historical minimum order size etc.), not today's.
 - `Facts().Cal() *calendar.Calendar`, `Facts().TradingDay() (int32, bool)`, `Facts().IsOpen() bool`, `kit.MinutesSinceOpen(s)/kit.MinutesToClose(s) (float64, bool)` (`strat/kit`): trading calendar and sessions of the instrument (around-the-clock markets: `IsOpen` is always true, the minute helpers return `ok=false`); `Facts().Exposure() (strat.Exposure, bool)`: ledger position (`Long/Short.Qty/Sellable`, `Net()`; `ok=false` for a real account without a ledger).
 - **No-lookahead intraday ranges and previous-day extremes (pure functions of `strat/kit`, first argument is the `*StratJob`; state is isolated per job and replays warmup history automatically, no cross-symbol bleed)**:
@@ -454,68 +447,58 @@ func RouteData(h DataHandlers) FnOnData // at most one handler is called per eve
 - `s.DataHub.Get(tf, source, sid)` gets a view; `DataHub.SetMaxCache(limit)` adjusts retained history; `DataHub.AllReady()` checks whether all subscriptions have advanced to the current time.
 - Auxiliary-bar signals should be based on `Closed==true` (live WebSocket data may be unclosed).
 
-### 3.5 EnterReq (open request) and option-style orders
+### 3.5 Entry options (`Enter`)
 
-Prefer the option form `Enter/Exit` (value-type options: no allocation at the call site beyond the request itself):
+Orders have one vocabulary, `Enter(side, opts...)` and `Exit(opts...)` (value-type options: no allocation at the call site beyond the request itself):
 
 ```go
 s.Enter(strat.Long, strat.Tag("ma_up"), strat.Cost(1.5), strat.StopLoss(p), strat.TakeProfitDist(atr*3))
 s.Exit(strat.OnSide(strat.Long), strat.EnterTag("ma_up"), strat.Rate(0.5), strat.Tag("trim"))
 ```
 
-- Entry options: `Tag` (required), size `Amount/Cost/Notional/Risk` (**at most one**), `Leverage`, `Limit/Stop/OCO/StopBars`, protection `StopLoss|StopLossDist` (one of), `TakeProfit|TakeProfitDist` (one of), `StopLossLimit/StopLossRate/StopLossTag`, `TakeProfitLimit/TakeProfitRate/TakeProfitTag/TakeProfitLadder`, `Trail(activation, callbackPct)`, `ClientID/Info/OrderType/CommandID/Quiet`.
-- Exit options: `Tag`, `OnSide(strat.Long|Short|Both)`, `EnterTag`, `Rate`, `Amount`, `OrderID`, `UnfilledOnly/FilledOnly/Force`, `Limit/OrderType/CommandID/Quiet`.
-- A misplaced option (`Rate` on an entry), mutually exclusive options given together (`Cost` and `Notional`) or `Both` as an entry side return a parameter error before anything is queued.
-- `Orders().Open(*EnterReq)`/`Orders().Close(*ExitReq)` is the struct form of the same request (the options build it) and what the biz order managers consume; its fields follow.
+- A misplaced option (`Rate` on an entry), mutually exclusive options given together (`Cost` and `Notional`; `StopLoss` and `StopLossDist`) or `Both` as an entry side return a parameter error before anything is queued.
+- `strat.EnterReq`/`strat.ExitReq` are internal request values the engine queues and journals (remote commands, the batch rebalancer, script intents and tests build them and call `engine.Of(job).SubmitEnter/SubmitExit`; the biz order managers consume them); strategies must not use them. `strat.ResolveEnter(side, opts...)`/`ResolveExit(opts...)` build the request an `Enter`/`Exit` would queue.
 
-- `Tag string`: **required**, entry signal name
-- `Short bool`: true to short, default long
-- `OrderType int`: `core.OrderType*`; automatically a limit order when `Limit>0` and unspecified
-- `Limit float64`: limit entry price (`Limit>0` alone submits a limit order; combining `Stop>0` and `Limit>0` submits a `Stop-Limit` entry that triggers at `Stop` and rests as a limit order at `Limit`)
-- `Stop float64`: trigger price: for longs triggers once price rises to it (shorts the opposite); when `Limit==0` and already crossed it is treated as a limit order (`Limit=Stop`); in backtest under `bt_legacy_intrabar`, an already-crossed pure breakout stop enters at the current price
-- `OCOGroup string`: One-Cancels-the-Other pending entry group identifier; when any pending entry in the same `(Account, Symbol, Strategy, OCOGroup)` fills, all other still-unfilled orders in the group are automatically canceled (same-bar straddles trigger the earlier leg along the intrabar OHLC path first)
-- `CostRate float64`: order multiplier, default 1 (multiplied onto base amount)
-- `RiskRate float64`: per-trade account equity risk ratio `[0, 1]` (e.g. `0.01` risks at most 1% of current `Wallet().Equity()` if stop-loss triggers); automatically computes `LegalCost` from stop-loss distance when `Amount`/`LegalCost` are unset and a valid stop-loss is resolved
-- `LegalCost float64`: amount in the account base currency (the framework converts it to a quantity by FX rate, contract multiplier and lot); if specified CostRate/RiskRate are ignored
-- `Amount float64`: asset quantity; if specified, not computed from amount
-- `Leverage float64`: leverage; non-zero overrides account leverage (effective only where `Rules().AdjustableLeverage`, ignored otherwise)
-- `StopLossVal float64`: stop-loss distance (price difference), converted to a stop price; takes precedence over StopLoss
-- `StopLoss float64`: stop-loss trigger price; active when >0 (pre-posted on the exchange in live when `ExgStopLoss=true`, or locally price-monitored when `ExgStopLoss=false`)
-- `StopLossLimit float64`: stop-loss limit price; when only StopLossLimit is set and StopLoss=0, StopLoss takes this value
-- `StopLossRate float64`: stop-loss exit ratio (0,1], 0=all
-- `StopLossTag string`: stop-loss reason
-- `ActivationPrice`, `CallbackPct float64`: trailing stop: activation price, drawdown percentage (`[0.05, 50]`; in live trading, if `CallbackPct` exceeds the venue's native callback cap, it automatically falls back to local price-monitored trailing stop)
-- `TakeProfitVal/TakeProfit/TakeProfitLimit/TakeProfitRate/TakeProfitTag`: same as stop-loss (distance/price/limit/ratio/reason)
-- `TakeProfits []TakeProfitTarget`: multi-stage take-profit ladder (mutually exclusive with single `TakeProfit*`); each `TakeProfitTarget{Price, Val, Rate, Limit, ExitRate float64; MoveSLToBreakeven bool; Tag string}` resolves `Val` (distance) / `Rate` (ratio, e.g. `0.02` = +2%) from the actual entry fill price, sorts rungs from nearest to farthest in the profit direction, and partial-exits `ExitRate` of the initial position (total `<= 1`); when `MoveSLToBreakeven=true`, tightens the remaining position's `StopLoss` to at least the entry fill price
-- `StopBars int`: cancel a limit order not filled after this many bars (0 uses `StopEnterBars`)
-- `ClientID string`: exchange ClientOrderID suffix
-- `Infos map[string]string`: extra info (written to the order Info)
-- `Log bool`: log a warning on failure
-- `CommandID string`: framework idempotency ID (leave empty)
+Entry options:
+- `Tag(s)`: **required**, entry signal name; side `strat.Long`/`strat.Short` is the first argument (`Both` is an error)
+- `OrderType(t)`: `core.OrderType*`; automatically a limit order when `Limit>0` and unspecified
+- `Limit(price)`: limit entry price (`Limit` alone submits a limit order; combining `Stop` and `Limit` submits a `Stop-Limit` entry that triggers at `Stop` and rests as a limit order at `Limit`)
+- `Stop(price)`: trigger price: for longs triggers once price rises to it (shorts the opposite); when no `Limit` and already crossed it is treated as a limit order (`Limit=Stop`); in backtest under `bt_legacy_intrabar`, an already-crossed pure breakout stop enters at the current price
+- `OCO(group)`: One-Cancels-the-Other pending entry group; when any pending entry in the same `(Account, Symbol, Strategy, group)` fills, all other still-unfilled orders in the group are automatically canceled (same-bar straddles trigger the earlier leg along the intrabar OHLC path first)
+- Size (**at most one**): `Cost(rate)` order multiplier, default 1 (multiplied onto base amount); `Risk(rate)` per-trade account equity risk ratio `[0, 1]` (e.g. `0.01` risks at most 1% of current `Wallet().Equity()` if the stop-loss triggers), computes the amount from the stop-loss distance when a valid stop-loss is resolved; `Notional(v)` amount in the account base currency (the framework converts it to a quantity by FX rate, contract multiplier and lot); `Amount(n)` asset quantity, not computed from an amount
+- `Leverage(x)`: non-zero overrides account leverage (effective only where `Rules().AdjustableLeverage`, ignored otherwise)
+- `StopLossDist(d)` (price difference, converted to a stop price) or `StopLoss(price)` (one of): active when >0 (pre-posted on the exchange in live unless `Spec.LocalStopLoss`, then locally price-monitored)
+- `StopLossLimit(price)`: stop-loss limit price; when only it is set, the stop price takes this value; `StopLossRate(r)`: exit ratio (0,1], 0=all; `StopLossTag(tag)`: reason
+- `Trail(activation, callbackPct)`: trailing stop: activation price, drawdown percentage (`[0.05, 50]`; in live trading, if `callbackPct` exceeds the venue's native callback cap, it automatically falls back to local price-monitored trailing stop)
+- `TakeProfitDist/TakeProfit/TakeProfitLimit/TakeProfitRate/TakeProfitTag`: same as stop-loss (distance/price/limit/ratio/reason; pre-posted unless `Spec.LocalTakeProfit`)
+- `TakeProfitLadder(rungs...)`: multi-stage take-profit ladder (mutually exclusive with the single take-profit options, ignores `Spec.TakeProfit`); each `TakeProfitTarget{Price, Val, Rate, Limit, ExitRate float64; MoveSLToBreakeven bool; Tag string}` resolves `Val` (distance) / `Rate` (ratio, e.g. `0.02` = +2%) from the actual entry fill price, sorts rungs from nearest to farthest in the profit direction, and partial-exits `ExitRate` of the initial position (total `<= 1`); when `MoveSLToBreakeven=true`, tightens the remaining position's stop-loss to at least the entry fill price
+- `StopBars(n)`: cancel a limit order not filled after this many bars (0 uses `Spec.StopEnterBars`)
+- `ClientID(id)`: exchange ClientOrderID suffix; `Info(k, v)`: extra info (written to the order Info, repeatable); `Quiet()`: do not log failures; `CommandID(id)`: framework idempotency ID (leave empty)
 
-`Orders().Open` validation:
-1. Error if `Tag` is empty, `CanOpen` is false (MaxOpen limit reached or disabled), any numeric is NaN, `RiskRate` is outside [0,1], `CallbackPct` is outside [0.05,50], or `Limit>0` is set with explicit `OrderTypeMarket`. Exception: a short on an instrument with `Rules().ShortAllowed=false` is not an error, it is rejected as `no_short` (see step 3).
-2. Entry price: current price (`Env.Close` during warmup); for limit orders take the better price by direction; for `Stop>0 && Limit>0` compute the `Stop-Limit` reference entry price.
-3. Amount (when neither Amount nor LegalCost is specified): if `RiskRate>0` and a valid stop-loss is resolved (`|enterPrice-slPrice|>0`), `LegalCost=(s.Wallet().Equity()*RiskRate)/(|enterPrice-slPrice|/enterPrice)`, capped by max leverage (`Wallet().Equity()*leverage`) and `max_stake_amt`; otherwise `LegalCost=base amount×StakeRate×CostRate`; quantity exceeding the last-5-bar average volume×`open_vol_rate` is truncated. There is no global minimum amount: the cost is converted to a quantity (FX rate, multiplier) and checked against the rule set (`Lot/QtyStep/MinQty/MinNotional`); when it falls short `Orders().Open` **still returns nil**, the request is refused and delivered to `OnEvent` as `EvtOrderRejected` (`below_lot`/`below_min_qty`/`below_min_notional`/`rounds_to_zero`, also `no_short`, `fx_unavailable` etc., §3.7). Backtest and paper accounts pre-check inside `Orders().Open`; a real account without a ledger is checked at fill time.
-4. Stop-loss priority: `StopLossVal` > `StopLoss` > `LongSLPrice/ShortSLPrice` > `TradeStrat.StopLoss` (entry price×(1∓ratio)); wrong direction (long stop ≥ entry price, etc.) → error; `ExgStopLoss=false` skips remote pre-posting while keeping local stop-loss monitoring active.
-5. Take-profit: when `TakeProfits` is set, validates each rung and total `ExitRate <= 1`; otherwise resolves `TakeProfitVal` > `TakeProfit` > `LongTPPrice/ShortTPPrice` (`TakeProfitLimit` follows the same rule as StopLossLimit), wrong direction → error.
-6. Returns nil on enqueue (`s.Entrys`, `OrderNum++`); with `Log=true` errors are written to the log.
+Option to request field (what journals and biz managers see): side → `Short`, `Cost` → `CostRate`, `Notional` → `LegalCost`, `Risk` → `RiskRate`, `StopLossDist` → `StopLossVal`, `TakeProfitDist` → `TakeProfitVal`, `TakeProfitLadder` → `TakeProfits`, `Trail` → `ActivationPrice`+`CallbackPct`, `OCO` → `OCOGroup`, `Info` → `Infos`, `Quiet` → `Log=false`.
 
-### 3.6 ExitReq (close request)
-- `Tag string`: **required when there are orders**
-- `Dirt int`: `core.OdDirt*`; zero value is Both
-- `EnterTag string`: only close orders whose entry signal equals this value
-- `OrderType int`, `Limit float64`: limit exit (when `Limit>0` it must be a limit type, auto-limit if unset); `limit_maker` on the favorable side (closing long with Limit<price / closing short with Limit>price) is converted into that order's limit stop-loss
-- `ExitRate float64`: exit ratio (0,1], 0 is treated as 1; >1 errors
-- `Amount float64`: exit quantity; when specified ExitRate is ignored
-- `OrderID int64`: close only the specified order
-- `UnFillOnly`/`FilledOnly bool`: close only the unentered part / only entered orders
-- `Force bool`: forced exit
-- `StratName`, `Log`, `CommandID`: same as EnterReq
+`Enter` validation:
+1. Error if `Tag` is empty, `CanOpen` is false (`EachMaxLong/Short` reached or disabled), any numeric is NaN, `Risk` is outside [0,1], the `Trail` callback is outside [0.05,50], or `Limit` is set with explicit `OrderTypeMarket`. Exception: a short on an instrument with `Rules().ShortAllowed=false` is not an error, it is rejected as `no_short` (see step 3).
+2. Entry price: current price (`Env.Close` during warmup); for limit orders take the better price by direction; for `Stop` + `Limit` compute the `Stop-Limit` reference entry price.
+3. Amount (when neither `Amount` nor `Notional` is specified): if `Risk>0` and a valid stop-loss is resolved (`|enterPrice-slPrice|>0`), the cost is `(s.Wallet().Equity()*Risk)/(|enterPrice-slPrice|/enterPrice)`, capped by max leverage (`Wallet().Equity()*leverage`) and `max_stake_amt`; otherwise cost = base amount×StakeRate×`Cost`; quantity exceeding the last-5-bar average volume×`open_vol_rate` is truncated. There is no global minimum amount: the cost is converted to a quantity (FX rate, multiplier) and checked against the rule set (`Lot/QtyStep/MinQty/MinNotional`); when it falls short `Enter` **still returns nil**, the request is refused and delivered to `OnEvent` as `EvtOrderRejected` (`below_lot`/`below_min_qty`/`below_min_notional`/`rounds_to_zero`, also `no_short`, `fx_unavailable` etc., §3.7). Backtest and paper accounts pre-check inside `Enter`; a real account without a ledger is checked at fill time.
+4. Stop-loss priority: `StopLossDist` > `StopLoss` > `Spec.StopLoss` (entry price×(1∓ratio)); wrong direction (long stop ≥ entry price, etc.) → error; `Spec.LocalStopLoss` skips remote pre-posting while keeping local stop-loss monitoring active.
+5. Take-profit: when a `TakeProfitLadder` is set, validates each rung and total `ExitRate <= 1`; otherwise resolves `TakeProfitDist` > `TakeProfit` > `Spec.TakeProfit` (`TakeProfitLimit` follows the same rule as StopLossLimit), wrong direction → error.
+6. Returns nil on enqueue (the engine processes the request after the callback, so it is not in `Orders().Count` before then); unless `Quiet()`, errors are written to the log.
 
-- Returns nil if there are no orders in the direction (Tag not checked).
-- `Dirt=Both` with both long and short present and `Limit` specified → error (Dirt must be explicit); if only one side has orders that side is chosen automatically.
-- When `CloseLong/CloseShort=false`, closing in that direction errors.
+### 3.6 Exit options (`Exit`)
+- `Tag(s)`: **required when there are orders**
+- `OnSide(side)`: `strat.Long/Short/Both`; the default is Both
+- `EnterTag(s)`: only close orders whose entry signal equals this value
+- `OrderType(t)`, `Limit(price)`: limit exit (when `Limit>0` it must be a limit type, auto-limit if unset); `limit_maker` on the favorable side (closing long with Limit<price / closing short with Limit>price) is converted into that order's limit stop-loss
+- `Rate(r)`: exit ratio (0,1], 0 is treated as 1; >1 errors
+- `Amount(n)`: exit quantity; when specified `Rate` is ignored
+- `OrderID(id)`: close only the specified order
+- `UnfilledOnly()`/`FilledOnly()`: close only the unentered part / only entered orders
+- `Force()`: forced exit
+- `Quiet()`, `CommandID(id)`: same as entries
+
+- Returns nil if there are no orders on the side (Tag not checked).
+- Both sides with both long and short present and `Limit` specified → error (`OnSide` must be explicit); if only one side has orders that side is chosen automatically.
 
 ### 3.7 Order Objects ormo
 `*ormo.InOutOrder` (one complete "entry+exit" order): `*IOrder` + `Enter, Exit *ExOrder` (`Exit` may be nil) + `Info map[string]interface{}`.
@@ -543,16 +526,16 @@ Constants: `InOutStatusInit=0 PartEnter=1 FullEnter=2 PartExit=3 FullExit=4 Dele
 
 Order events (chgType of `OnOrderChange`, `strat.OdChg*`): `OdChgNew`(0) new order, `OdChgEnter`(1) entry request, `OdChgEnterFill`(2) entry completed, `OdChgExit`(3) exit request, `OdChgExitFill`(4) exit completed, `OdChgOrderChanged`(5) real order confirmed/modified/canceled (excluding synthetic fills).
 
-**Orders that end without a fill**: `Orders().Open` returning `nil` means the order was created; if it then ends unfilled, `OnOrderChange` receives `OdChgExitFill` (`od.Enter.Filled == 0`, `od.ExitTag` is the reason), and a ledger refusal is still delivered as `EvtOrderRejected` too, so both arrive. Reason tags: ledger refusal at fill (`insufficient_funds` gives `force_exit`, others such as `below_lot`, `below_min_notional`, `limit_up`, `suspended` give `fatal_err`; `od.Reject()` holds the code), limit-entry timeout `ent_expire`, OCO loser `oco_cancel`, and the request's `ExitReq.Tag` when the strategy cancels its own unfilled entry. The live Hub path behaves the same (entries dropped, refused by the owner or expired fire only `OdChgExitFill`); the shared-account path fires `OdChgOrderChanged` for a real order that was canceled or rejected. A strategy that tracks a pending flag must therefore clear it on both `OdChgEnterFill` and `OdChgExitFill`.
+**Orders that end without a fill**: `Enter` returning `nil` means the order was created; if it then ends unfilled, `OnOrderChange` receives `OdChgExitFill` (`od.Enter.Filled == 0`, `od.ExitTag` is the reason), and a ledger refusal is still delivered as `EvtOrderRejected` too, so both arrive. Reason tags: ledger refusal at fill (`insufficient_funds` gives `force_exit`, others such as `below_lot`, `below_min_notional`, `limit_up`, `suspended` give `fatal_err`; `od.Reject()` holds the code), limit-entry timeout `ent_expire`, OCO loser `oco_cancel`, and the `Exit` `Tag` when the strategy cancels its own unfilled entry. The live Hub path behaves the same (entries dropped, refused by the owner or expired fire only `OdChgExitFill`); the shared-account path fires `OdChgOrderChanged` for a real order that was canceled or rejected. A strategy that tracks a pending flag must therefore clear it on both `OdChgEnterFill` and `OdChgExitFill`.
 
 Runtime events (`evt.Kind` of `OnEvent`, never delivered during warmup): `strat.EvtSessionOpen/EvtSessionClose/EvtDayRoll/EvtCorpAction/EvtContractRoll/EvtSuspend/EvtResume/EvtOrderRejected`; `Event{Kind, TimeMS, Day, Corp *orm.AdjEvent, Reject *Rejection}`. For a rejection read `evt.Reject` (`Rejection{Reason, Enter, Short, Tag, OrderID, Cost, Qty, Price, Msg}`); `Reason`: rule codes `below_lot below_min_qty below_min_notional no_short not_sellable exceeds_sellable suspended close_only limit_up limit_down bad_input`, account codes `fx_unavailable value_unavailable insufficient_funds rounds_to_zero` (constants `strat.RejectFXUnavailable/RejectValueUnavailable/RejectInsufficientFunds/RejectRoundsToZero`).
 
 ### 3.8 Common Patterns
-- Open only once per bar: `len(s.Entrys)==0 && s.Orders().Count(0)==0`.
-- Trailing stop for shorts: `s.Orders().SetStopLoss(core.OdDirtShort, &ormo.ExitTrigger{Price: s.Env.Close.Get(0)+1.5*atr})`.
+- Open only once per bar: `s.Orders().Count(strat.Both)==0` (it does not include requests queued earlier in the same callback; track those yourself if needed).
+- Trailing stop for shorts: `s.Orders().SetStopLoss(strat.Short, &ormo.ExitTrigger{Price: s.Env.Close.Get(0)+1.5*atr})`.
 
 ### 3.9 Cross-Symbol Target-Weight Rebalancing & Inverse-Volatility Sizing (`OnBatchJobs`)
-Designed for multi-asset risk-parity trend CTA, cross-sectional selection + per-coin stop-loss hybrids, and leader-laggard (e.g. BTC breakout driving lagging high-beta altcoins) strategies running inside `Spec{BatchInOut: true}` + `Handlers{OnBatchJobs: ...}` (keep `EachMaxLong: 0, EachMaxShort: 0` when enabling same-direction scale-in orders):
+Designed for multi-asset risk-parity trend CTA, cross-sectional selection + per-coin stop-loss hybrids, and leader-laggard (e.g. BTC breakout driving lagging high-beta altcoins) strategies running inside `Handlers{OnBatchJobs: ...}` (keep `EachMaxLong: 0, EachMaxShort: 0` when enabling same-direction scale-in orders):
 
 - **`strat.RebalanceBatchWeights(jobs []*strat.StratJob, targetWeights map[int32]float64, opts strat.BatchRebalanceOpts) strat.BatchRebalanceResult`**:
   - `targetWeights`: `sid (job.Ins.ID) -> signed target notional fraction of Wallet().Equity()` (e.g. `0.4` = 40% long notional, `-0.3` = 30% short notional, `0` or omitted = flat).
@@ -560,11 +543,11 @@ Designed for multi-asset risk-parity trend CTA, cross-sectional selection + per-
     - `Tag string`: entry/exit signal tag (default `"rebalance"`).
     - `DriftThreshold float64`: no-trade weight drift buffer (default `0.02` = 2% of equity; skips micro-adjustments when current and target weights share the **same non-zero sign** and `|target - cur| < DriftThreshold`; opening from flat is never blocked by the drift buffer; pass `< 0` to disable).
     - `MaxGrossExposure float64`: gross exposure cap (`> 0` proportionally scales all target weights down whenever `Σ|w| > MaxGrossExposure`).
-    - `StopLossRate` / `TakeProfitRate` / `CallbackPct` / `Leverage float64`: automatically attaches per-symbol protective stop-loss distance (`enterPrice * StopLossRate` via `StopLossVal`), take-profit distance, trailing callback percentage `[0.05, 50]`, and leverage to newly opened / scaled-in orders.
+    - `StopLossRate` / `TakeProfitRate` / `CallbackPct` / `Leverage float64`: automatically attaches per-symbol protective stop-loss distance (`enterPrice * StopLossRate` via `StopLossDist`), take-profit distance, trailing callback percentage `[0.05, 50]`, and leverage to newly opened / scaled-in orders.
     - `MinCost float64`: entries / top-ups smaller than this amount (account base currency) are skipped and counted in `SkippedDustCount`; `0` filters nothing and leaves dust to the rule set (`below_lot`/`below_min_notional` rejections).
   - **Two-pass execution order**:
-    1. Pass 1 scans all `jobs`: closes flat targets (`0`), closes opposite-direction positions on reversals before queueing the full new-side target, and partially closes overweight same-direction positions (`|target| < |cur| - DriftThreshold`) with `ExitRate = (|cur| - |target|) / |cur|` so margin is released first.
-    2. Pass 2 sorts new entries and same-direction top-ups (`|target| > |cur| + DriftThreshold`) by `LegalCost = Wallet().Equity() * deltaWeight` **descending** (tie-broken deterministically by neutral `strat.BarPriority(barMS, symbol, seed)` then symbol) before calling `Orders().Open`, skipping dust orders below `opts.MinCost` (`SkippedDustCount`).
+    1. Pass 1 scans all `jobs`: closes flat targets (`0`), closes opposite-direction positions on reversals before queueing the full new-side target, and partially closes overweight same-direction positions (`|target| < |cur| - DriftThreshold`) with `Rate((|cur| - |target|) / |cur|)` so margin is released first.
+    2. Pass 2 sorts new entries and same-direction top-ups (`|target| > |cur| + DriftThreshold`) by cost `Wallet().Equity() * deltaWeight` **descending** (tie-broken deterministically by neutral `strat.BarPriority(barMS, symbol, seed)` then symbol) before calling `Enter`, skipping dust orders below `opts.MinCost` (`SkippedDustCount`).
   - Returns `BatchRebalanceResult` (`Equity`, `RawGrossExposure`, `EffectiveGrossExposure`, `ScaleFactor`, `ClosedCount`, `ReducedCount`, `ReversedCount`, `OpenedCount`, `ScaledInCount`, `SkippedDriftCount`, `SkippedDustCount`, `ErrorCount`, and chronological `Actions []BatchRebalanceAction`).
 - **`strat.InverseVolWeights(jobs []*strat.StratJob, signals map[int32]float64, atrPeriod int, targetGross float64) map[int32]float64`**:
   - Given directional/strength `signals` keyed by sid `job.Ins.ID` (the returned weights use the same keys) (e.g. `+1`/`-1`/`0` or continuous scores), `atrPeriod` (`<=0` defaults to `14`), and `targetGross` (e.g. `0.8`), unconditionally evaluates `ta.NATR(e.High, e.Low, e.Close, atrPeriod)` across every job in `jobs` (preserving incremental RMA cache alignment even when `signal == 0`), weights active legs by `signal / NATR`, and normalizes so `Σ|w| == targetGross`.
@@ -584,12 +567,12 @@ Designed for K-line grid, range-reversion, and multi-rung limit ladder strategie
 OnOrderChange: func(s *strat.StratJob, od *ormo.InOutOrder, chgType int) {
 	st := s.More.(*gridState)
 	if chgType == strat.OdChgEnterFill && strings.HasPrefix(od.EnterTag, "grid_buy_") {
-		_ = s.Orders().Close(&strat.ExitReq{
-			Tag:     "grid_tp_" + od.EnterTag,
-			OrderID: od.ID,
-			Dirt:    core.OdDirtLong,
-			Limit:   od.Enter.Average + st.step,
-		})
+		_ = s.Exit(
+			strat.Tag("grid_tp_"+od.EnterTag),
+			strat.OrderID(od.ID),
+			strat.OnSide(strat.Long),
+			strat.Limit(od.Enter.Average+st.step),
+		)
 	}
 },
 ```
@@ -598,24 +581,24 @@ OnOrderChange: func(s *strat.StratJob, od *ormo.InOutOrder, chgType int) {
 ### 4.1 Opening and Closing
 - Backtest fill time = order time + `bt_net_cost` seconds, price taken from the subsequent price path (§6).
 - Default is market (`OrderTypeEmpty` is the same). `Limit` orders can be combined with `StopBars`; `OrderTypeLimitMaker` requires the resting side (long limit ≤ market, short ≥ market), otherwise errors (Binance futures has no limit_maker, banexg converts to limit+GTX).
-- Leverage: `EnterReq.Leverage` first, then account `leverage`.
-- Position size: fixed base sizing is `stake_amount`/`stake_pct` (account) × `accounts.<acc>.stake_rate` × `run_policy.stake_rate` × `TradeStrat.StakeRate` × `CostRate` (capped by `max_stake_amt`, multiplied by `strat_perf` down-weighting); alternatively set `EnterReq.RiskRate` (e.g. `0.01`) with a stop-loss distance for automatic fixed-fractional sizing by `Wallet().Equity()`.
-- Closing: default full close at market; `ExitRate=0.5` closes half (proportionally per order); filter via `EnterTag`/`OrderID`; `Limit` for limit orders. After a partial close the remaining order is still in `Orders().List`.
+- Leverage: the `Leverage` option first, then account `leverage`.
+- Position size: fixed base sizing is `stake_amount`/`stake_pct` (account) × `accounts.<acc>.stake_rate` × `run_policy.stake_rate` × `TradeStrat.StakeRate` × `Cost` (capped by `max_stake_amt`, multiplied by `strat_perf` down-weighting); alternatively set the `Risk` option (e.g. `0.01`) with a stop-loss distance for automatic fixed-fractional sizing by `Wallet().Equity()`.
+- Closing: default full close at market; `Rate(0.5)` closes half (proportionally per order); filter via `EnterTag`/`OrderID`; `Limit` for limit orders. After a partial close the remaining order is still in `Orders().List`.
 
 ### 4.2 Stop-Loss and Take-Profit
-- `StopLossVal/TakeProfitVal` (distance) are most commonly used, `StopLoss/TakeProfit` are absolute prices; priority see §3.5. `*Rate` is the exit ratio after triggering (0=all), `*Limit` places a limit order after triggering (otherwise market). Multi-stage take-profit ladders use `TakeProfits []TakeProfitTarget` (with optional `MoveSLToBreakeven: true` to move the remaining stop-loss to entry price).
-- Trailing stop: `ActivationPrice` (activates once reached) + `CallbackPct` (drawdown % from the peak, [0.05,50]). Modify at runtime: `s.Orders().SetStopLoss(dirt, &ormo.ExitTrigger{Price: …})` or `od.SetStopLoss(...)`.
+- `StopLossDist/TakeProfitDist` (distance) are most commonly used, `StopLoss/TakeProfit` are absolute prices; priority see §3.5. `*Rate` is the exit ratio after triggering (0=all), `*Limit` places a limit order after triggering (otherwise market). Multi-stage take-profit ladders use `TakeProfitLadder(...TakeProfitTarget)` (with optional `MoveSLToBreakeven: true` to move the remaining stop-loss to entry price).
+- Trailing stop: `Trail(activation, callbackPct)` (activates once the activation price is reached; drawdown % from the peak, [0.05,50]). Modify at runtime: `s.Orders().SetStopLoss(side, &ormo.ExitTrigger{Price: …})` or `od.SetStopLoss(...)`.
 
 **Exchange-side conditional orders**:
 - Backtest, `dry_run`: triggered by local simulation, no exchange access.
 - Live (`prod`) and live simulation (`dry_run`): protections are handled by the execution path; `execution.protection_mode: software` (default) lets the engine monitor prices, `native_preferred` prefers exchange conditional orders when the adapter supports them (the effective mode is in the order's `Info["execution_protection"]`); trailing stops (`CallbackPct`/`ActivationPrice`) are currently monitored by the engine. The old `LiveOrderMgr` per-order `CreateOrder` conditional placement and local fallback were removed.
 - banexg adaptation: Binance (spot/margin STOP_LOSS(_LIMIT)/TAKE_PROFIT(_LIMIT); futures STOP_MARKET/STOP/TAKE_PROFIT_MARKET/TAKE_PROFIT/TRAILING_STOP_MARKET), OKX (algo), Bybit (conditional) are all implemented; unsupported categories/types error on order placement.
 - Failure and retry: handled by execution pending commands and recovery (see `06_execution.md`); the old stack's "re-place only on sync/restart" behaviour no longer exists. `SetAll*`/`od.SetStopLoss` changes are sent as edit commands.
-- `ExgStopLoss/ExgTakeProfit=false` only affects backtest local-monitoring semantics; on the execution path placement is decided by `execution.protection_mode` (see the live trading guide).
+- `Spec.LocalStopLoss/LocalTakeProfit=true` only affects backtest local-monitoring semantics; on the execution path placement is decided by `execution.protection_mode` (see the live trading guide).
 - Drawdown exit (`DrawDownExit=true`): the framework tracks the max floating-profit ratio maxChg; r comes from `GetDrawDownExitRate` (`>0` used, `0` not set, `<0`/unset uses the default table): maxChg >10% → r=0.15, >4% → 0.17, >2.5% → 0.25, >1.5% → 0.37, >0.7% → 0.5, otherwise disabled. Drawdown price = entry price×(1+maxChg×(1−r)×direction); if the current close has crossed it, close at market with tag `draw_down`, otherwise **override the order's stop-loss trigger with this price** (this replaces the stop-loss you set, and is synced to the exchange in live). Checked only when `OnCheckExit` returns nil.
 
 ### 4.3 Long/Short Restrictions
-- `MaxOpenLong/Short` (job level, initialized from `EachMaxLong/Short`) decides whether new orders can be opened; instruments with `Rules().ShortAllowed=false` (e.g. spot) cannot be shorted. Reversal: call `Orders().Close` and `Orders().Open` in the same callback, processed together at the end of the event.
+- `Spec.EachMaxLong/EachMaxShort` decide whether new orders can be opened; instruments with `Rules().ShortAllowed=false` (e.g. spot) cannot be shorted. Reversal: call `Exit` and `Enter` in the same callback, processed together at the end of the event.
 
 ## 5. Built-in Derivatives Sources (`funding_rate` / `open_interest` / `premium_kline` / `index_kline` / `mark_kline`) and Custom Time-Series Data
 
@@ -674,17 +657,19 @@ OnDataSubs: func(s *strat.StratJob) []*strat.DataSub {
 OnData: strat.RouteData(strat.DataHandlers{
     Derived: func(s *strat.StratJob, d *strat.DataEvent) {
         z := d.Float64("value")
-        if d.IsWarmUp || d.Int64("stale") != 0 || math.IsNaN(z) || math.Abs(z) <= 2 || s.OrderNum != 0 {
+        if d.IsWarmUp || d.Int64("stale") != 0 || math.IsNaN(z) || math.Abs(z) <= 2 || s.Orders().Count(strat.Both) != 0 {
             return
         }
         // This job trades BTC. A separate job manages the ETH leg.
-        s.Orders().Open(&strat.EnterReq{Tag: "spread", Short: z > 0})
+        side := strat.Long
+        if z > 0 { side = strat.Short }
+        s.Enter(side, strat.Tag("spread"))
         _, _, _ = biz.ProcessJobOrders(s)
     },
 }),
 ```
 
-With `BatchInfo`, use `JobEnv.Data` in `OnBatchInfos` to coordinate multiple symbols. Process order requests explicitly as for other auxiliary callbacks.
+With `OnBatchInfos` set, use `JobEnv.Data` in it to coordinate multiple symbols. Process order requests explicitly as for other auxiliary callbacks.
 
 ## 6. Backtest vs Live Differences
 - Fill time: backtest = order time + `bt_net_cost` seconds (default 15); live = exchange report (paper trading matches locally).
@@ -696,7 +681,7 @@ With `BatchInfo`, use `JobEnv.Data` in `OnBatchInfos` to coordinate multiple sym
 - Disconnection: `close_on_stuck` (minutes, default 20): close all positions if no bar arrives within the timeout.
 - Account: backtest `wallet_amounts`; live uses exchange balances and positions.
 - Do not rely on "backtest fill price = current close".
-- After a live restart, unfinished orders are re-synced into `LongOrders/ShortOrders`; `OnStartUp` runs again and `More` is rebuilt; for state across restarts, write to order `Info` or external storage.
+- After a live restart, unfinished orders are re-synced into `Orders().List`; `OnStartUp` runs again and `More` is rebuilt; for state across restarts, write to order `Info` or external storage.
 
 ## 7. Key Rules and Common Pitfalls
 1. **`OnBar` only receives the main-timeframe K-line; all other data (auxiliary timeframes, custom/derived series, pushed trades/order books/live bars) must go through `OnData` and be told apart by `ev.Role`**; `ev` is an event the job reuses, never keep its pointer. With only `OnData`, distinguish Main from Info with `RouteData` or `ev.Role`..
@@ -705,16 +690,16 @@ With `BatchInfo`, use `JobEnv.Data` in `OnBatchInfos` to coordinate multiple sym
 4. Use `== 1` / `== -1` for `Cross` events (`CrossUp()`/`CrossDown()` is persistent state, see §2.2).
 6. **Before comparing Close with Highest/Lowest, apply `Back(1)` first**, otherwise the current close can never break a highest price that includes itself: `e.Close.Get(0) > ta.Highest(e.High, n).Back(1).Get(0)`.
 7. `s.Env` is the main timeframe; read auxiliary-timeframe or cross-symbol reference bars via `s.Feeds().Ref(symbol, tf)` + `s.Feeds().Env(symbol, tf)` (or `data.BarEnv()`/`data.Series(...)`), and custom series via `data.Series(...)`/`data.Float64(...)`.
-9. `Tag` is required in `Orders().Open`; `Orders().Close` requires `Tag` when there are orders. The zero value of `ExitReq{}` `Dirt` is Both; to close only longs/shorts you must explicitly set `core.OdDirtLong/OdDirtShort`.
+9. `Tag` is required in `Enter`; `Exit` requires `Tag` when there are orders. The default `OnSide` is Both; to close only longs/shorts you must explicitly pass `strat.OnSide(strat.Long)`/`strat.Short`.
 10. Hyperparameters are read-only shared: do not write them into `More`; use `pair_params` for per-symbol differences. `More` only stores per-symbol data that changes.
-11. `Orders().List/Orders().Count` are snapshot-based: an order just opened with `Orders().Open` in the same callback will not appear; do not reuse slices across events.
+11. `Orders().List/Orders().Count` are snapshot-based: an order just opened with `Enter` in the same callback will not appear; do not reuse slices across events.
 13. Do not call exchange APIs/blocking IO in callbacks (use §5 custom series for external data); do not iterate symbols/other jobs via package-level globals (use `OnBatchJobs/OnBatchInfos` for cross-symbol aggregation).
 14. Synthetic bar builders (`RenkoBuilder`/`RangeBarBuilder`/`VolumeBarBuilder`/`DollarBarBuilder`) are per-symbol stateful objects: instantiate them once in `OnStartUp` inside `s.More`, never call `New*` on every bar.
 16. Check NaN from `Series.Get` (`math.IsNaN(atr)`), especially when `WarmupNum` is not large enough.
 17. Jobs of the same symbol with different timeframes are independent Envs; use `DataSub` for cross-timeframe data.
-18. `DrawDownExit` overrides the order's stop-loss trigger (§4.2); `ExgStopLoss=false` hides remote pre-posting while keeping local stop-loss monitoring active (§3.3); `MAMA/VPCI/DX/Fisher` differ from standard definitions; do not use legacy APIs in new code.
+18. `DrawDownExit` overrides the order's stop-loss trigger (§4.2); `Spec.LocalStopLoss` hides remote pre-posting while keeping local stop-loss monitoring active (§3.3); `MAMA/VPCI/DX/Fisher` differ from standard definitions; do not use legacy APIs in new code.
 19. **A `TradeStrat` is shared by every symbol of the strategy** (the factory runs once per policy unless `pair_params` is configured): closure variables of the factory body and package-level variables are shared by all symbols. Keep state that changes per symbol (previous signal, peaks, trailing stop level, counters) in a struct assigned to `s.More` in `OnStartUp` and read it with `s.More.(*T)` in the callbacks; never use closure variables or a map keyed by symbol for it.
-20. Common compile errors: the instrument is `s.Ins` (`*orm.Instrument`; there is no `s.Symbol`), the symbol name string is `s.Ins.Symbol`, and cross-symbol maps are keyed by the sid `s.Ins.ID` (`int32`); `pol.Params` is `map[string]float64`, hyperparameters are numeric only (0/1 switches), read with `pol.Def/DefInt`, there is no `DefBool/DefStr/core.PInt`; the direction argument `dirt` is a `float64`; bar times are `e.TimeStart/TimeStop` and the period is `e.TFMSecs` (no `e.Time/TFSecs`); order types live in `github.com/banbox/banbot/orm/ormo` (`*ormo.InOutOrder`, `*ormo.ExitTrigger`); `EnterReq` has no `Qty/Dirt` field (quantity `Amount`, amount `LegalCost`/`CostRate`, risk-fractional sizing `RiskRate`, short `Short: true`); read account equity/available balance/peak drawdown via `s.Wallet().Equity()` / `s.Wallet().Available()` / `s.Wallet().Drawdown()` (no `GetEquity`), and the base stake is `s.Strat.GetStakeAmount(s)`.
+20. Common compile errors: the instrument is `s.Ins` (`*orm.Instrument`; there is no `s.Symbol`), the symbol name string is `s.Ins.Symbol`, and cross-symbol maps are keyed by the sid `s.Ins.ID` (`int32`); `pol.Params` is `map[string]float64`, hyperparameters are numeric only (0/1 switches), read with `pol.Def/DefInt`, there is no `DefBool/DefStr/core.PInt`; the side argument of `Orders().List/Count/...` is `strat.Side` (`strat.Long/Short/Both`); bar times are `e.TimeStart/TimeStop` and the period is `e.TFMSecs` (no `e.Time/TFSecs`); order types live in `github.com/banbox/banbot/orm/ormo` (`*ormo.InOutOrder`, `*ormo.ExitTrigger`); there is no `Qty` option (quantity `Amount`, amount `Notional`/`Cost`, risk-fractional sizing `Risk`, short = side `strat.Short`); read account equity/available balance/peak drawdown via `s.Wallet().Equity()` / `s.Wallet().Available()` / `s.Wallet().Drawdown()` (no `GetEquity`), and the base stake is `s.Strat.GetStakeAmount(s)`.
 
 ## 8. Hyperparameters and Optimization
 Declare hyperparameters with `pol.Def/DefInt` (distributions see §1.5; `DefInt` rounds automatically). Enforce cross-parameter constraints (such as `fast < slow`, `maFast < maMid && maMid < maSlow`, `callbackMin <= callbackMax`) inside the factory with `pol.Require(cond, "require ...")` / `pol.Requiref(...)` so invalid sampled combinations exit cleanly with `[BadConfig]` rather than consuming crash retries. `banbot optimize --config x.yml` (there is also `bt-opt` rolling backtest); `--sampler tpe|bayes|random|cmaes|ipop-cmaes|bipop-cmaes` (default bayes), `--opt-rounds` (default 30).
@@ -776,7 +761,7 @@ run_policy:
     stop_loss: 0.1
 ```
 
-Example A, `MyMax` in §2.1, and the §5 code have passed `go vet`; the rest are interface fragments. Auxiliary timeframes: in the Info handler `return` if `!data.Closed||data.IsWarmUp`, and use `data.Series("close")` (§3.4/§5.3/§10). Timeout exit: in `OnCheckExit` check `s.Env.BarCount(od.EnterAt)>=N` and return `&strat.ExitReq{Tag:"timeout"}`.
+Example A, `MyMax` in §2.1, and the §5 code have passed `go vet`; the rest are interface fragments. Auxiliary timeframes: in the Info handler `return` if `!data.Closed||data.IsWarmUp`, and use `data.Series("close")` (§3.4/§5.3/§10). Timeout exit: in `OnCheckExit` check `s.Env.BarCount(od.EnterAt)>=N` and return `[]strat.Opt{strat.Tag("timeout")}`.
 
 ### Example B: Intraday Session Breakout Snippets (ORB / Asian Range London Breakout / Dual Thrust / R-Breaker)
 
@@ -788,7 +773,7 @@ if calendar.IsNearSessionEnd(e.TimeStart, e.TimeStop, 20*60) {
 	return
 }
 usCash, _ := calendar.NamedSession("USCash")
-if orb.Ready && orb.InPostRange && usCash.Contains(e.TimeStart) && len(s.Entrys) == 0 && s.Orders().Count(0) == 0 {
+if orb.Ready && orb.InPostRange && usCash.Contains(e.TimeStart) && s.Orders().Count(strat.Both) == 0 {
 	if c := e.Close.Get(0); c > orb.High {
 		s.Enter(strat.Long, strat.Tag("orb_long"), strat.StopLoss(orb.Mid), strat.Risk(0.01))
 	} else if c < orb.Low {
@@ -798,7 +783,7 @@ if orb.Ready && orb.InPostRange && usCash.Contains(e.TimeStart) && len(s.Entrys)
 
 // 2) Asian Range (00:00–08:00 UTC) London Killzone (08:00–10:00 UTC) Breakout
 asia := kit.SessionRange(s, 0, 8*60)
-if asia.Completed && calendar.InUTCWindow(e.TimeStart, 8*60, 10*60) && s.Orders().Count(0) == 0 {
+if asia.Completed && calendar.InUTCWindow(e.TimeStart, 8*60, 10*60) && s.Orders().Count(strat.Both) == 0 {
 	if e.Close.Get(0) > asia.High {
 		s.Enter(strat.Long, strat.Tag("ldn_brk_long"), strat.StopLoss(asia.Low))
 	}
@@ -806,10 +791,10 @@ if asia.Completed && calendar.InUTCWindow(e.TimeStart, 8*60, 10*60) && s.Orders(
 
 // 3) Dual Thrust (00:00 UTC rollover, 4 completed days for Range)
 if upper, lower, _, ok := kit.DualThrustBands(s, 0, 4, 0.5, 0.5); ok {
-	if c := e.Close.Get(0); c > upper && s.Orders().Count(1) == 0 {
+	if c := e.Close.Get(0); c > upper && s.Orders().Count(strat.Long) == 0 {
 		s.Exit(strat.Tag("dt_rev_short"), strat.OnSide(strat.Short))
 		s.Enter(strat.Long, strat.Tag("dt_long"), strat.StopLoss(lower))
-	} else if c < lower && s.Orders().Count(-1) == 0 {
+	} else if c < lower && s.Orders().Count(strat.Short) == 0 {
 		s.Exit(strat.Tag("dt_rev_long"), strat.OnSide(strat.Long))
 		s.Enter(strat.Short, strat.Tag("dt_short"), strat.StopLoss(upper))
 	}
@@ -818,16 +803,16 @@ if upper, lower, _, ok := kit.DualThrustBands(s, 0, 4, 0.5, 0.5); ok {
 // 4) R-Breaker Six-Level Trend Breakout + Intraday Setup Reversal
 if rb, ok := kit.RBreakerLevels(s, 0); ok {
 	c := e.Close.Get(0)
-	if s.Orders().Count(0) == 0 {
+	if s.Orders().Count(strat.Both) == 0 {
 		if c > rb.BBreak {
 			s.Enter(strat.Long, strat.Tag("rb_trend_long"), strat.StopLoss(rb.Pivot))
 		} else if c < rb.SBreak {
 			s.Enter(strat.Short, strat.Tag("rb_trend_short"), strat.StopLoss(rb.Pivot))
 		}
-	} else if s.Orders().Count(1) > 0 && rb.TodayHigh >= rb.SSetup && c < rb.SEnter {
+	} else if s.Orders().Count(strat.Long) > 0 && rb.TodayHigh >= rb.SSetup && c < rb.SEnter {
 		s.Exit(strat.Tag("rb_rev_to_short"), strat.OnSide(strat.Long))
 		s.Enter(strat.Short, strat.Tag("rb_rev_short"), strat.StopLoss(rb.BBreak))
-	} else if s.Orders().Count(-1) > 0 && rb.TodayLow <= rb.BSetup && c > rb.BEnter {
+	} else if s.Orders().Count(strat.Short) > 0 && rb.TodayLow <= rb.BSetup && c > rb.BEnter {
 		s.Exit(strat.Tag("rb_rev_to_long"), strat.OnSide(strat.Short))
 		s.Enter(strat.Long, strat.Tag("rb_rev_long"), strat.StopLoss(rb.SBreak))
 	}
@@ -836,15 +821,15 @@ if rb, ok := kit.RBreakerLevels(s, 0); ok {
 // 5) Timeframe-safe Monthly DCA + Halloween Seasonal Filter (track prevMS unconditionally in s.More)
 prevMS := st.prevMS
 st.prevMS = e.TimeStart
-if !s.IsWarmUp && calendar.IsFirstBarOfPeriodUTC(prevMS, e.TimeStart, "month") && calendar.InMonthRangeUTC(e.TimeStart, 11, 4) {
+if !s.IsWarmUp() && calendar.IsFirstBarOfPeriodUTC(prevMS, e.TimeStart, "month") && calendar.InMonthRangeUTC(e.TimeStart, 11, 4) {
 	s.Enter(strat.Long, strat.Tag("monthly_dca_halloween"))
 }
 ```
 
-### Example C: Multi-Symbol Risk-Parity CTA / Lead-Lag Batch Rebalancing (`BatchInOut` + `OnBatchJobs`)
+### Example C: Multi-Symbol Risk-Parity CTA / Lead-Lag Batch Rebalancing (`OnBatchJobs`)
 
 ```go
-// Set BatchInOut: true on TradeStrat and keep EachMaxLong: 0, EachMaxShort: 0 to allow same-side scale-ins;
+// Set OnBatchJobs on Handlers and keep EachMaxLong: 0, EachMaxShort: 0 to allow same-side scale-ins;
 // update per-symbol indicators unconditionally in OnData(Main) into s.More.(*symState), then rebalance in OnBatchJobs:
 OnBatchJobs: func(jobs []*strat.StratJob) {
 	signals := make(map[int32]float64, len(jobs))
@@ -870,21 +855,21 @@ OnBatchJobs: func(jobs []*strat.StratJob) {
 | --- | --- |
 | `s.Symbol` (`*orm.ExSymbol`), `s.Symbol.Symbol` | `s.Ins` (`*orm.Instrument`), `s.Ins.Symbol`; the sid is `s.Ins.ID` |
 | `ExSymbol.Exchange/ExgReal/Market` | `Instrument.Scope`, `Asset/Kind/Inverse/Quote/Settle`; in a strategy use `s.Facts().Rules()` instead of testing the market |
-| `DataSub.ExSymbol` | `DataSub.Ins`; `PairSub` gains `Market`, and `Pair` may be `label@symbol` |
+| `DataSub.ExSymbol` | `DataSub.Ins`; `s.Feeds().Ref` takes `label@symbol` |
 | `orm.GetExSymbol*`, `orm.GetSymbolByID`, `SymbolState` | `orm.Catalog` (`BySID/Lookup/Resolve`); inside a strategy prefer `s.RefKlineSub` |
 | `core.MinStakeAmount`, config `low_cost_action` | removed; the minimum order comes from `s.Facts().Rules().Lot/MinQty/MinNotional` |
-| `Orders().Open` returns an error for a too-small amount or a forbidden short | returns nil; `OnEvent` receives `EvtOrderRejected` (`below_lot`/`below_min_qty`/`below_min_notional`/`no_short`…) |
+| `Enter` returns an error for a too-small amount or a forbidden short | returns nil; `OnEvent` receives `EvtOrderRejected` (`below_lot`/`below_min_qty`/`below_min_notional`/`no_short`…) |
 | `RebalanceBatchWeights`/`InverseVolWeights` take `map[string]float64` keyed by symbol | `map[int32]float64` keyed by `job.Ins.ID`; dust threshold `BatchRebalanceOpts.MinCost` |
 | `OnBatchInfos(tf, map[string]*JobEnv)`, `strat.Warms map[string]…` | keyed by sid (`map[int32]…`), `JobEnv.Sid` |
 | package globals `core.ExgName/Market/IsContract/ContractType`, `config.GetStakeAmount`, `strat.GetJobs/GetEnv`, `biz.GetOdMgr/GetWallets` | removed; use job methods (`s.Ins`, `s.Facts().Rules()`, `s.Strat.GetStakeAmount(s)`, `s.Wallet().Equity()`) |
 | `banexg.OdTypeLimitMaker`, `OdTypeStopLoss*`, `OdTypeTakeProfit`, `OdTypeStop` | `core.OdTypeLimitMaker`; `banexg.OdTypeStopMarket/StopLimit/TakeProfitMarket/TakeProfitLimit` |
 | config `exchange.name`, `market_type`, `contract_type`, `extra_markets`, `stake_currency`, `accounts.<acc>.<exchange>.<env>` | `markets.<label>.{venue,type,kind,quote}`, `venues.<id>`, `base_currency`, `accounts.<acc>.venue` + `prod/test`; the old keys fail at load |
-| `stake_amount`/`LegalCost` in the quote currency | in `base_currency`; the framework converts by FX rate, multiplier and lot |
+| `stake_amount`/`Notional` in the quote currency | in `base_currency`; the framework converts by FX rate, multiplier and lot |
 
 ### 10.2 Migrating from the old interface
 - `OnBar(s)` stays as sugar for the main-timeframe K-line; it can also become `OnData: strat.RouteData(strat.DataHandlers{Main: func(s, _ *strat.DataEvent){…}})`.
 - Old `OnInfoBar(s, e, pair, tf)` (removed): move into the `Info` handler of `OnData`; `ev.Env` is the old `e`, `ev.Symbol.Symbol` the `pair`, `ev.TimeFrame` the `tf`; declare `{Source:"kline", TimeFrame: tf}` in `OnDataSubs`.
-- Old `OnWsTrades/OnWsDepth/OnWsKline/OnWsData` (removed): declare `Spec.WsSubs` and read `DataRoleTrades/DataRoleDepth/DataRoleLive` (`ev.Trades`/`ev.Depth`/`ev.Row`) in `OnData`.
+- Old `OnWsTrades/OnWsDepth/OnWsKline/OnWsData` (removed): declare `s.Feeds().Ws(...)` in `OnDataSubs` and read `DataRoleTrades/DataRoleDepth/DataRoleLive` (`ev.Trades`/`ev.Depth`/`ev.Row`) in `OnData`.
 - Flat `TradeStrat{
 	Spec: Spec{
 		Name:…,
@@ -892,15 +877,15 @@ OnBatchJobs: func(jobs []*strat.StratJob) {
 	Handlers: Handlers{
 		OnBar:…,
 	},
-}` literals (removed): write `TradeStrat{Spec: strat.Spec{…}, Handlers: strat.Handlers{…}}`; `RefineTF: "5m"` becomes `strat.RefineTo("5m")`, `WsSubs` becomes `[]strat.WsSub`.
-- `s.Orders().Open(&strat.EnterReq{…})`/`s.Orders().Close(&strat.ExitReq{…})` still work; prefer `s.Enter(strat.Long, strat.Tag("x"), strat.Cost(1.5), strat.StopLoss(p))`/`s.Exit(strat.OnSide(strat.Long), strat.Tag("y"))` (at most one size option of `Amount/Cost/Notional/Risk`; conflicts return a parameter error).
+}` literals (removed): write `TradeStrat{Spec: strat.Spec{…}, Handlers: strat.Handlers{…}}`; `RefineTF: "5m"` becomes `strat.RefineTo("5m")`.
+- Orders are placed only with `s.Enter(strat.Long, strat.Tag("x"), strat.Cost(1.5), strat.StopLoss(p))`/`s.Exit(strat.OnSide(strat.Long), strat.Tag("y"))` (at most one size option of `Amount/Cost/Notional/Risk`; conflicts return a parameter error); `Orders().Open/Close` and struct requests are not an author API.
 - `s.OpeningRange(…)` and the other session methods (removed): use `kit.OpeningRange(s, …)` from `strat/kit`.
-- `OnPairInfos` remains for declaring other symbols/timeframes; `OnDataSubs` does the same (nil `Ins` = current instrument).
+- Other symbols/timeframes are declared with `s.Feeds().Ref(...)` in `OnDataSubs` (nil `Ins` = current instrument); `OnPairInfos`/`PairSub` are removed.
 - Legacy `ta.Cross(a, b)`: change to `a.Cross(b)`.
 
 ## 11. Script strategies (`js:<name>`, JavaScript, no recompilation)
-- Use `name: js:<script>` in `run_policy`; the script must be `slot:'strategy'` with exactly one of `onData(ctx)` / `onBar(ctx)` (both present is a BadConfig), optional `onOrder(ctx)`; `onCheckExit`/`onInfoBar`/`migrate` are enabled only when the engine recognises them. `meta.timeframes/warmup/subs` map statically to `TimeFrames/WarmupNum/OnPairInfos` (no JS runs during Inspect).
-- `ctx` fields: `bar` (DataEvent field map, custom columns and NULL preserved; OHLCV map for onBar), `symbol/tf/role/event/position/orders/params/state/asof/backtest/warmup`. Trade only through `ctx.enter({side,tag,stopLossPct,takeProfitPct,leverage,costRate,legalCost,riskRate,amount,limit,stop,orderType,stopBars})` / `ctx.exit({side,tag,rate,limit,enterTag,force})`; they become queued `EnterReq/ExitReq` with all risk controls intact; `CommandID=js/<name>/<hash12>/<symbol:tf:barMS:role>/<seq>` is replay-idempotent. A script can only trade its own symbol; warmup bars place no orders and send no notices.
+- Use `name: js:<script>` in `run_policy`; the script must be `slot:'strategy'` with exactly one of `onData(ctx)` / `onBar(ctx)` (both present is a BadConfig), optional `onOrder(ctx)`; `onCheckExit`/`onInfoBar`/`migrate` are enabled only when the engine recognises them. `meta.timeframes/warmup/subs` map statically to `TimeFrames/WarmupNum/OnDataSubs` (no JS runs during Inspect).
+- `ctx` fields: `bar` (DataEvent field map, custom columns and NULL preserved; OHLCV map for onBar), `symbol/tf/role/event/position/orders/params/state/asof/backtest/warmup`. Trade only through `ctx.enter({side,tag,stopLossPct,takeProfitPct,leverage,costRate,legalCost,riskRate,amount,limit,stop,orderType,stopBars})` / `ctx.exit({side,tag,rate,limit,enterTag,force})`; they become queued requests (`SubmitEnter/SubmitExit`) with all risk controls intact; `CommandID=js/<name>/<hash12>/<symbol:tf:barMS:role>/<seq>` is replay-idempotent. A script can only trade its own symbol; warmup bars place no orders and send no notices.
 - Indicators `ctx.ta`: `sma/ema/rma/wma/rsi/highest/lowest/atr(period[,field])`, `macd(fast,slow,signal[,field])`->`{macd,signal,hist}`, `boll(period,std[,field])`->`{upper,mid,lower}`, `cross(a,b)` (`['sma',5]`/`'close'`/number) -> 1/-1/0, `get(field,back)`. Indicator state lives in the job's `ta.BarEnv`, so **call them unconditionally on every bar**. Extend from Go with `strat.RegisterScriptTA(name, fn)`.
 - Params: a number in `meta.params` is a default; `{default,min,max,int,dist}` is declared as a hyper-parameter through `RunPolicyConfig.Def/DefInt` and can be overridden by `params:` and the optimizer. Backtests are deterministic: `Backtest=true`, `ctx.asof` = bar end time, `Math.random` seeded from script/symbol/timeframe/time.
 - State: `ctx.state` is kept in memory per job (not checkpointed; rebuilt by warmup after restart); a changed `meta.stateVersion` calls `migrate(ctx)` (`ctx.fromVersion/toVersion`), or clears the state when absent.

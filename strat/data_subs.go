@@ -1,6 +1,8 @@
 package strat
 
 import (
+	"strings"
+
 	"github.com/banbox/banbot/orm"
 	ormCatalog "github.com/banbox/banbot/orm/catalog"
 	ormFin "github.com/banbox/banbot/orm/fin"
@@ -28,7 +30,7 @@ func canonicalDataSubSymbol(symbols *ormCatalog.Catalog, exs *orm.Instrument) *o
 	return canonical
 }
 
-// CollectDataSubsWithSymbolState resolves pair-info symbols from the supplied state.
+// CollectDataSubsWithSymbolState resolves the OnDataSubs declarations of a job against the supplied symbol state.
 func CollectDataSubsWithSymbolState(symbols *ormCatalog.Catalog, job *StratJob) []*DataSub {
 	return collectDataSubs(symbols, job, nil)
 }
@@ -40,43 +42,11 @@ func collectDataSubs(symbols *ormCatalog.Catalog, job *StratJob, fin *[]*DataSub
 		return nil
 	}
 	var out []*DataSub
-	if job.Strat.OnPairInfos != nil {
-		for _, sub := range job.Strat.OnPairInfos(job) {
-			if sub == nil {
-				continue
-			}
-			exs := canonicalDataSubSymbol(symbols, job.Ins)
-			if sub.Pair != "" && sub.Pair != "_cur_" {
-				if symbols == nil {
-					continue
-				}
-				var self *orm.Instrument
-				if job.Ins != nil {
-					self = job.Ins
-				}
-				exs = resolveRefInstrument(symbols, self, sub.Pair, sub.Market)
-				if exs == nil {
-					continue
-				}
-			}
-			if symbols != nil && exs == nil {
-				continue
-			}
-			out = append(out, &DataSub{
-				Source:       orm.SeriesSourceKline,
-				Ins:          exs,
-				TimeFrame:    sub.TimeFrame,
-				WarmupNum:    sub.WarmupNum,
-				Fields:       orm.NormalizeSeriesFields(orm.SeriesSourceKline, nil),
-				SeriesFields: nil,
-			})
-		}
-	}
 	if job.Strat.OnDataSubs != nil {
 		var hidden []*DataSub
 		for _, sub := range job.Strat.OnDataSubs(job) {
-			if sub == nil {
-				continue
+			if sub == nil || isWsSub(sub) {
+				continue // a push stream has no feed (see CollectWsSubs)
 			}
 			if sub.Source == orm.SeriesSourceDerived {
 				if job.Ins == nil {
@@ -182,4 +152,38 @@ func resolveRefInstrument(symbols *ormCatalog.Catalog, self *orm.Instrument, nam
 	}
 	ins, _ := symbols.Lookup(name)
 	return ins
+}
+
+// wsSourcePrefix marks the subscriptions of websocket push streams (see JobFeeds.Ws): they are declared in
+// OnDataSubs like every other stream, but delivered by the engine's push registry rather than by a feeder.
+const wsSourcePrefix = "ws:"
+
+func isWsSub(sub *DataSub) bool { return sub != nil && strings.HasPrefix(sub.Source, wsSourcePrefix) }
+
+// WsSubKind returns the push kind (WsKline/WsDepth/WsTrade) of a subscription built by JobFeeds.Ws.
+func WsSubKind(sub *DataSub) (WsKind, bool) {
+	if !isWsSub(sub) {
+		return "", false
+	}
+	return sub.Source[len(wsSourcePrefix):], true
+}
+
+// CollectWsSubs returns the websocket push subscriptions a job declared in OnDataSubs (see JobFeeds.Ws), each
+// bound to its instrument (the job's own when the declaration named none).
+func CollectWsSubs(job *StratJob) []*DataSub {
+	if job == nil || job.Strat == nil || job.Strat.OnDataSubs == nil {
+		return nil
+	}
+	var out []*DataSub
+	for _, sub := range job.Strat.OnDataSubs(job) {
+		if !isWsSub(sub) {
+			continue
+		}
+		bound := *sub
+		if bound.Ins == nil {
+			bound.Ins = job.Ins
+		}
+		out = append(out, &bound)
+	}
+	return out
 }

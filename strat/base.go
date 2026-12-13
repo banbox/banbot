@@ -234,12 +234,12 @@ func (v JobOrders) CanOpen(short bool) bool {
 	state := s.executionState()
 	state.Mu.Lock()
 	if short {
-		disable = s.MaxOpenShort < 0 || s.MaxOpenShort > 0 && len(s.ShortOrders) >= s.MaxOpenShort
+		disable = s.maxOpenShort < 0 || s.maxOpenShort > 0 && len(s.shortOrders) >= s.maxOpenShort
 		if !s.shortAllowed() {
 			disable = true
 		}
 	} else {
-		disable = s.MaxOpenLong < 0 || s.MaxOpenLong > 0 && len(s.LongOrders) >= s.MaxOpenLong
+		disable = s.maxOpenLong < 0 || s.maxOpenLong > 0 && len(s.longOrders) >= s.maxOpenLong
 	}
 	state.Mu.Unlock()
 	return !disable
@@ -251,12 +251,11 @@ func (s *StratJob) shortAllowed() bool {
 	return s.Facts().Rules().ShortAllowed
 }
 
-func (v JobOrders) Open(req *EnterReq) *errs.Error {
-	s := v.j
+func (s *StratJob) submitEnter(req *EnterReq) *errs.Error {
 	if err := s.refusedByPlan("OpenOrder"); err != nil {
 		return err
 	}
-	doLog := !s.isWarmUp() && req != nil && req.Log
+	doLog := !s.IsWarmUp() && req != nil && req.Log
 	var q *EnterReq
 	if doLog {
 		q = req.Clone()
@@ -300,7 +299,7 @@ func (s *StratJob) openOrder(req *EnterReq) *errs.Error {
 		odSide = banexg.OdSideSell
 	}
 	var curPrice float64
-	if s.isWarmUp() {
+	if s.IsWarmUp() {
 		curPrice = s.Env.Close.Get(0)
 	} else {
 		curPrice = s.currentPrice(odSide)
@@ -505,7 +504,7 @@ func (s *StratJob) capCostByVolume(req *EnterReq, enterPrice float64) {
 }
 
 // applyEntryStopLoss validates the resolved stop-loss price and stores it on the request.
-// ExgStopLoss=false only forbids pre-placing the stop on the exchange; local price monitoring stays.
+// Spec.LocalStopLoss only forbids pre-placing the stop on the exchange; local price monitoring stays.
 func (s *StratJob) applyEntryStopLoss(req *EnterReq, curSLPrice, enterPrice, dirFlag float64, dirType int) *errs.Error {
 	req.StopLossVal = 0
 	req.StopLoss = 0
@@ -516,7 +515,7 @@ func (s *StratJob) applyEntryStopLoss(req *EnterReq, curSLPrice, enterPrice, dir
 		}
 		req.StopLoss = curSLPrice
 	}
-	if !s.ExgStopLoss && (req.StopLoss > 0 || req.CallbackPct > 0) {
+	if s.localStopLoss() && (req.StopLoss > 0 || req.CallbackPct > 0) {
 		markLocalExit(req, ormo.OdInfoLocalStopLoss)
 	}
 	return nil
@@ -538,7 +537,7 @@ func (s *StratJob) applyEntryTakeProfit(req *EnterReq, enterPrice, dirFlag float
 		if err := s.checkTakeProfitLadder(req, enterPrice, dirFlag, dirType); err != nil {
 			return err
 		}
-		if !s.ExgTakeProfit {
+		if s.localTakeProfit() {
 			markLocalExit(req, ormo.OdInfoLocalTakeProfit)
 		}
 		return nil
@@ -557,7 +556,7 @@ func (s *StratJob) applyEntryTakeProfit(req *EnterReq, enterPrice, dirFlag float
 				s.Ins.Symbol, curTPPrice, rel, enterPrice, dirType)
 		}
 		req.TakeProfit = curTPPrice
-		if !s.ExgTakeProfit {
+		if s.localTakeProfit() {
 			markLocalExit(req, ormo.OdInfoLocalTakeProfit)
 		}
 	}
@@ -649,12 +648,12 @@ func normalizeEntryStop(req *EnterReq, curPrice float64, isLimit, backtest, lega
 	return stopPrice
 }
 
+func (s *StratJob) localStopLoss() bool   { return s.Strat != nil && s.Strat.LocalStopLoss }
+func (s *StratJob) localTakeProfit() bool { return s.Strat != nil && s.Strat.LocalTakeProfit }
+
 func (s *StratJob) resolveStopLossPrice(req *EnterReq, enterPrice, dirFlag float64) float64 {
-	curSLPrice := s.LongSLPrice
-	if req.Short {
-		curSLPrice = s.ShortSLPrice
-	}
-	if curSLPrice == 0 && s.Strat != nil && s.Strat.StopLoss > 0 {
+	var curSLPrice float64
+	if s.Strat != nil && s.Strat.StopLoss > 0 {
 		curSLPrice = enterPrice * (1 - s.Strat.StopLoss*dirFlag)
 	}
 	stopLoss := req.StopLoss
@@ -673,9 +672,9 @@ func (s *StratJob) resolveStopLossPrice(req *EnterReq, enterPrice, dirFlag float
 }
 
 func (s *StratJob) resolveTakeProfitPrice(req *EnterReq, enterPrice, dirFlag float64) float64 {
-	curTPPrice := s.LongTPPrice
-	if req.Short {
-		curTPPrice = s.ShortTPPrice
+	var curTPPrice float64
+	if s.Strat != nil && s.Strat.TakeProfit > 0 {
+		curTPPrice = enterPrice * (1 + s.Strat.TakeProfit*dirFlag)
 	}
 	takeProfit := req.TakeProfit
 	if req.TakeProfitLimit > 0 && takeProfit == 0 {
@@ -692,12 +691,11 @@ func (s *StratJob) resolveTakeProfitPrice(req *EnterReq, enterPrice, dirFlag flo
 	return curTPPrice
 }
 
-func (v JobOrders) Close(req *ExitReq) *errs.Error {
-	s := v.j
+func (s *StratJob) submitExit(req *ExitReq) *errs.Error {
 	if err := s.refusedByPlan("CloseOrders"); err != nil {
 		return err
 	}
-	doLog := !s.isWarmUp() && req != nil && req.Log
+	doLog := !s.IsWarmUp() && req != nil && req.Log
 	var q *ExitReq
 	if doLog {
 		q = req.Clone()
@@ -717,7 +715,7 @@ func (s *StratJob) closeOrders(req *ExitReq) *errs.Error {
 	if req == nil {
 		return errs.NewMsgNoStack(errs.CodeParamRequired, "req cannot be nil")
 	}
-	if s.Orders().Count(float64(req.Dirt)) == 0 {
+	if s.Orders().Count(Side(req.Dirt)) == 0 {
 		s.observeOrderRequest(nil, req, nil, "no_position")
 		return nil
 	}
@@ -726,15 +724,6 @@ func (s *StratJob) closeOrders(req *ExitReq) *errs.Error {
 	}
 	if req.StratName == "" {
 		req.StratName = s.Strat.Name
-	}
-	dirtBoth := req.Dirt == core.OdDirtBoth
-	if !s.CloseShort && (dirtBoth || req.Dirt == core.OdDirtShort) || !s.CloseLong && (dirtBoth || req.Dirt == core.OdDirtLong) {
-		s.rtCore().Log().Warn("close order disabled",
-			zap.String("strategy", s.Strat.Name),
-			zap.String("pair", s.Ins.Symbol),
-			zap.String("tag", req.Tag),
-			zap.Int("dirt", req.Dirt))
-		return errCloseDisabled()
 	}
 	if req.ExitRate > 1 {
 		return errs.NewMsgNoStack(errs.CodeParamInvalid, "ExitRate shoud in (0, 1], current: %f", req.ExitRate)
@@ -839,7 +828,7 @@ func (s *StratJob) getMaxTp(od *ormo.InOutOrder) (float64, float64, float64) {
 	if entPrice == 0 {
 		entPrice = od.InitPrice
 	}
-	exmPrice, ok := s.TPMaxs[od.ID]
+	exmPrice, ok := s.tpMaxs[od.ID]
 	if !ok {
 		exmPrice = od.InitPrice
 	}
@@ -857,7 +846,10 @@ func (s *StratJob) getMaxTp(od *ormo.InOutOrder) (float64, float64, float64) {
 		}
 	}
 	exmPrice = cmp(exmPrice, price)
-	s.TPMaxs[od.ID] = exmPrice
+	if s.tpMaxs == nil {
+		s.tpMaxs = make(map[int64]float64)
+	}
+	s.tpMaxs[od.ID] = exmPrice
 	maxTPVal := math.Abs(exmPrice - entPrice)
 	maxChg := maxTPVal / entPrice
 	if stats.EqualNearly(maxTPVal, 0.0) {
@@ -939,8 +931,11 @@ Check if the order needs to be exited, this method is called by the system
 func (s *StratJob) customExit(od *ormo.InOutOrder) (*ExitReq, *errs.Error) {
 	var req *ExitReq
 	if s.Strat.OnCheckExit != nil {
-		req = s.Strat.OnCheckExit(s, od)
-		if req != nil {
+		if opts := s.Strat.OnCheckExit(s, od); opts != nil {
+			var err *errs.Error
+			if req, err = buildExitReq(opts); err != nil {
+				return nil, err
+			}
 			req.OrderID = od.ID
 			if od.Short {
 				req.Dirt = core.OdDirtShort
@@ -955,7 +950,7 @@ func (s *StratJob) customExit(od *ormo.InOutOrder) (*ExitReq, *errs.Error) {
 	}
 	var err *errs.Error
 	if req != nil {
-		err = s.Orders().Close(req)
+		err = s.submitExit(req)
 	}
 	return req, err
 }
@@ -964,12 +959,12 @@ func (s *StratJob) customExit(od *ormo.InOutOrder) (*ExitReq, *errs.Error) {
 Position
 Retrieve the position size and return a multiple based on the benchmark amount.
 获取仓位大小，返回基于基准金额的倍数。
-side long/short/空
+side Long/Short/Both
 enterTag 入场标签，可为空
 */
-func (s *StratJob) Position(dirt float64, enterTag string) float64 {
+func (s *StratJob) Position(side Side, enterTag string) float64 {
 	var totalCost float64
-	orders := s.Orders().List(dirt)
+	orders := s.Orders().List(side)
 	for _, od := range orders {
 		if enterTag != "" && od.EnterTag != enterTag {
 			continue
@@ -979,13 +974,13 @@ func (s *StratJob) Position(dirt float64, enterTag string) float64 {
 	return totalCost / s.Strat.GetStakeAmount(s)
 }
 
-func (v JobOrders) AvgPrice(dirt float64, enterTag string) float64 {
+func (v JobOrders) AvgPrice(side Side, enterTag string) float64 {
 	s := v.j
 	var totalCost, totalAmount float64
-	if dirt == core.OdDirtBoth {
-		panic("`dirt` for PositionAvgPrice must be core.OdDirtLong/OdDirtShort")
+	if side == Both {
+		panic("`side` for AvgPrice must be strat.Long or strat.Short")
 	}
-	orders := s.Orders().List(dirt)
+	orders := s.Orders().List(side)
 	for _, od := range orders {
 		if enterTag != "" && od.EnterTag != enterTag {
 			continue
@@ -999,12 +994,13 @@ func (v JobOrders) AvgPrice(dirt float64, enterTag string) float64 {
 	return 0
 }
 
-func (v JobOrders) List(dirt float64) []*ormo.InOutOrder {
+// List returns the open orders of a side (Both: long and short).
+func (v JobOrders) List(side Side) []*ormo.InOutOrder {
 	s := v.j
 	snapshot := JobEngine{s}.ExecutionSnapshot()
-	if dirt < 0 {
+	if side == Short {
 		return snapshot.ShortOrders
-	} else if dirt > 0 {
+	} else if side == Long {
 		return snapshot.LongOrders
 	} else {
 		res := make([]*ormo.InOutOrder, 0, len(snapshot.ShortOrders)+len(snapshot.LongOrders))
@@ -1014,12 +1010,13 @@ func (v JobOrders) List(dirt float64) []*ormo.InOutOrder {
 	}
 }
 
-func (v JobOrders) Count(dirt float64) int {
+// Count returns the number of open orders of a side (Both: long and short).
+func (v JobOrders) Count(side Side) int {
 	s := v.j
 	snapshot := JobEngine{s}.ExecutionSnapshot()
-	if dirt > 0 {
+	if side == Long {
 		return len(snapshot.LongOrders)
-	} else if dirt < 0 {
+	} else if side == Short {
 		return len(snapshot.ShortOrders)
 	} else {
 		return len(snapshot.LongOrders) + len(snapshot.ShortOrders)
@@ -1084,15 +1081,15 @@ func (f JobFeeds) TmpEnv(stamp int64, o, h, l, c, v, quote, buyVolume float64, t
 	return e
 }
 
-func (s *StratJob) setAllExitTrigger(dirt float64, key string, args *ormo.ExitTrigger) *errs.Error {
-	if s.Orders().Count(dirt) == 0 {
+func (s *StratJob) setAllExitTrigger(side Side, key string, args *ormo.ExitTrigger) *errs.Error {
+	if s.Orders().Count(side) == 0 {
 		return nil
 	}
 	snapshot := JobEngine{s}.ExecutionSnapshot()
-	if dirt == 0 && len(snapshot.LongOrders) > 0 && len(snapshot.ShortOrders) > 0 {
-		panic(fmt.Sprintf("%v SetAll%s.dirt should be 1/-1 when both long/short orders exists!", s.Strat.Name, key))
+	if side == Both && len(snapshot.LongOrders) > 0 && len(snapshot.ShortOrders) > 0 {
+		panic(fmt.Sprintf("%v SetAll%s.side should be Long/Short when both long/short orders exists!", s.Strat.Name, key))
 	}
-	odList := s.Orders().List(dirt)
+	odList := s.Orders().List(side)
 	if args == nil {
 		// 取消所有止盈或止损
 		for _, od := range odList {
@@ -1104,9 +1101,9 @@ func (s *StratJob) setAllExitTrigger(dirt float64, key string, args *ormo.ExitTr
 	var position float64
 	setAll := args.Rate <= 0 || args.Rate >= 1
 	markLocal := func(od *ormo.InOutOrder) {
-		if key == ormo.OdInfoStopLoss && !s.ExgStopLoss {
+		if key == ormo.OdInfoStopLoss && s.localStopLoss() {
 			od.SetInfo(ormo.OdInfoLocalStopLoss, "1")
-		} else if key == ormo.OdInfoTakeProfit && !s.ExgTakeProfit {
+		} else if key == ormo.OdInfoTakeProfit && s.localTakeProfit() {
 			od.SetInfo(ormo.OdInfoLocalTakeProfit, "1")
 		}
 	}
@@ -1164,32 +1161,28 @@ func (s *StratJob) setAllExitTrigger(dirt float64, key string, args *ormo.ExitTr
 	return nil
 }
 
-func (v JobOrders) SetStopLoss(dirt float64, args *ormo.ExitTrigger) *errs.Error {
+func (v JobOrders) SetStopLoss(side Side, args *ormo.ExitTrigger) *errs.Error {
 	s := v.j
 	if err := s.refusedByPlan("SetAllStopLoss"); err != nil {
 		return err
 	}
-	return s.setAllExitTrigger(dirt, ormo.OdInfoStopLoss, args)
+	return s.setAllExitTrigger(side, ormo.OdInfoStopLoss, args)
 }
 
-func (v JobOrders) SetTakeProfit(dirt float64, args *ormo.ExitTrigger) *errs.Error {
+func (v JobOrders) SetTakeProfit(side Side, args *ormo.ExitTrigger) *errs.Error {
 	s := v.j
 	if err := s.refusedByPlan("SetAllTakeProfit"); err != nil {
 		return err
 	}
-	return s.setAllExitTrigger(dirt, ormo.OdInfoTakeProfit, args)
+	return s.setAllExitTrigger(side, ormo.OdInfoTakeProfit, args)
 }
 
-// Expected rejections of a strategy that keeps asking while opening/closing is switched off. Capturing a call
+// Expected rejection of a strategy that keeps asking while opening is switched off. Capturing a call
 // stack per bar (errs.NewMsg) cost more than the matching itself, so the errors are built once, stackless, and
 // returned as is. Callers must not wrap or modify them.
-var (
-	openDisabledErr  = stacklessErr(errs.CodeParamInvalid, "open order disabled")
-	closeDisabledErr = stacklessErr(errs.CodeParamInvalid, "close order disabled")
-)
+var openDisabledErr = stacklessErr(errs.CodeParamInvalid, "open order disabled")
 
-func errOpenDisabled() *errs.Error  { return openDisabledErr }
-func errCloseDisabled() *errs.Error { return closeDisabledErr }
+func errOpenDisabled() *errs.Error { return openDisabledErr }
 
 func stacklessErr(code int, msg string) *errs.Error {
 	return errs.NewMsgNoStack(code, "%s", msg)
@@ -1202,7 +1195,7 @@ func (s *StratJob) observesRequests() bool {
 
 // observeOrderRequest hands a resolved request to the engine's observer (back-test recorders); warm-up requests are not observed.
 func (s *StratJob) observeOrderRequest(entry *EnterReq, exit *ExitReq, orders []*ormo.InOutOrder, rejection string) {
-	if h := s.host(); h != nil && h.ObservesRequests() && !s.isWarmUp() {
+	if h := s.host(); h != nil && h.ObservesRequests() && !s.IsWarmUp() {
 		h.ObserveRequest(s, entry, exit, orders, rejection)
 	}
 }

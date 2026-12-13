@@ -118,7 +118,7 @@ Orders are matched along each bar's O→H→L→C price path; ordering inside on
 | --- | --- |
 | Limit / market | Limit orders fill when touched, without slippage; market orders get adverse slippage from `bt_slippage_bps` |
 | Stop-Limit entry (`Stop` + `Limit`) | Armed when price touches `Stop`, then fills at `Limit` or becomes a resting order; market stop entries also get slippage |
-| Local stop-loss / take-profit (`ExgStopLoss` / `ExgTakeProfit` set to `false`) | No exchange conditional order is placed; a local price monitor triggers it, in both backtest and live |
+| Local stop-loss / take-profit (`Spec.LocalStopLoss` / `Spec.LocalTakeProfit` set to `true`) | No exchange conditional order is placed; a local price monitor triggers it, in both backtest and live |
 | Stop-loss / take-profit | If both are hit within one bar, the stop-loss wins; stop fills are never better than the opening gap price |
 | Multi-level take-profit (`TakeProfits`) | Each target is resolved from the average entry price and closed partially from nearest to farthest; once a level with `MoveSLToBreakeven` fires, the remaining stop-loss tightens to no worse than the entry average, and later levels continue on the rest of the same bar |
 | Trailing stop (`CallbackPct` / `ActivationPrice`) | Tracking starts once price reaches the activation price; exit triggers on a `CallbackPct`% pullback from the best price, tagged `trailing_stop` |
@@ -189,7 +189,7 @@ When the balance runs short during a backtest, `detail.json` contains `fundShort
 
 ### Margin mode `margin_mode`
 
-`margin_mode` is `cross` (default) or `isolated`. It applies to margined (contract) instruments only; spot, stocks and other fully paid instruments ignore it. Precedence: `markets.<label>.margin_mode` > `accounts.<name>.margin_mode` > root `margin_mode` > `cross`. An instrument of an account has one mode; it cannot be switched per order (`EnterReq`) or per strategy.
+`margin_mode` is `cross` (default) or `isolated`. It applies to margined (contract) instruments only; spot, stocks and other fully paid instruments ignore it. Precedence: `markets.<label>.margin_mode` > `accounts.<name>.margin_mode` > root `margin_mode` > `cross`. An instrument of an account has one mode; it cannot be switched per order (`Enter`) or per strategy.
 
 - Cross: free funds = equity - initial margin of all positions, unrealised profit counts, liquidation is decided for the whole account.
 - Isolated (backtest and the local ledger): each position reserves its own margin from cash when opened (cost / leverage; the entry fee counts toward the funds an entry needs and is deducted from cash on fill); free funds = cash - reserved margins and **unrealised PnL is not counted**. A position can lose at most its margin; when its margin plus open PnL falls below its maintenance margin (the rule set's maintenance margin / leverage brackets) only that position is liquidated (`exitTag: liquidation`) and the account keeps running; any loss beyond the margin is credited back to the order's profit (`info.margin_cap`). Fees and funding settle against the account cash and neither use nor consume the position margin. Entries with an explicit `Amount` are checked against the free funds in both modes and are reduced (`min_open_rate`) or refused when short.

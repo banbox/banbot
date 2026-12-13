@@ -1,6 +1,10 @@
-# Strategy API migration (SDK and engine split)
+# Strategy API migration (v0.9.6 and later)
 
-The strategy SDK is separated from the engine: strategy authors face `TradeStrat` (`Spec` + `Handlers`), the single data entry `OnData`, option-style `Enter/Exit` and the `strat/kit` session functions; engine internals plus `State`, the registries and the batch pool moved to `strat/engine` (`engine.Of(job)`, `engine.State`); a few per-bar entry points stay on `job.Eng()`. Old strategies need the changes below; behavior is unchanged.
+The strategy SDK is separated from the engine: strategy authors face `TradeStrat` (`Spec` + `Handlers`), the single data entry `OnData`, option-style `Enter/Exit` and the `strat/kit` session functions; engine internals plus `State`, the registries and the batch pool moved to `strat/engine` (`engine.Of(job)`, `engine.State`); a few per-bar entry points stay on `job.Eng()`. Old strategies need the changes below; behavior is unchanged except where a row says otherwise.
+
+**Order of application.** The tables are chained: a strategy written for v0.9.6 applies Step 1, then Step 2, then Step 3, and ends on the API of the last table. Each row is a mechanical rewrite unless its New column starts with `manual:` (a human decision is needed; the reason follows). A row quotes the call or field form before and after; `…` stands for unchanged arguments. The last section lists the common v0.9.6 forms end to end.
+
+## Step 1: SDK and engine split
 
 | Old | New |
 | --- | --- |
@@ -11,7 +15,7 @@ The strategy SDK is separated from the engine: strategy authors face `TradeStrat
 | `OnInfoBar(s, e, pair, tf)` | `ev.Role == strat.DataRoleInfo` in `OnData`: `ev.Env`, `ev.Symbol.Symbol`, `ev.TimeFrame` |
 | `OnWsTrades` / `OnWsDepth` / `OnWsKline` / `OnWsData` | in `OnData`: `DataRoleTrades` (`ev.Trades`), `DataRoleDepth` (`ev.Depth`), `DataRoleLive` (`ev.Row`, `ev.LiveBar()`) |
 | `OnData` and `OnBar` were exclusive | both may be set: main events go to `OnBar`, the rest to `OnData` |
-| `s.Orders().Open(&strat.EnterReq{Tag: "x", CostRate: 1.5, StopLoss: p})` | `s.Enter(strat.Long, strat.Tag("x"), strat.Cost(1.5), strat.StopLoss(p))` (the old form still works) |
+| `s.Orders().Open(&strat.EnterReq{Tag: "x", CostRate: 1.5, StopLoss: p})` | `s.Enter(strat.Long, strat.Tag("x"), strat.Cost(1.5), strat.StopLoss(p))` (`Orders().Open` is removed in Step 3) |
 | `s.Orders().Close(&strat.ExitReq{Tag: "y", Dirt: core.OdDirtLong})` | `s.Exit(strat.Tag("y"), strat.OnSide(strat.Long))` |
 | `s.OpeningRange(a, n)`, `SessionRange`, `PrevDayOHLC`, `PrevNDaysStats`, `DualThrustBands`, `RBreakerLevels(By)` | `kit.OpeningRange(s, a, n)` etc. (`github.com/banbox/banbot/strat/kit`) |
 | `s.MinutesSinceOpen()` / `s.MinutesToClose()` | `kit.MinutesSinceOpen(s)` / `kit.MinutesToClose(s)` |
@@ -21,7 +25,9 @@ The strategy SDK is separated from the engine: strategy authors face `TradeStrat
 | `strat.ScriptHost`, `strat.NewScriptRegistrySource`, `state.SetScriptSource` | `stratjs.Host`, `stratjs.NewRegistrySource`, `stratjs.SetSource(state, src)` (`github.com/banbox/banbot/script/stratjs`; call `stratjs.Register()` first) |
 | `strat.ListStrats` / `NewListStratsCommand` | the `tool list-strats` command lives in `cli/tool`; in code use `strat.SnapshotStrategyFactories()` |
 
-Facet API: the author-facing methods of `StratJob` are grouped into four value views (no allocation, inlined accessors; same cost as the old direct calls). Top level keeps `Enter/Exit`, `Data(sub)`, `Position`, `IsLive/IsBacktest/IsRealLive`, `NowMS`.
+## Step 2: facet API
+
+The author-facing methods of `StratJob` are grouped into four value views (no allocation, inlined accessors; same cost as the old direct calls). Top level keeps `Enter/Exit`, `Data(sub)`, `Position`, `IsWarmUp`, `IsLive/IsBacktest/IsRealLive`, `NowMS`.
 
 | Old | New |
 | --- | --- |
@@ -29,7 +35,153 @@ Facet API: the author-facing methods of `StratJob` are grouped into four value v
 | `s.RefKlineSub` / `RefEnv` / `DeriveSub` / `Fin` / `RefFinSub` / `GetTmpEnv` | `s.Feeds().Ref` / `Env` / `Derive` / `Fin` / `RefFin` / `TmpEnv` |
 | `s.Rules` / `Cal` / `TradingDay` / `IsOpen` / `Exposure` / `Option` / `OptionChain` / `Bond` / `YieldCurve` / `Continuous` / `Mapped` / `RollPolicy` / `ContractSymbols` | `s.Facts().Rules` / `Cal` / ... (same names) |
 | `s.AccountEquity` / `AvailableBalance` / `AccountDrawdown` / `MarginMode` | `s.Wallet().Equity` / `Available` / `Drawdown` / `MarginMode` |
-| `s.IsWarmUpState()` | field `s.IsWarmUp` (engine code: `engine.Of(s).IsWarmUpState()`) |
+| `s.IsWarmUpState()` | `s.IsWarmUp()` (engine code: `engine.Of(s).IsWarmUpState()`) |
+
+## Step 3: one way to do each thing
+
+`EnterReq`/`ExitReq` are the engine's internal request values, not an author API; strategies submit with `Enter`/`Exit` options. Defaults for stops live in `Spec` and per-order options only. `StratJob` exports only `Strat`, `Env`, `DataHub`, `Ins`, `TimeFrame`, `Account` and `More`. Subscriptions are declared in `OnDataSubs` only. Batch mode follows the presence of the batch callbacks. `OnShutDown` is the one stop hook.
+
+### 3.1 Order submission
+
+| Old | New |
+| --- | --- |
+| `s.Orders().Open(&strat.EnterReq{K1: v1, K2: v2, ...})` (literal with keyed fields) | `s.Enter(side, opt1, opt2, ...)`: `side` is `strat.Short` when the literal has `Short: true`, else `strat.Long`; each remaining keyed field becomes one option (table 3.2), in any order; zero-valued fields are dropped; add `strat.Quiet()` when the literal does not set `Log: true` (the old literal did not log a failed request, `Enter` does by default). The result is the same `*errs.Error` |
+| `s.Orders().Close(&strat.ExitReq{K1: v1, ...})` (literal with keyed fields) | `s.Exit(opt1, opt2, ...)`: each keyed field becomes one option (table 3.3); add `strat.Quiet()` when the literal does not set `Log: true` |
+| `s.Orders().Open(req)` / `s.Orders().Close(req)` where `req` is a variable, a function result or a mutated struct | manual: the request is built dynamically; rebuild it as an option list (`opts := []strat.Opt{...}` then `s.Enter(side, opts...)`) |
+| `&strat.EnterReq{...}` / `&strat.ExitReq{...}` stored, returned or passed anywhere except directly into `Orders().Open/Close` | manual: use `[]strat.Opt` instead of the struct |
+| `engine.Of(s).…`-side code (remote commands, tests, host code) calling `s.Orders().Open(req)` / `s.Orders().Close(req)` with a prebuilt request | `engine.Of(s).SubmitEnter(req)` / `engine.Of(s).SubmitExit(req)` (engine ingress; strategies must not call it) |
+| `OnCheckExit: func(s *strat.StratJob, od *ormo.InOutOrder) *strat.ExitReq { ...; return &strat.ExitReq{Tag: t, ...}; ...; return nil }` | `OnCheckExit: func(s *strat.StratJob, od *ormo.InOutOrder) []strat.Opt { ...; return []strat.Opt{strat.Tag(t), ...}; ...; return nil }`; fields map by table 3.3; drop `OrderID` and `Dirt` (the engine sets both to the checked order) |
+
+### 3.2 `EnterReq` field → `Enter` option
+
+| Old | New |
+| --- | --- |
+| `Short: true` / `Short: false` | side argument `strat.Short` / `strat.Long` |
+| `Tag: x` | `strat.Tag(x)` |
+| `Amount: x` | `strat.Amount(x)` |
+| `CostRate: x` | `strat.Cost(x)` |
+| `LegalCost: x` | `strat.Notional(x)` |
+| `RiskRate: x` | `strat.Risk(x)` |
+| `Leverage: x` | `strat.Leverage(x)` |
+| `Limit: x` | `strat.Limit(x)` |
+| `Stop: x` | `strat.Stop(x)` |
+| `OCOGroup: x` | `strat.OCO(x)` |
+| `StopLoss: x` | `strat.StopLoss(x)` |
+| `StopLossVal: x` | `strat.StopLossDist(x)` |
+| `StopLossLimit: x` | `strat.StopLossLimit(x)` |
+| `StopLossRate: x` | `strat.StopLossRate(x)` |
+| `StopLossTag: x` | `strat.StopLossTag(x)` |
+| `ActivationPrice: a, CallbackPct: c` | `strat.Trail(a, c)` (one option for the pair; either field alone: the other argument is `0`) |
+| `TakeProfit: x` | `strat.TakeProfit(x)` |
+| `TakeProfitVal: x` | `strat.TakeProfitDist(x)` |
+| `TakeProfitLimit: x` | `strat.TakeProfitLimit(x)` |
+| `TakeProfitRate: x` | `strat.TakeProfitRate(x)` |
+| `TakeProfitTag: x` | `strat.TakeProfitTag(x)` |
+| `TakeProfits: []strat.TakeProfitTarget{t1, t2}` | `strat.TakeProfitLadder(t1, t2)` |
+| `StopBars: n` | `strat.StopBars(n)` |
+| `ClientID: x` | `strat.ClientID(x)` |
+| `Infos: map[string]string{k: v, ...}` | one `strat.Info(k, v)` per entry |
+| `OrderType: x` | `strat.OrderType(x)` |
+| `CommandID: x` | `strat.CommandID(x)` |
+| `Log: true` | no option (default); `Log: false` or absent: `strat.Quiet()` |
+| `StratName: x` | delete the field (the engine sets it from the strategy) |
+| `Rolled`, `SignalSid` | manual: engine-owned fields (contract roll and continuous-instrument routing); strategies roll positions with `s.Orders().RollEntry` |
+
+Option exclusion rules are unchanged: at most one of `Amount/Cost/Notional/Risk`, one of `StopLoss/StopLossDist`, one of `TakeProfit/TakeProfitDist`; a literal that set two of a group (the old struct applied a silent precedence) is a parameter error now: manual: keep the one that used to win (`StopLossVal` over `StopLoss`, `TakeProfitVal` over `TakeProfit`, `LegalCost` over `CostRate`).
+
+### 3.3 `ExitReq` field → `Exit` option
+
+| Old | New |
+| --- | --- |
+| `Tag: x` | `strat.Tag(x)` |
+| `EnterTag: x` | `strat.EnterTag(x)` |
+| `Dirt: core.OdDirtLong` / `core.OdDirtShort` / `core.OdDirtBoth` (or `1` / `-1` / `0`) | `strat.OnSide(strat.Long)` / `strat.OnSide(strat.Short)` / no option (default both) |
+| `ExitRate: x` | `strat.Rate(x)` |
+| `Amount: x` | `strat.Amount(x)` |
+| `Limit: x` | `strat.Limit(x)` |
+| `OrderType: x` | `strat.OrderType(x)` |
+| `OrderID: x` | `strat.OrderID(x)` |
+| `UnFillOnly: true` | `strat.UnfilledOnly()` |
+| `FilledOnly: true` | `strat.FilledOnly()` |
+| `Force: true` | `strat.Force()` |
+| `CommandID: x` | `strat.CommandID(x)` |
+| `Log: true` | no option (default); `Log: false` or absent: `strat.Quiet()` |
+| `StratName: x` | delete the field |
+| `GapNextOpen`, `GapRecoverMS`, `SignalSid` | manual: engine-owned (data-gap exits, continuous-instrument routing); delete from strategy code |
+
+### 3.4 `StratJob` fields
+
+| Old | New |
+| --- | --- |
+| `s.IsWarmUp` (field read) | `s.IsWarmUp()` (a `*strat.DataEvent`'s `ev.IsWarmUp` field is unchanged) |
+| `len(s.LongOrders)` / `len(s.ShortOrders)` | `s.Orders().Count(strat.Long)` / `s.Orders().Count(strat.Short)` |
+| `s.LongOrders` / `s.ShortOrders` (read) | `s.Orders().List(strat.Long)` / `s.Orders().List(strat.Short)`; both lists: `s.Orders().Lists()` |
+| `s.OrderNum` (read) | `s.Orders().Count(strat.Both)` (differs only for an entry queued earlier in the same callback; manual if the strategy relies on that) |
+| `s.EnteredNum` (read) | manual: count `od.Enter != nil && od.Enter.Filled > 0` over `s.Orders().List(strat.Both)` |
+| `s.CheckMS` (read) | `s.NowMS()` |
+| `s.LastBarMS` (read) | `s.Env.TimeStop` |
+| `s.MaxOpenLong` / `s.MaxOpenShort` (read) | `s.Orders().CanOpen(false)` / `s.Orders().CanOpen(true)` where the code tested for a disabled direction; manual otherwise |
+| `s.MaxOpenLong = n` / `s.MaxOpenShort = n` (write) | manual: set `Spec.EachMaxLong` / `Spec.EachMaxShort` (`-1` disables a direction, `0` is unlimited) in the strategy declaration |
+| `s.Entrys` / `s.Exits` / `s.TPMaxs` | manual: engine-owned queues and drawdown bookkeeping, no author equivalent |
+| `s.ExgStopLoss = false` (or `ExgStopLoss: false` in a job literal) | `Spec.LocalStopLoss: true` in the strategy declaration |
+| `s.ExgTakeProfit = false` (or `ExgTakeProfit: false`) | `Spec.LocalTakeProfit: true` in the strategy declaration |
+| `s.ExgStopLoss = true` / `s.ExgTakeProfit = true` / `s.CloseLong = true` / `s.CloseShort = true` (or the same in a job literal) | delete (these were the defaults) |
+| `s.CloseLong = false` / `s.CloseShort = false` | manual: closing can no longer be switched off per job; guard the `Exit` calls instead |
+| `s.LongSLPrice = p` / `s.ShortSLPrice = p` | manual: an absolute default stop price per job has no equivalent; use `Spec.StopLoss` (ratio of the entry price) or pass `strat.StopLoss(p)` to each `Enter` |
+| `s.LongTPPrice = p` / `s.ShortTPPrice = p` | manual: use `Spec.TakeProfit` (ratio of the entry price) or pass `strat.TakeProfit(p)` to each `Enter` |
+
+### 3.5 Spec and Handlers
+
+| Old | New |
+| --- | --- |
+| <code v-pre>Spec{BatchInOut: true}</code> | delete the field; batch mode follows `Handlers.OnBatchJobs != nil` |
+| `OnBatchJobs: f` without `BatchInOut: true` | delete the handler (it never ran) |
+| <code v-pre>Spec{BatchInfo: true}</code> | delete the field; batch mode follows `Handlers.OnBatchInfos != nil` |
+| `OnBatchInfos: f` without `BatchInfo: true` | delete the handler (it never ran) |
+| `OnStratExit: f` (no `OnShutDown`) | `OnShutDown: func(_ *strat.StratJob) { f() }`; it now runs once per job instead of once per strategy: manual if `f` is not idempotent |
+| `OnStratExit: f` together with `OnShutDown: g` | manual: merge both bodies into one `OnShutDown` (per-job work first, then `f`'s work) |
+| `OnPairInfos: func(s *strat.StratJob) []*strat.PairSub { return []*strat.PairSub{ {Pair: p, TimeFrame: tf, WarmupNum: w}, ... } }` (no `OnDataSubs`) | `OnDataSubs: func(s *strat.StratJob) []*strat.DataSub { return []*strat.DataSub{ s.Feeds().Ref(p, tf, w), ... } }`; an omitted `WarmupNum` is `0`, pass it explicitly (an omitted `Ref` warm-up would default to `Spec.WarmupNum`); `Market: m` becomes the pair `m + "@" + p` |
+| `OnPairInfos: f` together with `OnDataSubs: g` | manual: one `OnDataSubs` returning the `Ref` subscriptions first, then `g`'s result (`append(refs, g(s)...)`) |
+| `PairSub` values built outside `OnPairInfos` | `s.Feeds().Ref(pair, tf, warmup)` |
+| <code v-pre>Spec{WsSubs: []strat.WsSub{ {Kind: K, Pairs: []string{p1, p2}} }}</code> | delete the field; in `OnDataSubs` return `s.Feeds().Ws(K, p1), s.Feeds().Ws(K, p2)` (merge into an existing `OnDataSubs` body); `Pairs` empty or `_cur_` becomes `s.Feeds().Ws(K, "")` |
+| `strat.WsSub{...}` values | `s.Feeds().Ws(kind, pair)` |
+
+### 3.6 Side-typed order queries
+
+`Orders().List/Count/AvgPrice/SetStopLoss/SetTakeProfit` and `Position` take a `strat.Side` instead of a float direction.
+
+| Old | New |
+| --- | --- |
+| `s.Orders().List(d)` / `Count(d)` / `AvgPrice(d, tag)` / `SetStopLoss(d, args)` / `SetTakeProfit(d, args)` / `s.Position(d, tag)` with `d` = `1` or `core.OdDirtLong` | the same call with `strat.Long` |
+| the same calls with `d` = `-1` or `core.OdDirtShort` | the same call with `strat.Short` |
+| the same calls with `d` = `0` or `core.OdDirtBoth` | the same call with `strat.Both` |
+| the same calls with a `float64` variable `d` | manual: convert at the call site with `strat.Side(d)` after checking it is `-1`, `0` or `1` |
+
+## From v0.9.6 end to end
+
+Apply Steps 1 to 3 in order. The common v0.9.6 forms and their final shape:
+
+| v0.9.6 | Current |
+| --- | --- |
+| `&strat.TradeStrat{Name: "x", WarmupNum: 100, OnBar: f}` | `&strat.TradeStrat{Spec: strat.Spec{Name: "x", WarmupNum: 100}, Handlers: strat.Handlers{OnBar: f}}` |
+| `s.OpenOrder(&strat.EnterReq{Tag: "x", CostRate: 1.5, StopLossVal: d})` | `s.Enter(strat.Long, strat.Tag("x"), strat.Cost(1.5), strat.StopLossDist(d))` (add `strat.Quiet()` to keep the old no-log behavior) |
+| `s.OpenOrder(&strat.EnterReq{Tag: "x", Short: true, ...})` | `s.Enter(strat.Short, strat.Tag("x"), ...)` |
+| `s.CloseOrders(&strat.ExitReq{Tag: "y", Dirt: core.OdDirtLong})` | `s.Exit(strat.Tag("y"), strat.OnSide(strat.Long))` |
+| `s.GetOrders(dirt)` / `s.GetOrderNum(dirt)` | `s.Orders().List(side)` / `s.Orders().Count(side)` with `side` from `strat.Long/Short/Both` |
+| `s.PositionAvgPrice(dirt, tag)` / `s.SetAllStopLoss(dirt, args)` / `s.SetAllTakeProfit(dirt, args)` | `s.Orders().AvgPrice(side, tag)` / `SetStopLoss(side, args)` / `SetTakeProfit(side, args)` |
+| `s.AccountEquity()` | `s.Wallet().Equity()` |
+| `s.RefKlineSub(sym, tf)` | `s.Feeds().Ref(sym, tf)` |
+| `s.IsWarmUp` | `s.IsWarmUp()` |
+| `OnPairInfos` returning `[]*strat.PairSub` | `OnDataSubs` returning `s.Feeds().Ref(...)` values |
+| `OnInfoBar(s, e, pair, tf)` | `OnData` with `ev.Role == strat.DataRoleInfo` |
+| `OnWsTrades` / `OnWsDepth` / `OnWsKline` plus `WsSubs` | `OnData` roles `DataRoleTrades/Depth/Live`, subscribed with `s.Feeds().Ws(strat.WsTrade/WsDepth/WsKline, "")` in `OnDataSubs` |
+| `BatchInOut: true` / `BatchInfo: true` with `OnBatchJobs` / `OnBatchInfos` | `OnBatchJobs` / `OnBatchInfos` alone |
+| `OnShutDown` / `OnStratExit` | `OnShutDown` (once per job) |
+| `OnCheckExit` returning `*strat.ExitReq` | `OnCheckExit` returning `[]strat.Opt` |
+| `ExgStopLoss = false` / `ExgTakeProfit = false` on the job | `Spec.LocalStopLoss` / `Spec.LocalTakeProfit` |
+| `len(s.LongOrders) == 0` | `s.Orders().Count(strat.Long) == 0` |
+
+The remaining v0.9.6 methods (`OpeningRange`, `MinutesSinceOpen`, engine methods, `strat.State`) follow the Step 1 and Step 2 tables.
 
 Exclusion rules of `Enter/Exit` options: at most one size option of `Amount/Cost/Notional/Risk`, one of `StopLoss/StopLossDist` and one of `TakeProfit/TakeProfitDist`; a misplaced option (`Rate` on an entry) or a conflict returns a parameter error before anything is queued.
 

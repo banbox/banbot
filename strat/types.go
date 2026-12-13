@@ -52,13 +52,13 @@ type Spec struct {
 	WarmupNum       int         `json:"warmup_num,omitempty"`
 	OdBarMax        int         `json:"od_bar_max,omitempty"`   // default: 500. Estimated maximum bar hold number for orders (used to find unfinished positions for backtesting) 预计订单持仓最大bar数量（用于查找回测未完成持仓）
 	MinTfScore      float64     `json:"min_tf_score,omitempty"` // Minimum time cycle quality, default 0.75 最小时间周期质量，默认0.75
-	WsSubs          []WsSub     `json:"ws_subs,omitempty"`      // websocket pushes the job subscribes to, delivered to OnData as DataRoleTrades/Depth/Live
 	DrawDownExit    bool        `json:"draw_down_exit,omitempty"`
-	HedgeOff        bool        `json:"hedge_off,omitempty"`    // turn off future hedge mode 关闭合约双向持仓
-	BatchInOut      bool        `json:"batch_in_out,omitempty"` // Whether to batch execute entry/exit after the main OnData/OnBar 是否在主周期OnData/OnBar后批量执行入场/出场
-	BatchInfo       bool        `json:"batch_info,omitempty"`   // Whether to batch process after auxiliary OnData 是否在辅助周期OnData后执行批量处理
-	StakeRate       float64     `json:"stake_rate,omitempty"`   // Relative basic amount billing rate 相对基础金额开单倍率
-	StopLoss        float64     `json:"stop_loss,omitempty"`    // Default stoploss without leverage 此策略默认止损比率，不带杠杆
+	HedgeOff        bool        `json:"hedge_off,omitempty"`         // turn off future hedge mode 关闭合约双向持仓
+	StakeRate       float64     `json:"stake_rate,omitempty"`        // Relative basic amount billing rate 相对基础金额开单倍率
+	StopLoss        float64     `json:"stop_loss,omitempty"`         // Default stoploss ratio of the entry price without leverage; a per-order StopLoss/StopLossDist wins 此策略默认止损比率，不带杠杆
+	TakeProfit      float64     `json:"take_profit,omitempty"`       // Default take-profit ratio of the entry price; a per-order TakeProfit/TakeProfitDist/ladder wins 此策略默认止盈比率
+	LocalStopLoss   bool        `json:"local_stop_loss,omitempty"`   // Stops are monitored locally instead of resting on the exchange as conditional orders (backtest and live) 止损不预挂交易所条件单，改为本地价格监控
+	LocalTakeProfit bool        `json:"local_take_profit,omitempty"` // Take-profits are monitored locally instead of resting on the exchange 止盈不预挂交易所条件单，改为本地价格监控
 	StopEnterBars   int         `json:"stop_enter_bars,omitempty"`
 	OrderOnRotation string      `json:"order_on_rotation,omitempty"` // close/hold/open 品种切换时旧的job：立刻平仓，允许持有不许开单，允许开单和持有
 	EachMaxLong     int         `json:"each_max_long,omitempty"`     // max number of long open orders for one pair, -1 for disable, 0 for no limit
@@ -75,10 +75,11 @@ type Spec struct {
 // Handlers are the callbacks of a strategy. All are optional. Every callback of one job runs on one goroutine at a
 // time (see StratJob); different jobs may run concurrently under ParallelOnBar.
 type Handlers struct {
-	OnPairInfos func(s *StratJob) []*PairSub
-	OnDataSubs  func(s *StratJob) []*DataSub
-	OnSymbols   func(items []string) []string // return modified pairs
-	OnStartUp   func(s *StratJob)
+	// OnDataSubs declares every stream the job reads beyond its own main K-line: other timeframes and instruments
+	// (JobFeeds.Ref), custom series, derived streams (Derive), fundamentals (RefFin) and websocket pushes (Ws).
+	OnDataSubs func(s *StratJob) []*DataSub
+	OnSymbols  func(items []string) []string // return modified pairs
+	OnStartUp  func(s *StratJob)
 	// OnBar is sugar for the closed main-timeframe K-line: when set, main events go to it instead of OnData.
 	OnBar func(s *StratJob)
 	// OnData receives every other data event, or every event when OnBar is not set: side-input K-lines, custom and
@@ -86,14 +87,13 @@ type Handlers struct {
 	OnData              FnOnData
 	OnBatchJobs         func(jobs []*StratJob)                              // Main-timeframe jobs after the main bar event, used for bulk opening/closing 主周期事件后的job，用于批量开单/平仓
 	OnBatchInfos        func(tf string, jobs map[int32]*JobEnv)             // Auxiliary-timeframe jobs after OnData(RoleInfo), used for bulk processing 辅助周期OnData(RoleInfo)后的job，用于批量处理
-	OnCheckExit         func(s *StratJob, od *ormo.InOutOrder) *ExitReq     // Custom order exit logic 自定义订单退出逻辑
+	OnCheckExit         func(s *StratJob, od *ormo.InOutOrder) []Opt        // Custom exit logic: nil keeps the order, otherwise the Exit options (Tag, Rate, Limit, Force, ...) that close it 自定义订单退出逻辑：返回nil保留订单，否则返回平仓选项
 	OnOrderChange       func(s *StratJob, od *ormo.InOutOrder, chgType int) // Order update callback 订单更新回调
 	OnEvent             func(s *StratJob, evt *Event)                       // Session, day, corporate action, contract roll, suspension and rejection events (see Event) 交易日/时段/除权/换月/停复牌/拒单事件
 	GetDrawDownExitRate CalcDDExitRate                                      // Calculate the ratio of tracking profit taking, drawdown, and exit 计算跟踪止盈回撤退出的比率
 	PickTimeFrame       PickTimeFrameFunc                                   // Choose a suitable trading cycle for the specified currency 为指定币选择适合的交易周期
 	OnPostApi           FnOnPostApi                                         // callback for post api PostAPI时的策略回调
-	OnShutDown          func(s *StratJob)                                   // Callback when the robot stops 机器人停止时回调
-	OnStratExit         func()
+	OnShutDown          func(s *StratJob)                                   // Runs once per job when it stops (pair rotated out or the runtime closes); the counterpart of OnStartUp 每个job停止时回调一次（品种换出或运行时关闭），与OnStartUp对应
 }
 
 const (
@@ -124,47 +124,37 @@ type BatchMap struct {
 	ExecMS  int64 // The timestamp for executing batch tasks is delayed by a few seconds upon receiving a new target; Delay exceeded and BatchMS did not receive, start execution 执行批量任务的时间戳，每收到新的标的，推迟几秒；超过DelayBatchMS未收到，开始执行
 }
 
-// PairSub subscribes a job to the K-lines of another instrument. Pair is a symbol, or `label@symbol`; Market
-// optionally names the market label. Without a label the symbol is read in the market of the job's own
-// instrument first, then in the runtime's other markets (ambiguity there is an error that asks for the label).
-type PairSub struct {
-	Pair      string
-	Market    string
-	TimeFrame string
-	WarmupNum int
-}
-
 // DataSub is the data subscription type strategies declare (re-exported from series.DataSub).
 type DataSub = series.DataSub
 
+// StratJob is one strategy running on one instrument, timeframe and account. Callbacks of one job run serially.
+// Strategy code reads the identity fields (Strat, Env, Ins, TimeFrame, Account, DataHub) and keeps its own
+// per-job state in More; everything else is reached through methods (Enter, Exit, Data, Position, IsWarmUp, the
+// Orders/Feeds/Facts/Wallet facets). The execution state below is owned by the engine and guarded by ExecState.Mu.
 type StratJob struct {
-	Strat         *TradeStrat
-	Env           *ta.BarEnv
-	DataHub       *DataHub
-	Entrys        []*EnterReq
-	Exits         []*ExitReq
-	LongOrders    []*ormo.InOutOrder
-	ShortOrders   []*ormo.InOutOrder
-	Ins           *orm.Instrument   // The currently running currency 当前运行的币种
-	TimeFrame     string            // The current running time cycle 当前运行的时间周期
-	Account       string            // The account to which the current task belongs 当前任务所属账号
-	TPMaxs        map[int64]float64 // Price at maximum profit of the order 订单最大盈利时价格
-	OrderNum      int               // All unfinished order quantities 所有未完成订单数量
-	EnteredNum    int               // The number of fully/part entered orders 已完全/部分入场的订单数量
-	CheckMS       int64             // Last timestamp of signal processing, 13 milliseconds 上次处理信号的时间戳，13位毫秒
-	LastBarMS     int64             // End timestamp of the previous candlestick 上个K线的结束时间戳，13位毫秒
-	MaxOpenLong   int               // Max open number for long position, 0 for any, -1 for disabled 最大开多数量，0不限制，-1禁止开多
-	MaxOpenShort  int               // Max open number for short position, 0 for any, -1 for disabled 最大开空数量，0不限制，-1禁止开空
-	CloseLong     bool              // whether to allow close long position 是否允许平多
-	CloseShort    bool              // whether to allow close short position 是否允许平空
-	ExgStopLoss   bool              // whether to allow stop losses in exchange side 是否允许交易所止损
-	LongSLPrice   float64           // Default long stop loss price when opening a position 开仓时默认做多止损价格
-	ShortSLPrice  float64           // Default short stop price when opening a position 开仓时默认做空止损价格
-	ExgTakeProfit bool              // whether to allow take profit in exchange side  是否允许交易所止盈
-	LongTPPrice   float64           // Default long take profit price when opening a position 开仓时默认做多止盈价格
-	ShortTPPrice  float64           // Default short take profit price when opening a position 开仓时默认做空止盈价格
-	IsWarmUp      bool              // whether in a preheating state 当前是否处于预热状态
-	More          interface{}       // Additional information for policy customization 策略自定义的额外信息
+	Strat   *TradeStrat
+	Env     *ta.BarEnv
+	DataHub *DataHub
+	Ins     *orm.Instrument // The currently running currency 当前运行的币种
+	// TimeFrame is the current running time cycle 当前运行的时间周期
+	TimeFrame string
+	// Account is the account to which the current task belongs 当前任务所属账号
+	Account string
+	// More is the per-job custom state of the strategy (the strategy object is shared by all jobs) 策略自定义的每job额外状态
+	More interface{}
+
+	entrys       []*EnterReq        // queued entry requests, drained by the engine
+	exits        []*ExitReq         // queued exit requests, drained by the engine
+	longOrders   []*ormo.InOutOrder // open long orders of the job
+	shortOrders  []*ormo.InOutOrder // open short orders of the job
+	tpMaxs       map[int64]float64  // Price at maximum profit of the order (drawdown exit) 订单最大盈利时价格
+	orderNum     int                // All unfinished order quantities 所有未完成订单数量
+	enteredNum   int                // The number of fully/part entered orders 已完全/部分入场的订单数量
+	checkMS      int64              // Last timestamp of signal processing, 13 milliseconds 上次处理信号的时间戳，13位毫秒
+	lastBarMS    int64              // End timestamp of the previous candlestick 上个K线的结束时间戳，13位毫秒
+	maxOpenLong  int                // effective long open limit: 0 any, -1 disabled (Spec.EachMaxLong unless the runtime overrides it) 当前生效的开多上限
+	maxOpenShort int                // effective short open limit (see maxOpenLong) 当前生效的开空上限
+	warmUp       bool               // whether in a preheating state 当前是否处于预热状态
 
 	// rt is the runtime context the job is bound to: one pointer shared by the jobs bound in one pass (see Runtime).
 	rt *Runtime
@@ -275,8 +265,6 @@ func (s *StratJob) rtSymbols() *catalog.Catalog {
 func NewJob(strategy *TradeStrat, env *ta.BarEnv, symbol *orm.Instrument, tf, account string) *StratJob {
 	job := &StratJob{
 		Strat: strategy, Env: env, Ins: symbol, TimeFrame: tf, Account: account,
-		TPMaxs: make(map[int64]float64), CloseLong: true, CloseShort: true,
-		ExgStopLoss: true, ExgTakeProfit: true,
 	}
 	job.DataHub = newJobDataHub(job)
 	return job

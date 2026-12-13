@@ -117,7 +117,7 @@ func (s *scnFeed) feedWith(bar scnBar, do func(*scnEnv)) {
 		if prev != nil {
 			prev(job)
 		}
-		if !job.IsWarmUp && do != nil {
+		if !job.IsWarmUp() && do != nil {
 			do(s.env)
 		}
 	}

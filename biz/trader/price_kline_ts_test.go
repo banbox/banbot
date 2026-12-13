@@ -69,7 +69,7 @@ func TestTSDataSubPremiumAndIndexKlineZeroLookahead(t *testing.T) {
 						},
 						OnData: strat.RouteData(strat.DataHandlers{
 							Custom: func(j *strat.StratJob, evt *strat.DataEvent) {
-								if j.IsWarmUp || evt.IsWarmUp {
+								if j.IsWarmUp() || evt.IsWarmUp {
 									return
 								}
 								var prevC float64

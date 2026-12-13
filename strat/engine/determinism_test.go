@@ -70,17 +70,18 @@ func TestResetJobsUsesCanonicalOpenOrderView(t *testing.T) {
 				OrderOnRotation: "open",
 			},
 		},
-		Env: &ta.BarEnv{}, Ins: btc, TimeFrame: "1m", OrderNum: 6,
+		Env: &ta.BarEnv{}, Ins: btc, TimeFrame: "1m",
 	}
+	Of(job).SetOrderCounts(6, 0)
 	strategies.SetJobMap("default", strat.Key(btc, "1m"), map[string]*strat.StratJob{"rotation": job})
 	strategies.resetJobs(state, orders)
 
-	longIDs := make([]int64, len(job.LongOrders))
-	for i, od := range job.LongOrders {
+	longIDs := make([]int64, len(Of(job).ExecutionSnapshot().LongOrders))
+	for i, od := range Of(job).ExecutionSnapshot().LongOrders {
 		longIDs[i] = od.ID
 	}
-	shortIDs := make([]int64, len(job.ShortOrders))
-	for i, od := range job.ShortOrders {
+	shortIDs := make([]int64, len(Of(job).ExecutionSnapshot().ShortOrders))
+	for i, od := range Of(job).ExecutionSnapshot().ShortOrders {
 		shortIDs[i] = od.ID
 	}
 	if !slices.Equal(longIDs, []int64{2, 4, 6}) || !slices.Equal(shortIDs, []int64{1, 3, 5}) {

@@ -32,9 +32,9 @@ func DerivedSpread(pol *config.RunPolicyConfig) *strat.TradeStrat {
 					return
 				}
 				switch {
-				case v < -z && len(s.LongOrders) == 0:
+				case v < -z && s.Orders().Count(strat.Long) == 0:
 					_ = s.Enter(strat.Long, strat.Tag("spread_low"))
-				case v > z && len(s.LongOrders) > 0:
+				case v > z && s.Orders().Count(strat.Long) > 0:
 					_ = s.Exit(strat.Tag("spread_high"))
 				}
 			},

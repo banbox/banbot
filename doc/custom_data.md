@@ -227,7 +227,7 @@ func NormalizedSeriesBinding(binding SeriesBinding) SeriesBinding {
 
 - 主周期与辅助周期 K 线、自定义与派生序列、逐笔、盘口、实时 K 线都经它投递，`ev.Role` 区分（`DataRoleMain/Info/Custom/Derived/Trades/Depth/Live`）。
 - `OnBar` 是主周期 K 线的语法糖：设置后主周期事件交给它，其余事件仍进 `OnData`。
-- `OnDataSubs`、`OnPairInfos` 声明订阅，`DataHub` 是任务内的数据视图。
+- `OnDataSubs` 是唯一的订阅入口（其他周期/品种用 `s.Feeds().Ref`，推送流用 `s.Feeds().Ws`），`DataHub` 是任务内的数据视图。
 - 旧接口 `OnInfoBar`、`OnWsTrades`、`OnWsDepth`、`OnWsKline`、`OnWsData` 已删除，迁移见 bandoc 升级说明。
 
 内部主链路统一围绕 `DataSeries`。
@@ -540,7 +540,7 @@ QuestDB 自定义时序删除不是“永远逻辑删除”，也不是每次删
 
 #### websocket 数据
 
-- `Spec.WsSubs` 声明订阅；逐笔、盘口、实时 K 线分别以 `DataRoleTrades/DataRoleDepth/DataRoleLive` 进入 `OnData`（`ev.Trades`、`ev.Depth`、`ev.Row`）
+- 在 `OnDataSubs` 中用 `s.Feeds().Ws(strat.WsTrade|WsDepth|WsKline, pair)` 声明订阅（`pair` 为 `""` 或 `_cur_` 表示任务自身品种）；逐笔、盘口、实时 K 线分别以 `DataRoleTrades/DataRoleDepth/DataRoleLive` 进入 `OnData`（`ev.Trades`、`ev.Depth`、`ev.Row`）
 - 没有 `OnData` 的策略不会注册 ws 订阅
 
 ### 6.4 `DataHub` 作为统一运行时缓存
@@ -649,8 +649,8 @@ OnData: strat.RouteData(strat.DataHandlers{
 
 ### 7.2 已删除的旧接口
 
-- `OnInfoBar`、`OnWsTrades`、`OnWsDepth`、`OnWsKline`、`OnWsData` 已删除；改用 `OnData` 的 `Info` 角色与 `Spec.WsSubs`。
-- `OnPairInfos` 保留，内部桥接为 `DataSub{Source: "kline", ...}`；辅助 K 线以 `DataRoleInfo` 进入 `OnData`。
+- `OnInfoBar`、`OnWsTrades`、`OnWsDepth`、`OnWsKline`、`OnWsData` 已删除；改用 `OnData` 的 `Info` 角色与 `s.Feeds().Ws`。
+- `OnPairInfos`/`PairSub`/`Spec.WsSubs` 已删除；辅助 K 线用 `s.Feeds().Ref` 在 `OnDataSubs` 声明（`DataSub{Source: "kline", ...}`），以 `DataRoleInfo` 进入 `OnData`。
 - `OnBar` 保留为主周期语法糖，同一事件不会同时调用 `OnBar` 与 `OnData`。
 
 ### 7.3 新代码不要再把 Kline 当作通用自定义数据契约
@@ -689,7 +689,7 @@ OnData: strat.RouteData(strat.DataHandlers{
 策略编译和回测仍应在 `../banstrats` 侧完成，以确保：
 
 - 策略代码和 banbot 接口同步编译
-- `OnBar` / `OnPairInfos` 与 `OnData` 的各角色同时得到验证
+- `OnBar` / `OnDataSubs` 的 `Ref` 与 `OnData` 的各角色同时得到验证
 - 回测报表对比基于真实策略项目，而不是只跑 banbot 单仓库单元测试
 
 ---

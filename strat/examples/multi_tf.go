@@ -43,10 +43,10 @@ func MultiTF(pol *config.RunPolicyConfig) *strat.TradeStrat {
 				st, _ := s.More.(*multiTFState)
 				fastMA, slowMA := ta.SMA(s.Env.Close, fast), ta.SMA(s.Env.Close, slow)
 				cross := ta.Cross(fastMA, slowMA)
-				if cross == -1 && len(s.LongOrders) > 0 {
+				if cross == -1 && s.Orders().Count(strat.Long) > 0 {
 					_ = s.Exit(strat.Tag("ma_down"))
 				}
-				if cross == 1 && len(s.LongOrders) == 0 && st != nil && st.trendUp {
+				if cross == 1 && s.Orders().Count(strat.Long) == 0 && st != nil && st.trendUp {
 					_ = s.Enter(strat.Long, strat.Tag("htf_up"))
 				}
 			},

@@ -1,6 +1,7 @@
 package trader
 
 import (
+	"github.com/banbox/banbot/strat/engine"
 	"reflect"
 	"slices"
 	"testing"
@@ -67,7 +68,7 @@ func TestScenarioUSStockShortSale(t *testing.T) {
 
 	// the price falls to 190: unrealised (200 - 190) x 100 = 1,000.00
 	env.feedWith(scnBar{At: "2024-06-03 13:00", C: 190}, func(s *strat.StratJob) {
-		if err := s.Orders().Close(&strat.ExitReq{Tag: "cover", Dirt: 0}); err != nil {
+		if err := engine.Of(s).SubmitExit(&strat.ExitReq{Tag: "cover", Dirt: 0}); err != nil {
 			t.Fatalf("cover: %v", err.Short())
 		}
 	})
@@ -94,7 +95,7 @@ func TestScenarioUSStockShortThroughStrategy(t *testing.T) {
 	env := scnUSStock(t)
 	env.feed(scnBar{At: "2024-06-03 10:00", C: 200})
 	env.feedWith(scnBar{At: "2024-06-03 11:00", C: 200}, func(s *strat.StratJob) {
-		if err := s.Orders().Open(&strat.EnterReq{Tag: "short", Short: true, Amount: 100}); err != nil {
+		if err := engine.Of(s).SubmitEnter(&strat.EnterReq{Tag: "short", Short: true, Amount: 100}); err != nil {
 			t.Errorf("OpenOrder(short) on an instrument whose rules allow short selling: %v", err.Short())
 		}
 	})
@@ -122,7 +123,7 @@ func TestScenarioForexSwapAndBaseCurrency(t *testing.T) {
 
 	env.feed(scnBar{At: "2024-03-05 20:00", C: 150})
 	env.feedWith(scnBar{At: "2024-03-05 21:00", C: 150}, func(s *strat.StratJob) {
-		if err := s.Orders().Open(&strat.EnterReq{Tag: "long", Amount: 10_000}); err != nil {
+		if err := engine.Of(s).SubmitEnter(&strat.EnterReq{Tag: "long", Amount: 10_000}); err != nil {
 			t.Fatalf("open: %v", err.Short())
 		}
 	})
@@ -159,7 +160,7 @@ func TestScenarioForexSwapAndBaseCurrency(t *testing.T) {
 
 	// The day rolls at 00:00: 10,000 x -0.012 = JPY -120.00, attributed to the order.
 	env.feedWith(scnBar{At: "2024-03-06 00:00", C: 151}, func(s *strat.StratJob) {
-		if err := s.Orders().Close(&strat.ExitReq{Tag: "close"}); err != nil {
+		if err := engine.Of(s).SubmitExit(&strat.ExitReq{Tag: "close"}); err != nil {
 			t.Fatalf("close: %v", err.Short())
 		}
 	})
@@ -197,11 +198,11 @@ func TestScenarioMissingFXRate(t *testing.T) {
 	env.feed(scnBar{At: "2024-03-05 20:00", C: 150})
 	env.feedWith(scnBar{At: "2024-03-05 21:00", C: 150}, func(s *strat.StratJob) {
 		// sized from a stake in the base currency
-		if err := s.Orders().Open(&strat.EnterReq{Tag: "by_cost", LegalCost: 5_000}); err != nil {
+		if err := engine.Of(s).SubmitEnter(&strat.EnterReq{Tag: "by_cost", LegalCost: 5_000}); err != nil {
 			t.Fatalf("open by cost: %v", err.Short())
 		}
 		// sized by quantity: the margin cannot be compared with funds held in EUR
-		if err := s.Orders().Open(&strat.EnterReq{Tag: "by_amount", Amount: 10_000}); err != nil {
+		if err := engine.Of(s).SubmitEnter(&strat.EnterReq{Tag: "by_amount", Amount: 10_000}); err != nil {
 			t.Fatalf("open by amount: %v", err.Short())
 		}
 	})
@@ -277,7 +278,7 @@ func TestScenarioFixedFXRate(t *testing.T) {
 	env.feed(scnBar{At: "2024-03-05 20:00", C: 150})
 	env.feedWith(scnBar{At: "2024-03-05 21:00", C: 150}, func(s *strat.StratJob) {
 		// a stake of EUR 9,375 is JPY 1,500,000 of position value: 10,000 units at 150.00
-		if err := s.Orders().Open(&strat.EnterReq{Tag: "by_cost", LegalCost: 9_375}); err != nil {
+		if err := engine.Of(s).SubmitEnter(&strat.EnterReq{Tag: "by_cost", LegalCost: 9_375}); err != nil {
 			t.Fatalf("open: %v", err.Short())
 		}
 	})
@@ -315,7 +316,7 @@ func TestScenarioCryptoPerpFunding(t *testing.T) {
 
 	env.feed(scnBar{At: "2024-03-05 04:00", C: 60_000})
 	env.feedWith(scnBar{At: "2024-03-05 05:00", C: 60_000}, func(s *strat.StratJob) {
-		if err := s.Orders().Open(&strat.EnterReq{Tag: "long", Amount: 0.1}); err != nil {
+		if err := engine.Of(s).SubmitEnter(&strat.EnterReq{Tag: "long", Amount: 0.1}); err != nil {
 			t.Fatalf("open: %v", err.Short())
 		}
 	})
@@ -352,7 +353,7 @@ func TestScenarioCryptoPerpFunding(t *testing.T) {
 	env.feed(scnBar{At: "2024-03-05 15:00", C: 62_000})
 	funding("2024-03-05 16:00", -0.0002)
 	env.feedWith(scnBar{At: "2024-03-05 16:00", C: 62_000}, func(s *strat.StratJob) {
-		if err := s.Orders().Close(&strat.ExitReq{Tag: "close"}); err != nil {
+		if err := engine.Of(s).SubmitExit(&strat.ExitReq{Tag: "close"}); err != nil {
 			t.Fatalf("close: %v", err.Short())
 		}
 	})

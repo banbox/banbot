@@ -15,7 +15,7 @@ func ContinuousDemo(pol *config.RunPolicyConfig) *strat.TradeStrat {
 		},
 		Handlers: strat.Handlers{
 			OnBar: func(job *strat.StratJob) {
-				if job.Env.Close.Get(0) > ta.SMA(job.Env.Close, 20).Get(0) && len(job.LongOrders) == 0 {
+				if job.Env.Close.Get(0) > ta.SMA(job.Env.Close, 20).Get(0) && job.Orders().Count(strat.Long) == 0 {
 					_ = job.Enter(strat.Long, strat.Tag("ma_up"), strat.Notional(20000))
 				}
 			},

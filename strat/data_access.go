@@ -87,6 +87,27 @@ func (v JobFeeds) Ref(symbol, timeframe string, warmupNum ...int) *DataSub {
 	}
 }
 
+// Ws declares a websocket push stream of an instrument for OnDataSubs: kind is WsTrade, WsDepth or WsKline and
+// pair is a symbol (or `label@symbol`); "" or "_cur_" is the job's own instrument. The pushes arrive in OnData as
+// DataRoleTrades, DataRoleDepth or DataRoleLive. Push streams need OnData.
+func (v JobFeeds) Ws(kind WsKind, pair string) *DataSub {
+	s := v.j
+	sym := strings.TrimSpace(pair)
+	sub := &DataSub{Source: wsSourcePrefix + kind}
+	if s == nil {
+		if sym != "" && sym != "_cur_" {
+			sub.Ins = &orm.Instrument{Symbol: sym}
+		}
+		return sub
+	}
+	if sym == "" || sym == "_cur_" {
+		sub.Ins = s.Ins
+	} else {
+		sub.Ins = s.resolveRefExSymbol(sym, true)
+	}
+	return sub
+}
+
 // Env returns the synchronized *ta.BarEnv of a subscribed auxiliary timeframe
 // (symbol == "" or "_cur_") or cross-symbol reference K-line stream from s.DataHub.
 // It returns nil until at least one K-line bar of that stream has arrived; once

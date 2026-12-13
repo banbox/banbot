@@ -152,7 +152,7 @@ Trader.FeedDataSeries drives time-series jobs. Shared-account bridges project ex
 
 ## Strategy orders and account state
 
-Strategies normally call only `job.Orders().Open`/`Close`. They queue requests; the manager validates, matches or sends them. Use `engine.Of(job).ProcessRuntimeOrders()` for explicit handling; an order manager is resolved from the owning task's `TradingState` and the account name.
+Strategies normally call only `job.Enter`/`job.Exit`. They queue requests (the internal `strat.EnterReq`/`strat.ExitReq` values the manager methods below take; the engine submits prebuilt ones through `engine.Of(job).SubmitEnter/SubmitExit`); the manager validates, matches or sends them. Use `engine.Of(job).ProcessRuntimeOrders()` for explicit handling; an order manager is resolved from the owning task's `TradingState` and the account name.
 
 ```go
 // IOrderMgr method signatures:

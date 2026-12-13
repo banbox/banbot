@@ -83,7 +83,7 @@ func TestOpenOrderSizingChecksAndTypedRejections(t *testing.T) {
 			job, events := sizingJob(t, tc.market)
 			jobStateOf(job).BindAccountBridge(&fakeBridge{probe: tc.bridge})
 			req := tc.req
-			if err := job.Orders().Open(&req); err != nil {
+			if err := Of(job).SubmitEnter(&req); err != nil {
 				t.Fatalf("OpenOrder must not return an error for a typed refusal: %v", err.Short())
 			}
 			Of(job).Eng().FlushEvents()
@@ -112,10 +112,10 @@ func TestOpenOrderSizingChecksAndTypedRejections(t *testing.T) {
 
 func TestOpenOrderStillErrorsOnMalformedRequests(t *testing.T) {
 	job, events := sizingJob(t, banexg.MarketLinear)
-	if err := job.Orders().Open(&strat.EnterReq{Tag: "", LegalCost: 100}); err == nil {
+	if err := Of(job).SubmitEnter(&strat.EnterReq{Tag: "", LegalCost: 100}); err == nil {
 		t.Fatal("missing tag is malformed")
 	}
-	if err := job.Orders().Open(&strat.EnterReq{Tag: "x", RiskRate: 2}); err == nil {
+	if err := Of(job).SubmitEnter(&strat.EnterReq{Tag: "x", RiskRate: 2}); err == nil {
 		t.Fatal("RiskRate > 1 is malformed")
 	}
 	Of(job).Eng().FlushEvents()
@@ -127,7 +127,7 @@ func TestOpenOrderStillErrorsOnMalformedRequests(t *testing.T) {
 func TestNoGlobalMinimumStake(t *testing.T) {
 	// the minimum order is the rule set's business: without an account bridge a small stake is queued
 	job, events := sizingJob(t, banexg.MarketLinear)
-	if err := job.Orders().Open(&strat.EnterReq{Tag: "tiny", LegalCost: 0.5}); err != nil {
+	if err := Of(job).SubmitEnter(&strat.EnterReq{Tag: "tiny", LegalCost: 0.5}); err != nil {
 		t.Fatalf("tiny stake: %v", err.Short())
 	}
 	Of(job).Eng().FlushEvents()
@@ -143,10 +143,10 @@ func TestLeverageAppliesOnlyWhereTheRulesAdjustIt(t *testing.T) {
 		t.Fatalf("rules: perp %+v spot %+v", perp.Facts().Rules(), spot.Facts().Rules())
 	}
 	reqPerp, reqSpot := &strat.EnterReq{Tag: "t", LegalCost: 500, Leverage: 3}, &strat.EnterReq{Tag: "t", LegalCost: 500, Leverage: 3}
-	if err := perp.Orders().Open(reqPerp); err != nil {
+	if err := Of(perp).SubmitEnter(reqPerp); err != nil {
 		t.Fatal(err.Short())
 	}
-	if err := spot.Orders().Open(reqSpot); err != nil {
+	if err := Of(spot).SubmitEnter(reqSpot); err != nil {
 		t.Fatal(err.Short())
 	}
 	if reqPerp.Leverage != 3 || reqSpot.Leverage != 0 {
@@ -163,7 +163,7 @@ func TestUnitValueCapsTheStakeByVolumeInBaseCurrency(t *testing.T) {
 	jobStateOf(job).BindAccountBridge(fb)
 	// the stake is the auto-sized one: stake_amount 100 x cost rate 50
 	req := &strat.EnterReq{Tag: "t", CostRate: 50}
-	if err := job.Orders().Open(req); err != nil {
+	if err := Of(job).SubmitEnter(req); err != nil {
 		t.Fatal(err.Short())
 	}
 	if req.LegalCost != 1200 {
@@ -189,7 +189,7 @@ func TestZeroStakeRoundsToZero(t *testing.T) {
 	job, _ := newRiskSizingTestJob(t, banexg.MarketLinear, cfg, 10000, 2000, 1000)
 	var got []*strat.Event
 	job.Strat.OnEvent = func(_ *strat.StratJob, e *strat.Event) { got = append(got, e) }
-	if err := job.Orders().Open(&strat.EnterReq{Tag: "t"}); err != nil {
+	if err := Of(job).SubmitEnter(&strat.EnterReq{Tag: "t"}); err != nil {
 		t.Fatal(err.Short())
 	}
 	Of(job).Eng().FlushEvents()

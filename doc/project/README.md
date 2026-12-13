@@ -92,7 +92,7 @@ banbot 是一个 Go 编写的量化交易系统，覆盖：策略配置、品种
 1. `entry` 解析命令与配置，生成唯一 Spec，由 `NewRunPlan` 得到纯数据运行计划（Profile/Engine/Topology/Services，合法性规则在 `config/run_plan.go`，与 Web 预检共用），按配置 `markets` 创建市场与场所会话，创建 `Process` 与 `Runtime`，注入配置快照、存储、市场、取消信号，并执行 `Runtime.SyncMarkets`（证券主表同步、配置品种名解析）；实盘机器人经 `Launcher` 的固定阶段启动（见 [08](08_entry_opt_web_rpc.md)「启动架构」）。
 2. 按 `run_policy.engine` 经注册引擎分派（`Engine.Plan/Backtest/Live`）：时序 → `goods` 选品 + `strat` 生成 Job；因子 → `factor/runner`（统计套利经 `factor/strategies/statarb` 注册）构建定义、Universe、决策计划。
 3. `data` 把行情或第三方数据统一转成 `orm.DataSeries`（回测由 `HistProvider`+feeder 回放，实盘由 `LiveProvider`+`LiveSpider`）。bar 的对齐与闭合时刻由品种的交易日历（`orm.Instrument.Calendar()`，[09](09_calendar.md)）给出，K 线按品种族存入 `bar_{family}_{tf}`，读取时按市场 `adjust` 复权。
-4. 时序：`trader.Trader` 分发到 Job，策略产生 `EnterReq/ExitReq`（只入队不下单），经回调交给订单管理器。因子：快照冻结当轮可见数据 → Session 计算 → 组合/policy 生成目标。
+4. 时序：`trader.Trader` 分发到 Job，策略经 `Enter/Exit` 选项产生请求（内部 `EnterReq/ExitReq`，只入队不下单），经回调交给订单管理器。因子：快照冻结当轮可见数据 → Session 计算 → 组合/policy 生成目标。
 5. 订单：回测用 `SimBroker`（`biz/orders/odmgr*.go`，撮合核在 `execution/sim`，与 dry_run 的 `PaperAdapter` 分离），待成交单拒绝非有限候选成交价，OCO 组先校验所有已匹配候选再选成交腿；实盘与 dry_run 一律走 `execution`（`TSOrderMgr` / 共享账户 `account.SharedAccount`，先落库、后发送的状态机），Hub 模式经本机 Unix socket RPC；各能力在回测、dry_run、实盘中的支持情况见 [05](05_biz_orders_live.md)「支持矩阵」。资金、持仓、保证金统一由 `ledger.Book`（经 `account.AccountLedger` 暴露给订单管理器与 `VenueBalances` 读视图）记账；连续合约换月与到期保护见 [05](05_biz_orders_live.md)「5b. 连续合约」。
 6. `orm` 持久化 K 线、时序、订单、任务。`web`/`rpc`/`live` 提供监控、控制与通知。实盘仪表盘按账户订阅订单、余额和生命周期变动，按事件刷新 HTTP 快照。停机和恢复时间轴跨重启保留最近两次运行。独立 `inspect` 进程定时读取节点诊断，仪表盘按账户展示最近巡检快照。
 

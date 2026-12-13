@@ -2,6 +2,7 @@ package runtimeplan
 
 import (
 	"github.com/banbox/banbot/series"
+	"github.com/banbox/banbot/strat/engine"
 	"os"
 	"slices"
 	"strconv"
@@ -229,32 +230,26 @@ func TestInspectCollectsCanonicalRuntimePlanWithoutDataAccess(t *testing.T) {
 					return []string{"ETH/USDT:USDT", "BTC/USDT:USDT", "BTC/USDT:USDT"}
 				},
 				OnStartUp: func(job *strat.StratJob) {
-					if job.IsWarmUp || job.MaxOpenLong != 0 || job.MaxOpenShort != 0 || job.OrderNum != 0 {
+					if job.IsWarmUp() || engine.Of(job).ExecutionSnapshot().MaxOpenLong != 0 || engine.Of(job).ExecutionSnapshot().MaxOpenShort != 0 || engine.Of(job).ExecutionSnapshot().OrderNum != 0 {
 						t.Fatalf("inspection job did not match real OnStartUp initial state: %+v", job)
 					}
 					startupCalls++
-					job.TPMaxs[readSID(job)] = 1
-				},
-				OnPairInfos: func(job *strat.StratJob) []*strat.PairSub {
-					sid := readSID(job)
-					if job.TPMaxs[sid] != 1 {
-						t.Fatalf("OnPairInfos ran before OnStartUp")
-					}
-					if sid == 1 {
-						return []*strat.PairSub{{Pair: "ETH/USDT:USDT", TimeFrame: "15m", WarmupNum: 20}}
-					}
-					return []*strat.PairSub{{Pair: "BTC/USDT:USDT", TimeFrame: "30m", WarmupNum: 21}}
+					job.More = true
 				},
 				OnDataSubs: func(job *strat.StratJob) []*series.DataSub {
 					sid := readSID(job)
-					if job.TPMaxs[sid] != 1 {
+					if job.More != true {
 						t.Fatalf("OnDataSubs ran before OnStartUp")
 					}
 					tf := "1d"
 					if sid == 2 {
 						tf = "4h"
 					}
-					return []*series.DataSub{{Source: "", TimeFrame: tf, WarmupNum: 3, Fields: []string{"close", "close"}, SeriesFields: []string{"close"}}}
+					ref := job.Feeds().Ref("BTC/USDT:USDT", "30m", 21)
+					if sid == 1 {
+						ref = job.Feeds().Ref("ETH/USDT:USDT", "15m", 20)
+					}
+					return []*series.DataSub{ref, {Source: "", TimeFrame: tf, WarmupNum: 3, Fields: []string{"close", "close"}, SeriesFields: []string{"close"}}}
 				},
 			},
 		}
@@ -744,10 +739,10 @@ func TestInspectRecordsOrderAPICallsWithRealStartupState(t *testing.T) {
 			},
 			Handlers: strat.Handlers{
 				OnStartUp: func(job *strat.StratJob) {
-					if job.IsWarmUp || job.MaxOpenLong != 0 || job.MaxOpenShort != 0 {
+					if job.IsWarmUp() || engine.Of(job).ExecutionSnapshot().MaxOpenLong != 0 || engine.Of(job).ExecutionSnapshot().MaxOpenShort != 0 {
 						t.Fatalf("unexpected inspection startup state")
 					}
-					_ = job.Orders().Open(&strat.EnterReq{Tag: "forbidden"})
+					_ = engine.Of(job).SubmitEnter(&strat.EnterReq{Tag: "forbidden"})
 				},
 			},
 		}

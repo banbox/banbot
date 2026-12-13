@@ -73,7 +73,7 @@ func (s *RemoteCommandService) runForceEnter(cmd RemoteCommand) (*RemoteCommandR
 				return err
 			}
 		}
-		return job.Orders().Open(req)
+		return engine.Of(job).SubmitEnter(req)
 	}()
 	if err != nil {
 		return nil, err

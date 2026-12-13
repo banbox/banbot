@@ -2,6 +2,7 @@ package live_test
 
 import (
 	"context"
+	"github.com/banbox/banbot/strat/engine"
 	"testing"
 
 	ords "github.com/banbox/banbot/biz/orders"
@@ -27,7 +28,7 @@ func TestTimeSeriesManagedGenerationWarmupFillEnvironmentEndAndJoin(t *testing.T
 	warm, live := 0, 0
 	var entered []*ormo.InOutOrder
 	sub := &series.DataSub{Source: "kline", Ins: symbols[1], TimeFrame: "1m", WarmupNum: 2, Fields: []string{"close"}}
-	job := &strat.StratJob{Account: "default", Ins: symbols[1], TimeFrame: "1m", CloseLong: true, CloseShort: true, Strat: &strat.TradeStrat{
+	job := &strat.StratJob{Account: "default", Ins: symbols[1], TimeFrame: "1m", Strat: &strat.TradeStrat{
 		Spec: strat.Spec{
 			Name: "legacy",
 		},
@@ -47,7 +48,7 @@ func TestTimeSeriesManagedGenerationWarmupFillEnvironmentEndAndJoin(t *testing.T
 		}
 		live++
 		if live == 1 {
-			if err := job.Orders().Open(&strat.EnterReq{Amount: 1, Tag: "managed-ts"}); err != nil {
+			if err := engine.Of(job).SubmitEnter(&strat.EnterReq{Amount: 1, Tag: "managed-ts"}); err != nil {
 				t.Error(err)
 			}
 			orders, _, err := ords.ProcessJobOrders(job)

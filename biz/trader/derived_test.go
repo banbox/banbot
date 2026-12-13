@@ -76,8 +76,7 @@ func TestDerivedTraderDelivery(t *testing.T) {
 			deps.Trading.SetOrderManager(account, &batchRuntimeOrderMgr{})
 			tradeStrat := &strat.TradeStrat{
 				Spec: strat.Spec{
-					Name:      "basket",
-					BatchInfo: true,
+					Name: "basket",
 				},
 				Handlers: strat.Handlers{
 					OnDataSubs: func(*strat.StratJob) []*series.DataSub {

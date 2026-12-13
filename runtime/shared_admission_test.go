@@ -3,6 +3,7 @@ package runtime
 import (
 	"context"
 	"fmt"
+	"github.com/banbox/banbot/strat/engine"
 	"testing"
 
 	"github.com/banbox/banbot/biz/orders"
@@ -34,7 +35,7 @@ func TestSharedAdmissionRejectsBeforeExecution(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			f.job.Entrys = []*strat.EnterReq{{Tag: "rejected", StratName: "legacy", Amount: 1}}
+			engine.Of(f.job).SetRequests([]*strat.EnterReq{{Tag: "rejected", StratName: "legacy", Amount: 1}}, nil)
 			entries, exits, e := manager.ProcessOrders(f.job)
 			if e != nil {
 				t.Fatal(e)
@@ -75,7 +76,7 @@ func TestSharedAdmissionLimitsAndZeroDefaults(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			f.job.Entrys = []*strat.EnterReq{{Tag: "first", Amount: 1}, {Tag: "second", Amount: 1}}
+			engine.Of(f.job).SetRequests([]*strat.EnterReq{{Tag: "first", Amount: 1}, {Tag: "second", Amount: 1}}, nil)
 			entries, _, e := manager.ProcessOrders(f.job)
 			if e != nil {
 				t.Fatal(e)
@@ -214,8 +215,7 @@ func TestSharedAdmissionRejectionStillAllowsExit(t *testing.T) {
 	f := newSharedTriggerFixture(t)
 	f.entry(t, &strat.EnterReq{Tag: "held", Amount: 1})
 	f.rt.Core.SetPairBanUntil(f.job.Ins.ID, 1000)
-	f.job.Entrys = []*strat.EnterReq{{Tag: "blocked", Amount: 1}}
-	f.job.Exits = []*strat.ExitReq{{Tag: "risk-reduction"}}
+	engine.Of(f.job).SetRequests([]*strat.EnterReq{{Tag: "blocked", Amount: 1}}, []*strat.ExitReq{{Tag: "risk-reduction"}})
 	entries, exits, err := f.manager.ProcessOrders(f.job)
 	if err != nil || len(entries) != 0 || len(exits) != 1 || f.steps(t) != 0 {
 		t.Fatalf("entry rejection blocked exit: entries=%d exits=%d error=%v", len(entries), len(exits), err)

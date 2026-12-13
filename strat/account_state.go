@@ -181,7 +181,7 @@ func (v JobWallet) Equity() float64 {
 	if s == nil {
 		return core.AmtDust
 	}
-	if s.isWarmUp() {
+	if s.IsWarmUp() {
 		return s.fallbackAccountEquity()
 	}
 	metrics := s.readAccountMetrics()
@@ -208,7 +208,7 @@ func (v JobWallet) Available() float64 {
 	if s == nil {
 		return 0
 	}
-	if s.isWarmUp() {
+	if s.IsWarmUp() {
 		return s.fallbackAccountEquity()
 	}
 	metrics := s.readAccountMetrics()
@@ -231,7 +231,7 @@ func (v JobWallet) Available() float64 {
 // account's High-Water Mark since run start (0 when at peak or during warmup).
 func (v JobWallet) Drawdown() float64 {
 	s := v.j
-	if s == nil || s.isWarmUp() {
+	if s == nil || s.IsWarmUp() {
 		return 0
 	}
 	metrics := s.readAccountMetrics()

@@ -896,7 +896,7 @@ func (t *Trader) onAccountInfoSeries(account string, env *ta.BarEnv, evt *orm.Da
 		fields := engine.Of(job).Eng().SetData(evt)
 		engine.Of(job).SetWarmUp(isWarmup)
 		engine.Of(job).Eng().DeliverData(strat.DataRoleInfo, fields, evt.Ins, env)
-		if job.Strat.BatchInfo && job.Strat.OnBatchInfos != nil {
+		if job.Strat.OnBatchInfos != nil {
 			AddBatchJob(t.runtime, t.BatchState(), account, evt.TimeFrame, job, env)
 		}
 	}
@@ -931,7 +931,7 @@ func (t *Trader) onAccountDataSeriesJob(odMgr accountpkg.IOrderMgr, job *strat.S
 	engine.Of(job).Eng().DeliverMain(fields)
 	engine.Of(job).Eng().AfterBar(evt) // session close
 	isWarmup := engine.Of(job).IsWarmUpState()
-	isBatch := job.Strat.BatchInOut && job.Strat.OnBatchJobs != nil
+	isBatch := job.Strat.OnBatchJobs != nil
 	if !barExpired {
 		if isBatch {
 			AddBatchJob(t.runtime, t.BatchState(), account, evt.TimeFrame, job, nil)

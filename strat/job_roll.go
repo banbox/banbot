@@ -65,7 +65,7 @@ func (v JobFacts) ContractSymbols() []string {
 	state := s.executionState()
 	state.Mu.Lock()
 	defer state.Mu.Unlock()
-	for _, list := range [][]*ormo.InOutOrder{s.LongOrders, s.ShortOrders} {
+	for _, list := range [][]*ormo.InOutOrder{s.longOrders, s.shortOrders} {
 		for _, od := range list {
 			if od != nil && !slices.Contains(out, od.Symbol) {
 				out = append(out, od.Symbol)
@@ -81,7 +81,7 @@ func (v JobOrders) Lists() (long, short []*ormo.InOutOrder) {
 	state := s.executionState()
 	state.Mu.Lock()
 	defer state.Mu.Unlock()
-	return append([]*ormo.InOutOrder(nil), s.LongOrders...), append([]*ormo.InOutOrder(nil), s.ShortOrders...)
+	return append([]*ormo.InOutOrder(nil), s.longOrders...), append([]*ormo.InOutOrder(nil), s.shortOrders...)
 }
 
 // On returns the job's open orders that live on the contract with symbol.
@@ -91,7 +91,7 @@ func (v JobOrders) On(symbol string) []*ormo.InOutOrder {
 	state := s.executionState()
 	state.Mu.Lock()
 	defer state.Mu.Unlock()
-	for _, list := range [][]*ormo.InOutOrder{s.LongOrders, s.ShortOrders} {
+	for _, list := range [][]*ormo.InOutOrder{s.longOrders, s.shortOrders} {
 		for _, od := range list {
 			if od != nil && od.Symbol == symbol && od.Status < ormo.InOutStatusFullExit {
 				out = append(out, od)

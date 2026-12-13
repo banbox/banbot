@@ -2,6 +2,7 @@ package trader
 
 import (
 	exacct "github.com/banbox/banbot/execution/account"
+	"github.com/banbox/banbot/strat/engine"
 
 	"context"
 	"fmt"
@@ -25,7 +26,7 @@ func TestLiveFakeVenueRefusedEntryIsNotRetried(t *testing.T) {
 	v.setMode(func(fvCreate) fvMode { return fvRefuse })
 	fvBar(rt, "BTC/USDT:USDT", "2030-03-06 08:00", 100, nil)
 	fvBar(rt, "BTC/USDT:USDT", "2030-03-06 09:00", 100, func(job *strat.StratJob) {
-		_ = job.Orders().Open(&strat.EnterReq{Tag: "btc", Amount: 1})
+		_ = engine.Of(job).SubmitEnter(&strat.EnterReq{Tag: "btc", Amount: 1})
 	})
 	// the refusal reaches the strategy once, typed, as the next bar starts
 	// "no open order" is also true before the order exists, so wait for the typed refusal itself: the projection
@@ -74,7 +75,7 @@ func TestLiveFakeVenueThrottledEntryIsBoundedThenTyped(t *testing.T) {
 	v.setMode(func(fvCreate) fvMode { return fvThrottle })
 	fvBar(rt, "BTC/USDT:USDT", "2030-03-06 08:00", 100, nil)
 	fvBar(rt, "BTC/USDT:USDT", "2030-03-06 09:00", 100, func(job *strat.StratJob) {
-		_ = job.Orders().Open(&strat.EnterReq{Tag: "btc", Amount: 1})
+		_ = engine.Of(job).SubmitEnter(&strat.EnterReq{Tag: "btc", Amount: 1})
 	})
 	fvEventually(t, "the bounded attempts", func() bool { return len(v.createLog()) >= 4 })
 	time.Sleep(time.Second)
@@ -105,7 +106,7 @@ func TestLiveFakeVenueOrderRateGuardHaltsTheAccount(t *testing.T) {
 	fvBar(rt, "BTC/USDT:USDT", "2030-03-06 08:00", 100, nil)
 	for i, at := range []string{"2030-03-06 09:00", "2030-03-06 10:00", "2030-03-06 11:00", "2030-03-06 12:00"} {
 		_ = fvBarErr(rt, "BTC/USDT:USDT", at, 100, func(job *strat.StratJob) {
-			_ = job.Orders().Open(&strat.EnterReq{Tag: fmt.Sprintf("btc%d", i), Amount: 1})
+			_ = engine.Of(job).SubmitEnter(&strat.EnterReq{Tag: fmt.Sprintf("btc%d", i), Amount: 1})
 		})
 		// the simulated clock runs ahead of real time: let the sender apply this bar's command before the next bar
 		rt.account(fvAccCrypt).mgr.FlushSends(5 * time.Second)
@@ -142,7 +143,7 @@ func TestLiveFakeVenueRefusedExitIsNotRetried(t *testing.T) {
 	})
 	v.setMode(func(c fvCreate) fvMode { return fvRefuse })
 	fvBar(rt, "BTC/USDT:USDT", "2030-03-06 10:00", 100, func(job *strat.StratJob) {
-		if err := job.Orders().Close(&strat.ExitReq{Tag: "test", Dirt: core.OdDirtLong}); err != nil {
+		if err := engine.Of(job).SubmitExit(&strat.ExitReq{Tag: "test", Dirt: core.OdDirtLong}); err != nil {
 			t.Errorf("close: %v", err.Short())
 		}
 	})

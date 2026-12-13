@@ -128,7 +128,7 @@ K 线扩展定义的 Name 可以是业务标签，不是独立 source 名；订�
 
 因子 VersionRecord/VersionStore/Snapshot 提供事件、可见、接收时间和修订版本的 PIT 流程；普通最新值 SeriesStore 不能据 K 线时间推导这些证据。使用数据库最新值进行因子回测必须明确 static-approximation；需要严格 PIT 时提供有版本和可见性证据的历史输入。TS DataHub 是事件驱动的最近值/数值历史视图，不是任意源的 as-of join。基本面是例外的专用路径：它按发布时间存储，策略通过时点视图读取（见 §9），不经过数据源与 feeder。
 
-实时逐笔成交、盘口和 WebSocket K 线经 `Spec.WsSubs` 订阅后，以 `DataRoleTrades/DataRoleDepth/DataRoleLive` 进入同一个 `OnData`；它们不是自定义时序数据源的通用回退。
+实时逐笔成交、盘口和 WebSocket K 线经 `OnDataSubs` 中的 `s.Feeds().Ws` 订阅后，以 `DataRoleTrades/DataRoleDepth/DataRoleLive` 进入同一个 `OnData`；它们不是自定义时序数据源的通用回退。
 
 需要这些能力时，应先明确事件时间、可用时间、修订版本和聚合语义，再扩展现有链路。自定义聚合使用 `orm.RegisterAggRule` 与 `Instrument.AggRules`，未配置扩展列默认 last；first/last 保留所选原始值，数值规则有转换/NULL 校验。feeder 复权在 bar 进入时执行（`markets.<label>.adjust`：none/pre/post，默认 pre 动态前复权，最新 bar 为原始价）：被调整的行是拷贝，价格类字段乘价格比、数量类字段按股本因子换算、金额类与其余字段保持原值，字段类别来自表族列定义与 `orm.RegisterFieldAdjRule`，`Values["factor"]` 为已应用的价格比（缺省即 1）。不要丢弃非 OHLCV 字段或把 map 收窄为固定 K 线模型。
 
@@ -172,7 +172,7 @@ strategy := &strat.TradeStrat{
 - 默认 `derive.FillFFill` 使用缺腿最后一根闭合 bar 的字段，`stale` 是填充腿数。缺腿从未到达时跳过该行。`derive.FillSkip` 跳过任何缺腿时刻。所有腿都没有 bar 时不会生成一行。滚动窗口消费已生成的行。
 - 任意使用的腿（包含填充腿）处于预热时，派生行的 `IsWarmUp` 为 true。每条腿追加表达式最长依赖路径上的滚动窗口长度及两根余量。预热未满、字段缺失或为 NULL 时，相关计算返回 NaN。
 - `OHLC: true` 将第一条表达式的腿替换为各自的 open、high、low、close 来计算四次，最大值和最小值分别作为合成 high、low，volume 为 0。此 high/low 是近似值，价差的真实区间需要更细粒度数据。首个表达式只允许逐点运算和隐式腿字段。其余输出在 close 计算之后推进，可使用滚动函数。`d.BarEnv()` 可用于 banta 指标。
-- `DataRoleDerived` 由 `RouteData` 路由到 `Derived`。启用 `BatchInfo` 时，`OnBatchInfos` 的派生任务可从 `JobEnv.Data` 读取字段。派生回调与辅助数据回调一样，发单须在回调内显式调用 `biz.ProcessJobOrders(s)`。
+- `DataRoleDerived` 由 `RouteData` 路由到 `Derived`。设置 `OnBatchInfos` 时，其派生任务可从 `JobEnv.Data` 读取字段。派生回调与辅助数据回调一样，发单须在回调内显式调用 `biz.ProcessJobOrders(s)`。
 
 表达式支持数字、括号、`+ - * / ^`、一元 `-`、`> >= < <= == != && || !`。比较和逻辑运算返回 0 或 1。可引用较早输出名、裸符号（如 `BTC`）、引号内完整符号（如 `"USDC/USDT".close`）及 `a.volume` 等字段。隐式字段默认为 close，可用 `Leg.Field` 覆盖。保留函数名优先解析为函数。
 
@@ -201,7 +201,7 @@ func GrowthValue(pol *config.RunPolicyConfig) *strat.TradeStrat {
 				fin, val := s.Feeds().Fin(income), s.Feeds().Fin(valuation)
 				// 净利润同比增长超过 20%，市盈率低于 15，且估值快照不超过 10 天
 				growth, pe := fin.YoYGrowth("net_income"), val.Float("pe")
-				if growth > 0.2 && pe > 0 && pe < 15 && val.Fresh(10*86400000) && len(s.LongOrders) == 0 {
+				if growth > 0.2 && pe > 0 && pe < 15 && val.Fresh(10*86400000) && s.Orders().Count(strat.Long) == 0 {
 					s.Enter(strat.Long, strat.Tag("growth_value"))
 				}
 			},

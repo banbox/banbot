@@ -310,8 +310,8 @@ func (e JobEngine) UpdateOrders(curOrders []*ormo.InOutOrder) {
 	state := s.executionState()
 	state.Mu.Lock()
 	defer state.Mu.Unlock()
-	s.LongOrders = nil
-	s.ShortOrders = nil
+	s.longOrders = nil
+	s.shortOrders = nil
 	enteredNum := 0
 	// only a continuous instrument owns orders signalled onto other (contract) symbols; any other job owns just
 	// the orders on its own symbol, so the Info lookup of SignalSymbol is needed only for those
@@ -328,14 +328,14 @@ func (e JobEngine) UpdateOrders(curOrders []*ormo.InOutOrder) {
 				enteredNum += 1
 			}
 			if od.Short {
-				s.ShortOrders = append(s.ShortOrders, od)
+				s.shortOrders = append(s.shortOrders, od)
 			} else {
-				s.LongOrders = append(s.LongOrders, od)
+				s.longOrders = append(s.longOrders, od)
 			}
 		}
 	}
-	s.OrderNum = len(s.LongOrders) + len(s.ShortOrders)
-	s.EnteredNum = enteredNum
+	s.orderNum = len(s.longOrders) + len(s.shortOrders)
+	s.enteredNum = enteredNum
 }
 
 func (e JobEngine) InitBar(curOrders []*ormo.InOutOrder) {
@@ -345,10 +345,10 @@ func (e JobEngine) InitBar(curOrders []*ormo.InOutOrder) {
 	lastBarMS := s.Env.TimeStop
 	state := s.executionState()
 	state.Mu.Lock()
-	s.CheckMS = checkMS
-	s.LastBarMS = lastBarMS
-	isWarmUp := s.IsWarmUp
-	orderNum := s.OrderNum
+	s.checkMS = checkMS
+	s.lastBarMS = lastBarMS
+	isWarmUp := s.warmUp
+	orderNum := s.orderNum
 	state.Mu.Unlock()
 	if s.fin != finNone {
 		// a job whose main bar arrives without SetData (OnBar strategies) advances its views here
@@ -356,8 +356,8 @@ func (e JobEngine) InitBar(curOrders []*ormo.InOutOrder) {
 	}
 	if isWarmUp {
 		state.Mu.Lock()
-		s.LongOrders = nil
-		s.ShortOrders = nil
+		s.longOrders = nil
+		s.shortOrders = nil
 		state.Mu.Unlock()
 	} else if orderNum > 0 || s.IsLive() {
 		// 针对实盘，重启后OrderNum状态重置，本地未平仓订单无法更新到StratJob中，这里每次都检查
@@ -550,14 +550,14 @@ func GetJobInOutNum(job *StratJob) (int, int) {
 	state := job.executionState()
 	state.Mu.Lock()
 	defer state.Mu.Unlock()
-	return len(job.Entrys), len(job.Exits)
+	return len(job.entrys), len(job.exits)
 }
 
 func CheckJobInOutNum(job *StratJob, tag string, inNum, outNum int) {
 	msg := "not support, please call `biz.ProcessJobOrders(s)` manually"
 	state := job.executionState()
 	state.Mu.Lock()
-	entries, exits := len(job.Entrys), len(job.Exits)
+	entries, exits := len(job.entrys), len(job.exits)
 	state.Mu.Unlock()
 	if entries > inNum {
 		log.Warn("OpenOrder "+msg, zap.String("method", tag))

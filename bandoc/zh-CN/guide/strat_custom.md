@@ -129,14 +129,14 @@ type Spec struct {
 	WarmupNum     int    // K线预热的长度
 	OdBarMax      int    // 回测查找未完成持仓最多向前模拟的bar数，默认500；run_policy.order_bar_max优先
 	MinTfScore    float64 // 最小时间周期质量，默认0.75
-	WsSubs        []WsSub // websocket推送订阅：WsSub{Kind: strat.WsKline|WsTrade|WsDepth, Pairs}，空Pairs为当前品种；推送进入OnData
 	DrawDownExit  bool    // 是否启用回撤止损（即跟踪止损）
 	HedgeOff      bool    // 关闭合约双向持仓
-	BatchInOut    bool    // 是否在主周期事件后批量执行入场/出场（OnBatchJobs）
-	BatchInfo     bool    // 是否在辅助周期OnData(RoleInfo)后执行批量处理（OnBatchInfos）
 	StakeRate     float64 // 相对基础金额开单倍率
 	SignalMaxDelaySecs int32 // 信号推送：此策略信号的最大跟单延迟（秒），0 用 signal_push.max_delay_secs；单个订单可用 strat.Info("max_delay_secs", …) 覆盖
-	StopLoss      float64 // 此策略打开所有订单的默认止损比率（不带杠杆）
+	StopLoss      float64 // 此策略所有订单的默认止损，相对入场价的比率（不带杠杆）；单笔选项优先
+	TakeProfit    float64 // 默认止盈，相对入场价的比率；单笔选项优先
+	LocalStopLoss bool    // 止损改为本地监控，不预挂交易所条件单
+	LocalTakeProfit bool  // 止盈同理
 	StopEnterBars int     // 限价单如果超过给定K线仍未入场则取消
 	OrderOnRotation string // 品种被轮换移出后的旧任务：open表示有订单时仍允许继续开单；平仓与否见pairmgr.pos_on_rotation
 	EachMaxLong   int      // 单个品种最大同时开多数量，默认0不限制
@@ -147,22 +147,20 @@ type Spec struct {
 }
 
 type Handlers struct {
-	OnDataSubs          func(s *StratJob) []*DataSub
+	OnDataSubs          func(s *StratJob) []*DataSub // 订阅：其他周期/品种 s.Feeds().Ref(sym, tf, warmup...)、websocket 推送 s.Feeds().Ws(strat.WsTrade|WsDepth|WsKline, pair)、自定义/派生序列
 	OnData              func(s *StratJob, ev *DataEvent) // 单一数据入口：主/辅周期K线、自定义/派生序列、逐笔、盘口、实时K线，ev.Role区分
 	OnBar               func(s *StratJob)                // 主周期K线的语法糖；设置后主周期事件交给它，其余事件仍进OnData
 	OnSymbols           func(items []string) []string
 	OnPostApi           FnOnPostApi
-	OnPairInfos         func(s *StratJob) []*PairSub // 策略额外需要的品种或其他周期的数据
 	OnStartUp           func(s *StratJob)            // 启动时回调。初次执行前调用
 	OnBatchJobs         func(jobs []*StratJob)                              // 当前时间所有标的job，用于批量开单/平仓
 	OnBatchInfos        func(tf string, jobs map[int32]*JobEnv)             // 当前时间所有info标的job，用于批量处理（其中的开平仓不会自动提交）
-	OnCheckExit         func(s *StratJob, od *ormo.InOutOrder) *ExitReq     // 自定义订单退出逻辑
+	OnCheckExit         func(s *StratJob, od *ormo.InOutOrder) []Opt        // 自定义订单退出逻辑
 	OnOrderChange       func(s *StratJob, od *ormo.InOutOrder, chgType int) // 订单更新回调
 	OnEvent             func(s *StratJob, evt *Event)                       // 交易日/时段/除权/换月/停复牌/拒单事件
 	GetDrawDownExitRate CalcDDExitRate                                      // 计算跟踪止盈回撤退出的比率
 	PickTimeFrame       PickTimeFrameFunc                                   // 为指定币选择适合的交易周期
 	OnShutDown          func(s *StratJob)                                   // 每个策略任务停止时回调
-	OnStratExit         func()                                              // 策略配置退出时回调，在所有OnShutDown之后执行
 }
 ```
 :::tip 并发约定
@@ -198,7 +196,7 @@ func Demo(pol *config.RunPolicyConfig) *strat.TradeStrat {
                 Main: func(s *strat.StratJob, data *strat.DataEvent) {
                     fast, slow := ta.SMA(s.Env.Close, 5), ta.SMA(s.Env.Close, 20)
                     cross := ta.Cross(fast, slow)
-                    if s.IsWarmUp { return }
+                    if s.IsWarmUp() { return }
                     if cross == 1 {
                         _ = s.Enter(strat.Long, strat.Tag("cross_up"))
                     } else if cross == -1 {
@@ -262,7 +260,7 @@ banbot使用高性能指标库[banta](https://github.com/banbox/banta)，它会�
 `banta.BarEnv` 和 `banta.Series`是banta中的两个关键结构体。
 
 `banta.BarEnv`是某个技术指标的运行环境，其中存储了品种、时间周期等信息。
-一个策略任务至少会需要一个`banta.BarEnv`，如果通过`OnPairInfos`订阅了其他品种或时间周期，则需要多个运行环境。
+一个策略任务至少会需要一个`banta.BarEnv`，如果通过`OnDataSubs`订阅了其他品种或时间周期，则需要多个运行环境。
 在同一个 Runtime 中，相同品种（sid）和周期可共享 BarEnv；不同 Runtime 的环境相互独立。
 
 `banta.BarEnv`中内置了几个原始的`Series`，即：`Open`,`High`,`Low`,`Close`,`Volume`，分别保存了开盘价、最高价、最低价、收盘价、成交量的序列信息。
@@ -371,11 +369,11 @@ func Sum(obj *ta.Series, period int) *ta.Series {
 大多数指标都有一个不稳定的启动期，在此期间它们要么不可用（NaN），要么计算不正确。这可能会导致不一致，因为 banbot 不知道这个不稳定期应该有多长。
 为了解决这个问题，可以为策略设置`WarmupNum`属性。这应该设置为策略计算稳定指标所需的最大K线数量。
 
-对于`OnPairInfos`额外订阅的其他品种或周期，您可在其返回值中指定：
+对于额外订阅的其他品种或周期，在`OnDataSubs`的返回值中用`s.Feeds().Ref`声明：
 ```go
-    OnPairInfos: func(s *strat.StratJob) []*strat.PairSub {
-        return []*strat.PairSub{
-            {Pair: "_cur_", TimeFrame: "1h", WarmupNum: 30},
+    OnDataSubs: func(s *strat.StratJob) []*strat.DataSub {
+        return []*strat.DataSub{
+            s.Feeds().Ref("_cur_", "1h", 30),
         }
     },
 ```
@@ -383,7 +381,7 @@ func Sum(obj *ta.Series, period int) *ta.Series {
 
 ## 使用其他周期/品种K线 {#info_bar}
 
-您的策略可能不仅仅需要单个品种单个周期，有时候可能需要其他周期K线，或其他品种的K线，您可通过`OnPairInfos`（或`OnDataSubs`）订阅，在`OnData`中以`ev.Role == strat.DataRoleInfo`接收。
+您的策略可能不仅仅需要单个品种单个周期，有时候可能需要其他周期K线，或其他品种的K线，您可通过`OnDataSubs`订阅，在`OnData`中以`ev.Role == strat.DataRoleInfo`接收。
 ```go
 package ma
 
@@ -406,9 +404,9 @@ func Demo2(pol *config.RunPolicyConfig) *strat.TradeStrat {
 			WarmupNum: 100,
 		},
 		Handlers: strat.Handlers{
-			OnPairInfos: func(s *strat.StratJob) []*strat.PairSub {
-				return []*strat.PairSub{
-					{Pair: "_cur_", TimeFrame: "1h", WarmupNum: 30},
+			OnDataSubs: func(s *strat.StratJob) []*strat.DataSub {
+				return []*strat.DataSub{
+					s.Feeds().Ref("_cur_", "1h", 30),
 				}
 			},
 			OnStartUp: func(s *strat.StratJob) {
@@ -443,7 +441,7 @@ func Demo2(pol *config.RunPolicyConfig) *strat.TradeStrat {
 ```
 如上是一个大小周期结合的均线交叉策略，当大周期短均线位于长均线上方，且小周期短均线上穿长均线时，才入场。
 
-此策略可在yml配置中指定运行在`5m`小周期，同时策略内部指定了订阅`1h`大周期的数据。`OnPairInfos`中`_cur_`表示当前品种，如需要其他品种，可硬编码替换此处的值。`PairSub.Market` 可指定市场标签，`Pair` 也可写 `label@symbol`；不指定时先在当前品种所属市场中解析，再在运行实例的其他市场中查找（同名歧义会报错并要求写标签）。找不到的品种，该订阅会被静默跳过。
+此策略可在yml配置中指定运行在`5m`小周期，同时策略内部指定了订阅`1h`大周期的数据。`Ref`中`_cur_`（或空字符串）表示当前品种，如需要其他品种，可硬编码替换此处的值。品种可写成 `label@symbol` 指定市场；不指定时先在当前品种所属市场中解析，再在运行实例的其他市场中查找（同名歧义会报错并要求写标签）。找不到的品种，该订阅会被静默跳过。
 
 ::: tip 注意
 辅助K线事件仅用于消费额外K线，请勿在`DataRoleInfo`分支中执行开平仓或更新止损等逻辑。
@@ -481,7 +479,7 @@ func RefDemo(pol *config.RunPolicyConfig) *strat.TradeStrat {
                     s.More.(*refState).btcUp = env.Close.Get(0) > ta.SMA(env.Close, 20).Get(0)
                 },
                 Main: func(s *strat.StratJob, d *strat.DataEvent) {
-                    if s.IsWarmUp || !s.More.(*refState).btcUp { return }
+                    if s.IsWarmUp() || !s.More.(*refState).btcUp { return }
                     _ = s.Enter(strat.Long, strat.Tag("btc_trend"))
                 },
             }),
@@ -533,7 +531,7 @@ OnData: strat.RouteData(strat.DataHandlers{
 ```go
 Main: func(s *strat.StratJob, _ *strat.DataEvent) {
     orb := kit.OpeningRange(s, 13*60+30, 30) // 每根K线都调用
-    if !orb.Ready || !orb.InPostRange || s.Orders().Count(0) > 0 { return }
+    if !orb.Ready || !orb.InPostRange || s.Orders().Count(strat.Both) > 0 { return }
     if c := s.Env.Close.Get(0); c > orb.High {
         // 止损放在区间中点，按风险比例定仓
         _ = s.Enter(strat.Long, strat.Tag("orb_long"), strat.StopLoss(orb.Mid), strat.TakeProfitDist(orb.Width * 2), strat.Risk(0.005))
@@ -547,15 +545,15 @@ Main: func(s *strat.StratJob, _ *strat.DataEvent) {
 同一份策略代码可以在加密货币、美股、A股、期货等市场运行，市场由配置选择（`markets`、`run_policy[].markets`、`base_currency`、`fx_rates`），策略里不写市场分支。约定如下：
 
 - **品种**：`s.Ins`（`*orm.Instrument`）是当前品种，`s.Ins.ID` 是 sid；同一代码出现在两个市场是两个品种、两个任务。配置里用 `label@symbol`（如 `us_stock@AAPL`）指定市场；策略代码里用 `Catalog.Lookup(symbol, market...)` 查找，同名品种存在于多个市场且未给市场标签时返回"ambiguous"错误。
-- **金额是基础货币**：`EnterReq.LegalCost/CostRate/RiskRate` 与 `stake_amount` 都是账户 `base_currency` 的金额，不论品种用什么货币计价；框架按汇率、乘数、保证金和手数换算数量。最小下单量由品种规则集决定（A股100股一手，加密货币看步长与最小名义金额），不足时订单被拒（`below_lot` 等），没有全局最小金额。`Amount` 直接给数量，仍须落在手数/步长上。`Leverage` 只对可调杠杆的品种（`s.Facts().Rules().AdjustableLeverage`）有效。
+- **金额是基础货币**：`strat.Notional/Cost/Risk` 与 `stake_amount` 都是账户 `base_currency` 的金额，不论品种用什么货币计价；框架按汇率、乘数、保证金和手数换算数量。最小下单量由品种规则集决定（A股100股一手，加密货币看步长与最小名义金额），不足时订单被拒（`below_lot` 等），没有全局最小金额。`Amount` 直接给数量，仍须落在手数/步长上。`Leverage` 只对可调杠杆的品种（`s.Facts().Rules().AdjustableLeverage`）有效。
 - **规则**：`s.Facts().Rules()` 给出 `ShortAllowed`、`SellLockDays`、`Lot`、`MinNotional` 等；只在 `s.Facts().Rules().ShortAllowed` 为真时开空。
 - **日历与时段**：`s.Facts().Cal()`、`s.Facts().TradingDay()`、`s.Facts().IsOpen()`、`kit.MinutesSinceOpen(s)`、`kit.MinutesToClose(s)`（全天候市场 `ok=false`），例如开盘后30分钟内不入场、收盘前10分钟了结：
   ```go
   if m, ok := kit.MinutesSinceOpen(s); ok && m < 30 { return }
   if m, ok := kit.MinutesToClose(s); ok && m <= 10 { /* 平仓 */ }
   ```
-- **持仓**：`s.Facts().Exposure()` 读账户账本的多空数量、`Sellable`（T+1 锁定与挂单占用已扣除）、今仓/昨仓、均价、浮盈（结算币与基础货币）；`LongOrders/Orders().List` 是策略订单视角。
-- **事件**：设置 `TradeStrat.OnEvent`，一个回调接收所有非行情事件：`EvtSessionOpen/SessionClose/DayRoll/CorpAction/ContractRoll/Suspend/Resume/OrderRejected`。拒单（`evt.Reject.Reason`：`below_lot`、`no_short`、`not_sellable`、`suspended`、`limit_up`、`fx_unavailable`、`insufficient_funds`、`rounds_to_zero` 等）不再让 `Orders().Open`/`Orders().Close` 返回错误，而是以 `EvtOrderRejected` 投递并计入报告的 `rejectCounts`。预热期不投递事件。字段与顺序见 [strat API](../api/strat.md#facts)。
+- **持仓**：`s.Facts().Exposure()` 读账户账本的多空数量、`Sellable`（T+1 锁定与挂单占用已扣除）、今仓/昨仓、均价、浮盈（结算币与基础货币）；`Orders().List` 是策略订单视角。
+- **事件**：设置 `TradeStrat.OnEvent`，一个回调接收所有非行情事件：`EvtSessionOpen/SessionClose/DayRoll/CorpAction/ContractRoll/Suspend/Resume/OrderRejected`。拒单（`evt.Reject.Reason`：`below_lot`、`no_short`、`not_sellable`、`suspended`、`limit_up`、`fx_unavailable`、`insufficient_funds`、`rounds_to_zero` 等）不再让 `Enter`/`Exit` 返回错误，而是以 `EvtOrderRejected` 投递并计入报告的 `rejectCounts`。预热期不投递事件。字段与顺序见 [strat API](../api/strat.md#facts)。
 - **基本面**：`OnDataSubs` 中 `strat.FinSub(fin.FinValuation, "", "roe", "pe_ttm")`，回调里 `s.Feeds().Fin(sub).Float("roe")` 读取"该 bar 结束时已公开"的最新报告，不会前视。
 
 内置示例（`strat/examples`，策略名 `examples:ma_cross`、`examples:quality_stock`）。`ma_cross` 只用上述通用 API：
@@ -575,14 +573,14 @@ func MACross(pol *config.RunPolicyConfig) *strat.TradeStrat {
             OnBar: func(s *strat.StratJob) {
                 fastMA, slowMA := ta.SMA(s.Env.Close, fast), ta.SMA(s.Env.Close, slow)
                 // 状态式退出：被拒的平仓（如 A 股 T+1）下一根 bar 自动重试
-                if fastMA.Get(0) < slowMA.Get(0) && len(s.LongOrders) > 0 {
+                if fastMA.Get(0) < slowMA.Get(0) && s.Orders().Count(strat.Long) > 0 {
                     _ = s.Exit(strat.Tag("ma_down"), strat.OnSide(strat.Long))
                 }
                 switch ta.Cross(fastMA, slowMA) {
                 case 1:
-                    if len(s.LongOrders) == 0 { _ = s.Enter(strat.Long, strat.Tag("ma_up"), strat.Notional(stake)) }
+                    if s.Orders().Count(strat.Long) == 0 { _ = s.Enter(strat.Long, strat.Tag("ma_up"), strat.Notional(stake)) }
                 case -1:
-                    if s.Facts().Rules().ShortAllowed && len(s.ShortOrders) == 0 {
+                    if s.Facts().Rules().ShortAllowed && s.Orders().Count(strat.Short) == 0 {
                         _ = s.Enter(strat.Short, strat.Tag("ma_down"), strat.Notional(stake))
                     }
                 }

@@ -140,7 +140,7 @@ universe:
 
 ### Strategy API
 
-Orders are placed like on any other instrument, with `Orders().Open` / `Orders().Close`. The terms and analytics of the option are read through `s.Facts().Option()`:
+Orders are placed like on any other instrument, with `Enter` / `Exit`. The terms and analytics of the option are read through `s.Facts().Option()`:
 
 ```go
 OnBar: func(s *strat.StratJob) {
@@ -157,7 +157,7 @@ OnBar: func(s *strat.StratJob) {
 		return
 	}
 	greeks := opt.Greeks(spot, iv, 0.03, 0, now)
-	if opt.Years(now) > 7.0/365 && greeks.Delta < 0.3 && len(s.LongOrders) == 0 {
+	if opt.Years(now) > 7.0/365 && greeks.Delta < 0.3 && s.Orders().Count(strat.Long) == 0 {
 		_ = s.Enter(strat.Long, strat.Tag("low_delta"))
 	}
 },
@@ -258,7 +258,7 @@ OnBar: func(s *strat.StratJob) {
 	if err != nil {
 		return
 	}
-	if ytm > 0.045 && bond.ModifiedDuration(ytm, now) < 8 && len(s.LongOrders) == 0 {
+	if ytm > 0.045 && bond.ModifiedDuration(ytm, now) < 8 && s.Orders().Count(strat.Long) == 0 {
 		_ = s.Enter(strat.Long, strat.Tag("high_yield"))
 	}
 },

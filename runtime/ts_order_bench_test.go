@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"github.com/banbox/banbot/strat/engine"
 	"testing"
 
 	"github.com/banbox/banbot/execution/dnum"
@@ -18,7 +19,7 @@ func BenchmarkTSOrderMgrReplay(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		if err := f.job.Orders().Open(&strat.EnterReq{Tag: "bench", Amount: 1}); err != nil {
+		if err := engine.Of(f.job).SubmitEnter(&strat.EnterReq{Tag: "bench", Amount: 1}); err != nil {
 			b.Fatal(err)
 		}
 		if _, _, err := f.manager.ProcessOrders(f.job); err != nil {
@@ -28,7 +29,7 @@ func BenchmarkTSOrderMgrReplay(b *testing.B) {
 			bar++
 			f.observeBench(b, p, bar)
 		}
-		if err := f.job.Orders().Close(&strat.ExitReq{Tag: "bench-exit"}); err != nil {
+		if err := engine.Of(f.job).SubmitExit(&strat.ExitReq{Tag: "bench-exit"}); err != nil {
 			b.Fatal(err)
 		}
 		if _, _, err := f.manager.ProcessOrders(f.job); err != nil {

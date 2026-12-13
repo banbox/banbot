@@ -73,7 +73,7 @@ func relayPolicyGroupsWithConfig(strategyState *State, cfg *config.Config, symbo
 			continue
 		}
 		minTfSecs := utils2.TFToSecs(tf)
-		if stgy.OnPairInfos != nil || stgy.OnDataSubs != nil {
+		if stgy.OnDataSubs != nil {
 			job := &strat.StratJob{
 				Strat:     stgy,
 				TimeFrame: tf,

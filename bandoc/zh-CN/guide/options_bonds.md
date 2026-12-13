@@ -140,7 +140,7 @@ universe:
 
 ### 策略接口
 
-下单与其它品种相同，使用 `Orders().Open` / `Orders().Close`。期权的条款与定价通过 `s.Facts().Option()` 读取：
+下单与其它品种相同，使用 `Enter` / `Exit`。期权的条款与定价通过 `s.Facts().Option()` 读取：
 
 ```go
 OnBar: func(s *strat.StratJob) {
@@ -157,7 +157,7 @@ OnBar: func(s *strat.StratJob) {
 		return
 	}
 	greeks := opt.Greeks(spot, iv, 0.03, 0, now)
-	if opt.Years(now) > 7.0/365 && greeks.Delta < 0.3 && len(s.LongOrders) == 0 {
+	if opt.Years(now) > 7.0/365 && greeks.Delta < 0.3 && s.Orders().Count(strat.Long) == 0 {
 		_ = s.Enter(strat.Long, strat.Tag("low_delta"))
 	}
 },
@@ -258,7 +258,7 @@ OnBar: func(s *strat.StratJob) {
 	if err != nil {
 		return
 	}
-	if ytm > 0.045 && bond.ModifiedDuration(ytm, now) < 8 && len(s.LongOrders) == 0 {
+	if ytm > 0.045 && bond.ModifiedDuration(ytm, now) < 8 && s.Orders().Count(strat.Long) == 0 {
 		_ = s.Enter(strat.Long, strat.Tag("high_yield"))
 	}
 },

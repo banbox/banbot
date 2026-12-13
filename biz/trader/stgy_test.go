@@ -104,15 +104,10 @@ func TestStratRun(t *testing.T) {
 		env.MaxCache = strat.DefaultDataHubCache
 		envs[envKey] = env
 		job := &strat.StratJob{
-			Strat:         stagy,
-			Env:           env,
-			Ins:           exs,
-			TimeFrame:     tf,
-			TPMaxs:        make(map[int64]float64),
-			CloseLong:     true,
-			CloseShort:    true,
-			ExgStopLoss:   true,
-			ExgTakeProfit: true,
+			Strat:     stagy,
+			Env:       env,
+			Ins:       exs,
+			TimeFrame: tf,
 		}
 		jobs, ok := accJobs[envKey]
 		if !ok {

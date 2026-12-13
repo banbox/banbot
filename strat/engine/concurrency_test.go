@@ -20,8 +20,9 @@ func TestJobsRunInParallelWithoutSharingState(t *testing.T) {
 	const jobsNum, bars = 16, 300
 	state := NewState()
 	shared := &strat.TradeStrat{
-		Spec: strat.Spec{Name: "parallel", WsSubs: []strat.WsSub{{Kind: strat.WsTrade}}},
+		Spec: strat.Spec{Name: "parallel"},
 		Handlers: strat.Handlers{
+			OnDataSubs: func(s *strat.StratJob) []*strat.DataSub { return []*strat.DataSub{s.Feeds().Ws(strat.WsTrade, "")} },
 			OnBar: func(s *strat.StratJob) {
 				n, _ := s.More.(int)
 				s.More = n + 1
@@ -50,7 +51,7 @@ func TestJobsRunInParallelWithoutSharingState(t *testing.T) {
 		}
 		env.MaxCache = 512
 		jobs[i] = &strat.StratJob{Ins: ins, Env: env, TimeFrame: "1h", Strat: shared, DataHub: strat.NewDataHub(512),
-			TPMaxs: map[int64]float64{}, CloseLong: true, CloseShort: true, Account: "default"}
+			Account: "default"}
 		Of(jobs[i]).BindRuntimeState(state, nil, nil)
 	}
 	const hour int64 = 3600000

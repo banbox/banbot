@@ -1,9 +1,9 @@
 package strat
 
 // The author-facing surface of a StratJob is its most common calls (Enter, Exit, Data, Position and the run-mode
-// predicates) plus four facets that group the rest by purpose:
+// and warm-up predicates) plus four facets that group the rest by purpose:
 //
-//	job.Orders()  open/close requests, order lists, position queries, stop/take-profit updates
+//	job.Orders()  order lists and counts, position queries, stop/take-profit updates
 //	job.Feeds()   reference series, derived streams, fundamentals, scratch bar environments
 //	job.Facts()   instrument and market facts: rules, calendar, continuous contracts, options, bonds
 //	job.Wallet()  account equity, balance, drawdown and margin mode
@@ -23,7 +23,7 @@ type JobFacts struct{ j *StratJob }
 // JobWallet is the account facet of a job (see StratJob.Wallet).
 type JobWallet struct{ j *StratJob }
 
-// Orders returns the order facet: Open/Close requests, List/Count/Lists/On order queries, AvgPrice/AvgCost,
+// Orders returns the order facet: CanOpen, List/Count/Lists/On order queries, AvgPrice/AvgCost,
 // SetStopLoss/SetTakeProfit and RollEntry.
 func (s *StratJob) Orders() JobOrders { return JobOrders{s} }
 

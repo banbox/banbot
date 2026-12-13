@@ -333,8 +333,8 @@ func batchTaskBarMS(task *strat.JobEnv) int64 {
 				return task.Job.Env.TimeStart
 			}
 		}
-		if task.Job.LastBarMS > 0 {
-			return task.Job.LastBarMS
+		if last := Of(task.Job).LastBarEndMS(); last > 0 {
+			return last
 		}
 	}
 	return 0

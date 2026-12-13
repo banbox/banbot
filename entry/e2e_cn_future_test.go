@@ -2,6 +2,7 @@ package entry
 
 import (
 	"fmt"
+	"github.com/banbox/banbot/strat/engine"
 	"math"
 	"testing"
 	"time"
@@ -173,14 +174,14 @@ run_policy:
 				},
 				Handlers: strat.Handlers{
 					OnBar: func(s *strat.StratJob) {
-						if s.IsWarmUp {
+						if s.IsWarmUp() {
 							return
 						}
 						switch key(s.Env.TimeStop) {
 						case "2024-03-05 10:00":
-							_ = s.Orders().Open(&strat.EnterReq{Tag: "long", Amount: 2})
+							_ = engine.Of(s).SubmitEnter(&strat.EnterReq{Tag: "long", Amount: 2})
 						case "2024-03-07 10:00":
-							_ = s.Orders().Close(&strat.ExitReq{Tag: "exit"})
+							_ = engine.Of(s).SubmitExit(&strat.ExitReq{Tag: "exit"})
 						}
 					},
 				},

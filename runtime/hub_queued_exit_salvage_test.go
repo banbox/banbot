@@ -93,7 +93,7 @@ func newSalvageRig(t *testing.T) *salvageRig {
 		Spec: strat.Spec{
 			Name: "legacy",
 		},
-	}, Ins: &orm.Instrument{ID: 1, Symbol: "BTC"}, TimeFrame: "1m", Account: "default", CloseLong: true, CloseShort: true}
+	}, Ins: &orm.Instrument{ID: 1, Symbol: "BTC"}, TimeFrame: "1m", Account: "default"}
 	engine.Of(job).BindRuntimeState(f.rt.Strategies, f.rt.Core, f.rt.Clock)
 	engine.Of(job).BindRuntimeMarket(f.rt.Market.Prices, f.rt.Clock)
 	if err = mgr.BindJobs([]*strat.StratJob{job}); err != nil {
@@ -162,7 +162,7 @@ func TestHubProcessOrdersFailureJournalsQueuedExit(t *testing.T) {
 	if done, ok := r.exits(t)["x-a"]; !ok || done {
 		t.Fatal("first exit not frozen as pending", r.exits(t))
 	}
-	r.job.Exits = append(r.job.Exits, &strat.ExitReq{OrderID: r.b.ID, CommandID: "x-b", Tag: "t"})
+	engine.Of(r.job).SetRequests(engine.Of(r.job).ExecutionSnapshot().Entrys, append(engine.Of(r.job).ExecutionSnapshot().Exits, &strat.ExitReq{OrderID: r.b.ID, CommandID: "x-b", Tag: "t"}))
 	if !engine.Of(r.job).BeginOrderProcessing() {
 		t.Fatal("processing flag held")
 	}
@@ -174,7 +174,7 @@ func TestHubProcessOrdersFailureJournalsQueuedExit(t *testing.T) {
 	if done, ok := got["x-b"]; !ok || done {
 		t.Fatal("queued exit lost", got)
 	}
-	if len(r.job.Exits) != 0 || !engine.Of(r.job).BeginOrderProcessing() {
+	if len(engine.Of(r.job).ExecutionSnapshot().Exits) != 0 || !engine.Of(r.job).BeginOrderProcessing() {
 		t.Fatal("job queue or processing state inconsistent")
 	}
 	engine.Of(r.job).EndOrderProcessing()
@@ -195,7 +195,7 @@ func TestHubProcessOrdersFailureJournalsQueuedExit(t *testing.T) {
 func TestHubProcessOrdersPollFailureJournalsQueuedExit(t *testing.T) {
 	r := newSalvageRig(t)
 	r.port.failProj.Store(true)
-	r.job.Exits = append(r.job.Exits, &strat.ExitReq{OrderID: r.a.ID, CommandID: "x-a", Tag: "t"})
+	engine.Of(r.job).SetRequests(engine.Of(r.job).ExecutionSnapshot().Entrys, append(engine.Of(r.job).ExecutionSnapshot().Exits, &strat.ExitReq{OrderID: r.a.ID, CommandID: "x-a", Tag: "t"}))
 	if _, _, e := r.mgr.ProcessOrders(r.job); e == nil {
 		t.Fatal("ProcessOrders must return the poll error")
 	}
@@ -213,7 +213,7 @@ func TestHubProcessOrdersFailureDropsQueuedEntry(t *testing.T) {
 	r := newSalvageRig(t)
 	r.port.failProj.Store(true)
 	before := len(r.journal(t).Commands)
-	r.job.Entrys = append(r.job.Entrys, &strat.EnterReq{CommandID: "late-entry", Tag: "late", Amount: 1})
+	engine.Of(r.job).SetRequests(append(engine.Of(r.job).ExecutionSnapshot().Entrys, &strat.EnterReq{CommandID: "late-entry", Tag: "late", Amount: 1}), engine.Of(r.job).ExecutionSnapshot().Exits)
 	if _, _, e := r.mgr.ProcessOrders(r.job); e == nil {
 		t.Fatal("expected error")
 	}
@@ -229,7 +229,7 @@ func TestHubProcessOrdersFailureDropsQueuedEntry(t *testing.T) {
 	if !found {
 		t.Fatal("dropped entry was not logged")
 	}
-	if len(r.job.Entrys) != 0 || !engine.Of(r.job).BeginOrderProcessing() {
+	if len(engine.Of(r.job).ExecutionSnapshot().Entrys) != 0 || !engine.Of(r.job).BeginOrderProcessing() {
 		t.Fatal("job state inconsistent")
 	}
 }
@@ -239,7 +239,7 @@ func TestHubProcessOrdersFailureDoesNotFreezeTwice(t *testing.T) {
 	r.port.failProj.Store(true)
 	before := len(r.journal(t).Commands)
 	for i := 0; i < 2; i++ {
-		r.job.Exits = append(r.job.Exits, &strat.ExitReq{OrderID: r.a.ID, CommandID: "x-a", Tag: "t"})
+		engine.Of(r.job).SetRequests(engine.Of(r.job).ExecutionSnapshot().Entrys, append(engine.Of(r.job).ExecutionSnapshot().Exits, &strat.ExitReq{OrderID: r.a.ID, CommandID: "x-a", Tag: "t"}))
 		if _, _, e := r.mgr.ProcessOrders(r.job); e == nil {
 			t.Fatal("expected error")
 		}
@@ -249,7 +249,7 @@ func TestHubProcessOrdersFailureDoesNotFreezeTwice(t *testing.T) {
 	}
 	// Without a CommandID the key is derived from the journal serial, exactly as
 	// the normal path does: it is journaled with a generated "ts/..." id.
-	r.job.Exits = append(r.job.Exits, &strat.ExitReq{OrderID: r.b.ID, Tag: "t"})
+	engine.Of(r.job).SetRequests(engine.Of(r.job).ExecutionSnapshot().Entrys, append(engine.Of(r.job).ExecutionSnapshot().Exits, &strat.ExitReq{OrderID: r.b.ID, Tag: "t"}))
 	if _, _, e := r.mgr.ProcessOrders(r.job); e == nil {
 		t.Fatal("expected error")
 	}
@@ -272,7 +272,7 @@ func TestHubResendExitForClosedLotDoesNotStopRobot(t *testing.T) {
 		t.Fatal(e)
 	}
 	r.port.failProj.Store(true)
-	r.job.Exits = append(r.job.Exits, &strat.ExitReq{OrderID: r.b.ID, CommandID: "x-b-late", Tag: "t"})
+	engine.Of(r.job).SetRequests(engine.Of(r.job).ExecutionSnapshot().Entrys, append(engine.Of(r.job).ExecutionSnapshot().Exits, &strat.ExitReq{OrderID: r.b.ID, CommandID: "x-b-late", Tag: "t"}))
 	if _, _, e := r.mgr.ProcessOrders(r.job); e == nil {
 		t.Fatal("expected error")
 	}
