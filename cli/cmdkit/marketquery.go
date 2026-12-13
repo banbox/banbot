@@ -2,14 +2,15 @@ package cmdkit
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/orm/readmodel"
 	"github.com/banbox/banbot/orm/storage"
-	"github.com/jackc/pgx/v5"
 	"github.com/spf13/pflag"
 )
 
@@ -30,6 +31,15 @@ func (f *ConfigSourceFlags) Bind(fs *pflag.FlagSet) {
 // QueryMarket reads the persisted market metadata through a direct database connection, so a query cannot
 // trigger runtime bootstrap, QuestDB auto-start, migrations or exchange initialization.
 func QueryMarket(ctx context.Context, args *ConfigSourceFlags, read func(context.Context, *storage.Queries) (any, error)) (any, error) {
+	return QueryCatalog(ctx, args, func(ctx context.Context, reader *readmodel.Reader, _ *config.Config) (any, error) {
+		return read(ctx, reader.Queries())
+	})
+}
+
+// QueryCatalog is QueryMarket for the read model: the callback gets the read-only reader and the loaded
+// configuration (markets, database section). A QueryError returned by the callback reaches the caller as it is;
+// any other read failure is reported as database_read_failed without its details.
+func QueryCatalog(ctx context.Context, args *ConfigSourceFlags, read func(context.Context, *readmodel.Reader, *config.Config) (any, error)) (any, error) {
 	dataDir := config.ResolveDataDir(args.DataDir)
 	paths, pathErr := marketConfigPaths(args, dataDir)
 	if pathErr != nil {
@@ -39,48 +49,28 @@ func QueryMarket(ctx context.Context, args *ConfigSourceFlags, read func(context
 	if err != nil {
 		return nil, Fail("invalid_config", "Could not load configuration. Check the config sources and values.")
 	}
-	db := spec.View().Database
+	cfg := spec.View()
+	db := cfg.Database
 	if db == nil || strings.TrimSpace(db.Url) == "" {
 		return nil, Fail("invalid_config", "A database URL is required in the configuration.")
 	}
-	dsn := strings.ReplaceAll(db.Url, "@[127.0.0.1]", "@127.0.0.1")
-	cfg, parseErr := pgx.ParseConfig(dsn)
-	if parseErr != nil {
-		return nil, Fail("invalid_config", "The configured database URL is invalid.")
-	}
-	var quest bool
-	switch strings.ToLower(strings.TrimSpace(db.DbType)) {
-	case "questdb", "quest":
-		quest = true
-	case "postgres", "postgresql", "timescale", "timescaledb", "postgresql+timescale":
-	case "":
-		switch cfg.Port {
-		case 8812:
-			quest = true
-		case 5432:
-		default:
-			return nil, Fail("invalid_config", "Set database.db_type when using a non-standard database port.")
-		}
-	default:
-		return nil, Fail("invalid_config", "Unsupported database.db_type.")
-	}
-	if quest {
-		cfg.DefaultQueryExecMode = pgx.QueryExecModeExec
-		cfg.StatementCacheCapacity = 0
-		cfg.DescriptionCacheCapacity = 0
-	}
-	// Connect directly so these queries cannot trigger runtime bootstrap,
-	// QuestDB auto-start, migrations or exchange initialization.
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	conn, connErr := pgx.ConnectConfig(ctx, cfg)
+	reader, closeFn, connErr := readmodel.Connect(ctx, readmodel.ConnectOptions{URL: db.Url, DBType: db.DbType, DataDir: dataDir})
 	if connErr != nil {
+		var ce *readmodel.ConnectError
+		if errors.As(connErr, &ce) {
+			return nil, Fail(ce.Code, ce.Message)
+		}
 		return nil, Fail("database_unavailable", "Could not connect to the configured database.")
 	}
-	defer conn.Close(context.WithoutCancel(ctx))
-	identity := storage.CanonicalStorageIdentityForType("", db.Url, dataDir, db.DbType)
-	result, readErr := read(ctx, storage.NewWithStorage(conn, storage.NewStorage(nil, quest, identity)))
+	defer closeFn()
+	result, readErr := read(ctx, reader, cfg)
 	if readErr != nil {
+		var qe *QueryError
+		if errors.As(readErr, &qe) {
+			return nil, qe
+		}
 		return nil, Fail("database_read_failed", "Could not read the database metadata.")
 	}
 	return result, nil
