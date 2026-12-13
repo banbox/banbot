@@ -51,14 +51,14 @@ type HubAccountAPI interface {
 }
 
 var (
-	_ HubAccountAPI = (*Hub)(nil)
-	_ HubAccountAPI = (*HubClient)(nil)
-	_ HubAccountAPI = (*LocalHubPort)(nil)
-	_ account.HubPort = (*Hub)(nil)
-	_ account.HubPort = (*HubClient)(nil)
-	_ account.HubPort = (*LocalHubPort)(nil)
-	_ account.StrategyHub = (*HubClient)(nil)
-	_ account.StrategyHub = (*LocalHubPort)(nil)
+	_ HubAccountAPI            = (*Hub)(nil)
+	_ HubAccountAPI            = (*HubClient)(nil)
+	_ HubAccountAPI            = (*LocalHubPort)(nil)
+	_ account.HubPort          = (*Hub)(nil)
+	_ account.HubPort          = (*HubClient)(nil)
+	_ account.HubPort          = (*LocalHubPort)(nil)
+	_ account.StrategyHub      = (*HubClient)(nil)
+	_ account.StrategyHub      = (*LocalHubPort)(nil)
 	_ account.RecoveryReporter = (*Hub)(nil)
 	_ account.RecoveryReporter = (*HubClient)(nil)
 )
