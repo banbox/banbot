@@ -257,5 +257,5 @@
 | W11-FACCORE | FAC-9 Batch 改为重放 Step 的单一语义核；FAC-11 数据域与 `RecordHasher` 快慢路径收敛；摘要逐位不变且性能不退 | FAC-9/11 | 进行中 | |
 | W11-SINGLETONS | 进程级单例（kill switch、activeProcesses、banio 客户端/服务端、script.sharedByDir 等）收归 Runtime/进程根对象；全局白名单继续收缩 | XC-5 | 进行中 | |
 | W11-DIRPLAN | 顶层目录架构评审：52 个顶层目录的归并方案（工具包、领域包、应用层），只出方案与迁移脚本，不改代码 | 目录 | 已合并 | 方案见 [directory_plan.md](directory_plan.md)；`scripts/dirmove` 机械迁移工具（幂等，试跑 52→35 个顶层目录，build/vet/archtest 通过）；正式迁移放在第 11 波最后执行 |
-| W11-SERIESPKG | `series`（164 行）并入合适的契约包（rtenv 或 data），`_testcom` 的 60 处无键 `banta.Kline` 字面量改为带键，使其可移动 | 目录 | 进行中 | |
+| W11-SERIESPKG | `series`（164 行）并入合适的契约包（rtenv 或 data），`_testcom` 的 60 处无键 `banta.Kline` 字面量改为带键，使其可移动 | 目录 | 已完成：`series` 复核后保留根部（见 directory_plan §2.3）；`_testcom` 带键后移到 `internal/testenv/klinefx` | |
 

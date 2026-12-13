@@ -100,7 +100,7 @@
 
 | 名字组 | 实际关系 | 结论 |
 |---|---|---|
-| `series` vs `orm/series` vs `cli/series` | `series`(164) 是 data↔strat 的契约端口（`DataSub`、`FinDemand`、`StrategyState`），`orm/series` 是序列存储，`cli/series` 是命令组；三者职责不同但同名 | 本轮不动（L2 契约，11 个调用包）；可选后续改名 `datasub`（需改符号，不是机械移动） |
+| `series` vs `orm/series` vs `cli/series` | `series`(164) 是 data↔strat 的契约端口（`DataSub`、`FinDemand`、`StrategyState`），`orm/series` 是序列存储，`cli/series` 是命令组；三者职责不同但同名 | W11-SERIESPKG 复核后保留：并入 `rtenv` 会让 Env 句柄包依赖 `orm/fin`、承载 StrategyState 等端口，且需改写 257 处 `series.DataSub`；并入 `data` 会让 `strat` 反向依赖 `data`；`orm/series` 是存储层（L2 之下的 orm 子层），不应含 strat 端口。7 个同时 import `orm/series` 的文件已用别名区分 |
 | `btime` vs `calendar` | `btime` 是时钟（真实/模拟时间、bar 时间），`calendar` 是交易日历与分桶，不重叠 | 保持；`btime` 为 SDK 公开路径（banstrats 8 次、banstagy 22 次 import） |
 | `derive` vs `factor/expr` | 两个表达式编译器：`derive` 面向策略派生序列的标量程序，`factor/expr` 面向因子 DAG | 目录上归 `orm/derive`；是否合并编译器是 W11-FACCORE 之后的设计问题，不在本机械移动内 |
 | `quant/risk` vs `factor/stat` vs `stats` | `stats` 通用数值/指标；`factor/stat` 生产统计内核（配对、Johansen、Copula、PCA、随机森林），与 factor 类型耦合；`quant/risk` 组合风险数学 | `quant/risk` 并入 `pkg/stats/risk`；`factor/stat` 留在 factor |
@@ -115,7 +115,7 @@
 ### 2.4 陈旧目录与非 Go 杂物
 
 - `tmp/`：只含 `go.mod`（`.gitignore` 放行它，其余内容忽略），它是“本地草稿不进入主模块 build/test”的嵌套模块边界，由 `scripts/module_isolation_test.go` 守卫。**不是**陈旧目录，保留；若要去掉根部可见度，需同时改该测试与 `.gitignore`（代码改动，超出本任务）。
-- `_testcom/`：77 行的 `[]banta.Kline` 夹具，仅 `strat/all_test.go` 使用；下划线前缀使 `./...` 不编译也不 vet 它。若移入 `internal/`，`go vet` 会对 60 行未带键的 `banta.Kline` 字面量报错（试验已确认），所以工具清单里**不含**它；清理需先给字面量加键（代码改动）。
+- `_testcom/`：已完成（W11-SERIESPKG）：字面量改为带键并移到 `internal/testenv/klinefx`（包名 `klinefx`，测试专用 L8，仅 `strat/all_test.go` 使用），根部不再有该目录，工具清单无需处理。
 - 非 Go 目录：`bandoc`(2.6 MB，线上文档站 docs.banbot.site 的源)、`doc`、`docker`、`kb`（Go 包，内嵌知识库文档，被 `script/cli/web/packaging/mcp` import）、`packaging`（Claude Code 插件与 MCP 打包）、`scripts`（开发脚本 + typed-nil 守卫测试 + 本工具）。`docker` 与 `packaging` 都是部署资产，可选并入 `deploy/`（`doc/*.md`、`docker/*.yml` 里有互相引用，收益小）。
 - 根文件：`DESIGN.md`、`PRODUCT.md` 是设计技能约定放在仓库根的上下文文件，保留。`go.work.sum` 已被跟踪但仓库没有 `go.work`，是遗留文件，可单独删除（与目录整理无关）。
 
@@ -139,7 +139,7 @@ runtime/ (+ runtime/plan)              L6 装配
 entry/ (+ entry/preflight entry/datadir)  cli/ (+ cli/tool/offline)  web/    L7 应用层
 lab  research                          L8 研究 / L7 外部策略研究工作流
 internal  cmd  kb
-bandoc  doc  docker  packaging  scripts  tmp  _testcom   非 Go / 守卫
+bandoc  doc  docker  packaging  scripts  tmp   非 Go / 守卫
 ```
 
 依赖方向不变（仍是 L0→L8 单向）；只有路径变化，层表按移动后的路径改写。
@@ -179,7 +179,7 @@ bandoc  doc  docker  packaging  scripts  tmp  _testcom   非 Go / 守卫
 | `script` / `scripts` | 近名但职责不同（JS 引擎 vs 开发脚本）；改名牵涉 `bandoc`、`kb`、配置键 |
 | `marketstate` `rtenv` `series` | L2 共享件；`marketstate` 依赖 orm，放入纯 `market/` 会破坏“纯”的含义；三者可在后续设计里再合并，但需要改符号 |
 | `research` `lab` | 职责不同；`research/strategy-research` 含技能/脚本资产，路径被文档引用 |
-| `tmp` `_testcom` | 见 §2.4 |
+| `tmp` | 见 §2.4（`_testcom` 已移到 `internal/testenv/klinefx`） |
 | `bandoc` `doc` `docker` `packaging` | 线上文档站与部署引用；`docker`+`packaging`→`deploy/` 仅为可选美观 |
 
 注意：banstrats/banstagy 已经引用了不存在的路径（`utils`、`llm`、`factor/statistics`、`factor/backtest`、`com`、`ormo`），说明它们本就落后于 bridge；本方案没有移动任何它们引用的现存路径，因此不会制造新的断裂。
@@ -209,7 +209,7 @@ go run ./scripts/dirmove -moves other.txt    # 使用别的清单
 
 - `doc/project/README.md` §3 的行会被机械改写成正确路径，但行内分组（例如“基础包”一行）应手工整理为 `pkg/ market/` 两组；`doc/architecture.md` §1 的包布局图/依赖方向叙述与目录总览表手工更新。
 - `internal/archtest` 新增一条守卫，例如 `TestPkgImportsOnlyFoundation`：`pkg/**` 只许 import `core`、`btime`、`internal/registry` 与 `pkg/**`（试验树上已满足）。
-- `xc7_test.go` 的 `xc7Skip` 保持 `tmp`/`_testcom`，无需改。
+- `xc7_test.go` 的 `xc7Skip` 只保留 `tmp`（`_testcom` 已不存在）。
 - `archtest/globals_allowlist.txt` 等按包路径键控，工具已改写；并发分支若同时删除这些行，合并时会在这些行冲突（解决方法：先合并分支，再重跑工具）。
 - 若 `README.md`/`bandoc` 的代码块里有旧 import 路径（`bandoc` 与 `doc/arch_review` 不被工具改写），按需手工替换；扫描结果显示 `bandoc` 里只引用了不动的路径（`strat`、`config`、`core`、`btime`、`factor/*`、`exg/*`）。
 
@@ -249,4 +249,4 @@ go run ./scripts/dirmove -moves other.txt    # 使用别的清单
    5. 手工收尾（§4.3：README §3 分组、architecture.md §1、新增 `pkg` 守卫）；
    6. 单独一个提交，信息只写目录移动；因为是纯 `git mv` + import 改写，`git log --follow` 与 blame 仍然有效。
 4. 若想降低最终波风险，可先在 `moves.txt` 注释掉 C 档（`calendar rule pricing → market/`）分两步执行；工具对“已完成的移动”幂等，可分批多次运行。
-5. 之后再考虑（需要改符号，不属于机械移动）：合并 `series` 进 `rtenv` 或 `data` 契约包、统一 `derive` 与 `factor/expr` 的表达式编译器、改名 `research`。
+5. 之后再考虑（需要改符号，不属于机械移动；`series` 合并已评估并否决，见 §2.3）：改名 `series→datasub`、统一 `derive` 与 `factor/expr` 的表达式编译器、改名 `research`。
