@@ -1146,6 +1146,13 @@
           "description": "Maximum pooled connections.",
           "minimum": 0
         },
+        "migrate": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Allow schema upgrade steps that delete, drop or rename existing data; without it such a step stops the start-up (see tool db-migrate --plan)."
+        },
         "qdb_max_mem_mb": {
           "type": [
             "integer",

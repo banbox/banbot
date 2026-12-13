@@ -247,6 +247,7 @@ func (a *App) registerBuiltInCommands(root *cobra.Command, groups map[string]*co
 	add("tool", clitool.NewTaskStatus())
 	add("tool", clitool.NewValidateConfig())
 	add("tool", clitool.NewSymbols())
+	add("tool", clitool.NewDBMigrate())
 	add("", cliresearch.NewResearch())
 	cliresearch.AddExpressionCommands(root)
 	add("", clilive.NewHub())

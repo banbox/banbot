@@ -1,0 +1,54 @@
+{
+  "schema_version": 1,
+  "mode": "plan",
+  "applied": false,
+  "resulting_version": 13,
+  "plan": {
+    "schema_version": 1,
+    "backend": "timescaledb",
+    "current_version": 13,
+    "target_version": 15,
+    "pending_versions": [
+      14,
+      15
+    ],
+    "steps": [
+      {
+        "version": 14,
+        "seq": 2,
+        "kind": "delete",
+        "tables": [
+          "adj_factors"
+        ],
+        "destructive": true,
+        "description": "delete rows of adj_factors",
+        "statement": "DELETE FROM public.adj_factors",
+        "affected_rows": 42,
+        "requires_migrate": true
+      },
+      {
+        "version": 14,
+        "seq": 3,
+        "kind": "create",
+        "tables": [
+          "corp_action"
+        ],
+        "destructive": false,
+        "description": "create table corp_action if missing",
+        "statement": "CREATE TABLE IF NOT EXISTS public.corp_action ( ... )",
+        "affected_rows": null,
+        "requires_migrate": false
+      },
+      {
+        "version": 0,
+        "seq": 1,
+        "kind": "create",
+        "destructive": false,
+        "description": "create the missing bar tables",
+        "affected_rows": null,
+        "requires_migrate": false
+      }
+    ],
+    "requires_migrate": true
+  }
+}

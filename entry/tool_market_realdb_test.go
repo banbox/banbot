@@ -51,7 +51,7 @@ func newToolMarketEnv(t *testing.T, b e2eBackend) *toolMarketEnv {
 	t.Cleanup(cancel)
 	tag := "TM" + strings.ToUpper(strconv.FormatInt(time.Now().UnixNano()/1000, 36))
 	b, dir := e2eIsolate(t, b, tag)
-	dbCfg := &config.DatabaseConfig{Url: b.URL, DbType: b.DBType, AutoCreate: true, MaxPoolSize: 30}
+	dbCfg := &config.DatabaseConfig{Url: b.URL, DbType: b.DBType, AutoCreate: true, Migrate: true, MaxPoolSize: 30}
 	storage, err := ormStorage.OpenStorage(ctx, dbCfg, dir)
 	if err != nil {
 		t.Fatalf("open %s: %v", b.Name, err)

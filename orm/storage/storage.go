@@ -85,6 +85,9 @@ type StorageHooks struct {
 	SyncRecoveryDir  func(path string) error
 	// Intents replaces the file-backed store of QuestDB table swap intents.
 	Intents qdbx.IntentStore
+	// MigrationUnitApplied sees every migration unit (version, 1-based position) after it ran, on both
+	// backends. Tests compare it with the plan.
+	MigrationUnitApplied func(version int64, seq int)
 }
 
 // StorageOptions are the per-storage tunables. Zero fields select the defaults.
@@ -98,7 +101,9 @@ type StorageOptions struct {
 	CompactWorkerTick time.Duration
 	// BarEnrichRetryPage is the page size of bar-enrichment gap retries (20000).
 	BarEnrichRetryPage int
-	Hooks              StorageHooks
+	// ReadOnly makes the Storage refuse every write, schema change and migration (see ReadOnly()).
+	ReadOnly bool
+	Hooks    StorageHooks
 }
 
 // StorageOption customizes a Storage at construction.
@@ -130,7 +135,13 @@ func OpenStorage(ctx context.Context, dbCfg *config.DatabaseConfig, dataDir stri
 	if dbCfg == nil {
 		return nil, errs.NewMsg(core.ErrBadConfig, "database config is missing")
 	}
-	dbPool, questDB, err := pgConnPoolForConfig(ctx, dbCfg, dataDir)
+	var probe StorageOptions
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&probe)
+		}
+	}
+	dbPool, questDB, err := pgConnPoolForConfig(ctx, dbCfg, dataDir, probe.ReadOnly)
 	if err != nil {
 		return nil, err
 	}
@@ -143,10 +154,15 @@ func OpenStorage(ctx context.Context, dbCfg *config.DatabaseConfig, dataDir stri
 // EnsureSchema initializes or upgrades the banbot schema when the database
 // config enables auto_create. It is the explicit lifecycle step that
 // OpenStorage leaves to callers; a Storage migrates at most once. steps are the reference tables to ensure
-// (nil is an error: see RefSchemaStep).
+// (nil is an error: see RefSchemaStep). Create-if-missing work and additive migration steps run automatically;
+// a pending step that deletes, drops or renames existing rows is refused with orm.ErrMigrationRequired unless
+// dbCfg.Migrate is set (see PlanMigrations). A read-only Storage refuses with orm.ErrReadOnly.
 func (s *Storage) EnsureSchema(ctx context.Context, dbCfg *config.DatabaseConfig, steps []RefSchemaStep) *errs.Error {
 	if s == nil {
 		return errs.NewMsg(core.ErrDbConnFail, "storage is not configured")
+	}
+	if err := s.errIfReadOnly("ensure schema"); err != nil {
+		return NewDbErr(core.ErrDbExecFail, err)
 	}
 	if dbCfg == nil || !dbCfg.AutoCreate {
 		return nil
@@ -163,14 +179,14 @@ func (s *Storage) EnsureSchema(ctx context.Context, dbCfg *config.DatabaseConfig
 	if s.QuestDB {
 		if run := s.Opts.Hooks.RunQdbMigrations; run != nil {
 			err = run(ctx, s)
-		} else {
+		} else if err = s.requireMigrateOptIn(ctx, dbCfg.Migrate); err == nil {
 			err = s.RunQdbMigrations(ctx, steps...)
 		}
 	} else {
 		if run := s.Opts.Hooks.RunPgMigrations; run != nil {
 			err = run(ctx, s.pool)
-		} else {
-			err = runPgMigrations(ctx, s.pool, steps...)
+		} else if err = s.requireMigrateOptIn(ctx, dbCfg.Migrate); err == nil {
+			err = runPgMigrationsObserved(ctx, s.pool, s.migrationObserver(), steps)
 		}
 	}
 	if err != nil {
@@ -178,6 +194,15 @@ func (s *Storage) EnsureSchema(ctx context.Context, dbCfg *config.DatabaseConfig
 	}
 	s.schemaReady = true
 	return nil
+}
+
+// migrationObserver adapts the MigrationUnitApplied hook to the PostgreSQL runner (nil without a hook).
+func (s *Storage) migrationObserver() func(migrationUnit) {
+	hook := s.Opts.Hooks.MigrationUnitApplied
+	if hook == nil {
+		return nil
+	}
+	return func(u migrationUnit) { hook(u.Version, u.Seq) }
 }
 
 // Pool returns the owned pool for low-level lifecycle operations. Callers must

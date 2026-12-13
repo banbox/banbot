@@ -27,9 +27,14 @@ const (
 	ErrSchema
 	// ErrCanceled is a canceled or expired caller context.
 	ErrCanceled
+	// ErrReadOnly is a write, schema change or migration attempted through a read-only Storage.
+	ErrReadOnly
+	// ErrMigrationRequired is a schema setup that would run destructive migration steps without the explicit
+	// database.migrate opt-in (see storage.Storage.EnsureSchema).
+	ErrMigrationRequired
 )
 
-var kindNames = [...]string{"", "backend", "not found", "conflict", "not visible yet", "schema", "canceled"}
+var kindNames = [...]string{"", "backend", "not found", "conflict", "not visible yet", "schema", "canceled", "read only", "migration required"}
 
 // Error makes the kind usable as an errors.Is sentinel.
 func (k ErrKind) Error() string {
@@ -73,6 +78,12 @@ func (e *DBError) Is(target error) bool {
 // DBErrorf is NewDBError for a message-only failure.
 func DBErrorf(kind ErrKind, code int, format string, a ...any) *errs.Error {
 	return errs.New(code, &DBError{Kind: kind, Code: code, Err: fmt.Errorf(format, a...)})
+}
+
+// ReadOnlyErr is the rejection of an operation that would write through a read-only Storage.
+func ReadOnlyErr(op string) *errs.Error {
+	return errs.New(core.ErrDbExecFail, &DBError{Kind: ErrReadOnly, Code: core.ErrDbExecFail, Op: op,
+		Err: fmt.Errorf("storage is read-only: %s refused", op)})
 }
 
 // NotVisibleErr is the visibility-timeout error of a WAL write-then-read (core.ErrDbReadFail).

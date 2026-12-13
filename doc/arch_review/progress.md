@@ -291,7 +291,7 @@
 |---|---|---|---|---|
 | W14-COMPAT | 旧引擎等价开关归组（`bt_legacy_*`、`bt_bar_order_seed` 等）并文档化/测试；各 BtFeatureLevel 差异清单；旧结果文件（orders.gob/detail.json/engine_report.json）与旧配置快照读取兼容 + 夹具测试 | #11 #14 | 进行中 | |
 | W14-CLI | `tool validate-config --json` 结构化问题列表 + `--skip-strategy-names`；`version --json`；JSON lines 进度与结构化致命错误 | #2 #3 #6 | 进行中 | |
-| W14-DBSAFE | Storage 只读打开；迁移 dry-run/计划输出；旧→新回滚说明与脚本；`auto_create` 默认与显式迁移 | #10 | 进行中 | |
+| W14-DBSAFE | Storage 只读打开（`storage.ReadOnly()`，PG `default_transaction_read_only` + 应用层守卫，拒绝写/EnsureSchema/迁移，`orm.ErrReadOnly`）；迁移改为统一步骤列表（Describe/Apply，计划与执行共用）+ `tool db-migrate --plan/--apply --json`（含行数估计）；`database.migrate` 闸门（破坏性步骤须显式同意，`orm.ErrMigrationRequired`）；回滚指南与 `scripts/db_rollback_0_4.sh`（bandoc 两种语言 + doc/project/02） | #10 | 已完成 | refactor/w14-dbsafe |
 | W14-UPGRADE | `config upgrade --json` 旧→新配置转换；官方策略源码迁移器（实现 strat_api_migration 机械改写表） | #7 #19 | 进行中 | |
 | W14-REPORT | 信号消息多市场字段（仅追加）；回测 detail 按市场/资产/结算币分组与组合 per-policy/per-market 贡献；statarb 默认注册表与稳定 import 集合 | #1 #5 #9 | 进行中 | |
 | W14-CATALOG | 只读目录/覆盖 CLI（symbols/markets/calendar/ranges --json，含搜索/游标）与轻量读模型包；sid 导出/校验工具；品种显示名评估 | #4 #13 #17 | 进行中 | |

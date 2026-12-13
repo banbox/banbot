@@ -19,6 +19,7 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
 	"github.com/jackc/pgx/v5"
@@ -103,7 +104,7 @@ func execMultiSQLTx(ctx context.Context, tx pgx.Tx, sqlText string) error {
 	return mrr.Close()
 }
 
-func pgConnPoolForConfig(ctx context.Context, dbCfg *config.DatabaseConfig, dataDir string) (*pgxpool.Pool, bool, *errs.Error) {
+func pgConnPoolForConfig(ctx context.Context, dbCfg *config.DatabaseConfig, dataDir string, readOnly bool) (*pgxpool.Pool, bool, *errs.Error) {
 	if dbCfg == nil {
 		return nil, false, errs.NewMsg(core.ErrBadConfig, "database config is missing!")
 	}
@@ -141,6 +142,13 @@ func pgConnPoolForConfig(ctx context.Context, dbCfg *config.DatabaseConfig, data
 	}
 	if !questDB {
 		useLargeReadBuffer(poolCfg.ConnConfig)
+		if readOnly {
+			// The server refuses every write of a read-only session, whatever statement the process sends.
+			if poolCfg.ConnConfig.RuntimeParams == nil {
+				poolCfg.ConnConfig.RuntimeParams = map[string]string{}
+			}
+			poolCfg.ConnConfig.RuntimeParams["default_transaction_read_only"] = "on"
+		}
 	}
 	poolCfg.MaxConns = int32(dbCfg.MaxPoolSize)
 	connCtx, connCancel := context.WithTimeout(ctx, 5*time.Second)
@@ -154,12 +162,12 @@ func pgConnPoolForConfig(ctx context.Context, dbCfg *config.DatabaseConfig, data
 	defer pingCancel()
 	if err_ = dbPool.Ping(pingCtx); err_ != nil {
 		dbPool.Close()
-		if questDB {
+		if questDB && !readOnly {
 			if ensureErr := ensureQuestDB(dbCfg, port, dataDir); ensureErr != nil {
 				return nil, false, ensureErr
 			}
 		} else {
-			return nil, false, errs.New(core.ErrDbConnFail, err_)
+			return nil, false, errs.New(core.ErrDbConnFail, err_) // a read-only open never starts a server
 		}
 		// Retry after QuestDB is started.
 		retryCtx, retryCancel := context.WithTimeout(ctx, 10*time.Second)
@@ -264,6 +272,8 @@ func (q *Queries) NewTx(ctx context.Context) (*Tx, *Queries, *errs.Error) {
 	var err error
 	if q.Store.pool == nil {
 		err = fmt.Errorf("storage pool is not configured")
+	} else if q.Store.ReadOnly() {
+		tx, err = q.Store.pool.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly})
 	} else {
 		tx, err = q.Store.pool.Begin(ctx)
 	}
@@ -319,6 +329,9 @@ func (q *SubQueries) Rollback(ctx context.Context) error {
 }
 
 func (q *SubQueries) SendBatch(ctx context.Context, b *pgx.Batch) pgx.BatchResults {
+	if err := q.checkBatch(b); err != nil {
+		panic(err)
+	}
 	if tx, ok := q.Db.(pgx.Tx); ok {
 		return tx.SendBatch(ctx, b)
 	}
@@ -347,6 +360,9 @@ func (q *SubQueries) Conn() *pgx.Conn {
 }
 
 func (q *SubQueries) Exec(ctx context.Context, sql string, params ...interface{}) (pgconn.CommandTag, error) {
+	if err := q.checkRead("exec", sql); err != nil {
+		return pgconn.CommandTag{}, err
+	}
 	start := time.Now()
 	res, err := q.Db.Exec(ctx, sql, params...)
 	if q.ShowLog {
@@ -356,6 +372,9 @@ func (q *SubQueries) Exec(ctx context.Context, sql string, params ...interface{}
 }
 
 func (q *SubQueries) Query(ctx context.Context, sql string, params ...interface{}) (pgx.Rows, error) {
+	if err := q.checkRead("query", sql); err != nil {
+		return nil, err
+	}
 	start := time.Now()
 	res, err := q.Db.Query(ctx, sql, params...)
 	if q.ShowLog {
@@ -365,6 +384,9 @@ func (q *SubQueries) Query(ctx context.Context, sql string, params ...interface{
 }
 
 func (q *SubQueries) QueryRow(ctx context.Context, sql string, params ...interface{}) pgx.Row {
+	if err := q.checkRead("query", sql); err != nil {
+		return rejectedRow{err}
+	}
 	start := time.Now()
 	res := q.Db.QueryRow(ctx, sql, params...)
 	if q.ShowLog {
@@ -374,6 +396,9 @@ func (q *SubQueries) QueryRow(ctx context.Context, sql string, params ...interfa
 }
 
 func (q *SubQueries) CopyFrom(ctx context.Context, tableName pgx.Identifier, columnNames []string, rowSrc pgx.CopyFromSource) (int64, error) {
+	if q.Storage.ReadOnly() {
+		return 0, orm.ReadOnlyErr("copy")
+	}
 	start := time.Now()
 	res, err := q.Db.CopyFrom(ctx, tableName, columnNames, rowSrc)
 	if q.ShowLog {
@@ -446,6 +471,9 @@ func ParseQuestDBMissingPartitionRepair(err error) *qdbPartitionRepair {
 // runQdbMigrations executes the QuestDB schema migrations of the storage as ordered, non-transactional steps
 // under its coordination root. Every database, visibility, and migration error is returned to the caller.
 func (s *Storage) RunQdbMigrations(ctx context.Context, steps ...RefSchemaStep) *errs.Error {
+	if err := s.errIfReadOnly("questdb migrations"); err != nil {
+		return NewDbErr(core.ErrDbExecFail, err)
+	}
 	pool, root := s.pool, s.ProcessLockRoot()
 	// Detect QuestDB (PGWire-compatible) vs Postgres/Timescale to avoid executing QuestDB-only DDL on Postgres.
 	// QuestDB supports `count()` and `tables()`, while Postgres does not.
@@ -556,9 +584,14 @@ func SplitQuestDBStatements(ddl string) []string {
 // that start at the same time on one database run it one after another (withPgSchemaLock); on an up-to-date
 // database it only reads.
 func runPgMigrations(ctx context.Context, pool *pgxpool.Pool, steps ...RefSchemaStep) *errs.Error {
+	return runPgMigrationsObserved(ctx, pool, nil, steps)
+}
+
+// runPgMigrationsObserved is runPgMigrations reporting every migration unit it applied (observe may be nil).
+func runPgMigrationsObserved(ctx context.Context, pool *pgxpool.Pool, observe func(migrationUnit), steps []RefSchemaStep) *errs.Error {
 	var res *errs.Error
 	if err := withPgSchemaLock(ctx, pool, func() error {
-		res = runPgMigrationsLocked(ctx, pool, steps)
+		res = runPgMigrationsLocked(ctx, pool, steps, observe)
 		return nil
 	}); err != nil {
 		return NewDbErr(core.ErrDbExecFail, err)
@@ -567,7 +600,7 @@ func runPgMigrations(ctx context.Context, pool *pgxpool.Pool, steps ...RefSchema
 }
 
 // runPgMigrationsLocked is the schema setup itself; the caller holds the schema lock.
-func runPgMigrationsLocked(ctx context.Context, pool *pgxpool.Pool, steps []RefSchemaStep) *errs.Error {
+func runPgMigrationsLocked(ctx context.Context, pool *pgxpool.Pool, steps []RefSchemaStep, observe func(migrationUnit)) *errs.Error {
 	log.Info("running database migrations (timescaledb) ...")
 	if err := ensurePgBaseSchema(ctx, pool); err != nil {
 		return err
@@ -590,17 +623,17 @@ func runPgMigrationsLocked(ctx context.Context, pool *pgxpool.Pool, steps []RefS
 	}
 	initVersion := currentVersion
 
-	for _, migration := range parsePgMigrations(DdlPgMigrations) {
+	for _, migration := range pgMigrationVersions(DdlPgMigrations) {
 		if migration.err != nil {
 			return NewDbErr(core.ErrDbExecFail, migration.err)
 		}
-		if migration.version <= currentVersion {
+		if migration.Version <= currentVersion {
 			continue
 		}
-		if err := applyPgMigration(ctx, pool, migration); err != nil {
+		if err := applyPgMigration(ctx, pool, migration, observe); err != nil {
 			return err
 		}
-		currentVersion = migration.version
+		currentVersion = migration.Version
 	}
 	if initVersion < currentVersion {
 		log.Info("pg migration completed", zap.Int64("from", initVersion), zap.Int64("to", currentVersion))
@@ -685,24 +718,24 @@ func parsePgMigrations(ddl string) []pgMigration {
 	return out
 }
 
-// applyPgMigration runs one migration, its hook and its schema_migrations row in a single transaction.
-func applyPgMigration(ctx context.Context, pool *pgxpool.Pool, m pgMigration) *errs.Error {
+// applyPgMigration runs the units of one migration (its statements, then its hook) and its schema_migrations row
+// in a single transaction. observe, when set, sees every unit after it succeeded (the transaction may still roll
+// back at a later unit).
+func applyPgMigration(ctx context.Context, pool *pgxpool.Pool, m migrationVersion, observe func(migrationUnit)) *errs.Error {
 	tx, err2 := pool.Begin(ctx)
 	if err2 != nil {
 		return NewDbErr(core.ErrDbExecFail, err2)
 	}
-	// Execute DDL statements inside the transaction (pgx.Tx also implements Exec).
-	if err2 = execMultiSQLTx(ctx, tx, m.sql); err2 != nil {
-		_ = tx.Rollback(ctx)
-		return NewDbErr(core.ErrDbExecFail, err2)
-	}
-	if hook := pgMigrationHooks[m.version]; hook != nil {
-		if err2 = hook(ctx, tx); err2 != nil {
+	for _, unit := range m.Units {
+		if err2 = unit.applyPg(ctx, tx); err2 != nil {
 			_ = tx.Rollback(ctx)
-			return NewDbErr(core.ErrDbExecFail, fmt.Errorf("pg migration %d: %w", m.version, err2))
+			return NewDbErr(core.ErrDbExecFail, err2)
+		}
+		if observe != nil {
+			observe(unit)
 		}
 	}
-	if _, err2 = tx.Exec(ctx, `INSERT INTO schema_migrations (version) VALUES ($1) ON CONFLICT DO NOTHING`, m.version); err2 != nil {
+	if _, err2 = tx.Exec(ctx, `INSERT INTO schema_migrations (version) VALUES ($1) ON CONFLICT DO NOTHING`, m.Version); err2 != nil {
 		_ = tx.Rollback(ctx)
 		return NewDbErr(core.ErrDbExecFail, err2)
 	}

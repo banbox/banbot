@@ -949,6 +949,15 @@ args=ok,no,no,no
   --net-off short="" type=bool default="false" hidden=false noopt="true" usage="disable network requests"
   --no-default short="" type=bool default="false" hidden=false noopt="true" usage="ignore config.yml and config.local.yml"
   --tz short="" type=string default="" hidden=false noopt="" usage="IANA display and CLI input timezone; defaults to the host timezone"
+## banbot tool db-migrate
+use="db-migrate" short="plan or apply the database schema migrations" aliases=[] hidden=false runnable=true
+args=ok,no,no,no
+  --apply short="" type=bool default="false" hidden=false noopt="true" usage="run the migrations, including steps that delete, drop or rename data; back up first"
+  --config short="" type=stringArray default="[]" hidden=false noopt="" usage="config path; may be repeated"
+  --datadir short="" type=string default="" hidden=false noopt="" usage="path to the data directory"
+  --json short="" type=bool default="false" hidden=false noopt="true" usage="emit a versioned JSON result on stdout"
+  --no-default short="" type=bool default="false" hidden=false noopt="true" usage="ignore config.yml and config.local.yml"
+  --plan short="" type=bool default="false" hidden=false noopt="true" usage="list the migration steps that would run, with affected row counts, and execute nothing (default)"
 ## banbot tool doctor
 use="doctor" short="inspect local environment without loading credentials" aliases=[] hidden=false runnable=true
 args=ok,no,no,no

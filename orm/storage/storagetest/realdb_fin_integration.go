@@ -20,7 +20,7 @@ func FinBenchStorage(b *testing.B, env, dbType string) *storage.Storage {
 	if resolved, err := filepath.EvalSymlinks(dir); err == nil {
 		dir = resolved
 	}
-	cfg := &config.DatabaseConfig{Url: os.Getenv(env), DbType: dbType, AutoCreate: true, MaxPoolSize: 30}
+	cfg := &config.DatabaseConfig{Url: os.Getenv(env), DbType: dbType, AutoCreate: true, Migrate: true, MaxPoolSize: 30}
 	storage, err := storage.OpenStorage(ctx, cfg, dir)
 	if err != nil {
 		b.Fatalf("open %s: %v", dbType, err)

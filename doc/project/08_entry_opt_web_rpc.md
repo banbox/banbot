@@ -35,7 +35,7 @@
 | `cli/live` | `live.go` | `trade`、`hub`（别名 `spider`）、`tool cmp-orders`、`live down-order`/`close-order`。 |
 | `cli/opt` | `opt.go` | `optimize`、`bt-opt`、`tool collect-opt/sim-bt/test-pickers/bt-result/bt-factor`；flag 组装配成 `opt.Options`。 |
 | `cli/research` | `research.go`、`expression.go`、`workflow.go` | `backtest`（`ParseBacktestTask` 供 Web 工作台进程内执行器解析持久化的任务参数）、`research`（含研究工作流子命令）、`validate`/`explain`。 |
-| `cli/tool` | `runtime.go`、`symbols.go`、`query_commands.go`、`query_report.go`、`backtest_compare.go`、`audit.go`、`inspect.go`、`internal.go`、`list_strats.go` | `init`、`version`、`inspect`、隐藏的 `internal inspect-data-plan`，`tool` 组的 `data-server/calc-perfs/corr/merge-assets/test-live-bars/symbols/doctor/task-status/validate-config/compare-backtests/backtest-summary/data-audit/list-strats`。 |
+| `cli/tool` | `runtime.go`、`symbols.go`、`db_migrate.go`、`query_commands.go`、`query_report.go`、`backtest_compare.go`、`audit.go`、`inspect.go`、`internal.go`、`list_strats.go` | `init`、`version`、`inspect`、隐藏的 `internal inspect-data-plan`，`tool` 组的 `data-server/calc-perfs/corr/merge-assets/test-live-bars/symbols/db-migrate/doctor/task-status/validate-config/compare-backtests/backtest-summary/data-audit/list-strats`。 |
 | `cli/mcp` | `mcp.go`、`mcp_{config,install,connect,doctor,gateway,skills}.go` | `mcp` stdio 服务与客户端配置安装、诊断、脚手架、远程连接与令牌、只读网关、技能安装（不依赖 `entry`）。 |
 
 ### 2.1 entry
@@ -267,6 +267,7 @@ banbot tool compare-backtests /path/to/left-run /path/to/right-run
 | --- | --- |
 | `version` | `banbot` 和 `ui` 发布版本。 |
 | `tool doctor [--datadir DIR]` | Go 构建版本、OS、架构及数据和策略目录的存在状态。仅输出目录状态，省略路径和环境变量值。 |
+| `tool db-migrate [--plan\|--apply]` | 迁移计划（默认只读，`schema_version` 1）：待执行版本、每步 kind/tables/destructive/affected_rows/requires_migrate；`--apply` 以 `migrate=true` 执行。详见 02 配置节。 |
 | `tool validate-config --config FILE` | 静态回测校验结果、引擎、策略数、警告码。配置来源遵循 `LoadSpec` 的合并顺序，省略有效配置内容。校验不检查数据库、归档内容、数据覆盖或实盘就绪情况。 |
 | `validate --spec FILE`、`explain --spec FILE` | 独立因子表达式编译结果。 |
 | `tool list-strats [--prefix PREFIX]` | 当前可执行文件已注册的时序策略名称。 |

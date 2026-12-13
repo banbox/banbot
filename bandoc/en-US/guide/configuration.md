@@ -234,6 +234,7 @@ database:  # Database configuration, supports QuestDB and TimescaleDB
   retention: all
   max_pool_size: 50
   auto_create: true  # Whether to initialize/upgrade the banbot schema after connecting
+  migrate: false  # true allows upgrade steps that delete or rename data; see `banbot tool db-migrate --plan`
   db_type: questdb  # questdb or timescale
   # sid_registry_url: postgresql://...  # QuestDB multi-writer only: PostgreSQL registry used to allocate SIDs
   url: postgresql://admin:quest@127.0.0.1:8812/qdb?sslmode=disable
@@ -899,6 +900,7 @@ The tables below are generated from the configuration struct tags (`config/types
 | `retention` | string |  |  | Data retention period. |
 | `max_pool_size` | integer |  | >= 0 | Maximum pooled connections. |
 | `auto_create` | bool |  |  | Create the database/schema when missing. |
+| `migrate` | bool |  |  | Allow schema upgrade steps that delete, drop or rename existing data; without it such a step stops the start-up (see tool db-migrate --plan). |
 | `db_type` | string |  | `questdb` / `timescale` | questdb or timescale; auto-detected when empty. |
 | `sid_registry_url` | string |  |  | PostgreSQL registry for QuestDB multi-writer SID allocation. |
 | `qdb_mem_pct` | number |  | >= 0, <= 1 | QuestDB memory usage ratio (0..1), default 0.3. |

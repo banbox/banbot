@@ -231,6 +231,7 @@ database:  # 数据库配置，支持 QuestDB 和 TimescaleDB
   retention: all
   max_pool_size: 50  # 连接池最大大小
   auto_create: true  # 连接成功后是否初始化/升级 banbot schema
+  migrate: false  # true 才允许删除/重命名数据的升级步骤，先看 `banbot tool db-migrate --plan`
   db_type: questdb  # questdb 或 timescale
   # sid_registry_url: postgresql://...  # 仅 QuestDB 多写入方：用于分配 SID 的 PostgreSQL 注册表地址
   url: postgresql://admin:quest@127.0.0.1:8812/qdb?sslmode=disable
@@ -894,6 +895,7 @@ accounts:
 | `retention` | string |  |  | 数据保留期 |
 | `max_pool_size` | integer |  | >= 0 | 最大连接池大小 |
 | `auto_create` | bool |  |  | 不存在时自动创建数据库 |
+| `migrate` | bool |  |  | 允许删除/丢弃/重命名既有数据的升级步骤；未开启时遇到此类步骤会中止启动（先用 tool db-migrate --plan 查看） |
 | `db_type` | string |  | `questdb` / `timescale` | questdb 或 timescale，省略时自动探测 |
 | `sid_registry_url` | string |  |  | QuestDB 多写入方 SID 分配用的 PostgreSQL 注册库 |
 | `qdb_mem_pct` | number |  | >= 0, <= 1 | QuestDB 内存占比，默认 0.3 |
