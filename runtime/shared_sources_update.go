@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+
 	"reflect"
 	"slices"
 	"sync"
@@ -14,6 +15,7 @@ import (
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/factor/runner"
 	fstore "github.com/banbox/banbot/factor/store"
+	"github.com/banbox/banbot/internal/goroutine"
 	"github.com/banbox/banbot/orm"
 	utils2 "github.com/banbox/banexg/utils"
 )
@@ -246,13 +248,13 @@ func (s *FactorLiveSubscription) fail(g *factorLiveGeneration, err error) {
 	}
 }
 func (s *FactorLiveSubscription) monitor(g *factorLiveGeneration) {
-	go func() {
+	goroutine.Go(g.ctx, "runtime.FactorLiveSubscription.monitor", func() {
 		select {
 		case <-g.ctx.Done():
 		case err := <-g.installation.Errors():
 			s.fail(g, err)
 		}
-	}()
+	})
 }
 
 func (s *FactorLiveSubscription) generation(plan *datasource.SubscriptionPlan, engines []*runner.Live, cfgs []runner.Config, mappers []func(*orm.DataSeries, int64) (fstore.VersionRecord, error)) *factorLiveGeneration {

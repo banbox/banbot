@@ -3,10 +3,12 @@ package source
 import (
 	"context"
 	"fmt"
+
 	"sync"
 	"time"
 
 	exgvenue "github.com/banbox/banbot/exg/venue"
+	"github.com/banbox/banbot/internal/goroutine"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/refdata"
 	"github.com/banbox/banexg"
@@ -137,7 +139,7 @@ func (s *RefSeriesSource) SubscribeLive(ctx context.Context, subs []*orm.Subscri
 		return nil
 	}
 	const dayMS = int64(86_400_000)
-	go func() {
+	goroutine.Go(ctx, "source.RefSeriesSource.SubscribeLive", func() {
 		ticker := time.NewTicker(refSeriesLivePollInterval)
 		defer ticker.Stop()
 		for {
@@ -168,7 +170,7 @@ func (s *RefSeriesSource) SubscribeLive(ctx context.Context, subs []*orm.Subscri
 				}
 			}
 		}
-	}()
+	})
 	return nil
 }
 

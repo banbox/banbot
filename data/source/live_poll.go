@@ -2,8 +2,10 @@ package source
 
 import (
 	"context"
+
 	"time"
 
+	"github.com/banbox/banbot/internal/goroutine"
 	"github.com/banbox/banbot/orm"
 )
 
@@ -45,7 +47,7 @@ func subscribeLiveByPolling(ctx context.Context, s historyPollSource, subs []*or
 		}
 		lastEndByKey[sub.Key().String()] = nowMS - tfMS
 	}
-	go func() {
+	goroutine.Go(ctx, "source.subscribeLiveByPolling", func() {
 		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
 		for {
@@ -85,6 +87,6 @@ func subscribeLiveByPolling(ctx context.Context, s historyPollSource, subs []*or
 				}
 			}
 		}
-	}()
+	})
 	return nil
 }

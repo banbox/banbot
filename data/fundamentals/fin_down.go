@@ -3,11 +3,13 @@ package fundamentals
 import (
 	"context"
 	"fmt"
+
 	"strings"
 	"sync"
 
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
+	"github.com/banbox/banbot/internal/goroutine"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/fin"
 	"github.com/banbox/banexg"
@@ -133,7 +135,7 @@ func DownFundamentals(ctx context.Context, deps *data.RuntimeDeps, instruments [
 	}
 	for i := 0; i < min(finSyncWorkers, len(targets)); i++ {
 		wg.Add(1)
-		go func() {
+		goroutine.Go(ctx, "fundamentals.DownFundamentals", func() {
 			defer wg.Done()
 			syncOne := opts.Sync
 			if syncOne == nil {
@@ -180,7 +182,7 @@ func DownFundamentals(ctx context.Context, deps *data.RuntimeDeps, instruments [
 					mu.Unlock()
 				}
 			}
-		}()
+		})
 	}
 	for _, target := range targets {
 		jobs <- target

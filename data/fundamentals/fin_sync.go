@@ -2,6 +2,7 @@ package fundamentals
 
 import (
 	"context"
+
 	"slices"
 	"sort"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/data"
 	exgvenue "github.com/banbox/banbot/exg/venue"
+	"github.com/banbox/banbot/internal/goroutine"
 	"github.com/banbox/banbot/orm"
 	ormFin "github.com/banbox/banbot/orm/fin"
 	"github.com/banbox/banbot/series"
@@ -95,7 +97,7 @@ func ensureFundamentals(ctx context.Context, deps *data.RuntimeDeps, instruments
 	var wg sync.WaitGroup
 	for i := 0; i < min(finSyncWorkers, len(targets)); i++ {
 		wg.Add(1)
-		go func() {
+		goroutine.Go(ctx, "fundamentals.ensureFundamentals", func() {
 			defer wg.Done()
 			sess, conn, err := storage.Conn(ctx)
 			if err != nil {
@@ -115,7 +117,7 @@ func ensureFundamentals(ctx context.Context, deps *data.RuntimeDeps, instruments
 					mu.Unlock()
 				}
 			}
-		}()
+		})
 	}
 	for _, target := range targets {
 		jobs <- target
@@ -159,7 +161,9 @@ func InstallFundamentals(deps *data.RuntimeDeps) {
 			EnsureFundamentals(ctx, deps, instruments, strings.Split(key, ","), nowMS)
 		}
 		if deps.IsLive() {
-			startScheduler.Do(func() { go NewFinScheduler(deps).Run(deps.Context()) })
+			startScheduler.Do(func() {
+				goroutine.Go(deps.Context(), "fundamentals.InstallFundamentals", func() { NewFinScheduler(deps).Run(deps.Context()) })
+			})
 		}
 	})
 }

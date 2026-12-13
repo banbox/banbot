@@ -2,10 +2,12 @@ package setup
 
 import (
 	"context"
+
 	"os"
 	"time"
 
 	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/internal/goroutine"
 	"github.com/banbox/banbot/web/workspace/fail"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/bex"
@@ -55,11 +57,11 @@ func (s *Service) Test(parent context.Context, request ChangeRequest) error {
 			return fail.New(429, "Connection check is busy")
 		}
 		result := make(chan [2]string, 1)
-		go func() {
+		goroutine.Go(parent, "setup.Service.Test", func() {
 			defer func() { <-exchangeProbes }()
 			key, issue := probeMarket(ctx, draft, draft.marketLabel(selected[1]))
 			result <- [2]string{key, issue}
-		}()
+		})
 		select {
 		case issue := <-result:
 			field, code = issue[0], issue[1]

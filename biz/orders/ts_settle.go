@@ -11,6 +11,7 @@ import (
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/calendar"
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/internal/goroutine"
 	"github.com/banbox/banbot/orm"
 	"go.uber.org/zap"
 )
@@ -95,7 +96,7 @@ func (m *TSOrderMgr) SettleHost() *exacct.SettleHost {
 			m.settle = host
 			if remote {
 				m.settleDone = make(chan struct{})
-				go func() { defer close(m.settleDone); host.RunRetry(m.Ctx, settleRetryEvery) }()
+				goroutine.Go(m.Ctx, "orders.TSOrderMgr.SettleHost", func() { defer close(m.settleDone); host.RunRetry(m.Ctx, settleRetryEvery) })
 			}
 		}
 		if len(host.Untracked) > 0 {

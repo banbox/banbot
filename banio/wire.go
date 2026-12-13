@@ -7,6 +7,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/banbox/banbot/internal/goroutine"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
 	"go.uber.org/zap"
@@ -559,7 +560,8 @@ func (c *BanConn) wireEnqueueLocked(raw *IOMsgRaw) bool {
 			return false
 		}
 		w.queue = make(chan *IOMsgRaw, wireQueueSize)
-		go c.wireSender(w.queue)
+		queue := w.queue
+		goroutine.Detached("banio.BanConn.wireSender", func() { c.wireSender(queue) })
 	}
 	select {
 	case w.queue <- raw:

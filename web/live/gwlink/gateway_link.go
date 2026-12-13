@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+
 	"math/big"
 	"net/http"
 	"net/netip"
@@ -19,6 +20,7 @@ import (
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/internal/goroutine"
 	"github.com/banbox/banbot/web/live/common"
 	"github.com/banbox/banbot/web/mcp"
 	"github.com/banbox/banbot/web/mcp/gateway"
@@ -55,7 +57,7 @@ func (h *Link) StartGatewayLink(ctx context.Context, cfg config.GatewayLinkConfi
 	if err != nil {
 		return err
 	}
-	go l.run(ctx)
+	goroutine.Go(ctx, "gwlink.Link.StartGatewayLink", func() { l.run(ctx) })
 	return nil
 }
 
@@ -268,11 +270,11 @@ func (l *gatewayLink) session(ctx context.Context) error {
 		case gateway.FrameReq:
 			select {
 			case l.slots <- struct{}{}:
-				go func() {
+				goroutine.Go(ctx, "gwlink.gatewayLink.session", func() {
 					defer func() { <-l.slots }()
 					res := l.Handle(ctx, f)
 					_ = send(res)
-				}()
+				})
 			default:
 				_ = send(linkError(f.ID, http.StatusTooManyRequests, mcp.CodeRateLimited, "rate_limit", "node is busy"))
 			}

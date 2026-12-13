@@ -63,17 +63,37 @@ func realDBReadModel(t *testing.T, env, dbType string) {
 	})
 }
 
-// TestRealDBTimescaleConnectIsReadOnly: the direct session refuses writes, whatever the caller does.
-func TestRealDBTimescaleConnectIsReadOnly(t *testing.T) {
-	_, dataDir := storagetest.RealDBOpen(t, ormtest.RealDBPgEnv, "timescale")
-	ctx := context.Background()
-	r, closeFn, err := readmodel.Connect(ctx, readmodel.ConnectOptions{URL: os.Getenv(ormtest.RealDBPgEnv), DBType: "timescale", DataDir: dataDir})
-	if err != nil {
-		t.Fatal(err)
+// TestRealDBConnectIsReadOnly: the direct session refuses writes with orm.ErrReadOnly, on both backends.
+func TestRealDBConnectIsReadOnly(t *testing.T) {
+	for _, c := range []struct{ env, dbType string }{{ormtest.RealDBQuestEnv, "questdb"}, {ormtest.RealDBPgEnv, "timescale"}} {
+		t.Run(c.dbType, func(t *testing.T) {
+			_, dataDir := storagetest.RealDBOpen(t, c.env, c.dbType)
+			ctx := context.Background()
+			r, closeFn, err := readmodel.Connect(ctx, readmodel.ConnectOptions{URL: os.Getenv(c.env), DBType: c.dbType, DataDir: dataDir})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer closeFn()
+			if !r.Queries().Storage().ReadOnly() {
+				t.Fatal("reader storage is not read-only")
+			}
+			for _, sql := range []string{`CREATE TABLE readmodel_must_not_exist (a int)`, `DELETE FROM schema_migrations`} {
+				if _, err := r.Queries().DB.Exec(ctx, sql); !errors.Is(err, orm.ErrReadOnly) {
+					t.Fatalf("%q through the reader: err = %v, want orm.ErrReadOnly", sql, err)
+				}
+			}
+		})
 	}
-	defer closeFn()
-	if _, err := r.Queries().DB.Exec(ctx, `CREATE TABLE readmodel_must_not_exist (a int)`); err == nil {
-		t.Fatal("a write through the read-only session succeeded")
+}
+
+// TestConnectUnreachableDoesNotLeakOrStart: an unreachable server is database_unavailable without the URL.
+func TestConnectUnreachableDoesNotLeakOrStart(t *testing.T) {
+	for _, dbType := range []string{"questdb", "timescale", ""} {
+		_, _, err := readmodel.Connect(context.Background(), readmodel.ConnectOptions{URL: "postgres://u:secretpw@127.0.0.1:1/d", DBType: dbType, DataDir: t.TempDir()})
+		var ce *readmodel.ConnectError
+		if !errors.As(err, &ce) || ce.Code != "database_unavailable" || strings.Contains(ce.Message, "secretpw") {
+			t.Errorf("db_type %q: error = %#v", dbType, err)
+		}
 	}
 }
 
@@ -82,7 +102,6 @@ func TestConnectRejectsBadOptions(t *testing.T) {
 		"empty url":    {},
 		"bad url":      {URL: "://"},
 		"unknown type": {URL: "postgres://u:p@h:5432/d", DBType: "mysql"},
-		"odd port":     {URL: "postgres://u:p@h:1234/d"},
 	} {
 		_, _, err := readmodel.Connect(context.Background(), opts)
 		var ce *readmodel.ConnectError
@@ -143,9 +162,12 @@ func checkInstruments(ctx context.Context, t *testing.T, r *readmodel.Reader, se
 	}
 	stock := seed.Sids["600519.SH"]
 	for name, q := range map[string]readmodel.InstrumentQuery{
-		"asset":   {Scopes: []string{seed.Scope}, Assets: []string{"stock"}, Keyword: "6005"},
-		"kind":    {Scopes: []string{seed.Scope}, Kinds: []string{orm.KindSpot}, Assets: []string{"stock"}, Keyword: "519"},
-		"keyword": {Scopes: []string{seed.Scope}, Keyword: "rAw"},
+		"asset":    {Scopes: []string{seed.Scope}, Assets: []string{"stock"}, Keyword: "6005"},
+		"kind":     {Scopes: []string{seed.Scope}, Kinds: []string{orm.KindSpot}, Assets: []string{"stock"}, Keyword: "519"},
+		"keyword":  {Scopes: []string{seed.Scope}, Keyword: "rAw"},
+		"name zh":  {Scopes: []string{seed.Scope}, Keyword: "茅台"},         // the user name
+		"name en":  {Scopes: []string{seed.Scope}, Keyword: "moutai alt"}, // a name of another venue still matches
+		"name old": {Scopes: []string{seed.Scope}, Keyword: "贵州"},         // so does a name the reader does not choose
 	} {
 		page, err := r.SearchInstruments(ctx, q)
 		if err != nil || page.Total == 0 || !slices.ContainsFunc(page.Items, func(i readmodel.Instrument) bool { return i.Sid == stock }) {
@@ -168,6 +190,23 @@ func checkInstruments(ctx context.Context, t *testing.T, r *readmodel.Reader, se
 	detail, err := r.GetInstrument(ctx, stock)
 	if err != nil || detail == nil || detail.Symbol != "600519.SH" || detail.CalendarID != seed.CalendarID || len(detail.Aliases) != 1 {
 		t.Fatalf("detail = %+v err=%v", detail, err)
+	}
+	wantNames := []readmodel.Name{{Lang: "en", Name: seed.Names["en"][0], Source: seed.Names["en"][1]},
+		{Lang: "zh", Name: seed.Names["zh"][0], Source: seed.Names["zh"][1]}}
+	if !slices.Equal(detail.Names, wantNames) {
+		t.Fatalf("detail names = %+v, want %+v", detail.Names, wantNames)
+	}
+	for _, it := range all.Items { // search items carry the same chosen names; instruments without names carry []
+		want := []readmodel.Name{}
+		if it.Sid == stock {
+			want = wantNames
+		}
+		if !slices.Equal(it.Names, want) || it.Names == nil {
+			t.Fatalf("%s names = %#v, want %v", it.Symbol, it.Names, want)
+		}
+	}
+	if none, err := r.SearchInstruments(ctx, readmodel.InstrumentQuery{Scopes: []string{seed.Scope}, Keyword: "no-such-name-xyz"}); err != nil || none.Total != 0 {
+		t.Fatalf("a keyword that matches nothing: %+v err=%v", none, err)
 	}
 	if missing, err := r.GetInstrument(ctx, 2_000_000_000); err != nil || missing != nil {
 		t.Fatalf("unknown sid = %+v err=%v", missing, err)

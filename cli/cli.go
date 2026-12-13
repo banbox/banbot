@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+
 	"io"
 	"os"
 	"os/signal"
@@ -29,6 +30,7 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/entry"
+	"github.com/banbox/banbot/internal/goroutine"
 	_ "github.com/banbox/banbot/strat/examples" // registers the built-in example strategies (group "examples")
 	"github.com/banbox/banbot/web"
 	"github.com/banbox/banexg/errs"
@@ -225,7 +227,7 @@ func (a *App) installSignalHandler(cancel context.CancelFunc) func() {
 	sigChan := make(chan os.Signal, 1)
 	signal.Notify(sigChan, syscall.SIGINT, syscall.SIGTERM)
 	done := make(chan struct{})
-	go func() {
+	goroutine.Detached("cli.App.installSignalHandler", func() {
 		select {
 		case <-sigChan:
 		case <-done:
@@ -237,7 +239,7 @@ func (a *App) installSignalHandler(cancel context.CancelFunc) func() {
 		// would bypass the entry/session defers that close storage and exchange
 		// resources.
 		a.root.StopAndWaitProcesses()
-	}()
+	})
 	return func() { signal.Stop(sigChan); close(done) }
 }
 

@@ -1067,7 +1067,7 @@ args=ok,no,no,no
   --limit short="" type=int default="100" hidden=false noopt="" usage="maximum rows (1 to 500)"
   --market short="" type=string default="" hidden=false noopt="" usage="configured market label (markets.<label> of the config)"
   --no-default short="" type=bool default="false" hidden=false noopt="true" usage="ignore config.yml and config.local.yml"
-  --q short="" type=string default="" hidden=false noopt="" usage="case-insensitive keyword of the symbol, base, product or source id"
+  --q short="" type=string default="" hidden=false noopt="" usage="case-insensitive keyword of the symbol, base, product, source id or display name"
   --scope short="" type=stringSlice default="[]" hidden=false noopt="" usage="scope (listing exchange MIC or venue id); may be repeated"
   --sid short="" type=int32 default="0" hidden=false noopt="" usage="show the detail of one instrument by sid"
 ## banbot tool task-status

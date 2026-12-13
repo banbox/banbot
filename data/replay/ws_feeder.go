@@ -4,6 +4,8 @@ import (
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
+
+	"github.com/banbox/banbot/internal/goroutine"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/series"
 	"github.com/banbox/banexg"
@@ -179,7 +181,7 @@ func (f *TradeFeeder) CallNext() {
 		f.NextMS = f.cache[0].Timestamp
 	}
 	f.waitNext = make(chan int, 1)
-	go f.loadNextBatch()
+	goroutine.Go(f.Deps.Context(), "replay.TradeFeeder.CallNext", func() { f.loadNextBatch() })
 }
 
 func (f *TradeFeeder) loadNextBatch() {

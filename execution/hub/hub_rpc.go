@@ -18,6 +18,8 @@ import (
 	accountpkg "github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/execution/store"
+
+	"github.com/banbox/banbot/internal/goroutine"
 	"github.com/banbox/banbot/internal/lifecycle"
 )
 
@@ -80,10 +82,10 @@ func ListenHubUnix(path string, hub *Hub) (*HubServer, error) {
 	}
 	result := &HubServer{HubCore: HubCore{hub: hub}, routes: HubRouteTable(), listener: listener, Path: path, identity: identity, done: make(chan struct{})}
 	result.server = &http.Server{Handler: http.HandlerFunc(result.serveHTTP), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 30 * time.Second}
-	go func() {
+	goroutine.Detached("hub.ListenHubUnix", func() {
 		defer close(result.done)
 		_ = result.server.Serve(listener)
-	}()
+	})
 	return result, nil
 }
 

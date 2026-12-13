@@ -4,8 +4,9 @@ import (
 	"context"
 	"strings"
 
+	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm/storage"
-	"github.com/jackc/pgx/v5"
 )
 
 // ConnectOptions name the database of a read-only session. URL is the database.url of the configuration and
@@ -25,52 +26,20 @@ type ConnectError struct {
 
 func (e *ConnectError) Error() string { return e.Message }
 
-// Connect opens one direct, read-only connection and returns the reader and its close function. It never starts
-// a runtime, auto-starts QuestDB, runs a migration or touches an exchange. On TimescaleDB the session is set to
-// default_transaction_read_only, so even a bug cannot write through it.
+// Connect opens the database through a read-only storage.Storage (storage.ReadOnly) and returns the reader and the
+// function that closes it. Storage owns the URL and db_type handling, the QuestDB exec mode and bool codec and the
+// TimescaleDB default_transaction_read_only session setting; a write through Reader.Queries() fails with
+// orm.ErrReadOnly. It never starts a runtime, auto-starts QuestDB, runs a migration or touches an exchange.
 func Connect(ctx context.Context, opts ConnectOptions) (*Reader, func(), error) {
-	url := strings.ReplaceAll(strings.TrimSpace(opts.URL), "@[127.0.0.1]", "@127.0.0.1")
-	if url == "" {
+	if strings.TrimSpace(opts.URL) == "" {
 		return nil, nil, &ConnectError{"invalid_config", "A database URL is required in the configuration."}
 	}
-	cfg, err := pgx.ParseConfig(url)
+	st, err := storage.OpenStorage(ctx, &config.DatabaseConfig{Url: opts.URL, DbType: opts.DBType}, opts.DataDir, storage.ReadOnly())
 	if err != nil {
-		return nil, nil, &ConnectError{"invalid_config", "The configured database URL is invalid."}
-	}
-	var quest bool
-	switch strings.ToLower(strings.TrimSpace(opts.DBType)) {
-	case "questdb", "quest":
-		quest = true
-	case "postgres", "postgresql", "timescale", "timescaledb", "postgresql+timescale":
-	case "":
-		switch cfg.Port {
-		case 8812:
-			quest = true
-		case 5432:
-		default:
-			return nil, nil, &ConnectError{"invalid_config", "Set database.db_type when using a non-standard database port."}
+		if err.Code == core.ErrBadConfig {
+			return nil, nil, &ConnectError{"invalid_config", "The configured database URL or db_type is invalid."}
 		}
-	default:
-		return nil, nil, &ConnectError{"invalid_config", "Unsupported database.db_type."}
-	}
-	if quest {
-		cfg.DefaultQueryExecMode = pgx.QueryExecModeExec
-		cfg.StatementCacheCapacity = 0
-		cfg.DescriptionCacheCapacity = 0
-	} else {
-		if cfg.RuntimeParams == nil {
-			cfg.RuntimeParams = map[string]string{}
-		}
-		cfg.RuntimeParams["default_transaction_read_only"] = "on"
-	}
-	conn, err := pgx.ConnectConfig(ctx, cfg)
-	if err != nil {
 		return nil, nil, &ConnectError{"database_unavailable", "Could not connect to the configured database."}
 	}
-	if quest {
-		storage.UseQuestBoolCodec(conn)
-	}
-	identity := storage.CanonicalStorageIdentityForType("", opts.URL, opts.DataDir, opts.DBType)
-	q := storage.NewWithStorage(conn, storage.NewStorage(nil, quest, identity))
-	return On(q), func() { _ = conn.Close(ctx) }, nil
+	return On(st.NewQueries(st.Pool())), st.Close, nil
 }

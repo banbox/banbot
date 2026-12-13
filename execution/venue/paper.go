@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+
 	"sort"
 	"strings"
 	"sync"
@@ -12,6 +13,7 @@ import (
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/execution/store"
+	"github.com/banbox/banbot/internal/goroutine"
 	"github.com/banbox/banbot/rule"
 )
 
@@ -753,9 +755,9 @@ func (a *PaperAdapter) Reports(ctx context.Context) (<-chan account.BanexgStream
 		return nil, err
 	}
 	stream := make(chan account.BanexgStreamReport)
-	go func() {
+	goroutine.Go(ctx, "venue.PaperAdapter.Reports", func() {
 		<-ctx.Done()
 		close(stream)
-	}()
+	})
 	return stream, nil
 }

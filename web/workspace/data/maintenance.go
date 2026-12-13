@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+
 	"net/http"
 	"strings"
 
@@ -11,6 +12,7 @@ import (
 	bdata "github.com/banbox/banbot/data"
 	exgmarket "github.com/banbox/banbot/exg/market"
 	exgvenue "github.com/banbox/banbot/exg/venue"
+	"github.com/banbox/banbot/internal/goroutine"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormu"
 	ormSeries "github.com/banbox/banbot/orm/series"
@@ -205,7 +207,7 @@ func StartTool(ctx context.Context, h ToolHost, args *ToolArgs, save SaveTask) (
 		args.run = h.Scheduler().TrackMaintenance(task, details, cancel)
 	}
 
-	go func() {
+	goroutine.Go(ctx, "data.StartTool", func() {
 		defer h.ReleaseMaintenance()
 		if lease != nil {
 			defer lease.Close()
@@ -223,7 +225,7 @@ func StartTool(ctx context.Context, h ToolHost, args *ToolArgs, save SaveTask) (
 		if runErr != nil && runCtx.Err() == nil {
 			h.Logger().Error("data tools task failed", zap.String("action", args.Action), zap.Error(runErr))
 		}
-	}()
+	})
 	claimed = false
 
 	return result, nil
@@ -279,7 +281,7 @@ func StartCatalogDownload(ctx context.Context, h ToolHost, deps *bdata.RuntimeDe
 	}
 	runCtx, cancel := context.WithTimeout(h.BaseContext(), DownloadTimeout)
 	run := h.Scheduler().TrackMaintenance(task, details, cancel)
-	go func() {
+	goroutine.Go(ctx, "data.StartCatalogDownload", func() {
 		defer h.ReleaseMaintenance()
 		defer lease.Close()
 		defer cancel()
@@ -295,7 +297,7 @@ func StartCatalogDownload(ctx context.Context, h ToolHost, deps *bdata.RuntimeDe
 		if runErr != nil {
 			h.Logger().Error("series download failed", zap.Int64("task_id", task.ID), zap.Error(runErr))
 		}
-	}()
+	})
 	started = true
 	return task, nil
 }

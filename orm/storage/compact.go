@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+
 	"math/rand"
 	"sync"
 	"time"
 
+	"github.com/banbox/banbot/internal/goroutine"
 	"github.com/banbox/banbot/orm/qdbx"
 	"github.com/banbox/banexg/log"
 	"go.uber.org/zap"
@@ -111,7 +113,7 @@ var CompactTableOrder = []string{
 
 // versionedMetaTables are the append-only metadata tables that share the metadata version highwater and the
 // process write lease of the compact tables but are never compacted: their old versions are history.
-var VersionedMetaTables = map[string]bool{"membership_q": true, "membership_sync_q": true, InstrumentTableQ: true, AliasTableQ: true, CorpActionTableQ: true}
+var VersionedMetaTables = map[string]bool{"membership_q": true, "membership_sync_q": true, InstrumentTableQ: true, AliasTableQ: true, NameTableQ: true, CorpActionTableQ: true}
 
 // isVersionedTable reports whether table is written with reserved metadata versions (compacted or not).
 func IsVersionedTable(table string) bool {
@@ -272,7 +274,7 @@ func (s *Storage) startCompactWorker(ctx context.Context, db compactDB) {
 	s.workers.mu.Unlock()
 
 	tick := s.compactWorkerTick()
-	go func() {
+	goroutine.Go(ctx, "storage.Storage.startCompactWorker", func() {
 		defer close(done)
 		ticker := time.NewTicker(tick)
 		defer ticker.Stop()
@@ -284,7 +286,7 @@ func (s *Storage) startCompactWorker(ctx context.Context, db compactDB) {
 				s.runCompactMaintenance(ctx, db, now)
 			}
 		}
-	}()
+	})
 }
 
 // StopCompactWorker stops the compact worker and waits for its current round to end.

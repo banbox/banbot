@@ -3,6 +3,7 @@ package sched
 import (
 	"context"
 	"errors"
+
 	"os"
 	"os/exec"
 	"strconv"
@@ -10,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/banbox/banbot/internal/goroutine"
 	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banbot/sysx"
 	tasks "github.com/banbox/banbot/web/workspace/task"
@@ -124,7 +126,7 @@ func (s *Scheduler) Run(cmd *exec.Cmd, task *ormu.Task) error {
 	var outputMu sync.Mutex
 	var wg sync.WaitGroup
 	wg.Add(2)
-	go func() {
+	goroutine.Detached("sched.Scheduler.Run", func() {
 		defer wg.Done()
 		scanner := sysx.ReadScanner(stdOut)
 		const prefix = "uiPrg: "
@@ -144,8 +146,8 @@ func (s *Scheduler) Run(cmd *exec.Cmd, task *ormu.Task) error {
 		if err := scanner.Err(); err != nil {
 			s.logger().Error("stdout scanner error", zap.Error(err))
 		}
-	}()
-	go func() {
+	})
+	goroutine.Detached("sched.Scheduler.Run#2", func() {
 		defer wg.Done()
 		scanner := sysx.ReadScanner(stdErr)
 		for scanner.Scan() {
@@ -157,7 +159,7 @@ func (s *Scheduler) Run(cmd *exec.Cmd, task *ormu.Task) error {
 		if err := scanner.Err(); err != nil {
 			s.logger().Error("stderr scanner error", zap.Error(err))
 		}
-	}()
+	})
 	wg.Wait()
 
 	if err := cmd.Wait(); err != nil {

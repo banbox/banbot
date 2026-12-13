@@ -4,10 +4,13 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/banbox/banbot/internal/goroutine"
 )
 
 func TestStateExitCallbacksAreScopedAndIdempotent(t *testing.T) {
@@ -388,5 +391,32 @@ func TestModeAndEnvRoundTripWireNames(t *testing.T) {
 	}
 	if ParseMode("") != ModeOther || ParseEnv("") != EnvDryRun || ParseMode("x") != ModeOther {
 		t.Fatal("unknown names must map to the neutral values")
+	}
+}
+
+func TestGoroutinePanicFailsTheRuntimeState(t *testing.T) {
+	state := NewStateWith(WithMode(ModeLive))
+	if state.Fault() != nil {
+		t.Fatal("fresh state has a fault")
+	}
+	goroutine.Go(state.Context(), "core.test", func() { panic("worker died") })
+	select {
+	case <-state.Done():
+	case <-time.After(5 * time.Second):
+		t.Fatal("a goroutine panic did not cancel the runtime context")
+	}
+	fault := state.Fault()
+	if !goroutine.IsPanic(fault) || !strings.Contains(fault.Error(), "core.test") {
+		t.Fatalf("Fault = %v", fault)
+	}
+	other := errors.New("later")
+	state.Fail(other)
+	if state.Fault() != fault {
+		t.Fatal("the first fault must win")
+	}
+	var nilState *State
+	nilState.Fail(other)
+	if nilState.Fault() != nil {
+		t.Fatal("nil state reports a fault")
 	}
 }

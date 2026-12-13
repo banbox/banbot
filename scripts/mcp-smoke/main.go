@@ -8,6 +8,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+
 	"net"
 	"net/http"
 	"net/url"
@@ -21,6 +22,7 @@ import (
 
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/entry"
+	"github.com/banbox/banbot/internal/goroutine"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	protocol "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -298,7 +300,7 @@ func run(ctx context.Context, bin, path string, verbose bool) error {
 		return err
 	}
 	done := make(chan error, 1)
-	go func() { done <- cmd.Wait() }()
+	goroutine.Detached("main.run", func() { done <- cmd.Wait() })
 	defer func() {
 		_ = cmd.Process.Signal(os.Interrupt)
 		select {

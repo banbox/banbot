@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+
 	"net"
 	"strings"
 	"sync"
 
 	"github.com/banbox/banbot/colls"
 	"github.com/banbox/banbot/data"
+	"github.com/banbox/banbot/internal/goroutine"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banexg/errs"
 	"go.uber.org/zap"
@@ -145,13 +147,13 @@ func (s *DataServer) Serve(ctx context.Context) *errs.Error {
 	s.listener, s.server = lis, server
 	s.lifecycle.Unlock()
 	s.logger.Info("data server ready", zap.String("address", lis.Addr().String()))
-	go func() {
+	goroutine.Go(ctx, "feaserver.DataServer.Serve", func() {
 		select {
 		case <-ctx.Done():
 			s.Stop()
 		case <-s.done:
 		}
-	}()
+	})
 	err = server.Serve(lis)
 	s.lifecycle.Lock()
 	stopped := s.stopped
@@ -181,7 +183,7 @@ func (s *DataServer) Stop() {
 			s.finishShutdown()
 			return
 		}
-		go func() {
+		goroutine.Detached("feaserver.DataServer.Stop", func() {
 			if server != nil {
 				server.Stop()
 			}
@@ -189,7 +191,7 @@ func (s *DataServer) Stop() {
 				_ = listener.Close()
 			}
 			s.finishShutdown()
-		}()
+		})
 	})
 }
 
