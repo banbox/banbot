@@ -118,3 +118,35 @@ func TestJournalRestartKeepsStopBarsCountdown(t *testing.T) {
 		t.Fatal("expiry delivered", n)
 	}
 }
+
+// Category (c), replacing TestSharedPriorCheckpointSeedsAccountPendingProtectionOnRestart (the prior-version
+// facade checkpoint of the removed replay-only manager): a protected lot of a restarted robot is restored from the
+// journal without sending anything, the account still owns its stop-loss, and the stop closes the restored order.
+func TestJournalRestartKeepsProtectedLotWithoutResending(t *testing.T) {
+	f := newHubTSFixture(t, nil)
+	od, e := f.manager.EnterOrder(endSymbol, "ws", &strat.EnterReq{CommandID: "protected", Tag: "protected", Amount: 1, StopLoss: 90})
+	if e != nil || od == nil {
+		t.Fatal(od, e)
+	}
+	held := hubHeld(t, f)
+	if held == 0 {
+		t.Fatal("entry did not fill")
+	}
+	fills := f.owner.adapter.Metrics().Fills
+	m := f.restart(t)
+	if err := m.UpdateByDataSeries(nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if hubHeld(t, f) != held || f.owner.adapter.Metrics().Fills != fills {
+		t.Fatal("restart must restore without sending", hubHeld(t, f), f.owner.adapter.Metrics())
+	}
+	restored := hubTSOrder(t, f, od.ID)
+	if restored.Enter == nil || restored.Enter.Filled != 1 {
+		t.Fatal("restored order lost its fill", restored)
+	}
+	hubSettle(t, f, 89, "stop-loss after restart", func() bool { return hubHeld(t, f) == 0 })
+	restored = hubTSOrder(t, f, od.ID)
+	if restored.Exit == nil || restored.Exit.Filled != 1 || restored.ExitTag != core.ExitTagStopLoss {
+		t.Fatalf("restored protection did not close the order: %+v tag=%q", restored.Exit, restored.ExitTag)
+	}
+}

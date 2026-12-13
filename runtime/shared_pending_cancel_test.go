@@ -40,6 +40,7 @@ func TestSharedUnfilledEntryCancellationKeepsValidTerminalIntent(t *testing.T) {
 			if err := f.rt.SharedExecution().AdvancePendingExecution(context.Background(), 102); err != nil {
 				t.Fatal(err)
 			}
+			od = f.view(t, od)
 			if f.steps(t) != 0 || f.adapter.Metrics().Fills != 0 || od.Enter.Filled != 0 {
 				t.Fatal("canceled entry resurrected when its original limit became marketable")
 			}
@@ -58,6 +59,7 @@ func TestSharedPartialUnfilledCancellationPreservesRemainingEntry(t *testing.T) 
 	if err := f.rt.SharedExecution().AdvancePendingExecution(context.Background(), 102); err != nil {
 		t.Fatal(err)
 	}
+	od = f.view(t, od)
 	if f.steps(t) != 5 || od.Enter.Filled != 0.5 || f.adapter.Metrics().Fills != 1 {
 		t.Fatalf("partial cancellation changed remaining entry: steps=%d filled=%v venue=%+v", f.steps(t), od.Enter.Filled, f.adapter.Metrics())
 	}

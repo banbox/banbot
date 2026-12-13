@@ -130,6 +130,9 @@ func (f *sharedTriggerFixture) entry(t *testing.T, req *strat.EnterReq) *ormo.In
 // instead of mutating the object a strategy already holds, so a test re-reads it after the account advanced.
 func (f *sharedTriggerFixture) view(t *testing.T, od *ormo.InOutOrder) *ormo.InOutOrder {
 	t.Helper()
+	if err := f.manager.UpdateByDataSeries(nil, nil); err != nil { // fold what the account did on its own
+		t.Fatal(err)
+	}
 	rows, lock := f.rt.Orders.GetOpenODs("default")
 	lock.Lock()
 	defer lock.Unlock()

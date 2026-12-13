@@ -653,7 +653,17 @@ func (m *TSOrderMgr) enter(exs *orm.Instrument, tf string, req *strat.EnterReq, 
 					m.Journal.Lots[k] = lot
 				}
 
-				od, err = m.viewLocked(lot, true)
+				// The returned view is transient: the journal lot is left to the event fold (it would count the
+				// fill twice), and shows what the owner holds for the lot now.
+				view := *lot
+				if snapshot, e := m.Config.Client.Snapshot(m.Ctx, m.Config.Account); e == nil && view.Entered == 0 {
+					for _, held := range snapshot.Lots {
+						if held.Strategy == lot.Record.Strategy && held.ID == lot.Record.Lot && held.SignedSteps != 0 {
+							view.Entered, view.EntryCost, view.EntryMS = ledger.AbsSteps(held.SignedSteps), held.CostBasis.Abs(), m.committer().now().UnixMilli()
+						}
+					}
+				}
+				od, err = m.viewLocked(&view, true)
 				if err == nil {
 					orders, lock := m.Deps.Orders.GetOpenODs(m.Deps.DefaultAccount)
 					lock.Lock()

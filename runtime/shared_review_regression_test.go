@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 	"testing"
 	"time"
 
@@ -113,7 +112,12 @@ func TestSharedUnknownEntryRetainsCheckpointForRecovery(t *testing.T) {
 	f.manager = biz.GetOdMgr(f.rt.Trading, "default")
 	orders, lock := f.rt.Orders.GetOpenODs("default")
 	lock.Lock()
-	recovered := orders[1]
+	var recovered *ormo.InOutOrder
+	for _, row := range orders { // facade ids are random, not sequential
+		if row.EnterTag == "unknown" {
+			recovered = row
+		}
+	}
 	lock.Unlock()
 	if recovered == nil || recovered.EnterTag != "unknown" || recovered.Enter.Filled != 8 {
 		t.Fatal("accepted checkpoint was lost after unknown submission", recovered)
@@ -149,7 +153,9 @@ func TestSharedRejectedEntryDoesNotRevive(t *testing.T) {
 			f := newSharedTriggerFixture(t)
 			f.entry(t, &strat.EnterReq{Tag: "accepted", Amount: 8})
 			row, err := f.manager.EnterOrder(f.job.Ins, f.job.TimeFrame, &strat.EnterReq{StratName: "legacy", Tag: "rejected", Amount: 5})
-			if err == nil || !strings.Contains(err.Error(), "strategy gross budget exceeded") || row != nil {
+			// The unified manager reports a refusal of the owner's risk as a silent (nil, nil), like the
+			// admission refusals; the rejection itself is counted and reported as an order-rejected event.
+			if err != nil || row != nil {
 				t.Fatalf("expected local risk rejection and no order, got row=%v err=%v", row, err)
 			}
 			if restart {
