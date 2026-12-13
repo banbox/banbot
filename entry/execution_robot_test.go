@@ -113,9 +113,9 @@ func funcCalls(fd *ast.FuncDecl, name string) bool {
 // the log file and the warning, the engine loops start the crons through it.
 func TestExecutionRobotEntriesWireCronsLogFileAndConfigWarning(t *testing.T) {
 	for _, e := range []struct{ file, fn string }{
-		{"time_series_hub.go", "installTimeSeriesData"},
-		{"factor_hub.go", "runFactorHubEngines"},
-		{"factor_live_run.go", "runEmbeddedFactorEngines"},
+		{"engine_ts_hub.go", "installTimeSeriesData"},
+		{"engine_factor_hub.go", "runFactorHubEngines"},
+		{"engine_factor_embedded.go", "runEmbeddedFactorEngines"},
 	} {
 		if !funcCalls(funcDecl(t, e.file, e.fn), "StartCrons") {
 			t.Errorf("%s.%s does not start the execution robot crons", e.file, e.fn)
@@ -162,7 +162,7 @@ func TestLiveServicesVerifyEmbeddedAccountsOnly(t *testing.T) {
 func TestExecutionLiveEntriesRejectDump(t *testing.T) {
 	for _, e := range []struct{ file, fn string }{
 		{"engine_ts.go", "PrepareLive"},
-		{"factor_live.go", "planFactorLiveRun"},
+		{"engine_factor_live.go", "planFactorLiveRun"},
 	} {
 		if !funcCalls(funcDecl(t, e.file, e.fn), "rejectExecutionDump") {
 			t.Errorf("%s.%s does not reject --out", e.file, e.fn)

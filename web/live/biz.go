@@ -313,7 +313,7 @@ const errHubPrivateData = "this robot holds no account credentials; private exch
 // unboundAccount reports a runtime that can answer nothing about the account:
 // it has no order manager and its orders are not owned by an execution account
 // either. A factor-only Hub robot normally has a read-only biz.HubAccountReader
-// binding (entry/factor_hub.go) and is then execution-backed; only a runtime
+// binding (entry/engine_factor_hub.go) and is then execution-backed; only a runtime
 // without one lands here.
 func (h *apiHandlers) unboundAccount(account string) bool {
 	if h.orderReadExecutionBacked(account) {
