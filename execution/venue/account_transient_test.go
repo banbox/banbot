@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -389,23 +390,19 @@ func TestReportWorkerFundingFetchedOnDemandAfterCashChange(t *testing.T) {
 	rig.wantAccepted()
 }
 
-// Real 5s ticks: the first periodic tick reconciles (one venue snapshot) and
-// fetches funding; later ticks within ReconcileInterval take no venue
-// snapshot and do not refetch funding, and a transient failure never freezes.
+// The first periodic tick reconciles (one venue snapshot) and fetches funding; later ticks within
+// ReconcileInterval take no venue snapshot and do not refetch funding, and a transient failure never freezes.
+// The tick is shortened; the worker reads the injected clock on every tick, so counting clock reads counts ticks
+// without waiting on wall time.
 func TestReportWorkerPeriodicTicksFetchFundingAtMostPerInterval(t *testing.T) {
-	rig := newReportRig(t)
+	var reads atomic.Int64
+	rig := newReportRig(t, account.ExecutionTiming{ReportTick: 5 * time.Millisecond, Clock: func() time.Time { reads.Add(1); return time.Now() }})
 	rig.fake.Set(func() { rig.fake.recoverErr = error(errs.NewMsg(errs.CodeRateLimit, "income rate limited")) })
-	deadline := time.Now().Add(9 * time.Second)
-	for {
-		if _, snap := rig.fake.counts(); snap >= 1 {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("periodic tick did not run")
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
-	time.Sleep(6 * time.Second) // at least one more 5s tick inside the interval
+	waitUntil(t, "the periodic tick", 30*time.Second, func() bool { _, snap := rig.fake.counts(); return snap >= 1 })
+	// every tick reads the clock at least once and a tick reads it at most a handful of times: this many
+	// reads cover several ticks inside the interval
+	start := reads.Load()
+	waitUntil(t, "more ticks inside the interval", 30*time.Second, func() bool { return reads.Load() >= start+200 })
 	if _, snap := rig.fake.counts(); snap != 1 {
 		t.Fatalf("ticks inside ReconcileInterval took %d venue snapshots, want 1", snap)
 	}
@@ -479,5 +476,17 @@ func TestReportWorkerOrderReportCommitsRecoveredFillDespiteTransientReconcileFai
 	rig.assertHealthy("after recovery")
 	if !rig.ready() {
 		t.Fatal("not ready after recovery")
+	}
+}
+
+// waitUntil polls cond until it holds or the limit passes.
+func waitUntil(t *testing.T, what string, limit time.Duration, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(limit)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(time.Millisecond)
 	}
 }

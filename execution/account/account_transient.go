@@ -38,6 +38,12 @@ type ExecutionTiming struct {
 	// ReconcileRacePause separates the bounded refresh+reconcile retries when venue state moved between
 	// the two steps (default 500ms).
 	ReconcileRacePause time.Duration
+	// ReportJoinTimeout bounds how long a stopping worker waits for the private report source to close
+	// (default 15s).
+	ReportJoinTimeout time.Duration
+	// OperationTimeout bounds the private report stream setup when the caller sets no deadline
+	// (default 15s).
+	OperationTimeout time.Duration
 	// Clock is the time source of the worker's reconcile cadence, freeze stamps and outage tracking
 	// (default: the wall clock). A simulated run injects its simulated clock.
 	Clock Clock
@@ -52,6 +58,12 @@ func (t ExecutionTiming) WithDefaults() ExecutionTiming {
 	}
 	if t.ReconcileRacePause <= 0 {
 		t.ReconcileRacePause = 500 * time.Millisecond
+	}
+	if t.ReportJoinTimeout <= 0 {
+		t.ReportJoinTimeout = privateReportJoinTimeout
+	}
+	if t.OperationTimeout <= 0 {
+		t.OperationTimeout = defaultOperationTimeout
 	}
 	if t.Clock == nil {
 		t.Clock = WallClock

@@ -60,8 +60,8 @@ func (s *SharedAccount) reportShutdownFailure(cause error) {
 	}
 }
 
-func drainReportSource(stream <-chan BanexgStreamReport) error {
-	timer := time.NewTimer(privateReportJoinTimeout)
+func drainReportSource(stream <-chan BanexgStreamReport, limit time.Duration) error {
+	timer := time.NewTimer(limit)
 	defer timer.Stop()
 	queued := 0
 	for {
@@ -81,7 +81,7 @@ func drainReportSource(stream <-chan BanexgStreamReport) error {
 }
 
 func (s *SharedAccount) joinReportSource(stream <-chan BanexgStreamReport) {
-	if err := drainReportSource(stream); err != nil {
+	if err := drainReportSource(stream, s.Opts.Timing.WithDefaults().ReportJoinTimeout); err != nil {
 		s.reportShutdownFailure(err)
 	}
 }
@@ -155,9 +155,9 @@ func (s *SharedAccount) openReportStream(b *SharedAccountBorrow, callerCtx conte
 		stopService := context.AfterFunc(s.Ctx, cancel)
 		streamCancel := cancel
 		cancel = func() { stopService(); streamCancel() }
-		setupCtx, setupDone := JoinedOperationContext(ownerCtx, b.Ctx)
+		setupCtx, setupDone := joinedOperationContextFor(s.Opts.Timing.WithDefaults().OperationTimeout, ownerCtx, b.Ctx)
 		defer setupDone()
-		setupCtx, callerDone := JoinedOperationContext(setupCtx, callerCtx)
+		setupCtx, callerDone := joinedOperationContextFor(s.Opts.Timing.WithDefaults().OperationTimeout, setupCtx, callerCtx)
 		defer callerDone()
 		stopSetup := context.AfterFunc(setupCtx, streamCancel)
 		var err error
@@ -168,7 +168,7 @@ func (s *SharedAccount) openReportStream(b *SharedAccountBorrow, callerCtx conte
 			s.Ready = false
 			var joinErr error
 			if opened.stream != nil {
-				joinErr = drainReportSource(opened.stream)
+				joinErr = drainReportSource(opened.stream, s.Opts.Timing.WithDefaults().ReportJoinTimeout)
 				if joinErr != nil {
 					s.Ready = false
 					freezeErr := s.FreezeFailure(detachedPersist(ownerCtx), "private-stream-setup-shutdown", s.Opts.Timing.Clock.NowMS())
