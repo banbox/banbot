@@ -34,6 +34,7 @@ export default defineConfig({
                         { text: '品种管理器', link: '/zh-CN/guide/pair_filters' },
                         { text: '实时交易', link: '/zh-CN/guide/live_trading' },
                         { text: '共享账户与 Hub', link: '/zh-CN/guide/execution' },
+                        { text: 'Dashboard 与统计 API', link: '/zh-CN/guide/dashboard_api' },
                         { text: '消息通知', link: '/zh-CN/guide/notifications' },
                         { text: '常见问题', link: '/zh-CN/guide/faq' }
                     ]
@@ -43,6 +44,7 @@ export default defineConfig({
                         { text: '多市场配置', link: '/zh-CN/guide/multi_market' },
                         { text: '交易日历与时段', link: '/zh-CN/guide/calendar_sessions' },
                         { text: '交易规则', link: '/zh-CN/guide/trading_rules' },
+                        { text: '模拟盘能力矩阵', link: '/zh-CN/guide/paper_matrix' },
                         { text: '复权', link: '/zh-CN/guide/adjustment' },
                         { text: '公司行动', link: '/zh-CN/guide/corp_actions' },
                         { text: '基本面（PIT）', link: '/zh-CN/guide/fundamentals' },

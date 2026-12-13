@@ -14,6 +14,7 @@ import (
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/execution/testkit"
+	"github.com/banbox/banbot/web/live/common"
 	"github.com/gofiber/fiber/v2"
 )
 
@@ -30,6 +31,7 @@ type snapshotCash struct {
 }
 
 type snapshotBody struct {
+	SchemaVersion      int            `json:"schema_version"`
 	Account            string         `json:"account"`
 	Source             string         `json:"source"`
 	PositionsAvailable bool           `json:"positions_available"`
@@ -42,8 +44,9 @@ type snapshotBody struct {
 }
 
 type balanceBody struct {
-	Items []map[string]any `json:"items"`
-	Total float64          `json:"total"`
+	SchemaVersion int              `json:"schema_version"`
+	Items         []map[string]any `json:"items"`
+	Total         float64          `json:"total"`
 }
 
 func getJSON(t *testing.T, app *fiber.App, path string, into any) {
@@ -71,6 +74,9 @@ func TestSimulatedAccountSnapshotAndBalance(t *testing.T) {
 		snap.Cash[0].Currency != "EUR" || snap.Cash[1].Currency != "USDT" || snap.Positions == nil || len(snap.Positions) != 0 {
 		t.Fatalf("snapshot = %+v", snap)
 	}
+	if snap.SchemaVersion != common.SchemaAccountSnapshot {
+		t.Fatalf("account_snapshot schema_version = %d", snap.SchemaVersion)
+	}
 	eur, usdt := snap.Cash[0], snap.Cash[1]
 	if eur.Total != 200 || eur.Free != 200 || eur.Rate != nil || eur.TotalBase != nil || usdt.Total != 1000 ||
 		usdt.Rate == nil || *usdt.Rate != 1 || usdt.Margin == nil || *usdt.Margin != 0 {
@@ -82,6 +88,9 @@ func TestSimulatedAccountSnapshotAndBalance(t *testing.T) {
 
 	var bal balanceBody
 	getJSON(t, app, "/balance", &bal)
+	if bal.SchemaVersion != common.SchemaBalance {
+		t.Fatalf("balance schema_version = %d", bal.SchemaVersion)
+	}
 	if len(bal.Items) != 2 || bal.Items[0]["symbol"] != "EUR" || bal.Items[0]["total"] != 200.0 || bal.Items[0]["total_fiat"] != 0.0 ||
 		bal.Items[1]["symbol"] != "USDT" || bal.Items[1]["free"] != 1000.0 || bal.Items[1]["total_fiat"] != 1000.0 {
 		t.Fatalf("balance items = %+v", bal.Items)
@@ -176,6 +185,9 @@ func testExecutionAccountSnapshot(t *testing.T, hubMode bool) {
 	}
 	var bal balanceBody
 	getJSON(t, app, "/balance", &bal)
+	if bal.SchemaVersion != common.SchemaBalance {
+		t.Fatalf("balance schema_version = %d", bal.SchemaVersion)
+	}
 	if len(bal.Items) != 2 || bal.Items[0]["symbol"] != "EUR" || bal.Items[1]["symbol"] != "USDT" || bal.Items[1]["total"] != 1000.0 ||
 		bal.Items[1]["frozen"] != 0.0 || bal.Total < 1054.99 || bal.Total > 1055.01 {
 		t.Fatalf("balance = %+v", bal)

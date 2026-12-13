@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "items": [
+    {
+      "symbol": "EUR",
+      "total": 200,
+      "upol": 0,
+      "free": 200,
+      "used": 0,
+      "total_fiat": 0,
+      "frozen": 0,
+      "unsettled": 0,
+      "receivable": 0
+    },
+    {
+      "symbol": "USDT",
+      "total": 1010,
+      "upol": 10,
+      "free": 850,
+      "used": 150,
+      "total_fiat": 1010,
+      "frozen": 100,
+      "unsettled": 5,
+      "receivable": 2,
+      "rate": 1
+    }
+  ],
+  "total": 1210
+}

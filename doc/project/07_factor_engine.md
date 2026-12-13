@@ -169,7 +169,7 @@
 | `config.go` | 运行配置辅助；`Config.InputRules()` 派生 `finput.Rules`，`Config.AccountSpec()` 派生 `faccount.Spec` |
 | `source_events.go` / `timeline.go` / `incomplete.go` / `rolling_universe.go` | 数据源事件、同账户回放时间线排序、未完整数据处理（`IncompleteStream` 汇总；`pitReduceUniverse` 推导决策网格的时点宇宙）、滚动流动性宇宙重组与退池持仓优雅平仓桥接 |
 | `side_inputs.go` | 旁路输入装配：`Config.Fin`/`Config.FinLoader`/`Config.Membership`；`resolveFinSource`（回放按 chunk 窗口一次性 `LoadFinSet`，实盘建 `FinStore` 并首次加载）；`Live.RefreshFundamentals`；`FinQueries`（`*storage.Queries` 满足）与生产实现 `OrmFin`/`NewOrmFin`（同时实现 `finputs.FinLoader` 与 `fpanel.FinChangeFeed`） |
-| `output.go` / `artifact.go` | 输出适配（`TargetAccepted` 优先，回退 `Executed`；可选扩展 `NavOutput.Nav`，`JSONOutput` 实现为 `nav` 事件 `{Kind, AtMS, NAV, Cash}`；`JSONOutput.NoPanel` 跳过每个决策的 panel 行）、运行产物 `.run-*.json` 原子写入 |
+| `output.go` / `artifact.go` | 输出适配（`TargetAccepted` 优先，回退 `Executed`；可选扩展 `NavOutput.Nav`，`JSONOutput` 实现为 `nav` 事件 `{Kind, AtMS, NAV, Cash}`；`JSONOutput.NoPanel` 跳过每个决策的 panel 行；`JSONOutput.StrategyID` 写入 `evaluation` 事件的 `StrategyID`（空则省略，回测的 `factor_config.go` 与混合回放按 `Config.StrategyID` 设置），供 `tool factor-analysis` 在同一 `events.jsonl` 内区分策略）、运行产物 `.run-*.json` 原子写入 |
 
 ### factor/input（finput，历史输入）
 
@@ -237,6 +237,7 @@
 | `Book` | `backtest/book.go` | 回测账本；`Mark`、`ApplyFunding`、`Execute`、`ExecuteAllocation`、`ApplyTerminalSettlement`；`SetSpotSIDs` 登记现货 SID（拒绝负权重/负数量做空，且在 `ApplyFunding` 与常值 `SetFundingApr` 下资金费恒为 0） |
 | `expr.Spec` / `expr.Binding` | `expr/compile.go` | 表达式规格与绑定别名（`kline.close` 中 `kline` 为绑定别名） |
 | `ComboSpec` / `ICHistory` | `factor/research/combine.go` | 合成方法（等权、IC 加权、质量加权等）与滚动 IC 窗口 |
+| `Analysis` / `StrategyAnalysis` / `ColumnAnalysis` / `LabelAnalysis` | `factor/research/analysis.go` | 单因子分析的稳定 JSON 结果（`AnalysisSchemaVersion` = 1）：`BuildStrategyAnalysis` 把一个策略按决策时点排序的 `Report`（`Evaluate` 的逐决策截面结果）经同一个 `Accumulator` 汇总，得到每因子列×标签的 IC/RankIC 均值与 IR（与 `run.json` 的 `Summary` 一致）、五分位均值、逐决策 `SectionResult` 序列，及最高分位换手序列（`RankAutocorrelation` 有效性非空才表示存在前一决策）。不可得的数值为 `null`。入口 `tool factor-analysis`（08） |
 | `Manifest` / `ManifestSpec` | `factor/research/manifest.go` | 研究产物身份；strategy hash 排除部分字段 |
 | `Trial` / `TrialLedger` | `research/experiment.go` | 实验试验记录与追加式台账 |
 | `Trainer` / `Predictor` / `ModelArtifact` | `factor/research/model.go` | 模型训练接口与内容寻址产物 |

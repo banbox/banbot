@@ -19,8 +19,8 @@ A profile is only a fallback: a fact the venue reports wins over the profile def
 | `us_stock` | US stocks and ETFs (cash account) | America/New_York | T+0 | No | None | Fully paid | Net |
 | `hk_stock` | Hong Kong stocks and ETFs | Asia/Hong_Kong | T+0 | No | None | Fully paid | Net |
 | `cn_stock` | A-shares, ETFs, exchange-traded bonds | Asia/Shanghai | T+1 | No | No fills at a locked limit | Fully paid | Net |
-| `cn_future` | China commodity and financial futures | Asia/Shanghai | T+0 | Yes | No fills at a locked limit | Fixed margin rate 12% | Hedge |
-| `us_future` | US futures | America/Chicago | T+0 | Yes | No fills at a locked limit when the data carries limit prices | Fixed margin rate 10% | Net |
+| `cn_future` | China commodity and financial futures | Asia/Shanghai | T+0 | Yes | No fills at a locked limit (needs limit prices in the data; the futures bar family has no such column today, so it never triggers) | Fixed margin rate 12% | Hedge |
+| `us_future` | US futures | America/Chicago | T+0 | Yes | No fills at a locked limit when the data carries limit prices (the futures bar family has no such column today, so it never triggers) | Fixed margin rate 10% | Net |
 | `forex` | Margin FX and CFDs | America/New_York | T+0 | Yes | None | Fixed margin rate 3.33% (CFDs 5%) | Net |
 | `bond` | Cash bonds through a broker | America/New_York | T+0 | No | None | Fully paid | Net |
 
@@ -156,7 +156,7 @@ Reason codes from funds and conversion:
 
 At fill time the account ledger may also answer `session_closed` (the session does not accept orders), `price_off_tick` (a limit price off the tick grid), `expired` (the contract has expired), `position_closed`, `unknown_instrument`, and for short options `no_margin_model` and `underlying_unavailable`.
 
-The rule checks are run by the account ledger of backtests and `dry_run`. A real account has no local ledger: `Enter` still checks short selling against the rule set, and for the rest the venue's own answer is authoritative. A rejected exit is not retried automatically: write exits as conditions on state (e.g. "close while the fast average is below the slow one and a long is open") so the next bar tries again; the part of an A-share position locked by T+1 is thereby sold on the next day.
+The rule checks are run by the account ledger in backtests and by Hub admission in `dry_run` (short selling, lots, sellable quantity and so on; paper fills in `dry_run` do not apply the session and price-limit guards, see the [paper trading capability matrix](./paper_matrix.md)). A real account has no local ledger: `Enter` still checks short selling against the rule set, and for the rest the venue's own answer is authoritative. A rejected exit is not retried automatically: write exits as conditions on state (e.g. "close while the fast average is below the slow one and a long is open") so the next bar tries again; the part of an A-share position locked by T+1 is thereby sold on the next day.
 
 ## Adjusting rules
 

@@ -1031,7 +1031,7 @@ export interface LiveLoginInput {
 	pow_token?: string;
 }
 
-export type LiveLoginOutput = { accounts: Record<string, string>; env: string; markets: null | Array<{ data_venue: string; label: string; profile: string; trade_venue?: string; type?: string; }>; name: string; token: string; };
+export type LiveLoginOutput = { accounts: Record<string, string>; env: string; markets: null | Array<{ data_venue: string; label: string; profile: string; trade_venue?: string; type?: string; }>; name: string; schema_version: number; token: string; };
 
 export interface LiveGetInspectReportInput {
 	account: string;
@@ -1110,39 +1110,39 @@ export type LiveUpdateKillSwitchOutput = { approvals_enabled: boolean; at_ms: nu
 export interface LiveGetBotInfoInput {
 }
 
-export type LiveGetBotInfoOutput = null | { allowTradeAt: number; cpuPct: number; env: string; lastProcess: number; ramPct: number; };
+export type LiveGetBotInfoOutput = null | { allowTradeAt: number; cpuPct: number; env: string; lastProcess: number; ramPct: number; schema_version: number; };
 
 export interface LiveGetBalanceInput {
 }
 
-export type LiveGetBalanceOutput = Record<string, unknown>;
+export type LiveGetBalanceOutput = null | { items: null | Array<{ free: number; frozen?: null | number; rate?: null | number; receivable?: null | number; symbol: string; total: number; total_fiat: number; unsettled?: null | number; upol: number; used: number; }>; schema_version: number; total: number; };
 
 export interface LiveGetAccountSnapshotInput {
 }
 
-export type LiveGetAccountSnapshotOutput = null | { account: string; base: string; buckets_known: boolean; cash: null | Array<{ currency: string; free: number; free_base: null | number; frozen: number; margin: null | number; rate: null | number; receivable: number; total: number; total_base: null | number; unrealized: null | number; unsettled: number; }>; equity: null | number; instruments?: Record<string, null | { agg_rules: string; asset: string; combined: boolean; delist_ms: number; kind: string; list_ms: number; market: string; scope: string; sid: number; symbol: string; venue: string; }>; missing_marks?: null | Array<string>; missing_rates?: null | Array<string>; positions: null | Array<{ buckets_assumed?: boolean; currency: string; instrument: string; long: { avg_price: null | number; cost: number; frozen: number; locked: number; qty: number; sellable: number; today: number; yesterday: number; }; mark: null | number; short: { avg_price: null | number; cost: number; frozen: number; locked: number; qty: number; sellable: number; today: number; yesterday: number; }; symbol?: string; unrealized: null | number; unrealized_base: null | number; value: null | number; value_base: null | number; }>; positions_available: boolean; source: string; };
+export type LiveGetAccountSnapshotOutput = null | { account: string; base: string; buckets_known: boolean; cash: null | Array<{ currency: string; free: number; free_base: null | number; frozen: number; margin: null | number; rate: null | number; receivable: number; total: number; total_base: null | number; unrealized: null | number; unsettled: number; }>; equity: null | number; instruments?: Record<string, null | { agg_rules: string; asset: string; combined: boolean; delist_ms: number; kind: string; list_ms: number; market: string; scope: string; sid: number; symbol: string; venue: string; }>; missing_marks?: null | Array<string>; missing_rates?: null | Array<string>; positions: null | Array<{ buckets_assumed?: boolean; currency: string; instrument: string; long: { avg_price: null | number; cost: number; frozen: number; locked: number; qty: number; sellable: number; today: number; yesterday: number; }; mark: null | number; short: { avg_price: null | number; cost: number; frozen: number; locked: number; qty: number; sellable: number; today: number; yesterday: number; }; symbol?: string; unrealized: null | number; unrealized_base: null | number; value: null | number; value_base: null | number; }>; positions_available: boolean; schema_version: number; source: string; };
 
 export interface LiveListStratJobsInput {
 }
 
-export type LiveListStratJobsOutput = null | { jobs: null | Array<null | { lastBarMS: number; odNum: number; pair: string; price: number; strategy: string; tf: string; }>; strats: Record<string, number>; };
+export type LiveListStratJobsOutput = null | { jobs: null | Array<null | { lastBarMS: number; odNum: number; pair: string; price: number; strategy: string; tf: string; }>; schema_version: number; strats: Record<string, number>; };
 
 export interface LiveGetTodayStatsInput {
 }
 
-export type LiveGetTodayStatsOutput = null | { dayDoneNum: number; dayDonePft: number; dayOpenNum: number; dayOpenPft: number; fxUnavailable?: null | Array<string>; running: boolean; };
+export type LiveGetTodayStatsOutput = null | { dayDoneNum: number; dayDonePft: number; dayOpenNum: number; dayOpenPft: number; fxUnavailable?: null | Array<string>; running: boolean; schema_version: number; };
 
 export interface LiveGetStatisticsInput {
 }
 
-export type LiveGetStatisticsOutput = null | { allProfitMean: number; allProfitPctMean: number; allProfitPctSum: number; allProfitSum: number; avgDuration: number; bestPair: string; bestProfitPct: number; botStartMs: number; doneOrderNum: number; doneProfitMean: number; doneProfitPctMean: number; doneProfitPctSum: number; doneProfitSum: number; expectancy: number; expectancyRatio: number; firstOdTs: number; fxUnavailable?: null | Array<string>; lastOdTs: number; lossNum: number; markets: null | Array<{ data_venue: string; label: string; profile: string; trade_venue?: string; type?: string; }>; maxDrawdownPct: number; maxDrawdownVal: number; orderNum: number; pairs: null | Array<string>; profitFactor: number; runTfs: null | Array<string>; totalCost: number; winNum: number; winRate: number; };
+export type LiveGetStatisticsOutput = null | { allProfitMean: number; allProfitPctMean: number; allProfitPctSum: number; allProfitSum: number; avgDuration: number; bestPair: string; bestProfitPct: number; botStartMs: number; doneOrderNum: number; doneProfitMean: number; doneProfitPctMean: number; doneProfitPctSum: number; doneProfitSum: number; expectancy: number; expectancyRatio: number; firstOdTs: number; fxUnavailable?: null | Array<string>; lastOdTs: number; lossNum: number; markets: null | Array<{ data_venue: string; label: string; profile: string; trade_venue?: string; type?: string; }>; maxDrawdownPct: number; maxDrawdownVal: number; orderNum: number; pairs: null | Array<string>; profitFactor: number; runTfs: null | Array<string>; schema_version: number; totalCost: number; winNum: number; winRate: number; };
 
 export interface LiveGetTaskPairsInput {
 	start_ms?: number;
 	end_ms?: number;
 }
 
-export type LiveGetTaskPairsOutput = null | { pairs: unknown; };
+export type LiveGetTaskPairsOutput = null | { pairs: null | Array<string>; schema_version: number; };
 
 export interface LiveGetGroupStatsInput {
 	group_by?: "symbol" | "strategy" | "enter_tag" | "exit_tag";
@@ -1155,7 +1155,7 @@ export interface LiveGetGroupStatsInput {
 	timezone?: string;
 }
 
-export type LiveGetGroupStatsOutput = { items: null | Array<null | { closeNum: number; holdHours: number; key: string; maxTime: number; minTime: number; nums: null | Array<number>; profitPct: number; profitSum: number; totalCost: number; winNum: number; }>; next_cursor?: string; };
+export type LiveGetGroupStatsOutput = null | { items: null | Array<null | { closeNum: number; holdHours: number; key: string; maxTime: number; minTime: number; nums: null | Array<number>; profitPct: number; profitSum: number; totalCost: number; winNum: number; }>; next_cursor?: string; schema_version: number; };
 
 export interface LiveGetPerformanceInput {
 	group_by: "symbol" | "month" | "week" | "day";
@@ -1165,7 +1165,7 @@ export interface LiveGetPerformanceInput {
 	timezone?: string;
 }
 
-export type LiveGetPerformanceOutput = null | { enters: null | Array<null | { closeNum: number; holdHours: number; key: string; profitPct: number; profitSum: number; totalCost: number; winNum: number; }>; exits: null | Array<null | { closeNum: number; holdHours: number; key: string; profitPct: number; profitSum: number; totalCost: number; winNum: number; }>; items: null | Array<null | { closeNum: number; holdHours: number; key: string; profitPct: number; profitSum: number; totalCost: number; winNum: number; }>; };
+export type LiveGetPerformanceOutput = null | { enters: null | Array<null | { closeNum: number; holdHours: number; key: string; profitPct: number; profitSum: number; totalCost: number; winNum: number; }>; exits: null | Array<null | { closeNum: number; holdHours: number; key: string; profitPct: number; profitSum: number; totalCost: number; winNum: number; }>; items: null | Array<null | { closeNum: number; holdHours: number; key: string; profitPct: number; profitSum: number; totalCost: number; winNum: number; }>; schema_version: number; };
 
 export interface LiveListOrdersInput {
 	cursor?: string;
@@ -1309,7 +1309,7 @@ export type LiveTailLogOutput = { data: string; next_cursor?: string; start: num
 export interface LiveRefreshWalletInput {
 }
 
-export type LiveRefreshWalletOutput = Record<string, unknown>;
+export type LiveRefreshWalletOutput = null | { items: null | Array<{ free: number; frozen?: null | number; rate?: null | number; receivable?: null | number; symbol: string; total: number; total_fiat: number; unsettled?: null | number; upol: number; used: number; }>; schema_version: number; total: number; };
 
 export interface LiveStartTradeDownloadInput {
 	source: string;

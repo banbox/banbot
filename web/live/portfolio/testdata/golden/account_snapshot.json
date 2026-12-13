@@ -1,0 +1,56 @@
+{
+  "schema_version": 1,
+  "account": "acc",
+  "source": "ledger",
+  "positions_available": true,
+  "buckets_known": true,
+  "base": "USDT",
+  "cash": [
+    {
+      "currency": "USDT",
+      "total": 1000,
+      "free": 1000,
+      "frozen": 0,
+      "unsettled": 0,
+      "receivable": 0,
+      "margin": null,
+      "unrealized": null,
+      "rate": 1,
+      "total_base": 1000,
+      "free_base": 1000
+    }
+  ],
+  "positions": [
+    {
+      "instrument": "i1",
+      "symbol": "BTC/USDT",
+      "currency": "USDT",
+      "long": {
+        "qty": 1,
+        "sellable": 1,
+        "today": 1,
+        "yesterday": 0,
+        "frozen": 0,
+        "locked": 0,
+        "cost": 100,
+        "avg_price": 100
+      },
+      "short": {
+        "qty": 0,
+        "sellable": 0,
+        "today": 0,
+        "yesterday": 0,
+        "frozen": 0,
+        "locked": 0,
+        "cost": 0,
+        "avg_price": null
+      },
+      "mark": null,
+      "value": null,
+      "value_base": null,
+      "unrealized": null,
+      "unrealized_base": null
+    }
+  ],
+  "equity": 1000
+}

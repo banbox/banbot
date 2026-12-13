@@ -1,0 +1,8 @@
+{
+  "schema_version": 1,
+  "cpuPct": 12.5,
+  "ramPct": 40.25,
+  "lastProcess": 1700000000000,
+  "env": "prod",
+  "allowTradeAt": 0
+}
