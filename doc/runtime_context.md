@@ -124,16 +124,21 @@ Runtime 路径不读取下列状态；它们服务于无 Runtime 的命令行维
 | 进程启动设置 | `entry/process_setup.go`：`SetupProcess` | 基础包没有 `init()` 副作用；各 main 与测试（`internal/testenv.Setup`）显式调用：`btime.Setup`（`time.Local=UTC`）、`ohlcv.RegisterTimeframes`（`calendar/ohlcv`，banexg 的 `ws` 周期）、`config.RegisterRuleCatalog`（配置校验用的 rule 端口）、`sysx.Setup`（`core.SysLang`） | `entry`、`scripts/mcp-smoke`、测试 |
 | 静态注册表 | 策略、数据源、品种挑选器（`RegisterPairPicker`）、banexg 场所注册表（`bex`） | 启动时注册的只读表 | 各自所属包 |
 
-`internal/archtest/globals_allowlist.txt`（`TestGlobals`，只许减少）登记全部包级可变状态，现 116 项。已迁入所有者并随其关闭的：`biz/trader` 开单快照缓冲是各 `accountRun` 的单槽缓冲（原进程级 `sync.Pool`）、绑定事务锁是 `engine.State.LockBindTx`、`control` 审计文件锁归各 `remoteAuditWriter`、通知测试互斥归 `RemoteCommandService`、`biz/orders` 系统 info 键表改为 `switch`；`runtime` 的 live hooks、perf tracker、`Notifier`、signal pusher 及其测试替身是 `Runtime.svc`（`runtimeServices`，由各自的 `OnClose` 钩子清空）；`web/live/access` 的登录/策略限流、PoW 状态与 dummy bcrypt 哈希是 `Access` 字段；参考数据同步的“近期已同步”记忆是调用方持有的 `RefSyncMemo`；进程级邮件队列/发件人已删除（发件人属 rpc `Session`）。剩余项分类：
+`internal/archtest/globals_allowlist.txt`（`TestGlobals`，只许减少）登记全部包级可变状态，现 29 项、分布在 14 个包。
+
+守卫按结构识别“不可变”而不是登记：字面量初始化的 map 查表，若全模块非测试代码对它只有取元素（`m[k]` 作右值）、`range m`、`len(m)`、`maps.Keys/Values/All` 这些读取，且元素类型不会别名可变存储（基础类型、扁平 struct、函数；`[]基础类型` 元素只允许 range/len/索引/`slices.Clone` 等读取），就等同常量，不计数；`sync.OnceValue/OnceValues/OnceFunc` 的惰性常量（构造闭包不写包级变量）同样不计。因此只读查表、`init()` 里装配的派生索引与运行期探测都已不在白名单：`orm` 的表族索引是包初始化时一次构建的 `barFamilies`、聚合/复权规则与字段规则是 `internal/registry`（`Registry.Set` 可覆盖）、`orm.IsAggTimeframe` 取代 `AggMap`、`storage.CompactMeta(table)` 取代 `CompactTables`、`script/stratjs` 的 `RegisterTA` 注册表在首次取方法集时冻结（之后注册返回错误）、`web/base` 的指标目录是 `sync.OnceValue`、`sysx` 的 docker/语言探测是 `sync.OnceValue` 且 profile 服务用私有 mux（`sysx.ProfileHandler`）不再写 `http.DefaultServeMux`、`config` 的系统代理是 `sync.OnceValue`、场所凭证字段/按名客户端订单能力/配置写锁是 `registry.GetOrCreate` 缓存、`goods` 的 RefData 挂在各 `orm/catalog.Catalog` 上（`Catalog.Attachment`，随 Catalog 释放）、`dnum.pow10*` 与 Johansen 临界值表是字面量。已迁入所有者并随其关闭的：`biz/trader` 开单快照缓冲是各 `accountRun` 的单槽缓冲（原进程级 `sync.Pool`）、绑定事务锁是 `engine.State.LockBindTx`、`control` 审计文件锁归各 `remoteAuditWriter`、通知测试互斥归 `RemoteCommandService`、`biz/orders` 系统 info 键表改为 `switch`；`runtime` 的 live hooks、perf tracker、`Notifier`、signal pusher 及其测试替身是 `Runtime.svc`（`runtimeServices`，由各自的 `OnClose` 钩子清空）；`web/live/access` 的登录/策略限流、PoW 状态与 dummy bcrypt 哈希是 `Access` 字段；参考数据同步的“近期已同步”记忆是调用方持有的 `RefSyncMemo`；进程级邮件队列/发件人已删除（发件人属 rpc `Session`）。
+
+剩余 29 项逐项原因：
 
 | 类别 | 条目 | 保留理由 |
 | --- | --- | --- |
-| 只读查表（49 项，仅声明为 map，初始化后不写） | `calendar.kindBits`、`config.noExtends/removedRootKeys`、`core.OdTypeMap/WsSubMap/iso4217`、`data/sector`、`derive`、`execution/account` 拒单码表、`exg/calendarsync`、`exg/market`、`exg/rulemap`、`orm/*` 的 kind/字段表、`packaging/mcp`、`script/stratjs.odChgNames`、`web/*` 的指标/路由/文档表等 | 等同常量；改成函数 switch 只增加代码 |
-| 进程级单例 | `core` 熔断开关（`killMu/killOn/killState/killSubs`）；`web/live/safeguard.killStop`；`runtime.activeProcesses`（信号处理需枚举全部 Process）；`banio.banClient/banServer`（进程的 BanIO 连接）；`sysx` 的 docker/语言探测与 fgprof 路由；`config.DataDir/stratDir/systemProxy*`；`entry` 命令注册与 `scriptShared`；`script.sharedByDir`（同一脚本目录的所有宿主共享一个 registry，使激活/回滚对全部消费者生效）；`web/scriptmcp.liveEnv`；`goods.scriptFilterHost`；`research.runningBinary`；`tools/dataio` gob 注册 | 与 Runtime 无关的宿主/进程事实，或按设计跨 Runtime 共享 |
-| 进程级身份/计数 | `execution/account.nextGeneration`（不同 `AccountRegistry` 的 token 不得相等）、`factor/inputs.finStoreSeq`（FinStore 身份串） | 唯一性要求跨实例 |
-| 无所有者的缓存 | `config.venueCredsCache/venueCredsLock`、`config.configWriteLocks`（按路径串行写）、`exg/venue.nameClientOrderCaps`（按场所名缓存的只读适配器元数据）、`goods.catalogRefs`（以 Catalog 弱引用为键，随其回收清除）、`web/base.IndsCache` | 键不属于任何 Runtime/Process，或属于仍在拆分的子树 |
-| 性能池 | `sync.Pool`：`factor/store.hashBufPool/recordHasherPool`；`factor/store.typeHeaders`、`factor/stat` Johansen 临界值表、`execution/dnum.pow10*` | 无状态复用或初始化后只读 |
-| 属于进行中重构的子树 | `orm`（聚合/复权规则及其锁）、`strat.outputStateInitMu`、`entry` 命令注册 | 由各自包的拆分一并处理 |
+| 进程唯一的外部资源 | `core` 熔断开关（`killMu/killOn/killState/killSubs`）；`web/live/safeguard.killStop/killStopMu`；`banio.banClient/banServer/tipRetryTimes/tipRetryTimesLock`；`runtime.activeProcesses`；`config.DataDir/stratDir` | 熔断开关的契约就是“一个进程一个标志”：任一账户/Agent 路径触发都必须停止全部 Agent 写入，`killStop` 是它的状态文件绑定，同样每进程一份。`banio` 是本进程对 BanIO 服务的唯一连接（客户端/服务端二选一，重试限流表按对端地址）。`activeProcesses` 让信号处理与 panic 路径枚举命令树深处 `entry` 创建的全部 `runtime.Process`（`cli` 到 `NewProcess` 之间没有可传递的所有者）。`DataDir/stratDir` 是 `--datadir`/环境变量解析出的进程目录缓存，供无 Runtime 的维护工具读取 |
+| 进程启动期安装的端口/开关 | `config.ruleCatalog`（`SetupProcess` 安装的 rule 校验端口，避免 config→rule 依赖）；`entry.commandOwnsProcessDisplay`（只有 `RunCmd` 为真，决定是否写 banexg/banta 的进程级展示时区） | 它们描述“本进程是谁”，不属于任何 Runtime；测试通过同一接口覆盖 |
+| 脚本宿主接线（同一脚本目录跨宿主共享） | `entry.scriptSharedMu/scriptSharedV`；`script.sharedByDir`；`goods.scriptFilterHost`；`web/scriptmcp.liveEnv` | 开发服务器、live、回测与 MCP 工具对同一脚本目录必须使用同一 registry，使激活/回滚对全部消费者立即生效；`goods`、`web/scriptmcp` 在 `entry` 之下，只能由 `entry` 注入端口，没有共同的显式所有者可以传递 |
+| 命令注册 | `cli.commandRegistryMu/extraCommands/rootCommandMu` | 嵌入应用在 `main` 之前经 `AddCommand/AddCommandFactory` 登记，登记允许同一父命令重复且工厂没有键（有序列表，不适合 `registry.Registry`）；`rootCommandMu` 串行化根命令树的构建（已登记的 `*cobra.Command` 只能挂一次） |
+| 进程级身份/计数 | `execution/account.nextGeneration`、`factor/inputs.finStoreSeq` | 唯一性要求跨实例：不同 `AccountRegistry` 发出的 `OwnerToken` 不得相等；`FinStore.FinSourceIdentity` 在同一进程所有 FinStore 间必须互异 |
+| 值拷贝类型的发布锁 | `strat.outputStateInitMu` | `TradeStrat` 会被按值拷贝（外部策略用结构体字面量构造），不能内嵌锁或 atomic；低频输出通道的指针发布用一把进程锁 |
+| 性能池/类型记忆 | `factor/store.hashBufPool/recordHasherPool`（`sync.Pool`）、`factor/store.typeHeaders`（`reflect.Type` → 摘要头的纯函数记忆） | 无状态复用，键空间是进程唯一的类型身份；换成实例持有会让每个 Store 重算头或增加热路径锁 |
 
 ## 10. 剩余风险
 

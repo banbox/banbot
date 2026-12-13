@@ -5,8 +5,8 @@ import (
 	"maps"
 	"slices"
 	"strings"
-	"sync"
 
+	"github.com/banbox/banbot/internal/registry"
 	"github.com/banbox/banbot/textx"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/bex"
@@ -136,10 +136,8 @@ type venueCreds struct {
 	err      error
 }
 
-var (
-	venueCredsLock  sync.Mutex
-	venueCredsCache = map[string]*venueCreds{}
-)
+// venueCredsCache memoises the descriptor of each venue; the venue names are the process-global bex registry's.
+var venueCredsCache = registry.New[string, *venueCreds]("venue credential fields")
 
 // describeVenueCreds is bex.Describe reduced to the required credential fields; tests replace it.
 var describeVenueCreds = func(venue string) ([]string, error) {
@@ -153,18 +151,15 @@ var describeVenueCreds = func(venue string) ([]string, error) {
 // requiredCredentials returns the credential fields the venue descriptor requires ("A|B": one of them). The
 // descriptor is read once per venue: describing a venue instantiates it (offline).
 func requiredCredentials(venue string) ([]string, error) {
-	venueCredsLock.Lock()
-	defer venueCredsLock.Unlock()
-	item := venueCredsCache[venue]
-	if item == nil {
-		item = &venueCreds{}
+	item, _ := venueCredsCache.GetOrCreate(venue, func() *venueCreds {
+		item := &venueCreds{}
 		if !venueKnown(venue) {
 			item.err = fmt.Errorf("unknown venue %q", venue)
 		} else if item.required, item.err = describeVenueCreds(venue); item.err != nil {
 			item.err = fmt.Errorf("describe venue %s: %w", venue, item.err)
 		}
-		venueCredsCache[venue] = item
-	}
+		return item
+	})
 	return item.required, item.err
 }
 

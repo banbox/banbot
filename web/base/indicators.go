@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 type Figure struct {
@@ -33,8 +34,8 @@ type AdvInd struct {
 	Calc func(kline [][]float64, params []float64) (interface{}, error)
 }
 
-var (
-	baseInds = map[string]*DrawInd{
+func newBaseInds() map[string]*DrawInd {
+	return map[string]*DrawInd{
 		"RMA": {
 			Title:      "RMA",
 			IsMain:     true,
@@ -170,7 +171,10 @@ var (
 			},
 		},
 	}
-	advInds = map[string]*AdvInd{
+}
+
+func newAdvInds() map[string]*AdvInd {
+	return map[string]*AdvInd{
 		"ChanLun": {
 			DrawInd: &DrawInd{
 				Title:  "Chan 缠论",
@@ -208,32 +212,44 @@ var (
 			},
 		},
 	}
-	IndsCache = make([]map[string]interface{}, 0)
-)
-
-func init() {
-	for name, ind := range baseInds {
-		ind.Name = name
-		IndsCache = append(IndsCache, ind.ToMap())
-	}
-	for name, ind := range advInds {
-		ind.Name = name
-		IndsCache = append(IndsCache, ind.ToMap())
-	}
-
-	sort.Slice(IndsCache, func(i, j int) bool {
-		a := IndsCache[i]["name"].(string)
-		b := IndsCache[j]["name"].(string)
-		return a < b
-	})
 }
 
+// indicatorSet is the built-in indicator catalog: the draw/calc tables and the sorted client catalog.
+type indicatorSet struct {
+	base    map[string]*DrawInd
+	adv     map[string]*AdvInd
+	catalog []map[string]interface{}
+}
+
+// indicators builds the catalog on first use; the tables are read-only afterwards.
+var indicators = sync.OnceValue(func() *indicatorSet {
+	s := &indicatorSet{base: newBaseInds(), adv: newAdvInds(), catalog: make([]map[string]interface{}, 0)}
+	for name, ind := range s.base {
+		ind.Name = name
+		s.catalog = append(s.catalog, ind.ToMap())
+	}
+	for name, ind := range s.adv {
+		ind.Name = name
+		s.catalog = append(s.catalog, ind.ToMap())
+	}
+	sort.Slice(s.catalog, func(i, j int) bool {
+		a := s.catalog[i]["name"].(string)
+		b := s.catalog[j]["name"].(string)
+		return a < b
+	})
+	return s
+})
+
+// IndicatorCatalog lists the built-in indicators for the client, sorted by name.
+func IndicatorCatalog() []map[string]interface{} { return indicators().catalog }
+
 func CalcInd(name string, kline [][]float64, params []float64) (interface{}, error) {
-	indi, _ := advInds[name]
+	set := indicators()
+	indi := set.adv[name]
 	if indi != nil {
 		return indi.Calc(kline, params)
 	}
-	ind, ok := baseInds[name]
+	ind, ok := set.base[name]
 	if !ok {
 		return nil, &fiber.Error{
 			Code:    fiber.StatusBadRequest,

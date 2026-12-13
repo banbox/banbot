@@ -15,6 +15,7 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/internal/registry"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/script"
 	"github.com/banbox/banbot/strat"
@@ -1168,21 +1169,15 @@ func scriptExitReq(in script.Intent) (*strat.ExitReq, error) {
 // TAFunc computes one indicator on env. Return float64/bool/string/map/slice.
 type TAFunc func(env *ta.BarEnv, args []any) (any, error)
 
-// scriptTA is the RegisterTA registry plus the ctx.ta method set derived from it.
-var scriptTA = struct {
-	mu    sync.RWMutex
-	funcs map[string]TAFunc
-	spec  atomic.Pointer[script.ModuleSpec]
-}{funcs: map[string]TAFunc{}}
+// scriptTAFuncs is the RegisterTA registry. The first scriptTASpec call freezes it: the ctx.ta method set is
+// derived from it once and shared by every job.
+var scriptTAFuncs = registry.New[string, TAFunc]("script ta")
 
-// RegisterTA exposes an indicator to scripts as ctx.ta.<name>(...args).
-// Indicator state lives in the job's ta.BarEnv, so the same call each bar is
-// incremental. Extend by registering more banta wrappers; names are global.
-func RegisterTA(name string, fn TAFunc) {
-	scriptTA.mu.Lock()
-	scriptTA.funcs[name] = fn
-	scriptTA.mu.Unlock()
-	scriptTA.spec.Store(nil)
+// RegisterTA exposes an indicator to scripts as ctx.ta.<name>(...args), replacing an earlier one of the same
+// name. Indicator state lives in the job's ta.BarEnv, so the same call each bar is incremental. Extend by
+// registering more banta wrappers (before the first script runs: it fails once the method set is built).
+func RegisterTA(name string, fn TAFunc) error {
+	return scriptTAFuncs.Set(name, fn)
 }
 
 // exportArg converts a script value to Go; arrays take a direct path that
@@ -1208,15 +1203,12 @@ type taHost struct {
 	args []any
 }
 
-// scriptTASpec returns the shared ctx.ta method set built from the RegisterTA
-// registry (rebuilt after a registration).
-func scriptTASpec() *script.ModuleSpec {
-	if sp := scriptTA.spec.Load(); sp != nil {
-		return sp
-	}
-	scriptTA.mu.RLock()
-	sp := &script.ModuleSpec{Methods: make(map[string]script.ModuleFunc, len(scriptTA.funcs))}
-	for name, fn := range scriptTA.funcs {
+// scriptTASpec returns the shared ctx.ta method set built from the RegisterTA registry, which it freezes.
+var scriptTASpec = sync.OnceValue(func() *script.ModuleSpec {
+	scriptTAFuncs.Freeze()
+	funcs := scriptTAFuncs.Snapshot()
+	sp := &script.ModuleSpec{Methods: make(map[string]script.ModuleFunc, len(funcs))}
+	for name, fn := range funcs {
 		sp.Methods[name] = func(host any, call goja.FunctionCall, rt *goja.Runtime) goja.Value {
 			th, _ := host.(*taHost)
 			if th == nil || th.env == nil {
@@ -1235,10 +1227,8 @@ func scriptTASpec() *script.ModuleSpec {
 			return rt.ToValue(v)
 		}
 	}
-	scriptTA.mu.RUnlock()
-	scriptTA.spec.CompareAndSwap(nil, sp)
-	return scriptTA.spec.Load()
-}
+	return sp
+})
 
 func taField(env *ta.BarEnv, name string) (*ta.Series, error) {
 	var s *ta.Series
@@ -1308,9 +1298,7 @@ func taSeriesSpec(env *ta.BarEnv, spec any) (any, error) {
 			return nil, fmt.Errorf("empty series spec")
 		}
 		name, _ := x[0].(string)
-		scriptTA.mu.RLock()
-		fn := scriptTA.funcs[name]
-		scriptTA.mu.RUnlock()
+		fn := scriptTAFuncs.Get(name)
 		if fn == nil || name == "cross" {
 			return nil, fmt.Errorf("unknown series spec %q", name)
 		}

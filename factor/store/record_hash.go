@@ -38,7 +38,7 @@ type hashedKey struct {
 // recordLayout caches the constant byte runs between the variable parts of the
 // canonical encoding of VersionRecord (derived by reflection once, so a future
 // struct change makes the fast path switch itself off instead of diverging).
-var recordLayout = buildRecordLayout()
+var recordLayout = func() *recordLayoutBytes { l := buildRecordLayout(); return &l }()
 
 type recordLayoutBytes struct {
 	ok bool
@@ -115,7 +115,7 @@ func buildRecordLayout() recordLayoutBytes {
 // appendRecord appends the canonical encoding of r to b, or reports false (b unchanged in length) when r is
 // outside the fast contract.
 func (h *RecordHasher) appendRecord(b []byte, r *VersionRecord) ([]byte, bool) {
-	l := &recordLayout
+	l := recordLayout
 	if !l.ok || r.Series.Ins != nil || r.Series.Adj != nil || !r.Series.HasNoAggRows() {
 		return b, false
 	}

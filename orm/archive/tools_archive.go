@@ -49,7 +49,7 @@ func init() {
 // and every extension column that table carries. An archive block holds exactly these, so the columns of one
 // family (or an extension of one family table) are never required on another family's table.
 func transferColumns(ctx context.Context, q *storage.Queries, fam *orm.BarFamily, tf string) ([]series.KlineSchemaField, error) {
-	if _, ok := orm.AggMap[tf]; !ok {
+	if !orm.IsAggTimeframe(tf) {
 		return nil, fmt.Errorf("archive requires physical storage timeframe: %s", tf)
 	}
 	table := fam.Table(tf)
@@ -119,7 +119,7 @@ func encodeTransferBlock(block *KlineBlock, fields []series.KlineSchemaField, ro
 
 func decodeTransferBlock(block *KlineBlock, sid int32) ([]*orm.DataSeries, []series.KlineSchemaField, bool, error) {
 	tfMS := int64(utils.TFToSecs(block.Timeframe)) * 1000
-	if _, ok := orm.AggMap[block.Timeframe]; !ok || tfMS <= 0 {
+	if !orm.IsAggTimeframe(block.Timeframe) || tfMS <= 0 {
 		return nil, nil, false, fmt.Errorf("invalid archive timeframe %q", block.Timeframe)
 	}
 	var payload transferSeries

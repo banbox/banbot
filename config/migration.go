@@ -12,11 +12,12 @@ import (
 	"sync"
 
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/internal/registry"
 	"github.com/banbox/banexg/errs"
 )
 
 // Configuration loads are read-only. Explicit edits share one atomic boundary.
-var configWriteLocks sync.Map
+var configWriteLocks = registry.New[string, *sync.Mutex]("config write lock")
 
 func normalizedConfigPath(path string) (string, error) {
 	if strings.HasPrefix(path, "$") || strings.HasPrefix(path, "@") {
@@ -53,8 +54,7 @@ func lockConfigPaths(paths []string) func() {
 	keys = slices.Compact(keys)
 	locks := make([]*sync.Mutex, 0, len(keys))
 	for _, key := range keys {
-		value, _ := configWriteLocks.LoadOrStore(key, &sync.Mutex{})
-		lock := value.(*sync.Mutex)
+		lock, _ := configWriteLocks.GetOrCreate(key, func() *sync.Mutex { return &sync.Mutex{} })
 		lock.Lock()
 		locks = append(locks, lock)
 	}

@@ -437,7 +437,7 @@ K 线只存原始价；复权全部由因子线在读取后计算。
 | 表 | 列 | 键 / 写入 |
 | --- | --- | --- |
 | `adj_factors`（PG） | `id, sid, sub_id, start_ms, factor, share` | 唯一键 `(sid, sub_id, start_ms)`；事务内写入 |
-| `adj_factors_q`（QuestDB） | `ts, sid, sub_id, start_ms, factor, share, is_deleted` | `LATEST BY sid, sub_id, start_ms`；属于 `CompactTables` |
+| `adj_factors_q`（QuestDB） | `ts, sid, sub_id, start_ms, factor, share, is_deleted` | `LATEST BY sid, sub_id, start_ms`；属于压缩表登记（`storage.CompactMeta(table)` 非空） |
 | `corp_action`（PG） | `sid, ex_ms, type, ratio, cash, currency, pay_ms, is_deleted` | 主键 `(sid, ex_ms, type)`；事务内 upsert |
 | `corp_action_q`（QuestDB） | `ts, sid, ex_ms, type, ratio, cash, currency, pay_ms, is_deleted` | `LATEST BY sid, ex_ms, type`；`versionedMetaTables`，不压缩（数据量小，历史版本即数据源修订记录） |
 
@@ -527,7 +527,7 @@ K 线只存原始价；复权全部由因子线在读取后计算。
 
 | 后端 | 表 | 说明 |
 |---|---|---|
-| QuestDB | `instrument_q` | 保存每个版本 `(sid, ts)`，`DEDUP UPSERT KEYS(sid, ts)`，按 `LATEST BY sid` 读当前版本，`is_deleted` 行是墓碑。WAL 表；不登记到 `CompactTables`，永不压缩（旧版本就是回测读取的历史）。它与 `symbol_alias_q` 登记在 `storage.VersionedMetaTables`，`storage.IsVersionedTable` 让版本时间戳预留与进程内表租约覆盖它们 |
+| QuestDB | `instrument_q` | 保存每个版本 `(sid, ts)`，`DEDUP UPSERT KEYS(sid, ts)`，按 `LATEST BY sid` 读当前版本，`is_deleted` 行是墓碑。WAL 表；不登记为压缩表（`storage.CompactMeta` 为空），永不压缩（旧版本就是回测读取的历史）。它与 `symbol_alias_q` 登记在 `storage.VersionedMetaTables`，`storage.IsVersionedTable` 让版本时间戳预留与进程内表租约覆盖它们 |
 | QuestDB | `symbol_alias_q` | 按 `(source, raw_id, start_ms)` 追加版本，`LATEST BY source, raw_id, start_ms` 读取，墓碑删除 |
 | TimescaleDB | `instrument` | 当前表：`sid` 主键取自序列 `instrument_sid_seq`，`(scope, symbol)` 唯一；`ts` 为版本时间（UTC 微秒） |
 | TimescaleDB | `instrument_ver` | 版本历史，主键 `(sid, ts)`，带 `is_deleted` |
@@ -606,7 +606,7 @@ K 线只存原始价；复权全部由因子线在读取后计算。
 | `calendar_day_q` / `calendar_day` | `calendar_id, trading_day(YYYYMMDD), sessions, half_day`，QuestDB 另有 `ts, is_deleted` | 每个交易日一行。`sessions` 是 JSON 数组 `[{"kind","start","end"}]`（UTC 毫秒，与 `banexg.TradingSession` 同形）。QuestDB 为追加版本，`DEDUP UPSERT KEYS(calendar_id, trading_day, ts)`，读取用 `LATEST BY calendar_id, trading_day`，被移除的交易日写墓碑行；PG 主键 `(calendar_id, trading_day)`，就地 upsert/delete |
 | `calendar_cov_q` / `calendar_cov` | `calendar_id, tz, from_day, to_day, source, template, updated_ms`，QuestDB 另有 `ts, is_deleted` | 每个日历一条覆盖记录：`from_day..to_day`（含端点）内的交易日列表是完整的，区间内没有行的日期即非交易日。`source` 为 `provider`（来自 `banexg.CalendarProvider`，节假日已知）或 `template`（由时段模板展开，节假日未知）；`template` 是该日历所代表的成 bar 时段模板的规范 JSON |
 
-两张 QuestDB 表已登记到 `CompactTables`，由 `storage.VersionedTable` 写入，版本时间戳经 `Queries.ReserveMetadataVersions` 分配。
+两张 QuestDB 表已登记为压缩表（`storage.CompactMeta`），由 `storage.VersionedTable` 写入，版本时间戳经 `Queries.ReserveMetadataVersions` 分配。
 
 **API**（`calendarstore.Store`，即 `calendarstore.On(q)` 上的方法；`NewCalendarStore(storage)` 返回每次调用自取连接、可并发共享的 `*CalendarStore`，方法相同）：
 

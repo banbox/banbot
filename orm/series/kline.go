@@ -30,12 +30,6 @@ import (
 	"go.uber.org/zap"
 )
 
-func init() {
-	for _, agg := range orm.AggList {
-		orm.AggMap[agg.TimeFrame] = agg
-	}
-}
-
 // QueryOHLCV queries K-lines using the legacy banexg.Kline representation.
 //
 // Deprecated: use QuerySeries, which returns DataSeries values, instead.

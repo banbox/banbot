@@ -15,8 +15,17 @@ var (
 		NewKlineAgg("1h", "", "", "", "", "6 months", "3 years"),
 		NewKlineAgg("1d", "1h", "3d", "1h", "1h", "3 years", "20 years"),
 	}
-	AggMap = make(map[string]*KlineAgg)
 )
+
+// IsAggTimeframe reports whether timeframe is one of the stored timeframes of AggList.
+func IsAggTimeframe(timeframe string) bool {
+	for _, agg := range AggList {
+		if agg.TimeFrame == timeframe {
+			return true
+		}
+	}
+	return false
+}
 
 // getSubTf returns the largest stored timeframe that divides timeFrame and how many of its bars make one.
 func GetSubTf(timeFrame string) (string, int) {

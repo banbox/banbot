@@ -441,7 +441,8 @@ func TestSaveCalendarExtendsCoverageAndRejectsGapsAndUnloadableDays(t *testing.T
 
 func TestCalendarTablesAreRegisteredForBothBackends(t *testing.T) {
 	for _, table := range []string{calendarDayTableQuest, calendarCovTableQuest} {
-		meta, ok := ormStorage.CompactTables[table]
+		meta := ormStorage.CompactMeta(table)
+		ok := meta != nil
 		if !ok || !strings.Contains(strings.ToLower(ormStorage.DdlQdbMigrations), "create table if not exists "+table+" (") {
 			t.Fatalf("%s is not registered for compaction and DDL", table)
 		}

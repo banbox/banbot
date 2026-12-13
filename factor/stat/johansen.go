@@ -356,17 +356,17 @@ func johansenConfidenceIndex(confidence float64) (int, error) {
 	}
 }
 
-func selectJohansenTables(spec JohansenSpec) (*[12][3]float64, *[12][3]float64, error) {
+func selectJohansenTables(spec JohansenSpec) (trace, maxEig [12][3]float64, err error) {
 	if spec.Trend && !spec.Intercept || spec.DifferenceLags < 0 || spec.DifferenceLags > 128 {
-		return nil, nil, errors.New("stat: invalid Johansen deterministic/lag specification")
+		return trace, maxEig, errors.New("stat: invalid Johansen deterministic/lag specification")
 	}
 	switch {
 	case !spec.Intercept && !spec.Trend:
-		return &johansenTraceNoDet, &johansenMaxEigNoDet, nil
+		return johansenTraceNoDet, johansenMaxEigNoDet, nil
 	case spec.Intercept && !spec.Trend:
-		return &johansenTraceIntercept, &johansenMaxEigIntercept, nil
+		return johansenTraceIntercept, johansenMaxEigIntercept, nil
 	default:
-		return &johansenTraceInterceptTrend, &johansenMaxEigInterceptTrend, nil
+		return johansenTraceInterceptTrend, johansenMaxEigInterceptTrend, nil
 	}
 }
 

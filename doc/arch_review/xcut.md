@@ -10,7 +10,7 @@
 | XC-2 | 已完成 | W4-EDGES / refactor/w4-edges | `allowedViolations` 清空 |
 | XC-3 | 已完成 | W2-SERIES、W2-NOTIFY、W3-LAUNCH | biz→rpc、live→web、script/hosts→web|opt 全部经端口 |
 | XC-4 | 已完成 | W2-FACTOR、W7-ORMPKG、W7-EXE、W7-DATAPKG、W7-BIZPKG、W7-WEBPKG、W8-FACTORPKG | orm/execution/biz/data/web/factor 全部拆包并有层级守卫 |
-| XC-5 | 部分完成 | W1-*、W2-NOTIFY、W3-ENV、W8-DEFS、W10-GLOBALS、W10-BIZFIN、W10-LIFECYCLE | 评审时 188 个函数内被写的包级变量，现登记 116 项（`globals_allowlist.txt`，只许减少）：只读查表、进程级单例（kill switch、进程表等）、进程级身份计数器与性能池，逐组原因见 runtime_context.md §9 |
+| XC-5 | 部分完成 | W1-*、W2-NOTIFY、W3-ENV、W8-DEFS、W10-GLOBALS、W10-BIZFIN、W10-LIFECYCLE | 评审时 188 个函数内被写的包级变量，现登记 29 项（14 个包；`globals_allowlist.txt`，只许减少）：守卫按结构识别字面量只读查表与惰性常量，其余为进程唯一资源（kill switch、BanIO 连接、进程表）、启动期端口、脚本宿主共享、命令注册、身份计数器与性能池，逐项原因见 runtime_context.md §9 |
 | XC-6 | 已完成 | W2-FACTOR、W3-LEDGER、W4-EXECORE、W5-TSORDER、W8-LONGFN、W9-ORMKIT、W10-ORMFIN | 上帝函数按阶段拆分；`TestComplexity` 圈复杂度 ≤40，例外 115 项逐条注明原因且上限只许下降（`Book.Trade` 因每笔成交热路径逃逸保留单函数） |
 | XC-7 | 已完成 | W8-XC7、W9-XC7B、W9-ORMKIT、W10-ORMFIN、W10-SAVECTX | `internal/archtest` 4 条 AST 规则：errorf 白名单清零，logfacade 1 处，ctxbg 63 处/timenow 125 处逐处注明原因（真实墙钟/组合根/进程边界）并只许减少 |
 | XC-8 | 已完成 | W2-WEBOP … W4-WEB | 由 `web/op` + `web/workspace/*` 实现（未采用 `web/svc` 名称） |

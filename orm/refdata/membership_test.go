@@ -175,7 +175,7 @@ func TestSaveMembershipsQuestWaitsForAppliedWalAndRejectsSuspended(t *testing.T)
 
 func TestMembershipTablesAreRegisteredForBothBackends(t *testing.T) {
 	for _, table := range []string{membershipTableQ, membershipSyncTableQ} {
-		if _, compacted := storage.CompactTables[table]; compacted || !storage.IsVersionedTable(table) {
+		if compacted := storage.CompactMeta(table) != nil; compacted || !storage.IsVersionedTable(table) {
 			t.Fatalf("%s must be a versioned table that is never compacted", table)
 		}
 	}

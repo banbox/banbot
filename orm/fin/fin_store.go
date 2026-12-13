@@ -235,7 +235,7 @@ const finInsertBatch = 1000
 // dedup; SaveFinReports only passes keys that are not stored.
 func (q Store) insertFinRows(ctx context.Context, statement string, rows []*FinRow) error {
 	table := FinTable(statement)
-	std := finStdFields[statement]
+	std := FinStdFields(statement)
 	stdSet := finStdFieldSets[statement]
 	be := q.Backend()
 	cols := make([]string, 0, len(std)+7)

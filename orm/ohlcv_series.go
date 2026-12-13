@@ -379,8 +379,7 @@ func keepOHLCVBucket(row *DataSeries, count, expected int) bool {
 
 // IsStoredKlineTimeframe reports whether the timeframe has its own physical table.
 func IsStoredKlineTimeframe(timeframe string) bool {
-	_, ok := AggMap[timeframe]
-	return ok
+	return IsAggTimeframe(timeframe)
 }
 
 // StoredKlineTimeframes lists the physically stored K-line timeframes in ascending order.
