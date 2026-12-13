@@ -179,7 +179,7 @@ func NewState(parent context.Context, opts ...Option) (*State, *errs.Error) {
 	return state, nil
 }
 
-// failGoroutine is the lifecycle.Sink of the state's context.
+// failGoroutine is the goroutine.Sink of the state's context.
 func (s *State) failGoroutine(_ string, err error) { s.Fail(err) }
 
 // Fail records the first fatal background error of the runtime and cancels its context. The owner that waits on

@@ -124,7 +124,7 @@ zip 顶层为 `banbot-live/`，包含：
 
 Stop-Limit 入场、OCO 组、多级止盈和追踪止损在回测与实盘（含实时模拟）均可用，字段见[自定义策略](./strat_custom.md)，回测撮合方式见[回测指南](./backtest.md#撮合语义)。实盘需注意：
 
-- 止损、止盈和追踪止损由 `execution.protection_mode` 决定：`software`（默认）由 execution 引擎按价格监控触发，`native_preferred` 在适配器支持时优先挂交易所条件单，不支持时回退为引擎监控；追踪止损目前仍由引擎监控。程序停止期间 Hub 继续处理账户已有保护，Hub 不可用时本地保护不生效。
+- 止损、止盈和追踪止损由 `execution.protection_mode` 决定：`software` 由 execution 引擎按价格监控触发（未设置时随 `execution.order_mode`：`local` → `software`，`exchange_first` → `native_preferred`），`native_preferred` 在适配器支持时优先挂交易所条件单，不支持时回退为引擎监控；追踪止损目前仍由引擎监控。程序停止期间 Hub 继续处理账户已有保护，Hub 不可用时本地保护不生效。
 - OCO 组内某挂单入场成交后，同组其余未成交挂单被撤销，出场标签 `oco_cancel`；默认 Hub 路径上，同一 tick 内同时可执行的成员只保留创建最早的一个（详见[自定义策略](./strat_custom.md)）。
 - 多级止盈在某级成交后才挂下一级；`MoveSLToBreakeven` 在该级成交后移动剩余仓位止损。
 - 回测专用的 `data_gap` / `delist` 强平标签与 `bt_*` 成本键在实盘不生效。

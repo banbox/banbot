@@ -596,7 +596,7 @@ OnOrderChange: func(s *strat.StratJob, od *ormo.InOutOrder, chgType int) {
 
 **交易所侧挂单**：
 - 回测、`dry_run`：本地模拟触发，不访问交易所。
-- 实盘（`prod`）与实时模拟（`dry_run`）：由 execution 路径处理保护单，`execution.protection_mode: software`（默认）由引擎按价格监控触发，`native_preferred` 在适配器支持时优先挂交易所条件单；追踪止损（`Trail`）目前由引擎监控。
+- 实盘（`prod`）与实时模拟（`dry_run`）：由 execution 路径处理保护单，`execution.protection_mode: software` 由引擎按价格监控触发（未设置时随 `order_mode`：`local` → `software`，`exchange_first` → `native_preferred`），`native_preferred` 在适配器支持时优先挂交易所条件单；追踪止损（`Trail`）目前由引擎监控。
 - banexg 适配：币安（现货/杠杆 STOP_LOSS(_LIMIT)/TAKE_PROFIT(_LIMIT)；合约 STOP_MARKET/STOP/TAKE_PROFIT_MARKET/TAKE_PROFIT/TRAILING_STOP_MARKET）、OKX（algo）、Bybit（conditional）均实现；不支持的品类/类型下单报错。
 - 失败与重试：由 execution 的待发命令与恢复流程处理。`Orders().SetStopLoss/SetTakeProfit`/`od.SetStopLoss` 修改经改单命令发送。
 - `Spec.LocalStopLoss/LocalTakeProfit=true` 给订单打本地监控标记：不预挂交易所条件单，改由本地价格监控（回测与实盘一致）；未设置时挂单方式由 `execution.protection_mode` 决定（见实盘指南）。

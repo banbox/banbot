@@ -1,6 +1,6 @@
 # 模块介绍：时序策略引擎与运行时（strat / runtime / runtimeplan）
 
-> 描述当前源码的实现，参考 `doc/runtime_context.md`；行号仅作定位参考，修改前请重新定位。
+> 描述当前源码的实现；函数名以源码为准。
 > 阅读范围：`strat/` 中 types、state、common、base（开单/平仓主路径）、main（加载与轮换）、execution_state、pair_update、batch_state、data_event、datahub 核心、data_subs；`runtime/runtime.go` 的所有权、构造、停机与回调准入，`exec.go`、`lifecycle.go`、`time_series_live.go`、`ts_jobs.go`、`shared_account.go`、`factor_state.go`；`runtimeplan/inspect.go` 主流程。
 > 未逐行精读（只看签名与调用关系）：`strat/engine/goods.go`、`strat/engine/state_accessors.go`、`strat/engine/data.go` 的 WS 注册表、`strat/output_state.go`、`strat/datahub.go` 的字段更新细节、`strat/base.go` 中价格/金额换算段、`runtime/shared_sources*.go` 与 `shared_live.go`（因子实时订阅，归因子模块）、`runtimeplan` 的需求收集细节。
 
@@ -51,9 +51,9 @@
 | `strat/engine/batch_rebalance.go` | `RebalanceBatchWeights`、`InverseVolWeights`：`OnBatchJobs` 跨品种目标名义权重两阶段调仓器（先平/减释放保证金、后按金额降序开/补仓并附带个币止损止盈）与 `NATR` 波动率倒数风险平价配权 |
 | `strat/engine/goods.go` | 品种周期评分（`State.CalcPairTfScores`、`calcKlineScore`）与 policy 品种组（`State.RelayPolicyGroups`） |
 | `strat/output_state.go` | 策略文本输出缓冲（`WriteOutput` 的 Snapshot/Drain）。带日期的输出从策略时钟取时，按运行时展示时区格式化。 |
-| `runtime/runtime_build.go` | `Process.NewRuntime` 的构造阶段：`runtimeBuild`（resolveOptions → `resolveStorageNamespace` → `initSIDRegistry` → `resolvePairs` → `coreOptions`/core.State → `symbolCatalog` → `acquireScheduler` → `resolveRuntimeAccounts` → `assemble` → `bindLegacy` → `composeExec` → `register`），失败时 `cleanup` 释放已取得的共享依赖 |
+| `runtime/runtime_build.go` | `Process.NewRuntime` 的构造阶段：`runtimeBuild`（resolveOptions → `resolveStorageNamespace` → `initSIDRegistry` → `resolvePairs` → `coreOptions`/core.State → `symbolCatalog` → `acquireScheduler` → `resolveRuntimeAccounts` → `assemble` → 可选 `bindFenced` → `composeExec` → `trader.BindRuntimeDeps` → 通知会话 → `register`），失败时 `abort` 关闭半成品、`cleanup` 释放已取得的共享依赖 |
 | `runtime/runtime.go` | `Process`、`Options`、`Runtime`、`NewProcess`、`Stop`/`Close`/`Join`、`OnClose`/`OnCloseWait`、`EnterCallback`/`LeaveCallback`、`BizDeps`/`DataDeps`（直接用 Runtime 的 `*rtenv.Env` 构造 biz/data 依赖） |
-| `runtime/exec.go` | `Exec` 接口与 `sharedExec`/`hubExec` 实现（`localExec` 在 `local_exec.go`）：`validateExecOptions` 依次调用 `validateHubBridgeOptions/validateHubMarketDataOptions/validateLegacyExecOptions/validateSharedBridgeOptions/validateOwnerFoundationOptions` 校验选项组合，`composeExec` 取得 owner/共享账户/风控与报价注册并返回唯一的 `Exec`；`Exec.binding()` 给出 biz 的 `ExecBinding` |
+| `runtime/exec.go` | `Exec` 接口与 `sharedExec`/`hubExec` 实现（`localExec` 在 `local_exec.go`）：`validateExecOptions` 依次调用 `validateHubBridgeOptions/validateHubMarketDataOptions/validateFencedExecOptions/validateSharedBridgeOptions/validateOwnerFoundationOptions` 校验选项组合，`composeExec` 取得 owner/共享账户/风控与报价注册并返回唯一的 `Exec`；`Exec.binding()` 给出 biz 的 `ExecBinding` |
 | `runtime/lifecycle.go` | `lifecycle` 值类型：关闭相位 `closePhase`、停止所有权、调度器停止记录（`OnCloseWait` 钩子存放在 `core.State` 的 `shutdown.Stack` join 阶段）、回调租约计数；`Runtime` 只做状态转移要求的副作用（取消、停调度器、重置状态） |
 | `runtime/shared_account.go` | `Process.BorrowAccount`、共享账户 `acquireSharedAccount`/`closeSharedAccounts` |
 | `runtime/time_series_live.go` | `InstallTimeSeriesLive`：TS 实时订阅安装、`EnvironmentEnded` 回调 |
@@ -104,11 +104,11 @@
 | 期权 / 债券 | `job.Facts().Option()`、`job.Facts().OptionChain(q)`、`job.Facts().Bond()`、`job.Facts().YieldCurve(ins, atMS)` | 见 6c |
 | 状态与生命周期 | `job.More`、`OnStartUp/OnBar/OnData/OnOrderChange/OnCheckExit/OnShutDown` | 每 job 的自定义状态与回调 |
 - **`State`**（`strat/engine/state.go`）：策略域 typed 状态。内嵌共享的 `*rtenv.Env`（`Core/Clock/Config 快照/Symbols/Markets/Storage` 字段经提升可用，嵌入名为 `runtimeEnv`，因为 `State.Env(key)` 是 BarEnv 查找；`BindEnv`/`CanBindRuntime`/`RuntimeBindingsMatch`/`BindRuntimeOnce`/`NewStateWithEnv` 都以 `*rtenv.Env` 为入参，`RuntimeEnv()` 取回；Env 永不为 nil；品种的场所由 `exchangeOf(ins)` 取其市场的 `PaperExchange`，品种不属于任何市场时由唯一的市场服务，多市场下为 nil）、账户与订单状态（`runtimeAccounts`、`runtimeOrders`、`orderProcessor`、`accountMetrics` 及按账户维护的净值峰值 `accountPeakEquities`）；注册表均以品种 sid 为键而非代码字符串：`accJobs`（账户 → `EnvKey{Sid, TF}` → 策略名 → Job）、`accInfoJobs`（账户 → `JobKey{Strat, Sid, TF}` → 辅助 Job）、`pairStrats`（sid → 策略名 → 策略）、`envs`（`EnvKey` → `BarEnv`，`BarEnv.Data["sid"]` 保存 sid，`strat.EnvSid(env)` 读取，`MarketType` 为 `Instrument.Kind`）、`versions`、`forbidJobs`（`EnvKey` → 策略名）、`wsSubJobs`（消息类型 → sid → Job）；`Warms` 为 sid → 周期 → 预热数，`OnBatchInfos`/`BatchReady.InfoJobs` 的 `JobEnv` 按 sid，批量任务键为 `BatchTaskKey(sid, info)`。遍历这些表时按旧的字符串标签序（`代码_周期`，辅助 Job 为 `策略_代码`）再按 sid 排序（`orderedEnvKeys/orderedJobKeys/SortedSids`），回测结果与旧实现一致；同一代码在两个市场是两个 sid、两个 Job。展示名用 `State.pairName(ins)`（多市场且同名时为 `label@symbol`）；并维护不可变快照与 dirty bit：`registrySnapshot`/`infoRegistrySnapshot` 的读取路径无锁（先读 dirty 再读 `atomic.Pointer`），重建在写锁内完成；主 Job 快照同时携带稠密派发表 `jobDispatch`（账户 → 按 `sid-minSid` 数组下标 → 少量周期扫描，sid 分散时退化为 sid 哈希），`JobMapView`/`LookupJob` 的 bar 路径经它取得 `EnvKey` 对应的 Job 表而不做三层 map 哈希；每次注册表写入后下一次读取重建整张表（copy-on-write）。`State` 持有每 `State` 扩展槽（`Ext/SetExt/LoadOrStoreExt`，脚本宿主存放其中，见「脚本策略」）。`NewState()` 创建时快照进程级策略工厂表；`NewStateWithEnv` 同时绑定一个 Runtime 的 Env。没有包级注册表或默认 `State`，nil `State` 的入口返回错误（`NewStrategy` 为 panic）。
-- **`BatchState` / `JobEnv` / `BatchMap` / `BarPriority`**（`batch_state.go`、`types.go:89,100`）：批量执行池，键为时间戳+市场组；`TakeReady(currMS, deterministic)` 返回就绪组（确定性模式下等待所有有效任务后按组 key 排序输出）。存在有效 K 线时间戳时，组内任务按与 `replay.BarPriority` 一致的 64 位 FNV-1a+avalanche 中性哈希优先级 `(BarPriority(barMS, symbol, bt_bar_order_seed), taskKey)` 排列交给 `OnBatchJobs`（可通过 `BatchState.SetBarOrderSeed` 或运行时配置 `BTBarOrderSeed` 指定种子，无 K 线时间戳的纯合成桩回退字典序），消除字母靠前品种在资金受限时的系统性优先偏差。
+- **`BatchState` / `JobEnv` / `BatchMap` / `BarPriority`**（`batch_state.go`、`types.go`）：批量执行池，键为时间戳+市场组；`TakeReady(currMS, deterministic)` 返回就绪组（确定性模式下等待所有有效任务后按组 key 排序输出）。存在有效 K 线时间戳时，组内任务按与 `replay.BarPriority` 一致的 64 位 FNV-1a+avalanche 中性哈希优先级 `(BarPriority(barMS, symbol, bt_bar_order_seed), taskKey)` 排列交给 `OnBatchJobs`（可通过 `BatchState.SetBarOrderSeed` 或运行时配置 `BTBarOrderSeed` 指定种子，无 K 线时间戳的纯合成桩回退字典序），消除字母靠前品种在资金受限时的系统性优先偏差。
 - **`RebalanceBatchWeights` / `BatchRebalanceOpts` / `BatchRebalanceResult` / `InverseVolWeights`**（`batch_rebalance.go`）：`OnBatchJobs` 跨品种组合调仓与风险平价工具。`RebalanceBatchWeights` 以 `Wallet().Equity()` 为分母按市价名义敞口对比 `targetWeights`（支持 `MaxGrossExposure` 超限等比缩放与同号 `DriftThreshold` 免调仓缓冲带，默认 `0.02`），严格分两阶段执行：第一遍全平清零项、全平反手旧仓并按 `ExitRate` 部分减仓超配项以先行释放保证金；第二遍按待开 `LegalCost` 降序（同额以 `BarPriority` 及品种名决胜）调用 `Orders().Open` 开新仓或同向补仓，碎单按 `MinCost`（基础货币，计入 `SkippedDustCount`）跳过，其余由规则集拒绝（`below_lot`/`below_min_notional`），并可挂载 `StopLossRate`/`TakeProfitRate`/`CallbackPct`/`Leverage` 个币保护单。`InverseVolWeights` 每根 bar 无条件推进各品种 `ta.NATR` 缓存并以 `signal / NATR` 归一化至 `targetGross`。
-- **`PairUpdateReq` / `PairUpdateResult` / `PairUpdateHooks`**（`pair_update.go:19,31,39`）：动态品种更新的入参、结果与外部钩子（`SubWarmPairs` 必需；`ExitOrders` 在 `CloseOnRemove` 时必需；`Core`、`StrategyState`、`SymbolState`（`*catalog.Catalog`）、`Exchange` 为可选覆盖）。
+- **`PairUpdateReq` / `PairUpdateResult` / `PairUpdateHooks`**（`pair_update.go`）：动态品种更新的入参、结果与外部钩子（`SubWarmPairs` 必需；`ExitOrders` 在 `CloseOnRemove` 时必需；`Core`、`StrategyState`、`SymbolState`（`*catalog.Catalog`）、`Exchange` 为可选覆盖）。
 - **`FuncProcessOrders` / `BindOrderProcessor`、`FuncAccountMetrics` / `BindAccountMetrics`**（`execution_state.go`、`account_state.go`）：订单处理器与账户资金读取器由 `biz/trader/job_orders.go` 在组装阶段一次性绑定（owner 必须是同一 `Trading` 指针）。
-- **`Process` / `Options` / `Runtime`**（`runtime/runtime.go:Process`、`Options`、`Runtime`）：`Process` 为资源 owner（`runtimes`、`sharedAccounts`、`symbolAllocators`、`sidRegistries`、`schedulerClaims`）；`Options` 为构造参数（Storage、Markets、Config、Scheduler、AccountOwnerKey、SharedExecution、FencedExecution 等；`Markets` 是 `market.NewMarkets` 的结果，或用 `market.MarketsOf` 包装已有会话；`Symbols` 是绑定了这些市场的 `catalog.Catalog`，接受任意 scope 的品种、不做身份准入）；`Runtime` 字段见 `doc/runtime_context.md` §2 表格，关键的有 `Core`、`Clock`、`Market`、`Symbols`、`Storage`（借用）、`Batch`、`Strategies`、`Orders`、`Trading`、`Cron`、`Markets`（场所会话为借用）。`Runtime.MarketOf(ins)` 返回品种的市场（`Symbols.MarketFor`）。
+- **`Process` / `Options` / `Runtime`**（`runtime/runtime.go:Process`、`Options`、`Runtime`）：`Process` 为资源 owner（`runtimes`、`sharedAccounts`、`symbolAllocators`、`sidRegistries`、`schedulerClaims`）；`Options` 为构造参数（Storage、Markets、Config、Scheduler、AccountOwnerKey、SharedExecution、FencedExecution 等；`Markets` 是 `market.NewMarkets` 的结果，或用 `market.MarketsOf` 包装已有会话；`Symbols` 是绑定了这些市场的 `catalog.Catalog`，接受任意 scope 的品种、不做身份准入）；`Process` 另持熔断开关 `kill`（`core.KillSwitch`：`WithKillSwitch` 与同一进程根的其它 Process 共享，缺省自带私有开关，经 `rtenv.Env.Kill` 到达每个 Runtime）、`ProcessSet`（`WithProcessSet`）、账户 owner 注册表与围栏发送器；`Runtime` 内嵌共享只读的 `*rtenv.Env`（`Core`、`Clock`、`Config` 快照、`Symbols`、`Storage`（借用）、`Markets`（场所会话为借用）、`Kill`），另有 `Market`（`marketstate.MarketState`）、`Batch`、`Strategies`、`Orders`、`Trading`、`Accounts`（`rtenv.AccountBook`）、`Cron`、`Notifications`（`rpc.Session`）、`FactorState`（可选）、`Catalog`（数据源目录）、`exec`（`Exec`，构造后不变）与 `life`（`lifecycle`）。运行状态不放进 `context.Context`，也没有包级运行时：Runtime 之间的隔离来自各自持有的 typed state。`Runtime.MarketOf(ins)` 返回品种的市场（`Symbols.MarketFor`）。
 - **`runtimeplan.RequestV1` / `OutputV1`**（`runtimeplan/types.go`）：JSON 严格解码（`DisallowUnknownFields`，拒绝尾随内容）。`MarketSymbolV1` 以 `sid`/`venue`/`symbol` 标识品种并带契约形态 `asset`/`kind`/`inverse`：`venue` 作为 `Instrument.Scope`（也是已配置市场读取该品种的数据场所），`market` 是列出该品种的已配置市场标签（不在配置 `markets` 中则报错）；旧键 `exchange`/`exg_real` 已删除，严格解码会拒绝它们（`market_universe_sha256` 也随字段名变化）。`RequirementV1.JobMarket/TargetMarket` 同为市场标签（`frozenUniverse.label(ins)`，冻结 universe 之外为空）；传给 `ta.NewBarEnv` 的市场参数也是该标签。输出的 `SemanticPlanSHA256` 为版本化域分隔哈希。
 
 ## 策略 SDK 与引擎边界
@@ -128,7 +128,7 @@
 - 派生行送入 `OnBatchInfos`，`JobEnv.Data` 为字段视图，OHLC 模式另外提供 `JobEnv.Env`。派生回调的交易意图沿用辅助数据的显式订单处理方式。
 
 ### 1. 策略注册与实例化
-1. 工厂注册：`RegisterStrategy` / `AddStratGroup`（`strat/common.go:945-958`），快照用 `snapshotStratFactories`。
+1. 工厂注册：`RegisterStrategy` / `AddStratGroup`（`strat/common.go`），快照用 `snapshotStratFactories`。
 2. 运行期 `State.NewStrategy` / `State.NewStrategyChecked`（`strat/engine/state.go`）：按 `pol.ID()+ToYaml` 缓存；经 `strat.InvokeFactory` 调用工厂 → `CloneTradeStrat` → 默认值（`MinTfScore=0.75`、`StopLoss`、`RunTimeFrames`、`OdBarMax`）→ 绑定 runtime 依赖（`TradeStrat.BindRuntime`：配置、账户簿、Core、Clock）。找不到策略工厂（包括未激活的 `js:` 策略），或工厂通过 `pol.Require`/`Requiref` 或显式非 `runtime.Error` panic 拒绝参数时，归一为 `*config.BadParamError`（`core.ErrBadConfig`）：`*Checked` 返回 `*errs.Error` 且不写入策略缓存，无后缀 `NewStrategy` 抛出 `*config.BadParamError`。真正的 Go `runtime.Error`（空指针、越界、除零、类型断言失败等）原样向上 panic。
 3. 没有 Runtime 时用 `engine.CheckPolicy(pol)`（`common.go`）校验 policy：在一次性 `State` 上构造策略，把工厂声明的超参定义 `MergeDefsFrom` 到调用方 pol（保证 `HyperParams()` 可用），并在 pol 未设 `RefineTF` 时写入策略默认值。
 4. `State.CalcPairTfScores`（`goods.go:allAllowTFsForStateChecked`）与 `State.LoadJobs`（`main.go:loadJobs`，含 `PairDup` 专属参数）均调用 `NewStrategyChecked` 向上透传 `core.ErrBadConfig`；`runtimeplan/inspect.go:makeStrategy` 调用 `NewStrategyChecked`，参数约束错误以 `[BadConfig] <msg>` 记入 `Unsupported`（`constructor_panic`），真实 `runtime.Error` 仍由 `recover` 保留原始 `runtime error:` 文本。
@@ -144,19 +144,20 @@
 
 ### 2. 加载 Job（`strat/engine/main.go` `State.LoadJobs` → `loadJobs`）
 `LoadJobs` 要求非空的 `*State` 与 `*ormo.OrderState`，否则返回错误；`core.State`/`catalog.Catalog` 一律取 `State` 绑定的 Env，不再作为参数传入，也没有“指定交易所”参数：品种的场所由其所在市场（`exchangeOf`）决定。
-1. 整体持有 `lockJobsWriteForState`，结束后再回调 `OnShutDown` 与 WS 退订（`main.go:105-120` 附近的 defer），避免回调在锁内执行。
+1. 整体持有 `lockJobsWriteForState`，结束后再回调 `OnShutDown` 与 WS 退订（`main.go` 附近的 defer），避免回调在锁内执行。
 2. 备份并重建周期映射（`ReplaceTimeFrameState`）并清空撮合周期表（`ReplaceOrderMatchTfs`）；`resetJobsLocked` 将旧 Job 设为禁开。
 3. 对每个 `RunPolicy`：`NewStrategy` → `getPolicyPairs`（品种解析） → `policyMarketPairs`（只保留属于该策略 `run_policy[].markets` 的品种，省略 `markets` 时不过滤；无市场列出的品种由唯一的市场服务而保留） → `callSymbols`（`OnSymbols`） → 对每个品种 `PickTimeFrame` 选周期 → 若 `pair_params` 对该品种有专属参数（`RunPolicyConfig.PairDup(market, symbol)`）则重新 `NewStrategy` → `State.ensureJob`（`strat/engine/main.go`）。
 4. `State.ensureJob`（经 `prepareJobs`）：Job 按（策略、市场、品种、周期、账户）创建，不交易该品种所在市场的账户被跳过（`MarketCtx.TradedBy(account)`）；为其余每个允许开单的账户创建 `StratJob`（共用一个 `strat.Runtime`：Host、core、时钟、目录、所在市场的场所），调用 `OnStartUp`，然后 `CollectDataSubs` 注册辅助订阅到 `accInfoJobs`，并为 K 线订阅初始化 `BarEnv`。若有自定义非 K 线辅助订阅但没有 `OnData`/`OnBatchInfos`，或完全没有消费回调，直接 panic。
-5. 轮换清理（`main.go:281-` 起，`exitOds` 于 `:293`）：开仓上限均为 -1（`SetOpenLimits`）的旧 Job 若仍有入场则保留并跟踪，否则 `SetPairRemovalPending` 并进入待清理列表；`accInfoJobs` 中已移除的项被剔除。
+5. 轮换清理（`main.go`，`exitOds`）：开仓上限均为 -1（`SetOpenLimits`）的旧 Job 若仍有入场则保留并跟踪，否则 `SetPairRemovalPending` 并进入待清理列表；`accInfoJobs` 中已移除的项被剔除。
 6. 返回 `pairTfs`（供数据订阅端使用）与 `accExitOds`（需要外部平仓的订单）。
 
 ### 3. 单根 K 线事件（调用方：`biz/trader/trader.go`，本模块提供的顺序）
-1. 主周期：`job.SetData(evt)`（更新 `DataHub`，复制最新事件的原始值并发现新增自动序列，内置 K 线序列仅注册一次；随后把基本面时点视图推进到该事件的结束时间，见 6b）→ `JobEngine.SetWarmUp(isWarmup)` → `job.InitBar(curOrders)`（`strat/common.go:380`：更新 `CheckMS/LastBarEndMS`、必要时 `UpdateOrders`；实盘丢弃上一轮未处理请求并打 WARN，回测静默丢弃）。
+1. 主周期：`job.SetData(evt)`（更新 `DataHub`，复制最新事件的原始值并发现新增自动序列，内置 K 线序列仅注册一次；随后把基本面时点视图推进到该事件的结束时间，见 6b）→ `JobEngine.SetWarmUp(isWarmup)` → `job.InitBar(curOrders)`（`strat/common.go`：更新 `CheckMS/LastBarEndMS`、必要时 `UpdateOrders`；实盘丢弃上一轮未处理请求并打 WARN，回测静默丢弃）。
 2. `OnData(DataRoleMain)`；若设置了 `OnBatchJobs` 则入批量池，并保留该 Job 自己的入场/出场到批量回调之后。
-3. 非预热时：`CheckCustomExits`（`common.go:420`，对 `CanClose()` 订单调用 `OnCheckExit`/回撤平仓） → `odMgr.ProcessOrders(job)`（经 `job_orders.go:16 ProcessRuntimeOrders` 回到 `biz`，完成撮合或提交）。
-4. 辅助周期：`onAccountInfoSeries`（`biz/trader/trader.go:883`）对订阅该 key 的 Job 调用 `SetData` 与 `Eng().DeliverData(DataRoleInfo, …)`（投递 `OnData`，事件带该品种/周期的 `Env`），已在主路径处理过的 Job 通过 `handledJobs` 去重。
-5. 批量：`BatchState.TakeReady` 就绪后调用 `OnBatchJobs`/`OnBatchInfos`（`biz/trader/jobs.go:541`）。
+3. 非预热时：`CheckCustomExits`（`common.go`，对 `CanClose()` 订单调用 `OnCheckExit`/回撤平仓） → `odMgr.ProcessOrders(job)`（经 `job_orders.go` 的 `ProcessRuntimeOrders` 回到 `biz`，完成撮合或提交）。
+4. 辅助周期：`onAccountInfoSeries`（`biz/trader/trader.go`）对订阅该 key 的 Job 调用 `SetData` 与 `Eng().DeliverData(DataRoleInfo, …)`（投递 `OnData`，事件带该品种/周期的 `Env`），已在主路径处理过的 Job 通过 `handledJobs` 去重。
+5. 批量：`BatchState.TakeReady` 就绪后调用 `OnBatchJobs`/`OnBatchInfos`（`biz/trader/jobs.go`）。
+6. execution 支撑的账户（`TSOrderMgr`）：`UpdateByDataSeries` 先把已收盘非预热 bar 交给策略侧结算宿主（`observeLedgerBar`）：推进日历日切与除权，并在 dry_run 把该品种的市场状态（bar 自带的 `limit_up/limit_down` 价格带、状态列、日历时段）经 `paperMarketSink` 发给纸面场所（内嵌账户直达借用账户，远程账户走 Hub 的 `settle-market` 路由），使纸面成交与回测撮合使用同一套守卫；真实账户没有该 sink。见 [05](05_biz_orders_live.md) §5b。
 
 ### 4. 开单意图（`Enter` → `strat/base.go:submitEnter` → `openOrder`）
 1. 基础校验：`Tag` 非空；`CanOpen(short)`（`Spec.EachMaxLong/Short` 的有效开仓上限、现货禁止开空，`strat/base.go:CanOpen`）；NaN、`Risk`（`[0, 1]`）与 `Trail` 回调率（`[0.05, 50]`）范围；显式 `OrderTypeMarket` 时拒绝 `Limit > 0`。
@@ -168,8 +169,8 @@
 
 ### 5. 平仓意图（`Exit` → `strat/base.go:submitExit` → `closeOrders`）
 1. 同向无订单直接返回 nil；`Tag` 必填。
-2. 限价退出在有利侧（平多 `Limit<现价`、平空 `Limit>现价`）转为该订单的限价止损（`SetStopLoss`），不入队（`base.go:586-635`）。
-3. 其余 `enqueueExit`（`execution_state.go:291`）。
+2. 限价退出在有利侧（平多 `Limit<现价`、平空 `Limit>现价`）转为该订单的限价止损（`SetStopLoss`），不入队（`base.go`）。
+3. 其余 `enqueueExit`（`execution_state.go`）。
 
 ### 6. 订单事件与回调
 - 订单状态变化经 `state.FireOdChange(acc, od, evt)` 先投递账户回调，再投递通配回调。分发读取锁内取得的切片范围，回调期间追加的注册从下一次分发开始生效。`OrderEventTime` 决定事件时间戳。
@@ -245,22 +246,22 @@ K 线只存原始价。有因子线（`orm.FactorLine`，`Queries.GetFactorLine(
 ### 8. 停机
 - `Runtime.Stop`：`exec.stop()`（共享账户借用的 `Stop`）→ `stopScheduler()` → `Core.Stop()`（按注册逆序触发 `OnClose` 钩子，即 `core.State.OnExit` 的 `internal/shutdown.Stack`）。非阻塞、可重入；所有权判定在 `lifecycle.beginStop`。
 - `Runtime.Close` → `closeOwned`：`lifecycle.beginClose` 决定本次调用是同步 owner、异步 owner（持有回调租约时先 Stop）、等待者还是仅记录请求；owner 依次：Stop → `lifecycle.beginJoin` → `Core.JoinExit` 执行 `OnCloseWait` 钩子（LIFO，晚于全部 `OnClose` 钩子，等调度器排空）→ `endJoin`（provider/socket/notification join）→ 等待回调租约 `callbackWait` → 依次 `Market/Symbols/Batch/Strategies/Orders/Trading.Reset()` → `Core.Close()`。`Storage` 与 `Markets` 的场所会话为借用，不关闭。
-- `Process.Close`（`runtime.go:424`）：标记 closed → 关闭全部 Runtime 并 Join → 关闭账户 owner 与共享账户 → 关闭 SID registry。`Process.Stop` 只发布取消。
-- 正常 runner 路径：entry 先 `t.Run()` 返回再 `rt.Close()`；live 的 `LiveShell` 外壳在停止时执行关停相位（见 `doc/runtime_context.md` §4）。
+- `Process.Close`（`runtime.go`）：标记 closed → 关闭全部 Runtime 并 Join → 关闭账户 owner 与共享账户 → 关闭 SID registry。`Process.Stop` 只发布取消。
+- 正常 runner 路径：entry 先 `t.Run()` 返回再 `rt.Close()`；live 的 `LiveShell` 外壳在停止时执行关停相位：先取消并关闭 `LiveProvider`（handler 准入关闭、socket 停止并等待已接纳的 handler），再 Join，保证 `t.Run()` 返回后 provider、socket 与 trader 回调都已 join；`Runtime.Close` 本身不拥有全部 live goroutine，该保证依赖 runner 的接线。
 
 - execution 路径（`BindFactorTSJobs` 绑定的 Runtime）的策略停机钩子由 `runtime/live_hooks.go:bindLiveHooks` 以 `OnCloseWait` 注册一次：`runStrategyShutdown` 先等回调租约（此时 provider 已不再投递行情），再调用 `State.ExitJobs`（逐 Job `OnShutDown`、退订 WS），早于 `Strategies.Reset`。
 
 ### 9. Runtime 构造（`runtime/runtime_build.go` `Process.NewRuntime`）
-1. `beginRuntimeConstruction`（与 `Process.Close` 互斥）→ 校验 `Options`（Hub/Shared/Legacy 组合规则；`validateRuntimeMarkets` 要求每个场所会话的适配器给出非空 id 且与场所 id 一致）。
+1. `beginRuntimeConstruction`（与 `Process.Close` 互斥）→ 校验 `Options`（Hub/Shared/Fenced 组合规则；`validateRuntimeMarkets` 要求每个场所会话的适配器给出非空 id 且与场所 id 一致）。
 2. 确定存储 namespace（`runtimeStorageNamespace`）、SID registry（`initSIDRegistryOwned`，仅在 `Database.SIDRegistryURL` 配置时）、`initSymbolAllocator`（按 namespace 复用 `SIDAllocator`）。
 3. 构造 `core.State`、`btime.ClockState`、`catalog.Catalog`（`NewCatalogWithAllocatorForVenue`、`BindStorage`、`BindExSymbolRecoveryDir`；有市场时 `BindMarkets(opts.Markets)`）、`scheduler`（`claimScheduler`）；`core.State.Markets = opts.Markets.Refs()`。未显式给出 `Options.Pairs` 时活动品种取配置 `pairs` 的原始写法，待 `SyncMarkets` 解析后重新发布。
 4. 构造 `Runtime{...}`：`Accounts` 为 `rtenv.NewAccountBook(runtimeAccounts)`（账户配置克隆与其锁），`Strategies: engine.NewState()`、`Batch: strat.NewBatchState()`、`Orders: ormo.NewOrderState()`、`Trading: biz.NewTradingState()`。
 5. 可选：围栏执行（`bindFencedVenues`：按场所会话包装并用 `Markets.Rebind` 换入）；随后 `composeExec` 按选项选出唯一的 `Exec`——无 owner 且无 Hub 为 `localExec`；`AccountOwnerKey`（`accountOwners.Acquire`）与可选共享执行（`acquireSharedAccount` + 风控/报价注册）为 `sharedExec`；`HubOrderBridge`/`HubMarketData` 为 `hubExec`（嵌入式 Hub 的 `embedded` 持有同一个 owner 与借用）。
-6. `trader.BindRuntimeDeps(runtime.BizDeps())`（`biz/trader/trader.go`）：这是 `engine.State` 绑定 Runtime 的 `Env` 与 `Accounts/Orders` 的实际位置，并由 `biz/orders/job_orders.go:30` 绑定订单处理器。
+6. `trader.BindRuntimeDeps(runtime.BizDeps())`（`biz/trader/trader.go`）：这是 `engine.State` 绑定 Runtime 的 `Env` 与 `Accounts/Orders` 的实际位置，并由 `biz/orders/job_orders.go` 绑定订单处理器。
 7. 登记到 `p.runtimes` 并注册活动 Process；`Process` 已关闭则回滚。
 
 ### 9-fork. 派生运行时（`runtime/fork.go` `Runtime.Fork`）
-`Fork(ForkOptions{Config, StartAt, Logger, AdmissionPairs})` 从一个已同步市场的运行时派生独立运行时，供超参优化试验、`--separate` 逐策略回测与轮动接力使用（`biz.RuntimeDeps.Forker` 是 opt 侧入口，`ForkDeps`）。**共享**（由基础运行时或会话持有，派生者关闭时不动）：场所会话与 `Markets`、`Storage` 与 SID 分配器、已同步的 `catalog.Catalog`（`Options.SharedSymbols`：品种主表、市场表、规则历史、杠杆档位）；**独立**（派生者新建并随它关闭）：`core.State`、时钟、配置快照（克隆）、`MarketState`、策略/订单/钱包状态、数据源 `Catalog`、调度器。派生者的 `SyncMarkets` 只把自身配置里的品种名解析到共享目录（`symbolsSynced`），不再重复同步。仅无账户所有者、Hub 桥、旧发送器的普通运行时可 Fork；基础运行时须先 `SyncMarkets`。共享目录的运行时（`symbolsShared`）关闭时不 `Reset` 目录。入口会话另按 `symbolsKey`（`marketsKey` + 运行模式 + 数据目录 + 规则历史策略）缓存回测与数据运行时的已同步目录（`explicitEntrySession.symbols`），会话内后续运行时用 `Options.SharedSymbols` 复用，不再同步。
+`Fork(ForkOptions{Config, StartAt, Logger, AdmissionPairs})` 从一个已同步市场的运行时派生独立运行时，供超参优化试验、`--separate` 逐策略回测与轮动接力使用（`biz.RuntimeDeps.Forker` 是 opt 侧入口，`ForkDeps`）。**共享**（由基础运行时或会话持有，派生者关闭时不动）：场所会话与 `Markets`、`Storage` 与 SID 分配器、已同步的 `catalog.Catalog`（`Options.SharedSymbols`：品种主表、市场表、规则历史、杠杆档位）；**独立**（派生者新建并随它关闭）：`core.State`、时钟、配置快照（克隆）、`MarketState`、策略/订单/钱包状态、数据源 `Catalog`、调度器。派生者的 `SyncMarkets` 只把自身配置里的品种名解析到共享目录（`symbolsSynced`），不再重复同步。仅无账户所有者、Hub 桥、围栏发送器的普通运行时可 Fork；基础运行时须先 `SyncMarkets`。共享目录的运行时（`symbolsShared`）关闭时不 `Reset` 目录。入口会话另按 `symbolsKey`（`marketsKey` + 运行模式 + 数据目录 + 规则历史策略）缓存回测与数据运行时的已同步目录（`explicitEntrySession.symbols`），会话内后续运行时用 `Options.SharedSymbols` 复用，不再同步。
 
 ### 9a. 启动同步（`runtime/markets.go` `Runtime.SyncMarkets`）
 
@@ -273,13 +274,13 @@ K 线只存原始价。有因子线（`orm.FactorLine`，`Queries.GetFactorLine(
 
 运行期的品种更新（`strat/engine/pair_update.go` `resolvePairNames`）同样在策略的各个市场内解析名字（`label@symbol` 指定市场），`PairUpdateReq.Add/Remove` 是名字，内部按品种 sid 增删，`PairUpdateHooks.SubWarmPairs` 接收 `map[int32]map[string]int`；运行时的价格、ban、订阅、订单簿等状态同样按 sid（`core.State`、`com.PriceState`、`orm` 的 `Sub1mSymbol(ins)`、`data.Provider.holders`、`SeriesWatcher.jobs`）。订单身份 `InOutOrder.key()` 在 `Sid>0` 时追加 `|sid`，同代码在两个市场的订单互不相同。轮动加入的品种在打分前必须有场所（`requirePairVenues`/`pairScoreVenue`：显式场所、品种所属市场的行情场所或唯一市场），否则返回 `ErrExgNotInit`。
 
-### 10. 时序实时订阅安装（`runtime/time_series_live.go:14 InstallTimeSeriesLive`）
+### 10. 时序实时订阅安装（`runtime/time_series_live.go` `InstallTimeSeriesLive`）
 1. 前置：`BindFactorTSJobs`（`ts_jobs.go`）已绑定 Job 与订阅，且 `Exec.bridge()` 非空。Job 绑定时将 `BindRuntimeState/BindRuntimeMarket` 写入 Job，并把 Job 放入 `Strategies` 的 `jobMap/infoJobMap`。
 2. 每个订阅校验 SID 与 `Symbols` 中的身份一致；`Catalog.CompileSubscriptionPlan` 生成计划（`RequireManagedLive=true`）。
 3. `provider.PrepareSubscriptionPlan` → `Activate`；`OnClose(installation.Stop)`、`OnCloseWait(Join)`。
 4. `timeSeriesLiveSink.EnvironmentEnded`：进入回调租约后交给 `biz.GetOdMgr(...).OnEnvEnd(row)`；失败则冻结共享执行并 `Stop()`。
 
-### 11. 数据计划编译（`runtimeplan/inspect.go:42 Inspect`）
+### 11. 数据计划编译（`runtimeplan/inspect.go` `Inspect`）
 1. `validateRequest` → `NormalizeRunPolicies` → 用 `InitialSymbols` 与时间范围构造 `config.Spec`。
 2. 局部 `core.State`（`WithMode(ModeBacktest)`、`WithNetDisable(true)`）、`btime.ClockState`、从 `MarketUniverse` 冻结的 `catalog.Catalog`（`NewCatalogForVenue(按标签第一个市场的行情场所)` + `SetInstruments`）；`MarketSymbolV1` 带可选的 `base/quote/settle`（回填到品种字段，参考符号的短名据此按 job 的计价币种解析，非空时计入 universe 哈希）；请求配置须带 `markets` 并通过 `NormalizeMarkets`，`core.State.Markets()` 由配置直接填充；`engine.NewStateWithEnv` 的 Env 不带场所会话。配置中的品种名对应按标签顺序第一个“行情场所与市场类型同冻结 universe 条目一致”的市场下的品种。
 3. `collectSemanticPlan`：对每个 policy 调用 `makeStrategy`（panic 捕获）→ `OnSymbols` → 校验品种与周期 → 对每个 Job 调用 `collectJob`：`strat.NewPlanJob`（`strat/plan_job.go`：`PlanJob.Job` 是交给启动回调的 `*StratJob`，其 `Runtime.Plan` 指回 PlanJob，`fin` 固定为 `finNone`，无数据；`Orders().Open/Close/SetStopLoss/SetTakeProfit` 被拒绝并记入 `PlanJob.Effects()`；参考品种解析在规划 Job 上不创建/下载品种。`StratJob` 不含任何检查字段，`SetData`/`InitBar`/`UpdateOrders` 事件路径无检查分支，真实 Job 的 `Runtime.Plan` 恒为 nil）→ `OnStartUp`/`OnPairInfos`/`OnDataSubs` → 生成 `RequirementV1`。
@@ -290,7 +291,7 @@ K 线只存原始价。有因子线（`orm.FactorLine`，`Queries.GetFactorLine(
 
 - **RunPolicy（`config.RunPolicyConfig`）**：`stake_rate`（覆盖 `StakeRate`）、`min_tf_score`（覆盖 `MinTfScore`；`0` 保留所有有评分的品种，用于固定品种池；未设沿用策略值。低于阈值的品种不建 Job，并以 WARN 列出；`PickTimeFrame` 回调自行决定周期，不受此阈值约束）、`order_bar_max`、`stop_loss`（数值或 `"5%"`）、`run_timeframes`、`max_pair`、`pair_params`（触发 `PairDup` 重新实例化）、`refine_tf`、`filters`（`runtimeplan` 中会报 unsupported）。
 - **Config 快照与常量**：`OrderBarMax`（默认 500）、`BTLegacyIntrabar`（读 `State` 绑定的 Runtime 配置）、`PairMgr.PosOnRotation`（轮换时是否继续持仓）、`Database.SIDRegistryURL` / `Database.AutoCreate`（SID 权威）。
-- **Runtime Options**：`Storage`、`Markets`（场所会话为借用）、`Scheduler`/`SchedulerBorrowed`、`Catalog`、`SourcePlanOptions`、`StorageNamespace`、`DataDir`、`StrategyDir`、`FencedExecution`、`SharedExecution`、`SharedOrderBridge`（仅 `Mode=backtest`，即混合回放：`TSOrderMgr` 经进程内 `ReplayHub` 运行，同步 committer）、`HubOrderBridge`（实盘/dry_run 的时序订单桥，含混合账户）、`AccountOwnerKey`。
+- **Runtime Options**：`Storage`、`Markets`（场所会话为借用）、`Scheduler`/`SchedulerBorrowed`、`Catalog`、`SourcePlanOptions`、`StorageNamespace`、`DataDir`、`StrategyDir`、`FencedExecution`、`SharedExecution`、`SharedMarketData`、`SharedSymbols`/`KeepSymbols`、`SharedOrderBridge`（仅 `Mode=backtest`，即混合回放：`TSOrderMgr` 经进程内 `ReplayHub` 运行，同步 committer）、`HubOrderBridge`（实盘/dry_run 的时序订单桥，含混合账户）、`AccountOwnerKey`。
 - **外部包**：`banta`（`ta.BarEnv`、`ta.Series`）、`banexg`（交易所接口与 `OdSide*`）、`orm`（`Catalog`、`Instrument`、`DataSeries`、`Subscription`、`SIDAllocator`、`SymbolSIDRegistry`）、`biz`（订单管理、Trader、`RuntimeDeps`）、`data`（`LiveProvider`、`DataSourceCatalog`、`SubscriptionPlan`）、`com`（`Scheduler`、`PriceState`、`MarketState`）、`btime`、`factor/runner`（FactorState）、`execution`（账户 owner、共享账户）。
 
 ## 与其他模块的交互边界
@@ -305,7 +306,7 @@ K 线只存原始价。有因子线（`orm.FactorLine`，`Queries.GetFactorLine(
 ## 扩展与修改指南
 
 - **新增 `TradeStrat` 字段或回调**：改 `strat/types.go`；若回调参与启动/订阅阶段，还需在 `runtimeplan/inspect.go` 的 `collectJob`/`call*` 中加入调用（否则 Inspect 不会覆盖，计划可能漏订阅）。同时更新 `kb/kb_ts_cn.md` 与 `kb/kb_ts_en.md` §3.1。
-- **新增 `EnterReq`/`ExitReq` 字段**：改结构体 → 增加对应 `Opt` 构造函数与 `optInfoTable` 项 → `openOrder`/`closeOrders` 校验与使用 → `Clone()` 与 `GetZapFields()`（`common.go:189,227,288,307`）。漏掉 `Clone` 会导致异步日志与 `CommandID` 丢失。
+- **新增 `EnterReq`/`ExitReq` 字段**：改结构体 → 增加对应 `Opt` 构造函数与 `optInfoTable` 项 → `openOrder`/`closeOrders` 校验与使用 → `Clone()` 与 `GetZapFields()`（`common.go`）。漏掉 `Clone` 会导致异步日志与 `CommandID` 丢失。
 - **新增订单事件类型**：`types.go` 增加 `OdChg*` → `common.go:FireOdChange`、`OrderEventTime` → 各调用方（`biz`）。
 - **修改 Job 生命周期**：三段逻辑在 `main.go`（创建 → 轮换清理 → info 注册），与 `pair_update.go`、`FinalizePairRotation` 协同。`PairRemovalPending` 与 `jobHasOutstandingOrders` 的语义必须保持一致，否则会出现“已删 Job 仍接收终态事件”或“空 Job 永久残留”。
 - **修改注册表**：所有 `accJobs/accInfoJobs/wsSubJobs` 写入必须在 `lockJobsWriteForState`/`lockInfoJobsWrite` 内完成，并设置对应 snapshot dirty bit；读取优先用 `*View`/`Snapshot` 方法。

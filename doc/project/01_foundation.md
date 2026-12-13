@@ -9,7 +9,7 @@
 基础层是所有业务包的地基，包括：
 
 - **core**：常量、错误码、进程级版本号、`core.State`（单个 Runtime 的可变运行状态）、`Mode`/`EnvKind` 枚举。运行模式与环境只存在于 `core.State`，没有进程级标志；市场身份（`State.Markets()`）、品种、周期、ban/no_enter、绩效与订单簿状态也只存在于 `core.State`。
-- **rtenv**（`rtenv/env.go`，位于 orm 同层）：`Env` 是一个 Runtime 构造一次、之后只读的共享句柄集合（`Core`、`Clock`、`Config *config.Spec`、`Symbols *catalog.Catalog`、`Storage`、`Markets`），加 `ConfigView()`、`DataDir()`、`MarketOf(ins)`/`MarketOfSymbol`（品种所在市场，单市场回退，多市场且未命中返回 nil）和派生新 Env 的 `With(fn)`。`biz`、`data`、`goods`、`engine.State` 的依赖结构都内嵌同一个 `*Env`，只再加本包独有的句柄；`Env` 永不为 nil（空 Env 即“无依赖”）。
+- **rtenv**（`rtenv/env.go`，位于 orm 同层）：`Env` 是一个 Runtime 构造一次、之后只读的共享句柄集合（`Core`、`Clock`、`Config *config.Spec`、`Symbols *catalog.Catalog`、`Storage`、`Markets`，另有进程所有者共享的熔断开关 `Kill`），加 `Context()`（运行时 ctx；未绑定运行时状态的 Env 无生命周期，返回 `context.Background()`，这是唯一的兜底）、`ConfigView()`、`DataDir()`、`MarketOf(ins)`/`MarketOfSymbol`（品种所在市场，单市场回退，多市场且未命中返回 nil）和派生新 Env 的 `With(fn)`。`biz`、`data`、`goods`、`engine.State` 的依赖结构都内嵌同一个 `*Env`，只再加本包独有的句柄；`Env` 永不为 nil（空 Env 即“无依赖”）。
 - **config**：配置体系，由两层构成：`Raw`（分层 YAML 合并出的一棵树，保留每个键的来源：文件/内联/CLI/环境变量/默认值）经校验冻结为 `Spec`（类型化的 `Config` 主体 + 来源 + 内容哈希 + 目录与展示时区）。所有引擎、Runtime 与工具都只持有 `*Spec`；引擎差异由 `Spec.View().Policies[i].Engine` 表达，没有独立的 TS 投影。键、枚举、范围、必填、默认值与文档全部由结构体 tag（`yaml` + `schema` + `doc`）声明，已知键校验、JSON Schema（`config.JSONSchema()` / `doc/config.schema.json`）与 bandoc 键参考表都由同一份 tag 生成。也负责 `markets`/`venues`/`base_currency` 与账户场所绑定的校验和默认值、run_policy 解析、账户/密钥、数据目录解析、原子写回。配置只存在于 `Config`/`Spec` 值中，包内没有保存配置的包级变量。
 - **btime**：时钟与时间解析。`ClockState` 是每个 Runtime 独立的回测/实盘时钟；没有包级模拟时钟：包级只有读真实时间的 `UTCStamp/UTCTime`，回测时间只存在于各 Runtime 自己的 `ClockState`。会话/UTC 日历原语在 `calendar`，不在 `btime`。
 - **marketstate**（L2，依赖 `orm`）：实时价格缓存（`PriceState`）、爬虫进度（`PairCopiedState`）、Runtime 的 `MarketState`。价格与进度只有 `*PriceState` / `*PairCopiedState` / `*MarketState` 方法，没有包级读写函数。
@@ -29,12 +29,11 @@
 | 路径 | 作用 |
 | --- | --- |
 | `main.go` | 进程入口，调用 `cli.RunCmd()` |
-| `core/core.go` | `Sleep`（基于进程级 `Ctx`） |
 | `core/mode.go` | `Mode`（`ModeOther/Live/Backtest/Data`）、`EnvKind`（`EnvDryRun/Test/Prod`）与 `ParseMode/ParseEnv`、`String()`（线协议名仍是 `RunMode*`/`RunEnv*` 常量）、`ModeBy(backtest, live)` |
 | `core/bt_features.go` | `BtFeatureLevel`（当前 18）：本构建的回测能力级别，必须单行 `const BtFeatureLevel = N`；bansite 编译前从源码解析它。各级含义见下文「回测能力级别」 |
 | `core/killswitch.go` | 熔断开关实例 `KillSwitch`（`NewKillSwitch`、`Tripped`、`State`、`Trip`、`Reset`、`Subscribe`；nil 开关永不触发）：由进程根 `entry.Root` 创建，经 `rtenv.Env.Kill` 交给其名下的全部 Runtime；只阻止新的代理式真实账户写入，不平仓 |
-| `core/data.go` | 进程级变量与常量：`Version`、`UIVersion`、标签常量（EnterTag/ExitTag）、订单类型、`Ctx`、`SysLang`；不含交易所、市场、品种或策略状态 |
-| `core/runtime_state.go` | `State` 及其类型安全访问器（pairs 准入快照、ban、no_enter、timeframe、JobPerf/PerfSta、OdBook、订单撮合开关、tf hits、exit 回调、Stop/Close）；这些状态只能经 `*State` 方法访问 |
+| `core/data.go` | 进程级变量与常量：`Version`、`UIVersion`、`SysLang`、标签常量（EnterTag/ExitTag）、订单类型；不含交易所、市场、品种或策略状态 |
+| `core/runtime_state.go` | `State` 及其类型安全访问器（pairs 准入快照、ban、no_enter、timeframe、JobPerf/PerfSta、OdBook、订单撮合开关、tf hits、退出钩子栈 `shutdown.Stack`、`Fail/Fault`、`Sleep`、Stop/Close）；这些状态只能经 `*State` 方法访问 |
 | `core/market.go` | `MarketRef`（一个已配置市场的纯数据身份：`Label`、`Profile`、`DataVenue`、`TradeVenue`、`Type`）与 `(*State).MarketRefs/MarketRef/MarketLabels` |
 | `core/runtime_logger.go` | `(*State).Log()`：绑定的 logger，零值 State 返回 nop logger |
 | `core/currency.go` | `IsFiat`：ISO 4217 代码精确匹配（大小写不敏感），稳定币/代币不是法币 |
@@ -104,13 +103,13 @@
 | `internal/archtest/` | `layers_test.go`（包分层规则与违规登记）、`globals_test.go` + `globals_allowlist.txt`（包级可变状态白名单）、`complexity_test.go` + `complexity_allowlist.txt`（函数圈复杂度上限 40 与存量清单）、`env_copy_test.go`（禁止经值拷贝改写共享 Env）、`spec_readonly_test.go`（`Spec.View()` 只读）、`xc7_test.go` + `xc7_*_allowlist.txt`（横切约定）、`clone_test.go` + `clone_allowlist.txt`（克隆族指纹与存量清单）、`orm_pkgs_test.go`（orm 子包方向）、`web_size_test.go`（web 子包规模） |
 | `internal/registry/registry.go` | 泛型注册表 `Registry[K,V]` |
 | `internal/lock/lock.go`、`lock_deadlock.go` | `Mutex/RWMutex`，`deadlock` 构建标签切换为 go-deadlock |
-| `scripts/` | `accept_backtest_baseline.sh`、`normalize_backtest_orders.py`、`architecture_performance.py`（及其测试与 .md）、`run_architecture_race.ps1`、`check_documentation_links.py`、`module_isolation_test.go`（build tag）、`typednil_test.go`（typed-nil 门禁，见「常见易踩坑」）、`china.py`（tushare 数据下载脚本）、`test_*.py`（脚本自测） |
+| `scripts/` | `accept_backtest_baseline.sh`、`db_rollback_0_4.sh`、`normalize_backtest_orders.py`、`architecture_performance.py`（及其测试与 .md）、`run_architecture_race.ps1`、`check_documentation_links.py`、`module_isolation_test.go`（build tag）、`typednil_test.go`（typed-nil 门禁，见「常见易踩坑」）、`china.py`（tushare 数据下载脚本）、`test_*.py`（脚本自测） |
 | `scripts/perf/` `scripts/mcp-smoke/` `scripts/install/` | 离线性能门禁（`compare.py` 与 `probes`）、MCP 冒烟测试程序（`main.go`、`clients.go`）、安装脚本（`install.sh`/`install.ps1`） |
 | `docker/Dockerfile` | 应用镜像：基于 golang:1.26.8，克隆 banstrats，内置 QuestDB 9.3.2，`bot init` |
 | `docker/base/base.Dockerfile` `docker/base/Dockerfile` | 分阶段构建：基础镜像（预下载依赖）与增量镜像（`FROM banbot/banbase`） |
 | `docker/gateway.Dockerfile` `docker/gateway.compose.yml` `docker/gateway.example.json` `docker/gateway.md` | 独立只读 MCP 网关的镜像、compose 与配置样例（见 [08](08_entry_opt_web_rpc.md)「独立只读 MCP 网关」） |
 | `docker/bot.yml` `docker/db.yml` | compose 样例：应用容器（8000/8001）与 QuestDB 容器（9000/8812/9009） |
-| `docker/READMD.md` `docker/base/README.md` | 镜像构建说明（文件名拼写 `READMD` 为原样） |
+| `docker/README.md` `docker/base/README.md` | 镜像构建说明 |
 
 ## 核心类型与接口
 
@@ -118,12 +117,12 @@
 
 - **`core.State`**（`core/runtime_state.go`）：一个 Runtime 的可变状态。
   - 构造期固定的字段全部私有，经 `core.NewState(parent, opts...)` 的 Option 写入（`WithMode/WithEnv/WithStartAt/WithMarkets/WithLogger/WithNetDisable/WithParallelOnBar/WithNumTaCache/WithConcurNum`），读取不加锁：`Mode()`、`EnvKind()`、`IsLive()`、`IsBacktest()`、`IsReal()`（live 且环境不是 dry_run）、`StartAt()`、`Markets()`、`NetDisabled()`、`ParallelOnBar()`、`NumTaCache()`、`ConcurNum()`、`Log()`。`NewStateWith(opts...)` 用后台 ctx 建派生/测试状态。`SetMode/SetEnv/SetNetDisable/SetMarkets/SetLogger/SetLogFile/SetStopAll` 只用于装配期和测试，不得与运行中的读取并发。
-  - 其余私有字段必须走访问器，锁分别为 `flagsMu`、`admissionMu`(atomic 快照)、`lockOdMatch`、`tfPairHitsLock`：`tFSecs`、`stgPairTfs`、`banPairsUntil`、`noEnterUntil`、`jobPerfs`、`stratPerfSta`、`odBooks`、`orderMatchTfs`、`ctx/cancel`、`exitCalls`、`pairs`、`botRunning`、`checkWallets`。
-  - 访问器族：`PairEnabled/SetPairs/SetAdmissionPair/SetAdmissionSnapshot/AdmissionPairs`（准入快照）、`IsPairBanned/SetPairBanUntil`、`NoEnterUntilFor/SetNoEnterUntil`、`StrategyTimeFrame/SetStrategyTimeFrame/ReplaceTimeFrameState`、`JobPerf/JobPerfValue/SetJobPerf/PerfSta/SetPerfSta/PerformanceSnapshot/WithPerformance`、`GetOdBook/SetOdBook`、`OrderMatchEnabled/SetOrderMatchEnabled/ReplaceOrderMatchTfs`、`AddTfPairHits/DrainTfPairHits`、`IsBotRunning/SetBotRunning`、`ShouldCheckWallets/SetCheckWallets`、`OnExit`、`Stop`（幂等，取消 ctx、置 botRunning=false、调用 `SetStopAll` 注册的回调与 exitCalls）、`Close`（等价于 Stop）、`Context/Done/Sleep`、`BeginSimOrderMatch/EndSimOrderMatch`（回测撮合计数）。
+  - 其余私有字段必须走访问器，锁分别为 `flagsMu`、`admissionMu`(atomic 快照)、`lockOdMatch`、`tfPairHitsLock`：`tFSecs`、`stgPairTfs`、`banPairsUntil`、`noEnterUntil`、`jobPerfs`、`stratPerfSta`、`odBooks`、`orderMatchTfs`、`ctx/cancel`、`fault`、`exit`、`pairs`、`botRunning`、`checkWallets`。
+  - 访问器族：`PairEnabled/SetPairs/SetAdmissionPair/SetAdmissionSnapshot/AdmissionPairs`（准入快照）、`IsPairBanned/SetPairBanUntil`、`NoEnterUntilFor/SetNoEnterUntil`、`StrategyTimeFrame/SetStrategyTimeFrame/ReplaceTimeFrameState`、`JobPerf/JobPerfValue/SetJobPerf/PerfSta/SetPerfSta/PerformanceSnapshot/WithPerformance`、`GetOdBook/SetOdBook`、`OrderMatchEnabled/SetOrderMatchEnabled/ReplaceOrderMatchTfs`、`AddTfPairHits/DrainTfPairHits`、`IsBotRunning/SetBotRunning`、`ShouldCheckWallets/SetCheckWallets`、`OnExit/OnExitCtx/TryOnExitWait/JoinExit/ExitContext`、`Fail/Fault`（后台 goroutine panic 的汇报点，见「进程与运行时」）、`Stop`（幂等，取消 ctx、置 botRunning=false、调用 `SetStopAll` 注册的回调，再按逆序执行退出钩子）、`Close`（等价于 Stop）、`Context/Done/Sleep`、`BeginSimOrderMatch/EndSimOrderMatch`（回测撮合计数）。
   - 零值 State 需 `EnsureRuntimeMaps()`；profiling 开关与 UI 语言不在 `State` 中（来自命令行参数与 `sysx.GetSystemLanguage()`）。
 - **准入快照**：`admission atomic.Pointer[admissionSnapshot]`，写入时整体替换 map，热路径只做一次 atomic load。
 - **品种键**：运行期所有按品种登记的状态（价格、job/env、订单、ban、绩效、订阅、订单簿、成交）都以品种 sid（`orm.Instrument.ID`，int32）为键，同一代码可以同时出现在多个市场（各自是独立品种）。字符串只出现在配置与线协议边界：`Catalog.Lookup(symbol, market...)` 把名字解析为品种，同一代码在多个市场时返回 `symbol X is ambiguous: markets a, b; pass the market label`，写成 `label@symbol` 即指定市场；之后代码一直携带 `*Instrument`。
-- **进程级变量**（`core/data.go`）：只有 `SysLang`、`Ctx`、`Version`、`UIVersion`（运行模式/环境、`netDisable`、`concurNum`、`numTaCache`、`startAt` 等只存在于 `core.State`）。`core` 不持有缓存。市场身份、品种列表、周期、ban/no_enter、tf hits、Job 绩效、订单簿和撮合周期没有包级变量或包级函数，只有 `*State` 字段与方法。
+- **进程级变量**（`core/data.go`）：只有 `SysLang`、`Version`、`UIVersion`（运行模式/环境、`netDisable`、`concurNum`、`numTaCache`、`startAt` 等只存在于 `core.State`）。`core` 不持有缓存。市场身份、品种列表、周期、ban/no_enter、tf hits、Job 绩效、订单簿和撮合周期没有包级变量或包级函数，只有 `*State` 字段与方法。
 - **`core.MarketRef`**（`core/market.go`）：一个已配置市场的纯数据身份，用于日志、报告与 Web 载荷；带场所会话与账户的市场上下文是 `market.MarketCtx`，由品种经 `catalog.Catalog.MarketOf` 取得（见 [03](03_exchange_goods.md)）。
 - **常量**：`RunModeLive/BackTest/Data/Other`、`RunEnvProd/Test/DryRun`（线协议与配置里的名字，对应 `Mode`/`EnvKind`）；`EnterTag*`、`ExitTag*`；`OrderType*`；`DelayBatchMS=3000`；`PrefMinRate=0.001`；`AmtDust=1e-8`。
 - **错误码**（`core/errors.go`）：ErrRunTime(-100)、ErrBadConfig(-110)、ErrDb*(-120..-123)、ErrLiquidation/ErrLowFunds 等交易类(-130..)、ErrNet*(-140..)、ErrIO*(-150..)、ErrAuthFail(-200)、ErrRemoteError(-201)、ErrOutOfResource(-202)。
@@ -140,7 +139,7 @@
 - **`RunPolicyConfig`**（`config/types.go`）：`Name`、`Markets`（运行的市场标签，空 = 全部）、`Filters`、`Universe`、`Roll`（`auto`/`manual`/`close_only`，默认 auto）、`MinTfScore`、`TimeFrames/RunTimeframes`、`Pairs`、`Params`、`PairParams`、`StakeRate`、`MaxPair/MaxOpen/MaxSimulOpen/OrderBarMax`、`Dirt`（long/short/any）、`RefineTF`、`StopLoss`、`More`（`,remain` 收集未知键）、`defs`（超参定义缓存）。方法：`ID()`、`Key()`、`Param/Def/DefInt`（超参取值与定义）、`Require/Requiref`（策略构造期参数约束断言）、`PairDup`、`Clone()`、`ToYaml()`、`HyperParams()`。；引擎字段：`Engine`（`time_series` 默认 / `factor`；`EngineKind()`、`IsEngine()`）、`StrategyID`（YAML `id`）、`Account`、`CapitalWeight`、`ExplicitEngine`、`Factor`（因子引擎键，YAML 中直接写在策略下）。只有显式 `engine` 才启用身份/预算语义，无 `engine` 的策略保持开放的 `More`。`Config.TimeSeriesPolicies()`/`PoliciesOf(engine)` 按引擎过滤，没有独立的 TS 投影
   - `config/policy_params.go:RunPolicyConfig.Def/DefInt` 的参数定义为 nil 时只取 `Params` 中的配置值或默认值，不登记或修改 `defs`；`DefInt` 使用 `math.Round` 取整（半整数远离零）。非 nil 时登记超参定义，`DefInt` 标记整数并将舍入后的搜索边界分别扩展 `-0.49/+0.49`。
   - `config/policy_params.go:RunPolicyConfig.Require/Requiref` 与 `BadParamError`（`config/types.go`）：当断言条件为假时抛出携带 `core.ErrBadConfig`（`[BadConfig]`）的 `*BadParamError`（实现 `Error()`/`Unwrap()`/`BanError()`），供策略工厂声明跨参数合法性约束并由上层转换为标准 `Error: [BadConfig] <msg>` 退出。
-- **`LoadOptions`**（`config/load_options.go`）：命令行对配置的覆盖项。关键：`ExplicitFlags`（只有显式指定的 flag 才覆盖 YAML 中的零值）、`Configs`、`ConfigData`、`DataDir`、`NoDefault`、`TimeRange/TimeStart/TimeEnd`、`Pairs/TimeFrames`、`StakeAmount/StakePct`、`TimeZone`、`Inited`；日志参数在独立的 `LogOptions`。
+- **`LoadOptions`**（`config/load_options.go`）：命令行对配置的覆盖项。关键：`ExplicitFlags`（只有显式指定的 flag 才覆盖 YAML 中的零值）、`Configs`、`ConfigData`、`DataDir`、`NoDefault`、`TimeRange/TimeStart/TimeEnd`、`Pairs/TimeFrames`、`StakeAmount/StakePct`、`TimeZone`；日志参数在独立的 `LogOptions`。
 - **`AccountConfig`**：`Venue`（下单场所）、`Prod`/`Test *ApiSecretConfig`（`api_key`/`api_secret`/`password`/`uid`/`token`/`extra`；`extra` 是场所专有的账户选项；`Empty()` 判空，`Options()` 生成 banexg 账户选项：`ApiKey`/`ApiSecret`/`Password` 总是输出，`UID`/`Token` 非空时输出，`extra` 的键经 `textx.SnakeToCamel` 后原样输出且不能覆盖凭据字段；`SecretValues()` 列出除 `uid` 外的全部密钥字符串，供日志/报错清洗）、`NoTrade`、`StakeRate`、`MaxStakeAmt`、`Leverage`、`MaxPair`、`MaxOpenOrders`、`RPCChannels`、`APIServer *AccPwdRole`。`Secret(venue, env)` 按环境取凭据（账户绑定到其他场所时返回空凭据，永不为 nil）；`TradesOn(venue)` 在账户绑定该场所或未绑定（纸面账户）时为真；`HasCredentials()`。
 - **`DatabaseConfig`**：`Url`、`AutoCreate`、`DbType`（questdb/timescale，空则自动探测）、`SIDRegistryURL`、`MaxPoolSize`、`QdbMemPct`、`QdbMaxMemMB`、`Retention`。
 - **类型链**：`Raw`（原样合并 + 来源）→ `Spec`（校验、冻结、含来源与哈希）。没有第二份视图或第二次手写深拷贝；`AccountConfig` 是不可变的，按百分比开单的实时金额 `StakePctAmt` 属于 `rtenv.AccountBook`（`StakePctAmt/SetStakePctAmt/UpdateStakePctAmt`，book 自带锁）。
@@ -266,7 +265,7 @@ run_policy:
 由 `internal/archtest/xc7_test.go`（AST 扫描非测试 Go 文件）守卫；存量违规登记在 `internal/archtest/xc7_<规则>_allowlist.txt`（`文件 次数  # 理由`），次数只能下降，清理后用 `UPDATE_XC7_ALLOWLIST=1 go test ./internal/archtest/ -run TestXC7` 重新生成。
 
 - **错误**：`fmt.Errorf` 带 error 操作数时必须用 `%w`（规则 `errorf`），保证 `errors.Is/As` 可用。包内函数返回 `error`，只在 API/协议边界转换为带码的 `*errs.Error`；`*errs.Error` 不得直接赋给 `error`（`./scripts` 的 typed-nil 守卫）。
-- **context**：`context.Background()/TODO()` 只允许出现在组合根（`main.go`、`entry/`、`cmd/`、`scripts/`、测试支撑包），下层接收并传递调用方 ctx（规则 `ctxbg`）。不再写 `if ctx == nil { ctx = context.Background() }`，nil ctx 是调用方错误。运行时内的代码取 `Env.Context()`（`rtenv`，未绑定运行时状态时的唯一兜底）；必须在取消后继续的收尾写入用 `context.WithoutCancel(ctx)`；自带生命周期的组件（连接、会话、服务器）在自己的构造/Start 处派生根 ctx 并在 allowlist 说明。
+- **context**：`context.Background()/TODO()` 只允许出现在组合根（`main.go`、`cli/`、`entry/`、`cmd/`、`scripts/`、测试支撑包），下层接收并传递调用方 ctx（规则 `ctxbg`）。不再写 `if ctx == nil { ctx = context.Background() }`，nil ctx 是调用方错误。运行时内的代码取 `Env.Context()`（`rtenv`，未绑定运行时状态时的唯一兜底）；必须在取消后继续的收尾写入用 `context.WithoutCancel(ctx)`；自带生命周期的组件（连接、会话、服务器）在自己的构造/Start 处派生根 ctx 并在 allowlist 说明。
 - **时间**：业务/策略时间只经 `btime.ClockState`（`deps.Clock`），数据源用 `envNowMS(runtime clock)`；`time.Now()` 仅用于墙钟场景（超时、截止、看门狗、审计与日志时间戳、限流、实盘账户 hub/venue），并在 `xc7_timenow_allowlist.txt` 逐文件写明理由（规则 `timenow`）。守卫结构化放行纯耗时/截止算术的读取（`time.Since`/`Sub`/`Before`/`After` 比较、`Set*Deadline`/`WithDeadline`/`WriteControl` 的截止参数，或仅被这些用途消费的局部变量），其余需登记；`context.WithoutCancel(parent)` 与 `Background/TODO` 同样登记（需要在父 ctx 取消后完成的有界收尾：关停、最终落库、回滚清理），每处写明为何必须脱离取消；无 ctx 的便捷包装一律删除，调用方传自己的 ctx（`notify.Send(ctx, …)`、`research.Run` 各方法、`BackTest.RunContext`、`PairPicker(ctx, r)`）。
 - **函数复杂度**：新增或改动的函数保持圈复杂度 ≤ 40（`complexity_test.go`）。超限函数按「校验 → 纯计划（返回值，可表驱动测试）→ 执行/提交」或具名阶段拆分，阶段之间用小结构体或返回值传递状态，而不是闭包共享可变变量；存量超限函数登记在 `complexity_allowlist.txt`，其中 `orm/ strat/ factor/ biz/ execution/account|store exg/` 属于正在重构的树，待其包拆分完成后再拆。
 - **日志**：唯一发射入口是 `github.com/banbox/banexg/log`（底层 zap）；`go.uber.org/zap` 只用于字段构造器与注入的 `*zap.Logger`，禁止 `zap.L()/zap.S()` 与标准库 `log`（规则 `logfacade`）。字段名统一：`error`（`zap.Error` 同键）、`account`、`strategy`、`symbol`、`sid`、`tf`、`pair`；不用 `err/acc/strat/sym/timeframe`。
@@ -280,7 +279,7 @@ run_policy:
 
 - `(*State).Stop()`：幂等。取消私有 ctx → 置 `botRunning=false` → 调用 `SetStopAll` 注册的回调 → `internal/shutdown.Stack.Run`：按注册**逆序**执行 `OnExit/OnExitCtx` 钩子，钩子 panic/报错被记录并合并为一个 error（记日志），不跳过后续钩子，只执行一次。`OnExit` 在 Stop 之后注册会立即执行。
 - `(*State).Close()`：等价于 `Stop()`，不清空 map。
-- 唯一的关停机制是 `internal/shutdown.Stack`（LIFO、带 ctx、错误合并、幂等、panic 隔离、Run 之后注册立即执行；第二阶段 join 钩子：`TryAddJoin/AddJoin` 注册、`Join(ctx, drained)` 在 `Run` 之后按 LIFO 执行等待 goroutine 的钩子，期间新注册的钩子并入同一轮排空，`drained`（调度器停止信号）关闭且队列为空才结束，ctx 到期则不再等待 `drained`，错误合并、只执行一次，结束后注册的钩子由调用方决定何时执行；`core.State.TryOnExitWait/JoinExit` 暴露该阶段），由 `core.State` 持有；`Runtime.OnClose`、各组件的停止钩子与进程退出共用它（进程退出走 `runtime.StopAndWaitProcesses` → `Runtime.Close`）。没有进程级的 `ExitCalls`/`StopAll` 全局；`internal/lifecycle` 只是进程转换日志（journal），不是钩子注册表。`sysx.StartCpuProfileScoped` 返回清理函数，由调用方注册到 `OnExit`。
+- 唯一的关停机制是 `internal/shutdown.Stack`（LIFO、带 ctx、错误合并、幂等、panic 隔离、Run 之后注册立即执行；第二阶段 join 钩子：`TryAddJoin/AddJoin` 注册、`Join(ctx, drained)` 在 `Run` 之后按 LIFO 执行等待 goroutine 的钩子，期间新注册的钩子并入同一轮排空，`drained`（调度器停止信号）关闭且队列为空才结束，ctx 到期则不再等待 `drained`，错误合并、只执行一次，结束后注册的钩子由调用方决定何时执行；`core.State.TryOnExitWait/JoinExit` 暴露该阶段），由 `core.State` 持有；`Runtime.OnClose`、各组件的停止钩子与进程退出共用它（进程退出走 `entry.Root.StopAndWaitProcesses` → `ProcessSet` → `Runtime.Close`）。没有进程级的退出回调/`StopAll` 全局；`internal/lifecycle` 只是进程转换日志（journal），不是钩子注册表。`sysx.StartCpuProfileScoped` 返回清理函数，由调用方注册到 `OnExit`。
 
 ### 7.1 后台 goroutine 启动策略（`internal/goroutine`）
 
@@ -297,6 +296,102 @@ run_policy:
 - `audit.StageRefresh(baseline, candidate)`：以 `fstore.VersionStore` 归档形式输出 staged 结果，只写候选记录，不删除基线独有行，不覆盖已存在的 stage 文件。
 - `audit.DetectFlatMarket(rows, policy)`：统计同一 `(source, timeframe, time)` 下 OHLC 全相同且成交量为 0 的标的比例。
 - `audit.AuditFunding(venue, ledger)`：比较交易所资金费与账本结算事件，输出差异报告。
+
+## 进程与运行时
+
+运行状态只有一条显式路径：组合根创建 `runtime.Process`，Process 创建 `runtime.Runtime`，Runtime 持有一个构造后只读的 `*rtenv.Env`，并直接构造各包的依赖（`BizDeps()` 给 `*biz.RuntimeDeps`，`DataDeps()` 给 `*data.RuntimeDeps`，品种筛选用 `goods.FilterContext`）。每个依赖结构内嵌同一个 `*Env` 并以指针传递，包与包之间没有 Deps 投影或值拷贝。不提供通用 typed Context key，也没有 goroutine-local 或全局“当前 Runtime”查找：`context.Context` 只传递取消、deadline 与 I/O 生命周期，回调需要的实例状态经构造参数、具体 receiver 或闭包绑定；Runtime 之间的隔离来自各自持有的 typed state，没有进程级 gate。
+
+### 所有权树
+
+```
+cli.App ── entry.Root ──┬─ core.KillSwitch          （经 Process 注入每个 Runtime 的 Env.Kill）
+                        ├─ script.SharedSet         （Root.Scripts()：同目录共享脚本宿主）
+                        └─ runtime.ProcessSet       （信号处理 Root.StopAndWaitProcesses 停止并汇合全部 Process）
+                              └─ runtime.Process ── runtime.Runtime（可多个）
+```
+
+- **`cli.App`**（`cli/`）拥有一个 `entry.Root` 与命令注册表；`ExecuteContext` 把 Root 放进 cobra 上下文（`entry.WithRoot/RootFrom`），命令经 `cmdkit` 取出。嵌入调用或测试没有 Root 时，entry 为该次运行自建私有 Root；多个 Root 互不影响。
+- **`entry.Root`**（`entry/root.go`）：`KillSwitch()`、`Scripts()`、`NewProcess()`（经 `WithKillSwitch/WithProcessSet` 把开关与进程登记交给 Process）、`StopProcesses/StopAndWaitProcesses()`、`OwnProcessDisplay()`。热路径（逐 bar/逐笔成交）不经过 Root。
+- **`runtime.Process`**（`runtime/runtime.go`）：Runtime ID 计数、脚本/过滤宿主接线、共享账户服务（账户 owner registry、`SharedAccount`、围栏发送者）、调度器占用登记（外部 scheduler 仅在所有绑定都声明 borrowed 时可共享）、按存储身份共享的 `*catalog.SIDAllocator` 与按 URL 复用的 `*catalog.SymbolSIDRegistry`。同一 Process 的 Runtime 共享 SIDAllocator，避免某个 `Catalog.Reset` 后复用已分配 SID；allocator 只保存最大 SID、逻辑 identity（`scope`+`symbol`）到 SID 的 reservation 与分配串行区，不持有品种元数据、订阅、数据库连接或配置。QuestDB 配置 `database.sid_registry_url` 时，独立 PostgreSQL registry（`instrument_sid_registry`，主键 `(scope, symbol)`）是跨进程权威；未配置时只保证同机 single-writer。Timescale 的 `instrument.sid` 取自 `instrument_sid_seq`。
+- **`runtime.Runtime`**：
+
+| 字段 | 职责 |
+| --- | --- |
+| `Env`（内嵌 `*rtenv.Env`） | `Core`（`core.State`）、`Clock`（`btime.ClockState`）、`Config`（`config.Spec`，Runtime 自有拷贝，只有 `SyncMarkets` 经 `Spec.Resolve` 就地安装解析后的品种名）、`Symbols`（`catalog.Catalog`）、`Storage`、`Markets`、`Kill` |
+| `Market` | `marketstate.MarketState` |
+| `Batch` / `Strategies` | `engine.BatchState` / `engine.State`（`strat/engine`） |
+| `Orders` / `Trading` | `ormo.OrderState` / `biz.TradingState` |
+| `Accounts` | `rtenv.AccountBook`：不可变账户配置 + 按百分比开单的实时金额（自带锁；Trader、钱包、策略共享同一个 book） |
+| `exec`（`Exec`） | 执行组合，构造后不变，三选一：`localExec`（本进程账本：回测、dry_run、围栏 SDK 本地账户）、`sharedExec`（借用 Process 拥有的 `SharedAccount`）、`hubExec`（经 Hub 端口下单）；`BizDeps()` 取其 `binding()`（`biz.ExecBinding`） |
+| `life` | 停止/关闭状态机：停止所有权、调度器停止记录、回调租约计数、join 相位 |
+| `Cron` / `Notifications` / `FactorState` | 实例 scheduler（`sched.Scheduler`）；`rpc.Session`（通知通道，biz 经 `notify.Notifier` 等窄接口使用，不导入 `rpc`）；可选因子组件 |
+
+领域类型由原包定义，`runtime` 负责构造、组合与关闭。`Storage` 与 `Markets`（及其共享的场所会话）是显式依赖，由创建它们的入口关闭；Runtime 关闭不会误关另一个 Runtime 共享的连接。relay/Fork 派生的 Runtime 经 `Env.With` 取得私有 Core、Clock、Config，借用父任务的目录、存储与市场。
+
+### 关闭顺序
+
+- `Runtime.Stop()`：非阻塞、可重入；依次 `exec.stop()`、停调度器、`Core.Stop()`（取消 ctx → `botRunning=false` → `SetStopAll` 回调 → 按注册逆序运行 `OnClose/OnExit` 钩子，见 §7）。
+- `Runtime.Close()`：首个调用者是关闭所有者，执行 `Stop`、等待 `OnCloseWait` 钩子（`Core.JoinExit(drained)`，`drained` 为调度器停止信号）、等待回调租约清零，再清空 `Market`、`Symbols`（共享目录除外）、`Batch`、`Strategies`、`Orders`、`Trading`，最后 `Core.Close()`；从回调内或 Stop 钩子里重入 `Close` 只记录请求并返回，由 `Join()`/`Shutdown()`（= Close + Join）等待。
+- `Process.Close()`：先 `Stop` 账户 owner，逐个 `Runtime.Close` 再逐个 `Join`，随后关闭共享账户与 SID registry，最后从 `ProcessSet` 注销；构造中的 `NewRuntime` 会先完成再被登记或关闭。`Process.Stop()` 只发布取消，不等待。
+- 实盘：`LiveShell` 经 `Runtime.OnClose/OnCloseWait` 注册停止钩子（先禁止新的延迟 batch 回调并关闭 `LiveProvider`，provider 先关 handler 接纳、再停 `banio` 的 socket、最后等待已接纳的 handler）；`t.Run()` 返回后才执行 deferred `rt.Close()`，正常路径因此先 join provider、socket 与 trader 回调再重置状态。`Runtime.Close` 本身不拥有所有 live goroutine，嵌入调用需自行保证等价顺序。
+
+### 后台 goroutine 与退出码
+
+启动器契约见 §7.1。要点：非测试代码一律 `goroutine.Go(ctx, name, fn)`（有属主）或 `goroutine.Detached(name, fn)`（无属主，只记日志）；汇合型 fork-join 工作者 `defer goroutine.Capture(name, &err)` 把 panic 变成汇合方的错误；裸 `go` 仅限 `xc7_goroutine_allowlist.txt`（`TestGoroutineLauncher`，只许减少，豁免 `internal/goroutine|testenv|testutil|archtest`）。panic 经 ctx 上的 `goroutine.Sink` 汇报：`core.NewState` 把 `State.Fail` 绑成 Sink（记 `Fault()`、取消运行时 ctx），`entry.bindRunFault` 在 run 级 ctx 上再绑一个以覆盖不属于任何 Runtime 的 goroutine。
+
+- **实盘/模拟盘**：机器人循环（`entry.hubRobotRuntimeError`）读到 `Fault()` 后走既有有序停止，错误并入结果，命令以非零退出码结束（`cli.App.RunCmd` 在返回错误时 `os.Exit(code)`，缺省 1），状态落盘后才退出。
+- **回测**：`BackTest.RunContext` 在循环后与收尾前检查 `Fault()`，以 `errs.New(core.ErrRunTime, fault)` 返回，不输出 panic 之后计算出的结果。
+- 命令层 panic（含 `config.BadParamError`）由 `RunCmd` 的 recover 转为退出码 1（`--error-format json` 或 `--progress-format json` 时写结构化致命行），退出前均 `StopAndWaitProcesses`。
+
+### 时钟与 ctx 规则
+
+- 每个 Runtime 一个 `btime.ClockState`（回测原子模拟时间，实盘 NTP 校正时间）；`btime.UTCStamp/UTCTime` 读真实时间，不依赖运行模式。业务/策略时间只经 `deps.Clock`（数据源用 runtime clock 的 `nowMS`）。
+- ctx 由所有者创建、向下传递：根 ctx 只在组合根（`main.go`、`cli/`、`entry/`、`cmd/`、`scripts/`、测试支撑包）创建；Runtime 内取 `Env.Context()`；自带生命周期的组件（连接、会话、服务器）在自己的构造/Start 处派生根并在 allowlist 说明原因；必须在取消后完成的收尾用 `context.WithoutCancel`（关停钩子的 ctx 即 `State.ExitContext()`，保留值、脱离取消）。
+- 机械守卫是 `internal/archtest/xc7_test.go` 的 `TestXC7`（规则 `errorf`、`ctxbg`、`timenow`、`logfacade`，allowlist 见 §「横切约定」），无 ctx 的便捷包装一律删除。
+
+### internal/archtest 守卫一览
+
+| 测试 | 守卫内容 |
+| --- | --- |
+| `TestLayerRules` 及 `TestDataSubpackageDependencies`/`TestLabIsolated`/`TestExecutionDoesNotDependOnORM`/`TestExecutionLayering`/`TestFactorLayering`/`TestExgLayering`/`TestPurePackagesImportStdlibOnly`/`TestBizDoesNotImportExecutionInternals`/`TestExecutionInternalsOnlyImportedByRootsAndDomain` | 包分层与方向（见上文 `internal/archtest` 条目与各模块的包边界） |
+| `TestOrmPackageDirection`、`TestTestSupportOnlyImportedByTests` | orm 子包方向；测试支撑包只被测试 import |
+| `TestGlobals`（`globals_allowlist.txt`） | 包级可变状态白名单，只许减少 |
+| `TestComplexity`、`TestCloneFamilies` | 函数圈复杂度上限 40；克隆族登记，只许减少 |
+| `TestXC7`（`xc7_{errorf,ctxbg,timenow,logfacade}_allowlist.txt`）、`TestGoroutineLauncher`（`xc7_goroutine_allowlist.txt`） | 错误包装、根 ctx、墙钟读取、日志入口、裸 `go` |
+| `TestNoEnvMutationThroughValueCopies`、`TestSpecViewIsReadOnly` | 共享 `Env` 不经值拷贝改写；`Spec.View()` 只读 |
+| `TestBanexgConcreteTypesAreNeverAsserted` | 不对 banexg 具体类型断言或经 `GetExg` 取基础结构 |
+| `TestStrategySDKHasOneWayPerThing`、`TestSDKImportSetSurface`（`testdata/sdk_import_set.txt`） | 策略 SDK 一事一法；策略作者导入面的导出名快照（有意变更用 `UPDATE_SDK_SURFACE=1` 重新生成，并同步 bandoc `strat_api_migration`） |
+| `TestWebAdapterPackagesStaySmall`、`TestGoFilesAreGofmtClean` | web 适配包规模上限；gofmt 干净 |
+
+### 市场、场所与账户模型
+
+- 配置的 `markets` 声明运行实例的市场，没有“当前交易所”或“主市场”（键与校验见 §2）。市场标签对应规则 profile（日历、手数、T+N、费用模板、默认复权、计价币）；行情场所与下单场所分离，同一品种的行情可来自数据商、订单发往券商，二者落在同一 sid。banbot 内不按交易所名或市场名写分支，市场差异来自 banexg 字段与随版本发布的 profile 数据表（见 [10](10_rule.md)）。
+- 查找链：`sid → Instrument → Calendar / RuleSet / MarketCtx`。`market.NewMarkets(cfg, MarketOptions)`（`exg/market`）为每个市场建立 `MarketCtx`（标签、profile、类型、品种过滤、行情场所 `Data`、下单场所 `Trade`、交易它的账户），同一（场所 id、参数、环境）只建一个会话并由用到它的市场共享。`DataExchange()` 取行情场所；`TradeExchange()` 取下单场所（无 broker 时返回 `errs.CodeNotSupport`）；`PaperExchange()` 取模拟成交规则场所（有 broker 用 broker，否则用行情场所）。
+- `Process.NewRuntime` 校验每个场所会话的适配器身份与场所 id 一致，把市场绑定到证券目录（`Symbols.BindMarkets`），并把 `Markets.Refs()` 写入 `Core.Markets()`。品种所在市场用 `Env.MarketOf(ins)`；不属于任何市场的品种（多市场下 `MarketOf` 为 nil）是参考数据：只作回测的 K 线参考，不交易、不计入回测账户。
+- `Runtime.SyncMarkets(ctx)` 在选品与任何消费者启动前执行一次：各市场从其行情场所同步证券主表（下单场所与行情场所不同时下单场所是规则权威；回测、数据与离线运行只新增主表未知的品种并补齐无事实的品种），再把配置中的品种名解析为规范代码写回该 Runtime 的配置快照，最后校验准入品种都属于某个市场。
+- 调用点规则：手头有品种时取该品种的市场；按市场执行的操作（选品、下载、订阅、同步）遍历 `Markets.List()` 或 `Select(pol.Markets...)`；只有针对某一场所的命令行维护工具、混合回放与未指定市场标签的 dev 接口用 `Markets.Sole(op)`（多市场时返回错误）；账户相关用 `AccountExchange/AccountMarkets/TradeMarkets`。
+- 账户：一个执行账户绑定一个 broker 会话（`accounts.<name>.venue`），其 Runtime 持有全部市场而只交易该 broker 的市场；订单经 `Catalog.MarketOf(品种)` → `MarketCtx.TradeExchange()` 路由，品种不属于账户交易的市场或市场没有 broker 时在下单时返回 `errs.CodeNotSupport`（见 [05](05_biz_orders_live.md)）。权益与风控在 `base_currency` 上汇总，金额类选项以账户基准币表示。
+
+### 进程级状态
+
+Runtime 路径不读取下列状态；它们服务于无 Runtime 的命令行维护工具、测试与少量基础设施代码。
+
+| 状态 | 位置 | 说明 |
+| --- | --- | --- |
+| 版本与语言 | `core/data.go`：`Version`、`UIVersion`、`SysLang` | `SysLang` 由 `sysx.Setup`（经 `entry.SetupProcess`）写入 |
+| 数据/策略目录 | `config/paths.go` | 无缓存：`ResolveDataDir(explicit)` 取 `--datadir`，缺省读 `BanDataDir`，结果随 `Spec.DataDir()`/`LoadOptions.DataDir`/`OpenStorage` 参数显式传递；`BanStratDir` 只读环境 |
+| 展示时区 | `btime/main.go` | 展示时区回退值与主机时区；没有包级模拟时钟 |
+| 启动设置 | `entry/process_setup.go`：`SetupProcess` | 各 main 与测试（`internal/testenv.Setup`）显式调用 `btime.Setup`（`time.Local=UTC`）、`ohlcv.RegisterTimeframes`、`sysx.Setup`；基础包没有 `init()` 副作用 |
+| 静态注册表 | 策略、数据源、品种挑选器（`RegisterPairPicker`）、banexg 场所注册表（`bex`） | 启动时注册的只读表 |
+| 其余包级可变状态 | `internal/archtest/globals_allowlist.txt` | 全部登记在案，只许减少：身份计数器（`execution/account.nextGeneration`、`factor/inputs.finStoreSeq`）与性能池/类型记忆（`factor/store`），均为必须进程唯一或无状态复用 |
+
+熔断开关、进程登记、脚本接线、BanIO 连接已不是包级状态：前三者由 `entry.Root` 持有，BanIO 连接由创建者持有（连接提示限流是各 `ClientIO` 自己的）。`orm` 没有进程级默认配置、运行模式或存储：连接池、表租约、写入锁、sranges 缓存、K 线插入锁表属于各自的 `storage.Storage`，SQLite 连接池属于 `sqlitex.Registry`。
+
+### 密钥处理（当前实现）
+
+- 凭据只存在于 `accounts.<name>.prod|test`（`ApiSecretConfig`）；`Config.Desensitize()`（用于结果落盘与展示的配置副本）丢弃账户的整个 `prod/test`、`venues`、市场 `options`、`database.url`、通知渠道的 secret/token、`signal_push.secret`、`api_server.jwt_secret_key`、`api_server.users[*].{pwd,pwd_hash}` 与 `llm_models.*.api_key` 等；`EffectiveYAML(true)` 经 `redactAccountCredentials` 遮蔽除 `uid` 外的凭据字段与 `extra` 的每个值。
+- 配置问题与日志经 `config.RedactText`（连接串）与 `Scrub(msg, Spec.SecretValues())` 清洗；Web 设置 YAML（`web/workspace/setup/yaml.go`）遮蔽敏感键名。
+- `scripts/china.py` 的 tushare token 来自环境变量 `TUSHARE_TOKEN`；密钥不得写入代码库。
 
 ## 配置项与外部依赖
 
@@ -336,7 +431,7 @@ run_policy:
 |---|---|
 | 1 | `bt_slippage_bps`、`bt_funding_apr`、`bt_gap_bars`/`bt_gap_min_hours`、回测结束时的退市退出 |
 | 2 | 退市/数据空洞按该品种最后有效 bar 成交（资金费、持仓跨度、保证金与席位释放随之）；回测内退市扫描；因子 PIT 宇宙（缺失品种按决策剔除）；未知 `bt_*` 键告警 |
-| 3 | 退出策略：`data_gap` 退出按最后收盘价与空洞后首个开盘价中较差者、在 min(最后 bar + 确认延迟, 恢复) 成交；退市退出支付 `bt_delist_penalty_bps`；`BTResult` 增加 `gapExitPnlShare`/`delistExitPnlShare`；因子/统计套利 PIT 退出遵循同一规则，统计套利按配对暂停并记录 `pausedPeriods` |
+| 3 | 退出策略：`data_gap` 退出按最后收盘价与空洞后首个开盘价中较差者、在 min(最后 bar + 确认延迟, 恢复) 成交；退市退出支付 `bt_delist_penalty_bps`；`BTResult` 增加 `gapExitPnlShare`/`delistExitPnlShare`；因子/统计套利 PIT 退出遵循同一规则，统计套利按配对暂停 |
 | 4 | 因子/统计套利 `manifest.costs.funding_apr`；生命周期策略下未上市品种从 PIT 宇宙剔除 |
 | 5 | 有序回测（issue 111）：所有影响成交的 map/集合遍历（同 bar 内按品种的 job 顺序、账户、未平订单、批次、轮换、钱包结算与视图）在每次回测中使用稳定键序，不再仅限 `bt_strict`；相同输入逐位可复现 |
 | 6 | 中性同 bar 优先级（issue 112）：同一 bar 时间到期的品种按 hash(bar 时间, 品种, `bt_bar_order_seed`) 排序，而非品种升序；bansite 要求 >= 6 |
@@ -437,7 +532,7 @@ run_policy:
 5. 默认值用 `schema:"default=…"`；需要把 nil 子结构分配出来的用 `init`。接受拼写变体的枚举（如 `markets.<label>.type`）加 `hint`，只作文档与 Schema，由各自的 normalizer 强制。市场、场所、账户绑定相关的跨字段校验写在 `NormalizeMarkets`。
 6. 若是高级覆盖（data/execution/accounts/factor），在 `config/advanced.go` 的 `advancedSections`（允许键）与 `advancedRules`（值规则）中登记，并在 `accountExecutionKeys` / `factorPolicyKeys` 中保持一致。
 7. 改完运行 `UPDATE_CONFIG_DOCS=1 go test ./config -run TestGeneratedConfig` 重新生成 `doc/config.schema.json` 与 bandoc 配置指南的键参考表（过期测试会在漏掉时失败），并检查 `DumpYaml` / `HashCode` / `EffectiveYAML` 的输出是否仍可回读（`config/shallow_test.go` 有往返测试）。
-8. 删除或改名的键：在 `shallow.go` 的 `removedRootKeys` 写明替代写法，未知键错误会给出最接近的键，另在 `bandoc/zh-CN/guide/upgrade_0_4.md` 的键对照表记录。
+8. 删除或改名的键：在 `shallow.go` 的 `removedRootKeys` 写明替代写法，未知键错误会给出最接近的键，用户可见的变化记入 bandoc 升级指南（`bandoc/zh-CN/guide/upgrade_0_4.md`）。
 
 ### 新增 CLI 参数
 
@@ -481,7 +576,7 @@ run_policy:
 ### 常见易踩坑
 
 - 配置只经 `deps.Config` 快照读取；`config` 包没有保存配置的包级变量，不要新增。
-- 没有无参 `GetDataDir`：数据目录由 `ResolveDataDir(--datadir)`（显式值优先于环境变量 `BanDataDir`）解析一次，经 `Spec.DataDir()`/`OpenStorage` 参数传递；`config_flag_datadir` 回归测试（`config/flag_datadir_test.go`、`orm/storage/flag_datadir_test.go`）固定仅 `--datadir`、`BanDataDir` 为空时各路径使用该目录。
+- 没有无参 `GetDataDir`：数据目录由 `ResolveDataDir(--datadir)`（显式值优先于环境变量 `BanDataDir`）解析一次，经 `Spec.DataDir()`/`OpenStorage` 参数传递；回归测试 `config/flag_datadir_test.go`、`orm/storage/flag_datadir_test.go` 固定仅 `--datadir`、`BanDataDir` 为空时各路径使用该目录。
 - `colls.ParallelRun` 出错后不再启动新任务，但已启动的任务仍会执行完。
 - `GetPriceSafeExpAt` 的过期时间由调用方传入：`marketstate.PriceExpireMS`（60 秒）或 `marketstate.PriceStrictExpireMS`（10 秒），请按调用场景选择。
 - 币种价格 1 只属于 `PriceState` 的平价币种（`base_currency` 与 `pegged_currencies`）；`base_currency: CNY` 的账户里 USD 不是 1，`base_currency: USDT` 的账户里 USDC 需要写入 `pegged_currencies` 才按 1 计。`core.IsFiat` 仅用于判定币种代码是不是 ISO 4217 法币，不再产生价格。
@@ -490,7 +585,7 @@ run_policy:
 ## 已知限制与设计取舍
 
 - 配置中的 `os.ExpandEnv` 作用于整段原文（含注释与密码里的字面量 `$`）；改为值级展开会让未加引号的 `port: ${PORT}` 变成字符串，因此保持整段展开。`llm_models` 段由 `extractLLMSection` 另行做值级展开。
-- 进程级状态清单见 [runtime_context.md](../runtime_context.md)「进程级状态」：`core.Ctx`、语言消息表等；熔断开关、进程登记、脚本接线、BanIO 连接、数据/策略目录已不是包级状态（熔断开关与进程登记、脚本接线由 `entry.Root` 持有，BanIO 连接由创建者持有，目录只读环境变量）；`orm` 没有进程级默认配置与默认存储。
+- 进程级状态清单见「进程与运行时」：`core.SysLang`、版本常量、语言消息表等；熔断开关、进程登记、脚本接线、BanIO 连接、数据/策略目录已不是包级状态（熔断开关与进程登记、脚本接线由 `entry.Root` 持有，BanIO 连接由创建者持有，目录只读环境变量）；`orm` 没有进程级默认配置与默认存储。
 - `State.Mode()/IsLive()/IsBacktest()/IsReal()` 与 `ParallelOnBar()/ConcurNum()/NumTaCache()` 是供热路径直接读取的私有字段，读取不加锁，只在构造期（Option）或装配期 setter 写入。
 - `scripts/china.py` 的 tushare token 从环境变量 `TUSHARE_TOKEN` 读取，端点可用 `TUSHARE_HTTP_URL` 覆盖，密钥不得写入代码库。
 - `cmd/orderinspect` 为一次性排查工具，不属于正式功能。

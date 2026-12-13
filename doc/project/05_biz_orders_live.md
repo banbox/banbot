@@ -2,7 +2,7 @@
 
 > 描述当前源码的实现，行号仅作定位参考。
 > 规约参考：`AGENTS.md`（banexg 统一交易所差异；`DataSeries.Values` 不得收窄；QuestDB WAL 写后读需等待可见性）。
-> 架构背景见 `doc/multi_market_arch.md`，运行时见 `doc/runtime_context.md`。
+> 多市场与账户路由见本章 §5a；运行时所有权（`Process -> Runtime`）见 [04](04_strategy_runtime.md) 与 [01](01_foundation.md)；执行侧账本、owner 与 Hub 见 [06](06_execution.md)。
 
 ## 定位与职责
 
@@ -17,7 +17,7 @@
   - 离线工具与 gRPC 服务已移出运行时包：`tools/dataio`（K 线导入导出、清理、聚合、相关性、历史回放、交易所订单缓存）、`data/feaserver`（gRPC 特征服务，监听地址与消息上限可配置）、`entry/datadir`（数据目录初始化与嵌入的默认配置/文案）、`preflight`（实盘启动前账户体检）。
 - **biz**（上述包合称）：交易执行核心。包括 `Trader`、订单管理器（`odmgr` 系列：本地回测 `SimBroker`、实盘/dry_run/混合因子+时序回放的 `TSOrderMgr`（内嵌或 Hub 远端；混合回放经进程内 `ReplayHub` + 同步 committer）；实盘与 dry_run 一律经 execution 模块）、模拟账户账本 `AccountLedger`（每账户一个 `ledger.Book`，回测记账的唯一入口，见「9. 账本与钱包视图」）与只读钱包视图 `VenueBalances`、共享账户检查点/接管/迁移、连续合约移仓与到期保护（`biz/rolls`、`biz/orders/roll_close.go`）、远程命令（web/telegram/cli/mcp/script 平仓、入场、任务控制与交易开关）、审计、时序命令桥与投影、回测确定性辅助。
 - **runtime 中的 live 部分**（包 `live` 已并入 `runtime`）：execution 机器人借用的外壳 `LiveShell`（仪表盘 API、scheduler、关停相位，`runtime/live_shell.go`）、运行时定时任务与 execution 机器人任务注册表（`runtime/live_crons.go`）、脚本信号接入（`runtime/script_signal*.go`；内核在 `script/signal/`）。启动前账户体检在 `preflight`，平仓工具在 `control`。不再有行情循环、订单管理器注册与账户同步。
-- 边界原则：biz 只有一条显式路径，状态经 `biz.RuntimeDeps`（`Core`、`Clock`、`Market`、`Strategies`、`Orders`、`Trading`、`Config`、`Symbols`、`Exchange`、`Notifications` 等）传入；没有包级订单管理器、钱包或任务注册表，缺依赖时返回错误或中性值。运行时服务（Hub 读取器、结算管理器、仪表盘流、脚本控制器、审计写入器、脚本预授权守卫）挂在 `TradingState` 上随运行时释放：由拥有该服务的包经 `biz.SlotOf[T](trading)` 取槽（`orders` 的 Hub 账户读取器与结算管理器、`control` 的脚本控制器/审计写入器/预授权守卫），`TradingState` 本身不引用上层类型，`Reset` 清空全部槽；每 bar 账户快照由 `trader` 经 `TradingState.Snapshot/SetSnapshot` 缓存。通知经 `RuntimeDeps.Notifications`（`notify.Notifier` 端口，biz 不导入 `rpc`）注入；脚本预授权守卫经 `control.ScriptPreAuthOf(trading)` / `control.BindScriptPreAuth` 存取。仅熔断开关（`core`）是进程级，订阅它的 `EnableKillSwitchPersistence` 守卫与 `ScriptPreAuthGuard` 都是实例，`core.OnKillSwitch` 无退订，停止后守卫变为空操作。
+- 边界原则：biz 只有一条显式路径，状态经 `biz.RuntimeDeps`（`Core`、`Clock`、`Market`、`Strategies`、`Orders`、`Trading`、`Config`、`Symbols`、`Exchange`、`Notifications` 等）传入；没有包级订单管理器、钱包或任务注册表，缺依赖时返回错误或中性值。运行时服务（Hub 读取器、结算管理器、仪表盘流、脚本控制器、审计写入器、脚本预授权守卫）挂在 `TradingState` 上随运行时释放：由拥有该服务的包经 `biz.SlotOf[T](trading)` 取槽（`orders` 的 Hub 账户读取器与结算管理器、`control` 的脚本控制器/审计写入器/预授权守卫），`TradingState` 本身不引用上层类型，`Reset` 清空全部槽；每 bar 账户快照由 `trader` 经 `TradingState.Snapshot/SetSnapshot` 缓存。通知经 `RuntimeDeps.Notifications`（`notify.Notifier` 端口，biz 不导入 `rpc`）注入；脚本预授权守卫经 `control.ScriptPreAuthOf(trading)` / `control.BindScriptPreAuth` 存取。熔断开关 `core.KillSwitch` 属于进程根（见「真实账户审批与熔断」），经 `rtenv.Env.Kill` 到达 biz；订阅它的 `EnableKillSwitchPersistence` 守卫与 `ScriptPreAuthGuard` 是实例，`KillSwitch.Subscribe` 无退订，停止后守卫变为惰性。
 - 跨包可实现的钩子必须是导出方法：管理器的可选能力（`account.BarObserver`、`KindedMgr`、`OrderObservable`、`PositionCloser`、`OrderStamper`、`ApprovalEvidencer`、`ApprovedCloser`、`IdentityExiter`）由 `account.NewAccountOf` 在构造时一次解出，Trader 与远程命令只调接口，不断言具体管理器类型。
 
 ## 目录/文件地图
@@ -98,15 +98,15 @@
 | 文件 | 作用 |
 |---|---|
 | `biz/orders/backtest_signals.go` | 普通时序回测的可选信号记录。按批在分派请求前取模拟时钟和策略 bar，随后记录准入结果、拒绝原因与订单 ID。模拟成交来自本地订单事件中的正成交量，取消未成交单不会生成成交标记 |
-| `biz/orders/determinism.go` | 回测确定性：**所有**回测（`RuntimeDeps.OrderedBacktest()` / `OrderedBacktestFor`，与 `bt_strict` 无关）按稳定键（账户名/job key/开仓时间+ID）遍历 map；品种间同 bar 先后由 `data/replay/driver_hist.go` 回放堆的哈希序决定（`bt_bar_order_seed`，issue 112，BtFeatureLevel 6），本文件只负责单品种内部的稳定顺序（`ExecutionOpenOrders` 先抽取（开仓时间, ID）键再排序，避免比较器内重复取值；收盘 bar 循环经 `closedBarOpenOrders`、策略 job 同步经 `syncJobOrders` 取序，二者共用订单管理器的 `CachedOpenOrders`：缓存上次结果，仅当成员相同且键严格递增（即等于重新排序）时复用；成员只增删少量（≤8）时由上次结果打补丁（`patchExecutionOrder`），其余回退全量排序，结果恒等于重新排序；返回的切片只读）；`bt_strict` 仅再控制重放覆盖与兼容钱包语义（`RuntimeDeps.StrictBacktest`） |
+| `biz/orders/determinism.go` | 回测确定性：**所有**回测（`RuntimeDeps.OrderedBacktest()` / `OrderedBacktestFor`，与 `bt_strict` 无关）按稳定键（账户名/job key/开仓时间+ID）遍历 map；品种间同 bar 先后由 `data/replay/driver_hist.go` 回放堆的哈希序决定（`bt_bar_order_seed`，issue 112，BtFeatureLevel 6），本文件只负责单品种内部的稳定顺序（`ExecutionOpenOrders` 先抽取（开仓时间, ID）键再排序，避免比较器内重复取值；收盘 bar 循环经 `biz/trader` 的 `closedBarOpenOrders`、策略 job 同步经 `syncJobOrders` 取序，二者共用订单管理器的 `CachedOpenOrders`：缓存上次结果，仅当成员相同且键严格递增（即等于重新排序）时复用；成员只增删少量（≤8）时由上次结果打补丁（`patchExecutionOrder`），其余回退全量排序，结果恒等于重新排序；返回的切片只读）；`bt_strict` 仅再控制重放覆盖与兼容钱包语义（`RuntimeDeps.StrictBacktest`） |
 | `biz/orders/job_orders.go` | `ProcessJobOrders`：策略异步回调发起下单；绑定订单处理器与账户资金读取器 |
 | `biz/orders/ts_account_reader.go` | `HubAccountReader`：Hub 账户的只读缓存视图（仅 `Snapshot` 与 `VisibleQuote` 查询），因子-only Hub 机器人经 `BindHubAccountReader` 绑定，时序 Hub 机器人经 `HubTSAccountReader` 惰性构建 |
-| `biz/orders/odmgr.go` | 能力接口 `OrderSubmitter`（入单/出单）、`BarProcessor`（`ProcessOrders`/`UpdateByDataSeries`/`OnEnvEnd`）、`OrderCloser`（`ExitAndFill`/`CleanUp`），三者合成 `IOrderMgr`；`OrderRelayer`（`RelayOrders`）与 `SimOrderMgr`（`IOrderMgr`+`OrderRelayer`）为回测专用；`SimBroker` 的入单、出单、利润、追踪止损方法；按 `TradingState` 查询管理器的 `GetOdMgr`/`GetAllOdMgr` |
-| `biz/orders/entry_gate.go` | `EntryGate`：入场准入（账户 `max_open_orders`、每 bar `max_simul_open`、品种封禁、账户禁入期）与配置快照访问器。`SimBroker` 嵌入，Hub/Shared 桥与 `ts_admission` 用 `newEntryGate` 单独构造；`live` 字段在构造时定，仅控制实盘告警日志 |
+| `biz/orders/odmgr.go` | `SimBroker` 的入单、出单（`ExitOpenOrders`）、利润、追踪止损、`LocalExit`、`RecordFundingSeries` 与价格/时钟辅助；`runtimeOrderConfig` 与 `MakeRuntimeOrderConfig`；`fireOdChange`；对 `account.SimOrderMgr` 的编译期断言 |
+| `biz/orders/entry_gate.go` | `EntryGate`：入场准入（账户 `max_open_orders`、每 bar `max_simul_open`、品种封禁、账户禁入期）与配置快照访问器。`SimBroker` 嵌入，Hub/Shared 桥与 `admitTimeSeriesEntry` 用 `newEntryGate` 单独构造；`live` 字段在构造时定，仅控制实盘告警日志 |
 | `biz/orders/odmgr_local.go` | `SimBroker`：回测/模拟撮合（挂单、止损止盈、限价超时、清仓） |
-| `biz/orders/bar_gap.go` | 回测 K 线空洞守卫 `guardBarGap`（`ExitTagDataGap`）与退市平仓 `ExitDelisted`/`SweepDelisted`（`ExitTagDelist`）；定价与成交时间规则委托 `execution/sim/backtest_rules.go` |
+| `biz/orders/bar_gap.go` | 回测 K 线空洞阈值 `BarGapExceeded/BarGapExceededOn`（守卫 `Trader.guardBarGap` 在 `biz/trader/bar_gap.go`，`ExitTagDataGap`）与退市平仓 `ExitDelisted`/`SweepDelisted`（`ExitTagDelist`）；定价与成交时间规则委托 `execution/sim/backtest_rules.go` |
 | `biz/orders/ts_projection.go` | `TSOrderMgr` 的投影纯函数：`LotTotals.fold`（lot 的入场/出场数量与手续费折叠）、`feeKindOf`（手续费更正归属）、`unreadDelta.add/rewind`、`enterProgress`/`exitProgress`（订单状态）、`protectionInfo`（止损/止盈触发视图）；不读 store、时钟或管理器 |
-| `biz/orders/ts_ladder.go` | 阶梯止盈计划 `TpLadder`（解析、当前档位保护规格 `TpSpec`、推进、过小档位合并、保本止损 `tightenStop`/`stopTightened`）与 `protectionSpecs`；Shared（`sharedTSOrder.Ladder`）与 Hub（`HubLotPlan.Ladder`）共用同一份计划 |
+| `biz/orders/ts_ladder.go` | 阶梯止盈计划 `TpLadder`（解析、当前档位保护规格 `TpSpec`、推进、过小档位合并、保本止损 `tightenStop`/`stopTightened`）与 `protectionSpecs`；`HubLotPlan.Ladder` 持有该计划（回放与实盘同一份） |
 | `biz/orders/ts_command.go` | `commandBody`：命令内容的规范 JSON，Shared 存其 SHA-256，Hub journal 存原文，同一 ID 重放必须内容一致 |
 | `biz/orders/ts_loss_stop.go` | `fatal_stop` 的 execution 路径实现：`timeSeriesLossStop` 把配置换算为 `store.LossStopPolicy`（非法条目报错，回测不启用），`applyLossStopPause` 把 owner 的暂停截止时间写入本 runtime 的 `NoEnterUntil`（不缩短已有开关）。`TSOrderMgr` 构造时登记策略，每次开仓准入前同步状态 |
 | `biz/orders/ts_order_archive.go` | 已平仓订单的只读归档：`EnsureTimeSeriesOrderTask`（实盘 runtime 创建/加载订单库任务，由 `runtime.BindFactorTSJobs` 调用，失败只告警）、`orderArchiver.archive`（把已平仓投影经 `ormo.OrderState.ArchiveOrder` 写入订单库，失败后按运行时时钟退避 30 秒重试）。只有实盘/Hub 的 `TSOrderMgr` 归档；混合回放（同步 committer）不归档，其视图不含成交均价与盈亏，不归档 |
@@ -128,7 +128,7 @@
 | `biz/orders/intent_bridge.go` | 引擎请求值 `strat.EnterReq`/`ExitReq`（由 `Enter/Exit` 选项构造）翻译为 `ledger.EligibleIntent`，数量换算与风控上限 |
 | `biz/orders/time_series_command_bridge.go` | 时序策略请求封装为可持久化 `account.PendingCommand` |
 | `biz/orders/odmgr_ledger.go` | `SimBroker` 与账本的接线：`bookEntry`/`bookExit` 把成交写入账本并回填订单（数量、逐项费用、已实现盈亏、币种）、`surfaceReject`（类型化拒单写入 `Info[Reject]` 与 `RejectCounts`）、`marketState`（撮合用的涨跌停/时段/停牌状态）、`loadFunding`/`settleFunding`（资金费结算点的登记与成交前结清）、`advanceLedger`/`observeClose`/`OnLedgerEvent`（事件按数量归属到订单；到期/退市/行权/到期平仓/兑付把仓位清零后，由 `settleExit` 给出订单的离场标签与单价并关闭记录：`expiry`（期权为内在价值，物理交割期权的到期平仓为期权最近价）、`exercise`（期权腿按内在价值，标的腿只在账本）、`redeem`（债券，按每 100 面值的兑付价）、`delist`）、`checkLiquidation`、近似资金费 |
-| `biz/orders/backtest_lifecycle.go` | `ObserveLocalBacktestOrders`：纯时序回测的订单生命周期采集（见「3. 订单事件」） |
+| `biz/orders/backtest_lifecycle.go` | `SimBroker.ObserveBacktestOrders`：纯时序回测的订单生命周期采集（`biz/trader` 的 `ObserveLocalBacktestOrders` 包装它，见「3. 订单事件」） |
 | `biz/orders/account_impl.go` | 管理器实现 `account` 的钩子：`AccountKind`（Sim/Shared/Hub）、`SimBroker` 的 `FreezeApprovedExit`/`PostApprovedExit`、Hub/Shared 的 `SubmitsByIdentity` 与编译期断言 |
 | `biz/orders/shared_metrics.go` | `ReadSharedAccountMetrics`、`snapshotToAccountMetrics`：借用账户/Hub 快照 → 经 `exacct.ValueSnapshot`（估值在 execution 一处）与 `account.MetricsOf`（唯一的 `strat.AccountMetrics` 转换）得到指标；只补行情价与默认保证金率 |
 | `biz/orders/roll_close.go` | 回测换月执行器 `localRoll`（`SimBroker.RollBook()`）与 `rollCloses`：旧合约原始 K 线上的受保护撮合 |
@@ -183,7 +183,7 @@
 - **`runtimeOrderConfig`**（`biz/orders/odmgr.go`）：绑定时从 `RuntimeDeps.Config` 拷贝的不可变快照；`MakeRuntimeOrderConfig` 填默认值（LimitVolSecs=10、BTNetCost=15）。
 - **`EntryGate`**（`biz/orders/entry_gate.go`）：入场准入与配置快照（`runtimeCfg`、`clock`、`runtimeCore`、`WalletDeps`、每 bar 计数）。`SimBroker` 嵌入它；Hub/Shared 桥与时序准入用 `newEntryGate` 构造独立实例，套用同一套规则。
 - **`SimBroker`**（`biz/orders/odmgr_local.go`）：回测/模拟订单管理器，不服务实盘或 dry_run 账户（后者由 `TSOrderMgr` 负责）。没有未绑定模式：价格、时钟、品种、钱包、订单状态与配置快照在绑定时由 `RuntimeDeps` 注入；运行模式在绑定时一次读出为 `Backtest` 字段，撮合路径不再逐次读 `Core` 的运行模式。附 `simMu`（仅在 `Core.ParallelOnBar` 时由 `simParallel` 启用）、`stopBacktest`。回测撮合与 dry_run 的 `PaperAdapter` 保持分离（输入模型不同：bar 路径 vs 实时盘口），OHLC 撮合核在 `execution/sim`。
-- **一个时序订单管理器 `TSOrderMgr`**（`biz/orders/ts_order_mgr.go`）：生命周期、投影、阶梯止盈/OCO、状态机、准入全部是同一份实现；提交与传输语义在 `tsCommitter` 之后（`ts_committer.go`）：`journalCommitter`（实盘/dry_run/Hub：journal 文件 + flock + fsync，先落盘后发送，后台协程）与 `replayCommitter`（混合回放：内存、内联同步发送、无协程、模拟时钟、确定性 ID）。已删除的 `SharedOrderMgr`（回测专用检查点门面）不再存在。详见「统一管理器与 committer 能力」。
+- **一个时序订单管理器 `TSOrderMgr`**（`biz/orders/ts_order_mgr.go`）：生命周期、投影、阶梯止盈/OCO、状态机、准入全部是同一份实现；提交与传输语义在 `tsCommitter` 之后（`ts_committer.go`）：`journalCommitter`（实盘/dry_run/Hub：journal 文件 + flock + fsync，先落盘后发送，后台协程）与 `replayCommitter`（混合回放：内存、内联同步发送、无协程、模拟时钟、确定性 ID）。时序账户只有这一个管理器；提交先持久化后发送（persist-before-send：命令先冻结写入 journal，再交给发送协程）。详见「统一管理器与 committer 能力」。
 - **`TSOrderMgr`**（`biz/orders/ts_order_mgr.go`）：`journal *HubOrderJournal`（整体 JSON 落盘）、`delivery hubDeliveryOwner`（投递所有权，见「3. 订单事件」）、`lockFile`。`HubOrderBridgeConfig` 要求绝对 `StatePath`；`Client` 的类型是 `hub.HubPort`（`*HubClient` 经 socket，或 `*LocalHubPort` 进程内），`Validate` 与 `NewTSOrderMgr` 用 `HubPortNil` 拒绝 nil 及装在接口里的 typed-nil（`*HubClient`/`*LocalHubPort`）。
   - 网络容错：Hub 返回的通用失败（`exacct.ErrHubRequestFailed` 不可达 / `ErrHubOperationFailed` 属主操作失败，多为交易所网络不稳）不会让机器人退出。`run` 在绑定 job 前每 100ms 请求一次快照，遇到通用失败时记录告警并在下一轮重试。绑定后通过 `poll` 拉取投影，由 `retryHub` 记录告警并按 1s 起翻倍、上限 30s 的退避重试，直到成功、出现不可重试错误或管理器停止。后台快照和投影的通用失败不会写入 `LastError`。开仓/平仓命令发送（`sendLocked`）也沿用该退避，冻结命令的 CommandID/序号保持不变，重发幂等。改单仍按 `hubEditAttempts` 限次丢弃。
   - `LocalAccount`（内嵌生产时序机器人，以及同账户混合因子+时序机器人的时序部分，唯一的门面，见 `08_entry_opt_web_rpc.md`；混合账户中因子 runner 直接使用同一借用账户，策略 ID 与 TS 桥互不相同）：`Client` 必须是进程内端口（实现 `exacct.InProcessPort`，即 `*LocalHubPort`），且服务的是本 runtime 已借用的 `SharedExecution` 账户。`NewTSOrderMgr` 仅当 `LocalAccount` 且 `deps.SharedExecution.AccountKey()` 等于 `Account` 时允许 `SharedExecution != nil`；`SharedOrderBridge` 恒须为空。此时没有 Hub 宿主观察公共 feed，`UpdateByDataSeries` 对已收盘且非预热的 bar 调用 `ObservePendingFeed`（feed 为 `PendingFeedID(sharedFeedKey(sid, 周期))`），使 `StopBars` 过期推进，随后照常 `poll`；账户指标直接读该账户一次（`account_metrics.go`，使用桥的品种与标记价），不再经端口。
@@ -209,7 +209,7 @@
 ### 1. 启动与运行时绑定
 
 1. 组合根在 `entry`：`openExplicitEntrySession`（`entry/runtime_entry.go`）由 `Spec`（`ForRuntime()` 归一化后）创建 `runtime.Process`，用 `market.NewMarkets` 创建该运行的市场与场所会话，再由 `Process.NewRuntime` 构造 `Runtime` 并执行 `Runtime.SyncMarkets`（`Core`/`Clock`/`Market`/`Symbols`/`Strategies`/`Orders`/`Trading`…）。biz 没有进程级装配函数；`datadir.InitDataDirAt(dir)` 只初始化数据目录。
-2. `runtime/runtime.go` 调 `trader.BindRuntimeDeps`，绑定后设置订单 trades 路径 `orders_<name>.db`。
+2. `runtime/runtime_build.go` 在 `composeExec` 之后调 `trader.BindRuntimeDeps`，绑定后设置订单 trades 路径 `orders_<name>.db`。
 3. 实盘与 dry_run：由 `entry` 构造 execution 机器人（`TSOrderMgr` / 内嵌 `LocalAccount` 桥），`runtime.NewShell` 只提供外壳；订单对账与恢复属于 execution 账户 owner（见 `06_execution.md`）。`env: test` 与非 linear 市场在启动时被拒绝（见「支持矩阵」）。
 4. 选币与任务（回测）：`biz/trader/jobs.go:RefreshPairs` → `goods.RefreshPairList` → `Strategies.CalcPairTfScores`；`RefreshJobs` → `Strategies.LoadJobs`。轮出的 pair 经 `odMgr.ExitAndFill` 平仓。execution 实盘路径的 pair 在启动时固定，不做轮动。
 
@@ -285,7 +285,8 @@
   - **敞口空档与策略视角**：换月事件到达时 `EvtContractRoll` 只投递一次，`job.Facts().Mapped()` 立即指向新合约；旧腿确认平仓前持仓仍在旧合约，此后才在新合约开仓；推迟期间敞口停留在旧合约；用尽（实盘）则一直停留。
   - **Hub 托管账户**：`TSOrderMgr` 在 `initTSOrderMgr` 注册 `ObserveAdjEvent`；订单落在 `job.Facts().Mapped()` 合约上并以 `OdInfoSignalSid` 标记归属连续合约（`hubJobTarget/hubOwnsOrder/jobOfOrderLocked`），退出按 `job.Facts().ContractSymbols()`（Hub 按合约与策略选单，不按 SignalSid 过滤）。换月表命名但账户未声明（`accounts.<name>.execution.instruments`）的合约，`BindJobs` 返回 `errs.CodeNotSupport`，其余未声明合约只告警；对未声明合约下单返回类型化错误。旧腿平仓与新腿入场命令的 ID 由旧腿订单号派生（`strat.RollExitCommandID/RollEntryCommandID`），到期保护的平仓同理，重放不会产生第二笔单。
   - **重启幂等**：新腿在旧腿发出前写入 Hub 日志（`HubRollIntent`，`RollIntents`），入场请求有结果后标记 `Placed`。进程重启后第一根实盘 bar 由 `ReconcileRolls`（`biz/rolls/roll_reconcile.go`，`engine.State.FirstRollCheck` 保证每进程每序列一次）按状态重建：仍有未平订单在生效合约以外的合约上（生效时间后重启：预热吸收了换月点，不再有事件），用 `engine.State.RollPath` 从换月表重建 `AdjEvent` 并运行同一处理器；日志里未完成的新腿重新持有（`StratJob.HoldRollEntry` 按 CommandID 去重）；使用状态机的管理器以记录本身续跑，不再重放该路径。生效前重启无需处理，换月事件照常到达。
-  - **股票/企业行动结算**：内嵌 Hub 账户（`LocalAccount`）经 `exacct.SettleHost`（`execution/account`）处理除权与日历日切（`ts_roll.go` `SettleHost/observeLedgerBar`）；远程 Hub 账户用同一个 `SettleHost`（`biz/orders/ts_settle.go`），只是 apply/source 换成 `exacct.RemoteSettle`（`/v1/settle-event`、`/v1/settle-state`），投递失败时宿主降级（`TSOrderMgr.SettleHealth`、`orders.BoundSettleHealth`，状态接口与日志可见）并每 5 秒重试，启动时 `checkSettleTransport` 探测协议版本（`ErrSettleUnsupported`/`ErrSettleProtocol` 为启动错误）；没有 `SettlePort` 的测试替身端口只告警一次。
+  - **股票/企业行动结算**：内嵌 Hub 账户（`LocalAccount`）经 `exacct.SettleHost`（`execution/account`）处理除权与日历日切（`ts_settle.go` 的 `TSOrderMgr.SettleHost`/`observeLedgerBar`，每根已收盘非预热 bar 调 `host.ObserveBar`）；远程 Hub 账户用同一个 `SettleHost`，只是 apply/source 换成 `exacct.RemoteSettle`（`/v1/settle-event`、`/v1/settle-state`），投递失败时宿主降级（`TSOrderMgr.SettleHealth`、`orders.BoundSettleHealth`，状态接口与日志可见）并每 5 秒重试，启动时 `checkSettleTransport` 探测协议版本（`ErrSettleUnsupported`/`ErrSettleProtocol` 为启动错误）；没有 `SettlePort` 的测试替身端口只告警一次。
+  - **纸面场所的行情状态（paper 对等）**：策略侧的结算宿主同时是纸面场所撮合守卫的输入：每根 bar 把该品种的市场状态（bar 自带 `limit_up/limit_down` 价格带、品种状态列、日历时段）经 `paperMarketSink` 发给纸面场所，使 dry_run 与回测用同一套撮合守卫（涨跌停、停牌、时段）。落点：内嵌账户为借用账户自身（`SharedAccountBorrow.IsSimulated()` 时），远程账户为 Hub 的 `settle-market` 路由（`RemoteSettle.MarketSink()`，宿主 `SoftMarketState`：投递失败只告警并在下一根 bar 重发，不使 bar 失败；未变化的状态不重发）；仅 `env: dry_run` 生效，真实账户无此 sink（`nil`，从不是带类型的 nil）。
 - **到期保护** `expiryGuard`：定期期货（`Kind` future、非 `Combined`、`Expiry>0`）有未平仓且距到期不足 `markets.<label>.roll.guard_days` 个交易日（`tradingDaysLeft`，24x7 市场按自然日；默认 1，负数关闭）时，以市价平仓，标签 `core.ExitTagExpiryGuard`（`expiry_guard`），在检测到的那根 bar 收盘价成交，不留到实物交割；账本的到期现金了结（标签 `core.ExitTagExpiry`=`expiry`）仍是现金交割合约的最后兜底。`auto` 下通常由换月表（`expiry_days`）更早移仓。
 - **内嵌实盘的除权事件**：`TSOrderMgr` + `SettleHost` 经 `SettleHost.ScheduleCorpActions` 与回测账本相同的转换 `account.CorpActionsOf` 登记除权日事件（分红先记应收、派息日转现金，拆股重述数量与成本）；Hub 托管账户（内嵌与远程）经同一宿主处理。
 
@@ -299,25 +300,25 @@
 | 对冲（双向）持仓模式 | 拒绝 | Hub 账户注册时体检报硬错误；适配器遇到 `Hedged` 持仓报错（`execution/venue/banexg_adapter.go`） | 账本 lot 与场所快照按多/空腿分开，净额与对账模型改为每品种两条腿 |
 | 现货与现金类品种（加密现货、股票、ETF、债券） | 支持（按品种） | 账户注册品种时由下单场所元数据与市场的规则 profile 派生账本描述（`entry/account_venue.go:accountUnits`）；`valuation: spot`，不带杠杆，做空与 T+N 可卖量由规则集裁决（`*ledger.OrderRejection`） | 借贷（保证金现货）未建模 |
 | 反向与带到期日的合约 | 支持（按品种） | `inverse_perpetual`/`inverse_future`/`linear_future` 由 `InstrumentFromBanexgMarket` 派生并注册；实物交割合约在 `env: prod` 注册时按品种以 `*ledger.UnsupportedError` 拒绝（`ledgerSupports`）；单腿期权与债券实盘/dry_run 均支持（标的由场所市场 `underlying` 解析，解析不到则类型化拒绝），不影响同账户其他品种 | 多腿/反向期权、组合保证金、提前行权/被指派（场所快照解释不了，对账冻结）；实物交割期权到期的入标的交割由场所快照解释（实盘设 `exercise_policy: exercise`），见 `06_execution.md` |
-| 交易所原生止损/止盈/追踪 | 支持 | 入场请求的 `StopLoss/TakeProfit/TakeProfits/CallbackPct/ActivationPrice` 转为 execution 保护单；`protection_mode: software`（默认）由引擎监控，`native_preferred` 优先挂交易所条件单 | 已在 execution 内（`protection.go`、`pending_native.go`） |
+| 交易所原生止损/止盈/追踪 | 支持 | 入场请求的 `StopLoss/TakeProfit/TakeProfits/CallbackPct/ActivationPrice` 转为 execution 保护单；`protection_mode` 缺省随 `order_mode`：`local` 为 `software`（引擎监控），`exchange_first` 为 `native_preferred`；`native_preferred` 在单一经济 lot 独占品种且适配器证明条件单能力时挂交易所条件单，banexg 适配器目前声明无原生条件单能力（`NativeConditionalCapabilities`），故回退本地监控，请求与实际落点分别记在 `PendingOrder.ProtectionPlacement`（`Requested/Effective/Reason`）；追踪止损总是本地 | 已在 execution 内（`protection.go`、`pending_native.go`）；下单落点见 `06_execution.md`「下单策略」 |
 | 单笔订单杠杆不同于账户 | 拒绝（live 与 dry_run 一致） | `TSOrderMgr` 报 `Hub leverage changes are unsupported`（与生效的账户杠杆比较，未配置时为 1）；杠杆只能在账户声明（owner 经 `SetLeverage` 应用，内嵌 provider 不支持） | 把杠杆纳入保护/准入的逐 lot 属性，并让 owner 按 lot 切换或限制 |
 | 分档杠杆（按名义价值自动截断并缩量） | 拒绝 | 不自动适配；超出档位的下单由交易所拒绝并作为错误返回 | owner 读取分档表，下单前截断杠杆并按比例缩量，保证金预算同步 |
 | 测试网（`env: test`） | 拒绝 | 启动报 `testnet live trading is not supported by the execution path; use env: dry_run or prod` | execution 的 Hub/账户 owner 增加 testnet 会话标识与凭据域，并在适配器切换端点 |
 | 保证金模式（`margin_mode`） | prod：支持（按品种经 banexg `MarginModeSetter.SetMarginMode` 设置）；dry_run：`isolated` 拒绝，`cross` 支持 | `entry/hub_robot_config.go` 仅在显式配置时把模式写入每个保证金品种的 `BanexgInstrument.MarginMode`，`BanexgAdapter.ApplyLeverage` 在杠杆之前调用 `SetMarginMode`；交易所无该能力时 `isolated` 启动报错（`cross` 视为交易所默认，忽略）；dry_run 的 `Store` 模拟账户只有全仓记账，配置 `isolated` 启动报错；现货忽略；未配置不触碰交易所 | `Store` 账户的逐仓记账（预留保证金、单仓强平） |
-| 追加保证金（`margin_add_rate`） | 忽略（回测同样忽略，非默认值时 `BackTest.Init` 告警；v0.9.7 的该键只是把亏损并入订单冻结保证金，不改变成交与强平，v1 全仓按账户权益、逐仓按预留保证金强平，无需追加） | 告警；风险由 owner 的 `risk_limit` 准入与亏损熔断承担 | owner 周期检查维持保证金率并调用追加保证金接口 |
+| 追加保证金（`margin_add_rate`） | 忽略（回测同样忽略，非默认值时 `BackTest.Init` 告警；全仓按账户权益、逐仓按预留保证金强平，无需追加） | 告警；风险由 owner 的 `risk_limit` 准入与亏损熔断承担 | owner 周期检查维持保证金率并调用追加保证金接口 |
 | 爆仓扣费（`charge_on_bomb`） | 忽略 | 告警；仅回测/模拟钱包使用 | 账本在强平事件上扣除残余保证金 |
-| 限价摆放（`put_limit_secs`、`odbook_ttl`） | 忽略 | 告警；限价由 `order_mode`、`limit_vol_secs`（`DefaultLimitPrice`）与 `near_limit_bps` 决定，不再按订单簿估算成交等待并回退本地触发 | owner 读取订单簿估算成交时间，远离成交的限价保持本地待发 |
+| 限价摆放（`put_limit_secs`、`odbook_ttl`） | 忽略 | 告警；限价摆放由 `execution.order_mode`（`local`/`exchange_first`）、`near_limit_bps`（缺省 0 视为 10，范围 0..10000）与 `limit_vol_secs`（`DefaultLimitPrice`）决定：`local` 下远离成交的限价留在本地，距现价不超过 `near_limit_bps` 且单一经济 lot 独占品种时才挂到场所；`exchange_first` 对独占限价不要求靠近；场所挂单从不允许在原限价之外的内部成交（`execution/ledger/order_policy.go`，账户级可覆盖同名键） | owner 读取订单簿估算成交时间，远离成交的限价保持本地待发 |
 | 账户轮询间隔（`account_pull_secs`） | 忽略 | 告警；余额与权益来自账户 owner 的账本和场所快照 | owner 增加可配置的快照拉取周期 |
 | 选币轮动（`pairlists`、`pairmgr.cron`） | 忽略 | 告警；execution 路径的 pair 在启动时固定 | 订阅计划与账本支持运行中增删品种，被移出品种的持仓平仓 |
 | 动态 `UpdatePairs` | 拒绝 | 请求时返回 `pair updates are not available in this runtime…`（`strat/engine/pair_update.go`） | 同上，并把 `PairUpdateHooks` 接到 execution 订阅 |
 | 实盘内回测对比（`bt_in_live`） | 忽略 | 告警；该键无实现 | 需要重新实现并读取 execution 账本的订单视图 |
-| 致命亏损熔断（`fatal_stop`） | 支持（语义变化） | 由账户 owner 按权益回落度量并持久化暂停（`ts_loss_stop.go`），不再按已平仓订单亏损求和 | 已在 execution 内；窗口与口径见 `06_execution.md` |
-| 接管策略（`take_over_strat`） | 支持（部分） | 外部接管记录经 `ts_order_takeover.go` 恢复为策略订单；不自动把交易所用户持仓生成“用户开仓”跟踪单 | owner 导入场所持仓并按接管策略分配 lot |
+| 致命亏损熔断（`fatal_stop`） | 支持（语义变化） | 由账户 owner 按权益回落度量并持久化暂停（`ts_loss_stop.go`），不按已平仓订单亏损求和 | 已在 execution 内；窗口与口径见 `06_execution.md` |
+| 接管策略（`take_over_strat`） | 支持 | owner 对有完整证据的外部开仓/加仓自动接管（见 §10），经 `ts_order_takeover.go` 呈现为策略订单；证据不全的外部持仓保持隔离，不生成跟踪单 | 已在 execution 内 |
 | 改单 | 支持 | `ts_order_edit.go` 支持限价入场/出场、止损、止盈、追踪的改单；不直接修改交易所条件单 | 已在 execution 内 |
 | 仪表盘手动入场 | 支持 | 时序任务经 `engine.Of(job).SubmitEnter` 和账户订单管理器提交市价或限价请求，可附止损。`NoTrade` 和无订单管理器的只读机器人拒绝 | 使用现有时序订单桥和账户准入 |
 | 仪表盘策略任务入场控制 | 支持 | 以账户、品种、周期与任务标识定位时序任务。暂停保存当前方向限制并阻止新入场，恢复还原原限制。既有挂单、持仓退出和策略回调继续处理 | 使用现有任务开仓限制 |
 | `close_on_stuck` | 支持 | 延迟监控经 `CloseAccOrders` 调用账户管理器 `ExitOrder`，只覆盖 runtime 已注册管理器的账户 | 多账户 runtime 需为每个账户注册管理器 |
-| 钱包快照落库 | 拒绝（不写入） | 无钱包快照表（旧版 `wallet_snapshot` 已删除）；权益曲线由 `equity_snapshot` 记录 | 由账户 owner 周期写入余额快照 |
+| 钱包快照落库 | 拒绝（不写入） | 无钱包快照表；权益曲线由 `equity_snapshot` 记录 | 由账户 owner 周期写入余额快照 |
 | `--out`（实盘结果目录） | 拒绝 | `rejectLiveOut` 报错 | 实盘不写结果目录，无对应产物 |
 
 ### 7. 熔断
@@ -361,7 +362,7 @@
 - **通知**：`ctx.notify` 经 `notify.Notifier` 发送 `script_notify` 消息（脚本名、版本、哈希前 8 位、品种、周期、级别、正文）。无 `webhook.script_notify` 配置时使用内置模板（`rpc.DefaultWebhook`）；渠道的 `msg_types` 若有白名单需加入 `script_notify`。按脚本+品种节流（默认 60s），被抑制的条数附在下一条消息上；运行器自身的失败与交易被拒通知使用独立的节流键。
 - **交易意图**：`ctx.enter/exit` 不直接下单。运行器先做本地闸门（有 `trade` 授权、账户非只读/接管/NoTrade、`script.Confirm(run_effects)` 未 Blocked 且已确认启用（真实账户须有人工预授权规则覆盖该脚本哈希，由 `Options.PreAuth` 判断；`Options.Paused` 在熔断期间整体暂停）、品种在启用的 pairs 内、每次最多 3 个意图），再生成 `script_enter/script_exit` 远程命令（`Source=script`，`CommandID=script/<id>/<哈希前12位>/<bar 开盘或 cron 时刻>/<序号>/<品种>` 同时作为幂等键）。`RemoteCommandService` 在执行前再次独立检查：真实账户（`EnvReal`）由 `control.ScriptPreAuthGuard.CheckIntent` 逐条意图检查（见下文“脚本预授权”），伪造命令同样绕不过，被拒绝时发 `script_notify` 且不算脚本失败，无订单管理器/Hub 管理账户视为只读，`Confirm` 的 Blocked/Required 同样生效，入场金额不得超过启用时的 `max_cost`。入场经承载策略（启用时的 `carrier`）在该品种上的策略任务走 `runForceEnter` 路径；平仓只平承载策略在该品种上的未平订单（可按 side 过滤）。
 - **控制动作**：`script_activate/disable/rollback` 的幂等键默认为 `script:<id>:<哈希>:<动作>:<代数>`，代数在每次状态变化后递增（相同请求重试被去重，状态变化后的重复请求会重新执行）；限频按脚本单独计（同一脚本 100ms，不同脚本互不影响），`script_enter/exit` 不限频（由幂等 CommandID 与运行器单次上限约束）。启用需 `Confirm(activate)`：含 trade 的启用在 dry_run 需 `Confirmed`，真实账户在无有效预授权规则（或 `allow_real_account=false`、熔断）时 Blocked，有规则时仍需 `Confirmed`；停用永不被阻止。需要确认而未确认时向通知渠道发送预览（`script_notify`，提示去 Web/MCP 确认；Telegram 没有审批原语，不能确认）。动作写入既有远程审计（附 `script/script_hash/script_symbol/script_command_id`）。`BindScriptController` 把控制器绑定到运行时的 `*TradingState`，同一运行时的所有 `RemoteCommandService` 都能找到它。
-- **脚本预授权（`control/script_preauth.go`）**：真实账户上脚本交易的唯一放行条件。规则 `ScriptPreAuth` 存于 `<data_dir>/scripts/script-preauth.sqlite`（`BEGIN IMMEDIATE` 事务，重启不丢），字段：id、脚本名与程序哈希（哈希变化即失效）、账户、`carrier`（空为不限）、品种白名单（不接受通配）、`max_cost`（单笔名义）、`daily_max_notional`、`daily_max_count`（按 UTC 日）、`reduce_only`（只允许平仓）、`valid_from/valid_until`（至多 7 天）、`created_by`（人工）、`proposed_by`（Agent 提案人）、状态 `active/revoked/expired`。`CheckIntent(intent, account, script, hash, notional, carrier)` 依次校验：`allow_real_account`、熔断（触发后由 `core.OnKillSwitch` 置位锁存，复位不自动恢复，须人工 `POST /script_preauth/resume`）、规则存在且哈希一致、有效期、carrier、品种、动作与 `reduce_only`、入场名义金额已知且不超 `max_cost`，最后在同一事务内检查并预占每日额度与次数；返回 `ScriptReservation`，订单未入队时 `Release()` 归还。平仓意图需要有效规则但不占额度。拒绝返回结构化 `ScriptIntentDenied{code,reason,rule_id}`（`no_rule/hash_mismatch/rule_expired/symbol_not_allowed/max_cost_exceeded/daily_notional_exceeded/daily_count_exceeded/real_account_disabled/kill_switch/...`），同一账户+脚本+原因每分钟最多发一次 `script_notify`。三处共用：策略槽（`entry/script_host.go` 向共享的 `stratjs.Host` 注入 `SetTradeAuthorizer`）、信号运行器（`Options.PreAuth/Paused` 只做粗闸门）与 `RemoteCommandService.runScriptIntent`（逐意图预占）。`script.Confirm` 的 `PreAuthorized` 来自规则存在性；含 trade 的激活指纹额外覆盖账户、carrier、max_cost、被替换版本哈希与预授权规则 id，批准时重算指纹，规则被撤销或脚本变化则视为过期。创建规则与批准提案只能由 admin 重新输入密码完成（`web/live/safeguard/script_preauth_ops.go`，复用 `checkPassword`），Agent 只有 `propose_script_preauth`、`list_script_preauth`、`revoke_script_preauth`（`web/live/safeguard/mcp_script_preauth.go`）；待批准项（提案与需确认的激活/回滚）保存在进程内存，TTL 10 分钟（`scriptProposalTTL`），重启后丢弃。
+- **脚本预授权（`control/script_preauth.go`）**：真实账户上脚本交易的唯一放行条件。规则 `ScriptPreAuth` 存于 `<data_dir>/scripts/script-preauth.sqlite`（`BEGIN IMMEDIATE` 事务，重启不丢），字段：id、脚本名与程序哈希（哈希变化即失效）、账户、`carrier`（空为不限）、品种白名单（不接受通配）、`max_cost`（单笔名义）、`daily_max_notional`、`daily_max_count`（按 UTC 日）、`reduce_only`（只允许平仓）、`valid_from/valid_until`（至多 7 天）、`created_by`（人工）、`proposed_by`（Agent 提案人）、状态 `active/revoked/expired`。`CheckIntent(intent, account, script, hash, notional, carrier)` 依次校验：`allow_real_account`、熔断（触发时由 `KillSwitch.Subscribe` 的订阅者置位锁存，复位不自动恢复，须人工 `POST /script_preauth/resume`）、规则存在且哈希一致、有效期、carrier、品种、动作与 `reduce_only`、入场名义金额已知且不超 `max_cost`，最后在同一事务内检查并预占每日额度与次数；返回 `ScriptReservation`，订单未入队时 `Release()` 归还。平仓意图需要有效规则但不占额度。拒绝返回结构化 `ScriptIntentDenied{code,reason,rule_id}`（`no_rule/hash_mismatch/rule_expired/symbol_not_allowed/max_cost_exceeded/daily_notional_exceeded/daily_count_exceeded/real_account_disabled/kill_switch/...`），同一账户+脚本+原因每分钟最多发一次 `script_notify`。三处共用：策略槽（`entry/script_host.go` 向共享的 `stratjs.Host` 注入 `SetTradeAuthorizer`）、信号运行器（`Options.PreAuth/Paused` 只做粗闸门）与 `RemoteCommandService.runScriptIntent`（逐意图预占）。`script.Confirm` 的 `PreAuthorized` 来自规则存在性；含 trade 的激活指纹额外覆盖账户、carrier、max_cost、被替换版本哈希与预授权规则 id，批准时重算指纹，规则被撤销或脚本变化则视为过期。创建规则与批准提案只能由 admin 重新输入密码完成（`web/live/safeguard/script_preauth_ops.go`，复用 `checkPassword`），Agent 只有 `propose_script_preauth`、`list_script_preauth`、`revoke_script_preauth`（`web/live/safeguard/mcp_script_preauth.go`）；待批准项（提案与需确认的激活/回滚）保存在进程内存，TTL 10 分钟（`scriptProposalTTL`），重启后丢弃。
 - **状态与恢复**：`ctx.state` 按脚本与 {品种,周期} 存于 `<data_dir>/scripts/signal/state/<id>.json`，只在调用成功后写入（失败回滚到调用前），meta.stateVersion 变化时丢弃旧状态；订单 journal 只覆盖订单/账户，不含脚本状态。启用配置（账户、pairs、周期、cron、能力、承载策略、max_cost、是否已确认）存于 `activations.json`；重启时对每条记录读取注册表的 live 版本并重新启用（真实账户上交易仍被闸门拒绝）。
 - **Telegram**：`/scripts` 列出当前账户已启用脚本与最近运行状态；`/script_off <id>` 经 `RemoteCommandService`（`script_disable`，来源 `telegram`）停用。不提供启用命令，含交易能力的启用与变更只能在 Web/MCP 确认。
 
@@ -380,11 +381,12 @@
 - 多币种：账本按币种分桶，`AccountLedger.Balances()` 返回每币种 `LedgerBalance{Free, Margin, Unsettled, Unrealized, Withdrawn}`（`Free` 为已结算现金减该币种占用保证金，`Unsettled` 含 T+N 回款与已宣告应收），`VenueBalances.Items` 的 `ItemWallet`（`Available`/`Pendings`/`Frozens`/`UnrealizedPOL`/`Withdraw`）由它按账本版本派生，不做币种间自动换汇；折算到基础币种只经 `ledgerFX`，估值在 `Unpriced()` 非空时不可用。`VenueBalances.SetWallets` 以 `wallet_amounts` 给模拟账户注资（清空账本含持仓）。
 - 债券与期权（`ledger_option_bond.go`）：账本支持带条款的债券（应计利息、付息、到期兑付；条款来自 `bond_info` 序列，经账本目录的存储读取（`series.SeriesStoreOf`），未同步的债券拒绝注册；买入时支付、卖出时收到的应计利息（`LedgerFill.Accrued`）计入订单 `Ledger().Income`，与付息抵消，订单利润与账户现金一致；到期作废的期权以价格 0 平仓，`CalcProfit` 对已成交的出场单按其均价 0 计算，不回退到入场价）与单腿欧式期权（标的须在品种目录内），用于回测；实盘/dry_run 的 `Store` 账户用同一套 `Book` 记账支持单腿期权与债券（到期/行权/空头保证金、应计、付息、兑付，lot 归属与“场所事实优先”规则见 `06_execution.md`「债券与期权账本」）。
 
-### 10. journal、接管与迁移
+### 10. journal 与接管
 
-- 加载/保存：`TSOrderMgr.loadJournal` 经 committer `read/save` 读写 `HubOrderJournal`（实盘为带锁文件，混合回放为内存；回放的 session 取自写者 epoch，order id 取自 journal 序号，两次运行一致）。共享检查点（`legacy-ts/…`）已删除。
-- 接管：只在 Hub 路径（`ts_order_takeover.go:adoptTakeoversLocked`）读 `AutoTakeoverRecords`，对未知 lot 生成投影订单（Tag=`EnterTagThird`，`SourceInfo` 标记 `external_takeover`）；候选 job 为 0 时下一轮 poll 重试。回测不接管外部持仓（回放账户没有外部成交记录）。
-- 不再迁移：`TSOrderMgr` 不导入旧共享检查点（`SharedOrderMgr` 已删除）。从旧版本升级一个由共享账户管理器带过仓的实盘账户，须先平仓/撤单（flatten）并删除机器人 journal；journal 中带 `Imported`/`Migrated` 的旧导入记录会在启动时被明确拒绝。
+- 加载/保存：`TSOrderMgr.loadJournal` 经 committer `read/save` 读写 `HubOrderJournal`（实盘为带锁文件，混合回放为内存；回放的 session 取自写者 epoch，order id 取自 journal 序号，两次运行一致）。
+- 接管：只在 Hub 路径（`ts_order_takeover.go:adoptTakeoversLocked`）读投影页的 `Takeovers`（owner 的 `AutoTakeoverRecords`），范围是配置的 `take_over_strat` 且本机器人声明了该策略；对未知 lot 生成投影订单（Tag=`EnterTagThird`，`SourceInfo` 标记 `external_takeover`，订单 ID 由策略与 lot 哈希稳定派生）；候选 job 为 0 时下一轮 poll 重试。回测不接管外部持仓（回放账户没有外部成交记录）。
+- **自动外部接管（owner 侧事实，`execution/store/auto_takeover.go`、`execution/account/banexg_external.go`）**：每笔被证明的外部开仓/加仓成为新的独立 lot，记录成本基础、手续费、资金费与来源（`AutoTakeoverRecord`）；未知的私有成交回报只是线索（`ExternalOrderHint` 只含身份，不含数量与费用），owner 再取完整的终态订单并校验成交 ID、数量、成本与手续费，重放幂等；不晚于启动基线（`live-capital-bootstrap-v1`）的成交不计；场所持仓快照不提供获取历史，反向手动成交与强平须人工归属；活动或不确定订单存在时不接管；接管后必须通过完整对账才解除冻结、恢复发送。细节见 `06_execution.md`。
+- journal 带 `Imported`/`Migrated` 标记的记录在启动时被明确拒绝；`TSOrderMgr` 不导入任何其它管理器的检查点，换管理器的账户须先平仓/撤单并删除机器人 journal。
 - 订单门面的分层：投影纯函数（`ts_projection.go`、`ts_ladder.go`）、命令体（`ts_command.go`）与管理器本体只有一份；回放与实盘的差别全部收在 `tsCommitter`（见下节）。事件来源都是 owner 的 `TimeSeriesProjection` 页，命令去向都是 `ApplyPendingCommand`/`ApplyTimeSeriesExit`（回放走进程内 `ReplayHub`）。
 
 ### 10a. 统一管理器与 committer 能力
@@ -396,44 +398,44 @@
 | `Relay`（`RelayOrders`：把旧订单的剩余量按当前被动价在新管理器下重挂） | 允许 | 拒绝（实盘换仓须走显式接管策略） |
 | `LeverageChange`（单笔订单杠杆不同于账户杠杆） | 允许 | 拒绝（在分配额度之前，账本不变） |
 
-另有回放专用的执行属性（不是订单规则）：`FailFast`（owner 瞬时错误立即上抛，不无限重试）、`SettledLotsFrozen`（已归档终态 lot 不再重建视图）、`OrderChangedStates`（回放对 `Acknowledged/Partial/Canceled/Rejected` 派发 `OnOrderChange`，保持回测的“先受理后成交”回调序）。管理器内除此之外没有按运行模式分支。回放驱动用 `SharedAccount.SetReplay`：自治 tick 在推进模拟场所之前先令到期入场失效并修剪已结束的挂单定义。
+另有回放专用的执行属性（不是订单规则）：`FailFast`（owner 瞬时错误立即上抛，不无限重试）、`SettledLotsFrozen`（已归档终态 lot 不再重建视图）、`AckedOrderChangesOnly`（回放仅对 `Acknowledged/Partial/Canceled/Rejected` 派发 `OdChgOrderChanged`，保持回测的“先受理后成交”回调序）、`PageAdvance`（投影页只在页末向 owner 确认一次游标）。管理器内除此之外没有按运行模式分支。回放驱动用 `SharedAccount.SetReplay`：自治 tick 在推进模拟场所之前先令到期入场失效并修剪已结束的挂单定义。
 
-**实盘/dry_run 行为变更清单**（规则合一后，下列原先只在回测门面生效的规则现在对实盘一视同仁；升级后先在 dry_run 验证）：
+**回放与实盘共用的订单规则**（同一份管理器实现，实盘上线前先在 dry_run 验证）：
 
-| 规则 | 旧实盘行为 | 新行为 | 配置键 |
-|---|---|---|---|
-| 默认下单类型作用于出场 | 未指定 `OrderType` 的出场一律市价 | 出场未指名类型时套用配置的类型；限价风格无价格时取报价被动侧（多头取卖一，空头取买一）或 `DefaultLimitPrice` 回调，回调返回 ≤0 报错 | `order_type` |
-| 入场默认限价 | 套用 `order_type` 的入场已有 | 不变；限价无价格时同样取被动侧或 `DefaultLimitPrice` | `order_type` |
-| 入场默认失效 | 限价入场未设 `StopBars` 不过期 | 限价入场（非 relay）未设 `StopBars` 时取配置值，按已观察的 feed 收盘 bar 计数 | `stop_enter_bars` |
-| 入场/出场不再等待他人投递 | 调用线程可能阻塞等另一个协程的回调投递完成 | 入口立即返回已提交的视图，未投递的回调由正在运行或下一次 drain 投递 | 无 |
-| `OnEnvEnd` 出场 | 无条件发送平仓命令 | 机器人在该品种没有未结 lot 且无未知 lot 时不发送 | 无 |
-| 只挂单（post-only）出场视图 | 出场订单类型显示为 `limit` | 显示 `limit_maker` | 无 |
-| 回调 Info | 无累计手续费 | 成交回调的 `Info["shared_cumulative_fee"]` = lot 累计手续费 | 无 |
-| 部分撤销未成交入场 | 视图数量保持提交时的数量 | 视图 `Enter.Amount` 缩到 owner 当前入场数量 | 无 |
+| 规则 | 行为 | 配置键 |
+|---|---|---|
+| 默认下单类型作用于出场 | 出场未指名类型时套用配置的类型；限价风格无价格时取报价被动侧（多头取卖一，空头取买一）或 `DefaultLimitPrice` 回调，回调返回 ≤0 报错 | `order_type` |
+| 入场默认限价 | 套用 `order_type`；限价无价格时同样取被动侧或 `DefaultLimitPrice` | `order_type` |
+| 入场默认失效 | 限价入场（非 relay）未设 `StopBars` 时取配置值，按已观察的 feed 收盘 bar 计数 | `stop_enter_bars` |
+| 入场/出场不等待他人投递 | 入口立即返回已提交的视图，未投递的回调由正在运行或下一次 drain 投递 | 无 |
+| `OnEnvEnd` 出场 | 机器人在该品种没有未结 lot 且无未知 lot 时不发送 | 无 |
+| 只挂单（post-only）出场视图 | 显示 `limit_maker` | 无 |
+| 回调 Info | 成交回调的 `Info["shared_cumulative_fee"]` = lot 累计手续费 | 无 |
+| 部分撤销未成交入场 | 视图 `Enter.Amount` 缩到 owner 当前入场数量 | 无 |
 
 保留的 Hub owner 规则（回放现在也遵循，实盘不变）：准入按登记者键、取最严格限制且拒绝返回 `(nil, nil)`（不报错）；入场 `StopBars` 只数已观察的 feed 收盘 bar；订单视图每次轮询重建为新对象（不原地修改）；带 `OrderID` 的出场强制 `Force`；`DefaultLimitPrice` 在实盘由 Hub 客户端提供；不支持的改单动作只告警并跳过，不冻结账户；owner 拒绝/冻结与 fencing 语义不变；journal 先落盘后发送不变。
 
-混合回放时序差异（相对已删除的 `SharedOrderMgr`）：入场 `StopBars` 按观察到的 feed bar 而非决策间隔内的报价 bar 计数；入场到期在推进模拟场所之前处理；阶梯止盈每个观察 bar 最多触发一档（下一档在下一根 bar 重新武装，`TestReplayLadderFiresOneRungPerObservedBar`）；订单 ID 由 journal 序号确定，session 取写者 epoch。
+混合回放的时序特点：入场 `StopBars` 按观察到的 feed bar 而非决策间隔内的报价 bar 计数；入场到期在推进模拟场所之前处理；阶梯止盈每个观察 bar 最多触发一档（下一档在下一根 bar 重新武装，`TestReplayLadderFiresOneRungPerObservedBar`）；订单 ID 由 journal 序号确定，session 取写者 epoch。
 
 ### 11. 远端 Hub 与共享执行（Hub / Shared）
 
-- 选择：`odmgr_local.go` 的 `InitBridgeOrderMgr` 按 `deps.ExecKind()`：`ExecHub` 走 Hub，否则走 Shared（`LocalAccount` 桥的 runtime 同时有 `SharedExecution`，`ExecKind` 仍为 `ExecHub`）。
+- 选择：`odmgr_local.go` 的 `InitBridgeOrderMgr` = `InitTSOrderMgr`，要求 `deps.ExecKind() == ExecHub`（远端 Hub、内嵌 `LocalAccount` 桥、回测的进程内 `ReplayHub` 都是 `ExecHub`；内嵌桥的 runtime 同时有 `SharedExecution`），否则 panic；无此类账户的 runtime 用 `InitSimOrderMgr`。
 - Hub 下单（facade 订单 ID 为 52 位随机正整数，浏览器按 float64 读取仍精确）：`TSOrderMgr.EnterOrder` → `enterLocked`（`ts_order_mgr.go`：幂等 hash、准入 `admitTimeSeriesEntry`、`BridgeTimeSeriesEntryCommand`、`saveLocked`、`sendLocked`）。命令“先冻结后异步发送”（`enterLocked` 内先 `saveLocked`，再 `submitLocked` 交给唯一的发送协程 `sendLoop`，`ts_order_send.go`）：策略回调从不等待场所 I/O，发送协程按序号顺序对 owner 调用且不持 `m.mu`，失败按增长间隔重试同一冻结命令；owner 受理前订单为 pending、结果未知为 unknown，通过 `TSOrderMgr.SubmitState(orderID)` 读取（订单对象与策略共享，发送协程不改写其 Info），`trackUnknownLocked` 在超过 `order_guard.unknown_deadline_secs` 时向策略给出一次 `venue_unknown_outcome`（订单仍由 owner 按 client order id 对账，永不重发）。`HubOrderBridgeConfig.SyncSend` 仅供确定性测试使用（调用方等待 owner 应答，同时不运行发送协程的重发，避免被拒命令在后台再次被 owner 拒绝一次）。失败类别与自动重试规则见 `06_execution.md` “订单提交失败策略”。
 - Hub 投影：`run`（100ms ticker）→ `poll`（`ts_order_projection.go`）→ 逐事件 fold、`saveLocked`、`deliverPending`（`ts_order_projection.go`）→ `AdvanceProjection`（`ts_order_projection.go`）。持仓归零、入场不会再成交且当前页已完整回放的 lot，其视图经 `orderArchiver` 归档一次，结果记入 journal 的 `HubProjectedLot.Archived`；归档行使用订单库自增 ID，`Info["archive_key"]`（账户键 + 策略 + lot）保证重复调用与重启后不产生第二行。启动：`NewTSOrderMgr`：flock → 校验 journal identity → `ClaimStrategyWriter` fencing → `ResumeCommands`。
 - 开仓或平仓提交收到 `account.ErrStaleStrategyWriter` 时立即返回错误。冻结命令保持未完成，后续重发或提交新命令时仍受 owner 的写者顺序校验。
 - Hub 订单视图（`viewLocked`，`ts_order_view_state.go`）：每次轮询由 journal 重建，对策略的语义与回测订单对齐。① 利润：未平仓（含部分平仓）视图 `Profit` = 已实现 + 资金费 + 剩余数量按标记价的浮盈 − 手续费，`ProfitRate` = `Profit / (Enter.Average × Enter.Filled)`；标记价取 `UpdateByDataSeries` 最近一根 bar 的收盘价，其次 runtime 的最后 bar 价，均未知时保持仅已实现；完全平仓视图取账本结果（与归档行同口径）。`MaxPftRate`/`MaxDrawDown` 是存于 `HubProjectedLot` 的运行极值（规则同 `UpdateProfits`，含 `LegacyOrderMetrics`），随 journal 持久化，回调克隆同样携带。② 策略 Info：`SetInfo` 经视图上的 `SetInfoHook` 暂存（只取 `infoMu`，可在回调内调用），下次重建时落入 `HubProjectedLot.StratInfo` 并随 journal 保存、重放到每个重建视图和回调克隆；系统键（`shared_*`、`exit_tags`、止损止盈触发器、`ormo.OdInfo*`）不会被覆盖；值须可 JSON 序列化，否则仅 WARN 一次并只保留在当前对象上；重启后值为 JSON 形态（数字为 float64）；条目随 lot 保留（lot 不被删除）。③ 显式减仓：`ExitTag` 仅在该命令覆盖受理时的全部持仓（`ExitFull`，受理时判定并存入 lot）或无减仓数量信息时暴露；部分减仓不设 `ExitTag`，标签记入 `Info["exit_tags"]`，剩余仓位 `CanClose()` 仍为真；之后由保护全平则取保护标签。④ 入场部分成交后剩余被撤销/过期（或 `Filled`）时，数量取已入场量，视图为 `FullEnter`。
 - 混合回放：`InitTSOrderMgr`（`HubOrderBridgeConfig.Replay`）→ 同一 `poll`/`deliverPending`；每根 bar 由 `advanceReplay`（`ts_replay.go`）观察 feed 并以模拟时钟推进 owner 挂单，随后同步 `Poll`，回调在调用线程内派发。
-- 改单：Hub `EditOrder`（`ts_order_edit.go`）→ `editLocked`（乐观并发 `CommandRevision`，冻结键 `<strat>/edit/<id>`）；Shared `EditOrder`（`shared_order_mgr.go`）。
+- 改单：Hub `EditOrder`（`ts_order_edit.go`）→ `editLocked`（乐观并发 `CommandRevision`，冻结键 `<strat>/edit/<id>`）；改单监听（`OrderState.SetSoftwareEditListener`）只由 `TSOrderMgr` 安装，回测订单的改单直接生效在订单对象上。
   - 入口闸门 `ormo.fireOdEdit`：监听器仅对 `Status > Init` 的订单触发；带 `Info["shared_lot"]` 的 Hub 订单（含 `Init` 的未成交挂单）只要有 ID 就转发，因此未成交限价入场上的 `SetEnterLimit`/`SetStopLoss`/`SetTakeProfit`/追踪修改都会到达 owner（owner 对未成交 lot 接受 `edit_limit` 与 `set_protections`，后者替换待生效的保护规格，成交后启用）。
   - 命令 ID 带后缀 `/edt`（`hubFollowupEdit`，同 `/lad`、`/oco` 约定）；`poll` 对 `StrategyAccepted` 事件只在 ID 非后续命令/非改单时投递 `OdChgEnter`/`OdChgExit`，改单不触发“订单创建”回调（与 `SimBroker` 一致），重启与重放后同样成立。
   - 改单是建议性的，失败不停止机器人：lot 已终结/未映射、定义缺失、发送前的 Hub I/O 错误、非法改单（`errHubEditSkipped`）记 WARN 并忽略，且不占用命令序号（序号在冻结前最后分配）；owner 封闭码拒绝，或同一冻结改单累计 `hubEditAttempts`（3）次发送失败（过期 revision 等经 RPC 只表现为通用失败），则标记 `Done`+`Rejected` 并 WARN，之后不再重发，`ResumeCommands` 对未确认的改单也不再因重发失败而中止；其间失败视为未确认（`errHubEditUnconfirmed`），保留冻结并重试。仍致命的只有 journal 保存、writer 序号分配，以及入场/退出命令的失败。保护限价（`StopLossLimit`/`TakeProfitLimit`）与入场一样按 `PriceTick` 取整，触发价不取整。
-- Hub 账户指标读取（`ts_account_reader.go`）：`Account.Metrics()` 对共享账户、Hub 桥、`HubAccountReader` 绑定三种运行时都经 execution 账户读取（`runtimeValuation`（`biz/trader/account_metrics.go`）先判 `SharedExecution`，再判 `HubOrderBridge`，最后判读取器）。`HubAccountReader` 只读：每次刷新对 Hub 做一次 `Snapshot`，并对有持仓的品种各取一次 `VisibleQuote` 求中间价作标记价，再由 `snapshotToAccountMetrics` 换算；从不发送命令、认领 writer 或写 journal。绑定有两类：因子-only Hub 机器人（无时序订单管理器）在 `entry/engine_factor_hub.go` 中 `binding.Legacy == nil` 时调用 `BindHubAccountReader`（存于 `TradingState` 的 `HubReaderBinding` 槽，重复绑定或运行时已有 `SharedExecution`/`HubOrderBridge` 则报错，返回的 release 解除绑定）；时序 Hub 机器人由 `HubTSAccountReader` 按运行时缓存一个读取器（桥配置指针变化时重建）。缓存 TTL 1 秒、单次刷新超时 3 秒（`hubAccountReaderTTL`/`hubAccountReaderTimeout`；TTL 用所属运行时的时钟度量，`SetClock` 可替换，测试以手动推进的时钟取代墙钟，缓存命中不依赖机器速度；刷新请求挂在运行时 ctx 上），失败返回空指标（`Valid=false`）并同样缓存一个 TTL；因此策略权益读取与逐 bar 权益观察共享一次 `Snapshot`，亚秒级回调（如 `OnTick`）看到的账户指标最多滞后 1 秒。时序读取器另带 `hubOrderStamp`（本机器人各实现 `OrderStamper` 的管理器，即 `TSOrderMgr`，其 `journal.Serial` 与 `Cursor` 之和）：自己发出命令或轮询应用了账本变化就提前使缓存失效；管理器正忙（`mu` 被占用）时 stamp 不可信，本次读取不入缓存。`ExecutionAccountBalance` 对读取器绑定返回其结算币种并标记 `remote`，仪表盘因此对因子-only Hub 机器人给出余额（见 `08_entry_opt_web_rpc.md`）。
+- Hub 账户指标读取（`ts_account_reader.go`）：`Account.Metrics()` 对共享账户、Hub 桥、`HubAccountReader` 绑定三种运行时都经 execution 账户读取（`runtimeValuation`（`biz/trader/account_metrics.go`）先判 `SharedExecution`，再判 `HubOrderBridge`，最后判读取器）。`HubAccountReader` 只读：每次刷新对 Hub 做一次 `Snapshot`，并对有持仓的品种各取一次 `VisibleQuote` 求中间价作标记价，再由 `snapshotToAccountMetrics` 换算；从不发送命令、认领 writer 或写 journal。绑定有两类：因子-only Hub 机器人（无时序订单管理器）在 `entry/engine_factor_hub.go` 中 `binding.TS == nil` 时调用 `BindHubAccountReader`（存于 `TradingState` 的 `HubReaderBinding` 槽，重复绑定或运行时已有 `SharedExecution`/`HubOrderBridge` 则报错，返回的 release 解除绑定）；时序 Hub 机器人由 `HubTSAccountReader` 按运行时缓存一个读取器（桥配置指针变化时重建）。缓存 TTL 1 秒、单次刷新超时 3 秒（`hubAccountReaderTTL`/`hubAccountReaderTimeout`；TTL 用所属运行时的时钟度量，`SetClock` 可替换，测试以手动推进的时钟取代墙钟，缓存命中不依赖机器速度；刷新请求挂在运行时 ctx 上），失败返回空指标（`Valid=false`）并同样缓存一个 TTL；因此策略权益读取与逐 bar 权益观察共享一次 `Snapshot`，亚秒级回调（如 `OnTick`）看到的账户指标最多滞后 1 秒。时序读取器另带 `hubOrderStamp`（本机器人各实现 `OrderStamper` 的管理器，即 `TSOrderMgr`，其 `journal.Serial` 与 `Cursor` 之和）：自己发出命令或轮询应用了账本变化就提前使缓存失效；管理器正忙（`mu` 被占用）时 stamp 不可信，本次读取不入缓存。`ExecutionAccountBalance` 对读取器绑定返回其结算币种并标记 `remote`，仪表盘因此对因子-only Hub 机器人给出余额（见 `08_entry_opt_web_rpc.md`）。
 
 #### Hub 阶梯止盈与 OCO（`ts_order_ladder.go`）
 
 owner 的 lot 只有一个止盈；OCO 组由 owner 在挂单推进中执行互斥（`execution/account/pending_oco.go`，见 `06_execution.md`），`TSOrderMgr` 在机器人侧用既有命令编排阶梯止盈并补发 OCO 撤销：
 
-- **创建**：`enterLocked` 在 `newHubLotPlan` 中解析 `TakeProfits`（`Val/Rate` 相对参考价：`Limit`，否则 `Stop`，否则中间价；阶梯按价格由近及远排序）与 `OCOGroup`（组名随创建命令写入 `PendingCreateSpec.OCOGroup`，由 owner 持有）；某级解析出非正价格则拒绝入场（`errSharedEntryRejected`，告警 `entry rejected: take-profit ladder / OCO group cannot be expressed on the Hub path`），不静默丢弃。第一级随创建命令作为 lot 的止盈（`BridgeTimeSeriesEntryCommand` → `ladderSpecsFromBase`），其 `Rate` 是占「剩余仓位」的比例（与回测 `SimBroker` 一致，末级且总比例 ≥ 0.999 时为 1）。计划存入 journal 的 `Plans`（键为 `hubLotKey`），进行中的后续命令存入 `Followups`；后者刻意不进 `Commands`，因为通用重发路径把发送失败视为机器人致命错误，这对入场是对的，对派生的后续命令是错的。
+- **创建**：`enterLocked` 在 `newHubLotPlan` 中解析 `TakeProfits`（`Val/Rate` 相对参考价：`Limit`，否则 `Stop`，否则中间价；阶梯按价格由近及远排序）与 `OCOGroup`（组名随创建命令写入 `PendingCreateSpec.OCOGroup`，由 owner 持有）；某级解析出非正价格则拒绝入场（`hubDropLadder`，经 `queueRequestDropLocked` 以 `ladder_unsupported` 通知策略，告警 `entry rejected: take-profit ladder / OCO group cannot be expressed on the Hub path`），不静默丢弃。第一级随创建命令作为 lot 的止盈（`BridgeTimeSeriesEntryCommand` → `ladderSpecsFromBase`），其 `Rate` 是占「剩余仓位」的比例（与回测 `SimBroker` 一致，末级且总比例 ≥ 0.999 时为 1）。计划存入 journal 的 `Plans`（键为 `hubLotKey`），进行中的后续命令存入 `Followups`；后者刻意不进 `Commands`，因为通用重发路径把发送失败视为机器人致命错误，这对入场是对的，对派生的后续命令是错的。
 - **对账**：`poll` 在一页投影完整回放后调用 `orchestrateLocked`，逐 lot 比较「journal 认为应安装的」与「owner 报告的」，所以丢失或被拒的命令会在后续轮询中重算。
   - 阶梯：owner 报告当前级已执行（`ProtectionDone` + 已结算的出场且仍有持仓，且 owner 的止盈规格等于本级规格，防止同一次执行被重复计数）→ `advance`（`Remaining` 减去该级 `ExitRate`，下一级生效，`MoveSLToBreakeven` 置 `BEPending`）→ 发送 `set_protections`（命令 ID 后缀 `/lad`），重建完整保护集：止损/追踪沿用原值，止盈换成当前级，保本待办时把止损收紧到不差于入场均价（只收紧不放宽）。`BEPending` 以 owner 实际止损为准清除，命令被拒或丢失时标志保留；入场均价未知时推迟并退避。
   - OCO（机器人侧补充）：owner 已在其 tick 内撤销同 tick 可执行的多余成员与「已有成交成员」的未成交兄弟；机器人在组内任一成员入场有成交（`Entered > 0`、持仓非零或 owner 已有成交步数）后，向同组（策略、品种、组名）其余未成交成员发送 `cancel_entry`（后缀 `/oco`，元数据 `ExitTag=oco_cancel`）；已撤销/过期的成员只记 `OCOCancelled`。
@@ -442,7 +444,7 @@ owner 的 lot 只有一个止盈；OCO 组由 owner 在挂单推进中执行互�
 - **重试**：后续命令先写 journal 再发送，ID 稳定、带写者 epoch/序号。发送失败用同一冻结内容重试（丢失 ACK 时返回原回执，不会二次减仓），间隔 0.5s、1s；累计 `HubFollowupAttempts`（3）次失败后放弃（已生效命令的重放必成功，所以失败说明 owner 未应用），并以指数退避（500ms 起，上限 30s，仅存于内存）后从 owner 最新状态重算新命令。owner 拒绝或发送失败从不使机器人退出，只有 journal 保存与写者序号错误会。
 - **清理**：`PruneLocked` 删除已归档/终态的 lot、入场命令被拒的 lot、已撤销且从未成交的 OCO 败者的计划；OCO 成员在仍有未决同组兄弟时保留。
 - **改单**：lot 带阶梯时，对其止盈的单级改单被拒绝（否则会悄悄替换剩余各级）。
-- **与已删除的 `SharedOrderMgr` 的已知差异**（混合回放现用同一实现，owner 语义决定）：
+- **owner 语义带来的已知差异**（混合回放与实盘同一实现；与回测 `SimBroker` 相比）：
   - 同一 tick 内多个 OCO 成员都可执行时，owner 只保留一个（`oco_simultaneous`）；只有已受保护（已有成交、场所订单、预留或出场）的成员不会被撤销，多个成员都已有成交时全部保持成交（owner 记 WARN），`cancel_entry` 只发给未成交成员。
   - `set_protections` 会清空 owner 对该 lot 的保护运行状态（含追踪止损锚点），所以每次换级都会让追踪止损重新起算。
   - `Val/Rate` 级在入场成交被观察到之前不精确（见上）。
@@ -459,7 +461,7 @@ owner 在准入时拒绝不是价格 tick 整数倍的订单价（`limit_off_tic
 
 #### execution 路径的维护任务（`runtime/live_crons.go`）
 
-execution 机器人由 `entry/execution_robot.go:startExecutionRobotCrons` 在 provider 就绪后调用 `runtime.StartExecutionRobotCrons`（失败只记告警，不停止交易），并启动 runtime 自己的 scheduler（随 `Runtime.Close` 停止）。只注册仅依赖公共行情与 runtime 自身策略状态的任务：小时线补齐（`fetchHourKlinesFromWithRuntime`）、市场重载、K 线延迟监控、收数汇总、策略输出落盘（有运行配置时）。另外在订单库可用（`deps.Orders` 非空）时注册权益曲线记录（见「实盘权益曲线」）。选币轮动、致命亏损检查、触发单校验、余额/仓位轮询、钱包快照、实盘与回测对比不在该路径注册，对应配置键的处理见「支持矩阵」。`close_on_stuck`：延迟监控判定停滞后经 `biz.CloseAccOrders(deps.Trading, account, …)` 平仓，账户管理器即 `TSOrderMgr`/`SharedOrderMgr`（`ExitOrder`，`ExitTagDataStuck`、`Force`）；只处理 runtime 已注册管理器的账户（默认账户），其余账户记错误日志。
+execution 机器人由 `entry/execution_robot.go:startExecutionRobotCrons` 在 provider 就绪后调用 `runtime.StartExecutionRobotCrons`（失败只记告警，不停止交易），并启动 runtime 自己的 scheduler（随 `Runtime.Close` 停止）。只注册仅依赖公共行情与 runtime 自身策略状态的任务：小时线补齐（`fetchHourKlinesFromWithRuntime`）、市场重载、K 线延迟监控、收数汇总、策略输出落盘（有运行配置时）。另外在订单库可用（`deps.Orders` 非空）时注册权益曲线记录（见「实盘权益曲线」）。选币轮动、致命亏损检查、触发单校验、余额/仓位轮询、钱包快照、实盘与回测对比不在该路径注册，对应配置键的处理见「支持矩阵」。`close_on_stuck`：延迟监控判定停滞后经 `biz.CloseAccOrders(deps.Trading, account, …)` 平仓，账户管理器即 `TSOrderMgr`（`ExitOrder`，`ExitTagDataStuck`、`Force`）；只处理 runtime 已注册管理器的账户（默认账户），其余账户记错误日志。
 
 K 线延迟监控只在交易时段内告警：时段日历品种的收数进度登记为下一根期望 bar 的标签（`Grid.Next`，`entry/execution_robot.go`、`runtime/shared_sources_update.go`），`runtime/live_crons.go` 在该标签晚于当前时间时不计延迟，延迟从 `max(最后到达时间, 下一根期望 bar)` 起算；`web/live/dashboard/status_api.go` 的 stale 判定同样顺延。
 
@@ -510,7 +512,7 @@ K 线延迟监控只在交易时段内告警：时段日历品种的收数进度
 ## 扩展与修改指南
 
 - **新增实盘行为**：实盘订单语义在 `execution` 模块与 `TSOrderMgr`（`06_execution.md`）。把「支持矩阵」中的某项迁入 execution 前，先读该项的迁移说明。交易所差异只能在 banexg 适配层实现，不能在 biz 加分支。
-- **新增订单管理器方法**：需同步实现 `SimBroker`、`TSOrderMgr` 两类（`EditOrder` 已有 Local 空实现）。
+- **新增订单管理器方法**：需同步实现 `SimBroker`、`TSOrderMgr` 两类（`EditOrder` 只有 `TSOrderMgr` 有）。
 - **新增订单配置**：加入 `runtimeOrderConfig` 与 `MakeRuntimeOrderConfig`（`odmgr.go`），访问器只读该快照。
 - **撮合/止损/强平**：三处都要调 `callBack` 与 `fireOdChange`，漏一处回调不一致。修改订单字段后置 `DirtyMain`/`DirtyEnter`/`DirtyExit`/`DirtyInfo`，否则不落库。
 - **新增远程动作**：`control/remote_command.go` 加常量、在 `newRemoteActionTable` 注册 `remoteAction{run, digest}`、写 runner 方法；注意 `resolveIdempotency` 与限频。Telegram 新命令：先在 `rpc/telegram_commands.go` 的命令表注册，再加入 `notify.OrderManagerInterface`（`notify/ports.go`），实现走 `RemoteCommandService.Run`，不要直接调 ormo。
@@ -522,7 +524,7 @@ K 线延迟监控只在交易时段内告警：时段日历品种的收数进度
 - **改 K 线/数据系列处理**：只有一条流水线（`feedClosedSeries` → `feedAccounts` → `runAccount`）；模式差异改 `BarPolicy`（`bar_policy.go`），不要在流水线里加 `IsLive/IsBacktest` 判断。串行与并行的区别只在调度（账户与作业层的 `for` 对 `fanOut`）。所有回测（不仅 strict）强制串行且按 key 排序（`OrderedBacktestFor`）。
 - **易踩坑**：
   - 不要新增包级状态或无依赖入口：订单管理器用 `GetOdMgr(deps.Trading, account)`，任务用 `deps.Strategies`，活动订单用 `deps.Orders`，品种的场所用 `deps.Symbols.MarketOf(ins)`（行情 `DataExchange()`、下单 `TradeExchange()`、模拟成交 `PaperExchange()`），账户的场所用 `deps.Markets.AccountExchange(account)`，市场身份用 `deps.Core.Markets`。
-  - 订单管理器与钱包按品种取场所，不持有“运行时的交易所”：`SimBroker.ExchangeFor` 取品种所属市场的规则场所（精度、杠杆档位）；回测的手续费、保证金与维持保证金来自品种的 `rule.RuleSet`，`marketTypeOf(ins)` / `isContractOf(ins)` 按品种及其市场回答现货/合约/反向；多市场下无市场收录的标的得到 `nil` 场所并报 `ErrExgNotInit`，不猜测。真实账户余额快照的合约口径（`contractMarket`：场所把保证金报为已用余额）取自账户所交易的市场（`accountTradesContracts`；未绑定任何市场的模拟/测试账户按全部市场判断），余额同步走 `Markets.AccountExchange(account)`，仅数据市场（无 broker）返回 typed not-supported 错误。
+  - 订单管理器与钱包按品种取场所，不持有“运行时的交易所”：`SimBroker.ExchangeFor` 取品种所属市场的规则场所（精度、杠杆档位）；回测的手续费、保证金与维持保证金来自品种的 `rule.RuleSet`，`marketTypeOf(ins)` 按品种及其市场回答现货/合约/反向；多市场下无市场收录的标的得到 `nil` 场所并报 `ErrExgNotInit`，不猜测。真实账户余额快照的合约口径（`contractMarket`：场所把保证金报为已用余额）取自账户所交易的市场（`accountTradesContracts`；未绑定任何市场的模拟/测试账户按全部市场判断），余额同步走 `Markets.AccountExchange(account)`，仅数据市场（无 broker）返回 typed not-supported 错误。
   - 能力缺失即降级：账户体检读不到持仓时保证金模式记为未知；账户没有交易场所时体检跳过该账户并告警。
   - 工具入参携带 `Markets`：K 线导出/清理/聚合/复权导出遍历全部市场的品种（`marketInstruments` / `resolveInMarkets`），`RunHistSeries` 按品种从其市场的数据场所下载，`NewExgOrderSet` 使用账户的交易场所；zip K 线导入（`KlineLoadRuntimeDeps`）因归档按单一场所的市场 id 命名而要求 `Markets.Sole`。gRPC 数据服务按请求的 (场所, 市场类型) 选择 Runtime 中对应的市场。`live` 的市场表重载定时任务遍历 `Markets.Venues()`，脚本信号按标的所属市场的数据场所拉取 REST K 线。
   - 确定性遍历用 `determinism.go` 的 `ExecutionMapKeys` / `ExecutionStratJobs`；回测中 map 迭代后用 `SortMapOrdersForBacktest`。
@@ -549,7 +551,7 @@ K 线延迟监控只在交易时段内告警：时段日历品种的收数进度
 - `runtime.StartScriptSignal` 由 `entry/script_host.go` 的 `(*Root).startScriptHost` 在 trader 与脚本注册表就绪后、`StartWebAPI` 之前调用（需要运行时绑定的 `LiveShell` 与数据目录）；运行时未绑定数据目录时脚本保持禁用，未启动运行器时 `script_*` 动作返回 "script runner is not available in this runtime"。
 - 信号运行器的交易意图仅支持 dry_run/paper 且需要承载策略任务；`script_enter` 的 `stopLossPct/takeProfitPct/leverage` 等 args 暂未映射，只识别 `cost/limit/stopLoss`。
 - 注册表的自动回滚回调在持有注册表锁时触发；订阅回调只做热更新，移除脚本异步完成。
-- Telegram 订单管理器固定 `Confirmed: true`，因此 `remote_command` 的二次确认对 Telegram 通道不生效。
+- Telegram 订单管理器固定 `Confirmed: true`，因此远程命令的二次确认对 Telegram 通道不生效。
 - `RemoteCommandService` 的幂等记录（seen）无淘汰。
 - 配置示例文件中的数据库 URL、`corp_secret` 仅为示例值。
 - 远程 Hub 账户的企业行动结算不被重述；实盘旧腿与新腿之间有敞口空档，涨跌停预检依赖 K 线 `limit_*` 或场所快照，二者都没有则照常发送；重试用尽后需人工处理或等待到期保护；`rank>=2` 的换月按日决定；不支持 panama/加法复权（`02`）。
