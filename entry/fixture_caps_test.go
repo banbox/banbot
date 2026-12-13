@@ -62,3 +62,7 @@ func (e *legacyEntryExchange) FetchOpenOrders(string, int64, int, map[string]any
 func (e *liveEntryExchange) FetchOrder(string, string, map[string]any) (*banexg.Order, *errs.Error) {
 	return nil, errs.NewMsg(errs.CodeNotSupport, "FetchOrder is not served by the live entry fixture")
 }
+
+func (e *senderEntryExchange) CancelOrder(id, symbol string, _ map[string]any) (*banexg.Order, *errs.Error) {
+	return &banexg.Order{ID: id, Symbol: symbol}, nil
+}
