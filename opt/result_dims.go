@@ -70,6 +70,13 @@ func (r *BTResult) groupByDims(orders []*ormo.InOutOrder) *errs.Error {
 		if err != nil {
 			return nil, err
 		}
+		// sorted before summing: the share total must not depend on map iteration order (float addition order)
+		slices.SortFunc(groups, func(a, b *report.RowItem) int {
+			if c := cmp.Compare(b.ProfitSum, a.ProfitSum); c != 0 {
+				return c
+			}
+			return cmp.Compare(a.Title, b.Title)
+		})
 		var total float64
 		for _, g := range groups {
 			total += g.ProfitSum
@@ -82,12 +89,6 @@ func (r *BTResult) groupByDims(orders []*ormo.InOutOrder) *errs.Error {
 				g.ProfitShare = g.ProfitSum / total
 			}
 		}
-		slices.SortFunc(groups, func(a, b *report.RowItem) int {
-			if c := cmp.Compare(b.ProfitSum, a.ProfitSum); c != 0 {
-				return c
-			}
-			return cmp.Compare(a.Title, b.Title)
-		})
 		return groups, nil
 	}
 	var err *errs.Error
