@@ -4,11 +4,11 @@ import (
 	"context"
 	"testing"
 
-	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/ormtest"
 )
 
 func TestSubQueriesBeginDelegatesToPoolConnection(t *testing.T) {
-	_, err := (&SubQueries{Db: orm.BeginDelegatingDB{}}).Begin(context.Background())
+	_, err := (&SubQueries{Db: ormtest.BeginDelegatingDB{}}).Begin(context.Background())
 	if err != context.Canceled {
 		t.Fatalf("Begin error = %v, want delegated error %v", err, context.Canceled)
 	}

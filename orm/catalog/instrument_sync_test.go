@@ -7,10 +7,11 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/ormtest"
 	"github.com/banbox/banexg"
 )
 
-func syncVenue(t *testing.T, c *Catalog, v *orm.FakeVenue, opts SyncOptions) SyncReport {
+func syncVenue(t *testing.T, c *Catalog, v *ormtest.FakeVenue, opts SyncOptions) SyncReport {
 	t.Helper()
 	report, err := c.SyncVenue(context.Background(), v, opts)
 	if err != nil {
@@ -22,10 +23,10 @@ func syncVenue(t *testing.T, c *Catalog, v *orm.FakeVenue, opts SyncOptions) Syn
 // A first sync stores every market with all its facts and the venue's alias; a second one writes nothing; a
 // changed fact writes exactly one new version and keeps what the master owns.
 func TestSyncVenueIsIncremental(t *testing.T) {
-	orm.EachBackend(t, func(t *testing.T, quest bool) {
+	ormtest.EachBackend(t, func(t *testing.T, quest bool) {
 		c, db := newMemCatalog(t, quest, "binance")
-		venue := orm.NewFakeVenue("binance", orm.CryptoSpotMarket("BTC/USDT", "BTC", "USDT"), orm.CryptoSpotMarket("ETH/USDT", "ETH", "USDT"),
-			orm.CryptoPerpMarket("BTC/USDT:USDT", "BTC", "USDT"))
+		venue := ormtest.NewFakeVenue("binance", ormtest.CryptoSpotMarket("BTC/USDT", "BTC", "USDT"), ormtest.CryptoSpotMarket("ETH/USDT", "ETH", "USDT"),
+			ormtest.CryptoPerpMarket("BTC/USDT:USDT", "BTC", "USDT"))
 
 		report := syncVenue(t, c, venue, SyncOptions{NowMS: 1000})
 		if report != (SyncReport{Added: 3, Aliased: 3}) {
@@ -39,7 +40,7 @@ func TestSyncVenueIsIncremental(t *testing.T) {
 		}
 		seen := map[int32]bool{}
 		for symbol := range venue.Markets {
-			want := orm.WantInstrument(t, venue, symbol)
+			want := ormtest.WantInstrument(t, venue, symbol)
 			got := c.Get("binance", symbol)
 			if got == nil || got.ID <= 0 || got.Ver <= 0 || seen[got.ID] {
 				t.Fatalf("%s after sync = %+v", symbol, got)
@@ -59,7 +60,7 @@ func TestSyncVenueIsIncremental(t *testing.T) {
 		if perp.Kind != orm.KindPerp || perp.ListMs != 1567965300000 || perp.MaxLeverage != 125 || perp.Taker != 0.0005 {
 			t.Fatalf("perp facts = %+v", perp)
 		}
-		if aliases := db.liveAliases(); len(aliases) != 3 || aliases[0].Source != "binance" {
+		if aliases := db.LiveAliases(); len(aliases) != 3 || aliases[0].Source != "binance" {
 			t.Fatalf("stored aliases = %+v", aliases)
 		}
 
@@ -119,14 +120,14 @@ func TestSyncVenueRejectsBadInput(t *testing.T) {
 	if _, err := c.SyncVenue(context.Background(), nil, SyncOptions{}); err == nil {
 		t.Fatal("nil venue accepted")
 	}
-	if _, err := c.SyncVenue(context.Background(), &orm.FakeVenue{}, SyncOptions{}); err == nil {
+	if _, err := c.SyncVenue(context.Background(), &ormtest.FakeVenue{}, SyncOptions{}); err == nil {
 		t.Fatal("venue without info accepted")
 	}
 	var none *Catalog
-	if _, err := none.SyncVenue(context.Background(), orm.NewFakeVenue("binance"), SyncOptions{}); err == nil {
+	if _, err := none.SyncVenue(context.Background(), ormtest.NewFakeVenue("binance"), SyncOptions{}); err == nil {
 		t.Fatal("nil catalog accepted")
 	}
-	bad := orm.NewFakeVenue("binance")
+	bad := ormtest.NewFakeVenue("binance")
 	bad.Markets["X"] = &banexg.Market{}
 	if _, err := c.SyncVenue(context.Background(), bad, SyncOptions{}); err == nil {
 		t.Fatal("market without a symbol accepted")
@@ -139,13 +140,13 @@ func TestSyncVenueRejectsBadInput(t *testing.T) {
 // Instruments the venue stopped listing get a delist time; one that is tradable again loses it (issue #137);
 // instruments outside the synced subset (Covers) and of other venues are not judged.
 func TestSyncVenueDelistsRelistsAndRespectsCovers(t *testing.T) {
-	orm.EachBackend(t, func(t *testing.T, quest bool) {
+	ormtest.EachBackend(t, func(t *testing.T, quest bool) {
 		c, db := newMemCatalog(t, quest, "binance")
-		btc, eth := orm.CryptoSpotMarket("BTC/USDT", "BTC", "USDT"), orm.CryptoSpotMarket("ETH/USDT", "ETH", "USDT")
-		perp := orm.CryptoPerpMarket("BTC/USDT:USDT", "BTC", "USDT")
-		venue := orm.NewFakeVenue("binance", btc, eth, perp)
+		btc, eth := ormtest.CryptoSpotMarket("BTC/USDT", "BTC", "USDT"), ormtest.CryptoSpotMarket("ETH/USDT", "ETH", "USDT")
+		perp := ormtest.CryptoPerpMarket("BTC/USDT:USDT", "BTC", "USDT")
+		venue := ormtest.NewFakeVenue("binance", btc, eth, perp)
 		syncVenue(t, c, venue, SyncOptions{NowMS: 1000})
-		syncVenue(t, c, orm.NewFakeVenue("okx", orm.CryptoSpotMarket("ETH/USDT", "ETH", "USDT")), SyncOptions{NowMS: 1000})
+		syncVenue(t, c, ormtest.NewFakeVenue("okx", ormtest.CryptoSpotMarket("ETH/USDT", "ETH", "USDT")), SyncOptions{NowMS: 1000})
 		ethID, perpID, okxID := c.Get("binance", "ETH/USDT").ID, c.Get("binance", "BTC/USDT:USDT").ID, c.Get("okx", "ETH/USDT").ID
 		writes := db.InsWrites
 		spotOnly := func(ins *orm.Instrument) bool { return ins.Kind == orm.KindSpot }
@@ -214,9 +215,9 @@ func TestSyncVenueDelistsRelistsAndRespectsCovers(t *testing.T) {
 			t.Fatalf("instrument of another venue was delisted: %+v", got)
 		}
 		// a dated contract carries its expiry as delist time from the venue: a sync does not clear it
-		dated := orm.CryptoPerpMarket("BTC/USDT:USDT-260327", "BTC", "USDT")
+		dated := ormtest.CryptoPerpMarket("BTC/USDT:USDT-260327", "BTC", "USDT")
 		dated.Swap, dated.Future, dated.Expiry = false, true, 1774598400000
-		all := orm.NewFakeVenue("binance", btc, eth, perp, dated)
+		all := ormtest.NewFakeVenue("binance", btc, eth, perp, dated)
 		syncVenue(t, c, all, SyncOptions{NowMS: 10000})
 		if got := c.Get("binance", "BTC/USDT:USDT-260327"); got == nil || got.Kind != orm.KindFuture || got.DelistMs != 1774598400000 {
 			t.Fatalf("dated contract = %+v", got)
@@ -233,10 +234,10 @@ func TestSyncVenueDelistsRelistsAndRespectsCovers(t *testing.T) {
 // The same listed instrument reported by two venues is one instrument: scope is the listing MIC, each venue
 // contributes an alias.
 func TestSyncVenueSharesListedInstrumentAcrossVenues(t *testing.T) {
-	orm.EachBackend(t, func(t *testing.T, quest bool) {
+	ormtest.EachBackend(t, func(t *testing.T, quest bool) {
 		c, db := newMemCatalog(t, quest, "alpaca")
-		alpaca := orm.NewFakeVenue("alpaca", orm.ListedStockMarket("AAPL", "XNAS", 0.01), orm.ListedStockMarket("MSFT", "XNAS", 0.01))
-		ibkr := orm.NewFakeVenue("ibkr", orm.ListedStockMarket("AAPL", "XNAS", 0.01), orm.ListedStockMarket("IBM", "XNYS", 0.01))
+		alpaca := ormtest.NewFakeVenue("alpaca", ormtest.ListedStockMarket("AAPL", "XNAS", 0.01), ormtest.ListedStockMarket("MSFT", "XNAS", 0.01))
+		ibkr := ormtest.NewFakeVenue("ibkr", ormtest.ListedStockMarket("AAPL", "XNAS", 0.01), ormtest.ListedStockMarket("IBM", "XNYS", 0.01))
 
 		if report := syncVenue(t, c, alpaca, SyncOptions{NowMS: 1000}); report != (SyncReport{Added: 2, Aliased: 2}) {
 			t.Fatalf("alpaca sync = %+v", report)
@@ -259,13 +260,13 @@ func TestSyncVenueSharesListedInstrumentAcrossVenues(t *testing.T) {
 		if got := c.Aliases(aapl.ID); !reflect.DeepEqual(got, want) {
 			t.Fatalf("aliases of the shared instrument = %+v", got)
 		}
-		if live := db.live(); len(live) != 3 || db.InsWrites != 3 || len(db.Versions(aapl.ID)) != 1 {
+		if live := db.Live(); len(live) != 3 || db.InsWrites != 3 || len(db.Versions(aapl.ID)) != 1 {
 			t.Fatalf("master holds %d instruments after two venues (writes %d)", len(live), db.InsWrites)
 		}
 		if !c.OnVenue(aapl, "alpaca") || !c.OnVenue(aapl, "ibkr") || c.OnVenue(c.Get("XNAS", "MSFT"), "ibkr") || c.OnVenue(c.Get("XNYS", "IBM"), "alpaca") {
 			t.Fatal("venue membership is wrong")
 		}
-		if got := orm.CatalogSIDs(c.ListVenue("ibkr")); len(got) != 2 {
+		if got := ormtest.CatalogSIDs(c.ListVenue("ibkr")); len(got) != 2 {
 			t.Fatalf("ibkr lists %v", got)
 		}
 		// a venue that stops listing the shared instrument delists it for nobody else to notice silently:
@@ -283,8 +284,8 @@ func TestSyncVenueSharesListedInstrumentAcrossVenues(t *testing.T) {
 		if got, err := fresh.Resolve("AAPL"); err != nil || got.ID != aapl.ID {
 			t.Fatalf("fresh runtime resolves AAPL to %+v %v", got, err)
 		}
-		if db.InsWrites != 3 || len(db.liveAliases()) != 4 {
-			t.Fatalf("fresh runtime wrote: instruments %d, aliases %+v", db.InsWrites, db.liveAliases())
+		if db.InsWrites != 3 || len(db.LiveAliases()) != 4 {
+			t.Fatalf("fresh runtime wrote: instruments %d, aliases %+v", db.InsWrites, db.LiveAliases())
 		}
 	})
 }
@@ -292,38 +293,38 @@ func TestSyncVenueSharesListedInstrumentAcrossVenues(t *testing.T) {
 // A runtime whose catalog already holds other venues syncs a venue whose instruments are stored but not
 // loaded: the stored sids are found, nothing is duplicated.
 func TestSyncVenueFindsStoredInstrumentsFromALoadedCatalog(t *testing.T) {
-	orm.EachBackend(t, func(t *testing.T, quest bool) {
+	ormtest.EachBackend(t, func(t *testing.T, quest bool) {
 		c, db := newMemCatalog(t, quest, "alpaca")
-		syncVenue(t, c, orm.NewFakeVenue("alpaca", orm.ListedStockMarket("AAPL", "XNAS", 0.01)), SyncOptions{NowMS: 1000})
+		syncVenue(t, c, ormtest.NewFakeVenue("alpaca", ormtest.ListedStockMarket("AAPL", "XNAS", 0.01)), SyncOptions{NowMS: 1000})
 		aapl := c.Get("XNAS", "AAPL")
 
 		busy := newMemCatalogOn(t, db, "binance")
-		syncVenue(t, busy, orm.NewFakeVenue("binance", orm.CryptoSpotMarket("BTC/USDT", "BTC", "USDT")), SyncOptions{NowMS: 2000})
+		syncVenue(t, busy, ormtest.NewFakeVenue("binance", ormtest.CryptoSpotMarket("BTC/USDT", "BTC", "USDT")), SyncOptions{NowMS: 2000})
 		if busy.BySID(aapl.ID) != nil {
 			t.Fatal("precondition: the busy catalog must not hold the XNAS instrument yet")
 		}
 		writes := db.InsWrites
-		report := syncVenue(t, busy, orm.NewFakeVenue("ibkr", orm.ListedStockMarket("AAPL", "XNAS", 0.01)), SyncOptions{NowMS: 3000})
+		report := syncVenue(t, busy, ormtest.NewFakeVenue("ibkr", ormtest.ListedStockMarket("AAPL", "XNAS", 0.01)), SyncOptions{NowMS: 3000})
 		if report != (SyncReport{Aliased: 1}) {
 			t.Fatalf("sync of a stored instrument = %+v, want only the new alias", report)
 		}
 		if got := busy.Get("XNAS", "AAPL"); got == nil || got.ID != aapl.ID {
 			t.Fatalf("stored instrument = %+v, want sid %d", got, aapl.ID)
 		}
-		if db.InsWrites != writes || len(db.live()) != 2 {
-			t.Fatalf("a stored instrument was written again: %d writes, %d instruments", db.InsWrites-writes, len(db.live()))
+		if db.InsWrites != writes || len(db.Live()) != 2 {
+			t.Fatalf("a stored instrument was written again: %d writes, %d instruments", db.InsWrites-writes, len(db.Live()))
 		}
 	})
 }
 
 // A venue that is not the authority for rules (a data vendor beside a broker) contributes identity only.
 func TestSyncVenueKeepFacts(t *testing.T) {
-	orm.EachBackend(t, func(t *testing.T, quest bool) {
+	ormtest.EachBackend(t, func(t *testing.T, quest bool) {
 		c, db := newMemCatalog(t, quest, "alpaca")
-		syncVenue(t, c, orm.NewFakeVenue("alpaca", orm.ListedStockMarket("AAPL", "XNAS", 0.01)), SyncOptions{NowMS: 1000})
+		syncVenue(t, c, ormtest.NewFakeVenue("alpaca", ormtest.ListedStockMarket("AAPL", "XNAS", 0.01)), SyncOptions{NowMS: 1000})
 		aapl := c.Get("XNAS", "AAPL")
 		// the vendor reports another tick for the known instrument and knows one more
-		vendor := orm.NewFakeVenue("polygon", orm.ListedStockMarket("AAPL", "XNAS", 0.0001), orm.ListedStockMarket("NVDA", "XNAS", 0.0001))
+		vendor := ormtest.NewFakeVenue("polygon", ormtest.ListedStockMarket("AAPL", "XNAS", 0.0001), ormtest.ListedStockMarket("NVDA", "XNAS", 0.0001))
 
 		report := syncVenue(t, c, vendor, SyncOptions{KeepFacts: true, NowMS: 2000})
 		if report != (SyncReport{Added: 1, Aliased: 2}) {
@@ -333,7 +334,7 @@ func TestSyncVenueKeepFacts(t *testing.T) {
 			t.Fatalf("KeepFacts rewrote a known instrument: %+v", got)
 		}
 		nvda := c.Get("XNAS", "NVDA")
-		if nvda == nil || nvda.Tick != 0.0001 || !nvda.SameFacts(orm.WantInstrument(t, vendor, "NVDA")) {
+		if nvda == nil || nvda.Tick != 0.0001 || !nvda.SameFacts(ormtest.WantInstrument(t, vendor, "NVDA")) {
 			t.Fatalf("a new instrument must carry the vendor's facts: %+v", nvda)
 		}
 		if c.ByAlias("polygon", "AAPL").ID != aapl.ID {
@@ -349,7 +350,7 @@ func TestSyncVenueKeepFacts(t *testing.T) {
 		}
 		// without KeepFacts the venue's facts win
 		writes := db.InsWrites
-		vendor.Markets["NVDA"] = orm.ListedStockMarket("NVDA", "XNAS", 0.0001)
+		vendor.Markets["NVDA"] = ormtest.ListedStockMarket("NVDA", "XNAS", 0.0001)
 		if report = syncVenue(t, c, vendor, SyncOptions{NowMS: 4000}); report.Updated != 1 || report.Relisted != 1 {
 			t.Fatalf("authoritative sync = %+v, want AAPL updated and NVDA relisted", report)
 		}
@@ -369,12 +370,12 @@ func TestSyncVenueRescopesInstrumentThroughVenueAlias(t *testing.T) {
 			name = "catalog holding another venue"
 		}
 		t.Run(name, func(t *testing.T) {
-			orm.EachBackend(t, func(t *testing.T, quest bool) {
+			ormtest.EachBackend(t, func(t *testing.T, quest bool) {
 				c, db := newMemCatalog(t, quest, "alpaca")
 				// what the migration leaves: identity and listing times, no facts, the venue alias
-				db.seed(&orm.Instrument{ID: 7, Scope: "alpaca", Symbol: "AAPL", ListMs: 345600000, AggRules: `{"price":"last"}`},
+				db.Seed(&orm.Instrument{ID: 7, Scope: "alpaca", Symbol: "AAPL", ListMs: 345600000, AggRules: `{"price":"last"}`},
 					&orm.Instrument{ID: 8, Scope: "binance", Symbol: "BTC/USDT"})
-				db.seedAliases(orm.SymbolAlias{Sid: 7, Source: "alpaca", RawID: "AAPL"}, orm.SymbolAlias{Sid: 8, Source: "binance", RawID: "BTC/USDT"})
+				db.SeedAliases(orm.SymbolAlias{Sid: 7, Source: "alpaca", RawID: "AAPL"}, orm.SymbolAlias{Sid: 8, Source: "binance", RawID: "BTC/USDT"})
 				if preloaded {
 					if err := memCatalogQueries(t, c).LoadVenue("binance"); err != nil {
 						t.Fatal(err)
@@ -383,7 +384,7 @@ func TestSyncVenueRescopesInstrumentThroughVenueAlias(t *testing.T) {
 						t.Fatal("precondition: only the other venue is loaded")
 					}
 				}
-				venue := orm.NewFakeVenue("alpaca", orm.ListedStockMarket("AAPL", "XNAS", 0.01))
+				venue := ormtest.NewFakeVenue("alpaca", ormtest.ListedStockMarket("AAPL", "XNAS", 0.01))
 
 				report := syncVenue(t, c, venue, SyncOptions{NowMS: 1000})
 				if report != (SyncReport{Updated: 1}) {
@@ -406,7 +407,7 @@ func TestSyncVenueRescopesInstrumentThroughVenueAlias(t *testing.T) {
 				if len(vers) != 2 || vers[0].Ins.Scope != "alpaca" || vers[1].Ins.Scope != "XNAS" || vers[1].Deleted {
 					t.Fatalf("versions of the re-scoped sid = %+v", vers)
 				}
-				live := db.live()
+				live := db.Live()
 				if len(live) != 2 || db.InsWrites != 1 || db.AliasWrites != 0 {
 					t.Fatalf("re-scoping created instruments or aliases: %d live, %d versions, %d aliases written", len(live), db.InsWrites, db.AliasWrites)
 				}
@@ -414,7 +415,7 @@ func TestSyncVenueRescopesInstrumentThroughVenueAlias(t *testing.T) {
 					t.Fatalf("sync after re-scoping = %+v", report)
 				}
 				// another venue reporting the same listed instrument now shares the sid
-				if report = syncVenue(t, c, orm.NewFakeVenue("ibkr", orm.ListedStockMarket("AAPL", "XNAS", 0.01)), SyncOptions{NowMS: 3000}); report != (SyncReport{Aliased: 1}) {
+				if report = syncVenue(t, c, ormtest.NewFakeVenue("ibkr", ormtest.ListedStockMarket("AAPL", "XNAS", 0.01)), SyncOptions{NowMS: 3000}); report != (SyncReport{Aliased: 1}) {
 					t.Fatalf("second venue after re-scoping = %+v", report)
 				}
 				if c.ResolveVenue("ibkr", "AAPL").ID != 7 {
@@ -428,11 +429,11 @@ func TestSyncVenueRescopesInstrumentThroughVenueAlias(t *testing.T) {
 // ensureVenueInstruments registers what a runtime needs: unknown instruments are stored with all facts, every
 // one gets the venue alias, and facts of known instruments are refreshed in the catalog only.
 func TestEnsureVenueInstrumentsRegistersWithoutRewritingTheMaster(t *testing.T) {
-	orm.EachBackend(t, func(t *testing.T, quest bool) {
+	ormtest.EachBackend(t, func(t *testing.T, quest bool) {
 		c, db := newMemCatalog(t, quest, "binance")
-		venue := orm.NewFakeVenue("binance", orm.CryptoSpotMarket("BTC/USDT", "BTC", "USDT"), orm.CryptoPerpMarket("BTC/USDT:USDT", "BTC", "USDT"))
+		venue := ormtest.NewFakeVenue("binance", ormtest.CryptoSpotMarket("BTC/USDT", "BTC", "USDT"), ormtest.CryptoPerpMarket("BTC/USDT:USDT", "BTC", "USDT"))
 		build := func() []*orm.Instrument {
-			return []*orm.Instrument{orm.WantInstrument(t, venue, "BTC/USDT"), orm.WantInstrument(t, venue, "BTC/USDT:USDT")}
+			return []*orm.Instrument{ormtest.WantInstrument(t, venue, "BTC/USDT"), ormtest.WantInstrument(t, venue, "BTC/USDT:USDT")}
 		}
 		wants := build()
 		if err := c.EnsureVenueInstruments("binance", wants); err != nil {
@@ -498,17 +499,17 @@ func TestEnsureVenueInstrumentsKeepsSIDOfAliasedInstrument(t *testing.T) {
 			name = "catalog holding another venue"
 		}
 		t.Run(name, func(t *testing.T) {
-			orm.EachBackend(t, func(t *testing.T, quest bool) {
+			ormtest.EachBackend(t, func(t *testing.T, quest bool) {
 				c, db := newMemCatalog(t, quest, "alpaca")
-				db.seed(&orm.Instrument{ID: 7, Scope: "alpaca", Symbol: "AAPL", ListMs: 345600000}, &orm.Instrument{ID: 8, Scope: "binance", Symbol: "BTC/USDT"})
-				db.seedAliases(orm.SymbolAlias{Sid: 7, Source: "alpaca", RawID: "AAPL"}, orm.SymbolAlias{Sid: 8, Source: "binance", RawID: "BTC/USDT"})
+				db.Seed(&orm.Instrument{ID: 7, Scope: "alpaca", Symbol: "AAPL", ListMs: 345600000}, &orm.Instrument{ID: 8, Scope: "binance", Symbol: "BTC/USDT"})
+				db.SeedAliases(orm.SymbolAlias{Sid: 7, Source: "alpaca", RawID: "AAPL"}, orm.SymbolAlias{Sid: 8, Source: "binance", RawID: "BTC/USDT"})
 				if preloaded {
 					if err := memCatalogQueries(t, c).LoadVenue("binance"); err != nil {
 						t.Fatal(err)
 					}
 				}
-				venue := orm.NewFakeVenue("alpaca", orm.ListedStockMarket("AAPL", "XNAS", 0.01), orm.ListedStockMarket("MSFT", "XNAS", 0.01))
-				wants := []*orm.Instrument{orm.WantInstrument(t, venue, "AAPL"), orm.WantInstrument(t, venue, "MSFT")}
+				venue := ormtest.NewFakeVenue("alpaca", ormtest.ListedStockMarket("AAPL", "XNAS", 0.01), ormtest.ListedStockMarket("MSFT", "XNAS", 0.01))
+				wants := []*orm.Instrument{ormtest.WantInstrument(t, venue, "AAPL"), ormtest.WantInstrument(t, venue, "MSFT")}
 				if err := c.EnsureVenueInstruments("alpaca", wants); err != nil {
 					t.Fatal(err)
 				}
@@ -519,8 +520,8 @@ func TestEnsureVenueInstrumentsKeepsSIDOfAliasedInstrument(t *testing.T) {
 					t.Fatalf("new instrument = %+v", wants[1])
 				}
 				// only the new instrument and its alias were stored; the stored version of sid 7 is untouched
-				if db.InsWrites != 1 || db.AliasWrites != 1 || len(db.Versions(7)) != 1 || len(db.live()) != 3 {
-					t.Fatalf("writes: %d instruments, %d aliases, %d live", db.InsWrites, db.AliasWrites, len(db.live()))
+				if db.InsWrites != 1 || db.AliasWrites != 1 || len(db.Versions(7)) != 1 || len(db.Live()) != 3 {
+					t.Fatalf("writes: %d instruments, %d aliases, %d live", db.InsWrites, db.AliasWrites, len(db.Live()))
 				}
 			})
 		})
@@ -529,7 +530,7 @@ func TestEnsureVenueInstrumentsKeepsSIDOfAliasedInstrument(t *testing.T) {
 
 // Custom and abstract instruments: registered once, idempotent, versioned when their facts change.
 func TestCatalogRegisterCustomInstruments(t *testing.T) {
-	orm.EachBackend(t, func(t *testing.T, quest bool) {
+	ormtest.EachBackend(t, func(t *testing.T, quest bool) {
 		c, db := newMemCatalog(t, quest, "binance")
 		ctx := context.Background()
 		cpi := &orm.Instrument{ID: 99, Ver: 5, Symbol: "CPI_US", Asset: banexg.AssetIndex, CalendarID: "us_macro", TZ: "America/New_York"}
@@ -625,10 +626,10 @@ func TestMergeVenueFactsKeepsWhatTheMasterOwns(t *testing.T) {
 // next load (the stored row is a newer version of the same sid); a sid that shows up under another identity
 // without a newer version is still rejected.
 func TestLoadVenueFollowsRescopeWrittenByAnotherCatalog(t *testing.T) {
-	orm.EachBackend(t, func(t *testing.T, quest bool) {
+	ormtest.EachBackend(t, func(t *testing.T, quest bool) {
 		writer, db := newMemCatalog(t, quest, "alpaca")
-		db.seed(&orm.Instrument{ID: 7, Scope: "alpaca", Symbol: "AAPL", ListMs: 345600000})
-		db.seedAliases(orm.SymbolAlias{Sid: 7, Source: "alpaca", RawID: "AAPL"})
+		db.Seed(&orm.Instrument{ID: 7, Scope: "alpaca", Symbol: "AAPL", ListMs: 345600000})
+		db.SeedAliases(orm.SymbolAlias{Sid: 7, Source: "alpaca", RawID: "AAPL"})
 		reader := newMemCatalogOn(t, db, "alpaca")
 		if err := memCatalogQueries(t, reader).LoadVenue("alpaca"); err != nil {
 			t.Fatal(err)
@@ -636,7 +637,7 @@ func TestLoadVenueFollowsRescopeWrittenByAnotherCatalog(t *testing.T) {
 		if got := reader.Get("alpaca", "AAPL"); got == nil || got.ID != 7 {
 			t.Fatalf("precondition: reader holds the old identity, got %+v", got)
 		}
-		if report := syncVenue(t, writer, orm.NewFakeVenue("alpaca", orm.ListedStockMarket("AAPL", "XNAS", 0.01)), SyncOptions{NowMS: 1000}); report != (SyncReport{Updated: 1}) {
+		if report := syncVenue(t, writer, ormtest.NewFakeVenue("alpaca", ormtest.ListedStockMarket("AAPL", "XNAS", 0.01)), SyncOptions{NowMS: 1000}); report != (SyncReport{Updated: 1}) {
 			t.Fatalf("re-scoping sync = %+v", report)
 		}
 		if err := memCatalogQueries(t, reader).LoadVenue("alpaca"); err != nil {

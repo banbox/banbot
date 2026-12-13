@@ -7,19 +7,20 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/ormtest"
 	"github.com/banbox/banbot/rule"
 	"github.com/banbox/banexg"
 )
 
 // histCatalog stores three versions (2023-01-01: min notional 10, 2024-01-01: 100, 2025-06-01: 100 with a larger
 // minimum quantity) and loads them into a catalog of the given backend.
-func histCatalog(t *testing.T, quest bool) (*Catalog, *memInstrumentDB) {
+func histCatalog(t *testing.T, quest bool) (*Catalog, *ormtest.MemInstrumentDB) {
 	t.Helper()
 	c, db := newMemCatalog(t, quest, "binance")
 	seedMemCatalog(t, c, db,
-		orm.HistPerp(orm.UtcMS(2023, 1, 1), 10, 0.001),
-		orm.HistPerp(orm.UtcMS(2024, 1, 1), 100, 0.001),
-		orm.HistPerp(orm.UtcMS(2025, 6, 1), 100, 0.01))
+		ormtest.HistPerp(ormtest.UtcMS(2023, 1, 1), 10, 0.001),
+		ormtest.HistPerp(ormtest.UtcMS(2024, 1, 1), 100, 0.001),
+		ormtest.HistPerp(ormtest.UtcMS(2025, 6, 1), 100, 0.01))
 	return c, db
 }
 
@@ -33,20 +34,20 @@ func notionalVerdict(t *testing.T, c *Catalog, atMS int64, price, qty float64) r
 }
 
 func TestRuleSetAtFollowsStoredVersions(t *testing.T) {
-	orm.EachBackend(t, func(t *testing.T, quest bool) {
+	ormtest.EachBackend(t, func(t *testing.T, quest bool) {
 		c, _ := histCatalog(t, quest)
 		if c.HasRuleHistory() {
 			t.Fatal("history is only on after LoadRuleHistory")
 		}
 		current, _ := c.RuleSet(1)
-		if rs, _ := c.RuleSetAt(1, orm.UtcMS(2022, 1, 1)); rs != current {
+		if rs, _ := c.RuleSetAt(1, ormtest.UtcMS(2022, 1, 1)); rs != current {
 			t.Fatal("without history RuleSetAt is RuleSet")
 		}
 		report, loadErr := c.LoadRuleHistory(context.Background(), RuleHistoryPolicy{BeforeFirst: RulesBeforeFirstEarliest})
 		if loadErr != nil {
 			t.Fatal(loadErr)
 		}
-		if report.Instruments != 1 || report.Versions != 3 || report.Dated != 1 || report.FirstVerMS != orm.UtcMS(2023, 1, 1) {
+		if report.Instruments != 1 || report.Versions != 3 || report.Dated != 1 || report.FirstVerMS != ormtest.UtcMS(2023, 1, 1) {
 			t.Fatalf("report = %+v", report)
 		}
 		// 5000 * 0.001 = 5 and 9000 * 0.001 = 9 are below the 10 of 2023; 20000 * 0.001 = 20 is below the 100 of 2024
@@ -56,13 +57,13 @@ func TestRuleSetAtFollowsStoredVersions(t *testing.T) {
 			price, qty   float64
 			wantNotional rule.Reason
 		}{
-			{"before the first version applies the earliest one", orm.UtcMS(2020, 1, 1), 5000, 0.001, rule.BelowMinNotional},
-			{"before the first version, enough for the earliest", orm.UtcMS(2020, 1, 1), 20000, 0.001, rule.OK},
-			{"inside the first version", orm.UtcMS(2023, 6, 1), 20000, 0.001, rule.OK},
-			{"the very ms of a version belongs to it", orm.UtcMS(2024, 1, 1), 20000, 0.001, rule.BelowMinNotional},
-			{"the ms before it belongs to the previous one", orm.UtcMS(2024, 1, 1) - 1, 20000, 0.001, rule.OK},
-			{"latest version", orm.UtcMS(2026, 1, 1), 20000, 0.001, rule.BelowMinNotional},
-			{"latest version, big order", orm.UtcMS(2026, 1, 1), 200000, 0.001, rule.OK},
+			{"before the first version applies the earliest one", ormtest.UtcMS(2020, 1, 1), 5000, 0.001, rule.BelowMinNotional},
+			{"before the first version, enough for the earliest", ormtest.UtcMS(2020, 1, 1), 20000, 0.001, rule.OK},
+			{"inside the first version", ormtest.UtcMS(2023, 6, 1), 20000, 0.001, rule.OK},
+			{"the very ms of a version belongs to it", ormtest.UtcMS(2024, 1, 1), 20000, 0.001, rule.BelowMinNotional},
+			{"the ms before it belongs to the previous one", ormtest.UtcMS(2024, 1, 1) - 1, 20000, 0.001, rule.OK},
+			{"latest version", ormtest.UtcMS(2026, 1, 1), 20000, 0.001, rule.BelowMinNotional},
+			{"latest version, big order", ormtest.UtcMS(2026, 1, 1), 200000, 0.001, rule.OK},
 		}
 		for _, tc := range cases {
 			if got := notionalVerdict(t, c, tc.at, tc.price, tc.qty); got != tc.wantNotional {
@@ -70,8 +71,8 @@ func TestRuleSetAtFollowsStoredVersions(t *testing.T) {
 			}
 		}
 		// the minimum quantity changes in 2025-06
-		rsOld, _ := c.RuleSetAt(1, orm.UtcMS(2025, 1, 1))
-		rsNew, _ := c.RuleSetAt(1, orm.UtcMS(2025, 7, 1))
+		rsOld, _ := c.RuleSetAt(1, ormtest.UtcMS(2025, 1, 1))
+		rsNew, _ := c.RuleSetAt(1, ormtest.UtcMS(2025, 7, 1))
 		if _, why := rsOld.RoundQty(true, 0.005, 0); why != rule.OK {
 			t.Errorf("0.005 before the larger minimum = %v", why)
 		}
@@ -90,8 +91,8 @@ func TestRuleSetAtFollowsStoredVersions(t *testing.T) {
 }
 
 func TestRuleHistoryBeforeFirstPolicies(t *testing.T) {
-	orm.EachBackend(t, func(t *testing.T, quest bool) {
-		before := orm.UtcMS(2021, 1, 1)
+	ormtest.EachBackend(t, func(t *testing.T, quest bool) {
+		before := ormtest.UtcMS(2021, 1, 1)
 		c, _ := histCatalog(t, quest)
 		// relaxed, no floor: the minimums go, the rounding stays
 		if _, err := c.LoadRuleHistory(context.Background(), RuleHistoryPolicy{BeforeFirst: RulesBeforeFirstRelaxed}); err != nil {
@@ -111,7 +112,7 @@ func TestRuleHistoryBeforeFirstPolicies(t *testing.T) {
 			t.Errorf("relaxed keeps the tick: %v", tick)
 		}
 		// after the first version nothing is relaxed
-		if got := notionalVerdict(t, c, orm.UtcMS(2023, 6, 1), 5000, 0.001); got != rule.BelowMinNotional {
+		if got := notionalVerdict(t, c, ormtest.UtcMS(2023, 6, 1), 5000, 0.001); got != rule.BelowMinNotional {
 			t.Errorf("relaxed policy must not touch the known versions: %v", got)
 		}
 		// relaxed with floors: the floor applies, but never above the version's own minimum
@@ -149,20 +150,20 @@ func TestRuleHistoryBeforeFirstPolicies(t *testing.T) {
 
 // The first lookup into a version compiles it; every later one is a binary search and a pointer load.
 func TestRuleSetAtHotPathDoesNotAllocateOrTouchStorage(t *testing.T) {
-	orm.EachBackend(t, func(t *testing.T, quest bool) {
+	ormtest.EachBackend(t, func(t *testing.T, quest bool) {
 		c, db := histCatalog(t, quest)
 		if _, err := c.LoadRuleHistory(context.Background(), RuleHistoryPolicy{}); err != nil {
 			t.Fatal(err)
 		}
-		times := []int64{orm.UtcMS(2020, 1, 1), orm.UtcMS(2023, 5, 1), orm.UtcMS(2024, 5, 1), orm.UtcMS(2026, 1, 1)}
+		times := []int64{ormtest.UtcMS(2020, 1, 1), ormtest.UtcMS(2023, 5, 1), ormtest.UtcMS(2024, 5, 1), ormtest.UtcMS(2026, 1, 1)}
 		for _, at := range times { // warm: compile every version once
 			if _, err := c.RuleSetAt(1, at); err != nil {
 				t.Fatal(err)
 			}
 		}
-		db.mu.Lock()
+		db.Mu.Lock()
 		stmts := len(db.Statements)
-		db.mu.Unlock()
+		db.Mu.Unlock()
 		allocs := testing.AllocsPerRun(200, func() {
 			for _, at := range times {
 				_, _ = c.RuleSetAt(1, at)
@@ -171,8 +172,8 @@ func TestRuleSetAtHotPathDoesNotAllocateOrTouchStorage(t *testing.T) {
 		if allocs != 0 {
 			t.Errorf("RuleSetAt allocates %v per run", allocs)
 		}
-		db.mu.Lock()
-		defer db.mu.Unlock()
+		db.Mu.Lock()
+		defer db.Mu.Unlock()
 		if len(db.Statements) != stmts {
 			t.Errorf("RuleSetAt ran statements: %v", db.Statements[stmts:])
 		}
@@ -182,18 +183,18 @@ func TestRuleSetAtHotPathDoesNotAllocateOrTouchStorage(t *testing.T) {
 // Factless rows (identity only, carried over from the former catalog) hold no rule facts and are not a version.
 func TestRuleHistorySkipsFactlessAndTombstoneRows(t *testing.T) {
 	c := NewCatalog()
-	cur := orm.HistPerp(orm.UtcMS(2024, 1, 1), 100, 0.001)
+	cur := ormtest.HistPerp(ormtest.UtcMS(2024, 1, 1), 100, 0.001)
 	if err := c.CacheChecked(cur); err != nil {
 		t.Fatal(err)
 	}
 	bare := &orm.Instrument{ID: 1, Ver: 0, Scope: "binance", Symbol: "BTC/USDT:USDT", Asset: banexg.AssetCrypto, Kind: orm.KindPerp,
 		Base: "BTC", Quote: "USDT", Settle: "USDT"}
-	rows := []instrumentVersion{{Instrument: bare}, {Instrument: cur}, {Instrument: orm.HistPerp(orm.UtcMS(2025, 1, 1), 1, 0), deleted: true}}
+	rows := []instrumentVersion{{Instrument: bare}, {Instrument: cur}, {Instrument: ormtest.HistPerp(ormtest.UtcMS(2025, 1, 1), 1, 0), deleted: true}}
 	report := c.setRuleHistory(rows, RuleHistoryPolicy{BeforeFirst: RulesBeforeFirstEarliest})
-	if report.Versions != 1 || report.FirstVerMS != orm.UtcMS(2024, 1, 1) {
+	if report.Versions != 1 || report.FirstVerMS != ormtest.UtcMS(2024, 1, 1) {
 		t.Fatalf("report = %+v", report)
 	}
-	if got := notionalVerdict(t, c, orm.UtcMS(2010, 1, 1), 5000, 0.001); got != rule.BelowMinNotional {
+	if got := notionalVerdict(t, c, ormtest.UtcMS(2010, 1, 1), 5000, 0.001); got != rule.BelowMinNotional {
 		t.Fatalf("before the first fact-bearing version the earliest applies: %v", got)
 	}
 }
@@ -226,15 +227,15 @@ func TestSyncVenueWritesDatedVersionForEveryRuleFactChange(t *testing.T) {
 				t.Errorf("fees = %v/%v", ins.Maker, ins.Taker)
 			}
 		}},
-		{"tick", func(m *banexg.Market) { m.Precision = orm.InsTickPrec(0.001, 0.5) }, func(t *testing.T, ins *orm.Instrument) {
+		{"tick", func(m *banexg.Market) { m.Precision = ormtest.InsTickPrec(0.001, 0.5) }, func(t *testing.T, ins *orm.Instrument) {
 			if ins.Tick != 0.5 {
 				t.Errorf("tick = %v", ins.Tick)
 			}
 		}},
 	}
-	orm.EachBackend(t, func(t *testing.T, quest bool) {
+	ormtest.EachBackend(t, func(t *testing.T, quest bool) {
 		c, db := newMemCatalog(t, quest, "binance")
-		venue := orm.NewFakeVenue("binance", orm.CryptoPerpMarket("BTC/USDT:USDT", "BTC", "USDT"))
+		venue := ormtest.NewFakeVenue("binance", ormtest.CryptoPerpMarket("BTC/USDT:USDT", "BTC", "USDT"))
 		venue.Markets["BTC/USDT:USDT"].Limits.Cost.Min = 5
 		syncVenue(t, c, venue, SyncOptions{NowMS: 1000})
 		sid := c.Get("binance", "BTC/USDT:USDT").ID
@@ -294,7 +295,7 @@ rules:
 		t.Fatal(err)
 	}
 	if len(fromYAML) != 3 || fromYAML[0].Venue != "binance" || fromYAML[2].Venue != "okx" ||
-		fromYAML[0].FromMS != orm.UtcMS(2019, 9, 13) || fromYAML[1].FromMS != orm.UtcMS(2023, 7, 18) || fromYAML[2].FromMS != 1546300800000 {
+		fromYAML[0].FromMS != ormtest.UtcMS(2019, 9, 13) || fromYAML[1].FromMS != ormtest.UtcMS(2023, 7, 18) || fromYAML[2].FromMS != 1546300800000 {
 		t.Fatalf("yaml rows = %+v", fromYAML)
 	}
 	if f := fromYAML[0].Facts; *f.Tick != 0.1 || *f.MinQty != 0.001 || *f.MinNotional != 5 || f.Lot != nil {
@@ -304,7 +305,7 @@ rules:
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(fromCSV) != 2 || fromCSV[1].FromMS != orm.UtcMS(2023, 7, 18) || fromCSV[1].Facts.Tick != nil || *fromCSV[1].Facts.MinNotional != 100 {
+	if len(fromCSV) != 2 || fromCSV[1].FromMS != ormtest.UtcMS(2023, 7, 18) || fromCSV[1].Facts.Tick != nil || *fromCSV[1].Facts.MinNotional != 100 {
 		t.Fatalf("csv rows = %+v", fromCSV)
 	}
 	bad := []struct{ name, format, text, want string }{
@@ -325,10 +326,10 @@ rules:
 }
 
 // importFixture is an instrument whose only stored version is dated 2026-01-01 (today's facts).
-func importFixture(t *testing.T, quest bool) (*Catalog, *memInstrumentDB, *CatalogQueries) {
+func importFixture(t *testing.T, quest bool) (*Catalog, *ormtest.MemInstrumentDB, *CatalogQueries) {
 	t.Helper()
 	c, db := newMemCatalog(t, quest, "binance")
-	seedMemCatalog(t, c, db, orm.HistPerp(orm.UtcMS(2026, 1, 1), 100, 0.001))
+	seedMemCatalog(t, c, db, ormtest.HistPerp(ormtest.UtcMS(2026, 1, 1), 100, 0.001))
 	return c, db, memCatalogQueries(t, c)
 }
 
@@ -349,7 +350,7 @@ rules:
 }
 
 func TestImportRuleVersionsWritesDatedHistory(t *testing.T) {
-	orm.EachBackend(t, func(t *testing.T, quest bool) {
+	ormtest.EachBackend(t, func(t *testing.T, quest bool) {
 		c, db, cq := importFixture(t, quest)
 		ctx := context.Background()
 		before := c.BySID(1)
@@ -387,7 +388,7 @@ func TestImportRuleVersionsWritesDatedHistory(t *testing.T) {
 				t.Errorf("version %d taker = %v, want %v", i, v.Taker, wantTaker[i])
 			}
 		}
-		if versions[0].Ver != orm.UtcMS(2019, 9, 13)*1000 {
+		if versions[0].Ver != ormtest.UtcMS(2019, 9, 13)*1000 {
 			t.Errorf("first version is dated %d", versions[0].Ver)
 		}
 		// the current version and the catalog are untouched
@@ -407,17 +408,17 @@ func TestImportRuleVersionsWritesDatedHistory(t *testing.T) {
 		if _, err := c.LoadRuleHistory(ctx, RuleHistoryPolicy{}); err != nil {
 			t.Fatal(err)
 		}
-		if got := notionalVerdict(t, c, orm.UtcMS(2020, 1, 1), 5000, 0.001); got != rule.OK {
+		if got := notionalVerdict(t, c, ormtest.UtcMS(2020, 1, 1), 5000, 0.001); got != rule.OK {
 			t.Errorf("2020 (min notional 5): %v", got)
 		}
-		if got := notionalVerdict(t, c, orm.UtcMS(2024, 1, 1), 5000, 0.001); got != rule.BelowMinNotional {
+		if got := notionalVerdict(t, c, ormtest.UtcMS(2024, 1, 1), 5000, 0.001); got != rule.BelowMinNotional {
 			t.Errorf("2024 (min notional 100): %v", got)
 		}
 	})
 }
 
 func TestImportRuleVersionsRejectsRowsNotBeforeTheCurrentVersion(t *testing.T) {
-	orm.EachBackend(t, func(t *testing.T, quest bool) {
+	ormtest.EachBackend(t, func(t *testing.T, quest bool) {
 		_, db, cq := importFixture(t, quest)
 		specs, err := ParseRuleVersions([]byte("venue,symbol,from,min_notional\nbinance,BTC/USDT:USDT,2026-01-01,7\nbinance,BTC/USDT:USDT,2027-01-01,7\nbinance,BTC/USDT:USDT,2025-01-01,7\n"), "csv", "")
 		if err != nil {
@@ -475,7 +476,7 @@ func TestImportRuleVersionsQuestWaitsForVisibility(t *testing.T) {
 			}
 		}
 		// the rows are not rolled back and not rewritten once they are visible
-		db.showPending()
+		db.ShowPending()
 		writes := db.InsWrites
 		report, err = cq.ImportRuleVersions(context.Background(), importSpecs(t), false)
 		if err != nil || report.Written != 0 || db.InsWrites != writes {

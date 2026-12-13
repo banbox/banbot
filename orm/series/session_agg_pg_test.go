@@ -11,7 +11,10 @@ import (
 	"github.com/banbox/banbot/internal/testutil"
 	"github.com/banbox/banbot/orm"
 	ormCatalog "github.com/banbox/banbot/orm/catalog"
+	"github.com/banbox/banbot/orm/catalog/catalogtest"
+	"github.com/banbox/banbot/orm/ormtest"
 	"github.com/banbox/banbot/orm/storage"
+	"github.com/banbox/banbot/orm/storage/storagetest"
 	"github.com/banbox/banexg"
 	"github.com/jackc/pgx/v5"
 )
@@ -72,19 +75,19 @@ stop_ms int8 NOT NULL, has_data boolean NOT NULL DEFAULT true, UNIQUE (sid, tbl,
 	exec(`INSERT INTO instrument (sid) VALUES (1), (2)`)
 
 	const tz = "Asia/Shanghai"
-	at := func(text string) int64 { return orm.TestCalMS(t, tz, text) }
-	cal := orm.TestAShareCalendar(t, 20240101, 20241231, 20240404, 20240405)
+	at := func(text string) int64 { return ormtest.TestCalMS(t, tz, text) }
+	cal := ormtest.TestAShareCalendar(t, 20240101, 20241231, 20240404, 20240405)
 	catalog := ormCatalog.NewCatalog()
-	stock := ormCatalog.TestBindCalendar(catalog, &orm.Instrument{ID: 1, Scope: "XSHG", Kind: orm.KindSpot, Symbol: "600000", Base: "600000", Quote: "CNY"}, "XSHG", cal)
+	stock := catalogtest.TestBindCalendar(catalog, &orm.Instrument{ID: 1, Scope: "XSHG", Kind: orm.KindSpot, Symbol: "600000", Base: "600000", Quote: "CNY"}, "XSHG", cal)
 	coin := &orm.Instrument{ID: 2, Scope: "test", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}
 	catalog.Cache(coin)
-	q := ormCatalog.On(storage.TestQueries(t, tx, false)).WithSeriesCatalog(catalog)
+	q := ormCatalog.On(storagetest.TestQueries(t, tx, false)).WithSeriesCatalog(catalog)
 
 	// Wednesday 04-03 and, after the holiday and the weekend, Monday 04-08; ten minutes of 04-03 are missing.
 	start, end := at("2024-04-03 00:00"), at("2024-04-09 00:00")
 	holeStart, holeStop := at("2024-04-03 10:00"), at("2024-04-03 10:10")
 	var rows []*orm.DataSeries
-	for _, bar := range orm.TestCalBars(cal, orm.TestMinMS, start, end) {
+	for _, bar := range ormtest.TestCalBars(cal, ormtest.TestMinMS, start, end) {
 		if bar.Time < holeStart || bar.Time >= holeStop {
 			rows = append(rows, KLinesToSeries(stock, "1m", []*banexg.Kline{bar}, nil, false, true)...)
 		}
@@ -95,7 +98,7 @@ stop_ms int8 NOT NULL, has_data boolean NOT NULL DEFAULT true, UNIQUE (sid, tbl,
 	if _, err := On(q).insertOHLCVRowsLocked(stock.BarFamily(), "1m", rows); err != nil {
 		t.Fatal(err)
 	}
-	if err := On(q).RepairKlineRangeFromPhysical(stock.ID, "1m", start, cal.Bind(orm.TestMinMS).Next(rows[len(rows)-1].TimeMS)); err != nil {
+	if err := On(q).RepairKlineRangeFromPhysical(stock.ID, "1m", start, cal.Bind(ormtest.TestMinMS).Next(rows[len(rows)-1].TimeMS)); err != nil {
 		t.Fatal(err)
 	}
 	if err := On(q).UpdateBigHyper(stock, "1m", rows[0].TimeMS, rows[len(rows)-1].EndMS); err != nil {
@@ -179,19 +182,19 @@ stop_ms int8 NOT NULL, has_data boolean NOT NULL DEFAULT true, UNIQUE (sid, tbl,
 	// Round the clock: the SQL path, epoch buckets.
 	base := int64(1_712_102_400_000) // 2024-04-03 00:00 UTC
 	var coinRows []*orm.DataSeries
-	for _, k := range orm.TestCalBars(nil, orm.TestMinMS, base, base+2*orm.TestHourMS) {
+	for _, k := range ormtest.TestCalBars(nil, ormtest.TestMinMS, base, base+2*ormtest.TestHourMS) {
 		coinRows = append(coinRows, KLinesToSeries(coin, "1m", []*banexg.Kline{k}, nil, false, true)...)
 	}
 	if _, err := On(q).insertOHLCVRowsLocked(coin.BarFamily(), "1m", coinRows); err != nil {
 		t.Fatal(err)
 	}
-	if err := On(q).UpdateBigHyper(coin, "1m", base, base+2*orm.TestHourMS); err != nil {
+	if err := On(q).UpdateBigHyper(coin, "1m", base, base+2*ormtest.TestHourMS); err != nil {
 		t.Fatal(err)
 	}
 	if got := read("5m", coin.ID); len(got) != 24 || got[0].time != base || got[0].volume != 5 {
 		t.Errorf("round-the-clock 5m bars = %d %+v", len(got), got[:min(len(got), 2)])
 	}
-	if got := read("15m", coin.ID); len(got) != 8 || got[1].time != base+15*orm.TestMinMS || got[1].volume != 15 {
+	if got := read("15m", coin.ID); len(got) != 8 || got[1].time != base+15*ormtest.TestMinMS || got[1].volume != 15 {
 		t.Errorf("round-the-clock 15m bars = %d", len(got))
 	}
 	if got := read("1h", coin.ID); len(got) != 0 {

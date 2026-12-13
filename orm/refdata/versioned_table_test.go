@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/ormtest"
 	"github.com/banbox/banbot/orm/storage"
 )
 
@@ -12,7 +12,7 @@ import (
 // the current rows, tombstones are visible to the planner but not to readers, an unchanged plan writes nothing
 // and a removed key can be saved again.
 func TestVersionedTableContractOnBothBackends(t *testing.T) {
-	orm.MemBothBackends(t, func(t *testing.T, quest bool) {
+	ormtest.MemBothBackends(t, func(t *testing.T, quest bool) {
 		q, db := newMemTestQueries(t, quest, 4)
 		ctx := context.Background()
 		one := Membership{Group: "index:a", Sid: 1, StartMS: 10, EndMS: 0, Weight: 0.5}
@@ -77,7 +77,7 @@ func TestVersionedTableContractOnBothBackends(t *testing.T) {
 
 // A cancelled context stops a write before it touches the table.
 func TestVersionedTableWriteHonorsCancellation(t *testing.T) {
-	orm.MemBothBackends(t, func(t *testing.T, quest bool) {
+	ormtest.MemBothBackends(t, func(t *testing.T, quest bool) {
 		q, db := newMemTestQueries(t, quest, 4)
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()

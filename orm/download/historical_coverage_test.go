@@ -9,14 +9,15 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/catalog"
+	"github.com/banbox/banbot/orm/ormtest"
 	"github.com/banbox/banbot/orm/series"
-	ormStorage "github.com/banbox/banbot/orm/storage"
+	"github.com/banbox/banbot/orm/storage/storagetest"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 )
 
 func TestAutoFetchSeriesStrictReadsLocalWithOriginalArgs(t *testing.T) {
-	env := series.NewHCEnv(t, true, config.Config{BTNoKlineDownload: true})
+	env := storagetest.NewHCEnv(t, true, config.Config{BTNoKlineDownload: true})
 
 	downloads, reads := 0, 0
 	_, rows, err := autoFetchSeriesWithOptions("1h", 0, 12345, 7, true, nil,
@@ -31,12 +32,12 @@ func TestAutoFetchSeriesStrictReadsLocalWithOriginalArgs(t *testing.T) {
 			return nil, []*orm.DataSeries{{TimeMS: 42}}, nil
 		}, env.Opts())
 	if err != nil || downloads != 0 || reads != 1 || len(rows) != 1 || rows[0].TimeMS != 42 {
-		t.Fatalf("err=%v downloads=%d reads=%d rows=%v", err, downloads, reads, orm.SeriesTimes(rows))
+		t.Fatalf("err=%v downloads=%d reads=%d rows=%v", err, downloads, reads, ormtest.SeriesTimes(rows))
 	}
 }
 
 func TestAutoFetchSeriesDownloadPreservesLegacyReadWindow(t *testing.T) {
-	env := series.NewHCEnv(t, false, config.Config{})
+	env := storagetest.NewHCEnv(t, false, config.Config{})
 
 	downloads, reads := 0, 0
 	_, _, err := autoFetchSeriesWithOptions("1h", 1_699_999_200_001, 1_700_006_400_001, 7, true, nil,
@@ -59,7 +60,7 @@ func TestAutoFetchSeriesDownloadPreservesLegacyReadWindow(t *testing.T) {
 }
 
 func TestAutoFetchSeriesBacktestWithoutStrictGateDownloads(t *testing.T) {
-	env := series.NewHCEnv(t, true, config.Config{BTNoKlineDownload: false})
+	env := storagetest.NewHCEnv(t, true, config.Config{BTNoKlineDownload: false})
 
 	downloads, reads := 0, 0
 	_, _, err := autoFetchSeriesWithOptions("1h", 1_699_999_200_001, 1_700_006_400_001, 7, false, nil,
@@ -76,7 +77,7 @@ func TestAutoFetchSeriesBacktestWithoutStrictGateDownloads(t *testing.T) {
 }
 
 func TestFastBulkHistoricalCoverageAndNoDownloadGate(t *testing.T) {
-	env := series.NewHCEnv(t, true, config.Config{BTStrict: true, BTNoKlineDownload: true})
+	env := storagetest.NewHCEnv(t, true, config.Config{BTStrict: true, BTNoKlineDownload: true})
 	env.Cfg.HistoricalCoverage = &config.HistoricalCoverageConfig{
 		BaselineEndMS: 1000,
 		Bars: map[string]map[string][]config.HistoricalCoverageRange{
@@ -97,7 +98,7 @@ func TestFastBulkHistoricalCoverageAndNoDownloadGate(t *testing.T) {
 }
 
 func TestStrictBacktestRejectsEveryPublicKlineDownloadEntry(t *testing.T) {
-	env := series.NewHCEnv(t, true, config.Config{BTNoKlineDownload: true})
+	env := storagetest.NewHCEnv(t, true, config.Config{BTNoKlineDownload: true})
 
 	tests := []struct {
 		name string
@@ -129,7 +130,7 @@ func TestStrictBacktestRejectsEveryPublicKlineDownloadEntry(t *testing.T) {
 }
 
 func TestStrictFastBulkAllowsAuditedDatabaseReadPath(t *testing.T) {
-	env := series.NewHCEnv(t, true, config.Config{BTStrict: true, BTNoKlineDownload: true})
+	env := storagetest.NewHCEnv(t, true, config.Config{BTStrict: true, BTNoKlineDownload: true})
 	env.Cfg.HistoricalCoverage = &config.HistoricalCoverageConfig{
 		BaselineEndMS: 1000,
 		Bars: map[string]map[string][]config.HistoricalCoverageRange{
@@ -163,7 +164,7 @@ func TestFastBulkNoDownloadMatrix(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			env := series.NewHCEnv(t, true, config.Config{BTStrict: tc.strict, BTNoKlineDownload: true})
+			env := storagetest.NewHCEnv(t, true, config.Config{BTStrict: tc.strict, BTNoKlineDownload: true})
 			env.Cfg.HistoricalCoverage = tc.coverage
 			err := FastBulkOHLCVWithSymbolStateAndOptions(catalog.NewCatalog(), nil, nil, "1h", 100, 500, 0, nil, env.Opts())
 			if tc.reject {
@@ -179,9 +180,9 @@ func TestFastBulkNoDownloadMatrix(t *testing.T) {
 }
 
 func TestStrictEnsureListDatesAllowsOnlyReadOnlyMetadataPaths(t *testing.T) {
-	env := series.NewHCEnv(t, true, config.Config{BTNoKlineDownload: true, Markets: config.SingleMarket("crypto", "binance", "linear")})
+	env := storagetest.NewHCEnv(t, true, config.Config{BTNoKlineDownload: true, Markets: config.SingleMarket("crypto", "binance", "linear")})
 
-	linear, err := ormStorage.NewTestExchange("binance", "linear")
+	linear, err := storagetest.NewTestExchange("binance", "linear")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -201,7 +202,7 @@ func TestStrictEnsureListDatesAllowsOnlyReadOnlyMetadataPaths(t *testing.T) {
 	}
 	env.Cfg.BTStrict = false
 
-	spot, err := ormStorage.NewTestExchange("binance", "spot")
+	spot, err := storagetest.NewTestExchange("binance", "spot")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -219,7 +220,7 @@ func TestStrictEnsureListDatesAllowsOnlyReadOnlyMetadataPaths(t *testing.T) {
 }
 
 func TestNonBacktestFetchRetainsNetDisableSemantics(t *testing.T) {
-	env := series.NewHCEnv(t, false, config.Config{BTNoKlineDownload: true})
+	env := storagetest.NewHCEnv(t, false, config.Config{BTNoKlineDownload: true})
 	env.NetDisable = true
 	if err := FetchApiOHLCVWithOptions(context.Background(), nil, "BTC/USDT:USDT", "1m", 1, 2, nil, env.Opts()); err != nil {
 		t.Fatalf("non-backtest fetch was rejected: %v", err)
@@ -227,7 +228,7 @@ func TestNonBacktestFetchRetainsNetDisableSemantics(t *testing.T) {
 }
 
 func TestFastBulkDoesNotRefilterAuditedQueryRows(t *testing.T) {
-	env := series.NewHCEnv(t, true, config.Config{})
+	env := storagetest.NewHCEnv(t, true, config.Config{})
 	env.Cfg.HistoricalCoverage = &config.HistoricalCoverageConfig{
 		BaselineEndMS: 1000,
 		Bars: map[string]map[string][]config.HistoricalCoverageRange{
@@ -246,7 +247,7 @@ func TestFastBulkDoesNotRefilterAuditedQueryRows(t *testing.T) {
 	}, "BTC/USDT:USDT", "1h", []*banexg.Kline{
 		{Time: 500}, {Time: 600}, {Time: 700}, {Time: 800}, {Time: 900},
 	}, []*orm.AdjInfo{adj})
-	if times := orm.KlineTimes(got); !slices.Equal(times, []int64{500, 600, 700, 800, 900}) {
+	if times := ormtest.KlineTimes(got); !slices.Equal(times, []int64{500, 600, 700, 800, 900}) {
 		t.Fatalf("FastBulk refiltered rows already audited by QuerySeries: %v", times)
 	}
 }

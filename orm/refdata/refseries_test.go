@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/ormtest"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 )
@@ -48,14 +49,14 @@ func TestFXRatesDirectInverseAndTriangulated(t *testing.T) {
 		{"", "USD", 200, 0, false},
 	} {
 		got, ok := r.Rate(c.from, c.to, c.at)
-		if ok != c.ok || !orm.FxNear(got, c.want) {
+		if ok != c.ok || !ormtest.FxNear(got, c.want) {
 			t.Fatalf("Rate(%s, %s, %d) = %v %v, want %v %v", c.from, c.to, c.at, got, ok, c.want, c.ok)
 		}
 		if !ok && got != 0 {
 			t.Fatalf("a missing rate must be 0, got %v", got)
 		}
 	}
-	if v, ok := r.Convert(10, "EUR", "USD", 200); !ok || !orm.FxNear(v, 12) {
+	if v, ok := r.Convert(10, "EUR", "USD", 200); !ok || !ormtest.FxNear(v, 12) {
 		t.Fatalf("Convert = %v %v", v, ok)
 	}
 	var fn FXRateFunc = r.Func()
@@ -143,7 +144,7 @@ func TestFXRatesLazyLoadRefreshAndPut(t *testing.T) {
 	if v, _ := r.Rate("EUR", "USD", 400); v != 1.3 {
 		t.Fatalf("after the refresh = %v", v)
 	}
-	if v, ok := r.Rate("EUR", "JPY", 400); !ok || !orm.FxNear(v, 1.3*150) {
+	if v, ok := r.Rate("EUR", "JPY", 400); !ok || !ormtest.FxNear(v, 1.3*150) {
 		t.Fatalf("a pair that was empty is read again by the refresh: %v %v", v, ok)
 	}
 	// a failed refresh keeps the cache; a failed first load is tried again
@@ -341,7 +342,7 @@ func TestYieldCurveRecordsKeepEveryTenor(t *testing.T) {
 
 func TestRefSeriesFetchersConvertVenueData(t *testing.T) {
 	d := refSeriesDayMS
-	venue := &orm.RefFakeVenue{
+	venue := &ormtest.RefFakeVenue{
 		Swaps: []*banexg.SwapRate{{Symbol: "EUR/USD", Long: -0.031, Short: 0.012}, {Symbol: "ZZZ", Long: 1}, {Symbol: "XAU/USD", Long: math.NaN()}},
 		Bars: []*banexg.Kline{{Time: 1 * d, Close: 1.1}, {Time: 2 * d, Close: 1.2}, {Time: 3 * d, Close: 0}, {Time: 4 * d, Close: 1.4},
 			{Time: 5 * d, Close: 1.5}},
@@ -353,10 +354,10 @@ func TestRefSeriesFetchersConvertVenueData(t *testing.T) {
 		swaps[5].Values[FieldSwapLong] != -0.031 || swaps[5].Values[FieldSwapShort] != 0.012 {
 		t.Fatalf("swap rows = %+v err=%v", swaps, err)
 	}
-	if _, err := FetchSwapRateRecords(&orm.RefBareVenue{}, []*orm.Instrument{eur}, 10*d); err == nil || err.Code != errs.CodeNotSupport {
+	if _, err := FetchSwapRateRecords(&ormtest.RefBareVenue{}, []*orm.Instrument{eur}, 10*d); err == nil || err.Code != errs.CodeNotSupport {
 		t.Fatalf("a venue without swap rates: %v", err)
 	}
-	if _, err := FetchYieldCurveRecords(&orm.RefBareVenue{}, &orm.Instrument{ID: 1, Base: "par"}, 1, 2); err == nil || err.Code != errs.CodeNotSupport {
+	if _, err := FetchYieldCurveRecords(&ormtest.RefBareVenue{}, &orm.Instrument{ID: 1, Base: "par"}, 1, 2); err == nil || err.Code != errs.CodeNotSupport {
 		t.Fatalf("a venue without yield curves: %v", err)
 	}
 	// daily closes become rates; the bar that is not finished at endMS and the bar without a close are left out

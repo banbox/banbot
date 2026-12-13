@@ -13,7 +13,9 @@ import (
 
 	"github.com/banbox/banbot/internal/testutil"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/ormtest"
 	ormStorage "github.com/banbox/banbot/orm/storage"
+	"github.com/banbox/banbot/orm/storage/storagetest"
 	"github.com/banbox/banbot/rule"
 	"github.com/banbox/banexg"
 	"github.com/jackc/pgx/v5"
@@ -38,9 +40,9 @@ func testCatalogOnStorage(t testing.TB, storage *ormStorage.Storage, venue strin
 	return NewCatalogWithStorage(storage, allocator, venue)
 }
 
-func seedMemCatalog(t *testing.T, c *Catalog, db *memInstrumentDB, items ...*orm.Instrument) {
+func seedMemCatalog(t *testing.T, c *Catalog, db *ormtest.MemInstrumentDB, items ...*orm.Instrument) {
 	t.Helper()
-	db.seed(items...)
+	db.Seed(items...)
 	if err := memCatalogQueries(t, c).LoadAll(); err != nil {
 		t.Fatal(err)
 	}
@@ -97,7 +99,7 @@ func TestPickInstrumentVersionsAtTime(t *testing.T) {
 // A fact that did not change writes nothing; a changed fact writes exactly one new version, on both backends.
 func TestUpdateInstrumentWritesOneVersionPerChange(t *testing.T) {
 	for _, quest := range []bool{false, true} {
-		t.Run(orm.BackendName(quest), func(t *testing.T) {
+		t.Run(ormtest.BackendName(quest), func(t *testing.T) {
 			c, db := newMemCatalog(t, quest, "binance")
 			seedMemCatalog(t, c, db,
 				&orm.Instrument{ID: 1, Ver: 1_600_000_000_000_000, Scope: "binance", Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT", Tick: 0.01, ListMs: 100},
@@ -193,10 +195,10 @@ func TestUpdateInstrumentWritesOneVersionPerChange(t *testing.T) {
 
 func TestUpdateInstrumentUnknownSIDAndUncachedInstrument(t *testing.T) {
 	for _, quest := range []bool{false, true} {
-		t.Run(orm.BackendName(quest), func(t *testing.T) {
+		t.Run(ormtest.BackendName(quest), func(t *testing.T) {
 			c, db := newMemCatalog(t, quest, "binance")
 			fastQuestWaits(c, 20*time.Millisecond)
-			db.seed(&orm.Instrument{ID: 4, Scope: "binance", Symbol: "SOL/USDT", Tick: 0.01})
+			db.Seed(&orm.Instrument{ID: 4, Scope: "binance", Symbol: "SOL/USDT", Tick: 0.01})
 			cq := memCatalogQueries(t, c)
 			if err := cq.SetListMS(context.Background(), SetListMSParams{ID: 99, ListMs: 1}); err == nil || !strings.Contains(err.Error(), "sid 99") {
 				t.Fatalf("unknown sid = %v", err)
@@ -267,7 +269,7 @@ func TestUpdateInstrumentQuestVisibilityTimeoutKeepsWrittenVersion(t *testing.T)
 	}
 
 	// once the WAL caught up the retry finds the version and writes nothing
-	db.showPending()
+	db.ShowPending()
 	writes := db.InsWrites
 	if err := cq.SetListMS(context.Background(), SetListMSParams{ID: 1, ListMs: 100, DelistMs: 900}); err != nil {
 		t.Fatalf("retry after the row became visible: %v", err)
@@ -313,8 +315,8 @@ func TestUpdateInstrumentQuestWaitsForTheCurrentRow(t *testing.T) {
 	c, db := newMemCatalog(t, true, "binance")
 	fastQuestWaits(c, 30*time.Millisecond)
 	cq := memCatalogQueries(t, c)
-	db.seed(&orm.Instrument{ID: 1, Scope: "binance", Symbol: "BTC/USDT", Tick: 0.01})
-	db.vers[0].Wait = -1
+	db.Seed(&orm.Instrument{ID: 1, Scope: "binance", Symbol: "BTC/USDT", Tick: 0.01})
+	db.Vers[0].Wait = -1
 
 	err := cq.SetListMS(context.Background(), SetListMSParams{ID: 1, DelistMs: 900})
 	if err == nil || !strings.Contains(err.Error(), "questdb row not visible before timeout: table=instrument_q sid=1") {
@@ -323,7 +325,7 @@ func TestUpdateInstrumentQuestWaitsForTheCurrentRow(t *testing.T) {
 	if db.InsWrites != 0 || len(db.Statements) != 0 || c.BySID(1) != nil {
 		t.Fatalf("an update based on an empty read wrote %d versions: %q", db.InsWrites, db.Statements)
 	}
-	db.vers[0].Wait = 3
+	db.Vers[0].Wait = 3
 	if err := cq.SetListMS(context.Background(), SetListMSParams{ID: 1, DelistMs: 900}); err != nil {
 		t.Fatalf("update once the row shows: %v", err)
 	}
@@ -334,7 +336,7 @@ func TestUpdateInstrumentQuestWaitsForTheCurrentRow(t *testing.T) {
 
 func TestSaveAliasesSkipsUnchangedAndUpsertsChanged(t *testing.T) {
 	for _, quest := range []bool{false, true} {
-		t.Run(orm.BackendName(quest), func(t *testing.T) {
+		t.Run(ormtest.BackendName(quest), func(t *testing.T) {
 			c, db := newMemCatalog(t, quest, "tushare")
 			seedMemCatalog(t, c, db,
 				&orm.Instrument{ID: 1, Scope: "XSHE", Symbol: "000022.SZ", Asset: banexg.AssetStock, Quote: "CNY"},
@@ -347,8 +349,8 @@ func TestSaveAliasesSkipsUnchangedAndUpsertsChanged(t *testing.T) {
 			if err := cq.SaveAliases(ctx, []*orm.SymbolAlias{a, b, w}); err != nil {
 				t.Fatal(err)
 			}
-			if db.AliasWrites != 3 || len(db.liveAliases()) != 3 || c.ByAlias("tushare", "000022").ID != 1 || c.ByAlias("wind", "000022.SZ").ID != 1 {
-				t.Fatalf("first save: writes=%d stored=%+v", db.AliasWrites, db.liveAliases())
+			if db.AliasWrites != 3 || len(db.LiveAliases()) != 3 || c.ByAlias("tushare", "000022").ID != 1 || c.ByAlias("wind", "000022.SZ").ID != 1 {
+				t.Fatalf("first save: writes=%d stored=%+v", db.AliasWrites, db.LiveAliases())
 			}
 			// unchanged aliases are not written again
 			if err := cq.SaveAliases(ctx, []*orm.SymbolAlias{a, b, w}); err != nil || db.AliasWrites != 3 {
@@ -444,11 +446,11 @@ func TestSaveAliasesQuestVisibilityTimeoutKeepsWrittenRows(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "questdb row version not visible before timeout: table=symbol_alias_q rows=2") {
 		t.Fatalf("SaveAliases with invisible rows = %v, want the visibility timeout", err)
 	}
-	if db.AliasWrites != 2 || len(db.aliasVers) != 2 || db.aliasVers[0].Deleted || db.aliasVers[1].Deleted {
-		t.Fatalf("alias rows after the timeout = %d writes, %d rows: they must stay, without tombstones", db.AliasWrites, len(db.aliasVers))
+	if db.AliasWrites != 2 || len(db.AliasVers) != 2 || db.AliasVers[0].Deleted || db.AliasVers[1].Deleted {
+		t.Fatalf("alias rows after the timeout = %d writes, %d rows: they must stay, without tombstones", db.AliasWrites, len(db.AliasVers))
 	}
-	if !db.aliasVers[1].Ts.After(db.aliasVers[0].Ts) {
-		t.Fatalf("alias versions of one batch share a timestamp: %v %v", db.aliasVers[0].Ts, db.aliasVers[1].Ts)
+	if !db.AliasVers[1].Ts.After(db.AliasVers[0].Ts) {
+		t.Fatalf("alias versions of one batch share a timestamp: %v %v", db.AliasVers[0].Ts, db.AliasVers[1].Ts)
 	}
 	for _, sql := range db.Statements {
 		if !strings.HasPrefix(sql, "INSERT INTO symbol_alias_q (") {
@@ -462,7 +464,7 @@ func TestSaveAliasesQuestVisibilityTimeoutKeepsWrittenRows(t *testing.T) {
 	if err := cq.SaveAliases(context.Background(), aliases); err != nil || db.AliasWrites != 2 {
 		t.Fatalf("retry = %v, writes %d", err, db.AliasWrites)
 	}
-	db.showPending()
+	db.ShowPending()
 	if stored, err := On(cq.Queries).ListAliases(context.Background(), ""); err != nil || len(stored) != 2 {
 		t.Fatalf("stored aliases once visible = %+v %v", stored, err)
 	}
@@ -472,7 +474,7 @@ func TestSaveAliasesQuestVisibilityTimeoutKeepsWrittenRows(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "table=symbol_alias_q rows=1") {
 		t.Fatalf("DelAliases with an invisible tombstone = %v", err)
 	}
-	if db.AliasWrites != 3 || !db.aliasVers[2].Deleted || c.ByAlias("tushare", "000022") != nil {
+	if db.AliasWrites != 3 || !db.AliasVers[2].Deleted || c.ByAlias("tushare", "000022") != nil {
 		t.Fatalf("tombstone after the timeout: writes=%d", db.AliasWrites)
 	}
 }
@@ -489,14 +491,14 @@ func TestSaveAliasesQuestWaitsUntilRowsAreVisible(t *testing.T) {
 		t.Fatalf("SaveAliases with a lagging WAL: %v", err)
 	}
 	// one check of the metadata seed WAL (it shares the visibility poll now) and three until the rows show
-	if polls != 4 || db.aliasVers[0].Wait != 0 || db.aliasVers[1].Wait != 0 {
-		t.Fatalf("the wait polled %d times, rows %+v %+v", polls, db.aliasVers[0], db.aliasVers[1])
+	if polls != 4 || db.AliasVers[0].Wait != 0 || db.AliasVers[1].Wait != 0 {
+		t.Fatalf("the wait polled %d times, rows %+v %+v", polls, db.AliasVers[0], db.AliasVers[1])
 	}
 }
 
 func TestDelInstrumentWritesTombstone(t *testing.T) {
 	for _, quest := range []bool{false, true} {
-		t.Run(orm.BackendName(quest), func(t *testing.T) {
+		t.Run(ormtest.BackendName(quest), func(t *testing.T) {
 			c, db := newMemCatalog(t, quest, "binance")
 			seedMemCatalog(t, c, db,
 				&orm.Instrument{ID: 1, Scope: "binance", Symbol: "BTC/USDT", Tick: 0.01},
@@ -565,7 +567,7 @@ func TestAddInstrumentsQuestVisibilityTimeoutKeepsRecoveryMarker(t *testing.T) {
 	}
 
 	// the WAL catches up: the retry confirms the same sid, removes the marker and does not insert a second sid
-	db.showPending()
+	db.ShowPending()
 	db.Lag = 0
 	n, err = memCatalogQueries(t, c).AddInstruments(context.Background(), arg)
 	if err != nil || n != 1 {
@@ -577,8 +579,8 @@ func TestAddInstrumentsQuestVisibilityTimeoutKeepsRecoveryMarker(t *testing.T) {
 	if markers, _ = filepath.Glob(markerGlob); len(markers) != 0 {
 		t.Fatalf("confirmed insert left markers: %v", markers)
 	}
-	if len(db.live()) != 1 || len(db.Versions(2)) != 0 {
-		t.Fatalf("retry allocated another sid: %+v", db.live())
+	if len(db.Live()) != 1 || len(db.Versions(2)) != 0 {
+		t.Fatalf("retry allocated another sid: %+v", db.Live())
 	}
 }
 
@@ -640,12 +642,12 @@ delist_ms int8 NOT NULL DEFAULT 0, agg_rules text NOT NULL DEFAULT '')`)
 		}
 	}
 
-	storage := ormStorage.TestStorage(t, false)
+	storage := storagetest.TestStorage(t, false)
 	storage.TestDB = tx
 	pgq := storage.NewQueries(tx)
 	c := testCatalogOnStorage(t, storage, "alpaca")
 	cq := On(pgq).WithCatalog(c)
-	fixtures := orm.InstrumentFixtures()
+	fixtures := ormtest.InstrumentFixtures()
 	var adds []*orm.Instrument
 	for _, fx := range fixtures {
 		ins, err := orm.NewInstrument(fx.Venue, fx.Info, fx.Market)

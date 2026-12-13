@@ -10,7 +10,10 @@ import (
 
 	"github.com/banbox/banbot/orm"
 	ormCatalog "github.com/banbox/banbot/orm/catalog"
+	"github.com/banbox/banbot/orm/catalog/catalogtest"
+	"github.com/banbox/banbot/orm/ormtest"
 	ormStorage "github.com/banbox/banbot/orm/storage"
+	"github.com/banbox/banbot/orm/storage/storagetest"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 )
@@ -20,12 +23,12 @@ import (
 // NULLs and an extension column, the stored aggregation chain, the sranges of the family table, the unfinished
 // bar and the legacy banexg.Kline API. Rows are written under sids unique to the run.
 func TestRealDBQuestBarFamilyIO(t *testing.T) {
-	storage, _ := ormStorage.RealDBOpen(t, orm.RealDBQuestEnv, "questdb")
+	storage, _ := storagetest.RealDBOpen(t, ormtest.RealDBQuestEnv, "questdb")
 	realDBBarFamilies(t, storage)
 }
 
 func TestRealDBTimescaleBarFamilyIO(t *testing.T) {
-	storage, _ := ormStorage.RealDBOpen(t, orm.RealDBPgEnv, "timescaledb")
+	storage, _ := storagetest.RealDBOpen(t, ormtest.RealDBPgEnv, "timescaledb")
 	realDBBarFamilies(t, storage)
 }
 
@@ -42,7 +45,7 @@ func realDBBarFamilies(t *testing.T, storage *ormStorage.Storage) {
 	// Every family table exists after schema setup, with the family's columns only.
 	for _, table := range orm.StoredBarTables() {
 		fam, _, _ := orm.ParseBarTable(table)
-		cols := ormStorage.RealDBTableColumns(t, ctx, q, table)
+		cols := storagetest.RealDBTableColumns(t, ctx, q, table)
 		for _, name := range fam.FieldNames() {
 			if !cols[name] {
 				t.Fatalf("%s lacks family column %s: %v", table, name, cols)
@@ -58,11 +61,11 @@ func realDBBarFamilies(t *testing.T, storage *ormStorage.Storage) {
 	}
 
 	const tz = "Asia/Shanghai"
-	cal := orm.TestAShareCalendar(t, 20240101, 20241231, 20240404, 20240405)
+	cal := ormtest.TestAShareCalendar(t, 20240101, 20241231, 20240404, 20240405)
 	catalog := ormCatalog.NewCatalog()
 	base := int32(1_200_000_000 + rand.New(rand.NewSource(time.Now().UnixNano())).Intn(800_000_000))
-	run := orm.RealDBRunID()
-	cases := []orm.RealDBBarCase{
+	run := ormtest.RealDBRunID()
+	cases := []ormtest.RealDBBarCase{
 		{Family: orm.BarFamilyCrypto, Ins: &orm.Instrument{ID: base, Scope: "p51" + run, Asset: banexg.AssetCrypto, Kind: orm.KindSpot, Symbol: "P51/USDT", Base: "P51", Quote: "USDT"}},
 		{Family: orm.BarFamilyFX, Ins: &orm.Instrument{ID: base + 1, Scope: "p51" + run, Asset: banexg.AssetForex, Kind: orm.KindSpot, Symbol: "P51/USD", Base: "P51", Quote: "USD"}},
 		{Family: orm.BarFamilyBond, Session: true, Ins: &orm.Instrument{ID: base + 4, Scope: "XP51", Asset: banexg.AssetBond, Kind: orm.KindSpot, Symbol: "P51" + run + "B", Base: "P51", Quote: "USD"}},
@@ -72,7 +75,7 @@ func realDBBarFamilies(t *testing.T, storage *ormStorage.Storage) {
 	for i := range cases {
 		c := &cases[i]
 		if c.Session {
-			c.Ins = ormCatalog.TestBindCalendar(catalog, c.Ins, "XP51"+run, cal)
+			c.Ins = catalogtest.TestBindCalendar(catalog, c.Ins, "XP51"+run, cal)
 		} else {
 			catalog.Cache(c.Ins)
 			c.Ins = catalog.BySID(c.Ins.ID)
@@ -91,18 +94,18 @@ func realDBBarFamilies(t *testing.T, storage *ormStorage.Storage) {
 	}
 	for _, fam := range []string{orm.BarFamilyStock, orm.BarFamilyFuture, orm.BarFamilyBond} {
 		// QuestDB rejects ADD COLUMN IF NOT EXISTS of an existing column on a WAL table as a no-op statement.
-		if ormStorage.RealDBTableColumns(t, ctx, q, orm.BarTable(fam, "1m"))[orm.RealDBBarExt] {
+		if storagetest.RealDBTableColumns(t, ctx, q, orm.BarTable(fam, "1m"))[ormtest.RealDBBarExt] {
 			continue
 		}
-		if _, err := q.DB.Exec(ctx, fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s %s", orm.BarTable(fam, "1m"), orm.RealDBBarExt, extType)); err != nil {
+		if _, err := q.DB.Exec(ctx, fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s %s", orm.BarTable(fam, "1m"), ormtest.RealDBBarExt, extType)); err != nil {
 			t.Fatalf("add extension column to %s: %v", orm.BarTable(fam, "1m"), err)
 		}
 	}
-	if cols := ormStorage.RealDBTableColumns(t, ctx, q, orm.BarTable(orm.BarFamilyCrypto, "1m")); cols[orm.RealDBBarExt] {
+	if cols := storagetest.RealDBTableColumns(t, ctx, q, orm.BarTable(orm.BarFamilyCrypto, "1m")); cols[ormtest.RealDBBarExt] {
 		t.Fatalf("an extension column of bar_stock_1m appeared on bar_crypto_1m")
 	}
 
-	exchange := &orm.QuestVisibilityExchangeStub{InfoX: &banexg.ExgInfo{ID: "p51", Min1mHole: 0}}
+	exchange := &ormtest.QuestVisibilityExchangeStub{InfoX: &banexg.ExgInfo{ID: "p51", Min1mHole: 0}}
 	for _, c := range cases {
 		c := c
 		t.Run(c.Family, func(t *testing.T) {
@@ -112,22 +115,22 @@ func realDBBarFamilies(t *testing.T, storage *ormStorage.Storage) {
 			// Source bars: one A-share trading day (240 bars) or three hours round the clock.
 			var start, end int64
 			if c.Session {
-				start, end = orm.TestCalMS(t, tz, "2024-04-03 00:00"), orm.TestCalMS(t, tz, "2024-04-04 00:00")
+				start, end = ormtest.TestCalMS(t, tz, "2024-04-03 00:00"), ormtest.TestCalMS(t, tz, "2024-04-04 00:00")
 			} else {
 				start = int64(1_712_102_400_000) // 2024-04-03 00:00 UTC
-				end = start + 3*orm.TestHourMS
+				end = start + 3*ormtest.TestHourMS
 			}
 			var times []int64
-			for _, bar := range orm.TestCalBars(insCal, orm.TestMinMS, start, end) {
+			for _, bar := range ormtest.TestCalBars(insCal, ormtest.TestMinMS, start, end) {
 				times = append(times, bar.Time)
 			}
 			if c.Session && len(times) != 240 || !c.Session && len(times) != 180 {
 				t.Fatalf("%d source bars", len(times))
 			}
-			rows := orm.RealDBBarRows(ins, "1m", times, ext)
+			rows := ormtest.RealDBBarRows(ins, "1m", times, ext)
 			lastMS := times[len(times)-1]
-			stopMS := insCal.Bind(orm.TestMinMS).Next(lastMS)
-			options := ormStorage.NewKlineRuntimeOptions(nil, nil, lastMS+orm.TestMinMS, storage)
+			stopMS := insCal.Bind(ormtest.TestMinMS).Next(lastMS)
+			options := ormStorage.NewKlineRuntimeOptions(nil, nil, lastMS+ormtest.TestMinMS, storage)
 			options.Live = true
 			sess := ormCatalog.On(q).WithSeriesCatalog(catalog).WithKlineRuntimeOptions(options).WithExchange(exchange)
 
@@ -137,7 +140,7 @@ func realDBBarFamilies(t *testing.T, storage *ormStorage.Storage) {
 			}
 			// No recovery marker survives a completed insert.
 			// (its removal is a WAL write on QuestDB: wait for it instead of trusting one read).
-			orm.RealDBEventually(t, "the recovery marker to be cleared", func() bool {
+			ormtest.RealDBEventually(t, "the recovery marker to be cleared", func() bool {
 				marker, mErr := On(sess).GetInsKline(ctx, ins.ID, "1m")
 				return mErr != nil || marker == nil
 			})
@@ -145,9 +148,9 @@ func realDBBarFamilies(t *testing.T, storage *ormStorage.Storage) {
 			// 1. Round trip of every family column, NULLs and the extension column.
 			fields := fam.FieldNames()
 			if ext {
-				fields = append(fields, orm.RealDBBarExt)
+				fields = append(fields, ormtest.RealDBBarExt)
 			}
-			got, err := On(sess).Read(context.Background(), ReadRequest{Ins: ins, TimeFrame: "1m", Fields: fields, StartMS: times[0], EndMS: lastMS + orm.TestMinMS, Limit: 0, WithUnfinished: false})
+			got, err := On(sess).Read(context.Background(), ReadRequest{Ins: ins, TimeFrame: "1m", Fields: fields, StartMS: times[0], EndMS: lastMS + ormtest.TestMinMS, Limit: 0, WithUnfinished: false})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -160,7 +163,7 @@ func realDBBarFamilies(t *testing.T, storage *ormStorage.Storage) {
 				}
 				for _, name := range fields {
 					val, present := row.Values[name]
-					want := orm.RealDBStoredValue(fam, rows[i].Values, name)
+					want := ormtest.RealDBStoredValue(fam, rows[i].Values, name)
 					if !present || !reflect.DeepEqual(val, want) {
 						t.Fatalf("bar %d column %s = %#v (present %v), want %#v", i, name, val, present, want)
 					}
@@ -170,7 +173,7 @@ func realDBBarFamilies(t *testing.T, storage *ormStorage.Storage) {
 				}
 			}
 			// The default projection is the family's columns; legacy default names resolve through the family.
-			def, err := On(sess).Read(context.Background(), ReadRequest{Ins: ins, TimeFrame: "1m", Fields: orm.DefaultKlineFields(), StartMS: times[0], EndMS: times[0] + orm.TestMinMS, Limit: 0, WithUnfinished: false})
+			def, err := On(sess).Read(context.Background(), ReadRequest{Ins: ins, TimeFrame: "1m", Fields: orm.DefaultKlineFields(), StartMS: times[0], EndMS: times[0] + ormtest.TestMinMS, Limit: 0, WithUnfinished: false})
 			if err != nil || len(def) != 1 {
 				t.Fatalf("legacy default projection: %d rows, %v", len(def), err)
 			}
@@ -190,7 +193,7 @@ func realDBBarFamilies(t *testing.T, storage *ormStorage.Storage) {
 			if s, e := On(sess).GetKlineRange(ins.ID, "1m"); s != times[0] || e != stopMS {
 				t.Fatalf("1m range = %d-%d, want %d-%d", s, e, times[0], stopMS)
 			}
-			if tbls := ormStorage.RealDBSRangeTables(t, ctx, sess, ins.ID); !tbls[table] {
+			if tbls := storagetest.RealDBSRangeTables(t, ctx, sess, ins.ID); !tbls[table] {
 				t.Fatalf("sranges of sid %d are under %v, want %s", ins.ID, tbls, table)
 			} else {
 				for tbl := range tbls {
@@ -206,7 +209,7 @@ func realDBBarFamilies(t *testing.T, storage *ormStorage.Storage) {
 				chain = append(chain, "1h")
 			}
 			for _, tf := range chain {
-				tfMS := int64(orm.TfSecsForTest(tf)) * 1000
+				tfMS := int64(ormtest.TfSecsForTest(tf)) * 1000
 				bars, qErr := On(sess).Read(context.Background(), ReadRequest{Ins: ins, TimeFrame: tf, StartMS: times[0], EndMS: stopMS, Limit: 0, WithUnfinished: false})
 				if qErr != nil {
 					t.Fatal(qErr)
@@ -227,10 +230,10 @@ func realDBBarFamilies(t *testing.T, storage *ormStorage.Storage) {
 					if bar.TimeMS != order[i] {
 						t.Fatalf("%s bar %d labelled %d, want %d", tf, i, bar.TimeMS, order[i])
 					}
-					want := orm.RealDBExpectAgg(fam, wantBars[order[i]])
+					want := ormtest.RealDBExpectAgg(fam, wantBars[order[i]])
 					for _, name := range fam.FieldNames() {
 						val, present := bar.Values[name]
-						if !present || !orm.RealDBSameValue(val, want[name]) {
+						if !present || !ormtest.RealDBSameValue(val, want[name]) {
 							t.Fatalf("%s bar %d column %s = %#v (present %v), want %#v", tf, i, name, val, present, want[name])
 						}
 					}
@@ -246,24 +249,24 @@ func realDBBarFamilies(t *testing.T, storage *ormStorage.Storage) {
 				}
 				dayStart := int64(1_711_929_600_000) // 2024-04-01 00:00 UTC
 				var hours []int64
-				for ts := dayStart; ts < dayStart+2*24*orm.TestHourMS; ts += orm.TestHourMS {
+				for ts := dayStart; ts < dayStart+2*24*ormtest.TestHourMS; ts += ormtest.TestHourMS {
 					hours = append(hours, ts)
 				}
-				hourRows := orm.RealDBBarRows(ins, "1h", hours, false)
+				hourRows := ormtest.RealDBBarRows(ins, "1h", hours, false)
 				hourOpts := options
-				hourOpts.NowMS = dayStart + 2*24*orm.TestHourMS
+				hourOpts.NowMS = dayStart + 2*24*ormtest.TestHourMS
 				hourSess := sess.WithKlineRuntimeOptions(hourOpts)
 				if _, err := On(hourSess).Insert(context.Background(), InsertRequest{TimeFrame: "1h", Ins: ins, Rows: hourRows, AggBig: true}); err != nil {
 					t.Fatalf("insert 1h: %v", err)
 				}
-				days, qErr := On(hourSess).Read(context.Background(), ReadRequest{Ins: ins, TimeFrame: "1d", StartMS: dayStart, EndMS: dayStart + 2*24*orm.TestHourMS, Limit: 0, WithUnfinished: false})
+				days, qErr := On(hourSess).Read(context.Background(), ReadRequest{Ins: ins, TimeFrame: "1d", StartMS: dayStart, EndMS: dayStart + 2*24*ormtest.TestHourMS, Limit: 0, WithUnfinished: false})
 				if qErr != nil || len(days) != 2 {
 					t.Fatalf("1d bars = %d, %v; want 2", len(days), qErr)
 				}
 				for d, bar := range days {
-					want := orm.RealDBExpectAgg(fam, hourRows[d*24:(d+1)*24])
+					want := ormtest.RealDBExpectAgg(fam, hourRows[d*24:(d+1)*24])
 					for _, name := range fam.FieldNames() {
-						if val, present := bar.Values[name]; !present || !orm.RealDBSameValue(val, want[name]) {
+						if val, present := bar.Values[name]; !present || !ormtest.RealDBSameValue(val, want[name]) {
 							t.Fatalf("1d bar %d column %s = %#v, want %#v", d, name, val, want[name])
 						}
 					}
@@ -273,7 +276,7 @@ func realDBBarFamilies(t *testing.T, storage *ormStorage.Storage) {
 			// 4. The unfinished bar of the next minute is stored in the Kline shape and read back in the family's.
 			unStart := stopMS
 			if c.Session {
-				unStart = lastMS + orm.TestMinMS // the wall-clock minute after the close has no bar; use a cached one
+				unStart = lastMS + ormtest.TestMinMS // the wall-clock minute after the close has no bar; use a cached one
 			}
 			unbar := &banexg.Kline{Time: unStart, Open: 1, High: 2, Low: 0.5, Close: 1.5, Volume: 7, Quote: 70, BuyVolume: 3, TradeNum: 9}
 			if err := On(sess).SetUnfinish(ins.ID, "1m", unStart+30_000, unbar); err != nil {
@@ -301,7 +304,7 @@ func realDBBarFamilies(t *testing.T, storage *ormStorage.Storage) {
 				t.Fatalf("unfinished bar values = %v (quote %v), want %v", unRow.Values, unRow.QuoteValue(), wantUn)
 			}
 			if !c.Session {
-				withUn, qErr := On(sess).Read(context.Background(), ReadRequest{Ins: ins, TimeFrame: "1m", StartMS: lastMS, EndMS: unStart + orm.TestMinMS, Limit: 0, WithUnfinished: true})
+				withUn, qErr := On(sess).Read(context.Background(), ReadRequest{Ins: ins, TimeFrame: "1m", StartMS: lastMS, EndMS: unStart + ormtest.TestMinMS, Limit: 0, WithUnfinished: true})
 				if qErr != nil || len(withUn) != 2 || withUn[1].Closed || !reflect.DeepEqual(withUn[1].Values, wantUn) {
 					t.Fatalf("query with the unfinished bar = %d rows, %v: %+v", len(withUn), qErr, withUn)
 				}
@@ -313,23 +316,23 @@ func realDBBarFamilies(t *testing.T, storage *ormStorage.Storage) {
 			// 5. The legacy Kline API maps through the family, on a later window of the same instrument.
 			var legacyStart int64
 			if c.Session {
-				legacyStart = orm.TestCalMS(t, tz, "2024-04-08 09:30")
+				legacyStart = ormtest.TestCalMS(t, tz, "2024-04-08 09:30")
 			} else {
-				legacyStart = start + 24*orm.TestHourMS
+				legacyStart = start + 24*ormtest.TestHourMS
 			}
 			klines := make([]*banexg.Kline, 0, 10)
 			for i := 0; i < 10; i++ {
 				f := float64(i)
-				klines = append(klines, &banexg.Kline{Time: legacyStart + int64(i)*orm.TestMinMS, Open: 5 + f, High: 6 + f, Low: 4 + f, Close: 5.5 + f,
+				klines = append(klines, &banexg.Kline{Time: legacyStart + int64(i)*ormtest.TestMinMS, Open: 5 + f, High: 6 + f, Low: 4 + f, Close: 5.5 + f,
 					Volume: 2 + f, Quote: 20 + f, BuyVolume: 1 + f, TradeNum: int64(3 + i)})
 			}
 			legacyOpts := options
-			legacyOpts.NowMS = klines[9].Time + orm.TestMinMS
+			legacyOpts.NowMS = klines[9].Time + ormtest.TestMinMS
 			legacySess := sess.WithKlineRuntimeOptions(legacyOpts)
 			if n, err := On(legacySess).InsertKLinesAuto("1m", ins, klines, false); err != nil || n != 10 {
 				t.Fatalf("legacy insert: n=%d err=%v", n, err)
 			}
-			back, err := On(legacySess).QueryOHLCV(ins, "1m", legacyStart, legacyStart+10*orm.TestMinMS, 0, false)
+			back, err := On(legacySess).QueryOHLCV(ins, "1m", legacyStart, legacyStart+10*ormtest.TestMinMS, 0, false)
 			if err != nil || len(back) != 10 {
 				t.Fatalf("legacy query: %d bars, %v", len(back), err)
 			}
@@ -348,7 +351,7 @@ func realDBBarFamilies(t *testing.T, storage *ormStorage.Storage) {
 					t.Fatalf("legacy bar %d = %+v, want %+v", i, bar, want)
 				}
 			}
-			series, err := On(legacySess).Read(context.Background(), ReadRequest{Ins: ins, TimeFrame: "1m", StartMS: legacyStart, EndMS: legacyStart + orm.TestMinMS, Limit: 0, WithUnfinished: false})
+			series, err := On(legacySess).Read(context.Background(), ReadRequest{Ins: ins, TimeFrame: "1m", StartMS: legacyStart, EndMS: legacyStart + ormtest.TestMinMS, Limit: 0, WithUnfinished: false})
 			if err != nil || len(series) != 1 {
 				t.Fatalf("series of a legacy bar: %d, %v", len(series), err)
 			}
@@ -373,7 +376,7 @@ func realDBBarFamilies(t *testing.T, storage *ormStorage.Storage) {
 
 			// 6. The batch read serves the instrument from its family table.
 			var batch []*orm.DataSeries
-			if err := On(legacySess).QuerySeriesBatch(map[int32]*orm.Instrument{ins.ID: ins}, "1m", legacyStart, legacyStart+10*orm.TestMinMS, 0,
+			if err := On(legacySess).QuerySeriesBatch(map[int32]*orm.Instrument{ins.ID: ins}, "1m", legacyStart, legacyStart+10*ormtest.TestMinMS, 0,
 				func(sid int32, rows []*orm.DataSeries) { batch = rows }); err != nil || len(batch) != 10 {
 				t.Fatalf("batch read: %d rows, %v", len(batch), err)
 			}
@@ -385,32 +388,32 @@ func realDBBarFamilies(t *testing.T, storage *ormStorage.Storage) {
 			// capability -> the family table. Daily limits and the previous settlement land on every bar;
 			// the day's own settlement and open interest stay NULL intraday.
 			if !fam.NeedsEnrich() {
-				if NewBarEnricher(&orm.RealDBEnrichVenue{}, ins, "1m", insCal) != nil {
+				if NewBarEnricher(&ormtest.RealDBEnrichVenue{}, ins, "1m", insCal) != nil {
 					t.Fatalf("family %s got an enricher", fam.Name)
 				}
 				return
 			}
-			day, prevDay := orm.TestCalMS(t, tz, "2024-04-09 00:00"), orm.TestCalMS(t, tz, "2024-04-08 00:00")
-			venue := &orm.RealDBEnrichVenue{
+			day, prevDay := ormtest.TestCalMS(t, tz, "2024-04-09 00:00"), ormtest.TestCalMS(t, tz, "2024-04-08 00:00")
+			venue := &ormtest.RealDBEnrichVenue{
 				Limits:  []*banexg.PriceLimit{{Time: day, Upper: 11, Lower: 9, PrevClose: 10}},
 				Settles: []*banexg.Settlement{{Time: prevDay, Price: 99, OpenInterest: 500}, {Time: day, Price: 101, OpenInterest: 520}},
 			}
-			enrichStart := orm.TestCalMS(t, tz, "2024-04-09 09:30")
+			enrichStart := ormtest.TestCalMS(t, tz, "2024-04-09 09:30")
 			var feed []*banexg.Kline
 			for i := 0; i < 5; i++ {
-				feed = append(feed, &banexg.Kline{Time: enrichStart + int64(i)*orm.TestMinMS, Open: 10, High: 10.5, Low: 9.5, Close: 10.2, Volume: 7, Quote: 70})
+				feed = append(feed, &banexg.Kline{Time: enrichStart + int64(i)*ormtest.TestMinMS, Open: 10, High: 10.5, Low: 9.5, Close: 10.2, Volume: 7, Quote: 70})
 			}
 			enricher := NewBarEnricher(venue, ins, "1m", insCal)
 			if enricher == nil {
 				t.Fatalf("family %s has venue-fed columns but no enricher", fam.Name)
 			}
-			enricher.SetRange(enrichStart, enrichStart+5*orm.TestMinMS)
+			enricher.SetRange(enrichStart, enrichStart+5*ormtest.TestMinMS)
 			fed := KLinesToSeries(ins, "1m", feed, nil, false, true)
 			if err := enricher.Enrich(fed); err != nil {
 				t.Fatalf("enrich: %v", err)
 			}
 			enrichOpts := options
-			enrichOpts.NowMS = enrichStart + 6*orm.TestMinMS
+			enrichOpts.NowMS = enrichStart + 6*ormtest.TestMinMS
 			enrichSess := sess.WithKlineRuntimeOptions(enrichOpts)
 			if n, err := On(enrichSess).Insert(context.Background(), InsertRequest{TimeFrame: "1m", Sid: ins.ID, Rows: fed}); err != nil || n != 5 {
 				t.Fatalf("insert enriched bars: n=%d err=%v", n, err)
@@ -423,14 +426,14 @@ func realDBBarFamilies(t *testing.T, storage *ormStorage.Storage) {
 				wantFed[orm.FieldPreSettle], wantFed[orm.FieldSettle], wantFed[orm.FieldOpenInterest] = 99.0, nil, nil
 			}
 			var stored []*orm.DataSeries
-			orm.RealDBEventually(t, "enriched bars of "+fam.Name, func() bool {
+			ormtest.RealDBEventually(t, "enriched bars of "+fam.Name, func() bool {
 				var qErr *errs.Error
-				stored, qErr = On(enrichSess).Read(context.Background(), ReadRequest{Ins: ins, TimeFrame: "1m", StartMS: enrichStart, EndMS: enrichStart + 5*orm.TestMinMS, Limit: 0, WithUnfinished: false})
+				stored, qErr = On(enrichSess).Read(context.Background(), ReadRequest{Ins: ins, TimeFrame: "1m", StartMS: enrichStart, EndMS: enrichStart + 5*ormtest.TestMinMS, Limit: 0, WithUnfinished: false})
 				return qErr == nil && len(stored) == 5
 			})
 			for _, row := range stored {
 				for name, want := range wantFed {
-					if got, ok := row.Values[name]; !ok || !orm.RealDBSameValue(got, want) {
+					if got, ok := row.Values[name]; !ok || !ormtest.RealDBSameValue(got, want) {
 						t.Fatalf("enriched bar %d: %s = %#v (present %v), want %#v", row.TimeMS, name, got, ok, want)
 					}
 				}

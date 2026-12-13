@@ -57,25 +57,18 @@ live/script_signal.go 1  # wall-clock: timeouts, deadlines, audit/log stamps (no
 live/scriptsignal/runner.go 3  # wall-clock: timeouts, deadlines, audit/log stamps (not strategy time)
 opt/backtest_lifecycle.go 1  # wall-clock: timeouts, deadlines, audit/log stamps (not strategy time)
 orm/adjust/adj_factor_store.go 1  # pending cleanup: orm is being restructured, clean up after its split lands
-orm/adjust/adjust_fake_kit.go 1  # pending cleanup: orm is being restructured, clean up after its split lands
-orm/bar_realdb_kit.go 2  # pending cleanup: orm is being restructured, clean up after its split lands
 orm/calendarstore/calendar_store.go 1  # pending cleanup: orm is being restructured, clean up after its split lands
 orm/catalog/backend_catalog_pg.go 3  # pending cleanup: orm is being restructured, clean up after its split lands
 orm/catalog/exsymbol_recovery.go 6  # pending cleanup: orm is being restructured, clean up after its split lands
-orm/catalog/instrument_fake_kit.go 1  # pending cleanup: orm is being restructured, clean up after its split lands
-orm/catalog/kline_kit.go 1  # pending cleanup: orm is being restructured, clean up after its split lands
 orm/catalog/pg_queries.go 2  # pending cleanup: orm is being restructured, clean up after its split lands
 orm/download/roll_sync.go 1  # pending cleanup: orm is being restructured, clean up after its split lands
 orm/ormo/state.go 2  # pending cleanup: orm is being restructured, clean up after its split lands
 orm/qdbx/visibility.go 2  # pending cleanup: orm is being restructured, clean up after its split lands
-orm/realdb_bar_integration_kit.go 2  # pending cleanup: orm is being restructured, clean up after its split lands
-orm/realdb_integration_kit.go 1  # pending cleanup: orm is being restructured, clean up after its split lands
 orm/refdata/membership_sync.go 1  # pending cleanup: orm is being restructured, clean up after its split lands
 orm/series/backend_kline_pg.go 1  # pending cleanup: orm is being restructured, clean up after its split lands
 orm/series/pub_kline_queries.go 1  # pending cleanup: orm is being restructured, clean up after its split lands
 orm/series/series_repo.go 2  # pending cleanup: orm is being restructured, clean up after its split lands
 orm/series/srange.go 2  # pending cleanup: orm is being restructured, clean up after its split lands
-orm/series_repo_kit.go 1  # pending cleanup: orm is being restructured, clean up after its split lands
 orm/sqlitex/sqlitex.go 1  # pending cleanup: orm is being restructured, clean up after its split lands
 orm/storage/base.go 4  # pending cleanup: orm is being restructured, clean up after its split lands
 orm/storage/compact.go 5  # pending cleanup: orm is being restructured, clean up after its split lands
@@ -84,8 +77,6 @@ orm/storage/kline_insert_lock.go 1  # pending cleanup: orm is being restructured
 orm/storage/metadata_migration.go 1  # pending cleanup: orm is being restructured, clean up after its split lands
 orm/storage/metadata_version.go 1  # pending cleanup: orm is being restructured, clean up after its split lands
 orm/storage/questdb.go 2  # pending cleanup: orm is being restructured, clean up after its split lands
-orm/storage/storage_fixture_kit.go 1  # pending cleanup: orm is being restructured, clean up after its split lands
-orm/symbol_state_correctness_kit.go 1  # pending cleanup: orm is being restructured, clean up after its split lands
 research/matrix.go 1  # wall-clock: timeouts, deadlines, audit/log stamps (not strategy time)
 research/protocol.go 1  # wall-clock: timeouts, deadlines, audit/log stamps (not strategy time)
 research/stages.go 1  # wall-clock: timeouts, deadlines, audit/log stamps (not strategy time)

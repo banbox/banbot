@@ -10,9 +10,11 @@ import (
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/internal/testutil"
-	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/catalog"
+	"github.com/banbox/banbot/orm/catalog/catalogtest"
+	"github.com/banbox/banbot/orm/ormtest"
 	"github.com/banbox/banbot/orm/storage"
+	"github.com/banbox/banbot/orm/storage/storagetest"
 	"github.com/banbox/banexg/errs"
 )
 
@@ -27,37 +29,37 @@ func TestContextualKlineOperationErrorMakesEmptyFailureAuditable(t *testing.T) {
 
 func TestAutoFetchOhlcv(t *testing.T) {
 	testutil.RequireIntegration(t)
-	err := catalog.InitApp()
+	err := catalogtest.InitApp()
 	if err != nil {
 		panic(err)
 	}
-	exchange := orm.TestExchange
+	exchange := ormtest.TestExchange
 	// 交易对初始化
-	if _, err = catalog.LoadMarkets(catalog.IntegrationSymbols, exchange, false, catalog.IntegrationMarketLoad()); err != nil {
-		orm.SkipIfExchangeUnreachable(t, err)
+	if _, err = catalog.LoadMarkets(catalogtest.IntegrationSymbols, exchange, false, catalogtest.IntegrationMarketLoad()); err != nil {
+		ormtest.SkipIfExchangeUnreachable(t, err)
 		t.Fatal(err)
 	}
-	if err = catalog.LoadIntegrationSymbols(); err != nil {
+	if err = catalogtest.LoadIntegrationSymbols(); err != nil {
 		panic(err)
 	}
-	err = InitListDatesWithExchange(catalog.IntegrationSymbols, exchange)
+	err = InitListDatesWithExchange(catalogtest.IntegrationSymbols, exchange)
 	if err != nil {
 		panic(err)
 	}
-	exs, err := catalog.IntegrationSymbols.ResolveExchange(exchange, "BTC/USDT:USDT")
+	exs, err := catalogtest.IntegrationSymbols.ResolveExchange(exchange, "BTC/USDT:USDT")
 	if err != nil {
 		panic(err)
 	}
 	stop := btime.UTCStamp()
 	start := int64(0)
-	q, conn, err := catalog.IntegrationConn(context.Background())
+	q, conn, err := catalogtest.IntegrationConn(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer conn.Release()
 	_, klines, err := On(q).AutoFetchSeries(exchange, exs, "1m", start, stop, 1000, false, nil)
 	if err != nil {
-		orm.SkipIfExchangeUnreachable(t, err)
+		ormtest.SkipIfExchangeUnreachable(t, err)
 		t.Fatal(err)
 	}
 	for _, k := range klines {
@@ -67,18 +69,18 @@ func TestAutoFetchOhlcv(t *testing.T) {
 
 func TestBulkDownOHLCV(t *testing.T) {
 	testutil.RequireIntegration(t)
-	err := catalog.InitApp()
+	err := catalogtest.InitApp()
 	if err != nil {
-		orm.SkipIfExchangeUnreachable(t, err)
+		ormtest.SkipIfExchangeUnreachable(t, err)
 		t.Fatal(err)
 	}
-	exchange := orm.TestExchange
-	_, err = catalog.LoadMarkets(catalog.IntegrationSymbols, exchange, false, catalog.IntegrationMarketLoad())
+	exchange := ormtest.TestExchange
+	_, err = catalog.LoadMarkets(catalogtest.IntegrationSymbols, exchange, false, catalogtest.IntegrationMarketLoad())
 	if err != nil {
-		orm.SkipIfExchangeUnreachable(t, err)
+		ormtest.SkipIfExchangeUnreachable(t, err)
 		t.Fatal(err)
 	}
-	ldSess, ldConn, err := catalog.IntegrationConn(context.Background())
+	ldSess, ldConn, err := catalogtest.IntegrationConn(context.Background())
 	if err != nil {
 		panic(err)
 	}
@@ -87,10 +89,10 @@ func TestBulkDownOHLCV(t *testing.T) {
 	if err != nil {
 		panic(err)
 	}
-	exsMap := catalog.IntegrationSymbols.ListSession(exchange.Info().ID, exchange.Info().MarketType)
+	exsMap := catalogtest.IntegrationSymbols.ListSession(exchange.Info().ID, exchange.Info().MarketType)
 	startMS := int64(1696982400000)
 	err = BulkDownOHLCVWithOptions(exchange, exsMap, "1d", startMS, 0, 1, nil,
-		storage.NewKlineRuntimeOptions(&core.State{}, storage.IntegrationConfig(), time.Now().UnixMilli(), storage.IntegrationStorage))
+		storage.NewKlineRuntimeOptions(&core.State{}, storagetest.IntegrationConfig(), time.Now().UnixMilli(), storagetest.IntegrationStorage))
 	if err != nil {
 		panic(err)
 	}

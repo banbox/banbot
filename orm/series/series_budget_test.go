@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/ormtest"
 )
 
 func TestSeriesPageByteBudgetSQLMapperStopsBeforeRetainingPartialPage(t *testing.T) {
@@ -21,7 +22,7 @@ func TestSeriesPageByteBudgetSQLMapperStopsBeforeRetainingPartialPage(t *testing
 		}
 		return row
 	}
-	baseline := orm.NewInterfaceRows([][]any{makeRow(1000, "small")})
+	baseline := ormtest.NewInterfaceRows([][]any{makeRow(1000, "small")})
 	first, err := mapToSeriesFields(nil, "1m", fields, baseline, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -37,7 +38,7 @@ func TestSeriesPageByteBudgetSQLMapperStopsBeforeRetainingPartialPage(t *testing
 			rows[0] = rows[1]
 			expectedScans = 1
 		}
-		tracked := &orm.BudgetTrackingRows{InterfaceRows: orm.NewInterfaceRows(rows)}
+		tracked := &ormtest.BudgetTrackingRows{InterfaceRows: ormtest.NewInterfaceRows(rows)}
 		got, err := MapToSeriesFieldsWithContext(orm.WithSeriesReadByteLimit(context.Background(), limit), nil, "1m", fields, tracked, nil)
 		var budgetErr *orm.SeriesByteLimitError
 		if !errors.As(err, &budgetErr) || got != nil || !tracked.Closed || tracked.Scanned != expectedScans {

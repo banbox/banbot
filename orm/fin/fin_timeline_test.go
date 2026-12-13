@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/ormtest"
 	"github.com/banbox/banbot/orm/series"
 	"github.com/banbox/banexg"
 )
@@ -92,21 +92,21 @@ func finRandomRows(rng *rand.Rand, sid int32, years int) []*FinRow {
 				continue // a missing quarter
 			}
 			end := time.Date(2012+y, month+1, 0, 0, 0, 0, 0, time.UTC).UnixMilli()
-			pub := end + int64(20+rng.Intn(100))*orm.FinTestDay
+			pub := end + int64(20+rng.Intn(100))*ormtest.FinTestDay
 			if rng.Intn(6) == 0 {
-				pub = end + 45*orm.FinTestDay // collide with other rows
+				pub = end + 45*ormtest.FinTestDay // collide with other rows
 			}
 			rows = append(rows, &FinRow{Sid: sid, PubMS: pub, PeriodEnd: end, Period: FinPeriodQuarter, Currency: "CNY", Items: value()})
 			for r := rng.Intn(3); r > 0; r-- {
-				pub += int64(1+rng.Intn(700)) * orm.FinTestDay
+				pub += int64(1+rng.Intn(700)) * ormtest.FinTestDay
 				rows = append(rows, &FinRow{Sid: sid, PubMS: pub, PeriodEnd: end, Period: FinPeriodQuarter, Currency: "CNY", Items: value()})
 			}
 			if qi == 3 || rng.Intn(10) == 0 {
-				annualPub := end + int64(30+rng.Intn(200))*orm.FinTestDay
+				annualPub := end + int64(30+rng.Intn(200))*ormtest.FinTestDay
 				rows = append(rows, &FinRow{Sid: sid, PubMS: annualPub, PeriodEnd: end, Period: FinPeriodAnnual, Currency: "CNY", Items: value()})
 			}
 			if qi == 3 && rng.Intn(4) == 0 {
-				rows = append(rows, &FinRow{Sid: sid, PubMS: end + int64(400+rng.Intn(400))*orm.FinTestDay, PeriodEnd: end, Period: FinPeriodAnnual, Currency: "CNY", Items: value()})
+				rows = append(rows, &FinRow{Sid: sid, PubMS: end + int64(400+rng.Intn(400))*ormtest.FinTestDay, PeriodEnd: end, Period: FinPeriodAnnual, Currency: "CNY", Items: value()})
 			}
 			ttmPub := pub
 			rows = append(rows, &FinRow{Sid: sid, PubMS: ttmPub, PeriodEnd: end, Period: FinPeriodTTM, Currency: "CNY", Items: value()})
@@ -140,7 +140,7 @@ func TestFinCursorEqualsBruteForceAsOf(t *testing.T) {
 			}
 			times := make([]int64, 0, 400)
 			for i := 0; i < 300; i++ {
-				times = append(times, orm.FinTestMS(2012, 1, 1)+rng.Int63n(int64(11*365)*orm.FinTestDay))
+				times = append(times, ormtest.FinTestMS(2012, 1, 1)+rng.Int63n(int64(11*365)*ormtest.FinTestDay))
 			}
 			for _, row := range rows { // exact publication instants and the millisecond before them
 				times = append(times, row.PubMS, row.PubMS-1)
@@ -169,16 +169,16 @@ func TestFinCursorEqualsBruteForceAsOf(t *testing.T) {
 						t.Fatalf("seed %d view %s: look-ahead, a row published at %d is visible at %d", seed, view, c.PubMS(), tMS)
 					}
 					for f, name := range fields {
-						if got, exp := c.Float(f), finItem(want.cur, name); !orm.FinSameValue(got, exp) {
+						if got, exp := c.Float(f), finItem(want.cur, name); !ormtest.FinSameValue(got, exp) {
 							t.Fatalf("seed %d view %s t=%d %s: cur %v want %v", seed, view, tMS, name, got, exp)
 						}
-						if got, exp := c.Prev(f), finItem(want.prev, name); !orm.FinSameValue(got, exp) {
+						if got, exp := c.Prev(f), finItem(want.prev, name); !ormtest.FinSameValue(got, exp) {
 							t.Fatalf("seed %d view %s t=%d %s: prev %v want %v", seed, view, tMS, name, got, exp)
 						}
-						if got, exp := c.YoY(f), finItem(want.yoy, name); !orm.FinSameValue(got, exp) {
+						if got, exp := c.YoY(f), finItem(want.yoy, name); !ormtest.FinSameValue(got, exp) {
 							t.Fatalf("seed %d view %s t=%d %s: yoy %v want %v", seed, view, tMS, name, got, exp)
 						}
-						if got, exp := c.YoYGrowth(f), finGrowth(finItem(want.cur, name), finItem(want.yoy, name)); !orm.FinSameValue(got, exp) {
+						if got, exp := c.YoYGrowth(f), finGrowth(finItem(want.cur, name), finItem(want.yoy, name)); !ormtest.FinSameValue(got, exp) {
 							t.Fatalf("seed %d view %s t=%d %s: yoy growth %v want %v", seed, view, tMS, name, got, exp)
 						}
 					}
@@ -201,7 +201,7 @@ func TestFinTimelineIgnoresFuturePublications(t *testing.T) {
 	for seed := int64(100); seed < 120; seed++ {
 		rng := rand.New(rand.NewSource(seed))
 		rows := finRandomRows(rng, 3, 5)
-		cut := orm.FinTestMS(2014, 1, 1) + rng.Int63n(int64(3*365)*orm.FinTestDay)
+		cut := ormtest.FinTestMS(2014, 1, 1) + rng.Int63n(int64(3*365)*ormtest.FinTestDay)
 		var past []*FinRow
 		for _, row := range rows {
 			if row.PubMS <= cut {
@@ -211,14 +211,14 @@ func TestFinTimelineIgnoresFuturePublications(t *testing.T) {
 		full, _ := BuildFinTimeline(3, FinIncome, FinPeriodReport, fields, rows)
 		known, _ := BuildFinTimeline(3, FinIncome, FinPeriodReport, fields, past)
 		for i := 0; i < 200; i++ {
-			tMS := orm.FinTestMS(2012, 1, 1) + rng.Int63n(cut-orm.FinTestMS(2012, 1, 1)+1)
+			tMS := ormtest.FinTestMS(2012, 1, 1) + rng.Int63n(cut-ormtest.FinTestMS(2012, 1, 1)+1)
 			a, b := full.At(tMS), known.At(tMS)
 			if a.PeriodEnd() != b.PeriodEnd() || a.PubMS() != b.PubMS() {
 				t.Fatalf("seed %d t=%d: the future changed the current report", seed, tMS)
 			}
 			for f := range fields {
 				for _, ref := range []FinFieldRef{{Index: f}, {Index: f, View: FinViewPrev}, {Index: f, View: FinViewYoY}, {Index: f, View: FinViewGrowth}, {Index: f, View: FinViewYoYGrowth}} {
-					if !orm.FinSameValue(a.Get(ref), b.Get(ref)) {
+					if !ormtest.FinSameValue(a.Get(ref), b.Get(ref)) {
 						t.Fatalf("seed %d t=%d field %d view %d: the future changed a value", seed, tMS, f, ref.View)
 					}
 				}
@@ -233,9 +233,9 @@ func TestFinTimelineRestatementVisibility(t *testing.T) {
 		return &FinRow{Sid: 1, PubMS: pub, PeriodEnd: end, Period: period, Currency: "USD", Items: map[string]float64{"revenue": revenue}}
 	}
 	q1y1, q1y2, q2y2 := q(2022, 3), q(2023, 3), q(2023, 6)
-	pubQ1y1, pubQ1y2, pubQ2y2 := orm.FinTestMS(2022, 4, 25), orm.FinTestMS(2023, 4, 26), orm.FinTestMS(2023, 7, 27)
-	restateQ1y2 := orm.FinTestMS(2023, 6, 10) // the current period is restated
-	restateQ1y1 := orm.FinTestMS(2023, 8, 15) // an old period is restated after two newer reports
+	pubQ1y1, pubQ1y2, pubQ2y2 := ormtest.FinTestMS(2022, 4, 25), ormtest.FinTestMS(2023, 4, 26), ormtest.FinTestMS(2023, 7, 27)
+	restateQ1y2 := ormtest.FinTestMS(2023, 6, 10) // the current period is restated
+	restateQ1y1 := ormtest.FinTestMS(2023, 8, 15) // an old period is restated after two newer reports
 	rows := []*FinRow{
 		row(q1y1, pubQ1y1, FinPeriodQuarter, 100),
 		row(q1y2, pubQ1y2, FinPeriodQuarter, 120),
@@ -272,8 +272,8 @@ func TestFinTimelineRestatementVisibility(t *testing.T) {
 	cur := tl.Cursor()
 	for _, step := range steps {
 		changed := cur.Advance(step.at)
-		if cur.PeriodEnd() != step.end || cur.PubMS() != step.pub || !orm.FinSameValue(cur.Float(0), step.cur) ||
-			!orm.FinSameValue(cur.Prev(0), step.prev) || !orm.FinSameValue(cur.YoY(0), step.yoy) {
+		if cur.PeriodEnd() != step.end || cur.PubMS() != step.pub || !ormtest.FinSameValue(cur.Float(0), step.cur) ||
+			!ormtest.FinSameValue(cur.Prev(0), step.prev) || !ormtest.FinSameValue(cur.YoY(0), step.yoy) {
 			t.Fatalf("at %d: end=%d pub=%d cur=%v prev=%v yoy=%v, want %+v", step.at, cur.PeriodEnd(), cur.PubMS(),
 				cur.Float(0), cur.Prev(0), cur.YoY(0), step.want)
 		}
@@ -316,12 +316,12 @@ func TestFinReportViewMixesAnnualAndQuarterRows(t *testing.T) {
 		return &FinRow{Sid: 1, PubMS: pub, PeriodEnd: e, Period: period, Items: map[string]float64{"revenue": v}}
 	}
 	rows := []*FinRow{
-		row(end(2022, 9), orm.FinTestMS(2022, 10, 28), FinPeriodQuarter, 9),
-		row(end(2022, 12), orm.FinTestMS(2023, 3, 30), FinPeriodAnnual, 12), // year-to-date source: FY is the annual row
-		row(end(2023, 3), orm.FinTestMS(2023, 4, 28), FinPeriodQuarter, 3),
-		row(end(2023, 12), orm.FinTestMS(2024, 2, 1), FinPeriodAnnual, 40),  // single-quarter source publishes both
-		row(end(2023, 12), orm.FinTestMS(2024, 2, 2), FinPeriodQuarter, 11), // ... the quarter row a day later
-		row(end(2023, 12), orm.FinTestMS(2024, 5, 1), FinPeriodAnnual, 41),  // annual restated later: still the quarter row
+		row(end(2022, 9), ormtest.FinTestMS(2022, 10, 28), FinPeriodQuarter, 9),
+		row(end(2022, 12), ormtest.FinTestMS(2023, 3, 30), FinPeriodAnnual, 12), // year-to-date source: FY is the annual row
+		row(end(2023, 3), ormtest.FinTestMS(2023, 4, 28), FinPeriodQuarter, 3),
+		row(end(2023, 12), ormtest.FinTestMS(2024, 2, 1), FinPeriodAnnual, 40),  // single-quarter source publishes both
+		row(end(2023, 12), ormtest.FinTestMS(2024, 2, 2), FinPeriodQuarter, 11), // ... the quarter row a day later
+		row(end(2023, 12), ormtest.FinTestMS(2024, 5, 1), FinPeriodAnnual, 41),  // annual restated later: still the quarter row
 	}
 	tl, _ := BuildFinTimeline(1, FinIncome, FinPeriodReport, []string{"revenue"}, rows)
 	checks := []struct {
@@ -329,11 +329,11 @@ func TestFinReportViewMixesAnnualAndQuarterRows(t *testing.T) {
 		cur, prev float64
 		kind      string
 	}{
-		{orm.FinTestMS(2023, 3, 30), 12, 9, FinPeriodAnnual},
-		{orm.FinTestMS(2023, 4, 28), 3, 12, FinPeriodQuarter},
-		{orm.FinTestMS(2024, 2, 1), 40, 3, FinPeriodAnnual},
-		{orm.FinTestMS(2024, 2, 2), 11, 3, FinPeriodQuarter},
-		{orm.FinTestMS(2024, 6, 1), 11, 3, FinPeriodQuarter},
+		{ormtest.FinTestMS(2023, 3, 30), 12, 9, FinPeriodAnnual},
+		{ormtest.FinTestMS(2023, 4, 28), 3, 12, FinPeriodQuarter},
+		{ormtest.FinTestMS(2024, 2, 1), 40, 3, FinPeriodAnnual},
+		{ormtest.FinTestMS(2024, 2, 2), 11, 3, FinPeriodQuarter},
+		{ormtest.FinTestMS(2024, 6, 1), 11, 3, FinPeriodQuarter},
 	}
 	for _, c := range checks {
 		cur := tl.At(c.at)
@@ -342,7 +342,7 @@ func TestFinReportViewMixesAnnualAndQuarterRows(t *testing.T) {
 		}
 	}
 	annual, _ := BuildFinTimeline(1, FinIncome, FinPeriodAnnual, []string{"revenue"}, rows)
-	if got := annual.At(orm.FinTestMS(2024, 6, 1)); got.Float(0) != 41 || got.Prev(0) != 12 || got.YoY(0) != 12 {
+	if got := annual.At(ormtest.FinTestMS(2024, 6, 1)); got.Float(0) != 41 || got.Prev(0) != 12 || got.YoY(0) != 12 {
 		t.Fatalf("annual view: cur=%v prev=%v yoy=%v", got.Float(0), got.Prev(0), got.YoY(0))
 	}
 }
@@ -457,10 +457,10 @@ func finBenchTimeline(tb testing.TB, years int) (*FinTimeline, []int64) {
 		tb.Fatal(err)
 	}
 	// one bar per trading minute would only repeat the no-change path: use daily bars
-	start := orm.FinTestMS(2012, 1, 1)
+	start := ormtest.FinTestMS(2012, 1, 1)
 	times := make([]int64, years*365)
 	for i := range times {
-		times[i] = start + int64(i+1)*orm.FinTestDay
+		times[i] = start + int64(i+1)*ormtest.FinTestDay
 	}
 	return tl, times
 }

@@ -5,8 +5,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/ormtest"
 	"github.com/banbox/banbot/orm/storage"
+	"github.com/banbox/banbot/orm/storage/storagetest"
 	"github.com/banbox/banexg"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -15,7 +16,7 @@ import (
 func TestQuestUnfinishedBarKeepsEventTimeSeparateFromVersion(t *testing.T) {
 	bar := &banexg.Kline{Time: 1704067200000, Open: 1, High: 3, Low: 1, Close: 2, Volume: 4}
 	writes := 0
-	db := &orm.VisibilityDBStub{ExecX: func(sql string, args ...any) (pgconn.CommandTag, error) {
+	db := &ormtest.VisibilityDBStub{ExecX: func(sql string, args ...any) (pgconn.CommandTag, error) {
 		writes++
 		if !strings.Contains(sql, "bar_ts") {
 			t.Errorf("unfinished write has no independent event timestamp: %s", sql)
@@ -32,7 +33,7 @@ func TestQuestUnfinishedBarKeepsEventTimeSeparateFromVersion(t *testing.T) {
 		}
 		return pgconn.CommandTag{}, nil
 	}}
-	q := storage.TestQueries(t, db, true).WithKlineRuntimeOptions(storage.KlineRuntimeOptions{NowMS: bar.Time + 60000, ClockValid: true})
+	q := storagetest.TestQueries(t, db, true).WithKlineRuntimeOptions(storage.KlineRuntimeOptions{NowMS: bar.Time + 60000, ClockValid: true})
 	if err := On(q).SetUnfinish(17, "1m", bar.Time+30000, bar); err != nil {
 		t.Fatal(err)
 	}
@@ -45,7 +46,7 @@ func TestQuestUnfinishedBarCanBeRecreatedAfterDeleteWithEarlierEventTime(t *test
 	eventMS := int64(1704067200000)
 	var lastVersion time.Time
 	var current *banexg.Kline
-	db := &orm.VisibilityDBStub{
+	db := &ormtest.VisibilityDBStub{
 		ExecX: func(sql string, args ...any) (pgconn.CommandTag, error) {
 			version := args[2].(time.Time)
 			if !version.After(lastVersion) {
@@ -61,9 +62,9 @@ func TestQuestUnfinishedBarCanBeRecreatedAfterDeleteWithEarlierEventTime(t *test
 		},
 		QueryRowX: func(_ string, _ ...any) pgx.Row {
 			if current == nil {
-				return orm.ScriptedRow{Err: pgx.ErrNoRows}
+				return ormtest.ScriptedRow{Err: pgx.ErrNoRows}
 			}
-			return orm.VisibilityRowStub{ScanX: func(dest ...any) error {
+			return ormtest.VisibilityRowStub{ScanX: func(dest ...any) error {
 				*dest[0].(*int64) = current.Time
 				for i := 1; i <= 7; i++ {
 					*dest[i].(*float64) = float64(i)
@@ -75,7 +76,7 @@ func TestQuestUnfinishedBarCanBeRecreatedAfterDeleteWithEarlierEventTime(t *test
 			}}
 		},
 	}
-	q := storage.TestQueries(t, db, true).WithKlineRuntimeOptions(storage.KlineRuntimeOptions{NowMS: eventMS + 60000, ClockValid: true})
+	q := storagetest.TestQueries(t, db, true).WithKlineRuntimeOptions(storage.KlineRuntimeOptions{NowMS: eventMS + 60000, ClockValid: true})
 	if err := On(q).SetUnfinish(17, "1m", eventMS+30000, &banexg.Kline{Time: eventMS}); err != nil {
 		t.Fatal(err)
 	}
@@ -99,11 +100,11 @@ func TestQuestUnfinishedBarCanBeRecreatedAfterDeleteWithEarlierEventTime(t *test
 
 func TestQuestUnfinishedBarReadsLegacyNullEventTimestamp(t *testing.T) {
 	eventMS := int64(1704067200000)
-	db := &orm.VisibilityDBStub{QueryRowX: func(sql string, args ...any) pgx.Row {
+	db := &ormtest.VisibilityDBStub{QueryRowX: func(sql string, args ...any) pgx.Row {
 		if !strings.Contains(sql, "coalesce(bar_ts, ts)") {
 			t.Errorf("read does not fall back for legacy NULL bar_ts: %s", sql)
 		}
-		return orm.VisibilityRowStub{ScanX: func(dest ...any) error {
+		return ormtest.VisibilityRowStub{ScanX: func(dest ...any) error {
 			*dest[0].(*int64) = eventMS
 			for i := 1; i <= 7; i++ {
 				*dest[i].(*float64) = float64(i)
@@ -114,7 +115,7 @@ func TestQuestUnfinishedBarReadsLegacyNullEventTimestamp(t *testing.T) {
 			return nil
 		}}
 	}}
-	bar, _, _, err := On(storage.TestQueries(t, db, true)).queryUnfinish(17, "1m", eventMS)
+	bar, _, _, err := On(storagetest.TestQueries(t, db, true)).queryUnfinish(17, "1m", eventMS)
 	if err != nil || bar.Time != eventMS {
 		t.Fatalf("legacy unfinished bar=%+v error=%v", bar, err)
 	}

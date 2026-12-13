@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/ormtest"
 	"github.com/banbox/banbot/orm/series"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
@@ -14,9 +15,9 @@ import (
 // DataSeries.Values, and keep the unknown conventions unknown.
 func TestBondInfoSeriesRoundTrip(t *testing.T) {
 	ins := &orm.Instrument{ID: 31, Scope: "otc", Symbol: "UST4", Asset: banexg.AssetBond, Kind: orm.KindSpot}
-	repo := &orm.StubStoreRepo{}
+	repo := &ormtest.StubStoreRepo{}
 	store := series.NewSeriesStore(repo)
-	facts, err := SyncBondInfo(context.Background(), store, &orm.BondVenue{InfoX: orm.TestBondInfo()}, "UST4", ins)
+	facts, err := SyncBondInfo(context.Background(), store, &ormtest.BondVenue{InfoX: ormtest.TestBondInfo()}, "UST4", ins)
 	if err != nil || repo.InsertCalls != 1 {
 		t.Fatalf("sync: %v inserts=%d", err, repo.InsertCalls)
 	}
@@ -34,7 +35,7 @@ func TestBondInfoSeriesRoundTrip(t *testing.T) {
 	}
 
 	// undocumented conventions stay empty and are reported unknown
-	bare := orm.TestBondInfo()
+	bare := ormtest.TestBondInfo()
 	bare.QtyUnit, bare.QuoteMode, bare.IssueTime = "", "", 0
 	f, cerr := BondFactsOfInfo(bare)
 	if cerr != nil {
@@ -46,12 +47,12 @@ func TestBondInfoSeriesRoundTrip(t *testing.T) {
 	if r := BondInfoRecord(1, f); r.TimeMS != refSeriesDayMS {
 		t.Fatalf("a bond without an issue time starts on the first day: %d", r.TimeMS)
 	}
-	bad := orm.TestBondInfo()
+	bad := ormtest.TestBondInfo()
 	bad.Coupon = -1
 	if _, err := BondFactsOfInfo(bad); err == nil {
 		t.Fatal("invalid coupon accepted")
 	}
-	if _, err := FetchBondInfoRecord(&orm.RefBareVenue{}, "UST4", ins); err == nil || err.Code != errs.CodeNotSupport {
+	if _, err := FetchBondInfoRecord(&ormtest.RefBareVenue{}, "UST4", ins); err == nil || err.Code != errs.CodeNotSupport {
 		t.Fatalf("a venue without bond info: %v", err)
 	}
 }
@@ -64,7 +65,7 @@ func TestLoadYieldCurveAsOf(t *testing.T) {
 		r := YieldCurveRecords(ins.ID, []*banexg.YieldCurve{{Time: day * d, Yields: map[string]float64{"1Y": y1, "10Y": y10}}}, 0, 1<<60)[0]
 		return &orm.DataSeries{Sid: r.Sid, TimeMS: r.TimeMS, EndMS: r.EndMS, Values: r.Values}
 	}
-	repo := &orm.StubStoreRepo{QueryRows: []*orm.DataRecord{
+	repo := &ormtest.StubStoreRepo{QueryRows: []*orm.DataRecord{
 		{Sid: 40, TimeMS: 100 * d, EndMS: 101 * d, Closed: true, Values: rec(100, 0.03, 0.04).Values},
 		{Sid: 40, TimeMS: 101 * d, EndMS: 102 * d, Closed: true, Values: rec(101, 0.031, 0.041).Values}}}
 	store := series.NewSeriesStore(repo)

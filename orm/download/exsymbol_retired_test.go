@@ -9,12 +9,13 @@ import (
 	"github.com/banbox/banbot/orm"
 	ormCatalog "github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/storage"
+	"github.com/banbox/banbot/orm/storage/storagetest"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 )
 
 func TestStoredRetiredSymbolNeedsStoredDataInsideWindow(t *testing.T) {
-	state := ormCatalog.NewCatalogWithStorage(storage.TestStorage(t, false), nil, "")
+	state := ormCatalog.NewCatalogWithStorage(storagetest.TestStorage(t, false), nil, "")
 	storage.Attached[catalogHooks](state.Storage()).SymbolLookup = func(*ormCatalog.Catalog, string, string) (*orm.Instrument, error) { return nil, nil } // the state is the whole catalog here
 	if err := state.SetInstruments([]*orm.Instrument{
 		{ID: 1, Scope: "binance", Kind: orm.KindPerp, Symbol: "MATIC/USDT:USDT", Base: "MATIC", Quote: "USDT", Settle: "USDT", ListMs: 10, DelistMs: 99},
@@ -63,7 +64,7 @@ func TestStoredRetiredSymbolNeedsStoredDataInsideWindow(t *testing.T) {
 // not a reason to fail the run; unknown symbols and an all-unavailable pool still fail; pools whose members all have
 // data resolve exactly as before.
 func TestResolveEnsureListSkipsUnavailableMembers(t *testing.T) {
-	state := ormCatalog.NewCatalogWithStorage(storage.TestStorage(t, false), nil, "")
+	state := ormCatalog.NewCatalogWithStorage(storagetest.TestStorage(t, false), nil, "")
 	storage.Attached[catalogHooks](state.Storage()).SymbolLookup = func(*ormCatalog.Catalog, string, string) (*orm.Instrument, error) { return nil, nil } // the state is the whole catalog here
 	if err := state.SetInstruments([]*orm.Instrument{
 		{ID: 1, Scope: "binance", Kind: orm.KindPerp, Symbol: "BTC/USDT:USDT", Base: "BTC", Quote: "USDT", Settle: "USDT", ListMs: 10},
@@ -126,7 +127,7 @@ func TestResolveEnsureListSkipsUnavailableMembers(t *testing.T) {
 // The runtime state holds only the symbols registered so far (BTC) while the stored catalog knows the retired ones: the
 // lookup must ask the catalog, not conclude "unknown" from a non-empty state.
 func TestRetiredLookupAsksCatalogWhenStateIsPartial(t *testing.T) {
-	state := ormCatalog.NewCatalogWithStorage(storage.TestStorage(t, false), nil, "")
+	state := ormCatalog.NewCatalogWithStorage(storagetest.TestStorage(t, false), nil, "")
 	if err := state.SetInstruments([]*orm.Instrument{{ID: 1, Scope: "binance", Kind: orm.KindPerp, Symbol: "BTC/USDT:USDT", Base: "BTC", Quote: "USDT", Settle: "USDT", ListMs: 10}}); err != nil {
 		t.Fatal(err)
 	}

@@ -10,14 +10,15 @@ import (
 
 	"github.com/banbox/banbot/exg/calendarsync"
 
-	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/ormtest"
 	ormStorage "github.com/banbox/banbot/orm/storage"
+	"github.com/banbox/banbot/orm/storage/storagetest"
 )
 
 func TestRealDBQuestSchema(t *testing.T) {
-	storage, _ := ormStorage.RealDBOpen(t, orm.RealDBQuestEnv, "questdb")
+	storage, _ := storagetest.RealDBOpen(t, ormtest.RealDBQuestEnv, "questdb")
 	ctx := context.Background()
-	tables := ormStorage.RealDBQuestTables(t, storage)
+	tables := storagetest.RealDBQuestTables(t, storage)
 	for _, name := range []string{ormStorage.InstrumentTableQ, "symbol_alias_q", calendarDayTableQuest, calendarCovTableQuest} {
 		state, ok := tables[name]
 		if !ok || !state[0] || !state[1] {
@@ -29,7 +30,7 @@ func TestRealDBQuestSchema(t *testing.T) {
 	}
 	// the migrations ran on the server, not only in a fake
 	var version *int64
-	want := orm.RealDBLatestVersion(ormStorage.DdlQdbMigrations)
+	want := ormtest.RealDBLatestVersion(ormStorage.DdlQdbMigrations)
 	deadline := time.Now().Add(storage.Visibility().Read().Timeout)
 	for {
 		if err := storage.Pool().QueryRow(ctx, `SELECT max(version) FROM schema_migrations`).Scan(&version); err != nil {
@@ -54,12 +55,12 @@ func TestRealDBQuestSchema(t *testing.T) {
 }
 
 func TestRealDBQuestCalendarRoundTrip(t *testing.T) {
-	storage, _ := ormStorage.RealDBOpen(t, orm.RealDBQuestEnv, "questdb")
+	storage, _ := storagetest.RealDBOpen(t, ormtest.RealDBQuestEnv, "questdb")
 	realDBCalendarRoundTrip(t, storage)
 }
 
 func TestRealDBTimescaleCalendarRoundTrip(t *testing.T) {
-	storage, _ := ormStorage.RealDBOpen(t, orm.RealDBPgEnv, "timescale")
+	storage, _ := storagetest.RealDBOpen(t, ormtest.RealDBPgEnv, "timescale")
 	realDBCalendarRoundTrip(t, storage)
 }
 
@@ -67,11 +68,11 @@ func realDBCalendarRoundTrip(t *testing.T, storage *ormStorage.Storage) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	store := NewCalendarStore(storage)
-	id := "RDB" + strings.ToUpper(orm.RealDBRunID())
+	id := "RDB" + strings.ToUpper(ormtest.RealDBRunID())
 	if cov, err := store.GetCalendarCoverage(ctx, id); err != nil || cov != nil {
 		t.Fatalf("coverage of an unknown calendar = %+v err=%v", cov, err)
 	}
-	first := orm.CalendarTestUpdate(20240101, 20240105, 20240102, 20240103, 20240104, 20240105)
+	first := ormtest.CalendarTestUpdate(20240101, 20240105, 20240102, 20240103, 20240104, 20240105)
 	first.ID = id
 	cov, err := store.SaveCalendar(ctx, first)
 	if err != nil {
@@ -94,7 +95,7 @@ func realDBCalendarRoundTrip(t *testing.T, storage *ormStorage.Storage) {
 		}
 	}
 	// a correction removes a day and extends the range
-	fixed := orm.CalendarTestUpdate(20240101, 20240107, 20240102, 20240104, 20240105)
+	fixed := ormtest.CalendarTestUpdate(20240101, 20240107, 20240102, 20240104, 20240105)
 	fixed.ID = id
 	if _, err := store.SaveCalendar(ctx, fixed); err != nil {
 		t.Fatalf("SaveCalendar (correction): %v", err)

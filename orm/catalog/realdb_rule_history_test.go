@@ -6,17 +6,19 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/ormtest"
 	ormStorage "github.com/banbox/banbot/orm/storage"
+	"github.com/banbox/banbot/orm/storage/storagetest"
 	"github.com/banbox/banbot/rule"
 )
 
 func TestRealDBQuestRuleHistory(t *testing.T) {
-	storage, dataDir := ormStorage.RealDBOpen(t, orm.RealDBQuestEnv, "questdb")
+	storage, dataDir := storagetest.RealDBOpen(t, ormtest.RealDBQuestEnv, "questdb")
 	realDBRuleHistory(t, storage, dataDir)
 }
 
 func TestRealDBTimescaleRuleHistory(t *testing.T) {
-	storage, dataDir := ormStorage.RealDBOpen(t, orm.RealDBPgEnv, "timescale")
+	storage, dataDir := storagetest.RealDBOpen(t, ormtest.RealDBPgEnv, "timescale")
 	realDBRuleHistory(t, storage, dataDir)
 }
 
@@ -25,7 +27,7 @@ func TestRealDBTimescaleRuleHistory(t *testing.T) {
 func realDBRuleHistory(t *testing.T, storage *ormStorage.Storage, dataDir string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
-	run := orm.RealDBRunID()
+	run := ormtest.RealDBRunID()
 	scope := "rh" + run
 	allocator := NewSIDAllocatorForStorage(storage.Identity(), dataDir)
 	newCatalog := func() (*Catalog, *CatalogQueries) {
@@ -42,7 +44,7 @@ func realDBRuleHistory(t *testing.T, storage *ormStorage.Storage, dataDir string
 		return c, NewCatalogQueries(On(pq).WithSeriesCatalog(c), c)
 	}
 	c, cq := newCatalog()
-	base := orm.HistPerp(orm.UtcMS(2026, 1, 1), 100, 0.001)
+	base := ormtest.HistPerp(ormtest.UtcMS(2026, 1, 1), 100, 0.001)
 	base.ID, base.Ver, base.Scope = 0, 0, scope
 	if err := c.EnsureInstruments([]*orm.Instrument{base}); err != nil {
 		t.Fatalf("EnsureInstruments: %v", err)
@@ -97,8 +99,8 @@ func realDBRuleHistory(t *testing.T, storage *ormStorage.Storage, dataDir string
 		}
 		return rs.CheckNotional(price, 0.001)
 	}
-	if verdict(orm.UtcMS(2021, 1, 1), 5000) != rule.OK || verdict(orm.UtcMS(2024, 1, 1), 5000) != rule.BelowMinNotional ||
-		verdict(orm.UtcMS(2010, 1, 1), 1000) != rule.OK || verdict(time.Now().UnixMilli()+86_400_000, 130_000) != rule.OK ||
+	if verdict(ormtest.UtcMS(2021, 1, 1), 5000) != rule.OK || verdict(ormtest.UtcMS(2024, 1, 1), 5000) != rule.BelowMinNotional ||
+		verdict(ormtest.UtcMS(2010, 1, 1), 1000) != rule.OK || verdict(time.Now().UnixMilli()+86_400_000, 130_000) != rule.OK ||
 		verdict(time.Now().UnixMilli()+86_400_000, 110_000) != rule.BelowMinNotional {
 		t.Fatal("the rules read from the database do not follow the dated versions")
 	}

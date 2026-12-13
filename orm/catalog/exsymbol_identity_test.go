@@ -1,4 +1,4 @@
-package catalog
+package catalog_test
 
 import (
 	"fmt"
@@ -7,10 +7,12 @@ import (
 
 	"github.com/banbox/banbot/internal/testutil"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
+	"github.com/banbox/banbot/orm/catalog/catalogtest"
 )
 
 func TestCatalogGetUsesScopeSymbolIdentity(t *testing.T) {
-	catalog := NewCatalog()
+	catalog := catalog.NewCatalog()
 
 	item := &orm.Instrument{ID: 101, Scope: "macro", Symbol: "CPI_US"}
 	catalog.Cache(item)
@@ -28,7 +30,7 @@ func TestCatalogGetUsesScopeSymbolIdentity(t *testing.T) {
 
 func TestEnsureInstrumentsReusesIdentity(t *testing.T) {
 	testutil.RequireIntegration(t)
-	if err := InitApp(); err != nil {
+	if err := catalogtest.InitApp(); err != nil {
 		t.Fatalf("initApp failed: %v", err)
 	}
 	exchange := fmt.Sprintf("macro_test_%d", time.Now().UnixNano())
@@ -36,7 +38,7 @@ func TestEnsureInstrumentsReusesIdentity(t *testing.T) {
 		{Scope: exchange, Symbol: "CPI_US"},
 		{Scope: exchange, Symbol: "CPI_US"},
 	}
-	if err := IntegrationSymbols.EnsureInstruments(items); err != nil {
+	if err := catalogtest.IntegrationSymbols.EnsureInstruments(items); err != nil {
 		t.Fatalf("EnsureSymbols failed: %v", err)
 	}
 	if items[0].ID == 0 || items[1].ID == 0 {
@@ -45,7 +47,7 @@ func TestEnsureInstrumentsReusesIdentity(t *testing.T) {
 	if items[0].ID != items[1].ID {
 		t.Fatalf("expected same sid for same scope/symbol, got %+v", items)
 	}
-	if got := IntegrationSymbols.Get(exchange, "CPI_US"); got == nil || got.ID != items[0].ID {
+	if got := catalogtest.IntegrationSymbols.Get(exchange, "CPI_US"); got == nil || got.ID != items[0].ID {
 		t.Fatalf("failed to load symbol back from cache: %+v", got)
 	}
 }

@@ -8,12 +8,13 @@ import (
 
 	"github.com/banbox/banbot/internal/testutil"
 	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banbot/orm/catalog"
+	"github.com/banbox/banbot/orm/catalog/catalogtest"
+	"github.com/banbox/banbot/orm/ormtest"
 )
 
 func TestUpdateSRangesPgMergesOverhangsWithWindow(t *testing.T) {
 	testutil.RequireIntegration(t)
-	catalog.OpenIntegrationPg(t)
+	catalogtest.OpenIntegrationPg(t)
 
 	const (
 		tbl = "bar_crypto_1h"
@@ -21,7 +22,7 @@ func TestUpdateSRangesPgMergesOverhangsWithWindow(t *testing.T) {
 	)
 	sid := int32(time.Now().UnixNano()%1_000_000 + 1_000_000)
 	ctx := context.Background()
-	q, conn, err := catalog.IntegrationConn(ctx)
+	q, conn, err := catalogtest.IntegrationConn(ctx)
 	if err != nil {
 		t.Fatalf("Conn fail: %v", err)
 	}
@@ -37,22 +38,22 @@ func TestUpdateSRangesPgMergesOverhangsWithWindow(t *testing.T) {
 			t.Fatalf("UpdateSRanges(%d,%d) fail: %v", startMs, stopMs, err_)
 		}
 	}
-	listRanges := func() []orm.SrangeSnapshot {
+	listRanges := func() []ormtest.SrangeSnapshot {
 		t.Helper()
 		rows, err_ := On(q).ListSRanges(ctx, sid, tbl, tf, 0, 1<<62)
 		if err_ != nil {
 			t.Fatalf("ListSRanges fail: %v", err_)
 		}
-		out := make([]orm.SrangeSnapshot, 0, len(rows))
+		out := make([]ormtest.SrangeSnapshot, 0, len(rows))
 		for _, row := range rows {
-			out = append(out, orm.SrangeSnapshot{StartMs: row.StartMs, StopMs: row.StopMs, HasData: row.HasData})
+			out = append(out, ormtest.SrangeSnapshot{StartMs: row.StartMs, StopMs: row.StopMs, HasData: row.HasData})
 		}
 		return out
 	}
 
 	mustUpdate(100, 200)
 	mustUpdate(150, 200)
-	if got, want := listRanges(), []orm.SrangeSnapshot{{StartMs: 100, StopMs: 200, HasData: true}}; !reflect.DeepEqual(got, want) {
+	if got, want := listRanges(), []ormtest.SrangeSnapshot{{StartMs: 100, StopMs: 200, HasData: true}}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("unexpected nested-update ranges\nwant=%+v\ngot =%+v", want, got)
 	}
 	if start, stop := On(q).getKlineRangePg(ctx, sid, tbl, tf); start != 100 || stop != 200 {
@@ -60,7 +61,7 @@ func TestUpdateSRangesPgMergesOverhangsWithWindow(t *testing.T) {
 	}
 
 	mustUpdate(200, 320)
-	if got, want := listRanges(), []orm.SrangeSnapshot{{StartMs: 100, StopMs: 320, HasData: true}}; !reflect.DeepEqual(got, want) {
+	if got, want := listRanges(), []ormtest.SrangeSnapshot{{StartMs: 100, StopMs: 320, HasData: true}}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("unexpected adjacent-extension ranges\nwant=%+v\ngot =%+v", want, got)
 	}
 	if start, stop := On(q).getKlineRangePg(ctx, sid, tbl, tf); start != 100 || stop != 320 {
@@ -70,12 +71,12 @@ func TestUpdateSRangesPgMergesOverhangsWithWindow(t *testing.T) {
 
 func TestRefreshAggPgRemovesIncompleteStaleBucket(t *testing.T) {
 	testutil.RequireIntegration(t)
-	catalog.OpenIntegrationPg(t)
+	catalogtest.OpenIntegrationPg(t)
 
 	const base = int64(1_700_000_100_000)
 	sid := int32(time.Now().UnixNano()%1_000_000 + 2_000_000)
 	ctx := context.Background()
-	q, conn, err := catalog.IntegrationConn(ctx)
+	q, conn, err := catalogtest.IntegrationConn(ctx)
 	if err != nil {
 		t.Fatalf("Conn fail: %v", err)
 	}

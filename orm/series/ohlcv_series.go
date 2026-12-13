@@ -1093,10 +1093,6 @@ func isOHLCVTransaction(db storage.DBTX) bool {
 	}
 }
 
-func (q Store) insertOHLCVSeriesPg(fam *orm.BarFamily, timeFrame string, rows []*orm.DataSeries) (int64, *errs.Error) {
-	return q.insertOHLCVSeriesPgContext(context.Background(), fam, timeFrame, rows)
-}
-
 // Cleanup must survive caller cancellation without waiting indefinitely.
 func rollbackOHLCVTransaction(ctx context.Context, tx pgx.Tx) {
 	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)

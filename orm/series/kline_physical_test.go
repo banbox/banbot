@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/ormtest"
 
 	utils2 "github.com/banbox/banexg/utils"
 )
@@ -117,7 +118,7 @@ func TestPhysicalKlineCollectorDetectsWholeMissingArchiveDay(t *testing.T) {
 		if timestamp >= missingStart && timestamp < missingStart+day {
 			continue
 		}
-		if err := collector.addRow(timestamp, orm.CryptoFam, orm.PhysicalRowForTest(1, 2, 0.5, 1.5, 10, 15, 4, 3)); err != nil {
+		if err := collector.addRow(timestamp, ormtest.CryptoFam, ormtest.PhysicalRowForTest(1, 2, 0.5, 1.5, 10, 15, 4, 3)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -131,7 +132,7 @@ func TestPhysicalKlineCollectorDetectsWholeMissingArchiveDay(t *testing.T) {
 func TestPhysicalKlineCollectorFlatZeroVolumeIsOnlyPhysicalCoverage(t *testing.T) {
 	collector := newPhysicalKlineCollector(0, 3*60_000, 60_000)
 	for timestamp := int64(0); timestamp < 3*60_000; timestamp += 60_000 {
-		if err := collector.addRow(timestamp, orm.CryptoFam, orm.PhysicalRowForTest(10, 10, 10, 10, 0, 0, 0, 0)); err != nil {
+		if err := collector.addRow(timestamp, ormtest.CryptoFam, ormtest.PhysicalRowForTest(10, 10, 10, 10, 0, 0, 0, 0)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -145,10 +146,10 @@ func TestPhysicalKlineCollectorFlatZeroVolumeIsOnlyPhysicalCoverage(t *testing.T
 func TestPhysicalKlineCollectorDataHashDetectsOHLCVChanges(t *testing.T) {
 	first := newPhysicalKlineCollector(100, 200, 100)
 	second := newPhysicalKlineCollector(100, 200, 100)
-	if err := first.addRow(100, orm.CryptoFam, orm.PhysicalRowForTest(1, 2, 0.5, 1.5, 10, 15, 4, 3)); err != nil {
+	if err := first.addRow(100, ormtest.CryptoFam, ormtest.PhysicalRowForTest(1, 2, 0.5, 1.5, 10, 15, 4, 3)); err != nil {
 		t.Fatal(err)
 	}
-	if err := second.addRow(100, orm.CryptoFam, orm.PhysicalRowForTest(1, 2, 0.5, 1.6, 10, 15, 4, 3)); err != nil {
+	if err := second.addRow(100, ormtest.CryptoFam, ormtest.PhysicalRowForTest(1, 2, 0.5, 1.6, 10, 15, 4, 3)); err != nil {
 		t.Fatal(err)
 	}
 	_, _, _, _, firstTimestamp, firstData := first.finish()

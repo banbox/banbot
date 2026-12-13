@@ -11,7 +11,8 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/internal/testutil"
 	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banbot/orm/catalog"
+	"github.com/banbox/banbot/orm/catalog/catalogtest"
+	"github.com/banbox/banbot/orm/ormtest"
 	"github.com/banbox/banbot/orm/series"
 	ormStorage "github.com/banbox/banbot/orm/storage"
 	"github.com/banbox/banexg"
@@ -19,7 +20,7 @@ import (
 
 func TestFastBulkOHLCVNoDownloadStillReadsLocalRows(t *testing.T) {
 	testutil.RequireIntegration(t)
-	storage := catalog.OpenIntegrationPg(t)
+	storage := catalogtest.OpenIntegrationPg(t)
 
 	const (
 		symbol = "LOCAL/USDT"
@@ -29,12 +30,12 @@ func TestFastBulkOHLCVNoDownloadStillReadsLocalRows(t *testing.T) {
 	// A minute-aligned bar label: the query window is aligned to the bar grid, so an off-grid label is never read.
 	startMS := int64(1_700_000_040_000)
 	exs := &orm.Instrument{ID: sid, Scope: "local", Kind: orm.KindSpot, Symbol: symbol, ListMs: 1}
-	catalog.IntegrationSymbols.Cache(exs)
-	exchange := &orm.LocalReadExchange{
+	catalogtest.IntegrationSymbols.Cache(exs)
+	exchange := &ormtest.LocalReadExchange{
 		InfoX:  &banexg.ExgInfo{ID: exs.Scope, MarketType: exgmarket.MarketTypeOf(exs.Kind, exs.Inverse)},
 		Market: &banexg.Market{Symbol: symbol, Type: exgmarket.MarketTypeOf(exs.Kind, exs.Inverse), Spot: true},
 	}
-	q, conn, err := catalog.IntegrationConn(context.Background())
+	q, conn, err := catalogtest.IntegrationConn(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,7 +55,7 @@ func TestFastBulkOHLCVNoDownloadStillReadsLocalRows(t *testing.T) {
 	}
 	options := ormStorage.NewKlineRuntimeOptions(core.NewStateWith(core.WithMode(core.ModeBacktest)), &cfg, time.Now().UnixMilli(), storage)
 	var got []*banexg.Kline
-	err = FastBulkOHLCVWithSymbolStateAndOptions(catalog.IntegrationSymbols, exchange, []string{symbol}, tf, startMS, startMS+60_000, 0,
+	err = FastBulkOHLCVWithSymbolStateAndOptions(catalogtest.IntegrationSymbols, exchange, []string{symbol}, tf, startMS, startMS+60_000, 0,
 		func(_, _ string, rows []*banexg.Kline, _ []*orm.AdjInfo) { got = rows }, options)
 	if err != nil {
 		t.Fatal(err)

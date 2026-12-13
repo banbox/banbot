@@ -8,7 +8,7 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banbot/orm/storage"
+	"github.com/banbox/banbot/orm/storage/storagetest"
 )
 
 func TestExplicitSymbolStateAllocatorDoesNotReadLegacyConfig(t *testing.T) {
@@ -291,9 +291,9 @@ func TestSymbolStateSetExSymbolsClearsReplaceOnlyState(t *testing.T) {
 
 func TestQueriesSymbolStatePropagation(t *testing.T) {
 	explicit := NewCatalog()
-	legacy := storage.TestQueries(t, nil, false)
+	legacy := storagetest.TestQueries(t, nil, false)
 
-	if got := On(storage.TestQueries(t, nil, false)).WithCatalog(explicit).WithTx(nil).SymbolState(); got != explicit {
+	if got := On(storagetest.TestQueries(t, nil, false)).WithCatalog(explicit).WithTx(nil).SymbolState(); got != explicit {
 		t.Fatal("WithTx did not preserve explicit symbol state")
 	}
 	if got := On(legacy).WithCatalog(explicit).SymbolState(); got != explicit {

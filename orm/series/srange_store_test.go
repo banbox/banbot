@@ -8,8 +8,10 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banbot/orm/catalog"
+	"github.com/banbox/banbot/orm/catalog/catalogtest"
+	"github.com/banbox/banbot/orm/ormtest"
 	"github.com/banbox/banbot/orm/storage"
+	"github.com/banbox/banbot/orm/storage/storagetest"
 )
 
 // srangesCacheUpdateOn replaces the cached segment list of a key in the cache of q's storage.
@@ -19,9 +21,9 @@ func srangesCacheUpdateOn(q *storage.Queries, sid int32, tbl, tf string, segs []
 
 func cleanSRanges(t *testing.T, sid int32, tbl, tf string) {
 	t.Helper()
-	On(storage.IntegrationQueries()).DeleteCachedSRanges(sid, tbl, tf)
+	On(storagetest.IntegrationQueries()).DeleteCachedSRanges(sid, tbl, tf)
 	ctx := context.Background()
-	rows, err := storage.IntegrationStorage.Pool().Query(ctx, `SELECT start_ms, stop_ms, has_data
+	rows, err := storagetest.IntegrationStorage.Pool().Query(ctx, `SELECT start_ms, stop_ms, has_data
 	FROM (
 	  SELECT start_ms, stop_ms, has_data, is_deleted
 	  FROM sranges_q
@@ -49,21 +51,21 @@ WHERE coalesce(is_deleted, false) = false`, sid, tbl, tf)
 	now := time.Now().UTC()
 	for i, it := range items {
 		ts := now.Add(time.Duration(i) * time.Microsecond)
-		_, _ = storage.IntegrationStorage.Pool().Exec(ctx, `INSERT INTO sranges_q (sid, ts, tbl, timeframe, start_ms, stop_ms, has_data, is_deleted)
+		_, _ = storagetest.IntegrationStorage.Pool().Exec(ctx, `INSERT INTO sranges_q (sid, ts, tbl, timeframe, start_ms, stop_ms, has_data, is_deleted)
 VALUES ($1, $2, $3, $4, $5, $6, $7, true)`, sid, ts, tbl, tf, it.startMs, it.stopMs, it.hasData)
 	}
 	if len(items) > 0 {
-		storage.WaitSRangesEmpty(t, sid, tbl, tf)
+		storagetest.WaitSRangesEmpty(t, sid, tbl, tf)
 	}
 	// Keep the cleanup stable across test runs. A row from an earlier process
 	// can become visible after the first query while QuestDB drains its WAL.
-	storage.WaitSRangesEmptyStable(t, sid, tbl, tf, 3)
-	On(storage.IntegrationQueries()).DeleteCachedSRanges(sid, tbl, tf)
+	storagetest.WaitSRangesEmptyStable(t, sid, tbl, tf, 3)
+	On(storagetest.IntegrationQueries()).DeleteCachedSRanges(sid, tbl, tf)
 }
 
 func mustUpdateRange(t *testing.T, sid int32, tbl, tf string, startMs, stopMs int64, hasData bool) {
 	t.Helper()
-	sess, conn, err2 := catalog.IntegrationConn(context.Background())
+	sess, conn, err2 := catalogtest.IntegrationConn(context.Background())
 	if err2 != nil {
 		t.Fatalf("Conn fail: %v", err2)
 	}
@@ -74,9 +76,9 @@ func mustUpdateRange(t *testing.T, sid int32, tbl, tf string, startMs, stopMs in
 	time.Sleep(150 * time.Millisecond)
 }
 
-func listSnapshots(t *testing.T, sid int32, tbl, tf string) []orm.SrangeSnapshot {
+func listSnapshots(t *testing.T, sid int32, tbl, tf string) []ormtest.SrangeSnapshot {
 	t.Helper()
-	sess, conn, err2 := catalog.IntegrationConn(context.Background())
+	sess, conn, err2 := catalogtest.IntegrationConn(context.Background())
 	if err2 != nil {
 		t.Fatalf("Conn fail: %v", err2)
 	}
@@ -85,15 +87,15 @@ func listSnapshots(t *testing.T, sid int32, tbl, tf string) []orm.SrangeSnapshot
 	if err != nil {
 		t.Fatalf("ListSRanges fail: %v", err)
 	}
-	out := make([]orm.SrangeSnapshot, 0, len(rows))
+	out := make([]ormtest.SrangeSnapshot, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, orm.SrangeSnapshot{StartMs: r.StartMs, StopMs: r.StopMs, HasData: r.HasData})
+		out = append(out, ormtest.SrangeSnapshot{StartMs: r.StartMs, StopMs: r.StopMs, HasData: r.HasData})
 	}
 	return out
 }
 
 func TestUpdateSRangesMergeOutOfOrderTouching(t *testing.T) {
-	catalog.EnsureQDBPool(t)
+	catalogtest.EnsureQDBPool(t)
 	const (
 		sid = int32(90001)
 		tbl = "bar_crypto_1m"
@@ -105,15 +107,15 @@ func TestUpdateSRangesMergeOutOfOrderTouching(t *testing.T) {
 	mustUpdateRange(t, sid, tbl, tf, 100, 600, true)
 
 	got := listSnapshots(t, sid, tbl, tf)
-	want := []orm.SrangeSnapshot{{StartMs: 100, StopMs: 1000, HasData: true}}
+	want := []ormtest.SrangeSnapshot{{StartMs: 100, StopMs: 1000, HasData: true}}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("sranges mismatch\nwant=%+v\ngot =%+v", want, got)
 	}
-	orm.AssertNoOverlapAndNoSameStateTouch(t, got)
+	ormtest.AssertNoOverlapAndNoSameStateTouch(t, got)
 }
 
 func TestUpdateSRangesSplitByDifferentHasData(t *testing.T) {
-	catalog.EnsureQDBPool(t)
+	catalogtest.EnsureQDBPool(t)
 	const (
 		sid = int32(90002)
 		tbl = "bar_crypto_1m"
@@ -125,7 +127,7 @@ func TestUpdateSRangesSplitByDifferentHasData(t *testing.T) {
 	mustUpdateRange(t, sid, tbl, tf, 180, 220, false)
 
 	got := listSnapshots(t, sid, tbl, tf)
-	want := []orm.SrangeSnapshot{
+	want := []ormtest.SrangeSnapshot{
 		{StartMs: 100, StopMs: 180, HasData: true},
 		{StartMs: 180, StopMs: 220, HasData: false},
 		{StartMs: 220, StopMs: 300, HasData: true},
@@ -133,11 +135,11 @@ func TestUpdateSRangesSplitByDifferentHasData(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("sranges mismatch\nwant=%+v\ngot =%+v", want, got)
 	}
-	orm.AssertNoOverlapAndNoSameStateTouch(t, got)
+	ormtest.AssertNoOverlapAndNoSameStateTouch(t, got)
 }
 
 func TestUpdateSRangesMixedUpdatesInvariant(t *testing.T) {
-	catalog.EnsureQDBPool(t)
+	catalogtest.EnsureQDBPool(t)
 	const (
 		sid = int32(90003)
 		tbl = "bar_crypto_1m"
@@ -152,7 +154,7 @@ func TestUpdateSRangesMixedUpdatesInvariant(t *testing.T) {
 	mustUpdateRange(t, sid, tbl, tf, 50, 90, true)
 
 	got := listSnapshots(t, sid, tbl, tf)
-	want := []orm.SrangeSnapshot{
+	want := []ormtest.SrangeSnapshot{
 		{StartMs: 50, StopMs: 90, HasData: true},
 		{StartMs: 90, StopMs: 120, HasData: false},
 		{StartMs: 120, StopMs: 140, HasData: true},
@@ -162,11 +164,11 @@ func TestUpdateSRangesMixedUpdatesInvariant(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("sranges mismatch\nwant=%+v\ngot =%+v", want, got)
 	}
-	orm.AssertNoOverlapAndNoSameStateTouch(t, got)
+	ormtest.AssertNoOverlapAndNoSameStateTouch(t, got)
 }
 
 func TestGetCoveredRangesOnlyHasData(t *testing.T) {
-	catalog.EnsureQDBPool(t)
+	catalogtest.EnsureQDBPool(t)
 	const (
 		sid = int32(90004)
 		tbl = "bar_crypto_1m"
@@ -179,7 +181,7 @@ func TestGetCoveredRangesOnlyHasData(t *testing.T) {
 	mustUpdateRange(t, sid, tbl, tf, 200, 240, true)
 	mustUpdateRange(t, sid, tbl, tf, 240, 300, false)
 
-	covSess, covConn, err2 := catalog.IntegrationConn(context.Background())
+	covSess, covConn, err2 := catalogtest.IntegrationConn(context.Background())
 	if err2 != nil {
 		t.Fatalf("Conn fail: %v", err2)
 	}
@@ -200,7 +202,7 @@ func TestGetCoveredRangesCacheFalseSpanMasksStaleDB(t *testing.T) {
 		tbl = "bar_crypto_1m"
 		tf  = "1m"
 	)
-	covSess := storage.TestQueries(t, orm.StaleCoveredRangeDB{}, true)
+	covSess := storagetest.TestQueries(t, ormtest.StaleCoveredRangeDB{}, true)
 	srangesCacheUpdateOn(covSess, sid, tbl, tf, []srangeSpan{{StartMs: 100, StopMs: 200, HasData: false}})
 	t.Cleanup(func() { On(covSess).DeleteCachedSRanges(sid, tbl, tf) })
 
@@ -219,7 +221,7 @@ func TestGetCoveredRangesCacheTouchingBoundaryDoesNotMaskDB(t *testing.T) {
 		tbl = "bar_crypto_1m"
 		tf  = "1m"
 	)
-	covSess := storage.TestQueries(t, orm.StaleCoveredRangeDB{}, true)
+	covSess := storagetest.TestQueries(t, ormtest.StaleCoveredRangeDB{}, true)
 	srangesCacheUpdateOn(covSess, sid, tbl, tf, []srangeSpan{{StartMs: 100, StopMs: 200, HasData: false}})
 	t.Cleanup(func() { On(covSess).DeleteCachedSRanges(sid, tbl, tf) })
 
@@ -239,7 +241,7 @@ func TestGetCoveredRangesPartialCachePreservesDBCoverageOutsideWindow(t *testing
 		tbl = "bar_crypto_1m"
 		tf  = "1m"
 	)
-	covSess := storage.TestQueries(t, orm.StaleCoveredRangeDB{}, true)
+	covSess := storagetest.TestQueries(t, ormtest.StaleCoveredRangeDB{}, true)
 	srangesCacheUpdateOn(covSess, sid, tbl, tf, []srangeSpan{{StartMs: 100, StopMs: 200, HasData: false}})
 	t.Cleanup(func() { On(covSess).DeleteCachedSRanges(sid, tbl, tf) })
 
@@ -260,7 +262,7 @@ func TestLoadSRangesSpansFromDBDoesNotRollbackCache(t *testing.T) {
 		tf  = "1m"
 	)
 	wantCache := []srangeSpan{{StartMs: 100, StopMs: 200, HasData: false}}
-	covSess := storage.TestQueries(t, orm.StaleCoveredRangeDB{}, true)
+	covSess := storagetest.TestQueries(t, ormtest.StaleCoveredRangeDB{}, true)
 	srangesCacheUpdateOn(covSess, sid, tbl, tf, wantCache)
 	t.Cleanup(func() { On(covSess).DeleteCachedSRanges(sid, tbl, tf) })
 
@@ -274,7 +276,7 @@ func TestLoadSRangesSpansFromDBDoesNotRollbackCache(t *testing.T) {
 }
 
 func TestUpdateSRangesRandomInvariant(t *testing.T) {
-	catalog.EnsureQDBPool(t)
+	catalogtest.EnsureQDBPool(t)
 	const (
 		sid = int32(90005)
 		tbl = "bar_crypto_1m"
@@ -290,7 +292,7 @@ func TestUpdateSRangesRandomInvariant(t *testing.T) {
 		mustUpdateRange(t, sid, tbl, tf, start, stop, hasData)
 
 		rows := listSnapshots(t, sid, tbl, tf)
-		orm.AssertNoOverlapAndNoSameStateTouchAt(t, i, rows)
+		ormtest.AssertNoOverlapAndNoSameStateTouchAt(t, i, rows)
 		for _, r := range rows {
 			if r.StartMs >= r.StopMs {
 				t.Fatalf("invalid range found: %+v", r)
@@ -303,7 +305,7 @@ func TestUpdateSRangesRandomInvariant(t *testing.T) {
 				wantCovered = append(wantCovered, orm.MSRange{Start: r.StartMs, Stop: r.StopMs})
 			}
 		}
-		covSess, covConn, err2 := catalog.IntegrationConn(context.Background())
+		covSess, covConn, err2 := catalogtest.IntegrationConn(context.Background())
 		if err2 != nil {
 			t.Fatalf("Conn fail: %v", err2)
 		}
@@ -321,7 +323,7 @@ func TestUpdateSRangesRandomInvariant(t *testing.T) {
 // mustUpdateWithHoles calls UpdateSRangesWithHoles and waits for WAL to commit.
 func mustUpdateWithHoles(t *testing.T, sid int32, tbl, tf string, startMs, stopMs int64, holes []orm.MSRange) {
 	t.Helper()
-	sess, conn, err2 := catalog.IntegrationConn(context.Background())
+	sess, conn, err2 := catalogtest.IntegrationConn(context.Background())
 	if err2 != nil {
 		t.Fatalf("Conn fail: %v", err2)
 	}
@@ -335,7 +337,7 @@ func mustUpdateWithHoles(t *testing.T, sid int32, tbl, tf string, startMs, stopM
 // TestUpdateSRangesWithHolesNoHoles verifies that the entire window is marked has_data=true
 // when no holes are provided.
 func TestUpdateSRangesWithHolesNoHoles(t *testing.T) {
-	catalog.EnsureQDBPool(t)
+	catalogtest.EnsureQDBPool(t)
 	const (
 		sid = int32(90010)
 		tbl = "bar_crypto_1h"
@@ -346,7 +348,7 @@ func TestUpdateSRangesWithHolesNoHoles(t *testing.T) {
 	mustUpdateWithHoles(t, sid, tbl, tf, 1000, 5000, nil)
 
 	got := listSnapshots(t, sid, tbl, tf)
-	want := []orm.SrangeSnapshot{{StartMs: 1000, StopMs: 5000, HasData: true}}
+	want := []ormtest.SrangeSnapshot{{StartMs: 1000, StopMs: 5000, HasData: true}}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("want=%+v got=%+v", want, got)
 	}
@@ -356,7 +358,7 @@ func TestUpdateSRangesWithHolesNoHoles(t *testing.T) {
 // a window with one hole produces [true, false, true] in a single atomic write,
 // so that LATEST BY always returns the correct has_data=true for non-hole regions.
 func TestUpdateSRangesWithHolesSingleHole(t *testing.T) {
-	catalog.EnsureQDBPool(t)
+	catalogtest.EnsureQDBPool(t)
 	const (
 		sid = int32(90011)
 		tbl = "bar_crypto_1h"
@@ -368,7 +370,7 @@ func TestUpdateSRangesWithHolesSingleHole(t *testing.T) {
 	mustUpdateWithHoles(t, sid, tbl, tf, 1000, 9000, []orm.MSRange{{Start: 4000, Stop: 5000}})
 
 	got := listSnapshots(t, sid, tbl, tf)
-	want := []orm.SrangeSnapshot{
+	want := []ormtest.SrangeSnapshot{
 		{StartMs: 1000, StopMs: 4000, HasData: true},
 		{StartMs: 4000, StopMs: 5000, HasData: false},
 		{StartMs: 5000, StopMs: 9000, HasData: true},
@@ -376,13 +378,13 @@ func TestUpdateSRangesWithHolesSingleHole(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("want=%+v\ngot =%+v", want, got)
 	}
-	orm.AssertNoOverlapAndNoSameStateTouch(t, got)
+	ormtest.AssertNoOverlapAndNoSameStateTouch(t, got)
 }
 
 // TestUpdateSRangesWithHolesHoleCoversAll ensures that when the single hole equals the
 // entire window the result is one has_data=false segment (no spurious true segments).
 func TestUpdateSRangesWithHolesHoleCoversAll(t *testing.T) {
-	catalog.EnsureQDBPool(t)
+	catalogtest.EnsureQDBPool(t)
 	const (
 		sid = int32(90012)
 		tbl = "bar_crypto_1h"
@@ -393,7 +395,7 @@ func TestUpdateSRangesWithHolesHoleCoversAll(t *testing.T) {
 	mustUpdateWithHoles(t, sid, tbl, tf, 1000, 9000, []orm.MSRange{{Start: 1000, Stop: 9000}})
 
 	got := listSnapshots(t, sid, tbl, tf)
-	want := []orm.SrangeSnapshot{{StartMs: 1000, StopMs: 9000, HasData: false}}
+	want := []ormtest.SrangeSnapshot{{StartMs: 1000, StopMs: 9000, HasData: false}}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("want=%+v got=%+v", want, got)
 	}
@@ -403,7 +405,7 @@ func TestUpdateSRangesWithHolesHoleCoversAll(t *testing.T) {
 // overwrites the previous state (the bug scenario: previous false spans being read and
 // the new true spans surviving in LATEST BY).
 func TestUpdateSRangesWithHolesOverwritesPrevious(t *testing.T) {
-	catalog.EnsureQDBPool(t)
+	catalogtest.EnsureQDBPool(t)
 	const (
 		sid = int32(90013)
 		tbl = "bar_crypto_1h"
@@ -421,7 +423,7 @@ func TestUpdateSRangesWithHolesOverwritesPrevious(t *testing.T) {
 	// Second call: data is now downloaded, no holes remain.
 	mustUpdateWithHoles(t, sid, tbl, tf, 1000, 9000, nil)
 	got = listSnapshots(t, sid, tbl, tf)
-	want := []orm.SrangeSnapshot{{StartMs: 1000, StopMs: 9000, HasData: true}}
+	want := []ormtest.SrangeSnapshot{{StartMs: 1000, StopMs: 9000, HasData: true}}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("after second call want=%+v got=%+v", want, got)
 	}

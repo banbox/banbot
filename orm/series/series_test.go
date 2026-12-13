@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/ormtest"
 	"github.com/banbox/banexg"
 )
 
@@ -95,11 +96,11 @@ func TestSeriesToKLinesPreservesNumericConversions(t *testing.T) {
 }
 
 func BenchmarkSeriesToKLines(b *testing.B) {
-	exs, rows := orm.BenchmarkSeriesRows(256)
+	exs, rows := ormtest.BenchmarkSeriesRows(256)
 	b.ReportAllocs()
 	for i := 0; i < b.N; i++ {
 		var err error
-		orm.BenchmarkProjectedKlines, err = SeriesToKLines(rows, exs)
+		ormtest.BenchmarkProjectedKlines, err = SeriesToKLines(rows, exs)
 		if err != nil {
 			b.Fatal(err)
 		}

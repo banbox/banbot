@@ -454,6 +454,19 @@ func publishSharedSIDReservations(rs storage.RecoverySync, allocator *SIDAllocat
 		fmt.Sprintf("%s%d-", sidReservationTempPrefix, os.Getpid()))
 }
 
+// ClearSharedSIDReservations drops every pending row of the shared reservation ledger of allocator's storage
+// namespace; a missing ledger is not an error. It is the manual reset of an interrupted run's leftovers.
+func ClearSharedSIDReservations(rs storage.RecoverySync, allocator *SIDAllocator) error {
+	_, marker, err := readSharedSIDReservationMarker(allocator)
+	if err != nil {
+		return fmt.Errorf("read shared SID reservation marker: %w", err)
+	}
+	if len(marker.Rows) == 0 {
+		return nil
+	}
+	return removeSharedSIDReservations(rs, allocator, marker.Rows)
+}
+
 func removeSharedSIDReservations(rs storage.RecoverySync, allocator *SIDAllocator, rows []ExSymbolRecoveryRow) error {
 	if allocator == nil || len(rows) == 0 || sidReservationRootForAllocator(allocator) == "" {
 		return nil

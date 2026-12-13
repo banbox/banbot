@@ -8,19 +8,21 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/ormtest"
 	ormStorage "github.com/banbox/banbot/orm/storage"
+	"github.com/banbox/banbot/orm/storage/storagetest"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 )
 
-func enableStrictHistoricalCoverageTest(t *testing.T) *hcEnv {
+func enableStrictHistoricalCoverageTest(t *testing.T) *storagetest.HCEnv {
 	t.Helper()
 	// A private configuration: the strict-replay proofs below clip against its (empty) time range.
-	return NewHCEnv(t, true, config.Config{BTStrict: true, BTNoKlineDownload: true})
+	return storagetest.NewHCEnv(t, true, config.Config{BTStrict: true, BTNoKlineDownload: true})
 }
 
 func TestDerivedHistoricalCoverageConsumesOnlyAuditedPhysicalPrefix(t *testing.T) {
-	env := NewHCEnv(t, false, config.Config{})
+	env := storagetest.NewHCEnv(t, false, config.Config{})
 	const hour = int64(60 * 60 * 1000)
 	const bucketStart = int64(1_699_977_600_000)
 	symbol := "BTC/USDT:USDT"
@@ -34,7 +36,7 @@ func TestDerivedHistoricalCoverageConsumesOnlyAuditedPhysicalPrefix(t *testing.T
 		},
 	}
 	startMS, stopMS, constrained, err := historicalPhysicalCoverageBoundsWithListingPrefixWithOptions(
-		coverage, symbol, "4h", bucketStart, bucketStart+8*hour, false, env.cov())
+		coverage, symbol, "4h", bucketStart, bucketStart+8*hour, false, hcCov(env))
 	if err != nil || !constrained || startMS != bucketStart+hour || stopMS != bucketStart+8*hour {
 		t.Fatalf("physical bounds=%d:%d constrained=%v err=%v", startMS, stopMS, constrained, err)
 	}
@@ -51,7 +53,7 @@ func TestDerivedHistoricalCoverageConsumesOnlyAuditedPhysicalPrefix(t *testing.T
 	})
 	rows, done, resampleErr := orm.ResampleDataSeries(exs, "4h", raw, nil, 4*hour, 0, hour, nil, false)
 	if resampleErr != nil || !done || len(rows) != 2 {
-		t.Fatalf("resample rows=%v done=%v err=%v", orm.SeriesTimes(rows), done, resampleErr)
+		t.Fatalf("resample rows=%v done=%v err=%v", ormtest.SeriesTimes(rows), done, resampleErr)
 	}
 	first, valueErr := rows[0].OHLCV(exs)
 	if valueErr != nil || rows[0].TimeMS != bucketStart || first.Open != 17 || first.Volume != 3 {
@@ -75,8 +77,8 @@ func TestLegacyHistoricalCoverageRestoresPhysicallyProvedListingBucket(t *testin
 	}
 	env := enableStrictHistoricalCoverageTest(t)
 
-	base := historicalCoverageIntervalsWithOptions(coverage, symbol, "8h", 0, 24*hour, env.cov())
-	got := extendLegacyListingCoverageWithOptions(coverage, exs, "8h", 0, base, env.cov())
+	base := historicalCoverageIntervalsWithOptions(coverage, symbol, "8h", 0, 24*hour, hcCov(env))
+	got := extendLegacyListingCoverageWithOptions(coverage, exs, "8h", 0, base, hcCov(env))
 	if len(got) != 1 || got[0] != (historicalCoverageInterval{StartMS: 0, StopMS: 24 * hour}) {
 		t.Fatalf("legacy intervals=%v", got)
 	}
@@ -84,7 +86,7 @@ func TestLegacyHistoricalCoverageRestoresPhysicallyProvedListingBucket(t *testin
 		t.Fatal("physically proved listing bucket was rejected by the runtime coverage filter")
 	}
 	physicalStart, physicalStop, constrained, err := historicalPhysicalCoverageBoundsWithListingPrefixWithOptions(
-		coverage, symbol, "8h", got[0].StartMS, got[0].StopMS, false, env.cov())
+		coverage, symbol, "8h", got[0].StartMS, got[0].StopMS, false, hcCov(env))
 	if err != nil || !constrained || physicalStart != exs.ListMs || physicalStop != 24*hour {
 		t.Fatalf("physical bounds=%d:%d constrained=%v err=%v", physicalStart, physicalStop, constrained, err)
 	}
@@ -104,8 +106,8 @@ func TestLegacyHistoricalCoverageRestoresPhysicallyProvedListingBucket(t *testin
 			coverage.Bars[symbol]["8h"] = []config.HistoricalCoverageRange{{
 				StartMS: test.archivedStartMS, StopMS: 24 * hour,
 			}}
-			input := historicalCoverageIntervalsWithOptions(coverage, symbol, "8h", 0, 24*hour, env.cov())
-			got := extendLegacyListingCoverageWithOptions(coverage, exs, "8h", 0, input, env.cov())
+			input := historicalCoverageIntervalsWithOptions(coverage, symbol, "8h", 0, 24*hour, hcCov(env))
+			got := extendLegacyListingCoverageWithOptions(coverage, exs, "8h", 0, input, hcCov(env))
 			if len(got) != 1 || got[0].StartMS != test.wantStartMS {
 				t.Fatalf("intervals=%v want start=%d", got, test.wantStartMS)
 			}
@@ -146,9 +148,9 @@ func TestLegacyHistoricalCoverageRestoresPhysicallyProvedListingBucket(t *testin
 			requestedIntervals := base
 			if test.name == "explicit later query" {
 				requestedStart = 8 * hour
-				requestedIntervals = historicalCoverageIntervalsWithOptions(coverage, symbol, "8h", requestedStart, 24*hour, env.cov())
+				requestedIntervals = historicalCoverageIntervalsWithOptions(coverage, symbol, "8h", requestedStart, 24*hour, hcCov(env))
 			}
-			got := extendLegacyListingCoverageWithOptions(coverage, exs, "8h", requestedStart, requestedIntervals, env.cov())
+			got := extendLegacyListingCoverageWithOptions(coverage, exs, "8h", requestedStart, requestedIntervals, hcCov(env))
 			if !slices.Equal(got, requestedIntervals) {
 				t.Fatalf("intervals=%v want unchanged %v", got, requestedIntervals)
 			}
@@ -157,7 +159,7 @@ func TestLegacyHistoricalCoverageRestoresPhysicallyProvedListingBucket(t *testin
 			}
 		})
 	}
-	if got := extendLegacyListingCoverageWithOptions(nil, exs, "8h", 0, base, env.cov()); !slices.Equal(got, base) {
+	if got := extendLegacyListingCoverageWithOptions(nil, exs, "8h", 0, base, hcCov(env)); !slices.Equal(got, base) {
 		t.Fatalf("nil coverage changed intervals: %v", got)
 	}
 }
@@ -183,8 +185,8 @@ func TestHistoricalListingPrefixRestoresExactDerivedOHLCV(t *testing.T) {
 	}
 	env := enableStrictHistoricalCoverageTest(t)
 
-	intervals := historicalCoverageIntervalsWithOptions(coverage, symbol, "8h", 0, base+16*hour, env.cov())
-	prefix, ok := legacyListingPrefixProofWithOptions(coverage, exs, "8h", 0, intervals, env.cov())
+	intervals := historicalCoverageIntervalsWithOptions(coverage, symbol, "8h", 0, base+16*hour, hcCov(env))
+	prefix, ok := legacyListingPrefixProofWithOptions(coverage, exs, "8h", 0, intervals, hcCov(env))
 	if !ok {
 		t.Fatal("listing prefix proof was rejected")
 	}
@@ -216,7 +218,7 @@ func TestHistoricalListingPrefixRestoresExactDerivedOHLCV(t *testing.T) {
 	}
 	rows, finished, resampleErr := orm.ResampleDataSeries(exs, "8h", storageRows, nil, 8*hour, 0, hour, nil, false)
 	if resampleErr != nil || !finished || len(rows) != 1 {
-		t.Fatalf("derived rows=%v finished=%v err=%v", orm.SeriesTimes(rows), finished, resampleErr)
+		t.Fatalf("derived rows=%v finished=%v err=%v", ormtest.SeriesTimes(rows), finished, resampleErr)
 	}
 	bar, valueErr := rows[0].OHLCV(exs)
 	if valueErr != nil || rows[0].TimeMS != base || bar.Open != 10 || bar.High != 140 || bar.Low != 8 ||
@@ -253,8 +255,8 @@ func TestHistoricalListingPrefixAcceptsExplicitNoTradeHead(t *testing.T) {
 	}
 	env := enableStrictHistoricalCoverageTest(t)
 
-	intervals := historicalCoverageIntervalsWithOptions(coverage, symbol, "8h", 0, base+16*hour, env.cov())
-	prefix, ok := legacyListingPrefixProofWithOptions(coverage, exs, "8h", 0, intervals, env.cov())
+	intervals := historicalCoverageIntervalsWithOptions(coverage, symbol, "8h", 0, base+16*hour, hcCov(env))
+	prefix, ok := legacyListingPrefixProofWithOptions(coverage, exs, "8h", 0, intervals, hcCov(env))
 	if !ok || prefix.minuteStartMS != firstMinuteMS || prefix.storageStartMS != storagePrefixMS {
 		t.Fatalf("no-trade-head prefix=%+v ok=%v", prefix, ok)
 	}
@@ -266,7 +268,7 @@ func TestHistoricalListingPrefixAcceptsExplicitNoTradeHead(t *testing.T) {
 	}
 	rows, err := prependHistoricalListingPrefix(exs, prefix, minuteRows, nil)
 	if err != nil || len(rows) != 1 || rows[0].TimeMS != firstMinuteMS {
-		t.Fatalf("no-trade-head rows=%v err=%v", orm.SeriesTimes(rows), err)
+		t.Fatalf("no-trade-head rows=%v err=%v", ormtest.SeriesTimes(rows), err)
 	}
 }
 
@@ -293,8 +295,8 @@ func TestHistoricalListingPrefixRejectsUnalignedOrSplitEvidence(t *testing.T) {
 		StartMS: base + 5*hour, StopMS: fullStart,
 	}}
 	env := enableStrictHistoricalCoverageTest(t)
-	intervals := historicalCoverageIntervalsWithOptions(coverage, symbol, "8h", 0, base+16*hour, env.cov())
-	if prefix, ok := legacyListingPrefixProofWithOptions(coverage, exs, "8h", 0, intervals, env.cov()); ok {
+	intervals := historicalCoverageIntervalsWithOptions(coverage, symbol, "8h", 0, base+16*hour, hcCov(env))
+	if prefix, ok := legacyListingPrefixProofWithOptions(coverage, exs, "8h", 0, intervals, hcCov(env)); ok {
 		t.Fatalf("listing prefix starting before aligned listing time was accepted: %+v", prefix)
 	}
 
@@ -302,7 +304,7 @@ func TestHistoricalListingPrefixRejectsUnalignedOrSplitEvidence(t *testing.T) {
 		{StartMS: base + 5*hour, StopMS: base + 6*hour},
 		{StartMS: base + 6*hour, StopMS: fullStart},
 	}
-	if prefix, ok := legacyListingPrefixProofWithOptions(coverage, exs, "8h", 0, intervals, env.cov()); ok {
+	if prefix, ok := legacyListingPrefixProofWithOptions(coverage, exs, "8h", 0, intervals, hcCov(env)); ok {
 		t.Fatalf("split listing prefix was accepted: %+v", prefix)
 	}
 }
@@ -327,12 +329,12 @@ func TestHistoricalListingPrefixRestoresPhysicalListingBucket(t *testing.T) {
 	}
 	env := enableStrictHistoricalCoverageTest(t)
 
-	intervals := historicalCoverageIntervalsWithOptions(coverage, symbol, "1h", 0, base+16*hour, env.cov())
-	prefix, ok := legacyListingPrefixProofWithOptions(coverage, exs, "1h", 0, intervals, env.cov())
+	intervals := historicalCoverageIntervalsWithOptions(coverage, symbol, "1h", 0, base+16*hour, hcCov(env))
+	prefix, ok := legacyListingPrefixProofWithOptions(coverage, exs, "1h", 0, intervals, hcCov(env))
 	if !ok || prefix.bucketStartMS != base+4*hour || prefix.storageStartMS != base+5*hour {
 		t.Fatalf("physical listing prefix=%+v ok=%v", prefix, ok)
 	}
-	extended := extendLegacyListingCoverageWithOptions(coverage, exs, "1h", 0, intervals, env.cov())
+	extended := extendLegacyListingCoverageWithOptions(coverage, exs, "1h", 0, intervals, hcCov(env))
 	if len(extended) != 1 || extended[0].StartMS != base+4*hour {
 		t.Fatalf("physical listing interval=%v", extended)
 	}
@@ -355,7 +357,7 @@ func TestHistoricalListingPrefixRestoresPhysicalListingBucket(t *testing.T) {
 	}
 	rows, prefixErr := prependHistoricalListingPrefix(exs, prefix, minuteRows, physicalRows)
 	if prefixErr != nil || len(rows) != 2 || rows[0].TimeMS != base+4*hour || rows[1].TimeMS != base+5*hour {
-		t.Fatalf("physical listing rows=%v err=%v", orm.SeriesTimes(rows), prefixErr)
+		t.Fatalf("physical listing rows=%v err=%v", ormtest.SeriesTimes(rows), prefixErr)
 	}
 	bar, valueErr := rows[0].OHLCV(exs)
 	if valueErr != nil || bar.Open != 10 || bar.High != 41 || bar.Low != 8 || bar.Close != 40 ||
@@ -380,14 +382,14 @@ func TestHistoricalListingPrefixDoesNotFallbackWhenEvidenceDomainIsPresent(t *te
 	}
 	env := enableStrictHistoricalCoverageTest(t)
 
-	intervals := historicalCoverageIntervalsWithOptions(coverage, symbol, "1h", 0, 16*hour, env.cov())
-	if _, ok := legacyListingPrefixProofWithOptions(coverage, exs, "1h", 0, intervals, env.cov()); ok {
+	intervals := historicalCoverageIntervalsWithOptions(coverage, symbol, "1h", 0, 16*hour, hcCov(env))
+	if _, ok := legacyListingPrefixProofWithOptions(coverage, exs, "1h", 0, intervals, hcCov(env)); ok {
 		t.Fatal("new coverage format reused ordinary bars as missing listing-prefix evidence")
 	}
 	coverage.ListingPrefixes[symbol] = map[string][]config.HistoricalCoverageRange{
 		"1m": {{StartMS: exs.ListMs, StopMS: 5 * hour}},
 	}
-	if _, ok := legacyListingPrefixProofWithOptions(coverage, exs, "1h", 0, intervals, env.cov()); !ok {
+	if _, ok := legacyListingPrefixProofWithOptions(coverage, exs, "1h", 0, intervals, hcCov(env)); !ok {
 		t.Fatal("explicit listing-prefix evidence was rejected")
 	}
 }
@@ -411,14 +413,14 @@ func TestHistoricalCoverageForPreservesLegacyListingPrefixFallback(t *testing.T)
 		t.Fatal("legacy listing-prefix fallback was converted to a non-nil evidence domain")
 	}
 	exs := &orm.Instrument{Scope: "binance", Symbol: symbol, ListMs: 4*hour + 30*60_000}
-	intervals := historicalCoverageIntervalsWithOptions(coverage, symbol, "1h", 0, 16*hour, env.cov())
-	if _, ok := legacyListingPrefixProofWithOptions(coverage, exs, "1h", 0, intervals, env.cov()); !ok {
+	intervals := historicalCoverageIntervalsWithOptions(coverage, symbol, "1h", 0, 16*hour, hcCov(env))
+	if _, ok := legacyListingPrefixProofWithOptions(coverage, exs, "1h", 0, intervals, hcCov(env)); !ok {
 		t.Fatal("legacy runtime query lost listing-prefix fallback")
 	}
 }
 
 func TestListingPrefixEvidenceDoesNotAuthorizePhysicalExtensionTail(t *testing.T) {
-	env := NewHCEnv(t, false, config.Config{})
+	env := storagetest.NewHCEnv(t, false, config.Config{})
 	const minute = int64(60_000)
 	symbol := "TEST/USDT:USDT"
 	coverage := &config.HistoricalCoverageConfig{
@@ -431,14 +433,14 @@ func TestListingPrefixEvidenceDoesNotAuthorizePhysicalExtensionTail(t *testing.T
 		},
 	}
 	_, _, constrained, err := historicalPhysicalCoverageBoundsWithListingPrefixWithOptions(
-		coverage, symbol, "10m", 60*minute, 70*minute, false, env.cov())
+		coverage, symbol, "10m", 60*minute, 70*minute, false, hcCov(env))
 	if !constrained || err == nil {
 		t.Fatalf("prefix-only storage evidence authorized extension tail: constrained=%v err=%v", constrained, err)
 	}
 }
 
 func TestDerivedHistoricalCoverageExtendsAuditedPhysicalTail(t *testing.T) {
-	env := NewHCEnv(t, false, config.Config{})
+	env := storagetest.NewHCEnv(t, false, config.Config{})
 	const baseline = int64(1_000)
 	symbol := "TEST/USDT:USDT"
 	coverage := &config.HistoricalCoverageConfig{
@@ -450,17 +452,17 @@ func TestDerivedHistoricalCoverageExtendsAuditedPhysicalTail(t *testing.T) {
 			symbol: {"5m": {{StartMS: 100, StopMS: baseline}}},
 		},
 	}
-	start, stop, constrained, err := historicalPhysicalCoverageBoundsWithListingPrefixWithOptions(coverage, symbol, "10m", 900, 1_500, false, env.cov())
+	start, stop, constrained, err := historicalPhysicalCoverageBoundsWithListingPrefixWithOptions(coverage, symbol, "10m", 900, 1_500, false, hcCov(env))
 	if err != nil || !constrained || start != 900 || stop != 1_500 {
 		t.Fatalf("derived extension bounds=%d:%d constrained=%v err=%v", start, stop, constrained, err)
 	}
-	if len(historicalCoverageIntervalsWithOptions(coverage, symbol, "5m", 0, 1_500, env.cov())) != 0 || coverage.Allows("5m", 1_200) {
+	if len(historicalCoverageIntervalsWithOptions(coverage, symbol, "5m", 0, 1_500, hcCov(env))) != 0 || coverage.Allows("5m", 1_200) {
 		t.Fatal("physical evidence authorized direct access to the derived storage timeframe")
 	}
 }
 
 func TestDerivedHistoricalCoverageExtendsConsumerTailAcrossBaseline(t *testing.T) {
-	env := NewHCEnv(t, false, config.Config{})
+	env := storagetest.NewHCEnv(t, false, config.Config{})
 	const baseline = int64(100)
 	symbol := "TEST/USDT:USDT"
 	coverage := &config.HistoricalCoverageConfig{
@@ -473,14 +475,14 @@ func TestDerivedHistoricalCoverageExtendsConsumerTailAcrossBaseline(t *testing.T
 		},
 	}
 	start, stop, constrained, err := historicalPhysicalCoverageBoundsWithListingPrefixWithOptions(
-		coverage, symbol, "10m", 0, 200, false, env.cov())
+		coverage, symbol, "10m", 0, 200, false, hcCov(env))
 	if err != nil || !constrained || start != 0 || stop != 200 {
 		t.Fatalf("derived consumer tail bounds=%d:%d constrained=%v err=%v", start, stop, constrained, err)
 	}
 }
 
 func TestLegacyDerivedHistoricalCoverageExtendsConsumerTailAcrossBaseline(t *testing.T) {
-	env := NewHCEnv(t, false, config.Config{})
+	env := storagetest.NewHCEnv(t, false, config.Config{})
 	const baseline = int64(100)
 	symbol := "TEST/USDT:USDT"
 	coverage := &config.HistoricalCoverageConfig{
@@ -493,18 +495,18 @@ func TestLegacyDerivedHistoricalCoverageExtendsConsumerTailAcrossBaseline(t *tes
 		},
 	}
 
-	intervals := historicalPhysicalCoverageIntervalsWithOptions(coverage, symbol, "5m", "10m", 0, 200, env.cov())
+	intervals := historicalPhysicalCoverageIntervalsWithOptions(coverage, symbol, "5m", "10m", 0, 200, hcCov(env))
 	if len(intervals) != 2 || intervals[0] != (historicalCoverageInterval{StartMS: 0, StopMS: baseline}) ||
 		intervals[1] != (historicalCoverageInterval{StartMS: baseline, StopMS: 200}) {
 		t.Fatalf("legacy derived coverage intervals=%v", intervals)
 	}
-	if direct := historicalPhysicalCoverageIntervalsWithOptions(coverage, symbol, "5m", "5m", 0, 200, env.cov()); len(direct) != 1 || direct[0] != (historicalCoverageInterval{StartMS: 0, StopMS: baseline}) {
+	if direct := historicalPhysicalCoverageIntervalsWithOptions(coverage, symbol, "5m", "5m", 0, 200, hcCov(env)); len(direct) != 1 || direct[0] != (historicalCoverageInterval{StartMS: 0, StopMS: baseline}) {
 		t.Fatalf("direct storage coverage crossed the baseline: %v", direct)
 	}
 }
 
 func TestDirectStorageCoverageRejectsConsumerTailExtension(t *testing.T) {
-	env := NewHCEnv(t, false, config.Config{})
+	env := storagetest.NewHCEnv(t, false, config.Config{})
 	const baseline = int64(100)
 	symbol := "TEST/USDT:USDT"
 	coverage := &config.HistoricalCoverageConfig{
@@ -516,14 +518,14 @@ func TestDirectStorageCoverageRejectsConsumerTailExtension(t *testing.T) {
 			symbol: {"5m": {{StartMS: 0, StopMS: baseline}}},
 		},
 	}
-	intervals := historicalPhysicalCoverageIntervalsWithOptions(coverage, symbol, "5m", "5m", 0, 200, env.cov())
+	intervals := historicalPhysicalCoverageIntervalsWithOptions(coverage, symbol, "5m", "5m", 0, 200, hcCov(env))
 	if len(intervals) != 1 || intervals[0] != (historicalCoverageInterval{StartMS: 0, StopMS: baseline}) {
 		t.Fatalf("direct storage coverage crossed baseline: intervals=%v", intervals)
 	}
 }
 
 func TestPhysicalLoaderReadsProvedCanonicalStorageWithoutExpandingBars(t *testing.T) {
-	env := NewHCEnv(t, false, config.Config{})
+	env := storagetest.NewHCEnv(t, false, config.Config{})
 	const hour = int64(3_600_000)
 	symbol := "BTC/USDT:USDT"
 	coverage := &config.HistoricalCoverageConfig{
@@ -535,10 +537,10 @@ func TestPhysicalLoaderReadsProvedCanonicalStorageWithoutExpandingBars(t *testin
 			symbol: {"1h": {{StartMS: hour, StopMS: 8 * hour}}},
 		},
 	}
-	if got := historicalCoverageIntervalsWithOptions(coverage, symbol, "1h", 0, 8*hour, env.cov()); len(got) != 0 {
+	if got := historicalCoverageIntervalsWithOptions(coverage, symbol, "1h", 0, 8*hour, hcCov(env)); len(got) != 0 {
 		t.Fatalf("ordinary 1h read was expanded by physical evidence: %v", got)
 	}
-	intervals := historicalPhysicalCoverageIntervalsWithOptions(coverage, symbol, "1h", "1h", 0, 8*hour, env.cov())
+	intervals := historicalPhysicalCoverageIntervalsWithOptions(coverage, symbol, "1h", "1h", 0, 8*hour, hcCov(env))
 	if len(intervals) != 1 || intervals[0] != (historicalCoverageInterval{StartMS: hour, StopMS: 8 * hour}) {
 		t.Fatalf("physical loader intervals=%v", intervals)
 	}
@@ -549,13 +551,13 @@ func TestPhysicalLoaderReadsProvedCanonicalStorageWithoutExpandingBars(t *testin
 			}
 			return nil, []*orm.DataSeries{{TimeMS: 5 * hour}, {TimeMS: 6 * hour}, {TimeMS: 7 * hour}}, nil
 		})
-	if err != nil || !slices.Equal(orm.SeriesTimes(rows), []int64{5 * hour, 6 * hour, 7 * hour}) {
-		t.Fatalf("physical loader rows=%v err=%v", orm.SeriesTimes(rows), err)
+	if err != nil || !slices.Equal(ormtest.SeriesTimes(rows), []int64{5 * hour, 6 * hour, 7 * hour}) {
+		t.Fatalf("physical loader rows=%v err=%v", ormtest.SeriesTimes(rows), err)
 	}
 }
 
 func TestPhysicalLoaderConsumerCoverageExtendsOnlyAuthorizedTail(t *testing.T) {
-	env := NewHCEnv(t, false, config.Config{})
+	env := storagetest.NewHCEnv(t, false, config.Config{})
 	const hour = int64(3_600_000)
 	symbol := "BTC/USDT:USDT"
 	coverage := &config.HistoricalCoverageConfig{
@@ -567,12 +569,12 @@ func TestPhysicalLoaderConsumerCoverageExtendsOnlyAuthorizedTail(t *testing.T) {
 			symbol: {"1h": {{StartMS: hour, StopMS: 8 * hour}}},
 		},
 	}
-	if got := historicalPhysicalCoverageIntervalsWithOptions(coverage, symbol, "1h", "4h", 0, 16*hour, env.cov()); len(got) != 2 ||
+	if got := historicalPhysicalCoverageIntervalsWithOptions(coverage, symbol, "1h", "4h", 0, 16*hour, hcCov(env)); len(got) != 2 ||
 		got[0] != (historicalCoverageInterval{StartMS: hour, StopMS: 8 * hour}) ||
 		got[1] != (historicalCoverageInterval{StartMS: 8 * hour, StopMS: 16 * hour}) {
 		t.Fatalf("authorized consumer intervals=%v", got)
 	}
-	if got := historicalPhysicalCoverageIntervalsWithOptions(coverage, symbol, "1h", "1h", 0, 16*hour, env.cov()); len(got) != 1 ||
+	if got := historicalPhysicalCoverageIntervalsWithOptions(coverage, symbol, "1h", "1h", 0, 16*hour, hcCov(env)); len(got) != 1 ||
 		got[0] != (historicalCoverageInterval{StartMS: hour, StopMS: 8 * hour}) {
 		t.Fatalf("direct storage intervals crossed baseline=%v", got)
 	}
@@ -607,32 +609,32 @@ func TestPhysicalLoaderConsumerCoverageRestoresListingPrefix(t *testing.T) {
 	}
 	env := enableStrictHistoricalCoverageTest(t)
 
-	physical := historicalPhysicalCoverageIntervalsWithOptions(coverage, symbol, "1h", "4h", 0, base+16*hour, env.cov())
+	physical := historicalPhysicalCoverageIntervalsWithOptions(coverage, symbol, "1h", "4h", 0, base+16*hour, hcCov(env))
 	if len(physical) != 1 || physical[0].StartMS != base+8*hour {
 		t.Fatalf("physical intervals=%v", physical)
 	}
-	extended := extendLegacyListingCoverageWithOptions(coverage, exs, "4h", 0, physical, env.cov())
+	extended := extendLegacyListingCoverageWithOptions(coverage, exs, "4h", 0, physical, hcCov(env))
 	if len(extended) != 1 || extended[0].StartMS != base+4*hour {
 		t.Fatalf("consumer listing prefix was not restored: %v", extended)
 	}
 
 	// The prefix is only an authorization for the derived consumer. A direct
 	// 1h physical read must retain its audited storage start.
-	direct := extendLegacyListingCoverageWithOptions(coverage, exs, "1h", 0, physical, env.cov())
+	direct := extendLegacyListingCoverageWithOptions(coverage, exs, "1h", 0, physical, hcCov(env))
 	if len(direct) != 1 || direct[0].StartMS != base+8*hour {
 		t.Fatalf("direct physical interval expanded: %v", direct)
 	}
 }
 
 func TestHistoricalPhysicalCoverageNilIsSafe(t *testing.T) {
-	env := NewHCEnv(t, false, config.Config{})
-	if got := historicalPhysicalCoverageIntervalsWithOptions(nil, "TEST/USDT:USDT", "1h", "1h", 0, 100, env.cov()); got != nil {
+	env := storagetest.NewHCEnv(t, false, config.Config{})
+	if got := historicalPhysicalCoverageIntervalsWithOptions(nil, "TEST/USDT:USDT", "1h", "1h", 0, 100, hcCov(env)); got != nil {
 		t.Fatalf("nil coverage intervals=%v, want nil", got)
 	}
 }
 
 func TestDerivedHistoricalCoverageRejectsMissingCompleteFirstBucket(t *testing.T) {
-	env := NewHCEnv(t, false, config.Config{})
+	env := storagetest.NewHCEnv(t, false, config.Config{})
 	const hour = int64(3_600_000)
 	symbol := "TEST/USDT:USDT"
 	coverage := &config.HistoricalCoverageConfig{
@@ -645,7 +647,7 @@ func TestDerivedHistoricalCoverageRejectsMissingCompleteFirstBucket(t *testing.T
 		},
 		ListingPrefixes: map[string]map[string][]config.HistoricalCoverageRange{},
 	}
-	_, _, constrained, err := historicalPhysicalCoverageBoundsWithListingPrefixWithOptions(coverage, symbol, "4h", 0, 8*hour, false, env.cov())
+	_, _, constrained, err := historicalPhysicalCoverageBoundsWithListingPrefixWithOptions(coverage, symbol, "4h", 0, 8*hour, false, hcCov(env))
 	if !constrained || err == nil {
 		t.Fatalf("ordinary derived coverage accepted a missing first bucket: constrained=%v err=%v", constrained, err)
 	}
@@ -692,7 +694,7 @@ func TestHistoricalListingPrefixRejectsPhysicalMinuteGap(t *testing.T) {
 }
 
 func TestDerivedHistoricalCoverageSelectsExactlyOnePhysicalSegment(t *testing.T) {
-	env := NewHCEnv(t, false, config.Config{})
+	env := storagetest.NewHCEnv(t, false, config.Config{})
 	coverage := &config.HistoricalCoverageConfig{
 		BaselineEndMS: 1000,
 		Bars: map[string]map[string][]config.HistoricalCoverageRange{
@@ -703,24 +705,24 @@ func TestDerivedHistoricalCoverageSelectsExactlyOnePhysicalSegment(t *testing.T)
 		},
 	}
 	_, _, constrained, err := historicalPhysicalCoverageBoundsWithListingPrefixWithOptions(
-		coverage, "BTC/USDT:USDT", "4h", 100, 1000, false, env.cov())
+		coverage, "BTC/USDT:USDT", "4h", 100, 1000, false, hcCov(env))
 	if !constrained || err == nil || !strings.Contains(err.Error(), "exactly one matching continuous physical segment") {
 		t.Fatalf("constrained=%v err=%v", constrained, err)
 	}
 	start, stop, constrained, err := historicalPhysicalCoverageBoundsWithListingPrefixWithOptions(
-		coverage, "BTC/USDT:USDT", "4h", 100, 400, false, env.cov())
+		coverage, "BTC/USDT:USDT", "4h", 100, 400, false, hcCov(env))
 	if err != nil || !constrained || start != 100 || stop != 400 {
 		t.Fatalf("first physical segment=%d:%d constrained=%v err=%v", start, stop, constrained, err)
 	}
 	start, stop, constrained, err = historicalPhysicalCoverageBoundsWithListingPrefixWithOptions(
-		coverage, "BTC/USDT:USDT", "4h", 500, 1000, false, env.cov())
+		coverage, "BTC/USDT:USDT", "4h", 500, 1000, false, hcCov(env))
 	if err != nil || !constrained || start != 500 || stop != 1000 {
 		t.Fatalf("second physical segment=%d:%d constrained=%v err=%v", start, stop, constrained, err)
 	}
 }
 
 func TestDerivedHistoricalCoverageReverseReadNeverCrossesSegmentLowerBound(t *testing.T) {
-	env := NewHCEnv(t, false, config.Config{})
+	env := storagetest.NewHCEnv(t, false, config.Config{})
 	const hour = int64(3_600_000)
 	symbol := "BTC/USDT:USDT"
 	coverage := &config.HistoricalCoverageConfig{
@@ -746,7 +748,7 @@ func TestDerivedHistoricalCoverageReverseReadNeverCrossesSegmentLowerBound(t *te
 				t.Fatal("reverse historical request used a forward raw read")
 			}
 			physicalStart, physicalStop, constrained, boundsErr := historicalPhysicalCoverageBoundsWithListingPrefixWithOptions(
-				coverage, symbol, "4h", startMS, endMS, false, env.cov())
+				coverage, symbol, "4h", startMS, endMS, false, hcCov(env))
 			wantConsumerStart := []int64{32 * hour, 16 * hour}[calls-1]
 			wantPhysicalStart := []int64{32 * hour, 17 * hour}[calls-1]
 			if boundsErr != nil || !constrained || startMS != wantConsumerStart ||
@@ -762,18 +764,18 @@ func TestDerivedHistoricalCoverageReverseReadNeverCrossesSegmentLowerBound(t *te
 				available = available[len(available)-limit:]
 			}
 			return nil, available, nil
-		}, env.cov())
+		}, hcCov(env))
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := []int64{24 * hour, 32 * hour, 36 * hour, 40 * hour, 44 * hour}
-	if calls != 2 || !slices.Equal(orm.SeriesTimes(rows), want) {
-		t.Fatalf("calls=%d rows=%v want=%v", calls, orm.SeriesTimes(rows), want)
+	if calls != 2 || !slices.Equal(ormtest.SeriesTimes(rows), want) {
+		t.Fatalf("calls=%d rows=%v want=%v", calls, ormtest.SeriesTimes(rows), want)
 	}
 }
 
 func TestHistoricalCoverageReverseReadBackfillsAllowedRows(t *testing.T) {
-	env := NewHCEnv(t, false, config.Config{})
+	env := storagetest.NewHCEnv(t, false, config.Config{})
 	coverage := &config.HistoricalCoverageConfig{
 		BaselineEndMS: 1000,
 		Bars: map[string]map[string][]config.HistoricalCoverageRange{
@@ -799,23 +801,23 @@ func TestHistoricalCoverageReverseReadBackfillsAllowedRows(t *testing.T) {
 				eligible = eligible[len(eligible)-limit:]
 			}
 			return nil, eligible, nil
-		}, env.cov())
+		}, hcCov(env))
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := []int64{300, 400, 700, 800, 900}
 	if len(rows) != len(want) || reads != 2 {
-		t.Fatalf("rows=%v reads=%d", orm.SeriesTimes(rows), reads)
+		t.Fatalf("rows=%v reads=%d", ormtest.SeriesTimes(rows), reads)
 	}
 	for index := range want {
 		if rows[index].TimeMS != want[index] {
-			t.Fatalf("rows=%v want=%v", orm.SeriesTimes(rows), want)
+			t.Fatalf("rows=%v want=%v", ormtest.SeriesTimes(rows), want)
 		}
 	}
 }
 
 func TestHistoricalCoverageForwardReadBackfillsAllowedRows(t *testing.T) {
-	env := NewHCEnv(t, false, config.Config{})
+	env := storagetest.NewHCEnv(t, false, config.Config{})
 	coverage := &config.HistoricalCoverageConfig{
 		BaselineEndMS: 1000,
 		Bars: map[string]map[string][]config.HistoricalCoverageRange{
@@ -841,31 +843,31 @@ func TestHistoricalCoverageForwardReadBackfillsAllowedRows(t *testing.T) {
 				eligible = eligible[:limit]
 			}
 			return nil, eligible, nil
-		}, env.cov())
+		}, hcCov(env))
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := []int64{100, 200, 300, 400, 700}
-	if got := orm.SeriesTimes(rows); !slices.Equal(got, want) || reads != 2 {
+	if got := ormtest.SeriesTimes(rows); !slices.Equal(got, want) || reads != 2 {
 		t.Fatalf("rows=%v reads=%d want=%v/2", got, reads, want)
 	}
 }
 
 func TestHistoricalCoverageIntervalsRejectUnknownTail(t *testing.T) {
-	env := NewHCEnv(t, false, config.Config{})
+	env := storagetest.NewHCEnv(t, false, config.Config{})
 	coverage := &config.HistoricalCoverageConfig{
 		BaselineEndMS: 1000,
 		Bars: map[string]map[string][]config.HistoricalCoverageRange{
 			"BTC/USDT:USDT": {"1h": {{StartMS: 100, StopMS: 1000}}},
 		},
 	}
-	if got := historicalCoverageIntervalsWithOptions(coverage, "BTC/USDT:USDT", "5m", 0, 2000, env.cov()); len(got) != 0 {
+	if got := historicalCoverageIntervalsWithOptions(coverage, "BTC/USDT:USDT", "5m", 0, 2000, hcCov(env)); len(got) != 0 {
 		t.Fatalf("unknown timeframe tail intervals=%v", got)
 	}
-	if got := historicalCoverageIntervalsWithOptions(coverage, "NEW/USDT:USDT", "1h", 0, 2000, env.cov()); len(got) != 0 {
+	if got := historicalCoverageIntervalsWithOptions(coverage, "NEW/USDT:USDT", "1h", 0, 2000, hcCov(env)); len(got) != 0 {
 		t.Fatalf("unknown symbol tail intervals=%v", got)
 	}
-	got := historicalCoverageIntervalsWithOptions(coverage, "BTC/USDT:USDT", "1h", 0, 2000, env.cov())
+	got := historicalCoverageIntervalsWithOptions(coverage, "BTC/USDT:USDT", "1h", 0, 2000, hcCov(env))
 	want := []historicalCoverageInterval{{StartMS: 100, StopMS: 2000}}
 	if !slices.Equal(got, want) {
 		t.Fatalf("known tail intervals=%v want=%v", got, want)
@@ -873,7 +875,7 @@ func TestHistoricalCoverageIntervalsRejectUnknownTail(t *testing.T) {
 }
 
 func TestHistoricalCoverageIntervalsCapExtensionAtBacktestEnd(t *testing.T) {
-	env := NewHCEnv(t, false, config.Config{TimeRange: &config.TimeTuple{StartMS: 100, EndMS: 1500}})
+	env := storagetest.NewHCEnv(t, false, config.Config{TimeRange: &config.TimeTuple{StartMS: 100, EndMS: 1500}})
 	coverage := &config.HistoricalCoverageConfig{
 		BaselineEndMS: 1000,
 		Bars: map[string]map[string][]config.HistoricalCoverageRange{
@@ -881,10 +883,10 @@ func TestHistoricalCoverageIntervalsCapExtensionAtBacktestEnd(t *testing.T) {
 		},
 	}
 	want := []historicalCoverageInterval{{StartMS: 100, StopMS: 1500}}
-	if got := historicalCoverageIntervalsWithOptions(coverage, "BTC/USDT:USDT", "1h", 0, 2000, env.cov()); !slices.Equal(got, want) {
+	if got := historicalCoverageIntervalsWithOptions(coverage, "BTC/USDT:USDT", "1h", 0, 2000, hcCov(env)); !slices.Equal(got, want) {
 		t.Fatalf("capped intervals=%v want=%v", got, want)
 	}
-	if got := historicalCoverageIntervalsWithOptions(coverage, "BTC/USDT:USDT", "1h", 1500, 2000, env.cov()); len(got) != 0 {
+	if got := historicalCoverageIntervalsWithOptions(coverage, "BTC/USDT:USDT", "1h", 1500, 2000, hcCov(env)); len(got) != 0 {
 		t.Fatalf("future-only intervals=%v", got)
 	}
 }
@@ -908,7 +910,7 @@ func TestHistoricalCoverageAllowsWithOptionsUsesRuntimeRange(t *testing.T) {
 }
 
 func TestExportedSeriesReadsFailClosedBeforeRawQuery(t *testing.T) {
-	env := NewHCEnv(t, true, config.Config{BTStrict: true, BTNoKlineDownload: true})
+	env := storagetest.NewHCEnv(t, true, config.Config{BTStrict: true, BTNoKlineDownload: true})
 	env.Cfg.HistoricalCoverage = &config.HistoricalCoverageConfig{
 		BaselineEndMS: 1000,
 		Bars: map[string]map[string][]config.HistoricalCoverageRange{
@@ -922,7 +924,7 @@ func TestExportedSeriesReadsFailClosedBeforeRawQuery(t *testing.T) {
 	assertEmpty := func(name string, rows []*orm.DataSeries, err *errs.Error) {
 		t.Helper()
 		if err != nil || len(rows) != 0 {
-			t.Fatalf("%s rows=%v err=%v", name, orm.SeriesTimes(rows), err)
+			t.Fatalf("%s rows=%v err=%v", name, ormtest.SeriesTimes(rows), err)
 		}
 	}
 
@@ -952,7 +954,7 @@ func TestExportedSeriesReadsFailClosedBeforeRawQuery(t *testing.T) {
 		func(_ int32, rows []*orm.DataSeries) {
 			batchCalls++
 			if len(rows) != 0 {
-				t.Fatalf("QuerySeriesBatch returned rows=%v", orm.SeriesTimes(rows))
+				t.Fatalf("QuerySeriesBatch returned rows=%v", ormtest.SeriesTimes(rows))
 			}
 		})
 	if err != nil || batchCalls != 1 {
@@ -963,7 +965,7 @@ func TestExportedSeriesReadsFailClosedBeforeRawQuery(t *testing.T) {
 		1000, 2000, 0, func(_ int32, rows []*orm.DataSeries) {
 			batchCalls++
 			if len(rows) != 0 {
-				t.Fatalf("QuerySeriesBatchFields returned rows=%v", orm.SeriesTimes(rows))
+				t.Fatalf("QuerySeriesBatchFields returned rows=%v", ormtest.SeriesTimes(rows))
 			}
 		})
 	if err != nil || batchCalls != 1 {
@@ -1018,7 +1020,7 @@ func TestHistoricalCoverageReadGateRequiresStrictHistoricalReplay(t *testing.T) 
 		{name: "live", strict: true, noDownload: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			env := NewHCEnv(t, test.backtest, config.Config{BTStrict: test.strict, BTNoKlineDownload: test.noDownload})
+			env := storagetest.NewHCEnv(t, test.backtest, config.Config{BTStrict: test.strict, BTNoKlineDownload: test.noDownload})
 			env.Cfg.HistoricalCoverage = coverage
 			got := HistoricalCoverageForQueryWithOptions("BTC/USDT:USDT", env.Opts())
 			if (got != nil) != test.wantCoverage {
@@ -1027,3 +1029,6 @@ func TestHistoricalCoverageReadGateRequiresStrictHistoricalReplay(t *testing.T) 
 		})
 	}
 }
+
+// hcCov is the coverage options of the replay runtime env describes.
+func hcCov(e *storagetest.HCEnv) coverageQueryOptions { return coverageQueryOptionsFromKline(e.Opts()) }

@@ -7,7 +7,9 @@ import (
 
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/catalog"
+	"github.com/banbox/banbot/orm/ormtest"
 	ormStorage "github.com/banbox/banbot/orm/storage"
+	"github.com/banbox/banbot/orm/storage/storagetest"
 	"github.com/banbox/banexg"
 )
 
@@ -67,10 +69,10 @@ func TestExplicitGetAdjsRequiresKlineRuntimeOptions(t *testing.T) {
 }
 
 func TestExplicitQueryStateIsUsedByEnsureListDates(t *testing.T) {
-	storage := ormStorage.TestStorage(t, false)
+	storage := storagetest.TestStorage(t, false)
 	q := storage.NewQueries(nil)
-	exchange := &orm.ListDateExchange{InfoX: &banexg.ExgInfo{ID: "test", MarketType: banexg.MarketSpot}}
-	if err := EnsureListDatesWithStateAndOptions(q, nil, exchange, nil, nil, ormStorage.TestKlineOptions(storage)); err == nil || !strings.Contains(err.Error(), "explicit symbol state") {
+	exchange := &ormtest.ListDateExchange{InfoX: &banexg.ExgInfo{ID: "test", MarketType: banexg.MarketSpot}}
+	if err := EnsureListDatesWithStateAndOptions(q, nil, exchange, nil, nil, storagetest.TestKlineOptions(storage)); err == nil || !strings.Contains(err.Error(), "explicit symbol state") {
 		t.Fatalf("EnsureListDates error = %v, want explicit symbol state error", err)
 	}
 

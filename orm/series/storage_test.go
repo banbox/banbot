@@ -8,6 +8,7 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/catalog"
+	"github.com/banbox/banbot/orm/ormtest"
 	ormStorage "github.com/banbox/banbot/orm/storage"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
@@ -49,7 +50,7 @@ func TestExplicitKlineRuntimeRequiresClockForQueryAndWrite(t *testing.T) {
 	if err := state.CacheChecked(exs); err != nil {
 		t.Fatal(err)
 	}
-	exchange := &orm.ListDateExchange{InfoX: &banexg.ExgInfo{ID: "runtime", MarketType: banexg.MarketSpot}}
+	exchange := &ormtest.ListDateExchange{InfoX: &banexg.ExgInfo{ID: "runtime", MarketType: banexg.MarketSpot}}
 	q := catalog.On(ormStorage.NewWithStorage(nil, ormStorage.NewStorage(nil, true, "storage:missing-clock"))).
 		WithSeriesCatalog(state).
 		WithExchange(exchange).

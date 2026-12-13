@@ -7,29 +7,31 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/ormtest"
 	"github.com/banbox/banbot/orm/qdbx"
 	"github.com/banbox/banbot/orm/storage"
+	"github.com/banbox/banbot/orm/storage/storagetest"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
 func TestWaitForQuestExsymbolVisiblePollsUntilRowVisible(t *testing.T) {
-	poll := storage.QuestScriptedPoll(3)
+	poll := storagetest.QuestScriptedPoll(3)
 
 	calls := 0
-	db := &orm.VisibilityDBStub{
+	db := &ormtest.VisibilityDBStub{
 		QueryRowX: func(sql string, args ...interface{}) pgx.Row {
 			calls++
 			if calls < 3 {
-				return orm.VisibilityRowStub{ScanX: func(dest ...interface{}) error {
+				return ormtest.VisibilityRowStub{ScanX: func(dest ...interface{}) error {
 					return pgx.ErrNoRows
 				}}
 			}
-			return orm.InstrumentFakeRow(&orm.Instrument{ID: 7, Scope: "binance", Kind: orm.KindSpot, Symbol: "BTC/USDT"})
+			return ormtest.InstrumentFakeRow(&orm.Instrument{ID: 7, Scope: "binance", Kind: orm.KindSpot, Symbol: "BTC/USDT"})
 		},
 	}
 
-	item, err := waitForQuestInstrumentVisible(context.Background(), storage.TestQueries(t, db, true, poll), 7)
+	item, err := waitForQuestInstrumentVisible(context.Background(), storagetest.TestQueries(t, db, true, poll), 7)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -69,11 +71,11 @@ func TestQuestExsymbolVisibilityPropagatesHardQueryFailure(t *testing.T) {
 		for _, failure := range failures {
 			t.Run(check.name+"/"+failure.name, func(t *testing.T) {
 				calls := 0
-				db := &orm.VisibilityDBStub{QueryRowX: func(string, ...interface{}) pgx.Row {
+				db := &ormtest.VisibilityDBStub{QueryRowX: func(string, ...interface{}) pgx.Row {
 					calls++
-					return orm.VisibilityRowStub{ScanX: func(...interface{}) error { return failure.err }}
+					return ormtest.VisibilityRowStub{ScanX: func(...interface{}) error { return failure.err }}
 				}}
-				if err := check.call(storage.TestQueries(t, db, true)); !errors.Is(err, failure.err) {
+				if err := check.call(storagetest.TestQueries(t, db, true)); !errors.Is(err, failure.err) {
 					t.Fatalf("visibility error = %v, want hard error", err)
 				}
 				if calls != 1 {
@@ -85,11 +87,11 @@ func TestQuestExsymbolVisibilityPropagatesHardQueryFailure(t *testing.T) {
 }
 
 func TestQuestExsymbolsVisibleWaitsForExpectedRow(t *testing.T) {
-	poll := storage.QuestScriptedPoll(3)
+	poll := storagetest.QuestScriptedPoll(3)
 
 	expected := ExSymbolRecoveryRow{Instrument: orm.Instrument{ID: 7, Scope: "binance", Kind: orm.KindSpot, Symbol: "BTC/USDT"}}
 	calls := 0
-	db := &orm.VisibilityDBStub{QueryRowX: func(string, ...interface{}) pgx.Row {
+	db := &ormtest.VisibilityDBStub{QueryRowX: func(string, ...interface{}) pgx.Row {
 		calls++
 		row := expected
 		if calls < 3 {
@@ -98,7 +100,7 @@ func TestQuestExsymbolsVisibleWaitsForExpectedRow(t *testing.T) {
 		return ExSymbolRecoveryDBRow(row, nil)
 	}}
 
-	visible, err := questInstrumentsVisible(context.Background(), storage.TestQueries(t, db, true, poll), []ExSymbolRecoveryRow{expected})
+	visible, err := questInstrumentsVisible(context.Background(), storagetest.TestQueries(t, db, true, poll), []ExSymbolRecoveryRow{expected})
 	if err != nil || !visible {
 		t.Fatalf("visibility = (%v, %v), want confirmed expected row", visible, err)
 	}
@@ -108,12 +110,12 @@ func TestQuestExsymbolsVisibleWaitsForExpectedRow(t *testing.T) {
 }
 
 func TestWaitForQuestExsymbolTimestampVisibleNormalizesToMicroseconds(t *testing.T) {
-	poll := storage.QuestScriptedPoll(1)
+	poll := storagetest.QuestScriptedPoll(1)
 
 	want := time.Date(2026, time.May, 27, 0, 56, 2, 336_789_123, time.UTC)
-	db := &orm.VisibilityDBStub{
+	db := &ormtest.VisibilityDBStub{
 		QueryRowX: func(sql string, args ...interface{}) pgx.Row {
-			return orm.VisibilityRowStub{ScanX: func(dest ...interface{}) error {
+			return ormtest.VisibilityRowStub{ScanX: func(dest ...interface{}) error {
 				maxTS := qdbx.NormalizeTimestamp(want)
 				*dest[0].(**time.Time) = &maxTS
 				return nil
@@ -121,7 +123,7 @@ func TestWaitForQuestExsymbolTimestampVisibleNormalizesToMicroseconds(t *testing
 		},
 	}
 
-	if err := waitForQuestInstrumentTimestampVisible(context.Background(), storage.TestQueries(t, db, true, poll), 1337, want); err != nil {
+	if err := waitForQuestInstrumentTimestampVisible(context.Background(), storagetest.TestQueries(t, db, true, poll), 1337, want); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 }

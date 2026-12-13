@@ -6,7 +6,8 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banbot/orm/storage"
+	"github.com/banbox/banbot/orm/ormtest"
+	"github.com/banbox/banbot/orm/storage/storagetest"
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
@@ -16,7 +17,7 @@ func TestRefreshAggPgReturnsRepairedWindow(t *testing.T) {
 		sid  = int32(-101)
 	)
 	// The query handle has no bound exchange adapter, so the alignment offset is 0.
-	db := &orm.VisibilityDBStub{ExecX: func(sql string, _ ...interface{}) (pgconn.CommandTag, error) {
+	db := &ormtest.VisibilityDBStub{ExecX: func(sql string, _ ...interface{}) (pgconn.CommandTag, error) {
 		if !strings.Contains(sql, `DELETE FROM "bar_crypto_5m" target`) || !strings.Contains(sql, `INSERT INTO "bar_crypto_5m"`) ||
 			!strings.Contains(sql, "SELECT $1::integer AS sid") ||
 			!strings.Contains(sql, "HAVING COUNT(*) = 5 OR ($4::bigint >") ||
@@ -25,7 +26,7 @@ func TestRefreshAggPgReturnsRepairedWindow(t *testing.T) {
 		}
 		return pgconn.NewCommandTag("INSERT 0 2"), nil
 	}}
-	start, end, err := On(storage.TestQueries(t, db, false)).refreshAggPg(orm.BarFamilyByName(orm.BarFamilyCrypto), orm.NewKlineAgg("5m", "1m", "", "", "", "", ""), sid, base, base+900_000, "", 0)
+	start, end, err := On(storagetest.TestQueries(t, db, false)).refreshAggPg(orm.BarFamilyByName(orm.BarFamilyCrypto), orm.NewKlineAgg("5m", "1m", "", "", "", "", ""), sid, base, base+900_000, "", 0)
 	if err != nil {
 		t.Fatal(err)
 	}

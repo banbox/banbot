@@ -9,8 +9,11 @@ import (
 
 	"github.com/banbox/banbot/orm"
 	ormCatalog "github.com/banbox/banbot/orm/catalog"
+	"github.com/banbox/banbot/orm/catalog/catalogtest"
+	"github.com/banbox/banbot/orm/ormtest"
 	"github.com/banbox/banbot/orm/series"
 	ormStorage "github.com/banbox/banbot/orm/storage"
+	"github.com/banbox/banbot/orm/storage/storagetest"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	"go.uber.org/zap"
@@ -22,12 +25,12 @@ import (
 // the first download that reaches the venue again (the bar range is already covered) writes the columns onto
 // the stored bars of every stored timeframe and clears the gap. Rows are written under sids unique to the run.
 func TestRealDBQuestBarEnrichGap(t *testing.T) {
-	storage, _ := ormStorage.RealDBOpen(t, orm.RealDBQuestEnv, "questdb")
+	storage, _ := storagetest.RealDBOpen(t, ormtest.RealDBQuestEnv, "questdb")
 	realDBBarEnrichGap(t, storage)
 }
 
 func TestRealDBTimescaleBarEnrichGap(t *testing.T) {
-	storage, _ := ormStorage.RealDBOpen(t, orm.RealDBPgEnv, "timescaledb")
+	storage, _ := storagetest.RealDBOpen(t, ormtest.RealDBPgEnv, "timescaledb")
 	realDBBarEnrichGap(t, storage)
 }
 
@@ -45,21 +48,21 @@ func realDBBarEnrichGap(t *testing.T, storage *ormStorage.Storage) {
 	ormStorage.Attached[series.BarEnrichHooks](storage).Warn = func(msg string, _ ...zap.Field) { enrichWarnings = append(enrichWarnings, msg) }
 
 	const tz = "Asia/Shanghai"
-	at := func(text string) int64 { return orm.TestCalMS(t, tz, text) }
-	run := orm.RealDBRunID()
+	at := func(text string) int64 { return ormtest.TestCalMS(t, tz, text) }
+	run := ormtest.RealDBRunID()
 	base := int32(1_200_000_000 + rand.New(rand.NewSource(time.Now().UnixNano())).Intn(800_000_000))
 	catalog := ormCatalog.NewCatalog()
-	stockCal := orm.TestAShareCalendar(t, 20240101, 20241231)
-	stock := ormCatalog.TestBindCalendar(catalog, &orm.Instrument{ID: base, Scope: "XP81", Asset: banexg.AssetStock, Kind: orm.KindSpot,
+	stockCal := ormtest.TestAShareCalendar(t, 20240101, 20241231)
+	stock := catalogtest.TestBindCalendar(catalog, &orm.Instrument{ID: base, Scope: "XP81", Asset: banexg.AssetStock, Kind: orm.KindSpot,
 		Symbol: "P81" + run + ".SH", Base: "P81", Quote: "CNY"}, "XP81S"+run, stockCal)
-	futureCal := orm.EnrichFutureCalendar(t)
-	future := ormCatalog.TestBindCalendar(catalog, &orm.Instrument{ID: base + 1, Scope: "XP81", Asset: banexg.AssetFuture, Kind: orm.KindFuture,
+	futureCal := ormtest.EnrichFutureCalendar(t)
+	future := catalogtest.TestBindCalendar(catalog, &orm.Instrument{ID: base + 1, Scope: "XP81", Asset: banexg.AssetFuture, Kind: orm.KindFuture,
 		Symbol: "P81" + run + "2410", Base: "P81", Quote: "CNY", Settle: "CNY"}, "XP81F"+run, futureCal)
 	nowMS := at("2024-06-08 12:00") // a Saturday: no forming bar
 	options := ormStorage.NewKlineRuntimeOptions(nil, nil, nowMS, storage)
 	sess := ormCatalog.On(q).WithSeriesCatalog(catalog).WithKlineRuntimeOptions(options).
-		WithExchange(&orm.QuestVisibilityExchangeStub{InfoX: &banexg.ExgInfo{ID: "p81"}})
-	download := func(venue *orm.RealDBGapVenue, ins *orm.Instrument, tf string, startMS, endMS int64) int {
+		WithExchange(&ormtest.QuestVisibilityExchangeStub{InfoX: &banexg.ExgInfo{ID: "p81"}})
+	download := func(venue *ormtest.RealDBGapVenue, ins *orm.Instrument, tf string, startMS, endMS int64) int {
 		t.Helper()
 		num, err := downOHLCV2DBRangeWithOptions(sess, venue, ins, tf, startMS, endMS, 0, nil, false, options)
 		if err != nil {
@@ -97,7 +100,7 @@ func realDBBarEnrichGap(t *testing.T, storage *ormStorage.Storage) {
 			return
 		}
 		// The persisted records, not this process's overlay, are what another process reads.
-		orm.RealDBEventually(t, "the persisted "+tf+" gap state of "+ins.Symbol, func() bool {
+		ormtest.RealDBEventually(t, "the persisted "+tf+" gap state of "+ins.Symbol, func() bool {
 			isPending, isClear, err := series.QuestBarEnrichGapState(ctx, sess, ins.ID, tf, kind, span.Start, span.Stop)
 			return err == nil && (pending && isPending || !pending && isClear)
 		})
@@ -105,7 +108,7 @@ func realDBBarEnrichGap(t *testing.T, storage *ormStorage.Storage) {
 
 	// ---- stock: price limits on every bar of the trading day, on every stored timeframe ----
 	start, end := at("2024-06-06 09:30"), at("2024-06-07 15:00")
-	bars := orm.TestCalBars(stockCal, orm.TestMinMS, start, end)
+	bars := ormtest.TestCalBars(stockCal, ormtest.TestMinMS, start, end)
 	if len(bars) != 480 {
 		t.Fatalf("%d source bars", len(bars))
 	}
@@ -114,7 +117,7 @@ func realDBBarEnrichGap(t *testing.T, storage *ormStorage.Storage) {
 		bar.Quote = 70
 		closes[bar.Time] = bar.Close
 	}
-	venue := &orm.RealDBGapVenue{InfoX: &banexg.ExgInfo{ID: "p81"}, Bars: map[string][]*banexg.Kline{"1m": bars}}
+	venue := &ormtest.RealDBGapVenue{InfoX: &banexg.ExgInfo{ID: "p81"}, Bars: map[string][]*banexg.Kline{"1m": bars}}
 	venue.Limits = []*banexg.PriceLimit{
 		{Time: at("2024-06-06 00:00"), Upper: 11, Lower: 9, PrevClose: 10},
 		{Time: at("2024-06-07 00:00"), Upper: 12, Lower: 10, PrevClose: 11},
@@ -130,7 +133,7 @@ func realDBBarEnrichGap(t *testing.T, storage *ormStorage.Storage) {
 	checkStock := func(tf string, want int, filled bool) {
 		t.Helper()
 		var rows []*orm.DataSeries
-		orm.RealDBEventually(t, "the limit columns of the "+tf+" bars", func() bool {
+		ormtest.RealDBEventually(t, "the limit columns of the "+tf+" bars", func() bool {
 			rows = read(stock, tf, start, end, want)
 			for _, row := range rows {
 				for i, name := range limitNames {
@@ -138,7 +141,7 @@ func realDBBarEnrichGap(t *testing.T, storage *ormStorage.Storage) {
 					if !present {
 						t.Fatalf("%s bar %d lacks the key %s (NULL must be a present nil)", tf, row.TimeMS, name)
 					}
-					if filled != (val != nil) || filled && !orm.RealDBSameValue(val, wantLimits(row.TimeMS)[i]) {
+					if filled != (val != nil) || filled && !ormtest.RealDBSameValue(val, wantLimits(row.TimeMS)[i]) {
 						if !filled {
 							t.Fatalf("%s bar %d: %s = %v before any enrichment", tf, row.TimeMS, name, val)
 						}
@@ -150,7 +153,7 @@ func realDBBarEnrichGap(t *testing.T, storage *ormStorage.Storage) {
 		})
 		if tf == "1m" {
 			for _, row := range rows {
-				if !orm.RealDBSameValue(row.Values["close"], closes[row.TimeMS]) || !orm.RealDBSameValue(row.Values[orm.FieldAmount], 70.0) {
+				if !ormtest.RealDBSameValue(row.Values["close"], closes[row.TimeMS]) || !ormtest.RealDBSameValue(row.Values[orm.FieldAmount], 70.0) {
 					t.Fatalf("1m bar %d lost its values: %v", row.TimeMS, row.Values)
 				}
 			}
@@ -166,7 +169,7 @@ func realDBBarEnrichGap(t *testing.T, storage *ormStorage.Storage) {
 		t.Fatalf("one warning per download, got %v", *warnings)
 	}
 	checkStock("1m", 480, false)
-	wantGap := orm.MSRange{Start: start, Stop: stockCal.Bind(orm.TestMinMS).Next(bars[len(bars)-1].Time)}
+	wantGap := orm.MSRange{Start: start, Stop: stockCal.Bind(ormtest.TestMinMS).Next(bars[len(bars)-1].Time)}
 	if gaps := gapsOf(stock, "1m", orm.BarEnrichLimit); len(gaps) != 1 || gaps[0] != wantGap {
 		t.Fatalf("1m gap = %+v, want %+v", gaps, wantGap)
 	}
@@ -247,7 +250,7 @@ func realDBBarEnrichGap(t *testing.T, storage *ormStorage.Storage) {
 	}
 
 	// ---- future: DayEnd columns on the daily bar only, the previous settlement on every bar ----
-	fVenue := &orm.RealDBGapVenue{InfoX: &banexg.ExgInfo{ID: "p81"}, Bars: map[string][]*banexg.Kline{}}
+	fVenue := &ormtest.RealDBGapVenue{InfoX: &banexg.ExgInfo{ID: "p81"}, Bars: map[string][]*banexg.Kline{}}
 	fVenue.Settles = []*banexg.Settlement{
 		{Time: at("2024-06-06 00:00"), Price: 3500, OpenInterest: 100},
 		{Time: at("2024-06-07 00:00"), Price: 3550, OpenInterest: 120},
@@ -258,7 +261,7 @@ func realDBBarEnrichGap(t *testing.T, storage *ormStorage.Storage) {
 	}
 	// Thursday night and Friday morning (Friday's trading day), ending on a bar of every aggregated timeframe.
 	mStart, mEnd := at("2024-06-06 21:00"), at("2024-06-07 10:00")
-	fVenue.Bars["1m"] = orm.TestCalBars(futureCal, orm.TestMinMS, mStart, mEnd)
+	fVenue.Bars["1m"] = ormtest.TestCalBars(futureCal, ormtest.TestMinMS, mStart, mEnd)
 	mBars := len(fVenue.Bars["1m"])
 	if mBars != 180 {
 		t.Fatalf("%d future 1m bars", mBars)
@@ -294,18 +297,18 @@ func realDBBarEnrichGap(t *testing.T, storage *ormStorage.Storage) {
 		for _, row := range rows {
 			for name, val := range want(row) {
 				got, present := row.Values[name]
-				if !present || !orm.RealDBSameValue(got, val) {
+				if !present || !ormtest.RealDBSameValue(got, val) {
 					return false
 				}
 			}
 		}
 		return true
 	}
-	orm.RealDBEventually(t, "the settlement columns of the daily bars", func() bool {
+	ormtest.RealDBEventually(t, "the settlement columns of the daily bars", func() bool {
 		return same(read(future, "1d", dStart, dEnd, 2), func(row *orm.DataSeries) map[string]any { return wantDaily[row.TimeMS] })
 	})
 	// Intraday: only the previous settlement; the day's own settlement and open interest would be look-ahead.
-	orm.RealDBEventually(t, "the previous settlement on the 1m bars", func() bool {
+	ormtest.RealDBEventually(t, "the previous settlement on the 1m bars", func() bool {
 		return same(read(future, "1m", mStart, mEnd, mBars), func(*orm.DataSeries) map[string]any {
 			return map[string]any{orm.FieldPreSettle: 3500.0, orm.FieldSettle: nil, orm.FieldOpenInterest: nil}
 		})
