@@ -326,7 +326,7 @@ data/feaserver gRPC 特征服务（FeaFeeder）       只依赖根包；监听�
 | `DataSeries` | orm/series.go | 运行时事件：Source、Sid、时间区间、TimeFrame、Closed、IsWarmUp、`Values map[string]any`、`Ins`（`*Instrument`）、Adj |
 | `SeriesStore` | orm/series/series_store.go | 通用门面：Write/WriteBatch、WriteSeries/WriteSeriesBatch、Read、Missing、FillMissing、Coverage、UpdateCoverage、Delete |
 | `SeriesRepo` / `SeriesRangeRepo` | orm/series/series_repo.go | 仓储接口；`dbSeriesRepo` 为两端共用实现 |
-| `KLineSeriesStore` | orm/series/kline_series_store.go | 向已有 K 线行写扩展列；缺少对应 K 线行时失败 |
+| `KLineSeriesStore` | orm/series/kline_series_store.go | 向已有 K 线行写扩展列；缺少对应 K 线行时失败；公开 API（bandoc「K 线扩展字段」），`kline_series_store_user_test.go` 按指南流程在两个后端上端到端验证 |
 | `Storage` | orm/storage/storage.go | 显式连接依赖；`OpenStorage`、`EnsureSchema`。创建者负责 Close |
 | `Queries` / `DBTX` | orm/storage/db.go | 查询句柄，绑定到连接或事务 |
 | `Instrument` / `SymbolAlias` | orm/instrument.go | 证券主表的一个版本与别名行，见"SID 与证券主表" |
