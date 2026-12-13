@@ -7,6 +7,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/banbox/banbot/biz/orders"
+	"github.com/banbox/banbot/biz/trader"
+
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution"
@@ -31,8 +34,8 @@ func TestHubTSAccountMetricsCachedAndMatchFreshRead(t *testing.T) {
 		t.Fatal(od, e)
 	}
 	deps := f.rt.BizDeps()
-	reader := biz.BoundHubAccountReader(deps)
-	if reader == nil || reader != biz.BoundHubAccountReader(deps) {
+	reader := orders.BoundHubAccountReader(deps)
+	if reader == nil || reader != orders.BoundHubAccountReader(deps) {
 		t.Fatal("time-series Hub runtime has no stable cached reader")
 	}
 	job := tsMetricsJob(f.rt)
@@ -53,14 +56,14 @@ func TestHubTSAccountMetricsCachedAndMatchFreshRead(t *testing.T) {
 		t.Fatalf("open position not reflected: equity=%v available=%v", eq, av)
 	}
 	// Same value an uncached Hub query produces.
-	_, m, backed, remote := biz.ExecutionAccountBalance(deps, "default")
+	_, m, backed, remote := trader.ExecutionAccountBalance(deps, "default")
 	if !backed || !remote || !m.Valid || m.Equity != eq || m.Available != av {
 		t.Fatalf("cached read %+v differs from strategy view %v/%v", m, eq, av)
 	}
 	base := reader.RPCRounds()
 	for i := 0; i < 200; i++ {
 		job.AccountEquity()
-		biz.ExecutionAccountBalance(deps, "default")
+		trader.ExecutionAccountBalance(deps, "default")
 	}
 	if n := reader.RPCRounds(); n != base {
 		t.Fatalf("rounds under repeated reads = %d, want %d", n, base)
@@ -134,7 +137,7 @@ func TestHubTSAccountMetricsHungHubBounded(t *testing.T) {
 	defer func() { rt2.Close(); rt2.Join() }()
 	deps := rt2.BizDeps()
 	start := time.Now()
-	_, m, _, _ := biz.ExecutionAccountBalance(deps, "default")
+	_, m, _, _ := trader.ExecutionAccountBalance(deps, "default")
 	if el := time.Since(start); el > 5*time.Second {
 		t.Fatalf("hung Hub blocked the read for %v", el)
 	}
@@ -143,11 +146,11 @@ func TestHubTSAccountMetricsHungHubBounded(t *testing.T) {
 	}
 	// The failure is cached for the TTL: no second 3s wait.
 	start = time.Now()
-	biz.ExecutionAccountBalance(deps, "default")
+	trader.ExecutionAccountBalance(deps, "default")
 	if el := time.Since(start); el > 500*time.Millisecond {
 		t.Fatalf("failed read was not cached: %v", el)
 	}
-	if n := biz.BoundHubAccountReader(deps).RPCRounds(); n != 1 {
+	if n := orders.BoundHubAccountReader(deps).RPCRounds(); n != 1 {
 		t.Fatalf("rounds = %d, want 1", n)
 	}
 }

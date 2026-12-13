@@ -2,11 +2,12 @@ package runtime
 
 import (
 	"fmt"
-	"github.com/banbox/banbot/series"
 	"sync"
 	"time"
 
-	"github.com/banbox/banbot/biz"
+	"github.com/banbox/banbot/biz/trader"
+	"github.com/banbox/banbot/series"
+
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
@@ -17,7 +18,7 @@ import (
 )
 
 // Responsibilities that live.LiveShell performs around the shared
-// biz.Trader and that the execution-backed live path performs here instead:
+// trader.Trader and that the execution-backed live path performs here instead:
 // batch firing (live/crypto_trader.go handleWarmupSeries/handleLiveSeries/
 // delayExecBatch), strategy shutdown hooks (exitCleanUpWithRuntime), strategy
 // performance loading and the dashboard series feed (feedDataSeries).
@@ -162,7 +163,7 @@ func (r *Runtime) batchFeed(sub *series.DataSub, series *orm.DataSeries) {
 			// Enter the next timeframe and trigger the batch entry callback.
 			execMS := barEndMS + core.DelayBatchMS + 1
 			deps := r.BizDeps()
-			if waitNum := biz.TryFireBatches(deps, state, execMS, true); waitNum > 0 {
+			if waitNum := trader.TryFireBatches(deps, state, execMS, true); waitNum > 0 {
 				r.Core.Log().Warn(fmt.Sprintf("batch job exec fail, wait: %v", waitNum))
 			}
 			state.SetLastBatchMS(barEndMS)
@@ -212,7 +213,7 @@ func (r *Runtime) runDelayedBatch(h *liveHooks) {
 		defer h.derivedDispatch.Unlock()
 	}
 	deps := r.BizDeps()
-	if waitNum := biz.TryFireBatches(deps, state, r.Clock.TimeMS(), false); waitNum > 0 {
+	if waitNum := trader.TryFireBatches(deps, state, r.Clock.TimeMS(), false); waitNum > 0 {
 		// There are TF cycles that have not yet completed, retry in a few seconds.
 		r.delayExecBatch(h, time.Millisecond*core.DelayBatchMS)
 	}

@@ -4,10 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/banbox/banbot/data"
-	"github.com/banbox/banbot/execution"
 	"testing"
 	"time"
+
+	"github.com/banbox/banbot/data"
+	"github.com/banbox/banbot/execution"
 )
 
 func TestHubFeedClockRequiresContiguousCompleteBuckets(t *testing.T) {

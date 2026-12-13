@@ -7,6 +7,9 @@ import (
 	"testing"
 	"time"
 
+	ords "github.com/banbox/banbot/biz/orders"
+	"github.com/banbox/banbot/biz/trader"
+
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution"
@@ -28,7 +31,7 @@ type embeddedHubFixture struct {
 	hub     *execution.EmbeddedHub
 	bridge  *biz.HubOrderBridgeConfig
 	rt      *Runtime
-	manager *biz.HubOrderMgr
+	manager *ords.HubOrderMgr
 	// The Hub goroutine reads the quote while a test moves the price.
 	priceMu sync.Mutex
 	price   dnum.Dec
@@ -96,8 +99,8 @@ func newEmbeddedHubFixture(t testing.TB, mutate func(*biz.SharedOrderBridgeConfi
 	if err := account.Reconcile("startup", now); err != nil {
 		t.Fatal(err)
 	}
-	biz.InitBridgeOrderMgr(f.rt.BizDeps(), nil)
-	manager, ok := biz.GetOdMgr(f.rt.Trading, "default").(*biz.HubOrderMgr)
+	ords.InitBridgeOrderMgr(f.rt.BizDeps(), nil)
+	manager, ok := biz.GetOdMgr(f.rt.Trading, "default").(*ords.HubOrderMgr)
 	if !ok {
 		t.Fatalf("local-account bridge must install HubOrderMgr, got %T", biz.GetOdMgr(f.rt.Trading, "default"))
 	}
@@ -133,7 +136,7 @@ func TestEmbeddedHubFacadeEntryExitRestartAndMetrics(t *testing.T) {
 		t.Fatalf("fills: %d", f.adapter.Metrics().Fills)
 	}
 	// The dashboard reads the ledger once, as a local (credential-holding) account.
-	currency, metrics, backed, remote := biz.ExecutionAccountBalance(f.rt.BizDeps(), "default")
+	currency, metrics, backed, remote := trader.ExecutionAccountBalance(f.rt.BizDeps(), "default")
 	if currency != "USDT" || !backed || remote || !metrics.Valid || metrics.Equity != 1000 {
 		t.Fatalf("metrics: %s %+v backed=%v remote=%v", currency, metrics, backed, remote)
 	}
@@ -143,7 +146,7 @@ func TestEmbeddedHubFacadeEntryExitRestartAndMetrics(t *testing.T) {
 	if err := f.manager.CleanUp(); err != nil {
 		t.Fatal(err)
 	}
-	restarted, e := biz.NewHubOrderMgr(f.rt.BizDeps(), f.bridge, nil)
+	restarted, e := ords.NewHubOrderMgr(f.rt.BizDeps(), f.bridge, nil)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -240,7 +243,7 @@ func TestLocalAccountBridgeExclusivity(t *testing.T) {
 	// Without the explicit flag the old exclusivity stands.
 	plain := *f.bridge
 	plain.LocalAccount = false
-	if m, err := biz.NewHubOrderMgr(deps, &plain, nil); err == nil {
+	if m, err := ords.NewHubOrderMgr(deps, &plain, nil); err == nil {
 		m.CleanUp()
 		t.Fatal("Hub bridge without LocalAccount accepted SharedExecution")
 	}
@@ -253,7 +256,7 @@ func TestLocalAccountBridgeExclusivity(t *testing.T) {
 	// Another account's runtime cannot reuse the flag.
 	other := *f.bridge
 	other.Account.Account = "other"
-	if m, err := biz.NewHubOrderMgr(deps, &other, nil); err == nil {
+	if m, err := ords.NewHubOrderMgr(deps, &other, nil); err == nil {
 		m.CleanUp()
 		t.Fatal("LocalAccount accepted a bridge for a different account")
 	}

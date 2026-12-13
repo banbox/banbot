@@ -4,6 +4,8 @@ import (
 	"context"
 	"testing"
 
+	ords "github.com/banbox/banbot/biz/orders"
+
 	"github.com/banbox/banbot/series"
 
 	"github.com/banbox/banbot/biz"
@@ -41,7 +43,7 @@ func TestTimeSeriesManagedGenerationWarmupFillEnvironmentEndAndJoin(t *testing.T
 			if err := job.OpenOrder(&strat.EnterReq{Amount: 1, Tag: "managed-ts"}); err != nil {
 				t.Error(err)
 			}
-			orders, _, err := biz.ProcessJobOrders(job)
+			orders, _, err := ords.ProcessJobOrders(job)
 			if err != nil {
 				t.Error(err)
 			}
@@ -98,7 +100,7 @@ func TestTimeSeriesManagedGenerationWarmupFillEnvironmentEndAndJoin(t *testing.T
 	if err := harness.Emit(0, row); err == nil || live != 1 {
 		t.Fatal("stopped generation delivered a strategy callback")
 	}
-	if _, ok := biz.GetOdMgr(rt.Trading, "default").(*biz.SharedOrderMgr); !ok {
+	if _, ok := biz.GetOdMgr(rt.Trading, "default").(*ords.SharedOrderMgr); !ok {
 		t.Fatal("managed generation installed legacy sender")
 	}
 }

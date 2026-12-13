@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	ords "github.com/banbox/banbot/biz/orders"
+
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution"
@@ -26,7 +28,7 @@ func TestSharedConcurrentEntryReturnsWhileProjectionCallbackBlocked(t *testing.T
 			close(releaseCallback)
 		}
 	}()
-	manager, err := biz.NewSharedOrderMgr(f.rt.BizDeps(), f.rt.SharedExecution(), f.bridge, func(od *ormo.InOutOrder, _ bool) {
+	manager, err := ords.NewSharedOrderMgr(f.rt.BizDeps(), f.rt.SharedExecution(), f.bridge, func(od *ormo.InOutOrder, _ bool) {
 		if od.EnterTag == "outer" {
 			close(callbackEntered)
 			<-releaseCallback
@@ -107,7 +109,7 @@ func TestSharedUnknownEntryRetainsCheckpointForRecovery(t *testing.T) {
 	if err := f.rt.SharedExecution().Reconcile("review-ack-recovery", 101); err != nil {
 		t.Fatal(err)
 	}
-	biz.InitBridgeOrderMgr(f.rt.BizDeps(), nil)
+	ords.InitBridgeOrderMgr(f.rt.BizDeps(), nil)
 	f.manager = biz.GetOdMgr(f.rt.Trading, "default")
 	orders, lock := f.rt.Orders.GetOpenODs("default")
 	lock.Lock()
@@ -137,7 +139,7 @@ func restartSharedReviewFixture(t *testing.T, f *sharedTriggerFixture) {
 	if err := rt.SharedExecution().Reconcile("restart-review", 101); err != nil {
 		t.Fatal(err)
 	}
-	biz.InitBridgeOrderMgr(rt.BizDeps(), nil)
+	ords.InitBridgeOrderMgr(rt.BizDeps(), nil)
 	f.manager = biz.GetOdMgr(rt.Trading, "default")
 }
 
@@ -202,7 +204,7 @@ func TestSharedCanceledProtectionDoesNotRevive(t *testing.T) {
 								t.Fatal("take profit cancellation did not preserve stop loss")
 							}
 						}
-						if err := f.manager.(*biz.SharedOrderMgr).LastError(); err != nil {
+						if err := f.manager.(*ords.SharedOrderMgr).LastError(); err != nil {
 							t.Fatal(err)
 						}
 						if restart {

@@ -5,6 +5,9 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/banbox/banbot/biz/account"
+	"github.com/banbox/banbot/biz/orders"
+
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution"
@@ -21,7 +24,7 @@ type sharedTriggerFixture struct {
 	opts       *execution.SharedExecutionOptions
 	bridge     *biz.SharedOrderBridgeConfig
 	rt         *Runtime
-	manager    biz.IOrderMgr
+	manager    account.IOrderMgr
 	job        *strat.StratJob
 	adapter    *runner.PaperAdapter
 	price      dnum.Dec
@@ -68,7 +71,7 @@ func newSharedTriggerFixtureWithAdapter(t *testing.T, wrap func(*runner.PaperAda
 		t.Fatal(err)
 	}
 	if len(manualProjection) == 0 || !manualProjection[0] {
-		biz.InitBridgeOrderMgr(f.rt.BizDeps(), nil)
+		orders.InitBridgeOrderMgr(f.rt.BizDeps(), nil)
 		f.manager = biz.GetOdMgr(f.rt.Trading, "default")
 	}
 	f.job = &strat.StratJob{Strat: &strat.TradeStrat{
@@ -183,7 +186,7 @@ func TestSharedLegacyProtectionAndCallbackMatrix(t *testing.T) {
 		if err := od.SetStopLoss(&ormo.ExitTrigger{Price: 95, Tag: "edited"}); err != nil {
 			t.Fatal(err)
 		}
-		if err := f.manager.(*biz.SharedOrderMgr).LastError(); err != nil {
+		if err := f.manager.(*orders.SharedOrderMgr).LastError(); err != nil {
 			t.Fatal(err)
 		}
 		f.observe(t, 94, 2)
@@ -210,7 +213,7 @@ func TestSharedTrailingRestoresActualAnchor(t *testing.T) {
 	if err := rt.SharedExecution().Reconcile("restart-trailing", 104); err != nil {
 		t.Fatal(err)
 	}
-	biz.InitBridgeOrderMgr(rt.BizDeps(), nil)
+	orders.InitBridgeOrderMgr(rt.BizDeps(), nil)
 	f.manager = biz.GetOdMgr(rt.Trading, "default")
 	f.observe(t, 109, 4)
 	if f.steps(t) != 10 {

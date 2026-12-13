@@ -4,7 +4,8 @@ import (
 	"context"
 	"testing"
 
-	"github.com/banbox/banbot/biz"
+	ords "github.com/banbox/banbot/biz/orders"
+
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution"
@@ -112,7 +113,7 @@ func TestSharedConfiguredLimitPriceCallbackIsOptional(t *testing.T) {
 			}
 			deps := f.rt.BizDeps()
 			deps.Config = config.NewSnapshot(&config.Config{OrderType: "limit", LimitVolSecs: 17})
-			manager, err := biz.NewSharedOrderMgr(deps, f.rt.SharedExecution(), f.bridge, nil)
+			manager, err := ords.NewSharedOrderMgr(deps, f.rt.SharedExecution(), f.bridge, nil)
 			if err != nil {
 				t.Fatal(err)
 			}

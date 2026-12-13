@@ -3,7 +3,8 @@ package entry
 import (
 	"context"
 
-	"github.com/banbox/banbot/biz"
+	"github.com/banbox/banbot/tools/dataio"
+
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
@@ -58,7 +59,7 @@ func runExplicitCorrelation(args *config.CmdArgs) *errs.Error {
 	}
 	defer conn.Release()
 	deps := rt.BizDeps()
-	return biz.CalcCorrelation(args, &biz.CorrelationRuntimeDeps{
+	return dataio.CalcCorrelation(args, &dataio.CorrelationRuntimeDeps{
 		Queries: q, Runtime: deps, Market: market, Logger: rt.Core.Log(),
 	})
 }
@@ -107,7 +108,7 @@ func runExplicitKlineConsistency(args *config.CmdArgs, dumpPath string) error {
 		return err
 	}
 	defer conn.Release()
-	return biz.TestKLineConsistency(snapshot.ParsePath(dumpPath), biz.KlineConsistencyDeps{
+	return dataio.TestKLineConsistency(snapshot.ParsePath(dumpPath), dataio.KlineConsistencyDeps{
 		Queries: q, Symbols: rt.Symbols, Market: market, Logger: rt.Core.Log(), Location: snapshot.Location(),
 	})
 }

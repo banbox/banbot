@@ -98,7 +98,7 @@ func validateExecOptions(opts *Options, hasMarkets bool) error {
 	if opts.HubOrderBridge != nil && opts.HubOrderBridge.LocalAccount {
 		// The only SharedExecution + HubOrderBridge composition: an embedded
 		// production robot whose Hub is an in-process port onto the very account
-		// this runtime borrows (biz.HubOrderMgr over execution.EmbeddedHub). Nothing else may differ.
+		// this runtime borrows (ords.HubOrderMgr over execution.EmbeddedHub). Nothing else may differ.
 		bridge := opts.HubOrderBridge
 		if opts.SharedExecution == nil || opts.AccountOwnerKey == nil || *opts.AccountOwnerKey != bridge.Account || opts.SharedOrderBridge != nil || opts.LegacyExecution != nil || opts.HubMarketData || !opts.SharedMarketData || opts.Env != core.RunEnvProd || opts.Mode != core.RunModeLive {
 			return fmt.Errorf("runtime: local-account Hub bridge requires one production runtime borrowing the bridged account")
@@ -140,8 +140,8 @@ func validateExecOptions(opts *Options, hasMarkets bool) error {
 		if opts.SharedExecution == nil {
 			return fmt.Errorf("runtime: shared legacy bridge requires shared execution")
 		}
-		// biz.SharedOrderMgr is the backtest order manager. Live and dry-run
-		// accounts trade through biz.HubOrderMgr (HubOrderBridge).
+		// ords.SharedOrderMgr is the backtest order manager. Live and dry-run
+		// accounts trade through ords.HubOrderMgr (HubOrderBridge).
 		if opts.Mode != core.RunModeBackTest {
 			return fmt.Errorf("runtime: shared legacy bridge (SharedOrderMgr) is backtest-only; live accounts use a Hub order bridge")
 		}

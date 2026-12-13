@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/banbox/banbot/series"
 	"io"
 	"net"
 	"os"
@@ -17,6 +16,9 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	ords "github.com/banbox/banbot/biz/orders"
+	"github.com/banbox/banbot/series"
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"
@@ -223,7 +225,7 @@ func TestRegisteredFactorLiveRestoresLegacyOutsideUniverse(t *testing.T) {
 	if err := rt.SharedExecution().Reconcile("seed", 100); err != nil {
 		t.Fatal(err)
 	}
-	biz.InitBridgeOrderMgr(rt.BizDeps(), nil)
+	ords.InitBridgeOrderMgr(rt.BizDeps(), nil)
 	job := &strat.StratJob{Strat: &strat.TradeStrat{
 		Spec: strat.Spec{
 			Name: "legacy",

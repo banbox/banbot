@@ -5,7 +5,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/banbox/banbot/biz"
+	ctl "github.com/banbox/banbot/control"
+
 	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/web/mcp"
 	"github.com/banbox/banbot/web/op"
@@ -96,7 +97,7 @@ func (h *apiHandlers) controlOps() []op.Op {
 type jobControls struct {
 	CanWrite     bool                   `json:"can_write"`
 	EntryUntilMS int64                  `json:"entry_until_ms"`
-	Jobs         []biz.RemoteJobControl `json:"jobs"`
+	Jobs         []ctl.RemoteJobControl `json:"jobs"`
 }
 
 type orderHaltView struct {

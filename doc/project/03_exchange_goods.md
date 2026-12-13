@@ -27,7 +27,7 @@
 | `market_history.go` | 可选能力 `MarketHistoryProvider`：`FetchMarketHistory(symbols, sinceMS, params)` 返回各品种按生效时间排序的历史 `banexg.Market` 版本（`MarketVersion{FromMS, Market}`）。banexg 与交易所接口目前只给出当前市场表，没有适配器实现它；经 `exg.Capability[exg.MarketHistoryProvider]` 取得，`banbot instrument import-rules --from-venue` 与 `orm.RuleVersionSpecsFromMarkets` 使用，转换为历史规则版本见 02 §10 |
 | `symbol.go` | 适配器拥有的符号校验：`PriceSymbolCapability`、`ResolvePriceSymbol`、`ResolveRuntimePriceSymbol`、`NewPriceSymbolParserWithError`、`ValidatePriceSymbolParser`（运行时构造边界用它确认配置的符号被适配器接受；币种不从结果读取，币种是 `orm.Instrument` 字段） |
 | `client_order.go` | client order id：`BuildClientOrderID`（优先 adapter 能力，无能力或失败时回落本地通用格式 `namespace_orderID[_rand]_clientID`） |
-| `fee.go` | `OrderFee`：经规范化 SDK 接口计算已成交订单手续费（先把普通限价类型改写为 maker 形式）；`biz.SimBroker` 与 `ormo.InOutOrder.UpdateFee` 共用 |
+| `fee.go` | `OrderFee`：经规范化 SDK 接口计算已成交订单手续费（先把普通限价类型改写为 maker 形式）；`orders.SimBroker` 与 `ormo.InOutOrder.UpdateFee` 共用 |
 | `calendar.go` | banexg → `calendar` 的转换与 `calendar_id` 推导：`CalendarTemplates`、`CalendarTemplateJSON`、`CalendarRefOf`/`CalendarID`、`CalendarTemplateSpec`、`CalendarDays` |
 | `calendar_store.go` | 日历持久化的接口与中立类型：`CalendarStore`、`CalendarCoverage`、`CalendarUpdate`、`MergeCalendarCoverage`、`BuildCalendar`、`LoadCalendar`、时段 JSON 编解码（数据库实现在 `orm/calendar_store.go`） |
 | `calendar_sync.go` | `CalendarSyncer.Sync`（按缺失覆盖从 `CalendarProvider` 或时段模板取数并落库）与 `CalendarLoader`（runtime 级的 `calendar.Registry` 装载器） |
@@ -84,7 +84,7 @@
 | `AccountDownloadCapability` | exg/account_download.go:12 | 异步账户导出 | **未见任何实现** |
 | `ArchiveURLCapability` | exg/account_download.go:71 | 构造归档下载 URL | **未见任何实现** |
 
-- **下单回调**：已删除（`BotExchange.CreateOrder` 不再包装）。`PutOrderRes` 类型与其 gob 注册（`orm/dump.go`、`biz/tools.go`）保留，使旧 dump 仍可解码。
+- **下单回调**：已删除（`BotExchange.CreateOrder` 不再包装）。`PutOrderRes` 类型与其 gob 注册（`orm/dump.go`、`tools/dataio/tools.go`）保留，使旧 dump 仍可解码。
 
 ### goods
 
@@ -239,7 +239,7 @@ banexg 将来新增而此处未列的 `OddLot`/`CloseMode`/`Delivery` 取值按�
 
 ### 7. 品种刷新入口
 
-`RefreshSelection(deps, timeMS)`（goods/select.go）按（策略, 市场）选品并返回 `*Selection`；`RefreshPairList(deps, timeMS)`（goods/biz.go）是写入 `core.State` 的刷新入口（`Selection` 并集的 sid 列表 + 各策略显式品种的 `additional`），没有包级过滤器链或 producer：过滤器对象每次刷新按 `deps.Config` 重新构造。调用方为 `biz.RefreshPairs`（回测启动与 `pairmgr.cron` 轮换经它进入）、`biz/tools.go`、`entry/runtime_entry.go`、`entry/series.go`、`entry/factor_storage.go`，各自用所属 Runtime 的状态组装 `goods.RuntimeDeps`。
+`RefreshSelection(deps, timeMS)`（goods/select.go）按（策略, 市场）选品并返回 `*Selection`；`RefreshPairList(deps, timeMS)`（goods/biz.go）是写入 `core.State` 的刷新入口（`Selection` 并集的 sid 列表 + 各策略显式品种的 `additional`），没有包级过滤器链或 producer：过滤器对象每次刷新按 `deps.Config` 重新构造。调用方为 `trader.RefreshPairs`（回测启动与 `pairmgr.cron` 轮换经它进入）、`tools/dataio/tools.go`、`entry/runtime_entry.go`、`entry/series.go`、`entry/factor_storage.go`，各自用所属 Runtime 的状态组装 `goods.RuntimeDeps`。
 
 ### 8. 品种刷新顺序
 
@@ -266,7 +266,7 @@ producer 种类（`config.UniverseConfig`，至多一个）：
 - `producer: <name>` + `args`：`RegisterProducer(name, factory)` 注册的自定义 producer，或能产出的已注册过滤器（`MembershipFilter`，`args` 为其配置项）。
 - 都不写：行情场所当前上市且被本市场接受的全部品种（计价币限于 `markets.<label>.quote`，未设置时为 `cfg.QuoteCurrencies()`）。
 
-`future` 的 `main` 模式：市场目录里有该品种的连续合约（`Combined && Product`）时产出连续合约本身（`continuousOf`，`ContractSet.Continuous`），`ContractSet.Main` 仍记录当日主力合约；市场没有连续合约时产出主力合约。`chain` 只产出具体到期合约（回测 PIT），从不产出连续合约。换月本身由 `orm` 的换月表与 `biz.rollPositions` 完成（`04`§6a、`05`§5b）。
+`future` 的 `main` 模式：市场目录里有该品种的连续合约（`Combined && Product`）时产出连续合约本身（`continuousOf`，`ContractSet.Continuous`），`ContractSet.Main` 仍记录当日主力合约；市场没有连续合约时产出主力合约。`chain` 只产出具体到期合约（回测 PIT），从不产出连续合约。换月本身由 `orm` 的换月表与 `rolls.RollPositions` 完成（`04`§6a、`05`§5b）。
 
 展期元数据：`Production.Contracts` / `Selection.Contracts()` 每个（市场, 品种, 模式）一个 `ContractSet{Product, Mode, AsOfMS, Main, Chain[]Contract{Symbol, Sid, ExpiryMS, DeliveryMonth, Main}}`；`DiffContracts(prev, cur)` 给出两次刷新之间主力合约变化的 `RollChange{Product, From, To, AtMS}`。需要主力换月时以 `pairmgr.cron` 为刷新节奏，比较相邻两次刷新的 `Selection`。
 
@@ -284,7 +284,7 @@ producer 种类（`config.UniverseConfig`，至多一个）：
 
 ### 9a. 参考数据过滤器（时点语义）
 
-**求值时刻**：过滤器的 `timeMS` 参数就是求值时刻 T。回测由 `opt/backtest.go` 以回测当前时间调用 `biz.RefreshPairs`（启动与每次 `pairmgr.cron` 轮换），实盘传入当前时间；策略级 `run_policy[].filters` 传入 Runtime 时钟。`RuntimeDeps.evalTime` 在 `timeMS <= 0` 时改用 `deps.Clock`（回测为回测时钟），两者都没有则报错，过滤器自身从不读取墙上时钟。
+**求值时刻**：过滤器的 `timeMS` 参数就是求值时刻 T。回测由 `opt/backtest.go` 以回测当前时间调用 `trader.RefreshPairs`（启动与每次 `pairmgr.cron` 轮换），实盘传入当前时间；策略级 `run_policy[].filters` 传入 Runtime 时钟。`RuntimeDeps.evalTime` 在 `timeMS <= 0` 时改用 `deps.Clock`（回测为回测时钟），两者都没有则报错，过滤器自身从不读取墙上时钟。
 
 **参考数据缓存（`RefData`，fin_refdata.go）**：`NewRefData()` 创建，属于一个 Runtime（`RuntimeDeps.Refs`），并发安全，返回的索引与时间线不可变。品种经 `RuntimeDeps.pairSids` 解析为 sid（限定市场时 `Catalog.ResolveIn`，否则 `ResolveExchange` / `Resolve`；解析不到即报错）。数据库连接取自 `deps.Storage`（为空时用 `deps.Symbols.Storage()`），都没有则报 `needs the runtime storage`。
 

@@ -2,16 +2,18 @@ package live
 
 import (
 	"fmt"
-	"github.com/banbox/banbot/colls"
-	"github.com/banbox/banbot/fsx"
-	"github.com/banbox/banbot/marketstate"
-	"github.com/banbox/banbot/rtenv"
-	"github.com/banbox/banbot/sched"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
+
+	trd "github.com/banbox/banbot/biz/trader"
+	"github.com/banbox/banbot/colls"
+	"github.com/banbox/banbot/fsx"
+	"github.com/banbox/banbot/marketstate"
+	"github.com/banbox/banbot/rtenv"
+	"github.com/banbox/banbot/sched"
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"
@@ -290,10 +292,10 @@ func sendRuntimeMessage(deps *biz.RuntimeDeps, message map[string]interface{}) {
 	notify.SendMap(deps.Notifications, message)
 }
 
-// cronEquityCurve records the live equity curve every biz.EquityIntervalMS
+// cronEquityCurve records the live equity curve every trd.EquityIntervalMS
 // (5 minutes, at second 20 to stay clear of the minute-edge jobs). The recorder
 // serializes its own runs, and a failure only logs.
-func cronEquityCurve(scheduler sched.Scheduler, rec *biz.EquityRecorder, deps *biz.RuntimeDeps) {
+func cronEquityCurve(scheduler sched.Scheduler, rec *trd.EquityRecorder, deps *biz.RuntimeDeps) {
 	if scheduler == nil || rec == nil {
 		return
 	}
@@ -336,7 +338,7 @@ type ExecutionRobotCronOptions struct {
 	// Nil disables the delay monitor.
 	Received *marketstate.PairCopiedState
 	// equity is the live equity-curve recorder; set by StartExecutionRobotCrons.
-	equity *biz.EquityRecorder
+	equity *trd.EquityRecorder
 }
 
 // StartExecutionRobotCrons registers the maintenance jobs that are meaningful
@@ -371,7 +373,7 @@ func StartExecutionRobotCrons(trader *LiveShell, dp *data.LiveProvider, opts Exe
 		catalog = trader.dataDeps.Catalog
 	}
 	if deps.Orders != nil {
-		opts.equity = biz.NewEquityRecorder(deps, trader.currentTimeMS)
+		opts.equity = trd.NewEquityRecorder(deps, trader.currentTimeMS)
 	}
 	runExecutionRobotCrons(scheduler, deps, dp, catalog, opts.Received, trader.currentTimeMS, opts)
 	if rec := opts.equity; rec != nil {

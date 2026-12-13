@@ -3,6 +3,8 @@ package live
 import (
 	"context"
 
+	"github.com/banbox/banbot/control"
+
 	"github.com/banbox/banbot/web/mcp"
 	"github.com/banbox/banbot/web/scriptmcp"
 )
@@ -47,7 +49,7 @@ func (h *apiHandlers) scriptEnv() *scriptmcp.Env {
 		return ""
 	}
 	env.PreAuth = func(account, name, hash string) ([]string, string) {
-		g := h.deps.Trading.ScriptPreAuth()
+		g := control.ScriptPreAuthOf(h.deps.Trading)
 		if g == nil || account == "" || g.Paused() != "" {
 			return nil, ""
 		}

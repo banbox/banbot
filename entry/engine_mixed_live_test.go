@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/banbox/banbot/series"
 	"io"
 	"net"
 	"os"
@@ -16,6 +15,10 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	ords "github.com/banbox/banbot/biz/orders"
+	trd "github.com/banbox/banbot/biz/trader"
+	"github.com/banbox/banbot/series"
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"
@@ -102,7 +105,7 @@ func TestMixedLiveBuildsRealJobsOnSharedAccount(t *testing.T) {
 	}
 	key := execution.AccountKey{VenueSessionIdentity: dir, Account: "default", SettlementDomain: "USD"}
 	// Live composition of a mixed account: the TS part trades through
-	// biz.HubOrderMgr over an in-process Hub port onto the borrowed account.
+	// ords.HubOrderMgr over an in-process Hub port onto the borrowed account.
 	options := execution.SharedExecutionOptions{StorePath: filepath.Join(dir, "execution.db"), SenderLeaseDir: filepath.Join(dir, "leases"), Adapter: adapter, AuthoritativeSnapshot: true}
 	borrow, borrowErr := p.BorrowAccount(key, options)
 	if borrowErr != nil {
@@ -147,12 +150,12 @@ func TestMixedLiveBuildsRealJobsOnSharedAccount(t *testing.T) {
 	if len(binding.Legacy.Jobs) != 1 || len(rt.FactorLegacySubscriptions()) == 0 {
 		t.Fatal("real TS jobs not bound")
 	}
-	manager, ok := biz.GetOdMgr(rt.Trading, "default").(*biz.HubOrderMgr)
+	manager, ok := biz.GetOdMgr(rt.Trading, "default").(*ords.HubOrderMgr)
 	if !ok {
 		t.Fatalf("a mixed live account must build HubOrderMgr for its TS part, got %T", biz.GetOdMgr(rt.Trading, "default"))
 	}
 	t.Cleanup(func() { manager.CleanUp() })
-	trader, traderErr := biz.NewTrader(rt.BizDeps())
+	trader, traderErr := trd.NewTrader(rt.BizDeps())
 	if traderErr != nil {
 		t.Fatal(traderErr)
 	}
@@ -355,7 +358,7 @@ func testMixedLiveAutomaticBinding(t *testing.T, factoryFrames bool) {
 						if err := job.OpenOrder(&strat.EnterReq{Tag: "automatic-live", Amount: 1}); err != nil {
 							t.Error(err)
 						}
-						if _, _, err := biz.ProcessJobOrders(job); err != nil {
+						if _, _, err := ords.ProcessJobOrders(job); err != nil {
 							t.Error(err)
 						}
 					}
@@ -436,7 +439,7 @@ func testMixedLiveAutomaticBinding(t *testing.T, factoryFrames bool) {
 		if len(trader.RuntimeDependencies().Strategies.CollectJobs()) != 1 {
 			return fmt.Errorf("startup lacks actual TS job")
 		}
-		if _, ok := biz.GetOdMgr(trader.RuntimeDependencies().Trading, "default").(*biz.HubOrderMgr); !ok {
+		if _, ok := biz.GetOdMgr(trader.RuntimeDependencies().Trading, "default").(*ords.HubOrderMgr); !ok {
 			return fmt.Errorf("the TS part of a mixed live account must use HubOrderMgr, got %T", biz.GetOdMgr(trader.RuntimeDependencies().Trading, "default"))
 		}
 		return nil

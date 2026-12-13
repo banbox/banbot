@@ -8,7 +8,7 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution"
-	"github.com/banbox/banbot/live"
+	"github.com/banbox/banbot/preflight"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/log"
 	"go.uber.org/zap"
@@ -34,7 +34,7 @@ func verifyHubProductionAccount(exchange banexg.BanExchange, request execution.H
 		return errors.New("hub: account check requires an exchange session")
 	}
 	account := request.Account.Account
-	report := live.CheckAccount(exchange, account, nil, []string{request.Account.SettlementDomain}, false)
+	report := preflight.CheckAccount(exchange, account, nil, []string{request.Account.SettlementDomain}, false)
 	secrets := hubSecretStrings(credential, exchangeName)
 	errorsOut := make([]string, 0, len(report.Errors)+1)
 	for _, msg := range report.Errors {

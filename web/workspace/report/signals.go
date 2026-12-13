@@ -9,7 +9,8 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/banbox/banbot/biz"
+	"github.com/banbox/banbot/biz/orders"
+
 	"github.com/banbox/banbot/orm/ormu"
 )
 
@@ -36,7 +37,7 @@ type SignalQuery struct {
 type SignalPage struct {
 	Available bool
 	Version   int
-	Items     []biz.BacktestSignalRecord
+	Items     []orders.BacktestSignalRecord
 	Next      int64
 }
 
@@ -46,7 +47,7 @@ func invalidSignalCursor() error {
 
 // Signals reads one page of the signals file a backtest recorded.
 func (l Layout) Signals(ctx context.Context, task *ormu.Task, q SignalQuery) (SignalPage, error) {
-	page := SignalPage{Items: []biz.BacktestSignalRecord{}}
+	page := SignalPage{Items: []orders.BacktestSignalRecord{}}
 	if q.StartMS < 0 || (q.EndMS > 0 && q.StartMS > q.EndMS) {
 		return page, &ArgError{"start_ms", "expected a nonnegative timestamp no later than end_ms"}
 	}
@@ -66,7 +67,7 @@ func (l Layout) Signals(ctx context.Context, task *ormu.Task, q SignalQuery) (Si
 	}
 	defer root.Close()
 	for _, dir := range dirs {
-		path, err := filepath.Rel(rootDir, filepath.Join(dir, biz.BacktestSignalsFile))
+		path, err := filepath.Rel(rootDir, filepath.Join(dir, orders.BacktestSignalsFile))
 		if err != nil {
 			return page, err
 		}
@@ -108,7 +109,7 @@ func readSignalPage(ctx context.Context, file *os.File, q SignalQuery) (SignalPa
 	if err := json.Unmarshal(header, &version); err != nil || version.Version == 0 {
 		return page, fmt.Errorf("malformed backtest signals header")
 	}
-	if version.Version != biz.BacktestSignalsVersion {
+	if version.Version != orders.BacktestSignalsVersion {
 		return page, fmt.Errorf("unsupported backtest signals version %d", version.Version)
 	}
 	offset := int64(len(header))
@@ -128,7 +129,7 @@ func readSignalPage(ctx context.Context, file *os.File, q SignalQuery) (SignalPa
 
 	page.Available = true
 	page.Version = version.Version
-	page.Items = []biz.BacktestSignalRecord{}
+	page.Items = []orders.BacktestSignalRecord{}
 	scanEnd := offset + min(size-offset, signalsScanBytes)
 	reader := bufio.NewReaderSize(io.NewSectionReader(file, offset, scanEnd-offset), signalsLineBytes)
 	limit := q.Limit
@@ -153,7 +154,7 @@ func readSignalPage(ctx context.Context, file *os.File, q SignalQuery) (SignalPa
 		if err != nil && err != io.EOF {
 			return page, fmt.Errorf("read backtest signals record at byte %d: %w", offset, err)
 		}
-		var record biz.BacktestSignalRecord
+		var record orders.BacktestSignalRecord
 		if err := json.Unmarshal(line, &record); err != nil || (record.Kind != "signal" && record.Kind != "fill") {
 			return page, fmt.Errorf("malformed backtest signals record at byte %d", offset)
 		}

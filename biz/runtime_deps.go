@@ -1,6 +1,7 @@
 package biz
 
 import (
+	accountpkg "github.com/banbox/banbot/biz/account"
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
@@ -26,7 +27,7 @@ func symbolMarket(symbols *orm.Catalog, markets *exg.Markets, symbol string) *ex
 }
 
 // instrumentMarket is symbolMarket for an instrument at hand.
-func instrumentMarket(symbols *orm.Catalog, markets *exg.Markets, ins *orm.Instrument) *exg.MarketCtx {
+func InstrumentMarket(symbols *orm.Catalog, markets *exg.Markets, ins *orm.Instrument) *exg.MarketCtx {
 	if symbols != nil && symbols.Markets().Len() > 0 {
 		return symbols.MarketFor(ins)
 	}
@@ -45,11 +46,11 @@ func (d *RuntimeDeps) MarketFor(ins *orm.Instrument) *exg.MarketCtx {
 	if d == nil {
 		return nil
 	}
-	return instrumentMarket(d.Symbols, d.Markets, ins)
+	return InstrumentMarket(d.Symbols, d.Markets, ins)
 }
 
 // sidSymbol is the symbol of an instrument id ("" when the catalog does not know it).
-func (d *RuntimeDeps) sidSymbol(sid int32) string {
+func (d *RuntimeDeps) SidSymbol(sid int32) string {
 	if d == nil || d.Symbols == nil {
 		return ""
 	}
@@ -61,7 +62,7 @@ func (d *RuntimeDeps) sidSymbol(sid int32) string {
 
 // symbolSid maps a symbol name of an external bridge (Hub/shared order bridge instruments, keyed by symbol) to
 // the sid of the runtime's instrument; 0 when the catalog has none or the symbol is ambiguous across markets.
-func (d *RuntimeDeps) symbolSid(symbol string) int32 {
+func (d *RuntimeDeps) SymbolSid(symbol string) int32 {
 	if d == nil || d.Symbols == nil || symbol == "" {
 		return 0
 	}
@@ -96,4 +97,20 @@ func accountTradesContracts(markets *exg.Markets, account string) bool {
 		return contract
 	}
 	return anyContract
+}
+
+// bindWalletOf binds a wallet of this runtime to the runtime's catalog, markets, clock, prices and configuration.
+func BindWalletOf(w *accountpkg.VenueBalances, d *RuntimeDeps) {
+	if w == nil {
+		return
+	}
+	env := accountpkg.WalletEnv{Symbols: d.Symbols, Markets: d.Markets, Contract: accountTradesContracts(d.Markets, w.Account),
+		Core: d.Core, Clock: d.Clock, Config: d.Config, Accounts: d.Accounts, Storage: d.Storage}
+	if d.Trading != nil {
+		env.Dash = &d.Trading.dashboard
+	}
+	if d.Market != nil {
+		env.Prices = d.Market.Prices
+	}
+	w.Bind(env)
 }

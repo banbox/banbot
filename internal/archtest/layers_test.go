@@ -27,7 +27,7 @@ const modPath = "github.com/banbox/banbot"
 var layerOf = map[string]int{
 	"": 7, "cmd": 7, "entry": 7, "web": 7, "research": 7, "packaging": 7, "scripts": 7,
 	"runtime": 6,
-	"audit":   5, "biz": 5, "goods": 5, "live": 5, "opt": 5, "rpc": 5, "runtimeplan": 5,
+	"audit":   5, "biz": 5, "preflight": 5, "control": 5, "tools": 5, "goods": 5, "live": 5, "opt": 5, "rpc": 5, "runtimeplan": 5,
 	"script": 5, "script/stratjs": 5, "strat": 5, "strat/kit": 5, "strat/perf": 5,
 	"factor": 4,
 	"quant":  1,
@@ -51,6 +51,43 @@ var sidewaysForbidden = map[edge]bool{
 	{"execution", "strat"}:      true,
 	{"factor/runner", "script"}: true,
 	{"strat", "script"}:         true, // the JS strategy adapter lives in script/stratjs and registers itself with strat
+}
+
+// bizDirection is the dependency order inside the business layer (lowest first). A biz package must not
+// import a package listed after it: dashboard < account < biz (shared runtime state) < control < rolls <
+// orders < trader. control and orders are independent of each other, as are tools/dataio and the rest above biz.
+var bizDirection = [][]string{
+	{"biz/dashboard"},
+	{"biz/account"},
+	{"biz"},
+	{"control", "tools/dataio"},
+	{"biz/rolls"},
+	{"biz/orders"},
+	{"biz/trader"},
+}
+
+// bizUpward reports the forbidden edges of bizDirection: a package importing one of a higher rank, and the
+// pairs of the same rank (control, tools/dataio) importing each other.
+func bizUpward(from, to string) bool {
+	rank := func(p string) int {
+		for i, group := range bizDirection {
+			for _, q := range group {
+				if p == q {
+					return i
+				}
+			}
+		}
+		return -1
+	}
+	rf, rt := rank(from), rank(to)
+	if rf < 0 || rt < 0 || from == to {
+		return false
+	}
+	if rf < rt {
+		return true
+	}
+	// control and orders do not know each other either way
+	return rf == rt || from == "control" && to == "biz/orders" || from == "biz/orders" && to == "control"
 }
 
 type edge struct{ from, to string }
@@ -143,6 +180,8 @@ func TestLayerRules(t *testing.T) {
 			continue
 		}
 		switch {
+		case bizUpward(e.from, e.to):
+			found[e] = "biz direction: " + e.from + " must not import " + e.to
 		case lt > lf:
 			found[e] = fmt.Sprintf("UP L%d -> L%d", lf, lt)
 		default:

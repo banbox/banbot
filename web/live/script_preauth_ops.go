@@ -5,7 +5,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/banbox/banbot/biz"
+	"github.com/banbox/banbot/control"
+
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/web/mcp"
 	"github.com/banbox/banbot/web/op"
@@ -35,7 +36,7 @@ type scriptPreAuthStatus struct {
 	Paused     string               `json:"paused"`
 }
 
-func readScriptPreAuthStatus(g *biz.ScriptPreAuthGuard) scriptPreAuthStatus {
+func readScriptPreAuthStatus(g *control.ScriptPreAuthGuard) scriptPreAuthStatus {
 	return scriptPreAuthStatus{KillSwitch: core.KillSwitch(), Latched: g.Latched(), Paused: g.Paused()}
 }
 
@@ -45,14 +46,14 @@ type scriptPreAuthListIn struct {
 }
 
 type scriptPreAuthList struct {
-	Enabled       bool                 `json:"enabled"`
-	RealAccount   bool                 `json:"real_account"`
-	CanCreate     bool                 `json:"can_create"`
-	Items         []biz.ScriptPreAuth  `json:"items"`
-	KillSwitch    core.KillSwitchState `json:"kill_switch"`
-	Latched       bool                 `json:"latched"`
-	Paused        string               `json:"paused"`
-	MaxValidHours int                  `json:"max_valid_hours"`
+	Enabled       bool                    `json:"enabled"`
+	RealAccount   bool                    `json:"real_account"`
+	CanCreate     bool                    `json:"can_create"`
+	Items         []control.ScriptPreAuth `json:"items"`
+	KillSwitch    core.KillSwitchState    `json:"kill_switch"`
+	Latched       bool                    `json:"latched"`
+	Paused        string                  `json:"paused"`
+	MaxValidHours int                     `json:"max_valid_hours"`
 }
 
 type scriptPreAuthCreateIn struct {
@@ -106,48 +107,48 @@ func (h *apiHandlers) scriptPreAuthOps() []op.Op {
 				if err != nil {
 					return scriptPreAuthList{}, err
 				}
-				g := h.deps.Trading.ScriptPreAuth()
+				g := control.ScriptPreAuthOf(h.deps.Trading)
 				if g == nil {
-					return scriptPreAuthList{Items: []biz.ScriptPreAuth{}, RealAccount: !h.approvalDryRun()}, nil
+					return scriptPreAuthList{Items: []control.ScriptPreAuth{}, RealAccount: !h.approvalDryRun()}, nil
 				}
 				rules, lerr := g.List(p.Account, strings.TrimSpace(in.Script), in.IncludeInactive)
 				if lerr != nil {
 					return scriptPreAuthList{}, &mcp.ToolError{Code: mcp.CodeInternal, Stage: "storage", Reason: "cannot read rules"}
 				}
 				if rules == nil {
-					rules = []biz.ScriptPreAuth{}
+					rules = []control.ScriptPreAuth{}
 				}
 				st := readScriptPreAuthStatus(g)
 				return scriptPreAuthList{Enabled: true, RealAccount: !h.approvalDryRun(), CanCreate: admin && !h.approvalDryRun(), Items: rules,
 					KillSwitch: st.KillSwitch, Latched: st.Latched, Paused: st.Paused, MaxValidHours: scriptMaxProposeHour}, nil
 			},
 		}.Bind(h),
-		op.Operation[*apiHandlers, scriptPreAuthCreateIn, biz.ScriptPreAuth]{
+		op.Operation[*apiHandlers, scriptPreAuthCreateIn, control.ScriptPreAuth]{
 			Meta: op.Meta{Name: "create_script_preauth", Summary: "Create a script pre-authorization rule (administrator, password required)",
 				Method: "POST", Path: "/script_preauth", Level: op.Read, NoStore: true},
-			Handle: func(ctx context.Context, h *apiHandlers, req scriptPreAuthCreateIn) (biz.ScriptPreAuth, error) {
+			Handle: func(ctx context.Context, h *apiHandlers, req scriptPreAuthCreateIn) (control.ScriptPreAuth, error) {
 				p, admin, err := approvalCaller(ctx)
 				if err != nil {
-					return biz.ScriptPreAuth{}, err
+					return control.ScriptPreAuth{}, err
 				}
 				if !admin {
-					return biz.ScriptPreAuth{}, forbiddenErr()
+					return control.ScriptPreAuth{}, forbiddenErr()
 				}
-				g := h.deps.Trading.ScriptPreAuth()
+				g := control.ScriptPreAuthOf(h.deps.Trading)
 				if g == nil {
-					return biz.ScriptPreAuth{}, &mcp.ToolError{Code: mcp.CodeUnavailable, Stage: "availability", Reason: "script pre-authorization is not available on this node"}
+					return control.ScriptPreAuth{}, &mcp.ToolError{Code: mcp.CodeUnavailable, Stage: "availability", Reason: "script pre-authorization is not available on this node"}
 				}
 				if h.approvalDryRun() {
-					return biz.ScriptPreAuth{}, conflictErr("paper/dry_run accounts need no pre-authorization")
+					return control.ScriptPreAuth{}, conflictErr("paper/dry_run accounts need no pre-authorization")
 				}
 				if err := h.checkPassword(p.TokenExpiry, p.User, req.Password); err != nil {
-					return biz.ScriptPreAuth{}, err
+					return control.ScriptPreAuth{}, err
 				}
 				if !h.scriptHashKnown(ctx, req.Script, strings.TrimSpace(req.Hash)) {
-					return biz.ScriptPreAuth{}, op.Invalid("hash", "no stored version of the script has this program hash")
+					return control.ScriptPreAuth{}, op.Invalid("hash", "no stored version of the script has this program hash")
 				}
 				now := time.Now().UnixMilli()
-				rule := biz.ScriptPreAuth{
+				rule := control.ScriptPreAuth{
 					Script: req.Script, Hash: req.Hash, Account: p.Account, Carrier: req.Carrier, Symbols: req.Symbols,
 					MaxCost: req.MaxCost, DailyMaxNotional: req.DailyMaxNotional, DailyMaxCount: req.DailyMaxCount,
 					ReduceOnly: req.ReduceOnly, ValidFromMS: req.ValidFromMS, ValidUntilMS: req.ValidUntilMS,
@@ -160,37 +161,37 @@ func (h *apiHandlers) scriptPreAuthOps() []op.Op {
 				}
 				created, cerr := g.Create(rule, p.User)
 				if cerr != nil {
-					return biz.ScriptPreAuth{}, op.Invalid("rule", cerr.Error())
+					return control.ScriptPreAuth{}, op.Invalid("rule", cerr.Error())
 				}
 				h.afterRuleCreated(p.Account, p.User, created)
 				return created, nil
 			},
 		}.Bind(h),
-		op.Operation[*apiHandlers, scriptRuleIDIn, biz.ScriptPreAuth]{
+		op.Operation[*apiHandlers, scriptRuleIDIn, control.ScriptPreAuth]{
 			Meta: op.Meta{Name: "revoke_preauth_rule", Summary: "Revoke a script pre-authorization rule (write role)",
 				Method: "POST", Path: "/script_preauth/revoke", Level: op.Read, NoStore: true},
-			Handle: func(ctx context.Context, h *apiHandlers, in scriptRuleIDIn) (biz.ScriptPreAuth, error) {
+			Handle: func(ctx context.Context, h *apiHandlers, in scriptRuleIDIn) (control.ScriptPreAuth, error) {
 				p, _, err := approvalCaller(ctx)
 				if err != nil {
-					return biz.ScriptPreAuth{}, err
+					return control.ScriptPreAuth{}, err
 				}
 				if !writeRole(p.Roles[p.Account]) {
-					return biz.ScriptPreAuth{}, forbiddenErr()
+					return control.ScriptPreAuth{}, forbiddenErr()
 				}
-				g := h.deps.Trading.ScriptPreAuth()
+				g := control.ScriptPreAuthOf(h.deps.Trading)
 				if g == nil {
-					return biz.ScriptPreAuth{}, notFoundErr("script pre-authorization is not available")
+					return control.ScriptPreAuth{}, notFoundErr("script pre-authorization is not available")
 				}
 				rule, gerr := g.Get(in.ID)
 				if gerr != nil || rule.Account != p.Account {
-					return biz.ScriptPreAuth{}, notFoundErr("unknown rule")
+					return control.ScriptPreAuth{}, notFoundErr("unknown rule")
 				}
 				out, rerr := g.Revoke(rule.ID, p.User)
 				if rerr != nil {
-					return biz.ScriptPreAuth{}, &mcp.ToolError{Code: mcp.CodeInternal, Stage: "storage", Reason: "cannot revoke rule"}
+					return control.ScriptPreAuth{}, &mcp.ToolError{Code: mcp.CodeInternal, Stage: "storage", Reason: "cannot revoke rule"}
 				}
 				h.recordScriptControl(p.Account, p.User, "script_preauth_revoked", out.ID)
-				biz.NotifyApproval(h.deps.Notifications, "script_preauth_revoked", p.Account, "script_preauth "+out.ID+" revoked by "+p.User, map[string]any{"script": out.Script})
+				control.NotifyApproval(h.deps.Notifications, "script_preauth_revoked", p.Account, "script_preauth "+out.ID+" revoked by "+p.User, map[string]any{"script": out.Script})
 				return out, nil
 			},
 		}.Bind(h),
@@ -205,7 +206,7 @@ func (h *apiHandlers) scriptPreAuthOps() []op.Op {
 				if !admin {
 					return scriptPreAuthStatus{}, forbiddenErr()
 				}
-				g := h.deps.Trading.ScriptPreAuth()
+				g := control.ScriptPreAuthOf(h.deps.Trading)
 				if g == nil {
 					return scriptPreAuthStatus{}, notFoundErr("script pre-authorization is not available")
 				}
@@ -300,7 +301,7 @@ func (h *apiHandlers) decideScriptOp(name, summary, path string, approve bool) o
 			}
 			if !approve {
 				out := store.finish(in.ID, "rejected", "rejected by "+p.User, nil)
-				biz.NotifyApproval(h.deps.Notifications, "script_approval_rejected", p.Account, "script approval "+in.ID+" rejected by "+p.User, map[string]any{"approval_id": in.ID})
+				control.NotifyApproval(h.deps.Notifications, "script_approval_rejected", p.Account, "script approval "+in.ID+" rejected by "+p.User, map[string]any{"approval_id": in.ID})
 				return out, nil
 			}
 			return h.executeScriptApproval(ctx, store, it, p.Account, p.User)
@@ -311,14 +312,14 @@ func (h *apiHandlers) decideScriptOp(name, summary, path string, approve bool) o
 func (h *apiHandlers) executeScriptApproval(ctx context.Context, store *scriptProposals, it *scriptPending, account, user string) (scriptPending, error) {
 	fail := func(status, reason string, code string) (scriptPending, error) {
 		store.finish(it.ID, status, reason, nil)
-		biz.NotifyApproval(h.deps.Notifications, "script_approval_"+status, account, "script approval "+it.ID+" "+status+": "+reason, map[string]any{"approval_id": it.ID})
+		control.NotifyApproval(h.deps.Notifications, "script_approval_"+status, account, "script approval "+it.ID+" "+status+": "+reason, map[string]any{"approval_id": it.ID})
 		return scriptPending{}, &mcp.ToolError{Code: code, Stage: "state", Reason: reason}
 	}
 	if core.KillSwitchTripped() {
 		return fail("stale", "the kill switch is tripped", mcp.CodeConflict)
 	}
 	if it.Kind == "preauth" {
-		g := h.deps.Trading.ScriptPreAuth()
+		g := control.ScriptPreAuthOf(h.deps.Trading)
 		if g == nil || it.Rule == nil {
 			return fail("failed", "script pre-authorization is not available", mcp.CodeUnavailable)
 		}
@@ -343,7 +344,7 @@ func (h *apiHandlers) executeScriptApproval(ctx context.Context, store *scriptPr
 		return fail("failed", "apply failed: "+err.Error(), mcp.CodeConflict)
 	}
 	h.recordScriptControl(account, user, "script_"+it.Kind, it.Script)
-	biz.NotifyApproval(h.deps.Notifications, "script_"+it.Kind+"_approved", account, it.Kind+" of script "+it.Script+" approved by "+user, map[string]any{"approval_id": it.ID})
+	control.NotifyApproval(h.deps.Notifications, "script_"+it.Kind+"_approved", account, it.Kind+" of script "+it.Script+" approved by "+user, map[string]any{"approval_id": it.ID})
 	return store.finish(it.ID, "approved", "", nil), nil
 }
 
@@ -365,8 +366,8 @@ func (h *apiHandlers) scriptHashKnown(ctx context.Context, name, hash string) bo
 	return false
 }
 
-func (h *apiHandlers) afterRuleCreated(account, user string, r biz.ScriptPreAuth) {
+func (h *apiHandlers) afterRuleCreated(account, user string, r control.ScriptPreAuth) {
 	h.recordScriptControl(account, user, "script_preauth_created", r.ID)
-	biz.NotifyApproval(h.deps.Notifications, "script_preauth_created", account, "script_preauth created: "+r.Summary()+" by "+user,
+	control.NotifyApproval(h.deps.Notifications, "script_preauth_created", account, "script_preauth created: "+r.Summary()+" by "+user,
 		map[string]any{"script": r.Script, "approval_id": r.ID})
 }

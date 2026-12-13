@@ -5,7 +5,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/banbox/banbot/biz"
+	"github.com/banbox/banbot/control"
+
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/web/approval"
 	"github.com/banbox/banbot/web/mcp"
@@ -319,7 +320,7 @@ type closeOrderIn struct {
 
 type forceEntryIn struct {
 	confirmationIn
-	biz.RemoteJobID
+	control.RemoteJobID
 	Side     string  `json:"side" validate:"oneof=long short"`
 	Cost     float64 `json:"cost" validate:"gt=0"`
 	Limit    float64 `json:"limit,omitempty" validate:"gte=0"`
@@ -328,13 +329,13 @@ type forceEntryIn struct {
 
 type jobParamsIn struct {
 	confirmationIn
-	biz.RemoteJobID
+	control.RemoteJobID
 	Params map[string]*float64 `json:"params" validate:"required,min=1"`
 }
 
 type jobEnabledIn struct {
 	confirmationIn
-	biz.RemoteJobID
+	control.RemoteJobID
 	Enabled bool `json:"enabled"`
 }
 
@@ -348,28 +349,28 @@ func (h *apiHandlers) writeOps() []op.Op {
 		op.Operation[*apiHandlers, switchIn, approvalRequest]{
 			Meta: meta("set_trading_switch", "Resume new entries or pause them for 1 to 168 hours", op.Operate),
 			Handle: func(ctx context.Context, h *apiHandlers, in switchIn) (approvalRequest, error) {
-				return h.fileApproval(ctx, in.confirmationIn, biz.RemoteCommand{
-					Action: biz.RemoteActionSetEntryPause, Enable: in.Enabled, DisableHours: in.DisableHours})
+				return h.fileApproval(ctx, in.confirmationIn, control.RemoteCommand{
+					Action: control.RemoteActionSetEntryPause, Enable: in.Enabled, DisableHours: in.DisableHours})
 			},
 		}.Bind(h),
 		op.Operation[*apiHandlers, closeOrderIn, approvalRequest]{
 			Meta: meta("close_order", "Close a single bot order by ID", op.Operate),
 			Handle: func(ctx context.Context, h *apiHandlers, in closeOrderIn) (approvalRequest, error) {
-				return h.fileApproval(ctx, in.confirmationIn, biz.RemoteCommand{Action: biz.RemoteActionCloseOrder, OrderID: in.OrderID})
+				return h.fileApproval(ctx, in.confirmationIn, control.RemoteCommand{Action: control.RemoteActionCloseOrder, OrderID: in.OrderID})
 			},
 		}.Bind(h),
 		op.Operation[*apiHandlers, confirmationIn, approvalRequest]{
 			Meta: meta("close_all_orders", "Close all active bot orders for the selected account", op.Trade),
 			Handle: func(ctx context.Context, h *apiHandlers, in confirmationIn) (approvalRequest, error) {
-				return h.fileApproval(ctx, in, biz.RemoteCommand{Action: biz.RemoteActionCloseOrder, All: true})
+				return h.fileApproval(ctx, in, control.RemoteCommand{Action: control.RemoteActionCloseOrder, All: true})
 			},
 		}.Bind(h),
 		op.Operation[*apiHandlers, forceEntryIn, approvalRequest]{
 			Meta: meta("force_enter", "Submit a manual entry through an active strategy task", op.Trade),
 			Handle: func(ctx context.Context, h *apiHandlers, in forceEntryIn) (approvalRequest, error) {
-				return h.fileApproval(ctx, in.confirmationIn, biz.RemoteCommand{
-					Action: biz.RemoteActionForceEnter, Job: in.RemoteJobID,
-					Entry: biz.RemoteEntry{Side: in.Side, Cost: in.Cost, Limit: in.Limit, StopLoss: in.StopLoss}})
+				return h.fileApproval(ctx, in.confirmationIn, control.RemoteCommand{
+					Action: control.RemoteActionForceEnter, Job: in.RemoteJobID,
+					Entry: control.RemoteEntry{Side: in.Side, Cost: in.Cost, Limit: in.Limit, StopLoss: in.StopLoss}})
 			},
 		}.Bind(h),
 		op.Operation[*apiHandlers, jobParamsIn, approvalRequest]{
@@ -382,22 +383,22 @@ func (h *apiHandlers) writeOps() []op.Op {
 					}
 					params[name] = *value
 				}
-				return h.fileApproval(ctx, in.confirmationIn, biz.RemoteCommand{
-					Action: biz.RemoteActionSetJobParams, Job: in.RemoteJobID, Params: params})
+				return h.fileApproval(ctx, in.confirmationIn, control.RemoteCommand{
+					Action: control.RemoteActionSetJobParams, Job: in.RemoteJobID, Params: params})
 			},
 		}.Bind(h),
 		op.Operation[*apiHandlers, jobEnabledIn, approvalRequest]{
 			Meta: meta("set_job_enabled", "Pause or resume new entries for a strategy task", op.Trade),
 			Handle: func(ctx context.Context, h *apiHandlers, in jobEnabledIn) (approvalRequest, error) {
-				return h.fileApproval(ctx, in.confirmationIn, biz.RemoteCommand{
-					Action: biz.RemoteActionSetJobEnabled, Job: in.RemoteJobID, Enable: in.Enabled})
+				return h.fileApproval(ctx, in.confirmationIn, control.RemoteCommand{
+					Action: control.RemoteActionSetJobEnabled, Job: in.RemoteJobID, Enable: in.Enabled})
 			},
 		}.Bind(h),
 	})
 }
 
 // fileApproval files cmd as an approval request for the caller of an MCP write tool.
-func (h *apiHandlers) fileApproval(ctx context.Context, in confirmationIn, cmd biz.RemoteCommand) (approvalRequest, error) {
+func (h *apiHandlers) fileApproval(ctx context.Context, in confirmationIn, cmd control.RemoteCommand) (approvalRequest, error) {
 	id, err := mcpIdentity(ctx)
 	if err != nil {
 		return approvalRequest{}, err

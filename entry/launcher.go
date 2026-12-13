@@ -10,6 +10,7 @@ import (
 	"github.com/banbox/banbot/internal/lifecycle"
 	"github.com/banbox/banbot/live"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/preflight"
 	runtimepkg "github.com/banbox/banbot/runtime"
 	"github.com/banbox/banbot/series"
 	"github.com/banbox/banbot/web"
@@ -37,7 +38,7 @@ const (
 // LaunchHooks replace the stage implementations; nil keeps the default. They are the test doubles of a launch:
 // no package-level variable is overwritten.
 type LaunchHooks struct {
-	// Verify is the startup account check of an embedded robot (default live.VerifyLiveAccounts).
+	// Verify is the startup account check of an embedded robot (default preflight.VerifyLiveAccounts).
 	Verify func(*biz.RuntimeDeps) error
 	// Sync is the runtime market sync (default explicitEntrySession.syncRuntime).
 	Sync func(ctx context.Context, rt *runtimepkg.Runtime) *errs.Error
@@ -195,7 +196,7 @@ func (l *Launcher) verify(deps *biz.RuntimeDeps) error {
 	if l.Hooks.Verify != nil {
 		return l.Hooks.Verify(deps)
 	}
-	return live.VerifyLiveAccounts(deps)
+	return preflight.VerifyLiveAccounts(deps)
 }
 
 func (l *Launcher) sync(ctx context.Context, rt *runtimepkg.Runtime) *errs.Error {

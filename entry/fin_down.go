@@ -3,10 +3,11 @@ package entry
 import (
 	"context"
 	"fmt"
-	"github.com/banbox/banbot/rtenv"
 	"io"
 	"strings"
 	"time"
+
+	"github.com/banbox/banbot/rtenv"
 
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"

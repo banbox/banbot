@@ -9,6 +9,9 @@ import (
 	"sync/atomic"
 	"time"
 
+	ords "github.com/banbox/banbot/biz/orders"
+	rollpkg "github.com/banbox/banbot/biz/rolls"
+
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/execution"
@@ -78,7 +81,7 @@ type executionStatus struct {
 	// OrderHalt is the order-rate guard of an embedded execution account (Halted: sending is stopped until reset).
 	OrderHalt *orderHaltStatus `json:"order_halt,omitempty"`
 	// RollFailures lists the contract rolls whose old leg could not be closed.
-	RollFailures []biz.RollFailure `json:"roll_failures,omitempty"`
+	RollFailures []rollpkg.RollFailure `json:"roll_failures,omitempty"`
 }
 
 type orderHaltStatus struct {
@@ -114,7 +117,7 @@ type riskSummary struct {
 type dashboardLedger struct {
 	Mode, Currency string
 	Account        execution.AccountKey
-	Hub            biz.HubDashboardReader
+	Hub            ords.HubDashboardReader
 	FactorOnly     bool
 	Snapshot       *execution.AccountSnapshot
 	SnapshotError  error
@@ -177,7 +180,7 @@ func (h *apiHandlers) dashboardLedgerBinding(includeFactorOnly bool) dashboardLe
 		bridge := h.deps.HubOrderBridge
 		ledger.Mode, ledger.Account, ledger.Hub = "hub", bridge.Account, bridge.Client
 	default:
-		reader := biz.BoundHubAccountReader(h.deps)
+		reader := ords.BoundHubAccountReader(h.deps)
 		if reader == nil {
 			return ledger
 		}
@@ -299,11 +302,11 @@ func (h *apiHandlers) readExecutionStatusWithContext(ctx context.Context, accoun
 	if ledger.Mode == "" {
 		return result
 	}
-	if robot, ok := biz.BoundSettleHealth(h.deps); ok {
+	if robot, ok := ords.BoundSettleHealth(h.deps); ok {
 		result.Settlement = &settlementStatus{Degraded: robot.Degraded, Robot: &robot, Warnings: robot.Warnings}
 	}
 	result.OrderHalt = h.readOrderHalt(ctx, ledger)
-	result.RollFailures = biz.RollFailures(h.deps, account)
+	result.RollFailures = rollpkg.RollFailures(h.deps, account)
 	result.Mode, result.Currency = ledger.Mode, ledger.Currency
 	metrics := h.dashboardMetrics(account, ledger.Snapshot)
 	if metrics.Valid {

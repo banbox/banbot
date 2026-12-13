@@ -7,13 +7,14 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/banbox/banbot/biz"
+	acct "github.com/banbox/banbot/biz/account"
+
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/web/base"
 	"github.com/gofiber/fiber/v2"
 )
 
-type opsAPITestManager struct{ biz.IOrderMgr }
+type opsAPITestManager struct{ acct.IOrderMgr }
 
 func TestLiveOpsAuthenticationAndAccountRoles(t *testing.T) {
 	deps := testHandlerDeps(t)

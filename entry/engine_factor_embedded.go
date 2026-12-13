@@ -13,6 +13,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/banbox/banbot/biz/orders"
+
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/data"
@@ -212,7 +214,7 @@ func (s *explicitEntrySession) assembleFactorLive(ctx context.Context, snapshot 
 		return nil, err
 	}
 	asm.cfg = s.liveAccountConfig(snapshot, plan.c.AccountID)
-	opts := execution.SharedExecutionOptions{StorePath: e.StorePath, SenderLeaseDir: e.SenderLeaseDir, Adapter: asm.adapter, AuthoritativeSnapshot: true, Instruments: ruleBoundUnits(plan.units), SubmitGuard: biz.SubmitGuardOf(asm.cfg)}
+	opts := execution.SharedExecutionOptions{StorePath: e.StorePath, SenderLeaseDir: e.SenderLeaseDir, Adapter: asm.adapter, AuthoritativeSnapshot: true, Instruments: ruleBoundUnits(plan.units), SubmitGuard: orders.SubmitGuardOf(asm.cfg)}
 	if binding.Legacy != nil {
 		if asm.bridge, err = asm.legacyBridge(binding, plan); err != nil {
 			return nil, err
@@ -226,7 +228,7 @@ func (s *explicitEntrySession) assembleFactorLive(ctx context.Context, snapshot 
 	if asm.bridge == nil {
 		return asm, nil
 	}
-	// The time-series part of a mixed account trades through biz.HubOrderMgr
+	// The time-series part of a mixed account trades through orders.HubOrderMgr
 	// over an in-process Hub port onto this very account (SharedOrderMgr is
 	// backtest-only). The factor runner keeps using the borrowed account
 	// directly, with strategy IDs distinct from the bridge's.
@@ -459,7 +461,7 @@ func runEmbeddedFactorEngines(ctx context.Context, launcher *Launcher, handle *L
 	case <-runtimeDone:
 		// A failed HubOrderMgr stops the runtime; the account is frozen.
 		result = hubRobotRuntimeError(rt, plan.c.AccountID)
-		if manager, ok := biz.GetOdMgr(rt.Trading, plan.c.AccountID).(*biz.HubOrderMgr); ok && manager.LastError() != nil {
+		if manager, ok := biz.GetOdMgr(rt.Trading, plan.c.AccountID).(*orders.HubOrderMgr); ok && manager.LastError() != nil {
 			result = errors.Join(result, account.FreezeFailure("time-series-hub-facade-error", rt.Clock.TimeMS()))
 		}
 	case <-ctx.Done():

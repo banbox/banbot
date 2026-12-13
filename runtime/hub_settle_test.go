@@ -5,7 +5,8 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/banbox/banbot/biz"
+	"github.com/banbox/banbot/biz/orders"
+
 	"github.com/banbox/banbot/calendar"
 	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/rule"
@@ -62,7 +63,7 @@ func TestHubRemoteSettleTransportIsCheckedAtStart(t *testing.T) {
 	}
 	cfg := *f.bridge
 	cfg.Client = oldHub{f.client}
-	restarted, err := biz.NewHubOrderMgr(f.rt.BizDeps(), &cfg, nil)
+	restarted, err := orders.NewHubOrderMgr(f.rt.BizDeps(), &cfg, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

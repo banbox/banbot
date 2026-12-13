@@ -8,6 +8,8 @@ import (
 	"strings"
 	"sync"
 
+	acct "github.com/banbox/banbot/biz/account"
+
 	"github.com/banbox/banbot/opt/metrics"
 	"github.com/banbox/banbot/opt/report"
 	"github.com/banbox/banbot/stats"
@@ -101,7 +103,7 @@ type BTResult struct {
 	// (it can only be a margin liquidation).
 	LiquidatedCause string `json:"liquidated_cause,omitempty"`
 	// FundShortage records failed margin top-ups and rejected / reduced entries; absent when there were none.
-	FundShortage *biz.FundShortage `json:"fundShortage,omitempty"`
+	FundShortage *acct.FundShortage `json:"fundShortage,omitempty"`
 	runtimeDeps  *biz.RuntimeDeps
 	reportDeps   *ReportDeps
 }
@@ -177,7 +179,7 @@ func (r *BTResult) reportAccount() string {
 	return r.reportRuntimeDeps().account()
 }
 
-func (r *BTResult) reportWallet() *biz.VenueBalances {
+func (r *BTResult) reportWallet() *acct.VenueBalances {
 	return r.reportRuntimeDeps().wallet()
 }
 
@@ -261,12 +263,12 @@ func (r *BTResult) collect() *errs.Error {
 		}
 		pft := od.Profit * rate
 		absAll += math.Abs(pft)
-		if od.ExitTag == "delist" { // biz.ExitTagDelist
+		if od.ExitTag == "delist" { // ords.ExitTagDelist
 			delistExits++
 			absDelist += math.Abs(pft)
 		}
 		sumProfit += pft
-		if od.ExitTag == "data_gap" { // biz.ExitTagDataGap
+		if od.ExitTag == "data_gap" { // ords.ExitTagDataGap
 			gapExits++
 			absGap += math.Abs(pft)
 		}

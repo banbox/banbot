@@ -5,7 +5,8 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/banbox/banbot/biz"
+	"github.com/banbox/banbot/biz/orders"
+
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm/ormo"
@@ -17,7 +18,7 @@ func TestSharedAdmissionRejectsBeforeExecution(t *testing.T) {
 		t.Run(reason, func(t *testing.T) {
 			f := newSharedTriggerFixture(t)
 			var callbacks int
-			manager, err := biz.NewSharedOrderMgr(f.rt.BizDeps(), f.rt.SharedExecution(), f.bridge, func(*ormo.InOutOrder, bool) { callbacks++ })
+			manager, err := orders.NewSharedOrderMgr(f.rt.BizDeps(), f.rt.SharedExecution(), f.bridge, func(*ormo.InOutOrder, bool) { callbacks++ })
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -70,7 +71,7 @@ func TestSharedAdmissionLimitsAndZeroDefaults(t *testing.T) {
 			}
 			deps := f.rt.BizDeps()
 			deps.Config = config.NewSnapshot(cfg)
-			manager, err := biz.NewSharedOrderMgr(deps, f.rt.SharedExecution(), f.bridge, nil)
+			manager, err := orders.NewSharedOrderMgr(deps, f.rt.SharedExecution(), f.bridge, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -100,8 +101,8 @@ func TestSharedAdmissionCommitAndSharedBarCapacity(t *testing.T) {
 	f := newSharedTriggerFixture(t)
 	deps := f.rt.BizDeps()
 	deps.Config = config.NewSnapshot(&config.Config{MaxSimulOpen: 1})
-	build := func() *biz.SharedOrderMgr {
-		manager, err := biz.NewSharedOrderMgr(deps, f.rt.SharedExecution(), f.bridge, nil)
+	build := func() *orders.SharedOrderMgr {
+		manager, err := orders.NewSharedOrderMgr(deps, f.rt.SharedExecution(), f.bridge, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -154,7 +155,7 @@ func TestSharedAdmissionPreservesRequestTimeframeAlignment(t *testing.T) {
 			for index, tf := range tc.timeframes {
 				// Rebuild the facade before each request: admission counters must
 				// survive in committed state rather than manager-local memory.
-				manager, err := biz.NewSharedOrderMgr(deps, f.rt.SharedExecution(), f.bridge, nil)
+				manager, err := orders.NewSharedOrderMgr(deps, f.rt.SharedExecution(), f.bridge, nil)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -188,7 +189,7 @@ func TestSharedAdmissionCountsPendingAndReleasesCanceledSlot(t *testing.T) {
 	f := newSharedTriggerFixture(t)
 	deps := f.rt.BizDeps()
 	deps.Config = config.NewSnapshot(&config.Config{MaxOpenOrders: 1})
-	manager, err := biz.NewSharedOrderMgr(deps, f.rt.SharedExecution(), f.bridge, nil)
+	manager, err := orders.NewSharedOrderMgr(deps, f.rt.SharedExecution(), f.bridge, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -225,7 +226,7 @@ func TestSharedAdmissionRejectsConflictingBorrowerLimits(t *testing.T) {
 	f := newSharedTriggerFixture(t)
 	deps := f.rt.BizDeps()
 	deps.Config = config.NewSnapshot(&config.Config{MaxOpenOrders: 1})
-	manager, err := biz.NewSharedOrderMgr(deps, f.rt.SharedExecution(), f.bridge, nil)
+	manager, err := orders.NewSharedOrderMgr(deps, f.rt.SharedExecution(), f.bridge, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -238,7 +239,7 @@ func TestSharedAdmissionRejectsConflictingBorrowerLimits(t *testing.T) {
 		t.Fatal(err)
 	}
 	deps.Config = config.NewSnapshot(&config.Config{})
-	other, err := biz.NewSharedOrderMgr(deps, f.rt.SharedExecution(), f.bridge, nil)
+	other, err := orders.NewSharedOrderMgr(deps, f.rt.SharedExecution(), f.bridge, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -272,7 +273,7 @@ func TestSharedAdmissionRestoresStrategyLimitsWithoutMetadata(t *testing.T) {
 				t.Fatal(err)
 			}
 			deps := f.rt.BizDeps()
-			other, err := biz.NewSharedOrderMgr(deps, f.rt.SharedExecution(), f.bridge, nil)
+			other, err := orders.NewSharedOrderMgr(deps, f.rt.SharedExecution(), f.bridge, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -281,7 +282,7 @@ func TestSharedAdmissionRestoresStrategyLimitsWithoutMetadata(t *testing.T) {
 				t.Fatalf("missing metadata relaxed saved %s limit: %v %v", kind, od, e)
 			}
 			deps.Config = config.NewSnapshot(&config.Config{RunPolicy: []*config.RunPolicyConfig{{Name: "legacy"}}})
-			other, err = biz.NewSharedOrderMgr(deps, f.rt.SharedExecution(), f.bridge, nil)
+			other, err = orders.NewSharedOrderMgr(deps, f.rt.SharedExecution(), f.bridge, nil)
 			if err != nil {
 				t.Fatal(err)
 			}

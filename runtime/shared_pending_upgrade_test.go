@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"testing"
 
+	ords "github.com/banbox/banbot/biz/orders"
+
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution"
@@ -46,8 +48,8 @@ func TestSharedPriorCheckpointSeedsAccountPendingProtectionOnRestart(t *testing.
 		t.Fatal(err)
 	}
 	before := f.adapter.Metrics().Fills
-	biz.InitBridgeOrderMgr(rt.BizDeps(), nil)
-	manager := biz.GetOdMgr(rt.Trading, "default").(*biz.SharedOrderMgr)
+	ords.InitBridgeOrderMgr(rt.BizDeps(), nil)
+	manager := biz.GetOdMgr(rt.Trading, "default").(*ords.SharedOrderMgr)
 	f.job = &strat.StratJob{Strat: &strat.TradeStrat{
 		Spec: strat.Spec{
 			Name: "legacy",

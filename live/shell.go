@@ -4,6 +4,8 @@ import (
 	"context"
 	"sync"
 
+	trd "github.com/banbox/banbot/biz/trader"
+
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
@@ -19,7 +21,7 @@ import (
 // legacy live order stack that used to run here (LiveOrderMgr, Init/Run) was
 // removed, see doc/project/05_biz_orders_live.md.
 type LiveShell struct {
-	biz.Trader
+	trd.Trader
 	dataDeps                  *data.RuntimeDeps
 	apiServer                 SeriesPublisher
 	scheduler                 sched.Scheduler
@@ -99,7 +101,7 @@ func (l *runtimeShutdownLifecycle) OnCloseWait(call func()) {
 // NewShell binds the trader shell to one explicit
 // runtime. The lifecycle must come from the same dependency owner.
 func NewShell(deps *biz.RuntimeDeps) (*LiveShell, *errs.Error) {
-	boundTrader, err := biz.NewTrader(deps)
+	boundTrader, err := trd.NewTrader(deps)
 	if err != nil {
 		return nil, err
 	}

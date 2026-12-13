@@ -2,11 +2,13 @@ package live
 
 import (
 	"context"
-	"github.com/banbox/banbot/marketstate"
-	"github.com/banbox/banbot/rtenv"
 	"reflect"
 	"sync"
 	"testing"
+
+	trd "github.com/banbox/banbot/biz/trader"
+	"github.com/banbox/banbot/marketstate"
+	"github.com/banbox/banbot/rtenv"
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/btime"
@@ -126,7 +128,7 @@ func TestStartExecutionRobotCronsRejectsMissingInputs(t *testing.T) {
 func TestExecutionRobotCronsRegisterEquityCurveOnlyWithRecorder(t *testing.T) {
 	scheduler := &recordingScheduler{}
 	deps := executionCronDeps()
-	opts := ExecutionRobotCronOptions{equity: biz.NewEquityRecorder(deps, deps.Clock.TimeMS)}
+	opts := ExecutionRobotCronOptions{equity: trd.NewEquityRecorder(deps, deps.Clock.TimeMS)}
 	runExecutionRobotCrons(scheduler, deps, &data.LiveProvider{}, nil, marketstate.NewPairCopiedState(), deps.Clock.TimeMS, opts)
 	found := 0
 	for _, spec := range scheduler.specs {

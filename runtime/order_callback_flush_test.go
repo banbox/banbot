@@ -7,7 +7,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/banbox/banbot/biz"
+	ords "github.com/banbox/banbot/biz/orders"
+
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/orm"
@@ -139,7 +140,7 @@ func TestHubRedeliveredEventFlushesExitOnce(t *testing.T) {
 	var rev int64
 	for round := 1; round <= 2; round++ {
 		hubInjectDelivery(t, f.bridge.StatePath, view, "event-1/1")
-		m, err := biz.NewHubOrderMgr(f.rt.BizDeps(), f.bridge, nil)
+		m, err := ords.NewHubOrderMgr(f.rt.BizDeps(), f.bridge, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -184,7 +185,7 @@ func TestHubRestoreReplayDoesNotFlushFollowups(t *testing.T) {
 	f.manager.CleanUp()
 	fresh := *f.bridge
 	fresh.StatePath = f.bridge.StatePath + ".fresh"
-	m, err := biz.NewHubOrderMgr(f.rt.BizDeps(), &fresh, nil)
+	m, err := ords.NewHubOrderMgr(f.rt.BizDeps(), &fresh, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

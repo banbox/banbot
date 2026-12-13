@@ -9,12 +9,14 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/banbox/banbot/biz"
+	"github.com/banbox/banbot/tools/dataio"
+
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/cliui"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
+	"github.com/banbox/banbot/entry/datadir"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/live"
 	"github.com/banbox/banbot/orm"
@@ -54,7 +56,7 @@ func RunRepairKlineRanges(args *config.CmdArgs) *errs.Error {
 
 func runExportData(args *config.CmdArgs) *errs.Error {
 	return runKlineMaintenance(args, func(rt *runtime.Runtime, snap *config.Snapshot, q *orm.Queries, market *exg.MarketCtx) *errs.Error {
-		return biz.ExportKlines(args, &biz.KlineMaintenanceDeps{
+		return dataio.ExportKlines(args, &dataio.KlineMaintenanceDeps{
 			Context: rt.Context(), Queries: q, Symbols: rt.Symbols, Config: snap.View(), Markets: rt.Markets, Market: market,
 			Logger: rt.Core.Log(), Location: snap.Location(),
 		}, nil)
@@ -63,7 +65,7 @@ func runExportData(args *config.CmdArgs) *errs.Error {
 
 func runPurgeData(args *config.CmdArgs) *errs.Error {
 	return runKlineMaintenance(args, func(rt *runtime.Runtime, snap *config.Snapshot, q *orm.Queries, market *exg.MarketCtx) *errs.Error {
-		return biz.PurgeKlines(args, &biz.KlineMaintenanceDeps{
+		return dataio.PurgeKlines(args, &dataio.KlineMaintenanceDeps{
 			Context: rt.Context(), Queries: q, Symbols: rt.Symbols, Config: snap.View(), Markets: rt.Markets, Market: market,
 			Logger: rt.Core.Log(), Location: snap.Location(),
 		})
@@ -72,7 +74,7 @@ func runPurgeData(args *config.CmdArgs) *errs.Error {
 
 func runExportAdjFactors(args *config.CmdArgs) *errs.Error {
 	return runKlineMaintenance(args, func(rt *runtime.Runtime, snap *config.Snapshot, q *orm.Queries, market *exg.MarketCtx) *errs.Error {
-		return biz.ExportAdjFactors(args, &biz.KlineMaintenanceDeps{
+		return dataio.ExportAdjFactors(args, &dataio.KlineMaintenanceDeps{
 			Context: rt.Context(), Queries: q, Symbols: rt.Symbols, Config: snap.View(), Markets: rt.Markets, Market: market,
 			Logger: rt.Core.Log(), Location: snap.Location(),
 		})
@@ -238,12 +240,12 @@ func loadKLinesToDB(args *config.CmdArgs) *errs.Error {
 	names = names[1:]
 	totalNum := len(names) * core.StepTotal
 	pBar := cliui.NewPrgBar(totalNum, "load1m")
-	deps := &biz.KlineLoadRuntimeDeps{
+	deps := &dataio.KlineLoadRuntimeDeps{
 		Context: rt.Context(), Queries: sess, Symbols: rt.Symbols, Markets: rt.Markets, Market: market,
 	}
 	for _, name := range names {
 		fileInPath := filepath.Join(dirPath, name)
-		err = data.ReadZipCSVs(fileInPath, pBar, biz.LoadZipSeries(deps), nil)
+		err = data.ReadZipCSVs(fileInPath, pBar, dataio.LoadZipSeries(deps), nil)
 		if err != nil {
 			return err
 		}
@@ -281,7 +283,7 @@ func aggKlineBigs(args *config.CmdArgs) *errs.Error {
 	if cfg.TimeRange != nil {
 		startMS, endMS = cfg.TimeRange.StartMS, cfg.TimeRange.EndMS
 	}
-	return biz.AggBigKlines(args, &biz.KlineAggRuntimeDeps{
+	return dataio.AggBigKlines(args, &dataio.KlineAggRuntimeDeps{
 		Context: rt.Context(), Queries: sess, Symbols: rt.Symbols, Markets: rt.Markets, Market: market, StartMS: startMS, EndMS: endMS,
 	})
 }
@@ -299,7 +301,7 @@ func runInit(args *config.CmdArgs) *errs.Error {
 	}
 	args.DataDir = dataDir
 	fmt.Printf("BanDataDir=%s\n", dataDir)
-	err := biz.InitDataDirAt(dataDir)
+	err := datadir.InitDataDirAt(dataDir)
 	if err != nil {
 		return err
 	}

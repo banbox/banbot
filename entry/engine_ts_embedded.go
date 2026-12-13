@@ -10,6 +10,8 @@ import (
 	"slices"
 	"time"
 
+	"github.com/banbox/banbot/biz/orders"
+
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
@@ -295,13 +297,13 @@ func (s *explicitEntrySession) assembleTimeSeriesExecution(ctx context.Context, 
 	if err != nil {
 		return nil, err
 	}
-	options := execution.SharedExecutionOptions{StorePath: c.Execution.StorePath, SenderLeaseDir: c.Execution.SenderLeaseDir, Adapter: asm.adapter, AuthoritativeSnapshot: true, Instruments: ruleBoundUnits(plan.units), SubmitGuard: biz.SubmitGuardOf(cfg)}
+	options := execution.SharedExecutionOptions{StorePath: c.Execution.StorePath, SenderLeaseDir: c.Execution.SenderLeaseDir, Adapter: asm.adapter, AuthoritativeSnapshot: true, Instruments: ruleBoundUnits(plan.units), SubmitGuard: orders.SubmitGuardOf(cfg)}
 	if options.TakeoverStrategy, err = executionTakeoverOwner(cfg, &asm.bridge); err != nil {
 		return nil, err
 	}
 	asm.options = s.liveRuntimeOptions(ctx, snapshot, cfg, plan.venue, catalog, sourceOptions)
 	asm.options.AccountOwnerKey, asm.options.SharedExecution, asm.options.SharedMarketData = &binding.Account, &options, true
-	// The order facade is always biz.HubOrderMgr over an in-process Hub port.
+	// The order facade is always orders.HubOrderMgr over an in-process Hub port.
 	// The runtime borrows the account (via BorrowAccount below) and neither it
 	// nor the Hub ever closes it twice.
 	borrow, err := s.process.BorrowAccount(binding.Account, options)
@@ -397,7 +399,7 @@ func waitTimeSeriesEmbedded(ctx context.Context, rt *runtimepkg.Runtime, account
 		return ctx.Err()
 	case <-runtimeDone:
 		err := hubRobotRuntimeError(rt, accountID)
-		if manager, ok := biz.GetOdMgr(rt.Trading, accountID).(*biz.HubOrderMgr); ok && manager.LastError() != nil {
+		if manager, ok := biz.GetOdMgr(rt.Trading, accountID).(*orders.HubOrderMgr); ok && manager.LastError() != nil {
 			err = errors.Join(err, account.FreezeFailure("time-series-hub-facade-error", rt.Clock.TimeMS()))
 		}
 		return err

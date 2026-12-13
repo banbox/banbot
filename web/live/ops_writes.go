@@ -9,7 +9,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/banbox/banbot/biz"
+	"github.com/banbox/banbot/control"
+
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/marketstate"
@@ -150,8 +151,8 @@ func (h *apiHandlers) exitOrder(ctx context.Context, acc string, in exitOrderIn)
 		return closeOutcome{}, err
 	}
 	p, _ := op.PrincipalFrom(ctx)
-	res, err := h.remote.CloseOrders(biz.RemoteCommand{
-		Source:      biz.RemoteSourceWeb,
+	res, err := h.remote.CloseOrders(control.RemoteCommand{
+		Source:      control.RemoteSourceWeb,
 		Actor:       strings.Clone(p.IP),
 		Account:     strings.Clone(acc),
 		Idempotency: idempotencyKey(ctx, in.IdempotencyKey),
@@ -198,11 +199,11 @@ func (h *apiHandlers) closeExchangePosition(ctx context.Context, acc string, in 
 	}
 	p, _ := op.PrincipalFrom(ctx)
 	doneNum := 0
-	res, err := h.remote.Run(biz.RemoteCommand{
-		Source:      biz.RemoteSourceWeb,
+	res, err := h.remote.Run(control.RemoteCommand{
+		Source:      control.RemoteSourceWeb,
 		Actor:       strings.Clone(p.IP),
 		Account:     strings.Clone(acc),
-		Action:      biz.RemoteActionCloseOrder,
+		Action:      control.RemoteActionCloseOrder,
 		Idempotency: idempotencyKey(ctx, in.IdempotencyKey),
 		All:         in.Symbol == "all",
 		Confirmed:   true,
@@ -269,11 +270,11 @@ type delayEntryOut struct {
 
 func (h *apiHandlers) delayEntry(ctx context.Context, acc string, in delayEntryIn) (delayEntryOut, error) {
 	p, _ := op.PrincipalFrom(ctx)
-	res, err := h.remote.Run(biz.RemoteCommand{
-		Source:      biz.RemoteSourceWeb,
+	res, err := h.remote.Run(control.RemoteCommand{
+		Source:      control.RemoteSourceWeb,
 		Actor:       strings.Clone(p.IP),
 		Account:     strings.Clone(acc),
-		Action:      biz.RemoteActionTradingSwitch,
+		Action:      control.RemoteActionTradingSwitch,
 		Idempotency: idempotencyKey(ctx, in.IdempotencyKey),
 		UntilMS:     h.nowMS() + int64(in.Secs*1000),
 	})

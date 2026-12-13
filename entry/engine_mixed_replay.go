@@ -10,6 +10,9 @@ import (
 	"slices"
 	"sort"
 
+	ords "github.com/banbox/banbot/biz/orders"
+	trd "github.com/banbox/banbot/biz/trader"
+
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
@@ -31,7 +34,7 @@ import (
 // mixedConsumer is one account's TS runtime, fed by the shared historical batches.
 type mixedConsumer struct {
 	task    *runtimepkg.Runtime
-	trader  biz.Trader
+	trader  trd.Trader
 	quotes  map[string]execution.VisibleQuote
 	base    runner.Config
 	account string
@@ -358,7 +361,7 @@ func (rp *sharedReplay) assembleAccount(account string) (*mixedConsumer, error) 
 	if err := rp.loadTSJobs(rt, ac); err != nil {
 		return nil, err
 	}
-	trader, traderErr := biz.NewTrader(rt.BizDeps())
+	trader, traderErr := trd.NewTrader(rt.BizDeps())
 	if traderErr != nil {
 		return nil, traderErr
 	}
@@ -428,11 +431,11 @@ func (rp *sharedReplay) loadTSJobs(rt *runtimepkg.Runtime, ac *mixedAccountAssem
 		return err
 	}
 	biz.InitFakeWallets(rt.BizDeps())
-	biz.InitSharedOrderMgr(rt.BizDeps(), nil)
+	ords.InitSharedOrderMgr(rt.BizDeps(), nil)
 	if _, _, err := rt.Strategies.LoadJobs(instruments, scores, rt.Orders); err != nil {
 		return err
 	}
-	manager, ok := biz.GetOdMgr(rt.Trading, ac.account).(*biz.SharedOrderMgr)
+	manager, ok := biz.GetOdMgr(rt.Trading, ac.account).(*ords.SharedOrderMgr)
 	if !ok {
 		return errors.New("mixed replay: shared TS order manager is required")
 	}
@@ -562,7 +565,7 @@ func (rp *sharedReplay) observeConsumers(selected []mixedConsumer) func(context.
 			if err := consumer.trader.FlushDerived(batch.AtMS, false); err != nil {
 				return err
 			}
-			biz.TryFireBatches(consumer.trader.RuntimeDependencies(), consumer.task.Batch, batch.AtMS+1, false)
+			trd.TryFireBatches(consumer.trader.RuntimeDependencies(), consumer.task.Batch, batch.AtMS+1, false)
 		}
 		return nil
 	}

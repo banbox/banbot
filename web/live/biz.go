@@ -10,6 +10,11 @@ import (
 	"sync"
 	"time"
 
+	acct "github.com/banbox/banbot/biz/account"
+	ords "github.com/banbox/banbot/biz/orders"
+	"github.com/banbox/banbot/biz/trader"
+	ctl "github.com/banbox/banbot/control"
+
 	"github.com/banbox/banbot/colls"
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/rtenv"
@@ -47,7 +52,7 @@ import (
 type apiHandlers struct {
 	deps           *biz.RuntimeDeps
 	gatewayRead    bool
-	remote         *biz.RemoteCommandService
+	remote         *ctl.RemoteCommandService
 	strategyStatus strategyStatusTracker
 	lifecycle      dashboardLifecycle
 	approvals      *approval.Service
@@ -70,7 +75,7 @@ func newAPIHandlers(deps *biz.RuntimeDeps) *apiHandlers {
 			Env: &rtenv.Env{},
 		}
 	}
-	return &apiHandlers{deps: deps, events: wshub.New[string](wshub.Options{}), remote: biz.NewRemoteCommandService(deps),
+	return &apiHandlers{deps: deps, events: wshub.New[string](wshub.Options{}), remote: ctl.NewRemoteCommandService(deps),
 		proposals:    &scriptProposals{items: map[string]*scriptPending{}, now: time.Now},
 		configEditor: &configEditor{previews: make(map[string]configEditPreview), write: config.WriteConfigAtomic}}
 }
@@ -83,7 +88,7 @@ func (h *apiHandlers) regApiBiz(api fiber.Router) {
 	h.regScriptAPI(api)
 }
 
-func (h *apiHandlers) wallet(account string) *biz.VenueBalances {
+func (h *apiHandlers) wallet(account string) *acct.VenueBalances {
 	if h.deps.Trading == nil {
 		return nil
 	}
@@ -302,7 +307,7 @@ func wrapAccount(c *fiber.Ctx, cb FnAccCB) error {
 // executionAccount reports whether orders of this runtime are owned by an
 // execution account, and whether that account is remote (behind a Hub).
 func (h *apiHandlers) executionAccount(account string) (currency string, metrics strat.AccountMetrics, backed, remote bool) {
-	return biz.ExecutionAccountBalance(h.deps, account)
+	return trader.ExecutionAccountBalance(h.deps, account)
 }
 
 const errExecutionOwnedPosition = "positions belong to the execution account; close the strategy orders instead of sending a raw exchange order"
@@ -312,7 +317,7 @@ const errHubPrivateData = "this robot holds no account credentials; private exch
 
 // unboundAccount reports a runtime that can answer nothing about the account:
 // it has no order manager and its orders are not owned by an execution account
-// either. A factor-only Hub robot normally has a read-only biz.HubAccountReader
+// either. A factor-only Hub robot normally has a read-only ords.HubAccountReader
 // binding (entry/engine_factor_hub.go) and is then execution-backed; only a runtime
 // without one lands here.
 func (h *apiHandlers) unboundAccount(account string) bool {
@@ -329,15 +334,15 @@ func (h *apiHandlers) unboundAccount(account string) bool {
 
 func (h *apiHandlers) orderReadExecutionBacked(account string) bool {
 	if h.gatewayRead {
-		return h.deps.SharedExecution != nil || h.deps.HubOrderBridge != nil || biz.BoundHubAccountReader(h.deps) != nil
+		return h.deps.SharedExecution != nil || h.deps.HubOrderBridge != nil || ords.BoundHubAccountReader(h.deps) != nil
 	}
 	_, _, backed, _ := h.executionAccount(account)
 	return backed
 }
 
 // syncWallet fetches the latest exchange balances into wallet. Unless force is set,
-// it only fetches when the last fetch is older than biz.WalletStaleMS.
-func (h *apiHandlers) syncWallet(wallet *biz.VenueBalances, force bool) error {
+// it only fetches when the last fetch is older than acct.WalletStaleMS.
+func (h *apiHandlers) syncWallet(wallet *acct.VenueBalances, force bool) error {
 	if h.deps.Core == nil {
 		return errs.NewMsg(core.ErrBadConfig, "runtime core is required")
 	}
@@ -349,7 +354,7 @@ func (h *apiHandlers) syncWallet(wallet *biz.VenueBalances, force bool) error {
 		return exgErr
 	}
 	if !force {
-		if err := wallet.RefreshIfStaleWith(exchange, biz.WalletStaleMS); err != nil {
+		if err := wallet.RefreshIfStaleWith(exchange, acct.WalletStaleMS); err != nil {
 			return err
 		}
 		return nil
@@ -365,7 +370,7 @@ func (h *apiHandlers) syncWallet(wallet *biz.VenueBalances, force bool) error {
 
 // walletItems are the balance items of a real account: the venue's per-coin balance report (a simulated
 // account answers from its ledger instead, see walletBalance).
-func (h *apiHandlers) walletItems(wallet *biz.VenueBalances) []map[string]interface{} {
+func (h *apiHandlers) walletItems(wallet *acct.VenueBalances) []map[string]interface{} {
 	items := make([]map[string]interface{}, 0)
 	for coin, item := range wallet.Items {
 		total := item.Total(true)
@@ -516,7 +521,7 @@ func (h *apiHandlers) statisticsCore(ctx context.Context, acc string) (*accountS
 		return nil, err
 	}
 	_, _, backed, _ := h.executionAccount(acc)
-	var wallets *biz.VenueBalances
+	var wallets *acct.VenueBalances
 	if !backed {
 		if h.unboundAccount(acc) {
 			return nil, errs.NewMsg(core.ErrBadConfig, errNoAccountBinding)

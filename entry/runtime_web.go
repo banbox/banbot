@@ -3,11 +3,12 @@ package entry
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
+
 	"github.com/banbox/banbot/cliui"
 	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/sysx"
-	"os"
-	"path/filepath"
 
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"

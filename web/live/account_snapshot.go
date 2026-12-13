@@ -5,7 +5,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/banbox/banbot/biz"
+	acct "github.com/banbox/banbot/biz/account"
+
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/execution/dnum"
@@ -129,7 +130,7 @@ func (h *apiHandlers) executionBacked() bool {
 
 // walletCashView is the cash of a real account's venue balance report, one row per coin. The report has no
 // frozen / unsettled split besides the venue's "used" figure, and no positions.
-func (h *apiHandlers) walletCashView(wallet *biz.VenueBalances) execution.AccountView {
+func (h *apiHandlers) walletCashView(wallet *acct.VenueBalances) execution.AccountView {
 	view := execution.AccountView{Base: wallet.Base(), Cash: []execution.CashView{}, Positions: []execution.PositionView{}}
 	for coin, item := range wallet.Items {
 		total := item.Total(false)

@@ -3,14 +3,15 @@ package live
 import (
 	"context"
 	"errors"
-	"github.com/banbox/banbot/execution"
-	"github.com/banbox/banbot/fsx"
 	"slices"
 	"sort"
 	"strings"
 	"time"
 
-	"github.com/banbox/banbot/biz"
+	acct "github.com/banbox/banbot/biz/account"
+	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/fsx"
+
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/orm/ormo"
@@ -302,7 +303,7 @@ func executionCashItems(data map[string]any, view execution.AccountView, metrics
 	return data["items"]
 }
 
-func (h *apiHandlers) walletBalance(wallet *biz.VenueBalances) map[string]any {
+func (h *apiHandlers) walletBalance(wallet *acct.VenueBalances) map[string]any {
 	if view := wallet.AccountView(); view != nil {
 		// a simulated account: per-currency cash straight from its ledger
 		total := wallet.FiatValue(true)

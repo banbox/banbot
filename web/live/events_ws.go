@@ -8,7 +8,8 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/banbox/banbot/biz"
+	dash "github.com/banbox/banbot/biz/dashboard"
+
 	"github.com/banbox/banbot/internal/lifecycle"
 	"github.com/banbox/banbot/web/wshub"
 	"github.com/gofiber/contrib/websocket"
@@ -112,10 +113,10 @@ func dashboardTopics(query string) (map[string]bool, bool) {
 // dashboardEvent is the payload of the events topic: which dashboard data changed. Clients refetch
 // the matching HTTP queries; Change details a bot order change.
 type dashboardEvent struct {
-	Topics   []string             `json:"topics"`
-	Snapshot bool                 `json:"snapshot,omitempty"`
-	Seq      uint64               `json:"seq,omitempty"`
-	Change   *biz.DashboardChange `json:"change,omitempty"`
+	Topics   []string     `json:"topics"`
+	Snapshot bool         `json:"snapshot,omitempty"`
+	Seq      uint64       `json:"seq,omitempty"`
+	Change   *dash.Change `json:"change,omitempty"`
 }
 
 // topicEvents is the one topic of the dashboard socket (/api/bot/ws).
@@ -175,7 +176,7 @@ func (h *apiHandlers) runDashboardEvents(conn *websocket.Conn, client *wshub.Cli
 		frame, err := topicEvents.Frame(event)
 		return err == nil && client.Send(frame)
 	}
-	var changes <-chan biz.DashboardChange
+	var changes <-chan dash.Change
 	account := conn.Locals("dashboardEventAccount").(string)
 	if h.deps.Trading != nil && (topics["orders"] || topics["balance"]) {
 		updates, unsubscribe := h.deps.Trading.SubscribeDashboardChanges(account, topics["orders"], topics["balance"])
@@ -225,7 +226,7 @@ func (h *apiHandlers) runDashboardEvents(conn *websocket.Conn, client *wshub.Cli
 				return
 			}
 			var due []string
-			var detail *biz.DashboardChange
+			var detail *dash.Change
 			if topics["orders"] && change.OrderID > 0 {
 				due = append(due, "orders")
 				detail = &change

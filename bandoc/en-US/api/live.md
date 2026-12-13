@@ -20,9 +20,9 @@ Hub account lifetime is independent of robots. Robot Stop/Join closes its own bo
 | `(*LiveShell).PublishSeries(msg *data.SeriesMsg)` | Push one live row to Dashboard subscribers |
 | `(*LiveShell).SetDashboardLifecycle(account, journal, owner)` | Bind the read-only account timeline before `StartWebAPI` |
 | `StartExecutionRobotCrons(trader, dp *data.LiveProvider, opts ExecutionRobotCronOptions) *errs.Error` | Register the maintenance jobs and start the task's scheduler |
-| `VerifyLiveAccounts(deps *biz.RuntimeDeps) error` | Startup account checks; failures are returned as an error |
-| `CheckAccount(exchange, account, expected, settleCoins, marginAware) AccountCheckReport` | Check one account on one venue session |
-| `CloseOrders(deps, TradeCloseRequest) (*TradeCloseResult, *errs.Error)` | Close orders by account, instrument and strategy; `TradeCloseResult{Closed, Failed}` |
+| `preflight.VerifyLiveAccounts(deps *biz.RuntimeDeps) error` | Startup account checks; failures are returned as an error |
+| `preflight.CheckAccount(exchange, account, expected, settleCoins, marginAware) AccountCheckReport` | Check one account on one venue session |
+| `control.CloseOrders(deps, TradeCloseRequest) (*TradeCloseResult, *errs.Error)` | Close orders by account, instrument and strategy; `TradeCloseResult{Closed, Failed}` |
 | `StartScriptSignal(trader, ScriptSignalOptions) (*ScriptSignal, *errs.Error)` | Start the script signal runner; it stops with the trader |
 
 Trader uses Runtime.Accounts and its lock without mutating Config Snapshot.

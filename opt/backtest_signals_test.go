@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/banbox/banbot/biz/orders"
+
 	"github.com/banbox/banbot/rtenv"
 
 	"github.com/banbox/banbot/biz"
@@ -34,7 +36,7 @@ func TestBacktestSignalLogPublication(t *testing.T) {
 				Env: &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeBacktest), core.WithMode(core.ModeBacktest)), Config: cfg},
 			})
 			trader := newBacktestTraderForTest(t, deps)
-			biz.InitSimOrderMgr(deps, nil, false)
+			orders.InitSimOrderMgr(deps, nil, false)
 			run := &BackTest{
 				BackTestLite: &BackTestLite{Trader: trader, mode: modeOf(scenario.optimize), BTResult: &BTResult{OutDir: dir}},
 			}
@@ -54,7 +56,7 @@ func TestBacktestSignalLogPublication(t *testing.T) {
 				t.Fatal(err)
 			}
 			if wantOpen && scenario.complete {
-				if len(entries) != 1 || entries[0].Name() != biz.BacktestSignalsFile {
+				if len(entries) != 1 || entries[0].Name() != orders.BacktestSignalsFile {
 					t.Fatalf("published files: %v", entries)
 				}
 			} else if len(entries) != 0 {

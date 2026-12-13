@@ -4,8 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/banbox/banbot/rtenv"
 	"io"
+
+	"github.com/banbox/banbot/rtenv"
 
 	"github.com/banbox/banbot/series"
 

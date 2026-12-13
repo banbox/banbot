@@ -4,14 +4,16 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/banbox/banbot/data"
-	"github.com/banbox/banbot/rtenv"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/banbox/banbot/control"
+	"github.com/banbox/banbot/data"
+	"github.com/banbox/banbot/rtenv"
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/btime"
@@ -138,9 +140,9 @@ func TestAPIHandlersRemoteSwitchUsesOwnedCore(t *testing.T) {
 		t.Fatal(stateErr)
 	}
 	const untilMS = int64(123456)
-	_, err := handler.remote.Run(biz.RemoteCommand{
+	_, err := handler.remote.Run(control.RemoteCommand{
 		Source: "test", Actor: "test", Account: "acc",
-		Action: biz.RemoteActionTradingSwitch, UntilMS: untilMS,
+		Action: control.RemoteActionTradingSwitch, UntilMS: untilMS,
 	})
 	if err != nil {
 		t.Fatal(err)

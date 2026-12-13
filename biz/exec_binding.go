@@ -1,6 +1,8 @@
 package biz
 
-import "github.com/banbox/banbot/execution"
+import (
+	"github.com/banbox/banbot/execution"
+)
 
 // ExecKind is how a runtime's account orders are executed.
 type ExecKind uint8

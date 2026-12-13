@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"github.com/banbox/banbot/biz"
+	"github.com/banbox/banbot/control"
 	"github.com/banbox/banbot/rpc"
 )
 
@@ -10,7 +11,7 @@ import (
 func newNotificationSession(deps *biz.RuntimeDeps) *rpc.Session {
 	session := rpc.NewSession(deps.Config, deps.AccountConfigs())
 	session.Core, session.Clock = deps.Core, deps.Clock
-	session.Orders = biz.NewTelegramOrderManager(deps)
-	session.Wallets = biz.NewRuntimeWalletInfoProvider(deps.Trading)
+	session.Orders = control.NewTelegramOrderManager(deps)
+	session.Wallets = control.NewRuntimeWalletInfoProvider(deps.Trading)
 	return session
 }

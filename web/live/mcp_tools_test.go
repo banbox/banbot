@@ -11,7 +11,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/banbox/banbot/biz"
+	acct "github.com/banbox/banbot/biz/account"
+
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/marketstate"
@@ -198,7 +199,7 @@ func TestLiveMCPToolLevels(t *testing.T) {
 }
 
 type liveMCPOrderManager struct {
-	biz.IOrderMgr
+	acct.IOrderMgr
 	mu     sync.Mutex
 	exits  []int64
 	fail   bool

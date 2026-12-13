@@ -10,6 +10,8 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/banbox/banbot/biz/orders"
+
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/orm"
@@ -52,7 +54,7 @@ type salvageRig struct {
 	deps *biz.RuntimeDeps
 	f    *hubTSFixture
 	port *salvagePort
-	mgr  *biz.HubOrderMgr
+	mgr  *orders.HubOrderMgr
 	job  *strat.StratJob
 	logs *observer.ObservedLogs
 	a, b *ormo.InOutOrder
@@ -76,7 +78,7 @@ func newSalvageRig(t *testing.T) *salvageRig {
 	bridge := *f.bridge
 	bridge.Client = port
 	f.bridge = &bridge
-	mgr, err := biz.NewHubOrderMgr(deps, f.bridge, nil)
+	mgr, err := orders.NewHubOrderMgr(deps, f.bridge, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,12 +130,12 @@ func (r *salvageRig) exits(t *testing.T) map[string]bool {
 	return out
 }
 
-func (r *salvageRig) restart(t *testing.T, port execution.HubPort) *biz.HubOrderMgr {
+func (r *salvageRig) restart(t *testing.T, port execution.HubPort) *orders.HubOrderMgr {
 	t.Helper()
 	r.mgr.CleanUp()
 	bridge := *r.f.bridge
 	bridge.Client = port
-	m, err := biz.NewHubOrderMgr(r.deps, &bridge, nil)
+	m, err := orders.NewHubOrderMgr(r.deps, &bridge, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -3,6 +3,8 @@ package opt
 import (
 	"testing"
 
+	trd "github.com/banbox/banbot/biz/trader"
+
 	"github.com/banbox/banbot/cliui"
 	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/series"
@@ -221,11 +223,11 @@ func TestBackTestLiteConstructorRejectsMissingDependencies(t *testing.T) {
 }
 
 func TestBackTestInternalHelpersRejectLegacyTrader(t *testing.T) {
-	lite := newBackTestLite(biz.Trader{}, nil, ModeTrial, nil, nil, nil, nil)
+	lite := newBackTestLite(trd.Trader{}, nil, ModeTrial, nil, nil, nil, nil)
 	if lite.runErr == nil {
 		t.Fatal("internal lite helper accepted a legacy trader")
 	}
-	if _, err := newBackTest(biz.Trader{}, nil, ModeTrial, "", nil); err == nil {
+	if _, err := newBackTest(trd.Trader{}, nil, ModeTrial, "", nil); err == nil {
 		t.Fatal("internal backtest helper accepted a legacy trader")
 	}
 }

@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/banbox/banbot/biz/orders"
+
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/data"
@@ -184,7 +186,7 @@ func TestFactorStateHubTargetsAndOldHubFallback(t *testing.T) {
 	}
 
 	deps.HubOrderBridge = nil
-	release, err := biz.BindHubAccountReader(deps, client, key, execution.PortfolioRisk{})
+	release, err := orders.BindHubAccountReader(deps, client, key, execution.PortfolioRisk{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -216,7 +218,7 @@ func TestFactorStateHubTargetsAndOldHubFallback(t *testing.T) {
 	}
 	release()
 	legacyClient := struct{ execution.HubPort }{client}
-	releaseOld, err := biz.BindHubAccountReader(deps, legacyClient, key, execution.PortfolioRisk{})
+	releaseOld, err := orders.BindHubAccountReader(deps, legacyClient, key, execution.PortfolioRisk{})
 	if err != nil {
 		t.Fatal(err)
 	}

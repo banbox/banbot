@@ -6,7 +6,9 @@ import (
 	"math"
 	"time"
 
-	"github.com/banbox/banbot/biz"
+	"github.com/banbox/banbot/biz/orders"
+	"github.com/banbox/banbot/control"
+
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/factor/runner"
@@ -206,7 +208,7 @@ func (h *apiHandlers) orderLifecycle(ctx context.Context, account string, in ord
 	if h.deps.Trading == nil {
 		return none, missing
 	}
-	manager, ok := h.deps.Trading.OrderManager(account).(*biz.HubOrderMgr)
+	manager, ok := h.deps.Trading.OrderManager(account).(*orders.HubOrderMgr)
 	if !ok || manager == nil {
 		return none, missing
 	}
@@ -319,7 +321,7 @@ type auditIn struct {
 }
 
 type auditRecord struct {
-	biz.RemoteAuditRecord
+	control.RemoteAuditRecord
 	// Actor shadows the record's: it is dropped (omitempty) unless the caller is an interactive login.
 	Actor string `json:"actor,omitempty"`
 }
@@ -344,7 +346,7 @@ func (h *apiHandlers) auditRecords(ctx context.Context, account string, in audit
 	if offset >= liveDiagnosticPageLimit {
 		return auditOut{}, op.Invalid("cursor", "cursor must be within the newest 200 matching records")
 	}
-	records, err := h.remote.RemoteAudit(biz.RemoteAuditFilter{Account: account, Source: in.Source, Action: in.Action, Actor: in.Actor, Limit: liveDiagnosticPageLimit})
+	records, err := h.remote.RemoteAudit(control.RemoteAuditFilter{Account: account, Source: in.Source, Action: in.Action, Actor: in.Actor, Limit: liveDiagnosticPageLimit})
 	if err != nil {
 		return auditOut{}, &mcp.ToolError{Code: mcp.CodeUnavailable, Stage: "execution", Field: "audit", Reason: "remote audit unavailable"}
 	}

@@ -5,7 +5,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/banbox/banbot/biz"
+	"github.com/banbox/banbot/biz/orders"
+
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution"
@@ -167,7 +168,7 @@ func TestHubStopEntryKeepsNoLimitAndLeverageRejected(t *testing.T) {
 	deps := f.rt.BizDeps()
 	deps.Config = config.NewSnapshot(&config.Config{OrderType: "limit"})
 	f.manager.CleanUp()
-	manager, err := biz.NewHubOrderMgr(deps, f.bridge, nil)
+	manager, err := orders.NewHubOrderMgr(deps, f.bridge, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -221,7 +222,7 @@ func TestHubAdmissionConfigChangeIsAdopted(t *testing.T) {
 	}
 	deps := r.f.rt.BizDeps()
 	deps.Config = config.NewSnapshot(&config.Config{MaxSimulOpen: 3, RunPolicy: []*config.RunPolicyConfig{{Name: "legacy", MaxSimulOpen: 3}}})
-	restarted, err := biz.NewHubOrderMgr(deps, r.f.bridge, nil)
+	restarted, err := orders.NewHubOrderMgr(deps, r.f.bridge, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

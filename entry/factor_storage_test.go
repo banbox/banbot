@@ -3,12 +3,13 @@ package entry
 import (
 	"context"
 	"errors"
-	"github.com/banbox/banbot/rtenv"
 	"io"
 	"strconv"
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/banbox/banbot/rtenv"
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"

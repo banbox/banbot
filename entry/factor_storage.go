@@ -7,10 +7,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/banbox/banbot/rtenv"
 	"slices"
 	"sort"
 	"sync"
+
+	"github.com/banbox/banbot/rtenv"
 
 	"github.com/banbox/banbot/calendar"
 	"github.com/banbox/banbot/config"

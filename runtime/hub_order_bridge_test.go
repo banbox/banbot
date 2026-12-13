@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	ords "github.com/banbox/banbot/biz/orders"
+
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution"
@@ -25,17 +27,17 @@ type hubTSFixture struct {
 	rt      *Runtime
 	client  *execution.HubClient
 	bridge  *biz.HubOrderBridgeConfig
-	manager *biz.HubOrderMgr
+	manager *ords.HubOrderMgr
 	hub     *execution.Hub
 	server  *execution.HubServer
 }
 
-func newHubTSFixture(t *testing.T, callback biz.FnOdCb) *hubTSFixture {
+func newHubTSFixture(t *testing.T, callback ords.FnOdCb) *hubTSFixture {
 	t.Helper()
 	return newHubTSFixtureWithLogger(t, callback, nil)
 }
 
-func newHubTSFixtureWithLogger(t *testing.T, callback biz.FnOdCb, logger *zap.Logger) *hubTSFixture {
+func newHubTSFixtureWithLogger(t *testing.T, callback ords.FnOdCb, logger *zap.Logger) *hubTSFixture {
 	t.Helper()
 	owner := newSharedTriggerFixtureWithAdapter(t, nil, true)
 	hub, err := execution.NewHub(func(context.Context, execution.HubAccountRegistration) (execution.HubAccountBinding, error) {
@@ -66,7 +68,7 @@ func newHubTSFixtureWithLogger(t *testing.T, callback biz.FnOdCb, logger *zap.Lo
 	if err != nil {
 		t.Fatal(err)
 	}
-	manager, err := biz.NewHubOrderMgr(rt.BizDeps(), bridge, callback)
+	manager, err := ords.NewHubOrderMgr(rt.BizDeps(), bridge, callback)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,7 +81,7 @@ func TestHubOrderBridgeRemoteEntryExitRestartAndNoLocalOwner(t *testing.T) {
 	if f.rt.SharedExecution() != nil || f.rt.AccountOwner() != nil || f.rt.BizDeps().SharedOrderBridge != nil {
 		t.Fatal("remote robot acquired local execution state")
 	}
-	biz.InitBridgeOrderMgr(f.rt.BizDeps(), nil)
+	ords.InitBridgeOrderMgr(f.rt.BizDeps(), nil)
 	if got := biz.GetOdMgr(f.rt.Trading, "default"); got != f.manager {
 		t.Fatalf("job loader replaced remote facade with %T", got)
 	}
@@ -108,7 +110,7 @@ func TestHubOrderBridgeRemoteEntryExitRestartAndNoLocalOwner(t *testing.T) {
 	if e := f.manager.CleanUp(); e != nil {
 		t.Fatal(e)
 	}
-	restarted, e2 := biz.NewHubOrderMgr(f.rt.BizDeps(), f.bridge, nil)
+	restarted, e2 := ords.NewHubOrderMgr(f.rt.BizDeps(), f.bridge, nil)
 	if e2 != nil {
 		t.Fatal(e2)
 	}
@@ -124,7 +126,7 @@ func TestHubOrderBridgeRemoteEntryExitRestartAndNoLocalOwner(t *testing.T) {
 }
 func TestHubOrderBridgeReentrantFillAndJournalLease(t *testing.T) {
 	var mu sync.Mutex
-	var manager *biz.HubOrderMgr
+	var manager *ords.HubOrderMgr
 	var reentered *ormo.InOutOrder
 	var reenterErr error
 	var seen int
@@ -144,7 +146,7 @@ func TestHubOrderBridgeReentrantFillAndJournalLease(t *testing.T) {
 		mu.Unlock()
 	})
 	manager = f.manager
-	if duplicate, e := biz.NewHubOrderMgr(f.rt.BizDeps(), f.bridge, nil); e == nil {
+	if duplicate, e := ords.NewHubOrderMgr(f.rt.BizDeps(), f.bridge, nil); e == nil {
 		duplicate.CleanUp()
 		t.Fatal("two robots acquired same journal")
 	}
@@ -291,7 +293,7 @@ func TestHubOrderBridgeLostOutboxAckRestartsWithoutDuplicateFill(t *testing.T) {
 	if err = os.WriteFile(f.bridge.StatePath, body, 0600); err != nil {
 		t.Fatal(err)
 	}
-	restarted, err := biz.NewHubOrderMgr(f.rt.BizDeps(), f.bridge, nil)
+	restarted, err := ords.NewHubOrderMgr(f.rt.BizDeps(), f.bridge, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -350,7 +352,7 @@ func TestHubOrderBridgeRestartDefersOfflineFillUntilJobsBound(t *testing.T) {
 	hubTSObserve(t, f, 85)
 	var mu sync.Mutex
 	fills, jobFills := 0, 0
-	restarted, err := biz.NewHubOrderMgr(f.rt.BizDeps(), f.bridge, func(_ *ormo.InOutOrder, enter bool) {
+	restarted, err := ords.NewHubOrderMgr(f.rt.BizDeps(), f.bridge, func(_ *ormo.InOutOrder, enter bool) {
 		if enter {
 			mu.Lock()
 			fills++
@@ -420,7 +422,7 @@ func TestHubOrderBridgeRestartDefersDurableCallbackOutboxUntilJobsBound(t *testi
 	}
 	var mu sync.Mutex
 	calls := 0
-	restarted, err := biz.NewHubOrderMgr(f.rt.BizDeps(), f.bridge, nil)
+	restarted, err := ords.NewHubOrderMgr(f.rt.BizDeps(), f.bridge, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

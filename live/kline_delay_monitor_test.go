@@ -2,12 +2,14 @@ package live
 
 import (
 	"context"
-	"github.com/banbox/banbot/marketstate"
-	"github.com/banbox/banbot/rtenv"
 	"reflect"
 	"sync"
 	"testing"
 	"unsafe"
+
+	"github.com/banbox/banbot/biz/account"
+	"github.com/banbox/banbot/marketstate"
+	"github.com/banbox/banbot/rtenv"
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/btime"
@@ -45,7 +47,7 @@ func (s *jobCapturingScheduler) Start()                {}
 func (s *jobCapturingScheduler) Stop() context.Context { return context.Background() }
 
 type exitRecordingMgr struct {
-	biz.IOrderMgr
+	account.IOrderMgr
 	mu    sync.Mutex
 	exits []*strat.ExitReq
 }

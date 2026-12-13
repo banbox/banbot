@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/banbox/banbot/tools/dataio"
+
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/colls"
 	"github.com/banbox/banbot/core"
@@ -284,7 +286,7 @@ func compareExgBTOrders(options CompareOrdersOptions, deps CompareOrdersDeps) er
 }
 
 func loadExgOrders(deps *biz.RuntimeDeps, account, exgName, market string, startMS, endMS int64, pairNums map[string]int) ([]*banexg.Order, *errs.Error) {
-	save, err := biz.NewExgOrderSet(deps, account, exgName, market)
+	save, err := dataio.NewExgOrderSet(deps, account, exgName, market)
 	if err != nil {
 		return nil, err
 	}

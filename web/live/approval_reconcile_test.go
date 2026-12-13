@@ -10,7 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/banbox/banbot/biz"
+	acct "github.com/banbox/banbot/biz/account"
+	"github.com/banbox/banbot/control"
+
 	"github.com/banbox/banbot/web/approval"
 	"github.com/banbox/banexg/errs"
 )
@@ -219,7 +221,7 @@ func TestApprovalReconcileRemoteCommandOutcome(t *testing.T) {
 	}
 	h.deps.Core.SetNoEnterUntil(record.Account, h.nowMS()+60_000)
 	allow := func() *errs.Error { return nil }
-	boundary := func(biz.RemoteMCPDispatchState) *errs.Error { return nil }
+	boundary := func(control.RemoteMCPDispatchState) *errs.Error { return nil }
 	if _, err := h.remote.DispatchApprovedMCP(record.RemoteCommand(), record.ID, nil, allow, allow, boundary); err != nil {
 		t.Fatal(err)
 	}
@@ -257,12 +259,12 @@ func TestApprovalReconcileAuditAfterRestart(t *testing.T) {
 				}
 				return nil
 			}
-			boundary := func(biz.RemoteMCPDispatchState) *errs.Error { return nil }
+			boundary := func(control.RemoteMCPDispatchState) *errs.Error { return nil }
 			_, dispatchErr := original.remote.DispatchApprovedMCP(record.RemoteCommand(), record.ID, nil, check, check, boundary)
 			if (dispatchErr != nil) != tc.deny {
 				t.Fatalf("dispatch = %v", dispatchErr)
 			}
-			audit, err := original.remote.RemoteAudit(biz.RemoteAuditFilter{Account: record.Account})
+			audit, err := original.remote.RemoteAudit(control.RemoteAuditFilter{Account: record.Account})
 			if err != nil || len(audit) != 1 || audit[0].ApprovalID != record.ID {
 				t.Fatalf("audit = %+v, %v", audit, err)
 			}
@@ -290,7 +292,7 @@ func TestApprovalReconcileOrderTargets(t *testing.T) {
 	record := approval.Record{Action: "close_all_orders", Preview: approval.Preview{
 		Targets: []approval.Target{{OrderID: 1, Pair: "ETH/USDT"}, {OrderID: 2, Pair: "ETH/USDT"}},
 	}}
-	evidence := []biz.RemoteApprovalEvidence{
+	evidence := []acct.RemoteApprovalEvidence{
 		{OrderID: 1, Status: "hub_acknowledged"},
 		{OrderID: 2, Status: "hub_pending"},
 	}
