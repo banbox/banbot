@@ -33,27 +33,72 @@ const (
 
 type PriceStream struct{ Source, TimeFrame, Field string }
 
-// Config is the single replay/live run configuration. It stays one flat struct
-// because its JSON shape feeds run manifests and hashes. By concern, the fields
-// group as: Replay (Chunks, HistoricalInput, ObserveBatch, Snapshot, Prices,
-// FundingSource, OptionExpirySource, TerminalSettlementSource,
-// SourceEventDecisions, RollingUniverse, PIT*, Fin/Membership), Live/Execution
-// (Execution, StrategyID, AccountID, InitialNAV, AccountInitialNAV, Mode),
-// Policy (Definition, Expressions, Plan, PortfolioBuilder, PolicyContext,
-// Factor, Combo, DecisionInterval, latency/expiry windows) and Output (Manifest,
-// ArtifactPath, Panel, MaxRecords, MaxPending).
+// Config is the replay/live run configuration. Each stage owns one embedded
+// sub-struct and receives only that slice: InputConfig (archive/storage
+// replay input and side sources), DecisionConfig (definition, decision
+// cadence, execution window, PIT rules), AccountConfig (strategy/account
+// identity, capital and paper execution units) and OutputConfig (manifest,
+// artifact path, bounded retention). Embedded fields are promoted, so a field
+// is read as c.Chunks as well as c.InputConfig.Chunks; each sub-struct validates
+// itself (see validate.go, live_validate.go).
 type Config struct {
-	ArtifactPath            string
-	Definition              string
-	Expressions             *expr.Spec        `json:"expressions,omitempty"`
-	ComputationGroup        *ComputationGroup `json:"-"`
-	ComputationContext      ComputationContext
-	Execution               faccount.ExecutionConfig
-	Plan                    *fcore.Plan                                               `json:"-"`
-	PortfolioBuilder        PortfolioBuilder                                          `json:"-"`
-	PolicyContext           func(context.Context, *fportfolio.PortfolioContext) error `json:"-"`
-	PolicySIDMappingVersion string                                                    `json:",omitempty"`
-	Mode                    Mode
+	Mode           Mode
+	InputConfig    `mapstructure:",squash"`
+	DecisionConfig `mapstructure:",squash"`
+	AccountConfig  `mapstructure:",squash"`
+	OutputConfig   `mapstructure:",squash"`
+	// Observers collects state of strategy builders created for this run (see RunObservers).
+	Observers *RunObservers `json:"-"`
+	// Registry resolves definitions, portfolio builders and policies; nil selects Default().
+	Registry *Registry `json:"-"`
+}
+
+// InputConfig describes where a run reads its data: archive chunks or a
+// historical storage input, the price/funding/option/terminal sources, the
+// snapshot spec and the point-in-time universe, fundamentals and membership.
+type InputConfig struct {
+	Chunks                   []finput.Chunk
+	HistoricalInput          finput.HistoricalInputFactory                       `json:"-"`
+	ObserveBatch             func(context.Context, finput.HistoricalBatch) error `json:"-"`
+	Snapshot                 fcore.SnapshotSpec
+	Prices                   PriceStream
+	FundingSource            string
+	OptionExpirySource       string
+	TerminalSettlementSource string
+	SourceEventDecisions     bool
+	// UnavailableSymbols (BtFeatureLevel 11): pool symbols the engine left out of this run because they have no stored
+	// data inside its window (symbol -> reason). A pairs strategy skips the pairs that use them instead of failing.
+	UnavailableSymbols map[string]string `json:"-"`
+	// RollingUniverse configures point-in-time rolling liquidity universe reconstitution over the candidate superset.
+	RollingUniverse *finputs.RollingUniverseConfig `json:",omitempty"`
+	// Fin supplies the fundamentals timelines of Fin leaves. When it is nil and the plan reads fundamentals,
+	// FinLoader loads them once before the first decision (a replay loads its whole window; live keeps a
+	// factor.FinStore that Live.RefreshFundamentals reloads).
+	Fin       fcore.FinSource   `json:"-"`
+	FinLoader finputs.FinLoader `json:"-"`
+	// Membership supplies as-of group membership: member leaves, sector schemes and the universe group filter.
+	Membership    fcore.MembershipSource `json:"-"`
+	timeline      *replayTimeline
+	timelineIndex int
+}
+
+// DecisionConfig selects the decision definition and its cadence: the plan or
+// definition name, expressions, combination, portfolio builder, decision
+// interval, latency/expiry windows and the PIT universe-reduction rules.
+type DecisionConfig struct {
+	Definition          string
+	Expressions         *expr.Spec        `json:"expressions,omitempty"`
+	ComputationGroup    *ComputationGroup `json:"-"`
+	ComputationContext  ComputationContext
+	Plan                *fcore.Plan                                               `json:"-"`
+	PortfolioBuilder    PortfolioBuilder                                          `json:"-"`
+	PolicyContext       func(context.Context, *fportfolio.PortfolioContext) error `json:"-"`
+	Factor              research.MomentumVolConfig
+	Combo               research.ComboSpec
+	DecisionInterval    int64
+	DecisionDelayMS     int64
+	LatencyMS, ExpiryMS int64
+	LabelWaitMS         int64
 	// PITMinUniverseRatio (067): weights-mode decisions drop instruments without input at the grid and go on, as
 	// long as >= this share (default 0.5, min 2 names) of the Investable universe remains; < 0 disables the PIT
 	// reduction (old behaviour: skip the whole decision).
@@ -65,48 +110,28 @@ type Config struct {
 	// pairs mode the PIT decision is per pair: a pair with a missing leg is closed and paused, the others go on,
 	// and the "universe too small" fallback does not apply.
 	PITPairs [][2]int32 `json:",omitempty"`
+}
+
+// AccountConfig carries the strategy/account identity, capital and the paper
+// execution units a run is accounted against.
+type AccountConfig struct {
+	Execution             faccount.ExecutionConfig
+	StrategyID, AccountID string
+	InitialNAV            float64
+	AccountInitialNAV     float64
 	// SpotSIDs identifies unleveraged spot SIDs when Execution.Instruments is omitted (e.g. Weights mode).
 	// Spot SIDs prohibit short positions and never accrue perpetual funding.
 	SpotSIDs []int32 `json:",omitempty"`
-	// UnavailableSymbols (BtFeatureLevel 11): pool symbols the engine left out of this run because they have no stored
-	// data inside its window (symbol -> reason). A pairs strategy skips the pairs that use them instead of failing.
-	UnavailableSymbols                                 map[string]string `json:"-"`
-	Chunks                                             []finput.Chunk
-	HistoricalInput                                    finput.HistoricalInputFactory                       `json:"-"`
-	ObserveBatch                                       func(context.Context, finput.HistoricalBatch) error `json:"-"`
-	MaxRecords, MaxPending                             int
-	DecisionInterval, LatencyMS, ExpiryMS, LabelWaitMS int64
-	DecisionDelayMS                                    int64
-	Snapshot                                           fcore.SnapshotSpec
-	Factor                                             research.MomentumVolConfig
-	Combo                                              research.ComboSpec
-	Manifest                                           research.ManifestSpec
-	StrategyID, AccountID                              string
-	InitialNAV                                         float64
-	AccountInitialNAV                                  float64
-	timeline                                           *replayTimeline
-	timelineIndex                                      int
-	Prices                                             PriceStream
-	FundingSource                                      string
-	OptionExpirySource                                 string
-	TerminalSettlementSource                           string
-	SourceEventDecisions                               bool
+}
+
+// OutputConfig bounds what a run retains and where it writes.
+type OutputConfig struct {
+	Manifest               research.ManifestSpec
+	ArtifactPath           string
+	MaxRecords, MaxPending int
 	// Panel selects the research panel rows ("" or "all": one row per instrument and column at every decision,
 	// "none": no panel rows; events, run.json Summary and every ledger number are unaffected).
 	Panel string `json:",omitempty"`
-	// RollingUniverse configures point-in-time rolling liquidity universe reconstitution over the candidate superset.
-	RollingUniverse *finputs.RollingUniverseConfig `json:",omitempty"`
-	// Fin supplies the fundamentals timelines of Fin leaves. When it is nil and the plan reads fundamentals,
-	// FinLoader loads them once before the first decision (a replay loads its whole window; live keeps a
-	// factor.FinStore that Live.RefreshFundamentals reloads).
-	Fin       fcore.FinSource   `json:"-"`
-	FinLoader finputs.FinLoader `json:"-"`
-	// Membership supplies as-of group membership: member leaves, sector schemes and the universe group filter.
-	Membership fcore.MembershipSource `json:"-"`
-	// Observers collects state of strategy builders created for this run (see RunObservers).
-	Observers *RunObservers `json:"-"`
-	// Registry resolves definitions, portfolio builders and policies; nil selects Default().
-	Registry *Registry `json:"-"`
 }
 
 // Sink must persist/idempotently coordinate targets before returning success.
@@ -215,7 +240,7 @@ type evaluation struct {
 	previousColumns   map[string]map[int32]fcore.Numeric
 }
 
-func (c Config) isSpotSID(sid int32) bool {
+func (c AccountConfig) isSpotSID(sid int32) bool {
 	if inst, ok := c.Execution.Instruments[sid]; ok && inst.IsSpot() {
 		return true
 	}
@@ -227,7 +252,7 @@ func (c Config) isSpotSID(sid int32) bool {
 	return false
 }
 
-func (c Config) SpotSIDList() []int32 {
+func (c AccountConfig) SpotSIDList() []int32 {
 	seen := make(map[int32]bool, len(c.SpotSIDs))
 	var out []int32
 	for _, sid := range c.SpotSIDs {

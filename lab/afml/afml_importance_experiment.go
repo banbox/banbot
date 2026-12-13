@@ -6,6 +6,8 @@ import (
 	"math/rand"
 	"sort"
 
+	"github.com/banbox/banbot/stats"
+
 	stat "github.com/banbox/banbot/factor/stat"
 )
 
@@ -104,7 +106,7 @@ type ImportanceNumber struct {
 }
 
 func importanceNumber(v float64) ImportanceNumber {
-	if !afmlFinite(v) {
+	if !stats.IsFinite(v) {
 		return ImportanceNumber{Undefined: true}
 	}
 	return ImportanceNumber{Value: &v}
@@ -181,7 +183,7 @@ func importanceForest(x [][]float64, y []int, c ImportanceExperimentConfig) (*st
 func importanceKendall(scores []FeatureImportance) (ImportanceNumber, error) {
 	x, y := []float64{}, []float64{}
 	for j, s := range scores {
-		if afmlFinite(s.Mean) {
+		if stats.IsFinite(s.Mean) {
 			x = append(x, s.Mean)
 			y = append(y, 1/float64(j+1))
 		}

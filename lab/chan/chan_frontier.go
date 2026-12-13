@@ -2,9 +2,12 @@ package chanlab
 
 import (
 	"errors"
-	"github.com/banbox/banbot/quant/risk"
-	"gonum.org/v1/gonum/mat"
 	"math"
+
+	"gonum.org/v1/gonum/mat"
+
+	"github.com/banbox/banbot/quant/risk"
+	"github.com/banbox/banbot/stats"
 )
 
 type ChanFrontierPoint struct {
@@ -32,7 +35,7 @@ func ChanLongOnlyFrontier(mean []float64, cov [][]float64) (ChanFrontierResult, 
 	lo, hi := mean[0], mean[0]
 	scale := 0.
 	for i, m := range mean {
-		if !afmlFinite(m) {
+		if !stats.IsFinite(m) {
 			return ChanFrontierResult{}, errors.New("chan: nonfinite expected return")
 		}
 		lo = math.Min(lo, m)
@@ -112,7 +115,7 @@ func ChanLongOnlyFrontier(mean []float64, cov [][]float64) (ChanFrontierResult, 
 				if !endpoint {
 					v += eta * y.AtVec(j)
 				}
-				if !afmlFinite(v) || v < -1e-9 {
+				if !stats.IsFinite(v) || v < -1e-9 {
 					valid = false
 					break
 				}
@@ -153,14 +156,14 @@ func ChanLongOnlyFrontier(mean []float64, cov [][]float64) (ChanFrontierResult, 
 				continue
 			}
 			variance *= scale
-			if !afmlFinite(variance) || variance <= 0 {
+			if !stats.IsFinite(variance) || variance <= 0 {
 				continue
 			}
 			if variance < best.Variance {
 				best = ChanFrontierPoint{target, variance, target / math.Sqrt(variance), residual, w}
 			}
 		}
-		if best.Weights == nil || !afmlFinite(best.Sharpe) {
+		if best.Weights == nil || !stats.IsFinite(best.Sharpe) {
 			return ChanFrontierResult{}, errors.New("chan: frontier infeasible or numerically degenerate face")
 		}
 		result.Points = append(result.Points, best)
@@ -185,7 +188,7 @@ func ChanInverseRiskWeights(risk []float64) ([]float64, error) {
 	}
 	min := math.Inf(1)
 	for _, r := range risk {
-		if !afmlFinite(r) || r <= 0 {
+		if !stats.IsFinite(r) || r <= 0 {
 			return nil, errors.New("chan: risks must be finite positive")
 		}
 		min = math.Min(min, r)
@@ -216,7 +219,7 @@ func ChanSignedTangency(mean []float64, cov [][]float64) ([]float64, error) {
 	}
 	scale := 0.
 	for i := range mean {
-		if !afmlFinite(mean[i]) {
+		if !stats.IsFinite(mean[i]) {
 			return nil, errors.New("chan: nonfinite mean")
 		}
 		scale = math.Max(scale, cov[i][i])
@@ -238,13 +241,13 @@ func ChanSignedTangency(mean []float64, cov [][]float64) ([]float64, error) {
 		sum += x.AtVec(i)
 		gross += math.Abs(x.AtVec(i))
 	}
-	if !afmlFinite(sum) || sum <= 1e-12*gross || gross == 0 {
+	if !stats.IsFinite(sum) || sum <= 1e-12*gross || gross == 0 {
 		return nil, errors.New("chan: signed tangent normalization nonpositive or degenerate; positive-return derivation unavailable")
 	}
 	w := make([]float64, n)
 	for i := range w {
 		w[i] = x.AtVec(i) / sum
-		if !afmlFinite(w[i]) {
+		if !stats.IsFinite(w[i]) {
 			return nil, errors.New("chan: tangent overflow")
 		}
 	}

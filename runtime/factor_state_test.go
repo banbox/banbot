@@ -26,7 +26,12 @@ func TestFactorComponentIsOptionalOwnedAndJoined(t *testing.T) {
 	if r.FactorState != nil {
 		t.Fatal("TS-only runtime constructed factor state")
 	}
-	cfg := runner.Config{Mode: runner.Research, Snapshot: fcore.SnapshotSpec{SIDMap: map[int32]string{1: "original"}}}
+	cfg := runner.Config{
+		Mode: runner.Research,
+		InputConfig: runner.InputConfig{
+			Snapshot: fcore.SnapshotSpec{SIDMap: map[int32]string{1: "original"}},
+		},
+	}
 	if err := r.InstallFactorReplay([]runner.Config{cfg}, []runner.Sink{nil}, []runner.Output{nil}); err != nil {
 		t.Fatal(err)
 	}
@@ -61,14 +66,22 @@ func TestFactorComponentClonesNestedConfigAndBorrowsHandles(t *testing.T) {
 	}
 	defer r.Close()
 	cfg := runner.Config{
-		Snapshot: fcore.SnapshotSpec{Schemas: map[string]string{"custom": "v1"}, Universe: fcore.Universe{
-			Reference: []int32{3, 1, 3}, Investable: []int32{2, 1, 2}, Tracked: []int32{},
-		}},
-		Expressions: &expr.Spec{Params: map[string]float64{"window": 2}, Outputs: map[string]string{"score": "close"}},
-		Combo:       research.ComboSpec{Columns: []string{"score"}, Weights: map[string]float64{"score": 1}},
-		Manifest:    research.ManifestSpec{Parameters: map[string]float64{"window": 2}, Snapshots: []research.SnapshotReference{{Schemas: map[string]string{"custom": "v1"}, Revisions: map[string]uint64{"custom": 3}}}},
-		Chunks:      []finput.Chunk{{Path: "original"}},
-		Plan:        &fcore.Plan{}, ComputationGroup: &runner.ComputationGroup{}, HistoricalInput: &factorOwnedInput{},
+		DecisionConfig: runner.DecisionConfig{
+			Expressions:      &expr.Spec{Params: map[string]float64{"window": 2}, Outputs: map[string]string{"score": "close"}},
+			Combo:            research.ComboSpec{Columns: []string{"score"}, Weights: map[string]float64{"score": 1}},
+			Plan:             &fcore.Plan{},
+			ComputationGroup: &runner.ComputationGroup{},
+		},
+		InputConfig: runner.InputConfig{
+			Snapshot: fcore.SnapshotSpec{Schemas: map[string]string{"custom": "v1"}, Universe: fcore.Universe{
+				Reference: []int32{3, 1, 3}, Investable: []int32{2, 1, 2}, Tracked: []int32{},
+			}},
+			Chunks:          []finput.Chunk{{Path: "original"}},
+			HistoricalInput: &factorOwnedInput{},
+		},
+		OutputConfig: runner.OutputConfig{
+			Manifest: research.ManifestSpec{Parameters: map[string]float64{"window": 2}, Snapshots: []research.SnapshotReference{{Schemas: map[string]string{"custom": "v1"}, Revisions: map[string]uint64{"custom": 3}}}},
+		},
 	}
 	cfg.PortfolioBuilder = func(fcore.Frame, fcore.Universe, fportfolio.PortfolioSpec, research.PortfolioDefinition) (*fportfolio.TargetPortfolio, []fportfolio.Diagnostic, error) {
 		return nil, nil, nil
@@ -110,7 +123,11 @@ func TestFactorComponentRejectsInvalidCloneBeforeInstallation(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer r.Close()
-	if err := r.InstallFactorReplay([]runner.Config{{InitialNAV: math.NaN()}}, []runner.Sink{nil}, []runner.Output{nil}); err == nil || r.FactorState != nil {
+	if err := r.InstallFactorReplay([]runner.Config{{
+		AccountConfig: runner.AccountConfig{
+			InitialNAV: math.NaN(),
+		},
+	}}, []runner.Sink{nil}, []runner.Output{nil}); err == nil || r.FactorState != nil {
 		t.Fatal("invalid clone installed factor state")
 	}
 }

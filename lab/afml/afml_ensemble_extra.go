@@ -5,6 +5,8 @@ import (
 	"math"
 	"math/rand"
 	"sort"
+
+	"github.com/banbox/banbot/stats"
 )
 
 type AdaBoostConfig struct {
@@ -42,7 +44,7 @@ func afmlStumpPrediction(s afmlStump, row []float64) int {
 // alpha=.5*learningRate*log((1-error)/error); weighted chance learners are
 // discarded, perfect learners end training. Audit retains pre-round weights.
 func TrainAdaBoost(x [][]float64, labels []int, weights []float64, c AdaBoostConfig) (*AdaBoost, []AdaBoostRound, error) {
-	if len(x) < 2 || len(labels) != len(x) || len(x[0]) < 1 || (weights != nil && len(weights) != len(x)) || c.Rounds < 1 || c.MaxAttempts < c.Rounds || !afmlFinite(c.LearningRate) || c.LearningRate <= 0 || c.LearningRate > 1 {
+	if len(x) < 2 || len(labels) != len(x) || len(x[0]) < 1 || (weights != nil && len(weights) != len(x)) || c.Rounds < 1 || c.MaxAttempts < c.Rounds || !stats.IsFinite(c.LearningRate) || c.LearningRate <= 0 || c.LearningRate > 1 {
 		return nil, nil, errors.New("afml: invalid AdaBoost specification")
 	}
 	k := len(x[0])
@@ -53,7 +55,7 @@ func TrainAdaBoost(x [][]float64, labels []int, weights []float64, c AdaBoostCon
 			return nil, nil, errors.New("afml: AdaBoost binary rows required")
 		}
 		for _, v := range row {
-			if !afmlFinite(v) {
+			if !stats.IsFinite(v) {
 				return nil, nil, errors.New("afml: nonfinite AdaBoost feature")
 			}
 		}
@@ -61,12 +63,12 @@ func TrainAdaBoost(x [][]float64, labels []int, weights []float64, c AdaBoostCon
 		if weights != nil {
 			w[i] = weights[i]
 		}
-		if !afmlFinite(w[i]) || w[i] < 0 {
+		if !stats.IsFinite(w[i]) || w[i] < 0 {
 			return nil, nil, errors.New("afml: invalid AdaBoost weight")
 		}
 		mass += w[i]
 	}
-	if mass <= 0 || !afmlFinite(mass) {
+	if mass <= 0 || !stats.IsFinite(mass) {
 		return nil, nil, errors.New("afml: invalid AdaBoost mass")
 	}
 	for i := range w {
@@ -115,7 +117,7 @@ func TrainAdaBoost(x [][]float64, labels []int, weights []float64, c AdaBoostCon
 			w[i] *= math.Exp(-alpha * float64(labels[i]*afmlStumpPrediction(stump, row)))
 			sum += w[i]
 		}
-		if sum <= 0 || !afmlFinite(sum) {
+		if sum <= 0 || !stats.IsFinite(sum) {
 			return nil, nil, errors.New("afml: AdaBoost reweight overflow")
 		}
 		for i := range w {
@@ -184,7 +186,7 @@ func (m *AdaBoost) Predict(row []float64) (int, float64, error) {
 		return 0, 0, errors.New("afml: invalid AdaBoost prediction")
 	}
 	for _, v := range row {
-		if !afmlFinite(v) {
+		if !stats.IsFinite(v) {
 			return 0, 0, errors.New("afml: nonfinite AdaBoost inference")
 		}
 	}
@@ -203,7 +205,7 @@ func (m *AdaBoost) Predict(row []float64) (int, float64, error) {
 // equi-correlated estimators: sigma^2*(rho+(1-rho)/n). Negative correlations
 // below the positive-semidefinite equicorrelation bound are invalid.
 func EnsemblePredictionVariance(individualVariance, correlation float64, n int) (float64, error) {
-	if n < 1 || !afmlFinite(individualVariance) || individualVariance < 0 || !afmlFinite(correlation) || correlation > 1 || (n == 1 && correlation != 1) || (n > 1 && correlation < -1/float64(n-1)) {
+	if n < 1 || !stats.IsFinite(individualVariance) || individualVariance < 0 || !stats.IsFinite(correlation) || correlation > 1 || (n == 1 && correlation != 1) || (n > 1 && correlation < -1/float64(n-1)) {
 		return 0, errors.New("afml: invalid ensemble covariance")
 	}
 	return individualVariance * (correlation + (1-correlation)/float64(n)), nil

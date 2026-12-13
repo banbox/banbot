@@ -5,6 +5,8 @@ import (
 	"math"
 	"math/rand"
 	"slices"
+
+	"github.com/banbox/banbot/stats"
 )
 
 type NeuralConfig struct {
@@ -72,14 +74,14 @@ func (m *NeuralNetwork) Predict(x []float64) (float64, error) {
 	}
 	row := make([]float64, len(x))
 	for j, v := range x {
-		if !finite(v) {
+		if !stats.IsFinite(v) {
 			return 0, fmt.Errorf("chan: nonfinite neural predictor")
 		}
 		row[j] = (v - m.center[j]) / m.scale[j]
 	}
 	a := neuralForward(m.layers, row, m.activation)
 	v := m.targetCenter + m.targetScale*a[len(a)-1][0]
-	if !finite(v) {
+	if !stats.IsFinite(v) {
 		return 0, fmt.Errorf("chan: neural prediction overflow")
 	}
 	return v, nil
@@ -111,7 +113,7 @@ func FitNeuralNetwork(x [][]float64, y []float64, c NeuralConfig) (*NeuralNetwor
 	if c.TrainFraction == 0 {
 		c.TrainFraction = .6
 	}
-	if len(x) < 5 || len(x) != len(y) || len(x[0]) == 0 || len(x) > 100000 || len(c.Hidden) > 3 || c.Epochs < 1 || c.Epochs > 10000 || c.Patience < 1 || !finite(c.LearningRate) || c.LearningRate <= 0 || c.LearningRate > 1 || !finite(c.TrainFraction) || c.TrainFraction <= 0 || c.TrainFraction >= 1 {
+	if len(x) < 5 || len(x) != len(y) || len(x[0]) == 0 || len(x) > 100000 || len(c.Hidden) > 3 || c.Epochs < 1 || c.Epochs > 10000 || c.Patience < 1 || !stats.IsFinite(c.LearningRate) || c.LearningRate <= 0 || c.LearningRate > 1 || !stats.IsFinite(c.TrainFraction) || c.TrainFraction <= 0 || c.TrainFraction >= 1 {
 		return nil, fmt.Errorf("chan: invalid neural sample/configuration")
 	}
 	sizes := append([]int{len(x[0])}, c.Hidden...)
@@ -127,11 +129,11 @@ func FitNeuralNetwork(x [][]float64, y []float64, c NeuralConfig) (*NeuralNetwor
 		return nil, fmt.Errorf("chan: neural parameter budget exceeded")
 	}
 	for i, row := range x {
-		if len(row) != len(x[0]) || !finite(y[i]) {
+		if len(row) != len(x[0]) || !stats.IsFinite(y[i]) {
 			return nil, fmt.Errorf("chan: invalid neural data")
 		}
 		for _, v := range row {
-			if !finite(v) {
+			if !stats.IsFinite(v) {
 				return nil, fmt.Errorf("chan: nonfinite neural feature")
 			}
 		}
@@ -155,7 +157,7 @@ func FitNeuralNetwork(x [][]float64, y []float64, c NeuralConfig) (*NeuralNetwor
 		if m.scale[j] == 0 {
 			m.scale[j] = 1
 		}
-		if !finite(m.center[j]) || !finite(m.scale[j]) {
+		if !stats.IsFinite(m.center[j]) || !stats.IsFinite(m.scale[j]) {
 			return nil, fmt.Errorf("chan: neural scaling overflow")
 		}
 	}
@@ -169,7 +171,7 @@ func FitNeuralNetwork(x [][]float64, y []float64, c NeuralConfig) (*NeuralNetwor
 	if m.targetScale == 0 {
 		m.targetScale = 1
 	}
-	if !finite(m.targetCenter) || !finite(m.targetScale) {
+	if !stats.IsFinite(m.targetCenter) || !stats.IsFinite(m.targetScale) {
 		return nil, fmt.Errorf("chan: neural target scaling overflow")
 	}
 	xnorm := make([][]float64, len(x))
@@ -252,7 +254,7 @@ func FitNeuralNetwork(x [][]float64, y []float64, c NeuralConfig) (*NeuralNetwor
 			}
 		}
 		v := loss(validation)
-		if !finite(v) {
+		if !stats.IsFinite(v) {
 			return nil, fmt.Errorf("chan: neural optimizer overflow")
 		}
 		m.Epochs = epoch
@@ -311,7 +313,7 @@ func (e *NeuralEnsemble) Predict(x []float64) (float64, error) {
 		}
 		v += p / float64(len(e.Models))
 	}
-	if !finite(v) {
+	if !stats.IsFinite(v) {
 		return 0, fmt.Errorf("chan: neural ensemble overflow")
 	}
 	return v, nil

@@ -5,6 +5,8 @@ import (
 	"math"
 	"sort"
 
+	"github.com/banbox/banbot/stats"
+
 	"gonum.org/v1/gonum/mat"
 )
 
@@ -30,12 +32,12 @@ func HierarchicalRiskParity(cov [][]float64) (HRPResult, error) {
 	sym := mat.NewSymDense(n, nil)
 	scale := 0.
 	for i := 0; i < n; i++ {
-		if !finiteScalar(cov[i][i]) || cov[i][i] <= 0 {
+		if !stats.IsFinite(cov[i][i]) || cov[i][i] <= 0 {
 			return HRPResult{}, errors.New("risk: HRP needs positive marginal variances")
 		}
 		scale = math.Max(scale, cov[i][i])
 		for j := 0; j <= i; j++ {
-			if !finiteScalar(cov[i][j]) || !finiteScalar(cov[j][i]) || math.Abs(cov[i][j]-cov[j][i]) > 1e-12*math.Max(1, math.Max(math.Abs(cov[i][j]), math.Abs(cov[j][i]))) {
+			if !stats.IsFinite(cov[i][j]) || !stats.IsFinite(cov[j][i]) || math.Abs(cov[i][j]-cov[j][i]) > 1e-12*math.Max(1, math.Max(math.Abs(cov[i][j]), math.Abs(cov[j][i]))) {
 				return HRPResult{}, errors.New("risk: HRP covariance is not finite symmetric")
 			}
 			sym.SetSym(i, j, cov[i][j])
@@ -54,7 +56,7 @@ func HierarchicalRiskParity(cov [][]float64) (HRPResult, error) {
 		return HRPResult{}, errors.New("risk: HRP covariance eigendecomposition failed")
 	}
 	for _, v := range eig.Values(nil) {
-		if !finiteScalar(v) || v < -1e-10 {
+		if !stats.IsFinite(v) || v < -1e-10 {
 			return HRPResult{}, errors.New("risk: HRP covariance is not PSD")
 		}
 	}
@@ -133,7 +135,7 @@ func HierarchicalRiskParity(cov [][]float64) (HRPResult, error) {
 		mid := len(items) / 2
 		left, right := items[:mid], items[mid:]
 		lv, rv := clusterVariance(cov, left), clusterVariance(cov, right)
-		if !finiteScalar(lv) || !finiteScalar(rv) || (lv <= 0 && rv <= 0) {
+		if !stats.IsFinite(lv) || !stats.IsFinite(rv) || (lv <= 0 && rv <= 0) {
 			return errors.New("risk: HRP cluster risk is degenerate")
 		}
 		riskScale := math.Max(lv, rv)

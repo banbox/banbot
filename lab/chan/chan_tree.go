@@ -6,6 +6,8 @@ import (
 	"math/rand"
 	"slices"
 
+	"github.com/banbox/banbot/stats"
+
 	stat "github.com/banbox/banbot/factor/stat"
 )
 
@@ -31,11 +33,11 @@ func validateCART(x [][]float64, y []float64, c CARTConfig) error {
 		return fmt.Errorf("chan: invalid CART data/configuration")
 	}
 	for i, row := range x {
-		if len(row) != len(x[0]) || !finite(y[i]) || (c.Criterion == "gini" && y[i] != 0 && y[i] != 1) {
+		if len(row) != len(x[0]) || !stats.IsFinite(y[i]) || (c.Criterion == "gini" && y[i] != 0 && y[i] != 1) {
 			return fmt.Errorf("chan: invalid CART labels/dimensions")
 		}
 		for _, v := range row {
-			if !finite(v) {
+			if !stats.IsFinite(v) {
 				return fmt.Errorf("chan: nonfinite CART feature")
 			}
 		}
@@ -147,7 +149,7 @@ func (m *CART) Predict(row []float64) (float64, error) {
 		return 0, fmt.Errorf("chan: invalid CART prediction dimensions")
 	}
 	for _, v := range row {
-		if !finite(v) {
+		if !stats.IsFinite(v) {
 			return 0, fmt.Errorf("chan: nonfinite CART prediction")
 		}
 	}
@@ -227,7 +229,7 @@ func FitTreeEnsemble(x [][]float64, y []float64, c TreeEnsembleConfig) (*TreeEns
 	if err := validateCART(x, y, c.Tree); err != nil {
 		return nil, err
 	}
-	if c.Trees < 1 || c.Trees > 10000 || (c.Boost && c.Bootstrap) || !finite(c.LearningRate) || (c.Boost && (c.LearningRate <= 0 || c.LearningRate > 1)) {
+	if c.Trees < 1 || c.Trees > 10000 || (c.Boost && c.Bootstrap) || !stats.IsFinite(c.LearningRate) || (c.Boost && (c.LearningRate <= 0 || c.LearningRate > 1)) {
 		return nil, fmt.Errorf("chan: invalid tree ensemble configuration")
 	}
 	m := &TreeEnsemble{boost: c.Boost, rate: c.LearningRate}
@@ -285,7 +287,7 @@ func (m *TreeEnsemble) Predict(row []float64) (float64, error) {
 			out += p / float64(len(m.trees))
 		}
 	}
-	if !finite(out) {
+	if !stats.IsFinite(out) {
 		return 0, fmt.Errorf("chan: tree ensemble overflow")
 	}
 	return out, nil

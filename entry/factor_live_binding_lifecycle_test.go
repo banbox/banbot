@@ -31,7 +31,11 @@ func TestFactorLiveBindingPreparationFailureJoinsEveryResource(t *testing.T) {
 	accounts := []string{"first", "second", "never"}
 	configs := map[string]runner.Config{}
 	for _, account := range accounts {
-		configs[account] = runner.Config{AccountID: account}
+		configs[account] = runner.Config{
+			AccountConfig: runner.AccountConfig{
+				AccountID: account,
+			},
+		}
 	}
 	bindings, err := prepareFactorLiveBindings(context.Background(), factory, nil, nil, accounts, configs)
 	if len(bindings) != 0 || !errors.Is(err, prepareErr) || !errors.Is(err, firstCloseErr) || !errors.Is(err, partialCloseErr) {

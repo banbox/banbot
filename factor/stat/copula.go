@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"math"
+
+	"github.com/banbox/banbot/stats"
 )
 
 // CopulaFamily identifies a bivariate copula family for conditional probability pair trading.
@@ -66,7 +68,7 @@ func NormCDF(x float64) float64 {
 // NormInv returns the standard normal quantile function Phi^-1(p) for p in (0, 1),
 // refined with one Halley step on Erfc for full double-precision tail accuracy.
 func NormInv(p float64) (float64, error) {
-	if !finite(p) || p <= 0 || p >= 1 {
+	if !stats.IsFinite(p) || p <= 0 || p >= 1 {
 		return 0, errors.New("stat: normal quantile requires probability in (0, 1)")
 	}
 	if p == 0.5 {
@@ -82,7 +84,7 @@ func NormInv(p float64) (float64, error) {
 	x := math.Sqrt2 * math.Erfinv(2*q-1)
 	cdf := 0.5 * math.Erfc(-x/math.Sqrt2)
 	pdf := (1.0 / math.Sqrt(2*math.Pi)) * math.Exp(-0.5*x*x)
-	if pdf > 0 && finite(pdf) {
+	if pdf > 0 && stats.IsFinite(pdf) {
 		u := (cdf - q) / pdf
 		denom := 1 + 0.5*x*u
 		if denom > 0.1 {
@@ -103,7 +105,7 @@ func RankUniforms(values []float64, dst []float64) ([]float64, bool) {
 		return dst[:0], false
 	}
 	for _, v := range values {
-		if !finite(v) {
+		if !stats.IsFinite(v) {
 			return dst[:0], false
 		}
 	}
@@ -142,7 +144,7 @@ func KendallTau(x, y []float64) (float64, error) {
 		return 0, errors.New("stat: Kendall tau requires aligned slices of length >= 2")
 	}
 	for i := 0; i < n; i++ {
-		if !finite(x[i]) || !finite(y[i]) {
+		if !stats.IsFinite(x[i]) || !stats.IsFinite(y[i]) {
 			return 0, errors.New("stat: non-finite sample in Kendall tau")
 		}
 	}
@@ -191,7 +193,7 @@ func debyeIntegrand(t float64) float64 {
 
 // FrankDebye1 evaluates the first-order Debye function D_1(theta) = (1/theta) * int_0^theta t/(exp(t)-1) dt.
 func FrankDebye1(theta float64) float64 {
-	if !finite(theta) {
+	if !stats.IsFinite(theta) {
 		return math.NaN()
 	}
 	if math.Abs(theta) < 1e-6 {
@@ -233,7 +235,7 @@ func frankTauFromPosTheta(theta float64) (tau, deriv float64) {
 // FrankThetaFromTau deterministically inverts tau(theta) = 1 - 4*(1 - D_1(theta))/theta
 // via bracketed Newton-bisection.
 func FrankThetaFromTau(tau float64) (float64, error) {
-	if !finite(tau) || tau <= -1 || tau >= 1 {
+	if !stats.IsFinite(tau) || tau <= -1 || tau >= 1 {
 		return 0, errors.New("stat: Frank Kendall tau must be in (-1, 1)")
 	}
 	if math.Abs(tau) < 1e-9 {
@@ -299,7 +301,7 @@ func ValidateCopulaFamily(family CopulaFamily) (CopulaFamily, error) {
 //   - "gumbel":   theta = 1 / (1 - tau) for tau >= 0 (error if tau < 0)
 //   - "frank":    theta solved from Debye D_1(theta) for tau in (-1, 1)
 func CopulaParameterFromTau(family CopulaFamily, tau float64) (float64, error) {
-	if !finite(tau) || tau < -1 || tau > 1 {
+	if !stats.IsFinite(tau) || tau < -1 || tau > 1 {
 		return 0, errors.New("stat: Kendall tau must be in [-1, 1]")
 	}
 	switch family {
@@ -413,7 +415,7 @@ func frankCondSingle(theta, u, v float64) float64 {
 //
 // strictly within (0, 1) for parametric copula families ("gaussian", "clayton", "gumbel", "frank").
 func CopulaConditionalCDF(family CopulaFamily, param, u, v float64) (probUGivenV, probVGivenU float64, err error) {
-	if !finite(param) || !finite(u) || !finite(v) || u <= 0 || u >= 1 || v <= 0 || v >= 1 {
+	if !stats.IsFinite(param) || !stats.IsFinite(u) || !stats.IsFinite(v) || u <= 0 || u >= 1 || v <= 0 || v >= 1 {
 		return 0, 0, errors.New("stat: copula conditional CDF requires finite parameter and u, v in (0, 1)")
 	}
 	switch family {
@@ -453,7 +455,7 @@ func CopulaConditionalCDF(family CopulaFamily, param, u, v float64) (probUGivenV
 
 // CopulaLogDensity evaluates the analytical log-density ln c(u, v; param) for AIC / log-likelihood selection.
 func CopulaLogDensity(family CopulaFamily, param, u, v float64) (float64, error) {
-	if !finite(param) || !finite(u) || !finite(v) || u <= 0 || u >= 1 || v <= 0 || v >= 1 {
+	if !stats.IsFinite(param) || !stats.IsFinite(u) || !stats.IsFinite(v) || u <= 0 || u >= 1 || v <= 0 || v >= 1 {
 		return 0, errors.New("stat: copula log-density requires finite parameter and u, v in (0, 1)")
 	}
 	switch family {
@@ -573,11 +575,11 @@ func empiricalCondSingle(uSample, vSample []float64, u, v, h float64) float64 {
 // uniform pairs (uSample, vSample). It is strictly monotonic in (u, v) and radially symmetric.
 func EmpiricalCopulaConditionalCDF(uSample, vSample []float64, u, v float64) (probUGivenV, probVGivenU float64, err error) {
 	n := len(uSample)
-	if n < 2 || len(vSample) != n || !finite(u) || !finite(v) || u <= 0 || u >= 1 || v <= 0 || v >= 1 {
+	if n < 2 || len(vSample) != n || !stats.IsFinite(u) || !stats.IsFinite(v) || u <= 0 || u >= 1 || v <= 0 || v >= 1 {
 		return 0, 0, errors.New("stat: empirical copula requires >= 2 uniform pairs and u, v in (0, 1)")
 	}
 	for i := 0; i < n; i++ {
-		if !finite(uSample[i]) || !finite(vSample[i]) || uSample[i] <= 0 || uSample[i] >= 1 || vSample[i] <= 0 || vSample[i] >= 1 {
+		if !stats.IsFinite(uSample[i]) || !stats.IsFinite(vSample[i]) || uSample[i] <= 0 || uSample[i] >= 1 || vSample[i] <= 0 || vSample[i] >= 1 {
 			return 0, 0, errors.New("stat: empirical copula sample uniforms must lie in (0, 1)")
 		}
 	}
@@ -597,7 +599,7 @@ func EmpiricalCopulaConditionalCDF(uSample, vSample []float64, u, v float64) (pr
 func CopulaProbitScore(probYGivenX, probXGivenY float64) float64 {
 	z1, err1 := NormInv(clampCopulaProb(probYGivenX))
 	z2, err2 := NormInv(clampCopulaProb(1.0 - probXGivenY))
-	if err1 != nil || err2 != nil || !finite(z1) || !finite(z2) {
+	if err1 != nil || err2 != nil || !stats.IsFinite(z1) || !stats.IsFinite(z2) {
 		return 0
 	}
 	switch {
@@ -626,7 +628,7 @@ func (c CopulaConfig) Normalize() (CopulaConfig, error) {
 		return c, err
 	}
 	c.Family = fam
-	if !finite(c.LowerProb) || !finite(c.UpperProb) || !finite(c.ExitBand) || !finite(c.StopProb) {
+	if !stats.IsFinite(c.LowerProb) || !stats.IsFinite(c.UpperProb) || !stats.IsFinite(c.ExitBand) || !stats.IsFinite(c.StopProb) {
 		return c, errors.New("stat: copula probabilities must be finite")
 	}
 	switch {
@@ -718,7 +720,7 @@ func (r *RollingCopula) Window() int { return r.n }
 // Observe consumes one aligned pair (x = leg X, y = leg Y) at step t.
 // Returns ok=false until the window is full, on non-finite input, or when either leg is constant.
 func (r *RollingCopula) Observe(x, y float64) (CopulaPoint, bool) {
-	if !finite(x) || !finite(y) {
+	if !stats.IsFinite(x) || !stats.IsFinite(y) {
 		return CopulaPoint{}, false
 	}
 	if r.count < r.n {
@@ -812,7 +814,7 @@ func (r *RollingCopula) Observe(x, y float64) (CopulaPoint, bool) {
 		}
 	}
 
-	if !finite(pYX) || !finite(pXY) {
+	if !stats.IsFinite(pYX) || !stats.IsFinite(pXY) {
 		return CopulaPoint{}, false
 	}
 	z := CopulaProbitScore(pYX, pXY)
@@ -850,7 +852,7 @@ func selectBestCopulaFamily(uVals, vVals []float64, tau float64) (CopulaFamily, 
 		ok := true
 		for i := range uVals {
 			ld, err := CopulaLogDensity(fam, theta, uVals[i], vVals[i])
-			if err != nil || !finite(ld) {
+			if err != nil || !stats.IsFinite(ld) {
 				ok = false
 				break
 			}
@@ -896,7 +898,7 @@ func NewCopulaTrader(copulaCfg CopulaConfig, bandCfg BandConfig) (*CopulaTrader,
 	if bandCfg.LongOnly && bandCfg.ShortOnly {
 		return nil, errors.New("stat: long-only and short-only are exclusive")
 	}
-	if !finite(bandCfg.Stop) || bandCfg.Stop < 0 {
+	if !stats.IsFinite(bandCfg.Stop) || bandCfg.Stop < 0 {
 		return nil, errors.New("stat: band stop must be finite and non-negative")
 	}
 	stopProb := copulaCfg.StopProb
@@ -963,7 +965,7 @@ func (t *CopulaTrader) Preview(pYX, pXY float64) int {
 // Step consumes conditional probabilities (pYX = P(U <= u | V = v), pXY = P(V <= v | U = u))
 // and returns the updated spread position in {-1, 0, +1}.
 func (t *CopulaTrader) Step(pYX, pXY float64) int {
-	if !finite(pYX) || !finite(pXY) || pYX <= 0 || pYX >= 1 || pXY <= 0 || pXY >= 1 {
+	if !stats.IsFinite(pYX) || !stats.IsFinite(pXY) || pYX <= 0 || pYX >= 1 || pXY <= 0 || pXY >= 1 {
 		return t.pos
 	}
 	if t.blocked && t.clearsBlock(pYX, pXY) {

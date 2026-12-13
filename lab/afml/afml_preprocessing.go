@@ -4,6 +4,8 @@ import (
 	"errors"
 	"math"
 	"slices"
+
+	"github.com/banbox/banbot/stats"
 )
 
 // ExpandingFractionalDifference implements AFML snippet 5.2, including its
@@ -15,7 +17,7 @@ import (
 // the quadratic convolution; it never silently truncates the expanding kernel.
 func ExpandingFractionalDifference(values []float64, d, lossThreshold float64, maxWork int64) ([]float64, int, error) {
 	n := len(values)
-	if n == 0 || n > 100000 || !afmlFinite(d) || d < 0 || !afmlFinite(lossThreshold) || lossThreshold < 0 || lossThreshold > 1 || maxWork < int64(n)*(int64(n)+1)/2 {
+	if n == 0 || n > 100000 || !stats.IsFinite(d) || d < 0 || !stats.IsFinite(lossThreshold) || lossThreshold < 0 || lossThreshold > 1 || maxWork < int64(n)*(int64(n)+1)/2 {
 		return nil, 0, errors.New("afml: invalid expanding fracdiff parameters or work budget")
 	}
 	w := make([]float64, n)
@@ -24,7 +26,7 @@ func ExpandingFractionalDifference(values []float64, d, lossThreshold float64, m
 	for k := 1; k < n; k++ {
 		w[k] = -w[k-1] * (d - float64(k) + 1) / float64(k)
 		total += math.Abs(w[k])
-		if !afmlFinite(w[k]) || !afmlFinite(total) {
+		if !stats.IsFinite(w[k]) || !stats.IsFinite(total) {
 			return nil, 0, errors.New("afml: expanding fracdiff weight overflow")
 		}
 	}
@@ -57,7 +59,7 @@ func ExpandingFractionalDifference(values []float64, d, lossThreshold float64, m
 		for j := first; j <= i; j++ {
 			sum += w[i-j] * filled[j]
 		}
-		if !afmlFinite(sum) {
+		if !stats.IsFinite(sum) {
 			return nil, 0, errors.New("afml: expanding fracdiff result overflow")
 		}
 		out[i] = sum
@@ -70,7 +72,7 @@ func ExpandingFractionalDifference(values []float64, d, lossThreshold float64, m
 // it stops with two classes, even if one remains rare. Ties use first appearance
 // rather than an unstable map iteration or pandas-version-specific tie order.
 func DropRareLabels(labels []int, minFraction float64) ([]int, []int, error) {
-	if len(labels) == 0 || len(labels) > 10000000 || !afmlFinite(minFraction) || minFraction < 0 || minFraction > 1 {
+	if len(labels) == 0 || len(labels) > 10000000 || !stats.IsFinite(minFraction) || minFraction < 0 || minFraction > 1 {
 		return nil, nil, errors.New("afml: invalid rare-label inputs")
 	}
 	indices := make([]int, len(labels))

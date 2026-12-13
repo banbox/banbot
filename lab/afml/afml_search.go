@@ -7,6 +7,8 @@ import (
 	"math/rand"
 	"sort"
 
+	"github.com/banbox/banbot/stats"
+
 	stat "github.com/banbox/banbot/factor/stat"
 )
 
@@ -55,7 +57,7 @@ func PurgedParameterSearch(candidates []map[string]float64, maxTrials int, spans
 	best := math.Inf(-1)
 	for index, parameters := range candidates {
 		for key, v := range parameters {
-			if key == "" || !afmlFinite(v) {
+			if key == "" || !stats.IsFinite(v) {
 				return PurgedSearchResult{}, errors.New("afml: invalid trial parameter")
 			}
 		}
@@ -101,7 +103,7 @@ func PurgedParameterSearch(candidates []map[string]float64, maxTrials int, spans
 
 // Linspace includes both endpoints; count=1 follows numpy's start-only rule.
 func Linspace(start, end float64, count int) ([]float64, error) {
-	if count < 1 || !afmlFinite(start) || !afmlFinite(end) {
+	if count < 1 || !stats.IsFinite(start) || !stats.IsFinite(end) {
 		return nil, errors.New("afml: invalid linspace")
 	}
 	out := make([]float64, count)
@@ -117,7 +119,7 @@ func Linspace(start, end float64, count int) ([]float64, error) {
 }
 
 func LogUniformQuantile(low, high, p float64) (float64, error) {
-	if !afmlFinite(low) || !afmlFinite(high) || low <= 0 || high <= low || !afmlFinite(p) || p < 0 || p > 1 {
+	if !stats.IsFinite(low) || !stats.IsFinite(high) || low <= 0 || high <= low || !stats.IsFinite(p) || p < 0 || p > 1 {
 		return 0, errors.New("afml: invalid loguniform specification")
 	}
 	if p == 0 {

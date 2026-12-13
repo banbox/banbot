@@ -123,7 +123,12 @@ func TestLivePreflightManifestParityWithoutResourceBorrow(t *testing.T) {
 func TestExpressionMultiColumnValidation(t *testing.T) {
 	spec := expressionConfig()
 	spec.Outputs["second"] = "kline.close"
-	c := Config{Expressions: spec, DecisionInterval: 3600000}
+	c := Config{
+		DecisionConfig: DecisionConfig{
+			Expressions:      spec,
+			DecisionInterval: 3600000,
+		},
+	}
 	for _, tc := range []struct {
 		columns []string
 		weights map[string]float64
@@ -147,7 +152,11 @@ func TestCloneConfigOwnedFieldsAndBorrowedHandles(t *testing.T) {
 	c := paperConfig(t, ArchiveConfig(t, false))
 	c.Expressions = expressionConfig()
 	var err error
-	c.Plan, _, err = compileDecision(Config{Factor: c.Factor})
+	c.Plan, _, err = compileDecision(Config{
+		DecisionConfig: DecisionConfig{
+			Factor: c.Factor,
+		},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -204,7 +213,19 @@ func TestCloneConfigOwnedFieldsAndBorrowedHandles(t *testing.T) {
 }
 
 func TestCloneConfigRejectsNonfiniteAndPreservesEmpty(t *testing.T) {
-	for _, c := range []Config{{InitialNAV: math.NaN()}, {Manifest: research.ManifestSpec{Parameters: map[string]float64{"p": math.Inf(1)}}}, {Expressions: expressionConfig()}} {
+	for _, c := range []Config{{
+		AccountConfig: AccountConfig{
+			InitialNAV: math.NaN(),
+		},
+	}, {
+		OutputConfig: OutputConfig{
+			Manifest: research.ManifestSpec{Parameters: map[string]float64{"p": math.Inf(1)}},
+		},
+	}, {
+		DecisionConfig: DecisionConfig{
+			Expressions: expressionConfig(),
+		},
+	}} {
 		if c.Expressions != nil {
 			c.Expressions.Params["window"] = math.Inf(-1)
 		}
@@ -212,7 +233,18 @@ func TestCloneConfigRejectsNonfiniteAndPreservesEmpty(t *testing.T) {
 			t.Fatal("nonfinite config accepted")
 		}
 	}
-	for _, c := range []Config{{}, {Chunks: []finput.Chunk{}, Snapshot: fcore.SnapshotSpec{SIDMap: map[int32]string{}, Universe: fcore.Universe{Tracked: []int32{}}}, Combo: research.ComboSpec{Columns: []string{}, Weights: map[string]float64{}}, Manifest: research.ManifestSpec{Snapshots: []research.SnapshotReference{}}}} {
+	for _, c := range []Config{{}, {
+		DecisionConfig: DecisionConfig{
+			Combo: research.ComboSpec{Columns: []string{}, Weights: map[string]float64{}},
+		},
+		InputConfig: InputConfig{
+			Chunks:   []finput.Chunk{},
+			Snapshot: fcore.SnapshotSpec{SIDMap: map[int32]string{}, Universe: fcore.Universe{Tracked: []int32{}}},
+		},
+		OutputConfig: OutputConfig{
+			Manifest: research.ManifestSpec{Snapshots: []research.SnapshotReference{}},
+		},
+	}} {
 		copy, err := CloneConfig(c)
 		if err != nil {
 			t.Fatal(err)
@@ -225,7 +257,13 @@ func TestCloneConfigRejectsNonfiniteAndPreservesEmpty(t *testing.T) {
 
 func TestCloneConfigPreservesUniverseOrderDuplicatesAndInternalBorrow(t *testing.T) {
 	timeline := &replayTimeline{}
-	c := Config{timeline: timeline, timelineIndex: 2, Snapshot: fcore.SnapshotSpec{Universe: fcore.Universe{Tracked: []int32{3, 1, 3, 2}}}}
+	c := Config{
+		InputConfig: InputConfig{
+			timeline:      timeline,
+			timelineIndex: 2,
+			Snapshot:      fcore.SnapshotSpec{Universe: fcore.Universe{Tracked: []int32{3, 1, 3, 2}}},
+		},
+	}
 	copy, err := CloneConfig(c)
 	if err != nil {
 		t.Fatal(err)

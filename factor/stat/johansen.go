@@ -4,8 +4,11 @@ import (
 	"errors"
 	"math"
 
-	"github.com/banbox/banbot/quant/risk"
+	"github.com/banbox/banbot/stats"
+
 	"gonum.org/v1/gonum/mat"
+
+	"github.com/banbox/banbot/quant/risk"
 )
 
 type JohansenSpec struct {
@@ -47,7 +50,7 @@ func Johansen(levels [][]float64, spec JohansenSpec) (JohansenResult, error) {
 			return JohansenResult{}, errors.New("stat: ragged Johansen levels")
 		}
 		for _, v := range row {
-			if !finite(v) {
+			if !stats.IsFinite(v) {
 				return JohansenResult{}, errors.New("stat: nonfinite Johansen levels")
 			}
 		}
@@ -105,7 +108,7 @@ func Johansen(levels [][]float64, spec JohansenSpec) (JohansenResult, error) {
 				vkk += rk[i][a] * rk[i][b] / float64(n)
 				v0k += r0[i][a] * rk[i][b] / float64(n)
 			}
-			if !finite(v00) || !finite(vkk) || !finite(v0k) {
+			if !stats.IsFinite(v00) || !stats.IsFinite(vkk) || !stats.IsFinite(v0k) {
 				return JohansenResult{}, errors.New("stat: Johansen covariance overflow")
 			}
 			if b <= a {
@@ -134,7 +137,7 @@ func Johansen(levels [][]float64, spec JohansenSpec) (JohansenResult, error) {
 	for a := range d {
 		for b := 0; b <= a; b++ {
 			v := .5*intermediate.At(a, b) + .5*intermediate.At(b, a)
-			if !finite(v) {
+			if !stats.IsFinite(v) {
 				return JohansenResult{}, errors.New("stat: Johansen canonical covariance overflow")
 			}
 			sym.SetSym(a, b, v)
@@ -193,7 +196,7 @@ func covarianceInverseRoot(cov *mat.SymDense) (*mat.SymDense, error) {
 	eigen.VectorsTo(&vectors)
 	root := mat.NewSymDense(n, nil)
 	for component, v := range values {
-		if v <= 1e-12*values[n-1] || !finite(v) {
+		if v <= 1e-12*values[n-1] || !stats.IsFinite(v) {
 			return nil, errors.New("stat: singular Johansen level covariance")
 		}
 		for a := range n {
@@ -228,7 +231,7 @@ func (j JohansenResult) TraceRank(criticalValues []float64) (int, error) {
 		return 0, errors.New("stat: Johansen rank thresholds must match dimension")
 	}
 	for i, v := range criticalValues {
-		if !finite(v) || v <= 0 || !finite(j.Trace[i]) || j.Trace[i] < 0 {
+		if !stats.IsFinite(v) || v <= 0 || !stats.IsFinite(j.Trace[i]) || j.Trace[i] < 0 {
 			return 0, errors.New("stat: invalid Johansen rank threshold/statistic")
 		}
 	}
@@ -338,7 +341,7 @@ var (
 )
 
 func johansenConfidenceIndex(confidence float64) (int, error) {
-	if !finite(confidence) {
+	if !stats.IsFinite(confidence) {
 		return -1, errors.New("stat: nonfinite Johansen confidence level")
 	}
 	switch {
@@ -435,7 +438,7 @@ func (j JohansenResult) MaxEigRank(criticalValues []float64) (int, error) {
 		return 0, errors.New("stat: Johansen rank thresholds must match dimension")
 	}
 	for i, v := range criticalValues {
-		if !finite(v) || v <= 0 || !finite(j.MaximumEigenvalue[i]) || j.MaximumEigenvalue[i] < 0 {
+		if !stats.IsFinite(v) || v <= 0 || !stats.IsFinite(j.MaximumEigenvalue[i]) || j.MaximumEigenvalue[i] < 0 {
 			return 0, errors.New("stat: invalid Johansen rank threshold/statistic")
 		}
 	}

@@ -3,6 +3,8 @@ package chanlab
 import (
 	"fmt"
 	"math"
+
+	"github.com/banbox/banbot/stats"
 )
 
 // LocalLinearTrend has x[t]=[[1,1],[0,1]]x[t-1]+w[t],
@@ -23,7 +25,7 @@ func (k *LocalLinearTrend) Observe(y float64) (TrendObservation, error) {
 	p := k.Covariance
 	vals := []float64{y, k.Level, k.Slope, p[0][0], p[0][1], p[1][0], p[1][1], k.LevelVariance, k.SlopeVariance, k.ObservationVariance}
 	for _, v := range vals {
-		if !finite(v) {
+		if !stats.IsFinite(v) {
 			return TrendObservation{}, fmt.Errorf("chan: nonfinite trend input")
 		}
 	}
@@ -52,7 +54,7 @@ func (k *LocalLinearTrend) Observe(y float64) (TrendObservation, error) {
 	post[0][1] = (post[0][1] + post[1][0]) / 2
 	post[1][0] = post[0][1]
 	for _, v := range []float64{level, slope, variance, post[0][0], post[0][1], post[1][1], level + slope} {
-		if !finite(v) {
+		if !stats.IsFinite(v) {
 			return TrendObservation{}, fmt.Errorf("chan: trend update overflow")
 		}
 	}

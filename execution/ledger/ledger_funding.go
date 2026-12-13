@@ -3,6 +3,8 @@ package ledger
 import (
 	"math"
 	"slices"
+
+	"github.com/banbox/banbot/stats"
 )
 
 // fundingAccrual is the funding approximation of a strategy sleeve (081, net basis): percent per year charged on
@@ -36,7 +38,7 @@ func newFundingAccrual() fundingAccrual {
 
 // SetApr enables the approximation.
 func (f *fundingAccrual) SetApr(apr float64) {
-	if apr > 0 && isFinite(apr) {
+	if apr > 0 && stats.IsFinite(apr) {
 		f.apr = apr
 	}
 }

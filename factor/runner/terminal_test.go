@@ -20,7 +20,15 @@ func TestTerminalArchiveSourcePublicationReceiptAndIdentity(t *testing.T) {
 	if _, err := faccount.TerminalRecord(r, 30); err != nil {
 		t.Fatal(err)
 	}
-	c := Config{MaxRecords: 10, TerminalSettlementSource: "terminal", Prices: PriceStream{Source: "prices"}}
+	c := Config{
+		InputConfig: InputConfig{
+			TerminalSettlementSource: "terminal",
+			Prices:                   PriceStream{Source: "prices"},
+		},
+		OutputConfig: OutputConfig{
+			MaxRecords: 10,
+		},
+	}
 	store, _ := fstore.NewVersionStore(10)
 	if err := store.Put(r); err != nil {
 		t.Fatal(err)

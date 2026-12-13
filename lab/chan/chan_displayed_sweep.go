@@ -3,6 +3,8 @@ package chanlab
 import (
 	"errors"
 	"math"
+
+	"github.com/banbox/banbot/stats"
 )
 
 // DisplayedDepth is one frozen opposite-side book in caller-declared price and
@@ -62,7 +64,7 @@ type DisplayedSweepPlan struct {
 // is inferred. A returned plan owns its slices and never mutates input depth.
 func PlanDisplayedSweep(books []DisplayedDepth, r DisplayedSweepRequest) (DisplayedSweepPlan, error) {
 	var out DisplayedSweepPlan
-	if len(books) == 0 || len(books) > 10000 || r.LocalVenue == "" || r.Instrument == "" || (r.Side != 1 && r.Side != -1) || !finite(r.Quantity) || r.Quantity <= 0 || r.SubmitMS < 0 || r.MaxAgeMS < 0 || (r.Kind != ISOLimitIOC && r.Kind != LocalMarketIOC) || (r.Kind == ISOLimitIOC && !finite(r.LimitPrice)) || (r.Kind == LocalMarketIOC && r.LimitPrice != 0) {
+	if len(books) == 0 || len(books) > 10000 || r.LocalVenue == "" || r.Instrument == "" || (r.Side != 1 && r.Side != -1) || !stats.IsFinite(r.Quantity) || r.Quantity <= 0 || r.SubmitMS < 0 || r.MaxAgeMS < 0 || (r.Kind != ISOLimitIOC && r.Kind != LocalMarketIOC) || (r.Kind == ISOLimitIOC && !stats.IsFinite(r.LimitPrice)) || (r.Kind == LocalMarketIOC && r.LimitPrice != 0) {
 		return out, errors.New("chan: invalid displayed sweep request")
 	}
 	seen := make(map[string]bool, len(books))
@@ -81,7 +83,7 @@ func PlanDisplayedSweep(books []DisplayedDepth, r DisplayedSweepRequest) (Displa
 			return DisplayedSweepPlan{}, errors.New("chan: displayed depth budget exceeded")
 		}
 		for j, l := range b.Levels {
-			if !finite(l.Price) || !finite(l.Quantity) || l.Quantity <= 0 || (j > 0 && float64(r.Side)*(l.Price-b.Levels[j-1].Price) <= 0) {
+			if !stats.IsFinite(l.Price) || !stats.IsFinite(l.Quantity) || l.Quantity <= 0 || (j > 0 && float64(r.Side)*(l.Price-b.Levels[j-1].Price) <= 0) {
 				return DisplayedSweepPlan{}, errors.New("chan: invalid or unordered displayed depth")
 			}
 		}
@@ -130,7 +132,7 @@ func PlanDisplayedSweep(books []DisplayedDepth, r DisplayedSweepRequest) (Displa
 		out.LocalAveragePrice = out.LocalNotional / out.LocalFilled
 		out.AveragePriceValid = true
 	}
-	if !finite(out.LocalNotional) || !finite(out.LocalAveragePrice) || !finite(out.AdditionalProtectedQuantity) || !finite(out.AdditionalProtectedNotional) {
+	if !stats.IsFinite(out.LocalNotional) || !stats.IsFinite(out.LocalAveragePrice) || !stats.IsFinite(out.AdditionalProtectedQuantity) || !stats.IsFinite(out.AdditionalProtectedNotional) {
 		return DisplayedSweepPlan{}, errors.New("chan: displayed sweep arithmetic overflow")
 	}
 	return out, nil
@@ -146,12 +148,12 @@ type DarkPoolAllocation struct {
 // caller-observed NBBO midpoint. No integer-lot residual priority is invented.
 func AllocateDarkPoolProRata(resting []float64, incoming, bid, ask float64) (DarkPoolAllocation, error) {
 	var out DarkPoolAllocation
-	if len(resting) == 0 || len(resting) > 100000 || !finite(incoming) || incoming <= 0 || !finite(bid) || !finite(ask) || bid > ask {
+	if len(resting) == 0 || len(resting) > 100000 || !stats.IsFinite(incoming) || incoming <= 0 || !stats.IsFinite(bid) || !stats.IsFinite(ask) || bid > ask {
 		return out, errors.New("chan: invalid dark-pool allocation")
 	}
 	var scale float64
 	for _, q := range resting {
-		if !finite(q) || q <= 0 {
+		if !stats.IsFinite(q) || q <= 0 {
 			return out, errors.New("chan: invalid resting quantity")
 		}
 		scale = max(scale, q)
@@ -185,7 +187,7 @@ func AllocateDarkPoolProRata(resting []float64, incoming, bid, ask float64) (Dar
 		fillCompensation = (next - out.IncomingFilled) - y
 		out.IncomingFilled = next
 	}
-	if !finite(out.IncomingFilled) || out.IncomingFilled == 0 {
+	if !stats.IsFinite(out.IncomingFilled) || out.IncomingFilled == 0 {
 		return DarkPoolAllocation{}, errors.New("chan: unrepresentable dark-pool fill total")
 	}
 	// Independently rounded subnormal shares can overfill or lose a material

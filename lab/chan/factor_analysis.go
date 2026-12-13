@@ -5,8 +5,11 @@ import (
 	"errors"
 	"math"
 
-	stat "github.com/banbox/banbot/factor/stat"
+	"github.com/banbox/banbot/stats"
+
 	"gonum.org/v1/gonum/mat"
+
+	stat "github.com/banbox/banbot/factor/stat"
 )
 
 // FactorAnalysisModel represents r=Mean+L*f+epsilon, Cov(f)=I and diagonal
@@ -33,7 +36,7 @@ type FactorAnalysisConfig struct {
 // callers may use VarimaxLoadings for an interpretable equivalent orientation.
 // Budget/cancellation failure never returns a model labelled as converged.
 func FitFactorAnalysis(ctx context.Context, rows [][]float64, config FactorAnalysisConfig) (FactorAnalysisModel, error) {
-	if ctx == nil || len(rows) < config.Components+2 || len(rows) == 0 || config.Components < 1 || config.Components >= len(rows[0]) || len(rows[0]) > 256 || config.MaxIterations < 1 || config.MaxIterations > 10000 || !finite(config.Tolerance) || config.Tolerance <= 0 || !finite(config.MinUniqueness) || config.MinUniqueness <= 0 {
+	if ctx == nil || len(rows) < config.Components+2 || len(rows) == 0 || config.Components < 1 || config.Components >= len(rows[0]) || len(rows[0]) > 256 || config.MaxIterations < 1 || config.MaxIterations > 10000 || !stats.IsFinite(config.Tolerance) || config.Tolerance <= 0 || !stats.IsFinite(config.MinUniqueness) || config.MinUniqueness <= 0 {
 		return FactorAnalysisModel{}, errors.New("chan: invalid factor-analysis dimensions/budget")
 	}
 	p, k := len(rows[0]), config.Components
@@ -43,7 +46,7 @@ func FitFactorAnalysis(ctx context.Context, rows [][]float64, config FactorAnaly
 			return FactorAnalysisModel{}, errors.New("chan: ragged factor-analysis matrix")
 		}
 		for j, value := range row {
-			if !finite(value) {
+			if !stats.IsFinite(value) {
 				return FactorAnalysisModel{}, errors.New("chan: nonfinite factor-analysis training")
 			}
 			if !config.ZeroMean {
@@ -56,7 +59,7 @@ func FitFactorAnalysis(ctx context.Context, rows [][]float64, config FactorAnaly
 		for i := range p {
 			for j := 0; j <= i; j++ {
 				value := cov.At(i, j) + (row[i]-mean[i])*(row[j]-mean[j])/float64(len(rows))
-				if !finite(value) {
+				if !stats.IsFinite(value) {
 					return FactorAnalysisModel{}, errors.New("chan: factor-analysis covariance overflow")
 				}
 				cov.SetSym(i, j, value)
@@ -147,7 +150,7 @@ func FitFactorAnalysis(ctx context.Context, rows [][]float64, config FactorAnaly
 			for j := range k {
 				v -= next.At(i, j) * cross.At(i, j)
 			}
-			if !finite(v) {
+			if !stats.IsFinite(v) {
 				return FactorAnalysisModel{}, errors.New("chan: uniqueness overflow")
 			}
 			if v < config.MinUniqueness {
@@ -188,7 +191,7 @@ func factorLikelihood(sample *mat.SymDense, loading *mat.Dense, uniqueness []flo
 			for factor := range k {
 				v += loading.At(i, factor) * loading.At(j, factor)
 			}
-			if !finite(v) {
+			if !stats.IsFinite(v) {
 				return 0, errors.New("chan: factor covariance overflow")
 			}
 			cov.SetSym(i, j, v)
@@ -207,7 +210,7 @@ func factorLikelihood(sample *mat.SymDense, loading *mat.Dense, uniqueness []flo
 		trace += solve.At(i, i)
 	}
 	value := .5 * (float64(p)*math.Log(2*math.Pi) + chol.LogDet() + trace)
-	if !finite(value) {
+	if !stats.IsFinite(value) {
 		return 0, errors.New("chan: factor likelihood overflow")
 	}
 	return value, nil
@@ -229,14 +232,14 @@ func (m FactorAnalysisModel) FactorScores(row []float64, posterior bool) (Factor
 	}
 	x, y := make([][]float64, p), make([]float64, p)
 	for i := range p {
-		if len(m.Loadings[i]) != k || !finite(row[i]) || !finite(m.Mean[i]) || !finite(m.Uniqueness[i]) || m.Uniqueness[i] <= 0 {
+		if len(m.Loadings[i]) != k || !stats.IsFinite(row[i]) || !stats.IsFinite(m.Mean[i]) || !stats.IsFinite(m.Uniqueness[i]) || m.Uniqueness[i] <= 0 {
 			return FactorScoreResult{}, errors.New("chan: invalid factor-score model/value")
 		}
 		x[i] = make([]float64, k)
 		scale := math.Sqrt(m.Uniqueness[i])
 		y[i] = (row[i] - m.Mean[i]) / scale
 		for j, v := range m.Loadings[i] {
-			if !finite(v) {
+			if !stats.IsFinite(v) {
 				return FactorScoreResult{}, errors.New("chan: nonfinite loading")
 			}
 			x[i][j] = v / scale
@@ -262,7 +265,7 @@ func (m FactorAnalysisModel) FactorScores(row []float64, posterior bool) (Factor
 		for j := range k {
 			out.Residuals[i] -= m.Loadings[i][j] * out.Scores[j]
 		}
-		if !finite(out.Residuals[i]) {
+		if !stats.IsFinite(out.Residuals[i]) {
 			return FactorScoreResult{}, errors.New("chan: factor-score residual overflow")
 		}
 	}

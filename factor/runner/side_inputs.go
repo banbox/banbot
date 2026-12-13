@@ -14,7 +14,7 @@ import (
 	"github.com/banbox/banexg/errs"
 )
 
-func (c Config) sideInputs() fcore.SideInputs {
+func (c InputConfig) sideInputs() fcore.SideInputs {
 	return fcore.SideInputs{Fin: c.Fin, Membership: c.Membership}
 }
 
@@ -27,7 +27,7 @@ func universeSIDs(u fcore.Universe) []int32 {
 // resolveFinSource returns the fundamentals source of a run. A configured source is used as is. Otherwise, when
 // the plan reads fundamentals, the configured loader is asked once: a replay loads its whole window into a
 // fixed set, live creates a store that can be reloaded after new reports were stored.
-func resolveFinSource(ctx context.Context, c Config, plan *fcore.Plan, live bool) (fcore.FinSource, error) {
+func resolveFinSource(ctx context.Context, c InputConfig, plan *fcore.Plan, live bool) (fcore.FinSource, error) {
 	specs := plan.FinInputs()
 	if c.Fin != nil || len(specs) == 0 {
 		return c.Fin, nil

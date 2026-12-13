@@ -13,6 +13,12 @@
 //     in-process AccountRegistry owner.
 //   - A fill, its allocation, lot update, cash, fee, ledger entry and checkpoint commit together or not at
 //     all; replaying a fill by trade id is a no-op.
+//   - Within one write transaction the SQLite repository caches the rows it has read and defers the writes of
+//     rows that are rewritten (account cash and checkpoint, event checkpoint stamps, strategy and order rows,
+//     ledger postings, Book records) to one batched statement per table before COMMIT (repository_sql_buf.go);
+//     any statement that could observe them flushes first, so the repository behaves as if every call ran
+//     its own statement. Durable OrderState, ExchangeFill and order-definition payloads are compact binary
+//     (payload_codec.go, schema 6); readers go through EventJSON.
 //   - Writes are serialized on one connection; read-only queries (Store.ReadRecord) run on a pool of WAL
 //     snapshot connections and never wait for the writer. Several fills of one owner step commit as one
 //     transaction (Store.ApplyFills), never across a send.

@@ -418,7 +418,7 @@ func TestFinSubsNeedNoDataSource(t *testing.T) {
 			OnDataSubs: func(*strat.StratJob) []*series.DataSub { return []*series.DataSub{sub} },
 		},
 	}
-	job := strat.NewInspectionJob(stgy, nil, ins, "1d", "", nil)
+	job := strat.NewJob(stgy, nil, ins, "1d", "")
 	subs, err := catalog.CollectRuntimeDataSubs(engine.DataJobs([]*strat.StratJob{job}))
 	if err != nil || len(subs) != 0 {
 		t.Fatalf("runtime data subs = %+v err=%v", subs, err)
@@ -539,8 +539,8 @@ func TestRealDBFinStrategyReadsStoredReports(t *testing.T) {
 				dataMargin: s.Data(income).Raw("vendor_gross_margin")}
 		}
 		jobs := []*strat.StratJob{
-			strat.NewInspectionJob(stgy, nil, ins, "1d", "", nil),
-			strat.NewInspectionJob(stgy, nil, blank, "1d", "", nil),
+			strat.NewJob(stgy, nil, ins, "1d", ""),
+			strat.NewJob(stgy, nil, blank, "1d", ""),
 		}
 		for _, job := range jobs {
 			engine.Of(job).BindRuntimeState(state, state.Core, nil)
@@ -698,7 +698,7 @@ func TestRealDBEnsureFundamentals(t *testing.T) {
 				OnDataSubs: func(*strat.StratJob) []*series.DataSub { return []*series.DataSub{sub} },
 			},
 		}
-		job := strat.NewInspectionJob(stgy, nil, ins2, "1d", "", nil)
+		job := strat.NewJob(stgy, nil, ins2, "1d", "")
 		engine.Of(job).BindRuntimeState(state, state.Core, nil)
 		calls = fake.callCount()
 		engine.Of(job).Eng().SetData(finRealBar(ins2, finTestDate(2023, 4, 19), true))

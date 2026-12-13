@@ -346,7 +346,7 @@ func (s *StratJob) resolveRefExSymbol(symbol string, ensure bool) *orm.Instrumen
 	if item != nil {
 		return item
 	}
-	if ensure && s.inspect == nil {
+	if ensure && !s.planning() {
 		// the canonical name the job's market gives the symbol (a short name is expanded), else the name itself
 		cand := symbol
 		if _, plain := symbols.SplitPairName(symbol); plain != symbol {

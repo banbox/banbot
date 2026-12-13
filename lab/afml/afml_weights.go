@@ -4,8 +4,11 @@ import (
 	"errors"
 	"math"
 
-	stat "github.com/banbox/banbot/factor/stat"
+	"github.com/banbox/banbot/stats"
+
 	"gonum.org/v1/gonum/mat"
+
+	stat "github.com/banbox/banbot/factor/stat"
 )
 
 // AttributedReturnWeights implements AFML snippet 4.10. Log changes at each
@@ -18,7 +21,7 @@ func AttributedReturnWeights(close []float64, spans []stat.EventSpan) ([]float64
 		return nil, err
 	}
 	for _, p := range close {
-		if !afmlFinite(p) || p <= 0 {
+		if !stats.IsFinite(p) || p <= 0 {
 			return nil, errors.New("afml: return weights need positive finite prices")
 		}
 	}
@@ -42,7 +45,7 @@ func AttributedReturnWeights(close []float64, spans []stat.EventSpan) ([]float64
 		w[i] = math.Abs(prefix[s.End+1] - prefix[s.Start])
 		total += w[i]
 	}
-	if total <= 0 || !afmlFinite(total) {
+	if total <= 0 || !stats.IsFinite(total) {
 		return nil, errors.New("afml: attributable returns have zero or invalid mass")
 	}
 	for i := range w {
@@ -57,17 +60,17 @@ func AttributedReturnWeights(close []float64, spans []stat.EventSpan) ([]float64
 // -c fraction of uniqueness mass. The oldest observation includes its own mass,
 // exactly as the source cumsum, so its factor need not equal c.
 func UniquenessTimeDecay(uniqueness []float64, c float64) ([]float64, error) {
-	if len(uniqueness) == 0 || !afmlFinite(c) || c <= -1 || c > 1 {
+	if len(uniqueness) == 0 || !stats.IsFinite(c) || c <= -1 || c > 1 {
 		return nil, errors.New("afml: invalid uniqueness decay inputs")
 	}
 	total := 0.
 	for _, v := range uniqueness {
-		if !afmlFinite(v) || v < 0 {
+		if !stats.IsFinite(v) || v < 0 {
 			return nil, errors.New("afml: uniqueness mass must be finite nonnegative")
 		}
 		total += v
 	}
-	if total <= 0 || !afmlFinite(total) {
+	if total <= 0 || !stats.IsFinite(total) {
 		return nil, errors.New("afml: invalid total uniqueness mass")
 	}
 	slope := 1 - c
@@ -90,7 +93,7 @@ func UniquenessTimeDecay(uniqueness []float64, c float64) ([]float64, error) {
 // are fixed by making their largest-magnitude coordinate positive.
 func PCARiskWeights(cov [][]float64, riskDistribution []float64, target float64) ([]float64, error) {
 	n := len(cov)
-	if n == 0 || !afmlFinite(target) || target <= 0 || (riskDistribution != nil && len(riskDistribution) != n) {
+	if n == 0 || !stats.IsFinite(target) || target <= 0 || (riskDistribution != nil && len(riskDistribution) != n) {
 		return nil, errors.New("afml: invalid PCA risk-weight dimensions/target")
 	}
 	for _, row := range cov {
@@ -101,7 +104,7 @@ func PCARiskWeights(cov [][]float64, riskDistribution []float64, target float64)
 	sym := mat.NewSymDense(n, nil)
 	for i := range cov {
 		for j := 0; j <= i; j++ {
-			if !afmlFinite(cov[i][j]) || !afmlFinite(cov[j][i]) || math.Abs(cov[i][j]-cov[j][i]) > 1e-12*math.Max(1, math.Max(math.Abs(cov[i][j]), math.Abs(cov[j][i]))) {
+			if !stats.IsFinite(cov[i][j]) || !stats.IsFinite(cov[j][i]) || math.Abs(cov[i][j]-cov[j][i]) > 1e-12*math.Max(1, math.Max(math.Abs(cov[i][j]), math.Abs(cov[j][i]))) {
 				return nil, errors.New("afml: PCA risk covariance must be finite symmetric")
 			}
 			sym.SetSym(i, j, cov[i][j])
@@ -114,7 +117,7 @@ func PCARiskWeights(cov [][]float64, riskDistribution []float64, target float64)
 	}
 	total := 0.
 	for _, v := range shares {
-		if !afmlFinite(v) || v < 0 {
+		if !stats.IsFinite(v) || v < 0 {
 			return nil, errors.New("afml: invalid PCA risk distribution")
 		}
 		total += v
@@ -150,7 +153,7 @@ func PCARiskWeights(cov [][]float64, riskDistribution []float64, target float64)
 		}
 		for i := range weights {
 			weights[i] += vectors.At(i, col) * loading
-			if !afmlFinite(weights[i]) {
+			if !stats.IsFinite(weights[i]) {
 				return nil, errors.New("afml: PCA risk weight overflow")
 			}
 		}

@@ -161,7 +161,32 @@ func BenchmarkSharedArchivePipeline(b *testing.B) {
 	if err != nil {
 		b.Fatal(err)
 	}
-	cfg := Config{Plan: plan, Mode: Events, Chunks: chunks, MaxRecords: assets * chunkBars * 2, MaxPending: 8, DecisionInterval: hour, LatencyMS: 1, ExpiryMS: 100, Snapshot: fcore.SnapshotSpec{Universe: fcore.Universe{Version: "static", Investable: sids, Reference: sids, Tradable: sids, Evaluation: sids, Tracked: sids, Static: true}, SIDMap: symbols, Schemas: map[string]string{"kline": "v1", "tick": "v1"}, SourceVersions: map[string]string{"kline": "v1", "tick": "v1"}, VisibilityPolicy: "available-at"}, Factor: research.DefaultMomentumVolConfig(), Combo: research.ComboSpec{Method: research.Fixed, Columns: []string{"momentum", "volatility"}, Weights: map[string]float64{"momentum": 1, "volatility": -1}}, Manifest: research.ManifestSpec{Currency: "USD", CodeRevision: "benchmark-fixture", Portfolio: research.PortfolioDefinition{K: min(5, assets/2), LongNotional: .5, ShortNotional: .5, Mode: fportfolio.Full}, Labels: []research.LabelSpec{{Name: "1h", Kind: research.ExecutableReturn, Horizon: hour, PeriodsPerYear: 8760}}, Costs: research.CostSpec{FundingPolicy: "explicit-zero", FeeRate: .0001, SlippageRate: .0001}}, StrategyID: "shared-template", AccountID: "fanout", InitialNAV: 10000, Prices: PriceStream{"tick", "event", "price"}}
+	cfg := Config{
+		Mode: Events,
+		AccountConfig: AccountConfig{
+			StrategyID: "shared-template",
+			AccountID:  "fanout",
+			InitialNAV: 10000,
+		},
+		DecisionConfig: DecisionConfig{
+			Plan:             plan,
+			DecisionInterval: hour,
+			LatencyMS:        1,
+			ExpiryMS:         100,
+			Factor:           research.DefaultMomentumVolConfig(),
+			Combo:            research.ComboSpec{Method: research.Fixed, Columns: []string{"momentum", "volatility"}, Weights: map[string]float64{"momentum": 1, "volatility": -1}},
+		},
+		InputConfig: InputConfig{
+			Chunks:   chunks,
+			Snapshot: fcore.SnapshotSpec{Universe: fcore.Universe{Version: "static", Investable: sids, Reference: sids, Tradable: sids, Evaluation: sids, Tracked: sids, Static: true}, SIDMap: symbols, Schemas: map[string]string{"kline": "v1", "tick": "v1"}, SourceVersions: map[string]string{"kline": "v1", "tick": "v1"}, VisibilityPolicy: "available-at"},
+			Prices:   PriceStream{"tick", "event", "price"},
+		},
+		OutputConfig: OutputConfig{
+			MaxRecords: assets * chunkBars * 2,
+			MaxPending: 8,
+			Manifest:   research.ManifestSpec{Currency: "USD", CodeRevision: "benchmark-fixture", Portfolio: research.PortfolioDefinition{K: min(5, assets/2), LongNotional: .5, ShortNotional: .5, Mode: fportfolio.Full}, Labels: []research.LabelSpec{{Name: "1h", Kind: research.ExecutableReturn, Horizon: hour, PeriodsPerYear: 8760}}, Costs: research.CostSpec{FundingPolicy: "explicit-zero", FeeRate: .0001, SlippageRate: .0001}},
+		},
+	}
 	b.ReportAllocs()
 	b.ResetTimer()
 	for iteration := 0; iteration < b.N; iteration++ {

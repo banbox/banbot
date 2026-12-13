@@ -79,7 +79,7 @@ WHERE e.account=?1 AND e.checkpoint>0 AND (
   (e.kind='StrategyAccepted' AND json_extract(e.payload,'$.Strategy')=?2 AND json_extract(e.payload,'$.Lot')=?3)
   OR (e.kind IN ('OrderAttempt','OrderState') AND EXISTS (
     SELECT 1 FROM exec_allocation a
-    WHERE a.account=e.account AND a.order_id=json_extract(e.payload,'$.OrderID')
+    WHERE a.account=e.account AND a.order_id=CASE e.kind WHEN 'OrderState' THEN e.order_id ELSE json_extract(e.payload,'$.OrderID') END
       AND a.strategy=?2 AND a.lot=?3))
   OR (e.kind IN ('ExchangeFill','InternalFill') AND EXISTS (
     SELECT 1 FROM exec_ledger l
@@ -160,6 +160,17 @@ WHERE c.account=? AND a.key_json=? AND c.kind='strategy' AND c.strategy=? AND c.
 	return result, nil
 }
 
+// decodeOrderStateFact reads an OrderState event payload in either stored form.
+func decodeOrderStateFact(body []byte) (store.OrderStateEvent, error) {
+	var fact store.OrderStateEvent
+	document, err := store.EventJSON("OrderState", body)
+	if err != nil {
+		return fact, err
+	}
+	err = json.Unmarshal(document, &fact)
+	return fact, err
+}
+
 func (result *OrderLifecycle) fold(rows *sql.Rows, key OrderLifecycleKey, instrument ledger.Instrument) error {
 	orderSide := make(map[string]string)
 	stateSeen := make(map[string]ledger.RealOrderState)
@@ -206,8 +217,8 @@ func (result *OrderLifecycle) fold(rows *sql.Rows, key OrderLifecycleKey, instru
 			}
 			event.OrderID, event.Time = fact.OrderID, lifecycleTime(fact.AtMS)
 		case "OrderState":
-			var fact store.OrderStateEvent
-			if err := json.Unmarshal(body, &fact); err != nil {
+			fact, err := decodeOrderStateFact(body)
+			if err != nil {
 				return err
 			}
 			for _, allocation := range fact.Allocations {

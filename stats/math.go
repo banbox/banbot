@@ -285,3 +285,13 @@ func AutoCorrPenalty(returns []float64) float64 {
 func IsFinite(v float64) bool {
 	return !math.IsNaN(v) && !math.IsInf(v, 0)
 }
+
+// AllFinite reports whether every value is finite; an empty list is finite.
+func AllFinite(values ...float64) bool {
+	for _, v := range values {
+		if !IsFinite(v) {
+			return false
+		}
+	}
+	return true
+}

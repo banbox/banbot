@@ -3,6 +3,8 @@ package afml
 import (
 	"errors"
 	"math"
+
+	"github.com/banbox/banbot/stats"
 )
 
 // ProbabilityBetSize implements AFML snippet 10.1's one-versus-rest statistic.
@@ -10,7 +12,7 @@ import (
 // and the primary -1/+1 direction for meta-labels. Probabilities must already
 // be calibrated on training data. This transformation does not calibrate them.
 func ProbabilityBetSize(probability, prediction float64, classes, side int) (float64, error) {
-	if !finite(probability) || probability < 0 || probability > 1 || classes < 2 || (prediction != -1 && prediction != 0 && prediction != 1) || (side != -1 && side != 1) {
+	if !stats.IsFinite(probability) || probability < 0 || probability > 1 || classes < 2 || (prediction != -1 && prediction != 0 && prediction != 1) || (side != -1 && side != 1) {
 		return 0, errors.New("afml: invalid probability bet inputs")
 	}
 	confidence := -1.0
@@ -38,7 +40,7 @@ type ActiveBet struct {
 // with no active bets. Times must increase; input order does not affect results.
 func AverageActiveBetSizes(bets []ActiveBet, times []int64) ([]float64, error) {
 	for _, bet := range bets {
-		if !finite(bet.Size) || math.Abs(bet.Size) > 1 || (!bet.Open && bet.End < bet.Start) {
+		if !stats.IsFinite(bet.Size) || math.Abs(bet.Size) > 1 || (!bet.Open && bet.End < bet.Start) {
 			return nil, errors.New("afml: invalid active bet")
 		}
 	}
@@ -62,7 +64,7 @@ func AverageActiveBetSizes(bets []ActiveBet, times []int64) ([]float64, error) {
 // DiscretizeBetSize rounds to nearest-even as NumPy/pandas do in snippet 10.3,
 // then clips to [-1,1]. Rounding ties away from zero is a different policy.
 func DiscretizeBetSize(size, step float64) (float64, error) {
-	if !finite(size) || !finite(step) || step <= 0 || step > 1 || !finite(size/step) {
+	if !stats.IsFinite(size) || !stats.IsFinite(step) || step <= 0 || step > 1 || !stats.IsFinite(size/step) {
 		return 0, errors.New("afml: invalid bet discretization")
 	}
 	return max(-1, min(1, math.RoundToEven(size/step)*step)), nil
@@ -71,25 +73,25 @@ func DiscretizeBetSize(size, step float64) (float64, error) {
 // SigmoidBetSize is x/sqrt(width+x²), snippet 10.4. Hypot avoids
 // intermediate squaring overflow for valid large price divergences.
 func SigmoidBetSize(width, divergence float64) (float64, error) {
-	if !finite(width) || width <= 0 || !finite(divergence) {
+	if !stats.IsFinite(width) || width <= 0 || !stats.IsFinite(divergence) {
 		return 0, errors.New("afml: invalid sigmoid bet inputs")
 	}
 	return divergence / math.Hypot(math.Sqrt(width), divergence), nil
 }
 
 func CalibrateBetWidth(divergence, size float64) (float64, error) {
-	if !finite(divergence) || divergence == 0 || !finite(size) || size == 0 || math.Abs(size) >= 1 || math.Signbit(size) != math.Signbit(divergence) {
+	if !stats.IsFinite(divergence) || divergence == 0 || !stats.IsFinite(size) || size == 0 || math.Abs(size) >= 1 || math.Signbit(size) != math.Signbit(divergence) {
 		return 0, errors.New("afml: invalid bet width calibration")
 	}
 	width := divergence * divergence * (1/(size*size) - 1)
-	if !finite(width) || width <= 0 {
+	if !stats.IsFinite(width) || width <= 0 {
 		return 0, errors.New("afml: bet width calibration overflow or underflow")
 	}
 	return width, nil
 }
 
 func DynamicBetPosition(width, forecast, market float64, maximum int) (int, error) {
-	if !finite(forecast) || !finite(market) || maximum <= 0 || maximum > 1000000 {
+	if !stats.IsFinite(forecast) || !stats.IsFinite(market) || maximum <= 0 || maximum > 1000000 {
 		return 0, errors.New("afml: invalid dynamic bet position")
 	}
 	size, err := SigmoidBetSize(width, forecast-market)
@@ -103,11 +105,11 @@ func DynamicBetPosition(width, forecast, market float64, maximum int) (int, erro
 }
 
 func InverseBetPrice(forecast, width, size float64) (float64, error) {
-	if !finite(forecast) || !finite(width) || width <= 0 || !finite(size) || math.Abs(size) >= 1 {
+	if !stats.IsFinite(forecast) || !stats.IsFinite(width) || width <= 0 || !stats.IsFinite(size) || math.Abs(size) >= 1 {
 		return 0, errors.New("afml: invalid inverse bet price")
 	}
 	price := forecast - size*math.Sqrt(width)/math.Sqrt(1-size*size)
-	if !finite(price) {
+	if !stats.IsFinite(price) {
 		return 0, errors.New("afml: inverse bet price overflow")
 	}
 	return price, nil
@@ -134,7 +136,7 @@ func DynamicBetLimitPrice(target, current int, forecast, width float64, maximum 
 		}
 		count++
 		mean += (price - mean) / float64(count)
-		if !finite(mean) {
+		if !stats.IsFinite(mean) {
 			return 0, errors.New("afml: limit-price average overflow")
 		}
 		if quantity == target {

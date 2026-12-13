@@ -5,6 +5,8 @@ import (
 	"math/rand"
 	"testing"
 	"time"
+
+	"github.com/banbox/banbot/stats"
 )
 
 func TestChanARMAInnovationsAndCoefficientRecovery(t *testing.T) {
@@ -32,7 +34,7 @@ func TestChanARMAInnovationsAndCoefficientRecovery(t *testing.T) {
 		t.Fatal("nonfinite history accepted")
 	}
 	selected, bic, err := SelectARMA(values, 2, 2, ARMAFitSpec{MaxEvaluations: 8000, MaxIterations: 6000, Runtime: 10 * time.Second})
-	if err != nil || !finite(bic) {
+	if err != nil || !stats.IsFinite(bic) {
 		t.Fatalf("ARMA BIC %v", err)
 	}
 	if len(selected.AR) != 1 || len(selected.MA) != 1 {

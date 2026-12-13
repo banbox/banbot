@@ -3,7 +3,11 @@ package derive
 // Reference copy of the string-dispatch evaluator, kept only to prove the
 // opcode evaluator is bit-identical.
 
-import "math"
+import (
+	"math"
+
+	"github.com/banbox/banbot/stats"
+)
 
 // refEvaluator holds one stream's state. Eval and its result slice are reusable.
 type refEvaluator struct {
@@ -223,17 +227,17 @@ func (r *refRolling) push(op string, x, y float64) float64 {
 	if len(r.deque) != 0 {
 		return r.pushExtreme(op == "highest", x, old.x, full)
 	}
-	if full && finite(old.x) && finite(old.y) {
+	if full && stats.IsFinite(old.x) && stats.IsFinite(old.y) {
 		r.remove(old, moments)
 	}
-	if finite(x) && finite(y) {
+	if stats.IsFinite(x) && stats.IsFinite(y) {
 		r.add(current, moments)
 	}
 	// Rebuild periodically to bound floating-point drift from subtraction.
 	if full && r.pos == 0 {
 		r.valid, r.sum, r.meanX, r.meanY, r.m2X, r.m2Y, r.co = 0, 0, 0, 0, 0, 0, 0
 		for _, v := range r.ring {
-			if finite(v.x) && finite(v.y) {
+			if stats.IsFinite(v.x) && stats.IsFinite(v.y) {
 				r.add(v, moments)
 			}
 		}
@@ -307,7 +311,7 @@ func (r *refRolling) remove(v sample, moments bool) {
 }
 
 func (r *refRolling) pushEMA(x float64) float64 {
-	if !finite(x) {
+	if !stats.IsFinite(x) {
 		r.valid, r.ema = 0, 0
 		return math.NaN()
 	}
@@ -324,14 +328,14 @@ func (r *refRolling) pushEMA(x float64) float64 {
 }
 
 func (r *refRolling) pushExtreme(high bool, x, old float64, full bool) float64 {
-	if full && finite(old) {
+	if full && stats.IsFinite(old) {
 		r.valid--
 	}
 	if r.length > 0 && r.deque[r.head].index <= r.count-int64(r.size) {
 		r.head = (r.head + 1) % r.size
 		r.length--
 	}
-	if finite(x) {
+	if stats.IsFinite(x) {
 		r.valid++
 		for r.length > 0 {
 			tail := r.deque[(r.head+r.length-1)%r.size].value
