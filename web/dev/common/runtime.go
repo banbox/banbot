@@ -24,21 +24,21 @@ func (s *Core) PubDBPath() string {
 	if s == nil || s.Data == nil || s.Data.Config == nil {
 		return ""
 	}
-	return filepath.Join(s.Data.Config.DataDir, ormu.DBName+".db")
+	return filepath.Join(s.Data.Config.DataDir(), ormu.DBName+".db")
 }
 
 func (s *Core) DataDir() string {
 	if s == nil || s.Data == nil || s.Data.Config == nil {
 		return ""
 	}
-	return s.Data.Config.DataDir
+	return s.Data.Config.DataDir()
 }
 
 func (s *Core) StrategyDir() string {
 	if s == nil || s.Data == nil || s.Data.Config == nil {
 		return ""
 	}
-	return s.Data.Config.StrategyDir
+	return s.Data.Config.StrategyDir()
 }
 
 func (s *Core) BacktestDir() string { return filepath.Join(s.DataDir(), "backtest") }

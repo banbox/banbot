@@ -35,7 +35,7 @@ func TestDevLogsAPIUsesRuntimeLogFile(t *testing.T) {
 	state.SetLogFile(path)
 	state.SetLogger(zap.New(zapcore.NewCore(zapcore.NewConsoleEncoder(zapcore.EncoderConfig{MessageKey: "msg"}), writer, zap.InfoLevel)))
 	server := newDevServer(DevDeps{Data: &data.RuntimeDeps{
-		Env: &rtenv.Env{Core: state, Config: config.NewSnapshotWithDirs(nil, dir, "")},
+		Env: &rtenv.Env{Core: state, Config: config.NewSpecWithDirs(nil, dir, "")},
 	}})
 	t.Cleanup(server.Stop)
 	if err := server.backtest.CollectBtResults(); err != nil {
@@ -72,7 +72,7 @@ func TestNewDevServerWithDepsRequiresSnapshotDirectory(t *testing.T) {
 		t.Fatal("missing snapshot directory was accepted")
 	}
 	server := newDevServer(DevDeps{Data: &data.RuntimeDeps{
-		Env: &rtenv.Env{Config: config.NewSnapshotWithDirs(nil, t.TempDir(), "")},
+		Env: &rtenv.Env{Config: config.NewSpecWithDirs(nil, t.TempDir(), "")},
 	}})
 	if server.DataDir() == "" {
 		t.Fatal("server did not retain its snapshot directory")

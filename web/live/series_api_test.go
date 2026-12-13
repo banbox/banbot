@@ -26,7 +26,7 @@ func TestDashboardSeriesAliasesAuthenticateAccountsAndUseRuntimeCatalog(t *testi
 	}
 	for _, source := range []string{"first_metric", "second_metric"} {
 		deps := testHandlerDeps(t)
-		deps.Config = config.NewSnapshot(&config.Config{APIServer: &config.APIServerConfig{Users: []*config.UserConfig{{Username: "reader", AccRoles: map[string]string{"acc": "reader"}}}}})
+		deps.Config = config.NewSpec(&config.Config{APIServer: &config.APIServerConfig{Users: []*config.UserConfig{{Username: "reader", AccRoles: map[string]string{"acc": "reader"}}}}})
 		deps.Symbols = orm.NewCatalogForVenue("runtime-api")
 		deps.Storage = orm.NewStorage(nil, false, source)
 		bindTestMarket(deps, &apiExchangeStub{}, "acc")
@@ -38,7 +38,7 @@ func TestDashboardSeriesAliasesAuthenticateAccountsAndUseRuntimeCatalog(t *testi
 		deps.Data = data.NewRuntimeDeps(deps.Env, deps.Market, deps.Strategies, deps.Catalog, deps.Dump, deps.Callbacks)
 		h := newAPIHandlers(deps)
 		app := fiber.New(fiber.Config{ErrorHandler: base.ErrHandler})
-		h.regApiBiz(app.Group("/api/bot", h.authMiddleware(secret)))
+		h.RegApiBiz(app.Group("/api/bot", h.AuthMiddleware(secret)))
 		for _, test := range []struct {
 			name, path, account, bearer string
 			status                      int

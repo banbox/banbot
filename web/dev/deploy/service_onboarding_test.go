@@ -83,7 +83,7 @@ func TestOnboardingMarketPostgres(t *testing.T) {
 	}
 	draftServer := newDevServer(testDeps{
 		Data: &data.RuntimeDeps{
-			Env: &rtenv.Env{Config: config.NewSnapshotWithDirs(nil, dir, "")},
+			Env: &rtenv.Env{Config: config.NewSpecWithDirs(nil, dir, "")},
 		}, SetupOnly: true,
 		SetupArgs: &config.CmdArgs{ConfigData: "markets: {main: {type: linear}}"},
 	})

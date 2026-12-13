@@ -23,9 +23,9 @@ func notifyTestRoot() *Config {
 
 func TestCopyNotificationsIsDeepAndKeepsAllChannels(t *testing.T) {
 	root := notifyTestRoot()
-	dst := root.Clone()
+	dst := root.CloneForRun()
 	if dst.RPCChannels != nil || dst.Mail != nil {
-		t.Fatal("Clone must keep omitting the notification sections")
+		t.Fatal("CloneForRun must omit the notification sections")
 	}
 	if dropped := dst.CopyNotifications(root, "a", true); len(dropped) != 0 {
 		t.Fatalf("dropped %v", dropped)

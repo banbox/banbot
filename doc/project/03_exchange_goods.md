@@ -328,7 +328,7 @@ producer 种类（`config.UniverseConfig`，至多一个）：
 - **orm**：goods 通过 `Catalog` / `Instrument` 读取品种与上市日期，经 `EnsureCurSymbolsWithRuntimeConfig` 等登记品种；`exg` 的日历转换（`CalendarRefOf` 等）与 `RuleSpec` 由 `orm.NewInstrument` 调用，日历装载由 `orm.Calendars` 驱动。
 - **core**：goods 写入 `core.State` 的 pairs 与 ban 状态；`marketstate/price_state.go` 使用 exg 的符号解析策略。
 - **biz / live / entry / runtime / strat**：只通过各自 `RuntimeDeps.Markets`（`entry` 用 `NewMarkets` 创建后注入）与证券目录的市场路由使用本模块；品种刷新由各 entry 调用 `RefreshPairList`。
-- **data**：`data/ws_loader.go` 通过 `exg.BuildArchiveURLForExchange(deps.Exchange, ...)` 构造归档 URL；`web/live/biz.go` 调用账户导出。
+- **data**：`data/ws_loader.go` 通过 `exg.BuildArchiveURLForExchange(deps.Exchange, ...)` 构造归档 URL；`web/live/gwlink/regapi.go` 调用账户导出。
 
 ## 扩展与修改指南
 

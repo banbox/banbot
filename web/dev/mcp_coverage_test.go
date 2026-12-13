@@ -98,7 +98,7 @@ func TestMCPKlineAndIndicatorValidation(t *testing.T) {
 
 func TestMCPNoteAndDeleteGuards(t *testing.T) {
 	dir := t.TempDir()
-	s := newTestDevServerWith(dir, func(d *DevDeps) { d.BacktestPreflight = func(*config.RunSpec) error { return nil } })
+	s := newTestDevServerWith(dir, func(d *DevDeps) { d.BacktestPreflight = func(*config.Spec) error { return nil } })
 	defer s.Stop()
 	r := s.MCPRegistry()
 	submit := callMCP(t, r, mcp.Run, "submit_backtest", map[string]any{
@@ -143,7 +143,7 @@ func TestMCPStrategyFileManagement(t *testing.T) {
 	root, outside := t.TempDir(), t.TempDir()
 	s := newTestDevServer(outside)
 	defer s.Stop()
-	s.Data.Config = config.NewSnapshotWithDirs(nil, outside, root)
+	s.Data.Config = config.NewSpecWithDirs(nil, outside, root)
 	if err := os.WriteFile(filepath.Join(root, "old.go"), []byte("package sample\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}

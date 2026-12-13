@@ -21,8 +21,8 @@ import (
 	"github.com/banbox/banexg/errs"
 )
 
-func factorBacktestMode(spec *config.RunSpec) (runner.Mode, error) {
-	u := spec.Config()
+func factorBacktestMode(spec *config.Spec) (runner.Mode, error) {
+	u := spec.View()
 	mode := runner.Events
 	if configured, ok := u.Execution["mode"].(string); ok {
 		mode = runner.Mode(configured)
@@ -38,7 +38,7 @@ func factorBacktestMode(spec *config.RunSpec) (runner.Mode, error) {
 
 // ValidateBacktestRunSpec checks replay inputs and strategy registration before
 // Web or MCP queues the backtest.
-func ValidateBacktestRunSpec(spec *config.RunSpec) error {
+func ValidateBacktestRunSpec(spec *config.Spec) error {
 	if spec == nil {
 		return errors.New("backtest RunSpec is required")
 	}
@@ -52,9 +52,9 @@ func ValidateBacktestRunSpec(spec *config.RunSpec) error {
 	return validateBacktestStrategyNames(spec)
 }
 
-func validateBacktestStrategyNames(spec *config.RunSpec) error {
+func validateBacktestStrategyNames(spec *config.Spec) error {
 	// Script strategies resolve against the active workspace store at runtime.
-	missing := spec.Config().UnregisteredTimeSeries(func(name string) bool {
+	missing := spec.View().UnregisteredTimeSeries(func(name string) bool {
 		if strings.HasPrefix(name, stratjs.Prefix) {
 			return true
 		}
@@ -69,7 +69,7 @@ func validateBacktestStrategyNames(spec *config.RunSpec) error {
 
 // validatedFactorBacktestConfigs is the resource-free boundary shared by
 // preflight and execution. Storage inputs are assembled only after it succeeds.
-func validatedFactorBacktestConfigs(spec *config.RunSpec) ([]runner.Config, error) {
+func validatedFactorBacktestConfigs(spec *config.Spec) ([]runner.Config, error) {
 	mode, err := factorBacktestMode(spec)
 	if err != nil {
 		return nil, err
@@ -148,7 +148,7 @@ func unifiedFactorBacktestOutputContext(ctx context.Context, env *BacktestEnv, c
 		if dir == "" {
 			return errs.NewMsg(core.ErrBadConfig, "DataDir is required for prefixed output paths")
 		}
-		base = config.NewSnapshotWithDirs(nil, dir, "").ParsePath(base)
+		base = config.NewSpecWithDirs(nil, dir, "").ParsePath(base)
 	}
 	if base == "" {
 		dir := args.DataDir
@@ -158,8 +158,8 @@ func unifiedFactorBacktestOutputContext(ctx context.Context, env *BacktestEnv, c
 		if dir == "" {
 			if len(configs[0].Chunks) > 0 {
 				dir = filepath.Dir(configs[0].Chunks[0].Path)
-			} else if snapshot, snapshotErr := spec.RuntimeSnapshot(); snapshotErr == nil {
-				dir = snapshot.DataDir
+			} else if snapshot, snapshotErr := spec.ForRuntime(); snapshotErr == nil {
+				dir = snapshot.DataDir()
 			}
 		}
 		base = filepath.Join(dir, "backtest", "factor")

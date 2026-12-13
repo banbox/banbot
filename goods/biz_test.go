@@ -158,7 +158,7 @@ func TestBlockFilterResolvesConfiguredNamesInTheScopedMarket(t *testing.T) {
 	usdt := markets.AddMarket(&exg.MarketCtx{Label: "crypto", Type: banexg.MarketSpot}, venue, venue)
 	catalog := syncedCatalog(t, markets)
 	deps := &RuntimeDeps{
-		Env: &rtenv.Env{Core: &core.State{}, Symbols: catalog, Markets: markets, Config: config.WrapSnapshot(runtimeConfig, "")},
+		Env: &rtenv.Env{Core: &core.State{}, Symbols: catalog, Markets: markets, Config: config.WrapSpec(runtimeConfig, "")},
 	}
 	input := []string{"BTC/USDT", "ETH/USDT", "ETH/USDC", "SOL/USDC", "SOL/USDT"}
 
@@ -183,7 +183,7 @@ func TestBlockFilterResolvesConfiguredNamesInTheScopedMarket(t *testing.T) {
 	}
 	// the whole filter chain reaches the same answer per market
 	got, err = FilterPairs(filters, &RuntimeDeps{
-		Env: &rtenv.Env{Core: &core.State{}, Symbols: catalog, Markets: usdc, Config: config.WrapSnapshot(runtimeConfig, "")},
+		Env: &rtenv.Env{Core: &core.State{}, Symbols: catalog, Markets: usdc, Config: config.WrapSpec(runtimeConfig, "")},
 	},
 		slices.Clone(input), 0)
 	if err != nil {
@@ -237,7 +237,7 @@ func TestRefreshPairListWithRuntimeDepsRejectsMissingConfigWithoutTouchingCoreSt
 	}
 
 	_, err = RefreshPairList(&RuntimeDeps{
-		Env: &rtenv.Env{Symbols: state, Config: config.WrapSnapshot(&config.Config{}, "")},
+		Env: &rtenv.Env{Symbols: state, Config: config.WrapSpec(&config.Config{}, "")},
 
 		Exchange: &runtimeDepsExchange{},
 	}, 100)
@@ -470,7 +470,7 @@ func TestRuntimeDepsWithAllPairlistsDisabled(t *testing.T) {
 	// With every pair list disabled and no static pairs the refresh reports a
 	// config error instead of indexing an empty filter chain.
 	_, err = RefreshPairList(&RuntimeDeps{
-		Env: &rtenv.Env{Core: &core.State{}, Symbols: orm.NewCatalogForVenue("runtime"), Config: config.WrapSnapshot(cfg, "")},
+		Env: &rtenv.Env{Core: &core.State{}, Symbols: orm.NewCatalogForVenue("runtime"), Config: config.WrapSpec(cfg, "")},
 
 		Exchange: &runtimeDepsExchange{},
 	}, 0)
@@ -498,7 +498,7 @@ func TestCreateFilterDecodesBaseFilterDisable(t *testing.T) {
 func TestRefreshPairListWithRuntimeDepsNoPanicWithoutProducer(t *testing.T) {
 	newDeps := func(cfg *config.Config) *RuntimeDeps {
 		return &RuntimeDeps{
-			Env: &rtenv.Env{Core: &core.State{}, Symbols: orm.NewCatalogForVenue("runtime"), Config: config.WrapSnapshot(cfg, "")},
+			Env: &rtenv.Env{Core: &core.State{}, Symbols: orm.NewCatalogForVenue("runtime"), Config: config.WrapSpec(cfg, "")},
 
 			Exchange: &runtimeDepsExchange{},
 		}
@@ -553,13 +553,13 @@ func TestKeepRetiredStaticPairsGating(t *testing.T) {
 	kept := []string{"BTC/USDT:USDT"}
 	for name, deps := range map[string]*RuntimeDeps{
 		"flag off (time series / Events / Trade / mixed)": {
-			Env:      &rtenv.Env{Symbols: state, Config: config.WrapSnapshot(cfg, "")},
+			Env:      &rtenv.Env{Symbols: state, Config: config.WrapSpec(cfg, "")},
 			Exchange: exchange},
 		"no config": {
 			Env:               &rtenv.Env{Symbols: state},
 			AllowRetiredPairs: true, Exchange: exchange},
 		"unknown to catalog (listed ETH is cost-filtered, MATIC unknown)": {
-			Env:               &rtenv.Env{Symbols: state, Config: config.WrapSnapshot(cfg, "")},
+			Env:               &rtenv.Env{Symbols: state, Config: config.WrapSpec(cfg, "")},
 			AllowRetiredPairs: true, Exchange: exchange},
 	} {
 		if got := keepRetiredStaticPairs(deps, vols, kept); !slices.Equal(got, kept) {

@@ -189,8 +189,8 @@ func TestWPBacktestGridBatch(t *testing.T) {
 		if strings.Contains(task.Args, "lookback") || strings.Contains(task.Args, "risk") {
 			t.Fatalf("grid parameters escaped into command arguments: %s", task.Args)
 		}
-		cfg, err := config.ParseUnifiedYAML([]byte(task.Config), "test.yml")
-		if err != nil || !reflect.DeepEqual(cfg.RunPolicy[0].Params, batch.BatchParams) {
+		cfg, err := config.ParseSpec([]byte(task.Config), "test.yml")
+		if err != nil || !reflect.DeepEqual(cfg.View().Policies[0].Params, batch.BatchParams) {
 			t.Fatalf("invalid grid snapshot: %s, %v", task.Config, err)
 		}
 		seen[[2]float64{batch.BatchParams["lookback"], batch.BatchParams["risk"]}] = true

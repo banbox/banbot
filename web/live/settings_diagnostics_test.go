@@ -11,6 +11,8 @@ import (
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/rpc"
+	"github.com/banbox/banbot/web/live/access"
+	"github.com/banbox/banbot/web/live/safeguard"
 	"github.com/gofiber/fiber/v2"
 )
 
@@ -41,11 +43,11 @@ func TestSettingsNotificationsAccountIsolation(t *testing.T) {
 		},
 	}
 	deps := testHandlerDeps(t)
-	deps.Config = config.NewSnapshotWithDirs(cfg, t.TempDir(), "")
+	deps.Config = config.NewSpecWithDirs(cfg, t.TempDir(), "")
 	h := newAPIHandlers(deps)
 	app := fiber.New()
-	h.regApiBiz(app.Group("/api/bot", h.authMiddleware(secret)))
-	token, err := CreateAuthToken("reader", secret, 1)
+	h.RegApiBiz(app.Group("/api/bot", h.AuthMiddleware(secret)))
+	token, err := access.CreateAuthToken("reader", secret, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,7 +82,7 @@ func TestSettingsNotificationTestDispatch(t *testing.T) {
 	deps.DefaultAccount = "acc"
 	deps.Accounts.Map()["other"] = &config.AccountConfig{}
 	deps.Accounts.Map()["blocked"] = &config.AccountConfig{NoTrade: true}
-	deps.Config = config.NewSnapshotWithDirs(&config.Config{
+	deps.Config = config.NewSpecWithDirs(&config.Config{
 		Accounts: deps.AccountConfigs(),
 		APIServer: &config.APIServerConfig{Users: []*config.UserConfig{
 			{Username: "admin", AccRoles: map[string]string{"acc": "admin", "other": "admin", "blocked": "admin"}},
@@ -95,12 +97,12 @@ func TestSettingsNotificationTestDispatch(t *testing.T) {
 	}, t.TempDir(), "")
 	h := newAPIHandlers(deps)
 	app := fiber.New()
-	h.regAuthenticatedBotAPI(app, h.authMiddleware(secret))
-	admin, err := CreateAuthToken("admin", secret, 1)
+	h.RegAuthenticatedBotAPI(app, h.AuthMiddleware(secret))
+	admin, err := access.CreateAuthToken("admin", secret, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
-	reader, err := CreateAuthToken("reader", secret, 1)
+	reader, err := access.CreateAuthToken("reader", secret, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -191,15 +193,15 @@ func TestSettingsConfigOrigins(t *testing.T) {
 	cfg := &config.Config{DisplayTimezone: "America/New_York"}
 	running := map[string]string{"display_timezone": time.UTC.String(), "show_lang_code": "zh-CN"}
 	saved := map[string]string{"display_timezone": "UTC", "show_lang_code": "en-US"}
-	origins := settingsConfigOrigins(cfg, running, saved, true)
-	if origins["display_timezone"] != (settingsConfigOrigin{"runtime_override", "matches_running"}) ||
-		origins["show_lang_code"] != (settingsConfigOrigin{"default", "differs_from_running"}) {
+	origins := safeguard.SettingsConfigOrigins(cfg, running, saved, true)
+	if origins["display_timezone"] != (safeguard.SettingsConfigOrigin{RunningSource: "runtime_override", RestartState: "matches_running"}) ||
+		origins["show_lang_code"] != (safeguard.SettingsConfigOrigin{RunningSource: "default", RestartState: "differs_from_running"}) {
 		t.Fatalf("unexpected config provenance: %+v", origins)
 	}
-	if got := settingsConfigOrigins(cfg, running, saved, false)["show_lang_code"].RestartState; got != "unavailable" {
+	if got := safeguard.SettingsConfigOrigins(cfg, running, saved, false)["show_lang_code"].RestartState; got != "unavailable" {
 		t.Fatalf("read-only caller learned saved state: %q", got)
 	}
-	if got := settingsConfigOrigins(cfg, running, nil, true)["show_lang_code"].RestartState; got != "unsaved" {
+	if got := safeguard.SettingsConfigOrigins(cfg, running, nil, true)["show_lang_code"].RestartState; got != "unsaved" {
 		t.Fatalf("missing override should be unsaved, got %q", got)
 	}
 }

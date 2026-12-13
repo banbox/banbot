@@ -39,16 +39,16 @@ type DevDeps struct {
 	SetupArgs   *config.CmdArgs
 	Maintenance ddata.DataToolsRunner
 	// BacktestPreflight validates engine configuration without opening services.
-	BacktestPreflight func(*config.RunSpec) error
-	InspectBacktest   func(*config.RunSpec) (*common.BacktestInspection, error)
-	DeploymentConfig  *config.RunSpec
-	InspectPaper      func(context.Context, *config.RunSpec, string) []wdeploy.Check
+	BacktestPreflight func(*config.Spec) error
+	InspectBacktest   func(*config.Spec) (*common.BacktestInspection, error)
+	DeploymentConfig  *config.Spec
+	InspectPaper      func(context.Context, *config.Spec, string) []wdeploy.Check
 	// BacktestExecutor runs queued backtests inside the server process; nil keeps one child process per backtest.
 	BacktestExecutor sched.Executor
 }
 
 func NewDevServer(deps DevDeps) (*DevServer, *errs.Error) {
-	if deps.Data == nil || deps.Data.Config == nil || deps.Data.Config.DataDir == "" {
+	if deps.Data == nil || deps.Data.Config == nil || deps.Data.Config.DataDir() == "" {
 		return nil, errs.NewMsg(errs.CodeParamRequired, "dev runtime configuration and data directory are required")
 	}
 	if !deps.SetupOnly && (deps.Data.Storage == nil || deps.Data.Symbols == nil || deps.Data.Core == nil || deps.Data.Clock == nil || deps.Data.Catalog == nil || deps.Data.Markets.Len() == 0) {

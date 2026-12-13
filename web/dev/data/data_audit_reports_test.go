@@ -28,7 +28,7 @@ const auditDetailURL = "/api/dev/data_audit_report"
 
 func dataAuditTestApp(dir string) *fiber.App {
 	server := &Handlers{Core: &common.Core{Data: &data.RuntimeDeps{
-		Env: &rtenv.Env{Config: &config.Snapshot{DataDir: dir}},
+		Env: &rtenv.Env{Config: config.NewSpecWithDirs(nil, dir, "")},
 	}}}
 	app := fiber.New()
 	MountStrictWith(app.Group("/api/dev"), server.AuditOps())

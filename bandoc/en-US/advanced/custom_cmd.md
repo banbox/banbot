@@ -44,7 +44,7 @@ go build -o bot
 
 An empty parent registers at the root; register new groups with `entry.AddGroup` first. `AddCommand(parent, *cobra.Command)` suits applications building one tree. For repeated or concurrent `entry.NewRootCommand()` calls, use `AddCommandFactory` and return a fresh command with fresh flag variables each time. One Cobra command cannot attach to two trees.
 
-Custom commands do not automatically inherit built-in configuration flags. Declare needed `--config` / `--datadir` flags and call `config.LoadRunSpec`; do not treat unparsed arguments as effective configuration or mutate configuration globals for a local flag. Propagate cancellation with `cmd.Context()` and return errors to the entry point.
+Custom commands do not automatically inherit built-in configuration flags. Declare needed `--config` / `--datadir` flags and call `config.LoadSpec`; do not treat unparsed arguments as effective configuration or mutate configuration globals for a local flag. Propagate cancellation with `cmd.Context()` and return errors to the entry point.
 
 ## Compare live bars with local data
 

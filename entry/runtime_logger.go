@@ -20,8 +20,8 @@ import (
 // Only RunCmd owns the process-wide fallback used by library diagnostics.
 var commandOwnsProcessDisplay atomic.Bool
 
-func loadCommandRunSpec(args *config.CmdArgs) (*config.RunSpec, *errs.Error) {
-	spec, err := config.LoadRunSpec(args, false)
+func loadCommandRunSpec(args *config.CmdArgs) (*config.Spec, *errs.Error) {
+	spec, err := config.LoadSpec(args, false)
 	if err == nil && commandOwnsProcessDisplay.Load() {
 		location := spec.Location()
 		log.SetDisplayLocation(location)
@@ -30,7 +30,7 @@ func loadCommandRunSpec(args *config.CmdArgs) (*config.RunSpec, *errs.Error) {
 	return spec, err
 }
 
-func runtimeLogArgs(args config.CmdArgs, snapshot *config.Snapshot, commands ...string) config.CmdArgs {
+func runtimeLogArgs(args config.CmdArgs, snapshot *config.Spec, commands ...string) config.CmdArgs {
 	if args.Logfile != "" {
 		args.Logfile = snapshot.ParsePath(args.Logfile)
 	} else if len(commands) > 0 {
@@ -38,7 +38,7 @@ func runtimeLogArgs(args config.CmdArgs, snapshot *config.Snapshot, commands ...
 		if name == "." || name == string(filepath.Separator) {
 			name = "banbot"
 		}
-		args.Logfile = filepath.Join(snapshot.DataDir, "logs", fmt.Sprintf("%s-%s-%d.log", name, commands[0], os.Getpid()))
+		args.Logfile = filepath.Join(snapshot.DataDir(), "logs", fmt.Sprintf("%s-%s-%d.log", name, commands[0], os.Getpid()))
 	}
 	return args
 }

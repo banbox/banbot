@@ -46,7 +46,7 @@ func callMCP(t *testing.T, r *mcp.Registry, level mcp.Level, name string, args a
 
 func TestMCPSubmitBacktestIdempotency(t *testing.T) {
 	dir := t.TempDir()
-	s := newTestDevServerWith(dir, func(d *DevDeps) { d.BacktestPreflight = func(*config.RunSpec) error { return nil } })
+	s := newTestDevServerWith(dir, func(d *DevDeps) { d.BacktestPreflight = func(*config.Spec) error { return nil } })
 	defer s.Stop()
 	r := s.MCPRegistry()
 	input := map[string]any{
@@ -102,7 +102,7 @@ func TestMCPDevPathsAndEditorWrite(t *testing.T) {
 	root, outside := t.TempDir(), t.TempDir()
 	server := newTestDevServer(outside)
 	defer server.Stop()
-	server.Data.Config = config.NewSnapshotWithDirs(nil, outside, root)
+	server.Data.Config = config.NewSpecWithDirs(nil, outside, root)
 	const original = "package sample\n"
 	for _, path := range []string{filepath.Join(root, "valid.go"), filepath.Join(outside, "external.go")} {
 		if err := os.WriteFile(path, []byte(original), 0600); err != nil {

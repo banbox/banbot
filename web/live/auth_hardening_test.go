@@ -14,6 +14,7 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banbot/web/base"
+	"github.com/banbox/banbot/web/live/access"
 	"github.com/gofiber/fiber/v2"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/gorilla/websocket"
@@ -34,7 +35,7 @@ func TestSecureEqual(t *testing.T) {
 		{"a", "A", false},
 	}
 	for _, c := range cases {
-		if got := secureEqual(c.a, c.b); got != c.want {
+		if got := access.SecureEqual(c.a, c.b); got != c.want {
 			t.Fatalf("secureEqual(%q,%q)=%v want %v", c.a, c.b, got, c.want)
 		}
 	}
@@ -65,11 +66,11 @@ func TestWP12LoginPasswordAndHash(t *testing.T) {
 		{Username: "blocked", PasswordHash: hash, AllowIPs: []string{"192.0.2.1"}},
 	}}
 	deps := testHandlerDeps(t)
-	deps.Config = config.NewSnapshot(&config.Config{APIServer: cfg, Accounts: map[string]*config.AccountConfig{
+	deps.Config = config.NewSpec(&config.Config{APIServer: cfg, Accounts: map[string]*config.AccountConfig{
 		"acc": {APIServer: &config.AccPwdRole{PasswordHash: hash, Role: "trade"}},
 	}})
 	app := fiber.New()
-	newAPIHandlers(deps).regApiPub(app.Group("/api"))
+	newAPIHandlers(deps).RegApiPub(app.Group("/api"))
 	for _, tc := range []struct {
 		user, password, role string
 	}{
@@ -118,10 +119,10 @@ func TestWP12LegacyWriteRouteRoles(t *testing.T) {
 				})
 			}
 			deps := testHandlerDeps(t)
-			deps.Config = config.NewSnapshot(&config.Config{APIServer: cfg})
+			deps.Config = config.NewSpec(&config.Config{APIServer: cfg})
 			h := newAPIHandlers(deps)
 			app := fiber.New(fiber.Config{ErrorHandler: base.ErrHandler})
-			h.regApiBiz(app.Group("/api/bot", h.authMiddleware(wp12Secret)))
+			h.RegApiBiz(app.Group("/api/bot", h.AuthMiddleware(wp12Secret)))
 			for _, route := range []struct{ path, role string }{
 				{"exit_order", "trade"}, {"close_exg_pos", "trade"}, {"delay_entry", "trade"},
 				{"calc_profits", "trade"}, {"refresh_wallet", "operate"}, {"start_trade_download", "operate"},
@@ -162,12 +163,12 @@ func TestStrategyCallStrictWriteRoles(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			deps := testHandlerDeps(t)
 			deps.Strategies = strat.NewState()
-			deps.Config = config.NewSnapshot(&config.Config{APIServer: &config.APIServerConfig{
+			deps.Config = config.NewSpec(&config.Config{APIServer: &config.APIServerConfig{
 				EnforceLegacyWriteRoles: tc.strict,
 				Users:                   []*config.UserConfig{{Username: "fixture", Password: "fixture-password", AccRoles: map[string]string{"acc": tc.role}}},
 			}})
 			app := fiber.New(fiber.Config{ErrorHandler: base.ErrHandler})
-			newAPIHandlers(deps).regApiPub(app.Group("/api"))
+			newAPIHandlers(deps).RegApiPub(app.Group("/api"))
 			req := httptest.NewRequest(http.MethodPost, "/api/strat_call", strings.NewReader(`{"token":"fixture-password"}`))
 			response := wp12Request(t, app, req)
 			if response.StatusCode != tc.want {
@@ -185,10 +186,10 @@ func TestWP12ChartAPIAuthentication(t *testing.T) {
 				{Username: "blocked", AllowIPs: []string{"192.0.2.1"}},
 			}}
 			deps := testHandlerDeps(t)
-			deps.Config = config.NewSnapshotWithDirs(&config.Config{APIServer: cfg}, t.TempDir(), "")
+			deps.Config = config.NewSpecWithDirs(&config.Config{APIServer: cfg}, t.TempDir(), "")
 			h := newAPIHandlers(deps)
 			app := fiber.New(fiber.Config{ErrorHandler: base.ErrHandler, DisableStartupMessage: true})
-			hub := h.regChartAPI(app, h.authMiddleware(wp12Secret), cfg)
+			hub := h.RegChartAPI(app, h.AuthMiddleware(wp12Secret), cfg)
 			defer func() { hub.Close(); hub.Join() }()
 			valid := wp12Token(t, "reader", time.Now().Add(time.Hour))
 			for _, route := range []struct {
@@ -281,7 +282,7 @@ func wp12Request(t *testing.T, app *fiber.App, req *http.Request) *http.Response
 
 func wp12Token(t *testing.T, user string, expires time.Time) string {
 	t.Helper()
-	token, err := jwt.NewWithClaims(jwt.SigningMethodHS256, AuthClaims{
+	token, err := jwt.NewWithClaims(jwt.SigningMethodHS256, access.AuthClaims{
 		User:             user,
 		RegisteredClaims: jwt.RegisteredClaims{ExpiresAt: jwt.NewNumericDate(expires)},
 	}).SignedString([]byte(wp12Secret))

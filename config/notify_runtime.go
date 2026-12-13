@@ -20,7 +20,7 @@ func (c *Config) CopyNotifications(src *Config, account string, inbound bool) (d
 	}
 	c.RPCChannels = nil
 	c.Mail = nil
-	c.Webhook = cloneWebhook(src.Webhook)
+	c.Webhook = cloneConfigValue(src.Webhook).(map[string]map[string]string)
 	if src.Mail != nil {
 		mail := *src.Mail
 		c.Mail = &mail

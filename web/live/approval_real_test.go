@@ -22,10 +22,9 @@ import (
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banbot/web/approval"
 	"github.com/banbox/banbot/web/base"
+	"github.com/banbox/banbot/web/live/safeguard"
 	"github.com/gofiber/fiber/v2"
 )
-
-// Every test here runs on a fake order manager and a fake (prod labelled) runtime. Nothing reaches an exchange.
 
 type approvalNoteLog struct {
 	mu     sync.Mutex
@@ -116,7 +115,7 @@ func realApprovalApp(t *testing.T, cfg config.LiveMCPConfig, opts realOpts) (*fi
 		deps.Accounts.Map()["second"] = &config.AccountConfig{}
 	}
 	roles := map[string]string{"acc": "guest", "blocked": "guest"}
-	deps.Config = config.NewSnapshotWithDirs(&config.Config{
+	deps.Config = config.NewSpecWithDirs(&config.Config{
 		Name: "mcp-real-test", Accounts: deps.AccountConfigs(),
 		APIServer: &config.APIServerConfig{
 			JWTSecretKey: liveMCPSecret, MCP: cfg, EnforceLegacyWriteRoles: !opts.noEnforceRoles,
@@ -134,17 +133,17 @@ func realApprovalApp(t *testing.T, cfg config.LiveMCPConfig, opts realOpts) (*fi
 	notes := &approvalNoteLog{}
 	deps.Notifications = notes
 	h := newAPIHandlers(deps)
-	h.initApprovals(cfg)
+	h.InitApprovals(cfg)
 	t.Cleanup(func() {
-		stopKillSwitchPersistence()
+		safeguard.StopKillSwitchPersistence()
 		core.ResetKillSwitch("test cleanup")
 	})
-	if h.approvals != nil && h.approvals.Store != nil {
-		t.Cleanup(h.approvals.Close)
+	if h.Approvals != nil && h.Approvals.Store != nil {
+		t.Cleanup(h.Approvals.Close)
 	}
 	app := fiber.New(fiber.Config{ErrorHandler: base.ErrHandler})
-	auth := h.authMiddleware(liveMCPSecret)
-	h.regApiBiz(app.Group("/api/bot", auth))
+	auth := h.AuthMiddleware(liveMCPSecret)
+	h.RegApiBiz(app.Group("/api/bot", auth))
 	h.regMCP(app, auth, cfg, nil)
 	return app, h, notes
 }
@@ -210,7 +209,7 @@ func TestRealApprovalsDefaultOff(t *testing.T) {
 	cfg := realApprovalConfig()
 	cfg.AllowRealAccount = false
 	app, h, _ := realApprovalApp(t, cfg, realOpts{})
-	if h.approvals != nil || h.approvalEnvOK() {
+	if h.Approvals != nil || h.ApprovalEnvOK() {
 		t.Fatal("approvals must stay off on a real account unless allow_real_account is set")
 	}
 	manager := &liveMCPOrderManager{}
@@ -223,12 +222,12 @@ func TestRealApprovalsDefaultOff(t *testing.T) {
 	if status != http.StatusOK {
 		t.Fatalf("list status %d", status)
 	}
-	if h.remote.CanOperate("acc") && h.approvalEnvOK() {
+	if h.Remote.CanOperate("acc") && h.ApprovalEnvOK() {
 		t.Fatal("gate opened")
 	}
 	// Paper runtimes are untouched by the new switch.
 	_, paper, _ := realApprovalApp(t, cfg, realOpts{paperRuntime: true})
-	if paper.approvals == nil || paper.approvals.Real {
+	if paper.Approvals == nil || paper.Approvals.Real {
 		t.Fatal("dry_run approvals must still work without allow_real_account")
 	}
 }
@@ -248,7 +247,7 @@ func TestRealApprovalsPrerequisites(t *testing.T) {
 			cfg := realApprovalConfig()
 			tc.cfg(&cfg)
 			_, h, _ := realApprovalApp(t, cfg, tc.opts)
-			if h.approvals != nil || h.approvalEnvOK() {
+			if h.Approvals != nil || h.ApprovalEnvOK() {
 				t.Fatal("real account approvals opened with an unmet prerequisite")
 			}
 		})
@@ -271,8 +270,8 @@ func TestRealApprovalRulesAreRejectedWithoutHardLimits(t *testing.T) {
 			cfg := realApprovalConfig()
 			mutate(&cfg.Approvals.Rules[0])
 			_, h, _ := realApprovalApp(t, cfg, realOpts{})
-			if h.approvals != nil {
-				t.Fatalf("an incomplete rule was loaded on a real account: %+v", h.approvals.Policy.Rules)
+			if h.Approvals != nil {
+				t.Fatalf("an incomplete rule was loaded on a real account: %+v", h.Approvals.Policy.Rules)
 			}
 		})
 	}
@@ -282,7 +281,7 @@ func TestRealApprovalRulesAreRejectedWithoutHardLimits(t *testing.T) {
 	bad.Principal, bad.DailyMaxCalls = "other-agent", 0
 	cfg.Approvals.Rules = append(cfg.Approvals.Rules, bad)
 	_, h, _ := realApprovalApp(t, cfg, realOpts{})
-	if h.approvals == nil || len(h.approvals.Policy.Rules) != 1 || h.approvals.Policy.Rules[0].Principal != "trader" {
+	if h.Approvals == nil || len(h.Approvals.Policy.Rules) != 1 || h.Approvals.Policy.Rules[0].Principal != "trader" {
 		t.Fatal("expected only the complete rule to load")
 	}
 }
@@ -338,12 +337,12 @@ func TestRealApprovalSelfApprovalAndExpiry(t *testing.T) {
 		t.Fatal(raw)
 	}
 	// The applicant cannot approve their own request even if they also hold an admin login.
-	record, err := h.approvals.Store.Get("test-node", "acc", id)
+	record, err := h.Approvals.Store.Get("test-node", "acc", id)
 	if err != nil {
 		t.Fatal(err)
 	}
 	record.Applicant = "approver"
-	if err := updateApprovalFixture(h.approvals.Store, record); err != nil {
+	if err := updateApprovalFixture(h.Approvals.Store, record); err != nil {
 		t.Fatal(err)
 	}
 	if got := approveAs(t, app, id, "approver", liveApprovalPassword); got != http.StatusForbidden {
@@ -353,9 +352,9 @@ func TestRealApprovalSelfApprovalAndExpiry(t *testing.T) {
 	if id2 == "" {
 		t.Fatal(raw)
 	}
-	record, _ = h.approvals.Store.Get("test-node", "acc", id2)
+	record, _ = h.Approvals.Store.Get("test-node", "acc", id2)
 	record.ExpiresAtMS = time.Now().Add(-time.Second).UnixMilli()
-	if err := updateApprovalFixture(h.approvals.Store, record); err != nil {
+	if err := updateApprovalFixture(h.Approvals.Store, record); err != nil {
 		t.Fatal(err)
 	}
 	if got := approveAs(t, app, id2, "approver", liveApprovalPassword); got != http.StatusConflict || len(manager.exitIDs()) != 0 {
@@ -563,7 +562,7 @@ func TestRealApprovalRechecksLatestPriceBeforeDispatch(t *testing.T) {
 		t.Fatal(raw)
 	}
 	// The market moves 4% before the admin approves: the notional now exceeds what was approved.
-	h.deps.Market.Prices.SetPriceAt(h.nowMS(), h.deps.Symbols.BySID(7), 26, 26)
+	h.Deps.Market.Prices.SetPriceAt(h.NowMS(), h.Deps.Symbols.BySID(7), 26, 26)
 	if got := approveAs(t, app, id, "approver", liveApprovalPassword); got != http.StatusConflict || len(manager.exitIDs()) != 0 {
 		t.Fatalf("price move returned %d, exits %v", got, manager.exitIDs())
 	}
@@ -644,15 +643,15 @@ func TestRealKillSwitchSurvivesRestart(t *testing.T) {
 	dir := t.TempDir()
 	_, _, _ = realApprovalApp(t, realApprovalConfig(), realOpts{dir: dir})
 	core.TripKillSwitch("overnight loss", "agent")
-	stopKillSwitchPersistence()
+	safeguard.StopKillSwitchPersistence()
 	core.ResetKillSwitch("simulated fresh process")
-	stopKillSwitchPersistence()
+	safeguard.StopKillSwitchPersistence()
 	_, h, _ := func() (*fiber.App, *apiHandlers, *approvalNoteLog) {
 		// A second boot on the same data directory; realApprovalApp would reset first, so build it by hand.
 		deps := testHandlerDeps(t)
 		h := newAPIHandlers(deps)
-		deps.Config = config.NewSnapshotWithDirs(&config.Config{Accounts: deps.AccountConfigs(), APIServer: &config.APIServerConfig{}}, dir, "")
-		h.initKillSwitch()
+		deps.Config = config.NewSpecWithDirs(&config.Config{Accounts: deps.AccountConfigs(), APIServer: &config.APIServerConfig{}}, dir, "")
+		h.InitKillSwitch()
 		return nil, h, nil
 	}()
 	_ = h
@@ -677,17 +676,17 @@ func TestRealKillSwitchBlockedConfigAndMarker(t *testing.T) {
 	if core.KillSwitchTripped() {
 		t.Fatal("setup")
 	}
-	if err := os.WriteFile(h.approvals.BlockFile(), nil, 0600); err != nil {
+	if err := os.WriteFile(h.Approvals.BlockFile(), nil, 0600); err != nil {
 		t.Fatal(err)
 	}
-	h.syncBlockMarker()
+	h.SyncBlockMarker()
 	if !core.KillSwitchTripped() {
 		t.Fatal("marker file did not trip the kill switch")
 	}
 	if status, _, _ := jsonRequest(t, app, http.MethodPost, "/api/bot/kill_switch", "approver", map[string]any{"action": "reset", "password": liveApprovalPassword}); status != http.StatusConflict {
 		t.Fatalf("reset with marker returned %d", status)
 	}
-	if err := os.Remove(h.approvals.BlockFile()); err != nil {
+	if err := os.Remove(h.Approvals.BlockFile()); err != nil {
 		t.Fatal(err)
 	}
 	if status, _, body := jsonRequest(t, app, http.MethodPost, "/api/bot/kill_switch", "approver", map[string]any{"action": "reset", "password": liveApprovalPassword}); status != http.StatusOK {
@@ -774,8 +773,8 @@ func TestRealUnknownDispatchPausesPrincipal(t *testing.T) {
 		t.Fatalf("approving for a paused principal returned %d", got)
 	}
 	// Reconciliation finds no order evidence and keeps the outcome unknown (needs review).
-	h.approvals.ReconcileAll(time.Now(), 0)
-	stored, err := h.approvals.Store.Get("test-node", "acc", first)
+	h.Approvals.ReconcileAll(time.Now(), 0)
+	stored, err := h.Approvals.Store.Get("test-node", "acc", first)
 	if err != nil || stored.Status != "unknown" || stored.Reconciliation == nil || stored.Reconciliation.Conclusion != "needs_review" {
 		t.Fatalf("reconciliation without evidence: %+v %v", stored, err)
 	}
@@ -798,14 +797,14 @@ func TestRealInterruptedDispatchIsReconciledAndPauses(t *testing.T) {
 	_, h, notes := realApprovalApp(t, realApprovalConfig(), realOpts{})
 	record := claimApprovalFixture(t, h, "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "close_order")
 	record.DispatchedAtMS = time.Now().Add(-approval.DispatchTimeout - time.Second).UnixMilli()
-	if err := updateApprovalFixture(h.approvals.Store, record); err != nil {
+	if err := updateApprovalFixture(h.Approvals.Store, record); err != nil {
 		t.Fatal(err)
 	}
-	if id, err := h.approvals.Store.PausedApproval("test-node", "acc", "trader", "", time.Now(), approval.DispatchTimeout); err != nil || id != record.ID {
+	if id, err := h.Approvals.Store.PausedApproval("test-node", "acc", "trader", "", time.Now(), approval.DispatchTimeout); err != nil || id != record.ID {
 		t.Fatalf("a timed out dispatching record must pause its principal: %q %v", id, err)
 	}
-	h.approvals.ReconcileAll(time.Now(), 0)
-	stored, _ := h.approvals.Store.Get("test-node", "acc", record.ID)
+	h.Approvals.ReconcileAll(time.Now(), 0)
+	stored, _ := h.Approvals.Store.Get("test-node", "acc", record.ID)
 	if stored.Status != "unknown" || stored.Reconciliation == nil || stored.Reconciliation.Source != "insufficient_evidence" {
 		t.Fatalf("no evidence must keep the approval unknown: %+v", stored)
 	}
@@ -814,9 +813,9 @@ func TestRealInterruptedDispatchIsReconciledAndPauses(t *testing.T) {
 	limits := approval.DispatchLimits{DailyCalls: 1}
 	other := journalApprovalFixture("cccccccccccccccccccccccccccccccc")
 	other.Node, other.Account, other.Applicant = "test-node", "acc", "trader"
-	other = createJournalFixture(t, h.approvals.Store, other)
+	other = createJournalFixture(t, h.Approvals.Store, other)
 	other.Status = "dispatching"
-	if err := h.approvals.Store.Transition(other, "pending", &limits); err == nil {
+	if err := h.Approvals.Store.Transition(other, "pending", &limits); err == nil {
 		t.Fatal("an unknown dispatch released its daily quota")
 	}
 }
@@ -826,23 +825,23 @@ func TestRealConsecutiveFailuresTripKillSwitch(t *testing.T) {
 	_, h, notes := realApprovalApp(t, cfg, realOpts{})
 	record := journalApprovalFixture("dddddddddddddddddddddddddddddddd")
 	record.Node, record.Account, record.Status = "test-node", "acc", "unknown"
-	if h.approvals.Policy.FailureTripLimit(true) != 3 {
+	if h.Approvals.Policy.FailureTripLimit(true) != 3 {
 		t.Fatal("default must be 3")
 	}
-	h.approvals.AfterDispatch(record)
-	h.approvals.AfterDispatch(record)
+	h.Approvals.AfterDispatch(record)
+	h.Approvals.AfterDispatch(record)
 	if core.KillSwitchTripped() {
 		t.Fatal("tripped too early")
 	}
 	record.Status = "succeeded"
-	h.approvals.AfterDispatch(record) // a success resets the streak
+	h.Approvals.AfterDispatch(record) // a success resets the streak
 	record.Status = "unknown"
-	h.approvals.AfterDispatch(record)
-	h.approvals.AfterDispatch(record)
+	h.Approvals.AfterDispatch(record)
+	h.Approvals.AfterDispatch(record)
 	if core.KillSwitchTripped() {
 		t.Fatal("the streak was not reset by a success")
 	}
-	h.approvals.AfterDispatch(record)
+	h.Approvals.AfterDispatch(record)
 	if !core.KillSwitchTripped() || !strings.Contains(core.KillSwitch().Reason, "3 consecutive") || core.KillSwitch().By != "system" {
 		t.Fatalf("3 consecutive failures must trip: %+v", core.KillSwitch())
 	}
@@ -851,7 +850,7 @@ func TestRealConsecutiveFailuresTripKillSwitch(t *testing.T) {
 	cfg = realApprovalConfig()
 	cfg.Approvals.MaxConsecutiveFailures = 1
 	_, h2, _ := realApprovalApp(t, cfg, realOpts{})
-	h2.approvals.AfterDispatch(record)
+	h2.Approvals.AfterDispatch(record)
 	if !core.KillSwitchTripped() {
 		t.Fatal("max_consecutive_failures=1 did not trip")
 	}

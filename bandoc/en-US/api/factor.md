@@ -2,7 +2,7 @@
 
 This page covers `factor`, `factor/expr`, `factor/research` and `factor/runner`. See [Multi-factor strategies](../guide/factor.md) for configuration and workflows.
 
-Root `backtest` / `trade` dispatch factor, time-series or mixed policies from one YAML `RunSpec`. Root `research`, `validate --spec`, `explain --spec` and `data archive` provide research, standalone expression compilation and archive conversion. The APIs below embed the factor engine in your own Go program.
+Root `backtest` / `trade` dispatch factor, time-series or mixed policies from one YAML `Spec`. Root `research`, `validate --spec`, `explain --spec` and `data archive` provide research, standalone expression compilation and archive conversion. The APIs below embed the factor engine in your own Go program.
 
 | Package | Components | Responsibility |
 | --- | --- | --- |

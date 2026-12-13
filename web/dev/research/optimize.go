@@ -40,7 +40,7 @@ func optimizeID(raw string) (int64, error) {
 	return id, nil
 }
 
-func (s *Handlers) optimizeSpec(req OptimizeRequest) (*config.RunSpec, error) {
+func (s *Handlers) optimizeSpec(req OptimizeRequest) (*config.Spec, error) {
 	paths := s.ConfigPaths
 	noDefault := false
 	if len(req.Paths) != 0 || len(req.Configs) != 0 {
@@ -55,7 +55,7 @@ func (s *Handlers) optimizeSpec(req OptimizeRequest) (*config.RunSpec, error) {
 		defer os.RemoveAll(dir)
 		paths, noDefault = resolved, true
 	}
-	spec, err := config.LoadRunSpec(&config.CmdArgs{Configs: paths, DataDir: s.DataDir(), NoDefault: noDefault}, false)
+	spec, err := config.LoadSpec(&config.CmdArgs{Configs: paths, DataDir: s.DataDir(), NoDefault: noDefault}, false)
 	if err != nil {
 		return nil, fiber.NewError(fiber.StatusBadRequest, err.Short())
 	}

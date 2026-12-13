@@ -23,9 +23,9 @@ func TestWebBacktestUsesUnifiedRunSpecWithoutTSProjection(t *testing.T) {
 				raw += "markets:\n  crypto: {venue: binance, type: linear}\ntime_start: '2024-01-01'\ntime_end: '2024-01-02'\nwallet_amounts: {USDT: 10000}\nbase_currency: USDT\nstake_amount: 10\ndatabase:\n  url: postgres://local/test\nrun_timeframes: [1m]\n"
 			}
 			called := false
-			server.backtestPreflight = func(spec *config.RunSpec) error {
+			server.backtestPreflight = func(spec *config.Spec) error {
 				called = true
-				if spec.Config().Data["namespace"] != "research-input" || spec.Config().Execution["mode"] != "events" {
+				if spec.View().Data["namespace"] != "research-input" || spec.View().Execution["mode"] != "events" {
 					return fmt.Errorf("advanced fields were lost")
 				}
 				return nil
@@ -39,8 +39,8 @@ func TestWebBacktestUsesUnifiedRunSpecWithoutTSProjection(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !called || len(metadata.RunPolicy) != len(spec.Config().RunPolicy) || !strings.Contains(string(output), "engine: factor") || !strings.Contains(string(output), "namespace: research-input") {
-				t.Fatalf("unified Web config was projected to TS: metadata=%v output=%s", metadata.RunPolicy, output)
+			if !called || len(metadata.Policies) != len(spec.View().Policies) || !strings.Contains(string(output), "engine: factor") || !strings.Contains(string(output), "namespace: research-input") {
+				t.Fatalf("unified Web config was projected to TS: metadata=%v output=%s", metadata.Policies, output)
 			}
 			archive, err := spec.ResolvePath("run_policy[0].archive")
 			if err != nil || archive != filepath.Join(server.DataDir(), "fixtures", "history.jsonl") {
@@ -50,7 +50,7 @@ func TestWebBacktestUsesUnifiedRunSpecWithoutTSProjection(t *testing.T) {
 				t.Fatal(err)
 			}
 			os.RemoveAll(dir)
-			reloaded, specErr := config.LoadRunSpec(&config.CmdArgs{Configs: []string{filepath.Join(server.DataDir(), "replay.yml")}, NoDefault: true, DataDir: server.DataDir()}, false)
+			reloaded, specErr := config.LoadSpec(&config.CmdArgs{Configs: []string{filepath.Join(server.DataDir(), "replay.yml")}, NoDefault: true, DataDir: server.DataDir()}, false)
 			if specErr != nil {
 				t.Fatal(specErr)
 			}
@@ -81,7 +81,7 @@ func TestWebBacktestRetainsTSProfileAndPreflightFailures(t *testing.T) {
 			}
 		})
 	}
-	server.backtestPreflight = func(*config.RunSpec) error { return fmt.Errorf("mode/capability rejected before services") }
+	server.backtestPreflight = func(*config.Spec) error { return fmt.Errorf("mode/capability rejected before services") }
 	dir, paths, err := runcfg.Prepare(server.ProjectPath, map[string]string{"@config.yml": webFactorConfig}, []string{"@config.yml"})
 	if err != nil {
 		t.Fatal(err)

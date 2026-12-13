@@ -30,13 +30,13 @@ registry 首次接管已有 `instrument_q` 目录时，新增逻辑 symbol 会�
 
 | 字段 | 当前职责 |
 | --- | --- |
-| `Env`（内嵌 `*rtenv.Env`） | 共享只读句柄，字段经提升直接可用：`Core`（`core.State`：运行模式 `Mode`/`EnvKind`、pairs、订单匹配周期、运行和取消状态；模式与热读设置在构造期固定）、`Config`（`config.Snapshot`：构造时深拷贝的配置与目录）、`Clock`（`btime.ClockState`：实时或模拟时间）、`Symbols`（`orm.Catalog`：品种索引、identity、市场绑定、订阅和 recovery root）、`Storage`（`orm.Storage`：显式连接池、数据库后端和存储协调身份）、`Markets`（`exg.Markets`） |
+| `Env`（内嵌 `*rtenv.Env`） | 共享只读句柄，字段经提升直接可用：`Core`（`core.State`：运行模式 `Mode`/`EnvKind`、pairs、订单匹配周期、运行和取消状态；模式与热读设置在构造期固定）、`Config`（`config.Spec`：冻结的配置、来源与目录；Runtime 持有自己的一份拷贝，只有 `SyncMarkets` 经 `Spec.Resolve` 就地安装解析后的品种名）、`Clock`（`btime.ClockState`：实时或模拟时间）、`Symbols`（`orm.Catalog`：品种索引、identity、市场绑定、订阅和 recovery root）、`Storage`（`orm.Storage`：显式连接池、数据库后端和存储协调身份）、`Markets`（`exg.Markets`） |
 | `Market` | `marketstate.MarketState`：价格和复制进度 |
 | `Batch` | `strat.BatchState`：batch 队列和 `LastBatchMS` |
 | `Strategies` | `strat.State`：策略实例、jobs、订阅字段、性能状态与 pair hooks |
 | `Orders` | `ormo.OrderState`：任务、活动订单、历史订单与执行选项 |
 | `Trading` | `biz.TradingState`：订单管理器、钱包、快照调度状态 |
-| `Accounts` | `rtenv.AccountBook`：执行账户配置的克隆与保护其运行期字段（`StakePctAmt`）的锁；Trader、钱包、策略按指针共享同一个 book |
+| `Accounts` | `rtenv.AccountBook`：不可变的执行账户配置，加上唯一随运行变化的状态——按百分比开单的实时金额（`StakePctAmt/SetStakePctAmt/UpdateStakePctAmt`，book 自带锁）；Trader、钱包、策略按指针共享同一个 book |
 | `exec`（`Exec`） | 执行组合，三选一：`localExec`（本进程账本：回测、dry_run、围栏 SDK 的生产本地账户）、`sharedExec`（借用进程拥有的 `SharedAccount`）、`hubExec`（经 Hub 端口下单：远端无账户，或内嵌 Hub 持有同一借用）。构造后不变；`BizDeps()` 取其 `binding()`（`biz.ExecBinding`） |
 | `life`（`lifecycle`） | 停止/关闭状态机：关闭相位、停止所有权、`OnCloseWait` 等待者、调度器停止记录、回调租约计数 |
 | `Cron` | 实例 scheduler（`sched.Scheduler`），构造时绑定语言和时区 |
@@ -47,7 +47,7 @@ registry 首次接管已有 `instrument_q` 目录时，新增逻辑 symbol 会�
 
 ## 3. 显式入口、inspection 与因子状态
 
-entry 的根命令 backtest/trade 加载同一 RunSpec，根据 run_policy 的 engine 装配时序、因子或 mixed。因子回测 mode 依次取 CLI、execution.mode、默认 events，mixed 要求 events。Web/CLI 预检共享无资源的因子配置验证。runtimeplan.Inspect 创建局部 Core、Clock、Symbols 和 strat.State，只在这些局部状态上收集需求。
+entry 的根命令 backtest/trade 加载同一 Spec，根据 run_policy 的 engine 装配时序、因子或 mixed。因子回测 mode 依次取 CLI、execution.mode、默认 events，mixed 要求 events。Web/CLI 预检共享无资源的因子配置验证。runtimeplan.Inspect 创建局部 Core、Clock、Symbols 和 strat.State，只在这些局部状态上收集需求。
 
 Runtime 的可选 FactorState 通过 runner.CloneConfig 接管配置容器，不再 JSON 往返和手工恢复句柄。列表顺序、重复项、nil/空容器保留；Plan、ComputationGroup、PortfolioBuilder、HistoricalInput、ObserveBatch 保持借用身份。复制保留非法 NaN/Inf 拒绝，但不代替 runner.ValidateReplayConfig/ValidateLiveConfig。
 
@@ -118,7 +118,6 @@ Runtime 路径不读取下列状态；它们服务于无 Runtime 的命令行维
 | 状态 | 位置 | 内容 | 仍在读取的非测试代码 |
 | --- | --- | --- | --- |
 | 进程目录 | `config/types.go`：`DataDir`、`stratDir`；`config/biz.go`：`GetDataDir/GetDataDirSafe/GetStratDir` | 由 `-datadir`（`CmdArgs.Init`）或环境变量 `BanDataDir`/`BanStratDir` 得到的目录缓存；`config` 包仅有的包级配置值 | `GetDataDir*`：`orm`（默认存储路径、锁目录、品种表快照）；`GetStratDir`：`strat` |
-| 语言消息表 | `config/biz.go`：`langMsgs`（`LoadLangMessages`、`SetLangMsgs`、`GetLangMsgBy`） | 静态的多语言消息文本 | `live`、`rpc` |
 | 其他 `core` 包级变量 | `core/data.go`、`core/common.go` | `ExitCalls`、`SysLang`、`Ctx`、`StopAll`；`Version`/`UIVersion` | `SysLang`：`sysx.Setup`（由 `entry.SetupProcess` 调用）；`Ctx`：`core`；`StopAll`：`entry`；`ExitCalls` 由 `core.AddExitCall/RunExitCalls` 访问 |
 | 熔断开关 | `core/killswitch.go`：`TripKillSwitch` 等 | Agent 写操作的进程级熔断状态；订阅者（`biz.EnableKillSwitchPersistence` 的实例守卫、`ScriptPreAuthGuard`）各自持有通知器与状态，`core.OnKillSwitch` 无退订，守卫停止后变为空操作 | 订阅它的写入口 |
 | 展示时区 | `btime/main.go`：`LocShow`、`hostLocation` | 展示时区回退值；`btime` 没有包级模拟时钟，`UTCStamp/UTCTime` 始终是真实时间，回测时间只在各 Runtime 的 `ClockState` | `DisplayLocation`/`HostLocation`：`config`、`orm`、`biz`、`rpc`、`web`；`UTCStamp/UTCTime`：`banio`、`orm`、`rpc` |

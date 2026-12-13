@@ -57,7 +57,7 @@ func getJSON(t *testing.T, app *fiber.App, path string, into any) {
 func TestSimulatedAccountSnapshotAndBalance(t *testing.T) {
 	deps := testHandlerDeps(t)
 	deps.DefaultAccount = "acc"
-	deps.Config = config.NewSnapshot(&config.Config{Accounts: deps.AccountConfigs(), BaseCurrency: "USDT",
+	deps.Config = config.NewSpec(&config.Config{Accounts: deps.AccountConfigs(), BaseCurrency: "USDT",
 		WalletAmounts: map[string]float64{"USDT": 1000, "EUR": 200}})
 	biz.InitFakeWallets(deps)
 	app := fiber.New()

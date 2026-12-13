@@ -15,17 +15,17 @@ import (
 )
 
 func TestRuntimeDefaultLogPaths(t *testing.T) {
-	snapshot := config.NewSnapshotWithDirs(&config.Config{Name: "test-bot"}, t.TempDir(), "")
+	snapshot := config.NewSpecWithDirs(&config.Config{Name: "test-bot"}, t.TempDir(), "")
 	trade := runtimeLogArgs(config.CmdArgs{}, snapshot, "trade")
 	spider := runtimeLogArgs(config.CmdArgs{}, snapshot, "spider")
-	if trade.Logfile == spider.Logfile || filepath.Dir(trade.Logfile) != filepath.Join(snapshot.DataDir, "logs") {
+	if trade.Logfile == spider.Logfile || filepath.Dir(trade.Logfile) != filepath.Join(snapshot.DataDir(), "logs") {
 		t.Fatalf("default log paths are not isolated: %q, %q", trade.Logfile, spider.Logfile)
 	}
 	if !strings.Contains(filepath.Base(trade.Logfile), "test-bot-trade-") || !strings.Contains(filepath.Base(spider.Logfile), "test-bot-spider-") {
 		t.Fatal("default paths do not identify bot and command")
 	}
 	explicit := runtimeLogArgs(config.CmdArgs{Logfile: "$/custom.log"}, snapshot, "trade")
-	if explicit.Logfile != filepath.Join(snapshot.DataDir, "custom.log") {
+	if explicit.Logfile != filepath.Join(snapshot.DataDir(), "custom.log") {
 		t.Fatalf("explicit path lost: %q", explicit.Logfile)
 	}
 	if runtimeLogArgs(config.CmdArgs{}, snapshot).Logfile != "" {

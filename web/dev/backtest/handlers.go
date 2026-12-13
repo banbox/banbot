@@ -10,12 +10,12 @@ import (
 // Handlers serves the backtest domain over the shared core.
 type Handlers struct {
 	*common.Core
-	backtestPreflight func(*config.RunSpec) error
-	inspectBacktest   func(*config.RunSpec) (*common.BacktestInspection, error)
+	backtestPreflight func(*config.Spec) error
+	inspectBacktest   func(*config.Spec) (*common.BacktestInspection, error)
 }
 
 // New binds the backtest domain and attaches its task scheduler and task-view hook to the core.
-func New(c *common.Core, preflight func(*config.RunSpec) error, inspect func(*config.RunSpec) (*common.BacktestInspection, error)) *Handlers {
+func New(c *common.Core, preflight func(*config.Spec) error, inspect func(*config.Spec) (*common.BacktestInspection, error)) *Handlers {
 	h := &Handlers{Core: c, backtestPreflight: preflight, inspectBacktest: inspect}
 	c.Sched = h.NewScheduler()
 	c.Notify = c.Sched.Queue()

@@ -4,20 +4,11 @@ import (
 	"fmt"
 	"maps"
 	"slices"
-	"strings"
 )
-
-// Only an explicit engine opts a strategy into identity/budget semantics.
-// Versionless v0.5 policies keep their open More map, including same-name keys.
-func hasPolicyEngine(fields map[string]any) bool {
-	return fields["engine"] == EngineTimeSeries || fields["engine"] == EngineFactor
-}
 
 // ts_facade is a removed key: it stays in the allowed list only so that
 // validateAdvanced can reject it with an explicit message instead of the generic
 // unknown-field error.
-var accountExecutionKeys = strings.Fields("ts_facade mode store history sender_lease_dir hub_socket live_provider funding_policy protection_mode order_mode near_limit_bps paper_fill_model instruments margin_rate max_account_margin max_virtual_gross strategy_gross_limit")
-var factorPolicyKeys = strings.Fields("archive chunks snapshot combo portfolio decision research manifest prices funding_source initial_nav max_records definition expressions option_expiry_source terminal_settlement_source pit_min_universe_ratio pit_delist_penalty_bps universe rolling_universe")
 
 func factorFields(fields map[string]any) map[string]any {
 	if fields["engine"] != EngineFactor {
@@ -159,9 +150,6 @@ var marketListKeys = []string{"asset", "kind", "quote", "settle"}
 
 // normalizeMarketLayer rejects the removed single-venue keys and lets the list-valued market and policy fields
 // be written as one scalar (`quote: USDT`, `markets: crypto`).
-// marketKeys are the keys of a `markets.<label>` entry.
-var marketKeys = []string{"adjust", "asset", "broker", "data", "kind", "margin_mode", "options", "profile", "quote", "roll", "rules", "settle", "type", "universe", "venue"}
-
 func normalizeMarketLayer(layer map[string]any) error {
 	// sorted, so a configuration with several removed keys always reports the same one
 	for _, key := range slices.Sorted(maps.Keys(removedRootKeys)) {
@@ -182,19 +170,8 @@ func normalizeMarketLayer(layer map[string]any) error {
 			if !ok {
 				return fmt.Errorf("markets.%s must be a mapping", label)
 			}
-			// a misspelt key (`brokr: x`) must not silently turn a live market into a research-only one
-			for _, key := range slices.Sorted(maps.Keys(market)) {
-				if !slices.Contains(marketKeys, key) {
-					return fmt.Errorf("markets.%s.%s is not a market key (known: %s)", label, key, strings.Join(marketKeys, ", "))
-				}
-			}
-			if rules, ok := market["rules"].(map[string]any); ok {
-				for _, key := range slices.Sorted(maps.Keys(rules)) {
-					if key != "class" && key != "symbols" {
-						return fmt.Errorf("markets.%s.rules.%s is not a rules key (known: class, symbols)", label, key)
-					}
-				}
-			}
+			// a misspelt key (`brokr: x`) must not silently turn a live market into a research-only one: the
+			// decoder rejects every key the MarketConfig / MarketRules tags do not declare
 			for _, key := range marketListKeys {
 				if text, ok := market[key].(string); ok {
 					market[key] = []any{text}
@@ -237,4 +214,46 @@ func normalizeMarketLayer(layer map[string]any) error {
 		}
 	}
 	return nil
+}
+
+// sanitizeStoredLayer drops what a current build refuses from a stored snapshot layer and reports each drop:
+// the removed single-venue root keys, credentials nested under a venue name, and unknown credential keys.
+func sanitizeStoredLayer(layer map[string]any, source string, warnings *[]string) {
+	warn := func(format string, args ...any) {
+		*warnings = append(*warnings, source+": "+fmt.Sprintf(format, args...))
+	}
+	for _, key := range slices.Sorted(maps.Keys(removedRootKeys)) {
+		if _, exists := layer[key]; exists {
+			warn("`%s` is no longer a configuration key: %s", key, removedRootKeys[key])
+			delete(layer, key)
+		}
+	}
+	accounts, _ := layer["accounts"].(map[string]any)
+	for name, raw := range accounts {
+		account, _ := raw.(map[string]any)
+		for key, value := range account {
+			if key == "prod" || key == "test" {
+				block, ok := value.(map[string]any)
+				if !ok {
+					continue
+				}
+				for item := range block {
+					if !slices.Contains(credentialKeys, item) {
+						warn("accounts.%s.%s.%s is not a credential key", name, key, item)
+						delete(block, item)
+					}
+				}
+				continue
+			}
+			if nested, ok := value.(map[string]any); ok {
+				_, a := nested["api_key"]
+				_, b := nested["prod"]
+				_, c := nested["test"]
+				if a || b || c {
+					warn("accounts.%s.%s: credentials are no longer nested under the venue name", name, key)
+					delete(account, key)
+				}
+			}
+		}
+	}
 }

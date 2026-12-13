@@ -38,7 +38,7 @@ func derivedDiagnosticFixture(t *testing.T) (*Handlers, *fiber.App, *orm.Instrum
 	}
 	// One linear market on the venue: its spot instrument is outside the markets, i.e. reference data.
 	s := &Handlers{Core: &common.Core{Data: &data.RuntimeDeps{
-		Env: &rtenv.Env{Symbols: symbols, Config: config.NewSnapshotWithDirs(&config.Config{BaseCurrency: "USDT"}, t.TempDir(), "")},
+		Env: &rtenv.Env{Symbols: symbols, Config: config.NewSpecWithDirs(&config.Config{BaseCurrency: "USDT"}, t.TempDir(), "")},
 	}}}
 	bindTestMarkets(s, fakeVenue(symbol.Scope, exg.MarketTypeOf(symbol.Kind, symbol.Inverse)))
 	app := fiber.New(fiber.Config{ReadBufferSize: 2 * wdata.MaxDerivedQuery})

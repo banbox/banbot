@@ -3,8 +3,9 @@
 package config
 
 import (
-	"golang.org/x/sys/windows"
 	"os"
+
+	"golang.org/x/sys/windows"
 )
 
 func acquireConfigFileLock(path string) (*os.File, error) {

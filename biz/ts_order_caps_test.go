@@ -112,7 +112,7 @@ func setupTSCapsBacktest(t *testing.T, symbol string, initPrice float64) (*SimBr
 		WalletAmounts: map[string]float64{"USDT": 100_000},
 		Accounts:      map[string]*config.AccountConfig{"default": {Leverage: 5}},
 	}
-	cfg := config.NewSnapshotWithDirs(cfgData, t.TempDir(), "")
+	cfg := config.NewSpecWithDirs(cfgData, t.TempDir(), "")
 	exgMock := newTSCapsMockExchange(symbol)
 	market := marketstate.NewMarketState()
 	deps := &RuntimeDeps{
@@ -560,7 +560,7 @@ func TestSharedOrderMgrStopLimitAndOCOGroup(t *testing.T) {
 	exs := &orm.Instrument{ID: 1, Scope: "binance", Kind: orm.KindPerp, Symbol: symbol}
 	symbols := orm.NewCatalog()
 	_ = symbols.SetInstruments([]*orm.Instrument{exs})
-	cfg := config.NewSnapshotWithDirs(&config.Config{Accounts: map[string]*config.AccountConfig{"default": {}}}, t.TempDir(), "")
+	cfg := config.NewSpecWithDirs(&config.Config{Accounts: map[string]*config.AccountConfig{"default": {}}}, t.TempDir(), "")
 	deps := &RuntimeDeps{
 		Env: &rtenv.Env{Core: coreState, Clock: clock, Config: cfg, Symbols: symbols},
 

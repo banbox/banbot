@@ -158,7 +158,7 @@ func TestWebEditorDigestSurvivesReadOnlyConfigLoad(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := config.LoadRunSpec(&config.CmdArgs{Configs: []string{path}, NoDefault: true, DataDir: server.DataDir()}, false); err != nil {
+	if _, err := config.LoadSpec(&config.CmdArgs{Configs: []string{path}, NoDefault: true, DataDir: server.DataDir()}, false); err != nil {
 		t.Fatal(err)
 	}
 	loaded, err := os.ReadFile(path)

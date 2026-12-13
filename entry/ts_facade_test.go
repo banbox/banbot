@@ -9,9 +9,9 @@ import (
 	"github.com/banbox/banbot/config"
 )
 
-func tsFacadeSpec(t *testing.T, yaml string) *config.RunSpec {
+func tsFacadeSpec(t *testing.T, yaml string) *config.Spec {
 	t.Helper()
-	spec, err := config.LoadRunSpec(&config.CmdArgs{NoDefault: true, DataDir: t.TempDir(), ConfigData: yaml}, false)
+	spec, err := config.LoadSpec(&config.CmdArgs{NoDefault: true, DataDir: t.TempDir(), ConfigData: yaml}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -26,7 +26,7 @@ func TestTSFacadeKeyRejectedEverywhere(t *testing.T) {
 			"execution": strings.Replace(timeSeriesExecutionYAML(), "execution:\n", "execution:\n  live_provider: custom\n  ts_facade: "+value+"\n", 1),
 			"account":   strings.Replace(timeSeriesExecutionYAML(), "accounts: {default: {}}", "accounts: {default: {ts_facade: "+value+"}}", 1),
 		} {
-			_, err := config.LoadRunSpec(&config.CmdArgs{NoDefault: true, DataDir: t.TempDir(), ConfigData: body}, false)
+			_, err := config.LoadSpec(&config.CmdArgs{NoDefault: true, DataDir: t.TempDir(), ConfigData: body}, false)
 			if err == nil || !strings.Contains(err.Error(), "ts_facade") || !strings.Contains(err.Error(), "removed") || !strings.Contains(err.Error(), "delete this key") {
 				t.Errorf("%s/%s: ts_facade accepted or unclear error: %v", name, value, err)
 			}

@@ -23,7 +23,7 @@ func TestOnboardingStatusAuthAndWorkspaceIsolation(t *testing.T) {
 	args := &config.CmdArgs{Configs: config.ArrString{"original.yml"}, ConfigData: secret, TimeZone: "UTC"}
 	server, err := NewDevServer(DevDeps{
 		Data: &data.RuntimeDeps{
-			Env: &rtenv.Env{Config: config.NewSnapshotWithDirs(&config.Config{
+			Env: &rtenv.Env{Config: config.NewSpecWithDirs(&config.Config{
 				Database: &config.DatabaseConfig{Url: secret},
 			}, t.TempDir(), "")},
 		},
@@ -89,7 +89,7 @@ func TestOnboardingStatusAuthAndWorkspaceIsolation(t *testing.T) {
 			t.Fatalf("unexpected status: %+v", status)
 		}
 		other := newDevServer(DevDeps{Data: &data.RuntimeDeps{
-			Env: &rtenv.Env{Config: config.NewSnapshotWithDirs(&config.Config{}, t.TempDir(), "")},
+			Env: &rtenv.Env{Config: config.NewSpecWithDirs(&config.Config{}, t.TempDir(), "")},
 		}, SetupOnly: true})
 		t.Cleanup(func() { other.Stop() })
 		empty := other.deploy.SetupService().Onboarding(context.Background())

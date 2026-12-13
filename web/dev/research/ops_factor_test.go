@@ -71,7 +71,7 @@ func TestFactorWorkbenchCompilerDiagnostics(t *testing.T) {
 func TestFactorResearchAccessAndArtifactPaging(t *testing.T) {
 	dir := t.TempDir()
 	server := newDevServer(testDeps{Data: &data.RuntimeDeps{
-		Env: &rtenv.Env{Config: &config.Snapshot{DataDir: dir}},
+		Env: &rtenv.Env{Config: config.NewSpecWithDirs(nil, dir, "")},
 	}})
 	defer server.Stop()
 	app := fiber.New()

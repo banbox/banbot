@@ -37,7 +37,7 @@ func TestStaticPreflightPreservesFilesOriginsAndDoesNotQueue(t *testing.T) {
 	if err := os.WriteFile(path, []byte(raw), 0600); err != nil {
 		t.Fatal(err)
 	}
-	server.inspectBacktest = func(spec *config.RunSpec) (*common.BacktestInspection, error) {
+	server.inspectBacktest = func(spec *config.Spec) (*common.BacktestInspection, error) {
 		archive, err := spec.ResolvePath("run_policy[0].archive")
 		if err != nil || archive != filepath.Join(server.DataDir(), "fixtures", "history.jsonl") {
 			return nil, fmt.Errorf("wrong archive base: %s %v", archive, err)
@@ -73,7 +73,7 @@ func TestStaticPreflightPreservesFilesOriginsAndDoesNotQueue(t *testing.T) {
 func TestStaticPreflightErrorsAreStructured(t *testing.T) {
 	server := newTestDevServer(t.TempDir())
 	t.Cleanup(func() { server.Stop(); server.Join() })
-	server.inspectBacktest = func(*config.RunSpec) (*common.BacktestInspection, error) {
+	server.inspectBacktest = func(*config.Spec) (*common.BacktestInspection, error) {
 		return nil, fmt.Errorf("mixed backtest requires execution.mode: events")
 	}
 	app := fiber.New()

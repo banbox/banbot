@@ -28,7 +28,7 @@ func TestMain(m *testing.M) {
 }
 
 func newTestDevServer(dataDir string) *Handlers {
-	return newServer(&data.RuntimeDeps{Env: &rtenv.Env{Config: config.NewSnapshotWithDirs(nil, dataDir, "")}})
+	return newServer(&data.RuntimeDeps{Env: &rtenv.Env{Config: config.NewSpecWithDirs(nil, dataDir, "")}})
 }
 
 // peerSet holds the domains of the test server that are not part of this package.
@@ -49,8 +49,8 @@ type testDeps struct {
 	Data             *data.RuntimeDeps
 	SetupOnly        bool
 	SetupArgs        *config.CmdArgs
-	DeploymentConfig *config.RunSpec
-	InspectPaper     func(context.Context, *config.RunSpec, string) []wdeploy.Check
+	DeploymentConfig *config.Spec
+	InspectPaper     func(context.Context, *config.Spec, string) []wdeploy.Check
 }
 
 func newDevServer(deps testDeps) *Handlers {

@@ -22,7 +22,7 @@ import (
 )
 
 func TestMCPNativeResearchResources(t *testing.T) {
-	s := newTestDevServerWith(t.TempDir(), func(d *DevDeps) { d.BacktestPreflight = func(*config.RunSpec) error { return nil } })
+	s := newTestDevServerWith(t.TempDir(), func(d *DevDeps) { d.BacktestPreflight = func(*config.Spec) error { return nil } })
 	defer s.Stop()
 	r := s.MCPRegistry()
 	result := callMCP(t, r, mcp.Run, "submit_backtest", map[string]any{

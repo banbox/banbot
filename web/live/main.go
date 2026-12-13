@@ -4,10 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/banbox/banbot/sysx"
 	"net"
 	"strings"
 	"sync"
+
+	"github.com/banbox/banbot/sysx"
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/core"
@@ -17,6 +18,9 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/web/approval"
 	"github.com/banbox/banbot/web/base"
+	"github.com/banbox/banbot/web/live/common"
+	"github.com/banbox/banbot/web/live/dashboard"
+	"github.com/banbox/banbot/web/live/gwlink"
 	"github.com/banbox/banbot/web/ui"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
@@ -34,7 +38,7 @@ type ServerLifecycle interface {
 type apiServer struct {
 	app            *fiber.App
 	hub            *base.WsHub
-	marketFeed     *dashboardMarket
+	marketFeed     *common.DashboardMarket
 	approvals      *approval.Service
 	approvalClose  sync.Once
 	done           chan struct{}
@@ -88,6 +92,7 @@ func (s *apiServer) Join() {
 func newAPIServer(app *fiber.App, listen func() error) *apiServer {
 	return newAPIServerWithHub(app, listen, nil)
 }
+
 func newAPIServerWithHub(app *fiber.App, listen func() error, hub *base.WsHub) *apiServer {
 	server := &apiServer{
 		app:          app,
@@ -177,23 +182,23 @@ func startAPIServer(lifecycle ServerLifecycle, cfg *config.APIServerConfig, deps
 	}))
 
 	handlers := newAPIHandlers(deps)
-	handlers.initApprovals(cfg.MCP)
-	handlers.lifecycle, _ = lifecycle.(dashboardLifecycle)
-	for _, user := range handlers.apiUsers() {
+	handlers.InitApprovals(cfg.MCP)
+	handlers.Lifecycle, _ = lifecycle.(common.DashboardLifecycle)
+	for _, user := range handlers.ApiUsers() {
 		if user != nil && user.Password != "" && user.PasswordHash == "" {
 			log.Warn("api_server uses plaintext passwords. Migrate pwd credentials to bcrypt pwd_hash", zap.String("user", user.Username))
 		}
 	}
-	auth := handlers.authMiddleware(cfg.JWTSecretKey)
-	hub := handlers.regChartAPI(app, auth, cfg)
-	registerDashboardCredentials(app)
-	dashboard := registerDashboardMarket(app, deps)
-	handlers.regAuthenticatedBotAPI(app, auth)
-	handlers.regApiPub(app.Group("/api"))
-	handlers.regInspectAPI(app, auth)
+	auth := handlers.AuthMiddleware(cfg.JWTSecretKey)
+	hub := handlers.RegChartAPI(app, auth, cfg)
+	dashboard.RegisterDashboardCredentials(app)
+	dashboard := dashboard.RegisterDashboardMarket(app, deps)
+	handlers.RegAuthenticatedBotAPI(app, auth)
+	handlers.RegApiPub(app.Group("/api"))
+	handlers.RegInspectAPI(app, auth)
 	handlers.regMCP(app, auth, cfg.MCP, dashboard)
 	if cfg.MCP.GatewayRead != nil {
-		if err := registerGatewayReadAPI(app, deps, *cfg.MCP.GatewayRead, dashboard); err != nil {
+		if err := gwlink.RegisterGatewayRead(app, deps, *cfg.MCP.GatewayRead, dashboard); err != nil {
 			log.Warn("API gateway reads disabled", zap.Error(err))
 		}
 	}
@@ -203,7 +208,7 @@ func startAPIServer(lifecycle ServerLifecycle, cfg *config.APIServerConfig, deps
 			stopLink()
 			return nil
 		})
-		if err := handlers.startGatewayLink(linkCtx, *link, dashboard); err != nil {
+		if err := handlers.StartGatewayLink(linkCtx, *link, dashboard); err != nil {
 			stopLink()
 			log.Warn("API gateway link disabled", zap.Error(err))
 		}
@@ -215,9 +220,9 @@ func startAPIServer(lifecycle ServerLifecycle, cfg *config.APIServerConfig, deps
 	if deps.Core != nil {
 		sysLang = sysx.GetSystemLanguage()
 	}
-	err_ = ui.ServeStaticAt(app, deps.Config.DataDir, sysLang)
+	err_ = ui.ServeStaticAt(app, deps.Config.DataDir(), sysLang)
 	if err_ != nil {
-		handlers.approvals.Close()
+		handlers.Approvals.Close()
 		if hub != nil {
 			hub.Close()
 			hub.Join()
@@ -227,12 +232,12 @@ func startAPIServer(lifecycle ServerLifecycle, cfg *config.APIServerConfig, deps
 
 	addr := fmt.Sprintf("%s:%v", cfg.BindIPAddr, cfg.Port)
 	log.Info("serve bot api at", zap.String("addr", addr))
-	if handlers.approvals != nil {
-		handlers.approvals.StartReconciliation(approval.ReconcileInterval)
+	if handlers.Approvals != nil {
+		handlers.Approvals.StartReconciliation(approval.ReconcileInterval)
 	}
 	server := newAPIServerWithHub(app, func() error { return app.Listen(addr) }, hub)
 	server.marketFeed = dashboard
-	server.approvals = handlers.approvals
+	server.approvals = handlers.Approvals
 	if lifecycle != nil {
 		lifecycle.OnClose(server.Stop)
 		lifecycle.OnCloseWait(server.Join)
@@ -242,7 +247,7 @@ func startAPIServer(lifecycle ServerLifecycle, cfg *config.APIServerConfig, deps
 
 func (s *apiServer) PublishSeries(msg *data.SeriesMsg) {
 	if s != nil {
-		s.marketFeed.observe(msg)
+		s.marketFeed.Observe(msg)
 	}
 	if s != nil && s.hub != nil {
 		s.hub.Publish(msg)
@@ -253,8 +258,8 @@ func (s *apiServer) PublishSeries(msg *data.SeriesMsg) {
 // without authentication. The caller owns access control; StartApi
 // is the authenticated server used by robots.
 func RegisterBotAPI(router fiber.Router, deps *biz.RuntimeDeps) {
-	newAPIHandlers(deps).regApiBiz(router.Group("", func(c *fiber.Ctx) error {
-		c.Locals(delegatedAccessKey{}, true)
+	newAPIHandlers(deps).RegApiBiz(router.Group("", func(c *fiber.Ctx) error {
+		c.Locals(common.DelegatedAccessKey{}, true)
 		return c.Next()
 	}))
 }

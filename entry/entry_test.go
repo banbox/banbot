@@ -136,7 +136,7 @@ func TestNewEntryRuntimeUsesExplicitOptionsAndLifecycle(t *testing.T) {
 		refs[0].Type != banexg.MarketLinear || len(rt.Core.AdmissionPairs()) != 0 {
 		t.Fatalf("runtime options were not explicit: %#v", rt.Core)
 	}
-	if rt.Config.DataDir != dataDir || rt.Config.View().Pairs[0] != "configured-pair" {
+	if rt.Config.DataDir() != dataDir || rt.Config.View().Pairs[0] != "configured-pair" {
 		t.Fatalf("runtime config snapshot = %#v", rt.Config)
 	}
 	rt.Batch.SetLastBatchMS(123)

@@ -38,9 +38,9 @@ func newDevRuntimeServer(args *dev.CmdArgs, allowSetup bool) (*dev.DevServer, fu
 	if configArgs.DataDir == "" {
 		return nil, nil, errs.NewMsg(core.ErrBadConfig, "-datadir or env BanDataDir is required")
 	}
-	fallback := config.NewSnapshotWithDirs(nil, configArgs.DataDir, os.Getenv("BanStratDir"))
+	fallback := config.NewSpecWithDirs(nil, configArgs.DataDir, os.Getenv("BanStratDir"))
 	configArgs.Configs = configPathsForSnapshot(fallback, args.Configs)
-	setup := func(snapshot *config.Snapshot, session *explicitEntrySession) (*dev.DevServer, func(), error) {
+	setup := func(snapshot *config.Spec, session *explicitEntrySession) (*dev.DevServer, func(), error) {
 		if allowSetup {
 			return newSetupDevWebServer(configArgs, snapshot, session)
 		}
@@ -55,24 +55,24 @@ func newDevRuntimeServer(args *dev.CmdArgs, allowSetup bool) (*dev.DevServer, fu
 			return nil, nil, errors.New("MCP research configuration is invalid")
 		}
 		if len(configArgs.Configs) == 0 && configArgs.ConfigData == "" {
-			_, baseErr := os.Stat(filepath.Join(fallback.DataDir, "config.yml"))
-			_, localErr := os.Stat(filepath.Join(fallback.DataDir, "config.local.yml"))
+			_, baseErr := os.Stat(filepath.Join(fallback.DataDir(), "config.yml"))
+			_, localErr := os.Stat(filepath.Join(fallback.DataDir(), "config.local.yml"))
 			if os.IsNotExist(baseErr) && os.IsNotExist(localErr) {
-				fallback = config.NewSnapshotWithDirs(&config.Config{}, fallback.DataDir, fallback.StrategyDir)
+				fallback = config.NewSpecWithDirs(&config.Config{}, fallback.DataDir(), fallback.StrategyDir())
 			}
 		}
 		return newSetupDevWebServer(configArgs, fallback, nil)
 	}
 	session, snapshot, err := openExplicitEntrySessionFromSpec(configArgs, spec)
 	if err != nil {
-		snapshot, snapshotErr := spec.RuntimeSnapshot()
+		snapshot, snapshotErr := spec.ForRuntime()
 		if snapshotErr != nil {
-			snapshot = config.NewSnapshotWithDirs(spec.Config().Root, fallback.DataDir, fallback.StrategyDir, spec.Location())
+			snapshot = config.NewSpecWithDirs(spec.View(), fallback.DataDir(), fallback.StrategyDir(), spec.Location())
 		}
 		return setup(snapshot, nil)
 	}
 	if args.StrategyDir != "" {
-		snapshot = config.NewSnapshotWithDirs(snapshot.View(), snapshot.DataDir, args.StrategyDir, snapshot.Location())
+		snapshot = config.NewSpecWithDirs(snapshot.View(), snapshot.DataDir(), args.StrategyDir, snapshot.Location())
 	}
 	if err := persistDockerWebConfig(snapshot, args); err != nil {
 		session.close()
@@ -114,7 +114,7 @@ func newDevRuntimeServer(args *dev.CmdArgs, allowSetup bool) (*dev.DevServer, fu
 	return server, cleanup, nil
 }
 
-func newSetupDevWebServer(args *config.CmdArgs, snapshot *config.Snapshot, session *explicitEntrySession) (*dev.DevServer, func(), error) {
+func newSetupDevWebServer(args *config.CmdArgs, snapshot *config.Spec, session *explicitEntrySession) (*dev.DevServer, func(), error) {
 	env := &rtenv.Env{Config: snapshot}
 	var cleanup func()
 	if session != nil {
@@ -122,7 +122,7 @@ func newSetupDevWebServer(args *config.CmdArgs, snapshot *config.Snapshot, sessi
 		cleanup = session.close
 	}
 	deps := &data.RuntimeDeps{Env: env}
-	if err := os.MkdirAll(snapshot.DataDir, 0755); err != nil {
+	if err := os.MkdirAll(snapshot.DataDir(), 0755); err != nil {
 		if cleanup != nil {
 			cleanup()
 		}
@@ -138,7 +138,7 @@ func newSetupDevWebServer(args *config.CmdArgs, snapshot *config.Snapshot, sessi
 	return server, cleanup, nil
 }
 
-func configPathsForSnapshot(snapshot *config.Snapshot, paths []string) []string {
+func configPathsForSnapshot(snapshot *config.Spec, paths []string) []string {
 	result := make([]string, 0, len(paths))
 	for _, path := range paths {
 		path = snapshot.ParsePath(path)
@@ -313,12 +313,12 @@ func transferDepsFor(ctx context.Context, deps *data.RuntimeDeps) orm.KDataTrans
 	}
 }
 
-func persistDockerWebConfig(snapshot *config.Snapshot, args *dev.CmdArgs) *errs.Error {
+func persistDockerWebConfig(snapshot *config.Spec, args *dev.CmdArgs) *errs.Error {
 	if !sysx.IsDocker() || (len(args.Configs) == 0 && args.ConfigData == "") {
 		return nil
 	}
 	paths := make([]string, 0, len(args.Configs)+2)
-	localPath := filepath.Join(snapshot.DataDir, "config.local.yml")
+	localPath := filepath.Join(snapshot.DataDir(), "config.local.yml")
 	if _, err := os.Stat(localPath); err == nil {
 		paths = append(paths, localPath)
 	}

@@ -3,15 +3,17 @@ package live
 import (
 	"context"
 	"encoding/json"
-	"github.com/banbox/banbot/core"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"testing"
 
+	"github.com/banbox/banbot/core"
+
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/web/base"
+	"github.com/banbox/banbot/web/live/portfolio"
 	"github.com/gofiber/fiber/v2"
 )
 
@@ -155,7 +157,7 @@ func TestDownsampleIndexesKeepsEndsAndExtremes(t *testing.T) {
 		vals[i] = float64(i % 7)
 	}
 	vals[1234], vals[3456] = -100, 900
-	keep := downsampleIndexes(n, 600, func(i int) float64 { return vals[i] })
+	keep := portfolio.DownsampleIndexes(n, 600, func(i int) float64 { return vals[i] })
 	if len(keep) > 600 || keep[0] != 0 || keep[len(keep)-1] != n-1 {
 		t.Fatalf("len=%d first=%d last=%d", len(keep), keep[0], keep[len(keep)-1])
 	}
@@ -166,10 +168,10 @@ func TestDownsampleIndexesKeepsEndsAndExtremes(t *testing.T) {
 	if !has[1234] || !has[3456] {
 		t.Fatal("extremes dropped")
 	}
-	if got := downsampleIndexes(10, 600, func(i int) float64 { return 0 }); len(got) != 10 {
+	if got := portfolio.DownsampleIndexes(10, 600, func(i int) float64 { return 0 }); len(got) != 10 {
 		t.Fatalf("small input resampled: %v", got)
 	}
-	if downsampleIndexes(0, 600, nil) != nil {
+	if portfolio.DownsampleIndexes(0, 600, nil) != nil {
 		t.Fatal("empty input")
 	}
 }

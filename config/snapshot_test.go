@@ -14,7 +14,7 @@ type snapshotTypedNode struct {
 func TestSnapshotOwnsGatewayGrantsAndDesensitizesThem(t *testing.T) {
 	read := &GatewayReadConfig{TokenFile: "/run/secrets/node", Grants: map[string][]string{"subject": {"account"}}}
 	config := &Config{APIServer: &APIServerConfig{MCP: LiveMCPConfig{GatewayRead: read}}}
-	snapshot := NewSnapshot(config)
+	snapshot := NewSpec(config)
 	view := snapshot.View().APIServer.MCP.GatewayRead
 	view.Grants["subject"][0] = "other"
 	view.TokenFile = "/changed"
@@ -45,7 +45,7 @@ func TestSnapshotOwnsMutableConfig(t *testing.T) {
 		},
 	}
 
-	snapshot := NewSnapshot(source)
+	snapshot := NewSpec(source)
 	view := snapshot.View()
 	if view == nil || view.TimeRange == nil || view.TimeRange.StartMS != 100 {
 		t.Fatalf("snapshot lost scalar state: %#v", view)
@@ -70,7 +70,7 @@ func TestSnapshotOwnsMutableConfig(t *testing.T) {
 		t.Fatal("snapshot shares mutable configuration state")
 	}
 
-	if NewSnapshot(nil).View() != nil {
+	if NewSpec(nil).View() != nil {
 		t.Fatal("nil config snapshot should have a nil view")
 	}
 }
@@ -81,18 +81,18 @@ func TestSnapshotOwnsConfigDirectories(t *testing.T) {
 	t.Cleanup(func() { DataDir, stratDir = oldDataDir, oldStratDir })
 
 	// NewSnapshot never reads the process directories: only explicit roots are owned.
-	if bare := NewSnapshot(&Config{}); bare.DataDir != "" || bare.StrategyDir != "" {
-		t.Fatalf("NewSnapshot read the process directories: %q/%q", bare.DataDir, bare.StrategyDir)
+	if bare := NewSpec(&Config{}); bare.DataDir() != "" || bare.StrategyDir() != "" {
+		t.Fatalf("NewSnapshot read the process directories: %q/%q", bare.DataDir(), bare.StrategyDir())
 	}
-	snapshot := NewSnapshotWithDirs(&Config{}, DataDir, stratDir)
-	if snapshot.DataDir != DataDir || snapshot.StrategyDir != stratDir {
-		t.Fatalf("snapshot directories = %q/%q, want %q/%q", snapshot.DataDir, snapshot.StrategyDir, DataDir, stratDir)
+	snapshot := NewSpecWithDirs(&Config{}, DataDir, stratDir)
+	if snapshot.DataDir() != DataDir || snapshot.StrategyDir() != stratDir {
+		t.Fatalf("snapshot directories = %q/%q, want %q/%q", snapshot.DataDir(), snapshot.StrategyDir(), DataDir, stratDir)
 	}
 
 	DataDir, stratDir = "/changed/data", "/changed/strategy"
 	clone := snapshot.Clone()
-	if clone.DataDir != "/snapshot/data" || clone.StrategyDir != "/snapshot/strategy" {
-		t.Fatalf("cloned snapshot directories = %q/%q", clone.DataDir, clone.StrategyDir)
+	if clone.DataDir() != "/snapshot/data" || clone.StrategyDir() != "/snapshot/strategy" {
+		t.Fatalf("cloned snapshot directories = %q/%q", clone.DataDir(), clone.StrategyDir())
 	}
 }
 
@@ -101,13 +101,13 @@ func TestSnapshotAcceptsExplicitDirectories(t *testing.T) {
 	DataDir, stratDir = "/global/data", "/global/strategy"
 	t.Cleanup(func() { DataDir, stratDir = oldDataDir, oldStratDir })
 
-	snapshot := NewSnapshotWithDirs(&Config{}, "/runtime/data", "/runtime/strategy")
-	if snapshot.DataDir != "/runtime/data" || snapshot.StrategyDir != "/runtime/strategy" {
-		t.Fatalf("explicit snapshot directories = %q/%q", snapshot.DataDir, snapshot.StrategyDir)
+	snapshot := NewSpecWithDirs(&Config{}, "/runtime/data", "/runtime/strategy")
+	if snapshot.DataDir() != "/runtime/data" || snapshot.StrategyDir() != "/runtime/strategy" {
+		t.Fatalf("explicit snapshot directories = %q/%q", snapshot.DataDir(), snapshot.StrategyDir())
 	}
-	partial := NewSnapshotWithDirs(&Config{}, "/runtime/data", "")
-	if partial.DataDir != "/runtime/data" || partial.StrategyDir != "" {
-		t.Fatalf("partial snapshot directories = %q/%q", partial.DataDir, partial.StrategyDir)
+	partial := NewSpecWithDirs(&Config{}, "/runtime/data", "")
+	if partial.DataDir() != "/runtime/data" || partial.StrategyDir() != "" {
+		t.Fatalf("partial snapshot directories = %q/%q", partial.DataDir(), partial.StrategyDir())
 	}
 }
 
@@ -124,7 +124,7 @@ func TestConfigCloneAndSnapshotPreserveDatabase(t *testing.T) {
 		t.Fatalf("config clone lost or shared database config: %#v", clone.Database)
 	}
 
-	snapshot := NewSnapshotWithDirs(source, "/runtime/data", "/runtime/strategy")
+	snapshot := NewSpecWithDirs(source, "/runtime/data", "/runtime/strategy")
 	view := snapshot.View()
 	if view == nil || view.Database == nil || view.Database.Url != source.Database.Url ||
 		view.Database.SIDRegistryURL != source.Database.SIDRegistryURL {
@@ -213,7 +213,7 @@ func TestCloneConfigValuePreservesTypedContainers(t *testing.T) {
 func TestSnapshotOwnsGatewayLinkAndDesensitizesIt(t *testing.T) {
 	link := &GatewayLinkConfig{Enable: true, NodeID: "n", TokenFile: "/run/secrets/node", Grants: map[string][]string{"s": {"a"}}, WriteActions: []string{"close_order"}}
 	config := &Config{APIServer: &APIServerConfig{MCP: LiveMCPConfig{GatewayLink: link}}}
-	view := NewSnapshot(config).View().APIServer.MCP.GatewayLink
+	view := NewSpec(config).View().APIServer.MCP.GatewayLink
 	view.Grants["s"][0], view.WriteActions[0], view.TokenFile = "x", "y", "/changed"
 	if link.Grants["s"][0] != "a" || link.WriteActions[0] != "close_order" || link.TokenFile != "/run/secrets/node" {
 		t.Fatal("snapshot shares gateway link configuration")

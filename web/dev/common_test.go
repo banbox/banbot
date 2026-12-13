@@ -8,13 +8,13 @@ import (
 
 func newTestDevServer(dataDir string) *DevServer {
 	return newDevServer(DevDeps{Data: &data.RuntimeDeps{
-		Env: &rtenv.Env{Config: config.NewSnapshotWithDirs(nil, dataDir, "")},
+		Env: &rtenv.Env{Config: config.NewSpecWithDirs(nil, dataDir, "")},
 	}})
 }
 
 func newTestDevServerWith(dataDir string, tweak func(*DevDeps)) *DevServer {
 	deps := DevDeps{Data: &data.RuntimeDeps{
-		Env: &rtenv.Env{Config: config.NewSnapshotWithDirs(nil, dataDir, "")},
+		Env: &rtenv.Env{Config: config.NewSpecWithDirs(nil, dataDir, "")},
 	}}
 	tweak(&deps)
 	return newDevServer(deps)

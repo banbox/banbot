@@ -20,14 +20,14 @@ import (
 func TestBotOpenAPI(t *testing.T) {
 	deps := testHandlerDeps(t)
 	deps.DefaultAccount = "acc"
-	deps.Config = config.NewSnapshot(&config.Config{APIServer: &config.APIServerConfig{Users: []*config.UserConfig{
+	deps.Config = config.NewSpec(&config.Config{APIServer: &config.APIServerConfig{Users: []*config.UserConfig{
 		{Username: "reader", AccRoles: map[string]string{"acc": "viewer", "other-robot": "viewer"}},
 		{Username: "no-accounts"},
 		{Username: "blocked-ip", AllowIPs: []string{"192.0.2.1"}},
 	}}})
 	h := newAPIHandlers(deps)
 	app := fiber.New(fiber.Config{ErrorHandler: base.ErrHandler})
-	h.regAuthenticatedBotAPI(app, h.authMiddleware(wp12Secret))
+	h.RegAuthenticatedBotAPI(app, h.AuthMiddleware(wp12Secret))
 	now := time.Now()
 	valid := wp12Token(t, "reader", now.Add(time.Hour))
 	request := func(path, token, account string, status int) *http.Response {
@@ -88,7 +88,7 @@ func TestBotOpenAPI(t *testing.T) {
 		t.Fatal("live document must use the custom JWT header")
 	}
 	// Every operation route of the robot is documented under its mounted path.
-	for _, mount := range h.apiMounts(config.LiveMCPConfig{}) {
+	for _, mount := range h.ApiMounts(config.LiveMCPConfig{}) {
 		for _, o := range mount.Ops {
 			meta := o.Meta()
 			if meta.Path == "" {
@@ -127,10 +127,10 @@ func TestBotOpenAPI(t *testing.T) {
 		}
 	}
 	// A real response obeys the generated output schema.
-	for _, o := range h.botInfoOps() {
+	for _, o := range h.BotInfoOps() {
 		check(t, o, request(version, valid, "", http.StatusOK))
 	}
-	check(t, h.riskSummaryOp(), request(summary, valid, "acc", http.StatusOK))
+	check(t, h.RiskSummaryOp(), request(summary, valid, "acc", http.StatusOK))
 }
 
 func check(t *testing.T, o op.Op, resp *http.Response) {

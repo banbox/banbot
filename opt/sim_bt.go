@@ -31,7 +31,7 @@ Perform rolling simulation backtest, extract trading symbols for each time range
 执行滚动模拟回测，从日志文件中提取每个区间的交易品种，并进行回测；导出订单记录和enters2.html
 */
 // RunSimBT replays report sections through isolated backtest runtimes.
-func RunSimBT(args *config.CmdArgs, snapshot *config.Snapshot, runner *TrialRunner) *errs.Error {
+func RunSimBT(args *config.CmdArgs, snapshot *config.Spec, runner *TrialRunner) *errs.Error {
 	if args.InPath == "" {
 		log.Warn("-in is required")
 		return nil
@@ -63,7 +63,7 @@ func RunSimBT(args *config.CmdArgs, snapshot *config.Snapshot, runner *TrialRunn
 		log.Info("run section", zap.Int64("start", sec.StartMS), zap.Int64("end", sec.EndMS))
 
 		runSnapshot := deriveSimulationSnapshot(snapshot, sec.StartMS, sec.EndMS,
-			sectionPairs(sec.PairMap, cfg.BTStrict), cfg.RunPolicy)
+			sectionPairs(sec.PairMap, cfg.BTStrict), cfg.TimeSeriesPolicies())
 		bt, cleanup, err := runner.Backtest(runSnapshot, BacktestOptions{Mode: ModeTrial})
 		if err != nil {
 			return err
@@ -115,15 +115,15 @@ func RunSimBT(args *config.CmdArgs, snapshot *config.Snapshot, runner *TrialRunn
 	return nil
 }
 
-func deriveSimulationSnapshot(source *config.Snapshot, startMS, endMS int64, pairs []string,
-	policies []*config.RunPolicyConfig) *config.Snapshot {
+func deriveSimulationSnapshot(source *config.Spec, startMS, endMS int64, pairs []string,
+	policies []*config.RunPolicyConfig) *config.Spec {
 	derived := deriveBacktestSnapshot(source, startMS, endMS, pairs, policies)
-	if derived != nil && derived.View() != nil {
-		// Simulation sections must replay exactly the pairs captured in the log;
-		// runtime pair rotation would change the historical workload.
-		derived.View().PairMgr = &config.PairMgrConfig{}
+	if derived == nil || derived.View() == nil {
+		return derived
 	}
-	return derived
+	// Simulation sections must replay exactly the pairs captured in the log;
+	// runtime pair rotation would change the historical workload.
+	return derived.Derive(func(cfg *config.Config) { cfg.PairMgr = &config.PairMgrConfig{} })
 }
 
 func sectionPairs(pairMap map[string]bool, strict bool) []string {

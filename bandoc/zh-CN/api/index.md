@@ -14,7 +14,7 @@
 | [goods](goods.md) | 品种筛选过滤器与刷新 |
 | [exg](exg.md) | 市场与场所会话（Markets/MarketCtx/Venue）、banexg 统一接口 |
 | [btime](btime.md) | 模拟/实盘时钟与时间转换 |
-| [config](config.md) | YAML、RunSpec、配置快照与路径解析 |
+| [config](config.md) | YAML、Spec、配置快照与路径解析 |
 | [runtime](runtime.md) | Process/Runtime 生命周期与依赖注入 |
 | [core](core.md) | 运行状态、常量和超参数类型 |
 | [marketstate](marketstate.md) | 按 sid 的市场价格、采集进度与调度器 |

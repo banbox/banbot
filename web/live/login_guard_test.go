@@ -15,6 +15,7 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/web/base"
+	"github.com/banbox/banbot/web/live/access"
 	"github.com/gofiber/fiber/v2"
 	"golang.org/x/crypto/bcrypt"
 )
@@ -41,12 +42,12 @@ func newGuardFixture(t *testing.T, mut func(*config.APIServerConfig)) *guardFixt
 		mut(api)
 	}
 	deps := testHandlerDeps(t)
-	deps.Config = config.NewSnapshot(&config.Config{APIServer: api})
+	deps.Config = config.NewSpec(&config.Config{APIServer: api})
 	f := &guardFixture{t: t, now: time.Unix(1_700_000_000, 0)}
 	f.h = newAPIHandlers(deps)
-	f.h.loginLimiter().now = func() time.Time { f.mu.Lock(); defer f.mu.Unlock(); return f.now }
+	f.h.LoginLimiter().Now = func() time.Time { f.mu.Lock(); defer f.mu.Unlock(); return f.now }
 	f.app = fiber.New(fiber.Config{ErrorHandler: base.ErrHandler})
-	f.h.regApiPub(f.app.Group("/api"))
+	f.h.RegApiPub(f.app.Group("/api"))
 	return f
 }
 
@@ -114,14 +115,14 @@ func TestLoginLockoutBackoffAndSuccessReset(t *testing.T) {
 }
 
 func TestLoginBackoffDoublesAndCaps(t *testing.T) {
-	g := newLoginGuard()
+	g := access.NewLoginGuard()
 	cfg := config.LoginGuardConfig{MaxFailures: 2, LockSeconds: 30, MaxLockSeconds: 100}
 	now := time.Unix(1_700_000_000, 0)
-	g.now = func() time.Time { return now }
+	g.Now = func() time.Time { return now }
 	var got []int
 	for i := 0; i < 4; i++ {
-		g.fail(cfg, "1.1.1.1", "u")
-		got = append(got, g.fail(cfg, "1.1.1.1", "u"))
+		g.Fail(cfg, "1.1.1.1", "u")
+		got = append(got, g.Fail(cfg, "1.1.1.1", "u"))
 		now = now.Add(200 * time.Second)
 	}
 	want := []int{30, 60, 100, 100}
@@ -191,18 +192,18 @@ func TestLoginGlobalLimit(t *testing.T) {
 }
 
 func TestLoginGuardBounded(t *testing.T) {
-	g := newLoginGuard()
+	g := access.NewLoginGuard()
 	cfg := config.LoginGuardConfig{}
-	for i := 0; i < guardMaxEntries*3; i++ {
-		g.fail(cfg, fmt.Sprintf("ip-%d", i), fmt.Sprintf("user-%d", i))
+	for i := 0; i < access.GuardMaxEntries*3; i++ {
+		g.Fail(cfg, fmt.Sprintf("ip-%d", i), fmt.Sprintf("user-%d", i))
 	}
-	if len(g.ips) > guardMaxEntries || len(g.users) > guardMaxEntries {
-		t.Fatalf("unbounded: %d %d", len(g.ips), len(g.users))
+	if len(g.Ips) > access.GuardMaxEntries || len(g.Users) > access.GuardMaxEntries {
+		t.Fatalf("unbounded: %d %d", len(g.Ips), len(g.Users))
 	}
 }
 
 func TestLoginGuardConcurrent(t *testing.T) {
-	g := newLoginGuard()
+	g := access.NewLoginGuard()
 	var wg sync.WaitGroup
 	for i := 0; i < 16; i++ {
 		wg.Add(1)
@@ -210,10 +211,10 @@ func TestLoginGuardConcurrent(t *testing.T) {
 			defer wg.Done()
 			for j := 0; j < 200; j++ {
 				ip := fmt.Sprintf("10.0.0.%d", j%7)
-				g.allow(config.LoginGuardConfig{}, ip, "u")
-				g.fail(config.LoginGuardConfig{}, ip, "u")
+				g.Allow(config.LoginGuardConfig{}, ip, "u")
+				g.Fail(config.LoginGuardConfig{}, ip, "u")
 				if j%50 == 0 {
-					g.success(ip, "u")
+					g.Success(ip, "u")
 				}
 			}
 		}(i)
@@ -266,10 +267,10 @@ func jsonResp(code int, body string) (*http.Response, error) {
 	return &http.Response{StatusCode: code, Body: io.NopCloser(strings.NewReader(body))}, nil
 }
 
-func withTurnstile(t *testing.T, d httpDoer) {
-	old := turnstileHTTP
-	turnstileHTTP = d
-	t.Cleanup(func() { turnstileHTTP = old })
+func withTurnstile(t *testing.T, d access.HttpDoer) {
+	old := access.TurnstileHTTP
+	access.TurnstileHTTP = d
+	t.Cleanup(func() { access.TurnstileHTTP = old })
 }
 
 func turnstileFixture(t *testing.T) *guardFixture {
@@ -312,7 +313,7 @@ func TestTurnstileLogin(t *testing.T) {
 	d.calls = 0
 	d.fn = func(int) (*http.Response, error) { return nil, errors.New("dial timeout") }
 	code, body, _ = f.login("alice", "right-pass", "tok", nil)
-	if code != 503 || !strings.Contains(body, "captcha_unavailable") || d.calls != turnstileAttempts {
+	if code != 503 || !strings.Contains(body, "captcha_unavailable") || d.calls != access.TurnstileAttempts {
 		t.Fatalf("network: %d %q calls=%d", code, body, d.calls)
 	}
 	// 5xx then success on retry is accepted
@@ -390,7 +391,7 @@ func TestAuthOptions(t *testing.T) {
 func TestAuthMiddlewareRejectsNoneAndWrongMethod(t *testing.T) {
 	f := newGuardFixture(t, nil)
 	app := fiber.New(fiber.Config{ErrorHandler: base.ErrHandler})
-	app.Get("/x", f.h.authMiddleware(wp12Secret), func(c *fiber.Ctx) error { return c.SendString("ok") })
+	app.Get("/x", f.h.AuthMiddleware(wp12Secret), func(c *fiber.Ctx) error { return c.SendString("ok") })
 	for name, tok := range map[string]string{
 		"none":    "eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJ1c2VyIjoiYWxpY2UifQ.",
 		"expired": wp12Token(t, "alice", time.Now().Add(-time.Hour)),

@@ -17,7 +17,7 @@ func TestManagedConfigUsesWorkspaceFeed(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("BANBOT_DEPLOY_TEST_HASH", string(hash))
-	base, configErr := config.LoadRunSpec(&config.CmdArgs{NoDefault: true, DataDir: dir, ConfigData: `
+	base, configErr := config.LoadSpec(&config.CmdArgs{NoDefault: true, DataDir: dir, ConfigData: `
 config_version: 2
 time_start: "2024-01-01T00:00:00Z"
 markets:
@@ -49,8 +49,8 @@ run_policy:
 	}
 	strat.RegisterStrategy("deploy-test", func(*config.RunPolicyConfig) *strat.TradeStrat { return &strat.TradeStrat{} })
 	t.Cleanup(func() { strat.UnregisterStrategy("deploy-test") })
-	workspace, research := base.Config(), base.Config()
-	research.Root.SpiderAddr = "127.0.0.1:19224"
+	workspace, research := base.View(), base.View().Clone()
+	research.SpiderAddr = "127.0.0.1:19224"
 	fields, err := managedConfig(base, workspace, research, &Draft{
 		created: time.Now(),
 		request: Request{Account: "paper", Port: 18081},

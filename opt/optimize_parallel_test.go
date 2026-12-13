@@ -36,7 +36,7 @@ type stubEval struct {
 	calls         atomic.Int32
 }
 
-func (s *stubEval) eval(_ *config.Snapshot, policies []*config.RunPolicyConfig) (*BackTest, float64, *errs.Error) {
+func (s *stubEval) eval(_ *config.Spec, policies []*config.RunPolicyConfig) (*BackTest, float64, *errs.Error) {
 	s.calls.Add(1)
 	n := s.running.Add(1)
 	defer s.running.Add(-1)
@@ -67,7 +67,7 @@ func runParallelStub(t *testing.T, parallel int, sampler string, rounds int, stu
 		t.Fatal(err)
 	}
 	defer log.Close()
-	snapshot := config.NewSnapshot(&config.Config{TimeRange: &config.TimeTuple{StartMS: 10, EndMS: 20}})
+	snapshot := config.NewSpec(&config.Config{TimeRange: &config.TimeTuple{StartMS: 10, EndMS: 20}})
 	args := &config.CmdArgs{Sampler: sampler, Picker: "score", OptRounds: rounds}
 	run := newOptRun(args, optSettings{seed: 5}, snapshot, NewTrialRunner(nil, parallel))
 	run.eval = stub.eval
@@ -109,7 +109,7 @@ func TestParallelTrialsMatchSequentialTrials(t *testing.T) {
 // the trials of a group never exceed the run's slots, however many groups share them
 func TestTrialSlotsBoundConcurrentTrialsAcrossGroups(t *testing.T) {
 	stub := &stubEval{delay: func(float64) time.Duration { return 2 * time.Millisecond }}
-	snapshot := config.NewSnapshot(&config.Config{TimeRange: &config.TimeTuple{StartMS: 10, EndMS: 20}})
+	snapshot := config.NewSpec(&config.Config{TimeRange: &config.TimeTuple{StartMS: 10, EndMS: 20}})
 	args := &config.CmdArgs{Sampler: "random", Picker: "score", OptRounds: 16}
 	run := newOptRun(args, optSettings{seed: 1}, snapshot, NewTrialRunner(nil, 3))
 	run.eval = stub.eval
@@ -157,14 +157,14 @@ func TestParallelTrialFailureIsRecordedAndStopsTheRun(t *testing.T) {
 
 // a panic in a trial becomes that trial's error instead of killing the process
 func TestTrialPanicBecomesError(t *testing.T) {
-	snapshot := config.NewSnapshot(&config.Config{TimeRange: &config.TimeTuple{StartMS: 10, EndMS: 20}})
+	snapshot := config.NewSpec(&config.Config{TimeRange: &config.TimeTuple{StartMS: 10, EndMS: 20}})
 	log, err := createOptLog(filepath.Join(t.TempDir(), "opt.log"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer log.Close()
 	run := newOptRun(&config.CmdArgs{Sampler: "random", Picker: "score", OptRounds: 4}, optSettings{}, snapshot, NewTrialRunner(nil, 2))
-	run.eval = func(*config.Snapshot, []*config.RunPolicyConfig) (*BackTest, float64, *errs.Error) { panic("boom") }
+	run.eval = func(*config.Spec, []*config.RunPolicyConfig) (*BackTest, float64, *errs.Error) { panic("boom") }
 	_, runErr := run.optForPol(&config.RunPolicyConfig{Name: parallelTestStrategy}, snapshot, log)
 	if runErr == nil || !strings.Contains(runErr.Short(), "panicked") {
 		t.Fatalf("panic error = %v", runErr)

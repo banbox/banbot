@@ -52,10 +52,10 @@ func completeBacktestDepsForTest(deps *biz.RuntimeDeps) *biz.RuntimeDeps {
 		deps.Trading = biz.NewTradingState()
 	}
 	if deps.Config == nil {
-		deps.Config = config.NewSnapshot(&config.Config{Accounts: map[string]*config.AccountConfig{"default": {}}})
+		deps.Config = config.NewSpec(&config.Config{Accounts: map[string]*config.AccountConfig{"default": {}}})
 	}
 	if deps.Accounts == nil {
-		deps.Accounts = rtenv.NewAccountBook(config.CloneAccountConfigsForRuntime(deps.Config.View().Accounts))
+		deps.Accounts = rtenv.NewAccountBook(deps.Config.View().Accounts)
 	}
 	if deps.Accounts.Len() == 0 {
 		deps.Accounts = rtenv.NewAccountBook(map[string]*config.AccountConfig{"default": {}})
@@ -115,7 +115,7 @@ func TestBacktestRuntimeAdapterInfoPanicFailsClosed(t *testing.T) {
 	state.SetMode(core.ModeBacktest)
 	clock := btime.NewClockState(true, nil)
 	clock.SetTimeMS(100)
-	configSnapshot := config.NewSnapshotWithDirs(&config.Config{
+	configSnapshot := config.NewSpecWithDirs(&config.Config{
 		TimeRange: &config.TimeTuple{StartMS: 100, EndMS: 200},
 		Accounts:  map[string]*config.AccountConfig{config.DefAcc: {}},
 	}, t.TempDir(), "")
@@ -163,7 +163,7 @@ func TestBacktestSeriesContextUsesRuntimeCore(t *testing.T) {
 }
 
 func TestSyncRuntimePairsUpdatesAdmissionState(t *testing.T) {
-	cfg := &config.Config{RunPolicy: []*config.RunPolicyConfig{{Pairs: []string{"POLICY/USDT"}}}}
+	cfg := &config.Config{Policies: []*config.RunPolicyConfig{{Pairs: []string{"POLICY/USDT"}}}}
 
 	state, err := core.NewState(nil)
 	if err != nil {

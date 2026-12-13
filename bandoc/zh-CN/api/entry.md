@@ -22,7 +22,7 @@
 
 ## 统一策略分派
 
-配置先由 `config.LoadRunSpec` 读取。`backtest` / `trade` 按 `run_policy[].engine` 选择时序、因子或混合执行，不能用 `RuntimeSnapshot` 中的时序子集代替整个策略列表。
+配置先由 `config.LoadSpec` 读取。`backtest` / `trade` 按 `run_policy[].engine` 选择时序、因子或混合执行，时序路径只读 `Config.TimeSeriesPolicies()`，不能代替整个策略列表。
 
 | 命令/选项 | 合同 |
 | --- | --- |
@@ -34,7 +34,7 @@
 | `research` | 因子研究，输出成熟标签和诊断，使用相同 YAML 加载规则 |
 | `optimize` / `bt-opt` | 时序优化，不是 factor runner 超参搜索 |
 
-`ValidateBacktestRunSpec(spec *config.RunSpec) error` 与执行共用无资源预检。`InspectBacktestRunSpec` 提供 Web 回测预检信息；通过预检不证明数据库覆盖或场所已可用。`RegisterFactorLiveBinding(name, factory FactorLiveBindingFactory) error` 注册自定义实时绑定工厂，配置引用未注册名称会失败；`NewBanexgLiveBinding` 是默认的 banexg 账户绑定，以自定义名称注册后，该账户经内嵌执行路径（`env: prod`、`execution.live_provider: <name>`）运行而不经 Hub。详见[因子 API](./factor.md)。
+`ValidateBacktestRunSpec(spec *config.Spec) error` 与执行共用无资源预检。`InspectBacktestRunSpec` 提供 Web 回测预检信息；通过预检不证明数据库覆盖或场所已可用。`RegisterFactorLiveBinding(name, factory FactorLiveBindingFactory) error` 注册自定义实时绑定工厂，配置引用未注册名称会失败；`NewBanexgLiveBinding` 是默认的 banexg 账户绑定，以自定义名称注册后，该账户经内嵌执行路径（`env: prod`、`execution.live_provider: <name>`）运行而不经 Hub。详见[因子 API](./factor.md)。
 
 ## 资源与取消
 
