@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -27,7 +28,8 @@ var updateGolden = flag.Bool("update", false, "rewrite the golden files")
 func TestCatalogPayloadGolden(t *testing.T) {
 	page := &readmodel.InstrumentPage{Total: 2, Next: "v1.7", Items: []readmodel.Instrument{
 		{Sid: 7, Scope: "XSHG", Symbol: "600519.SH", Asset: "stock", Kind: "spot", Base: "600519", Quote: "CNY", Settle: "CNY",
-			Multiplier: 1, Tick: 0.01, Lot: 100, MinQty: 100, ListMs: 998928000000, CalendarID: "XSHG", TZ: "Asia/Shanghai", Ver: 1700000000000000}}}
+			Multiplier: 1, Tick: 0.01, Lot: 100, MinQty: 100, ListMs: 998928000000, CalendarID: "XSHG", TZ: "Asia/Shanghai", Ver: 1700000000000000,
+			Names: []readmodel.Name{{Lang: "en", Name: "Kweichow Moutai", Source: "tushare"}, {Lang: "zh", Name: "贵州茅台", Source: "tushare"}}}}}
 	detail := &readmodel.InstrumentDetail{Instrument: page.Items[0], MarginRate: 0, Maker: 0.0003, Taker: 0.0003,
 		Aliases: []readmodel.Alias{{Source: "tushare", RawID: "600519.SH", StartMs: 0, EndMs: 0}}}
 	payloads := map[string]any{
@@ -186,6 +188,10 @@ func realDBCatalogCommands(t *testing.T, env, dbType string) {
 	if symbols.SchemaVersion != 1 || symbols.Backend != wantBackend || symbols.Total == 0 || symbols.Items[0].Sid != stock {
 		t.Fatalf("symbols = %+v, want sid %d", symbols, stock)
 	}
+	decode(run(NewSymbols(), "--scope", seed.Scope, "--q", "贵州"), &symbols) // a venue name the reader does not choose still matches
+	if symbols.Total != 1 || symbols.Items[0].Sid != stock {
+		t.Fatalf("symbols --q by name = %+v, want only sid %d", symbols, stock)
+	}
 	decode(run(NewSymbols(), "--market", "cn_stock", "--limit", "1"), &symbols)
 	if symbols.Total < 2 || len(symbols.Items) != 1 || symbols.Next == "" {
 		t.Fatalf("market symbols = %+v", symbols)
@@ -194,9 +200,14 @@ func realDBCatalogCommands(t *testing.T, env, dbType string) {
 		Instrument struct {
 			Symbol  string            `json:"symbol"`
 			Aliases []json.RawMessage `json:"aliases"`
+			Names   []readmodel.Name  `json:"names"`
 		} `json:"instrument"`
 	}
 	decode(run(NewSymbols(), "--sid", fmt.Sprint(stock)), &detail)
+	if wantNames := []readmodel.Name{{Lang: "en", Name: seed.Names["en"][0], Source: seed.Names["en"][1]},
+		{Lang: "zh", Name: seed.Names["zh"][0], Source: seed.Names["zh"][1]}}; !slices.Equal(detail.Instrument.Names, wantNames) {
+		t.Fatalf("detail names = %+v, want %+v", detail.Instrument.Names, wantNames)
+	}
 	if detail.Instrument.Symbol != "600519.SH" || len(detail.Instrument.Aliases) != 1 {
 		t.Fatalf("detail = %+v", detail)
 	}

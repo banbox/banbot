@@ -186,6 +186,18 @@
       "status": "",
       "combined": false,
       "ver": 1700000000000000,
+      "names": [
+        {
+          "lang": "en",
+          "name": "Kweichow Moutai",
+          "source": "tushare"
+        },
+        {
+          "lang": "zh",
+          "name": "贵州茅台",
+          "source": "tushare"
+        }
+      ],
       "margin_rate": 0,
       "max_leverage": 0,
       "maker": 0.0003,
@@ -230,7 +242,19 @@
         "tz": "Asia/Shanghai",
         "status": "",
         "combined": false,
-        "ver": 1700000000000000
+        "ver": 1700000000000000,
+        "names": [
+          {
+            "lang": "en",
+            "name": "Kweichow Moutai",
+            "source": "tushare"
+          },
+          {
+            "lang": "zh",
+            "name": "贵州茅台",
+            "source": "tushare"
+          }
+        ]
       }
     ],
     "total": 2,

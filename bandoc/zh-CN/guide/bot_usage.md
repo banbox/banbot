@@ -21,7 +21,7 @@ bot --version
 | `bot tool validate-config --no-default --config config.yml --json [--skip-strategy-names]` | 回测配置静态预检，返回带稳定规则码和字段路径的问题列表 |
 | `bot validate --spec formula.yml --json`、`bot explain --spec formula.yml --json` | 独立表达式编译 |
 | `bot tool list-strats --json`、`bot series list --json` | 注册的策略和时序数据源 |
-| `bot tool symbols --market cn_stock --kind spot --q 600 --limit 50 --json` | 品种搜索：`--scope`（`--exchange`）、`--market`、`--asset`、`--kind`、`--q` 关键字，`--cursor` 翻页（取上一页的 `next`）；`--sid 42` 取单品种详情 |
+| `bot tool symbols --market cn_stock --kind spot --q 600 --limit 50 --json` | 品种搜索：`--scope`（`--exchange`）、`--market`、`--asset`、`--kind`、`--q` 关键字（含中英文显示名），`--cursor` 翻页（取上一页的 `next`）；`--sid 42` 取单品种详情 |
 | `bot tool markets --tables --json` | 配置的市场及其品种数、库内各 scope 的品种数，`--tables` 附带稳定的表与列清单 |
 | `bot tool calendar --sid 42 --from 20260101 --to 20260131 --json` | 已存交易日历的覆盖与交易时段（不带 `--id/--sid` 时列出全部日历） |
 | `bot tool ranges --sid 42 --timeframe 1d --json` | 已存数据覆盖汇总，`--segments` 列出逐段记录 |

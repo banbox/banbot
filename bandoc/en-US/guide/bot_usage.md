@@ -21,7 +21,7 @@ The following commands accept `--json`. Stdout contains one JSON object and stde
 | `bot tool validate-config --no-default --config config.yml --json [--skip-strategy-names]` | Static backtest configuration checks as a list of problems with stable codes and field paths |
 | `bot validate --spec formula.yml --json`, `bot explain --spec formula.yml --json` | Standalone expression compilation |
 | `bot tool list-strats --json`, `bot series list --json` | Registered strategies and series sources |
-| `bot tool symbols --market cn_stock --kind spot --q 600 --limit 50 --json` | Instrument search: `--scope` (`--exchange`), `--market`, `--asset`, `--kind`, `--q` keyword, `--cursor` paging (use `next` of the previous page); `--sid 42` shows one instrument |
+| `bot tool symbols --market cn_stock --kind spot --q 600 --limit 50 --json` | Instrument search: `--scope` (`--exchange`), `--market`, `--asset`, `--kind`, `--q` keyword (also matches display names), `--cursor` paging (use `next` of the previous page); `--sid 42` shows one instrument |
 | `bot tool markets --tables --json` | Configured markets with their instrument counts, instrument counts per scope in the database, and with `--tables` the stable table and column list |
 | `bot tool calendar --sid 42 --from 20260101 --to 20260131 --json` | Coverage and sessions of a stored trading calendar (every calendar when neither `--id` nor `--sid` is given) |
 | `bot tool ranges --sid 42 --timeframe 1d --json` | Stored data coverage summary; `--segments` lists the individual spans |

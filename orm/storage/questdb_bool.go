@@ -50,7 +50,3 @@ func useQuestBoolCodec(m *pgtype.Map) {
 	m.RegisterDefaultPgType(false, "bool")
 	m.RegisterDefaultPgType(pgtype.Bool{}, "bool")
 }
-
-// UseQuestBoolCodec installs the QuestDB boolean spelling on a direct connection opened outside the pool (the
-// read-only readers). Without it a bound true reaches QuestDB as false.
-func UseQuestBoolCodec(conn *pgx.Conn) { useQuestBoolCodec(conn.TypeMap()) }

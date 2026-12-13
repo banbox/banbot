@@ -37,6 +37,7 @@ type Table struct {
 const (
 	TableInstrument     = "instrument"
 	TableAlias          = "symbol_alias"
+	TableInstrumentName = "instrument_name"
 	TableSRanges        = "sranges"
 	TableCalendarDay    = "calendar_day"
 	TableCalendarCov    = "calendar_coverage"
@@ -55,7 +56,7 @@ func cols(spec ...string) []Column {
 	return out
 }
 
-// Tables returns the stable table contract: instruments and aliases, coverage, calendars, the four fundamentals
+// Tables returns the stable table contract: instruments, aliases and display names, coverage, calendars, the four fundamentals
 // statements, group memberships and FX rates. The result is a fresh copy.
 func Tables() []Table {
 	out := []Table{
@@ -74,6 +75,12 @@ func Tables() []Table {
 			Description: "Ids other sources use for an instrument.",
 			Columns:     cols("source:symbol*", "raw_id:string*", "start_ms:long*", "sid:int", "end_ms:long"),
 			Notes:       "end_ms 0 = open ended."},
+		{Name: TableInstrumentName, Timescale: "instrument_name", QuestDB: "instrument_name_q", Versioned: true,
+			Description: "Display names of instruments by language and source.",
+			Columns:     cols("sid:int*", "lang:symbol*", "source:symbol*", "name:string", "updated_ms:long"),
+			Notes: "lang is a language tag (zh, en, zh-HK, ko); source is the venue id that reported the name or user. " +
+				"A user name wins over a venue name of the same language; a language never falls back to another. " +
+				"The table is absent in a database that never ran a version that creates it: read that as no names."},
 		{Name: TableSRanges, Timescale: "sranges", QuestDB: "sranges_q", Versioned: true,
 			Description: "Coverage map: the spans of (sid, table, timeframe) that were fetched, with or without data.",
 			Columns:     cols("sid:int*", "tbl:symbol*", "timeframe:symbol*", "start_ms:long*", "stop_ms:long", "has_data:bool"),
