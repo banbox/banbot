@@ -32,7 +32,7 @@ function run(ctx) { /* ... */ }
 - 有效能力 = `CallInput.Granted ∩ SlotSpec.Allowed ∩ Meta.Capabilities`。未授予的模块访问抛 `capability not granted: xxx`（`kind=capability`，Hint 说明是 meta 未声明、slot 不允许还是宿主未授权）。非 dry-run 且缺少对应 Provider（Notify/Intents/UI/KV）同样视为不可用。
 - `ctx.net` 目前不提供（Providers 无网络后端），`net` 能力只通过 `Confirm` 的确认策略约束。
 - `Math.random` 由 `CallInput.Seed` 确定性生成；`Date.now()/new Date()` 取 `AsOfMS`（为 0 且非回测时取真实时间）。同 seed/asof/输入的两次调用结果一致（前提是脚本不依赖顶层可变状态）。
-- 输入字段（`CallInput.Input`）以 goja 对 Go `map[string]any` 的包装暴露，保留自定义字段与 NULL（`null`），不走 typed OHLCV 快速路径。需要指标等宿主函数时，宿主可在 `Input["ta"]` 放入 `map[string]any{"rsi": func(...)}`。
+- 输入字段（`CallInput.Input`）以 goja 对 Go `map[string]any` 的包装暴露，保留自定义字段与 NULL（`null`），不走 typed OHLCV 快速路径。需要指标等宿主函数时，宿主在 `Input["ta"]` 放入 `*script.Module`（原生方法，抛错用 `panic(rt.NewTypeError(...))`，脚本可 try/catch），或直接放 `map[string]any{"rsi": func(...)}`。
 - `ctx.state` 是调用方传入的 map，就地修改，脚本失败时已做的修改**不会回滚**（宿主应在失败时丢弃该 state 或自行快照）。
 - PIT：`ctx.data.series` 把 `end` 钳制到 `AsOfMS`，并把 `AsOfMS` 写入 `SeriesReq`；DataReader 仍须自行强制并禁止触发下载，缺数据返回 `DataMissing(...)`（脚本原样得到 `kind=data_missing`）。
 
@@ -50,7 +50,12 @@ function run(ctx) { /* ... */ }
 
 ## 性能
 
-`go test -bench . ./script/`：strategy 槽每 bar 回调（含 ctx 构建、状态读写）约 4µs/op、53 allocs。
+热路径（strategy 槽每 bar 一次回调）的设计：
+
+- **ctx 复用**：每个运行时实例只有一个 `ctx` 动态对象（`ctx.go` 的 `ctxView`），每次调用只重置视图，不再新建对象、逐字段转换输入。`params/state/script` 与对象型输入字段在首次读取时才转换，并在本次调用内缓存（同一调用内 `ctx.bar === ctx.bar`）；脚本对 `ctx` 的写入只在本次调用内可见。固定字段（params、state、asof、backtest、slot、script、log、能力模块）优先于同名输入键。
+- **输入可惰性**：`CallInput.Input` 的值可以是 `script.Lazy`（首次读取时才计算）或 `*script.Module`（`ModuleSpec` 中的原生方法，每个运行时只建一次对象，方法拿到本次调用的 `Host`；`ctx.ta` 即如此）。宿主因此可以在整个 Job 生命周期内复用同一个 Input map。`DataSeries.Values` 仍以 `map[string]any` 原样暴露，自定义字段与 `null` 保留。
+- **调用开销**：能力集用位掩码；`callState` 随实例复用；超时用每实例一个可复用的 `time.Timer`；`CallInput.SeedFunc` 让宿主把 `Math.random` 种子的计算推迟到脚本真正用到随机数时；入口集合、能力上限、全部入口名只在 `slots.go` 定义（`SlotSpec.Entries/IsEntry`）。
+- **基准**：`go test -bench DualMA -benchmem ./script/stratjs/`（`BenchmarkJSDualMA` 与 `BenchmarkNativeDualMA` 喂同一份 K 线，JS 版即 `examples/ma_cross.js`），`TestJSDualMAOverheadBound` 断言 JS/原生比值与 allocs 不超过记录的上限。当前（Apple M 系列）约 2.2µs/bar、41 allocs，是原生回调的约 4 倍；`go test -bench . ./script/`：strategy 槽 `BenchmarkStrategyOnBar` 约 0.8µs/op、14 allocs。
 
 ## 真实账户交易（预授权规则）
 
