@@ -1,6 +1,8 @@
-package rule
+package rule_test
 
 import (
+	. "github.com/banbox/banbot/rule"
+	"github.com/banbox/banbot/rule/profile"
 	"math"
 	"testing"
 )
@@ -42,7 +44,7 @@ func TestOptionMarginPerUnit(t *testing.T) {
 }
 
 func TestOptionProfileData(t *testing.T) {
-	r, err := NewResolver()
+	r, err := profile.NewResolver()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,7 +91,7 @@ func TestOptionProfileData(t *testing.T) {
 }
 
 func TestSpecFactsExerciseAndAccrued(t *testing.T) {
-	r, err := NewResolver()
+	r, err := profile.NewResolver()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,11 +110,11 @@ func TestSpecFactsExerciseAndAccrued(t *testing.T) {
 		t.Error("unknown quote mode keeps the profile")
 	}
 	a, b := Spec{Symbol: "X", Exercise: "european"}, Spec{Symbol: "X", Exercise: "american"}
-	if a.equal(&b) {
+	if a.Equal(&b) {
 		t.Error("exercise style is a persisted fact")
 	}
 	a, b = Spec{Symbol: "X", Accrued: Yes}, Spec{Symbol: "X"}
-	if a.equal(&b) {
+	if a.Equal(&b) {
 		t.Error("accrued flag is a persisted fact")
 	}
 	if _, err := r.Resolve("us_stock", &Spec{Symbol: "X", Scope: "XNAS", Asset: "stock", Kind: KindOption, Tick: 0.01, QtyStep: 1,

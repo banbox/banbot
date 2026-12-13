@@ -58,7 +58,7 @@ func BarGapExceededOn(cal *calendar.Calendar, prevStopMS, curMS, tfMS int64, gap
 		minHours = defaultGapMinHours
 	}
 	// Labels from the first bar that was not complete at prevStopMS up to the bar that is forming at curMS.
-	bars := orm.MissingBars(cal, tfMS, cal.Align(tfMS, prevStopMS), cal.Align(tfMS, curMS))
+	bars := orm.MissingBars(cal, tfMS, cal.Bind(tfMS).Align(prevStopMS), cal.Bind(tfMS).Align(curMS))
 	miss := int64(bars) * tfMS
 	if bars <= gapBars || float64(curMS-prevStopMS) <= minHours*3600*1000 {
 		return miss, false

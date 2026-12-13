@@ -61,7 +61,7 @@ func realDBRollTable(t *testing.T, storage *Storage) {
 		var rows []*DataSeries
 		for i, vol := range vols {
 			day, price := days[first+i], closeBase+float64(first+i)
-			rows = append(rows, &DataSeries{Source: SeriesSourceKline, Sid: ins.ID, TimeMS: day, EndMS: cal.BarEnd(86400000, day),
+			rows = append(rows, &DataSeries{Source: SeriesSourceKline, Sid: ins.ID, TimeMS: day, EndMS: cal.Bind(86400000).BarEnd(day),
 				TimeFrame: "1d", Closed: true, Ins: ins, Values: map[string]any{"open": price - 0.5, "high": price + 1, "low": price - 1,
 					"close": price, "volume": vol, FieldOpenInterest: vol}})
 		}

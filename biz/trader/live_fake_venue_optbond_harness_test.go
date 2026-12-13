@@ -304,7 +304,7 @@ type fvUSProfile struct {
 	pairs                               []string
 	physical                            bool // options deliver the underlying (default cash settled)
 	american                            bool
-	optionOverride                      string // rule override of the options (rule.ParsePatch)
+	optionOverride                      string // rule override of the options (profile.ParsePatch)
 	autoClose                           bool   // physical options keep the profile's auto_close policy
 }
 

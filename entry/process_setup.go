@@ -2,9 +2,9 @@ package entry
 
 import (
 	"github.com/banbox/banbot/btime"
-	"github.com/banbox/banbot/calendar"
+	"github.com/banbox/banbot/calendar/ohlcv"
 	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/rule"
+	"github.com/banbox/banbot/rule/profile"
 	"github.com/banbox/banbot/sysx"
 )
 
@@ -13,7 +13,7 @@ import (
 // It is idempotent. The foundation packages have no init side effects, so each main calls it first.
 func SetupProcess() {
 	btime.Setup()
-	calendar.RegisterTimeframes()
-	config.RegisterRuleCatalog(rule.NewCatalog())
+	ohlcv.RegisterTimeframes()
+	config.RegisterRuleCatalog(profile.NewCatalog())
 	_ = sysx.Setup()
 }

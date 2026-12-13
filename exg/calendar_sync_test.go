@@ -614,7 +614,7 @@ func TestCalendarLoaderFillsRegistryAndExtendsOnDemand(t *testing.T) {
 	}
 	cal, _ := loader.Registry().Get("XSHG")
 	for _, tf := range []int{7 * 86400, 30 * 86400, 3 * 86400} {
-		if _, _, ok := cal.Bucket(tf, at(2024, 3, 6)); !ok {
+		if _, _, ok := cal.Bind(int64(tf) * 1000).Bucket(at(2024, 3, 6)); !ok {
 			t.Fatalf("bucket of %d s is not answerable inside the loaded year", tf)
 		}
 	}

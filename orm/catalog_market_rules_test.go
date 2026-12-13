@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/rule"
+	"github.com/banbox/banbot/rule/profile"
 )
 
 // The rules of an instrument layer the market's `rules` patches around the instrument's stored overrides:
@@ -15,7 +16,7 @@ func TestCatalogRuleSetAppliesMarketRulePatches(t *testing.T) {
 		t.Fatalf("resolve AAPL: %v", err)
 	}
 	patch := func(text string) *rule.Patch {
-		p, perr := rule.ParsePatch([]byte(text))
+		p, perr := profile.ParsePatch([]byte(text))
 		if perr != nil {
 			t.Fatal(perr)
 		}

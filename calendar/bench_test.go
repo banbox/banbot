@@ -35,10 +35,11 @@ func BenchmarkRawEpochAlign(b *testing.B) {
 }
 
 func benchBucket(b *testing.B, c *Calendar, tf int, ts []int64) {
+	g := c.Bind(secMS(tf))
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		s, e, _ := c.Bucket(tf, ts[i&4095])
+		s, e, _ := g.Bucket(ts[i&4095])
 		benchSink += s + e
 	}
 }
@@ -76,10 +77,11 @@ func BenchmarkBarsBetween(b *testing.B) {
 		tf   int
 	}{{"5m", m5}, {"1d", d1}, {"1w", w1}} {
 		b.Run(tc.name, func(b *testing.B) {
+			g := c.Bind(secMS(tc.tf))
 			b.ReportAllocs()
 			for i := 0; i < b.N; i++ {
 				t := ts[i&4095]
-				n, _ := c.BarsBetween(tc.tf, min(t, ts[0]), max(t, ts[0]))
+				n, _ := g.Between(min(t, ts[0]), max(t, ts[0]))
 				benchSink += int64(n)
 			}
 		})
@@ -89,9 +91,72 @@ func BenchmarkBarsBetween(b *testing.B) {
 func BenchmarkStartOfBars(b *testing.B) {
 	c := cnFut(b, 1590)
 	end := c.segs[len(c.segs)-1].end
+	g := c.Bind(secMS(m5))
 	b.ReportAllocs()
 	for i := 0; i < b.N; i++ {
-		s, _ := c.StartOfBars(m5, end, 1+i&1023)
+		s, _ := g.StartOf(end, 1+i&1023)
 		benchSink += s
+	}
+}
+
+// BenchmarkGrid measures the bound per-bar calls the data path makes: Full is the inlined epoch path, Session
+// the index path with the index resolved once by Bind.
+func BenchmarkGrid(b *testing.B) {
+	sess := aShare(b)
+	sessTS := benchTS(sess)
+	full := fullTS()
+	for _, f := range []struct {
+		name string
+		cal  *Calendar
+		ts   []int64
+	}{{"Full", FullDay, full}, {"Nil", nil, full}, {"Session", sess, sessTS}} {
+		for _, tc := range []struct {
+			name string
+			ms   int64
+		}{{"1m", 60_000}, {"1h", 3_600_000}, {"1d", msDay}} {
+			g := f.cal.Bind(tc.ms)
+			name := f.name + "/" + tc.name + "/"
+			b.Run(name+"Align", func(b *testing.B) {
+				b.ReportAllocs()
+				for i := 0; i < b.N; i++ {
+					benchSink += g.Align(f.ts[i&4095])
+				}
+			})
+			b.Run(name+"BarEnd", func(b *testing.B) {
+				b.ReportAllocs()
+				for i := 0; i < b.N; i++ {
+					benchSink += g.BarEnd(g.Align(f.ts[i&4095]))
+				}
+			})
+			b.Run(name+"Next", func(b *testing.B) {
+				b.ReportAllocs()
+				for i := 0; i < b.N; i++ {
+					benchSink += g.Next(g.Align(f.ts[i&4095]))
+				}
+			})
+			b.Run(name+"Slot", func(b *testing.B) {
+				b.ReportAllocs()
+				for i := 0; i < b.N; i++ {
+					s, e := g.Slot(0, f.ts[i&4095])
+					benchSink += s + e
+				}
+			})
+			b.Run(name+"Count", func(b *testing.B) {
+				b.ReportAllocs()
+				for i := 0; i < b.N; i++ {
+					t := f.ts[i&4095]
+					benchSink += int64(g.Count(t, t+10*tc.ms))
+				}
+			})
+		}
+	}
+}
+
+// BenchmarkBind is the cost of resolving a grid once.
+func BenchmarkBind(b *testing.B) {
+	c := aShare(b)
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		benchSink += c.Bind(3_600_000).TF()
 	}
 }

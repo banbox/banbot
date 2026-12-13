@@ -185,8 +185,8 @@ func (s *OpenInterestDataSource) fetchHistoryBounded(ctx context.Context, sub *o
 	if limit > 0 {
 		// Align start upward so limit windows cover at least `limit` closed snapshots.
 		cal := sub.Ins.Calendar()
-		aligned := cal.FirstBar(tfMS, max(int64(1), queryStartMS))
-		if spanEnd := cal.BarsAhead(tfMS, aligned, limit); spanEnd > aligned && spanEnd < queryEndMS {
+		aligned := cal.Bind(tfMS).First(max(int64(1), queryStartMS))
+		if spanEnd := cal.Bind(tfMS).Ahead(aligned, limit); spanEnd > aligned && spanEnd < queryEndMS {
 			queryEndMS = spanEnd
 		}
 	}

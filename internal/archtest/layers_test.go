@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os/exec"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -344,4 +345,67 @@ func TestExecutionLayering(t *testing.T) {
 			t.Errorf("package %s is not registered in executionMayImport", r)
 		}
 	}
+}
+
+// pureAllowed lists the only non-standard-library imports of the pure market packages: calendar, rule and
+// pricing import the standard library alone (the compiler verifies "pure"), and the packages that bridge them to
+// the outside world carry the external dependencies.
+//
+//	calendar          trading calendars and bar grids: stdlib only (calendar/ohlcv builds banexg klines on top)
+//	rule              the market rule engine on plain Go structures: stdlib only (rule/profile reads YAML for it)
+//	pricing           pricing models: stdlib only
+//	rule/profile      the YAML reader and embedded profiles of rule: rule and the YAML parser
+//	calendar/ohlcv    kline aggregation: calendar and banexg
+var pureAllowed = map[string][]string{
+	"calendar":       {},
+	"rule":           {},
+	"pricing":        {},
+	"rule/profile":   {modPath + "/rule", "gopkg.in/yaml.v3"},
+	"calendar/ohlcv": {modPath + "/calendar", "github.com/banbox/banexg", "github.com/banbox/banexg/utils"},
+}
+
+func TestPurePackagesImportStdlibOnly(t *testing.T) {
+	cmd := exec.Command("go", "list", "-e", "-json=ImportPath,Imports", "./calendar/...", "./rule/...", "./pricing/...")
+	cmd.Dir = "../.."
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("go list: %v", err)
+	}
+	dec := json.NewDecoder(strings.NewReader(string(out)))
+	seen := map[string]bool{}
+	for {
+		var p listedPkg
+		if err := dec.Decode(&p); err == io.EOF {
+			break
+		} else if err != nil {
+			t.Fatal(err)
+		}
+		pkg, _ := rel(p.ImportPath)
+		allowed, ok := pureAllowed[pkg]
+		if !ok {
+			t.Errorf("package %s has no entry in pureAllowed; list what it may import", pkg)
+			continue
+		}
+		seen[pkg] = true
+		for _, imp := range p.Imports {
+			if first, _, _ := strings.Cut(imp, "/"); !strings.Contains(first, ".") {
+				continue // standard library
+			}
+			if !slices.Contains(allowed, imp) {
+				t.Errorf("%s imports %s; only the standard library%s is allowed", pkg, imp, allowedHint(allowed))
+			}
+		}
+	}
+	for pkg := range pureAllowed {
+		if !seen[pkg] {
+			t.Errorf("pureAllowed lists %s, which no longer exists", pkg)
+		}
+	}
+}
+
+func allowedHint(allowed []string) string {
+	if len(allowed) == 0 {
+		return ""
+	}
+	return " and " + strings.Join(allowed, ", ")
 }

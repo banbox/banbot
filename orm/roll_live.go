@@ -54,7 +54,7 @@ func LastClosedRollDay(cal *calendar.Calendar, nowMS, delayMS int64) (RollDay, b
 		if !found {
 			return RollDay{}, false
 		}
-		label, _, found := cal.Bucket(86400, closeMS-1)
+		label, _, found := cal.Bind(86400_000).Bucket(closeMS - 1)
 		if !found {
 			return RollDay{}, false
 		}

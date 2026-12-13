@@ -63,7 +63,7 @@ func (p *LiveProvider) assembleSource(exs *orm.Instrument, msg *spider.SeriesMsg
 	rows := msg.Rows
 	if msg.TFSecs >= asm.TFSecs {
 		// bars of the watched timeframe or longer need no assembly; the hole check keeps the cursor current
-		subEndMS := job.Ins.Calendar().NextBar(srcMS, rows[len(rows)-1].TimeMS)
+		subEndMS := job.Ins.Calendar().Bind(srcMS).Next(rows[len(rows)-1].TimeMS)
 		if _, err := asm.FillLacks(env, msg.TFSecs, rows[0].TimeMS, subEndMS); err != nil {
 			log.Error("fillLacks fail", zap.String("pair", job.Symbol), zap.Error(err))
 			return nil

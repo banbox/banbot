@@ -292,7 +292,7 @@ func TestSaveCalendarQuestMakesDaysVisibleBeforeCoverageAndRoundTrips(t *testing
 		t.Fatal("a covered date without a stored day must be a known non-trading day")
 	}
 	// The week 2024-01-01..07 is fully covered, so its weekly bucket is answerable.
-	if _, _, ok := cal.Bucket(7*86400, want.Sessions[0].Start); !ok {
+	if _, _, ok := cal.Bind(7 * 86400_000).Bucket(want.Sessions[0].Start); !ok {
 		t.Fatal("weekly bucket of a fully covered week is not answerable: stored coverage was not applied")
 	}
 

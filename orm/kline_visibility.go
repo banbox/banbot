@@ -131,7 +131,7 @@ func questKlineWindowHolesAllowedWithExSymbol(exchange banexg.BanExchange, exs *
 	minHole := exchange.Info().Min1mHole
 	filtered := remaining[:0]
 	for _, hole := range remaining {
-		if cal.BarCount(tfMSecs, hole.Start, hole.Stop) > minHole {
+		if cal.Bind(tfMSecs).Count(hole.Start, hole.Stop) > minHole {
 			filtered = append(filtered, hole)
 		}
 	}

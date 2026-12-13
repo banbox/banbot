@@ -235,7 +235,7 @@ func (s *KLineSeriesStore) readRaw(ctx context.Context, target *Instrument, star
 	defer dbRows.Close()
 
 	tfMS := int64(utils2.TFToSecs(info.TimeFrame)) * 1000
-	cal := q.calendarOf(target)
+	grid := q.calendarOf(target).Bind(tfMS)
 	source := NormalizeSeriesSource(info.Name)
 	out := make([]*DataSeries, 0)
 	clientLimit := limit > 0 && !be.PushLimit()
@@ -255,7 +255,7 @@ func (s *KLineSeriesStore) readRaw(ctx context.Context, target *Instrument, star
 			Source:    source,
 			Sid:       rec.Sid,
 			TimeMS:    rec.TimeMS,
-			EndMS:     cal.BarEnd(tfMS, rec.TimeMS),
+			EndMS:     grid.BarEnd(rec.TimeMS),
 			TimeFrame: info.TimeFrame,
 			Closed:    true,
 			Values:    rec.Values,

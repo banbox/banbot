@@ -1,4 +1,4 @@
-package rule
+package profile
 
 import (
 	"fmt"
@@ -7,18 +7,19 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/banbox/banbot/rule"
 	"gopkg.in/yaml.v3"
 )
 
 // ParseMarketPatches parses the user's own rule patches of one market (`markets.<label>.rules`): the class patch
 // (nil = none) and the per-symbol patches. Unknown rule keys and invalid values are errors, so a misspelt override
 // never silently does nothing. path prefixes the error messages.
-func ParseMarketPatches(path string, class map[string]interface{}, symbols map[string]map[string]interface{}) (*Patch, map[string]*Patch, error) {
+func ParseMarketPatches(path string, class map[string]interface{}, symbols map[string]map[string]interface{}) (*rule.Patch, map[string]*rule.Patch, error) {
 	classPatch, err := parseBody(path+".class", class)
 	if err != nil {
 		return nil, nil, err
 	}
-	var res map[string]*Patch
+	var res map[string]*rule.Patch
 	for _, symbol := range slices.Sorted(maps.Keys(symbols)) {
 		if strings.TrimSpace(symbol) == "" {
 			return nil, nil, fmt.Errorf("%s.symbols: an empty symbol", path)
@@ -31,14 +32,14 @@ func ParseMarketPatches(path string, class map[string]interface{}, symbols map[s
 			return nil, nil, fmt.Errorf("%s.symbols.%s: the patch is empty", path, symbol)
 		}
 		if res == nil {
-			res = make(map[string]*Patch, len(symbols))
+			res = make(map[string]*rule.Patch, len(symbols))
 		}
 		res[symbol] = patch
 	}
 	return classPatch, res, nil
 }
 
-func parseBody(path string, body map[string]interface{}) (*Patch, error) {
+func parseBody(path string, body map[string]interface{}) (*rule.Patch, error) {
 	if len(body) == 0 {
 		return nil, nil
 	}
