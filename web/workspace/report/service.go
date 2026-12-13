@@ -15,6 +15,7 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/fsx"
 	"github.com/banbox/banbot/opt"
+	optools "github.com/banbox/banbot/opt/tools"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banbot/textx"
@@ -455,7 +456,7 @@ func (s *Service) MergedAssets(ctx context.Context, ids []int64) ([]byte, error)
 	}
 	tmp.Close()
 	defer os.Remove(tmp.Name())
-	if mergeErr := opt.MergeAssetsHtml(tmp.Name(), files, nil, true); mergeErr != nil {
+	if mergeErr := optools.MergeAssetsHtml(tmp.Name(), files, nil, true); mergeErr != nil {
 		return nil, mergeErr
 	}
 	return os.ReadFile(tmp.Name())
