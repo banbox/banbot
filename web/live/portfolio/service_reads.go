@@ -104,31 +104,59 @@ func (h *Portfolio) ReadFactorDetails(ctx context.Context, account string, inclu
 	return state, nil
 }
 
+// botOrderFilter is the pure reading of a BotOrderArgs request.
+type botOrderFilter struct {
+	symbols              []string
+	status               int // 0 any, 1 open, 2 history
+	dirt                 int
+	minStatus, maxStatus int64
+}
+
+func newBotOrderFilter(data BotOrderArgs, scoped bool) botOrderFilter {
+	f := botOrderFilter{minStatus: int64(ormo.InOutStatusInit), maxStatus: int64(ormo.InOutStatusDelete)}
+	if data.Symbols != "" {
+		f.symbols = strings.Split(data.Symbols, ",")
+	}
+	if data.Status == "open" || data.Status == "wait" || scoped && data.Status == "active" {
+		f.status = 1
+	} else if data.Status == "his" {
+		f.status = 2
+	}
+	if data.Dirt == "long" {
+		f.dirt = core.OdDirtLong
+	} else if data.Dirt == "short" {
+		f.dirt = core.OdDirtShort
+	}
+	if data.Status == "open" {
+		f.minStatus = ormo.InOutStatusPartEnter
+		f.maxStatus = ormo.InOutStatusPartExit
+	} else if data.Status == "wait" {
+		f.minStatus = ormo.InOutStatusInit
+		f.maxStatus = ormo.InOutStatusInit
+	}
+	return f
+}
+
+// matchesOpen reports whether an in-memory open order passes the request filters.
+func (f botOrderFilter) matchesOpen(od *ormo.InOutOrder, data BotOrderArgs) bool {
+	return od != nil && od.Status < ormo.InOutStatusFullExit &&
+		(data.Strategy == "" || od.Strategy == data.Strategy) &&
+		(data.TimeFrame == "" || od.Timeframe == data.TimeFrame) &&
+		(data.EnterTag == "" || od.EnterTag == data.EnterTag) &&
+		(len(f.symbols) == 0 || slices.Contains(f.symbols, od.Symbol)) &&
+		!(f.dirt == core.OdDirtLong && od.Short || f.dirt == core.OdDirtShort && !od.Short)
+}
+
 func (h *Portfolio) ReadBotOrders(ctx context.Context, acc string, data BotOrderArgs, scoped bool) ([]*BotOrder, error) {
 	taskID := h.TaskID(acc)
-	var symbols []string
-	if data.Symbols != "" {
-		symbols = strings.Split(data.Symbols, ",")
-	}
-	var status = 0
-	if data.Status == "open" || data.Status == "wait" || scoped && data.Status == "active" {
-		status = 1
-	} else if data.Status == "his" {
-		status = 2
-	}
-	var odDirt = 0
-	if data.Dirt == "long" {
-		odDirt = core.OdDirtLong
-	} else if data.Dirt == "short" {
-		odDirt = core.OdDirtShort
-	}
+	f := newBotOrderFilter(data, scoped)
 	query := ormo.GetOrdersArgs{
 		TaskID:      taskID,
 		Strategy:    data.Strategy,
-		Pairs:       symbols,
+		Pairs:       f.symbols,
 		TimeFrame:   data.TimeFrame,
-		Status:      status,
-		Dirt:        odDirt,
+		Status:      f.status,
+		Dirt:        f.dirt,
 		CloseAfter:  data.StartMs,
 		CloseBefore: data.StopMs,
 		Limit:       data.Limit,
@@ -151,63 +179,25 @@ func (h *Portfolio) ReadBotOrders(ctx context.Context, acc string, data BotOrder
 		}
 	}
 	// An execution-backed runtime stores closed orders only; its open orders
-	// are projections of the account ledger held in memory. They are listed
-	// from copies because pricing below updates the order it is given.
-	if (h.OrderReadExecutionBacked(acc) || scoped && taskID <= 0) && status != 2 {
-		if open, lock := h.OpenOrders(acc); open != nil {
-			lock.Lock()
-			for _, od := range open {
-				if err := ctx.Err(); err != nil {
-					lock.Unlock()
-					return nil, err
-				}
-				if od == nil || od.Status >= ormo.InOutStatusFullExit ||
-					data.Strategy != "" && od.Strategy != data.Strategy ||
-					data.TimeFrame != "" && od.Timeframe != data.TimeFrame ||
-					data.EnterTag != "" && od.EnterTag != data.EnterTag ||
-					len(symbols) > 0 && !slices.Contains(symbols, od.Symbol) ||
-					odDirt == core.OdDirtLong && od.Short || odDirt == core.OdDirtShort && !od.Short {
-					continue
-				}
-				orders = append(orders, od.Clone())
-			}
-			lock.Unlock()
+	// are projections of the account ledger held in memory.
+	if (h.OrderReadExecutionBacked(acc) || scoped && taskID <= 0) && f.status != 2 {
+		projected, err := h.projectedOpenOrders(ctx, acc, f, data)
+		if err != nil {
+			return nil, err
 		}
+		orders = append(orders, projected...)
 	}
 	odList := make([]*BotOrder, 0, len(orders))
-	minStatus, maxStatus := int64(ormo.InOutStatusInit), int64(ormo.InOutStatusDelete)
-	if data.Status == "open" {
-		minStatus = ormo.InOutStatusPartEnter
-		maxStatus = ormo.InOutStatusPartExit
-	} else if data.Status == "wait" {
-		minStatus = ormo.InOutStatusInit
-		maxStatus = ormo.InOutStatusInit
-	}
 	for _, od := range orders {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		if od.Status < minStatus || od.Status > maxStatus {
+		if od.Status < f.minStatus || od.Status > f.maxStatus {
 			continue
 		}
-		price := float64(0)
-		if od.Status >= ormo.InOutStatusFullExit && od.Exit != nil && od.Exit.Average > 0 {
-			// A closed order is final: its stored profit must not be re-marked
-			// at the current price (a market exit has no limit price to fall
-			// back on, so the branch below used to do exactly that).
-			price = od.Exit.Average
-		} else if od.ExitTag != "" && od.Exit != nil && od.Exit.Price > 0 {
-			price = od.Exit.Price
-		} else {
-			price = h.PriceSid(int32(od.Sid))
-			if price > 0 {
-				od.UpdateProfits(price)
-				if !scoped {
-					if err := od.UpdateTrailing(price); err != nil {
-						return nil, err
-					}
-				}
-			}
+		price, err := h.markBotOrder(od, scoped)
+		if err != nil {
+			return nil, err
 		}
 		od.NanInfTo(0)
 		if h.GatewayRead {
@@ -232,6 +222,50 @@ func (h *Portfolio) ReadBotOrders(ctx context.Context, acc string, data BotOrder
 		return odList[i].RealEnterMS() > odList[j].RealEnterMS()
 	})
 	return odList, nil
+}
+
+// projectedOpenOrders lists the matching in-memory open orders from copies, because pricing updates
+// the order it is given.
+func (h *Portfolio) projectedOpenOrders(ctx context.Context, acc string, f botOrderFilter, data BotOrderArgs) ([]*ormo.InOutOrder, error) {
+	open, lock := h.OpenOrders(acc)
+	if open == nil {
+		return nil, nil
+	}
+	lock.Lock()
+	defer lock.Unlock()
+	var result []*ormo.InOutOrder
+	for _, od := range open {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if f.matchesOpen(od, data) {
+			result = append(result, od.Clone())
+		}
+	}
+	return result, nil
+}
+
+// markBotOrder returns the price an order is shown at and re-marks open orders at the current price.
+func (h *Portfolio) markBotOrder(od *ormo.InOutOrder, scoped bool) (float64, error) {
+	if od.Status >= ormo.InOutStatusFullExit && od.Exit != nil && od.Exit.Average > 0 {
+		// A closed order is final: its stored profit must not be re-marked
+		// at the current price (a market exit has no limit price to fall
+		// back on, so the branch below used to do exactly that).
+		return od.Exit.Average, nil
+	}
+	if od.ExitTag != "" && od.Exit != nil && od.Exit.Price > 0 {
+		return od.Exit.Price, nil
+	}
+	price := h.PriceSid(int32(od.Sid))
+	if price > 0 {
+		od.UpdateProfits(price)
+		if !scoped {
+			if err := od.UpdateTrailing(price); err != nil {
+				return price, err
+			}
+		}
+	}
+	return price, nil
 }
 
 func executionBalanceData(currency string, metrics strat.AccountMetrics) (map[string]any, error) {
