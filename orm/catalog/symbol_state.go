@@ -1326,16 +1326,6 @@ func (a *SIDAllocator) reservationSID(key string) int32 {
 	return id
 }
 
-func (a *SIDAllocator) reserveSID(key string, id int32) int32 {
-	if a == nil || key == "" || id <= 0 {
-		return 0
-	}
-	if err := a.reserveSIDBatch([]sidReservation{{key: key, id: id}}); err != nil {
-		return 0
-	}
-	return id
-}
-
 func (a *SIDAllocator) reserveSIDBatch(items []sidReservation) error {
 	return a.reserveSIDBatchState(items, true)
 }

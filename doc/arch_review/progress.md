@@ -278,7 +278,7 @@
 | 任务 | 内容 | 对应条目 | 状态 | 备注 |
 |---|---|---|---|---|
 | W13-CIFIX | CI 工作流运行守卫与测试（含 QuestDB/Timescale 服务）；rpc 渠道配置错误返回错误而非 panic；清理无理由跳过的测试 | 复审 F1/F6/F7 | 进行中 | |
-| W13-DEAD-ORM | orm 树死代码清理（deadcode 报告） | 复审 F3 | 进行中 | |
+| W13-DEAD-ORM | orm 树死代码清理（deadcode 报告） | 复审 F3 | 待合并 | 删 `ormo/wallet_snapshot.go`（SQLite 表，无写入方）及 29 个 `deadcode -test` 不可达函数；`deadcode -test` orm 不可达 45→5（余 `NewDumpSink`、`registerDumpTypes`、3 个 bandoc 记载的 SDK 构造器）；9 个仅测试使用的函数移入 `*_test.go` |
 | W13-DEAD-LIB | stats/colls/factor/opt/config/quant/pkg 等死代码清理 | 复审 F3 | 进行中 | |
 | W13-DEAD-APP | web/cli/entry/data/exg/goods/script 等死代码清理 | 复审 F3 | 完成 | 删除 23 个真死函数（banio `Dec.Rest`、cli `App.Root`/`hasGroup`、data `pairIdentity`/`deliver`/`NewTradeFeeder`/`StartReferenceSync`、entry 市场场所辅助 3 个、`goods.marketsByLabel`、`Telegram.noEnterUntil`、`stratjs.SetNotifier`、web 12 个）与 49 个未被调用的测试辅助；5 个仅测试使用的函数移入 `_test.go`；保留 18 个 bandoc 已文档化的公开 API（`cli.Execute`、`entry.RunBackTest/RunTrade/RunTradeWith`、`web.RunDev/NewCommand`、`venue.PrecCost` 等）；删除 xc7 timenow 白名单 1 项 |
 

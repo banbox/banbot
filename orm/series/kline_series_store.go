@@ -44,22 +44,6 @@ func NewKLineSeriesInfo(name, timeFrame string, fields []orm.SeriesField) *orm.S
 	}
 }
 
-// Ensure adds the extension columns to the bar table of every family that does not already define a column of
-// that name (a family column needs no extension). Write ensures the target's family table by itself, so Ensure
-// is only needed to make the columns readable for instruments that were never written.
-func (s *KLineSeriesStore) Ensure(ctx context.Context) *errs.Error {
-	info := s.info()
-	if err := validateKLineSeriesInfo(info); err != nil {
-		return err
-	}
-	q, release, err := s.session(ctx)
-	if err != nil {
-		return err
-	}
-	defer release()
-	return s.ensureAll(ctx, q)
-}
-
 func (s *KLineSeriesStore) ensureAll(ctx context.Context, q *ormStorage.Queries) *errs.Error {
 	info := s.info()
 	if !isKLineSeriesBinding(info, orm.NormalizedSeriesBinding(info.Binding)) {

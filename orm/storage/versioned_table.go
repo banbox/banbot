@@ -62,19 +62,6 @@ func NewVersionedTable[K comparable, R any](spec VersionedSpec[K, R]) *Versioned
 // Spec is the table description.
 func (t *VersionedTable[K, R]) Spec() *TableSpec { return t.spec.Table }
 
-// Name is the physical table name on the storage's backend.
-func (t *VersionedTable[K, R]) Name(q *Queries) string { return q.Backend().Table(t.spec.Table) }
-
-// Ensure creates the table on the backend b (idempotent).
-func (t *VersionedTable[K, R]) Ensure(ctx context.Context, b Backend, db QuestExecer) error {
-	for _, ddl := range b.DDL(t.spec.Table) {
-		if _, err := db.Exec(ctx, ddl); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 // Guard serializes the writers of one scope of this table inside the process.
 func (t *VersionedTable[K, R]) Guard(q *Queries, scope any) func() {
 	return q.Store.lockVersionedScope(t.spec.Table.Pg, scope)

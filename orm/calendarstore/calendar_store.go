@@ -99,11 +99,6 @@ func (q Store) LoadCalendar(ctx context.Context, id string) (*calendar.Calendar,
 	return calendarsync.LoadCalendar(ctx, q, id)
 }
 
-func (q Store) calendarTables() (day, cov string) {
-	b := q.Backend()
-	return b.Table(CalendarDaySpec), b.Table(CalendarCovSpec)
-}
-
 // calendarDaySpec and calendarCovSpec declare the calendar tables: one row version per (calendar, trading day)
 // and one coverage record per calendar.
 var (

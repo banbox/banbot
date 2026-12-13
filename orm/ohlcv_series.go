@@ -147,29 +147,6 @@ func cloneOHLCVSeries(state SymbolSource, row *DataSeries, exs *Instrument, tf s
 	return &cp, nil
 }
 
-func mergeOHLCVSeries(dst, src *DataSeries) error {
-	return mergeOHLCVSeriesWithRows(dst, src, []*DataSeries{dst, src})
-}
-
-func mergeOHLCVSeriesWithRows(dst, src *DataSeries, rows []*DataSeries) error {
-	if dst == nil {
-		return errs.NewMsg(core.ErrInvalidBars, "series row is nil")
-	}
-	if src == nil {
-		return errs.NewMsg(core.ErrInvalidBars, "series row is nil")
-	}
-	if err := ValidateOHLCVSeries(src); err != nil {
-		return errs.New(core.ErrInvalidBars, err)
-	}
-	if dst.Values == nil {
-		dst.Values = make(map[string]any)
-	}
-	if err := mergeOHLCVCore(dst, src); err != nil {
-		return err
-	}
-	return mergeOHLCVExtraFields(dst, src, rows)
-}
-
 // mergeOHLCVCore updates the built-in OHLCV fields in one pass. Extension
 // fields are intentionally handled separately so resampling can evaluate
 // arbitrary aggregation functions once per bucket instead of once per row.

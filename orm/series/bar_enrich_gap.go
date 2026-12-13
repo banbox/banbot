@@ -27,11 +27,6 @@ func BarEnrichGapTable(kind string) string {
 	return barEnrichGapPrefix + kind
 }
 
-// IsBarEnrichGapTable reports whether an sranges table key holds enrichment gaps rather than data coverage.
-func IsBarEnrichGapTable(table string) bool {
-	return strings.HasPrefix(table, barEnrichGapPrefix)
-}
-
 // storedBarTimeFrame is the stored timeframe the bars of timeFrame are read from ("" when there is none).
 func storedBarTimeFrame(timeFrame string) string {
 	if orm.IsAggTimeframe(timeFrame) {

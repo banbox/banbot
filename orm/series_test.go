@@ -22,7 +22,7 @@ func TestKlineToSeriesRoundTrip(t *testing.T) {
 	bar.BuyVolume = 60
 	bar.TradeNum = 8
 
-	evt := KlineToDataSeries(bar)
+	evt := NewDataSeriesFromInfoKline(bar)
 	if evt == nil {
 		t.Fatalf("expected series event")
 	}

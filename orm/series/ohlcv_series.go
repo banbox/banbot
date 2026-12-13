@@ -485,28 +485,8 @@ order by sid,ts`, klineSelectProjection(fields, true), startMs*1000, finishEndMS
 	return handleSeriesBatchFieldsWithQuery(q.Queries, fam, exsMap, timeframe, fields, tfMSecs, subTF, pgRows, err_, handle)
 }
 
-func (q Store) UpdateSeries(ctx context.Context, exs *orm.Instrument, timeFrame string, startMS, endMS int64, rows []*orm.DataSeries, aggBig bool, skipHoles ...bool) *errs.Error {
-	if _, err := q.RequireKlineRuntimeOptions(); err != nil {
-		return err
-	}
-	if _, err := normalizeOHLCVSeries(rows, exs.ID); err != nil {
-		return err
-	}
-	return q.UpdateKRange(ctx, exs, timeFrame, startMS, endMS, aggBig, skipHoles...)
-}
-
 func (q Store) GetSeries(ctx context.Context, exs *orm.Instrument, timeFrame string, startMS, endMS int64, limit int, withUnFinish bool) ([]*orm.AdjInfo, []*orm.DataSeries, *errs.Error) {
 	return q.GetSeriesFields(ctx, exs, timeFrame, nil, startMS, endMS, limit, withUnFinish)
-}
-
-// GetPhysicalSeriesFields is used by the feeder's internal canonical physical
-// timeframe loader. It accepts only the immutable PhysicalBars proof for the
-// requested storage timeframe; ordinary strategy reads remain Bars-gated.
-func (q Store) GetPhysicalSeriesFields(ctx context.Context, exs *orm.Instrument, timeFrame string, fields []string,
-	startMS, endMS int64, limit int, withUnFinish bool,
-) ([]*orm.AdjInfo, []*orm.DataSeries, *errs.Error) {
-	return q.GetPhysicalSeriesFieldsForConsumer(ctx, exs, timeFrame, fields, timeFrame,
-		startMS, endMS, limit, withUnFinish)
 }
 
 // GetPhysicalSeriesFieldsForConsumer permits an internal physical loader to
@@ -847,14 +827,6 @@ ORDER BY sid, time`, klineSelectProjection(fields, true), tblName, buildPgTimeFi
 	return handleSeriesBatchFieldsWithQuery(q.Queries, fam, exsMap, timeframe, fields, tfMSecs, subTF, pgRows, err_, handle)
 }
 
-func handleSeriesBatch(exsMap map[int32]*orm.Instrument, timeframe string, tfMSecs int64, subTF string, pgRows pgx.Rows, err_ error, handle func(int32, []*orm.DataSeries)) *errs.Error {
-	return handleSeriesBatchFields(exsMap, timeframe, orm.DefaultKlineFields(), tfMSecs, subTF, pgRows, err_, handle)
-}
-
-func handleSeriesBatchFields(exsMap map[int32]*orm.Instrument, timeframe string, fields []string, tfMSecs int64, subTF string, pgRows pgx.Rows, err_ error, handle func(int32, []*orm.DataSeries)) *errs.Error {
-	return handleSeriesBatchFieldsWithQuery(nil, orm.BarFamilyFor("", ""), exsMap, timeframe, fields, tfMSecs, subTF, pgRows, err_, handle)
-}
-
 func handleSeriesBatchFieldsWithQuery(q *storage.Queries, fam *orm.BarFamily, exsMap map[int32]*orm.Instrument, timeframe string, fields []string, tfMSecs int64, subTF string, pgRows pgx.Rows, err_ error, handle func(int32, []*orm.DataSeries)) *errs.Error {
 	if err_ != nil {
 		return storage.NewDbErr(core.ErrDbReadFail, err_)
@@ -1088,11 +1060,6 @@ func (q Store) insertRegistered(ctx context.Context, req InsertRequest) (int64, 
 	return num, nil
 }
 
-// insertOHLCVRows writes rows of one instrument family into its table of timeFrame.
-func (q Store) insertOHLCVRows(ctx context.Context, fam *orm.BarFamily, timeFrame string, rows []*orm.DataSeries) (int64, *errs.Error) {
-	return q.SeriesBackend().InsertRows(ctx, q.Queries, fam, timeFrame, rows)
-}
-
 // insertOHLCVRowsLeased writes rows under the shared lease of the target table, which keeps a table swap from
 // replacing it in the middle of the write.
 func (q Store) insertOHLCVRowsLeased(ctx context.Context, fam *orm.BarFamily, timeFrame string, rows []*orm.DataSeries) (int64, *errs.Error) {
@@ -1319,10 +1286,6 @@ func ensureQuestKlineExtraColumns(ctx context.Context, q *storage.Queries, fam *
 		existingByName[column.Name] = column
 	}
 	return nil
-}
-
-func questKlineDataFields(columns []qdbx.Column) []string {
-	return questKlineDataFieldsForTime(columns, "ts")
 }
 
 func questKlineDataFieldsForTime(columns []qdbx.Column, timeColumn string) []string {

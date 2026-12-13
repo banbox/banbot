@@ -43,6 +43,8 @@ func registerDumpTypes() {
 }
 
 // NewDumpSink creates an isolated dump writer and records the startup marker.
+// It has no in-tree caller: embedders create the sink and pass it as the
+// runtime options' Dump field; tools/dataio reads the resulting file.
 // The caller owns the returned sink and must call Close when the runtime ends.
 func NewDumpSink(file *os.File, now func() int64) *DumpSink {
 	if file == nil {
