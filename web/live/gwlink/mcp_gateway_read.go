@@ -39,6 +39,14 @@ func WithReadTimeout(d time.Duration) GatewayReadOption {
 	}
 }
 
+func newGatewayReadOptions(opts []GatewayReadOption) gatewayReadOptions {
+	options := gatewayReadOptions{timeout: gatewayReadTimeout}
+	for _, opt := range opts {
+		opt(&options)
+	}
+	return options
+}
+
 // RegisterGatewayReadAPI mounts the dedicated gateway transport for one robot.
 func RegisterGatewayReadAPI(router fiber.Router, deps *biz.RuntimeDeps, cfg config.GatewayReadConfig, opts ...GatewayReadOption) error {
 	return RegisterGatewayRead(router, deps, cfg, nil, opts...)
@@ -46,10 +54,7 @@ func RegisterGatewayReadAPI(router fiber.Router, deps *biz.RuntimeDeps, cfg conf
 
 // RegisterGatewayRead is RegisterGatewayReadAPI with the dashboard market feed of the API server.
 func RegisterGatewayRead(router fiber.Router, deps *biz.RuntimeDeps, cfg config.GatewayReadConfig, market *common.DashboardMarket, opts ...GatewayReadOption) error {
-	options := gatewayReadOptions{timeout: gatewayReadTimeout}
-	for _, opt := range opts {
-		opt(&options)
-	}
+	options := newGatewayReadOptions(opts)
 	if deps == nil || !gateway.ValidIdentity(deps.DefaultAccount) {
 		return errors.New("gateway reads require a bound runtime account")
 	}
