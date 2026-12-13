@@ -59,7 +59,7 @@ func (s *Store) Atomically(ctx context.Context, fn func(context.Context) error) 
 	})
 }
 
-// schemaVersion is the execution ledger schema this code reads and writes; OpenStore migrates older stores to it.
+// schemaVersion is the execution ledger schema this code reads and writes; OpenStore rejects any other version.
 const schemaVersion = 6
 
 const executionSchema = `
@@ -131,15 +131,8 @@ func OpenStoreWithLeaseDir(path string, key ledger.AccountKey, leaseDir string) 
 	db.SetMaxIdleConns(1)
 	s := &Store{Db: db, stmts: &stmtCache{db: db}, Key: key, AccountID: accountID, ReleaseLease: release}
 	if err := s.Transaction(context.Background(), func(tx *sql.Tx) error {
-		if err := migrateExecutionSchema(tx); err != nil {
+		if err := checkExecutionSchema(tx); err != nil {
 			return err
-		}
-		var version int
-		if err := tx.QueryRow("SELECT max(version) FROM exec_schema").Scan(&version); err != nil {
-			return err
-		}
-		if version != schemaVersion {
-			return errors.New("execution: unsupported ledger schema version")
 		}
 		_, err := tx.Exec("INSERT OR IGNORE INTO exec_account(account,key_json) VALUES(?,?)", s.AccountID, string(body))
 		return err

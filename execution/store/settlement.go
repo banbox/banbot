@@ -514,21 +514,7 @@ func (s *Store) Reconcile(ctx context.Context, event AccountReconciliation) (boo
 				return errors.New("execution: unexplained venue position")
 			}
 		}
-		var blocked int64
-		present, err := tableExists(tx, "exec_migration")
-		if err != nil {
-			return err
-		}
-		if present {
-			blocked, err = tx.Repo.CountPendingMigrations()
-			if err != nil {
-				return err
-			}
-		}
-		if blocked > 0 {
-			return errors.New("execution: pending legacy migration blocks reconciliation")
-		}
-		blocked, err = tx.Repo.CountExternalPositions()
+		blocked, err := tx.Repo.CountExternalPositions()
 		if err != nil {
 			return err
 		}

@@ -671,9 +671,8 @@ func (a *BanexgAdapter) orderSnapshot(raw *banexg.Order, order ledger.StoredOrde
 	if atMS < 0 {
 		return ledger.QueryResult{}, errors.New("execution: invalid banexg update time")
 	}
-	// This external cumulative report identity predates framed internal IDs.
-	// Preserve its dedup key across upgrades; its numeric tail has no '/' parts.
-	eventID := "snapshot-" + storepkg.LegacyRebalanceID(raw.ID, "/", filled, "/", cost, "/", fee, "/", atMS)
+	// The dedup key of an SDK cumulative report is an unframed hash of its numeric tail (no '/' parts).
+	eventID := "snapshot-" + storepkg.SnapshotHashID(raw.ID, "/", filled, "/", cost, "/", fee, "/", atMS)
 	fill := ledger.FillReport{EventID: eventID, OrderID: order.Intent.ID, Steps: filled, Price: price, Cost: cost, Fee: fee, Cumulative: true, AuthoritativeSnapshot: true, AtMS: atMS}
 	// The venue's own open/close flag is kept when it differs from the order's (a close the exchange booked
 	// against today's or yesterday's quantity). banexg reports one fee amount per order, so the fee reaches the
@@ -927,103 +926,6 @@ func (a *BanexgAdapter) Snapshot(ctx context.Context) (ledger.VenueSnapshot, err
 			return ledger.VenueSnapshot{}, err
 		}
 		result.OpenOrders = append(result.OpenOrders, query)
-	}
-	return result, nil
-}
-
-// MigrationSnapshot exposes exact normalized actual basis and cumulative
-// highwaters for the transactional importer. Unknown symbols and hedge modes
-// fail closed; no legacy order is claimed by inspecting its symbol alone.
-func (a *BanexgAdapter) MigrationSnapshot(ctx context.Context) (storepkg.LegacyVenueSnapshot, error) {
-	balances, positions, orders, err := a.fetchAccount(ctx)
-	if err != nil {
-		return storepkg.LegacyVenueSnapshot{}, err
-	}
-	if balances == nil {
-		return storepkg.LegacyVenueSnapshot{}, errors.New("execution: migration balance absent")
-	}
-	value, ok := balances.Total[a.config.Account.SettlementDomain]
-	if !ok {
-		return storepkg.LegacyVenueSnapshot{}, errors.New("execution: migration settled cash absent")
-	}
-	cash, err := ledger.DecimalBoundary(value)
-	if err != nil {
-		return storepkg.LegacyVenueSnapshot{}, err
-	}
-	result := storepkg.LegacyVenueSnapshot{Complete: true, AccountCash: cash, AtMS: a.nowMS()}
-	seen := make(map[string]bool)
-	for _, raw := range positions {
-		if raw == nil {
-			return storepkg.LegacyVenueSnapshot{}, errors.New("execution: migration position absent")
-		}
-		instrument, ok := a.bySymbol[raw.Symbol]
-		if !ok || raw.Hedged || seen[instrument.ID] {
-			return storepkg.LegacyVenueSnapshot{}, errors.New("execution: migration position identity/mode incomplete")
-		}
-		seen[instrument.ID] = true
-		steps, err := quantitySteps(raw.Contracts, instrument)
-		if err != nil {
-			return storepkg.LegacyVenueSnapshot{}, err
-		}
-		if steps == 0 {
-			continue
-		}
-		contractSize, err := ledger.DecimalBoundary(raw.ContractSize)
-		if err != nil || !contractSize.Equal(instrument.ContractSize) {
-			return storepkg.LegacyVenueSnapshot{}, errors.New("execution: migration position contract units incomplete")
-		}
-		price, err := ledger.DecimalBoundary(raw.EntryPrice)
-		if err != nil || !price.IsPositive() {
-			return storepkg.LegacyVenueSnapshot{}, errors.New("execution: migration actual cost basis incomplete")
-		}
-		basis := instrument.Notional(steps, price)
-		if raw.Side == banexg.PosSideShort {
-			steps = -steps
-		} else if raw.Side != banexg.PosSideLong {
-			return storepkg.LegacyVenueSnapshot{}, errors.New("execution: migration position direction incomplete")
-		}
-		result.Positions = append(result.Positions, ledger.VirtualLot{Instrument: instrument, SignedSteps: steps, CostBasis: basis})
-	}
-	for _, raw := range orders {
-		if raw == nil || !ledger.CanonicalID(raw.ID) || !ledger.CanonicalID(raw.ClientOrderID) {
-			return storepkg.LegacyVenueSnapshot{}, errors.New("execution: migration open order identity incomplete")
-		}
-		instrument, ok := a.bySymbol[raw.Symbol]
-		if !ok {
-			return storepkg.LegacyVenueSnapshot{}, errors.New("execution: migration unexplained order instrument")
-		}
-		steps, err := quantitySteps(raw.Amount, instrument)
-		if err != nil {
-			return storepkg.LegacyVenueSnapshot{}, err
-		}
-		filled, err := quantitySteps(raw.Filled, instrument)
-		if err != nil || filled >= steps {
-			return storepkg.LegacyVenueSnapshot{}, errors.New("execution: migration active order highwater invalid")
-		}
-		cost, err := ledger.DecimalBoundary(raw.Cost)
-		if err != nil || cost.IsNegative() || filled > 0 && !cost.IsPositive() {
-			return storepkg.LegacyVenueSnapshot{}, errors.New("execution: migration order cost incomplete")
-		}
-		cost = venueNotional(cost, instrument)
-		fee := dnum.Zero
-		if raw.Fee != nil {
-			if raw.Fee.Currency != instrument.SettlementCurrency {
-				return storepkg.LegacyVenueSnapshot{}, errors.New("execution: migration fee currency incomplete")
-			}
-			fee, err = ledger.DecimalBoundary(raw.Fee.Cost)
-			if err != nil {
-				return storepkg.LegacyVenueSnapshot{}, err
-			}
-		} else if filled > 0 {
-			return storepkg.LegacyVenueSnapshot{}, errors.New("execution: migration cumulative fee absent")
-		}
-		if raw.Side != banexg.OdSideBuy && raw.Side != banexg.OdSideSell {
-			return storepkg.LegacyVenueSnapshot{}, errors.New("execution: migration order side incomplete")
-		}
-		if raw.Status != banexg.OdStatusOpen && raw.Status != banexg.OdStatusPartFilled {
-			return storepkg.LegacyVenueSnapshot{}, errors.New("execution: migration snapshot contains nonactive order")
-		}
-		result.OpenOrders = append(result.OpenOrders, storepkg.LegacyVenueOrder{ExchangeID: raw.ID, ClientID: raw.ClientOrderID, Instrument: instrument.ID, Side: ledger.OrderSide(raw.Side), Steps: steps, FilledSteps: filled, Cost: cost, Fee: fee})
 	}
 	return result, nil
 }

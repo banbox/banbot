@@ -2,7 +2,6 @@ package account
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"math"
 
@@ -15,14 +14,6 @@ type PendingFeedObservation struct {
 	EndMS  int64
 	Closed bool
 	WarmUp bool
-}
-
-// LegacyPendingFeedBinding carries a deadline expressed in the legacy feed
-// counter, not an already execution-owned PendingOrder deadline.
-type LegacyPendingFeedBinding struct {
-	Strategy ledger.StrategyID
-	Lot      ledger.VirtualLotID
-	Expiry   ledger.PendingFeedExpiry
 }
 
 // ObservePendingFeed persists a feed fact independently of quote availability,
@@ -136,92 +127,4 @@ func (s *SharedAccount) ExpirePendingFeeds(ctx context.Context, definitions []le
 		}
 	}
 	return nil
-}
-
-// SeedPendingBookWithFeeds upgrades legacy metadata without trading or replacing
-// authoritative execution state. Feed counters and amended deadlines commit in
-// one transaction, including when an older execution book already exists.
-func (s *SharedAccount) SeedPendingBookWithFeeds(ctx context.Context, definitions []ledger.PendingDefinition, legacyFeeds map[ledger.PendingFeedID]store.PendingFeedProgress, bindings []LegacyPendingFeedBinding) error {
-	if err := store.ValidatePendingBook(definitions); err != nil {
-		return err
-	}
-	if err := store.ValidatePendingFeeds(legacyFeeds); err != nil {
-		return err
-	}
-	type lotKey struct {
-		strategy ledger.StrategyID
-		lot      ledger.VirtualLotID
-	}
-	legacy := make(map[lotKey]ledger.PendingFeedExpiry, len(bindings))
-	for _, binding := range bindings {
-		key := lotKey{binding.Strategy, binding.Lot}
-		if !ledger.CanonicalID(string(binding.Strategy)) || !ledger.CanonicalID(string(binding.Lot)) {
-			return errors.New("execution: invalid legacy pending feed owner")
-		}
-		if err := binding.Expiry.Validate(); err != nil {
-			return err
-		}
-		if _, duplicate := legacy[key]; duplicate {
-			return errors.New("execution: duplicate legacy pending feed binding")
-		}
-		legacy[key] = binding.Expiry
-	}
-	return s.executorFor(ctx).local(func(ctx context.Context) error {
-		return s.AccountStore.Atomically(ctx, func(ctx context.Context) error {
-			_, bookErr := s.AccountStore.StrategyCheckpoint(ctx, store.PendingBookStrategy, store.PendingBookName)
-			if bookErr != nil && !errors.Is(bookErr, sql.ErrNoRows) {
-				return bookErr
-			}
-			book, err := s.AccountStore.LoadPendingBook(ctx)
-			if err != nil {
-				return err
-			}
-			bookMissing := errors.Is(bookErr, sql.ErrNoRows)
-			if bookMissing {
-				book = append([]ledger.PendingDefinition(nil), definitions...)
-			}
-			_, feedErr := s.AccountStore.StrategyCheckpoint(ctx, store.PendingBookStrategy, store.PendingFeedsName)
-			if feedErr != nil && !errors.Is(feedErr, sql.ErrNoRows) {
-				return feedErr
-			}
-			feeds, err := s.AccountStore.LoadPendingFeeds(ctx)
-			if err != nil {
-				return err
-			}
-			if errors.Is(feedErr, sql.ErrNoRows) {
-				feeds = legacyFeeds
-				if feeds == nil {
-					feeds = map[ledger.PendingFeedID]store.PendingFeedProgress{}
-				}
-				if err := s.AccountStore.SavePendingFeeds(ctx, feeds); err != nil {
-					return err
-				}
-			}
-			changed := bookMissing
-			for n := range book {
-				order := &book[n].Order
-				deadline, hasLegacy := legacy[lotKey{order.Strategy, order.Lot}]
-				if !hasLegacy || order.EntryFeedExpiry != nil {
-					continue
-				}
-				// If execution has already observed newer feed facts, preserve the
-				// legacy remaining lifetime, not its unrelated absolute counter.
-				remaining := max(int64(0), deadline.ExpiresAtBar-legacyFeeds[deadline.Feed].Bars)
-				if feeds[deadline.Feed].Bars > math.MaxInt64-remaining {
-					return errors.New("execution: migrated pending feed deadline overflow")
-				}
-				order.EntryFeedExpiry = &ledger.PendingFeedExpiry{Feed: deadline.Feed, ExpiresAtBar: feeds[deadline.Feed].Bars + remaining}
-				order.Entry.Conditions.StopBars = 0
-				changed = true
-			}
-			if !changed {
-				return nil
-			}
-			checkpoint, err := store.PendingBookCheckpoint(book)
-			if err != nil {
-				return err
-			}
-			return s.AccountStore.SaveAcceptedCheckpoint(ctx, checkpoint)
-		})
-	})
 }

@@ -514,23 +514,3 @@ func (r *sqlRepo) InsertPlanMembership(planID, intentID string) error {
 	return r.exec("INSERT INTO exec_plan_intent(account,plan_id,intent_id) VALUES(?,?,?)", r.account, planID, intentID)
 }
 
-// ---- migrations
-
-func (r *sqlRepo) TableExists(name string) (bool, error) {
-	n, err := r.count("SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?", name)
-	return n != 0, err
-}
-
-func (r *sqlRepo) Migration(id string) (migrationRow, error) {
-	var m migrationRow
-	err := r.row("SELECT id,source_hash,source_version,schema_version,state FROM exec_migration WHERE account=? AND id=?", []any{r.account, id}, &m.ID, &m.SourceHash, &m.SourceVersion, &m.SchemaVersion, &m.State)
-	return m, err
-}
-
-func (r *sqlRepo) CountPendingMigrations() (int64, error) {
-	return r.count("SELECT count(*) FROM exec_migration WHERE account=? AND state='pending'", r.account)
-}
-
-func (r *sqlRepo) LegacySource(strategy ledger.StrategyID, lot ledger.VirtualLotID) (string, error) {
-	return r.text("SELECT payload FROM exec_legacy_source WHERE account=? AND strategy=? AND lot=?", r.account, string(strategy), string(lot))
-}

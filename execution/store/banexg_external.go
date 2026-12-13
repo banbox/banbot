@@ -29,12 +29,6 @@ func (s *Store) ValidateExternalRecoveryBaseline(ctx context.Context, events []E
 					return err
 				}
 				floor = max(floor, baseline.AtMS)
-			case event.Kind == "LegacyMigration":
-				var baseline LegacyMigration
-				if err := json.Unmarshal(event.Payload, &baseline); err != nil {
-					return err
-				}
-				floor = max(floor, baseline.VenueSnapshot.AtMS)
 			}
 		}
 		cursor = page[len(page)-1].Checkpoint

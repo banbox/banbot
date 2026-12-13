@@ -21,7 +21,6 @@ type (
 	TimeSeriesMetadata     = store.TimeSeriesMetadata
 	PendingFeedProgress    = store.PendingFeedProgress
 	StrategyCheckpoint     = store.StrategyCheckpoint
-	LegacySourceMapping    = store.LegacySourceMapping
 	MemoryHistoryStats     = store.MemoryHistoryStats
 	AdmissionPolicy        = store.AdmissionPolicy
 	AdmissionStatus        = store.AdmissionStatus
@@ -63,7 +62,6 @@ type RecordStore interface {
 	StrategyCheckpointsAfter(ctx context.Context, strategy ledger.StrategyID, prefix, afterName string, limit int) ([]StrategyCheckpoint, error)
 	LotEntrySteps(ctx context.Context, strategy ledger.StrategyID, lot ledger.VirtualLotID, entrySide ledger.OrderSide) (int64, error)
 	LotEntryTime(ctx context.Context, strategy ledger.StrategyID, lot ledger.VirtualLotID, entrySide ledger.OrderSide) (int64, error)
-	LegacySource(ctx context.Context, strategy ledger.StrategyID, lot ledger.VirtualLotID) (LegacySourceMapping, error)
 	ApplyBookEvent(ctx context.Context, ev ledger.BookEvent) (bool, error)
 	SettleState(ctx context.Context) (store.SettleState, error)
 	HasMemoryHistory() bool
