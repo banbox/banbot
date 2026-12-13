@@ -32,7 +32,6 @@ factor/store: hashBufPool  # sync.Pool,mutated
 factor/store: recordHasherPool  # sync.Pool,mutated
 factor/store: typeHeaders  # sync.Map,mutated
 
-goods: catalogRefs  # sync.Map,mutated
 goods: scriptFilterHost  # atomic.Pointer,mutated
 
 runtime: activeProcesses  # mutated
