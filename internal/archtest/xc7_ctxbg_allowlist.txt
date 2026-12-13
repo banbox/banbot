@@ -6,6 +6,7 @@ biz/orders/odmgr.go 1  # pending cleanup: biz is being restructured, clean up af
 biz/orders/shared_metrics.go 1  # pending cleanup: biz is being restructured, clean up after its split lands
 biz/orders/shared_order_mgr.go 8  # pending cleanup: biz is being restructured, clean up after its split lands
 biz/orders/shared_projection.go 8  # pending cleanup: biz is being restructured, clean up after its split lands
+biz/trader/equity_curve.go 1  # WithoutCancel: the final equity snapshot is written while the runtime stops, so it keeps the runtime ctx values but must outlive its cancellation
 config/common.go 1  # bounded host probe at config load, no runtime exists yet
 control/killswitch_guard.go 1  # detached best-effort approval notification, must outlive the request
 control/script_preauth.go 1  # ScriptPreAuthGuard has no lifecycle ctx (it is a process-scoped store guard): denial and kill-switch notices are best-effort detached deliveries
