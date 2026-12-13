@@ -267,6 +267,7 @@
 | 任务 | 内容 | 对应条目 | 状态 | 备注 |
 |---|---|---|---|---|
 | W12-FACTOR | FAC-11 冻结期列式提取；factor/quant 超复杂度函数拆分（36+3 项） | FAC-11 / XC-6 | 已完成 | refactor/w12-factor；FAC-11 评估后保留（剖面显示 `loadFields`/`Number` <0.3%，列式抽取只会把同样次数的读取移到 `Freeze`），数据写入 factor.md；39 项复杂度条目全部拆分并删除（factor 36 + quant 3），无保留项；热路径（`Session.evaluate`、`crossSection`、`evalRolling1`、`Freeze`、`CopulaTrader.Step`、statarb 构建器、`RegisterRiskPortfolioBuilder`、`risk.Optimize`）做过 -benchmem A/B，allocs 不升 |
+| W12-BIZ | biz/account、biz/trader、biz/rolls 的 xc7 pending 条目（timenow 5 处、ctxbg 2 处） | XC-7 | 已完成 | refactor/w12-biz；`EquityRecorder` 去掉墙钟兜底（无时钟则构造失败，快照只用运行时时钟）并改用运行时 ctx（`WithoutCancel` 分离点登记一处，停机终态快照不被取消）；账本债券条款读取改用 `Bind` 传入的运行时 ctx，未绑定则拒绝；钱包 `SyncMS` 与 roll 实盘场景快照是真实墙钟（仅实盘交易所拉取，回测不触达），保留并写明精确原因；回测输出无变化（无回测路径读墙钟）；热路径（钱包/账本逐笔）未改动，无需 A/B；新增模拟时钟回归测试 |
 | W12-EXEC | execution 超复杂度函数（23 项）与 xc7 ctxbg/timenow 条目（除 hub） | XC-6 / XC-7 | 已完成待合并 | refactor/w12-exec；复杂度 23→2（余 `Book.Trade`、`OHLCProfile.MatchPending`：拆分后 BenchmarkMatchKernelBars +13~39%，已回退并注明）；ctxbg：account 8 文件降至 4 处根/分离点（`detachedPersist` 单点），store/venue ctx 无 ctx 包装删除；timenow：account 注入 `Clock`（`ExecutionTiming.Clock`，nil=墙钟），venue 经 `BanexgAdapterConfig.NowMS`/`wallNow`；A/B 见报告：BookTrade/StoreFill/回测基线/信号回放 allocs 不增 |
 | W12-EXE2 | 执行库内存与 SQLite 两实现：重评估能否收敛为单实现或共用核心 | EXE-2 | 进行中 | |
 | W12-MISC | lab/strat/web/entry/opt/tools 等超复杂度函数拆分 | XC-6 | 已完成 | 43 项全部拆分移除（lab 16、strat 6、web 6、tools 3、opt 3、entry 3、research 2、config 2、runtimeplan 1、rule 1），白名单 114→71；strat 热路径 A/B（BacktestBaseline、CoreSignalsReplay、strat/engine、strat 基准）allocs 不增 |

@@ -1,13 +1,12 @@
 # time.Now() call sites. Allowed only for wall-clock concerns; business time uses btime.ClockState.
 # Format: <file> <count>  # reason (why wall-clock is correct, or 'pending cleanup')
 banio/wire.go 1  # rate limit of the drop warning log (5s window); a log throttle, not business time
-biz/account/wallet.go 3  # pending cleanup: biz is being restructured, clean up after its split lands
+biz/account/wallet.go 3  # exchange balance-sync staleness (SyncMS stamp and its max-age check) of a real account; simulated accounts have no venue fetch, so no backtest time is read
 biz/orders/hub_order_ladder.go 3  # pending cleanup: biz is being restructured, clean up after its split lands
 biz/orders/hub_order_mgr.go 1  # pending cleanup: biz is being restructured, clean up after its split lands
 biz/orders/hub_order_send.go 3  # pending cleanup: biz is being restructured, clean up after its split lands
 biz/orders/ts_order_archive.go 1  # pending cleanup: biz is being restructured, clean up after its split lands
-biz/rolls/roll_live.go 1  # pending cleanup: biz is being restructured, clean up after its split lands
-biz/trader/equity_curve.go 1  # pending cleanup: biz is being restructured, clean up after its split lands
+biz/rolls/roll_live.go 1  # live venue snapshot: asks the venue for price limits of the last 48 wall-clock hours; the roll book is live-only
 control/killswitch_guard.go 1  # UpdatedAt audit stamp written into the kill-switch state file (operator-facing, real time)
 control/script_preauth.go 1  # default of the injectable ScriptPreAuthGuard.Now; production guards run live and tests inject a clock
 core/killswitch.go 2  # wall-clock: timeouts, deadlines, audit/log stamps (not strategy time)

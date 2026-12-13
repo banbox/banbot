@@ -1,7 +1,7 @@
 package account
 
 import (
-	"context"
+	"errors"
 	"fmt"
 	"math"
 
@@ -23,7 +23,10 @@ func (l *AccountLedger) loadBondFacts(ins *orm.Instrument) (refdata.BondFacts, b
 	if l.bondFacts != nil {
 		return l.bondFacts(ins)
 	}
-	facts, ok, err := refdata.LoadBondFacts(context.Background(), ormSeries.SeriesStoreOf(l.Symbols), ins)
+	if l.ctx == nil {
+		return refdata.BondFacts{}, false, errors.New("bond terms: the ledger is not bound to a runtime context")
+	}
+	facts, ok, err := refdata.LoadBondFacts(l.ctx, ormSeries.SeriesStoreOf(l.Symbols), ins)
 	if err != nil {
 		return facts, false, err
 	}
