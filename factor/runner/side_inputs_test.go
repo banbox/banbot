@@ -377,7 +377,7 @@ func realDBFactorFundamentals(t *testing.T, env, dbType string) {
 	if resolved, err := filepath.EvalSymlinks(dataDir); err == nil {
 		dataDir = resolved
 	}
-	dbCfg := &config.DatabaseConfig{Url: url, DbType: dbType, AutoCreate: true, MaxPoolSize: 10}
+	dbCfg := &config.DatabaseConfig{Url: url, DbType: dbType, AutoCreate: true, Migrate: true, MaxPoolSize: 10}
 	storage, openErr := ormStorage.OpenStorage(ctx, dbCfg, dataDir)
 	if openErr != nil {
 		t.Fatalf("open %s: %v", dbType, openErr)

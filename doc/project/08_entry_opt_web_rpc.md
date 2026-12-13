@@ -35,7 +35,7 @@
 | `cli/live` | `live.go` | `trade`、`hub`（别名 `spider`）、`tool cmp-orders`、`live down-order`/`close-order`。 |
 | `cli/opt` | `opt.go` | `optimize`、`bt-opt`、`tool collect-opt/sim-bt/test-pickers/bt-result/bt-factor`；flag 组装配成 `opt.Options`。 |
 | `cli/research` | `research.go`、`expression.go`、`workflow.go` | `backtest`（`ParseBacktestTask` 供 Web 工作台进程内执行器解析持久化的任务参数）、`research`（含研究工作流子命令）、`validate`/`explain`。 |
-| `cli/tool` | `runtime.go`、`symbols.go`、`query_commands.go`、`validate_config.go`、`version.go`、`query_report.go`、`backtest_compare.go`、`audit.go`、`inspect.go`、`internal.go`、`list_strats.go`、`factor_analysis.go` | `init`、`version`、`inspect`、隐藏的 `internal inspect-data-plan`，`tool` 组的 `data-server/calc-perfs/corr/merge-assets/test-live-bars/symbols/doctor/task-status/validate-config/compare-backtests/backtest-summary/factor-analysis/data-audit/list-strats`。 |
+| `cli/tool` | `runtime.go`、`symbols.go`、`db_migrate.go`、`query_commands.go`、`validate_config.go`、`version.go`、`query_report.go`、`backtest_compare.go`、`audit.go`、`inspect.go`、`internal.go`、`list_strats.go`、`factor_analysis.go` | `init`、`version`、`inspect`、隐藏的 `internal inspect-data-plan`，`tool` 组的 `data-server/calc-perfs/corr/merge-assets/test-live-bars/symbols/db-migrate/doctor/task-status/validate-config/compare-backtests/backtest-summary/factor-analysis/data-audit/list-strats`。 |
 | `cli/mcp` | `mcp.go`、`mcp_{config,install,connect,doctor,gateway,skills}.go` | `mcp` stdio 服务与客户端配置安装、诊断、脚手架、远程连接与令牌、只读网关、技能安装（不依赖 `entry`）。 |
 
 ### 2.1 entry
@@ -269,18 +269,24 @@ banbot tool compare-backtests /path/to/left-run /path/to/right-run
 | --- | --- |
 | `version` | `schema_version`、`version`、`ui_version`、`bt_feature_level`（`core.BtFeatureLevel`）、`wire_version`（`banio.WireVersion`）、`exec_schema`（`entry.ExecSchemaVersion`）、`migrations.{postgres,questdb}.{latest,versions}`（内嵌迁移脚本 `-- version N` 段）、`go_version/os/arch`、`build{module,vcs_revision,vcs_time,vcs_modified}`（`debug.ReadBuildInfo`）；全部为编译期常量，不连数据库（`cli/tool/version.go`）。 |
 | `tool doctor [--datadir DIR]` | Go 构建版本、OS、架构及数据和策略目录的存在状态。仅输出目录状态，省略路径和环境变量值。 |
+| `tool db-migrate [--plan\|--apply]` | 迁移计划（默认只读，`schema_version` 1）：待执行版本、每步 kind/tables/destructive/affected_rows/requires_migrate；`--apply` 以 `migrate=true` 执行。详见 02 配置节。 |
 | `tool validate-config --config FILE [--skip-strategy-names]` | `{schema_version, ok, engines, strategy_count, problems:[{code, field, message, severity}]}`；配置有问题时 `ok:false`、退出码 2，结果仍在 `data` 中。问题是已脱敏的 `config.Issue`：依次为加载（`LoadSpec`）、对副本执行 `NormalizeRuntime`（有 `markets` 或时序策略时）、回测预检（`InspectBacktestRunSpecWith`），前层有错则不运行后层；无类型的预检错误以 `preflight_failed` 回退，其文本用 `Spec.SecretValues()` 与连接串遮蔽清理，无类型的加载错误只给固定文本 `invalid_config`。`--skip-strategy-names` 跳过已注册策略名与因子 definition builder 检查（后者以警告 `factor_definition_not_checked` 代替）。配置来源遵循 `LoadSpec` 的合并顺序，省略有效配置内容。校验不检查数据库、归档内容、数据覆盖或实盘就绪情况。完整 schema 与规则码见 bandoc「CLI JSON 契约」。 |
 | `validate --spec FILE`、`explain --spec FILE` | 独立因子表达式编译结果。 |
 | `tool list-strats [--prefix PREFIX]` | 当前可执行文件已注册的时序策略名称。 |
 | `series list` | 已注册数据源的名称、周期、表和字段定义。 |
-| `tool symbols --exchange ID [--kind spot|perp|future|option] [--symbol TEXT]` | 数据库中按 SID 排序的品种页，使用 `--limit`（1–500，默认 100）和 `--after-id` 翻页。`next_after_id: 0` 表示末页。 |
+| `tool symbols [--sid N] [--scope S]... [--market LABEL] [--asset A]... [--kind K]... [--q TEXT] [--cursor C] [--limit N]` | 品种搜索（`--exchange` 是 `--scope` 的同义词；`--asset`/`--kind`/`--scope` 可重复）：`schema_version`、`backend`、按 SID 排序的 `items`、命中总数 `total`、不透明游标 `next`（`""` 表示末页）。`--market` 取配置 `markets.<label>`，按运行时同一过滤规则（场所 + 别名 + asset/kind/quote/settle）选品种。`--q` 匹配 symbol、base、product 与来源别名 id（不区分大小写）。`--sid N` 返回单品种详情（含 `aliases`），不存在为 `not_found`。 |
+| `tool markets [--tables]` | 配置的市场（标签、profile、数据/交易场所、过滤条件、命中品种数）与库中各 scope 的品种数（按资产类别）；`--tables` 附带读模型的稳定表/列契约。 |
+| `tool calendar [--id ID \| --sid N] [--from YYYYMMDD] [--to YYYYMMDD] [--limit N]` | 无 `--id/--sid`：已存日历的覆盖记录（`calendars`）。有：该日历的覆盖与交易日（`days`，每日 `sessions` 为 UTC 毫秒 `[start_ms,end_ms)`），`--limit`（1–5000，默认 400）截断时 `truncated: true`。 |
+| `tool ranges [--sid N] [--table T] [--source S] [--timeframe TF] [--has-data true\|false] [--segments] [--cursor C] [--limit N]` | `sranges` 覆盖汇总：每个 `(sid, table, timeframe, has_data)` 一行（`start_ms`、`stop_ms`、`segments`），按此顺序排序并用游标翻页；`--segments --sid N` 返回该品种逐段原始记录。 |
+| `tool sid export [--scope S] [--from instrument\|registry] [--out FILE]` | `(scope, symbol) → sid` 映射（`items` 按 scope、symbol 排序）。`--from registry` 读 `database.sid_registry_url` 的 SID 注册库（只读连接，输出不含 URL）。`--out` 写文件，stdout 仅返回计数。 |
+| `tool sid verify --mapping FILE` | 将导出的映射与本库比对：`ok`、`matched`、`conflicts`（同身份不同 sid）、`missing`、`taken`（缺失身份的 sid 已被库内另一身份占用）、`extra`。`ok:false` 时仍返回 `data` 且退出码为 `1`。 |
 | `kline ranges --sid ID` | 数据库中该 SID 的时序覆盖元数据（含缺口）。返回 `items` 和 `total`，使用 `--limit`（1–500，默认 100）和 `--offset` 翻页。 |
 | `tool task-status ID [--datadir DIR]` | `banpub.db` 中的开发任务 ID、模式、状态、进度和毫秒时间。状态 1–4 分别表示待运行、运行中、完成、失败。 |
 | `tool backtest-summary DIR` | 从现有 `detail.json`（含 `policy_N`）或 `run.json`（含 `run/run.json`）读取摘要。时序指标缺失时返回 `null`。每份报告最多 64 MiB，统一回测返回阶段、策略计数和错误条数。 |
 | `tool factor-analysis RUN_DIR` | 单因子分析：流式读取 `RUN_DIR`（或 `RUN_DIR/run`）`events.jsonl` 里的 `evaluation` 事件（只解析以 `{"Kind":"evaluation"` 开头的行），按 `StrategyID` 分组调用 `research.BuildStrategyAnalysis`，输出 `research.Analysis`（`data.schema_version` = 1，`quantiles` 5，逐策略/因子列/标签的 IC、Rank IC、IR、五分位收益、逐决策序列与最高分位换手）。不连库、不重算；没有评估事件（`research.labels: []`）时 `strategies` 为空数组；缺 `events.jsonl` 或事件损坏为 `invalid_artifact`。形状由 `cli/tool/testdata/factor_analysis.golden.json`（浮点取 9 位小数）固定，字段表见 bandoc `cli_json.md`。 |
 | `tool compare-backtests LEFT_DIR RIGHT_DIR` | `equal` 与可选的 `difference`。 |
 
-`tool symbols` 和 `kline ranges` 从数据目录的配置和显式 `--config` 读取数据库地址。可用 `--no-default` 跳过默认文件。非标准数据库端口需声明 `database.db_type`。两个命令直接执行已有 ORM 元数据读查询，不启动 QuestDB 或初始化 schema，并在查询后分页。
+`tool symbols`、`markets`、`calendar`、`ranges`、`sid` 与 `kline ranges` 从数据目录的配置和显式 `--config` 读取数据库地址。可用 `--no-default` 跳过默认文件。非标准数据库端口需声明 `database.db_type`。它们经 `cmdkit.QueryCatalog` 直连数据库（TimescaleDB 会话为 `default_transaction_read_only`），不启动 QuestDB、不初始化 schema、不跑迁移、不初始化交易所，读错误只返回固定文案（不含 URL）。`tool symbols/markets/calendar/ranges/sid` 的 `data` 均带 `schema_version`（读模型契约版本，见 [02 §15](02_data_storage.md)）与 `backend`（`questdb`/`timescale`），列表永不为 `null`；JSON 形状由 `cli/tool/testdata/catalog_payloads.golden.json` 的黄金测试固定，变更须评估 `schema_version`。额外错误码：`not_found`、`invalid_arguments`（含非法 `--cursor`、未配置的 `--market`）。
 
 省略 `--json` 时，`series list` 继续返回原始数组，`compare-backtests` 继续返回顶层 `version/equal/difference` 或 `version/error`，`validate` 和 `explain` 继续返回原编译结果。原有 `--version` 保留文本输出。
 

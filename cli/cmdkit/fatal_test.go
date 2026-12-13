@@ -38,6 +38,8 @@ func TestFatalClassificationTable(t *testing.T) {
 		{"db not visible", orm.NotVisibleErr("late"), "db_not_visible", ExitDatabase, "", ""},
 		{"db schema", orm.DBErrorf(orm.ErrSchema, core.ErrDbExecFail, "col"), "db_schema", ExitDatabase, "", ""},
 		{"db canceled", orm.DBErrorf(orm.ErrCanceled, core.ErrDbReadFail, "ctx"), "db_canceled", ExitCanceled, "", ""},
+		{"db read only", orm.ReadOnlyError("exec"), "db_read_only", ExitDatabase, "", ""},
+		{"db migration required", orm.DBErrorf(orm.ErrMigrationRequired, core.ErrDbExecFail, "needs migrate"), "db_migration_required", ExitDatabase, "", ""},
 		{"db backend", orm.DBErrorf(orm.ErrBackend, core.ErrDbConnFail, "down"), "db_backend", ExitDatabase, "", ""},
 		{"db code only", errs.NewMsg(core.ErrDbConnFail, "down"), "db_conn_failed", ExitDatabase, "", ""},
 		{"net", errs.NewMsg(core.ErrNetTimeout, "slow"), "net_timeout", ExitNetwork, "", ""},
