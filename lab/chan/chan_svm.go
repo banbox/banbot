@@ -3,7 +3,6 @@ package chanlab
 import (
 	"fmt"
 	"math"
-	"math/rand"
 	"slices"
 
 	"github.com/banbox/banbot/stats"
@@ -250,48 +249,4 @@ func (m *SVM) Predict(x []float64) (float64, error) {
 		return 1, nil
 	}
 	return 0, nil
-}
-
-// SelectSVMFold retains the lowest held-out classification-error fold model,
-// matching the source's single-fold model selection rather than a full refit.
-func SelectSVMFold(x [][]float64, y []float64, c SVMConfig, folds int, seed int64) (*SVM, int, error) {
-	if len(x) != len(y) || folds < 2 || folds > len(y) {
-		return nil, 0, fmt.Errorf("chan: invalid SVM folds")
-	}
-	perm := rand.New(rand.NewSource(seed)).Perm(len(y))
-	bestLoss := math.Inf(1)
-	var best *SVM
-	bestFold := 0
-	for fold := 0; fold < folds; fold++ {
-		var tx [][]float64
-		var ty []float64
-		var validation []int
-		for i, row := range perm {
-			if i%folds == fold {
-				validation = append(validation, row)
-			} else {
-				tx = append(tx, x[row])
-				ty = append(ty, y[row])
-			}
-		}
-		m, err := FitSVM(tx, ty, c)
-		if err != nil {
-			return nil, 0, err
-		}
-		loss := 0.0
-		for _, row := range validation {
-			v, err := m.Predict(x[row])
-			if err != nil {
-				return nil, 0, err
-			}
-			if v != y[row] {
-				loss++
-			}
-		}
-		loss /= float64(len(validation))
-		if loss < bestLoss {
-			bestLoss, best, bestFold = loss, m, fold
-		}
-	}
-	return best, bestFold, nil
 }

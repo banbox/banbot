@@ -39,7 +39,7 @@ _ = effective
 | `View() *Config` | The read-only configuration; never write through it (`internal/archtest` rejects it) |
 | `Derive(change func(*Config)) *Spec` / `DeriveForRun` / `WithDirs` / `Clone` | New spec with a changed deep copy; `DeriveForRun` also drops `api_server`, `rpc_channels` and `mail` |
 | `Engines() []string` | Engines required by current policies |
-| `Origin(field) (FieldOrigin, bool)` / `Origins()` | Field origins including `Source`, `Kind` (`file`, `inline`, `cli`, `default`) and `Env` (value came from `${VAR}`) |
+| `Origin(field) (FieldOrigin, bool)` | Field origins including `Source`, `Kind` (`file`, `inline`, `cli`, `default`) and `Env` (value came from `${VAR}`) |
 | `EffectiveYAML(redact bool) ([]byte, error)` | Effective YAML; true redacts secrets, and advanced paths resolve for independently loadable output |
 | `Hash() (string, error)` | Effective configuration identity hash |
 | `ResolvePath(field string) (string, error)` | Resolve relative to the final supplying file; `@` / `$` needs a data directory, `:memory:` keeps its meaning |

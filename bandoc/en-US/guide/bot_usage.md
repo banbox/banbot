@@ -21,7 +21,7 @@ The following commands accept `--json`. Stdout contains one JSON object and stde
 | `bot tool validate-config --no-default --config config.yml --json [--skip-strategy-names]` | Static backtest configuration checks as a list of problems with stable codes and field paths |
 | `bot validate --spec formula.yml --json`, `bot explain --spec formula.yml --json` | Standalone expression compilation |
 | `bot tool list-strats --json`, `bot series list --json` | Registered strategies and series sources |
-| `bot tool symbols --market cn_stock --kind spot --q 600 --limit 50 --json` | Instrument search: `--scope` (`--exchange`), `--market`, `--asset`, `--kind`, `--q` keyword, `--cursor` paging (use `next` of the previous page); `--sid 42` shows one instrument |
+| `bot tool symbols --market cn_stock --kind spot --q 600 --limit 50 --json` | Instrument search: `--scope` (`--exchange`), `--market`, `--asset`, `--kind`, `--q` keyword (also matches display names), `--cursor` paging (use `next` of the previous page); `--sid 42` shows one instrument |
 | `bot tool markets --tables --json` | Configured markets with their instrument counts, instrument counts per scope in the database, and with `--tables` the stable table and column list |
 | `bot tool calendar --sid 42 --from 20260101 --to 20260131 --json` | Coverage and sessions of a stored trading calendar (every calendar when neither `--id` nor `--sid` is given) |
 | `bot tool ranges --sid 42 --timeframe 1d --json` | Stored data coverage summary; `--segments` lists the individual spans |
@@ -109,7 +109,6 @@ Check `bot <group> <command> --help` for input formats. Unless a positional argu
 | `tool list-strats [--prefix P]` | List strategies compiled into the binary, optionally filtered by name prefix |
 | `tool collect-opt` / `test-pickers` | Collect optimization results / compare pickers over rolling windows |
 | `tool sim-bt` / `bt-result` | Simulate from a report / rebuild a report from orders |
-| `tool test-live-bars DUMP_FILE` | Compare live bar dumps with local data |
 | `tool cmp-orders` | Fetch an account's venue orders and compare them with backtest orders; requires `--bot-name`, `--account` and `--bt-path`; also `--amt-rate` (default 0.1) and `--skip-unhit` (default on) |
 | `tool data-audit refresh-review` / `funding` | Read-only data audits: compare typed archives and stage a proposed refresh (`--baseline --candidate --stage`) / compare account funding snapshots with committed events (`--venue --ledger`); neither writes to the database |
 | `tool calc-perfs` / `corr` / `merge-assets` | Performance metrics, correlation matrices, combined asset curves |
@@ -122,7 +121,7 @@ bot live down-order --datadir /path/to/data --account user1 --timestart 20250401
 bot tool bt-result --datadir /path/to/data --config report-config.yml --in /path/to/orders.gob --out /path/to/rebuilt
 ```
 
-`kline load/agg/export/purge/adj-calc/adj-export` and `tool corr/test-live-bars` need `--market <label>` to pick one market when the configuration has several (not needed with one market). `live down-order` also accepts `--exchange`, `--market` (`spot`, `linear`, `inverse`, `option`) and `--force`. Empty `--account`, `--pair`, or `--strat` on `live close-order` leaves that dimension unrestricted; `--exg` closes venue positions directly. Select the scope explicitly before execution. Custom factors for `tool bt-factor` register in `opt.RegisterFactor`, not the nonexistent `strat.FactorMap`.
+`kline load/agg/export/purge/adj-calc/adj-export` and `tool corr` need `--market <label>` to pick one market when the configuration has several (not needed with one market). `live down-order` also accepts `--exchange`, `--market` (`spot`, `linear`, `inverse`, `option`) and `--force`. Empty `--account`, `--pair`, or `--strat` on `live close-order` leaves that dimension unrestricted; `--exg` closes venue positions directly. Select the scope explicitly before execution. Custom factors for `tool bt-factor` register in `opt.RegisterFactor`, not the nonexistent `strat.FactorMap`.
 
 Standalone expressions use root `bot validate --spec formula.yml` / `bot explain --spec formula.yml`. See the [factor guide](./factor.md) for configuration and data requirements.
 

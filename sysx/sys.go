@@ -35,12 +35,6 @@ var (
 	systemLanguage = sync.OnceValue(func() string { return normalizeLanguageCode(detectLangCode()) })
 )
 
-func Check(err error) {
-	if err != nil {
-		panic(err)
-	}
-}
-
 func IsDocker() bool { return isDocker() }
 
 func detectDocker() int {

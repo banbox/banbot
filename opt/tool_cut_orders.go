@@ -1,7 +1,6 @@
 package opt
 
 import (
-	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
@@ -10,12 +9,6 @@ import (
 
 	utils2 "github.com/banbox/banexg/utils"
 )
-
-// CutOrdersInRange performs the same replay-window clipping
-// with an explicit symbol catalog and storage owner.
-func CutOrdersInRange(orders []*ormo.InOutOrder, startMS, endMS int64, deps *biz.RuntimeDeps) (map[int32][]*ormo.InOutOrder, *errs.Error) {
-	return cutOrdersInRange(orders, startMS, endMS, NewReportDeps(deps))
-}
 
 func cutOrdersInRange(orders []*ormo.InOutOrder, startMS, endMS int64, deps *ReportDeps) (map[int32][]*ormo.InOutOrder, *errs.Error) {
 	if err := deps.validateSeries(); err != nil {

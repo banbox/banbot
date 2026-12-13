@@ -51,7 +51,7 @@ A session holds the core `banexg.Venue` interface; ordering, queries and streams
 
 Do not place orders around the strategy order manager; strategy state and the real account could disagree.
 
-**Precision, symbols and order ids**: `PrecCost(exchange, symbol, cost)` returns a value and `*errs.Error`; price and amount precision use the session's own `PrecPrice` / `PrecAmount`, which only round and do not guarantee balance, minimum notional or fills. `OrderFee(exchange, symbol, orderType, side, filled, price)` computes the fee of a filled order through the unified interface. `ResolveRuntimePriceSymbol(exchange, pair)` returns `([4]string, *errs.Error)` (base/quote/settle/identifier): it prefers the adapter's `PriceSymbolCapability` and falls back to generic separator parsing; `ResolvePriceSymbol` falls back to market metadata when the adapter lacks the capability. `BuildClientOrderID(exchange, exchangeName, namespace, orderID, clientID, randomize)` prefers the adapter's `ClientOrderCapability` and falls back to the generic `namespace_orderID_clientID` layout.
+**Precision, symbols and order ids**: price and amount precision use the session's own `PrecPrice` / `PrecAmount`, which only round and do not guarantee balance, minimum notional or fills. `OrderFee(exchange, symbol, orderType, side, filled, price)` computes the fee of a filled order through the unified interface. `ResolveRuntimePriceSymbol(exchange, pair)` returns `([4]string, *errs.Error)` (base/quote/settle/identifier): it prefers the adapter's `PriceSymbolCapability` and falls back to generic separator parsing. `BuildClientOrderID(exchange, exchangeName, namespace, orderID, clientID, randomize)` prefers the adapter's `ClientOrderCapability` and falls back to the generic `namespace_orderID_clientID` layout.
 
 **Account exports and archives**: `StartAccountDownload` / `GetAccountDownload` and `BuildArchiveURLForExchange(exchange, market, dataType, rawSymbol, date)` return a not-supported error when the adapter lacks the capability. `FetchAccountAccess(exchange, params)` reports credential permissions. `banexg.AccountDownloadCapability`, `banexg.ArchiveURLCapability` and `banexg.MarketHistoryProvider` (`FetchMarketHistory`, returning `banexg.MarketVersion` entries ascending by `FromMS`) are optional adapter capabilities defined by banexg. `PutOrderRes` is only for decoding existing live dump files.
 
@@ -60,7 +60,6 @@ Do not place orders around the strategy order manager; strategy state and the re
 - `FetchOHLCVArchive(ctx, symbol, timeframe, startMS, endMS) ([]*banexg.Kline, bool, *errs.Error)`
 - `FetchPriceOHLCVArchive(ctx, exchange, priceType, symbol, timeframe, startMS, endMS)`: `priceType` is `mark`/`index`/`premiumIndex`
 - `FetchFundingRateArchive(ctx, exchange, symbol, startMS, endMS)`
-- `FetchDerivativesMetricsArchive(ctx, exchange, symbol, timeframe, startMS, endMS)`
 - `FetchDerivativesMetrics(ctx, exchange, symbol, timeframe, startMS, endMS, limit, params)`
 
 ```go

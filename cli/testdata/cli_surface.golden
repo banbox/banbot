@@ -747,8 +747,9 @@ use="list" short="list registered custom series as JSON" aliases=[] hidden=false
 args=ok,no,no,no
   --json short="" type=bool default="false" hidden=false noopt="true" usage="emit a versioned JSON result on stdout"
 ## banbot series ref-sync
-use="ref-sync" short="sync reference data: group memberships, FX rates, yield curves, swap rates" aliases=[sync-ref ref_sync] hidden=false runnable=true
+use="ref-sync" short="sync reference data: group memberships, FX rates, yield curves, swap rates, bond terms" aliases=[sync-ref ref_sync] hidden=false runnable=true
 args=ok,no,no,no
+  --bonds short="" type=bool default="false" hidden=false noopt="true" usage="store the terms (bond_info) of every bond instrument of the markets whose venue publishes them"
   --config short="" type=stringArray default="[]" hidden=false noopt="" usage="config path; may be repeated"
   --config-data short="" type=string default="" hidden=false noopt="" usage="inline YAML config"
   --cpu-profile short="" type=bool default="false" hidden=false noopt="true" usage="enable CPU profiling"
@@ -1067,7 +1068,7 @@ args=ok,no,no,no
   --limit short="" type=int default="100" hidden=false noopt="" usage="maximum rows (1 to 500)"
   --market short="" type=string default="" hidden=false noopt="" usage="configured market label (markets.<label> of the config)"
   --no-default short="" type=bool default="false" hidden=false noopt="true" usage="ignore config.yml and config.local.yml"
-  --q short="" type=string default="" hidden=false noopt="" usage="case-insensitive keyword of the symbol, base, product or source id"
+  --q short="" type=string default="" hidden=false noopt="" usage="case-insensitive keyword of the symbol, base, product, source id or display name"
   --scope short="" type=stringSlice default="[]" hidden=false noopt="" usage="scope (listing exchange MIC or venue id); may be repeated"
   --sid short="" type=int32 default="0" hidden=false noopt="" usage="show the detail of one instrument by sid"
 ## banbot tool task-status
@@ -1075,22 +1076,6 @@ use="task-status ID" short="read a development task's persisted status" aliases=
 args=no,ok,no,no
   --datadir short="" type=string default="" hidden=false noopt="" usage="path to the data directory"
   --json short="" type=bool default="false" hidden=false noopt="true" usage="emit a versioned JSON result on stdout"
-## banbot tool test-live-bars
-use="test-live-bars DUMP_FILE" short="compare live-trade klines with local data" aliases=[test_live_bars] hidden=false runnable=true
-args=no,ok,no,no
-  --config short="" type=stringArray default="[]" hidden=false noopt="" usage="config path; may be repeated"
-  --config-data short="" type=string default="" hidden=false noopt="" usage="inline YAML config"
-  --cpu-profile short="" type=bool default="false" hidden=false noopt="true" usage="enable CPU profiling"
-  --datadir short="" type=string default="" hidden=false noopt="" usage="path to the data directory"
-  --dlock short="" type=bool default="false" hidden=false noopt="true" usage="enable deadlock detection"
-  --level short="" type=string default="info" hidden=false noopt="" usage="logging level"
-  --logfile short="" type=string default="" hidden=false noopt="" usage="log file path"
-  --market short="" type=string default="" hidden=false noopt="" usage="market label to act on; required when the configuration has several markets"
-  --max-pool-size short="" type=int default="0" hidden=false noopt="" usage="maximum database pool size"
-  --mem-profile short="" type=bool default="false" hidden=false noopt="true" usage="enable memory profiling"
-  --net-off short="" type=bool default="false" hidden=false noopt="true" usage="disable network requests"
-  --no-default short="" type=bool default="false" hidden=false noopt="true" usage="ignore config.yml and config.local.yml"
-  --tz short="" type=string default="" hidden=false noopt="" usage="IANA display and CLI input timezone; defaults to the host timezone"
 ## banbot tool test-pickers
 use="test-pickers" short="test pickers in rolling backtests" aliases=[test_pickers] hidden=false runnable=true
 args=ok,no,no,no

@@ -13,4 +13,5 @@ package storage
 const (
 	InstrumentTableQ = "instrument_q"
 	AliasTableQ      = "symbol_alias_q"
+	NameTableQ       = "instrument_name_q"
 )

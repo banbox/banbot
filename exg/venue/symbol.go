@@ -30,13 +30,6 @@ func NewPriceSymbolParserWithError(exgName string, exchange banexg.Venue) PriceS
 	}
 }
 
-// ResolvePriceSymbol resolves one pair through the adapter capability first,
-// then through MapMarket metadata. A capability error or panic is terminal for
-// this resolution; it must not be replaced by a generic parse.
-func ResolvePriceSymbol(exchange banexg.Venue, pair string) ([4]string, *errs.Error) {
-	return resolvePriceSymbol(exchange, "", pair)
-}
-
 // ResolveRuntimePriceSymbol resolves a symbol that already belongs to an
 // explicit Runtime. Runtime symbol catalogs store canonical exchange symbols,
 // so a runtime without an exchange-owned parser must use the generic parser

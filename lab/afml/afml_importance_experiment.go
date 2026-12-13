@@ -23,14 +23,6 @@ func DefaultImportanceExperimentConfig() ImportanceExperimentConfig {
 	return ImportanceExperimentConfig{Seed: 0, Rows: 1200, Features: 40, Informative: 10, Redundant: 10, Trees: 24, Folds: 3, Instruments: 2, MaxWork: 100000000}
 }
 
-// SourceImportanceExperimentConfig declares snippet 8.7/8.8 scale. Raising the
-// work budget is explicit; the full source-scale experiment is computationally expensive.
-func SourceImportanceExperimentConfig() ImportanceExperimentConfig {
-	c := DefaultImportanceExperimentConfig()
-	c.Rows, c.Trees, c.Folds, c.MaxWork = 10000, 1000, 10, 100000000000
-	return c
-}
-
 type SyntheticImportanceData struct {
 	Rows                  [][]float64
 	Labels                []int

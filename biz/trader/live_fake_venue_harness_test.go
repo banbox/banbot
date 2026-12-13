@@ -652,16 +652,6 @@ func newFVWorld(t *testing.T, specs []fvAccountSpec) *fvWorld {
 	return w
 }
 
-func (w *fvWorld) venueOf(account string) *fvVenue {
-	for _, s := range w.specs {
-		if s.Name == account {
-			return w.venues[s.Venue]
-		}
-	}
-	w.t.Fatalf("no account %s", account)
-	return nil
-}
-
 // fvAccountRT is one account of a started runtime.
 type fvAccountRT struct {
 	spec     fvAccountSpec

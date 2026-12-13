@@ -31,8 +31,6 @@ func (x *scriptExec) CanOpen(*rolls.RollBook, *rolls.RollLeg, *strat.StratJob, *
 	return x.canOpenWhy == "", x.canOpenWhy
 }
 
-func (x *scriptExec) opened_(int) {}
-
 func (x *scriptExec) Opened(*rolls.RollBook, []*ormo.InOutOrder, *orm.DataSeries) { x.openedN++ }
 
 func (x *scriptExec) Try(b *rolls.RollBook, leg *rolls.RollLeg, od *ormo.InOutOrder, _ *strat.StratJob, _ *orm.DataSeries) rolls.RollTry {

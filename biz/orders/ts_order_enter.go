@@ -210,7 +210,7 @@ func (m *TSOrderMgr) admitEntryLocked(e *hubEntry) error {
 	if sym, _ := e.source[ormo.OdInfoSignalSymbol].(string); sym != "" {
 		policySymbol = sym
 	}
-	allowed, err := admitTimeSeriesEntryAdopting(m.Deps, timeSeriesJobPolicies(m.Jobs, policySymbol, e.tf), &e.state, e.snapshot, e.exs, e.tf, &e.req2)
+	allowed, err := admitTimeSeriesEntry(m.Deps, timeSeriesJobPolicies(m.Jobs, policySymbol, e.tf), &e.state, e.snapshot, e.exs, e.tf, &e.req2)
 	if err != nil {
 		return err
 	}

@@ -386,6 +386,8 @@ type MarketSyncReport struct {
 	// memory.
 	Persisted bool
 	Listed    int // instruments of the market the venue lists
+	// NamesWritten is the number of instrument_name rows written (new or changed display names).
+	NamesWritten int
 	SyncReport
 }
 
@@ -552,6 +554,7 @@ func (s *Catalog) syncMarketVenue(ctx context.Context, market *exgmarket.MarketC
 	if err := s.completeVenueMaster(ctx, market, venue.ID, exchange, all, !plan.Live, report); err != nil {
 		return nil, errs.NewMsg(err.Code, "market %s: complete instruments from %s venue %s: %s", market.Label, role, venue.ID, err.Short())
 	}
+	s.syncInstrumentNames(ctx, venue.ID, all, accepts, opts.NowMS, report)
 	return report, nil
 }
 

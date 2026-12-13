@@ -26,25 +26,6 @@ import (
 	"go.uber.org/zap"
 )
 
-func TestKlineConsistencyRegistersDumpTypesOnlyOnce(t *testing.T) {
-	path := t.TempDir() + "/empty.gob"
-	if err := os.WriteFile(path, nil, 0600); err != nil {
-		t.Fatal(err)
-	}
-	deps := dataio.KlineConsistencyDeps{Queries: storage.NewWithStorage(nil, storage.NewStorage(nil, false, "test:biz-tools")), Symbols: catalog.NewCatalog(), Logger: zap.NewNop()}
-	for i := 0; i < 2; i++ {
-		if err := dataio.TestKLineConsistency(path, deps); err != nil {
-			t.Fatalf("run %d: %v", i, err)
-		}
-	}
-	if err := os.WriteFile(path, []byte("not a gob stream"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := dataio.TestKLineConsistency(path, deps); err == nil {
-		t.Fatal("invalid dump unexpectedly succeeded")
-	}
-}
-
 func TestKlineMaintenanceRuntimeDepsAreRequired(t *testing.T) {
 	for _, test := range []struct {
 		name string

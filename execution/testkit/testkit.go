@@ -3,8 +3,9 @@ package testkit
 import (
 	"context"
 
-	"github.com/banbox/banexg"
 	"time"
+
+	"github.com/banbox/banexg"
 
 	"github.com/banbox/banbot/calendar"
 	"github.com/banbox/banbot/execution/account"
@@ -43,10 +44,6 @@ func NewSettleHost(units []BanexgInstrument, calendars func(id string) (*calenda
 	return venue.NewSettleHost(units, calendars, paper, apply)
 }
 
-func NewMemoryStoreWithHistory(key ledger.AccountKey, path string) (*Store, error) {
-	return store.NewMemoryStoreWithHistory(key, path)
-}
-
 func OpenStore(path string, key ledger.AccountKey) (*Store, error) {
 	return store.OpenStore(path, key)
 }
@@ -64,8 +61,6 @@ func NewReplayHub(parent context.Context, service *account.SharedAccount, clock 
 func NewEmbeddedHub(parent context.Context, service *account.SharedAccount, tick time.Duration) (*EmbeddedHub, error) {
 	return hub.NewEmbeddedHub(parent, service, tick)
 }
-
-func NewMemoryStore(key ledger.AccountKey) (*Store, error) { return store.NewMemoryStore(key) }
 
 func NewLocalHubPort(h *Hub) *LocalHubPort { return hub.NewLocalHubPort(h) }
 

@@ -84,7 +84,6 @@ func (r *Runtime) Fork(opts ForkOptions) (*Runtime, error) {
 	child.DisplayLocation = r.Config.Location()
 	child.Scheduler = nil
 	child.SchedulerBorrowed = false
-	child.Dump = nil
 	if !r.pairsFromConfig {
 		child.Pairs = r.initialPairs
 	} else {
