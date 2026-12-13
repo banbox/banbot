@@ -10,7 +10,6 @@ import (
 	"github.com/banbox/banbot/execution/store"
 )
 
-
 // legacyHost is host() over a ledger written before Receivable.PayAtMS existed: every receivable it reads has no
 // pay time.
 func (r *restartRig) legacyHost(corp ledger.CorpEventSource) *SettleHost {
@@ -34,7 +33,6 @@ func (r *restartRig) legacyHost(corp ledger.CorpEventSource) *SettleHost {
 	}
 	return h
 }
-
 
 // A receivable without a pay time is resolved from the corporate-action store and paid at that date, once.
 func TestSettleHostLegacyReceivableTakesThePayDateFromTheCorpStore(t *testing.T) {
@@ -60,7 +58,6 @@ func TestSettleHostLegacyReceivableTakesThePayDateFromTheCorpStore(t *testing.T)
 		r.wantDividend("later", 0, 500, base)
 	})
 }
-
 
 // Without a pay date anywhere the receivable is NOT paid at a guessed time: it stays in the ledger and the host
 // reports a typed warning with the receivable's identity, in the log and in Health().
@@ -98,7 +95,6 @@ func TestSettleHostLegacyReceivableWithoutPayDateWarns(t *testing.T) {
 	})
 }
 
-
 // A failing corporate-action store holds the tick, like every failing source read, instead of dropping the receivable.
 func TestSettleHostLegacyReceivableCorpFailureHoldsTheTick(t *testing.T) {
 	r := newRestartRig(t, true, "store")
@@ -116,8 +112,8 @@ func TestSettleHostLegacyReceivableCorpFailureHoldsTheTick(t *testing.T) {
 	}
 }
 
-
 type failingCorp struct{ err error }
 
-
-func (c failingCorp) CorpActions(string, int64, int64) ([]ledger.CorpAction, error) { return nil, c.err }
+func (c failingCorp) CorpActions(string, int64, int64) ([]ledger.CorpAction, error) {
+	return nil, c.err
+}
