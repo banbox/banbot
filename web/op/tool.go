@@ -38,9 +38,3 @@ func Tool[In any](meta Meta, handle func(ctx context.Context, in In, source *mcp
 		return handle(ctx, in, SourceFrom(ctx))
 	}}.Bind(struct{}{})}
 }
-
-// RegisterTool registers an MCP-only operation on reg; it has the signature of mcp.Register.
-func RegisterTool[In any](reg *mcp.Registry, name, summary string, level mcp.Level,
-	handle func(ctx context.Context, in In, source *mcp.Source) (any, error)) {
-	MCP(reg, Tool(Meta{Name: name, Summary: summary, Level: level}, handle))
-}

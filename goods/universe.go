@@ -2,12 +2,10 @@ package goods
 
 import (
 	"fmt"
-	"slices"
 
 	"github.com/banbox/banbot/calendar"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/orm/download"
 	"github.com/banbox/banbot/orm/refdata"
 	ormSeries "github.com/banbox/banbot/orm/series"
@@ -202,25 +200,6 @@ func (d *FilterContext) toBaseCurrency(vols []*SymbolVol, topBy string, tMS int6
 		}
 	}
 	return nil
-}
-
-// marketsByLabel returns the markets of labels in the order of list; labels not in list are an error.
-func marketsByLabel(list []*exgmarket.MarketCtx, labels []string) ([]*exgmarket.MarketCtx, *errs.Error) {
-	if len(labels) == 0 {
-		return list, nil
-	}
-	res := make([]*exgmarket.MarketCtx, 0, len(labels))
-	for _, label := range labels {
-		if !slices.ContainsFunc(list, func(m *exgmarket.MarketCtx) bool { return m.Label == label }) {
-			return nil, errs.NewMsg(core.ErrBadConfig, "market %s is not part of this pair selection", label)
-		}
-	}
-	for _, market := range list {
-		if slices.Contains(labels, market.Label) {
-			res = append(res, market)
-		}
-	}
-	return res, nil
 }
 
 // fxFunc is the stored-rate provider of the runtime (nil without storage): the fx_rate series, as of the asked time.

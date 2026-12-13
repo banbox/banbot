@@ -35,12 +35,6 @@ func (m *paperMarket) observe(id string, q ledger.VisibleQuote) {
 	}
 }
 
-// NewPaperSinks creates one account owner/venue per account within this run,
-// allocates each strategy's budget and retains any unallocated account cash.
-func newPaperSinks(ctx context.Context, configs []Spec) ([]*AccountSink, func() error, error) {
-	return NewPaperSinksWithAccounts(ctx, configs, nil)
-}
-
 func NewPaperSinksWithAccounts(ctx context.Context, configs []Spec, factory PaperAccountFactory) ([]*AccountSink, func() error, error) {
 	sinks := make([]*AccountSink, len(configs))
 	groups := map[string][]int{}

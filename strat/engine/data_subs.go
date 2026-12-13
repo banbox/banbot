@@ -38,20 +38,6 @@ func unlockInfoJobsWrite(state *State) {
 	state.infoJobsMu.Unlock()
 }
 
-func lockInfoJobsReadForState(state *State) {
-	if state == nil {
-		return
-	}
-	state.infoJobsMu.RLock()
-}
-
-func unlockInfoJobsReadForState(state *State) {
-	if state == nil {
-		return
-	}
-	state.infoJobsMu.RUnlock()
-}
-
 // CollectKlineSubFields collects the projection required by jobs owned by
 // this state, so two runtimes can subscribe to different extension columns
 // for the same symbol and timeframe.

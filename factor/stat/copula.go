@@ -714,9 +714,6 @@ func NewRollingCopula(window int, family CopulaFamily) (*RollingCopula, error) {
 	}, nil
 }
 
-// Window returns the configured rolling window length.
-func (r *RollingCopula) Window() int { return r.n }
-
 // Observe consumes one aligned pair (x = leg X, y = leg Y) at step t.
 // Returns ok=false until the window is full, on non-finite input, or when either leg is constant.
 func (r *RollingCopula) Observe(x, y float64) (CopulaPoint, bool) {

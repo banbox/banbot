@@ -131,21 +131,6 @@ func LookupOp(name string) (OpDef, bool) { return opRegistry.Lookup(name) }
 // Operators lists every registered operator name in sorted order.
 func Operators() []string { return registry.Names(opRegistry) }
 
-func pointwiseArity(operator string) (int, bool) {
-	if def, ok := opRegistry.Lookup(operator); ok && def.Kind == OpPointwise {
-		return def.Arity, true
-	}
-	return 0, false
-}
-
-// indicatorDef resolves an OpTechnical operator.
-func indicatorDef(operator string) (OpDef, bool) {
-	if def, ok := opRegistry.Lookup(operator); ok && def.Kind == OpTechnical {
-		return def, true
-	}
-	return OpDef{}, false
-}
-
 // validateParams applies the declared per-parameter checks, exact parameter set and relation checks.
 func (def *OpDef) validateParams(spec NodeSpec, count int) error {
 	if len(spec.Parameters) != len(def.Params) {
@@ -232,15 +217,6 @@ func (def *OpDef) lookback(spec NodeSpec) (warmup, retention int) {
 	}
 	period := int(spec.Parameters["period"])
 	return period - 1, period
-}
-
-func firstInvalid(inputs []Numeric) (Numeric, bool) {
-	for _, input := range inputs {
-		if input.Validity != Valid {
-			return input, true
-		}
-	}
-	return Numeric{}, false
 }
 
 func unaryOp(name string, f func(x float64) float64) OpDef {

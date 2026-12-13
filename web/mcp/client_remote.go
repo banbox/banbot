@@ -112,9 +112,6 @@ func ServersKey(client string) string {
 	return "mcpServers"
 }
 
-// MarshalEntry encodes an entry object for insertion into a client JSON file.
-func MarshalEntry(entry map[string]any) (json.RawMessage, error) { return json.Marshal(entry) }
-
 // IsManagedRemoteEntry reports whether raw is a Banbot-style HTTP entry: a
 // banbot-* name and a URL ending in the MCP endpoint path. Entries that do not
 // match (hand-written stdio servers, other URLs) are never modified.

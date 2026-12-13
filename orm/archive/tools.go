@@ -584,21 +584,6 @@ func exportKlines(sess *storage.Queries, ctx context.Context, task *ExportKlineJ
 	return file, nil
 }
 
-func newKlineBlock(exsID int32, tf string, size int) *KlineBlock {
-	return &KlineBlock{
-		Start:     0,
-		End:       0,
-		ExsId:     exsID,
-		Timeframe: tf,
-		Open:      make([]float64, 0, size),
-		High:      make([]float64, 0, size),
-		Low:       make([]float64, 0, size),
-		Close:     make([]float64, 0, size),
-		Volume:    make([]float64, 0, size),
-		Info:      make([]float64, 0, size),
-	}
-}
-
 /*
 Append
 添加连续K线到末尾，如果中间缺失，则返回缺失的后面K线，创建新Block
@@ -1115,15 +1100,6 @@ func readProtoMessage(file *os.File, msg proto.Message) *errs.Error {
 	}
 
 	return nil
-}
-
-func tryInsertKlines(ctx context.Context, sess *storage.Queries, tf string, sid int32, klines []*banexg.Kline) *errs.Error {
-	if len(klines) == 0 {
-		return nil
-	}
-	// insert would update if duplicate in questdb
-	_, err := series.On(sess).InsertKLines(ctx, tf, sid, klines)
-	return err
 }
 
 func importKlines(sess *storage.Queries, ctx context.Context, sid int32, block *KlineBlock) *errs.Error {

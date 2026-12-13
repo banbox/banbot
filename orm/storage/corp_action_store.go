@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"github.com/banbox/banbot/orm"
-	"time"
 )
 
 // Corporate actions are stored per instrument under the logical key (sid, ex time, type).
@@ -62,12 +61,4 @@ func WaitForQuestWalApplied(ctx context.Context, q *Queries, table, what string)
 		return orm.NotVisibleError("questdb WAL not applied before timeout: table=%s %s", table, what)
 	}
 	return nil
-}
-
-// waitForQuestSidVersionVisible waits until the version written last for an instrument can be read back.
-func waitForQuestSidVersionVisible(ctx context.Context, q *Queries, table string, sid int32, want time.Time) error {
-	return WaitForQuestTimestampVisible(ctx, q, "SELECT max(ts) FROM "+table+" WHERE sid = $1", []any{sid}, want,
-		func() error {
-			return orm.NotVisibleError("questdb row version not visible before timeout: table=%s sid=%d", table, sid)
-		})
 }

@@ -22,7 +22,8 @@ func TestRitaPausedRatioDenominatorDoubleCount(t *testing.T) {
 	siteRatio := float64(res.PausedPeriods) / float64(res.Decisions+res.PausedPeriods)
 	t.Logf("paused=%d decisions=%d true=%.2f bansite=%.2f", res.PausedPeriods, res.Decisions, trueRatio, siteRatio)
 	if res.PausedPeriods > res.Decisions {
-		t.Skip("paused periods are not part of Decisions: formula correct")
+		t.Log("paused periods are not part of Decisions: the formula is correct, nothing to characterize")
+		return
 	}
 	if trueRatio > 0.5 && siteRatio > 0.5 {
 		t.Fatalf("gate fires: unexpected")

@@ -277,25 +277,6 @@ func (r *sqlRepo) AccountCheckpoint() (int64, error) {
 	return r.count("SELECT checkpoint FROM exec_account WHERE account=?", r.account)
 }
 
-func (r *sqlRepo) AccountGenesis() (accountRow, error) {
-	var a accountRow
-	var cash, unassigned, reclass string
-	if err := r.row("SELECT cash,unassigned,pnl_reclassification,checkpoint FROM exec_account WHERE account=?", []any{r.account}, &cash, &unassigned, &reclass, &a.Checkpoint); err != nil {
-		return a, err
-	}
-	d, err := r.decs(cash, unassigned, reclass)
-	if err != nil {
-		return a, err
-	}
-	a.Cash, a.Unassigned, a.PnLReclassification = d[0], d[1], d[2]
-	return a, nil
-}
-
-func (r *sqlRepo) SetAccountGenesis(cash, unassigned, reclassification dnum.Dec) error {
-	r.buf.acct.loaded = false // the cached cash is replaced
-	return r.exec("UPDATE exec_account SET cash=?,unassigned=?,pnl_reclassification=? WHERE account=?", cash.String(), unassigned.String(), reclassification.String(), r.account)
-}
-
 // ---- strategies
 
 func (r *sqlRepo) StrategyCashes() ([]strategyCashRow, error) {
@@ -364,10 +345,6 @@ func (r *sqlRepo) IntentConsumed(intentID string) (int64, error) {
 	return r.count("SELECT COALESCE((SELECT sum(CASE WHEN o.state IN ('Canceled','Rejected') THEN a.filled ELSE a.steps END) FROM exec_allocation a JOIN exec_order o ON o.account=a.account AND o.id=a.order_id WHERE a.account=? AND a.intent_id=?),0)+COALESCE((SELECT sum(steps) FROM exec_internal_allocation WHERE account=? AND intent_id=?),0)", r.account, intentID, r.account, intentID)
 }
 
-func (r *sqlRepo) AllocatedSteps(intentID string) (int64, error) {
-	return r.count("SELECT COALESCE(sum(steps),0) FROM exec_allocation WHERE account=? AND intent_id=?", r.account, intentID)
-}
-
 // ---- lots and positions
 
 func (r *sqlRepo) Lot(strategy ledger.StrategyID, id ledger.VirtualLotID) (string, error) {
@@ -376,10 +353,6 @@ func (r *sqlRepo) Lot(strategy ledger.StrategyID, id ledger.VirtualLotID) (strin
 
 func (r *sqlRepo) PutLot(strategy ledger.StrategyID, id ledger.VirtualLotID, quantity int64, payload string) error {
 	return r.exec(sqlPutLot, r.account, string(strategy), string(id), quantity, payload)
-}
-
-func (r *sqlRepo) InsertLot(strategy ledger.StrategyID, id ledger.VirtualLotID, quantity int64, payload string) error {
-	return r.exec("INSERT INTO exec_lot(account,strategy,id,quantity,payload) VALUES(?,?,?,?,?)", r.account, string(strategy), string(id), quantity, payload)
 }
 
 func (r *sqlRepo) ActiveLots() ([]string, error) {
@@ -408,10 +381,6 @@ func (r *sqlRepo) PutActualPosition(instrument, payload string) error {
 	return r.exec(sqlPutActualPosition, r.account, instrument, payload)
 }
 
-func (r *sqlRepo) InsertActualPosition(instrument, payload string) error {
-	return r.exec("INSERT INTO exec_position(account,instrument,payload) VALUES(?,?,?)", r.account, instrument, payload)
-}
-
 func (r *sqlRepo) ActualPositions() ([]string, error) {
 	return r.strings("SELECT payload FROM exec_position WHERE account=? ORDER BY instrument", r.account)
 }
@@ -438,10 +407,6 @@ func (r *sqlRepo) Event(id string) (string, string, error) {
 	var kind, payload string
 	err := r.row(sqlEvent, []any{r.account, id}, &kind, &payload)
 	return kind, payload, err
-}
-
-func (r *sqlRepo) InsertEvent(id, kind, payload string) error {
-	return r.InsertOrderEvent(id, kind, payload, "")
 }
 
 func (r *sqlRepo) InsertOrderEvent(id, kind, payload, orderID string) error {
@@ -533,10 +498,6 @@ func (r *sqlRepo) IntentRuntime(id string) (string, error) {
 	return r.text("SELECT COALESCE(runtime_payload,payload) FROM exec_virtual_intent WHERE account=? AND id=?", r.account, id)
 }
 
-func (r *sqlRepo) PlanIntent(planID, intentID string) (string, error) {
-	return r.text("SELECT v.payload FROM exec_virtual_intent v JOIN exec_plan_intent p ON p.account=v.account AND p.intent_id=v.id WHERE v.account=? AND v.id=? AND p.plan_id=?", r.account, intentID, planID)
-}
-
 func (r *sqlRepo) PlanIntentRuntime(planID, intentID string) (string, error) {
 	return r.text("SELECT COALESCE(runtime_payload,payload) FROM exec_virtual_intent WHERE account=? AND id=? AND EXISTS(SELECT 1 FROM exec_plan_intent WHERE account=? AND plan_id=? AND intent_id=?)", r.account, intentID, r.account, planID, intentID)
 }
@@ -566,31 +527,10 @@ func (r *sqlRepo) Migration(id string) (migrationRow, error) {
 	return m, err
 }
 
-func (r *sqlRepo) CountMigrations() (int64, error) {
-	return r.count("SELECT count(*) FROM exec_migration WHERE account=?", r.account)
-}
-
 func (r *sqlRepo) CountPendingMigrations() (int64, error) {
 	return r.count("SELECT count(*) FROM exec_migration WHERE account=? AND state='pending'", r.account)
 }
 
-func (r *sqlRepo) CountMigrationDestination() (int64, error) {
-	a := r.account
-	return r.count("SELECT (SELECT count(*) FROM exec_plan WHERE account=?)+(SELECT count(*) FROM exec_lot WHERE account=?)+(SELECT count(*) FROM exec_position WHERE account=?)+(SELECT count(*) FROM exec_strategy WHERE account=?)+(SELECT count(*) FROM exec_event WHERE account=?)+(SELECT count(*) FROM exec_checkpoint WHERE account=? AND kind='strategy' AND strategy NOT IN ('account-risk','account-book'))+(SELECT count(*) FROM exec_external_position WHERE account=?)", a, a, a, a, a, a, a)
-}
-
-func (r *sqlRepo) InsertMigration(m migrationRow, payload string) error {
-	return r.exec("INSERT INTO exec_migration(account,id,source_hash,source_version,schema_version,state,payload) VALUES(?,?,?,?,?,'pending',?)", r.account, m.ID, m.SourceHash, m.SourceVersion, m.SchemaVersion, payload)
-}
-
-func (r *sqlRepo) FinishMigration(id string) error {
-	return r.exec("UPDATE exec_migration SET state='ready' WHERE account=? AND id=?", r.account, id)
-}
-
 func (r *sqlRepo) LegacySource(strategy ledger.StrategyID, lot ledger.VirtualLotID) (string, error) {
 	return r.text("SELECT payload FROM exec_legacy_source WHERE account=? AND strategy=? AND lot=?", r.account, string(strategy), string(lot))
-}
-
-func (r *sqlRepo) InsertLegacySource(migrationID string, strategy ledger.StrategyID, lot ledger.VirtualLotID, payload string) error {
-	return r.exec("INSERT INTO exec_legacy_source(account,migration_id,strategy,lot,payload) VALUES(?,?,?,?,?)", r.account, migrationID, string(strategy), string(lot), payload)
 }

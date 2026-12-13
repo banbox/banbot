@@ -45,12 +45,15 @@ var creds = registry.New[string, *WeCred]("rpc.wework-cred")
 
 func init() {
 	RegisterChannel("wework", func(_ Deps, name string, item map[string]interface{}) (Channel, error) {
-		return NewWeWork(name, item), nil
+		return NewWeWork(name, item)
 	})
 }
 
-func NewWeWork(name string, item map[string]interface{}) *WeWork {
-	hook := NewWebHook(name, item)
+func NewWeWork(name string, item map[string]interface{}) (*WeWork, error) {
+	hook, err := NewWebHook(name, item)
+	if err != nil {
+		return nil, err
+	}
 	res := &WeWork{
 		WebHook: hook,
 		cred:    getWeCred(item),
@@ -60,10 +63,10 @@ func NewWeWork(name string, item map[string]interface{}) *WeWork {
 		toTag:   utils.GetMapVal(item, "totag", ""),
 	}
 	if !res.cred.valid() || res.agentId == "" {
-		panic(name + ": `corp_id`, `corp_secret`, `agent_id` is required")
+		return nil, fmt.Errorf("rpc_channels.%s: `corp_id`, `corp_secret`, `agent_id` is required", name)
 	}
 	res.doSendMsgs = makeDoSendMsg(res)
-	return res
+	return res, nil
 }
 
 func getWeCred(item map[string]interface{}) *WeCred {

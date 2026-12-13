@@ -42,14 +42,6 @@ type Raw struct {
 	warnings             []string
 }
 
-// Fields returns a copy of the merged YAML tree.
-func (r *Raw) Fields() map[string]any {
-	if r == nil {
-		return nil
-	}
-	return cloneStringMap(r.fields)
-}
-
 // Origins returns the origin of every key (path syntax: a.b[0].c).
 func (r *Raw) Origins() map[string]FieldOrigin {
 	if r == nil {

@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/strat/engine"
+	"go.uber.org/zap"
 
 	"github.com/banbox/banbot/data/pipeline"
 	exgmarket "github.com/banbox/banbot/exg/market"
@@ -401,4 +402,48 @@ func TestFeederSubTfsHandlesEmptyState(t *testing.T) {
 	if len(feeder.States) != 0 || feeder.Hour != nil {
 		t.Fatalf("empty subscription retained state: states=%v hour=%v", feeder.States, feeder.Hour)
 	}
+}
+
+/*
+WarmTfs
+Warm-up cycle data. When dynamically adding cycles to an existing HistDataFeeder, this method should be called to warm up the data.
+If TaEnv already exists it will be reset.
+
+LiveFeeder should also call this function when initializing
+The incoming bars are the K-lines after the restoration of rights.
+
+Returns the ending timestamp (i.e. the starting timestamp of the next bar)
+预热周期数据。当动态添加周期到已有的HistDataFeeder时，应调用此方法预热数据。
+如果TaEnv已存在会被重置。
+
+	LiveFeeder在初始化时也应当调用此函数
+	传入的bars是复权后的K线
+
+返回结束的时间戳（即下一个bar开始时间戳）
+*/
+func (f *SeriesFeeder) warmTf(tf string, rows []*orm.DataSeries) int64 {
+	lastMS, err := f.WarmTfWithErr(tf, rows)
+	if err != nil {
+		f.Deps.Logger().Error("warm kline callback fail", zap.String("pair", f.Symbol), zap.String("tf", tf), zap.Error(err))
+		return 0
+	}
+	return lastMS
+}
+
+/*
+Update State and trigger callback (internal automatic restoration)
+bars original unweighted K-line
+更新State并触发回调（内部自动复权）
+bars 原始未复权的K线
+*/
+func (f *Feeder) onStateOhlcvs(state *pipeline.BarAssembler, rows []*orm.DataSeries, lastOk bool) []*orm.DataSeries {
+	finishRows, err := f.onStateOhlcvsWithErr(state, rows, lastOk)
+	if err != nil {
+		f.Deps.Logger().Error("fire kline callback fail", zap.String("pair", f.Symbol), zap.Error(err))
+	}
+	return finishRows
+}
+
+func latestSeriesOHLCV(rows []*orm.DataSeries) bool {
+	return len(rows) > 0 && rows[len(rows)-1] != nil && rows[len(rows)-1].HasOHLCV()
 }

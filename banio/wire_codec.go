@@ -185,13 +185,6 @@ func (d *Dec) Raw() []byte {
 	return nil
 }
 
-// Rest returns the unread bytes and consumes them.
-func (d *Dec) Rest() []byte {
-	b := d.b
-	d.b = nil
-	return b
-}
-
 // AppendValue encodes one dynamically typed value.
 func (e *Enc) AppendValue(v any) error { return e.appendValue(v, 0) }
 

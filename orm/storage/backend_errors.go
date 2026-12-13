@@ -97,12 +97,6 @@ func IsNotVisible(err error) bool { return KindOf(err) == orm.ErrNotVisible }
 // IsConflict reports a duplicate key or already-existing object.
 func IsConflict(err error) bool { return KindOf(err) == orm.ErrConflict }
 
-// IsSchemaErr reports a missing or mismatching table/column.
-func IsSchemaErr(err error) bool { return KindOf(err) == orm.ErrSchema }
-
-// IsCanceled reports a canceled or expired caller context.
-func IsCanceled(err error) bool { return KindOf(err) == orm.ErrCanceled }
-
 // NewDbErr wraps a driver error as the public *errs.Error: a transient connection failure keeps its connection
 // code, everything else the given code; the chain carries the typed *orm.DBError.
 func NewDbErr(code int, err_ error) *errs.Error {

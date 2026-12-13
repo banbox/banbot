@@ -50,10 +50,6 @@ func (v *brokerVenueStub) CancelOrder(id string, symbol string, _ map[string]int
 // orderOnlyVenueStub can trade but serves no klines.
 type orderOnlyVenueStub struct{ bareVenueStub }
 
-func (v *orderOnlyVenueStub) CreateOrder(symbol, _, _ string, _, _ float64, _ map[string]interface{}) (*banexg.Order, *errs.Error) {
-	return &banexg.Order{Symbol: symbol}, nil
-}
-
 // fenceStub is a runtime wrapper installed around a shared session: it intercepts CreateOrder.
 type fenceStub struct {
 	banexg.Venue

@@ -597,28 +597,6 @@ func entryBetaAllowed(spec PairsSpec, beta float64) bool {
 	return betaAllowed(spec.MinBeta, spec.AllowNegativeBeta, beta)
 }
 
-func entryHalfLifeAllowed(est *stat.SpreadEstimator, buf *[]float64, minHL, maxHL float64) bool {
-	if minHL <= 0 && maxHL <= 0 {
-		return true
-	}
-	series, ok := est.WindowSeries((*buf)[:0])
-	if !ok {
-		return false
-	}
-	*buf = series
-	ou, err := stat.FitOU(series)
-	if err != nil || !stats.IsFinite(ou.DiscreteHalfLife) || ou.DiscreteHalfLife <= 0 {
-		return false
-	}
-	if minHL > 0 && ou.DiscreteHalfLife < minHL {
-		return false
-	}
-	if maxHL > 0 && ou.DiscreteHalfLife > maxHL {
-		return false
-	}
-	return true
-}
-
 func checkPairEntryAllowed(
 	gates pairGateConfig,
 	pair Pair,

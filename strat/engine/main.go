@@ -596,10 +596,6 @@ func printFailTfScores(state *State, stratName string, pairTfScores map[int32]ma
 		stratName, len(pairTfScores), strings.Join(lines, "\n")))
 }
 
-func initBarEnv(exs *orm.Instrument, tf string) *ta.BarEnv {
-	return (*State)(nil).initBarEnv(exs, tf)
-}
-
 // Historical K-line feeds use an unqualified symbol name as their key, so a K-line reference must be the instrument
 // its symbol names on the runtime's venue: the same symbol of another scope would be merged into that feed. A
 // reference of another market type must also be known to the catalog.
