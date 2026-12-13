@@ -2,8 +2,7 @@ package dev
 
 import (
 	"context"
-	"maps"
-	"slices"
+	"github.com/banbox/banbot/web/workspace/devapi"
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/data"
@@ -58,17 +57,7 @@ func NewDevServer(deps DevDeps) (*DevServer, *errs.Error) {
 }
 
 func newDevServer(deps DevDeps) *DevServer {
-	var setupArgs *config.CmdArgs
-	if deps.SetupArgs != nil {
-		copied := *deps.SetupArgs
-		copied.Configs = slices.Clone(copied.Configs)
-		copied.ExplicitFlags = maps.Clone(copied.ExplicitFlags)
-		copied.Pairs = slices.Clone(copied.Pairs)
-		copied.TimeFrames = slices.Clone(copied.TimeFrames)
-		copied.Tables = slices.Clone(copied.Tables)
-		setupArgs = &copied
-	}
-	core := common.NewCore(deps.Data, deps.ConfigPaths, deps.SetupOnly, setupArgs, deps.BacktestExecutor)
+	core := common.NewCore(deps.Data, deps.ConfigPaths, deps.SetupOnly, devapi.CloneSetupArgs(deps.SetupArgs), deps.BacktestExecutor)
 	s := &DevServer{Core: core}
 	s.data = ddata.New(core, deps.Maintenance)
 	s.backtest = backtest.New(core, deps.BacktestPreflight, deps.InspectBacktest)

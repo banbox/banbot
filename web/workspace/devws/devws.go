@@ -3,6 +3,8 @@ package devws
 
 import (
 	"sync"
+	"sync/atomic"
+	"time"
 
 	"github.com/banbox/banbot/web/base"
 	"github.com/banbox/banbot/web/wshub"
@@ -157,3 +159,18 @@ func (f *Feed) FinishBuild() {
 }
 
 func (f *Feed) BroadcastStatus() { f.PublishWS(TopicStatus.Frame(f.Status())) }
+
+// Serve admits one dashboard client unless the server is stopping and holds the wait group while it is served.
+func (f *Feed) Serve(c *websocket.Conn, stopped *atomic.Bool, wg *sync.WaitGroup) {
+	f.WsMu.Lock()
+	if stopped.Load() {
+		f.WsMu.Unlock()
+		_ = c.NetConn().SetDeadline(time.Now())
+		_ = c.Close()
+		return
+	}
+	wg.Add(1)
+	f.WsMu.Unlock()
+	defer wg.Done()
+	f.ServeWs(c)
+}

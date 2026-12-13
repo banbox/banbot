@@ -11,7 +11,6 @@ import (
 	"strings"
 	"testing"
 
-
 	"github.com/banbox/banbot/web/mcp/pairing"
 )
 
