@@ -26,7 +26,7 @@ RunBTOverOpt
 Backtesting mode based on continuous parameter tuning. Approach the real situation and avoid using future information to adjust parameters for backtesting.
 基于持续调参的回测模式。接近实盘情况，避免使用未来信息调参回测。
 */
-func RunBTOverOpt(args *config.CmdArgs, snapshot *config.Spec, runner *TrialRunner) *errs.Error {
+func RunBTOverOpt(args *Options, snapshot *config.Spec, runner *TrialRunner) *errs.Error {
 	t, err := newRollBtOpt(args, snapshot, runner)
 	if err != nil || t == nil {
 		return err
@@ -147,7 +147,7 @@ func detachRollingResult(bt *BackTest) (*BTResult, []*ormo.InOutOrder) {
 	return result, orders
 }
 
-func RunRollBTPicker(args *config.CmdArgs, snapshot *config.Spec, runner *TrialRunner) *errs.Error {
+func RunRollBTPicker(args *Options, snapshot *config.Spec, runner *TrialRunner) *errs.Error {
 	t, err := newRollBtOpt(args, snapshot, runner)
 	if err != nil || t == nil {
 		return err
@@ -250,13 +250,13 @@ func runWithCleanup(cleanup func(), run func() *errs.Error) *errs.Error {
 	return run()
 }
 
-func btOptHash(args *config.CmdArgs, snapshot *config.Spec) string {
+func btOptHash(args *Options, snapshot *config.Spec) string {
 	raws := []string{
 		args.Sampler,
 		args.RunPeriod,
 		args.ReviewPeriod,
 		strconv.FormatBool(args.EachPairs),
-		strconv.Itoa(args.OptRounds),
+		strconv.Itoa(args.Rounds),
 	}
 	var ymlData []byte
 	var err *errs.Error

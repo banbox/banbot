@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/internal/testutil"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/catalog/catalogtest"
@@ -23,7 +22,7 @@ import (
 
 func TestSyncKlineTFsWithDepsDeclinedDoesNotQuery(t *testing.T) {
 	called := false
-	err := SyncKlineTFsWithDeps(&config.CmdArgs{}, KlineSyncDeps{
+	err := SyncKlineTFsWithDeps(KlineSyncOptions{}, KlineSyncDeps{
 		Context: context.Background(),
 		ConfirmAll: func(context.Context) (bool, error) {
 			called = true
@@ -41,7 +40,7 @@ func TestSyncKlineTFsWithDepsDeclinedDoesNotQuery(t *testing.T) {
 func TestSyncKlineTFsWithDepsUnknownPairsDoesNotQueryOrExpandToAll(t *testing.T) {
 	db := &ormtest.KlineSyncTestDB{}
 	factoryCalled := false
-	err := SyncKlineTFsWithDeps(&config.CmdArgs{Pairs: []string{"MISSING/USDT"}}, KlineSyncDeps{
+	err := SyncKlineTFsWithDeps(KlineSyncOptions{Pairs: []string{"MISSING/USDT"}}, KlineSyncDeps{
 		Context: context.Background(),
 		Queries: storagetest.TestQueries(t, db, false),
 		Symbols: []*orm.Instrument{{ID: 1, Scope: "first", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}},
@@ -61,7 +60,7 @@ func TestSyncKlineTFsWithDepsUnknownPairsDoesNotQueryOrExpandToAll(t *testing.T)
 func TestSyncKlineTFsWithDepsEnumeratesEveryStoredIdentity(t *testing.T) {
 	db := &ormtest.KlineSyncTestDB{}
 	var calls []string
-	err := SyncKlineTFsWithDeps(&config.CmdArgs{Force: true}, KlineSyncDeps{
+	err := SyncKlineTFsWithDeps(KlineSyncOptions{Force: true}, KlineSyncDeps{
 		Context: context.Background(),
 		Queries: storagetest.TestQueries(t, db, false),
 		Symbols: []*orm.Instrument{
@@ -279,7 +278,7 @@ func TestCalcAdjFactorsReturnsExplicitMissingCapabilityError(t *testing.T) {
 	exchange := &ormtest.AdjustmentUnavailableExchange{
 		InfoX: &banexg.ExgInfo{ID: "adapter", MarketType: banexg.MarketSpot},
 	}
-	err := CalcAdjFactorsWithExchange(&config.CmdArgs{OutPath: t.TempDir()}, exchange)
+	err := CalcAdjFactorsWithExchange(AdjFactorOptions{OutPath: t.TempDir()}, exchange)
 	if err == nil || err.Code != errs.CodeNotSupport {
 		t.Fatalf("CalcAdjFactors error = %v, want CodeNotImplement", err)
 	}
@@ -292,7 +291,7 @@ func TestCalcAdjFactorsUsesAdapterCapability(t *testing.T) {
 	exchange := &ormtest.AdjustmentProviderExchange{
 		InfoX: &banexg.ExgInfo{ID: "adapter", MarketType: banexg.MarketSpot},
 	}
-	if err := CalcAdjFactorsWithExchange(&config.CmdArgs{OutPath: t.TempDir()}, exchange); err != nil {
+	if err := CalcAdjFactorsWithExchange(AdjFactorOptions{OutPath: t.TempDir()}, exchange); err != nil {
 		t.Fatal(err)
 	}
 	if !exchange.Called {
@@ -301,9 +300,9 @@ func TestCalcAdjFactorsUsesAdapterCapability(t *testing.T) {
 }
 
 func TestCalcAdjFactorsAcceptsExplicitCalculator(t *testing.T) {
-	args := &config.CmdArgs{OutPath: t.TempDir()}
+	args := AdjFactorOptions{OutPath: t.TempDir()}
 	called := false
-	err := CalcAdjFactorsWithExchange(args, nil, AdjFactorCalculator(func(got *config.CmdArgs) *errs.Error {
+	err := CalcAdjFactorsWithExchange(args, nil, AdjFactorCalculator(func(got AdjFactorOptions) *errs.Error {
 		called = got == args
 		return nil
 	}))
@@ -316,15 +315,12 @@ func TestCalcAdjFactorsAcceptsExplicitCalculator(t *testing.T) {
 }
 
 func TestCalcAdjFactorsPreservesArgumentValidation(t *testing.T) {
-	if err := CalcAdjFactorsWithExchange(nil, nil); err == nil || err.Code != errs.CodeParamRequired {
-		t.Fatalf("nil args error = %v, want CodeParamRequired", err)
-	}
-	if err := CalcAdjFactorsWithExchange(&config.CmdArgs{}, nil); err == nil || err.Code != errs.CodeParamRequired {
+	if err := CalcAdjFactorsWithExchange(AdjFactorOptions{}, nil); err == nil || err.Code != errs.CodeParamRequired {
 		t.Fatalf("missing output error = %v, want CodeParamRequired", err)
 	}
-	if err := CalcAdjFactorsWithExchange(&config.CmdArgs{OutPath: t.TempDir()}, nil,
-		AdjFactorCalculator(func(*config.CmdArgs) *errs.Error { return nil }),
-		AdjFactorCalculator(func(*config.CmdArgs) *errs.Error { return nil })); err == nil || err.Code != errs.CodeParamInvalid {
+	if err := CalcAdjFactorsWithExchange(AdjFactorOptions{OutPath: t.TempDir()}, nil,
+		AdjFactorCalculator(func(AdjFactorOptions) *errs.Error { return nil }),
+		AdjFactorCalculator(func(AdjFactorOptions) *errs.Error { return nil })); err == nil || err.Code != errs.CodeParamInvalid {
 		t.Fatalf("duplicate calculator error = %v, want CodeParamInvalid", err)
 	}
 }

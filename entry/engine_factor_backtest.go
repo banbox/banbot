@@ -100,7 +100,7 @@ func validateFactorReplayConfigs(configs []runner.Config) error {
 // time-series guests of a Composite on the shared account and clock. configs are the validated strategies of the
 // plan (nil = validated here).
 func unifiedFactorBacktestOutputContext(ctx context.Context, env *BacktestEnv, configs []runner.Config) (resultErr *errs.Error) {
-	args, spec, out := env.Args, env.Spec, env.Out
+	opts, spec, out := env.Options, env.Spec, env.Out
 	if err := ctx.Err(); err != nil {
 		return errs.New(core.ErrRunTime, err)
 	}
@@ -110,14 +110,14 @@ func unifiedFactorBacktestOutputContext(ctx context.Context, env *BacktestEnv, c
 			return errs.New(core.ErrBadConfig, err)
 		}
 	}
-	stopProfiles, profileErr := startProfilesFor(args.CPUProfile, args.MemProfile)
+	stopProfiles, profileErr := startProfilesFor(opts.CPUProfile, opts.MemProfile)
 	if profileErr != nil {
 		return profileErr
 	}
 	if stopProfiles != nil {
 		defer stopProfiles()
 	}
-	configs, cleanup, skippedPairs, err := prepareFactorStorageInputsReport(ctx, args, spec, configs)
+	configs, cleanup, skippedPairs, err := prepareFactorStorageInputsReport(ctx, opts.Process, spec, configs)
 	if err != nil {
 		return errs.New(core.ErrBadConfig, err)
 	}
@@ -142,16 +142,16 @@ func unifiedFactorBacktestOutputContext(ctx context.Context, env *BacktestEnv, c
 		return cleanup()
 	}
 	defer func() { joinError(closeStorage(), core.ErrRunTime) }()
-	base := args.OutPath
+	base := opts.Out
 	if strings.HasPrefix(base, "$") || strings.HasPrefix(base, "@") {
-		dir := config.ResolveDataDir(args.DataDir)
+		dir := config.ResolveDataDir(opts.Load.DataDir)
 		if dir == "" {
 			return errs.NewMsg(core.ErrBadConfig, "DataDir is required for prefixed output paths")
 		}
 		base = config.NewSpecWithDirs(nil, dir, "").ParsePath(base)
 	}
 	if base == "" {
-		dir := args.DataDir
+		dir := opts.Load.DataDir
 		if dir == "" {
 			dir = os.Getenv("BanDataDir")
 		}

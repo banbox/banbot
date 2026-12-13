@@ -54,19 +54,19 @@ func TestKlineMaintenanceRuntimeDepsAreRequired(t *testing.T) {
 		{
 			name: "export",
 			run: func() *errs.Error {
-				return dataio.ExportKlines(&config.CmdArgs{OutPath: t.TempDir()}, nil, nil)
+				return dataio.ExportKlines(dataio.ExportOptions{Out: t.TempDir()}, nil, nil)
 			},
 		},
 		{
 			name: "purge",
 			run: func() *errs.Error {
-				return dataio.PurgeKlines(&config.CmdArgs{}, nil)
+				return dataio.PurgeKlines(dataio.PurgeOptions{}, nil)
 			},
 		},
 		{
 			name: "adj-export",
 			run: func() *errs.Error {
-				return dataio.ExportAdjFactors(&config.CmdArgs{OutPath: t.TempDir(), Pairs: []string{"BTC/USDT"}}, &dataio.KlineMaintenanceDeps{Context: context.Background()})
+				return dataio.ExportAdjFactors(dataio.AdjExportOptions{Out: t.TempDir(), Pairs: []string{"BTC/USDT"}}, &dataio.KlineMaintenanceDeps{Context: context.Background()})
 			},
 		},
 	} {
@@ -174,7 +174,7 @@ func TestPurgeKlinesWithRuntimeDepsDeclinesBeforeQuery(t *testing.T) {
 		t.Fatal(err)
 	}
 	var prompt []string
-	err := dataio.PurgeKlines(&config.CmdArgs{Pairs: []string{"BTC/USDT"}, TimeFrames: []string{"1m"}}, &dataio.KlineMaintenanceDeps{
+	err := dataio.PurgeKlines(dataio.PurgeOptions{Pairs: []string{"BTC/USDT"}, TimeFrames: []string{"1m"}}, &dataio.KlineMaintenanceDeps{
 		Context: context.Background(), Queries: storage.NewWithStorage(nil, storage.NewStorage(nil, false, "test:biz-tools")), Symbols: symbols,
 		Config:  &config.Config{Markets: config.SingleMarket("crypto", "owned-exchange", banexg.MarketSpot)},
 		Markets: exgmarket.MarketsOf(exchange), Logger: zap.NewNop(), Location: time.UTC,
@@ -230,14 +230,14 @@ func TestKlineToolsWorkOnTheSelectedMarketOnly(t *testing.T) {
 	}
 	var prompt []string
 	// several markets and none selected: the typed error, nothing asked
-	err := dataio.PurgeKlines(&config.CmdArgs{TimeFrames: []string{"1m"}}, deps(nil, &prompt))
+	err := dataio.PurgeKlines(dataio.PurgeOptions{TimeFrames: []string{"1m"}}, deps(nil, &prompt))
 	if err == nil || err.Code != errs.CodeNotSupport || !strings.Contains(err.Short(), "alpha_spot, beta_spot") || len(prompt) > 0 {
 		t.Fatalf("purge without a market = %v (prompt %v)", err, prompt)
 	}
 	// the selected market lists its own instruments: beta has two, alpha one, the shared symbol is not mixed
 	for label, want := range map[string][]string{"beta_spot": {"BTC/USDT", "ETH/USDT"}, "alpha_spot": {"BTC/USDT"}} {
 		prompt = nil
-		if err := dataio.PurgeKlines(&config.CmdArgs{TimeFrames: []string{"1m"}}, deps(markets.Get(label), &prompt)); err != nil {
+		if err := dataio.PurgeKlines(dataio.PurgeOptions{TimeFrames: []string{"1m"}}, deps(markets.Get(label), &prompt)); err != nil {
 			t.Fatal(err)
 		}
 		got := strings.Join(prompt, "\n")
@@ -247,7 +247,7 @@ func TestKlineToolsWorkOnTheSelectedMarketOnly(t *testing.T) {
 	}
 	// a symbol of the other market only is refused, not found through it
 	prompt = nil
-	err = dataio.PurgeKlines(&config.CmdArgs{Pairs: []string{"ETH/USDT"}, TimeFrames: []string{"1m"}}, deps(markets.Get("alpha_spot"), &prompt))
+	err = dataio.PurgeKlines(dataio.PurgeOptions{Pairs: []string{"ETH/USDT"}, TimeFrames: []string{"1m"}}, deps(markets.Get("alpha_spot"), &prompt))
 	if err == nil || err.Code != core.ErrInvalidSymbol {
 		t.Fatalf("symbol of another market = %v, want an invalid-symbol error", err)
 	}

@@ -85,7 +85,7 @@ func TestOnboardingMarketPostgres(t *testing.T) {
 		Data: &data.RuntimeDeps{
 			Env: &rtenv.Env{Config: config.NewSpecWithDirs(nil, dir, "")},
 		}, SetupOnly: true,
-		SetupArgs: &config.CmdArgs{ConfigData: "markets: {main: {type: linear}}"},
+		SetupArgs: &config.LoadOptions{ConfigData: "markets: {main: {type: linear}}"},
 	})
 	t.Cleanup(func() { draftServer.Stop() })
 	status := draftServer.SetupService().Onboarding(ctx)

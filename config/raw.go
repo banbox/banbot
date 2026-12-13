@@ -13,7 +13,6 @@ import (
 
 	"github.com/banbox/banbot/colls"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/textx"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
 	"github.com/go-viper/mapstructure/v2"
@@ -36,7 +35,7 @@ type Raw struct {
 	fields               map[string]any
 	origins              map[string]FieldOrigin
 	llm                  map[string]any
-	args                 CmdArgs
+	args                 LoadOptions
 	dataDir, strategyDir string
 	parseOnly            bool // ParseRaw: no command line, so no time range is required or resolved
 	lenient              bool // stored snapshot: removed and unknown keys become warnings
@@ -62,9 +61,9 @@ func (r *Raw) Origins() map[string]FieldOrigin {
 // LoadRaw reads and merges the configuration sources named by args (default files, --config files, inline
 // ConfigData) without validating them as a whole. Layer-level problems (duplicate keys, removed keys, malformed
 // advanced sections) are already errors here.
-func LoadRaw(args *CmdArgs, showLog bool) (*Raw, *errs.Error) { return loadRaw(args, showLog, false) }
+func LoadRaw(args *LoadOptions, showLog bool) (*Raw, *errs.Error) { return loadRaw(args, showLog, false) }
 
-func loadRaw(args *CmdArgs, showLog, lenient bool) (*Raw, *errs.Error) {
+func loadRaw(args *LoadOptions, showLog, lenient bool) (*Raw, *errs.Error) {
 	if args == nil {
 		return nil, errs.NewMsg(core.ErrBadConfig, "command arguments are required")
 	}
@@ -72,12 +71,6 @@ func loadRaw(args *CmdArgs, showLog, lenient bool) (*Raw, *errs.Error) {
 	input.ExplicitFlags = maps.Clone(args.ExplicitFlags)
 	input.Configs = slices.Clone(args.Configs)
 	input.Pairs, input.TimeFrames = slices.Clone(args.Pairs), slices.Clone(args.TimeFrames)
-	if input.RawPairs != "" || input.ExplicitFlags["pairs"] {
-		input.Pairs = textx.SplitSolid(input.RawPairs, ",", true)
-	}
-	if input.RawTimeFrames != "" || input.ExplicitFlags["timeframes"] {
-		input.TimeFrames = textx.SplitSolid(input.RawTimeFrames, ",", true)
-	}
 	dir := ResolveDataDir(input.DataDir)
 	if dir == "" && input.Inited {
 		dir = ResolveDataDir(DataDir)

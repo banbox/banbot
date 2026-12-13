@@ -1,6 +1,7 @@
 package opt
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"maps"
@@ -10,7 +11,6 @@ import (
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/cliui"
-	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/fsx"
@@ -22,7 +22,6 @@ import (
 	"github.com/banbox/banexg/errs"
 
 	utils2 "github.com/banbox/banexg/utils"
-	"github.com/spf13/cobra"
 	"go.uber.org/zap"
 )
 
@@ -69,86 +68,37 @@ func UnregisterFactor(name string) { _ = factorFuncs.Unregister(name) }
 // SnapshotFactors returns a detached view of the factor registry.
 func SnapshotFactors() map[string]FactorFunc { return factorFuncs.Snapshot() }
 
+// BtFactorsOptions are the inputs of BtFactors.
+type BtFactorsOptions struct {
+	Factor   string // registered factor to test
+	In       string // orders file containing all pairs
+	Out      string // output directory
+	MinBack  string // minimum lookback period (default 1y)
+	MaxBack  string // maximum lookback period (default 2y)
+	Interval string // interval between refreshes (default 4M)
+	Download bool   // download missing klines
+}
+
 // BtFactors evaluates rolling factors with state owned by one
 // runtime. It does not initialize, reset, or restore process-wide state.
-func BtFactors(args []string, deps *biz.RuntimeDeps) error {
-	command, options := newBtFactorsCommand()
-	command.SetArgs(args)
-	if err := command.ParseFlags(args); err != nil {
-		return err
-	}
+func BtFactors(options BtFactorsOptions, deps *biz.RuntimeDeps) error {
+	options.MinBack = cmp.Or(options.MinBack, "1y")
+	options.MaxBack = cmp.Or(options.MaxBack, "2y")
+	options.Interval = cmp.Or(options.Interval, "4M")
 	reportDeps := NewReportDeps(deps)
 	if err := reportDeps.validateResult(); err != nil {
 		return err
 	}
-	if options.output != "" {
-		options.output = reportDeps.Config.ParsePath(options.output)
-		if err := fsx.EnsureDir(options.output, 0755); err != nil {
+	if options.Out != "" {
+		options.Out = reportDeps.Config.ParsePath(options.Out)
+		if err := fsx.EnsureDir(options.Out, 0755); err != nil {
 			return err
 		}
 	}
-	return btFactorsWithReportDeps(options, reportDeps)
+	return btFactorsWithReportDeps(&options, reportDeps)
 }
 
-type btFactorsOptions struct {
-	configs  config.ArrString
-	factor   string
-	input    string
-	output   string
-	minBack  string
-	maxBack  string
-	interval string
-	download bool
-}
-
-// NewBtFactorsCommandWithRun builds the command for an explicit composition
-// root that owns runtime construction. run receives the parsed --config paths
-// and the normalized flag list for BtFactors.
-func NewBtFactorsCommandWithRun(run func(configs, args []string) error) *cobra.Command {
-	command, options := newBtFactorsCommand()
-	command.RunE = func(_ *cobra.Command, _ []string) error {
-		if run == nil {
-			return errs.NewMsg(errs.CodeParamRequired, "factor runtime callback is required")
-		}
-		return run(slices.Clone(options.configs), options.args())
-	}
-	return command
-}
-
-func newBtFactorsCommand() (*cobra.Command, *btFactorsOptions) {
-	options := &btFactorsOptions{}
-	command := &cobra.Command{
-		Use:         "bt-factor",
-		Aliases:     []string{"bt_factor"},
-		Short:       "backtest factors with orders",
-		Args:        cobra.NoArgs,
-		Annotations: map[string]string{},
-	}
-	command.Flags().StringArrayVar((*[]string)(&options.configs), "config", nil, "config path; may be repeated")
-	command.Flags().StringVar(&options.factor, "factor", "", "factor to test")
-	command.Flags().StringVar(&options.input, "in", "", "orders file containing all pairs")
-	command.Flags().StringVar(&options.output, "out", "", "output directory")
-	command.Flags().StringVar(&options.minBack, "min-back", "1y", "minimum lookback period")
-	command.Flags().StringVar(&options.maxBack, "max-back", "2y", "maximum lookback period")
-	command.Flags().StringVar(&options.interval, "interval", "4M", "interval between refreshes")
-	command.Flags().BoolVar(&options.download, "down", false, "download missing klines")
-	return command, options
-}
-
-func (o *btFactorsOptions) args() []string {
-	args := make([]string, 0, len(o.configs)+12)
-	for _, path := range o.configs {
-		args = append(args, "--config", path)
-	}
-	args = append(args, "--factor", o.factor, "--in", o.input, "--out", o.output,
-		"--min-back", o.minBack, "--max-back", o.maxBack, "--interval", o.interval)
-	if o.download {
-		args = append(args, "--down")
-	}
-	return args
-}
-
-func btFactorsWithReportDeps(options *btFactorsOptions, deps *ReportDeps) error {
+func btFactorsWithReportDeps(options *BtFactorsOptions, deps *ReportDeps) error {
 	if deps == nil {
 		return errs.NewMsg(core.ErrBadConfig, "factor report dependencies are required")
 	}
@@ -169,16 +119,16 @@ func btFactorsWithReportDeps(options *btFactorsOptions, deps *ReportDeps) error 
 	}
 	var tfSecs int
 	var orders []*ormo.InOutOrder
-	if options.input == "" {
+	if options.In == "" {
 		return errors.New("--in is required")
 	} else {
-		options.input = parsePath(options.input)
+		options.In = parsePath(options.In)
 	}
-	facFunc, ok := GetFactor(options.factor)
+	facFunc, ok := GetFactor(options.Factor)
 	if !ok || facFunc == nil {
 		return errors.New("--factor is invalid")
 	}
-	orders, err = ormo.LoadOrdersGob(options.input)
+	orders, err = ormo.LoadOrdersGob(options.In)
 	if err != nil {
 		return err
 	}
@@ -223,9 +173,9 @@ func btFactorsWithReportDeps(options *btFactorsOptions, deps *ReportDeps) error 
 	if tfSecs == 0 {
 		tfSecs = utils2.TFToSecs("1d")
 	}
-	minBackMSecs := int64(utils2.TFToSecs(options.minBack) * 1000)
-	maxBackMSecs := int64(utils2.TFToSecs(options.maxBack) * 1000)
-	intvMSecs := int64(utils2.TFToSecs(options.interval) * 1000)
+	minBackMSecs := int64(utils2.TFToSecs(options.MinBack) * 1000)
+	maxBackMSecs := int64(utils2.TFToSecs(options.MaxBack) * 1000)
+	intvMSecs := int64(utils2.TFToSecs(options.Interval) * 1000)
 	dayMSecs := int64(utils2.TFToSecs("1d") * 1000)
 	if intvMSecs < dayMSecs {
 		return errors.New("interval must >= 1d")
@@ -248,7 +198,7 @@ func btFactorsWithReportDeps(options *btFactorsOptions, deps *ReportDeps) error 
 	}
 	tf := utils2.SecsToTF(int(tfMSecs / 1000))
 	// 下载K线
-	if options.download {
+	if options.Download {
 		prgTotal := 10000
 		pBar := cliui.NewPrgBar(prgTotal, "BulkDown")
 		progress := func(done int, total int) {
@@ -302,11 +252,11 @@ func btFactorsWithReportDeps(options *btFactorsOptions, deps *ReportDeps) error 
 			TFMSecs:      tfMSecs,
 			StartMS:      rangeStart,
 			EndMS:        rangeEnd,
-			MinBack:      options.minBack,
+			MinBack:      options.MinBack,
 			MinBackMS:    minBackMSecs,
-			MaxBack:      options.maxBack,
+			MaxBack:      options.MaxBack,
 			MaxBackMS:    maxBackMSecs,
-			Interval:     options.interval,
+			Interval:     options.Interval,
 			IntervalMS:   intvMSecs,
 		})
 		if err_ != nil {
@@ -334,7 +284,7 @@ func btFactorsWithReportDeps(options *btFactorsOptions, deps *ReportDeps) error 
 			rangeStart = rangeEnd - maxBackMSecs
 		}
 	}
-	_, err = calcBtResultWithDeps(testOrders, cfg.WalletAmounts, options.output, deps)
+	_, err = calcBtResultWithDeps(testOrders, cfg.WalletAmounts, options.Out, deps)
 	if err != nil {
 		return err
 	}

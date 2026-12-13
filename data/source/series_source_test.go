@@ -1171,7 +1171,7 @@ func runEnsureSeriesRangeTest(t *testing.T, backend string, storage *ormStorage.
 
 func initSeriesSourceTestApp(t *testing.T, cfgPath string) *ormStorage.Storage {
 	t.Helper()
-	var args config.CmdArgs
+	var args config.LoadOptions
 	args.NoDefault = true
 	args.Configs = []string{cfgPath}
 	snapshot, err := config.LoadRuntimeSpec(&args)

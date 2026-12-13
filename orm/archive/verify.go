@@ -10,7 +10,6 @@ import (
 
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/cliui"
-	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/catalog"
@@ -23,22 +22,27 @@ import (
 	"go.uber.org/zap"
 )
 
+// VerifyOptions name what a verification covers: Pairs are symbols or `sid:N` ids (empty = the caller's
+// default scope), Tables the sranges table prefixes and BatchSize the timestamps read per batch.
+type VerifyOptions struct {
+	Pairs     []string
+	Tables    []string
+	BatchSize int
+}
+
 // ParseVerifyArgsWithSymbolState resolves configured symbols from one runtime
 // catalog instead of package-level exchange and symbol state.
-func ParseVerifyArgsWithSymbolState(args *config.CmdArgs, symbols *catalog.Catalog, exchange, market string) (*VerifyArgs, *errs.Error) {
-	if args == nil {
-		return nil, errs.NewMsg(errs.CodeParamInvalid, "verify arguments are required")
-	}
+func ParseVerifyArgsWithSymbolState(opts VerifyOptions, symbols *catalog.Catalog, exchange, market string) (*VerifyArgs, *errs.Error) {
 	if symbols == nil {
 		return nil, errs.NewMsg(core.ErrRunTime, "verify symbol state is required")
 	}
 	vArgs := &VerifyArgs{
-		BatchSize: args.BatchSize,
+		BatchSize: opts.BatchSize,
 	}
-	if len(args.Tables) > 0 {
-		vArgs.Tables = args.Tables
+	if len(opts.Tables) > 0 {
+		vArgs.Tables = opts.Tables
 	}
-	for _, pair := range args.Pairs {
+	for _, pair := range opts.Pairs {
 		if strings.HasPrefix(pair, "sid:") {
 			sidStr := pair[4:]
 			sid, err_ := strconv.Atoi(sidStr)

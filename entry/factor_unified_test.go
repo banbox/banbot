@@ -2,7 +2,9 @@ package entry
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"github.com/banbox/banbot/internal/testenv/factorfx"
 	"os"
 	"path/filepath"
 	"slices"
@@ -15,51 +17,13 @@ import (
 	"github.com/banbox/banbot/orm"
 )
 
-// realTempDir is t.TempDir with symlinks resolved: the config loaders report
-// canonical paths, and on macOS the default TMPDIR lives behind /var -> /private/var.
-func realTempDir(t *testing.T) string {
-	t.Helper()
-	dir, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	return dir
-}
+// realTempDir is t.TempDir with symlinks resolved (see factorfx.RealTempDir).
+func realTempDir(t *testing.T) string { return factorfx.RealTempDir(t) }
 
-func factorYAMLFixture(t *testing.T) (string, string) {
-	t.Helper()
-	dir := realTempDir(t)
-	archive := filepath.Join(dir, "data.gob")
-	store, _ := fstore.NewVersionStore(100)
-	const hour int64 = 3600000
-	for bar := int64(1); bar <= 8; bar++ {
-		for sid := int32(1); sid <= 4; sid++ {
-			price := 100 + float64(sid)*float64(bar*bar)
-			for _, source := range []string{"kline", "tick"} {
-				at, timeframe, field := bar*hour, "1h", "close"
-				if source == "tick" {
-					at++
-					timeframe, field = "event", "price"
-				}
-				if err := store.Put(fstore.VersionRecord{Series: orm.DataSeries{Source: source, Sid: sid, TimeMS: at - 1, EndMS: at, TimeFrame: timeframe, Closed: true, Values: map[string]any{field: price, "big": int64(9007199254740993), "nullable": nil}}, EventTime: at, AvailableAt: at, IngestedAt: at, Revision: 1, SourceVersion: "v1"}); err != nil {
-					t.Fatal(err)
-				}
-			}
-		}
-	}
-	if _, err := store.Export(archive); err != nil {
-		t.Fatal(err)
-	}
-	path := filepath.Join(dir, "factor.yml")
-	body := []byte("config_version: 2\nwallet_amounts: {USD: 10000}\nexecution: {mode: weights, funding_policy: explicit-zero}\nrun_policy:\n  - name: MomentumVol\n    engine: factor\n    run_timeframes: [1h]\n    params: {window: 2, k: 1}\n    factor:\n      archive: data.gob\n")
-	if err := os.WriteFile(path, body, 0600); err != nil {
-		t.Fatal(err)
-	}
-	return dir, path
-}
+func factorYAMLFixture(t *testing.T) (string, string) { return factorfx.FactorYAMLFixture(t) }
 
 func loadFactorYAMLSpec(paths []string) (*config.Spec, error) {
-	spec, err := config.LoadSpec(&config.CmdArgs{Configs: config.ArrString(paths), NoDefault: true}, false)
+	spec, err := config.LoadSpec(&config.LoadOptions{Configs: config.ArrString(paths), NoDefault: true}, false)
 	if err != nil {
 		return nil, err
 	}
@@ -68,11 +32,9 @@ func loadFactorYAMLSpec(paths []string) (*config.Spec, error) {
 
 func TestUnifiedFactorYAMLCommandsAndOrdinaryBacktest(t *testing.T) {
 	dir, path := factorYAMLFixture(t)
-	command := NewRootCommand()
 	var out bytes.Buffer
-	command.SetOut(&out)
-	command.SetArgs([]string{"research", "--no-default", "--config", path})
-	if err := command.Execute(); err != nil {
+	process := Process{Load: config.LoadOptions{NoDefault: true, Configs: config.ArrString{path}}}
+	if err := Research(context.Background(), RunOptions{Process: process}, &out); err != nil {
 		t.Fatal(err)
 	}
 	lines := bytes.Split(bytes.TrimSpace(out.Bytes()), []byte{'\n'})
@@ -84,7 +46,7 @@ func TestUnifiedFactorYAMLCommandsAndOrdinaryBacktest(t *testing.T) {
 		t.Fatalf("simple YAML did not derive archive identity: %+v", result)
 	}
 	outPath := filepath.Join(dir, "result")
-	if err := runExplicitBackTest(&config.CmdArgs{Configs: config.ArrString{path}, NoDefault: true, OutPath: outPath}); err != nil {
+	if err := runExplicitBackTest(RunOptions{Process: Process{Load: config.LoadOptions{Configs: config.ArrString{path}, NoDefault: true}}, Out: outPath}); err != nil {
 		t.Fatal(err)
 	}
 	artifacts, err := filepath.Glob(filepath.Join(outPath, "run.json"))
@@ -142,50 +104,6 @@ func TestFlatFactorYAMLWithoutMarkerResolvesArchiveAndAccountOrigin(t *testing.T
 	}
 }
 
-func TestFactorArchiveSchemaPreservesLargeIntegerAndRejectsLoss(t *testing.T) {
-	dir := realTempDir(t)
-	input := filepath.Join(dir, "rows.jsonl")
-	archive := filepath.Join(dir, "archive.gob")
-	schema := filepath.Join(dir, "schema.yml")
-	raw := []byte(`{"Series":{"Source":"event","Sid":1,"TimeMS":10,"EndMS":11,"TimeFrame":"event","Values":{"big":9007199254740993,"unsigned":18446744073709551615,"i32":42,"price":100,"label":"x","flag":true,"nullable":null,"nested":{"count":9007199254740993}}},"EventTime":11,"Revision":1,"AvailableAt":11,"IngestedAt":11,"SourceVersion":"v1"}`)
-	if err := os.WriteFile(input, raw, 0600); err != nil {
-		t.Fatal(err)
-	}
-	cmd := NewRootCommand()
-	cmd.SetOut(&bytes.Buffer{})
-	cmd.SetArgs([]string{"data", "archive", "--input", input, "--out", archive})
-	if err := cmd.Execute(); err == nil || !strings.Contains(err.Error(), "schema") {
-		t.Fatalf("lossy JSON integer accepted: %v", err)
-	}
-	if _, err := os.Stat(archive); !os.IsNotExist(err) {
-		t.Fatal("failed conversion published archive")
-	}
-	if err := os.WriteFile(schema, []byte("event:\n  big: int64\n  unsigned: uint64\n  i32: int32\n  price: float64\n  label: string\n  flag: bool\n  nullable: string\n  nested: json\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	cmd = NewRootCommand()
-	cmd.SetOut(&bytes.Buffer{})
-	cmd.SetArgs([]string{"data", "archive", "--input", input, "--out", archive, "--schema", schema})
-	if err := cmd.Execute(); err != nil {
-		t.Fatal(err)
-	}
-	store, err := fstore.OpenVersionStore(archive, 1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	rows, err := store.Records()
-	if err != nil {
-		t.Fatal(err)
-	}
-	values := rows[0].Series.Values
-	if values["big"] != int64(9007199254740993) || values["unsigned"] != uint64(18446744073709551615) || values["i32"] != int32(42) || values["price"] != float64(100) || values["nullable"] != nil || values["nested"].(map[string]any)["count"] != int64(9007199254740993) {
-		t.Fatalf("raw concrete types changed: %+v", values)
-	}
-	if _, exists := values["missing"]; exists {
-		t.Fatal("missing became NULL")
-	}
-}
-
 func TestFactorArchiveFundingIdentityAndAccountOverrides(t *testing.T) {
 	dir, path := factorYAMLFixture(t)
 	store, err := fstore.OpenVersionStore(filepath.Join(dir, "data.gob"), 100)
@@ -231,4 +149,8 @@ func TestFactorArchiveFundingIdentityAndAccountOverrides(t *testing.T) {
 	if c.Execution.StorePath != filepath.Join(dir, "account.db") || c.Execution.SenderLeaseDir != filepath.Join(dir, "account-leases") || c.Execution.MarginRate.String() != "0.25" || c.Manifest.Parameters["custom_parameter"] != 7 {
 		t.Fatalf("advanced settings lost: %+v %+v", c.Execution, c.Manifest.Parameters)
 	}
+}
+
+func factorEventsYAMLFixture(t *testing.T) (string, string) {
+	return factorfx.FactorEventsYAMLFixture(t)
 }

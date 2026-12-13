@@ -3,9 +3,9 @@ package entry
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 
@@ -16,41 +16,31 @@ import (
 	"github.com/spf13/pflag"
 )
 
-func flagNames(set *pflag.FlagSet) []string {
-	var names []string
-	set.VisitAll(func(f *pflag.Flag) { names = append(names, f.Name) })
-	slices.Sort(names)
-	return names
-}
-
-// The in-process executor parses the stored command line with its own binder list; it must accept exactly the
-// flags of the `backtest` subcommand.
-func TestInProcessBacktestFlagsMatchCommand(t *testing.T) {
-	want := flagNames(newStrategyBacktestCommand(nil).Flags())
-	command := newConfigCommandContext("backtest", "", nil, true, backtestBinders...)
-	command.Flags().String("mode", "", "")
-	if got := flagNames(command.Flags()); !slices.Equal(got, want) {
-		t.Fatalf("flags differ:\n got %v\nwant %v", got, want)
+// parseTestBacktest is the stand-in of the command-line layer's parser: the flags the tests queue.
+func parseTestBacktest(argv []string) (BacktestTask, error) {
+	var task BacktestTask
+	flags := pflag.NewFlagSet("backtest", pflag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	var configs []string
+	var noDefault, netOff bool
+	flags.StringVar(&task.Options.Load.DataDir, "datadir", "", "")
+	flags.StringVar(&task.Options.Out, "out", "", "")
+	flags.StringArrayVar(&configs, "config", nil, "")
+	flags.BoolVar(&noDefault, "no-default", false, "")
+	flags.BoolVar(&task.Options.Separate, "separate", false, "")
+	flags.StringVar(&task.Options.Progress, "prg", "", "")
+	flags.BoolVar(&netOff, "net-off", false, "")
+	flags.StringVar(&task.Mode, "mode", "", "")
+	if err := flags.Parse(argv); err != nil {
+		return task, err
 	}
-}
-
-func TestParseBacktestArgs(t *testing.T) {
-	args, mode, err := parseBacktestArgs(strings.Split("--out $backtest/a --config c.yml --separate --prg uiPrg --net-off", " "))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if args.OutPath != "$backtest/a" || !args.Separate || args.PrgOut != "uiPrg" || !args.NetDisable || mode != "" ||
-		len(args.Configs) != 1 || args.Configs[0] != "c.yml" {
-		t.Fatalf("unexpected args %+v mode=%q", args, mode)
-	}
-	if _, _, err := parseBacktestArgs([]string{"--no-such-flag"}); err == nil {
-		t.Fatal("unknown flag must fail")
-	}
+	task.Options.Load.Configs, task.Options.Load.NoDefault, task.Options.NetOff = configs, noDefault, netOff
+	return task, nil
 }
 
 func TestInProcessBacktestRefusesWhatItCannotRun(t *testing.T) {
 	dir := t.TempDir()
-	executor := NewInProcessBacktests(dir, dir, nil)
+	executor := NewInProcessBacktests(dir, dir, nil, parseTestBacktest)
 	defer executor.Close()
 	cfg := filepath.Join(dir, "factor.yml")
 	if err := os.WriteFile(cfg, []byte("run_policy:\n  - name: f\n    engine: factor\n"), 0o600); err != nil {
@@ -71,12 +61,12 @@ func TestInProcessBacktestRefusesWhatItCannotRun(t *testing.T) {
 func TestBacktestExecutorSelection(t *testing.T) {
 	snapshot := config.NewSpecWithDirs(&config.Config{}, t.TempDir(), t.TempDir(), nil)
 	t.Setenv(BacktestExecutorEnv, "subprocess")
-	if executor, closeFn := newBacktestExecutor(snapshot, nil); executor != nil {
+	if executor, closeFn := newBacktestExecutor(snapshot, nil, parseTestBacktest); executor != nil {
 		closeFn()
 		t.Fatal("subprocess must keep the child-process backend")
 	}
 	t.Setenv(BacktestExecutorEnv, "")
-	executor, closeFn := newBacktestExecutor(snapshot, nil)
+	executor, closeFn := newBacktestExecutor(snapshot, nil, parseTestBacktest)
 	defer closeFn()
 	if _, ok := executor.(*InProcessBacktests); !ok {
 		t.Fatalf("default executor is %T", executor)
@@ -124,7 +114,7 @@ run_policy:
 			if err := os.WriteFile(cfgPath, []byte(env.configText(setup)), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			executor := NewInProcessBacktests(env.DataDir, env.DataDir, nil)
+			executor := NewInProcessBacktests(env.DataDir, env.DataDir, nil, parseTestBacktest)
 			defer executor.Close()
 			var last *e2eResult
 			for range 2 {

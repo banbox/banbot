@@ -20,6 +20,7 @@ import (
 	"github.com/banbox/banbot/fsx"
 	"github.com/banbox/banbot/live"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/archive"
 	ormCatalog "github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/series"
 	"github.com/banbox/banbot/orm/storage"
@@ -30,8 +31,8 @@ import (
 )
 
 // RunBackTest, RunTrade, RunTradeWith and RunDownData are the entry points of an embedding host (see bandoc api/entry).
-func RunBackTest(args *config.CmdArgs) *errs.Error {
-	return runExplicitBackTest(args)
+func RunBackTest(opts RunOptions) *errs.Error {
+	return runExplicitBackTest(opts)
 }
 
 func executeBackTest(outDir string, run func() *errs.Error) (string, *errs.Error) {
@@ -41,51 +42,56 @@ func executeBackTest(outDir string, run func() *errs.Error) (string, *errs.Error
 	return outDir, nil
 }
 
-func RunTrade(args *config.CmdArgs) *errs.Error {
-	return RunTradeWith(args, nil)
+func RunTrade(opts RunOptions) *errs.Error {
+	return RunTradeWith(opts, nil)
 }
 
-func RunTradeWith(args *config.CmdArgs, startup live.ShellStartupFunc) *errs.Error {
-	return runExplicitTrade(args, startup)
+func RunTradeWith(opts RunOptions, startup live.ShellStartupFunc) *errs.Error {
+	return runExplicitTrade(opts, startup)
 }
 
-func RunDownData(args *config.CmdArgs) *errs.Error {
-	return runExplicitDownData(args)
+// RunDownData downloads the klines of the configured pairs and timeframes.
+func RunDownData(p Process) *errs.Error {
+	return runExplicitDownData(p)
 }
 
-func RunRepairKlineRanges(args *config.CmdArgs) *errs.Error {
-	return runExplicitRepairKlineRanges(args)
+// RunRepairKlineRanges rebuilds the kline range metadata of the configured pairs from the stored bars.
+func RunRepairKlineRanges(p Process, market string, timeFrames []string) *errs.Error {
+	return runExplicitRepairKlineRanges(p, market, timeFrames)
 }
 
-func runExportData(args *config.CmdArgs) *errs.Error {
-	return runKlineMaintenance(args, func(rt *runtime.Runtime, snap *config.Spec, q *storage.Queries, market *exgmarket.MarketCtx) *errs.Error {
-		return dataio.ExportKlines(args, &dataio.KlineMaintenanceDeps{
+// RunExportKlines exports klines to CSV files (kline export).
+func RunExportKlines(p Process, market string, opts dataio.ExportOptions) *errs.Error {
+	return runKlineMaintenance(p, market, func(rt *runtime.Runtime, snap *config.Spec, q *storage.Queries, market *exgmarket.MarketCtx) *errs.Error {
+		return dataio.ExportKlines(opts, &dataio.KlineMaintenanceDeps{
 			Context: rt.Context(), Queries: q, Symbols: rt.Symbols, Config: snap.View(), Markets: rt.Markets, Market: market,
 			Logger: rt.Core.Log(), Location: snap.Location(),
 		}, nil)
 	})
 }
 
-func runPurgeData(args *config.CmdArgs) *errs.Error {
-	return runKlineMaintenance(args, func(rt *runtime.Runtime, snap *config.Spec, q *storage.Queries, market *exgmarket.MarketCtx) *errs.Error {
-		return dataio.PurgeKlines(args, &dataio.KlineMaintenanceDeps{
+// RunPurgeKlines deletes matching klines (kline purge).
+func RunPurgeKlines(p Process, market string, opts dataio.PurgeOptions) *errs.Error {
+	return runKlineMaintenance(p, market, func(rt *runtime.Runtime, snap *config.Spec, q *storage.Queries, market *exgmarket.MarketCtx) *errs.Error {
+		return dataio.PurgeKlines(opts, &dataio.KlineMaintenanceDeps{
 			Context: rt.Context(), Queries: q, Symbols: rt.Symbols, Config: snap.View(), Markets: rt.Markets, Market: market,
 			Logger: rt.Core.Log(), Location: snap.Location(),
 		})
 	})
 }
 
-func runExportAdjFactors(args *config.CmdArgs) *errs.Error {
-	return runKlineMaintenance(args, func(rt *runtime.Runtime, snap *config.Spec, q *storage.Queries, market *exgmarket.MarketCtx) *errs.Error {
-		return dataio.ExportAdjFactors(args, &dataio.KlineMaintenanceDeps{
+// RunExportAdjFactors exports adjustment factors to CSV files (kline adj-export).
+func RunExportAdjFactors(p Process, market string, opts dataio.AdjExportOptions) *errs.Error {
+	return runKlineMaintenance(p, market, func(rt *runtime.Runtime, snap *config.Spec, q *storage.Queries, market *exgmarket.MarketCtx) *errs.Error {
+		return dataio.ExportAdjFactors(opts, &dataio.KlineMaintenanceDeps{
 			Context: rt.Context(), Queries: q, Symbols: rt.Symbols, Config: snap.View(), Markets: rt.Markets, Market: market,
 			Logger: rt.Core.Log(), Location: snap.Location(),
 		})
 	})
 }
 
-func runKlineMaintenance(args *config.CmdArgs, run func(*runtime.Runtime, *config.Spec, *storage.Queries, *exgmarket.MarketCtx) *errs.Error) *errs.Error {
-	s, snap, err := openExplicitEntrySession(args)
+func runKlineMaintenance(p Process, marketLabel string, run func(*runtime.Runtime, *config.Spec, *storage.Queries, *exgmarket.MarketCtx) *errs.Error) *errs.Error {
+	s, snap, err := openExplicitEntrySession(p)
 	if err != nil {
 		return err
 	}
@@ -95,7 +101,7 @@ func runKlineMaintenance(args *config.CmdArgs, run func(*runtime.Runtime, *confi
 		return err
 	}
 	defer func() { rt.Shutdown() }()
-	market, err := rt.Markets.Pick("kline maintenance", args.Market, marketFlagHint)
+	market, err := rt.Markets.Pick("kline maintenance", marketLabel, marketFlagHint)
 	if err != nil {
 		return err
 	}
@@ -107,16 +113,13 @@ func runKlineMaintenance(args *config.CmdArgs, run func(*runtime.Runtime, *confi
 	return run(rt, snap, q, market)
 }
 
-func RunKlineCorrect(args *config.CmdArgs) *errs.Error {
-	return runKlineCorrect(args)
+// RunKlineCorrect synchronizes the klines between timeframes (kline correct).
+func RunKlineCorrect(p Process, market string, opts series.KlineSyncOptions) *errs.Error {
+	return runKlineCorrect(p, market, opts)
 }
 
-func runKlineCorrect(args *config.CmdArgs) *errs.Error {
-	if args == nil {
-		return errs.NewMsg(core.ErrBadConfig, "kline sync arguments are required")
-	}
-	syncArgs := args
-	if len(args.Pairs) == 0 && !args.Force {
+func runKlineCorrect(p Process, marketLabel string, opts series.KlineSyncOptions) *errs.Error {
+	if len(opts.Pairs) == 0 && !opts.Force {
 		confirmed, confirmErr := confirmKlineCorrect(context.Background())
 		if confirmErr != nil {
 			return errs.New(errs.CodeRunTime, confirmErr)
@@ -124,11 +127,9 @@ func runKlineCorrect(args *config.CmdArgs) *errs.Error {
 		if !confirmed {
 			return nil
 		}
-		copyArgs := *args
-		copyArgs.Force = true
-		syncArgs = &copyArgs
+		opts.Force = true
 	}
-	session, snapshot, err := openExplicitEntrySession(args)
+	session, snapshot, err := openExplicitEntrySession(p)
 	if err != nil {
 		return err
 	}
@@ -138,7 +139,7 @@ func runKlineCorrect(args *config.CmdArgs) *errs.Error {
 		return err
 	}
 	defer func() { rt.Shutdown() }()
-	market, err := rt.Markets.Pick("kline correction", args.Market, marketFlagHint)
+	market, err := rt.Markets.Pick("kline correction", marketLabel, marketFlagHint)
 	if err != nil {
 		return err
 	}
@@ -161,7 +162,7 @@ func runKlineCorrect(args *config.CmdArgs) *errs.Error {
 	// the stored instruments of the selected market only: the market's venues list them (the catalog above is
 	// the stored master, markets bind through rt.Symbols)
 	scoped := marketInstrumentsOf(rt.Symbols, market, allSymbols)
-	return series.SyncKlineTFsWithDeps(syncArgs, series.KlineSyncDeps{
+	return series.SyncKlineTFsWithDeps(opts, series.KlineSyncDeps{
 		Context: rt.Context(), Queries: q, Symbols: scoped, Scoped: true, Logger: rt.Core.Log(), ConfirmAll: confirmKlineCorrect,
 		ExchangeFactory: func(_ context.Context, exchange, market string) (banexg.BanExchange, *errs.Error) {
 			return session.identityExchange(rt.Markets, snapshot, exchange, market)
@@ -194,29 +195,24 @@ func confirmKlineCorrect(_ context.Context) (bool, error) {
 	return strings.TrimSpace(strings.ToLower(input)) == "y", nil
 }
 
-func RunKlineAdjFactors(args *config.CmdArgs) *errs.Error {
-	return runKlineAdjFactors(args)
-}
-
-func runKlineAdjFactors(args *config.CmdArgs) *errs.Error {
-	return runKlineMaintenance(args, func(rt *runtime.Runtime, _ *config.Spec, _ *storage.Queries, market *exgmarket.MarketCtx) *errs.Error {
-		return series.CalcAdjFactorsWithExchange(args, market.DataExchange())
+// RunKlineAdjFactors recalculates the adjustment factors of the market's data venue (kline adj-calc).
+func RunKlineAdjFactors(p Process, market string, opts series.AdjFactorOptions) *errs.Error {
+	return runKlineMaintenance(p, market, func(rt *runtime.Runtime, _ *config.Spec, _ *storage.Queries, market *exgmarket.MarketCtx) *errs.Error {
+		return series.CalcAdjFactorsWithExchange(opts, market.DataExchange())
 	})
 }
 
-func RunVerifyData(args *config.CmdArgs) *errs.Error {
-	return runExplicitVerifyData(args)
+// RunVerifyData verifies the stored klines against the series-range metadata (kline verify).
+func RunVerifyData(p Process, market string, opts archive.VerifyOptions) *errs.Error {
+	return runExplicitVerifyData(p, market, opts)
 }
 
-func LoadKLinesToDB(args *config.CmdArgs) *errs.Error {
-	return loadKLinesToDB(args)
-}
-
-func loadKLinesToDB(args *config.CmdArgs) *errs.Error {
-	if args == nil || args.InPath == "" {
+// LoadKLinesToDB loads kline data from the zip or CSV files under in (kline load).
+func LoadKLinesToDB(p Process, market, in string) *errs.Error {
+	if in == "" {
 		return errs.NewMsg(errs.CodeParamRequired, "--in is required")
 	}
-	session, snapshot, err := openExplicitEntrySession(args)
+	session, snapshot, err := openExplicitEntrySession(p)
 	if err != nil {
 		return err
 	}
@@ -226,16 +222,16 @@ func loadKLinesToDB(args *config.CmdArgs) *errs.Error {
 		return err
 	}
 	defer func() { rt.Shutdown() }()
-	sess, conn, err := runtimeToolQueries(rt, snapshot.View(), "kline zip import", args.Market)
+	sess, conn, err := runtimeToolQueries(rt, snapshot.View(), "kline zip import", market)
 	if err != nil {
 		return err
 	}
 	defer conn.Release()
-	market, err := rt.Markets.Pick("kline zip import", args.Market, marketFlagHint)
+	pickedMarket, err := rt.Markets.Pick("kline zip import", market, marketFlagHint)
 	if err != nil {
 		return err
 	}
-	names, err := fsx.FindPathNames(args.InPath, ".zip")
+	names, err := fsx.FindPathNames(in, ".zip")
 	if err != nil {
 		return err
 	}
@@ -244,7 +240,7 @@ func loadKLinesToDB(args *config.CmdArgs) *errs.Error {
 	totalNum := len(names) * core.StepTotal
 	pBar := cliui.NewPrgBar(totalNum, "load1m")
 	deps := &dataio.KlineLoadRuntimeDeps{
-		Context: rt.Context(), Queries: sess, Symbols: rt.Symbols, Markets: rt.Markets, Market: market,
+		Context: rt.Context(), Queries: sess, Symbols: rt.Symbols, Markets: rt.Markets, Market: pickedMarket,
 	}
 	for _, name := range names {
 		fileInPath := filepath.Join(dirPath, name)
@@ -257,12 +253,9 @@ func loadKLinesToDB(args *config.CmdArgs) *errs.Error {
 	return nil
 }
 
-func AggKlineBigs(args *config.CmdArgs) *errs.Error {
-	return aggKlineBigs(args)
-}
-
-func aggKlineBigs(args *config.CmdArgs) *errs.Error {
-	session, snapshot, err := openExplicitEntrySession(args)
+// AggKlineBigs aggregates klines into larger timeframes (kline agg).
+func AggKlineBigs(p Process, marketLabel string, opts dataio.AggOptions) *errs.Error {
+	session, snapshot, err := openExplicitEntrySession(p)
 	if err != nil {
 		return err
 	}
@@ -273,7 +266,7 @@ func aggKlineBigs(args *config.CmdArgs) *errs.Error {
 	}
 	defer func() { rt.Shutdown() }()
 	cfg := snapshot.View()
-	market, err := rt.Markets.Pick("kline aggregation", args.Market, marketFlagHint)
+	market, err := rt.Markets.Pick("kline aggregation", marketLabel, marketFlagHint)
 	if err != nil {
 		return err
 	}
@@ -286,40 +279,30 @@ func aggKlineBigs(args *config.CmdArgs) *errs.Error {
 	if cfg.TimeRange != nil {
 		startMS, endMS = cfg.TimeRange.StartMS, cfg.TimeRange.EndMS
 	}
-	return dataio.AggBigKlines(args, &dataio.KlineAggRuntimeDeps{
+	return dataio.AggBigKlines(opts, &dataio.KlineAggRuntimeDeps{
 		Context: rt.Context(), Queries: sess, Symbols: rt.Symbols, Markets: rt.Markets, Market: market, StartMS: startMS, EndMS: endMS,
 	})
 }
 
-func runInit(args *config.CmdArgs) *errs.Error {
-	if args == nil {
-		return errs.NewMsg(errs.CodeParamRequired, "command arguments are required")
-	}
-	dataDir := args.DataDir
+// RunInit initializes config.yml/config.local.yml in the data directory.
+func RunInit(p Process) *errs.Error {
+	dataDir := p.Load.DataDir
 	if dataDir == "" {
 		dataDir = os.Getenv("BanDataDir")
 	}
 	if dataDir == "" {
 		return errs.NewMsg(errs.CodeParamRequired, "-datadir is required")
 	}
-	args.DataDir = dataDir
+	p.Load.DataDir = dataDir
 	fmt.Printf("BanDataDir=%s\n", dataDir)
 	err := datadir.InitDataDirAt(dataDir)
 	if err != nil {
 		return err
 	}
-	_, err = config.LoadRuntimeSpec(args)
+	_, err = config.LoadRuntimeSpec(&p.Load)
 	if err != nil {
 		return err
 	}
 	log.Info("init done")
 	return nil
-}
-
-func runDataExport(args *config.CmdArgs) *errs.Error {
-	return runExplicitDataExport(args)
-}
-
-func runDataImport(args *config.CmdArgs) *errs.Error {
-	return runExplicitDataImport(args)
 }

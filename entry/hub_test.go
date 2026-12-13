@@ -1,7 +1,6 @@
 package entry
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"slices"
@@ -15,23 +14,6 @@ import (
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/execution/venue"
 )
-
-func TestHubCommandAndSpiderCompatibility(t *testing.T) {
-	for _, name := range []string{"hub", "spider"} {
-		root := NewRootCommand()
-		command, _, err := root.Find([]string{name})
-		if err != nil || command.Name() != "hub" || command.Flags().Lookup("execution-socket") == nil {
-			t.Fatalf("%s does not select hub: %v", name, err)
-		}
-		var out bytes.Buffer
-		root.SetOut(&out)
-		root.SetErr(&out)
-		root.SetArgs([]string{name, "--help"})
-		if err := root.Execute(); err != nil || !strings.Contains(out.String(), "--execution-socket") {
-			t.Fatal("hub help", out.String(), err)
-		}
-	}
-}
 
 func TestHubPublicSnapshotDoesNotInheritPrivateAccounts(t *testing.T) {
 	cfg := &config.Config{Env: core.RunEnvProd, Markets: map[string]*config.MarketConfig{"crypto": {Venue: "example", Type: "linear", Options: map[string]any{"api_secret": "secret"}}}, Venues: map[string]map[string]any{"example": {"api_key": "secret"}}, Accounts: map[string]*config.AccountConfig{"private": {}}, Policies: []*config.RunPolicyConfig{{Name: "robot"}}}

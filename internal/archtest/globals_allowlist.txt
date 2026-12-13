@@ -14,6 +14,10 @@ biz/trader: runtimeDepsBindMu  # sync.Mutex,mutated
 
 calendar: kindBits  # map
 
+cli: commandRegistryMu  # sync.RWMutex,mutated
+cli: extraCommands  # mutated
+cli: rootCommandMu  # sync.Mutex,mutated
+
 config: DataDir  # mutated
 config: configWriteLocks  # sync.Map,mutated
 config: noExtends  # map
@@ -46,9 +50,6 @@ derive: opcodeByName  # map
 derive: precedence  # map
 
 entry: commandOwnsProcessDisplay  # atomic.Bool,mutated
-entry: commandRegistryMu  # sync.RWMutex,mutated
-entry: extraCommands  # mutated
-entry: rootCommandMu  # sync.Mutex,mutated
 entry: scriptSharedMu  # sync.Mutex,mutated
 entry: scriptSharedV  # mutated
 

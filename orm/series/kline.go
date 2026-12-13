@@ -17,7 +17,6 @@ import (
 	"github.com/banbox/banbot/calendar/ohlcv"
 	"github.com/banbox/banbot/cliui"
 	"github.com/banbox/banbot/colls"
-	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
 	ormCatalog "github.com/banbox/banbot/orm/catalog"
@@ -1451,21 +1450,28 @@ func (q Store) fixKInfoZerosFor(ctx context.Context, only map[int32]bool) *errs.
 	return nil
 }
 
+// KlineSyncOptions selects what SyncKlineTFsWithDeps synchronizes: Pairs restricts it to the named symbols
+// (empty = every symbol, which needs Force or the deps' ConfirmAll).
+type KlineSyncOptions struct {
+	Pairs []string
+	Force bool
+}
+
+// AdjFactorOptions are the inputs of an adjustment-factor calculation: OutPath is the output directory.
+type AdjFactorOptions = orm.AdjFactorOptions
+
 // SyncKlineTFsWithDeps synchronizes kline timeframe metadata using only the
 // supplied runtime resources.
-func SyncKlineTFsWithDeps(args *config.CmdArgs, deps KlineSyncDeps, pb *cliui.StagedPrg) *errs.Error {
-	if args == nil {
-		return errs.NewMsg(core.ErrBadConfig, "kline sync arguments are required")
-	}
+func SyncKlineTFsWithDeps(opts KlineSyncOptions, deps KlineSyncDeps, pb *cliui.StagedPrg) *errs.Error {
 	ctx := deps.Context
 	if err := ctx.Err(); err != nil {
 		return errs.New(errs.CodeRunTime, err)
 	}
-	pairs := make(map[string]bool, len(args.Pairs))
-	for _, pair := range args.Pairs {
+	pairs := make(map[string]bool, len(opts.Pairs))
+	for _, pair := range opts.Pairs {
 		pairs[pair] = true
 	}
-	if len(pairs) == 0 && !args.Force {
+	if len(pairs) == 0 && !opts.Force {
 		if deps.ConfirmAll == nil {
 			return errs.NewMsg(core.ErrBadConfig, "kline sync confirmation is required for all symbols")
 		}
@@ -1830,19 +1836,16 @@ contract. At a roll from an old to a new contract F is multiplied by (close of t
 new contract) on the roll day. A calculator that still computes the former ratio between adjacent segments,
 f_i = new close / old close, converts it with CumulativeRollFactors: F_i = F_(i-1) / f_i.
 */
-type AdjFactorCalculator func(*config.CmdArgs) *errs.Error
+type AdjFactorCalculator func(AdjFactorOptions) *errs.Error
 
 type adjFactorCapability interface {
-	CalcAdjFactors(*config.CmdArgs) *errs.Error
+	CalcAdjFactors(AdjFactorOptions) *errs.Error
 }
 
 // CalcAdjFactorsWithExchange runs an adapter-provided calculator without
 // consulting a default exchange.
-func CalcAdjFactorsWithExchange(args *config.CmdArgs, exchange banexg.BanExchange, calculators ...AdjFactorCalculator) *errs.Error {
-	if args == nil {
-		return errs.NewMsg(errs.CodeParamRequired, "command args are required")
-	}
-	if args.OutPath == "" {
+func CalcAdjFactorsWithExchange(opts AdjFactorOptions, exchange banexg.BanExchange, calculators ...AdjFactorCalculator) *errs.Error {
+	if opts.OutPath == "" {
 		return errs.NewMsg(errs.CodeParamRequired, "--out is required")
 	}
 	if len(calculators) > 1 {
@@ -1852,13 +1855,13 @@ func CalcAdjFactorsWithExchange(args *config.CmdArgs, exchange banexg.BanExchang
 		if calculators[0] == nil {
 			return errs.NewMsg(errs.CodeParamInvalid, "adjustment-factor calculator is nil")
 		}
-		return calculators[0](args)
+		return calculators[0](opts)
 	}
 	if exchange == nil {
 		return errs.NewMsg(core.ErrExgNotInit, "exchange is required")
 	}
 	if capability, ok := exgvenue.Capability[adjFactorCapability](exchange); ok && capability != nil {
-		return capability.CalcAdjFactors(args)
+		return capability.CalcAdjFactors(opts)
 	}
 	exchangeID := "unknown"
 	if info := exchange.Info(); info != nil && info.ID != "" {

@@ -99,7 +99,7 @@ func TestLiveGenerationSettledScopeRemovalFillsThroughFreshAccountSink(t *testin
 	next.quotes = map[int32]backtest.Quote{2: quote}
 	next.pending = portfolio(3, map[int32]float64{2: .2})
 	beforeFills := sink.Paper.Metrics().Fills
-	if err := next.execute(ctx, 30); err != nil {
+	if err := next.settle(ctx, 30); err != nil {
 		t.Fatal(err)
 	}
 	if next.pending != nil || sink.Paper.Metrics().Fills <= beforeFills {

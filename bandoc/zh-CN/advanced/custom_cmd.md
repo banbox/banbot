@@ -1,10 +1,10 @@
 # 自定义终端命令
 
-除[内置命令](../guide/bot_usage.md)外，策略应用可以注册 Cobra 命令。命令参数保存在闭包的局部变量中，无需修改 `config.CmdArgs` 或中央注册表。
+除[内置命令](../guide/bot_usage.md)外，策略应用可以注册 Cobra 命令。命令参数保存在闭包的局部变量中，无需修改 `config` 的全局参数结构 或中央注册表。
 
 ## 注册并执行
 
-下面是最小入口；合入现有策略项目时保留原有策略注册，只在 `entry.RunCmd()` 前添加命令注册：
+下面是最小入口；合入现有策略项目时保留原有策略注册，只在 `cli.RunCmd()` 前添加命令注册：
 
 ```go
 package main
@@ -12,13 +12,13 @@ package main
 import (
     "fmt"
 
-    "github.com/banbox/banbot/entry"
+    "github.com/banbox/banbot/cli"
     "github.com/spf13/cobra"
 )
 
 func main() {
-    entry.AddGroup("custom", "custom tools")
-    entry.AddCommandFactory("custom", func() *cobra.Command {
+    cli.AddGroup("custom", "custom tools")
+    cli.AddCommandFactory("custom", func() *cobra.Command {
         var greeting string
         cmd := &cobra.Command{
             Use:   "hello",
@@ -32,7 +32,7 @@ func main() {
         cmd.Flags().StringVar(&greeting, "greeting", "hello", "greeting text")
         return cmd
     })
-    entry.RunCmd()
+    cli.RunCmd()
 }
 ```
 
@@ -42,7 +42,7 @@ go build -o bot
 ./bot custom hello --help
 ```
 
-父命令组为空字符串时注册到根；新组须先调用 `entry.AddGroup`。`AddCommand(parent, *cobra.Command)` 适合仅构造一棵命令树的应用。重复或并发构造 `entry.NewRootCommand()` 时使用 `AddCommandFactory`，每次返回全新命令和参数变量；同一个 Cobra 命令不能挂到两棵树。
+父命令组为空字符串时注册到根；新组须先调用 `cli.AddGroup`。`AddCommand(parent, *cobra.Command)` 适合仅构造一棵命令树的应用。重复或并发构造 `cli.NewRootCommand()` 时使用 `AddCommandFactory`，每次返回全新命令和参数变量；同一个 Cobra 命令不能挂到两棵树。
 
 自定义命令不会自动获得内置配置参数。需要 YAML 时自行声明 `--config` / `--datadir` 等并调用 `config.LoadSpec`，不要把未解析的参数当成已生效配置，也不要为了单个命令参数改写配置全局变量。使用 `cmd.Context()` 传递取消，返回错误交由入口处理。
 

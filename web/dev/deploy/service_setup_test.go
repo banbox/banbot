@@ -267,7 +267,7 @@ func TestSetupCreatesFirstBacktestPolicyWithoutReplacingExistingPolicy(t *testin
 		"starter.pair": "BTC/USDT", "starter.balance": 1000,
 	}}
 	saved := setupRequest(t, app, http.MethodPost, "/config", payload, 200)
-	spec, err := config.LoadSpec(&config.CmdArgs{DataDir: dir}, false)
+	spec, err := config.LoadSpec(&config.LoadOptions{DataDir: dir}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
