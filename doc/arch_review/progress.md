@@ -127,13 +127,37 @@
 | W4-ORM | 剩余 store 迁 Backend/VersionedTable（adj/fin/instrument/kline/srange）、srangesCache/insKlineLocks/SQLite 池入 Storage、SQLite 基础设施独立 | ORM-2(续), ORM-13(续), ORM-9(续), ORM-11 | 已合并 | refactor/w4-orm f336a9b1；orm 内引擎分支只在 backend 实现中（`TestEngineBranchesLiveInBackends`）；`orm/sqlitex`，ormo/ormu 不再依赖 orm；真库 srange 随机不变量 6/6 通过 |
 | W4-WEB | 剩余 MCP 工具与路由迁 Operation、web/dev 业务迁 workspace（调度/任务表/报告/打包/引导）、`normalizeLegacyFlags` 删除 | WEB-1/3(续), ENT-11(续) | 已合并 | refactor/w4-web …805f710d；web/dev 非测试代码 7634 行（≤8k）；业务迁入 `web/workspace/*` 15 个子包；`normalizeLegacyFlags` 删除；仅余 6 处直接 `mcp.Register` |
 
+## 第 1–4 波累计性能（串行交替 A/B，8 轮中位数，18c8f67 → 第 4 波合并后）
+
+无任何基准回退超过 2%；BookTrade 由 +3.1% 转为 −2.9%。全量测试（含真实 TimescaleDB/QuestDB）89 个包通过。
+
+| benchmark | base ns/op | cand ns/op | Δ time | base allocs | cand allocs |
+|---|---:|---:|---:|---:|---:|
+| BenchmarkAligner | 136 | 120 | -11.8% | 2 | 3 |
+| BenchmarkArchitectureHotPath/CS/columns-8/consumers-1 | 7,264,844 | 5,987,739 | -17.6% | 0 | 0 |
+| BenchmarkArchitectureHotPath/CS/columns-8/consumers-10 | 8,412,365 | 6,930,928 | -17.6% | 0 | 0 |
+| BenchmarkArchitectureHotPath/mixed/columns-8/consumers-1 | 7,568,760 | 6,159,364 | -18.6% | 0 | 0 |
+| BenchmarkArchitectureHotPath/mixed/columns-8/consumers-10 | 10,538,302 | 8,976,646 | -14.8% | 0 | 0 |
+| BenchmarkBacktestBaseline | 125,914,542 | 119,536,646 | -5.1% | 0 | 0 |
+| BenchmarkBookTrade | 228 | 221 | -2.9% | 0 | 0 |
+| BenchmarkCoreSignalsReplay | 122,849,611 | 116,741,202 | -5.0% | 0 | 0 |
+| BenchmarkFeedNoFactors | 80,754 | 75,419 | -6.6% | 1,148 | 977 |
+| BenchmarkMomentumVolatility500Assets/consumers-1 | 2,012,025 | 1,318,762 | -34.5% | 0 | 0 |
+| BenchmarkMomentumVolatility500Assets/consumers-10 | 2,119,025 | 1,366,142 | -35.5% | 0 | 0 |
+| BenchmarkSeriesToKLines | 15,948 | 15,891 | -0.4% | 2 | 2 |
+| BenchmarkSessionMarket1m | 150,563,167 | 138,480,386 | -8.0% | 0 | 0 |
+| BenchmarkSessionMarketDaily | 49,883,292 | 46,935,729 | -5.9% | 0 | 0 |
+| BenchmarkStorageReplay1m | 60,177,510 | 60,284,615 | +0.2% | 0 | 0 |
+| BenchmarkStoreFill/MemoryStore | 31,596 | 29,296 | -7.3% | 550 | 326 |
+| BenchmarkStoreFill/SQLite | 364,338 | 346,472 | -4.9% | 1,061 | 1,182 |
+
 ## 第 5 波（文件不相交并发）
 
 | 任务 | 范围 | 条目 | 状态 | 分支/提交 |
 |---|---|---|---|---|
-| W5-SDK | 策略 SDK 与引擎拆分：`strat` 只留小 `Ctx`（约 25 方法）、单一数据入口 `OnData`、类型化 Spec/Handlers、选项式下单；`strat/engine`、`strat/kit`；JS 适配器迁 `script/strat`；示例策略补齐 | FND-2, FND-10, FND-11 | 待启动 | |
-| W5-TSORDER | 时序订单门面统一 `TSOrderMgr = Projection + Submitter`，Shared/Hub 两套投影与 TP 阶梯合并，检查点统一为 Hub journal | BIZ-1, BIZ-10 | 待启动 | |
-| W5-ENGINE | `Engine` 接口 + `RegisterEngine`，mixed 作为 Composite；research 默认进程内后端；opt 拆 `opt/metrics`、`opt/report` | ENT-4, ENT-10(续), ENT-7(续) | 待启动 | |
-| W5-FLEDGER | `factor/backtest.Book` 并入 execution `Ledger` 接口（float64 快速实现 + 共用资金费/爆仓规则），指标统一到 `stats` | FAC-7 | 待启动 | |
+| W5-SDK | 策略 SDK 与引擎拆分：`strat` 只留小 `Ctx`（约 25 方法）、单一数据入口 `OnData`、类型化 Spec/Handlers、选项式下单；`strat/engine`、`strat/kit`；JS 适配器迁 `script/strat`；示例策略补齐 | FND-2, FND-10, FND-11 | 进行中 | |
+| W5-TSORDER | 时序订单门面统一 `TSOrderMgr = Projection + Submitter`，Shared/Hub 两套投影与 TP 阶梯合并，检查点统一为 Hub journal | BIZ-1, BIZ-10 | 进行中 | |
+| W5-ENGINE | `Engine` 接口 + `RegisterEngine`，mixed 作为 Composite；research 默认进程内后端；opt 拆 `opt/metrics`、`opt/report` | ENT-4, ENT-10(续), ENT-7(续) | 进行中 | |
+| W5-FLEDGER | `factor/backtest.Book` 并入 execution `Ledger` 接口（float64 快速实现 + 共用资金费/爆仓规则），指标统一到 `stats` | FAC-7 | 进行中 | |
 
 第 6 波：配置 2 层化（FND-8，单独进行，全仓消费方改动）。第 7 波：包拆分（ORM-3、EXE-1、DATA-4、BIZ-5、WEB-10）。
