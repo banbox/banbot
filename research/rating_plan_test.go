@@ -36,3 +36,21 @@ func TestObjectiveValue(t *testing.T) {
 		t.Fatal("upi")
 	}
 }
+
+func TestZeroTradeWitness(t *testing.T) {
+	trials := []TrialMetrics{
+		{ID: "a", Phase: "screen", Orders: 4},
+		{ID: "p", Phase: "prefix", Orders: 9},
+		{ID: "f", Phase: "tune", Orders: 2},
+		{ID: "z", Phase: "screen", Orders: 0},
+	}
+	if got := zeroTradeWitness("f", trials); got != "f" {
+		t.Fatalf("frozen trial must win, got %q", got)
+	}
+	if got := zeroTradeWitness("none", trials); got != "a" {
+		t.Fatalf("first trading non-prefix trial expected, got %q", got)
+	}
+	if got := zeroTradeWitness("f", []TrialMetrics{{ID: "p", Phase: "stress", Orders: 3}}); got != "" {
+		t.Fatalf("stress/prefix cannot witness, got %q", got)
+	}
+}
