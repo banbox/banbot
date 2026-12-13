@@ -138,15 +138,3 @@ func ShrinkOffDiagonal(cov [][]float64, delta float64) [][]float64 {
 	}
 	return out
 }
-
-// SubMatrix extracts rows and columns idx of a.
-func SubMatrix(a [][]float64, idx []int) [][]float64 {
-	out := make([][]float64, len(idx))
-	for i, ii := range idx {
-		out[i] = make([]float64, len(idx))
-		for j, jj := range idx {
-			out[i][j] = a[ii][jj]
-		}
-	}
-	return out
-}

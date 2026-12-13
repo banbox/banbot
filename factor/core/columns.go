@@ -57,16 +57,6 @@ func (rc *roundColumns) alloc(node int) []Numeric {
 	return col
 }
 
-func (rc *roundColumns) pos(sid int32) (int, bool) { return slices.BinarySearch(rc.sids, sid) }
-
-// at returns node's value for sid; the zero Numeric when sid is not active.
-func (rc *roundColumns) at(node int, sid int32) Numeric {
-	if pos, ok := rc.pos(sid); ok {
-		return rc.cols[node][pos]
-	}
-	return Numeric{}
-}
-
 // materialize copies a column into the exported map form.
 func (rc *roundColumns) materialize(node int) map[int32]Numeric {
 	col := rc.cols[node]

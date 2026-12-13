@@ -62,13 +62,6 @@ func lockConfigPaths(paths []string) func() {
 	}
 }
 
-func configPathKey(path string) string {
-	if runtime.GOOS == "windows" {
-		return strings.ToLower(path)
-	}
-	return path
-}
-
 func verifySource(path string, expected []byte) error {
 	raw, err := os.ReadFile(path)
 	if os.IsNotExist(err) && expected == nil {

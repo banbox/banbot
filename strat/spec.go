@@ -2,11 +2,8 @@ package strat
 
 import (
 	"fmt"
-	"slices"
-	"strconv"
-	"strings"
-
 	"github.com/banbox/banbot/core"
+	"slices"
 )
 
 // Timeframe is a timeframe name such as "1m", "15m", "1h" or "1d".
@@ -64,40 +61,6 @@ func (r Refine) Selector() any {
 		return r.Min
 	}
 	return nil
-}
-
-// ParseRefine converts a `refine_tf` selector (string or number) to a Refine; ok is false for other values.
-func ParseRefine(v any) (r Refine, ok bool) {
-	switch t := v.(type) {
-	case nil:
-		return Refine{}, true
-	case int:
-		return RefineSplit(t), true
-	case float64:
-		return RefineSplit(int(t)), true
-	case string:
-		t = strings.TrimSpace(t)
-		if t == "" {
-			return Refine{}, true
-		}
-		if last := t[len(t)-1]; last >= 'A' {
-			return RefineTo(t), true
-		}
-		lo, hi, found := strings.Cut(t, "-")
-		a, err1 := strconv.Atoi(lo)
-		if err1 != nil {
-			return Refine{}, false
-		}
-		if !found {
-			return RefineSplit(a), true
-		}
-		b, err2 := strconv.Atoi(hi)
-		if err2 != nil {
-			return Refine{}, false
-		}
-		return RefineRange(a, b), true
-	}
-	return Refine{}, false
 }
 
 // Clone returns a copy that shares no slice with the original.

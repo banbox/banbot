@@ -38,12 +38,6 @@ func (e *relayVenueStub) PriceSymbolParts(symbol string) ([4]string, *errs.Error
 	return parts, nil
 }
 
-func (e *relayVenueStub) askedPairs() []string {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	return slices.Clone(e.asked)
-}
-
 // The temporary runtime that replays unfinished orders for newly selected pairs must keep the per-instrument
 // venue of its parent: with two markets, the price parts of a pair are the ones the venue of the pair's own
 // market gives, and its dependencies carry both markets.

@@ -108,14 +108,6 @@ func SortinoRatioAdv(moReturns []float64, riskFree float64, periods int, annuali
 	return flt, err
 }
 
-func DecSortinoRatioBy(moReturns []decimal.Decimal, riskFree decimal.Decimal, periods int, annualize bool) (decimal.Decimal, error) {
-	return DecSortinoRatioAdv(moReturns, riskFree, periods, annualize, false)
-}
-
-func DecSortinoRatioSmart(moReturns []decimal.Decimal, riskFree decimal.Decimal, periods int, annualize bool) (decimal.Decimal, error) {
-	return DecSortinoRatioAdv(moReturns, riskFree, periods, annualize, true)
-}
-
 // DecSortinoRatioAdv returns sortino ratio of backtest compared to risk-free
 func DecSortinoRatioAdv(moReturns []decimal.Decimal, riskFree decimal.Decimal, periods int, annualize, smart bool) (decimal.Decimal, error) {
 	if len(moReturns) == 0 {
@@ -171,14 +163,6 @@ func SharpeRatioAdv(moReturns []float64, riskFree float64, periods int, annualiz
 	res, err := DecSharpeRatioAdv(FloatsToDecArr(moReturns), decimal.NewFromFloat(riskFree), periods, annualize, smart)
 	flt, _ := res.Float64()
 	return flt, err
-}
-
-func DecSharpeRatioBy(moReturns []decimal.Decimal, riskFree decimal.Decimal, periods int, annualize bool) (decimal.Decimal, error) {
-	return DecSharpeRatioAdv(moReturns, riskFree, periods, annualize, false)
-}
-
-func DecSharpeRatioSmart(moReturns []decimal.Decimal, riskFree decimal.Decimal, periods int, annualize bool) (decimal.Decimal, error) {
-	return DecSharpeRatioAdv(moReturns, riskFree, periods, annualize, true)
 }
 
 /*

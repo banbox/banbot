@@ -279,6 +279,6 @@
 |---|---|---|---|---|
 | W13-CIFIX | CI 工作流运行守卫与测试（含 QuestDB/Timescale 服务）；rpc 渠道配置错误返回错误而非 panic；清理无理由跳过的测试 | 复审 F1/F6/F7 | 进行中 | |
 | W13-DEAD-ORM | orm 树死代码清理（deadcode 报告） | 复审 F3 | 进行中 | |
-| W13-DEAD-LIB | stats/colls/factor/opt/config/quant/pkg 等死代码清理 | 复审 F3 | 进行中 | |
+| W13-DEAD-LIB | stats/colls/factor/opt/config/quant/pkg 等死代码清理 | 复审 F3 | 已完成 | 按 `deadcode -test` 删除 49 个不可达函数及孤立的 `barStat.html` 嵌入（约 620 行）；有 bandoc/kb 文档或 banstrats 引用的 SDK 面（`strat` 选项、`colls`/`textx`/`stats` 工具函数、`SubTFContext`、`RegisterBasketsParams` 等）保留 |
 | W13-DEAD-APP | web/cli/entry/data/exg/goods/script 等死代码清理 | 复审 F3 | 进行中 | |
 
