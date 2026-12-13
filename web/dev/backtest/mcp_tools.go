@@ -116,14 +116,13 @@ func (in *mcpBacktestSubmitIn) Validate() error {
 	return ArtifactErr(artifact.ValidateConfigs(in.Configs, in.Paths))
 }
 
-type mcpBacktestListIn struct {
-	Strategy string `json:"strategy,omitempty" validate:"max=200"`
-	Period   string `json:"period,omitempty" validate:"max=100"`
-	op.PageIn
-}
-
-type mcpLogIn struct {
-	common.McpTaskArgs
-	Query string `json:"query,omitempty" validate:"max=500" jsonschema:"Literal substring a line must contain"`
-	op.PageIn
-}
+type (
+	mcpBacktestListIn struct {
+		report.MCPListArgs
+		op.PageIn
+	}
+	mcpLogIn struct {
+		report.MCPLogArgs
+		op.PageIn
+	}
+)

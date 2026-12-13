@@ -147,3 +147,64 @@ type SignalsOut struct {
 
 // Next lets the MCP adapter report the continuation cursor.
 func (p SignalsOut) Next() string { return p.NextCursor }
+
+// PersistentTask names one persistent task in an MCP tool call.
+type PersistentTask struct {
+	TaskID int64 `json:"task_id" validate:"required,gt=0" jsonschema:"Persistent task ID"`
+}
+
+// Wire shapes of the MCP backtest management tools.
+
+// MCPNoteArgs sets the note of a task.
+type MCPNoteArgs struct {
+	PersistentTask
+	Note string `json:"note" validate:"max=2000" jsonschema:"New note text, at most 2000 characters. Empty clears the note"`
+	Key  string `json:"idempotency_key" validate:"required,max=128"`
+}
+
+// MCPDeleteArgs deletes finished backtests; without Confirm it only lists the targets.
+type MCPDeleteArgs struct {
+	TaskIDs []int64 `json:"task_ids" validate:"required,min=1,max=50,unique,dive,gt=0" jsonschema:"1 to 50 finished backtest task IDs"`
+	Confirm bool    `json:"confirm,omitempty" jsonschema:"False lists what would be deleted. Set true after the user approved"`
+	Key     string  `json:"idempotency_key" validate:"required,max=128"`
+}
+
+// MCPBenchmarkArgs compares a backtest with buy-and-hold.
+type MCPBenchmarkArgs struct {
+	PersistentTask
+	Symbol string `json:"symbol,omitempty" validate:"max=100" jsonschema:"Benchmark symbol; defaults to the report's own"`
+}
+
+// MCPListArgs filters the backtest list of the MCP tool.
+type MCPListArgs struct {
+	Strategy string `json:"strategy,omitempty" validate:"max=200"`
+	Period   string `json:"period,omitempty" validate:"max=100"`
+}
+
+// MCPLogArgs searches a backtest log.
+type MCPLogArgs struct {
+	PersistentTask
+	Query string `json:"query,omitempty" validate:"max=500" jsonschema:"Literal substring a line must contain"`
+}
+
+// ConfirmOut is the reply of a destructive tool: the plan while confirm is false, the result after.
+type ConfirmOut struct {
+	ConfirmationRequired bool   `json:"confirmation_required,omitempty"`
+	Next                 string `json:"next,omitempty"`
+	Action               string `json:"action,omitempty"`
+}
+
+// DeleteTarget is one task a delete would remove.
+type DeleteTarget struct {
+	TaskID int64  `json:"task_id"`
+	Stage  string `json:"stage"`
+	Note   string `json:"note"`
+}
+
+// DeleteReportsOut lists the targets of a delete, or its counts once confirmed.
+type DeleteReportsOut struct {
+	ConfirmOut
+	Targets []DeleteTarget `json:"targets,omitempty"`
+	Success int            `json:"success"`
+	Fail    int            `json:"fail"`
+}

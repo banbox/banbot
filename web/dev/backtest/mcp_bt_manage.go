@@ -13,29 +13,19 @@ import (
 	"github.com/banbox/banbot/web/op"
 	"github.com/banbox/banbot/web/workspace/editor"
 	"github.com/banbox/banbot/web/workspace/fail"
+	"github.com/banbox/banbot/web/workspace/report"
 	tasks "github.com/banbox/banbot/web/workspace/task"
 )
 
-const mcpMaxDeleted = 50
+type (
+	mcpNoteIn          = report.MCPNoteArgs
+	mcpDeleteReportsIn = report.MCPDeleteArgs
+	mcpBenchmarkIn     = report.MCPBenchmarkArgs
+	deleteTarget       = report.DeleteTarget
+	deleteReportsOut   = report.DeleteReportsOut
+)
 
 var mcpGoFileName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,63}\.go$`)
-
-type mcpNoteIn struct {
-	common.McpTaskArgs
-	Note string `json:"note" validate:"max=2000" jsonschema:"New note text, at most 2000 characters. Empty clears the note"`
-	Key  string `json:"idempotency_key" validate:"required,max=128"`
-}
-
-type mcpDeleteReportsIn struct {
-	TaskIDs []int64 `json:"task_ids" validate:"required,min=1,max=50,unique,dive,gt=0" jsonschema:"1 to 50 finished backtest task IDs"`
-	Confirm bool    `json:"confirm,omitempty" jsonschema:"False lists what would be deleted. Set true after the user approved"`
-	Key     string  `json:"idempotency_key" validate:"required,max=128"`
-}
-
-type mcpBenchmarkIn struct {
-	common.McpTaskArgs
-	Symbol string `json:"symbol,omitempty" validate:"max=100" jsonschema:"Benchmark symbol; defaults to the report's own"`
-}
 
 type mcpNewStrategyIn struct {
 	Folder string `json:"folder" validate:"required" jsonschema:"Project relative package folder, for example strategy"`
@@ -72,40 +62,20 @@ type createdOut struct {
 	Created string `json:"created"`
 }
 
-// confirmOut is the reply of a destructive tool: the plan while confirm is false, the result after.
-type confirmOut struct {
-	ConfirmationRequired bool   `json:"confirmation_required,omitempty"`
-	Next                 string `json:"next,omitempty"`
-	Action               string `json:"action,omitempty"`
-}
-
-type deleteTarget struct {
-	TaskID int64  `json:"task_id"`
-	Stage  string `json:"stage"`
-	Note   string `json:"note"`
-}
-
-type deleteReportsOut struct {
-	confirmOut
-	Targets []deleteTarget `json:"targets,omitempty"`
-	Success int            `json:"success"`
-	Fail    int            `json:"fail"`
-}
-
 type strategyFileOut struct {
-	confirmOut
+	report.ConfirmOut
 	Path string `json:"path,omitempty"`
 	OK   bool   `json:"ok,omitempty"`
 }
 
 // needConfirm is the shared confirm gate: it returns the prompt to show while confirm is false.
-func needConfirm(confirm bool, action string) (confirmOut, bool) {
+func needConfirm(confirm bool, action string) (report.ConfirmOut, bool) {
 	summary, ask := common.McpNeedConfirm(confirm, map[string]any{})
 	if !ask {
-		return confirmOut{}, false
+		return report.ConfirmOut{}, false
 	}
 	next, _ := summary.(map[string]any)["next"].(string)
-	return confirmOut{ConfirmationRequired: true, Next: next, Action: action}, true
+	return report.ConfirmOut{ConfirmationRequired: true, Next: next, Action: action}, true
 }
 
 // idempotent runs a write once per key and returns the first result on a replay.
@@ -184,7 +154,7 @@ func (s *Handlers) mcpDeleteReports(ctx context.Context, in mcpDeleteReportsIn) 
 		targets = append(targets, deleteTarget{TaskID: id, Stage: stage, Note: fail.Bounded(task.Note)})
 	}
 	if prompt, ask := needConfirm(in.Confirm, "delete_bt_reports"); ask {
-		return deleteReportsOut{confirmOut: prompt, Targets: targets}, nil
+		return deleteReportsOut{ConfirmOut: prompt, Targets: targets}, nil
 	}
 	keyed := in
 	keyed.Confirm = false
@@ -204,7 +174,7 @@ func (s *Handlers) mcpStrategyFile(_ context.Context, in mcpStrategyFileIn) (str
 			return strategyFileOut{}, err
 		}
 		prompt, _ := needConfirm(false, "delete_strategy_file")
-		return strategyFileOut{confirmOut: prompt, Path: path}, nil
+		return strategyFileOut{ConfirmOut: prompt, Path: path}, nil
 	}
 	keyed := in
 	keyed.Confirm = false

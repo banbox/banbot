@@ -19,36 +19,17 @@ import (
 	"github.com/google/jsonschema-go/jsonschema"
 )
 
-type artifactBatchIn struct {
-	Key  string         `json:"idempotency_key" validate:"required,max=128" jsonschema:"Caller-chosen key; replaying it with the same arguments returns the first receipt"`
-	Runs []artifact.Run `json:"runs" validate:"required,min=1,max=64,dive" jsonschema:"1 to 64 inline backtest configurations"`
-}
-
-type artifactGridIn struct {
-	artifact.Run
-	Key  string               `json:"idempotency_key" validate:"required,max=128" jsonschema:"Caller-chosen key; replaying it with the same arguments returns the first receipt"`
-	Grid map[string][]float64 `json:"grid" validate:"required,min=1,max=64,dive,min=1,max=64" jsonschema:"Time-series policy parameters with up to 64 combinations"`
-}
-
-type artifactRerunIn struct {
-	common.McpTaskArgs
-	Key string `json:"idempotency_key" validate:"required,max=128" jsonschema:"Caller-chosen key; replaying it returns the first rerun"`
-}
-
-type artifactBatchLookupIn struct {
-	BatchID string `json:"batch_id" validate:"required,max=128"`
-}
-
-type artifactResultIn struct {
-	common.McpTaskArgs
-	Result int `json:"result,omitempty" validate:"min=0" jsonschema:"Zero-based result index"`
-}
-
-type artifactOrderIn struct {
-	artifactResultIn
-	OrderID int64 `json:"order_id" validate:"required,gt=0"`
-	op.PageIn
-}
+type (
+	artifactBatchIn       = artifact.BatchArgs
+	artifactGridIn        = artifact.GridArgs
+	artifactRerunIn       = artifact.RerunArgs
+	artifactBatchLookupIn = artifact.BatchLookupArgs
+	artifactResultIn      = artifact.ResultArgs
+	artifactOrderIn       struct {
+		artifact.OrderArgs
+		op.PageIn
+	}
+)
 
 // factorTimelineOut is one page of factor decisions; next_cursor continues it.
 type factorTimelineOut struct {
@@ -98,7 +79,7 @@ func (s *Handlers) artifactOps() []op.Op {
 				return s.taskViewOut(ctx, task)
 			}),
 		bindArtifact(s, read("get_backtest_config_snapshot", "Read a sanitized backtest configuration snapshot"),
-			func(ctx context.Context, in common.McpTaskArgs) (artifact.ConfigView, error) {
+			func(ctx context.Context, in report.PersistentTask) (artifact.ConfigView, error) {
 				return s.configSnapshot(ctx, in.TaskID, op.SourceFrom(ctx))
 			}),
 		bindArtifact(s, read("get_backtest_report_snapshot", "Read the sanitized metrics of one backtest report"),
