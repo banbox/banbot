@@ -87,6 +87,6 @@ func (s *Handlers) researchWorkflowOps() []op.Op {
 	}
 }
 
-func (s *Handlers) registerResearchWorkflow(registry *mcp.Registry) {
+func (s *Handlers) RegisterResearchWorkflow(registry *mcp.Registry) {
 	op.MCP(registry, s.researchWorkflowOps()...)
 }

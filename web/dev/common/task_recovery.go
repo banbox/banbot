@@ -15,3 +15,12 @@ type TaskExecution = sched.Lease
 func (s *Core) InsertMaintenanceTask(ctx context.Context, tx *sql.Tx, params ormu.AddTaskParams, commit func(int64) error) (*ormu.Task, *TaskExecution, error) {
 	return s.Sched.InsertMaintenanceTask(ctx, tx, params, commit)
 }
+
+// RecoverTaskExecutions runs before HTTP or stdio accepts requests: it migrates legacy task rows and
+// marks running rows whose executor vanished as interrupted.
+func (s *Core) RecoverTaskExecutions() error {
+	if s.SetupOnly || s.DataDir() == "" {
+		return nil
+	}
+	return s.Sched.Recover()
+}

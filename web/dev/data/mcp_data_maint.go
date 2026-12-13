@@ -45,9 +45,9 @@ func (s *Handlers) dataMaintenanceOp() op.Op {
 		func(ctx context.Context, in dataMaintIn) (any, error) { return s.mcpDataMaintenance(ctx, in) })
 }
 
-func (s *Handlers) registerMCPDataMaintenance(r *mcp.Registry) {
+func (s *Handlers) RegisterMCPDataMaintenance(r *mcp.Registry) {
 	// get_symbol_info and get_symbol_gaps: the symbol operations behind the data pages.
-	op.MCP(r, append(opsNamed(s.symbolOps(), "get_symbol_info", "get_symbol_gaps"), s.dataMaintenanceOp())...)
+	op.MCP(r, append(opsNamed(s.SymbolOps(), "get_symbol_info", "get_symbol_gaps"), s.dataMaintenanceOp())...)
 }
 
 func (s *Handlers) mcpDataMaintenance(ctx context.Context, args dataMaintIn) (any, error) {
@@ -62,7 +62,7 @@ func (s *Handlers) mcpDataMaintenance(ctx context.Context, args dataMaintIn) (an
 	}
 	if !args.Confirm {
 		// Without Force the service only describes the run and changes nothing.
-		result, err := s.startDataTool(ctx, dataArgs, nil)
+		result, err := s.StartDataTool(ctx, dataArgs, nil)
 		if err != nil {
 			return nil, common.McpResearchTaskError(err, "plan", "action")
 		}
@@ -76,7 +76,7 @@ func (s *Handlers) mcpDataMaintenance(ctx context.Context, args dataMaintIn) (an
 	keyed.Confirm = false
 	return s.McpWrites.Do("run_data_maintenance", args.Key, keyed, func() (any, error) {
 		dataArgs.Force = true
-		result, err := s.startDataTool(ctx, dataArgs, nil)
+		result, err := s.StartDataTool(ctx, dataArgs, nil)
 		if err != nil {
 			return nil, common.McpResearchTaskError(err, "submission", "action")
 		}

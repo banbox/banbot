@@ -61,9 +61,9 @@ type derivedDiagnosticIn struct {
 	JobSymbol  string `json:"job_symbol,omitempty" query:"job_symbol"`
 }
 
-// auditOps are the data audit report and derived diagnostic reads under /api/dev. They sit behind the local
+// AuditOps are the data audit report and derived diagnostic reads under /api/dev. They sit behind the local
 // same-origin guard and reject duplicate or unknown query parameters (see mountStrict).
-func (s *Handlers) auditOps() []strictOp {
+func (s *Handlers) AuditOps() []strictOp {
 	read := func(name, path, summary string, paging *op.Paging) op.Meta {
 		return op.Meta{Name: name, Path: path, Level: op.Read, Idempotent: true, NoStore: true, Paging: paging, Summary: summary}
 	}
@@ -118,16 +118,16 @@ func strictQuery(allowed []string) fiber.Handler {
 	}
 }
 
-// mountStrictWith is mountStrict with the given guards ahead of the query check.
-func mountStrictWith(api fiber.Router, ops []strictOp, guards ...fiber.Handler) {
+// MountStrictWith is mountStrict with the given guards ahead of the query check.
+func MountStrictWith(api fiber.Router, ops []strictOp, guards ...fiber.Handler) {
 	for _, item := range ops {
 		before := append(append([]fiber.Handler(nil), guards...), strictQuery(item.allowed))
 		op.Fiber(api, op.FiberOptions{Before: before}, item.op)
 	}
 }
 
-// strictOps lists the operations of ops for the OpenAPI document.
-func strictOps(ops []strictOp) []op.Op {
+// StrictOps lists the operations of ops for the OpenAPI document.
+func StrictOps(ops []strictOp) []op.Op {
 	out := make([]op.Op, len(ops))
 	for i, item := range ops {
 		out[i] = item.op
@@ -135,8 +135,8 @@ func strictOps(ops []strictOp) []op.Op {
 	return out
 }
 
-// diagnosticOps are the data diagnostics reads. They sit behind the local same-origin guard.
-func (s *Handlers) diagnosticOps() []op.Op {
+// DiagnosticOps are the data diagnostics reads. They sit behind the local same-origin guard.
+func (s *Handlers) DiagnosticOps() []op.Op {
 	read := func(name, path, summary string) op.Meta {
 		return op.Meta{Name: name, Path: path, Level: op.Read, Idempotent: true, Summary: summary}
 	}
@@ -177,8 +177,8 @@ func sameOriginDataDiagnostic(next fiber.Handler) fiber.Handler {
 	}
 }
 
-// diagnosticGuard is sameOriginDataDiagnostic as route middleware.
-func diagnosticGuard() fiber.Handler {
+// DiagnosticGuard is sameOriginDataDiagnostic as route middleware.
+func DiagnosticGuard() fiber.Handler {
 	return sameOriginDataDiagnostic(func(c *fiber.Ctx) error { return c.Next() })
 }
 

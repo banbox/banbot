@@ -10,8 +10,8 @@ import (
 	"github.com/gofiber/fiber/v2"
 )
 
-// connectService opens (once) the token service of this data directory.
-func (s *Handlers) connectService() *connect.Service {
+// ConnectService opens (once) the token service of this data directory.
+func (s *Handlers) ConnectService() *connect.Service {
 	s.lazy.mu.Lock()
 	defer s.lazy.mu.Unlock()
 	if s.lazy.connect == nil {
@@ -20,13 +20,13 @@ func (s *Handlers) connectService() *connect.Service {
 	return s.lazy.connect
 }
 
-func (s *Handlers) regConnectAPI(api fiber.Router) {
-	op.Fiber(api, op.FiberOptions{Before: []fiber.Handler{s.CheckAgentLocalRequest}}, s.connectOps()...)
+func (s *Handlers) RegConnectAPI(api fiber.Router) {
+	op.Fiber(api, op.FiberOptions{Before: []fiber.Handler{s.CheckAgentLocalRequest}}, s.ConnectOps()...)
 }
 
-// connectOps are the Web UI routes of the research API keys. Only a person using the Web UI reaches
+// ConnectOps are the Web UI routes of the research API keys. Only a person using the Web UI reaches
 // them: they sit behind the Web login (or the loopback same-origin check) and no MCP tool maps to them.
-func (s *Handlers) connectOps() []op.Op {
+func (s *Handlers) ConnectOps() []op.Op {
 	return []op.Op{
 		common.Bind(s, op.Meta{Name: "create_connect_code", Summary: "Create a single-use pairing code for an MCP client", Method: "POST",
 			Path: "/connect/code", Level: op.Read, NoStore: true},
@@ -35,7 +35,7 @@ func (s *Handlers) connectOps() []op.Op {
 					return pairing.CodeResponse{}, &mcp.ToolError{Code: mcp.CodeConflict, Stage: "conflict",
 						Reason: "MCP HTTP is not enabled; start the web server without --mcp=false"}
 				}
-				return s.connectService().Code(connect.Issue{
+				return s.ConnectService().Code(connect.Issue{
 					Audience: pairing.AudienceResearch, Creator: researchCreator(), Request: req,
 					ServerName: pairing.EntryName(pairing.AudienceResearch, ""), URL: s.McpURL,
 					DefaultLabel: "research", ExchangeBase: connect.OriginOf(s.McpURL),
@@ -43,12 +43,12 @@ func (s *Handlers) connectOps() []op.Op {
 			}),
 		common.Bind(s, op.Meta{Name: "list_connect_tokens", Summary: "List the research API keys", Path: "/connect/tokens", Level: op.Read, NoStore: true, Idempotent: true},
 			func(context.Context, struct{}) (connectTokensOut, error) {
-				tokens, err := s.connectService().Tokens(pairing.AudienceResearch, "")
+				tokens, err := s.ConnectService().Tokens(pairing.AudienceResearch, "")
 				return connectTokensOut{Tokens: tokens, MCPURL: s.McpURL, Clients: pairing.Clients}, err
 			}),
 		common.Bind(s, op.Meta{Name: "revoke_connect_token", Summary: "Revoke a research API key", Method: "POST", Path: "/connect/revoke", Level: op.Read},
 			func(_ context.Context, in connectRevokeIn) (okOut, error) {
-				return okOut{OK: true}, s.connectService().Revoke(researchCreator(), pairing.AudienceResearch, "", in.ID)
+				return okOut{OK: true}, s.ConnectService().Revoke(researchCreator(), pairing.AudienceResearch, "", in.ID)
 			}),
 	}
 }

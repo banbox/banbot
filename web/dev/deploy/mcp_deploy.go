@@ -15,10 +15,10 @@ type mcpDeployControlArgs struct {
 
 // registerMCPDeployControls exposes the paper deployment workflow. It only previews and starts managed paper
 // runs; live accounts are refused by the same preview service the Web UI uses. Options and preview are the
-// REST operations of deployOps (the others are NoMCP); start and stop add the confirm gate and idempotency
+// REST operations of DeployOps (the others are NoMCP); start and stop add the confirm gate and idempotency
 // journal an agent needs.
 func (s *Handlers) registerMCPDeployControls(r *mcp.Registry) {
-	op.MCP(r, s.deployOps()...)
+	op.MCP(r, s.DeployOps()...)
 	op.MCP(r,
 		common.Bind(s, op.Meta{Name: "start_deploy", Level: op.Edit,
 			Summary: "Start a previewed paper deployment as a managed local process. Needs the preview ID and, after the user approved, confirm=true"},

@@ -127,7 +127,7 @@ func idempotent[T any](s *Handlers, tool, key string, args any, run func() (T, e
 	return out, err
 }
 
-func (s *Handlers) registerMCPBacktestManagement(r *mcp.Registry) {
+func (s *Handlers) RegisterMCPBacktestManagement(r *mcp.Registry) {
 	op.MCP(r, s.backtestManageOps()...)
 }
 
@@ -139,7 +139,7 @@ func (s *Handlers) backtestManageOps() []op.Op {
 				if _, err := s.McpTask(ctx, in.TaskID, op.SourceFrom(ctx), true); err != nil {
 					return nil, err
 				}
-				out, err := s.getBacktestBenchmark(ctx, benchmarkArgs{TaskID: in.TaskID, Symbol: in.Symbol})
+				out, err := s.GetBacktestBenchmark(ctx, benchmarkArgs{TaskID: in.TaskID, Symbol: in.Symbol})
 				return out, common.FiberToolError(err)
 			}),
 		common.Bind(s, common.McpMeta("get_task_artifact", "Read the name and size of the downloadable file produced by a finished build task. The file itself is downloaded from the Web UI task center", op.Read),

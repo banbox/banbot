@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"github.com/banbox/banbot/opt/repro"
+	"github.com/banbox/banbot/web/dev/backtest"
 	"github.com/banbox/banbot/web/dev/common"
 	"github.com/banbox/banbot/web/mcp"
 	"github.com/banbox/banbot/web/op"
@@ -32,7 +33,7 @@ func (in *mcpOptimizeIn) Validate() error {
 		return op.Invalid("idempotency_key", "expected a nonempty key of at most 128 bytes")
 	}
 	if len(in.Configs) != 0 || len(in.Paths) != 0 {
-		return artifactErr(artifact.ValidateConfigs(in.Configs, in.Paths))
+		return backtest.ArtifactErr(artifact.ValidateConfigs(in.Configs, in.Paths))
 	}
 	return nil
 }
@@ -47,14 +48,14 @@ type optimizeTrialDetailIn struct {
 	Trial  string `json:"trial" query:"trial" validate:"required,len=12,alphanum" jsonschema:"12 character trial ID from get_optimize_trials"`
 }
 
-func (s *Handlers) registerMCPResearchTasks(r *mcp.Registry) { op.MCP(r, s.researchTaskOps()...) }
+func (s *Handlers) RegisterMCPResearchTasks(r *mcp.Registry) { op.MCP(r, s.researchTaskOps()...) }
 
 // researchTaskOps are the MCP tools that compare backtests and queue optimizations.
 func (s *Handlers) researchTaskOps() []op.Op {
 	return []op.Op{
 		common.Bind(s, common.McpMeta("compare_backtest_results", "Compare two completed backtest results and return the first differing JSON Pointer", op.Read),
-			func(ctx context.Context, in btDeterminismArgs) (repro.Comparison, error) {
-				comparison, err := s.getBacktestDeterminism(ctx, in)
+			func(ctx context.Context, in backtest.BtDeterminismArgs) (repro.Comparison, error) {
+				comparison, err := s.bt.GetBacktestDeterminism(ctx, in)
 				if err != nil {
 					return repro.Comparison{}, common.McpResearchTaskError(err, "comparison", "left_task_id,right_task_id")
 				}
@@ -62,7 +63,7 @@ func (s *Handlers) researchTaskOps() []op.Op {
 			}),
 		common.Bind(s, common.McpMeta("compare_backtests", "Compare backtest inputs and metrics, with deltas against the first task", op.Read),
 			func(ctx context.Context, in mcpCompareIn) (btComparisonOut, error) {
-				comparison, err := s.compareBacktests(ctx, in.TaskIDs)
+				comparison, err := s.bt.CompareBacktests(ctx, in.TaskIDs)
 				if err != nil {
 					return btComparisonOut{}, common.McpResearchTaskError(err, "comparison", "task_ids")
 				}
@@ -82,14 +83,14 @@ func (s *Handlers) researchTaskOps() []op.Op {
 			}),
 		common.Bind(s, common.McpMeta("submit_optimize", "Queue an optimization from the current configuration or inline YAML", op.Run),
 			func(ctx context.Context, in mcpOptimizeIn) (map[string]any, error) {
-				if err := s.prepareMCPTaskStatus(ctx); err != nil {
+				if err := s.bt.PrepareMCPTaskStatus(ctx); err != nil {
 					return nil, common.McpResearchTaskError(err, "submission", "configs")
 				}
 				id, err := s.SubmitOptimize(ctx, in.OptimizeRequest)
 				if err != nil {
 					return nil, common.McpResearchTaskError(err, "submission", "configs")
 				}
-				view, err := s.mcpGetTask(ctx, mcpTaskStatusArgs{TaskID: id}, op.SourceFrom(ctx))
+				view, err := s.bt.McpGetTask(ctx, backtest.McpTaskStatusArgs{TaskID: id}, op.SourceFrom(ctx))
 				out, _ := view.(map[string]any)
 				return out, err
 			}),
@@ -99,7 +100,7 @@ func (s *Handlers) researchTaskOps() []op.Op {
 // optimizeTrialOps are the optimization result routes shared by the web UI and the MCP tools.
 func (s *Handlers) optimizeTrialOps() []op.Op {
 	return []op.Op{
-		common.Bind(s, withPaging(op.Meta{Name: "get_optimize_trials", Path: "/opt_trials", Level: op.Read, Idempotent: true, MaxBytes: common.McpToolMaxBytes,
+		common.Bind(s, backtest.WithPaging(op.Meta{Name: "get_optimize_trials", Path: "/opt_trials", Level: op.Read, Idempotent: true, MaxBytes: common.McpToolMaxBytes,
 			Summary: "Read optimization progress and a bounded page of trials and rolling windows"}, 500, 100), s.optimizeTrialsPage),
 		common.Bind(s, op.Meta{Name: "get_opt_trial_detail", Path: "/opt_trial_detail", Level: op.Read, Idempotent: true, MaxBytes: common.McpToolMaxBytes,
 			Summary: "Read the stored detail of one optimization trial, including its parameters and per-window metrics. Use it after get_optimize_trials to examine a promising trial"},
@@ -144,8 +145,8 @@ func (s *Handlers) optimizeTrialsPage(ctx context.Context, in optimizeTrialsIn) 
 	return page, common.WorkspaceError(err)
 }
 
-// mcpOptimizeTrialsResource is the first page of an optimization's trials for the resource template.
-func (s *Handlers) mcpOptimizeTrialsResource(ctx context.Context, id int64, source *mcp.Source) (any, error) {
+// McpOptimizeTrialsResource is the first page of an optimization's trials for the resource template.
+func (s *Handlers) McpOptimizeTrialsResource(ctx context.Context, id int64, source *mcp.Source) (any, error) {
 	page, err := s.optimizeTrialsPage(ctx, optimizeTrialsIn{TaskID: id, PageIn: op.PageIn{Limit: 100}})
 	if err != nil {
 		return nil, err

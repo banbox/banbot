@@ -103,8 +103,8 @@ func (s *Handlers) getSymbolDataOp(ctx context.Context, in symbolDataIn) (symbol
 	return symbolDataOut{Data: rows}, readErr
 }
 
-// symbolOps are the stored-symbol reads of the dev server.
-func (s *Handlers) symbolOps() []op.Op {
+// SymbolOps are the stored-symbol reads of the dev server.
+func (s *Handlers) SymbolOps() []op.Op {
 	read := func(name, path, summary string, paging *op.Paging) op.Meta {
 		return op.Meta{Name: name, Path: path, Summary: summary, Level: op.Read, Idempotent: true, Paging: paging}
 	}

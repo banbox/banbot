@@ -8,7 +8,6 @@ import (
 	"github.com/banbox/banbot/web/dev/common"
 	"github.com/banbox/banbot/web/op"
 	"github.com/banbox/banbot/web/ui"
-	"github.com/banbox/banbot/web/workspace/deploy"
 	"github.com/gofiber/fiber/v2"
 	"github.com/spf13/cobra"
 	"go.uber.org/zap"
@@ -119,23 +118,17 @@ func runWebWithFactory(ag *common.CmdArgs, factory ServerFactory) error {
 	}()
 	server.AgentWrite = ag.MCPWrite
 	server.WebBasic = ag.Password != ""
-	server.factorResearch.enabled = !server.SetupOnly && ag.FactorResearch
-	server.deployment.Enabled = !server.SetupOnly && ag.Password != "" && base.IsLoopbackHost(ag.Host)
-	if server.deployment.Enabled {
-		revision, err := deploy.BinaryRevision()
-		if err != nil {
-			server.Logger().Warn("managed deployment binary revision is unavailable")
-		}
-		server.deployment.Runs.Revision = revision
-		if err := server.deployment.Runs.Load(server.DataDir()); err != nil {
-			server.Logger().Warn("managed deployment history is unavailable")
-		}
+	if !server.SetupOnly && ag.FactorResearch {
+		server.research.EnableFactorResearch()
+	}
+	if !server.SetupOnly && ag.Password != "" && base.IsLoopbackHost(ag.Host) {
+		server.deploy.EnableManaged()
 	}
 	if !server.SetupOnly {
 		if err := server.RecoverTaskExecutions(); err != nil {
 			return err
 		}
-		if err := server.collectBtResults(); err != nil {
+		if err := server.backtest.CollectBtResults(); err != nil {
 			return err
 		}
 		server.Sched.Start()

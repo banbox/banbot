@@ -12,7 +12,7 @@ import (
 )
 
 // mcpSubmission is the MCP view of an idempotent submission; the key store lives in the workspace.
-type McpSubmission struct{ sub *tasks.Submission }
+type McpSubmission struct{ Sub *tasks.Submission }
 
 func NewMCPSubmission(mode, key string, input any) (*McpSubmission, error) {
 	if strings.TrimSpace(key) == "" || len(key) > 128 {
@@ -22,15 +22,15 @@ func NewMCPSubmission(mode, key string, input any) (*McpSubmission, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &McpSubmission{sub: tasks.NewSubmission(mode, key, raw)}, nil
+	return &McpSubmission{Sub: tasks.NewSubmission(mode, key, raw)}, nil
 }
 
 func (s *McpSubmission) Begin(ctx context.Context, db *sql.DB) (*sql.Tx, error) {
-	return s.sub.Begin(ctx, db)
+	return s.Sub.Begin(ctx, db)
 }
 
 func (s *McpSubmission) Lookup(ctx context.Context, tx *sql.Tx) (*ormu.Task, error) {
-	task, err := s.sub.Lookup(ctx, tx)
+	task, err := s.Sub.Lookup(ctx, tx)
 	return task, McpSubmissionError(err)
 }
 
@@ -46,5 +46,5 @@ func McpSubmissionError(err error) error {
 }
 
 func (s *McpSubmission) Finish(ctx context.Context, tx *sql.Tx, id int64) error {
-	return s.sub.Finish(ctx, tx, id)
+	return s.Sub.Finish(ctx, tx, id)
 }

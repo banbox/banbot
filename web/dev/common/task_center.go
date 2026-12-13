@@ -30,3 +30,14 @@ func (s *Core) LookupCenterTask(ctx context.Context, id int64) (*ormu.Task, erro
 	}
 	return task, err
 }
+
+// CancelOut is the outcome of cancelling a task.
+type CancelOut struct {
+	ID       int64  `json:"id"`
+	Status   int64  `json:"status"`
+	Stage    string `json:"stage"`
+	Terminal bool   `json:"terminal"`
+}
+
+// RefTaskID names the cancelled task for the MCP source block.
+func (c CancelOut) RefTaskID() int64 { return c.ID }

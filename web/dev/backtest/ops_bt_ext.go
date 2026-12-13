@@ -34,10 +34,11 @@ type btCompareIn struct {
 	IDs string `json:"ids" query:"ids" validate:"required" jsonschema:"Comma separated backtest task IDs, 2 to 8"`
 }
 
-// btExtOps are the backtest batch, comparison and re-run operations of the web UI.
-func (s *Handlers) btExtOps() []op.Op {
+// BtExtOps are the backtest batch, comparison and re-run operations of the web UI.
+// download is the data download status route that precedes the backtest routes.
+func (s *Handlers) BtExtOps(download op.Op) []op.Op {
 	return []op.Op{
-		common.Bind(s, common.ReadMeta("get_download_task", "/download_task", "Read the status of one data download task"), s.getDownloadTask),
+		download,
 		common.Bind(s, common.ReadMeta("get_backtest_snapshot", "/backtest_snapshot", "Read the state and optionally the configuration snapshot of a backtest"), s.getBacktestSnapshot),
 		common.Bind(s, common.WriteMeta("cancel_backtest", "/cancel_backtest", "Cancel a queued or running backtest", op.Run), s.handleCancelBacktest),
 		common.Bind(s, common.WriteMeta("rerun_backtest_ui", "/rerun_backtest", "Queue a new backtest from a saved configuration snapshot", op.Run), s.handleRerunBacktest),

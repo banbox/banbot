@@ -8,10 +8,10 @@ import (
 
 func (s *DevServer) mcpHTTPHandler(level mcp.Level, password string) http.Handler {
 	registry := s.MCPRegistry()
-	if password == "" || !s.deployment.Ready() {
-		return registry.LocalHTTPWithTokens(level, password, nil, s.connectService().TokenVerifier(pairing.AudienceResearch))
+	if password == "" || !s.deploy.ManagedReady() {
+		return registry.LocalHTTPWithTokens(level, password, nil, s.deploy.ConnectService().TokenVerifier(pairing.AudienceResearch))
 	}
 	local := s.MCPRegistry()
-	s.registerMCPDeployments(local)
-	return registry.LocalHTTPWithTokens(level, password, local, s.connectService().TokenVerifier(pairing.AudienceResearch))
+	s.deploy.RegisterMCPDeployments(local)
+	return registry.LocalHTTPWithTokens(level, password, local, s.deploy.ConnectService().TokenVerifier(pairing.AudienceResearch))
 }

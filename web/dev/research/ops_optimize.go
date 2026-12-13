@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"github.com/banbox/banbot/opt"
+	"github.com/banbox/banbot/web/dev/backtest"
 	"github.com/banbox/banbot/web/dev/common"
 	"github.com/banbox/banbot/web/op"
 	"github.com/banbox/banbot/web/workspace/optimize"
@@ -55,8 +56,8 @@ type trialDetailOut struct {
 	Data json.RawMessage `json:"data"`
 }
 
-// optimizeOps are the optimization routes of the web UI.
-func (s *Handlers) optimizeOps() []op.Op {
+// OptimizeOps are the optimization routes of the web UI.
+func (s *Handlers) OptimizeOps() []op.Op {
 	return slices.Concat(s.optimizeTrialOps(), []op.Op{
 		common.Bind(s, common.ReadMeta("get_bt_optimize_draft", "/bt_optimize_draft", "Build an optimization draft from a finished backtest"), s.getBacktestOptimizeDraft),
 		common.Bind(s, common.ReadMeta("get_opt_options", "/opt_options", "List the samplers and selection objectives"),
@@ -85,7 +86,7 @@ func (s *Handlers) optimizeOps() []op.Op {
 				}
 				return optRunOut{TaskID: id}, nil
 			}),
-		common.Bind(s, withPaging(common.ReadMeta("list_opt_tasks", "/opt_tasks", "List optimization tasks newest first"), 100, 50), s.listOptimizeTasks),
+		common.Bind(s, backtest.WithPaging(common.ReadMeta("list_opt_tasks", "/opt_tasks", "List optimization tasks newest first"), 100, 50), s.listOptimizeTasks),
 		common.Bind(s, op.Meta{Name: "get_opt_trial_draft", Path: "/opt_trial_draft", Level: op.Read, Idempotent: true, NoMCP: true, NoStore: true,
 			Summary: "Build a backtest draft from one optimization trial"}, s.getOptimizeTrialDraft),
 		common.Bind(s, common.WriteMeta("cancel_optimize", "/cancel_optimize", "Cancel a queued or running optimization", op.Run),
@@ -95,10 +96,10 @@ func (s *Handlers) optimizeOps() []op.Op {
 				}
 				return optRunOut{TaskID: in.ID}, nil
 			}),
-		common.Bind(s, withPaging(common.ReadMeta("get_bt_factor_timeline", "/bt_factor_timeline", "Read a page of factor decisions of a backtest"), report.FactorPageSize, report.FactorPageSize), s.getFactorTimelinePage),
+		common.Bind(s, backtest.WithPaging(common.ReadMeta("get_bt_factor_timeline", "/bt_factor_timeline", "Read a page of factor decisions of a backtest"), report.FactorPageSize, report.FactorPageSize), s.bt.GetFactorTimelinePage),
 		common.Bind(s, common.WriteMeta("bt_data_draft", "/bt_data_draft", "Build a K-line backtest draft from a stored series", op.Read), s.getDataBacktestDraft),
-		common.Bind(s, common.ReadMeta("compare_backtest_results_ui", "/compare_backtest_results", "Compare two backtest results for determinism"), s.getBacktestDeterminism),
-		common.Bind(s, common.ReadMeta("get_bt_benchmark", "/bt_benchmark", "Compare a backtest with buy-and-hold of a benchmark symbol"), s.getBacktestBenchmark),
-		common.Bind(s, common.ReadMeta("get_bt_research_curve", "/bt_research_curve", "Read the equity curve of a research backtest"), s.getResearchCurve),
+		common.Bind(s, common.ReadMeta("compare_backtest_results_ui", "/compare_backtest_results", "Compare two backtest results for determinism"), s.bt.GetBacktestDeterminism),
+		common.Bind(s, common.ReadMeta("get_bt_benchmark", "/bt_benchmark", "Compare a backtest with buy-and-hold of a benchmark symbol"), s.bt.GetBacktestBenchmark),
+		common.Bind(s, common.ReadMeta("get_bt_research_curve", "/bt_research_curve", "Read the equity curve of a research backtest"), s.bt.GetResearchCurve),
 	})
 }

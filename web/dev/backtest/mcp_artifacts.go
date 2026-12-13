@@ -76,7 +76,7 @@ func pageFactorTimeline(tl report.FactorTimeline, offset, limit int) factorTimel
 	return out
 }
 
-func (s *Handlers) registerArtifactTools(reg *mcp.Registry) { op.MCP(reg, s.artifactOps()...) }
+func (s *Handlers) RegisterArtifactTools(reg *mcp.Registry) { op.MCP(reg, s.artifactOps()...) }
 
 // artifactOps are the MCP tools that queue backtests in bulk and read the sanitized artifacts of finished ones.
 func (s *Handlers) artifactOps() []op.Op {
@@ -117,7 +117,7 @@ func (s *Handlers) artifactOps() []op.Op {
 			func(ctx context.Context, in artifactResultIn) (artifact.ReportView, error) {
 				return s.reportSnapshot(ctx, in.TaskID, in.Result, op.SourceFrom(ctx))
 			}),
-		bindArtifact(s, withPaging(read("get_backtest_order_lifecycle", "Read a page of recorded backtest order events"), 500, 128),
+		bindArtifact(s, WithPaging(read("get_backtest_order_lifecycle", "Read a page of recorded backtest order events"), 500, 128),
 			func(ctx context.Context, in artifactOrderIn) (op.Page[opt.BacktestLifecycleEvent], error) {
 				offset, err := op.ParseIntCursor(in.Cursor)
 				if err != nil {
@@ -137,7 +137,7 @@ func (s *Handlers) artifactOps() []op.Op {
 				}
 				return page, nil
 			}),
-		bindArtifact(s, withPaging(read("get_backtest_factor_timeline", "Read a page of factor decisions and optional selected decision evidence"), report.FactorPageSize, report.FactorPageSize),
+		bindArtifact(s, WithPaging(read("get_backtest_factor_timeline", "Read a page of factor decisions and optional selected decision evidence"), report.FactorPageSize, report.FactorPageSize),
 			func(ctx context.Context, in btFactorTimelineIn) (factorTimelineOut, error) {
 				ctx, cancel := context.WithTimeout(ctx, artifactReadTimeout)
 				defer cancel()
@@ -175,14 +175,14 @@ func (s *Handlers) reportSnapshot(ctx context.Context, id int64, result int, sou
 }
 
 // The resource templates read the same snapshots as the tools.
-func (s *Handlers) mcpBacktestConfigSnapshot(ctx context.Context, id int64, source *mcp.Source) (any, error) {
+func (s *Handlers) McpBacktestConfigSnapshot(ctx context.Context, id int64, source *mcp.Source) (any, error) {
 	view, err := s.configSnapshot(ctx, id, source)
-	return view, artifactErr(err)
+	return view, ArtifactErr(err)
 }
 
-func (s *Handlers) mcpBacktestReportSnapshot(ctx context.Context, id int64, result int, source *mcp.Source) (any, error) {
+func (s *Handlers) McpBacktestReportSnapshot(ctx context.Context, id int64, result int, source *mcp.Source) (any, error) {
 	view, err := s.reportSnapshot(ctx, id, result, source)
-	return view, artifactErr(err)
+	return view, ArtifactErr(err)
 }
 
 // artifactStore binds the artifact package to this server.
@@ -258,12 +258,12 @@ func (s *Handlers) taskViewOut(ctx context.Context, task *ormu.Task) (map[string
 func bindArtifact[In, Out any](s *Handlers, meta op.Meta, handle func(ctx context.Context, in In) (Out, error)) op.Op {
 	return common.Bind(s, meta, func(ctx context.Context, in In) (Out, error) {
 		out, err := handle(ctx, in)
-		return out, artifactErr(err)
+		return out, ArtifactErr(err)
 	})
 }
 
-// artifactErr maps an artifact.Error to the shared API error; other errors pass through.
-func artifactErr(err error) error {
+// ArtifactErr maps an artifact.Error to the shared API error; other errors pass through.
+func ArtifactErr(err error) error {
 	var failure *artifact.Error
 	if !errors.As(err, &failure) {
 		return err
@@ -289,23 +289,23 @@ func artifactErr(err error) error {
 }
 
 func artifactReady(task *ormu.Task, allowFailed bool) error {
-	return artifactErr(artifact.Ready(task, allowFailed))
+	return ArtifactErr(artifact.Ready(task, allowFailed))
 }
 
 func (s *Handlers) openArtifactTask(task *ormu.Task) (*os.Root, string, error) {
 	root, base, err := s.artifactStore().OpenTask(task)
-	return root, base, artifactErr(err)
+	return root, base, ArtifactErr(err)
 }
 
 func (s *Handlers) artifactResultDirs(task *ormu.Task, base string) ([]string, error) {
 	dirs, err := s.artifactStore().ResultDirs(task, base)
-	return dirs, artifactErr(err)
+	return dirs, ArtifactErr(err)
 }
 
 func openArtifactDir(root *os.Root, rel string) (*os.Root, error) {
 	sub, err := artifact.OpenDir(root, rel)
-	return sub, artifactErr(err)
+	return sub, ArtifactErr(err)
 }
 
-// mcpConfigSchema describes the inline backtest YAML fields.
-func mcpConfigSchema() *jsonschema.Schema { return setup.ConfigSchema() }
+// McpConfigSchema describes the inline backtest YAML fields.
+func McpConfigSchema() *jsonschema.Schema { return setup.ConfigSchema() }

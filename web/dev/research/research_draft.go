@@ -5,6 +5,7 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/opt"
 	"github.com/banbox/banbot/orm/ormu"
+	"github.com/banbox/banbot/web/dev/backtest"
 	"github.com/banbox/banbot/web/dev/common"
 	wresearch "github.com/banbox/banbot/web/workspace/research"
 	"github.com/banbox/banbot/web/workspace/runcfg"
@@ -14,7 +15,7 @@ import (
 	"slices"
 )
 
-func (s *Handlers) getBacktestOptimizeDraft(ctx context.Context, args btTaskID) (draftOut, error) {
+func (s *Handlers) getBacktestOptimizeDraft(ctx context.Context, args backtest.BtTaskID) (draftOut, error) {
 	task, snapshot, err := s.optimizeDraftSnapshot(ctx, args.TaskID)
 	if err != nil {
 		return draftOut{}, err
@@ -41,7 +42,7 @@ func (s *Handlers) optimizeDraftSnapshot(ctx context.Context, id int64) (*ormu.T
 	if connErr != nil {
 		return nil, "", connErr
 	}
-	task, err := getBacktestTask(ctx, qu, id)
+	task, err := backtest.GetBacktestTask(ctx, qu, id)
 	conn.Close()
 	if err != nil {
 		return nil, "", err
@@ -49,7 +50,7 @@ func (s *Handlers) optimizeDraftSnapshot(ctx context.Context, id int64) (*ormu.T
 	if task.Status != ormu.BtStatusDone {
 		return nil, "", fiber.NewError(fiber.StatusConflict, "backtest is not complete")
 	}
-	snapshot, err := s.backtestSnapshot(task)
+	snapshot, err := s.bt.BacktestSnapshot(task)
 	return task, snapshot, err
 }
 
@@ -65,7 +66,7 @@ func (s *Handlers) restoreOptimizeDraft(ctx context.Context, id int64, req *Opti
 	if err != nil {
 		return fiber.NewError(fiber.StatusUnprocessableEntity, err.Error())
 	}
-	return httpFailure(wresearch.RestoreOptimize(req.Configs, req.Paths, raw))
+	return backtest.HttpFailure(wresearch.RestoreOptimize(req.Configs, req.Paths, raw))
 }
 
 type dataDraftArgs struct {
@@ -90,7 +91,7 @@ func (s *Handlers) getDataBacktestDraft(ctx context.Context, args dataDraftArgs)
 			return file, err
 		})
 		if err != nil {
-			return draftOut{}, httpFailure(err)
+			return draftOut{}, backtest.HttpFailure(err)
 		}
 		args.Paths = paths
 	}
@@ -111,7 +112,7 @@ func (s *Handlers) getDataBacktestDraft(ctx context.Context, args dataDraftArgs)
 		return draftOut{}, fiber.NewError(fiber.StatusNotFound, "symbol not found in the markets of this runtime")
 	}
 	if len(args.Paths) == 0 {
-		args.Paths = defaultConfigPaths(args.Configs)
+		args.Paths = backtest.DefaultConfigPaths(args.Configs)
 	}
 	dir, paths, prepareErr := runcfg.Prepare(s.ProjectPath, args.Configs, args.Paths)
 	if prepareErr != nil {
@@ -132,7 +133,7 @@ func (s *Handlers) getDataBacktestDraft(ctx context.Context, args dataDraftArgs)
 	}
 	draft, _, draftErr = s.DraftSecrets.Redact(draft)
 	if draftErr != nil {
-		return draftOut{}, httpFailure(draftErr)
+		return draftOut{}, backtest.HttpFailure(draftErr)
 	}
 	source := wresearch.DraftSource{SID: args.SID, Pair: symbol.Symbol, Timeframe: args.Timeframe,
 		StartMS: args.StartMS, EndMS: args.EndMS, DataSource: map[string]any{
@@ -147,11 +148,11 @@ func (s *Handlers) getOptimizeTrialDraft(ctx context.Context, in optTrialIn) (tr
 	if !common.OptimizeTrialValid(trialID) {
 		return trialDraftOut{}, fiber.NewError(fiber.StatusBadRequest, "invalid trial id")
 	}
-	task, err := s.getOptimizeTask(ctx, id)
+	task, err := s.GetOptimizeTask(ctx, id)
 	if err != nil {
 		return trialDraftOut{}, err
 	}
-	results, err := s.getOptimizeTrials(ctx, id, true)
+	results, err := s.OptimizeTrials(ctx, id, true)
 	if err != nil {
 		return trialDraftOut{}, err
 	}
@@ -159,7 +160,7 @@ func (s *Handlers) getOptimizeTrialDraft(ctx context.Context, in optTrialIn) (tr
 	if index < 0 {
 		return trialDraftOut{}, fiber.NewError(fiber.StatusNotFound, "optimization trial not found")
 	}
-	raw, err := s.optimizeSnapshot(task)
+	raw, err := s.OptimizeSnapshot(task)
 	if err != nil {
 		return trialDraftOut{}, err
 	}
@@ -170,7 +171,7 @@ func (s *Handlers) getOptimizeTrialDraft(ctx context.Context, in optTrialIn) (tr
 	}
 	draft, fingerprint, err := s.DraftSecrets.Redact(draft)
 	if err != nil {
-		return trialDraftOut{}, httpFailure(err)
+		return trialDraftOut{}, backtest.HttpFailure(err)
 	}
 	source := wresearch.DraftSource{TaskID: task.ID, TrialID: trial.ID, StartMS: trial.StartMS, EndMS: trial.EndMS,
 		ConfigFingerprint: fingerprint}

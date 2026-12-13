@@ -15,7 +15,7 @@ import (
 	"strings"
 )
 
-func availableStrategies(ctx context.Context) ([]string, error) {
+func AvailableStrategies(ctx context.Context) ([]string, error) {
 	exe, err := os.Executable()
 	if err != nil {
 		return nil, err

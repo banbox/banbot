@@ -26,11 +26,11 @@ const (
 
 var errBacktestNotQueued = errors.New("backtest is no longer queued")
 
-type btTaskID struct {
+type BtTaskID struct {
 	TaskID int64 `json:"task_id" query:"task_id" validate:"gt=0"`
 }
 
-func getBacktestTask(ctx context.Context, qu *ormu.Queries, id int64) (*ormu.Task, error) {
+func GetBacktestTask(ctx context.Context, qu *ormu.Queries, id int64) (*ormu.Task, error) {
 	task, err := qu.GetTask(ctx, id)
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && task.Mode != "backtest") {
 		return nil, fiber.NewError(fiber.StatusNotFound, "backtest task not found")
@@ -38,11 +38,11 @@ func getBacktestTask(ctx context.Context, qu *ormu.Queries, id int64) (*ormu.Tas
 	return task, err
 }
 
-func (s *Handlers) handleCancelBacktest(ctx context.Context, args btTaskID) (cancelOut, error) {
+func (s *Handlers) handleCancelBacktest(ctx context.Context, args BtTaskID) (common.CancelOut, error) {
 	if err := s.cancelBacktest(ctx, args.TaskID); err != nil {
-		return cancelOut{}, err
+		return common.CancelOut{}, err
 	}
-	return cancelOut{ID: args.TaskID, Status: btStatusCancelled, Stage: "cancelled", Terminal: true}, nil
+	return common.CancelOut{ID: args.TaskID, Status: btStatusCancelled, Stage: "cancelled", Terminal: true}, nil
 }
 
 func (s *Handlers) cancelBacktest(ctx context.Context, id int64) error {
@@ -50,8 +50,8 @@ func (s *Handlers) cancelBacktest(ctx context.Context, id int64) error {
 	return err
 }
 
-// backtestSnapshot is the configuration a task ran with.
-func (s *Handlers) backtestSnapshot(task *ormu.Task) (string, error) {
+// BacktestSnapshot is the configuration a task ran with.
+func (s *Handlers) BacktestSnapshot(task *ormu.Task) (string, error) {
 	snapshot, err := s.Reports().Layout().Snapshot(task)
 	return snapshot, common.ReportErr(err)
 }
@@ -62,13 +62,13 @@ func (s *Handlers) getBacktestSnapshot(ctx context.Context, args btSnapshotIn) (
 		return nil, connErr
 	}
 	defer conn.Close()
-	task, err := getBacktestTask(ctx, qu, args.TaskID)
+	task, err := GetBacktestTask(ctx, qu, args.TaskID)
 	if err != nil {
 		return nil, err
 	}
 	data := fiber.Map{"id": task.ID, "status": task.Status, "progress": task.Progress, "separate": report.Separate(task)}
 	if args.Config {
-		snapshot, err := s.backtestSnapshot(task)
+		snapshot, err := s.BacktestSnapshot(task)
 		if err != nil {
 			return nil, err
 		}
@@ -79,17 +79,17 @@ func (s *Handlers) getBacktestSnapshot(ctx context.Context, args btSnapshotIn) (
 
 type btSubmission = sched.Rerun
 
-func (s *Handlers) handleRerunBacktest(ctx context.Context, args btTaskID) (runBtOut, error) {
+func (s *Handlers) handleRerunBacktest(ctx context.Context, args BtTaskID) (runBtOut, error) {
 	qu, conn, connErr := s.Conn()
 	if connErr != nil {
 		return runBtOut{}, connErr
 	}
-	task, err := getBacktestTask(ctx, qu, args.TaskID)
+	task, err := GetBacktestTask(ctx, qu, args.TaskID)
 	conn.Close()
 	if err != nil {
 		return runBtOut{}, err
 	}
-	snapshot, err := s.backtestSnapshot(task)
+	snapshot, err := s.BacktestSnapshot(task)
 	if err != nil {
 		return runBtOut{}, err
 	}
@@ -135,7 +135,7 @@ func (s *Handlers) handleRunBacktestGrid(ctx context.Context, args btGridIn) (bt
 	}
 	resolved, err := s.DraftSecrets.Resolve(op.PrincipalSameOrigin(ctx), args.Configs, args.Paths)
 	if err != nil {
-		return btGridOut{}, httpFailure(err)
+		return btGridOut{}, HttpFailure(err)
 	}
 	tempDir, paths, err := runcfg.Prepare(s.ProjectPath, args.Configs, args.Paths)
 	if err != nil {
@@ -219,10 +219,10 @@ func (s *Handlers) getCompareMetrics(ctx context.Context, in btCompareIn) (*repo
 	if err != nil {
 		return nil, common.ReportErr(err)
 	}
-	return s.compareBacktests(ctx, ids)
+	return s.CompareBacktests(ctx, ids)
 }
 
-func (s *Handlers) compareBacktests(ctx context.Context, ids []int64) (*report.Comparison, error) {
+func (s *Handlers) CompareBacktests(ctx context.Context, ids []int64) (*report.Comparison, error) {
 	comparison, err := s.Reports().Compare(ctx, ids)
 	return comparison, common.ReportErr(err)
 }

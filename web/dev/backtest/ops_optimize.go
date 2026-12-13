@@ -20,7 +20,7 @@ type factorTimelineIn struct {
 	Offset       int
 }
 
-func (s *Handlers) getFactorTimelinePage(ctx context.Context, in btFactorTimelineIn) (factorTimelineOut, error) {
+func (s *Handlers) GetFactorTimelinePage(ctx context.Context, in btFactorTimelineIn) (factorTimelineOut, error) {
 	offset, err := op.ParseIntCursor(in.Cursor)
 	if err != nil {
 		return factorTimelineOut{}, err

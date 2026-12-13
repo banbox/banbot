@@ -7,19 +7,19 @@ import (
 	"github.com/banbox/banbot/web/workspace/task/sched"
 )
 
-type runBacktestArgs struct {
+type RunBacktestArgs struct {
 	Separate bool              `json:"separate,omitempty"`
 	Configs  map[string]string `json:"configs" validate:"required"`
 	Paths    []string          `json:"paths,omitempty"`
 	DupMode  string            `json:"dupMode,omitempty"`
 }
 
-// submitBacktest queues a backtest of inline configuration; a non-nil submission makes it idempotent.
-func (s *Handlers) submitBacktest(ctx context.Context, args *runBacktestArgs, submission *common.McpSubmission) (*ormu.Task, error) {
+// SubmitBacktest queues a backtest of inline configuration; a non-nil submission makes it idempotent.
+func (s *Handlers) SubmitBacktest(ctx context.Context, args *RunBacktestArgs, submission *common.McpSubmission) (*ormu.Task, error) {
 	req := sched.BacktestRequest{Separate: args.Separate, Configs: args.Configs, Paths: args.Paths, DupMode: args.DupMode}
 	if submission == nil {
 		return s.Sched.SubmitBacktest(ctx, req, nil)
 	}
-	task, err := s.Sched.SubmitBacktest(ctx, req, submission.sub)
+	task, err := s.Sched.SubmitBacktest(ctx, req, submission.Sub)
 	return task, common.McpSubmissionError(err)
 }

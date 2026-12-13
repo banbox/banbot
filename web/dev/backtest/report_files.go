@@ -10,8 +10,8 @@ import (
 	"strings"
 )
 
-// getBtHtml serves the assets or enters page of a backtest report.
-func (s *Handlers) getBtHtml(c *fiber.Ctx) error {
+// GetBtHtml serves the assets or enters page of a backtest report.
+func (s *Handlers) GetBtHtml(c *fiber.Ctx) error {
 	args := new(struct {
 		TaskID int64  `query:"task_id" validate:"required,gt=0"`
 		Type   string `query:"type" validate:"required,oneof=assets enters"`
@@ -27,8 +27,8 @@ func (s *Handlers) getBtHtml(c *fiber.Ctx) error {
 	return c.SendStream(file)
 }
 
-// handleDownload sends one file below the data directory (or the root directory for plain paths) as an attachment.
-func (s *Handlers) handleDownload(c *fiber.Ctx) error {
+// HandleDownload sends one file below the data directory (or the root directory for plain paths) as an attachment.
+func (s *Handlers) HandleDownload(c *fiber.Ctx) error {
 	args := new(struct {
 		Path string `query:"path" validate:"required"`
 	})
@@ -61,8 +61,8 @@ func (s *Handlers) handleDownload(c *fiber.Ctx) error {
 	return c.SendStream(file)
 }
 
-// getCompareAssets serves the assets pages of 2 to report.CompareLimit backtests merged into one page.
-func (s *Handlers) getCompareAssets(c *fiber.Ctx) error {
+// GetCompareAssets serves the assets pages of 2 to report.CompareLimit backtests merged into one page.
+func (s *Handlers) GetCompareAssets(c *fiber.Ctx) error {
 	ids, err := report.ParseCompareIDs(c.Query("ids"))
 	if err != nil {
 		return common.ReportErr(err)

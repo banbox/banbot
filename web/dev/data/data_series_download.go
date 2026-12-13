@@ -19,8 +19,8 @@ import (
 	"time"
 )
 
-// seriesDownloadBodyLimit bounds the JSON body of a series download request.
-const seriesDownloadBodyLimit = 4096
+// SeriesDownloadBodyLimit bounds the JSON body of a series download request.
+const SeriesDownloadBodyLimit = 4096
 
 type seriesDownloadOut struct {
 	Data any `json:"data"`
@@ -40,8 +40,8 @@ func (s *Handlers) seriesDownloadOp() op.Op {
 		})
 }
 
-// limitBody rejects a request body above max bytes before the operation decodes it.
-func limitBody(max int) fiber.Handler {
+// LimitBody rejects a request body above max bytes before the operation decodes it.
+func LimitBody(max int) fiber.Handler {
 	return func(c *fiber.Ctx) error {
 		if len(c.BodyRaw()) > max {
 			return fiber.NewError(fiber.StatusRequestEntityTooLarge, "request body is too large")

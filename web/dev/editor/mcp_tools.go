@@ -5,6 +5,6 @@ import (
 	"github.com/banbox/banbot/web/op"
 )
 
-func (s *Handlers) registerMCPStrategy(r *mcp.Registry) {
+func (s *Handlers) RegisterMCPStrategy(r *mcp.Registry) {
 	op.MCP(r, s.strategyToolOps()...)
 }

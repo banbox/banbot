@@ -71,7 +71,7 @@ func (s *Handlers) buildStrategy(ctx context.Context, args *editorBuildArgs) (in
 		BuildSummary: tasks.BuildSummary{OS: targetOS, Arch: targetArch, Name: filepath.Base(outputPath)},
 		Target:       args.Path,
 	}
-	task, err := s.registerBuildTask(ctx, &info)
+	task, err := s.RegisterBuildTask(ctx, &info)
 	if err != nil {
 		return 0, err
 	}

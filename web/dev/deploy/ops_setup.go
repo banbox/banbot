@@ -63,11 +63,11 @@ type setupTestIn struct {
 	Market string `json:"market,omitempty" validate:"max=64" jsonschema:"market target only: label under markets; omit to check the first configured market"`
 }
 
-// setupOps are the first-run setup operations under /api/dev/setup and /api/dev/onboarding. They stay
+// SetupOps are the first-run setup operations under /api/dev/setup and /api/dev/onboarding. They stay
 // reachable on a setup-only server and sit behind the same-origin guard (RegAPI mounts them with base.SameOriginGuard).
 // The reads are shared with the MCP tools; the writes have a UI form (save_setup_config, save_setup_yaml,
 // check_setup_connection, REST only) and an agent form with preview and confirm gates (MCP only).
-func (s *Handlers) setupOps() []op.Op {
+func (s *Handlers) SetupOps() []op.Op {
 	svc := s.setupService()
 	// meta describes a route; ui marks the ones without an MCP tool, writes are POSTs.
 	meta := func(name, path, summary string, level op.Level, ui ...bool) op.Meta {
@@ -141,12 +141,12 @@ func (s *Handlers) setupOps() []op.Op {
 	}
 }
 
-// regSetupAPI mounts the setup operations behind the same-origin guard.
-func (s *Handlers) regSetupAPI(api fiber.Router) {
-	op.Fiber(api, op.FiberOptions{Before: []fiber.Handler{base.SameOriginGuard}}, s.setupOps()...)
+// RegSetupAPI mounts the setup operations behind the same-origin guard.
+func (s *Handlers) RegSetupAPI(api fiber.Router) {
+	op.Fiber(api, op.FiberOptions{Before: []fiber.Handler{base.SameOriginGuard}}, s.SetupOps()...)
 }
 
-// registerMCPSetup exposes the setup operations that have an MCP form.
-func (s *Handlers) registerMCPSetup(r *mcp.Registry) {
-	op.MCP(r, s.setupOps()...)
+// RegisterMCPSetup exposes the setup operations that have an MCP form.
+func (s *Handlers) RegisterMCPSetup(r *mcp.Registry) {
+	op.MCP(r, s.SetupOps()...)
 }

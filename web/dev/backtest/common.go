@@ -11,7 +11,7 @@ import (
 )
 
 // newScheduler wires the workspace scheduler to this server's database, directories and progress feed.
-func (s *Handlers) newScheduler() *sched.Scheduler {
+func (s *Handlers) NewScheduler() *sched.Scheduler {
 	return sched.New(sched.Deps{Ctx: s.Ctx, Wg: &s.Wg, Conn: s.Conn, Log: s.Logger,
 		PrepareConfigs: func(configs map[string]string, paths []string) (string, []string, error) {
 			return runcfg.Prepare(s.ProjectPath, configs, paths)
@@ -20,8 +20,8 @@ func (s *Handlers) newScheduler() *sched.Scheduler {
 		Progress: s.PublishBtProgress, Collect: common.CollectBtTaskResult, Annotate: report.WithBatch, Stamp: wresearch.WithRuntime, Executor: s.BtExecutor})
 }
 
-// collectBtResults registers report directories without a task row and drops rows whose report vanished.
-func (s *Handlers) collectBtResults() error {
+// CollectBtResults registers report directories without a task row and drops rows whose report vanished.
+func (s *Handlers) CollectBtResults() error {
 	qu, conn, err := s.Conn()
 	if err != nil {
 		return err

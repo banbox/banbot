@@ -18,7 +18,7 @@ type dataToolSubmission struct {
 	task    *ormu.Task
 }
 
-func (s *Handlers) startDataTool(ctx context.Context, args *DataToolsArgs, save func(ormu.AddTaskParams) (*ormu.Task, *common.TaskExecution, error)) (dataToolSubmission, error) {
+func (s *Handlers) StartDataTool(ctx context.Context, args *DataToolsArgs, save func(ormu.AddTaskParams) (*ormu.Task, *common.TaskExecution, error)) (dataToolSubmission, error) {
 	if s.Stopped.Load() {
 		return dataToolSubmission{}, errs.NewMsg(errs.CodeRunTime, "dev server is stopping")
 	}

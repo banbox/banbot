@@ -12,7 +12,7 @@ type mcpDeploymentIn struct {
 	ID string `json:"id" validate:"required,max=64"`
 }
 
-func (s *Handlers) registerMCPDeployments(r *mcp.Registry) {
+func (s *Handlers) RegisterMCPDeployments(r *mcp.Registry) {
 	s.registerMCPDeployControls(r)
 	defer r.LabelDescriptions("[research]")
 	op.MCP(r,

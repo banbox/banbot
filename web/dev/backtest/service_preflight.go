@@ -14,17 +14,17 @@ import (
 
 var errPreflightUnavailable = errors.New("static preflight is not configured")
 
-type preflightArgs struct {
+type PreflightArgs struct {
 	Configs map[string]string `json:"configs" validate:"required"`
 	Paths   []string          `json:"paths,omitempty"`
 }
 
-func (s *Handlers) backtestPreflightInspection(ctx context.Context, args *preflightArgs) (*common.BacktestInspection, error) {
+func (s *Handlers) BacktestPreflightInspection(ctx context.Context, args *PreflightArgs) (*common.BacktestInspection, error) {
 	if s.inspectBacktest == nil {
 		return nil, errPreflightUnavailable
 	}
 	if len(args.Paths) == 0 {
-		args.Paths = defaultConfigPaths(args.Configs)
+		args.Paths = DefaultConfigPaths(args.Configs)
 	}
 	dir, paths, err := runcfg.Prepare(s.ProjectPath, args.Configs, args.Paths)
 	if err != nil {
@@ -50,7 +50,7 @@ func (s *Handlers) backtestPreflightInspection(ctx context.Context, args *prefli
 	return inspection, nil
 }
 
-func defaultConfigPaths(configs map[string]string) []string {
+func DefaultConfigPaths(configs map[string]string) []string {
 	paths := make([]string, 0, len(configs))
 	for path := range configs {
 		paths = append(paths, path)

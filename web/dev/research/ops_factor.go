@@ -230,20 +230,20 @@ func (s *Handlers) factorOps() []op.Op {
 	return append(s.factorAuthOps(), s.factorSubmitOp(), s.factorParamsOp())
 }
 
-// factorRESTOps lists the factor operations with a route, for the OpenAPI document and generated types.
-func (s *Handlers) factorRESTOps() []op.Op {
+// FactorRESTOps lists the factor operations with a route, for the OpenAPI document and generated types.
+func (s *Handlers) FactorRESTOps() []op.Op {
 	return append(s.factorOps(), s.factorStateOp())
 }
 
-// regFactorResearchAPI mounts the factor workbench behind the developer session check; the research
+// RegFactorResearchAPI mounts the factor workbench behind the developer session check; the research
 // submission also checks the request origin.
-func (s *Handlers) regFactorResearchAPI(api fiber.Router) {
+func (s *Handlers) RegFactorResearchAPI(api fiber.Router) {
 	op.Fiber(api, op.FiberOptions{Before: []fiber.Handler{requireFactorWorkbenchAuth}}, append(s.factorAuthOps(), s.factorStateOp())...)
 	op.Fiber(api, op.FiberOptions{Before: []fiber.Handler{requireFactorWorkbenchAuth, s.requireResearchEnabled, requireResearchOrigin}}, s.factorSubmitOp())
 	op.Fiber(api, op.FiberOptions{}, s.factorParamsOp())
 }
 
-// registerMCPFactor registers the factor tools of the research MCP server.
-func (s *Handlers) registerMCPFactor(r *mcp.Registry) {
+// RegisterMCPFactor registers the factor tools of the research MCP server.
+func (s *Handlers) RegisterMCPFactor(r *mcp.Registry) {
 	op.MCP(r, s.factorOps()...)
 }

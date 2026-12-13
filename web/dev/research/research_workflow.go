@@ -3,6 +3,7 @@ package research
 import (
 	"context"
 	"github.com/banbox/banbot/research"
+	"github.com/banbox/banbot/web/dev/backtest"
 	"github.com/banbox/banbot/web/dev/common"
 	"github.com/banbox/banbot/web/mcp"
 	wresearch "github.com/banbox/banbot/web/workspace/research"
@@ -30,7 +31,7 @@ func (s *Handlers) researchWorkflow() wresearch.Workflow {
 func (s *Handlers) ResearchBackend() research.BacktestBackend {
 	return wresearch.Backtests{
 		PreflightFn: func(ctx context.Context, input research.BacktestInput) (bool, int, any, error) {
-			report, err := s.backtestPreflightInspection(ctx, &preflightArgs{Configs: input.Configs, Paths: input.Paths})
+			report, err := s.bt.BacktestPreflightInspection(ctx, &backtest.PreflightArgs{Configs: input.Configs, Paths: input.Paths})
 			if err != nil {
 				return false, 0, nil, err
 			}
@@ -38,22 +39,22 @@ func (s *Handlers) ResearchBackend() research.BacktestBackend {
 			return report.DataChecked, len(report.Warnings), report, nil
 		},
 		SubmitFn: func(ctx context.Context, input research.BacktestInput, key string) (int64, error) {
-			payload := &runBacktestArgs{Configs: input.Configs, Paths: input.Paths}
+			payload := &backtest.RunBacktestArgs{Configs: input.Configs, Paths: input.Paths}
 			submission, err := common.NewMCPSubmission("backtest", key, payload)
 			if err != nil {
 				return 0, err
 			}
-			task, err := s.submitBacktest(ctx, payload, submission)
+			task, err := s.bt.SubmitBacktest(ctx, payload, submission)
 			if err != nil {
 				return 0, err
 			}
 			return task.ID, nil
 		},
 		TaskFn: func(ctx context.Context, id int64) (any, error) {
-			return s.mcpGetTask(ctx, mcpTaskStatusArgs{TaskID: id}, &mcp.Source{})
+			return s.bt.McpGetTask(ctx, backtest.McpTaskStatusArgs{TaskID: id}, &mcp.Source{})
 		},
 		SummaryFn: func(ctx context.Context, id int64) (any, string, error) {
-			report, err := s.backtestSummary(ctx, &backtestTaskArgs{TaskID: id, Research: true})
+			report, err := s.bt.BacktestSummary(ctx, &backtest.BacktestTaskArgs{TaskID: id, Research: true})
 			if err != nil {
 				return nil, "", err
 			}

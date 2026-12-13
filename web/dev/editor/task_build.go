@@ -1,7 +1,6 @@
 package editor
 
 import (
-	"context"
 	"errors"
 	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banbot/web/dev/common"
@@ -49,31 +48,13 @@ func (s *Handlers) buildOutputPath(raw, targetOS string) (string, error) {
 	return path, nil
 }
 
-func (s *Handlers) registerBuildTask(ctx context.Context, info *common.BuildTaskInfo) (*ormu.Task, error) {
-	qu, conn, connErr := s.Conn()
-	if connErr != nil {
-		return nil, connErr
-	}
-	defer conn.Close()
-	return tasks.RegisterBuild(ctx, qu, info)
-}
-
 func (s *Handlers) finishBuildTask(id int64, info *common.BuildTaskInfo, output []byte, outputPath string, buildErr error) {
-	if err := s.writeBuildResult(id, info.Finish(output, outputPath, buildErr), info); err != nil {
+	if err := s.WriteBuildResult(id, info.Finish(output, outputPath, buildErr), info); err != nil {
 		s.Logger().Error("save build task result", zap.Int64("task", id), zap.Error(err))
 	}
 }
 
-func (s *Handlers) writeBuildResult(id, status int64, info *common.BuildTaskInfo) error {
-	qu, conn, connErr := s.Conn()
-	if connErr != nil {
-		return connErr
-	}
-	defer conn.Close()
-	return tasks.WriteBuild(context.Background(), qu, id, status, info)
-}
-
-func (s *Handlers) buildTaskDetails(task *ormu.Task) (*common.TaskCenterBuild, string, string, bool) {
+func (s *Handlers) BuildTaskDetails(task *ormu.Task) (*common.TaskCenterBuild, string, string, bool) {
 	info, ok := tasks.ParseBuild(task)
 	if !ok {
 		return nil, "", "", false
@@ -109,7 +90,7 @@ func (s *Handlers) openBuildArtifact(info *common.BuildTaskInfo) (*os.File, erro
 	return file, nil
 }
 
-func (s *Handlers) getBuildArtifact(c *fiber.Ctx) error {
+func (s *Handlers) GetBuildArtifact(c *fiber.Ctx) error {
 	id, err := strconv.ParseInt(c.Query("id"), 10, 64)
 	if err != nil {
 		return fiber.NewError(fiber.StatusBadRequest, "invalid task ID")

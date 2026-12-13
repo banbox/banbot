@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"github.com/banbox/banbot/web/dev/common"
+	ddata "github.com/banbox/banbot/web/dev/data"
 	"github.com/banbox/banbot/web/mcp"
 	"github.com/banbox/banbot/web/op"
 	"github.com/banbox/banbot/web/workspace/editor"
@@ -59,33 +60,8 @@ type buildEnvsOut struct {
 	Items []string `json:"items"`
 }
 
-// dataToolsIn starts one data maintenance task: download, export, import, purge or correct.
-type dataToolsIn struct {
-	Action string `json:"action" validate:"required,oneof=download export import purge correct"`
-	Folder string `json:"folder,omitempty" jsonschema:"export and import: folder of the data directory"`
-	// Market is the label of the runtime market; it may be empty when the runtime has one market.
-	Market      string   `json:"market,omitempty"`
-	Pairs       []string `json:"pairs,omitempty"`
-	Periods     []string `json:"periods,omitempty"`
-	StartMs     int64    `json:"startMs,omitempty"`
-	EndMs       int64    `json:"endMs,omitempty"`
-	Force       bool     `json:"force,omitempty" jsonschema:"Run without the confirmation step; a first call without it fails with a conflict that describes the plan"`
-	Concurrency int      `json:"concurrency,omitempty"`
-	Config      string   `json:"config,omitempty"`
-}
-
-// dataToolsOut names the task center entry of the started task, when one exists.
-type dataToolsOut struct {
-	TaskID *int64 `json:"task_id,omitempty"`
-}
-
-func (in dataToolsIn) args() *DataToolsArgs {
-	return &DataToolsArgs{Action: in.Action, Folder: in.Folder, Market: in.Market, Pairs: in.Pairs, Periods: in.Periods,
-		StartMs: in.StartMs, EndMs: in.EndMs, Force: in.Force, Concurrency: in.Concurrency, Config: in.Config}
-}
-
-// editorOps are the strategy editor, build and data maintenance operations under /api/dev.
-func (s *Handlers) editorOps() []op.Op {
+// EditorOps are the strategy editor, build and data maintenance operations under /api/dev.
+func (s *Handlers) EditorOps() []op.Op {
 	return []op.Op{
 		common.Bind(s, common.RouteMeta("get_strategy_tree", "/strat_tree", "List the files of the strategy project", op.Read),
 			func(context.Context, struct{}) (strategyTreeOut, error) {
@@ -94,7 +70,7 @@ func (s *Handlers) editorOps() []op.Op {
 			}),
 		common.Bind(s, common.RouteMeta("list_available_strategies", "/available_strats", "List the time-series strategy names the built binary offers", op.Read),
 			func(ctx context.Context, _ struct{}) (availableStratsOut, error) {
-				names, err := availableStrategies(ctx)
+				names, err := ddata.AvailableStrategies(ctx)
 				return availableStratsOut{Strategies: names}, err
 			}),
 		common.Bind(s, common.RouteMeta("edit_project_file", "/file_op", "Create, rename, move, copy or delete a file or folder of the strategy project", op.Edit),
@@ -133,25 +109,7 @@ func (s *Handlers) editorOps() []op.Op {
 				taskID, err := s.buildStrategy(ctx, &in)
 				return buildOut{TaskID: taskID}, err
 			}),
-		common.Bind(s, common.RouteMeta("run_data_tool", "/data_tools", "Start a data download, export, import, purge or correction task", op.Edit),
-			func(ctx context.Context, in dataToolsIn) (dataToolsOut, error) {
-				result, err := s.startDataTool(ctx, in.args(), nil)
-				if err != nil {
-					return dataToolsOut{}, err
-				}
-				switch result.code {
-				case 0, http.StatusOK:
-				case http.StatusUnauthorized:
-					// the plan needs the caller's confirmation: repeat with force
-					return dataToolsOut{}, &op.APIError{Code: mcp.CodeConflict, Stage: "confirmation", Field: "force", Reason: result.message}
-				default:
-					return dataToolsOut{}, &op.APIError{Code: mcp.CodeOfStatus(result.code), Stage: "data_tools", Reason: result.message, Status: result.code}
-				}
-				if result.task != nil {
-					return dataToolsOut{TaskID: &result.task.ID}, nil
-				}
-				return dataToolsOut{}, nil
-			}),
+		s.data.RunDataToolOp(),
 	}
 }
 
@@ -175,7 +133,7 @@ func (s *Handlers) strategyToolOps() []op.Op {
 				if err != nil {
 					return strategyListOut{}, err
 				}
-				names, err := availableStrategies(ctx)
+				names, err := ddata.AvailableStrategies(ctx)
 				if err != nil {
 					return strategyListOut{}, err
 				}

@@ -156,15 +156,15 @@ type runBtOut struct {
 	Path string `json:"path"`
 }
 
-// btReportOps are the backtest report reads and writes of the web UI.
-func (s *Handlers) btReportOps() []op.Op {
+// BtReportOps are the backtest report reads and writes of the web UI.
+func (s *Handlers) BtReportOps() []op.Op {
 	return []op.Op{
-		common.Bind(s, withPaging(common.ReadMeta("list_bt_tasks", "/bt_tasks", "List backtest tasks newest first"), 500, 20), s.listBtTaskPage),
+		common.Bind(s, WithPaging(common.ReadMeta("list_bt_tasks", "/bt_tasks", "List backtest tasks newest first"), 500, 20), s.listBtTaskPage),
 		common.Bind(s, common.ReadMeta("get_bt_options", "/bt_options", "List the strategies, periods and date ranges of stored tasks"),
 			func(ctx context.Context, _ struct{}) (report.Options, error) { return s.btOptions(ctx) }),
 		common.Bind(s, common.ReadMeta("get_bt_detail", "/bt_detail", "Read the report detail of one backtest task"),
-			func(ctx context.Context, in backtestTaskArgs) (map[string]any, error) {
-				return s.backtestSummary(ctx, &in)
+			func(ctx context.Context, in BacktestTaskArgs) (map[string]any, error) {
+				return s.BacktestSummary(ctx, &in)
 			}),
 		common.Bind(s, op.Meta{Name: "get_backtest_orders", Path: "/bt_orders", Level: op.Read, Idempotent: true,
 			Summary: "Read one page of backtest orders, sorted and filtered. Continue with next_cursor",
@@ -174,8 +174,8 @@ func (s *Handlers) btReportOps() []op.Op {
 		common.Bind(s, common.ReadMeta("get_bt_strat_tree", "/bt_strat_tree", "List the strategy source files saved with a report"), s.btStratTree),
 		common.Bind(s, common.ReadMeta("get_bt_strat_text", "/bt_strat_text", "Read one strategy source file saved with a report"), s.btStratText),
 		common.Bind(s, common.ReadMeta("get_bt_order_lifecycle", "/bt_order_lifecycle", "Read the recorded events of one backtest order"), s.btOrderLifecycle),
-		common.Bind(s, withPaging(common.ReadMeta("get_bt_logs", "/bt_logs", "Read a page of the backtest log, newest text first"), report.LogPageBytes, 10240), s.btLogPage),
-		common.Bind(s, withPaging(common.ReadMeta("get_process_logs", "/logs", "Read a page of the developer server's process log, newest text first"), 1<<20, 10240), s.processLogPage),
+		common.Bind(s, WithPaging(common.ReadMeta("get_bt_logs", "/bt_logs", "Read a page of the backtest log, newest text first"), report.LogPageBytes, 10240), s.btLogPage),
+		common.Bind(s, WithPaging(common.ReadMeta("get_process_logs", "/logs", "Read a page of the developer server's process log, newest text first"), 1<<20, 10240), s.processLogPage),
 		common.Bind(s, op.Meta{Name: "get_backtest_signals", Path: "/bt_signals", Level: op.Read, Idempotent: true,
 			Summary: "Read a bounded page of backtest signals and fills. Continue with next_cursor even on an empty page",
 			Paging:  &op.Paging{Max: report.SignalPageMax, Default: report.SignalPageDefault}}, s.btSignalPage),
@@ -187,11 +187,11 @@ func (s *Handlers) btReportOps() []op.Op {
 			func(ctx context.Context, in btDeleteIn) (report.DeleteResult, error) {
 				return s.deleteReports(ctx, in.IDs, in.Hashes)
 			}),
-		op.Operation[*Handlers, preflightArgs, *common.BacktestInspection]{
+		op.Operation[*Handlers, PreflightArgs, *common.BacktestInspection]{
 			Meta: op.Meta{Name: "backtest_preflight_ui", Method: "POST", Path: "/backtest_preflight", Level: op.Read, NoMCP: true,
 				Summary: "Validate editor YAML and inspect local K-line coverage"},
-			Handle: func(ctx context.Context, s *Handlers, in preflightArgs) (*common.BacktestInspection, error) {
-				inspection, err := s.backtestPreflightInspection(ctx, &in)
+			Handle: func(ctx context.Context, s *Handlers, in PreflightArgs) (*common.BacktestInspection, error) {
+				inspection, err := s.BacktestPreflightInspection(ctx, &in)
 				switch {
 				case errors.Is(err, errPreflightUnavailable):
 					return nil, fiber.NewError(fiber.StatusServiceUnavailable, err.Error())
@@ -205,12 +205,12 @@ func (s *Handlers) btReportOps() []op.Op {
 			Meta: op.Meta{Name: "run_backtest", Method: "POST", Path: "/run_backtest", Level: op.Run, NoMCP: true,
 				Summary: "Queue a backtest from editor YAML"},
 			Handle: func(ctx context.Context, s *Handlers, in runBtIn) (runBtOut, error) {
-				args := runBacktestArgs{Separate: in.Separate, Configs: in.Configs, Paths: in.Paths, DupMode: in.DupMode}
+				args := RunBacktestArgs{Separate: in.Separate, Configs: in.Configs, Paths: in.Paths, DupMode: in.DupMode}
 				resolved, err := s.DraftSecrets.Resolve(op.PrincipalSameOrigin(ctx), args.Configs, args.Paths)
 				if err != nil {
-					return runBtOut{}, httpFailure(err)
+					return runBtOut{}, HttpFailure(err)
 				}
-				task, err := s.submitBacktest(ctx, &args, nil)
+				task, err := s.SubmitBacktest(ctx, &args, nil)
 				if err != nil {
 					if resolved {
 						return runBtOut{}, common.BacktestDraftSubmitError(err)
@@ -223,8 +223,8 @@ func (s *Handlers) btReportOps() []op.Op {
 	}
 }
 
-// withPaging declares the limit bounds of a list operation.
-func withPaging(meta op.Meta, max, def int) op.Meta {
+// WithPaging declares the limit bounds of a list operation.
+func WithPaging(meta op.Meta, max, def int) op.Meta {
 	meta.Paging = &op.Paging{Max: max, Default: def}
 	return meta
 }
@@ -265,12 +265,12 @@ func (s *Handlers) listBacktests(ctx context.Context, args *backtestListArgs) ([
 	return rows, common.ReportErr(err)
 }
 
-type backtestTaskArgs struct {
+type BacktestTaskArgs struct {
 	TaskID   int64 `query:"task_id" json:"task_id" validate:"required"`
 	Research bool  `query:"research" json:"research,omitempty"`
 }
 
-func (s *Handlers) backtestSummary(ctx context.Context, args *backtestTaskArgs) (map[string]any, error) {
+func (s *Handlers) BacktestSummary(ctx context.Context, args *BacktestTaskArgs) (map[string]any, error) {
 	out, err := s.Reports().Detail(ctx, args.TaskID, args.Research)
 	return out, common.ReportErr(err)
 }

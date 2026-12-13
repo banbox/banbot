@@ -15,12 +15,12 @@ import (
 
 const mcpTaskMaxWaitMS = 5000
 
-type mcpTaskStatusArgs struct {
+type McpTaskStatusArgs struct {
 	TaskID int64 `json:"task_id" validate:"required,gt=0" jsonschema:"Persistent research task ID"`
 	WaitMS int64 `json:"wait_ms,omitempty" validate:"min=0,max=5000" jsonschema:"Wait up to this many milliseconds (0 to 5000) when a progress token is supplied"`
 }
 
-func (s *Handlers) prepareMCPTaskStatus(ctx context.Context) error {
+func (s *Handlers) PrepareMCPTaskStatus(ctx context.Context) error {
 	_, conn, err := s.Conn()
 	if err != nil {
 		return err
@@ -32,10 +32,10 @@ func (s *Handlers) prepareMCPTaskStatus(ctx context.Context) error {
 // Call after the submission transaction has been released. Its committed
 // task may already have advanced since the caller received the original row.
 func (s *Handlers) mcpLoadTaskView(ctx context.Context, task *ormu.Task) (any, error) {
-	return s.mcpGetTask(ctx, mcpTaskStatusArgs{TaskID: task.ID}, &mcp.Source{})
+	return s.McpGetTask(ctx, McpTaskStatusArgs{TaskID: task.ID}, &mcp.Source{})
 }
 
-func (s *Handlers) mcpGetTask(ctx context.Context, args mcpTaskStatusArgs, source *mcp.Source) (any, error) {
+func (s *Handlers) McpGetTask(ctx context.Context, args McpTaskStatusArgs, source *mcp.Source) (any, error) {
 	source.TaskID = &args.TaskID
 	_, conn, openErr := s.Conn()
 	if openErr != nil {

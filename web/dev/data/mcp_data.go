@@ -101,9 +101,9 @@ func (s *Handlers) seriesMCPOps() []op.Op {
 	}
 }
 
-func (s *Handlers) registerMCPData(r *mcp.Registry) {
+func (s *Handlers) RegisterMCPData(r *mcp.Registry) {
 	series := s.seriesMCPOps()
-	op.MCP(r, slices.Concat(opsNamed(s.symbolOps(), "list_symbols"), series[:2], opsNamed(s.dataOps(), "get_data_coverage"), series[2:])...)
+	op.MCP(r, slices.Concat(opsNamed(s.SymbolOps(), "list_symbols"), series[:2], opsNamed(s.DataOps(), "get_data_coverage"), series[2:])...)
 }
 
 func (s *Handlers) mcpDownload(ctx context.Context, args mcpDownloadArgs, source *mcp.Source) (any, error) {
@@ -119,7 +119,7 @@ func (s *Handlers) mcpDownload(ctx context.Context, args mcpDownloadArgs, source
 		}
 		dataArgs := &DataToolsArgs{Action: "download", Force: true, Market: strings.TrimSpace(args.Market),
 			Pairs: args.Pairs, Periods: args.Periods, StartMs: args.StartMS, EndMs: args.EndMS}
-		result, startErr := s.startDataTool(ctx, dataArgs, func(params ormu.AddTaskParams) (*ormu.Task, *common.TaskExecution, error) {
+		result, startErr := s.StartDataTool(ctx, dataArgs, func(params ormu.AddTaskParams) (*ormu.Task, *common.TaskExecution, error) {
 			return s.InsertMaintenanceTask(ctx, tx, params, func(id int64) error { return submission.Finish(ctx, tx, id) })
 		})
 		if startErr != nil {

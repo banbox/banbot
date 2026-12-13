@@ -59,11 +59,11 @@ func (s *Handlers) deployReady() error {
 	return nil
 }
 
-// deployOps are the paper deployment operations under /api/dev/deploy; they sit behind guardDeploy.
+// DeployOps are the paper deployment operations under /api/dev/deploy; they sit behind guardDeploy.
 // get_deploy_options and preview_deploy are also tools of the research MCP server (registerMCPDeployControls);
 // the other operations are REST only (NoMCP): the MCP server has its own start/stop with confirm gates and
 // a run view without logs (mcp_deployments.go).
-func (s *Handlers) deployOps() []op.Op {
+func (s *Handlers) DeployOps() []op.Op {
 	// m describes a route; ui marks the ones without an MCP tool, writes are POSTs.
 	m := func(name, path, summary string, level op.Level, ui bool) op.Meta {
 		meta := op.Meta{Name: name, Path: path, Summary: summary, Level: level, NoStore: true, NoMCP: ui, Idempotent: level == op.Read}
@@ -118,7 +118,7 @@ func (s *Handlers) deployOps() []op.Op {
 	}
 }
 
-// regDeployAPI mounts the deploy operations behind the local-only guard.
-func (s *Handlers) regDeployAPI(api fiber.Router) {
-	op.Fiber(api, op.FiberOptions{Before: []fiber.Handler{s.guardDeploy}}, s.deployOps()...)
+// RegDeployAPI mounts the deploy operations behind the local-only guard.
+func (s *Handlers) RegDeployAPI(api fiber.Router) {
+	op.Fiber(api, op.FiberOptions{Before: []fiber.Handler{s.guardDeploy}}, s.DeployOps()...)
 }

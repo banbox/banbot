@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 )
 
-func (s *Handlers) registerMCPScript(r *mcp.Registry) {
+func (s *Handlers) RegisterMCPScript(r *mcp.Registry) {
 	scriptmcp.Register(r, s.scriptEnv)
 }
 

@@ -7,10 +7,10 @@ import (
 // registerMCPCoverage adds the tools that bring the MCP surface level with the
 // research Web UI. Every tool reuses the service or handler behind the UI.
 func (s *DevServer) registerMCPCoverage(r *mcp.Registry) {
-	s.registerMCPKline(r)
-	s.registerMCPDataMaintenance(r)
-	s.registerMCPBacktestManagement(r)
-	s.registerMCPSetup(r)
-	s.registerMCPFactor(r)
-	s.registerMCPPackageStatus(r)
+	s.data.RegisterMCPKline(r)
+	s.data.RegisterMCPDataMaintenance(r)
+	s.backtest.RegisterMCPBacktestManagement(r)
+	s.deploy.RegisterMCPSetup(r)
+	s.research.RegisterMCPFactor(r)
+	s.deploy.RegisterMCPPackageStatus(r)
 }

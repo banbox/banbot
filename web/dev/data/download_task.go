@@ -7,16 +7,17 @@ import (
 	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banbot/web/dev/common"
 	"github.com/banbox/banbot/web/mcp"
+	"github.com/banbox/banbot/web/op"
 	tasks "github.com/banbox/banbot/web/workspace/task"
 	"github.com/banbox/banbot/web/workspace/task/sched"
 	"github.com/gofiber/fiber/v2"
 )
 
-type taskCenterMaintenance = tasks.Maintenance
+type TaskCenterMaintenance = tasks.Maintenance
 
 func isMaintenanceMode(mode string) bool { return tasks.IsMaintenanceMode(mode) }
 
-func maintenanceTaskParams(args *DataToolsArgs) (ormu.AddTaskParams, *taskCenterMaintenance) {
+func maintenanceTaskParams(args *DataToolsArgs) (ormu.AddTaskParams, *TaskCenterMaintenance) {
 	switch args.Action {
 	case "import", "download":
 	default:
@@ -27,17 +28,17 @@ func maintenanceTaskParams(args *DataToolsArgs) (ormu.AddTaskParams, *taskCenter
 		StartMS: args.StartMs, EndMS: args.EndMs})
 }
 
-func (s *Handlers) maintenanceTaskDetails(task *ormu.Task) *taskCenterMaintenance {
+func (s *Handlers) MaintenanceTaskDetails(task *ormu.Task) *TaskCenterMaintenance {
 	return tasks.MaintenanceOf(task)
 }
 
-func (s *Handlers) trackMaintenanceTask(task *ormu.Task, details *taskCenterMaintenance, cancel context.CancelFunc) *sched.MaintenanceRun {
+func (s *Handlers) trackMaintenanceTask(task *ormu.Task, details *TaskCenterMaintenance, cancel context.CancelFunc) *sched.MaintenanceRun {
 	return s.Sched.TrackMaintenance(task, details, cancel)
 }
 
-func (s *Handlers) canCancelMaintenanceTask(id int64) bool { return s.Sched.CanCancelMaintenance(id) }
+func (s *Handlers) CanCancelMaintenanceTask(id int64) bool { return s.Sched.CanCancelMaintenance(id) }
 
-func (s *Handlers) cancelMaintenanceTask(ctx context.Context, id int64, mode string) (*ormu.Task, error) {
+func (s *Handlers) CancelMaintenanceTask(ctx context.Context, id int64, mode string) (*ormu.Task, error) {
 	task, err := s.Sched.CancelMaintenance(ctx, id, mode)
 	return task, common.FaultError(err)
 }
@@ -55,7 +56,7 @@ type downloadTaskOut struct {
 	CreateAt    int64                  `json:"createAt"`
 	StartAt     int64                  `json:"startAt"`
 	StopAt      int64                  `json:"stopAt"`
-	Maintenance *taskCenterMaintenance `json:"maintenance"`
+	Maintenance *TaskCenterMaintenance `json:"maintenance"`
 }
 
 func (s *Handlers) getDownloadTask(ctx context.Context, in downloadTaskIn) (downloadTaskOut, error) {
@@ -71,5 +72,10 @@ func (s *Handlers) getDownloadTask(ctx context.Context, in downloadTaskIn) (down
 		return downloadTaskOut{}, fiber.ErrNotFound
 	}
 	return downloadTaskOut{ID: task.ID, Status: task.Status, Progress: task.Progress, Pairs: task.Pairs, Periods: task.Periods,
-		CreateAt: task.CreateAt, StartAt: task.StartAt, StopAt: task.StopAt, Maintenance: s.maintenanceTaskDetails(task)}, nil
+		CreateAt: task.CreateAt, StartAt: task.StartAt, StopAt: task.StopAt, Maintenance: s.MaintenanceTaskDetails(task)}, nil
+}
+
+// DownloadTaskOp is the get_download_task operation: the status of one data download task.
+func (s *Handlers) DownloadTaskOp() op.Op {
+	return common.Bind(s, common.ReadMeta("get_download_task", "/download_task", "Read the status of one data download task"), s.getDownloadTask)
 }

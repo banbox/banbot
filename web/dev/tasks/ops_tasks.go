@@ -3,6 +3,7 @@ package tasks
 import (
 	"context"
 	"github.com/banbox/banbot/web/dev/common"
+	dedit "github.com/banbox/banbot/web/dev/editor"
 	"github.com/banbox/banbot/web/op"
 	tasks "github.com/banbox/banbot/web/workspace/task"
 	"github.com/gofiber/fiber/v2"
@@ -47,17 +48,8 @@ type taskStatusOut struct {
 
 func (t taskStatusOut) RefTaskID() int64 { return t.ID }
 
-func (c cancelOut) RefTaskID() int64 { return c.ID }
-
-type cancelOut struct {
-	ID       int64  `json:"id"`
-	Status   int64  `json:"status"`
-	Stage    string `json:"stage"`
-	Terminal bool   `json:"terminal"`
-}
-
-// taskOps are the task center operations.
-func (s *Handlers) taskOps() []op.Op {
+// TaskOps are the task center operations.
+func (s *Handlers) TaskOps() []op.Op {
 	return []op.Op{
 		op.Operation[*Handlers, taskListIn, op.Page[taskCenterRow]]{
 			Meta: op.Meta{Name: "list_tasks", Path: "/tasks", Level: op.Read, Idempotent: true,
@@ -81,10 +73,10 @@ func (s *Handlers) taskOps() []op.Op {
 				return s.mcpCenterTaskStatus(ctx, in.ID)
 			},
 		}.Bind(s),
-		op.Operation[*Handlers, cancelIn, cancelOut]{
+		op.Operation[*Handlers, cancelIn, common.CancelOut]{
 			Meta: op.Meta{Name: "cancel_task", Method: "POST", Path: "/cancel_task", Level: op.Run, Exposure: op.ExposeLocal | op.ExposeRemote,
 				Summary: "Cancel a running research, download, import or script task"},
-			Handle: func(ctx context.Context, s *Handlers, in cancelIn) (cancelOut, error) {
+			Handle: func(ctx context.Context, s *Handlers, in cancelIn) (common.CancelOut, error) {
 				return s.cancelCenterTask(ctx, in.ID)
 			},
 		}.Bind(s),
@@ -119,17 +111,17 @@ func (s *Handlers) centerTaskDetail(ctx context.Context, id int64) (taskCenterDe
 		view.CanCancel = s.Sched.CanCancelLocked(task)
 		view.Error = tasks.Failure(task)
 		view.Log, view.LogPartial = s.researchTaskLog(task)
-	case scriptRunMode:
-		sv := scriptRunView(task)
-		view.Script, view.CanCancel = &sv.Info, s.canCancelScriptRun(task.ID)
+	case dedit.ScriptRunMode:
+		sv := dedit.ScriptRunViewOf(task)
+		view.Script, view.CanCancel = &sv.Info, s.editor.CanCancelScriptRun(task.ID)
 		if sv.Info.Error != nil {
 			view.Error = sv.Info.Error.Message
 		}
 	case common.BuildTaskMode:
-		view.Build, view.Error, view.Log, view.LogPartial = s.buildTaskDetails(task)
+		view.Build, view.Error, view.Log, view.LogPartial = s.editor.BuildTaskDetails(task)
 	case common.McpDownloadMode, common.DataImportMode:
-		view.Maintenance = s.maintenanceTaskDetails(task)
-		view.CanCancel = s.canCancelMaintenanceTask(task.ID)
+		view.Maintenance = s.data.MaintenanceTaskDetails(task)
+		view.CanCancel = s.data.CanCancelMaintenanceTask(task.ID)
 		if view.Maintenance != nil {
 			view.Maintenance.Failure = tasks.SafeText(view.Maintenance.Failure)
 			view.Maintenance.Archive = tasks.SafeText(view.Maintenance.Archive)
@@ -138,27 +130,27 @@ func (s *Handlers) centerTaskDetail(ctx context.Context, id int64) (taskCenterDe
 	return view, nil
 }
 
-func (s *Handlers) cancelCenterTask(ctx context.Context, id int64) (cancelOut, error) {
+func (s *Handlers) cancelCenterTask(ctx context.Context, id int64) (common.CancelOut, error) {
 	task, err := s.LookupCenterTask(ctx, id)
 	if err != nil {
-		return cancelOut{}, err
+		return common.CancelOut{}, err
 	}
 	switch task.Mode {
 	case "backtest", common.OptimizeMode:
 		task, err = s.CancelResearchTask(ctx, task.ID, task.Mode)
 	case common.McpDownloadMode, common.DataImportMode:
-		task, err = s.cancelMaintenanceTask(ctx, task.ID, task.Mode)
-	case scriptRunMode:
-		var view *ScriptRunView
-		if view, err = s.CancelScriptRun(ctx, task.ID); err == nil {
+		task, err = s.data.CancelMaintenanceTask(ctx, task.ID, task.Mode)
+	case dedit.ScriptRunMode:
+		var view *dedit.ScriptRunView
+		if view, err = s.editor.CancelScriptRun(ctx, task.ID); err == nil {
 			task.Status = view.Status
 		}
 	default:
-		return cancelOut{}, fiber.NewError(fiber.StatusConflict, "this task does not support cancellation")
+		return common.CancelOut{}, fiber.NewError(fiber.StatusConflict, "this task does not support cancellation")
 	}
 	if err != nil {
-		return cancelOut{}, err
+		return common.CancelOut{}, err
 	}
-	stage, terminal := mcpTaskLifecycle(task.Status)
-	return cancelOut{ID: task.ID, Status: task.Status, Stage: stage, Terminal: terminal}, nil
+	stage, terminal := tasks.Lifecycle(task.Status)
+	return common.CancelOut{ID: task.ID, Status: task.Status, Stage: stage, Terminal: terminal}, nil
 }

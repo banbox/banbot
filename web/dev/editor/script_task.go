@@ -16,16 +16,16 @@ import (
 	"time"
 )
 
-const scriptRunMode = scriptrun.Mode
+const ScriptRunMode = scriptrun.Mode
 
 type (
-	scriptRunInfo    = scriptrun.Info
+	ScriptRunInfo    = scriptrun.Info
 	ScriptRunView    = scriptrun.View
 	ScriptRunPage    = scriptrun.Page
 	ScriptRunRequest = scriptrun.Request
 )
 
-func scriptRunView(task *ormu.Task) ScriptRunView { return scriptrun.ViewOf(task) }
+func ScriptRunViewOf(task *ormu.Task) ScriptRunView { return scriptrun.ViewOf(task) }
 
 // newScriptRunner wires the script-run executor to this server's database, lifecycle and read providers.
 func (s *Handlers) newScriptRunner() *scriptrun.Runner {
@@ -77,7 +77,7 @@ func (s *Handlers) ScriptRunStatus(ctx context.Context, id int64) (*ScriptRunVie
 	return view, common.FaultError(err)
 }
 
-func (s *Handlers) canCancelScriptRun(id int64) bool { return s.scriptRuns.CanCancel(id) }
+func (s *Handlers) CanCancelScriptRun(id int64) bool { return s.scriptRuns.CanCancel(id) }
 
 // CancelScriptRun cancels a run executing in this process.
 func (s *Handlers) CancelScriptRun(ctx context.Context, id int64) (*ScriptRunView, error) {

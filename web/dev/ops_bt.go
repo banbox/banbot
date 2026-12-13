@@ -9,7 +9,7 @@ import (
 
 // btOps are the backtest, optimisation and task center operations (REST routes and MCP tools).
 func (s *DevServer) btOps() []op.Op {
-	return slices.Concat(s.taskOps(), s.btReportOps(), s.btExtOps(), s.optimizeOps())
+	return slices.Concat(s.tasks.TaskOps(), s.backtest.BtReportOps(), s.backtest.BtExtOps(s.data.DownloadTaskOp()), s.research.OptimizeOps())
 }
 
 // guardedOp names the routes that check the same-origin rule themselves, in addition to the server-wide rule.

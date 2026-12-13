@@ -6,15 +6,16 @@ import (
 	"errors"
 	"github.com/banbox/banbot/web/dev/common"
 	"github.com/banbox/banbot/web/mcp"
+	tasks "github.com/banbox/banbot/web/workspace/task"
 	"github.com/gofiber/fiber/v2"
 )
 
 const mcpTaskCenterResource = "banbot://tasks/v1/"
 
-func (s *Handlers) registerMCPTaskCenter(r *mcp.Registry) {
+func (s *Handlers) RegisterMCPTaskCenter(r *mcp.Registry) {
 	mcp.RegisterResourceTemplate(r, mcpTaskCenterResource+"{task_id}/status", "Task center status", "application/json", mcp.Read,
 		func(ctx context.Context, uri string) (string, error) {
-			id, err := mcpReportResourceID(uri, mcpTaskCenterResource, "/status")
+			id, err := common.McpReportResourceID(uri, mcpTaskCenterResource, "/status")
 			if err != nil {
 				return "", mcpCenterTaskNotFound("uri")
 			}
@@ -38,7 +39,7 @@ func (s *Handlers) mcpCenterTaskStatus(ctx context.Context, id int64) (taskStatu
 	if err != nil {
 		return taskStatusOut{}, mcpCenterTasksUnavailable()
 	}
-	stage, _ := mcpTaskLifecycle(task.Status)
+	stage, _ := tasks.Lifecycle(task.Status)
 	return taskStatusOut{ID: id, Mode: task.Mode, Status: task.Status, Stage: stage, Progress: task.Progress, CreatedMS: task.CreateAt}, nil
 }
 

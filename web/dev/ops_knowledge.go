@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"github.com/banbox/banbot/kb"
+	dbt "github.com/banbox/banbot/web/dev/backtest"
 	"github.com/banbox/banbot/web/dev/common"
 	"github.com/banbox/banbot/web/mcp"
 	"github.com/banbox/banbot/web/op"
@@ -38,7 +39,7 @@ func knowledgeOps() []op.Op {
 				return text, nil
 			}),
 		common.Pure(meta("get_config_schema", "Describe inline backtest YAML fields using the current configuration types"),
-			func(context.Context, struct{}) (any, error) { return mcpConfigSchema(), nil }),
+			func(context.Context, struct{}) (any, error) { return dbt.McpConfigSchema(), nil }),
 		common.Pure(meta("list_skills", "List built-in Banbot workflows"),
 			func(context.Context, struct{}) (any, error) { return kb.ListSkills(), nil }),
 		common.Pure(meta("get_skill", "Read a built-in Banbot workflow"),

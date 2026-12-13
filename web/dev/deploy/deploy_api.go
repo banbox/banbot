@@ -6,6 +6,7 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/opt"
 	"github.com/banbox/banbot/orm/ormu"
+	"github.com/banbox/banbot/web/dev/backtest"
 	"github.com/banbox/banbot/web/dev/common"
 	"github.com/banbox/banbot/web/workspace/deploy"
 	"github.com/banbox/banbot/web/workspace/report"
@@ -48,12 +49,12 @@ func (s *Handlers) deployResearchInput(ctx context.Context, request deploy.Reque
 		if err != nil {
 			return nil, err
 		}
-		task, readErr := getBacktestTask(ctx, q, request.TaskID)
+		task, readErr := backtest.GetBacktestTask(ctx, q, request.TaskID)
 		conn.Close()
 		if readErr != nil || task.Status != ormu.BtStatusDone {
 			return nil, fmt.Errorf("backtest is unavailable")
 		}
-		raw, readErr = s.backtestSnapshot(task)
+		raw, readErr = s.bt.BacktestSnapshot(task)
 		if readErr != nil {
 			return nil, readErr
 		}
@@ -61,11 +62,11 @@ func (s *Handlers) deployResearchInput(ctx context.Context, request deploy.Reque
 		if !common.OptimizeTrialValid(request.Trial) {
 			return nil, fmt.Errorf("invalid trial id")
 		}
-		task, err := s.getOptimizeTask(ctx, request.TaskID)
+		task, err := s.research.GetOptimizeTask(ctx, request.TaskID)
 		if err != nil {
 			return nil, err
 		}
-		results, err := s.getOptimizeTrials(ctx, task.ID, true)
+		results, err := s.research.OptimizeTrials(ctx, task.ID, true)
 		if err != nil {
 			return nil, err
 		}
@@ -73,7 +74,7 @@ func (s *Handlers) deployResearchInput(ctx context.Context, request deploy.Reque
 		if index < 0 || results.Trials[index].Status != "ok" {
 			return nil, fmt.Errorf("successful trial is unavailable")
 		}
-		input, err := s.optimizeSnapshot(task)
+		input, err := s.research.OptimizeSnapshot(task)
 		if err != nil {
 			return nil, err
 		}

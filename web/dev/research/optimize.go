@@ -26,7 +26,7 @@ type (
 	optimizeLaunch  = sched.OptimizeLaunch
 )
 
-func (s *Handlers) regOptimizeAPI(api fiber.Router) {
+func (s *Handlers) RegOptimizeAPI(api fiber.Router) {
 	if s.Data != nil && s.Data.Storage != nil {
 		s.Sched.StartOptimize()
 	}
@@ -99,12 +99,12 @@ func (s *Handlers) listOptimizeTasks(ctx context.Context, in optListIn) (op.Page
 	return op.NewPage(result, in.Limit, func(last OptimizeTask) string { return op.IntCursor(last.ID) }), nil
 }
 
-func (s *Handlers) getOptimizeTask(ctx context.Context, id int64) (*ormu.Task, error) {
+func (s *Handlers) GetOptimizeTask(ctx context.Context, id int64) (*ormu.Task, error) {
 	task, err := s.Sched.OptimizeTask(ctx, id)
 	return task, common.FaultError(err)
 }
 
-func (s *Handlers) optimizeSnapshot(task *ormu.Task) ([]byte, error) {
+func (s *Handlers) OptimizeSnapshot(task *ormu.Task) ([]byte, error) {
 	if !tasks.ValidOptimizePath(task.Path) {
 		return nil, fiber.NewError(fiber.StatusBadRequest, "invalid optimization task path")
 	}
@@ -112,11 +112,12 @@ func (s *Handlers) optimizeSnapshot(task *ormu.Task) ([]byte, error) {
 }
 
 func (s *Handlers) GetOptimizeTrials(ctx context.Context, id int64) (*OptimizeResults, error) {
-	return s.getOptimizeTrials(ctx, id, false)
+	return s.OptimizeTrials(ctx, id, false)
 }
 
-func (s *Handlers) getOptimizeTrials(ctx context.Context, id int64, includeDrafts bool) (*OptimizeResults, error) {
-	task, err := s.getOptimizeTask(ctx, id)
+// OptimizeTrials reads the trials of an optimization; includeDrafts adds the draft payloads.
+func (s *Handlers) OptimizeTrials(ctx context.Context, id int64, includeDrafts bool) (*OptimizeResults, error) {
+	task, err := s.GetOptimizeTask(ctx, id)
 	if err != nil {
 		return nil, err
 	}
@@ -125,7 +126,7 @@ func (s *Handlers) getOptimizeTrials(ctx context.Context, id int64, includeDraft
 }
 
 func (s *Handlers) getOptimizeDetailCore(ctx context.Context, id int64, trial string) (fiber.Map, error) {
-	task, err := s.getOptimizeTask(ctx, id)
+	task, err := s.GetOptimizeTask(ctx, id)
 	if err != nil {
 		return nil, err
 	}
