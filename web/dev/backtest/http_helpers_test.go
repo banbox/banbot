@@ -12,8 +12,7 @@ import (
 	"github.com/gofiber/fiber/v2"
 )
 
-func newWebApp() *fiber.App                { return base.NewApp() }
-func webBasicAuth(pw string) fiber.Handler { return base.BasicAuth(pw) }
+func newWebApp() *fiber.App { return base.NewApp() }
 
 // btExtAddTask inserts a backtest task row.
 func btExtAddTask(t *testing.T, server *Handlers, params ormu.AddTaskParams) *ormu.Task {

@@ -3,7 +3,6 @@
 package fail
 
 import (
-	"fmt"
 	"strings"
 )
 
@@ -54,11 +53,6 @@ func NotFound(field, reason string) *Error {
 // Unavailable is a runtime that cannot serve the request.
 func Unavailable(reason string) *Error { return &Error{Kind: KindUnavailable, Reason: reason} }
 
-// Conflict is a request that collides with running work.
-func Conflict(field, reason string) *Error {
-	return &Error{Kind: KindConflict, Field: field, Reason: reason}
-}
-
 // Failed is an internal failure of a stage.
 func Failed(stage, field, reason string) *Error {
 	return &Error{Kind: KindFailed, Stage: stage, Field: field, Reason: reason}
@@ -84,11 +78,6 @@ func WithStatus(status int, reason string) *Error {
 
 // New returns a failure with an explicit status and message.
 func New(status int, msg string) *Error { return WithStatus(status, msg) }
-
-// Newf formats the message.
-func Newf(status int, format string, args ...any) *Error {
-	return WithStatus(status, fmt.Sprintf(format, args...))
-}
 
 // WithFields returns a failure that also carries per-field reasons.
 func WithFields(status int, msg string, fields map[string]string) *Error {

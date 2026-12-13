@@ -229,7 +229,7 @@ data/feaserver gRPC 特征服务（FeaFeeder）       只依赖根包；监听�
 | source_catalog.go | `DataSourceCatalog`：数据源注册、工厂、状态；按 Runtime 生成独立实例并经 `BindEnv(Env)` 绑定运行时（`EnvBinder`、`HistoryDownloadController`）；`IsolateDefinitions`（测试隔离静态定义表） |
 | funding_rate_source.go | 内置永续合约资金费率数据源 `FundingRateDataSource`（`funding_rate`，默认 `8h`，表 `funding_rate_8h`，字段 `rate`）：优先通过 `venue.FetchFundingRateArchive` 拉取月度归档、近月回退 `FetchFundingRateHistory`，以 `EndMS=结算时刻` 落库避免前视，遵循 `NetDisable` 与 `bt_no_kline_download` |
 | refseries_sources.go | 内置数据源 `yield_curve`/`swap_rate`/`fx_rate`（`RefSeriesSource`）：按能力在运行时的数据场所中选源，走通用补齐 |
-| refseries_runner.go | 参考数据的定时同步：`SyncReferenceData`（成分、收益率曲线、汇率、隔夜利息）与 `StartReferenceSync`；“近期已同步”记忆是调用方持有的 `RefSyncMemo`（`RefSyncOptions.Memo`，缺省则只在单次运行内记忆，`StartReferenceSync` 为其循环持有一个） |
+| refseries_runner.go | 参考数据同步：`SyncReferenceData`（成分、收益率曲线、汇率、隔夜利息）；“近期已同步”记忆是调用方持有的 `RefSyncMemo`（`RefSyncOptions.Memo`，缺省则只在单次运行内记忆） |
 | open_interest_source.go | 内置合约持仓量与多空比数据源 `OpenInterestDataSource`（`open_interest`，默认 `5m`，支持 `5m/15m/30m/1h/2h/4h/6h/12h/1d`，表 `open_interest_<tf>`，字段 `oi`/`oi_value`/`top_ls_pos_ratio`/`top_ls_acc_ratio`/`global_ls_ratio`/`taker_ls_vol_ratio`）：经 `venue.FetchDerivativesMetrics` 衔接归档与近端 REST，缺失列存显式 `NULL`，区间 `[T-tfMS, T)`、`EndMS=T` 无前视，遵循 `NetDisable` 与 `bt_no_kline_download` |
 | price_kline_source.go | 内置合约价格指数 OHLC 数据源 `PriceKlineDataSource`（`mark_kline` / `index_kline` / `premium_kline`，默认 `1m`，支持 `1m..1M` 多周期，表 `<source>_<tf>`，字段 `open`/`high`/`low`/`close`）：优先经 `venue.FetchPriceOHLCVArchive` 拉取归档、近端衔接 `FetchOHLCV(params["price"])`，保留零成交量与负溢价率极值，区间 `[TimeMS, TimeMS+tfMS)`、`EndMS=TimeMS+tfMS` 无前视，遵循 `NetDisable` 与 `bt_no_kline_download` |
 | func_source.go | 用函数回调注册数据源（`FuncDataSource`，`RegisterFuncDataSource`） |
@@ -291,7 +291,7 @@ data/feaserver gRPC 特征服务（FeaFeeder）       只依赖根包；监听�
 | subscription_install.go | `SubscriptionInstallation` 状态机（Planned→Warming→Verified→Active→Closed，每个转移一个函数）、源分组、emit/pending/activate、Stop/Join |
 | install_plan.go | `InstallLivePlan`/`PrepareLivePlan`/`prepareLivePlan`：在数据源目录上安装计划（函数，不是目录方法） |
 | subscription_warmup.go | 安装的预热阶段：`warmupLive`（读闭合历史）、`verifiedLiveWarmup`（边界与连续性）、`warmupReady` |
-| live_deps.go | `LiveProvider.pairIdentity` 与实盘 feeder 的准入检查 |
+| live_deps.go | 实盘 feeder 的准入检查 |
 | down_emit.go | `DownEmitHourKlines`：小时级修复推送 |
 
 #### data/spider 采集进程
@@ -693,7 +693,7 @@ K 线只存原始价；复权全部由因子线在读取后计算。
 
 - **下载** `SyncYieldCurve`/`SyncFXRates`/`SyncSwapRates`，前两者经 `SyncRefSeries`：以序列已存的覆盖范围为水位：尾部 `[已存数据终点 - 7 天, 终点)` 每次都请求（来源常晚一天公布并修正最近几天，重写是 upsert），且只把有行的日子记为已覆盖，迟公布的一天由之后的同步补上；尾部之前只请求 `[起点, 尾部)` 中从未问过的部分，问过即记为已回答（来源首日之前的历史只问一次）。
 - **数据源**（data/source/refseries_sources.go）三个序列都注册为内置数据源，策略可像其他序列一样订阅并由通用补齐下载：`yield_curve` 选 `Product` 指明的数据场所，`fx_rate` 选第一个挂有该货币对的数据场所（`Product` 非空时限定该场所），`swap_rate` 用品种所在市场的数据场所且只能取到当日值。场所没有相应能力时返回空而不报错。通用补齐会把请求过的范围记为已回答，即使来源尚未公布最新一天；该日由定时同步的 7 天回看补上。
-- **定时同步**（data/source/refseries_runner.go）`SyncReferenceData(ctx, storage, catalog, markets, RefSyncOptions)` 对各市场的数据场所按能力同步配置的分组（`Groups`，或 `GroupKinds` 列出的某类全部分组）、曲线、货币对与隔夜利息，逐项给出 `RefSyncItem`；单项失败不影响其余项。分组以库内水位判断是否在 `MaxAgeMS`（默认 20 小时）内已同步，序列项以进程内的上次同步时间判断。`StartReferenceSync` 立即执行一次并按间隔重复。参考数据有自己的节奏，不挂在 K 线下载上。
+- **参考数据同步**（data/source/refseries_runner.go）`SyncReferenceData(ctx, storage, catalog, markets, RefSyncOptions)` 对各市场的数据场所按能力同步配置的分组（`Groups`，或 `GroupKinds` 列出的某类全部分组）、曲线、货币对与隔夜利息，逐项给出 `RefSyncItem`；单项失败不影响其余项。分组以库内水位判断是否在 `MaxAgeMS`（默认 20 小时）内已同步，序列项以进程内的上次同步时间判断。由调用方按自己的节奏重复调用。参考数据有自己的节奏，不挂在 K 线下载上。
 - **汇率读接口** `FXRates`（orm/refdata/refseries_fx.go），函数形式 `FXRateFunc = func(from, to string, tsMS int64) (rate float64, ok bool)`：
   - 语义：取时间不晚于 `tsMS` 的最新汇率（可设 `MaxStaleMS` 拒绝过旧的值）；`from == to` 为 `1, true`；依次尝试直接报价、反向报价（取倒数）、经 `Base` 再经 `Pivots` 中各货币的三角换算（两腿同一时刻）；都没有则 `0, false`，绝不返回 `0, true` 或默认 1。
   - 等值货币（稳定币与其锚定币）不写死：`FXOptions.Aliases`（货币 → 视同的货币）由组合根从配置填入，默认为空。

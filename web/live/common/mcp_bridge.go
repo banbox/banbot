@@ -39,32 +39,12 @@ func liveCoreError(err error) error {
 	return err
 }
 
-// liveCore runs a core of a dashboard read for the authenticated account.
-func liveCore[Out any](out Out, err error) (any, error) {
-	if err != nil {
-		return nil, liveCoreError(err)
-	}
-	return out, nil
-}
-
-func liveSymbolArg(field, symbol string, required bool) error {
-	if symbol == "" && !required {
-		return nil
-	}
-	if !LiveSymbolTxt.MatchString(symbol) {
-		return LiveToolError("validation", field, "expected a symbol such as BTC/USDT:USDT")
-	}
-	return nil
-}
-
 func LiveRange(startMS, endMS int64) error {
 	if startMS < 0 || endMS < 0 || endMS != 0 && endMS <= startMS {
 		return LiveToolError("validation", "range", "expected a nonnegative start before end")
 	}
 	return nil
 }
-
-func trimmedLen(s string, max int) bool { return len(strings.TrimSpace(s)) <= max }
 
 // writeJournal returns the idempotency journal of this handler set.
 func (h *Core) WriteJournal() *mcp.Idempotency {

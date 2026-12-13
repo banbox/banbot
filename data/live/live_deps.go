@@ -21,22 +21,3 @@ func checkLiveInstrument(deps *data.RuntimeDeps, exs *orm.Instrument) *errs.Erro
 	}
 	return nil
 }
-
-// pairIdentity returns the spider identity (data venue, venue market type) of a pair of this provider: the
-// identity of the market that serves its instrument.
-func (p *LiveProvider) pairIdentity(pair int32) (string, string) {
-	if exchangeName, market := p.Deps.Identity(); exchangeName != "" || p.Symbols == nil {
-		// one data identity for the whole runtime
-		return exchangeName, market
-	}
-	if p.SeriesWatcher != nil {
-		if exchangeName, market, ok := p.SeriesWatcher.watchedIdentity(pair); ok {
-			return exchangeName, market
-		}
-	}
-	ins := p.Symbols.BySID(pair)
-	if ins == nil {
-		return "", ""
-	}
-	return p.Deps.For(ins).Identity()
-}
