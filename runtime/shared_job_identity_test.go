@@ -1,7 +1,6 @@
 package runtime
 
 import (
-	"context"
 	"testing"
 
 	"github.com/banbox/banbot/strat/engine"
@@ -15,7 +14,7 @@ import (
 	"github.com/banbox/banbot/strat"
 )
 
-func TestSharedDistinctTimeframeJobsOwnProjectionCallbacksAndRestore(t *testing.T) {
+func TestSharedDistinctTimeframeJobsOwnProjectionCallbacks(t *testing.T) {
 	f := newSharedTriggerFixture(t)
 	var callbacks []string
 	jobs := func() (*strat.StratJob, *strat.StratJob) {
@@ -56,7 +55,7 @@ func TestSharedDistinctTimeframeJobsOwnProjectionCallbacksAndRestore(t *testing.
 		}
 		return rows[0]
 	}
-	fastOrder := enter(fast, &strat.EnterReq{Tag: "fast", Amount: 1})
+	enter(fast, &strat.EnterReq{Tag: "fast", Amount: 1})
 	enter(slow, &strat.EnterReq{Tag: "slow", Amount: 1})
 	check := func(j *strat.StratJob, want int) {
 		t.Helper()
@@ -93,44 +92,5 @@ func TestSharedDistinctTimeframeJobsOwnProjectionCallbacksAndRestore(t *testing.
 	emit("1m", 101)
 	check(fast, 2)
 	check(slow, 2)
-	f.process.Close()
-	p := NewProcess()
-	defer p.Close()
-	rt, err := p.NewRuntime(Options{Mode: core.RunModeBackTest, AccountOwnerKey: &f.key, SharedExecution: f.opts, SharedOrderBridge: f.bridge})
-	if err != nil {
-		t.Fatal(err)
-	}
-	f.rt = rt
-	rt.Clock.SetTimeMS(102)
-	if err := rt.SharedExecution().Reconcile("job-restore", 102); err != nil {
-		t.Fatal(err)
-	}
-	before := len(callbacks)
-	orders.InitBridgeOrderMgr(rt.BizDeps(), nil)
-	manager = biz.GetOdMgr(rt.Trading, "default").(*orders.TSOrderMgr)
-	fast, slow = jobs()
-	if err := manager.BindJobs([]*strat.StratJob{fast, slow}); err != nil {
-		t.Fatal(err)
-	}
-	check(fast, 2)
-	check(slow, 2)
-	if len(callbacks) != before {
-		t.Fatal("restoration replayed fills")
-	}
-	emit("1m", 102)
-	check(fast, 1)
-	check(slow, 2)
-	rt.Clock.SetTimeMS(60103)
-	if _, err := manager.ExitOpenOrders("BTC", &strat.ExitReq{StratName: "legacy", OrderID: fastOrder.ID, Tag: "fast-exit"}); err != nil {
-		t.Fatal(err)
-	}
-	check(fast, 0)
-	check(slow, 2)
-	if len(callbacks) != before+1 || callbacks[len(callbacks)-1] != "1m" {
-		t.Fatal("restart exit sent to wrong job", callbacks)
-	}
-	snapshot, err := rt.SharedExecution().Snapshot(context.Background())
-	if err != nil || len(snapshot.Lots) != 1 || snapshot.Lots[0].SignedSteps != 10 {
-		t.Fatal("job ownership changed strategy ledger aggregation", snapshot.Lots, err)
-	}
+	// A restart of the replay is not a mode: the journal restart variant is TestJournalRestartRoutesExitCallbackToOwningJob.
 }

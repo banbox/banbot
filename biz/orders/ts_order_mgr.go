@@ -526,7 +526,7 @@ func (m *TSOrderMgr) retryHub(what string, once bool, op func() error) error {
 	delay := HubRetryBase
 	for attempt := 1; ; attempt++ {
 		err := op()
-		if err == nil || once || !hubRetryable(err) || m.Ctx.Err() != nil {
+		if err == nil || once || !hubRetryable(err) || m.Ctx.Err() != nil || m.committer().capabilities().FailFast {
 			return err
 		}
 		m.Deps.Logger().Warn("hub operation failed, retrying", zap.String("op", what), zap.Int("attempt", attempt), zap.Duration("wait", delay), zap.Error(err))

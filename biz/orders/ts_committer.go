@@ -47,6 +47,9 @@ type tsCommitter interface {
 type tsCapabilities struct {
 	// LeverageChange lets an entry request a leverage other than the account's; the Hub owner refuses it.
 	LeverageChange bool
+	// FailFast returns a transient hub failure to the caller instead of retrying it with wall-clock back-off. A
+	// replay is single-threaded on the simulated clock: waiting would block it, so the caller decides.
+	FailFast bool
 	// OrderChangedStates, when non-nil, restricts OdChgOrderChanged callbacks to these order states. nil reports
 	// every OrderState event of the lot (the live rule).
 	OrderChangedStates map[ledger.RealOrderState]bool
@@ -146,7 +149,7 @@ func (c replayCommitter) archives() bool              { return false }
 
 func (c replayCommitter) capabilities() tsCapabilities {
 	// the replay reports an order change when the venue acknowledges, fills partly, cancels or rejects it
-	return tsCapabilities{OrderChangedStates: map[ledger.RealOrderState]bool{
+	return tsCapabilities{FailFast: true, OrderChangedStates: map[ledger.RealOrderState]bool{
 		ledger.OrderAcknowledged: true, ledger.OrderPartial: true, ledger.OrderCanceled: true, ledger.OrderRejected: true}}
 }
 
