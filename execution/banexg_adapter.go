@@ -191,6 +191,9 @@ func NewBanexgAdapter(ctx context.Context, exchange banexg.BanExchange, config B
 // the account sends orders: Submit refuses orders until then, so a venue that
 // kept a different leverage never receives an order sized for the declared one.
 // Setting the same value again is harmless, so a restart simply reapplies it.
+// Bound reports whether the receiver is non-nil.
+func (a *BanexgAdapter) Bound() bool { return a != nil }
+
 func (a *BanexgAdapter) ApplyLeverage(ctx context.Context) error {
 	if a.leveraged.Load() {
 		return nil

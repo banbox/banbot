@@ -76,6 +76,17 @@ type PaperAdapter struct {
 	cals      calendars             // trading calendars for the settlement date of bond trades (SetCalendars)
 }
 
+// Simulated implements SimulatedVenue.
+func (a *PaperAdapter) Simulated() SimulatedVenue {
+	if a == nil {
+		return nil
+	}
+	return a
+}
+
+// Bound reports whether the receiver is non-nil.
+func (a *PaperAdapter) Bound() bool { return a != nil }
+
 // SetCalendars gives the simulated venue the trading calendars it counts the accrued interest of a bond trade
 // to the settlement date by (the account store takes the same source).
 func (a *PaperAdapter) SetCalendars(src CalendarSource) { a.cals.set(src) }

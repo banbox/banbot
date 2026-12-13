@@ -29,8 +29,8 @@ func (b *SharedAccountBorrow) ApplyPaperFunding(callerCtx context.Context, event
 	}
 	applied := false
 	err := b.use(func(s *SharedAccount) error {
-		paper, ok := s.opts.Adapter.(*PaperAdapter)
-		if !ok || paper == nil {
+		paper, ok := simulatedVenue(s.opts.Adapter)
+		if !ok {
 			return errors.New("execution: paper funding requires a simulated account")
 		}
 		return s.owner.DoLocal(s.owner.Token(), func(ctx context.Context) error {
@@ -48,11 +48,9 @@ func (b *SharedAccountBorrow) ApplyPaperFunding(callerCtx context.Context, event
 			if err != nil {
 				return err
 			}
-			delta := dnum.Zero
-			paper.mu.Lock()
-			defer paper.mu.Unlock()
-			err = paper.mutatePaperLocked(ctx, paperOperation{Kind: "cash", Cash: &delta}, func(ctx context.Context) error {
-				err = s.store.commit(ctx, func(tx *storeTxn) error {
+			applied, err = paper.ApplyFundingWith(ctx, func(ctx context.Context, delta *dnum.Dec) (bool, error) {
+				applied := false
+				err := s.store.commit(ctx, func(tx *storeTxn) error {
 					fresh, err := s.store.recordEvent(tx, event.ID, "PaperFunding", body)
 					if err != nil || !fresh {
 						return err
@@ -83,7 +81,7 @@ func (b *SharedAccountBorrow) ApplyPaperFunding(callerCtx context.Context, event
 						virtual = virtual.Add(dnum.NewFromInt(lot.SignedSteps))
 						amount := event.Instrument.Notional(lot.SignedSteps, event.Mark).Mul(event.Rate).Neg().Round(event.Instrument.MoneyScale)
 						byStrategy[lot.Strategy] = byStrategy[lot.Strategy].Add(amount)
-						delta = delta.Add(amount)
+						*delta = delta.Add(amount)
 					}
 					if !virtual.Equal(actual) {
 						return errors.New("execution: unassigned funding exposure requires reconciliation")
@@ -109,16 +107,13 @@ func (b *SharedAccountBorrow) ApplyPaperFunding(callerCtx context.Context, event
 							return err
 						}
 					}
-					if err := s.store.commitAccountEvent(tx, event.ID, delta, nil); err != nil {
+					if err := s.store.commitAccountEvent(tx, event.ID, *delta, nil); err != nil {
 						return err
 					}
 					applied = true
 					return nil
 				})
-				if err == nil && applied {
-					paper.cash = paper.cash.Add(delta)
-				}
-				return err
+				return applied, err
 			})
 			return err
 		})
@@ -127,4 +122,22 @@ func (b *SharedAccountBorrow) ApplyPaperFunding(callerCtx context.Context, event
 		b.service.notifyCommitted()
 	}
 	return applied && err == nil, err
+}
+
+// ApplyFundingWith journals a simulated cash change under the venue lock: commit posts the ledger side, fills
+// delta and reports whether it applied; the venue cash then moves by delta.
+func (a *PaperAdapter) ApplyFundingWith(ctx context.Context, commit func(ctx context.Context, delta *dnum.Dec) (bool, error)) (bool, error) {
+	delta := dnum.Zero
+	applied := false
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	err := a.mutatePaperLocked(ctx, paperOperation{Kind: "cash", Cash: &delta}, func(ctx context.Context) error {
+		var err error
+		applied, err = commit(ctx, &delta)
+		if err == nil && applied {
+			a.cash = a.cash.Add(delta)
+		}
+		return err
+	})
+	return applied, err
 }

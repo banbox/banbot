@@ -48,7 +48,7 @@ func (o SharedExecutionOptions) Validate() error {
 		return errors.New("execution: invalid takeover strategy")
 	}
 	if o.Memory {
-		if paper, simulated := o.Adapter.(*PaperAdapter); !simulated || paper == nil || o.StorePath != "" || o.SenderLeaseDir != "" {
+		if _, simulated := simulatedVenue(o.Adapter); !simulated || o.StorePath != "" || o.SenderLeaseDir != "" {
 			return errors.New("execution: memory account requires a simulated venue and no store or sender lease paths")
 		}
 		if o.HistoryPath != "" && !filepath.IsAbs(o.HistoryPath) {
@@ -72,12 +72,8 @@ func adapterBound(a ExecutionAdapter) (ok bool) {
 	switch v := a.(type) {
 	case nil:
 		return false
-	case *PaperAdapter:
-		if v == nil {
-			return false
-		}
-	case *BanexgAdapter:
-		if v == nil {
+	case boundAdapter:
+		if !v.Bound() {
 			return false
 		}
 	}
@@ -145,7 +141,7 @@ func NewSharedAccount(owner *AccountHandle, opts SharedExecutionOptions) (*Share
 	store.UseEnv(env)
 	if opts.Calendars != nil {
 		env.SetCalendars(opts.Calendars)
-		if paper, ok := opts.Adapter.(*PaperAdapter); ok && paper != nil {
+		if paper, ok := simulatedVenue(opts.Adapter); ok {
 			paper.SetCalendars(opts.Calendars)
 		}
 	}

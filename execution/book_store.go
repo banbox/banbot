@@ -41,6 +41,14 @@ func (s *Store) BindInstruments(instruments ...Instrument) error {
 	return nil
 }
 
+// boundByID returns the descriptor bound under id (BindInstruments).
+func (s *Store) boundByID(id string) (Instrument, bool) {
+	s.boundMu.RLock()
+	defer s.boundMu.RUnlock()
+	known, ok := s.bound[id]
+	return known, ok
+}
+
 // boundInstrument returns the descriptor with its rule set attached.
 func (s *Store) boundInstrument(inst Instrument) (Instrument, error) {
 	if inst.Rules != nil {

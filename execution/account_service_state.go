@@ -67,8 +67,8 @@ func (b *SharedAccountBorrow) AdvancePaperQuote(callerCtx context.Context, id st
 }
 
 func (s *SharedAccount) AdvancePaperQuote(ctx context.Context, id string, quote VisibleQuote, nowMS int64) error {
-	paper, ok := s.opts.Adapter.(*PaperAdapter)
-	if !ok || paper == nil {
+	paper, ok := simulatedVenue(s.opts.Adapter)
+	if !ok {
 		// Live and wrapped adapters deliver their own venue reports.
 		return nil
 	}

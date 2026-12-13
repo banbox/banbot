@@ -349,46 +349,64 @@ func (b *SharedAccountBorrow) ApplyTerminalSettlement(event TerminalSettlement) 
 	var applied bool
 	err := b.use(func(s *SharedAccount) error {
 		return s.owner.DoLocal(s.owner.Token(), func(ctx context.Context) error {
-			paper, ok := s.opts.Adapter.(*PaperAdapter)
+			paper, ok := simulatedVenue(s.opts.Adapter)
 			if !ok {
 				return errors.New("execution: cash terminal instruments require a paper adapter")
 			}
-			// Validate venue state before the durable commit without changing it.
-			paper.mu.Lock()
-			defer paper.mu.Unlock()
-			if err := event.validate(); err != nil {
-				return err
-			}
-			if err := paper.validateTerminalSettlementLocked(event); err != nil {
-				return err
-			}
-			snapshot, err := s.store.Snapshot(ctx)
-			if err != nil {
-				return err
-			}
-			actualSteps := int64(0)
-			for _, position := range snapshot.ActualPositions {
-				if position.Instrument.ID == event.Instrument.ID {
-					actualSteps = position.SignedSteps
-				}
-			}
-			if actualSteps != paper.positions[event.Instrument.ID].steps || !snapshot.AccountSettledCash.Equal(paper.cash) {
-				return errors.New("execution: terminal settlement requires reconciled paper cash and actual quantities")
-			}
-			return paper.mutatePaperLocked(ctx, paperOperation{Kind: "terminal", Terminal: &event}, func(ctx context.Context) error {
-				applied, err = s.store.ApplyTerminalSettlement(ctx, event)
-				if err != nil || !applied {
+			var err error
+			applied, err = paper.ApplyTerminalSettlementWith(ctx, event, func(cash dnum.Dec, steps int64) error {
+				snapshot, err := s.store.Snapshot(ctx)
+				if err != nil {
 					return err
 				}
-				_, err = paper.applyTerminalSettlementLocked(event)
-				return err
+				actualSteps := int64(0)
+				for _, position := range snapshot.ActualPositions {
+					if position.Instrument.ID == event.Instrument.ID {
+						actualSteps = position.SignedSteps
+					}
+				}
+				if actualSteps != steps || !snapshot.AccountSettledCash.Equal(cash) {
+					return errors.New("execution: terminal settlement requires reconciled paper cash and actual quantities")
+				}
+				return nil
+			}, func(ctx context.Context) (bool, error) {
+				return s.store.ApplyTerminalSettlement(ctx, event)
 			})
+			return err
 		})
 	})
 	if err == nil && applied {
 		b.service.notifyCommitted()
 	}
 	return applied && err == nil, err
+}
+
+// ApplyTerminalSettlementWith validates the venue state before the durable commit without changing it, hands the
+// venue's cash and position to prepare, then lets commit post the ledger side and settles the venue when it
+// applied.
+func (a *PaperAdapter) ApplyTerminalSettlementWith(ctx context.Context, event TerminalSettlement, prepare func(cash dnum.Dec, steps int64) error, commit func(context.Context) (bool, error)) (bool, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if err := event.validate(); err != nil {
+		return false, err
+	}
+	if err := a.validateTerminalSettlementLocked(event); err != nil {
+		return false, err
+	}
+	if err := prepare(a.cash, a.positions[event.Instrument.ID].steps); err != nil {
+		return false, err
+	}
+	var applied bool
+	err := a.mutatePaperLocked(ctx, paperOperation{Kind: "terminal", Terminal: &event}, func(ctx context.Context) error {
+		var err error
+		applied, err = commit(ctx)
+		if err != nil || !applied {
+			return err
+		}
+		_, err = a.applyTerminalSettlementLocked(event)
+		return err
+	})
+	return applied, err
 }
 
 func (a *PaperAdapter) validateTerminalSettlementLocked(event TerminalSettlement) error {

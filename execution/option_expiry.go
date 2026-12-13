@@ -313,34 +313,45 @@ func (b *SharedAccountBorrow) ApplyOptionExpiry(event OptionExpiry) (bool, error
 	var applied bool
 	err := b.use(func(s *SharedAccount) error {
 		return s.owner.DoLocal(s.owner.Token(), func(ctx context.Context) error {
-			paper, ok := s.opts.Adapter.(*PaperAdapter)
+			paper, ok := simulatedVenue(s.opts.Adapter)
 			if !ok {
 				return errors.New("execution: cash options require a paper adapter")
 			}
-			// Validate venue state before the durable commit without changing it.
-			paper.mu.Lock()
-			defer paper.mu.Unlock()
-			if err := event.validate(); err != nil {
-				return err
-			}
-			if err := paper.validateOptionExpiryLocked(event); err != nil {
-				return err
-			}
 			var err error
-			return paper.mutatePaperLocked(ctx, paperOperation{Kind: "option", Option: &event}, func(ctx context.Context) error {
-				applied, err = s.store.ApplyOptionExpiry(ctx, event)
-				if err != nil || !applied {
-					return err
-				}
-				paper.applyOptionExpiryLocked(event)
-				return nil
+			applied, err = paper.ApplyOptionExpiryWith(ctx, event, func(ctx context.Context) (bool, error) {
+				return s.store.ApplyOptionExpiry(ctx, event)
 			})
+			return err
 		})
 	})
 	if err == nil && applied {
 		b.service.notifyCommitted()
 	}
 	return applied && err == nil, err
+}
+
+// ApplyOptionExpiryWith validates the venue state before the durable commit without changing it, then lets commit
+// post the ledger side and applies the venue side when it applied.
+func (a *PaperAdapter) ApplyOptionExpiryWith(ctx context.Context, event OptionExpiry, commit func(context.Context) (bool, error)) (bool, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if err := event.validate(); err != nil {
+		return false, err
+	}
+	if err := a.validateOptionExpiryLocked(event); err != nil {
+		return false, err
+	}
+	var applied bool
+	err := a.mutatePaperLocked(ctx, paperOperation{Kind: "option", Option: &event}, func(ctx context.Context) error {
+		var err error
+		applied, err = commit(ctx)
+		if err != nil || !applied {
+			return err
+		}
+		a.applyOptionExpiryLocked(event)
+		return nil
+	})
+	return applied, err
 }
 
 func (a *PaperAdapter) validateOptionExpiryLocked(event OptionExpiry) error {

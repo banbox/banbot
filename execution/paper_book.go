@@ -324,37 +324,15 @@ func (b *SharedAccountBorrow) ApplyBookEvent(ev BookEvent) (bool, error) {
 	var applied bool
 	err := b.use(func(s *SharedAccount) error {
 		return s.owner.DoLocal(s.owner.Token(), func(ctx context.Context) error {
-			paper, simulated := s.opts.Adapter.(*PaperAdapter)
-			if !simulated || paper == nil {
+			commit := func(ctx context.Context) (bool, error) { return s.store.ApplyBookEvent(ctx, ev) }
+			paper, simulated := simulatedVenue(s.opts.Adapter)
+			if !simulated {
 				var err error
-				applied, err = s.store.ApplyBookEvent(ctx, ev)
+				applied, err = commit(ctx)
 				return err
 			}
-			paper.mu.Lock()
-			defer paper.mu.Unlock()
-			venue := ev
-			switch ev.Kind {
-			case EventVenuePosition:
-				// the venue's own report: nothing changes there
-				var err error
-				applied, err = s.store.ApplyBookEvent(ctx, ev)
-				return err
-			}
-			if err := paper.checkBookEventLocked(venue); err != nil {
-				return err
-			}
-			operation := paperOperation{Kind: "event", Event: &venue}
-			undo := paper.paperUndoLocked(operation)
-			err := paper.mutatePaperLocked(ctx, operation, func(ctx context.Context) error {
-				var err error
-				if applied, err = s.store.ApplyBookEvent(ctx, ev); err != nil || !applied {
-					return err
-				}
-				return paper.applyBookEventLocked(venue)
-			})
-			if err != nil && paper.journal == nil {
-				undo.restore(paper)
-			}
+			var err error
+			applied, err = paper.ApplyBookEventWith(ctx, ev, commit)
 			return err
 		})
 	})
@@ -364,14 +342,41 @@ func (b *SharedAccountBorrow) ApplyBookEvent(ev BookEvent) (bool, error) {
 	return applied && err == nil, err
 }
 
+// ApplyBookEventWith applies a ledger event to the venue under its lock, with commit posting the ledger side
+// inside the venue's mutation boundary: both change or neither does.
+func (a *PaperAdapter) ApplyBookEventWith(ctx context.Context, ev BookEvent, commit func(context.Context) (bool, error)) (bool, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	venue := ev
+	if ev.Kind == EventVenuePosition {
+		// the venue's own report: nothing changes there
+		return commit(ctx)
+	}
+	if err := a.checkBookEventLocked(venue); err != nil {
+		return false, err
+	}
+	operation := paperOperation{Kind: "event", Event: &venue}
+	undo := a.paperUndoLocked(operation)
+	var applied bool
+	err := a.mutatePaperLocked(ctx, operation, func(ctx context.Context) error {
+		var err error
+		if applied, err = commit(ctx); err != nil || !applied {
+			return err
+		}
+		return a.applyBookEventLocked(venue)
+	})
+	if err != nil && a.journal == nil {
+		undo.restore(a)
+	}
+	return applied, err
+}
+
 func (b *SharedAccountBorrow) applyTerminalBookEvent(ev BookEvent) (bool, error) {
 	var inst Instrument
 	var simulated bool
 	err := b.use(func(s *SharedAccount) error {
-		_, simulated = s.opts.Adapter.(*PaperAdapter)
-		s.store.boundMu.RLock()
-		known, ok := s.store.bound[ev.Instrument]
-		s.store.boundMu.RUnlock()
+		_, simulated = simulatedVenue(s.opts.Adapter)
+		known, ok := s.store.boundByID(ev.Instrument)
 		if !ok {
 			return fmt.Errorf("%w: %s (BindInstruments first)", ErrUnknownInstrument, ev.Instrument)
 		}
