@@ -252,24 +252,13 @@ func (p OHLCProfile) MatchPending(bar *orm.SeriesOHLCV, order OHLCOrder, tfSecs 
 				return fill, true
 			}
 			remOpen, remHigh, remLow := p.PriceRange(bar, minRate)
-			if order.IsBuy {
-				if order.Price < remLow-1e-12 {
-					return fill, false
-				}
-				if remOpen <= order.Price+1e-12 {
-					fill.Price = min(order.Price, max(remOpen, order.Stop))
-					return fill, true
-				}
-				fill.Price = order.Price
-			} else {
-				if order.Price > remHigh+1e-12 {
-					return fill, false
-				}
-				if remOpen >= order.Price-1e-12 {
-					fill.Price = max(order.Price, min(remOpen, order.Stop))
-					return fill, true
-				}
-				fill.Price = order.Price
+			price, reachable, gapFill := limitCrossPrice(order, remOpen, remHigh, remLow)
+			if !reachable {
+				return fill, false
+			}
+			fill.Price = price
+			if gapFill {
+				return fill, true
 			}
 			fill.Rate = p.MarketRate(bar, order.Price, order.IsBuy, false, minRate)
 			fill.TimeMS = clock.at(fill.Rate)
@@ -337,24 +326,13 @@ func (p OHLCProfile) matchMidBarPending(bar *orm.SeriesOHLCV, order OHLCOrder, c
 		fill.TimeMS = max(activeMS, clock.at(stopRate))
 		if isLimit {
 			postOpen, postHigh, postLow := p.PriceRange(bar, stopRate)
-			if order.IsBuy {
-				if order.Price < postLow-1e-12 {
-					return fill, false
-				}
-				if postOpen <= order.Price+1e-12 {
-					fill.Price = min(order.Price, max(postOpen, order.Stop))
-					return fill, true
-				}
-				fill.Price = order.Price
-			} else {
-				if order.Price > postHigh+1e-12 {
-					return fill, false
-				}
-				if postOpen >= order.Price-1e-12 {
-					fill.Price = max(order.Price, min(postOpen, order.Stop))
-					return fill, true
-				}
-				fill.Price = order.Price
+			price, reachable, gapFill := limitCrossPrice(order, postOpen, postHigh, postLow)
+			if !reachable {
+				return fill, false
+			}
+			fill.Price = price
+			if gapFill {
+				return fill, true
 			}
 			limRate := max(stopRate, p.MarketRate(bar, order.Price, order.IsBuy, false, stopRate))
 			fill.Rate = limRate
@@ -789,4 +767,26 @@ func (p OHLCProfile) MarketRate(bar *orm.SeriesOHLCV, price float64, isBuy, isTr
 			}
 		}
 	}
+}
+
+// limitCrossPrice prices a limit order against a (possibly partial) bar range. reachable is false when the range
+// never crosses the limit. gapFill reports that the range opens through the limit, so the order fills at the open
+// (bounded by the stop of a stop-limit) instead of at its own limit price.
+func limitCrossPrice(order OHLCOrder, open, high, low float64) (price float64, reachable, gapFill bool) {
+	if order.IsBuy {
+		if order.Price < low-1e-12 {
+			return order.Price, false, false
+		}
+		if open <= order.Price+1e-12 {
+			return min(order.Price, max(open, order.Stop)), true, true
+		}
+		return order.Price, true, false
+	}
+	if order.Price > high+1e-12 {
+		return order.Price, false, false
+	}
+	if open >= order.Price-1e-12 {
+		return max(order.Price, min(open, order.Stop)), true, true
+	}
+	return order.Price, true, false
 }

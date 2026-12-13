@@ -3,10 +3,10 @@ package live
 import (
 	"context"
 	"fmt"
-	"reflect"
 	"slices"
 	"sync"
 
+	"github.com/banbox/banbot/colls"
 	"github.com/banbox/banbot/data/source"
 	"github.com/banbox/banbot/orm"
 )
@@ -431,69 +431,11 @@ func cloneStartupRows(rows []*orm.DataRecord) []*orm.DataRecord {
 	for i, row := range rows {
 		if row != nil {
 			copyRow := *row
-			copyRow.Values = cloneStartupValue(reflect.ValueOf(row.Values)).Interface().(map[string]any)
+			copyRow.Values = colls.DeepCopy(row.Values).(map[string]any)
 			result[i] = &copyRow
 		}
 	}
 	return result
-}
-
-func cloneStartupValue(value reflect.Value) reflect.Value {
-	if !value.IsValid() {
-		return value
-	}
-	switch value.Kind() {
-	case reflect.Interface:
-		if value.IsNil() {
-			return reflect.Zero(value.Type())
-		}
-		result := reflect.New(value.Type()).Elem()
-		result.Set(cloneStartupValue(value.Elem()))
-		return result
-	case reflect.Map:
-		if value.IsNil() {
-			return reflect.Zero(value.Type())
-		}
-		result := reflect.MakeMapWithSize(value.Type(), value.Len())
-		iter := value.MapRange()
-		for iter.Next() {
-			result.SetMapIndex(iter.Key(), cloneStartupValue(iter.Value()))
-		}
-		return result
-	case reflect.Slice:
-		if value.IsNil() {
-			return reflect.Zero(value.Type())
-		}
-		result := reflect.MakeSlice(value.Type(), value.Len(), value.Len())
-		for i := 0; i < value.Len(); i++ {
-			result.Index(i).Set(cloneStartupValue(value.Index(i)))
-		}
-		return result
-	case reflect.Array:
-		result := reflect.New(value.Type()).Elem()
-		for i := 0; i < value.Len(); i++ {
-			result.Index(i).Set(cloneStartupValue(value.Index(i)))
-		}
-		return result
-	case reflect.Ptr:
-		if value.IsNil() {
-			return reflect.Zero(value.Type())
-		}
-		result := reflect.New(value.Type().Elem())
-		result.Elem().Set(cloneStartupValue(value.Elem()))
-		return result
-	case reflect.Struct:
-		result := reflect.New(value.Type()).Elem()
-		result.Set(value)
-		for i := 0; i < value.NumField(); i++ {
-			if value.Field(i).CanInterface() && result.Field(i).CanSet() {
-				result.Field(i).Set(cloneStartupValue(value.Field(i)))
-			}
-		}
-		return result
-	default:
-		return value
-	}
 }
 
 func (s *SubscriptionInstallation) addManaged(group *liveSourceGroup, handle LiveSourceSubscription) {

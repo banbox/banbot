@@ -1,8 +1,7 @@
 package config
 
 import (
-	"reflect"
-
+	"github.com/banbox/banbot/colls"
 	"github.com/banbox/banbot/core"
 )
 
@@ -70,73 +69,7 @@ func cloneStringMap(src map[string]interface{}) map[string]interface{} {
 	return res
 }
 
-func cloneConfigValue(val interface{}) interface{} {
-	cloned := cloneConfigReflect(reflect.ValueOf(val))
-	if !cloned.IsValid() {
-		return nil
-	}
-	return cloned.Interface()
-}
-
-func cloneConfigReflect(val reflect.Value) reflect.Value {
-	if !val.IsValid() || !val.CanInterface() {
-		return val
-	}
-	switch val.Kind() {
-	case reflect.Interface:
-		if val.IsNil() {
-			return reflect.Zero(val.Type())
-		}
-		res := reflect.New(val.Type()).Elem()
-		res.Set(cloneConfigReflect(val.Elem()))
-		return res
-	case reflect.Map:
-		if val.IsNil() {
-			return reflect.Zero(val.Type())
-		}
-		res := reflect.MakeMapWithSize(val.Type(), val.Len())
-		iter := val.MapRange()
-		for iter.Next() {
-			res.SetMapIndex(cloneConfigReflect(iter.Key()), cloneConfigReflect(iter.Value()))
-		}
-		return res
-	case reflect.Slice:
-		if val.IsNil() {
-			return reflect.Zero(val.Type())
-		}
-		res := reflect.MakeSlice(val.Type(), val.Len(), val.Len())
-		for i := 0; i < val.Len(); i++ {
-			res.Index(i).Set(cloneConfigReflect(val.Index(i)))
-		}
-		return res
-	case reflect.Array:
-		res := reflect.New(val.Type()).Elem()
-		for i := 0; i < val.Len(); i++ {
-			res.Index(i).Set(cloneConfigReflect(val.Index(i)))
-		}
-		return res
-	case reflect.Ptr:
-		if val.IsNil() {
-			return reflect.Zero(val.Type())
-		}
-		res := reflect.New(val.Type().Elem())
-		res.Elem().Set(cloneConfigReflect(val.Elem()))
-		return res
-	case reflect.Struct:
-		res := reflect.New(val.Type()).Elem()
-		res.Set(val)
-		for i := 0; i < val.NumField(); i++ {
-			src, dst := val.Field(i), res.Field(i)
-			if !src.CanInterface() || !dst.CanSet() {
-				continue
-			}
-			dst.Set(cloneConfigReflect(src))
-		}
-		return res
-	default:
-		return val
-	}
-}
+func cloneConfigValue(val interface{}) interface{} { return colls.DeepCopy(val) }
 
 func (tr *TimeTuple) Clone() *TimeTuple {
 	if tr == nil {
