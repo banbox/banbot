@@ -2,7 +2,6 @@ package dev
 
 import (
 	"fmt"
-	"github.com/banbox/banbot/web/workspace/devapi"
 	"net"
 	"os"
 	"strconv"
@@ -11,21 +10,19 @@ import (
 	"github.com/banbox/banbot/cliui"
 	"github.com/banbox/banbot/sysx"
 	"github.com/banbox/banbot/web/base"
-	"github.com/banbox/banbot/web/dev/common"
 	"github.com/banbox/banbot/web/op"
 	"github.com/banbox/banbot/web/ui"
+	"github.com/banbox/banbot/web/workspace/devapi"
 	"github.com/gofiber/fiber/v2"
 	"github.com/spf13/cobra"
 	"go.uber.org/zap"
 )
 
-// ServerFactory is implemented by the entry layer. It owns runtime/session
-// construction and returns a cleanup function for borrowed resources.
-type ServerFactory func(*common.CmdArgs) (*DevServer, func(), error)
+// ServerFactory is implemented by the entry layer. It owns runtime/session construction and returns a cleanup
+// function for borrowed resources.
+type ServerFactory func(*CmdArgs) (*DevServer, func(), error)
 
-// Run executes the developer Web command. Supplying a factory keeps all
-// runtime ownership explicit; the optional form preserves the historical API
-// while returning a clear error when no runtime factory is available.
+// Run executes the developer Web command with at most one runtime factory.
 func Run(args []string, factories ...ServerFactory) error {
 	if args == nil {
 		args = os.Args[1:]
@@ -35,66 +32,28 @@ func Run(args []string, factories ...ServerFactory) error {
 	return command.Execute()
 }
 
-// NewCommand preserves the public command-construction API. Embedders should
-// pass one typed factory so each command invocation owns an isolated runtime.
+// NewCommand constructs the developer Web command; each invocation owns an isolated runtime built by the factory.
 func NewCommand(factories ...ServerFactory) *cobra.Command {
-	return newCommand(firstServerFactory(factories))
-}
-
-// NewCommandWithFactory constructs the developer Web command without using
-// package-global runtime setup. Entry supplies the explicit server runtime.
-func NewCommandWithFactory(factory ServerFactory) *cobra.Command {
-	return newCommand(factory)
-}
-
-func firstServerFactory(factories []ServerFactory) ServerFactory {
 	if len(factories) > 1 {
 		panic("at most one dev server factory may be supplied")
 	}
 	if len(factories) == 1 {
-		return factories[0]
+		return NewCommandWithFactory(factories[0])
 	}
-	return nil
+	return NewCommandWithFactory(nil)
 }
 
-func newCommand(factory ServerFactory) *cobra.Command {
-	isDocker := sysx.IsDocker()
-	ag := &common.CmdArgs{}
-	defHost := "127.0.0.1"
-	if isDocker {
-		defHost = "0.0.0.0"
-	}
-	command := &cobra.Command{
-		Use:   "web",
-		Short: "run the Web UI",
-		Args:  cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			if factory == nil {
-				return fmt.Errorf("typed dev server factory is required")
-			}
-			// MCP is on by default; a busy default port only warns, an explicit choice still fails.
-			ag.MCPOptional = ag.MCP && !cmd.Flags().Changed("mcp") && !cmd.Flags().Changed("mcp-port")
-			return runWebWithFactory(ag, factory)
-		},
-	}
-	command.Flags().IntVar(&ag.Port, "port", 8000, "port to listen on")
-	command.Flags().StringVar(&ag.Host, "host", defHost, "host IP to bind")
-	command.Flags().StringVar(&ag.LogLevel, "level", "info", "logging level")
-	command.Flags().StringVar(&ag.TimeZone, "tz", "", "IANA display timezone; defaults to the host timezone")
-	command.Flags().StringVar(&ag.DataDir, "datadir", "", "path to the data directory")
-	command.Flags().StringVar(&ag.Password, "password", "", "password required to access the Web UI")
-	command.Flags().StringVar(&ag.ConfigData, "config-data", "", "inline YAML config")
-	command.Flags().StringArrayVar((*[]string)(&ag.Configs), "config", nil, "config path; may be repeated")
-	command.Flags().StringVar(&ag.LogFile, "logfile", "", "log file path; defaults to the system temp directory")
-	command.Flags().BoolVar(&ag.MCP, "mcp", true, "serve the developer MCP HTTP endpoint (use --mcp=false to disable)")
-	command.Flags().BoolVar(&ag.MCPWrite, "mcp-write", true, "allow MCP source editing and builds (use --mcp-write=false for read/run only)")
-	command.Flags().BoolVar(&ag.FactorResearch, "factor-research", false, "enable archive research jobs in the developer Web UI (requires --password)")
-	command.Flags().IntVar(&ag.MCPPort, "mcp-port", 8001, "MCP HTTP port on 127.0.0.1")
-	command.Flags().BoolVar(&ag.OpenBrowser, "open", true, "open the Web UI in the default browser after startup (loopback hosts on a desktop only; use --open=false to disable)")
-	return command
+// NewCommandWithFactory constructs the developer Web command over the runtime the factory supplies.
+func NewCommandWithFactory(factory ServerFactory) *cobra.Command {
+	return devapi.WebCommand(func(ag *CmdArgs) error {
+		if factory == nil {
+			return fmt.Errorf("typed dev server factory is required")
+		}
+		return runWebWithFactory(ag, factory)
+	})
 }
 
-func runWebWithFactory(ag *common.CmdArgs, factory ServerFactory) error {
+func runWebWithFactory(ag *CmdArgs, factory ServerFactory) error {
 	if err := devapi.ValidateWebAuth(ag.Host, ag.Password); err != nil {
 		return err
 	}

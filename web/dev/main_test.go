@@ -280,7 +280,7 @@ func TestWebOpenURLOnlyForLocalDesktop(t *testing.T) {
 
 func TestWebCommandOpensBrowserByDefault(t *testing.T) {
 	var got *CmdArgs
-	command := newCommand(func(ag *CmdArgs) (*DevServer, func(), error) {
+	command := NewCommandWithFactory(func(ag *CmdArgs) (*DevServer, func(), error) {
 		got = ag
 		return nil, nil, fmt.Errorf("stop before listening")
 	})

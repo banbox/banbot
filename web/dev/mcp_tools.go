@@ -6,6 +6,7 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/web/mcp"
 	"github.com/banbox/banbot/web/op"
+	"github.com/banbox/banbot/web/workspace/devapi"
 )
 
 func (s *DevServer) MCPRegistry() *mcp.Registry {
@@ -22,9 +23,9 @@ func (s *DevServer) MCPRegistry() *mcp.Registry {
 	op.MCP(r, s.btOps()...)
 	s.data.RegisterMCPData(r)
 	s.backtest.RegisterArtifactTools(r)
-	registerMCPKnowledge(r)
 	s.registerMCPResources(r)
-	registerMCPStrategyResearch(r)
+	op.MCP(r, devapi.KnowledgeOps()...)
+	op.MCP(r, devapi.StrategyResearchGuideOp())
 	s.research.RegisterResearchWorkflow(r)
 	s.editor.RegisterMCPScript(r)
 	s.registerMCPCoverage(r)

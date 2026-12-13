@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/banbox/banbot/web/dev/common"
 	"github.com/banbox/banbot/web/mcp"
 	"go.uber.org/zap"
 )
@@ -36,7 +35,7 @@ func (s *DevServer) RunMCPStdio(ctx context.Context, in io.ReadCloser, out io.Wr
 	return err
 }
 
-func (s *DevServer) listenMCP(args *common.CmdArgs) (func(), error) {
+func (s *DevServer) listenMCP(args *CmdArgs) (func(), error) {
 	if args.MCPPort <= 0 || args.MCPPort > 65535 {
 		return nil, fmt.Errorf("MCP port must be between 1 and 65535")
 	}

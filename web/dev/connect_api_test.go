@@ -11,7 +11,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/banbox/banbot/web/dev/common"
 
 	"github.com/banbox/banbot/web/mcp/pairing"
 )
@@ -26,7 +25,7 @@ func TestResearchConnectFlow(t *testing.T) {
 	}
 	port := l.Addr().(*net.TCPAddr).Port
 	_ = l.Close()
-	stop, err := s.listenMCP(&common.CmdArgs{MCPPort: port})
+	stop, err := s.listenMCP(&CmdArgs{MCPPort: port})
 	if err != nil {
 		t.Fatal(err)
 	}
