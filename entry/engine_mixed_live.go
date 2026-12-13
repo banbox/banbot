@@ -103,6 +103,34 @@ func mixedLivePolicyAccount(u *config.Config, policy *config.RunPolicyConfig, ac
 	accounts, err := u.PolicyAccounts(policy)
 	return err == nil && slices.Contains(accounts, account)
 }
+// mixedPolicyNAV is the account NAV the TS policies' capital weights apply to.
+func mixedPolicyNAV(c runner.Config) float64 {
+	if c.AccountInitialNAV > 0 {
+		return c.AccountInitialNAV
+	}
+	return c.InitialNAV
+}
+
+// mixedPairList is the sorted, de-duplicated pair set of the configuration and the TS policies; when
+// that is empty the symbols already bound are used.
+func mixedPairList(cfgPairs []string, policies []*config.RunPolicyConfig, bound map[int32]*orm.Instrument) []string {
+	pairs := slices.Clone(cfgPairs)
+	for _, p := range policies {
+		pairs = append(pairs, p.Pairs...)
+	}
+	sort.Strings(pairs)
+	pairs = slices.Compact(pairs)
+	if len(pairs) == 0 {
+		for _, symbol := range bound {
+			pairs = append(pairs, symbol.Symbol)
+		}
+		sort.Strings(pairs)
+	}
+	return pairs
+}
+
+// prepareMixedLiveBinding: leverage gate -> custom legacy bridge verification, or an automatic bridge
+// built from the account's instruments and TS policies.
 func (s *explicitEntrySession) prepareMixedLiveBinding(snapshot *config.Spec, c runner.Config, binding *FactorLiveBinding) (map[ledger.StrategyID]dnum.Dec, error) {
 	capital := map[ledger.StrategyID]dnum.Dec{}
 	binding.Symbols = maps.Clone(binding.Symbols)
@@ -118,41 +146,7 @@ func (s *explicitEntrySession) prepareMixedLiveBinding(snapshot *config.Spec, c 
 		}
 	}
 	if binding.Legacy != nil {
-		if binding.Legacy.Bridge != nil {
-			binding.Legacy.Bridge.OrderPolicy = ledger.OrderPolicy{Mode: c.Execution.OrderMode, NearLimitBPS: c.Execution.NearLimitBPS, ProtectionMode: c.Execution.ProtectionMode}
-		}
-		if binding.Legacy.automatic {
-			return binding.Legacy.capital, nil
-		}
-		if binding.Legacy.Bridge == nil {
-			return nil, fmt.Errorf("mixed live: custom legacy bridge is missing")
-		}
-		u := s.runSpec.View()
-		for _, policy := range u.Policies {
-			if policy.Engine != config.EngineTimeSeries || !mixedLivePolicyAccount(u, policy, c.AccountID) {
-				continue
-			}
-			id := policy.StrategyID
-			if id == "" {
-				id = policy.ID()
-			}
-			bound, ok := binding.Legacy.Bridge.Strategies[policy.ID()]
-			found := false
-			for _, job := range binding.Legacy.Jobs {
-				if job != nil && job.Strat != nil && job.Strat.Name == policy.ID() {
-					found = true
-				}
-			}
-			if !ok || bound.ID != ledger.StrategyID(id) || !found {
-				return nil, fmt.Errorf("mixed live: custom legacy binding omits configured TS policy %s", id)
-			}
-			nav := c.AccountInitialNAV
-			if nav <= 0 {
-				nav = c.InitialNAV
-			}
-			capital[bound.ID] = dnum.NewFromFloat(nav * policyCapitalWeight(u, policy, c.AccountID))
-		}
-		return capital, nil
+		return s.verifyCustomLegacy(u, c, binding)
 	}
 	e := c.Execution
 	bridge := &biz.SharedOrderBridgeConfig{Version: "v1", Instruments: map[string]ledger.Instrument{}, Strategies: map[string]biz.SharedStrategyBinding{}, IntentTTLMS: c.ExpiryMS, Risk: ledger.PortfolioRisk{MarginRate: e.MarginRate, MaxAccountMargin: e.MaxAccountMargin, MaxVirtualGross: e.MaxVirtualGross, StrategyGrossLimits: map[ledger.StrategyID]dnum.Dec{}}}
@@ -161,75 +155,110 @@ func (s *explicitEntrySession) prepareMixedLiveBinding(snapshot *config.Spec, c 
 		bridge.Instruments[unit.ID] = unit
 	}
 	cfg := snapshot.View()
-	pairs := slices.Clone(cfg.Pairs)
-	for _, p := range policies {
-		pairs = append(pairs, p.Pairs...)
-	}
-	sort.Strings(pairs)
-	pairs = slices.Compact(pairs)
-	if len(pairs) == 0 {
-		for _, symbol := range binding.Symbols {
-			pairs = append(pairs, symbol.Symbol)
+	for _, pair := range mixedPairList(cfg.Pairs, policies, binding.Symbols) {
+		if err := s.bindMixedPair(snapshot, c, binding, bridge, pair); err != nil {
+			return nil, err
 		}
-		sort.Strings(pairs)
 	}
-	for _, pair := range pairs {
-		unit, ok := bridge.Instruments[pair]
-		if !ok {
-			if binding.refused[pair] != nil {
-				// a pair of a market this account does not trade: read for its data, orders are refused
-				continue
-			}
-			venue, venueErr := s.bindingVenue(snapshot.View(), binding, c.AccountID)
-			if venueErr != nil {
-				return nil, venueErr
-			}
-			if listed, listErr := venue.Exchange.GetMarket(pair); listErr != nil || listed == nil {
-				if binding.refused == nil {
-					binding.refused = map[string]error{}
-				}
-				binding.refused[pair] = notTradedHere(venue, s.liveMarkets(), pair)
-				continue
-			}
-			var err error
-			unit, err = mixedReplayInstrument(venue.Exchange, pair, c.Manifest.Currency)
-			if err != nil {
-				return nil, err
-			}
-			bridge.Instruments[pair] = unit
+	if err := bindMixedStrategies(u, cfg, c, bridge, capital); err != nil {
+		return nil, err
+	}
+	binding.Legacy = &FactorLegacyLiveBinding{Bridge: bridge, automatic: true, capital: capital}
+	return capital, nil
+}
+
+// verifyCustomLegacy checks that a caller-supplied legacy bridge covers every configured TS policy of the
+// account and returns each policy's capital.
+func (s *explicitEntrySession) verifyCustomLegacy(u *config.Config, c runner.Config, binding *FactorLiveBinding) (map[ledger.StrategyID]dnum.Dec, error) {
+	capital := map[ledger.StrategyID]dnum.Dec{}
+	if binding.Legacy.Bridge != nil {
+		binding.Legacy.Bridge.OrderPolicy = ledger.OrderPolicy{Mode: c.Execution.OrderMode, NearLimitBPS: c.Execution.NearLimitBPS, ProtectionMode: c.Execution.ProtectionMode}
+	}
+	if binding.Legacy.automatic {
+		return binding.Legacy.capital, nil
+	}
+	if binding.Legacy.Bridge == nil {
+		return nil, fmt.Errorf("mixed live: custom legacy bridge is missing")
+	}
+	for _, policy := range u.Policies {
+		if policy.Engine != config.EngineTimeSeries || !mixedLivePolicyAccount(u, policy, c.AccountID) {
+			continue
 		}
+		id := policy.StrategyID
+		if id == "" {
+			id = policy.ID()
+		}
+		bound, ok := binding.Legacy.Bridge.Strategies[policy.ID()]
 		found := false
-		for _, existing := range binding.AccountInstruments {
-			if existing.Symbol == pair {
+		for _, job := range binding.Legacy.Jobs {
+			if job != nil && job.Strat != nil && job.Strat.Name == policy.ID() {
 				found = true
-				if !sameFactorInstrument(existing.Instrument, unit) {
-					return nil, fmt.Errorf("mixed live: conflicting instrument %s", pair)
-				}
-				break
 			}
 		}
-		if !found {
-			binding.AccountInstruments = append(binding.AccountInstruments, venue.BanexgInstrument{Symbol: pair, Instrument: unit})
+		if !ok || bound.ID != ledger.StrategyID(id) || !found {
+			return nil, fmt.Errorf("mixed live: custom legacy binding omits configured TS policy %s", id)
+		}
+		capital[bound.ID] = dnum.NewFromFloat(mixedPolicyNAV(c) * policyCapitalWeight(u, policy, c.AccountID))
+	}
+	return capital, nil
+}
+
+// bindMixedPair makes one pair tradable on the bridge (or records why this account refuses it) and
+// registers its instrument for the account.
+func (s *explicitEntrySession) bindMixedPair(snapshot *config.Spec, c runner.Config, binding *FactorLiveBinding, bridge *biz.SharedOrderBridgeConfig, pair string) error {
+	unit, ok := bridge.Instruments[pair]
+	if !ok {
+		if binding.refused[pair] != nil {
+			// a pair of a market this account does not trade: read for its data, orders are refused
+			return nil
+		}
+		venue, venueErr := s.bindingVenue(snapshot.View(), binding, c.AccountID)
+		if venueErr != nil {
+			return venueErr
+		}
+		if listed, listErr := venue.Exchange.GetMarket(pair); listErr != nil || listed == nil {
+			if binding.refused == nil {
+				binding.refused = map[string]error{}
+			}
+			binding.refused[pair] = notTradedHere(venue, s.liveMarkets(), pair)
+			return nil
+		}
+		var err error
+		unit, err = mixedReplayInstrument(venue.Exchange, pair, c.Manifest.Currency)
+		if err != nil {
+			return err
+		}
+		bridge.Instruments[pair] = unit
+	}
+	for _, existing := range binding.AccountInstruments {
+		if existing.Symbol == pair {
+			if !sameFactorInstrument(existing.Instrument, unit) {
+				return fmt.Errorf("mixed live: conflicting instrument %s", pair)
+			}
+			return nil
 		}
 	}
+	binding.AccountInstruments = append(binding.AccountInstruments, venue.BanexgInstrument{Symbol: pair, Instrument: unit})
+	return nil
+}
+
+// bindMixedStrategies registers each TS policy of the account on the bridge and fills its capital.
+func bindMixedStrategies(u, cfg *config.Config, c runner.Config, bridge *biz.SharedOrderBridgeConfig, capital map[ledger.StrategyID]dnum.Dec) error {
+	e := c.Execution
 	for _, p := range u.Policies {
 		if p.Engine != config.EngineTimeSeries || !mixedLivePolicyAccount(u, p, c.AccountID) {
 			continue
 		}
 		if _, ok := strat.GetStrategyFactory(p.Name); !ok {
-			return nil, fmt.Errorf("mixed live: TS strategy %s is not registered", p.Name)
+			return fmt.Errorf("mixed live: TS strategy %s is not registered", p.Name)
 		}
 		id := p.StrategyID
 		if id == "" {
 			id = p.ID()
 		}
-		nav := c.AccountInitialNAV
-		if nav <= 0 {
-			nav = c.InitialNAV
-		}
-		amount := dnum.NewFromFloat(nav * policyCapitalWeight(u, p, c.AccountID))
+		amount := dnum.NewFromFloat(mixedPolicyNAV(c) * policyCapitalWeight(u, p, c.AccountID))
 		if !amount.IsPositive() {
-			return nil, fmt.Errorf("mixed live: TS strategy %s requires positive capital", id)
+			return fmt.Errorf("mixed live: TS strategy %s requires positive capital", id)
 		}
 		stake := dnum.NewFromFloat(cfg.StakePct / 100)
 		if stake.IsZero() && cfg.StakeAmount > 0 {
@@ -240,9 +269,9 @@ func (s *explicitEntrySession) prepareMixedLiveBinding(snapshot *config.Spec, c 
 		bridge.Risk.StrategyGrossLimits[sid] = e.StrategyGrossLimit
 		capital[sid] = amount
 	}
-	binding.Legacy = &FactorLegacyLiveBinding{Bridge: bridge, automatic: true, capital: capital}
-	return capital, nil
+	return nil
 }
+
 func loadMixedLiveJobs(rt *runtimepkg.Runtime, binding *FactorLiveBinding) error {
 	cfg := rt.BizDeps().Config.View()
 	pairs := slices.Clone(cfg.Pairs)
