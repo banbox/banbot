@@ -110,6 +110,7 @@ data/fundamentals  基本面同步（fin_*）        依赖根包
 data/spider   采集进程与线格式                依赖根包；不依赖 live、replay
 data/replay   回测回放                        依赖根包、source、fundamentals、pipeline
 data/live     实盘接入                        依赖根包、source、fundamentals、pipeline、spider（读线格式）
+data/feaserver gRPC 特征服务（FeaFeeder）       只依赖根包；监听地址与消息上限由 Options 配置（见 05）
 ```
 
 `replay` 与 `live` 互不依赖。`source.Env` 是内置数据源读取运行时的窄接口（时钟、下载许可、数据场所、存储与读会话），由根包的 `*RuntimeDeps` 实现，所以 `source` 不 import 根包，数据源的单测用 `testEnv` 而不是 `RuntimeDeps`。离线工具不在 data 内：Tick 转 1m 与 CSV 绩效计算在 `tools/`，ZIP 读取/遍历辅助（`FindPathNames`、`ReadZipCSVs`）在 `fsx/zipx.go`。
