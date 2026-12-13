@@ -51,7 +51,7 @@ func (b *QuestBackend) BeginWrite(ctx context.Context, q *Queries, spec *TableSp
 func (b *QuestBackend) AwaitVersion(ctx context.Context, q *Queries, spec *TableSpec, scopeCol string, scope any, want time.Time) error {
 	return WaitForQuestTimestampVisible(ctx, q, "SELECT max(ts) FROM "+spec.Quest+" WHERE "+scopeCol+" = $1", []any{scope}, want,
 		func() error {
-			return orm.NotVisibleErr("questdb row version not visible before timeout: table=%s %s=%v", spec.Quest, scopeCol, scope)
+			return orm.NotVisibleError("questdb row version not visible before timeout: table=%s %s=%v", spec.Quest, scopeCol, scope)
 		})
 }
 

@@ -214,7 +214,7 @@ func waitForPendingQuestSymbols(ctx context.Context, q *storage.Queries, state *
 		}
 		log.Warn("questdb registry pending instrument rows still not visible after timeout; retain recovery marker",
 			zap.Int32s("sids", ids), zap.String("marker", markerPath), zap.String("shared_marker", sharedMarkerPath))
-		return int64(len(arg)), orm.NotVisibleTimeoutErr(
+		return int64(len(arg)), orm.NotVisibleTimeoutError(
 			"questdb registry pending instrument rows not visible before timeout: sids=%v", ids)
 	}
 	if err := cacheConfirmedQuestExSymbols(ctx, q, state, allocator, pendingRows); err != nil {

@@ -249,7 +249,7 @@ func waitForQuestInstrumentVisible(ctx context.Context, q *storage.Queries, sid 
 		return nil, err
 	}
 	if !ok {
-		return nil, orm.NotVisibleErr("questdb row not visible before timeout: table=instrument_q sid=%d", sid)
+		return nil, orm.NotVisibleError("questdb row not visible before timeout: table=instrument_q sid=%d", sid)
 	}
 	return item, nil
 }
@@ -257,7 +257,7 @@ func waitForQuestInstrumentVisible(ctx context.Context, q *storage.Queries, sid 
 func waitForQuestInstrumentTimestampVisible(ctx context.Context, q *storage.Queries, sid int32, want time.Time) error {
 	return storage.WaitForQuestTimestampVisible(ctx, q, `SELECT max(ts) FROM instrument_q WHERE sid = $1`, []any{sid}, want,
 		func() error {
-			return orm.NotVisibleErr("questdb row version not visible before timeout: table=instrument_q sid=%d", sid)
+			return orm.NotVisibleError("questdb row version not visible before timeout: table=instrument_q sid=%d", sid)
 		})
 }
 

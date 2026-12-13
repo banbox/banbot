@@ -90,6 +90,16 @@ func NotVisibleErr(format string, a ...any) *errs.Error {
 	return DBErrorf(ErrNotVisible, core.ErrDbReadFail, format, a...)
 }
 
+// NotVisibleError is NotVisibleErr for functions returning error (a nil-safe interface value).
+func NotVisibleError(format string, a ...any) error {
+	return errs.New(core.ErrDbReadFail, &DBError{Kind: ErrNotVisible, Code: core.ErrDbReadFail, Err: fmt.Errorf(format, a...)})
+}
+
+// NotVisibleTimeoutError is NotVisibleTimeoutErr for functions returning error.
+func NotVisibleTimeoutError(format string, a ...any) error {
+	return errs.New(core.ErrTimeout, &DBError{Kind: ErrNotVisible, Code: core.ErrTimeout, Err: fmt.Errorf(format, a...)})
+}
+
 // NotVisibleTimeoutErr is NotVisibleErr with the generic timeout code (core.ErrTimeout).
 func NotVisibleTimeoutErr(format string, a ...any) *errs.Error {
 	return DBErrorf(ErrNotVisible, core.ErrTimeout, format, a...)

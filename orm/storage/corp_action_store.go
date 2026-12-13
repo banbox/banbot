@@ -59,7 +59,7 @@ func WaitForQuestWalApplied(ctx context.Context, q *Queries, table, what string)
 		return err
 	}
 	if !ok {
-		return orm.NotVisibleErr("questdb WAL not applied before timeout: table=%s %s", table, what)
+		return orm.NotVisibleError("questdb WAL not applied before timeout: table=%s %s", table, what)
 	}
 	return nil
 }
@@ -68,6 +68,6 @@ func WaitForQuestWalApplied(ctx context.Context, q *Queries, table, what string)
 func waitForQuestSidVersionVisible(ctx context.Context, q *Queries, table string, sid int32, want time.Time) error {
 	return WaitForQuestTimestampVisible(ctx, q, "SELECT max(ts) FROM "+table+" WHERE sid = $1", []any{sid}, want,
 		func() error {
-			return orm.NotVisibleErr("questdb row version not visible before timeout: table=%s sid=%d", table, sid)
+			return orm.NotVisibleError("questdb row version not visible before timeout: table=%s sid=%d", table, sid)
 		})
 }
