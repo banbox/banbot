@@ -16,21 +16,15 @@ data/replay/ws_loader.go 1  # loader lifecycle fallback when no ctx was bound
 data/runtime_deps.go 1  # RuntimeDeps.Context fallback for a deps without a bound State (rtenv.Env.Context covers the rest)
 data/source/series_source.go 1  # plan building takes no ctx yet; thread one through DataSourceCatalog.Plan
 data/spider/spider.go 2  # spider process lifecycle root (no parent: standalone data server)
-execution/account/account_owner.go 1  # pending cleanup: execution/account is being restructured, clean up after its split lands
-execution/account/account_service.go 10  # pending cleanup: execution/account is being restructured, clean up after its split lands
-execution/account/account_service_reports.go 2  # pending cleanup: execution/account is being restructured, clean up after its split lands
-execution/account/adapter.go 8  # pending cleanup: execution/account is being restructured, clean up after its split lands
-execution/account/order_halt.go 2  # pending cleanup: execution/account is being restructured, clean up after its split lands
-execution/account/pending_coordination.go 1  # pending cleanup: execution/account is being restructured, clean up after its split lands
-execution/account/settle_transport.go 2  # bounded settlement RPC owned by the remote settler
-execution/account/strategy_rebalance.go 2  # pending cleanup: execution/account is being restructured, clean up after its split lands
+execution/account/account_owner.go 1  # lifetime root of one account owner: cancelled only by registry stop/owner shutdown, deliberately independent of whichever caller first acquires the account
+execution/account/account_service.go 1  # lifetime root of the SharedAccount service in NewSharedAccount: cancelled by Close, deliberately independent of the constructor caller
+execution/account/settle_transport.go 1  # RemoteSettle.rpcContext fallback when no Ctx is set: the SettleHost apply/source callbacks carry no context; each RPC is bounded by SettleDeliveryTimeout
 execution/hub/hub.go 1  # hub owner lifecycle root
 execution/hub/hub_policy_cancel.go 1  # bounded freeze write that must run after the request ctx is canceled
-execution/store/storage_schema.go 1  # schema boundary transaction outside any request
-execution/store/store.go 2  # ctx-less store convenience methods (callers use the *Context variants)
-execution/venue/paper.go 3  # paper venue ctx-less convenience methods
-execution/venue/paper_book.go 2  # paper venue ctx-less convenience methods
-execution/venue/paper_persistence.go 2  # paper persistence runs detached from callers
+execution/store/storage_schema.go 1  # schema-migration boundary txn runs inside the open-time migration, which has no caller ctx (see store.go)
+execution/store/store.go 1  # OpenStoreWithLeaseDir is a synchronous constructor with no caller ctx (72 call sites incl. tests); its schema migration is a bounded local SQLite transaction at open
+execution/venue/paper.go 1  # SetMarketState: SettleHost.ObserveBar and its biz/orders hub callers carry no ctx; SetMarketStateContext is the ctx form (drop when the hub threads ctx)
+execution/venue/paper_persistence.go 1  # BindStore has no caller ctx (bind runs once at account startup); the commit-outcome recheck uses WithoutCancel below
 factor/runner/script_hooks.go 1  # pure script call inside the ctx-less PortfolioBuilder/EntryFilter frame callbacks: deterministic, no I/O to cancel
 notify/notify.go 1  # Send is the fire-and-forget convenience; use Notifier.Notify with a ctx otherwise
 opt/backtest.go 2  # BackTest.Run is the ctx-less entry for CLI callers; RunContext takes the caller ctx

@@ -118,11 +118,7 @@ func (b *SharedAccountBorrow) ValidateAccountBindings(strategies map[ledger.Stra
 }
 
 func JoinedOperationContext(ownerCtx, callerCtx context.Context) (context.Context, context.CancelFunc) {
-	deadline := time.Now().Add(15 * time.Second)
-	if callerDeadline, ok := callerCtx.Deadline(); ok && callerDeadline.Before(deadline) {
-		deadline = callerDeadline
-	}
-	ctx, cancel := context.WithDeadline(ownerCtx, deadline)
+	ctx, cancel := context.WithDeadline(ownerCtx, operationDeadline(15*time.Second, callerCtx))
 	stop := context.AfterFunc(callerCtx, cancel)
 	if callerCtx.Err() != nil {
 		cancel()

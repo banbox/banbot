@@ -505,7 +505,7 @@ func (a *PaperAdapter) commitPaperLocked(ctx context.Context, operation paperOpe
 	}
 	// A commit error is not proof of absence. Re-read the authoritative head
 	// before rolling back volatile state, or fail closed until restart/replay.
-	checkCtx, cancel := context.WithTimeout(context.Background(), time.Second)
+	checkCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
 	defer cancel()
 	body, readErr := a.journal.store.StrategyCheckpoint(checkCtx, paperJournalStrategy, paperJournalHeadName)
 	var head paperJournalHead

@@ -60,19 +60,8 @@ func InstrumentFromBanexgMarket(id string, market *banexg.Market, settlement *ba
 		return none, err
 	}
 	spec.Override = rules.Override
-	for _, v := range []float64{spec.Multiplier, spec.QtyStep, spec.Lot, spec.Tick, spec.MinQty, spec.MinNotional} {
-		if math.IsNaN(v) || math.IsInf(v, 0) || v < 0 {
-			return none, errors.New("execution: nonfinite or negative normalized market metadata")
-		}
-	}
-	if spec.Kind != rule.KindSpot && !(spec.Multiplier > 0) {
-		return none, errors.New("execution: normalized contract size is missing or invalid")
-	}
-	if market.Precision == nil || !(spec.Tick > 0) && len(spec.Ticks) == 0 {
-		return none, errors.New("execution: normalized price precision has no supported fixed quantum")
-	}
-	if step := fixedStep(market.Precision.Amount, market.Precision.ModeAmount); !(step > 0) && !(spec.Lot > 0) {
-		return none, errors.New("execution: normalized quantity precision has no supported fixed quantum")
+	if err := checkBanexgSpec(&spec, market); err != nil {
+		return none, err
 	}
 	rs, err := rules.Resolve(&spec)
 	if err != nil {
@@ -81,43 +70,18 @@ func InstrumentFromBanexgMarket(id string, market *banexg.Market, settlement *ba
 	if rs == nil {
 		return none, errors.New("execution: rule resolver returned no rule set")
 	}
-	moneyQuantum, err := fixedPrecisionQuantum(settlement.Precision, settlement.PrecMode)
+	moneyScale, err := settlementMoneyScale(settlement)
 	if err != nil {
 		return none, err
 	}
-	moneyScale := -moneyQuantum.Exponent()
-	if moneyScale < 0 || moneyScale > 18 || !moneyQuantum.Equal(dnum.New(1, -moneyScale)) {
-		return none, errors.New("execution: settlement precision is not a supported decimal money scale")
-	}
 	is := ledger.InstrumentSpec{ID: id, Rules: rs, MoneyScale: moneyScale, ExpiryMS: market.Expiry, Calendar: rules.Calendar}
 	if market.Option {
-		if !ledger.CanonicalID(rules.UnderlyingID) || rules.UnderlyingID == id {
-			return none, ledger.Unsupported("option without a resolved underlying instrument", id)
+		if is.Option, err = banexgOption(id, market, rules); err != nil {
+			return none, err
 		}
-		if market.Strike <= 0 || market.Expiry <= 0 || market.OptionType != banexg.OptionCall && market.OptionType != banexg.OptionPut {
-			return none, errors.New("execution: option market needs a strike, an expiry and a call or put type")
-		}
-		is.Option = &ledger.EuropeanOption{UnderlyingID: rules.UnderlyingID, Right: market.OptionType, Strike: dnum.NewFromFloat(market.Strike),
-			ExpiryMS: market.Expiry, Exercise: ruleExercise(market.Exercise)}
 	}
-	if b := market.Bond; b != nil {
-		zone := rules.Zone
-		if zone == "" {
-			zone = market.TimeZone
-		}
-		terms := ledger.BondTerms{Face: b.FaceValue, Coupon: b.Coupon, Freq: b.CouponFreq, IssueMS: b.IssueTime, MaturityMS: b.Maturity,
-			DayCount: b.DayCount, QtyUnit: b.QtyUnit, QuoteMode: b.QuoteMode, Zone: zone}
-		if terms.MaturityMS == 0 {
-			terms.MaturityMS = market.Expiry
-		}
-		if terms.IssueMS == 0 {
-			terms.IssueMS = market.Created
-		}
-		// A bond whose terms are incomplete is still tradable as a plain cash instrument: its accrued interest,
-		// coupons and redemption are unknown, which the instrument reports (Instrument.Bond == nil).
-		if terms.Validate() == nil {
-			is.Bond = &terms
-		}
+	if market.Bond != nil {
+		is.Bond = banexgBond(market, rules)
 	}
 	instrument, err := ledger.NewInstrument(is)
 	if err != nil {
@@ -127,6 +91,74 @@ func InstrumentFromBanexgMarket(id string, market *banexg.Market, settlement *ba
 		return none, fmt.Errorf("execution: settlement metadata is for %q, the instrument settles in %q", settlement.Code, instrument.SettlementCurrency)
 	}
 	return instrument, nil
+}
+
+// checkBanexgSpec requires the normalized market metadata to be finite, to carry a contract size where the
+// kind needs one, and to have a fixed price and quantity quantum.
+func checkBanexgSpec(spec *rule.Spec, market *banexg.Market) error {
+	for _, v := range []float64{spec.Multiplier, spec.QtyStep, spec.Lot, spec.Tick, spec.MinQty, spec.MinNotional} {
+		if math.IsNaN(v) || math.IsInf(v, 0) || v < 0 {
+			return errors.New("execution: nonfinite or negative normalized market metadata")
+		}
+	}
+	if spec.Kind != rule.KindSpot && !(spec.Multiplier > 0) {
+		return errors.New("execution: normalized contract size is missing or invalid")
+	}
+	if market.Precision == nil || !(spec.Tick > 0) && len(spec.Ticks) == 0 {
+		return errors.New("execution: normalized price precision has no supported fixed quantum")
+	}
+	if step := fixedStep(market.Precision.Amount, market.Precision.ModeAmount); !(step > 0) && !(spec.Lot > 0) {
+		return errors.New("execution: normalized quantity precision has no supported fixed quantum")
+	}
+	return nil
+}
+
+// settlementMoneyScale is the decimal scale of the settlement currency's money quantum.
+func settlementMoneyScale(settlement *banexg.Currency) (int32, error) {
+	moneyQuantum, err := fixedPrecisionQuantum(settlement.Precision, settlement.PrecMode)
+	if err != nil {
+		return 0, err
+	}
+	moneyScale := -moneyQuantum.Exponent()
+	if moneyScale < 0 || moneyScale > 18 || !moneyQuantum.Equal(dnum.New(1, -moneyScale)) {
+		return 0, errors.New("execution: settlement precision is not a supported decimal money scale")
+	}
+	return moneyScale, nil
+}
+
+// banexgOption builds the European option terms of an option market.
+func banexgOption(id string, market *banexg.Market, rules BanexgRules) (*ledger.EuropeanOption, error) {
+	if !ledger.CanonicalID(rules.UnderlyingID) || rules.UnderlyingID == id {
+		return nil, ledger.Unsupported("option without a resolved underlying instrument", id)
+	}
+	if market.Strike <= 0 || market.Expiry <= 0 || market.OptionType != banexg.OptionCall && market.OptionType != banexg.OptionPut {
+		return nil, errors.New("execution: option market needs a strike, an expiry and a call or put type")
+	}
+	return &ledger.EuropeanOption{UnderlyingID: rules.UnderlyingID, Right: market.OptionType, Strike: dnum.NewFromFloat(market.Strike),
+		ExpiryMS: market.Expiry, Exercise: ruleExercise(market.Exercise)}, nil
+}
+
+// banexgBond builds the bond terms of a bond market, or nil when they are incomplete: such a bond is still
+// tradable as a plain cash instrument whose accrued interest, coupons and redemption are unknown (reported
+// by Instrument.Bond == nil).
+func banexgBond(market *banexg.Market, rules BanexgRules) *ledger.BondTerms {
+	b := market.Bond
+	zone := rules.Zone
+	if zone == "" {
+		zone = market.TimeZone
+	}
+	terms := ledger.BondTerms{Face: b.FaceValue, Coupon: b.Coupon, Freq: b.CouponFreq, IssueMS: b.IssueTime, MaturityMS: b.Maturity,
+		DayCount: b.DayCount, QtyUnit: b.QtyUnit, QuoteMode: b.QuoteMode, Zone: zone}
+	if terms.MaturityMS == 0 {
+		terms.MaturityMS = market.Expiry
+	}
+	if terms.IssueMS == 0 {
+		terms.IssueMS = market.Created
+	}
+	if terms.Validate() == nil {
+		return &terms
+	}
+	return nil
 }
 
 func fixedStep(value float64, mode int) float64 {

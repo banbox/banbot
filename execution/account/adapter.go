@@ -36,13 +36,7 @@ func (e *OwnerExecutor) local(call func(context.Context) error) error {
 		if timeout <= 0 {
 			timeout = 15 * time.Second
 		}
-		deadline := time.Now().Add(timeout)
-		if e.Context != nil {
-			if callerDeadline, ok := e.Context.Deadline(); ok && callerDeadline.Before(deadline) {
-				deadline = callerDeadline
-			}
-		}
-		ctx, cancel := context.WithDeadline(ownerCtx, deadline)
+		ctx, cancel := context.WithDeadline(ownerCtx, operationDeadline(timeout, e.Context))
 		defer cancel()
 		if e.Context != nil {
 			stop := context.AfterFunc(e.Context, cancel)
@@ -59,147 +53,193 @@ func (e *OwnerExecutor) local(call func(context.Context) error) error {
 // Sending/Unknown/CancelPending are never resubmitted by this method.
 func (e *OwnerExecutor) Send(id string, nowMS int64) error {
 	return e.local(func(ctx context.Context) error {
-		preview, err := e.Store.Order(ctx, id)
-		if err != nil {
+		if err := e.sendPreflight(ctx, id, nowMS); err != nil {
 			return err
-		}
-		if preview.State == ledger.OrderPrepared {
-			// the order-rate guard counts every first send; a halted account sends nothing
-			if err := e.Guard.Admit(time.Now()); err != nil {
-				return err
-			}
-		}
-		if err := preview.Intent.Instrument.CheckExecutionTime(nowMS); err != nil {
-			return err
-		}
-		if preview.Intent.PostOnly && !e.Adapter.Capabilities().PostOnly {
-			return errors.New("execution: adapter does not prove post-only support")
-		}
-		if preview.Intent.Conditional != nil {
-			if err := ledger.NativeConditionalSupport(e.Adapter, *preview.Intent.Conditional); err != nil {
-				return err
-			}
-		}
-		if preview.Intent.Risk != nil {
-			plan, err := e.Store.Plan(ctx, preview.Intent.PlanID)
-			if err != nil {
-				return err
-			}
-			snapshot, err := e.Store.Snapshot(ctx)
-			if err != nil {
-				return err
-			}
-			if err := ValidatePlanReservation(snapshot, plan, *preview.Intent.Risk, nowMS); err != nil {
-				return err
-			}
 		}
 		var order ledger.StoredOrder
-		err = e.Store.Commit(ctx, func(tx *store.StoreTxn) error {
-			var err error
-			order, err = e.Store.ReadOrder(ctx, tx, id)
-			if err != nil {
-				return err
-			}
-			if order.State != ledger.OrderPrepared {
-				return errors.New("execution: order is not prepared for first send")
-			}
-			for _, allocation := range order.Intent.Allocations {
-				body, err := tx.Repo.IntentRuntime(string(allocation.IntentID))
-				if err != nil {
-					return err
-				}
-				var intent ledger.EligibleIntent
-				if err := json.Unmarshal([]byte(body), &intent); err != nil {
-					return err
-				}
-				available, err := intent.AvailableForSubmission(order.Intent.Observation.Price, nowMS, order.Intent.Observation.Bar)
-				if err != nil || available < allocation.Steps-order.AllocationFilled[allocation.ID] {
-					return errors.Join(errors.New("execution: contributor condition expired or no longer eligible at send"), err)
-				}
-			}
-			planBody, err := tx.Repo.Plan(order.Intent.PlanID)
-			if err != nil {
-				return err
-			}
-			var plan ledger.Plan
-			if err := json.Unmarshal([]byte(planBody), &plan); err != nil {
-				return err
-			}
-			latest, err := tx.Repo.PlanSequence()
-			if err != nil {
-				return err
-			}
-			if nowMS < plan.DecisionMS || nowMS >= plan.ExpiresMS || order.Intent.Observation.ValidUntilMS <= nowMS || plan.Sequence != latest {
-				return errors.New("execution: prepared intent/observation expired or superseded")
-			}
-			if err := e.Store.ValidateConditionalSend(context.WithValue(ctx, store.StoreTxContextKey{}, store.ScopedStoreTx{Store: e.Store, Tx: tx}), order.Intent, plan); err != nil {
-				return err
-			}
-			for _, prerequisite := range order.Intent.RequiresFilled {
-				prior, err := e.Store.ReadOrder(ctx, tx, prerequisite)
-				if err != nil {
-					return err
-				}
-				if prior.State != ledger.OrderFilled {
-					return errors.New("execution: preceding decrease leg is not fully filled")
-				}
-			}
-			if order.Intent.ReduceOnly {
-				actual, err := e.Store.ActualPosition(tx, order.Intent.Instrument)
-				if err != nil {
-					return err
-				}
-				if actual.SignedSteps == 0 || order.Intent.Side == ledger.Buy && actual.SignedSteps > 0 || order.Intent.Side == ledger.Sell && actual.SignedSteps < 0 || order.Intent.Steps > ledger.AbsSteps(actual.SignedSteps) {
-					return errors.New("execution: reduce-only leg does not decrease actual net")
-				}
-			}
-			frozen, err := tx.Repo.AccountFrozen()
-			if err != nil {
-				return err
-			}
-			if frozen {
-				return errors.New("execution: frozen account cannot submit")
-			}
-			uncertain, err := tx.Repo.CountUncertainOrders()
-			if err != nil {
-				return err
-			}
-			if uncertain > 0 {
-				return errors.New("execution: uncertain order blocks ordinary submission")
-			}
-			order.Attempt++
-			order.Generation = e.Token.Generation
-			if err := tx.Repo.SetOrderAttempt(id, order.Attempt, fmt.Sprint(order.Generation)); err != nil {
-				return err
-			}
-			if err := e.Store.RecordOrderAttempt(tx, ledger.OrderAttempt{OrderID: id, Number: order.Attempt, Kind: ledger.SubmitAttempt, Generation: order.Generation, AtMS: nowMS, Phase: ledger.AttemptStarted, Result: "Sending"}); err != nil {
-				return err
-			}
-			_, err = e.Store.MoveOrder(tx, id, order.State, ledger.EventSend, ledger.OrderFacts{})
-			return err
+		err := e.Store.Commit(ctx, func(tx *store.StoreTxn) error {
+			return e.claimSend(ctx, tx, id, nowMS, &order)
 		})
 		if err != nil {
 			return err
 		}
 		if err := ctx.Err(); err != nil {
-			return errors.Join(err, e.MarkUncertain(id, ledger.EventUncertain, err))
+			return errors.Join(err, e.MarkUncertain(ctx, id, ledger.EventUncertain, err))
 		}
 		order.Intent.SubmitAtMS = nowMS
 		receipt, err := e.submitWithPolicy(ctx, order)
 		if err != nil {
-			if persistErr := e.MarkUncertain(id, ledger.EventUncertain, err); persistErr != nil {
+			if persistErr := e.MarkUncertain(ctx, id, ledger.EventUncertain, err); persistErr != nil {
 				return errors.Join(err, persistErr)
 			}
 			return err
 		}
-		return e.acknowledge(id, receipt)
+		return e.acknowledge(ctx, id, receipt)
 	})
 }
 
-func (e *OwnerExecutor) MarkUncertain(id string, ev ledger.OrderEvent, cause error) error {
+// sendPreflight is the read-only phase before the send claim: order-rate admission, instrument trading time,
+// adapter capabilities and the plan reservation check.
+func (e *OwnerExecutor) sendPreflight(ctx context.Context, id string, nowMS int64) error {
+	preview, err := e.Store.Order(ctx, id)
+	if err != nil {
+		return err
+	}
+	if preview.State == ledger.OrderPrepared {
+		// the order-rate guard counts every first send; a halted account sends nothing
+		if err := e.Guard.AdmitNow(); err != nil {
+			return err
+		}
+	}
+	if err := preview.Intent.Instrument.CheckExecutionTime(nowMS); err != nil {
+		return err
+	}
+	if preview.Intent.PostOnly && !e.Adapter.Capabilities().PostOnly {
+		return errors.New("execution: adapter does not prove post-only support")
+	}
+	if preview.Intent.Conditional != nil {
+		if err := ledger.NativeConditionalSupport(e.Adapter, *preview.Intent.Conditional); err != nil {
+			return err
+		}
+	}
+	if preview.Intent.Risk != nil {
+		plan, err := e.Store.Plan(ctx, preview.Intent.PlanID)
+		if err != nil {
+			return err
+		}
+		snapshot, err := e.Store.Snapshot(ctx)
+		if err != nil {
+			return err
+		}
+		if err := ValidatePlanReservation(snapshot, plan, *preview.Intent.Risk, nowMS); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// claimSend is the committed transaction of the send claim: it re-validates the prepared order against the
+// current plan, prerequisites and account state, records the attempt and moves the order to Sending.
+func (e *OwnerExecutor) claimSend(ctx context.Context, tx *store.StoreTxn, id string, nowMS int64, claimed *ledger.StoredOrder) error {
+	order, err := e.Store.ReadOrder(ctx, tx, id)
+	*claimed = order
+	if err != nil {
+		return err
+	}
+	if order.State != ledger.OrderPrepared {
+		return errors.New("execution: order is not prepared for first send")
+	}
+	if err := e.checkAllocationsEligible(tx, &order, nowMS); err != nil {
+		return err
+	}
+	if err := e.checkPlanCurrent(ctx, tx, &order, nowMS); err != nil {
+		return err
+	}
+	if err := e.checkSendPrerequisites(ctx, tx, &order); err != nil {
+		return err
+	}
+	if err := checkSendAccountState(tx); err != nil {
+		return err
+	}
+	order.Attempt++
+	order.Generation = e.Token.Generation
+	*claimed = order
+	if err := tx.Repo.SetOrderAttempt(id, order.Attempt, fmt.Sprint(order.Generation)); err != nil {
+		return err
+	}
+	if err := e.Store.RecordOrderAttempt(tx, ledger.OrderAttempt{OrderID: id, Number: order.Attempt, Kind: ledger.SubmitAttempt, Generation: order.Generation, AtMS: nowMS, Phase: ledger.AttemptStarted, Result: "Sending"}); err != nil {
+		return err
+	}
+	_, err = e.Store.MoveOrder(tx, id, order.State, ledger.EventSend, ledger.OrderFacts{})
+	return err
+}
+
+// checkAllocationsEligible verifies every contributor allocation is still eligible at the send time.
+func (e *OwnerExecutor) checkAllocationsEligible(tx *store.StoreTxn, order *ledger.StoredOrder, nowMS int64) error {
+	for _, allocation := range order.Intent.Allocations {
+		body, err := tx.Repo.IntentRuntime(string(allocation.IntentID))
+		if err != nil {
+			return err
+		}
+		var intent ledger.EligibleIntent
+		if err := json.Unmarshal([]byte(body), &intent); err != nil {
+			return err
+		}
+		available, err := intent.AvailableForSubmission(order.Intent.Observation.Price, nowMS, order.Intent.Observation.Bar)
+		if err != nil || available < allocation.Steps-order.AllocationFilled[allocation.ID] {
+			return errors.Join(errors.New("execution: contributor condition expired or no longer eligible at send"), err)
+		}
+	}
+	return nil
+}
+
+// checkPlanCurrent verifies the plan and observation of the order are live and not superseded, and that its
+// native conditional send is valid inside the claim transaction.
+func (e *OwnerExecutor) checkPlanCurrent(ctx context.Context, tx *store.StoreTxn, order *ledger.StoredOrder, nowMS int64) error {
+	planBody, err := tx.Repo.Plan(order.Intent.PlanID)
+	if err != nil {
+		return err
+	}
+	var plan ledger.Plan
+	if err := json.Unmarshal([]byte(planBody), &plan); err != nil {
+		return err
+	}
+	latest, err := tx.Repo.PlanSequence()
+	if err != nil {
+		return err
+	}
+	if nowMS < plan.DecisionMS || nowMS >= plan.ExpiresMS || order.Intent.Observation.ValidUntilMS <= nowMS || plan.Sequence != latest {
+		return errors.New("execution: prepared intent/observation expired or superseded")
+	}
+	return e.Store.ValidateConditionalSend(context.WithValue(ctx, store.StoreTxContextKey{}, store.ScopedStoreTx{Store: e.Store, Tx: tx}), order.Intent, plan)
+}
+
+// checkSendPrerequisites verifies the preceding legs are filled and a reduce-only leg really reduces.
+func (e *OwnerExecutor) checkSendPrerequisites(ctx context.Context, tx *store.StoreTxn, order *ledger.StoredOrder) error {
+	for _, prerequisite := range order.Intent.RequiresFilled {
+		prior, err := e.Store.ReadOrder(ctx, tx, prerequisite)
+		if err != nil {
+			return err
+		}
+		if prior.State != ledger.OrderFilled {
+			return errors.New("execution: preceding decrease leg is not fully filled")
+		}
+	}
+	if order.Intent.ReduceOnly {
+		actual, err := e.Store.ActualPosition(tx, order.Intent.Instrument)
+		if err != nil {
+			return err
+		}
+		if actual.SignedSteps == 0 || order.Intent.Side == ledger.Buy && actual.SignedSteps > 0 || order.Intent.Side == ledger.Sell && actual.SignedSteps < 0 || order.Intent.Steps > ledger.AbsSteps(actual.SignedSteps) {
+			return errors.New("execution: reduce-only leg does not decrease actual net")
+		}
+	}
+	return nil
+}
+
+// checkSendAccountState refuses an ordinary submission of a frozen account or one with uncertain orders.
+func checkSendAccountState(tx *store.StoreTxn) error {
+	frozen, err := tx.Repo.AccountFrozen()
+	if err != nil {
+		return err
+	}
+	if frozen {
+		return errors.New("execution: frozen account cannot submit")
+	}
+	uncertain, err := tx.Repo.CountUncertainOrders()
+	if err != nil {
+		return err
+	}
+	if uncertain > 0 {
+		return errors.New("execution: uncertain order blocks ordinary submission")
+	}
+	return nil
+}
+
+func (e *OwnerExecutor) MarkUncertain(ctx context.Context, id string, ev ledger.OrderEvent, cause error) error {
 	// Recording unresolved sends survives owner context cancellation. No network
 	// call occurs here; shutdown joins this local final persistence.
-	return e.Store.Commit(context.Background(), func(tx *store.StoreTxn) error {
+	return e.Store.Commit(context.WithoutCancel(ctx), func(tx *store.StoreTxn) error {
 		if _, err := e.Store.TransitionOrder(tx, id, ev, ledger.OrderFacts{}); err != nil {
 			return err
 		}
@@ -231,15 +271,17 @@ func (e *OwnerExecutor) submitWithPolicy(ctx context.Context, order ledger.Store
 		case <-timer.C:
 		}
 		spent += wait
-		if gerr := e.Guard.Admit(time.Now()); gerr != nil {
+		if gerr := e.Guard.AdmitNow(); gerr != nil {
 			// the guard tripped while backing off: the order was never created, it ends refused
 			return ledger.SubmitReceipt{Rejected: true, Reason: RejectVenueThrottled}, nil
 		}
 	}
 }
 
-func (e *OwnerExecutor) acknowledge(id string, receipt ledger.SubmitReceipt) error {
-	previous, err := e.Store.Order(context.Background(), id)
+func (e *OwnerExecutor) acknowledge(ctx context.Context, id string, receipt ledger.SubmitReceipt) error {
+	// the venue already answered: persisting the outcome survives cancellation of the operation context
+	ctx = context.WithoutCancel(ctx)
+	previous, err := e.Store.Order(ctx, id)
 	if err != nil {
 		return err
 	}
@@ -247,13 +289,13 @@ func (e *OwnerExecutor) acknowledge(id string, receipt ledger.SubmitReceipt) err
 		if store.TerminalOrder(string(previous.State)) {
 			return cause
 		}
-		return errors.Join(cause, e.MarkUncertain(id, ledger.EventUncertain, cause))
+		return errors.Join(cause, e.MarkUncertain(ctx, id, ledger.EventUncertain, cause))
 	}
 	if !receipt.Rejected && !ledger.CanonicalID(receipt.ExchangeID) {
 		cause := errors.New("execution: acknowledgement lacks exchange identity")
 		return fail(cause)
 	}
-	err = e.Store.Atomically(context.Background(), func(ctx context.Context) error {
+	err = e.Store.Atomically(ctx, func(ctx context.Context) error {
 		if err := e.Store.Commit(ctx, func(tx *store.StoreTxn) error {
 			order, err := e.Store.ReadOrder(ctx, tx, id)
 			if err != nil {
@@ -313,7 +355,7 @@ func (e *OwnerExecutor) Recover(id string) error {
 			return nil
 		}
 		if order.State == ledger.OrderSending {
-			if err := e.MarkUncertain(id, ledger.EventUncertain, errors.New("execution: interrupted send")); err != nil {
+			if err := e.MarkUncertain(ctx, id, ledger.EventUncertain, errors.New("execution: interrupted send")); err != nil {
 				return err
 			}
 			order.State = ledger.OrderUnknown
@@ -341,7 +383,7 @@ func (e *OwnerExecutor) Recover(id string) error {
 			if order.State == ledger.OrderRejected {
 				return nil // repeated authoritative absence preserves the rejection
 			}
-			return e.Store.Commit(context.Background(), func(tx *store.StoreTxn) error {
+			return e.Store.Commit(context.WithoutCancel(ctx), func(tx *store.StoreTxn) error {
 				_, err := e.Store.MoveOrder(tx, id, order.State, ledger.EventAbsent, ledger.OrderFacts{})
 				return err
 			})
@@ -352,7 +394,7 @@ func (e *OwnerExecutor) Recover(id string) error {
 		if store.TerminalOrder(string(order.State)) && (!result.Authoritative || order.ExchangeID != "" && result.Receipt.ExchangeID != order.ExchangeID || order.FilledSteps > 0 && len(result.Receipt.Fills) == 0) {
 			return errors.New("execution: terminal recovery requires authoritative matching fill history")
 		}
-		if err := e.acknowledge(id, result.Receipt); err != nil {
+		if err := e.acknowledge(ctx, id, result.Receipt); err != nil {
 			return err
 		}
 		current, err := e.Store.Order(ctx, id)
@@ -363,7 +405,7 @@ func (e *OwnerExecutor) Recover(id string) error {
 			return nil
 		}
 		if result.Canceled {
-			return e.Store.Commit(context.Background(), func(tx *store.StoreTxn) error {
+			return e.Store.Commit(context.WithoutCancel(ctx), func(tx *store.StoreTxn) error {
 				if _, err := e.Store.TransitionOrder(tx, id, ledger.EventCanceled, ledger.OrderFacts{}); err != nil {
 					return err
 				}
@@ -371,7 +413,7 @@ func (e *OwnerExecutor) Recover(id string) error {
 			})
 		}
 		if order.State == ledger.OrderCancelPending {
-			return e.Store.Commit(context.Background(), func(tx *store.StoreTxn) error {
+			return e.Store.Commit(context.WithoutCancel(ctx), func(tx *store.StoreTxn) error {
 				_, err := e.Store.TransitionOrder(tx, id, ledger.EventRepending, ledger.OrderFacts{})
 				return err
 			})
@@ -425,7 +467,6 @@ func (e *OwnerExecutor) ApplyTrade(report ledger.FillReport) error {
 		return err
 	})
 }
-
 
 // ApplyTrades handles the streamed trades the owner received in one step: consecutive trades that need no
 // venue query commit as ONE group transaction (Store.ApplyFills); a trade that requires cumulative
@@ -525,32 +566,32 @@ func (e *OwnerExecutor) Cancel(id string, nowMS int64) error {
 			return nil
 		}
 		if err := ctx.Err(); err != nil {
-			return errors.Join(err, e.MarkUncertain(id, ledger.EventRepending, err))
+			return errors.Join(err, e.MarkUncertain(ctx, id, ledger.EventRepending, err))
 		}
 		confirmed, err := e.Adapter.Cancel(ctx, order.ExchangeID)
 		if err != nil {
-			return errors.Join(err, e.MarkUncertain(id, ledger.EventRepending, err))
+			return errors.Join(err, e.MarkUncertain(ctx, id, ledger.EventRepending, err))
 		}
 		if !confirmed {
 			return nil
 		}
 		result, err := e.Adapter.Query(ctx, order.ClientID, order.ExchangeID)
 		if err != nil {
-			return errors.Join(err, e.MarkUncertain(id, ledger.EventRepending, err))
+			return errors.Join(err, e.MarkUncertain(ctx, id, ledger.EventRepending, err))
 		}
 		if !result.Found || !result.Authoritative || !result.Complete || result.Receipt.ExchangeID != order.ExchangeID || (order.FilledSteps > 0 && len(result.Receipt.Fills) == 0) {
 			cause := errors.New("execution: cancellation requires complete authoritative final fill snapshot")
-			return errors.Join(cause, e.MarkUncertain(id, ledger.EventRepending, cause))
+			return errors.Join(cause, e.MarkUncertain(ctx, id, ledger.EventRepending, cause))
 		}
 		for n := range result.Receipt.Fills {
 			if result.Receipt.Fills[n].Cumulative {
 				result.Receipt.Fills[n].AuthoritativeSnapshot = true
 			}
 		}
-		if err := e.acknowledge(id, result.Receipt); err != nil {
-			return errors.Join(err, e.MarkUncertain(id, ledger.EventRepending, err))
+		if err := e.acknowledge(ctx, id, result.Receipt); err != nil {
+			return errors.Join(err, e.MarkUncertain(ctx, id, ledger.EventRepending, err))
 		}
-		current, err := e.Store.Order(context.Background(), id)
+		current, err := e.Store.Order(context.WithoutCancel(ctx), id)
 		if err != nil {
 			return err
 		}
@@ -559,9 +600,9 @@ func (e *OwnerExecutor) Cancel(id string, nowMS int64) error {
 		}
 		if !result.Canceled {
 			cause := errors.New("execution: final cancellation state not confirmed")
-			return errors.Join(cause, e.MarkUncertain(id, ledger.EventRepending, cause))
+			return errors.Join(cause, e.MarkUncertain(ctx, id, ledger.EventRepending, cause))
 		}
-		return e.Store.Commit(context.Background(), func(tx *store.StoreTxn) error {
+		return e.Store.Commit(context.WithoutCancel(ctx), func(tx *store.StoreTxn) error {
 			if _, err := e.Store.TransitionOrder(tx, id, ledger.EventCanceled, ledger.OrderFacts{}); err != nil {
 				return err
 			}

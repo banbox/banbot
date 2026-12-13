@@ -124,7 +124,7 @@ func TestOrderHaltMemoryStore(t *testing.T) {
 		t.Fatalf("stored state %+v (%v)", rec, err)
 	}
 	again := &accountpkg.SharedAccount{Owner: owner, AccountStore: service.AccountStore, Guard: accountpkg.NewSubmitGuard(accountpkg.SubmitGuardConfig{MaxOrders: 2})}
-	if err := again.BindOrderHalt(); err != nil {
+	if err := again.BindOrderHalt(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	if st := again.OrderHalt(); !st.Halted || !st.Restored {
@@ -141,7 +141,7 @@ func TestOrderHaltMemoryStore(t *testing.T) {
 		t.Fatal(err)
 	}
 	broken := &accountpkg.SharedAccount{Owner: owner, AccountStore: service.AccountStore, Guard: accountpkg.NewSubmitGuard(accountpkg.SubmitGuardConfig{})}
-	if err := broken.BindOrderHalt(); err == nil {
+	if err := broken.BindOrderHalt(context.Background()); err == nil {
 		t.Fatal("an unreadable halt record did not fail the start")
 	}
 }

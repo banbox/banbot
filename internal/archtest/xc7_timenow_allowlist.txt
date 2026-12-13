@@ -25,17 +25,8 @@ data/spider/spider.go 2  # wall-clock: timeouts, deadlines, audit/log stamps (no
 entry/engine_factor_banexg.go 3  # wall-clock: timeouts, deadlines, audit/log stamps (not strategy time)
 entry/hub_account.go 2  # wall-clock: timeouts, deadlines, audit/log stamps (not strategy time)
 entry/hub_registration.go 1  # wall-clock: timeouts, deadlines, audit/log stamps (not strategy time)
-execution/account/account_report_worker.go 24  # pending cleanup: execution/account is being restructured, clean up after its split lands
-execution/account/account_service_policy.go 1  # pending cleanup: execution/account is being restructured, clean up after its split lands
-execution/account/account_service_reports.go 2  # pending cleanup: execution/account is being restructured, clean up after its split lands
-execution/account/account_transient.go 4  # pending cleanup: execution/account is being restructured, clean up after its split lands
-execution/account/adapter.go 3  # pending cleanup: execution/account is being restructured, clean up after its split lands
-execution/account/order_halt.go 1  # pending cleanup: execution/account is being restructured, clean up after its split lands
-execution/account/quote_reuse.go 2  # pending cleanup: execution/account is being restructured, clean up after its split lands
-execution/account/settle_host.go 2  # pending cleanup
-execution/account/settle_remote.go 1  # pending cleanup: execution/account is being restructured, clean up after its split lands
-execution/account/settle_transport.go 1  # pending cleanup
-execution/account/submit_policy.go 1  # pending cleanup: execution/account is being restructured, clean up after its split lands
+execution/account/clock.go 2  # WallClock is the production default of the injectable account Clock (ExecutionTiming.Clock); operationDeadline derives context deadlines, which are wall time by definition
+execution/account/quote_reuse.go 2  # wall-clock: quote reuse compares against venue quote stamps (AtMS/ValidUntilMS) and a real-time max age; live quote sources only
 execution/hub/embedded_hub.go 1  # wall-clock: live account hub/venue (not on the sim/backtest path); quote freshness and venue stamps
 execution/hub/hub.go 4  # wall-clock: live account hub/venue (not on the sim/backtest path); quote freshness and venue stamps
 execution/hub/hub_contributor.go 1  # wall-clock: live account hub/venue (not on the sim/backtest path); quote freshness and venue stamps
@@ -45,10 +36,7 @@ execution/hub/hub_policy_cancel.go 1  # wall-clock: live account hub/venue (not 
 execution/hub/hub_queries.go 3  # wall-clock: live account hub/venue (not on the sim/backtest path); quote freshness and venue stamps
 execution/hub/hub_target_resume.go 1  # wall-clock: live account hub/venue (not on the sim/backtest path); quote freshness and venue stamps
 execution/hub/loss_stop.go 1  # wall-clock: live account hub/venue (not on the sim/backtest path); quote freshness and venue stamps
-execution/venue/banexg_adapter.go 2  # wall-clock: live account hub/venue (not on the sim/backtest path); quote freshness and venue stamps
-execution/venue/banexg_funding.go 1  # wall-clock: live account hub/venue (not on the sim/backtest path); quote freshness and venue stamps
-execution/venue/banexg_limit_price.go 2  # wall-clock: live account hub/venue (not on the sim/backtest path); quote freshness and venue stamps
-execution/venue/market_stream.go 4  # wall-clock: live account hub/venue (not on the sim/backtest path); quote freshness and venue stamps
+execution/venue/banexg_adapter.go 1  # wallNow: the venue package's single wall-clock read; live venue stamps, quote freshness and ws pacing are wall time (BanexgAdapterConfig.NowMS injects a clock)
 fsx/file_util.go 1  # wall-clock: timeouts, deadlines, audit/log stamps (not strategy time)
 internal/lifecycle/journal.go 4  # wall-clock: timeouts, deadlines, audit/log stamps (not strategy time)
 lab/afml/afml_pin.go 1  # wall-clock: timeouts, deadlines, audit/log stamps (not strategy time)

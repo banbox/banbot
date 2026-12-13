@@ -16,20 +16,9 @@ import (
 // intents at that price and time. This is an attribution event, never a venue
 // trade: actual position/cash and exchange fees stay unchanged.
 func (s *Store) ApplyInternalMatch(ctx context.Context, match ledger.InternalMatch) (bool, error) {
-	if err := match.Instrument.Validate(); err != nil {
+	price, err := internalMatchPrice(&match)
+	if err != nil {
 		return false, err
-	}
-	if err := match.Instrument.CheckExecutionTime(match.AtMS); err != nil {
-		return false, err
-	}
-	q := match.Quote
-	if !ledger.CanonicalID(match.ID) || !ledger.CanonicalID(match.PlanID) || match.Steps <= 0 || match.BuyIntent == match.SellIntent || !q.Bid.IsPositive() || q.Ask.LessThan(q.Bid) || q.AtMS < 0 || q.AtMS > q.ReceivedMS || q.ReceivedMS > match.AtMS || q.ValidUntilMS <= match.AtMS || q.Bar < 0 {
-		return false, errors.New("execution: invalid or invisible internal quote")
-	}
-	units, _ := q.Bid.Add(q.Ask).Mul(dnum.RequireFromString("0.5")).QuoRem(match.Instrument.PriceTick, 0)
-	price := units.Mul(match.Instrument.PriceTick)
-	if price.LessThan(q.Bid) || price.GreaterThan(q.Ask) {
-		return false, errors.New("execution: rounded midpoint outside accepted quote")
 	}
 	body, err := ledger.Payload(match)
 	if err != nil {
@@ -41,124 +30,179 @@ func (s *Store) ApplyInternalMatch(ctx context.Context, match ledger.InternalMat
 		if err != nil || !fresh {
 			return err
 		}
-		if err := s.rejectSettledOption(tx, match.Instrument); err != nil {
-			return err
-		}
-		planBody, err := tx.Repo.Plan(match.PlanID)
-		if err != nil {
-			return err
-		}
-		var plan ledger.Plan
-		if err := json.Unmarshal([]byte(planBody), &plan); err != nil {
-			return err
-		}
-		for _, reservation := range plan.ConditionalIntents {
-			if reservation.Intent.ID == match.BuyIntent || reservation.Intent.ID == match.SellIntent {
-				return errors.New("execution: dormant conditional reservation cannot be internally matched")
-			}
-		}
-		if match.AtMS < plan.DecisionMS || match.AtMS >= plan.ExpiresMS {
-			return errors.New("execution: internal plan expired")
-		}
-		latest, err := tx.Repo.PlanSequence()
-		if err != nil {
-			return err
-		}
-		if latest != plan.Sequence {
-			return errors.New("execution: internal plan superseded")
-		}
-		frozen, err := tx.Repo.AccountFrozen()
-		if err != nil {
-			return err
-		}
-		if frozen {
-			return errors.New("execution: frozen account cannot internally match")
-		}
-		uncertain, err := tx.Repo.CountUncertainOrders()
-		if err != nil {
-			return err
-		}
-		if uncertain > 0 {
-			return errors.New("execution: uncertain order blocks internal matching")
-		}
-		var buy, sell ledger.EligibleIntent
-		for n, id := range []ledger.VirtualIntentID{match.BuyIntent, match.SellIntent} {
-			intentBody, err := tx.Repo.PlanIntentRuntime(match.PlanID, string(id))
-			if err != nil {
-				return err
-			}
-			var intent ledger.EligibleIntent
-			if err := json.Unmarshal([]byte(intentBody), &intent); err != nil {
-				return err
-			}
-			if intent.Instrument != match.Instrument.ID || (n == 0 && intent.Side != ledger.Buy) || (n == 1 && intent.Side != ledger.Sell) {
-				return errors.New("execution: internal intent side/instrument mismatch")
-			}
-			available, err := intent.Evaluate(price, match.AtMS, q.Bar)
-			if err != nil {
-				return err
-			}
-			allocated, err := tx.Repo.IntentConsumed(string(id))
-			if err != nil {
-				return err
-			}
-			if match.Steps > available-allocated {
-				return errors.New("execution: internal fill exceeds eligible/unallocated intent")
-			}
-			if n == 0 {
-				buy = intent
-			} else {
-				sell = intent
-			}
-		}
-		// Same-strategy crossing is limited to two exits (the strategy closes its
-		// own opposite lots); each intent still settles its own lot.
-		if buy.Strategy == sell.Strategy && (buy.Kind != ledger.ExitIntent || sell.Kind != ledger.ExitIntent || buy.Lot == sell.Lot) {
-			return errors.New("execution: internal counterparties must be distinct strategies")
-		}
-		reclassified := dnum.Zero
-		for _, intent := range []ledger.EligibleIntent{buy, sell} {
-			lot, err := s.readLot(tx, intent.Strategy, intent.Lot, match.Instrument)
-			if err != nil {
-				return err
-			}
-			realized, err := ledger.UpdateLot(&lot, intent.Side, intent.Kind, match.Steps, match.Instrument.Notional(match.Steps, price), dnum.Zero)
-			if err != nil {
-				return err
-			}
-			if err := s.WriteLot(tx, lot); err != nil {
-				return err
-			}
-			cash := ledger.TradeCash(match.Instrument, intent.Side, match.Instrument.Notional(match.Steps, price), realized, dnum.Zero)
-			if err := s.addCashIn(tx, match.Instrument.SettlementCurrency, intent.Strategy, cash); err != nil {
-				return err
-			}
-			delta := match.Steps
-			if intent.Side == ledger.Sell {
-				delta = -delta
-			}
-			postingCash := dnum.Zero
-			if match.Instrument.IsCashSettled() {
-				postingCash = cash
-			}
-			if err := s.Ledger(tx, ledger.LedgerEntry{EventID: match.ID, Kind: "InternalFill", Strategy: intent.Strategy, Lot: intent.Lot, QuantityDelta: delta, CashDelta: postingCash, RealizedPnL: realized, AtMS: match.AtMS}); err != nil {
-				return err
-			}
-			if err := tx.Repo.InsertInternalAllocation(match.ID, string(intent.ID), match.Steps); err != nil {
-				return err
-			}
-			reclassified = reclassified.Add(cash)
-		}
-		if err := s.reclassifyIn(tx, match.Instrument.SettlementCurrency, match.ID, reclassified, match.AtMS); err != nil {
-			return err
-		}
-		if err := s.CommitAccountEvent(tx, match.ID, dnum.Zero, nil); err != nil {
+		if err := s.applyInternalMatchTx(tx, &match, price); err != nil {
 			return err
 		}
 		applied = true
 		return nil
 	})
 	return applied, err
+}
+
+// internalMatchPrice validates the match and its visible quote and returns the match price: the quote
+// midpoint rounded down to the price tick, which must stay inside the quote.
+func internalMatchPrice(match *ledger.InternalMatch) (dnum.Dec, error) {
+	if err := match.Instrument.Validate(); err != nil {
+		return dnum.Dec{}, err
+	}
+	if err := match.Instrument.CheckExecutionTime(match.AtMS); err != nil {
+		return dnum.Dec{}, err
+	}
+	q := match.Quote
+	if !ledger.CanonicalID(match.ID) || !ledger.CanonicalID(match.PlanID) || match.Steps <= 0 || match.BuyIntent == match.SellIntent || !q.Bid.IsPositive() || q.Ask.LessThan(q.Bid) || q.AtMS < 0 || q.AtMS > q.ReceivedMS || q.ReceivedMS > match.AtMS || q.ValidUntilMS <= match.AtMS || q.Bar < 0 {
+		return dnum.Dec{}, errors.New("execution: invalid or invisible internal quote")
+	}
+	units, _ := q.Bid.Add(q.Ask).Mul(dnum.RequireFromString("0.5")).QuoRem(match.Instrument.PriceTick, 0)
+	price := units.Mul(match.Instrument.PriceTick)
+	if price.LessThan(q.Bid) || price.GreaterThan(q.Ask) {
+		return dnum.Dec{}, errors.New("execution: rounded midpoint outside accepted quote")
+	}
+	return price, nil
+}
+
+// applyInternalMatchTx books a fresh internal match: the plan and account guards, both counterparty intents,
+// then each leg's lot, cash and ledger postings.
+func (s *Store) applyInternalMatchTx(tx *StoreTxn, match *ledger.InternalMatch, price dnum.Dec) error {
+	if err := s.rejectSettledOption(tx, match.Instrument); err != nil {
+		return err
+	}
+	if err := checkInternalMatchPlan(tx, match); err != nil {
+		return err
+	}
+	buy, sell, err := loadInternalIntents(tx, match, price)
+	if err != nil {
+		return err
+	}
+	// Same-strategy crossing is limited to two exits (the strategy closes its
+	// own opposite lots); each intent still settles its own lot.
+	if buy.Strategy == sell.Strategy && (buy.Kind != ledger.ExitIntent || sell.Kind != ledger.ExitIntent || buy.Lot == sell.Lot) {
+		return errors.New("execution: internal counterparties must be distinct strategies")
+	}
+	reclassified := dnum.Zero
+	for _, intent := range []ledger.EligibleIntent{buy, sell} {
+		cash, err := s.settleInternalLeg(tx, match, price, &intent)
+		if err != nil {
+			return err
+		}
+		reclassified = reclassified.Add(cash)
+	}
+	if err := s.reclassifyIn(tx, match.Instrument.SettlementCurrency, match.ID, reclassified, match.AtMS); err != nil {
+		return err
+	}
+	return s.CommitAccountEvent(tx, match.ID, dnum.Zero, nil)
+}
+
+// checkInternalMatchPlan requires the match's plan to be the live, unexpired, latest plan with no dormant
+// conditional on the matched intents, and the account to be neither frozen nor holding an uncertain order.
+func checkInternalMatchPlan(tx *StoreTxn, match *ledger.InternalMatch) error {
+	planBody, err := tx.Repo.Plan(match.PlanID)
+	if err != nil {
+		return err
+	}
+	var plan ledger.Plan
+	if err := json.Unmarshal([]byte(planBody), &plan); err != nil {
+		return err
+	}
+	for _, reservation := range plan.ConditionalIntents {
+		if reservation.Intent.ID == match.BuyIntent || reservation.Intent.ID == match.SellIntent {
+			return errors.New("execution: dormant conditional reservation cannot be internally matched")
+		}
+	}
+	if match.AtMS < plan.DecisionMS || match.AtMS >= plan.ExpiresMS {
+		return errors.New("execution: internal plan expired")
+	}
+	latest, err := tx.Repo.PlanSequence()
+	if err != nil {
+		return err
+	}
+	if latest != plan.Sequence {
+		return errors.New("execution: internal plan superseded")
+	}
+	frozen, err := tx.Repo.AccountFrozen()
+	if err != nil {
+		return err
+	}
+	if frozen {
+		return errors.New("execution: frozen account cannot internally match")
+	}
+	uncertain, err := tx.Repo.CountUncertainOrders()
+	if err != nil {
+		return err
+	}
+	if uncertain > 0 {
+		return errors.New("execution: uncertain order blocks internal matching")
+	}
+	return nil
+}
+
+// loadInternalIntents reads the buy and sell intents of the match, evaluates both at the match price and
+// requires each to have the matched steps eligible and unallocated.
+func loadInternalIntents(tx *StoreTxn, match *ledger.InternalMatch, price dnum.Dec) (buy, sell ledger.EligibleIntent, err error) {
+	for n, id := range [2]ledger.VirtualIntentID{match.BuyIntent, match.SellIntent} {
+		intentBody, err := tx.Repo.PlanIntentRuntime(match.PlanID, string(id))
+		if err != nil {
+			return buy, sell, err
+		}
+		var intent ledger.EligibleIntent
+		if err := json.Unmarshal([]byte(intentBody), &intent); err != nil {
+			return buy, sell, err
+		}
+		if intent.Instrument != match.Instrument.ID || (n == 0 && intent.Side != ledger.Buy) || (n == 1 && intent.Side != ledger.Sell) {
+			return buy, sell, errors.New("execution: internal intent side/instrument mismatch")
+		}
+		available, err := intent.Evaluate(price, match.AtMS, match.Quote.Bar)
+		if err != nil {
+			return buy, sell, err
+		}
+		allocated, err := tx.Repo.IntentConsumed(string(id))
+		if err != nil {
+			return buy, sell, err
+		}
+		if match.Steps > available-allocated {
+			return buy, sell, errors.New("execution: internal fill exceeds eligible/unallocated intent")
+		}
+		if n == 0 {
+			buy = intent
+		} else {
+			sell = intent
+		}
+	}
+	return buy, sell, nil
+}
+
+// settleInternalLeg books one counterparty's side of the match on its lot and strategy cash and returns the
+// cash it moved.
+func (s *Store) settleInternalLeg(tx *StoreTxn, match *ledger.InternalMatch, price dnum.Dec, intent *ledger.EligibleIntent) (dnum.Dec, error) {
+	lot, err := s.readLot(tx, intent.Strategy, intent.Lot, match.Instrument)
+	if err != nil {
+		return dnum.Zero, err
+	}
+	realized, err := ledger.UpdateLot(&lot, intent.Side, intent.Kind, match.Steps, match.Instrument.Notional(match.Steps, price), dnum.Zero)
+	if err != nil {
+		return dnum.Zero, err
+	}
+	if err := s.WriteLot(tx, lot); err != nil {
+		return dnum.Zero, err
+	}
+	cash := ledger.TradeCash(match.Instrument, intent.Side, match.Instrument.Notional(match.Steps, price), realized, dnum.Zero)
+	if err := s.addCashIn(tx, match.Instrument.SettlementCurrency, intent.Strategy, cash); err != nil {
+		return dnum.Zero, err
+	}
+	delta := match.Steps
+	if intent.Side == ledger.Sell {
+		delta = -delta
+	}
+	postingCash := dnum.Zero
+	if match.Instrument.IsCashSettled() {
+		postingCash = cash
+	}
+	if err := s.Ledger(tx, ledger.LedgerEntry{EventID: match.ID, Kind: "InternalFill", Strategy: intent.Strategy, Lot: intent.Lot, QuantityDelta: delta, CashDelta: postingCash, RealizedPnL: realized, AtMS: match.AtMS}); err != nil {
+		return dnum.Zero, err
+	}
+	if err := tx.Repo.InsertInternalAllocation(match.ID, string(intent.ID), match.Steps); err != nil {
+		return dnum.Zero, err
+	}
+	return cash, nil
 }
 
 type FundingSettlement struct {

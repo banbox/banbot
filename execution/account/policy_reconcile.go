@@ -32,6 +32,44 @@ func (s *SharedAccount) CancelPolicyEntries(ctx context.Context, strategy ledger
 	if err != nil {
 		return err
 	}
+	for _, id := range policyEntryOrders(snapshot, strategy, selected) {
+		if err := s.executorFor(ctx).Cancel(id, now); err != nil {
+			return err
+		}
+	}
+	plan, err := s.AccountStore.LatestPlan(ctx)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	err = s.executorFor(ctx).local(func(ctx context.Context) error {
+		return s.AccountStore.Atomically(ctx, func(ctx context.Context) error {
+			return s.cancelPolicyEntryIntents(ctx, plan, strategy, selected)
+		})
+	})
+	if err != nil {
+		return err
+	}
+	final, err := s.AccountStore.Snapshot(ctx)
+	if err != nil {
+		return err
+	}
+	request, err := s.policyReconcileRequest(ctx, strategy, selected, plan, final, now)
+	if err != nil {
+		return err
+	}
+	prepared, err := s.prepareStrategy(request, ctx)
+	if err != nil {
+		return err
+	}
+	return s.sendPreparedRebalance(prepared, now, ctx)
+}
+
+// policyEntryOrders lists the orders on the selected instruments that still carry unfilled increasing
+// quantity of the strategy.
+func policyEntryOrders(snapshot ledger.AccountSnapshot, strategy ledger.StrategyID, selected map[string]bool) []string {
 	var ids []string
 	for _, order := range snapshot.Orders {
 		if !selected[order.Intent.Instrument.ID] {
@@ -48,58 +86,46 @@ func (s *SharedAccount) CancelPolicyEntries(ctx context.Context, strategy ledger
 		}
 		ids = append(ids, order.Intent.ID)
 	}
-	for _, id := range ids {
-		if err := s.executorFor(ctx).Cancel(id, now); err != nil {
+	return ids
+}
+
+// cancelPolicyEntryIntents cancels the strategy's still-open entry intents of the plan on the selected
+// instruments; a reservation that is not yet released fails the reconciliation.
+func (s *SharedAccount) cancelPolicyEntryIntents(ctx context.Context, plan ledger.Plan, strategy ledger.StrategyID, selected map[string]bool) error {
+	for _, old := range plan.Intents {
+		if old.Strategy != strategy || old.Kind != ledger.EntryIntent || !selected[old.Instrument] {
+			continue
+		}
+		current, err := s.AccountStore.Intent(ctx, old.ID)
+		if err != nil {
+			return err
+		}
+		if current.State == ledger.Filled || current.State == ledger.Canceled || current.State == ledger.Expired {
+			continue
+		}
+		if current.ReservedSteps > 0 {
+			return errors.New("execution: increasing reservation still requires reconciliation")
+		}
+		if err := current.Cancel(); err != nil {
+			return err
+		}
+		body, err := ledger.Payload(current)
+		if err != nil {
+			return err
+		}
+		if err := s.AccountStore.Commit(ctx, func(tx *store.StoreTxn) error {
+			err := tx.Repo.SetIntentRuntime(string(current.ID), body)
+			return err
+		}); err != nil {
 			return err
 		}
 	}
-	plan, err := s.AccountStore.LatestPlan(ctx)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	err = s.executorFor(ctx).local(func(ctx context.Context) error {
-		return s.AccountStore.Atomically(ctx, func(ctx context.Context) error {
-			for _, old := range plan.Intents {
-				if old.Strategy != strategy || old.Kind != ledger.EntryIntent || !selected[old.Instrument] {
-					continue
-				}
-				current, err := s.AccountStore.Intent(ctx, old.ID)
-				if err != nil {
-					return err
-				}
-				if current.State == ledger.Filled || current.State == ledger.Canceled || current.State == ledger.Expired {
-					continue
-				}
-				if current.ReservedSteps > 0 {
-					return errors.New("execution: increasing reservation still requires reconciliation")
-				}
-				if err := current.Cancel(); err != nil {
-					return err
-				}
-				body, err := ledger.Payload(current)
-				if err != nil {
-					return err
-				}
-				if err := s.AccountStore.Commit(ctx, func(tx *store.StoreTxn) error {
-					err := tx.Repo.SetIntentRuntime(string(current.ID), body)
-					return err
-				}); err != nil {
-					return err
-				}
-			}
-			return nil
-		})
-	})
-	if err != nil {
-		return err
-	}
-	final, err := s.AccountStore.Snapshot(ctx)
-	if err != nil {
-		return err
-	}
+	return nil
+}
+
+// policyReconcileRequest rebuilds the strategy's targets on the selected instruments from its final confirmed
+// holdings and the untouched plan targets, under the earliest quote expiry.
+func (s *SharedAccount) policyReconcileRequest(ctx context.Context, strategy ledger.StrategyID, selected map[string]bool, plan ledger.Plan, final ledger.AccountSnapshot, now int64) (StrategyRebalance, error) {
 	request := StrategyRebalance{Strategy: strategy, PlanID: "policy-reconcile:" + ledger.RebalanceID(strategy, selected, final.Checkpoint, now), DecisionMS: now, ExpiresMS: int64(^uint64(0) >> 1), Mode: StrategyTargetsPatch}
 	instrumentIDs := make([]string, 0, len(selected))
 	for id := range selected {
@@ -109,11 +135,11 @@ func (s *SharedAccount) CancelPolicyEntries(ctx context.Context, strategy ledger
 	for _, id := range instrumentIDs {
 		market, ok := s.Markets[id]
 		if !ok {
-			return errors.New("execution: policy reconciliation quote provider missing")
+			return request, errors.New("execution: policy reconciliation quote provider missing")
 		}
 		quote, err := s.ReadQuote(ctx, id, now)
 		if err != nil {
-			return err
+			return request, err
 		}
 		request.ExpiresMS = min(request.ExpiresMS, quote.ValidUntilMS)
 		input := ledger.InstrumentRebalance{Instrument: market.Instrument, Quote: quote}
@@ -135,11 +161,7 @@ func (s *SharedAccount) CancelPolicyEntries(ctx context.Context, strategy ledger
 		request.Requests = append(request.Requests, input)
 	}
 	if request.ExpiresMS <= now {
-		return fmt.Errorf("execution: policy reconciliation quote expired at %d", request.ExpiresMS)
+		return request, fmt.Errorf("execution: policy reconciliation quote expired at %d", request.ExpiresMS)
 	}
-	prepared, err := s.prepareStrategy(request, ctx)
-	if err != nil {
-		return err
-	}
-	return s.sendPreparedRebalance(prepared, now, ctx)
+	return request, nil
 }

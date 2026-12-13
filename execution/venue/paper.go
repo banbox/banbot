@@ -102,10 +102,17 @@ func (a *PaperAdapter) SetCalendars(src ledger.CalendarSource) { a.cals.Set(src)
 // A market order that cannot fill now is rejected. Fills pay the rule set's itemised fees.
 // A durable paper venue journals the state like every other venue fact, so a replay matches identically.
 func (a *PaperAdapter) SetMarketState(instrument string, state ledger.MarketState) error {
+	// The settlement host feeds bar rows through ctx-less hub callbacks (SettleHost.ObserveBar), so this
+	// state change has no caller context to inherit; SetMarketStateContext is the ctx-carrying form.
+	return a.SetMarketStateContext(context.Background(), instrument, state)
+}
+
+// SetMarketStateContext is SetMarketState under the caller's ctx.
+func (a *PaperAdapter) SetMarketStateContext(ctx context.Context, instrument string, state ledger.MarketState) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	previous, had := a.market[instrument]
-	err := a.mutatePaperLocked(context.Background(), paperOperation{Kind: "market", Market: &paperMarketOperation{instrument, state}}, func(context.Context) error {
+	err := a.mutatePaperLocked(ctx, paperOperation{Kind: "market", Market: &paperMarketOperation{instrument, state}}, func(context.Context) error {
 		a.setMarketLocked(instrument, state)
 		return nil
 	})
@@ -122,7 +129,7 @@ func (a *PaperAdapter) SetMarketState(instrument string, state ledger.MarketStat
 // MarkToMarket is the simulated venue's daily settlement of an instrument whose rule set settles by daily
 // mark: the variation against the position's basis moves to cash and the basis becomes the settlement
 // price. It returns the variation. The account ledger books the same event with Store.ApplyBookEvent.
-func (a *PaperAdapter) MarkToMarket(instrument string, price dnum.Dec) (dnum.Dec, error) {
+func (a *PaperAdapter) MarkToMarket(ctx context.Context, instrument string, price dnum.Dec) (dnum.Dec, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	p, ok := a.positions[instrument]
@@ -133,7 +140,7 @@ func (a *PaperAdapter) MarkToMarket(instrument string, price dnum.Dec) (dnum.Dec
 		return dnum.Zero, fmt.Errorf("%w: daily mark-to-market of %s", ledger.ErrNotApplicable, instrument)
 	}
 	var variation dnum.Dec
-	err := a.mutatePaperLocked(context.Background(), paperOperation{Kind: "mark", Mark: &paperMarkOperation{instrument, price}}, func(context.Context) error {
+	err := a.mutatePaperLocked(ctx, paperOperation{Kind: "mark", Mark: &paperMarkOperation{instrument, price}}, func(context.Context) error {
 		variation = a.markLocked(instrument, price)
 		return nil
 	})
@@ -678,10 +685,10 @@ func (a *PaperAdapter) Snapshot(ctx context.Context) (ledger.VenueSnapshot, erro
 
 // ApplyCash is an explicit simulated venue adjustment. Account funding uses
 // the same operation under its shared ledger/journal transaction.
-func (a *PaperAdapter) ApplyCash(amount dnum.Dec) error {
+func (a *PaperAdapter) ApplyCash(ctx context.Context, amount dnum.Dec) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return a.mutatePaperLocked(context.Background(), paperOperation{Kind: "cash", Cash: &amount}, func(context.Context) error { a.cash = a.cash.Add(amount); return nil })
+	return a.mutatePaperLocked(ctx, paperOperation{Kind: "cash", Cash: &amount}, func(context.Context) error { a.cash = a.cash.Add(amount); return nil })
 }
 
 func (a *PaperAdapter) Submit(ctx context.Context, order ledger.OrderIntent, client string) (ledger.SubmitReceipt, error) {

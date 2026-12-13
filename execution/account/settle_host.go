@@ -80,6 +80,8 @@ type SettleHost struct {
 	// Untracked lists the rule-bound instruments whose calendar the host could not resolve: their day rolls
 	// are not emitted.
 	Untracked []string
+	// Clock stamps delivery failures and drives Run (nil: the wall clock).
+	Clock Clock
 }
 
 // NewSettleHost tracks the rule-bound instruments of an  calendars resolves an instrument's calendar id
@@ -307,7 +309,7 @@ func (h *SettleHost) fail(event ledger.BookEvent, err error) {
 	first := !hl.Degraded
 	if first || hl.Event != event.ID {
 		if first {
-			hl.Since, hl.Failures = time.Now().UnixMilli(), 0
+			hl.Since, hl.Failures = h.Clock.NowMS(), 0
 		}
 		hl.Event, hl.Kind, hl.AtMS = event.ID, event.Kind, event.AtMS
 	}
@@ -405,7 +407,7 @@ func (h *SettleHost) Run(ctx context.Context, every time.Duration) {
 	ticker := time.NewTicker(every)
 	defer ticker.Stop()
 	for {
-		if err := h.Tick(time.Now().UnixMilli()); err != nil && ctx.Err() == nil {
+		if err := h.Tick(h.Clock.NowMS()); err != nil && ctx.Err() == nil {
 			log.Warn("ledger settlement tick failed; it is retried", zap.Error(err))
 		}
 		select {

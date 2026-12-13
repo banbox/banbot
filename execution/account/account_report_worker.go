@@ -71,7 +71,7 @@ func (r *reconciler) recoverCash() error {
 	if err := recovery.RecoverCash(r.ctx, r.borrow); err != nil {
 		return err
 	}
-	r.lastFundingMS = time.Now().UnixMilli()
+	r.lastFundingMS = r.timing.Clock.NowMS()
 	return nil
 }
 
@@ -79,19 +79,19 @@ func (r *reconciler) recoverCash() error {
 // venue read failed: the account stays unready until a later attempt
 // succeeds, nothing is frozen and the worker keeps running.
 func (r *reconciler) settleAndReconcile(id string) (bool, error) {
-	if time.Now().UnixMilli()-r.lastFundingMS >= fundingRecoveryInterval.Milliseconds() {
+	if r.timing.Clock.NowMS()-r.lastFundingMS >= fundingRecoveryInterval.Milliseconds() {
 		if err := r.recoverCash(); err != nil {
 			if !TransientAccountReadError(err) {
 				return false, err
 			}
 			// Back off instead of hitting a rate-limited endpoint every tick.
 			// Reconcile still decides: without a new settlement it succeeds.
-			r.lastFundingMS = time.Now().UnixMilli() - fundingRecoveryInterval.Milliseconds() + fundingRetryBackoff.Milliseconds()
+			r.lastFundingMS = r.timing.Clock.NowMS() - fundingRecoveryInterval.Milliseconds() + fundingRetryBackoff.Milliseconds()
 			r.outage.NoteRateLimit(id+"-funding", err)
 			log.Warn("scheduled funding fetch failed transiently; retrying later", zap.String("stage", id), zap.Error(err))
 		}
 	}
-	now := time.Now().UnixMilli()
+	now := r.timing.Clock.NowMS()
 	err := r.borrow.Reconcile(fmt.Sprintf("%s/%d", id, now), now)
 	if errors.Is(err, store.ErrReconciliationCashMismatch) {
 		// A settlement since the last fetch explains the difference.
@@ -102,7 +102,7 @@ func (r *reconciler) settleAndReconcile(id string) (bool, error) {
 			}
 			return false, ferr
 		}
-		now = time.Now().UnixMilli()
+		now = r.timing.Clock.NowMS()
 		err = r.borrow.Reconcile(fmt.Sprintf("%s/%d", id, now), now)
 	}
 	if err != nil && r.outage.transient(id, err) {
@@ -113,11 +113,11 @@ func (r *reconciler) settleAndReconcile(id string) (bool, error) {
 
 // reconcile reports whether the worker keeps running (false: a failure froze the account).
 func (r *reconciler) reconcile(reason string) bool {
-	if err := r.borrow.RefreshWorkingOrders(r.ctx, time.Now().UnixMilli()); err != nil {
+	if err := r.borrow.RefreshWorkingOrders(r.ctx, r.timing.Clock.NowMS()); err != nil {
 		if r.outage.transient(reason+"-recovery", err) {
 			return true
 		}
-		r.freeze.fail(reason+"-recovery", err, time.Now().UnixMilli())
+		r.freeze.fail(reason+"-recovery", err, r.timing.Clock.NowMS())
 		return false
 	}
 	skipped, err := r.settleAndReconcile(reason + "-reconcile")
@@ -132,34 +132,34 @@ func (r *reconciler) reconcile(reason string) bool {
 			continue
 		case <-time.After(r.timing.ReconcileRacePause):
 		}
-		if rerr := r.borrow.RefreshWorkingOrders(r.ctx, time.Now().UnixMilli()); rerr != nil {
+		if rerr := r.borrow.RefreshWorkingOrders(r.ctx, r.timing.Clock.NowMS()); rerr != nil {
 			if r.outage.transient(reason+"-recovery", rerr) {
 				return true
 			}
-			r.freeze.fail(reason+"-recovery", rerr, time.Now().UnixMilli())
+			r.freeze.fail(reason+"-recovery", rerr, r.timing.Clock.NowMS())
 			return false
 		}
 		skipped, err = r.settleAndReconcile(reason + "-reconcile")
 	}
 	if err != nil {
-		r.freeze.fail(reason+"-reconcile", err, time.Now().UnixMilli())
+		r.freeze.fail(reason+"-reconcile", err, r.timing.Clock.NowMS())
 		return false
 	}
 	if skipped {
 		return true
 	}
-	r.lastReconcileMS = time.Now().UnixMilli()
+	r.lastReconcileMS = r.timing.Clock.NowMS()
 	r.outage.recovered()
-	if err := r.borrow.AdvancePendingExecution(r.ctx, time.Now().UnixMilli()); err != nil {
+	if err := r.borrow.AdvancePendingExecution(r.ctx, r.timing.Clock.NowMS()); err != nil {
 		if r.outage.transient(reason+"-pending-execution", err) {
 			return true
 		}
-		r.freeze.fail(reason+"-pending-execution", err, time.Now().UnixMilli())
+		r.freeze.fail(reason+"-pending-execution", err, r.timing.Clock.NowMS())
 		return false
 	}
 	// Keeps the loss-stop equity history current while no robot asks.
 	// It is advisory sampling: a failure must not freeze the account.
-	_, _ = r.borrow.LossStopStatus(r.ctx, time.Now().UnixMilli())
+	_, _ = r.borrow.LossStopStatus(r.ctx, r.timing.Clock.NowMS())
 	r.service.NotifyCommitted()
 	return true
 }
@@ -173,13 +173,13 @@ func (r *reconciler) advanceOnly() (handled, stop bool) {
 		if reconciled = s.Reconciled(); !reconciled {
 			return nil
 		}
-		return s.AdvancePendingExecution(r.ctx, time.Now().UnixMilli())
+		return s.AdvancePendingExecution(r.ctx, r.timing.Clock.NowMS())
 	})
 	if reconciled && (err == nil || r.outage.transient("private-periodic-pending-execution", err)) {
 		return true, false
 	}
 	if reconciled {
-		r.freeze.fail("private-periodic-pending-execution", err, time.Now().UnixMilli())
+		r.freeze.fail("private-periodic-pending-execution", err, r.timing.Clock.NowMS())
 		return true, true
 	}
 	return false, false
@@ -198,10 +198,10 @@ func (r *reconciler) afterOrderReport(orderID string, now int64) {
 	if skipped {
 		return
 	}
-	r.lastReconcileMS = time.Now().UnixMilli()
+	r.lastReconcileMS = r.timing.Clock.NowMS()
 	r.outage.recovered()
-	if err := r.borrow.AdvancePendingExecution(r.ctx, time.Now().UnixMilli()); err != nil && !r.outage.transient("private-pending-execution/"+orderID, err) {
-		r.freeze.fail("private-pending-execution/"+orderID, err, time.Now().UnixMilli())
+	if err := r.borrow.AdvancePendingExecution(r.ctx, r.timing.Clock.NowMS()); err != nil && !r.outage.transient("private-pending-execution/"+orderID, err) {
+		r.freeze.fail("private-pending-execution/"+orderID, err, r.timing.Clock.NowMS())
 	}
 }
 
@@ -220,7 +220,7 @@ type reportWorker struct {
 
 func newReportWorker(ctx context.Context, cancel context.CancelFunc, service *SharedAccount, borrow *SharedAccountBorrow, stream <-chan BanexgStreamReport, journal *lifecycle.Journal) *reportWorker {
 	timing := service.Opts.Timing.WithDefaults()
-	outage := &TransientOutage{journal: journal}
+	outage := &TransientOutage{journal: journal, clock: timing.Clock}
 	freeze := &freezePolicy{ctx: ctx, service: service, borrow: borrow, journal: journal}
 	return &reportWorker{ctx: ctx, cancel: cancel, service: service, borrow: borrow, stream: stream, tick: timing.ReportTick, timing: timing, outage: outage, freeze: freeze,
 		recon: &reconciler{ctx: ctx, service: service, borrow: borrow, freeze: freeze, outage: outage, timing: timing}}
@@ -249,7 +249,7 @@ func (w *reportWorker) run() {
 		case report, ok := <-w.stream:
 			if !ok {
 				if w.ctx.Err() == nil {
-					w.freeze.fail("private-stream-closed", errors.New("execution: private account stream closed"), time.Now().UnixMilli())
+					w.freeze.fail("private-stream-closed", errors.New("execution: private account stream closed"), w.timing.Clock.NowMS())
 				}
 				return
 			}
@@ -269,7 +269,7 @@ func (w *reportWorker) onTick() bool {
 	// process on the host IP. The private stream wakes reconciliation
 	// on account changes; between periodic snapshots a reconciled
 	// account only advances pending execution on visible quotes.
-	if w.outage.sinceMS == 0 && time.Now().UnixMilli()-w.recon.lastReconcileMS < w.timing.ReconcileInterval.Milliseconds() {
+	if w.outage.sinceMS == 0 && w.timing.Clock.NowMS()-w.recon.lastReconcileMS < w.timing.ReconcileInterval.Milliseconds() {
 		handled, stop := w.recon.advanceOnly()
 		if stop {
 			w.stop()
@@ -288,7 +288,7 @@ func (w *reportWorker) onTick() bool {
 
 // onReport handles one private report and returns false when the worker must end.
 func (w *reportWorker) onReport(report BanexgStreamReport) bool {
-	now := time.Now().UnixMilli()
+	now := w.timing.Clock.NowMS()
 	switch {
 	case report.ExternalOrder != nil:
 		id := report.UnassignedExchangeID
@@ -296,8 +296,8 @@ func (w *reportWorker) onReport(report BanexgStreamReport) bool {
 			w.freeze.fail("private-external/"+id, err, now)
 		} else if err := w.borrow.Reconcile(fmt.Sprintf("private-external-reconcile/%s/%d", id, now), now); err != nil {
 			w.freeze.fail("private-external-reconcile/"+id, err, now)
-		} else if err := w.borrow.AdvancePendingExecution(w.ctx, time.Now().UnixMilli()); err != nil && !w.outage.transient("private-external-pending/"+id, err) {
-			w.freeze.fail("private-external-pending/"+id, err, time.Now().UnixMilli())
+		} else if err := w.borrow.AdvancePendingExecution(w.ctx, w.timing.Clock.NowMS()); err != nil && !w.outage.transient("private-external-pending/"+id, err) {
+			w.freeze.fail("private-external-pending/"+id, err, w.timing.Clock.NowMS())
 		}
 	case report.AccountChanged && report.Err == nil && report.UnassignedExchangeID == "" && report.OrderID == "":
 		// A wake-up only: the first periodic tick after a rate-limit

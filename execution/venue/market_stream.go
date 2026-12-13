@@ -79,7 +79,7 @@ func readAccountDepthQuote(ctx context.Context, exchange banexg.Venue, symbol st
 	if book == nil || book.Symbol != symbol {
 		return ledger.VisibleQuote{}, errors.New("execution: account depth snapshot identity mismatch")
 	}
-	return accountBookQuote(book, time.Now().UnixMilli(), ttl)
+	return accountBookQuote(book, wallNow().UnixMilli(), ttl)
 }
 
 // accountQuoteProvider serves the latest per-instrument quote under mu, or the instrument's recorded
@@ -120,179 +120,233 @@ func StartBanexgMarketStream(parent context.Context, account *accountpkg.SharedA
 		cancel()
 		return nil, err
 	}
-	quotes := map[string]ledger.VisibleQuote{}
-	sourceErrors := map[string]error{}
-	var quotesMu sync.RWMutex
-	borrow := account.Borrow()
-	readQuote := func(symbol string) (ledger.VisibleQuote, error) {
-		return readAccountDepthQuote(ctx, exchange, symbol, ttl)
+	run := &marketRun{
+		ctx: ctx, cancel: cancel, account: account, exchange: exchange, units: units, ttl: ttl,
+		bySymbol: bySymbol, symbols: symbols,
+		quotes: map[string]ledger.VisibleQuote{}, sourceErrors: map[string]error{},
+		borrow: account.Borrow(),
 	}
-	for _, unit := range units {
-		q, err := readQuote(unit.Symbol)
-		if err != nil {
-			borrow.Release()
-			cancel()
-			return nil, err
-		}
-		quotes[unit.Instrument.ID] = q
-	}
-	if err := borrow.RegisterAccountQuotes(instruments, accountQuoteProvider(ctx, &quotesMu, quotes, sourceErrors), func() int64 { return time.Now().UnixMilli() }); err != nil {
-		borrow.Release()
+	stream, err := run.start(instruments, validate, activate)
+	if err != nil {
+		run.borrow.Release()
 		cancel()
 		return nil, err
 	}
+	return stream, nil
+}
+
+// marketRun is the state one account market stream shares between its start-up, per-symbol refresh workers
+// and subscription supervisor: the latest quote and the recorded source failure of each instrument, both
+// guarded by mu.
+type marketRun struct {
+	ctx      context.Context
+	cancel   context.CancelFunc
+	account  *accountpkg.SharedAccount
+	borrow   *accountpkg.SharedAccountBorrow
+	exchange banexg.Venue
+	units    []BanexgInstrument
+	ttl      time.Duration
+	bySymbol map[string]ledger.Instrument
+	symbols  []string
+
+	mu           sync.RWMutex
+	quotes       map[string]ledger.VisibleQuote
+	sourceErrors map[string]error
+
+	stream  *AccountMarketStream
+	wake    map[string]chan struct{}
+	workers sync.WaitGroup
+}
+
+func (r *marketRun) readQuote(symbol string) (ledger.VisibleQuote, error) {
+	return readAccountDepthQuote(r.ctx, r.exchange, symbol, r.ttl)
+}
+
+// start seeds one REST quote per unit, registers the quote provider, runs validate, subscribes to depth and
+// runs activate; only then do the refresh workers and the subscription supervisor start. The caller releases
+// the borrow and cancels on error.
+func (r *marketRun) start(instruments []ledger.Instrument, validate, activate func(*accountpkg.SharedAccountBorrow) error) (*AccountMarketStream, error) {
+	for _, unit := range r.units {
+		q, err := r.readQuote(unit.Symbol)
+		if err != nil {
+			return nil, err
+		}
+		r.quotes[unit.Instrument.ID] = q
+	}
+	if err := r.borrow.RegisterAccountQuotes(instruments, accountQuoteProvider(r.ctx, &r.mu, r.quotes, r.sourceErrors), func() int64 { return wallNow().UnixMilli() }); err != nil {
+		return nil, err
+	}
 	if validate != nil {
-		if err := validate(borrow); err != nil {
-			borrow.Release()
-			cancel()
+		if err := validate(r.borrow); err != nil {
 			return nil, err
 		}
 	}
-	updates, watchErr := watchAccountDepth(exchange, symbols, ctx)
+	updates, watchErr := watchAccountDepth(r.exchange, r.symbols, r.ctx)
 	if watchErr != nil || updates == nil {
-		borrow.Release()
-		cancel()
 		return nil, errors.New("execution: account depth subscription unavailable")
 	}
 	if activate != nil {
-		if err := activate(borrow); err != nil {
-			borrow.Release()
-			cancel()
+		if err := activate(r.borrow); err != nil {
 			return nil, err
 		}
 	}
-	stream := &AccountMarketStream{cancel: cancel, done: make(chan struct{})}
+	r.stream = &AccountMarketStream{cancel: r.cancel, done: make(chan struct{})}
 	// Each symbol refreshes independently. Websocket messages are identity
 	// wake-ups only; the SDK does not yet expose immutable price-path events.
-	wake := make(map[string]chan struct{}, len(symbols))
-	var workers sync.WaitGroup
-	setFailure := func(id string, cause error) {
-		quotesMu.Lock()
-		if cause != nil {
-			delete(quotes, id)
-			sourceErrors[id] = cause
-		} else {
-			delete(sourceErrors, id)
+	r.wake = make(map[string]chan struct{}, len(r.symbols))
+	for _, symbol := range r.symbols {
+		r.wake[symbol] = make(chan struct{}, 1)
+	}
+	for _, symbol := range r.symbols {
+		r.workers.Add(1)
+		go r.refreshLoop(symbol)
+	}
+	go r.supervise(updates)
+	return r.stream, nil
+}
+
+// setFailure records (or with a nil cause clears) the source failure of an instrument, withdrawing its quote
+// on failure, and republishes the joined failures as the stream's error.
+func (r *marketRun) setFailure(id string, cause error) {
+	r.mu.Lock()
+	if cause != nil {
+		delete(r.quotes, id)
+		r.sourceErrors[id] = cause
+	} else {
+		delete(r.sourceErrors, id)
+	}
+	var failures []error
+	for _, err := range r.sourceErrors {
+		failures = append(failures, err)
+	}
+	r.stream.mu.Lock()
+	r.stream.err = errors.Join(failures...)
+	r.stream.mu.Unlock()
+	r.mu.Unlock()
+}
+
+// refreshLoop refreshes one symbol's quote on every tick or websocket wake-up until the stream ends.
+func (r *marketRun) refreshLoop(symbol string) {
+	defer r.workers.Done()
+	ticker := time.NewTicker(max(time.Nanosecond, min(r.ttl/2, time.Second)))
+	defer ticker.Stop()
+	unit := r.bySymbol[symbol]
+	var lastRead time.Time
+	for {
+		select {
+		case <-r.ctx.Done():
+			return
+		case <-ticker.C:
+		case <-r.wake[symbol]:
 		}
-		var failures []error
-		for _, err := range sourceErrors {
-			failures = append(failures, err)
-		}
-		stream.mu.Lock()
-		stream.err = errors.Join(failures...)
-		stream.mu.Unlock()
-		quotesMu.Unlock()
-	}
-	refreshEvery := max(time.Nanosecond, min(ttl/2, time.Second))
-	for _, symbol := range symbols {
-		wake[symbol] = make(chan struct{}, 1)
-	}
-	for _, symbol := range symbols {
-		workers.Add(1)
-		go func(symbol string) {
-			defer workers.Done()
-			ticker := time.NewTicker(refreshEvery)
-			defer ticker.Stop()
-			unit := bySymbol[symbol]
-			var lastRead time.Time
-			for {
-				select {
-				case <-ctx.Done():
-					return
-				case <-ticker.C:
-				case <-wake[symbol]:
-				}
-				// Websocket depth wakes arrive every ~100ms; without a floor the
-				// REST snapshot loop runs as fast as the venue answers and spends
-				// request weight shared by every process on the host IP.
-				if wait := min(ttl/4, accountQuoteMinRefresh) - time.Since(lastRead); wait > 0 {
-					select {
-					case <-ctx.Done():
-						return
-					case <-time.After(wait):
-					}
-				}
-				lastRead = time.Now()
-				q, err := readQuote(symbol)
-				if err != nil {
-					if ctx.Err() != nil {
-						return
-					}
-					setFailure(unit.ID, err)
-					continue
-				}
-				now := max(time.Now().UnixMilli(), q.ReceivedMS)
-				quotesMu.Lock()
-				old := quotes[unit.ID]
-				if q.AtMS < old.AtMS {
-					quotesMu.Unlock()
-					continue
-				}
-				quotes[unit.ID] = q
-				quotesMu.Unlock()
-				setFailure(unit.ID, nil)
-				err = borrow.WithState(func(service *accountpkg.SharedAccount) error {
-					if !service.Reconciled() {
-						return nil
-					}
-					if err := service.AdvancePaperQuote(ctx, unit.ID, q, now); err != nil {
-						return err
-					}
-					return service.AdvancePendingExecution(ctx, now)
-				})
-				if err != nil {
-					// Missing account marks are a recoverable admission failure,
-					// not evidence that the account ledger became uncertain.
-					stream.mu.Lock()
-					stream.err = err
-					stream.mu.Unlock()
-					continue
-				}
-				account.NotifyCommitted()
-			}
-		}(symbol)
-	}
-	go func() {
-		defer close(stream.done)
-		defer borrow.Release()
-		defer workers.Wait()
-		defer cancel()
-		for {
+		// Websocket depth wakes arrive every ~100ms; without a floor the
+		// REST snapshot loop runs as fast as the venue answers and spends
+		// request weight shared by every process on the host IP.
+		if wait := min(r.ttl/4, accountQuoteMinRefresh) - time.Since(lastRead); wait > 0 {
 			select {
-			case <-ctx.Done():
+			case <-r.ctx.Done():
 				return
-			case book, ok := <-updates:
-				if !ok {
-					for _, unit := range units {
-						setFailure(unit.Instrument.ID, errors.New("execution: account depth subscription interrupted"))
-					}
-					// A public source outage does not invalidate settled account
-					// state. Withdraw its quotes, retry subscription, and resume.
-					for {
-						select {
-						case <-ctx.Done():
-							return
-						case <-time.After(250 * time.Millisecond):
-						}
-						var err *errs.Error
-						updates, err = watchAccountDepth(exchange, symbols, ctx)
-						if err == nil && updates != nil {
-							break
-						}
-					}
-					continue
-				}
-				if book == nil || wake[book.Symbol] == nil {
-					continue
-				}
-				select {
-				case wake[book.Symbol] <- struct{}{}:
-				default:
-				}
+			case <-time.After(wait):
 			}
 		}
-	}()
-	return stream, nil
+		lastRead = wallNow()
+		if !r.refreshQuote(symbol, unit) {
+			return
+		}
+	}
+}
+
+// refreshQuote reads one symbol's REST depth quote, publishes it when it is not older than the held one and
+// advances paper quotes and pending executions of a reconciled account. It reports false when the stream
+// ended during the read.
+func (r *marketRun) refreshQuote(symbol string, unit ledger.Instrument) bool {
+	q, err := r.readQuote(symbol)
+	if err != nil {
+		if r.ctx.Err() != nil {
+			return false
+		}
+		r.setFailure(unit.ID, err)
+		return true
+	}
+	now := max(wallNow().UnixMilli(), q.ReceivedMS)
+	r.mu.Lock()
+	old := r.quotes[unit.ID]
+	if q.AtMS < old.AtMS {
+		r.mu.Unlock()
+		return true
+	}
+	r.quotes[unit.ID] = q
+	r.mu.Unlock()
+	r.setFailure(unit.ID, nil)
+	err = r.borrow.WithState(func(service *accountpkg.SharedAccount) error {
+		if !service.Reconciled() {
+			return nil
+		}
+		if err := service.AdvancePaperQuote(r.ctx, unit.ID, q, now); err != nil {
+			return err
+		}
+		return service.AdvancePendingExecution(r.ctx, now)
+	})
+	if err != nil {
+		// Missing account marks are a recoverable admission failure,
+		// not evidence that the account ledger became uncertain.
+		r.stream.mu.Lock()
+		r.stream.err = err
+		r.stream.mu.Unlock()
+		return true
+	}
+	r.account.NotifyCommitted()
+	return true
+}
+
+// supervise turns depth-subscription updates into refresh wake-ups and re-subscribes after an outage, until
+// the stream ends; it then waits for the workers and releases the borrow.
+func (r *marketRun) supervise(updates <-chan *banexg.OrderBook) {
+	defer close(r.stream.done)
+	defer r.borrow.Release()
+	defer r.workers.Wait()
+	defer r.cancel()
+	for {
+		select {
+		case <-r.ctx.Done():
+			return
+		case book, ok := <-updates:
+			if !ok {
+				for _, unit := range r.units {
+					r.setFailure(unit.Instrument.ID, errors.New("execution: account depth subscription interrupted"))
+				}
+				// A public source outage does not invalidate settled account
+				// state. Withdraw its quotes, retry subscription, and resume.
+				if updates = r.resubscribe(); updates == nil {
+					return
+				}
+				continue
+			}
+			if book == nil || r.wake[book.Symbol] == nil {
+				continue
+			}
+			select {
+			case r.wake[book.Symbol] <- struct{}{}:
+			default:
+			}
+		}
+	}
+}
+
+// resubscribe retries the depth subscription every 250ms and returns the new update channel, or nil when the
+// stream ended first.
+func (r *marketRun) resubscribe() <-chan *banexg.OrderBook {
+	for {
+		select {
+		case <-r.ctx.Done():
+			return nil
+		case <-time.After(250 * time.Millisecond):
+		}
+		updates, err := watchAccountDepth(r.exchange, r.symbols, r.ctx)
+		if err == nil && updates != nil {
+			return updates
+		}
+	}
 }
 
 // accountQuoteDepthLevels is the depth requested for account quotes, both for
