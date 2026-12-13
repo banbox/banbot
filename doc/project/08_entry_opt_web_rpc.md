@@ -203,8 +203,9 @@ banbot tool compare-backtests /path/to/left-run /path/to/right-run
 | `OptInfo` / `OptGroup` | `opt/common.go` | 一次优化试验的参数、得分、`BTResult`；一组（策略、方向、标的）的结果集。 |
 | `BTResult` | `opt/result.go` | 回测结果汇总（收益、回撤、订单、图表数据）。 |
 | `ReportDeps` | `opt/report_deps.go` | 报告所需依赖（配置、钱包、数据库、时钟、`Markets`），由 `NewReportDeps(biz.RuntimeDeps)` 构造。品种按运行时市场解析（`symbol` → `Catalog.Resolve`），行情查询会话 `queries(ins)` 绑定品种所属市场的数据场所。 |
-| `PairPicker` | `opt/pairpicker.go` | 交易对选择器函数类型；`RegisterPairPicker`/`GetPairPicker` 管理注册表。 |
-| `FactorFunc` / `FacArgs` | `opt/tool_btfactors.go` | `bt-factor` 工具的因子注册。 |
+| `PairPicker` | `opt/pairpicker.go` | 交易对选择器函数类型；`internal/registry` 注册表，`RegisterPairPicker`（重复名/空名/nil 返回错误）、`MustRegisterPairPicker`（init 用）、`GetPairPicker`、`UnregisterPairPicker`（脚本选择器重载）、`SnapshotPairPickers`。 |
+| `FactorFunc` / `FacArgs` | `opt/tool_btfactors.go` | `bt-factor` 工具的因子注册表，API 与 `PairPicker` 一致（`RegisterFactor`/`MustRegisterFactor`/`GetFactor`/`UnregisterFactor`/`SnapshotFactors`）。 |
+| `WorkbenchSpace` | `opt/web_trials.go` | 超参空间即 `defs.Schema`（`defs.SchemaFromHyper(pol.HyperParams())`）：按 schema 校验网格值/区间覆盖并 `Narrow`，`opt/search` 的采样器从同一 schema 的搜索轴（`Axes`）取值。 |
 | `DevServer` | `web/dev/runtime.go` | 开发 Web 组装根：内嵌共享 `common.Core`（状态、`WsHub`、数据工具闸门 `Tools`）并持有六个领域 `Handlers`（`data`/`editor`/`backtest`/`research`/`tasks`/`deploy`）。 |
 | `DevDeps` | `web/dev/runtime.go` | 构造 `DevServer` 的依赖集合。 |
 | `WsHub` | `web/base/ws_hub.go`、`web/base/websocket.go` | 订阅管理（按 sid），`Publish(*spider.SeriesMsg)` 按首行 `Sid` 广播，帧为一次性拼接的 `{topic:"series",data:{series,secs,upd}}` JSON；`SeriesMsg.Market` 在运行时观察者消息中是品种所属市场标签。 |
@@ -361,7 +362,7 @@ zip 顶层为 `banbot-live/`：二进制、`config.yml`、可选 `config.local.y
 3. `optAndPrint` → `optForGroup` → `optForPol`：采样器由 `opt/search` 注册表按 `--sampler` 名构造（未知名称返回参数错误）。每轮 `Ask(parallel)` 一批试验，在槽位上并行评估，再**按 ask 顺序**写日志与 `trials.jsonl`，最后按同一顺序 `Tell`；因此给定种子与 `--parallel` 的运行可复现，同参数的单个试验结果与并行度无关，也与同参数的普通回测一致。`--sampler-seed`（默认 0）种子化所有采样器（bayes 的随机阶段与模型探索也使用由它派生的随机源）；策略超参按名字排序后交给采样器。bayes 的模型阶段只在上一批全部 `Tell` 后才 `Ask`（一次一个）。
 4. 结束后 `calcBestBy` 选出最优，写回 `pol.Params`，最终 `collectOptLogWithHints` 汇总。
 
-**试验记录**：每个优化日志 `<log>` 旁有结构化的 `<log>.trials.jsonl`（`createOptLog` 在新一轮开始时清空），它是 collect-opt 与滚动优化缓存（`pickFromExists`）读取的唯一数据源，文本日志只是人读渲染。每个 trial 一行 `WorkbenchTrial`：`id`、`status`（ok/insufficient/failed）、`params`（整型参数已取整）、`score`、`metrics`（含 ulcer/upi）、`detail`（相对日志目录的 `detail/<id>.json`），并带定位字段 `batch`（每个源 run_policy 一次 `optAndPrint`）、`seq`（日志内的段序号：每次 `optForPol` 或 union 评估）、`section`（`name[:l|:s]/tfs/pairs`）、`phase`（`union` 表示多空同时运行的评估，参数为空）与 `source`（`policySourceKey`）。collect-opt 按 batch/seq 重建多空/both/union/main 分段，复用同一选择逻辑；缺 `.trials.jsonl` 的日志视为无缓存（滚动优化重跑）或报错（collect-opt）。开发 Web 读取同一批文件的试验行，union 行也会出现在其中（`group` 为 `N · union`）。
+**试验记录**：每个优化日志 `<log>` 旁有结构化的 `<log>.trials.jsonl`（`createOptLog` 在新一轮开始时清空），它是 collect-opt 与滚动优化缓存（`pickFromExists`）读取的唯一数据源，文本日志只是人读渲染。每个 trial 一行 `trial.Record`（`internal/trial`，`opt.WorkbenchTrial` 是其别名；因子研究的 `TrialLedger.Records()` 输出同一形状，字段 `metrics.extra`/`out_of_sample` 仅研究账本使用，缺省不落盘，旧文件按宽松读取）：`id`、`status`（ok/insufficient/failed）、`params`（整型参数已取整）、`score`、`metrics`（含 ulcer/upi）、`detail`（相对日志目录的 `detail/<id>.json`），并带定位字段 `batch`（每个源 run_policy 一次 `optAndPrint`）、`seq`（日志内的段序号：每次 `optForPol` 或 union 评估）、`section`（`name[:l|:s]/tfs/pairs`）、`phase`（`union` 表示多空同时运行的评估，参数为空）与 `source`（`policySourceKey`）。collect-opt 按 batch/seq 重建多空/both/union/main 分段，复用同一选择逻辑；缺 `.trials.jsonl` 的日志视为无缓存（滚动优化重跑）或报错（collect-opt）。开发 Web 读取同一批文件的试验行，union 行也会出现在其中（`group` 为 `N · union`）。
 
 `/optimize` 以开发端配置或请求中的 YAML 快照提交时序策略任务，返回 `ormu.Task` ID。任务类型为 `optimize`，相同 `Idempotency-Key` 返回同一任务。工作台以独立队列启动 `optimize` 或 `bt-opt`，两类队列共用回测进程名额。优化调度保留一个名额给回测调度。策略并发指同时优化的策略组数量，试验并行度由 `--parallel` 控制。取消与回测共用任务状态校验、所有权检查及持久化状态转换。优化保留进程树终止，以覆盖策略评估子进程。
 
@@ -777,7 +778,7 @@ Claude Code 插件和独立 skills 位于 [packaging/mcp](../../packaging/mcp/RE
 - `web/live` → `biz.RuntimeDeps`、`strat`、`orm/ormo`、`exg`（下载交易记录）、`base`（K 线与 WebSocket 复用）。
 - `rpc` → `config`、`notify`、`banio`（仪表盘 ClientIO）、`btime`；不依赖 `biz`，订单/钱包/脚本经 `notify` 端口由 `runtime` 装配注入。
 - `llm` → `config`（`config.LLMModelConfig`）；仅 `web/agent` 与 `entry/inspect.go` 使用，`config` 不依赖 `llm`。
-- 进程级状态与静态注册表：`rpc` 的渠道注册表（`RegisterChannel`）、`opt` 的 `RegisterPairPicker/`RegisterFactor` 注册表、`entry` 的 `commandGroups`/`extraCommands`/`factorLiveBindings`。
+- 进程级状态与静态注册表（均为 `internal/registry`，重复注册报错、`MustRegister` 用于 init、需要时 `Unregister`）：`rpc` 的渠道注册表（`RegisterChannel`）与 webhook 客户端/企业微信凭据缓存（`GetOrCreate`）、`opt` 的 `RegisterPairPicker`/`RegisterFactor` 注册表与 `opt/search` 采样器/选择器、`entry` 的命令组（`extraGroups`）与 `factorLiveBindings`（`extraCommands` 是无键列表，仍由 `commandRegistryMu` 保护）。`entry` 的脚本主机状态（运行时依赖 `deps`、`allow_real_account`、预授权守卫及其锁）归 `scriptShared`，不再是包级变量；`scriptShared` 本身按数据目录进程内单例。
 - 边界规范：`AGENTS.md` 要求交易所差异全部在 banexg 内处理，本模块不含交易所分支。
 
 ## 7. 扩展与修改指南
@@ -942,7 +943,7 @@ MCP 申请人可用 `list_operations` 发现同一节点与账户内自己最近
 
 - `/api/kline`、`/api/csv/upload`、`/api/ws` 位于 JWT 鉴权分组之外（内置 UI 不携带认证头）。部署时应绑定 `127.0.0.1` 或在反向代理处认证；不要把需要登录的接口挂到这些分组下。
 - Telegram 授权依赖上游通道，没有 banbot 内部白名单。
-- 进程级状态：`rpc` 的渠道注册表、`opt` 的注册表、`entry` 的 `commandGroups`/`extraCommands`/`factorLiveBindings`。
+- 进程级状态：`rpc` 的渠道注册表、`opt` 的注册表、`entry` 的 `commandGroups`/`extraCommands`/`factorLiveBindings`（命令组与绑定为 `internal/registry`）。
 - 在 macOS 上临时目录经 `/var`→`/private/var` 符号链接，路径比较类测试需先做 `EvalSymlinks`。
 - 因子-only 的 Hub 机器人（没有时序任务，`HubOrderBridge` 未设置）在 `entry/engine_factor_hub.go` 绑定只读的 `biz.HubAccountReader`（`05_biz_orders_live.md`），`ExecutionAccountBalance` 因此判定为 execution 账本支持：`/balance`、`/refresh_wallet` 返回账本每币种现金与账户权益。`web/live/gwlink/regapi.go:unboundAccount` 仅在 data 模式运行时既无订单管理器、也无 execution 绑定（含读取器）时为真，余额、订单、交易所数据类接口才返回 `errNoAccountBinding`。读取器只读、不提供订单管理器；运行时没有订单管理器时 `/exit_order` 返回 `errNoOrderManager`。
 - **仪表盘在 execution 路径上的行为**（`web/live/gwlink/regapi.go`，`biz.ExecutionAccountBalance` 判定）：

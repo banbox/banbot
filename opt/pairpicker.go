@@ -1,49 +1,37 @@
 package opt
 
 import (
-	"sync"
+	"errors"
 
+	"github.com/banbox/banbot/internal/registry"
 	"go.uber.org/zap"
 )
 
 type PairPicker func(r *BTResult) []string
 
-var (
-	pairPickerRegistry   = make(map[string]PairPicker)
-	pairPickerRegistryMu sync.RWMutex
-)
+var pairPickers = registry.New[string, PairPicker]("opt.pairpicker")
 
-func RegisterPairPicker(name string, picker PairPicker) {
+// RegisterPairPicker adds a named picker; a duplicate or empty name, or a nil picker, is an error.
+func RegisterPairPicker(name string, picker PairPicker) error {
 	if name == "" || picker == nil {
-		panic("pair picker name and function are required")
+		return errors.New("pair picker name and function are required")
 	}
-	pairPickerRegistryMu.Lock()
-	pairPickerRegistry[name] = picker
-	pairPickerRegistryMu.Unlock()
+	return pairPickers.Register(name, picker)
 }
 
-func GetPairPicker(name string) (PairPicker, bool) {
-	pairPickerRegistryMu.RLock()
-	picker, ok := pairPickerRegistry[name]
-	pairPickerRegistryMu.RUnlock()
-	return picker, ok
-}
-
-func UnregisterPairPicker(name string) {
-	pairPickerRegistryMu.Lock()
-	delete(pairPickerRegistry, name)
-	pairPickerRegistryMu.Unlock()
-}
-
-func SnapshotPairPickers() map[string]PairPicker {
-	pairPickerRegistryMu.RLock()
-	result := make(map[string]PairPicker, len(pairPickerRegistry))
-	for name, picker := range pairPickerRegistry {
-		result[name] = picker
+// MustRegisterPairPicker is RegisterPairPicker for init-time registration; it panics on error.
+func MustRegisterPairPicker(name string, picker PairPicker) {
+	if err := RegisterPairPicker(name, picker); err != nil {
+		panic(err)
 	}
-	pairPickerRegistryMu.RUnlock()
-	return result
 }
+
+func GetPairPicker(name string) (PairPicker, bool) { return pairPickers.Lookup(name) }
+
+// UnregisterPairPicker removes a picker (used by script pickers that are replaced on reload).
+func UnregisterPairPicker(name string) { _ = pairPickers.Unregister(name) }
+
+func SnapshotPairPickers() map[string]PairPicker { return pairPickers.Snapshot() }
 
 func selectPairs(r *BTResult, name string) []string {
 	fn, ok := GetPairPicker(name)

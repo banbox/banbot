@@ -6,21 +6,12 @@ import (
 	"strings"
 
 	"github.com/banbox/banbot/factor/research"
+	"github.com/banbox/banbot/internal/defs"
 )
 
-// DefinitionParameter describes an existing YAML field relative to run_policy.
-// Boolean parameters under params are written as the CLI's numeric 0/1.
-type DefinitionParameter struct {
-	Name         string   `json:"name"`
-	Type         string   `json:"type"`
-	Path         string   `json:"path"`
-	FallbackPath string   `json:"fallback_path,omitempty"`
-	Default      any      `json:"default,omitempty"`
-	Minimum      *float64 `json:"minimum,omitempty"`
-	Maximum      *float64 `json:"maximum,omitempty"`
-	Description  string   `json:"description"`
-	Choices      []string `json:"choices,omitempty"`
-}
+// DefinitionParameter describes an existing YAML field relative to run_policy; it is the shared parameter
+// declaration of internal/defs. Boolean parameters under params are written as the CLI's numeric 0/1.
+type DefinitionParameter = defs.Param
 
 // DefinitionInput describes a default input. An empty TimeFrame uses the decision timeframe.
 type DefinitionInput struct {
@@ -30,11 +21,11 @@ type DefinitionInput struct {
 }
 
 type DefinitionMetadata struct {
-	ID               string                `json:"id"`
-	Name             string                `json:"name"`
-	Version          string                `json:"version,omitempty"`
-	Parameters       []DefinitionParameter `json:"parameters,omitempty"`
-	DataRequirements []DefinitionInput     `json:"data_requirements,omitempty"`
+	ID               string            `json:"id"`
+	Name             string            `json:"name"`
+	Version          string            `json:"version,omitempty"`
+	Parameters       defs.Schema       `json:"parameters,omitempty"`
+	DataRequirements []DefinitionInput `json:"data_requirements,omitempty"`
 }
 
 func momentumVolMetadata() DefinitionMetadata {
@@ -58,31 +49,36 @@ func momentumVolMetadata() DefinitionMetadata {
 // already registered definition. The builder continues to own validation.
 // Parameter defaults are scalar values accepted by the corresponding YAML fields.
 func (rg *Registry) RegisterDefinitionMetadata(name string, metadata DefinitionMetadata) error {
-	if strings.TrimSpace(metadata.Version) == "" {
+	if err := checkDefinitionSchema(name, metadata.Version, metadata.Parameters); err != nil {
+		return err
+	}
+	if name == "momentum-vol" {
+		return fmt.Errorf("runner: definition %q must be registered without existing metadata", name)
+	}
+	if err := rg.definitions.Describe(name, metadata.Version, metadata.Parameters); err != nil {
+		return fmt.Errorf("runner: definition %q must be registered without existing metadata", name)
+	}
+	if len(metadata.DataRequirements) > 0 {
+		inputs := cloneDefinitionMetadata(metadata).DataRequirements
+		if err := rg.inputs.Register(name, inputs); err != nil {
+			return fmt.Errorf("runner: definition %q must be registered without existing metadata", name)
+		}
+	}
+	return nil
+}
+
+// checkDefinitionSchema validates version and parameter declarations; every parameter maps to a YAML path.
+func checkDefinitionSchema(name, version string, schema defs.Schema) error {
+	if strings.TrimSpace(version) == "" {
 		return fmt.Errorf("runner: definition %q metadata requires a version", name)
 	}
-	names := make(map[string]bool, len(metadata.Parameters))
-	for _, param := range metadata.Parameters {
-		if param.Name == "" || names[param.Name] || param.Path == "" {
+	if err := schema.Check(); err != nil {
+		return fmt.Errorf("runner: definition %q metadata needs valid parameters: %w", name, err)
+	}
+	for _, param := range schema {
+		if param.Path == "" {
 			return fmt.Errorf("runner: definition %q metadata needs unique parameter names and YAML paths", name)
 		}
-		names[param.Name] = true
-		switch param.Type {
-		case "integer", "number", "boolean", "string":
-		default:
-			return fmt.Errorf("runner: invalid declaration type %q", param.Type)
-		}
-		switch param.Default.(type) {
-		case nil, bool, string, int, int64, float64:
-		default:
-			return fmt.Errorf("runner: parameter %q default must be a scalar", param.Name)
-		}
-	}
-	_, registered := rg.builders.Lookup(name)
-	_, described := rg.metadata.Lookup(name)
-	metadata.Name, metadata.ID = name, "factor:"+name
-	if !registered || name == "momentum-vol" || described || rg.metadata.Register(name, cloneDefinitionMetadata(metadata)) != nil {
-		return fmt.Errorf("runner: definition %q must be registered without existing metadata", name)
 	}
 	return nil
 }
@@ -93,29 +89,25 @@ func (rg *Registry) DescribeDefinition(name string) (DefinitionMetadata, bool) {
 	if name == "momentum-vol" {
 		return momentumVolMetadata(), true
 	}
-	if _, ok := rg.builders.Lookup(name); !ok {
+	def, ok := rg.definitions.Lookup(name)
+	if !ok {
 		return DefinitionMetadata{}, false
 	}
-	if metadata, ok := rg.metadata.Lookup(name); ok {
-		return cloneDefinitionMetadata(metadata), true
+	inputs, _ := rg.inputs.Lookup(name)
+	return cloneDefinitionMetadata(DefinitionMetadata{ID: "factor:" + name, Name: name, Version: def.Version, Parameters: def.Schema, DataRequirements: inputs}), true
+}
+
+// DefinitionSchema returns the declared ParamSchema of a registered definition (nil when undeclared).
+func (rg *Registry) DefinitionSchema(name string) (defs.Schema, bool) {
+	if name == "momentum-vol" {
+		return momentumVolMetadata().Parameters, true
 	}
-	return DefinitionMetadata{ID: "factor:" + name, Name: name}, true
+	def, ok := rg.definitions.Lookup(name)
+	return def.Schema, ok
 }
 
 func cloneDefinitionMetadata(metadata DefinitionMetadata) DefinitionMetadata {
-	metadata.Parameters = slices.Clone(metadata.Parameters)
-	for i := range metadata.Parameters {
-		p := &metadata.Parameters[i]
-		p.Choices = slices.Clone(p.Choices)
-		if p.Minimum != nil {
-			minimum := *p.Minimum
-			p.Minimum = &minimum
-		}
-		if p.Maximum != nil {
-			maximum := *p.Maximum
-			p.Maximum = &maximum
-		}
-	}
+	metadata.Parameters = metadata.Parameters.Clone()
 	metadata.DataRequirements = slices.Clone(metadata.DataRequirements)
 	for i := range metadata.DataRequirements {
 		input := &metadata.DataRequirements[i]

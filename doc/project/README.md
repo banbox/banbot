@@ -113,6 +113,8 @@ banbot 是一个 Go 编写的量化交易系统，覆盖：策略配置、品种
 | 新增时序策略/回调 | [04](04_strategy_runtime.md)「扩展与修改指南」，知识库 `kb/kb_ts_cn.md` |
 | 新增策略引擎（统计套利、期权等） | [08](08_entry_opt_web_rpc.md)「策略引擎」：实现 `entry.Engine`（+`LiveEngine`）并 `RegisterEngine` |
 | 新增因子/算子/表达式函数 | [07](07_factor_engine.md)，`factor_expression_*.md` |
+| 新增/复用扩展点注册表（`internal/registry`：`Register` 重复报错、`MustRegister` 用于 init、`Unregister`/`Update`/`GetOrCreate`、`Freeze`） | [01](01_foundation.md)，各模块文档的扩展点表；现有注册表：算子/组合阶段（07）、definition/组合 builder/配对腿（07）、采样器/选择器/交易对选择器/因子函数（08）、渠道/命令组/实盘绑定（08）、过滤器/producer（03）、策略工厂与解析器（04）、数据源工厂（02） |
+| 新增 definition / 参数 schema / 试验记录（`internal/defs`、`internal/trial`） | [07](07_factor_engine.md)「新增 definition / 参数声明」、[08](08_entry_opt_web_rpc.md)（`trials.jsonl` 同形试验记录） |
 | 新增品种过滤器/品种池 producer | [03](03_exchange_goods.md)（`goods/filters.go`、`goods/producers.go`、注册方式见文档） |
 | 新增市场/场所/规则 profile | [01](01_foundation.md)「市场、场所与账户配置」、[03](03_exchange_goods.md)、[10](10_rule.md) |
 | 改交易日历/分桶 | [09](09_calendar.md)、[03](03_exchange_goods.md)「6a. 交易日历」、[02](02_data_storage.md)「交易日历存储」 |

@@ -43,9 +43,9 @@
 | `biz.go` | `GetPairFiltersWithConfig`、`RefreshPairList`（刷新入口：`RefreshSelection` 的并集写入 `core.State`）、`FilterPairs`、静态池辅助函数 |
 | `select.go` | `RefreshSelection`：按（策略, 市场）选品，结果 `Selection`/`SelectionEntry`；`selectExplicit`（显式品种的登记与最小下单额检查）、pairmgr 截断 |
 | `universe.go` | `Universe`：`config.UniverseConfig`（或 `pairlists`）编译后的 producer + 排名 + 过滤器；`lookback`/`priceTimeframe`/`fxRate`/`toBaseCurrency` 等按市场的辅助 |
-| `producers.go` | `Producer`/`IProducer`/`Production`、`RegisterProducer` 注册表、内置 producer（symbols、index、future、listed）、合约链元数据 `ContractSet` 与 `DiffContracts` |
+| `producers.go` | `Producer`/`IProducer`/`Production`、`RegisterProducer`/`MustRegisterProducer`/`UnregisterProducer`（`internal/registry`，重名报错）、内置 producer（symbols、index、future、listed）、合约链元数据 `ContractSet` 与 `DiffContracts` |
 | `markets.go` | 按市场选品的辅助：`forMarket`（把依赖限定到一个市场，`Exchange` = 其行情场所）、`marketList`、`splitByMarket`（按品种所属市场分组，供 `FilterPairs`/`GetSymbolVols` 在未限定作用域时逐市场执行）、`eachMarket` |
-| `types.go` | `Filter` 接口（单一 `Apply`）、`FilterContext`、`BaseFilter`、各过滤器配置结构体、注册表（`RegisterFilter` / `CreateFilter`）、`init()` 注册内置过滤器 |
+| `types.go` | `Filter` 接口（单一 `Apply`）、`FilterContext`、`BaseFilter`、各过滤器配置结构体、注册表（`RegisterFilter` 返回错误 / `MustRegisterFilter` / `UnregisterFilter` / `CreateFilter`）、`init()` 注册内置过滤器 |
 | `filter_volume.go` | `VolumePairFilter`（producer + 排名）、`GetSymbolVols`/`symbolVols`（历史量计算）、`filterByMinCostWithRuntime`（最小下单额过滤） |
 | `filter_price.go` | `PriceFilter`（价格精度、单位价值、区间）、`RateOfChangeFilter` |
 | `filter_stat.go` | `CorrelationFilter`（聚类排序）、`VolatilityFilter` |
@@ -98,7 +98,7 @@
 - **可选接口**：`ConfigValidator`（`Validate()`）：`CreateFilter` 解码后调用，配置错误在构造过滤器时即报 `ErrBadConfig`。
 - **`FilterContext`**（types.go）：内嵌与 `data.RuntimeDeps` 同一份共享的 `*rtenv.Env`（`Core`、`Clock`、`Config` 快照、`Symbols`、`Storage`、`Markets`；配置对象用 `ConfigView()`，数据目录用 `DataDir()`），加 `Market`、`Exchange`、`ShowLog`、`AllowRetiredPairs`、`Refs`、`FX`、`LoadBars`、`SkippedPairs`。`FX`（`orm.FXRateFunc`）把品种计价币换成账户基准币，为 nil 时用 `Storage` 中的 `fx_rate` 序列；`LoadBars`（`BarLoader`）替换榜单读取存量 K 线的实现（研究与测试），为 nil 时读库（允许时先下载）。`Refs`（`*RefData`）是时点过滤器跨刷新复用的参考数据缓存，为 nil 时每次刷新各自从 `Storage` 读取（结果相同，只是不复用）。`Env.Markets` 是 Runtime 的市场集合，选品逐市场进行并按标签顺序拼接；`Market`/`Exchange` 是“一个市场”的作用域（其行情场所），由本包在遍历市场时设置，调用方只在直接针对单个场所工作时设置 `Exchange`。goods 只用这些字段，不读包级状态；`RefreshPairList` / `FilterPairs` 在 `deps` 或其 `Symbols`/`Config`/`Core` 为空时返回错误，未限定作用域且没有市场时返回 `runtime markets are required for pair selection`。
 - **`BaseFilter`**：`Name`、`Disable`、`AllowEmpty`。`AllowEmpty` 由 `GetPairFiltersWithConfig` 按 `PairMgr.Cron == ""` 计算后经 `CreateFilter` 传入（goods/biz.go:46-60）。
-- **注册表**：`RegisterFilter(name, factory)` / `GetFilterFactory` / `CreateFilter`（types.go:181-220）。`RegisterFilter` 重名直接覆盖，无告警。
+- **注册表**：`RegisterFilter(name, factory)` / `GetFilterFactory` / `CreateFilter`（types.go:181-220）。`RegisterFilter` 对重名、空名、nil 工厂返回错误（`MustRegisterFilter` 供 init 使用，失败即 panic；`UnregisterFilter` 供测试与重载），注册表为 `internal/registry` 值。
 - **内置过滤器**（types.go `init()` 注册，实现见 filter_*.go）：
 
 | 名称 | 结构体 | 主要语义 | 实现要点 |
@@ -350,7 +350,7 @@ producer 种类（`config.UniverseConfig`，至多一个）：
 
 1. 在 `goods/types.go` 增加结构体（嵌入 `BaseFilter`，字段加 `yaml` 与 `mapstructure` tag）。
 2. 实现 `Filter.Apply(ctx, pairs, timeMS)`（放进 `filter_volume/price/stat/list.go` 中合适的一类）。只处理入参切片的过滤器（如 Block、Offset、Shuffle）忽略 `ctx`；需要品种、历史数据或交易所的过滤器读 `ctx`（复用 `filterByOHLCV` 或 `ctx.querySeries`），`ctx` 为 nil 时返回 `errNoContext`。
-3. 在 `types.go` 的 `init()` 中 `RegisterFilter`（或在外部包 `init` 中注册，见 types.go 注释示例）。
+3. 在 `types.go` 的 `init()` 中 `MustRegisterFilter`（或在外部包 `init` 中注册，见 types.go 注释示例）。
 4. 如需作为 producer，实现 `Produce(deps, timeMS)`（成为 `IProducer`，可作 `pairlists` 首项或 `universe.producer`）。只做 producer 不做过滤器时，改用 `RegisterProducer(name, factory)` 注册（工厂拿到 `universe.args`），在 `universe: {producer: <name>}` 中使用。配置需要校验时实现 `ConfigValidator`。读取随时间变化的数据时以 `deps.evalTime` 得到的求值时刻为准，跨刷新复用的数据放进 `RefData`。
 5. 更新 `doc/config.yml` 的 `pairlists` 段（以及 `run_policy.filters` 的示例，如适用）。
 6. 注意 `AllowEmpty` 语义：未启用 cron 时为 true，缺数据的标的应按此返回。

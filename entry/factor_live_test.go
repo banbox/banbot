@@ -71,7 +71,7 @@ func TestFactorLiveStaticPreflightRunsBeforeSessionAndFunding(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { factorLiveBindings.Lock(); delete(factorLiveBindings.items, name); factorLiveBindings.Unlock() })
+	t.Cleanup(func() { _ = factorLiveBindings.Unregister(name) })
 	binding := FactorLiveBinding{VerifyFunding: func(context.Context, string) (string, error) { funding.Add(1); return "verified", nil }}
 	for _, test := range []struct {
 		name, reason string
@@ -535,7 +535,7 @@ func testFactorLiveBinding(t *testing.T, failure error, scoped bool, counts ...i
 	}); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { factorLiveBindings.Lock(); delete(factorLiveBindings.items, name); factorLiveBindings.Unlock() })
+	t.Cleanup(func() { _ = factorLiveBindings.Unregister(name) })
 	factory, err := factorLiveFactory(name)
 	if err != nil {
 		t.Fatal(err)

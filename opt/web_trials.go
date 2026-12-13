@@ -1,8 +1,8 @@
 package opt
 
 import (
-	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"math"
@@ -13,7 +13,8 @@ import (
 	"strings"
 
 	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/internal/defs"
+	"github.com/banbox/banbot/internal/trial"
 	"github.com/banbox/banbot/opt/search"
 	"github.com/banbox/banexg/errs"
 	"gopkg.in/yaml.v3"
@@ -37,35 +38,9 @@ type WorkbenchOptions struct {
 	Parameters map[string]TrialParameter `json:"parameters,omitempty"`
 }
 
-type TrialMetrics struct {
-	Return   *float64 `json:"return"`
-	Drawdown *float64 `json:"drawdown"`
-	Orders   int      `json:"orders"`
-	Sharpe   *float64 `json:"sharpe"`
-	Ulcer    *float64 `json:"ulcer,omitempty"`
-	UPI      *float64 `json:"upi,omitempty"`
-}
-
-type WorkbenchTrial struct {
-	ID           string             `json:"id"`
-	Group        string             `json:"group"`
-	StartMS      int64              `json:"start_ms"`
-	EndMS        int64              `json:"end_ms"`
-	Status       string             `json:"status"`
-	Params       map[string]float64 `json:"params"`
-	Score        *float64           `json:"score,omitempty"`
-	Metrics      *TrialMetrics      `json:"metrics,omitempty"`
-	Error        string             `json:"error,omitempty"`
-	ReplayPolicy string             `json:"replay_policy,omitempty"`
-	ReplayPairs  *[]string          `json:"replay_pairs,omitempty"`
-	// The fields below locate the evaluation inside its optimize log; collect-opt rebuilds the winners from them.
-	Batch   int    `json:"batch,omitempty"`   // optimize call of the log (one per source run policy)
-	Seq     int    `json:"seq,omitempty"`     // section of the log (one per optimized policy, direction or union)
-	Section string `json:"section,omitempty"` // policy key of the section: name[:l|:s]/timeframes/pairs
-	Phase   string `json:"phase,omitempty"`   // "union" for the evaluation of the long and short policies together
-	Source  string `json:"source,omitempty"`  // policySourceKey of the source run policy
-	Detail  string `json:"detail,omitempty"`  // detail JSON of the evaluation, relative to the log directory
-}
+// TrialMetrics and WorkbenchTrial are the shared trial shapes; trials.jsonl rows are trial.Record values.
+type TrialMetrics = trial.Metrics
+type WorkbenchTrial = trial.Record
 
 type WorkbenchWindow struct {
 	TrainStartMS int64                         `json:"train_start_ms"`
@@ -105,21 +80,18 @@ func (o *WorkbenchOptions) rollingDir(defaultDir string) string {
 	return defaultDir
 }
 
-// WorkbenchSpace validates inputs both before enqueueing and in the worker.
-func WorkbenchSpace(method string, defs []*core.Param, overrides map[string]TrialParameter) ([]*core.Param, int, error) {
+// WorkbenchSpace validates inputs both before enqueueing and in the worker. The schema is the declared search
+// space; overrides narrow ranges (random samplers) or list explicit values (grid), and are checked against it.
+func WorkbenchSpace(method string, schema defs.Schema, overrides map[string]TrialParameter) (defs.Schema, int, error) {
 	if method == "grid" && len(overrides) == 0 {
 		return nil, 0, fmt.Errorf("grid requires at least one parameter with explicit values")
 	}
-	space := slices.Clone(defs)
-	defsByName := make(map[string]*core.Param, len(defs))
-	for _, def := range defs {
-		defsByName[def.Name] = def
-	}
+	space := schema.Clone()
 	count := 1
 	for _, name := range slices.Sorted(maps.Keys(overrides)) {
 		input := overrides[name]
-		def := defsByName[name]
-		if def == nil {
+		def, ok := schema.Lookup(name)
+		if !ok {
 			return nil, 0, fmt.Errorf("unknown optimization parameter %q", name)
 		}
 		if method == "grid" {
@@ -128,7 +100,7 @@ func WorkbenchSpace(method string, defs []*core.Param, overrides map[string]Tria
 			}
 			seen := make(map[float64]bool)
 			for _, value := range input.Values {
-				if !validTrialParam(def, value) || seen[value] {
+				if def.CheckValue(value) != nil || seen[value] {
 					return nil, 0, fmt.Errorf("invalid or duplicate grid value %g for %q", value, name)
 				}
 				seen[value] = true
@@ -137,23 +109,16 @@ func WorkbenchSpace(method string, defs []*core.Param, overrides map[string]Tria
 			continue
 		}
 		if input.Min == nil || input.Max == nil || len(input.Values) != 0 || *input.Min >= *input.Max ||
-			!validTrialParam(def, *input.Min) || !validTrialParam(def, *input.Max) {
-			return nil, 0, fmt.Errorf("parameter %q requires an increasing range inside [%g, %g]", name, def.Min, def.Max)
+			def.CheckValue(*input.Min) != nil || def.CheckValue(*input.Max) != nil {
+			return nil, 0, fmt.Errorf("parameter %q requires an increasing range inside [%g, %g]", name, *def.Minimum, *def.Maximum)
 		}
-		narrowed := *core.PUniform(*input.Min, *input.Max)
-		narrowed.Name, narrowed.IsInt = def.Name, def.IsInt
-		for i, param := range space {
-			if param.Name == name {
-				space[i] = &narrowed
-				break
-			}
+		narrowed, err := space.Narrow(name, *input.Min, *input.Max)
+		if err != nil {
+			return nil, 0, err
 		}
+		space = narrowed
 	}
 	return space, count, nil
-}
-
-func validTrialParam(def *core.Param, value float64) bool {
-	return value >= def.Min && value <= def.Max && (!def.IsInt || value == math.Round(value))
 }
 
 // workbenchGridPoints expands the explicit values of the workbench parameters into the grid points (the last
@@ -264,42 +229,21 @@ func recordUnionTrial(log *optLog, cfg *config.Config, id string, result *BTResu
 // readTrialRows loads the structured trials of an optimize log. A partial last line (a writer still running) is
 // ignored.
 func readTrialRows(logPath string) ([]WorkbenchTrial, *errs.Error) {
-	data, err := os.ReadFile(logPath + TrialFileSuffix)
+	rows, err := trial.Read[WorkbenchTrial](logPath+TrialFileSuffix, false)
 	if err != nil {
-		return nil, errs.New(errs.CodeIOReadFail, err)
-	}
-	var rows []WorkbenchTrial
-	for len(data) > 0 {
-		end := bytes.IndexByte(data, '\n')
-		if end < 0 {
-			break
-		}
-		line := bytes.TrimSpace(data[:end])
-		data = data[end+1:]
-		if len(line) == 0 {
-			continue
-		}
-		var row WorkbenchTrial
-		if err = json.Unmarshal(line, &row); err != nil {
+		var syntax *json.SyntaxError
+		var typeErr *json.UnmarshalTypeError
+		if errors.As(err, &syntax) || errors.As(err, &typeErr) {
 			return nil, errs.New(errs.CodeUnmarshalFail, err)
 		}
-		rows = append(rows, row)
+		return nil, errs.New(errs.CodeIOReadFail, err)
 	}
 	return rows, nil
 }
 
 func appendWorkbenchRow(path string, row any) *errs.Error {
-	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0600)
-	if err != nil {
+	if err := trial.Append(path, row, trial.AppendOptions{Mode: 0600}); err != nil {
 		return errs.New(errs.CodeIOWriteFail, err)
-	}
-	writeErr := json.NewEncoder(file).Encode(row)
-	closeErr := file.Close()
-	if writeErr != nil {
-		return errs.New(errs.CodeIOWriteFail, writeErr)
-	}
-	if closeErr != nil {
-		return errs.New(errs.CodeIOWriteFail, closeErr)
 	}
 	return nil
 }

@@ -7,7 +7,7 @@ import (
 	"math/rand"
 
 	"github.com/anyongjin/go-bayesopt"
-	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/internal/defs"
 	"github.com/c-bata/goptuna"
 	"github.com/c-bata/goptuna/cmaes"
 	"github.com/c-bata/goptuna/tpe"
@@ -85,7 +85,7 @@ func (g *gridSampler) Tell([]Result) {}
 
 type goptunaSampler struct {
 	study  *goptuna.Study
-	params []*core.Param
+	params []*defs.Axis
 	rounds int
 	asked  int
 	ids    map[int]int // trial number -> goptuna trial id
@@ -102,7 +102,11 @@ func goptunaFactory(build func(seed int64) (goptuna.Sampler, goptuna.RelativeSam
 		if err != nil {
 			return nil, err
 		}
-		return &goptunaSampler{study: study, params: spec.Params, rounds: spec.Rounds, ids: map[int]int{}}, nil
+		axes, err := spec.Schema.Axes()
+		if err != nil {
+			return nil, err
+		}
+		return &goptunaSampler{study: study, params: axes, rounds: spec.Rounds, ids: map[int]int{}}, nil
 	}
 }
 
@@ -121,12 +125,12 @@ func (g *goptunaSampler) Ask(n int) []Trial {
 		}
 		params := make(map[string]float64, len(g.params))
 		for _, p := range g.params {
-			minVal, maxVal := p.OptSpace()
+			minVal, maxVal := p.Space()
 			var val float64
 			for i := 0; i < 100; i++ {
 				val, _ = trial.SuggestFloat(p.Name, minVal, maxVal)
 				var valid bool
-				if val, valid = p.ToRegular(val); valid {
+				if val, valid = p.Regular(val); valid {
 					break
 				}
 			}
@@ -172,7 +176,7 @@ func (p seededParam) Sample() float64 { return p.rng.Float64()*(p.max-p.min) + p
 
 type bayesSampler struct {
 	opt       *bayesopt.Optimizer
-	space     []*core.Param
+	space     []*defs.Axis
 	bayes     []bayesopt.Param
 	rng       *rand.Rand
 	rounds    int
@@ -185,9 +189,13 @@ type bayesSampler struct {
 
 func newBayes(spec Spec) (Sampler, error) {
 	rng := rand.New(rand.NewSource(spec.Seed))
-	params := make([]bayesopt.Param, 0, len(spec.Params))
-	for _, p := range spec.Params {
-		minVal, maxVal := p.OptSpace()
+	axes, err := spec.Schema.Axes()
+	if err != nil {
+		return nil, err
+	}
+	params := make([]bayesopt.Param, 0, len(axes))
+	for _, p := range axes {
+		minVal, maxVal := p.Space()
 		// the exploration of the model draws from a source of its own, derived from the seed
 		params = append(params, seededParam{name: p.Name, min: minVal, max: maxVal, rng: rand.New(rand.NewSource(rng.Int63()))})
 	}
@@ -197,7 +205,7 @@ func newBayes(spec Spec) (Sampler, error) {
 		bayesopt.WithRounds(spec.Rounds-randomN),
 		bayesopt.WithRandomRounds(0),
 	)
-	return &bayesSampler{opt: opt, space: spec.Params, bayes: params, rng: rng, rounds: spec.Rounds, randomN: randomN,
+	return &bayesSampler{opt: opt, space: axes, bayes: params, rng: rng, rounds: spec.Rounds, randomN: randomN,
 		points: map[int]map[bayesopt.Param]float64{}}, nil
 }
 
@@ -227,7 +235,7 @@ func (b *bayesSampler) Ask(n int) []Trial {
 			params[p.GetName()] = v
 		}
 		for _, p := range b.space {
-			params[p.Name], _ = p.ToRegular(params[p.Name])
+			params[p.Name], _ = p.Regular(params[p.Name])
 		}
 		b.points[b.asked] = point
 		out = append(out, Trial{Number: b.asked, Params: params})

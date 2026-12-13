@@ -3,6 +3,7 @@ package runner
 import (
 	"errors"
 	"fmt"
+	"github.com/banbox/banbot/internal/defs"
 	"github.com/banbox/banbot/quant/risk"
 	"github.com/banbox/banbot/stats"
 	"math"
@@ -24,6 +25,16 @@ type Registration struct {
 	Definition  DefinitionBuilder
 	Factory     PortfolioFactory
 	Validator   PortfolioValidator
+	// Schema optionally declares the run parameters (params.<name>) of the definition; Install registers the
+	// definition at version "1" with it.
+	Schema defs.Schema
+}
+
+// declaredSchema probes build with default parameters and returns the parameters it reads.
+func declaredSchema[S any](build func(*Params) (S, error)) defs.Schema {
+	p := Config{}.Params()
+	_, _ = build(p)
+	return p.Declared()
 }
 
 // Register installs the definition, portfolio factory, and default builder
@@ -33,7 +44,11 @@ func (rg *Registry) Install(r Registration) error {
 	if r.Name == "" || r.BuilderName == "" || r.Definition == nil || r.Factory == nil {
 		return errors.New("runner: incomplete strategy registration")
 	}
-	if err := rg.RegisterDefinition(r.Name, r.Definition); err != nil {
+	def := defs.Definition[DefinitionBuilder]{Name: r.Name, Build: r.Definition}
+	if len(r.Schema) > 0 {
+		def.Version, def.Schema = "1", r.Schema
+	}
+	if err := rg.RegisterDefinitionSpec(def); err != nil {
 		return err
 	}
 	var err error
@@ -165,6 +180,7 @@ func BuildBasketsParamsRegistration(name string, build func(*Params) (BasketsSpe
 	return Registration{
 		Name:        name,
 		BuilderName: builderName,
+		Schema:      declaredSchema(build),
 		Definition: func(c Config) (*factor.Plan, research.ComboSpec, error) {
 			norm, err := resolveBasketsSpec(build, c)
 			if err != nil {

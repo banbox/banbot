@@ -42,7 +42,7 @@ export type DevGetSymbolDataOutput = { data: null | Array<null | Array<number>>;
 export interface DevGetStrategyCatalogInput {
 }
 
-export type DevGetStrategyCatalogOutput = { data: { backtest_modes: null | Array<string>; definitions: null | Array<string>; engines: null | Array<string>; factor_strategies: null | Array<{ data_requirements?: null | Array<{ fields: null | Array<string>; source: string; timeframe?: string; }>; id: string; name: string; parameters?: null | Array<{ choices?: null | Array<string>; default?: unknown; description: string; fallback_path?: string; maximum?: null | number; minimum?: null | number; name: string; path: string; type: string; }>; version?: string; }>; live_binding_required: boolean; mixed_mode: string; portfolio_builders: null | Array<string>; research_tasks: boolean; version: number; }; };
+export type DevGetStrategyCatalogOutput = { data: { backtest_modes: null | Array<string>; definitions: null | Array<string>; engines: null | Array<string>; factor_strategies: null | Array<{ data_requirements?: null | Array<{ fields: null | Array<string>; source: string; timeframe?: string; }>; id: string; name: string; parameters?: null | Array<{ choices?: null | Array<string>; default?: unknown; description: string; fallback_path?: string; maximum?: null | number; mean?: number; minimum?: null | number; name: string; normal?: boolean; path: string; rate?: number; type: string; }>; version?: string; }>; live_binding_required: boolean; mixed_mode: string; portfolio_builders: null | Array<string>; research_tasks: boolean; version: number; }; };
 
 export interface DevGetDataCoverageInput {
 	cursor?: string;
@@ -351,7 +351,7 @@ export interface DevGetOptimizeTrialsInput {
 	limit?: number;
 }
 
-export type DevGetOptimizeTrialsOutput = { next_cursor?: string; task: { created_ms: number; error?: string; id: number; progress: number; status: number; strategy: string; }; trials: null | Array<{ batch?: number; detail?: string; end_ms: number; error?: string; group: string; id: string; metrics?: null | { drawdown: null | number; orders: number; return: null | number; sharpe: null | number; ulcer?: null | number; upi?: null | number; }; params: Record<string, number>; phase?: string; replay_pairs?: null | Array<string>; replay_policy?: string; score?: null | number; section?: string; seq?: number; source?: string; start_ms: number; status: string; }>; windows: null | Array<{ cumulative?: null | { drawdown: null | number; orders: number; return: null | number; sharpe: null | number; ulcer?: null | number; upi?: null | number; }; policies?: Record<string, Record<string, number>>; status: string; test_end_ms: number; test_orders: number; train_end_ms: number; train_start_ms: number; }>; };
+export type DevGetOptimizeTrialsOutput = { next_cursor?: string; task: { created_ms: number; error?: string; id: number; progress: number; status: number; strategy: string; }; trials: null | Array<{ batch?: number; detail?: string; end_ms: number; error?: string; group: string; id: string; metrics?: null | { drawdown: null | number; extra?: Record<string, number>; orders: number; return: null | number; sharpe: null | number; ulcer?: null | number; upi?: null | number; }; out_of_sample?: Record<string, number>; params: Record<string, number>; phase?: string; replay_pairs?: null | Array<string>; replay_policy?: string; score?: null | number; section?: string; seq?: number; source?: string; start_ms: number; status: string; }>; windows: null | Array<{ cumulative?: null | { drawdown: null | number; extra?: Record<string, number>; orders: number; return: null | number; sharpe: null | number; ulcer?: null | number; upi?: null | number; }; policies?: Record<string, Record<string, number>>; status: string; test_end_ms: number; test_orders: number; train_end_ms: number; train_start_ms: number; }>; };
 
 export interface DevGetOptTrialDetailInput {
 	task_id: number;
@@ -739,7 +739,7 @@ export interface DevFactorParamsDraftInput {
 	changes?: Record<string, null | Array<number>>;
 }
 
-export type DevFactorParamsDraftOutput = null | { config?: string; path: string; policies: null | Array<{ definition: { data_requirements?: null | Array<{ fields: null | Array<string>; source: string; timeframe?: string; }>; id: string; name: string; parameters?: null | Array<{ choices?: null | Array<string>; default?: unknown; description: string; fallback_path?: string; maximum?: null | number; minimum?: null | number; name: string; path: string; type: string; }>; version?: string; }; index: number; name: string; values: Record<string, unknown>; }>; };
+export type DevFactorParamsDraftOutput = null | { config?: string; path: string; policies: null | Array<{ definition: { data_requirements?: null | Array<{ fields: null | Array<string>; source: string; timeframe?: string; }>; id: string; name: string; parameters?: null | Array<{ choices?: null | Array<string>; default?: unknown; description: string; fallback_path?: string; maximum?: null | number; mean?: number; minimum?: null | number; name: string; normal?: boolean; path: string; rate?: number; type: string; }>; version?: string; }; index: number; name: string; values: Record<string, unknown>; }>; };
 
 export interface DevGetFactorResearchStateInput {
 }

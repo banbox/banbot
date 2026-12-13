@@ -295,7 +295,7 @@ func TestRegisterScriptPairsNamesByIdentityAndAndsNativeFilter(t *testing.T) {
 	if err != nil || spec.EntryFilter == nil {
 		t.Fatal(err)
 	}
-	if _, ok := Default().builders.Lookup(name); !ok {
+	if _, ok := Default().definitions.Lookup(name); !ok {
 		t.Fatal("definition not registered")
 	}
 	_ = audit
