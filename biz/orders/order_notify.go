@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/banbox/banbot/notify"
+	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 )
 
@@ -221,5 +222,22 @@ func NewSignalOrderMsg(od *ormo.InOutOrder, isEnter bool, secret string, maxDela
 		FeeAsset:     leg.FeeType,
 		Status:       int32(leg.Status),
 		TradedAt:     tradedAt,
+
+		Sid:           od.Sid,
+		SignalVersion: notify.SignalVersion,
 	}, true
+}
+
+// ApplySignalInstrument fills the instrument identity fields of a signal message from the catalog instrument and
+// the market label / trading venue id serving it. ins may be nil (unknown sid): the fields stay empty.
+func ApplySignalInstrument(msg *notify.SignalOrderMsg, ins *orm.Instrument, market, venue string) {
+	if msg == nil {
+		return
+	}
+	msg.Market, msg.Venue = market, venue
+	if ins == nil {
+		return
+	}
+	msg.Asset, msg.Kind, msg.Scope = ins.Asset, ins.Kind, ins.Scope
+	msg.Base, msg.Quote, msg.Multiplier = ins.Base, ins.Quote, ins.Multiplier
 }

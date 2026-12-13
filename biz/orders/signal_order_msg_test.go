@@ -1,8 +1,11 @@
 package orders
 
 import (
+	"encoding/json"
+	"strconv"
 	"testing"
 
+	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 )
 
@@ -134,5 +137,37 @@ func TestSignalOrderLocalIDIncludesSid(t *testing.T) {
 	b.Sid = 11
 	if SignalEnterLocalID(a) != SignalEnterLocalID(b) {
 		t.Fatal("the local_id of one instrument must be stable")
+	}
+}
+
+// TestSignalOrderMsgGoldenJSON pins the wire shape: the version-1 fields keep their names, order and values; the
+// instrument fields are only ever appended.
+func TestSignalOrderMsgGoldenJSON(t *testing.T) {
+	od := signalTestOrder()
+	od.Sid = 42
+	msg, ok := NewSignalOrderMsg(od, true, "sec", 9, true)
+	if !ok {
+		t.Fatal("enter leg rejected")
+	}
+	ApplySignalInstrument(msg, &orm.Instrument{Scope: "XSHG", Asset: "stock", Kind: "spot", Base: "600000", Quote: "CNY", Multiplier: 1}, "cn", "binance")
+	raw, err := json.Marshal(msg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := signalOrderBase(od)
+	want := `{"secret":"sec","local_id":"` + base + `#enter","order_id":"e1","entry_local_id":"","symbol":"BTC/USDT",` +
+		`"timeframe":"1h","side":"buy","is_short":false,"leverage":3,"margin_mode":"","strategy":"s1","tag":"long1",` +
+		`"max_delay_secs":9,"price":100,"amount":2,"filled":2,"average":101,"cost":202,"fee":0.1,"fee_asset":"USDT",` +
+		`"status":` + strconv.Itoa(int(ormo.OdStatusClosed)) + `,"traded_at":1500,` +
+		`"sid":42,"market":"cn","venue":"binance","asset":"stock","kind":"spot","scope":"XSHG","base":"600000",` +
+		`"quote":"CNY","multiplier":1,"signal_version":2}`
+	if string(raw) != want {
+		t.Fatalf("json drift:\n got %s\nwant %s", raw, want)
+	}
+	// Unknown instrument: identity fields stay empty, sid and version are still set.
+	bare, _ := NewSignalOrderMsg(od, true, "sec", 9, true)
+	ApplySignalInstrument(bare, nil, "", "")
+	if bare.Sid != 42 || bare.SignalVersion != 2 || bare.Asset != "" || bare.Market != "" {
+		t.Fatalf("bare: %+v", bare)
 	}
 }
