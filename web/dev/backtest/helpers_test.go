@@ -2,6 +2,7 @@ package backtest
 
 import (
 	"context"
+	"github.com/banbox/banbot/web/workspace/devapi"
 	"os"
 	"slices"
 	"sync"
@@ -65,7 +66,7 @@ func newDevServer(deps testDeps) *Handlers {
 func regAPI(s *Handlers, api fiber.Router) {
 	p := peersOf(s)
 	p.tasks.RegTaskCenterAPI(api)
-	common.MountOps(api, slices.Concat(p.tasks.TaskOps(), s.BtReportOps(), s.BtExtOps(p.data.DownloadTaskOp()), s.ReportFileOps()))
+	devapi.MountOps(api, slices.Concat(p.tasks.TaskOps(), s.BtReportOps(), s.BtExtOps(p.data.DownloadTaskOp()), s.ReportFileOps()))
 }
 
 // mcpRegistry registers the tools the way DevServer.MCPRegistry does.

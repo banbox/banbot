@@ -3,8 +3,8 @@ package backtest
 import (
 	"context"
 	"errors"
+	"github.com/banbox/banbot/web/workspace/devapi"
 
-	"github.com/banbox/banbot/web/dev/common"
 	"github.com/banbox/banbot/web/workspace/fail"
 	"github.com/banbox/banbot/web/workspace/report"
 	wresearch "github.com/banbox/banbot/web/workspace/research"
@@ -18,12 +18,12 @@ type benchmarkArgs struct {
 
 func (s *Handlers) GetResearchCurve(ctx context.Context, args BtTaskID) (*report.Curve, error) {
 	curve, err := s.Reports().Curve(ctx, args.TaskID)
-	return curve, common.ReportErr(err)
+	return curve, devapi.ReportErr(err)
 }
 
 func (s *Handlers) GetBacktestBenchmark(ctx context.Context, args benchmarkArgs) (map[string]any, error) {
 	out, err := wresearch.BacktestBenchmark(ctx, s.Reports(), s.Data, s.DataDir(), args.TaskID, args.Symbol)
-	return out, common.ReportErr(HttpFailure(err))
+	return out, devapi.ReportErr(HttpFailure(err))
 }
 
 func asFailure(err error) *fail.Error {

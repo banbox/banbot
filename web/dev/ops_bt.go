@@ -1,9 +1,9 @@
 package dev
 
 import (
+	"github.com/banbox/banbot/web/workspace/devapi"
 	"slices"
 
-	"github.com/banbox/banbot/web/dev/common"
 	"github.com/banbox/banbot/web/op"
 	"github.com/gofiber/fiber/v2"
 )
@@ -14,4 +14,4 @@ func (s *DevServer) btOps() []op.Op {
 }
 
 // regBtOps mounts the backtest operations under the dev API group.
-func (s *DevServer) regBtOps(api fiber.Router) { common.MountOps(api, s.btOps()) }
+func (s *DevServer) regBtOps(api fiber.Router) { devapi.MountOps(api, s.btOps()) }

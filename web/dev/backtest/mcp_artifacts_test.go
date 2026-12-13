@@ -3,13 +3,12 @@ package backtest
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/banbox/banbot/web/workspace/devapi"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
-
-	"github.com/banbox/banbot/web/dev/common"
 
 	"github.com/banbox/banbot/web/workspace/artifact"
 
@@ -103,7 +102,7 @@ func artifactTestFile(t *testing.T, dir, name, contents string) {
 func TestMCPArtifactSnapshotsSanitizeAndConfine(t *testing.T) {
 	s, r := artifactTestRegistry(t)
 	done := btExtAddTask(t, s, ormu.AddTaskParams{Path: "done", Status: ormu.BtStatusDone})
-	args := common.McpTaskArgs{TaskID: done.ID}
+	args := devapi.McpTaskArgs{TaskID: done.ID}
 	dir := filepath.Join(s.BacktestDir(), "done")
 	artifactTestFile(t, dir, "config.yml", strings.Replace(btExtTestConfig, "risk: 0.1", "risk: 0.1, apiToken: hide-token, nested: {1: ignored, password: hide-password}", 1)+
 		"accounts: {main: {api_key: hide-account}}\n")
@@ -123,7 +122,7 @@ func TestMCPArtifactSnapshotsSanitizeAndConfine(t *testing.T) {
 		}
 	}
 	running := btExtAddTask(t, s, ormu.AddTaskParams{Path: "running", Status: ormu.BtStatusRunning})
-	result := callMCP(t, r, mcp.Read, "get_backtest_report_snapshot", common.McpTaskArgs{TaskID: running.ID})
+	result := callMCP(t, r, mcp.Read, "get_backtest_report_snapshot", devapi.McpTaskArgs{TaskID: running.ID})
 	if result.Error == nil || result.Error.Code != mcp.CodeInProgress || !result.Error.Retryable {
 		t.Fatalf("running report: %+v", result)
 	}
@@ -138,12 +137,12 @@ func TestMCPArtifactSnapshotsSanitizeAndConfine(t *testing.T) {
 	}
 	traversal := btExtAddTask(t, s, ormu.AddTaskParams{Path: "../done", Status: ormu.BtStatusDone})
 	for _, task := range []*ormu.Task{done, sibling, traversal} {
-		result := callMCP(t, r, mcp.Read, "get_backtest_report_snapshot", common.McpTaskArgs{TaskID: task.ID})
+		result := callMCP(t, r, mcp.Read, "get_backtest_report_snapshot", devapi.McpTaskArgs{TaskID: task.ID})
 		if result.Error == nil || result.Error.Code != mcp.CodeForbidden {
 			t.Fatalf("report path %q: %+v", task.Path, result)
 		}
 	}
-	if result := callMCP(t, r, mcp.Read, "get_backtest_config_snapshot", common.McpTaskArgs{TaskID: sibling.ID}); result.Error == nil || result.Error.Code != mcp.CodeForbidden {
+	if result := callMCP(t, r, mcp.Read, "get_backtest_config_snapshot", devapi.McpTaskArgs{TaskID: sibling.ID}); result.Error == nil || result.Error.Code != mcp.CodeForbidden {
 		t.Fatalf("config through task symlink: %+v", result)
 	}
 }

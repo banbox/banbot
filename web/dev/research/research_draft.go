@@ -3,6 +3,7 @@ package research
 import (
 	"context"
 	"errors"
+	"github.com/banbox/banbot/web/workspace/devapi"
 	"slices"
 
 	"github.com/banbox/banbot/opt"
@@ -18,7 +19,7 @@ import (
 func (s *Handlers) finishedBacktest(ctx context.Context, id int64) (*ormu.Task, string, error) {
 	task, err := s.Reports().BacktestTask(ctx, id)
 	if err != nil {
-		return nil, "", common.ReportErr(err)
+		return nil, "", devapi.ReportErr(err)
 	}
 	if task.Status != ormu.BtStatusDone {
 		return nil, "", fiber.NewError(fiber.StatusConflict, "backtest is not complete")
@@ -33,7 +34,7 @@ func (s *Handlers) getBacktestOptimizeDraft(ctx context.Context, args backtest.B
 		return wresearch.DraftOut{}, err
 	}
 	out, err := wresearch.BacktestDraft(task, snapshot, s.Reports().CompareRow(task).Inputs)
-	return out, common.WorkspaceError(err)
+	return out, devapi.WorkspaceError(err)
 }
 
 func (s *Handlers) restoreOptimizeDraft(ctx context.Context, id int64, req *optimize.Request) error {
@@ -44,7 +45,7 @@ func (s *Handlers) restoreOptimizeDraft(ctx context.Context, id int64, req *opti
 	if err != nil {
 		return err
 	}
-	return common.WorkspaceError(wresearch.RestoreBacktestDraft(task, snapshot, req.Configs, req.Paths))
+	return devapi.WorkspaceError(wresearch.RestoreBacktestDraft(task, snapshot, req.Configs, req.Paths))
 }
 
 func (s *Handlers) getDataBacktestDraft(_ context.Context, args wresearch.DataDraftArgs) (wresearch.DraftOut, error) {
@@ -52,7 +53,7 @@ func (s *Handlers) getDataBacktestDraft(_ context.Context, args wresearch.DataDr
 		DataDir: s.DataDir(), Symbols: s.Symbols(), ProjectPath: s.ProjectPath, Secrets: &s.DraftSecrets,
 		OpPath: func(file string) error { _, err := s.Project().OpPath(s.DataDir(), file, false); return err },
 	}.DataDraft(args)
-	return out, common.WorkspaceError(err)
+	return out, devapi.WorkspaceError(err)
 }
 
 func (s *Handlers) getOptimizeTrialDraft(ctx context.Context, in optimize.TrialIn) (wresearch.TrialDraftOut, error) {
@@ -76,7 +77,7 @@ func (s *Handlers) getOptimizeTrialDraft(ctx context.Context, in optimize.TrialI
 		return wresearch.TrialDraftOut{}, err
 	}
 	out, err := wresearch.TrialDraftFrom(&s.DraftSecrets, task, raw, results.Trials[index], common.ConfigDataSource)
-	return out, common.WorkspaceError(err)
+	return out, devapi.WorkspaceError(err)
 }
 
 // draftSubmitError hides the details of a failed submission of a stored draft.

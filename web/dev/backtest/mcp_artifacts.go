@@ -3,6 +3,7 @@ package backtest
 import (
 	"context"
 	"errors"
+	"github.com/banbox/banbot/web/workspace/devapi"
 	"time"
 
 	"github.com/banbox/banbot/config"
@@ -11,7 +12,6 @@ import (
 	"github.com/banbox/banbot/opt"
 	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banbot/orm/sqlitex"
-	"github.com/banbox/banbot/web/dev/common"
 	"github.com/banbox/banbot/web/mcp"
 	"github.com/banbox/banbot/web/op"
 	"github.com/banbox/banbot/web/workspace/artifact"
@@ -75,7 +75,7 @@ func (s *Handlers) artifactOps() []op.Op {
 				if err != nil {
 					return nil, err
 				}
-				common.SetMCPTaskSource(op.SourceFrom(ctx), task)
+				devapi.SetMCPTaskSource(op.SourceFrom(ctx), task)
 				return s.taskViewOut(ctx, task)
 			}),
 		bindArtifact(s, read("get_backtest_config_snapshot", "Read a sanitized backtest configuration snapshot"),
@@ -180,7 +180,7 @@ func (s *Handlers) artifactStore() *artifact.Store {
 			}}, nil
 		},
 		NewTicket: func(mode, key string, input any) (artifact.Ticket, error) {
-			submission, err := common.NewMCPSubmission(mode, key, input)
+			submission, err := devapi.NewMCPSubmission(mode, key, input)
 			if err != nil {
 				return nil, err
 			}
@@ -197,7 +197,7 @@ func (s *Handlers) artifactStore() *artifact.Store {
 
 // submissionTicket exposes the idempotency journal of a submission to the artifact package; Begin, Lookup
 // and Finish are the methods of the embedded submission.
-type submissionTicket struct{ *common.McpSubmission }
+type submissionTicket struct{ *devapi.McpSubmission }
 
 // artifactReadTimeout bounds one artifact page read.
 const artifactReadTimeout = 5 * time.Second
@@ -214,7 +214,7 @@ func (s *Handlers) taskViewOut(ctx context.Context, task *ormu.Task) (map[string
 
 // bindArtifact binds an operation whose handler returns artifact errors; they are classified for every entry.
 func bindArtifact[In, Out any](s *Handlers, meta op.Meta, handle func(ctx context.Context, in In) (Out, error)) op.Op {
-	return common.Bind(s, meta, func(ctx context.Context, in In) (Out, error) {
+	return devapi.Bind(s, meta, func(ctx context.Context, in In) (Out, error) {
 		out, err := handle(ctx, in)
 		return out, ArtifactErr(err)
 	})

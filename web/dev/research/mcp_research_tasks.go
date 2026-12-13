@@ -2,6 +2,7 @@ package research
 
 import (
 	"context"
+	"github.com/banbox/banbot/web/workspace/devapi"
 	"strings"
 
 	"github.com/banbox/banbot/opt/repro"
@@ -33,30 +34,30 @@ func (s *Handlers) RegisterMCPResearchTasks(r *mcp.Registry) { op.MCP(r, s.resea
 // researchTaskOps are the MCP tools that compare backtests and queue optimizations.
 func (s *Handlers) researchTaskOps() []op.Op {
 	return []op.Op{
-		common.Bind(s, common.McpMeta("compare_backtest_results", "Compare two completed backtest results and return the first differing JSON Pointer", op.Read),
+		devapi.Bind(s, devapi.McpMeta("compare_backtest_results", "Compare two completed backtest results and return the first differing JSON Pointer", op.Read),
 			func(ctx context.Context, in backtest.BtDeterminismArgs) (repro.Comparison, error) {
 				comparison, err := s.bt.GetBacktestDeterminism(ctx, in)
 				if err != nil {
-					return repro.Comparison{}, common.McpResearchTaskError(err, "comparison", "left_task_id,right_task_id")
+					return repro.Comparison{}, devapi.McpResearchTaskError(err, "comparison", "left_task_id,right_task_id")
 				}
 				return comparison, nil
 			}),
-		common.Bind(s, common.McpMeta("compare_backtests", "Compare backtest inputs and metrics, with deltas against the first task", op.Read),
+		devapi.Bind(s, devapi.McpMeta("compare_backtests", "Compare backtest inputs and metrics, with deltas against the first task", op.Read),
 			func(ctx context.Context, in report.CompareIn) (report.DeltaComparison, error) {
 				comparison, err := s.bt.CompareBacktests(ctx, in.TaskIDs)
 				if err != nil {
-					return report.DeltaComparison{}, common.McpResearchTaskError(err, "comparison", "task_ids")
+					return report.DeltaComparison{}, devapi.McpResearchTaskError(err, "comparison", "task_ids")
 				}
 				return comparison.WithDeltas(), nil
 			}),
-		common.Bind(s, common.McpMeta("submit_optimize", "Queue an optimization from the current configuration or inline YAML", op.Run),
+		devapi.Bind(s, devapi.McpMeta("submit_optimize", "Queue an optimization from the current configuration or inline YAML", op.Run),
 			func(ctx context.Context, in mcpOptimizeIn) (map[string]any, error) {
 				if err := s.bt.PrepareMCPTaskStatus(ctx); err != nil {
-					return nil, common.McpResearchTaskError(err, "submission", "configs")
+					return nil, devapi.McpResearchTaskError(err, "submission", "configs")
 				}
 				id, err := s.SubmitOptimize(ctx, in.Request)
 				if err != nil {
-					return nil, common.McpResearchTaskError(err, "submission", "configs")
+					return nil, devapi.McpResearchTaskError(err, "submission", "configs")
 				}
 				view, err := s.bt.McpGetTask(ctx, backtest.McpTaskStatusArgs{TaskID: id}, op.SourceFrom(ctx))
 				out, _ := view.(map[string]any)
@@ -68,16 +69,16 @@ func (s *Handlers) researchTaskOps() []op.Op {
 // optimizeTrialOps are the optimization result routes shared by the web UI and the MCP tools.
 func (s *Handlers) optimizeTrialOps() []op.Op {
 	return []op.Op{
-		common.Bind(s, backtest.WithPaging(op.Meta{Name: "get_optimize_trials", Path: "/opt_trials", Level: op.Read, Idempotent: true, MaxBytes: common.McpToolMaxBytes,
+		devapi.Bind(s, backtest.WithPaging(op.Meta{Name: "get_optimize_trials", Path: "/opt_trials", Level: op.Read, Idempotent: true, MaxBytes: devapi.McpToolMaxBytes,
 			Summary: "Read optimization progress and a bounded page of trials and rolling windows"}, 500, 100), s.optimizeTrialsPage),
-		common.Bind(s, op.Meta{Name: "get_opt_trial_detail", Path: "/opt_trial_detail", Level: op.Read, Idempotent: true, MaxBytes: common.McpToolMaxBytes,
+		devapi.Bind(s, op.Meta{Name: "get_opt_trial_detail", Path: "/opt_trial_detail", Level: op.Read, Idempotent: true, MaxBytes: devapi.McpToolMaxBytes,
 			Summary: "Read the stored detail of one optimization trial, including its parameters and per-window metrics. Use it after get_optimize_trials to examine a promising trial"},
 			func(ctx context.Context, in optimize.TrialDetailIn) (optimize.TrialDetailOut, error) {
 				if err := s.checkOptimizeTask(ctx, in.TaskID); err != nil {
 					return optimize.TrialDetailOut{}, err
 				}
 				raw, err := s.OptimizeDetail(ctx, in.TaskID, in.Trial)
-				return optimize.TrialDetailOut{Data: raw}, common.FiberToolError(err)
+				return optimize.TrialDetailOut{Data: raw}, devapi.FiberToolError(err)
 			}),
 	}
 }
@@ -86,7 +87,7 @@ func (s *Handlers) optimizeTrialOps() []op.Op {
 func (s *Handlers) checkOptimizeTask(ctx context.Context, id int64) error {
 	task, err := s.McpTask(ctx, id, op.SourceFrom(ctx), false)
 	if err == nil && task.Mode != common.OptimizeMode {
-		err = common.McpError("lookup", "task_id", "optimization task was not found")
+		err = devapi.McpError("lookup", "task_id", "optimization task was not found")
 	}
 	return err
 }
@@ -97,13 +98,13 @@ func (s *Handlers) optimizeTrialsPage(ctx context.Context, in optimize.TrialsIn)
 	}
 	result, err := s.OptimizeTrials(ctx, in.TaskID, false)
 	if err != nil {
-		return optimize.Page{}, common.McpResearchTaskError(err, "results", "task_id")
+		return optimize.Page{}, devapi.McpResearchTaskError(err, "results", "task_id")
 	}
 	if op.IsMCP(ctx) {
 		result.Task.Error = fail.Bounded(result.Task.Error)
 	}
 	page, err := result.Page(in.Cursor, in.Limit)
-	return page, common.WorkspaceError(err)
+	return page, devapi.WorkspaceError(err)
 }
 
 // McpOptimizeTrialsResource is the first page of an optimization's trials for the resource template.

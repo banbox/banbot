@@ -2,9 +2,9 @@ package dev
 
 import (
 	"github.com/banbox/banbot/web/base"
+	"github.com/banbox/banbot/web/workspace/devapi"
 	"time"
 
-	"github.com/banbox/banbot/web/dev/common"
 	ddata "github.com/banbox/banbot/web/dev/data"
 	"github.com/banbox/banbot/web/op"
 	"github.com/banbox/banbot/web/workspace/httpguard"
@@ -23,7 +23,7 @@ func (s *DevServer) RegAPI(api fiber.Router) {
 	op.Fiber(api, op.FiberOptions{Principal: base.OwnerPrincipal}, s.readOps()...)
 	api.Get("/ws", websocket.New(s.onWsDev))
 	s.research.RegFactorResearchAPI(api)
-	common.MountOps(api, s.backtest.ReportFileOps())
+	devapi.MountOps(api, s.backtest.ReportFileOps())
 	s.regBtOps(api)
 	s.research.RegOptimizeAPI(api)
 	s.regAgentAPI(api)

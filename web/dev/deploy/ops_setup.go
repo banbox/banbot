@@ -2,10 +2,10 @@ package deploy
 
 import (
 	"context"
+	"github.com/banbox/banbot/web/workspace/devapi"
 
 	"github.com/banbox/banbot/web/base"
 	"github.com/banbox/banbot/web/connect"
-	"github.com/banbox/banbot/web/dev/common"
 	"github.com/banbox/banbot/web/mcp"
 	"github.com/banbox/banbot/web/mcp/pairing"
 	"github.com/banbox/banbot/web/op"
@@ -31,40 +31,40 @@ func (s *Handlers) SetupService() *setup.Service {
 func (s *Handlers) SetupOps() []op.Op {
 	svc := s.SetupService()
 	return []op.Op{
-		common.WsBind(svc, routeMeta("get_onboarding_status", "/onboarding/status", "Read first-run readiness: data directory, database, market data, strategy and first backtest. Use it first in a new workspace to decide the next setup step", op.Read, false),
+		devapi.WsBind(svc, routeMeta("get_onboarding_status", "/onboarding/status", "Read first-run readiness: data directory, database, market data, strategy and first backtest. Use it first in a new workspace to decide the next setup step", op.Read, false),
 			func(ctx context.Context, svc *setup.Service, _ struct{}) (setup.OnboardingStatus, error) {
 				return svc.Onboarding(ctx), nil
 			}),
-		common.WsBind(svc, routeMeta("get_setup_mode", "/setup/mode", "Report whether the server runs in setup-only mode", op.Read, true),
+		devapi.WsBind(svc, routeMeta("get_setup_mode", "/setup/mode", "Report whether the server runs in setup-only mode", op.Read, true),
 			func(_ context.Context, svc *setup.Service, _ struct{}) (setup.ModeOut, error) {
 				return setup.ModeOut{SetupOnly: svc.Mode()}, nil
 			}),
-		common.WsBind(svc, routeMeta("get_setup_config", "/setup/config", "Read the structured workspace settings (database, markets, account, backtest defaults) with secrets masked and where each value comes from. Use it before proposing configuration changes", op.Read, false),
+		devapi.WsBind(svc, routeMeta("get_setup_config", "/setup/config", "Read the structured workspace settings (database, markets, account, backtest defaults) with secrets masked and where each value comes from. Use it before proposing configuration changes", op.Read, false),
 			func(_ context.Context, svc *setup.Service, in setup.ConfigIn) (*setup.ConfigOut, error) {
 				return svc.Config(in.Account, in.Market)
 			}),
-		common.WsBind(svc, routeMeta("save_setup_config", "/setup/config", "Save the structured form changes to config.local.yml and return the refreshed form", op.Edit, true),
+		devapi.WsBind(svc, routeMeta("save_setup_config", "/setup/config", "Save the structured form changes to config.local.yml and return the refreshed form", op.Edit, true),
 			func(_ context.Context, svc *setup.Service, in setup.ChangeRequest) (*setup.ConfigOut, error) {
 				return svc.SaveConfig(in)
 			}),
-		common.WsBind(svc, routeMeta("check_setup_connection", "/setup/test", "Check the database or a market connection of the candidate form without saving it", op.Run, true),
+		devapi.WsBind(svc, routeMeta("check_setup_connection", "/setup/test", "Check the database or a market connection of the candidate form without saving it", op.Run, true),
 			func(ctx context.Context, svc *setup.Service, in setup.ChangeRequest) (setup.OKOut, error) {
 				return setup.OKOut{OK: true}, svc.Test(ctx, in)
 			}),
-		common.WsBind(svc, routeMeta("get_setup_yaml", "/setup/yaml", "Read one workspace YAML file (base or local) with secrets masked, plus the digest required to edit it", op.Read, false),
+		devapi.WsBind(svc, routeMeta("get_setup_yaml", "/setup/yaml", "Read one workspace YAML file (base or local) with secrets masked, plus the digest required to edit it", op.Read, false),
 			func(_ context.Context, svc *setup.Service, in setup.YAMLIn) (setup.YAMLOut, error) {
 				return svc.YAML(in.File)
 			}),
-		common.WsBind(svc, routeMeta("save_setup_yaml", "/setup/yaml", "Save an edited workspace YAML file (masked secrets stay at their original positions)", op.Edit, true),
+		devapi.WsBind(svc, routeMeta("save_setup_yaml", "/setup/yaml", "Save an edited workspace YAML file (masked secrets stay at their original positions)", op.Edit, true),
 			func(_ context.Context, svc *setup.Service, in setup.SaveYAMLIn) (setup.SaveYAMLOut, error) {
 				return svc.SaveYAML(in)
 			}),
-		common.WsBind(svc, op.Meta{Name: "preview_setup_config", Level: op.Read,
+		devapi.WsBind(svc, op.Meta{Name: "preview_setup_config", Level: op.Read,
 			Summary: "Validate an edited workspace YAML and show the line diff against the stored file without saving. Always run it and show the diff to the user before apply_setup_config"},
 			func(_ context.Context, svc *setup.Service, in setup.SaveYAMLIn) (setup.PreviewOut, error) {
 				return svc.PreviewYAML(in.File, in.Content, in.Digest, mcpDiffLines)
 			}),
-		common.WsBind(s, op.Meta{Name: "apply_setup_config", Level: op.Edit,
+		devapi.WsBind(s, op.Meta{Name: "apply_setup_config", Level: op.Edit,
 			Summary: "Save an edited workspace YAML file. Use only after preview_setup_config and explicit user approval (confirm=true); the saved file takes effect on the next restart"},
 			func(_ context.Context, s *Handlers, in setup.ApplyIn) (any, error) {
 				if !in.Confirm {
@@ -77,7 +77,7 @@ func (s *Handlers) SetupOps() []op.Op {
 					return s.SetupService().SaveYAML(in.SaveYAMLIn)
 				})
 			}),
-		common.WsBind(svc, op.Meta{Name: "test_setup", Level: op.Run,
+		devapi.WsBind(svc, op.Meta{Name: "test_setup", Level: op.Run,
 			Summary: "Check connectivity of the configured database or of the data venue of one configured market (a public market-data request). Use it after changing settings to confirm they work"},
 			func(ctx context.Context, svc *setup.Service, in setup.TestIn) (setup.OKOut, error) {
 				return setup.OKOut{OK: true}, svc.TestStored(ctx, in)
@@ -106,7 +106,7 @@ func (s *Handlers) ConnectService() *connect.Service {
 }
 
 func (s *Handlers) RegConnectAPI(api fiber.Router) {
-	op.Fiber(api, op.FiberOptions{Principal: base.OwnerPrincipal, Before: []fiber.Handler{s.CheckAgentLocalRequest}}, s.ConnectOps()...)
+	op.Fiber(api, op.FiberOptions{Principal: base.OwnerPrincipal, Before: []fiber.Handler{devapi.AgentLocalGuard(s.WebBasic)}}, s.ConnectOps()...)
 }
 
 // ConnectOps are the Web UI routes of the research API keys. Only a person using the Web UI reaches
@@ -114,12 +114,12 @@ func (s *Handlers) RegConnectAPI(api fiber.Router) {
 func (s *Handlers) ConnectOps() []op.Op {
 	keys := access.Keys{Service: s.ConnectService, MCPURL: s.McpURL}
 	return []op.Op{
-		common.Bind(s, op.Meta{Name: "create_connect_code", Summary: "Create a single-use pairing code for an MCP client", Method: "POST",
+		devapi.Bind(s, op.Meta{Name: "create_connect_code", Summary: "Create a single-use pairing code for an MCP client", Method: "POST",
 			Path: "/connect/code", Level: op.Read, NoStore: true},
 			func(_ context.Context, req pairing.CodeRequest) (pairing.CodeResponse, error) { return keys.Code(req) }),
-		common.Bind(s, op.Meta{Name: "list_connect_tokens", Summary: "List the research API keys", Path: "/connect/tokens", Level: op.Read, NoStore: true, Idempotent: true},
+		devapi.Bind(s, op.Meta{Name: "list_connect_tokens", Summary: "List the research API keys", Path: "/connect/tokens", Level: op.Read, NoStore: true, Idempotent: true},
 			func(context.Context, struct{}) (access.TokensOut, error) { return keys.Tokens() }),
-		common.Bind(s, op.Meta{Name: "revoke_connect_token", Summary: "Revoke a research API key", Method: "POST", Path: "/connect/revoke", Level: op.Read},
+		devapi.Bind(s, op.Meta{Name: "revoke_connect_token", Summary: "Revoke a research API key", Method: "POST", Path: "/connect/revoke", Level: op.Read},
 			func(_ context.Context, in access.RevokeIn) (setup.OKOut, error) { return keys.Revoke(in) }),
 	}
 }

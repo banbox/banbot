@@ -2,6 +2,8 @@ package deploy
 
 import (
 	"context"
+	"github.com/banbox/banbot/web/workspace/devapi"
+	"github.com/banbox/banbot/web/workspace/setup"
 	"os"
 
 	"github.com/banbox/banbot/web/base"
@@ -18,7 +20,7 @@ import (
 func (s *Handlers) packageDeps() pkg.Deps {
 	return pkg.Deps{
 		DataDir:      s.DataDir,
-		MergedConfig: func() (string, error) { return s.MergeConfig("") },
+		MergedConfig: func() (string, error) { return setup.MergeConfig(s.DataDir(), s.ConfigPaths, "") },
 		BeginBuild:   s.BeginBuild, FinishBuild: s.FinishBuild, Broadcast: s.BroadcastStatus,
 		Context: func() context.Context { return s.Ctx },
 		Journal: common.PackageJournal{S: s.Core}, Logger: s.Logger,
@@ -29,7 +31,7 @@ func (s *Handlers) packageDeps() pkg.Deps {
 type packageCreateIn pkg.Request
 
 func (in *packageCreateIn) Validate() error {
-	return common.WorkspaceError((*pkg.Request)(in).Normalize())
+	return devapi.WorkspaceError((*pkg.Request)(in).Normalize())
 }
 
 // packageOps are the live deployment package operations under /api/dev. Creating or cancelling a package is
@@ -42,15 +44,15 @@ func (s *Handlers) packageOps() []op.Op {
 		return routeMeta(name, path, summary, level, level != op.Read)
 	}
 	return []op.Op{
-		common.WsBind(s, m("create_deploy_package", "/deploy_package", "Build a live deployment package (cross-compiled binary, generated live config and start scripts) in the background", op.Edit),
+		devapi.WsBind(s, m("create_deploy_package", "/deploy_package", "Build a live deployment package (cross-compiled binary, generated live config and start scripts) in the background", op.Edit),
 			func(_ context.Context, s *Handlers, in packageCreateIn) (pkg.CreateOut, error) {
 				return s.packages.Create(pkg.Request(in))
 			}),
-		common.WsBind(s, m("cancel_deploy_package", "/deploy_package_cancel", "Cancel a running deployment package build", op.Edit),
+		devapi.WsBind(s, m("cancel_deploy_package", "/deploy_package_cancel", "Cancel a running deployment package build", op.Edit),
 			func(_ context.Context, s *Handlers, in pkg.IDIn) (pkg.CancelOut, error) {
 				return s.packages.Cancel(in.ID)
 			}),
-		common.WsBind(s, m("get_deploy_package_status", "/deploy_package_status", "Read the build state of a server deployment package started in the Web UI. The package and its access key are downloaded in the browser only", op.Read),
+		devapi.WsBind(s, m("get_deploy_package_status", "/deploy_package_status", "Read the build state of a server deployment package started in the Web UI. The package and its access key are downloaded in the browser only", op.Read),
 			func(ctx context.Context, s *Handlers, in pkg.IDIn) (pkg.Status, error) {
 				status, err := s.packages.Status(in.ID)
 				if op.IsMCP(ctx) {
@@ -73,7 +75,7 @@ type packageFileIn struct {
 
 // packageFileOp streams a finished package zip.
 func (s *Handlers) packageFileOp() op.Op {
-	return common.Bind(s, common.ReadMeta("get_deploy_package_file", "/deploy_package_file", "Download a finished server deployment package"),
+	return devapi.Bind(s, devapi.ReadMeta("get_deploy_package_file", "/deploy_package_file", "Download a finished server deployment package"),
 		func(_ context.Context, in packageFileIn) (op.Reply, error) {
 			path, status, size, err := s.packages.File(in.ID)
 			if _, ok := err.(*fail.Error); ok {

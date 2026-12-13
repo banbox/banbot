@@ -2,6 +2,7 @@ package editor
 
 import (
 	"context"
+	"github.com/banbox/banbot/web/workspace/devapi"
 	"os"
 	"path/filepath"
 
@@ -56,7 +57,7 @@ type buildArtifactIn struct {
 
 // BuildArtifactOp downloads the artifact of a finished build task.
 func (s *Handlers) BuildArtifactOp() op.Op {
-	return common.Bind(s, common.ReadMeta("get_task_artifact", "/task_artifact", "Download the artifact of a finished build task"),
+	return devapi.Bind(s, devapi.ReadMeta("get_task_artifact", "/task_artifact", "Download the artifact of a finished build task"),
 		func(ctx context.Context, in buildArtifactIn) (op.Reply, error) {
 			task, err := s.LookupCenterTask(ctx, in.ID)
 			if err != nil {

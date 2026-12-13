@@ -3,12 +3,12 @@ package data
 import (
 	"context"
 	"fmt"
+	"github.com/banbox/banbot/web/workspace/devapi"
 	"strings"
 
 	"github.com/banbox/banbot/core"
 	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banbot/web/dev/common"
 	"github.com/banbox/banbot/web/op"
 	"github.com/banbox/banbot/web/workspace/symbols"
 )
@@ -73,7 +73,7 @@ func (s *Handlers) SymbolOps() []op.Op {
 		return op.Meta{Name: name, Path: path, Summary: summary, Level: op.Read, Idempotent: true, Paging: paging}
 	}
 	return []op.Op{
-		common.Bind(s, read("get_symbol_info", "/symbol_info", "Read one symbol with its stored data ranges and adjustment factors. Use it before a download or repair to see what already exists", nil),
+		devapi.Bind(s, read("get_symbol_info", "/symbol_info", "Read one symbol with its stored data ranges and adjustment factors. Use it before a download or repair to see what already exists", nil),
 			func(ctx context.Context, in symbolInfoIn) (symbols.InfoView, error) {
 				deps, err := s.DataForSID(in.ID)
 				if err != nil {
@@ -81,7 +81,7 @@ func (s *Handlers) SymbolOps() []op.Op {
 				}
 				return symbols.ReadInfo(ctx, deps, in.ID)
 			}),
-		common.Bind(s, read("get_symbol_gaps", "/symbol_gaps", "List missing-data intervals of one symbol and timeframe. Use it to decide what to download; page with next_cursor", &op.Paging{Max: 1000, Default: 20}),
+		devapi.Bind(s, read("get_symbol_gaps", "/symbol_gaps", "List missing-data intervals of one symbol and timeframe. Use it to decide what to download; page with next_cursor", &op.Paging{Max: 1000, Default: 20}),
 			func(ctx context.Context, in symbolGapsIn) (symbolGapsOut, error) {
 				deps, err := s.DataForSID(in.ID)
 				if err != nil {
@@ -91,8 +91,8 @@ func (s *Handlers) SymbolOps() []op.Op {
 					StartMS: in.StartMS, EndMS: in.EndMS, Limit: in.Limit}, in.Cursor)
 				return symbolGapsOut{Page: page, Total: total}, readErr
 			}),
-		common.Bind(s, read("list_symbols", "/symbols", "List symbols in SID order; page with the returned next_cursor", &op.Paging{Max: 5000, Default: 20}), s.listSymbols),
-		common.Bind(s, read("get_symbol_data", "/symbol_data", "Read stored OHLCV rows of one symbol as [time_ms, open, high, low, close, volume]", &op.Paging{Max: 5000, Default: 100}),
+		devapi.Bind(s, read("list_symbols", "/symbols", "List symbols in SID order; page with the returned next_cursor", &op.Paging{Max: 5000, Default: 20}), s.listSymbols),
+		devapi.Bind(s, read("get_symbol_data", "/symbol_data", "Read stored OHLCV rows of one symbol as [time_ms, open, high, low, close, volume]", &op.Paging{Max: 5000, Default: 100}),
 			func(ctx context.Context, in symbolDataIn) (symbolDataOut, error) {
 				deps, err := s.DataForSID(in.ID)
 				if err != nil {

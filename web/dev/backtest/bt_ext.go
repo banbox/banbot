@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"github.com/banbox/banbot/web/workspace/devapi"
 
 	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banbot/orm/sqlitex"
@@ -49,13 +50,13 @@ func (s *Handlers) handleCancelBacktest(ctx context.Context, args BtTaskID) (com
 // BacktestSnapshot is the configuration a task ran with.
 func (s *Handlers) BacktestSnapshot(task *ormu.Task) (string, error) {
 	snapshot, err := s.Reports().Layout().Snapshot(task)
-	return snapshot, common.ReportErr(err)
+	return snapshot, devapi.ReportErr(err)
 }
 
 func (s *Handlers) getBacktestSnapshot(ctx context.Context, args btSnapshotIn) (map[string]any, error) {
 	task, snapshot, err := s.Reports().Snapshot(ctx, args.TaskID, args.Config)
 	if err != nil {
-		return nil, common.ReportErr(err)
+		return nil, devapi.ReportErr(err)
 	}
 	data := fiber.Map{"id": task.ID, "status": task.Status, "progress": task.Progress, "separate": report.Separate(task)}
 	if args.Config {
@@ -67,7 +68,7 @@ func (s *Handlers) getBacktestSnapshot(ctx context.Context, args btSnapshotIn) (
 func (s *Handlers) handleRerunBacktest(ctx context.Context, args BtTaskID) (runBtOut, error) {
 	task, snapshot, err := s.Reports().Snapshot(ctx, args.TaskID, true)
 	if err != nil {
-		return runBtOut{}, common.ReportErr(err)
+		return runBtOut{}, devapi.ReportErr(err)
 	}
 	added, err := s.Sched.SubmitSnapshot(ctx, task, snapshot)
 	if err != nil {
@@ -87,7 +88,7 @@ func (s *Handlers) handleRunBacktestGrid(ctx context.Context, args btGridIn) (bt
 	}
 	batchID, ids, err := s.Sched.SubmitGrid(ctx, sched.GridRequest{Configs: args.Configs, Paths: args.Paths, Separate: args.Separate, Grid: dimensions})
 	if failure := asFailure(err); failure != nil && resolved && failure.Field == sched.FieldConfigs {
-		return btGridOut{}, common.BacktestDraftSubmitError(err)
+		return btGridOut{}, devapi.BacktestDraftSubmitError(err)
 	}
 	if err != nil {
 		return btGridOut{}, HttpFailure(err)
@@ -105,12 +106,12 @@ func (s *Handlers) getBacktestBatch(ctx context.Context, in btBatchIn) (btBatchO
 func (s *Handlers) getCompareMetrics(ctx context.Context, in btCompareIn) (*report.Comparison, error) {
 	ids, err := report.ParseCompareIDs(in.IDs)
 	if err != nil {
-		return nil, common.ReportErr(err)
+		return nil, devapi.ReportErr(err)
 	}
 	return s.CompareBacktests(ctx, ids)
 }
 
 func (s *Handlers) CompareBacktests(ctx context.Context, ids []int64) (*report.Comparison, error) {
 	comparison, err := s.Reports().Compare(ctx, ids)
-	return comparison, common.ReportErr(err)
+	return comparison, devapi.ReportErr(err)
 }

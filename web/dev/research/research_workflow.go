@@ -4,6 +4,7 @@ package research
 
 import (
 	"context"
+	"github.com/banbox/banbot/web/workspace/devapi"
 
 	"github.com/banbox/banbot/research"
 	"github.com/banbox/banbot/web/dev/backtest"
@@ -60,7 +61,7 @@ func (s *Handlers) ResearchBackend() research.BacktestBackend {
 		},
 		SubmitFn: func(ctx context.Context, input research.BacktestInput, key string) (int64, error) {
 			payload := &backtest.RunBacktestArgs{Configs: input.Configs, Paths: input.Paths}
-			submission, err := common.NewMCPSubmission("backtest", key, payload)
+			submission, err := devapi.NewMCPSubmission("backtest", key, payload)
 			if err != nil {
 				return 0, err
 			}
@@ -92,5 +93,5 @@ func (s *Handlers) StartResearchBacktests() error {
 func (s *Handlers) ResearchBarSource() research.BarSource { return wresearch.BarSource(s.Data) }
 
 func (s *Handlers) RegisterResearchWorkflow(registry *mcp.Registry) {
-	op.MCP(registry, wresearch.WorkflowOps(wresearch.Host{Workflow: s.researchWorkflow, Fail: common.WorkspaceError})...)
+	op.MCP(registry, wresearch.WorkflowOps(wresearch.Host{Workflow: s.researchWorkflow, Fail: devapi.WorkspaceError})...)
 }

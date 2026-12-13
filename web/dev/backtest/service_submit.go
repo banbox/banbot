@@ -2,9 +2,9 @@ package backtest
 
 import (
 	"context"
+	"github.com/banbox/banbot/web/workspace/devapi"
 
 	"github.com/banbox/banbot/orm/ormu"
-	"github.com/banbox/banbot/web/dev/common"
 	"github.com/banbox/banbot/web/workspace/task/sched"
 )
 
@@ -17,11 +17,11 @@ type RunBacktestArgs struct {
 }
 
 // SubmitBacktest queues a backtest of inline configuration; a non-nil submission makes it idempotent.
-func (s *Handlers) SubmitBacktest(ctx context.Context, args *RunBacktestArgs, submission *common.McpSubmission) (*ormu.Task, error) {
+func (s *Handlers) SubmitBacktest(ctx context.Context, args *RunBacktestArgs, submission *devapi.McpSubmission) (*ormu.Task, error) {
 	req := sched.BacktestRequest{Separate: args.Separate, Configs: args.Configs, Paths: args.Paths, DupMode: args.DupMode}
 	if submission == nil {
 		return s.Sched.SubmitBacktest(ctx, req, nil)
 	}
 	task, err := s.Sched.SubmitBacktest(ctx, req, submission.Sub)
-	return task, common.McpSubmissionError(err)
+	return task, devapi.McpSubmissionError(err)
 }

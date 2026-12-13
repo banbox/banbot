@@ -3,8 +3,8 @@ package research
 import (
 	"context"
 	"encoding/json"
+	"github.com/banbox/banbot/web/workspace/devapi"
 
-	"github.com/banbox/banbot/web/dev/common"
 	"github.com/banbox/banbot/web/mcp"
 	"github.com/banbox/banbot/web/op"
 	wresearch "github.com/banbox/banbot/web/workspace/research"
@@ -16,16 +16,16 @@ type factorParamsIn struct {
 	wresearch.ParamsArgs
 }
 
-func (in *factorParamsIn) Validate() error { return common.WorkspaceError(in.Check()) }
+func (in *factorParamsIn) Validate() error { return devapi.WorkspaceError(in.Check()) }
 
 type factorJobIn wresearch.FactorJobIn
 
-func (in *factorJobIn) Validate() error { return common.WorkspaceError(wresearch.CheckJobID(in.ID)) }
+func (in *factorJobIn) Validate() error { return devapi.WorkspaceError(wresearch.CheckJobID(in.ID)) }
 
 type factorArtifactIn wresearch.FactorArtifactIn
 
 func (in *factorArtifactIn) Validate() error {
-	return common.WorkspaceError(wresearch.CheckJobID(in.ID))
+	return devapi.WorkspaceError(wresearch.CheckJobID(in.ID))
 }
 
 // factorJobs is the factor job runner, built on first use.
@@ -37,22 +37,22 @@ func (s *Handlers) factorJobs() *wresearch.FactorJobs {
 // factorAuthOps are the factor workbench operations that need the password-authenticated session.
 func (s *Handlers) factorAuthOps() []op.Op {
 	return []op.Op{
-		common.Bind(s, op.Meta{Name: "factor_validate", Method: "POST", Path: "/factor_validate", Level: op.Read, Idempotent: true,
+		devapi.Bind(s, op.Meta{Name: "factor_validate", Method: "POST", Path: "/factor_validate", Level: op.Read, Idempotent: true,
 			Summary: "Compile a factor expression spec and report its inputs, outputs, warmup and hash without running it"},
 			func(_ context.Context, in wresearch.FactorValidateIn) (map[string]any, error) {
 				return fwb(wresearch.ValidateExpression(in.Spec))
 			}),
-		common.Bind(s, op.Meta{Name: "factor_draft", Method: "POST", Path: "/factor_draft", Level: op.Read, Idempotent: true,
+		devapi.Bind(s, op.Meta{Name: "factor_draft", Method: "POST", Path: "/factor_draft", Level: op.Read, Idempotent: true,
 			Summary: "Edit fields of one policy in a factor research YAML and return the updated YAML and field values. It only returns text and never saves"},
 			func(_ context.Context, in wresearch.FactorDraftIn) (*wresearch.Draft, error) {
 				return fwb(wresearch.EditDraft(wresearch.DraftRequest{Config: in.Config, Index: in.Index, Changes: in.Changes}))
 			}),
-		common.Bind(s, op.Meta{Name: "factor_research_status", Path: "/factor_research/id", Level: op.Read, Idempotent: true,
+		devapi.Bind(s, op.Meta{Name: "factor_research_status", Path: "/factor_research/id", Level: op.Read, Idempotent: true,
 			Summary: "Read the state of a factor research job: running, done or failed"},
 			func(_ context.Context, in factorJobIn) (wresearch.FactorStatus, error) {
 				return fwb(s.factorJobs().Status(in.ID))
 			}),
-		common.Bind(s, op.Meta{Name: "factor_research_artifact", Path: "/factor_research/artifact", Level: op.Read, Idempotent: true,
+		devapi.Bind(s, op.Meta{Name: "factor_research_artifact", Path: "/factor_research/artifact", Level: op.Read, Idempotent: true,
 			Paging:  &op.Paging{Max: wresearch.FactorArtifactPageRows, Default: wresearch.FactorArtifactPageRows},
 			Summary: "Read one page of a finished factor research result (summary, evaluation, portfolio or panel)"},
 			func(_ context.Context, in factorArtifactIn) (op.Page[json.RawMessage], error) {
@@ -68,12 +68,12 @@ func (s *Handlers) factorAuthOps() []op.Op {
 // fwb maps a workbench failure to the shared API error.
 func fwb[T any](v T, err error) (T, error) {
 	v, err = wresearch.Workbench(v, err)
-	return v, common.WorkspaceError(err)
+	return v, devapi.WorkspaceError(err)
 }
 
 // factorStateOp tells the page whether research may be submitted; it is not an MCP tool.
 func (s *Handlers) factorStateOp() op.Op {
-	return common.Bind(s, op.Meta{Name: "get_factor_research_state", Path: "/factor_research", Level: op.Read, Idempotent: true,
+	return devapi.Bind(s, op.Meta{Name: "get_factor_research_state", Path: "/factor_research", Level: op.Read, Idempotent: true,
 		Summary: "Tell whether factor research jobs may be submitted on this server"},
 		func(context.Context, struct{}) (wresearch.FactorEnabledOut, error) {
 			return wresearch.FactorEnabledOut{Enabled: s.factorResearch.Enabled}, nil
@@ -82,7 +82,7 @@ func (s *Handlers) factorStateOp() op.Op {
 
 // factorSubmitOp starts a research job; REST adds the same-origin check on top.
 func (s *Handlers) factorSubmitOp() op.Op {
-	return common.Bind(s, op.Meta{Name: "factor_research_submit", Method: "POST", Path: "/factor_research", Level: op.Run,
+	return devapi.Bind(s, op.Meta{Name: "factor_research_submit", Method: "POST", Path: "/factor_research", Level: op.Run,
 		Summary: "Start a factor research job on archived data. Requires the research switch (--factor-research) on the Web server; one job runs at a time. Poll factor_research_status, then read results with factor_research_artifact"},
 		func(_ context.Context, in wresearch.FactorSubmitIn) (wresearch.FactorStatus, error) {
 			if !s.factorResearch.Enabled {
@@ -100,7 +100,7 @@ func (s *Handlers) factorSubmitOp() op.Op {
 
 // factorParamsOp edits factor strategy parameters of the inline backtest YAML (no workbench session needed).
 func (s *Handlers) factorParamsOp() op.Op {
-	return common.Bind(s, op.Meta{Name: "factor_params_draft", Method: "POST", Path: "/factor_params_draft", Level: op.Read, Idempotent: true,
+	return devapi.Bind(s, op.Meta{Name: "factor_params_draft", Method: "POST", Path: "/factor_params_draft", Level: op.Read, Idempotent: true,
 		Summary: "Change parameters of a factor strategy in the inline backtest YAML and return the updated YAML. It only returns text and never saves"},
 		func(_ context.Context, in factorParamsIn) (*wresearch.ParamsResult, error) {
 			return fwb(wresearch.EditParams(&in.ParamsArgs))

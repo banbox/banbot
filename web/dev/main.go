@@ -2,6 +2,7 @@ package dev
 
 import (
 	"fmt"
+	"github.com/banbox/banbot/web/workspace/devapi"
 	"net"
 	"os"
 	"strconv"
@@ -94,7 +95,7 @@ func newCommand(factory ServerFactory) *cobra.Command {
 }
 
 func runWebWithFactory(ag *common.CmdArgs, factory ServerFactory) error {
-	if err := common.ValidateWebAuth(ag.Host, ag.Password); err != nil {
+	if err := devapi.ValidateWebAuth(ag.Host, ag.Password); err != nil {
 		return err
 	}
 	if ag.FactorResearch && ag.Password == "" {

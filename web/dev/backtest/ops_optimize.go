@@ -2,8 +2,8 @@ package backtest
 
 import (
 	"context"
+	"github.com/banbox/banbot/web/workspace/devapi"
 
-	"github.com/banbox/banbot/web/dev/common"
 	"github.com/banbox/banbot/web/op"
 )
 
@@ -22,7 +22,7 @@ func (s *Handlers) GetFactorTimelinePage(ctx context.Context, in btFactorTimelin
 	}
 	tl, err := s.Reports().FactorTimeline(ctx, in.TaskID, in.Result, int(offset), in.Line)
 	if err != nil {
-		return factorTimelineOut{}, common.ReportErr(err)
+		return factorTimelineOut{}, devapi.ReportErr(err)
 	}
 	return pageFactorTimeline(tl, int(offset), in.Limit), nil
 }

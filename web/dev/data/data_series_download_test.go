@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/banbox/banbot/web/base"
+	"github.com/banbox/banbot/web/workspace/devapi"
 	"github.com/banbox/banbot/web/workspace/httpguard"
 	"io"
 	"net/http"
@@ -25,7 +26,6 @@ import (
 	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banbot/orm/series"
 	ormStorage "github.com/banbox/banbot/orm/storage"
-	"github.com/banbox/banbot/web/dev/common"
 	"github.com/banbox/banbot/web/op"
 	wdata "github.com/banbox/banbot/web/workspace/data"
 	"github.com/banbox/banexg"
@@ -61,7 +61,7 @@ func newSeriesDownloadTestServer(t *testing.T) (*Handlers, *fiber.App) {
 	}))
 	app := fiber.New()
 	op.Fiber(app.Group("/api/dev"), op.FiberOptions{Principal: base.OwnerPrincipal, Before: []fiber.Handler{httpguard.LimitBody(SeriesDownloadBodyLimit)}}, s.seriesDownloadOp())
-	common.MountOps(app.Group("/api/dev"), []op.Op{s.DownloadTaskOp()})
+	devapi.MountOps(app.Group("/api/dev"), []op.Op{s.DownloadTaskOp()})
 	return s, app
 }
 

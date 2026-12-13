@@ -3,6 +3,7 @@ package dev
 import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/web/agent"
+	"github.com/banbox/banbot/web/workspace/devapi"
 	"github.com/gofiber/fiber/v2"
 )
 
@@ -24,6 +25,6 @@ func (s *DevServer) regAgentAPI(api fiber.Router) {
 			}
 			return endpoint
 		},
-		Guard: []fiber.Handler{s.CheckAgentLocalRequest},
+		Guard: []fiber.Handler{devapi.AgentLocalGuard(s.WebBasic)},
 	})
 }

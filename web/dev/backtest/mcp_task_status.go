@@ -3,6 +3,7 @@ package backtest
 import (
 	"context"
 	"database/sql"
+	"github.com/banbox/banbot/web/workspace/devapi"
 	"path/filepath"
 	"time"
 
@@ -53,19 +54,19 @@ func (s *Handlers) McpGetTask(ctx context.Context, args McpTaskStatusArgs, sourc
 		return loaded{task, updated}, err
 	})
 	if err != nil {
-		return nil, common.McpResearchTaskError(err, "lookup", "task_id")
+		return nil, devapi.McpResearchTaskError(err, "lookup", "task_id")
 	}
-	common.SetMCPTaskSource(source, got.task)
+	devapi.SetMCPTaskSource(source, got.task)
 	return s.mcpTaskStatusView(got.task, got.updated), nil
 }
 
 func mcpTaskLifecycle(status int64) (stage string, terminal bool) { return tasks.Lifecycle(status) }
 
 func (s *Handlers) mcpTaskStatusView(task *ormu.Task, updated sql.NullInt64) map[string]any {
-	view := common.McpTaskView(task)
+	view := devapi.McpTaskView(task)
 	tasks.StampStatus(view, task, updated)
 	view["artifacts"] = s.artifactStore().Resources(task,
-		artifact.ResourceBases{Backtest: common.McpBacktestResourceBase, Optimize: common.McpOptimizeResourceBase},
+		artifact.ResourceBases{Backtest: devapi.McpBacktestResourceBase, Optimize: devapi.McpOptimizeResourceBase},
 		func(task *ormu.Task) bool {
 			dir, err := s.OptimizeDir(task)
 			return err == nil && common.OptimizeRealDir(filepath.Join(dir, common.OptimizeResultsDir)) == nil

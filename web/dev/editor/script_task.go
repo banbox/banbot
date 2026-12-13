@@ -2,12 +2,12 @@ package editor
 
 import (
 	"context"
+	"github.com/banbox/banbot/web/workspace/devapi"
 	"slices"
 	"strconv"
 
 	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banbot/script"
-	"github.com/banbox/banbot/web/dev/common"
 	"github.com/banbox/banbot/web/mcp"
 	"github.com/banbox/banbot/web/op"
 	"github.com/banbox/banbot/web/scriptmcp"
@@ -38,12 +38,12 @@ func (s *Handlers) newScriptRunner() *scriptrun.Runner {
 	})
 }
 
-func fault[T any](v T, err error) (T, error) { return v, common.FaultError(err) }
+func fault[T any](v T, err error) (T, error) { return v, devapi.FaultError(err) }
 
 // SubmitScriptRun queues a research/ui script run as a task-center task.
 func (s *Handlers) SubmitScriptRun(ctx context.Context, req ScriptRunRequest) (*ScriptRunView, error) {
 	view, err := fault(s.scriptRuns.Submit(ctx, req))
-	return view, common.McpSubmissionError(err)
+	return view, devapi.McpSubmissionError(err)
 }
 
 func (s *Handlers) ScriptRunStatus(ctx context.Context, id int64) (*ScriptRunView, error) {

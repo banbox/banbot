@@ -4,11 +4,11 @@ import (
 	"context"
 	"embed"
 	"encoding/json"
+	"github.com/banbox/banbot/web/workspace/devapi"
 
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/kb"
 	dbt "github.com/banbox/banbot/web/dev/backtest"
-	"github.com/banbox/banbot/web/dev/common"
 	"github.com/banbox/banbot/web/mcp"
 )
 
@@ -35,9 +35,9 @@ func (s *DevServer) registerMCPResources(r *mcp.Registry) {
 		},
 		"/config": s.backtest.McpBacktestConfigSnapshot,
 	} {
-		mcp.RegisterResourceTemplate(r, common.McpBacktestResourceBase+"{task_id}"+suffix, "Backtest"+suffix, "application/json", mcp.Read,
+		mcp.RegisterResourceTemplate(r, devapi.McpBacktestResourceBase+"{task_id}"+suffix, "Backtest"+suffix, "application/json", mcp.Read,
 			func(ctx context.Context, uri string) (string, error) {
-				id, err := common.McpReportResourceID(uri, common.McpBacktestResourceBase, suffix)
+				id, err := devapi.McpReportResourceID(uri, devapi.McpBacktestResourceBase, suffix)
 				if err != nil {
 					return "", err
 				}
@@ -50,9 +50,9 @@ func (s *DevServer) registerMCPResources(r *mcp.Registry) {
 				return string(raw), err
 			})
 	}
-	mcp.RegisterResourceTemplate(r, common.McpOptimizeResourceBase+"{task_id}/trials", "Optimization trials", "application/json", mcp.Read,
+	mcp.RegisterResourceTemplate(r, devapi.McpOptimizeResourceBase+"{task_id}/trials", "Optimization trials", "application/json", mcp.Read,
 		func(ctx context.Context, uri string) (string, error) {
-			id, err := common.McpReportResourceID(uri, common.McpOptimizeResourceBase, "/trials")
+			id, err := devapi.McpReportResourceID(uri, devapi.McpOptimizeResourceBase, "/trials")
 			if err != nil {
 				return "", err
 			}

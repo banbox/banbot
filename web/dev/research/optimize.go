@@ -3,9 +3,9 @@ package research
 import (
 	"context"
 	"encoding/json"
+	"github.com/banbox/banbot/web/workspace/devapi"
 
 	"github.com/banbox/banbot/orm/ormu"
-	"github.com/banbox/banbot/web/dev/common"
 	"github.com/banbox/banbot/web/op"
 	"github.com/banbox/banbot/web/workspace/optimize"
 	"github.com/gofiber/fiber/v2"
@@ -21,7 +21,7 @@ func (s *Handlers) RegOptimizeAPI(api fiber.Router) {
 func (s *Handlers) SubmitOptimize(ctx context.Context, req optimize.Request) (int64, error) {
 	job, err := optimize.Source{Defaults: s.ConfigPaths, DataDir: s.DataDir(), Expand: s.ProjectPath}.Job(req)
 	if err != nil {
-		return 0, common.FaultError(err)
+		return 0, devapi.FaultError(err)
 	}
 	return s.Sched.EnqueueOptimize(ctx, job)
 }
@@ -37,12 +37,12 @@ func (s *Handlers) listOptimizeTasks(ctx context.Context, in op.PageIn) (op.Page
 
 func (s *Handlers) GetOptimizeTask(ctx context.Context, id int64) (*ormu.Task, error) {
 	task, err := s.Sched.OptimizeTask(ctx, id)
-	return task, common.FaultError(err)
+	return task, devapi.FaultError(err)
 }
 
 func (s *Handlers) OptimizeSnapshot(task *ormu.Task) ([]byte, error) {
 	raw, err := optimize.ReadSnapshot(s.DataDir(), task)
-	return raw, common.FaultError(err)
+	return raw, devapi.FaultError(err)
 }
 
 // OptimizeTrials reads the trials of an optimization; includeDrafts adds the draft payloads.
@@ -52,7 +52,7 @@ func (s *Handlers) OptimizeTrials(ctx context.Context, id int64, includeDrafts b
 		return nil, err
 	}
 	results, err := optimize.ReadResults(s.DataDir(), task, includeDrafts)
-	return results, common.FaultError(err)
+	return results, devapi.FaultError(err)
 }
 
 // OptimizeDetail reads the stored detail of one trial.
@@ -62,5 +62,5 @@ func (s *Handlers) OptimizeDetail(ctx context.Context, id int64, trial string) (
 		return nil, err
 	}
 	data, err := optimize.ReadDetail(s.DataDir(), task, trial)
-	return data, common.FaultError(err)
+	return data, devapi.FaultError(err)
 }

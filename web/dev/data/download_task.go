@@ -3,6 +3,7 @@ package data
 import (
 	"context"
 	"errors"
+	"github.com/banbox/banbot/web/workspace/devapi"
 
 	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banbot/web/dev/common"
@@ -21,7 +22,7 @@ func (s *Handlers) CanCancelMaintenanceTask(id int64) bool { return s.Sched.CanC
 
 func (s *Handlers) CancelMaintenanceTask(ctx context.Context, id int64, mode string) (*ormu.Task, error) {
 	task, err := s.Sched.CancelMaintenance(ctx, id, mode)
-	return task, common.FaultError(err)
+	return task, devapi.FaultError(err)
 }
 
 type downloadTaskIn struct {
@@ -30,7 +31,7 @@ type downloadTaskIn struct {
 
 // DownloadTaskOp is the get_download_task operation: the status of one data download task.
 func (s *Handlers) DownloadTaskOp() op.Op {
-	return common.Bind(s, common.ReadMeta("get_download_task", "/download_task", "Read the status of one data download task"),
+	return devapi.Bind(s, devapi.ReadMeta("get_download_task", "/download_task", "Read the status of one data download task"),
 		func(ctx context.Context, in downloadTaskIn) (wdata.DownloadTaskOut, error) {
 			task, err := s.McpTask(ctx, in.ID, &mcp.Source{}, false)
 			if err != nil {

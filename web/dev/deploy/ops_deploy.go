@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"github.com/banbox/banbot/web/base"
+	"github.com/banbox/banbot/web/workspace/devapi"
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/orm/ormu"
@@ -21,37 +22,37 @@ import (
 // a run view without logs (mcp_deployments.go).
 func (s *Handlers) DeployOps() []op.Op {
 	return []op.Op{
-		common.WsBind(s, routeMeta("get_deploy_options", "/deploy/options", "List strategies, paper accounts and the revision usable for a paper deployment. Use it before preview_deploy", op.Read, false),
+		devapi.WsBind(s, routeMeta("get_deploy_options", "/deploy/options", "List strategies, paper accounts and the revision usable for a paper deployment. Use it before preview_deploy", op.Read, false),
 			func(_ context.Context, s *Handlers, _ struct{}) (deploy.Options, error) {
 				if err := s.deployment.Require(); err != nil {
 					return deploy.Options{}, err
 				}
 				return s.deployment.ListOptions()
 			}),
-		common.WsBind(s, routeMeta("preview_deploy", "/deploy/preview", "Build and check a paper deployment configuration (redacted) without starting it. Live accounts are refused", op.Run, false),
+		devapi.WsBind(s, routeMeta("preview_deploy", "/deploy/preview", "Build and check a paper deployment configuration (redacted) without starting it. Live accounts are refused", op.Run, false),
 			func(ctx context.Context, s *Handlers, in deploy.PreviewIn) (deploy.Preview, error) {
 				if err := s.deployment.Require(); err != nil {
 					return deploy.Preview{}, err
 				}
 				return s.deployment.Build(ctx, deploy.Request(in))
 			}),
-		common.WsBind(s, routeMeta("start_deploy_run", "/deploy/start", "Start a previewed paper deployment as a managed local process", op.Edit, true),
+		devapi.WsBind(s, routeMeta("start_deploy_run", "/deploy/start", "Start a previewed paper deployment as a managed local process", op.Edit, true),
 			func(ctx context.Context, s *Handlers, in deploy.IDIn) (deploy.Run, error) {
 				return s.deployment.Start(ctx, in.ID)
 			}),
-		common.WsBind(s, routeMeta("list_deploy_runs", "/deploy/runs", "List the latest managed paper deployment runs", op.Read, true),
+		devapi.WsBind(s, routeMeta("list_deploy_runs", "/deploy/runs", "List the latest managed paper deployment runs", op.Read, true),
 			func(context.Context, *Handlers, struct{}) (deploy.RunsOut, error) {
 				return deploy.RunsOut{Items: append([]deploy.Run{}, s.deployment.Runs.List()...)}, nil
 			}),
-		common.WsBind(s, routeMeta("get_deploy_run", "/deploy/run", "Read one managed paper deployment run with its log tail", op.Read, true),
+		devapi.WsBind(s, routeMeta("get_deploy_run", "/deploy/run", "Read one managed paper deployment run with its log tail", op.Read, true),
 			func(_ context.Context, s *Handlers, in deploy.IDIn) (deploy.Run, error) {
 				return s.deployment.Run(in.ID)
 			}),
-		common.WsBind(s, routeMeta("stop_deploy_run", "/deploy/stop", "Stop a managed paper deployment run", op.Edit, true),
+		devapi.WsBind(s, routeMeta("stop_deploy_run", "/deploy/stop", "Stop a managed paper deployment run", op.Edit, true),
 			func(_ context.Context, s *Handlers, in deploy.IDIn) (deploy.Run, error) {
 				return s.deployment.Stop(in.ID)
 			}),
-		common.WsBind(s, routeMeta("preview_live_deploy", "/deploy/live-preview", "Review the configuration diff that moves a previewed paper deployment to a live account", op.Run, true),
+		devapi.WsBind(s, routeMeta("preview_live_deploy", "/deploy/live-preview", "Review the configuration diff that moves a previewed paper deployment to a live account", op.Run, true),
 			func(_ context.Context, s *Handlers, in deploy.LiveReviewIn) (deploy.LiveReview, error) {
 				return s.deployment.ReviewLive(in.ID, in.Account, in.Env)
 			}),
@@ -109,7 +110,7 @@ func (s *Handlers) deployResearchInput(ctx context.Context, request deploy.Reque
 // controlOp is a start or stop tool of a managed run: ask describes the action for the user to approve (nil:
 // nothing to approve), the journal makes the confirmed call idempotent.
 func (s *Handlers) controlOp(name, summary string, ask func(id string) (map[string]any, error), do func(context.Context, string) (deploy.Run, error)) op.Op {
-	return common.Bind(s, op.Meta{Name: name, Level: op.Edit, Summary: summary},
+	return devapi.Bind(s, op.Meta{Name: name, Level: op.Edit, Summary: summary},
 		func(ctx context.Context, args deploy.ControlIn) (any, error) {
 			if err := s.deployment.Require(); err != nil {
 				return nil, err
@@ -119,7 +120,7 @@ func (s *Handlers) controlOp(name, summary string, ask func(id string) (map[stri
 				return nil, err
 			}
 			if summary != nil {
-				if pending, need := common.McpNeedConfirm(args.Confirm, summary); need {
+				if pending, need := devapi.McpNeedConfirm(args.Confirm, summary); need {
 					return pending, nil
 				}
 			}
@@ -127,7 +128,7 @@ func (s *Handlers) controlOp(name, summary string, ask func(id string) (map[stri
 			keyed.Confirm = false
 			return s.McpWrites.Do(name, args.Key, keyed, func() (any, error) {
 				out, err := do(ctx, args.ID)
-				return out, common.WorkspaceError(err)
+				return out, devapi.WorkspaceError(err)
 			})
 		})
 }
@@ -150,11 +151,11 @@ func (s *Handlers) RegisterMCPDeployments(r *mcp.Registry) {
 	s.RegisterMCPDeployControls(r)
 	defer r.LabelDescriptions("[research]")
 	op.MCP(r,
-		common.Bind(s, op.Meta{Name: "list_deployments", Level: op.Read, Idempotent: true, Summary: "List the latest 50 managed paper deployments"},
+		devapi.Bind(s, op.Meta{Name: "list_deployments", Level: op.Read, Idempotent: true, Summary: "List the latest 50 managed paper deployments"},
 			func(context.Context, struct{}) ([]deploy.Summary, error) {
 				return deploy.Summaries(s.deployment.Runs.List()), nil
 			}),
-		common.Bind(s, op.Meta{Name: "get_deployment", Level: op.Read, Idempotent: true, Summary: "Read status for a managed paper deployment ID"},
+		devapi.Bind(s, op.Meta{Name: "get_deployment", Level: op.Read, Idempotent: true, Summary: "Read status for a managed paper deployment ID"},
 			func(_ context.Context, in deploy.RunIn) (deploy.Summary, error) {
 				run, err := s.deployment.Run(in.ID)
 				return run.Summary(), err

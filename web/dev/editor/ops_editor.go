@@ -2,9 +2,9 @@ package editor
 
 import (
 	"context"
+	"github.com/banbox/banbot/web/workspace/devapi"
 	"net/http"
 
-	"github.com/banbox/banbot/web/dev/common"
 	ddata "github.com/banbox/banbot/web/dev/data"
 	"github.com/banbox/banbot/web/mcp"
 	"github.com/banbox/banbot/web/op"
@@ -15,29 +15,29 @@ import (
 // EditorOps are the strategy editor, build and data maintenance operations under /api/dev.
 func (s *Handlers) EditorOps() []op.Op {
 	return []op.Op{
-		common.Bind(s, common.RouteMeta("get_strategy_tree", "/strat_tree", "List the files of the strategy project", op.Read), s.Project().TreeOf),
-		common.Bind(s, common.RouteMeta("list_available_strategies", "/available_strats", "List the time-series strategy names the built binary offers", op.Read),
+		devapi.Bind(s, devapi.RouteMeta("get_strategy_tree", "/strat_tree", "List the files of the strategy project", op.Read), s.Project().TreeOf),
+		devapi.Bind(s, devapi.RouteMeta("list_available_strategies", "/available_strats", "List the time-series strategy names the built binary offers", op.Read),
 			func(ctx context.Context, _ struct{}) (editor.StrategiesOut, error) {
 				names, err := ddata.AvailableStrategies(ctx)
 				return editor.StrategiesOut{Strategies: names}, err
 			}),
-		common.Bind(s, common.RouteMeta("edit_project_file", "/file_op", "Create, rename, move, copy or delete a file or folder of the strategy project", op.Edit),
+		devapi.Bind(s, devapi.RouteMeta("edit_project_file", "/file_op", "Create, rename, move, copy or delete a file or folder of the strategy project", op.Edit),
 			func(_ context.Context, in editor.FileOp) (op.Ack, error) {
 				return op.Ack{OK: true}, s.Project().FileOp(in)
 			}),
-		common.Bind(s, common.RouteMeta("create_strategy", "/new_strat", "Create a strategy source file from the template", op.Edit),
+		devapi.Bind(s, devapi.RouteMeta("create_strategy", "/new_strat", "Create a strategy source file from the template", op.Edit),
 			func(_ context.Context, in editor.NewStrategyIn) (op.Ack, error) {
 				return op.Ack{OK: true}, s.Project().NewStrategy(in.Folder, in.Name, in.AgentScaffold)
 			}),
-		common.Bind(s, common.RouteMeta("get_editor_text", "/text", "Read a text file of the editor with its revision digest", op.Read), s.Project().ReadOne),
-		common.Bind(s, common.RouteMeta("get_editor_texts", "/texts", "Read several text files; missing files are left out", op.Read), s.Project().ReadMany),
-		common.Bind(s, common.RouteMeta("save_editor_text", "/save_text", "Save a text file using the digest it was read with", op.Edit),
+		devapi.Bind(s, devapi.RouteMeta("get_editor_text", "/text", "Read a text file of the editor with its revision digest", op.Read), s.Project().ReadOne),
+		devapi.Bind(s, devapi.RouteMeta("get_editor_texts", "/texts", "Read several text files; missing files are left out", op.Read), s.Project().ReadMany),
+		devapi.Bind(s, devapi.RouteMeta("save_editor_text", "/save_text", "Save a text file using the digest it was read with", op.Edit),
 			func(_ context.Context, in editor.Save) (editor.SaveOut, error) {
 				digest, err := s.saveEditorText(in, s.Project().WriteText)
 				return editor.SaveOut{Digest: digest}, err
 			}),
-		common.Bind(s, common.RouteMeta("list_build_envs", "/build_envs", "List the GOOS/GOARCH pairs the Go toolchain can build for", op.Read), editor.Envs),
-		common.Bind(s, common.RouteMeta("build_project", "/build", "Build the strategy project into a binary", op.Edit),
+		devapi.Bind(s, devapi.RouteMeta("list_build_envs", "/build_envs", "List the GOOS/GOARCH pairs the Go toolchain can build for", op.Read), editor.Envs),
+		devapi.Bind(s, devapi.RouteMeta("build_project", "/build", "Build the strategy project into a binary", op.Edit),
 			func(ctx context.Context, in editor.BuildIn) (editor.BuildOut, error) {
 				taskID, err := s.buildStrategy(ctx, &in)
 				return editor.BuildOut{TaskID: taskID}, err
@@ -53,7 +53,7 @@ func (s *Handlers) strategyToolOps() []op.Op {
 		return op.Meta{Name: name, Summary: summary, Level: level, Idempotent: level == op.Read}
 	}
 	return []op.Op{
-		common.Bind(s, meta("list_strategies", "List registered strategies and Go source paths", op.Read),
+		devapi.Bind(s, meta("list_strategies", "List registered strategies and Go source paths", op.Read),
 			func(ctx context.Context, _ struct{}) (strategy.ListOut, error) {
 				sources, err := s.Project().Tree()
 				if err != nil {
@@ -62,18 +62,18 @@ func (s *Handlers) strategyToolOps() []op.Op {
 				names, err := ddata.AvailableStrategies(ctx)
 				return strategy.List(sources, names), err
 			}),
-		common.Bind(s, meta("get_strategy_source", "Read Go strategy source and its current revision digest", op.Read),
-			func(_ context.Context, in common.McpPathArgs) (editor.Text, error) {
+		devapi.Bind(s, meta("get_strategy_source", "Read Go strategy source and its current revision digest", op.Read),
+			func(_ context.Context, in devapi.McpPathArgs) (editor.Text, error) {
 				text, err := s.Project().ReadSource(in.Path)
-				return text, common.WorkspaceError(err)
+				return text, devapi.WorkspaceError(err)
 			}),
-		common.Bind(s, meta("get_strategy_params", "Inspect declared strategy parameters and factor definition metadata", op.Read),
-			func(_ context.Context, in common.McpStrategyArgs) (any, error) {
+		devapi.Bind(s, meta("get_strategy_params", "Inspect declared strategy parameters and factor definition metadata", op.Read),
+			func(_ context.Context, in devapi.McpStrategyArgs) (any, error) {
 				out, err := strategy.Describe(in.Name, in.Engine)
-				return out, common.WorkspaceError(err)
+				return out, devapi.WorkspaceError(err)
 			}),
-		common.Bind(s, meta("save_strategy_source", "Save an existing Go source file using its current digest", op.Edit),
-			func(_ context.Context, in common.McpSaveArgs) (map[string]any, error) {
+		devapi.Bind(s, meta("save_strategy_source", "Save an existing Go source file using its current digest", op.Edit),
+			func(_ context.Context, in devapi.McpSaveArgs) (map[string]any, error) {
 				digest, err := s.saveEditorText(editor.Save{Path: in.Path, Content: in.Content, Digest: in.Digest}, s.Project().SaveSource)
 				if failure, ok := err.(*editorError); ok {
 					code := mcp.CodeInvalidArgument
@@ -82,13 +82,13 @@ func (s *Handlers) strategyToolOps() []op.Op {
 					}
 					return nil, &mcp.ToolError{Stage: "save", Field: "digest", Reason: failure.Message, Code: code}
 				}
-				return map[string]any{"code": 200, "digest": digest}, common.WorkspaceError(err)
+				return map[string]any{"code": 200, "digest": digest}, devapi.WorkspaceError(err)
 			}),
-		common.Bind(s, meta("build", "Build the strategy project using the Web build service", op.Edit),
+		devapi.Bind(s, meta("build", "Build the strategy project using the Web build service", op.Edit),
 			func(ctx context.Context, in editor.BuildIn) (map[string]any, error) {
 				path, err := s.Project().ToolBuildPath(in.OS, in.Arch, in.Path)
 				if err != nil {
-					return nil, common.WorkspaceError(err)
+					return nil, devapi.WorkspaceError(err)
 				}
 				in.Path = path
 				taskID, err := s.buildStrategy(ctx, &in)

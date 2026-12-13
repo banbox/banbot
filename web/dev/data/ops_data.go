@@ -2,6 +2,7 @@ package data
 
 import (
 	"context"
+	"github.com/banbox/banbot/web/workspace/devapi"
 	"net/http"
 
 	ormSeries "github.com/banbox/banbot/orm/series"
@@ -30,12 +31,12 @@ type strategyCatalogOut struct {
 // DataOps are the read operations over stored data and the strategy catalog.
 func (s *Handlers) DataOps() []op.Op {
 	return []op.Op{
-		common.Bind(s, op.Meta{Name: "get_strategy_catalog", Path: "/strategy_catalog", Level: op.Read, Idempotent: true,
+		devapi.Bind(s, op.Meta{Name: "get_strategy_catalog", Path: "/strategy_catalog", Level: op.Read, Idempotent: true,
 			Summary: "List strategy definitions and backtest modes"},
 			func(context.Context, struct{}) (strategyCatalogOut, error) {
 				return strategyCatalogOut{Data: common.StrategyCatalog()}, nil
 			}),
-		common.Bind(s, op.Meta{Name: "get_data_coverage", Path: "/series_ranges", Level: op.Read, Idempotent: true,
+		devapi.Bind(s, op.Meta{Name: "get_data_coverage", Path: "/series_ranges", Level: op.Read, Idempotent: true,
 			Summary: "Read stored time-series coverage summaries for a venue, source, or symbol", Paging: &op.Paging{Max: 500, Default: 100}},
 			func(ctx context.Context, in seriesRangesIn) (SeriesRangesOut, error) {
 				return wsymbols.CoveragePage(ctx, s.Data, ormSeries.ListSeriesRangeSummariesArgs{Source: in.Source, Table: in.Table,
@@ -52,7 +53,7 @@ type dataToolsOut struct {
 
 // RunDataToolOp is the run_data_tool operation: start a data maintenance task.
 func (s *Handlers) RunDataToolOp() op.Op {
-	return common.Bind(s, common.RouteMeta("run_data_tool", "/data_tools", "Start a data download, export, import, purge or correction task", op.Edit),
+	return devapi.Bind(s, devapi.RouteMeta("run_data_tool", "/data_tools", "Start a data download, export, import, purge or correction task", op.Edit),
 		func(ctx context.Context, in wdata.ToolsIn) (dataToolsOut, error) {
 			result, err := wdata.StartTool(ctx, s, in.Args(), nil)
 			if err != nil {

@@ -2,6 +2,7 @@ package tasks
 
 import (
 	"context"
+	"github.com/banbox/banbot/web/workspace/devapi"
 	"os"
 	"slices"
 	"sync"
@@ -70,7 +71,7 @@ func newDevServer(deps testDeps) *Handlers {
 func regAPI(s *Handlers, api fiber.Router) {
 	p := peersOf(s)
 	s.RegTaskCenterAPI(api)
-	common.MountOps(api, slices.Concat(s.TaskOps(), p.bt.BtReportOps(), p.bt.BtExtOps(p.data.DownloadTaskOp()), p.bt.ReportFileOps(), p.research.OptimizeOps()))
+	devapi.MountOps(api, slices.Concat(s.TaskOps(), p.bt.BtReportOps(), p.bt.BtExtOps(p.data.DownloadTaskOp()), p.bt.ReportFileOps(), p.research.OptimizeOps()))
 	p.research.RegOptimizeAPI(api)
 }
 

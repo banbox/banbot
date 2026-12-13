@@ -2,9 +2,9 @@ package data
 
 import (
 	"context"
+	"github.com/banbox/banbot/web/workspace/devapi"
 	"net/http"
 
-	"github.com/banbox/banbot/web/dev/common"
 	"github.com/banbox/banbot/web/mcp"
 	"github.com/banbox/banbot/web/op"
 	wdata "github.com/banbox/banbot/web/workspace/data"
@@ -33,14 +33,14 @@ func (in *dataMaintIn) Validate() error {
 	}
 	for _, tf := range in.Periods {
 		if err := wdata.ValidateTimeframe(tf); err != nil {
-			return common.WorkspaceError(err)
+			return devapi.WorkspaceError(err)
 		}
 	}
 	return nil
 }
 
 func (s *Handlers) dataMaintenanceOp() op.Op {
-	return common.Bind(s, op.Meta{Name: "run_data_maintenance", Level: op.Edit, MaxBytes: 8 << 20,
+	return devapi.Bind(s, op.Meta{Name: "run_data_maintenance", Level: op.Edit, MaxBytes: 8 << 20,
 		Summary: "Export, import, purge or correct stored market data as a persistent task. Use it for repairs the user asked for; first call without confirm to see the plan, then repeat with confirm=true. Poll get_task. Purge and import change stored data"},
 		func(ctx context.Context, in dataMaintIn) (any, error) { return s.mcpDataMaintenance(ctx, in) })
 }
@@ -56,7 +56,7 @@ func (s *Handlers) mcpDataMaintenance(ctx context.Context, args dataMaintIn) (an
 	if args.Action == "export" || args.Action == "import" {
 		folder, err := wdata.ToolFolder(s.DataDir(), args.Folder)
 		if err != nil {
-			return nil, common.WorkspaceError(err)
+			return nil, devapi.WorkspaceError(err)
 		}
 		dataArgs.Folder = folder
 	}
@@ -64,10 +64,10 @@ func (s *Handlers) mcpDataMaintenance(ctx context.Context, args dataMaintIn) (an
 		// Without Force the service only describes the run and changes nothing.
 		result, err := wdata.StartTool(ctx, s, dataArgs, nil)
 		if err != nil {
-			return nil, common.McpResearchTaskError(err, "plan", "action")
+			return nil, devapi.McpResearchTaskError(err, "plan", "action")
 		}
 		if result.Code == http.StatusBadRequest {
-			return nil, common.McpError("validation", "arguments", fail.Bounded(result.Message))
+			return nil, devapi.McpError("validation", "arguments", fail.Bounded(result.Message))
 		}
 		return map[string]any{"confirmation_required": true, "action": args.Action, "plan": result.Message,
 			"next": "ask the user to approve, then repeat with confirm=true and the same idempotency_key"}, nil
@@ -78,7 +78,7 @@ func (s *Handlers) mcpDataMaintenance(ctx context.Context, args dataMaintIn) (an
 		dataArgs.Force = true
 		result, err := wdata.StartTool(ctx, s, dataArgs, nil)
 		if err != nil {
-			return nil, common.McpResearchTaskError(err, "submission", "action")
+			return nil, devapi.McpResearchTaskError(err, "submission", "action")
 		}
 		if err := result.Err("submission", "action"); err != nil {
 			return nil, err
@@ -86,7 +86,7 @@ func (s *Handlers) mcpDataMaintenance(ctx context.Context, args dataMaintIn) (an
 		if result.Task == nil {
 			return map[string]any{"status": "started"}, nil
 		}
-		op.AnnotateSource(ctx, func(source *mcp.Source) { common.SetMCPTaskSource(source, result.Task) })
+		op.AnnotateSource(ctx, func(source *mcp.Source) { devapi.SetMCPTaskSource(source, result.Task) })
 		return s.LoadTaskView(ctx, result.Task)
 	})
 }

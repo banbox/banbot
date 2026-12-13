@@ -3,6 +3,7 @@ package tasks
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/banbox/banbot/web/workspace/devapi"
 	tasks "github.com/banbox/banbot/web/workspace/task"
 	"net/http"
 	"net/http/httptest"
@@ -57,10 +58,10 @@ func TestMCPTaskCenter(t *testing.T) {
 	if got := callMCP(t, r, mcp.Read, "list_tasks", taskListIn{ListArgs: tasks.ListArgs{Mode: "unrelated"}}); got.Error == nil || got.Error.Code != mcp.CodeInvalidArgument {
 		t.Fatalf("unsupported mode = %+v", got)
 	}
-	if got := callMCP(t, r, mcp.Read, "get_task_center_status", common.McpTaskArgs{TaskID: ids["unrelated"]}); got.Error == nil || got.Error.Code != mcp.CodeNotFound {
+	if got := callMCP(t, r, mcp.Read, "get_task_center_status", devapi.McpTaskArgs{TaskID: ids["unrelated"]}); got.Error == nil || got.Error.Code != mcp.CodeNotFound {
 		t.Fatalf("unsupported detail = %+v", got)
 	}
-	task := callMCP(t, r, mcp.Read, "get_task_center_status", common.McpTaskArgs{TaskID: ids[common.BuildTaskMode]})
+	task := callMCP(t, r, mcp.Read, "get_task_center_status", devapi.McpTaskArgs{TaskID: ids[common.BuildTaskMode]})
 	if task.Error != nil || task.Source.TaskID == nil || *task.Source.TaskID != ids[common.BuildTaskMode] {
 		t.Fatalf("build status = %+v", task)
 	}

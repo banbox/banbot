@@ -1,8 +1,8 @@
 package backtest
 
 import (
-	"github.com/banbox/banbot/web/dev/common"
 	"github.com/banbox/banbot/web/op"
+	"github.com/banbox/banbot/web/workspace/devapi"
 )
 
 type btSnapshotIn struct {
@@ -39,11 +39,11 @@ type btCompareIn struct {
 func (s *Handlers) BtExtOps(download op.Op) []op.Op {
 	return []op.Op{
 		download,
-		common.Bind(s, common.ReadMeta("get_backtest_snapshot", "/backtest_snapshot", "Read the state and optionally the configuration snapshot of a backtest"), s.getBacktestSnapshot),
-		common.Bind(s, common.WriteMeta("cancel_backtest", "/cancel_backtest", "Cancel a queued or running backtest", op.Run), s.handleCancelBacktest),
-		common.Bind(s, common.WriteMeta("rerun_backtest_ui", "/rerun_backtest", "Queue a new backtest from a saved configuration snapshot", op.Run), s.handleRerunBacktest),
-		common.Bind(s, common.WriteMeta("run_backtest_grid", "/run_backtest_grid", "Queue a parameter grid of backtests", op.Run), s.handleRunBacktestGrid),
-		common.Bind(s, common.ReadMeta("get_backtest_batch_ui", "/backtest_batch", "Find the task IDs of a backtest batch"), s.getBacktestBatch),
-		common.Bind(s, common.ReadMeta("compare_metrics", "/compare_metrics", "Compare the inputs and metrics of backtests"), s.getCompareMetrics),
+		devapi.Bind(s, devapi.ReadMeta("get_backtest_snapshot", "/backtest_snapshot", "Read the state and optionally the configuration snapshot of a backtest"), s.getBacktestSnapshot),
+		devapi.Bind(s, devapi.WriteMeta("cancel_backtest", "/cancel_backtest", "Cancel a queued or running backtest", op.Run), s.handleCancelBacktest),
+		devapi.Bind(s, devapi.WriteMeta("rerun_backtest_ui", "/rerun_backtest", "Queue a new backtest from a saved configuration snapshot", op.Run), s.handleRerunBacktest),
+		devapi.Bind(s, devapi.WriteMeta("run_backtest_grid", "/run_backtest_grid", "Queue a parameter grid of backtests", op.Run), s.handleRunBacktestGrid),
+		devapi.Bind(s, devapi.ReadMeta("get_backtest_batch_ui", "/backtest_batch", "Find the task IDs of a backtest batch"), s.getBacktestBatch),
+		devapi.Bind(s, devapi.ReadMeta("compare_metrics", "/compare_metrics", "Compare the inputs and metrics of backtests"), s.getCompareMetrics),
 	}
 }

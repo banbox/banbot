@@ -12,6 +12,7 @@ import (
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banbot/orm/sqlitex"
+	"github.com/banbox/banbot/web/workspace/devapi"
 	"github.com/banbox/banbot/web/workspace/devws"
 	"github.com/banbox/banbot/web/workspace/editor"
 	"github.com/banbox/banbot/web/workspace/report"
@@ -37,7 +38,7 @@ type Core struct {
 		sqlite  *sqlitex.Registry
 	}
 
-	McpWrites McpIdem
+	McpWrites devapi.McpIdem
 
 	// LoadTaskView renders the MCP status view of a task; the backtest domain installs it.
 	LoadTaskView func(ctx context.Context, task *ormu.Task) (any, error)

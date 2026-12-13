@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"github.com/banbox/banbot/web/workspace/devapi"
 	"time"
 
 	"github.com/banbox/banbot/orm/ormu"
@@ -27,7 +28,7 @@ type seriesDownloadOut struct {
 // seriesDownloadOp queues the download of one series range. It runs behind the diagnostics guard; the
 // route is UI only (agents use submit_data_download for K-lines).
 func (s *Handlers) seriesDownloadOp() op.Op {
-	return common.Bind(s, op.Meta{Name: "start_data_series_download", Method: "POST", Path: "/data_series_download", Level: op.Edit, NoMCP: true,
+	return devapi.Bind(s, op.Meta{Name: "start_data_series_download", Method: "POST", Path: "/data_series_download", Level: op.Edit, NoMCP: true,
 		Summary: "Queue the download of one series range of one instrument as a task"},
 		func(ctx context.Context, in wdata.DownloadArgs) (seriesDownloadOut, error) {
 			task, err := s.submitSeriesDownload(ctx, in)
@@ -42,7 +43,7 @@ func (s *Handlers) seriesDownloadOp() op.Op {
 func (s *Handlers) downloadFailure(err error) error {
 	var dataErr *fail.Error
 	if errors.As(err, &dataErr) {
-		return common.WorkspaceError(err)
+		return devapi.WorkspaceError(err)
 	}
 	if out, ok := wdata.DownloadFailure(err); ok {
 		return out
@@ -77,13 +78,13 @@ func (s *Handlers) submitSeriesDownload(ctx context.Context, args wdata.Download
 			return nil, err
 		}
 	}
-	return common.McpTaskView(task), nil
+	return devapi.McpTaskView(task), nil
 }
 
 // beginDownload opens the idempotent submission of a download. The task of a replayed key is returned; else
 // the open transaction to insert the new task in. release closes both.
-func (s *Handlers) beginDownload(ctx context.Context, key string, payload any) (*common.McpSubmission, *sql.Tx, *ormu.Task, func(), error) {
-	submission, err := common.NewMCPSubmission(common.McpDownloadMode, key, payload)
+func (s *Handlers) beginDownload(ctx context.Context, key string, payload any) (*devapi.McpSubmission, *sql.Tx, *ormu.Task, func(), error) {
+	submission, err := devapi.NewMCPSubmission(common.McpDownloadMode, key, payload)
 	if err != nil {
 		return nil, nil, nil, nil, err
 	}

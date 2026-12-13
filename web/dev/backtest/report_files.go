@@ -2,10 +2,10 @@ package backtest
 
 import (
 	"context"
+	"github.com/banbox/banbot/web/workspace/devapi"
 	"path/filepath"
 	"strings"
 
-	"github.com/banbox/banbot/web/dev/common"
 	"github.com/banbox/banbot/web/op"
 	"github.com/banbox/banbot/web/workspace/report"
 	"github.com/gofiber/fiber/v2"
@@ -27,24 +27,24 @@ type compareAssetsIn struct {
 // ReportFileOps are the report pages and file downloads of the web UI; they answer with a stream, not JSON.
 func (s *Handlers) ReportFileOps() []op.Op {
 	return []op.Op{
-		common.Bind(s, common.ReadMeta("get_bt_html", "/bt_html", "Serve the assets or enters page of a backtest report"),
+		devapi.Bind(s, devapi.ReadMeta("get_bt_html", "/bt_html", "Serve the assets or enters page of a backtest report"),
 			func(ctx context.Context, in btHTMLIn) (op.Reply, error) {
 				file, err := s.Reports().OpenHTML(ctx, in.TaskID, in.Type)
 				if err != nil {
-					return nil, common.ReportErr(err)
+					return nil, devapi.ReportErr(err)
 				}
 				return op.Stream{ContentType: fiber.MIMETextHTML, Body: file}, nil
 			}),
-		common.Bind(s, common.ReadMeta("download_file", "/download", "Send one file below the data directory (or the root directory for plain paths) as an attachment"), s.download),
-		common.Bind(s, common.ReadMeta("get_compare_assets", "/compare_assets", "Serve the assets pages of 2 to 8 backtests merged into one page"),
+		devapi.Bind(s, devapi.ReadMeta("download_file", "/download", "Send one file below the data directory (or the root directory for plain paths) as an attachment"), s.download),
+		devapi.Bind(s, devapi.ReadMeta("get_compare_assets", "/compare_assets", "Serve the assets pages of 2 to 8 backtests merged into one page"),
 			func(ctx context.Context, in compareAssetsIn) (op.Reply, error) {
 				ids, err := report.ParseCompareIDs(in.IDs)
 				if err != nil {
-					return nil, common.ReportErr(err)
+					return nil, devapi.ReportErr(err)
 				}
 				content, err := s.Reports().MergedAssets(ctx, ids)
 				if err != nil {
-					return nil, common.ReportErr(err)
+					return nil, devapi.ReportErr(err)
 				}
 				return op.Document{ContentType: fiber.MIMETextHTML, Body: content}, nil
 			}),

@@ -2,9 +2,9 @@ package backtest
 
 import (
 	"context"
+	"github.com/banbox/banbot/web/workspace/devapi"
 
 	"github.com/banbox/banbot/opt/repro"
-	"github.com/banbox/banbot/web/dev/common"
 	"github.com/gofiber/fiber/v2"
 )
 
@@ -18,5 +18,5 @@ func (s *Handlers) GetBacktestDeterminism(ctx context.Context, args BtDeterminis
 		return repro.Comparison{}, fiber.NewError(fiber.StatusBadRequest, "expected two distinct positive backtest task IDs")
 	}
 	result, err := s.Reports().Determinism(ctx, args.LeftTaskID, args.RightTaskID)
-	return result, common.ReportErr(err)
+	return result, devapi.ReportErr(err)
 }

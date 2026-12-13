@@ -1,7 +1,7 @@
 package backtest
 
 import (
-	"github.com/banbox/banbot/web/dev/common"
+	"github.com/banbox/banbot/web/workspace/devapi"
 	"io"
 	"mime"
 	"net/http"
@@ -24,7 +24,7 @@ func TestDevDownloadAttachment(t *testing.T) {
 		t.Fatal(err)
 	}
 	app := fiber.New()
-	common.MountOps(app, server.ReportFileOps())
+	devapi.MountOps(app, server.ReportFileOps())
 	response, err := app.Test(httptest.NewRequest(http.MethodGet, "/download?path="+url.QueryEscape("$/"+name), nil))
 	if err != nil {
 		t.Fatal(err)

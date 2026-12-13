@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/banbox/banbot/web/base"
+	"github.com/banbox/banbot/web/workspace/devapi"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -30,7 +31,7 @@ func TestFactorCatalogAndMCPMatch(t *testing.T) {
 	}
 	registry := mcpRegistry(&Handlers{})
 	for _, want := range catalog {
-		for _, args := range []common.McpStrategyArgs{{Name: want.ID}, {Name: want.Name, Engine: config.EngineFactor}} {
+		for _, args := range []devapi.McpStrategyArgs{{Name: want.ID}, {Name: want.Name, Engine: config.EngineFactor}} {
 			got := callMCP(t, registry, mcp.Read, "get_strategy_params", args)
 			wantJSON, _ := json.Marshal(want)
 			var wantAny any
