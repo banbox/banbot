@@ -125,3 +125,16 @@ func FuzzParse(f *testing.F) {
 		}
 	})
 }
+
+// Blanks around the dots of a dotted name are insignificant: the name is its segments joined by ".".
+func TestDottedNameIgnoresBlanks(t *testing.T) {
+	for src, want := range map[string]string{"a . b": "a.b", "a.\n b . c": "a.b.c", "ts . ema(x, 3)": "ts.ema", "a.b": "a.b"} {
+		n, err := Parse(src, Limits{}, nil)
+		if err != nil {
+			t.Fatalf("%q: %v", src, err)
+		}
+		if n.Name != want {
+			t.Errorf("%q: name %q, want %q", src, n.Name, want)
+		}
+	}
+}

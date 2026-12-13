@@ -126,6 +126,61 @@ func sliceElemReadOnly(e ast.Expr, ctx ast.Node) bool {
 	return false
 }
 
+// sliceReadOnly reports whether the slice expression e, whose ancestors are anc (outermost first), is only read:
+// ranged, measured, compared, cloned, or indexed without the element being written (m[k][i] = v, m[k][i]++,
+// &m[k][i]).
+func sliceReadOnly(e ast.Expr, anc []ast.Node) bool {
+	if len(anc) == 0 || !sliceElemReadOnly(e, anc[len(anc)-1]) {
+		return false
+	}
+	idx, ok := anc[len(anc)-1].(*ast.IndexExpr)
+	if !ok || len(anc) < 2 {
+		return true
+	}
+	switch g := anc[len(anc)-2].(type) {
+	case *ast.AssignStmt:
+		for _, l := range g.Lhs {
+			if l == ast.Expr(idx) {
+				return false
+			}
+		}
+	case *ast.IncDecStmt:
+		return g.X != ast.Expr(idx)
+	case *ast.UnaryExpr:
+		return g.Op != token.AND
+	}
+	return true
+}
+
+// rangeValueReadOnly reports whether the value variable of a range over a slice-valued table (an alias of the
+// element) is only read in the loop body.
+func rangeValueReadOnly(r *ast.RangeStmt) bool {
+	if r.Value == nil {
+		return true
+	}
+	id, ok := r.Value.(*ast.Ident)
+	if !ok {
+		return false
+	}
+	if id.Name == "_" {
+		return true
+	}
+	ok = true
+	var stack []ast.Node
+	ast.Inspect(r.Body, func(n ast.Node) bool {
+		if n == nil {
+			stack = stack[:len(stack)-1]
+			return true
+		}
+		if use, isIdent := n.(*ast.Ident); isIdent && use.Name == id.Name && !sliceReadOnly(use, stack) {
+			ok = false
+		}
+		stack = append(stack, n)
+		return ok
+	})
+	return ok
+}
+
 // useIsReadOnly classifies one use of a package-level map. stack holds the
 // ancestors of node, outermost first (the direct parent is the last element).
 func useIsReadOnly(node ast.Node, stack []ast.Node, kind int) bool {
@@ -134,7 +189,8 @@ func useIsReadOnly(node ast.Node, stack []ast.Node, kind int) bool {
 	}
 	switch p := stack[len(stack)-1].(type) {
 	case *ast.RangeStmt:
-		return p.X == node
+		// a slice element handed to the loop variable aliases the table's storage
+		return p.X == node && (kind != valSlice || rangeValueReadOnly(p))
 	case *ast.CallExpr:
 		switch f := p.Fun.(type) {
 		case *ast.Ident:
@@ -143,7 +199,7 @@ func useIsReadOnly(node ast.Node, stack []ast.Node, kind int) bool {
 			if pk, ok := f.X.(*ast.Ident); ok && pk.Name == "maps" {
 				switch f.Sel.Name {
 				case "Keys", "Values", "All":
-					return len(p.Args) == 1 && p.Args[0] == node
+					return len(p.Args) == 1 && p.Args[0] == node && (kind != valSlice || f.Sel.Name == "Keys")
 				}
 			}
 		}
@@ -169,7 +225,7 @@ func useIsReadOnly(node ast.Node, stack []ast.Node, kind int) bool {
 			}
 		}
 		if kind == valSlice {
-			return sliceElemReadOnly(p, parent)
+			return sliceReadOnly(p, stack[:len(stack)-1])
 		}
 		return true
 	}

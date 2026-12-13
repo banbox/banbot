@@ -82,7 +82,7 @@ func (h *Orders) calcProfits(acc string) error {
 	prices := make(map[int32]float64)
 	var points []marketstate.PricePoint
 	for _, market := range markets {
-		items, err := banexg.LastPrices(market.DataExchange(), nil, market.Params(map[string]interface{}{
+		items, err := exgvenue.FetchLastPrices(market.DataExchange(), nil, market.Params(map[string]interface{}{
 			banexg.ParamAccount: acc,
 		}))
 		if err != nil {
