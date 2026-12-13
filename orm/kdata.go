@@ -363,14 +363,14 @@ func downOHLCV2DBRangeWithOptions(sess *Queries, exchange banexg.BanExchange, ex
 			exchange = sess.exchange
 		}
 	}
-	var downBackend Backend
+	var downBackend SeriesBackend
 	if sess == nil {
 		if options.Storage == nil {
 			return 0, errs.NewMsg(core.ErrDbConnFail, "K-line download requires a storage")
 		}
-		downBackend = options.Storage.Backend()
+		downBackend = options.Storage.seriesBackend()
 	} else {
-		downBackend = sess.backend()
+		downBackend = sess.seriesBackend()
 	}
 	sess, releaseConn, err = downBackend.DownloadSession(taskCtx, sess)
 	if err != nil {
@@ -394,7 +394,7 @@ func downOHLCV2DBRangeWithOptions(sess *Queries, exchange banexg.BanExchange, ex
 	if sess == nil || sess.db == nil {
 		return 0, errs.NewMsg(core.ErrDbConnFail, "database query is not configured")
 	}
-	be := sess.backend()
+	be := sess.seriesBackend()
 	tfSecs := utils2.TFToSecs(timeFrame)
 	tfMSecs := int64(tfSecs * 1000)
 

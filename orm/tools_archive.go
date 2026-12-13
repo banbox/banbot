@@ -48,7 +48,7 @@ func transferColumns(ctx context.Context, q *Queries, fam *BarFamily, tf string)
 		return nil, fmt.Errorf("archive requires physical storage timeframe: %s", tf)
 	}
 	table := fam.Table(tf)
-	be := q.backend()
+	be := q.seriesBackend()
 	columns, err := be.TableColumns(ctx, q, table)
 	if err != nil {
 		return nil, err
@@ -83,7 +83,7 @@ func readTransferRows(ctx context.Context, q *Queries, job *ExportKlineJob, fiel
 	for i, f := range fields {
 		names[i] = f.Name
 	}
-	be := q.backend()
+	be := q.seriesBackend()
 	timeCol := be.BarTimeColumn()
 	startArg, stopArg := be.TimeRangeArg(startMS), be.TimeRangeArg(job.StopMS)
 	sql := fmt.Sprintf("SELECT %s,%s FROM %s WHERE sid=$1 AND %s ORDER BY %s LIMIT %d", be.TimeMSExpr(quoteIdent(timeCol)), strings.Join(quoteSeriesFields(names), ","), quoteIdent(job.BarTable(job.TimeFrame)), be.TimeRangeCond(quoteIdent(timeCol)), quoteIdent(timeCol), limit)
@@ -193,7 +193,7 @@ func ensureTransferColumns(ctx context.Context, q *Queries, fam *BarFamily, tf s
 	if len(fields) == 0 {
 		return nil
 	}
-	be := q.backend()
+	be := q.seriesBackend()
 	source := archiveDialect(sourceQuest)
 	existing, err := transferColumns(ctx, q, fam, tf)
 	if err != nil {

@@ -220,10 +220,33 @@ type SeriesOps interface {
 // archiveDialect is the dialect of the engine an archive block was written by.
 func archiveDialect(quest bool) SeriesDialect {
 	if quest {
-		return &questBackend{}
+		return questSeries{&questBackend{}}
 	}
-	return &pgBackend{}
+	return pgSeries{&pgBackend{}}
 }
+
+// SeriesBackend is the Backend with the K-line and series operations.
+type SeriesBackend interface {
+	Backend
+	SeriesDialect
+	KlineOps
+	SRangeOps
+	SeriesOps
+}
+
+// seriesBackend is the series side of the storage's backend. It is resolved by type, not by branching on the
+// engine: each backend file supplies its own.
+func (s *Storage) seriesBackend() SeriesBackend {
+	switch b := s.Backend().(type) {
+	case *pgBackend:
+		return pgSeries{b}
+	case *questBackend:
+		return questSeries{b}
+	}
+	return nil
+}
+
+func (q *Queries) seriesBackend() SeriesBackend { return q.storage.seriesBackend() }
 
 // transferColumnType maps an archive column type of the engine from onto the engine to: the physical type is kept
 // within one engine, and goes through the generic field type across engines.

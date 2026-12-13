@@ -28,7 +28,7 @@ const (
 	aliasTableQ      = "symbol_alias_q"
 )
 
-func (q *Queries) instrumentSelect() string { return q.backend().InstrumentSelect() }
+func (q *Queries) instrumentSelect() string { return q.catalogBackend().InstrumentSelect() }
 
 func scanInstruments(rows pgx.Rows) ([]*Instrument, error) {
 	defer rows.Close()
@@ -45,7 +45,7 @@ func scanInstruments(rows pgx.Rows) ([]*Instrument, error) {
 
 // ListScopes returns the scopes that have at least one live instrument.
 func (q *Queries) ListScopes(ctx context.Context) ([]string, error) {
-	sqlText := q.backend().ListScopesSQL()
+	sqlText := q.catalogBackend().ListScopesSQL()
 	rows, err := q.db.Query(ctx, sqlText)
 	if err != nil {
 		return nil, err
@@ -64,7 +64,7 @@ func (q *Queries) ListScopes(ctx context.Context) ([]string, error) {
 
 // ListInstruments returns the current version of every live instrument of scope ("" = every scope), by sid.
 func (q *Queries) ListInstruments(ctx context.Context, scope string) ([]*Instrument, error) {
-	sqlText, args := q.backend().ListInstrumentsSQL(scope)
+	sqlText, args := q.catalogBackend().ListInstrumentsSQL(scope)
 	rows, err := q.db.Query(ctx, sqlText, args...)
 	if err != nil {
 		return nil, err
@@ -102,7 +102,7 @@ type instrumentVersion struct {
 // listInstrumentVersions returns every stored version, tombstones included, ordered by (sid, ts).
 // sid 0 = every instrument of scope ("" = all).
 func (q *Queries) listInstrumentVersions(ctx context.Context, scope string, sid int32) ([]instrumentVersion, error) {
-	sqlText := `SELECT ` + q.instrumentSelect() + `, coalesce(is_deleted, false) FROM ` + q.backend().InstrumentVersionTable()
+	sqlText := `SELECT ` + q.instrumentSelect() + `, coalesce(is_deleted, false) FROM ` + q.catalogBackend().InstrumentVersionTable()
 	var args []any
 	switch {
 	case sid > 0:
@@ -305,7 +305,7 @@ func (q *Queries) updateInstrument(ctx context.Context, state *Catalog, sid int3
 	if state == nil {
 		return false, fmt.Errorf("instrument catalog is required")
 	}
-	be := q.backend()
+	be := q.catalogBackend()
 	cur, err := be.CurrentInstrument(ctx, q, sid)
 	if err != nil || cur == nil {
 		return false, fmt.Errorf("update instrument: sid %d not found: %w", sid, err)
@@ -387,7 +387,7 @@ func (q *CatalogQueries) SaveInstruments(ctx context.Context, items []*Instrumen
 	if len(todo) == 0 {
 		return 0, nil
 	}
-	return q.backend().WriteInstrumentVersions(ctx, q.Queries, state, todo, floor, func(next *Instrument) error { return state.publish(next, nil) })
+	return q.catalogBackend().WriteInstrumentVersions(ctx, q.Queries, state, todo, floor, func(next *Instrument) error { return state.publish(next, nil) })
 }
 
 // DelInstrument removes an instrument from the live master: a tombstone version on QuestDB, the current row on
@@ -397,7 +397,7 @@ func (q *CatalogQueries) DelInstrument(ctx context.Context, sid int32) error {
 	if state == nil {
 		return fmt.Errorf("explicit storage requires an explicit instrument catalog")
 	}
-	return q.backend().DeleteInstrument(ctx, q.Queries, state, sid)
+	return q.catalogBackend().DeleteInstrument(ctx, q.Queries, state, sid)
 }
 
 /* ***************************  symbol_alias  *************************** */
@@ -482,5 +482,5 @@ func (q *CatalogQueries) writeAliases(ctx context.Context, aliases []*SymbolAlia
 	if len(todo) == 0 {
 		return nil
 	}
-	return q.backend().WriteAliases(ctx, q.Queries, state, todo, del)
+	return q.catalogBackend().WriteAliases(ctx, q.Queries, state, todo, del)
 }

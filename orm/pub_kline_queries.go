@@ -13,7 +13,7 @@ import (
 )
 
 func (q *Queries) PurgeKlineUn() *errs.Error {
-	return q.backend().PurgeKlineUn(q)
+	return q.seriesBackend().PurgeKlineUn(q)
 }
 
 func (q *Queries) purgeKlineUnQuest() *errs.Error {
@@ -59,7 +59,7 @@ DEDUP UPSERT KEYS(sid, timeframe, ts)`)
 }
 
 func (q *Queries) DelKInfo(sid int32, timeFrame string) *errs.Error {
-	return q.backend().DelKInfo(context.Background(), q, sid, q.barTable(sid, timeFrame), timeFrame)
+	return q.seriesBackend().DelKInfo(context.Background(), q, sid, q.barTable(sid, timeFrame), timeFrame)
 }
 
 func (q *Queries) delKInfoQuest(ctx context.Context, sid int32, tbl, timeFrame string) *errs.Error {
@@ -111,7 +111,7 @@ WHERE sid = $1 AND tbl = $2 AND timeframe = $3 AND coalesce(is_deleted, false) =
 }
 
 func (q *Queries) GetKlineRange(sid int32, timeFrame string) (int64, int64) {
-	return q.backend().GetKlineRange(context.Background(), q, sid, q.barTable(sid, timeFrame), timeFrame)
+	return q.seriesBackend().GetKlineRange(context.Background(), q, sid, q.barTable(sid, timeFrame), timeFrame)
 }
 
 func (q *Queries) getKlineRangeQuest(ctx context.Context, sid int32, tbl, timeFrame string) (int64, int64) {
@@ -153,7 +153,7 @@ func (q *Queries) GetKlineRanges(sidList []int32, timeFrame string) map[int32][2
 }
 
 func (q *Queries) getBarTableRanges(sidList []int32, tbl, timeFrame string) map[int32][2]int64 {
-	return q.backend().BarTableRanges(context.Background(), q, sidList, tbl, timeFrame)
+	return q.seriesBackend().BarTableRanges(context.Background(), q, sidList, tbl, timeFrame)
 }
 
 func (q *Queries) barTableRangesQuest(ctx context.Context, sidList []int32, tbl, timeFrame string) map[int32][2]int64 {
@@ -192,7 +192,7 @@ GROUP BY sid`, sidText)
 }
 
 func (q *Queries) DelKLineUn(sid int32, timeFrame string) *errs.Error {
-	return q.backend().DelKLineUn(context.Background(), q, sid, timeFrame)
+	return q.seriesBackend().DelKLineUn(context.Background(), q, sid, timeFrame)
 }
 
 func (q *Queries) delKLineUnQuest(ctx context.Context, sid int32, timeFrame string) *errs.Error {

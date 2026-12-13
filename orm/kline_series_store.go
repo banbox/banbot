@@ -61,10 +61,10 @@ func (s *KLineSeriesStore) Ensure(ctx context.Context) *errs.Error {
 func (s *KLineSeriesStore) ensureAll(ctx context.Context, q *Queries) *errs.Error {
 	info := s.info()
 	if !isKLineSeriesBinding(info, normalizedSeriesBinding(info.Binding)) {
-		return s.ensureTable(ctx, q, resolveKLineSeriesBinding(info, q.backend()))
+		return s.ensureTable(ctx, q, resolveKLineSeriesBinding(info, q.seriesBackend()))
 	}
 	for _, fam := range barFamilies {
-		binding := resolveBarSeriesBinding(info, fam, q.backend())
+		binding := resolveBarSeriesBinding(info, fam, q.seriesBackend())
 		fields := make([]SeriesField, 0, len(binding.Fields))
 		for _, field := range binding.Fields {
 			if !fam.Has(field.Name) {
@@ -90,7 +90,7 @@ func (s *KLineSeriesStore) EnsureFor(ctx context.Context, target *Instrument) *e
 		return err
 	}
 	defer release()
-	return s.ensureTable(ctx, q, resolveBarSeriesBinding(info, target.BarFamily(), q.backend()))
+	return s.ensureTable(ctx, q, resolveBarSeriesBinding(info, target.BarFamily(), q.seriesBackend()))
 }
 
 func (s *KLineSeriesStore) ensureTable(ctx context.Context, q *Queries, binding SeriesBinding) *errs.Error {
@@ -108,7 +108,7 @@ func (s *KLineSeriesStore) ensureTable(ctx context.Context, q *Queries, binding 
 // ensureLocked adds the missing extension columns. On QuestDB the existing columns are read first: ADD COLUMN IF
 // NOT EXISTS of a column a WAL table already has is rejected as a no-op statement instead of being ignored.
 func (s *KLineSeriesStore) ensureLocked(ctx context.Context, q *Queries, binding SeriesBinding) *errs.Error {
-	be := q.backend()
+	be := q.seriesBackend()
 	existing := map[string]bool{}
 	if len(binding.Fields) > 0 {
 		var err_ error
@@ -154,7 +154,7 @@ func (s *KLineSeriesStore) Write(ctx context.Context, target *Instrument, rows [
 		return err
 	}
 	defer release()
-	binding := resolveBarSeriesBinding(info, target.BarFamily(), q.backend())
+	binding := resolveBarSeriesBinding(info, target.BarFamily(), q.seriesBackend())
 	unlock, lockErr := q.tableReadLock(ctx, binding.Table)
 	if lockErr != nil {
 		return NewDbErr(core.ErrDbExecFail, lockErr)
@@ -164,7 +164,7 @@ func (s *KLineSeriesStore) Write(ctx context.Context, target *Instrument, rows [
 		return err
 	}
 
-	be := q.backend()
+	be := q.seriesBackend()
 	sqlText := buildKLineSeriesUpdateSQL(binding)
 	for _, row := range items {
 		args := make([]any, 0, len(binding.Fields)+2)
@@ -213,13 +213,13 @@ func (s *KLineSeriesStore) readRaw(ctx context.Context, target *Instrument, star
 	}
 	defer release()
 
-	binding := resolveBarSeriesBinding(info, target.BarFamily(), q.backend())
+	binding := resolveBarSeriesBinding(info, target.BarFamily(), q.seriesBackend())
 	unlock, lockErr := q.tableReadLock(ctx, binding.Table)
 	if lockErr != nil {
 		return nil, NewDbErr(core.ErrDbReadFail, lockErr)
 	}
 	defer unlock()
-	be := q.backend()
+	be := q.seriesBackend()
 	covered, hasCover, err_ := be.SeriesCoverage(ctx, q, target.ID, binding.Table, info.TimeFrame, startMS, endMS)
 	if err_ != nil {
 		return nil, NewDbErr(core.ErrDbReadFail, err_)
@@ -507,7 +507,7 @@ func waitForQuestKLineSeriesVisible(ctx context.Context, q *Queries, info *Serie
 	if info == nil || row == nil {
 		return nil
 	}
-	return waitForQuestBarSeriesVisible(ctx, q, info, resolveBarSeriesBinding(info, q.barFamilyOf(row.Sid), q.backend()), row)
+	return waitForQuestBarSeriesVisible(ctx, q, info, resolveBarSeriesBinding(info, q.barFamilyOf(row.Sid), q.seriesBackend()), row)
 }
 
 func waitForQuestBarSeriesVisible(ctx context.Context, q *Queries, info *SeriesInfo, binding SeriesBinding, row *DataRecord) *errs.Error {

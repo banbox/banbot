@@ -11,6 +11,9 @@ import (
 	"github.com/banbox/banexg/errs"
 )
 
+// pgSeries is the K-line and series side of the pg backend.
+type pgSeries struct{ *pgBackend }
+
 // TimescaleDB implementation of SeriesDialect, KlineOps, SRangeOps and SeriesOps. Writes are visible at commit,
 // so every visibility wait is a no-op.
 
@@ -74,7 +77,7 @@ func pgSeriesColumnType(fieldType string) string {
 
 func (*pgBackend) SeriesColumnType(fieldType string) string { return pgSeriesColumnType(fieldType) }
 
-func (b *pgBackend) SeriesTableDDL(info *SeriesInfo) string {
+func (b pgSeries) SeriesTableDDL(info *SeriesInfo) string {
 	binding := normalizedSeriesBinding(info.Binding)
 	return fmt.Sprintf("CREATE TABLE IF NOT EXISTS %s (%s, PRIMARY KEY (%s, %s))",
 		quoteIdent(binding.Table),
@@ -84,7 +87,7 @@ func (b *pgBackend) SeriesTableDDL(info *SeriesInfo) string {
 	)
 }
 
-func (b *pgBackend) AddColumnSQL(table string, field SeriesField) string {
+func (b pgSeries) AddColumnSQL(table string, field SeriesField) string {
 	return addColumnSQL(b, table, field)
 }
 
@@ -94,7 +97,7 @@ func (*pgBackend) ColumnNotVisible(error) bool { return false }
 
 func (*pgBackend) SchemaTypeName(raw string) string { return strings.ToLower(strings.TrimSpace(raw)) }
 
-func (b *pgBackend) TransferColumnType(typ string, from SeriesDialect) (string, error) {
+func (b pgSeries) TransferColumnType(typ string, from SeriesDialect) (string, error) {
 	return transferColumnType(typ, from, b)
 }
 
@@ -262,7 +265,7 @@ func (*pgBackend) CheckInsertOwnerExit(ctx context.Context, q *Queries, sid int3
 	return nil
 }
 
-func (b *pgBackend) DownloadSession(ctx context.Context, sess *Queries) (*Queries, func(), *errs.Error) {
+func (b pgSeries) DownloadSession(ctx context.Context, sess *Queries) (*Queries, func(), *errs.Error) {
 	if sess != nil {
 		return sess, nil, nil
 	}
@@ -315,7 +318,7 @@ func (*pgBackend) TableColumns(ctx context.Context, q *Queries, table string) ([
 
 func (*pgBackend) PhysicalManifestSupport() *errs.Error { return nil }
 
-func (b *pgBackend) EnsureCompression(ctx context.Context) *errs.Error {
+func (b pgSeries) EnsureCompression(ctx context.Context) *errs.Error {
 	return ensureTimescaleCompressionWithPool(ctx, b.s.Pool())
 }
 

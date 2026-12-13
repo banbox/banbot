@@ -107,7 +107,7 @@ func (q *Queries) QueryOHLCVBatch(exsMap map[int32]*Instrument, timeframe string
 }
 
 func (q *Queries) getKLineTimes(sid int32, timeframe string, startMs, endMs int64) ([]int64, *errs.Error) {
-	return q.backend().KLineTimes(q, sid, timeframe, startMs, endMs)
+	return q.seriesBackend().KLineTimes(q, sid, timeframe, startMs, endMs)
 }
 
 func (q *Queries) getKLineTimesQuest(sid int32, timeframe string, startMs, endMs int64) ([]int64, *errs.Error) {
@@ -132,7 +132,7 @@ order by ts`, tblName, sid, startMs*1000, endMs*1000)
 }
 
 func (q *Queries) getKLineTimeRange(sid int32, timeframe string) (int64, int64, *errs.Error) {
-	return q.backend().KLineTimeRange(q, sid, timeframe)
+	return q.seriesBackend().KLineTimeRange(q, sid, timeframe)
 }
 
 func (q *Queries) getKLineTimeRangeQuest(sid int32, timeframe string) (int64, int64, *errs.Error) {
@@ -171,7 +171,7 @@ func (q *Queries) updateKHoles(sid int32, timeFrame string, startMS, endMS int64
 		// **QuestDB WAL 延迟防护**：防止 WAL 延迟导致读取结果为空。
 		// 若 `srangesCache` 已覆盖该区间，此处空值即为「假阴性」。
 		// 严禁写入 `has_data=false`，否则其新时间戳会使 `LATEST BY` 永久覆盖旧的正确记录，导致回测时重复下载。
-		if q.backend().HoleDetectionCovered(q, exs, timeFrame, startMS, endMS) {
+		if q.seriesBackend().HoleDetectionCovered(q, exs, timeFrame, startMS, endMS) {
 			// Fully covered by in-process has_data=true cache: skip hole detection.
 			return nil
 		}
@@ -413,7 +413,7 @@ func getUnFinish(sess *Queries, sid int32, timeFrame string, startMS, endMS int6
 }
 
 func (q *Queries) queryUnfinish(sid int32, timeFrame string, barStartMS int64) (*banexg.Kline, int64, *int64, error) {
-	return q.backend().QueryUnfinish(q, sid, timeFrame, barStartMS)
+	return q.seriesBackend().QueryUnfinish(q, sid, timeFrame, barStartMS)
 }
 
 func (q *Queries) queryUnfinishQuest(sid int32, timeFrame string, barStartMS int64) (*banexg.Kline, int64, *int64, error) {
@@ -475,7 +475,7 @@ func queryKlinesRange(sess *Queries, sid int32, timeFrame string, startMS, endMS
 	if startMS <= 0 || endMS <= startMS {
 		return nil, nil
 	}
-	return sess.backend().QueryKlinesRange(sess, sid, timeFrame, startMS, endMS)
+	return sess.seriesBackend().QueryKlinesRange(sess, sid, timeFrame, startMS, endMS)
 }
 
 func queryKlinesRangeQuest(sess *Queries, sid int32, timeFrame string, startMS, endMS int64) ([]*banexg.Kline, error) {
@@ -580,7 +580,7 @@ func (q *Queries) SetUnfinish(sid int32, tf string, endMS int64, bar *banexg.Kli
 	if optionsErr != nil {
 		return optionsErr
 	}
-	return q.backend().SetUnfinish(q, sid, tf, endMS, bar, options)
+	return q.seriesBackend().SetUnfinish(q, sid, tf, endMS, bar, options)
 }
 
 func (q *Queries) setUnfinishQuest(sid int32, tf string, endMS int64, bar *banexg.Kline, options KlineRuntimeOptions) *errs.Error {
@@ -694,7 +694,7 @@ func (q *Queries) InsertKLinesAuto(timeFrame string, exs *Instrument, arr []*ban
 	if insTs.IsZero() {
 		return 0, nil
 	}
-	unit, txErr := q.backend().BeginInsert(context.Background(), q)
+	unit, txErr := q.seriesBackend().BeginInsert(context.Background(), q)
 	if txErr != nil {
 		return 0, NewDbErr(core.ErrDbExecFail, txErr)
 	}
@@ -725,13 +725,13 @@ func (q *Queries) finalizeKlineInsert(ctx context.Context, exs *Instrument, time
 			_ = q.releaseInsertOwnership(exs.ID, timeFrame, insTs)
 		}
 	}()
-	if err := q.backend().AwaitKlineTimestamp(ctx, q, exs.ID, timeFrame, lastMS); err != nil {
+	if err := q.seriesBackend().AwaitKlineTimestamp(ctx, q, exs.ID, timeFrame, lastMS); err != nil {
 		return err
 	}
 	if err := q.UpdateKRange(exs, timeFrame, startMS, endMS, aggBig); err != nil {
 		return err
 	}
-	if err := q.backend().AwaitKlineCoverage(ctx, q, exs.ID, timeFrame, startMS, endMS); err != nil {
+	if err := q.seriesBackend().AwaitKlineCoverage(ctx, q, exs.ID, timeFrame, startMS, endMS); err != nil {
 		return err
 	}
 	if err := q.DelInsKline(context.WithoutCancel(ctx), exs.ID, timeFrame, insTs); err != nil {
@@ -807,7 +807,7 @@ func (q *Queries) calcBarTableRanges(tblName, timeFrame string, sids map[int32]b
 		}
 		where = " where sid in (" + strings.Join(list, ",") + ")"
 	}
-	sql := q.backend().SidTimeRangeSQL(tblName, where)
+	sql := q.seriesBackend().SidTimeRangeSQL(tblName, where)
 	rows, err_ := q.db.Query(context.Background(), sql)
 	if err_ != nil {
 		return NewDbErr(core.ErrDbReadFail, err_)
@@ -891,7 +891,7 @@ func (q *Queries) refreshAgg(item *KlineAgg, sid int32, orgStartMS, orgEndMS int
 	cal := q.calendarOf(exs)
 	startMS := cal.Align(tfMSecs, orgStartMS)
 	endMS := cal.Align(tfMSecs, orgEndMS)
-	delistMS, delistErr := q.backend().DelistMS(q, sid, exs)
+	delistMS, delistErr := q.seriesBackend().DelistMS(q, sid, exs)
 	if delistErr != nil {
 		return delistErr
 	}
@@ -923,7 +923,7 @@ func (q *Queries) refreshAgg(item *KlineAgg, sid int32, orgStartMS, orgEndMS int
 	if aggFrom == "" {
 		return nil
 	}
-	return q.backend().AggregateBars(q, &aggJob{item: item, exs: exs, cal: cal, sid: sid, aggStart: aggStart, endMS: endMS,
+	return q.seriesBackend().AggregateBars(q, &aggJob{item: item, exs: exs, cal: cal, sid: sid, aggStart: aggStart, endMS: endMS,
 		aggFrom: aggFrom, delistMS: delistMS})
 }
 
@@ -1087,7 +1087,7 @@ func NewKlineAgg(TimeFrame, AggFrom, AggStart, AggEnd, AggEvery, CpsBefore, Rete
 }
 
 func (q *Queries) GetKlineNum(sid int32, timeFrame string, start, end int64) int {
-	return q.backend().KlineNum(q, sid, timeFrame, start, end)
+	return q.seriesBackend().KlineNum(q, sid, timeFrame, start, end)
 }
 
 func (q *Queries) getKlineNumQuest(sid int32, timeFrame string, start, end int64) int {
@@ -1177,7 +1177,7 @@ func (q *Queries) DelKLines(timeFrame string, delSids map[int32]bool) *errs.Erro
 
 // delBarTableSids removes the rows of delSids from one family table (see DelKLines).
 func (q *Queries) delBarTableSids(fam *BarFamily, timeFrame string, delSids map[int32]bool) *errs.Error {
-	return q.backend().DelBarTableSids(q, fam, timeFrame, delSids)
+	return q.seriesBackend().DelBarTableSids(q, fam, timeFrame, delSids)
 }
 
 func (q *Queries) delBarTableSidsQuest(fam *BarFamily, timeFrame string, delSids map[int32]bool) *errs.Error {
@@ -1370,14 +1370,14 @@ func (q *Queries) FixKInfoZerosWithContext(ctx context.Context) *errs.Error {
 
 // fixKInfoZerosFor is FixKInfoZerosWithContext limited to the sids of only (nil = every stored sid).
 func (q *Queries) fixKInfoZerosFor(ctx context.Context, only map[int32]bool) *errs.Error {
-	unlock := q.backend().SRangeLock(q)
+	unlock := q.seriesBackend().SRangeLock(q)
 	locked := true
 	defer func() {
 		if locked {
 			unlock()
 		}
 	}()
-	rows, err_ := q.db.Query(ctx, q.backend().ZeroSRangesSQL())
+	rows, err_ := q.db.Query(ctx, q.seriesBackend().ZeroSRangesSQL())
 	if err_ != nil {
 		return NewDbErr(core.ErrDbReadFail, err_)
 	}
@@ -1636,7 +1636,7 @@ func syncKlineInfosWithExchanges(ctx context.Context, sess *Queries, sids map[in
 }
 
 func (q *Queries) syncKlineSid(sid int32, calcs map[string]map[int32][2]int64) *errs.Error {
-	delistMS, delistErr := q.backend().DelistMS(q, sid, q.symbolByID(sid))
+	delistMS, delistErr := q.seriesBackend().DelistMS(q, sid, q.symbolByID(sid))
 	if delistErr != nil {
 		return delistErr
 	}
@@ -1796,7 +1796,7 @@ func (q *Queries) UpdatePendingIns() *errs.Error {
 			continue
 		}
 		if i.StartMs > 0 && i.StopMs > 0 {
-			keep, recoverErr := q.backend().RecoverPendingIns(ctx, q, i)
+			keep, recoverErr := q.seriesBackend().RecoverPendingIns(ctx, q, i)
 			if recoverErr != nil {
 				return recoverErr
 			}

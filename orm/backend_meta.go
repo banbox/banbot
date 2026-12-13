@@ -58,9 +58,11 @@ type MetaOps interface {
 	FinAsOfSQL(cols, table, periodIn string, args []any, lower bool, sids []int32, inline bool) (string, []any)
 	// TimeWindowStats reads the row count and the latest ts (unix ms) of table under where.
 	TimeWindowStats(ctx context.Context, q *Queries, table, where string, args []any) (rows, lastMS int64, err error)
+}
 
-	// ---- the instrument master (instrument / instrument_ver on PG, instrument_q on QuestDB) and its aliases ----
-
+// CatalogOps are the dialect differences of the instrument master (instrument / instrument_ver on PG,
+// instrument_q on QuestDB) and its aliases.
+type CatalogOps interface {
 	// InstrumentSelect is the select list of an instrument read (ts as unix microseconds).
 	InstrumentSelect() string
 	// ListScopesSQL lists the scopes that have a live instrument.
@@ -99,6 +101,12 @@ type MetaOps interface {
 	AwaitRuleVersions(ctx context.Context, q *Queries, written []*Instrument) error
 }
 
+// CatalogBackend is the Backend with the instrument-master operations.
+type CatalogBackend interface {
+	Backend
+	CatalogOps
+}
+
 // textConcat joins the columns of spec as text with ':' between them, for a PG content hash.
 func textConcat(cols []string) string {
 	parts := make([]string, len(cols))
@@ -110,3 +118,16 @@ func textConcat(cols []string) string {
 
 // sameEngine reports whether two storages run the same database engine.
 func (s *Storage) sameEngine(o *Storage) bool { return s.Kind() == o.Kind() }
+
+// catalogBackend is the instrument-master side of the storage's backend.
+func (s *Storage) catalogBackend() CatalogBackend {
+	switch b := s.Backend().(type) {
+	case *pgBackend:
+		return pgCatalog{b}
+	case *questBackend:
+		return questCatalog{b}
+	}
+	return nil
+}
+
+func (q *Queries) catalogBackend() CatalogBackend { return q.storage.catalogBackend() }

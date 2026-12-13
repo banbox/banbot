@@ -81,12 +81,12 @@ func TestAwaitRuleVersionsTimeoutAndPg(t *testing.T) {
 			return nil
 		}}
 	}}, true, withInstantVisibility())
-	err := quest.backend().AwaitRuleVersions(context.Background(), quest, ins)
+	err := quest.catalogBackend().AwaitRuleVersions(context.Background(), quest, ins)
 	if err == nil || !strings.Contains(err.Error(), "rule version not visible before timeout: table=instrument_q sid=7") || probes == 0 {
 		t.Fatalf("quest timeout = %v after %d probes", err, probes)
 	}
 	pg := testQueries(t, &visibilityDBStub{}, false)
-	if err := pg.backend().AwaitRuleVersions(context.Background(), pg, ins); err != nil {
+	if err := pg.catalogBackend().AwaitRuleVersions(context.Background(), pg, ins); err != nil {
 		t.Fatal(err)
 	}
 }

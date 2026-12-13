@@ -12,19 +12,19 @@ import (
 )
 
 // both runs fn for the TimescaleDB and the QuestDB backend of a storage without a pool.
-func both(t *testing.T, fn func(t *testing.T, be Backend, quest bool)) {
+func both(t *testing.T, fn func(t *testing.T, be SeriesBackend, quest bool)) {
 	t.Helper()
 	for _, quest := range []bool{false, true} {
 		name := "timescale"
 		if quest {
 			name = "questdb"
 		}
-		t.Run(name, func(t *testing.T) { fn(t, testStorage(t, quest).Backend(), quest) })
+		t.Run(name, func(t *testing.T) { fn(t, testStorage(t, quest).seriesBackend(), quest) })
 	}
 }
 
 func TestSeriesDialectTimeSpelling(t *testing.T) {
-	both(t, func(t *testing.T, be Backend, quest bool) {
+	both(t, func(t *testing.T, be SeriesBackend, quest bool) {
 		wantCol, wantExpr, wantCond := "time", `"time"`, `"time" >= $2 AND "time" < $3`
 		var wantRangeArg, wantSeriesArg any = int64(1500), int64(1500)
 		wantBound, wantBoundArg := "$4", any(int64(1500))
@@ -59,7 +59,7 @@ func TestSeriesDialectTimeSpelling(t *testing.T) {
 }
 
 func TestSeriesDialectBarTimesAndRanges(t *testing.T) {
-	both(t, func(t *testing.T, be Backend, quest bool) {
+	both(t, func(t *testing.T, be SeriesBackend, quest bool) {
 		sqlText, args := be.BarTimesSQL(`"bar_crypto_1m"`, 7, 1000, 2000, 5)
 		if !strings.Contains(sqlText, `"bar_crypto_1m"`) || !strings.HasSuffix(sqlText, "LIMIT 5") || len(args) != 3 || args[0] != int32(7) {
 			t.Fatalf("unexpected BarTimesSQL: %s %#v", sqlText, args)
@@ -89,7 +89,7 @@ func TestSeriesDialectBarTimesAndRanges(t *testing.T) {
 }
 
 func TestSeriesDialectFieldsAndLimit(t *testing.T) {
-	both(t, func(t *testing.T, be Backend, quest bool) {
+	both(t, func(t *testing.T, be SeriesBackend, quest bool) {
 		wantJSON := `"j"::text`
 		if quest {
 			wantJSON = `"j"`
@@ -124,7 +124,7 @@ func TestSeriesDialectFieldsAndLimit(t *testing.T) {
 func TestSeriesRangeSQLSharedBuilder(t *testing.T) {
 	binding := SeriesBinding{Table: "ext", SIDColumn: "sid", TimeColumn: "time", EndColumn: "end_ms",
 		Fields: []SeriesField{{Name: "n", Type: "int"}, {Name: "doc", Type: "json"}}}
-	both(t, func(t *testing.T, be Backend, quest bool) {
+	both(t, func(t *testing.T, be SeriesBackend, quest bool) {
 		withEnd := seriesRangeSQL(be, binding, true, 10)
 		noEnd := seriesRangeSQL(be, binding, false, 10)
 		if !strings.Contains(withEnd, `"end_ms"`) || strings.Contains(noEnd, `"end_ms"`) {
@@ -158,7 +158,7 @@ func TestSeriesRangeSQLSharedBuilder(t *testing.T) {
 func TestSeriesDialectDDL(t *testing.T) {
 	info := &SeriesInfo{Name: "x", TimeFrame: "1m", Binding: SeriesBinding{Table: "ext", SIDColumn: "sid", TimeColumn: "ts", EndColumn: "end_ms",
 		Fields: []SeriesField{{Name: "v", Type: "float"}, {Name: "doc", Type: "json"}, {Name: "ok", Type: "bool"}}}}
-	both(t, func(t *testing.T, be Backend, quest bool) {
+	both(t, func(t *testing.T, be SeriesBackend, quest bool) {
 		ddl := be.SeriesTableDDL(info)
 		field := SeriesField{Name: "doc", Type: "json"}
 		add := be.AddColumnSQL("ext", field)
@@ -185,7 +185,7 @@ func TestSeriesDialectDDL(t *testing.T) {
 }
 
 func TestSeriesDialectColumnErrors(t *testing.T) {
-	both(t, func(t *testing.T, be Backend, quest bool) {
+	both(t, func(t *testing.T, be SeriesBackend, quest bool) {
 		duplicate := errors.New("duplicate column [name=open_interest]")
 		noop := errors.New("statement is either no-op, or ignored")
 		if be.IgnoreAddColumnError(duplicate) != quest || be.IgnoreAddColumnError(noop) != quest {
@@ -236,7 +236,7 @@ func TestTransferColumnTypeAcrossEngines(t *testing.T) {
 }
 
 func TestSRangeSQLPerEngine(t *testing.T) {
-	both(t, func(t *testing.T, be Backend, quest bool) {
+	both(t, func(t *testing.T, be SeriesBackend, quest bool) {
 		for name, sqlText := range map[string]string{
 			"by sid": be.SRangesBySidSQL(), "zero": be.ZeroSRangesSQL(), "gap": be.GapTimeframesSQL(),
 		} {
@@ -260,25 +260,25 @@ func TestBackendVisibilityWaits(t *testing.T) {
 	idle := &visibilityDBStub{}
 	pg := testQueries(t, idle, false)
 	ctx := context.Background()
-	if err := pg.backend().AwaitKlineTimestamp(ctx, pg, 1, "1m", 60_000); err != nil {
+	if err := pg.seriesBackend().AwaitKlineTimestamp(ctx, pg, 1, "1m", 60_000); err != nil {
 		t.Fatalf("TimescaleDB timestamp wait: %v", err)
 	}
-	if err := pg.backend().AwaitKlineCoverage(ctx, pg, 1, "1m", 0, 60_000); err != nil {
+	if err := pg.seriesBackend().AwaitKlineCoverage(ctx, pg, 1, "1m", 0, 60_000); err != nil {
 		t.Fatalf("TimescaleDB coverage wait: %v", err)
 	}
-	if err := pg.backend().AwaitTableWal(ctx, pg, "t", "x"); err != nil {
+	if err := pg.seriesBackend().AwaitTableWal(ctx, pg, "t", "x"); err != nil {
 		t.Fatalf("TimescaleDB WAL wait: %v", err)
 	}
-	if err := pg.backend().AwaitSeriesRows(ctx, pg, &SeriesInfo{}, []*DataRecord{{Sid: 1, TimeMS: 1, EndMS: 2}}); err != nil {
+	if err := pg.seriesBackend().AwaitSeriesRows(ctx, pg, &SeriesInfo{}, []*DataRecord{{Sid: 1, TimeMS: 1, EndMS: 2}}); err != nil {
 		t.Fatalf("TimescaleDB series wait: %v", err)
 	}
-	if err := pg.backend().AwaitBarSeries(ctx, pg, &SeriesInfo{}, SeriesBinding{}, &DataRecord{}); err != nil {
+	if err := pg.seriesBackend().AwaitBarSeries(ctx, pg, &SeriesInfo{}, SeriesBinding{}, &DataRecord{}); err != nil {
 		t.Fatalf("TimescaleDB bar series wait: %v", err)
 	}
 
 	// QuestDB: a row that never becomes visible is a retryable timeout, not a failure.
 	quest := testQueries(t, klineRowNeverVisibleDB(t, false, nil), true, withInstantVisibility())
-	err := quest.backend().AwaitKlineTimestamp(ctx, quest, 1, "1m", 60_000)
+	err := quest.seriesBackend().AwaitKlineTimestamp(ctx, quest, 1, "1m", 60_000)
 	if err == nil || err.Code != core.ErrTimeout {
 		t.Fatalf("QuestDB timestamp wait must time out retryably, got %v", err)
 	}
@@ -286,7 +286,7 @@ func TestBackendVisibilityWaits(t *testing.T) {
 	visible := testQueries(t, &visibilityDBStub{queryRow: func(string, ...interface{}) pgx.Row {
 		return visibilityRowStub{scan: func(dest ...interface{}) error { *dest[0].(*bool) = true; return nil }}
 	}}, true, questScriptedPoll(1))
-	if err := visible.backend().AwaitKlineTimestamp(ctx, visible, 1, "1m", 60_000); err != nil {
+	if err := visible.seriesBackend().AwaitKlineTimestamp(ctx, visible, 1, "1m", 60_000); err != nil {
 		t.Fatalf("visible row must end the wait, got %v", err)
 	}
 }
@@ -294,25 +294,25 @@ func TestBackendVisibilityWaits(t *testing.T) {
 func TestBackendAwaitBarColumns(t *testing.T) {
 	ctx := context.Background()
 	pg := testQueries(t, &visibilityDBStub{}, false)
-	if err := pg.backend().AwaitBarColumns(ctx, pg, func() (bool, error) { return true, nil }, "bar_crypto_1m", 1, 1, 2); err != nil {
+	if err := pg.seriesBackend().AwaitBarColumns(ctx, pg, func() (bool, error) { return true, nil }, "bar_crypto_1m", 1, 1, 2); err != nil {
 		t.Fatalf("stored columns must pass: %v", err)
 	}
-	err := pg.backend().AwaitBarColumns(ctx, pg, func() (bool, error) { return false, nil }, "bar_crypto_1m", 1, 1, 2)
+	err := pg.seriesBackend().AwaitBarColumns(ctx, pg, func() (bool, error) { return false, nil }, "bar_crypto_1m", 1, 1, 2)
 	if err == nil || err.Code != core.ErrDbExecFail {
 		t.Fatalf("TimescaleDB columns that are not stored are an execution failure, got %v", err)
 	}
-	err = pg.backend().AwaitBarColumns(ctx, pg, func() (bool, error) { return false, errors.New("boom") }, "bar_crypto_1m", 1, 1, 2)
+	err = pg.seriesBackend().AwaitBarColumns(ctx, pg, func() (bool, error) { return false, errors.New("boom") }, "bar_crypto_1m", 1, 1, 2)
 	if err == nil || err.Code != core.ErrDbReadFail {
 		t.Fatalf("a failed read-back is a read failure, got %v", err)
 	}
 
 	quest := testQueries(t, &visibilityDBStub{}, true, questScriptedPoll(3))
 	calls := 0
-	if err := quest.backend().AwaitBarColumns(ctx, quest, func() (bool, error) { calls++; return calls == 3, nil }, "bar_crypto_1m", 1, 1, 2); err != nil {
+	if err := quest.seriesBackend().AwaitBarColumns(ctx, quest, func() (bool, error) { calls++; return calls == 3, nil }, "bar_crypto_1m", 1, 1, 2); err != nil {
 		t.Fatalf("QuestDB must poll until the columns are visible: %v", err)
 	}
 	// Timing out leaves the update unconfirmed: a retryable timeout, never a "not written" verdict.
-	err = quest.backend().AwaitBarColumns(ctx, quest, func() (bool, error) { return false, nil }, "bar_crypto_1m", 1, 1, 2)
+	err = quest.seriesBackend().AwaitBarColumns(ctx, quest, func() (bool, error) { return false, nil }, "bar_crypto_1m", 1, 1, 2)
 	if err == nil || err.Code != core.ErrTimeout || !strings.Contains(err.Short(), "not visible before timeout") {
 		t.Fatalf("QuestDB columns that stay invisible must time out, got %v", err)
 	}
@@ -321,7 +321,7 @@ func TestBackendAwaitBarColumns(t *testing.T) {
 func TestBackendInsertUnit(t *testing.T) {
 	ctx := context.Background()
 	quest := testQueries(t, &visibilityDBStub{}, true)
-	unit, err := quest.backend().BeginInsert(ctx, quest)
+	unit, err := quest.seriesBackend().BeginInsert(ctx, quest)
 	if err != nil || unit.Write != quest {
 		t.Fatalf("QuestDB insert unit must write through the caller's handle: %v", err)
 	}
@@ -332,14 +332,14 @@ func TestBackendInsertUnit(t *testing.T) {
 
 	// TimescaleDB needs a transactional handle: a connection that cannot begin is reported, not ignored.
 	pg := testQueries(t, &visibilityDBStub{}, false)
-	if _, err := pg.backend().BeginInsert(ctx, pg); err == nil || !strings.Contains(err.Error(), "does not support transactions") {
+	if _, err := pg.seriesBackend().BeginInsert(ctx, pg); err == nil || !strings.Contains(err.Error(), "does not support transactions") {
 		t.Fatalf("expected a transaction support error, got %v", err)
 	}
 }
 
 func TestBackendSmallCapabilities(t *testing.T) {
 	ctx := context.Background()
-	both(t, func(t *testing.T, be Backend, quest bool) {
+	both(t, func(t *testing.T, be SeriesBackend, quest bool) {
 		if be.WriteCounted(true) != quest || !be.WriteCounted(false) {
 			t.Fatalf("WriteCounted(failed) must be %v, WriteCounted(ok) true", quest)
 		}
@@ -374,10 +374,10 @@ func TestBackendSmallCapabilities(t *testing.T) {
 
 func TestBackendDelistMS(t *testing.T) {
 	quest := testQueries(t, &visibilityDBStub{}, true)
-	if got, err := quest.backend().DelistMS(quest, 1, &Instrument{DelistMs: 99}); err != nil || got != 99 {
+	if got, err := quest.seriesBackend().DelistMS(quest, 1, &Instrument{DelistMs: 99}); err != nil || got != 99 {
 		t.Fatalf("QuestDB reads the delisting time from the instrument: %d %v", got, err)
 	}
-	if got, err := quest.backend().DelistMS(quest, 1, nil); err != nil || got != 0 {
+	if got, err := quest.seriesBackend().DelistMS(quest, 1, nil); err != nil || got != 0 {
 		t.Fatalf("QuestDB without an instrument has no delisting: %d %v", got, err)
 	}
 }
@@ -385,22 +385,22 @@ func TestBackendDelistMS(t *testing.T) {
 func TestBackendHoleDetectionCovered(t *testing.T) {
 	exs := &Instrument{ID: 5, Scope: "binance", Kind: KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}
 	pg := testQueries(t, &visibilityDBStub{}, false)
-	if pg.backend().HoleDetectionCovered(pg, exs, "1m", 0, 100) {
+	if pg.seriesBackend().HoleDetectionCovered(pg, exs, "1m", 0, 100) {
 		t.Fatal("TimescaleDB reads are never stale: nothing is skipped")
 	}
 	quest := testQueries(t, &visibilityDBStub{}, true)
-	if quest.backend().HoleDetectionCovered(quest, exs, "1m", 0, 100) {
+	if quest.seriesBackend().HoleDetectionCovered(quest, exs, "1m", 0, 100) {
 		t.Fatal("an empty coverage cache covers nothing")
 	}
 	key := srangesCacheKey{sid: exs.ID, tbl: exs.BarTable("1m"), timeframe: "1m"}
 	quest.sranges().replaceWindow(key, 0, 200, []srangeSpan{{StartMs: 0, StopMs: 200, HasData: true}})
-	if !quest.backend().HoleDetectionCovered(quest, exs, "1m", 0, 100) {
+	if !quest.seriesBackend().HoleDetectionCovered(quest, exs, "1m", 0, 100) {
 		t.Fatal("a fully cached window must skip hole detection on QuestDB")
 	}
-	if quest.backend().HoleDetectionCovered(quest, exs, "1m", 0, 300) {
+	if quest.seriesBackend().HoleDetectionCovered(quest, exs, "1m", 0, 300) {
 		t.Fatal("a partly cached window must still be checked")
 	}
-	if !quest.backend().SRangeWritten(quest, exs.ID, exs.BarTable("1m"), "1m") {
+	if !quest.seriesBackend().SRangeWritten(quest, exs.ID, exs.BarTable("1m"), "1m") {
 		t.Fatal("cached coverage counts as written on QuestDB")
 	}
 }
@@ -411,17 +411,17 @@ func TestBackendRecoverPendingIns(t *testing.T) {
 	ctx := context.Background()
 	empty := &visibilityDBStub{query: func(string, ...interface{}) (pgx.Rows, error) { return newInterfaceRows(nil), nil }}
 	quest := testQueries(t, empty, true, questScriptedPoll(1))
-	keep, err := quest.backend().RecoverPendingIns(ctx, quest, &InsKline{Sid: 1, Timeframe: "1m", StartMs: 100, StopMs: 200})
+	keep, err := quest.seriesBackend().RecoverPendingIns(ctx, quest, &InsKline{Sid: 1, Timeframe: "1m", StartMs: 100, StopMs: 200})
 	if err != nil || !keep {
 		t.Fatalf("invisible QuestDB rows must keep the job: keep=%v err=%v", keep, err)
 	}
 
 	pg := testQueries(t, &visibilityDBStub{}, false)
-	keep, err = pg.backend().RecoverPendingIns(ctx, pg, &InsKline{Sid: 1, Timeframe: "1m", StartMs: 0, StopMs: 0})
+	keep, err = pg.seriesBackend().RecoverPendingIns(ctx, pg, &InsKline{Sid: 1, Timeframe: "1m", StartMs: 0, StopMs: 0})
 	if err != nil || keep {
 		t.Fatalf("an empty range has nothing to recover: keep=%v err=%v", keep, err)
 	}
-	keep, err = pg.backend().RecoverPendingIns(ctx, pg, &InsKline{Sid: 404, Timeframe: "1m", StartMs: 100, StopMs: 200})
+	keep, err = pg.seriesBackend().RecoverPendingIns(ctx, pg, &InsKline{Sid: 404, Timeframe: "1m", StartMs: 100, StopMs: 200})
 	if err != nil || !keep {
 		t.Fatalf("an unknown instrument must keep the job: keep=%v err=%v", keep, err)
 	}
@@ -430,7 +430,7 @@ func TestBackendRecoverPendingIns(t *testing.T) {
 func TestBackendInsKlineVersion(t *testing.T) {
 	pg := testQueries(t, &visibilityDBStub{}, false)
 	before := time.Now().UTC().Add(-time.Second)
-	ts, err := pg.backend().InsKlineVersion(context.Background(), pg)
+	ts, err := pg.seriesBackend().InsKlineVersion(context.Background(), pg)
 	if err != nil || ts.Before(before) || ts.After(time.Now().UTC().Add(time.Second)) {
 		t.Fatalf("TimescaleDB stamps the wall clock: %v %v", ts, err)
 	}

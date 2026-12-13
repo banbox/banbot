@@ -791,7 +791,7 @@ func (q *Queries) querySeriesBatchFamily(fam *BarFamily, exsMap map[int32]*Instr
 			finishEndMS = unFinishMS
 		}
 	}
-	return q.backend().QuerySeriesBatch(q, fam, exsMap, timeframe, fields, startMs, finishEndMS, tfMSecs, handle)
+	return q.seriesBackend().QuerySeriesBatch(q, fam, exsMap, timeframe, fields, startMs, finishEndMS, tfMSecs, handle)
 }
 
 func (q *Queries) querySeriesBatchQuest(fam *BarFamily, exsMap map[int32]*Instrument, timeframe string, fields []string, startMs, finishEndMS, tfMSecs int64, handle func(int32, []*DataSeries)) *errs.Error {
@@ -1130,7 +1130,7 @@ func (q *Queries) getAdjSeriesFieldsMode(adjs []*AdjInfo, timeFrame string, fiel
 func (q *Queries) querySeriesRows(exs *Instrument, timeframe string, fields []string, startMs, finishEndMS int64,
 	limit int, revRead, boundedReverse bool,
 ) ([]*DataSeries, string, *errs.Error) {
-	return q.backend().QuerySeriesRows(q, exs, timeframe, fields, startMs, finishEndMS, limit, revRead, boundedReverse)
+	return q.seriesBackend().QuerySeriesRows(q, exs, timeframe, fields, startMs, finishEndMS, limit, revRead, boundedReverse)
 }
 
 func (q *Queries) querySeriesRowsPg(exs *Instrument, timeframe string, fields []string, startMs, finishEndMS int64,
@@ -1470,7 +1470,7 @@ func (q *Queries) insertRegistered(ctx context.Context, req InsertRequest) (int6
 	if insTs.IsZero() {
 		return 0, nil
 	}
-	unit, txErr := q.backend().BeginInsert(ctx, q)
+	unit, txErr := q.seriesBackend().BeginInsert(ctx, q)
 	if txErr != nil {
 		return 0, NewDbErr(core.ErrDbExecFail, txErr)
 	}
@@ -1491,7 +1491,7 @@ func (q *Queries) insertRegistered(ctx context.Context, req InsertRequest) (int6
 
 // insertOHLCVRows writes rows of one instrument family into its table of timeFrame.
 func (q *Queries) insertOHLCVRows(fam *BarFamily, timeFrame string, rows []*DataSeries) (int64, *errs.Error) {
-	return q.backend().InsertRows(q, fam, timeFrame, rows)
+	return q.seriesBackend().InsertRows(q, fam, timeFrame, rows)
 }
 
 // insertOHLCVRowsLeased writes rows under the shared lease of the target table, which keeps a table swap from
@@ -1511,7 +1511,7 @@ func (q *Queries) insertOHLCVRowsLocked(fam *BarFamily, timeFrame string, rows [
 }
 
 func (q *Queries) insertOHLCVRowsLockedContext(ctx context.Context, fam *BarFamily, timeFrame string, rows []*DataSeries) (int64, *errs.Error) {
-	return q.backend().InsertRowsLocked(ctx, q, fam, timeFrame, rows)
+	return q.seriesBackend().InsertRowsLocked(ctx, q, fam, timeFrame, rows)
 }
 
 func (q *Queries) insertOHLCVRowsLockedQuest(ctx context.Context, fam *BarFamily, timeFrame string, rows []*DataSeries) (int64, *errs.Error) {

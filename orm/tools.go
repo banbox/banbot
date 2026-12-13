@@ -541,7 +541,7 @@ func exportKlines(sess *Queries, ctx context.Context, task *ExportKlineJob, outD
 			break
 		}
 		block := &KlineBlock{ExsId: task.ID, Timeframe: task.TimeFrame}
-		if err_ := encodeTransferBlock(block, fields, rows, sess.backend()); err_ != nil {
+		if err_ := encodeTransferBlock(block, fields, rows, sess.seriesBackend()); err_ != nil {
 			return file, errs.New(core.ErrMarshalFail, err_)
 		}
 		if file == nil {
@@ -1076,7 +1076,7 @@ func importKlines(sess *Queries, ctx context.Context, sid int32, block *KlineBlo
 			return errs.New(errs.CodeRunTime, err)
 		}
 		count, err := sess.Insert(ctx, InsertRequest{TimeFrame: block.Timeframe, Sid: sid, Rows: rows[start:end]})
-		if count > 0 && sess.options != nil && sess.options.OnWriteRecords != nil && sess.backend().WriteCounted(err != nil) {
+		if count > 0 && sess.options != nil && sess.options.OnWriteRecords != nil && sess.seriesBackend().WriteCounted(err != nil) {
 			sess.options.OnWriteRecords(count)
 		}
 		if err != nil {
@@ -1232,7 +1232,7 @@ func importCorpActionsWithDeps(deps KDataTransferDeps, idMap map[int32]int32, it
 	}
 	addNum := 0
 	for sid, arr := range bySid {
-		if err_ := sess.backend().AwaitTableWal(deps.context(), sess, corpActionTableQ, fmt.Sprintf("sid=%d", sid)); err_ != nil {
+		if err_ := sess.seriesBackend().AwaitTableWal(deps.context(), sess, corpActionTableQ, fmt.Sprintf("sid=%d", sid)); err_ != nil {
 			return NewDbErr(core.ErrDbReadFail, err_)
 		}
 		rows, err_ := sess.listCorpActionRows(deps.context(), sid, 0, 0)

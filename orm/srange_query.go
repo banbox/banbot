@@ -35,7 +35,7 @@ func (q *Queries) ListSeriesRangeSummaries(args ListSeriesRangeSummariesArgs) ([
 	defer unlock()
 	ctx := context.Background()
 	where, params := buildSeriesRangeSummaryWhere(args)
-	fromSQL := q.backend().SRangeSummaryFrom(args, where)
+	fromSQL := q.seriesBackend().SRangeSummaryFrom(args, where)
 	countSQL := fmt.Sprintf(`SELECT count(*) FROM (
   SELECT sid, tbl, timeframe, has_data, min(start_ms) AS start_ms, max(stop_ms) AS stop_ms, count(*) AS segments
   %s
@@ -188,7 +188,7 @@ ORDER BY start_ms DESC`, keyWhereClause, whereClause)
 func (q *Queries) ListSRangesBySid(ctx context.Context, sid int32) ([]*SRange, error) {
 	unlock := q.LockCompactTableRead("sranges_q")
 	defer unlock()
-	rows, err := q.db.Query(ctx, q.backend().SRangesBySidSQL(), sid)
+	rows, err := q.db.Query(ctx, q.seriesBackend().SRangesBySidSQL(), sid)
 	if err != nil {
 		return nil, err
 	}

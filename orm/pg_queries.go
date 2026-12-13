@@ -316,7 +316,7 @@ func (q *Queries) addSymbolsPg(ctx context.Context, state *Catalog, arg []*Instr
 // sequence-backed path above; this fallback is never a source of production persistence guarantees.
 func (q *Queries) addSymbolsPgCompatibility(ctx context.Context, state *Catalog, arg []*Instrument) (result int64, retErr error) {
 	allocator := state.sidAllocator()
-	release, err := q.backend().ReservationLease(ctx, q, allocator)
+	release, err := q.catalogBackend().ReservationLease(ctx, q, allocator)
 	if err != nil {
 		return 0, err
 	}

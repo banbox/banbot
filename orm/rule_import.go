@@ -375,7 +375,7 @@ func (q *CatalogQueries) ImportRuleVersions(ctx context.Context, specs []RuleVer
 	for i, w := range writes {
 		written[i] = w.ins
 	}
-	if err := q.backend().AwaitRuleVersions(ctx, q.Queries, written); err != nil {
+	if err := q.catalogBackend().AwaitRuleVersions(ctx, q.Queries, written); err != nil {
 		return report, err
 	}
 	return report, nil
@@ -404,5 +404,5 @@ ON CONFLICT (sid, ts) DO UPDATE SET ` + strings.Join(set, ", ") + `, is_deleted 
 }()
 
 func (q *CatalogQueries) insertRuleVersion(ctx context.Context, ins *Instrument) error {
-	return q.backend().WriteRuleVersion(ctx, q.Queries, ins)
+	return q.catalogBackend().WriteRuleVersion(ctx, q.Queries, ins)
 }

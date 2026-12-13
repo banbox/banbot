@@ -95,7 +95,7 @@ func (r *dbSeriesRepo) EnsureSeriesTable(ctx context.Context, info *SeriesInfo) 
 }
 
 func (r *dbSeriesRepo) ensureSeriesTableLocked(ctx context.Context, q *Queries, info *SeriesInfo) *errs.Error {
-	sqlText := q.backend().SeriesTableDDL(info)
+	sqlText := q.seriesBackend().SeriesTableDDL(info)
 	if _, err_ := q.db.Exec(ctx, sqlText); err_ != nil {
 		return NewDbErr(core.ErrDbExecFail, err_)
 	}
@@ -143,7 +143,7 @@ func (r *dbSeriesRepo) insertSeriesBatchLocked(ctx context.Context, q *Queries, 
 		quoteIdent(binding.TimeColumn),
 		quoteIdent(binding.EndColumn),
 	}
-	be := q.backend()
+	be := q.seriesBackend()
 	for _, field := range binding.Fields {
 		cols = append(cols, quoteIdent(field.Name))
 	}
@@ -247,7 +247,7 @@ func (r *dbSeriesRepo) WriteSeriesBatch(ctx context.Context, info *SeriesInfo, s
 	if err := r.ensureSeriesTableLocked(ctx, q, info); err != nil {
 		return err
 	}
-	unit, txErr := q.backend().BeginInsert(ctx, q)
+	unit, txErr := q.seriesBackend().BeginInsert(ctx, q)
 	if txErr != nil {
 		return NewDbErr(core.ErrDbExecFail, txErr)
 	}
@@ -283,7 +283,7 @@ func seriesRowEnds(ctx context.Context, q *Queries, info *SeriesInfo, sid int32,
 	for _, row := range rows {
 		wanted[row.TimeMS] = true
 	}
-	be := q.backend()
+	be := q.seriesBackend()
 	startVal, endVal := be.SeriesTimeArg(rows[0].TimeMS), be.SeriesTimeArg(rows[len(rows)-1].TimeMS)
 	timeProjection := be.TimeMSExpr(quoteIdent(binding.TimeColumn))
 	query := fmt.Sprintf("SELECT %s, %s FROM %s WHERE %s = $1 AND %s >= $2 AND %s <= $3",
@@ -325,7 +325,7 @@ func (r *dbSeriesRepo) QuerySeriesRange(ctx context.Context, info *SeriesInfo, s
 		return nil, NewDbErr(core.ErrDbReadFail, lockErr)
 	}
 	defer unlock()
-	be := q.backend()
+	be := q.seriesBackend()
 	covered, hasCover, err_ := be.SeriesCoverage(ctx, q, sid, binding.Table, info.TimeFrame, startMS, endMS)
 	if err_ != nil {
 		return nil, NewDbErr(core.ErrDbReadFail, err_)
@@ -382,7 +382,7 @@ func (r *dbSeriesRepo) DeleteSeriesRange(ctx context.Context, info *SeriesInfo, 
 	defer conn.Release()
 
 	binding := normalizedSeriesBinding(info.Binding)
-	return q.backend().DeleteSeriesRange(ctx, r, q, info, binding, sid, startMS, endMS)
+	return q.seriesBackend().DeleteSeriesRange(ctx, r, q, info, binding, sid, startMS, endMS)
 }
 
 // deleteSeriesRangePg removes the rows of [startMS, endMS) and their coverage in one transaction.
@@ -654,7 +654,7 @@ func (r *dbSeriesRepo) GetSeriesRange(ctx context.Context, info *SeriesInfo, sid
 	}
 	defer conn.Release()
 	binding := normalizedSeriesBinding(info.Binding)
-	return q.backend().SeriesRange(ctx, r, q, info, binding, sid)
+	return q.seriesBackend().SeriesRange(ctx, r, q, info, binding, sid)
 }
 
 // seriesRangePg is the covered span of a series on TimescaleDB, read from the relational sranges.

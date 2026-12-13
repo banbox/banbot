@@ -37,7 +37,7 @@ func (q *Queries) ReadBarProjectionSchema(ctx context.Context, ins *Instrument, 
 		return KlineProjectionSchema{}, fmt.Errorf("kline schema has no physical table for %s", timeframe)
 	}
 	available := map[string]KlineSchemaField{}
-	be := q.backend()
+	be := q.seriesBackend()
 	timeColumn := be.BarTimeColumn()
 	columns, err := be.TableColumns(ctx, q, table)
 	if err != nil {

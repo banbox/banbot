@@ -14,6 +14,9 @@ import (
 	"go.uber.org/zap"
 )
 
+// questSeries is the K-line and series side of the quest backend.
+type questSeries struct{ *questBackend }
+
 // QuestDB implementation of SeriesDialect, KlineOps, SRangeOps and SeriesOps. Tables are WAL tables written
 // asynchronously and versioned tables are read with LATEST BY; the operations that precede a dependent read wait
 // for visibility.
@@ -65,7 +68,7 @@ func (*questBackend) SeriesColumnType(fieldType string) string {
 	return pgSeriesColumnType(fieldType)
 }
 
-func (b *questBackend) SeriesTableDDL(info *SeriesInfo) string {
+func (b questSeries) SeriesTableDDL(info *SeriesInfo) string {
 	binding := normalizedSeriesBinding(info.Binding)
 	return fmt.Sprintf("CREATE TABLE IF NOT EXISTS %s (%s) timestamp(%s) PARTITION BY %s WAL DEDUP UPSERT KEYS(%s, %s)",
 		quoteIdent(binding.Table),
@@ -77,7 +80,7 @@ func (b *questBackend) SeriesTableDDL(info *SeriesInfo) string {
 	)
 }
 
-func (b *questBackend) AddColumnSQL(table string, field SeriesField) string {
+func (b questSeries) AddColumnSQL(table string, field SeriesField) string {
 	return addColumnSQL(b, table, field)
 }
 
@@ -91,7 +94,7 @@ func (*questBackend) SchemaTypeName(raw string) string {
 	return strings.ToUpper(strings.TrimSpace(raw))
 }
 
-func (b *questBackend) TransferColumnType(typ string, from SeriesDialect) (string, error) {
+func (b questSeries) TransferColumnType(typ string, from SeriesDialect) (string, error) {
 	return transferColumnType(typ, from, b)
 }
 
@@ -272,7 +275,7 @@ func (*questBackend) CheckInsertOwnerExit(context.Context, *Queries, int32, stri
 	return nil
 }
 
-func (b *questBackend) DownloadSession(_ context.Context, sess *Queries) (*Queries, func(), *errs.Error) {
+func (b questSeries) DownloadSession(_ context.Context, sess *Queries) (*Queries, func(), *errs.Error) {
 	if sess == nil {
 		// A historical download can wait minutes for an exchange Retry-After.
 		// Do not hold one QuestDB connection across that external wait; the

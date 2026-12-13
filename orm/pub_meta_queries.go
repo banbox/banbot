@@ -91,7 +91,7 @@ type AddInsKlineParams struct {
 }
 
 func (q *Queries) GetInsKline(ctx context.Context, sid int32, timeframe string) (*InsKline, error) {
-	return q.backend().GetInsKline(ctx, q, sid, timeframe)
+	return q.seriesBackend().GetInsKline(ctx, q, sid, timeframe)
 }
 
 func (q *Queries) getInsKlineQuest(ctx context.Context, sid int32, timeframe string) (*InsKline, error) {
@@ -113,7 +113,7 @@ WHERE sid = $1 AND timeframe = $2 AND coalesce(is_deleted, false) = false`, sid,
 	}
 	item, err := load()
 	if err != nil {
-		repaired, repairErr := q.backend().RepairMissingPartition(ctx, q, err, "GetInsKline")
+		repaired, repairErr := q.seriesBackend().RepairMissingPartition(ctx, q, err, "GetInsKline")
 		if repairErr != nil {
 			return nil, repairErr
 		}
@@ -125,7 +125,7 @@ WHERE sid = $1 AND timeframe = $2 AND coalesce(is_deleted, false) = false`, sid,
 }
 
 func (q *Queries) GetAllInsKlines(ctx context.Context) ([]*InsKline, error) {
-	return q.backend().GetAllInsKlines(ctx, q)
+	return q.seriesBackend().GetAllInsKlines(ctx, q)
 }
 
 func (q *Queries) getAllInsKlinesQuest(ctx context.Context) ([]*InsKline, error) {
@@ -155,7 +155,7 @@ WHERE coalesce(is_deleted, false) = false`)
 	}
 	items, err := load()
 	if err != nil {
-		repaired, repairErr := q.backend().RepairMissingPartition(ctx, q, err, "GetAllInsKlines")
+		repaired, repairErr := q.seriesBackend().RepairMissingPartition(ctx, q, err, "GetAllInsKlines")
 		if repairErr != nil {
 			return nil, repairErr
 		}
@@ -167,7 +167,7 @@ WHERE coalesce(is_deleted, false) = false`)
 }
 
 func (q *Queries) DelInsKline(ctx context.Context, sid int32, timeframe string, ts time.Time) error {
-	return q.backend().DelInsKline(ctx, q, sid, timeframe, ts)
+	return q.seriesBackend().DelInsKline(ctx, q, sid, timeframe, ts)
 }
 
 func (q *Queries) delInsKlinePgOwned(ctx context.Context, sid int32, timeframe string, ts time.Time) error {
@@ -193,7 +193,7 @@ func (q *Queries) delInsKlineQuest(ctx context.Context, sid int32, timeframe str
 	}
 	err := write()
 	if err != nil {
-		repaired, repairErr := q.backend().RepairMissingPartition(ctx, q, err, "DelInsKline")
+		repaired, repairErr := q.seriesBackend().RepairMissingPartition(ctx, q, err, "DelInsKline")
 		if repairErr != nil {
 			return repairErr
 		}
@@ -214,7 +214,7 @@ func (q *Queries) delInsKlineQuest(ctx context.Context, sid int32, timeframe str
 func (q *Queries) AddInsKline(ctx context.Context, arg AddInsKlineParams) (time.Time, error) {
 	key := q.insertLockKey(arg.Sid, arg.Timeframe)
 	ts, held, err := q.insLocks().claim(key, func() (time.Time, error) {
-		return q.backend().InsKlineVersion(ctx, q)
+		return q.seriesBackend().InsKlineVersion(ctx, q)
 	})
 	if err != nil || !held {
 		return time.Time{}, err
@@ -224,7 +224,7 @@ func (q *Queries) AddInsKline(ctx context.Context, arg AddInsKlineParams) (time.
 		q.insLocks().release(key)
 		return time.Time{}, err
 	}
-	return q.backend().AddInsKline(ctx, q, arg, ts)
+	return q.seriesBackend().AddInsKline(ctx, q, arg, ts)
 }
 
 // addInsKlinePg records the pending insert of arg on TimescaleDB, where the row is the lease: a taken row
@@ -250,7 +250,7 @@ VALUES ($1, $2, $3, $4, $5, false)`, arg.Sid, arg.Timeframe, ts, arg.StartMs, ar
 	}
 	err := write()
 	if err != nil {
-		repaired, repairErr := q.backend().RepairMissingPartition(ctx, q, err, "AddInsKline")
+		repaired, repairErr := q.seriesBackend().RepairMissingPartition(ctx, q, err, "AddInsKline")
 		if repairErr != nil {
 			err = repairErr
 		} else if repaired {
@@ -305,7 +305,7 @@ func (q *Queries) addSymbols(ctx context.Context, state *Catalog, arg []*Instrum
 }
 
 func (q *Queries) addSymbolsLocked(ctx context.Context, state *Catalog, arg []*Instrument) (int64, error) {
-	return q.backend().AddInstruments(ctx, q, state, arg)
+	return q.catalogBackend().AddInstruments(ctx, q, state, arg)
 }
 
 // addSymbolsQuestDBWithRegistry keeps QuestDB as the physical catalog while a

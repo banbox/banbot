@@ -231,7 +231,7 @@ func WaitForSeriesCoverageVisible(ctx context.Context, repo SeriesRepo, info *Se
 	if !ok || db == nil || db.storage == nil || startMS >= endMS {
 		return nil
 	}
-	return db.storage.Backend().AwaitSeriesCoverage(ctx, db, info, sid, startMS, endMS)
+	return db.storage.seriesBackend().AwaitSeriesCoverage(ctx, db, info, sid, startMS, endMS)
 }
 
 // awaitSeriesCoverageQuest is WaitForSeriesCoverageVisible of a QuestDB repository.

@@ -311,7 +311,7 @@ func (q *Queries) listSRangeSids(tables []string) ([]int32, *errs.Error) {
 	unlock := q.LockCompactTableRead("sranges_q")
 	defer unlock()
 	ctx := context.Background()
-	sqlText, args := q.backend().SRangeSidsSQL(tables)
+	sqlText, args := q.seriesBackend().SRangeSidsSQL(tables)
 	rows, err_ := q.db.Query(ctx, sqlText, args...)
 	if err_ != nil {
 		return nil, NewDbErr(core.ErrDbReadFail, err_)

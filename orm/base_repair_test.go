@@ -70,7 +70,7 @@ func TestParseQuestDBMissingPartitionRepairRejectsMismatch(t *testing.T) {
 func TestTryRepairQuestDBMissingPartitionExecutesRepair(t *testing.T) {
 	db := &repairDBStub{}
 	err := errors.New("pq: ERROR: Partition '2026-04-15' does not exist in table 'ins_kline_q' directory. Run [ALTER TABLE ins_kline_q FORCE DROP PARTITION LIST '2026-04-15'] to repair the table")
-	repaired, repairErr := testQueries(t, db, true).backend().RepairMissingPartition(context.Background(), testQueries(t, db, true), err, "unit-test")
+	repaired, repairErr := testQueries(t, db, true).seriesBackend().RepairMissingPartition(context.Background(), testQueries(t, db, true), err, "unit-test")
 	if repairErr != nil {
 		t.Fatalf("unexpected repair error: %v", repairErr)
 	}
@@ -87,7 +87,7 @@ func TestTryRepairQuestDBMissingPartitionExecutesRepair(t *testing.T) {
 
 func TestTryRepairQuestDBMissingPartitionIgnoresOtherErrors(t *testing.T) {
 	db := &repairDBStub{}
-	repaired, repairErr := testQueries(t, db, true).backend().RepairMissingPartition(context.Background(), testQueries(t, db, true), errors.New("random questdb error"), "unit-test")
+	repaired, repairErr := testQueries(t, db, true).seriesBackend().RepairMissingPartition(context.Background(), testQueries(t, db, true), errors.New("random questdb error"), "unit-test")
 	if repairErr != nil {
 		t.Fatalf("unexpected repair error: %v", repairErr)
 	}

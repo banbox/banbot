@@ -171,7 +171,7 @@ func questBarEnrichGapState(ctx context.Context, q *Queries, sid int32, timeFram
 // written record stays, and a gap is never dropped or re-created because one read did not show it yet.
 // TimescaleDB writes are visible at commit, so there is nothing to wait for.
 func confirmBarEnrichGap(ctx context.Context, q *Queries, sid int32, timeFrame, kind string, startMS, stopMS int64, pending bool) *errs.Error {
-	return q.backend().ConfirmBarEnrichGap(ctx, q, sid, timeFrame, kind, startMS, stopMS, pending)
+	return q.seriesBackend().ConfirmBarEnrichGap(ctx, q, sid, timeFrame, kind, startMS, stopMS, pending)
 }
 
 func confirmBarEnrichGapQuest(ctx context.Context, q *Queries, sid int32, timeFrame, kind string, startMS, stopMS int64, pending bool) *errs.Error {
@@ -310,8 +310,8 @@ func derivedBarTimeframes(cal *calendar.Calendar, timeFrame string) []*KlineAgg 
 // whose gaps are all filled; BarEnrichGapsOf is the precise answer.
 func (q *Queries) barEnrichGapTimeframes(ctx context.Context, sid int32, kind string) ([]string, *errs.Error) {
 	table := barEnrichGapTable(kind)
-	sqlText := q.backend().GapTimeframesSQL()
-	unlock := q.backend().SRangeLock(q)
+	sqlText := q.seriesBackend().GapTimeframesSQL()
+	unlock := q.seriesBackend().SRangeLock(q)
 	seen := map[string]bool{}
 	rows, err := q.db.Query(ctx, sqlText, sid, table)
 	if err == nil {
@@ -334,7 +334,7 @@ func (q *Queries) barEnrichGapTimeframes(ctx context.Context, sid int32, kind st
 	var out []string
 	for _, tf := range StoredKlineTimeframes() {
 		if !seen[tf] {
-			seen[tf] = q.backend().SRangeWritten(q, sid, table, tf)
+			seen[tf] = q.seriesBackend().SRangeWritten(q, sid, table, tf)
 		}
 		if seen[tf] {
 			out = append(out, tf)
@@ -346,7 +346,7 @@ func (q *Queries) barEnrichGapTimeframes(ctx context.Context, sid int32, kind st
 // confirmBarEnrichGaps waits for the gaps a download recorded to be persisted-visible on QuestDB. Best effort:
 // a timeout is logged, the records stay.
 func (q *Queries) confirmBarEnrichGaps(ctx context.Context, b *barBatchEnricher) {
-	q.backend().ConfirmBarEnrichGaps(ctx, q, b)
+	q.seriesBackend().ConfirmBarEnrichGaps(ctx, q, b)
 }
 
 func (q *Queries) confirmBarEnrichGapsQuest(ctx context.Context, b *barBatchEnricher) {
@@ -535,7 +535,7 @@ func (q *Queries) barTimes(ctx context.Context, exs *Instrument, timeFrame strin
 		return nil, NewDbErr(core.ErrDbReadFail, lockErr)
 	}
 	defer unlock()
-	sqlText, args := q.backend().BarTimesSQL(quoteIdent(table), exs.ID, startMS, stopMS, limit)
+	sqlText, args := q.seriesBackend().BarTimesSQL(quoteIdent(table), exs.ID, startMS, stopMS, limit)
 	rows, err := q.db.Query(ctx, sqlText, args...)
 	if err != nil {
 		return nil, NewDbErr(core.ErrDbReadFail, err)
@@ -621,7 +621,7 @@ func (q *Queries) updateBarColumns(ctx context.Context, exs *Instrument, timeFra
 			return errs.NewMsg(core.ErrBadConfig, "bar column update: %v is not a column of family %s", field, fam.Name)
 		}
 	}
-	be := q.backend()
+	be := q.seriesBackend()
 	table := fam.Table(timeFrame)
 	timeColumn := be.BarTimeColumn()
 	unlock, lockErr := q.tableReadLock(ctx, table)
@@ -656,7 +656,7 @@ func (q *Queries) updateBarColumns(ctx context.Context, exs *Instrument, timeFra
 // barColumnsStored reads the columns of fields for the time span of rows and reports whether every non-NULL
 // value rows carry is stored on its bar.
 func (q *Queries) barColumnsStored(ctx context.Context, table, timeColumn string, sid int32, fields []*BarField, rows []*DataSeries) (bool, error) {
-	be := q.backend()
+	be := q.seriesBackend()
 	first, last := int64(0), int64(0)
 	want := make(map[int64]*DataSeries, len(rows))
 	for _, row := range rows {
