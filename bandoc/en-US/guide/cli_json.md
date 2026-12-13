@@ -6,6 +6,8 @@ Machine-readable CLI output is a versioned contract: every document carries a `s
 | --- | --- | --- | --- |
 | [Query envelope](#query-envelope) | `--json` | stdout | envelope `version` 1 |
 | [`tool validate-config`](#bot-tool-validate-config-json) | `--json` | stdout (`data`) | 1 |
+| [`tool config-upgrade`](#bot-tool-config-upgrade-json) | `--json` | stdout (`data`) | 1 |
+| [`tool migrate-strategy`](#bot-tool-migrate-strategy-json) | `--json` | stdout (`data`) | 1 |
 | [`tool db-migrate`](#bot-tool-db-migrate-json) | `--json` | stdout (`data`) | 1 |
 | [`version`](#bot-version-json) | `--json` | stdout (`data`) | 1 |
 | [`tool factor-analysis`](#bot-tool-factor-analysis-json) | `--json` | stdout (`data`) | 1 |
@@ -51,6 +53,45 @@ Codes (the list grows; unknown codes must be treated as an opaque `error`):
 | Policies | `policy_name_required`, `policy_engine_unsupported`, `policy_factor_override`, `policy_key_conflict`, `strategy_id_duplicate`, `capital_weight_invalid`, `capital_weight_missing`, `capital_weight_sum`, `policy_roll_unknown`, `account_unknown`, `account_not_tradable` |
 | Markets | `markets_required`, `market_label_invalid`, `market_venue_required`, `market_venue_conflict`, `venue_unknown`, `venue_no_klines`, `venue_no_trading`, `profile_required`, `profile_unknown`, `market_type_unknown`, `market_adjust_unknown`, `market_filter_unknown`, `market_unknown`, `base_currency_required`, `account_venue_invalid` |
 | Preflight | `run_policy_required`, `strategy_not_found`, `definition_not_found`, `preflight_failed` (a rule without its own code), `invalid_config` (a load failure whose text is withheld because it can quote input values) |
+
+## `bot tool config-upgrade --json`
+
+Rewrites an old configuration YAML (v0.9.x and earlier shapes) to the current shape. The input is a file path or `-` for stdin and is never modified; `--out FILE` writes the YAML to a file (not the input).
+
+```json
+{"version":1,"data":{
+  "schema_version":1, "changed":true, "valid":true,
+  "applied":[{"rule":"exchange-name-to-venue","from":"exchange.name","to":"markets.<label>.venue: binance"}],
+  "removed":[{"key":"low_cost_action","reason":"the minimum order size comes from the instrument rule set"}],
+  "review":[{"key":"stake_currency","reason":"stake_currency has 2 currencies: only the first (USDT) became base_currency ..."}],
+  "yaml":"markets:\n  crypto: ..."}}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `changed` | `false` (and `yaml` equals the input) when the configuration already has the current shape; the command is idempotent |
+| `valid` | `true` when the upgraded YAML passes the same strict load and market/policy rules as `tool validate-config` (backtest-only rules such as the time range are not part of it) |
+| `applied[]` | `rule` (stable id), `from` (old key path), `to` (new path, with the new scalar where it is not a secret) |
+| `removed[]` | A key dropped because the current schema has no equivalent: `key`, `reason`. Keys the schema no longer declares are removed with a generic reason |
+| `review[]` | A decision the upgrader could not make mechanically (`key`, `reason`); when `valid` is false it also lists the validation problems left (`key` is the field) |
+| `yaml` | The upgraded document. It carries the values of the input (credentials included) exactly as the input did; the report fields never carry values |
+
+Exit status is `2` when `valid` is false (the result is still printed). Rule ids: `env-backtest-to-dry-run`, `exchange-name-to-venue`, `exchange-items-to-venues`, `market-type-to-type`, `contract-type-to-kind`, `extra-markets-to-markets`, `stake-currency-to-base-quote`, `account-credentials-to-venue`, `pair-params-colon-shorthand`; the list grows.
+
+## `bot tool migrate-strategy --json`
+
+Rewrites the strategy Go sources under a directory from the v0.9.6 strategy API to the current one ([Strategy API migration](./strat_api_migration.md)); `--dry-run` only reports.
+
+```json
+{"version":1,"data":{
+  "schema_version":1, "dry_run":true, "changed_files":1, "applied":8, "skipped":1,
+  "files":[{"path":"demo.go","changed":true,
+    "applied":[{"rule":"enter-req-to-options","line":43}],
+    "skipped":[{"rule":"manual","line":29,"reason":"OnWsTrades: merge into OnData (ev.Role) by hand"}],
+    "review":[{"rule":"on-strat-exit","line":12,"reason":"OnShutDown runs once per job instead of once per strategy: check the body is idempotent"}]}]}}
+```
+
+`files` lists only files that changed or have `skipped`/`review` entries; `path` is relative to the directory. `skipped[]` are the sites the tool could not rewrite (the `manual:` rows of the tables and non-literal shapes), `line` refers to the migrated file. The output carries paths, rule ids, lines and fixed reasons, never source text.
 
 ## `bot tool db-migrate --json`
 

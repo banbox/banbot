@@ -1,0 +1,367 @@
+package migrate
+
+import (
+	"go/ast"
+	"go/format"
+	"go/parser"
+	"go/token"
+	"sort"
+	"strings"
+)
+
+// Step 2 facet methods: old StratJob method -> facet call.
+var facetMethods = map[string]string{
+	"OpenOrder": "Orders().Open", "CloseOrders": "Orders().Close", "CanOpen": "Orders().CanOpen",
+	"GetOrders": "Orders().List", "GetOrderNum": "Orders().Count", "PositionAvgPrice": "Orders().AvgPrice",
+	"GetAvgCostPrice": "Orders().AvgCost", "SetAllStopLoss": "Orders().SetStopLoss",
+	"SetAllTakeProfit": "Orders().SetTakeProfit", "OrderLists": "Orders().Lists", "OrdersOn": "Orders().On",
+	"RollEntry":   "Orders().RollEntry",
+	"RefKlineSub": "Feeds().Ref", "RefEnv": "Feeds().Env", "DeriveSub": "Feeds().Derive", "Fin": "Feeds().Fin",
+	"RefFinSub": "Feeds().RefFin", "GetTmpEnv": "Feeds().TmpEnv",
+	"Rules": "Facts().Rules", "Cal": "Facts().Cal", "TradingDay": "Facts().TradingDay", "IsOpen": "Facts().IsOpen",
+	"Exposure": "Facts().Exposure", "Option": "Facts().Option", "OptionChain": "Facts().OptionChain",
+	"Bond": "Facts().Bond", "YieldCurve": "Facts().YieldCurve", "Continuous": "Facts().Continuous",
+	"Mapped": "Facts().Mapped", "RollPolicy": "Facts().RollPolicy", "ContractSymbols": "Facts().ContractSymbols",
+	"AccountEquity": "Wallet().Equity", "AvailableBalance": "Wallet().Available",
+	"AccountDrawdown": "Wallet().Drawdown", "MarginMode": "Wallet().MarginMode",
+	"IsWarmUpState": "IsWarmUp",
+}
+
+// methods whose first argument became a strat.Side (3.6), by old and new name
+var sideOld = map[string]bool{"GetOrders": true, "GetOrderNum": true, "PositionAvgPrice": true, "SetAllStopLoss": true, "SetAllTakeProfit": true}
+var sideNew = map[string]bool{"List": true, "Count": true, "AvgPrice": true, "SetStopLoss": true, "SetTakeProfit": true}
+
+var kitFuncs = map[string]bool{
+	"OpeningRange": true, "SessionRange": true, "PrevDayOHLC": true, "PrevNDaysStats": true, "DualThrustBands": true,
+	"RBreakerLevels": true, "RBreakerLevelsBy": true, "MinutesSinceOpen": true, "MinutesToClose": true,
+}
+
+var engineMethods = map[string]bool{
+	"SetData": true, "InitBar": true, "BeginOrderProcessing": true, "JobKey": true, "LastBarEndMS": true, "OrderCounts": true,
+}
+
+var engineIdents = map[string]bool{
+	"State": true, "NewState": true, "NewBatchState": true, "FinalizePairRotation": true, "CheckPolicy": true, "DataJobs": true,
+}
+
+var manualJobFields = map[string]string{
+	"EnteredNum":    "count od.Enter != nil && od.Enter.Filled > 0 over s.Orders().List(strat.Both)",
+	"Entrys":        "engine-owned queue, no author equivalent",
+	"Exits":         "engine-owned queue, no author equivalent",
+	"TPMaxs":        "engine-owned bookkeeping, no author equivalent",
+	"MaxOpenLong":   "use Spec.EachMaxLong (or Orders().CanOpen(false) to test a disabled direction)",
+	"MaxOpenShort":  "use Spec.EachMaxShort (or Orders().CanOpen(true) to test a disabled direction)",
+	"LongSLPrice":   "use Spec.StopLoss or pass strat.StopLoss(p) to each Enter",
+	"ShortSLPrice":  "use Spec.StopLoss or pass strat.StopLoss(p) to each Enter",
+	"LongTPPrice":   "use Spec.TakeProfit or pass strat.TakeProfit(p) to each Enter",
+	"ShortTPPrice":  "use Spec.TakeProfit or pass strat.TakeProfit(p) to each Enter",
+	"CloseLong":     "closing cannot be switched off per job; guard the Exit calls",
+	"CloseShort":    "closing cannot be switched off per job; guard the Exit calls",
+	"ExgStopLoss":   "set Spec.LocalStopLoss: true in the strategy declaration",
+	"ExgTakeProfit": "set Spec.LocalTakeProfit: true in the strategy declaration",
+}
+
+func (p *pass) need(path string) { p.imports[path] = true }
+
+// orderCall matches `J.<old>(…)` or `J.Orders().<new>(…)` and returns the job expression.
+func (p *pass) orderCall(sel *ast.SelectorExpr, old, now string) (ast.Expr, bool) {
+	if p.isJob(sel.X) && sel.Sel.Name == old {
+		return sel.X, true
+	}
+	if call, ok := sel.X.(*ast.CallExpr); ok && sel.Sel.Name == now {
+		if inner, ok := call.Fun.(*ast.SelectorExpr); ok && inner.Sel.Name == "Orders" && p.isJob(inner.X) {
+			return inner.X, true
+		}
+	}
+	return nil, false
+}
+
+func (p *pass) requestLit(arg ast.Expr, name string) *ast.CompositeLit {
+	u, ok := arg.(*ast.UnaryExpr)
+	if !ok || u.Op != token.AND {
+		return nil
+	}
+	lit, ok := u.X.(*ast.CompositeLit)
+	if !ok || !p.isLit(lit, name) {
+		return nil
+	}
+	return lit
+}
+
+func (p *pass) callExpr(x *ast.CallExpr) {
+	if id, ok := x.Fun.(*ast.Ident); ok && id.Name == "len" && len(x.Args) == 1 {
+		if sel, ok := x.Args[0].(*ast.SelectorExpr); ok && p.isJob(sel.X) && (sel.Sel.Name == "LongOrders" || sel.Sel.Name == "ShortOrders") {
+			side := "Long"
+			if sel.Sel.Name == "ShortOrders" {
+				side = "Short"
+			}
+			p.replace(RuleJobFields, x.Pos(), x.End(), p.text(sel.X)+".Orders().Count("+p.sel(side)+")")
+		}
+		return
+	}
+	sel, ok := x.Fun.(*ast.SelectorExpr)
+	if !ok {
+		return
+	}
+	if job, ok := p.orderCall(sel, "OpenOrder", "Open"); ok && len(x.Args) == 1 {
+		if lit := p.requestLit(x.Args[0], "EnterReq"); lit != nil {
+			opts, side, ok, why := p.enterOpts(lit)
+			if !ok {
+				p.skip(RuleEnterLiteral, x.Pos(), why)
+				return
+			}
+			args := append([]string{side}, opts...)
+			p.replace(RuleEnterLiteral, x.Pos(), x.End(), joinCall(p.text(job), "Enter", args...))
+			return
+		}
+		p.skip(RuleEnterLiteral, x.Pos(), "the request is built dynamically: rebuild it as a []strat.Opt list")
+	}
+	if job, ok := p.orderCall(sel, "CloseOrders", "Close"); ok && len(x.Args) == 1 {
+		if lit := p.requestLit(x.Args[0], "ExitReq"); lit != nil {
+			opts, _, ok, why := p.exitOpts(lit, true)
+			if !ok {
+				p.skip(RuleExitLiteral, x.Pos(), why)
+				return
+			}
+			p.replace(RuleExitLiteral, x.Pos(), x.End(), joinCall(p.text(job), "Exit", opts...))
+			return
+		}
+		p.skip(RuleExitLiteral, x.Pos(), "the request is built dynamically: rebuild it as a []strat.Opt list")
+	}
+	p.sideArg(x, sel)
+	if !p.isJob(sel.X) {
+		return
+	}
+	name := sel.Sel.Name
+	args := ""
+	if len(x.Args) > 0 {
+		args = string(p.src[p.off(x.Lparen)+1 : p.off(x.Rparen)])
+	}
+	recv := p.text(sel.X)
+	switch {
+	case kitFuncs[name]:
+		rest := recv
+		if strings.TrimSpace(args) != "" {
+			rest += ", " + args
+		}
+		if p.replace(RuleKitFuncs, x.Pos(), x.End(), "kit."+name+"("+rest+")") {
+			p.need(kitPath)
+		}
+	case engineMethods[name]:
+		if p.replace(RuleEngineMethods, sel.X.Pos(), sel.X.End(), "engine.Of("+recv+")") {
+			p.need(enginePath)
+		}
+	case name == "BarHistory" && len(x.Args) == 0:
+		p.replace(RuleSDKHelpers, x.Pos(), x.End(), p.sel("Bars")+"("+recv+")")
+	case name == "Local" && len(x.Args) == 2:
+		p.replace(RuleSDKHelpers, x.Pos(), x.End(), p.sel("Local")+"("+recv+", "+args+")")
+	case facetMethods[name] != "":
+		p.replace(RuleFacet, sel.Sel.Pos(), sel.Sel.End(), facetMethods[name])
+	}
+}
+
+// sideArg rewrites the direction argument of the side-typed queries (3.6).
+func (p *pass) sideArg(x *ast.CallExpr, sel *ast.SelectorExpr) {
+	if len(x.Args) == 0 {
+		return
+	}
+	oldForm := p.isJob(sel.X) && sideOld[sel.Sel.Name]
+	newForm := false
+	if call, ok := sel.X.(*ast.CallExpr); ok && sideNew[sel.Sel.Name] {
+		if inner, ok := call.Fun.(*ast.SelectorExpr); ok && inner.Sel.Name == "Orders" && p.isJob(inner.X) {
+			newForm = true
+		}
+	}
+	positionForm := p.isJob(sel.X) && sel.Sel.Name == "Position"
+	if !oldForm && !newForm && !positionForm {
+		return
+	}
+	arg := x.Args[0]
+	if side, ok := p.sideLiteral(arg); ok {
+		p.replace(RuleSide, arg.Pos(), arg.End(), side)
+		return
+	}
+	if oldForm {
+		if s, ok := arg.(*ast.SelectorExpr); ok && p.isStrat(s, s.Sel.Name) {
+			return
+		}
+		if p.replace(RuleSide, arg.Pos(), arg.End(), p.sel("Side")+"("+p.text(arg)+")") {
+			p.note(RuleSide, arg.Pos(), "direction wrapped in strat.Side(...): check the value is -1, 0 or 1")
+		}
+	}
+}
+
+func (p *pass) sideLiteral(e ast.Expr) (string, bool) {
+	switch x := e.(type) {
+	case *ast.BasicLit:
+		switch x.Value {
+		case "1":
+			return p.sel("Long"), true
+		case "0":
+			return p.sel("Both"), true
+		}
+	case *ast.UnaryExpr:
+		if b, ok := x.X.(*ast.BasicLit); ok && x.Op == token.SUB && b.Value == "1" {
+			return p.sel("Short"), true
+		}
+	case *ast.SelectorExpr:
+		switch x.Sel.Name {
+		case "OdDirtLong":
+			return p.sel("Long"), true
+		case "OdDirtShort":
+			return p.sel("Short"), true
+		case "OdDirtBoth":
+			return p.sel("Both"), true
+		}
+	}
+	return "", false
+}
+
+func (p *pass) selectorExpr(x *ast.SelectorExpr, parent ast.Node, _ []ast.Node) {
+	if id, ok := x.X.(*ast.Ident); ok && id.Name == p.names.strat {
+		switch {
+		case engineIdents[x.Sel.Name]:
+			if p.replace(RuleEngineTypes, x.Pos(), x.End(), "engine."+x.Sel.Name) {
+				p.need(enginePath)
+			}
+		case x.Sel.Name == "ScriptHost" || x.Sel.Name == "NewScriptRegistrySource" || x.Sel.Name == "ListStrats" || x.Sel.Name == "NewListStratsCommand":
+			p.skip(RuleManualSite, x.Pos(), "strat."+x.Sel.Name+" moved: see the migration table")
+		}
+		return
+	}
+	if !p.isJob(x.X) {
+		return
+	}
+	name := x.Sel.Name
+	call, isCallee := parent.(*ast.CallExpr)
+	isCallee = isCallee && call.Fun == ast.Expr(x)
+	if isCallee {
+		return
+	}
+	job := p.text(x.X)
+	switch name {
+	case "IsWarmUp":
+		p.replace(RuleJobFields, x.Pos(), x.End(), job+".IsWarmUp()")
+	case "LongOrders", "ShortOrders":
+		if p.isAssignTarget(x, parent) {
+			p.skip(RuleManualSite, x.Pos(), name+" is read-only now")
+			return
+		}
+		side := "Long"
+		if name == "ShortOrders" {
+			side = "Short"
+		}
+		p.replace(RuleJobFields, x.Pos(), x.End(), job+".Orders().List("+p.sel(side)+")")
+	case "OrderNum":
+		p.replace(RuleJobFields, x.Pos(), x.End(), job+".Orders().Count("+p.sel("Both")+")")
+	case "CheckMS":
+		p.replace(RuleJobFields, x.Pos(), x.End(), job+".NowMS()")
+	case "LastBarMS":
+		p.replace(RuleJobFields, x.Pos(), x.End(), job+".Env.TimeStop")
+	default:
+		if why := manualJobFields[name]; why != "" {
+			if as, ok := parent.(*ast.AssignStmt); ok && len(as.Lhs) == 1 && len(as.Rhs) == 1 && as.Tok == token.ASSIGN {
+				if b, isBool := boolIdent(as.Rhs[0]); isBool && b && (name == "ExgStopLoss" || name == "ExgTakeProfit" || name == "CloseLong" || name == "CloseShort") {
+					return // the default value: the statement is deleted by assign()
+				}
+			}
+			p.skip(RuleManualSite, x.Pos(), name+": "+why)
+		}
+	}
+}
+
+func (p *pass) isAssignTarget(x ast.Expr, parent ast.Node) bool {
+	switch s := parent.(type) {
+	case *ast.AssignStmt:
+		for _, l := range s.Lhs {
+			if l == x {
+				return true
+			}
+		}
+	case *ast.IncDecStmt:
+		return s.X == x
+	}
+	return false
+}
+
+// assign deletes `s.ExgStopLoss = true` style statements: they set what is now the default.
+func (p *pass) assign(x *ast.AssignStmt) {
+	if len(x.Lhs) != 1 || len(x.Rhs) != 1 || x.Tok != token.ASSIGN {
+		return
+	}
+	sel, ok := x.Lhs[0].(*ast.SelectorExpr)
+	if !ok || !p.isJob(sel.X) {
+		return
+	}
+	switch sel.Sel.Name {
+	case "ExgStopLoss", "ExgTakeProfit", "CloseLong", "CloseShort":
+		if b, isBool := boolIdent(x.Rhs[0]); isBool && b {
+			p.replace(RuleJobFlagWrites, x.Pos(), x.End(), "")
+		}
+	}
+}
+
+// fixImports adds the imports the rewrites need and drops `core` when nothing uses it any more.
+func fixImports(name string, src []byte, needs map[string]bool) ([]byte, error) {
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, name, src, parser.ParseComments)
+	if err != nil {
+		return nil, err
+	}
+	have := map[string]*ast.ImportSpec{}
+	for _, spec := range file.Imports {
+		have[strings.Trim(spec.Path.Value, `"`)] = spec
+	}
+	var add []string
+	for path := range needs {
+		if have[path] == nil {
+			add = append(add, `"`+path+`"`)
+		}
+	}
+	sort.Strings(add)
+	off := func(pos token.Pos) int { return fset.Position(pos).Offset }
+	var edits []edit
+	if spec := have[corePath]; spec != nil && spec.Name == nil {
+		used := false
+		ast.Inspect(file, func(n ast.Node) bool {
+			if s, ok := n.(*ast.SelectorExpr); ok {
+				if id, ok := s.X.(*ast.Ident); ok && id.Name == "core" {
+					used = true
+				}
+			}
+			return !used
+		})
+		if !used {
+			end := off(spec.End())
+			for end < len(src) && src[end] != '\n' {
+				end++
+			}
+			edits = append(edits, edit{off(spec.Pos()), end, ""})
+		}
+	}
+	if len(add) > 0 {
+		var decl *ast.GenDecl
+		for _, d := range file.Decls {
+			if g, ok := d.(*ast.GenDecl); ok && g.Tok == token.IMPORT {
+				decl = g
+				break
+			}
+		}
+		block := "\t" + strings.Join(add, "\n\t") + "\n"
+		switch {
+		case decl != nil && decl.Lparen.IsValid():
+			edits = append(edits, edit{off(decl.Rparen), off(decl.Rparen), block})
+		case decl != nil:
+			edits = append(edits, edit{off(decl.Pos()), off(decl.End()), "import (\n\t" + string(src[off(decl.Specs[0].Pos()):off(decl.Specs[0].End())]) + "\n" + block + ")"})
+		default:
+			at := off(file.Name.End())
+			edits = append(edits, edit{at, at, "\n\nimport (\n" + block + ")"})
+		}
+	}
+	sort.Slice(edits, func(i, j int) bool { return edits[i].start > edits[j].start })
+	out := append([]byte(nil), src...)
+	for _, e := range edits {
+		out = append(out[:e.start], append([]byte(e.text), out[e.end:]...)...)
+	}
+	return format.Source(out)
+}

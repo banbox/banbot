@@ -2,19 +2,19 @@
 
 策略 SDK 与引擎拆开：策略作者只面对 `TradeStrat`（`Spec` + `Handlers`）、单一数据入口 `OnData`、选项式 `Enter/Exit` 和 `strat/kit` 会话函数；引擎内部方法与 `State`/注册表/批量池移到 `strat/engine`（`engine.Of(job)`、`engine.State`），逐 bar 少数入口在 `engine.Of(job).Eng()`。旧策略需要按下表修改，行为不变（行内另有说明的除外）。
 
-**应用顺序**：各表串联，v0.9.6 的策略依次应用第 1 步、第 2 步、第 3 步，最终落在最后一张表的 API 上。除非“新写法”列以 `manual:` 开头（需要人工判断，后面写明原因），每一行都是机械改写；行内给出改写前后的调用或字段形式，`…` 表示不变的参数。最后一节按常见的 v0.9.6 写法给出端到端对照。
+**应用顺序**：各表串联，v0.9.6 的策略依次应用第 1 步、第 2 步、第 3 步，最终落在最后一张表的 API 上。除非“新写法”列以 `manual:` 开头（需要人工判断，后面写明原因）或以 `info:` 开头（行为说明，无需改写），每一行都是机械改写；`banbot tool migrate-strategy <目录>` 应用全部机械改写，并列出能检测到的 `manual:` 位置（`文件:行号`），见[升级指南](./upgrade_guide.md)；行内给出改写前后的调用或字段形式，`…` 表示不变的参数。最后一节按常见的 v0.9.6 写法给出端到端对照。
 
 ## 第 1 步：SDK 与引擎拆分
 
-| 旧写法 | 新写法 |
+| 旧 | 新 |
 | --- | --- |
 | `&strat.TradeStrat{WarmupNum: 100, OnBar: f}` | `&strat.TradeStrat{Spec: strat.Spec{WarmupNum: 100}, Handlers: strat.Handlers{OnBar: f}}`（Go 1.26 的字面量不能直接写提升字段） |
 | `RefineTF: "5m"` / `12` / `"3-6"` | `RefineTF: strat.RefineTo("5m")` / `strat.RefineSplit(12)` / `strat.RefineRange(3, 6)` |
 | `WsSubs: map[string]string{core.WsSubTrade: "_cur_"}` | <code v-pre>WsSubs: []strat.WsSub{{Kind: strat.WsTrade}}</code>（空 `Pairs` 为当前品种，`Kind` 为 `WsTrade/WsDepth/WsKline`） |
 | `OnData func(s, data strat.DataEvent)` | `OnData func(s, ev *strat.DataEvent)`；事件由 Job 复用，仅在回调内有效 |
-| `OnInfoBar(s, e, pair, tf)` | `OnData` 里 `ev.Role == strat.DataRoleInfo`：`ev.Env`、`ev.Symbol.Symbol`、`ev.TimeFrame` |
-| `OnWsTrades` / `OnWsDepth` / `OnWsKline` / `OnWsData` | `OnData` 里 `DataRoleTrades`（`ev.Trades`）、`DataRoleDepth`（`ev.Depth`）、`DataRoleLive`（`ev.Row`、`ev.LiveBar()`） |
-| `OnData` 与 `OnBar` 互斥 | 可同时设置：主周期交给 `OnBar`，其余进 `OnData` |
+| `OnInfoBar(s, e, pair, tf)` | manual: `OnData` 里 `ev.Role == strat.DataRoleInfo`：`ev.Env`、`ev.Symbol.Symbol`、`ev.TimeFrame` |
+| `OnWsTrades` / `OnWsDepth` / `OnWsKline` / `OnWsData` | manual: `OnData` 里 `DataRoleTrades`（`ev.Trades`）、`DataRoleDepth`（`ev.Depth`）、`DataRoleLive`（`ev.Row`、`ev.LiveBar()`） |
+| `OnData` 与 `OnBar` 互斥 | info: 可同时设置：主周期交给 `OnBar`，其余进 `OnData` |
 | `s.Orders().Open(&strat.EnterReq{Tag: "x", CostRate: 1.5, StopLoss: p})` | `s.Enter(strat.Long, strat.Tag("x"), strat.Cost(1.5), strat.StopLoss(p))`（`Orders().Open` 在第 3 步删除） |
 | `s.Orders().Close(&strat.ExitReq{Tag: "y", Dirt: core.OdDirtLong})` | `s.Exit(strat.Tag("y"), strat.OnSide(strat.Long))` |
 | `s.OpeningRange(a, n)`、`SessionRange`、`PrevDayOHLC`、`PrevNDaysStats`、`DualThrustBands`、`RBreakerLevels(By)` | `kit.OpeningRange(s, a, n)` 等（`github.com/banbox/banbot/strat/kit`） |
@@ -22,8 +22,8 @@
 | `s.SetData`、`s.InitBar`、`s.BeginOrderProcessing` 等引擎方法 | `engine.Of(s).…`（只给 biz/runtime/opt；`engine.Of(s).Eng()` 背后的内核只有本模块可达，策略不应调用） |
 | `strat.State`、`strat.NewState`、`strat.NewBatchState`、`strat.FinalizePairRotation`、`strat.CheckPolicy`、`strat.DataJobs`、`(*TradeStrat).UpdatePairs` | `engine.State`、`engine.NewState`、`engine.NewBatchState`、`engine.FinalizePairRotation`、`engine.CheckPolicy`、`engine.DataJobs`、`engine.UpdatePairs(stgy, req)`（`github.com/banbox/banbot/strat/engine`） |
 | `s.BarHistory()`、`s.Local(key, mk)`、`s.JobKey()`、`s.LastBarEndMS()`、`s.OrderCounts()` | `strat.Bars(s)`、`strat.Local(s, key, mk)`（供 `strat/kit` 等 SDK 扩展包使用）；`engine.Of(s).JobKey()/LastBarEndMS()/OrderCounts()` |
-| `strat.ScriptHost`、`strat.NewScriptRegistrySource`、`state.SetScriptSource` | `stratjs.Host`、`stratjs.NewRegistrySource`、`stratjs.SetSource(state, src)`（`github.com/banbox/banbot/script/stratjs`，先调用 `stratjs.Register()`） |
-| `strat.ListStrats` / `NewListStratsCommand` | 命令行 `tool list-strats` 在 `cli/tool`；程序内用 `strat.SnapshotStrategyFactories()` |
+| `strat.ScriptHost`、`strat.NewScriptRegistrySource`、`state.SetScriptSource` | manual: `stratjs.Host`、`stratjs.NewRegistrySource`、`stratjs.SetSource(state, src)`（`github.com/banbox/banbot/script/stratjs`，先调用 `stratjs.Register()`） |
+| `strat.ListStrats` / `NewListStratsCommand` | manual: 命令行 `tool list-strats` 在 `cli/tool`；程序内用 `strat.SnapshotStrategyFactories()` |
 
 ## 第 2 步：分面 API
 
@@ -43,13 +43,13 @@
 
 ### 3.1 下单
 
-| 旧写法 | 新写法 |
+| 旧 | 新 |
 | --- | --- |
 | `s.Orders().Open(&strat.EnterReq{K1: v1, K2: v2, ...})`（带字段名的字面量） | `s.Enter(side, opt1, opt2, ...)`：字面量含 `Short: true` 时 `side` 为 `strat.Short`，否则为 `strat.Long`；其余每个字段变成一个选项（见 3.2 表），顺序任意，零值字段省略；字面量没写 `Log: true` 时追加 `strat.Quiet()`（旧字面量请求失败不自动记日志，`Enter` 默认记录）。返回值同为 `*errs.Error` |
 | `s.Orders().Close(&strat.ExitReq{K1: v1, ...})`（带字段名的字面量） | `s.Exit(opt1, opt2, ...)`：每个字段变成一个选项（见 3.3 表）；字面量没写 `Log: true` 时追加 `strat.Quiet()` |
 | `s.Orders().Open(req)` / `s.Orders().Close(req)`，`req` 是变量、函数返回值或被修改过的结构体 | manual: 请求是动态构造的，改成选项列表（`opts := []strat.Opt{...}` 后 `s.Enter(side, opts...)`） |
 | `&strat.EnterReq{...}` / `&strat.ExitReq{...}` 被保存、返回或传给除 `Orders().Open/Close` 以外的地方 | manual: 用 `[]strat.Opt` 代替结构体 |
-| 引擎侧/测试代码用预先构造的请求调用 `s.Orders().Open(req)` / `s.Orders().Close(req)` | `engine.Of(s).SubmitEnter(req)` / `engine.Of(s).SubmitExit(req)`（引擎入口，策略不应调用） |
+| 引擎侧/测试代码用预先构造的请求调用 `s.Orders().Open(req)` / `s.Orders().Close(req)` | manual: `engine.Of(s).SubmitEnter(req)` / `engine.Of(s).SubmitExit(req)`（引擎入口，策略不应调用） |
 | `OnCheckExit: func(s *strat.StratJob, od *ormo.InOutOrder) *strat.ExitReq { ...; return &strat.ExitReq{Tag: t, ...}; ...; return nil }` | `OnCheckExit: func(s *strat.StratJob, od *ormo.InOutOrder) []strat.Opt { ...; return []strat.Opt{strat.Tag(t), ...}; ...; return nil }`；字段按 3.3 表映射；删除 `OrderID` 和 `Dirt`（引擎把两者设为被检查的订单） |
 
 ### 3.2 `EnterReq` 字段 → `Enter` 选项
@@ -57,6 +57,7 @@
 | 旧 | 新 |
 | --- | --- |
 | `Short: true` / `Short: false` | side 参数 `strat.Short` / `strat.Long` |
+| `Short: expr`（不是字面量 bool） | manual: 在调用前先确定方向（`side := strat.Long; if expr { side = strat.Short }`） |
 | `Tag: x` | `strat.Tag(x)` |
 | `Amount: x` | `strat.Amount(x)` |
 | `CostRate: x` | `strat.Cost(x)` |
@@ -120,11 +121,11 @@
 | `s.EnteredNum`（读取） | manual: 对 `s.Orders().List(strat.Both)` 统计 `od.Enter != nil && od.Enter.Filled > 0` |
 | `s.CheckMS`（读取） | `s.NowMS()` |
 | `s.LastBarMS`（读取） | `s.Env.TimeStop` |
-| `s.MaxOpenLong` / `s.MaxOpenShort`（读取） | 用于判断方向是否被禁用时改为 `s.Orders().CanOpen(false)` / `s.Orders().CanOpen(true)`；其他用途 manual |
+| `s.MaxOpenLong` / `s.MaxOpenShort`（读取） | manual: 用于判断方向是否被禁用时改为 `s.Orders().CanOpen(false)` / `s.Orders().CanOpen(true)`；其他用途 manual |
 | `s.MaxOpenLong = n` / `s.MaxOpenShort = n`（写入） | manual: 在策略声明里设置 `Spec.EachMaxLong` / `Spec.EachMaxShort`（`-1` 禁用该方向，`0` 不限） |
 | `s.Entrys` / `s.Exits` / `s.TPMaxs` | manual: 引擎自有的请求队列与回撤记录，作者没有对应物 |
-| `s.ExgStopLoss = false`（或 job 字面量里的 `ExgStopLoss: false`） | 策略声明里 `Spec.LocalStopLoss: true` |
-| `s.ExgTakeProfit = false`（或 `ExgTakeProfit: false`） | 策略声明里 `Spec.LocalTakeProfit: true` |
+| `s.ExgStopLoss = false`（或 job 字面量里的 `ExgStopLoss: false`） | manual: 策略声明里 `Spec.LocalStopLoss: true` |
+| `s.ExgTakeProfit = false`（或 `ExgTakeProfit: false`） | manual: 策略声明里 `Spec.LocalTakeProfit: true` |
 | `s.ExgStopLoss = true` / `s.ExgTakeProfit = true` / `s.CloseLong = true` / `s.CloseShort = true`（或 job 字面量里的同名项） | 删除（本来就是默认值） |
 | `s.CloseLong = false` / `s.CloseShort = false` | manual: 不能再按 job 关闭平仓，改为在调用 `Exit` 前自行判断 |
 | `s.LongSLPrice = p` / `s.ShortSLPrice = p` | manual: 每个 job 的绝对默认止损价没有对应物；用 `Spec.StopLoss`（入场价比例）或给每次 `Enter` 传 `strat.StopLoss(p)` |
@@ -142,9 +143,9 @@
 | `OnStratExit: f` 与 `OnShutDown: g` 同时存在 | manual: 把两段逻辑合并到一个 `OnShutDown`（先做 job 级工作，再做 `f` 的工作） |
 | `OnPairInfos: func(s *strat.StratJob) []*strat.PairSub { return []*strat.PairSub{ {Pair: p, TimeFrame: tf, WarmupNum: w}, ... } }`（没有 `OnDataSubs`） | `OnDataSubs: func(s *strat.StratJob) []*strat.DataSub { return []*strat.DataSub{ s.Feeds().Ref(p, tf, w), ... } }`；省略的 `WarmupNum` 是 `0`，需显式传入（省略 `Ref` 的预热参数会默认取 `Spec.WarmupNum`）；`Market: m` 写成品种名 `m + "@" + p` |
 | `OnPairInfos: f` 与 `OnDataSubs: g` 同时存在 | manual: 合成一个 `OnDataSubs`，先返回 `Ref` 订阅，再接 `g` 的结果（`append(refs, g(s)...)`） |
-| 在 `OnPairInfos` 之外构造的 `PairSub` | `s.Feeds().Ref(pair, tf, warmup)` |
+| 在 `OnPairInfos` 之外构造的 `PairSub` | manual: `s.Feeds().Ref(pair, tf, warmup)` |
 | <code v-pre>Spec{WsSubs: []strat.WsSub{ {Kind: K, Pairs: []string{p1, p2}} }}</code> | 删除该字段；在 `OnDataSubs` 里返回 `s.Feeds().Ws(K, p1), s.Feeds().Ws(K, p2)`（并入已有的 `OnDataSubs`）；`Pairs` 为空或 `_cur_` 写成 `s.Feeds().Ws(K, "")` |
-| `strat.WsSub{...}` 值 | `s.Feeds().Ws(kind, pair)` |
+| `strat.WsSub{...}` 值 | manual: `s.Feeds().Ws(kind, pair)` |
 
 ### 3.6 带方向类型的订单查询
 

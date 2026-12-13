@@ -53,6 +53,7 @@ export default defineConfig({
                         { text: '期权与债券', link: '/zh-CN/guide/options_bonds' },
                         { text: '报告口径', link: '/zh-CN/guide/reports' },
                         { text: '从 0.3 升级到 0.4', link: '/zh-CN/guide/upgrade_0_4' },
+                        { text: '升级指南：配置与策略', link: '/zh-CN/guide/upgrade_guide' },
                         { text: '策略 API 迁移（SDK 与引擎拆分）', link: '/zh-CN/guide/strat_api_migration' }
                     ]
                 },{

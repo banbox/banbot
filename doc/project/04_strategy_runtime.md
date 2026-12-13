@@ -286,6 +286,16 @@ K 线只存原始价。有因子线（`orm.FactorLine`，`Queries.GetFactorLine(
 4. `collectFrameworkRequirements` 补充框架级需求（pair 列表等）；`canonicalizePlan` 排序去重；计算三类 SHA256。
 5. 存在 `Unsupported` 时返回 output 与错误。
 
+### 12. 策略源码迁移器（`strat/migrate`，`tool migrate-strategy`）
+
+官方 `go fix` 式迁移器，把 v0.9.6 API 的策略 Go 源码改写到当前 API，实现 `bandoc/*/guide/strat_api_migration.md` 的全部机械行（`rows.go` 的 `RowRules` 把每行 Old 单元格前缀映射到规则 id；`TestEveryTableRowHasARule` 解析表并要求每行有规则、每个条目对应一行；`TestFieldRowsMigrate` 逐行把 3.2/3.3 的字段行交给迁移器并核对 New 列选项；`TestGuideLanguagesAgree` 保证中英表一致）。
+
+- 只读语法（`go/parser`），不做类型检查；在 AST 位置上做文本替换（注释与排版保留），多遍至不动点（幂等），改写后 `gofmt`，`fixImports` 补 `strat/kit`、`strat/engine` 并在 `core` 不再使用时删除。Spec/Handlers 字段名取自 `reflect(strat.Spec/Handlers)`，所以新增字段自动归位。
+- 策略 job 靠声明识别：`*strat.StratJob` 形参、结构体字段、对 job 切片/映射的 range；其他接收者不改写。
+- 不能机械改写的位置（表中 `manual:` 行及非字面量形态，如动态构造的请求、`Short: expr`、`OnInfoBar/OnWs*`）不改，作为 `skipped`（规则 `manual` 或所属规则）带 `file:line` 报告；需留意的语义变化（`OnStratExit`→`OnShutDown`、方向包 `strat.Side`）进 `review`。表中 `info:` 行是行为说明，无需改写。
+- 夹具：`strat/migrate/testdata/old`（banstrats 的 `ma/`、`grid/` 与迁移前一提交的 `strat/examples`），`testdata/new` 是黄金输出与 `skipped.txt`；`TestMigratedSamplesCompile` 把迁移结果放进模块内临时目录并 `go build`（导入已解散 `utils` 的文件及依赖它们的文件在 `compileExcluded` 中列明原因）。
+- `cli/tool/migrate_strategy.go`：`tool migrate-strategy [--dry-run] [--json] DIR`，`--json` 为带 `schema_version` 的 `Report`（golden：`cli/tool/testdata/migrate_strategy.golden.json`）。
+
 ## 配置项与外部依赖
 
 - **RunPolicy（`config.RunPolicyConfig`）**：`stake_rate`（覆盖 `StakeRate`）、`min_tf_score`（覆盖 `MinTfScore`；`0` 保留所有有评分的品种，用于固定品种池；未设沿用策略值。低于阈值的品种不建 Job，并以 WARN 列出；`PickTimeFrame` 回调自行决定周期，不受此阈值约束）、`order_bar_max`、`stop_loss`（数值或 `"5%"`）、`run_timeframes`、`max_pair`、`pair_params`（触发 `PairDup` 重新实例化）、`refine_tf`、`filters`（`runtimeplan` 中会报 unsupported）。

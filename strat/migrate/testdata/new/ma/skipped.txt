@@ -1,0 +1,4 @@
+ta_undo.go:35 manual: OnWsKline: merge into OnData (ev.Role) by hand
+websocket.go:29 manual: OnWsTrades: merge into OnData (ev.Role) by hand
+websocket.go:33 manual: OnWsDepth: merge into OnData (ev.Role) by hand
+websocket.go:21 manual: OnWsKline: merge into OnData (ev.Role) by hand
