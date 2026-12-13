@@ -14,9 +14,9 @@
 | FAC-6 | 已完成 | W3-FACTOR、W8-DEFS | 显式 `Registry` 值 |
 | FAC-7 | 已完成 | W5-FLEDGER / refactor/w5-fledger | `execution.Ledger`：float64 `Sleeve` + dnum `BookLedger`，共用资金费/爆仓规则（未合并成单一 Book，保留 float64 快速路径） |
 | FAC-8 | 已完成 | W3-FACTOR | `policy.go` 1138→148 行，Selector/Allocator/Constraints 管线 |
-| FAC-9 | 部分完成 | W3-FACTOR | 以性质测试保证 Batch 与增量一致；未把 Batch 改为重放 Step 的单一语义核（收益小于改动风险） |
+| FAC-9 | 保留现状（有实测） | W3-FACTOR、W11-FACCORE | 语义核已是单一的：每个算子的 `OpDef.Step` 是唯一语义，Batch 缺省即重放 Step（`replaySpan`），侧输入/子周期叶子与 Session 共用 `finValue/memberValue/staleFlagValue/freshValue/resolveScopeBarTime`；43 个 tav `Batch` 向量化覆盖是性能实现，由 81 个算子的 Batch==重放==增量性质测试守护。全部改为重放 Step 的实测：`BenchmarkBatchOperators`（50 资产×600 点，sma/ema/rsi/atr/stddev/return/macd）向量化 19.9ms/45.9k allocs，纯重放 37.0ms/1.09M allocs（+87% 时间、allocs ×24），超过 ≤2% 门槛，故保留覆盖 |
 | FAC-10 | 已完成 | W8-FACTORPKG | 拆 `factor/{core,store,inputs,panel,portfolio}`；赛道字典迁 `data/sector` |
-| FAC-11 | 部分完成 | W1-FACTOR、W3-FACTOR | Batch 稠密列已做；三套数据域与 `RecordHasher` 快/慢路径并存（为保持摘要逐位不变，保留 `store/hash.go` 类型头映射） |
+| FAC-11 | 部分完成 | W1-FACTOR、W3-FACTOR、W11-FACCORE | Batch 稠密列已做；W11-FACCORE：哈希只剩一条编码路径——`store/hash.go` 的 `appendCanonical` 是唯一编码器，`append*` 写入原语唯一，`map[string]any` 与 `VersionRecord` 按类型分派到 `RecordHasher.appendValues/appendRecord`（同一键序缓存、同一标量编码 `appendScalarAny`），删除 `canonicalScalar`/`canonicalRecord`/`contentHashRecord`/`bytes.Buffer` 写入器与独立的 map 快路径；摘要逐位不变（旧类型头映射、固定摘要夹具、`legacyContentHash` 参考实现 3 万条随机记录对拍）；`ContentHash(record)` 224B/2 allocs（原 288B/3），`RecordHasher.Digest` 0 allocs 且 −11%，克隆/存储边界 −21%/−23%。三套数据域（`Values`/`Numeric`/面板 float64）保留：`Values map[string]any` 是 AGENTS.md 要求的边界，`Numeric` 是求值输出类型，面板矩阵属另一层，Freeze 时列式抽取未做（`field` 节点已按 stream 一次性读行） |
 | FAC-12 | 已完成 | W8-DEFS / refactor/w8-defs | `internal/defs` Definition + `internal/trial`（`trials.jsonl` 格式不变） |
 | FAC-13 | 已完成 | W1-FACTOR | 无引用导出函数已清理；W10-FACCFG：`factor/stat`、`quant/risk`（`finiteAll`→`stats.AllFinite`）、`lab/chan`、`lab/afml`、`derive`、`research`、`execution/ledger` 的同义 finite 本地副本全部改用 `stats.IsFinite`/`AllFinite`（语义逐位相同）；`orm/ormo.finite`（返回 float64）语义不同保留 |
 
@@ -114,6 +114,7 @@
 - 收益：降低语义漂移风险，减少约 1k 行重复。
 - 性能影响：Batch 对非向量化算子可能略慢（需对 `tav` 保留 override；预算 ≤5%）。
 - 工作量 L；优先级 P2（依赖 FAC-2）。
+- 状态（W11-FACCORE）：见状态表。Step 已是单一语义来源，Batch 缺省重放；全量重放实测 +87% 时间、allocs ×24，不满足 ≤2%，保留 tav 覆盖作为“共享核 + 向量化驱动”变体。
 
 ## FAC-10 `factor` 顶层包 13.8k 行混装四类东西（DAG/运行时、面板、基本面/成分输入、组合策略）
 - 证据：`panel*.go`+`panel_fin.go`+`panel_cs.go`（约 1.24k）、`fin_input.go`/`membership_input.go`/`side_inputs.go`/`sectors.go`/`stale.go`（约 1.4k，且 sectors 内置加密赛道字典 `cryptoSectorByBase`）、`policy*`+`portfolio.go`+`allocation.go`（约 4k）、`version_store.go`/`record_hash.go`/`barrier.go`、`universe_rolling.go`（630）。

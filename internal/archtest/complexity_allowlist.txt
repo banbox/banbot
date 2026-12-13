@@ -64,7 +64,6 @@ factor/runner/validate.go ResolveDecisionPortfolio 52  # pending cleanup: tree i
 factor/stat/copula.go CopulaTrader.Step 60  # pending cleanup: tree is being restructured, split after its package work lands
 factor/stat/forest.go trainAFMLForest 59  # pending cleanup: tree is being restructured, split after its package work lands
 factor/stat/johansen.go Johansen 52  # pending cleanup: tree is being restructured, split after its package work lands
-factor/store/hash.go canonical 43  # pending cleanup: tree is being restructured, split after its package work lands
 factor/strategies/statarb/baskets.go newTrackedBasketsBuilder 101  # pending cleanup: tree is being restructured, split after its package work lands
 factor/strategies/statarb/baskets.go normalizeBasketsSpec 51  # pending cleanup: tree is being restructured, split after its package work lands
 factor/strategies/statarb/pairs.go checkPairEntryAllowed 66  # pending cleanup: tree is being restructured, split after its package work lands

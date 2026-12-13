@@ -94,7 +94,7 @@ internal/{archtest,lock,registry,defs,trial,lifecycle,shutdown,strathooks,testen
 | 订单门面 | **部分完成**。Shared/Hub 两套投影与 TP 阶梯合并为共享纯投影内核 `ts_projection.go` 与单一 `TpLadder`，远程命令改为命令表；**`TSOrderMgr` 没有合成一个类型**：Shared 的同步检查点事务/无墙钟语义与 Hub 的异步发送/journal 语义不同，强行统一会改变混合回放 TP 触发时机并给回放热路径加 journal 写 |
 | 账本 | 已完成（方案调整）。`ledger.Ledger` 接口：float64 `Sleeve`（因子回放，具体类型调用无接口分派）与 dnum `BookLedger`（仅对拍测试）共用资金费/爆仓规则；因子 golden/opt/repro 逐位不变。没有把两者并成单一 Book，因为 float64 快速路径是性能前提 |
 | 执行存储 | **部分完成**。收敛为类型化 `Repository`，内存与 SQLite 两个实现共用契约测试；**保留内存实现**，因为 SQLite `:memory:` 慢约 7×，会让回测回退。实盘读写分离（WAL 只读连接池）、同 owner 步内多笔 fill 组提交与订单/成交 payload 紧凑二进制已由 W8-STORE、W10-ORDERSTATE 合并（EXE-11） |
-| 因子 | **部分完成**：`OpDef` 注册表、`runner.Run` 拆 Engine 阶段、`factor/stat`+`lab` 拆分已做；回放 `Run` 与实盘 `Live` 已共用 `runner/step.go` 的 `roundStep` 回合步进核（W10-FACTORLIVE；输入喂入、快照/屏障、锁与实时钟检查留在驱动层），`Config` 仍保持单一结构（其 JSON 形状被配置与哈希依赖）；Batch 与增量一致由 81 个算子的性质测试保证，**未改为“Batch 重放 Step”的单一语义核**（FAC-9） |
+| 因子 | **部分完成**：`OpDef` 注册表、`runner.Run` 拆 Engine 阶段、`factor/stat`+`lab` 拆分已做；回放 `Run` 与实盘 `Live` 已共用 `runner/step.go` 的 `roundStep` 回合步进核（W10-FACTORLIVE；输入喂入、快照/屏障、锁与实时钟检查留在驱动层），`Config` 仍保持单一结构（其 JSON 形状被配置与哈希依赖）；Batch 与增量一致由 81 个算子的性质测试保证，Step 为单一语义、Batch 缺省重放，tav 向量化覆盖保留（全量重放实测 +87%，FAC-9）；内容哈希只有一个 `appendCanonical` 编码器（FAC-11） |
 | 运行模式分叉 | 已完成（BIZ-8）。`biz/trader` 的 bar 流水线只有一条，模式差异收进 `BarPolicy`（`backtestPolicy`/`livePolicy`/`plainPolicy`：BeforeBar 空洞/退市、粗周期回退撮合、换月对账、过期/延迟、日志、并行度），`NewTrader` 一次选定；串行与并行共用 `runAccount`，只差调度（`for` 对 `fanOut`，失败取最小 key）；回测永远串行且按 key 排序 |
 | 引擎组合 | 已完成。`Engine` + `RegisterEngine`，mixed 为 factor 宿主 + TS 客体的 Composite，统一 live 驱动；research/dev 回测默认进程内 |
 
@@ -220,7 +220,7 @@ internal/{archtest,lock,registry,defs,trial,lifecycle,shutdown,strathooks,testen
    - `LastPriceFetcher` 的 tickers 回退；
    - `RuleSource`（场所直接给出 `rule.Spec` 事实）与 `CalendarSource` 的 `calendar_id` 规则。
 2. **`TSOrderMgr` 统一（BIZ-1）**：Shared 与 Hub 两套投影已共用纯投影内核与单一 TP 阶梯，但仍是两种提交语义。若要合成一个，需要先决定：混合回放中 TP 触发时机允许改变；回放热路径是否接受 journal 写。
-3. **有意保留、无需决定但需知晓**：回测撮合与 dry_run 本地撮合分离（统一会让回测内存 +27%、带 journal 约 16× 慢，见 [match_decision.md](arch_review/match_decision.md)）；执行库保留内存实现（SQLite `:memory:` 约慢 7×，EXE-2）；因子 Batch 不改为重放 Step 的单一语义核（以性质测试保证一致，FAC-9）；`RecordHasher` 快/慢路径并存以保证摘要逐位不变（FAC-11）；全局白名单余 116 项均为只读查表、进程级单例、身份计数器与性能池（runtime_context.md §9）。
+3. **有意保留、无需决定但需知晓**：回测撮合与 dry_run 本地撮合分离（统一会让回测内存 +27%、带 journal 约 16× 慢，见 [match_decision.md](arch_review/match_decision.md)）；执行库保留内存实现（SQLite `:memory:` 约慢 7×，EXE-2）；因子 Batch 不改为全量重放 Step（Step 已是单一语义、Batch 缺省重放，43 个 tav 向量化覆盖由性质测试守护；全量重放实测 +87% 时间、allocs ×24，FAC-9）；全局白名单余 116 项均为只读查表、进程级单例、身份计数器与性能池（runtime_context.md §9）。
 
 ---
 

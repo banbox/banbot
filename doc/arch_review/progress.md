@@ -254,7 +254,7 @@
 |---|---|---|---|---|
 | W11-BANEXG | banexg 原生能力接口（弃用 `BanExchange` 全接口、Venue + 能力接口、账户下载/归档 URL/市场历史、市场与币种目录、LastPrice 回退、RuleSource/CalendarSource），banbot 删除 `VenueExchange` 兼容层 | DATA-11 | 进行中 | |
 | W11-TSORDER | 合并 Shared 与 Hub 两个 `TSOrderMgr` 为单一订单管理器，提交语义由可插拔 committer 区分 | BIZ-1 | 进行中 | |
-| W11-FACCORE | FAC-9 Batch 改为重放 Step 的单一语义核；FAC-11 数据域与 `RecordHasher` 快慢路径收敛；摘要逐位不变且性能不退 | FAC-9/11 | 进行中 | |
+| W11-FACCORE | FAC-9 Batch 改为重放 Step 的单一语义核；FAC-11 数据域与 `RecordHasher` 快慢路径收敛；摘要逐位不变且性能不退 | FAC-9/11 | 已完成（FAC-9 保留现状） | refactor/w11-faccore；FAC-11：`store/hash.go` 单一 `appendCanonical` 编码器，`RecordHasher` 与反射路径共用写入原语/标量/键序缓存，摘要逐位不变，`ContentHash(record)` allocs 3→2；FAC-9：全量重放 Step 实测 Batch +87%/allocs ×24（超 ≤2% 门槛），保留 tav 向量化覆盖，新增 `BenchmarkBatchOperators`，证据写入 factor.md |
 | W11-SINGLETONS | 进程级单例（kill switch、activeProcesses、banio 客户端/服务端、script.sharedByDir 等）收归 Runtime/进程根对象；全局白名单继续收缩 | XC-5 | 进行中 | |
 | W11-DIRPLAN | 顶层目录架构评审：52 个顶层目录的归并方案（工具包、领域包、应用层），只出方案与迁移脚本，不改代码 | 目录 | 已合并 | 方案见 [directory_plan.md](directory_plan.md)；`scripts/dirmove` 机械迁移工具（幂等，试跑 52→35 个顶层目录，build/vet/archtest 通过）；正式迁移放在第 11 波最后执行 |
 | W11-SERIESPKG | `series`（164 行）并入合适的契约包（rtenv 或 data），`_testcom` 的 60 处无键 `banta.Kline` 字面量改为带键，使其可移动 | 目录 | 已完成：`series` 复核后保留根部（见 directory_plan §2.3）；`_testcom` 带键后移到 `internal/testenv/klinefx` | |

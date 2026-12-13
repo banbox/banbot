@@ -180,24 +180,20 @@ func cloneScalarValues(values map[string]any) (map[string]any, bool) {
 	return out, true
 }
 
-var hashBufPool = sync.Pool{New: func() any { return bytes.NewBuffer(make([]byte, 0, 512)) }}
+var hashBufPool = sync.Pool{New: func() any { b := make([]byte, 0, 512); return &b }}
 
 // ContentHash fingerprints concrete types and values, including missing versus
 // NULL fields, using the same canonical encoding as immutable version stores.
 func ContentHash(value any) (string, error) {
-	if r, ok := value.(VersionRecord); ok {
-		if digest, ok := contentHashRecord(r); ok {
-			return digest, nil
-		}
-	}
-	buffer := hashBufPool.Get().(*bytes.Buffer)
-	buffer.Reset()
-	defer hashBufPool.Put(buffer)
+	bp := hashBufPool.Get().(*[]byte)
+	defer hashBufPool.Put(bp)
 	var active map[visit]bool
-	if err := canonical(buffer, reflect.ValueOf(value), &active); err != nil {
+	b, err := appendCanonical((*bp)[:0], reflect.ValueOf(value), &active)
+	*bp = b
+	if err != nil {
 		return "", err
 	}
-	digest := sha256.Sum256(buffer.Bytes())
+	digest := sha256.Sum256(b)
 	var out [sha256.Size * 2]byte
 	hex.Encode(out[:], digest[:])
 	return string(out[:]), nil
@@ -243,42 +239,39 @@ func typeHeader(t reflect.Type) string {
 	return h
 }
 
-func writeInt(buffer *bytes.Buffer, v int64, suffix byte) {
-	var tmp [24]byte
-	b := strconv.AppendInt(tmp[:0], v, 10)
-	b = append(b, suffix)
-	buffer.Write(b)
+// The append helpers below are the only writers of canonical bytes: the reflective encoder, the map encoder and
+// the VersionRecord fast path all compose them, so every value kind has exactly one encoding.
+
+func appendInt(b []byte, v int64, suffix byte) []byte {
+	return append(strconv.AppendInt(b, v, 10), suffix)
 }
 
-func writeUint(buffer *bytes.Buffer, v uint64, suffix byte) {
-	var tmp [24]byte
-	b := strconv.AppendUint(tmp[:0], v, 10)
-	b = append(b, suffix)
-	buffer.Write(b)
+func appendUint(b []byte, v uint64, suffix byte) []byte {
+	return append(strconv.AppendUint(b, v, 10), suffix)
 }
 
-// writeLenString writes "%d:%s;" without fmt.
-func writeLenString(buffer *bytes.Buffer, s string) {
-	var tmp [24]byte
-	b := strconv.AppendInt(tmp[:0], int64(len(s)), 10)
-	b = append(b, ':')
-	buffer.Write(b)
-	buffer.WriteString(s)
-	buffer.WriteByte(';')
+// appendLenString appends "<len>:<s>;".
+func appendLenString(b []byte, s string) []byte {
+	b = append(strconv.AppendInt(b, int64(len(s)), 10), ':')
+	b = append(b, s...)
+	return append(b, ';')
 }
 
-func writeFloatBits(buffer *bytes.Buffer, f float64) {
-	var tmp [24]byte
-	b := strconv.AppendUint(tmp[:0], math.Float64bits(f), 16)
-	b = append(b, ';')
-	buffer.Write(b)
+func appendFloatBits(b []byte, f float64) []byte {
+	return append(strconv.AppendUint(b, math.Float64bits(f), 16), ';')
+}
+
+func appendBool(b []byte, v bool) []byte {
+	if v {
+		return append(b, "true;"...)
+	}
+	return append(b, "false;"...)
 }
 
 var (
 	typeAnyHeader     = typeHeader(reflect.TypeOf((*any)(nil)).Elem())
 	typeMapStringAny  = reflect.TypeOf(map[string]any(nil))
 	typeVersionRecord = reflect.TypeOf(VersionRecord{})
-	typeMapStrHeader  = typeHeader(typeMapStringAny)
 	typeStringHeader  = typeHeader(reflect.TypeOf(""))
 	typeFloat64Header = typeHeader(reflect.TypeOf(float64(0)))
 	typeInt64Header   = typeHeader(reflect.TypeOf(int64(0)))
@@ -286,63 +279,59 @@ var (
 	typeBoolHeader    = typeHeader(reflect.TypeOf(false))
 )
 
-// canonicalScalar writes the exact bytes canonical() would write for an
-// interface-typed map element holding a basic scalar (nil included). It
-// returns false for anything else, which then takes the reflective path.
-func canonicalScalar(buffer *bytes.Buffer, v any) bool {
+// appendScalarAny appends what appendCanonical produces for an interface-typed map element holding a basic
+// scalar (nil included), without reflection; false means the value needs the reflective encoder.
+func appendScalarAny(b []byte, v any) ([]byte, bool) {
 	switch x := v.(type) {
 	case nil:
-		buffer.WriteString(typeAnyHeader)
-		buffer.WriteString("nil;")
+		b = append(b, typeAnyHeader...)
+		return append(b, "nil;"...), true
 	case float64:
-		buffer.WriteString(typeAnyHeader)
-		buffer.WriteString(typeFloat64Header)
-		writeFloatBits(buffer, x)
+		b = append(b, typeAnyHeader...)
+		b = append(b, typeFloat64Header...)
+		return appendFloatBits(b, x), true
 	case int64:
-		buffer.WriteString(typeAnyHeader)
-		buffer.WriteString(typeInt64Header)
-		writeInt(buffer, x, ';')
+		b = append(b, typeAnyHeader...)
+		b = append(b, typeInt64Header...)
+		return appendInt(b, x, ';'), true
 	case int:
-		buffer.WriteString(typeAnyHeader)
-		buffer.WriteString(typeIntHeader)
-		writeInt(buffer, int64(x), ';')
+		b = append(b, typeAnyHeader...)
+		b = append(b, typeIntHeader...)
+		return appendInt(b, int64(x), ';'), true
 	case string:
-		buffer.WriteString(typeAnyHeader)
-		buffer.WriteString(typeStringHeader)
-		writeLenString(buffer, x)
+		b = append(b, typeAnyHeader...)
+		b = append(b, typeStringHeader...)
+		return appendLenString(b, x), true
 	case bool:
-		buffer.WriteString(typeAnyHeader)
-		buffer.WriteString(typeBoolHeader)
-		if x {
-			buffer.WriteString("true;")
-		} else {
-			buffer.WriteString("false;")
-		}
-	default:
-		return false
+		b = append(b, typeAnyHeader...)
+		b = append(b, typeBoolHeader...)
+		return appendBool(b, x), true
 	}
-	return true
+	return b, false
 }
 
-func canonical(buffer *bytes.Buffer, value reflect.Value, active *map[visit]bool) error {
+// appendCanonical appends the canonical encoding of value. It is the single encoder: map[string]any and
+// VersionRecord are selected by type and routed to their specialised appenders, which write the same bytes the
+// reflective cases below would (pinned by the legacy reference tests and the stored digest fixtures).
+func appendCanonical(b []byte, value reflect.Value, active *map[visit]bool) ([]byte, error) {
 	if !value.IsValid() {
-		buffer.WriteString("nil;")
-		return nil
+		return append(b, "nil;"...), nil
 	}
 	if value.Type() == typeVersionRecord && value.CanInterface() {
-		// Scalar-only records (every K-line/extension row) encode without reflection; the bytes equal the
-		// reflective encoding (pinned by TestRecordHasherMatchesLegacy), type header included.
+		// Scalar-only records (every K-line/extension row) encode without reflection.
 		record := value.Interface().(VersionRecord)
-		if canonicalRecord(buffer, &record) {
-			return nil
+		h := recordHasherPool.Get().(*RecordHasher)
+		out, ok := h.appendRecord(b, &record)
+		recordHasherPool.Put(h)
+		if ok {
+			return out, nil
 		}
 	}
-	buffer.WriteString(typeHeader(value.Type()))
+	b = append(b, typeHeader(value.Type())...)
 	kind := value.Kind()
 	if kind == reflect.Map || kind == reflect.Slice || kind == reflect.Pointer {
 		if value.IsNil() {
-			buffer.WriteString("nil;")
-			return nil
+			return append(b, "nil;"...), nil
 		}
 		var address uintptr
 		if kind == reflect.Map {
@@ -355,82 +344,57 @@ func canonical(buffer *bytes.Buffer, value reflect.Value, active *map[visit]bool
 			*active = make(map[visit]bool)
 		}
 		if (*active)[key] {
-			return fmt.Errorf("factor: cyclic raw value %s", value.Type())
+			return b, fmt.Errorf("factor: cyclic raw value %s", value.Type())
 		}
 		(*active)[key] = true
 		defer delete(*active, key)
 	}
+	var err error
 	switch kind {
 	case reflect.Interface:
 		if value.IsNil() {
-			buffer.WriteString("nil;")
-			return nil
+			return append(b, "nil;"...), nil
 		}
-		return canonical(buffer, value.Elem(), active)
+		return appendCanonical(b, value.Elem(), active)
 	case reflect.Pointer:
-		return canonical(buffer, value.Elem(), active)
+		return appendCanonical(b, value.Elem(), active)
 	case reflect.Map:
+		if value.Type() == typeMapStringAny && value.CanInterface() {
+			h := recordHasherPool.Get().(*RecordHasher)
+			b, err = h.appendValues(b, value.Interface().(map[string]any), active)
+			recordHasherPool.Put(h)
+			return b, err
+		}
 		type entry struct {
 			key   []byte
 			value reflect.Value
-			raw   any
 		}
-		fast := value.Type() == typeMapStringAny && value.CanInterface()
 		entries := make([]entry, 0, value.Len())
-		var scratch bytes.Buffer
-		if fast {
-			// Encode every key into one shared buffer; slices are taken afterwards
-			// because the buffer may grow while keys are appended.
-			type span struct{ from, to int }
-			spans := make([]span, 0, value.Len())
-			for k, v := range value.Interface().(map[string]any) {
-				from := scratch.Len()
-				scratch.WriteString(typeStringHeader)
-				writeLenString(&scratch, k)
-				spans = append(spans, span{from, scratch.Len()})
-				entries = append(entries, entry{raw: v})
+		for _, key := range value.MapKeys() {
+			encoded, err := appendCanonical(nil, key, active)
+			if err != nil {
+				return b, err
 			}
-			all := scratch.Bytes()
-			for i, sp := range spans {
-				entries[i].key = all[sp.from:sp.to:sp.to]
-			}
-		} else {
-			for _, key := range value.MapKeys() {
-				var encoded bytes.Buffer
-				if err := canonical(&encoded, key, active); err != nil {
-					return err
-				}
-				entries = append(entries, entry{key: encoded.Bytes(), value: value.MapIndex(key)})
-			}
+			entries = append(entries, entry{key: encoded, value: value.MapIndex(key)})
 		}
 		slices.SortFunc(entries, func(a, b entry) int { return bytes.Compare(a.key, b.key) })
 		for i := 1; i < len(entries); i++ {
 			if bytes.Equal(entries[i-1].key, entries[i].key) {
-				return fmt.Errorf("factor: map keys have ambiguous logical identity in %s", value.Type())
+				return b, fmt.Errorf("factor: map keys have ambiguous logical identity in %s", value.Type())
 			}
 		}
 		for _, item := range entries {
-			writeInt(buffer, int64(len(item.key)), ':')
-			buffer.Write(item.key)
-			if fast {
-				if canonicalScalar(buffer, item.raw) {
-					continue
-				}
-				holder := item.raw
-				if err := canonical(buffer, reflect.ValueOf(&holder).Elem(), active); err != nil {
-					return err
-				}
-				continue
-			}
-			if err := canonical(buffer, item.value, active); err != nil {
-				return err
+			b = appendInt(b, int64(len(item.key)), ':')
+			b = append(b, item.key...)
+			if b, err = appendCanonical(b, item.value, active); err != nil {
+				return b, err
 			}
 		}
 	case reflect.Slice, reflect.Array:
-		writeInt(buffer, int64(value.Len()), ';')
+		b = appendInt(b, int64(value.Len()), ';')
 		for i := 0; i < value.Len(); i++ {
-			if err := canonical(buffer, value.Index(i), active); err != nil {
-				return err
+			if b, err = appendCanonical(b, value.Index(i), active); err != nil {
+				return b, err
 			}
 		}
 	case reflect.Struct:
@@ -439,29 +403,25 @@ func canonical(buffer *bytes.Buffer, value reflect.Value, active *map[visit]bool
 			if t.Field(i).Tag.Get("hash") == "-" { // derived from identity (e.g. SnapshotSpec.Assets): not content
 				continue
 			}
-			buffer.WriteString(t.Field(i).Name)
-			if err := canonical(buffer, value.Field(i), active); err != nil {
-				return err
+			b = append(b, t.Field(i).Name...)
+			if b, err = appendCanonical(b, value.Field(i), active); err != nil {
+				return b, err
 			}
 		}
 	case reflect.String:
-		writeLenString(buffer, value.String())
+		b = appendLenString(b, value.String())
 	case reflect.Bool:
-		if value.Bool() {
-			buffer.WriteString("true;")
-		} else {
-			buffer.WriteString("false;")
-		}
+		b = appendBool(b, value.Bool())
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
-		writeInt(buffer, value.Int(), ';')
+		b = appendInt(b, value.Int(), ';')
 	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
-		writeUint(buffer, value.Uint(), ';')
+		b = appendUint(b, value.Uint(), ';')
 	case reflect.Float32, reflect.Float64:
-		writeFloatBits(buffer, value.Float())
+		b = appendFloatBits(b, value.Float())
 	case reflect.Complex64, reflect.Complex128:
-		fmt.Fprintf(buffer, "%v;", value.Complex())
+		b = fmt.Appendf(b, "%v;", value.Complex())
 	default:
-		return fmt.Errorf("factor: unsupported raw type %s", value.Type())
+		return b, fmt.Errorf("factor: unsupported raw type %s", value.Type())
 	}
-	return nil
+	return b, nil
 }
