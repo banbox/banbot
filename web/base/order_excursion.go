@@ -8,6 +8,7 @@ import (
 	"github.com/banbox/banbot/calendar"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/series"
+	"github.com/banbox/banbot/web/op"
 	"github.com/banbox/banexg/utils"
 	"github.com/gofiber/fiber/v2"
 )
@@ -30,45 +31,55 @@ type orderExcursion struct {
 	Bars int     `json:"bars"`
 }
 
-func (h klineHandlers) getOrderExcursion(c *fiber.Ctx) error {
+type excursionOut struct {
+	Data *orderExcursion `json:"data"`
+}
+
+// orderExcursionOp measures the adverse and favourable excursion of one closed order over the bars it was open.
+func (h klineHandlers) orderExcursionOp() op.Op {
+	return op.Operation[klineHandlers, excursionArgs, excursionOut]{
+		Meta: op.Meta{Name: "get_order_excursion", Path: "/order_excursion", Level: op.Read, Idempotent: true, NoMCP: true,
+			Summary: "Measure the max adverse and favourable excursion of an order over the bars it was open"},
+		Handle: func(ctx context.Context, h klineHandlers, args excursionArgs) (excursionOut, error) {
+			return h.orderExcursion(ctx, args)
+		}}.Bind(h)
+}
+
+func (h klineHandlers) orderExcursion(ctx context.Context, args excursionArgs) (excursionOut, error) {
 	if err := h.validate(); err != nil {
-		return err
-	}
-	var args excursionArgs
-	if err := VerifyArg(c, &args, ArgQuery); err != nil {
-		return err
+		return excursionOut{}, err
 	}
 	seconds, err := utils.TFToSecSafe(args.TimeFrame)
 	if err != nil || seconds <= 0 || seconds > 31*24*60*60 ||
 		args.EntryMS < 100_000_000_000 || args.ExitMS < args.EntryMS || args.ExitMS >= 10_000_000_000_000 ||
 		!positivePrice(args.Entry) || !positivePrice(args.Exit) {
-		return fiber.NewError(fiber.StatusBadRequest, "invalid order excursion inputs")
+		return excursionOut{}, fiber.NewError(fiber.StatusBadRequest, "invalid order excursion inputs")
 	}
 	exs, symbolErr := ResolveInstrument(h.deps.Symbols, args.InstrumentRef)
 	if symbolErr != nil {
-		return symbolErr
+		return excursionOut{}, symbolErr
 	}
 	starts, end, ok := excursionBarStarts(exs.Calendar(), seconds, args.EntryMS, args.ExitMS)
 	if !ok || len(starts) < 1 || len(starts) > maxExcursionBars {
-		return c.JSON(fiber.Map{"data": nil})
+		return excursionOut{}, nil
 	}
 	start := starts[0]
 	// only instruments of the runtime's markets are measured
 	if _, venueErr := h.exchange(exs); venueErr != nil {
-		return fiber.ErrNotFound
+		return excursionOut{}, fiber.ErrNotFound
 	}
 	query, release, queryErr := h.queries(exs)
 	if queryErr != nil {
-		return queryErr
+		return excursionOut{}, queryErr
 	}
 	defer release()
-	ctx, cancel := context.WithTimeout(c.UserContext(), 3*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	rows, readErr := series.On(query.WithReadContext(ctx)).Read(ctx, series.ReadRequest{Ins: exs, TimeFrame: args.TimeFrame, Fields: []string{"high", "low"}, StartMS: start, EndMS: end, Limit: maxExcursionBars, WithUnfinished: false})
 	if readErr != nil {
-		return readErr
+		return excursionOut{}, readErr
 	}
-	return c.JSON(fiber.Map{"data": measureExcursionBars(args, rows, starts)})
+	return excursionOut{Data: measureExcursionBars(args, rows, starts)}, nil
 }
 
 // excursionBarStarts lists the start times of the bars of timeframe tfSecs fully after the entry and before the

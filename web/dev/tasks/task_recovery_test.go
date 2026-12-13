@@ -2,6 +2,7 @@ package tasks
 
 import (
 	"fmt"
+	"github.com/banbox/banbot/web/workspace/devapi"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -51,7 +52,7 @@ func TestTaskRecoveryPublishesInterruptedStatus(t *testing.T) {
 		if body.Status != wtask.StatusInterrupted || body.Progress != original.Progress || body.CanCancel {
 			t.Fatalf("HTTP task = %+v", body)
 		}
-		result := callMCP(t, registry, mcp.Read, "get_task_center_status", common.McpTaskArgs{TaskID: original.ID})
+		result := callMCP(t, registry, mcp.Read, "get_task_center_status", devapi.McpTaskArgs{TaskID: original.ID})
 		center, ok := resultData[taskStatusOut](t, result)
 		if result.Error != nil || !ok || center.Stage != "interrupted" || center.Status != body.Status || center.Progress != original.Progress {
 			t.Fatalf("MCP task center result = %+v", result)

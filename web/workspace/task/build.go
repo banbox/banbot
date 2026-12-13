@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"time"
 
 	"github.com/banbox/banbot/orm/ormu"
@@ -109,4 +110,29 @@ func (info *BuildInfo) OpenArtifact(base, path string) (*os.File, error) {
 		return nil, ErrArtifactGone
 	}
 	return file, nil
+}
+
+// ArtifactStatus is the downloadable file a finished build task produced.
+type ArtifactStatus struct {
+	TaskID    int64  `json:"task_id"`
+	Stage     string `json:"stage"`
+	Available bool   `json:"available"`
+	Name      string `json:"name"`
+	OS        string `json:"os"`
+	Arch      string `json:"arch"`
+	Size      int64  `json:"size"`
+	Partial   bool   `json:"partial"`
+	Download  string `json:"download"`
+}
+
+// ArtifactOf describes the build artifact of a task; ok is false for any other task.
+func ArtifactOf(task *ormu.Task) (ArtifactStatus, bool) {
+	info, ok := ParseBuild(task)
+	if !ok || task.Mode != ModeBuild {
+		return ArtifactStatus{}, false
+	}
+	stage, _ := Lifecycle(task.Status)
+	return ArtifactStatus{TaskID: task.ID, Stage: stage, Available: info.Artifact && task.Status == ormu.BtStatusDone,
+		Name: info.Name, OS: info.OS, Arch: info.Arch, Size: info.Size, Partial: info.Partial,
+		Download: "/api/dev/task_artifact?id=" + strconv.FormatInt(task.ID, 10)}, true
 }

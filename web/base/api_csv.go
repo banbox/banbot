@@ -1,6 +1,7 @@
 package base
 
 import (
+	"context"
 	"encoding/csv"
 	"io"
 	"mime"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/fsx"
+	"github.com/banbox/banbot/web/op"
 	"github.com/gofiber/fiber/v2"
 )
 
@@ -21,11 +23,26 @@ type csvRow struct {
 }
 
 // RegApiCsvAt registers CSV endpoints against one explicit runtime data root.
-func RegApiCsvAt(api fiber.Router, dataDir string) {
+// The upload writes into the data directory: uploadGuards run ahead of it, on top of whatever guards api carries.
+func RegApiCsvAt(api fiber.Router, dataDir string, opts op.FiberOptions, uploadGuards ...fiber.Handler) {
 	h := csvHandlers{dataDir: dataDir}
-	api.Post("/csv/upload", h.postCsvUpload)
-	api.Get("/csv/list", h.getCsvList)
-	api.Post("/csv/data", h.postCsvData)
+	// the upload is a multipart form, which the JSON operation adapter cannot decode
+	api.Post("/csv/upload", append(uploadGuards, h.postCsvUpload)...)
+	op.Fiber(api, opts, h.csvOps()...)
+}
+
+func (h csvHandlers) csvOps() []op.Op {
+	return []op.Op{
+		op.Operation[csvHandlers, struct{}, csvListOut]{
+			Meta:   op.Meta{Name: "list_csv_files", Path: "/csv/list", Level: op.Read, Idempotent: true, NoMCP: true, Summary: "List the CSV indicator files of the data directory"},
+			Handle: func(_ context.Context, h csvHandlers, _ struct{}) (csvListOut, error) { return h.csvList() },
+		}.Bind(h),
+		op.Operation[csvHandlers, CsvDataArgs, csvDataOut]{
+			Meta: op.Meta{Name: "read_csv_data", Method: "POST", Path: "/csv/data", Level: op.Read, Idempotent: true, NoMCP: true,
+				Summary: "Read a CSV indicator file normalised to a K-line timeframe"},
+			Handle: func(_ context.Context, h csvHandlers, in CsvDataArgs) (csvDataOut, error) { return h.csvData(in) },
+		}.Bind(h),
+	}
 }
 
 type csvHandlers struct{ dataDir string }
@@ -78,19 +95,31 @@ func (h csvHandlers) postCsvUpload(c *fiber.Ctx) error {
 	})
 }
 
+type csvListOut struct {
+	Code int                      `json:"code"`
+	Data []map[string]interface{} `json:"data"`
+}
+
+type csvDataOut struct {
+	Code    int                  `json:"code"`
+	Data    []map[string]float64 `json:"data"`
+	Columns []string             `json:"columns"`
+	Summary map[string]any       `json:"summary"`
+}
+
 /*
-getCsvList 获取CSV云端指标列表
+csvList 获取CSV云端指标列表
 扫描BanDataDir/csv/目录下的所有csv文件
 */
-func (h csvHandlers) getCsvList(c *fiber.Ctx) error {
+func (h csvHandlers) csvList() (csvListOut, error) {
 	csvDir := h.csvDir()
 	if err := fsx.EnsureDir(csvDir, 0755); err != nil {
-		return err
+		return csvListOut{}, err
 	}
 
 	entries, err := os.ReadDir(csvDir)
 	if err != nil {
-		return err
+		return csvListOut{}, err
 	}
 
 	result := make([]map[string]interface{}, 0)
@@ -110,10 +139,7 @@ func (h csvHandlers) getCsvList(c *fiber.Ctx) error {
 		})
 	}
 
-	return c.JSON(fiber.Map{
-		"code": 200,
-		"data": result,
-	})
+	return csvListOut{Code: 200, Data: result}, nil
 }
 
 type CsvDataArgs struct {
@@ -126,25 +152,20 @@ type CsvDataArgs struct {
 }
 
 /*
-postCsvData 获取CSV数据，按kline时间范围和周期进行标准化
+csvData 获取CSV数据，按kline时间范围和周期进行标准化
 */
-func (h csvHandlers) postCsvData(c *fiber.Ctx) error {
-	var args CsvDataArgs
-	if err := VerifyArg(c, &args, ArgBody); err != nil {
-		return err
-	}
-
+func (h csvHandlers) csvData(args CsvDataArgs) (csvDataOut, error) {
 	csvPath, err := csvFilePath(h.csvDir(), args.Name)
 	if err != nil {
-		return err
+		return csvDataOut{}, err
 	}
 	if _, err := os.Stat(csvPath); os.IsNotExist(err) {
-		return &fiber.Error{Code: fiber.StatusNotFound, Message: "csv file not found: " + args.Name}
+		return csvDataOut{}, &fiber.Error{Code: fiber.StatusNotFound, Message: "csv file not found: " + args.Name}
 	}
 
 	file, err := os.Open(csvPath)
 	if err != nil {
-		return err
+		return csvDataOut{}, err
 	}
 	defer file.Close()
 
@@ -153,7 +174,7 @@ func (h csvHandlers) postCsvData(c *fiber.Ctx) error {
 	// 读取表头
 	headers, err := reader.Read()
 	if err != nil {
-		return &fiber.Error{Code: fiber.StatusBadRequest, Message: "failed to read csv headers"}
+		return csvDataOut{}, &fiber.Error{Code: fiber.StatusBadRequest, Message: "failed to read csv headers"}
 	}
 
 	// 找到time列索引
@@ -172,7 +193,7 @@ func (h csvHandlers) postCsvData(c *fiber.Ctx) error {
 		}
 	}
 	if timeIdx < 0 {
-		return &fiber.Error{Code: fiber.StatusBadRequest, Message: "time column not found in csv"}
+		return csvDataOut{}, &fiber.Error{Code: fiber.StatusBadRequest, Message: "time column not found in csv"}
 	}
 
 	// 确定要读取的值列
@@ -247,12 +268,7 @@ func (h csvHandlers) postCsvData(c *fiber.Ctx) error {
 	fileSummary["request_end_ms"] = args.EndMS
 
 	if len(rows) == 0 {
-		return c.JSON(fiber.Map{
-			"code":    200,
-			"data":    []interface{}{},
-			"columns": valueCols,
-			"summary": fileSummary,
-		})
+		return csvDataOut{Code: 200, Data: []map[string]float64{}, Columns: valueCols, Summary: fileSummary}, nil
 	}
 
 	// 按时间排序
@@ -267,12 +283,7 @@ func (h csvHandlers) postCsvData(c *fiber.Ctx) error {
 	// 标准化数据到kline周期
 	result := normalizeToKlineTF(rows, klineTFMS, csvTFMS, args.StartMS, args.EndMS, valueCols)
 
-	return c.JSON(fiber.Map{
-		"code":    200,
-		"data":    result,
-		"columns": valueCols,
-		"summary": fileSummary,
-	})
+	return csvDataOut{Code: 200, Data: result, Columns: valueCols, Summary: fileSummary}, nil
 }
 
 // detectTimeFrame 检测CSV数据的时间周期（毫秒）

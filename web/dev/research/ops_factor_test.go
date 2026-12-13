@@ -3,6 +3,8 @@ package research
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/banbox/banbot/web/base"
+	"github.com/banbox/banbot/web/workspace/devapi"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -29,7 +31,7 @@ func TestFactorCatalogAndMCPMatch(t *testing.T) {
 	}
 	registry := mcpRegistry(&Handlers{})
 	for _, want := range catalog {
-		for _, args := range []common.McpStrategyArgs{{Name: want.ID}, {Name: want.Name, Engine: config.EngineFactor}} {
+		for _, args := range []devapi.McpStrategyArgs{{Name: want.ID}, {Name: want.Name, Engine: config.EngineFactor}} {
 			got := callMCP(t, registry, mcp.Read, "get_strategy_params", args)
 			wantJSON, _ := json.Marshal(want)
 			var wantAny any
@@ -43,7 +45,7 @@ func TestFactorCatalogAndMCPMatch(t *testing.T) {
 
 func TestFactorWorkbenchCompilerDiagnostics(t *testing.T) {
 	app := fiber.New()
-	op.Fiber(app, op.FiberOptions{}, (&Handlers{}).factorAuthOps()[0])
+	op.Fiber(app, op.FiberOptions{Principal: base.OwnerPrincipal}, (&Handlers{}).factorAuthOps()[0])
 	spec := "schema_version: 1\ntimeframe: 1h\nbindings: {close: {source: kline, timeframe: 1h}}\n"
 	for _, tc := range []struct {
 		raw    string
@@ -98,7 +100,7 @@ func TestFactorResearchAccessAndArtifactPaging(t *testing.T) {
 	request(http.MethodGet, "/factor_research", "", false, 401)
 	request(http.MethodPost, "/factor_validate", "", false, 401)
 	request(http.MethodPost, "/factor_research", "", true, 403)
-	server.factorResearch.enabled = true
+	server.factorResearch.Enabled = true
 	request(http.MethodPost, "/factor_research", "http://different-origin", true, 403)
 	request(http.MethodGet, "/factor_research/id?id=../../outside", "", true, 400)
 	request(http.MethodGet, "/factor_research/artifact?kind=../../outside", "", true, 400)
@@ -132,7 +134,7 @@ func TestFactorResearchAccessAndArtifactPaging(t *testing.T) {
 
 func TestFactorDraftHTTPAddsPolicyAndRespectsClearedOverlay(t *testing.T) {
 	app := fiber.New()
-	op.Fiber(app, op.FiberOptions{}, (&Handlers{}).factorParamsOp())
+	op.Fiber(app, op.FiberOptions{Principal: base.OwnerPrincipal}, (&Handlers{}).factorParamsOp())
 	body := map[string]any{
 		"configs": map[string]string{
 			"@config.yml":       "run_policy: [{engine: factor, name: momentum-vol}]",

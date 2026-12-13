@@ -29,33 +29,6 @@ type (
 	}
 )
 
-const (
-	ArgQuery = 1
-	ArgBody  = 2
-)
-
-func VerifyArg(c *fiber.Ctx, out interface{}, from int) error {
-	var err error
-	if from == ArgQuery {
-		err = c.QueryParser(out)
-	} else if from == ArgBody {
-		err = c.BodyParser(out)
-	} else {
-		return fmt.Errorf("unsupport arg source: %v", from)
-	}
-
-	if err != nil {
-		return &fiber.Error{
-			Code:    fiber.StatusBadRequest,
-			Message: err.Error(),
-		}
-	}
-	if err2 := Validate(out); err2 != nil {
-		return err2
-	}
-	return nil
-}
-
 func Validate(data interface{}) *BadFields {
 	errArr := val.Struct(data)
 	if errArr != nil {

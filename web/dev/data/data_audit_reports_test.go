@@ -3,6 +3,7 @@ package data
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/banbox/banbot/web/workspace/httpguard"
 	"io"
 	"net/http/httptest"
 	"os"
@@ -31,7 +32,7 @@ func dataAuditTestApp(dir string) *fiber.App {
 		Env: &rtenv.Env{Config: config.NewSpecWithDirs(nil, dir, "")},
 	}}}
 	app := fiber.New()
-	MountStrictWith(app.Group("/api/dev"), server.AuditOps())
+	httpguard.MountStrict(app.Group("/api/dev"), server.AuditOps())
 	return app
 }
 

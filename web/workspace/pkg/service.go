@@ -591,3 +591,8 @@ func (p *Service) File(id string) (path string, status Status, size int64, err e
 	}
 	return path, status, info.Size(), nil
 }
+
+// IDIn names one package task.
+type IDIn struct {
+	ID string `json:"id" query:"id" validate:"required,len=26,lowercase,alphanum" jsonschema:"Package task ID returned by create_deploy_package"`
+}

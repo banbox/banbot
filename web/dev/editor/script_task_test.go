@@ -64,7 +64,7 @@ func TestScriptRunTaskPagesAndIsIdempotent(t *testing.T) {
 		t.Fatalf("done view: %+v", done)
 	}
 	// The row is visible through the task center with its reproduction record.
-	task, err := s.scriptRunTask(t.Context(), view.TaskID)
+	task, err := s.scriptRuns.Task(t.Context(), view.TaskID)
 	if err != nil || task.Config != prog.Source || task.Mode != ScriptRunMode {
 		t.Fatalf("task row: %+v %v", task, err)
 	}

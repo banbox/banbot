@@ -283,6 +283,48 @@ export interface DevDelBtReportsInput {
 
 export type DevDelBtReportsOutput = { fail: number; success: number; };
 
+export interface DevGetBacktestSnapshotInput {
+	task_id: number;
+	config?: boolean;
+}
+
+export type DevGetBacktestSnapshotOutput = Record<string, unknown>;
+
+export interface DevGetBacktestBatchUiInput {
+	batch_id: string;
+}
+
+export type DevGetBacktestBatchUiOutput = { ids: null | Array<number>; };
+
+export interface DevCompareMetricsInput {
+	ids: string;
+}
+
+export type DevCompareMetricsOutput = null | { differences: null | Array<string>; tasks: null | Array<{ hasAssets: boolean; id: number; inputs: Record<string, unknown>; metrics: Record<string, null | number>; status: number; }>; };
+
+export interface DevGetBtFactorTimelineInput {
+	task_id: number;
+	result?: number;
+	line?: number;
+	cursor?: string;
+	limit?: number;
+}
+
+export type DevGetBtFactorTimelineOutput = { acceptance?: null | Array<number>; ambiguous?: boolean; decision?: null | Array<number>; decisions: null | Array<{ line: number; portfolioId: string; time: number; }>; more: boolean; next_cursor?: string; panel?: null | Array<{ Column: string; SID: number; Validity: string; Value: null | Array<number>; }>; panelTruncated?: boolean; partial: boolean; resolved?: null | Array<number>; };
+
+export interface DevCompareBacktestResultsUiInput {
+	left_task_id?: number;
+	right_task_id?: number;
+}
+
+export type DevCompareBacktestResultsUiOutput = { difference?: null | { left: null | { json: string; truncated?: boolean; }; path: string; right: null | { json: string; truncated?: boolean; }; }; equal: boolean; version: number; };
+
+export interface DevGetBtResearchCurveInput {
+	task_id?: number;
+}
+
+export type DevGetBtResearchCurveOutput = null | { dailyEquity: null | Array<Array<number>>; plots: { labels: null | Array<string>; real: null | Array<number>; }; };
+
 export interface DevBacktestPreflightUiInput {
 	configs: Record<string, string>;
 	paths?: null | Array<string>;
@@ -305,13 +347,6 @@ export interface DevGetDownloadTaskInput {
 
 export type DevGetDownloadTaskOutput = { createAt: number; id: number; maintenance: null | { archive?: string; events?: null | Array<string>; failure?: string; failure_code?: string; market?: string; records?: null | number; stage: string; updated_at: number; venue?: string; }; pairs: string; periods: string; progress: number; startAt: number; status: number; stopAt: number; };
 
-export interface DevGetBacktestSnapshotInput {
-	task_id: number;
-	config?: boolean;
-}
-
-export type DevGetBacktestSnapshotOutput = Record<string, unknown>;
-
 export interface DevCancelBacktestInput {
 	task_id?: number;
 }
@@ -332,18 +367,6 @@ export interface DevRunBacktestGridInput {
 }
 
 export type DevRunBacktestGridOutput = { batchId: string; ids: null | Array<number>; };
-
-export interface DevGetBacktestBatchUiInput {
-	batch_id: string;
-}
-
-export type DevGetBacktestBatchUiOutput = { ids: null | Array<number>; };
-
-export interface DevCompareMetricsInput {
-	ids: string;
-}
-
-export type DevCompareMetricsOutput = null | { differences: null | Array<string>; tasks: null | Array<{ hasAssets: boolean; id: number; inputs: Record<string, unknown>; metrics: Record<string, null | number>; status: number; }>; };
 
 export interface DevGetOptimizeTrialsInput {
 	task_id: number;
@@ -408,16 +431,6 @@ export interface DevCancelOptimizeInput {
 
 export type DevCancelOptimizeOutput = { task_id: number; };
 
-export interface DevGetBtFactorTimelineInput {
-	task_id: number;
-	result?: number;
-	line?: number;
-	cursor?: string;
-	limit?: number;
-}
-
-export type DevGetBtFactorTimelineOutput = { acceptance?: null | Array<number>; ambiguous?: boolean; decision?: null | Array<number>; decisions: null | Array<{ line: number; portfolioId: string; time: number; }>; more: boolean; next_cursor?: string; panel?: null | Array<{ Column: string; SID: number; Validity: string; Value: null | Array<number>; }>; panelTruncated?: boolean; partial: boolean; resolved?: null | Array<number>; };
-
 export interface DevBtDataDraftInput {
 	configs?: Record<string, string>;
 	paths?: null | Array<string>;
@@ -429,25 +442,12 @@ export interface DevBtDataDraftInput {
 
 export type DevBtDataDraftOutput = { config: string; source: { config_fingerprint?: unknown; data_source?: unknown; end_ms: number; input_fingerprint?: unknown; pair?: string; sid?: number; start_ms: number; strategy_version?: unknown; task_id?: number; timeframe?: string; trial_id?: string; }; };
 
-export interface DevCompareBacktestResultsUiInput {
-	left_task_id?: number;
-	right_task_id?: number;
-}
-
-export type DevCompareBacktestResultsUiOutput = { difference?: null | { left: null | { json: string; truncated?: boolean; }; path: string; right: null | { json: string; truncated?: boolean; }; }; equal: boolean; version: number; };
-
 export interface DevGetBtBenchmarkInput {
 	task_id?: number;
 	symbol?: string;
 }
 
 export type DevGetBtBenchmarkOutput = Record<string, unknown>;
-
-export interface DevGetBtResearchCurveInput {
-	task_id?: number;
-}
-
-export type DevGetBtResearchCurveOutput = null | { dailyEquity: null | Array<Array<number>>; plots: { labels: null | Array<string>; real: null | Array<number>; }; };
 
 export interface DevScriptApiListInput {
 }

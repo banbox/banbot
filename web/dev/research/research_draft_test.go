@@ -2,6 +2,7 @@ package research
 
 import (
 	"fmt"
+	"github.com/banbox/banbot/web/workspace/optimize"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -52,7 +53,7 @@ llm_models:
 	if addErr != nil {
 		t.Fatal(addErr)
 	}
-	var response draftOut
+	var response wresearch.DraftOut
 	endpoint := fmt.Sprintf("bt_optimize_draft?task_id=%d", task.ID)
 	optimizeTestRequest(t, app, http.MethodGet, endpoint, nil, 200, &response)
 	source := response.Source
@@ -84,7 +85,7 @@ llm_models:
 	if queryErr != nil || len(tasks) != 0 {
 		t.Fatalf("reading a draft queued optimization: %v, %v", tasks, queryErr)
 	}
-	var submitted optRunOut
+	var submitted optimize.RunOut
 	const configPath = "@config.yml"
 	input := map[string]any{"source_task_id": task.ID, "paths": []string{configPath}}
 	markerStart := strings.Index(response.Config, wresearch.Redaction)
@@ -132,7 +133,7 @@ func TestOptimizeTrialDraftSourceIdentity(t *testing.T) {
 	s, app := optimizeTestServer(t)
 	regAPI(s, app.Group("/api/dev"))
 	const secret = "trial-fixture-credential"
-	id, err := s.SubmitOptimize(t.Context(), OptimizeRequest{
+	id, err := s.SubmitOptimize(t.Context(), optimize.Request{
 		Configs: map[string]string{"@config.yml": strings.Replace(optimizeTestConfig, "postgres://local/test", "postgres://test:"+secret+"@localhost/db", 1)},
 	})
 	if err != nil {
@@ -150,7 +151,7 @@ func TestOptimizeTrialDraftSourceIdentity(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, common.OptimizeResultsDir, "opt_2024.log.trials.jsonl"), []byte(trial), 0600); err != nil {
 		t.Fatal(err)
 	}
-	var response trialDraftOut
+	var response wresearch.TrialDraftOut
 	optimizeTestRequest(t, app, http.MethodGet, fmt.Sprintf("opt_trial_draft?id=%d&trial=abcdefghijkl", id), nil, 200, &response)
 	source := response.Source
 	if source.TaskID != id || source.TrialID != "abcdefghijkl" || source.StartMS != 1704067200123 ||
@@ -186,9 +187,9 @@ func TestDataBacktestDraftSourceIdentity(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(s.DataDir(), "config.yml"), []byte(config), 0600); err != nil {
 		t.Fatal(err)
 	}
-	args := dataDraftArgs{Paths: []string{"@config.yml"},
+	args := wresearch.DataDraftArgs{Paths: []string{"@config.yml"},
 		SID: 7, Timeframe: "1m", StartMS: 1704067200123, EndMS: 1704153600456}
-	var response draftOut
+	var response wresearch.DraftOut
 	optimizeTestRequest(t, app, http.MethodPost, "bt_data_draft", args, 200, &response)
 	source := response.Source
 	if source.SID != args.SID || source.Pair != pair || source.Timeframe != args.Timeframe ||

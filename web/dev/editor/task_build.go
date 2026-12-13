@@ -1,53 +1,18 @@
 package editor
 
 import (
-	"errors"
-	"mime"
-	"net/http"
+	"context"
+	"github.com/banbox/banbot/web/workspace/devapi"
 	"os"
 	"path/filepath"
-	"strconv"
-	"strings"
 
 	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banbot/web/dev/common"
+	"github.com/banbox/banbot/web/op"
 	tasks "github.com/banbox/banbot/web/workspace/task"
 	"github.com/gofiber/fiber/v2"
 	"go.uber.org/zap"
 )
-
-func (s *Handlers) buildOutputPath(raw, targetOS string) (string, error) {
-	if raw == "" {
-		return os.Executable()
-	}
-	if targetOS == "windows" && !strings.HasSuffix(raw, ".exe") {
-		raw += ".exe"
-	}
-	path, err := s.ProjectPath(raw)
-	if err != nil {
-		return "", &editorError{Status: http.StatusBadRequest, Message: "Invalid build output path"}
-	}
-	dir := s.DataDir()
-	if !strings.HasPrefix(raw, "$") && !strings.HasPrefix(raw, "@") {
-		dir, err = s.GetRootDir()
-		if err != nil {
-			return "", err
-		}
-	}
-	root, err := filepath.EvalSymlinks(dir)
-	if err != nil {
-		return "", err
-	}
-	parent, err := filepath.EvalSymlinks(filepath.Dir(path))
-	if err != nil || !common.PathWithin(parent, root) {
-		return "", &editorError{Status: http.StatusBadRequest, Message: "Invalid build output directory"}
-	}
-	path = filepath.Join(parent, filepath.Base(path))
-	if info, err := os.Lstat(path); (err == nil && !info.Mode().IsRegular()) || (err != nil && !errors.Is(err, os.ErrNotExist)) {
-		return "", &editorError{Status: http.StatusBadRequest, Message: "Invalid build output file"}
-	}
-	return path, nil
-}
 
 func (s *Handlers) FinishBuildTask(id int64, info *common.BuildTaskInfo, output []byte, outputPath string, buildErr error) {
 	if err := s.WriteBuildResult(id, info.Finish(output, outputPath, buildErr), info); err != nil {
@@ -71,18 +36,13 @@ func (s *Handlers) BuildTaskDetails(task *ormu.Task) (*common.TaskCenterBuild, s
 }
 
 func (s *Handlers) openBuildArtifact(info *common.BuildTaskInfo) (*os.File, error) {
-	path, err := s.buildOutputPath(info.Target, info.OS)
+	path, err := s.Project().BuildOutput(info.Target, info.OS)
 	if err != nil || filepath.Base(path) != info.Name {
 		return nil, fiber.ErrNotFound
 	}
-	base := filepath.Dir(path)
-	if info.Target != "" {
-		base = s.DataDir()
-		if !strings.HasPrefix(info.Target, "$") && !strings.HasPrefix(info.Target, "@") {
-			if base, err = s.GetRootDir(); err != nil {
-				return nil, fiber.ErrNotFound
-			}
-		}
+	base, err := s.Project().BuildArtifactBase(info.Target, path)
+	if err != nil {
+		return nil, fiber.ErrNotFound
 	}
 	file, err := info.OpenArtifact(base, path)
 	if err != nil {
@@ -91,25 +51,26 @@ func (s *Handlers) openBuildArtifact(info *common.BuildTaskInfo) (*os.File, erro
 	return file, nil
 }
 
-func (s *Handlers) GetBuildArtifact(c *fiber.Ctx) error {
-	id, err := strconv.ParseInt(c.Query("id"), 10, 64)
-	if err != nil {
-		return fiber.NewError(fiber.StatusBadRequest, "invalid task ID")
-	}
-	task, err := s.LookupCenterTask(c.UserContext(), id)
-	if err != nil {
-		return err
-	}
-	info, ok := tasks.ParseBuild(task)
-	if task.Mode != common.BuildTaskMode || task.Status != ormu.BtStatusDone || !ok || !info.Artifact {
-		return fiber.ErrNotFound
-	}
-	file, err := s.openBuildArtifact(info)
-	if err != nil {
-		return err
-	}
-	c.Set(fiber.HeaderCacheControl, "no-store")
-	c.Set(fiber.HeaderContentDisposition, mime.FormatMediaType("attachment", map[string]string{"filename": info.Name}))
-	c.Set(fiber.HeaderContentType, fiber.MIMEOctetStream)
-	return c.SendStream(file)
+type buildArtifactIn struct {
+	ID int64 `json:"id" query:"id" validate:"required,gt=0"`
+}
+
+// BuildArtifactOp downloads the artifact of a finished build task.
+func (s *Handlers) BuildArtifactOp() op.Op {
+	return devapi.Bind(s, devapi.ReadMeta("get_task_artifact", "/task_artifact", "Download the artifact of a finished build task"),
+		func(ctx context.Context, in buildArtifactIn) (op.Reply, error) {
+			task, err := s.LookupCenterTask(ctx, in.ID)
+			if err != nil {
+				return nil, err
+			}
+			info, ok := tasks.ParseBuild(task)
+			if task.Mode != common.BuildTaskMode || task.Status != ormu.BtStatusDone || !ok || !info.Artifact {
+				return nil, fiber.ErrNotFound
+			}
+			file, err := s.openBuildArtifact(info)
+			if err != nil {
+				return nil, err
+			}
+			return op.Stream{ContentType: fiber.MIMEOctetStream, Filename: info.Name, NoStore: true, Body: file}, nil
+		})
 }
