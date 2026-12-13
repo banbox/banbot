@@ -227,6 +227,7 @@
 | W10-CLONES | XC-12 克隆族逐对核对：用 dupl/AST 指纹扫描全仓，合并语义一致的重复实现，语义不同的注明原因；新增克隆检测守卫（阈值只许收紧） | XC-12(续) | 已合并 | refactor/w10-clones 834372d3；AST 指纹克隆扫描 + `TestCloneFamilies`（白名单只许减少）；21 族中合并 8 族（data/source 轮询、statarb 注水/校验、DeepCopy、live 版本记录、限价穿越价），热路径 limitCrossPrice 内联零分配；余 13 族在 orm/execution/store，orm 部分转交 W10-ORMFIN |
 | W10-FAKES | XC-11：只为取数/存元数据而依赖真实 PG/QuestDB 的单元测试改用消费方小接口的内存假实现，真库测试只保留后端契约/WAL/端到端；统计迁移前后无库可跑的测试数 | XC-11(续) | 进行中 | |
 | W10-DOCAUDIT | doc/project 与 bandoc 逐章对照当前代码（包路径、类型名、命令/配置键、守卫列表）；bandoc 站点构建与死链检查 | 文档 | 进行中 | |
+| W10-STORECLONE | execution/store 剩余两族克隆（期权到期 / 终结结算对）合并或注明原因；FND-13 收尾：`runtime/lifecycle.go` 的 `OnCloseWait` 汇合列表并入 `internal/shutdown.Stack` | XC-12, FND-13(续) | 进行中 | |
 | W10-CLI | 命令按 `cli/<group>` 拆子包、每个命令自有 Options（`Bind/Validate`）取代 `CmdArgs` 上帝结构（config 中保留的部分一并收敛）、MCP 安装/诊断工具移出 entry | ENT-6 | 已合并 | refactor/w10-cli 1c385c17；98 条命令表面由 golden 测试锁定由 golden 测试锁定；顺带修复 kline 工具忽略 --pairs/--timeframes/--tables 的旧缺陷 |
 | W10-BARPOLICY | Trader 回测/实盘分叉改为注入 `BarPolicy`（BeforeBar/Delay/Parallelism/Logging），串行/并行共用同一 runAccount 流水线 | BIZ-8 | 已合并 | refactor/w10-barpolicy 4fa1ed40；`BarPolicy`（backtest/live/plain）构造时选定一次，串行/并行共用 `runAccount` 流水线、仅调度器不同（`fanOut` 按最小 key 报错，确定性）；删除 backtestMode/liveMode/parallelOnBar 等分叉；allocs 持平或更少 |
 | W8-LONGFN | 圈复杂度热点拆分 + 复杂度门禁 | ENT-3(续), XC-6, ORM-10(非 orm) | 已合并 | refactor/w8-longfn 24f3cef9；允许范围内 ≥60 的函数 14→0、≥30 的 106→86、最大 95→49；`complexity_test.go`（阈值 40、只降不升、与 gocyclo 对齐）；合并后 A/B 发现 `Book.Trade` 拆分使每笔成交逃逸到堆（BookTrade 0→3 allocs、+177%），已恢复为单函数并在复杂度白名单注明原因（其余拆分保留） |
