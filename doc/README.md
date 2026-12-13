@@ -34,9 +34,6 @@ text, err := kb.GetKB("cn", "ts", "factor")
 
 | 文件 | 内容 |
 |------|------|
-| [multi_market_arch.md](multi_market_arch.md) | 多市场（加密、股票、期货、外汇、债券、期权）目标架构 |
-| [runtime_context.md](runtime_context.md) | `Process -> Runtime` 运行时所有权与生命周期 |
-| [db.md](db.md) | QuestDB / TimescaleDB 双后端、WAL 规则、表替换 |
 | [cn_markets/](cn_markets/readme.md) | 国内股票/期货的数据源、柜台接入与期货交易规则（纯参考资料） |
 | [banio.md](banio.md) | BanIO TCP 通信层 |
 | [help_ui.md](help_ui.md) | WebUI（SvelteKit）项目结构与风格 |
@@ -54,7 +51,6 @@ text, err := kb.GetKB("cn", "ts", "factor")
 | 文件 | 内容 |
 |------|------|
 | [factor_expression_guide.md](factor_expression_guide.md) | 表达式与 Go builder 使用指南 |
-| [factor_expression_architecture.md](factor_expression_architecture.md) | 表达式编译与执行的设计原理 |
 | [factor_indicators.md](factor_indicators.md) | 因子图内置技术指标 |
 | [factor_portfolio_guide.md](factor_portfolio_guide.md) | 组合、换仓与持仓生命周期 |
 | [factor_research_extensions.md](factor_research_extensions.md) | 研究扩展与原生 Go 接口 |

@@ -510,7 +510,6 @@ QuestDB 自定义时序删除不是“永远逻辑删除”，也不是每次删
 
 - `orm.NewDataSeriesFromKline(...)`
 - `orm.NewDataSeriesFromInfoKline(...)`
-- `orm.KlineToDataSeries(...)`
 
 因此无论来源是内置 kline 还是第三方数据，进入 `Trader` 之后都先按统一 `DataSeries` 处理。
 
