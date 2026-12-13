@@ -7,6 +7,7 @@ Machine-readable CLI output is a versioned contract: every document carries a `s
 | [Query envelope](#query-envelope) | `--json` | stdout | envelope `version` 1 |
 | [`tool validate-config`](#bot-tool-validate-config-json) | `--json` | stdout (`data`) | 1 |
 | [`version`](#bot-version-json) | `--json` | stdout (`data`) | 1 |
+| [Catalog and coverage queries](#catalog-and-coverage-queries) | `--json` | stdout (`data`) | 1 |
 | [Progress lines](#progress-lines) | `--progress-format json` | stdout or `--progress-fd` | 1 |
 | [Fatal error line](#fatal-error-line) | `--error-format json` | stderr | 1 |
 
@@ -63,6 +64,20 @@ Compiled-in constants only; no database, file or network is touched.
 ```
 
 `bt_feature_level` is `core.BtFeatureLevel` (backtest capability level, see [the backtest guide](./backtest.md)); `wire_version` is the BanIO wire version (peers of another version refuse each other); `exec_schema` is the execution store schema this build reads and writes; `migrations.*.versions` are the `-- version N` sections of the embedded PostgreSQL/TimescaleDB and QuestDB migration scripts. `build` is the VCS stamp the Go toolchain embeds; its fields are empty/false for `go run` or builds without VCS information.
+
+## Catalog and coverage queries
+
+The `--json` output of `bot tool symbols`, `markets`, `calendar`, `ranges`, `sid export` and `sid verify` (implemented by `orm/readmodel`; the compatibility promise is in [Database](./database.md#read-only-catalog-and-coverage)). Every `data` carries `schema_version` (1) and `backend` (`questdb`/`timescale`), and lists are always arrays; ordering and cursors (pass the previous page's `next`, an empty string is the last page) are part of the contract. Query error codes: `invalid_arguments` (including a bad `--cursor`, an unconfigured `--market` and an out-of-range `--limit`), `invalid_config`, `database_unavailable`, `database_read_failed`, `not_found`, `output_failed`; none contains a connection string.
+
+| Command | `data` fields |
+| --- | --- |
+| `tool symbols` | `items[]`: `sid scope symbol asset kind inverse product base quote settle multiplier tick lot min_qty list_ms delist_ms expiry strike opt_type underlying_sid calendar_id tz status combined ver`, ordered by sid; `total` (all matches) and `next` |
+| `tool symbols --sid N` | `instrument`: the fields above plus `margin_rate max_leverage maker taker fractional` and `aliases[]` (`source raw_id start_ms end_ms`); `not_found` when unknown |
+| `tool markets` | `markets[]` (`label profile data_venue trade_venue type assets kinds quotes settles instruments`), `scopes[]` (`scope instruments assets{asset class: count}`); with `--tables`, `tables[]` (`name description timescale questdb columns[]{name type key} versioned notes`) |
+| `tool calendar` | without `--id/--sid`: `calendars[]` (`id tz from_day to_day source updated_ms`); otherwise `calendar`, `days[]` (`date half_day sessions[]{kind start_ms end_ms}`) and `truncated` |
+| `tool ranges` | `items[]` (`sid table source timeframe has_data start_ms stop_ms segments`), `total`, `next`; with `--segments`, `segments[]` (`sid table timeframe start_ms stop_ms has_data`) |
+| `tool sid export` | `source` (`instrument`/`registry`), `backend`, `count`, `items[]` (`scope symbol sid`, ordered by scope, symbol); with `--out` only `count` and `out` |
+| `tool sid verify` | `ok matched checked extra`, `conflicts[]` (`scope symbol expected actual`), `missing[]`, `taken[]` (`scope symbol sid taken_by_scope taken_by_symbol`); a false `ok` is still printed in `data` and the exit status is `1` |
 
 ## Progress lines
 

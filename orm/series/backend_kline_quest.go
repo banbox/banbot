@@ -123,6 +123,12 @@ func (questSeries) SRangeSidsSQL(tables []string) (string, []any) {
 ) ORDER BY sid`, whereClause), args
 }
 
+// PageSQL: QuestDB pages with LIMIT lo, hi and has no OFFSET keyword.
+func (questSeries) PageSQL(_, offset, limit int) (string, []any) {
+	offset = max(offset, 0)
+	return fmt.Sprintf("LIMIT %d, %d", offset, offset+limit), nil
+}
+
 func (questSeries) SRangeSummaryFrom(args ListSeriesRangeSummariesArgs, where string) string {
 	keyArgs := args
 	keyArgs.HasData = nil

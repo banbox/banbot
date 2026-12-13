@@ -1,0 +1,399 @@
+{
+  "calendar_days": {
+    "schema_version": 1,
+    "backend": "timescale",
+    "calendar": {
+      "id": "XSHG",
+      "tz": "Asia/Shanghai",
+      "from_day": 20200101,
+      "to_day": 20261231,
+      "source": "provider",
+      "updated_ms": 1700000000000
+    },
+    "days": [
+      {
+        "date": 20260105,
+        "half_day": false,
+        "sessions": [
+          {
+            "kind": "regular",
+            "start_ms": 1767576600000,
+            "end_ms": 1767583800000
+          }
+        ]
+      }
+    ],
+    "truncated": true
+  },
+  "calendars": {
+    "schema_version": 1,
+    "backend": "timescale",
+    "calendars": [
+      {
+        "id": "XSHG",
+        "tz": "Asia/Shanghai",
+        "from_day": 20200101,
+        "to_day": 20261231,
+        "source": "provider",
+        "updated_ms": 1700000000000
+      }
+    ]
+  },
+  "calendars_empty": {
+    "schema_version": 1,
+    "backend": "timescale",
+    "calendars": []
+  },
+  "markets": {
+    "schema_version": 1,
+    "backend": "questdb",
+    "markets": [
+      {
+        "label": "cn_stock",
+        "profile": "cn_stock",
+        "data_venue": "tushare",
+        "trade_venue": "",
+        "type": "",
+        "assets": [
+          "stock"
+        ],
+        "kinds": [],
+        "quotes": [],
+        "settles": [],
+        "instruments": 5300
+      }
+    ],
+    "scopes": [
+      {
+        "scope": "XSHG",
+        "instruments": 2200,
+        "assets": {
+          "etf": 800,
+          "stock": 1400
+        }
+      }
+    ]
+  },
+  "ranges": {
+    "schema_version": 1,
+    "backend": "questdb",
+    "items": [
+      {
+        "sid": 7,
+        "table": "bar_stock_1d",
+        "source": "kline",
+        "timeframe": "1d",
+        "has_data": true,
+        "start_ms": 1,
+        "stop_ms": 2,
+        "segments": 3
+      }
+    ],
+    "total": 1,
+    "next": ""
+  },
+  "ranges_empty": {
+    "schema_version": 1,
+    "backend": "timescale",
+    "items": [],
+    "total": 0,
+    "next": ""
+  },
+  "segments": {
+    "schema_version": 1,
+    "backend": "questdb",
+    "segments": [
+      {
+        "sid": 7,
+        "table": "bar_stock_1d",
+        "timeframe": "1d",
+        "start_ms": 1,
+        "stop_ms": 2,
+        "has_data": true
+      }
+    ]
+  },
+  "sid_export": {
+    "schema_version": 1,
+    "source": "instrument",
+    "backend": "timescale",
+    "count": 1,
+    "items": [
+      {
+        "scope": "XSHG",
+        "symbol": "600519.SH",
+        "sid": 7
+      }
+    ]
+  },
+  "sid_verify": {
+    "schema_version": 1,
+    "ok": false,
+    "checked": 2,
+    "matched": 0,
+    "conflicts": [
+      {
+        "scope": "XSHG",
+        "symbol": "600519.SH",
+        "expected": 9,
+        "actual": 7
+      }
+    ],
+    "missing": [
+      {
+        "scope": "XSHG",
+        "symbol": "X",
+        "sid": 8
+      }
+    ],
+    "taken": [
+      {
+        "scope": "XSHG",
+        "symbol": "X",
+        "sid": 8,
+        "taken_by_scope": "XSHG",
+        "taken_by_symbol": "Y"
+      }
+    ],
+    "extra": 1
+  },
+  "symbol_detail": {
+    "schema_version": 1,
+    "backend": "timescale",
+    "instrument": {
+      "sid": 7,
+      "scope": "XSHG",
+      "symbol": "600519.SH",
+      "asset": "stock",
+      "kind": "spot",
+      "inverse": false,
+      "product": "",
+      "base": "600519",
+      "quote": "CNY",
+      "settle": "CNY",
+      "multiplier": 1,
+      "tick": 0.01,
+      "lot": 100,
+      "min_qty": 100,
+      "list_ms": 998928000000,
+      "delist_ms": 0,
+      "expiry": 0,
+      "strike": 0,
+      "opt_type": "",
+      "underlying_sid": 0,
+      "calendar_id": "XSHG",
+      "tz": "Asia/Shanghai",
+      "status": "",
+      "combined": false,
+      "ver": 1700000000000000,
+      "margin_rate": 0,
+      "max_leverage": 0,
+      "maker": 0.0003,
+      "taker": 0.0003,
+      "fractional": false,
+      "aliases": [
+        {
+          "source": "tushare",
+          "raw_id": "600519.SH",
+          "start_ms": 0,
+          "end_ms": 0
+        }
+      ]
+    }
+  },
+  "symbols": {
+    "schema_version": 1,
+    "backend": "timescale",
+    "items": [
+      {
+        "sid": 7,
+        "scope": "XSHG",
+        "symbol": "600519.SH",
+        "asset": "stock",
+        "kind": "spot",
+        "inverse": false,
+        "product": "",
+        "base": "600519",
+        "quote": "CNY",
+        "settle": "CNY",
+        "multiplier": 1,
+        "tick": 0.01,
+        "lot": 100,
+        "min_qty": 100,
+        "list_ms": 998928000000,
+        "delist_ms": 0,
+        "expiry": 0,
+        "strike": 0,
+        "opt_type": "",
+        "underlying_sid": 0,
+        "calendar_id": "XSHG",
+        "tz": "Asia/Shanghai",
+        "status": "",
+        "combined": false,
+        "ver": 1700000000000000
+      }
+    ],
+    "total": 2,
+    "next": "v1.7"
+  },
+  "symbols_empty": {
+    "schema_version": 1,
+    "backend": "questdb",
+    "items": [],
+    "total": 0,
+    "next": ""
+  },
+  "tables_head": [
+    {
+      "name": "instrument",
+      "description": "Current version of every instrument; identity is (scope, symbol), sid is the stable key.",
+      "timescale": "instrument",
+      "questdb": "instrument_q",
+      "columns": [
+        {
+          "name": "sid",
+          "type": "int",
+          "key": true
+        },
+        {
+          "name": "symbol",
+          "type": "symbol"
+        },
+        {
+          "name": "scope",
+          "type": "symbol"
+        },
+        {
+          "name": "asset",
+          "type": "symbol"
+        },
+        {
+          "name": "kind",
+          "type": "symbol"
+        },
+        {
+          "name": "inverse",
+          "type": "bool"
+        },
+        {
+          "name": "product",
+          "type": "symbol"
+        },
+        {
+          "name": "base",
+          "type": "symbol"
+        },
+        {
+          "name": "quote",
+          "type": "symbol"
+        },
+        {
+          "name": "settle",
+          "type": "symbol"
+        },
+        {
+          "name": "multiplier",
+          "type": "double"
+        },
+        {
+          "name": "tick",
+          "type": "double"
+        },
+        {
+          "name": "tick_ladder",
+          "type": "json"
+        },
+        {
+          "name": "lot",
+          "type": "double"
+        },
+        {
+          "name": "min_qty",
+          "type": "double"
+        },
+        {
+          "name": "fractional",
+          "type": "bool"
+        },
+        {
+          "name": "margin_rate",
+          "type": "double"
+        },
+        {
+          "name": "max_leverage",
+          "type": "double"
+        },
+        {
+          "name": "maker",
+          "type": "double"
+        },
+        {
+          "name": "taker",
+          "type": "double"
+        },
+        {
+          "name": "list_ms",
+          "type": "long"
+        },
+        {
+          "name": "delist_ms",
+          "type": "long"
+        },
+        {
+          "name": "expiry",
+          "type": "long"
+        },
+        {
+          "name": "strike",
+          "type": "double"
+        },
+        {
+          "name": "opt_type",
+          "type": "symbol"
+        },
+        {
+          "name": "underlying_sid",
+          "type": "int"
+        },
+        {
+          "name": "calendar_id",
+          "type": "symbol"
+        },
+        {
+          "name": "tz",
+          "type": "symbol"
+        },
+        {
+          "name": "status",
+          "type": "symbol"
+        },
+        {
+          "name": "rule_overrides",
+          "type": "json"
+        },
+        {
+          "name": "combined",
+          "type": "bool"
+        },
+        {
+          "name": "agg_rules",
+          "type": "json"
+        },
+        {
+          "name": "rules",
+          "type": "json"
+        },
+        {
+          "name": "fees",
+          "type": "json"
+        },
+        {
+          "name": "margin",
+          "type": "json"
+        }
+      ],
+      "versioned": true,
+      "notes": "Times ending in _ms and expiry are UTC milliseconds. A version column ts exists on both backends (UTC microseconds on TimescaleDB, TIMESTAMP on QuestDB) and is not part of the contract."
+    }
+  ]
+}

@@ -294,5 +294,5 @@
 | W14-DBSAFE | Storage 只读打开；迁移 dry-run/计划输出；旧→新回滚说明与脚本；`auto_create` 默认与显式迁移 | #10 | 进行中 | |
 | W14-UPGRADE | `config upgrade --json` 旧→新配置转换；官方策略源码迁移器（实现 strat_api_migration 机械改写表） | #7 #19 | 进行中 | |
 | W14-REPORT | 信号消息多市场字段（仅追加）；回测 detail 按市场/资产/结算币分组与组合 per-policy/per-market 贡献；statarb 默认注册表与稳定 import 集合 | #1 #5 #9 | 完成（分支 refactor/w14-report） | `SignalOrderMsg` 追加 sid/market/venue/asset/kind/scope/base/quote/multiplier/signal_version（版本 2，旧字段 JSON 不变，golden 固定）；detail.json 增 `schema_version`(1)、`marketGrps/assetGrps/settleGrps/policyGrps`（含 `profitShare`）与 pairGrps 行的 market/asset/settle，报告期聚合一次、未碰逐成交记账；statarb 注册表即 `runner.Default()`，文档/注释/kb 同步；SDK 稳定 import 集合入 bandoc 并由 `TestSDKImportSetSurface` 快照守卫 |
-| W14-CATALOG | 只读目录/覆盖 CLI（symbols/markets/calendar/ranges --json，含搜索/游标）与轻量读模型包；sid 导出/校验工具；品种显示名评估 | #4 #13 #17 | 进行中 | |
+| W14-CATALOG | 只读目录/覆盖 CLI（symbols/markets/calendar/ranges --json，含搜索/游标）与轻量读模型包；sid 导出/校验工具；品种显示名评估 | #4 #13 #17 | 已完成（#17 仅设计） | `orm/readmodel`（无 RuntimeDeps，两个后端真库测试 + 黄金测试）；`tool symbols/markets/calendar/ranges/sid`；顺带修 QuestDB `ListSeriesRangeSummaries` 的 `OFFSET` 与直连会话的 bool 编码；#17 设计写入 doc/project/02 §15，阻塞于 banexg `Market.Names`（独立仓库），本波不落地；Storage 级只读打开待 W14-DBSAFE 合并后替换 `Connect` 内部 |
 
