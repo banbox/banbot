@@ -196,7 +196,7 @@
 |---|---|---|---|---|
 | W7-EXE | execution 拆 ledger/store/account/venue/hub（sim 已拆） | EXE-1, EXE-12 | 进行中 | |
 | W7-ORMPKG | orm 内部拆子包（catalog/series/adjust/fin/refdata/calendarstore/roll/archive/storage），模型类型留 orm | ORM-3, ORM-10 | 进行中 | |
-| W7-DATAPKG | data 拆 source/replay/live/spider/fundamentals，tools 移出库包 | DATA-4, DATA-8, DATA-10 | 进行中 | |
+| W7-DATAPKG | data 拆 source/replay/live/spider/fundamentals，tools 移出库包 | DATA-4, DATA-8, DATA-10 | 已完成待合并 | refactor/w7-datapkg；`data/source`（经窄接口 `source.Env` 与运行时相连，不依赖根包）、根包（`RuntimeDeps` + feeder 核心，含 `DBSeriesFeeder`/`TfSeriesLoader`/`BarWindowCache`，因白盒耦合留在根）、`data/replay`/`live`/`spider`/`fundamentals`；`internal/archtest` 的 `TestDataSubpackageDependencies` 守卫依赖 DAG；`tools/`（tick 转换、绩效）与 `fsx/zipx.go`；spider `stream[T]` + `gapMonitor`；goods 单一 `Filter.Apply(*FilterContext)`、filters.go 按 volume/price/stat/list + bars.go 拆分；`InstallLivePlan`/`PrepareLivePlan` 由目录方法改为 live 包函数 |
 | W7-BIZPKG | biz 拆 trader/orders/account/rolls 与 control（远程命令/审批/审计/killswitch），tools 进 CLI，特征 gRPC 进 data/feaserver | BIZ-5, BIZ-12 | 进行中 | |
 | W7-WEBPKG | web/dev、web/live 按领域分子包，剩余 mcp.Register 迁 Operation，web/live 模式判断改用 Account | WEB-10, WEB-11(续), BIZ-3(续) | 进行中 | |
 | W7-STRATENGINE | `State`/注册表/轮换/批量池物理迁入 `strat/engine`，StratJob 收敛到约 25 方法 | FND-2(续) | 进行中 | |
