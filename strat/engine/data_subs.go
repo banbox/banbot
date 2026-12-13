@@ -64,7 +64,7 @@ var defaultKlineFieldsShared = orm.DefaultKlineFields()
 // KlineSubFieldsShared is CollectKlineSubFields without the defensive copy:
 // the returned slice is shared and must not be modified. The projection of a
 // job set is memoized because deriving it calls the strategies' declarative
-// OnPairInfos/OnDataSubs callbacks, which is far too costly to repeat for
+// OnDataSubs callbacks, which is far too costly to repeat for
 // every bar; it is recomputed when the set of jobs reading the stream changes.
 func (s *State) KlineSubFieldsShared(symbols *catalog.Catalog, sid int32, tf string) []string {
 	if s == nil {

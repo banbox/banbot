@@ -7,7 +7,7 @@ import (
 	ta "github.com/banbox/banta"
 )
 
-// PlanJob is a job built only to plan a strategy: the startup callbacks (OnStartUp, OnPairInfos, OnDataSubs) run
+// PlanJob is a job built only to plan a strategy: the startup callbacks (OnStartUp, OnDataSubs) run
 // against it to declare their subscriptions, warmup and timeframes. It has no data and no fundamentals, cannot
 // place orders (every order API is refused and recorded) and never reaches an event path, so StratJob carries no
 // planning state of its own.
