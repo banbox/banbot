@@ -6,7 +6,6 @@ import (
 	"reflect"
 	"strings"
 	"testing"
-	"time"
 
 	exgmarket "github.com/banbox/banbot/exg/market"
 
@@ -263,7 +262,7 @@ func TestInsertOHLCVSeriesAutoPostgresRollbackKeepsRecoveryJob(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer conn.Release()
-	sid := int32(time.Now().UnixNano()%1_000_000 + 5_000_000)
+	sid := testutil.UniqueSID(5_000_000)
 	startMS := int64(1_700_000_040_000)
 	exs := &orm.Instrument{ID: sid, Symbol: "ROLLBACK/USDT", Base: "ROLLBACK", Quote: "USDT"}
 	row := orm.NewDataSeriesFromKline(exs, "1m", &banexg.Kline{

@@ -4,7 +4,6 @@ import (
 	"context"
 	"reflect"
 	"testing"
-	"time"
 
 	"github.com/banbox/banbot/internal/testutil"
 	"github.com/banbox/banbot/orm"
@@ -20,7 +19,7 @@ func TestUpdateSRangesPgMergesOverhangsWithWindow(t *testing.T) {
 		tbl = "bar_crypto_1h"
 		tf  = "1h"
 	)
-	sid := int32(time.Now().UnixNano()%1_000_000 + 1_000_000)
+	sid := testutil.UniqueSID(1_000_000)
 	ctx := context.Background()
 	q, conn, err := catalogtest.IntegrationConn(ctx)
 	if err != nil {
@@ -74,14 +73,24 @@ func TestRefreshAggPgRemovesIncompleteStaleBucket(t *testing.T) {
 	catalogtest.OpenIntegrationPg(t)
 
 	const base = int64(1_700_000_100_000)
-	sid := int32(time.Now().UnixNano()%1_000_000 + 2_000_000)
+	sid := testutil.UniqueSID(2_000_000)
 	ctx := context.Background()
 	q, conn, err := catalogtest.IntegrationConn(ctx)
 	if err != nil {
 		t.Fatalf("Conn fail: %v", err)
 	}
 	defer conn.Release()
-	defer q.DB.Exec(ctx, `DELETE FROM bar_crypto_1m WHERE sid = $1; DELETE FROM bar_crypto_5m WHERE sid = $1`, sid)
+	// One statement per Exec: pgx rejects a multi-statement string that carries bind parameters, which made
+	// this cleanup a silent no-op.
+	cleanup := func() {
+		for _, table := range []string{"bar_crypto_1m", "bar_crypto_5m"} {
+			if _, execErr := q.DB.Exec(ctx, `DELETE FROM `+table+` WHERE sid = $1`, sid); execErr != nil {
+				t.Errorf("cleanup %s: %v", table, execErr)
+			}
+		}
+	}
+	cleanup()
+	defer cleanup()
 
 	// The query handle has no bound exchange adapter, so the alignment offset is 0.
 
