@@ -66,211 +66,240 @@ func collectOptLogWithHints(paths []string, minScore float64, picker, pairSel st
 	return collectOptLogWithRuntime(paths, minScore, picker, pairSel, sources, sourceHints, nil, nil)
 }
 
+// optSectionGroup is the working state of one (name, pair, timeframe) group while a trial log is read:
+// the best evaluation per side and the policies needed to replay a winner that has no stored detail.
+type optSectionGroup struct {
+	name, pair, dirt, tfStr                       string
+	source                                        *config.RunPolicyConfig
+	runPolicies                                   []*config.RunPolicyConfig
+	items                                         []*OptInfo
+	long, short, both, union, longMain, shortMain *OptInfo
+}
+
+// pick chooses between the best one-sided and two-sided result of the group and returns the policies of
+// the winner with its score. The two-sided result wins when it scores much higher without needing many
+// more orders.
+func (g *optSectionGroup) pick() (pols []*OptInfo, bestScore float64) {
+	oneSide := g.long
+	if g.short != nil && (oneSide == nil || g.short.Score > oneSide.Score) {
+		oneSide = g.short
+	}
+	twoSide := g.both
+	if g.union != nil && (twoSide == nil || g.union.Score > twoSide.Score) {
+		twoSide = g.union
+	}
+	sideMain := 0
+	if g.longMain != nil && (twoSide == nil || g.longMain.Score > twoSide.Score) {
+		twoSide = g.longMain
+		sideMain = 1
+	}
+	if g.shortMain != nil && (twoSide == nil || g.shortMain.Score > twoSide.Score) {
+		twoSide = g.shortMain
+		sideMain = 2
+	}
+	useOne := true
+	if twoSide == nil {
+		useOne = true
+	} else if oneSide == nil {
+		useOne = false
+	} else {
+		scoreRate := twoSide.Score / oneSide.Score
+		odNumRate := float64(twoSide.OrderNum) / float64(oneSide.OrderNum)
+		if scoreRate > 1.25 || scoreRate > 1.1 && odNumRate < 1.5 {
+			useOne = false
+		}
+	}
+	if useOne {
+		return []*OptInfo{oneSide}, oneSide.Score
+	}
+	if twoSide.Dirt == "long" {
+		g.long.Params = twoSide.Params
+	} else if twoSide.Dirt == "short" {
+		g.short.Params = twoSide.Params
+	}
+	switch {
+	case twoSide.Dirt == "":
+		pols = []*OptInfo{twoSide}
+	case sideMain == 1:
+		pols = []*OptInfo{g.long, g.longMain}
+	case sideMain == 2:
+		pols = []*OptInfo{g.short, g.shortMain}
+	default:
+		pols = []*OptInfo{g.long, g.short}
+	}
+	return pols, twoSide.Score
+}
+
+// record files the winner of a finished section under its side slot and, when it has no stored detail
+// (needRun), the policies required to replay it.
+func (g *optSectionGroup) record(best *OptInfo, inUnion, needRun bool) {
+	pol := func(info *OptInfo, idx int) *config.RunPolicyConfig {
+		return info.ToPol(g.source, idx, g.name, g.dirt, g.tfStr, g.pair)
+	}
+	if inUnion {
+		g.union = best
+		g.union.Dirt = "union"
+		if needRun {
+			g.runPolicies = []*config.RunPolicyConfig{pol(g.long, 0), pol(g.short, 1)}
+		}
+		return
+	}
+	switch g.dirt {
+	case "long":
+		best.Dirt = g.dirt
+		if g.long == nil {
+			g.long = best
+			if needRun {
+				g.runPolicies = []*config.RunPolicyConfig{pol(g.long, 0)}
+			}
+		} else {
+			g.shortMain = best
+			if needRun {
+				g.runPolicies = []*config.RunPolicyConfig{pol(g.short, 0), pol(g.shortMain, 1)}
+			}
+		}
+	case "short":
+		best.Dirt = g.dirt
+		if g.short == nil {
+			g.short = best
+			if needRun {
+				g.runPolicies = []*config.RunPolicyConfig{pol(g.short, 0)}
+			}
+		} else {
+			g.longMain = best
+			if needRun {
+				g.runPolicies = []*config.RunPolicyConfig{pol(g.long, 0), pol(g.longMain, 1)}
+			}
+		}
+	default:
+		g.both = best
+		if needRun {
+			g.runPolicies = []*config.RunPolicyConfig{pol(g.both, 0)}
+		}
+	}
+}
+
+// optCollector accumulates the groups of every trial log.
+type optCollector struct {
+	picker    string
+	sources   []*config.RunPolicyConfig
+	hints     map[string]*config.RunPolicyConfig
+	snapshot  *config.Spec
+	runner    *TrialRunner
+	res       []*OptGroup
+	detailDir string
+}
+
 func collectOptLogWithRuntime(paths []string, minScore float64, picker, pairSel string, sources []*config.RunPolicyConfig,
 	sourceHints map[string]*config.RunPolicyConfig, snapshot *config.Spec, runner *TrialRunner) (string, *errs.Error) {
-	res := make([]*OptGroup, 0)
-	detailDir := ""
+	c := &optCollector{picker: picker, sources: sources, hints: sourceHints, snapshot: snapshot, runner: runner}
 	for _, path := range paths {
-		var name, pair, dirt, tfStr string
-		var source *config.RunPolicyConfig
-		var runPolicies []*config.RunPolicyConfig
-		originSource := sourceHints[path]
-		var items []*OptInfo
-		var long, short, both, union, longMain, shortMain *OptInfo
-		rows, rowsErr := readTrialRows(path)
-		if rowsErr != nil {
-			return "", rowsErr
+		if err := c.collectFile(path); err != nil {
+			return "", err
 		}
-		if detailDir == "" {
-			detailDir = filepath.Join(filepath.Dir(path), "detail")
-			_ = fsx.EnsureDir(detailDir, 0755)
+	}
+	return renderOptLog(c.res, minScore, pairSel), nil
+}
+
+// saveGroup closes the current group (if any) into the result list and starts a fresh one.
+func (c *optCollector) saveGroup(g *optSectionGroup) {
+	if g.name == "" {
+		return
+	}
+	pols, bestScore := g.pick()
+	c.res = append(c.res, &OptGroup{Items: pols, Source: g.source, Score: bestScore, Name: g.name, Pair: g.pair, TFStr: g.tfStr})
+	*g = optSectionGroup{}
+}
+
+// collectFile reads one trial log: a section is a run of rows sharing batch and seq; batches mark the
+// source run policy they optimized.
+func (c *optCollector) collectFile(path string) *errs.Error {
+	originSource := c.hints[path]
+	rows, rowsErr := readTrialRows(path)
+	if rowsErr != nil {
+		return rowsErr
+	}
+	if c.detailDir == "" {
+		c.detailDir = filepath.Join(filepath.Dir(path), "detail")
+		_ = fsx.EnsureDir(c.detailDir, 0755)
+	}
+	g := &optSectionGroup{}
+	batch, seq, phase := -1, -1, ""
+	for _, row := range rows {
+		if row.Status == "failed" {
+			continue
 		}
-		saveGroup := func() {
-			if name == "" {
-				return
-			}
-			var oneSide = long
-			if short != nil && (oneSide == nil || short.Score > oneSide.Score) {
-				oneSide = short
-			}
-			var twoSide = both
-			if union != nil && (twoSide == nil || union.Score > twoSide.Score) {
-				twoSide = union
-			}
-			sideMain := 0
-			if longMain != nil && (twoSide == nil || longMain.Score > twoSide.Score) {
-				twoSide = longMain
-				sideMain = 1
-			}
-			if shortMain != nil && (twoSide == nil || shortMain.Score > twoSide.Score) {
-				twoSide = shortMain
-				sideMain = 2
-			}
-			var pols []*OptInfo
-			var bestScore float64
-			var useOne = true
-			if twoSide == nil {
-				useOne = true
-			} else if oneSide == nil {
-				useOne = false
-			} else {
-				scoreRate := twoSide.Score / oneSide.Score
-				odNumRate := float64(twoSide.OrderNum) / float64(oneSide.OrderNum)
-				if scoreRate > 1.25 || scoreRate > 1.1 && odNumRate < 1.5 {
-					useOne = false
-				}
-			}
-			if !useOne {
-				bestScore = twoSide.Score
-				if twoSide.Dirt == "long" {
-					long.Params = twoSide.Params
-				} else if twoSide.Dirt == "short" {
-					short.Params = twoSide.Params
-				}
-				if twoSide.Dirt == "" {
-					pols = []*OptInfo{twoSide}
-				} else if sideMain == 1 {
-					pols = []*OptInfo{long, longMain}
-				} else if sideMain == 2 {
-					pols = []*OptInfo{short, shortMain}
-				} else {
-					pols = []*OptInfo{long, short}
-				}
-			} else {
-				bestScore = oneSide.Score
-				pols = []*OptInfo{oneSide}
-			}
-			res = append(res, &OptGroup{
-				Items:  pols,
-				Source: source,
-				Score:  bestScore,
-				Name:   name,
-				Pair:   pair,
-				TFStr:  tfStr,
-			})
-			long, short, both, union, longMain, shortMain = nil, nil, nil, nil, nil, nil
-			name, pair, dirt, tfStr = "", "", "", ""
-			source = nil
-			items = nil
-			runPolicies = nil
-		}
-		// endSection picks the winner among the evaluations of the section that just ended.
-		endSection := func(inUnion bool) *errs.Error {
-			defer func() { items = nil }()
-			best := calcBestBy(items, picker)
-			if best == nil {
-				return nil
-			}
-			needRun := best.ID == ""
-			if inUnion {
-				union = best
-				union.Dirt = "union"
-				if needRun {
-					runPolicies = []*config.RunPolicyConfig{
-						long.ToPol(source, 0, name, dirt, tfStr, pair),
-						short.ToPol(source, 1, name, dirt, tfStr, pair),
-					}
-				}
-			} else if dirt == "long" {
-				best.Dirt = dirt
-				if long == nil {
-					long = best
-					if needRun {
-						runPolicies = []*config.RunPolicyConfig{long.ToPol(source, 0, name, dirt, tfStr, pair)}
-					}
-				} else {
-					shortMain = best
-					if needRun {
-						runPolicies = []*config.RunPolicyConfig{
-							short.ToPol(source, 0, name, dirt, tfStr, pair),
-							shortMain.ToPol(source, 1, name, dirt, tfStr, pair),
-						}
-					}
-				}
-			} else if dirt == "short" {
-				best.Dirt = dirt
-				if short == nil {
-					short = best
-					if needRun {
-						runPolicies = []*config.RunPolicyConfig{short.ToPol(source, 0, name, dirt, tfStr, pair)}
-					}
-				} else {
-					longMain = best
-					if needRun {
-						runPolicies = []*config.RunPolicyConfig{
-							long.ToPol(source, 0, name, dirt, tfStr, pair),
-							longMain.ToPol(source, 1, name, dirt, tfStr, pair),
-						}
-					}
-				}
-			} else {
-				both = best
-				if needRun {
-					runPolicies = []*config.RunPolicyConfig{both.ToPol(source, 0, name, dirt, tfStr, pair)}
-				}
-			}
-			if best.ID != "" {
-				dumpPath := filepath.Join(detailDir, best.ID+".json")
-				btRes, err := ParseBtResult(dumpPath)
-				if err != nil {
-					log.Warn("parse BtResult fail", zap.String("error", err.Short()))
-					needRun = true
-				} else {
-					best.BTResult = btRes
-				}
-			}
-			if needRun && (best.BTResult == nil || len(best.PairGrps) == 0) {
-				best.ID = textx.RandomStr(6)
-				if len(runPolicies) == 0 {
-					return errs.NewMsg(errs.CodeRunTime, "missing policy for optimize detail replay")
-				}
-				if err := best.runGetBtResult(runner, snapshot, runPolicies[len(runPolicies)-1]); err != nil {
+		if row.Batch != batch || row.Seq != seq {
+			if seq >= 0 {
+				if err := c.endSection(g, phase == "union"); err != nil {
 					return err
 				}
-				best.dumpDetail(filepath.Join(detailDir, best.ID+".json"))
 			}
-			return nil
-		}
-		// A section is a run of rows sharing batch and seq; batches mark the source run policy they optimized.
-		batch, seq, phase := -1, -1, ""
-		for _, row := range rows {
-			if row.Status == "failed" {
-				continue
-			}
-			if row.Batch != batch || row.Seq != seq {
-				if seq >= 0 {
-					if err := endSection(phase == "union"); err != nil {
-						return "", err
-					}
-				}
-				if row.Batch != batch {
-					saveGroup()
-					if err := resolveOptSource(row.Source, path, sourceHints, sources, &originSource); err != nil {
-						return "", err
-					}
-				}
-				batch, seq, phase = row.Batch, row.Seq, row.Phase
-				if phase != "union" {
-					n, d, t, p := parseSectionTitle(row.Section)
-					if p != pair || n != name || t != tfStr {
-						saveGroup()
-					}
-					name, dirt, tfStr, pair = n, d, t, p
-					var err *errs.Error
-					if source, err = matchOptSection(originSource, sources, row.Section, n, d, t, p); err != nil {
-						return "", err
-					}
+			if row.Batch != batch {
+				c.saveGroup(g)
+				if err := resolveOptSource(row.Source, path, c.hints, c.sources, &originSource); err != nil {
+					return err
 				}
 			}
-			items = append(items, trialToOptInfo(&row))
-		}
-		if seq >= 0 {
-			if err := endSection(phase == "union"); err != nil {
-				return "", err
+			batch, seq, phase = row.Batch, row.Seq, row.Phase
+			if phase != "union" {
+				n, d, t, p := parseSectionTitle(row.Section)
+				if p != g.pair || n != g.name || t != g.tfStr {
+					c.saveGroup(g)
+				}
+				g.name, g.dirt, g.tfStr, g.pair = n, d, t, p
+				var err *errs.Error
+				if g.source, err = matchOptSection(originSource, c.sources, row.Section, n, d, t, p); err != nil {
+					return err
+				}
 			}
 		}
-		saveGroup()
+		g.items = append(g.items, trialToOptInfo(&row))
 	}
+	if seq >= 0 {
+		if err := c.endSection(g, phase == "union"); err != nil {
+			return err
+		}
+	}
+	c.saveGroup(g)
+	return nil
+}
+
+// endSection picks the winner among the evaluations of the section that just ended, replaying it when no
+// stored detail exists.
+func (c *optCollector) endSection(g *optSectionGroup, inUnion bool) *errs.Error {
+	defer func() { g.items = nil }()
+	best := calcBestBy(g.items, c.picker)
+	if best == nil {
+		return nil
+	}
+	needRun := best.ID == ""
+	g.record(best, inUnion, needRun)
+	if best.ID != "" {
+		dumpPath := filepath.Join(c.detailDir, best.ID+".json")
+		btRes, err := ParseBtResult(dumpPath)
+		if err != nil {
+			log.Warn("parse BtResult fail", zap.String("error", err.Short()))
+			needRun = true
+		} else {
+			best.BTResult = btRes
+		}
+	}
+	if needRun && (best.BTResult == nil || len(best.PairGrps) == 0) {
+		best.ID = textx.RandomStr(6)
+		if len(g.runPolicies) == 0 {
+			return errs.NewMsg(errs.CodeRunTime, "missing policy for optimize detail replay")
+		}
+		if err := best.runGetBtResult(c.runner, c.snapshot, g.runPolicies[len(g.runPolicies)-1]); err != nil {
+			return err
+		}
+		best.dumpDetail(filepath.Join(c.detailDir, best.ID+".json"))
+	}
+	return nil
+}
+
+// renderOptLog sorts groups by score and renders the run_policy YAML of those at or above minScore.
+func renderOptLog(res []*OptGroup, minScore float64, pairSel string) string {
 	sort.Slice(res, func(i, j int) bool {
 		return res[i].Score > res[j].Score
 	})
@@ -292,7 +321,7 @@ func collectOptLogWithRuntime(paths []string, minScore float64, picker, pairSel 
 			b.WriteString(p.ToPol(gp.Source, i, gp.Name, "", gp.TFStr, pairStr).ToYaml())
 		}
 	}
-	return b.String(), nil
+	return b.String()
 }
 
 // resolveOptSource finds the source run policy of an optimize batch from its marker key: the hinted policy of the

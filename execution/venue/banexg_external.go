@@ -14,20 +14,12 @@ import (
 	"github.com/banbox/banexg"
 )
 
+// RecoverExternal adopts a completed external order into position events: hint check -> fetch the
+// complete order -> cumulative economics -> per-trade events that must sum to them.
 func (a *BanexgAdapter) RecoverExternal(ctx context.Context, report account.BanexgStreamReport) ([]store.ExternalPositionEvent, error) {
-	hint := report.ExternalOrder
-	if hint == nil || !ledger.CanonicalID(hint.Symbol) || !ledger.CanonicalID(hint.ExchangeID) || hint.ExchangeID != report.UnassignedExchangeID || report.Err != nil && !errors.Is(report.Err, sql.ErrNoRows) {
-		return nil, errors.New("execution: external recovery requires an unassigned identity hint")
-	}
-	instrument, ok := a.bySymbol[hint.Symbol]
-	if !ok || !a.proof.CompleteCumulativeReports || !a.proof.ContextBound || !a.proof.NetLinearPositions {
-		return nil, errors.New("execution: external instrument or complete recovery capability is unproven")
-	}
-	if strings.HasPrefix(hint.ClientID, "exec-") {
-		return nil, errors.New("execution: unknown execution client identity cannot be adopted")
-	}
-	if _, err := a.storedIdentity(ctx, hint.ClientID, hint.ExchangeID); !errors.Is(err, sql.ErrNoRows) {
-		return nil, errors.Join(errors.New("execution: external identity is known or conflicting"), err)
+	hint, instrument, err := a.checkExternalHint(ctx, report)
+	if err != nil {
+		return nil, err
 	}
 	params := a.params(ctx)
 	params[banexg.ParamCompleteOrder] = true
@@ -48,28 +40,72 @@ func (a *BanexgAdapter) RecoverExternal(ctx context.Context, report account.Bane
 	if _, err := a.storedIdentity(ctx, raw.ClientOrderID, raw.ID); !errors.Is(err, sql.ErrNoRows) {
 		return nil, errors.Join(errors.New("execution: queried external order belongs to a known or conflicting identity"), err)
 	}
-	if raw.Status != banexg.OdStatusFilled && raw.Status != banexg.OdStatusCanceled && raw.Status != banexg.OdStatusExpired {
-		return nil, errors.New("execution: active external orders remain quarantined")
-	}
-	if raw.Side != string(ledger.Buy) && raw.Side != string(ledger.Sell) {
-		return nil, errors.New("execution: external order side is incomplete")
-	}
-	filled, err := quantitySteps(raw.Filled, instrument)
-	if err != nil || filled <= 0 {
-		return nil, errors.New("execution: external order has no complete filled quantity")
-	}
-	amount, err := quantitySteps(raw.Amount, instrument)
-	if err != nil || filled > amount || raw.Status == banexg.OdStatusFilled && filled != amount {
-		return nil, errors.New("execution: external order fill quantity mismatch")
-	}
-	cost, err := ledger.DecimalBoundary(raw.Cost)
-	if err != nil || !cost.IsPositive() || raw.Fee == nil || raw.Fee.Currency != instrument.SettlementCurrency {
-		return nil, errors.New("execution: external cumulative cost or settlement fee is incomplete")
-	}
-	fee, err := ledger.DecimalBoundary(raw.Fee.Cost)
+	totals, err := externalOrderTotals(raw, instrument)
 	if err != nil {
 		return nil, err
 	}
+	return externalTradeEvents(raw, instrument, totals)
+}
+
+// checkExternalHint validates the unassigned-order hint and the adapter's recovery capability.
+func (a *BanexgAdapter) checkExternalHint(ctx context.Context, report account.BanexgStreamReport) (*account.ExternalOrderHint, ledger.Instrument, error) {
+	hint := report.ExternalOrder
+	if hint == nil || !ledger.CanonicalID(hint.Symbol) || !ledger.CanonicalID(hint.ExchangeID) || hint.ExchangeID != report.UnassignedExchangeID || report.Err != nil && !errors.Is(report.Err, sql.ErrNoRows) {
+		return nil, ledger.Instrument{}, errors.New("execution: external recovery requires an unassigned identity hint")
+	}
+	instrument, ok := a.bySymbol[hint.Symbol]
+	if !ok || !a.proof.CompleteCumulativeReports || !a.proof.ContextBound || !a.proof.NetLinearPositions {
+		return nil, instrument, errors.New("execution: external instrument or complete recovery capability is unproven")
+	}
+	if strings.HasPrefix(hint.ClientID, "exec-") {
+		return nil, instrument, errors.New("execution: unknown execution client identity cannot be adopted")
+	}
+	if _, err := a.storedIdentity(ctx, hint.ClientID, hint.ExchangeID); !errors.Is(err, sql.ErrNoRows) {
+		return nil, instrument, errors.Join(errors.New("execution: external identity is known or conflicting"), err)
+	}
+	return hint, instrument, nil
+}
+
+// externalTotals are the cumulative economics of a finished external order.
+type externalTotals struct {
+	filled int64
+	cost   dnum.Dec
+	fee    dnum.Dec
+}
+
+// externalOrderTotals validates that the order is finished, one-sided and complete in quantity, cost and
+// settlement-currency fee.
+func externalOrderTotals(raw *banexg.Order, instrument ledger.Instrument) (externalTotals, error) {
+	var t externalTotals
+	if raw.Status != banexg.OdStatusFilled && raw.Status != banexg.OdStatusCanceled && raw.Status != banexg.OdStatusExpired {
+		return t, errors.New("execution: active external orders remain quarantined")
+	}
+	if raw.Side != string(ledger.Buy) && raw.Side != string(ledger.Sell) {
+		return t, errors.New("execution: external order side is incomplete")
+	}
+	filled, err := quantitySteps(raw.Filled, instrument)
+	if err != nil || filled <= 0 {
+		return t, errors.New("execution: external order has no complete filled quantity")
+	}
+	amount, err := quantitySteps(raw.Amount, instrument)
+	if err != nil || filled > amount || raw.Status == banexg.OdStatusFilled && filled != amount {
+		return t, errors.New("execution: external order fill quantity mismatch")
+	}
+	cost, err := ledger.DecimalBoundary(raw.Cost)
+	if err != nil || !cost.IsPositive() || raw.Fee == nil || raw.Fee.Currency != instrument.SettlementCurrency {
+		return t, errors.New("execution: external cumulative cost or settlement fee is incomplete")
+	}
+	fee, err := ledger.DecimalBoundary(raw.Fee.Cost)
+	if err != nil {
+		return t, err
+	}
+	return externalTotals{filled: filled, cost: cost, fee: fee}, nil
+}
+
+// externalTradeEvents turns the order's trades into time-ordered position events and verifies they sum
+// exactly to the cumulative totals.
+func externalTradeEvents(raw *banexg.Order, instrument ledger.Instrument, totals externalTotals) ([]store.ExternalPositionEvent, error) {
+	filled := totals.filled
 	var totalSteps int64
 	totalCost, totalFee := dnum.Zero, dnum.Zero
 	seen := make(map[string]bool)
@@ -103,7 +139,7 @@ func (a *BanexgAdapter) RecoverExternal(ctx context.Context, report account.Bane
 			Instrument: instrument, Side: ledger.OrderSide(raw.Side), Steps: steps, Price: price, Fee: tradeFee, AtMS: trade.Timestamp,
 		})
 	}
-	if totalSteps != filled || !totalCost.Equal(cost) || !totalFee.Equal(fee) {
+	if totalSteps != filled || !totalCost.Equal(totals.cost) || !totalFee.Equal(totals.fee) {
 		return nil, errors.New("execution: complete external trade history does not match cumulative economics")
 	}
 	sort.Slice(events, func(i, j int) bool {

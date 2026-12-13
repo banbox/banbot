@@ -93,91 +93,20 @@ func missingBanexgBinding(value any) bool {
 // or cancels an order and never derives safety guarantees from venue names or
 // HasApi alone. All actual calls remain synchronous inside the owner gate.
 func NewBanexgAdapter(ctx context.Context, exchange banexg.BanExchange, config BanexgAdapterConfig) (*BanexgAdapter, error) {
-	for _, entry := range config.Instruments {
-		if entry.Instrument.RuleBound() && entry.Instrument.Rules == nil {
-			return nil, fmt.Errorf("%w: %s", ledger.ErrRulesUnbound, entry.Instrument.ID)
-		}
-	}
-	if err := ctx.Err(); err != nil {
+	proof, err := verifyBanexgSession(ctx, exchange, config)
+	if err != nil {
 		return nil, err
-	}
-	if missingBanexgBinding(exchange) || missingBanexgBinding(config.Transport) || config.Store != nil && config.Store.Account() != config.Account || len(config.Instruments) == 0 {
-		return nil, errors.New("execution: banexg requires an account store, units and verified context-bound transport")
-	}
-	if err := config.Account.Validate(); err != nil {
-		return nil, err
-	}
-	if config.Store != nil && config.Store.Durability() != storepkg.Durable {
-		return nil, errors.New("execution: real venue adapter requires durable storage")
-	}
-	proof, err := config.Transport.Verify(ctx, exchange, config.Account)
-	if err != nil || ctx.Err() != nil {
-		return nil, errors.Join(err, ctx.Err())
-	}
-	if proof.Account != config.Account || !ledger.CanonicalID(proof.EvidenceID) || !proof.ContextBound || !proof.StableClientID || !proof.QueryClientID || !proof.CompleteCumulativeReports || !proof.CompleteAccountSnapshot || !proof.SettledCash || !proof.NetLinearPositions {
-		return nil, errors.New("execution: banexg execution/query/snapshot/transport capability is unproven")
-	}
-	if proof.AuthoritativeNotFound && config.Absence == nil {
-		return nil, errors.New("execution: authoritative absence requires a proven classifier")
-	}
-	for _, api := range []string{banexg.ApiCreateOrder, banexg.ApiCancelOrder, banexg.ApiFetchOrder, banexg.ApiFetchOpenOrders, banexg.ApiFetchBalance, banexg.ApiFetchPositions, banexg.ApiFetchOrderBook} {
-		if !exchange.HasApi(api, "") {
-			return nil, fmt.Errorf("execution: banexg required API unavailable: %s", api)
-		}
 	}
 	a := &BanexgAdapter{exchange: exchange, config: config, proof: proof, byID: make(map[string]BanexgInstrument), bySymbol: make(map[string]ledger.Instrument)}
 	if config.Store != nil {
 		a.store.Store(config.Store)
 	}
-	for _, entry := range config.Instruments {
-		if err := entry.Instrument.Validate(); err != nil {
-			return nil, err
-		}
-		if !ledger.CanonicalID(entry.Symbol) {
-			return nil, errors.New("execution: invalid banexg symbol mapping")
-		}
-		if entry.Instrument.SettlementCurrency != config.Account.SettlementDomain {
-			// The account's strategy attribution, risk budget and venue cash reconciliation run in one
-			// currency; the multi-currency cash book alone is not enough to trade it live.
-			return nil, ledger.Unsupported("live instrument settled in "+entry.Instrument.SettlementCurrency+" on an account whose settlement domain is "+config.Account.SettlementDomain, entry.Instrument.ID)
-		}
-		if entry.Instrument.Hedged() && !proof.TwoSidedPositions {
-			return nil, ledger.Unsupported("two-sided positions on a venue session without the TwoSidedPositions proof", entry.Instrument.ID)
-		}
-		if _, ok := a.byID[entry.Instrument.ID]; ok {
-			return nil, errors.New("execution: duplicate banexg instrument")
-		}
-		if _, ok := a.bySymbol[entry.Symbol]; ok {
-			return nil, errors.New("execution: duplicate banexg symbol")
-		}
-		a.byID[entry.Instrument.ID], a.bySymbol[entry.Symbol] = entry, entry.Instrument
+	if err := a.indexInstruments(); err != nil {
+		return nil, err
 	}
-	declared, leverageDeclared := false, false
-	for _, entry := range config.Instruments {
-		if entry.Leverage < 0 || entry.Leverage > 125 {
-			return nil, errors.New("execution: declared venue leverage must be between 1 and 125")
-		}
-		leverageDeclared = leverageDeclared || entry.Leverage > 0
-		declared = declared || entry.Leverage > 0
-		if entry.MarginMode != "" {
-			if entry.MarginMode != banexg.MarginCross && entry.MarginMode != banexg.MarginIsolated {
-				return nil, fmt.Errorf("execution: declared margin mode %q of %s must be %s or %s", entry.MarginMode, entry.Instrument.ID, banexg.MarginCross, banexg.MarginIsolated)
-			}
-			if entry.Instrument.IsSpot() {
-				return nil, fmt.Errorf("execution: margin mode is declared only for margined instruments, not %s", entry.Instrument.ID)
-			}
-			if _, ok := exgvenue.Capability[banexg.MarginModeSetter](exchange); !ok {
-				if entry.MarginMode == banexg.MarginCross {
-					// nothing to switch: a venue that cannot change the margin mode trades cross
-					item := a.byID[entry.Instrument.ID]
-					item.MarginMode = ""
-					a.byID[entry.Instrument.ID] = item
-					continue
-				}
-				return nil, fmt.Errorf("execution: margin_mode %s of %s is not supported: venue %s cannot switch the margin mode", entry.MarginMode, entry.Symbol, exgvenue.VenueID(exchange))
-			}
-			declared = true
-		}
+	declared, leverageDeclared, err := a.resolveLeverageDeclarations()
+	if err != nil {
+		return nil, err
 	}
 	if leverageDeclared && !exchange.HasApi(banexg.ApiSetLeverage, "") {
 		return nil, errors.New("execution: declared venue leverage requires the SetLeverage API")
@@ -187,6 +116,104 @@ func NewBanexgAdapter(ctx context.Context, exchange banexg.BanExchange, config B
 		a.config.QuoteTTL = 2 * time.Second
 	}
 	return a, nil
+}
+
+// verifyBanexgSession checks the configuration, runs the transport proof and requires every API and
+// capability a real venue adapter depends on.
+func verifyBanexgSession(ctx context.Context, exchange banexg.BanExchange, config BanexgAdapterConfig) (BanexgExecutionProof, error) {
+	for _, entry := range config.Instruments {
+		if entry.Instrument.RuleBound() && entry.Instrument.Rules == nil {
+			return BanexgExecutionProof{}, fmt.Errorf("%w: %s", ledger.ErrRulesUnbound, entry.Instrument.ID)
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return BanexgExecutionProof{}, err
+	}
+	if missingBanexgBinding(exchange) || missingBanexgBinding(config.Transport) || config.Store != nil && config.Store.Account() != config.Account || len(config.Instruments) == 0 {
+		return BanexgExecutionProof{}, errors.New("execution: banexg requires an account store, units and verified context-bound transport")
+	}
+	if err := config.Account.Validate(); err != nil {
+		return BanexgExecutionProof{}, err
+	}
+	if config.Store != nil && config.Store.Durability() != storepkg.Durable {
+		return BanexgExecutionProof{}, errors.New("execution: real venue adapter requires durable storage")
+	}
+	proof, err := config.Transport.Verify(ctx, exchange, config.Account)
+	if err != nil || ctx.Err() != nil {
+		return BanexgExecutionProof{}, errors.Join(err, ctx.Err())
+	}
+	if proof.Account != config.Account || !ledger.CanonicalID(proof.EvidenceID) || !proof.ContextBound || !proof.StableClientID || !proof.QueryClientID || !proof.CompleteCumulativeReports || !proof.CompleteAccountSnapshot || !proof.SettledCash || !proof.NetLinearPositions {
+		return BanexgExecutionProof{}, errors.New("execution: banexg execution/query/snapshot/transport capability is unproven")
+	}
+	if proof.AuthoritativeNotFound && config.Absence == nil {
+		return BanexgExecutionProof{}, errors.New("execution: authoritative absence requires a proven classifier")
+	}
+	for _, api := range []string{banexg.ApiCreateOrder, banexg.ApiCancelOrder, banexg.ApiFetchOrder, banexg.ApiFetchOpenOrders, banexg.ApiFetchBalance, banexg.ApiFetchPositions, banexg.ApiFetchOrderBook} {
+		if !exchange.HasApi(api, "") {
+			return BanexgExecutionProof{}, fmt.Errorf("execution: banexg required API unavailable: %s", api)
+		}
+	}
+	return proof, nil
+}
+
+// indexInstruments validates the configured instruments and indexes them by ID and symbol.
+func (a *BanexgAdapter) indexInstruments() error {
+	for _, entry := range a.config.Instruments {
+		if err := entry.Instrument.Validate(); err != nil {
+			return err
+		}
+		if !ledger.CanonicalID(entry.Symbol) {
+			return errors.New("execution: invalid banexg symbol mapping")
+		}
+		if entry.Instrument.SettlementCurrency != a.config.Account.SettlementDomain {
+			// The account's strategy attribution, risk budget and venue cash reconciliation run in one
+			// currency; the multi-currency cash book alone is not enough to trade it live.
+			return ledger.Unsupported("live instrument settled in "+entry.Instrument.SettlementCurrency+" on an account whose settlement domain is "+a.config.Account.SettlementDomain, entry.Instrument.ID)
+		}
+		if entry.Instrument.Hedged() && !a.proof.TwoSidedPositions {
+			return ledger.Unsupported("two-sided positions on a venue session without the TwoSidedPositions proof", entry.Instrument.ID)
+		}
+		if _, ok := a.byID[entry.Instrument.ID]; ok {
+			return errors.New("execution: duplicate banexg instrument")
+		}
+		if _, ok := a.bySymbol[entry.Symbol]; ok {
+			return errors.New("execution: duplicate banexg symbol")
+		}
+		a.byID[entry.Instrument.ID], a.bySymbol[entry.Symbol] = entry, entry.Instrument
+	}
+	return nil
+}
+
+// resolveLeverageDeclarations checks the declared leverage/margin mode of every instrument. declared
+// reports whether the venue must be configured before orders are sent.
+func (a *BanexgAdapter) resolveLeverageDeclarations() (declared, leverageDeclared bool, err error) {
+	for _, entry := range a.config.Instruments {
+		if entry.Leverage < 0 || entry.Leverage > 125 {
+			return false, false, errors.New("execution: declared venue leverage must be between 1 and 125")
+		}
+		leverageDeclared = leverageDeclared || entry.Leverage > 0
+		declared = declared || entry.Leverage > 0
+		if entry.MarginMode != "" {
+			if entry.MarginMode != banexg.MarginCross && entry.MarginMode != banexg.MarginIsolated {
+				return false, false, fmt.Errorf("execution: declared margin mode %q of %s must be %s or %s", entry.MarginMode, entry.Instrument.ID, banexg.MarginCross, banexg.MarginIsolated)
+			}
+			if entry.Instrument.IsSpot() {
+				return false, false, fmt.Errorf("execution: margin mode is declared only for margined instruments, not %s", entry.Instrument.ID)
+			}
+			if _, ok := exgvenue.Capability[banexg.MarginModeSetter](a.exchange); !ok {
+				if entry.MarginMode == banexg.MarginCross {
+					// nothing to switch: a venue that cannot change the margin mode trades cross
+					item := a.byID[entry.Instrument.ID]
+					item.MarginMode = ""
+					a.byID[entry.Instrument.ID] = item
+					continue
+				}
+				return false, false, fmt.Errorf("execution: margin_mode %s of %s is not supported: venue %s cannot switch the margin mode", entry.MarginMode, entry.Symbol, exgvenue.VenueID(a.exchange))
+			}
+			declared = true
+		}
+	}
+	return declared, leverageDeclared, nil
 }
 
 // ApplyLeverage sets every declared instrument leverage at the venue, in

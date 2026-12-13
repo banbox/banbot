@@ -184,7 +184,7 @@ dnum ← ledger ← store ← account ← {hub, venue}        sim（旁支，可
     `store/projection.go:EventsAfter` 按账户顺序读取已提交事件；`AdvanceProjection` 推进游标；消费者需按事件 ID 去重。`store/archive.go:ArchiveCommittedEvents` 将已提交事件导出为分块文件，不删除账本。
 
 12. **模拟盘**
-    `venue/paper.go:PaperAdapter.Submit` → `submitLocked`（市价即时成交或按可见价挂单）→ `AdvanceQuote`（仅后续的可见盘口触发挂单）；`NewDurablePaperAdapter` 额外写入账户 SQLite 的操作日志并支持回放。
+    `venue/paper.go:PaperAdapter.Submit` → `submitLocked`（`prepareSubmit` 校验 → `replaySubmit` 幂等 → `submitPassive` 或 `submitMarketable`，成交价由纯函数 `paperExecutionPrice` 计算；市价即时成交或按可见价挂单）→ `AdvanceQuote`（仅后续的可见盘口触发挂单）；`NewDurablePaperAdapter` 额外写入账户 SQLite 的操作日志并支持回放。
     dry_run 的 Hub 账户与生产账户运行同一个私有报告循环（步骤 7）：`PaperAdapter.Reports` 是永不产生事件、随上下文结束而关闭的私有流（模拟成交已由 `Submit` 与 `AdvancePaperQuote` 在同一串行段内经 `Recover` 入账，无需唤醒），`Snapshot` 提供现金、净持仓与挂单的权威快照，`PaperAdapter` 没有 `RecoverCash`（模拟资金费由 `ApplyPaperFunding` 在同一事务内入账）。因此 `RefreshWorkingOrders`、`Reconcile`、`AdvancePendingExecution`、熔断采样与失败即冻结在 dry_run 与实盘一致；回测与因子回放（内存存储、无报告循环）不变。
 
 ## 配置项与外部依赖
@@ -226,7 +226,7 @@ dnum ← ledger ← store ← account ← {hub, venue}        sim（旁支，可
 - **读写分离**：durable `Store` 的写入走唯一的串行写连接（`Store.Transaction`，`synchronous=FULL`，先落库后发送不变）；只读查询（`Snapshot`、`Order`、`Plan`、`EventsAfter`、`OrderAttempts`、检查点分页、`Lot`/`Intent` 等）经 `Store.ReadRecord` 在 4 连接的只读池（`mode=ro` WAL 快照事务）上执行，不再排在 Store 互斥锁之后，且读到的是一致的已提交快照；在 `Atomically` 内 `ReadRecord` 并入外层事务。内存库读仍在互斥锁下。
 - **新增存储操作**：在 `store/repository.go` 增加类型化方法，同时在 `store/repository_sql.go`（语句与 Scan）与 `store/repository_memory.go`（内存语义）实现，并在 `venue/repository_contract_test.go` 补契约用例；涉及冷历史时补充 `store/storage_memory.go`/`store/storage_history.go` 的记录映射。
 - **新增 Hub RPC**：在 `hub/hub_routes.go` 增加一个 `newHubRoute(name, handler)`（独立的请求/响应类型；新入场类命令加 `withEntryRejections`，老 Hub 可能不认识的命令加 `withUnsupported`）并登记到 `hubRouteTable()`，在 `hub/hub_rpc.go` 加类型化的 `HubClient` 方法、在 `Hub` 实现处理函数；`venue/hub_route_test.go` 的 `routeCases` 必须覆盖新路由（否则测试失败）。涉及状态变更的命令必须携带 writer epoch 与 sequence，并保证相同命令的重试幂等（参照 `hub/hub.go:RebalanceStrategy`）。
-- **修改风控/组合预留**：`ledger/coordinator.go:Coordinate`、`account/risk.go:validatePlanReservation`、`ledger/exposure.go` 三处需同步；发送前复核（`Send`）不可删除。
+- **修改风控/组合预留**：`ledger/coordinator.go:Coordinate`（阶段：`validateCoordination` → `lotBaselines` → `otherExposure` → `projectOpenOrders` → `planTargets` → `checkStrategyBudgets` → 纯函数 `planExecutionLegs`）、`account/risk.go:validatePlanReservation`、`ledger/exposure.go` 三处需同步；发送前复核（`Send`）不可删除。
 - **新增市场规则**：改 `rule` 的 profile 或 banexg 的元数据，不在本包按交易所/市场名称分支；`Book` 只读取 `RuleSet` 的访问器。新增结算事件需同时实现 `Book.Apply` 分支、`eventPrint` 幂等指纹、日志项，并决定 `Store.ApplyBookEvent` 是支持还是显式拒绝。
 - **修改撮合语义**：回测专用逻辑在 `sim/ohlc_profile.go`（价格路径）与 `sim/backtest_rules.go`（资金费、空洞/退市定价），实盘/模拟可见报价逻辑在 `ledger/intent.go:Evaluate`、`venue/paper.go`；不要让 OHLC 未来区间进入可见报价路径（`sim/ohlc_profile.go` 注释）。
 - **必须遵守的约束**：
