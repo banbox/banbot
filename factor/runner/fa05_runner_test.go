@@ -6,9 +6,12 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/backtest"
+	fcore "github.com/banbox/banbot/factor/core"
+	finput "github.com/banbox/banbot/factor/input"
+	fportfolio "github.com/banbox/banbot/factor/portfolio"
 	"github.com/banbox/banbot/factor/research"
+	fstore "github.com/banbox/banbot/factor/store"
 	"github.com/banbox/banbot/orm"
 )
 
@@ -17,22 +20,22 @@ type fa05Capture struct {
 	states  map[int64]backtest.State
 }
 
-func (o *fa05Capture) Decision(f factor.Frame, p *factor.TargetPortfolio, _ []factor.Diagnostic) error {
+func (o *fa05Capture) Decision(f fcore.Frame, p *fportfolio.TargetPortfolio, _ []fportfolio.Diagnostic) error {
 	if p != nil {
 		o.targets[f.DecisionTime] = p.Targets()
 	}
 	return nil
 }
 func (o *fa05Capture) Evaluation(research.Report) error { return nil }
-func (o *fa05Capture) Executed(_ *factor.TargetPortfolio, s backtest.State, at int64) error {
+func (o *fa05Capture) Executed(_ *fportfolio.TargetPortfolio, s backtest.State, at int64) error {
 	o.states[at] = s
 	return nil
 }
-func (o *fa05Capture) TargetAccepted(_ *factor.TargetPortfolio, s backtest.State, at int64) error {
+func (o *fa05Capture) TargetAccepted(_ *fportfolio.TargetPortfolio, s backtest.State, at int64) error {
 	o.states[at] = s
 	return nil
 }
-func (o *fa05Capture) DecisionAllocation(f factor.Frame, t *factor.PortfolioTarget, _ []factor.Diagnostic) error {
+func (o *fa05Capture) DecisionAllocation(f fcore.Frame, t *fportfolio.PortfolioTarget, _ []fportfolio.Diagnostic) error {
 	if t != nil {
 		w := map[int32]float64{}
 		for sid, a := range t.Allocations() {
@@ -46,7 +49,7 @@ func (o *fa05Capture) DecisionAllocation(f factor.Frame, t *factor.PortfolioTarg
 	}
 	return nil
 }
-func (o *fa05Capture) AllocationAccepted(_ *factor.PortfolioTarget, s backtest.State, at int64) error {
+func (o *fa05Capture) AllocationAccepted(_ *fportfolio.PortfolioTarget, s backtest.State, at int64) error {
 	o.states[at] = s
 	return nil
 }
@@ -54,7 +57,7 @@ func (o *fa05Capture) AllocationAccepted(_ *factor.PortfolioTarget, s backtest.S
 func buildRegimeArchive(t *testing.T, priceTable [][4]float64) Config {
 	t.Helper()
 	const hour int64 = 3600000
-	store, err := factor.NewVersionStore(2000)
+	store, err := fstore.NewVersionStore(2000)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,7 +67,7 @@ func buildRegimeArchive(t *testing.T, priceTable [][4]float64) Config {
 		at := int64(barIdx+1) * hour
 		for i, sid := range sids {
 			p := row[i]
-			if err := store.Put(factor.VersionRecord{
+			if err := store.Put(fstore.VersionRecord{
 				Series:        orm.DataSeries{Source: "kline", TimeFrame: "1h", Sid: sid, TimeMS: at - hour, EndMS: at, Closed: true, Values: map[string]any{"close": p}},
 				EventTime:     at,
 				AvailableAt:   at,
@@ -74,7 +77,7 @@ func buildRegimeArchive(t *testing.T, priceTable [][4]float64) Config {
 			}); err != nil {
 				t.Fatal(err)
 			}
-			if err := store.Put(factor.VersionRecord{
+			if err := store.Put(fstore.VersionRecord{
 				Series:        orm.DataSeries{Source: "tick", TimeFrame: "event", Sid: sid, TimeMS: at + 1, EndMS: at + 1, Closed: true, Values: map[string]any{"price": p}},
 				EventTime:     at + 1,
 				AvailableAt:   at + 1,
@@ -93,14 +96,14 @@ func buildRegimeArchive(t *testing.T, priceTable [][4]float64) Config {
 	end := int64(len(priceTable))*hour + 2
 	return Config{
 		Mode:             Weights,
-		Chunks:           []Chunk{{Path: path, From: hour, To: end}},
+		Chunks:           []finput.Chunk{{Path: path, From: hour, To: end}},
 		MaxRecords:       2000,
 		MaxPending:       16,
 		DecisionInterval: hour,
 		LatencyMS:        1,
 		ExpiryMS:         60000,
-		Snapshot: factor.SnapshotSpec{
-			Universe:          factor.Universe{Version: "u-4", Investable: sids, Reference: sids, Tradable: sids, Evaluation: sids, Tracked: sids, Static: true},
+		Snapshot: fcore.SnapshotSpec{
+			Universe:          fcore.Universe{Version: "u-4", Investable: sids, Reference: sids, Tradable: sids, Evaluation: sids, Tracked: sids, Static: true},
 			SIDMap:            symbols,
 			Schemas:           map[string]string{"kline": "s1", "tick": "s1"},
 			SourceVersions:    map[string]string{"kline": "v1", "tick": "v1"},
@@ -108,7 +111,7 @@ func buildRegimeArchive(t *testing.T, priceTable [][4]float64) Config {
 			AdjustmentVersion: "raw",
 		},
 		Factor:     research.MomentumVolConfig{Source: "kline", Field: "close", TimeFrame: "1h", Window: 1},
-		Manifest:   research.ManifestSpec{CodeRevision: "test", Currency: "USDT", Portfolio: research.PortfolioDefinition{K: 2, LongNotional: 1.0, ShortNotional: 0, Mode: factor.Full}, Costs: research.CostSpec{FundingPolicy: "explicit-zero"}},
+		Manifest:   research.ManifestSpec{CodeRevision: "test", Currency: "USDT", Portfolio: research.PortfolioDefinition{K: 2, LongNotional: 1.0, ShortNotional: 0, Mode: fportfolio.Full}, Costs: research.CostSpec{FundingPolicy: "explicit-zero"}},
 		StrategyID: "s",
 		AccountID:  "a",
 		InitialNAV: 10000,
@@ -118,8 +121,8 @@ func buildRegimeArchive(t *testing.T, priceTable [][4]float64) Config {
 
 func TestDualMomentumScoreGateLiquidatesInBearMarketAndHoldsPartialCash(t *testing.T) {
 	if err := RegisterFactor("fa05-raw-mom-v1", func(c FactorContext) (FactorSpec, error) {
-		return FactorSpec{Outputs: map[string]*factor.Node{
-			"score": factor.Return(c.Close(), 1),
+		return FactorSpec{Outputs: map[string]*fcore.Node{
+			"score": fcore.Return(c.Close(), 1),
 		}}, c.Params.Err()
 	}); err != nil {
 		t.Fatal(err)
@@ -146,7 +149,7 @@ func TestDualMomentumScoreGateLiquidatesInBearMarketAndHoldsPartialCash(t *testi
 				cfg.Manifest.Portfolio.LongMinScore = &zero
 			} else {
 				cfg.Manifest.Portfolio.Policy = "lifecycle-v1"
-				cfg.Manifest.Portfolio.Selection = &factor.SelectionConfig{LongK: 2, LongMinScore: &zero}
+				cfg.Manifest.Portfolio.Selection = &fportfolio.SelectionConfig{LongK: 2, LongMinScore: &zero}
 			}
 			cap := &fa05Capture{targets: map[int64]map[int32]float64{}, states: map[int64]backtest.State{}}
 			res, err := Run(context.Background(), cfg, nil, cap)
@@ -181,28 +184,28 @@ func TestDualMomentumScoreGateLiquidatesInBearMarketAndHoldsPartialCash(t *testi
 func TestRegisterFactorDynamicExposureScaleBreadthAndSideScales(t *testing.T) {
 	if err := RegisterFactor("fa05-breadth-mom-v1", func(c FactorContext) (FactorSpec, error) {
 		closeNode := c.Close()
-		sma2 := factor.SMA(closeNode, 2)
-		return FactorSpec{Outputs: map[string]*factor.Node{
-			"score":          factor.Return(closeNode, 1),
-			"exposure_scale": factor.CsMean(factor.Gt(closeNode, sma2)),
+		sma2 := fcore.SMA(closeNode, 2)
+		return FactorSpec{Outputs: map[string]*fcore.Node{
+			"score":          fcore.Return(closeNode, 1),
+			"exposure_scale": fcore.CsMean(fcore.Gt(closeNode, sma2)),
 		}}, c.Params.Err()
 	}); err != nil {
 		t.Fatal(err)
 	}
 	if err := RegisterFactor("fa05-side-scales-v1", func(c FactorContext) (FactorSpec, error) {
 		closeNode := c.Close()
-		return FactorSpec{Outputs: map[string]*factor.Node{
-			"score":       factor.Return(closeNode, 1),
-			"long_scale":  factor.Constant(0.6, c.TimeFrame),
-			"short_scale": factor.Constant(0.25, c.TimeFrame),
+		return FactorSpec{Outputs: map[string]*fcore.Node{
+			"score":       fcore.Return(closeNode, 1),
+			"long_scale":  fcore.Constant(0.6, c.TimeFrame),
+			"short_scale": fcore.Constant(0.25, c.TimeFrame),
 		}}, c.Params.Err()
 	}); err != nil {
 		t.Fatal(err)
 	}
 	// Factor declaring ONLY reserved scale outputs and no score output must be rejected at compile time.
 	if err := RegisterFactor("fa05-only-scale-bad", func(c FactorContext) (FactorSpec, error) {
-		return FactorSpec{Outputs: map[string]*factor.Node{
-			"exposure_scale": factor.Constant(0.5, c.TimeFrame),
+		return FactorSpec{Outputs: map[string]*fcore.Node{
+			"exposure_scale": fcore.Constant(0.5, c.TimeFrame),
 		}}, nil
 	}); err != nil {
 		t.Fatal(err)
@@ -234,7 +237,7 @@ func TestRegisterFactorDynamicExposureScaleBreadthAndSideScales(t *testing.T) {
 		cfg.Definition = "fa05-breadth-mom-v1"
 		if usePolicy {
 			cfg.Manifest.Portfolio.Policy = "lifecycle-v1"
-			cfg.Manifest.Portfolio.Selection = &factor.SelectionConfig{LongK: 2}
+			cfg.Manifest.Portfolio.Selection = &fportfolio.SelectionConfig{LongK: 2}
 		}
 		cap := &fa05Capture{targets: map[int64]map[int32]float64{}, states: map[int64]backtest.State{}}
 		res, err := Run(context.Background(), cfg, nil, cap)

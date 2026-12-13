@@ -8,15 +8,17 @@ import (
 	"testing"
 
 	datalive "github.com/banbox/banbot/data/live"
-	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/backtest"
+	fcore "github.com/banbox/banbot/factor/core"
+	fportfolio "github.com/banbox/banbot/factor/portfolio"
 	"github.com/banbox/banbot/factor/research"
 	"github.com/banbox/banbot/factor/runner"
+	fstore "github.com/banbox/banbot/factor/store"
 	"github.com/banbox/banbot/orm"
 )
 
 type closedGridSink struct {
-	targets  []*factor.TargetPortfolio
+	targets  []*fportfolio.TargetPortfolio
 	navCalls int
 }
 
@@ -24,7 +26,7 @@ func (s *closedGridSink) StrategyNAV(context.Context, int64) (float64, error) {
 	s.navCalls++
 	return 10000, nil
 }
-func (s *closedGridSink) ProcessSnapshot(_ context.Context, p *factor.TargetPortfolio, _ map[int32]backtest.Quote, _ int64) error {
+func (s *closedGridSink) ProcessSnapshot(_ context.Context, p *fportfolio.TargetPortfolio, _ map[int32]backtest.Quote, _ int64) error {
 	s.targets = append(s.targets, p)
 	return nil
 }
@@ -48,11 +50,11 @@ func TestFactorLiveProductionConsumerMergesHistoricalWarmupWithoutExpiredAdmissi
 		t.Fatal(err)
 	}
 	defer engine.Stop()
-	consume := f.rt.factorLiveConsumer(engine, func(s *orm.DataSeries, received int64) (factor.VersionRecord, error) {
+	consume := f.rt.factorLiveConsumer(engine, func(s *orm.DataSeries, received int64) (fstore.VersionRecord, error) {
 		if _, ok := s.Values["nullable"]; !ok || s.Values["nullable"] != nil || s.Values["custom_int"] != int64(17) {
 			t.Fatal("warmup fields/types lost")
 		}
-		return factor.VersionRecord{Series: *s, EventTime: s.EndMS, AvailableAt: s.EndMS, IngestedAt: received, Revision: 1, SourceVersion: "v1"}, nil
+		return fstore.VersionRecord{Series: *s, EventTime: s.EndMS, AvailableAt: s.EndMS, IngestedAt: received, Revision: 1, SourceVersion: "v1"}, nil
 	}, c.DecisionInterval, func(err error) {
 		if err != nil {
 			t.Fatal(err)
@@ -103,7 +105,7 @@ func TestFactorLiveProductionConsumerFlushesClosedGridWithoutEnvEnd(t *testing.T
 			t.Fatal(err)
 		}
 	}
-	c.Plan, err = factor.New().Add("close", factor.Field("kline", "close", "1h")).Compile()
+	c.Plan, err = fcore.New().Add("close", fcore.Field("kline", "close", "1h")).Compile()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -115,11 +117,11 @@ func TestFactorLiveProductionConsumerFlushesClosedGridWithoutEnvEnd(t *testing.T
 		t.Fatal(err)
 	}
 	defer engine.Stop()
-	mapper := func(s *orm.DataSeries, received int64) (factor.VersionRecord, error) {
+	mapper := func(s *orm.DataSeries, received int64) (fstore.VersionRecord, error) {
 		if s.Values["nullable"] != nil || s.Values["custom_int"] != int64(17) {
 			t.Fatal("arbitrary field type/NULL lost")
 		}
-		return factor.VersionRecord{Series: *s, EventTime: s.EndMS, AvailableAt: received, IngestedAt: received, Revision: 1, SourceVersion: "v1"}, nil
+		return fstore.VersionRecord{Series: *s, EventTime: s.EndMS, AvailableAt: received, IngestedAt: received, Revision: 1, SourceVersion: "v1"}, nil
 	}
 	if _, err := f.rt.SubscribeFactorLive(&datalive.LiveProvider{}, engine, c, mapper); err == nil || !strings.Contains(err.Error(), "tick is not registered") {
 		t.Fatalf("missing execution price source accepted although factor DAG only requests kline: %v", err)

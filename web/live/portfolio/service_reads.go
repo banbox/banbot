@@ -277,7 +277,7 @@ func (h *Portfolio) ReadBalance(ctx context.Context, account string) (map[string
 		if snapshot, snapErr := h.readAccountSnapshot(ctx, account); snapErr == nil {
 			data["items"] = executionCashItems(data, snapshot.AccountView, metrics)
 		} else {
-			log.Warn("execution account cash unavailable", zap.String("acc", account), zap.Error(snapErr))
+			log.Warn("execution account cash unavailable", zap.String("account", account), zap.Error(snapErr))
 		}
 		return data, nil
 	}
@@ -290,7 +290,7 @@ func (h *Portfolio) ReadBalance(ctx context.Context, account string) (map[string
 	}
 	// 余额长时间未拉取时，先同步最新余额再展示
 	if err := h.SyncWallet(wallet, false); err != nil {
-		log.Warn("refresh stale wallet fail", zap.String("acc", account), zap.Error(err))
+		log.Warn("refresh stale wallet fail", zap.String("account", account), zap.Error(err))
 	}
 	return h.WalletBalance(wallet), nil
 }

@@ -5,7 +5,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/banbox/banbot/factor"
+	fstore "github.com/banbox/banbot/factor/store"
 	"github.com/banbox/banbot/orm"
 )
 
@@ -36,7 +36,7 @@ func TestStageRefreshPreservesCustomTypesNullAndInputs(t *testing.T) {
 	if _, ok := baseline.Values["explicit_null"]; ok || baseline.Values["close"] != 10.0 {
 		t.Fatal("baseline mutated")
 	}
-	store, _ := factor.NewVersionStore(10)
+	store, _ := fstore.NewVersionStore(10)
 	if err := store.Put(rows[0]); err != nil {
 		t.Fatal(err)
 	}
@@ -44,7 +44,7 @@ func TestStageRefreshPreservesCustomTypesNullAndInputs(t *testing.T) {
 	if _, err := store.Export(path); err != nil {
 		t.Fatal(err)
 	}
-	reopened, err := factor.OpenVersionStore(path, 10)
+	reopened, err := fstore.OpenVersionStore(path, 10)
 	if err != nil {
 		t.Fatal(err)
 	}

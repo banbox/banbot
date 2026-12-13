@@ -452,7 +452,7 @@ func (o *optRun) optForPol(pol *config.RunPolicyConfig, snapshot *config.Spec, f
 		}
 	}
 	if len(params) == 0 {
-		log.Warn("no hyper params, skip optimize", zap.String("strat", title))
+		log.Warn("no hyper params, skip optimize", zap.String("strategy", title))
 		return 0, nil
 	}
 	detailDir := flog.detail
@@ -537,7 +537,7 @@ func (o *optRun) optForPol(pol *config.RunPolicyConfig, snapshot *config.Spec, f
 		sampler.Tell(results)
 	}
 	if stopped, ok := sampler.(interface{ ExplorationErr() error }); ok && stopped.ExplorationErr() != nil {
-		log.Warn("bayes early stop", zap.String("err", stopped.ExplorationErr().Error()))
+		log.Warn("bayes early stop", zap.String("error", stopped.ExplorationErr().Error()))
 	}
 	if workbench != nil && len(resList) == 0 {
 		return 0, errs.NewMsg(errs.CodeRunTime, "optimization produced no successful trials for %s", title)

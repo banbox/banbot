@@ -221,7 +221,7 @@ func (f *TradeFeeder) loadNextBatch() {
 	f.nextCache, err = f.loader.LoadTrades(info)
 	if err != nil {
 		if err.Code == errs.CodeDataNotFound {
-			log.Warn("no ws data", zap.String("item", info.String()), zap.String("err", err.Short()))
+			log.Warn("no ws data", zap.String("item", info.String()), zap.String("error", err.Short()))
 		} else {
 			log.Error("load ws trades fail", zap.String("item", info.String()), zap.Error(err))
 		}

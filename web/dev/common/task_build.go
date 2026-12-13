@@ -29,5 +29,5 @@ func (s *Core) WriteBuildResult(id, status int64, info *BuildTaskInfo) error {
 		return connErr
 	}
 	defer conn.Close()
-	return tasks.WriteBuild(context.Background(), qu, id, status, info)
+	return tasks.WriteBuild(context.WithoutCancel(s.Ctx), qu, id, status, info)
 }

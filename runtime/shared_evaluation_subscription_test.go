@@ -8,8 +8,8 @@ import (
 
 	datalive "github.com/banbox/banbot/data/live"
 	datasource "github.com/banbox/banbot/data/source"
-	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/runner"
+	fstore "github.com/banbox/banbot/factor/store"
 	"github.com/banbox/banbot/orm"
 )
 
@@ -73,8 +73,8 @@ func TestFactorLiveEvaluationOnlyHistoryCannotBlockInstallation(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			mapper := func(row *orm.DataSeries, received int64) (factor.VersionRecord, error) {
-				return factor.VersionRecord{Series: *row, EventTime: row.EndMS, AvailableAt: row.EndMS, IngestedAt: received, Revision: 1, SourceVersion: "v1"}, nil
+			mapper := func(row *orm.DataSeries, received int64) (fstore.VersionRecord, error) {
+				return fstore.VersionRecord{Series: *row, EventTime: row.EndMS, AvailableAt: row.EndMS, IngestedAt: received, Revision: 1, SourceVersion: "v1"}, nil
 			}
 			_, err = f.rt.SubscribeFactorLive(datalive.NewLiveSourceProvider(f.rt.Catalog), engine, c, mapper)
 			if reference {

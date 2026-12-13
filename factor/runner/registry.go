@@ -3,7 +3,8 @@ package runner
 import (
 	"sync"
 
-	"github.com/banbox/banbot/factor"
+	fcore "github.com/banbox/banbot/factor/core"
+	fportfolio "github.com/banbox/banbot/factor/portfolio"
 	"github.com/banbox/banbot/factor/research"
 	"github.com/banbox/banbot/internal/defs"
 	"github.com/banbox/banbot/internal/registry"
@@ -21,9 +22,9 @@ type Builtins struct {
 func DefaultBuiltins() Builtins {
 	return Builtins{
 		Definitions: map[string]DefinitionBuilder{
-			"momentum-vol": func(c Config) (*factor.Plan, research.ComboSpec, error) { return research.MomentumVolPlan(c.Factor) },
+			"momentum-vol": func(c Config) (*fcore.Plan, research.ComboSpec, error) { return research.MomentumVolPlan(c.Factor) },
 		},
-		Policies: map[string]PortfolioPolicyFactory{"lifecycle-v1": factor.NewLifecyclePolicy},
+		Policies: map[string]PortfolioPolicyFactory{"lifecycle-v1": fportfolio.NewLifecyclePolicy},
 		Models:   research.DefaultModels,
 	}
 }
@@ -35,12 +36,12 @@ func DefaultBuiltins() Builtins {
 // tests) can coexist in one process. A Config selects its registry through
 // Config.Registry; nil falls back to Default().
 type Registry struct {
-	definitions *defs.Registry[DefinitionBuilder]
+	Definitions *defs.Registry[DefinitionBuilder]
 	inputs      *registry.Registry[string, []DefinitionInput] // declared default data requirements by definition
 	portfolios  *registry.Registry[string, PortfolioBuilder]
 	factories   *registry.Registry[string, portfolioFactoryRegistration]
 	policies    *registry.Registry[string, PortfolioPolicyFactory]
-	pairLegs    *registry.Registry[string, func(*Params) (PairsSpec, error)]
+	pairLegs    *registry.Registry[string, func(Config) [][2]int32] // pairs strategy builder -> leg SIDs of a run
 	// Models holds the research model factories used by model portfolio builders.
 	Models *research.Models
 
@@ -53,12 +54,12 @@ type Registry struct {
 // NewRegistry returns a registry seeded with b.
 func NewRegistry(b Builtins) *Registry {
 	rg := &Registry{
-		definitions: defs.NewRegistry[DefinitionBuilder]("runner.definition"),
+		Definitions: defs.NewRegistry[DefinitionBuilder]("runner.definition"),
 		inputs:      registry.New[string, []DefinitionInput]("runner.definition-inputs"),
 		portfolios:  registry.New[string, PortfolioBuilder]("runner.portfolio"),
 		factories:   registry.New[string, portfolioFactoryRegistration]("runner.portfolio-factory"),
 		policies:    registry.New[string, PortfolioPolicyFactory]("runner.policy"),
-		pairLegs:    registry.New[string, func(*Params) (PairsSpec, error)]("runner.pairs"),
+		pairLegs:    registry.New[string, func(Config) [][2]int32]("runner.pairs"),
 		identity:    map[string]string{},
 		bound:       map[string]string{},
 		scripts:     map[string]scriptRegistration{},
@@ -68,7 +69,7 @@ func NewRegistry(b Builtins) *Registry {
 		rg.Models = b.Models()
 	}
 	for name, builder := range b.Definitions {
-		if err := rg.definitions.Register(defs.Definition[DefinitionBuilder]{Name: name, Build: builder}); err != nil {
+		if err := rg.Definitions.Register(defs.Definition[DefinitionBuilder]{Name: name, Build: builder}); err != nil {
 			panic(err)
 		}
 	}
@@ -92,4 +93,23 @@ func (c Config) registry() *Registry {
 		return c.Registry
 	}
 	return defaultRegistry
+}
+
+// RegisterPairLegs records how to resolve the (Y, X) leg SIDs of the pairs strategy bound to builderName; the
+// engine uses them to reduce the point-in-time universe by pair.
+func (rg *Registry) RegisterPairLegs(builderName string, resolve func(Config) [][2]int32) error {
+	return rg.pairLegs.Register(builderName, resolve)
+}
+
+// registeredPairLegs returns the (Y, X) SIDs of the run's pairs strategy, nil when the run is not a pairs one.
+func registeredPairLegs(c Config) [][2]int32 {
+	name := c.Manifest.Portfolio.Builder
+	if name == "" {
+		name = c.registry().BoundDefinitionBuilder(c.Definition)
+	}
+	resolve, ok := c.registry().pairLegs.Lookup(name)
+	if !ok || resolve == nil {
+		return nil
+	}
+	return resolve(c)
 }

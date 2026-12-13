@@ -11,7 +11,7 @@
 | 训练（调用方 Go 代码，只读训练区间） | β/α、残差尺度、阈值、持有期、候选参数 |
 | 冻结（写 YAML `params`，进 manifest hash；或 ParameterArtifact/ModelArtifact） | 不可变参数 |
 | 信号（runner 每决策轮在线算） | 每对 z-score、带状态仓位 ±1/0 |
-| 目标（`RegisterPairs` / `RegisterRollingPairs` / `RegisterBaskets` / `RegisterResidualStatArb` builder 输出不可变 `factor.TargetPortfolio`：`ID()` 内容哈希，`Targets()` 返回 SID→NAV 比例副本） | 目标权重、诊断码 |
+| 目标（`RegisterPairs` / `RegisterRollingPairs` / `RegisterBaskets` / `RegisterResidualStatArb` builder 输出不可变 `fportfolio.TargetPortfolio`：`ID()` 内容哈希，`Targets()` 返回 SID→NAV 比例副本） | 目标权重、诊断码 |
 | 证据（Weights/Events 账本及其输出文件） | 成交、费用、资金费 |
 
 术语：`Y` 被解释腿（做多价差时买入）；`X` 解释腿（做多价差时卖出）；`z` = 价差残差/残差标准差；`β` 对数回归斜率（弹性）；决策 bar = `run_timeframes` 对应已收盘 K 线。统计函数不读时钟、账户、交易所；数据经 `DataSeries.Values` 传入，保留类型与 NULL，缺失须显式排除，不得当 0。
@@ -29,7 +29,7 @@
 9. 协整检验统计量须与匹配确定性项的临界值比较（3.1），不能用普通 ADF/正态表。
 10. 数值合法（有限、可识别、收敛）≠ 显著或可盈利。
 
-## 2. 配对策略：`runner.RegisterPairs`
+## 2. 配对策略：`fstatarb.RegisterPairs`
 
 ### 2.1 签名与类型
 
@@ -75,7 +75,7 @@ type PairsSpec struct {
     SpreadRSIPeriod   int                                         // 可选价差窗口 Wilder RSI 周期（>=2，Window >= Period+1）
     SpreadRSIUpper    float64                                     // 做空价差（reversion）RSI 下限 (0,100)，仅设周期时默认 70
     SpreadRSILower    float64                                     // 做多价差（reversion）RSI 上限 (0,100)，仅设周期时默认 30
-    ExtraFeatures     func(FactorContext) map[string]*factor.Node // 可选逐腿自定义 factor DAG 特征列
+    ExtraFeatures     func(FactorContext) map[string]*fcore.Node // 可选逐腿自定义 factor DAG 特征列
     FeatureExprs      map[string]string                           // 可选逐腿表达式特征列（绑定别名 kline）
     EntryFilter       func(PairFilterContext) bool                // 可选无前视可编程入场过滤钩子（仅拦截新开仓，绝不阻塞平仓）
 }
@@ -193,16 +193,16 @@ run_policy:
 ### 2.7 自定义路径（外部静态 β）
 
 两腿在线模型见 `RegisterPairs` / `RegisterRollingPairs`（`SpreadModel`），3 腿及以上协整篮子直接用 `RegisterBaskets`（2.9），截面 PCA / 基准残差 OU `s-score` 直接用 `RegisterResidualStatArb`（2.10）；仅当需要注入自定义状态机或外部离线静态模型时才需底层通用接口：
-1. `runner.RegisterDefinition(name, func(c runner.Config) (*factor.Plan, research.ComboSpec, error))`：`factor.New().Add(name, node).Compile()` 编译对数价格节点（`factor.Field("kline", field, c.Factor.TimeFrame)` + `factor.Custom(version, inputs, fn)`，同 `pairs-log-v1` 形式），组合为 `research.ComboSpec{Method: research.Equal, Columns: [...]}`。
+1. `runner.RegisterDefinition(name, func(c runner.Config) (*fcore.Plan, research.ComboSpec, error))`：`fcore.New().Add(name, node).Compile()` 编译对数价格节点（`fcore.Field("kline", field, c.Factor.TimeFrame)` + `fcore.Custom(version, inputs, fn)`，同 `pairs-log-v1` 形式），组合为 `research.ComboSpec{Method: research.Equal, Columns: [...]}`。
 2. `runner.RegisterPortfolioFactory(name, func(c runner.Config) (runner.PortfolioBuilder, error), validator)`：名字须含 `-v`；validator 只做纯参数检查，不构造状态。
-3. 构造器：`func(frame factor.Frame, universe factor.Universe, spec factor.PortfolioSpec, def research.PortfolioDefinition) (*factor.TargetPortfolio, []factor.Diagnostic, error)`；输出 `factor.NewTargetPortfolio(spec, weights)`，`spec` 用入参。
+3. 构造器：`func(frame fcore.Frame, universe fcore.Universe, spec fportfolio.PortfolioSpec, def research.PortfolioDefinition) (*fportfolio.TargetPortfolio, []fportfolio.Diagnostic, error)`；输出 `fportfolio.NewTargetPortfolio(spec, weights)`，`spec` 用入参。
 4. YAML：`portfolio: {builder: <name>-v1}`（显式值优先）。
 
-**脚本版 `EntryFilter`（slot=`entry_filter`）**：`runner.RegisterScriptPairs(base, ref, opts, build)` / `RegisterScriptRollingPairs(...)` 以 `<base>-js-<identity12>` 注册同一 `build`，并把脚本 `allow(ctx)->bool` 作为 `EntryFilter`（若 `build` 已设原生 `EntryFilter`，先原生后脚本，二者 AND）；YAML `definition` 填返回的名字。脚本版本/`Params`/`OnError` 变化即新名字（新哈希，旧持仓按旧名恢复）；`meta.params` 的键视为已读，不触发拼写告警。只在平仓态拟开仓时调用，平仓/止损不受影响。纯函数：无任何能力，时钟=`DecisionTime`，种子由身份+决策时间+配对推导。`ctx` 字段：`decisionTime/y/x/proposedSide/z/beta/halfLife/rollingCorr/hurst/spreadRSI/copulaProbYGivenX/copulaProbXGivenY/featuresY/featuresX`，NaN/Inf 导出为 `null`。脚本报错、超时、panic、产生副作用或返回非布尔时，默认拒绝本次开仓（`OnError: "deny"`，`"allow"` 需显式配置），并写入 `audit.Snapshot()` 的事件（最近 64 条，含决策时间/配对/原因/处理）。不提供脚本退场与脚本标量因子。
+**脚本版 `EntryFilter`（slot=`entry_filter`）**：`fstatarb.RegisterScriptPairs(runner.Default(), base, ref, opts, build)` / `RegisterScriptRollingPairs(...)` 以 `<base>-js-<identity12>` 注册同一 `build`，并把脚本 `allow(ctx)->bool` 作为 `EntryFilter`（若 `build` 已设原生 `EntryFilter`，先原生后脚本，二者 AND）；YAML `definition` 填返回的名字。脚本版本/`Params`/`OnError` 变化即新名字（新哈希，旧持仓按旧名恢复）；`meta.params` 的键视为已读，不触发拼写告警。只在平仓态拟开仓时调用，平仓/止损不受影响。纯函数：无任何能力，时钟=`DecisionTime`，种子由身份+决策时间+配对推导。`ctx` 字段：`decisionTime/y/x/proposedSide/z/beta/halfLife/rollingCorr/hurst/spreadRSI/copulaProbYGivenX/copulaProbXGivenY/featuresY/featuresX`，NaN/Inf 导出为 `null`。脚本报错、超时、panic、产生副作用或返回非布尔时，默认拒绝本次开仓（`OnError: "deny"`，`"allow"` 需显式配置），并写入 `audit.Snapshot()` 的事件（最近 64 条，含决策时间/配对/原因/处理）。不提供脚本退场与脚本标量因子。
 
 有状态构造器每决策轮只能调用一次（重复会重复推进滤波状态），状态须每次运行私有。
 
-### 2.8 滚动重选配对策略：`runner.RegisterRollingPairs`
+### 2.8 滚动重选配对策略：`fstatarb.RegisterRollingPairs`
 
 无需在 Go 代码硬编码交易对字面量，直接以运行宇宙（YAML `pairs`）为候选池，按“形成期 + 交易期”周期性无前视重选配对。占用定义名 `<name>` 与组合工厂名 `<name>-rolling-pairs-v1`。
 
@@ -243,7 +243,7 @@ type RollingPairsSpec struct {
     SpreadRSIPeriod    int                                         // 交易期在线价差窗口 Wilder RSI 周期
     SpreadRSIUpper     float64                                     // 价差 RSI 上阈值（reversion 做空下限，缺省 70）
     SpreadRSILower     float64                                     // 价差 RSI 下阈值（reversion 做多上限，缺省 30）
-    ExtraFeatures      func(FactorContext) map[string]*factor.Node // 可选逐腿自定义 factor DAG 特征列
+    ExtraFeatures      func(FactorContext) map[string]*fcore.Node // 可选逐腿自定义 factor DAG 特征列
     FeatureExprs       map[string]string                           // 可选逐腿表达式特征列
     EntryFilter        func(PairFilterContext) bool                // 可选在线开仓过滤钩子
     HandoffMode        string                                      // ""/"graceful"（默认优雅退场）或 "immediate"（换期立即平仓）
@@ -262,8 +262,8 @@ type RollingPairsSpec struct {
 示例（YAML `pairs` 给候选池，Go 代码零品种字面量）：
 
 ```go
-runner.RegisterRollingPairs("rolling-coint", func(p *runner.Params) (runner.RollingPairsSpec, error) {
-    return runner.RollingPairsSpec{
+fstatarb.RegisterRollingPairs(runner.Default(), "rolling-coint", func(p *runner.Params) (fstatarb.RollingPairsSpec, error) {
+    return fstatarb.RollingPairsSpec{
         FormationBars: p.Int("formation", 240),
         ReselectBars:  p.Int("reselect", 120),
         PairCount:     p.Int("pairCount", 5),
@@ -279,7 +279,7 @@ runner.RegisterRollingPairs("rolling-coint", func(p *runner.Params) (runner.Roll
 })
 ```
 
-### 2.9 多腿协整篮子策略：`runner.RegisterBaskets`
+### 2.9 多腿协整篮子策略：`fstatarb.RegisterBaskets`
 
 声明式构建 2..12 腿协整篮子，占用定义名 `<name>` 与组合工厂名 `<name>-baskets-v1`（`BuildBasketsRegistration` 可在不写全局注册表的前提下构造 `Registration` 并单测）。
 
@@ -325,7 +325,7 @@ func RegisterBasketsParams(name string, build func(*Params) (BasketsSpec, error)
 - `"johansen"` 取首协整向量 `CointegratingVectors[0]` 并固定符号使首个非零分量 `beta[0] > 0`；`"multivariate_ols"` 将第 0 腿对 `[1, leg_1..leg_{k-1}]` 中心化最小二乘回归（秩亏时启用微幅岭回归回退），系数取 `[+1, -b_1, ..., -b_{k-1}]`。
 - 逐篮子多腿收益与换手写入 `Result.Pairs`，与 `PairsGrossPnL` / `PairsNAVReturn` / `PairsResidual` 对账一致；中途缺腿当轮以 `leg_missing` 平仓并暂停，`UnavailableSymbols` 整次优雅跳过。
 
-### 2.10 截面 PCA / 基准残差 `s-score` 策略：`runner.RegisterResidualStatArb`
+### 2.10 截面 PCA / 基准残差 `s-score` 策略：`fstatarb.RegisterResidualStatArb`
 
 在时点可投资池 `Universe.Investable` 上实现 Avellaneda & Lee (2010) 截面残差均值回归与严格美元中性 + 因子 Beta 中性组合构造，占用定义名 `<name>` 与组合工厂 `<name>-residual-statarb-v1`。
 
@@ -753,9 +753,9 @@ import (
 )
 
 func init() {
-	if err := runner.RegisterPairs("eth-btc", func(p *runner.Params) (runner.PairsSpec, error) {
-		return runner.PairsSpec{
-			Pairs:  []runner.Pair{{Y: "ETH/USDT:USDT", X: "BTC/USDT:USDT"}},
+	if err := fstatarb.RegisterPairs(runner.Default(), "eth-btc", func(p *runner.Params) (fstatarb.PairsSpec, error) {
+		return fstatarb.PairsSpec{
+			Pairs:  []fstatarb.Pair{{Y: "ETH/USDT:USDT", X: "BTC/USDT:USDT"}},
 			Field:  "close",
 			Window: p.Int("window", 120),
 			Band: stat.BandConfig{
@@ -773,7 +773,7 @@ func init() {
 ```
 
 YAML 同 2.5，另加 `prices: {source: tick, timeframe: event, field: price}`（2.6）。
-拒绝拼错参数：build 返回前加 `if u := p.Unused(); len(u) > 0 { return runner.PairsSpec{}, fmt.Errorf("unused params: %v", u) }`。
+拒绝拼错参数：build 返回前加 `if u := p.Unused(); len(u) > 0 { return fstatarb.PairsSpec{}, fmt.Errorf("unused params: %v", u) }`。
 
 ## 9. 仍不确定（未实测）
 

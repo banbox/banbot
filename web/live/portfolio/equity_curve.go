@@ -61,7 +61,7 @@ func (h *Portfolio) ReadEquityCurve(ctx context.Context, account string, args Eq
 	in, err := trader.CollectEquityInputs(ctx, h.Deps, account, true)
 	if err != nil {
 		// The stored history is still readable without a live reading.
-		log.Warn("equity curve: live reading fail", zap.String("acc", account), zap.Error(err))
+		log.Warn("equity curve: live reading fail", zap.String("account", account), zap.Error(err))
 		in.TaskID, in.Real = h.TaskID(account), h.EnvReal()
 	}
 	resp.Available = equityAvailable{Bot: in.TaskID > 0, Exchange: in.Real}

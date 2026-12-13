@@ -14,7 +14,7 @@ import (
 	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
-	"github.com/banbox/banbot/factor/runner"
+	faccount "github.com/banbox/banbot/factor/account"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
@@ -41,7 +41,7 @@ func TestSharedStratJobEntryStopExitPreservesFactorShort(t *testing.T) {
 		return ledger.VisibleQuote{Bid: price, Ask: price, AtMS: now, ReceivedMS: now, ValidUntilMS: now + 1000, Bar: bar}, nil
 	}
 	risk := ledger.PortfolioRisk{MarginRate: dnum.RequireFromString("0.1"), MaxAccountMargin: dnum.NewFromInt(1000), MaxVirtualGross: dnum.NewFromInt(2000), StrategyGrossLimits: map[ledger.StrategyID]dnum.Dec{"ts": dnum.NewFromInt(1000), "cs": dnum.NewFromInt(1000)}}
-	adapter, err := runner.NewPaperAdapter(dnum.NewFromInt(1000), dnum.RequireFromString("0.001"), dnum.Zero)
+	adapter, err := faccount.NewPaperAdapter(dnum.NewFromInt(1000), dnum.RequireFromString("0.001"), dnum.Zero)
 	if err != nil {
 		t.Fatal(err)
 	}

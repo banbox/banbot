@@ -107,6 +107,7 @@ data/source   数据源框架与内置源（扩展点）  不依赖任何其他 
 data/pipeline bar 流水线                      不依赖任何其他 data 包
 data          根包：RuntimeDeps + feeder 核心 只依赖 source、pipeline
 data/fundamentals  基本面同步（fin_*）        依赖根包
+data/sector        内置加密赛道字典（包 `sector`：`Crypto`/`CryptoCode`/`NormalizeBase`/`Name*`/`Code*`，纯参考数据，无依赖；因子引擎只在未配置成分赛道体系时作默认分类） 无依赖
 data/spider   采集进程与线格式                依赖根包；不依赖 live、replay
 data/replay   回测回放                        依赖根包、source、fundamentals、pipeline
 data/live     实盘接入                        依赖根包、source、fundamentals、pipeline、spider（读线格式）

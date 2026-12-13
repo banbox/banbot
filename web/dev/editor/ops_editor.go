@@ -101,7 +101,7 @@ func (s *Handlers) EditorOps() []op.Op {
 			func(ctx context.Context, _ struct{}) (buildEnvsOut, error) {
 				output, err := exec.CommandContext(ctx, "go", "tool", "dist", "list").Output()
 				if err != nil {
-					return buildEnvsOut{}, fmt.Errorf("execute command failed: %v", err)
+					return buildEnvsOut{}, fmt.Errorf("execute command failed: %w", err)
 				}
 				return buildEnvsOut{Items: strings.Split(strings.TrimSpace(string(output)), "\n")}, nil
 			}),

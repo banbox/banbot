@@ -19,7 +19,7 @@ group.zscore(factor.signal, "style", "industry")
 
 `style` 必须在 bindings 中声明；较慢暴露源使用已有 asof binding，并提供 `max_age_ms`。行业支持原始字符串/其他可序列化字段及 NULL。统计拟合只使用冻结的 Reference 池，然后应用到活跃资产；Evaluation 池不参与拟合。
 
-MAD 使用参考中位数和 `1.4826 × median(abs(x-median))`。MAD 为零时 robust zscore 返回零，MAD winsorize 返回中位数；它们不把 NULL 变成数值。Go 对应 `factor.RobustZScore`、`MADWinsorize`、`MultiResidual`、`WeightedResidual`。多暴露 OLS/WLS 含截距，WLS 拟合权重必须为正。求解使用两次重正交 QR，按声明顺序丢弃线性相关暴露，样本不足返回 Warmup。
+MAD 使用参考中位数和 `1.4826 × median(abs(x-median))`。MAD 为零时 robust zscore 返回零，MAD winsorize 返回中位数；它们不把 NULL 变成数值。Go 对应 `fcore.RobustZScore`、`MADWinsorize`、`MultiResidual`、`WeightedResidual`。多暴露 OLS/WLS 含截距，WLS 拟合权重必须为正。求解使用两次重正交 QR，按声明顺序丢弃线性相关暴露，样本不足返回 Warmup。
 
 ## 成熟历史合成和信号衰减
 

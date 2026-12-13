@@ -67,18 +67,18 @@
 `MACD` 和 `BBands` 的 Go 构造函数各返回三个独立的 `*Node`，按需加入输出。DSL 每个函数只返回一个标量节点，不提供元组或隐式选列。
 
 ```go
-price := factor.Field("prices", "close", "1h")
-high := factor.Field("prices", "high", "1h")
-low := factor.Field("prices", "low", "1h")
-volume := factor.Field("prices", "volume", "1h")
-typical := factor.Div(factor.Add(factor.Add(high, low), price), factor.Constant(3, "1h"))
-line, signal, hist := factor.MACD(price, 12, 26, 9)
-upper, middle, lower := factor.BBands(price, 20, 2, 2)
-plan, err := factor.New().
-    Add("rsi", factor.RSI(price, 14)).
-    Add("atr", factor.ATR(high, low, price, 14)).
-    Add("vwma", factor.VWMA(price, volume, 20)).
-    Add("cci", factor.CCI(typical, 20)).
+price := fcore.Field("prices", "close", "1h")
+high := fcore.Field("prices", "high", "1h")
+low := fcore.Field("prices", "low", "1h")
+volume := fcore.Field("prices", "volume", "1h")
+typical := fcore.Div(fcore.Add(fcore.Add(high, low), price), fcore.Constant(3, "1h"))
+line, signal, hist := fcore.MACD(price, 12, 26, 9)
+upper, middle, lower := fcore.BBands(price, 20, 2, 2)
+plan, err := fcore.New().
+    Add("rsi", fcore.RSI(price, 14)).
+    Add("atr", fcore.ATR(high, low, price, 14)).
+    Add("vwma", fcore.VWMA(price, volume, 20)).
+    Add("cci", fcore.CCI(typical, 20)).
     Add("macd", line).Add("signal", signal).Add("hist", hist).
     Add("upper", upper).Add("middle", middle).Add("lower", lower).
     Compile()

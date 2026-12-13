@@ -9,7 +9,7 @@ import (
 
 func TestPaperColdHistoryPreservesReplayAndRetainsOnlyHotState(t *testing.T) {
 	ctx := context.Background()
-	c := paperConfig(t, archiveConfig(t, false))
+	c := paperConfig(t, ArchiveConfig(t, false))
 	c.Mode = Events
 	c.Execution.StorePath, c.Execution.SenderLeaseDir = "", ""
 	baseline, err := Run(ctx, c, nil, nil)

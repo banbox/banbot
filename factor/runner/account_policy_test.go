@@ -2,14 +2,14 @@ package runner
 
 import (
 	"context"
-	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/backtest"
+	fportfolio "github.com/banbox/banbot/factor/portfolio"
 	"strings"
 	"testing"
 )
 
 func TestPaperValuationMarksExpireAtBoundedGridWindow(t *testing.T) {
-	c := paperConfig(t, archiveConfig(t, false))
+	c := paperConfig(t, ArchiveConfig(t, false))
 	c.Manifest.Costs.FeeRate = 0
 	c.Manifest.Costs.SlippageRate = 0
 	sink, done, err := NewPaperSink(context.Background(), c)
@@ -21,10 +21,10 @@ func TestPaperValuationMarksExpireAtBoundedGridWindow(t *testing.T) {
 	if err := sink.ObserveQuote(context.Background(), 1, q, 11); err != nil {
 		t.Fatal(err)
 	}
-	sp := patchPortfolio(t, 1, factor.Full, 10000, map[int32]float64{1: .1}).Spec()
+	sp := patchPortfolio(t, 1, fportfolio.Full, 10000, map[int32]float64{1: .1}).Spec()
 	sp.AccountID = c.AccountID
 	sp.StrategyID = c.StrategyID
-	p, err := factor.NewTargetPortfolio(sp, map[int32]float64{1: .1})
+	p, err := fportfolio.NewTargetPortfolio(sp, map[int32]float64{1: .1})
 	if err != nil {
 		t.Fatal(err)
 	}

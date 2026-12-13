@@ -4,19 +4,19 @@ import (
 	"context"
 	"testing"
 
-	"github.com/banbox/banbot/factor"
+	fcore "github.com/banbox/banbot/factor/core"
 )
 
-func keyOf(sid int32) factor.StreamKey {
-	return factor.StreamKey{SID: sid, Source: "kline", TimeFrame: "1h"}
+func keyOf(sid int32) fcore.StreamKey {
+	return fcore.StreamKey{SID: sid, Source: "kline", TimeFrame: "1h"}
 }
 
 // The ratio gate compares survivors with the survivors of the last accepted decision (alive), not the nominal pool.
 func TestPITReduceUniverseRollingDenominator(t *testing.T) {
 	ids := []int32{1, 2, 3, 4, 5, 6}
-	u := factor.Universe{Version: "v", Investable: ids, Reference: ids, Tradable: ids, Evaluation: ids, Tracked: ids}
-	status := func(live ...int32) factor.SnapshotStatus {
-		st := factor.SnapshotStatus{}
+	u := fcore.Universe{Version: "v", Investable: ids, Reference: ids, Tradable: ids, Evaluation: ids, Tracked: ids}
+	status := func(live ...int32) fcore.SnapshotStatus {
+		st := fcore.SnapshotStatus{}
 		for _, sid := range ids {
 			st.Expected = append(st.Expected, keyOf(sid))
 		}

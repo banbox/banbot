@@ -44,10 +44,10 @@ func verifyHubProductionAccount(exchange banexg.BanExchange, request hub.HubAcco
 		errorsOut = append(errorsOut, "position mode is hedge (dual-side); switch the account to one-way mode")
 	}
 	for _, warn := range report.Warns {
-		log.Warn("hub account check", zap.String("acc", account), zap.String("warn", redactSecrets(warn, secrets)))
+		log.Warn("hub account check", zap.String("account", account), zap.String("warn", redactSecrets(warn, secrets)))
 	}
 	if report.PosMode == "" {
-		log.Warn("hub account check", zap.String("acc", account), zap.String("warn", "position mode not reported by venue; relying on venue snapshot checks"))
+		log.Warn("hub account check", zap.String("account", account), zap.String("warn", "position mode not reported by venue; relying on venue snapshot checks"))
 	}
 	if len(errorsOut) > 0 {
 		return fmt.Errorf("hub: account check failed for %s: %s", account, strings.Join(errorsOut, "; "))

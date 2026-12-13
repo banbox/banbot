@@ -5,7 +5,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/banbox/banbot/factor"
+	fcore "github.com/banbox/banbot/factor/core"
 	"github.com/banbox/banbot/orm"
 )
 
@@ -56,7 +56,7 @@ func finReference(parts []string) (finLeaf, bool, string) {
 	return finLeaf{}, true, "expected " + parts[0] + ".field or " + parts[0] + ".view.field"
 }
 
-func (c *compiler) finNode(path string, e *expression, leaf finLeaf, view string, maxAge int64) (*factor.Node, error) {
+func (c *compiler) finNode(path string, e *expression, leaf finLeaf, view string, maxAge int64) (*fcore.Node, error) {
 	if c.tfOverride != "" {
 		return nil, c.error(path, e, "fundamentals are sampled on the decision grid and cannot be used inside mtf.asof")
 	}
@@ -67,7 +67,7 @@ func (c *compiler) finNode(path string, e *expression, leaf finLeaf, view string
 	if _, err := orm.ParseFinFieldRef(field); err != nil || strings.Contains(leaf.field, "@") {
 		return nil, c.error(path, e, "invalid fundamentals field %q", leaf.field)
 	}
-	return factor.Fin(leaf.statement, leaf.period, field, c.currentTF(), maxAge), nil
+	return fcore.Fin(leaf.statement, leaf.period, field, c.currentTF(), maxAge), nil
 }
 
 // finArgument resolves the fundamentals leaf a fin.* function is applied to.
@@ -134,7 +134,7 @@ func (c *compiler) stringArg(path string, e *expression, what string) (string, e
 }
 
 // staleFlag builds the staleness flag of a binding.
-func (c *compiler) staleFlag(path string, e *expression) (*factor.Node, error) {
+func (c *compiler) staleFlag(path string, e *expression) (*fcore.Node, error) {
 	alias := ""
 	switch e.kind {
 	case 'r', 's':
@@ -148,12 +148,12 @@ func (c *compiler) staleFlag(path string, e *expression) (*factor.Node, error) {
 		return nil, c.error(path, e, "staleness is sampled on the decision grid and cannot be used inside mtf.asof")
 	}
 	if b.Sampling == "asof" || b.Sampling == "asof-latest" {
-		return factor.StaleFlag(b.Source, b.TimeFrame, c.currentTF(), b.MaxAgeMS), nil
+		return fcore.StaleFlag(b.Source, b.TimeFrame, c.currentTF(), b.MaxAgeMS), nil
 	}
-	return factor.StaleFlag(b.Source, b.TimeFrame, c.currentTF(), 0), nil
+	return fcore.StaleFlag(b.Source, b.TimeFrame, c.currentTF(), 0), nil
 }
 
-func (c *compiler) sideCall(path string, e *expression) (*factor.Node, bool, error) {
+func (c *compiler) sideCall(path string, e *expression) (*fcore.Node, bool, error) {
 	switch e.text {
 	case "fin.prev", "fin.yoy", "fin.growth", "fin.yoy_growth", "fin.asof":
 		if len(e.args) != 1 && len(e.args) != 2 {
@@ -210,11 +210,11 @@ func (c *compiler) sideCall(path string, e *expression) (*factor.Node, bool, err
 		}
 		switch e.text {
 		case "in_index":
-			return factor.IndexMember(name, c.currentTF()), true, nil
+			return fcore.IndexMember(name, c.currentTF()), true, nil
 		case "has_flag":
-			return factor.FlagMember(name, c.currentTF()), true, nil
+			return fcore.FlagMember(name, c.currentTF()), true, nil
 		}
-		return factor.Member(name, c.currentTF()), true, nil
+		return fcore.Member(name, c.currentTF()), true, nil
 
 	case "stale":
 		if len(e.args) != 1 {
@@ -235,7 +235,7 @@ func (c *compiler) sideCall(path string, e *expression) (*factor.Node, bool, err
 		if err != nil {
 			return nil, true, err
 		}
-		return factor.Fresh(x, flag), true, nil
+		return fcore.Fresh(x, flag), true, nil
 
 	case "group.demean", "group.zscore", "group.rank", "group.pct_rank":
 		ranked := e.text == "group.rank" || e.text == "group.pct_rank"
@@ -270,13 +270,13 @@ func (c *compiler) sideCall(path string, e *expression) (*factor.Node, bool, err
 		}
 		switch e.text {
 		case "group.demean":
-			return factor.SectorDemeanBy(x, scheme), true, nil
+			return fcore.SectorDemeanBy(x, scheme), true, nil
 		case "group.zscore":
-			return factor.SectorZScoreBy(x, scheme), true, nil
+			return fcore.SectorZScoreBy(x, scheme), true, nil
 		case "group.rank":
-			return factor.SectorRankBy(x, scheme), true, nil
+			return fcore.SectorRankBy(x, scheme), true, nil
 		}
-		return factor.SectorPctRankBy(x, scheme), true, nil
+		return fcore.SectorPctRankBy(x, scheme), true, nil
 	}
 	return nil, false, nil
 }

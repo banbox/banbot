@@ -13,7 +13,7 @@ import (
 	"github.com/banbox/banbot/core"
 	accountpkg "github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/ledger"
-	"github.com/banbox/banbot/factor/runner"
+	faccount "github.com/banbox/banbot/factor/account"
 	"github.com/banbox/banbot/strat"
 )
 
@@ -37,7 +37,7 @@ func (a *unmatchedReportSnapshotAdapter) Snapshot(ctx context.Context) (ledger.V
 }
 
 type closedOccurrenceReportAdapter struct {
-	*runner.PaperAdapter
+	*faccount.PaperAdapter
 	source chan accountpkg.BanexgStreamReport
 }
 
@@ -65,7 +65,7 @@ func TestSharedInternalFailureOccurrencesRefreezeAfterReconcile(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			var adapter *reportRuntimeAdapter
-			f := newSharedTriggerFixtureWithAdapter(t, func(p *runner.PaperAdapter) ledger.ExecutionAdapter {
+			f := newSharedTriggerFixtureWithAdapter(t, func(p *faccount.PaperAdapter) ledger.ExecutionAdapter {
 				adapter = &reportRuntimeAdapter{PaperAdapter: p, input: make(chan accountpkg.BanexgStreamReport, 4), joined: make(chan struct{})}
 				return adapter
 			})
@@ -103,7 +103,7 @@ func TestSharedInternalFailureOccurrencesRefreezeAfterReconcile(t *testing.T) {
 	}
 	t.Run("report-reconcile-error", func(t *testing.T) {
 		var adapter *unmatchedReportSnapshotAdapter
-		f := newSharedTriggerFixtureWithAdapter(t, func(p *runner.PaperAdapter) ledger.ExecutionAdapter {
+		f := newSharedTriggerFixtureWithAdapter(t, func(p *faccount.PaperAdapter) ledger.ExecutionAdapter {
 			adapter = &unmatchedReportSnapshotAdapter{reportRuntimeAdapter: &reportRuntimeAdapter{PaperAdapter: p, input: make(chan accountpkg.BanexgStreamReport, 4), joined: make(chan struct{})}}
 			return adapter
 		})
@@ -135,7 +135,7 @@ func TestSharedInternalFailureOccurrencesRefreezeAfterReconcile(t *testing.T) {
 	})
 	t.Run("closed-stream-lifecycles", func(t *testing.T) {
 		var adapter *closedOccurrenceReportAdapter
-		f := newSharedTriggerFixtureWithAdapter(t, func(p *runner.PaperAdapter) ledger.ExecutionAdapter {
+		f := newSharedTriggerFixtureWithAdapter(t, func(p *faccount.PaperAdapter) ledger.ExecutionAdapter {
 			adapter = &closedOccurrenceReportAdapter{PaperAdapter: p, source: make(chan accountpkg.BanexgStreamReport)}
 			return adapter
 		})

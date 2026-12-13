@@ -2,13 +2,13 @@ package research
 
 import (
 	"errors"
+	fcore "github.com/banbox/banbot/factor/core"
+	fportfolio "github.com/banbox/banbot/factor/portfolio"
 	"github.com/banbox/banbot/stats"
 	"maps"
 	"math"
 	"slices"
 	"sort"
-
-	"github.com/banbox/banbot/factor"
 )
 
 type ComboMethod string
@@ -39,8 +39,8 @@ type ICSample struct {
 	Column                              string
 	Label                               string
 	DecisionTime, MatureAt, AvailableAt int64
-	IC                                  factor.Numeric
-	RankIC                              factor.Numeric
+	IC                                  fcore.Numeric
+	RankIC                              fcore.Numeric
 	Samples                             int
 }
 
@@ -109,10 +109,10 @@ func sameICSample(a, b ICSample) bool {
 		sameICNumeric(a.IC, b.IC) && sameICNumeric(a.RankIC, b.RankIC)
 }
 
-func sameICNumeric(a, b factor.Numeric) bool {
+func sameICNumeric(a, b fcore.Numeric) bool {
 	// Invalid derived values carry a reason, not a numeric payload. Keep reasons
 	// distinct while allowing NaN sentinels to survive idempotent redelivery.
-	return a.Validity == b.Validity && (a.Validity != factor.Valid || a.Value == b.Value || (math.IsNaN(a.Value) && math.IsNaN(b.Value)))
+	return a.Validity == b.Validity && (a.Validity != fcore.Valid || a.Value == b.Value || (math.IsNaN(a.Value) && math.IsNaN(b.Value)))
 }
 
 func IsHistoryMethod(method ComboMethod) bool {
@@ -265,13 +265,13 @@ func (h *ICHistory) Weights(asof int64, columns []string) (map[string]float64, b
 	}
 	return weights, true, nil
 }
-func valid(n factor.Numeric) bool {
-	return n.Validity == factor.Valid && stats.IsFinite(n.Value)
+func valid(n fcore.Numeric) bool {
+	return n.Validity == fcore.Valid && stats.IsFinite(n.Value)
 }
 
 // Combine uses inference columns only. Labels never select its pool. Missing
 // nonzero-weight inputs invalidate scores rather than renormalizing per asset.
-func Combine(frame factor.Frame, universe factor.Universe, spec ComboSpec, history *ICHistory) (map[int32]factor.Numeric, []factor.Diagnostic, error) {
+func Combine(frame fcore.Frame, universe fcore.Universe, spec ComboSpec, history *ICHistory) (map[int32]fcore.Numeric, []fportfolio.Diagnostic, error) {
 	if err := ValidateComboSpec(spec); err != nil {
 		return nil, nil, err
 	}
@@ -282,7 +282,7 @@ func Combine(frame factor.Frame, universe factor.Universe, spec ComboSpec, histo
 		return nil, nil, errors.New("research: combination requires columns")
 	}
 	weights := make(map[string]float64)
-	var diagnostics []factor.Diagnostic
+	var diagnostics []fportfolio.Diagnostic
 	switch spec.Method {
 	case Equal:
 		for _, name := range columns {
@@ -325,15 +325,15 @@ func Combine(frame factor.Frame, universe factor.Universe, spec ComboSpec, histo
 					weights[name] = w
 				}
 			}
-			diagnostics = append(diagnostics, factor.Diagnostic{Code: "ic-equal-fallback", Detail: "no matured visible nonzero historical IC"})
+			diagnostics = append(diagnostics, fportfolio.Diagnostic{Code: "ic-equal-fallback", Detail: "no matured visible nonzero historical IC"})
 		}
 	default:
 		return nil, nil, errors.New("research: unsupported combination method")
 	}
-	result := make(map[int32]factor.Numeric)
+	result := make(map[int32]fcore.Numeric)
 	for _, sid := range uniqueSIDs(universe.Investable) {
 		sum := 0.0
-		status := factor.Valid
+		status := fcore.Valid
 		for _, name := range columns {
 			w := weights[name]
 			if w == 0 {
@@ -341,25 +341,25 @@ func Combine(frame factor.Frame, universe factor.Universe, spec ComboSpec, histo
 			}
 			value, exists := frame.Values[name][sid]
 			if !exists {
-				status = factor.Missing
+				status = fcore.Missing
 				break
 			}
 			if !valid(value) {
 				status = value.Validity
-				if status == factor.Valid {
-					status = factor.NonFinite
+				if status == fcore.Valid {
+					status = fcore.NonFinite
 				}
 				break
 			}
 			sum += w * value.Value
 		}
-		if status == factor.Valid && (!stats.IsFinite(sum)) {
-			status = factor.NonFinite
+		if status == fcore.Valid && (!stats.IsFinite(sum)) {
+			status = fcore.NonFinite
 		}
-		if status != factor.Valid {
+		if status != fcore.Valid {
 			sum = math.NaN()
 		}
-		result[sid] = factor.Numeric{Value: sum, Validity: status}
+		result[sid] = fcore.Numeric{Value: sum, Validity: status}
 	}
 	return result, diagnostics, nil
 }
@@ -381,25 +381,25 @@ func DefaultMomentumVolConfig() MomentumVolConfig {
 }
 
 // MomentumVolPlan builds existing banta-backed nodes and CS transforms.
-func MomentumVolPlan(cfg MomentumVolConfig) (*factor.Plan, ComboSpec, error) {
+func MomentumVolPlan(cfg MomentumVolConfig) (*fcore.Plan, ComboSpec, error) {
 	if cfg.Window < 2 || cfg.DDOF < 0 || cfg.DDOF >= cfg.Window || cfg.WinsorTail < 0 || cfg.WinsorTail >= 0.5 {
 		return nil, ComboSpec{}, errors.New("research: invalid momentum/volatility parameters")
 	}
-	close := factor.Field(cfg.Source, cfg.Field, cfg.TimeFrame)
-	momentum := factor.Return(close, cfg.Window)
-	volatility := factor.StdDev(factor.Return(close, 1), cfg.Window, cfg.DDOF)
+	close := fcore.Field(cfg.Source, cfg.Field, cfg.TimeFrame)
+	momentum := fcore.Return(close, cfg.Window)
+	volatility := fcore.StdDev(fcore.Return(close, 1), cfg.Window, cfg.DDOF)
 	if cfg.WinsorTail > 0 {
-		momentum = factor.Winsorize(momentum, cfg.WinsorTail)
-		volatility = factor.Winsorize(volatility, cfg.WinsorTail)
+		momentum = fcore.Winsorize(momentum, cfg.WinsorTail)
+		volatility = fcore.Winsorize(volatility, cfg.WinsorTail)
 	}
 	if cfg.Standardize {
-		momentum = factor.ZScore(momentum)
-		volatility = factor.ZScore(volatility)
+		momentum = fcore.ZScore(momentum)
+		volatility = fcore.ZScore(volatility)
 	}
-	plan, err := factor.New().Add("momentum", momentum).Add("volatility", volatility).Compile()
+	plan, err := fcore.New().Add("momentum", momentum).Add("volatility", volatility).Compile()
 	return plan, ComboSpec{Method: Fixed, Columns: []string{"momentum", "volatility"}, Weights: map[string]float64{"momentum": 1, "volatility": -1}}, err
 }
-func DefaultMomentumVolPlan() (*factor.Plan, ComboSpec, error) {
+func DefaultMomentumVolPlan() (*fcore.Plan, ComboSpec, error) {
 	return MomentumVolPlan(DefaultMomentumVolConfig())
 }
 

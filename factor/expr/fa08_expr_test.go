@@ -4,8 +4,9 @@ import (
 	"math"
 	"testing"
 
-	"github.com/banbox/banbot/factor"
+	fcore "github.com/banbox/banbot/factor/core"
 	"github.com/banbox/banbot/factor/expr"
+	fstore "github.com/banbox/banbot/factor/store"
 	"github.com/banbox/banbot/orm"
 )
 
@@ -42,23 +43,23 @@ func TestSectorAndQuantileGroupExpressionsParity(t *testing.T) {
 	}
 
 	// Verify Plan hash equivalence with Go Builder!
-	cNode := factor.Field("kline", "close", "1h")
-	qNode := factor.Field("kline", "quote", "1h")
-	liq := factor.SMA(qNode, 2)
-	goPlan, err := factor.New().
-		Add("sec_code", factor.SectorCode("1h")).
-		Add("sec_d1", factor.SectorDemean(cNode)).
-		Add("sec_d2", factor.SectorDemean(cNode)).
-		Add("sec_d3", factor.SectorDemean(cNode)).
-		Add("sec_d4", factor.SectorDemean(cNode)).
-		Add("sec_d5", factor.SectorDemean(cNode)).
-		Add("sec_z1", factor.SectorZScore(cNode)).
-		Add("sec_z2", factor.SectorZScore(cNode)).
-		Add("q_demean", factor.QuantileGroupDemean(cNode, liq, 3)).
-		Add("q_zscore", factor.QuantileGroupZScore(cNode, liq, 3)).
-		Add("q_rank", factor.QuantileGroupRank(cNode, liq, 3)).
-		Add("q_pct_rank", factor.QuantileGroupPctRank(cNode, liq, 3)).
-		Add("q_smooth_ema", factor.EMA(factor.QuantileGroupDemean(factor.Return(factor.Positive(cNode), 1), liq, 3), 2)).
+	cNode := fcore.Field("kline", "close", "1h")
+	qNode := fcore.Field("kline", "quote", "1h")
+	liq := fcore.SMA(qNode, 2)
+	goPlan, err := fcore.New().
+		Add("sec_code", fcore.SectorCode("1h")).
+		Add("sec_d1", fcore.SectorDemean(cNode)).
+		Add("sec_d2", fcore.SectorDemean(cNode)).
+		Add("sec_d3", fcore.SectorDemean(cNode)).
+		Add("sec_d4", fcore.SectorDemean(cNode)).
+		Add("sec_d5", fcore.SectorDemean(cNode)).
+		Add("sec_z1", fcore.SectorZScore(cNode)).
+		Add("sec_z2", fcore.SectorZScore(cNode)).
+		Add("q_demean", fcore.QuantileGroupDemean(cNode, liq, 3)).
+		Add("q_zscore", fcore.QuantileGroupZScore(cNode, liq, 3)).
+		Add("q_rank", fcore.QuantileGroupRank(cNode, liq, 3)).
+		Add("q_pct_rank", fcore.QuantileGroupPctRank(cNode, liq, 3)).
+		Add("q_smooth_ema", fcore.EMA(fcore.QuantileGroupDemean(fcore.Return(fcore.Positive(cNode), 1), liq, 3), 2)).
 		Compile()
 	if err != nil {
 		t.Fatal(err)
@@ -76,7 +77,7 @@ func TestSectorAndQuantileGroupExpressionsParity(t *testing.T) {
 		5: "BTC/USDT:USDT",      // L1
 		6: "SOL/USDT:USDT",      // L1
 	}
-	u := factor.Universe{Version: "u-expr", Investable: sids, Reference: sids, Tradable: sids, Evaluation: sids, Tracked: sids, Static: true}
+	u := fcore.Universe{Version: "u-expr", Investable: sids, Reference: sids, Tradable: sids, Evaluation: sids, Tracked: sids, Static: true}
 	const hour = int64(3_600_000)
 
 	closes := [][]float64{
@@ -92,14 +93,14 @@ func TestSectorAndQuantileGroupExpressionsParity(t *testing.T) {
 		{120, 150, 530, 640, 5300, 4300},
 	}
 
-	snapshots := make([]*factor.Snapshot, len(closes))
+	snapshots := make([]*fcore.Snapshot, len(closes))
 	for stepIdx := range closes {
 		at := int64(stepIdx+1) * hour
-		recs := make([]factor.VersionRecord, 0, len(sids))
-		reqs := make([]factor.Requirement, 0, len(sids))
+		recs := make([]fstore.VersionRecord, 0, len(sids))
+		reqs := make([]fcore.Requirement, 0, len(sids))
 		for i, sid := range sids {
-			reqs = append(reqs, factor.Requirement{SID: sid, Source: "kline", TimeFrame: "1h", EventTime: at})
-			recs = append(recs, factor.VersionRecord{
+			reqs = append(reqs, fcore.Requirement{SID: sid, Source: "kline", TimeFrame: "1h", EventTime: at})
+			recs = append(recs, fstore.VersionRecord{
 				Series: orm.DataSeries{
 					Source: "kline", TimeFrame: "1h", Sid: sid, TimeMS: at, EndMS: at, Closed: true,
 					Values: map[string]any{"close": closes[stepIdx][i], "quote": quotes[stepIdx][i]},
@@ -111,7 +112,7 @@ func TestSectorAndQuantileGroupExpressionsParity(t *testing.T) {
 				SourceVersion: "v1",
 			})
 		}
-		snap, err := factor.Freeze(factor.SnapshotSpec{
+		snap, err := fcore.Freeze(fcore.SnapshotSpec{
 			GridTime:          at,
 			DecisionTime:      at,
 			Universe:          u,
@@ -131,7 +132,7 @@ func TestSectorAndQuantileGroupExpressionsParity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sess, err := factor.NewSession(compiled)
+	sess, err := fcore.NewSession(compiled)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -153,7 +154,7 @@ func TestSectorAndQuantileGroupExpressionsParity(t *testing.T) {
 			for _, sid := range sids {
 				sv := sf.Values[outName][sid]
 				bv := bf.Values[outName][sid]
-				if sv.Validity != bv.Validity || (sv.Validity == factor.Valid && math.Abs(sv.Value-bv.Value) > 1e-12) {
+				if sv.Validity != bv.Validity || (sv.Validity == fcore.Valid && math.Abs(sv.Value-bv.Value) > 1e-12) {
 					t.Fatalf("Session vs Batch mismatch t=%d out=%s sid=%d: sess=%+v batch=%+v", tIdx, outName, sid, sv, bv)
 				}
 			}

@@ -55,7 +55,7 @@ func (rg *Registry) RegisterDefinitionMetadata(name string, metadata DefinitionM
 	if name == "momentum-vol" {
 		return fmt.Errorf("runner: definition %q must be registered without existing metadata", name)
 	}
-	if err := rg.definitions.Describe(name, metadata.Version, metadata.Parameters); err != nil {
+	if err := rg.Definitions.Describe(name, metadata.Version, metadata.Parameters); err != nil {
 		return fmt.Errorf("runner: definition %q must be registered without existing metadata", name)
 	}
 	if len(metadata.DataRequirements) > 0 {
@@ -89,7 +89,7 @@ func (rg *Registry) DescribeDefinition(name string) (DefinitionMetadata, bool) {
 	if name == "momentum-vol" {
 		return momentumVolMetadata(), true
 	}
-	def, ok := rg.definitions.Lookup(name)
+	def, ok := rg.Definitions.Lookup(name)
 	if !ok {
 		return DefinitionMetadata{}, false
 	}
@@ -102,7 +102,7 @@ func (rg *Registry) DefinitionSchema(name string) (defs.Schema, bool) {
 	if name == "momentum-vol" {
 		return momentumVolMetadata().Parameters, true
 	}
-	def, ok := rg.definitions.Lookup(name)
+	def, ok := rg.Definitions.Lookup(name)
 	return def.Schema, ok
 }
 

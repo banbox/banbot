@@ -1,6 +1,7 @@
 package goods
 
 import (
+	"context"
 	"errors"
 	"github.com/banbox/banbot/internal/registry"
 
@@ -278,4 +279,13 @@ func (f *BaseFilter) GetName() string {
 // errNoContext reports a filter applied without its FilterContext.
 func errNoContext(name string) *errs.Error {
 	return errs.NewMsg(core.ErrRunTime, "pair filter %s requires runtime dependencies", name)
+}
+
+// context is the runtime's cancellation context (see rtenv.Env.Context); a nil FilterContext has none.
+func (d *FilterContext) context() context.Context {
+	var env *rtenv.Env
+	if d != nil {
+		env = d.Env
+	}
+	return env.Context()
 }

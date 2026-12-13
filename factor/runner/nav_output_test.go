@@ -10,7 +10,7 @@ import (
 
 // Weights-mode runs emit a mark-to-market "nav" event at every decision, not only at executed rebalances.
 func TestJSONOutputEmitsNavEveryDecision(t *testing.T) {
-	cfg := archiveConfig(t, false)
+	cfg := ArchiveConfig(t, false)
 	var buf bytes.Buffer
 	out := &JSONOutput{Writer: &buf, SIDs: cfg.Snapshot.Universe.Evaluation}
 	res, err := Run(context.Background(), cfg, nil, out)
