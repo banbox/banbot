@@ -272,7 +272,7 @@ run_policy:
 
 ### Statistical arbitrage
 
-Pairs, rolling pairs, cointegration baskets, residual s-score and spot-perpetual carry use dedicated registration functions such as `RegisterPairs`; a single declaration is enough to run them. See [Statistical Arbitrage & Carry](./statarb.md).
+Pairs, rolling pairs, cointegration baskets, residual s-score and spot-perpetual carry use dedicated registration functions such as `fstatarb.RegisterPairs(runner.Default(), name, build)`; a single declaration is enough to run them. See [Statistical Arbitrage & Carry](./statarb.md).
 
 ## Write multiple expressions
 

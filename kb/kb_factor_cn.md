@@ -245,7 +245,7 @@ expressions:
 ### 4.4 Go 组合扩展
 
 ```go
-type PortfolioBuilder func(fcore.Frame, fcore.Universe, fportfolio.PortfolioSpec, research.PortfolioDefinition) (*fportfolio.TargetPortfolio, []fcore.Diagnostic, error)
+type PortfolioBuilder func(fcore.Frame, fcore.Universe, fportfolio.PortfolioSpec, research.PortfolioDefinition) (*fportfolio.TargetPortfolio, []fportfolio.Diagnostic, error)
 func RegisterPortfolioBuilder(name string, builder PortfolioBuilder) error          // 名唯一，不可为 top-bottom-k-v1
 func RegisterPortfolioBuilderIdentity(name, hash string) error                    // 须先注册 builder
 type PortfolioFactory func(Config) (PortfolioBuilder, error)
@@ -263,7 +263,7 @@ func RegisterRiskPortfolioBuilder(name string, config RiskBuilderConfig) error
 - 类型：`Frame{GridTime, SnapshotID, PlanHash, DecisionTime, Values map[列名]map[SID]Numeric}`（含输出列与合成列 `score`）；`Universe{Version, Investable, Reference, Tradable, Evaluation, Tracked []int32, Static}`；`Numeric{Value, Validity}`（`valid missing null not-numeric non-finite warmup`）；`Diagnostic{Code, Detail}`；`PortfolioSpec` 含 StrategyID/AccountID/DecisionTime/ExecutableAt/ExpireAt/Budget{Version,Currency,NAV}/Mode 等。
 - `PortfolioContext` 含 Frame、Universe、Ideal、Spec、ScoreName、Positions(`map[SID]PositionEvidence{Quantity,PendingQuantity,FirstFillTime,FillEvents..}`)、Marks、Groups、Volatility、Beta、AssetNames、ForceExit、Previous、HoldingRules、TransitionRules、RebalanceDue、CapitalLimit 等；`PortfolioProposal{Target, NextState, Reasons, AcceptanceID, ReconcileSIDs, PlanSequence, DecisionTime, ExpireAt}`。
 - `TargetPortfolio`：`NewTargetPortfolio(spec, targets)`、`Spec/ID/Targets/EffectiveTargets(prev)/Notional(sid)`。`PortfolioTarget`：`NewPortfolioTarget(spec, map[SID]Allocation)`；`Allocation{Basis: nav-fraction|absolute-quantity, Value string}`；`Allocations()`、`AsWeightPortfolio()`（数量目标报错）、`PortfolioTargetFromWeights`、`EffectiveAllocations(prev)`。
-- 生命周期：`fcore.SelectPortfolio(frame, universe, spec, cfg)`、`SelectPortfolioScore(..., scoreName, groups)`、`AllocateSelected(selected, cfg, nav, scores, vol)`、`AllocateSelectedContext(selected, cfg, ctx, scores)`、`EqualRiskContribution(cov)`、`NewLifecyclePolicy`。
+- 生命周期：`fportfolio.SelectPortfolio(frame, universe, spec, cfg)`、`SelectPortfolioScore(..., scoreName, groups)`、`AllocateSelected(selected, cfg, nav, scores, vol)`、`AllocateSelectedContext(selected, cfg, ctx, scores)`、`EqualRiskContribution(cov)`、`NewLifecyclePolicy`。
 - 注册名须带版本（如 `rotation-v1`），参数/实现变化须升版本或改 identity hash。
 
 ## 5. Go 注册入口与接口
@@ -320,12 +320,12 @@ func (c Config) Params() *Params   // 读 Manifest.Parameters（私有副本）
 type LabelSpec struct{ /* 同 1.5 labels；Kind: executable-return|close-to-close */ }
 func ReturnLabel(spec LabelSpec, sid int32, decision, begin, end, available int64, beginPrice, endPrice fcore.Numeric) (Label, error)
 type ComboSpec struct{ /* 字段同 1.4，Method 为 ComboMethod */ }
-func Combine(frame fcore.Frame, universe fcore.Universe, spec ComboSpec, history *ICHistory) (map[int32]fcore.Numeric, []fcore.Diagnostic, error)
+func Combine(frame fcore.Frame, universe fcore.Universe, spec ComboSpec, history *ICHistory) (map[int32]fcore.Numeric, []fportfolio.Diagnostic, error)
 func NewICHistory(window int, label string, columns []string) (*ICHistory, error)
 func Evaluate(frame fcore.Frame, universe fcore.Universe, labels []Label, spec EvaluationSpec) (Report, error)
 type ManifestSpec struct{ /* 字段同 1.9 manifest 键 */ }
 func BuildManifest(spec ManifestSpec) (*Manifest, error)
-type PortfolioDefinition struct{ /* 字段同 4.1 portfolio 键；Rebalance/Selection/Holding/Transition/Allocation 为 *fcore.XxxConfig */ }
+type PortfolioDefinition struct{ /* 字段同 4.1 portfolio 键；Rebalance/Selection/Holding/Transition/Allocation 为 *fportfolio.XxxConfig */ }
 ```
 - `Report`：每列 Coverage、缺失原因计数、每标签 IC/RankIC/五分位收益/单调性、换手、排名自相关、风险暴露；截面相关矩阵；`Performance`（毛/净收益、单边换手、成本）；`EvaluationSpec`：`AsOf PrimaryLabel CostRate CurrentWeights PreviousWeights PreviousColumns Exposures`。
 - 滚动训练：`VisibleTrainingRows(rows, window)`、`RollingWindows(start, end, trainMS, testMS, stepMS, embargoMS, minSamples)`；模型：`RegisterModel`、`FitModel`、`RestoreModel/PublishModel/LoadModel`、`LinearModel`；试验：`OpenTrialLedger(path, max)`、`CompareTrials`、`SelectParameters`、`ResolveParameters`、`ResearchCache`；风险：`EstimateCovariance(returns, shrinkage, diagonal)`、`risk.Optimize(OptimizationSpec)`（超限结果不可作普通目标）。
@@ -395,7 +395,7 @@ func Rank/PctRank/ZScore/RobustZScore/CsMean/CsSum(x *Node) *Node
 func Winsorize(x *Node, tail float64) *Node; MADWinsorize(x *Node, k float64) *Node; Quantile(x *Node, q float64) *Node
 func GroupDemeanByField(x, field *Node) *Node; GroupZScoreByField(x, field *Node) *Node
 func SectorCode(timeframe string) *Node; SectorDemean(x *Node) *Node; SectorZScore(x *Node) *Node
-func NormalizeCryptoBaseSymbol(symbol string) string; CryptoSector(symbol string) string; CryptoSectorCode(symbol string) int
+// data/sector（包 sector）：func NormalizeBase(symbol string) string; Crypto(symbol string) string; CryptoCode(symbol string) int
 func QuantileGroupDemean/QuantileGroupZScore/QuantileGroupRank/QuantileGroupPctRank(x, metric *Node, nBuckets int) *Node
 func Residual(y, x *Node) *Node; MultiResidual(y *Node, xs ...*Node) *Node; WeightedResidual(y, w *Node, xs ...*Node) *Node
 func Linear(inputs []*Node, weights []float64) *Node

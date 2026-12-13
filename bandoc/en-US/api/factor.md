@@ -84,7 +84,7 @@ run_policy:
 
 `runner.RegisterFactor(name string, build func(runner.FactorContext) (runner.FactorSpec, error)) error` registers a simple cross-sectional factor. `FactorContext` provides node constructors such as `Open/High/Low/Close/Volume/Quote/BuyVolume`, `Field`, `SourceField`, `RefField`, `RefSourceField`, `SubTF` and `SectorCode` (described in the [guide](../guide/factor.md#cross-section-factor-in-one-call)), and `Params` reads parameters. Check both the registration error and `Params.Err()` in the builder. `FactorSpec.Outputs` contains named nodes; omitted Combine uses equal weights.
 
-Statistical arbitrage registrations (see [Statistical Arbitrage & Carry](../guide/statarb.md)):
+Statistical arbitrage registrations live in package `factor/strategies/statarb` (alias `fstatarb`) and take a `*runner.Registry` first (`runner.Default()` is the process-wide registry); see [Statistical Arbitrage & Carry](../guide/statarb.md):
 
 | Function | Description |
 | --- | --- |
@@ -116,7 +116,7 @@ type PortfolioPolicy interface {
 
 This is the signature of `fportfolio.PortfolioPolicy`. PortfolioContext supplies a frozen Frame/Universe, ideal portfolio, PortfolioSpec, strategy NAV, read-only Positions/Marks, StateVersion, LedgerCursor and Previous. `Config.PolicyContext` can add visible Groups, Volatility, Beta, ForceExit, RebalanceDue, HoldingRules and TransitionRules. Explicit by_asset overrides take precedence over resolver rules, then defaults. Validate parameter artifacts with `research.ResolveParameters` before using their hash, manifest, training cutoff and availability.
 
-`PositionEvidence.FirstFillTime` and FillEvents represent actual fills. Generating/admitting a target or submitting an order does not start holding age. PortfolioProposal returns Target, NextState, Reasons, AcceptanceID and ReconcileSIDs for cancellation of increasing orders. NextState must be valid JSON within `fcore.MaxPortfolioStateBytes`; custom opaque state does not use the built-in LifecycleState schema. A state-only proposal that changes its checkpoint also requires AcceptanceID.
+`PositionEvidence.FirstFillTime` and FillEvents represent actual fills. Generating/admitting a target or submitting an order does not start holding age. PortfolioProposal returns Target, NextState, Reasons, AcceptanceID and ReconcileSIDs for cancellation of increasing orders. NextState must be valid JSON within `fportfolio.MaxPortfolioStateBytes`; custom opaque state does not use the built-in LifecycleState schema. A state-only proposal that changes its checkpoint also requires AcceptanceID.
 
 `fportfolio.NewPortfolioTarget(spec, allocations)` creates an immutable, content-addressed version 1 target. Getters return owned copies. Each SID has an Allocation with a finite plain decimal string Value and one of these bases:
 

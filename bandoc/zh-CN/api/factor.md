@@ -116,7 +116,7 @@ type PortfolioPolicy interface {
 
 这是 `fportfolio.PortfolioPolicy` 的接口签名。`PortfolioContext` 提供冻结 Frame/Universe、理想组合、PortfolioSpec、策略 NAV、只读 Positions、Marks、StateVersion、LedgerCursor 和 Previous。`Config.PolicyContext` 可补充当时可见的 Groups、Volatility、Beta、ForceExit、RebalanceDue、HoldingRules 和 TransitionRules。资产显式 `by_asset` 覆盖优先于 resolver 规则，再回退默认规则。参数产物先通过 `research.ResolveParameters` 验证 hash、manifest、训练截止和可用时间。
 
-`PositionEvidence.FirstFillTime` 与 `FillEvents` 来自真实成交；目标生成、接纳、订单提交不增加持仓年龄。`PortfolioProposal` 返回 Target、NextState、Reasons、AcceptanceID 和需取消增仓的 ReconcileSIDs。NextState 必须是合法 JSON，大小受 `fcore.MaxPortfolioStateBytes` 限制；自定义 opaque JSON 不套用内置 LifecycleState schema。没有目标但改变 checkpoint 的提案也必须有 AcceptanceID。
+`PositionEvidence.FirstFillTime` 与 `FillEvents` 来自真实成交；目标生成、接纳、订单提交不增加持仓年龄。`PortfolioProposal` 返回 Target、NextState、Reasons、AcceptanceID 和需取消增仓的 ReconcileSIDs。NextState 必须是合法 JSON，大小受 `fportfolio.MaxPortfolioStateBytes` 限制；自定义 opaque JSON 不套用内置 LifecycleState schema。没有目标但改变 checkpoint 的提案也必须有 AcceptanceID。
 
 `fportfolio.NewPortfolioTarget(spec, allocations)` 创建版本 1、内容寻址的不可变目标；getter 返回拥有副本。每个 SID 的 Allocation 使用有限普通十进制字符串 Value，Basis 为：
 

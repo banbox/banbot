@@ -245,7 +245,7 @@ Fixed-lifetime cohorts (replace `transition`, drop `holding.min_bars`): `transit
 ### 4.4 Go portfolio extensions
 
 ```go
-type PortfolioBuilder func(fcore.Frame, fcore.Universe, fportfolio.PortfolioSpec, research.PortfolioDefinition) (*fportfolio.TargetPortfolio, []fcore.Diagnostic, error)
+type PortfolioBuilder func(fcore.Frame, fcore.Universe, fportfolio.PortfolioSpec, research.PortfolioDefinition) (*fportfolio.TargetPortfolio, []fportfolio.Diagnostic, error)
 func RegisterPortfolioBuilder(name string, builder PortfolioBuilder) error          // name unique, must not be top-bottom-k-v1
 func RegisterPortfolioBuilderIdentity(name, hash string) error                    // builder must be registered first
 type PortfolioFactory func(Config) (PortfolioBuilder, error)
@@ -263,7 +263,7 @@ func RegisterRiskPortfolioBuilder(name string, config RiskBuilderConfig) error
 - Types: `Frame{GridTime, SnapshotID, PlanHash, DecisionTime, Values map[column name]map[SID]Numeric}` (includes output columns and the combined column `score`); `Universe{Version, Investable, Reference, Tradable, Evaluation, Tracked []int32, Static}`; `Numeric{Value, Validity}` (`valid missing null not-numeric non-finite warmup`); `Diagnostic{Code, Detail}`; `PortfolioSpec` includes StrategyID/AccountID/DecisionTime/ExecutableAt/ExpireAt/Budget{Version,Currency,NAV}/Mode etc.
 - `PortfolioContext` includes Frame, Universe, Ideal, Spec, ScoreName, Positions (`map[SID]PositionEvidence{Quantity,PendingQuantity,FirstFillTime,FillEvents..}`), Marks, Groups, Volatility, Beta, AssetNames, ForceExit, Previous, HoldingRules, TransitionRules, RebalanceDue, CapitalLimit, etc.; `PortfolioProposal{Target, NextState, Reasons, AcceptanceID, ReconcileSIDs, PlanSequence, DecisionTime, ExpireAt}`.
 - `TargetPortfolio`: `NewTargetPortfolio(spec, targets)`, `Spec/ID/Targets/EffectiveTargets(prev)/Notional(sid)`. `PortfolioTarget`: `NewPortfolioTarget(spec, map[SID]Allocation)`; `Allocation{Basis: nav-fraction|absolute-quantity, Value string}`; `Allocations()`, `AsWeightPortfolio()` (errors on quantity targets), `PortfolioTargetFromWeights`, `EffectiveAllocations(prev)`.
-- Lifecycle: `fcore.SelectPortfolio(frame, universe, spec, cfg)`, `SelectPortfolioScore(..., scoreName, groups)`, `AllocateSelected(selected, cfg, nav, scores, vol)`, `AllocateSelectedContext(selected, cfg, ctx, scores)`, `EqualRiskContribution(cov)`, `NewLifecyclePolicy`.
+- Lifecycle: `fportfolio.SelectPortfolio(frame, universe, spec, cfg)`, `SelectPortfolioScore(..., scoreName, groups)`, `AllocateSelected(selected, cfg, nav, scores, vol)`, `AllocateSelectedContext(selected, cfg, ctx, scores)`, `EqualRiskContribution(cov)`, `NewLifecyclePolicy`.
 - Registered names must carry a version (e.g. `rotation-v1`); when parameters/implementation change, bump the version or change the identity hash.
 
 ## 5. Go Registration Entry Points and Interfaces
@@ -320,12 +320,12 @@ func (c Config) Params() *Params   // reads Manifest.Parameters (private copy)
 type LabelSpec struct{ /* same as 1.5 labels; Kind: executable-return|close-to-close */ }
 func ReturnLabel(spec LabelSpec, sid int32, decision, begin, end, available int64, beginPrice, endPrice fcore.Numeric) (Label, error)
 type ComboSpec struct{ /* fields same as 1.4, Method is ComboMethod */ }
-func Combine(frame fcore.Frame, universe fcore.Universe, spec ComboSpec, history *ICHistory) (map[int32]fcore.Numeric, []fcore.Diagnostic, error)
+func Combine(frame fcore.Frame, universe fcore.Universe, spec ComboSpec, history *ICHistory) (map[int32]fcore.Numeric, []fportfolio.Diagnostic, error)
 func NewICHistory(window int, label string, columns []string) (*ICHistory, error)
 func Evaluate(frame fcore.Frame, universe fcore.Universe, labels []Label, spec EvaluationSpec) (Report, error)
 type ManifestSpec struct{ /* fields same as 1.9 manifest keys */ }
 func BuildManifest(spec ManifestSpec) (*Manifest, error)
-type PortfolioDefinition struct{ /* fields same as 4.1 portfolio keys; Rebalance/Selection/Holding/Transition/Allocation are *fcore.XxxConfig */ }
+type PortfolioDefinition struct{ /* fields same as 4.1 portfolio keys; Rebalance/Selection/Holding/Transition/Allocation are *fportfolio.XxxConfig */ }
 ```
 - `Report`: per-column Coverage, missing-reason counts, per-label IC/RankIC/quintile returns/monotonicity, turnover, rank autocorrelation, risk exposures; cross-sectional correlation matrix; `Performance` (gross/net return, one-way turnover, cost); `EvaluationSpec`: `AsOf PrimaryLabel CostRate CurrentWeights PreviousWeights PreviousColumns Exposures`.
 - Rolling training: `VisibleTrainingRows(rows, window)`, `RollingWindows(start, end, trainMS, testMS, stepMS, embargoMS, minSamples)`; models: `RegisterModel`, `FitModel`, `RestoreModel/PublishModel/LoadModel`, `LinearModel`; trials: `OpenTrialLedger(path, max)`, `CompareTrials`, `SelectParameters`, `ResolveParameters`, `ResearchCache`; risk: `EstimateCovariance(returns, shrinkage, diagonal)`, `risk.Optimize(OptimizationSpec)` (over-limit results cannot be used as ordinary targets).
@@ -395,7 +395,7 @@ func Rank/PctRank/ZScore/RobustZScore/CsMean/CsSum(x *Node) *Node
 func Winsorize(x *Node, tail float64) *Node; MADWinsorize(x *Node, k float64) *Node; Quantile(x *Node, q float64) *Node
 func GroupDemeanByField(x, field *Node) *Node; GroupZScoreByField(x, field *Node) *Node
 func SectorCode(timeframe string) *Node; SectorDemean(x *Node) *Node; SectorZScore(x *Node) *Node
-func NormalizeCryptoBaseSymbol(symbol string) string; CryptoSector(symbol string) string; CryptoSectorCode(symbol string) int
+// data/sector (package sector): func NormalizeBase(symbol string) string; Crypto(symbol string) string; CryptoCode(symbol string) int
 func QuantileGroupDemean/QuantileGroupZScore/QuantileGroupRank/QuantileGroupPctRank(x, metric *Node, nBuckets int) *Node
 func Residual(y, x *Node) *Node; MultiResidual(y *Node, xs ...*Node) *Node; WeightedResidual(y, w *Node, xs ...*Node) *Node
 func Linear(inputs []*Node, weights []float64) *Node

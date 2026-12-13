@@ -272,7 +272,7 @@ run_policy:
 
 ### 统计套利
 
-配对、滚动配对、协整篮子、残差 s-score 和期现 carry 使用 `RegisterPairs` 等专用注册接口，一次声明即可运行，详见[统计套利与期现](./statarb.md)。
+配对、滚动配对、协整篮子、残差 s-score 和期现 carry 使用 `fstatarb.RegisterPairs` 等专用注册接口，一次声明即可运行，详见[统计套利与期现](./statarb.md)。
 
 ## 用表达式编写多因子
 

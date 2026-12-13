@@ -1,6 +1,6 @@
 # 统计套利与期现
 
-统计套利策略运行在因子引擎（`engine: factor`）上，通过专用注册接口声明配对、篮子或残差模型，由运行器完成滚动估计、状态机、目标组合和账本。品种与结构写在 Go 代码里，阈值和窗口写在 YAML `params` 中。通用的 `run_policy`、价格流、组合和结果约定见[多因子与截面策略](./factor.md)。
+统计套利策略运行在因子引擎（`engine: factor`）上，通过专用注册接口声明配对、篮子或残差模型，由运行器完成滚动估计、状态机、目标组合和账本。注册函数位于 `github.com/banbox/banbot/factor/strategies/statarb`（别名 `fstatarb`），首参为注册表（进程级默认 `runner.Default()`），其余类型 `Params` 仍来自 `factor/runner`。品种与结构写在 Go 代码里，阈值和窗口写在 YAML `params` 中。通用的 `run_policy`、价格流、组合和结果约定见[多因子与截面策略](./factor.md)。
 
 | 需求 | 注册接口 | 说明 |
 | --- | --- | --- |

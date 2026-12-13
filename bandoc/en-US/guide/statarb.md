@@ -1,6 +1,6 @@
 # Statistical Arbitrage & Carry
 
-Statistical arbitrage strategies run on the factor engine (`engine: factor`). You declare pairs, baskets or residual models through dedicated registration functions, and the runner handles rolling estimation, the state machine, target portfolios and the ledger. Symbols and structure live in Go code; thresholds and windows live in YAML `params`. For the general `run_policy`, price stream, portfolio and result conventions see [Multi-factor and cross-sectional strategies](./factor.md).
+Statistical arbitrage strategies run on the factor engine (`engine: factor`). You declare pairs, baskets or residual models through dedicated registration functions, and the runner handles rolling estimation, the state machine, target portfolios and the ledger. The registration functions live in `github.com/banbox/banbot/factor/strategies/statarb` (alias `fstatarb`) and take the registry first (`runner.Default()` is the process-wide one); `Params` still comes from `factor/runner`. Symbols and structure live in Go code; thresholds and windows live in YAML `params`. For the general `run_policy`, price stream, portfolio and result conventions see [Multi-factor and cross-sectional strategies](./factor.md).
 
 | Need | Registration | Notes |
 | --- | --- | --- |
