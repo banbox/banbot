@@ -750,7 +750,7 @@ func TestNewSeriesPlanWithCatalogPlansWarmupOnce(t *testing.T) {
 		Ins: &orm.Instrument{ID: 7, Scope: "binance", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"},
 	}}
 
-	plan, err := NewSeriesPlanWithCatalog(NewDataSourceCatalog(), engine.DataJobs(jobs), 200_000_000, 300_000_000)
+	plan, err := NewSeriesPlanWithCatalog(context.Background(), NewDataSourceCatalog(), engine.DataJobs(jobs), 200_000_000, 300_000_000)
 	if err != nil {
 		t.Fatalf("NewSeriesPlanWithCatalog failed: %v", err)
 	}

@@ -211,7 +211,7 @@ func (r *Runner) execute(ctx context.Context, task *ormu.Task, info Info, req Re
 		saveErr = errors.New(openErr.Error())
 	} else {
 		defer conn.Close()
-		saveCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
 		var out sql.Result
 		out, saveErr = conn.ExecContext(saveCtx, `UPDATE task SET status=?, progress=?, info=?, stop_at=? WHERE id=? AND mode=? AND status=?`,

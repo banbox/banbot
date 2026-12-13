@@ -14,7 +14,6 @@ core/runtime_state.go 3  # core.State is the runtime composition root: the root 
 data/replay/hist_provider.go 1  # carries only a byte-limit value, never blocks or cancels
 data/replay/ws_loader.go 1  # loader lifecycle fallback when no ctx was bound
 data/runtime_deps.go 1  # RuntimeDeps.Context fallback for a deps without a bound State (rtenv.Env.Context covers the rest)
-data/source/series_source.go 1  # plan building takes no ctx yet; thread one through DataSourceCatalog.Plan
 data/spider/spider.go 2  # spider process lifecycle root (no parent: standalone data server)
 execution/account/account_owner.go 1  # pending cleanup: execution/account is being restructured, clean up after its split lands
 execution/account/account_service.go 10  # pending cleanup: execution/account is being restructured, clean up after its split lands
@@ -47,19 +46,15 @@ runtime/order_notify.go 1  # notifier start outside a request
 runtime/shared_sources_update.go 1  # generation join during runtime swap, detached from callers
 script/signal/runner.go 1  # runner lifecycle root
 script/stratjs/adapter.go 1  # JS call without a bound runtime ctx
-tools/dataio/tools.go 3  # offline data tools CLI (composition root)
 web/agent/model/model.go 1  # model construction, no I/O
 web/base/api_kline.go 1  # handler fallback for a deps without a bound State
 web/dev/common/core.go 1  # web server lifecycle root
-web/live/access/auth.go 1  # request-less auth probe
 web/live/common/ledger.go 1  # dashboard fallback when no runtime State is bound
 web/live/dashboard/events_ws.go 2  # websocket session lifecycle root
 web/live/gwlink/agent_api.go 1  # agent server lifecycle root
 web/live/main.go 1  # gateway link lifecycle root
-web/mcp/gateway/gateway.go 1  # bounded shutdown after the serving ctx is canceled
 web/workspace/deploy/deploy_process_output.go 1  # bounded external-process wait
-web/workspace/devapi/listen.go 1  # bounded shutdown after the serving ctx is canceled
 web/workspace/pkg/service.go 1  # service lifecycle root
-web/workspace/scriptrun/runner.go 2  # script run lifecycle root and bounded final save
+web/workspace/scriptrun/runner.go 1  # script run lifecycle root and bounded final save
 web/workspace/task/sched/backtest.go 1  # scheduler worker lifecycle root
 web/workspace/task/sched/maintenance.go 1  # bounded maintenance task
