@@ -4,7 +4,7 @@ import "testing"
 
 // Every reference table group of the orm packages is listed, with a step for both backends.
 func TestRefStepsCoverEveryGroup(t *testing.T) {
-	want := map[string]bool{"fundamentals": false, "membership": false}
+	want := map[string]bool{"fundamentals": false, "membership": false, "instrument_name": false}
 	for _, step := range RefSteps() {
 		if _, ok := want[step.Name]; !ok {
 			t.Fatalf("unexpected schema step %q: add it to this test", step.Name)
