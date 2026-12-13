@@ -285,3 +285,14 @@
 | W13-LEGACY | 清理 legacy/兼容包袱 | 复审 F2 | 进行中（待用户决定 bt_legacy_* 与旧结果文件读取器是否保留，见下） | 写接口角色校验无条件开启，删除 `api_server.enforce_legacy_write_roles`；`BtFeatureLevel` 更新日志迁入 `doc/project/01_foundation.md`（常量保留，bansite 读取）；`LegacyExchange/LegacySender` 实为进程内 TS 路径的写入围栏，更名 `FencedExchange/FencedSender`；`FactorLegacy*` 等更名为 `FactorTS*`；删除执行库未使用的迁移脚手架与 v1–v5 升级链（独立提交）。`bt_legacy_*` 四键按 bansite 需要暂保留 |
 | W13-QDBFLAKE | `TestRealDBQuestFactorFundamentals` 高负载偶发失败：测试在首次构建之后才取指纹，其间其他写入方的行（QuestDB WAL 异步可见）变为可见却不被察觉，缓存命中断言误判；改为首次构建前取指纹（行只增不减，前后一致即证明无变化）。生产代码无缺陷（`SaveFinReports` 自带可见性等待），其余真实库测试均经生产写入路径，无同类问题 | 复审 F6 | 已完成 | 无生产改动，无需改 doc/project |
 
+## 第 14 波（bansite 对接请求：P0 全部 + 可并行的 P1）
+
+| 任务 | 内容 | 请求编号 | 状态 | 备注 |
+|---|---|---|---|---|
+| W14-COMPAT | 旧引擎等价开关归组（`bt_legacy_*`、`bt_bar_order_seed` 等）并文档化/测试；各 BtFeatureLevel 差异清单；旧结果文件（orders.gob/detail.json/engine_report.json）与旧配置快照读取兼容 + 夹具测试 | #11 #14 | 进行中 | |
+| W14-CLI | `tool validate-config --json` 结构化问题列表 + `--skip-strategy-names`；`version --json`；JSON lines 进度与结构化致命错误 | #2 #3 #6 | 进行中 | |
+| W14-DBSAFE | Storage 只读打开；迁移 dry-run/计划输出；旧→新回滚说明与脚本；`auto_create` 默认与显式迁移 | #10 | 进行中 | |
+| W14-UPGRADE | `config upgrade --json` 旧→新配置转换；官方策略源码迁移器（实现 strat_api_migration 机械改写表） | #7 #19 | 进行中 | |
+| W14-REPORT | 信号消息多市场字段（仅追加）；回测 detail 按市场/资产/结算币分组与组合 per-policy/per-market 贡献；statarb 默认注册表与稳定 import 集合 | #1 #5 #9 | 进行中 | |
+| W14-CATALOG | 只读目录/覆盖 CLI（symbols/markets/calendar/ranges --json，含搜索/游标）与轻量读模型包；sid 导出/校验工具；品种显示名评估 | #4 #13 #17 | 进行中 | |
+
