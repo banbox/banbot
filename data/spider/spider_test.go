@@ -11,66 +11,12 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
-	"github.com/banbox/banbot/exg"
-	"github.com/banbox/banbot/internal/testutil"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/series"
-	"github.com/banbox/banbot/textx"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
-	utils2 "github.com/banbox/banexg/utils"
 )
-
-// initApp loads the configuration of an integration test, creates its markets and opens its storage.
-func initApp() (*config.Snapshot, *exg.Markets, *orm.Storage, *errs.Error) {
-	var args config.CmdArgs
-	args.Init()
-	errs.PrintErr = textx.PrintErr
-	ctx, cancel := context.WithCancel(context.Background())
-	core.Ctx = ctx
-	core.StopAll = cancel
-	if dir, text, ok := testutil.HermeticDBConfig(); ok {
-		args = config.CmdArgs{NoDefault: true, DataDir: dir, ConfigData: text}
-	}
-	snapshot, err := config.LoadRuntimeSnapshot(&args)
-	if err != nil {
-		return nil, nil, nil, err
-	}
-	args.SetLog(true)
-	markets, err := exg.NewMarkets(snapshot.View(), exg.MarketOptions{})
-	if err != nil {
-		return nil, nil, nil, err
-	}
-	cfg := snapshot.View()
-	storage, err := orm.OpenStorage(ctx, cfg.Database, snapshot.DataDir)
-	if err != nil {
-		markets.Close()
-		return nil, nil, nil, err
-	}
-	if err = storage.EnsureSchema(ctx, cfg.Database); err != nil {
-		storage.Close()
-		markets.Close()
-		return nil, nil, nil, err
-	}
-	return snapshot, markets, storage, nil
-}
-
-type noFetchExchange struct {
-	banexg.BanExchange
-}
-
-func (noFetchExchange) HasApi(string, string) bool { return false }
-
-func (noFetchExchange) Info() *banexg.ExgInfo {
-	return &banexg.ExgInfo{ID: "china", MarketType: banexg.MarketSpot}
-}
-
-type fetchExchange struct {
-	banexg.BanExchange
-}
-
-func (fetchExchange) HasApi(string, string) bool { return true }
 
 type spiderTradeWatchExchange struct {
 	banexg.BanExchange
@@ -117,98 +63,6 @@ func TestGapRecoverySymbolUsesExplicitStateWithoutLegacyFacade(t *testing.T) {
 	}
 }
 
-// OHLCV gap recovery has no process-wide exchange any more: the adapter must
-// come from the explicit runtime dependencies and nothing else is consulted.
-func TestAutoFetchOhlcvUsesExplicitRuntimeExchange(t *testing.T) {
-	exs := &orm.Instrument{Scope: "china", Kind: orm.KindSpot, Symbol: "RATE_US"}
-	const startMS, endMS = int64(1_700_000_000_000), int64(1_700_000_060_000)
-
-	if _, _, err := data.AutoFetchOhlcv(nil, exs, "1m", startMS, endMS); err == nil || err.Code != core.ErrBadConfig {
-		t.Fatalf("nil runtime deps must be rejected, got %v", err)
-	}
-	if _, _, err := data.AutoFetchOhlcv(&data.RuntimeDeps{
-		Env: &rtenv.Env{},
-	}, exs, "1m", startMS, endMS); err == nil || err.Code != core.ErrBadConfig {
-		t.Fatalf("deps without an exchange must be rejected, got %v", err)
-	}
-	// An adapter that cannot fetch OHLCV skips recovery without touching storage.
-	_, rows, err := data.AutoFetchOhlcv(&data.RuntimeDeps{
-		Env:      &rtenv.Env{},
-		Exchange: noFetchExchange{}}, exs, "1m", startMS, endMS)
-	if err != nil || len(rows) != 0 {
-		t.Fatalf("autoFetchOhlcv ignored the explicit exchange capability: rows=%v err=%v", rows, err)
-	}
-	// An adapter that can fetch proceeds to the explicit storage, which is absent here.
-	if _, _, err = data.AutoFetchOhlcv(&data.RuntimeDeps{
-		Env:      &rtenv.Env{},
-		Exchange: fetchExchange{}}, exs, "1m", startMS, endMS); err == nil || err.Code != core.ErrDbConnFail {
-		t.Fatalf("fetch-capable explicit exchange must reach explicit storage, got %v", err)
-	}
-}
-
-func TestSaveKlines(t *testing.T) {
-	testutil.RequireIntegration(t)
-	_, markets, storage, err := initApp()
-	if err != nil {
-		panic(err)
-	}
-	defer markets.Close()
-	defer storage.Close()
-	var arr []*banexg.Kline
-	err_ := utils2.ReadJsonFile("testdata/btc_1m.json", &arr, utils2.JsonNumDefault)
-	if err_ != nil {
-		panic(err_)
-	}
-	sid := int32(-1)
-	timeFrame := "1m"
-	sess, conn, err := storage.Conn(context.Background())
-	if err != nil {
-		panic(err)
-	}
-	conn.Release()
-	{
-		sess, conn, err = storage.Conn(context.Background())
-		if err != nil {
-			panic(err)
-		}
-		_ = sess.DelKLineUn(sid, timeFrame)
-		_ = sess.DelKInfo(sid, timeFrame)
-		conn.Release()
-	}
-	symbols := orm.NewCatalogWithStorage(storage, nil, "")
-	{
-		sess, conn, err = storage.Conn(context.Background())
-		if err != nil {
-			panic(err)
-		}
-		exchanges, listErr := sess.ListScopes(context.Background())
-		if listErr != nil {
-			panic(listErr)
-		}
-		for _, exgID := range exchanges {
-			if err = sess.WithCatalog(symbols).LoadVenue(exgID); err != nil {
-				panic(err)
-			}
-		}
-		conn.Release()
-	}
-	exs := symbols.BySID(sid)
-	if exs == nil {
-		t.Skipf("manual smoke test: the instrument master has no pre-seeded sid %d", sid)
-	}
-	for i, bar := range arr {
-		sess, conn, err = storage.Conn(context.Background())
-		if err != nil {
-			panic(err)
-		}
-		_, err = sess.InsertKLinesAuto(timeFrame, exs, []*banexg.Kline{bar}, true)
-		conn.Release()
-		if i == 8 {
-			break
-		}
-	}
-}
-
 func TestLiveSpidersKeepQueuesAndShutdownIndependent(t *testing.T) {
 	newServer := func() *banio.ServerIO {
 		return banio.NewServerIO("", "")
@@ -251,8 +105,8 @@ func testSpiderDeps() *data.RuntimeDeps {
 
 func TestPrepareLiveSpiderSkipsActivationWithoutStartup(t *testing.T) {
 	catalog := resetDataSourcesForTest(t)
-	source := newStubRegistrySource("spider_no_callback_source")
-	if err := catalog.RegisterDataSource(source); err != nil {
+	src := newStubRegistrySource("spider_no_callback_source")
+	if err := catalog.RegisterDataSource(src); err != nil {
 		t.Fatal(err)
 	}
 	storage := &fakeSpiderStorage{}
@@ -263,8 +117,8 @@ func TestPrepareLiveSpiderSkipsActivationWithoutStartup(t *testing.T) {
 	}
 	spider.Stop()
 	spider.Join()
-	if storage.prepareCalls != 1 || source.subscribeCount != 0 {
-		t.Fatalf("prepare=%d subscriptions=%d, want one storage preparation and no activation", storage.prepareCalls, source.subscribeCount)
+	if storage.prepareCalls != 1 || src.subscribeCount != 0 {
+		t.Fatalf("prepare=%d subscriptions=%d, want one storage preparation and no activation", storage.prepareCalls, src.subscribeCount)
 	}
 }
 
@@ -272,8 +126,8 @@ func TestPrepareLiveSpiderActivatesSelectedSourcesOnce(t *testing.T) {
 	catalog := resetDataSourcesForTest(t)
 	alpha := newStubRegistrySource("spider_activation_alpha")
 	beta := newStubRegistrySource("spider_activation_beta")
-	for _, source := range []*stubSeriesSource{alpha, beta} {
-		if err := catalog.RegisterDataSource(source); err != nil {
+	for _, src := range []*stubSeriesSource{alpha, beta} {
+		if err := catalog.RegisterDataSource(src); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -23,18 +23,12 @@ type HistSeriesFeeder struct {
 	Deps       *data.RuntimeDeps
 	warmEndMS  int64
 	endMS      int64
-	offsetMS   int64
-	rowIdx     int
+	OffsetMS   int64
+	RowIdx     int
 	NextMS     int64
 	rows       []*orm.DataSeries
 	LoadErr    *errs.Error
 }
-
-type seriesLoadErrorBatch struct {
-	err *errs.Error
-}
-
-func (b *seriesLoadErrorBatch) TimeMS() int64 { return 0 }
 
 // NewHistSeriesFeeder binds reads and callback time to one
 // runtime.
@@ -63,7 +57,7 @@ func NewHistSeriesFeeder(deps *data.RuntimeDeps, repo orm.SeriesRepo, info *orm.
 	}, nil
 }
 
-func (f *HistSeriesFeeder) getNextMS() int64 { return f.NextMS }
+func (f *HistSeriesFeeder) GetNextMS() int64 { return f.NextMS }
 
 func (f *HistSeriesFeeder) GetSymbol() string {
 	return series.DataSubKey(f.info.Name, f.target.ID, f.info.TimeFrame)
@@ -72,29 +66,29 @@ func (f *HistSeriesFeeder) GetSymbol() string {
 func (f *HistSeriesFeeder) SetEndMS(ms int64) { f.endMS = ms }
 
 func (f *HistSeriesFeeder) SetSeek(since int64) {
-	f.offsetMS = since
-	f.rowIdx = -1
+	f.OffsetMS = since
+	f.RowIdx = -1
 	f.NextMS = 0
 	f.rows = nil
 	f.LoadErr = nil
 	f.CallNext()
 }
 
-func (f *HistSeriesFeeder) GetBatch() Batch {
+func (f *HistSeriesFeeder) GetBatch() data.Batch {
 	if f.LoadErr != nil {
-		return &seriesLoadErrorBatch{err: f.LoadErr}
+		return &data.SeriesLoadErrorBatch{Err: f.LoadErr}
 	}
-	if f.rowIdx < 0 || f.rowIdx >= len(f.rows) {
+	if f.RowIdx < 0 || f.RowIdx >= len(f.rows) {
 		return nil
 	}
-	return SeriesBatch{DataSeries: f.rows[f.rowIdx]}
+	return data.SeriesBatch{DataSeries: f.rows[f.RowIdx]}
 }
 
-func (f *HistSeriesFeeder) RunBatch(batch Batch) *errs.Error {
-	if failed, ok := batch.(*seriesLoadErrorBatch); ok {
-		return failed.err
+func (f *HistSeriesFeeder) RunBatch(batch data.Batch) *errs.Error {
+	if failed, ok := batch.(*data.SeriesLoadErrorBatch); ok {
+		return failed.Err
 	}
-	item, ok := batch.(SeriesBatch)
+	item, ok := batch.(data.SeriesBatch)
 	if !ok || item.DataSeries == nil {
 		return nil
 	}
@@ -111,15 +105,15 @@ func (f *HistSeriesFeeder) CallNext() {
 	if f.LoadErr != nil {
 		return
 	}
-	if f.rowIdx+1 < len(f.rows) {
-		f.rowIdx++
-		f.NextMS = f.rows[f.rowIdx].EndMS
+	if f.RowIdx+1 < len(f.rows) {
+		f.RowIdx++
+		f.NextMS = f.rows[f.RowIdx].EndMS
 		return
 	}
 	// Release the previous page before reading its replacement.
 	f.rows = nil
-	if f.endMS > 0 && f.offsetMS >= f.endMS {
-		f.rowIdx = -1
+	if f.endMS > 0 && f.OffsetMS >= f.endMS {
+		f.RowIdx = -1
 		f.NextMS = math.MaxInt64
 		return
 	}
@@ -130,15 +124,15 @@ func (f *HistSeriesFeeder) CallNext() {
 	ctx := orm.WithSeriesReadByteLimit(f.Deps.Context(), f.BatchBytes)
 	if err := ctx.Err(); err != nil {
 		f.LoadErr = errs.New(core.ErrDbReadFail, err)
-		f.rowIdx = -1
-		f.NextMS = f.offsetMS
+		f.RowIdx = -1
+		f.NextMS = f.OffsetMS
 		return
 	}
 	pageRows := f.BatchRows
 	if pageRows <= 0 {
 		pageRows = 20_000
 	}
-	rows, err := source.ReadSeriesStoreOrResample(ctx, f.store, f.source, f.info, f.target, f.offsetMS, endMS, pageRows)
+	rows, err := source.ReadSeriesStoreOrResample(ctx, f.store, f.source, f.info, f.target, f.OffsetMS, endMS, pageRows)
 	if err == nil {
 		if budgetErr := orm.CheckDataSeriesBytes(ctx, rows); budgetErr != nil {
 			err = errs.New(core.ErrDbReadFail, budgetErr)
@@ -149,19 +143,19 @@ func (f *HistSeriesFeeder) CallNext() {
 	}
 	if err != nil {
 		f.LoadErr = err
-		f.rowIdx = -1
-		f.NextMS = f.offsetMS
+		f.RowIdx = -1
+		f.NextMS = f.OffsetMS
 		return
 	}
 	if len(rows) == 0 {
-		f.rowIdx = -1
+		f.RowIdx = -1
 		f.NextMS = math.MaxInt64
 		return
 	}
 	f.rows = rows
-	f.rowIdx = 0
+	f.RowIdx = 0
 	f.NextMS = rows[0].EndMS
-	f.offsetMS = rows[len(rows)-1].TimeMS + 1
+	f.OffsetMS = rows[len(rows)-1].TimeMS + 1
 }
 
 func (f *HistSeriesFeeder) Type() string { return f.info.Name }
@@ -182,4 +176,4 @@ func (f *HistSeriesFeeder) sameProjection(other *HistSeriesFeeder) bool {
 	return true
 }
 
-var _ IHistFeeder = (*HistSeriesFeeder)(nil)
+var _ data.IHistFeeder = (*HistSeriesFeeder)(nil)

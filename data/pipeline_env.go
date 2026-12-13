@@ -14,7 +14,7 @@ import (
 type BarEnv struct {
 	Deps   *RuntimeDeps
 	Exs    *orm.Instrument
-	adjust *FeederAdjust // nil: bars are not adjusted (the live ingress stage in front of the feeders)
+	Adjust *FeederAdjust // nil: bars are not adjusted (the live ingress stage in front of the feeders)
 	// readGap replaces the read of stored source bars of a hole; nil reads the database.
 	ReadGapFn func(tf string, startMS, endMS int64) ([]*orm.DataSeries, *errs.Error)
 }
@@ -24,7 +24,7 @@ var _ pipeline.Env = (*BarEnv)(nil)
 // env returns the pipeline environment of the feeder.
 func (f *Feeder) env() *BarEnv {
 	e := &f.envVal
-	e.Deps, e.Exs, e.adjust, e.ReadGapFn = f.Deps, f.Instrument, &f.adjust, f.ReadGapFn
+	e.Deps, e.Exs, e.Adjust, e.ReadGapFn = f.Deps, f.Instrument, &f.Adjust, f.ReadGapFn
 	return e
 }
 
@@ -73,17 +73,17 @@ func (e *BarEnv) ReadGap(fetchTF, tf string, tfMS, openMS, endMS int64) ([]*orm.
 }
 
 func (e *BarEnv) Rebase(rows []*orm.DataSeries) []*orm.DataSeries {
-	if e.adjust == nil {
+	if e.Adjust == nil {
 		return rows
 	}
-	return e.adjust.apply(rows)
+	return e.Adjust.Apply(rows)
 }
 
 func (e *BarEnv) RebaseOne(row *orm.DataSeries) *orm.DataSeries {
-	if e.adjust == nil {
+	if e.Adjust == nil {
 		return row
 	}
-	return e.adjust.applyOne(row)
+	return e.Adjust.ApplyOne(row)
 }
 
 // feederPolicy resolves how the assemblers of a feeder admit bars, once per feeder. A feeder of an isolated

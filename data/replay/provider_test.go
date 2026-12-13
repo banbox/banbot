@@ -1,70 +1,35 @@
 package replay
 
 import (
+	"fmt"
 	"math"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
-	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/rtenv"
-	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 )
 
-// feederTestExchangeDeps binds a feeder to an explicit offline adapter; timeframe
-// subscription resolves its alignment offsets through this adapter only.
-func feederTestExchangeDeps(name, market string) *data.RuntimeDeps {
-	return &data.RuntimeDeps{
-		Env: &rtenv.Env{},
-
-		Exchange:     exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: name, MarketType: market}}),
-		ExchangeName: name,
-		MarketType:   market,
-	}
-}
-
-func TestDBSeriesFeederPhysicalConsumerAuthorization(t *testing.T) {
-	symbol := &orm.Instrument{Scope: "binance", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}
-	deps := feederTestExchangeDeps("binance", banexg.MarketSpot)
-	deps.Config = config.NewSnapshot(&config.Config{TimeRange: &config.TimeTuple{EndMS: 24 * 60 * 60 * 1000}})
-	feeder := &DBSeriesFeeder{
-		SeriesFeeder:   data.SeriesFeeder{Feeder: data.Feeder{Instrument: symbol, deps: deps}},
-		TfSeriesLoader: &data.TfSeriesLoader{EndMS: 1_700_000_000_000},
-	}
-
-	feeder.SubTfs([]string{"4h"}, false)
-	if feeder.Timeframe != "1h" || feeder.hour != nil || !feeder.allowPhysicalRead ||
-		feeder.physicalConsumerTimeframe != "4h" || len(feeder.States) != 2 || !feeder.States[0].PhysicalOnly {
-		t.Fatalf("4h physical loader state=%#v timeframe=%q hour=%v physical=%v consumer=%q",
-			feeder.States, feeder.Timeframe, feeder.hour, feeder.allowPhysicalRead, feeder.physicalConsumerTimeframe)
-	}
-
-	feeder.SubTfs([]string{"1h"}, true)
-	if feeder.allowPhysicalRead || feeder.physicalConsumerTimeframe != "" || feeder.States[0].PhysicalOnly {
-		t.Fatalf("explicit 1h retained physical authorization: physical=%v consumer=%q state=%#v",
-			feeder.allowPhysicalRead, feeder.physicalConsumerTimeframe, feeder.States[0])
-	}
-}
-
 func TestHistProviderMakeFeedersUsesStableCategoryAndKeyOrder(t *testing.T) {
 	symbol := &orm.Instrument{ID: 1, Symbol: "SAME/USDT", Base: "SAME", Quote: "USDT"}
-	holderA := &DBSeriesFeeder{SeriesFeeder: data.SeriesFeeder{Feeder: data.Feeder{Instrument: symbol}}}
-	holderZ := &DBSeriesFeeder{SeriesFeeder: data.SeriesFeeder{Feeder: data.Feeder{Instrument: symbol}}}
+	holderA := &data.DBSeriesFeeder{SeriesFeeder: data.SeriesFeeder{Feeder: data.Feeder{Instrument: symbol}}}
+	holderZ := &data.DBSeriesFeeder{SeriesFeeder: data.SeriesFeeder{Feeder: data.Feeder{Instrument: symbol}}}
 	tradeA, tradeZ := &TradeFeeder{Instrument: symbol}, &TradeFeeder{Instrument: symbol}
 	seriesA := &HistSeriesFeeder{info: &orm.SeriesInfo{Name: "macro", TimeFrame: "1m"}, target: symbol}
 	seriesZ := &HistSeriesFeeder{info: &orm.SeriesInfo{Name: "macro", TimeFrame: "1m"}, target: symbol}
 	provider := &HistProvider{
-		FeederSet: data.FeederSet{holders: map[int32]data.IDataFeeder{2: holderZ, 1: holderA}},
+		FeederSet: data.FeederSet{Holders: map[int32]data.IDataFeeder{2: holderZ, 1: holderA}},
 		trades:    map[int32]*TradeFeeder{2: tradeZ, 1: tradeA},
 		series:    map[string]*HistSeriesFeeder{"z": seriesZ, "a": seriesA},
 	}
 	got := provider.makeFeeders()
-	want := []IHistFeeder{holderA, holderZ, tradeA, tradeZ, seriesA, seriesZ}
+	want := []data.IHistFeeder{holderA, holderZ, tradeA, tradeZ, seriesA, seriesZ}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("unstable feeder order: got %v, want %v", got, want)
 	}
@@ -88,7 +53,7 @@ type stubHistFeeder struct {
 	onRun  func()
 }
 
-func (f *stubHistFeeder) getNextMS() int64 {
+func (f *stubHistFeeder) GetNextMS() int64 {
 	if f.index >= len(f.times) {
 		return math.MaxInt64
 	}
@@ -99,7 +64,7 @@ func (f *stubHistFeeder) SetSeek(int64) {}
 
 func (f *stubHistFeeder) SetEndMS(int64) {}
 
-func (f *stubHistFeeder) GetBatch() Batch {
+func (f *stubHistFeeder) GetBatch() data.Batch {
 	if f.index >= len(f.times) {
 		return nil
 	}
@@ -110,7 +75,7 @@ func (f *stubHistFeeder) GetBatch() Batch {
 	return histFeederBatch{symbol: name, timeMS: f.times[f.index]}
 }
 
-func (f *stubHistFeeder) RunBatch(batch Batch) *errs.Error {
+func (f *stubHistFeeder) RunBatch(batch data.Batch) *errs.Error {
 	*f.runs = append(*f.runs, batch.(histFeederBatch))
 	if f.onRun != nil {
 		f.onRun()
@@ -132,14 +97,14 @@ func (f *stubHistFeeder) GetSymbol() string {
 
 func TestRunHistFeedersRotatesExactTies(t *testing.T) {
 	var runs []histFeederBatch
-	feeders := []IHistFeeder{
+	feeders := []data.IHistFeeder{
 		&stubHistFeeder{name: "first", symbol: "same", times: []int64{100, 100}, runs: &runs},
 		&stubHistFeeder{name: "second", symbol: "same", times: []int64{100, 100}, runs: &runs},
 	}
 
 	err := RunHistFeeders(&data.RuntimeDeps{
 		Env: &rtenv.Env{},
-	}, func() []IHistFeeder { return feeders }, make(chan int, 1), nil)
+	}, func() []data.IHistFeeder { return feeders }, make(chan int, 1), nil)
 	if err != nil {
 		t.Fatalf("RunHistFeeders returned error: %v", err)
 	}
@@ -157,14 +122,14 @@ func TestRunHistFeedersRotatesExactTies(t *testing.T) {
 
 func TestRunHistFeedersOrdersByTimeAndSymbol(t *testing.T) {
 	var runs []histFeederBatch
-	feeders := []IHistFeeder{
+	feeders := []data.IHistFeeder{
 		&stubHistFeeder{symbol: "z", times: []int64{100, 300}, runs: &runs},
 		&stubHistFeeder{symbol: "a", times: []int64{100, 200}, runs: &runs},
 	}
 
 	err := RunHistFeeders(&data.RuntimeDeps{
 		Env: &rtenv.Env{},
-	}, func() []IHistFeeder { return feeders }, make(chan int, 1), nil)
+	}, func() []data.IHistFeeder { return feeders }, make(chan int, 1), nil)
 	if err != nil {
 		t.Fatalf("RunHistFeeders returned error: %v", err)
 	}
@@ -193,12 +158,12 @@ func TestRunHistFeedersRebuildsHeapOnNewVersion(t *testing.T) {
 
 	err := RunHistFeeders(&data.RuntimeDeps{
 		Env: &rtenv.Env{},
-	}, func() []IHistFeeder {
+	}, func() []data.IHistFeeder {
 		makeCalls++
 		if makeCalls == 1 {
-			return []IHistFeeder{base}
+			return []data.IHistFeeder{base}
 		}
-		return []IHistFeeder{base, added}
+		return []data.IHistFeeder{base, added}
 	}, versions, nil)
 	if err != nil {
 		t.Fatalf("RunHistFeeders returned error: %v", err)
@@ -217,14 +182,14 @@ func TestRunHistFeedersRebuildsHeapOnNewVersion(t *testing.T) {
 func TestRunHistFeedersHandlesEmptyFeeders(t *testing.T) {
 	err := RunHistFeeders(&data.RuntimeDeps{
 		Env: &rtenv.Env{},
-	}, func() []IHistFeeder { return nil }, make(chan int, 1), nil)
+	}, func() []data.IHistFeeder { return nil }, make(chan int, 1), nil)
 	if err != nil {
 		t.Fatalf("RunHistFeeders returned error: %v", err)
 	}
 }
 
 func TestRunHistFeedersWithRuntimeDepsRejectsNilDeps(t *testing.T) {
-	err := RunHistFeeders(nil, func() []IHistFeeder { return nil }, make(chan int, 1), nil)
+	err := RunHistFeeders(nil, func() []data.IHistFeeder { return nil }, make(chan int, 1), nil)
 	if err == nil || !strings.Contains(err.Error(), "runtime dependencies") {
 		t.Fatalf("nil runtime dependencies error = %v, want explicit dependency error", err)
 	}
@@ -235,5 +200,68 @@ func TestRunHistFeedersWithRuntimeDepsRejectsNilDeps(t *testing.T) {
 func barOrderTestDeps(backtest bool, seed uint64) *data.RuntimeDeps {
 	return &data.RuntimeDeps{
 		Env: &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeBy(backtest, false))), Config: config.NewSnapshotWithDirs(&config.Config{BTBarOrderSeed: seed}, "", "")},
+	}
+}
+
+func replaySymbolOrder(t *testing.T, deps *data.RuntimeDeps, symbols []string, times []int64) []histFeederBatch {
+	var runs []histFeederBatch
+	feeders := make([]data.IHistFeeder, 0, len(symbols))
+	for _, sym := range symbols {
+		feeders = append(feeders, &stubHistFeeder{symbol: sym, times: times, runs: &runs})
+	}
+	if err := RunHistFeeders(deps, func() []data.IHistFeeder { return feeders }, make(chan int, 1), nil); err != nil {
+		t.Fatalf("RunHistFeeders returned error: %v", err)
+	}
+	return runs
+}
+
+// issue 112: backtests order same-bar symbols by hash(bar time, symbol, seed): reproducible, not alphabetical,
+// independent of the input slice order and roughly uniform in "who is first".
+func TestRunHistFeedersNeutralBarPriority(t *testing.T) {
+	deps := barOrderTestDeps(true, 0)
+	var symbols []string
+	for i := 0; i < 24; i++ {
+		symbols = append(symbols, fmt.Sprintf("S%02d/USDT", i))
+	}
+	times := make([]int64, 1000)
+	for i := range times {
+		times[i] = int64(i+1) * 900000
+	}
+	base := replaySymbolOrder(t, deps, symbols, times)
+	rev := slices.Clone(symbols)
+	slices.Reverse(rev)
+	for i := 0; i < 20; i++ {
+		if got := replaySymbolOrder(t, deps, rev, times); !reflect.DeepEqual(got, base) {
+			t.Fatalf("run %d differs from baseline", i)
+		}
+	}
+	first := map[string]int{}
+	for i := 0; i < len(base); i += len(symbols) {
+		first[base[i].symbol]++
+	}
+	if len(first) != len(symbols) {
+		t.Fatalf("only %d of %d symbols ever first: %v", len(first), len(symbols), first)
+	}
+	exp := float64(len(times)) / float64(len(symbols))
+	var chi float64
+	for _, sym := range symbols {
+		d := float64(first[sym]) - exp
+		chi += d * d / exp
+	}
+	// df=23: 99.9% quantile is 49.7
+	if chi > 49.7 {
+		t.Fatalf("first-place counts not uniform, chi2=%.1f: %v", chi, first)
+	}
+	// seed changes the order
+	if got := replaySymbolOrder(t, barOrderTestDeps(true, 7), symbols, times); reflect.DeepEqual(got, base) {
+		t.Fatal("seed has no effect")
+	}
+}
+
+// non-backtest keeps symbol-ascending order
+func TestRunHistFeedersLiveKeepsSymbolOrder(t *testing.T) {
+	runs := replaySymbolOrder(t, barOrderTestDeps(false, 0), []string{"c", "b", "a"}, []int64{100})
+	if runs[0].symbol != "a" || runs[1].symbol != "b" || runs[2].symbol != "c" {
+		t.Fatalf("got %v", runs)
 	}
 }

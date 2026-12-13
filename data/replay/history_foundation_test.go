@@ -25,7 +25,7 @@ type pageTrackingRepo struct {
 
 // The kline DB boundary is injected; provider subscription/warmup/seek remains real.
 type subscriptionKlineStub struct {
-	*DBSeriesFeeder
+	*data.DBSeriesFeeder
 	warmups map[string]int
 }
 
@@ -35,8 +35,8 @@ func (f *subscriptionKlineStub) WarmTfs(since int64, nums map[string]int, _ *cli
 }
 
 func (f *subscriptionKlineStub) SetSeek(since int64) {
-	f.nextMS = since
-	f.caches = make([]*orm.DataSeries, f.BatchRows)
+	f.NextMS = since
+	f.Caches = make([]*orm.DataSeries, f.BatchRows)
 }
 
 func (f *subscriptionKlineStub) DownIfNeed(*orm.Queries, banexg.BanExchange, *cliui.PrgBar) *errs.Error {
@@ -59,7 +59,7 @@ func TestHistoryDrainUsesVisibleTimeTiesAndFinalBatch(t *testing.T) {
 	info := orm.NewSeriesInfo("macro", "1m", []orm.SeriesField{{Name: "value", Type: "float"}})
 	var trace []int64
 	var drains []int64
-	var feeders []IHistFeeder
+	var feeders []data.IHistFeeder
 	for _, sid := range []int32{2, 1} {
 		repo := &stubSeriesRepo{queryRows: []*orm.DataRecord{
 			{TimeMS: 100, EndMS: 200, Values: map[string]any{"value": 1.0}},
@@ -77,7 +77,7 @@ func TestHistoryDrainUsesVisibleTimeTiesAndFinalBatch(t *testing.T) {
 	}
 	err := RunHistFeedersWithDrainObserver(&data.RuntimeDeps{
 		Env: &rtenv.Env{},
-	}, func() []IHistFeeder { return feeders }, make(chan int, 1), nil, func(ms int64) *errs.Error {
+	}, func() []data.IHistFeeder { return feeders }, make(chan int, 1), nil, func(ms int64) *errs.Error {
 		drains = append(drains, ms)
 		if ms == 200 && len(trace) != 4 {
 			t.Fatalf("drained before all ties: %v", trace)
@@ -102,7 +102,7 @@ func TestHistoryDrainDoesNotPublishReadFailureAndPropagatesObserverError(t *test
 	drains := 0
 	err2 := RunHistFeedersWithDrainObserver(&data.RuntimeDeps{
 		Env: &rtenv.Env{},
-	}, func() []IHistFeeder { return []IHistFeeder{f} }, nil, nil, func(int64) *errs.Error { drains++; return nil })
+	}, func() []data.IHistFeeder { return []data.IHistFeeder{f} }, nil, nil, func(int64) *errs.Error { drains++; return nil })
 	if err2 == nil || drains != 0 {
 		t.Fatalf("failed read emitted drain: count=%d err=%v", drains, err2)
 	}
@@ -111,7 +111,7 @@ func TestHistoryDrainDoesNotPublishReadFailureAndPropagatesObserverError(t *test
 	wantErr := testErr("observer failure")
 	err2 = RunHistFeedersWithDrainObserver(&data.RuntimeDeps{
 		Env: &rtenv.Env{},
-	}, func() []IHistFeeder { return []IHistFeeder{stub} }, nil, nil, func(int64) *errs.Error { return wantErr })
+	}, func() []data.IHistFeeder { return []data.IHistFeeder{stub} }, nil, nil, func(int64) *errs.Error { return wantErr })
 	if err2 != wantErr || len(runs) != 1 {
 		t.Fatalf("observer error did not stop: err=%v runs=%v", err2, runs)
 	}
@@ -138,11 +138,60 @@ func TestHistSeriesPagesReleaseRowsAndPreserveValues(t *testing.T) {
 	f.SetSeek(100)
 	if err := RunHistFeeders(&data.RuntimeDeps{
 		Env: &rtenv.Env{},
-	}, func() []IHistFeeder { return []IHistFeeder{f} }, nil, nil); err != nil {
+	}, func() []data.IHistFeeder { return []data.IHistFeeder{f} }, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if count != 3 || len(f.rows) != 0 || !reflect.DeepEqual(repo.limits, []int{2, 2, 2}) {
 		t.Fatalf("page replay count=%d retained=%d queries=%v", count, len(f.rows), repo.limits)
+	}
+}
+
+func TestSeriesPrefetchBudgetAcross500Streams(t *testing.T) {
+	catalog := source.NewDataSourceCatalog()
+	src := newStubRegistrySource("budget_macro")
+	if err := catalog.RegisterDataSource(src); err != nil {
+		t.Fatal(err)
+	}
+	p := newHistTestProvider(t, histTestDeps(catalog, &config.TimeTuple{StartMS: 100, EndMS: 1000}, 100), nil)
+	repo := &pageTrackingRepo{}
+	for i := 0; i < 10; i++ {
+		repo.queryRows = append(repo.queryRows, &orm.DataRecord{TimeMS: 100 + int64(i)*10, EndMS: 110 + int64(i)*10, Values: map[string]any{"value": float64(i)}})
+	}
+	p.seriesRepo = repo
+	if err := p.SetSeriesPrefetch(20_000, 1000); err != nil {
+		t.Fatal(err)
+	}
+	var subs []source.Subscription
+	for sid := int32(1); sid <= 500; sid++ {
+		subs = append(subs, source.Subscription{Source: src.info.Name, Ins: &orm.Instrument{ID: sid}, TimeFrame: "1d"})
+	}
+	if err := p.SetSubscriptions(subs); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.SetSubscriptions(subs); err == nil {
+		t.Fatal("generic plan replaced after initialization")
+	}
+	retained := 0
+	for _, f := range p.series {
+		retained += len(f.rows)
+	}
+	if len(p.series) != 500 || retained != 1000 {
+		t.Fatalf("streams=%d retained=%d", len(p.series), retained)
+	}
+	for _, limit := range repo.limits {
+		if limit != 2 {
+			t.Fatalf("unbounded page: %d", limit)
+		}
+	}
+	if err := p.SetSeriesPrefetch(2, 5); err == nil {
+		t.Fatal("changed budget after subscription")
+	}
+	q := newHistTestProvider(t, histTestDeps(catalog, &config.TimeTuple{StartMS: 100, EndMS: 1000}, 100), nil)
+	if err := q.SetSeriesPrefetch(2, 499); err != nil {
+		t.Fatal(err)
+	}
+	if err := q.SetSubscriptions(subs); err == nil {
+		t.Fatal("insufficient budget admitted")
 	}
 }
 
@@ -176,7 +225,7 @@ func TestHistoryDrainCancellationDuringCallback(t *testing.T) {
 	drains := 0
 	if err := RunHistFeedersWithDrainObserver(&data.RuntimeDeps{
 		Env: &rtenv.Env{Core: state},
-	}, func() []IHistFeeder { return []IHistFeeder{f} }, nil, nil, func(int64) *errs.Error { drains++; return nil }); err != nil {
+	}, func() []data.IHistFeeder { return []data.IHistFeeder{f} }, nil, nil, func(int64) *errs.Error { drains++; return nil }); err != nil {
 		t.Fatal(err)
 	}
 	if len(runs) != 1 || drains != 0 {
@@ -199,8 +248,8 @@ func TestGenericKlineAndSideSourcesSharePrefetchBudget(t *testing.T) {
 		t.Fatal(err)
 	}
 	var kline *subscriptionKlineStub
-	p.newFeeder = func(ins *orm.Instrument, tfs []string) (data.IDataFeeder, *errs.Error) {
-		kline = &subscriptionKlineStub{DBSeriesFeeder: &DBSeriesFeeder{SeriesFeeder: data.SeriesFeeder{Feeder: data.Feeder{Instrument: ins}}, TfSeriesLoader: &data.TfSeriesLoader{}}}
+	p.NewFeeder = func(ins *orm.Instrument, tfs []string) (data.IDataFeeder, *errs.Error) {
+		kline = &subscriptionKlineStub{DBSeriesFeeder: &data.DBSeriesFeeder{SeriesFeeder: data.SeriesFeeder{Feeder: data.Feeder{Instrument: ins}}, TfSeriesLoader: &data.TfSeriesLoader{}}}
 		configureKlineSubscriptions(kline.DBSeriesFeeder, p.genericKlineSubs[ins.ID], p.genericPageRows)
 		kline.SubTfs(tfs, false)
 		return kline, nil
@@ -214,14 +263,14 @@ func TestGenericKlineAndSideSourcesSharePrefetchBudget(t *testing.T) {
 	if err := p.SetSubscriptions(subs); err != nil {
 		t.Fatal(err)
 	}
-	retained := len(kline.caches)
+	retained := len(kline.Caches)
 	for _, f := range p.series {
 		retained += len(f.rows)
 	}
 	if retained != 3 || kline.BatchRows != 1 || kline.warmups["1h"] != 5 {
 		t.Fatalf("mixed streams budget/warmup: rows=%d page=%d warmup=%v", retained, kline.BatchRows, kline.warmups)
 	}
-	fields := kline.Feeder.subscriptionFields["1h"]
+	fields := kline.Feeder.SubscriptionFields["1h"]
 	for _, name := range []string{"nullable", "label"} {
 		found := false
 		for _, field := range fields {
@@ -231,6 +280,49 @@ func TestGenericKlineAndSideSourcesSharePrefetchBudget(t *testing.T) {
 		}
 		if !found {
 			t.Fatalf("generic kline projection lost %s", name)
+		}
+	}
+}
+
+func TestGenericSubscriptionInitializationFailureCannotReplay(t *testing.T) {
+	catalog := source.NewDataSourceCatalog()
+	src := newStubRegistrySource("invalid_projection")
+	if err := catalog.RegisterDataSource(src); err != nil {
+		t.Fatal(err)
+	}
+	p := newHistTestProvider(t, histTestDeps(catalog, &config.TimeTuple{StartMS: 100, EndMS: 1000}, 100), nil)
+	p.seriesRepo = &stubSeriesRepo{queryErr: testErr("read failure")}
+	subs := []source.Subscription{{Source: src.info.Name, Ins: &orm.Instrument{ID: 1}, TimeFrame: "1d"}}
+	if err := p.SetSubscriptions(subs); err == nil {
+		t.Fatal("source failure not returned")
+	}
+	if err := p.LoopMain(); err == nil {
+		t.Fatal("partial generic plan was replayed")
+	}
+	if err := p.SetSubscriptions(subs); err == nil {
+		t.Fatal("failed provider was reused")
+	}
+}
+
+func TestLegacySeriesSubsUnionRetainsDefaultProjection(t *testing.T) {
+	catalog := source.NewDataSourceCatalog()
+	src := newStubRegistrySource("legacy_union")
+	src.info.Binding.Fields = append(src.info.Binding.Fields, orm.SeriesField{Name: "label", Type: "string"})
+	if err := catalog.RegisterDataSource(src); err != nil {
+		t.Fatal(err)
+	}
+	p := newHistTestProvider(t, histTestDeps(catalog, &config.TimeTuple{StartMS: 100, EndMS: 1000}, 100), nil)
+	p.seriesRepo = &stubSeriesRepo{}
+	exs := &orm.Instrument{ID: 1}
+	if err := p.SetSeriesSubs([]*series.DataSub{{Source: src.info.Name, Ins: exs, TimeFrame: "1d"}, {Source: src.info.Name, Ins: exs, TimeFrame: "1d", Fields: []string{"value"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if len(p.series) != 1 {
+		t.Fatalf("duplicate feeds: %d", len(p.series))
+	}
+	for _, f := range p.series {
+		if len(f.info.Binding.Fields) != 2 {
+			t.Fatalf("default projection narrowed: %+v", f.info.Binding.Fields)
 		}
 	}
 }

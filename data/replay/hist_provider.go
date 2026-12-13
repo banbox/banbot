@@ -44,23 +44,23 @@ type HistProvider struct {
 }
 
 // histHolders is the set of holders as replay feeders. Every feeder a historical provider creates is one.
-func (p *HistProvider) histHolders() map[int32]IHistDataFeeder {
+func (p *HistProvider) histHolders() map[int32]data.IHistDataFeeder {
 	holders := p.HolderSnapshot()
-	out := make(map[int32]IHistDataFeeder, len(holders))
+	out := make(map[int32]data.IHistDataFeeder, len(holders))
 	for sid, hold := range holders {
-		if h, ok := hold.(IHistDataFeeder); ok {
+		if h, ok := hold.(data.IHistDataFeeder); ok {
 			out[sid] = h
 		}
 	}
 	return out
 }
 
-func (p *HistProvider) histHolder(sid int32) (IHistDataFeeder, bool) {
+func (p *HistProvider) histHolder(sid int32) (data.IHistDataFeeder, bool) {
 	hold, ok := p.GetHolder(sid)
 	if !ok {
 		return nil, false
 	}
-	h, ok := hold.(IHistDataFeeder)
+	h, ok := hold.(data.IHistDataFeeder)
 	return h, ok
 }
 
@@ -92,7 +92,7 @@ func NewHistProvider(deps *data.RuntimeDeps, callBack data.FnDataSeries, envEnd 
 				if subs := p.genericKlineSubs[exs.ID]; len(subs) > 0 {
 					exs = subs[0].Ins
 				}
-				feeder, err := NewDBSeriesFeeder(deps, exs, callBack, showLog)
+				feeder, err := data.NewDBSeriesFeeder(deps, exs, callBack, showLog)
 				if err != nil {
 					return nil, err
 				}
@@ -310,7 +310,7 @@ func (p *HistProvider) SubWarmPairs(items map[int32]map[string]int, delOther boo
 			since = defSince
 		}
 		holders[pair] = hold
-		if hold.getNextMS() == 0 || hold.GetStates()[0].SubNextMS != since {
+		if hold.GetNextMS() == 0 || hold.GetStates()[0].SubNextMS != since {
 			// Ignore here the targets that still exist after refreshing the trading pairs.
 			// 这里忽略刷新交易对后，仍然存在的标的
 			needSeek[pair] = since
@@ -440,9 +440,9 @@ func (p *HistProvider) LoopMain() *errs.Error {
 	return err
 }
 
-func (p *HistProvider) makeFeeders() []IHistFeeder {
+func (p *HistProvider) makeFeeders() []data.IHistFeeder {
 	holders := p.histHolders()
-	feeders := make([]IHistFeeder, 0, len(holders)+len(p.trades)+len(p.series))
+	feeders := make([]data.IHistFeeder, 0, len(holders)+len(p.trades)+len(p.series))
 	for _, key := range data.SortedSids(p.Symbols, holders) {
 		feeders = append(feeders, holders[key])
 	}

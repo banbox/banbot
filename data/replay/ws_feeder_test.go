@@ -7,7 +7,7 @@ func TestTradeFeederEndPrefetchDoesNotAdvanceCurrentBatch(t *testing.T) {
 	feeder := &TradeFeeder{
 		NextMS:   23*hourMS + 1,
 		endMS:    24 * hourMS,
-		offsetMS: 23 * hourMS,
+		OffsetMS: 23 * hourMS,
 		waitNext: make(chan int, 1),
 	}
 

@@ -5,6 +5,8 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/banbox/banbot/data/source"
+
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/orm"
@@ -28,9 +30,9 @@ func TestEventHistoricalReplayObservationWarmupAndTypedValues(t *testing.T) {
 	base := newStubRegistrySource("event_replay")
 	base.info.TimeFrame = "event"
 	base.info.Binding.Fields = []orm.SeriesField{{Name: "value", Type: "int"}, {Name: "nullable", Type: "string"}}
-	source := &observationSource{stubSeriesSource: base, start: 40}
+	src := &observationSource{stubSeriesSource: base, start: 40}
 	catalog := source.NewDataSourceCatalog()
-	if err := catalog.RegisterDataSource(source); err != nil {
+	if err := catalog.RegisterDataSource(src); err != nil {
 		t.Fatal(err)
 	}
 	rows := []*orm.DataRecord{
@@ -44,7 +46,7 @@ func TestEventHistoricalReplayObservationWarmupAndTypedValues(t *testing.T) {
 		func(evt *orm.DataSeries) { received = append(received, evt) })
 	p.seriesRepo = &stubSeriesRepo{queryRows: rows}
 	p.seriesBatchRows = 1
-	sub := source.Subscription{Source: source.info.Name, Ins: &orm.Instrument{ID: 7}, TimeFrame: "event", WarmupNum: 2}
+	sub := source.Subscription{Source: src.info.Name, Ins: &orm.Instrument{ID: 7}, TimeFrame: "event", WarmupNum: 2}
 	if err := p.SetSubscriptions([]source.Subscription{sub}); err != nil {
 		t.Fatal(err)
 	}
@@ -53,7 +55,7 @@ func TestEventHistoricalReplayObservationWarmupAndTypedValues(t *testing.T) {
 	}
 	if err := RunHistFeeders(&data.RuntimeDeps{
 		Env: &rtenv.Env{},
-	}, func() []IHistFeeder { return []IHistFeeder{p.series[sub.Key().String()]} }, make(chan int, 1), nil); err != nil {
+	}, func() []data.IHistFeeder { return []data.IHistFeeder{p.series[sub.Key().String()]} }, make(chan int, 1), nil); err != nil {
 		t.Fatal(err)
 	}
 	if len(received) != 4 || !received[0].IsWarmUp || !received[1].IsWarmUp || received[2].IsWarmUp || received[3].IsWarmUp {

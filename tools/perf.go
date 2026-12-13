@@ -111,12 +111,12 @@ func CalcFilePerfsWithLogger(args *config.CmdArgs, logger *zap.Logger) *errs.Err
 	// The annualisation comes from the sampling of the file itself (observations per elapsed year), so a
 	// session-calendar series (about 243 trading days) is not counted as 252 or 365 and an intraday one is not
 	// counted as daily. When the dates and timeframe say nothing, the ratios are per period.
-	annual := filePerfYears(rows, args, !isPrice) > 0
+	annual := FilePerfYears(rows, args, !isPrice) > 0
 	if !annual {
 		logger.Warn("file sampling unknown, sharpe/sortino are per-period (not annualized)")
 	}
 	for i, col := range colData {
-		periods := filePerfPeriods(len(col), filePerfYears(rows, args, !isPrice))
+		periods := FilePerfPeriods(len(col), FilePerfYears(rows, args, !isPrice))
 		sharpe, err_ := stats.DecSharpeRatioAdv(col, val0, periods, annual, false)
 		if err_ != nil {
 			return errs.New(errs.CodeRunTime, err_)
@@ -133,7 +133,7 @@ func CalcFilePerfsWithLogger(args *config.CmdArgs, logger *zap.Logger) *errs.Err
 			}
 			nav = append(nav, value)
 		}
-		years := filePerfYears(rows, args, !isPrice)
+		years := FilePerfYears(rows, args, !isPrice)
 		ui, upi, _ := stats.CalcUlcerPerformance(nav, years, 0)
 		if !isPrice {
 			ui, upi, _ = stats.CalcUlcerPerformanceByReturns(nav, years, 0)
@@ -203,7 +203,7 @@ func CalcFilePerfsWithLogger(args *config.CmdArgs, logger *zap.Logger) *errs.Err
 
 // filePerfPeriods is the number of observations per year of a series of n returns spanning years (0 = unknown,
 // 1: no annualisation).
-func filePerfPeriods(n int, years float64) int {
+func FilePerfPeriods(n int, years float64) int {
 	if n <= 0 || years <= 0 {
 		return 1
 	}
@@ -212,7 +212,7 @@ func filePerfPeriods(n int, years float64) int {
 
 // Price inputs span the first through last observation. Return inputs need an
 // extra baseline interval; infer it only from uniform dates or an explicit TF.
-func filePerfYears(rows [][]string, args *config.CmdArgs, returns bool) float64 {
+func FilePerfYears(rows [][]string, args *config.CmdArgs, returns bool) float64 {
 	if len(rows) < 3 {
 		return 0
 	}

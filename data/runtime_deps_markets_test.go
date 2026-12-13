@@ -4,11 +4,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/banbox/banbot/rtenv"
+
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banexg"
 )
 
@@ -48,8 +49,8 @@ func testMarketCatalog(markets *exg.Markets, instruments ...*orm.Instrument) *or
 type twoMarketFixture struct {
 	alpha, beta                *marketTestVenue
 	markets                    *exg.Markets
-	Symbols                    *orm.Catalog
-	Deps                       *RuntimeDeps
+	symbols                    *orm.Catalog
+	deps                       *RuntimeDeps
 	alphaIns, betaIns, outside *orm.Instrument
 }
 
@@ -65,24 +66,24 @@ func newTwoMarketFixture(t *testing.T) *twoMarketFixture {
 		outside:  &orm.Instrument{ID: 3, Scope: "gamma", Kind: orm.KindSpot, Symbol: "CCC/USDT", Base: "CCC", Quote: "USDT"},
 	}
 	f.markets = exg.MarketsOf(f.alpha, f.beta)
-	f.Symbols = testMarketCatalog(f.markets, f.alphaIns, f.betaIns, f.outside)
-	f.alphaIns, f.betaIns, f.outside = f.Symbols.BySID(1), f.Symbols.BySID(2), f.Symbols.BySID(3)
-	f.Deps = (&RuntimeDeps{
-		Env: &rtenv.Env{Core: &core.State{}, Clock: btime.NewClockState(true, nil), Symbols: f.Symbols, Markets: f.markets},
+	f.symbols = testMarketCatalog(f.markets, f.alphaIns, f.betaIns, f.outside)
+	f.alphaIns, f.betaIns, f.outside = f.symbols.BySID(1), f.symbols.BySID(2), f.symbols.BySID(3)
+	f.deps = (&RuntimeDeps{
+		Env: &rtenv.Env{Core: &core.State{}, Clock: btime.NewClockState(true, nil), Symbols: f.symbols, Markets: f.markets},
 	}).EnableScopes()
 	return f
 }
 
 func TestRuntimeDepsForScopesToTheInstrumentsMarket(t *testing.T) {
 	f := newTwoMarketFixture(t)
-	deps := f.Deps
-	if got := deps.For(f.alphaIns).exchange(); got != banexg.BanExchange(f.alpha) {
+	deps := f.deps
+	if got := deps.For(f.alphaIns).Venue(); got != banexg.BanExchange(f.alpha) {
 		t.Fatalf("venue of the alpha instrument = %v, want alpha", exg.VenueID(got))
 	}
-	if got := deps.For(f.betaIns).exchange(); got != banexg.BanExchange(f.beta) {
+	if got := deps.For(f.betaIns).Venue(); got != banexg.BanExchange(f.beta) {
 		t.Fatalf("venue of the beta instrument = %v, want beta", exg.VenueID(got))
 	}
-	if got := deps.ForSymbol(f.betaIns.Symbol).exchange(); got != banexg.BanExchange(f.beta) {
+	if got := deps.ForSymbol(f.betaIns.Symbol).Venue(); got != banexg.BanExchange(f.beta) {
 		t.Fatalf("venue of the beta symbol = %v, want beta", exg.VenueID(got))
 	}
 	for _, c := range []struct {
@@ -103,7 +104,7 @@ func TestRuntimeDepsForScopesToTheInstrumentsMarket(t *testing.T) {
 		t.Fatalf("the market view does not share the runtime services")
 	}
 	// an unscoped view of a runtime with several markets names no venue
-	if exchange := deps.exchange(); exchange != nil {
+	if exchange := deps.Venue(); exchange != nil {
 		t.Fatalf("unscoped venue = %v, want none", exg.VenueID(exchange))
 	}
 	name, market, err := deps.ResolveIdentity()
@@ -114,12 +115,12 @@ func TestRuntimeDepsForScopesToTheInstrumentsMarket(t *testing.T) {
 		!strings.Contains(err.Error(), "per instrument") {
 		t.Fatalf("unscoped identity error = %v, want it to name the markets and the per-instrument rule", err)
 	}
-	if name, market := deps.identity(); name != "" || market != "" {
+	if name, market := deps.Identity(); name != "" || market != "" {
 		t.Fatalf("unscoped hot-path identity = %q/%q, want empty", name, market)
 	}
 	// an instrument outside every market is served by no venue
-	if got := deps.For(f.outside); got != deps || got.exchange() != nil {
-		t.Fatalf("an instrument outside the markets got venue %v", exg.VenueID(got.exchange()))
+	if got := deps.For(f.outside); got != deps || got.Venue() != nil {
+		t.Fatalf("an instrument outside the markets got venue %v", exg.VenueID(got.Venue()))
 	}
 }
 
@@ -131,26 +132,26 @@ func TestRuntimeDepsForKeepsMarketTypesOfOneVenueApart(t *testing.T) {
 	deps := &RuntimeDeps{
 		Env: &rtenv.Env{Symbols: testMarketCatalog(markets, spotIns, perpIns), Markets: markets},
 	}
-	if got := deps.For(spotIns).exchange(); got != banexg.BanExchange(spot) {
+	if got := deps.For(spotIns).Venue(); got != banexg.BanExchange(spot) {
 		t.Fatalf("spot instrument reads the %s session", got.Info().MarketType)
 	}
-	if got := deps.For(perpIns).exchange(); got != banexg.BanExchange(linear) {
+	if got := deps.For(perpIns).Venue(); got != banexg.BanExchange(linear) {
 		t.Fatalf("perp instrument reads the %s session", got.Info().MarketType)
 	}
-	if _, market := deps.For(perpIns).identity(); market != banexg.MarketLinear {
+	if _, market := deps.For(perpIns).Identity(); market != banexg.MarketLinear {
 		t.Fatalf("perp identity market = %q", market)
 	}
 }
 
 func TestRuntimeDepsIsReference(t *testing.T) {
 	f := newTwoMarketFixture(t)
-	if f.Deps.IsReference(f.alphaIns) || f.Deps.IsReference(f.betaIns) {
+	if f.deps.IsReference(f.alphaIns) || f.deps.IsReference(f.betaIns) {
 		t.Fatal("an instrument of a market of the runtime is reported as reference data")
 	}
-	if !f.Deps.IsReference(f.outside) {
+	if !f.deps.IsReference(f.outside) {
 		t.Fatal("an instrument outside every market is not reported as reference data")
 	}
-	if f.Deps.IsReference(nil) || (*RuntimeDeps)(nil).IsReference(f.outside) {
+	if f.deps.IsReference(nil) || (*RuntimeDeps)(nil).IsReference(f.outside) {
 		t.Fatal("nil instrument / nil dependencies reported reference data")
 	}
 	// a runtime without markets has no reference instruments
@@ -168,7 +169,7 @@ func TestRuntimeDepsIsReference(t *testing.T) {
 	if single.IsReference(f.alphaIns) || !single.IsReference(f.betaIns) {
 		t.Fatal("single-market runtime misjudged reference instruments")
 	}
-	if single.For(f.alphaIns) != single || single.exchange() != banexg.BanExchange(f.alpha) {
+	if single.For(f.alphaIns) != single || single.Venue() != banexg.BanExchange(f.alpha) {
 		t.Fatal("a single-market runtime must answer unscoped for its only market")
 	}
 }
@@ -177,31 +178,31 @@ func TestRuntimeDepsIsReference(t *testing.T) {
 // venue of each feeder.
 func TestFeederReadsTheVenueOfItsMarket(t *testing.T) {
 	f := newTwoMarketFixture(t)
-	if err := ValidateFeederRuntimeIdentity(f.Deps, f.betaIns); err != nil {
+	if err := ValidateFeederRuntimeIdentity(f.deps, f.betaIns); err != nil {
 		t.Fatalf("feeder of market beta rejected: %v", err)
 	}
-	if err := ValidateFeederRuntimeIdentity(f.Deps, f.alphaIns); err != nil {
+	if err := ValidateFeederRuntimeIdentity(f.deps, f.alphaIns); err != nil {
 		t.Fatalf("feeder of market alpha rejected: %v", err)
 	}
-	if err := ValidateFeederRuntimeIdentity(f.Deps, f.outside); err == nil {
+	if err := ValidateFeederRuntimeIdentity(f.deps, f.outside); err == nil {
 		t.Fatal("a live feeder was accepted for an instrument outside every market")
 	}
 	// a feeder built with the root dependencies is rebound to its own market
 	beta := &SeriesFeeder{Feeder: Feeder{Instrument: f.betaIns}}
-	beta.bindSubscriptionIngress(f.Deps, f.Symbols, nil)
-	if beta.Deps == f.Deps || beta.Deps.exchange() != banexg.BanExchange(f.beta) || beta.dataVenue() != banexg.BanExchange(f.beta) {
-		t.Fatalf("feeder of market beta reads venue %q", exg.VenueID(beta.Deps.exchange()))
+	beta.BindSubscriptionIngress(f.deps, f.symbols, nil)
+	if beta.Deps == f.deps || beta.Deps.Venue() != banexg.BanExchange(f.beta) || beta.dataVenue() != banexg.BanExchange(f.beta) {
+		t.Fatalf("feeder of market beta reads venue %q", exg.VenueID(beta.Deps.Venue()))
 	}
 	if added := beta.SubTfs([]string{"1m"}, false); len(added) != 1 {
 		t.Fatalf("feeder of market beta could not subscribe a timeframe: %v", added)
 	}
-	alpha := &SeriesFeeder{Feeder: Feeder{Instrument: f.alphaIns, Deps: f.Deps}}
+	alpha := &SeriesFeeder{Feeder: Feeder{Instrument: f.alphaIns, Deps: f.deps}}
 	if alpha.dataVenue() != banexg.BanExchange(f.alpha) {
 		t.Fatalf("feeder of market alpha reads venue %q", exg.VenueID(alpha.dataVenue()))
 	}
 
 	// gap recovery asks the venue of the instrument, never the other one
-	if _, rows, err := AutoFetchOhlcv(f.Deps, f.betaIns, "1m", 0, 60_000); err != nil || rows != nil {
+	if _, rows, err := AutoFetchOhlcv(f.deps, f.betaIns, "1m", 0, 60_000); err != nil || rows != nil {
 		t.Fatalf("recovery on a venue without K-lines = %v, %v", rows, err)
 	}
 	if f.beta.asked != 1 || f.alpha.asked != 0 {
@@ -210,18 +211,18 @@ func TestFeederReadsTheVenueOfItsMarket(t *testing.T) {
 
 	// batch download: each feeder gets its own venue; a venue without K-lines is skipped
 	f.beta.fetches = true
-	venues, canDown, err := FeederDownloadVenues(f.Deps, map[int32]IDataFeeder{f.alphaIns.ID: alpha, f.betaIns.ID: beta})
+	venues, canDown, err := FeederDownloadVenues(f.deps, map[int32]IDataFeeder{f.alphaIns.ID: alpha, f.betaIns.ID: beta})
 	if err != nil || !canDown {
 		t.Fatalf("download venues: canDown=%v err=%v", canDown, err)
 	}
 	if venues[f.alphaIns.ID] != nil || venues[f.betaIns.ID] != banexg.BanExchange(f.beta) {
 		t.Fatalf("download venues = a:%q b:%q, want a:none b:beta", exg.VenueID(venues[f.alphaIns.ID]), exg.VenueID(venues[f.betaIns.ID]))
 	}
-	stray := &SeriesFeeder{Feeder: Feeder{Instrument: f.outside, Deps: f.Deps}}
-	if _, _, err := FeederDownloadVenues(f.Deps, map[int32]IDataFeeder{f.outside.ID: stray}); err == nil || err.Code != core.ErrBadConfig {
+	stray := &SeriesFeeder{Feeder: Feeder{Instrument: f.outside, Deps: f.deps}}
+	if _, _, err := FeederDownloadVenues(f.deps, map[int32]IDataFeeder{f.outside.ID: stray}); err == nil || err.Code != core.ErrBadConfig {
 		t.Fatalf("a feeder no venue serves returned %v, want bad config", err)
 	}
-	if _, canDown, err := FeederDownloadVenues(f.Deps, map[int32]IDataFeeder{}); err != nil || canDown {
+	if _, canDown, err := FeederDownloadVenues(f.deps, map[int32]IDataFeeder{}); err != nil || canDown {
 		t.Fatalf("no feeders in a several-market runtime: canDown=%v err=%v", canDown, err)
 	}
 }

@@ -9,14 +9,14 @@ import (
 // adoptLine replaces the feeder's line by a newer one of the same instrument. Factor lines are append-only: a
 // line with fewer points than the current one is a stale read and is ignored.
 func (f *SeriesFeeder) AdoptLine(line *orm.FactorLine) {
-	a := &f.adjust
-	if line.Empty() || (!a.line.Empty() && len(line.Points) < len(a.line.Points)) {
+	a := &f.Adjust
+	if line.Empty() || (!a.Line.Empty() && len(line.Points) < len(a.Line.Points)) {
 		return
 	}
-	a.line = line
+	a.Line = line
 }
 
-func (f *SeriesFeeder) bindSubscriptionIngress(deps *RuntimeDeps, symbols *orm.Catalog, callback FnDataSeries) {
+func (f *SeriesFeeder) BindSubscriptionIngress(deps *RuntimeDeps, symbols *orm.Catalog, callback FnDataSeries) {
 	// keep the feeder on the data venue of its instrument's market
 	deps = deps.For(f.Instrument)
 	f.Deps, f.Symbols, f.CallBack = deps, symbols, callback
@@ -27,17 +27,17 @@ func (f *SeriesFeeder) bindSubscriptionIngress(deps *RuntimeDeps, symbols *orm.C
 	f.OnEnvEnd = func(*orm.DataSeries) {}
 }
 
-func (f *SeriesFeeder) bindSubscriptionEnvEnd(callback FuncEnvEnd) { f.OnEnvEnd = callback }
+func (f *SeriesFeeder) BindSubscriptionEnvEnd(callback FuncEnvEnd) { f.OnEnvEnd = callback }
 
 // The revision mapper consumes the same typed projection as the final callback.
 // Enrich before revision admission, then reuse these rows through aggregation
 // and dispatch so a late OHLCV-only packet needs only one storage read.
-func (f *SeriesFeeder) enrichSubscriptionInput(timeframe string, rows []*orm.DataSeries) ([]*orm.DataSeries, *errs.Error) {
-	return EnrichStoredKlineFieldsWithRuntimeDepsAndReader(f.Deps, f.Instrument, timeframe, rows, f.readKlineFields, f.SubscriptionFields[timeframe])
+func (f *SeriesFeeder) EnrichSubscriptionInput(timeframe string, rows []*orm.DataSeries) ([]*orm.DataSeries, *errs.Error) {
+	return EnrichStoredKlineFieldsWithRuntimeDepsAndReader(f.Deps, f.Instrument, timeframe, rows, f.ReadKlineFields, f.SubscriptionFields[timeframe])
 }
 
-func (f *SeriesFeeder) subscriptionRevisionView(row *orm.DataSeries) *orm.DataSeries {
-	view := *f.adjust.applyOne(row)
+func (f *SeriesFeeder) SubscriptionRevisionView(row *orm.DataSeries) *orm.DataSeries {
+	view := *f.Adjust.ApplyOne(row)
 	view.IsWarmUp = false
 	return &view
 }

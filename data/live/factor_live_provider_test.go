@@ -1,4 +1,4 @@
-package data
+package live_test
 
 import (
 	"context"
@@ -7,9 +7,12 @@ import (
 	"testing"
 	"time"
 
+	datalive "github.com/banbox/banbot/data/live"
+
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
+	"github.com/banbox/banbot/data/spider"
 	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/factor"
@@ -144,7 +147,7 @@ func testLiveProviderFactorPipeline(t *testing.T, observePrices, historicalWarmu
 				history[sid] = append(history[sid], &orm.DataSeries{Source: "kline", TimeMS: start + bar*hour, EndMS: start + (bar+1)*hour, Values: map[string]any{"close": price, "raw": int64(sid), "nullable": nil, "tag": "kept"}})
 			}
 		}
-		provider := data.FactorLiveWarmupFixture(t, deps, symbols, history, consume)
+		provider := datalive.FactorLiveWarmupFixture(t, deps, symbols, history, consume)
 		if _, _, _, err := provider.SubWarmPairs(items, true, nil); err != nil {
 			t.Fatal(err)
 		}
@@ -180,7 +183,7 @@ func testLiveProviderFactorPipeline(t *testing.T, observePrices, historicalWarmu
 		}
 		return
 	}
-	_, push := data.FactorLiveProviderFixture(t, deps, symbols, consume)
+	_, push := datalive.FactorLiveProviderFixture(t, deps, symbols, consume)
 	for bar := int64(0); bar < 26*60+1; bar++ {
 		end := start + (bar+1)*minute
 		clock.SetTimeMS(end)
@@ -188,7 +191,7 @@ func testLiveProviderFactorPipeline(t *testing.T, observePrices, historicalWarmu
 		for _, sid := range sids {
 			price := 100 + float64(sid)*float64(bar)/60 + float64((bar/60*bar/60+int64(sid))%7)
 			row := &orm.DataSeries{Source: "kline", TimeMS: start + bar*minute, EndMS: end, Values: map[string]any{"open": price, "high": price, "low": price, "close": price, "volume": float64(1), "raw": int64(sid), "nullable": nil, "tag": "kept"}}
-			push(&data.SeriesMsg{Sid: sid, NotifySeries: data.NotifySeries{TFSecs: 60, Interval: 60, Rows: []*orm.DataSeries{row}}})
+			push(&spider.SeriesMsg{Sid: sid, NotifySeries: spider.NotifySeries{TFSecs: 60, Interval: 60, Rows: []*orm.DataSeries{row}}})
 			if callbackErr != nil {
 				t.Fatal(callbackErr)
 			}

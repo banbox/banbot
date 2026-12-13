@@ -15,7 +15,7 @@ import (
 // (BarPriority breaks ties) and runs the earliest one. Single threaded on purpose: every run gives the same result.
 type heapDriver struct {
 	Deps        *data.RuntimeDeps
-	makeFeeders func() []IHistFeeder
+	makeFeeders func() []data.IHistFeeder
 	versions    chan int
 	pBar        *cliui.PrgBar
 	observer    HistDrainObserver
@@ -33,7 +33,7 @@ versions: When an integer greater than the previous value is received, makeFeede
 
 pBar: optional, used to display a progress bar
 */
-func RunHistFeeders(deps *data.RuntimeDeps, makeFeeders func() []IHistFeeder, versions chan int, pBar *cliui.PrgBar) *errs.Error {
+func RunHistFeeders(deps *data.RuntimeDeps, makeFeeders func() []data.IHistFeeder, versions chan int, pBar *cliui.PrgBar) *errs.Error {
 	return RunHistFeedersWithDrainObserver(deps, makeFeeders, versions, pBar, nil)
 }
 
@@ -43,14 +43,14 @@ type HistDrainObserver func(visibleMS int64) *errs.Error
 
 func (p *HistProvider) SetDrainObserver(observer HistDrainObserver) { p.onTimeDrained = observer }
 
-func RunHistFeedersWithDrainObserver(deps *data.RuntimeDeps, makeFeeders func() []IHistFeeder, versions chan int, pBar *cliui.PrgBar, observer HistDrainObserver) *errs.Error {
+func RunHistFeedersWithDrainObserver(deps *data.RuntimeDeps, makeFeeders func() []data.IHistFeeder, versions chan int, pBar *cliui.PrgBar, observer HistDrainObserver) *errs.Error {
 	if deps == nil {
 		return errs.NewMsg(core.ErrBadConfig, "historical feeder replay requires explicit runtime dependencies")
 	}
 	return RunHistFeedersCore(deps, makeFeeders, versions, pBar, observer)
 }
 
-func RunHistFeedersCore(deps *data.RuntimeDeps, makeFeeders func() []IHistFeeder, versions chan int, pBar *cliui.PrgBar, observer HistDrainObserver) *errs.Error {
+func RunHistFeedersCore(deps *data.RuntimeDeps, makeFeeders func() []data.IHistFeeder, versions chan int, pBar *cliui.PrgBar, observer HistDrainObserver) *errs.Error {
 	var lastBarMs int64
 	var oldVer int
 	var holds histFeederHeap
@@ -113,7 +113,7 @@ func RunHistFeedersCore(deps *data.RuntimeDeps, makeFeeders func() []IHistFeeder
 	return nil
 }
 
-func initHistFeederHeap(makeFeeders func() []IHistFeeder, nextOrder uint64, barOrder histBarOrder) (histFeederHeap, uint64) {
+func initHistFeederHeap(makeFeeders func() []data.IHistFeeder, nextOrder uint64, barOrder histBarOrder) (histFeederHeap, uint64) {
 	feeders := makeFeeders()
 	holds := make(histFeederHeap, len(feeders))
 	for i, feeder := range feeders {
@@ -145,10 +145,10 @@ func updateHistReplayProgress(pBar *cliui.PrgBar, lastBarMs, batchTime int64, de
 }
 
 type histFeederHeapItem struct {
-	feeder   IHistFeeder
+	feeder   data.IHistFeeder
 	order    uint64
 	barOrder histBarOrder
-	// ms and symbol cache feeder.getNextMS()/getSymbol(). Only the feeder that was just popped and
+	// ms and symbol cache feeder.GetNextMS()/getSymbol(). Only the feeder that was just popped and
 	// advanced changes, so refresh re-reads them before the item is pushed back; Less never calls the feeder.
 	ms     int64
 	symbol string
@@ -228,7 +228,7 @@ func (h histFeederHeap) Less(i, j int) bool {
 
 // refresh re-reads the feeder's next bar time and symbol into the cached comparison keys.
 func (it *histFeederHeapItem) refresh() {
-	it.ms = it.feeder.getNextMS()
+	it.ms = it.feeder.GetNextMS()
 	it.symbol = it.feeder.GetSymbol()
 }
 

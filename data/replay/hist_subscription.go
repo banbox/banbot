@@ -2,6 +2,7 @@ package replay
 
 import (
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/data/source"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banexg/errs"
@@ -66,7 +67,7 @@ func (p *HistProvider) SetSubscriptions(subs []source.Subscription) (result *err
 	}
 	for pair, subs := range p.genericKlineSubs {
 		if hold, exists := p.GetHolder(pair); exists {
-			feeder, ok := hold.(*DBSeriesFeeder)
+			feeder, ok := hold.(*data.DBSeriesFeeder)
 			if !ok {
 				return errs.NewMsg(core.ErrBadConfig, "generic kline subscription requires DBSeriesFeeder")
 			}
@@ -81,7 +82,7 @@ func (p *HistProvider) SetSubscriptions(subs []source.Subscription) (result *err
 	return p.SetSeriesSubs(source.LegacySubscriptions(items))
 }
 
-func configureKlineSubscriptions(feeder *DBSeriesFeeder, subs []source.Subscription, pageRows int, pageBytes ...int64) {
+func configureKlineSubscriptions(feeder *data.DBSeriesFeeder, subs []source.Subscription, pageRows int, pageBytes ...int64) {
 	if len(subs) == 0 {
 		return
 	}

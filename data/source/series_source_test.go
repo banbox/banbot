@@ -13,11 +13,9 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/internal/testutil"
 	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/series"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg/errs"
@@ -53,10 +51,10 @@ func newStubRegistrySource(name string) *stubSeriesSource {
 }
 
 func registeredDataSourceNamesForTest() []string {
-	SourceDefinitions.mu.RLock()
-	defer SourceDefinitions.mu.RUnlock()
-	names := make([]string, 0, len(SourceDefinitions.factories))
-	for name := range SourceDefinitions.factories {
+	sourceDefinitions.mu.RLock()
+	defer sourceDefinitions.mu.RUnlock()
+	names := make([]string, 0, len(sourceDefinitions.factories))
+	for name := range sourceDefinitions.factories {
 		names = append(names, name)
 	}
 	return names
@@ -66,14 +64,14 @@ func registeredDataSourceNamesForTest() []string {
 // returns a fresh runtime catalog.
 func resetDataSourcesForTest(t *testing.T) *DataSourceCatalog {
 	t.Helper()
-	SourceDefinitions.mu.Lock()
-	old := SourceDefinitions.factories
-	SourceDefinitions.factories = make(map[string]DataSourceFactory)
-	SourceDefinitions.mu.Unlock()
+	sourceDefinitions.mu.Lock()
+	old := sourceDefinitions.factories
+	sourceDefinitions.factories = make(map[string]DataSourceFactory)
+	sourceDefinitions.mu.Unlock()
 	t.Cleanup(func() {
-		SourceDefinitions.mu.Lock()
-		SourceDefinitions.factories = old
-		SourceDefinitions.mu.Unlock()
+		sourceDefinitions.mu.Lock()
+		sourceDefinitions.factories = old
+		sourceDefinitions.mu.Unlock()
 	})
 	return NewDataSourceCatalog()
 }
@@ -745,31 +743,6 @@ func TestRuntimeSeriesSourcesAndKlineFieldsStayOwned(t *testing.T) {
 	if sourceGlobal.subscribeCount != 0 {
 		t.Fatalf("legacy source leaked into explicit runtimes: subscribe_count=%d", sourceGlobal.subscribeCount)
 	}
-
-	project := func(name string, state *strat.State, field string, value any) {
-		t.Helper()
-		var requested []string
-		got, err := data.EnrichStoredKlineFieldsWithRuntimeDepsAndReader(&data.RuntimeDeps{
-			Env:        &rtenv.Env{},
-			Strategies: state}, exs, tf,
-			[]*orm.DataSeries{{TimeMS: 100, EndMS: 60_100, Values: map[string]any{"close": 3.0}}},
-			func(_ *orm.Instrument, _ string, fields []string, _, _ int64) ([]*orm.DataSeries, *errs.Error) {
-				requested = append([]string(nil), fields...)
-				return []*orm.DataSeries{{TimeMS: 100, Values: map[string]any{field: value}}}, nil
-			})
-		if err != nil || len(got) != 1 {
-			t.Fatalf("%s projection=(%v,%v)", name, got, err)
-		}
-		gotValue, ok := got[0].Values[field]
-		if !ok || gotValue != value {
-			t.Fatalf("%s projected value=%v present=%v, want %v", name, gotValue, ok, value)
-		}
-		if !slices.Contains(requested, field) || slices.Contains(requested, "global_field") {
-			t.Fatalf("%s reader fields=%v, want owned %q without global field", name, requested, field)
-		}
-	}
-	project("first", first, "runtime_field_a", int64(7))
-	project("second", second, "runtime_field_b", nil)
 }
 
 func TestNewSeriesPlanWithCatalogPlansWarmupOnce(t *testing.T) {

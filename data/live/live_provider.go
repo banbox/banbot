@@ -304,9 +304,9 @@ func (p *LiveProvider) joinHandlers() {
 func (p *LiveProvider) runHandler(hold data.IDataFeeder, tfMSecs int64, msg *spider.SeriesMsg, rows []*orm.DataSeries) {
 	if p.subscriptionSink != nil {
 		if projector, ok := hold.(interface {
-			enrichSubscriptionInput(string, []*orm.DataSeries) ([]*orm.DataSeries, *errs.Error)
+			EnrichSubscriptionInput(string, []*orm.DataSeries) ([]*orm.DataSeries, *errs.Error)
 		}); ok {
-			projected, err := projector.enrichSubscriptionInput(utils2.SecsToTF(msg.TFSecs), rows)
+			projected, err := projector.EnrichSubscriptionInput(utils2.SecsToTF(msg.TFSecs), rows)
 			if err != nil {
 				p.subscriptionSink.report(err)
 				return
@@ -438,7 +438,7 @@ func (p *LiveProvider) deliverSeries(target seriesTarget, admittedAlready bool) 
 			p.leaveHandler()
 		}
 	}()
-	exs, msg, hold := target.ins, target.msg, target.hold
+	exs, msg, hold := target.ins, target.msg, target.Hold
 	slot := p.ingressSlot(exs.ID)
 	ingressLock := &slot.lock
 	// Acquire before dispatch so socket arrival order is also feeder order.

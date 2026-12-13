@@ -2,77 +2,12 @@ package source
 
 import (
 	"context"
-	"fmt"
-	"math"
 	"sort"
 	"testing"
 
-	"github.com/banbox/banbot/btime"
-	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/data"
-	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banbot/rtenv"
-	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 )
-
-type mockOpenInterestExchange struct {
-	banexg.BanExchange
-	netDisable  bool
-	metricCalls int
-	byTF        map[string][]*banexg.DerivativesMetric
-}
-
-func newMockOpenInterestExchange(symbol string) *mockOpenInterestExchange {
-	market := &banexg.Market{
-		ID:       "BTCUSDT",
-		Symbol:   symbol,
-		Type:     banexg.MarketLinear,
-		Linear:   true,
-		Swap:     true,
-		Contract: true,
-	}
-	return &mockOpenInterestExchange{
-		BanExchange: exg.AsBanExchange(&banexg.Exchange{
-			ExgInfo: &banexg.ExgInfo{
-				ID:         "mockex",
-				MarketType: banexg.MarketLinear,
-			},
-			MarketStore: banexg.MarketStore{Markets: banexg.MarketMap{symbol: market}},
-		}),
-		byTF: make(map[string][]*banexg.DerivativesMetric),
-	}
-}
-
-func (m *mockOpenInterestExchange) GetNetDisable() bool { return m.netDisable }
-
-func (m *mockOpenInterestExchange) SetNetDisable(v bool) { m.netDisable = v }
-
-func (m *mockOpenInterestExchange) FetchDerivativesMetrics(_ context.Context, symbol, timeframe string, startMS, endMS int64, limit int, _ map[string]interface{}) ([]*banexg.DerivativesMetric, bool, *errs.Error) {
-	m.metricCalls++
-	src := m.byTF[timeframe]
-	var out []*banexg.DerivativesMetric
-	for _, item := range src {
-		if item.Symbol != symbol {
-			continue
-		}
-		if startMS > 0 && item.Timestamp < startMS {
-			continue
-		}
-		if endMS > 0 && item.Timestamp > endMS {
-			continue
-		}
-		cp := *item
-		out = append(out, &cp)
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Timestamp < out[j].Timestamp })
-	if limit > 0 && len(out) > limit {
-		out = out[:limit]
-	}
-	return out, true, nil
-}
 
 type memMultiTableSeriesRepo struct {
 	rows     map[string]map[int32]map[int64]*orm.DataRecord
@@ -240,86 +175,5 @@ func TestBuiltinOpenInterestRegisteredMultiTimeFrameAndRuntimeIsolated(t *testin
 		if !ok || rule != "last" {
 			t.Fatalf("expected field %q agg rule 'last', got %q (ok=%v)", field, rule, ok)
 		}
-	}
-}
-
-func TestOpenInterestOfflineAndBTNoKlineDownloadSkipNetwork(t *testing.T) {
-	const symbol = "BTC/USDT:USDT"
-	const hourMS = int64(3600 * 1000)
-	const baseMS = int64(1704067200000)
-
-	for _, mode := range []string{"bt_no_kline_download", "net_disable"} {
-		t.Run(mode, func(t *testing.T) {
-			ex := newMockOpenInterestExchange(symbol)
-			m := banexg.NewDerivativesMetric(symbol, baseMS+hourMS)
-			m.OpenInterest = 9999
-			ex.byTF["1h"] = []*banexg.DerivativesMetric{m}
-
-			cat, err := RuntimeCatalogFromRegisteredSources()
-			if err != nil {
-				t.Fatal(err)
-			}
-			coreState, _ := core.NewState(context.Background())
-			t.Cleanup(coreState.Close)
-			var snap *config.Snapshot
-			if mode == "bt_no_kline_download" {
-				spec, loadErr := config.LoadRunSpec(&config.CmdArgs{
-					NoDefault:  true,
-					DataDir:    t.TempDir(),
-					ConfigData: fmt.Sprintf("config_version: 2\ntime_start: '20240101'\nbt_no_kline_download: true\nmarkets: {crypto: {venue: binance, type: linear}}\nbase_currency: USDT\npairs: [%q]\nrun_policy:\n  - name: dummy\n    run_timeframes: [1h]\n", symbol),
-				}, false)
-				if loadErr != nil {
-					t.Fatal(loadErr)
-				}
-				snap, loadErr = spec.RuntimeSnapshot()
-				if loadErr != nil {
-					t.Fatal(loadErr)
-				}
-			} else {
-				coreState.SetNetDisable(true)
-			}
-			cat.BindRuntimeDeps(&data.RuntimeDeps{
-				Env: &rtenv.Env{Core: coreState, Clock: btime.NewClockState(true, nil), Config: snap},
-
-				Catalog: cat,
-
-				Exchange: ex,
-			})
-
-			repo := newMemMultiTableSeriesRepo()
-			exs := &orm.Instrument{ID: 41, Symbol: symbol, Scope: "mockex", Kind: orm.KindPerp}
-			_ = repo.InsertSeriesBatch(context.Background(), orm.NewOpenInterestSeriesInfo("1h"), []*orm.DataRecord{{
-				Sid:    exs.ID,
-				TimeMS: baseMS,
-				EndMS:  baseMS + hourMS,
-				Closed: true,
-				Values: map[string]any{
-					"oi":                 12345.0,
-					"oi_value":           500000000.0,
-					"top_ls_pos_ratio":   1.45,
-					"top_ls_acc_ratio":   nil,
-					"global_ls_ratio":    nil,
-					"taker_ls_vol_ratio": nil,
-				},
-			}})
-
-			sub := &orm.Subscription{Source: orm.SeriesSourceOpenInterest, Ins: exs, TimeFrame: "1h"}
-			if err := cat.EnsureSeriesSubsRange(context.Background(), repo, []*orm.Subscription{sub}, baseMS, baseMS+4*hourMS); err != nil {
-				t.Fatalf("offline EnsureSeriesSubsRange failed: %v", err)
-			}
-			if ex.metricCalls != 0 {
-				t.Fatalf("expected 0 network calls in %s mode, got %d", mode, ex.metricCalls)
-			}
-			if len(repo.coverage["open_interest_1h"][exs.ID]) != 0 {
-				t.Fatalf("offline ensure must not write synthetic coverage, got %+v", repo.coverage["open_interest_1h"][exs.ID])
-			}
-			page, readErr := cat.ReadSubscriptionPage(context.Background(), repo, nil, *sub, baseMS, baseMS+4*hourMS, 10)
-			if readErr != nil || len(page) != 1 {
-				t.Fatalf("expected 1 local row readable offline, got len=%d err=%v", len(page), readErr)
-			}
-			if oiVal, _ := page[0].FloatValue("oi_value"); math.Abs(oiVal-500000000.0) > 1e-6 {
-				t.Fatalf("unexpected local oi_value %v", oiVal)
-			}
-		})
 	}
 }

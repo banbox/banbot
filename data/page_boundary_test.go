@@ -13,9 +13,9 @@ func TestKlineLoaderReleasesExhaustedPageAtEndBoundary(t *testing.T) {
 		rows  int
 		bytes int64
 	}{{1, 0}, {0, 1000}, {0, 0}} {
-		loader := &TfSeriesLoader{BatchRows: limits.rows, BatchBytes: limits.bytes, EndMS: 60_000, caches: []*orm.DataSeries{row}, NextMS: 60_000}
+		loader := &TfSeriesLoader{BatchRows: limits.rows, BatchBytes: limits.bytes, EndMS: 60_000, Caches: []*orm.DataSeries{row}, NextMS: 60_000}
 		loader.SetNext()
-		if loader.caches != nil || loader.GetRow() != nil || loader.NextMS != math.MaxInt64 || loader.offsetMS != 60_000 {
+		if loader.Caches != nil || loader.GetRow() != nil || loader.NextMS != math.MaxInt64 || loader.OffsetMS != 60_000 {
 			t.Fatalf("finished loader retained page or lost resume cursor: %+v", loader)
 		}
 		if row.Values["custom"] != "wide" {

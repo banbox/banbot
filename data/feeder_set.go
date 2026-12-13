@@ -26,14 +26,14 @@ type Driver interface {
 
 // SeriesFeederOf returns the kline feeder behind a holder, nil for other holders.
 func SeriesFeederOf(h IDataFeeder) *SeriesFeeder {
-	if feeder, ok := h.(interface{ Base() *SeriesFeeder }); ok {
-		return feeder.Base()
+	switch feeder := h.(type) {
+	case *DBSeriesFeeder:
+		return &feeder.SeriesFeeder
+	case *SeriesFeeder:
+		return feeder
 	}
 	return nil
 }
-
-// Base is the kline feeder itself; feeders that embed a SeriesFeeder promote it.
-func (f *SeriesFeeder) Base() *SeriesFeeder { return f }
 
 // FeederSet is the part of a provider that does not depend on the run mode: the holders (one feeder per
 // instrument), the subscription differences (new instruments, new timeframes, dropped instruments) and the one
@@ -73,7 +73,7 @@ func (p *FeederSet) HolderSnapshot() map[int32]IDataFeeder {
 	return holders
 }
 
-func (p *FeederSet) setHolder(pair int32, hold IDataFeeder) {
+func (p *FeederSet) SetHolder(pair int32, hold IDataFeeder) {
 	p.holdersMu.Lock()
 	p.Holders[pair] = hold
 	p.holdersMu.Unlock()
@@ -114,7 +114,7 @@ func (p *FeederSet) SetDirty() {
 }
 
 type WarmJob struct {
-	hold    IDataFeeder
+	Hold    IDataFeeder
 	timeMS  int64
 	tfWarms map[string]int
 }
@@ -165,9 +165,9 @@ func (p *FeederSet) SubWarmPairsLocked(items map[int32]map[string]int, delOther 
 			if err != nil {
 				return nil, nil, nil, err
 			}
-			p.setHolder(pair, hold)
+			p.SetHolder(pair, hold)
 			newHolds = append(newHolds, hold)
-			warmJobs = append(warmJobs, &WarmJob{hold: hold, tfWarms: tfWarms})
+			warmJobs = append(warmJobs, &WarmJob{Hold: hold, tfWarms: tfWarms})
 		} else {
 			oldMinTf := hold.GetStates()[0].TimeFrame
 			newTfs := hold.SubTfs(SortedTimeframes(tfWarms), delOther)
@@ -180,7 +180,7 @@ func (p *FeederSet) SubWarmPairsLocked(items map[int32]map[string]int, delOther 
 			}
 			if len(newTfs) > 0 {
 				warmJobs = append(warmJobs, &WarmJob{
-					hold:    hold,
+					Hold:    hold,
 					tfWarms: colls.CutMap(tfWarms, newTfs...),
 				})
 			}
@@ -235,10 +235,10 @@ func (p *FeederSet) warmJobs(warmJobs []*WarmJob, pb *cliui.StagedPrg) (map[int3
 	}
 	skipWarms := make(map[string][2]int)
 	startTime := p.Deps.TimeMS()
-	replay := p.collectMarketWarmupCallbacks(warmJobs, startTime)
+	replay := p.CollectMarketWarmupCallbacks(warmJobs, startTime)
 	// 这里不可使用并行预热，因预热过程会读写btime等全局变量，可能导致指标计算时repeat append on Series panic
 	for _, job := range warmJobs {
-		hold := job.hold
+		hold := job.Hold
 		if job.timeMS == 0 {
 			job.timeMS = startTime
 		}
@@ -263,14 +263,14 @@ func (p *FeederSet) warmJobs(warmJobs []*WarmJob, pb *cliui.StagedPrg) (map[int3
 
 // Replay separately fetched histories in close order for derived series
 // and historical mixed-market references.
-func (p *FeederSet) collectMarketWarmupCallbacks(warmJobs []*WarmJob, startTime int64) func(bool) {
+func (p *FeederSet) CollectMarketWarmupCallbacks(warmJobs []*WarmJob, startTime int64) func(bool) {
 	deps := p.Deps
 	align := p.AlignWarmup || (deps != nil && deps.HasDerivedSubscriptions())
 	if !align && (deps == nil || !deps.IsBacktest() || deps.Symbols == nil || deps.Symbols.Markets().Len() == 0) {
 		return func(bool) {}
 	}
 	hasReference := align || slices.ContainsFunc(warmJobs, func(job *WarmJob) bool {
-		hold := SeriesFeederOf(job.hold)
+		hold := SeriesFeederOf(job.Hold)
 		return hold != nil && hold.Instrument != nil && hold.Kind != "" && deps.IsReference(hold.Instrument)
 	})
 	if !hasReference {
@@ -283,7 +283,7 @@ func (p *FeederSet) collectMarketWarmupCallbacks(warmJobs []*WarmJob, startTime 
 	var events []callbackEvent
 	callbacks := make(map[*SeriesFeeder]FnDataSeries)
 	for _, job := range warmJobs {
-		hold := SeriesFeederOf(job.hold)
+		hold := SeriesFeederOf(job.Hold)
 		if hold == nil || hold.CallBack == nil {
 			continue
 		}

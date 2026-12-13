@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"sync"
+	"testing"
 
 	"github.com/banbox/banbot/cliui"
 	"github.com/banbox/banbot/data"
@@ -45,7 +46,7 @@ func (f *generationWarmupFeeder) WarmTfs(_ int64, nums map[string]int, _ *cliui.
 			return 0, nil, errs.New(1, err)
 		}
 		var warmErr *errs.Error
-		through, warmErr = f.warmTfWithErr(tf, rows)
+		through, warmErr = f.WarmTfWithErr(tf, rows)
 		if warmErr != nil {
 			return 0, nil, warmErr
 		}
@@ -59,13 +60,13 @@ func NewFactorLiveGenerationHarness(deps *data.RuntimeDeps) (*FactorLiveGenerati
 	factory = func(_ context.Context, _ *source.SubscriptionPlan) (*LiveProvider, error) {
 		h.mu.Lock()
 		index := len(h.providers)
-		p := &LiveProvider{catalog: deps.Catalog, Deps: deps, Symbols: deps.Symbols, FeederSet: data.FeederSet{holders: map[int32]data.IDataFeeder{}, deps: deps, wsSubs: deps.Strategies.WsJobs(deps.Symbols)}}
+		p := &LiveProvider{catalog: deps.Catalog, Deps: deps, Symbols: deps.Symbols, FeederSet: data.FeederSet{Holders: map[int32]data.IDataFeeder{}, Deps: deps, WsSubs: deps.Strategies.WsJobs(deps.Symbols)}}
 		p.generationFactory = factory
-		p.newFeeder = func(symbol *orm.Instrument, tfs []string) (data.IDataFeeder, *errs.Error) {
+		p.NewFeeder = func(symbol *orm.Instrument, tfs []string) (data.IDataFeeder, *errs.Error) {
 			if symbol == nil {
 				return nil, errs.NewMsg(1, "missing fixture symbol")
 			}
-			feeder := &data.SeriesFeeder{Feeder: data.Feeder{Instrument: symbol, deps: deps, symbols: deps.Symbols, tfBars: map[string][]*orm.DataSeries{}}}
+			feeder := &data.SeriesFeeder{Feeder: data.Feeder{Instrument: symbol, Deps: deps, Symbols: deps.Symbols, TfBars: map[string][]*orm.DataSeries{}}}
 			for _, tf := range tfs {
 				seconds, _ := utils2.TFToSecSafe(tf)
 				feeder.States = append(feeder.States, &pipeline.BarAssembler{TimeFrame: tf, TFSecs: seconds})
@@ -87,7 +88,7 @@ func (h *FactorLiveGenerationHarness) Emit(index int, row *orm.DataSeries) error
 	if h.Stopped(index) {
 		return context.Canceled
 	}
-	if _, exists := p.getHolder(row.Ins.ID); !exists {
+	if _, exists := p.GetHolder(row.Ins.ID); !exists {
 		return fmt.Errorf("fixture generation lacks holder")
 	}
 	seconds, _ := utils2.TFToSecSafe(row.TimeFrame)
@@ -118,7 +119,7 @@ func (h *FactorLiveGenerationHarness) EndEnvironment(index int, row *orm.DataSer
 	if h.Stopped(index) {
 		return context.Canceled
 	}
-	holder, found := p.getHolder(row.Ins.ID)
+	holder, found := p.GetHolder(row.Ins.ID)
 	if !found {
 		return fmt.Errorf("fixture generation lacks holder")
 	}
@@ -136,15 +137,64 @@ func (h *FactorLiveGenerationHarness) Cached(index int, pair, timeframe string, 
 	if lookupErr != nil {
 		return nil
 	}
-	holder, ok := p.getHolder(ins.ID)
+	holder, ok := p.GetHolder(ins.ID)
 	if !ok {
 		return nil
 	}
-	for _, row := range holder.(*generationWarmupFeeder).tfBars[timeframe] {
+	for _, row := range holder.(*generationWarmupFeeder).TfBars[timeframe] {
 		if row.TimeMS == timeMS {
 			copyRow := *row
 			return &copyRow
 		}
 	}
 	return nil
+}
+
+// FactorLiveProviderFixture installs in-memory, already-subscribed feeders only
+// in test builds. Delivery uses the real provider handler and SeriesFeeder.
+// Historical warming/storage and spider sockets are outside this fixture.
+func FactorLiveProviderFixture(t *testing.T, deps *data.RuntimeDeps, symbols []*orm.Instrument, consume data.FnDataSeries) (*LiveProvider, func(*spider.SeriesMsg)) {
+	t.Helper()
+	p := &LiveProvider{FeederSet: data.FeederSet{Holders: map[int32]data.IDataFeeder{}}, Deps: deps, Symbols: deps.Symbols}
+	for _, symbol := range symbols {
+		p.SetHolder(symbol.ID, &data.SeriesFeeder{Feeder: data.Feeder{Instrument: symbol, Deps: deps, Symbols: deps.Symbols, CallBack: consume, TfBars: map[string][]*orm.DataSeries{}, States: []*pipeline.BarAssembler{{TimeFrame: "1m", TFSecs: 60}, {TimeFrame: "1h", TFSecs: 3600}}}})
+	}
+	onMessage := MakeOnSeriesMsg(p)
+	t.Cleanup(func() { _ = p.Stop(); p.Join() })
+	return p, func(msg *spider.SeriesMsg) {
+		onMessage(msg)
+		// Wait before the next message advances the injected receipt clock.
+		p.joinHandlers()
+	}
+}
+
+type factorWarmupFeeder struct {
+	*data.SeriesFeeder
+	rows []*orm.DataSeries
+}
+
+func (f *factorWarmupFeeder) WarmTfs(_ int64, tfNums map[string]int, _ *cliui.PrgBar) (int64, map[string][2]int, *errs.Error) {
+	var end int64
+	for tf := range tfNums {
+		var err *errs.Error
+		end, err = f.WarmTfWithErr(tf, f.rows)
+		if err != nil {
+			return 0, nil, err
+		}
+	}
+	return end, nil, nil
+}
+
+// FactorLiveWarmupFixture runs the real SubWarmPairs orchestration and the
+// actual SeriesFeeder warmup callbacks. Only historical storage fetches and
+// spider network subscription are replaced by already-loaded typed rows.
+func FactorLiveWarmupFixture(t *testing.T, deps *data.RuntimeDeps, symbols []*orm.Instrument, history map[int32][]*orm.DataSeries, consume data.FnDataSeries) *data.FeederSet {
+	t.Helper()
+	p := &data.FeederSet{Deps: deps, Holders: make(map[int32]data.IDataFeeder), WsSubs: deps.Strategies.WsJobs(deps.Symbols)}
+	p.NewFeeder = func(symbol *orm.Instrument, tfs []string) (data.IDataFeeder, *errs.Error) {
+		feeder := &data.SeriesFeeder{Feeder: data.Feeder{Instrument: symbol, Deps: deps, Symbols: deps.Symbols, CallBack: consume, TfBars: make(map[string][]*orm.DataSeries)}}
+		feeder.SubTfs(tfs, false)
+		return &factorWarmupFeeder{SeriesFeeder: feeder, rows: history[symbol.ID]}, nil
+	}
+	return p
 }

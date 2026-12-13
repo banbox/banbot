@@ -98,10 +98,10 @@ func TestLiveKlineGenerationHydratesTypedFieldsBeforeRevisionWithOneRead(t *test
 		t.Fatal(err)
 	}
 	defer func() { installation.Stop(); _ = installation.Join() }()
-	holder, _ := p.getHolder(symbol.ID)
+	holder, _ := p.GetHolder(symbol.ID)
 	feeder := holder.(*generationWarmupFeeder)
 	reads := 0
-	feeder.readKlineFields = func(_ *orm.Instrument, tf string, projected []string, start, end int64) ([]*orm.DataSeries, *errs.Error) {
+	feeder.ReadKlineFields = func(_ *orm.Instrument, tf string, projected []string, start, end int64) ([]*orm.DataSeries, *errs.Error) {
 		reads++
 		if tf != "1m" || start != 60_000 || end != 120_000 {
 			t.Fatalf("unexpected projection range: %s %d..%d %v", tf, start, end, projected)
@@ -224,8 +224,8 @@ func TestLiveKlineGenerationRealIngressRejectsUnprovenCoarseCorrection(t *testin
 	if err := h.Emit(0, makeRow(base+360_000, 1)); err != nil {
 		t.Fatal(err)
 	}
-	holder, _ := p.getHolder(1)
-	states := holder.getStates()
+	holder, _ := p.GetHolder(1)
+	states := holder.GetStates()
 	previousWait, previousLatest, nextMS := states[1].WaitBar, states[1].Latest, states[1].NextMS
 	before := len(sink.rows)
 	corrected := makeRow(base+240_000, 5)
@@ -237,7 +237,7 @@ func TestLiveKlineGenerationRealIngressRejectsUnprovenCoarseCorrection(t *testin
 		t.Fatal("rejected correction changed current partial bucket/cursor")
 	}
 	feeder := holder.(*generationWarmupFeeder)
-	if feeder.tfBars["1m"][1].Values["volume"] != 1.0 {
+	if feeder.TfBars["1m"][1].Values["volume"] != 1.0 {
 		t.Fatal("rejected correction mutated source cache")
 	}
 }

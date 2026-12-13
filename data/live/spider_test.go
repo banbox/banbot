@@ -193,6 +193,41 @@ func (noFetchExchange) Info() *banexg.ExgInfo {
 	return &banexg.ExgInfo{ID: "china", MarketType: banexg.MarketSpot}
 }
 
+type fetchExchange struct {
+	banexg.BanExchange
+}
+
+func (fetchExchange) HasApi(string, string) bool { return true }
+
+// OHLCV gap recovery has no process-wide exchange any more: the adapter must
+// come from the explicit runtime dependencies and nothing else is consulted.
+func TestAutoFetchOhlcvUsesExplicitRuntimeExchange(t *testing.T) {
+	exs := &orm.Instrument{Scope: "china", Kind: orm.KindSpot, Symbol: "RATE_US"}
+	const startMS, endMS = int64(1_700_000_000_000), int64(1_700_000_060_000)
+
+	if _, _, err := data.AutoFetchOhlcv(nil, exs, "1m", startMS, endMS); err == nil || err.Code != core.ErrBadConfig {
+		t.Fatalf("nil runtime deps must be rejected, got %v", err)
+	}
+	if _, _, err := data.AutoFetchOhlcv(&data.RuntimeDeps{
+		Env: &rtenv.Env{},
+	}, exs, "1m", startMS, endMS); err == nil || err.Code != core.ErrBadConfig {
+		t.Fatalf("deps without an exchange must be rejected, got %v", err)
+	}
+	// An adapter that cannot fetch OHLCV skips recovery without touching storage.
+	_, rows, err := data.AutoFetchOhlcv(&data.RuntimeDeps{
+		Env:      &rtenv.Env{},
+		Exchange: noFetchExchange{}}, exs, "1m", startMS, endMS)
+	if err != nil || len(rows) != 0 {
+		t.Fatalf("autoFetchOhlcv ignored the explicit exchange capability: rows=%v err=%v", rows, err)
+	}
+	// An adapter that can fetch proceeds to the explicit storage, which is absent here.
+	if _, _, err = data.AutoFetchOhlcv(&data.RuntimeDeps{
+		Env:      &rtenv.Env{},
+		Exchange: fetchExchange{}}, exs, "1m", startMS, endMS); err == nil || err.Code != core.ErrDbConnFail {
+		t.Fatalf("fetch-capable explicit exchange must reach explicit storage, got %v", err)
+	}
+}
+
 // The live ingress assembles the spider's source bars into the bars of the watched timeframe with the runtime's
 // own symbol state (the aggregation rule of the instrument comes from its catalog entry).
 func TestLiveIngressAssemblyUsesExplicitSymbolState(t *testing.T) {
@@ -236,5 +271,68 @@ func TestLiveIngressAssemblyUsesExplicitSymbolState(t *testing.T) {
 	}
 	if got.Rows[0].Sid != exs.ID || got.Rows[0].Values["rate"] != 2.0 {
 		t.Fatalf("aggregate used wrong symbol catalog: %+v", got.Rows[0])
+	}
+}
+
+func TestSaveKlines(t *testing.T) {
+	testutil.RequireIntegration(t)
+	_, markets, storage, err := initApp()
+	if err != nil {
+		panic(err)
+	}
+	defer markets.Close()
+	defer storage.Close()
+	var arr []*banexg.Kline
+	err_ := utils2.ReadJsonFile("testdata/btc_1m.json", &arr, utils2.JsonNumDefault)
+	if err_ != nil {
+		panic(err_)
+	}
+	sid := int32(-1)
+	timeFrame := "1m"
+	sess, conn, err := storage.Conn(context.Background())
+	if err != nil {
+		panic(err)
+	}
+	conn.Release()
+	{
+		sess, conn, err = storage.Conn(context.Background())
+		if err != nil {
+			panic(err)
+		}
+		_ = sess.DelKLineUn(sid, timeFrame)
+		_ = sess.DelKInfo(sid, timeFrame)
+		conn.Release()
+	}
+	symbols := orm.NewCatalogWithStorage(storage, nil, "")
+	{
+		sess, conn, err = storage.Conn(context.Background())
+		if err != nil {
+			panic(err)
+		}
+		exchanges, listErr := sess.ListScopes(context.Background())
+		if listErr != nil {
+			panic(listErr)
+		}
+		for _, exgID := range exchanges {
+			if err = sess.WithCatalog(symbols).LoadVenue(exgID); err != nil {
+				panic(err)
+			}
+		}
+		conn.Release()
+	}
+	exs := symbols.BySID(sid)
+	if exs == nil {
+		t.Skipf("manual smoke test: the instrument master has no pre-seeded sid %d", sid)
+	}
+	for i, bar := range arr {
+		sess, conn, err = storage.Conn(context.Background())
+		if err != nil {
+			panic(err)
+		}
+		_, err = sess.InsertKLinesAuto(timeFrame, exs, []*banexg.Kline{bar}, true)
+		conn.Release()
+		if i == 8 {
+			break
+		}
 	}
 }

@@ -49,7 +49,7 @@ func TestFeederWarnsOncePerInstrumentWhenLimitBandMissing(t *testing.T) {
 	band := map[string]any{orm.FieldLimitUp: 11.0, orm.FieldLimitDown: 9.0}
 	fire := func(f *Feeder, timeMS int64, values map[string]any) {
 		t.Helper()
-		if err := f.fireCallBacks("1m", minMS, limitGapBar(timeMS, values)); err != nil {
+		if err := f.FireCallBacks("1m", minMS, limitGapBar(timeMS, values)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -109,7 +109,7 @@ func TestFeederLimitBandWithoutSharedSetAndLive(t *testing.T) {
 	deps, logs := limitGapDeps(false)
 	feeder := limitGapFeeder(deps, stock)
 	for i := int64(1); i <= 3; i++ {
-		if err := feeder.fireCallBacks("1m", minMS, limitGapBar(i*minMS, nil)); err != nil {
+		if err := feeder.FireCallBacks("1m", minMS, limitGapBar(i*minMS, nil)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -120,7 +120,7 @@ func TestFeederLimitBandWithoutSharedSetAndLive(t *testing.T) {
 	live, liveLogs := limitGapDeps(true)
 	live.EnableScopes()
 	liveFeeder := limitGapFeeder(live, stock)
-	if err := liveFeeder.fireCallBacks("1m", minMS, limitGapBar(minMS, nil)); err != nil {
+	if err := liveFeeder.FireCallBacks("1m", minMS, limitGapBar(minMS, nil)); err != nil {
 		t.Fatal(err)
 	}
 	if !live.LimitMissing(stock.ID) || !liveFeeder.LimitMissing() {

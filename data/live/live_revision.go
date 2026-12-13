@@ -133,9 +133,9 @@ func (p *LiveProvider) acceptRevisionRows(hold data.IDataFeeder, step int64, msg
 			sub := orm.Subscription{Source: row.Source, Ins: row.Ins, TimeFrame: row.TimeFrame}
 			view := &row
 			if projected, ok := hold.(interface {
-				subscriptionRevisionView(*orm.DataSeries) *orm.DataSeries
+				SubscriptionRevisionView(*orm.DataSeries) *orm.DataSeries
 			}); ok {
-				view = projected.subscriptionRevisionView(&row)
+				view = projected.SubscriptionRevisionView(&row)
 			}
 			revision, err := resolver.SeriesRevision(&sub, view)
 			if err != nil {

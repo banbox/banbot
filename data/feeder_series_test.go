@@ -6,11 +6,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data/pipeline"
-	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/rtenv"
+
 	"github.com/banbox/banbot/series"
+
+	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg/errs"
 )
@@ -18,8 +20,8 @@ import (
 // A 2-for-1 split at t=1500: under pre the bars before it are halved (volume doubled) once the feeder is anchored
 // behind it.
 func testSplitAdjust(mode int, anchorMS int64) FeederAdjust {
-	a := FeederAdjust{mode: mode, appliedMS: math.MinInt64,
-		line: orm.NewFactorLine(7, []orm.AdjPoint{{StartMS: 1500, Factor: 2, Share: 2}})}
+	a := FeederAdjust{Mode: mode, AppliedMS: math.MinInt64,
+		Line: orm.NewFactorLine(7, []orm.AdjPoint{{StartMS: 1500, Factor: 2, Share: 2}})}
 	a.setAnchor(anchorMS)
 	return a
 }
@@ -35,11 +37,11 @@ func TestFeederAdjustKeepsFieldsWithoutScalingRule(t *testing.T) {
 		Values:    map[string]any{"rate": 0.01},
 	}}
 	a := testSplitAdjust(core.AdjFront, 2000)
-	got := a.apply(rows)
+	got := a.Apply(rows)
 	if len(got) != 1 || got[0].Values["rate"] != 0.01 || got[0].HasOHLCV() {
 		t.Fatalf("fields without a scaling rule must keep their value: %+v", got)
 	}
-	if one := a.applyOne(rows[0]); one.Values["rate"] != 0.01 {
+	if one := a.ApplyOne(rows[0]); one.Values["rate"] != 0.01 {
 		t.Fatalf("applyOne changed a field without a scaling rule: %+v", one)
 	}
 }
@@ -66,7 +68,7 @@ func TestFeederAdjustAdjustsDataSeriesWithoutKlineConversion(t *testing.T) {
 		},
 	}}
 	a := testSplitAdjust(core.AdjFront, 2000)
-	got := a.apply(rows)
+	got := a.Apply(rows)
 	if got[0] == rows[0] || got[0].Values["open"] != 0.5 || got[0].Values["volume"] != 20.0 || got[0].Values["buy_volume"] != 8.0 {
 		t.Fatalf("expected adjusted cloned series: %+v", got[0])
 	}
@@ -88,13 +90,13 @@ func TestFeederAdjustReturnsRowsUntouchedWhenRatioIsOne(t *testing.T) {
 	for name, a := range map[string]FeederAdjust{
 		"none":                testSplitAdjust(core.AdjNone, 2000),
 		"anchor before split": testSplitAdjust(core.AdjFront, 1000),
-		"no factors":          {mode: core.AdjFront, appliedMS: math.MinInt64},
+		"no factors":          {Mode: core.AdjFront, AppliedMS: math.MinInt64},
 	} {
-		got := a.apply(rows)
+		got := a.Apply(rows)
 		if len(got) != 2 || got[0] != rows[0] || got[1] != rows[1] {
 			t.Fatalf("%s: rows must be returned as they are", name)
 		}
-		if a.applyOne(rows[0]) != rows[0] {
+		if a.ApplyOne(rows[0]) != rows[0] {
 			t.Fatalf("%s: applyOne must return the row", name)
 		}
 	}
@@ -110,7 +112,7 @@ func TestFeederAdjustAdjustsDataSeriesPerSegment(t *testing.T) {
 		}},
 	}
 	a := testSplitAdjust(core.AdjFront, 2000)
-	got := a.apply(rows)
+	got := a.Apply(rows)
 	if got[0] == rows[0] || got[0].Values["open"] != 0.5 || got[1] != rows[1] || got[1].Values["close"] != 2.5 {
 		t.Fatalf("expected the bar before the split adjusted and the newest raw: %+v", got)
 	}
@@ -118,7 +120,7 @@ func TestFeederAdjustAdjustsDataSeriesPerSegment(t *testing.T) {
 		t.Fatalf("series should preserve metadata and leave source unchanged: got=%+v src=%+v", got[0], rows[0])
 	}
 	post := testSplitAdjust(core.AdjBehind, 2000)
-	got = post.apply(rows)
+	got = post.Apply(rows)
 	if got[0] != rows[0] || got[1].Values["close"] != 5.0 || got[1].Values["volume"] != 10.0 {
 		t.Fatalf("post: history is raw, bars after the split are scaled up: %+v", got)
 	}
@@ -282,9 +284,9 @@ func TestSeriesFeederBlocksCallbackOnKlineEnrichmentError(t *testing.T) {
 		// The subscription requests a stored extension field the row lacks.
 		SubscriptionFields: map[string][]string{tf: {"open_interest"}},
 		States:             []*pipeline.BarAssembler{{TimeFrame: tf, TFSecs: 60}},
-		tfBars:             make(map[string][]*orm.DataSeries),
+		TfBars:             make(map[string][]*orm.DataSeries),
 		CallBack:           func(*orm.DataSeries) { called++ },
-		readKlineFields: func(*orm.Instrument, string, []string, int64, int64) ([]*orm.DataSeries, *errs.Error) {
+		ReadKlineFields: func(*orm.Instrument, string, []string, int64, int64) ([]*orm.DataSeries, *errs.Error) {
 			return nil, errs.NewMsg(core.ErrDbReadFail, "extension query failed")
 		},
 	}}

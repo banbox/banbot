@@ -3,10 +3,11 @@ package data
 import (
 	"testing"
 
-	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data/pipeline"
-	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/rtenv"
+
+	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banexg/errs"
 )
 
@@ -25,16 +26,16 @@ func TestFillLacksExplicitStateRejectsInvalidSymbolWithoutGap(t *testing.T) {
 
 	for _, test := range []struct {
 		name string
-		Exs  *orm.Instrument
+		exs  *orm.Instrument
 	}{
 		{name: "nil symbol"},
-		{name: "foreign symbol", Exs: &orm.Instrument{ID: 2, Scope: "okx", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}},
+		{name: "foreign symbol", exs: &orm.Instrument{ID: 2, Scope: "okx", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			cache := &pipeline.BarAssembler{TimeFrame: "1m", TFSecs: 60}
 			_, err := fillLacksTest(cache, &RuntimeDeps{
 				Env: &rtenv.Env{Symbols: state},
-			}, test.Exs, 60, 1_000, 2_000)
+			}, test.exs, 60, 1_000, 2_000)
 			if err == nil || err.Code != core.ErrInvalidSymbol {
 				t.Fatalf("fillLacksWithRuntimeDeps error = %v, want invalid symbol", err)
 			}

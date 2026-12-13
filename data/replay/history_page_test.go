@@ -20,7 +20,7 @@ func TestHistSeriesFeederByteBudgetReturnsReadError(t *testing.T) {
 	feeder.BatchBytes = 1000
 	feeder.SetEndMS(40)
 	feeder.SetSeek(10)
-	if feeder.getNextMS() == math.MaxInt64 || feeder.RunBatch(feeder.GetBatch()) == nil || called || len(feeder.rows) != 0 {
+	if feeder.GetNextMS() == math.MaxInt64 || feeder.RunBatch(feeder.GetBatch()) == nil || called || len(feeder.rows) != 0 {
 		t.Fatal("oversized page became silent EOF or callback")
 	}
 	feeder.BatchBytes = 0

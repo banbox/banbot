@@ -1,15 +1,16 @@
-package source
+package live
 
 import (
 	"context"
 	"reflect"
 	"testing"
 
+	"github.com/banbox/banbot/data/source"
 	"github.com/banbox/banbot/orm"
 )
 
 func TestGenericSubscriptionsUnionAndCoverageWithoutJobs(t *testing.T) {
-	catalog := NewDataSourceCatalog()
+	catalog := source.NewDataSourceCatalog()
 	src := newStubRegistrySource("generic_macro")
 	src.info.Binding.Fields = []orm.SeriesField{{Name: "value", Type: "float"}, {Name: "label", Type: "string"}}
 	src.rows = []*orm.DataRecord{{TimeMS: 100, EndMS: 200, Values: map[string]any{"value": nil, "label": "CPI"}}}
@@ -17,7 +18,7 @@ func TestGenericSubscriptionsUnionAndCoverageWithoutJobs(t *testing.T) {
 		t.Fatal(err)
 	}
 	exs := &orm.Instrument{ID: 7, Symbol: "CPI"}
-	subs := []Subscription{
+	subs := []source.Subscription{
 		{Source: src.info.Name, Ins: exs, TimeFrame: "1d", Fields: []string{"value"}, WarmupNum: 2},
 		{Source: src.info.Name, Ins: exs, TimeFrame: "1d", Fields: []string{"label"}, WarmupNum: 5},
 	}

@@ -1,4 +1,4 @@
-package data
+package live_test
 
 import (
 	"context"
@@ -8,12 +8,13 @@ import (
 	"path/filepath"
 	"testing"
 
+	datalive "github.com/banbox/banbot/data/live"
+
 	"github.com/banbox/banbot/series"
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/exg"
@@ -67,7 +68,7 @@ func generationRuntimeFixture(t *testing.T) (*runtimectx.Runtime, runner.Config,
 	if err := rt.SharedExecution().Reconcile("generation-start", rt.Clock.TimeMS()); err != nil {
 		t.Fatal(err)
 	}
-	raw, err := os.ReadFile("../factor/runner/example.json")
+	raw, err := os.ReadFile("../../factor/runner/example.json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -138,7 +139,7 @@ func TestLiveKlineGenerationUpdateKeepsFixedLegacyWarmupAndRevisions(t *testing.
 			if err := rt.BindFactorLegacyJobs([]*strat.StratJob{job}, []*series.DataSub{sub}); err != nil {
 				t.Fatal(err)
 			}
-			harness, provider := data.NewFactorLiveGenerationHarness(rt.DataDeps())
+			harness, provider := datalive.NewFactorLiveGenerationHarness(rt.DataDeps())
 			harness.History = func(index int, symbol *orm.Instrument, tf string, count int) ([]*orm.DataSeries, error) {
 				if failure && index == 1 {
 					return nil, errors.New("candidate kline history unavailable")
@@ -285,7 +286,7 @@ func TestLiveKlineGenerationLegacyOnlyStreamRejectsStaleRawRevision(t *testing.T
 	if err := rt.BindFactorLegacyJobs([]*strat.StratJob{job}, []*series.DataSub{sub}); err != nil {
 		t.Fatal(err)
 	}
-	h, p := data.NewFactorLiveGenerationHarness(rt.DataDeps())
+	h, p := datalive.NewFactorLiveGenerationHarness(rt.DataDeps())
 	engine, err := runner.NewLive(c, &generationRuntimeSink{}, rt.Clock.TimeMS, nil)
 	if err != nil {
 		t.Fatal(err)

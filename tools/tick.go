@@ -80,7 +80,7 @@ func zipConvert(inPath, outPath, suffix string, convert FuncConvert, pBar *cliui
 	return nil
 }
 
-func convertFiles(inPath, outPath, srcSuffix string, concurNum int, makeOutPath func(string, string) string, convert FuncConvert) *errs.Error {
+func ConvertFiles(inPath, outPath, srcSuffix string, concurNum int, makeOutPath func(string, string) string, convert FuncConvert) *errs.Error {
 	names, err := fsx.FindPathNames(inPath, ".zip")
 	if err != nil {
 		return err
@@ -105,7 +105,7 @@ func convertFiles(inPath, outPath, srcSuffix string, concurNum int, makeOutPath 
 	})
 }
 
-func isRawContract(name string) bool {
+func IsRawContract(name string) bool {
 	if strings.Contains(name, "&") {
 		// 跳过价差数据
 		return false
@@ -167,7 +167,7 @@ func RunFormatTickWithWorker(args *config.CmdArgs, worker *TickWorker) *errs.Err
 		return errs.New(errs.CodeRunTime, err_)
 	}
 	handleEntry := func(inPath string, file *zip.File, out *zip.Writer) *errs.Error {
-		if !isRawContract(file.Name) {
+		if !IsRawContract(file.Name) {
 			return nil
 		}
 		fReader, err_ := file.Open()
@@ -227,7 +227,7 @@ func RunFormatTickWithWorker(args *config.CmdArgs, worker *TickWorker) *errs.Err
 		name = strings.ReplaceAll(name, "marketdatacsv", "")
 		return filepath.Join(dirPath, name)
 	}
-	return convertFiles(args.InPath, args.OutPath, ".csv", worker.ConcurNum, makeOutPath, handleEntry)
+	return ConvertFiles(args.InPath, args.OutPath, ".csv", worker.ConcurNum, makeOutPath, handleEntry)
 }
 
 func Build1mWithTicks(args *config.CmdArgs) *errs.Error {
@@ -514,7 +514,7 @@ type tkInfo struct {
 
 func build1mSymbolTick(inPath string, fid int, file *zip.File, dones map[string]map[string]int,
 	dayKlines map[string][]*banexg.Kline, tickBar FuncTickBar) *errs.Error {
-	if !isRawContract(file.Name) {
+	if !IsRawContract(file.Name) {
 		return nil
 	}
 	fReader, err_ := file.Open()
@@ -537,7 +537,7 @@ func build1mSymbolTick(inPath string, fid int, file *zip.File, dones map[string]
 		// 检查是否是原始合约编号，跳过组合数据
 		isRaw, rawChk := rawSyls[symbol]
 		if !rawChk {
-			isRaw = isRawContract(symbol)
+			isRaw = IsRawContract(symbol)
 			rawSyls[symbol] = isRaw
 		}
 		if !isRaw {

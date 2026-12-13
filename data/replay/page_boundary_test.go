@@ -4,6 +4,8 @@ import (
 	"context"
 	"testing"
 
+	"github.com/banbox/banbot/data/source"
+
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banexg/errs"
 )
@@ -19,13 +21,13 @@ func (r *invalidPageRepo) QuerySeriesRange(context.Context, *orm.SeriesInfo, int
 }
 
 func TestRepositoryPagesRejectInvalidAdapterOutput(t *testing.T) {
-	source := newStubRegistrySource("adapter_page")
-	source.info.TimeFrame = "event"
+	src := newStubRegistrySource("adapter_page")
+	src.info.TimeFrame = "event"
 	catalog := source.NewDataSourceCatalog()
-	if err := catalog.RegisterDataSource(source); err != nil {
+	if err := catalog.RegisterDataSource(src); err != nil {
 		t.Fatal(err)
 	}
-	sub := source.Subscription{Source: source.info.Name, Ins: &orm.Instrument{ID: 7}, TimeFrame: "event"}
+	sub := source.Subscription{Source: src.info.Name, Ins: &orm.Instrument{ID: 7}, TimeFrame: "event"}
 	valid := &orm.DataRecord{Sid: 7, TimeMS: 10, EndMS: 11, Values: map[string]any{"value": int64(9007199254740993), "nullable": nil}}
 	for name, page := range map[string][]*orm.DataRecord{
 		"too many":  {valid, {Sid: 7, TimeMS: 20, EndMS: 21}, {Sid: 7, TimeMS: 30, EndMS: 31}},
@@ -40,7 +42,7 @@ func TestRepositoryPagesRejectInvalidAdapterOutput(t *testing.T) {
 				t.Errorf("invalid adapter page published: rows=%v err=%v", rows, err)
 			}
 			called := false
-			feeder, err := NewHistSeriesFeeder(histSeriesTestDeps(), repo, source.info, &sub, func(*orm.DataSeries) { called = true }, 0)
+			feeder, err := NewHistSeriesFeeder(histSeriesTestDeps(), repo, src.info, &sub, func(*orm.DataSeries) { called = true }, 0)
 			if err != nil {
 				t.Fatal(err)
 			}

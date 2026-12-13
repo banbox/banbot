@@ -44,7 +44,7 @@ func NewDataSourceCatalog() *DataSourceCatalog {
 // init-time RegisterDataSourceFactory / RegisterFuncDataSource calls. It holds
 // only factories (definitions); provider instances, status and subscriptions
 // live in the DataSourceCatalog owned by each Runtime.
-var SourceDefinitions = struct {
+var sourceDefinitions = struct {
 	mu        sync.RWMutex
 	factories map[string]DataSourceFactory
 }{factories: make(map[string]DataSourceFactory)}
@@ -63,12 +63,12 @@ func RegisterDataSourceFactory(name string, factory DataSourceFactory) error {
 	if src == nil || src.Info() == nil || src.Info().Name != name {
 		return fmt.Errorf("data source factory returned nil source")
 	}
-	SourceDefinitions.mu.Lock()
-	defer SourceDefinitions.mu.Unlock()
-	if _, exists := SourceDefinitions.factories[name]; exists {
+	sourceDefinitions.mu.Lock()
+	defer sourceDefinitions.mu.Unlock()
+	if _, exists := sourceDefinitions.factories[name]; exists {
 		return fmt.Errorf("data source %q already registered", name)
 	}
-	SourceDefinitions.factories[name] = factory
+	sourceDefinitions.factories[name] = factory
 	return nil
 }
 
@@ -78,14 +78,14 @@ func RegisterDataSourceFactory(name string, factory DataSourceFactory) error {
 // instances and status state.
 func RuntimeCatalogFromRegisteredSources() (*DataSourceCatalog, error) {
 	catalog := NewDataSourceCatalog()
-	SourceDefinitions.mu.RLock()
-	names := make([]string, 0, len(SourceDefinitions.factories))
-	factories := make(map[string]DataSourceFactory, len(SourceDefinitions.factories))
-	for name, factory := range SourceDefinitions.factories {
+	sourceDefinitions.mu.RLock()
+	names := make([]string, 0, len(sourceDefinitions.factories))
+	factories := make(map[string]DataSourceFactory, len(sourceDefinitions.factories))
+	for name, factory := range sourceDefinitions.factories {
 		names = append(names, name)
 		factories[name] = factory
 	}
-	SourceDefinitions.mu.RUnlock()
+	sourceDefinitions.mu.RUnlock()
 	sort.Strings(names)
 	for _, name := range names {
 		source := factories[name]()
@@ -249,4 +249,18 @@ func (c *DataSourceCatalog) markDataSourceSubscription(name string, status DataS
 		st.LastError = dataSourceLastError(st, lastErr)
 		st.Health = dataSourceHealth(st)
 	})
+}
+
+// IsolateDefinitions empties the static definition table and returns the function that restores it. Tests that
+// register process-level factories use it to stay independent of each other.
+func IsolateDefinitions() (restore func()) {
+	sourceDefinitions.mu.Lock()
+	old := sourceDefinitions.factories
+	sourceDefinitions.factories = make(map[string]DataSourceFactory)
+	sourceDefinitions.mu.Unlock()
+	return func() {
+		sourceDefinitions.mu.Lock()
+		sourceDefinitions.factories = old
+		sourceDefinitions.mu.Unlock()
+	}
 }

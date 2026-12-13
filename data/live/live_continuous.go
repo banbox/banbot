@@ -23,7 +23,7 @@ const contTickEvery = 20 * time.Second
 type contRoute struct {
 	cont *orm.Instrument
 	tf   string // timeframe of the watch jobs: the smallest of the feeder
-	line *orm.FactorLine
+	Line *orm.FactorLine
 	// watched are the contracts watched on behalf of this route
 	watched map[int32]*orm.Instrument
 	// roll sync state, see live_roll_sync.go
@@ -78,10 +78,10 @@ func (r *contRoutes) reindex() {
 // contractSet is every contract the line names: rows of a contract the table never names are never routed.
 func (c *contRoute) contractSet() map[int32]bool {
 	set := make(map[int32]bool)
-	if c.line == nil {
+	if c.Line == nil {
 		return set
 	}
-	for _, p := range c.line.Points {
+	for _, p := range c.Line.Points {
 		if p.SubID != 0 {
 			set[p.SubID] = true
 		}
@@ -91,20 +91,20 @@ func (c *contRoute) contractSet() map[int32]bool {
 
 // contractAt is the contract the roll table has in effect at ms, 0 when the table does not name one.
 func (c *contRoute) contractAt(ms int64) int32 {
-	if c.line == nil {
+	if c.Line == nil {
 		return 0
 	}
-	return c.line.At(ms).SubID
+	return c.Line.At(ms).SubID
 }
 
 // wanted are the contracts to watch at nowMS: the one in effect, every contract of a point that is not in effect
 // yet, and the one that just left (contGraceMS).
 func (c *contRoute) wanted(nowMS int64) map[int32]bool {
 	out := make(map[int32]bool)
-	if c.line == nil {
+	if c.Line == nil {
 		return out
 	}
-	pts := c.line.Points
+	pts := c.Line.Points
 	cur := -1
 	for i, p := range pts {
 		if p.StartMS <= nowMS {
@@ -181,7 +181,7 @@ func (p *LiveProvider) continuousJobs(ins *orm.Instrument, line *orm.FactorLine,
 		route = &contRoute{cont: ins, watched: make(map[int32]*orm.Instrument)}
 		routes.byCont[ins.ID] = route
 	}
-	route.tf, route.line = tf, line
+	route.tf, route.Line = tf, line
 	routes.reindex()
 	routes.mu.Unlock()
 	p.startContinuousLoop()
@@ -296,7 +296,7 @@ func (p *LiveProvider) watchTargets(ins *orm.Instrument) []*orm.Instrument {
 type seriesTarget struct {
 	ins  *orm.Instrument
 	msg  *spider.SeriesMsg
-	hold data.IDataFeeder
+	Hold data.IDataFeeder
 }
 
 // seriesTargets resolves the feeders a message of the instrument exs is for: the feeder of exs itself, and the
@@ -304,7 +304,7 @@ type seriesTarget struct {
 func (p *LiveProvider) seriesTargets(exs *orm.Instrument, msg *spider.SeriesMsg) []seriesTarget {
 	var out []seriesTarget
 	if hold, ok := p.GetHolder(exs.ID); ok {
-		out = append(out, seriesTarget{ins: exs, msg: msg, hold: hold})
+		out = append(out, seriesTarget{ins: exs, msg: msg, Hold: hold})
 	}
 	for _, route := range p.cont.forContract(exs.ID) {
 		hold, ok := p.GetHolder(route.cont.ID)
@@ -319,7 +319,7 @@ func (p *LiveProvider) seriesTargets(exs *orm.Instrument, msg *spider.SeriesMsg)
 		}
 		cp := *msg
 		cp.Rows, cp.Sid, cp.Market = rows, route.cont.ID, p.marketLabel(route.cont)
-		out = append(out, seriesTarget{ins: route.cont, msg: &cp, hold: hold})
+		out = append(out, seriesTarget{ins: route.cont, msg: &cp, Hold: hold})
 	}
 	return out
 }
@@ -334,7 +334,7 @@ func (p *LiveProvider) AdoptLine(hold data.IDataFeeder, cont *orm.Instrument) {
 		return
 	}
 	p.cont.mu.RLock()
-	line := route.line
+	line := route.Line
 	p.cont.mu.RUnlock()
 	feeder.AdoptLine(line)
 }
@@ -414,8 +414,8 @@ func (p *LiveProvider) refreshRoute(route *contRoute) {
 	}
 	p.cont.mu.Lock()
 	// roll tables are append-only: a shorter answer is a read that cannot be trusted
-	if line.Continuous() && (route.line == nil || len(line.Points) >= len(route.line.Points)) {
-		route.line = line
+	if line.Continuous() && (route.Line == nil || len(line.Points) >= len(route.Line.Points)) {
+		route.Line = line
 		p.cont.reindex()
 	}
 	p.cont.mu.Unlock()

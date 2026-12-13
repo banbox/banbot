@@ -51,7 +51,7 @@ func TestHistSeriesFeederJoinsUnifiedTimeline(t *testing.T) {
 	feeder.SetSeek(100)
 	if err := RunHistFeeders(&data.RuntimeDeps{
 		Env: &rtenv.Env{},
-	}, func() []IHistFeeder { return []IHistFeeder{feeder} }, make(chan int, 1), nil); err != nil {
+	}, func() []data.IHistFeeder { return []data.IHistFeeder{feeder} }, make(chan int, 1), nil); err != nil {
 		t.Fatalf("RunHistFeeders returned error: %v", err)
 	}
 	if len(got) != 2 || !got[0].IsWarmUp || got[1].IsWarmUp {
@@ -107,8 +107,8 @@ func TestHistProviderAddsCustomSeriesToReplay(t *testing.T) {
 	}
 	if err := RunHistFeeders(&data.RuntimeDeps{
 		Env: &rtenv.Env{},
-	}, func() []IHistFeeder {
-		return []IHistFeeder{provider.series[series.DataSubKey(src.info.Name, 7, "1d")]}
+	}, func() []data.IHistFeeder {
+		return []data.IHistFeeder{provider.series[series.DataSubKey(src.info.Name, 7, "1d")]}
 	}, make(chan int, 1), nil); err != nil {
 		t.Fatalf("custom replay failed: %v", err)
 	}

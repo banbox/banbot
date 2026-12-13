@@ -79,17 +79,17 @@ func TestReplayOrdersEventsByEndMSAcrossMarkets(t *testing.T) {
 		t.Fatalf("bars: %d %d %d", len(series["stock_1h"]), len(series["stock_1d"]), len(series["coin_1h"]))
 	}
 	// The loader of a stored series advances by the end of its rows.
-	loader := &data.TfSeriesLoader{Instrument: stock, Timeframe: "1d", TFMSecs: day, caches: series["stock_1d"], rowIdx: 0}
+	loader := &data.TfSeriesLoader{Instrument: stock, Timeframe: "1d", TFMSecs: day, Caches: series["stock_1d"], RowIdx: 0}
 	loader.SetNext()
-	if loader.nextMS != series["stock_1d"][1].EndMS || loader.nextMS != sessionTestMS(t, tz, "2024-03-11 15:00") {
-		t.Fatalf("loader is due at %d, want the end of the daily bar", loader.nextMS)
+	if loader.NextMS != series["stock_1d"][1].EndMS || loader.NextMS != sessionTestMS(t, tz, "2024-03-11 15:00") {
+		t.Fatalf("loader is due at %d, want the end of the daily bar", loader.NextMS)
 	}
 
 	deps := barOrderTestDeps(true, 3)
 	var runs []histFeederBatch
 	symbols := map[string]string{"stock_1h": stock.Symbol, "stock_1d": stock.Symbol, "coin_1h": coin.Symbol}
 	rowOf := map[string]map[int64]*orm.DataSeries{}
-	var feeders []IHistFeeder
+	var feeders []data.IHistFeeder
 	for _, name := range []string{"stock_1d", "coin_1h", "stock_1h"} {
 		times := make([]int64, 0, len(series[name]))
 		rowOf[name] = map[int64]*orm.DataSeries{}
@@ -99,7 +99,7 @@ func TestReplayOrdersEventsByEndMSAcrossMarkets(t *testing.T) {
 		}
 		feeders = append(feeders, &stubHistFeeder{name: name, symbol: symbols[name], times: times, runs: &runs})
 	}
-	if err := RunHistFeeders(deps, func() []IHistFeeder { return feeders }, make(chan int, 1), nil); err != nil {
+	if err := RunHistFeeders(deps, func() []data.IHistFeeder { return feeders }, make(chan int, 1), nil); err != nil {
 		t.Fatal(err)
 	}
 	if len(runs) != 8+2+96 {

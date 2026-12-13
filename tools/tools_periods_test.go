@@ -1,6 +1,8 @@
 package tools
 
-import "testing"
+import (
+	"testing"
+)
 
 func TestFilePerfPeriods(t *testing.T) {
 	const yearsA, yearsCrypto = 1.0, 1.0
@@ -17,7 +19,7 @@ func TestFilePerfPeriods(t *testing.T) {
 		{"unknown span is not annualised", 100, 0, 1},
 		{"no observations", 0, 1, 1},
 	} {
-		if got := filePerfPeriods(tc.n, tc.years); got != tc.want {
+		if got := FilePerfPeriods(tc.n, tc.years); got != tc.want {
 			t.Errorf("%s: filePerfPeriods(%d, %v) = %d, want %d", tc.name, tc.n, tc.years, got, tc.want)
 		}
 	}

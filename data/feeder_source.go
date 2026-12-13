@@ -37,14 +37,14 @@ func NewSourceSeriesFeeder(deps *RuntimeDeps, ins *orm.Instrument, tfs []string,
 		Symbols:    deps.Symbols,
 		Deps:       deps,
 		CallBack:   cb,
-		tfBars:     make(map[string][]*orm.DataSeries),
-		readWarm:   src.Warm,
+		TfBars:     make(map[string][]*orm.DataSeries),
+		ReadWarm:   src.Warm,
 		actionsAt:  src.Actions,
-		adjust: FeederAdjust{line: src.Line, mode: src.Mode, appliedMS: math.MinInt64,
-			live: deps.IsLive()},
+		Adjust: FeederAdjust{Line: src.Line, Mode: src.Mode, AppliedMS: math.MinInt64,
+			Live: deps.IsLive()},
 	}}
 	if src.Warm == nil {
-		f.readWarm = func(string, int64, int) ([]*orm.DataSeries, *errs.Error) { return nil, nil }
+		f.ReadWarm = func(string, int64, int) ([]*orm.DataSeries, *errs.Error) { return nil, nil }
 	}
 	f.States = nil
 	for _, tf := range tfs {

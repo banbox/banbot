@@ -157,12 +157,12 @@ func (p *LiveProvider) configureSubscriptionIngress(ctx context.Context, plan *s
 			return nil, err
 		}
 		series, ok := feeder.(interface {
-			bindSubscriptionIngress(*data.RuntimeDeps, *orm.Catalog, data.FnDataSeries)
+			BindSubscriptionIngress(*data.RuntimeDeps, *orm.Catalog, data.FnDataSeries)
 		})
 		if !ok {
 			return nil, errs.NewMsg(core.ErrBadConfig, "typed subscription ingress requires a SeriesFeeder")
 		}
-		series.bindSubscriptionIngress(p.Deps, p.Symbols, func(row *orm.DataSeries) {
+		series.BindSubscriptionIngress(p.Deps, p.Symbols, func(row *orm.DataSeries) {
 			if row == nil {
 				installation.report(fmt.Errorf("kline provider emitted nil series"))
 				return
@@ -192,11 +192,11 @@ func (p *LiveProvider) configureSubscriptionIngress(ctx context.Context, plan *s
 			}
 		})
 		if _, handlesEnd := installation.sink.(LiveEnvironmentEndSink); handlesEnd {
-			endFeeder, ok := feeder.(interface{ bindSubscriptionEnvEnd(data.FuncEnvEnd) })
+			endFeeder, ok := feeder.(interface{ BindSubscriptionEnvEnd(data.FuncEnvEnd) })
 			if !ok {
 				return nil, errs.NewMsg(core.ErrBadConfig, "managed environment end requires a SeriesFeeder")
 			}
-			endFeeder.bindSubscriptionEnvEnd(func(row *orm.DataSeries) {
+			endFeeder.BindSubscriptionEnvEnd(func(row *orm.DataSeries) {
 				if row == nil {
 					installation.report(fmt.Errorf("kline provider emitted nil environment end"))
 					return

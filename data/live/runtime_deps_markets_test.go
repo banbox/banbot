@@ -53,8 +53,8 @@ func testMarketCatalog(markets *exg.Markets, instruments ...*orm.Instrument) *or
 type twoMarketFixture struct {
 	alpha, beta                *marketTestVenue
 	markets                    *exg.Markets
-	Symbols                    *orm.Catalog
-	Deps                       *data.RuntimeDeps
+	symbols                    *orm.Catalog
+	deps                       *data.RuntimeDeps
 	alphaIns, betaIns, outside *orm.Instrument
 }
 
@@ -70,10 +70,10 @@ func newTwoMarketFixture(t *testing.T) *twoMarketFixture {
 		outside:  &orm.Instrument{ID: 3, Scope: "gamma", Kind: orm.KindSpot, Symbol: "CCC/USDT", Base: "CCC", Quote: "USDT"},
 	}
 	f.markets = exg.MarketsOf(f.alpha, f.beta)
-	f.Symbols = testMarketCatalog(f.markets, f.alphaIns, f.betaIns, f.outside)
-	f.alphaIns, f.betaIns, f.outside = f.Symbols.BySID(1), f.Symbols.BySID(2), f.Symbols.BySID(3)
-	f.Deps = (&data.RuntimeDeps{
-		Env: &rtenv.Env{Core: &core.State{}, Clock: btime.NewClockState(true, nil), Symbols: f.Symbols, Markets: f.markets},
+	f.symbols = testMarketCatalog(f.markets, f.alphaIns, f.betaIns, f.outside)
+	f.alphaIns, f.betaIns, f.outside = f.symbols.BySID(1), f.symbols.BySID(2), f.symbols.BySID(3)
+	f.deps = (&data.RuntimeDeps{
+		Env: &rtenv.Env{Core: &core.State{}, Clock: btime.NewClockState(true, nil), Symbols: f.symbols, Markets: f.markets},
 	}).EnableScopes()
 	return f
 }
@@ -81,7 +81,7 @@ func newTwoMarketFixture(t *testing.T) *twoMarketFixture {
 // One watcher serves two markets: every pair is subscribed and admitted with the identity of its own market.
 func TestSeriesWatcherIdentityIsPerMarket(t *testing.T) {
 	f := newTwoMarketFixture(t)
-	w := &SeriesWatcher{Deps: f.Deps, Symbols: f.Symbols, jobs: make(map[string]map[int32]*WatchJob)}
+	w := &SeriesWatcher{Deps: f.deps, Symbols: f.symbols, jobs: make(map[string]map[int32]*WatchJob)}
 	for pair, want := range map[int32][2]string{
 		f.alphaIns.ID: {"alpha", banexg.MarketSpot},
 		f.betaIns.ID:  {"beta", banexg.MarketLinear},

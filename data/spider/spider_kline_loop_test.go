@@ -81,7 +81,7 @@ func TestFetchLoopKlinesRequestsOnlyMissingBars(t *testing.T) {
 	const minute = int64(60000)
 	exchange := &klineLimitExchange{limits: map[string]int{}}
 	deps := testSpiderDeps()
-	now := deps.utcStamp()
+	now := deps.UTCStamp()
 	miner := &Miner{
 		spider:    &LiveSpider{ctx: context.Background()},
 		Deps:      deps,

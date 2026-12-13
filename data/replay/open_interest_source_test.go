@@ -227,7 +227,7 @@ func TestOpenInterestBackfillNullSemanticsZeroLookaheadAndLastResample(t *testin
 	rtDeps := &data.RuntimeDeps{
 		Env:     &rtenv.Env{Core: coreState, Clock: clock},
 		Catalog: cat, Exchange: ex}
-	cat.BindRuntimeDeps(rtDeps)
+	cat.BindEnv(rtDeps)
 
 	repo := newMemMultiTableSeriesRepo()
 	exs := &orm.Instrument{ID: 31, Symbol: symbol, Scope: "mockex", Kind: orm.KindPerp}
@@ -260,7 +260,7 @@ func TestOpenInterestBackfillNullSemanticsZeroLookaheadAndLastResample(t *testin
 	}
 	feeder.SetEndMS(baseMS + hourMS)
 	feeder.SetSeek(baseMS)
-	if nextVis := feeder.getNextMS(); nextVis != baseMS+fiveMinMS {
+	if nextVis := feeder.GetNextMS(); nextVis != baseMS+fiveMinMS {
 		t.Fatalf("expected first 5m OI row visible at EndMS=%d, got %d", baseMS+fiveMinMS, nextVis)
 	}
 

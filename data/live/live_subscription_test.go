@@ -28,7 +28,7 @@ func (f *projectedLiveFeeder) WarmTfs(_ int64, counts map[string]int, _ *cliui.P
 	var end int64
 	for _, tf := range data.SortedTimeframes(counts) {
 		var err *errs.Error
-		end, err = f.warmTfWithErr(tf, []*orm.DataSeries{{Source: "kline", TimeMS: 100, EndMS: 100 + int64(utils2.TFToSecs(tf))*1000, Values: map[string]any{"open": 100.0, "high": 100.0, "low": 100.0, "close": 100.0, "volume": 1.0}}})
+		end, err = f.WarmTfWithErr(tf, []*orm.DataSeries{{Source: "kline", TimeMS: 100, EndMS: 100 + int64(utils2.TFToSecs(tf))*1000, Values: map[string]any{"open": 100.0, "high": 100.0, "low": 100.0, "close": 100.0, "volume": 1.0}}})
 		if err != nil {
 			return 0, nil, err
 		}
@@ -46,9 +46,9 @@ func TestLiveKlineSubscriptionsInstallDeclaredFieldsBeforeWarming(t *testing.T) 
 		Env:        &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeLive)), Clock: btime.NewClockState(false, nil), Symbols: state},
 		Strategies: strat.NewState(), ExchangeName: "fixture", MarketType: "linear"}
 	var callbacks []*orm.DataSeries
-	feeder := &projectedLiveFeeder{SeriesFeeder: &data.SeriesFeeder{Feeder: data.Feeder{Instrument: symbol, deps: deps, symbols: state, tfBars: make(map[string][]*orm.DataSeries), subscriptionFields: map[string][]string{"1h": {"legacy"}}, CallBack: func(row *orm.DataSeries) { callbacks = append(callbacks, row) }}}}
+	feeder := &projectedLiveFeeder{SeriesFeeder: &data.SeriesFeeder{Feeder: data.Feeder{Instrument: symbol, Deps: deps, Symbols: state, TfBars: make(map[string][]*orm.DataSeries), SubscriptionFields: map[string][]string{"1h": {"legacy"}}, CallBack: func(row *orm.DataSeries) { callbacks = append(callbacks, row) }}}}
 	fields := []string{"integer", "label", "flag", "nullable"}
-	feeder.readKlineFields = func(_ *orm.Instrument, tf string, projection []string, _, _ int64) ([]*orm.DataSeries, *errs.Error) {
+	feeder.ReadKlineFields = func(_ *orm.Instrument, tf string, projection []string, _, _ int64) ([]*orm.DataSeries, *errs.Error) {
 		for _, field := range fields {
 			if !slices.Contains(projection, field) {
 				t.Fatalf("field %s absent before %s warming: %v", field, tf, projection)
@@ -59,12 +59,12 @@ func TestLiveKlineSubscriptionsInstallDeclaredFieldsBeforeWarming(t *testing.T) 
 		}
 		return []*orm.DataSeries{{TimeMS: 100, Values: map[string]any{"integer": int64(9), "label": "x", "flag": true, "nullable": nil, "legacy": int64(7)}}}, nil
 	}
-	p := &LiveProvider{catalog: source.NewDataSourceCatalog(), Deps: deps, Symbols: state, FeederSet: data.FeederSet{deps: deps, holders: make(map[int32]data.IDataFeeder), wsSubs: deps.Strategies.WsJobs(state)}}
-	p.newFeeder = func(_ *orm.Instrument, tfs []string) (data.IDataFeeder, *errs.Error) {
+	p := &LiveProvider{catalog: source.NewDataSourceCatalog(), Deps: deps, Symbols: state, FeederSet: data.FeederSet{Deps: deps, Holders: make(map[int32]data.IDataFeeder), WsSubs: deps.Strategies.WsJobs(state)}}
+	p.NewFeeder = func(_ *orm.Instrument, tfs []string) (data.IDataFeeder, *errs.Error) {
 		for _, tf := range tfs {
 			feeder.States = append(feeder.States, &pipeline.BarAssembler{TimeFrame: tf, TFSecs: utils2.TFToSecs(tf)})
 		}
-		feeder.hour = &data.TfSeriesLoader{}
+		feeder.Hour = &data.TfSeriesLoader{}
 		return feeder, nil
 	}
 	subs := []source.Subscription{{Source: "kline", Ins: symbol, TimeFrame: "1h", Fields: fields[:2], WarmupNum: 2}, {Source: "kline", Ins: symbol, TimeFrame: "1h", Fields: fields[2:], WarmupNum: 3}, {Source: "kline", Ins: symbol, TimeFrame: "2h", Fields: fields, WarmupNum: 2}}
@@ -74,10 +74,10 @@ func TestLiveKlineSubscriptionsInstallDeclaredFieldsBeforeWarming(t *testing.T) 
 	if feeder.warm["1h"] != 3 || feeder.warm["2h"] != 2 || len(callbacks) != 2 || !callbacks[0].IsWarmUp || !callbacks[1].IsWarmUp {
 		t.Fatal("field union or warmup count lost")
 	}
-	if feeder.hour == nil || !reflect.DeepEqual(feeder.hour.subscriptionFields, feeder.subscriptionFields) {
+	if feeder.Hour == nil || !reflect.DeepEqual(feeder.Hour.SubscriptionFields, feeder.SubscriptionFields) {
 		t.Fatal("hour loader projection lost")
 	}
-	if err := feeder.fireCallBacks("1h", 3600000, []*orm.DataSeries{{Source: "kline", TimeMS: 100, EndMS: 3600100, Values: map[string]any{"close": 100.0}}}); err != nil {
+	if err := feeder.FireCallBacks("1h", 3600000, []*orm.DataSeries{{Source: "kline", TimeMS: 100, EndMS: 3600100, Values: map[string]any{"close": 100.0}}}); err != nil {
 		t.Fatal(err)
 	}
 	if len(callbacks) != 3 || callbacks[2].IsWarmUp {
@@ -116,7 +116,7 @@ func TestLiveKlineSubscriptionsEmptyPlanPreservesMissingFactory(t *testing.T) {
 	if err := p.SetKlineSubscriptions(nil); err != nil {
 		t.Fatal(err)
 	}
-	if p.newFeeder != nil {
+	if p.NewFeeder != nil {
 		t.Fatal("empty plan installed a wrapper around missing feeder factory")
 	}
 	if err := p.SetKlineSubscriptions(nil); err == nil {

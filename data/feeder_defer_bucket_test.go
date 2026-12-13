@@ -40,7 +40,7 @@ func replayDeferBucket(t *testing.T, tf string, tfSecs int, extra bool, enabled 
 			{TimeFrame: "1h", TFSecs: 3600},
 			{TimeFrame: tf, TFSecs: tfSecs},
 		},
-		tfBars: make(map[string][]*orm.DataSeries),
+		TfBars: make(map[string][]*orm.DataSeries),
 		CallBack: func(evt *orm.DataSeries) {
 			values := make(map[string]any, len(evt.Values))
 			for k, v := range evt.Values {
@@ -49,7 +49,7 @@ func replayDeferBucket(t *testing.T, tf string, tfSecs int, extra bool, enabled 
 			got = append(got, deferBucketEvent{evt.TimeFrame, evt.TimeMS, evt.EndMS, evt.IsWarmUp, values})
 		},
 	}}
-	feeder.FeedMode().policy.BatchSynthesis = enabled
+	feeder.FeedMode().Policy.BatchSynthesis = enabled
 	rng := rand.New(rand.NewSource(7))
 	const hourMS = int64(3600_000)
 	start := int64(1_700_000_000_000) / hourMS * hourMS

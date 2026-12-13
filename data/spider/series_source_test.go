@@ -42,15 +42,7 @@ func newStubRegistrySource(name string) *stubSeriesSource {
 // returns a fresh runtime catalog.
 func resetDataSourcesForTest(t *testing.T) *source.DataSourceCatalog {
 	t.Helper()
-	source.SourceDefinitions.mu.Lock()
-	old := source.SourceDefinitions.factories
-	source.SourceDefinitions.factories = make(map[string]source.DataSourceFactory)
-	source.SourceDefinitions.mu.Unlock()
-	t.Cleanup(func() {
-		source.SourceDefinitions.mu.Lock()
-		source.SourceDefinitions.factories = old
-		source.SourceDefinitions.mu.Unlock()
-	})
+	t.Cleanup(source.IsolateDefinitions())
 	return source.NewDataSourceCatalog()
 }
 

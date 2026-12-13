@@ -1,14 +1,15 @@
-package data
+package live_test
 
 import (
 	"context"
 	"testing"
 
+	datalive "github.com/banbox/banbot/data/live"
+
 	"github.com/banbox/banbot/series"
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/orm"
@@ -51,7 +52,7 @@ func TestTimeSeriesManagedGenerationWarmupFillEnvironmentEndAndJoin(t *testing.T
 	if err := rt.BindFactorLegacyJobs([]*strat.StratJob{job}, []*series.DataSub{sub}); err != nil {
 		t.Fatal(err)
 	}
-	harness, provider := data.NewFactorLiveGenerationHarness(rt.DataDeps())
+	harness, provider := datalive.NewFactorLiveGenerationHarness(rt.DataDeps())
 	harness.History = func(_ int, symbol *orm.Instrument, tf string, count int) ([]*orm.DataSeries, error) {
 		var rows []*orm.DataSeries
 		for i := count; i > 0; i-- {

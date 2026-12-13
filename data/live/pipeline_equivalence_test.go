@@ -1,4 +1,4 @@
-package data
+package live
 
 import (
 	"fmt"
@@ -11,7 +11,7 @@ import (
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/calendar"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/data/live"
+	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/data/pipeline"
 	"github.com/banbox/banbot/data/spider"
 	"github.com/banbox/banbot/orm"
@@ -130,7 +130,7 @@ func eqRecorder(got map[string][]eqBar) func(*orm.DataSeries) {
 	}
 }
 
-func eqFixture(sc eqScenario, backtest bool) (*RuntimeDeps, *orm.Catalog, *orm.Instrument) {
+func eqFixture(sc eqScenario, backtest bool) (*data.RuntimeDeps, *orm.Catalog, *orm.Instrument) {
 	symbols := orm.NewCatalogForVenue("test")
 	ins := &orm.Instrument{ID: 7, Scope: "test", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}
 	if sc.calID != "" {
@@ -141,22 +141,22 @@ func eqFixture(sc eqScenario, backtest bool) (*RuntimeDeps, *orm.Catalog, *orm.I
 	symbols.Cache(ins)
 	state := core.NewStateWith(core.WithMode(core.ModeBy(backtest, !backtest)))
 	clock := btime.NewClockState(true, nil)
-	return &RuntimeDeps{
+	return &data.RuntimeDeps{
 		Env: &rtenv.Env{Core: state, Clock: clock, Symbols: symbols},
 	}, symbols, ins
 }
 
-func eqFeeder(deps *RuntimeDeps, ins *orm.Instrument, tfs []string, cb func(*orm.DataSeries), reader func(string, int64, int64) ([]*orm.DataSeries, *errs.Error)) *SeriesFeeder {
+func eqFeeder(deps *data.RuntimeDeps, ins *orm.Instrument, tfs []string, cb func(*orm.DataSeries), reader func(string, int64, int64) ([]*orm.DataSeries, *errs.Error)) *data.SeriesFeeder {
 	states := make([]*pipeline.BarAssembler, len(tfs))
 	for i, tf := range tfs {
 		states[i] = pipeline.New(tf)
 	}
-	return &SeriesFeeder{Feeder: Feeder{
+	return &data.SeriesFeeder{Feeder: data.Feeder{
 		Instrument: ins,
 		Symbols:    deps.Symbols,
 		Deps:       deps,
 		States:     states,
-		tfBars:     make(map[string][]*orm.DataSeries),
+		TfBars:     make(map[string][]*orm.DataSeries),
 		CallBack:   cb,
 		ReadGapFn:  reader,
 	}}
@@ -168,7 +168,7 @@ func eqBacktest(t *testing.T, sc eqScenario, rows []*orm.DataSeries, stored map[
 	deps, _, ins := eqFixture(sc, true)
 	got := make(map[string][]eqBar)
 	feeder := eqFeeder(deps, ins, sc.btTfs, eqRecorder(got), eqReader(stored, sc.cal))
-	if !feeder.FeedMode().policy.BatchSynthesis {
+	if !feeder.FeedMode().Policy.BatchSynthesis {
 		t.Fatal("back-test feeder does not batch-synthesise")
 	}
 	for _, row := range eqClone(rows) {
@@ -200,26 +200,26 @@ func eqLive(t *testing.T, sc eqScenario, rows []*orm.DataSeries, stored map[int6
 	deps, symbols, ins := eqFixture(sc, false)
 	got := make(map[string][]eqBar)
 	feeder := eqFeeder(deps, ins, sc.liveTfs, eqRecorder(got), eqReader(stored, sc.cal))
-	if feeder.FeedMode().policy.BatchSynthesis {
+	if feeder.FeedMode().Policy.BatchSynthesis {
 		t.Fatal("live feeder batch-synthesises")
 	}
-	provider := &live.LiveProvider{
-		symbols:   symbols,
-		deps:      deps,
-		FeederSet: FeederSet{Holders: map[int32]IDataFeeder{ins.ID: feeder}},
-		SeriesWatcher: &live.SeriesWatcher{deps: deps, symbols: symbols, jobs: map[string]map[int32]*live.WatchJob{
+	provider := &LiveProvider{
+		Symbols:   symbols,
+		Deps:      deps,
+		FeederSet: data.FeederSet{Holders: map[int32]data.IDataFeeder{ins.ID: feeder}},
+		SeriesWatcher: &SeriesWatcher{Deps: deps, Symbols: symbols, jobs: map[string]map[int32]*WatchJob{
 			"ohlcv": {ins.ID: {Ins: ins, Symbol: ins.Symbol, TimeFrame: sc.liveTfs[0]}},
 		}},
 	}
 	rng := rand.New(rand.NewSource(seed * 31))
-	onMsg := live.MakeOnSeriesMsg(provider)
+	onMsg := MakeOnSeriesMsg(provider)
 	for _, run := range eqRuns(eqClone(rows), sc.cal) {
 		for len(run) > 0 {
 			n := min(1+rng.Intn(40), len(run))
 			if sc.zeroVolume {
 				n = 1
 			}
-			deps.setTimeMS(run[n-1].EndMS)
+			deps.SetTimeMS(run[n-1].EndMS)
 			onMsg(&spider.SeriesMsg{
 				NotifySeries: spider.NotifySeries{TFSecs: 60, Interval: 60, Rows: run[:n]},
 				Sid:          ins.ID, Stream: "ohlcv",

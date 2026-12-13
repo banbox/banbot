@@ -15,12 +15,12 @@ func TestGenericKlineFieldsWarmupTypesAndAdjustmentWithoutJobs(t *testing.T) {
 	exs := &orm.Instrument{ID: 7, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}
 	fields := []string{"integer", "label", "flag", "nullable"}
 	var got *orm.DataSeries
-	base := data.Feeder{Instrument: exs, deps: &data.RuntimeDeps{
+	base := data.Feeder{Instrument: exs, Deps: &data.RuntimeDeps{
 		Env: &rtenv.Env{},
-	}, isWarmUp: true, CallBack: func(row *orm.DataSeries) { got = row }}
-	feeder := &DBSeriesFeeder{SeriesFeeder: data.SeriesFeeder{Feeder: base}, TfSeriesLoader: &data.TfSeriesLoader{}}
+	}, IsWarmUp: true, CallBack: func(row *orm.DataSeries) { got = row }}
+	feeder := &data.DBSeriesFeeder{SeriesFeeder: data.SeriesFeeder{Feeder: base}, TfSeriesLoader: &data.TfSeriesLoader{}}
 	configureKlineSubscriptions(feeder, []source.Subscription{{Source: orm.SeriesSourceKline, Ins: exs, TimeFrame: "1h", Fields: fields}}, 3)
-	feeder.Feeder.readKlineFields = func(_ *orm.Instrument, _ string, projected []string, _, _ int64) ([]*orm.DataSeries, *errs.Error) {
+	feeder.Feeder.ReadKlineFields = func(_ *orm.Instrument, _ string, projected []string, _, _ int64) ([]*orm.DataSeries, *errs.Error) {
 		for _, name := range fields {
 			found := false
 			for _, f := range projected {
@@ -38,7 +38,7 @@ func TestGenericKlineFieldsWarmupTypesAndAdjustmentWithoutJobs(t *testing.T) {
 	// an adjusted bar carries its adjustment itself
 	adj := &orm.AdjInfo{Factor: 2, Share: 1, CumFactor: 1, VolFactor: 1}
 	row.Adj = adj
-	if err := feeder.Feeder.fireCallBacks("1h", 3_600_000, []*orm.DataSeries{row}); err != nil {
+	if err := feeder.Feeder.FireCallBacks("1h", 3_600_000, []*orm.DataSeries{row}); err != nil {
 		t.Fatal(err)
 	}
 	if got == nil || !got.Closed || !got.IsWarmUp || got.Adj != adj {

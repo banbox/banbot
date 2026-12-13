@@ -14,7 +14,7 @@ import (
 
 // fillLacksTest runs the gap recovery of an assembler in the environment of one instrument.
 func fillLacksTest(a *pipeline.BarAssembler, deps *data.RuntimeDeps, exs *orm.Instrument, srcSecs int, startMS, endMS int64) ([]*orm.DataSeries, *errs.Error) {
-	return a.FillLacks(&data.BarEnv{deps: deps, exs: exs}, srcSecs, startMS, endMS)
+	return a.FillLacks(&data.BarEnv{Deps: deps, Exs: exs}, srcSecs, startMS, endMS)
 }
 
 func TestCanceledRuntimeSkipsDataRepairIO(t *testing.T) {

@@ -1,4 +1,4 @@
-package replay
+package live
 
 import (
 	"context"
@@ -9,6 +9,7 @@ import (
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
+	"github.com/banbox/banbot/data/replay"
 	"github.com/banbox/banbot/data/source"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
@@ -149,7 +150,7 @@ func TestPremiumKlineZeroVolumeNegativeBasisResample5mTo1h4h8h1d(t *testing.T) {
 		Catalog:  cat,
 		Exchange: ex,
 	}
-	cat.BindRuntimeDeps(rtDeps)
+	cat.BindEnv(rtDeps)
 
 	repo := newMemMultiTableSeriesRepo()
 	exs := &orm.Instrument{ID: 51, Symbol: symbol, Scope: "mockex", Kind: orm.KindPerp}
@@ -171,13 +172,13 @@ func TestPremiumKlineZeroVolumeNegativeBasisResample5mTo1h4h8h1d(t *testing.T) {
 	}
 
 	// Verify HistSeriesFeeder schedules first 5m bar at EndMS = baseMS + 5m (zero lookahead).
-	feeder, fErr := NewHistSeriesFeeder(rtDeps, repo, orm.NewPremiumKlineSeriesInfo("5m"), sub5m, nil, baseMS)
+	feeder, fErr := replay.NewHistSeriesFeeder(rtDeps, repo, orm.NewPremiumKlineSeriesInfo("5m"), sub5m, nil, baseMS)
 	if fErr != nil {
 		t.Fatal(fErr)
 	}
 	feeder.SetEndMS(baseMS + hourMS)
 	feeder.SetSeek(baseMS)
-	if gotVis := feeder.getNextMS(); gotVis != baseMS+fiveMinMS {
+	if gotVis := feeder.GetNextMS(); gotVis != baseMS+fiveMinMS {
 		t.Fatalf("expected first 5m premium_kline visible at EndMS=%d, got %d", baseMS+fiveMinMS, gotVis)
 	}
 

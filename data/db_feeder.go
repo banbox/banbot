@@ -1,9 +1,8 @@
-package replay
+package data
 
 import (
 	"github.com/banbox/banbot/cliui"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
@@ -25,7 +24,7 @@ func (b SeriesBatch) TimeMS() int64 {
 }
 
 type IHistFeeder interface {
-	getNextMS() int64
+	GetNextMS() int64
 	SetSeek(since int64)
 	SetEndMS(ms int64)
 	GetBatch() Batch
@@ -36,7 +35,7 @@ type IHistFeeder interface {
 }
 
 type IHistDataFeeder interface {
-	data.IDataFeeder
+	IDataFeeder
 	IHistFeeder
 	// DownIfNeed Download the entire range of K lines, which needs to be called before SetSeek  下载整个范围的K线，需在SetSeek前调用
 	DownIfNeed(sess *orm.Queries, exchange banexg.BanExchange, pBar *cliui.PrgBar) *errs.Error
@@ -52,8 +51,8 @@ Backtest mode: Read 3K bars each time, and backtest triggers in sequence accordi
 	回测模式：每次读取3K个bar，按nextMS大小依次回测触发。
 */
 type DBSeriesFeeder struct {
-	data.SeriesFeeder
-	*data.TfSeriesLoader
+	SeriesFeeder
+	*TfSeriesLoader
 	Symbols *orm.Catalog
 	// coarseTurn is set between GetBatch and RunBatch of a batch that carries a bar of the coarse loader
 	coarseTurn bool
@@ -104,8 +103,8 @@ func (f *DBSeriesFeeder) syncSymbolState() {
 /*
 get the end timestamp of next bar
 */
-func (f *DBSeriesFeeder) getNextMS() int64 {
-	if f.coarseLeads() {
+func (f *DBSeriesFeeder) GetNextMS() int64 {
+	if f.CoarseLeads() {
 		return f.Hour.NextMS
 	}
 	return f.NextMS
@@ -115,7 +114,7 @@ func (f *DBSeriesFeeder) getNextMS() int64 {
 // timeframe does, which only happens where the stored fine bars are missing (a hole, a later start or an
 // earlier end than the coarse bars). The replay is then driven by the coarse bar, so the timeframes built
 // from the coarse loader keep closing on time instead of arriving in one burst when the fine bars resume.
-func (f *DBSeriesFeeder) coarseLeads() bool {
+func (f *DBSeriesFeeder) CoarseLeads() bool {
 	h := f.Hour
 	if h == nil || h.LoadErr != nil || f.LoadErr != nil || h.NextMS <= 0 || h.NextMS >= f.NextMS {
 		return false
@@ -160,7 +159,7 @@ func (f *DBSeriesFeeder) SubTfs(timeFrames []string, delOther bool) []string {
 		f.Hour = nil
 	}
 	f.SetTimeFrame(minTF)
-	consumerTf := data.PhysicalConsumerTimeframe(f.States, coarseTF)
+	consumerTf := PhysicalConsumerTimeframe(f.States, coarseTF)
 	f.AllowPhysicalRead = consumerTf != ""
 	f.PhysicalConsumerTimeframe = consumerTf
 	if f.Hour != nil {
@@ -181,9 +180,9 @@ func (f *DBSeriesFeeder) CallNext() {
 
 func (f *DBSeriesFeeder) GetBatch() Batch {
 	if f.LoadErr != nil {
-		return &seriesLoadErrorBatch{err: f.LoadErr}
+		return &SeriesLoadErrorBatch{Err: f.LoadErr}
 	}
-	if f.coarseLeads() {
+	if f.CoarseLeads() {
 		f.coarseTurn = true
 		return CoarseBatch{DataSeries: f.Hour.GetRow()}
 	}
@@ -195,8 +194,8 @@ func (f *DBSeriesFeeder) GetBatch() Batch {
 }
 
 func (f *DBSeriesFeeder) RunBatch(batch Batch) *errs.Error {
-	if failed, ok := batch.(*seriesLoadErrorBatch); ok {
-		return failed.err
+	if failed, ok := batch.(*SeriesLoadErrorBatch); ok {
+		return failed.Err
 	}
 	if coarse, ok := batch.(CoarseBatch); ok {
 		f.coarseTurn = false
@@ -224,20 +223,20 @@ func (f *DBSeriesFeeder) RunBatch(batch Batch) *errs.Error {
 
 // NewDBSeriesFeeder binds the historical feeder to one
 // runtime's exchange, clock, configuration, and symbol state.
-func NewDBSeriesFeeder(deps *data.RuntimeDeps, exs *orm.Instrument, callBack data.FnDataSeries, showLog bool) (*DBSeriesFeeder, *errs.Error) {
+func NewDBSeriesFeeder(deps *RuntimeDeps, exs *orm.Instrument, callBack FnDataSeries, showLog bool) (*DBSeriesFeeder, *errs.Error) {
 	if deps == nil {
 		return nil, errs.NewMsg(core.ErrBadConfig, "historical feeder requires explicit runtime dependencies")
 	}
 	if deps.Strategies == nil {
 		return nil, errs.NewMsg(core.ErrBadConfig, "historical feeder requires explicit strategy state")
 	}
-	if err := data.ValidateFeederRuntimeIdentity(deps, exs); err != nil {
+	if err := ValidateFeederRuntimeIdentity(deps, exs); err != nil {
 		return nil, err
 	}
 	return newDBSeriesFeeder(deps, deps.Symbols, exs, callBack, showLog)
 }
 
-func newDBSeriesFeeder(deps *data.RuntimeDeps, symbols *orm.Catalog, exs *orm.Instrument, callBack data.FnDataSeries, showLog bool) (*DBSeriesFeeder, *errs.Error) {
+func newDBSeriesFeeder(deps *RuntimeDeps, symbols *orm.Catalog, exs *orm.Instrument, callBack FnDataSeries, showLog bool) (*DBSeriesFeeder, *errs.Error) {
 	if deps == nil {
 		return nil, errs.NewMsg(core.ErrBadConfig, "historical feeder requires explicit runtime dependencies")
 	}
@@ -245,14 +244,20 @@ func newDBSeriesFeeder(deps *data.RuntimeDeps, symbols *orm.Catalog, exs *orm.In
 	if deps.Venue() == nil {
 		return nil, errs.NewMsg(core.ErrBadConfig, "runtime exchange is required")
 	}
-	feeder, err := data.NewSeriesFeederFor(deps, symbols, exs, callBack, showLog)
+	feeder, err := NewSeriesFeederFor(deps, symbols, exs, callBack, showLog)
 	if err != nil {
 		return nil, err
 	}
 	res := &DBSeriesFeeder{
 		SeriesFeeder:   *feeder,
-		TfSeriesLoader: data.NewTfSeriesLoader(deps, symbols, exs, ""),
+		TfSeriesLoader: NewTfSeriesLoader(deps, symbols, exs, ""),
 		Symbols:        symbols,
 	}
 	return res, nil
 }
+
+type SeriesLoadErrorBatch struct {
+	Err *errs.Error
+}
+
+func (b *SeriesLoadErrorBatch) TimeMS() int64 { return 0 }

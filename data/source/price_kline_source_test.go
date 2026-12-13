@@ -9,10 +9,8 @@ import (
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	utils2 "github.com/banbox/banexg/utils"
@@ -178,12 +176,7 @@ func TestPriceKlineArchiveAndRESTStitchingAndOfflineControls(t *testing.T) {
 	}
 	coreState, _ := core.NewState(context.Background())
 	t.Cleanup(coreState.Close)
-	cat.BindRuntimeDeps(&data.RuntimeDeps{
-		Env: &rtenv.Env{Core: coreState, Clock: btime.NewClockState(true, nil)},
-
-		Catalog:  cat,
-		Exchange: ex,
-	})
+	cat.BindEnv(&testEnv{core: coreState, clock: btime.NewClockState(true, nil), catalog: cat, exchange: ex})
 
 	repo := newMemMultiTableSeriesRepo()
 	exs := &orm.Instrument{ID: 61, Symbol: symbol, Scope: "mockex", Kind: orm.KindPerp}
@@ -227,11 +220,7 @@ func TestPriceKlineArchiveAndRESTStitchingAndOfflineControls(t *testing.T) {
 			} else {
 				cState.SetNetDisable(true)
 			}
-			catOff.BindRuntimeDeps(&data.RuntimeDeps{
-				Env: &rtenv.Env{Core: cState, Clock: btime.NewClockState(true, nil), Config: snap},
-
-				Catalog: catOff, Exchange: exOff,
-			})
+			catOff.BindEnv(&testEnv{core: cState, clock: btime.NewClockState(true, nil), cfg: snap, catalog: catOff, exchange: exOff})
 			memRepo := newMemMultiTableSeriesRepo()
 			subMark := &orm.Subscription{Source: orm.SeriesSourceMarkKline, Ins: exs, TimeFrame: "1h"}
 			if err := catOff.EnsureSeriesSubsRange(context.Background(), memRepo, []*orm.Subscription{subMark}, baseMS, baseMS+4*hourMS); err != nil {

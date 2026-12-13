@@ -30,10 +30,10 @@ type TfSeriesLoader struct {
 
 	EndMS     int64
 	FirstRead bool
-	rowIdx    int // The index of the next Bar in the cache, -1 means it has ended 缓存中下一个Bar的索引，-1表示已结束
-	caches    []*orm.DataSeries
+	RowIdx    int // The index of the next Bar in the cache, -1 means it has ended 缓存中下一个Bar的索引，-1表示已结束
+	Caches    []*orm.DataSeries
 	NextMS    int64 // The 13-digit millisecond end timestamp of the next bar, math.MaxInt32 indicates the end 下一个bar的结束13位毫秒时间戳，math.MaxInt32表示结束
-	offsetMS  int64
+	OffsetMS  int64
 	LoadErr   *errs.Error
 }
 
@@ -73,10 +73,10 @@ func NewTfSeriesLoader(deps *RuntimeDeps, symbols *orm.Catalog, exs *orm.Instrum
 }
 
 func (f *TfSeriesLoader) GetRow() *orm.DataSeries {
-	if f.rowIdx < 0 || f.rowIdx >= len(f.caches) {
+	if f.RowIdx < 0 || f.RowIdx >= len(f.Caches) {
 		return nil
 	}
-	return f.caches[f.rowIdx]
+	return f.Caches[f.RowIdx]
 }
 
 func (f *TfSeriesLoader) SetSeek(since int64) {
@@ -99,10 +99,10 @@ func (f *TfSeriesLoader) Reset(since int64) {
 		// 这里不能为0，不然会从后往前读取K线，导致缺失
 		since = core.MSMinStamp
 	}
-	f.rowIdx = 0
+	f.RowIdx = 0
 	f.NextMS = 0
-	f.offsetMS = since
-	f.caches = nil
+	f.OffsetMS = since
+	f.Caches = nil
 	f.LoadErr = nil
 }
 
@@ -118,16 +118,16 @@ func (f *TfSeriesLoader) ReadTo(end int64, force bool) []*orm.DataSeries {
 	if force && f.EndMS < limit {
 		f.EndMS = limit
 		if f.NextMS == math.MaxInt64 {
-			f.Reset(f.offsetMS)
+			f.Reset(f.OffsetMS)
 		}
 	}
-	if f.rowIdx >= len(f.caches) {
+	if f.RowIdx >= len(f.Caches) {
 		// 缓存为空，未读取完（f.rowIdx >= 0时必定nextMS < math.MaxInt64）
 		f.SetNext()
 	}
 	var result []*orm.DataSeries
-	for f.rowIdx >= 0 && f.rowIdx < len(f.caches) {
-		row := f.caches[f.rowIdx]
+	for f.RowIdx >= 0 && f.RowIdx < len(f.Caches) {
+		row := f.Caches[f.RowIdx]
 		barEnd := row.EndMS
 		if barEnd > end {
 			break
@@ -231,10 +231,10 @@ func (f *TfSeriesLoader) readPage(fields []string, endMS int64, batchSize int, w
 			if f.AllowPhysicalRead {
 				_, rows, err = sess.GetPhysicalSeriesFieldsForConsumer(f.Instrument, f.Timeframe, fields,
 					f.PhysicalConsumerTimeframe,
-					f.offsetMS, endMS, batchSize, withUnFinish)
+					f.OffsetMS, endMS, batchSize, withUnFinish)
 			} else {
 				_, rows, err = sess.GetSeriesFields(f.Instrument, f.Timeframe, fields,
-					f.offsetMS, endMS, batchSize, withUnFinish)
+					f.OffsetMS, endMS, batchSize, withUnFinish)
 			}
 			conn.Release()
 		}
@@ -253,25 +253,25 @@ func (f *TfSeriesLoader) SetNext() {
 	if f.LoadErr != nil {
 		return
 	}
-	if f.rowIdx+1 < len(f.caches) {
-		f.rowIdx += 1
-		f.NextMS = f.caches[f.rowIdx].EndMS
+	if f.RowIdx+1 < len(f.Caches) {
+		f.RowIdx += 1
+		f.NextMS = f.Caches[f.RowIdx].EndMS
 		return
 	}
 	// 检查是否还有可读取内容
 	endMS := f.EndMS
 	if endMS > 0 && f.NextMS >= endMS {
-		f.rowIdx = -1
-		f.caches = nil
+		f.RowIdx = -1
+		f.Caches = nil
 		// 将nextMS置为math.MaxInt64前，应备份到offsetMS，以便实盘读取更新的k线
-		f.offsetMS = max(f.offsetMS, f.NextMS)
+		f.OffsetMS = max(f.OffsetMS, f.NextMS)
 		f.NextMS = math.MaxInt64
 		return
 	}
 	// After the cache reading is completed, re-read the database
 	// 缓存读取完毕，重新读取数据库
 	if f.BatchRows > 0 || f.BatchBytes > 0 {
-		f.caches = nil
+		f.Caches = nil
 	}
 	batchSize := 3000
 	backtest := f.Deps.IsBacktest()
@@ -299,7 +299,7 @@ func (f *TfSeriesLoader) SetNext() {
 		if f.AllowPhysicalRead {
 			variant = "physical:" + f.PhysicalConsumerTimeframe
 		}
-		rows, err = cache.Load(BarWindowKey{Sid: f.Instrument.ID, TF: f.Timeframe, Fields: fields, From: f.offsetMS,
+		rows, err = cache.Load(BarWindowKey{Sid: f.Instrument.ID, TF: f.Timeframe, Fields: fields, From: f.OffsetMS,
 			To: endMS, Limit: batchSize, Variant: variant + "|" + strconv.FormatInt(f.BatchBytes, 10)}, read)
 	} else {
 		rows, err = read()
@@ -316,24 +316,24 @@ func (f *TfSeriesLoader) SetNext() {
 	}
 	if err != nil && f.BatchBytes > 0 {
 		f.LoadErr = err
-		f.caches = nil
-		f.rowIdx = -1
-		f.NextMS = f.offsetMS
+		f.Caches = nil
+		f.RowIdx = -1
+		f.NextMS = f.OffsetMS
 		return
 	}
 	if err != nil || len(rows) == 0 {
-		f.rowIdx = -1
-		f.offsetMS = max(f.offsetMS, f.NextMS)
+		f.RowIdx = -1
+		f.OffsetMS = max(f.OffsetMS, f.NextMS)
 		f.NextMS = math.MaxInt64
 		if err != nil {
 			f.Deps.Logger().Error("load series fail", zap.Error(err))
 		}
 		return
 	}
-	f.caches = rows
-	f.rowIdx = 0
+	f.Caches = rows
+	f.RowIdx = 0
 	f.NextMS = rows[0].EndMS
-	f.offsetMS = rows[len(rows)-1].EndMS
+	f.OffsetMS = rows[len(rows)-1].EndMS
 }
 
 /*

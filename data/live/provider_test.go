@@ -291,7 +291,7 @@ func TestLiveProviderConcurrentCloseWaitsForSeriesHandlerAndStopsAdmission(t *te
 	provider := &LiveProvider{
 		Symbols:   testSymbols(),
 		Deps:      liveProviderTestDeps(),
-		FeederSet: data.FeederSet{holders: map[int32]data.IDataFeeder{1: feeder}},
+		FeederSet: data.FeederSet{Holders: map[int32]data.IDataFeeder{1: feeder}},
 		SeriesWatcher: &SeriesWatcher{ClientIO: &banio.ClientIO{RunMode: core.RunModeLive, BanConn: banio.BanConn{
 			Data:    map[string]interface{}{},
 			Listens: map[string]banio.ConnCB{},
@@ -343,7 +343,7 @@ func TestLiveProviderCallbackLeaseCoversHandlerLifetime(t *testing.T) {
 	release := make(chan struct{})
 	provider := &LiveProvider{
 		Symbols: testSymbols(),
-		FeederSet: data.FeederSet{holders: map[int32]data.IDataFeeder{
+		FeederSet: data.FeederSet{Holders: map[int32]data.IDataFeeder{
 			1: &stubDataFeeder{sid: 1, symbol: "BTC/USDT"},
 		}},
 		Deps: &data.RuntimeDeps{
@@ -418,7 +418,7 @@ func TestLiveProviderCloseFromSeriesHandlerDoesNotDeadlock(t *testing.T) {
 			provider := &LiveProvider{
 				Symbols:   testSymbols(),
 				Deps:      liveProviderTestDeps(),
-				FeederSet: data.FeederSet{holders: map[int32]data.IDataFeeder{1: feeder}},
+				FeederSet: data.FeederSet{Holders: map[int32]data.IDataFeeder{1: feeder}},
 				SeriesWatcher: &SeriesWatcher{ClientIO: &banio.ClientIO{RunMode: core.RunModeLive, BanConn: banio.BanConn{
 					Data:    map[string]interface{}{},
 					Listens: map[string]banio.ConnCB{},
@@ -458,7 +458,7 @@ func TestLiveProviderSeriesAdmissionCarriesIntoAsyncHandler(t *testing.T) {
 	provider := &LiveProvider{
 		Symbols:   testSymbols(),
 		Deps:      liveProviderTestDeps(),
-		FeederSet: data.FeederSet{holders: map[int32]data.IDataFeeder{1: feeder}},
+		FeederSet: data.FeederSet{Holders: map[int32]data.IDataFeeder{1: feeder}},
 		SeriesWatcher: &SeriesWatcher{ClientIO: &banio.ClientIO{RunMode: core.RunModeLive, BanConn: banio.BanConn{
 			Data:    map[string]interface{}{},
 			Listens: map[string]banio.ConnCB{},
@@ -522,7 +522,7 @@ func TestLiveProviderStopJoinSealsCallbackBeforeStateReset(t *testing.T) {
 	provider := &LiveProvider{
 		Symbols: testSymbols(),
 		Deps:    liveProviderTestDeps(),
-		FeederSet: data.FeederSet{holders: map[int32]data.IDataFeeder{
+		FeederSet: data.FeederSet{Holders: map[int32]data.IDataFeeder{
 			1: &stubDataFeeder{sid: 1, symbol: "BTC/USDT"},
 		}},
 		OnDataSeries: func(*spider.SeriesMsg, []*orm.DataSeries) *errs.Error {
@@ -586,7 +586,7 @@ func TestLiveProviderCloseJoinsWsCallbacksAndStopsAdmission(t *testing.T) {
 				strategies.SetWsSubJobs(map[string]map[int32]map[*strat.StratJob]bool{
 					msgType: {1: {job: true}},
 				})
-				provider := &LiveProvider{FeederSet: data.FeederSet{wsSubs: strategies.WsJobs(nil)}}
+				provider := &LiveProvider{FeederSet: data.FeederSet{WsSubs: strategies.WsJobs(nil)}}
 				invoke := func() {
 					if msgType == core.WsSubTrade {
 						makeOnTrade(provider)(testBTC(), []*banexg.Trade{{Symbol: "BTC/USDT"}})
@@ -642,15 +642,15 @@ func TestProviderHoldersConcurrentWithSeriesRotation(t *testing.T) {
 		Symbols: testSymbols(),
 		Deps:    liveProviderTestDeps(),
 		FeederSet: data.FeederSet{
-			deps: &data.RuntimeDeps{
+			Deps: &data.RuntimeDeps{
 				Env: &rtenv.Env{Symbols: testSymbols()},
 			},
-			holders: map[int32]data.IDataFeeder{1: &stubDataFeeder{
+			Holders: map[int32]data.IDataFeeder{1: &stubDataFeeder{
 				symbol: "BTC/USDT",
 				states: []*pipeline.BarAssembler{{TimeFrame: "1m", TFSecs: 60, SubNextMS: 1}},
 			}},
-			newFeeder: newFeeder,
-			wsSubs:    strat.NewState().WsJobs(nil),
+			NewFeeder: newFeeder,
+			WsSubs:    strat.NewState().WsJobs(nil),
 		},
 	}
 	var callbackCalls atomic.Int32
@@ -742,7 +742,7 @@ func TestWsCallbacksConcurrentWithSubscriptionRotation(t *testing.T) {
 		registry.Refresh()
 	}
 	setJobs(1)
-	provider := &LiveProvider{FeederSet: data.FeederSet{wsSubs: registry}}
+	provider := &LiveProvider{FeederSet: data.FeederSet{WsSubs: registry}}
 	onTrade := makeOnTrade(provider)
 	onDepth := makeOnDepth(provider)
 
@@ -795,14 +795,14 @@ func TestLiveProviderCallbacksUseInstanceWsRegistries(t *testing.T) {
 	registryA := newRegistry(jobA)
 	registryB := newRegistry(jobB)
 
-	providerA := &LiveProvider{FeederSet: data.FeederSet{wsSubs: registryA}}
-	providerB := &LiveProvider{FeederSet: data.FeederSet{wsSubs: registryB}}
+	providerA := &LiveProvider{FeederSet: data.FeederSet{WsSubs: registryA}}
+	providerB := &LiveProvider{FeederSet: data.FeederSet{WsSubs: registryB}}
 	makeOnTrade(providerA)(testBTC(), []*banexg.Trade{{Symbol: "BTC/USDT"}})
 	makeOnTrade(providerB)(testBTC(), []*banexg.Trade{{Symbol: "BTC/USDT"}})
-	if err := (&replay.TradeFeeder{Instrument: testBTC(), wsSubs: registryA}).RunBatch(replay.TradeBatch{{Symbol: "BTC/USDT"}}); err != nil {
+	if err := (&replay.TradeFeeder{Instrument: testBTC(), WsSubs: registryA}).RunBatch(replay.TradeBatch{{Symbol: "BTC/USDT"}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := (&replay.TradeFeeder{Instrument: testBTC(), wsSubs: registryB}).RunBatch(replay.TradeBatch{{Symbol: "BTC/USDT"}}); err != nil {
+	if err := (&replay.TradeFeeder{Instrument: testBTC(), WsSubs: registryB}).RunBatch(replay.TradeBatch{{Symbol: "BTC/USDT"}}); err != nil {
 		t.Fatal(err)
 	}
 	if got := callsA.Load(); got != 2 {

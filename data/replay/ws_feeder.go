@@ -30,7 +30,7 @@ type TradeFeeder struct {
 	startMS  int64
 	NextMS   int64
 	endMS    int64
-	offsetMS int64
+	OffsetMS int64
 
 	timeStart int64
 	num       int
@@ -79,7 +79,7 @@ func (f *TradeFeeder) GetSid() int32 {
 	return f.ID
 }
 
-func (f *TradeFeeder) getNextMS() int64 {
+func (f *TradeFeeder) GetNextMS() int64 {
 	return f.NextMS
 }
 
@@ -87,7 +87,7 @@ func (f *TradeFeeder) SetSeek(since int64) {
 	f.startMS = since
 	f.NextMS = since
 	hourMS := int64(utils2.TFToSecs("1h") * 1000)
-	f.offsetMS = utils2.AlignTfMSecs(since, hourMS)
+	f.OffsetMS = utils2.AlignTfMSecs(since, hourMS)
 	f.cache = nil
 	f.nextCache = nil
 	f.waitNext = nil
@@ -114,7 +114,7 @@ func (f *TradeFeeder) setBatchEnd() {
 	}
 }
 
-func (f *TradeFeeder) GetBatch() Batch {
+func (f *TradeFeeder) GetBatch() data.Batch {
 	// Check if we've reached the end
 	if f.NextMS >= f.endMS {
 		return nil
@@ -129,7 +129,7 @@ func (f *TradeFeeder) GetBatch() Batch {
 	return TradeBatch(batch)
 }
 
-func (f *TradeFeeder) RunBatch(batch Batch) *errs.Error {
+func (f *TradeFeeder) RunBatch(batch data.Batch) *errs.Error {
 	if trades, ok := batch.(TradeBatch); ok {
 		if len(trades) == 0 {
 			return nil
@@ -200,8 +200,8 @@ func (f *TradeFeeder) loadNextBatch() {
 		}
 	}()
 	hourMS := int64(3600000)
-	f.offsetMS += hourMS
-	if f.offsetMS >= f.endMS {
+	f.OffsetMS += hourMS
+	if f.OffsetMS >= f.endMS {
 		return
 	}
 	// Trades are archived per venue and venue market type: both come from the instrument's market.
@@ -215,8 +215,8 @@ func (f *TradeFeeder) loadNextBatch() {
 		Market: venueMarket,
 		WsType: core.WsSubTrade,
 		Symbol: f.Symbol,
-		Date:   btime.ToDateStr(f.offsetMS, core.DateFmt),
-		Hour:   int(f.offsetMS / hourMS % 24),
+		Date:   btime.ToDateStr(f.OffsetMS, core.DateFmt),
+		Hour:   int(f.OffsetMS / hourMS % 24),
 	}
 	f.nextCache, err = f.loader.LoadTrades(info)
 	if err != nil {

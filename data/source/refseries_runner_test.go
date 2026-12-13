@@ -12,11 +12,9 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/internal/testutil"
 	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 )
@@ -140,9 +138,7 @@ func TestRefSeriesSourcesAreRegisteredAndFetchThroughCapabilities(t *testing.T) 
 		bars:   map[string][]*banexg.Kline{"EUR/USD": {{Time: 10 * d, Close: 1.1}, {Time: 11 * d, Close: 1.2}}},
 		swaps:  []*banexg.SwapRate{{Symbol: "EUR/USD", Long: -0.03, Short: 0.01}},
 	}
-	deps := &data.RuntimeDeps{
-		Env: &rtenv.Env{Markets: exg.MarketsOf(venue)},
-	}
+	deps := &testEnv{markets: exg.MarketsOf(venue)}
 	ctx := context.Background()
 
 	curve := newYieldCurveSource()
@@ -152,7 +148,7 @@ func TestRefSeriesSourcesAreRegisteredAndFetchThroughCapabilities(t *testing.T) 
 	if rows, err := curve.FetchHistory(ctx, sub, 0, 20*d); err != nil || rows != nil {
 		t.Fatalf("an unbound source must not download: %v %v", rows, err)
 	}
-	curve.BindRuntimeDeps(deps)
+	curve.BindEnv(deps)
 	rows, err2 := curve.FetchHistory(ctx, sub, 11*d, 20*d)
 	if err2 != nil || len(rows) != 1 || rows[0].TimeMS != 11*d || rows[0].Values["y10y"] != 0.041 {
 		t.Fatalf("curve rows = %+v err=%v", rows, err2)
@@ -165,7 +161,7 @@ func TestRefSeriesSourcesAreRegisteredAndFetchThroughCapabilities(t *testing.T) 
 	}
 
 	fx := newFXRateSource()
-	fx.BindRuntimeDeps(deps)
+	fx.BindEnv(deps)
 	pair := orm.FXInstrument("EUR", "USD")
 	pair.ID = 33
 	rows, err2 = fx.FetchHistory(ctx, &orm.Subscription{Ins: pair}, 10*d, 12*d)
@@ -179,7 +175,7 @@ func TestRefSeriesSourcesAreRegisteredAndFetchThroughCapabilities(t *testing.T) 
 	}
 
 	swap := newSwapRateSource()
-	swap.BindRuntimeDeps(deps)
+	swap.BindEnv(deps)
 	swapIns := &orm.Instrument{ID: 35, Symbol: "EUR/USD", Scope: "refv"}
 	rows, err2 = swap.FetchHistory(ctx, &orm.Subscription{Ins: swapIns}, today, today+d)
 	if err2 != nil || len(rows) != 1 || rows[0].TimeMS != today || rows[0].Values[orm.FieldSwapLong] != -0.03 {
@@ -189,11 +185,9 @@ func TestRefSeriesSourcesAreRegisteredAndFetchThroughCapabilities(t *testing.T) 
 		t.Fatalf("swap rates have no history: %v %v", rows, err)
 	}
 	// a venue without the capabilities yields nothing and no error
-	bare := &data.RuntimeDeps{
-		Env: &rtenv.Env{Markets: exg.MarketsOf(&refBareTestVenue{})},
-	}
-	curve.BindRuntimeDeps(bare)
-	swap.BindRuntimeDeps(bare)
+	bare := &testEnv{markets: exg.MarketsOf(&refBareTestVenue{})}
+	curve.BindEnv(bare)
+	swap.BindEnv(bare)
 	if rows, err := curve.FetchHistory(ctx, &orm.Subscription{Ins: other}, 0, 20*d); err != nil || len(rows) != 0 {
 		t.Fatalf("curve from a bare venue: %v %v", rows, err)
 	}

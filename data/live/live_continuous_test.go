@@ -57,7 +57,7 @@ func TestContinuousRoutesRowsByRollTable(t *testing.T) {
 		{StartMS: rollMS, Factor: 0.98, Share: 1, SubID: b.ID, Ins: b},
 	})
 	feeder := &recordFeeder{stubDataFeeder: &stubDataFeeder{sid: cont.ID, symbol: cont.Symbol, states: []*pipeline.BarAssembler{{TimeFrame: "1m", TFSecs: 60}}}}
-	provider := &LiveProvider{Symbols: symbols, Deps: liveProviderTestDeps(), FeederSet: data.FeederSet{holders: map[int32]data.IDataFeeder{cont.ID: feeder}}}
+	provider := &LiveProvider{Symbols: symbols, Deps: liveProviderTestDeps(), FeederSet: data.FeederSet{Holders: map[int32]data.IDataFeeder{cont.ID: feeder}}}
 	provider.continuousJobs(cont, line, "1m", 0)
 
 	// the wanted contracts: the one in effect and the one of the upcoming point
@@ -109,7 +109,7 @@ func TestContinuousDropKeepsContractsInUse(t *testing.T) {
 		{StartMS: time.Now().Add(time.Hour).UnixMilli(), Factor: 0.98, Share: 1, SubID: b.ID, Ins: b},
 	})
 	direct := &stubDataFeeder{sid: a.ID, symbol: a.Symbol, states: []*pipeline.BarAssembler{{TimeFrame: "1m", TFSecs: 60}}}
-	provider := &LiveProvider{Symbols: symbols, Deps: liveProviderTestDeps(), FeederSet: data.FeederSet{holders: map[int32]data.IDataFeeder{a.ID: direct}}}
+	provider := &LiveProvider{Symbols: symbols, Deps: liveProviderTestDeps(), FeederSet: data.FeederSet{Holders: map[int32]data.IDataFeeder{a.ID: direct}}}
 	jobs := provider.continuousJobs(cont, line, "1m", 0)
 	if len(jobs) != 2 || jobs[0].Ins.ID != a.ID || jobs[1].Ins.ID != b.ID {
 		t.Fatalf("watch jobs: %+v", jobs)

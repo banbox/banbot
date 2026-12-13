@@ -302,7 +302,7 @@ func TestFinSchedulerRunsAfterSessionClose(t *testing.T) {
 		{Ins: coin, Statements: []string{orm.FinValuation}},
 	}
 	type run struct {
-		Symbols    []string
+		symbols    []string
 		statements []string
 		nowMS      int64
 	}
@@ -313,7 +313,7 @@ func TestFinSchedulerRunsAfterSessionClose(t *testing.T) {
 	sched.Ensure = func(_ context.Context, instruments []*orm.Instrument, statements []string, nowMS int64) {
 		r := run{statements: statements, nowMS: nowMS}
 		for _, ins := range instruments {
-			r.Symbols = append(r.Symbols, ins.Symbol)
+			r.symbols = append(r.symbols, ins.Symbol)
 		}
 		runs = append(runs, r)
 	}
@@ -334,7 +334,7 @@ func TestFinSchedulerRunsAfterSessionClose(t *testing.T) {
 		}
 	}
 	// delay after the session close: the stock market fires once, with both instruments
-	if n := sched.RunDue(ctx, closeMS+delay); n != 1 || len(runs) != 1 || !slices.Equal(runs[0].Symbols, []string{"FCA", "FCB"}) ||
+	if n := sched.RunDue(ctx, closeMS+delay); n != 1 || len(runs) != 1 || !slices.Equal(runs[0].symbols, []string{"FCA", "FCB"}) ||
 		!slices.Equal(runs[0].statements, []string{orm.FinIncome, orm.FinValuation}) || runs[0].nowMS != closeMS+delay || refreshes != 1 {
 		t.Fatalf("after the close: n=%d runs=%+v refreshes=%d", n, runs, refreshes)
 	}
@@ -345,11 +345,11 @@ func TestFinSchedulerRunsAfterSessionClose(t *testing.T) {
 	}
 	// the around-the-clock market fires once a day after 00:00 UTC
 	next := day + finTestDayMS
-	if n := sched.RunDue(ctx, next+delay); n != 1 || len(runs) != 2 || !slices.Equal(runs[1].Symbols, []string{"BTC/USDT"}) || refreshes != 2 {
+	if n := sched.RunDue(ctx, next+delay); n != 1 || len(runs) != 2 || !slices.Equal(runs[1].symbols, []string{"BTC/USDT"}) || refreshes != 2 {
 		t.Fatalf("24x7 market: n=%d runs=%+v", n, runs)
 	}
 	// and the stock market again after its next close
-	if n := sched.RunDue(ctx, next+420*60000+delay+1); n != 1 || len(runs) != 3 || runs[2].Symbols[0] != "FCA" {
+	if n := sched.RunDue(ctx, next+420*60000+delay+1); n != 1 || len(runs) != 3 || runs[2].symbols[0] != "FCA" {
 		t.Fatalf("second close: n=%d runs=%+v", n, runs)
 	}
 	// Run stops with its context
