@@ -211,6 +211,8 @@
 | W9-SDKFACET | StratJob 作者面按 facet 重组（如 `job.Orders()`/`job.Data()`/`job.Facts()`/`job.Events()`），作者可见方法降到约 25–30，迁移文档与示例同步 | FND-10(续) | 进行中 | |
 | W9-XC7B | 清理 strat/factor/exg/execution(ledger,hub,venue) 树内 xc7 待清理白名单 | XC-7(续) | 已合并 | refactor/w9-xc7b 40c4f887；errorf 1→0、ctxbg 16→7（余下为生命周期根或 account 接口后的 venue 方法）、timenow 17→16；`runner.NewLive(ctx)`、`RoundBarrier.Begin(parent)`、`NewHubAccountSink(..., clock)` 等签名透传 ctx/clock |
 | W9-BOUNDARY2 | factor/account、audit、web/live 状态接口等剩余直接依赖 execution 内部类型的调用方改用 account 能力接口；biz 测试替身改走接口 | EXE-6(续) | 进行中 | |
+| W9-ORMKIT | orm `*_kit.go` 测试夹具（约 4.4k 行）移出生产包到测试支撑包；WAL 敏感长函数在保留规则与回归测试前提下拆分；orm 树 xc7 待清理项 | ORM-10(续), XC-7(续) | 进行中 | |
+| W9-DOCS | `architecture_refactor_plan.md` 改写为“当前架构与结果”、各模块评审条目标注状态、doc/project 交叉引用与死链修复 | 文档 | 进行中 | |
 | W8-LONGFN | 圈复杂度最高的函数拆分为 校验→纯计划→提交（不在活跃 agent 的树内：entry/opt/runtime/web/live/data/execution(hub,venue)/rpc），复杂度门禁 | ENT-3(续), XC-6, ORM-10(非 orm) | 进行中 | |
 | W7-STRATENGINE | `State`/注册表/轮换/批量池物理迁入 `strat/engine`，StratJob 收敛到约 25 方法 | FND-2(续) | 已合并 | refactor/w7-stratengine 4d9a5334；`State`/注册表/派发表/轮换/批量池/系列端口迁 `strat/engine`（strat 不得 import engine），`strat.Host` 接口；StratJob 导出方法 54→45（未到 25–30，见 W9-SDKFACET） |
 
