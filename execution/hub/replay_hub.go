@@ -29,6 +29,7 @@ func NewReplayHub(parent context.Context, account *accountpkg.SharedAccount, clo
 	if err != nil {
 		return nil, err
 	}
+	account.SetPendingPruning(true)
 	hub.SetClock(clock)
 	hub.SetPendingFeedAdmission(func(context.Context, HubPendingFeed) error { return nil })
 	if err := hub.Register(parent, HubAccountRegistration{Account: account.AccountKey(), Env: "dry_run", Configuration: json.RawMessage(`{"replay":true}`)}); err != nil {

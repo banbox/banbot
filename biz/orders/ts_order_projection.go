@@ -426,6 +426,9 @@ func (m *TSOrderMgr) foldLotLocked(event exacct.CommittedEvent, key exacct.TimeS
 		record.Metadata = *accepted.Metadata
 	}
 	lot := m.Journal.Lots[k]
+	if lot != nil && lot.Archived && m.committer().capabilities().SettledLotsFrozen {
+		lot.Archived = false // a later event touches a settled lot: rebuild its view on this page
+	}
 	if lot == nil {
 		lot = &HubProjectedLot{Record: record}
 		m.Journal.Lots[k] = lot
@@ -540,7 +543,11 @@ func (m *TSOrderMgr) settlePageLocked(page exacct.TimeSeriesProjectionPage, reco
 	m.trackUnknownLocked(page.Snapshot)
 	complete := m.Journal.Cursor >= page.Snapshot.Checkpoint
 	var endDeliveries []hubOrderDelivery
+	frozen := m.committer().capabilities().SettledLotsFrozen
 	for key, lot := range m.Journal.Lots {
+		if frozen && lot.Archived && lot.Terminal {
+			continue
+		}
 		_, active := m.Pending[key]
 		lot.Terminal = !active && held[key] == 0
 		newEnd := complete && m.MarkEntryEndLocked(key, lot, held[key])

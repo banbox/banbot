@@ -60,6 +60,15 @@ func (s *SharedAccount) advancePendingDefinitions(ctx context.Context, definitio
 		}
 		return err
 	}
+	if s.pruneFinishedPending {
+		var err error
+		if definitions, err = s.withoutFinishedPending(ctx, definitions); err != nil {
+			return err
+		}
+		if len(definitions) == 0 {
+			return nil
+		}
+	}
 	t := &pendingTick{s: s, ctx: ctx, all: definitions, now: now, commandPlanID: commandPlanID, expires: math.MaxInt64}
 	quoteFailures, notVisible, err := t.gatherQuotes()
 	if err != nil {
@@ -361,4 +370,57 @@ func (s *SharedAccount) holdStaleMarks(ids []string, cache *pendingQuoteState, n
 			s.Markets[id] = market
 		}
 	}
+}
+
+// SetPendingPruning makes every pending tick drop the definitions of finished lots (flat, no desired size, no
+// entry that can still fill, no live order) from the persisted book. The live owner keeps them (the book is its
+// recovery record); a replay never recovers and would otherwise re-read an ever-growing book on every bar.
+func (s *SharedAccount) SetPendingPruning(on bool) { s.pruneFinishedPending = on }
+
+// withoutFinishedPending is the book without the definitions of finished lots.
+func (s *SharedAccount) withoutFinishedPending(ctx context.Context, definitions []ledger.PendingDefinition) ([]ledger.PendingDefinition, error) {
+	finished := func(order *ledger.PendingOrder) bool {
+		entryActive := !order.Canceled && order.Entry.State != ledger.Filled && order.Entry.State != ledger.Canceled && order.Entry.State != ledger.Expired
+		return order.Desired == 0 && order.ResumeEntrySteps == 0 && !entryActive
+	}
+	candidate := false
+	for n := range definitions {
+		if finished(&definitions[n].Order) {
+			candidate = true
+			break
+		}
+	}
+	if !candidate {
+		return definitions, nil // nothing can be finished: no ledger read
+	}
+	snapshot, err := s.AccountStore.Snapshot(ctx)
+	if err != nil {
+		return nil, err
+	}
+	type key struct {
+		strategy ledger.StrategyID
+		lot      ledger.VirtualLotID
+	}
+	live := make(map[key]bool)
+	for _, lot := range snapshot.Lots {
+		if lot.SignedSteps != 0 {
+			live[key{lot.Strategy, lot.ID}] = true
+		}
+	}
+	for _, order := range snapshot.Orders {
+		if store.TerminalOrder(string(order.State)) {
+			continue
+		}
+		for _, allocation := range order.Intent.Allocations {
+			live[key{allocation.Strategy, allocation.Lot}] = true
+		}
+	}
+	kept := definitions[:0:0]
+	for _, definition := range definitions {
+		order := definition.Order
+		if !finished(&order) || live[key{order.Strategy, order.Lot}] {
+			kept = append(kept, definition)
+		}
+	}
+	return kept, nil
 }

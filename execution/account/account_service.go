@@ -103,6 +103,7 @@ type SharedAccount struct {
 	Executor             *OwnerExecutor         `json:"-"`
 	Opts                 SharedExecutionOptions `json:"-"`
 	Ready                bool                   `json:"-"`
+	pruneFinishedPending bool                   // replay: a pending tick drops definitions of finished lots from the book
 	PolicyCancellationID string                 `json:"-"` // only set while the serialized cancellation is executing
 	closed               bool
 	closeErr             error
