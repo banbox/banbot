@@ -38,9 +38,11 @@ Statically validates a backtest configuration the way a submission does, without
 | `problems[].code` | Stable rule code, never reworded |
 | `problems[].field` | Configuration path the rule rejected (`markets.crypto.venue`, `run_policy[0].name`, `leverage`); empty when the problem is not about one field |
 | `problems[].message` | Human text, redacted: connection strings and credential values are masked or left out |
-| `problems[].severity` | `error` or `warning`; warnings (`data_not_checked`, `factor_definition_not_checked`) do not make `ok` false |
+| `problems[].severity` | `error` or `warning`; warnings (`data_not_checked`, `factor_definition_not_checked`, `secret_in_user_config`) do not make `ok` false |
 
 Problems come from layers that run in order: loading (YAML, unknown keys, types, time range), schema (enums, ranges, required), policies and markets (`NormalizeRuntime` on a copy), then the backtest preflight (strategy names, factor definitions). A later layer runs only when the earlier ones pass; each layer reports all of its problems it can find together.
+
+`--user-level` treats the `--config` files and `--config-data` as user-level configuration: each literal credential in them yields the warning `secret_in_user_config` (`field` is a config path, the message holds no value; values from `${VAR}` are not reported; see [Configuration](./configuration.md#credentials-and-environment-variables)). An unset `${VAR}` is the error `env_var_missing`, an invalid reference `env_var_invalid`; messages name only the field and the variable.
 
 `--skip-strategy-names` leaves out the checks that need compiled strategies: registered time-series strategy names (`strategy_not_found`) and the Go builder of a factor definition (`definition_not_found`; the factor rules behind it are skipped with the warning `factor_definition_not_checked`). Every pure configuration rule still runs, so a site can pre-check a configuration without the strategy binary.
 
@@ -48,7 +50,7 @@ Codes (the list grows; unknown codes must be treated as an opaque `error`):
 
 | Layer | Codes |
 | --- | --- |
-| Load | `config_not_yaml`, `yaml_syntax`, `datadir_required`, `unknown_key`, `invalid_value`, `time_invalid`, `time_range_required`, `config_invalid` (a rule without its own code) |
+| Load | `config_not_yaml`, `yaml_syntax`, `datadir_required`, `unknown_key`, `invalid_value`, `time_invalid`, `time_range_required`, `env_var_missing`, `env_var_invalid`, `secret_in_user_config` (warning), `config_invalid` (a rule without its own code) |
 | Schema | `required`, `enum_invalid`, `below_min`, `above_max`, `not_a_number`, `advanced_unknown_field`, `advanced_invalid` |
 | Policies | `policy_name_required`, `policy_engine_unsupported`, `policy_factor_override`, `policy_key_conflict`, `strategy_id_duplicate`, `capital_weight_invalid`, `capital_weight_missing`, `capital_weight_sum`, `policy_roll_unknown`, `account_unknown`, `account_not_tradable` |
 | Markets | `markets_required`, `market_label_invalid`, `market_venue_required`, `market_venue_conflict`, `venue_unknown`, `venue_no_klines`, `venue_no_trading`, `profile_required`, `profile_unknown`, `market_type_unknown`, `market_adjust_unknown`, `market_filter_unknown`, `market_unknown`, `base_currency_required`, `account_venue_invalid` |

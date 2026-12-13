@@ -48,7 +48,7 @@
 | `config/universe.go` | `UniverseConfig`（`markets.<label>.universe` 与 `run_policy[].universe`：producer `symbols`/`index`/`future`/`producer`+`args`，排名 `top_by`/`max`/`min_value`/`back_period`，`filters`）、`FutureUniverseConfig`、`UniverseOf`、`normalizeUniverses` 校验 |
 | `config/roll.go` | `RollConfig`（`markets.<label>.roll`：`rule` lead/calendar/venue、`rank`、`lead_days`、`expiry_days`、`guard_days`、`close_retry_bars`）与策略级 `roll` 取值常量 `RollPolicyAuto/Manual/CloseOnly`、`RollPolicyOf` |
 | `config/api_security.go` `config/approval_real.go` | 实盘 API 登录防护/PoW 验证码/凭据强度的默认值与解析；MCP 审批规则的动作清单、有效期窗口与真实账户限额校验（见 08） |
-| `config/raw.go` | `Raw`、`FieldOrigin`（`Source/Kind/Env`）、`LoadRaw`/`ParseRaw`、分层读取与合并（`parseRawLayers`、`configDocument`、`mergeConfigLayer`、`recordLayerOrigins`、`${VAR}` 展开的 env 来源）、`Raw.decode`（拆出账户执行键、按 tag 拒绝未知键、解码策略） |
+| `config/raw.go` | `Raw`、`FieldOrigin`（`Source/Kind/Env`）、`LoadRaw`/`ParseRaw`、分层读取与合并（`parseRawLayers`、`configDocument`、`mergeConfigLayer`、`recordLayerOrigins`、`${VAR}` 展开的 env 来源、`parseRawLayers` 的用户级层标记）、`Raw.decode`（拆出账户执行键、按 tag 拒绝未知键、解码策略） |
 | `config/spec.go` | `Spec`：`View/DataDir/StrategyDir/Location/ParsePath/DefaultAccount`、派生（`Derive/DeriveForRun/WithDirs/Clone/WithExecutionMode`）、`ForRuntime`、`EffectiveYAML`、`Hash`、`ResolvePath`、`Origin(s)`、`Resolve`（运行时解析品种名的唯一就地写入点）、`MarshalYAML`；`Raw.Spec`、`LoadSpec`、`ParseSpec`、`ParseSpecFiles`、`LoadRuntimeSpec` |
 | `config/market_rules.go` | `MarketRules`（`markets.<label>.rules`：`class`/`symbols` 原始补丁，`Raw()` 取出后由 `rule.ParseMarketPatches` 解析为 `rule.Patch`，语义见 `10_rule.md`） |
 | `config/shallow.go` | `normalizeConfigLayer`（处理 `engine`、`factor` 块展开、`execution.accounts` 别名、密码规范化）；`normalizeMarketLayer`（拒绝已移除的根键 `removedRootKeys` 与嵌套在场所名下的账户凭据、把标量写法的 `asset/kind/quote/settle` 与策略 `markets` 规范为列表）；市场、账户、规则的未知键由 tag 驱动的已知键检查报告 |
@@ -185,7 +185,8 @@
 4. `readRaw`（`config/raw.go`）读取文件，拒绝 `.json`；`parseRawLayers` 逐层处理：
    - `configDocument`：要求单个 YAML 文档、根为 mapping、不能有重复键、根上没有因子引擎键；`config_version` 只能是整数 1/2 且被忽略。
    - `extractLLMSection`：单独抽出 `llm_models`（经 `SubstituteEnvValue`（`config/llm_models.go`））。模型的 `agent_share_trading_data` 缺省为 `false`，需在助手实际使用的模型上显式开启，模型继承不传递此权限。
-   - `os.ExpandEnv` 作用在整段原始文本上后再 Unmarshal（见文末“已知限制与设计取舍”）；展开前后文本不同的叶子在来源里记 `Env: true`。
+   - `expandLayerEnv`（`config/envexpand.go`）：YAML 解码成 `yaml.Node` 后对每个字符串**值**做 `${VAR}` / `${VAR:-default}` 展开（映射键、注释、结构不展开；`$${` 是字面 `${`，裸 `$` 与 `$VAR` 不展开）；未加引号的标量展开后按文本重新定型（`port: ${PORT}` 得整数），引号标量保持字符串。变量未设置或为空且无默认值是 `env_var_missing`，引用语法不合法是 `env_var_invalid`（类型化 `config.Issue`，字段为值的路径，消息只含变量名、不含值；一份文档的全部问题一并返回）。宽松解析（已存快照）把这些问题降为警告并展开为空串。展开自 `${VAR}` 的叶子在来源里记 `Env: true`。
+   - 用户级层（`LoadOptions.UserLevel`，`tool validate-config --user-level`）：除数据目录默认文件外，所有 `--config` 文件与 `--config-data` 为用户级，`userLevelSecrets`（`config/user_level.go`）把其中的字面凭据（键名含 secret/password/token/api_key 等、`accounts.*.prod|test` 下除 `uid` 外的值、带内嵌凭据的 URL）报为警告 `secret_in_user_config`（`Spec.LayerIssues()`；来自 `${VAR}` 的值、`*_env`/`*_file` 键不报）。
    - `normalizeConfigLayer`（`config/shallow.go`）：去掉 `config_version`，展开 `factor` 块为扁平键，处理 `execution.accounts` 别名，规范密码为文本。
    - `validateLayerSections`：data/execution/accounts/run_policy 的结构与允许键校验（`advanced.go` 的声明式表）。
    - `recordLayerOrigins` 记录每个字段的来源；`mergeConfigLayer` 合并（`noExtends` 键整块替换，`timerange` 与 `time_start/time_end` 互斥）。
@@ -391,6 +392,7 @@ Runtime 路径不读取下列状态；它们服务于无 Runtime 的命令行维
 ### 密钥处理（当前实现）
 
 - 凭据只存在于 `accounts.<name>.prod|test`（`ApiSecretConfig`）；`Config.Desensitize()`（用于结果落盘与展示的配置副本）丢弃账户的整个 `prod/test`、`venues`、市场 `options`、`database.url`、通知渠道的 secret/token、`signal_push.secret`、`api_server.jwt_secret_key`、`api_server.users[*].{pwd,pwd_hash}` 与 `llm_models.*.api_key` 等；`EffectiveYAML(true)` 经 `redactAccountCredentials` 遮蔽除 `uid` 外的凭据字段与 `extra` 的每个值。
+- 凭据的位置分两级：用户级 YAML 只写 `markets`、`run_policy`、`data`、`execution` 等策略与数据选择；`venues`、`accounts`、`database`、通知渠道等凭据与账户绑定放 worker 本地 `config.local.yml`，或在任一层用 `${VAR}` 引用环境变量。层顺序固定为 `config.yml` → `config.local.yml` → 各 `--config`（按出现顺序）→ `--config-data`，后者覆盖前者。`Desensitize()` 对通知渠道（含账户级 `rpc_channels`）丢弃名含 secret/token/password/key 等的键及 `corp_id/chat_id/agent_id/url/proxy/touser/webhook/key`；回测/优化/组合结果里写出的配置快照都经它。
 - 配置问题与日志经 `config.RedactText`（连接串）与 `Scrub(msg, Spec.SecretValues())` 清洗；Web 设置 YAML（`web/workspace/setup/yaml.go`）遮蔽敏感键名。
 - `scripts/china.py` 的 tushare token 来自环境变量 `TUSHARE_TOKEN`；密钥不得写入代码库。
 
@@ -402,7 +404,7 @@ Runtime 路径不读取下列状态；它们服务于无 Runtime 的命令行维
 | --- | --- |
 | `BanDataDir` / `--datadir` | 数据目录（配置、日志、K 线、输出的根） |
 | `BanStratDir` | 策略目录 |
-| 环境变量展开 | `config` 文本内的 `${VAR}` / `$VAR` 会被展开（见文末“已知限制与设计取舍”） |
+| 环境变量展开 | 配置各层字符串值内的 `${VAR}` / `${VAR:-默认}` 在 YAML 解码后展开（`config/envexpand.go`，见 §1）；未设置报 `env_var_missing`；`$${` 转义；`$VAR` 不展开 |
 
 ### 顶层配置键（节选，`config/types.go`）
 
@@ -585,7 +587,7 @@ Runtime 路径不读取下列状态；它们服务于无 Runtime 的命令行维
 
 ## 已知限制与设计取舍
 
-- 配置中的 `os.ExpandEnv` 作用于整段原文（含注释与密码里的字面量 `$`）；改为值级展开会让未加引号的 `port: ${PORT}` 变成字符串，因此保持整段展开。`llm_models` 段由 `extractLLMSection` 另行做值级展开。
+- `${VAR}` 只对字符串值展开，注释和键里的 `$` 不受影响；含字面 `${` 的值写 `$${`。检视服务文件与 `llm_models` 段经 `SubstituteEnvVars`，未设置的变量展开为默认值或空串而不报错。`tool config-upgrade` 不展开引用（按 YAML 节点改写，输出保留 `${VAR}` 原文），其有效性检查对本机未定义的变量代入占位默认值，不把它当作配置问题。
 - 进程级状态清单见「进程与运行时」：`core.SysLang`、版本常量、语言消息表等；熔断开关、进程登记、脚本接线、BanIO 连接、数据/策略目录已不是包级状态（熔断开关与进程登记、脚本接线由 `entry.Root` 持有，BanIO 连接由创建者持有，目录只读环境变量）；`orm` 没有进程级默认配置与默认存储。
 - `State.Mode()/IsLive()/IsBacktest()/IsReal()` 与 `ParallelOnBar()/ConcurNum()/NumTaCache()` 是供热路径直接读取的私有字段，读取不加锁，只在构造期（Option）或装配期 setter 写入。
 - `scripts/china.py` 的 tushare token 从环境变量 `TUSHARE_TOKEN` 读取，端点可用 `TUSHARE_HTTP_URL` 覆盖，密钥不得写入代码库。
