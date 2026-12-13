@@ -6,6 +6,8 @@ import (
 	"math"
 	"math/rand"
 
+	"github.com/banbox/banbot/stats"
+
 	stat "github.com/banbox/banbot/factor/stat"
 )
 
@@ -39,7 +41,7 @@ func afmlImportanceSummary(values []float64) FeatureImportance {
 	r := FeatureImportance{Mean: math.NaN(), StdError: math.NaN(), FoldValues: append([]float64(nil), values...)}
 	mean, m2, n := 0., 0., 0.
 	for _, v := range values {
-		if !afmlFinite(v) {
+		if !stats.IsFinite(v) {
 			continue
 		}
 		n++
@@ -92,13 +94,13 @@ func PurgedFeatureImportance(x [][]float64, y, classes []int, weights []float64,
 			return r, errors.New("afml: inconsistent importance rows")
 		}
 		for _, v := range row {
-			if !afmlFinite(v) {
+			if !stats.IsFinite(v) {
 				return r, errors.New("afml: nonfinite importance feature")
 			}
 		}
 	}
 	for _, w := range weights {
-		if !afmlFinite(w) || w < 0 {
+		if !stats.IsFinite(w) || w < 0 {
 			return r, errors.New("afml: invalid importance weight")
 		}
 	}

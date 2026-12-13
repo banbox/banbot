@@ -3,6 +3,8 @@ package afml
 import (
 	"errors"
 	"math"
+
+	"github.com/banbox/banbot/stats"
 )
 
 func validatePositionSeries(times []int64, positions []float64) error {
@@ -10,7 +12,7 @@ func validatePositionSeries(times []int64, positions []float64) error {
 		return errors.New("afml: invalid target-position series")
 	}
 	for i, at := range times {
-		if at < 0 || (i > 0 && at <= times[i-1]) || !afmlFinite(positions[i]) {
+		if at < 0 || (i > 0 && at <= times[i-1]) || !stats.IsFinite(positions[i]) {
 			return errors.New("afml: position series requires increasing nonnegative times and finite values")
 		}
 	}
@@ -70,7 +72,7 @@ func PositionHoldingPeriod(times []int64, positions []float64) (HoldingPeriodRep
 		if !same {
 			entry = elapsed
 		}
-		if !afmlFinite(r.ClosedQuantity) || !afmlFinite(weightedDuration) {
+		if !stats.IsFinite(r.ClosedQuantity) || !stats.IsFinite(weightedDuration) {
 			return r, errors.New("afml: holding period overflow")
 		}
 	}
@@ -89,7 +91,7 @@ func NormalizedHHI(values []float64) (float64, error) {
 	}
 	scale, sign := 0., 0
 	for _, value := range values {
-		if !afmlFinite(value) {
+		if !stats.IsFinite(value) {
 			return 0, errors.New("afml: nonfinite concentration input")
 		}
 		if value != 0 {
@@ -145,7 +147,7 @@ func SourceDrawdownEpisodes(times []int64, values []float64, dollars bool) ([]So
 			}
 			dd = 1 - minimum/peak
 		}
-		if !afmlFinite(dd) {
+		if !stats.IsFinite(dd) {
 			return errors.New("afml: drawdown overflow")
 		}
 		out = append(out, SourceDrawdownEpisode{PeakAt: peakAt, HighWater: peak, Minimum: minimum, Drawdown: dd})

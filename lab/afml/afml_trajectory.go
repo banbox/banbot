@@ -6,6 +6,8 @@ import (
 	"math"
 	"math/big"
 
+	"github.com/banbox/banbot/stats"
+
 	"gonum.org/v1/gonum/mat"
 )
 
@@ -53,7 +55,7 @@ func validateTrajectory(params []TrajectoryHorizon, initial []float64) error {
 	}
 	gross := 0.
 	for _, v := range initial {
-		if !afmlFinite(v) {
+		if !stats.IsFinite(v) {
 			return errors.New("afml: invalid initial allocation")
 		}
 		gross += math.Abs(v)
@@ -67,7 +69,7 @@ func validateTrajectory(params []TrajectoryHorizon, initial []float64) error {
 		}
 		sym := mat.NewSymDense(n, nil)
 		for i := 0; i < n; i++ {
-			if len(p.Covariance[i]) != n || !afmlFinite(p.Mean[i]) || !afmlFinite(p.Cost[i]) || p.Cost[i] < 0 {
+			if len(p.Covariance[i]) != n || !stats.IsFinite(p.Mean[i]) || !stats.IsFinite(p.Cost[i]) || p.Cost[i] < 0 {
 				return errors.New("afml: invalid trajectory forecast")
 			}
 		}
@@ -75,7 +77,7 @@ func validateTrajectory(params []TrajectoryHorizon, initial []float64) error {
 		for i := 0; i < n; i++ {
 			for j := 0; j <= i; j++ {
 				a, b := p.Covariance[i][j], p.Covariance[j][i]
-				if !afmlFinite(a) || !afmlFinite(b) || math.Abs(a-b) > 1e-12*math.Max(1, math.Max(math.Abs(a), math.Abs(b))) {
+				if !stats.IsFinite(a) || !stats.IsFinite(b) || math.Abs(a-b) > 1e-12*math.Max(1, math.Max(math.Abs(a), math.Abs(b))) {
 					return errors.New("afml: invalid trajectory covariance symmetry")
 				}
 				sym.SetSym(i, j, (a+b)/2)
@@ -124,7 +126,7 @@ func EvaluateTrajectory(params []TrajectoryHorizon, initial []float64, weights [
 		}
 		gross := 0.
 		for _, v := range w {
-			if !afmlFinite(v) {
+			if !stats.IsFinite(v) {
 				return TrajectoryResult{}, errors.New("afml: invalid trajectory weight")
 			}
 			gross += math.Abs(v)
@@ -139,11 +141,11 @@ func EvaluateTrajectory(params []TrajectoryHorizon, initial []float64, weights [
 		r.Weights[h] = append([]float64(nil), w...)
 		prev = w
 	}
-	if !afmlFinite(r.ExpectedReturn) || !afmlFinite(r.Variance) || r.Variance <= 0 {
+	if !stats.IsFinite(r.ExpectedReturn) || !stats.IsFinite(r.Variance) || r.Variance <= 0 {
 		return TrajectoryResult{}, errors.New("afml: undefined trajectory Sharpe")
 	}
 	r.Sharpe = r.ExpectedReturn / math.Sqrt(r.Variance)
-	if !afmlFinite(r.Sharpe) {
+	if !stats.IsFinite(r.Sharpe) {
 		return TrajectoryResult{}, errors.New("afml: nonfinite trajectory Sharpe")
 	}
 	return r, nil
@@ -219,7 +221,7 @@ func OptimizeTrajectory(ctx context.Context, params []TrajectoryHorizon, initial
 				return nil
 			}
 			sr := mean / math.Sqrt(variance)
-			if !afmlFinite(sr) {
+			if !stats.IsFinite(sr) {
 				return errors.New("afml: trajectory arithmetic overflow")
 			}
 			if !found || sr > best.Sharpe {
@@ -241,7 +243,7 @@ func OptimizeTrajectory(ctx context.Context, params []TrajectoryHorizon, initial
 		for k, v := range mesh {
 			indices[t] = k
 			m, q, _ := trajectoryStep(params[t], prev, v)
-			if !afmlFinite(m) || !afmlFinite(q) || !afmlFinite(mean+m) || !afmlFinite(variance+q) {
+			if !stats.IsFinite(m) || !stats.IsFinite(q) || !stats.IsFinite(mean+m) || !stats.IsFinite(variance+q) {
 				return errors.New("afml: trajectory arithmetic overflow")
 			}
 			if err := search(t+1, v, mean+m, variance+q); err != nil {
@@ -289,7 +291,7 @@ func StaticTrajectory(params []TrajectoryHorizon, initial []float64) (Trajectory
 		for _, x := range weights[h] {
 			gross += math.Abs(x)
 		}
-		if gross == 0 || !afmlFinite(gross) {
+		if gross == 0 || !stats.IsFinite(gross) {
 			return TrajectoryResult{}, errors.New("afml: static trajectory has no allocation direction")
 		}
 		for i := range weights[h] {

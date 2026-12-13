@@ -6,10 +6,10 @@ import (
 	"errors"
 	"math"
 
+	"github.com/banbox/banbot/stats"
+
 	"github.com/banbox/banbot/quant/risk"
 )
-
-func finite(x float64) bool { return !math.IsNaN(x) && !math.IsInf(x, 0) }
 
 // MeanStd returns the arithmetic mean and standard deviation, with explicit
 // degrees of freedom. Constant samples return zero scale, never a fake z-score.
@@ -19,7 +19,7 @@ func MeanStd(values []float64, ddof int) (mean, std float64, err error) {
 	}
 	var m2 float64
 	for i, x := range values {
-		if !finite(x) {
+		if !stats.IsFinite(x) {
 			return 0, 0, errors.New("stat: nonfinite sample")
 		}
 		delta := x - mean
@@ -27,7 +27,7 @@ func MeanStd(values []float64, ddof int) (mean, std float64, err error) {
 		m2 += delta * (x - mean)
 	}
 	std = math.Sqrt(math.Max(0, m2) / float64(len(values)-ddof))
-	if !finite(mean) || !finite(std) {
+	if !stats.IsFinite(mean) || !stats.IsFinite(std) {
 		return 0, 0, errors.New("stat: sample overflow")
 	}
 	return
@@ -75,7 +75,7 @@ func Regress(y []float64, exposures [][]float64, intercept bool) (Regression, er
 			fit += out.Beta[j] * value
 		}
 		out.Residuals[i] = y[i] - fit
-		if !finite(out.Residuals[i]) {
+		if !stats.IsFinite(out.Residuals[i]) {
 			return Regression{}, errors.New("stat: residual overflow")
 		}
 	}
@@ -133,16 +133,16 @@ type KalmanObservation struct {
 // The Joseph covariance update preserves symmetry. Noise variances must be
 // estimated or declared by the caller; this method does not pretend to fit MLE.
 func (k *KalmanPair) Observe(x, y float64) (KalmanObservation, error) {
-	if !finite(x) || !finite(y) || !finite(k.ProcessVariance) || !finite(k.ObservationVariance) || k.ProcessVariance < 0 || k.ObservationVariance <= 0 {
+	if !stats.IsFinite(x) || !stats.IsFinite(y) || !stats.IsFinite(k.ProcessVariance) || !stats.IsFinite(k.ObservationVariance) || k.ProcessVariance < 0 || k.ObservationVariance <= 0 {
 		return KalmanObservation{}, errors.New("stat: invalid Kalman observation/noise")
 	}
 	p := k.Covariance
 	for i := range 2 {
-		if !finite(k.Beta[i]) {
+		if !stats.IsFinite(k.Beta[i]) {
 			return KalmanObservation{}, errors.New("stat: nonfinite Kalman state")
 		}
 		for j := range 2 {
-			if !finite(p[i][j]) {
+			if !stats.IsFinite(p[i][j]) {
 				return KalmanObservation{}, errors.New("stat: nonfinite covariance")
 			}
 		}
@@ -168,7 +168,7 @@ func (k *KalmanPair) Observe(x, y float64) (KalmanObservation, error) {
 	s := h[0]*ph[0] + ph[1] + k.ObservationVariance
 	prediction := x*k.Beta[0] + k.Beta[1]
 	e := y - prediction
-	if !finite(s) || s <= 0 || !finite(e) {
+	if !stats.IsFinite(s) || s <= 0 || !stats.IsFinite(e) {
 		return KalmanObservation{}, errors.New("stat: innovation overflow")
 	}
 	gain := [2]float64{ph[0] / s, ph[1] / s}
@@ -183,7 +183,7 @@ func (k *KalmanPair) Observe(x, y float64) (KalmanObservation, error) {
 				}
 			}
 			covariance[i][j] += gain[i] * gain[j] * k.ObservationVariance
-			if !finite(covariance[i][j]) || !finite(updated[i]) {
+			if !stats.IsFinite(covariance[i][j]) || !stats.IsFinite(updated[i]) {
 				return KalmanObservation{}, errors.New("stat: update overflow")
 			}
 		}
@@ -198,7 +198,7 @@ func (k *KalmanPair) Observe(x, y float64) (KalmanObservation, error) {
 func pairPSD(p [2][2]float64) bool {
 	for i := range 2 {
 		for j := range 2 {
-			if !finite(p[i][j]) {
+			if !stats.IsFinite(p[i][j]) {
 				return false
 			}
 		}

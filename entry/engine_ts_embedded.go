@@ -49,7 +49,17 @@ func buildTimeSeriesLiveConfigs(spec *config.Spec) (map[string]runner.Config, er
 			if _, exists := result[account]; exists {
 				continue
 			}
-			c := runner.Config{AccountID: account, ExpiryMS: 60_000, FundingSource: "execution_funding"}
+			c := runner.Config{
+				AccountConfig: runner.AccountConfig{
+					AccountID: account,
+				},
+				DecisionConfig: runner.DecisionConfig{
+					ExpiryMS: 60_000,
+				},
+				InputConfig: runner.InputConfig{
+					FundingSource: "execution_funding",
+				},
+			}
 			c.Manifest.Costs.FundingPolicy, _ = accountExecutionFields(u, account)["funding_policy"].(string)
 			if err := applyAccountExecutionConfig(spec, account, &c.Execution); err != nil {
 				return nil, fmt.Errorf("time-series execution: account %s: %w", account, err)

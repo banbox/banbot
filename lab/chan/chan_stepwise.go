@@ -5,8 +5,11 @@ import (
 	"math"
 	"slices"
 
-	stat "github.com/banbox/banbot/factor/stat"
+	"github.com/banbox/banbot/stats"
+
 	"gonum.org/v1/gonum/stat/distuv"
+
+	stat "github.com/banbox/banbot/factor/stat"
 )
 
 type StepwiseConfig struct {
@@ -25,12 +28,12 @@ func (m LinearSelection) Predict(row []float64) (float64, error) {
 		return 0, fmt.Errorf("chan: invalid selected model")
 	}
 	for j, index := range m.Features {
-		if index < 0 || index >= len(row) || !finite(row[index]) {
+		if index < 0 || index >= len(row) || !stats.IsFinite(row[index]) {
 			return 0, fmt.Errorf("chan: invalid selected feature")
 		}
 		out += m.Regression.Beta[j] * row[index]
 	}
-	if !finite(out) {
+	if !stats.IsFinite(out) {
 		return 0, fmt.Errorf("chan: selected prediction overflow")
 	}
 	return out, nil
@@ -41,11 +44,11 @@ func FitSelectedLinear(x [][]float64, y []float64, features []int) (LinearSelect
 		return LinearSelection{}, fmt.Errorf("chan: invalid selected regression data")
 	}
 	for i, row := range x {
-		if len(row) != len(x[0]) || !finite(y[i]) {
+		if len(row) != len(x[0]) || !stats.IsFinite(y[i]) {
 			return LinearSelection{}, fmt.Errorf("chan: invalid selected regression rows")
 		}
 		for _, v := range row {
-			if !finite(v) {
+			if !stats.IsFinite(v) {
 				return LinearSelection{}, fmt.Errorf("chan: nonfinite selected regression feature")
 			}
 		}
@@ -89,7 +92,7 @@ func selectedSSE(m LinearSelection) float64 {
 // StepwiseLinear alternates forward additions and backward removals. P-value
 // mode uses nested partial-F tests; AIC/BIC modes compare Gaussian fit criteria.
 func StepwiseLinear(x [][]float64, y []float64, c StepwiseConfig) (LinearSelection, error) {
-	if c.MaxSteps < 1 || c.MaxSteps > 10000 || (c.Criterion != "pvalue" && c.Criterion != "bic" && c.Criterion != "aic") || !finite(c.EnterP) || !finite(c.RemoveP) || c.EnterP <= 0 || c.EnterP >= 1 || c.RemoveP <= c.EnterP || c.RemoveP >= 1 {
+	if c.MaxSteps < 1 || c.MaxSteps > 10000 || (c.Criterion != "pvalue" && c.Criterion != "bic" && c.Criterion != "aic") || !stats.IsFinite(c.EnterP) || !stats.IsFinite(c.RemoveP) || c.EnterP <= 0 || c.EnterP >= 1 || c.RemoveP <= c.EnterP || c.RemoveP >= 1 {
 		return LinearSelection{}, fmt.Errorf("chan: invalid stepwise configuration")
 	}
 	current, err := FitSelectedLinear(x, y, nil)

@@ -35,10 +35,23 @@ func TestConfiguredTakerFeeForTimeSeriesDryRun(t *testing.T) {
 			t.Fatalf("%s: fee=%v err=%v", name, got, err)
 		}
 	}
-	if !pureTimeSeriesAccount([]runner.Config{{AccountID: "a"}}) {
+	if !pureTimeSeriesAccount([]runner.Config{{
+		AccountConfig: runner.AccountConfig{
+			AccountID: "a",
+		},
+	}}) {
 		t.Fatal("an account without factor strategies is a time-series account")
 	}
-	if pureTimeSeriesAccount([]runner.Config{{AccountID: "a"}, {AccountID: "a", StrategyID: "factor"}}) {
+	if pureTimeSeriesAccount([]runner.Config{{
+		AccountConfig: runner.AccountConfig{
+			AccountID: "a",
+		},
+	}, {
+		AccountConfig: runner.AccountConfig{
+			AccountID:  "a",
+			StrategyID: "factor",
+		},
+	}}) {
 		t.Fatal("a factor strategy brings its own cost model")
 	}
 	if pureTimeSeriesAccount(nil) {

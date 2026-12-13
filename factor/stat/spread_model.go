@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"math"
+
+	"github.com/banbox/banbot/stats"
 )
 
 const (
@@ -40,7 +42,7 @@ func (c SpreadModelConfig) Normalize() (SpreadModelConfig, error) {
 	if c.Window < 3 {
 		return c, errors.New("stat: spread model window must be at least 3")
 	}
-	if !finite(c.KalmanDelta) {
+	if !stats.IsFinite(c.KalmanDelta) {
 		return c, errors.New("stat: kalman delta must be finite")
 	}
 	if c.KalmanDelta == 0 {
@@ -49,7 +51,7 @@ func (c SpreadModelConfig) Normalize() (SpreadModelConfig, error) {
 	if c.KalmanDelta <= 0 || c.KalmanDelta >= 1 {
 		return c, errors.New("stat: kalman delta must be in (0, 1)")
 	}
-	if !finite(c.KalmanVe) {
+	if !stats.IsFinite(c.KalmanVe) {
 		return c, errors.New("stat: kalman observation variance must be finite")
 	}
 	if c.KalmanVe == 0 {
@@ -182,7 +184,7 @@ func nonCopulaEstimate(p SpreadPoint, notionalBeta, scaleStd float64) SpreadEsti
 
 // ObserveLog consumes one aligned pair of log prices (lx = ln(X), ly = ln(Y)) at the closed decision bar.
 func (e *SpreadEstimator) ObserveLog(lx, ly float64) (SpreadEstimate, bool) {
-	if !finite(lx) || !finite(ly) {
+	if !stats.IsFinite(lx) || !stats.IsFinite(ly) {
 		return SpreadEstimate{}, false
 	}
 	switch e.cfg.Model {
@@ -197,7 +199,7 @@ func (e *SpreadEstimator) ObserveLog(lx, ly float64) (SpreadEstimate, bool) {
 
 	case SpreadModelRawOLS:
 		px, py := math.Exp(lx), math.Exp(ly)
-		if !finite(px) || !finite(py) || px <= 0 || py <= 0 {
+		if !stats.IsFinite(px) || !stats.IsFinite(py) || px <= 0 || py <= 0 {
 			return SpreadEstimate{}, false
 		}
 		p, ok := e.ols.Observe(px, py)
@@ -207,7 +209,7 @@ func (e *SpreadEstimator) ObserveLog(lx, ly float64) (SpreadEstimate, bool) {
 		}
 		notionalBeta := p.Beta * (px / py)
 		scaleStd := p.Std / py
-		if !finite(notionalBeta) || !finite(scaleStd) || scaleStd <= 0 {
+		if !stats.IsFinite(notionalBeta) || !stats.IsFinite(scaleStd) || scaleStd <= 0 {
 			e.lastReady = false
 			return SpreadEstimate{}, false
 		}
@@ -235,12 +237,12 @@ func (e *SpreadEstimator) ObserveLog(lx, ly float64) (SpreadEstimate, bool) {
 func (e *SpreadEstimator) observeCopula(lx, ly float64) (SpreadEstimate, bool) {
 	olsP, olsOK := e.ols.Observe(lx, ly)
 	cp, copOK := e.copula.Observe(lx, ly)
-	if !copOK || !finite(olsP.Beta) {
+	if !copOK || !stats.IsFinite(olsP.Beta) {
 		e.lastReady = false
 		return SpreadEstimate{}, false
 	}
 	scaleStd := olsP.Std
-	if !olsOK || !finite(scaleStd) || scaleStd <= 1e-12 {
+	if !olsOK || !stats.IsFinite(scaleStd) || scaleStd <= 1e-12 {
 		scaleStd = 1e-4
 	}
 	p := SpreadPoint{
@@ -305,7 +307,7 @@ func (e *SpreadEstimator) observeTLS(lx, ly float64) (SpreadEstimate, bool) {
 	} else {
 		beta = (2 * vxy) / (disc - diff)
 	}
-	if !finite(beta) {
+	if !stats.IsFinite(beta) {
 		e.lastReady = false
 		return SpreadEstimate{}, false
 	}
@@ -316,7 +318,7 @@ func (e *SpreadEstimator) observeTLS(lx, ly float64) (SpreadEstimate, bool) {
 		ssr += r * r
 	}
 	std := math.Sqrt(math.Max(0, ssr) / (nf - 2))
-	if std <= 1e-12 || !finite(std) {
+	if std <= 1e-12 || !stats.IsFinite(std) {
 		e.lastReady = false
 		return SpreadEstimate{}, false
 	}
@@ -324,7 +326,7 @@ func (e *SpreadEstimator) observeTLS(lx, ly float64) (SpreadEstimate, bool) {
 	resid := cy - cAlpha - beta*cx
 	z := resid / std
 	scaleStd := std / math.Hypot(1, beta)
-	if !finite(alpha) || !finite(resid) || !finite(z) || !finite(scaleStd) || scaleStd <= 0 {
+	if !stats.IsFinite(alpha) || !stats.IsFinite(resid) || !stats.IsFinite(z) || !stats.IsFinite(scaleStd) || scaleStd <= 0 {
 		e.lastReady = false
 		return SpreadEstimate{}, false
 	}
@@ -353,7 +355,7 @@ func (e *SpreadEstimator) observeKalman(lx, ly float64) (SpreadEstimate, bool) {
 		return SpreadEstimate{}, false
 	}
 	invStd := math.Sqrt(obs.Variance)
-	if invStd <= 1e-12 || !finite(invStd) {
+	if invStd <= 1e-12 || !stats.IsFinite(invStd) {
 		e.lastReady = false
 		return SpreadEstimate{}, false
 	}
@@ -361,7 +363,7 @@ func (e *SpreadEstimator) observeKalman(lx, ly float64) (SpreadEstimate, bool) {
 	slope := obs.PosteriorBeta[0]
 	cInt := obs.PosteriorBeta[1]
 	alpha := cInt + e.oy - slope*e.ox
-	if !finite(z) || !finite(slope) || !finite(alpha) {
+	if !stats.IsFinite(z) || !stats.IsFinite(slope) || !stats.IsFinite(alpha) {
 		e.lastReady = false
 		return SpreadEstimate{}, false
 	}
@@ -372,7 +374,7 @@ func (e *SpreadEstimator) observeKalman(lx, ly float64) (SpreadEstimate, bool) {
 
 func (e *SpreadEstimator) observeRatio(lx, ly float64) (SpreadEstimate, bool) {
 	ratio := math.Exp(ly - lx)
-	if !finite(ratio) || ratio <= 0 {
+	if !stats.IsFinite(ratio) || ratio <= 0 {
 		return SpreadEstimate{}, false
 	}
 	if e.count < e.n {
@@ -392,7 +394,7 @@ func (e *SpreadEstimator) observeRatio(lx, ly float64) (SpreadEstimate, bool) {
 	resid := ratio - mean
 	z := resid / std
 	scaleStd := std / ratio
-	if !finite(z) || !finite(scaleStd) || scaleStd <= 0 {
+	if !stats.IsFinite(z) || !stats.IsFinite(scaleStd) || scaleStd <= 0 {
 		e.lastReady = false
 		return SpreadEstimate{}, false
 	}
@@ -416,7 +418,7 @@ func (e *SpreadEstimator) observeReturnDiff(lx, ly float64) (SpreadEstimate, boo
 	for k := 0; k < e.n; k++ {
 		idx := (e.pos + k) % e.n
 		d := math.Exp(e.ys[idx]-ly0) - math.Exp(e.xs[idx]-lx0)
-		if !finite(d) {
+		if !stats.IsFinite(d) {
 			e.lastReady = false
 			return SpreadEstimate{}, false
 		}
@@ -426,13 +428,13 @@ func (e *SpreadEstimator) observeReturnDiff(lx, ly float64) (SpreadEstimate, boo
 		last = d
 	}
 	std := math.Sqrt(math.Max(0, m2) / float64(e.n-1))
-	if std <= 1e-12 || !finite(mean) || !finite(std) {
+	if std <= 1e-12 || !stats.IsFinite(mean) || !stats.IsFinite(std) {
 		e.lastReady = false
 		return SpreadEstimate{}, false
 	}
 	resid := last - mean
 	z := resid / std
-	if !finite(z) {
+	if !stats.IsFinite(z) {
 		e.lastReady = false
 		return SpreadEstimate{}, false
 	}
@@ -446,7 +448,7 @@ func (e *SpreadEstimator) observeReturnDiff(lx, ly float64) (SpreadEstimate, boo
 // is defined on innovation variance ("kalman"), a fixed 1:1 dollar spread ("ratio", "return_diff"),
 // or copula conditional quantiles ("copula") return their latest model z-score directly.
 func (e *SpreadEstimator) EvalFrozenZ(lx, ly, frozenModelBeta float64) (float64, bool) {
-	if !finite(lx) || !finite(ly) || !finite(frozenModelBeta) {
+	if !stats.IsFinite(lx) || !stats.IsFinite(ly) || !stats.IsFinite(frozenModelBeta) {
 		return 0, false
 	}
 	switch e.cfg.Model {
@@ -454,7 +456,7 @@ func (e *SpreadEstimator) EvalFrozenZ(lx, ly, frozenModelBeta float64) (float64,
 		return e.ols.EvalWithBeta(lx, ly, frozenModelBeta)
 	case SpreadModelRawOLS:
 		px, py := math.Exp(lx), math.Exp(ly)
-		if !finite(px) || !finite(py) || px <= 0 || py <= 0 {
+		if !stats.IsFinite(px) || !stats.IsFinite(py) || px <= 0 || py <= 0 {
 			return 0, false
 		}
 		return e.ols.EvalWithBeta(px, py, frozenModelBeta)
@@ -465,7 +467,7 @@ func (e *SpreadEstimator) EvalFrozenZ(lx, ly, frozenModelBeta float64) (float64,
 		var mean, m2 float64
 		for i := 0; i < e.n; i++ {
 			v := e.ys[i] - frozenModelBeta*e.xs[i]
-			if !finite(v) {
+			if !stats.IsFinite(v) {
 				return 0, false
 			}
 			delta := v - mean
@@ -473,12 +475,12 @@ func (e *SpreadEstimator) EvalFrozenZ(lx, ly, frozenModelBeta float64) (float64,
 			m2 += delta * (v - mean)
 		}
 		std := math.Sqrt(math.Max(0, m2) / float64(e.n-1))
-		if std <= 1e-12 || !finite(std) {
+		if std <= 1e-12 || !stats.IsFinite(std) {
 			return 0, false
 		}
 		resid := (ly - e.oy) - frozenModelBeta*(lx-e.ox) - mean
 		z := resid / std
-		if !finite(z) {
+		if !stats.IsFinite(z) {
 			return 0, false
 		}
 		return z, true
@@ -508,7 +510,7 @@ func (e *SpreadEstimator) WindowSeries(dst []float64) ([]float64, bool) {
 		for k := 0; k < e.n; k++ {
 			idx := (e.pos + k) % e.n
 			v := e.ys[idx] - cInt - slope*e.xs[idx]
-			if !finite(v) {
+			if !stats.IsFinite(v) {
 				return dst, false
 			}
 			dst = append(dst, v)
@@ -520,7 +522,7 @@ func (e *SpreadEstimator) WindowSeries(dst []float64) ([]float64, bool) {
 		}
 		for k := 0; k < e.n; k++ {
 			v := e.ys[(e.pos+k)%e.n]
-			if !finite(v) {
+			if !stats.IsFinite(v) {
 				return dst, false
 			}
 			dst = append(dst, v)
@@ -534,7 +536,7 @@ func (e *SpreadEstimator) WindowSeries(dst []float64) ([]float64, bool) {
 		for k := 0; k < e.n; k++ {
 			idx := (e.pos + k) % e.n
 			d := math.Exp(e.ys[idx]-ly0) - math.Exp(e.xs[idx]-lx0)
-			if !finite(d) {
+			if !stats.IsFinite(d) {
 				return dst, false
 			}
 			dst = append(dst, d)
@@ -545,7 +547,7 @@ func (e *SpreadEstimator) WindowSeries(dst []float64) ([]float64, bool) {
 }
 
 func (r *RollingSpread) windowResiduals(dst []float64, beta float64) ([]float64, bool) {
-	if r.count < r.n || !finite(beta) {
+	if r.count < r.n || !stats.IsFinite(beta) {
 		return dst, false
 	}
 	nf := float64(r.n)
@@ -553,7 +555,7 @@ func (r *RollingSpread) windowResiduals(dst []float64, beta float64) ([]float64,
 	for k := 0; k < r.n; k++ {
 		idx := (r.pos + k) % r.n
 		v := r.ys[idx] - cAlpha - beta*r.xs[idx]
-		if !finite(v) {
+		if !stats.IsFinite(v) {
 			return dst, false
 		}
 		dst = append(dst, v)
@@ -568,7 +570,7 @@ func ringMeanStd(buf []float64, start, n int) (mean, std float64, ok bool) {
 	var m2 float64
 	for k := 0; k < n; k++ {
 		v := buf[(start+k)%n]
-		if !finite(v) {
+		if !stats.IsFinite(v) {
 			return 0, 0, false
 		}
 		delta := v - mean
@@ -576,7 +578,7 @@ func ringMeanStd(buf []float64, start, n int) (mean, std float64, ok bool) {
 		m2 += delta * (v - mean)
 	}
 	std = math.Sqrt(math.Max(0, m2) / float64(n-1))
-	if !finite(mean) || !finite(std) {
+	if !stats.IsFinite(mean) || !stats.IsFinite(std) {
 		return 0, 0, false
 	}
 	return mean, std, true
@@ -593,7 +595,7 @@ func HurstExponent(values []float64) (float64, error) {
 		return 0, errors.New("stat: Hurst exponent requires at least 8 observations")
 	}
 	for _, v := range values {
-		if !finite(v) {
+		if !stats.IsFinite(v) {
 			return 0, errors.New("stat: non-finite sample in Hurst exponent")
 		}
 	}
@@ -608,7 +610,7 @@ func HurstExponent(values []float64) (float64, error) {
 			sumSq += d * d
 		}
 		vLag := sumSq / float64(cnt)
-		if vLag <= 1e-24 || !finite(vLag) {
+		if vLag <= 1e-24 || !stats.IsFinite(vLag) {
 			continue
 		}
 		lx := math.Log(float64(lag))
@@ -625,7 +627,7 @@ func HurstExponent(values []float64) (float64, error) {
 		return 0, errors.New("stat: constant or degenerate sample in Hurst exponent")
 	}
 	h := sxy / sxx
-	if !finite(h) {
+	if !stats.IsFinite(h) {
 		return 0, errors.New("stat: non-finite Hurst exponent")
 	}
 	if h < 0 {
@@ -643,7 +645,7 @@ func WilderRSI(values []float64, period int) (float64, error) {
 		return 0, errors.New("stat: Wilder RSI requires period >= 2 and at least period+1 observations")
 	}
 	for _, v := range values {
-		if !finite(v) {
+		if !stats.IsFinite(v) {
 			return 0, errors.New("stat: non-finite sample in Wilder RSI")
 		}
 	}
@@ -678,7 +680,7 @@ func WilderRSI(values []float64, period int) (float64, error) {
 	}
 	rs := avgGain / avgLoss
 	rsi := 100.0 - 100.0/(1.0+rs)
-	if !finite(rsi) {
+	if !stats.IsFinite(rsi) {
 		return 0, errors.New("stat: non-finite Wilder RSI")
 	}
 	return math.Max(0, math.Min(100, rsi)), nil
@@ -730,7 +732,7 @@ func (r *RollingReturnCorr) Last() (float64, bool) {
 
 // ObserveLog consumes aligned log prices (lx = ln(X), ly = ln(Y)) at the closed decision bar.
 func (r *RollingReturnCorr) ObserveLog(lx, ly float64) (float64, bool) {
-	if r == nil || !finite(lx) || !finite(ly) {
+	if r == nil || !stats.IsFinite(lx) || !stats.IsFinite(ly) {
 		return math.NaN(), false
 	}
 	if !r.hasPrev {
@@ -766,7 +768,7 @@ func (r *RollingReturnCorr) ObserveLog(lx, ly float64) (float64, bool) {
 		return math.NaN(), false
 	}
 	corr := sxy / math.Sqrt(sxx*syy)
-	if !finite(corr) {
+	if !stats.IsFinite(corr) {
 		r.lastReady = false
 		return math.NaN(), false
 	}

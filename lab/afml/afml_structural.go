@@ -4,6 +4,8 @@ import (
 	"errors"
 	"math"
 
+	"github.com/banbox/banbot/stats"
+
 	stat "github.com/banbox/banbot/factor/stat"
 )
 
@@ -29,7 +31,7 @@ func BackwardSupADF(logValues []float64, minLength, lags int, constant string, m
 		return BackwardADFResult{}, errors.New("afml: backward ADF exceeds fit budget")
 	}
 	for _, v := range logValues {
-		if !afmlFinite(v) {
+		if !stats.IsFinite(v) {
 			return BackwardADFResult{}, errors.New("afml: backward ADF needs finite log values")
 		}
 	}
@@ -98,11 +100,11 @@ func afmlFirstCoefficientT(y []float64, x [][]float64) (float64, error) {
 		ssx += residualLevels[i] * residualLevels[i]
 	}
 	se := math.Sqrt(sse / float64(df) / ssx)
-	if !afmlFinite(se) || se <= 0 {
+	if !stats.IsFinite(se) || se <= 0 {
 		return 0, errors.New("afml: undefined structural regression standard error")
 	}
 	stat := fit.Beta[0] / se
-	if !afmlFinite(stat) {
+	if !stats.IsFinite(stat) {
 		return 0, errors.New("afml: structural regression statistic overflow")
 	}
 	return stat, nil

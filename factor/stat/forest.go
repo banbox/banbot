@@ -7,6 +7,8 @@ import (
 	"math"
 	"math/rand"
 	"sort"
+
+	"github.com/banbox/banbot/stats"
 )
 
 // RandomForestConfig declares the binary classifier's complete training policy.
@@ -54,12 +56,12 @@ func afmlForestConfig(config RandomForestConfig, features int) (RandomForestConf
 	if config.Criterion == "" {
 		config.Criterion = "gini"
 	}
-	if config.Trees < 1 || config.MaxDepth < 1 || config.MinSamplesLeaf < 1 || config.MaxFeatures < 1 || config.MaxFeatures > features || !afmlFinite(config.SampleFraction) || config.SampleFraction <= 0 || config.SampleFraction > 1 || (config.Criterion != "gini" && config.Criterion != "entropy") {
+	if config.Trees < 1 || config.MaxDepth < 1 || config.MinSamplesLeaf < 1 || config.MaxFeatures < 1 || config.MaxFeatures > features || !stats.IsFinite(config.SampleFraction) || config.SampleFraction <= 0 || config.SampleFraction > 1 || (config.Criterion != "gini" && config.Criterion != "entropy") {
 		return config, errors.New("stat: invalid random forest configuration")
 	}
 	owned := map[int]float64{0: 1, 1: 1}
 	for label, w := range config.ClassWeights {
-		if (label != 0 && label != 1) || !afmlFinite(w) || w <= 0 {
+		if (label != 0 && label != 1) || !stats.IsFinite(w) || w <= 0 {
 			return config, errors.New("stat: class weights must be positive for binary labels")
 		}
 		owned[label] = w
@@ -109,7 +111,7 @@ func trainAFMLForest(features [][]float64, labels []int, weights []float64, conf
 			return nil, errors.New("stat: forest needs consistent features and binary labels")
 		}
 		for _, x := range row {
-			if !afmlFinite(x) {
+			if !stats.IsFinite(x) {
 				return nil, errors.New("stat: forest features must be finite")
 			}
 		}
@@ -117,14 +119,14 @@ func trainAFMLForest(features [][]float64, labels []int, weights []float64, conf
 		if weights != nil {
 			w = weights[i]
 		}
-		if !afmlFinite(w) || w < 0 {
+		if !stats.IsFinite(w) || w < 0 {
 			return nil, errors.New("stat: invalid forest sample weight")
 		}
 		fitWeights[i] = w * config.ClassWeights[labels[i]]
 		if w > 0 && fitWeights[i] == 0 {
 			return nil, errors.New("stat: forest effective weight underflow")
 		}
-		if !afmlFinite(fitWeights[i]) {
+		if !stats.IsFinite(fitWeights[i]) {
 			return nil, errors.New("stat: forest weight overflow")
 		}
 		if fitWeights[i] > 0 {
@@ -187,7 +189,7 @@ func trainAFMLForest(features [][]float64, labels []int, weights []float64, conf
 			for _, i := range active {
 				if count := counts[labels[i]]; count > 0 {
 					treeWeights[i] *= float64(len(rows)) / float64(classes*count)
-					if !afmlFinite(treeWeights[i]) || treeWeights[i] == 0 {
+					if !stats.IsFinite(treeWeights[i]) || treeWeights[i] == 0 {
 						return nil, errors.New("stat: balanced forest weight overflow/underflow")
 					}
 				}
@@ -284,7 +286,7 @@ func (f *RandomForest) PredictProbability(features []float64) (float64, error) {
 		return 0, errors.New("stat: forest prediction dimension mismatch")
 	}
 	for _, x := range features {
-		if !afmlFinite(x) {
+		if !stats.IsFinite(x) {
 			return 0, errors.New("stat: forest prediction must be finite")
 		}
 	}
@@ -341,10 +343,10 @@ func RestoreRandomForest(raw []byte) (*RandomForest, error) {
 			}
 			seen[at] = true
 			n := tree[at]
-			if artifact.Version == "afml-rf-v2" && (!afmlFinite(n.Mass) || n.Mass <= 0 || !afmlFinite(n.Impurity) || math.Abs(n.Impurity-afmlImpurity(n.Probability, config.Criterion)) > 1e-10) {
+			if artifact.Version == "afml-rf-v2" && (!stats.IsFinite(n.Mass) || n.Mass <= 0 || !stats.IsFinite(n.Impurity) || math.Abs(n.Impurity-afmlImpurity(n.Probability, config.Criterion)) > 1e-10) {
 				return errors.New("stat: invalid forest impurity metadata")
 			}
-			if !afmlFinite(n.Probability) || n.Probability < 0 || n.Probability > 1 || !afmlFinite(n.Threshold) {
+			if !stats.IsFinite(n.Probability) || n.Probability < 0 || n.Probability > 1 || !stats.IsFinite(n.Threshold) {
 				return errors.New("stat: invalid forest node values")
 			}
 			if n.Feature == -1 {

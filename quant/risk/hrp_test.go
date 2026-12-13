@@ -4,6 +4,8 @@ import (
 	"math"
 	"reflect"
 	"testing"
+
+	"github.com/banbox/banbot/stats"
 )
 
 func TestHRPFiniteCovarianceScaleInvariance(t *testing.T) {
@@ -32,7 +34,7 @@ func TestHRPFiniteCovarianceScaleInvariance(t *testing.T) {
 				t.Fatal("scale changed order", scale, result, baseline)
 			}
 			for i, w := range result.Weights {
-				if !finiteScalar(w) || math.Abs(w-baseline.Weights[i]) > 1e-12 {
+				if !stats.IsFinite(w) || math.Abs(w-baseline.Weights[i]) > 1e-12 {
 					t.Fatal("scale changed allocation", scale, result, baseline)
 				}
 			}
@@ -54,7 +56,7 @@ func TestHRPDiagonalSingularAndInvalid(t *testing.T) {
 	}
 	total := 0.
 	for _, w := range r.Weights {
-		if w < 0 || !finiteScalar(w) {
+		if w < 0 || !stats.IsFinite(w) {
 			t.Fatal(r)
 		}
 		total += w

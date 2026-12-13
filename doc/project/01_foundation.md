@@ -89,7 +89,7 @@
 | `calendar/tf.go` | `RoundSecsTF`、`SecsToTfNum`（纯标准库） |
 | `calendar/ohlcv/` | `BuildOHLCV`（按 `Calendar` 把子周期合成粗周期）、`FillOHLCVLacks`；`RegisterTimeframes()` 向 banexg 注册 `ws` 周期（由入口显式调用）。这些依赖 banexg 的函数不在纯包 `calendar` 内 |
 | `calendar/session.go` `calendar/utc_date.go` | UTC 虚拟交易日切与会话原语（`UTCSessionWindow`、`NamedSession`/`SessionNames` 数据表、`InUTCWindow`、`BarInUTCWindow`、`BarTouchesUTCWeekdays`、`SessionDayIndex`…）与 UTC 日历、月度交割日、季节性与跨周期定投触发原语 |
-| `stats/` | 收益/风险指标（Sharpe/Sortino/Ulcer/回撤/期望）、KMeans、数值辅助、资产评分；`stats/corr` 相关性矩阵与图片渲染 |
+| `stats/` | 收益/风险指标（Sharpe/Sortino/Ulcer/回撤/期望）、KMeans、数值辅助（`IsFinite`/`AllFinite`/`NanInfTo`，全仓统一的有限值判断）、资产评分；`stats/corr` 相关性矩阵与图片渲染 |
 | `textx/` `colls/` `sysx/` | 文本/哈希辅助；泛型集合助手（`KeysOfMap`、`MapKeys`、`ParallelRun`…）；Docker/系统语言/CPU profile/AES-GCM/HTTP 响应包装、`sysx.Setup()`（设置 `core.SysLang`） |
 | `entry/process_setup.go` | `SetupProcess()`：各 main 启动时调用的显式进程初始化（`btime.Setup`、`ohlcv.RegisterTimeframes`、`config.RegisterRuleCatalog(profile.NewCatalog())`、`sysx.Setup`）；基础包没有 `init()` 副作用，测试用 `internal/testenv.Setup()` |
 | `audit/funding.go` | `AuditFunding`：venue 资金费快照与账本的只读对账 |

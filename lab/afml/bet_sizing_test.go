@@ -4,6 +4,8 @@ import (
 	"math"
 	"reflect"
 	"testing"
+
+	"github.com/banbox/banbot/stats"
 )
 
 func TestProbabilityBetSizeSourceAndMetaSide(t *testing.T) {
@@ -81,7 +83,7 @@ func TestDynamicBetSizingSourceNumericExampleAndShortSymmetry(t *testing.T) {
 		t.Fatalf("signed zero crossing lost: %g %v", flip, err)
 	}
 	large, err := SigmoidBetSize(width, math.MaxFloat64)
-	if err != nil || !finite(large) || large <= 0 {
+	if err != nil || !stats.IsFinite(large) || large <= 0 {
 		t.Fatalf("valid large divergence: %g %v", large, err)
 	}
 	if _, err := DynamicBetLimitPrice(100, 0, 115, width, 100); err == nil {

@@ -5,6 +5,8 @@ import (
 	"maps"
 	"math"
 	"slices"
+
+	"github.com/banbox/banbot/stats"
 )
 
 // Ledger is the quantity-based accounting of one strategy sleeve: cash, signed quantities per instrument,
@@ -66,7 +68,7 @@ type Sleeve struct {
 
 // NewSleeve creates a sleeve holding nav in cash.
 func NewSleeve(nav float64) (*Sleeve, error) {
-	if nav <= 0 || !isFinite(nav) {
+	if nav <= 0 || !stats.IsFinite(nav) {
 		return nil, errors.New("execution: invalid initial strategy NAV")
 	}
 	return &Sleeve{cash: nav, spots: map[int32]bool{}, quantities: map[int32]float64{}, marks: map[int32]Quote{}, fund: newFundingAccrual(), fundingIDs: map[string]bool{}}, nil
@@ -135,7 +137,7 @@ func (s *Sleeve) NeverSeen(sid int32) bool {
 // SetPITDelistPenaltyBps sets the extra adverse penalty (bp of notional) charged when a position is closed
 // because its instrument dropped out of the PIT universe.
 func (s *Sleeve) SetPITDelistPenaltyBps(bps float64) {
-	if bps > 0 && isFinite(bps) {
+	if bps > 0 && stats.IsFinite(bps) {
 		s.pitPenaltyBps = bps
 	}
 }
@@ -153,15 +155,15 @@ func (s *Sleeve) Valuation(quotes map[int32]Quote, fallback float64) float64 {
 			continue
 		}
 		price := s.marks[sid].Price
-		if q, ok := quotes[sid]; ok && q.Price > 0 && isFinite(q.Price) {
+		if q, ok := quotes[sid]; ok && q.Price > 0 && stats.IsFinite(q.Price) {
 			price = q.Price
 		}
-		if price <= 0 || !isFinite(price) {
+		if price <= 0 || !stats.IsFinite(price) {
 			return fallback
 		}
 		nav += qty * price
 	}
-	if nav <= 0 || !isFinite(nav) {
+	if nav <= 0 || !stats.IsFinite(nav) {
 		return fallback
 	}
 	return nav
@@ -181,7 +183,7 @@ func (s *Sleeve) Revalue(sid int32, price float64) { s.revalue(sid, price) }
 
 // Mark records a quote. The funding of the interval since the previous mark is accrued first.
 func (s *Sleeve) Mark(sid int32, q Quote, now int64) error {
-	if sid <= 0 || q.Price <= 0 || !isFinite(q.Price) || q.AtMS > now || q.AvailableAt > now || q.AtMS < 0 || q.AvailableAt < q.AtMS {
+	if sid <= 0 || q.Price <= 0 || !stats.IsFinite(q.Price) || q.AtMS > now || q.AvailableAt > now || q.AtMS < 0 || q.AvailableAt < q.AtMS {
 		return errors.New("execution: invalid/unavailable quote")
 	}
 	if old, ok := s.marks[sid]; ok && q.AtMS < old.AtMS {
@@ -261,7 +263,7 @@ func (s *Sleeve) Funding(f FundingObservation, now int64) error {
 // ApplyFunding is Funding that also reports whether cash moved.
 func (s *Sleeve) ApplyFunding(f FundingObservation, now int64) (bool, error) {
 	s.SettleFunding()
-	if f.ID == "" || f.SID <= 0 || f.AtMS != now || f.AvailableAt > now || f.AvailableAt < 0 || !isFinite(f.Rate) {
+	if f.ID == "" || f.SID <= 0 || f.AtMS != now || f.AvailableAt > now || f.AvailableAt < 0 || !stats.IsFinite(f.Rate) {
 		return false, errors.New("execution: funding settlement unavailable or delivered late")
 	}
 	if s.fundingIDs[f.ID] {
@@ -303,7 +305,7 @@ func (s *Sleeve) Liquidate() float64 {
 // quantity and mark.
 func (s *Sleeve) CloseTerminal(sid int32, value float64) error {
 	amount := s.quantities[sid] * value
-	if !isFinite(value) || !isFinite(amount) || !isFinite(s.cash+amount) {
+	if !stats.IsFinite(value) || !stats.IsFinite(amount) || !stats.IsFinite(s.cash+amount) {
 		return errors.New("execution: unrepresentable terminal cash")
 	}
 	if m, ok := s.marks[sid]; ok && s.obs != nil {
@@ -327,7 +329,7 @@ func (s *Sleeve) ExitAtLastMark(sorted []int32, fee, slip float64) []int32 {
 			continue
 		}
 		mark, ok := s.marks[sid]
-		if !ok || mark.Price <= 0 || !isFinite(mark.Price) {
+		if !ok || mark.Price <= 0 || !stats.IsFinite(mark.Price) {
 			continue
 		}
 		price := mark.Price

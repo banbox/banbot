@@ -25,6 +25,7 @@ execution/account/policy_acceptance.go SharedAccountBorrow.PolicyEvidenceContext
 execution/account/policy_reconcile.go SharedAccount.CancelPolicyEntries 41  # pending cleanup: tree is being restructured, split after its package work lands
 execution/account/risk.go ValidatePlanReservation 58  # pending cleanup: tree is being restructured, split after its package work lands
 execution/account/strategy_rebalance.go SharedAccount.PrepareStrategiesWithCheckpoints 80  # pending cleanup: tree is being restructured, split after its package work lands
+execution/ledger/book.go Book.Trade 77  # per-fill hot path: splitting it into stages made Trade/TradeResult escape to the heap (BookTrade 0 -> 3 allocs, +177%); keep it in one function
 execution/ledger/intent.go EligibleIntent.Evaluate 45  # backlog: sequential validation/normalisation; split into named stages when next touched
 execution/ledger/orderfsm.go OrderStep 43  # backlog: sequential validation/normalisation; split into named stages when next touched
 execution/ledger/settle_emitter.go SettleEmitter.emitScheduled 46  # backlog: sequential validation/normalisation; split into named stages when next touched
@@ -61,7 +62,6 @@ factor/runner/live.go Live.Warmup 46  # pending cleanup: tree is being restructu
 factor/runner/policy_scope.go Live.RetainPolicyScope 71  # pending cleanup: tree is being restructured, split after its package work lands
 factor/runner/risk_builder.go Registry.RegisterRiskPortfolioBuilder 47  # pending cleanup: tree is being restructured, split after its package work lands
 factor/runner/validate.go ResolveDecisionPortfolio 52  # pending cleanup: tree is being restructured, split after its package work lands
-factor/runner/validate.go validateReplayConfig 108  # pending cleanup: tree is being restructured, split after its package work lands
 factor/stat/copula.go CopulaTrader.Step 60  # pending cleanup: tree is being restructured, split after its package work lands
 factor/stat/forest.go trainAFMLForest 59  # pending cleanup: tree is being restructured, split after its package work lands
 factor/stat/johansen.go Johansen 52  # pending cleanup: tree is being restructured, split after its package work lands
@@ -121,4 +121,3 @@ web/live/access/auth.go Access.postStratCall 47  # backlog: sequential validatio
 web/live/dashboard/events_ws.go Dashboard.runDashboardEvents 41  # backlog: sequential validation/normalisation; split into named stages when next touched
 web/live/gwlink/mcp_gateway_read.go RegisterGatewayRead 47  # backlog: sequential validation/normalisation; split into named stages when next touched
 web/workspace/research/coverage.go BacktestCoverage 43  # backlog: sequential validation/normalisation; split into named stages when next touched
-execution/ledger/book.go Book.Trade 77  # per-fill hot path: splitting it into stages made Trade/TradeResult escape to the heap (BookTrade 0 -> 3 allocs, +177%); keep it in one function

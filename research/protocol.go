@@ -3,11 +3,12 @@ package research
 import (
 	"encoding/json"
 	"fmt"
-	"math"
 	"os"
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/banbox/banbot/stats"
 
 	"github.com/banbox/banexg/utils"
 )
@@ -127,20 +128,18 @@ func (p Protocol) validate() error {
 		seenTF[tf] = true
 	}
 	for _, bps := range append(slices.Clone(p.StressBPS), p.ProbeSlippageBPS) {
-		if !finite(bps) || bps < 0 {
+		if !stats.IsFinite(bps) || bps < 0 {
 			return fmt.Errorf("invalid slippage basis points")
 		}
 	}
 	r := p.Rating
 	if r.MinTrades < 0 || r.MinPrefixMarks < 2 || r.ShortTrainingDays < 0 || r.ShortHoldoutDays < 0 ||
-		r.TradesPerGroup < 1 || r.NeighborSteps < 1 || !finite(r.HighUPI) || !finite(r.WinnerShare) ||
+		r.TradesPerGroup < 1 || r.NeighborSteps < 1 || !stats.IsFinite(r.HighUPI) || !stats.IsFinite(r.WinnerShare) ||
 		r.WinnerShare < 0 || r.WinnerShare > 1 || !slices.Contains([]string{"C", "D"}, r.DeviationMaxGrade) {
 		return fmt.Errorf("invalid rating rules")
 	}
 	return nil
 }
-
-func finite(n float64) bool { return !math.IsNaN(n) && !math.IsInf(n, 0) }
 
 func (p Protocol) stageEnabled(name string) bool {
 	return slices.Contains(p.Stages, ProtocolStage{name, true})

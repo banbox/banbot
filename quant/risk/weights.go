@@ -4,6 +4,8 @@ import (
 	"errors"
 	"math"
 	"sort"
+
+	"github.com/banbox/banbot/stats"
 )
 
 // EqualRiskContribution solves for w_i > 0, sum(w) = 1 such that every asset
@@ -15,14 +17,14 @@ func EqualRiskContribution(cov [][]float64) ([]float64, error) {
 		return nil, errors.New("risk: empty ERC covariance")
 	}
 	if n == 1 {
-		if len(cov[0]) != 1 || !finiteScalar(cov[0][0]) || cov[0][0] <= 0 {
+		if len(cov[0]) != 1 || !stats.IsFinite(cov[0][0]) || cov[0][0] <= 0 {
 			return nil, errors.New("risk: ERC requires positive variance")
 		}
 		return []float64{1}, nil
 	}
 	scale := 0.0
 	for i, row := range cov {
-		if len(row) != n || !finiteScalar(row[i]) || row[i] <= 0 {
+		if len(row) != n || !stats.IsFinite(row[i]) || row[i] <= 0 {
 			return nil, errors.New("risk: ERC requires square positive-diagonal covariance")
 		}
 		scale = math.Max(scale, row[i])
@@ -31,7 +33,7 @@ func EqualRiskContribution(cov [][]float64) ([]float64, error) {
 	for i := 0; i < n; i++ {
 		scaled[i] = make([]float64, n)
 		for j := 0; j < n; j++ {
-			if !finiteScalar(cov[i][j]) || math.Abs(cov[i][j]-cov[j][i]) > 1e-10*math.Max(1, scale) {
+			if !stats.IsFinite(cov[i][j]) || math.Abs(cov[i][j]-cov[j][i]) > 1e-10*math.Max(1, scale) {
 				return nil, errors.New("risk: ERC covariance must be finite symmetric")
 			}
 			scaled[i][j] = cov[i][j] / scale
@@ -80,7 +82,7 @@ func EqualRiskContribution(cov [][]float64) ([]float64, error) {
 	}
 	total := 0.0
 	for _, v := range y {
-		if !finiteScalar(v) || v <= 0 {
+		if !stats.IsFinite(v) || v <= 0 {
 			return nil, errors.New("risk: ERC solver failed to converge")
 		}
 		total += v
@@ -165,7 +167,7 @@ func PrepareMeanVarianceInputs(cov [][]float64, sideScores []float64, riskAversi
 	}
 	meanVar := 0.0
 	for i := 0; i < n; i++ {
-		if len(cov[i]) != n || !finiteScalar(cov[i][i]) || cov[i][i] <= 0 {
+		if len(cov[i]) != n || !stats.IsFinite(cov[i][i]) || cov[i][i] <= 0 {
 			return nil, nil, errors.New("risk: mean-variance requires positive variances")
 		}
 		meanVar += cov[i][i]
@@ -241,7 +243,7 @@ func meanVarianceWeights(cov [][]float64, sideScores []float64, riskAversion flo
 	for _, v := range w {
 		sum += v
 	}
-	if !finiteScalar(sum) || sum <= 0 {
+	if !stats.IsFinite(sum) || sum <= 0 {
 		return nil, errors.New("risk: degenerate mean-variance weights")
 	}
 	for i := range w {

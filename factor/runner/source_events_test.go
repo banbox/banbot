@@ -211,14 +211,14 @@ func TestSourceDecisionGridIgnoresNonDecisionBatchesAndRejectsUnreceivedRecord(t
 	otherTimeFrame := clockRow("signal", 1, 100, 100, 100, true)
 	otherTimeFrame.Series.TimeFrame = "1h"
 	rows = append(rows, otherTimeFrame)
-	if grid, err := sourceDecisionGrid(c, finput.HistoricalBatch{AtMS: 100, Records: rows}); err != nil || grid != 0 {
+	if grid, err := sourceDecisionGrid(c.Factor.Source, c.Factor.TimeFrame, finput.HistoricalBatch{AtMS: 100, Records: rows}); err != nil || grid != 0 {
 		t.Fatal(grid, err)
 	}
 	rows = append(rows, clockRow("signal", 1, 90, 91, 100, true))
-	if grid, err := sourceDecisionGrid(c, finput.HistoricalBatch{AtMS: 100, Records: rows}); err != nil || grid != 90 {
+	if grid, err := sourceDecisionGrid(c.Factor.Source, c.Factor.TimeFrame, finput.HistoricalBatch{AtMS: 100, Records: rows}); err != nil || grid != 90 {
 		t.Fatal(grid, err)
 	}
-	if _, err := sourceDecisionGrid(c, finput.HistoricalBatch{AtMS: 99, Records: rows}); err == nil {
+	if _, err := sourceDecisionGrid(c.Factor.Source, c.Factor.TimeFrame, finput.HistoricalBatch{AtMS: 99, Records: rows}); err == nil {
 		t.Fatal("future local receipt used for source decision")
 	}
 }

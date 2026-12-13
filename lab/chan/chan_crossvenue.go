@@ -2,6 +2,8 @@ package chanlab
 
 import (
 	"fmt"
+
+	"github.com/banbox/banbot/stats"
 )
 
 type CrossVenueQuote struct {
@@ -19,11 +21,11 @@ type CrossVenueOpportunity struct {
 // fees and an explicit net-profit floor are included. This is an opportunity
 // calculator, not a claim of atomic settlement or eliminated venue credit risk.
 func CrossVenueArbitrage(quotes []CrossVenueQuote, nowMS, maxAgeMS int64, units, transferRate, fixedTransferCost, minProfit float64) (CrossVenueOpportunity, bool, error) {
-	if len(quotes) < 2 || len(quotes) > 1000 || nowMS <= 0 || maxAgeMS < 0 || !finite(units) || units <= 0 || !finite(transferRate) || transferRate < 0 || transferRate >= 1 || !finite(fixedTransferCost) || fixedTransferCost < 0 || !finite(minProfit) || minProfit < 0 {
+	if len(quotes) < 2 || len(quotes) > 1000 || nowMS <= 0 || maxAgeMS < 0 || !stats.IsFinite(units) || units <= 0 || !stats.IsFinite(transferRate) || transferRate < 0 || transferRate >= 1 || !stats.IsFinite(fixedTransferCost) || fixedTransferCost < 0 || !stats.IsFinite(minProfit) || minProfit < 0 {
 		return CrossVenueOpportunity{}, false, fmt.Errorf("chan: invalid cross-venue limits")
 	}
 	for _, q := range quotes {
-		if q.Venue == "" || q.Asset == "" || q.Currency == "" || q.ObservedAtMS <= 0 || q.ObservedAtMS > nowMS || !finite(q.Bid) || !finite(q.Ask) || q.Bid <= 0 || q.Ask < q.Bid || !finite(q.BidSize) || q.BidSize < 0 || !finite(q.AskSize) || q.AskSize < 0 || !finite(q.FeeRate) || q.FeeRate < 0 || q.FeeRate >= 1 || !finite(q.AvailableCash) || q.AvailableCash < 0 || !finite(q.AvailableInventory) || q.AvailableInventory < 0 {
+		if q.Venue == "" || q.Asset == "" || q.Currency == "" || q.ObservedAtMS <= 0 || q.ObservedAtMS > nowMS || !stats.IsFinite(q.Bid) || !stats.IsFinite(q.Ask) || q.Bid <= 0 || q.Ask < q.Bid || !stats.IsFinite(q.BidSize) || q.BidSize < 0 || !stats.IsFinite(q.AskSize) || q.AskSize < 0 || !stats.IsFinite(q.FeeRate) || q.FeeRate < 0 || q.FeeRate >= 1 || !stats.IsFinite(q.AvailableCash) || q.AvailableCash < 0 || !stats.IsFinite(q.AvailableInventory) || q.AvailableInventory < 0 {
 			return CrossVenueOpportunity{}, false, fmt.Errorf("chan: invalid cross-venue quote")
 		}
 	}
@@ -41,7 +43,7 @@ func CrossVenueArbitrage(quotes []CrossVenueQuote, nowMS, maxAgeMS int64, units,
 			fees := units * (sell.Bid*sell.FeeRate + buy.Ask*buy.FeeRate)
 			transfer := units*buy.Ask*transferRate + fixedTransferCost
 			net := gross - fees - transfer
-			if !finite(net) || !finite(gross) || !finite(fees) || !finite(transfer) {
+			if !stats.IsFinite(net) || !stats.IsFinite(gross) || !stats.IsFinite(fees) || !stats.IsFinite(transfer) {
 				return CrossVenueOpportunity{}, false, fmt.Errorf("chan: cross-venue arithmetic overflow")
 			}
 			if net > minProfit && (!found || net > best.NetProfit) {

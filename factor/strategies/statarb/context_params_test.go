@@ -66,7 +66,11 @@ func TestParameterizedBasketsAndResidualRegistrations(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BuildBasketsParamsRegistration: %v", err)
 	}
-	badCfg := runner.Config{Manifest: research.ManifestSpec{Parameters: map[string]float64{"window": 2}}}
+	badCfg := runner.Config{
+		OutputConfig: runner.OutputConfig{
+			Manifest: research.ManifestSpec{Parameters: map[string]float64{"window": 2}},
+		},
+	}
 	if err := bReg.Validator(badCfg); err == nil {
 		t.Fatalf("expected baskets validator to reject window=2")
 	}
@@ -82,7 +86,11 @@ func TestParameterizedBasketsAndResidualRegistrations(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BuildResidualStatArbParamsRegistration: %v", err)
 	}
-	badResCfg := runner.Config{Manifest: research.ManifestSpec{Parameters: map[string]float64{"window": 3}}}
+	badResCfg := runner.Config{
+		OutputConfig: runner.OutputConfig{
+			Manifest: research.ManifestSpec{Parameters: map[string]float64{"window": 3}},
+		},
+	}
 	if err := rReg.Validator(badResCfg); err == nil {
 		t.Fatalf("expected residual statarb validator to reject window=3")
 	}

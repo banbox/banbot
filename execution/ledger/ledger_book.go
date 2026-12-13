@@ -5,6 +5,8 @@ import (
 	"math"
 	"strconv"
 
+	"github.com/banbox/banbot/stats"
+
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/rule"
 )
@@ -40,7 +42,7 @@ var bookLedgerStep = dnum.New(1, -BookLedgerScale)
 
 // NewBookLedger creates a BookLedger holding nav in cash.
 func NewBookLedger(nav float64) (*BookLedger, error) {
-	if nav <= 0 || !isFinite(nav) {
+	if nav <= 0 || !stats.IsFinite(nav) {
 		return nil, errors.New("execution: invalid initial strategy NAV")
 	}
 	book, err := NewBook(BookOptions{Base: BookLedgerCurrency, NoDedup: true})
@@ -102,7 +104,7 @@ func stepsToQty(steps int64) float64 { return float64(steps) / math.Pow10(BookLe
 
 // Mark records a quote and accrues the funding approximation.
 func (l *BookLedger) Mark(sid int32, q Quote, now int64) error {
-	if sid <= 0 || q.Price <= 0 || !isFinite(q.Price) || q.AtMS > now || q.AvailableAt > now || q.AtMS < 0 || q.AvailableAt < q.AtMS {
+	if sid <= 0 || q.Price <= 0 || !stats.IsFinite(q.Price) || q.AtMS > now || q.AvailableAt > now || q.AtMS < 0 || q.AvailableAt < q.AtMS {
 		return errors.New("execution: invalid/unavailable quote")
 	}
 	if old, ok := l.marks[sid]; ok && q.AtMS < old.AtMS {
@@ -186,7 +188,7 @@ func (l *BookLedger) Trade(sid int32, qty float64, q Quote, fee, slip float64) e
 	if err := l.settleFunding(); err != nil {
 		return err
 	}
-	if !ValidCosts(fee, slip) || !isFinite(qty) {
+	if !ValidCosts(fee, slip) || !stats.IsFinite(qty) {
 		return errors.New("execution: invalid target/costs")
 	}
 	id, err := l.instrument(sid)
@@ -232,7 +234,7 @@ func (l *BookLedger) Funding(f FundingObservation, now int64) error {
 	if err := l.settleFunding(); err != nil {
 		return err
 	}
-	if f.ID == "" || f.SID <= 0 || f.AtMS != now || f.AvailableAt > now || f.AvailableAt < 0 || !isFinite(f.Rate) {
+	if f.ID == "" || f.SID <= 0 || f.AtMS != now || f.AvailableAt > now || f.AvailableAt < 0 || !stats.IsFinite(f.Rate) {
 		return errors.New("execution: funding settlement unavailable or delivered late")
 	}
 	if l.fundingIDs[f.ID] {

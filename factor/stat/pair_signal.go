@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"math"
+
+	"github.com/banbox/banbot/stats"
 )
 
 const (
@@ -42,7 +44,7 @@ func (c BandConfig) Validate() error {
 		return fmt.Errorf("stat: unknown band mode %q", c.Mode)
 	}
 	switch {
-	case !finite(c.Entry) || !finite(c.Exit) || !finite(c.Stop):
+	case !stats.IsFinite(c.Entry) || !stats.IsFinite(c.Exit) || !stats.IsFinite(c.Stop):
 		return errors.New("stat: band thresholds must be finite")
 	case c.Entry <= 0:
 		return errors.New("stat: band entry must be positive")
@@ -112,7 +114,7 @@ func (b *BandTrader) Preview(z float64) int {
 // Step consumes one z-score and returns the new position. A non-finite z
 // leaves the state untouched: missing data must not trigger trades.
 func (b *BandTrader) Step(z float64) int {
-	if !finite(z) {
+	if !stats.IsFinite(z) {
 		return b.pos
 	}
 	abs := math.Abs(z)
@@ -209,7 +211,7 @@ func (r *RollingSpread) Window() int { return r.n }
 // non-finite input is supplied (the sample is skipped), or when x has no
 // variance in the window (beta undefined).
 func (r *RollingSpread) Observe(x, y float64) (SpreadPoint, bool) {
-	if !finite(x) || !finite(y) {
+	if !stats.IsFinite(x) || !stats.IsFinite(y) {
 		return SpreadPoint{}, false
 	}
 	if !r.started {
@@ -257,7 +259,7 @@ func (r *RollingSpread) Observe(x, y float64) (SpreadPoint, bool) {
 	} else {
 		return p, false
 	}
-	if !finite(p.Z) || !finite(p.Beta) {
+	if !stats.IsFinite(p.Z) || !stats.IsFinite(p.Beta) {
 		return SpreadPoint{}, false
 	}
 	return p, true
@@ -268,13 +270,13 @@ func (r *RollingSpread) Observe(x, y float64) (SpreadPoint, bool) {
 // mean and standard deviation (ddof 1) of r_i = y_i - frozenBeta*x_i across the
 // window and returns the z-score of y - frozenBeta*x. It does not mutate r.
 func (r *RollingSpread) EvalWithBeta(x, y, frozenBeta float64) (z float64, ok bool) {
-	if r.count < r.n || !finite(x) || !finite(y) || !finite(frozenBeta) {
+	if r.count < r.n || !stats.IsFinite(x) || !stats.IsFinite(y) || !stats.IsFinite(frozenBeta) {
 		return 0, false
 	}
 	var mean, m2 float64
 	for i := 0; i < r.n; i++ {
 		v := r.ys[i] - frozenBeta*r.xs[i]
-		if !finite(v) {
+		if !stats.IsFinite(v) {
 			return 0, false
 		}
 		delta := v - mean
@@ -282,12 +284,12 @@ func (r *RollingSpread) EvalWithBeta(x, y, frozenBeta float64) (z float64, ok bo
 		m2 += delta * (v - mean)
 	}
 	std := math.Sqrt(math.Max(0, m2) / float64(r.n-1))
-	if std <= 1e-12 || !finite(std) {
+	if std <= 1e-12 || !stats.IsFinite(std) {
 		return 0, false
 	}
 	resid := (y - r.oy) - frozenBeta*(x-r.ox) - mean
 	z = resid / std
-	if !finite(z) {
+	if !stats.IsFinite(z) {
 		return 0, false
 	}
 	return z, true

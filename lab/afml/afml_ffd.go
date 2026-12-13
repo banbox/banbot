@@ -4,6 +4,8 @@ import (
 	"errors"
 	"math"
 
+	"github.com/banbox/banbot/stats"
+
 	stat "github.com/banbox/banbot/factor/stat"
 )
 
@@ -32,11 +34,11 @@ type FFDSelection struct {
 // exceed the work/history bound or leave fewer MinSamples are audited/skipped.
 // Grid endpoints include d=2 even when DStep does not divide 2.
 func SelectStationaryFFD(levels []float64, spec FFDSelectionSpec) (FFDSelection, error) {
-	if !afmlFinite(spec.DStep) || spec.DStep < .01 || spec.DStep > 1 || !afmlFinite(spec.ADFCritical) || spec.ADFCritical >= 0 || spec.MinSamples < 8 || spec.MaxWeights < 1 || spec.MaxWeights > 100000 || len(levels) < spec.MinSamples || spec.MaxWork < 1 {
+	if !stats.IsFinite(spec.DStep) || spec.DStep < .01 || spec.DStep > 1 || !stats.IsFinite(spec.ADFCritical) || spec.ADFCritical >= 0 || spec.MinSamples < 8 || spec.MaxWeights < 1 || spec.MaxWeights > 100000 || len(levels) < spec.MinSamples || spec.MaxWork < 1 {
 		return FFDSelection{}, errors.New("afml: invalid FFD stationarity selection policy")
 	}
 	for _, value := range levels {
-		if !afmlFinite(value) {
+		if !stats.IsFinite(value) {
 			return FFDSelection{}, errors.New("afml: FFD training levels must be finite")
 		}
 	}

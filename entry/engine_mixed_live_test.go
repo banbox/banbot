@@ -83,7 +83,20 @@ func TestMixedLiveBuildsRealJobsOnSharedAccount(t *testing.T) {
 	if unitErr != nil {
 		t.Fatal(unitErr)
 	}
-	c := runner.Config{AccountID: "default", AccountInitialNAV: 1000, InitialNAV: 500, ExpiryMS: 60000, Manifest: research.ManifestSpec{Currency: "USD"}, Execution: faccount.ExecutionConfig{Instruments: map[int32]ledger.Instrument{1: unit}, MarginRate: dnum.RequireFromString("0.1"), MaxAccountMargin: dnum.NewFromInt(1000), MaxVirtualGross: dnum.NewFromInt(2000), StrategyGrossLimit: dnum.NewFromInt(1000)}}
+	c := runner.Config{
+		AccountConfig: runner.AccountConfig{
+			AccountID:         "default",
+			AccountInitialNAV: 1000,
+			InitialNAV:        500,
+			Execution:         faccount.ExecutionConfig{Instruments: map[int32]ledger.Instrument{1: unit}, MarginRate: dnum.RequireFromString("0.1"), MaxAccountMargin: dnum.NewFromInt(1000), MaxVirtualGross: dnum.NewFromInt(2000), StrategyGrossLimit: dnum.NewFromInt(1000)},
+		},
+		DecisionConfig: runner.DecisionConfig{
+			ExpiryMS: 60000,
+		},
+		OutputConfig: runner.OutputConfig{
+			Manifest: research.ManifestSpec{Currency: "USD"},
+		},
+	}
 	symbol := &orm.Instrument{ID: 1, Symbol: unit.ID, Scope: "mixedfixture", Kind: orm.KindPerp}
 	binding := FactorLiveBinding{Symbols: map[int32]*orm.Instrument{1: symbol}}
 	session := &explicitEntrySession{runSpec: spec, live: fakeSoleVenue(ex), hooks: LaunchHooks{Verify: skipAccountVerify}}

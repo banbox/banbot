@@ -4,6 +4,8 @@ import (
 	"errors"
 	"math"
 	"sort"
+
+	"github.com/banbox/banbot/stats"
 )
 
 const afmlDayMillis int64 = 24 * 60 * 60 * 1000
@@ -20,7 +22,7 @@ func DailyVolatility(timestamps []int64, close []float64, span int, strictBefore
 		return nil, errors.New("afml: invalid daily volatility dimensions/span")
 	}
 	for i, ts := range timestamps {
-		if ts < math.MinInt64+afmlDayMillis || (i > 0 && ts <= timestamps[i-1]) || !afmlFinite(close[i]) || close[i] <= 0 {
+		if ts < math.MinInt64+afmlDayMillis || (i > 0 && ts <= timestamps[i-1]) || !stats.IsFinite(close[i]) || close[i] <= 0 {
 			return nil, errors.New("afml: daily volatility needs ordered timestamps and positive finite closes")
 		}
 	}
@@ -40,7 +42,7 @@ func DailyVolatility(timestamps []int64, close []float64, span int, strictBefore
 			continue
 		}
 		ret := close[i]/close[at] - 1
-		if !afmlFinite(ret) {
+		if !stats.IsFinite(ret) {
 			return nil, errors.New("afml: daily volatility return overflow")
 		}
 		oldMass := mass * decay
@@ -50,7 +52,7 @@ func DailyVolatility(timestamps []int64, close []float64, span int, strictBefore
 		mean += delta / mass
 		m2 = decay*m2 + delta*delta*oldMass/mass
 		denominator := mass - squaredMass/mass
-		if !afmlFinite(m2) {
+		if !stats.IsFinite(m2) {
 			return nil, errors.New("afml: daily volatility variance overflow")
 		}
 		if denominator > 0 {
@@ -73,7 +75,7 @@ func RollGaps(contracts []string, open, close []float64, matchEnd bool) ([]float
 	seen := make(map[string]bool)
 	cumulative := 0.
 	for i, contract := range contracts {
-		if contract == "" || !afmlFinite(open[i]) || !afmlFinite(close[i]) {
+		if contract == "" || !stats.IsFinite(open[i]) || !stats.IsFinite(close[i]) {
 			return nil, errors.New("afml: roll gaps need nonempty contracts and finite prices")
 		}
 		if !seen[contract] {
@@ -82,7 +84,7 @@ func RollGaps(contracts []string, open, close []float64, matchEnd bool) ([]float
 				cumulative += open[i] - close[i-1]
 			}
 		}
-		if !afmlFinite(cumulative) {
+		if !stats.IsFinite(cumulative) {
 			return nil, errors.New("afml: roll-gap overflow")
 		}
 		gaps[i] = cumulative
@@ -90,7 +92,7 @@ func RollGaps(contracts []string, open, close []float64, matchEnd bool) ([]float
 	if matchEnd {
 		for i := range gaps {
 			gaps[i] -= cumulative
-			if !afmlFinite(gaps[i]) {
+			if !stats.IsFinite(gaps[i]) {
 				return nil, errors.New("afml: backward roll-gap overflow")
 			}
 		}

@@ -3,6 +3,8 @@ package afml
 import (
 	"errors"
 	"math"
+
+	"github.com/banbox/banbot/stats"
 )
 
 // RollEstimate retains inadmissible moment estimates instead of silently
@@ -18,11 +20,11 @@ type RollEstimate struct {
 // A positive covariance violates the model and gives NaN spread. A negative
 // noise-variance estimate remains visible and has NoiseVarianceValid=false.
 func RollFromMoments(changeVariance, lagCovariance float64) (RollEstimate, error) {
-	if !afmlFinite(changeVariance) || changeVariance < 0 || !afmlFinite(lagCovariance) {
+	if !stats.IsFinite(changeVariance) || changeVariance < 0 || !stats.IsFinite(lagCovariance) {
 		return RollEstimate{}, errors.New("afml: invalid Roll moments")
 	}
 	noise := changeVariance + 2*lagCovariance
-	if !afmlFinite(noise) {
+	if !stats.IsFinite(noise) {
 		return RollEstimate{}, errors.New("afml: Roll noise-variance overflow")
 	}
 	out := RollEstimate{math.NaN(), noise, changeVariance, lagCovariance, lagCovariance <= 0, noise >= 0}
@@ -43,14 +45,14 @@ func RollPriceEstimate(close []float64, ddof int) (RollEstimate, error) {
 	changes := make([]float64, len(close)-1)
 	mean, m2 := 0., 0.
 	for i, price := range close {
-		if !afmlFinite(price) {
+		if !stats.IsFinite(price) {
 			return RollEstimate{}, errors.New("afml: Roll requires finite prices")
 		}
 		if i == 0 {
 			continue
 		}
 		value := price - close[i-1]
-		if !afmlFinite(value) {
+		if !stats.IsFinite(value) {
 			return RollEstimate{}, errors.New("afml: Roll price-change overflow")
 		}
 		changes[i-1] = value
@@ -81,7 +83,7 @@ func afmlLogRanges(high, low []float64) ([]float64, error) {
 	}
 	out := make([]float64, len(high))
 	for i := range high {
-		if !afmlFinite(high[i]) || !afmlFinite(low[i]) || low[i] <= 0 || high[i] < low[i] {
+		if !stats.IsFinite(high[i]) || !stats.IsFinite(low[i]) || low[i] <= 0 || high[i] < low[i] {
 			return nil, errors.New("afml: high-low prices must be finite, positive and ordered")
 		}
 		// Separate logs avoid overflow in high/low for extreme valid prices.

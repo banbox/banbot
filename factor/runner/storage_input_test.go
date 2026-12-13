@@ -62,7 +62,14 @@ func TestStorageStrictRevisionsDelayAndBoundedOwnership(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c := Config{MaxRecords: 5, Snapshot: fcore.SnapshotSpec{VisibilityPolicy: "strict", ReplayTime: 1, SourceVersions: map[string]string{"source": "v1"}, Schemas: map[string]string{"source": "s1"}}}
+	c := Config{
+		InputConfig: InputConfig{
+			Snapshot: fcore.SnapshotSpec{VisibilityPolicy: "strict", ReplayTime: 1, SourceVersions: map[string]string{"source": "v1"}, Schemas: map[string]string{"source": "s1"}},
+		},
+		OutputConfig: OutputConfig{
+			MaxRecords: 5,
+		},
+	}
 	input, err := factory.Open(context.Background(), c.InputRules(), factory.Ranges()[0])
 	if err != nil {
 		t.Fatal(err)
@@ -442,7 +449,14 @@ func TestStorageOpenClosesEarlierReadersOnMetadataMismatch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c := Config{MaxRecords: 10, Snapshot: fcore.SnapshotSpec{VisibilityPolicy: "strict", ReplayTime: 1, SourceVersions: map[string]string{"a": "v1", "b": "other"}, Schemas: map[string]string{"a": "s1", "b": "s1"}}}
+	c := Config{
+		InputConfig: InputConfig{
+			Snapshot: fcore.SnapshotSpec{VisibilityPolicy: "strict", ReplayTime: 1, SourceVersions: map[string]string{"a": "v1", "b": "other"}, Schemas: map[string]string{"a": "s1", "b": "s1"}},
+		},
+		OutputConfig: OutputConfig{
+			MaxRecords: 10,
+		},
+	}
 	if _, err = factory.Open(context.Background(), c.InputRules(), factory.Ranges()[0]); err == nil {
 		t.Fatal("metadata mismatch accepted")
 	}
@@ -488,7 +502,14 @@ func TestStorageOwnedPagesMatchCopiedPages(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		c := Config{MaxRecords: 100, Snapshot: fcore.SnapshotSpec{VisibilityPolicy: "static-approximation", SourceVersions: map[string]string{orm.SeriesSourceKline: "v1"}, Schemas: map[string]string{orm.SeriesSourceKline: "s1"}}}
+		c := Config{
+			InputConfig: InputConfig{
+				Snapshot: fcore.SnapshotSpec{VisibilityPolicy: "static-approximation", SourceVersions: map[string]string{orm.SeriesSourceKline: "v1"}, Schemas: map[string]string{orm.SeriesSourceKline: "s1"}},
+			},
+			OutputConfig: OutputConfig{
+				MaxRecords: 100,
+			},
+		}
 		input, err := factory.Open(context.Background(), c.InputRules(), factory.Ranges()[0])
 		if err != nil {
 			t.Fatal(err)
@@ -553,7 +574,17 @@ func TestStoragePruneMatchesFullHistory(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		c := Config{MaxRecords: 100000, DecisionDelayMS: delay, Snapshot: fcore.SnapshotSpec{VisibilityPolicy: "static-approximation", SourceVersions: map[string]string{orm.SeriesSourceKline: "v1"}, Schemas: map[string]string{orm.SeriesSourceKline: "s1"}}}
+		c := Config{
+			DecisionConfig: DecisionConfig{
+				DecisionDelayMS: delay,
+			},
+			InputConfig: InputConfig{
+				Snapshot: fcore.SnapshotSpec{VisibilityPolicy: "static-approximation", SourceVersions: map[string]string{orm.SeriesSourceKline: "v1"}, Schemas: map[string]string{orm.SeriesSourceKline: "s1"}},
+			},
+			OutputConfig: OutputConfig{
+				MaxRecords: 100000,
+			},
+		}
 		in, err := factory.Open(context.Background(), c.InputRules(), factory.Ranges()[0])
 		if err != nil {
 			t.Fatal(err)

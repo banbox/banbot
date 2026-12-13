@@ -46,7 +46,11 @@ func AddExpressionCommands(root *cobra.Command) {
 			if err := decoder.Decode(&trailing); err != io.EOF {
 				return nil, fmt.Errorf("expression spec must contain one YAML document")
 			}
-			plan, combo, err := runner.CompileDefinition(runner.Config{Expressions: &spec})
+			plan, combo, err := runner.CompileDefinition(runner.Config{
+				DecisionConfig: runner.DecisionConfig{
+					Expressions: &spec,
+				},
+			})
 			if err != nil {
 				return nil, err
 			}

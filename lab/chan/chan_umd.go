@@ -1,6 +1,10 @@
 package chanlab
 
-import "fmt"
+import (
+	"fmt"
+
+	"github.com/banbox/banbot/stats"
+)
 
 // WinnerMinusLoserReturn uses portfolio memberships determined at the previous
 // close: positive lookback returns are winners, negative returns losers, exact
@@ -13,11 +17,11 @@ func WinnerMinusLoserReturn(previous, current, lookback []float64) (float64, err
 	winners, losers := 0, 0
 	up, down := 0.0, 0.0
 	for i, p := range previous {
-		if !finite(p) || p <= 0 || !finite(current[i]) || current[i] <= 0 || !finite(lookback[i]) || lookback[i] <= 0 {
+		if !stats.IsFinite(p) || p <= 0 || !stats.IsFinite(current[i]) || current[i] <= 0 || !stats.IsFinite(lookback[i]) || lookback[i] <= 0 {
 			return 0, fmt.Errorf("chan: positive finite UMD prices required")
 		}
 		ret := current[i]/p - 1
-		if !finite(ret) {
+		if !stats.IsFinite(ret) {
 			return 0, fmt.Errorf("chan: UMD return overflow")
 		}
 		if p > lookback[i] {
@@ -32,7 +36,7 @@ func WinnerMinusLoserReturn(previous, current, lookback []float64) (float64, err
 		return 0, fmt.Errorf("chan: UMD requires both historical winners and losers")
 	}
 	value := up/float64(winners) - down/float64(losers)
-	if !finite(value) {
+	if !stats.IsFinite(value) {
 		return 0, fmt.Errorf("chan: UMD factor overflow")
 	}
 	return value, nil

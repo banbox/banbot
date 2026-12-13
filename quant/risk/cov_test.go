@@ -3,6 +3,8 @@ package risk
 import (
 	"math"
 	"testing"
+
+	"github.com/banbox/banbot/stats"
 )
 
 func TestCovarianceNumericalRepresentation(t *testing.T) {
@@ -14,7 +16,7 @@ func TestCovarianceNumericalRepresentation(t *testing.T) {
 	for _, scale := range []float64{1e150, 1e-150} {
 		got, err := EstimateCovariance([][]float64{{-scale}, {scale}}, CovOptions{})
 		want := 2 * scale * scale
-		if err != nil || !finiteAll(got.Matrix[0][0]) || math.Abs(got.Matrix[0][0]/want-1) > 1e-14 {
+		if err != nil || !stats.IsFinite(got.Matrix[0][0]) || math.Abs(got.Matrix[0][0]/want-1) > 1e-14 {
 			t.Fatalf("representable covariance=%+v error=%v, want %g", got, err, want)
 		}
 	}

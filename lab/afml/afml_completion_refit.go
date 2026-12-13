@@ -6,6 +6,8 @@ import (
 	"math"
 	"math/rand"
 	"sort"
+
+	"github.com/banbox/banbot/stats"
 )
 
 type AFMLParameterizedClassifierFit func(parameters map[string]float64, rows [][]float64, labels []int, weights []float64, classes []int) (AFMLProbabilityPredictor, error)
@@ -41,7 +43,7 @@ func RefitPurgedSearch(search PurgedSearchResult, x [][]float64, y, classes []in
 			return nil, nil, errors.New("afml: inconsistent refit rows/labels")
 		}
 		for _, v := range row {
-			if !afmlFinite(v) {
+			if !stats.IsFinite(v) {
 				return nil, nil, errors.New("afml: nonfinite refit features")
 			}
 		}
@@ -49,23 +51,23 @@ func RefitPurgedSearch(search PurgedSearchResult, x [][]float64, y, classes []in
 		if weights != nil {
 			w = weights[i]
 		}
-		if !afmlFinite(w) || w < 0 {
+		if !stats.IsFinite(w) || w < 0 {
 			return nil, nil, errors.New("afml: invalid refit weight")
 		}
 		mass += w
 	}
-	if mass <= 0 || !afmlFinite(mass) {
+	if mass <= 0 || !stats.IsFinite(mass) {
 		return nil, nil, errors.New("afml: invalid refit total weight")
 	}
 	params := search.Trials[search.Best].Parameters
 	for key, v := range params {
-		if key == "" || !afmlFinite(v) {
+		if key == "" || !stats.IsFinite(v) {
 			return nil, nil, errors.New("afml: invalid winning parameters")
 		}
 	}
 	nrows, ncols, nbags := len(x), k, 1
 	if bag.Estimators > 0 {
-		if !afmlFinite(bag.SampleFraction) || bag.SampleFraction <= 0 || bag.SampleFraction > 1 || !afmlFinite(bag.FeatureFraction) || bag.FeatureFraction <= 0 || bag.FeatureFraction > 1 {
+		if !stats.IsFinite(bag.SampleFraction) || bag.SampleFraction <= 0 || bag.SampleFraction > 1 || !stats.IsFinite(bag.FeatureFraction) || bag.FeatureFraction <= 0 || bag.FeatureFraction > 1 {
 			return nil, nil, errors.New("afml: invalid refit bag fractions")
 		}
 		nbags = bag.Estimators
@@ -113,7 +115,7 @@ func RefitPurgedSearch(search PurgedSearchResult, x [][]float64, y, classes []in
 			}
 			sampleMass += ww[i]
 		}
-		if sampleMass == 0 || !afmlFinite(sampleMass) {
+		if sampleMass == 0 || !stats.IsFinite(sampleMass) {
 			return nil, nil, errors.New("afml: refit bootstrap has invalid total weight")
 		}
 		owned := map[string]float64{}
@@ -142,7 +144,7 @@ func RefitPurgedSearch(search PurgedSearchResult, x [][]float64, y, classes []in
 				return nil, errors.New("afml: refit prediction dimensions")
 			}
 			for _, v := range row {
-				if !afmlFinite(v) {
+				if !stats.IsFinite(v) {
 					return nil, errors.New("afml: refit prediction nonfinite")
 				}
 			}
@@ -169,7 +171,7 @@ func RefitPurgedSearch(search PurgedSearchResult, x [][]float64, y, classes []in
 				}
 				sum := 0.
 				for j, v := range pr {
-					if !afmlFinite(v) || v < 0 || v > 1 {
+					if !stats.IsFinite(v) || v < 0 || v > 1 {
 						return nil, errors.New("afml: invalid refit probabilities")
 					}
 					sum += v

@@ -4,12 +4,14 @@ import (
 	"errors"
 	"math"
 	"sort"
+
+	"github.com/banbox/banbot/stats"
 )
 
 // GaussianThreshold maximizes delta*(1-Phi(delta/sigma)) (Vidyamurthy ch8).
 // Its root is ~0.75179 sigma, rather than an arbitrary two-sigma entry.
 func GaussianThreshold(sigma float64) (float64, error) {
-	if !finite(sigma) || sigma <= 0 {
+	if !stats.IsFinite(sigma) || sigma <= 0 {
 		return 0, errors.New("chan: positive Gaussian scale required")
 	}
 	lo, hi := 0.0, 4.0
@@ -30,14 +32,14 @@ func GaussianThreshold(sigma float64) (float64, error) {
 // Lambda is explicit: selecting the source's L-curve heel is a separate
 // calibration decision. The tridiagonal system avoids dense matrix inversion.
 func SmoothThresholdCounts(counts []float64, lambda float64) ([]float64, error) {
-	if len(counts) == 0 || !finite(lambda) || lambda < 0 {
+	if len(counts) == 0 || !stats.IsFinite(lambda) || lambda < 0 {
 		return nil, errors.New("chan: invalid threshold regularization")
 	}
 	n := len(counts)
 	diagonal := make([]float64, n)
 	rhs := append([]float64(nil), counts...)
 	for i, x := range counts {
-		if !finite(x) || x < 0 {
+		if !stats.IsFinite(x) || x < 0 {
 			return nil, errors.New("chan: invalid exceedance counts")
 		}
 		diagonal[i] = 1
@@ -47,7 +49,7 @@ func SmoothThresholdCounts(counts []float64, lambda float64) ([]float64, error) 
 		if i < n-1 {
 			diagonal[i] += lambda
 		}
-		if !finite(diagonal[i]) {
+		if !stats.IsFinite(diagonal[i]) {
 			return nil, errors.New("chan: regularization diagonal overflow")
 		}
 	}
@@ -55,7 +57,7 @@ func SmoothThresholdCounts(counts []float64, lambda float64) ([]float64, error) 
 		ratio := -lambda / diagonal[i-1]
 		diagonal[i] -= ratio * (-lambda)
 		rhs[i] -= ratio * rhs[i-1]
-		if !finite(diagonal[i]) || diagonal[i] <= 0 || !finite(rhs[i]) {
+		if !stats.IsFinite(diagonal[i]) || diagonal[i] <= 0 || !stats.IsFinite(rhs[i]) {
 			return nil, errors.New("chan: unstable regularization elimination")
 		}
 	}
@@ -65,7 +67,7 @@ func SmoothThresholdCounts(counts []float64, lambda float64) ([]float64, error) 
 		z[i] = (rhs[i] + lambda*z[i+1]) / diagonal[i]
 	}
 	for _, x := range z {
-		if !finite(x) {
+		if !stats.IsFinite(x) {
 			return nil, errors.New("chan: regularization overflow")
 		}
 	}
@@ -86,12 +88,12 @@ func EmpiricalThreshold(spreads, grid []float64, lambda float64) (ThresholdFit, 
 	}
 	counts := make([]float64, len(grid))
 	for _, x := range spreads {
-		if !finite(x) {
+		if !stats.IsFinite(x) {
 			return ThresholdFit{}, errors.New("chan: nonfinite spread")
 		}
 	}
 	for i, threshold := range grid {
-		if !finite(threshold) || threshold < 0 || (i > 0 && threshold <= grid[i-1]) {
+		if !stats.IsFinite(threshold) || threshold < 0 || (i > 0 && threshold <= grid[i-1]) {
 			return ThresholdFit{}, errors.New("chan: threshold grid must increase")
 		}
 		for _, x := range spreads {
@@ -107,7 +109,7 @@ func EmpiricalThreshold(spreads, grid []float64, lambda float64) (ThresholdFit, 
 	out := ThresholdFit{Threshold: grid[0], Counts: counts, Smoothed: z}
 	for i, threshold := range grid {
 		value := threshold * z[i]
-		if !finite(value) {
+		if !stats.IsFinite(value) {
 			return ThresholdFit{}, errors.New("chan: threshold objective overflow")
 		}
 		if value > out.Objective {
@@ -126,7 +128,7 @@ func CrossingDurations(spreads []float64) ([]int, error) {
 	lastSign := 0
 	var durations []int
 	for i, x := range spreads {
-		if !finite(x) {
+		if !stats.IsFinite(x) {
 			return nil, errors.New("chan: nonfinite crossing sample")
 		}
 		sign := 0
@@ -153,7 +155,7 @@ func CrossingDurations(spreads []float64) ([]int, error) {
 // DurationQuantile is an empirical holding-horizon diagnostic. It does not
 // pretend that a finite sample establishes a future mean crossing deadline.
 func DurationQuantile(durations []int, q float64) (float64, error) {
-	if len(durations) == 0 || !finite(q) || q < 0 || q > 1 {
+	if len(durations) == 0 || !stats.IsFinite(q) || q < 0 || q > 1 {
 		return 0, errors.New("chan: invalid duration quantile")
 	}
 	x := append([]int(nil), durations...)

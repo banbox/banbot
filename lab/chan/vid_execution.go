@@ -4,6 +4,8 @@ import (
 	"errors"
 	"math"
 	"sort"
+
+	"github.com/banbox/banbot/stats"
 )
 
 type PairedFill struct{ Price, Quantity float64 }
@@ -25,7 +27,7 @@ type PairedExecution struct {
 // and purchases descending, then saturates the first feasible remaining edge.
 // This is a post-fill verifier; it does not promise simultaneous broker fills.
 func PairExecutions(bidder, target []PairedFill, ratio, cash, limit float64, putOn bool) (PairedExecution, error) {
-	if len(bidder) == 0 || len(target) == 0 || len(bidder) > 10000 || len(target) > 10000 || len(bidder)*len(target) > 1000000 || !finite(ratio) || ratio <= 0 || !finite(cash) || !finite(limit) {
+	if len(bidder) == 0 || len(target) == 0 || len(bidder) > 10000 || len(target) > 10000 || len(bidder)*len(target) > 1000000 || !stats.IsFinite(ratio) || ratio <= 0 || !stats.IsFinite(cash) || !stats.IsFinite(limit) {
 		return PairedExecution{}, errors.New("chan: invalid paired execution specification")
 	}
 	type node struct {
@@ -37,7 +39,7 @@ func PairExecutions(bidder, target []PairedFill, ratio, cash, limit float64, put
 	var out PairedExecution
 	var bidderValue, targetValue float64
 	for i, fill := range bidder {
-		if !finite(fill.Price) || !finite(fill.Quantity) || fill.Price <= 0 || fill.Quantity <= 0 {
+		if !stats.IsFinite(fill.Price) || !stats.IsFinite(fill.Quantity) || fill.Price <= 0 || fill.Quantity <= 0 {
 			return out, errors.New("chan: invalid bidder fill")
 		}
 		b[i] = node{fill.Price * ratio, fill.Quantity / ratio, i}
@@ -45,18 +47,18 @@ func PairExecutions(bidder, target []PairedFill, ratio, cash, limit float64, put
 		bidderValue += b[i].price * b[i].remaining
 	}
 	for i, fill := range target {
-		if !finite(fill.Price) || !finite(fill.Quantity) || fill.Price <= 0 || fill.Quantity <= 0 {
+		if !stats.IsFinite(fill.Price) || !stats.IsFinite(fill.Quantity) || fill.Price <= 0 || fill.Quantity <= 0 {
 			return out, errors.New("chan: invalid target fill")
 		}
 		t[i] = node{fill.Price, fill.Quantity, i}
 		out.TargetTotal += fill.Quantity
 		targetValue += fill.Price * fill.Quantity
 	}
-	if !finite(out.BidderEquivalent) || out.BidderEquivalent <= 0 || !finite(out.TargetTotal) || !finite(bidderValue) || !finite(targetValue) {
+	if !stats.IsFinite(out.BidderEquivalent) || out.BidderEquivalent <= 0 || !stats.IsFinite(out.TargetTotal) || !stats.IsFinite(bidderValue) || !stats.IsFinite(targetValue) {
 		return PairedExecution{}, errors.New("chan: paired execution overflow")
 	}
 	out.AverageSpread = bidderValue/out.BidderEquivalent + cash - targetValue/out.TargetTotal
-	if !finite(out.AverageSpread) {
+	if !stats.IsFinite(out.AverageSpread) {
 		return PairedExecution{}, errors.New("chan: average spread overflow")
 	}
 	out.AverageSatisfies = out.AverageSpread >= limit
@@ -67,7 +69,7 @@ func PairExecutions(bidder, target []PairedFill, ratio, cash, limit float64, put
 		minimum = cash - limit
 		out.AverageSatisfies = out.AverageSpread <= limit
 	}
-	if !finite(minimum) {
+	if !stats.IsFinite(minimum) {
 		return PairedExecution{}, errors.New("chan: spread bound overflow")
 	}
 	sort.SliceStable(sellers, func(i, j int) bool { return sellers[i].price < sellers[j].price })

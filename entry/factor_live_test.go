@@ -43,7 +43,11 @@ func TestFactorLiveUnsupportedBindingFailsClosedBeforeRuntimeIO(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), `binding "unsupported-binding" is not registered`) {
 		t.Fatalf("unsupported binding: %v", err)
 	}
-	err = validateFactorLiveConfig(runner.Config{Chunks: []finput.Chunk{{Path: "archive.gob"}}})
+	err = validateFactorLiveConfig(runner.Config{
+		InputConfig: runner.InputConfig{
+			Chunks: []finput.Chunk{{Path: "archive.gob"}},
+		},
+	})
 	if err == nil || !strings.Contains(err.Error(), "refuses archive") {
 		t.Fatalf("real archive execution admitted: %v", err)
 	}
