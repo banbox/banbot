@@ -6,11 +6,9 @@ import (
 	"github.com/banbox/banbot/execution/dnum"
 )
 
-
 type OrderMode string
 
 type ProtectionMode string
-
 
 const (
 	LocalFirst                OrderMode      = "local"
@@ -19,7 +17,6 @@ const (
 	NativePreferredProtection ProtectionMode = "native_preferred"
 )
 
-
 // OrderPolicy separates venue submission from internal matching. NearLimitBPS
 // is a relative distance, not permission to execute locally outside a limit.
 type OrderPolicy struct {
@@ -27,7 +24,6 @@ type OrderPolicy struct {
 	NearLimitBPS   dnum.Dec       `yaml:"near_limit_bps"`
 	ProtectionMode ProtectionMode `yaml:"protection_mode"`
 }
-
 
 func (p OrderPolicy) Validate() error {
 	if p.Mode != "" && p.Mode != LocalFirst && p.Mode != ExchangeFirst {
@@ -42,11 +38,9 @@ func (p OrderPolicy) Validate() error {
 	return nil
 }
 
-
 func (p OrderPolicy) PrefersNativeProtection() bool {
 	return p.ProtectionMode == NativePreferredProtection || p.ProtectionMode == "" && p.Mode == ExchangeFirst
 }
-
 
 func (p OrderPolicy) nearLimit() dnum.Dec {
 	if p.NearLimitBPS.IsZero() {
@@ -54,7 +48,6 @@ func (p OrderPolicy) nearLimit() dnum.Dec {
 	}
 	return p.NearLimitBPS
 }
-
 
 // Admit is evaluated with the complete account contributor set, including
 // pending orders and carried factor targets. Nonmarketable orders may only be
@@ -81,7 +74,6 @@ func (p OrderPolicy) Admit(i *EligibleIntent, price dnum.Dec, nowMS, bar int64, 
 	return nil
 }
 
-
 // AvailableForSubmission never relaxes stops, trailing activation or expiry.
 // Only a limit can rest at the venue ahead of its matching price. Internal
 // crossing must continue using Evaluate instead.
@@ -104,7 +96,6 @@ func (i *EligibleIntent) AvailableForSubmission(price dnum.Dec, nowMS, bar int64
 	copy.Conditions.PostOnly = false
 	return copy.Evaluate(price, nowMS, bar)
 }
-
 
 // ExclusiveOrderLot deliberately uses lot, not only strategy identity: two
 // independent protective orders of one strategy can conflict just as well.

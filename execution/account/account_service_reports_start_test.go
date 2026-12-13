@@ -4,7 +4,6 @@ import (
 	"testing"
 )
 
-
 func TestReportWorkerStartedStates(t *testing.T) {
 	s := &SharedAccount{Ready: true}
 	if running, err := s.reportWorkerStarted(); running || err != nil {

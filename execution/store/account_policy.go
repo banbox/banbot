@@ -10,7 +10,6 @@ import (
 	"github.com/banbox/banbot/execution/ledger"
 )
 
-
 // AccountPolicy is an explicit, immutable policy registration. New strategies
 // may be registered; existing account limits and strategy caps cannot change.
 type AccountPolicy struct {
@@ -19,7 +18,6 @@ type AccountPolicy struct {
 	MarginRate, MaxAccountMargin, MaxVirtualGross dnum.Dec
 	StrategyGrossLimits                           map[ledger.StrategyID]dnum.Dec
 }
-
 
 func (s *Store) AccountPolicy(ctx context.Context) (AccountPolicy, error) {
 	var p AccountPolicy

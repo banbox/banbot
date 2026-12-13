@@ -11,7 +11,6 @@ import (
 	"github.com/banbox/banbot/execution/store"
 )
 
-
 // rejectedByAbsence leaves an order Rejected by authoritative absence and returns its executor and stored row.
 func rejectedByAbsence(t *testing.T, s *store.Store, owner *account.AccountHandle, id string) (*account.OwnerExecutor, ledger.StoredOrder) {
 	t.Helper()
@@ -36,7 +35,6 @@ func rejectedByAbsence(t *testing.T, s *store.Store, owner *account.AccountHandl
 	}
 	return e, stored
 }
-
 
 func TestReopenRejectedOrderAllowsTheLateFill(t *testing.T) {
 	for _, backend := range []string{"SQLite", "MemoryStore", "MemoryHistory"} {
@@ -101,7 +99,6 @@ func TestReopenRejectedOrderAllowsTheLateFill(t *testing.T) {
 	}
 }
 
-
 func eventOf(t *testing.T, s *store.Store, id string) (kind, body string, err error) {
 	t.Helper()
 	err = s.Commit(context.Background(), func(tx *store.StoreTxn) error {
@@ -110,7 +107,6 @@ func eventOf(t *testing.T, s *store.Store, id string) (kind, body string, err er
 	})
 	return
 }
-
 
 // A refused reopen of an order that is not Rejected leaves no audit record.
 func TestReopenRefusesAnOrderThatIsNotRejected(t *testing.T) {

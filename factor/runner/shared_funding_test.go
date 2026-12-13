@@ -2,12 +2,13 @@ package runner
 
 import (
 	"context"
+	"path/filepath"
+	"testing"
+
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/factor/backtest"
 	fstore "github.com/banbox/banbot/factor/store"
-	"path/filepath"
-	"testing"
 )
 
 func TestSharedFundingSameTickPendingReplay(t *testing.T) {

@@ -556,7 +556,7 @@ Main: func(s *strat.StratJob, _ *strat.DataEvent) {
   ```
 - **持仓**：`s.Facts().Exposure()` 读账户账本的多空数量、`Sellable`（T+1 锁定与挂单占用已扣除）、今仓/昨仓、均价、浮盈（结算币与基础货币）；`LongOrders/Orders().List` 是策略订单视角。
 - **事件**：设置 `TradeStrat.OnEvent`，一个回调接收所有非行情事件：`EvtSessionOpen/SessionClose/DayRoll/CorpAction/ContractRoll/Suspend/Resume/OrderRejected`。拒单（`evt.Reject.Reason`：`below_lot`、`no_short`、`not_sellable`、`suspended`、`limit_up`、`fx_unavailable`、`insufficient_funds`、`rounds_to_zero` 等）不再让 `Orders().Open`/`Orders().Close` 返回错误，而是以 `EvtOrderRejected` 投递并计入报告的 `rejectCounts`。预热期不投递事件。字段与顺序见 [strat API](../api/strat.md#facts)。
-- **基本面**：`OnDataSubs` 中 `strat.FinSub(orm.FinValuation, "", "roe", "pe_ttm")`，回调里 `s.Feeds().Fin(sub).Float("roe")` 读取"该 bar 结束时已公开"的最新报告，不会前视。
+- **基本面**：`OnDataSubs` 中 `strat.FinSub(fin.FinValuation, "", "roe", "pe_ttm")`，回调里 `s.Feeds().Fin(sub).Float("roe")` 读取"该 bar 结束时已公开"的最新报告，不会前视。
 
 内置示例（`strat/examples`，策略名 `examples:ma_cross`、`examples:quality_stock`）。`ma_cross` 只用上述通用 API：
 

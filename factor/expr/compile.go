@@ -3,12 +3,13 @@ package expr
 import (
 	"errors"
 	"fmt"
-	"github.com/banbox/banbot/stats"
 	"maps"
 	"sort"
 	"strconv"
 	"strings"
 	"text/scanner"
+
+	"github.com/banbox/banbot/stats"
 
 	fcore "github.com/banbox/banbot/factor/core"
 	"github.com/banbox/banbot/factor/research"

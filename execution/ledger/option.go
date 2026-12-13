@@ -5,7 +5,6 @@ import (
 	"github.com/banbox/banbot/rule"
 )
 
-
 // EuropeanOption is a research/paper cash-settled European payoff. Premium and
 // strike are settlement currency per underlying unit; QuantityStep*ContractSize
 // is underlying units per ledger step. No physical delivery or early exercise.
@@ -31,7 +30,6 @@ type EuropeanOption struct {
 	Delivery string `json:",omitempty"`
 }
 
-
 // Exercise styles and deliveries of EuropeanOption.
 const (
 	ExerciseEuropean = "european"
@@ -41,36 +39,28 @@ const (
 	DeliveryPhysical = "physical"
 )
 
-
 // Physical reports a physically delivered option: its expiry is not a cash payoff.
 func (o EuropeanOption) Physical() bool { return o.Delivery == DeliveryPhysical }
-
 
 // StressBounded reports that the research stress bound of the underlying is declared.
 func (o EuropeanOption) StressBounded() bool { return o.UnderlyingStressMax.IsPositive() }
 
-
 func (i Instrument) IsOption() bool { return i.Valuation == ValuationCashOption }
-
 
 // IsSpot reports the full-value cash model (crypto spot, stocks, ETFs, bonds).
 func (i Instrument) IsSpot() bool { return i.Valuation == ValuationSpot }
-
 
 // IsInverse reports a contract settled in its base currency.
 func (i Instrument) IsInverse() bool {
 	return i.Valuation == ValuationInversePerpetual || i.Valuation == ValuationInverseFuture
 }
 
-
 // IsDated reports a contract with an expiry (futures and options).
 func (i Instrument) IsDated() bool { return i.Model().Life.Dated() }
-
 
 // IsCashSettled reports that a trade moves its full value through cash (spot and option premium), as opposed
 // to the profit-and-loss settlement of linear and inverse contracts.
 func (i Instrument) IsCashSettled() bool { return i.IsSpot() || i.IsOption() }
-
 
 // ShortAllowed follows the rule set (short selling of a stock, any contract); a plain descriptor allows
 // short positions for everything but the spot model.
@@ -81,7 +71,6 @@ func (i Instrument) ShortAllowed() bool {
 	return i.Model().Settlement.DefaultShort()
 }
 
-
 // HasPerpetualFunding follows the rule set's funding flag; plain descriptors pay funding on perpetuals.
 func (i Instrument) HasPerpetualFunding() bool {
 	if i.Rules != nil {
@@ -89,7 +78,6 @@ func (i Instrument) HasPerpetualFunding() bool {
 	}
 	return i.Model().Settlement.DefaultFunding()
 }
-
 
 // Clone owns the optional descriptor; decimal values themselves are immutable.
 // rulesAtTime is the rule set in force at atMS: the dated one when the descriptor has rule history, else Rules.
@@ -101,7 +89,6 @@ func (i Instrument) rulesAtTime(atMS int64) *rule.RuleSet {
 	}
 	return i.Rules
 }
-
 
 func (i Instrument) Clone() Instrument {
 	if i.Option != nil {
@@ -117,14 +104,12 @@ func (i Instrument) Clone() Instrument {
 
 func (i Instrument) ValidMark(p dnum.Dec) bool { return i.Model().ValidMark(p) }
 
-
 // CheckExecutionTime refuses execution at or after the end of the instrument's life (option expiry, bond maturity).
 func (i Instrument) CheckExecutionTime(atMS int64) error {
 	return i.Model().Life.CheckExecution(i, atMS)
 }
 
 func (i Instrument) OptionPayoff(fixing dnum.Dec) dnum.Dec { return i.Option.Payoff(fixing) }
-
 
 // Payoff is the intrinsic value per underlying unit at an underlying price: max(0, S-K) for a call, max(0, K-S)
 // for a put.
@@ -136,7 +121,6 @@ func (o EuropeanOption) Payoff(fixing dnum.Dec) dnum.Dec {
 	return dnum.Max(dnum.Zero, payoff)
 }
 
-
 // Collateral and RiskGross are risk amounts: they are valued in the account's base currency when the
 // descriptor carries a snapshot's valuation context (AccountSnapshot.Valued).
 //
@@ -147,16 +131,13 @@ func (i Instrument) Collateral(steps int64, mark, perpetualRate dnum.Dec) dnum.D
 	return i.InBase(i.CollateralRaw(steps, mark, perpetualRate))
 }
 
-
 func (i Instrument) CollateralRaw(steps int64, mark, perpetualRate dnum.Dec) dnum.Dec {
 	return i.Model().Margin.Collateral(i, steps, mark, perpetualRate)
 }
 
-
 func TradeCash(i Instrument, side OrderSide, cost, realized, fee dnum.Dec) dnum.Dec {
 	return i.Model().TradeCash(side, cost, realized, fee)
 }
-
 
 // RiskGross reports an option stress exposure (at least its premium), so a low
 // premium cannot bypass a gross cap. Perpetual gross remains marked notional.

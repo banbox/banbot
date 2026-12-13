@@ -17,7 +17,6 @@ import (
 	storepkg "github.com/banbox/banbot/execution/store"
 )
 
-
 // SharedExecutionOptions describes a process-owned service, never a second
 // SQLite view or a borrower-owned adapter. Adapter identity must match exactly
 // across borrowers. AuthoritativeSnapshot is an explicit composition proof
@@ -46,7 +45,6 @@ type SharedExecutionOptions struct {
 	Timing ExecutionTiming
 }
 
-
 func (o SharedExecutionOptions) Validate() error {
 	if o.TakeoverStrategy != "" && !ledger.CanonicalID(string(o.TakeoverStrategy)) {
 		return errors.New("execution: invalid takeover strategy")
@@ -69,7 +67,6 @@ func (o SharedExecutionOptions) Validate() error {
 	return nil
 }
 
-
 // adapterBound validates the adapter at construction without reflection: it must be set, must not be a
 // nil pointer of one of the adapter types this package builds, and must be comparable (borrowers are matched
 // by adapter identity, see Same).
@@ -90,25 +87,23 @@ func AdapterBound(a ledger.ExecutionAdapter) (ok bool) {
 	return a == a
 }
 
-
 func (o SharedExecutionOptions) Same(other SharedExecutionOptions) bool {
 	return o.Memory == other.Memory && filepath.Clean(o.HistoryPath) == filepath.Clean(other.HistoryPath) && filepath.Clean(o.StorePath) == filepath.Clean(other.StorePath) && filepath.Clean(o.SenderLeaseDir) == filepath.Clean(other.SenderLeaseDir) && o.Adapter == other.Adapter && o.AuthoritativeSnapshot == other.AuthoritativeSnapshot && o.TakeoverStrategy == other.TakeoverStrategy
 }
 
-
 // SharedAccount is owned by Process. Its keeper is independent of Runtime
 // borrowers, so releasing the final Runtime does not invalidate the executor.
 type SharedAccount struct {
-	Mu                   sync.Mutex `json:"-"`
+	Mu                   sync.Mutex      `json:"-"`
 	Ctx                  context.Context `json:"-"`
 	cancel               context.CancelFunc
-	Owner                *AccountHandle `json:"-"`
-	AccountStore                *storepkg.Store `json:"-"`
-	env                  *ledger.LedgerEnv // the market ports of the ledger (FX, calendars, marks); the store reads through it
-	Executor             *OwnerExecutor `json:"-"`
+	Owner                *AccountHandle         `json:"-"`
+	AccountStore         *storepkg.Store        `json:"-"`
+	env                  *ledger.LedgerEnv      // the market ports of the ledger (FX, calendars, marks); the store reads through it
+	Executor             *OwnerExecutor         `json:"-"`
 	Opts                 SharedExecutionOptions `json:"-"`
-	Ready                bool `json:"-"`
-	PolicyCancellationID string `json:"-"` // only set while the serialized cancellation is executing
+	Ready                bool                   `json:"-"`
+	PolicyCancellationID string                 `json:"-"` // only set while the serialized cancellation is executing
 	closed               bool
 	closeErr             error
 	reportCancel         context.CancelFunc
@@ -120,12 +115,11 @@ type SharedAccount struct {
 	listenerSerial       uint64
 	Markets              map[string]AccountMarket `json:"-"`
 	policyEvidenceCache  map[ledger.StrategyID]policyFillCache
-	Guard                *SubmitGuard `json:"-"`
+	Guard                *SubmitGuard      `json:"-"`
 	haltMu               sync.Mutex        // orders the stored halted state of the guard against its reset (order_halt.go)
 	settle               settleTracker     // settlement event delivery record (settle_remote.go)
 	quotes               pendingQuoteState // in-process quote bookkeeping of pending execution (pending_registry.go)
 }
-
 
 func NewSharedAccount(owner *AccountHandle, opts SharedExecutionOptions) (*SharedAccount, error) {
 	if owner == nil {
@@ -175,7 +169,6 @@ func NewSharedAccount(owner *AccountHandle, opts SharedExecutionOptions) (*Share
 	return account, nil
 }
 
-
 // ledgerEnv is the account's market ports; an account built without NewSharedAccount uses its store's.
 func (s *SharedAccount) ledgerEnv() *ledger.LedgerEnv {
 	if s.env != nil {
@@ -184,9 +177,7 @@ func (s *SharedAccount) ledgerEnv() *ledger.LedgerEnv {
 	return s.AccountStore.Env()
 }
 
-
 func (s *SharedAccount) Matches(opts SharedExecutionOptions) bool { return s.Opts.Same(opts) }
-
 
 // Borrowers share the same service/executor but retain independent admission.
 type SharedAccountBorrow struct {
@@ -197,16 +188,13 @@ type SharedAccountBorrow struct {
 	cancel   context.CancelFunc
 }
 
-
 var ErrSharedCheckpoint = errors.New("execution: shared account checkpoint changed; rebuild combined targets")
-
 
 func (b *SharedAccountBorrow) LatestPlan(ctx context.Context) (ledger.Plan, error) {
 	var result ledger.Plan
 	err := b.Use(func(s *SharedAccount) error { var err error; result, err = s.AccountStore.LatestPlan(ctx); return err })
 	return result, err
 }
-
 
 func (s *SharedAccount) Borrow() *SharedAccountBorrow {
 	ctx, cancel := context.WithCancel(s.Ctx)
@@ -245,7 +233,6 @@ func (b *SharedAccountBorrow) Use(call func(*SharedAccount) error) error {
 	return call(s)
 }
 
-
 func (b *SharedAccountBorrow) Snapshot(ctx context.Context) (ledger.AccountSnapshot, error) {
 	var result ledger.AccountSnapshot
 	err := b.Use(func(s *SharedAccount) error {
@@ -260,7 +247,6 @@ func (b *SharedAccountBorrow) Snapshot(ctx context.Context) (ledger.AccountSnaps
 	})
 	return result, err
 }
-
 
 // AtSnapshot runs a small, synchronous boundary change while the account owner
 // holds the same serialized revision that produced the snapshot. The callback
@@ -286,13 +272,11 @@ func (b *SharedAccountBorrow) AtSnapshot(ctx context.Context, change func(ledger
 	})
 }
 
-
 // CashEvent is explicit funding/allocation, never an inferred strategy deposit.
 func (b *SharedAccountBorrow) CashEvent(event ledger.CashEvent) error {
 	_, err := b.CashEventApplied(event)
 	return err
 }
-
 
 func (b *SharedAccountBorrow) CashEventApplied(event ledger.CashEvent) (bool, error) {
 	var applied bool
@@ -309,7 +293,6 @@ func (b *SharedAccountBorrow) CashEventApplied(event ledger.CashEvent) (bool, er
 	return applied, err
 }
 
-
 func (b *SharedAccountBorrow) StrategyTotals(ctx context.Context, strategy ledger.StrategyID) (storepkg.StrategyTotals, error) {
 	var result storepkg.StrategyTotals
 	err := b.Use(func(s *SharedAccount) error {
@@ -320,14 +303,12 @@ func (b *SharedAccountBorrow) StrategyTotals(ctx context.Context, strategy ledge
 	return result, err
 }
 
-
 // Reconcile checks open-order identity in addition to cash and positions. Any
 // unmatched/manual order persists a risk freeze before returning. A failed or
 // incomplete snapshot never publishes ready and never clears a prior freeze.
 func (b *SharedAccountBorrow) Reconcile(id string, nowMS int64) error {
 	return b.reconcile(id, nowMS, nil)
 }
-
 
 func (b *SharedAccountBorrow) reconcile(id string, nowMS int64, finality *string) error {
 	adopted := false
@@ -423,7 +404,6 @@ func (b *SharedAccountBorrow) reconcile(id string, nowMS int64, finality *string
 	return err
 }
 
-
 // RecoverPersisted refreshes all transmitted durable orders before startup
 // reconciliation. It never resends Prepared or uncertain orders and preserves
 // frozen attribution/highwater dedup while admitting no new trading. Stable
@@ -452,7 +432,6 @@ func (b *SharedAccountBorrow) RecoverPersisted(ctx context.Context) error {
 	})
 }
 
-
 func (b *SharedAccountBorrow) Submit(plan ledger.Plan, order ledger.OrderIntent, nowMS int64) error {
 	return b.Use(func(s *SharedAccount) error {
 		if !s.Ready {
@@ -461,7 +440,6 @@ func (b *SharedAccountBorrow) Submit(plan ledger.Plan, order ledger.OrderIntent,
 		return s.executorFor(b.Ctx).SubmitEligible(plan, order, s.sendTime(nowMS))
 	})
 }
-
 
 // PrepareRebalance uses the same durable coordinator as TS requests. Internal
 // crossing and real residual allocations are committed before any network send.
@@ -478,7 +456,6 @@ func (b *SharedAccountBorrow) PrepareRebalance(request ledger.CombinedRebalance)
 	return result, err
 }
 
-
 // Account sequence belongs to this shared service, whereas incoming portfolio
 // sequences belong to individual strategies. Persisted plan IDs reuse their
 // sequence on retry so request-hash validation still detects changed contents.
@@ -489,7 +466,6 @@ func (s *SharedAccount) prepareRebalance(request ledger.CombinedRebalance, opera
 	}
 	return s.prepareRebalanceWithCheckpoints(request, operationCtx, checkpoints)
 }
-
 
 func (s *SharedAccount) prepareRebalanceWithCheckpoints(request ledger.CombinedRebalance, operationCtx context.Context, checkpoints []storepkg.StrategyCheckpoint) (PreparedRebalance, error) {
 	prepare := func(request ledger.CombinedRebalance) (PreparedRebalance, error) {
@@ -653,7 +629,6 @@ func (s *SharedAccount) prepareRebalanceWithCheckpoints(request ledger.CombinedR
 	return prepare(request)
 }
 
-
 func (b *SharedAccountBorrow) Send(id string, nowMS int64) error {
 	return b.Use(func(s *SharedAccount) error {
 		if !s.Ready {
@@ -662,7 +637,6 @@ func (b *SharedAccountBorrow) Send(id string, nowMS int64) error {
 		return s.executorFor(b.Ctx).Send(id, s.sendTime(nowMS))
 	})
 }
-
 
 // Rebalance sends in the coordinator's decrease-first order. Each increase
 // remains protected by its persisted RequiresFilled check; an asynchronous
@@ -673,13 +647,11 @@ func (b *SharedAccountBorrow) Rebalance(request ledger.CombinedRebalance, nowMS 
 	})
 }
 
-
 func (s *SharedAccount) executorFor(ctx context.Context) *OwnerExecutor {
 	executor := *s.Executor
 	executor.Context = ctx
 	return &executor
 }
-
 
 func (s *SharedAccount) rebalance(request ledger.CombinedRebalance, nowMS int64, ctx context.Context) error {
 	if !s.Ready {
@@ -691,7 +663,6 @@ func (s *SharedAccount) rebalance(request ledger.CombinedRebalance, nowMS int64,
 	}
 	return s.sendPreparedRebalance(prepared, nowMS, ctx)
 }
-
 
 func (s *SharedAccount) sendPreparedRebalance(prepared PreparedRebalance, nowMS int64, ctx context.Context) (sendErr error) {
 	if err := s.AccountStore.RequireNoAccountPolicyCancellation(ctx, s.PolicyCancellationID); err != nil {
@@ -762,10 +733,15 @@ func (b *SharedAccountBorrow) Recover(id string) error {
 	return b.Use(func(s *SharedAccount) error { s.Ready = false; return s.executorFor(b.Ctx).Recover(id) })
 }
 
+// ApplyTrades applies the trades of one owner step as a group commit (OwnerExecutor.ApplyTrades).
+func (b *SharedAccountBorrow) ApplyTrades(reports []ledger.FillReport) error {
+	return b.Use(func(s *SharedAccount) error { return s.executorFor(b.Ctx).ApplyTrades(reports) })
+}
+
+
 func (b *SharedAccountBorrow) ApplyTrade(report ledger.FillReport) error {
 	return b.Use(func(s *SharedAccount) error { return s.executorFor(b.Ctx).ApplyTrade(report) })
 }
-
 
 // ProjectionEvents returns committed state only. Callbacks run outside owner
 // admission and must deduplicate the stable event ID across crash replay.
@@ -782,11 +758,9 @@ func (b *SharedAccountBorrow) ProjectionEvents(ctx context.Context, name string,
 	return result, err
 }
 
-
 func (b *SharedAccountBorrow) AdvanceProjection(ctx context.Context, name string, through int64) error {
 	return b.Use(func(s *SharedAccount) error { return s.AccountStore.AdvanceProjection(ctx, name, through) })
 }
-
 
 // Close follows Process account-owner Stop/Join. Adapters with a Close method
 // are closed once here, after admitted network/report work has joined.

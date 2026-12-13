@@ -10,7 +10,6 @@ import (
 	hubpkg "github.com/banbox/banbot/execution/hub"
 )
 
-
 func TestTimeSeriesProjectionLocalRemoteAtomicRecordsAndReplay(t *testing.T) {
 	b, _ := strategyService(t, true)
 	ctx := context.Background()
@@ -70,7 +69,6 @@ func TestTimeSeriesProjectionLocalRemoteAtomicRecordsAndReplay(t *testing.T) {
 		t.Fatal("projection changed trading state")
 	}
 }
-
 
 func TestTimeSeriesProjectionIncludesExplicitTerminalMetadata(t *testing.T) {
 	b, _ := strategyService(t, true)

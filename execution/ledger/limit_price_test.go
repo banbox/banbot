@@ -5,14 +5,12 @@ import (
 	"testing"
 )
 
-
 func testLimitPriceBook() LimitPriceBook {
 	return LimitPriceBook{
 		Bids: []LimitPriceLevel{{100, 2}, {98, 4}, {96, 4}},
 		Asks: []LimitPriceLevel{{102, 2}, {104, 4}, {106, 4}},
 	}
 }
-
 
 func TestDefaultLimitPrice(t *testing.T) {
 	for _, tc := range []struct {
@@ -46,7 +44,6 @@ func TestDefaultLimitPrice(t *testing.T) {
 	}
 }
 
-
 func TestLimitPriceWait(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
@@ -77,7 +74,6 @@ func TestLimitPriceWait(t *testing.T) {
 	}
 }
 
-
 func TestSummarizeLimitPriceVolume(t *testing.T) {
 	got, err := SummarizeLimitPriceVolume([]float64{0, 60, 120})
 	if err != nil || got != (LimitPriceVolume{60, 120}) {
@@ -93,7 +89,6 @@ func TestSummarizeLimitPriceVolume(t *testing.T) {
 		}
 	}
 }
-
 
 func TestLimitPriceRejectsInvalidInputs(t *testing.T) {
 	for _, tc := range []struct {

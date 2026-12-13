@@ -13,13 +13,11 @@ import (
 	"github.com/banbox/banbot/execution/store"
 )
 
-
 type AccountMarket struct {
-	Instrument ledger.Instrument `json:"-"`
+	Instrument ledger.Instrument                                                 `json:"-"`
 	Quote      func(context.Context, string, int64) (ledger.VisibleQuote, error) `json:"-"`
 	clock      func() int64
 }
-
 
 func (s *SharedAccount) sendTime(now int64) int64 {
 	for _, market := range s.Markets {
@@ -29,7 +27,6 @@ func (s *SharedAccount) sendTime(now int64) int64 {
 	}
 	return now
 }
-
 
 // ValidateAccountBindings checks restored contributors and descriptors before
 // admission. A durable Hub contributor remains account-owned while its robot is
@@ -120,7 +117,6 @@ func (b *SharedAccountBorrow) ValidateAccountBindings(strategies map[ledger.Stra
 	})
 }
 
-
 func JoinedOperationContext(ownerCtx, callerCtx context.Context) (context.Context, context.CancelFunc) {
 	deadline := time.Now().Add(15 * time.Second)
 	if callerDeadline, ok := callerCtx.Deadline(); ok && callerDeadline.Before(deadline) {
@@ -133,7 +129,6 @@ func JoinedOperationContext(ownerCtx, callerCtx context.Context) (context.Contex
 	}
 	return ctx, func() { stop(); cancel() }
 }
-
 
 // VisibleQuote joins read-only quote IO to the account owner cancellation and
 // admission boundary. Quote providers must use this context and not reenter it.
@@ -163,7 +158,6 @@ func (b *SharedAccountBorrow) VisibleQuote(ctx context.Context, id string, now i
 	return q, err
 }
 
-
 func (b *SharedAccountBorrow) AccountRisk(ctx context.Context, now int64) (ledger.PortfolioRisk, error) {
 	var risk ledger.PortfolioRisk
 	err := b.Use(func(s *SharedAccount) error {
@@ -184,7 +178,6 @@ func (b *SharedAccountBorrow) AccountRisk(ctx context.Context, now int64) (ledge
 	return risk, err
 }
 
-
 func (b *SharedAccountBorrow) RegisterRiskPolicy(version string, risk ledger.PortfolioRisk) error {
 	return b.Use(func(s *SharedAccount) error {
 		return s.Owner.DoLocal(s.Owner.Token(), func(ctx context.Context) error {
@@ -192,7 +185,6 @@ func (b *SharedAccountBorrow) RegisterRiskPolicy(version string, risk ledger.Por
 		})
 	})
 }
-
 
 // RegisterAccountQuotes supplies real visible quotes for account instruments,
 // independently of any individual factor universe. It must be rebound on restart.

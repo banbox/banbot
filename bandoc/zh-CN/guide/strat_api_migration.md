@@ -11,8 +11,8 @@
 | `OnInfoBar(s, e, pair, tf)` | `OnData` 里 `ev.Role == strat.DataRoleInfo`：`ev.Env`、`ev.Symbol.Symbol`、`ev.TimeFrame` |
 | `OnWsTrades` / `OnWsDepth` / `OnWsKline` / `OnWsData` | `OnData` 里 `DataRoleTrades`（`ev.Trades`）、`DataRoleDepth`（`ev.Depth`）、`DataRoleLive`（`ev.Row`、`ev.LiveBar()`） |
 | `OnData` 与 `OnBar` 互斥 | 可同时设置：主周期交给 `OnBar`，其余进 `OnData` |
-| `s.OpenOrder(&strat.EnterReq{Tag: "x", CostRate: 1.5, StopLoss: p})` | `s.Enter(strat.Long, strat.Tag("x"), strat.Cost(1.5), strat.StopLoss(p))`（原写法仍可用） |
-| `s.CloseOrders(&strat.ExitReq{Tag: "y", Dirt: core.OdDirtLong})` | `s.Exit(strat.Tag("y"), strat.OnSide(strat.Long))` |
+| `s.Orders().Open(&strat.EnterReq{Tag: "x", CostRate: 1.5, StopLoss: p})` | `s.Enter(strat.Long, strat.Tag("x"), strat.Cost(1.5), strat.StopLoss(p))`（原写法仍可用） |
+| `s.Orders().Close(&strat.ExitReq{Tag: "y", Dirt: core.OdDirtLong})` | `s.Exit(strat.Tag("y"), strat.OnSide(strat.Long))` |
 | `s.OpeningRange(a, n)`、`SessionRange`、`PrevDayOHLC`、`PrevNDaysStats`、`DualThrustBands`、`RBreakerLevels(By)` | `kit.OpeningRange(s, a, n)` 等（`github.com/banbox/banbot/strat/kit`） |
 | `s.MinutesSinceOpen()` / `s.MinutesToClose()` | `kit.MinutesSinceOpen(s)` / `kit.MinutesToClose(s)` |
 | `s.SetData`、`s.InitBar`、`s.BeginOrderProcessing` 等引擎方法 | `engine.Of(s).…`（只给 biz/runtime/opt；`engine.Of(s).Eng()` 背后的内核只有本模块可达，策略不应调用） |

@@ -13,6 +13,7 @@ import (
 
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
+	ormFin "github.com/banbox/banbot/orm/fin"
 	"github.com/banbox/banexg/errs"
 	ta "github.com/banbox/banta"
 )
@@ -23,33 +24,33 @@ func finDate(y int, m time.Month, d int) int64 {
 	return time.Date(y, m, d, 0, 0, 0, 0, time.UTC).UnixMilli()
 }
 
-// finFakeStore serves timelines from rows held in memory, like orm.Queries.LoadFinTimelines.
+// finFakeStore serves timelines from rows held in memory, like ormStorage.Queries.LoadFinTimelines.
 type finFakeStore struct {
-	rows  map[string]map[int32][]*orm.FinRow
-	calls []orm.FinLoadOptions
+	rows  map[string]map[int32][]*ormFin.FinRow
+	calls []ormFin.FinLoadOptions
 	err   *errs.Error
 }
 
-func (f *finFakeStore) add(statement, period string, sid int32, rows ...*orm.FinRow) {
-	source := orm.FinSource(statement, period)
+func (f *finFakeStore) add(statement, period string, sid int32, rows ...*ormFin.FinRow) {
+	source := ormFin.FinSource(statement, period)
 	if f.rows == nil {
-		f.rows = make(map[string]map[int32][]*orm.FinRow)
+		f.rows = make(map[string]map[int32][]*ormFin.FinRow)
 	}
 	if f.rows[source] == nil {
-		f.rows[source] = make(map[int32][]*orm.FinRow)
+		f.rows[source] = make(map[int32][]*ormFin.FinRow)
 	}
 	f.rows[source][sid] = append(f.rows[source][sid], rows...)
 }
 
-func (f *finFakeStore) load(_ context.Context, opts orm.FinLoadOptions) (map[int32]*orm.FinTimeline, *errs.Error) {
+func (f *finFakeStore) load(_ context.Context, opts ormFin.FinLoadOptions) (map[int32]*ormFin.FinTimeline, *errs.Error) {
 	f.calls = append(f.calls, opts)
 	if f.err != nil {
 		return nil, f.err
 	}
-	out := make(map[int32]*orm.FinTimeline)
+	out := make(map[int32]*ormFin.FinTimeline)
 	for _, sid := range opts.Sids {
-		var rows []*orm.FinRow
-		for _, row := range f.rows[orm.FinSource(opts.Statement, opts.Period)][sid] {
+		var rows []*ormFin.FinRow
+		for _, row := range f.rows[ormFin.FinSource(opts.Statement, opts.Period)][sid] {
 			if opts.ToMS == 0 || row.PubMS <= opts.ToMS {
 				rows = append(rows, row)
 			}
@@ -57,7 +58,7 @@ func (f *finFakeStore) load(_ context.Context, opts orm.FinLoadOptions) (map[int
 		if len(rows) == 0 {
 			continue
 		}
-		tl, err := orm.BuildFinTimeline(sid, opts.Statement, opts.Period, opts.Fields, rows)
+		tl, err := ormFin.BuildFinTimeline(sid, opts.Statement, opts.Period, opts.Fields, rows)
 		if err != nil {
 			panic(err)
 		}
@@ -66,8 +67,8 @@ func (f *finFakeStore) load(_ context.Context, opts orm.FinLoadOptions) (map[int
 	return out, nil
 }
 
-func finQuarter(end, pub int64, revenue, netIncome float64) *orm.FinRow {
-	return &orm.FinRow{PubMS: pub, PeriodEnd: end, Period: orm.FinPeriodQuarter, Currency: "CNY",
+func finQuarter(end, pub int64, revenue, netIncome float64) *ormFin.FinRow {
+	return &ormFin.FinRow{PubMS: pub, PeriodEnd: end, Period: ormFin.FinPeriodQuarter, Currency: "CNY",
 		Items: map[string]float64{"revenue": revenue, "net_income": netIncome}}
 }
 
@@ -97,7 +98,7 @@ func newFinHarness(t *testing.T, coreState *core.State, store *finFakeStore, ins
 	h := &finHarness{state: NewState(), store: store, obs: make(map[int64]finObs)}
 	h.state.Core = coreState
 	h.state.SetFinLoader(store.load)
-	h.sub = strat.FinSub(orm.FinIncome, "", "revenue", "net_income")
+	h.sub = strat.FinSub(ormFin.FinIncome, "", "revenue", "net_income")
 	stgy := &strat.TradeStrat{
 		Spec: strat.Spec{
 			Name: "fin_demo",
@@ -111,7 +112,7 @@ func newFinHarness(t *testing.T, coreState *core.State, store *finFakeStore, ins
 		fields := s.Data(h.sub)
 		h.obs[evt.DoneMS] = finObs{endMS: evt.DoneMS, ok: view.OK(), warm: fields.IsWarmUp, periodEnd: view.PeriodEnd(),
 			pubMS: view.PubMS(), revenue: view.Float("revenue"), prev: view.Prev("revenue"), yoy: view.YoY("revenue"),
-			yoyG: view.YoYGrowth("revenue"), dataRevenue: fields.Raw("revenue"), dataPub: fields.Int64(orm.FinColPubMS),
+			yoyG: view.YoYGrowth("revenue"), dataRevenue: fields.Raw("revenue"), dataPub: fields.Int64(ormFin.FinColPubMS),
 			ready: s.DataHub.AllReady()}
 	}
 	h.job = jobWith(&strat.StratJob{Strat: stgy, Ins: ins, TimeFrame: "1d"}, strat.Runtime{Host: h.state, Core: coreState})
@@ -152,7 +153,7 @@ var (
 
 // finStory is one company's income statement history, with the publication edge cases of the tests.
 func finStory(store *finFakeStore, sid int32) {
-	store.add(orm.FinIncome, "", sid,
+	store.add(ormFin.FinIncome, "", sid,
 		finQuarter(finQ1y22, finDate(2022, 4, 20), 100, 10),   // published exactly at the end of the 04-19 bar
 		finQuarter(finQ2y22, finDate(2022, 7, 20)+1, 110, 11), // 1 ms after the end of the 07-19 bar
 		finQuarter(finQ3y22, finDate(2022, 10, 20)+finTestDay/2, 120, 12),
@@ -289,7 +290,7 @@ func TestFinViewBacktestAndLiveSamePath(t *testing.T) {
 	// Live: a sync stores two more rows; one is already public, one is published in the future.
 	h := live
 	old := h.job.Feeds().Fin(h.sub)
-	h.store.add(orm.FinIncome, "", 103,
+	h.store.add(ormFin.FinIncome, "", 103,
 		finQuarter(finQ1y23, finDate(2023, 4, 24)+finTestDay/2, 155, 15),
 		finQuarter(finDate(2023, 6, 30), finDate(2023, 7, 20)+finTestDay/2, 170, 17))
 	// nothing changes before the refresh
@@ -331,25 +332,25 @@ func TestFinViewTTMCrossInstrumentAndValuation(t *testing.T) {
 	peer := &orm.Instrument{ID: 105, Scope: "XT", Symbol: "AAE"}
 	store := &finFakeStore{}
 	finStory(store, own.ID)
-	ttm := func(end, pub int64, revenue float64) *orm.FinRow {
-		return &orm.FinRow{PubMS: pub, PeriodEnd: end, Period: orm.FinPeriodTTM, Currency: "CNY", Items: map[string]float64{"revenue": revenue}}
+	ttm := func(end, pub int64, revenue float64) *ormFin.FinRow {
+		return &ormFin.FinRow{PubMS: pub, PeriodEnd: end, Period: ormFin.FinPeriodTTM, Currency: "CNY", Items: map[string]float64{"revenue": revenue}}
 	}
-	store.add(orm.FinIncome, orm.FinPeriodTTM, own.ID,
+	store.add(ormFin.FinIncome, ormFin.FinPeriodTTM, own.ID,
 		ttm(finQ4y22, finDate(2023, 1, 20)+finTestDay/2, 460), ttm(finQ1y23, finDate(2023, 4, 20)+finTestDay/2, 510))
-	store.add(orm.FinIncome, "", peer.ID, finQuarter(finQ4y22, finDate(2023, 2, 1)+1, 900, 90))
-	val := func(day int64, pe float64) *orm.FinRow {
-		return &orm.FinRow{PubMS: day + finTestDay, PeriodEnd: day, Period: orm.FinPeriodDaily, Currency: "CNY",
+	store.add(ormFin.FinIncome, "", peer.ID, finQuarter(finQ4y22, finDate(2023, 2, 1)+1, 900, 90))
+	val := func(day int64, pe float64) *ormFin.FinRow {
+		return &ormFin.FinRow{PubMS: day + finTestDay, PeriodEnd: day, Period: ormFin.FinPeriodDaily, Currency: "CNY",
 			Items: map[string]float64{"pe": pe, "float_shares": 1e9}}
 	}
-	store.add(orm.FinValuation, "", own.ID, val(finDate(2023, 1, 30), 11), val(finDate(2023, 1, 31), 12), val(finDate(2023, 2, 1), 13))
+	store.add(ormFin.FinValuation, "", own.ID, val(finDate(2023, 1, 30), 11), val(finDate(2023, 1, 31), 12), val(finDate(2023, 2, 1), 13))
 
 	state := NewState()
 	state.SetFinLoader(store.load)
-	subTTM := strat.FinSub(orm.FinIncome, orm.FinPeriodTTM, "revenue")
-	subPeer := strat.FinSub(orm.FinIncome, "", "revenue")
+	subTTM := strat.FinSub(ormFin.FinIncome, ormFin.FinPeriodTTM, "revenue")
+	subPeer := strat.FinSub(ormFin.FinIncome, "", "revenue")
 	subPeer.Ins = peer
-	subVal := strat.FinSub(orm.FinValuation, "", "pe", "float_shares")
-	subRep := strat.FinSub(orm.FinIncome, "")
+	subVal := strat.FinSub(ormFin.FinValuation, "", "pe", "float_shares")
+	subRep := strat.FinSub(ormFin.FinIncome, "")
 	stgy := &strat.TradeStrat{
 		Spec: strat.Spec{
 			Name: "fin_multi",
@@ -365,14 +366,14 @@ func TestFinViewTTMCrossInstrumentAndValuation(t *testing.T) {
 	step := func(day int64) { Of(job).Eng().SetData(finBar(own, day, false)) }
 
 	step(finDate(2023, 1, 31)) // ends 02-01 00:00
-	if v := job.Feeds().Fin(subTTM); v.Float("revenue") != 460 || v.Period() != orm.FinPeriodTTM || v.PeriodEnd() != finQ4y22 {
+	if v := job.Feeds().Fin(subTTM); v.Float("revenue") != 460 || v.Period() != ormFin.FinPeriodTTM || v.PeriodEnd() != finQ4y22 {
 		t.Fatalf("ttm view: %v %s", v.Float("revenue"), v.Period())
 	}
 	if v := job.Feeds().Fin(subPeer); v.OK() || v.Instrument() != peer || job.Data(subPeer) == nil || job.Data(subPeer).Has("revenue") {
 		t.Fatalf("the peer's report is published 1 ms after this bar")
 	}
 	// the snapshot of 01-31 is published at the end of this bar; the one of 02-01 a day later
-	if v := job.Feeds().Fin(subVal); v.Float("pe") != 12 || v.Currency() != "CNY" || v.Period() != orm.FinPeriodDaily ||
+	if v := job.Feeds().Fin(subVal); v.Float("pe") != 12 || v.Currency() != "CNY" || v.Period() != ormFin.FinPeriodDaily ||
 		!v.Fresh(finTestDay) || v.AgeMS(v.NowMS()) != 0 {
 		t.Fatalf("valuation view: pe=%v", v.Float("pe"))
 	}
@@ -390,7 +391,7 @@ func TestFinViewTTMCrossInstrumentAndValuation(t *testing.T) {
 	// a view declared without fields carries the statement's standard fields
 	rep := job.Feeds().Fin(subRep)
 	if rep == job.Feeds().Fin(subTTM) || rep.Field("revenue") < 0 || rep.Field("no_such_field") != -1 || rep.Float("revenue") != 130 ||
-		!math.IsNaN(rep.Float("no_such_field")) || !slices.Equal(rep.Fields(), orm.FinStdFields(orm.FinIncome)) {
+		!math.IsNaN(rep.Float("no_such_field")) || !slices.Equal(rep.Fields(), ormFin.FinStdFields(ormFin.FinIncome)) {
 		t.Fatalf("default-field view: %v", rep.Fields())
 	}
 	// typed index accessors agree with the named ones
@@ -399,8 +400,8 @@ func TestFinViewTTMCrossInstrumentAndValuation(t *testing.T) {
 		!math.IsNaN(rep.YoYAt(idx)) || !math.IsNaN(rep.YoYGrowthAt(idx)) || !math.IsNaN(rep.At(99)) {
 		t.Fatalf("typed accessors")
 	}
-	if job.Data(subRep) != rep.Data() || job.Data(subRep).Int64(orm.FinColPeriodEnd) != finQ4y22 ||
-		job.Data(subRep).String(orm.FinColPeriod) != orm.FinPeriodQuarter || job.Data(subRep).String(orm.FinColCurrency) != "CNY" {
+	if job.Data(subRep) != rep.Data() || job.Data(subRep).Int64(ormFin.FinColPeriodEnd) != finQ4y22 ||
+		job.Data(subRep).String(ormFin.FinColPeriod) != ormFin.FinPeriodQuarter || job.Data(subRep).String(ormFin.FinColCurrency) != "CNY" {
 		t.Fatalf("DataFields of the view: %v", job.Data(subRep).RawValues())
 	}
 	// nil-safe
@@ -408,7 +409,7 @@ func TestFinViewTTMCrossInstrumentAndValuation(t *testing.T) {
 	if none.OK() || !math.IsNaN(none.Float("x")) || none.PubMS() != 0 || none.Fresh(1) || none.AgeMS(5) != -1 || none.Data() != nil {
 		t.Fatalf("nil view")
 	}
-	if job.Feeds().Fin(strat.FinSub(orm.FinBalance, "")) != nil || job.Feeds().Fin(nil) != nil {
+	if job.Feeds().Fin(strat.FinSub(ormFin.FinBalance, "")) != nil || job.Feeds().Fin(nil) != nil {
 		t.Fatalf("an undeclared view must be nil")
 	}
 	// one query per statement view, whatever the number of jobs
@@ -424,7 +425,7 @@ func TestFinViewAdvancesOnInitBar(t *testing.T) {
 	finStory(store, ins.ID)
 	state := NewState()
 	state.SetFinLoader(store.load)
-	sub := strat.FinSub(orm.FinIncome, "", "revenue")
+	sub := strat.FinSub(ormFin.FinIncome, "", "revenue")
 	stgy := &strat.TradeStrat{
 		Spec: strat.Spec{
 			Name: "fin_onbar",
@@ -456,8 +457,8 @@ func TestFinViewAdvancesOnInitBar(t *testing.T) {
 func TestFinSubsAreNotFeedSubscriptions(t *testing.T) {
 	ins := &orm.Instrument{ID: 107, Scope: "XT", Symbol: "AAG"}
 	other := &orm.Instrument{ID: 108, Scope: "XT", Symbol: "AAH"}
-	fin := strat.FinSub(orm.FinIncome, orm.FinPeriodTTM, "revenue", "revenue", " net_income ")
-	ref := strat.FinSub(orm.FinValuation, "")
+	fin := strat.FinSub(ormFin.FinIncome, ormFin.FinPeriodTTM, "revenue", "revenue", " net_income ")
+	ref := strat.FinSub(ormFin.FinValuation, "")
 	ref.Ins = other
 	funding := &strat.DataSub{Source: "funding_rate", TimeFrame: "8h"}
 	stgy := &strat.TradeStrat{
@@ -474,7 +475,7 @@ func TestFinSubsAreNotFeedSubscriptions(t *testing.T) {
 		t.Fatalf("feed subscriptions = %+v", feed)
 	}
 	views := strat.CollectFinSubs(job)
-	if len(views) != 2 || views[0].Source != "fin_income.ttm" || views[0].Ins != ins || views[0].TimeFrame != orm.FinTimeFrame ||
+	if len(views) != 2 || views[0].Source != "fin_income.ttm" || views[0].Ins != ins || views[0].TimeFrame != ormFin.FinTimeFrame ||
 		!slices.Equal(views[0].Fields, []string{"revenue", "net_income"}) || views[1].Source != "fin_valuation" || views[1].Ins != other {
 		t.Fatalf("fin subscriptions = %+v", views)
 	}
@@ -484,7 +485,7 @@ func TestFinSubsAreNotFeedSubscriptions(t *testing.T) {
 	if _, err := orm.NormalizeSubscription(*views[0]); err != nil {
 		t.Fatalf("a bound FinSub is a valid subscription declaration: %v", err)
 	}
-	for _, bad := range [][2]string{{"incme", ""}, {orm.FinBalance, orm.FinPeriodTTM}, {orm.FinValuation, orm.FinPeriodQuarter}} {
+	for _, bad := range [][2]string{{"incme", ""}, {ormFin.FinBalance, ormFin.FinPeriodTTM}, {ormFin.FinValuation, ormFin.FinPeriodQuarter}} {
 		func() {
 			defer func() {
 				if recover() == nil {
@@ -527,7 +528,7 @@ func TestFinStoreSharingAndLoads(t *testing.T) {
 		t.Fatalf("HasFinSync")
 	}
 	newJob := func(ins *orm.Instrument, account string, fields ...string) (*strat.StratJob, *strat.DataSub) {
-		sub := strat.FinSub(orm.FinIncome, "", fields...)
+		sub := strat.FinSub(ormFin.FinIncome, "", fields...)
 		stgy := &strat.TradeStrat{
 			Spec: strat.Spec{
 				Name:      "fin_share",
@@ -552,7 +553,7 @@ func TestFinStoreSharingAndLoads(t *testing.T) {
 		store.calls[0].FromMS != start-10*finTestDay || !slices.Equal(store.calls[0].Fields, []string{"revenue"}) {
 		t.Fatalf("batch load: %+v", store.calls)
 	}
-	if len(synced) != 1 || len(synced[0]) != 2 || synced[0][0].Ins != a || !slices.Equal(synced[0][1].Statements, []string{orm.FinIncome}) {
+	if len(synced) != 1 || len(synced[0]) != 2 || synced[0][0].Ins != a || !slices.Equal(synced[0][1].Statements, []string{ormFin.FinIncome}) {
 		t.Fatalf("sync demands: %+v", synced)
 	}
 	for _, job := range []*strat.StratJob{jobA1, jobA2, jobB} {
@@ -595,7 +596,7 @@ func TestFinStoreSharingAndLoads(t *testing.T) {
 		t.Fatalf("new instruments are synced before they are loaded: %v", loadsAtSync)
 	}
 	demands := state.FinDemands()
-	if len(demands) != 3 || demands[2].Ins != c || !slices.Equal(demands[0].Statements, []string{orm.FinIncome}) {
+	if len(demands) != 3 || demands[2].Ins != c || !slices.Equal(demands[0].Statements, []string{ormFin.FinIncome}) {
 		t.Fatalf("demands: %+v", demands)
 	}
 	// a failed load fails a back-test
@@ -630,8 +631,8 @@ func finBenchJob(tb testing.TB, withFin bool) (*strat.StratJob, int64) {
 	ins := &orm.Instrument{ID: 121, Scope: "XT", Symbol: "ACA"}
 	store := &finFakeStore{}
 	finStory(store, ins.ID)
-	store.add(orm.FinValuation, "", ins.ID, &orm.FinRow{PubMS: finDate(2023, 5, 2), PeriodEnd: finDate(2023, 5, 1),
-		Period: orm.FinPeriodDaily, Items: map[string]float64{"pe": 10}})
+	store.add(ormFin.FinValuation, "", ins.ID, &ormFin.FinRow{PubMS: finDate(2023, 5, 2), PeriodEnd: finDate(2023, 5, 1),
+		Period: ormFin.FinPeriodDaily, Items: map[string]float64{"pe": 10}})
 	state := NewState()
 	state.SetFinLoader(store.load)
 	stgy := &strat.TradeStrat{
@@ -640,7 +641,7 @@ func finBenchJob(tb testing.TB, withFin bool) (*strat.StratJob, int64) {
 		},
 	}
 	if withFin {
-		subs := []*strat.DataSub{strat.FinSub(orm.FinIncome, "", "revenue"), strat.FinSub(orm.FinValuation, "", "pe")}
+		subs := []*strat.DataSub{strat.FinSub(ormFin.FinIncome, "", "revenue"), strat.FinSub(ormFin.FinValuation, "", "pe")}
 		stgy.OnDataSubs = func(*strat.StratJob) []*strat.DataSub { return subs }
 	}
 	job := jobWith(&strat.StratJob{Strat: stgy, Ins: ins, TimeFrame: "1m"}, strat.Runtime{Host: state})

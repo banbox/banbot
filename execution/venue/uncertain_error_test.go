@@ -10,7 +10,6 @@ import (
 	"github.com/banbox/banbot/execution/ledger"
 )
 
-
 func TestCancelIncludesFailedUncertaintyPersistence(t *testing.T) {
 	s, _, h, _ := testStore(t)
 	order := planOrder(t, s, "uncertain", 1, ledger.Buy, ledger.EntryIntent, map[string]int64{"a": 10})

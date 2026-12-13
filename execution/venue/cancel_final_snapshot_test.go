@@ -7,7 +7,6 @@ import (
 	"github.com/banbox/banbot/execution/ledger"
 )
 
-
 func TestCancelIncompleteFinalQueryRetainsPendingUntilRecovery(t *testing.T) {
 	s, _, h, _ := testStore(t)
 	o := planOrder(t, s, "cancel-incomplete", 1, ledger.Buy, ledger.EntryIntent, map[string]int64{"a": 10})
@@ -37,7 +36,6 @@ func TestCancelIncompleteFinalQueryRetainsPendingUntilRecovery(t *testing.T) {
 		t.Fatal("recovery did not settle final highwater", current)
 	}
 }
-
 
 func TestCancelSettlesConcurrentFinalFillBeforeRelease(t *testing.T) {
 	s, _, h, _ := testStore(t)

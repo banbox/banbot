@@ -7,7 +7,7 @@ import (
 	"slices"
 	"sort"
 
-	utils2 "github.com/banbox/banexg/utils"
+	"github.com/banbox/banbot/orm/download"
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/calendar"
@@ -20,6 +20,7 @@ import (
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
+	utils2 "github.com/banbox/banexg/utils"
 	"go.uber.org/zap"
 	"gonum.org/v1/gonum/floats"
 )
@@ -267,7 +268,7 @@ func getOHLCVNoLackWithDeps(deps *ReportDeps, exs *orm.Instrument, tf string, st
 		return nil, nil, err
 	}
 	defer release()
-	_, bars, err := queries.GetOHLCV(exs, tf, startMS, queryEndMS, 0, false)
+	_, bars, err := download.On(queries).GetOHLCV(exs, tf, startMS, queryEndMS, 0, false)
 	return fillReportOHLCVLacks(bars, err, startMS, endMS, tfMSecs)
 }
 

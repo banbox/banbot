@@ -3,6 +3,7 @@ package research
 import (
 	"encoding/json"
 	"errors"
+
 	finputs "github.com/banbox/banbot/factor/inputs"
 	fportfolio "github.com/banbox/banbot/factor/portfolio"
 	"github.com/banbox/banbot/internal/defs"

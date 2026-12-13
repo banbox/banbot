@@ -8,12 +8,10 @@ import (
 	"github.com/banbox/banbot/execution/dnum"
 )
 
-
 // LimitPriceLevel is one normalized same-side depth level, in base-volume units.
 type LimitPriceLevel struct {
 	Price, Volume float64
 }
-
 
 // LimitPriceBook has bids in descending and asks in ascending price order.
 // Callers provide an immutable snapshot; this utility does not own market I/O.
@@ -21,11 +19,9 @@ type LimitPriceBook struct {
 	Bids, Asks []LimitPriceLevel
 }
 
-
 type LimitPriceVolume struct {
 	AverageMinute, LastMinute float64
 }
-
 
 // SummarizeLimitPriceVolume summarizes chronological minute-volume observations.
 func SummarizeLimitPriceVolume(volumes []float64) (LimitPriceVolume, error) {
@@ -45,7 +41,6 @@ func SummarizeLimitPriceVolume(volumes []float64) (LimitPriceVolume, error) {
 	}
 	return result, nil
 }
-
 
 // DefaultLimitPrice preserves the volume-based passive limit-price algorithm:
 // buy prices use bids and sell prices use asks. Whole depth levels contribute to
@@ -96,7 +91,6 @@ func DefaultLimitPrice(book LimitPriceBook, volume LimitPriceVolume, side OrderS
 	return price, nil
 }
 
-
 // LimitPriceWait estimates seconds and the visible-depth coverage for a passive
 // target price. A target at a level excludes that level's volume, as before.
 func LimitPriceWait(book LimitPriceBook, volume LimitPriceVolume, side OrderSide, price float64) (int, float64, error) {
@@ -129,7 +123,6 @@ func LimitPriceWait(book LimitPriceBook, volume LimitPriceVolume, side OrderSide
 	return int(seconds), coverage, nil
 }
 
-
 func LimitPriceLevels(book LimitPriceBook, volume LimitPriceVolume, side OrderSide) ([]LimitPriceLevel, error) {
 	if !validLimitPriceNumber(volume.AverageMinute) || !validLimitPriceNumber(volume.LastMinute) || volume.AverageMinute < 0 || volume.LastMinute < 0 {
 		return nil, errors.New("execution: invalid limit-price volume")
@@ -150,7 +143,6 @@ func LimitPriceLevels(book LimitPriceBook, volume LimitPriceVolume, side OrderSi
 	}
 	return levels, nil
 }
-
 
 func validLimitPriceNumber(value float64) bool {
 	return !math.IsNaN(value) && !math.IsInf(value, 0)

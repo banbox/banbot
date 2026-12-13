@@ -8,13 +8,13 @@ import (
 
 	"github.com/banbox/banbot/factor/core/coretest"
 	fstore "github.com/banbox/banbot/factor/store"
-	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/refdata"
 )
 
 func TestMembershipUniversePointInTime(t *testing.T) {
-	index := orm.IndexGroup("TEST300")
-	risk := orm.FlagGroup("risk_warning")
-	members := orm.NewMembershipIndex([]*orm.Membership{
+	index := refdata.IndexGroup("TEST300")
+	risk := refdata.FlagGroup("risk_warning")
+	members := refdata.NewMembershipIndex([]*refdata.Membership{
 		{Group: index, Sid: 1},
 		{Group: index, Sid: 2, StartMS: coretest.GridAt(3)},                            // added at grid 3
 		{Group: index, Sid: 3, EndMS: coretest.GridAt(4)},                              // removed at grid 4

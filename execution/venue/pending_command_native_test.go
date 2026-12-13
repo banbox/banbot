@@ -13,7 +13,6 @@ import (
 	"github.com/banbox/banbot/execution/store"
 )
 
-
 func pendingNativeCommandBorrow(t *testing.T, service *account.SharedAccount) *account.SharedAccountBorrow {
 	t.Helper()
 	borrow := service.Borrow()
@@ -28,7 +27,6 @@ func pendingNativeCommandBorrow(t *testing.T, service *account.SharedAccount) *a
 	}
 	return borrow
 }
-
 
 func TestPendingCommandProtectionReplacementSettlesNativeFinalFill(t *testing.T) {
 	for _, backend := range []string{"SQLite", "MemoryStore", "MemoryHistory"} {
@@ -102,7 +100,6 @@ func TestPendingCommandProtectionReplacementSettlesNativeFinalFill(t *testing.T)
 	}
 }
 
-
 func TestPendingCommandUncertainNativeCancellationRetainsProtection(t *testing.T) {
 	for _, backend := range []string{"SQLite", "MemoryStore", "MemoryHistory"} {
 		t.Run(backend, func(t *testing.T) {
@@ -145,7 +142,6 @@ func TestPendingCommandUncertainNativeCancellationRetainsProtection(t *testing.T
 		})
 	}
 }
-
 
 func TestPendingNativeCancelFinalFillPreservesPersistedExplicitExitGoal(t *testing.T) {
 	for _, backend := range []string{"SQLite", "MemoryStore", "MemoryHistory"} {
@@ -196,7 +192,6 @@ func TestPendingNativeCancelFinalFillPreservesPersistedExplicitExitGoal(t *testi
 		})
 	}
 }
-
 
 func TestPendingCommandSetExitSettlesNativeFinalFill(t *testing.T) {
 	for _, backend := range []string{"SQLite", "MemoryStore", "MemoryHistory"} {

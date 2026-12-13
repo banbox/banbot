@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/banbox/banbot/orm/schemas"
+
 	"github.com/banbox/banbot/config"
 	fcore "github.com/banbox/banbot/factor/core"
 	"github.com/banbox/banbot/factor/expr"
@@ -20,6 +22,9 @@ import (
 	fstore "github.com/banbox/banbot/factor/store"
 	"github.com/banbox/banbot/internal/testutil"
 	"github.com/banbox/banbot/orm"
+	ormFin "github.com/banbox/banbot/orm/fin"
+	"github.com/banbox/banbot/orm/refdata"
+	ormStorage "github.com/banbox/banbot/orm/storage"
 	"github.com/banbox/banexg/errs"
 )
 
@@ -27,25 +32,25 @@ const sideHour = int64(3_600_000)
 
 // memoryFin is a FinQueries over in-memory rows, the seam below the production loader.
 type memoryFin struct {
-	rows  map[string][]*orm.FinRow
-	loads []orm.FinLoadOptions
+	rows  map[string][]*ormFin.FinRow
+	loads []ormFin.FinLoadOptions
 	fail  bool
 }
 
-func (m *memoryFin) LoadFinTimelines(_ context.Context, opts orm.FinLoadOptions) (map[int32]*orm.FinTimeline, *errs.Error) {
+func (m *memoryFin) LoadFinTimelines(_ context.Context, opts ormFin.FinLoadOptions) (map[int32]*ormFin.FinTimeline, *errs.Error) {
 	if m.fail {
 		return nil, errs.NewMsg(errs.CodeRunTime, "storage is down")
 	}
 	m.loads = append(m.loads, opts)
-	bySid := map[int32][]*orm.FinRow{}
+	bySid := map[int32][]*ormFin.FinRow{}
 	for _, row := range m.rows[opts.Statement] {
 		if (len(opts.Sids) == 0 || slices.Contains(opts.Sids, row.Sid)) && (opts.ToMS == 0 || row.PubMS <= opts.ToMS) {
 			bySid[row.Sid] = append(bySid[row.Sid], row)
 		}
 	}
-	out := map[int32]*orm.FinTimeline{}
+	out := map[int32]*ormFin.FinTimeline{}
 	for sid, rows := range bySid {
-		tl, err := orm.BuildFinTimeline(sid, opts.Statement, opts.Period, opts.Fields, rows)
+		tl, err := ormFin.BuildFinTimeline(sid, opts.Statement, opts.Period, opts.Fields, rows)
 		if err != nil {
 			return nil, errs.New(errs.CodeRunTime, err)
 		}
@@ -54,8 +59,8 @@ func (m *memoryFin) LoadFinTimelines(_ context.Context, opts orm.FinLoadOptions)
 	return out, nil
 }
 
-func (m *memoryFin) GetFinFingerprint(_ context.Context, statement string, fromMS, toMS int64) (orm.FinFingerprint, *errs.Error) {
-	var fp orm.FinFingerprint
+func (m *memoryFin) GetFinFingerprint(_ context.Context, statement string, fromMS, toMS int64) (ormFin.FinFingerprint, *errs.Error) {
+	var fp ormFin.FinFingerprint
 	if m.fail {
 		return fp, errs.NewMsg(errs.CodeRunTime, "storage is down")
 	}
@@ -83,13 +88,13 @@ func (m *memoryFin) FinPublishedBetween(_ context.Context, statement string, fro
 }
 
 func (m *memoryFin) add(sid int32, pub, end int64, value float64) {
-	m.rows[orm.FinIncome] = append(m.rows[orm.FinIncome], &orm.FinRow{Sid: sid, PubMS: pub, PeriodEnd: end, Period: orm.FinPeriodQuarter, Currency: "CNY", Items: map[string]float64{"net_income": value}})
+	m.rows[ormFin.FinIncome] = append(m.rows[ormFin.FinIncome], &ormFin.FinRow{Sid: sid, PubMS: pub, PeriodEnd: end, Period: ormFin.FinPeriodQuarter, Currency: "CNY", Items: map[string]float64{"net_income": value}})
 }
 
 func finPlan(t testing.TB) *fcore.Plan {
 	t.Helper()
 	plan, err := fcore.New().
-		Add("quality", fcore.ZScore(fcore.Fin(orm.FinIncome, "", "net_income", "1h", 0))).
+		Add("quality", fcore.ZScore(fcore.Fin(ormFin.FinIncome, "", "net_income", "1h", 0))).
 		Add("price", fcore.Field("kline", "close", "1h")).
 		Compile()
 	if err != nil {
@@ -104,7 +109,7 @@ func finArchiveConfig(t *testing.T) (Config, *memoryFin) {
 	c := ArchiveConfig(t, false)
 	c.Plan = finPlan(t)
 	c.Combo = research.ComboSpec{Method: research.Fixed, Columns: []string{"quality"}, Weights: map[string]float64{"quality": 1}}
-	db := &memoryFin{rows: map[string][]*orm.FinRow{}}
+	db := &memoryFin{rows: map[string][]*ormFin.FinRow{}}
 	q1, q2 := time.Date(1969, 6, 30, 0, 0, 0, 0, time.UTC).UnixMilli(), time.Date(1969, 9, 30, 0, 0, 0, 0, time.UTC).UnixMilli()
 	for sid := int32(1); sid <= 24; sid++ {
 		db.add(sid, -1000*sideHour+int64(sid), q1, float64(sid))
@@ -124,7 +129,7 @@ func TestReplayReadsFundamentalsPointInTime(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(db.loads) != 1 || db.loads[0].Statement != orm.FinIncome || len(db.loads[0].Sids) != 24 || db.loads[0].FromMS != sideHour || db.loads[0].ToMS != 28*sideHour+2 || !reflect.DeepEqual(db.loads[0].Fields, []string{"net_income"}) {
+	if len(db.loads) != 1 || db.loads[0].Statement != ormFin.FinIncome || len(db.loads[0].Sids) != 24 || db.loads[0].FromMS != sideHour || db.loads[0].ToMS != 28*sideHour+2 || !reflect.DeepEqual(db.loads[0].Fields, []string{"net_income"}) {
 		t.Fatalf("the replay loads each view once for its window: %+v", db.loads)
 	}
 	if result.Decisions != 28 || len(loaded.Targets) == 0 {
@@ -195,14 +200,14 @@ func TestReplayReadsFundamentalsPointInTime(t *testing.T) {
 		t.Fatal("a loader failure must fail the run")
 	}
 	feed := NewOrmFin(db)
-	if _, err := feed.FinFingerprint(context.Background(), orm.FinIncome, 0, 0); err == nil {
+	if _, err := feed.FinFingerprint(context.Background(), ormFin.FinIncome, 0, 0); err == nil {
 		t.Fatal("fingerprint failure must surface")
 	}
-	if _, err := feed.FinPublishedBetween(context.Background(), orm.FinIncome, 0, 0); err == nil {
+	if _, err := feed.FinPublishedBetween(context.Background(), ormFin.FinIncome, 0, 0); err == nil {
 		t.Fatal("publication query failure must surface")
 	}
 	var typed *errs.Error
-	if _, err := feed.LoadFin(context.Background(), orm.FinLoadOptions{Statement: orm.FinIncome}); !errors.As(err, &typed) {
+	if _, err := feed.LoadFin(context.Background(), ormFin.FinLoadOptions{Statement: ormFin.FinIncome}); !errors.As(err, &typed) {
 		t.Fatalf("loader error keeps its type: %v", err)
 	}
 }
@@ -222,12 +227,12 @@ func sprintTargets(targets map[int32]float64) string {
 
 func TestReplayMembershipUniverse(t *testing.T) {
 	c := ArchiveConfig(t, false)
-	index := orm.IndexGroup("TESTIDX")
-	halted := orm.FlagGroup("halted")
+	index := refdata.IndexGroup("TESTIDX")
+	halted := refdata.FlagGroup("halted")
 	// The book is first built at 25h. One constituent joins at 26h, one leaves at 27h, one is flagged from 27h.
-	rows := []*orm.Membership{{Group: halted, Sid: 4, StartMS: 27 * sideHour}, {Group: index, Sid: 20, StartMS: 26 * sideHour}}
+	rows := []*refdata.Membership{{Group: halted, Sid: 4, StartMS: 27 * sideHour}, {Group: index, Sid: 20, StartMS: 26 * sideHour}}
 	for sid := int32(1); sid <= 12; sid++ {
-		row := &orm.Membership{Group: index, Sid: sid}
+		row := &refdata.Membership{Group: index, Sid: sid}
 		if sid == 8 {
 			row.EndMS = 27 * sideHour
 		}
@@ -238,7 +243,7 @@ func TestReplayMembershipUniverse(t *testing.T) {
 	if _, err := Run(context.Background(), c, nil, &Capture{Targets: map[int64]map[int32]float64{}}); err == nil {
 		t.Fatal("a membership universe needs a membership input")
 	}
-	members := orm.NewMembershipIndex(rows)
+	members := refdata.NewMembershipIndex(rows)
 	c.Membership = members
 	out := &Capture{Targets: map[int64]map[int32]float64{}}
 	result, err := Run(context.Background(), c, nil, out)
@@ -276,7 +281,7 @@ func TestLiveRefreshFundamentalsSwapsAtomically(t *testing.T) {
 	c.Prices = PriceStream{Source: "kline", TimeFrame: "1h", Field: "close"}
 	c.Plan = finPlan(t)
 	c.Combo = research.ComboSpec{Method: research.Fixed, Columns: []string{"quality"}, Weights: map[string]float64{"quality": 1}}
-	db := &memoryFin{rows: map[string][]*orm.FinRow{}}
+	db := &memoryFin{rows: map[string][]*ormFin.FinRow{}}
 	q1, q2 := time.Date(1969, 6, 30, 0, 0, 0, 0, time.UTC).UnixMilli(), time.Date(1969, 9, 30, 0, 0, 0, 0, time.UTC).UnixMilli()
 	for _, sid := range sids {
 		db.add(sid, -1000*sideHour, q1, float64(10*sid))
@@ -284,7 +289,7 @@ func TestLiveRefreshFundamentalsSwapsAtomically(t *testing.T) {
 	c.FinLoader = NewOrmFin(db)
 	now := sideHour + 2
 	out := &Capture{Targets: map[int64]map[int32]float64{}}
-	live, err := NewLive(c, &scopedQuoteSink{}, func() int64 { return now }, out)
+	live, err := NewLive(context.Background(), c, &scopedQuoteSink{}, func() int64 { return now }, out)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -343,7 +348,7 @@ func TestLiveRefreshFundamentalsSwapsAtomically(t *testing.T) {
 	}
 }
 
-// The TestRealDB* tests run the production fundamentals access of the factor engine (OrmFin over *orm.Queries)
+// The TestRealDB* tests run the production fundamentals access of the factor engine (OrmFin over *ormStorage.Queries)
 // against real servers through the production schema path:
 //
 //	BANBOT_TEST_INTEGRATION=1 BANBOT_TEST_QDB_URL=... BANBOT_TEST_PG_URL=... go test -count=1 -run TestRealDB ./factor/runner/
@@ -373,12 +378,12 @@ func realDBFactorFundamentals(t *testing.T, env, dbType string) {
 		dataDir = resolved
 	}
 	dbCfg := &config.DatabaseConfig{Url: url, DbType: dbType, AutoCreate: true, MaxPoolSize: 10}
-	storage, openErr := orm.OpenStorage(ctx, dbCfg, dataDir)
+	storage, openErr := ormStorage.OpenStorage(ctx, dbCfg, dataDir)
 	if openErr != nil {
 		t.Fatalf("open %s: %v", dbType, openErr)
 	}
 	t.Cleanup(storage.Close)
-	if err := storage.EnsureSchema(ctx, dbCfg); err != nil {
+	if err := storage.EnsureSchema(ctx, dbCfg, schemas.RefSteps()); err != nil {
 		t.Fatalf("ensure %s schema: %v", dbType, err)
 	}
 	q, conn, connErr := storage.Conn(ctx)
@@ -393,38 +398,38 @@ func realDBFactorFundamentals(t *testing.T, env, dbType string) {
 	sids := []int32{base + 1, base + 2, base + 3}
 	day0 := time.Date(2022, 12, 1, 0, 0, 0, 0, time.UTC).UnixMilli()
 	at := func(d int) int64 { return day0 + int64(d)*day }
-	written := map[string]map[int32][]*orm.FinRow{orm.FinIncome: {}, orm.FinValuation: {}}
-	save := func(statement string, sid int32, rows ...*orm.FinRow) {
+	written := map[string]map[int32][]*ormFin.FinRow{ormFin.FinIncome: {}, ormFin.FinValuation: {}}
+	save := func(statement string, sid int32, rows ...*ormFin.FinRow) {
 		t.Helper()
 		for _, row := range rows {
 			row.Sid = sid
 		}
-		if _, err := q.SaveFinReports(ctx, statement, sid, rows, time.Now().UnixMilli()); err != nil {
+		if _, err := ormFin.On(q).SaveFinReports(ctx, statement, sid, rows, time.Now().UnixMilli()); err != nil {
 			t.Fatal(err)
 		}
 		written[statement][sid] = append(written[statement][sid], rows...)
 	}
-	ttm := func(pubDay, endDay int, profit float64) *orm.FinRow {
-		return &orm.FinRow{PubMS: at(pubDay) + 9*sideHour, PeriodEnd: at(endDay), Period: orm.FinPeriodTTM, Currency: "CNY", Items: map[string]float64{"net_income": profit}}
+	ttm := func(pubDay, endDay int, profit float64) *ormFin.FinRow {
+		return &ormFin.FinRow{PubMS: at(pubDay) + 9*sideHour, PeriodEnd: at(endDay), Period: ormFin.FinPeriodTTM, Currency: "CNY", Items: map[string]float64{"net_income": profit}}
 	}
-	cap := func(d int, value float64) *orm.FinRow {
-		return &orm.FinRow{PubMS: at(d) + 8*sideHour, PeriodEnd: at(d), Period: orm.FinPeriodDaily, Currency: "CNY", Items: map[string]float64{"market_cap": value}}
+	cap := func(d int, value float64) *ormFin.FinRow {
+		return &ormFin.FinRow{PubMS: at(d) + 8*sideHour, PeriodEnd: at(d), Period: ormFin.FinPeriodDaily, Currency: "CNY", Items: map[string]float64{"market_cap": value}}
 	}
-	save(orm.FinIncome, sids[0], ttm(-300, -365, 100), ttm(20, 0, 130), ttm(60, 31, 160))
-	save(orm.FinIncome, sids[1], ttm(-290, -365, 50), ttm(45, 0, 40))
+	save(ormFin.FinIncome, sids[0], ttm(-300, -365, 100), ttm(20, 0, 130), ttm(60, 31, 160))
+	save(ormFin.FinIncome, sids[1], ttm(-290, -365, 50), ttm(45, 0, 40))
 	for d := 0; d < 70; d += 7 {
-		save(orm.FinValuation, sids[0], cap(d, 1000+float64(d)))
-		save(orm.FinValuation, sids[1], cap(d+1, 500))
+		save(ormFin.FinValuation, sids[0], cap(d, 1000+float64(d)))
+		save(ormFin.FinValuation, sids[1], cap(d+1, 500))
 	}
-	fin := NewOrmFin(q)
+	fin := NewOrmFin(ormFin.On(q))
 	// Wait until everything written is readable (QuestDB applies the WAL asynchronously).
 	waitVisible := func() {
 		t.Helper()
 		deadline := time.Now().Add(60 * time.Second)
 		for {
 			ok := true
-			for statement, period := range map[string]string{orm.FinIncome: orm.FinPeriodTTM, orm.FinValuation: ""} {
-				timelines, err := fin.LoadFin(ctx, orm.FinLoadOptions{Statement: statement, Period: period, Sids: sids, FromMS: at(-400), LookbackMS: 500 * day})
+			for statement, period := range map[string]string{ormFin.FinIncome: ormFin.FinPeriodTTM, ormFin.FinValuation: ""} {
+				timelines, err := fin.LoadFin(ctx, ormFin.FinLoadOptions{Statement: statement, Period: period, Sids: sids, FromMS: at(-400), LookbackMS: 500 * day})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -447,7 +452,7 @@ func realDBFactorFundamentals(t *testing.T, env, dbType string) {
 
 	// brute is the latest-period as-of over the rows this test wrote.
 	brute := func(statement, field string, sid int32, tMS int64, growth bool) float64 {
-		latest := map[int64]*orm.FinRow{}
+		latest := map[int64]*ormFin.FinRow{}
 		var ends []int64
 		for _, row := range written[statement][sid] {
 			if row.PubMS > tMS {
@@ -486,9 +491,9 @@ func realDBFactorFundamentals(t *testing.T, env, dbType string) {
 		t.Fatal(err)
 	}
 	specs := map[string]fpanel.FinPanelSpec{
-		"income": {Statement: orm.FinIncome, Period: orm.FinPeriodTTM, Field: "net_income"},
-		"growth": {Statement: orm.FinIncome, Period: orm.FinPeriodTTM, Field: "net_income@growth"},
-		"cap":    {Statement: orm.FinValuation, Field: "market_cap"},
+		"income": {Statement: ormFin.FinIncome, Period: ormFin.FinPeriodTTM, Field: "net_income"},
+		"growth": {Statement: ormFin.FinIncome, Period: ormFin.FinPeriodTTM, Field: "net_income@growth"},
+		"cap":    {Statement: ormFin.FinValuation, Field: "market_cap"},
 	}
 	checkPanels := func(where string) map[string]fpanel.PanelBuildStats {
 		t.Helper()
@@ -503,7 +508,7 @@ func realDBFactorFundamentals(t *testing.T, env, dbType string) {
 			}
 			all[name] = stats
 			field := "net_income"
-			if spec.Statement == orm.FinValuation {
+			if spec.Statement == ormFin.FinValuation {
 				field = "market_cap"
 			}
 			for r, gridMS := range grid.Times {
@@ -520,16 +525,16 @@ func realDBFactorFundamentals(t *testing.T, env, dbType string) {
 	if first["income"].Rebuilt != 2 || first["income"].LoaderCalls != 1 {
 		t.Fatalf("first build: %+v", first["income"])
 	}
-	fingerprint := func() [2]orm.FinFingerprint {
-		a, err := fin.FinFingerprint(ctx, orm.FinIncome, 0, 0)
+	fingerprint := func() [2]ormFin.FinFingerprint {
+		a, err := fin.FinFingerprint(ctx, ormFin.FinIncome, 0, 0)
 		if err != nil {
 			t.Fatal(err)
 		}
-		b, err := fin.FinFingerprint(ctx, orm.FinValuation, 0, 0)
+		b, err := fin.FinFingerprint(ctx, ormFin.FinValuation, 0, 0)
 		if err != nil {
 			t.Fatal(err)
 		}
-		return [2]orm.FinFingerprint{a, b}
+		return [2]ormFin.FinFingerprint{a, b}
 	}
 	before := fingerprint()
 	second := checkPanels("second call")
@@ -542,14 +547,14 @@ func realDBFactorFundamentals(t *testing.T, env, dbType string) {
 			}
 		}
 	}
-	published, err := fin.FinPublishedBetween(ctx, orm.FinIncome, at(40), at(50))
+	published, err := fin.FinPublishedBetween(ctx, ormFin.FinIncome, at(40), at(50))
 	if err != nil || !slices.Contains(published, sids[1]) || slices.Contains(published, sids[0]) {
 		t.Fatalf("publications in the window: %v %v", published, err)
 	}
 
 	// A new report inside the second chunk's year and a restatement of an old period.
-	save(orm.FinIncome, sids[2], ttm(40, 0, 77))
-	save(orm.FinIncome, sids[1], ttm(70, 0, 45))
+	save(ormFin.FinIncome, sids[2], ttm(40, 0, 77))
+	save(ormFin.FinIncome, sids[1], ttm(70, 0, 45))
 	waitVisible()
 	third := checkPanels("after new reports")
 	if third["income"].Refreshed+third["income"].Rebuilt < 1 || third["income"].LoaderCalls < 1 {
@@ -559,7 +564,7 @@ func realDBFactorFundamentals(t *testing.T, env, dbType string) {
 	// ---- leaves through LoadFinSet ----
 	plan, err := fcore.New().
 		Add("price", fcore.Field("kline", "close", "1d")).
-		Add("ey", fcore.Div(fcore.Fin(orm.FinIncome, orm.FinPeriodTTM, "net_income", "1d", 0), fcore.Fin(orm.FinValuation, "", "market_cap", "1d", 30*day))).
+		Add("ey", fcore.Div(fcore.Fin(ormFin.FinIncome, ormFin.FinPeriodTTM, "net_income", "1d", 0), fcore.Fin(ormFin.FinValuation, "", "market_cap", "1d", 30*day))).
 		Compile()
 	if err != nil {
 		t.Fatal(err)
@@ -591,8 +596,8 @@ func realDBFactorFundamentals(t *testing.T, env, dbType string) {
 			t.Fatal(err)
 		}
 		for _, sid := range sids {
-			want := brute(orm.FinIncome, "net_income", sid, gridMS, false) / brute(orm.FinValuation, "market_cap", sid, gridMS, false)
-			if len(written[orm.FinValuation][sid]) > 0 && gridMS-(at(63)+8*sideHour) > 30*day {
+			want := brute(ormFin.FinIncome, "net_income", sid, gridMS, false) / brute(ormFin.FinValuation, "market_cap", sid, gridMS, false)
+			if len(written[ormFin.FinValuation][sid]) > 0 && gridMS-(at(63)+8*sideHour) > 30*day {
 				want = math.NaN() // past the staleness limit of the valuation leaf
 			}
 			got := frame.Values["ey"][sid]

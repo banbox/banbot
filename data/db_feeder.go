@@ -4,6 +4,8 @@ import (
 	"github.com/banbox/banbot/cliui"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
+	"github.com/banbox/banbot/orm/storage"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 )
@@ -38,7 +40,7 @@ type IHistDataFeeder interface {
 	IDataFeeder
 	IHistFeeder
 	// DownIfNeed Download the entire range of K lines, which needs to be called before SetSeek  下载整个范围的K线，需在SetSeek前调用
-	DownIfNeed(sess *orm.Queries, exchange banexg.BanExchange, pBar *cliui.PrgBar) *errs.Error
+	DownIfNeed(sess *storage.Queries, exchange banexg.BanExchange, pBar *cliui.PrgBar) *errs.Error
 }
 
 /*
@@ -53,7 +55,7 @@ Backtest mode: Read 3K bars each time, and backtest triggers in sequence accordi
 type DBSeriesFeeder struct {
 	SeriesFeeder
 	*TfSeriesLoader
-	Symbols *orm.Catalog
+	Symbols *catalog.Catalog
 	// coarseTurn is set between GetBatch and RunBatch of a batch that carries a bar of the coarse loader
 	coarseTurn bool
 	// rowBuf carries the single source bar through onNewData without a per-bar slice allocation.
@@ -236,7 +238,7 @@ func NewDBSeriesFeeder(deps *RuntimeDeps, exs *orm.Instrument, callBack FnDataSe
 	return newDBSeriesFeeder(deps, deps.Symbols, exs, callBack, showLog)
 }
 
-func newDBSeriesFeeder(deps *RuntimeDeps, symbols *orm.Catalog, exs *orm.Instrument, callBack FnDataSeries, showLog bool) (*DBSeriesFeeder, *errs.Error) {
+func newDBSeriesFeeder(deps *RuntimeDeps, symbols *catalog.Catalog, exs *orm.Instrument, callBack FnDataSeries, showLog bool) (*DBSeriesFeeder, *errs.Error) {
 	if deps == nil {
 		return nil, errs.NewMsg(core.ErrBadConfig, "historical feeder requires explicit runtime dependencies")
 	}

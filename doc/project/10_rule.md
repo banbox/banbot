@@ -25,7 +25,7 @@
 
 ## 输入：`Spec`
 
-`Spec` 是规则需要的品种事实，由调用方从交易所元数据填入（banbot 中为 `rulemap.RuleSpec`，映射见 `03_exchange_goods.md` §6b；这些事实随证券主表的版本落库，`orm.Instrument.Spec()` 原样还原，`orm.Catalog.RuleSet(sid)` 据此与 profile 解析并缓存 `RuleSet`，见 `02_data_storage.md` "SID 与证券主表"）。品种使用哪个 profile 由其市场决定：目录绑定市场（`Catalog.BindMarkets`）后取品种所属市场的 `Profile`，即配置 `markets.<label>.profile`（省略时为标签本身）；品种不属于任何市场时回退 `orm.DefaultRuleProfile`：只认资产类别（`crypto`/`forex`+`cfd`/`bond` 各只有一个 profile），股票、ETF、指数、期货没有默认值（返回 `""`，`Catalog.RuleSet` 报 `no rule profile`），必须由其市场的 `profile` 指定；不再按计价币猜市场（同一币种跨多个市场，同一市场也有多种币种）。配置校验（`Config.NormalizeMarkets`）只接受 `profile.NewResolver().Profiles()` 列出的内嵌 profile 名。**零值一律表示"未知"**，此时用 profile 的值；0 本身有意义的事实用能区分的类型表达：
+`Spec` 是规则需要的品种事实，由调用方从交易所元数据填入（banbot 中为 `rulemap.RuleSpec`，映射见 `03_exchange_goods.md` §6b；这些事实随证券主表的版本落库，`orm.Instrument.Spec()` 原样还原，`catalog.Catalog.RuleSet(sid)` 据此与 profile 解析并缓存 `RuleSet`，见 `02_data_storage.md` "SID 与证券主表"）。品种使用哪个 profile 由其市场决定：目录绑定市场（`Catalog.BindMarkets`）后取品种所属市场的 `Profile`，即配置 `markets.<label>.profile`（省略时为标签本身）；品种不属于任何市场时回退 `catalog.DefaultRuleProfile`：只认资产类别（`crypto`/`forex`+`cfd`/`bond` 各只有一个 profile），股票、ETF、指数、期货没有默认值（返回 `""`，`Catalog.RuleSet` 报 `no rule profile`），必须由其市场的 `profile` 指定；不再按计价币猜市场（同一币种跨多个市场，同一市场也有多种币种）。配置校验（`Config.NormalizeMarkets`）只接受 `profile.NewResolver().Profiles()` 列出的内嵌 profile 名。**零值一律表示"未知"**，此时用 profile 的值；0 本身有意义的事实用能区分的类型表达：
 
 | 类别 | 字段 |
 |---|---|
@@ -85,7 +85,7 @@
 
 - `config.MarketRules{Class map, Symbols map[symbol]map}`（`config/market_rules.go`）：补丁写法同 `set`，`Patches(path)` 经 `profile.ParsePatch` 校验（未知键/非法值/空的品种补丁/`class`、`symbols` 之外的键均在配置加载时报错，`config/shallow.go`、`NormalizeMarkets`）。`symbols` 的键是 `Instrument.Symbol`（区分大小写）。
 - `market.NewMarkets` 把补丁解析进 `MarketCtx`（`SetRulePatches`/`RulePatches(symbol)`，`Rebind` 保留）。
-- 生效路径一致：`orm.Catalog.RuleSet`（回测、`s.Facts().Rules()`）在 `item.Spec()` 之后令 `Spec.Override = MergePatches(class, 存储 rule_overrides, symbol)`；Hub/执行路径 `entry.marketRuleOverride`（`marketRules`/`profileRules`）按同一顺序合成并传给 `BanexgRules.Override`，机器人经 `HubInstrumentMarket.Override`（`Patch.String()` 的单行 YAML 流式文档，键有序）把补丁发给宿主，宿主按它重新推导并比对规则版本。Hub 路径没有目录，读不到存储的 `rule_overrides`，只应用配置补丁。
+- 生效路径一致：`catalog.Catalog.RuleSet`（回测、`s.Facts().Rules()`）在 `item.Spec()` 之后令 `Spec.Override = MergePatches(class, 存储 rule_overrides, symbol)`；Hub/执行路径 `entry.marketRuleOverride`（`marketRules`/`profileRules`）按同一顺序合成并传给 `BanexgRules.Override`，机器人经 `HubInstrumentMarket.Override`（`Patch.String()` 的单行 YAML 流式文档，键有序）把补丁发给宿主，宿主按它重新推导并比对规则版本。Hub 路径没有目录，读不到存储的 `rule_overrides`，只应用配置补丁。
 - 不提供自定义 profile 文件的配置键；叠加 profile 仍只能在 Go 侧用 `profile.Load`。
 
 用户 YAML 通过 `profile.Load(resolver, yaml)`（解码为 `ProfileDoc` 后 `Resolver.Load`）加载：与已有 profile 同名即叠加（`default` 合并、`rules` 追加）；带 `extends: <基础 profile>` 则以基础 profile 的副本为起点定义新的 profile。

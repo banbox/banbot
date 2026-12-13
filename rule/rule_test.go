@@ -1,11 +1,12 @@
 package rule_test
 
 import (
-	. "github.com/banbox/banbot/rule"
-	"github.com/banbox/banbot/rule/profile"
 	"math"
 	"testing"
 	"time"
+
+	. "github.com/banbox/banbot/rule"
+	"github.com/banbox/banbot/rule/profile"
 )
 
 func newResolver(t testing.TB) *Resolver {

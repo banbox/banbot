@@ -12,13 +12,11 @@ import (
 	"github.com/banbox/banbot/pricing"
 )
 
-
 // Bond quantity units of BondTerms.QtyUnit.
 const (
 	BondQtyFace  = "face"  // quantity counts units of face value, the price is per 100 of face
 	BondQtyBonds = "bonds" // quantity counts bonds of Face each, the price is per 100 of face
 )
-
 
 // BondTerms are the static terms of a bond the ledger needs to book its interest: the coupon schedule, the
 // accrued interest of a trade or a valuation, and the redemption. They come from the instrument master
@@ -43,18 +41,15 @@ type BondTerms struct {
 	QuoteMode string `json:",omitempty"`
 }
 
-
 // BondInfo.QuoteMode values (banexg.BondQuoteClean / BondQuoteDirty).
 const (
 	BondQuoteClean = "clean"
 	BondQuoteDirty = "dirty"
 )
 
-
 // Known reports whether the quantity unit was documented by the data source. A false value means the
 // profile's face-amount convention is an assumption that reports should flag.
 func (t BondTerms) Known() bool { return t.QtyUnit == BondQtyFace || t.QtyUnit == BondQtyBonds }
-
 
 // Validate checks the terms.
 func (t BondTerms) Validate() error {
@@ -70,14 +65,12 @@ func (t BondTerms) Validate() error {
 	return nil
 }
 
-
 func (t BondTerms) Location() (*time.Location, error) {
 	if t.Zone == "" {
 		return time.UTC, nil
 	}
 	return time.LoadLocation(t.Zone)
 }
-
 
 // unitFace is the face value one quantity unit stands for: 1 when the quantity counts units of face value,
 // Face when it counts bonds.
@@ -87,7 +80,6 @@ func (t BondTerms) unitFace() float64 {
 	}
 	return 1
 }
-
 
 func (t BondTerms) bond() (pricing.Bond, *time.Location, error) {
 	var none pricing.Bond
@@ -110,11 +102,9 @@ func (t BondTerms) bond() (pricing.Bond, *time.Location, error) {
 	return b, loc, nil
 }
 
-
 // Pricing returns the pricing.Bond of the terms (Face = one bond when the quantity counts bonds, else 1 unit
 // of face value) and the settlement date of an instant, for strategies and tests that price the bond.
 func (t BondTerms) Pricing() (pricing.Bond, *time.Location, error) { return t.bond() }
-
 
 // AccruedPerUnit is the accrued interest of one quantity unit at the civil date of atMS (the settlement date of
 // a trade, or the valuation date), in the settlement currency. Zero for a zero-coupon bond and outside
@@ -127,7 +117,6 @@ func (t BondTerms) AccruedPerUnit(atMS int64) (float64, error) {
 	return b.AccruedInterest(pricing.DateOf(time.UnixMilli(atMS).In(loc))), nil
 }
 
-
 // CouponPerUnit is the cash coupon paid per quantity unit and period.
 func (t BondTerms) CouponPerUnit() float64 {
 	if t.Freq <= 0 {
@@ -136,13 +125,11 @@ func (t BondTerms) CouponPerUnit() float64 {
 	return t.unitFace() * t.Coupon / float64(t.Freq)
 }
 
-
 // BondCoupon is one scheduled interest payment.
 type BondCoupon struct {
 	AtMS    int64   // start of the payment date in the terms' zone
 	PerUnit float64 // cash per quantity unit
 }
-
 
 // Coupons lists the payments with a payment date in (afterMS, untilMS] ascending; the last one is paid on the
 // maturity date together with the redemption.
@@ -166,7 +153,6 @@ func (t BondTerms) Coupons(afterMS, untilMS int64) ([]BondCoupon, error) {
 	return out, nil
 }
 
-
 // MaturityAtMS is the start of the maturity date in the terms' zone, the time of the final payments.
 func (t BondTerms) MaturityAtMS() int64 {
 	loc, err := t.Location()
@@ -176,7 +162,6 @@ func (t BondTerms) MaturityAtMS() int64 {
 	y, m, d := time.UnixMilli(t.MaturityMS).In(loc).Date()
 	return time.Date(y, m, d, 0, 0, 0, 0, loc).UnixMilli()
 }
-
 
 // accruedValue is the interest accrued at the book's valuation time on a bond position, in the settlement
 // currency: long units earn it, short units owe it.
@@ -199,11 +184,9 @@ func (b *Book) accruedValue(bi *BookInst, p *Position) (dnum.Dec, error) {
 	return bi.accrPer.Mul(dnum.NewFromInt(net)).Mul(bi.QuantityStep).Round(bi.MoneyScale), nil
 }
 
-
 // accruedCacheMS is the granularity at which a bond's accrued interest per unit is cached: it only changes at
 // the civil date boundary.
 const accruedCacheMS = 15 * 60 * 1000
-
 
 // SetValuationTime sets the instant bond interest is accrued to when the account is valued (Value). 0, the
 // default, leaves accrued interest out of the value.
@@ -216,7 +199,6 @@ func (b *Book) SetValuationTime(ms int64) {
 	}
 	b.valuedAtMS = ms
 }
-
 
 // AccruedInterest is the interest accrued at atMS on the position of a bond instrument (the sum over long
 // units, less the short units), in its settlement currency.
@@ -240,16 +222,13 @@ func (b *Book) AccruedInterest(id string, atMS int64) (dnum.Dec, error) {
 	return dnum.NewFromFloat(per).Mul(dnum.NewFromInt(net)).Mul(bi.QuantityStep).Round(bi.MoneyScale), nil
 }
 
-
 // ErrCalendarUnknown marks a bond trade whose settlement date cannot be computed: the instrument settles on
 // T+N and the account has no trading calendar for it. The accrued interest of the trade would be a guess, so
 // the fill is not booked (it is retried once the calendar is wired).
 var ErrCalendarUnknown = errors.New("execution: the trading calendar of a bond settling on T+N is unknown")
 
-
 // CalendarSource resolves a trading calendar by the instrument's calendar id (false = unknown id).
 type CalendarSource func(id string) (*calendar.Calendar, bool)
-
 
 // calendars is the calendar lookup of the LedgerEnv (and the paper venue), set by the host.
 type Calendars struct {
@@ -257,13 +236,11 @@ type Calendars struct {
 	src CalendarSource
 }
 
-
 func (c *Calendars) Set(src CalendarSource) {
 	c.mu.Lock()
 	c.src = src
 	c.mu.Unlock()
 }
-
 
 func (c *Calendars) get(id string) (*calendar.Calendar, bool) {
 	c.mu.RLock()
@@ -274,7 +251,6 @@ func (c *Calendars) get(id string) (*calendar.Calendar, bool) {
 	}
 	return src(id)
 }
-
 
 // SettleTimeMS is the settlement time of a trade made at atMS on cal: N trading days later, else atMS.
 // ok is false when N > 0 and the calendar cannot say.
@@ -306,7 +282,6 @@ func SettleTimeMS(cal *calendar.Calendar, cashDays int, atMS int64) (int64, bool
 	}
 	return at, true
 }
-
 
 // bondTradeAccrued is the interest a trade of steps at atMS pays (buy) or receives (sell), counted to the
 // settlement date, rounded to the money scale: the Book's Trade.Accrued. It is zero for an instrument without

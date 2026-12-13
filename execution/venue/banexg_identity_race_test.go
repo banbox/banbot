@@ -14,7 +14,6 @@ import (
 	"github.com/banbox/banexg/errs"
 )
 
-
 func nextIdentityReport(t *testing.T, reports <-chan account.BanexgStreamReport) account.BanexgStreamReport {
 	t.Helper()
 	select {
@@ -25,7 +24,6 @@ func nextIdentityReport(t *testing.T, reports <-chan account.BanexgStreamReport)
 	}
 	return account.BanexgStreamReport{}
 }
-
 
 // A private-stream trade can outrun the submit receipt of an instantly filled
 // order. With our client ID it is the same order, not a conflicting identity.
@@ -62,7 +60,6 @@ func TestBanexgReportsAssignEarlyExchangeIDToOurClientOrder(t *testing.T) {
 		t.Fatalf("unknown identity must stay an external hint: %+v", r)
 	}
 }
-
 
 // Two different recorded exchange IDs for one client ID still conflict.
 func TestBanexgReportsConflictWhenRecordedExchangeIDDiffers(t *testing.T) {

@@ -6,7 +6,6 @@ import (
 	"github.com/banbox/banbot/execution/dnum"
 )
 
-
 // CashView is the cash of one currency of an account, in that currency. Total is settled plus unsettled cash;
 // Free is settled cash less the part reserved by working orders (it may be negative while purchases are funded
 // by unsettled proceeds, and it does not deduct the margin of open positions); Unsettled is T+N sale proceeds not yet usable as settled cash; Receivable is declared,
@@ -29,7 +28,6 @@ type CashView struct {
 	FreeBase   *float64 `json:"free_base"`
 }
 
-
 // SideView is one direction of a position, in instrument quantity units (steps x quantity step). Sellable
 // excludes T+N locked and working-order reserved quantity; Today / Yesterday are the opened-this-trading-day
 // and carried-over parts; Cost is the open basis in the settlement currency and AvgPrice the entry price it
@@ -44,7 +42,6 @@ type SideView struct {
 	Cost      float64  `json:"cost"`
 	AvgPrice  *float64 `json:"avg_price"`
 }
-
 
 // PositionView is the holding of one instrument. Mark is the valuation price (nil when none is available);
 // Value is the signed market value (long less short notional at Mark) and Unrealized the open profit, both in
@@ -64,7 +61,6 @@ type PositionView struct {
 	BucketsAssumed bool     `json:"buckets_assumed,omitempty"`
 }
 
-
 // AccountView is an account as one ledger shows it: cash per currency and positions per instrument. Equity is
 // the account value in Base (nil while a rate or mark is missing, listed in MissingRates / MissingMarks).
 type AccountView struct {
@@ -76,12 +72,10 @@ type AccountView struct {
 	MissingMarks []string       `json:"missing_marks,omitempty"`
 }
 
-
 func DecPtr(d dnum.Dec) *float64 {
 	v := d.InexactFloat64()
 	return &v
 }
-
 
 // AccountView reads the cash of every currency and every non-flat position of the ledger. marks and fx may be
 // nil: what they would value is then reported as unavailable.
@@ -200,7 +194,6 @@ func (b *Book) AccountView(marks Marks, fx FXRates) AccountView {
 	}
 	return view
 }
-
 
 func BuildSideView(inst Instrument, sp *SidePosition) SideView {
 	if sp.Total() == 0 {

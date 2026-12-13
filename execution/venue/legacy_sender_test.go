@@ -17,13 +17,11 @@ import (
 	"github.com/banbox/banexg/errs"
 )
 
-
 type legacyWriteExchange struct {
 	banexg.BanExchange
 	calls    []string
 	accounts []string
 }
-
 
 func (e *legacyWriteExchange) record(method string, p map[string]any) {
 	e.calls = append(e.calls, method)
@@ -55,7 +53,6 @@ func (e *legacyWriteExchange) Call(_ string, p map[string]any) (*banexg.HttpRes,
 	return nil, nil
 }
 
-
 func legacySenderForTest(t *testing.T, key ledger.AccountKey, dir string) (*LegacySender, *account.AccountRegistry) {
 	t.Helper()
 	registry := &account.AccountRegistry{}
@@ -70,7 +67,6 @@ func legacySenderForTest(t *testing.T, key ledger.AccountKey, dir string) (*Lega
 	t.Cleanup(func() { registry.Close(); sender.Close() })
 	return sender, registry
 }
-
 
 func TestLegacySenderPhysicalAndUpgradeLeases(t *testing.T) {
 	key := testIntent(ledger.Buy).Account
@@ -99,7 +95,6 @@ func TestLegacySenderPhysicalAndUpgradeLeases(t *testing.T) {
 	}
 	store.Close()
 }
-
 
 func TestLegacyExchangeGatesEveryWriteAndResolvesAccounts(t *testing.T) {
 	key := testIntent(ledger.Buy).Account
@@ -151,7 +146,6 @@ func TestLegacyExchangeGatesEveryWriteAndResolvesAccounts(t *testing.T) {
 		t.Fatal("rejected mutation reached SDK")
 	}
 }
-
 
 func TestLegacySenderJoinsSynchronousAcknowledgment(t *testing.T) {
 	key := testIntent(ledger.Buy).Account

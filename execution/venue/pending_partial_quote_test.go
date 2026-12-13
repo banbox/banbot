@@ -11,7 +11,6 @@ import (
 	"github.com/banbox/banbot/execution/ledger"
 )
 
-
 // partialQuotes serves per-instrument prices and can hide an instrument with
 // ErrAccountQuoteNotVisible (or any other error) like the market stream does.
 type partialQuotes struct {
@@ -20,13 +19,11 @@ type partialQuotes struct {
 	hidden map[string]error
 }
 
-
 func (p *partialQuotes) Set(id, price string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.price[id] = price
 }
-
 
 func (p *partialQuotes) hide(id string, err error) {
 	p.mu.Lock()
@@ -38,7 +35,6 @@ func (p *partialQuotes) hide(id string, err error) {
 	}
 }
 
-
 func (p *partialQuotes) quote(_ context.Context, id string, now int64) (ledger.VisibleQuote, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -49,13 +45,11 @@ func (p *partialQuotes) quote(_ context.Context, id string, now int64) (ledger.V
 	return ledger.VisibleQuote{Bid: price, Ask: price, AtMS: now, ReceivedMS: now, ValidUntilMS: now + 1_000_000_000, Bar: now}, nil
 }
 
-
 func ethInstrument() ledger.Instrument {
 	i := ledgerInstrument()
 	i.ID = "ETH"
 	return i
 }
-
 
 // twoInstrumentRig: strategy "a" trades BTC, strategy "b" trades ETH. Each has
 // a stop entry (105) and a stop-loss (95).
@@ -88,7 +82,6 @@ func twoInstrumentRig(t *testing.T) (*account.SharedAccountBorrow, *partialQuote
 	return borrow, quotes, definitions
 }
 
-
 func lotSteps(t *testing.T, b *account.SharedAccountBorrow, instrument string) int64 {
 	t.Helper()
 	snapshot, err := b.Snapshot(context.Background())
@@ -104,7 +97,6 @@ func lotSteps(t *testing.T, b *account.SharedAccountBorrow, instrument string) i
 	return total
 }
 
-
 func bookByInstrument(t *testing.T, b *account.SharedAccountBorrow) map[string]ledger.PendingDefinition {
 	t.Helper()
 	book, err := b.Service().AccountStore.LoadPendingBook(context.Background())
@@ -117,7 +109,6 @@ func bookByInstrument(t *testing.T, b *account.SharedAccountBorrow) map[string]l
 	}
 	return out
 }
-
 
 // A stale instrument without any exposure: the healthy instrument still fills
 // its entry; the stale definition is untouched; the caller sees a transient
@@ -156,7 +147,6 @@ func TestPendingPartialQuoteSkipsStaleEntryOnly(t *testing.T) {
 		t.Fatalf("skipped set not cleared on recovery: %v", skipped)
 	}
 }
-
 
 // The reported production case: the stale instrument carries an open lot while
 // the healthy one's stop-loss must fire.
@@ -201,7 +191,6 @@ func TestPendingPartialQuoteHealthyStopLossFiresWhileOtherStale(t *testing.T) {
 	}
 }
 
-
 // Any other quote error keeps the old behaviour: the instrument is skipped like
 // before, but account risk still fails on its carried exposure (no substitute
 // mark), so the tick errors and nothing advances.
@@ -224,7 +213,6 @@ func TestPendingPartialQuoteOtherErrorKeepsOldBehaviour(t *testing.T) {
 	}
 }
 
-
 // With no usable last mark (too old, or none after a restart) the valuation of
 // the stale instrument's exposure is refused safely: a transient error, and
 // nothing advances.
@@ -246,7 +234,6 @@ func TestPendingPartialQuoteRefusesWithoutFreshMark(t *testing.T) {
 		t.Fatalf("tick advanced on an unvalued exposure: %d", got)
 	}
 }
-
 
 // One instrument only: a not-visible quote is a transient error, nothing moves.
 func TestPendingPartialQuoteSingleInstrumentUnchanged(t *testing.T) {

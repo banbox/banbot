@@ -9,7 +9,7 @@
 基础层是所有业务包的地基，包括：
 
 - **core**：常量、错误码、进程级版本号、`core.State`（单个 Runtime 的可变运行状态）、`Mode`/`EnvKind` 枚举。运行模式与环境只存在于 `core.State`，没有进程级标志；市场身份（`State.Markets()`）、品种、周期、ban/no_enter、绩效与订单簿状态也只存在于 `core.State`。
-- **rtenv**（`rtenv/env.go`，位于 orm 同层）：`Env` 是一个 Runtime 构造一次、之后只读的共享句柄集合（`Core`、`Clock`、`Config *config.Spec`、`Symbols *orm.Catalog`、`Storage`、`Markets`），加 `ConfigView()`、`DataDir()`、`MarketOf(ins)`/`MarketOfSymbol`（品种所在市场，单市场回退，多市场且未命中返回 nil）和派生新 Env 的 `With(fn)`。`biz`、`data`、`goods`、`engine.State` 的依赖结构都内嵌同一个 `*Env`，只再加本包独有的句柄；`Env` 永不为 nil（空 Env 即“无依赖”）。
+- **rtenv**（`rtenv/env.go`，位于 orm 同层）：`Env` 是一个 Runtime 构造一次、之后只读的共享句柄集合（`Core`、`Clock`、`Config *config.Spec`、`Symbols *catalog.Catalog`、`Storage`、`Markets`），加 `ConfigView()`、`DataDir()`、`MarketOf(ins)`/`MarketOfSymbol`（品种所在市场，单市场回退，多市场且未命中返回 nil）和派生新 Env 的 `With(fn)`。`biz`、`data`、`goods`、`engine.State` 的依赖结构都内嵌同一个 `*Env`，只再加本包独有的句柄；`Env` 永不为 nil（空 Env 即“无依赖”）。
 - **config**：配置体系，由两层构成：`Raw`（分层 YAML 合并出的一棵树，保留每个键的来源：文件/内联/CLI/环境变量/默认值）经校验冻结为 `Spec`（类型化的 `Config` 主体 + 来源 + 内容哈希 + 目录与展示时区）。所有引擎、Runtime 与工具都只持有 `*Spec`；引擎差异由 `Spec.View().Policies[i].Engine` 表达，没有独立的 TS 投影。键、枚举、范围、必填、默认值与文档全部由结构体 tag（`yaml` + `schema` + `doc`）声明，已知键校验、JSON Schema（`config.JSONSchema()` / `doc/config.schema.json`）与 bandoc 键参考表都由同一份 tag 生成。也负责 `markets`/`venues`/`base_currency` 与账户场所绑定的校验和默认值、run_policy 解析、账户/密钥、数据目录解析、原子写回。配置只存在于 `Config`/`Spec` 值中，包内没有保存配置的包级变量。
 - **btime**：时钟与时间解析。`ClockState` 是每个 Runtime 独立的回测/实盘时钟；没有包级模拟时钟：包级只有读真实时间的 `UTCStamp/UTCTime`，回测时间只存在于各 Runtime 自己的 `ClockState`。会话/UTC 日历原语在 `calendar`，不在 `btime`。
 - **marketstate**（L2，依赖 `orm`）：实时价格缓存（`PriceState`）、爬虫进度（`PairCopiedState`）、Runtime 的 `MarketState`。价格与进度只有 `*PriceState` / `*PairCopiedState` / `*MarketState` 方法，没有包级读写函数。
@@ -17,7 +17,7 @@
 - **工具包**（原 `utils` 已解散，每个包按职责命名，均为 L0）：`banio`（BanIO TCP 通信，被 `data`、`orm`、`rpc` 使用）、`stats`（Sharpe/Sortino/Ulcer/回撤/期望/KMeans/数值辅助/资产评分，纯数学）与 `stats/corr`（相关性矩阵与图片渲染）、`fsx`（文件/目录/CSV/gob/字体与 YAML 文本合并）、`textx`（文本、哈希、随机串）、`colls`（泛型集合助手）、`sysx`（Docker/语言/CPU profile/加解密/HTTP 包装/`Setup`）、`cliui`（终端进度条、交互确认、打开浏览器）、`notify/mail`（SMTP 邮件队列与发送器）。周期合成 `BuildOHLCV`、`RoundSecsTF`、`SecsToTfNum`、`FillOHLCVLacks` 在 `calendar`。
 - **audit**（L5，业务层）：只读审计。数据刷新的差异分层（`StageRefresh`）、平盘告警（`DetectFlatMarket`）、历史资金费审计（`AuditFunding`）。只产出报告，不写库、不发单；依赖 `execution`/`factor`/`orm`，因此位于业务层。
 - **internal/testutil**：仅测试使用的集成测试门槛（`BANBOT_TEST_INTEGRATION=1`）。
-- **internal/archtest**：架构护栏测试。`TestLayerRules` 用 `go list` 读取包导入图，按 `layerOf` 层级表断言只能向下或同层依赖（L0 基础 < L1 市场事实 < L2 数据底座 < L3 数据/执行 < L4 因子 < L5 交易业务 < L6 runtime < L7 入口/web），并禁止 `sidewaysForbidden` 中的同层边；`allowedViolations` 当前为空（`audit` 属 L5，`marketstate` 属 L2，`config` 经 `RuleCatalog` 端口使用 `rule`，周期辅助在 `calendar`）；新增违规都会使测试失败，日后登记的项一旦消失也会失败。`internal/testenv`（L8）仅供测试 import。`TestGlobals` 用 AST 扫描非测试、非生成文件中的包级可变状态（map、`sync.*`、`atomic.*` 类型，或在函数体内被赋值/变更的 `var`，忽略 `Err*`），与 `globals_allowlist.txt` 比对；新增条目或遗留的已删除条目均失败，有意调整后用 `UPDATE_GLOBALS_ALLOWLIST=1 go test ./internal/archtest/ -run TestGlobals` 重新生成。`TestNoEnvMutationThroughValueCopies` 禁止在非测试代码中对值拷贝的依赖结构（内嵌共享 `*rtenv.Env` 指针）直接改写 `Core/Clock/Config/Symbols/Storage/Markets`：拷贝须先 `c.Env = deps.Env.With(nil)` 派生自己的 Env。
+- **internal/archtest**：架构护栏测试。`TestLayerRules` 用 `go list` 读取包导入图，按 `layerOf` 层级表断言只能向下或同层依赖（L0 基础 < L1 市场事实 < L2 数据底座 < L3 数据/执行 < L4 因子 < L5 交易业务 < L6 runtime < L7 入口/web），并禁止 `sidewaysForbidden` 中的同层边；`allowedViolations` 当前为空（`audit` 属 L5，`marketstate` 属 L2，`config` 经 `RuleCatalog` 端口使用 `rule`，周期辅助在 `calendar`）；新增违规都会使测试失败，日后登记的项一旦消失也会失败。`internal/testenv`（L8）仅供测试 import。`TestGlobals` 用 AST 扫描非测试、非生成文件中的包级可变状态（map、`sync.*`、`atomic.*` 类型，或在函数体内被赋值/变更的 `var`，忽略 `Err*`），与 `globals_allowlist.txt` 比对；新增条目或遗留的已删除条目均失败，有意调整后用 `UPDATE_GLOBALS_ALLOWLIST=1 go test ./internal/archtest/ -run TestGlobals` 重新生成。`TestComplexity` 以 gocyclo 口径（1 + if/for/range/非 default 的 case 与 select-case/`&&`/`||`，函数字面量计入外层函数）统计每个非测试函数的圈复杂度，超过 40 即失败，除非登记在 `complexity_allowlist.txt`（`文件 函数 上限  # 理由`）；上限只能下降，函数降到 40 以下或被删除后条目必须移除，清理后用 `UPDATE_COMPLEXITY_ALLOWLIST=1 go test ./internal/archtest/ -run TestComplexity` 重新生成（保留已有理由）。`TestNoEnvMutationThroughValueCopies` 禁止在非测试代码中对值拷贝的依赖结构（内嵌共享 `*rtenv.Env` 指针）直接改写 `Core/Clock/Config/Symbols/Storage/Markets`：拷贝须先 `c.Env = deps.Env.With(nil)` 派生自己的 Env。
 - **internal/registry**：泛型 `Registry[K, V]`：`Register`（重复键报错）、`MustRegister`、`Lookup/Get`、`Snapshot`、`Keys`（注册序）、`Names`（有序键排序）、`Clone`；`Freeze()` 后读取走不可变快照（无锁）且 `Register` 返回 `ErrFrozen`。每个实例相互独立。
 - **internal/lock**：`Mutex`/`RWMutex` 默认是 `sync` 的类型别名；加构建标签 `-tags deadlock` 时切换为 `github.com/sasha-s/go-deadlock` 的类型。
 - **cmd/ 与 main.go**：`main.go` 只调用 `entry.RunCmd()`。`cmd/orderinspect` 是一次性排查工具。
@@ -99,7 +99,7 @@
 | `internal/lifecycle/` | 机器人生命周期事件日志（`journal.go`，各平台文件锁 `lock_*.go`），见 [05](05_biz_orders_live.md)「实盘停机记录」 |
 | `_testcom/all.go` | 测试共享的 K 线样本数据（包名 `testcom`），无生产引用 |
 | `internal/testutil/integration.go` | `RequireIntegration(t)` 集成测试跳过门槛 |
-| `internal/archtest/` | `layers_test.go`（包分层规则与违规登记）、`globals_test.go` + `globals_allowlist.txt`（包级可变状态白名单）、`env_copy_test.go`（禁止经值拷贝改写共享 Env） |
+| `internal/archtest/` | `layers_test.go`（包分层规则与违规登记）、`globals_test.go` + `globals_allowlist.txt`（包级可变状态白名单）、`complexity_test.go` + `complexity_allowlist.txt`（函数圈复杂度上限 40 与存量清单）、`env_copy_test.go`（禁止经值拷贝改写共享 Env） |
 | `internal/registry/registry.go` | 泛型注册表 `Registry[K,V]` |
 | `internal/lock/lock.go`、`lock_deadlock.go` | `Mutex/RWMutex`，`deadlock` 构建标签切换为 go-deadlock |
 | `scripts/` | `accept_backtest_baseline.sh`、`normalize_backtest_orders.py`、`architecture_performance.py`（及其测试与 .md）、`run_architecture_race.ps1`、`check_documentation_links.py`、`module_isolation_test.go`（build tag）、`typednil_test.go`（typed-nil 门禁，见「常见易踩坑」）、`china.py`（tushare 数据下载脚本）、`test_*.py`（脚本自测） |
@@ -122,7 +122,7 @@
 - **准入快照**：`admission atomic.Pointer[admissionSnapshot]`，写入时整体替换 map，热路径只做一次 atomic load。
 - **品种键**：运行期所有按品种登记的状态（价格、job/env、订单、ban、绩效、订阅、订单簿、成交）都以品种 sid（`orm.Instrument.ID`，int32）为键，同一代码可以同时出现在多个市场（各自是独立品种）。字符串只出现在配置与线协议边界：`Catalog.Lookup(symbol, market...)` 把名字解析为品种，同一代码在多个市场时返回 `symbol X is ambiguous: markets a, b; pass the market label`，写成 `label@symbol` 即指定市场；之后代码一直携带 `*Instrument`。
 - **进程级变量**（`core/data.go`）：只有 `SysLang`、`ExitCalls`、`Ctx`、`StopAll`、`Version`、`UIVersion`（运行模式/环境、`netDisable`、`concurNum`、`numTaCache`、`startAt` 等只存在于 `core.State`）。`core` 不再持有缓存（异常合并缓存属于 `rpc`）。市场身份、品种列表、周期、ban/no_enter、tf hits、Job 绩效、订单簿和撮合周期没有包级变量或包级函数，只有 `*State` 字段与方法。
-- **`core.MarketRef`**（`core/market.go`）：一个已配置市场的纯数据身份，用于日志、报告与 Web 载荷；带场所会话与账户的市场上下文是 `market.MarketCtx`，由品种经 `orm.Catalog.MarketOf` 取得（见 [03](03_exchange_goods.md)）。
+- **`core.MarketRef`**（`core/market.go`）：一个已配置市场的纯数据身份，用于日志、报告与 Web 载荷；带场所会话与账户的市场上下文是 `market.MarketCtx`，由品种经 `catalog.Catalog.MarketOf` 取得（见 [03](03_exchange_goods.md)）。
 - **常量**：`RunModeLive/BackTest/Data/Other`、`RunEnvProd/Test/DryRun`（线协议与配置里的名字，对应 `Mode`/`EnvKind`）；`EnterTag*`、`ExitTag*`；`OrderType*`；`DelayBatchMS=3000`；`PrefMinRate=0.001`；`AmtDust=1e-8`。
 - **错误码**（`core/errors.go`）：ErrRunTime(-100)、ErrBadConfig(-110)、ErrDb*(-120..-123)、ErrLiquidation/ErrLowFunds 等交易类(-130..)、ErrNet*(-140..)、ErrIO*(-150..)、ErrAuthFail(-200)、ErrRemoteError(-201)、ErrOutOfResource(-202)。
 
@@ -236,7 +236,7 @@ run_policy:
 
 辅助：`SingleMarket(label, venue, type)`（代码中构造单市场配置）、`MarketLabels()`（标签字典序，即市场的稳定处理顺序）、`TradeVenues()`、`QuoteCurrencies()`（基准货币在前，随后各市场 `quote`）、`VenueOptions(id, market)`（`venues.<id>` 叠加市场 `options`）。
 
-配置不改写品种名：`pairs`、`run_policy[].pairs`、`pair_params` 的键在 Runtime 启动时由 `orm.Catalog.ResolveConfigSymbols` 经场所品种表与证券主表解析（见 [02](02_data_storage.md)「市场绑定与启动同步」）。
+配置不改写品种名：`pairs`、`run_policy[].pairs`、`pair_params` 的键在 Runtime 启动时由 `catalog.Catalog.ResolveConfigSymbols` 经场所品种表与证券主表解析（见 [02](02_data_storage.md)「市场绑定与启动同步」）。
 
 ### 3. Runtime 运行配置归一化
 
@@ -266,6 +266,7 @@ run_policy:
 - **错误**：`fmt.Errorf` 带 error 操作数时必须用 `%w`（规则 `errorf`），保证 `errors.Is/As` 可用。包内函数返回 `error`，只在 API/协议边界转换为带码的 `*errs.Error`；`*errs.Error` 不得直接赋给 `error`（`./scripts` 的 typed-nil 守卫）。
 - **context**：`context.Background()/TODO()` 只允许出现在组合根（`main.go`、`entry/`、`cmd/`、`scripts/`、测试支撑包），下层接收并传递调用方 ctx（规则 `ctxbg`）。不再写 `if ctx == nil { ctx = context.Background() }`，nil ctx 是调用方错误。运行时内的代码取 `Env.Context()`（`rtenv`，未绑定运行时状态时的唯一兜底）；必须在取消后继续的收尾写入用 `context.WithoutCancel(ctx)`；自带生命周期的组件（连接、会话、服务器）在自己的构造/Start 处派生根 ctx 并在 allowlist 说明。
 - **时间**：业务/策略时间只经 `btime.ClockState`（`deps.Clock`），数据源用 `envNowMS(runtime clock)`；`time.Now()` 仅用于墙钟场景（超时、截止、看门狗、审计与日志时间戳、限流、实盘账户 hub/venue），并在 `xc7_timenow_allowlist.txt` 逐文件写明理由（规则 `timenow`）。
+- **函数复杂度**：新增或改动的函数保持圈复杂度 ≤ 40（`complexity_test.go`）。超限函数按「校验 → 纯计划（返回值，可表驱动测试）→ 执行/提交」或具名阶段拆分，阶段之间用小结构体或返回值传递状态，而不是闭包共享可变变量；存量超限函数登记在 `complexity_allowlist.txt`，其中 `orm/ strat/ factor/ biz/ execution/account|store exg/` 属于正在重构的树，待其包拆分完成后再拆。
 - **日志**：唯一发射入口是 `github.com/banbox/banexg/log`（底层 zap）；`go.uber.org/zap` 只用于字段构造器与注入的 `*zap.Logger`，禁止 `zap.L()/zap.S()` 与标准库 `log`（规则 `logfacade`）。字段名统一：`error`（`zap.Error` 同键）、`account`、`strategy`、`symbol`、`sid`、`tf`、`pair`；不用 `err/acc/strat/sym/timeframe`。
 
 ### 6. 价格与爬虫进度

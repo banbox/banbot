@@ -8,6 +8,7 @@ import (
 	"github.com/banbox/banbot/core"
 	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/orm"
+	ormStorage "github.com/banbox/banbot/orm/storage"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -76,8 +77,8 @@ func (e *testEnv) DataVenues() []*exgmarket.Venue { return e.markets.DataVenues(
 
 func (e *testEnv) SourceCatalog() *DataSourceCatalog { return e.catalog }
 
-func (e *testEnv) Store() *orm.Storage { return nil }
+func (e *testEnv) Store() *ormStorage.Storage { return nil }
 
-func (e *testEnv) ReadSession(context.Context, *orm.Instrument) (*orm.Queries, *pgxpool.Conn, *errs.Error) {
+func (e *testEnv) ReadSession(context.Context, *orm.Instrument) (*ormStorage.Queries, *pgxpool.Conn, *errs.Error) {
 	return nil, nil, errs.NewMsg(core.ErrDbConnFail, "test env has no storage")
 }

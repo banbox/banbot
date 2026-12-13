@@ -2,6 +2,7 @@ package runner
 
 import (
 	"fmt"
+
 	finput "github.com/banbox/banbot/factor/input"
 )
 

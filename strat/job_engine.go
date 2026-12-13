@@ -5,6 +5,7 @@ import (
 	"github.com/banbox/banbot/internal/strathooks"
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
+	ormCatalog "github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banexg"
 	ta "github.com/banbox/banta"
@@ -195,7 +196,7 @@ func (e JobEngine) ResetFacts() { e.job.facts = jobFacts{} }
 // EffectiveExchange and EffectiveSymbols are the exchange and catalog the job resolves through, with the
 // host's fallbacks applied.
 func (e JobEngine) EffectiveExchange() banexg.BanExchange { return e.job.effectiveExchange() }
-func (e JobEngine) EffectiveSymbols() *orm.Catalog        { return e.job.effectiveSymbols() }
+func (e JobEngine) EffectiveSymbols() *ormCatalog.Catalog { return e.job.effectiveSymbols() }
 
 // ResolveRef resolves a reference symbol the way RefKlineSub does (ensure creates a missing instrument).
 func (e JobEngine) ResolveRef(symbol string, ensure bool) *orm.Instrument {

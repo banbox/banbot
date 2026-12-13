@@ -7,17 +7,14 @@ import (
 	"github.com/banbox/banbot/execution/dnum"
 )
 
-
 // ErrExerciseNotPossible marks an exercise the account cannot carry out (the underlying is not registered, is
 // settled in another currency, is not held and cannot be sold short, the option is out of the money, or it is
 // not exercisable at that time). The settlement host falls back to closing the position (ExpiryClose).
 var ErrExerciseNotPossible = errors.New("execution: option cannot be exercised")
 
-
 func exerciseErr(bi *BookInst, format string, args ...any) error {
 	return fmt.Errorf("%w: %s: %s", ErrExerciseNotPossible, bi.ID, fmt.Sprintf(format, args...))
 }
-
 
 // takeSteps removes n steps from a side: the yesterday bucket first (the oldest quantity), then today's, with
 // its share of cost and accrued interest. It returns the removed cost and accrued interest.
@@ -35,7 +32,6 @@ func takeSteps(sp *SidePosition, n int64, scale int32) (cost, accrued dnum.Dec) 
 	}
 	return cost, accrued
 }
-
 
 // applyExercise settles a physically delivered option in kind, or an American option early. Long positions
 // exercise, short positions are assigned (at expiry only); an option that is out of the money expires worthless.

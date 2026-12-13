@@ -56,7 +56,7 @@ func TestArchiveLiveRecursiveDecisionParityAcrossChunks(t *testing.T) {
 	}
 	clock := int64(0)
 	liveOutput := &parityOutput{Capture: Capture{Targets: map[int64]map[int32]float64{}}}
-	live, err := NewLive(c, &LiveSink{}, func() int64 { return clock }, liveOutput)
+	live, err := NewLive(context.Background(), c, &LiveSink{}, func() int64 { return clock }, liveOutput)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,7 +96,7 @@ func TestLiveRecordRetentionOwnsTypedValues(t *testing.T) {
 		t.Run(map[bool]string{false: "observe", true: "warmup"}[warmup], func(t *testing.T) {
 			c := ArchiveConfig(t, false)
 			c.Manifest.Costs.FundingPolicy = "explicit-zero"
-			live, err := NewLive(c, &LiveSink{}, func() int64 { return 3600001 }, nil)
+			live, err := NewLive(context.Background(), c, &LiveSink{}, func() int64 { return 3600001 }, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -158,7 +158,7 @@ func TestLiveDecisionCompletionAndExpiryKeepPublicationSemantics(t *testing.T) {
 				t.Fatal(err)
 			}
 			c.Combo = research.ComboSpec{Method: research.Fixed, Columns: []string{"close"}, Weights: map[string]float64{"close": 1}}
-			live, err := NewLive(c, &LiveSink{}, func() int64 { return clock }, nil)
+			live, err := NewLive(context.Background(), c, &LiveSink{}, func() int64 { return clock }, nil)
 			if err != nil {
 				t.Fatal(err)
 			}

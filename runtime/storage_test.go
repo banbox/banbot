@@ -4,7 +4,7 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/orm"
+	ormStorage "github.com/banbox/banbot/orm/storage"
 )
 
 func TestRuntimeRequiresStorageForConfiguredDatabase(t *testing.T) {
@@ -24,9 +24,9 @@ func TestRuntimeRejectsStorageIdentityAndBackendMismatch(t *testing.T) {
 	cfg := &config.Config{Database: &config.DatabaseConfig{
 		Url: "postgresql://db.example/banbot", DbType: "timescale",
 	}}
-	for name, storage := range map[string]*orm.Storage{
-		"identity": orm.NewStorage(nil, false, "database:other.example:5432/banbot"),
-		"backend":  orm.NewStorage(nil, true, "database:db.example:5432/banbot"),
+	for name, storage := range map[string]*ormStorage.Storage{
+		"identity": ormStorage.NewStorage(nil, false, "database:other.example:5432/banbot"),
+		"backend":  ormStorage.NewStorage(nil, true, "database:db.example:5432/banbot"),
 	} {
 		t.Run(name, func(t *testing.T) {
 			if _, err := process.NewRuntime(Options{Config: cfg, Storage: storage}); err == nil {
@@ -39,7 +39,7 @@ func TestRuntimeRejectsStorageIdentityAndBackendMismatch(t *testing.T) {
 func TestRuntimeBindsActualStorageIdentity(t *testing.T) {
 	process := NewProcess()
 	defer process.Close()
-	storage := orm.NewStorage(nil, true, "database:first")
+	storage := ormStorage.NewStorage(nil, true, "database:first")
 	first, err := process.NewRuntime(Options{Storage: storage})
 	if err != nil {
 		t.Fatal(err)

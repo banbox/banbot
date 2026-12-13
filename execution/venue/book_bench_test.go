@@ -9,7 +9,6 @@ import (
 	"github.com/banbox/banbot/rule"
 )
 
-
 // BenchmarkBookTrade is the in-memory ledger's cost per fill: a rule-bound futures round trip (open, then
 // close-today) with rule fees, buckets, realised PnL and cash, without journal retention or event dedupe.
 func BenchmarkBookTrade(b *testing.B) {
@@ -43,7 +42,6 @@ func BenchmarkBookTrade(b *testing.B) {
 		}
 	}
 }
-
 
 // BenchmarkBookValue is the cost of valuing an account holding 25 futures positions when one mark changes
 // between two valuations (a bar of one instrument): the other positions are served from the per-position cache.

@@ -1,7 +1,6 @@
 package runner
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -47,7 +46,7 @@ func (l *Live) RetainPolicyScope(previous *Live, snapshot ledger.AccountSnapshot
 	if !ok {
 		return Config{}, errors.New("runner: automatic policy scope requires native account evidence")
 	}
-	checkpoint, evidence, err := account.LoadPolicyCheckpoint(context.Background(), config.StrategyID)
+	checkpoint, evidence, err := account.LoadPolicyCheckpoint(l.ctx, config.StrategyID)
 	if err != nil {
 		return Config{}, err
 	}

@@ -10,7 +10,6 @@ import (
 	"github.com/banbox/banbot/execution/store"
 )
 
-
 func TestStoreVersionedMirrorMigrationPreservesRecovery(t *testing.T) {
 	s, _, h, path := testStore(t)
 	o := planOrder(t, s, "upgrade", 1, ledger.Buy, ledger.EntryIntent, map[string]int64{"a": 10})
@@ -58,11 +57,10 @@ func TestStoreVersionedMirrorMigrationPreservesRecovery(t *testing.T) {
 		}
 	}
 	var version int
-	if err := reopened.Db.QueryRow("SELECT max(version) FROM exec_schema").Scan(&version); err != nil || version != 4 {
+	if err := reopened.Db.QueryRow("SELECT max(version) FROM exec_schema").Scan(&version); err != nil || version != 5 {
 		t.Fatal(version, err)
 	}
 }
-
 
 func TestStoreMirrorMigrationRejectsUnverifiedRows(t *testing.T) {
 	key := testIntent(ledger.Buy).Account
@@ -97,7 +95,6 @@ func TestStoreMirrorMigrationRejectsUnverifiedRows(t *testing.T) {
 		t.Fatal(version, err)
 	}
 }
-
 
 func TestCheckpointV3MigrationPreservesTypedNamespaces(t *testing.T) {
 	s, _, _, path := testStore(t)
@@ -153,7 +150,6 @@ DROP TABLE exec_checkpoint; DELETE FROM exec_schema; INSERT INTO exec_schema VAL
 		}
 	}
 }
-
 
 func TestCheckpointMigrationVerifiesBeforeDroppingAndRollsBack(t *testing.T) {
 	for _, scenario := range []string{"invalid-json", "shadow-conflict"} {
@@ -211,7 +207,6 @@ DELETE FROM exec_schema; INSERT INTO exec_schema VALUES(3);`); err != nil {
 		})
 	}
 }
-
 
 func TestLegacyFillMirrorRequiresExactIdentityAndNormalizedFacts(t *testing.T) {
 	for _, scenario := range []string{"valid-cumulative", "valid-fee-correction", "wrong-order", "wrong-steps", "wrong-fee", "raw-cumulative-total"} {

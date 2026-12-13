@@ -15,9 +15,7 @@ import (
 	"github.com/banbox/banbot/execution/ledger"
 )
 
-
 const CommittedArchiveVersion = 1
-
 
 type CommittedArchiveChunk struct {
 	SchemaVersion    int
@@ -26,7 +24,6 @@ type CommittedArchiveChunk struct {
 	ThroughInclusive int64
 	Events           []CommittedEvent
 }
-
 
 type CommittedArchiveFile struct {
 	Name             string `json:"name"`
@@ -37,11 +34,10 @@ type CommittedArchiveFile struct {
 	Postings         int    `json:"postings"`
 }
 
-
 type CommittedArchiveManifest struct {
 	SchemaVersion    int                    `json:"schema_version"`
 	Schema           string                 `json:"schema"`
-	Account          ledger.AccountKey             `json:"account"`
+	Account          ledger.AccountKey      `json:"account"`
 	Status           string                 `json:"status"`
 	Reason           string                 `json:"reason,omitempty"`
 	FromExclusive    int64                  `json:"from_exclusive"`
@@ -49,7 +45,6 @@ type CommittedArchiveManifest struct {
 	ExportedThrough  int64                  `json:"exported_through"`
 	Files            []CommittedArchiveFile `json:"files"`
 }
-
 
 // ArchiveCommittedEvents streams a fixed committed highwater into bounded
 // versioned Gob chunks. The new directory must have an existing parent. This
@@ -74,7 +69,6 @@ func (s *Store) ArchiveCommittedEvents(ctx context.Context, directory string, fr
 	}
 	return WriteCommittedArchive(ctx, directory, s.Key, fromExclusive, through, chunkEvents, s.EventsAfter)
 }
-
 
 func WriteCommittedArchive(ctx context.Context, directory string, key ledger.AccountKey, from, through int64, chunkEvents int, read func(context.Context, int64, int) ([]CommittedEvent, error)) (manifest CommittedArchiveManifest, resultErr error) {
 	if !filepath.IsAbs(directory) || from < 0 || through < from || chunkEvents < 1 || chunkEvents > 10000 || read == nil {
@@ -149,7 +143,6 @@ func WriteCommittedArchive(ctx context.Context, directory string, key ledger.Acc
 	return manifest, nil
 }
 
-
 func publishArchiveChunk(directory string, number int, chunk CommittedArchiveChunk) (CommittedArchiveFile, error) {
 	metadata := CommittedArchiveFile{Name: fmt.Sprintf("chunk-%06d.gob", number), FromExclusive: chunk.FromExclusive, ThroughInclusive: chunk.ThroughInclusive, Events: len(chunk.Events)}
 	for _, event := range chunk.Events {
@@ -161,11 +154,9 @@ func publishArchiveChunk(directory string, number int, chunk CommittedArchiveChu
 	return metadata, err
 }
 
-
 func publishArchiveManifest(directory string, manifest CommittedArchiveManifest) error {
 	return publishArchiveFile(directory, "manifest.json", func(file io.Writer) error { return json.NewEncoder(file).Encode(manifest) })
 }
-
 
 func publishArchiveFile(directory, name string, write func(io.Writer) error) error {
 	file, err := os.CreateTemp(directory, ".archive-*.tmp")

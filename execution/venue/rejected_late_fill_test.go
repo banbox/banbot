@@ -10,7 +10,6 @@ import (
 	"github.com/banbox/banbot/execution/ledger"
 )
 
-
 func TestAuthoritativeAbsenceLateFillPreservesRejectedLedger(t *testing.T) {
 	for _, backend := range []string{"SQLite", "MemoryStore", "MemoryHistory"} {
 		t.Run(backend, func(t *testing.T) {

@@ -1,8 +1,9 @@
 package rule_test
 
 import (
-	. "github.com/banbox/banbot/rule"
 	"testing"
+
+	. "github.com/banbox/banbot/rule"
 )
 
 // Values below were checked against primary sources (exchange/regulator rulebooks and fee tables);

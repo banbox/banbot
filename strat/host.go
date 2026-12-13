@@ -5,6 +5,7 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/derive"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banexg"
@@ -19,7 +20,7 @@ type Host interface {
 	// Handles bound to the runtime; ConfigView and Accounts are read on demand because they may be bound after the job.
 	ConfigView() *config.Config
 	AccountBook() *rtenv.AccountBook
-	SymbolCatalog() *orm.Catalog
+	SymbolCatalog() *catalog.Catalog
 	CoreState() *core.State
 	// DefaultAccount is the account of jobs that do not name one, "" when the runtime has none.
 	DefaultAccount() string

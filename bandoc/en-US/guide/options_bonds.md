@@ -171,7 +171,7 @@ OnBar: func(s *strat.StratJob) {
 | `Price(spot, vol, r, q, atMS)` | Black-Scholes-Merton price per underlying unit; multiply by `Multiplier` for the premium of one contract |
 | `Greeks(spot, vol, r, q, atMS)` | `Delta`, `Gamma`, `Vega`, `Theta`, `Rho` |
 | `ImpliedVol(price, spot, r, q, atMS)` | Implied volatility; an error when the price is outside the no-arbitrage bounds or the option has expired |
-| `s.Facts().OptionChain(orm.OptionChainQuery{...})` | The option chain at the current time, by default of the job's instrument (or of the underlying of the job's option) |
+| `s.Facts().OptionChain(catalog.OptionChainQuery{...})` | The option chain at the current time, by default of the job's instrument (or of the underlying of the job's option) |
 
 `Vega` and `Rho` are per 1.00 (100 volatility points / 100 percentage points), `Theta` is per year.
 
@@ -220,7 +220,7 @@ The back-test ledger schedules the cash flows from the bond terms:
 
 ### Bond Terms
 
-Face value, coupon rate, payment frequency, issue date, maturity, day count and quantity unit of a bond are stored in the series `bond_info`, one row per bond. The back-test ledger reads it when it registers the bond; without terms, orders on that bond fail with `bond terms of X are not stored: sync the bond_info series first`. The terms come from a data venue that serves bond reference data and are written with `orm.SyncBondInfo`.
+Face value, coupon rate, payment frequency, issue date, maturity, day count and quantity unit of a bond are stored in the series `bond_info`, one row per bond. The back-test ledger reads it when it registers the bond; without terms, orders on that bond fail with `bond terms of X are not stored: sync the bond_info series first`. The terms come from a data venue that serves bond reference data and are written with `refdata.SyncBondInfo`.
 
 Bond bars are stored in the `bar_bond_{timeframe}` tables: besides OHLCV they carry `amount`, `pre_close`, `limit_up`, `limit_down`, and the optional `yield` (yield to maturity quoted by the market at the close, decimal) and `accrued` (accrued interest per 100 of face); they are NULL when the source does not publish them, and price adjustment never scales these two columns.
 
@@ -275,7 +275,7 @@ OnBar: func(s *strat.StratJob) {
 | `CarryPct(atMS, days)` | Interest earned by holding for a number of calendar days (per 100 of face): the accrual of the period plus the coupons paid in it |
 | `s.Facts().YieldCurve(ins, atMS)` | Reads a yield curve; `curve.AtTenor("7Y")` and `curve.At(years)` interpolate linearly between tenors |
 
-A yield curve is the series of the custom instrument `orm.YieldCurveInstrument(source, curve, currency)` and is synced with `bot series ref-sync --curves ustreasury:par:USD`.
+A yield curve is the series of the custom instrument `refdata.YieldCurveInstrument(source, curve, currency)` and is synced with `bot series ref-sync --curves ustreasury:par:USD`.
 
 ## Pricing Functions
 

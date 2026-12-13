@@ -9,17 +9,6 @@ import (
 	"github.com/banbox/banbot/stats"
 )
 
-// Price adjustment at read time. Bars are stored raw; an instrument with corporate actions or contract rolls has a
-// FactorLine of cumulative backward factors, and a read applies one of three modes:
-//
-//	none: raw prices
-//	pre:  price(t) = raw(t) * F(t) / F(anchor)   forward adjustment anchored at "now": the newest bar is raw
-//	post: price(t) = raw(t) * F(t)               backward adjustment: the oldest bar is raw
-//
-// Fields scale by their class (ScaleOfField): prices by the price ratio, volumes by the inverse share ratio
-// (splits and bonus issues only), everything else is unchanged. Adjusted rows carry Values["factor"], the applied
-// price ratio (adjusted = raw * factor); a row without it is raw.
-
 // Names of the adjustment modes in configuration and APIs.
 const (
 	AdjModeNone = "none"
@@ -72,14 +61,14 @@ type AdjPoint struct {
 	Ins *Instrument
 }
 
-func (p AdjPoint) share() float64 {
+func (p AdjPoint) EffShare() float64 {
 	if p.Share <= 0 {
 		return 1
 	}
 	return p.Share
 }
 
-func (p AdjPoint) factor() float64 {
+func (p AdjPoint) EffFactor() float64 {
 	if p.Factor <= 0 {
 		return 1
 	}
@@ -123,7 +112,7 @@ func (l *FactorLine) Empty() bool {
 }
 
 // index returns the position of the point in effect at ms, -1 before the first point.
-func (l *FactorLine) index(ms int64) int {
+func (l *FactorLine) Index(ms int64) int {
 	if l == nil {
 		return -1
 	}
@@ -137,7 +126,7 @@ func (l *FactorLine) index(ms int64) int {
 
 // At returns the point in effect at ms: Factor and Share 1 before the first point.
 func (l *FactorLine) At(ms int64) AdjPoint {
-	if i := l.index(ms); i >= 0 {
+	if i := l.Index(ms); i >= 0 {
 		return l.Points[i]
 	}
 	return AdjPoint{Factor: 1, Share: 1}
@@ -148,7 +137,7 @@ func (l *FactorLine) NextChange(afterMS int64) (AdjPoint, bool) {
 	if l == nil {
 		return AdjPoint{}, false
 	}
-	i := l.index(afterMS) + 1
+	i := l.Index(afterMS) + 1
 	if i >= len(l.Points) {
 		return AdjPoint{}, false
 	}
@@ -163,10 +152,10 @@ func (l *FactorLine) Ratios(mode int, barMS, anchorMS int64) (price, volume floa
 	}
 	at := l.At(barMS)
 	if mode == core.AdjBehind {
-		return at.factor(), 1 / at.share()
+		return at.EffFactor(), 1 / at.EffShare()
 	}
 	anchor := l.At(anchorMS)
-	return at.factor() / anchor.factor(), anchor.share() / at.share()
+	return at.EffFactor() / anchor.EffFactor(), anchor.EffShare() / at.EffShare()
 }
 
 // Segments returns the line as consecutive AdjInfo segments ending at endMS, with the ratios of mode and anchor
@@ -182,7 +171,7 @@ func (l *FactorLine) Segments(mode int, anchorMS, endMS int64) []*AdjInfo {
 			stop = l.Points[i+1].StartMS
 		}
 		price, volume := l.Ratios(mode, p.StartMS, anchorMS)
-		out = append(out, &AdjInfo{Instrument: p.Ins, Factor: p.factor(), Share: p.share(), CumFactor: price,
+		out = append(out, &AdjInfo{Instrument: p.Ins, Factor: p.EffFactor(), Share: p.EffShare(), CumFactor: price,
 			VolFactor: volume, StartMS: p.StartMS, StopMS: stop})
 	}
 	return out
@@ -232,7 +221,7 @@ type AdjEvent struct {
 // EventAt builds the event of the point that takes effect exactly at ms, nil when no point starts there or the
 // point changes nothing.
 func (l *FactorLine) EventAt(ins *Instrument, ms int64) *AdjEvent {
-	i := l.index(ms)
+	i := l.Index(ms)
 	if i < 0 || l.Points[i].StartMS != ms {
 		return nil
 	}
@@ -245,15 +234,15 @@ func (l *FactorLine) eventOf(ins *Instrument, i int) *AdjEvent {
 	if i > 0 {
 		prev = l.Points[i-1]
 	}
-	if cur.factor() == prev.factor() && cur.share() == prev.share() && cur.SubID == prev.SubID {
+	if cur.EffFactor() == prev.EffFactor() && cur.EffShare() == prev.EffShare() && cur.SubID == prev.SubID {
 		return nil
 	}
 	kind := AdjEventCorpAction
 	if cur.SubID != 0 || prev.SubID != 0 {
 		kind = AdjEventRoll
 	}
-	return &AdjEvent{Sid: l.Sid, Ins: ins, TimeMS: cur.StartMS, Kind: kind, PrevFactor: prev.factor(),
-		Factor: cur.factor(), PriceRatio: prev.factor() / cur.factor(), ShareRatio: cur.share() / prev.share(),
+	return &AdjEvent{Sid: l.Sid, Ins: ins, TimeMS: cur.StartMS, Kind: kind, PrevFactor: prev.EffFactor(),
+		Factor: cur.EffFactor(), PriceRatio: prev.EffFactor() / cur.EffFactor(), ShareRatio: cur.EffShare() / prev.EffShare(),
 		PrevSubID: prev.SubID, SubID: cur.SubID, PrevSubIns: prev.Ins, SubIns: cur.Ins}
 }
 
@@ -263,7 +252,7 @@ func (l *FactorLine) Events(ins *Instrument, afterMS, untilMS int64) []*AdjEvent
 		return nil
 	}
 	var out []*AdjEvent
-	for i := l.index(afterMS) + 1; i < len(l.Points) && l.Points[i].StartMS <= untilMS; i++ {
+	for i := l.Index(afterMS) + 1; i < len(l.Points) && l.Points[i].StartMS <= untilMS; i++ {
 		if evt := l.eventOf(ins, i); evt != nil {
 			out = append(out, evt)
 		}
@@ -288,7 +277,7 @@ func (l *FactorLine) Adjust(rows []*DataSeries, mode int, anchorMS int64) []*Dat
 		if row == nil {
 			continue
 		}
-		if idx := l.index(row.TimeMS); idx != segIdx {
+		if idx := l.Index(row.TimeMS); idx != segIdx {
 			segIdx = idx
 			price, volume = l.Ratios(mode, row.TimeMS, anchorMS)
 			info = nil
@@ -335,7 +324,7 @@ func (l *FactorLine) segmentInfo(idx int, price, volume float64) *AdjInfo {
 	info := &AdjInfo{Factor: 1, Share: 1, CumFactor: price, VolFactor: volume}
 	if idx >= 0 {
 		p := l.Points[idx]
-		info.Instrument, info.Factor, info.Share, info.StartMS = p.Ins, p.factor(), p.share(), p.StartMS
+		info.Instrument, info.Factor, info.Share, info.StartMS = p.Ins, p.EffFactor(), p.EffShare(), p.StartMS
 	}
 	if idx+1 < len(l.Points) {
 		info.StopMS = l.Points[idx+1].StartMS

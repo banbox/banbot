@@ -2,10 +2,11 @@ package runner
 
 import (
 	"context"
-	"github.com/banbox/banbot/factor/backtest"
-	fportfolio "github.com/banbox/banbot/factor/portfolio"
 	"strings"
 	"testing"
+
+	"github.com/banbox/banbot/factor/backtest"
+	fportfolio "github.com/banbox/banbot/factor/portfolio"
 )
 
 func TestPaperValuationMarksExpireAtBoundedGridWindow(t *testing.T) {

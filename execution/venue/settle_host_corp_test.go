@@ -9,7 +9,6 @@ import (
 	"github.com/banbox/banbot/rule"
 )
 
-
 // ScheduleCorpActions is the push feed of ex-date events of an embedded (live, dry-run) account: the dividend is
 // declared at the ex time, paid at the pay time exactly once, and a split restates the holding at its ex time.
 func TestSettleHostCorpActionsReachTheBook(t *testing.T) {

@@ -171,7 +171,7 @@ OnBar: func(s *strat.StratJob) {
 | `Price(spot, vol, r, q, atMS)` | Black-Scholes-Merton 理论价，每单位标的；乘以 `Multiplier` 得到一张合约的权利金 |
 | `Greeks(spot, vol, r, q, atMS)` | `Delta`、`Gamma`、`Vega`、`Theta`、`Rho` |
 | `ImpliedVol(price, spot, r, q, atMS)` | 隐含波动率；价格超出无套利范围或已到期时返回错误 |
-| `s.Facts().OptionChain(orm.OptionChainQuery{...})` | 当前时刻的期权链，默认以本品种（或本期权的标的）为标的 |
+| `s.Facts().OptionChain(catalog.OptionChainQuery{...})` | 当前时刻的期权链，默认以本品种（或本期权的标的）为标的 |
 
 `Vega` 与 `Rho` 的单位是每 1.00（即 100 个波动率点 / 100 个百分点），`Theta` 是每年。
 
@@ -220,7 +220,7 @@ OnBar: func(s *strat.StratJob) {
 
 ### 债券条款
 
-债券的面值、票息率、付息频率、起息日、到期日、计息基准和数量单位存放在时序数据 `bond_info` 中，每只债券一行。回测账本注册债券时读取它，没有条款时该债券的订单失败，错误为 `bond terms of X are not stored: sync the bond_info series first`。条款由支持债券资料的行情场所提供，用 `orm.SyncBondInfo` 写入。
+债券的面值、票息率、付息频率、起息日、到期日、计息基准和数量单位存放在时序数据 `bond_info` 中，每只债券一行。回测账本注册债券时读取它，没有条款时该债券的订单失败，错误为 `bond terms of X are not stored: sync the bond_info series first`。条款由支持债券资料的行情场所提供，用 `refdata.SyncBondInfo` 写入。
 
 债券 K 线存放在 `bar_bond_{周期}` 表中，除 OHLCV 外还有 `amount`、`pre_close`、`limit_up`、`limit_down`，以及可选的 `yield`（收盘时市场报出的到期收益率，小数）和 `accrued`（每 100 面值的应计利息）；数据源不提供时为空，复权不会缩放这两列。
 
@@ -275,7 +275,7 @@ OnBar: func(s *strat.StratJob) {
 | `CarryPct(atMS, days)` | 持有若干自然日的利息收入（每 100 面值）：期间应计加期间付息 |
 | `s.Facts().YieldCurve(ins, atMS)` | 读取收益率曲线，`curve.AtTenor("7Y")`、`curve.At(years)` 按期限线性插值 |
 
-收益率曲线是自定义品种 `orm.YieldCurveInstrument(source, curve, currency)` 的时序数据，用 `bot series ref-sync --curves ustreasury:par:USD` 同步。
+收益率曲线是自定义品种 `refdata.YieldCurveInstrument(source, curve, currency)` 的时序数据，用 `bot series ref-sync --curves ustreasury:par:USD` 同步。
 
 ## 定价函数
 

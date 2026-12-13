@@ -1,9 +1,6 @@
 package store
 
-
-
 type recordKind uint8
-
 
 const (
 	recordsCheckpoint         recordKind = 0
@@ -24,7 +21,6 @@ const (
 	recordsPlanIntent         recordKind = 16
 	recordsPaperOrder         recordKind = 17
 )
-
 
 // memoryRecord holds execution records, independent of SQLite and SQL syntax.
 type memoryRecord struct {
@@ -69,7 +65,6 @@ type memoryRecord struct {
 	KeyJson             string
 	PostingID           int64
 }
-
 
 func (r memoryRecord) runtimeBody() string {
 	if r.RuntimePayload != "" {

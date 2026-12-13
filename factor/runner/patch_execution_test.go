@@ -2,6 +2,9 @@ package runner
 
 import (
 	"context"
+	"path/filepath"
+	"testing"
+
 	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
@@ -9,8 +12,6 @@ import (
 	faccount "github.com/banbox/banbot/factor/account"
 	"github.com/banbox/banbot/factor/backtest"
 	fportfolio "github.com/banbox/banbot/factor/portfolio"
-	"path/filepath"
-	"testing"
 )
 
 func patchPortfolio(t *testing.T, sequence uint64, mode fportfolio.PortfolioMode, nav float64, weights map[int32]float64) *fportfolio.TargetPortfolio {

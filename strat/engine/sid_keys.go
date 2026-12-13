@@ -11,6 +11,7 @@ import (
 	"github.com/banbox/banbot/colls"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
+	ormCatalog "github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banexg/errs"
 )
 
@@ -138,7 +139,7 @@ func (s *State) pairNameOf(sid int32) string {
 	return s.pairName(s.Symbols.BySID(sid))
 }
 
-// quotePrefs lists the quote currencies configured names prefer (see orm.Catalog.MarketSymbol).
+// quotePrefs lists the quote currencies configured names prefer (see ormCatalog.Catalog.MarketSymbol).
 func (s *State) quotePrefs() []string {
 	if s == nil || s.ConfigView() == nil {
 		return nil
@@ -146,9 +147,9 @@ func (s *State) quotePrefs() []string {
 	return s.ConfigView().QuoteCurrencies()
 }
 
-// resolveNames turns configured pair names into instruments (orm.Catalog.ResolveNames); a catalog without
+// resolveNames turns configured pair names into instruments (ormCatalog.Catalog.ResolveNames); a catalog without
 // markets looks each name up on its default venue.
-func (s *State) resolveNames(symbols *orm.Catalog, names, labels []string) ([]*orm.Instrument, *errs.Error) {
+func (s *State) resolveNames(symbols *ormCatalog.Catalog, names, labels []string) ([]*orm.Instrument, *errs.Error) {
 	if symbols == nil {
 		return nil, errs.NewMsg(core.ErrRunTime, "symbol catalog is required to resolve pairs")
 	}

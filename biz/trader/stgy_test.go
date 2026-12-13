@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/banbox/banbot/orm/schemas"
+
 	"github.com/banbox/banbot/strat/engine"
 
 	"github.com/banbox/banbot/btime"
@@ -12,7 +14,9 @@ import (
 	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/internal/testutil"
 	"github.com/banbox/banbot/marketstate"
-	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
+	"github.com/banbox/banbot/orm/download"
+	ormStorage "github.com/banbox/banbot/orm/storage"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
@@ -24,7 +28,7 @@ import (
 
 // initApp loads the process configuration and returns the exchange built from
 // it; the exchange is owned by the caller, not by a package global.
-func initApp() (banexg.BanExchange, *orm.Storage, *errs.Error) {
+func initApp() (banexg.BanExchange, *ormStorage.Storage, *errs.Error) {
 	var args config.CmdArgs
 	args.Init()
 	if dir, text, ok := testutil.HermeticDBConfig(); ok {
@@ -45,11 +49,11 @@ func initApp() (banexg.BanExchange, *orm.Storage, *errs.Error) {
 		return nil, nil, err
 	}
 	ctx := context.Background()
-	storage, err := orm.OpenStorage(ctx, cfg.Database, snapshot.DataDir())
+	storage, err := ormStorage.OpenStorage(ctx, cfg.Database, snapshot.DataDir())
 	if err != nil {
 		return nil, nil, err
 	}
-	if err = storage.EnsureSchema(ctx, cfg.Database); err != nil {
+	if err = storage.EnsureSchema(ctx, cfg.Database, schemas.RefSteps()); err != nil {
 		storage.Close()
 		return nil, nil, err
 	}
@@ -65,8 +69,8 @@ func TestStratRun(t *testing.T) {
 	defer storage.Close()
 	info := exchange.Info()
 	exgName, market := info.ID, info.MarketType
-	symbols := orm.NewCatalogWithStorage(storage, nil, exgName)
-	_, err = orm.LoadMarkets(symbols, exchange, false, orm.MarketLoad{})
+	symbols := catalog.NewCatalogWithStorage(storage, nil, exgName)
+	_, err = catalog.LoadMarkets(symbols, exchange, false, catalog.MarketLoad{})
 	if err != nil {
 		// the test loads the live exchange market list: an unreachable or geo-blocked venue is no code failure
 		if err.Code == errs.CodeNetFail || strings.Contains(err.Message(), "exchange request failed") {
@@ -88,7 +92,7 @@ func TestStratRun(t *testing.T) {
 	}
 	accJobs := make(map[string]map[string]*strat.StratJob)
 	envs := make(map[string]*ta.BarEnv)
-	if err = orm.EnsureCurSymbolsWithRuntimeConfig(symbols, exchange, pairs, nil, "", nil); err != nil {
+	if err = download.EnsureCurSymbolsWithRuntimeConfig(symbols, exchange, pairs, nil, "", nil); err != nil {
 		panic(err)
 	}
 	for _, symbol := range pairs {

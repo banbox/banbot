@@ -1,5 +1,4 @@
 # fmt.Errorf calls that format an error operand without %w (see xc7_test.go). Counts may only shrink.
 # Format: <file> <count>  # reason
-factor/runner/script_hooks.go 1  # pending cleanup: factor is being restructured, clean up after its split lands
+orm/archive/tools.go 2  # pending cleanup: orm is being restructured, clean up after its split lands
 orm/qdbx/swap.go 1  # pending cleanup: orm is being restructured, clean up after its split lands
-orm/tools.go 2  # pending cleanup: orm is being restructured, clean up after its split lands

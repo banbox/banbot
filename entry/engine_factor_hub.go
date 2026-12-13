@@ -123,14 +123,13 @@ func newHubFactorEngines(ctx context.Context, rt *runtimepkg.Runtime, configs []
 			return f, err
 		}
 		claim := account.StrategyWriterClaim{Strategy: ledger.StrategyID(c.StrategyID), WriterID: "factor-" + hex.EncodeToString(nonce[:]), ExpectedEpoch: writer.Epoch}
-		sink, err := runner.NewHubAccountSink(ctx, client, binding.Account, claim, prepared)
+		sink, err := runner.NewHubAccountSink(ctx, client, binding.Account, claim, prepared, rt.Clock.TimeMS)
 		if err != nil {
 			return f, err
 		}
-		sink.Clock = rt.Clock.TimeMS
 		f.configs[i].ComputationGroup = group
 		f.configs[i].ComputationContext = runner.ComputationContext{DataNamespace: rt.ID, ClockDomain: rt.ID, SamplingIdentity: "live-publication-v1"}
-		engine, err := runner.NewLive(f.configs[i], sink, rt.Clock.TimeMS, &runner.JSONOutput{Writer: out, SIDs: c.Snapshot.Universe.Evaluation, NoPanel: c.Panel == "none"})
+		engine, err := runner.NewLive(rt.Context(), f.configs[i], sink, rt.Clock.TimeMS, &runner.JSONOutput{Writer: out, SIDs: c.Snapshot.Universe.Evaluation, NoPanel: c.Panel == "none"})
 		if err != nil {
 			return f, err
 		}

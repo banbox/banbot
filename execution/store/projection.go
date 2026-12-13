@@ -9,7 +9,6 @@ import (
 	"github.com/banbox/banbot/execution/ledger"
 )
 
-
 type CommittedEvent struct {
 	ID         string
 	Kind       string
@@ -17,7 +16,6 @@ type CommittedEvent struct {
 	Payload    json.RawMessage
 	Ledger     []ledger.LedgerEntry
 }
-
 
 type OrderStateEvent struct {
 	OrderID          string
@@ -31,7 +29,6 @@ type OrderStateEvent struct {
 	Generation       uint64
 }
 
-
 // EventsAfter reads committed source events in their persisted account order.
 // Projection consumers resume from their cursor and deduplicate by event ID;
 // replay does not invoke adapters or create new intents.
@@ -40,13 +37,17 @@ func (s *Store) EventsAfter(ctx context.Context, checkpoint int64, limit int) ([
 		return nil, errors.New("execution: invalid projection range")
 	}
 	var events []CommittedEvent
-	err := s.Commit(ctx, func(tx *StoreTxn) error {
+	err := s.ReadRecord(ctx, func(tx *StoreTxn) error {
 		rows, err := tx.Repo.CommittedEvents(checkpoint, limit)
 		if err != nil {
 			return err
 		}
 		for _, r := range rows {
-			events = append(events, CommittedEvent{ID: r.ID, Kind: r.Kind, Checkpoint: r.Checkpoint, Payload: json.RawMessage(r.Payload)})
+			payload, err := EventJSON(r.Kind, []byte(r.Payload))
+			if err != nil {
+				return err
+			}
+			events = append(events, CommittedEvent{ID: r.ID, Kind: r.Kind, Checkpoint: r.Checkpoint, Payload: json.RawMessage(payload)})
 		}
 		for n := range events {
 			postings, err := tx.Repo.EventPostings(events[n].ID)
@@ -62,13 +63,12 @@ func (s *Store) EventsAfter(ctx context.Context, checkpoint int64, limit int) ([
 	return events, err
 }
 
-
 func (s *Store) ProjectionCursor(ctx context.Context, name string) (int64, error) {
 	if !ledger.CanonicalID(name) {
 		return 0, errors.New("execution: invalid projection identity")
 	}
 	var cursor int64
-	err := s.Commit(ctx, func(tx *StoreTxn) (err error) {
+	err := s.ReadRecord(ctx, func(tx *StoreTxn) (err error) {
 		cursor, err = tx.Repo.Projection(name)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil

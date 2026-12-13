@@ -10,14 +10,12 @@ import (
 	"github.com/banbox/banbot/rule"
 )
 
-
 func near(t *testing.T, name string, got *float64, want float64) {
 	t.Helper()
 	if got == nil || math.Abs(*got-want) > 1e-6 {
 		t.Fatalf("%s = %v, want %v", name, got, want)
 	}
 }
-
 
 // The view shows per-currency cash (settled, unsettled, frozen, base value) and, per instrument, the T+1
 // today / yesterday / sellable split with the entry price and the base-currency value.
@@ -76,7 +74,6 @@ func TestBookAccountViewCashAndPositions(t *testing.T) {
 	}
 }
 
-
 // A missing mark or rate leaves the dependent amounts nil (never 0) and the equity unavailable.
 func TestBookAccountViewMissingInputs(t *testing.T) {
 	inst := aShare(t)
@@ -95,7 +92,6 @@ func TestBookAccountViewMissingInputs(t *testing.T) {
 		t.Fatalf("cash total = %v", v.Cash[0].Total)
 	}
 }
-
 
 // A snapshot without a Book (remote Hub) still yields per-currency cash and signed positions; the bucket
 // split is zero because it is unknown.

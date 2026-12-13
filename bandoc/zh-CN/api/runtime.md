@@ -15,7 +15,7 @@ Runtime 内嵌一个构造后只读的 `*rtenv.Env`（Core、Clock、Config 只�
 - Runtime.BizDeps() 返回 *biz.RuntimeDeps；Runtime.DataDeps() 返回 *data.RuntimeDeps；二者内嵌同一个 `*rtenv.Env`，没有互相投影。给交易器、数据提供者和钱包使用同一任务的依赖；goods.RuntimeDeps 是另一个显式结构，不能把 BizDeps 直接当作过滤器入参。
 - 因子配置安装使用 runner.CloneConfig；共享 Plan/ComputationGroup 与回调等保持借用身份，配置容器独立复制。
 
-`Options.Markets *exg.Markets` 是任务的市场（由根 `markets` 经 `exg.NewMarkets` 创建，或用 `exg.MarketsOf(exchanges...)` 包装已有的场所会话；nil 表示不绑定场所的任务），`Runtime.Markets` 保存它。场所会话由调用方创建，可在使用它的市场之间共享，所有权留在调用方。`Runtime.SyncMarkets(ctx) ([]*orm.MarketSyncReport, *errs.Error)` 同步各市场的证券主表并解析配置中的品种名；`Runtime.MarketOf(ins) *exg.MarketCtx` 返回品种所在的市场。`Runtime` 另提供 `Context()`、`Done() <-chan struct{}` 和 `Scheduler() com.Scheduler`（等价于 `Runtime.Cron`）。`(*Process).BorrowAccount(key execution.AccountKey, opts execution.SharedExecutionOptions)` 借用共享账户，借用者释放不会关闭物理账户。
+`Options.Markets *exg.Markets` 是任务的市场（由根 `markets` 经 `exg.NewMarkets` 创建，或用 `exg.MarketsOf(exchanges...)` 包装已有的场所会话；nil 表示不绑定场所的任务），`Runtime.Markets` 保存它。场所会话由调用方创建，可在使用它的市场之间共享，所有权留在调用方。`Runtime.SyncMarkets(ctx) ([]*catalog.MarketSyncReport, *errs.Error)` 同步各市场的证券主表并解析配置中的品种名；`Runtime.MarketOf(ins) *exg.MarketCtx` 返回品种所在的市场。`Runtime` 另提供 `Context()`、`Done() <-chan struct{}` 和 `Scheduler() com.Scheduler`（等价于 `Runtime.Cron`）。`(*Process).BorrowAccount(key execution.AccountKey, opts execution.SharedExecutionOptions)` 借用共享账户，借用者释放不会关闭物理账户。
 
 嵌入程序优先复用 entry 的标准命令装配；手工构造必须提供一致的 config、clock、symbols、storage、markets、callback owner 和账户配置，不得缺字段后回退查 globals。
 

@@ -8,7 +8,9 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	exgmarket "github.com/banbox/banbot/exg/market"
-	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/download"
+	"github.com/banbox/banbot/orm/refdata"
+	ormSeries "github.com/banbox/banbot/orm/series"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
 )
@@ -100,7 +102,7 @@ func (u *Universe) Select(deps *FilterContext, timeMS int64) (*Production, *errs
 		if symbols, _, err = selectExplicit(deps, symbols, timeMS); err != nil {
 			return nil, err
 		}
-	} else if err = orm.EnsureCurSymbolsWithRuntimeConfig(deps.Symbols, deps.Exchange, symbols, deps.ConfigView(), deps.DataDir(), deps.Core); err != nil {
+	} else if err = download.EnsureCurSymbolsWithRuntimeConfig(deps.Symbols, deps.Exchange, symbols, deps.ConfigView(), deps.DataDir(), deps.Core); err != nil {
 		return nil, err
 	}
 	if u.rank != nil {
@@ -222,7 +224,7 @@ func marketsByLabel(list []*exgmarket.MarketCtx, labels []string) ([]*exgmarket.
 }
 
 // fxFunc is the stored-rate provider of the runtime (nil without storage): the fx_rate series, as of the asked time.
-func (r *RefData) fxFunc(d *FilterContext) orm.FXRateFunc {
+func (r *RefData) fxFunc(d *FilterContext) refdata.FXRateFunc {
 	storage := d.Storage
 	if storage == nil && d.Symbols != nil {
 		storage = d.Symbols.Storage()
@@ -237,8 +239,8 @@ func (r *RefData) fxFunc(d *FilterContext) orm.FXRateFunc {
 		if d.ConfigView() != nil {
 			base = d.ConfigView().BaseCurrency
 		}
-		r.fx = orm.NewFXRates(orm.FXOptions{Base: base, Loader: orm.NewFXStoreLoader(
-			orm.NewSeriesStore(orm.NewSeriesRepo(storage)), d.Symbols, orm.FXStoreOptions{})})
+		r.fx = refdata.NewFXRates(refdata.FXOptions{Base: base, Loader: refdata.NewFXStoreLoader(
+			ormSeries.NewSeriesStore(ormSeries.NewSeriesRepo(storage)), d.Symbols, refdata.FXStoreOptions{})})
 	}
 	return r.fx.Rate
 }

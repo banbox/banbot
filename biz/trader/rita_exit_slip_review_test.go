@@ -10,7 +10,7 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/marketstate"
-	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/strat"
@@ -29,7 +29,7 @@ func setupSlipExitTest(t *testing.T, bps float64) *orders.SimBroker {
 	state.SetEnv(core.EnvDryRun)
 	cfg := config.NewSpecWithDirs(&config.Config{Accounts: map[string]*config.AccountConfig{"cleanup-test": {}}, BaseCurrency: "USDT", WalletAmounts: map[string]float64{"USDT": 1_000_000}, BTNetCost: 15, BTSlippageBps: bps}, t.TempDir(), "")
 	trader := newCompleteTraderForTest(t, &biz.RuntimeDeps{
-		Env:            &rtenv.Env{Core: state, Clock: btime.NewClockState(true, nil), Config: cfg, Symbols: orm.NewCatalog(), Markets: marketsTyped(&cleanupTestExchange{}, banexg.MarketLinear)},
+		Env:            &rtenv.Env{Core: state, Clock: btime.NewClockState(true, nil), Config: cfg, Symbols: catalog.NewCatalog(), Markets: marketsTyped(&cleanupTestExchange{}, banexg.MarketLinear)},
 		DefaultAccount: "cleanup-test"})
 	mgr := &orders.SimBroker{EntryGate: orders.EntryGate{Account: "cleanup-test"}, CallBack: func(*ormo.InOutOrder, bool) {}, ZeroAmts: make(map[string]int)}
 	mgr.BindRuntimeDeps(trader.RuntimeDependencies())

@@ -9,7 +9,6 @@ import (
 	"github.com/banbox/banbot/rule"
 )
 
-
 // Book is the multi-asset ledger of one account: a cash book with one bucket set per currency, positions with
 // today / yesterday / frozen / sellable quantities per side, the fee state of working orders, and a journal.
 //
@@ -21,16 +20,16 @@ import (
 // A Book has a single writer. It is used directly by simulations (in memory, see NewBook) and through a
 // Store, which loads and saves its records inside the account's commit boundary (see Store.Book).
 type Book struct {
-	base   string
-	Insts  map[string]*BookInst `json:"-"`
-	CashByCurrency   map[string]*CashAccount `json:"-"`
-	Pos    map[string]*Position `json:"-"`
-	Orders map[string]*BookOrder `json:"-"`
-	Recv   map[string]*Receivable `json:"-"`
-	Days   map[string]int32 `json:"-"`
-	seen   map[string]uint64 // nil: the caller deduplicates events
-	scales map[string]int32
-	vals   map[string]*positionValue // Value's per-instrument results, see positionValue
+	base           string
+	Insts          map[string]*BookInst    `json:"-"`
+	CashByCurrency map[string]*CashAccount `json:"-"`
+	Pos            map[string]*Position    `json:"-"`
+	Orders         map[string]*BookOrder   `json:"-"`
+	Recv           map[string]*Receivable  `json:"-"`
+	Days           map[string]int32        `json:"-"`
+	seen           map[string]uint64       // nil: the caller deduplicates events
+	scales         map[string]int32
+	vals           map[string]*positionValue // Value's per-instrument results, see positionValue
 	// valuedAtMS is the time Value accrues bond interest to (SetValuationTime).
 	valuedAtMS int64
 	// track and agg are the incremental valuation (TrackMarks); agg is nil until the first Value builds it.
@@ -50,7 +49,6 @@ type Book struct {
 	undo    bookUndo
 	Dirty   bookDirty `json:"-"`
 }
-
 
 // bookInst caches what the hot path needs of a registered instrument.
 type BookInst struct {
@@ -73,17 +71,15 @@ type BookInst struct {
 	lifeChecked  bool
 }
 
-
 func (bi *BookInst) IsCashSettled() bool { return bi.CashSettled }
 
-func (bi *BookInst) IsSpot() bool        { return bi.Spot }
+func (bi *BookInst) IsSpot() bool { return bi.Spot }
 
-func (bi *BookInst) IsInverse() bool     { return bi.inverse }
+func (bi *BookInst) IsInverse() bool { return bi.inverse }
 
-func (bi *BookInst) IsOption() bool      { return bi.option }
+func (bi *BookInst) IsOption() bool { return bi.option }
 
-func (bi *BookInst) IsDated() bool       { return bi.dated }
-
+func (bi *BookInst) IsDated() bool { return bi.dated }
 
 // pnl, ValidMark, ShortAllowed and CheckExecutionTime are the Valuation / Settlement / Lifecycle strategies
 // of the instrument, specialised on the cached flags for the Book's hot loops (same results as the model).
@@ -110,7 +106,6 @@ func (bi *BookInst) CheckExecutionTime(atMS int64) error {
 	return bi.Instrument.CheckExecutionTime(atMS)
 }
 
-
 // BookOptions configures NewBook.
 type BookOptions struct {
 	// Base is the account's base currency: the currency equity and margin are reported in.
@@ -125,7 +120,6 @@ type BookOptions struct {
 	// NoDedup turns the in-memory event-identity check off for callers that guarantee unique events.
 	NoDedup bool
 }
-
 
 // NewBook creates an empty in-memory ledger.
 func NewBook(opt BookOptions) (*Book, error) {
@@ -144,10 +138,8 @@ func NewBook(opt BookOptions) (*Book, error) {
 	return b, nil
 }
 
-
 // Base is the account's base currency.
 func (b *Book) Base() string { return b.base }
-
 
 // Register binds an instrument to the ledger. Re-registering the same version is a no-op; a different
 // version replaces the descriptor only while the ledger holds no position in it.
@@ -177,7 +169,6 @@ func (b *Book) Register(instruments ...Instrument) error {
 	return nil
 }
 
-
 // Instrument returns a registered descriptor.
 func (b *Book) Instrument(id string) (Instrument, bool) {
 	bi, ok := b.Insts[id]
@@ -187,7 +178,6 @@ func (b *Book) Instrument(id string) (Instrument, bool) {
 	return bi.Instrument, true
 }
 
-
 func (b *Book) inst(id string) (*BookInst, error) {
 	bi, ok := b.Insts[id]
 	if !ok {
@@ -196,14 +186,12 @@ func (b *Book) inst(id string) (*BookInst, error) {
 	return bi, nil
 }
 
-
 func (b *Book) scale(currency string) int32 {
 	if s, ok := b.scales[currency]; ok {
 		return s
 	}
 	return 8
 }
-
 
 // ---- record access with undo and dirty tracking ----
 
@@ -215,7 +203,6 @@ type bookBackend interface {
 	LoadDays() (map[string]int32, error)
 	LoadAll(b *Book) error
 }
-
 
 type posUndo struct {
 	id  string
@@ -250,16 +237,14 @@ type bookUndo struct {
 	hasDs bool
 }
 
-
 type bookDirty struct {
 	Pos                   map[string]bool `json:"-"`
 	Cash                  map[string]bool `json:"-"`
 	Order                 map[string]bool `json:"-"`
 	Recv                  map[string]bool `json:"-"`
-	Days                  bool `json:"-"`
+	Days                  bool            `json:"-"`
 	loadedDays, loadedAll bool
 }
-
 
 func (d *bookDirty) mark(set *map[string]bool, id string) {
 	if *set == nil {
@@ -267,7 +252,6 @@ func (d *bookDirty) mark(set *map[string]bool, id string) {
 	}
 	(*set)[id] = true
 }
-
 
 func (b *Book) PositionPtr(bi *BookInst) (*Position, error) {
 	id := bi.ID
@@ -300,7 +284,6 @@ func (b *Book) PositionPtr(bi *BookInst) (*Position, error) {
 	return p, nil
 }
 
-
 // heldPosition prepares an existing position for a change that needs no instrument descriptor.
 func (b *Book) heldPosition(id string) *Position {
 	p := b.Pos[id]
@@ -315,7 +298,6 @@ func (b *Book) heldPosition(id string) *Position {
 	}
 	return p
 }
-
 
 func (b *Book) cashOf(currency string) (*CashAccount, error) {
 	if !CanonicalID(currency) {
@@ -349,7 +331,6 @@ func (b *Book) cashOf(currency string) (*CashAccount, error) {
 	}
 	return c, nil
 }
-
 
 // orderOf returns the working order, creating its state when create is set.
 func (b *Book) orderOf(id string, create bool) (*BookOrder, error) {
@@ -385,7 +366,6 @@ func (b *Book) orderOf(id string, create bool) (*BookOrder, error) {
 	return o, nil
 }
 
-
 func (b *Book) receivable(id string, create bool) (*Receivable, error) {
 	r, ok := b.Recv[id]
 	if !ok && b.Backend != nil {
@@ -419,7 +399,6 @@ func (b *Book) receivable(id string, create bool) (*Receivable, error) {
 	return r, nil
 }
 
-
 func (b *Book) TouchDays() error {
 	if b.Backend != nil && !b.Dirty.loadedDays {
 		days, err := b.Backend.LoadDays()
@@ -442,7 +421,6 @@ func (b *Book) TouchDays() error {
 	return nil
 }
 
-
 // loadAll makes every stored record resident (needed by events and views that span the account).
 func (b *Book) LoadAll() error {
 	if b.Backend == nil || b.Dirty.loadedAll {
@@ -455,12 +433,10 @@ func (b *Book) LoadAll() error {
 	return nil
 }
 
-
 func (b *Book) Begin(id, kind string, atMS int64) {
 	b.event, b.kind, b.atMS = id, kind, atMS
 	b.Pending = b.Pending[:0]
 }
-
 
 func (b *Book) Rollback() {
 	for n := len(b.undo.pos) - 1; n >= 0; n-- {
@@ -498,13 +474,11 @@ func (b *Book) Rollback() {
 	b.Pending = b.Pending[:0]
 }
 
-
 func (b *Book) ClearUndo() {
 	b.touchUndone()
 	b.undo.pos, b.undo.cash, b.undo.order, b.undo.recv = b.undo.pos[:0], b.undo.cash[:0], b.undo.order[:0], b.undo.recv[:0]
 	b.undo.days, b.undo.hasDs = nil, false
 }
-
 
 func (b *Book) Commit() {
 	b.ClearUndo()
@@ -521,7 +495,6 @@ func (b *Book) Commit() {
 	}
 	b.Pending = b.Pending[:0]
 }
-
 
 // run applies one event atomically and idempotently.
 func (b *Book) run(id, kind string, atMS int64, print uint64, fn func() error) (bool, error) {
@@ -548,11 +521,9 @@ func (b *Book) run(id, kind string, atMS int64, print uint64, fn func() error) (
 	return true, nil
 }
 
-
 // journaling reports whether anything consumes journal entries: a sink, the in-memory journal or a store.
 // Without a consumer the entries are not built (a back-test books fills without paying for a journal).
 func (b *Book) journaling() bool { return b.sink != nil || b.keep || b.Backend != nil }
-
 
 // eventName is the identity of an internal event; it only appears in journal entries, so it is not built
 // when nothing consumes the journal.
@@ -563,7 +534,6 @@ func (b *Book) eventName(prefix, id string) string {
 	return prefix + id
 }
 
-
 func (b *Book) Emit(e BookEntry) {
 	if !b.journaling() {
 		return
@@ -572,10 +542,8 @@ func (b *Book) Emit(e BookEntry) {
 	b.Pending = append(b.Pending, e)
 }
 
-
 // Journal returns the entries kept in memory (BookOptions.KeepJournal).
 func (b *Book) Journal() []BookEntry { return b.entries }
-
 
 // ---- cash postings ----
 
@@ -600,7 +568,6 @@ func (b *Book) Credit(currency string, amount dnum.Dec, days int, calendar strin
 	c.Available = c.Available.Add(amount)
 	return amount, dnum.Zero, nil
 }
-
 
 // ---- trades ----
 
@@ -635,7 +602,6 @@ func tradePrint(t *Trade) uint64 {
 	return h.Sum64()
 }
 
-
 // ApplyTrade books one fill: position buckets, cost basis, realised profit, fees and cash.
 //
 // Net (one-way) instruments reduce the opposite side first and open the rest. Reductions consume the
@@ -656,226 +622,303 @@ func (b *Book) ApplyTrade(t Trade) (TradeResult, error) {
 	return res, err
 }
 
+// tradeFlow is the working state of one Book.Trade call shared by its stages.
+type tradeFlow struct {
+	b                     *Book
+	t                     *Trade
+	res                   *TradeResult
+	bi                    *BookInst
+	p                     *Position
+	order                 *BookOrder
+	state                 *rule.FeeState
+	openSide, closeSide   PosSide
+	cp                    *SidePosition
+	closeSteps, openSteps int64
+	cost                  dnum.Dec
+	feeCurrency           string
+	cashDelta             dnum.Dec // settlement currency, before fees
+}
 
+// splitTradeSteps divides a fill into the part that closes the opposite side and the part that opens
+// a new one. Hedged accounts with an explicit open offset never close; offsets from Close up close it all.
+func splitTradeSteps(offset rule.Offset, hedged bool, steps, closeable int64) (closeSteps, openSteps int64) {
+	switch {
+	case offset == rule.OffsetOpen && hedged:
+		return 0, steps
+	case offset >= rule.OffsetClose:
+		return steps, 0
+	default:
+		closeSteps = min(steps, closeable)
+		return closeSteps, steps - closeSteps
+	}
+}
+
+// Trade applies one fill: validate/resolve -> split close/open -> close legs -> open leg -> fees ->
+// cash credit -> order bookkeeping -> journal.
 func (b *Book) Trade(t *Trade, res *TradeResult) error {
-	bi, err := b.inst(t.Instrument)
+	f, err := b.beginTrade(t, res)
 	if err != nil {
 		return err
 	}
+	if f.closeSteps > 0 {
+		if err := f.applyClose(); err != nil {
+			return err
+		}
+	}
+	if f.openSteps > 0 {
+		f.applyOpen()
+	}
+	f.collectFees()
+	settled, unsettled, err := f.settleCash()
+	if err != nil {
+		return err
+	}
+	if err := f.updateOrder(); err != nil {
+		return err
+	}
+	f.journal(settled, unsettled)
+	return nil
+}
+
+// beginTrade validates the fill and resolves the instrument, position, working order and step split.
+func (b *Book) beginTrade(t *Trade, res *TradeResult) (*tradeFlow, error) {
+	bi, err := b.inst(t.Instrument)
+	if err != nil {
+		return nil, err
+	}
 	if t.Steps <= 0 || !t.Price.IsPositive() || t.Side != Buy && t.Side != Sell || t.Cost.IsNegative() || t.Accrued.IsNegative() {
-		return errors.New("execution: invalid trade")
+		return nil, errors.New("execution: invalid trade")
 	}
 	if err := bi.CheckExecutionTime(t.AtMS); err != nil {
-		return err
+		return nil, err
 	}
 	p, err := b.PositionPtr(bi)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if p.Closed {
-		return fmt.Errorf("%w: %s", ErrPositionClosed, bi.ID)
+		return nil, fmt.Errorf("%w: %s", ErrPositionClosed, bi.ID)
 	}
 	if p.Version != bi.Version {
 		if p.Long.Total() != 0 || p.Short.Total() != 0 {
-			return fmt.Errorf("execution: instrument %s changed version with an open position", bi.ID)
+			return nil, fmt.Errorf("execution: instrument %s changed version with an open position", bi.ID)
 		}
 		p.Version, p.Calendar = bi.Version, bi.Calendar
 	}
 	var order *BookOrder
 	if t.OrderID != "" {
 		if order, err = b.orderOf(t.OrderID, true); err != nil {
-			return err
+			return nil, err
 		}
 		if order.Instrument == "" {
 			order.Instrument, order.Side = bi.ID, t.Side
 		} else if order.Instrument != bi.ID || order.Side != t.Side {
-			return errors.New("execution: fill does not match its working order")
+			return nil, errors.New("execution: fill does not match its working order")
 		}
 	}
-	openSide, closeSide := Long, Short
+	f := &tradeFlow{b: b, t: t, res: res, bi: bi, p: p, order: order, openSide: Long, closeSide: Short, cashDelta: dnum.Zero}
 	if t.Side == Sell {
-		openSide, closeSide = Short, Long
+		f.openSide, f.closeSide = Short, Long
 	}
-	cp := p.Side(closeSide)
-	hedged := bi.Hedged()
-	var closeSteps, openSteps int64
-	switch {
-	case t.Offset == rule.OffsetOpen && hedged:
-		openSteps = t.Steps
-	case t.Offset >= rule.OffsetClose:
-		closeSteps = t.Steps
-	default:
-		closeSteps = min(t.Steps, cp.Total())
-		openSteps = t.Steps - closeSteps
+	f.cp = p.Side(f.closeSide)
+	f.closeSteps, f.openSteps = splitTradeSteps(t.Offset, bi.Hedged(), t.Steps, f.cp.Total())
+	if f.closeSteps > f.cp.Total() {
+		return nil, fmt.Errorf("%w: %s", ErrExceedsPosition, bi.ID)
 	}
-	if closeSteps > cp.Total() {
-		return fmt.Errorf("%w: %s", ErrExceedsPosition, bi.ID)
+	if f.openSteps > 0 && f.openSide == Short && !t.Venue && !bi.ShortAllowed() {
+		return nil, rejectRule(bi.ID, rule.NoShort)
 	}
-	if openSteps > 0 && openSide == Short && !t.Venue && !bi.ShortAllowed() {
-		return rejectRule(bi.ID, rule.NoShort)
+	f.cost = t.Cost
+	if f.cost.IsZero() {
+		f.cost = bi.Notional(t.Steps, t.Price)
 	}
-	cost := t.Cost
-	if cost.IsZero() {
-		cost = bi.Notional(t.Steps, t.Price)
-	}
-	var state *rule.FeeState
 	if order != nil {
-		state = &order.FeeState
+		f.state = &order.FeeState
 	}
-	priceF := t.Price.InexactFloat64()
-	feeCurrency := bi.SettlementCurrency
+	f.feeCurrency = bi.SettlementCurrency
 	if t.Fee != nil && t.Fee.Currency != "" {
-		feeCurrency = t.Fee.Currency
+		f.feeCurrency = t.Fee.Currency
 	}
-	cashDelta := dnum.Zero // settlement currency, before fees
-	if closeSteps > 0 {
-		if !t.Venue {
-			frozenOwn := int64(0)
-			if order != nil {
-				frozenOwn = order.FrozenSteps
-			}
-			if closeSteps > cp.Total()-cp.Locked()-(cp.Frozen-frozenOwn) {
-				return fmt.Errorf("%w: %s", ErrNotSellable, bi.ID)
-			}
+	return f, nil
+}
+
+// applyClose consumes the opposite side's buckets leg by leg, realising profit and moving cash.
+func (f *tradeFlow) applyClose() error {
+	b, t, res, bi, p, order, cp := f.b, f.t, f.res, f.bi, f.p, f.order, f.cp
+	closeSteps, closeSide := f.closeSteps, f.closeSide
+	if !t.Venue {
+		frozenOwn := int64(0)
+		if order != nil {
+			frozenOwn = order.FrozenSteps
 		}
-		parts, n, assumed, alt, err := b.closeParts(bi, t, cp, closeSteps, state)
-		if err != nil {
-			return err
-		}
-		res.Assumed = assumed
-		total := cp.Total()
-		costLeft, accruedLeft := PartOf(cost, closeSteps, t.Steps, bi.MoneyScale), PartOf(t.Accrued, closeSteps, t.Steps, bi.MoneyScale)
-		basisAll, accruedAll := PartOf(cp.Cost, closeSteps, total, bi.MoneyScale), PartOf(cp.Accrued, closeSteps, total, bi.MoneyScale)
-		done := int64(0)
-		for k := 0; k < n; k++ {
-			part := &parts[k]
-			done += part.steps
-			// the last part takes the exact remainder so that parts sum to the whole
-			value, basis := costLeft, basisAll
-			accrued, accruedBasis := accruedLeft, accruedAll
-			if done != closeSteps {
-				value, basis = PartOf(costLeft, part.steps, closeSteps, bi.MoneyScale), PartOf(basisAll, part.steps, closeSteps, bi.MoneyScale)
-				accrued, accruedBasis = PartOf(accruedLeft, part.steps, closeSteps, bi.MoneyScale), PartOf(accruedAll, part.steps, closeSteps, bi.MoneyScale)
-				value, basis = dnum.Min(value, costLeft), dnum.Min(basis, basisAll)
-			}
-			costLeft, basisAll = costLeft.Sub(value), basisAll.Sub(basis)
-			accruedLeft, accruedAll = accruedLeft.Sub(accrued), accruedAll.Sub(accruedBasis)
-			realized := bi.Pnl(closeSide == Long, basis, value)
-			cp.Cost, cp.Accrued = cp.Cost.Sub(basis), cp.Accrued.Sub(accruedBasis)
-			cp.Today -= part.today
-			cp.Yesterday -= part.yesterday
-			leg := TradeLeg{Side: closeSide, Offset: part.offset, Steps: part.steps, Today: -part.today, Yesterday: -part.yesterday, Realized: realized, Fee: part.fee}
-			var legCash dnum.Dec
-			if bi.IsCashSettled() {
-				// full value through cash; interest received (paid) is income, not trading profit
-				if closeSide == Long {
-					legCash = value.Add(accrued)
-				} else {
-					legCash = value.Add(accrued).Neg()
-				}
-				p.Income = p.Income.Add(Signed(closeSide == Long, accrued.Sub(accruedBasis)))
-			} else {
-				legCash = realized
-			}
-			cashDelta = cashDelta.Add(legCash)
-			p.Realized = p.Realized.Add(realized)
-			res.Realized = res.Realized.Add(realized)
-			res.Legs[res.N] = leg
-			res.N++
-		}
-		if cp.Total() == 0 {
-			cp.Cost, cp.Accrued, cp.Locks = dnum.Zero, dnum.Zero, nil
-		}
-		if locked := cp.Locked(); locked > cp.Total() { // a venue fill sold locked quantity
-			trimLocks(cp, locked-cp.Total())
-		}
-		if assumed {
-			p.BucketsAssumed = true
-			res.FeeAlt = alt
-		}
-		if order != nil && order.FrozenSteps > 0 {
-			release := min(order.FrozenSteps, closeSteps)
-			order.FrozenSteps -= release
-			cp.Frozen = max(0, cp.Frozen-release)
+		if closeSteps > cp.Total()-cp.Locked()-(cp.Frozen-frozenOwn) {
+			return fmt.Errorf("%w: %s", ErrNotSellable, bi.ID)
 		}
 	}
-	if openSteps > 0 {
-		op := p.Side(openSide)
-		value := cost.Sub(PartOf(cost, closeSteps, t.Steps, bi.MoneyScale))
-		accrued := t.Accrued.Sub(PartOf(t.Accrued, closeSteps, t.Steps, bi.MoneyScale))
-		offset := rule.OffsetNone
-		if bi.usesOffset {
-			offset = rule.OffsetOpen
+	parts, n, assumed, alt, err := b.closeParts(bi, t, cp, closeSteps, f.state)
+	if err != nil {
+		return err
+	}
+	res.Assumed = assumed
+	total := cp.Total()
+	costLeft, accruedLeft := PartOf(f.cost, closeSteps, t.Steps, bi.MoneyScale), PartOf(t.Accrued, closeSteps, t.Steps, bi.MoneyScale)
+	basisAll, accruedAll := PartOf(cp.Cost, closeSteps, total, bi.MoneyScale), PartOf(cp.Accrued, closeSteps, total, bi.MoneyScale)
+	done := int64(0)
+	for k := 0; k < n; k++ {
+		part := &parts[k]
+		done += part.steps
+		// the last part takes the exact remainder so that parts sum to the whole
+		value, basis := costLeft, basisAll
+		accrued, accruedBasis := accruedLeft, accruedAll
+		if done != closeSteps {
+			value, basis = PartOf(costLeft, part.steps, closeSteps, bi.MoneyScale), PartOf(basisAll, part.steps, closeSteps, bi.MoneyScale)
+			accrued, accruedBasis = PartOf(accruedLeft, part.steps, closeSteps, bi.MoneyScale), PartOf(accruedAll, part.steps, closeSteps, bi.MoneyScale)
+			value, basis = dnum.Min(value, costLeft), dnum.Min(basis, basisAll)
 		}
-		leg := TradeLeg{Side: openSide, Offset: rule.OffsetOpen, Steps: openSteps, Today: openSteps}
-		if t.Fee == nil && bi.Rules != nil {
-			leg.Fee = b.ruleFee(bi, t.Side, offset, t.Maker, priceF, openSteps, t.AtMS, state)
-		}
-		op.Today += openSteps
-		op.Cost, op.Accrued = op.Cost.Add(value), op.Accrued.Add(accrued)
-		if bi.lockDays > 0 {
-			if n := len(op.Locks); n > 0 && op.Locks[n-1].Days == bi.lockDays {
-				op.Locks[n-1].Steps += openSteps
-			} else {
-				op.Locks = append(op.Locks, LockTranche{Steps: openSteps, Days: bi.lockDays})
-			}
-		}
+		costLeft, basisAll = costLeft.Sub(value), basisAll.Sub(basis)
+		accruedLeft, accruedAll = accruedLeft.Sub(accrued), accruedAll.Sub(accruedBasis)
+		realized := bi.Pnl(closeSide == Long, basis, value)
+		cp.Cost, cp.Accrued = cp.Cost.Sub(basis), cp.Accrued.Sub(accruedBasis)
+		cp.Today -= part.today
+		cp.Yesterday -= part.yesterday
+		leg := TradeLeg{Side: closeSide, Offset: part.offset, Steps: part.steps, Today: -part.today, Yesterday: -part.yesterday, Realized: realized, Fee: part.fee}
+		var legCash dnum.Dec
 		if bi.IsCashSettled() {
-			if openSide == Long {
-				cashDelta = cashDelta.Sub(value).Sub(accrued)
+			// full value through cash; interest received (paid) is income, not trading profit
+			if closeSide == Long {
+				legCash = value.Add(accrued)
 			} else {
-				cashDelta = cashDelta.Add(value).Add(accrued)
+				legCash = value.Add(accrued).Neg()
 			}
+			p.Income = p.Income.Add(Signed(closeSide == Long, accrued.Sub(accruedBasis)))
+		} else {
+			legCash = realized
 		}
+		f.cashDelta = f.cashDelta.Add(legCash)
+		p.Realized = p.Realized.Add(realized)
+		res.Realized = res.Realized.Add(realized)
 		res.Legs[res.N] = leg
 		res.N++
 	}
-	// fees: venue-reported totals go to the first leg, rule fees were computed per leg
-	if t.Fee != nil {
-		res.Legs[0].Fee = *t.Fee
-		res.Legs[0].Fee.Currency = feeCurrency
+	if cp.Total() == 0 {
+		cp.Cost, cp.Accrued, cp.Locks = dnum.Zero, dnum.Zero, nil
 	}
-	for k := 0; k < res.N; k++ {
-		if f := &res.Legs[k].Fee; !f.Total.IsZero() || f.Currency != "" {
-			if f.Currency != "" {
-				feeCurrency = f.Currency
-			}
-			res.Fee.merge(*f)
+	if locked := cp.Locked(); locked > cp.Total() { // a venue fill sold locked quantity
+		trimLocks(cp, locked-cp.Total())
+	}
+	if assumed {
+		p.BucketsAssumed = true
+		res.FeeAlt = alt
+	}
+	if order != nil && order.FrozenSteps > 0 {
+		release := min(order.FrozenSteps, closeSteps)
+		order.FrozenSteps -= release
+		cp.Frozen = max(0, cp.Frozen-release)
+	}
+	return nil
+}
+
+// applyOpen adds the opening leg to the same-direction side.
+func (f *tradeFlow) applyOpen() {
+	b, t, res, bi := f.b, f.t, f.res, f.bi
+	openSteps, openSide := f.openSteps, f.openSide
+	op := f.p.Side(openSide)
+	value := f.cost.Sub(PartOf(f.cost, f.closeSteps, t.Steps, bi.MoneyScale))
+	accrued := t.Accrued.Sub(PartOf(t.Accrued, f.closeSteps, t.Steps, bi.MoneyScale))
+	offset := rule.OffsetNone
+	if bi.usesOffset {
+		offset = rule.OffsetOpen
+	}
+	leg := TradeLeg{Side: openSide, Offset: rule.OffsetOpen, Steps: openSteps, Today: openSteps}
+	if t.Fee == nil && bi.Rules != nil {
+		leg.Fee = b.ruleFee(bi, t.Side, offset, t.Maker, t.Price.InexactFloat64(), openSteps, t.AtMS, f.state)
+	}
+	op.Today += openSteps
+	op.Cost, op.Accrued = op.Cost.Add(value), op.Accrued.Add(accrued)
+	if bi.lockDays > 0 {
+		if n := len(op.Locks); n > 0 && op.Locks[n-1].Days == bi.lockDays {
+			op.Locks[n-1].Steps += openSteps
+		} else {
+			op.Locks = append(op.Locks, LockTranche{Steps: openSteps, Days: bi.lockDays})
 		}
 	}
-	res.Fee.Currency = feeCurrency
-	if feeCurrency == bi.SettlementCurrency {
-		cashDelta = cashDelta.Sub(res.Fee.Total)
-		p.Fees = p.Fees.Add(res.Fee.Total)
+	if bi.IsCashSettled() {
+		if openSide == Long {
+			f.cashDelta = f.cashDelta.Sub(value).Sub(accrued)
+		} else {
+			f.cashDelta = f.cashDelta.Add(value).Add(accrued)
+		}
+	}
+	res.Legs[res.N] = leg
+	res.N++
+}
+
+// collectFees merges the per-leg fees into res.Fee: venue-reported totals go to the first leg,
+// rule fees were computed per leg.
+func (f *tradeFlow) collectFees() {
+	t, res := f.t, f.res
+	if t.Fee != nil {
+		res.Legs[0].Fee = *t.Fee
+		res.Legs[0].Fee.Currency = f.feeCurrency
+	}
+	for k := 0; k < res.N; k++ {
+		if fee := &res.Legs[k].Fee; !fee.Total.IsZero() || fee.Currency != "" {
+			if fee.Currency != "" {
+				f.feeCurrency = fee.Currency
+			}
+			res.Fee.merge(*fee)
+		}
+	}
+	res.Fee.Currency = f.feeCurrency
+}
+
+// settleCash charges fees (to the position or to their own currency) and credits the cash movement.
+func (f *tradeFlow) settleCash() (settled, unsettled dnum.Dec, err error) {
+	b, bi, res := f.b, f.bi, f.res
+	if f.feeCurrency == bi.SettlementCurrency {
+		f.cashDelta = f.cashDelta.Sub(res.Fee.Total)
+		f.p.Fees = f.p.Fees.Add(res.Fee.Total)
 	} else if !res.Fee.Total.IsZero() {
-		if _, _, err := b.Credit(feeCurrency, res.Fee.Total.Neg(), 0, ""); err != nil {
-			return err
+		if _, _, err := b.Credit(f.feeCurrency, res.Fee.Total.Neg(), 0, ""); err != nil {
+			return settled, unsettled, err
 		}
 	}
 	days := 0
 	if bi.IsSpot() {
 		days = bi.settle.CashDays
 	}
-	settled, unsettled, err := b.Credit(bi.SettlementCurrency, cashDelta, days, bi.Calendar)
+	settled, unsettled, err = b.Credit(bi.SettlementCurrency, f.cashDelta, days, bi.Calendar)
 	if err != nil {
-		return err
+		return settled, unsettled, err
 	}
-	res.Cash, res.Unsettled = cashDelta, unsettled
-	if order != nil {
-		order.Filled += t.Steps
-		order.Fees.merge(res.Fee)
-		order.Fees.Currency = feeCurrency
-		if order.FrozenCash.IsPositive() && openSteps > 0 {
-			release := order.FrozenCash
-			if left := order.Steps - (order.Filled - t.Steps); order.Steps > 0 && left > t.Steps {
-				release = PartOf(order.FrozenCash, t.Steps, left, b.scale(order.Currency))
-			}
-			if err := b.unfreezeCash(order, release); err != nil {
-				return err
-			}
+	res.Cash, res.Unsettled = f.cashDelta, unsettled
+	return settled, unsettled, nil
+}
+
+// updateOrder records the fill on its working order and releases the frozen cash it used.
+func (f *tradeFlow) updateOrder() error {
+	order, t, b := f.order, f.t, f.b
+	if order == nil {
+		return nil
+	}
+	order.Filled += t.Steps
+	order.Fees.merge(f.res.Fee)
+	order.Fees.Currency = f.feeCurrency
+	if order.FrozenCash.IsPositive() && f.openSteps > 0 {
+		release := order.FrozenCash
+		if left := order.Steps - (order.Filled - t.Steps); order.Steps > 0 && left > t.Steps {
+			release = PartOf(order.FrozenCash, t.Steps, left, b.scale(order.Currency))
+		}
+		if err := b.unfreezeCash(order, release); err != nil {
+			return err
 		}
 	}
-	// journal: one entry per leg; cash is carried by the last one
+	return nil
+}
+
+// journal emits one entry per leg; cash is carried by the last one.
+func (f *tradeFlow) journal(settled, unsettled dnum.Dec) {
+	res, t, bi, b := f.res, f.t, f.bi, f.b
 	for k := 0; k < res.N && b.journaling(); k++ {
 		leg := &res.Legs[k]
 		delta := leg.Steps
@@ -886,7 +929,7 @@ func (b *Book) Trade(t *Trade, res *TradeResult) error {
 			Price: t.Price, Currency: bi.SettlementCurrency, Realized: leg.Realized}
 		if !leg.Fee.Total.IsZero() {
 			fee := leg.Fee
-			fee.Currency = feeCurrency
+			fee.Currency = f.feeCurrency
 			e.Fee = &fee
 		}
 		if k == res.N-1 {
@@ -898,9 +941,7 @@ func (b *Book) Trade(t *Trade, res *TradeResult) error {
 		}
 		b.Emit(e)
 	}
-	return nil
 }
-
 
 func Signed(positive bool, v dnum.Dec) dnum.Dec {
 	if positive {
@@ -908,7 +949,6 @@ func Signed(positive bool, v dnum.Dec) dnum.Dec {
 	}
 	return v.Neg()
 }
-
 
 // partOf is total × n / d truncated at scale; the whole when n == d.
 func PartOf(total dnum.Dec, n, d int64, scale int32) dnum.Dec {
@@ -920,7 +960,6 @@ func PartOf(total dnum.Dec, n, d int64, scale int32) dnum.Dec {
 	}
 	return total.MulDivInt(n, d, scale)
 }
-
 
 func trimLocks(p *SidePosition, excess int64) {
 	for excess > 0 && len(p.Locks) > 0 {
@@ -937,14 +976,12 @@ func trimLocks(p *SidePosition, excess int64) {
 	}
 }
 
-
 type closePart struct {
 	offset           rule.Offset
 	steps            int64
 	today, yesterday int64
 	fee              FeeBreakdown
 }
-
 
 // closeParts decides which buckets a reduction of steps consumes and charges each part's fee.
 func (b *Book) closeParts(bi *BookInst, t *Trade, cp *SidePosition, steps int64, state *rule.FeeState) (parts [2]closePart, n int, assumed bool, alt dnum.Dec, err error) {
@@ -1047,7 +1084,6 @@ func (b *Book) closeParts(bi *BookInst, t *Trade, cp *SidePosition, steps int64,
 	return parts, n, assumed, alt, nil
 }
 
-
 // ruleFee charges one fill part through the rule set, itemised and rounded to the fee currency's scale.
 func (b *Book) ruleFee(bi *BookInst, side OrderSide, offset rule.Offset, maker bool, price float64, steps int64, atMS int64, state *rule.FeeState) FeeBreakdown {
 	var out FeeBreakdown
@@ -1069,7 +1105,6 @@ func (b *Book) ruleFee(bi *BookInst, side OrderSide, offset rule.Offset, maker b
 	return out
 }
 
-
 // instrumentFee is the rule set's itemised fee of one fill at the instrument's own money scale, for
 // matchers that work without a Book.
 func InstrumentFee(inst Instrument, side OrderSide, offset rule.Offset, maker bool, price float64, steps, atMS int64, state *rule.FeeState) FeeBreakdown {
@@ -1088,7 +1123,6 @@ func InstrumentFee(inst Instrument, side OrderSide, offset rule.Offset, maker bo
 	return out
 }
 
-
 func (b *Book) unfreezeCash(order *BookOrder, amount dnum.Dec) error {
 	amount = dnum.Min(amount, order.FrozenCash)
 	if !amount.IsPositive() {
@@ -1103,7 +1137,6 @@ func (b *Book) unfreezeCash(order *BookOrder, amount dnum.Dec) error {
 	return nil
 }
 
-
 // ---- read access ----
 
 // Position returns a copy of the holding of an instrument (zero value when there is none).
@@ -1114,7 +1147,6 @@ func (b *Book) Position(instrument string) Position {
 	return Position{Instrument: instrument}
 }
 
-
 // Sides returns the long and short holding of an instrument (zero values when there is none) without cloning
 // the position: the Locks slices alias the book's and must not be modified or retained. Per-bar readers use it.
 func (b *Book) Sides(instrument string) (long, short SidePosition) {
@@ -1124,13 +1156,11 @@ func (b *Book) Sides(instrument string) (long, short SidePosition) {
 	return SidePosition{}, SidePosition{}
 }
 
-
 // Holds reports whether the instrument has a non-flat position on either side. It copies nothing.
 func (b *Book) Holds(instrument string) bool {
 	p, ok := b.Pos[instrument]
 	return ok && (p.Long.Total() != 0 || p.Short.Total() != 0)
 }
-
 
 // Cash returns a copy of the cash of a currency.
 func (b *Book) Cash(currency string) CashAccount {
@@ -1140,7 +1170,6 @@ func (b *Book) Cash(currency string) CashAccount {
 	return CashAccount{Currency: currency}
 }
 
-
 // Order returns the ledger state of a working order.
 func (b *Book) Order(id string) (BookOrder, bool) {
 	if o, ok := b.Orders[id]; ok {
@@ -1149,10 +1178,8 @@ func (b *Book) Order(id string) (BookOrder, bool) {
 	return BookOrder{}, false
 }
 
-
 // TradingDay is the last trading day rolled for a calendar (0 before the first roll).
 func (b *Book) TradingDay(calendar string) int32 { return b.Days[calendar] }
-
 
 // Snapshot returns the complete state in a deterministic order.
 func (b *Book) Snapshot() BookSnapshot {
@@ -1180,7 +1207,6 @@ func (b *Book) Snapshot() BookSnapshot {
 	}
 	return s
 }
-
 
 // RestoreBook rebuilds an in-memory ledger from a snapshot. Instruments are re-bound by identity and
 // version: every position must find its descriptor among instruments.

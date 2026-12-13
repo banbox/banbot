@@ -16,18 +16,17 @@ import (
 	"github.com/banbox/banbot/biz/trader"
 
 	"github.com/banbox/banbot/biz"
-	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
 	datasource "github.com/banbox/banbot/data/source"
 	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/ledger"
 	exgmarket "github.com/banbox/banbot/exg/market"
-	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
+	ormCatalog "github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/ormo"
+	ormStorage "github.com/banbox/banbot/orm/storage"
 	"github.com/banbox/banbot/rpc"
 	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/sched"
@@ -35,7 +34,6 @@ import (
 	"github.com/banbox/banbot/series"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/log"
-	"github.com/banbox/bntp"
 	"go.uber.org/zap"
 )
 
@@ -79,9 +77,9 @@ type Process struct {
 	legacySenders       map[string]*legacySenderBinding
 
 	symbolAllocatorMu sync.Mutex
-	symbolAllocators  map[string]*orm.SIDAllocator
+	symbolAllocators  map[string]*ormCatalog.SIDAllocator
 	sidRegistryMu     sync.Mutex
-	sidRegistries     map[string]*orm.SymbolSIDRegistry
+	sidRegistries     map[string]*ormCatalog.SymbolSIDRegistry
 	schedulerMu       sync.Mutex
 	schedulerClaims   []*schedulerClaim
 }
@@ -165,8 +163,8 @@ func (p *Process) SetScriptHost(h *stratjs.Host) {
 
 func NewProcess() *Process {
 	process := &Process{
-		symbolAllocators: make(map[string]*orm.SIDAllocator),
-		sidRegistries:    make(map[string]*orm.SymbolSIDRegistry),
+		symbolAllocators: make(map[string]*ormCatalog.SIDAllocator),
+		sidRegistries:    make(map[string]*ormCatalog.SymbolSIDRegistry),
 	}
 	process.runtimeCond = sync.NewCond(&process.runtimeMu)
 	return process
@@ -281,7 +279,7 @@ func (p *Process) unregisterRuntime(target *Runtime) {
 	p.runtimeMu.Unlock()
 }
 
-func (p *Process) initSIDRegistry(url string, autoCreate bool) (*orm.SymbolSIDRegistry, error) {
+func (p *Process) initSIDRegistry(url string, autoCreate bool) (*ormCatalog.SymbolSIDRegistry, error) {
 	registry, _, err := p.initSIDRegistryOwned(url, autoCreate)
 	return registry, err
 }
@@ -290,7 +288,7 @@ func (p *Process) initSIDRegistry(url string, autoCreate bool) (*orm.SymbolSIDRe
 // initSIDRegistry. The created flag lets NewRuntime roll back a registry that
 // was allocated for a failed construction, while keeping shared registries
 // alive for sibling runtimes.
-func (p *Process) initSIDRegistryOwned(url string, autoCreate bool) (*orm.SymbolSIDRegistry, bool, error) {
+func (p *Process) initSIDRegistryOwned(url string, autoCreate bool) (*ormCatalog.SymbolSIDRegistry, bool, error) {
 	if p == nil || strings.TrimSpace(url) == "" {
 		return nil, false, nil
 	}
@@ -298,7 +296,7 @@ func (p *Process) initSIDRegistryOwned(url string, autoCreate bool) (*orm.Symbol
 	p.sidRegistryMu.Lock()
 	defer p.sidRegistryMu.Unlock()
 	if p.sidRegistries == nil {
-		p.sidRegistries = make(map[string]*orm.SymbolSIDRegistry)
+		p.sidRegistries = make(map[string]*ormCatalog.SymbolSIDRegistry)
 	}
 	if registry := p.sidRegistries[url]; registry != nil {
 		if registry.AutoCreate() != autoCreate {
@@ -306,7 +304,7 @@ func (p *Process) initSIDRegistryOwned(url string, autoCreate bool) (*orm.Symbol
 		}
 		return registry, false, nil
 	}
-	registry, err := orm.NewSymbolSIDRegistry(url, autoCreate)
+	registry, err := ormCatalog.NewSymbolSIDRegistry(url, autoCreate)
 	if err != nil {
 		return nil, false, err
 	}
@@ -314,18 +312,18 @@ func (p *Process) initSIDRegistryOwned(url string, autoCreate bool) (*orm.Symbol
 	return registry, true, nil
 }
 
-func (p *Process) initSymbolAllocator(namespace, dataDir string, registry *orm.SymbolSIDRegistry) (*orm.SIDAllocator, error) {
+func (p *Process) initSymbolAllocator(namespace, dataDir string, registry *ormCatalog.SymbolSIDRegistry) (*ormCatalog.SIDAllocator, error) {
 	if p == nil {
 		return nil, fmt.Errorf("runtime: nil Process")
 	}
 	p.symbolAllocatorMu.Lock()
 	defer p.symbolAllocatorMu.Unlock()
 	if p.symbolAllocators == nil {
-		p.symbolAllocators = make(map[string]*orm.SIDAllocator)
+		p.symbolAllocators = make(map[string]*ormCatalog.SIDAllocator)
 	}
 	allocator := p.symbolAllocators[namespace]
 	if allocator == nil {
-		allocator = orm.NewSIDAllocatorForStorageWithRegistry(namespace, dataDir, registry)
+		allocator = ormCatalog.NewSIDAllocatorForStorageWithRegistry(namespace, dataDir, registry)
 		p.symbolAllocators[namespace] = allocator
 	} else if err := allocator.BindSIDRegistry(registry); err != nil {
 		return nil, err
@@ -410,8 +408,8 @@ func (p *Process) waitForRuntimeConstructions() {
 // failed construction after all sibling constructors have quiesced. A shared
 // allocator or registry remains alive when a successfully registered Runtime
 // still references it.
-func (p *Process) releaseFailedRuntimeDependencies(namespace string, allocator *orm.SIDAllocator,
-	registryURL string, registry *orm.SymbolSIDRegistry) {
+func (p *Process) releaseFailedRuntimeDependencies(namespace string, allocator *ormCatalog.SIDAllocator,
+	registryURL string, registry *ormCatalog.SymbolSIDRegistry) {
 	if p == nil {
 		return
 	}
@@ -501,11 +499,11 @@ func (p *Process) Close() {
 	}
 
 	p.sidRegistryMu.Lock()
-	registries := make([]*orm.SymbolSIDRegistry, 0, len(p.sidRegistries))
+	registries := make([]*ormCatalog.SymbolSIDRegistry, 0, len(p.sidRegistries))
 	for _, registry := range p.sidRegistries {
 		registries = append(registries, registry)
 	}
-	p.sidRegistries = make(map[string]*orm.SymbolSIDRegistry)
+	p.sidRegistries = make(map[string]*ormCatalog.SymbolSIDRegistry)
 	p.sidRegistryMu.Unlock()
 	for _, registry := range registries {
 		registry.Close()
@@ -568,7 +566,7 @@ type Options struct {
 	// allocator ownership is derived from canonical database identity; DataDir
 	// remains a recovery root and must not split allocators for the same DB.
 	StorageNamespace string
-	Storage          *orm.Storage
+	Storage          *ormStorage.Storage
 	// Markets are the runtime's markets (exgmarket.NewMarkets, or exgmarket.MarketsOf for an existing venue session): the
 	// venue sessions are created by the caller, shared between the markets that use them, and stay owned by
 	// the caller. nil = a venue-free runtime (non-symbol capabilities only).
@@ -591,7 +589,7 @@ type Options struct {
 	// session sync cache): the runtime uses it instead of building its own, SyncMarkets skips the instrument
 	// sync, and closing the runtime leaves the catalog untouched. The catalog must be bound to the same Markets
 	// and Storage.
-	SharedSymbols *orm.Catalog
+	SharedSymbols *ormCatalog.Catalog
 	// KeepSymbols makes the runtime leave its catalog intact on close, for a catalog the caller reuses
 	// (SharedSymbols of later runtimes).
 	KeepSymbols bool
@@ -647,308 +645,6 @@ type Runtime struct {
 	life lifecycle
 }
 
-func (p *Process) NewRuntime(opts Options) (*Runtime, error) {
-	if p == nil {
-		return nil, fmt.Errorf("runtime: nil Process")
-	}
-	if err := p.beginRuntimeConstruction(); err != nil {
-		return nil, err
-	}
-	var sidRegistryURL string
-	var sidRegistry *orm.SymbolSIDRegistry
-	var allocator *orm.SIDAllocator
-	var allocatorNamespace string
-	var schedulerClaim *schedulerClaim
-	schedulerClaimReleased := false
-	constructed := false
-	defer func() {
-		p.finishRuntimeConstruction()
-		if !constructed {
-			// Wait for sibling constructors before deciding whether shared state is
-			// still referenced. This also lets the final failed constructor clean
-			// up resources created by an earlier failed sibling.
-			p.waitForRuntimeConstructions()
-			p.releaseFailedRuntimeDependencies(allocatorNamespace, allocator, sidRegistryURL, sidRegistry)
-			if schedulerClaim != nil && !schedulerClaimReleased {
-				p.releaseSchedulerClaim(schedulerClaim)
-			}
-		}
-	}()
-
-	runtimeOrdinal := p.nextID.Add(1)
-	if opts.DisplayLocation == nil {
-		location, err := opts.Config.ResolveDisplayLocation("")
-		if err != nil {
-			return nil, err
-		}
-		opts.DisplayLocation = location
-	}
-	snapshot := config.NewSpecWithDirs(opts.Config, opts.DataDir, opts.StrategyDir, opts.DisplayLocation)
-	snapshotConfig := snapshot.View()
-	if snapshotConfig != nil {
-		if opts.Env == "" {
-			opts.Env = snapshotConfig.Env
-		}
-		if opts.ConcurNum <= 0 && snapshotConfig.ConcurNum > 0 {
-			opts.ConcurNum = snapshotConfig.ConcurNum
-		}
-	}
-	hasMarkets := opts.Markets.Len() > 0
-	if err := validateExecOptions(&opts, hasMarkets); err != nil {
-		return nil, err
-	}
-	if err := validateRuntimeMarkets(opts.Markets); err != nil {
-		return nil, err
-	}
-	// Keep venue-free runtimes usable for non-symbol capabilities: their catalog resolves bare symbols on a
-	// venue no exchange has. A runtime with markets resolves symbols through them (Catalog.BindMarkets).
-	symbolExchange := unconfiguredIdentity
-	if hasMarkets {
-		symbolExchange = defaultSymbolVenue(opts.Markets)
-	}
-	catalog := opts.Catalog
-	if catalog == nil {
-		catalog = datasource.NewDataSourceCatalog()
-	}
-	if snapshotConfig != nil && snapshotConfig.Database != nil {
-		dbCfg := snapshotConfig.Database
-		if strings.TrimSpace(dbCfg.Url) != "" {
-			if opts.Storage == nil {
-				return nil, fmt.Errorf("runtime: storage is required when database configuration is provided")
-			}
-			if err := opts.Storage.ValidateConfig(dbCfg, snapshot.DataDir()); err != nil {
-				return nil, fmt.Errorf("runtime: storage/database mismatch: %w", err)
-			}
-		}
-	}
-	schedulerLang := opts.SchedulerLang
-	if schedulerLang == "" && snapshotConfig != nil {
-		schedulerLang = snapshotConfig.NTPLangCode
-	}
-	scheduler := opts.Scheduler
-	id := opts.ID
-	if id == "" {
-		id = fmt.Sprintf("runtime-%d", runtimeOrdinal)
-	}
-	storageNamespace := runtimeStorageNamespace(opts, snapshot)
-	if opts.Storage != nil {
-		if opts.Storage.Identity() == "" {
-			return nil, fmt.Errorf("runtime: storage identity is required")
-		}
-		if requested := strings.TrimSpace(opts.StorageNamespace); requested != "" {
-			// Explicit namespaces are stored with an internal prefix so they do
-			// not collide with canonical database identities. Accept either the
-			// caller's fully-qualified identity or its short option spelling.
-			storageIdentity := opts.Storage.Identity()
-			if storageIdentity != requested && storageIdentity != "explicit:"+requested {
-				return nil, fmt.Errorf("runtime: allocator namespace does not match supplied storage")
-			}
-		}
-		storageNamespace = opts.Storage.Identity()
-	}
-	if storageNamespace == "" {
-		// No storage identity means this runtime has no safe sharing boundary.
-		// Keep its allocator private instead of merging it into a literal default.
-		storageNamespace = fmt.Sprintf("runtime:%d", runtimeOrdinal)
-	}
-	allocatorNamespace = storageNamespace
-	if snapshotConfig != nil && snapshotConfig.Database != nil {
-		var registryErr error
-		sidRegistryURL = strings.TrimSpace(snapshotConfig.Database.SIDRegistryURL)
-		sidRegistry, _, registryErr = p.initSIDRegistryOwned(sidRegistryURL, snapshotConfig.Database.AutoCreate)
-		if registryErr != nil {
-			return nil, fmt.Errorf("runtime: initialize SID registry: %w", registryErr)
-		}
-	}
-	activePairs := opts.Pairs
-	pairsFromConfig := activePairs == nil
-	if pairsFromConfig && snapshotConfig != nil {
-		// names as written in the configuration; SyncMarkets replaces them by canonical symbols
-		activePairs = snapshotConfig.Pairs
-	}
-	activePairs = slices.Clone(activePairs)
-	if sole := soleMarket(opts.Markets); sole != nil && !pairsFromConfig {
-		// Explicit runtime pairs are canonical symbols. The exchange metadata parser expects raw exchange
-		// IDs, so use the runtime-aware resolver at this boundary instead of mapping canonical symbols a
-		// second time. With several markets the venue of a pair is known once the catalog is synced
-		// (SyncMarkets validates there).
-		for _, pair := range activePairs {
-			if _, err := exgvenue.ResolveRuntimePriceSymbol(sole.DataExchange(), pair); err != nil {
-				return nil, fmt.Errorf("runtime: validate configured symbols: %w", err)
-			}
-		}
-	}
-	coreOpts := []core.Option{
-		core.WithMode(core.ParseMode(opts.Mode)),
-		core.WithEnv(core.ParseEnv(opts.Env)),
-		core.WithStartAt(opts.StartAt),
-		core.WithMarkets(opts.Markets.Refs()),
-		core.WithNetDisable(opts.NetDisable),
-		core.WithParallelOnBar(opts.ParallelOnBar),
-	}
-	if opts.Logger != nil {
-		coreOpts = append(coreOpts, core.WithLogger(opts.Logger))
-	}
-	if opts.NumTaCache > 0 {
-		coreOpts = append(coreOpts, core.WithNumTaCache(opts.NumTaCache))
-	}
-	if opts.ConcurNum > 0 {
-		coreOpts = append(coreOpts, core.WithConcurNum(opts.ConcurNum))
-	}
-	coreState, err := core.NewState(opts.Context, coreOpts...)
-	if err != nil {
-		return nil, err
-	}
-	clock := btime.NewClockState(coreState.IsBacktest(), snapshot.Location())
-	if opts.StartAt != 0 {
-		clock.SetTimeMS(opts.StartAt)
-	}
-	closeCoreOnError := func(err error) (*Runtime, error) {
-		coreState.Close()
-		return nil, err
-	}
-	var allocatorErr error
-	allocator, allocatorErr = p.initSymbolAllocator(storageNamespace, opts.DataDir, sidRegistry)
-	if allocatorErr != nil {
-		return closeCoreOnError(allocatorErr)
-	}
-	symbols := opts.SharedSymbols
-	if symbols == nil {
-		symbols = orm.NewCatalogWithAllocatorForVenue(allocator, symbolExchange)
-		if hasMarkets {
-			// sid -> Instrument -> MarketCtx; the rule profile of an instrument is its market's profile
-			symbols.BindMarkets(opts.Markets)
-		}
-		if err := symbols.BindStorage(opts.Storage); err != nil {
-			return closeCoreOnError(fmt.Errorf("runtime: bind storage: %w", err))
-		}
-		if opts.DataDir != "" {
-			if err := orm.BindExSymbolRecoveryDir(symbols, opts.DataDir); err != nil {
-				return closeCoreOnError(fmt.Errorf("runtime: bind symbol recovery directory: %w", err))
-			}
-		}
-	}
-	if scheduler == nil {
-		// the NTP clock of a scheduler writes the process-wide language code: concurrent constructions (forks) are
-		// serialized
-		p.schedulerInitMu.Lock()
-		if schedulerLang == bntp.LangCode {
-			// already in effect: leave the global alone, other runtimes read it while they run
-			schedulerLang = ""
-		}
-		scheduler = sched.NewSchedulerWithConfig(time.UTC, schedulerLang)
-		p.schedulerInitMu.Unlock()
-	}
-	schedulerClaim, allocatorErr = p.claimScheduler(scheduler, opts.SchedulerBorrowed)
-	if allocatorErr != nil {
-		return closeCoreOnError(allocatorErr)
-	}
-	configuredAccounts := map[string]*config.AccountConfig(nil)
-	if opts.Config != nil {
-		configuredAccounts = opts.Config.Accounts
-	} else if snapshotConfig != nil {
-		configuredAccounts = snapshotConfig.Accounts
-	}
-	// Only live runs bind real accounts (legacy EnvReal = live && env != dry_run). A backtest/data run
-	// from a config with env: prod must not require a tradable account.
-	prod := opts.Env == core.RunEnvProd && opts.Mode != core.RunModeBackTest
-	defaultAccount := runtimeDefaultAccount(prod, configuredAccounts)
-	if opts.AccountOwnerKey != nil {
-		defaultAccount = opts.AccountOwnerKey.Account
-	}
-	runtimeAccounts := runtimeExecutionAccounts(prod, configuredAccounts, defaultAccount)
-	market := marketstate.NewMarketState()
-	market.Prices.SetParityCurrencies(snapshotConfig.ParityCurrencies()...)
-	strategies := engine.NewState()
-	stratjs.Attach(strategies, p.scripts.Load())
-	runtime := &Runtime{
-		sourcePlanOptions: opts.SourcePlanOptions,
-		Process:           p,
-		ID:                id,
-		Env: &rtenv.Env{
-			Core: coreState, Config: snapshot, Clock: clock, Symbols: symbols,
-			Storage: opts.Storage, Markets: opts.Markets,
-		},
-		Market:            market,
-		Batch:             engine.NewBatchState(),
-		Strategies:        strategies,
-		Accounts:          rtenv.NewAccountBook(runtimeAccounts),
-		defaultAccount:    defaultAccount,
-		Orders:            ormo.NewOrderState(),
-		Trading:           biz.NewTradingState(),
-		Cron:              scheduler,
-		pairsFromConfig:   pairsFromConfig,
-		initialPairs:      activePairs,
-		Catalog:           catalog,
-		Dump:              opts.Dump,
-		schedulerClaim:    schedulerClaim,
-		schedulerBorrowed: opts.SchedulerBorrowed,
-		symbolsSynced:     opts.SharedSymbols != nil,
-		built:             opts,
-	}
-	runtime.symbolsShared.Store(opts.SharedSymbols != nil || opts.KeepSymbols)
-	runtime.Orders.SetLive(coreState.IsLive())
-	runtime.publishInitialPairs()
-	if opts.LegacyExecution != nil {
-		// The legacy sender fences every trading venue session of the markets for this runtime only: each account
-		// writes through the session of its own broker.
-		view, wrappers, finishBinding, acquireErr := p.bindLegacyVenues(runtime, opts.Markets, *opts.LegacyExecution)
-		if acquireErr != nil {
-			runtime.Close()
-			runtime.Join()
-			schedulerClaimReleased = true
-			return nil, acquireErr
-		}
-		// this runtime's own view of the markets, with the fenced sessions in place of the shared ones
-		runtime.Env = runtime.Env.With(func(e *rtenv.Env) { e.Markets = view })
-		runtime.Core.SetMarkets(runtime.Markets.Refs())
-		symbols.BindMarkets(runtime.Markets)
-		for _, wrapped := range wrappers {
-			runtime.OnClose(wrapped.Stop)
-			runtime.OnCloseWait(wrapped.Join)
-		}
-		defer func() { finishBinding(constructed) }()
-	}
-	var execErr error
-	runtime.exec, execErr = p.composeExec(runtime, &opts)
-	if execErr != nil {
-		runtime.Close()
-		runtime.Join()
-		schedulerClaimReleased = true
-		return nil, execErr
-	}
-	if bindErr := trader.BindRuntimeDeps(runtime.BizDeps()); bindErr != nil {
-		runtime.Close()
-		runtime.Join()
-		schedulerClaimReleased = true
-		return nil, fmt.Errorf("runtime: bind dependencies: %w", bindErr)
-	}
-	if runtime.Catalog != nil {
-		runtime.Catalog.BindEnv(runtime.DataDeps())
-	}
-	runtime.Notifications = newNotificationSession(runtime.BizDeps())
-	runtime.OnClose(runtime.Notifications.Stop)
-	runtime.OnCloseWait(runtime.Notifications.Join)
-
-	p.runtimeMu.Lock()
-	if p.closed {
-		p.runtimeMu.Unlock()
-		runtime.Close()
-		runtime.Join()
-		schedulerClaimReleased = true
-		return nil, fmt.Errorf("runtime: process is closed")
-	}
-	if !p.registered {
-		p.registered = true
-		registerActiveProcess(p)
-	}
-	p.runtimes = append(p.runtimes, runtime)
-	p.hasAccountOwners = p.hasAccountOwners || runtime.exec.holdsAccounts()
-	p.runtimeMu.Unlock()
-	constructed = true
-	return runtime, nil
-}
-
 // validateRuntimeMarkets rejects markets whose venue session cannot prove its identity: an adapter without
 // an id would pair instruments and routing metadata with another venue.
 func validateRuntimeMarkets(markets *exgmarket.Markets) error {
@@ -1000,7 +696,7 @@ func runtimeStorageNamespace(opts Options, snapshot *config.Spec) string {
 	if snapshot != nil {
 		cfg := snapshot.View()
 		if cfg != nil && cfg.Database != nil {
-			databaseIdentity = orm.CanonicalDatabaseIdentityForType(cfg.Database.Url, snapshot.DataDir(), cfg.Database.DbType)
+			databaseIdentity = ormStorage.CanonicalDatabaseIdentityForType(cfg.Database.Url, snapshot.DataDir(), cfg.Database.DbType)
 		}
 	}
 	if databaseIdentity != "" {

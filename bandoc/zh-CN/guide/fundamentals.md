@@ -98,9 +98,9 @@ bot series fin-down --pairs 600519.SH,000001.SZ --statements income,valuation --
 
 ```go
 var (
-	income    = strat.FinSub(orm.FinIncome, "", "net_income", "revenue") // 最新已发布的报告
-	ttm       = strat.FinSub(orm.FinIncome, orm.FinPeriodTTM, "revenue") // 滚动十二个月
-	valuation = strat.FinSub(orm.FinValuation, "", "pe")                 // 日度估值
+	income    = strat.FinSub(fin.FinIncome, "", "net_income", "revenue") // 最新已发布的报告
+	ttm       = strat.FinSub(fin.FinIncome, fin.FinPeriodTTM, "revenue") // 滚动十二个月
+	valuation = strat.FinSub(fin.FinValuation, "", "pe")                 // 日度估值
 )
 
 func GrowthValue(pol *config.RunPolicyConfig) *strat.TradeStrat {
@@ -127,8 +127,8 @@ func GrowthValue(pol *config.RunPolicyConfig) *strat.TradeStrat {
 
 ### 声明
 
-- `strat.FinSub(statement, period, fields...)`：`statement` 为 `orm.FinIncome`、`orm.FinBalance`、`orm.FinCashflow`、`orm.FinValuation`；`period` 为空表示默认视图，也可用 `orm.FinPeriodTTM`、`orm.FinPeriodAnnual`、`orm.FinPeriodQuarter`。`fields` 可以是标准字段，也可以是数据源提供的其它字段；不写时为该报表的全部标准字段。未知报表或该报表没有的视图会在声明时 panic。
-- `s.Feeds().RefFin(symbol, statement, period, fields...)`：读同一场所其它品种的基本面，无需订阅它的 K 线，例如 `s.Feeds().RefFin("600519.SH", orm.FinIncome, "", "revenue")`。
+- `strat.FinSub(statement, period, fields...)`：`statement` 为 `fin.FinIncome`、`fin.FinBalance`、`fin.FinCashflow`、`fin.FinValuation`；`period` 为空表示默认视图，也可用 `fin.FinPeriodTTM`、`fin.FinPeriodAnnual`、`fin.FinPeriodQuarter`。`fields` 可以是标准字段，也可以是数据源提供的其它字段；不写时为该报表的全部标准字段。未知报表或该报表没有的视图会在声明时 panic。
+- `s.Feeds().RefFin(symbol, statement, period, fields...)`：读同一场所其它品种的基本面，无需订阅它的 K 线，例如 `s.Feeds().RefFin("600519.SH", fin.FinIncome, "", "revenue")`。
 - 同一报表的两个视图是两个订阅；视图只暴露自己声明的字段。
 
 ### FinView 方法

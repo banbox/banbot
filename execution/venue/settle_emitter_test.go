@@ -11,7 +11,6 @@ import (
 	"github.com/banbox/banbot/rule"
 )
 
-
 // emitterFixture drives a SettleEmitter against a real Book: every emitted event is recorded and applied.
 type emitterFixture struct {
 	t      *testing.T
@@ -23,7 +22,6 @@ type emitterFixture struct {
 	// applied[i] tells whether events[i] changed the book (false: absorbed by its identity).
 	applied []bool
 }
-
 
 func newEmitterFixture(t *testing.T, base, tz string, instruments ...ledger.Instrument) *emitterFixture {
 	t.Helper()
@@ -42,7 +40,6 @@ func newEmitterFixture(t *testing.T, base, tz string, instruments ...ledger.Inst
 	return x
 }
 
-
 func (x *emitterFixture) ms(at string) int64 {
 	x.t.Helper()
 	v, err := time.ParseInLocation("2006-01-02 15:04", at, x.loc)
@@ -51,7 +48,6 @@ func (x *emitterFixture) ms(at string) int64 {
 	}
 	return v.UnixMilli()
 }
-
 
 func (x *emitterFixture) Emit(ev ledger.BookEvent) error {
 	res, err := x.f.b.Apply(ev)
@@ -65,7 +61,6 @@ func (x *emitterFixture) Emit(ev ledger.BookEvent) error {
 	x.applied = append(x.applied, res.Applied)
 	return nil
 }
-
 
 // advance moves the emitter to at and returns the events emitted by this call as "Kind@local time[ detail]".
 func (x *emitterFixture) advance(at string) []string {
@@ -88,7 +83,6 @@ func (x *emitterFixture) advance(at string) []string {
 	return out
 }
 
-
 func wantEvents(t *testing.T, name string, got []string, want ...string) {
 	t.Helper()
 	if len(got) != len(want) {
@@ -101,7 +95,6 @@ func wantEvents(t *testing.T, name string, got []string, want ...string) {
 	}
 }
 
-
 func emitterCalendar(t *testing.T, tz string, sessions ...calendar.Template) *calendar.Calendar {
 	t.Helper()
 	cal, err := calendar.NewFromTemplates(calendar.TemplateSpec{TZ: tz, From: 20240101, To: 20241231, Sessions: sessions}, nil)
@@ -111,7 +104,6 @@ func emitterCalendar(t *testing.T, tz string, sessions ...calendar.Template) *ca
 	return cal
 }
 
-
 func emitterFutureCalendar(t *testing.T) *calendar.Calendar {
 	return emitterCalendar(t, "Asia/Shanghai",
 		calendar.Template{Kind: calendar.KindNight, Start: 21 * 60, End: 23 * 60},
@@ -119,19 +111,16 @@ func emitterFutureCalendar(t *testing.T) *calendar.Calendar {
 		calendar.Template{Kind: calendar.KindRegular, Start: 13*60 + 30, End: 15 * 60})
 }
 
-
 func emitterStockCalendar(t *testing.T) *calendar.Calendar {
 	return emitterCalendar(t, "Asia/Shanghai",
 		calendar.Template{Kind: calendar.KindRegular, Start: 9*60 + 30, End: 11*60 + 30},
 		calendar.Template{Kind: calendar.KindRegular, Start: 13 * 60, End: 15 * 60})
 }
 
-
 func emitterFuture(t *testing.T, expiryMS int64) ledger.Instrument {
 	return bookInstrument(t, "rb", "cn_future", rule.Spec{Symbol: "rb2410", Asset: "future", Kind: rule.KindFuture, Product: "rb",
 		Quote: "CNY", Settle: "CNY", Multiplier: 10, Tick: 1, Delivery: "cash"}, 2, func(is *ledger.InstrumentSpec) { is.Calendar, is.ExpiryMS = "SHFE", expiryMS })
 }
-
 
 // The trading day of a market with a night session rolls when the night session opens (21:00 belongs to the
 // next trading day). The day that ends is marked to market first, at its settlement price, at the end of its
@@ -203,7 +192,6 @@ func TestSettleEmitterDayRollAfterDailyMark(t *testing.T) {
 	}
 }
 
-
 // A restarted host seeds the last rolled day: the emitter continues after it and does not roll it again.
 func TestSettleEmitterSetRolledContinues(t *testing.T) {
 	inst := emitterFuture(t, 0)
@@ -214,7 +202,6 @@ func TestSettleEmitterSetRolledContinues(t *testing.T) {
 	wantEvents(t, "same day", x.advance("2024-03-04 14:00"))
 	wantEvents(t, "next day", x.advance("2024-03-04 21:30"), "RollDay@03-04 21:00 20240305")
 }
-
 
 // Overnight financing is charged for the day that ends, before the positions age into the new day.
 func TestSettleEmitterSwapBeforeRoll(t *testing.T) {
@@ -239,7 +226,6 @@ func TestSettleEmitterSwapBeforeRoll(t *testing.T) {
 		"Swap@03-07 00:00", "RollDay@03-07 00:00 20240307", "Swap@03-08 00:00", "RollDay@03-08 00:00 20240308")
 	wantDec(t, "three nights", x.f.b.Position("eurusd").Funding, "-0.6")
 }
-
 
 // A funding point fed twice (a re-read series, a restart) carries one identity: the ledger charges it once.
 // Without a mark price the settlement is reported as skipped, never charged at 0; a flat instrument emits
@@ -300,7 +286,6 @@ func TestSettleEmitterFundingDedup(t *testing.T) {
 	wantDec(t, "negative funding", x.f.b.Cash("USDT").Available.Sub(cash), "20")
 }
 
-
 // A cash dividend is a receivable at the ex time and cash at the pay time, for the quantity held at the ex
 // time: selling between the two does not lose it. An account that was flat at the ex time gets nothing and
 // the payment is silently dropped.
@@ -344,7 +329,6 @@ func TestSettleEmitterDividendExThenPay(t *testing.T) {
 	wantDec(t, "position income", x.f.b.Position("sh").Income, "450")
 }
 
-
 // A split restates the position at the ex time; a fraction of a share that cannot be held is cashed at the
 // last close before the ex time, restated to the new share count.
 func TestSettleEmitterSplit(t *testing.T) {
@@ -377,7 +361,6 @@ func TestSettleEmitterSplit(t *testing.T) {
 	// cost 909.00 less the fraction's share 909 x 0.5 / 151.5 = 3.00
 	wantDec(t, "cost after the split", p.Long.Cost, "906")
 }
-
 
 // A dated contract is cashed out at its expiry at the final settlement price (the day's settlement price,
 // else the last close); afterwards the instrument emits nothing. Without any price the expiry is reported as
@@ -437,7 +420,6 @@ func TestSettleEmitterExpiryCashOut(t *testing.T) {
 		t.Fatalf("skips = %q, want the expiry reported", x.skips)
 	}
 }
-
 
 // AdvanceFunding settles the funding of one instrument ahead of the settlement clock (a fill dated inside a
 // bar): only that instrument's funding events due by then are emitted, in time order and once; the other

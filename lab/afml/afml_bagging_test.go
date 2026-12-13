@@ -1,6 +1,7 @@
 package afml
 
 import (
+	"context"
 	"math"
 	"reflect"
 	"testing"
@@ -41,11 +42,11 @@ func TestAFMLThreeClassBaggingAndOwnership(t *testing.T) {
 		close = append(close, math.Exp(float64(i+1)*.01))
 	}
 	cfg := SequentialBaggingConfig{Trees: 12, MaxDepth: 3, MinSamplesLeaf: 1, SampleFraction: 1, DecayC: 1, Seed: 7, MaxWork: 1000000}
-	model, err := TrainSequentialBaggedClassifier(x, labels, close, spans, cfg)
+	model, err := TrainSequentialBaggedClassifier(context.Background(), x, labels, close, spans, cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
-	other, err := TrainSequentialBaggedClassifier(x, labels, close, spans, cfg)
+	other, err := TrainSequentialBaggedClassifier(context.Background(), x, labels, close, spans, cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,7 +73,7 @@ func TestAFMLThreeClassBaggingAndOwnership(t *testing.T) {
 		t.Fatal("caller mutated model")
 	}
 	cfg.MaxWork = 1
-	if _, err := TrainSequentialBaggedClassifier([][]float64{{1}, {2}}, []int{-1, 1}, []float64{1, 2, 3}, []stat.EventSpan{{Start: 0, End: 1}, {Start: 1, End: 2}}, cfg); err == nil {
+	if _, err := TrainSequentialBaggedClassifier(context.Background(), [][]float64{{1}, {2}}, []int{-1, 1}, []float64{1, 2, 3}, []stat.EventSpan{{Start: 0, End: 1}, {Start: 1, End: 2}}, cfg); err == nil {
 		t.Fatal("budget not enforced")
 	}
 }

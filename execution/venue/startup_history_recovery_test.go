@@ -11,7 +11,6 @@ import (
 	"github.com/banbox/banbot/execution/store"
 )
 
-
 func TestStartupRecoveryPreservesDefinitiveZeroFillRejections(t *testing.T) {
 	for _, backend := range []string{"SQLite", "MemoryStore", "MemoryHistory"} {
 		t.Run(backend, func(t *testing.T) {
@@ -106,12 +105,10 @@ func TestStartupRecoveryPreservesDefinitiveZeroFillRejections(t *testing.T) {
 	}
 }
 
-
 func recoveryBorrow(s *store.Store, h *account.AccountHandle, adapter *fakeExecutionAdapter) *account.SharedAccountBorrow {
 	service := &account.SharedAccount{Ctx: context.Background(), Owner: h, AccountStore: s, Executor: executorFor(s, h, adapter), Opts: account.SharedExecutionOptions{Adapter: adapter}, Ready: true}
 	return service.Borrow()
 }
-
 
 func TestStartupRecoversTerminalHistoryInPages(t *testing.T) {
 	for _, backend := range []string{"SQLite", "MemoryStore", "MemoryHistory"} {
@@ -190,7 +187,6 @@ func TestStartupRecoversTerminalHistoryInPages(t *testing.T) {
 		})
 	}
 }
-
 
 func TestTerminalRecoveryRejectsMissingOrStaleSnapshot(t *testing.T) {
 	for _, failure := range []string{"absent", "incomplete", "untrusted", "identity", "empty", "regressed", "cost", "batch"} {

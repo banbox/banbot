@@ -98,9 +98,9 @@ Declare a view with `strat.FinSub` in `OnDataSubs` and read it with `s.Feeds().F
 
 ```go
 var (
-	income    = strat.FinSub(orm.FinIncome, "", "net_income", "revenue") // latest published report
-	ttm       = strat.FinSub(orm.FinIncome, orm.FinPeriodTTM, "revenue") // trailing twelve months
-	valuation = strat.FinSub(orm.FinValuation, "", "pe")                 // daily valuation
+	income    = strat.FinSub(fin.FinIncome, "", "net_income", "revenue") // latest published report
+	ttm       = strat.FinSub(fin.FinIncome, fin.FinPeriodTTM, "revenue") // trailing twelve months
+	valuation = strat.FinSub(fin.FinValuation, "", "pe")                 // daily valuation
 )
 
 func GrowthValue(pol *config.RunPolicyConfig) *strat.TradeStrat {
@@ -127,8 +127,8 @@ func GrowthValue(pol *config.RunPolicyConfig) *strat.TradeStrat {
 
 ### Declaration
 
-- `strat.FinSub(statement, period, fields...)`: `statement` is `orm.FinIncome`, `orm.FinBalance`, `orm.FinCashflow` or `orm.FinValuation`; an empty `period` is the default view, the others are `orm.FinPeriodTTM`, `orm.FinPeriodAnnual` and `orm.FinPeriodQuarter`. `fields` are standard fields or any other field the source publishes; without fields the view carries all standard fields of the statement. An unknown statement, or a view the statement does not have, panics at declaration.
-- `s.Feeds().RefFin(symbol, statement, period, fields...)`: read the fundamentals of another instrument of the same venue without subscribing to its bars, for example `s.Feeds().RefFin("600519.SH", orm.FinIncome, "", "revenue")`.
+- `strat.FinSub(statement, period, fields...)`: `statement` is `fin.FinIncome`, `fin.FinBalance`, `fin.FinCashflow` or `fin.FinValuation`; an empty `period` is the default view, the others are `fin.FinPeriodTTM`, `fin.FinPeriodAnnual` and `fin.FinPeriodQuarter`. `fields` are standard fields or any other field the source publishes; without fields the view carries all standard fields of the statement. An unknown statement, or a view the statement does not have, panics at declaration.
+- `s.Feeds().RefFin(symbol, statement, period, fields...)`: read the fundamentals of another instrument of the same venue without subscribing to its bars, for example `s.Feeds().RefFin("600519.SH", fin.FinIncome, "", "revenue")`.
 - Two views of one statement are two subscriptions; a view only exposes the fields it declared.
 
 ### FinView Methods

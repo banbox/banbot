@@ -36,7 +36,7 @@ flowchart TD
 | 数据与执行 | 冻结版本快照、数值视图、增量状态、批量计算 | [snapshot.go](../factor/core/snapshot.go)、[value.go](../factor/core/value.go)、[session.go](../factor/core/session.go)、[batch.go](../factor/core/batch.go) |
 | 策略装配 | 定义选择、组合、计算共享、研究与回放/实盘驱动 | [decision.go](../factor/runner/decision.go)、[computation.go](../factor/runner/computation.go) |
 | 组合生命周期 | 独立日程、选股、持仓约束、退出/批次与资金配置；每策略独立状态 | [policy.go](../factor/portfolio/policy.go)、[policy_run.go](../factor/runner/policy_run.go) |
-| 接纳与证据 | 策略持仓/在途/成交来源；原子计划与状态接纳，版本和账本围栏 | [policy_acceptance.go](../execution/policy_acceptance.go)、[account_policy_sink.go](../factor/account/account_policy_sink.go) |
+| 接纳与证据 | 策略持仓/在途/成交来源；原子计划与状态接纳，版本和账本围栏 | [policy_acceptance.go](../execution/account/policy_acceptance.go)、[account_policy_sink.go](../factor/account/account_policy_sink.go) |
 | 入口 | 统一配置装配、输入和价格依赖、离线编译检查 | [factor_config.go](../entry/factor_config.go)、[factor_expression_commands.go](../entry/factor_expression_commands.go) |
 
 依赖方向是 `expr → factor`，runner/entry 负责装配。表达式本身不查询数据库、不访问交易账户、不提交订单，也不执行任意 Go 或脚本。
@@ -96,7 +96,7 @@ Session 和 Batch 共用 `evaluatePointwise`：普通多输入算子按声明顺
 
 基本面与成分不经过快照。[`SideInputs`](../factor/core/side_inputs.go) 挂在 `Session`（`SetSideInputs`）或传给 `Plan.BatchWith`，回放与实盘由 `runner.Config` 的 `Fin`/`FinLoader`/`Membership` 提供。
 
-基本面不建模为版本流的原因：当前报告是已发布版本中报告期最新的一期而非事件时间最新的一行；上一期、同比视图需要历史；没有报告的标的应得到无效单元格，而不是让完整性屏障失败。`fin-field` 叶子因此不产生快照需求，每个标的每个报表视图持有一个 `orm.FinCursor`，随网格 `Advance(GridTime)`，可见条件为 `pub_ms <= GridTime`，比快照的 `AvailableAt <= DecisionTime` 更严格。Session、Batch、回放和实盘使用同一取值函数；候选会话 `fork` 复制游标，`commit` 后才生效；实盘的 `FinStore.Reload` 原子替换时间线集合。节点 hash 覆盖报表与视图、字段与派生视图、陈旧上限，但不含时间线内容；共享计算的键另含 `SideInputs.Identity()`。
+基本面不建模为版本流的原因：当前报告是已发布版本中报告期最新的一期而非事件时间最新的一行；上一期、同比视图需要历史；没有报告的标的应得到无效单元格，而不是让完整性屏障失败。`fin-field` 叶子因此不产生快照需求，每个标的每个报表视图持有一个 `fin.FinCursor`，随网格 `Advance(GridTime)`，可见条件为 `pub_ms <= GridTime`，比快照的 `AvailableAt <= DecisionTime` 更严格。Session、Batch、回放和实盘使用同一取值函数；候选会话 `fork` 复制游标，`commit` 后才生效；实盘的 `FinStore.Reload` 原子替换时间线集合。节点 hash 覆盖报表与视图、字段与派生视图、陈旧上限，但不含时间线内容；共享计算的键另含 `SideInputs.Identity()`。
 
 成分叶子与按分类体系的行业组算子在网格时刻查询 `MembershipSource`。旁路叶子都在决策网格上采样，编译期拒绝它们出现在子周期作用域内。
 

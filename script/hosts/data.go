@@ -16,6 +16,7 @@ import (
 	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/goods"
 	"github.com/banbox/banbot/orm"
+	ormCatalog "github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/script"
 	utils2 "github.com/banbox/banexg/utils"
 )
@@ -108,7 +109,7 @@ func runtimeMarkets(rt *data.RuntimeDeps) *exgmarket.Markets {
 //   - an exchange: the instruments that venue lists.
 //
 // A market that names no runtime market lists nothing. Each group is sorted by symbol.
-func listSymbols(catalog *orm.Catalog, markets *exgmarket.Markets, exchange, market string) []*orm.Instrument {
+func listSymbols(catalog *ormCatalog.Catalog, markets *exgmarket.Markets, exchange, market string) []*orm.Instrument {
 	if named := markets.Get(market); named != nil && (exchange == "" || exchange == named.DataVenueID()) {
 		return sortedSymbols(catalog.ListMarket(named))
 	}
@@ -304,7 +305,7 @@ func (r *DataReader) Symbols(ctx context.Context, req script.SymbolsReq) ([]scri
 		return nil, &script.ScriptError{Kind: "runtime", Message: "data reader is not bound to a runtime"}
 	}
 	exchange, market := r.scope(req.Exchange, req.Market)
-	var catalog *orm.Catalog
+	var catalog *ormCatalog.Catalog
 	if r.deps.Runtime != nil {
 		catalog = r.deps.Runtime.Symbols
 	}

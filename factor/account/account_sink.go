@@ -69,8 +69,8 @@ type AccountSink struct {
 	paperMarket                     *paperMarket
 }
 
-func (s *AccountSink) RegisterExecution() error {
-	if err := s.validateApplication(context.Background()); err != nil {
+func (s *AccountSink) RegisterExecution(ctx context.Context) error {
+	if err := s.validateApplication(ctx); err != nil {
 		return err
 	}
 	if s.Application != nil {

@@ -5,11 +5,12 @@ package backtest
 import (
 	"encoding/json"
 	"errors"
+	"math"
+	"sort"
+
 	"github.com/banbox/banbot/execution/ledger"
 	fportfolio "github.com/banbox/banbot/factor/portfolio"
 	"github.com/banbox/banbot/stats"
-	"math"
-	"sort"
 )
 
 type Quote = ledger.Quote

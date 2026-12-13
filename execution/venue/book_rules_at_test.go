@@ -7,7 +7,6 @@ import (
 	"github.com/banbox/banbot/rule"
 )
 
-
 // A descriptor with dated rules checks every order against the rule set of the order's time: rounding, minimum
 // quantity and notional, and fees.
 func TestBookCheckOrderAppliesTheRulesOfItsTime(t *testing.T) {

@@ -13,6 +13,7 @@ import (
 	"github.com/banbox/banbot/core"
 	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/orm"
+	ormCatalog "github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/series"
 	"github.com/banbox/banbot/strat"
@@ -189,7 +190,7 @@ func TestTraderRuntimeUsesOwnedSymbolStateForSIDOnlySeries(t *testing.T) {
 	}
 	subKey := series.DataSubKey("macro", 7, "1d")
 	for index, name := range []string{"first", "second"} {
-		symbols := orm.NewCatalogForVenue(name)
+		symbols := ormCatalog.NewCatalogForVenue(name)
 		if err := symbols.SetInstruments([]*orm.Instrument{{
 			ID: 7, Scope: name, Kind: orm.KindSpot, Symbol: strings.ToUpper(name) + "/USDT",
 		}}); err != nil {
@@ -258,7 +259,7 @@ func TestTraderRuntimeAccountDispatchUsesOwnedConfig(t *testing.T) {
 }
 
 func TestTraderTypedSeriesRejectsForeignAndMissingSymbols(t *testing.T) {
-	runtimeSymbols := orm.NewCatalogForVenue("runtime")
+	runtimeSymbols := ormCatalog.NewCatalogForVenue("runtime")
 	if err := runtimeSymbols.SetInstruments([]*orm.Instrument{{
 		ID: 7, Scope: "runtime", Kind: orm.KindSpot, Symbol: "RUNTIME/USDT", Base: "RUNTIME", Quote: "USDT",
 	}}); err != nil {
@@ -287,7 +288,7 @@ func TestTraderFeedsSpotReferenceDuringLinearBacktest(t *testing.T) {
 		timeframe = "1d"
 	)
 	spot := &orm.Instrument{ID: 71, Scope: exchange, Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}
-	symbols := orm.NewCatalogForVenue(exchange)
+	symbols := ormCatalog.NewCatalogForVenue(exchange)
 	if err := symbols.SetInstruments([]*orm.Instrument{spot}); err != nil {
 		t.Fatal(err)
 	}

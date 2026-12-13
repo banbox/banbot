@@ -113,7 +113,7 @@ pairs: ['perp@BTC/USDT:USDT']
 | `ExSymbol.Exchange`、`ExSymbol.ExgReal` | `Instrument.Scope`（品种的上市范围） |
 | `ExSymbol.Market`（spot/linear/inverse/option） | `Instrument.Asset`、`Instrument.Kind`、`Instrument.Inverse`，以及 `Quote`、`Settle` 等 |
 
-`orm.ExSymbol` 类型及 `orm.GetExSymbol`、`orm.GetExSymbolCur`、`orm.GetSymbolByID` 等包级函数不再存在。品种通过运行时的 `orm.Catalog` 查找：`BySID(sid)`、`Lookup(symbol, market...)`、`Resolve(symbol)`。
+`orm.ExSymbol` 类型及 `orm.GetExSymbol`、`orm.GetExSymbolCur`、`orm.GetSymbolByID` 等包级函数不再存在。品种通过运行时的 `catalog.Catalog` 查找：`BySID(sid)`、`Lookup(symbol, market...)`、`Resolve(symbol)`。
 
 ### 按 sid 建键
 

@@ -9,10 +9,9 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/execution/account"
-	"github.com/banbox/banbot/execution/ledger"
 	hubpkg "github.com/banbox/banbot/execution/hub"
+	"github.com/banbox/banbot/execution/ledger"
 )
-
 
 func TestHubPublicFeedExpiresAfterRobotDisconnect(t *testing.T) {
 	ctx := context.Background()
@@ -31,7 +30,9 @@ func TestHubPublicFeedExpiresAfterRobotDisconnect(t *testing.T) {
 	order := pendingTestOrder(service.AccountStore, "a")
 	order.Entry.Conditions.CreatedBar = 0
 	order.Entry.Conditions.Limit = intentPrice("90")
-	if err := robot.WithState(func(account *account.SharedAccount) error { return account.BindPendingFeedExpiry(ctx, order, "17/1m", 1) }); err != nil {
+	if err := robot.WithState(func(account *account.SharedAccount) error {
+		return account.BindPendingFeedExpiry(ctx, order, "17/1m", 1)
+	}); err != nil {
 		t.Fatal(err)
 	}
 	saveTestPendingBook(t, service.AccountStore, []ledger.PendingDefinition{{Order: *order, Instrument: ledgerInstrument(), Policy: ledger.OrderPolicy{Mode: ledger.ExchangeFirst}}})
@@ -112,7 +113,6 @@ func TestHubPublicFeedExpiresAfterRobotDisconnect(t *testing.T) {
 	}
 }
 
-
 func TestHubPublicFeedRejectsConflictingAccountInstrumentIdentity(t *testing.T) {
 	robot, _ := strategyService(t, true)
 	ctx := context.Background()
@@ -137,7 +137,6 @@ func TestHubPublicFeedRejectsConflictingAccountInstrumentIdentity(t *testing.T) 
 		t.Fatal("feed-only dedup hid a conflicting instrument identity", feeds, err)
 	}
 }
-
 
 func TestHubPendingFeedAdmissionPrecedesCommitButNotReceiptReplay(t *testing.T) {
 	ctx := context.Background()
@@ -192,7 +191,6 @@ func TestHubPendingFeedAdmissionPrecedesCommitButNotReceiptReplay(t *testing.T) 
 	}
 }
 
-
 func TestLocalPendingCustomFeedDoesNotRequireHubPublicGrammar(t *testing.T) {
 	account, _ := strategyService(t, true)
 	command := pendingCreate("trusted-custom-feed", "a")
@@ -201,7 +199,6 @@ func TestLocalPendingCustomFeedDoesNotRequireHubPublicGrammar(t *testing.T) {
 		t.Fatal("hub public grammar narrowed the local contract", revision, err)
 	}
 }
-
 
 func TestHubPendingFeedAdmissionDoesNotLockAccountOrLoseConcurrentReceipt(t *testing.T) {
 	ctx := context.Background()

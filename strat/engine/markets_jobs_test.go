@@ -14,6 +14,7 @@ import (
 	exgmarket "github.com/banbox/banbot/exg/market"
 	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/orm"
+	ormCatalog "github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banexg"
 )
@@ -23,7 +24,7 @@ import (
 type marketsJobsFixture struct {
 	alpha, beta banexg.BanExchange
 	markets     *exgmarket.Markets
-	symbols     *orm.Catalog
+	symbols     *ormCatalog.Catalog
 	core        *core.State
 	clock       *btime.ClockState
 }
@@ -58,7 +59,7 @@ func newMarketsJobsFixture(t *testing.T) *marketsJobsFixture {
 	f.markets = &exgmarket.Markets{}
 	f.markets.AddMarket(&exgmarket.MarketCtx{Label: "a", Type: banexg.MarketSpot, Accounts: []string{"accA"}}, f.alpha, f.alpha)
 	f.markets.AddMarket(&exgmarket.MarketCtx{Label: "b", Type: banexg.MarketLinear, Accounts: []string{"accB"}}, f.beta, f.beta)
-	f.symbols = orm.NewCatalog()
+	f.symbols = ormCatalog.NewCatalog()
 	if err := f.symbols.SetInstruments([]*orm.Instrument{
 		{ID: 1, Scope: "alpha", Kind: orm.KindSpot, Symbol: marketsJobsPairA, Base: "AAA", Quote: "USDT", ListMs: 1_600_000_000_000},
 		{ID: 2, Scope: "beta", Kind: orm.KindPerp, Symbol: marketsJobsPairB, Base: "BBB", Quote: "USDT", Settle: "USDT", ListMs: 1_600_000_000_000},
@@ -264,7 +265,7 @@ func TestResolvePairNamesUsesTheCatalog(t *testing.T) {
 		t.Fatalf("unknown name: %v, want invalid symbol", err)
 	}
 	// a state without markets resolves through the default venue of its catalog
-	bare := NewStateWithEnv(&rtenv.Env{Core: f.core, Clock: f.clock, Config: config.WrapSpec(f.config(), ""), Symbols: orm.NewCatalogForVenue("alpha")})
+	bare := NewStateWithEnv(&rtenv.Env{Core: f.core, Clock: f.clock, Config: config.WrapSpec(f.config(), ""), Symbols: ormCatalog.NewCatalogForVenue("alpha")})
 	if err := bare.Symbols.SetInstruments([]*orm.Instrument{
 		{ID: 1, Scope: "alpha", Kind: orm.KindSpot, Symbol: marketsJobsPairA, Base: "AAA", Quote: "USDT"},
 	}); err != nil {
@@ -293,7 +294,7 @@ func TestSameSymbolInTwoMarketsKeepsSeparateState(t *testing.T) {
 	markets := &exgmarket.Markets{}
 	markets.AddMarket(&exgmarket.MarketCtx{Label: "a", Type: banexg.MarketSpot, Accounts: []string{"accA"}}, alpha, alpha)
 	markets.AddMarket(&exgmarket.MarketCtx{Label: "b", Type: banexg.MarketSpot, Accounts: []string{"accB"}}, beta, beta)
-	symbols := orm.NewCatalog()
+	symbols := ormCatalog.NewCatalog()
 	if err := symbols.SetInstruments([]*orm.Instrument{
 		{ID: 1, Scope: "alpha", Kind: orm.KindSpot, Symbol: symbol, Base: "AAA", Quote: "USDT", ListMs: 1_600_000_000_000},
 		{ID: 2, Scope: "beta", Kind: orm.KindSpot, Symbol: symbol, Base: "AAA", Quote: "USDT", ListMs: 1_600_000_000_000},

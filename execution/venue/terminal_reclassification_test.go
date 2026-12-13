@@ -11,7 +11,6 @@ import (
 	"github.com/banbox/banbot/execution/store"
 )
 
-
 func TestTerminalSettlementReclassificationAfterReversal(t *testing.T) {
 	for _, backend := range []string{"SQLite", "MemoryStore", "MemoryHistory"} {
 		for _, value := range []string{"0", "60"} {

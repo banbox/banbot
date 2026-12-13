@@ -2,15 +2,17 @@ package goods
 
 import (
 	"errors"
-	"github.com/banbox/banbot/internal/registry"
 	"slices"
 	"sort"
 	"strings"
+
+	"github.com/banbox/banbot/internal/registry"
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/refdata"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
@@ -237,7 +239,7 @@ func IndexGroup(index string) string {
 	if strings.HasPrefix(index, "index:") {
 		return index
 	}
-	return orm.IndexGroup(index)
+	return refdata.IndexGroup(index)
 }
 
 // listedProducer produces every instrument the market lists on its data venue.

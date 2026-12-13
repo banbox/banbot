@@ -2,6 +2,8 @@ package strat
 
 import (
 	"github.com/banbox/banbot/orm"
+	ormCatalog "github.com/banbox/banbot/orm/catalog"
+	ormFin "github.com/banbox/banbot/orm/fin"
 )
 
 func CollectDataSubs(job *StratJob) []*DataSub {
@@ -11,7 +13,7 @@ func CollectDataSubs(job *StratJob) []*DataSub {
 	return CollectDataSubsWithSymbolState(nil, job)
 }
 
-func canonicalDataSubSymbol(symbols *orm.Catalog, exs *orm.Instrument) *orm.Instrument {
+func canonicalDataSubSymbol(symbols *ormCatalog.Catalog, exs *orm.Instrument) *orm.Instrument {
 	if exs == nil {
 		return nil
 	}
@@ -27,13 +29,13 @@ func canonicalDataSubSymbol(symbols *orm.Catalog, exs *orm.Instrument) *orm.Inst
 }
 
 // CollectDataSubsWithSymbolState resolves pair-info symbols from the supplied state.
-func CollectDataSubsWithSymbolState(symbols *orm.Catalog, job *StratJob) []*DataSub {
+func CollectDataSubsWithSymbolState(symbols *ormCatalog.Catalog, job *StratJob) []*DataSub {
 	return collectDataSubs(symbols, job, nil)
 }
 
 // collectDataSubs is CollectDataSubsWithSymbolState; with fin it also returns the point-in-time fundamentals
 // views of the same OnDataSubs call (see CollectFinSubs), which are not part of the feed subscriptions.
-func collectDataSubs(symbols *orm.Catalog, job *StratJob, fin *[]*DataSub) []*DataSub {
+func collectDataSubs(symbols *ormCatalog.Catalog, job *StratJob, fin *[]*DataSub) []*DataSub {
 	if job == nil || job.Strat == nil {
 		return nil
 	}
@@ -89,7 +91,7 @@ func collectDataSubs(symbols *orm.Catalog, job *StratJob, fin *[]*DataSub) []*Da
 				hidden = append(hidden, legs...)
 				continue
 			}
-			if orm.IsFinSource(sub.Source) {
+			if ormFin.IsFinSource(sub.Source) {
 				// a point-in-time view has no feed
 				if fin != nil {
 					if bound := bindFinSub(symbols, job, sub); bound != nil {
@@ -160,7 +162,7 @@ func collectDataSubs(symbols *orm.Catalog, job *StratJob, fin *[]*DataSub) []*Da
 // resolveRefInstrument reads a pair name a strategy writes (PairSub) as an instrument: with a market label in that
 // market, else in the market of self (the job's own instrument) first, then through the catalog (an ambiguity
 // across the runtime's markets resolves to nothing: the strategy must pass the label). nil = unknown.
-func resolveRefInstrument(symbols *orm.Catalog, self *orm.Instrument, name, market string) *orm.Instrument {
+func resolveRefInstrument(symbols *ormCatalog.Catalog, self *orm.Instrument, name, market string) *orm.Instrument {
 	if label, plain := symbols.SplitPairName(name); label != "" {
 		market, name = label, plain
 	}

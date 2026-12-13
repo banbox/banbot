@@ -14,6 +14,7 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 )
@@ -69,7 +70,7 @@ func TestProviderKeepsSameSymbolOfTwoMarketsAsTwoHolders(t *testing.T) {
 	const tf = "1h"
 	insA := &orm.Instrument{ID: 1, Scope: "venue_a", Kind: orm.KindSpot, Symbol: "AAA", Base: "AAA", Quote: "USD"}
 	insB := &orm.Instrument{ID: 2, Scope: "venue_b", Kind: orm.KindSpot, Symbol: "AAA", Base: "AAA", Quote: "USD"}
-	symbols := orm.NewCatalogForVenue("venue_a")
+	symbols := catalog.NewCatalogForVenue("venue_a")
 	if err := symbols.SetInstruments([]*orm.Instrument{insB, insA}); err != nil {
 		t.Fatal(err)
 	}

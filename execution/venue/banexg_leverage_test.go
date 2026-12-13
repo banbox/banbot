@@ -11,7 +11,6 @@ import (
 	"github.com/banbox/banexg/errs"
 )
 
-
 type leverageSession struct {
 	*fakeBanexgSession
 	noAPI bool
@@ -19,14 +18,12 @@ type leverageSession struct {
 	calls []string
 }
 
-
 func (e *leverageSession) HasApi(api, market string) bool {
 	if api == banexg.ApiSetLeverage {
 		return !e.noAPI
 	}
 	return e.fakeBanexgSession.HasApi(api, market)
 }
-
 
 func (e *leverageSession) SetLeverage(leverage float64, symbol string, params map[string]any) (map[string]any, *errs.Error) {
 	if params[banexg.ParamAccount] == "" {
@@ -38,7 +35,6 @@ func (e *leverageSession) SetLeverage(leverage float64, symbol string, params ma
 	e.calls = append(e.calls, fmt.Sprintf("%s=%g", symbol, leverage))
 	return map[string]any{}, nil
 }
-
 
 func TestBanexgDeclaredLeverageIsAppliedBeforeOrders(t *testing.T) {
 	ctx := context.Background()

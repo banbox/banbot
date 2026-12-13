@@ -2,10 +2,11 @@ package research
 
 import (
 	"errors"
-	fcore "github.com/banbox/banbot/factor/core"
-	"github.com/banbox/banbot/stats"
 	"math"
 	"sort"
+
+	fcore "github.com/banbox/banbot/factor/core"
+	"github.com/banbox/banbot/stats"
 )
 
 // TradeLifecycle contains observed execution facts, never desired target ages.

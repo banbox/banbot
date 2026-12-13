@@ -4,13 +4,14 @@ import (
 	"crypto/tls"
 	"encoding/base64"
 	"fmt"
-	"github.com/banbox/banbot/textx"
 	"mime"
 	"net/smtp"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+
+	"github.com/banbox/banbot/textx"
 
 	"github.com/banbox/banexg/log"
 	"go.uber.org/zap"

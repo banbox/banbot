@@ -4,7 +4,7 @@ import (
 	"math"
 
 	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/fin"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banbot/strat/kit"
 	"github.com/banbox/banexg/log"
@@ -40,7 +40,7 @@ func QualityStock(pol *config.RunPolicyConfig) *strat.TradeStrat {
 	skipOpen := pol.Def("skip_open", 30, nil)
 	exitBefore := pol.Def("exit_before_close", 10, nil)
 	stake := pol.Def("stake", 0, nil)
-	valuation := strat.FinSub(orm.FinValuation, "", "roe", "pe_ttm")
+	valuation := strat.FinSub(fin.FinValuation, "", "roe", "pe_ttm")
 	stateOf := func(s *strat.StratJob) *qualityState {
 		st, _ := s.More.(*qualityState)
 		if st == nil {
@@ -95,13 +95,13 @@ func QualityStock(pol *config.RunPolicyConfig) *strat.TradeStrat {
 					st.day, st.triedToday = evt.Day, false
 				case strat.EvtCorpAction:
 					st.corpEvents++
-					log.Info("corporate action", zap.String("strat", "quality_stock"), zap.String("pair", s.Ins.Symbol))
+					log.Info("corporate action", zap.String("strategy", "quality_stock"), zap.String("pair", s.Ins.Symbol))
 				case strat.EvtOrderRejected:
 					st.rejects[evt.Reject.Reason]++
 					if evt.Reject.Enter {
 						st.triedToday = true
 					}
-					log.Warn("order rejected", zap.String("strat", "quality_stock"), zap.String("pair", s.Ins.Symbol),
+					log.Warn("order rejected", zap.String("strategy", "quality_stock"), zap.String("pair", s.Ins.Symbol),
 						zap.String("reason", evt.Reject.Reason), zap.Bool("enter", evt.Reject.Enter))
 				}
 			},

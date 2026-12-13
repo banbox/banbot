@@ -2,15 +2,16 @@ package runner
 
 import (
 	"context"
+	"reflect"
+	"slices"
+	"testing"
+
 	"github.com/banbox/banbot/factor/backtest"
 	fcore "github.com/banbox/banbot/factor/core"
 	fportfolio "github.com/banbox/banbot/factor/portfolio"
 	"github.com/banbox/banbot/factor/research"
 	fstore "github.com/banbox/banbot/factor/store"
 	"github.com/banbox/banbot/orm"
-	"reflect"
-	"slices"
-	"testing"
 )
 
 type LiveSink struct {
@@ -47,7 +48,7 @@ func TestLiveReferencePriceRowsFeedDAGWithoutExecutionQuote(t *testing.T) {
 	c.Combo = research.ComboSpec{Method: research.Fixed, Columns: []string{"close"}, Weights: map[string]float64{"close": 1}}
 	c.Prices = PriceStream{Source: "kline", TimeFrame: "1h", Field: "close"}
 	sink := &scopedQuoteSink{}
-	live, err := NewLive(c, sink, func() int64 { return 3600002 }, nil)
+	live, err := NewLive(context.Background(), c, sink, func() int64 { return 3600002 }, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,7 +93,7 @@ func TestLiveEvaluationOnlyRowsDoNotChangeTradingReadinessOrTargets(t *testing.T
 			c.Combo = research.ComboSpec{Method: research.Fixed, Columns: []string{"close"}, Weights: map[string]float64{"close": 1}}
 			clock := int64(3600002)
 			sink := &scopedQuoteSink{}
-			live, err := NewLive(c, sink, func() int64 { return clock }, nil)
+			live, err := NewLive(context.Background(), c, sink, func() int64 { return clock }, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -175,7 +176,7 @@ func TestLiveDelayedBarrierAndStrictAfterCompletion(t *testing.T) {
 	c.Combo = research.ComboSpec{Method: research.Fixed, Columns: []string{"close"}, Weights: map[string]float64{"close": 1}}
 	clock := int64(3600002)
 	sink := &LiveSink{}
-	live, err := NewLive(c, sink, func() int64 { return clock }, nil)
+	live, err := NewLive(context.Background(), c, sink, func() int64 { return clock }, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

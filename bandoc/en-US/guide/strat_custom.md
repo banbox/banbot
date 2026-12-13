@@ -557,7 +557,7 @@ One strategy source can run on crypto, US stocks, A-shares and futures: the mark
   ```
 - **Position**: `s.Facts().Exposure()` reads long/short quantity, `Sellable` (T+1 lock and working orders deducted), today/yesterday quantity, average cost and open profit (settlement and base currency) from the account ledger; `LongOrders/Orders().List` are the strategy's order view.
 - **Events**: set `TradeStrat.OnEvent`; one callback receives every non-market event: `EvtSessionOpen/SessionClose/DayRoll/CorpAction/ContractRoll/Suspend/Resume/OrderRejected`. A refusal (`evt.Reject.Reason`: `below_lot`, `no_short`, `not_sellable`, `suspended`, `limit_up`, `fx_unavailable`, `insufficient_funds`, `rounds_to_zero`, ...) does not make `Orders().Open`/`Orders().Close` return an error; it is delivered as `EvtOrderRejected` and counted in the report's `rejectCounts`. Nothing is delivered during warm-up. Fields and order: [strat API](../api/strat.md#facts).
-- **Fundamentals**: declare `strat.FinSub(orm.FinValuation, "", "roe", "pe_ttm")` in `OnDataSubs` and read `s.Feeds().Fin(sub).Float("roe")`: the latest report that was public at the end of the bar, no look-ahead.
+- **Fundamentals**: declare `strat.FinSub(fin.FinValuation, "", "roe", "pe_ttm")` in `OnDataSubs` and read `s.Feeds().Fin(sub).Float("roe")`: the latest report that was public at the end of the bar, no look-ahead.
 
 Built-in examples (`strat/examples`, strategy names `examples:ma_cross`, `examples:quality_stock`). `ma_cross` uses only the generic API:
 

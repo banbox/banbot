@@ -2,13 +2,14 @@ package data
 
 import (
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/download"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	"go.uber.org/zap"
 )
 
 // EnsureCalendars loads the trading calendars the run of deps needs for instruments into the calendar service
-// of the runtime's catalog (orm.Catalog.Calendars), from where every instrument reads its calendar by a
+// of the runtime's catalog (ormCatalog.Catalog.Calendars), from where every instrument reads its calendar by a
 // pointer load. Instruments that trade around the clock cost nothing.
 //
 //   - Back-test: the configured time range must be covered, else the error is returned: a session market must
@@ -47,7 +48,7 @@ func EnsureCalendars(deps *RuntimeDeps, instruments []*orm.Instrument) *errs.Err
 			venue := exchange
 			need.Venue = venue
 			need.MarketOf = func(ins *orm.Instrument) *banexg.Market {
-				market, err := orm.LookupVenueMarket(venue, ins.Symbol)
+				market, err := download.LookupVenueMarket(venue, ins.Symbol)
 				if err != nil {
 					return nil
 				}

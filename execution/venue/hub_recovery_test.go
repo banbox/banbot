@@ -12,7 +12,6 @@ import (
 	"github.com/banbox/banbot/execution/hub"
 )
 
-
 func TestHubRestartRecordsUnprotectedAccountWithoutPersistingCredentials(t *testing.T) {
 	ctx := context.Background()
 	root := t.TempDir()
@@ -69,7 +68,6 @@ func TestHubRestartRecordsUnprotectedAccountWithoutPersistingCredentials(t *test
 	}
 }
 
-
 func TestHubRecoveryRetainsFailedInitializationAndFencesEnvironment(t *testing.T) {
 	root := t.TempDir()
 	_ = os.Chmod(root, 0700)
@@ -102,7 +100,6 @@ func TestHubRecoveryRetainsFailedInitializationAndFencesEnvironment(t *testing.T
 		t.Fatal("recovered identity changed environment or reached factory")
 	}
 }
-
 
 func TestHubRecoveryRejectsUnsafeOrCorruptRegistry(t *testing.T) {
 	root := t.TempDir()
@@ -139,7 +136,6 @@ func TestHubRecoveryRejectsUnsafeOrCorruptRegistry(t *testing.T) {
 	}
 }
 
-
 func TestHubRecoveryPersistenceFailurePreventsAccountStartup(t *testing.T) {
 	root := t.TempDir()
 	_ = os.Chmod(root, 0700)
@@ -163,7 +159,6 @@ func TestHubRecoveryPersistenceFailurePreventsAccountStartup(t *testing.T) {
 		t.Fatalf("failed persistence admitted account: %+v %v", states, err)
 	}
 }
-
 
 func TestHubRecoveryStatusOverRPC(t *testing.T) {
 	root := t.TempDir()

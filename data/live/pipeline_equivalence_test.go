@@ -15,6 +15,7 @@ import (
 	"github.com/banbox/banbot/data/pipeline"
 	"github.com/banbox/banbot/data/spider"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banexg/errs"
 )
@@ -130,8 +131,8 @@ func eqRecorder(got map[string][]eqBar) func(*orm.DataSeries) {
 	}
 }
 
-func eqFixture(sc eqScenario, backtest bool) (*data.RuntimeDeps, *orm.Catalog, *orm.Instrument) {
-	symbols := orm.NewCatalogForVenue("test")
+func eqFixture(sc eqScenario, backtest bool) (*data.RuntimeDeps, *catalog.Catalog, *orm.Instrument) {
+	symbols := catalog.NewCatalogForVenue("test")
 	ins := &orm.Instrument{ID: 7, Scope: "test", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}
 	if sc.calID != "" {
 		ins.CalendarID = sc.calID

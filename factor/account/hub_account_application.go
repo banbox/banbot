@@ -9,7 +9,6 @@ import (
 	"math"
 	"sort"
 	"sync"
-	"time"
 
 	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/hub"
@@ -45,8 +44,9 @@ func NewHubAccountApplication(ctx context.Context, client *hub.HubClient, accoun
 }
 
 // NewHubAccountSink binds a strategy to an already registered hub contributor.
-// Account credentials, risk registration and data/private streams stay at hub.
-func NewHubAccountSink(ctx context.Context, client *hub.HubClient, account ledger.AccountKey, claim account.StrategyWriterClaim, config Spec) (*AccountSink, error) {
+// Account credentials, risk registration and data/private streams stay at hub. clock is the runtime completion
+// clock (millisecond epoch) that dates quote freshness.
+func NewHubAccountSink(ctx context.Context, client *hub.HubClient, account ledger.AccountKey, claim account.StrategyWriterClaim, config Spec, clock func() int64) (*AccountSink, error) {
 	if account.Account != config.AccountID || account.SettlementDomain != config.Currency || string(claim.Strategy) != config.StrategyID || len(config.Execution.Instruments) == 0 {
 		return nil, errors.New("runner: hub sink account, strategy, currency or instruments mismatch")
 	}
@@ -62,7 +62,7 @@ func NewHubAccountSink(ctx context.Context, client *hub.HubClient, account ledge
 	if err != nil {
 		return nil, err
 	}
-	sink := &AccountSink{Application: application, AccountID: config.AccountID, StrategyID: config.StrategyID, Currency: config.Currency, Instruments: config.Execution.Instruments, PolicySIDMap: config.SIDMap, AuthoritativeFunding: true, QuoteTTLMS: config.DecisionInterval + config.ExpiryMS, Clock: func() int64 { return time.Now().UnixMilli() }}
+	sink := &AccountSink{Application: application, AccountID: config.AccountID, StrategyID: config.StrategyID, Currency: config.Currency, Instruments: config.Execution.Instruments, PolicySIDMap: config.SIDMap, AuthoritativeFunding: true, QuoteTTLMS: config.DecisionInterval + config.ExpiryMS, Clock: clock}
 	sink.VisibleQuote = func(ctx context.Context, id string, _ int64) (ledger.VisibleQuote, error) {
 		return application.client.VisibleQuote(ctx, application.account, id)
 	}

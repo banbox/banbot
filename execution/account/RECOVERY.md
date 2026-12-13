@@ -26,6 +26,19 @@ recovery (`OwnerExecutor.Recover`: client-ID query, authoritative fill history) 
 (`ApplyFill`, legal from `Unknown`) settles the order. Follow the incident procedure below first. A web
 operator endpoint is not wired yet; use the Hub client.
 
+## Group commit and recovery
+
+`Store.ApplyFills` (used by `OwnerExecutor.ApplyTrades` and by the fills of an acknowledgement or recovery
+receipt) commits the fills of one owner step in a single transaction. A crash, cancellation or failing member
+rolls the whole group back: no event ID is consumed and no highwater moves, so recovery replays the complete
+venue history and the per-event idempotency makes any prefix that did commit a no-op. A group never contains a
+send: every command row (`Sending`, cancel attempt) is committed by its own transaction before the adapter
+call, so a crash between a group and a send leaves the durable state the same as without grouping.
+
+Stores older than schema 5 keep JSON order and `ExchangeFill` payloads until opened once by this code; the
+upgrade rewrites them inside one transaction (see `store/storage_schema.go`), so an interrupted upgrade leaves
+the old file intact. Back up the database (with its WAL sidecars) before the first open of a new release.
+
 ## Entries excluded by the owner are not rejected orders
 
 When the autonomous pending tick is refused with a deterministic pre-commit

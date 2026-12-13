@@ -9,7 +9,6 @@ import (
 	storepkg "github.com/banbox/banbot/execution/store"
 )
 
-
 func TestPaperFundingFrozenFactsAndCash(t *testing.T) {
 	for _, backend := range []string{"SQLite", "MemoryStore", "MemoryHistory"} {
 		t.Run(backend, func(t *testing.T) {
@@ -92,7 +91,6 @@ func TestPaperFundingFrozenFactsAndCash(t *testing.T) {
 	}
 }
 
-
 func TestPaperFundingArchiveFailureRollsBackVenueAndAccount(t *testing.T) {
 	t.Run("MemoryHistory", func(t *testing.T) {
 		ctx := context.Background()
@@ -125,7 +123,6 @@ func TestPaperFundingArchiveFailureRollsBackVenueAndAccount(t *testing.T) {
 		}
 	})
 }
-
 
 func TestPaperFundingRejectsUnassignedExposure(t *testing.T) {
 	for _, external := range []bool{false, true} {

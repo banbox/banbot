@@ -8,7 +8,9 @@ import (
 	"github.com/banbox/banbot/data"
 	datasource "github.com/banbox/banbot/data/source"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/download"
 	"github.com/banbox/banbot/web/op"
+
 	utils2 "github.com/banbox/banexg/utils"
 )
 
@@ -140,7 +142,7 @@ func readHist(_ context.Context, d *data.RuntimeDeps, in HistIn) (HistOut, error
 		return HistOut{}, err
 	}
 	defer release()
-	adjs, rows, err := query.AutoFetchSeries(exchange, exs, in.TimeFrame, in.FromMS, in.ToMS, 0, true, nil)
+	adjs, rows, err := download.On(query).AutoFetchSeries(exchange, exs, in.TimeFrame, in.FromMS, in.ToMS, 0, true, nil)
 	if err != nil {
 		return HistOut{}, err
 	}

@@ -2,10 +2,11 @@ package runner
 
 import (
 	"encoding/json"
-	"github.com/banbox/banbot/factor/backtest"
-	fportfolio "github.com/banbox/banbot/factor/portfolio"
 	"os"
 	"path/filepath"
+
+	"github.com/banbox/banbot/factor/backtest"
+	fportfolio "github.com/banbox/banbot/factor/portfolio"
 )
 
 // TargetAcceptedOutput reports successful admission, without claiming a fill.

@@ -10,6 +10,7 @@ import (
 	"github.com/banbox/banbot/data/source"
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
+	ormCatalog "github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banexg/errs"
 )
 
@@ -71,7 +72,7 @@ func isolateSubscriptionDeps(original *data.RuntimeDeps, ctx context.Context, pl
 	if markets := original.MarketSet(); original.Exchange == nil && markets.Len() > 1 {
 		// several markets: the isolated catalog holds the instruments (and venue aliases) of every market and
 		// keeps resolving each instrument to its market
-		copyDeps.Symbols = orm.NewCatalogWithAllocator(original.Symbols.SIDAllocator())
+		copyDeps.Symbols = ormCatalog.NewCatalogWithAllocator(original.Symbols.SIDAllocator())
 		if err := copyDeps.Symbols.BindStorage(original.Store()); err != nil {
 			return nil, err
 		}
@@ -95,7 +96,7 @@ func isolateSubscriptionDeps(original *data.RuntimeDeps, ctx context.Context, pl
 		exchange, market := original.Identity()
 		copyDeps.Market = marketstate.NewMarketState()
 		copyDeps.Market.Prices.CopyParityFrom(original.Market)
-		copyDeps.Symbols = orm.NewCatalogWithAllocatorForVenue(original.Symbols.SIDAllocator(), exchange)
+		copyDeps.Symbols = ormCatalog.NewCatalogWithAllocatorForVenue(original.Symbols.SIDAllocator(), exchange)
 		if err := copyDeps.Symbols.BindStorage(original.Store()); err != nil {
 			return nil, err
 		}
@@ -149,7 +150,7 @@ func (p *LiveProvider) configureSubscriptionIngress(ctx context.Context, plan *s
 			return nil, err
 		}
 		series, ok := feeder.(interface {
-			BindSubscriptionIngress(*data.RuntimeDeps, *orm.Catalog, data.FnDataSeries)
+			BindSubscriptionIngress(*data.RuntimeDeps, *ormCatalog.Catalog, data.FnDataSeries)
 		})
 		if !ok {
 			return nil, errs.NewMsg(core.ErrBadConfig, "typed subscription ingress requires a SeriesFeeder")

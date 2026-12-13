@@ -11,7 +11,6 @@ import (
 	storepkg "github.com/banbox/banbot/execution/store"
 )
 
-
 func TestPendingFeedObservationFiltersAndIsolatesProgress(t *testing.T) {
 	borrow, _ := strategyService(t, true)
 	borrow.Service().Ready = false
@@ -42,7 +41,6 @@ func TestPendingFeedObservationFiltersAndIsolatesProgress(t *testing.T) {
 	}
 }
 
-
 func TestPendingFeedObservationPersistsAcrossStoreReopen(t *testing.T) {
 	borrow, _ := strategyService(t, false)
 	ctx := context.Background()
@@ -59,7 +57,6 @@ func TestPendingFeedObservationPersistsAcrossStoreReopen(t *testing.T) {
 		t.Fatal("accepted feed fact was not durable", feeds, err)
 	}
 }
-
 
 func TestPendingFeedRejectsInvalidObservationsAndCounterOverflow(t *testing.T) {
 	borrow, _ := strategyService(t, true)
@@ -94,7 +91,6 @@ func TestPendingFeedRejectsInvalidObservationsAndCounterOverflow(t *testing.T) {
 		t.Fatal("deadline overflow mutated binding", pending, err)
 	}
 }
-
 
 func TestPendingFeedAccountOnlyTickExpiresRestingEntryWithZeroQuoteBar(t *testing.T) {
 	for _, memory := range []bool{false, true} {

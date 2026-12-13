@@ -12,7 +12,6 @@ import (
 	"github.com/banbox/banbot/execution/store"
 )
 
-
 func fundStrategies(t testing.TB, s *store.Store) {
 	t.Helper()
 	for _, event := range []ledger.CashEvent{{ID: "initial", Kind: ledger.Reconciliation, AccountDelta: intentPrice("1000"), Postings: []ledger.CashPosting{{Amount: intentPrice("1000")}}}, {ID: "capital", Kind: ledger.CapitalTransfer, Postings: []ledger.CashPosting{{Strategy: "a", Amount: intentPrice("500")}, {Strategy: "b", Amount: intentPrice("500")}, {Amount: intentPrice("-1000")}}}} {
@@ -101,7 +100,6 @@ func openMixed(t *testing.T, s *store.Store, h *account.AccountHandle) (*account
 	return executor, adapter
 }
 
-
 func TestMixedRealVirtualReversalFundingAndRestart(t *testing.T) {
 	s, _, h, path := testStore(t)
 	e, adapter := openMixed(t, s, h)
@@ -188,7 +186,6 @@ func TestMixedRealVirtualReversalFundingAndRestart(t *testing.T) {
 	}
 }
 
-
 func TestCombinedPrepareFaultsAreAtomicAndRetryable(t *testing.T) {
 	for _, stage := range []string{"plan", "internal", "order"} {
 		t.Run(stage, func(t *testing.T) {
@@ -250,7 +247,6 @@ func TestCombinedPrepareFaultsAreAtomicAndRetryable(t *testing.T) {
 	}
 }
 
-
 func TestCombinedStrategyBudgetsAndOverLimitReduction(t *testing.T) {
 	s, _, h, _ := testStore(t)
 	fundStrategies(t, s)
@@ -296,7 +292,6 @@ func TestCombinedStrategyBudgetsAndOverLimitReduction(t *testing.T) {
 		t.Fatal("pure decrease blocked by pre-existing over-limit exposure", err)
 	}
 }
-
 
 func TestUntouchedConfirmedOrdersReserveCombinedBudgets(t *testing.T) {
 	for _, budget := range []string{"strategy", "account", "virtual"} {
@@ -344,7 +339,6 @@ func TestUntouchedConfirmedOrdersReserveCombinedBudgets(t *testing.T) {
 	}
 }
 
-
 func TestCarriedTargetsPreserveMembershipWithoutExecution(t *testing.T) {
 	s, _, h, _ := testStore(t)
 	fundStrategies(t, s)
@@ -374,7 +368,6 @@ func TestCarriedTargetsPreserveMembershipWithoutExecution(t *testing.T) {
 		}
 	}
 }
-
 
 func TestCarriedUnfilledTargetsReserveRiskAndReductionsDoNotReleaseIt(t *testing.T) {
 	for _, scenario := range []string{"unfilled-increase", "unexecuted-reduction", "pure-reduction"} {

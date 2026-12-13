@@ -4,10 +4,9 @@ import (
 	"context"
 	"testing"
 
-	"github.com/banbox/banbot/execution/ledger"
 	accountpkg "github.com/banbox/banbot/execution/account"
+	"github.com/banbox/banbot/execution/ledger"
 )
-
 
 func TestPendingExitCommandsLifecycle(t *testing.T) {
 	for _, memory := range []bool{true, false} {
@@ -84,7 +83,6 @@ func TestPendingExitCommandsLifecycle(t *testing.T) {
 	}
 }
 
-
 func TestPendingExitEditSettlesFinalFillWithoutSecondReduction(t *testing.T) {
 	for _, filled := range []int64{2, 4} {
 		t.Run(map[int64]string{2: "partial", 4: "complete"}[filled], func(t *testing.T) {
@@ -140,7 +138,6 @@ func TestPendingExitEditSettlesFinalFillWithoutSecondReduction(t *testing.T) {
 	}
 }
 
-
 func TestPendingExitInvalidPayloadDoesNotCancelEntry(t *testing.T) {
 	b, venue := strategyService(t, true)
 	ctx := context.Background()
@@ -163,7 +160,6 @@ func TestPendingExitInvalidPayloadDoesNotCancelEntry(t *testing.T) {
 		t.Fatal(book)
 	}
 }
-
 
 func TestPendingExitUncertainSendRetryDoesNotResubmit(t *testing.T) {
 	b, _ := strategyService(t, true)
@@ -193,7 +189,6 @@ func TestPendingExitUncertainSendRetryDoesNotResubmit(t *testing.T) {
 		t.Fatal(book, err)
 	}
 }
-
 
 func TestPendingCancelExitSettlesFinalFill(t *testing.T) {
 	b, _ := strategyService(t, true)
@@ -234,7 +229,6 @@ func TestPendingCancelExitSettlesFinalFill(t *testing.T) {
 		t.Fatal("canceled exit sent a replacement", adapter.calls())
 	}
 }
-
 
 func TestPendingExitRestartReplayAndLatchedLimitEdit(t *testing.T) {
 	b, venue := strategyService(t, false)

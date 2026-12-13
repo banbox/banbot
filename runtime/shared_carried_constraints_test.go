@@ -2,9 +2,10 @@ package runtime
 
 import (
 	"context"
+	"testing"
+
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
-	"testing"
 )
 
 func TestSharedFactorUpdatePreservesPreparedLegacyConditions(t *testing.T) {

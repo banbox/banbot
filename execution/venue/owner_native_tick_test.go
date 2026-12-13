@@ -7,7 +7,6 @@ import (
 	"github.com/banbox/banbot/execution/ledger"
 )
 
-
 // A native trigger or limit off the instrument tick would be refused while the
 // plan is prepared (conditionalReservationFor), on every autonomous tick. The
 // protection must instead fall back to the local, quote-compared protection.

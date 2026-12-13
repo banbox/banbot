@@ -12,7 +12,6 @@ import (
 	"github.com/banbox/banbot/execution/store"
 )
 
-
 func TestMemoryHistoryBoundsInactiveRecordsAndReadsOldFacts(t *testing.T) {
 	ctx := context.Background()
 	s, err := store.NewMemoryStoreWithHistory(testIntent(ledger.Buy).Account, filepath.Join(t.TempDir(), "history.sqlite"))
@@ -87,7 +86,6 @@ func TestMemoryHistoryBoundsInactiveRecordsAndReadsOldFacts(t *testing.T) {
 	}
 }
 
-
 func TestMemoryHistoryWriteFailureRollsBackHotAndColdState(t *testing.T) {
 	s, err := store.NewMemoryStoreWithHistory(testIntent(ledger.Buy).Account, filepath.Join(t.TempDir(), "history.sqlite"))
 	if err != nil {
@@ -107,8 +105,8 @@ func TestMemoryHistoryWriteFailureRollsBackHotAndColdState(t *testing.T) {
 	after, err := s.Snapshot(ctx)
 	a, _ := ledger.Payload(before)
 	b, _ := ledger.Payload(after)
-	if err != nil || a != b || s.Memory.Version != version+1 {
-		// Snapshot is itself a successful read commit and increments the version.
+	if err != nil || a != b || s.Memory.Version != version {
+		// Neither the failed commit nor the Snapshot read advances the version.
 		t.Fatalf("failed archive changed domain state: before=%s after=%s version=%d err=%v", a, b, s.Memory.Version, err)
 	}
 	var count int
@@ -122,7 +120,6 @@ func TestMemoryHistoryWriteFailureRollsBackHotAndColdState(t *testing.T) {
 	}
 }
 
-
 func TestMemoryHistoryNeverOverwritesExistingFile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "history.sqlite")
 	s, err := store.NewMemoryStoreWithHistory(testIntent(ledger.Buy).Account, path)
@@ -134,7 +131,6 @@ func TestMemoryHistoryNeverOverwritesExistingFile(t *testing.T) {
 		t.Fatal("existing history overwritten")
 	}
 }
-
 
 func TestMemoryHistoryBoundsStrategyRevisions(t *testing.T) {
 	t.Run("MemoryHistory", func(t *testing.T) {

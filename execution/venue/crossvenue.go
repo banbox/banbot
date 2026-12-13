@@ -13,26 +13,21 @@ import (
 	"github.com/banbox/banbot/execution/ledger"
 )
 
-
 // CrossVenuePaper owns actual cash and spot units at each venue. It deliberately
 // does not use perpetual lots or claim atomic execution across live exchanges.
 // Each local paper leg commits its fill and balances in one SQLite transaction.
 type CrossVenuePaper struct{ db *sql.DB }
-
 
 type CrossVenueBalance struct {
 	Venue, Asset, Currency string
 	Cash, Units            dnum.Dec
 }
 
-
 type CrossVenueLevel struct{ Price, Units dnum.Dec }
-
 
 // ErrCrossVenueDepth reports a valid book with insufficient executable size.
 // Opportunity searches may skip that orientation without hiding invalid books.
 var ErrCrossVenueDepth = errors.New("execution: insufficient displayed cross-venue depth")
-
 
 // Book timestamps distinguish market observation, publication and reception.
 // Fees are cash commissions, charged on the actual depth-weighted notional.
@@ -43,7 +38,6 @@ type CrossVenueBook struct {
 	FeeRate                       dnum.Dec
 }
 
-
 type CrossVenueRequest struct {
 	ID                                       string
 	Buy, Sell                                CrossVenueBook
@@ -51,11 +45,9 @@ type CrossVenueRequest struct {
 	NowMS, MaxAgeMS                          int64
 }
 
-
 type CrossVenueEstimate struct {
 	BuyNotional, SellNotional, BuyFee, SellFee, NetProfit dnum.Dec
 }
-
 
 // EstimateCrossVenue uses executable depth and visible timestamps, before any
 // mutation. NetProfit includes the declared rebalance allowance, not a fictional
@@ -89,13 +81,11 @@ func EstimateCrossVenue(r CrossVenueRequest) (CrossVenueEstimate, error) {
 	return e, nil
 }
 
-
 type CrossVenueFill struct {
 	ID, TradeID, Venue, Side string
 	Units, Notional, Fee     dnum.Dec
 	AtMS, BookAtMS           int64
 }
-
 
 type CrossVenueTrade struct {
 	Request   CrossVenueRequest
@@ -105,7 +95,6 @@ type CrossVenueTrade struct {
 	ExitQuote *CrossVenueBook `json:",omitempty"`
 	NetCash   dnum.Dec
 }
-
 
 // Transfers debit immediately and credit only at explicit completion at or
 // after ArrivalMS. Cash and asset fees are charged once at the origin.
@@ -117,7 +106,6 @@ type CrossVenueTransfer struct {
 	Completed                     bool
 }
 
-
 type CrossVenueSnapshot struct {
 	Balances  []CrossVenueBalance
 	Trades    map[string]CrossVenueTrade
@@ -126,7 +114,6 @@ type CrossVenueSnapshot struct {
 	LastMS    int64
 	Liquidity map[string]CrossVenueLiquidity
 }
-
 
 // Liquidity prevents repeated paper fills from reusing displayed size from one
 // immutable observed book. A later observed book explicitly replenishes depth
@@ -137,7 +124,6 @@ type CrossVenueLiquidity struct {
 	Book         CrossVenueBook
 	Bought, Sold dnum.Dec
 }
-
 
 // OpenCrossVenuePaper creates or reopens a single paper experiment. Reopening
 // requires identical genesis balances; it never resets an existing portfolio.
@@ -179,9 +165,7 @@ func OpenCrossVenuePaper(path string, initial []CrossVenueBalance) (*CrossVenueP
 	return p, nil
 }
 
-
 func (p *CrossVenuePaper) Close() error { return p.db.Close() }
-
 
 func (p *CrossVenuePaper) Snapshot(ctx context.Context) (CrossVenueSnapshot, error) {
 	var raw string
@@ -192,7 +176,6 @@ func (p *CrossVenuePaper) Snapshot(ctx context.Context) (CrossVenueSnapshot, err
 	}
 	return s, err
 }
-
 
 func (p *CrossVenuePaper) mutate(ctx context.Context, fn func(*CrossVenueSnapshot) error) error {
 	tx, err := p.db.BeginTx(ctx, nil)
@@ -221,14 +204,12 @@ func (p *CrossVenuePaper) mutate(ctx context.Context, fn func(*CrossVenueSnapsho
 	return tx.Commit()
 }
 
-
 func crossVenueClock(s *CrossVenueSnapshot, now int64) error {
 	if now <= 0 || now < s.LastMS {
 		return errors.New("execution: cross-venue clock moved backwards")
 	}
 	return nil
 }
-
 
 func crossVenueIdle(s *CrossVenueSnapshot) error {
 	for _, t := range s.Trades {
@@ -242,7 +223,6 @@ func crossVenueIdle(s *CrossVenueSnapshot) error {
 	return nil
 }
 
-
 func crossVenueBalance(s *CrossVenueSnapshot, venue string) (*CrossVenueBalance, error) {
 	for i := range s.Balances {
 		if s.Balances[i].Venue == venue {
@@ -251,7 +231,6 @@ func crossVenueBalance(s *CrossVenueSnapshot, venue string) (*CrossVenueBalance,
 	}
 	return nil, errors.New("execution: unknown cross-venue spot account")
 }
-
 
 func crossVenueBookCheck(b CrossVenueBook, now, age int64) error {
 	if !ledger.CanonicalID(b.Venue) || !ledger.CanonicalID(b.Asset) || !ledger.CanonicalID(b.Currency) || age < 0 || b.AtMS <= 0 || b.PublishedMS < b.AtMS || b.ReceivedMS < b.PublishedMS || b.ReceivedMS > now || now-b.AtMS > age || b.FeeRate.IsNegative() || !b.FeeRate.LessThan(dnum.NewFromInt(1)) || len(b.Bids) == 0 || len(b.Asks) == 0 || len(b.Bids) > 1024 || len(b.Asks) > 1024 {
@@ -270,7 +249,6 @@ func crossVenueBookCheck(b CrossVenueBook, now, age int64) error {
 	return nil
 }
 
-
 func crossVenueNotional(levels []CrossVenueLevel, units dnum.Dec) (dnum.Dec, error) {
 	remaining, cost := units, dnum.Zero
 	for _, l := range levels {
@@ -284,13 +262,11 @@ func crossVenueNotional(levels []CrossVenueLevel, units dnum.Dec) (dnum.Dec, err
 	return dnum.Zero, ErrCrossVenueDepth
 }
 
-
 func crossVenueSame(a, b any) bool {
 	x, _ := json.Marshal(a)
 	y, _ := json.Marshal(b)
 	return string(x) == string(y)
 }
-
 
 func crossVenueLiquidity(s *CrossVenueSnapshot, b CrossVenueBook) (string, CrossVenueLiquidity, error) {
 	// Begin and Exit resolve exact durable retries before reaching this check.
@@ -314,7 +290,6 @@ func crossVenueLiquidity(s *CrossVenueSnapshot, b CrossVenueBook) (string, Cross
 	return key, CrossVenueLiquidity{Book: b}, nil
 }
 
-
 func crossVenueRemaining(levels []CrossVenueLevel, used dnum.Dec) []CrossVenueLevel {
 	remaining := make([]CrossVenueLevel, 0, len(levels))
 	for _, l := range levels {
@@ -327,7 +302,6 @@ func crossVenueRemaining(levels []CrossVenueLevel, used dnum.Dec) []CrossVenueLe
 	}
 	return remaining
 }
-
 
 // Begin verifies both visible books and prepositioned funds, then executes only
 // the buy leg. A crash or subsequent sell rejection leaves explicit exposure;
@@ -402,7 +376,6 @@ func (p *CrossVenuePaper) Begin(ctx context.Context, r CrossVenueRequest) (Cross
 	return out, err
 }
 
-
 // Exit completes the reserved sell leg, or explicitly unwinds bought units.
 // Failed attempts commit nothing; the prior bought state remains recoverable.
 func (p *CrossVenuePaper) Exit(ctx context.Context, id string, book CrossVenueBook, now int64, unwind bool) (CrossVenueTrade, error) {
@@ -468,7 +441,6 @@ func (p *CrossVenuePaper) Exit(ctx context.Context, id string, book CrossVenueBo
 	return out, err
 }
 
-
 func (p *CrossVenuePaper) StartTransfer(ctx context.Context, r CrossVenueTransfer) error {
 	return p.mutate(ctx, func(s *CrossVenueSnapshot) error {
 		if old, ok := s.Transfers[r.ID]; ok {
@@ -507,7 +479,6 @@ func (p *CrossVenuePaper) StartTransfer(ctx context.Context, r CrossVenueTransfe
 	})
 }
 
-
 func (p *CrossVenuePaper) CompleteTransfer(ctx context.Context, id string, now int64) error {
 	return p.mutate(ctx, func(s *CrossVenueSnapshot) error {
 		t, ok := s.Transfers[id]
@@ -539,7 +510,6 @@ func (p *CrossVenuePaper) CompleteTransfer(ctx context.Context, id string, now i
 		return nil
 	})
 }
-
 
 // Equity includes pending transfers, excludes already charged fees, and uses a
 // single explicit common-asset mark. It is aggregate economics, not venue NAV.

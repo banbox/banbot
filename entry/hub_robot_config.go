@@ -119,6 +119,8 @@ func robotTSBinding(ctx context.Context, venue *accountVenue, markets *exgmarket
 	return binding, nil
 }
 
+// registerRobotHubAccount builds the account's Hub registration (capital and risk, instruments, then the
+// prod credential/takeover or the paper account) and sends it.
 func registerRobotHubAccount(ctx context.Context, client *hub.HubClient, snapshot *config.Spec, configs []runner.Config, binding FactorLiveBinding) (ledger.AccountKey, error) {
 	key := binding.Account
 	if len(configs) == 0 || snapshot == nil || snapshot.View() == nil {
@@ -133,10 +135,31 @@ func registerRobotHubAccount(ctx context.Context, client *hub.HubClient, snapsho
 	first := configs[0]
 	e := first.Execution
 	request := HubAccountConfig{Exchange: broker, Capital: map[ledger.StrategyID]dnum.Dec{}, Risk: ledger.PortfolioRisk{MarginRate: e.MarginRate, MaxAccountMargin: e.MaxAccountMargin, MaxVirtualGross: e.MaxVirtualGross, StrategyGrossLimits: map[ledger.StrategyID]dnum.Dec{}}}
+	units, err := collectHubUnits(&request, configs, key, binding)
+	if err != nil {
+		return key, err
+	}
+	if err := applyHubInstruments(&request, units, cfg, key.Account, label); err != nil {
+		return key, err
+	}
+	if err := applyHubExecutionMode(&request, cfg, configs, binding, key, broker, marketType, label); err != nil {
+		return key, err
+	}
+	body, err := json.Marshal(request)
+	if err != nil {
+		return key, err
+	}
+	err = client.Register(ctx, hub.HubAccountRegistration{Account: key, Env: cfg.Env, Configuration: body})
+	return key, err
+}
+
+// collectHubUnits gathers the per-strategy capital and the instrument units the account trades into
+// request, and returns the units by instrument ID.
+func collectHubUnits(request *HubAccountConfig, configs []runner.Config, key ledger.AccountKey, binding FactorLiveBinding) (map[string]venue.BanexgInstrument, error) {
 	units := map[string]venue.BanexgInstrument{}
 	for _, c := range configs {
 		if c.AccountID != key.Account || c.Manifest.Currency != key.SettlementDomain {
-			return key, errors.New("hub robot: inconsistent account configuration")
+			return nil, errors.New("hub robot: inconsistent account configuration")
 		}
 		if c.StrategyID != "" {
 			id := ledger.StrategyID(c.StrategyID)
@@ -177,11 +200,17 @@ func registerRobotHubAccount(ctx context.Context, client *hub.HubClient, snapsho
 			request.Risk.StrategyGrossLimits[id] = binding.Legacy.Bridge.Risk.StrategyGrossLimits[id]
 		}
 	}
-	leverage, err := declaredAccountLeverage(cfg, key.Account)
+	return units, nil
+}
+
+// applyHubInstruments sorts the units into the request, applying the declared leverage and margin mode to
+// margined instruments.
+func applyHubInstruments(request *HubAccountConfig, units map[string]venue.BanexgInstrument, cfg *config.Config, account, label string) error {
+	leverage, err := declaredAccountLeverage(cfg, account)
 	if err != nil {
-		return key, err
+		return err
 	}
-	marginMode, marginSet := cfg.ExplicitMarginMode(key.Account, label)
+	marginMode, marginSet := cfg.ExplicitMarginMode(account, label)
 	for _, unit := range units {
 		if unit.Leverage == 0 && !unit.Instrument.IsSpot() {
 			// the declared account leverage applies to margined instruments only
@@ -190,7 +219,7 @@ func registerRobotHubAccount(ctx context.Context, client *hub.HubClient, snapsho
 		if marginSet && !unit.Instrument.IsSpot() && unit.MarginMode == "" {
 			// the venue's margin mode of a contract is the configured one; fully paid instruments ignore it
 			if marginMode == config.MarginIsolated && cfg.Env != core.RunEnvProd {
-				return key, fmt.Errorf("hub robot: margin_mode isolated is not supported in %s: the paper account of the execution path models cross margin only (use cross here, or run the backtest with isolated)", cfg.Env)
+				return fmt.Errorf("hub robot: margin_mode isolated is not supported in %s: the paper account of the execution path models cross margin only (use cross here, or run the backtest with isolated)", cfg.Env)
 			}
 			unit.MarginMode = marginMode
 		}
@@ -199,6 +228,13 @@ func registerRobotHubAccount(ctx context.Context, client *hub.HubClient, snapsho
 	sort.Slice(request.Instruments, func(i, j int) bool {
 		return request.Instruments[i].Instrument.ID < request.Instruments[j].Instrument.ID
 	})
+	return nil
+}
+
+// applyHubExecutionMode fills the production credential and takeover owner, or the paper account's cash
+// and costs for non-production environments.
+func applyHubExecutionMode(request *HubAccountConfig, cfg *config.Config, configs []runner.Config, binding FactorLiveBinding, key ledger.AccountKey, broker, marketType, label string) error {
+	first := configs[0]
 	if cfg.Env == core.RunEnvProd {
 		request.Credential = cfg.Accounts[key.Account]
 		var err error
@@ -209,7 +245,7 @@ func registerRobotHubAccount(ctx context.Context, client *hub.HubClient, snapsho
 			request.Takeover, err = executionTakeoverOwner(cfg, nil)
 		}
 		if err != nil {
-			return key, err
+			return err
 		}
 	} else {
 		nav := first.AccountInitialNAV
@@ -224,7 +260,7 @@ func registerRobotHubAccount(ctx context.Context, client *hub.HubClient, snapsho
 			// section configures for this market, as the wallet-based dry run did.
 			var feeErr error
 			if feeRate, feeErr = configuredTakerFee(cfg, broker, marketType); feeErr != nil {
-				return key, feeErr
+				return feeErr
 			}
 			if feeRate == 0 {
 				log.Warn("dry_run fills are simulated without fees: set venues.<id>.fees.<type>.taker", zap.String("account", key.Account), zap.String("venue", broker), zap.String("market", label))
@@ -234,16 +270,11 @@ func registerRobotHubAccount(ctx context.Context, client *hub.HubClient, snapsho
 		request.PaperSlippage = dnum.NewFromFloat(first.Manifest.Costs.SlippageRate)
 		for _, c := range configs {
 			if c.Manifest.Costs.FeeRate != first.Manifest.Costs.FeeRate || c.Manifest.Costs.SlippageRate != first.Manifest.Costs.SlippageRate {
-				return key, errors.New("hub robot: inconsistent account paper costs")
+				return errors.New("hub robot: inconsistent account paper costs")
 			}
 		}
 	}
-	body, err := json.Marshal(request)
-	if err != nil {
-		return key, err
-	}
-	err = client.Register(ctx, hub.HubAccountRegistration{Account: key, Env: cfg.Env, Configuration: body})
-	return key, err
+	return nil
 }
 
 // declaredAccountLeverage is the fixed venue leverage declared for every

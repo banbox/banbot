@@ -10,10 +10,9 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/execution/account"
-	"github.com/banbox/banbot/execution/ledger"
 	hubpkg "github.com/banbox/banbot/execution/hub"
+	"github.com/banbox/banbot/execution/ledger"
 )
-
 
 func contributorFixture(t *testing.T, memory bool) *account.SharedAccountBorrow {
 	t.Helper()
@@ -25,11 +24,9 @@ func contributorFixture(t *testing.T, memory bool) *account.SharedAccountBorrow 
 	return b
 }
 
-
 func contributorRequest() account.HubContributorRegistration {
 	return account.HubContributorRegistration{Strategy: "c", PolicyVersion: "v1", Capital: intentPrice("100"), GrossLimit: intentPrice("500"), Instruments: []string{"BTC"}}
 }
-
 
 func TestHubContributorBatchRollsBackEarlierAllocations(t *testing.T) {
 	for _, memory := range []bool{false, true} {
@@ -74,7 +71,6 @@ func TestHubContributorBatchRollsBackEarlierAllocations(t *testing.T) {
 		}
 	}
 }
-
 
 func TestHubContributorIncrementalRegistrationIsConservingAndIdempotent(t *testing.T) {
 	for _, memory := range []bool{false, true} {
@@ -136,7 +132,6 @@ func TestHubContributorIncrementalRegistrationIsConservingAndIdempotent(t *testi
 	}
 }
 
-
 func TestHubContributorRejectedRegistrationAndCommitFailureLeaveNoAllocation(t *testing.T) {
 	ctx := context.Background()
 	b := contributorFixture(t, false)
@@ -175,7 +170,6 @@ func TestHubContributorRejectedRegistrationAndCommitFailureLeaveNoAllocation(t *
 		})
 	}
 }
-
 
 func TestHubContributorFirstTargetSettlesConflictingNativeReservation(t *testing.T) {
 	ctx := context.Background()

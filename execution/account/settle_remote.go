@@ -12,7 +12,6 @@ import (
 	"github.com/banbox/banbot/execution/store"
 )
 
-
 // Settlement events of a Hub account (day rolls, marks, funding, corporate actions, expiry ...) are produced by
 // SettleHost, wherever the calendars, bars and corporate-action stores are, and applied to the ledger by the
 // account's owner. For an account hosted by a separate Hub process the emitter runs in the strategy/data
@@ -26,7 +25,6 @@ import (
 // is reported as ErrSettleUnsupported: delivery never silently degrades to "no events".
 const SettleProtocolVersion = 1
 
-
 // SettleOutcome is what the ledger did with an event. Applied is false for a repeat. A non-empty Code is an
 // outcome the emitting host treats as not an error (the same as for an embedded ledger).
 type SettleOutcome struct {
@@ -34,14 +32,12 @@ type SettleOutcome struct {
 	Code    string `json:",omitempty"`
 }
 
-
 const (
 	// SettleCodeNotApplicable: the instrument's rules do not have the event (ErrNotApplicable).
 	SettleCodeNotApplicable = "not_applicable"
 	// SettleCodeReused: the identity was applied before with other content (ErrEventReused).
 	SettleCodeReused = "event_reused"
 )
-
 
 // Err gives an outcome's code back as the ledger error the emitting host classifies.
 func (o SettleOutcome) Err() error {
@@ -53,7 +49,6 @@ func (o SettleOutcome) Err() error {
 	}
 	return nil
 }
-
 
 // SettleStatus is the Hub's record of the settlement events it received for one account (memory only; the
 // applied event identities themselves are in the ledger). Degraded is set while an event the Hub could not
@@ -71,7 +66,6 @@ type SettleStatus struct {
 	Failing       []SettleFailure `json:",omitempty"`
 }
 
-
 // SettleFailure is one event the Hub could not apply.
 type SettleFailure struct {
 	EventID    string
@@ -84,12 +78,10 @@ type SettleFailure struct {
 	LastMS     int64
 }
 
-
 const (
 	settleSendersKept  = 32
 	settleFailuresKept = 32
 )
-
 
 // settleTracker is the Hub-side bookkeeping of one account. The zero value is ready.
 type settleTracker struct {
@@ -98,7 +90,6 @@ type settleTracker struct {
 	senders map[string]int64
 	failing map[string]*SettleFailure
 }
-
 
 func (t *settleTracker) seen(sender string, nowMS int64) {
 	if sender == "" {
@@ -118,7 +109,6 @@ func (t *settleTracker) seen(sender string, nowMS int64) {
 	}
 	t.senders[sender] = nowMS
 }
-
 
 func (t *settleTracker) record(sender string, ev ledger.BookEvent, out SettleOutcome, err error) {
 	now := time.Now().UnixMilli()
@@ -153,7 +143,6 @@ func (t *settleTracker) record(sender string, ev ledger.BookEvent, out SettleOut
 	}
 }
 
-
 func (t *settleTracker) snapshot() SettleStatus {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -172,7 +161,6 @@ func (t *settleTracker) snapshot() SettleStatus {
 	s.Degraded = len(s.Failing) > 0
 	return s
 }
-
 
 // ApplySettle applies a settlement event to the account's ledger in its serial section: the one apply path of
 // every emitter, whether the emitting SettleHost runs beside the account or in another process. A repeat is
@@ -199,7 +187,6 @@ func (b *SharedAccountBorrow) ApplySettle(ctx context.Context, sender string, ev
 	return out, nil
 }
 
-
 // SettleState reads the ledger's persisted settlement schedule (the input of SettleHost.SetSource).
 func (b *SharedAccountBorrow) SettleState(ctx context.Context) (store.SettleState, error) {
 	var state store.SettleState
@@ -211,14 +198,12 @@ func (b *SharedAccountBorrow) SettleState(ctx context.Context) (store.SettleStat
 	return state, err
 }
 
-
 // SettleStatus is the account's settlement delivery record.
 func (b *SharedAccountBorrow) SettleStatus() SettleStatus {
 	var status SettleStatus
 	_ = b.WithState(func(s *SharedAccount) error { status = s.settle.snapshot(); return nil })
 	return status
 }
-
 
 // SettleDeliveryError is an event the emitting host could not hand to the account's ledger. The event stays due
 // and is delivered again; Attempts and Since say for how long the account has been missing it.
@@ -231,13 +216,11 @@ type SettleDeliveryError struct {
 	Err      error
 }
 
-
 func (e *SettleDeliveryError) Error() string {
 	return fmt.Sprintf("execution: settlement event %s (%s at %d) is not delivered after %d attempts: %v", e.Event, e.Kind, e.AtMS, e.Attempts, e.Err)
 }
 
 func (e *SettleDeliveryError) Unwrap() error { return e.Err }
-
 
 // SettleHealth is the delivery state of a SettleHost: Degraded while an event is due and failing.
 type SettleHealth struct {
@@ -252,7 +235,6 @@ type SettleHealth struct {
 	// Warnings are receivables the host did not schedule for payment (SettleWarning): visible, not degraded.
 	Warnings []SettleWarning `json:",omitempty"`
 }
-
 
 // Err is the typed error of a degraded state, nil when healthy.
 func (h SettleHealth) Err() error {

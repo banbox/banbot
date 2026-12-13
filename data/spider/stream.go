@@ -12,7 +12,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/banbox/banbot/banio"
-	"github.com/banbox/banbot/orm"
+	ormSeries "github.com/banbox/banbot/orm/series"
 )
 
 // priceStreamKey is the single subscription key of the mark-price stream (it has no pairs).
@@ -187,7 +187,7 @@ func (m *Miner) klineStream() *stream[*banexg.PairTFKline] {
 			log.Warn("kline symbol not found", zap.String("pair", pair), zap.Error(symbolErr))
 			return
 		}
-		rows := orm.KLinesToSeries(exs, timeFrame, arr, nil, false, false)
+		rows := ormSeries.KLinesToSeries(exs, timeFrame, arr, nil, false, false)
 		err := m.spider.PublishSeries(m.topic(KindUOHLCV, pair), exs.ID, tfSecs, 1, rows)
 		gaps.observe(pair, lastNotify, m.Deps.UTCStamp())
 		if err != nil {

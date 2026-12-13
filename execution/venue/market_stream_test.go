@@ -15,7 +15,6 @@ import (
 	"github.com/banbox/banexg/errs"
 )
 
-
 type accountDepthExchange struct {
 	banexg.BanExchange
 	updates chan *banexg.OrderBook
@@ -25,18 +24,15 @@ type accountDepthExchange struct {
 	watches int
 }
 
-
 func (e *accountDepthExchange) WatchOrderBooks(_ []string, depth int, _ map[string]any) (chan *banexg.OrderBook, *errs.Error) {
 	e.depth = depth
 	e.watches++
 	return e.updates, nil
 }
 
-
 func depthBook(price float64) *banexg.OrderBook {
 	return &banexg.OrderBook{Symbol: "BTC/USDT:USDT", TimeStamp: time.Now().UnixMilli(), Bids: banexg.NewOdBookSide(true, 1, [][2]float64{{price, 100}}), Asks: banexg.NewOdBookSide(false, 1, [][2]float64{{price, 100}})}
 }
-
 
 func (e *accountDepthExchange) FetchOrderBook(_ string, _ int, _ map[string]any) (*banexg.OrderBook, *errs.Error) {
 	e.mu.Lock()
@@ -47,7 +43,6 @@ func (e *accountDepthExchange) FetchOrderBook(_ string, _ int, _ map[string]any)
 	return e.book, nil
 }
 
-
 func (e *accountDepthExchange) publish(price float64) {
 	e.mu.Lock()
 	e.book = depthBook(price)
@@ -55,7 +50,6 @@ func (e *accountDepthExchange) publish(price float64) {
 	e.mu.Unlock()
 	e.updates <- book
 }
-
 
 func TestAccountBookQuoteRejectsInvalidDepth(t *testing.T) {
 	now := time.Now().UnixMilli()
@@ -92,7 +86,6 @@ func TestAccountBookQuoteRejectsInvalidDepth(t *testing.T) {
 		t.Fatalf("small clock skew must be tolerated: %+v %v", quote, err)
 	}
 }
-
 
 func TestAccountMarketStreamExecutesEntryAndProtectionWithoutRobot(t *testing.T) {
 	robot, service := bootstrapService(t)
@@ -178,7 +171,6 @@ func TestAccountMarketStreamExecutesEntryAndProtectionWithoutRobot(t *testing.T)
 	}
 }
 
-
 func TestAccountMarketStreamClosedSourceRecoversWithoutLedgerFreeze(t *testing.T) {
 	borrow, service := bootstrapService(t)
 	if err := borrow.BootstrapCapital(context.Background(), map[ledger.StrategyID]dnum.Dec{"a": intentPrice("1000")}, time.Now().UnixMilli()); err != nil {
@@ -227,7 +219,6 @@ func TestAccountMarketStreamClosedSourceRecoversWithoutLedgerFreeze(t *testing.T
 	}
 }
 
-
 func TestAccountMarketStreamValidatesBindingsBeforeSubscribing(t *testing.T) {
 	_, service := bootstrapService(t)
 	exchange := &accountDepthExchange{updates: make(chan *banexg.OrderBook, 1)}
@@ -238,7 +229,6 @@ func TestAccountMarketStreamValidatesBindingsBeforeSubscribing(t *testing.T) {
 		t.Fatal("invalid account started an execution source", stream, err, exchange.watches)
 	}
 }
-
 
 func TestAccountMarketStreamDoesNotExecuteBeforePrivateSetup(t *testing.T) {
 	_, service := bootstrapService(t)
@@ -251,7 +241,6 @@ func TestAccountMarketStreamDoesNotExecuteBeforePrivateSetup(t *testing.T) {
 	}
 }
 
-
 type isolatedDepthExchange struct {
 	banexg.BanExchange
 	updates chan *banexg.OrderBook
@@ -261,11 +250,9 @@ type isolatedDepthExchange struct {
 	started chan struct{}
 }
 
-
 func (e *isolatedDepthExchange) WatchOrderBooks(_ []string, _ int, _ map[string]any) (chan *banexg.OrderBook, *errs.Error) {
 	return e.updates, nil
 }
-
 
 func (e *isolatedDepthExchange) FetchOrderBook(symbol string, _ int, params map[string]any) (*banexg.OrderBook, *errs.Error) {
 	e.mu.Lock()
@@ -287,7 +274,6 @@ func (e *isolatedDepthExchange) FetchOrderBook(symbol string, _ int, params map[
 	book.Symbol = symbol
 	return book, nil
 }
-
 
 func TestAccountMarketStreamIsolatesSlowAndFailedSnapshots(t *testing.T) {
 	borrow, service := bootstrapService(t)
@@ -368,12 +354,10 @@ func TestAccountMarketStreamIsolatesSlowAndFailedSnapshots(t *testing.T) {
 	}
 }
 
-
 type unsupportedDepthExchange struct {
 	accountDepthExchange
 	asked []int
 }
-
 
 func (e *unsupportedDepthExchange) WatchOrderBooks(symbols []string, depth int, params map[string]any) (chan *banexg.OrderBook, *errs.Error) {
 	e.asked = append(e.asked, depth)
@@ -382,7 +366,6 @@ func (e *unsupportedDepthExchange) WatchOrderBooks(symbols []string, depth int, 
 	}
 	return e.accountDepthExchange.WatchOrderBooks(symbols, depth, params)
 }
-
 
 func TestWatchAccountDepthFallsBackToDefaultWhenUnsupported(t *testing.T) {
 	exchange := &unsupportedDepthExchange{accountDepthExchange: accountDepthExchange{updates: make(chan *banexg.OrderBook, 1)}}

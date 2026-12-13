@@ -11,7 +11,6 @@ import (
 	"github.com/banbox/banbot/execution/store"
 )
 
-
 func tsCreate(id string, lot ledger.VirtualLotID, orderID int64, market bool) account.PendingCommand {
 	c := pendingCreate(id, "a")
 	c.Lot = lot
@@ -21,7 +20,6 @@ func tsCreate(id string, lot ledger.VirtualLotID, orderID int64, market bool) ac
 	}
 	return c
 }
-
 
 func TestTimeSeriesAtomicMetadataAndExitBudget(t *testing.T) {
 	for _, memory := range []bool{true, false} {
@@ -89,7 +87,6 @@ func TestTimeSeriesAtomicMetadataAndExitBudget(t *testing.T) {
 	}
 }
 
-
 func TestTimeSeriesPartialPendingCancelAndSelectors(t *testing.T) {
 	b, _ := strategyService(t, true)
 	ctx := context.Background()
@@ -122,7 +119,6 @@ func TestTimeSeriesPartialPendingCancelAndSelectors(t *testing.T) {
 	}
 }
 
-
 func TestTimeSeriesCloseDelayAndDirectOrderBypass(t *testing.T) {
 	b, _ := strategyService(t, true)
 	ctx := context.Background()
@@ -142,7 +138,6 @@ func TestTimeSeriesCloseDelayAndDirectOrderBypass(t *testing.T) {
 	}
 }
 
-
 func TestTimeSeriesMetadataAdmissionRollback(t *testing.T) {
 	b, _ := strategyService(t, true)
 	ctx := context.Background()
@@ -160,7 +155,6 @@ func TestTimeSeriesMetadataAdmissionRollback(t *testing.T) {
 		t.Fatal("malformed metadata accepted")
 	}
 }
-
 
 func TestTimeSeriesEmptyBookNoopReplay(t *testing.T) {
 	b, _ := strategyService(t, true)
@@ -182,7 +176,6 @@ func TestTimeSeriesEmptyBookNoopReplay(t *testing.T) {
 		t.Fatal("no-op retry closed subsequently created lot", snapshot.Lots)
 	}
 }
-
 
 func TestTimeSeriesMetadataImmutableAndMalformedTimeframe(t *testing.T) {
 	b, _ := strategyService(t, true)
@@ -211,7 +204,6 @@ func TestTimeSeriesMetadataImmutableAndMalformedTimeframe(t *testing.T) {
 	}
 }
 
-
 func TestTimeSeriesSubStepBudgetDoesNotCancelPending(t *testing.T) {
 	b, venue := strategyService(t, true)
 	ctx := context.Background()
@@ -235,7 +227,6 @@ func TestTimeSeriesSubStepBudgetDoesNotCancelPending(t *testing.T) {
 		t.Fatal("invalid budget canceled venue order")
 	}
 }
-
 
 func TestTimeSeriesExitCancellationFinalFillConsumesBudgetOnce(t *testing.T) {
 	b, _ := strategyService(t, true)
@@ -273,7 +264,6 @@ func TestTimeSeriesExitCancellationFinalFillConsumesBudgetOnce(t *testing.T) {
 		t.Fatal(book, err)
 	}
 }
-
 
 func TestTimeSeriesRateBudgetAcrossDifferentQuantitySteps(t *testing.T) {
 	b, _ := strategyService(t, true)

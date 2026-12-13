@@ -19,6 +19,7 @@ import (
 	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
+	ormCatalog "github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/strat"
@@ -88,7 +89,7 @@ func explicitDepsForTest(t testing.TB, market string) *biz.RuntimeDeps {
 func bindWalletSymbolsForTest(t testing.TB, wallets *account.VenueBalances, symbols ...*orm.Instrument) *biz.RuntimeDeps {
 	t.Helper()
 	deps := explicitDepsForTest(t, exgmarket.MarketTypeOf(symbols[0].Kind, symbols[0].Inverse))
-	deps.Symbols = orm.NewCatalogForVenue(symbols[0].Scope)
+	deps.Symbols = ormCatalog.NewCatalogForVenue(symbols[0].Scope)
 	if err := deps.Symbols.SetInstruments(symbols); err != nil {
 		t.Fatal(err)
 	}
@@ -118,7 +119,7 @@ func explicitTraderForTest(t testing.TB, symbols ...*orm.Instrument) (*Trader, *
 	deps.Strategies = engine.NewState()
 	deps.Orders = ormo.NewOrderState()
 	deps.Trading = biz.NewTradingState()
-	deps.Symbols = orm.NewCatalog()
+	deps.Symbols = ormCatalog.NewCatalog()
 	for _, exs := range symbols {
 		if err := deps.Symbols.CacheChecked(exs); err != nil {
 			t.Fatal(err)
@@ -208,7 +209,7 @@ func newLedgerRigForTest(t testing.TB, cfg *config.Config, instruments ...*orm.I
 	coreState.SetEnv(core.EnvDryRun)
 	clock := btime.NewClockState(true, nil)
 	clock.SetTimeMS(1_704_067_200_000)
-	symbols := orm.NewCatalogWithAllocatorForVenue(orm.NewSIDAllocator(), "binance")
+	symbols := ormCatalog.NewCatalogWithAllocatorForVenue(ormCatalog.NewSIDAllocator(), "binance")
 	markets := make(map[string]*banexg.Market, len(instruments))
 	for _, ins := range instruments {
 		if cErr := symbols.CacheChecked(ins); cErr != nil {
@@ -300,7 +301,7 @@ func (r *ledgerRig) cash(currency string) float64 {
 
 // insForTest returns the instrument of a symbol in the catalog, caching a ledger-ready one (a perpetual for
 // "BASE/QUOTE:SETTLE", else spot; wantID when free) when the catalog has none.
-func insForTest(t testing.TB, symbols *orm.Catalog, symbol string, wantID int32) *orm.Instrument {
+func insForTest(t testing.TB, symbols *ormCatalog.Catalog, symbol string, wantID int32) *orm.Instrument {
 	t.Helper()
 	ins, _ := symbols.Resolve(symbol)
 	if ins != nil {
@@ -329,7 +330,7 @@ func insForTest(t testing.TB, symbols *orm.Catalog, symbol string, wantID int32)
 }
 
 type insCacheKey struct {
-	symbols *orm.Catalog
+	symbols *ormCatalog.Catalog
 	symbol  string
 }
 

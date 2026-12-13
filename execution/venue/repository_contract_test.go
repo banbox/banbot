@@ -13,7 +13,6 @@ import (
 	"github.com/banbox/banbot/execution/store"
 )
 
-
 // repositoryBackends opens every repository implementation; each contract test runs against all of them.
 func repositoryBackends(t *testing.T) map[string]func(t *testing.T) *store.Store {
 	key := testIntent(ledger.Buy).Account
@@ -37,13 +36,11 @@ func repositoryBackends(t *testing.T) map[string]func(t *testing.T) *store.Store
 	}
 }
 
-
 func eachRepository(t *testing.T, fn func(t *testing.T, s *store.Store)) {
 	for name, open := range repositoryBackends(t) {
 		t.Run(name, func(t *testing.T) { fn(t, open(t)) })
 	}
 }
-
 
 func noRows(t *testing.T, err error) {
 	t.Helper()
@@ -51,7 +48,6 @@ func noRows(t *testing.T, err error) {
 		t.Fatalf("want ErrNoRows, got %v", err)
 	}
 }
-
 
 func TestRepositoryContractAccountAndStrategies(t *testing.T) {
 	eachRepository(t, func(t *testing.T, s *store.Store) {
@@ -104,7 +100,6 @@ func TestRepositoryContractAccountAndStrategies(t *testing.T) {
 		}
 	})
 }
-
 
 func TestRepositoryContractPlansOrdersAllocations(t *testing.T) {
 	eachRepository(t, func(t *testing.T, s *store.Store) {
@@ -204,7 +199,6 @@ func TestRepositoryContractPlansOrdersAllocations(t *testing.T) {
 	})
 }
 
-
 func TestRepositoryContractEventsPostingsCheckpoints(t *testing.T) {
 	eachRepository(t, func(t *testing.T, s *store.Store) {
 		err := s.Commit(context.Background(), func(tx *store.StoreTxn) error {
@@ -214,6 +208,15 @@ func TestRepositoryContractEventsPostingsCheckpoints(t *testing.T) {
 			}
 			if err := r.InsertEvent("e1", "Kind", "{}"); err == nil {
 				t.Fatal("duplicate event accepted")
+			}
+			if err := r.InsertOrderEvent("e1", "Kind", "{}", "o"); err == nil {
+				t.Fatal("duplicate order event accepted")
+			}
+			if err := r.InsertOrderEvent("e-order", "Kind", "{}", "o"); err != nil {
+				return err
+			}
+			if kind, body, err := r.Event("e-order"); err != nil || kind != "Kind" || body != "{}" {
+				t.Fatal("order event not readable", kind, body, err)
 			}
 			if err := r.InsertPosting(store.PostingRow{EventID: "e1", Kind: "ExchangeFill", Strategy: "a", Lot: "l", Quantity: 3, Cash: dnum.NewFromInt(-30), AtMS: 9}); err != nil {
 				return err
@@ -272,7 +275,6 @@ func TestRepositoryContractEventsPostingsCheckpoints(t *testing.T) {
 		}
 	})
 }
-
 
 func TestRepositoryContractLotsPositionsAndRollback(t *testing.T) {
 	eachRepository(t, func(t *testing.T, s *store.Store) {
@@ -335,7 +337,6 @@ func TestRepositoryContractLotsPositionsAndRollback(t *testing.T) {
 		}
 	})
 }
-
 
 func TestRepositoryContractCanceledContext(t *testing.T) {
 	eachRepository(t, func(t *testing.T, s *store.Store) {

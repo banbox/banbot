@@ -13,9 +13,7 @@ import (
 	"github.com/banbox/banbot/execution/ledger"
 )
 
-
 const autoTakeoverStrategy ledger.StrategyID = "execution-takeover"
-
 
 // AutoTakeoverRecord preserves adoption provenance for strategy projections.
 // Position contains the actual transferred economics, not an inferred snapshot.
@@ -24,7 +22,6 @@ type AutoTakeoverRecord struct {
 	Position      ledger.VirtualLot
 	SourceEventID string
 }
-
 
 func (s *Store) AutoTakeoverRecords(ctx context.Context) ([]AutoTakeoverRecord, error) {
 	body, err := s.StrategyCheckpoint(ctx, autoTakeoverStrategy, "records-v1")
@@ -40,7 +37,6 @@ func (s *Store) AutoTakeoverRecords(ctx context.Context) ([]AutoTakeoverRecord, 
 	}
 	return records, nil
 }
-
 
 // takeoverSource proves a complete opening/addition book from immutable trades.
 // Opposing manual fills and liquidations require explicit human attribution;
@@ -112,7 +108,6 @@ func (s *Store) takeoverSource(ctx context.Context, external ledger.VirtualLot) 
 	}
 	return source, !blocked && source != "" && steps == external.SignedSteps && cost.Equal(external.CostBasis) && fees.Equal(external.Fees) && external.RealizedPnL.IsZero(), nil
 }
-
 
 // AutoTakeoverExternal only changes ownership of fully evidenced quarantined
 // books. The caller still needs a separate authoritative reconciliation before

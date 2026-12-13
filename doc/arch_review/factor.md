@@ -1,5 +1,25 @@
 # factor/ 架构评审（只读）
 
+## 状态总览
+
+状态口径：已完成 / 部分完成 / 未做（未排期或进行中，写明原因）/ 不做（有意决策）。波次与分支见 [progress.md](progress.md)，目标态与现状见 [../architecture.md](../architecture.md)。
+
+| 编号 | 状态 | 波次 / 分支 | 说明 |
+|---|---|---|---|
+| FAC-1 | 已完成 | W2-FACTOR / refactor/w2-factor | `factor/stat`（约 4.1k 行生产内核）+ `lab/*`（`TestLabIsolated`） |
+| FAC-2 | 已完成 | W1-FACTOR、W3-FACTOR | `OpDef` 注册表；expr 读算子注册表；81 个算子 Batch==增量性质测试 |
+| FAC-3 | 已完成 | W1-FACTOR、W3-FACTOR | `Validity uint8`、稠密列、写时复制改为保留窗口复制（逐资产 COW 无收益且有并发风险）；500 资产基准 −35% |
+| FAC-4 | 部分完成 | W2-FACTOR、W8-FACTORPKG | `runner.Run` 拆 Engine 阶段；runner 拆 input/account/strategies；`TestFactorLayering`；`Run` 与 `Live` 仍是两个循环，未合并为共用的 Round 步进核；`Config` 子结构未拆（JSON 形状被配置与哈希依赖） |
+| FAC-5 | 已完成 | W2-FACTOR | `quant/risk` 统一协方差/分配器 |
+| FAC-6 | 已完成 | W3-FACTOR、W8-DEFS | 显式 `Registry` 值 |
+| FAC-7 | 已完成 | W5-FLEDGER / refactor/w5-fledger | `execution.Ledger`：float64 `Sleeve` + dnum `BookLedger`，共用资金费/爆仓规则（未合并成单一 Book，保留 float64 快速路径） |
+| FAC-8 | 已完成 | W3-FACTOR | `policy.go` 1138→148 行，Selector/Allocator/Constraints 管线 |
+| FAC-9 | 部分完成 | W3-FACTOR | 以性质测试保证 Batch 与增量一致；未把 Batch 改为重放 Step 的单一语义核（收益小于改动风险） |
+| FAC-10 | 已完成 | W8-FACTORPKG | 拆 `factor/{core,store,inputs,panel,portfolio}`；赛道字典迁 `data/sector` |
+| FAC-11 | 部分完成 | W1-FACTOR、W3-FACTOR | Batch 稠密列已做；三套数据域与 `RecordHasher` 快/慢路径并存（为保持摘要逐位不变，保留 `store/hash.go` 类型头映射） |
+| FAC-12 | 已完成 | W8-DEFS / refactor/w8-defs | `internal/defs` Definition + `internal/trial`（`trials.jsonl` 格式不变） |
+| FAC-13 | 部分完成 | W1-FACTOR | 无引用导出函数已清理；同义 finite helper 未全部合并（`stats.IsFinite` 已存在，`factor/stat`、`quant/risk`、`lab` 仍各有本地小函数） |
+
 范围：`factor/`（非测试 ≈ 33k 行：顶层 13.8k、runner 14.6k、statistics 18.5k（含 README/测试另计）、research 2.9k、expr 1.6k、backtest 1.1k）。
 按用户最新口径：不考虑兼容/改动大小，只描述理想终态。硬约束：`DataSeries.Values map[string]any` 不动；性能损失 ≤10%（倾向收益）。
 基线（本机 `go test ./factor -bench`，benchtime=3x）：

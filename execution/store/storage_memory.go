@@ -10,15 +10,12 @@ import (
 	"github.com/banbox/banbot/execution/ledger"
 )
 
-
 type Durability string
-
 
 const (
 	MemoryOnly Durability = "memory"
 	Durable    Durability = "durable"
 )
-
 
 // NewMemoryStore creates process-local execution state, with no SQL driver,
 // files, or sender lease. The account owner still serializes commands. Its
@@ -52,7 +49,6 @@ func (s *Store) Durability() Durability {
 	return Durable
 }
 
-
 type MemoryKey struct {
 	Account string `json:"-"`
 	First   string `json:"-"`
@@ -60,9 +56,9 @@ type MemoryKey struct {
 }
 
 type memoryState struct {
-	History             *memoryHistory `json:"-"`
+	History             *memoryHistory                            `json:"-"`
 	Records             map[recordKind]map[MemoryKey]memoryRecord `json:"-"`
-	Version             uint64 `json:"-"`
+	Version             uint64                                    `json:"-"`
 	nextPosting         int64
 	migrationEnabled    bool
 	latestSequence      int64
@@ -80,18 +76,15 @@ type memoryState struct {
 
 type recordConflict uint8
 
-
 const (
 	insertRecord recordConflict = iota
 	ignoreRecord
 	replaceRecord
 )
 
-
 func TerminalOrder(state string) bool {
 	return state == "Canceled" || state == "Rejected" || state == "Filled"
 }
-
 
 func recordKey(kind recordKind, r memoryRecord) MemoryKey {
 	key := MemoryKey{Account: r.Account}
@@ -123,11 +116,9 @@ func recordKey(kind recordKind, r memoryRecord) MemoryKey {
 	return key
 }
 
-
 func (tx *memRepo) selectRecords(kind recordKind, predicate func(memoryRecord) bool) []memoryRecord {
 	return tx.selectRecordsWhere(kind, "", nil, predicate)
 }
-
 
 func (tx *memRepo) selectRecordsWhere(kind recordKind, where string, args []any, predicate func(memoryRecord) bool) []memoryRecord {
 	var records []memoryRecord
@@ -143,7 +134,6 @@ func (tx *memRepo) selectRecordsWhere(kind recordKind, where string, args []any,
 	})
 	return records
 }
-
 
 func (tx *memRepo) validateRecord(kind recordKind, r memoryRecord, key MemoryKey) error {
 	has := func(kind recordKind, a, b string) bool {
@@ -193,7 +183,6 @@ func (tx *memRepo) validateRecord(kind recordKind, r memoryRecord, key MemoryKey
 	}
 	return nil
 }
-
 
 func (tx *memRepo) stageRecord(kind recordKind, key MemoryKey, r memoryRecord) {
 	rows := tx.memory.Records[kind]
@@ -251,7 +240,6 @@ func (tx *memRepo) stageRecord(kind recordKind, key MemoryKey, r memoryRecord) {
 	}
 }
 
-
 func stageMemoryIndex[K comparable, V comparable](tx *memRepo, index map[K]V, key K, value V) {
 	previous, present := index[key]
 	if present && previous == value {
@@ -289,7 +277,6 @@ func (tx *memRepo) indexRecord(index map[MemoryKey][]MemoryKey, owner, key Memor
 	})
 	index[owner] = append(previous, key)
 }
-
 
 func (tx *memRepo) lookupRecords(kind recordKind, key MemoryKey) []memoryRecord {
 	r, present := tx.memoryRecord(kind, key)
@@ -333,7 +320,6 @@ func (tx *memRepo) indexedRecords(kind recordKind, index map[MemoryKey][]MemoryK
 	})
 	return records
 }
-
 
 func (tx *memRepo) putRecord(kind recordKind, r memoryRecord, conflict recordConflict, update func(*memoryRecord)) error {
 	if r.Cash == "" {
@@ -383,7 +369,6 @@ func (tx *memRepo) putRecord(kind recordKind, r memoryRecord, conflict recordCon
 	tx.stageRecord(kind, key, r)
 	return nil
 }
-
 
 func (tx *memRepo) updateRecord(kind recordKind, key MemoryKey, update func(*memoryRecord)) error {
 	r, present := tx.memoryRecord(kind, key)

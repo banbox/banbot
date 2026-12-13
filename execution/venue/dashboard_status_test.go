@@ -10,7 +10,6 @@ import (
 	storepkg "github.com/banbox/banbot/execution/store"
 )
 
-
 func TestDashboardStatusReadsCommittedReconciliationAndSamples(t *testing.T) {
 	ctx := context.Background()
 	account := hubTestBinding(t, hubTestRegistration().Account, new(atomic.Int32))

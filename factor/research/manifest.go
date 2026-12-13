@@ -5,14 +5,15 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	fcore "github.com/banbox/banbot/factor/core"
-	finputs "github.com/banbox/banbot/factor/inputs"
-	fportfolio "github.com/banbox/banbot/factor/portfolio"
-	"github.com/banbox/banbot/stats"
 	"io"
 	"maps"
 	"slices"
 	"sort"
+
+	fcore "github.com/banbox/banbot/factor/core"
+	finputs "github.com/banbox/banbot/factor/inputs"
+	fportfolio "github.com/banbox/banbot/factor/portfolio"
+	"github.com/banbox/banbot/stats"
 )
 
 type PortfolioDefinition struct {

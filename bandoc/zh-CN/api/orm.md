@@ -2,9 +2,11 @@
 
 orm 包提供了数据库访问和数据模型定义的功能。
 
+**包结构**：`orm` 根包只含运行时模型与纯逻辑（`DataSeries`、`DataRecord`、`SeriesInfo`、`Instrument`、`Subscription`、`BarFamily`、`FactorLine` 等），实现位于子包：`orm/storage`（`Storage`、`Queries`、`Backend`）、`orm/catalog`（`Catalog`、`SIDAllocator`、品种同步）、`orm/series`（`SeriesStore`/`SeriesRepo`、K 线读写、sranges）、`orm/adjust`（因子线与公司行为存储）、`orm/download`（历史下载、补数与自动补数读取、公司行为同步）、`orm/refdata`（成员、参考序列、汇率）、`orm/fin`（基本面）、`orm/calendarstore`（日历存储）、`orm/roll`（换月规则）、`orm/archive`（导入导出）。下文签名里的 `(q *Queries)` 方法都挂在对应子包的 `Store` 视图上：`series.On(q).Read(...)`、`catalog.On(q).AddInstruments(...)`、`adjust.On(q).GetFactorLine(...)`、`download.On(q).AutoFetchSeries(...)`，`On(q)` 只是对 `*storage.Queries` 的零开销包装。
+
 ## Runtime 存储与品种目录
 
-显式运行器将 `orm.Storage` 和 `orm.Catalog` 注入 Runtime。Storage 是连接与后端能力的显式依赖，Catalog 保存任务自己的品种目录（证券主表的内存视图）、订阅和恢复目录；创建共享外部资源的入口负责关闭它们。进程级只保留默认存储与连接池（`Setup`、`Conn`、`CurrentStorage`、`DefaultSeriesRepo`/`DefaultSeriesStore`），它们不携带任何任务的品种目录。
+显式运行器将 `storage.Storage` 和 `catalog.Catalog` 注入 Runtime。Storage 是连接与后端能力的显式依赖，Catalog 保存任务自己的品种目录（证券主表的内存视图）、订阅和恢复目录；创建共享外部资源的入口负责关闭它们。进程级只保留默认存储与连接池（`Setup`、`Conn`、`CurrentStorage`、`DefaultSeriesRepo`/`DefaultSeriesStore`），它们不携带任何任务的品种目录。
 
 ## 重要结构体
 
@@ -184,7 +186,7 @@ DataRecord 是持久行，DataSeries 是回测/实盘事件。时间单位为毫
 ### SeriesStore 与 BoundSeriesStore
 
 ```go
-store := orm.NewSeriesStore(orm.NewSeriesRepo(storage))
+store := series.NewSeriesStore(series.NewSeriesRepo(storage))
 rates := store.Bind(info, target)
 if err := rates.WriteBatch(ctx, rows); err != nil { // []*orm.DataRecord
     return err

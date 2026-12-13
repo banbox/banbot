@@ -1,10 +1,11 @@
 package rule_test
 
 import (
-	. "github.com/banbox/banbot/rule"
-	"github.com/banbox/banbot/rule/profile"
 	"math"
 	"testing"
+
+	. "github.com/banbox/banbot/rule"
+	"github.com/banbox/banbot/rule/profile"
 )
 
 // The short option margin: premium + max(rate x underlying - OTM amount, floor x underlying (call) or strike (put)).

@@ -45,7 +45,7 @@ func TestFactorsLiveProviderConsumerSharesComputationAcrossTenStrategies(t *test
 		sinks[i] = &closedGridSink{}
 		// Real work clocks can advance between consumers. FlushAt keeps one
 		// receipt cutoff without replacing their actual deadline clocks.
-		engines[i], err = runner.NewLive(cfg, sinks[i], func() int64 { return f.rt.Clock.TimeMS() + int64(i) }, nil)
+		engines[i], err = runner.NewLive(context.Background(), cfg, sinks[i], func() int64 { return f.rt.Clock.TimeMS() + int64(i) }, nil)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -8,7 +8,6 @@ import (
 	"github.com/banbox/banbot/execution/store"
 )
 
-
 // planFill is pure: it needs no Store, only the order and a lot loader.
 func TestPlanFillSplitsCostFeeAndLotsWithoutStore(t *testing.T) {
 	inst := ledgerInstrument()
@@ -44,7 +43,6 @@ func TestPlanFillSplitsCostFeeAndLotsWithoutStore(t *testing.T) {
 	}
 }
 
-
 func TestPlanFillEntriesAreTheCommitOrder(t *testing.T) {
 	inst := ledgerInstrument()
 	order := ledger.StoredOrder{Intent: ledger.OrderIntent{Instrument: inst, Side: ledger.Buy, Steps: 10, Allocations: []ledger.FillAllocation{
@@ -72,14 +70,12 @@ func TestPlanFillEntriesAreTheCommitOrder(t *testing.T) {
 	}
 }
 
-
 func boolInt(b bool) int {
 	if b {
 		return 1
 	}
 	return 0
 }
-
 
 func TestDeriveFillIncrementTable(t *testing.T) {
 	inst := ledgerInstrument()
@@ -124,7 +120,6 @@ func TestDeriveFillIncrementTable(t *testing.T) {
 		t.Fatal("a cumulative report adds the difference to the highwater", got)
 	}
 }
-
 
 func TestPlanAccountFillOneSidedAndHedged(t *testing.T) {
 	inst := ledgerInstrument()

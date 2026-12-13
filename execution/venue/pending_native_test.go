@@ -11,14 +11,12 @@ import (
 	"github.com/banbox/banbot/execution/store"
 )
 
-
 func pendingNativeFixture(t *testing.T) (*account.SharedAccount, *coreConditionalAdapter, []ledger.PendingDefinition) {
 	t.Helper()
 	store, executor, adapter, definition, _ := coreConditionalFixture(t)
 	adapter.capabilities = ledger.AdapterCapabilities{QueryClientID: true, CumulativeReports: true}
 	return &account.SharedAccount{Ctx: context.Background(), AccountStore: store, Owner: executor.Handle, Executor: executor, Ready: true, Opts: account.SharedExecutionOptions{Adapter: adapter}}, adapter, []ledger.PendingDefinition{definition}
 }
-
 
 func coordinateNative(t *testing.T, service *account.SharedAccount, definitions []ledger.PendingDefinition) ledger.StoredOrder {
 	t.Helper()
@@ -48,7 +46,6 @@ func coordinateNative(t *testing.T, service *account.SharedAccount, definitions 
 	}
 	return order
 }
-
 
 func TestPendingNativePlacementAndVisibleFallback(t *testing.T) {
 	for _, backend := range []string{"SQLite", "MemoryStore", "MemoryHistory"} {
@@ -99,7 +96,6 @@ func TestPendingNativePlacementAndVisibleFallback(t *testing.T) {
 		})
 	}
 }
-
 
 func TestPendingNativePartialFillPersistsAndRetainedTargetDoesNotReenter(t *testing.T) {
 	for _, backend := range []string{"SQLite", "MemoryStore", "MemoryHistory"} {
@@ -192,7 +188,6 @@ func TestPendingNativePartialFillPersistsAndRetainedTargetDoesNotReenter(t *test
 	}
 }
 
-
 func TestPendingNativeLocalSiblingCancelsBeforeResidualExit(t *testing.T) {
 	for _, backend := range []string{"SQLite", "MemoryStore", "MemoryHistory"} {
 		t.Run(backend, func(t *testing.T) {
@@ -236,7 +231,6 @@ func TestPendingNativeLocalSiblingCancelsBeforeResidualExit(t *testing.T) {
 	}
 }
 
-
 func TestPendingNativeFinalFillPreservesExplicitExitGoal(t *testing.T) {
 	for _, backend := range []string{"SQLite", "MemoryStore", "MemoryHistory"} {
 		t.Run(backend, func(t *testing.T) {
@@ -275,7 +269,6 @@ func TestPendingNativeFinalFillPreservesExplicitExitGoal(t *testing.T) {
 	}
 }
 
-
 func TestPendingNativeUncertainCancellationDoesNotBecomeLocalFallback(t *testing.T) {
 	service, adapter, definitions := pendingNativeFixture(t)
 	definitions[0].Specs = append(definitions[0].Specs, ledger.PositionProtection{Kind: ledger.TakeProfitProtection, Level: intentPrice("110")})
@@ -297,7 +290,6 @@ func TestPendingNativeUncertainCancellationDoesNotBecomeLocalFallback(t *testing
 		t.Fatal("uncertain attempt mislabeled as local fallback", pending.ProtectionPlacement)
 	}
 }
-
 
 func TestPendingNativeRecoveryFailureStopsProtectionRound(t *testing.T) {
 	service, adapter, definitions := pendingNativeFixture(t)

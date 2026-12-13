@@ -13,6 +13,7 @@ import (
 	"github.com/banbox/banbot/core"
 	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/orm"
+	ormCatalog "github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 )
@@ -143,7 +144,7 @@ func TestBlockFilter(t *testing.T) {
 }
 
 // Block names are kept as configured and resolved when the filter runs, against the market it runs for
-// (orm.Catalog.MarketSymbol): a short name expands with that market's quote preference.
+// (ormCatalog.Catalog.MarketSymbol): a short name expands with that market's quote preference.
 func TestBlockFilterResolvesConfiguredNamesInTheScopedMarket(t *testing.T) {
 	runtimeConfig := &config.Config{
 		Markets:      config.SingleMarket("crypto", "runtime", banexg.MarketSpot),
@@ -227,7 +228,7 @@ func TestRefreshPairListWithRuntimeDepsRequiresSymbolState(t *testing.T) {
 }
 
 func TestRefreshPairListWithRuntimeDepsRejectsMissingConfigWithoutTouchingCoreState(t *testing.T) {
-	state := orm.NewCatalogForVenue("runtime")
+	state := ormCatalog.NewCatalogForVenue("runtime")
 	coreState := &core.State{}
 	coreState.SetPairs([]int32{1}, []int32{2})
 	coreState.SetPairBanUntil(3, 1)
@@ -263,7 +264,7 @@ func TestRefreshPairListWithRuntimeDepsRejectsMissingConfigWithoutTouchingCoreSt
 func TestExplicitAgeFilterRequiresRuntimeCoreState(t *testing.T) {
 	filter := &AgeFilter{BaseFilter: BaseFilter{Name: "AgeFilter", AllowEmpty: true}, Min: 1}
 	_, err := filter.Apply(&FilterContext{
-		Env: &rtenv.Env{Symbols: orm.NewCatalog()},
+		Env: &rtenv.Env{Symbols: ormCatalog.NewCatalog()},
 
 		Exchange: &runtimeDepsExchange{},
 	}, []string{"BTC/USDT"}, 100)
@@ -278,7 +279,7 @@ func TestExplicitAgeFilterRequiresRuntimeCoreState(t *testing.T) {
 func TestExplicitVolumeFilterDoesNotFallBackToGlobalConfig(t *testing.T) {
 	filter := &VolumePairFilter{}
 	_, err := filter.Apply(&FilterContext{
-		Env: &rtenv.Env{Symbols: orm.NewCatalog()},
+		Env: &rtenv.Env{Symbols: ormCatalog.NewCatalog()},
 
 		Exchange: &runtimeDepsExchange{},
 	}, nil, 100)
@@ -478,7 +479,7 @@ func TestRuntimeDepsWithAllPairlistsDisabled(t *testing.T) {
 	// With every pair list disabled and no static pairs the refresh reports a
 	// config error instead of indexing an empty filter chain.
 	_, err = RefreshPairList(&FilterContext{
-		Env: &rtenv.Env{Core: &core.State{}, Symbols: orm.NewCatalogForVenue("runtime"), Config: config.WrapSpec(cfg, "")},
+		Env: &rtenv.Env{Core: &core.State{}, Symbols: ormCatalog.NewCatalogForVenue("runtime"), Config: config.WrapSpec(cfg, "")},
 
 		Exchange: &runtimeDepsExchange{},
 	}, 0)
@@ -506,7 +507,7 @@ func TestCreateFilterDecodesBaseFilterDisable(t *testing.T) {
 func TestRefreshPairListWithRuntimeDepsNoPanicWithoutProducer(t *testing.T) {
 	newDeps := func(cfg *config.Config) *FilterContext {
 		return &FilterContext{
-			Env: &rtenv.Env{Core: &core.State{}, Symbols: orm.NewCatalogForVenue("runtime"), Config: config.WrapSpec(cfg, "")},
+			Env: &rtenv.Env{Core: &core.State{}, Symbols: ormCatalog.NewCatalogForVenue("runtime"), Config: config.WrapSpec(cfg, "")},
 
 			Exchange: &runtimeDepsExchange{},
 		}
@@ -548,7 +549,7 @@ func (e *retiredPairsExchange) GetMarket(symbol string) (*banexg.Market, *errs.E
 // Only factor Weights backtests (AllowRetiredPairs) re-admit static pairs the exchange no longer lists, and only
 // when the catalog has them; a listed symbol dropped by the cost filter and unknown symbols stay dropped.
 func TestKeepRetiredStaticPairsGating(t *testing.T) {
-	state := orm.NewCatalog()
+	state := ormCatalog.NewCatalog()
 	if err := state.SetInstruments([]*orm.Instrument{
 		{ID: 1, Scope: "binance", Kind: orm.KindPerp, Symbol: "BTC/USDT:USDT", Base: "BTC", Quote: "USDT", Settle: "USDT"},
 		{ID: 3, Scope: "binance", Kind: orm.KindPerp, Symbol: "ETH/USDT:USDT", Base: "ETH", Quote: "USDT", Settle: "USDT"},

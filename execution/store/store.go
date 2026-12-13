@@ -19,15 +19,19 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-
 // Store is the account-scoped execution record facade for durable SQLite or
 // process-local memory. AccountHandle serializes mutations and network attempts.
 type Store struct {
-	Db           *sql.DB `json:"-"`
+	Db           *sql.DB `json:"-"` // the single serialized write connection
 	stmts        *stmtCache
-	Memory       *memoryState `json:"-"`
+	readDb       *sql.DB      // read pool: read-only WAL snapshot connections (nil for memory stores)
+	readStmts    *stmtCache   // statements of the read pool
+	life         sync.RWMutex // held shared by every read-pool use; Close takes it exclusively
+	readClosed   atomic.Bool
+	commits      atomic.Uint64     // durable write transactions committed (one WAL fsync each)
+	Memory       *memoryState      `json:"-"`
 	Key          ledger.AccountKey `json:"-"`
-	AccountID    string `json:"-"`
+	AccountID    string            `json:"-"`
 	mu           sync.Mutex
 	closed       bool
 	closing      bool
@@ -38,27 +42,29 @@ type Store struct {
 
 	boundMu sync.RWMutex
 	bound   map[string]ledger.Instrument // rule-derived descriptors by identity (BindInstruments)
-	extras  atomic.Int32          // whether per-currency attribution / receivable records exist
+	extras  atomic.Int32                 // whether per-currency attribution / receivable records exist
 	env     *ledger.LedgerEnv            // FX rates, calendars and marks injected by the account layer (UseEnv)
 }
-
 
 type StoreTxContextKey struct{}
 
 type ScopedStoreTx struct {
-	Store *Store `json:"-"`
+	Store *Store    `json:"-"`
 	Tx    *StoreTxn `json:"-"`
 }
 
-
 func (s *Store) Atomically(ctx context.Context, fn func(context.Context) error) error {
-	return s.Commit(ctx, func(tx *StoreTxn) error { return fn(context.WithValue(ctx, StoreTxContextKey{}, ScopedStoreTx{Store: s, Tx: tx})) })
+	return s.Commit(ctx, func(tx *StoreTxn) error {
+		return fn(context.WithValue(ctx, StoreTxContextKey{}, ScopedStoreTx{Store: s, Tx: tx}))
+	})
 }
 
+// schemaVersion is the execution ledger schema this code reads and writes; OpenStore migrates older stores to it.
+const schemaVersion = 5
 
 const executionSchema = `
 CREATE TABLE IF NOT EXISTS exec_schema(version INTEGER PRIMARY KEY);
-INSERT OR IGNORE INTO exec_schema VALUES(4);
+INSERT OR IGNORE INTO exec_schema VALUES(5);
 CREATE TABLE IF NOT EXISTS exec_account(account TEXT PRIMARY KEY,key_json TEXT NOT NULL,cash TEXT NOT NULL DEFAULT '0',unassigned TEXT NOT NULL DEFAULT '0',pnl_reclassification TEXT NOT NULL DEFAULT '0',frozen INTEGER NOT NULL DEFAULT 0,checkpoint INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS exec_strategy(account TEXT NOT NULL,strategy TEXT NOT NULL,cash TEXT NOT NULL,fees TEXT NOT NULL DEFAULT '0',funding TEXT NOT NULL DEFAULT '0',PRIMARY KEY(account,strategy));
 CREATE TABLE IF NOT EXISTS exec_plan(account TEXT NOT NULL,id TEXT NOT NULL,sequence INTEGER NOT NULL,payload TEXT NOT NULL,PRIMARY KEY(account,id),UNIQUE(account,sequence));
@@ -77,7 +83,7 @@ CREATE INDEX IF NOT EXISTS exec_lot_active ON exec_lot(account,quantity) WHERE q
 CREATE INDEX IF NOT EXISTS exec_lot_active_order ON exec_lot(account,strategy,id) WHERE quantity<>0;
 CREATE TABLE IF NOT EXISTS exec_position(account TEXT NOT NULL,instrument TEXT NOT NULL,payload TEXT NOT NULL,PRIMARY KEY(account,instrument));
 CREATE TABLE IF NOT EXISTS exec_external_position(account TEXT NOT NULL,instrument TEXT NOT NULL,quantity INTEGER NOT NULL,payload TEXT NOT NULL,PRIMARY KEY(account,instrument));
-CREATE TABLE IF NOT EXISTS exec_event(account TEXT NOT NULL,id TEXT NOT NULL,kind TEXT NOT NULL,payload TEXT NOT NULL,checkpoint INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(account,id));
+CREATE TABLE IF NOT EXISTS exec_event(account TEXT NOT NULL,id TEXT NOT NULL,kind TEXT NOT NULL,payload TEXT NOT NULL,checkpoint INTEGER NOT NULL DEFAULT 0,order_id TEXT NOT NULL DEFAULT '',PRIMARY KEY(account,id));
 CREATE UNIQUE INDEX IF NOT EXISTS exec_event_checkpoint ON exec_event(account,checkpoint) WHERE checkpoint>0;
 CREATE INDEX IF NOT EXISTS exec_event_tail ON exec_event(account,checkpoint);
 ` + checkpointSchema + `
@@ -87,14 +93,12 @@ CREATE INDEX IF NOT EXISTS exec_ledger_lot_entry ON exec_ledger(account,strategy
 
 `
 
-
 func OpenStore(path string, key ledger.AccountKey) (*Store, error) {
 	// This default only fences processes sharing this host's temp directory.
 	// Deployments must configure a stable shared lease directory explicitly;
 	// neither variant provides a distributed or cross-host network fence.
 	return OpenStoreWithLeaseDir(path, key, filepath.Join(os.TempDir(), "banbot", "execution-owner"))
 }
-
 
 func OpenStoreWithLeaseDir(path string, key ledger.AccountKey, leaseDir string) (*Store, error) {
 	if err := key.Validate(); err != nil {
@@ -134,7 +138,7 @@ func OpenStoreWithLeaseDir(path string, key ledger.AccountKey, leaseDir string) 
 		if err := tx.QueryRow("SELECT max(version) FROM exec_schema").Scan(&version); err != nil {
 			return err
 		}
-		if version != 4 {
+		if version != schemaVersion {
 			return errors.New("execution: unsupported ledger schema version")
 		}
 		_, err := tx.Exec("INSERT OR IGNORE INTO exec_account(account,key_json) VALUES(?,?)", s.AccountID, string(body))
@@ -144,18 +148,33 @@ func OpenStoreWithLeaseDir(path string, key ledger.AccountKey, leaseDir string) 
 		release()
 		return nil, err
 	}
+	// Reads leave the write connection: the read pool is read-only WAL snapshots opened once the schema exists.
+	readOptions := url.Values{"mode": {"ro"}, "_pragma": {"busy_timeout(10000)"}}
+	readDb, err := sql.Open("sqlite", (&url.URL{Scheme: "file", Path: dbPath, RawQuery: readOptions.Encode()}).String())
+	if err != nil {
+		db.Close()
+		release()
+		return nil, err
+	}
+	readDb.SetMaxOpenConns(readPoolSize)
+	readDb.SetMaxIdleConns(readPoolSize)
+	s.readDb, s.readStmts = readDb, &stmtCache{db: readDb}
 	return s, nil
 }
 
+// readPoolSize bounds the concurrent read snapshots of one account store.
+const readPoolSize = 4
 
 func (s *Store) Account() ledger.AccountKey { return s.Key }
 
+// DurableCommits counts the write transactions this durable store has committed; each is one WAL sync.
+func (s *Store) DurableCommits() uint64 { return s.commits.Load() }
 
 // LatestPlanSequence is account wide; a strategy's own sequence must not be
 // reused as the sequence of a combined account plan. Empty stores return -1.
 func (s *Store) LatestPlanSequence(ctx context.Context) (int64, error) {
 	var sequence int64
-	err := s.Commit(ctx, func(tx *StoreTxn) error {
+	err := s.ReadRecord(ctx, func(tx *StoreTxn) error {
 		var err error
 		sequence, err = tx.Repo.PlanSequence()
 		return err
@@ -172,8 +191,14 @@ func (s *Store) Close() error {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		s.closed = true
+		s.readClosed.Store(true)
+		s.life.Lock() // joins the readers that started before the close
+		if s.readDb != nil {
+			s.closeErr = errors.Join(s.readStmts.close(), s.readDb.Close())
+		}
+		s.life.Unlock()
 		if s.Db != nil {
-			s.closeErr = errors.Join(s.stmts.close(), s.Db.Close())
+			s.closeErr = errors.Join(s.closeErr, s.stmts.close(), s.Db.Close())
 		}
 		if s.Memory != nil && s.Memory.History != nil {
 			s.closeErr = errors.Join(s.closeErr, s.Memory.History.Db.Close())
@@ -194,7 +219,6 @@ func (s *Store) BeginOwnerOperation() error {
 	s.Work.Add(1)
 	return nil
 }
-
 
 func (s *Store) Transaction(ctx context.Context, fn func(*sql.Tx) error) error {
 	s.mu.Lock()
@@ -240,9 +264,9 @@ func (s *Store) Transaction(ctx context.Context, fn func(*sql.Tx) error) error {
 	if err := tx.Commit(); err != nil {
 		return canceledRead(ctx, err)
 	}
+	s.commits.Add(1)
 	return nil // committed: a cancellation arriving afterwards does not undo it
 }
-
 
 func (s *Store) SavePlan(ctx context.Context, plan ledger.Plan) error {
 	if !ledger.CanonicalID(plan.ID) || plan.Sequence < 0 || plan.DecisionMS < 0 || plan.ExpiresMS <= plan.DecisionMS {
@@ -354,7 +378,6 @@ func (s *Store) SavePlan(ctx context.Context, plan ledger.Plan) error {
 	})
 }
 
-
 func (s *Store) PrepareOrder(ctx context.Context, order ledger.OrderIntent, nowMS int64) error {
 	if err := order.Instrument.CheckExecutionTime(nowMS); err != nil {
 		return err
@@ -381,7 +404,7 @@ func (s *Store) PrepareOrder(ctx context.Context, order ledger.OrderIntent, nowM
 		return errors.New("execution: allocation quantity must equal real order")
 	}
 	s.rememberInstrument(order.Instrument)
-	body, err := ledger.Payload(order)
+	body, err := s.orderDefinitionPayload(order)
 	if err != nil {
 		return err
 	}
@@ -390,7 +413,7 @@ func (s *Store) PrepareOrder(ctx context.Context, order ledger.OrderIntent, nowM
 	return s.Commit(ctx, func(tx *StoreTxn) error {
 		existing, err := tx.Repo.OrderDefinition(order.ID)
 		if err == nil {
-			if existing != body {
+			if !sameOrderDefinition(existing, body) {
 				return errors.New("execution: frozen order identity reused")
 			}
 			return nil
@@ -485,10 +508,18 @@ func (s *Store) PrepareOrder(ctx context.Context, order ledger.OrderIntent, nowM
 	})
 }
 
+// orderDefinitionPayload is the stored form of a frozen order: compact binary on a durable store, JSON on the
+// memory store (whose records are archived as JSON documents).
+func (s *Store) orderDefinitionPayload(order ledger.OrderIntent) (string, error) {
+	if s.Memory != nil {
+		return ledger.Payload(order)
+	}
+	return encodeOrderIntent(order)
+}
 
 func (s *Store) Plan(ctx context.Context, id string) (ledger.Plan, error) {
 	var plan ledger.Plan
-	err := s.Commit(ctx, func(tx *StoreTxn) error {
+	err := s.ReadRecord(ctx, func(tx *StoreTxn) error {
 		body, err := tx.Repo.Plan(id)
 		if err != nil {
 			return err
@@ -497,7 +528,6 @@ func (s *Store) Plan(ctx context.Context, id string) (ledger.Plan, error) {
 	})
 	return plan, err
 }
-
 
 func (s *Store) ReadOrder(ctx context.Context, db *StoreTxn, id string) (ledger.StoredOrder, error) {
 	var o ledger.StoredOrder
@@ -510,8 +540,21 @@ func (s *Store) ReadOrder(ctx context.Context, db *StoreTxn, id string) (ledger.
 	}
 	o.ClientID, o.ExchangeID, o.State, o.FilledSteps = row.ClientID, row.ExchangeID, row.State, row.Filled
 	o.ReportedFee, o.ReportedCost, o.Attempt, o.Generation = row.Fee, row.Cost, row.Attempt, row.Generation
-	if err := json.Unmarshal([]byte(row.Payload), &o.Intent); err != nil {
-		return o, err
+	if def, ok := db.defs[id]; ok {
+		o.Intent = def
+		o.Intent.Allocations = append([]ledger.FillAllocation(nil), def.Allocations...)
+		o.Intent.RequiresFilled = append([]string(nil), def.RequiresFilled...)
+	} else {
+		if o.Intent, err = decodeOrderIntent(row.Payload); err != nil {
+			return o, err
+		}
+		if db.defs == nil {
+			db.defs = make(map[string]ledger.OrderIntent)
+		}
+		def = o.Intent
+		def.Allocations = append([]ledger.FillAllocation(nil), o.Intent.Allocations...)
+		def.RequiresFilled = append([]string(nil), o.Intent.RequiresFilled...)
+		db.defs[id] = def
 	}
 	// the stored descriptor carries no rule set: re-bind it, or refuse a rule-derived one that is unbound
 	if o.Intent.Instrument, err = s.BoundInstrument(o.Intent.Instrument); err != nil {
@@ -534,14 +577,12 @@ func (s *Store) Order(ctx context.Context, id string) (ledger.StoredOrder, error
 	return order, err
 }
 
-
 func (s *Store) SetOrderState(tx *StoreTxn, id string, state ledger.RealOrderState) error {
 	if err := tx.Repo.SetOrderState(id, state); err != nil {
 		return err
 	}
 	return s.recordOrderState(tx, id)
 }
-
 
 func (s *Store) recordOrderState(tx *StoreTxn, id string) error {
 	order, err := s.ReadOrder(context.Background(), tx, id)

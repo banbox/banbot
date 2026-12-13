@@ -262,12 +262,12 @@ if err != nil {
 if err = profile.Load(resolver, overlayYAML); err != nil { // overlay by name, or derive with extends
 	return err
 }
-catalog.SetRuleProfiles(resolver, nil) // catalog is the runtime's *orm.Catalog
+catalog.SetRuleProfiles(resolver, nil) // catalog is the runtime's *catalog.Catalog
 ```
 
 Notes:
 
-- Build the resolver with `profile.NewResolver()`; `orm.EmbeddedRuleResolver()` is shared by the whole process and must never be loaded into.
+- Build the resolver with `profile.NewResolver()`; `catalog.EmbeddedRuleResolver()` is shared by the whole process and must never be loaded into.
 - The second argument of `SetRuleProfiles` chooses the profile of an instrument; `nil` keeps "the `profile` of the instrument's market". Because the configuration accepts embedded profile names only, a profile derived with `extends` can only be used through a selection function you pass yourself; an overlay by name has no such restriction.
 - This only affects the paths that resolve rules through the instrument catalog.
 

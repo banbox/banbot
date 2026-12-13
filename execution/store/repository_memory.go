@@ -13,7 +13,6 @@ import (
 	"github.com/banbox/banbot/execution/ledger"
 )
 
-
 // memRepo implements repository over process-local records for one transaction. Staged changes are journaled
 // in undo and rolled back on error; changed records optionally reach the cold history file on commit
 // (storage_history.go). Domain validation of references and uniqueness lives in validateRecord.
@@ -25,7 +24,6 @@ type memRepo struct {
 	changed   map[historyRecordKey]bool
 	recordErr error
 }
-
 
 func (m *memRepo) lookup(kind recordKind, a, b string) (memoryRecord, error) {
 	if err := m.ctx.Err(); err != nil {
@@ -41,7 +39,6 @@ func (m *memRepo) lookup(kind recordKind, a, b string) (memoryRecord, error) {
 	return r, nil
 }
 
-
 func (m *memRepo) put(kind recordKind, r memoryRecord, conflict recordConflict, update func(*memoryRecord)) error {
 	if err := m.ctx.Err(); err != nil {
 		return err
@@ -54,7 +51,6 @@ func (m *memRepo) put(kind recordKind, r memoryRecord, conflict recordConflict, 
 	return err
 }
 
-
 func (m *memRepo) update(kind recordKind, a, b string, update func(*memoryRecord)) error {
 	if err := m.ctx.Err(); err != nil {
 		return err
@@ -66,9 +62,7 @@ func (m *memRepo) update(kind recordKind, a, b string, update func(*memoryRecord
 	return err
 }
 
-
 func (m *memRepo) mine(r memoryRecord) bool { return r.Account == m.account }
-
 
 func (m *memRepo) list(kind recordKind, pred func(memoryRecord) bool) ([]memoryRecord, error) {
 	if err := m.ctx.Err(); err != nil {
@@ -78,7 +72,6 @@ func (m *memRepo) list(kind recordKind, pred func(memoryRecord) bool) ([]memoryR
 	return rs, m.recordErr
 }
 
-
 func (m *memRepo) text(kind recordKind, a, b string, pick func(memoryRecord) string) (string, error) {
 	r, err := m.lookup(kind, a, b)
 	if err != nil {
@@ -87,12 +80,9 @@ func (m *memRepo) text(kind recordKind, a, b string, pick func(memoryRecord) str
 	return pick(r), nil
 }
 
-
 func payloadOf(r memoryRecord) string { return r.Payload }
 
-
 func (m *memRepo) account1() (memoryRecord, error) { return m.lookup(recordsAccount, "", "") }
-
 
 func parseDecs(texts ...string) ([]dnum.Dec, error) {
 	out := make([]dnum.Dec, len(texts))
@@ -105,7 +95,6 @@ func parseDecs(texts ...string) ([]dnum.Dec, error) {
 	}
 	return out, nil
 }
-
 
 // ---- account
 
@@ -183,7 +172,6 @@ func (m *memRepo) SetAccountGenesis(cash, unassigned, reclassification dnum.Dec)
 	})
 }
 
-
 // ---- strategies
 
 func (m *memRepo) StrategyCash(strategy ledger.StrategyID) (dnum.Dec, error) {
@@ -239,7 +227,6 @@ func (m *memRepo) StrategyTotals(strategy ledger.StrategyID) (dnum.Dec, dnum.Dec
 func (m *memRepo) SetStrategyTotals(strategy ledger.StrategyID, fees, funding dnum.Dec) error {
 	return m.update(recordsStrategy, string(strategy), "", func(r *memoryRecord) { r.Fees, r.Funding = fees.String(), funding.String() })
 }
-
 
 // ---- orders
 
@@ -395,7 +382,6 @@ func (m *memRepo) RecoveryOrderIDs(after string, limit int) ([]string, error) {
 	return ids, m.recordErr
 }
 
-
 // ---- allocations
 
 func (m *memRepo) AllocationFilled(orderID, id string) (int64, error) {
@@ -419,9 +405,7 @@ func (m *memRepo) InsertInternalAllocation(eventID, intentID string, steps int64
 	return m.put(recordsInternalAllocation, memoryRecord{EventId: eventID, IntentId: intentID, Steps: steps}, insertRecord, nil)
 }
 
-
 type intentSum uint8
-
 
 const (
 	sumFilled intentSum = iota
@@ -429,7 +413,6 @@ const (
 	sumConsumed
 	sumAllocated
 )
-
 
 func (m *memRepo) intentSteps(intentID string, mode intentSum) (int64, error) {
 	if err := m.ctx.Err(); err != nil {
@@ -495,7 +478,6 @@ func (m *memRepo) AllocatedSteps(intentID string) (int64, error) {
 	return m.intentSteps(intentID, sumAllocated)
 }
 
-
 // ---- lots and positions
 
 func (m *memRepo) Lot(strategy ledger.StrategyID, id ledger.VirtualLotID) (string, error) {
@@ -560,7 +542,10 @@ func (m *memRepo) LotEntryAt(strategy ledger.StrategyID, lot ledger.VirtualLotID
 
 func (m *memRepo) LotEntrySteps(strategy ledger.StrategyID, lot ledger.VirtualLotID, buy bool) (int64, error) {
 	var total int64
-	err := m.entryFills(strategy, lot, buy, func(r memoryRecord) (err error) { total, err = ledger.CheckedSteps(total, ledger.AbsSteps(r.Quantity)); return })
+	err := m.entryFills(strategy, lot, buy, func(r memoryRecord) (err error) {
+		total, err = ledger.CheckedSteps(total, ledger.AbsSteps(r.Quantity))
+		return
+	})
 	return total, err
 }
 
@@ -610,12 +595,15 @@ func (m *memRepo) CountExternalPositions() (int64, error) {
 	return int64(len(rs)), err
 }
 
-
 // ---- events
 
 func (m *memRepo) Event(id string) (string, string, error) {
 	r, err := m.lookup(RecordsEvent, id, "")
 	return r.Kind, r.Payload, err
+}
+
+func (m *memRepo) InsertOrderEvent(id, kind, payload, _ string) error {
+	return m.InsertEvent(id, kind, payload)
 }
 
 func (m *memRepo) InsertEvent(id, kind, payload string) error {
@@ -702,7 +690,6 @@ func (m *memRepo) EventPostings(eventID string) ([]PostingRow, error) {
 	return out, nil
 }
 
-
 // ---- checkpoints
 
 func (m *memRepo) StrategyCheckpoint(strategy ledger.StrategyID, name string) (string, error) {
@@ -754,7 +741,6 @@ func (m *memRepo) PutProjection(name string, checkpoint int64) error {
 	r := memoryRecord{Kind: "projection", Name: name, Checkpoint: checkpoint}
 	return m.put(recordsCheckpoint, r, replaceRecord, func(old *memoryRecord) { old.Checkpoint = checkpoint })
 }
-
 
 // ---- plans
 
@@ -810,7 +796,6 @@ func (m *memRepo) InsertPlanMembership(planID, intentID string) error {
 	return m.put(recordsPlanIntent, memoryRecord{PlanId: planID, IntentId: intentID}, insertRecord, nil)
 }
 
-
 // ---- migrations
 
 func (m *memRepo) TableExists(string) (bool, error) { return m.memory.migrationEnabled, nil }
@@ -859,7 +844,6 @@ func (m *memRepo) LegacySource(strategy ledger.StrategyID, lot ledger.VirtualLot
 func (m *memRepo) InsertLegacySource(migrationID string, strategy ledger.StrategyID, lot ledger.VirtualLotID, payload string) error {
 	return m.put(recordsLegacySource, memoryRecord{MigrationId: migrationID, Strategy: string(strategy), Lot: string(lot), Payload: payload}, insertRecord, nil)
 }
-
 
 // ---- paper archive (memory history only)
 

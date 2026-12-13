@@ -8,7 +8,6 @@ import (
 	"github.com/banbox/banbot/execution/dnum"
 )
 
-
 // Incremental account valuation.
 //
 // ValueFull prices every held position on every call. A host that valued the account on each bar of a
@@ -30,7 +29,6 @@ import (
 // VerifyValue makes every tracked Value compare itself with ValueFull and panic on a difference.
 var VerifyValue = os.Getenv("BANBOT_VERIFY_VALUE") != ""
 
-
 // valEnt is the contribution of one held instrument, in its settlement currency.
 type valEnt struct {
 	cur                             string
@@ -43,12 +41,10 @@ type valEnt struct {
 	under                           string // underlying a short option depends on
 }
 
-
 type valSum struct {
 	held, unreal, init, maint, accr dnum.Dec
 	n                               int // entries with at least one nonzero amount: they need an FX rate
 }
-
 
 type valAgg struct {
 	ents    map[string]*valEnt
@@ -60,18 +56,15 @@ type valAgg struct {
 	deps    map[string]map[string]struct{} // underlying -> short options valued with it
 }
 
-
 func newValAgg() *valAgg {
 	return &valAgg{ents: map[string]*valEnt{}, cur: map[string]*valSum{}, dirty: map[string]struct{}{}, miss: map[string]string{},
 		unknown: map[string]struct{}{}, bonds: map[string]struct{}{}, deps: map[string]map[string]struct{}{}}
 }
 
-
 // TrackMarks turns on incremental valuation for Value. The caller promises that Value is always given the same
 // marks, that it reports every change of a mark with MarkMoved before the next Value, and that nothing but the
 // Book's own events changes the positions.
 func (b *Book) TrackMarks() { b.track = true }
-
 
 // MarkMoved reports that the mark of an instrument changed (or that of the underlying of an option).
 func (b *Book) MarkMoved(id string) {
@@ -87,14 +80,12 @@ func (b *Book) MarkMoved(id string) {
 	}
 }
 
-
 // touchValue notes that the position of id changed.
 func (b *Book) touchValue(id string) {
 	if b.agg != nil {
 		b.agg.dirty[id] = struct{}{}
 	}
 }
-
 
 // touchUndone notes every position the finished event touched. Called while the undo list is still filled.
 func (b *Book) touchUndone() {
@@ -106,7 +97,6 @@ func (b *Book) touchUndone() {
 	}
 }
 
-
 func (a *valAgg) sumOf(cur string) *valSum {
 	s := a.cur[cur]
 	if s == nil {
@@ -115,7 +105,6 @@ func (a *valAgg) sumOf(cur string) *valSum {
 	}
 	return s
 }
-
 
 // withdraw removes the contribution of an entry from the sums and the side indexes.
 func (a *valAgg) withdraw(id string, e *valEnt) {
@@ -147,14 +136,12 @@ func (a *valAgg) withdraw(id string, e *valEnt) {
 	*e = valEnt{}
 }
 
-
 func subNonZero(a, b dnum.Dec) dnum.Dec {
 	if b.IsZero() {
 		return a
 	}
 	return a.Sub(b)
 }
-
 
 // refresh re-prices the entries that changed.
 func (b *Book) refreshValue(marks Marks) error {
@@ -178,7 +165,6 @@ func (b *Book) refreshValue(marks Marks) error {
 	}
 	return firstErr
 }
-
 
 // revalue recomputes the entry of one instrument; it mirrors the loop body of ValueFull.
 func (b *Book) revalue(a *valAgg, id string, marks Marks) error {
@@ -255,7 +241,6 @@ func (b *Book) revalue(a *valAgg, id string, marks Marks) error {
 	}
 	return nil
 }
-
 
 // valueTracked is Value for a Book that TrackMarks.
 func (b *Book) valueTracked(marks Marks, fx FXRates) (AccountValue, error) {
@@ -349,14 +334,12 @@ func (b *Book) valueTracked(marks Marks, fx FXRates) (AccountValue, error) {
 	return v, nil
 }
 
-
 func mulNonZero(a, r dnum.Dec) dnum.Dec {
 	if a.IsZero() {
 		return a
 	}
 	return a.Mul(r)
 }
-
 
 func (b *Book) verifyValue(got AccountValue, marks Marks, fx FXRates) {
 	want, err := b.ValueFull(marks, fx)
@@ -367,7 +350,6 @@ func (b *Book) verifyValue(got AccountValue, marks Marks, fx FXRates) {
 		panic("execution: tracked account value differs from the full one: " + diff)
 	}
 }
-
 
 // DiffValues describes how two account values differ (amounts compared by value, lists in order), "" when equal.
 func DiffValues(a, b AccountValue) string {

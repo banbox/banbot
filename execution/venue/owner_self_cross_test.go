@@ -8,7 +8,6 @@ import (
 	"github.com/banbox/banbot/execution/ledger"
 )
 
-
 // Grid shape: one strategy, two lots on one instrument. Lot one holds a long
 // with a stop; lot two rests a buy limit below. A price gap crosses both in one
 // autonomous tick, so the plan has a sell reduction and a buy entry of the
@@ -35,7 +34,6 @@ func selfCrossGridTick(t *testing.T) (*account.SharedAccountBorrow, error) {
 	price = "89"
 	return b, b.AdvancePendingExecution(ctx, 14)
 }
-
 
 // The tick succeeds without freezing the account: the stop of lot-1 is kept and
 // the opposite-side entry of lot-2 is sequenced to a later tick (see

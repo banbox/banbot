@@ -10,7 +10,6 @@ import (
 	"github.com/banbox/banexg"
 )
 
-
 func TestBanexgNormalizedInstrumentPreservesUnitsAndVersion(t *testing.T) {
 	market := &banexg.Market{ID: "BTCUSDTPERP", Symbol: "BTC/USDT:USDT", Contract: true, Linear: true, Swap: true, Settle: "USDT", ContractSize: 2, Precision: &banexg.Precision{Amount: 0.001, ModeAmount: banexg.PrecModeTickSize, Price: 2, ModePrice: banexg.PrecModeDecimalPlace}, Limits: banexg.MarketLimits{Amount: banexg.LimitRange{Min: 0.0015}, Cost: banexg.LimitRange{Min: 5}}}
 	currency := &banexg.Currency{Code: "USDT", Precision: 8, PrecMode: banexg.PrecModeDecimalPlace}
@@ -58,13 +57,11 @@ func TestBanexgNormalizedInstrumentPreservesUnitsAndVersion(t *testing.T) {
 	}
 }
 
-
 func testBanexgRules(profile string) BanexgRules {
 	return BanexgRules{Venue: "testvenue", Calendar: profile, Resolve: func(spec *rule.Spec) (*rule.RuleSet, error) {
 		return bookResolver.Resolve(profile, spec)
 	}}
 }
-
 
 // Every asset class builds from venue metadata through exg.RuleSpec and the injected resolver; the valuation
 // model, lot rules and settlement currency come from the rule set.
@@ -134,7 +131,6 @@ func TestBanexgInstrumentForEveryAssetClass(t *testing.T) {
 		})
 	}
 }
-
 
 // An order on a two-sided instrument names the position it opens or reduces: opening buys long and sells short, a
 // reducing order (an offset other than open, or reduce-only) sells long and buys short; other instruments name none.

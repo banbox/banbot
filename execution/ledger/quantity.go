@@ -8,7 +8,6 @@ import (
 	"github.com/banbox/banbot/execution/dnum"
 )
 
-
 // QuantitySteps shrinks toward zero to integral lot-step units. No float
 // tolerance is used; callers convert venue floats only at the adapter boundary.
 func QuantitySteps(quantity, step dnum.Dec) (int64, error) {
@@ -22,7 +21,6 @@ func QuantitySteps(quantity, step dnum.Dec) (int64, error) {
 	}
 	return n.Int64(), nil
 }
-
 
 // AllocateSteps allocates positive fill units proportionally to frozen positive
 // demands. Whole-unit remainders go in stable identity order, independent of map

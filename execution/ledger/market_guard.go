@@ -6,7 +6,6 @@ import (
 	"github.com/banbox/banbot/rule"
 )
 
-
 // MarketState is what a simulated matcher is told about an instrument at the moment it matches. Every field
 // comes from the caller's data (the bar's limit_up / limit_down columns, the instrument status of the day,
 // the calendar session at the matching time); the matcher reads no clock and no exchange name.
@@ -18,7 +17,6 @@ type MarketState struct {
 	Session      string
 	OutOfSession bool
 }
-
 
 // SessionState fills the session part of a MarketState from a calendar. A nil calendar leaves it unknown.
 func (m MarketState) SessionState(cal *calendar.Calendar, atMS int64) MarketState {
@@ -33,13 +31,11 @@ func (m MarketState) SessionState(cal *calendar.Calendar, atMS int64) MarketStat
 	return m
 }
 
-
 // BarLimits reads the day's price band from a series row: the limit_up / limit_down extension columns of
 // DataSeries.Values. Missing or non-numeric columns leave that side unknown.
 func BarLimits(values map[string]any) (limitUp, limitDown float64) {
 	return valueFloat(values["limit_up"]), valueFloat(values["limit_down"])
 }
-
 
 func valueFloat(v any) float64 {
 	switch n := v.(type) {
@@ -57,10 +53,8 @@ func valueFloat(v any) float64 {
 	return 0
 }
 
-
 // FillVerdict is a matcher guard's decision about one would-be fill.
 type FillVerdict uint8
-
 
 const (
 	FillAllowed  FillVerdict = iota
@@ -68,13 +62,11 @@ const (
 	FillRefused              // the order cannot be accepted at all (suspended, close-only)
 )
 
-
 // Guard codes beyond the rule.Reason codes.
 const (
 	GuardOutOfSession = "out_of_session"
 	GuardAuction      = "auction"
 )
-
 
 // GuardFill decides whether a simulated fill of the instrument on side at price may happen in state.
 // Instruments without a rule set are always allowed. The code is a rule.Reason code or a Guard* code.
@@ -112,7 +104,6 @@ func (i Instrument) GuardFill(side OrderSide, opening bool, price float64, state
 	}
 	return FillAllowed, ""
 }
-
 
 // LiquidationDue is the rule-driven liquidation test for one account valuation: only margined positions
 // can be liquidated, and only against the maintenance margin their rule sets declare. A cash account

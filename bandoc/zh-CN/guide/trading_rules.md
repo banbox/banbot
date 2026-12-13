@@ -262,12 +262,12 @@ if err != nil {
 if err = profile.Load(resolver, overlayYAML); err != nil { // 同名叠加或 extends 派生
 	return err
 }
-catalog.SetRuleProfiles(resolver, nil) // catalog 是运行时的 *orm.Catalog
+catalog.SetRuleProfiles(resolver, nil) // catalog 是运行时的 *catalog.Catalog
 ```
 
 注意：
 
-- 必须用 `profile.NewResolver()` 新建解析器；`orm.EmbeddedRuleResolver()` 是进程内共享的，不要向它 `Load`。
+- 必须用 `profile.NewResolver()` 新建解析器；`catalog.EmbeddedRuleResolver()` 是进程内共享的，不要向它 `Load`。
 - `SetRuleProfiles` 的第二个参数决定品种使用哪个 profile，传 `nil` 保持"取品种所属市场的 `profile`"。由于配置只接受内置 profile 名，`extends` 派生的新 profile 只能通过自己传入的选择函数使用；同名叠加不受此限制。
 - 这只影响通过品种目录解析规则的路径。
 

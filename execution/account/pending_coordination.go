@@ -10,7 +10,6 @@ import (
 	"github.com/banbox/banbot/execution/ledger"
 )
 
-
 // CoordinatePending advances execution-owned state and returns strategy-scoped
 // absolute targets. It runs inside the account serialization boundary; all
 // cancellation final fills precede construction of replacement targets.

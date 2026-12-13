@@ -13,7 +13,6 @@ import (
 	"github.com/banbox/banbot/rule"
 )
 
-
 // SettleEmitter turns time, market data and reference data into the ledger events a Book (or a Store) needs
 // besides trades: trading-day rolls per calendar, daily mark-to-market of futures, perpetual funding,
 // overnight swap, corporate actions (dividend at the ex-date and its payment, split, rights issue), expiry
@@ -28,8 +27,8 @@ import (
 // It is not safe for concurrent use: drive it from the account's serial section.
 type SettleEmitter struct {
 	Insts map[string]*settleInst `json:"-"`
-	Cals  map[string]*settleCal `json:"-"`
-	calID []string // sorted, for a deterministic order
+	Cals  map[string]*settleCal  `json:"-"`
+	calID []string               // sorted, for a deterministic order
 	queue settleQueue
 	seq   uint64
 	// Holdings, when set, tells whether the account holds the instrument (long and short quantity in steps).
@@ -42,7 +41,6 @@ type SettleEmitter struct {
 	// of an expiring option that is not traded): the last close at or before atMS. nil: only observed prices.
 	Fixing func(instrument string, atMS int64) (price float64, ok bool)
 }
-
 
 // SettleInstrument is what the emitter needs of an instrument.
 type SettleInstrument struct {
@@ -61,7 +59,6 @@ type SettleInstrument struct {
 	Option *EuropeanOption
 }
 
-
 type settleInst struct {
 	SettleInstrument
 	settle    rule.Settlement
@@ -74,7 +71,6 @@ type settleInst struct {
 	swapShort float64
 	terminal  bool
 }
-
 
 type settleCal struct {
 	id      string
@@ -90,15 +86,12 @@ type settleCal struct {
 	insts   []*settleInst
 }
 
-
 type settleItem struct {
 	ev  BookEvent
 	seq uint64
 }
 
-
 type settleQueue []settleItem
-
 
 func (q settleQueue) Len() int { return len(q) }
 
@@ -111,7 +104,7 @@ func (q settleQueue) Less(i, j int) bool {
 
 func (q settleQueue) Swap(i, j int) { q[i], q[j] = q[j], q[i] }
 
-func (q *settleQueue) Push(x any)   { *q = append(*q, x.(settleItem)) }
+func (q *settleQueue) Push(x any) { *q = append(*q, x.(settleItem)) }
 
 func (q *settleQueue) Pop() any {
 	old := *q
@@ -121,12 +114,10 @@ func (q *settleQueue) Pop() any {
 	return it
 }
 
-
 // NewSettleEmitter creates an empty emitter.
 func NewSettleEmitter() *SettleEmitter {
 	return &SettleEmitter{Insts: map[string]*settleInst{}, Cals: map[string]*settleCal{}}
 }
-
 
 // Track registers an instrument (idempotent; a later call replaces the descriptor and keeps observations).
 // A dated contract's expiry and a delisting time are scheduled.
@@ -191,7 +182,6 @@ func (e *SettleEmitter) Track(inst SettleInstrument) {
 	}
 }
 
-
 // SetDelist sets the delisting time of a registered instrument and schedules its delist event (see Track).
 func (e *SettleEmitter) SetDelist(id string, delistMS int64) {
 	if si := e.Insts[id]; si != nil {
@@ -201,10 +191,8 @@ func (e *SettleEmitter) SetDelist(id string, delistMS int64) {
 	}
 }
 
-
 // Tracked reports whether the instrument is registered.
 func (e *SettleEmitter) Tracked(id string) bool { _, ok := e.Insts[id]; return ok }
-
 
 // SetRolled seeds the last trading day the ledger already rolled for a calendar (Book.TradingDay), so that a
 // restarted host continues after it.
@@ -217,7 +205,6 @@ func (e *SettleEmitter) SetRolled(calendarID string, day int32) {
 	}
 }
 
-
 // SetRolledAt is SetRolled for a restart at nowMS: a day still in progress keeps its end-of-day mark to market
 // pending (the previous process may not have emitted it; identities absorb a repeat), a day that ended is not
 // marked again.
@@ -227,7 +214,6 @@ func (e *SettleEmitter) SetRolledAt(calendarID string, day int32, nowMS int64) {
 		c.marked = false
 	}
 }
-
 
 // ObserveBar records the close and, when the row carries one, the settlement price of a finished bar.
 // values is the bar's DataSeries.Values row; endMS its end.
@@ -246,7 +232,6 @@ func (e *SettleEmitter) ObserveBar(id string, endMS int64, values map[string]any
 	}
 }
 
-
 // ObserveFill records the price of a fill. It is the funding mark of an instrument that has no observed close
 // yet (its first position opened in the bar that registered it), and is otherwise ignored: it is not a close
 // (LastPrice and valuation do not see it).
@@ -256,14 +241,12 @@ func (e *SettleEmitter) ObserveFill(id string, price float64) {
 	}
 }
 
-
 // ObservePrice records a last price without a bar (a live mark or ticker).
 func (e *SettleEmitter) ObservePrice(id string, atMS int64, price float64) {
 	if si := e.Insts[id]; si != nil && price > 0 && atMS >= si.closeMS {
 		si.close, si.closeMS = price, atMS
 	}
 }
-
 
 // ObserveSettle records the settlement price of the trading day that contains the bar ending at endMS, for
 // callers that feed prices without the bar's value row (ObservePrice).
@@ -275,7 +258,6 @@ func (e *SettleEmitter) ObserveSettle(id string, endMS int64, settle float64) {
 	}
 }
 
-
 // CloseRef is the cell LastPrice reads for a tracked instrument (nil when the id is not tracked). It stays valid
 // while the instrument is tracked, so a per-bar reader can skip the id lookup.
 func (e *SettleEmitter) CloseRef(id string) *float64 {
@@ -285,7 +267,6 @@ func (e *SettleEmitter) CloseRef(id string) *float64 {
 	return nil
 }
 
-
 // LastPrice is the last observed close of an instrument, 0 when none.
 func (e *SettleEmitter) LastPrice(id string) float64 {
 	if si := e.Insts[id]; si != nil {
@@ -293,7 +274,6 @@ func (e *SettleEmitter) LastPrice(id string) float64 {
 	}
 	return 0
 }
-
 
 // ObserveFunding schedules a perpetual funding settlement at atMS with rate (longs pay a positive rate).
 // mark is the mark price of the settlement; 0 uses the last observed close when the event is emitted.
@@ -310,7 +290,6 @@ func (e *SettleEmitter) ObserveFunding(id string, atMS int64, rate, mark float64
 	e.Schedule(ev)
 }
 
-
 // SetSwap sets the overnight financing of an instrument per quantity unit and night, for long and short
 // positions (positive credits the account). It is charged at every trading-day roll of the instrument's
 // calendar until changed; zero for both turns it off.
@@ -319,7 +298,6 @@ func (e *SettleEmitter) SetSwap(id string, perUnitLong, perUnitShort float64) {
 		si.swapLong, si.swapShort = perUnitLong, perUnitShort
 	}
 }
-
 
 // CorpAction is a corporate action in ledger terms (the data layer's corp_action row).
 type CorpAction struct {
@@ -333,7 +311,6 @@ type CorpAction struct {
 	TaxRate    float64 // withholding tax on the dividend, 0 = none
 }
 
-
 // Corporate action types of CorpAction.Type (the names of the data layer).
 const (
 	CorpDividend = "dividend"
@@ -341,13 +318,11 @@ const (
 	CorpRights   = "rights"
 )
 
-
 // CorpEventSource supplies corporate actions with an ex time in (afterMS, untilMS]. A host without a push
 // feed of ex-date events implements it over its corp_action store and calls LoadCorpActions.
 type CorpEventSource interface {
 	CorpActions(instrument string, afterMS, untilMS int64) ([]CorpAction, error)
 }
-
 
 // LoadCorpActions schedules the corporate actions of every tracked instrument from a source.
 func (e *SettleEmitter) LoadCorpActions(src CorpEventSource, afterMS, untilMS int64) error {
@@ -368,7 +343,6 @@ func (e *SettleEmitter) LoadCorpActions(src CorpEventSource, afterMS, untilMS in
 	}
 	return nil
 }
-
 
 // AddCorpAction schedules one corporate action at its ex time: a dividend becomes a Dividend event and a
 // DividendPay at the pay time, a split a Split event (fractions cashed at the last close before the ex
@@ -409,7 +383,6 @@ func (e *SettleEmitter) AddCorpAction(a CorpAction) {
 	}
 }
 
-
 // AddCoupon schedules a bond interest payment of perUnit per quantity unit.
 func (e *SettleEmitter) AddCoupon(id string, atMS int64, perUnit float64, currency string) {
 	if id == "" || atMS <= 0 || !(perUnit > 0) {
@@ -418,7 +391,6 @@ func (e *SettleEmitter) AddCoupon(id string, atMS int64, perUnit float64, curren
 	e.Schedule(BookEvent{ID: "coupon:" + id + ":" + strconv.FormatInt(atMS, 10), Kind: EventCoupon, AtMS: atMS, Instrument: id,
 		Currency: currency, PerUnit: dnum.NewFromFloat(perUnit)})
 }
-
 
 // Schedule queues a ready ledger event for its AtMS. Events of one time keep their scheduling order.
 func (e *SettleEmitter) Schedule(ev BookEvent) {
@@ -429,13 +401,11 @@ func (e *SettleEmitter) Schedule(ev BookEvent) {
 	heap.Push(&e.queue, settleItem{ev: ev, seq: e.seq})
 }
 
-
 // midnight is the local midnight that begins date in the calendar's time zone.
 func (c *settleCal) Midnight(date int32) int64 {
 	y, m, d := int(date/10000), int(date/100%100), int(date%100)
 	return time.Date(y, time.Month(m), d, 0, 0, 0, 0, c.loc).UnixMilli()
 }
-
 
 func (e *SettleEmitter) endOfDay(c *settleCal, date int32) int64 {
 	if c.cal.Is24x7() {
@@ -446,7 +416,6 @@ func (e *SettleEmitter) endOfDay(c *settleCal, date int32) int64 {
 	}
 	return 0
 }
-
 
 // startOfDay is when the trading day begins: its first session or its local midnight, whichever is earlier.
 func (e *SettleEmitter) startOfDay(c *settleCal, date int32) int64 {
@@ -460,12 +429,10 @@ func (e *SettleEmitter) startOfDay(c *settleCal, date int32) int64 {
 	return start
 }
 
-
 func nextDate(date int32) int32 {
 	t := time.Date(int(date/10000), time.Month(date/100%100), int(date%100)+1, 0, 0, 0, 0, time.UTC)
 	return int32(t.Year()*10000 + int(t.Month())*100 + t.Day())
 }
-
 
 // findNext locates the trading day after c.day.
 func (e *SettleEmitter) findNext(c *settleCal) {
@@ -482,7 +449,6 @@ func (e *SettleEmitter) findNext(c *settleCal) {
 	}
 }
 
-
 func (e *SettleEmitter) held(id string) bool {
 	if e.Holdings == nil {
 		return true
@@ -491,13 +457,11 @@ func (e *SettleEmitter) held(id string) bool {
 	return long != 0 || short != 0
 }
 
-
 func (e *SettleEmitter) skip(kind EventKind, id string, atMS int64, reason string) {
 	if e.Skipped != nil {
 		e.Skipped(kind, id, atMS, reason)
 	}
 }
-
 
 // markDay emits the daily mark-to-market of calendar c's instruments for c.day.
 func (e *SettleEmitter) markDay(c *settleCal, emit func(BookEvent) error) error {
@@ -525,7 +489,6 @@ func (e *SettleEmitter) markDay(c *settleCal, emit func(BookEvent) error) error 
 	}
 	return nil
 }
-
 
 func (e *SettleEmitter) rollDay(c *settleCal, emit func(BookEvent) error) error {
 	day, at := c.nextDay, c.nextMS
@@ -556,7 +519,6 @@ func (e *SettleEmitter) rollDay(c *settleCal, emit func(BookEvent) error) error 
 	return nil
 }
 
-
 // start establishes the calendar's current trading day at the first Advance.
 func (e *SettleEmitter) start(c *settleCal, nowMS int64, emit func(BookEvent) error) error {
 	c.started = true
@@ -582,12 +544,10 @@ func (e *SettleEmitter) start(c *settleCal, nowMS int64, emit func(BookEvent) er
 	return e.rollDay(c, emit)
 }
 
-
 func localDate(ms int64, loc *time.Location) int32 {
 	t := time.UnixMilli(ms).In(loc)
 	return int32(t.Year()*10000 + int(t.Month())*100 + t.Day())
 }
-
 
 // NextMS is the time of the earliest event the emitter knows it will have to emit (a day boundary or a
 // scheduled event), 0 when none. A host uses it to skip Advance while nothing is due.
@@ -612,7 +572,6 @@ func (e *SettleEmitter) NextMS() int64 {
 	}
 	return next
 }
-
 
 // Advance emits, in time order, every event due at or before nowMS. emit applies an event to the ledger; an
 // error stops the advance and is returned (the event stays due and is emitted again by the next Advance —
@@ -664,7 +623,6 @@ func (e *SettleEmitter) Advance(nowMS int64, emit func(BookEvent) error) error {
 	}
 }
 
-
 // AdvanceFunding emits, in time order, the scheduled funding settlements of one instrument due at or before
 // nowMS and leaves every other event queued. A host whose fills are dated inside a bar calls it before it
 // books a fill at nowMS: the settlements the position was held through are charged to the position as it was
@@ -690,7 +648,6 @@ func (e *SettleEmitter) AdvanceFunding(id string, nowMS int64, emit func(BookEve
 	}
 	return err
 }
-
 
 // emitScheduled completes a scheduled event with the prices it needs and emits it.
 func (e *SettleEmitter) emitScheduled(ev BookEvent, emit func(BookEvent) error) error {
@@ -777,7 +734,6 @@ func (e *SettleEmitter) emitScheduled(ev BookEvent, emit func(BookEvent) error) 
 	return nil
 }
 
-
 // scheduleBond queues the coupons and the redemption of a bond. With recordDays > 0 a coupon is declared that
 // many calendar days before its pay date (the record or ex-date) and paid on the pay date. The final coupon
 // precedes the redemption at the maturity date.
@@ -801,7 +757,6 @@ func (e *SettleEmitter) scheduleBond(id string, b *BondTerms, recordDays int) {
 	e.Schedule(BookEvent{ID: "redeem:" + id, Kind: EventRedeem, AtMS: b.MaturityAtMS(), Instrument: id, Price: dnum.NewFromInt(100)})
 }
 
-
 // fixingOf is the price of an instrument the emitter observed, else the Fixing hook's.
 func (e *SettleEmitter) fixingOf(id string, atMS int64) (float64, bool) {
 	if si := e.Insts[id]; si != nil {
@@ -816,7 +771,6 @@ func (e *SettleEmitter) fixingOf(id string, atMS int64) (float64, bool) {
 	}
 	return 0, false
 }
-
 
 // emitOptionEnd settles the end of an option's life with the underlying's price at its expiry:
 //

@@ -7,7 +7,7 @@ import (
 // barHoles returns the ranges of [startMS, endMS), by bar label, where a series with the bars at barTimes
 // (ascending labels of timeframe tfMS) lacks bars the calendar expects. Time outside trading sessions holds no
 // expected bar and is never a hole. On an always-open calendar this is the plain fixed-step scan.
-func barHoles(cal *calendar.Calendar, barTimes []int64, tfMS, startMS, endMS int64) []MSRange {
+func BarHoles(cal *calendar.Calendar, barTimes []int64, tfMS, startMS, endMS int64) []MSRange {
 	holes := make([]MSRange, 0)
 	cur := startMS
 	for _, barTime := range barTimes {
@@ -25,13 +25,13 @@ func barHoles(cal *calendar.Calendar, barTimes []int64, tfMS, startMS, endMS int
 	if cur < endMS {
 		holes = append(holes, MSRange{Start: cur, Stop: endMS})
 	}
-	return expectedHoles(cal, tfMS, holes)
+	return ExpectedHoles(cal, tfMS, holes)
 }
 
 // expectedHoles keeps the parts of candidate holes (ranges by bar label) in which the calendar expects bars
 // and moves their start to the first expected bar. On a calendar whose holidays are unknown (expanded from
 // session templates) a trading day that is missing as a whole is not a hole: it was most likely a holiday.
-func expectedHoles(cal *calendar.Calendar, tfMS int64, holes []MSRange) []MSRange {
+func ExpectedHoles(cal *calendar.Calendar, tfMS int64, holes []MSRange) []MSRange {
 	if cal.Full() || len(holes) == 0 {
 		return holes
 	}
@@ -94,7 +94,7 @@ func MissingBars(cal *calendar.Calendar, tfMS, startMS, endMS int64) int {
 		return int((endMS - startMS) / tfMS)
 	}
 	num := 0
-	for _, hole := range expectedHoles(cal, tfMS, []MSRange{{Start: startMS, Stop: endMS}}) {
+	for _, hole := range ExpectedHoles(cal, tfMS, []MSRange{{Start: startMS, Stop: endMS}}) {
 		num += cal.Bind(tfMS).Count(hole.Start, hole.Stop)
 	}
 	return num

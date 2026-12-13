@@ -9,7 +9,6 @@ import (
 	"github.com/banbox/banbot/execution/ledger"
 )
 
-
 func TestPaperSourceMidEntryMarketExitChargesBothOptionSpreads(t *testing.T) {
 	for _, side := range []ledger.OrderSide{ledger.Buy, ledger.Sell} {
 		paper, err := NewPaperAdapterWithFillModel(intentPrice("2000"), dnum.Zero, dnum.Zero, PaperMidEntryMarketExit)
@@ -58,7 +57,6 @@ func TestPaperSourceMidEntryMarketExitChargesBothOptionSpreads(t *testing.T) {
 		}
 	}
 }
-
 
 func TestPaperBidAskModelAndUnknownModel(t *testing.T) {
 	if _, err := NewPaperAdapterWithFillModel(intentPrice("1000"), dnum.Zero, dnum.Zero, "magic"); err == nil {

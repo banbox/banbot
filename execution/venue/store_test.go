@@ -13,11 +13,9 @@ import (
 	storepkg "github.com/banbox/banbot/execution/store"
 )
 
-
 func ledgerInstrument() ledger.Instrument {
 	return ledger.Instrument{ID: "BTC", Version: "v1", Valuation: "linear_perpetual", SettlementCurrency: "USDT", QuantityStep: intentPrice("0.1"), ContractSize: intentPrice("1"), PriceTick: intentPrice("0.01"), MoneyScale: 8}
 }
-
 
 func testStore(t *testing.T) (*storepkg.Store, *account.AccountRegistry, *account.AccountHandle, string) {
 	t.Helper()
@@ -44,7 +42,6 @@ func testStore(t *testing.T) (*storepkg.Store, *account.AccountRegistry, *accoun
 	return store, registry, handle, path
 }
 
-
 func planOrder(t *testing.T, s *storepkg.Store, id string, seq int64, side ledger.OrderSide, kind ledger.IntentKind, demands map[string]int64) ledger.OrderIntent {
 	t.Helper()
 	plan := ledger.Plan{ID: "plan-" + id, Sequence: seq, DecisionMS: 10, ExpiresMS: 1000}
@@ -64,7 +61,6 @@ func planOrder(t *testing.T, s *storepkg.Store, id string, seq int64, side ledge
 	return order
 }
 
-
 type fakeExecutionAdapter struct {
 	mu           sync.Mutex
 	trace        []string
@@ -73,7 +69,6 @@ type fakeExecutionAdapter struct {
 	cancel       func(context.Context, string) (bool, error)
 	query        func(context.Context, string, string) (ledger.QueryResult, error)
 }
-
 
 func (a *fakeExecutionAdapter) add(s string) {
 	a.mu.Lock()
@@ -121,11 +116,9 @@ func (a *fakeExecutionAdapter) Snapshot(context.Context) (ledger.VenueSnapshot, 
 	return ledger.VenueSnapshot{}, nil
 }
 
-
 func executorFor(s *storepkg.Store, h *account.AccountHandle, a *fakeExecutionAdapter) *account.OwnerExecutor {
 	return &account.OwnerExecutor{Handle: h, Token: h.Token(), Store: s, Adapter: a}
 }
-
 
 func TestPersistentPrepareSendAckLossAndRecovery(t *testing.T) {
 	s, _, h, path := testStore(t)
@@ -173,7 +166,6 @@ func TestPersistentPrepareSendAckLossAndRecovery(t *testing.T) {
 		t.Fatal(calls)
 	}
 }
-
 
 func TestFillAttributionDedupRollbackAndPlanReplacement(t *testing.T) {
 	s, _, h, _ := testStore(t)
@@ -232,7 +224,6 @@ func TestFillAttributionDedupRollbackAndPlanReplacement(t *testing.T) {
 	}
 }
 
-
 func TestCumulativeRecoveryNormalizesLaterTrades(t *testing.T) {
 	s, _, h, _ := testStore(t)
 	order := planOrder(t, s, "order", 1, ledger.Buy, ledger.EntryIntent, map[string]int64{"a": 10})
@@ -286,7 +277,6 @@ func TestCumulativeRecoveryNormalizesLaterTrades(t *testing.T) {
 	}
 }
 
-
 func TestOwnerStopPersistsUnknownAndJoinsSend(t *testing.T) {
 	s, r, h, _ := testStore(t)
 	order := planOrder(t, s, "order", 1, ledger.Buy, ledger.EntryIntent, map[string]int64{"a": 10})
@@ -317,7 +307,6 @@ func TestOwnerStopPersistsUnknownAndJoinsSend(t *testing.T) {
 		t.Fatal(a.calls())
 	}
 }
-
 
 func TestCancelLossAndAuthoritativeAbsence(t *testing.T) {
 	s, _, h, _ := testStore(t)

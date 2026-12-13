@@ -11,7 +11,6 @@ import (
 	"github.com/banbox/banbot/execution/store"
 )
 
-
 func TestStrategyWriterRejectsLateCommandsAndFencesOldSessions(t *testing.T) {
 	for _, memory := range []bool{false, true} {
 		t.Run(map[bool]string{false: "SQLite", true: "Memory"}[memory], func(t *testing.T) {
@@ -92,7 +91,6 @@ func TestStrategyWriterRejectsLateCommandsAndFencesOldSessions(t *testing.T) {
 	}
 }
 
-
 func TestStrategyWriterPlanAndHighwaterCommitAtomically(t *testing.T) {
 	ctx := context.Background()
 	borrow, _ := strategyService(t, false)
@@ -127,7 +125,6 @@ func TestStrategyWriterPlanAndHighwaterCommitAtomically(t *testing.T) {
 	}
 }
 
-
 func TestStrategyWriterHighwaterRollsBackWithRejectedPlan(t *testing.T) {
 	for _, memory := range []bool{false, true} {
 		t.Run(map[bool]string{false: "SQLite", true: "Memory"}[memory], func(t *testing.T) {
@@ -154,7 +151,6 @@ func TestStrategyWriterHighwaterRollsBackWithRejectedPlan(t *testing.T) {
 		})
 	}
 }
-
 
 func TestStrategyWriterFenceSpansPendingTargetsAndTimeSeriesExits(t *testing.T) {
 	for _, memory := range []bool{false, true} {
