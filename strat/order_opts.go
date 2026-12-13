@@ -360,7 +360,7 @@ func (s *StratJob) Enter(side Side, opts ...Opt) *errs.Error {
 	if err != nil {
 		return errs.NewMsgNoStack(errs.CodeParamInvalid, "%s", err.Error())
 	}
-	return s.SubmitEnter(req)
+	return s.submitEnter(req)
 }
 
 // ResolveEnter builds the entry request that Enter would queue, without queuing it (for tests and tooling).
@@ -387,5 +387,5 @@ func (s *StratJob) Exit(opts ...Opt) *errs.Error {
 	if err != nil {
 		return err
 	}
-	return s.SubmitExit(req)
+	return s.submitExit(req)
 }

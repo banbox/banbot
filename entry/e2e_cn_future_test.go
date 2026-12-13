@@ -2,6 +2,7 @@ package entry
 
 import (
 	"fmt"
+	"github.com/banbox/banbot/strat/engine"
 	"math"
 	"testing"
 	"time"
@@ -178,9 +179,9 @@ run_policy:
 						}
 						switch key(s.Env.TimeStop) {
 						case "2024-03-05 10:00":
-							_ = s.SubmitEnter(&strat.EnterReq{Tag: "long", Amount: 2})
+							_ = engine.Of(s).SubmitEnter(&strat.EnterReq{Tag: "long", Amount: 2})
 						case "2024-03-07 10:00":
-							_ = s.SubmitExit(&strat.ExitReq{Tag: "exit"})
+							_ = engine.Of(s).SubmitExit(&strat.ExitReq{Tag: "exit"})
 						}
 					},
 				},

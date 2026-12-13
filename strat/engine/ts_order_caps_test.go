@@ -23,7 +23,7 @@ func TestOpenOrderStopLimitValidationAndPricing(t *testing.T) {
 
 	// Long breakout Stop-Limit: Stop=2050, Limit=2060, SL=2010 (< Stop=2050 even though > curPrice=2000).
 	reqLong := &strat.EnterReq{Tag: "sl_long", Stop: 2050, Limit: 2060, StopLoss: 2010}
-	if err := job.SubmitEnter(reqLong); err != nil {
+	if err := Of(job).SubmitEnter(reqLong); err != nil {
 		t.Fatalf("long Stop-Limit OpenOrder failed: %v", err)
 	}
 	if reqLong.Stop != 2050 || reqLong.Limit != 2060 || reqLong.OrderType != core.OrderTypeLimit || reqLong.StopLoss != 2010 {
@@ -32,7 +32,7 @@ func TestOpenOrderStopLimitValidationAndPricing(t *testing.T) {
 
 	// Short breakout Stop-Limit: Stop=1950, Limit=1940, SL=1990 (> Stop=1950 even though < curPrice=2000).
 	reqShort := &strat.EnterReq{Tag: "sl_short", Short: true, Stop: 1950, Limit: 1940, StopLoss: 1990}
-	if err := job.SubmitEnter(reqShort); err != nil {
+	if err := Of(job).SubmitEnter(reqShort); err != nil {
 		t.Fatalf("short Stop-Limit OpenOrder failed: %v", err)
 	}
 	if reqShort.Stop != 1950 || reqShort.Limit != 1940 || reqShort.OrderType != core.OrderTypeLimit || reqShort.StopLoss != 1990 {
@@ -40,7 +40,7 @@ func TestOpenOrderStopLimitValidationAndPricing(t *testing.T) {
 	}
 
 	// Explicit Market OrderType with Limit must be rejected.
-	if err := job.SubmitEnter(&strat.EnterReq{Tag: "bad_mkt_lim", OrderType: core.OrderTypeMarket, Stop: 2050, Limit: 2060}); err == nil {
+	if err := Of(job).SubmitEnter(&strat.EnterReq{Tag: "bad_mkt_lim", OrderType: core.OrderTypeMarket, Stop: 2050, Limit: 2060}); err == nil {
 		t.Fatal("expected error when Limit > 0 on Market order")
 	}
 }
@@ -56,13 +56,13 @@ func TestOpenOrderCallbackPctWidenedRange(t *testing.T) {
 
 	for _, validPct := range []float64{0.05, 0.08, 1.5, 25.0, 50.0} {
 		req := &strat.EnterReq{Tag: "trail_ok", CallbackPct: validPct}
-		if err := job.SubmitEnter(req); err != nil {
+		if err := Of(job).SubmitEnter(req); err != nil {
 			t.Fatalf("CallbackPct=%v rejected: %v", validPct, err)
 		}
 	}
 	for _, invalidPct := range []float64{-0.1, 0.04, 50.01, math.NaN(), math.Inf(1)} {
 		req := &strat.EnterReq{Tag: "trail_bad", CallbackPct: invalidPct}
-		if err := job.SubmitEnter(req); err == nil {
+		if err := Of(job).SubmitEnter(req); err == nil {
 			t.Fatalf("CallbackPct=%v should be rejected", invalidPct)
 		}
 	}
@@ -84,12 +84,12 @@ func TestOpenOrderMultiTakeProfitsValidation(t *testing.T) {
 			{Val: 100, ExitRate: 0.5, Tag: "tp2"},
 		},
 	}
-	if err := job.SubmitEnter(req); err != nil {
+	if err := Of(job).SubmitEnter(req); err != nil {
 		t.Fatalf("valid multi-TP rejected: %v", err)
 	}
 
 	// Sum of ExitRate > 1 rejected.
-	if err := job.SubmitEnter(&strat.EnterReq{
+	if err := Of(job).SubmitEnter(&strat.EnterReq{
 		Tag: "bad_sum",
 		TakeProfits: []strat.TakeProfitTarget{
 			{Rate: 0.02, ExitRate: 0.6},
@@ -100,7 +100,7 @@ func TestOpenOrderMultiTakeProfitsValidation(t *testing.T) {
 	}
 
 	// Combining single TakeProfit and TakeProfits rejected.
-	if err := job.SubmitEnter(&strat.EnterReq{
+	if err := Of(job).SubmitEnter(&strat.EnterReq{
 		Tag:        "both_tp",
 		TakeProfit: 2100,
 		TakeProfits: []strat.TakeProfitTarget{
@@ -111,7 +111,7 @@ func TestOpenOrderMultiTakeProfitsValidation(t *testing.T) {
 	}
 
 	// Wrong direction Price in TakeProfits rejected.
-	if err := job.SubmitEnter(&strat.EnterReq{
+	if err := Of(job).SubmitEnter(&strat.EnterReq{
 		Tag: "bad_tp_dir",
 		TakeProfits: []strat.TakeProfitTarget{
 			{Price: 1900, ExitRate: 1},
@@ -132,7 +132,7 @@ func TestOpenOrderSpecTakeProfitAndLocalStopLossFlag(t *testing.T) {
 	job.Strat.TakeProfit = 0.1 // 10% of the entry price (2000)
 
 	reqLong := &strat.EnterReq{Tag: "job_long_tp"}
-	if err := job.SubmitEnter(reqLong); err != nil {
+	if err := Of(job).SubmitEnter(reqLong); err != nil {
 		t.Fatalf("Spec.TakeProfit long entry failed: %v", err)
 	}
 	if reqLong.TakeProfit != 2200 {
@@ -140,7 +140,7 @@ func TestOpenOrderSpecTakeProfitAndLocalStopLossFlag(t *testing.T) {
 	}
 
 	reqShort := &strat.EnterReq{Tag: "job_short_tp", Short: true}
-	if err := job.SubmitEnter(reqShort); err != nil {
+	if err := Of(job).SubmitEnter(reqShort); err != nil {
 		t.Fatalf("Spec.TakeProfit short entry failed: %v", err)
 	}
 	if reqShort.TakeProfit != 1800 {
@@ -149,7 +149,7 @@ func TestOpenOrderSpecTakeProfitAndLocalStopLossFlag(t *testing.T) {
 
 	// Explicit TakeProfitVal overrides Spec.TakeProfit.
 	reqOverride := &strat.EnterReq{Tag: "override_tp", TakeProfitVal: 150}
-	if err := job.SubmitEnter(reqOverride); err != nil {
+	if err := Of(job).SubmitEnter(reqOverride); err != nil {
 		t.Fatalf("TakeProfitVal override failed: %v", err)
 	}
 	if reqOverride.TakeProfit != 2150 {
@@ -160,7 +160,7 @@ func TestOpenOrderSpecTakeProfitAndLocalStopLossFlag(t *testing.T) {
 	job.Strat.LocalStopLoss = true
 	job.Strat.TakeProfit = 0
 	reqLocalSL := &strat.EnterReq{Tag: "local_sl", StopLoss: 1900}
-	if err := job.SubmitEnter(reqLocalSL); err != nil {
+	if err := Of(job).SubmitEnter(reqLocalSL); err != nil {
 		t.Fatalf("LocalStopLoss OpenOrder failed: %v", err)
 	}
 	if reqLocalSL.StopLoss != 1900 || reqLocalSL.Infos[ormo.OdInfoLocalStopLoss] != "1" {
@@ -168,7 +168,7 @@ func TestOpenOrderSpecTakeProfitAndLocalStopLossFlag(t *testing.T) {
 	}
 
 	reqNoSL := &strat.EnterReq{Tag: "no_sl"}
-	if err := job.SubmitEnter(reqNoSL); err != nil {
+	if err := Of(job).SubmitEnter(reqNoSL); err != nil {
 		t.Fatalf("no_sl OpenOrder failed: %v", err)
 	}
 	if reqNoSL.StopLoss != 0 || reqNoSL.Infos[ormo.OdInfoLocalStopLoss] != "" {

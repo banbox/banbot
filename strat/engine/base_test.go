@@ -51,7 +51,7 @@ func TestStratJobCanOpenFollowsInstrumentNotEnvMarket(t *testing.T) {
 
 func TestStratJobCloseOrdersNilReq(t *testing.T) {
 	job := &strat.StratJob{}
-	if err := job.SubmitExit(nil); err == nil {
+	if err := Of(job).SubmitExit(nil); err == nil {
 		t.Fatal("closeOrders(nil) must return an error")
 	}
 }

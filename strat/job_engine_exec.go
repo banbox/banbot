@@ -1,6 +1,9 @@
 package strat
 
-import "github.com/banbox/banbot/orm/ormo"
+import (
+	"github.com/banbox/banbot/orm/ormo"
+	"github.com/banbox/banexg/errs"
+)
 
 // The methods below are the engine's writers and readers of the job's execution state (order lists, counters,
 // request queues, open limits). Every one runs under ExecState.Mu so callbacks and request admission see a coherent
@@ -269,3 +272,10 @@ func (e JobEngine) OrderExtreme(orderID int64) float64 {
 	defer state.Mu.Unlock()
 	return s.tpMaxs[orderID]
 }
+
+// SubmitEnter queues a prebuilt entry request: the engine ingress of remote commands, roll hand-offs, the batch
+// rebalancer, script intents and tests. Strategy code uses StratJob.Enter, which builds the same request from options.
+func (e JobEngine) SubmitEnter(req *EnterReq) *errs.Error { return e.job.submitEnter(req) }
+
+// SubmitExit queues a prebuilt exit request (see SubmitEnter); strategy code uses StratJob.Exit.
+func (e JobEngine) SubmitExit(req *ExitReq) *errs.Error { return e.job.submitExit(req) }

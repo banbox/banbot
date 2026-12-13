@@ -12,6 +12,7 @@ import (
 	"compress/gzip"
 	"encoding/json"
 	"fmt"
+	"github.com/banbox/banbot/strat/engine"
 	"io"
 	"math"
 	"os"
@@ -135,11 +136,11 @@ func glRegisterStrategies() {
 						up := fast.Get(0) > slow.Get(0) && fast.Get(1) <= slow.Get(1)
 						down := fast.Get(0) < slow.Get(0) && fast.Get(1) >= slow.Get(1)
 						if up {
-							_ = s.SubmitExit(&strat.ExitReq{Tag: "cross_dn", Dirt: core.OdDirtShort})
-							_ = s.SubmitEnter(&strat.EnterReq{Tag: "cross_up", StopLossVal: c * 0.02, TakeProfitVal: c * 0.035})
+							_ = engine.Of(s).SubmitExit(&strat.ExitReq{Tag: "cross_dn", Dirt: core.OdDirtShort})
+							_ = engine.Of(s).SubmitEnter(&strat.EnterReq{Tag: "cross_up", StopLossVal: c * 0.02, TakeProfitVal: c * 0.035})
 						} else if down {
-							_ = s.SubmitExit(&strat.ExitReq{Tag: "cross_up", Dirt: core.OdDirtLong})
-							_ = s.SubmitEnter(&strat.EnterReq{Tag: "cross_dn", Short: true, StopLossVal: c * 0.02, TakeProfitVal: c * 0.035})
+							_ = engine.Of(s).SubmitExit(&strat.ExitReq{Tag: "cross_up", Dirt: core.OdDirtLong})
+							_ = engine.Of(s).SubmitEnter(&strat.EnterReq{Tag: "cross_dn", Short: true, StopLossVal: c * 0.02, TakeProfitVal: c * 0.035})
 						}
 					},
 				},
@@ -167,7 +168,7 @@ func glRegisterStrategies() {
 						if short {
 							limit, sl = c*1.006, c*1.025
 						}
-						_ = s.SubmitEnter(&strat.EnterReq{
+						_ = engine.Of(s).SubmitEnter(&strat.EnterReq{
 							Tag: "pull", Short: short, Limit: limit, StopBars: 4, StopLoss: sl,
 							TakeProfits: []strat.TakeProfitTarget{
 								{Rate: 0.012, ExitRate: 0.5, MoveSLToBreakeven: true, Tag: "tp1"},
@@ -196,11 +197,11 @@ func glRegisterStrategies() {
 						hi := ta.Highest(e.High, 20).Get(0)
 						lo := ta.Lowest(e.Low, 20).Get(0)
 						group := "brk" + strconv.Itoa(e.BarNum)
-						_ = s.SubmitEnter(&strat.EnterReq{
+						_ = engine.Of(s).SubmitEnter(&strat.EnterReq{
 							Tag: "brk_up", Stop: hi * 1.001, OCOGroup: group, StopBars: 8,
 							StopLoss: hi * 0.98, ActivationPrice: hi * 1.012, CallbackPct: 0.8,
 						})
-						_ = s.SubmitEnter(&strat.EnterReq{
+						_ = engine.Of(s).SubmitEnter(&strat.EnterReq{
 							Tag: "brk_dn", Short: true, Stop: lo * 0.999, OCOGroup: group, StopBars: 8,
 							StopLoss: lo * 1.02, ActivationPrice: lo * 0.988, CallbackPct: 0.8,
 						})
@@ -220,15 +221,15 @@ func glRegisterStrategies() {
 					OnBar: func(s *strat.StratJob) {
 						e := s.Env
 						if e.BarNum%4 == 0 && e.Close.Get(0) < e.Close.Get(3) {
-							_ = s.SubmitEnter(&strat.EnterReq{Tag: "dip", LegalCost: 150})
+							_ = engine.Of(s).SubmitEnter(&strat.EnterReq{Tag: "dip", LegalCost: 150})
 						}
 						if e.BarNum%16 == 8 {
-							_ = s.SubmitExit(&strat.ExitReq{Tag: "half", Dirt: core.OdDirtLong, ExitRate: 0.5, FilledOnly: true})
+							_ = engine.Of(s).SubmitExit(&strat.ExitReq{Tag: "half", Dirt: core.OdDirtLong, ExitRate: 0.5, FilledOnly: true})
 						}
 					},
 					OnOrderChange: func(s *strat.StratJob, od *ormo.InOutOrder, chgType int) {
 						if chgType == strat.OdChgEnterFill && od.EnterTag == "dip" {
-							_ = s.SubmitExit(&strat.ExitReq{
+							_ = engine.Of(s).SubmitExit(&strat.ExitReq{
 								Tag: "scalp_tp", OrderID: od.ID, Dirt: core.OdDirtLong, Limit: od.Enter.Average * 1.008,
 							})
 						}

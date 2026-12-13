@@ -100,14 +100,14 @@ func TestCrossSymbolRefKlineFiltersAltcoinWithoutTradingRefSymbol(t *testing.T) 
 						if btcEnv.Close.Get(0) > btcSMA {
 							bullChecks++
 							if s.Orders().Count(0) == 0 && len(engine.Of(s).ExecutionSnapshot().Entrys) == 0 {
-								if oErr := s.SubmitEnter(&strat.EnterReq{Tag: "btc_bull_eth_long", LegalCost: 200}); oErr != nil {
+								if oErr := engine.Of(s).SubmitEnter(&strat.EnterReq{Tag: "btc_bull_eth_long", LegalCost: 200}); oErr != nil {
 									t.Errorf("ETH OpenOrder failed: %v", oErr)
 								}
 							}
 						} else {
 							bearChecks++
 							if s.Orders().Count(1) > 0 {
-								if cErr := s.SubmitExit(&strat.ExitReq{Tag: "btc_bear_exit", Dirt: core.OdDirtLong}); cErr != nil {
+								if cErr := engine.Of(s).SubmitExit(&strat.ExitReq{Tag: "btc_bear_exit", Dirt: core.OdDirtLong}); cErr != nil {
 									t.Errorf("ETH CloseOrders failed: %v", cErr)
 								}
 							}

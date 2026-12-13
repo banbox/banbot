@@ -251,9 +251,7 @@ func (s *StratJob) shortAllowed() bool {
 	return s.Facts().Rules().ShortAllowed
 }
 
-// SubmitEnter queues a prebuilt entry request: the engine ingress of remote commands, roll hand-offs, the batch
-// rebalancer, script intents and tests. Strategy code uses Enter, which builds the same request from options.
-func (s *StratJob) SubmitEnter(req *EnterReq) *errs.Error {
+func (s *StratJob) submitEnter(req *EnterReq) *errs.Error {
 	if err := s.refusedByPlan("OpenOrder"); err != nil {
 		return err
 	}
@@ -693,8 +691,7 @@ func (s *StratJob) resolveTakeProfitPrice(req *EnterReq, enterPrice, dirFlag flo
 	return curTPPrice
 }
 
-// SubmitExit queues a prebuilt exit request (see SubmitEnter); strategy code uses Exit.
-func (s *StratJob) SubmitExit(req *ExitReq) *errs.Error {
+func (s *StratJob) submitExit(req *ExitReq) *errs.Error {
 	if err := s.refusedByPlan("CloseOrders"); err != nil {
 		return err
 	}
@@ -953,7 +950,7 @@ func (s *StratJob) customExit(od *ormo.InOutOrder) (*ExitReq, *errs.Error) {
 	}
 	var err *errs.Error
 	if req != nil {
-		err = s.SubmitExit(req)
+		err = s.submitExit(req)
 	}
 	return req, err
 }

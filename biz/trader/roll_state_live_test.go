@@ -2,6 +2,7 @@ package trader
 
 import (
 	"fmt"
+	"github.com/banbox/banbot/strat/engine"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -90,7 +91,7 @@ func fvRollAt(t *testing.T, w *fvWorld, rt *fvRuntime) *fvRoll {
 		}
 	}
 	r.bar("2030-03-06 09:00", 5000, func(job *strat.StratJob) {
-		if err := job.SubmitEnter(&strat.EnterReq{Tag: "long", Amount: 2}); err != nil {
+		if err := engine.Of(job).SubmitEnter(&strat.EnterReq{Tag: "long", Amount: 2}); err != nil {
 			t.Fatalf("open: %v", err.Short())
 		}
 	})

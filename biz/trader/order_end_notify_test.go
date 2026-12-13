@@ -1,6 +1,7 @@
 package trader
 
 import (
+	"github.com/banbox/banbot/strat/engine"
 	"testing"
 
 	"github.com/banbox/banbot/config"
@@ -40,7 +41,7 @@ func TestBacktestRejectedEntryNotifiesOnOrderChange(t *testing.T) {
 					if opens == 0 {
 						cost = 1e7 // far beyond the wallet: refused at fill with insufficient_funds
 					}
-					err := s.SubmitEnter(&strat.EnterReq{Tag: "dca", LegalCost: cost})
+					err := engine.Of(s).SubmitEnter(&strat.EnterReq{Tag: "dca", LegalCost: cost})
 					if err == nil {
 						pending = true
 						opens++
@@ -135,7 +136,7 @@ func TestBacktestExpiredEntryNotifiesOnOrderChange(t *testing.T) {
 	events := runEndStrategy(t, "bl:end_expire", func(s *strat.StratJob, n *int) {
 		if *n < 3 && s.Env.BarNum%10 == 0 {
 			*n++
-			_ = s.SubmitEnter(&strat.EnterReq{Tag: "far", Limit: s.Env.Close.Get(0) * 0.5, StopBars: 2, LegalCost: 20})
+			_ = engine.Of(s).SubmitEnter(&strat.EnterReq{Tag: "far", Limit: s.Env.Close.Get(0) * 0.5, StopBars: 2, LegalCost: 20})
 		}
 	})
 	if got := countEnd(events, core.ExitTagEntExp); got != 3 {
@@ -148,10 +149,10 @@ func TestBacktestCancelledEntryNotifiesOnOrderChange(t *testing.T) {
 	events := runEndStrategy(t, "bl:end_cancel", func(s *strat.StratJob, n *int) {
 		if *n == 0 {
 			*n++
-			_ = s.SubmitEnter(&strat.EnterReq{Tag: "far", Limit: s.Env.Close.Get(0) * 0.5, LegalCost: 20})
+			_ = engine.Of(s).SubmitEnter(&strat.EnterReq{Tag: "far", Limit: s.Env.Close.Get(0) * 0.5, LegalCost: 20})
 		} else if *n == 1 && s.Env.BarNum%10 == 0 && len(s.Orders().List(0)) > 0 {
 			*n++
-			_ = s.SubmitExit(&strat.ExitReq{Tag: "my_cancel", Dirt: core.OdDirtBoth})
+			_ = engine.Of(s).SubmitExit(&strat.ExitReq{Tag: "my_cancel", Dirt: core.OdDirtBoth})
 		}
 	})
 	if got := countEnd(events, "my_cancel"); got != 1 {

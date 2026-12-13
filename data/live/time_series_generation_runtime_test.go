@@ -2,6 +2,7 @@ package live_test
 
 import (
 	"context"
+	"github.com/banbox/banbot/strat/engine"
 	"testing"
 
 	ords "github.com/banbox/banbot/biz/orders"
@@ -47,7 +48,7 @@ func TestTimeSeriesManagedGenerationWarmupFillEnvironmentEndAndJoin(t *testing.T
 		}
 		live++
 		if live == 1 {
-			if err := job.SubmitEnter(&strat.EnterReq{Amount: 1, Tag: "managed-ts"}); err != nil {
+			if err := engine.Of(job).SubmitEnter(&strat.EnterReq{Amount: 1, Tag: "managed-ts"}); err != nil {
 				t.Error(err)
 			}
 			orders, _, err := ords.ProcessJobOrders(job)

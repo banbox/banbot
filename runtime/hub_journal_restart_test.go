@@ -68,7 +68,7 @@ func TestJournalRestartRoutesExitCallbackToOwningJob(t *testing.T) {
 	}
 	var fastOrder *ormo.InOutOrder
 	for _, j := range []*strat.StratJob{fast, slow} {
-		if err := j.SubmitEnter(&strat.EnterReq{Tag: j.TimeFrame, Amount: 1}); err != nil {
+		if err := engine.Of(j).SubmitEnter(&strat.EnterReq{Tag: j.TimeFrame, Amount: 1}); err != nil {
 			t.Fatal(err)
 		}
 		rows, _, err := f.manager.ProcessOrders(j)

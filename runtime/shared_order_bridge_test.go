@@ -88,7 +88,7 @@ func TestSharedStratJobEntryStopExitPreservesFactorShort(t *testing.T) {
 	engine.Of(job).BindRuntimeMarket(rt.Market.Prices, rt.Clock)
 	rt.Market.Prices.SetBarPriceAt(100, job.Ins, 100)
 	job.Strat.OnBar = func(s *strat.StratJob) {
-		if err := s.SubmitEnter(&strat.EnterReq{Tag: "signal", Amount: 1, StopLoss: 95}); err != nil {
+		if err := engine.Of(s).SubmitEnter(&strat.EnterReq{Tag: "signal", Amount: 1, StopLoss: 95}); err != nil {
 			t.Fatal(err)
 		}
 	}

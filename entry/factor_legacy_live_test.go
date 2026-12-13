@@ -242,14 +242,14 @@ func TestRegisteredFactorLiveRestoresLegacyOutsideUniverse(t *testing.T) {
 	engine.Of(job).BindRuntimeState(rt.Strategies, rt.Core, rt.Clock)
 	engine.Of(job).BindRuntimeMarket(rt.Market.Prices, rt.Clock)
 	rt.Market.Prices.SetBarPriceAt(rt.Clock.TimeMS(), symbol, 100)
-	if err := job.SubmitEnter(&strat.EnterReq{Tag: "seeded", Amount: 1, StopLoss: 95}); err != nil {
+	if err := engine.Of(job).SubmitEnter(&strat.EnterReq{Tag: "seeded", Amount: 1, StopLoss: 95}); err != nil {
 		t.Fatal(err)
 	}
 	entries, _, orderErr := biz.GetOdMgr(rt.Trading, "default").ProcessOrders(job)
 	if orderErr != nil || len(entries) != 1 || entries[0].Enter.Filled != 1 {
 		t.Fatalf("seed real TS entry: %v %v", entries, orderErr)
 	}
-	if err := job.SubmitEnter(&strat.EnterReq{Tag: "pending-feed", Amount: 1, OrderType: core.OrderTypeLimit, Limit: 90, StopBars: 2}); err != nil {
+	if err := engine.Of(job).SubmitEnter(&strat.EnterReq{Tag: "pending-feed", Amount: 1, OrderType: core.OrderTypeLimit, Limit: 90, StopBars: 2}); err != nil {
 		t.Fatal(err)
 	}
 	pending, _, pendingErr := biz.GetOdMgr(rt.Trading, "default").ProcessOrders(job)

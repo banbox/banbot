@@ -1052,7 +1052,7 @@ func (k *scriptIntentSink) Submit(ctx context.Context, scriptName, hash string, 
 			return failed(err.Error())
 		}
 		req.CommandID = cmdID
-		if err := job.SubmitEnter(req); err != nil {
+		if err := engine.Of(job).SubmitEnter(req); err != nil {
 			return failed(err.Short())
 		}
 	case "exit":
@@ -1061,7 +1061,7 @@ func (k *scriptIntentSink) Submit(ctx context.Context, scriptName, hash string, 
 			return failed(err.Error())
 		}
 		req.CommandID = cmdID
-		if err := job.SubmitExit(req); err != nil {
+		if err := engine.Of(job).SubmitExit(req); err != nil {
 			return failed(err.Short())
 		}
 	default:

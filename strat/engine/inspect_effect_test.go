@@ -10,8 +10,8 @@ import (
 func TestPlanJobInterceptsOrderMutationAPIs(t *testing.T) {
 	plan := strat.NewPlanJob(nil, nil, nil, "", "")
 	job := plan.Job
-	_ = job.SubmitEnter(nil)
-	_ = job.SubmitExit(nil)
+	_ = Of(job).SubmitEnter(nil)
+	_ = Of(job).SubmitExit(nil)
 	_ = job.Orders().SetStopLoss(0, nil)
 	_ = job.Orders().SetTakeProfit(0, nil)
 	want := []string{"OpenOrder", "CloseOrders", "SetAllStopLoss", "SetAllTakeProfit"}

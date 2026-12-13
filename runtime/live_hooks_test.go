@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"github.com/banbox/banbot/strat/engine"
 	"os"
 	"path/filepath"
 	"sync"
@@ -135,11 +136,11 @@ func TestExecutionPathFiresBatchJobsOncePerBarAfterDelayAndNotInWarmup(t *testin
 			if jobs[0].IsWarmUp() {
 				warmCalls.Add(1)
 				// Opening during warmup must stay without effect.
-				_ = jobs[0].SubmitEnter(&strat.EnterReq{Tag: "warm", Amount: 1, StopLoss: 95})
+				_ = engine.Of(jobs[0]).SubmitEnter(&strat.EnterReq{Tag: "warm", Amount: 1, StopLoss: 95})
 				return
 			}
 			liveCalls.Add(1)
-			if err := jobs[0].SubmitEnter(&strat.EnterReq{Tag: "batch", Amount: 1, StopLoss: 95}); err != nil {
+			if err := engine.Of(jobs[0]).SubmitEnter(&strat.EnterReq{Tag: "batch", Amount: 1, StopLoss: 95}); err != nil {
 				t.Error(err)
 			}
 		}

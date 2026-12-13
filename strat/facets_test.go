@@ -27,16 +27,31 @@ func TestFacetsDoNotAllocate(t *testing.T) {
 
 // StratJob keeps its direct author surface small; everything else is reached through a facet.
 func TestStratJobMethodSurface(t *testing.T) {
+	want := []string{"Data", "Enter", "Exit", "Facts", "Feeds", "IsBacktest", "IsLive", "IsRealLive", "IsWarmUp", "NowMS",
+		"Orders", "Position", "Wallet"}
 	typ := reflect.TypeOf(&StratJob{})
-	if n := typ.NumMethod(); n > 12 {
-		names := make([]string, 0, n)
-		for i := 0; i < n; i++ {
-			names = append(names, typ.Method(i).Name)
-		}
-		t.Fatalf("StratJob exports %d methods (limit 12): %v", n, names)
+	got := make([]string, 0, typ.NumMethod())
+	for i := 0; i < typ.NumMethod(); i++ {
+		got = append(got, typ.Method(i).Name)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("StratJob exported methods = %v, want %v", got, want)
 	}
 	if _, ok := typ.MethodByName("Eng"); ok {
 		t.Fatal("the engine kernel must not be a StratJob method")
+	}
+}
+
+// StratJob exports its identity (the job is bound to one strategy, bar environment, instrument, timeframe and
+// account), the data hub handle the engine configures, and More for the strategy's own per-job state. Every other
+// piece of job state is private and reached through methods, so strategy code has one way to read or change it.
+func TestStratJobExportsNoMutableState(t *testing.T) {
+	allowed := map[string]bool{"Strat": true, "Env": true, "DataHub": true, "Ins": true, "TimeFrame": true, "Account": true, "More": true}
+	typ := reflect.TypeOf(StratJob{})
+	for i := 0; i < typ.NumField(); i++ {
+		if f := typ.Field(i); f.IsExported() && !allowed[f.Name] {
+			t.Errorf("StratJob exports field %s: keep job state private and add a method if authors need it", f.Name)
+		}
 	}
 }
 

@@ -1,6 +1,7 @@
 package trader
 
 import (
+	"github.com/banbox/banbot/strat/engine"
 	"testing"
 
 	"github.com/banbox/banbot/calendar"
@@ -26,7 +27,7 @@ func scnAShareWithRules(t *testing.T, rules *config.MarketRules) *scnEnv {
 func scnBoughtQty(t *testing.T, env *scnEnv) float64 {
 	t.Helper()
 	env.feedWith(scnBar{At: "2024-03-04 10:00", C: 10}, func(s *strat.StratJob) {
-		if err := s.SubmitEnter(&strat.EnterReq{Tag: "buy", LegalCost: 10_550}); err != nil {
+		if err := engine.Of(s).SubmitEnter(&strat.EnterReq{Tag: "buy", LegalCost: 10_550}); err != nil {
 			t.Fatalf("open: %v", err.Short())
 		}
 	})

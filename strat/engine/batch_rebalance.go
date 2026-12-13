@@ -284,7 +284,7 @@ func (rb *rebalancer) pass1(job *strat.StratJob, targetW float64) {
 
 // closeAll closes both legs of a job whose target is flat.
 func (rb *rebalancer) closeAll(job *strat.StratJob, short bool, netPrevWeight float64) {
-	err := job.SubmitExit(&strat.ExitReq{Tag: rb.tag, Dirt: core.OdDirtBoth})
+	err := Of(job).SubmitExit(&strat.ExitReq{Tag: rb.tag, Dirt: core.OdDirtBoth})
 	if err != nil {
 		rb.res.ErrorCount++
 	} else {
@@ -309,7 +309,7 @@ func (rb *rebalancer) closeOpposite(job *strat.StratJob, wantShort bool, side, o
 	if wantShort {
 		dirt = core.OdDirtLong
 	}
-	err := job.SubmitExit(&strat.ExitReq{Tag: rb.tag, Dirt: dirt})
+	err := Of(job).SubmitExit(&strat.ExitReq{Tag: rb.tag, Dirt: dirt})
 	if err != nil {
 		rb.res.ErrorCount++
 	} else {
@@ -337,7 +337,7 @@ func (rb *rebalancer) reduce(job *strat.StratJob, wantShort bool, side, sameWeig
 		dirt = core.OdDirtShort
 	}
 	exitRate := clampExitRate((-diff) / sameWeight)
-	err := job.SubmitExit(&strat.ExitReq{Tag: rb.tag, Dirt: dirt, ExitRate: exitRate})
+	err := Of(job).SubmitExit(&strat.ExitReq{Tag: rb.tag, Dirt: dirt, ExitRate: exitRate})
 	if err != nil {
 		rb.res.ErrorCount++
 	} else {
@@ -381,7 +381,7 @@ func (rb *rebalancer) pass2() {
 
 func (rb *rebalancer) open(item pendingBatchOpen) {
 	req := buildRebalanceEnterReq(item.job, rb.tag, item.short, item.legalCost, rb.opts)
-	err := item.job.SubmitEnter(req)
+	err := Of(item.job).SubmitEnter(req)
 	kind := RebalanceActionOpen
 	if item.scaleIn {
 		kind = RebalanceActionScaleIn

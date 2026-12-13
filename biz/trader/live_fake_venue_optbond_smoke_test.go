@@ -1,6 +1,7 @@
 package trader
 
 import (
+	"github.com/banbox/banbot/strat/engine"
 	"math"
 	"strings"
 	"testing"
@@ -37,7 +38,7 @@ func fvCashNear(t *testing.T, name string, got, want float64) {
 func fvOpenSide(t *testing.T, rt *fvRuntime, symbol, at, next string, price float64, short bool, amount float64) {
 	t.Helper()
 	fvBar(rt, symbol, at, price, func(job *strat.StratJob) {
-		if err := job.SubmitEnter(&strat.EnterReq{Tag: "optbond", Amount: amount, Short: short}); err != nil {
+		if err := engine.Of(job).SubmitEnter(&strat.EnterReq{Tag: "optbond", Amount: amount, Short: short}); err != nil {
 			t.Fatalf("open %s: %v", symbol, err.Short())
 		}
 	})

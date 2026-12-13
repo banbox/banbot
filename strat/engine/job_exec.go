@@ -271,3 +271,9 @@ func (e Job) SetRequests(entries []*strat.EnterReq, exits []*strat.ExitReq) {
 
 // SetLastBarEndMS records the end time of the previous bar.
 func (e Job) SetLastBarEndMS(ms int64) { e.Eng().SetLastBarEndMS(ms) }
+
+// SubmitEnter queues a prebuilt entry request (see strat.JobEngine.SubmitEnter).
+func (e Job) SubmitEnter(req *strat.EnterReq) *errs.Error { return e.Eng().SubmitEnter(req) }
+
+// SubmitExit queues a prebuilt exit request.
+func (e Job) SubmitExit(req *strat.ExitReq) *errs.Error { return e.Eng().SubmitExit(req) }

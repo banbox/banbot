@@ -113,7 +113,7 @@ func (f *sharedTriggerFixture) baseQuote(_ string, now int64) (ledger.VisibleQuo
 
 func (f *sharedTriggerFixture) entry(t *testing.T, req *strat.EnterReq) *ormo.InOutOrder {
 	t.Helper()
-	if err := f.job.SubmitEnter(req); err != nil {
+	if err := engine.Of(f.job).SubmitEnter(req); err != nil {
 		t.Fatal(err)
 	}
 	rows, _, err := f.manager.ProcessOrders(f.job)
