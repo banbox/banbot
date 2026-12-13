@@ -5,6 +5,7 @@ import (
 	"math"
 	"testing"
 
+	"github.com/banbox/banbot/data/sector"
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/backtest"
 	"github.com/banbox/banbot/orm"
@@ -533,33 +534,33 @@ func TestLifecyclePolicyStopLossTrailingStopCooldownAndZeroLookahead(t *testing.
 
 func TestCryptoSectorDictionaryAndNeutralizationSessionVsBatch(t *testing.T) {
 	cases := map[string]string{
-		"BTC/USDT:USDT":      factor.SectorNameL1,
-		"ETH/USDT":           factor.SectorNameL1,
-		"NEAR/USDT:USDT":     factor.SectorNameL1,
-		"ARB/USDT:USDT":      factor.SectorNameL2,
-		"MATIC/USDT":         factor.SectorNameL2,
-		"POL/USDT:USDT":      factor.SectorNameL2,
-		"UNI":                factor.SectorNameDeFi,
-		"AAVE/USDT:USDT":     factor.SectorNameDeFi,
-		"MKR/USDT":           factor.SectorNameDeFi,
-		"SKY/USDT:USDT":      factor.SectorNameDeFi,
-		"FET/USDT:USDT":      factor.SectorNameAIDePin,
-		"RNDR/USDT":          factor.SectorNameAIDePin,
-		"RENDER/USDT:USDT":   factor.SectorNameAIDePin,
-		"1000PEPE/USDT:USDT": factor.SectorNameMeme,
-		"DOGE/USDT:USDT":     factor.SectorNameMeme,
-		"1000SATS/USDT:USDT": factor.SectorNameMeme,
-		"1MBABYDOGE/USDT":    factor.SectorNameOther,
-		"AXS/USDT:USDT":      factor.SectorNameGaming,
-		"BEAMX/USDT:USDT":    factor.SectorNameGaming,
-		"HMSTR/USDT:USDT":    factor.SectorNameGaming,
-		"LINK/USDT:USDT":     factor.SectorNameInfra,
-		"EIGEN/USDT:USDT":    factor.SectorNameInfra,
-		"FOOBAR/USDT:USDT":   factor.SectorNameOther,
+		"BTC/USDT:USDT":      sector.NameL1,
+		"ETH/USDT":           sector.NameL1,
+		"NEAR/USDT:USDT":     sector.NameL1,
+		"ARB/USDT:USDT":      sector.NameL2,
+		"MATIC/USDT":         sector.NameL2,
+		"POL/USDT:USDT":      sector.NameL2,
+		"UNI":                sector.NameDeFi,
+		"AAVE/USDT:USDT":     sector.NameDeFi,
+		"MKR/USDT":           sector.NameDeFi,
+		"SKY/USDT:USDT":      sector.NameDeFi,
+		"FET/USDT:USDT":      sector.NameAIDePin,
+		"RNDR/USDT":          sector.NameAIDePin,
+		"RENDER/USDT:USDT":   sector.NameAIDePin,
+		"1000PEPE/USDT:USDT": sector.NameMeme,
+		"DOGE/USDT:USDT":     sector.NameMeme,
+		"1000SATS/USDT:USDT": sector.NameMeme,
+		"1MBABYDOGE/USDT":    sector.NameOther,
+		"AXS/USDT:USDT":      sector.NameGaming,
+		"BEAMX/USDT:USDT":    sector.NameGaming,
+		"HMSTR/USDT:USDT":    sector.NameGaming,
+		"LINK/USDT:USDT":     sector.NameInfra,
+		"EIGEN/USDT:USDT":    sector.NameInfra,
+		"FOOBAR/USDT:USDT":   sector.NameOther,
 	}
 	for sym, want := range cases {
-		if got := factor.CryptoSector(sym); got != want {
-			t.Fatalf("CryptoSector(%q) = %q, want %q (base=%q)", sym, got, want, factor.NormalizeCryptoBaseSymbol(sym))
+		if got := sector.Crypto(sym); got != want {
+			t.Fatalf("CryptoSector(%q) = %q, want %q (base=%q)", sym, got, want, sector.NormalizeBase(sym))
 		}
 	}
 
@@ -655,7 +656,7 @@ func TestCryptoSectorDictionaryAndNeutralizationSessionVsBatch(t *testing.T) {
 		if math.Abs(memeSum) > 1e-12 || math.Abs(defiSum) > 1e-12 || math.Abs(sf.Values["demean"][6].Value) > 1e-12 {
 			t.Fatalf("t=%d sector mean not removed to 0: memeSum=%v defiSum=%v other=%v", tIdx, memeSum, defiSum, sf.Values["demean"][6].Value)
 		}
-		if sf.Values["code"][1].Value != float64(factor.SectorCodeMeme) || sf.Values["code"][4].Value != float64(factor.SectorCodeDeFi) {
+		if sf.Values["code"][1].Value != float64(sector.CodeMeme) || sf.Values["code"][4].Value != float64(sector.CodeDeFi) {
 			t.Fatalf("unexpected sector codes: %+v", sf.Values["code"])
 		}
 		for _, outName := range plan.Outputs() {

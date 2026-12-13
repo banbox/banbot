@@ -4,6 +4,7 @@ import (
 	"math"
 	"testing"
 
+	"github.com/banbox/banbot/data/sector"
 	"github.com/banbox/banexg"
 )
 
@@ -20,9 +21,9 @@ func TestSectorCodeOnlyClassifiesCrypto(t *testing.T) {
 		valid   bool
 		wantVal float64
 	}{
-		{1, true, SectorCodeL1}, {2, false, 0}, {3, false, 0}, {4, false, 0},
-		{5, true, SectorCodeOther}, // no class declared: the dictionary, as before
-		{9, false, 0},              // not in the snapshot
+		{1, true, sector.CodeL1}, {2, false, 0}, {3, false, 0}, {4, false, 0},
+		{5, true, sector.CodeOther}, // no class declared: the dictionary, as before
+		{9, false, 0},               // not in the snapshot
 	} {
 		got := evaluateSectorCode(snap, tc.sid)
 		if tc.valid {

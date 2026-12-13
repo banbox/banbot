@@ -6,143 +6,12 @@ import (
 	"math"
 	"slices"
 	"sort"
-	"strings"
 
+	"github.com/banbox/banbot/data/sector"
 	"github.com/banbox/banexg"
 )
 
-const (
-	SectorNameOther   = "Other"
-	SectorNameL1      = "L1"
-	SectorNameL2      = "L2"
-	SectorNameDeFi    = "DeFi"
-	SectorNameAIDePin = "AI_DePin"
-	SectorNameMeme    = "Meme"
-	SectorNameGaming  = "Gaming"
-	SectorNameInfra   = "Infra"
-)
-
-const (
-	SectorCodeOther   = 0
-	SectorCodeL1      = 1
-	SectorCodeL2      = 2
-	SectorCodeDeFi    = 3
-	SectorCodeAIDePin = 4
-	SectorCodeMeme    = 5
-	SectorCodeGaming  = 6
-	SectorCodeInfra   = 7
-)
-
 const MaxQuantileBuckets = 1000
-
-var cryptoSectorCodeByName = map[string]int{
-	SectorNameOther:   SectorCodeOther,
-	SectorNameL1:      SectorCodeL1,
-	SectorNameL2:      SectorCodeL2,
-	SectorNameDeFi:    SectorCodeDeFi,
-	SectorNameAIDePin: SectorCodeAIDePin,
-	SectorNameMeme:    SectorCodeMeme,
-	SectorNameGaming:  SectorCodeGaming,
-	SectorNameInfra:   SectorCodeInfra,
-}
-
-var cryptoSectorByBase = map[string]string{
-	// L1
-	"BTC": SectorNameL1, "ETH": SectorNameL1, "SOL": SectorNameL1, "BNB": SectorNameL1,
-	"AVAX": SectorNameL1, "ADA": SectorNameL1, "DOT": SectorNameL1, "NEAR": SectorNameL1,
-	"ATOM": SectorNameL1, "SUI": SectorNameL1, "APT": SectorNameL1, "SEI": SectorNameL1,
-	"TIA": SectorNameL1, "TON": SectorNameL1, "TRX": SectorNameL1, "XRP": SectorNameL1,
-	"LTC": SectorNameL1, "BCH": SectorNameL1, "ETC": SectorNameL1,
-
-	// L2
-	"ARB": SectorNameL2, "OP": SectorNameL2, "MATIC": SectorNameL2, "POL": SectorNameL2,
-	"STRK": SectorNameL2, "ZK": SectorNameL2, "MNT": SectorNameL2, "IMX": SectorNameL2,
-	"METIS": SectorNameL2, "BLAST": SectorNameL2, "STX": SectorNameL2,
-
-	// DeFi
-	"UNI": SectorNameDeFi, "AAVE": SectorNameDeFi, "MKR": SectorNameDeFi, "SKY": SectorNameDeFi,
-	"LDO": SectorNameDeFi, "CRV": SectorNameDeFi, "SNX": SectorNameDeFi, "COMP": SectorNameDeFi,
-	"PENDLE": SectorNameDeFi, "DYDX": SectorNameDeFi, "GMX": SectorNameDeFi, "JUP": SectorNameDeFi,
-	"RAY": SectorNameDeFi, "ENA": SectorNameDeFi, "ONDO": SectorNameDeFi, "1INCH": SectorNameDeFi,
-	"SUSHI": SectorNameDeFi, "RUNE": SectorNameDeFi, "INJ": SectorNameDeFi,
-
-	// AI_DePin (NEAR retains its primary single label in L1)
-	"FET": SectorNameAIDePin, "RNDR": SectorNameAIDePin, "RENDER": SectorNameAIDePin,
-	"TAO": SectorNameAIDePin, "WLD": SectorNameAIDePin, "ARKM": SectorNameAIDePin,
-	"AGIX": SectorNameAIDePin, "OCEAN": SectorNameAIDePin, "AKT": SectorNameAIDePin,
-	"IO": SectorNameAIDePin, "GRT": SectorNameAIDePin, "THETA": SectorNameAIDePin,
-	"AR": SectorNameAIDePin, "FIL": SectorNameAIDePin,
-
-	// Meme
-	"DOGE": SectorNameMeme, "SHIB": SectorNameMeme, "PEPE": SectorNameMeme, "WIF": SectorNameMeme,
-	"BONK": SectorNameMeme, "FLOKI": SectorNameMeme, "MEME": SectorNameMeme, "BOME": SectorNameMeme,
-	"TRUMP": SectorNameMeme, "TURBO": SectorNameMeme, "NEIRO": SectorNameMeme, "ORDI": SectorNameMeme,
-	"1000SATS": SectorNameMeme, "SATS": SectorNameMeme,
-
-	// Gaming
-	"AXS": SectorNameGaming, "SAND": SectorNameGaming, "MANA": SectorNameGaming, "GALA": SectorNameGaming,
-	"APE": SectorNameGaming, "GMT": SectorNameGaming, "ILV": SectorNameGaming, "PIXEL": SectorNameGaming,
-	"PORTAL": SectorNameGaming, "BEAMX": SectorNameGaming, "BEAM": SectorNameGaming,
-	"RONIN": SectorNameGaming, "RON": SectorNameGaming, "NOT": SectorNameGaming, "HMSTR": SectorNameGaming,
-
-	// Infra
-	"LINK": SectorNameInfra, "PYTH": SectorNameInfra, "API3": SectorNameInfra, "TRB": SectorNameInfra,
-	"BAND": SectorNameInfra, "W": SectorNameInfra, "ZRO": SectorNameInfra, "AXL": SectorNameInfra,
-	"ENS": SectorNameInfra, "EIGEN": SectorNameInfra, "ETHFI": SectorNameInfra,
-}
-
-// NormalizeCryptoBaseSymbol extracts the canonical uppercase base asset ticker
-// from spot or perpetual symbols (e.g. "1000PEPE/USDT:USDT" -> "PEPE",
-// "BTC/USDT" -> "BTC", "AAVEUSDT" -> "AAVE").
-func NormalizeCryptoBaseSymbol(symbol string) string {
-	s := strings.ToUpper(strings.TrimSpace(symbol))
-	if s == "" {
-		return ""
-	}
-	if idx := strings.IndexByte(s, ':'); idx >= 0 {
-		s = s[:idx]
-	}
-	hasSep := false
-	for _, sep := range []byte{'/', '-', '_'} {
-		if idx := strings.IndexByte(s, sep); idx >= 0 {
-			s = s[:idx]
-			hasSep = true
-			break
-		}
-	}
-	if !hasSep {
-		if _, direct := cryptoSectorByBase[s]; !direct {
-			for _, quote := range []string{"USDT", "USDC", "FDUSD", "BUSD", "TUSD", "USDP"} {
-				if len(s) > len(quote)+1 && strings.HasSuffix(s, quote) {
-					s = strings.TrimSuffix(s, quote)
-					break
-				}
-			}
-		}
-	}
-	for _, mult := range []string{"1000000", "100000", "10000", "1000", "1M"} {
-		if len(s) > len(mult) && strings.HasPrefix(s, mult) {
-			s = strings.TrimPrefix(s, mult)
-			break
-		}
-	}
-	return s
-}
-
-// CryptoSector returns the deterministic built-in sector label ("L1", "L2",
-// "DeFi", "AI_DePin", "Meme", "Gaming", "Infra", or "Other") for symbol.
-func CryptoSector(symbol string) string {
-	base := NormalizeCryptoBaseSymbol(symbol)
-	if sector, ok := cryptoSectorByBase[base]; ok {
-		return sector
-	}
-	return SectorNameOther
-}
-
-// CryptoSectorCode returns the deterministic numeric sector ID (0..7) for symbol.
-func CryptoSectorCode(symbol string) int {
-	return cryptoSectorCodeByName[CryptoSector(symbol)]
-}
 
 // SectorCode declares a built-in per-asset numeric sector ID node derived from
 // SnapshotSpec.SIDMap without requiring an external database source.
@@ -253,7 +122,7 @@ func evaluateSectorCode(snapshot *Snapshot, sid int32) Numeric {
 		// the built-in dictionary classifies crypto bases only; a stock or future in "Other" would be a silent guess
 		return Numeric{math.NaN(), Missing}
 	}
-	return Numeric{float64(CryptoSectorCode(sym)), Valid}
+	return Numeric{float64(sector.CryptoCode(sym)), Valid}
 }
 
 // evaluateSectorCS handles the sector-* cross-sectional operators and reports whether node was one of them.
