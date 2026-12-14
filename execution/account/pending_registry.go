@@ -237,7 +237,11 @@ func (t *pendingTick) prepare(requests []ledger.InstrumentRebalance, records []s
 		return PreparedRebalance{}, err
 	}
 	updates := StrategyUpdates(t.defs, requests, planID, t.now, t.expires)
-	return t.s.PrepareStrategiesWithCheckpoints(updates, t.ctx, append(append([]store.StrategyCheckpoint(nil), t.checkpoints...), records...))
+	checkpoints := append(append([]store.StrategyCheckpoint(nil), t.checkpoints...), records...)
+	if t.commandPlanID == "" {
+		return t.s.PrepareTickStrategies(updates, t.ctx, checkpoints)
+	}
+	return t.s.PrepareStrategiesWithCheckpoints(updates, t.ctx, checkpoints)
 }
 
 // commit prepares and sends the plan. A self-cross refusal rolled preparation back atomically; the opposite
@@ -273,6 +277,9 @@ func (t *pendingTick) Commit(requests []ledger.InstrumentRebalance) error {
 	}
 	if err != nil {
 		return err
+	}
+	if prepared.Unchanged {
+		return nil // nothing was decided: no plan, no order
 	}
 	return t.s.SendPrepared(prepared, t.now, t.ctx)
 }

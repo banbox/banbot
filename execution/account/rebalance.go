@@ -17,6 +17,8 @@ type PreparedRebalance struct {
 	// Gated lists the targets the closed entry gate held back (entry_gate.go); each was reported to its strategy
 	// as an entries_closed rejection.
 	Gated []GatedTarget
+	// Unchanged reports that an autonomous tick decided nothing new: no plan was stored (PrepareUnlessUnchanged).
+	Unchanged bool
 }
 
 // PrepareRebalance is local owner work. It validates complete account targets,
@@ -36,6 +38,78 @@ func (e *OwnerExecutor) PrepareRebalanceWithCheckpoint(request ledger.CombinedRe
 
 func (e *OwnerExecutor) PrepareRebalanceWithCheckpoints(request ledger.CombinedRebalance, checkpoints []store.StrategyCheckpoint) (PreparedRebalance, error) {
 	return e.prepareRebalance(request, checkpoints)
+}
+
+// PrepareUnlessUnchanged is PrepareRebalanceWithCheckpoints for an autonomous tick, whose plan identity is derived
+// from its inputs and which nobody replays. When the plan would create no execution and declare what the latest
+// plan already declares (ledger.Plan.SameDecision), it stores no plan, no order and no PlanScoped record: only
+// the state records that differ from the stored ones are written (a persisted tick would otherwise grow the store
+// by one plan and one identity record per tick for as long as an order rests). The result then has Unchanged set.
+// Any refusal while checking falls through to the full path, which reports it.
+func (e *OwnerExecutor) PrepareUnlessUnchanged(request ledger.CombinedRebalance, checkpoints []store.StrategyCheckpoint) (PreparedRebalance, error) {
+	unchanged := false
+	err := e.local(func(ctx context.Context) error {
+		return e.Store.Atomically(ctx, func(ctx context.Context) error {
+			if !e.unchangedRebalance(ctx, request, checkpoints) {
+				return nil
+			}
+			unchanged = true
+			for _, checkpoint := range checkpoints {
+				if checkpoint.PlanScoped {
+					continue
+				}
+				if err := e.Store.SaveAcceptedCheckpoint(ctx, checkpoint); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+	})
+	if err != nil {
+		return PreparedRebalance{}, err
+	}
+	if unchanged {
+		return PreparedRebalance{Unchanged: true}, nil
+	}
+	return e.prepareRebalance(request, checkpoints)
+}
+
+// unchangedRebalance plans the request without committing anything and reports whether the plan is a no-op
+// restatement of the latest one. It is conservative: anything it cannot prove unchanged (a closed entry gate, an
+// acceptance event or other record that must commit with a plan, a refusal) is "changed".
+func (e *OwnerExecutor) unchangedRebalance(ctx context.Context, request ledger.CombinedRebalance, checkpoints []store.StrategyCheckpoint) bool {
+	for _, checkpoint := range checkpoints {
+		stateOnly := checkpoint.Strategy == store.PendingBookStrategy && checkpoint.Name == store.PendingBookName
+		if !checkpoint.PlanScoped && (!stateOnly || len(checkpoint.Events) != 0 || len(checkpoint.Records) != 0) {
+			return false
+		}
+	}
+	requestHash, err := ledger.RebalanceRequestHash(request)
+	if err != nil || ledger.ValidateRebalance(request) != nil {
+		return false
+	}
+	if _, err := e.Store.Plan(ctx, request.PlanID); !errors.Is(err, sql.ErrNoRows) {
+		return false
+	}
+	latest, err := e.Store.LatestPlan(ctx)
+	if err != nil {
+		return false
+	}
+	facts, err := e.rebalanceFacts(ctx)
+	if err != nil {
+		return false
+	}
+	if closed, err := e.entryGateClosedNow(ctx, request.DecisionMS); err != nil {
+		return false
+	} else if closed {
+		// reduce-only: a request that clamps no target plans as it is; one that clamps is reported by the full path
+		var gated []GatedTarget
+		if request, gated, err = clampEntries(request, facts.Snapshot); err != nil || len(gated) != 0 {
+			return false
+		}
+	}
+	planned, err := ledger.PlanRebalance(request, requestHash, facts)
+	return err == nil && planned.NoWork() && planned.Plan.SameDecision(latest)
 }
 
 func (e *OwnerExecutor) prepareRebalance(request ledger.CombinedRebalance, checkpoints []store.StrategyCheckpoint) (PreparedRebalance, error) {
