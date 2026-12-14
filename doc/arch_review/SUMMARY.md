@@ -167,6 +167,8 @@
 | 配置变量 | 字符串值内只展开 `${VAR}` 与 `${VAR:-默认}`，`$${` 为字面量；裸 `$VAR` 不再展开；未设置的变量报 `env_var_missing` | 把 `$VAR` 改成 `${VAR}` |
 | CLI | `version --json` 的 `banbot` 键改为 `version`；`tool symbols` 删除 `--symbol`/`--after-id` 与旧输出形状（改用 `--q`/`--cursor`）；`tool test-live-bars` 删除；破坏性数据库迁移须 `database.migrate: true` 或 `tool db-migrate --apply` | 调整脚本与部署配置 |
 | 模拟盘 | dry_run 永续默认按场所真实资金费率记账（`funding_policy: venue-rate`）；纸面成交执行与回测相同的时段、竞价、涨跌停、停牌守卫；写接口一律校验角色（无 `acc_roles` 的用户只读） | 需要旧行为时设 `funding_policy: explicit-zero`；给用户配置 `acc_roles` |
+| 回测结果 | 纯 Stop 入场单的 `StopBars` 在回测中生效（此前只在实盘生效）；数量按十进制相乘（只影响末位）；`bt_compat: v0.9` 预设只含 `bt_legacy_exit_price`、`bt_legacy_open_equity`、`bt_legacy_stability`，不再打开 `bt_legacy_intrabar` | 使用该组合的策略重跑回测；需要 v0.4.2 之前的 bar 内路径时单独设 `bt_legacy_intrabar` |
+| 输出契约 | `--json` 命令的日志改走 stderr；`detail.json` 的 `fxUnavailable`、`rejectCounts` 与各列表字段恒输出；`strat/engine` 的 `RebalanceBatchWeights`、`InverseVolWeights` 等移入 `strat` | 解析 stdout 的脚本无需再过滤日志；策略改 import |
 
 ## 6. 遗留限制
 

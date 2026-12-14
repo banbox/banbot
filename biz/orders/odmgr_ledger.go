@@ -255,8 +255,10 @@ func (o *SimBroker) bookExitWith(od *ormo.InOutOrder, price float64, fillMS int6
 	}
 	sub := od.Exit
 	price = li.RawPrice(price)
-	if rounded, why := l.RulesAt(li, fillMS).RoundPrice(price, 0); why == rule.OK {
-		price = rounded
+	if !(o.IsBacktest() && o.RuntimeCfg.legacyExitPrice) {
+		if rounded, why := l.RulesAt(li, fillMS).RoundPrice(price, 0); why == rule.OK {
+			price = rounded
+		}
 	}
 	qty := od.Enter.Filled
 	if sub.Amount > 0 && sub.Amount < qty {

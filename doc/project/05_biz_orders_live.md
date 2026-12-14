@@ -151,7 +151,8 @@
 | `biz/trader/equity_curve.go` | 实盘权益曲线：`CollectEquityInputs`（本 bot 订单净盈亏 + 账户权益读数）与 `EquityRecorder`（逐账户定时写 `equity_snapshot`），见「实盘权益曲线」 |
 | `biz/trader/bt_baseline_test.go` | 回测引擎基准：合成行情下走完整 Trader→策略→订单管理→钱包路径；`TestBacktestBaselineGolden` 对比 `testdata/bt_baseline` 的订单明细与权益曲线（数值相对容差 1e-7，`BANBOT_UPDATE_BASELINE=1` 重建），`BenchmarkBacktestBaseline` 度量同一负载。改动回测撮合或记账必须保持其通过 |
 | `biz/trader/session_market_bench_test.go` | 会话市场每根 bar 成本基准：50 个 A 股式品种（上海双时段、手数 100、T+1、`limit_up/limit_down` 列、首个品种一次 2 拆 1）每品种一个 `data.SeriesFeeder`，`examples:ma_cross`；`BenchmarkSessionMarketDaily`（250 日×50）、`BenchmarkSessionMarket1m`（4 日×240 分×50），自带 `ns/bar`，与加密基线（`BenchmarkBacktestBaseline`，6 个永续）对照；`TestSessionMarketWorkload` 保证负载有成交 |
-| `biz/trader/core_signals_exact_test.go` | 单品种均线交叉回测，用固定 SHA-256 校验订单与权益文本的每个字节；设置 `BANBOT_CORE_SIGNALS_EXACT_DIR` 可将原始输出写入已有的临时目录，用于跨版本比较 |
+| `biz/trader/core_signals_exact_test.go` | 单品种均线交叉回测，用固定 SHA-256 校验订单与权益文本的每个字节；设置 `BANBOT_CORE_SIGNALS_EXACT_DIR` 可将原始输出写入已有的临时目录，用于跨版本比较；`runExactCore(exactOpts)` 是同一套搭建的参数化入口（品种、合约规格、配置、策略、自备 K 线），返回文本、订单与最终钱包总额 |
+| `biz/trader/bt_compat_equiv_test.go` | `bt_compat: v0.9` 对 v0.9.7 真实重跑的逐列等价回归（夹具 `testdata/v0.9.7_equiv/`，见 01 §旧引擎等价），以及默认下出场价取整到 tick 的约束 |
 
 ### 离线工具、gRPC 服务与启动辅助
 
@@ -251,7 +252,7 @@
 - `odmgr_local.go:UpdateByDataSeries` → `fillPendingOrdersAll`（回调中新开单，最多 30 轮）→ `FillPendingOrdersPass`（经 `SimBroker.EffectiveMatchTimeFrame` 解析 `refine_tf` 子周期撮合，若合成单测未推送子周期 bar 则自动回退主周期且不重复撮合；经 `sim.OHLCProfile.MatchPendingGuarded` 以**原始价**（喂入价 ÷ `AdjFactor`）撮合，`marketState` 提供 bar 自带的 `limit_up`/`limit_down`（缺失/NULL = 不设防）、品种日历的时段状态与停牌状态：封涨停的买单、封跌停的卖单、非交易时段与停牌 bar 不成交，同一根 bar 内多笔非 OCO 待成交挂单按 `(fill.TimeMS, fill.Rate, origIdx)` 时间先后顺序成交，bar 内由 `OnOrderChange` 新建的挂单经 `OHLCProfile.matchMidBarPending` 仅在创建时刻加 `bt_net_cost` 之后的剩余 bar 路径上按严格因果序匹配；待成交子单在 `evt.EndMS <= CreateAt`（如收盘时刻创建、而 refine bar 恰在该时刻结束）时跳过该 bar，下一根 bar 才撮合；`OrderMgr.UpdateByDataSeries` 在入场未成交（`Status < InOutStatusPartEnter`）时不推进跟踪止损；支持 `Stop-Limit` 先按触发价激活再按限价成交或转为挂单；对同一 `(Account, Symbol, Strategy, OCOGroup)` 的待入场挂单组由 `matchOCOPendingGroup` 按 bar 内 OHLC 路径触发先后选出最早成交腿并由 `cancelOCOSiblings` 立即撤销其余未成交兄弟单）→ `fillPendingEnterWithBar`（`bookEntry`：`AccountLedger.CheckEntry` 准入与定量 → `FillEntry`，随后 `od.ResolveTakeProfits`）或 `fillPendingExitWithBar`（`bookExit`：`CheckExit` → `FillExit`，`finishOrder`）。账本拒绝的入场单以 `Info[Reject]` 记录原因并取消（`rejectEntry`：`localExit` 后触发 `OdChgExitFill`，与 `EvtOrderRejected` 并行；限价入场超时、OCO 败者、策略撤销同样触发 `OdChgExitFill`，回归 `biz/trader/order_end_notify_test.go`）；账本拒绝的出场（如 T+1 未到可卖）撤销本次出场，订单保持持仓。
 - 待成交入场单与出场单的候选成交价为 NaN 或 ±Inf 时，`SimBroker` 在更新订单或钱包、调用价格精度或计算费用之前返回错误。错误包含标的、候选成交价、成交时间，以及有 bar 时的时间、OHLC 和成交进度。非 OCO 的已匹配挂单在按序执行且通过价格校验后清除入场触发价。OCO 组在排序或更新组内订单前校验所有已匹配候选的成交价。
 - 止损止盈与阶梯止盈：`TryFillTriggers` → `MatchProtection`；若配置多级 `TakeProfits`（`ormo.TPLadderState`），按入场成交均价解析 `Val/Rate` 并按盈利方向由近及远逐级触发，部分平仓经 `CutOrder` 切分退出并在 `MoveSLToBreakeven` 为真时调用 `InOutOrder.TightenSLToBreakeven` 将剩余仓位止损收紧至不差于入场均价，随后在同一 bar 剩余价格路径上继续评估后续止盈级或保本止损。`TryFillTriggers` 接收完整撮合 bar 与起始进度 `afterRate`，未开启 `bt_legacy_intrabar` 时在内部裁剪剩余段，并把剩余段内的成交进度换算回整根 bar；保护单成交时间不早于订单入场成交时间。
-- 限价超时：按 `OdInfoStopAfter` 调 `localExit`（`ExitTagEntExp`）。
+- 限价超时：按 `OdInfoStopAfter` 调 `localExit`（`ExitTagEntExp`）。`applyEntryLimitInfo` 对限价/Stop-Limit 入场单在 `StopBars` 为 0 时取 `stop_enter_bars`；只有触发价（`Stop`）而无限价的纯 Stop 入场单只在显式 `StopBars > 0` 时登记 `OdInfoStopAfter`，不套用 `stop_enter_bars`，`expireStaleLimitEntries` 对这类订单（`od.Stop > 0` 且带 stop-after）同样按到期撤单，与 Hub 路径（`create.StopBars` 与限价无关）一致。
 - 回调三处触发：`FillPendingEnter`、`fillPendingExit`、`TryFillTriggers` 在 `SimBroker.withSimFillContext` 中以当次模拟成交时间与成交价作用域触发 `callBack(od, isEnter)` 与 `strat.FireOdChange`（`biz/orders/odmgr.go:fireOdChange`，管理器未绑定策略状态时不派发），随后恢复当前 bar 收盘时钟与价格，使 `OnOrderChange` 内追加的反向限价单/平仓单具备因果创建时间戳且无前视泄漏。`OrderMgr.canClose` 按 `refineTimeFrame`（或模拟撮合回调态 `inSimOrderMatch`）判定可平仓时点：入场后已交易 0.9 根 bar。
 - bar 网格（`biz/orders/bar_grid.go`）：订单管理器里的 bar 结束时刻取 bar 自身的 `EndMS`，“N 根 bar 之后”按品种日历期望的 bar 计数，不用 `TimeMS + tf` 或 `N × tf`。`barRoundMS`（开仓轮次键，`max_simul_open` 按轮计数：`nowMS` 时尚未收盘的 bar 的标签，收盘时刻即下一根，午休/夜间/周末后也是）、`barsAheadEndMS`（`stop_enter_bars`/`EnterReq.StopBars` 的 `StopAfter`：`nowMS` 起第 N 根开始交易的 bar 的结束时刻，已在交易的 bar 不计）、`barsElapsed`（`canClose`：两个时刻之间交易过的 bar 数，首尾两根按其交易时间占比计）、`SeriesEndMSForMatch`/`seriesBarOpenMS`（事件缺 `EndMS` 时按日历取结束；日线及以上的 bar 从首个时段开始，夜盘时早于标签）、`gapConfirmDelayMS`（见 `06_execution.md`）。全天候品种（及无品种时）逐值等于原 epoch 公式。`ormo.InOutOrder.SetEnterLimit` 重算 `StopAfter` 与 `KeyAlign` 仍按固定周期。
 - 跨数据缺口的待成交单从首根可用 bar 的开盘时刻起参与撮合。开盘前已满足延迟条件的市价单以该 bar 开盘价作为滑点前价格，限价单和止损入场单从该 bar 的进度 0 开始检查触发。
@@ -406,7 +407,7 @@
 |---|---|---|
 | 默认下单类型作用于出场 | 出场未指名类型时套用配置的类型；限价风格无价格时取报价被动侧（多头取卖一，空头取买一）或 `DefaultLimitPrice` 回调，回调返回 ≤0 报错 | `order_type` |
 | 入场默认限价 | 套用 `order_type`；限价无价格时同样取被动侧或 `DefaultLimitPrice` | `order_type` |
-| 入场默认失效 | 限价入场（非 relay）未设 `StopBars` 时取配置值，按已观察的 feed 收盘 bar 计数 | `stop_enter_bars` |
+| 入场默认失效 | 限价入场（非 relay）未设 `StopBars` 时取配置值，按已观察的 feed 收盘 bar 计数；纯 Stop 入场只在显式 `StopBars` 时失效 | `stop_enter_bars` |
 | 入场/出场不等待他人投递 | 入口立即返回已提交的视图，未投递的回调由正在运行或下一次 drain 投递 | 无 |
 | `OnEnvEnd` 出场 | 机器人在该品种没有未结 lot 且无未知 lot 时不发送 | 无 |
 | 只挂单（post-only）出场视图 | 显示 `limit_maker` | 无 |

@@ -159,3 +159,24 @@ func TestBacktestCancelledEntryNotifiesOnOrderChange(t *testing.T) {
 		t.Fatalf("my_cancel terminal changes = %d, want 1; events=%+v", got, events)
 	}
 }
+
+// A pure Stop entry (a trigger price, no limit) that never triggers ends with ent_expire at its explicit StopBars,
+// like a limit entry; without StopBars it stays pending (stop_enter_bars applies to limit entries only).
+func TestBacktestPureStopEntryHonorsStopBars(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		stopBars int
+		want     int
+	}{{"bl:end_stop_bars", 2, 3}, {"bl:end_stop_nobars", 0, 0}} {
+		events := runEndStrategy(t, tc.name, func(s *strat.StratJob, n *int) {
+			if *n < 3 && s.Env.BarNum%10 == 0 {
+				*n++
+				// a breakout buy 50% above the market is never triggered
+				_ = engine.Of(s).SubmitEnter(&strat.EnterReq{Tag: "far_stop", Stop: s.Env.Close.Get(0) * 1.5, StopBars: tc.stopBars, LegalCost: 20})
+			}
+		})
+		if got := countEnd(events, core.ExitTagEntExp); got != tc.want {
+			t.Errorf("%s: ent_expire terminal changes = %d, want %d; events=%+v", tc.name, got, tc.want, events)
+		}
+	}
+}

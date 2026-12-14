@@ -25,15 +25,38 @@ import (
 	"github.com/sasha-s/go-deadlock"
 )
 
+// exactOpts parameterises the single-symbol exact replay; the zero value is the core-signals workload.
+type exactOpts struct {
+	configure func(*orderspkg.SimBroker) // attaches a signal hook to the local order manager before replay
+	symbol    string
+	tweakIns  func(*orm.Instrument) // instrument facts (grid, fees)
+	tweakCfg  func(*config.Config)  // run configuration
+	leverage  float64               // account leverage, 0 = 5
+	policy    string                // strategy name
+	bars      []blBar               // nil = the generated workload (first symbol, 600 bars)
+}
+
 // configure can attach a signal hook to the local order manager before replay.
 func runCoreSignalsExact(t *testing.T, configure func(*orderspkg.SimBroker)) blResult {
 	t.Helper()
+	res, _, _ := runExactCore(t, exactOpts{configure: configure})
+	return res
+}
+
+// runExactCore replays the bars and returns the text dumps, the orders and the wallet total (base currency)
+// after the final close.
+func runExactCore(t *testing.T, opts exactOpts) (blResult, []*ormo.InOutOrder, float64) {
+	t.Helper()
+	configure := opts.configure
 	previous := deadlock.Opts.Disable
 	deadlock.Opts.Disable = true
 	defer func() { deadlock.Opts.Disable = previous }()
 
 	blRegisterStrategies()
-	const symbol = "BTC/USDT:USDT"
+	symbol := "BTC/USDT:USDT"
+	if opts.symbol != "" {
+		symbol = opts.symbol
+	}
 	pairs := []string{symbol}
 	coreState, err := core.NewState(nil)
 	if err != nil {
@@ -45,21 +68,35 @@ func runCoreSignalsExact(t *testing.T, configure func(*orderspkg.SimBroker)) blR
 
 	clock := btime.NewClockState(true, nil)
 	clock.SetTimeMS(blStartMS - blWarmBars*blTFMS)
+	if len(opts.bars) > 0 {
+		clock.SetTimeMS(opts.bars[0].ms)
+	}
 	symbols := catalog.NewCatalogWithAllocatorForVenue(catalog.NewSIDAllocator(), "binance")
 	// the instrument facts a venue sync would store: the grid and fee rates of the fake venue (newBLExchange)
 	exs := ledgerInsForTest(1, symbol, orm.KindPerp)
 	exs.Maker, exs.Taker = 0.0002, 0.0005
+	if opts.tweakIns != nil {
+		opts.tweakIns(exs)
+	}
 	if err := symbols.CacheChecked(exs); err != nil {
 		t.Fatal(err)
 	}
 	coreState.SetPairs([]int32{exs.ID}, nil)
-	account := &config.AccountConfig{Leverage: 5, MaxOpenOrders: 60}
-	cfg := config.NewSpecWithDirs(&config.Config{
+	policy := "bl:ma_cross"
+	if opts.policy != "" {
+		policy = opts.policy
+	}
+	lever := 5.0
+	if opts.leverage > 0 {
+		lever = opts.leverage
+	}
+	account := &config.AccountConfig{Leverage: lever, MaxOpenOrders: 60}
+	runCfg := &config.Config{
 		Name:          "core-signals-exact",
 		BaseCurrency:  "USDT",
 		Markets:       config.SingleMarket("crypto", "binance", banexg.MarketLinear),
 		StakeAmount:   200,
-		Leverage:      5,
+		Leverage:      lever,
 		OpenVolRate:   1,
 		BTNetCost:     15,
 		BTSlippageBps: 2,
@@ -70,9 +107,16 @@ func runCoreSignalsExact(t *testing.T, configure func(*orderspkg.SimBroker)) blR
 		Accounts:      map[string]*config.AccountConfig{"default": account},
 		RunTimeframes: []string{blTF},
 		Pairs:         pairs,
-		Policies:      []*config.RunPolicyConfig{{Name: "bl:ma_cross"}},
-	}, t.TempDir(), "")
+		Policies:      []*config.RunPolicyConfig{{Name: policy}},
+	}
+	if opts.tweakCfg != nil {
+		opts.tweakCfg(runCfg)
+	}
+	cfg := config.NewSpecWithDirs(runCfg, t.TempDir(), "")
 	exchange := newBLExchange()
+	if opts.symbol != "" {
+		exchange = newBLExchangeFor([]string{symbol}, blMarketType())
+	}
 	deps := &biz.RuntimeDeps{
 		Env: &rtenv.Env{Core: coreState, Clock: clock, Config: cfg, Symbols: symbols, Markets: marketsTyped(exchange, banexg.MarketLinear)},
 
@@ -122,8 +166,12 @@ func runCoreSignalsExact(t *testing.T, configure func(*orderspkg.SimBroker)) blR
 
 	var equity strings.Builder
 	const bars = 600
-	for _, bar := range blGenBars() {
-		if bar.ms >= blStartMS+bars*blTFMS {
+	feed := opts.bars
+	if len(feed) == 0 {
+		feed = blGenBars()
+	}
+	for _, bar := range feed {
+		if len(opts.bars) == 0 && bar.ms >= blStartMS+bars*blTFMS {
 			break
 		}
 		if bar.sym != 0 {
@@ -157,7 +205,7 @@ func runCoreSignalsExact(t *testing.T, configure func(*orderspkg.SimBroker)) blR
 	for _, order := range orders {
 		blDumpOrder(&out, order)
 	}
-	return blResult{orders: out.String(), equity: equity.String()}
+	return blResult{orders: out.String(), equity: equity.String()}, orders, wallets.TotalLegal(nil, true)
 }
 
 // The hashes are those of the account-ledger model: the same 24 trades (entry/exit time, side, exit tag) as
@@ -169,7 +217,7 @@ func TestCoreSignalsExactFixture(t *testing.T) {
 	for _, stream := range []struct {
 		name, first, second, wantHash string
 	}{
-		{"orders.txt", first.orders, second.orders, "9167d06d5d012eecf6172d1dbd9c68a2826b0e291be75cc1baa8f9cb4d7178e8"},
+		{"orders.txt", first.orders, second.orders, "5bc7303ad1becf315119bdcb140c9f33f47e27681cf4e3b17d46a3366b388089"},
 		{"equity.txt", first.equity, second.equity, "3d2ebc0eb04102a71332642a06b2a63adfed7976b8e7eca022e43eca0ea8fb88"},
 	} {
 		if stream.first != stream.second {

@@ -37,3 +37,19 @@
   - 仍需人工：`s.MaxOpenLong/Short` 的运行期读写、`orm.GetExSymbolCur`、`s.OpenOrder` 的 `Infos: 变量`、`core.MinStakeAmount`、`exg.*`、`OnWs*` 处理器、对 `s.Entrys` 的遍历或切片。指引见迁移表“Step 4”。
 - 包路径变化（目录重组后）：`colls fsx textx sysx cliui banio sched stats` → `pkg/<name>`；`calendar rule pricing` → `market/<name>`；`rpc` → `notify/channel`；`runtimeplan` → `runtime/plan`；`tools` → `cli/tool/offline`；`derive` → `orm/derive`；`control audit` → `biz/<name>`；`preflight` → `entry/preflight`。迁移器的目标路径已按新路径。
 - `bt-opt` 没有 `--out`（旧版同样未绑定）：结果写入 `<datadir>/backtest/bt_opt_<hash>/`，启动日志打印该路径；用 `--datadir` 控制位置。
+
+## 对第二份探测报告的答复（`probe/f4f66a1b.md`）
+
+| # | 反馈 | 结论 |
+|---|---|---|
+| 1 | `bt_compat: v0.9` 与 v0.9.7 价格不一致 | 已修。预设原先错误地打开了 `bt_legacy_intrabar`（v0.9.7 并不使用该路径）；现在只设 `bt_legacy_exit_price`、`bt_legacy_open_equity`、`bt_legacy_stability`。同一用例逐单字段超容差 496 → 0，资金曲线最大偏差 2.156 → 2.78e-08。`maxFundOccup`/`maxOccupForPair` 仍高约 0.865%：v0.9.7 取旧钱包的可变状态，新账本按“权益 − 按标记价的保证金”计算，无法复现，对照时需豁免这两项。 |
+| 2 | `--progress-format json` 只有 init 一行 | 已修。最后阶段完成时必定输出 `pct=1` 的收尾行；`--separate` 也输出进度。只有 `backtest` 接受该参数。 |
+| 3 | `db-migrate --apply --json` 的 stdout 混有日志 | 已修。任何 `--json` 命令的日志都改走 stderr，stdout 只有一个 JSON 文档。 |
+| 4 | `migrate-strategy` 不改写 `entry.RunCmd`；产物出现 `banbot/calendar` | `entry.RunCmd` → `cli.RunCmd` 已修（此前跳过不导入 `strat` 的文件）。`banbot/calendar` 未复现：迁移器一直输出 `market/calendar`，新增测试校验所有可输出的导入路径与符号都存在。另修 `s.SetData`/`s.InitBar` 的错误目标。 |
+| 5 | `detail.json` 省略 `fxUnavailable`、`rejectCounts` | 已修。两者及各列表字段恒输出（`[]`/`{}`）；文档标明“仅在相关时出现”的字段（`liquidated*`、`fundShortage` 等）仍可缺省。 |
+| 6 | 迁移后 instrument 的 quote/settle 为空 | 已修。`db-migrate --apply` 从品种名补齐 base/quote/settle（结果新增 `instruments_completed`）。tick、lot、日历等需场所市场表，首次同步前为空，读模型以 `facts_pending` 标明。 |
+| 7 | `strat/engine` 文档矛盾 | kb 有误。`RebalanceBatchWeights`、`InverseVolWeights` 等已移入 `strat` 包，`strat/engine` 仍为引擎内部包。 |
+| 8 | 策略代码的日志入口 | `banexg/log` 与 `go.uber.org/zap` 已列入稳定 import 集合；示例与文档中的 Go 代码块由守卫测试校验只用稳定包。 |
+| 9 | 纯 Stop 入场单的 `StopBars` | 实盘一直生效；回测此前不生效，已修。使用该组合的策略回测结果会变化。 |
+
+单横线长参数（`-config` 等 18 项）不再支持，需改用双横线。

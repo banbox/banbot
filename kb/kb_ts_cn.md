@@ -475,7 +475,7 @@ s.Exit(strat.OnSide(strat.Long), strat.EnterTag("ma_up"), strat.Rate(0.5), strat
 - `Trail(activation, callbackPct)`：追踪止损：激活价、回撤百分比（`[0.05, 50]`；实盘 `callbackPct` 超出交易所原生回调率上限时自动降级为本地价格监控追踪止损）
 - `TakeProfitDist/TakeProfit/TakeProfitLimit/TakeProfitRate/TakeProfitTag`：同止损（距离/价格/限价/比例/原因；默认预挂，`Spec.LocalTakeProfit` 时仅本地监控）
 - `TakeProfitLadder(rungs...)`：多级阶梯止盈（与单级止盈选项互斥，忽略 `Spec.TakeProfit`）；每项 `TakeProfitTarget{Price, Val, Rate, Limit, ExitRate float64; MoveSLToBreakeven bool; Tag string}` 在入场成交后按实际入场均价解析 `Val`（价差）/`Rate`（比例，如 `0.02`=+2%）并按盈利方向由近及远排序，逐级按初始仓位比例 `ExitRate`（总和 `<=1`）分批止盈；`MoveSLToBreakeven=true` 时将该单剩余仓位止损收紧至不差于入场均价
-- `StopBars(n)`：限价单超过多少根K线未成交则撤单（0 用 `Spec.StopEnterBars`）
+- `StopBars(n)`：入场单超过多少根K线未成交则撤单（限价/Stop-Limit 单 0 用 `Spec.StopEnterBars`；仅设 `Stop`、无限价的纯 Stop 入场单也生效，但只在显式设置时过期，不套用 `Spec.StopEnterBars`）
 - `ClientID(id)`：交易所 ClientOrderID 后缀；`Info(k, v)`：附加信息（写入订单 Info，可重复）；`Quiet()`：失败时不记录日志；`CommandID(id)`：框架幂等 ID（留空）
 
 选项与请求字段对应（日志与 biz 管理器所见）：side → `Short`，`Cost` → `CostRate`，`Notional` → `LegalCost`，`Risk` → `RiskRate`，`StopLossDist` → `StopLossVal`，`TakeProfitDist` → `TakeProfitVal`，`TakeProfitLadder` → `TakeProfits`，`Trail` → `ActivationPrice`+`CallbackPct`，`OCO` → `OCOGroup`，`Info` → `Infos`，`Quiet` → `Log=false`。

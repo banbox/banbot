@@ -752,7 +752,7 @@ The venue proxy is read from `venues.<venue id>.proxy` (or the market's `options
 | `bt_rules_before_first` / `bt_rules_floor_notional` / `bt_rules_floor_qty` | A backtest uses the historical rule versions of an instrument (see [Trading Rules](trading_rules.md)). Before the earliest version: `relaxed` (default) keeps step and price rounding and drops minimum quantity and notional, or uses the smaller of today's value and `bt_rules_floor_*` when that is above 0; `earliest` uses the earliest version |
 | `bt_delist_penalty_bps` | Extra adverse bp on a delist exit, on top of `bt_slippage_bps`, default 0 (off) |
 | `bt_fresh_equity` | On by default: the equity curve, daily equity, drawdown and the bankruptcy check use the current profit of open orders; only an explicit `false` uses the wallet's cached unrealized PnL (for comparison with old results) |
-| `bt_legacy_intrabar` / `bt_legacy_order_metrics` | When `true`, restore the corresponding old backtest behaviour; for comparison with old results only. `bt_compat: v0.9` turns on the old-engine equivalence preset at once. `bt_legacy_wallet_price` is accepted for stored configs and has no effect |
+| `bt_legacy_intrabar` / `bt_legacy_order_metrics` / `bt_legacy_exit_price` / `bt_legacy_open_equity` / `bt_legacy_stability` | When `true`, restore the corresponding old backtest behaviour; for comparison with old results only. `bt_legacy_exit_price` (exits not rounded to the price tick), `bt_legacy_open_equity` (equity curve = balance + open orders' profit) and `bt_legacy_stability` (the old stability scale) are part of the `bt_compat: v0.9` preset; `bt_legacy_intrabar` (the pre-v0.4.2 price path) and `bt_legacy_order_metrics` are not. `bt_legacy_wallet_price` is accepted for stored configs and has no effect |
 | `bt_bar_order` | Order of symbols due on the same bar: `hash` (default, with `bt_bar_order_seed`) or `symbol` (ascending) |
 | `bt_bar_order_seed` | Salt of the deterministic ordering of symbols due on the same bar, default 0 |
 
@@ -800,9 +800,9 @@ The tables below are generated from the configuration struct tags (`config/types
 | `open_vol_rate` | number | 1 | >= 0 | Maximum order quantity as a multiple of the average candle volume when no quantity is given. |
 | `min_open_rate` | number | 0.5 | >= 0 | An order is allowed when balance / stake amount is at least this ratio. |
 | `bt_net_cost` | number | 15 | >= 0 | Backtest order latency in seconds, usable to simulate slippage. |
-| `bt_compat` | string |  | `v0.9` | Old-engine equivalence preset: v0.9 switches on bt_legacy_intrabar, bt_legacy_order_metrics, bt_legacy_approx_funding, bt_bar_order=symbol and bt_fresh_equity=false unless the key is set explicitly. |
+| `bt_compat` | string |  | `v0.9` | Old-engine equivalence preset: v0.9 reproduces v0.9.7 backtests; it switches on bt_legacy_exit_price, bt_legacy_open_equity and bt_legacy_stability (v0.9.x never rounded exit prices to the tick, counted open entry fees twice in the equity curve and scored stability with a typo) unless set explicitly. |
 | `bt_bar_order` | string |  | `hash` / `symbol` | Order of symbols due on the same bar: hash (default, neutral priority hash with bt_bar_order_seed) or symbol (ascending, the pre-level-6 order). |
-| `bt_legacy_intrabar` | bool |  |  | Keep the legacy intra-bar price path when comparing with historical results. |
+| `bt_legacy_intrabar` | bool |  |  | Use the pre-v0.4.2 intra-bar price path (older than the v0.9.x default; not part of bt_compat). |
 | `bt_legacy_order_metrics` | bool |  |  | Keep the legacy order drawdown statistics when comparing with historical results. |
 | `bt_legacy_wallet_price` | bool |  |  | Accepted for stored configs; it has no effect (wallet valuation no longer depends on it). |
 | `bt_no_kline_download` | bool |  |  | Backtest: forbid implicit kline downloads; strict historical replay additionally needs historical_coverage. |
@@ -810,6 +810,9 @@ The tables below are generated from the configuration struct tags (`config/types
 | `bt_record_signals` | bool |  |  | Backtest: record every strategy signal in the report. |
 | `bt_slippage_bps` | number |  | >= 0 | Backtest: one-sided adverse slippage in basis points on market and stop fills; 0 = off. |
 | `bt_funding_apr` | number |  |  | Backtest: approximate funding rate of linear contract positions in percent per year (positive: longs pay, shorts receive); 0 = off. |
+| `bt_legacy_exit_price` | bool |  |  | Backtest: book exit fills at the unrounded simulated price like v0.9.x (entries are always rounded to the price tick). |
+| `bt_legacy_open_equity` | bool |  |  | Backtest equity curve values open orders like v0.9.x: wallet balance (entry fees already paid) plus each open order's profit (net of the same entry fee again), so the curve is low by the open orders' entry fees; the bankruptcy check is unchanged. |
+| `bt_legacy_stability` | bool |  |  | Report: compute the stability score with the v0.9.x normalisation scale (a typo, 1e5 for 1e-5, that makes the drawdown part meaningless) so it matches v0.9.x results. |
 | `bt_legacy_approx_funding` | bool |  |  | Restore the unilateral long-only bt_funding_apr charging of earlier versions. |
 | `bt_bar_order_seed` | integer |  |  | Salt of the neutral per-bar symbol priority hash used when several symbols are due on the same bar. |
 | `bt_gap_bars` | integer |  | >= 0 | Backtest data-gap guard: more than N missing bars between two bars of a symbol force-closes its open orders at the last known price; 0 = off. |
