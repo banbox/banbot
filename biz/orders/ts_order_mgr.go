@@ -348,9 +348,10 @@ type tsMutex struct {
 	mu sync.Mutex
 	// clean is true when the persisted journal equals the in-memory one. Written under mu only.
 	clean bool
-	// wide: the current section was taken with Lock, so it may mutate the journal anywhere; saved: it saved. A wide
-	// section that saved may have mutated after its save, so Unlock marks the journal changed again. (A LockClean
-	// section marks each mutation itself, after any save it made.) Written under mu only.
+	// saved: the current section saved. Whatever it mutated after that save is unmarked, so every further save of
+	// the section writes. wide: the section was taken with Lock, so it may mutate anywhere and Unlock marks the
+	// journal changed again after a save; a LockClean section marks each mutation itself, after any save it made.
+	// Written under mu only.
 	wide, saved bool
 }
 
@@ -358,7 +359,10 @@ func (x *tsMutex) Lock() { x.mu.Lock(); x.clean, x.wide = false, true }
 
 func (x *tsMutex) Unlock() {
 	if x.saved {
-		x.clean, x.saved = false, false
+		x.saved = false
+		if x.wide {
+			x.clean = false
+		}
 	}
 	x.mu.Unlock()
 }
@@ -380,13 +384,13 @@ func (m *TSOrderMgr) markDirtyLocked() { m.Mu.clean = false }
 // saveLocked makes the journal durable through the committer: the persist point before every send, and before a
 // folded event's deliveries are acted on. It writes only when the journal may differ from the persisted one: the
 // journal is mutated only under m.Mu, which is taken with Lock (marks it) or LockClean (marks each mutation), and
-// only a successful save clears the mark. A Lock section that saved may mutate after its save, so within it every
-// further save writes and, when it ends, the journal is marked changed again. A journal that did not change is
+// only a successful save clears the mark. A section that saved may mutate after its save, so within it every further
+// save writes, and a Lock section marks the journal changed again when it ends. A journal that did not change is
 // already durable, so skipping the write keeps persist-before-send intact. An idle poll therefore marshals nothing
 // and does no file I/O.
 func (m *TSOrderMgr) saveLocked() error {
 	if m.Mu.clean && !m.Mu.saved {
-		// (a wide section that saved before may have mutated since: its next save always writes)
+		// (a section that saved before may have mutated since: its next save always writes)
 		m.auditCleanLocked()
 		return nil
 	}
@@ -397,7 +401,7 @@ func (m *TSOrderMgr) saveLocked() error {
 	if err := m.committer().save(&m.Journal); err != nil {
 		return err
 	}
-	m.Mu.clean, m.Mu.saved = true, m.Mu.wide
+	m.Mu.clean, m.Mu.saved = true, true
 	return nil
 }
 

@@ -396,7 +396,7 @@
 `saveLocked` 是唯一的落盘入口（先落盘后发送、事件折叠后先落盘再执行回调/推进 Hub 游标），只在 journal 可能与已落盘内容不同时才写（序列化 + 临时文件 + fsync + rename + 目录 fsync）；空闲 tick 不序列化、不做任何文件 I/O，`JournalSaves()` 计写入次数。判定用 `TSOrderMgr.Mu`（`tsMutex`）上的“已落盘”标记：
 
 - journal 只在持 `Mu` 时被修改。`Mu.Lock()`（默认）获取时即标记“可能已变”；`Mu.LockClean()` 只给不改 journal、或在每处修改处自行调用 `markDirtyLocked()` 的临界区用（空闲轮询路径：交付所有权、`fetchPage`、发送协程选命令、`SubmitState`、bar 标价、`LastError`）。`tsMutex` 不嵌入 `sync.Mutex`，没有绕过标记的获取方式。
-- 只有保存成功才清除标记；保存失败标记保留，下一次必重写。持 `Lock()` 的临界区一旦保存过，区内之后的每次保存都照写（区内保存之后仍可能再改），且区结束（`Unlock`）时重新标记“可能已变”，所以变更后的下一个空闲 tick 至多再写一次。先落盘后发送与“事件折叠后落盘”的次序不变：被跳过的保存意味着 journal 自上次成功落盘以来没有变化，即已持久。
+- 只有保存成功才清除标记；保存失败标记保留，下一次必重写。任何临界区一旦保存过，区内之后的每次保存都照写（区内保存之后仍可能再改，例如编排阶梯时先冻结保存、发送后再清 `Cmd`）；持 `Lock()` 的区结束（`Unlock`）时还会重新标记“可能已变”，所以变更后的下一个空闲 tick 至多再写一次。先落盘后发送与“事件折叠后落盘”的次序不变：被跳过的保存意味着 journal 自上次成功落盘以来没有变化，即已持久。
 - 页末结算（`settlePageLocked`）及其调用的函数在 `LockClean` 下运行，凡修改 journal 处都显式标记：`Record` 变化（`reflect.DeepEqual`）、`Terminal` 变化、`Archived`、`EndNotifyInit`、`PendingDeliveries`、入场结束字段（`MarkEntryEndLocked`）、`ExitSig/ExitFull`、`StratInfo` 排空、`MaxPftRate/MaxDrawDown`、接管 lot 创建、阶梯/OCO 编排（凡执行动作的步骤在动作前与编排结束时都标记）。
 - 回放 committer 的 `save` 为空操作，规则相同。
 - 测试：`ts_journal_save_test.go`（空闲不写、失败保留标记、标记后恰好写一次、崩溃前只有已落盘内容、区内二次保存必写、未标记的修改被审计抓到）；`live_idle_save_test.go`（持仓空闲轮询 0 次落盘）；时序 fake venue 与 hub 夹具启用 `EnableJournalAudit`，结束时 `AuditJournal` 必须为空。新增修改 journal 的代码若在 `LockClean` 临界区内，必须调用 `markDirtyLocked()`。
