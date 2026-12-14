@@ -43,7 +43,7 @@ func pendingLot(snapshot ledger.AccountSnapshot, order *ledger.PendingOrder, ins
 func PendingQuote(quotes map[string]ledger.VisibleQuote, instrument string, now int64) (ledger.VisibleQuote, dnum.Dec, error) {
 	q, ok := quotes[instrument]
 	if !ok || !q.Bid.IsPositive() || q.Ask.LessThan(q.Bid) || q.AtMS <= 0 || q.AtMS > q.ReceivedMS || q.ReceivedMS > now || q.ValidUntilMS <= now {
-		return q, dnum.Zero, fmt.Errorf("execution: pending order quote stale or unavailable: %s", instrument)
+		return q, dnum.Zero, ledger.ErrQuoteExpired("pending order quote stale or unavailable: " + instrument)
 	}
 	return q, q.Bid.Add(q.Ask).Div(dnum.NewFromInt(2)), nil
 }

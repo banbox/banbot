@@ -536,3 +536,40 @@ func TestReportWorkerCycleDoesNotRefuseAnEntryArrivingInsideIt(t *testing.T) {
 		t.Fatal("the entry never resumed after the cycle")
 	}
 }
+
+// A pending tick reads each quote more than once (the gather, the mark read of account risk, the plan): the clock
+// moves between the reads, so a quote that was valid at the gather can be expired at the plan. That says nothing
+// about the ledger; the tick is skipped and the next one reads a fresh quote. It must never freeze the account
+// (a frozen account refuses every later entry).
+func TestReportWorkerQuoteExpiringInsideATickDoesNotFreeze(t *testing.T) {
+	rig := newReportRig(t)
+	if _, err := rig.b.ApplyPendingCommand(context.Background(), rig.createCommand(), 12); err != nil {
+		t.Fatal(err) // limit 90 under the 100 quote: the entry rests
+	}
+	var reads atomic.Int32
+	var armed atomic.Bool
+	svc := rig.b.Service()
+	svc.Mu.Lock()
+	market := svc.Markets["BTC"]
+	market.Quote = func(_ context.Context, _ string, now int64) (ledger.VisibleQuote, error) {
+		valid := now + 60_000
+		if armed.Load() && reads.Add(1) > 1 { // the first read of a tick is fresh, every later one has expired
+			valid = now
+		}
+		return ledger.VisibleQuote{Bid: intentPrice("85"), Ask: intentPrice("85"), AtMS: now, ReceivedMS: now, ValidUntilMS: valid, Bar: now}, nil
+	}
+	svc.Markets["BTC"] = market
+	svc.Mu.Unlock()
+	armed.Store(true)
+	rig.wake()
+	if reads.Load() < 2 {
+		t.Fatalf("the tick read the quote %d times: the expiry path was not exercised", reads.Load())
+	}
+	rig.assertHealthy("a quote expired inside the tick")
+	if !rig.ready() {
+		t.Fatal("a skipped tick left the account unready")
+	}
+	armed.Store(false)
+	rig.wake()
+	rig.assertHealthy("after the quote is fresh again")
+}

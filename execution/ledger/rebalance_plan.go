@@ -57,6 +57,16 @@ func RebalanceRequestHash(request CombinedRebalance) (string, error) {
 	return hex.EncodeToString(hash[:]), nil
 }
 
+// QuoteExpiredError marks a refusal because a quote was not valid at the decision time of the plan: it had expired by
+// the time the plan was prepared (the clock moves while a tick gathers quotes, reads marks and prepares), or
+// it was not visible yet. It says nothing about the ledger: the next tick reads a fresh quote.
+type QuoteExpiredError struct{ Detail string }
+
+func (e *QuoteExpiredError) Error() string { return "execution: " + e.Detail }
+
+// ErrQuoteExpired builds a QuoteExpiredError.
+func ErrQuoteExpired(detail string) error { return &QuoteExpiredError{Detail: detail} }
+
 // validateRebalance checks the identity and validity window of a request.
 func ValidateRebalance(request CombinedRebalance) error {
 	if !CanonicalID(request.PlanID) || request.Sequence < 0 || request.DecisionMS < 0 || request.ExpiresMS <= request.DecisionMS || len(request.Requests) == 0 {
@@ -96,7 +106,7 @@ func planInstrument(request CombinedRebalance, r InstrumentRebalance, facts Reba
 	plan.RiskValidUntilMS = min(plan.RiskValidUntilMS, r.Quote.ValidUntilMS)
 	q := r.Quote
 	if !q.Bid.IsPositive() || q.Ask.LessThan(q.Bid) || q.AtMS > q.ReceivedMS || q.ReceivedMS > request.DecisionMS || q.ValidUntilMS <= request.DecisionMS {
-		return p, errors.New("execution: rebalance quote not visible/valid")
+		return p, ErrQuoteExpired("rebalance quote not visible/valid")
 	}
 	units, _ := q.Bid.Add(q.Ask).Mul(dnum.RequireFromString("0.5")).QuoRem(r.Instrument.PriceTick, 0)
 	price := units.Mul(r.Instrument.PriceTick)

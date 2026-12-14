@@ -5,6 +5,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/internal/lifecycle"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
@@ -89,6 +90,10 @@ func TransientAccountReadError(err error) bool {
 		return false
 	}
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, ErrAccountQuoteNotVisible) {
+		return true
+	}
+	var expired *ledger.QuoteExpiredError
+	if errors.As(err, &expired) { // a quote that expired while the tick was preparing: the next tick reads a fresh one
 		return true
 	}
 	var e *errs.Error
