@@ -71,11 +71,13 @@ func Packages() map[string][]string {
 			"ScanPortfolioTrials", "ScriptHookIdentity", "ScriptPortfolioName", "ValidateLiveConfig",
 			"ValidateReplayConfig", "ValidateStaticConfig",
 		},
-		"factor/stat":               nil,                    // BandConfig and spread statistics used by specs
-		"factor/strategies/statarb": nil,                    // fstatarb: RegisterPairs / RegisterRollingPairs / RegisterBaskets...
-		"factor/research":           {"ComboSpec", "Equal"}, // the return type of a custom factor definition
-		"config":                    {"RunPolicyConfig"},
-		"cli":                       {"RunCmd"},
+		"factor/stat":               nil,                                           // BandConfig and spread statistics used by specs
+		"factor/strategies/statarb": nil,                                           // fstatarb: RegisterPairs / RegisterRollingPairs / RegisterBaskets...
+		"factor/research":           {"ComboSpec", "Equal", "PortfolioDefinition"}, // + the PortfolioDefinition a portfolio builder receives
+		// the contract of a custom portfolio builder (runner.PortfolioBuilder): the spec it receives and the target it returns
+		"factor/portfolio": {"PortfolioMode", "Full", "Patch", "FrozenBudget", "PortfolioSpec", "Diagnostic", "TargetPortfolio", "NewTargetPortfolio"}, // the return type of a custom factor definition
+		"config":           {"RunPolicyConfig"},
+		"cli":              {"RunCmd"},
 		// the data model of the engine: the types strategy code names and reads (an instrument, an order, a data
 		// series, fundamentals rows, option contracts) with their constants and the few functions authors call. The
 		// storage, catalog and session types of these packages are engine-side and not listed.
@@ -161,9 +163,17 @@ func SurfaceNames(rel string) []string {
 }
 
 // ExternalModules are imports of other modules a strategy may use as a whole next to the SDK: the indicator library
-// banta. They are versioned by go.mod, not by the surface snapshot.
+// banta and the numeric packages of gonum that real strategies and the engine's own statistics use (floats, mat,
+// stat, stat/distuv, optimize, mathext: pure computation, no I/O or process or network handles). They are versioned
+// by go.mod, not by the surface snapshot, and both halves of the reachability guard walk them
+// (archtest.TestSDKExternalModulesAreClean). Other gonum packages are not part of the stable set.
 func ExternalModules() []string {
-	return []string{"github.com/banbox/banta", "github.com/banbox/banta/tav"}
+	return []string{
+		"github.com/banbox/banta", "github.com/banbox/banta/tav",
+		"gonum.org/v1/gonum/floats", "gonum.org/v1/gonum/floats/scalar", "gonum.org/v1/gonum/mat",
+		"gonum.org/v1/gonum/mathext", "gonum.org/v1/gonum/optimize", "gonum.org/v1/gonum/stat",
+		"gonum.org/v1/gonum/stat/distuv",
+	}
 }
 
 // ExternalSymbols are packages of other modules that a strategy may use only by the listed top-level names (full

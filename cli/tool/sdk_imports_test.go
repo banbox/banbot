@@ -41,19 +41,22 @@ func TestSDKImportsJSONGolden(t *testing.T) {
 		}
 	}
 	for path, mode := range map[string]string{
-		"github.com/banbox/banbot/strat":           sdkset.ModeSymbols,
-		"github.com/banbox/banbot/strat/kit":       sdkset.ModePackage,
-		"github.com/banbox/banexg":                 sdkset.ModeSymbols,
-		"github.com/banbox/banexg/errs":            sdkset.ModeSymbols,
-		"github.com/banbox/banexg/log":             sdkset.ModeSymbols,
-		"go.uber.org/zap":                          sdkset.ModeSymbols,
-		"github.com/banbox/banbot/factor/research": sdkset.ModeSymbols,
-		"github.com/banbox/banbot/core":            sdkset.ModeSymbols,
-		"github.com/banbox/banbot/market/calendar": sdkset.ModeSymbols,
-		"github.com/banbox/banbot/orm":             sdkset.ModeSymbols,
-		"github.com/banbox/banbot/orm/catalog":     sdkset.ModeSymbols,
-		"github.com/banbox/banbot/factor/runner":   sdkset.ModeSymbols,
-		"github.com/banbox/banta":                  sdkset.ModeModule,
+		"github.com/banbox/banbot/strat":            sdkset.ModeSymbols,
+		"github.com/banbox/banbot/strat/kit":        sdkset.ModePackage,
+		"github.com/banbox/banexg":                  sdkset.ModeSymbols,
+		"github.com/banbox/banexg/errs":             sdkset.ModeSymbols,
+		"github.com/banbox/banexg/log":              sdkset.ModeSymbols,
+		"go.uber.org/zap":                           sdkset.ModeSymbols,
+		"github.com/banbox/banbot/factor/research":  sdkset.ModeSymbols,
+		"github.com/banbox/banbot/core":             sdkset.ModeSymbols,
+		"github.com/banbox/banbot/market/calendar":  sdkset.ModeSymbols,
+		"github.com/banbox/banbot/orm":              sdkset.ModeSymbols,
+		"github.com/banbox/banbot/orm/catalog":      sdkset.ModeSymbols,
+		"github.com/banbox/banbot/factor/runner":    sdkset.ModeSymbols,
+		"github.com/banbox/banta":                   sdkset.ModeModule,
+		"gonum.org/v1/gonum/floats":                 sdkset.ModeModule,
+		"gonum.org/v1/gonum/stat/distuv":            sdkset.ModeModule,
+		"github.com/banbox/banbot/factor/portfolio": sdkset.ModeSymbols,
 	} {
 		if modes[path] != mode {
 			t.Errorf("%s: mode %q, want %q", path, modes[path], mode)
@@ -98,7 +101,7 @@ func TestSDKImportsText(t *testing.T) {
 	if err := cmd.Execute(); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(stdout.String(), "github.com/banbox/banbot/factor/research\tsymbols\t2 names") {
+	if !strings.Contains(stdout.String(), "github.com/banbox/banbot/factor/research\tsymbols\t3 names") {
 		t.Fatalf("text output:\n%s", stdout.String())
 	}
 }
