@@ -254,6 +254,38 @@
 - 全量测试：冻结快照 `5bbb85b6` 真库（TimescaleDB + QuestDB）全量 156 包全部通过，无 FAIL。
 - 评审条目：第 10 波收尾时 113 条中 108 条已完成；后续波次完成其余条目，最终为 114 条中 111 条已完成、3 条有意保留（EXE-2、FAC-9、FAC-11），见 [SUMMARY.md](SUMMARY.md)。
 
+## 最终验证（第 18 波、目录重组之后）
+
+方法同上：串行交替 A/B，6 轮中位数，基线 `18c8f67`，候选 `bridge` `643322a7`（目录重组后）。测量时机器上有其他测试在跑，单项 ±5% 以内视为噪声。
+
+| benchmark | base ns/op | cand ns/op | Δ time | base allocs | cand allocs |
+|---|---:|---:|---:|---:|---:|
+| BenchmarkAligner | 141 | 116 | -17.4% | 2 | 3 |
+| BenchmarkArchitectureDualMA/consumers-1 | 1,766,194 | 1,752,694 | -0.8% | 38,406 | 38,410 |
+| BenchmarkArchitectureDualMA/consumers-10 | 10,201,056 | 10,293,250 | +0.9% | 64,208 | 64,208 |
+| BenchmarkArchitectureHotPath/CS/columns-32/consumers-1 | 15,266,302 | 12,681,157 | -16.9% | 247,567 | 216,326 |
+| BenchmarkArchitectureHotPath/TS/columns-32/consumers-1 | 2,956,010 | 3,037,916 | +2.8% | 57,974 | 57,982 |
+| BenchmarkArchitectureHotPath/mixed/columns-32/consumers-1 | 16,529,479 | 14,219,177 | -14.0% | 254,741 | 223,340 |
+| BenchmarkBacktestBaseline | 158,899,812 | 144,884,583 | -8.8% | 1,397,090 | 1,021,895 |
+| BenchmarkBookTrade | 241 | 239 | -1.1% | 0 | 0 |
+| BenchmarkCoreSignalsReplay | 124,443,326 | 122,854,125 | -1.3% | 1,368,158 | 1,007,584 |
+| BenchmarkEval | 51 | 52 | +0.5% | 0 | 0 |
+| BenchmarkFeedNoFactors | 84,458 | 82,866 | -1.9% | 1,148 | 979 |
+| BenchmarkMomentumVolatility500Assets/consumers-1 | 2,136,608 | 1,405,962 | -34.2% | 17,274 | 12,716 |
+| BenchmarkMomentumVolatility500Assets/consumers-10 | 2,171,188 | 1,447,296 | -33.3% | 17,402 | 12,840 |
+| BenchmarkOHLCVThenBar | 23,710 | 23,622 | -0.4% | 513 | 513 |
+| BenchmarkSeriesToKLines | 16,312 | 15,840 | -2.9% | 2 | 2 |
+| BenchmarkSessionMarket1m | 189,952,708 | 169,185,354 | -10.9% | 2,202,490 | 1,596,079 |
+| BenchmarkSessionMarketDaily | 59,945,472 | 60,779,556 | +1.4% | 612,324 | 449,620 |
+| BenchmarkStorageReplay1m | 63,770,875 | 62,226,969 | -2.4% | 810,981 | 811,056 |
+| BenchmarkStoreFill/MemoryStore | 34,086 | 30,057 | -11.8% | 550 | 321 |
+| BenchmarkStoreFill/SQLite | 399,802 | 341,502 | -14.6% | 1,061 | 896 |
+
+- 全部 43 个子项中没有超过 10% 的回退。两次运行中出现过 +5%～+9% 的子项（`ArchitectureHotPath/TS/columns-8/consumers-1`、`ClosedBarOpenOrders/sort/16`）单独交替复测后两侧中位数相差 1% 以内，属负载噪声。
+- allocs 只有 `BenchmarkAligner` 为 2→3：该基准的输出值恒为 0，Go 对零值装箱不分配，所以基线少算一次；现实现一行输出只做一次整块装箱分配，非零数据下单输出持平、多输出更少。`StorageReplay1m` 的 +75（万分之一）为运行间抖动。
+- 回测主路径 allocs：`BacktestBaseline` 1,397,090 → 1,021,895（-27%），`CoreSignalsReplay` 1,368,158 → 1,007,584（-26%），`SessionMarket1m` 2,202,490 → 1,596,079（-28%）。
+- 全量测试：冻结快照 `643322a7` 真库（TimescaleDB + QuestDB）全量 163 包全部通过，无 FAIL、无 panic。
+
 ## 第 11 波（用户批准 banexg 改造与订单管理器合并）
 
 | 任务 | 内容 | 对应条目 | 状态 | 备注 |
