@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func journalOnDisk(t *testing.T, m *TSOrderMgr) HubOrderJournal {
@@ -229,5 +230,42 @@ func TestPersistPointWritesWithoutAMark(t *testing.T) {
 	m.Mu.Unlock()
 	if err != nil || journalOnDisk(t, m).Serial != 9 {
 		t.Fatalf("the persist point skipped an unmarked mutation: %v", err)
+	}
+}
+
+// A failed persist point leaves the journal marked even when its section never marked a mutation: the steps that
+// mutate and then save (a follow-up freeze) rely on this instead of a mark of their own.
+func TestFailedPersistPointMarksTheJournal(t *testing.T) {
+	m := hubProjectionTestManager(t)
+	m.witness.next = time.Now().Add(time.Hour) // the marks alone decide here, not the backstop
+	m.Mu.Lock()
+	if err := m.saveLocked(); err != nil {
+		t.Fatal(err)
+	}
+	m.Mu.Unlock()
+	m.Mu.LockClean()
+	if err := m.saveIfChangedLocked(); err != nil {
+		t.Fatal(err)
+	}
+	m.Mu.Unlock()
+	blocker := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(blocker, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	good := m.Config.StatePath
+	m.Config.StatePath = filepath.Join(blocker, "robot.json")
+	m.Mu.LockClean()
+	m.Journal.Serial = 6 // a frozen command, unmarked
+	if err := m.saveLocked(); err == nil {
+		t.Fatal("save into a file-as-directory succeeded")
+	}
+	m.Mu.Unlock()
+	m.Config.StatePath = good
+	saves := m.JournalSaves()
+	m.Mu.LockClean()
+	err := m.saveIfChangedLocked()
+	m.Mu.Unlock()
+	if err != nil || m.JournalSaves() != saves+1 || journalOnDisk(t, m).Serial != 6 {
+		t.Fatalf("the page-end save skipped a journal whose persist point failed: saves=%d err=%v", m.JournalSaves()-saves, err)
 	}
 }

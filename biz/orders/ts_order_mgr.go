@@ -119,7 +119,7 @@ type TSOrderMgr struct {
 	done       chan struct{}
 	commit     tsCommitter
 	saves      atomic.Int64
-	audit      *journalAudit // test-only check of the skipped saves (EnableJournalAudit)
+	witness    journalWitness // what the last save wrote: the backstop of the skipped saves (ts_journal_witness.go)
 	// delivery is the single ownership under which the journal is folded and
 	// strategy callbacks run (hub_order_projection.go, "Delivery ownership").
 	delivery hubDeliveryOwner
@@ -149,7 +149,13 @@ func hubRandomID() (string, error) {
 	return hex.EncodeToString(b[:]), nil
 }
 
-func NewTSOrderMgr(deps *biz.RuntimeDeps, cfg *biz.HubOrderBridgeConfig, callback FnOdCb) (*TSOrderMgr, error) {
+// TSOrderOption adjusts a manager before it loads its journal.
+type TSOrderOption func(*TSOrderMgr)
+
+// WithJournalAudit (tests) audits every skipped journal save from the first save of the constructor on.
+func WithJournalAudit() TSOrderOption { return func(m *TSOrderMgr) { m.witness.audit = true } }
+
+func NewTSOrderMgr(deps *biz.RuntimeDeps, cfg *biz.HubOrderBridgeConfig, callback FnOdCb, opts ...TSOrderOption) (*TSOrderMgr, error) {
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
@@ -190,6 +196,9 @@ func NewTSOrderMgr(deps *biz.RuntimeDeps, cfg *biz.HubOrderBridgeConfig, callbac
 		ctx, cancel = context.WithoutCancel(deps.Core.Context()), func() {}
 	}
 	m := &TSOrderMgr{Deps: deps, Config: c, callback: callback, Jobs: map[TSJobIdentity]*strat.StratJob{}, Pending: map[string]ledger.PendingDefinition{}, Ctx: ctx, cancel: cancel, done: make(chan struct{}), sendWake: make(chan struct{}, 1), sendDone: make(chan struct{}), unknownLots: map[int64]bool{}, UnknownSince: map[string]int64{}, UnknownNotified: map[string]bool{}, commit: commit}
+	for _, opt := range opts {
+		opt(m)
+	}
 	success := false
 	defer func() {
 		if !success {
@@ -375,6 +384,15 @@ func (x *tsMutex) TryLock() bool {
 	return true
 }
 
+// TryLockClean is LockClean that gives up instead of waiting.
+func (x *tsMutex) TryLockClean() bool {
+	if !x.mu.TryLock() {
+		return false
+	}
+	x.wide = false
+	return true
+}
+
 // LockClean acquires the mutex without marking the journal changed.
 func (x *tsMutex) LockClean() { x.mu.Lock(); x.wide = false }
 
@@ -385,12 +403,14 @@ func (m *TSOrderMgr) markDirtyLocked() { m.Mu.clean = false }
 // before a folded event's deliveries are acted on. It always writes, whatever the marks say, so persist-before-send
 // never depends on a mutation having been marked.
 func (m *TSOrderMgr) saveLocked() error {
-	if m.audit != nil {
-		m.auditRecordLocked()
-	}
 	m.saves.Add(1)
-	if err := m.committer().save(&m.Journal); err != nil {
+	body, err := m.committer().save(&m.Journal)
+	if err != nil {
+		m.Mu.clean = false // the caller may have mutated before this save: whatever it was, disk is behind until a save succeeds
 		return err
+	}
+	if body != nil {
+		m.witness.last = body // only a successful save moves the baseline the backstop compares against
 	}
 	m.Mu.clean, m.Mu.saved = true, true
 	return nil
@@ -400,14 +420,15 @@ func (m *TSOrderMgr) saveLocked() error {
 // idle poll). It writes only when the journal may differ from the persisted one: the journal is mutated only under
 // m.Mu, which is taken with Lock (marks it) or LockClean (marks each mutation), and only a successful save clears
 // the mark. A section that saved may mutate after its save, so within it this save writes too, and a Lock section
-// marks the journal changed again when it ends. An idle poll therefore marshals nothing and does no file I/O.
+// marks the journal changed again when it ends. An idle poll therefore marshals nothing and does no file I/O,
+// except that every journalDriftEvery the skipped save marshals the journal and compares it with the last write
+// (checkDriftLocked): a mutation that forgot its mark is then persisted and logged instead of staying only in memory.
 // Nothing may be sent or delivered on the strength of this save alone: a step that sends or delivers calls
 // saveLocked.
 func (m *TSOrderMgr) saveIfChangedLocked() error {
 	if m.Mu.clean && !m.Mu.saved {
 		// (a section that saved before may have mutated since: its next save always writes)
-		m.auditCleanLocked()
-		return nil
+		return m.checkDriftLocked() // at a bounded rate: proves the marks missed nothing, or persists and names what they missed
 	}
 	return m.saveLocked()
 }
