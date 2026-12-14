@@ -43,10 +43,10 @@ const (
 	rollReasonHeld       = "held"        // retry_next_session: waiting for the next trading day
 )
 
-// rollConfirmWait is how long a live roll waits, inside the bar, for the venue to confirm the close before the
+// DefaultRollConfirmWait is how long a live roll waits, inside the bar, for the venue to confirm the close before the
 // entry leg is decided: long enough for a market order to come back filled, short enough not to stall the bar
 // loop. A close not confirmed in time is settled by the next bar.
-var rollConfirmWait = 3 * time.Second
+const DefaultRollConfirmWait = 3 * time.Second
 
 const rollEps = 1e-9
 

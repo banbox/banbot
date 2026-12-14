@@ -99,7 +99,27 @@ func fvRollAt(t *testing.T, w *fvWorld, rt *fvRuntime) *fvRoll {
 		ods := fvOpenOrders(rt, fvAccFut)
 		return len(ods) == 1 && ods[0].Enter.Filled == 2
 	})
+	fvSettleRollJob(t, rt)
 	return r
+}
+
+// fvSettleRollJob waits until the strategy job's own view of its orders holds the filled leg on the old contract.
+// The roll reads that view when the roll bar arrives (rolls.RollPositions); the Hub publishes it after the fill is
+// projected, a moment after the store shows the fill. A real roll bar comes a bar later; a harness that feeds
+// the next bar at once must wait for the publication, otherwise the roll finds no leg to move. The in-bar
+// confirmation wait is a wall-clock bound that CPU starvation of the harness must not turn into "pending".
+func fvSettleRollJob(t *testing.T, rt *fvRuntime) {
+	t.Helper()
+	fvLiveRoll(rt).ConfirmWait = time.Minute
+	job := rt.job(fvAccFut, "ag888")
+	fvEventually(t, "the job view of the filled leg", func() bool {
+		for _, od := range job.Orders().On("ag2404") {
+			if od.HoldAmount() == 2 {
+				return true
+			}
+		}
+		return false
+	})
 }
 
 func fvRollWorld(t *testing.T) (*fvWorld, *fvRuntime, *fvRoll) {
@@ -199,7 +219,13 @@ func runLiveRoll(t *testing.T, sc rollScenario) (seq []string, a, b float64) {
 		}
 		r.bar(at, 5100, nil)
 	}
-	time.Sleep(300 * time.Millisecond)
+	// the fill of the new leg is reported to the venue's report worker after the bar returned: wait for the state
+	// the scenarios end in (the caller compares it to the back-test and fails with both side by side if it never
+	// comes) instead of a fixed pause
+	deadline := time.Now().Add(30 * time.Second)
+	for (r.fut.position("ag2404") != 0 || r.fut.position("ag2405") != 2) && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
 	return rollSeq(fvEvents(rt)), r.fut.position("ag2404"), r.fut.position("ag2405")
 }
 
@@ -323,6 +349,7 @@ func fvRestartAt(t *testing.T, w *fvWorld, rt *fvRuntime, next string) (*fvRunti
 	history := []scnBar{{At: "2030-03-04 13:00", C: 4990}, {At: "2030-03-04 14:00", C: 4995}, {At: "2030-03-06 09:00", C: 5000}, {At: "2030-03-06 10:00", C: 5100}}
 	r.feed = nrt.env.attachFeeder(1, line, core.AdjFront, nil, history, nil)
 	r.feed.warm(next, 4)
+	fvLiveRoll(nrt).ConfirmWait = time.Minute
 	return nrt, r
 }
 
