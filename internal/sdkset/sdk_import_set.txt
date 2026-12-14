@@ -82,6 +82,7 @@ factor/core func CCI
 factor/core func CHOP
 factor/core func CMF
 factor/core func CVD
+factor/core func CalendarClock
 factor/core func ChaikinOsc
 factor/core func Clip
 factor/core func CloneFrame
@@ -102,6 +103,7 @@ factor/core func DonchianMid
 factor/core func DonchianUpper
 factor/core func EMA
 factor/core func ER
+factor/core func EpochClock
 factor/core func ExprCatalog
 factor/core func ExprNames
 factor/core func Field
@@ -243,6 +245,13 @@ factor/core method FinSet.Identity
 factor/core method FinSet.Sources
 factor/core method FinSet.Timeline
 factor/core method FinSweep.At
+factor/core method GridClock.Back
+factor/core method GridClock.Calendar
+factor/core method GridClock.Floor
+factor/core method GridClock.Interval
+factor/core method GridClock.IsGrid
+factor/core method GridClock.Next
+factor/core method GridClock.Session
 factor/core method Numeric.MarshalJSON
 factor/core method Numeric.UnmarshalJSON
 factor/core method Plan.Batch
@@ -309,7 +318,9 @@ factor/core type FinSet
 factor/core type FinSource
 factor/core type FinSweep
 factor/core type Frame
+factor/core type GridClock
 factor/core type InputSpec
+factor/core type InvalidRow
 factor/core type MembershipSource
 factor/core type Node
 factor/core type NodeKind
@@ -412,6 +423,7 @@ factor/runner method AccountConfig.SpotSIDList
 factor/runner method Config.AccountSpec
 factor/runner method Config.DefinitionSchema
 factor/runner method Config.EffectiveRollingUniverse
+factor/runner method Config.GridClock
 factor/runner method Config.InputRules
 factor/runner method Config.Params
 factor/runner method FactorContext.BuyVolume
