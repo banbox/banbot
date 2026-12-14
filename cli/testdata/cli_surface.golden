@@ -1058,6 +1058,16 @@ use="list-strats" short="list registered strategies" aliases=[list_strats] hidde
 args=ok,no,no,no
   --json short="" type=bool default="false" hidden=false noopt="true" usage="emit a versioned JSON result on stdout"
   --prefix short="" type=string default="" hidden=false noopt="" usage="strategy name prefix"
+## banbot tool market-snapshot
+use="market-snapshot" short="export a market_snapshot file and its sha256 from the stored instrument master" aliases=[] hidden=false runnable=true
+args=ok,no,no,no
+  --config short="" type=stringArray default="[]" hidden=false noopt="" usage="config path; may be repeated"
+  --datadir short="" type=string default="" hidden=false noopt="" usage="path to the data directory"
+  --json short="" type=bool default="false" hidden=false noopt="true" usage="emit a versioned JSON result on stdout"
+  --no-default short="" type=bool default="false" hidden=false noopt="true" usage="ignore config.yml and config.local.yml"
+  --out short="" type=string default="" hidden=false noopt="" usage="BanDataDir-relative output path (default @market_snapshot/<venue>_<type>.json)"
+  --type short="" type=string default="" hidden=false noopt="" usage="market type of the venue session: spot, linear, inverse or option"
+  --venue short="" type=string default="" hidden=false noopt="" usage="venue id whose instruments are exported (scope or alias source)"
 ## banbot tool markets
 use="markets" short="list configured markets, database scopes and the read-model table contract" aliases=[] hidden=false runnable=true
 args=ok,no,no,no
@@ -1141,15 +1151,16 @@ args=ok,no,no,no
   --config short="" type=stringArray default="[]" hidden=false noopt="" usage="config path; may be repeated"
   --cursor short="" type=string default="" hidden=false noopt="" usage="next of the previous page"
   --datadir short="" type=string default="" hidden=false noopt="" usage="path to the data directory"
-  --exchange short="" type=stringSlice default="[]" hidden=false noopt="" usage="same as --scope"
+  --exchange short="" type=stringSlice default="[]" hidden=false noopt="" usage="same as --scope: matches the listing exchange of the instrument, not the data venue that serves it (use --venue for that)"
   --json short="" type=bool default="false" hidden=false noopt="true" usage="emit a versioned JSON result on stdout"
   --kind short="" type=stringSlice default="[]" hidden=false noopt="" usage="contract form: spot, perp, future or option; may be repeated"
   --limit short="" type=int default="100" hidden=false noopt="" usage="maximum rows (1 to 500)"
   --market short="" type=string default="" hidden=false noopt="" usage="configured market label (markets.<label> of the config)"
   --no-default short="" type=bool default="false" hidden=false noopt="true" usage="ignore config.yml and config.local.yml"
   --q short="" type=string default="" hidden=false noopt="" usage="case-insensitive keyword of the symbol, base, product, source id or display name"
-  --scope short="" type=stringSlice default="[]" hidden=false noopt="" usage="scope (listing exchange MIC or venue id); may be repeated"
+  --scope short="" type=stringSlice default="[]" hidden=false noopt="" usage="instrument scope = listing exchange MIC (XSHG, XNAS, XCME ...) for listed stocks/futures, the venue id for crypto and OTC; exact match; may be repeated"
   --sid short="" type=int32 default="0" hidden=false noopt="" usage="show the detail of one instrument by sid"
+  --venue short="" type=stringSlice default="[]" hidden=false noopt="" usage="venue id that carries the instrument: its scope is the venue or the venue has an alias of it (see venues[] of the result); may be repeated"
 ## banbot tool task-status
 use="task-status ID" short="read a development task's persisted status" aliases=[] hidden=false runnable=true
 args=no,ok,no,no

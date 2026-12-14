@@ -191,6 +191,28 @@ func checkInstruments(ctx context.Context, t *testing.T, r *readmodel.Reader, se
 	if err != nil || detail == nil || detail.Symbol != "600519.SH" || detail.CalendarID != seed.CalendarID || len(detail.Aliases) != 1 {
 		t.Fatalf("detail = %+v err=%v", detail, err)
 	}
+	// Venues: the alias source finds the instrument whatever its scope; the scope venue finds its own instruments;
+	// both filters apply together; an unknown venue finds nothing.
+	srcVenue := detail.Aliases[0].Source
+	for name, c := range map[string]struct {
+		q    readmodel.InstrumentQuery
+		want int
+	}{
+		"alias source":  {readmodel.InstrumentQuery{Venues: []string{srcVenue}}, 1},
+		"scope venue":   {readmodel.InstrumentQuery{Venues: []string{seed.Scope}}, len(seed.Sids)},
+		"both venues":   {readmodel.InstrumentQuery{Venues: []string{srcVenue, seed.Scope}}, len(seed.Sids)},
+		"venue + asset": {readmodel.InstrumentQuery{Venues: []string{seed.Scope}, Assets: []string{"stock"}, Scopes: []string{seed.Scope}}, -1},
+		"unknown":       {readmodel.InstrumentQuery{Venues: []string{"nosuchvenue"}}, 0},
+	} {
+		page, err := r.SearchInstruments(ctx, c.q)
+		if err != nil || c.want >= 0 && page.Total != c.want || c.want < 0 && page.Total == 0 {
+			t.Fatalf("venues %s: %+v err=%v, want %d", name, page, err, c.want)
+		}
+	}
+	inMarket, err := r.InMarket(ctx, market, stock, 2_000_000_000)
+	if err != nil || !inMarket[stock] || inMarket[2_000_000_000] {
+		t.Fatalf("InMarket = %v err=%v", inMarket, err)
+	}
 	wantNames := []readmodel.Name{{Lang: "en", Name: seed.Names["en"][0], Source: seed.Names["en"][1]},
 		{Lang: "zh", Name: seed.Names["zh"][0], Source: seed.Names["zh"][1]}}
 	if !slices.Equal(detail.Names, wantNames) {
