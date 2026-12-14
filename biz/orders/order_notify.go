@@ -228,7 +228,6 @@ func NewSignalOrderMsg(od *ormo.InOutOrder, isEnter bool, secret string, maxDela
 		Sid:           od.Sid,
 		SignalVersion: notify.SignalVersion,
 		IsExit:        intent.IsExit,
-		ReduceOnly:    intent.ReduceOnly,
 		PositionSide:  intent.PositionSide,
 	}, true
 }

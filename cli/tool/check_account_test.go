@@ -33,7 +33,7 @@ func runCheckAccount(t *testing.T, args ...string) (stdout string, err error) {
 
 // A paper account holds no credentials: it is skipped without a venue call, and a run with nothing failed exits 0.
 func TestCheckAccountSkipsAccountsWithoutCredentials(t *testing.T) {
-	out, err := runCheckAccount(t)
+	out, err := runCheckAccount(t, "--env", "prod")
 	var envelope struct {
 		Version int
 		Data    preflight.AccountsReport
@@ -60,5 +60,17 @@ func TestCheckAccountFailureNeverEchoesText(t *testing.T) {
 	got := checkAccountFailure(errors.New("dial postgresql://u:" + secretSentinel + "@h/db"))
 	if strings.Contains(got.Error(), secretSentinel) {
 		t.Fatalf("%v", got)
+	}
+}
+
+// Without --env the configuration's env decides: dry_run holds no credentials, so the account is skipped with that reason.
+func TestCheckAccountDryRunEnvIsSkippedWithAReason(t *testing.T) {
+	out, err := runCheckAccount(t)
+	if err != nil || !strings.Contains(out, `"env":"dry_run"`) || !strings.Contains(out, `"reason":"dry_run_env"`) {
+		t.Fatalf("err=%v out=%s", err, out)
+	}
+	out, err = runCheckAccount(t, "--env", "staging")
+	if err == nil || !strings.Contains(out, `"invalid_arguments"`) {
+		t.Fatalf("err=%v out=%s", err, out)
 	}
 }

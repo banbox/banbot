@@ -27,7 +27,7 @@ Statically validates a backtest configuration the way a submission does, without
 
 ```json
 {"version":1,"data":{
-  "schema_version":1, "ok":false, "engines":[], "strategy_count":0,
+  "schema_version":1, "env":"prod", "ok":false, "engines":[], "strategy_count":0,
   "problems":[
     {"code":"venue_unknown","field":"markets.crypto.venue","message":"markets.crypto.venue: unknown venue \"x\", registered venues: …","severity":"error"}
   ]}}
@@ -65,13 +65,13 @@ Codes (the list grows; unknown codes must be treated as an opaque `error`):
 
 ## `bot tool check-account --json`
 
-Runs the account check of a `trade` start (credentials, trade permission, position and margin mode, balances; `preflight.CheckAccount` itself) read-only for the tradable accounts of a configuration, **with the `prod` credentials**. It places and cancels nothing, opens no database and takes no account lease, so it can run beside the live bot of the same account (it only creates the venue sessions and reads the market table, balances and account permissions). `--account NAME` checks one account (`invalid_arguments` when it is not a tradable account). No time range is needed; the configuration sources are those of `validate-config` (`--config`, `--config-data`, `--no-default`, `--datadir`, `--no-env-expand`).
+Runs the account check of a `trade` start (credentials, trade permission, position and margin mode, balances; `preflight.CheckAccount` itself) read-only for the tradable accounts of a configuration, **with the credentials of the configuration `env`** (`env: test` uses the `test` credentials against the testnet, `env: prod` the `prod` ones; `--env prod|test` overrides it). A `dry_run` environment holds no credentials, so every account is skipped with `dry_run_env` (add `--env prod|test` to check). It places and cancels nothing, opens no database and takes no account lease, so it can run beside the live bot of the same account (it only creates the venue sessions and reads the market table, balances and account permissions). `--account NAME` checks one account (`invalid_arguments` when it is not a tradable account). No time range is needed; the configuration sources are those of `validate-config` (`--config`, `--config-data`, `--no-default`, `--datadir`, `--no-env-expand`).
 
 Exit status as `validate-config`: `0` all passed (skipped accounts do not count as failed), `2` an account failed (the result is still printed in `data`) or an argument/configuration error (an `error` envelope then).
 
 ```json
 {"version":1,"data":{
-  "schema_version":1, "ok":false, "checked":2, "failed":1, "skipped":1,
+  "schema_version":1, "env":"prod", "ok":false, "checked":2, "failed":1, "skipped":1,
   "accounts":[
     {"account":"bad","venue":"binance","status":"failed","position_mode":"oneway","margin_mode":"cross","trade_allowed":true,
      "summary":"bad Trade:Yes …","errors":["Balance fetch failed: [Unauthorized] invalid key ***"],"warnings":[]},
@@ -81,10 +81,11 @@ Exit status as `validate-config`: `0` all passed (skipped accounts do not count 
 
 | Field | Meaning |
 | --- | --- |
+| `env` | The environment that was checked: `prod`, `test` or `dry_run` (nothing to check) |
 | `ok` | `true` when no account failed |
 | `checked`, `failed`, `skipped` | Accounts checked, failed and skipped (`checked` excludes skipped ones) |
 | `accounts[].status` | `passed`, `failed` or `skipped` |
-| `accounts[].reason` | Why an account was skipped: `no_credentials` (no `prod` credentials, e.g. a paper account) or `no_trading_venue` (no market with a broker is bound to the account) |
+| `accounts[].reason` | Why an account was skipped: `no_credentials` (no credentials in that environment, e.g. a paper account), `dry_run_env` (the environment is `dry_run`) or `no_trading_venue` (no market with a broker is bound to the account) |
 | `accounts[].venue` | The trading venue of the account |
 | `position_mode`, `account_mode`, `margin_mode` | Modes the venue reports (`oneway`/`hedge`; `margin_mode` is `cross`/`isolated`/`mixed`); omitted when the venue does not report them |
 | `trade_allowed`, `withdraw_allowed`, `ip_any` | Permissions the venue reports; omitted when not reported (unknown is not false) |

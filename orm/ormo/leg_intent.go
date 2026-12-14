@@ -16,10 +16,8 @@ const (
 type LegIntent struct {
 	// IsExit is true for an exit leg (it closes or reduces the position), false for the entry leg.
 	IsExit bool `json:"is_exit"`
-	// ReduceOnly is true when the leg can only reduce the position's size and never opens or increases exposure.
-	// Every exit leg is reduce-only by construction, so it equals IsExit; it is reported separately for venue
-	// semantics (the reduceOnly / close-position flag of a derivatives venue).
-	ReduceOnly bool `json:"reduce_only"`
+	// The venue's reduce-only order flag is deliberately not a field: the engine does not record whether a leg was
+	// sent with it (spot has none), and every exit leg reduces by construction, so it would only repeat IsExit.
 	// PositionSide is "long" or "short": the side of the position the leg belongs to (hedge-mode position side;
 	// in one-way and spot markets it is the direction of the order).
 	PositionSide string `json:"position_side"`
@@ -31,7 +29,7 @@ func LegIntentOf(enter, short bool) LegIntent {
 	if short {
 		side = PositionSideShort
 	}
-	return LegIntent{IsExit: !enter, ReduceOnly: !enter, PositionSide: side}
+	return LegIntent{IsExit: !enter, PositionSide: side}
 }
 
 // EnterIntentOf is the intent of the entry leg of od.

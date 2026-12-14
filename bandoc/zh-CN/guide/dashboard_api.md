@@ -136,8 +136,8 @@
 
 | 字段 | 含义 |
 | --- | --- |
-| `enter_intent` | 入场腿：`{is_exit:false, reduce_only:false, position_side}` |
-| `exit_intent` | 出场腿（包括部分平仓拆出的腿），订单尚无出场腿时省略：`{is_exit:true, reduce_only:true, position_side}` |
+| `enter_intent` | 入场腿：`{is_exit:false, position_side}` |
+| `exit_intent` | 出场腿（包括部分平仓拆出的腿），订单尚无出场腿时省略：`{is_exit:true, position_side}` |
 
 `position_side` 为 `long` 或 `short`，即订单所属持仓的方向（对冲模式的交易所持仓方向；单向和现货为订单方向）。角色取自创建腿时写入的 `enter` 标记，旧订单同样适用，无需迁移。
 
