@@ -287,6 +287,23 @@ database:
 
 要把策略从一个市场换到另一个市场，只需改 `markets`、`run_policy[].markets`、品种（`pairs` 或 `universe`）以及 `base_currency`/`fx_rates`。
 
+## 市场能力声明
+
+每个内置规则 profile 在 `market/rule/profile/profiles/*.yml` 的 `capabilities` 块里声明该市场的能力与验证证据，新增 profile 必须声明（测试 `TestEveryProfileDeclaresCapabilities`），本表由测试 `TestDocsCapabilityTableMatchesDeclarations` 与声明逐行比对。`bot tool capabilities --json` 以机器可读形式给出同一份声明和库内实际存储的覆盖。
+
+| profile | 时区 | 验证状态 | 复权因子 | 连续合约 | 期权链 | 基本面 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `bond` | America/New_York | `verified` | 否 | 否 | 否 | 否 |
+| `cn_future` | Asia/Shanghai | `verified` | 否 | 是 | 否 | 否 |
+| `cn_stock` | Asia/Shanghai | `verified` | 是 | 否 | 否 | 是 |
+| `crypto` | UTC | `verified` | 否 | 否 | 是 | 否 |
+| `forex` | America/New_York | `rules_verified` | 否 | 否 | 否 | 否 |
+| `hk_stock` | Asia/Hong_Kong | `rules_verified` | 是 | 否 | 否 | 是 |
+| `us_future` | America/Chicago | `rules_verified` | 否 | 是 | 否 | 否 |
+| `us_stock` | America/New_York | `verified` | 是 | 否 | 是 | 是 |
+
+声明表示引擎有对应路径，不表示某个数据库里一定有数据：实际存储的基本面、指数成分和汇率见 `tool capabilities --coverage`。验证状态由证据推出：`verified` 表示有在真实数据库上跑该市场的端到端或等价测试，`rules_verified` 表示只有规则取值被测试对照来源固定，`declared` 表示只有声明、没有测试。
+
 ## 相关的每市场设置
 
 - `markets.<标签>.rules`：该市场的规则补丁（`class` 与按品种的 `symbols`），见[交易规则](./trading_rules.md)“在配置中覆盖规则”。

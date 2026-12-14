@@ -287,6 +287,23 @@ What differs between the three markets for the same strategy comes entirely from
 
 To move a strategy from one market to another, change only `markets`, `run_policy[].markets`, the instruments (`pairs` or `universe`) and `base_currency`/`fx_rates`.
 
+## Market capability declarations
+
+Each embedded rule profile declares the capabilities of its market and the evidence for them in the `capabilities` block of `market/rule/profile/profiles/*.yml`. A new profile must declare them (test `TestEveryProfileDeclaresCapabilities`), and this table is compared row by row with the declarations by `TestDocsCapabilityTableMatchesDeclarations`. `bot tool capabilities --json` gives the same declarations in machine-readable form together with what a database actually stores.
+
+| profile | time zone | verification | adjustment factors | continuous contracts | option chains | fundamentals |
+| --- | --- | --- | --- | --- | --- | --- |
+| `bond` | America/New_York | `verified` | no | no | no | no |
+| `cn_future` | Asia/Shanghai | `verified` | no | yes | no | no |
+| `cn_stock` | Asia/Shanghai | `verified` | yes | no | no | yes |
+| `crypto` | UTC | `verified` | no | no | yes | no |
+| `forex` | America/New_York | `rules_verified` | no | no | no | no |
+| `hk_stock` | Asia/Hong_Kong | `rules_verified` | yes | no | no | yes |
+| `us_future` | America/Chicago | `rules_verified` | no | yes | no | no |
+| `us_stock` | America/New_York | `verified` | yes | no | yes | yes |
+
+A declaration says the engine has a path for the capability, not that a particular database holds data: the fundamentals, index constituents and FX rates actually stored are in `tool capabilities --coverage`. The verification status is derived from the evidence: `verified` means an end-to-end or equivalence test runs the market on a real database, `rules_verified` means only the rule values are pinned by tests against their sources, and `declared` means a declaration without tests.
+
 ## Related per-market settings
 
 - `markets.<label>.rules`: rule patches of the market (`class` and per-instrument `symbols`), see [Trading Rules](./trading_rules.md), "Override rules in the configuration".

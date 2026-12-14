@@ -3,6 +3,13 @@
 name: us_future
 desc: US exchange-traded futures
 timezone: America/Chicago
+capabilities: # static declaration, read by the read model (tool capabilities); evidence names the tests that exercise the market
+  adj_factors: false
+  continuous: true
+  options: false
+  fundamentals: false
+  evidence:
+    rules: [market/rule:TestVerifiedMarginDefaults]
 default:
   tradability:
     sell_lock_days: 0

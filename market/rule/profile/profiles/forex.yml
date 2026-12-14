@@ -4,6 +4,13 @@
 name: forex
 desc: margin FX and CFDs
 timezone: America/New_York # the trading day rolls at 17:00 New York
+capabilities: # static declaration, read by the read model (tool capabilities); evidence names the tests that exercise the market
+  adj_factors: false
+  continuous: false
+  options: false
+  fundamentals: false
+  evidence:
+    rules: [market/rule:TestVerifiedMarginDefaults]
 default:
   tradability:
     sell_lock_days: 0

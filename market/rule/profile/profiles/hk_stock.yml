@@ -2,6 +2,13 @@
 name: hk_stock
 desc: Hong Kong listed equities
 timezone: Asia/Hong_Kong
+capabilities: # static declaration, read by the read model (tool capabilities); evidence names the tests that exercise the market
+  adj_factors: true
+  continuous: false
+  options: false
+  fundamentals: true
+  evidence:
+    rules: [market/rule:TestVerifiedRegulatoryFees, market/rule:TestVerifiedTickTables, market/rule:TestVerifiedSettlementAndLots]
 default:
   tradability:
     sell_lock_days: 0

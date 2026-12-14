@@ -21,8 +21,21 @@ type file struct {
 	Extends  string     `yaml:"extends"`
 	Desc     string     `yaml:"desc"`
 	Timezone string     `yaml:"timezone"`
+	Caps     *capsFile  `yaml:"capabilities"`
 	Default  yaml.Node  `yaml:"default"`
 	Rules    []ruleFile `yaml:"rules"`
+}
+
+// capsFile is the `capabilities` block of a profile.
+type capsFile struct {
+	AdjFactors   bool `yaml:"adj_factors"`
+	Continuous   bool `yaml:"continuous"`
+	Options      bool `yaml:"options"`
+	Fundamentals bool `yaml:"fundamentals"`
+	Evidence     struct {
+		E2E   []string `yaml:"e2e"`
+		Rules []string `yaml:"rules"`
+	} `yaml:"evidence"`
 }
 
 type ruleFile struct {
@@ -64,6 +77,10 @@ func ParseDoc(data []byte) (*rule.ProfileDoc, error) {
 		return nil, fmt.Errorf("rule: parse profile: %w", err)
 	}
 	doc := &rule.ProfileDoc{Name: f.Name, Extends: f.Extends, Desc: f.Desc, Timezone: f.Timezone}
+	if c := f.Caps; c != nil {
+		doc.Capabilities = &rule.Capabilities{AdjFactors: c.AdjFactors, Continuous: c.Continuous, Options: c.Options, Fundamentals: c.Fundamentals,
+			Evidence: rule.Evidence{E2E: c.Evidence.E2E, Rules: c.Evidence.Rules}}
+	}
 	var err error
 	if doc.Default, err = body(&f.Default); err != nil {
 		return nil, fmt.Errorf("rule: profile %q default: %w", f.Name, err)
