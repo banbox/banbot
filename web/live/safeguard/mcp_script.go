@@ -3,7 +3,7 @@ package safeguard
 import (
 	"context"
 
-	"github.com/banbox/banbot/control"
+	"github.com/banbox/banbot/biz/control"
 
 	"github.com/banbox/banbot/web/live/access"
 	"github.com/banbox/banbot/web/mcp"

@@ -4,13 +4,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/banbox/banbot/calendar"
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/execution/venue"
+	"github.com/banbox/banbot/market/calendar"
+	"github.com/banbox/banbot/market/rule"
+	"github.com/banbox/banbot/market/rule/profile"
 	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banbot/rule"
-	"github.com/banbox/banbot/rule/profile"
 )
 
 // The market-rule guards are one implementation (ledger.Instrument.GuardFill) fed with the market state of a bar

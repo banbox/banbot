@@ -3,7 +3,7 @@ package entry
 // Scenario (b): US stocks in a CNY-base account, end to end on both databases.
 //
 // The venue is the real alpaca adapter offline (market snapshot); the market is `us_stock` (rule profile
-// rule/profile/profiles/us_stock.yml) with the stocks' own calendar: America/New_York, regular session 09:30-16:00,
+// market/rule/profile/profiles/us_stock.yml) with the stocks' own calendar: America/New_York, regular session 09:30-16:00,
 // Juneteenth (2024-06-19) closed, stored as a provider calendar. The account counts in CNY (`base_currency: CNY`,
 // `fx_rates: USD/CNY: 7`) and holds CNY 1,000,000 and USD 100,000; the stocks settle in USD, a stake given in CNY
 // is converted at 7.00.
@@ -72,7 +72,7 @@ func TestE2EUSStocksCNYAccount(t *testing.T) {
 		venue := env.Venue("alpaca", banexg.MarketSpot, aapl, frac, shrt)
 		env.SeedCalendar(venue, aapl, 20240101, 20241231, []int32{20240619}, nil)
 		inss := env.Seed(venue)
-		// SHRT is a margin-account instrument: the master carries the override rule/profile/profiles/us_stock.yml documents
+		// SHRT is a margin-account instrument: the master carries the override market/rule/profile/profiles/us_stock.yml documents
 		// (short selling allowed, Regulation T margin 50%)
 		cur := inss[shrt.Symbol].Clone()
 		cur.RuleOverrides = `{tradability: {short_allowed: true}, margin: {mode: rate, rate: 0.5}}`

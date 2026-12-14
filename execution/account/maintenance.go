@@ -4,7 +4,7 @@ import (
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/execution/store"
-	"github.com/banbox/banbot/rule"
+	"github.com/banbox/banbot/market/rule"
 	"github.com/banbox/banexg/log"
 	"go.uber.org/zap"
 )

@@ -5,7 +5,6 @@ import (
 	"maps"
 	"slices"
 
-	"github.com/banbox/banbot/cliui"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/data/fundamentals"
@@ -13,6 +12,7 @@ import (
 	"github.com/banbox/banbot/orm"
 	ormCatalog "github.com/banbox/banbot/orm/catalog"
 	ormSeries "github.com/banbox/banbot/orm/series"
+	"github.com/banbox/banbot/pkg/cliui"
 	"github.com/banbox/banbot/series"
 	"github.com/banbox/banexg/errs"
 	"go.uber.org/zap"

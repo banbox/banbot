@@ -15,7 +15,7 @@ import (
 	fportfolio "github.com/banbox/banbot/factor/portfolio"
 	"github.com/banbox/banbot/factor/research"
 	fstore "github.com/banbox/banbot/factor/store"
-	"github.com/banbox/banbot/stats"
+	"github.com/banbox/banbot/pkg/stats"
 )
 
 // Spec is the part of a run's configuration an account sink needs: execution units and limits, identities, the

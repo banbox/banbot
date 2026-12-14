@@ -10,7 +10,7 @@ import (
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/opt/report"
 	"github.com/banbox/banbot/orm/ormo"
-	"github.com/banbox/banbot/stats"
+	"github.com/banbox/banbot/pkg/stats"
 	"github.com/banbox/banbot/strat/engine"
 	"go.uber.org/zap"
 )

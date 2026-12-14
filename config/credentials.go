@@ -7,7 +7,7 @@ import (
 	"strings"
 
 	"github.com/banbox/banbot/internal/registry"
-	"github.com/banbox/banbot/textx"
+	"github.com/banbox/banbot/pkg/textx"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/bex"
 )

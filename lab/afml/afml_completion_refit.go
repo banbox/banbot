@@ -7,7 +7,7 @@ import (
 	"math/rand"
 	"sort"
 
-	"github.com/banbox/banbot/stats"
+	"github.com/banbox/banbot/pkg/stats"
 )
 
 type AFMLParameterizedClassifierFit func(parameters map[string]float64, rows [][]float64, labels []int, weights []float64, classes []int) (AFMLProbabilityPredictor, error)

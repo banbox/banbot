@@ -6,9 +6,9 @@ import (
 	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/series"
 
-	"github.com/banbox/banbot/calendar"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/market/calendar"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/download"
 	ormStorage "github.com/banbox/banbot/orm/storage"

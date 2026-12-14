@@ -3,7 +3,7 @@ package chanlab
 import (
 	"math"
 
-	"github.com/banbox/banbot/stats"
+	"github.com/banbox/banbot/pkg/stats"
 )
 
 func pairPSD(p [2][2]float64) bool {

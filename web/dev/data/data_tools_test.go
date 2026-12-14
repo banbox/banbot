@@ -14,7 +14,7 @@ import (
 
 	"github.com/banbox/banbot/web/dev/common"
 
-	"github.com/banbox/banbot/cliui"
+	"github.com/banbox/banbot/pkg/cliui"
 	"github.com/banbox/banbot/web/op"
 
 	"github.com/banbox/banbot/core"

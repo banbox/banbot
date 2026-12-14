@@ -8,7 +8,7 @@ import (
 	"strings"
 
 	"github.com/banbox/banbot/pkg/exprlang"
-	"github.com/banbox/banbot/stats"
+	"github.com/banbox/banbot/pkg/stats"
 
 	fcore "github.com/banbox/banbot/factor/core"
 	"github.com/banbox/banbot/factor/research"

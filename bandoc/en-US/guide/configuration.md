@@ -35,11 +35,36 @@ bot backtest --datadir /path/to/data --no-default --config experiment.yml
 
 Mappings normally merge by field; later lists replace earlier lists. `run_policy`, `wallet_amounts`, `fatal_stop`, `watch_jobs`, and `historical_coverage` are replaced as whole blocks. Supply the complete policy list when overriding `run_policy`. A later `timerange` replaces earlier `time_start/time_end`, and vice versa.
 
-Configuration accepts single-document YAML with a mapping root and no duplicate keys; JSON configuration is unsupported. `${VAR}` / `$VAR` expands before YAML decoding. Unset variables may become empty values, so set credential variables first. Normal loading does not migrate, back up, or rewrite files.
+Configuration accepts single-document YAML with a mapping root and no duplicate keys; JSON configuration is unsupported. `${VAR}` in string values expands after YAML decoding and an unset variable is an error (see [Credentials and environment variables](#credentials-and-environment-variables)). Normal loading does not migrate, back up, or rewrite files.
 
 Keys are validated against the configuration declaration: an unknown key at any structured level is a load error that names the closest known key (`database.urll is not a configuration key (did you mean "url"?)`), enum and range violations are errors, and root keys starting with `x-` are ignored so they can hold YAML anchors (`x-common: &common {...}`). Strategy parameters, `venues`, `options` and similar open maps accept any key. Defaults apply when the run is prepared for a Runtime; each value keeps its origin (file, inline, `cli`, `default`, or `${VAR}` expansion) for the Web preflight. See the generated key reference at the end of this page and `doc/config.schema.json`.
 
 An `@` / `$` prefix on configuration-file paths denotes the data directory; quote `$` in the shell. Relative paths for factor archives and execution storage follow the file supplying the final field, rather than the last configuration file as a whole.
+
+## Credentials and environment variables
+
+**Environment references.** Every string value of every configuration layer (file, `--config-data`, stdin) may reference the process environment. This is the committed syntax:
+
+| Form | Meaning |
+| --- | --- |
+| `${VAR}` | The value of `VAR`; unset or empty is the error `env_var_missing`, which names the field path and the variable, never a value |
+| `${VAR:-default}` | The value of `VAR`, or the default when it is unset or empty |
+| `$${` | A literal `${` (escape); a bare `$` and `$VAR` are not expanded |
+
+Expansion runs after YAML decoding and only on values: map keys, comments and the YAML structure are never expanded, and expanded text cannot change the document structure. A plain (unquoted) scalar is typed after expansion (`port: ${PORT}` yields an integer); a quoted scalar stays a string. Write a bcrypt hash containing `$` as `"${HASH_VAR}"`. A placeholder in a field that a later layer overrides needs no variable (`${VAR}` in `config.yml` with a literal in `config.local.yml` is valid). An invalid reference (such as `${A-B}` or a missing `}`) is `env_var_invalid`. Both codes are typed problems that `tool validate-config` lists in `problems`. Credentials of `venues.<id>`, `accounts.<name>.prod/test`, `database.url`, notification channels and `llm_models` use the same syntax; `tool config-upgrade` keeps `${VAR}` as written and never writes expanded values.
+
+**Two configuration levels.** A site or platform splits the configuration in two so credentials stay out of the file users edit:
+
+| Level | Content | Where |
+| --- | --- | --- |
+| User level | `markets`, `run_policy`, `data`, `execution` and other strategy and data choices | The user's YAML, passed with `--config` or `--config-data` |
+| Worker local | `venues`, `accounts` (`prod`/`test` credentials and account binding), `database`, notification channels | `config.local.yml` in the worker's data directory (or `${VAR}` references in any layer) |
+
+A user YAML holding only `markets` and `run_policy` is supported: accounts are declared under `accounts.<name>` in `config.local.yml`, strategies reference them through `run_policy[].account`; `markets.<label>.venue` names only the venue id, and credentials are chosen by venue and environment when the account is loaded. The merge order is fixed and later layers override earlier ones: `config.yml` → `config.local.yml` → each `--config` in the order given → `--config-data` → explicit CLI overrides. A `venues`/`accounts` key in a user file therefore overrides the worker-local one of the same name; the platform should reject or strip them before submitting.
+
+**User-level guard.** `tool validate-config --user-level` treats every `--config` file and `--config-data` as user level (the data directory's `config.yml`/`config.local.yml` are not) and reports each literal credential in them as the warning `secret_in_user_config`: keys whose name contains secret, password, token, api_key, access_key or private_key, every value under `accounts.*.prod/test` except `uid`, and URLs with an embedded password. Values that came from `${VAR}` and `*_env`/`*_file` keys are not reported. The warning does not make `ok` false, its field is a config path, its message holds no value; see [CLI JSON contracts](./cli_json.md).
+
+**Snapshot redaction.** The `config.yml` in backtest, optimization and portfolio result directories is a redacted copy: it drops the accounts' `prod`/`test` and per-account `api_server`, `venues`, market `options`, `database.url`, `mail`, the keys of notification channels (account-level ones included) whose name contains secret, token, password or key plus `url`, `proxy`, `corp_id`, `chat_id`, `agent_id`, `touser` and `webhook`, `signal_push.secret`, the `api_server` `jwt_secret_key`, Turnstile secret, MCP gateway entries and user passwords/hashes, and `llm_models.*.api_key`.
 
 ## Display timezone
 
@@ -205,7 +230,7 @@ pairlists:  # Filters for trading pairs, applied sequentially in top-down order
   - name: ShuffleFilter  # Random shuffle
     seed: 42  # Random seed, optional
 accounts:
-  user1:  # Account name, can be any name, used in rpc messages
+  user1:  # Account name, can be any name, used in notification messages
     no_trade: false  # whether to forbid trading in this account
     stake_rate: 1  # stake amount multiplier, based on default
     leverage: 0  # contract leverage, overwrite the default

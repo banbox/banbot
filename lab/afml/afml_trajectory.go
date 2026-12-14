@@ -6,7 +6,7 @@ import (
 	"math"
 	"math/big"
 
-	"github.com/banbox/banbot/stats"
+	"github.com/banbox/banbot/pkg/stats"
 
 	"gonum.org/v1/gonum/mat"
 )

@@ -8,7 +8,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/banbox/banbot/textx"
+	"github.com/banbox/banbot/pkg/textx"
 )
 
 // Severity of an Issue.
@@ -61,6 +61,9 @@ const (
 	CodeAccountVenue         = "account_venue_invalid"
 	CodeTimeInvalid          = "time_invalid"
 	CodeTimeRangeRequired    = "time_range_required"
+	CodeEnvVarMissing        = "env_var_missing"
+	CodeEnvVarInvalid        = "env_var_invalid"
+	CodeSecretInUserConfig   = "secret_in_user_config"
 )
 
 // Issue is one machine-readable configuration problem. Message never carries a secret: it names the field and

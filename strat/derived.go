@@ -6,8 +6,8 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/banbox/banbot/derive"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/derive"
 )
 
 type Legs map[string]string

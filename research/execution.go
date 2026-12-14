@@ -7,7 +7,7 @@ import (
 	"os"
 	"strconv"
 
-	"github.com/banbox/banbot/stats"
+	"github.com/banbox/banbot/pkg/stats"
 
 	"github.com/banbox/banexg/utils"
 )

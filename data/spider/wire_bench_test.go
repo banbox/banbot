@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/banbox/banbot/banio"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/pkg/banio"
 	utils2 "github.com/banbox/banexg/utils"
 )
 

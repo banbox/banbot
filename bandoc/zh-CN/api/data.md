@@ -113,6 +113,6 @@ Provider、Feeder 和 Watcher 的构造器只接收 `*data.RuntimeDeps`，返回
 
 ## 数据工具
 
-`fsx.FindPathNames`、`fsx.ReadZipCSVs` 处理文件；离线工具在 `tools` 包：`tools.RunFormatTick/Build1mWithTicks` 处理逐笔数据，`tools.CalcFilePerfs` 分析文件。普通数据读取与数据源注册见[自定义时序数据](../guide/custom_data.md)，多因子原生图和回测/实盘组合见[因子 API](factor.md)。
+`fsx.FindPathNames`、`fsx.ReadZipCSVs` 处理文件；离线工具在 `cli/tool/offline` 包：`offline.RunFormatTick/Build1mWithTicks` 处理逐笔数据，`offline.CalcFilePerfs` 分析文件。普通数据读取与数据源注册见[自定义时序数据](../guide/custom_data.md)，多因子原生图和回测/实盘组合见[因子 API](factor.md)。
 
 `bot series list` 查看已注册定义，`bot series down --tables funding_rate --pairs BTC --timerange 20240101-20250101` 主动回填。这里的 `--tables` 是 source 名，CLI 不支持 event 周期；K 线和范围修复命令见[序列工具](../advanced/kline_tools.md)。

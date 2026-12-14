@@ -12,8 +12,8 @@ import (
 
 	"github.com/banbox/banbot/internal/goroutine"
 	"github.com/banbox/banbot/notify"
+	rpc "github.com/banbox/banbot/notify/channel"
 	"github.com/banbox/banbot/orm/ormo"
-	"github.com/banbox/banbot/rpc"
 	"github.com/banbox/banexg/log"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"

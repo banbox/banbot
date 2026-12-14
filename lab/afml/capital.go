@@ -4,7 +4,7 @@ import (
 	"errors"
 	"math"
 
-	"github.com/banbox/banbot/stats"
+	"github.com/banbox/banbot/pkg/stats"
 
 	stat "github.com/banbox/banbot/factor/stat"
 )

@@ -6,7 +6,7 @@ package kit
 import (
 	"math"
 
-	"github.com/banbox/banbot/calendar"
+	"github.com/banbox/banbot/market/calendar"
 	ta "github.com/banbox/banta"
 )
 

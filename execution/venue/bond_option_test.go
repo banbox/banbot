@@ -8,8 +8,8 @@ import (
 
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
-	"github.com/banbox/banbot/rule"
-	"github.com/banbox/banbot/rule/profile"
+	"github.com/banbox/banbot/market/rule"
+	"github.com/banbox/banbot/market/rule/profile"
 )
 
 func utcMS(t testing.TB, at string) int64 {

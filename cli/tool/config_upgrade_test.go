@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -24,6 +25,10 @@ func TestUpgradedConfigsPassValidateConfig(t *testing.T) {
 			res, err := UpgradeConfigFile(file, nil)
 			if err != nil {
 				t.Fatal(err)
+			}
+			// the corpus references credential variables; validation needs them defined (the upgrade itself does not)
+			for _, m := range regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)\}`).FindAllStringSubmatch(res.YAML, -1) {
+				t.Setenv(m[1], "x")
 			}
 			got := ValidateConfig(&config.LoadOptions{ConfigData: res.YAML, NoDefault: true}, true)
 			// a live configuration has no backtest time range; that is the only problem allowed

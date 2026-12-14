@@ -4,7 +4,7 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/execution/ledger"
-	"github.com/banbox/banbot/rule"
+	"github.com/banbox/banbot/market/rule"
 )
 
 // A descriptor with dated rules checks every order against the rule set of the order's time: rounding, minimum

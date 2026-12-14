@@ -8,7 +8,7 @@ import (
 	"time"
 
 	exgvenue "github.com/banbox/banbot/exg/venue"
-	"github.com/banbox/banbot/stats"
+	"github.com/banbox/banbot/pkg/stats"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"

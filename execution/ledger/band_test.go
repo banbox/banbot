@@ -5,8 +5,8 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/execution/ledger"
-	"github.com/banbox/banbot/rule"
-	"github.com/banbox/banbot/rule/profile"
+	"github.com/banbox/banbot/market/rule"
+	"github.com/banbox/banbot/market/rule/profile"
 )
 
 func bandInstrument(t testing.TB, prof string, spec rule.Spec) ledger.Instrument {

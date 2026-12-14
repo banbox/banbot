@@ -4,7 +4,7 @@ import (
 	"math"
 	"testing"
 
-	"github.com/banbox/banbot/stats"
+	"github.com/banbox/banbot/pkg/stats"
 )
 
 func TestAFMLRollMomentsAndValidity(t *testing.T) {

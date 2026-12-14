@@ -5,8 +5,8 @@ import (
 	"os"
 	"time"
 
-	"github.com/banbox/banbot/cliui"
 	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/pkg/cliui"
 )
 
 // Process is the process-level input of one command run: where the configuration comes from (Load, with its

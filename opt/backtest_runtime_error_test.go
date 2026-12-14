@@ -7,7 +7,6 @@ import (
 
 	"github.com/banbox/banbot/biz"
 	trd "github.com/banbox/banbot/biz/trader"
-	"github.com/banbox/banbot/cliui"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
@@ -15,6 +14,7 @@ import (
 	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/catalog"
+	"github.com/banbox/banbot/pkg/cliui"
 	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/series"
 	"github.com/banbox/banbot/strat"

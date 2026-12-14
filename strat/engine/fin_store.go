@@ -5,7 +5,7 @@ import (
 
 	"github.com/banbox/banbot/strat"
 
-	"github.com/banbox/banbot/calendar"
+	"github.com/banbox/banbot/market/calendar"
 	"github.com/banbox/banbot/orm/fin"
 	"github.com/banbox/banbot/series"
 	"github.com/banbox/banexg/errs"

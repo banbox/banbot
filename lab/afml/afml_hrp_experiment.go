@@ -5,8 +5,8 @@ import (
 	"math"
 	"math/rand"
 
-	"github.com/banbox/banbot/quant/risk"
-	"github.com/banbox/banbot/stats"
+	"github.com/banbox/banbot/pkg/stats"
+	"github.com/banbox/banbot/pkg/stats/risk"
 )
 
 type HRPExperimentConfig struct {

@@ -8,7 +8,7 @@ import (
 	"sort"
 
 	"github.com/banbox/banbot/execution/dnum"
-	"github.com/banbox/banbot/rule"
+	"github.com/banbox/banbot/market/rule"
 )
 
 // prepareRebalance is validate -> plan -> commit (rebalance.go). Everything in this file is the pure part:

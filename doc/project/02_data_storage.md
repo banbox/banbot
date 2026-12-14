@@ -6,7 +6,7 @@
 
 - **orm/**：数据持久化与运行时数据模型。负责 `DataSeries` / `DataRecord` / `SeriesInfo` 等统一数据结构；QuestDB 与 TimescaleDB（PostgreSQL 协议）双后端的建表、读写、删除、覆盖范围（sranges）、K 线与复权因子；证券主表（`Instrument` 版本、别名 `SymbolAlias`、内存目录 `Catalog`）与 SID 注册表；压缩与表替换；历史覆盖计算。
 - **data/**：数据接入与流转，按职责拆成编译期隔离的子包（见“data/ 数据接入与流转”）。负责数据源接口（`DataSource`，`data/source`）与注册目录；历史补齐；回测回放（`data/replay` 的 `HistProvider` + 根包 feeder）；实盘接入（`data/live` 的 `LiveProvider`、`data/spider` 的 `LiveSpider` 采集进程）；逐笔成交归档下载与缓存；订阅计划编译（`data/source`）与 Live 安装生命周期（`data/live`）；基本面同步（`data/fundamentals`）。
-- **derive/**：内存派生序列。将标量表达式（由共享前端 `pkg/exprlang` 解析为 AST，`derive` 只做腿/字段引用解析、标量函数目录与降级）编译为共享操作槽，按闭合 K 线对齐后计算。输出使用 `DataSeries.Values map[string]any`，每个 Runtime 独立持有滚动状态。
+- **orm/derive/**：内存派生序列。将标量表达式（由共享前端 `pkg/exprlang` 解析为 AST，`derive` 只做腿/字段引用解析、标量函数目录与降级）编译为共享操作槽，按闭合 K 线对齐后计算。输出使用 `DataSeries.Values map[string]any`，每个 Runtime 独立持有滚动状态。
 - 两者的边界：orm 只管“怎么存、怎么查、怎么替换表”；data 管“数据从哪来、按什么顺序喂给策略”。交易所相关逻辑全部经 banexg 接口，不在本模块内写交易所专属分支（符合 AGENTS.md 开发规约）。
 - 不属于本模块：`orm/ormo`（订单与钱包的 SQLite）、`orm/ormu`（UI 任务的 SQLite）。它们位于 orm 目录下但职责独立，只依赖 SQLite 基础设施包 `orm/sqlitex`，不依赖 `orm`，仅在本文末尾说明。
 
@@ -249,7 +249,7 @@ data/live     实盘接入                        依赖根包、source、fundam
 data/feaserver gRPC 特征服务（FeaFeeder）       只依赖根包；监听地址与消息上限由 Options 配置（见 05）
 ```
 
-`replay` 与 `live` 互不依赖。`source.Env` 是内置数据源读取运行时的窄接口（时钟、下载许可、数据场所、存储与读会话），由根包的 `*RuntimeDeps` 实现，所以 `source` 不 import 根包，数据源的单测用 `testEnv` 而不是 `RuntimeDeps`。离线工具不在 data 内：Tick 转 1m 与 CSV 绩效计算在 `tools/`，ZIP 读取/遍历辅助（`FindPathNames`、`ReadZipCSVs`）在 `fsx/zipx.go`。
+`replay` 与 `live` 互不依赖。`source.Env` 是内置数据源读取运行时的窄接口（时钟、下载许可、数据场所、存储与读会话），由根包的 `*RuntimeDeps` 实现，所以 `source` 不 import 根包，数据源的单测用 `testEnv` 而不是 `RuntimeDeps`。离线工具不在 data 内：Tick 转 1m 与 CSV 绩效计算在 `cli/tool/offline/`，ZIP 读取/遍历辅助（`FindPathNames`、`ReadZipCSVs`）在 `pkg/fsx/zipx.go`。
 
 #### data/source 数据源框架与内置源
 
@@ -590,7 +590,7 @@ K 线只存原始价；复权全部由因子线在读取后计算。
 - 构造：`NewCatalog()`、`NewCatalogWithAllocator(a)`、`NewCatalogForVenue(venue)`、`NewCatalogWithAllocatorForVenue(a, venue)`、`NewCatalogWithStorage(storage, a, venue)`。默认场所（`Venue()`）只是未绑定市场时 `Resolve(symbol)` 的来源（Runtime 取各市场共同的行情场所 `defaultSymbolVenue`，各市场行情场所不同则为空，不取第一个市场），目录的其余部分与它无关。
 - 查找（均不访问存储）：`BySID(sid)`（切片下标）、`Get(scope, symbol)`、`ByAlias(source, rawID)`（未结束的别名，否则最新一条）、`ByAliasAt(source, rawID, atMS)`、`ResolveVenue(venue, symbol)`（先场所别名，再 scope=场所）、`Resolve(symbol)`（已绑定市场时按标签顺序在各市场中查找；否则用默认场所，未设默认场所时报 `ErrBadConfig`）、`ResolveExchange(exchange, symbol)`、`ParseShort(venue, short)`（符号或 `ToShort()` 展示名；目录不了解该场所时先 `LoadVenue` 一次）。
 - 场所视图：`ListVenue(venue)` / `VenueSymbols(venue)` / `MarketCount(venue)`（scope 为该场所或带该场所别名的品种，`venue` 为空 = 全部）；按配置市场取品种用 `ListMarket(market)`；持有 banexg 会话的调用方用 `ListSession(venue, marketType)`（按 `market.MarketTypeOf` 过滤）；导出工具用 `SelectVenue(venue, selector)`（selector 为市场标签或契约形态 `spot/perp/future/option`）、`VenueOf(ins)`（默认场所列出该品种则取它，否则第一个有别名的场所，再否则 scope）、`OnVenue(ins, venue)`、`Aliases(sid)`、`SymbolCount()`。
-- 规则与日历：`RuleSet(sid)` 返回解析好的 `*rule.RuleSet`（编译由 `compileRuleSet` 完成：`Instrument.Spec()` + profile + 市场 `rules` 补丁，见 10_rule），每个品种版本首次调用时编译，之后为切片查找；按时点的 `RuleSetAt(sid, atMS)` 见“历史规则版本”，品种换版本后失效；`SetRuleProfiles(resolver, profileOf)` 替换解析器与 profile 选择函数（默认进程级共享的 `catalog.EmbeddedRuleResolver()`（内置 profile 只解析一次，禁止对它 `Load`；需要叠加请自建 `profile.NewResolver()`（`rule/profile`）传入）与 `DefaultRuleProfile`：按资产类别与计价币种选择，返回空串时 `RuleSet` 报错）；`ResolveRules()` 预热并汇总错误。`CalendarOf(sid)` 返回品种的 `CalendarID/TZ`（没有日历时 `ok=false`）。
+- 规则与日历：`RuleSet(sid)` 返回解析好的 `*rule.RuleSet`（编译由 `compileRuleSet` 完成：`Instrument.Spec()` + profile + 市场 `rules` 补丁，见 10_rule），每个品种版本首次调用时编译，之后为切片查找；按时点的 `RuleSetAt(sid, atMS)` 见“历史规则版本”，品种换版本后失效；`SetRuleProfiles(resolver, profileOf)` 替换解析器与 profile 选择函数（默认进程级共享的 `catalog.EmbeddedRuleResolver()`（内置 profile 只解析一次，禁止对它 `Load`；需要叠加请自建 `profile.NewResolver()`（`market/rule/profile`）传入）与 `DefaultRuleProfile`：按资产类别与计价币种选择，返回空串时 `RuleSet` 报错）；`ResolveRules()` 预热并汇总错误。`CalendarOf(sid)` 返回品种的 `CalendarID/TZ`（没有日历时 `ok=false`）。
 - 装载与内存发布：`CatalogQueries.LoadVenue(venue)`（scope 为该场所的品种、该场所的别名及别名指向的品种）、`LoadAll()`；`SetInstruments`（替换内存品种并清空别名，不读写存储）、`Cache`/`CacheChecked`（sid 已缓存为另一身份或该身份已为另一 sid 预留时失败；例外是同一 sid 的更新版本（`Ver` 更大）带着新身份到来且新身份未被别的 sid 占用：这是另一个目录写入的改 scope，条目与 SID reservation 随之迁移，`LoadVenue`/`LoadAll` 因此能跟上）、`SetAliases`/`CacheAlias`。
 - 未绑定 `Catalog` 的查询句柄做品种查询时返回 `symbol query requires an explicit symbol state`，未绑定交易所时对齐偏移为 0。显式接收 catalog/exchange 的函数：`EnsureCurSymbolsWithRuntimeConfig*`、`InitListDatesWithExchange`、`SyncKlineTFsWithDeps`、`CalcAdjFactors`、`ExportKDataWithDeps`/`ImportDataWithDeps`。orm 没有包级默认存储、连接池或默认配置：`Queries` 恒由 `Storage` 创建，K 线运行时选项（`KlineRuntimeOptions`）与交易所由 `WithKlineRuntimeOptions`/`WithExchange` 显式绑定，无 Runtime 的维护命令也经 `OpenStorage` 取得 `Storage`。公开函数要求非 nil `ctx`。
 
@@ -628,7 +628,7 @@ K 线只存原始价；复权全部由因子线在读取后计算。
 
 ### 11. 交易日历存储（orm/calendarstore/calendar_store.go）
 
-日历算法在纯包 `calendar/`（见 09_calendar），从 banexg 取数与 `calendar_id` 规则在 `exg/`（见 03_exchange_goods）；`orm` 只负责落库，实现 `calendarsync.CalendarStore`。
+日历算法在纯包 `market/calendar/`（见 09_calendar），从 banexg 取数与 `calendar_id` 规则在 `exg/`（见 03_exchange_goods）；`orm` 只负责落库，实现 `calendarsync.CalendarStore`。
 
 **表**（QuestDB 的 DDL 在 `orm/storage/sql/qdb_migrations.sql` 的建表段内，已升级过的库由每次启动的 `EnsureQuestDBCreateTables` 补建，不需要版本号；TimescaleDB 在 `pg_migrations.sql` version 10；两端 DDL 同时由 `CalendarDaySpec`/`CalendarCovSpec` 声明）：
 

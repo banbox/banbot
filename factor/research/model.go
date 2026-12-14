@@ -12,7 +12,7 @@ import (
 	"slices"
 
 	"github.com/banbox/banbot/internal/registry"
-	"github.com/banbox/banbot/quant/risk"
+	"github.com/banbox/banbot/pkg/stats/risk"
 )
 
 type TrainingSample struct {

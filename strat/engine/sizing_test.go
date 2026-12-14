@@ -8,9 +8,9 @@ import (
 	"github.com/banbox/banbot/strat"
 
 	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/market/rule"
 	"github.com/banbox/banbot/orm"
 	ormCatalog "github.com/banbox/banbot/orm/catalog"
-	"github.com/banbox/banbot/rule"
 	"github.com/banbox/banexg"
 )
 

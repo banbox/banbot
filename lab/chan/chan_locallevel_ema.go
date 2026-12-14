@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"math"
 
-	"github.com/banbox/banbot/stats"
+	"github.com/banbox/banbot/pkg/stats"
 )
 
 // LocalLevelEffectiveEMA is the asymptotic scalar random-walk Kalman gain and

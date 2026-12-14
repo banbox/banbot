@@ -5,7 +5,7 @@ import (
 	"math"
 	"sort"
 
-	"github.com/banbox/banbot/stats"
+	"github.com/banbox/banbot/pkg/stats"
 )
 
 type BinaryClassificationReport struct {

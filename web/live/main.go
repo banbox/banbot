@@ -14,7 +14,7 @@ import (
 	"github.com/banbox/banbot/core"
 	dataspider "github.com/banbox/banbot/data/spider"
 	"github.com/banbox/banbot/internal/goroutine"
-	"github.com/banbox/banbot/sysx"
+	"github.com/banbox/banbot/pkg/sysx"
 	"github.com/banbox/banbot/web/approval"
 	"github.com/banbox/banbot/web/base"
 	"github.com/banbox/banbot/web/live/common"

@@ -7,7 +7,7 @@ import (
 	"sync"
 
 	"github.com/banbox/banbot/internal/goroutine"
-	"github.com/banbox/banbot/sysx"
+	"github.com/banbox/banbot/pkg/sysx"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
 	"go.uber.org/zap"

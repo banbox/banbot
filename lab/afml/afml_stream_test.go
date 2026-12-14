@@ -11,7 +11,7 @@ import (
 	"time"
 
 	stat "github.com/banbox/banbot/factor/stat"
-	"github.com/banbox/banbot/quant/risk"
+	"github.com/banbox/banbot/pkg/stats/risk"
 )
 
 func TestDispatchReduceOrderBoundAndErrors(t *testing.T) {

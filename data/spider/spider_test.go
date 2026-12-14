@@ -6,7 +6,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/banbox/banbot/banio"
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
@@ -14,6 +13,7 @@ import (
 	"github.com/banbox/banbot/orm"
 	ormCatalog "github.com/banbox/banbot/orm/catalog"
 	ormStorage "github.com/banbox/banbot/orm/storage"
+	"github.com/banbox/banbot/pkg/banio"
 	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/series"
 	"github.com/banbox/banexg"

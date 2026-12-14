@@ -1,11 +1,11 @@
 # context.Background()/TODO()/WithoutCancel outside composition roots (see xc7_test.go). Counts may only shrink.
 # Format: <file> <count>  # reason
-banio/banio.go 3  # connection lifecycle owner: derives its own cancelable root when no parent context was bound
+pkg/banio/banio.go 3  # connection lifecycle owner: derives its own cancelable root when no parent context was bound
 biz/orders/ts_order_mgr.go 1  # replay manager context: context.WithoutCancel keeps the runtime ctx values but cannot be cancelled, because a cancellable ctx makes every store query arm an interrupt watcher (hot-path allocations) and no goroutine waits on a replay ctx
 biz/trader/equity_curve.go 1  # WithoutCancel: the final equity snapshot is written while the runtime stops, so it keeps the runtime ctx values but must outlive its cancellation
 config/common.go 1  # bounded host probe at config load, no runtime exists yet
-control/killswitch_guard.go 1  # detached best-effort approval notification, must outlive the request
-control/script_preauth.go 1  # ScriptPreAuthGuard has no lifecycle ctx (it is a process-scoped store guard): denial and kill-switch notices are best-effort detached deliveries
+biz/control/killswitch_guard.go 1  # detached best-effort approval notification, must outlive the request
+biz/control/script_preauth.go 1  # ScriptPreAuthGuard has no lifecycle ctx (it is a process-scoped store guard): denial and kill-switch notices are best-effort detached deliveries
 core/runtime_state.go 4  # core.State is the runtime composition root: the root ctx is born here; exitCtx falls back to TODO only for a State built without NewState, and WithoutCancel(s.ctx) is the shutdown ctx that keeps the state ctx values after cancellation
 data/replay/hist_provider.go 1  # carries only a byte-limit value, never blocks or cancels
 data/spider/spider.go 2  # spider process lifecycle root (no parent: standalone data server)
@@ -32,9 +32,9 @@ orm/series/kline.go 1  # WithoutCancel: the pending-insert (ins_kline) row is re
 orm/series/ohlcv_series.go 2  # WithoutCancel: bounded (5s) transaction rollback/cleanup after a canceled OHLCV write
 orm/storage/ilp.go 1  # WithoutCancel: the ILP sender is closed (flushing its buffer) even when the write ctx is canceled
 orm/storage/schema_lock.go 2  # WithoutCancel: the advisory schema lock is released with a bounded ctx even when the holder ctx is canceled, otherwise the lock would leak until the connection dies
-rpc/channel.go 2  # channel lifecycle root
-rpc/session.go 2  # session lifecycle root (Start/Close bounded cancel)
-rpc/telegram.go 2  # telegram lifecycle root
+notify/channel/channel.go 2  # channel lifecycle root
+notify/channel/session.go 2  # session lifecycle root (Start/Close bounded cancel)
+notify/channel/telegram.go 2  # telegram lifecycle root
 rtenv/env.go 1  # the one sanctioned fallback for an Env with no bound runtime State
 runtime/order_notify.go 1  # notifier start outside a request
 runtime/shared_sources_update.go 1  # generation join during runtime swap, detached from callers

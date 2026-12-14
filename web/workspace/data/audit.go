@@ -21,7 +21,7 @@ import (
 
 	"github.com/banbox/banbot/web/workspace/fail"
 
-	"github.com/banbox/banbot/audit"
+	"github.com/banbox/banbot/biz/audit"
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banexg"
 )

@@ -3,7 +3,7 @@ package approval
 import (
 	"time"
 
-	"github.com/banbox/banbot/control"
+	"github.com/banbox/banbot/biz/control"
 )
 
 type DispatchLimits struct {

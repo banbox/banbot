@@ -5,7 +5,7 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/banbox/banbot/rpc"
+	rpc "github.com/banbox/banbot/notify/channel"
 )
 
 type closePhase uint8

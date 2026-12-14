@@ -6,7 +6,7 @@ import (
 	"strings"
 
 	"github.com/banbox/banbot/execution/dnum"
-	"github.com/banbox/banbot/rule"
+	"github.com/banbox/banbot/market/rule"
 )
 
 // Valuation models. Which one an instrument uses is derived from its rule set by NewInstrument; the

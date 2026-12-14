@@ -2,7 +2,7 @@
 
 本文描述基础层的职责、文件地图、核心类型、配置加载链路、与其他模块的边界，以及修改时的注意事项。
 内容描述当前源码的实现，改动具体行为前请以源码为准。
-`banio/banio.go` 的协议细节见 [doc/banio.md](../banio.md)，本文只说明它在基础层中的位置。
+`pkg/banio/banio.go` 的协议细节见 [doc/banio.md](../banio.md)，本文只说明它在基础层中的位置。
 
 ## 定位与职责
 
@@ -11,13 +11,13 @@
 - **core**：常量、错误码、进程级版本号、`core.State`（单个 Runtime 的可变运行状态）、`Mode`/`EnvKind` 枚举。运行模式与环境只存在于 `core.State`，没有进程级标志；市场身份（`State.Markets()`）、品种、周期、ban/no_enter、绩效与订单簿状态也只存在于 `core.State`。
 - **rtenv**（`rtenv/env.go`，位于 orm 同层）：`Env` 是一个 Runtime 构造一次、之后只读的共享句柄集合（`Core`、`Clock`、`Config *config.Spec`、`Symbols *catalog.Catalog`、`Storage`、`Markets`，另有进程所有者共享的熔断开关 `Kill`），加 `Context()`（运行时 ctx；未绑定运行时状态的 Env 无生命周期，返回 `context.Background()`，这是唯一的兜底）、`ConfigView()`、`DataDir()`、`MarketOf(ins)`/`MarketOfSymbol`（品种所在市场，单市场回退，多市场且未命中返回 nil）和派生新 Env 的 `With(fn)`。`biz`、`data`、`goods`、`engine.State` 的依赖结构都内嵌同一个 `*Env`，只再加本包独有的句柄；`Env` 永不为 nil（空 Env 即“无依赖”）。
 - **config**：配置体系，由两层构成：`Raw`（分层 YAML 合并出的一棵树，保留每个键的来源：文件/内联/CLI/环境变量/默认值）经校验冻结为 `Spec`（类型化的 `Config` 主体 + 来源 + 内容哈希 + 目录与展示时区）。所有引擎、Runtime 与工具都只持有 `*Spec`；引擎差异由 `Spec.View().Policies[i].Engine` 表达，没有独立的 TS 投影。键、枚举、范围、必填、默认值与文档全部由结构体 tag（`yaml` + `schema` + `doc`）声明，已知键校验、JSON Schema（`config.JSONSchema()` / `doc/config.schema.json`）与 bandoc 键参考表都由同一份 tag 生成。也负责 `markets`/`venues`/`base_currency` 与账户场所绑定的校验和默认值、run_policy 解析、账户/密钥、数据目录解析、原子写回。配置只存在于 `Config`/`Spec` 值中，包内没有保存配置的包级变量。
-- **btime**：时钟与时间解析。`ClockState` 是每个 Runtime 独立的回测/实盘时钟；没有包级模拟时钟：包级只有读真实时间的 `UTCStamp/UTCTime`，回测时间只存在于各 Runtime 自己的 `ClockState`。会话/UTC 日历原语在 `calendar`，不在 `btime`。
+- **btime**：时钟与时间解析。`ClockState` 是每个 Runtime 独立的回测/实盘时钟；没有包级模拟时钟：包级只有读真实时间的 `UTCStamp/UTCTime`，回测时间只存在于各 Runtime 自己的 `ClockState`。会话/UTC 日历原语在 `market/calendar`，不在 `btime`。
 - **marketstate**（L2，依赖 `orm`）：实时价格缓存（`PriceState`）、爬虫进度（`PairCopiedState`）、Runtime 的 `MarketState`。价格与进度只有 `*PriceState` / `*PairCopiedState` / `*MarketState` 方法，没有包级读写函数。
 - **sched**：cron 调度器工厂（`Scheduler`、`NewSchedulerWithConfig`）与 cron 表达式辅助（`NewCronScheduler`、`CronAlign`）。
-- **工具包**（每个包按职责命名，均为 L0）：`banio`（BanIO TCP 通信，被 `data`、`orm`、`rpc` 使用）、`stats`（Sharpe/Sortino/Ulcer/回撤/期望/KMeans/数值辅助/资产评分，纯数学）与 `stats/corr`（相关性矩阵与图片渲染）、`fsx`（文件/目录/CSV/gob/字体与 YAML 文本合并）、`textx`（文本、哈希、随机串）、`colls`（泛型集合助手）、`sysx`（Docker/语言/CPU profile/加解密/HTTP 包装/`Setup`）、`cliui`（终端进度条、交互确认、打开浏览器）、`notify/mail`（SMTP 邮件队列与发送器）。周期辅助 `RoundSecsTF`、`SecsToTfNum` 在 `calendar`，周期合成 `BuildOHLCV`、`FillOHLCVLacks` 在 `calendar/ohlcv`。
+- **工具包**（`pkg/` 下的通用库，目录名即包名，均为 L0；`TestPkgImportGuard` 限定它们只 import 标准库、`pkg/*`、`btime`、`core`、`internal/goroutine`、`internal/registry`（测试另可用 `internal/testutil`）与批准表内的第三方模块，不得 import 其他 banbot 包）：`pkg/banio`（BanIO TCP 通信，被 `data`、`orm`、`notify/channel` 使用）、`pkg/stats`（Sharpe/Sortino/Ulcer/回撤/期望/KMeans/数值辅助/资产评分，纯数学）与 `pkg/stats/corr`（相关性矩阵与图片渲染）、`pkg/fsx`（文件/目录/CSV/gob/字体与 YAML 文本合并）、`pkg/textx`（文本、哈希、随机串）、`pkg/colls`（泛型集合助手）、`pkg/sysx`（Docker/语言/CPU profile/加解密/HTTP 包装/`Setup`）、`pkg/cliui`（终端进度条、交互确认、打开浏览器）、`notify/mail`（SMTP 邮件队列与发送器）。周期辅助 `RoundSecsTF`、`SecsToTfNum` 在 `market/calendar`，周期合成 `BuildOHLCV`、`FillOHLCVLacks` 在 `market/calendar/ohlcv`。
 - **audit**（L5，业务层）：只读审计。数据刷新的差异分层（`StageRefresh`）、平盘告警（`DetectFlatMarket`）、历史资金费审计（`AuditFunding`）。只产出报告，不写库、不发单；依赖 `execution`/`factor`/`orm`，因此位于业务层。
 - **internal/testutil**：仅测试使用的集成测试门槛（`BANBOT_TEST_INTEGRATION=1`）。
-- **internal/archtest**：架构护栏测试。`TestLayerRules` 用 `go list` 读取包导入图，按 `layerOf` 层级表断言只能向下或同层依赖（L0 基础 < L1 市场事实 < L2 数据底座 < L3 数据/执行 < L4 因子 < L5 交易业务 < L6 runtime < L7 入口/web），并禁止 `sidewaysForbidden` 中的同层边；`allowedViolations` 当前为空（`audit` 属 L5，`marketstate` 属 L2，`rule` 与 `rule/profile` 是无 banbot 依赖的纯包，位于 L0，`config` 直接用 `profile.Profiles/ValidatePatches` 校验 `markets`；周期辅助在 `calendar`）；新增违规都会使测试失败，日后登记的项一旦消失也会失败。`internal/testenv`（L8）仅供测试 import。`TestGlobals` 用 AST 扫描非测试、非生成文件中的包级可变状态（map、`sync.*`、`atomic.*` 类型，或在函数体内被赋值/变更的 `var`，忽略 `Err*` 与 `registry.New` 实例），与 `globals_allowlist.txt` 比对；字面量初始化的 map 查表若全模块只被读取（取元素右值、`range`、`len`、`maps.Keys/Values/All`，元素类型不别名可变存储：基础类型、扁平 struct、函数，或只经 range/len/索引/`slices.Clone` 读取的 `[]基础类型`），以及构造闭包不写包级变量的 `sync.OnceValue/OnceValues/OnceFunc` 惰性常量，视为常量、不计数（`globals_immutable_test.go`，`TestImmutableMapsClassifier` 固定分类）；新增条目或遗留的已删除条目均失败，有意调整后用 `UPDATE_GLOBALS_ALLOWLIST=1 go test ./internal/archtest/ -run TestGlobals` 重新生成。`TestComplexity` 以 gocyclo 口径（1 + if/for/range/非 default 的 case 与 select-case/`&&`/`||`，函数字面量计入外层函数）统计每个非测试函数的圈复杂度，超过 40 即失败，除非登记在 `complexity_allowlist.txt`（`文件 函数 上限  # 理由`）；上限只能下降，函数降到 40 以下或被删除后条目必须移除，清理后用 `UPDATE_COMPLEXITY_ALLOWLIST=1 go test ./internal/archtest/ -run TestComplexity` 重新生成（保留已有理由）。`TestCloneFamilies` 对非测试、非生成文件做 AST 指纹（局部标识符归一、字面量归一、保留选择器名；1~4 条连续语句、跨度 ≥15 行且 ≥70 个节点），把重复片段按“所在函数集合”聚成克隆族，必须登记在 `clone_allowlist.txt`（`文件:函数 | 文件:函数  # 理由`），只许减少，合并后须删除条目；`CLONES_REPORT=1 go test ./internal/archtest/ -run TestCloneFamilies -v` 输出按行数×重复次数排序的现存族。`TestNoEnvMutationThroughValueCopies` 禁止在非测试代码中对值拷贝的依赖结构（内嵌共享 `*rtenv.Env` 指针）直接改写 `Core/Clock/Config/Symbols/Storage/Markets`：拷贝须先 `c.Env = deps.Env.With(nil)` 派生自己的 Env。
+- **internal/archtest**：架构护栏测试。`TestLayerRules` 用 `go list` 读取包导入图，按 `layerOf` 层级表断言只能向下或同层依赖（L0 基础 < L1 市场事实 < L2 数据底座 < L3 数据/执行 < L4 因子 < L5 交易业务 < L6 runtime < L7 入口/web），并禁止 `sidewaysForbidden` 中的同层边；`allowedViolations` 当前为空（`biz/audit` 属 L5，`marketstate` 属 L2，`market/rule` 与 `market/rule/profile` 是无 banbot 依赖的纯包，位于 L0，`config` 直接用 `profile.Profiles/ValidatePatches` 校验 `markets`；周期辅助在 `market/calendar`）；新增违规都会使测试失败，日后登记的项一旦消失也会失败。`internal/testenv`（L8）仅供测试 import。`TestPkgImportGuard` 断言 `pkg/` 的 import 集合（见「工具包」；`pkgBaseAllowed` 与 `pkgThirdParty` 两张批准表只许减少，已无调用方的条目视为过期）。`TestGlobals` 用 AST 扫描非测试、非生成文件中的包级可变状态（map、`sync.*`、`atomic.*` 类型，或在函数体内被赋值/变更的 `var`，忽略 `Err*` 与 `registry.New` 实例），与 `globals_allowlist.txt` 比对；字面量初始化的 map 查表若全模块只被读取（取元素右值、`range`、`len`、`maps.Keys/Values/All`，元素类型不别名可变存储：基础类型、扁平 struct、函数，或只经 range/len/索引/`slices.Clone` 读取的 `[]基础类型`），以及构造闭包不写包级变量的 `sync.OnceValue/OnceValues/OnceFunc` 惰性常量，视为常量、不计数（`globals_immutable_test.go`，`TestImmutableMapsClassifier` 固定分类）；新增条目或遗留的已删除条目均失败，有意调整后用 `UPDATE_GLOBALS_ALLOWLIST=1 go test ./internal/archtest/ -run TestGlobals` 重新生成。`TestComplexity` 以 gocyclo 口径（1 + if/for/range/非 default 的 case 与 select-case/`&&`/`||`，函数字面量计入外层函数）统计每个非测试函数的圈复杂度，超过 40 即失败，除非登记在 `complexity_allowlist.txt`（`文件 函数 上限  # 理由`）；上限只能下降，函数降到 40 以下或被删除后条目必须移除，清理后用 `UPDATE_COMPLEXITY_ALLOWLIST=1 go test ./internal/archtest/ -run TestComplexity` 重新生成（保留已有理由）。`TestCloneFamilies` 对非测试、非生成文件做 AST 指纹（局部标识符归一、字面量归一、保留选择器名；1~4 条连续语句、跨度 ≥15 行且 ≥70 个节点），把重复片段按“所在函数集合”聚成克隆族，必须登记在 `clone_allowlist.txt`（`文件:函数 | 文件:函数  # 理由`），只许减少，合并后须删除条目；`CLONES_REPORT=1 go test ./internal/archtest/ -run TestCloneFamilies -v` 输出按行数×重复次数排序的现存族。`TestNoEnvMutationThroughValueCopies` 禁止在非测试代码中对值拷贝的依赖结构（内嵌共享 `*rtenv.Env` 指针）直接改写 `Core/Clock/Config/Symbols/Storage/Markets`：拷贝须先 `c.Env = deps.Env.With(nil)` 派生自己的 Env。
 - **internal/registry**：泛型 `Registry[K, V]`：`Register`（重复键报错）、`MustRegister`、`Lookup/Get`、`Snapshot`、`Keys`（注册序）、`Names`（有序键排序）、`Clone`；`Freeze()` 后读取走不可变快照（无锁）且 `Register` 返回 `ErrFrozen`。每个实例相互独立。
 - **internal/lock**：`Mutex`/`RWMutex` 默认是 `sync` 的类型别名；加构建标签 `-tags deadlock` 时切换为 `github.com/sasha-s/go-deadlock` 的类型。
 - **cmd/ 与 main.go**：`main.go` 只调用 `cli.RunCmd()`。`cmd/orderinspect` 是一次性排查工具。
@@ -48,7 +48,7 @@
 | `config/universe.go` | `UniverseConfig`（`markets.<label>.universe` 与 `run_policy[].universe`：producer `symbols`/`index`/`future`/`producer`+`args`，排名 `top_by`/`max`/`min_value`/`back_period`，`filters`）、`FutureUniverseConfig`、`UniverseOf`、`normalizeUniverses` 校验 |
 | `config/roll.go` | `RollConfig`（`markets.<label>.roll`：`rule` lead/calendar/venue、`rank`、`lead_days`、`expiry_days`、`guard_days`、`close_retry_bars`）与策略级 `roll` 取值常量 `RollPolicyAuto/Manual/CloseOnly`、`RollPolicyOf` |
 | `config/api_security.go` `config/approval_real.go` | 实盘 API 登录防护/PoW 验证码/凭据强度的默认值与解析；MCP 审批规则的动作清单、有效期窗口与真实账户限额校验（见 08） |
-| `config/raw.go` | `Raw`、`FieldOrigin`（`Source/Kind/Env`）、`LoadRaw`/`ParseRaw`、分层读取与合并（`parseRawLayers`、`configDocument`、`mergeConfigLayer`、`recordLayerOrigins`、`${VAR}` 展开的 env 来源）、`Raw.decode`（拆出账户执行键、按 tag 拒绝未知键、解码策略） |
+| `config/raw.go` | `Raw`、`FieldOrigin`（`Source/Kind/Env`）、`LoadRaw`/`ParseRaw`、分层读取与合并（`parseRawLayers`、`configDocument`、`mergeConfigLayer`、`recordLayerOrigins`、`${VAR}` 展开的 env 来源、`parseRawLayers` 的用户级层标记）、`Raw.decode`（拆出账户执行键、按 tag 拒绝未知键、解码策略） |
 | `config/spec.go` | `Spec`：`View/DataDir/StrategyDir/Location/ParsePath/DefaultAccount`、派生（`Derive/DeriveForRun/WithDirs/Clone/WithExecutionMode`）、`ForRuntime`、`EffectiveYAML`、`Hash`、`ResolvePath`、`Origin(s)`、`Resolve`（运行时解析品种名的唯一就地写入点）、`MarshalYAML`；`Raw.Spec`、`LoadSpec`、`ParseSpec`、`ParseSpecFiles`、`LoadRuntimeSpec` |
 | `config/market_rules.go` | `MarketRules`（`markets.<label>.rules`：`class`/`symbols` 原始补丁，`Raw()` 取出后由 `rule.ParseMarketPatches` 解析为 `rule.Patch`，语义见 `10_rule.md`） |
 | `config/shallow.go` | `normalizeConfigLayer`（处理 `engine`、`factor` 块展开、`execution.accounts` 别名、密码规范化）；`normalizeMarketLayer`（拒绝已移除的根键 `removedRootKeys` 与嵌套在场所名下的账户凭据、把标量写法的 `asset/kind/quote/settle` 与策略 `markets` 规范为列表）；市场、账户、规则的未知键由 tag 驱动的已知键检查报告 |
@@ -81,21 +81,21 @@
 | `marketstate/price_state.go` | `PriceState`：按 sid 的 bid/ask/bar 价格表、按币种代码的价格表、过期判断、`RefreshLatestPriceAt`（实盘价格刷新，3 秒节流） |
 | `marketstate/price.go` | 价格过期常量（`const`，不可变）：`PriceExpireMS`（60 秒）、`PriceStrictExpireMS`（10 秒）、`Day10MSecs` |
 | `marketstate/market_state.go` | `PairCopiedState`（爬虫进度，键为 sid，原子 max）、`MarketState`（Prices + PairCopied，Runtime 所有）；构造 `NewMarketState` |
-| `sched/cron.go` `sched/cron_expr.go` | `Scheduler` 接口与 `NewScheduler*`（每个 Runtime 一个隔离 cron 实例；没有进程级单例）；`NewCronScheduler*`、`CronAlign` |
-| `banio/banio.go` | BanIO：`BanConn`、`ServerIO`、`ClientIO`，消息编解码、压缩、可选 AES、重连、心跳（详见 banio.md） |
-| `notify/mail/email.go` | `MailSender`（SMTP、附件、multipart）；没有进程级发件人或队列，rpc `Session` 按配置 `mail` 创建 |
-| `fsx/yaml_merge.go` `fsx/file_util.go` | `MergeYamlStr`（文本规则合并多份 YAML）；目录复制/移动/删除、CSV 读写（可压缩）、K 线转字符串、文件尾部读取、字体加载、gob 编解码（XLSX 读取在唯一调用方 `tools/xlsx.go`） |
-| `cliui/progress.go` `cliui/term.go` | `PrgBar`、`StagedPrg`（分阶段进度）；`ReadInput/ReadConfirm`、`OpenBrowser` |
-| `cliui/progress_sink.go` | `NewProgressSink(w, jsonLines, prefix, now)`：`StagedPrg.AddTrigger` 的回调，文本模式写 `<prefix>: <rate>`，JSON 模式写 `ProgressEvent{schema_version, ts, phase, done, total, pct, message}` 行（`total` 为 `core.StepTotal`，每 200ms 至多一行，末行必写） |
-| `calendar/tf.go` | `RoundSecsTF`、`SecsToTfNum`（纯标准库） |
-| `calendar/ohlcv/` | `BuildOHLCV`（按 `Calendar` 把子周期合成粗周期）、`FillOHLCVLacks`；`RegisterTimeframes()` 向 banexg 注册 `ws` 周期（由入口显式调用）。这些依赖 banexg 的函数不在纯包 `calendar` 内 |
-| `calendar/session.go` `calendar/utc_date.go` | UTC 虚拟交易日切与会话原语（`UTCSessionWindow`、`NamedSession` 数据表、`InUTCWindow`、`BarInUTCWindow`、`BarTouchesUTCWeekdays`、`SessionDayIndex`…）与 UTC 日历、月度交割日、季节性与跨周期定投触发原语 |
-| `stats/` | 收益/风险指标（Sharpe/Sortino/Ulcer/回撤/期望）、KMeans、数值辅助（`IsFinite`/`AllFinite`/`NanInfTo`，全仓统一的有限值判断）、资产评分；`stats/corr` 相关性矩阵与图片渲染 |
-| `textx/` `colls/` `sysx/` | 文本/哈希辅助；泛型集合助手（`KeysOfMap`、`MapKeys`、`ParallelRun`…）；Docker/系统语言/CPU profile/AES-GCM/HTTP 响应包装、`sysx.Setup()`（设置 `core.SysLang`） |
+| `pkg/sched/cron.go` `pkg/sched/cron_expr.go` | `Scheduler` 接口与 `NewScheduler*`（每个 Runtime 一个隔离 cron 实例；没有进程级单例）；`NewCronScheduler*`、`CronAlign` |
+| `pkg/banio/banio.go` | BanIO：`BanConn`、`ServerIO`、`ClientIO`，消息编解码、压缩、可选 AES、重连、心跳（详见 banio.md） |
+| `notify/mail/email.go` | `MailSender`（SMTP、附件、multipart）；没有进程级发件人或队列，channel `Session` 按配置 `mail` 创建 |
+| `pkg/fsx/yaml_merge.go` `pkg/fsx/file_util.go` | `MergeYamlStr`（文本规则合并多份 YAML）；目录复制/移动/删除、CSV 读写（可压缩）、K 线转字符串、文件尾部读取、字体加载、gob 编解码（XLSX 读取在唯一调用方 `cli/tool/offline/xlsx.go`） |
+| `pkg/cliui/progress.go` `pkg/cliui/term.go` | `PrgBar`、`StagedPrg`（分阶段进度）；`ReadInput/ReadConfirm`、`OpenBrowser` |
+| `pkg/cliui/progress_sink.go` | `NewProgressSink(w, jsonLines, prefix, now)`：`StagedPrg.AddTrigger` 的回调，文本模式写 `<prefix>: <rate>`，JSON 模式写 `ProgressEvent{schema_version, ts, phase, done, total, pct, message}` 行（`total` 为 `core.StepTotal`，每 200ms 至多一行，末行必写） |
+| `market/calendar/tf.go` | `RoundSecsTF`、`SecsToTfNum`（纯标准库） |
+| `market/calendar/ohlcv/` | `BuildOHLCV`（按 `Calendar` 把子周期合成粗周期）、`FillOHLCVLacks`；`RegisterTimeframes()` 向 banexg 注册 `ws` 周期（由入口显式调用）。这些依赖 banexg 的函数不在纯包 `calendar` 内 |
+| `market/calendar/session.go` `market/calendar/utc_date.go` | UTC 虚拟交易日切与会话原语（`UTCSessionWindow`、`NamedSession` 数据表、`InUTCWindow`、`BarInUTCWindow`、`BarTouchesUTCWeekdays`、`SessionDayIndex`…）与 UTC 日历、月度交割日、季节性与跨周期定投触发原语 |
+| `pkg/stats/` | 收益/风险指标（Sharpe/Sortino/Ulcer/回撤/期望）、KMeans、数值辅助（`IsFinite`/`AllFinite`/`NanInfTo`，全仓统一的有限值判断）、资产评分；`pkg/stats/corr` 相关性矩阵与图片渲染 |
+| `pkg/textx/` `pkg/colls/` `pkg/sysx/` | 文本/哈希辅助；泛型集合助手（`KeysOfMap`、`MapKeys`、`ParallelRun`…）；Docker/系统语言/CPU profile/AES-GCM/HTTP 响应包装、`sysx.Setup()`（设置 `core.SysLang`） |
 | `entry/process_setup.go` | `SetupProcess()`：各 main 启动时调用的显式进程初始化（`btime.Setup`、`ohlcv.RegisterTimeframes`、`sysx.Setup`）；基础包没有 `init()` 副作用，测试用 `internal/testenv.Setup()` |
-| `audit/funding.go` | `AuditFunding`：venue 资金费快照与账本的只读对账 |
-| `audit/market.go` | `StageRefresh`（候选行与基线行比对，写入 staged 版本记录）、`DetectFlatMarket`（同周期多标的 OHLC 相同且零量的告警） |
-| `audit/README.md` | 审计命令的使用说明与边界（只读，不 apply） |
+| `biz/audit/funding.go` | `AuditFunding`：venue 资金费快照与账本的只读对账 |
+| `biz/audit/market.go` | `StageRefresh`（候选行与基线行比对，写入 staged 版本记录）、`DetectFlatMarket`（同周期多标的 OHLC 相同且零量的告警） |
+| `biz/audit/README.md` | 审计命令的使用说明与边界（只读，不 apply） |
 | `cmd/orderinspect/main.go` | 一次性排查工具（读取 gob 订单，打印固定下标的订单） |
 | `internal/goroutine/` | 后台 goroutine 唯一启动器（`Go`/`Detached`/`Capture`、`Sink`），见 §7.1 |
 | `internal/lifecycle/` | 机器人生命周期事件日志（`journal.go`，各平台文件锁 `lock_*.go`），见 [05](05_biz_orders_live.md)「实盘停机记录」 |
@@ -155,7 +155,7 @@
 - **`PriceState`**（`marketstate/price_state.go`）：`bidPrices/askPrices`（按 side，键为 sid，加 `lockPrices`）、`barPrices`（键为 sid，加 `lockBars`）、币种价格表 `ccyBids/ccyAsks/ccyBars`（键为币种代码）。同一代码在两个市场是两个 sid，价格各自独立；币种价由 `SetCcyPricesAt` 直接写入，或在登记报价/结算币均为"平价币种"的品种价格时由其基础币种别名得到（币种取自 `orm.Instrument` 字段，不解析符号文本）。平价币种是价值恰为 1 单位账户基础币的币种，由 `SetParityCurrencies` 声明（Runtime 创建时取 `Config.ParityCurrencies()`：`base_currency` 加配置的 `pegged_currencies`；`CopyParityFrom` 供隔离副本沿用），未声明的币种（含其它法币、稳定币）没有价格假设，需要自己的行情/汇率。方法：`GetPriceSafeExpAt(now, sid, side, exp)`（无效返回 -1）、`GetCcyPriceAt(now, code, side, exp)`（币种价；平价币种直接返回 1，`IsParityCurrency` 可查询）、`GetLastBarPriceAt(sid)`、`GetCcyLastBarPrice(code)`、`GetLastBarTimeAt`（最后一根 bar 价格的登记时间，无则 0）、`SetBarPriceAt(now, ins, price)`、`SetPriceAt(now, ins, ask, bid)`、`SetPricesAt(now, []PricePoint, side)`、`SetCcyPricesAt`、`IsPriceEmpty`、`Reset`、`RefreshLatestPriceAt(nowMS, exchange, catalog, ins)`（实盘刷新；`PriceState` 或 `exchange` 为 nil 时返回错误）。
 - **`MarketState`**（`marketstate/market_state.go`）：`Prices *PriceState`、`PairCopied *PairCopiedState`，`NewMarketState()` 创建空表，`Reset()` 清空。
 - **`PairCopiedState`**：`values map[int32][2]int64`（sid → [barMS, waitMS]），`lastBarMs`/`lastCopiedMs` 为 atomic，只增不减（`atomicMax`），删除时重算。
-- **`Scheduler`**（`sched/cron.go`）：`AddFunc/Start/Stop`，内部是 `banbox/cron/v3` 并使用 NTP 时钟。
+- **`Scheduler`**（`pkg/sched/cron.go`）：`AddFunc/Start/Stop`，内部是 `banbox/cron/v3` 并使用 NTP 时钟。
 
 ### audit
 
@@ -164,14 +164,14 @@
 
 ### 工具包（精选）
 
-- **BanIO**（`banio`）：`IBanConn` 接口；`BanConn`（单连接的读写、订阅标签、等待结果、ping、Stop/Join）；`ServerIO`（`RunForever`、`Broadcast`、`SetVal/GetVal`、`WrapConn`）；`ClientIO`（`NewClientIOWithState` 绑定 State 生命周期；`NewClientIOWithContext` 使用传入的 ctx；两者都不读进程级运行模式：`ClientIO.RunMode` 非 live 时 `RunForever` 拒绝运行，`BanConn.RunForever` 只服务 live）。
-- **邮件**（`notify/mail`）：`Attachment`、`MailSender`（`SendMail`、`buildMessage`）；发件人由 rpc `Session` 持有（`Deps.Mailer`），未配置 `mail` 时发送返回“未配置 SMTP”错误。
-- **进度**（`cliui`）：`PrgBar`（终端进度）、`StagedPrg`（多阶段加权进度 + 触发回调）。
-- **并发**（`colls`）：`ParallelRun[T](items, concurNum, handle)`，返回出错下标最小的错误，出错后不再启动新任务。
-- **YAML**（`fsx`）：`MergeYamlStr(paths, skips...)`（文本规则合并）。
-- **指标**（`stats`）：`UlcerAccumulator`、`CalcMaxDrawDown`、`CalcExpectancy`、`SharpeRatio*/SortinoRatio*`（float 与 decimal 两套）、`KMeansVals`（只返回非空簇，`RowGIds` 已按保留簇重编号）。
-- **周期**（`calendar`）：`BuildOHLCV`（子周期合成，支持额外列求和）、`RoundSecsTF`、`SecsToTfNum`。
-- **会话窗口**（`calendar`）：`UTCSessionWindow{Name, StartMin, EndMin}`，预定义窗口是数据表（`NamedSession(name)`：UTC0、Asia、London、NewYork、USCash、CME、KillzoneAsia/London/NewYork/LondonExit），banbot 内没有按场所或时区名称的分支。
+- **BanIO**（`pkg/banio`）：`IBanConn` 接口；`BanConn`（单连接的读写、订阅标签、等待结果、ping、Stop/Join）；`ServerIO`（`RunForever`、`Broadcast`、`SetVal/GetVal`、`WrapConn`）；`ClientIO`（`NewClientIOWithState` 绑定 State 生命周期；`NewClientIOWithContext` 使用传入的 ctx；两者都不读进程级运行模式：`ClientIO.RunMode` 非 live 时 `RunForever` 拒绝运行，`BanConn.RunForever` 只服务 live）。
+- **邮件**（`notify/mail`）：`Attachment`、`MailSender`（`SendMail`、`buildMessage`）；发件人由 `notify/channel` 的 `Session` 持有（`Deps.Mailer`），未配置 `mail` 时发送返回“未配置 SMTP”错误。
+- **进度**（`pkg/cliui`）：`PrgBar`（终端进度）、`StagedPrg`（多阶段加权进度 + 触发回调）。
+- **并发**（`pkg/colls`）：`ParallelRun[T](items, concurNum, handle)`，返回出错下标最小的错误，出错后不再启动新任务。
+- **YAML**（`pkg/fsx`）：`MergeYamlStr(paths, skips...)`（文本规则合并）。
+- **指标**（`pkg/stats`）：`UlcerAccumulator`、`CalcMaxDrawDown`、`CalcExpectancy`、`SharpeRatio*/SortinoRatio*`（float 与 decimal 两套）、`KMeansVals`（只返回非空簇，`RowGIds` 已按保留簇重编号）。
+- **周期**（`market/calendar`）：`BuildOHLCV`（子周期合成，支持额外列求和）、`RoundSecsTF`、`SecsToTfNum`。
+- **会话窗口**（`market/calendar`）：`UTCSessionWindow{Name, StartMin, EndMin}`，预定义窗口是数据表（`NamedSession(name)`：UTC0、Asia、London、NewYork、USCash、CME、KillzoneAsia/London/NewYork/LondonExit），banbot 内没有按场所或时区名称的分支。
 
 ## 关键流程
 
@@ -185,7 +185,8 @@
 4. `readRaw`（`config/raw.go`）读取文件，拒绝 `.json`；`parseRawLayers` 逐层处理：
    - `configDocument`：要求单个 YAML 文档、根为 mapping、不能有重复键、根上没有因子引擎键；`config_version` 只能是整数 1/2 且被忽略。
    - `extractLLMSection`：单独抽出 `llm_models`（经 `SubstituteEnvValue`（`config/llm_models.go`））。模型的 `agent_share_trading_data` 缺省为 `false`，需在助手实际使用的模型上显式开启，模型继承不传递此权限。
-   - `os.ExpandEnv` 作用在整段原始文本上后再 Unmarshal（见文末“已知限制与设计取舍”）；展开前后文本不同的叶子在来源里记 `Env: true`。
+   - `expandLayerEnv`（`config/envexpand.go`）：YAML 解码成 `yaml.Node` 后对每个字符串**值**做 `${VAR}` / `${VAR:-default}` 展开（映射键、注释、结构不展开；`$${` 是字面 `${`，裸 `$` 与 `$VAR` 不展开）；未加引号的标量展开后按文本重新定型（`port: ${PORT}` 得整数），引号标量保持字符串。变量未设置或为空且无默认值是 `env_var_missing`，引用语法不合法是 `env_var_invalid`（类型化 `config.Issue`，字段为值的路径，消息只含变量名、不含值；问题先记下，各层合并后只保留字段仍由该层提供的（`fatalEnvIssues`：被后面的层覆盖的占位符不要求变量），一并报出）。宽松解析（已存快照）把这些问题降为警告并展开为空串。展开自 `${VAR}` 的叶子在来源里记 `Env: true`。
+   - 用户级层（`LoadOptions.UserLevel`，`tool validate-config --user-level`）：除数据目录默认文件外，所有 `--config` 文件与 `--config-data` 为用户级，`userLevelSecrets`（`config/user_level.go`）把其中的字面凭据（键名含 secret/password/token/api_key 等、`accounts.*.prod|test` 下除 `uid` 外的值、带内嵌凭据的 URL）报为警告 `secret_in_user_config`（`Spec.LayerIssues()`；来自 `${VAR}` 的值、`*_env`/`*_file` 键不报）。
    - `normalizeConfigLayer`（`config/shallow.go`）：去掉 `config_version`，展开 `factor` 块为扁平键，处理 `execution.accounts` 别名，规范密码为文本。
    - `validateLayerSections`：data/execution/accounts/run_policy 的结构与允许键校验（`advanced.go` 的声明式表）。
    - `recordLayerOrigins` 记录每个字段的来源；`mergeConfigLayer` 合并（`noExtends` 键整块替换，`timerange` 与 `time_start/time_end` 互斥）。
@@ -257,7 +258,7 @@ run_policy:
 ### 5. 时间语义
 
 - 每个 Runtime 应持有一个 `btime.ClockState`（回测推进模拟时间，实盘读取 NTP 时间）。
-- 没有进程级模拟时钟：`btime.UTCStamp()/UTCTime()` 读真实时间（BanIO、rpc 通知发送、orm 无选项辅助函数使用），Runtime 路径一律用 `deps.Clock`。
+- 没有进程级模拟时钟：`btime.UTCStamp()/UTCTime()` 读真实时间（BanIO、通知发送、orm 无选项辅助函数使用），Runtime 路径一律用 `deps.Clock`。
 - `btime` 在把 Go 的 `time.Local` 设为 UTC 前保留主机时区。运行时展示使用 `Spec.Location()`，优先级为 `--tz`、顶层 `display_timezone`、主机时区。值使用 IANA 名称，`Local` 显式跟随主机，`UTC` 固定为 UTC。没有配置快照的进程级入口使用 `btime.DisplayLocation()`。CLI 将解析出的展示时区设为 Banexg 与 Banta 诊断日志的进程默认值。运行时 logger 使用自己的配置快照，日志前缀与结构化时间字段包含 UTC 偏移。
 - K 线区间、内部时钟和运行时默认 cron 使用 UTC。无偏移的 YAML 时间按 UTC 解析。接收运行区间的 CLI 参数按展示时区解释无偏移输入，并转换为 Unix 毫秒。Unix 秒、Unix 毫秒与含偏移的 RFC3339 表示绝对时刻。区间支持紧凑日期的 `YYYYMMDD-YYYYMMDD` 写法，含连字符的时间可用 `..` 分隔。夏令时跳过或重复的本地时刻会被拒绝。有效配置导出将 CLI 区间边界固化为 UTC。
 
@@ -325,7 +326,7 @@ cli.App ── entry.Root ──┬─ core.KillSwitch          （经 Process �
 | `Accounts` | `rtenv.AccountBook`：不可变账户配置 + 按百分比开单的实时金额（自带锁；Trader、钱包、策略共享同一个 book） |
 | `exec`（`Exec`） | 执行组合，构造后不变，三选一：`localExec`（本进程账本：回测、dry_run、围栏 SDK 本地账户）、`sharedExec`（借用 Process 拥有的 `SharedAccount`）、`hubExec`（经 Hub 端口下单）；`BizDeps()` 取其 `binding()`（`biz.ExecBinding`） |
 | `life` | 停止/关闭状态机：停止所有权、调度器停止记录、回调租约计数、join 相位 |
-| `Cron` / `Notifications` / `FactorState` | 实例 scheduler（`sched.Scheduler`）；`rpc.Session`（通知通道，biz 经 `notify.Notifier` 等窄接口使用，不导入 `rpc`）；可选因子组件 |
+| `Cron` / `Notifications` / `FactorState` | 实例 scheduler（`sched.Scheduler`）；`channel.Session`（通知通道，biz 经 `notify.Notifier` 等窄接口使用，不导入 `notify/channel`）；可选因子组件 |
 
 领域类型由原包定义，`runtime` 负责构造、组合与关闭。`Storage` 与 `Markets`（及其共享的场所会话）是显式依赖，由创建它们的入口关闭；Runtime 关闭不会误关另一个 Runtime 共享的连接。relay/Fork 派生的 Runtime 经 `Env.With` 取得私有 Core、Clock、Config，借用父任务的目录、存储与市场。
 
@@ -391,6 +392,7 @@ Runtime 路径不读取下列状态；它们服务于无 Runtime 的命令行维
 ### 密钥处理（当前实现）
 
 - 凭据只存在于 `accounts.<name>.prod|test`（`ApiSecretConfig`）；`Config.Desensitize()`（用于结果落盘与展示的配置副本）丢弃账户的整个 `prod/test`、`venues`、市场 `options`、`database.url`、通知渠道的 secret/token、`signal_push.secret`、`api_server.jwt_secret_key`、`api_server.users[*].{pwd,pwd_hash}` 与 `llm_models.*.api_key` 等；`EffectiveYAML(true)` 经 `redactAccountCredentials` 遮蔽除 `uid` 外的凭据字段与 `extra` 的每个值。
+- 凭据的位置分两级：用户级 YAML 只写 `markets`、`run_policy`、`data`、`execution` 等策略与数据选择；`venues`、`accounts`、`database`、通知渠道等凭据与账户绑定放 worker 本地 `config.local.yml`，或在任一层用 `${VAR}` 引用环境变量。层顺序固定为 `config.yml` → `config.local.yml` → 各 `--config`（按出现顺序）→ `--config-data`，后者覆盖前者。`Desensitize()` 对通知渠道（含账户级 `rpc_channels`）丢弃名含 secret/token/password/key 等的键及 `corp_id/chat_id/agent_id/url/proxy/touser/webhook/key`；回测/优化/组合结果里写出的配置快照都经它。
 - 配置问题与日志经 `config.RedactText`（连接串）与 `Scrub(msg, Spec.SecretValues())` 清洗；Web 设置 YAML（`web/workspace/setup/yaml.go`）遮蔽敏感键名。
 - `scripts/china.py` 的 tushare token 来自环境变量 `TUSHARE_TOKEN`；密钥不得写入代码库。
 
@@ -402,7 +404,7 @@ Runtime 路径不读取下列状态；它们服务于无 Runtime 的命令行维
 | --- | --- |
 | `BanDataDir` / `--datadir` | 数据目录（配置、日志、K 线、输出的根） |
 | `BanStratDir` | 策略目录 |
-| 环境变量展开 | `config` 文本内的 `${VAR}` / `$VAR` 会被展开（见文末“已知限制与设计取舍”） |
+| 环境变量展开 | 配置各层字符串值内的 `${VAR}` / `${VAR:-默认}` 在 YAML 解码后展开（`config/envexpand.go`，见 §1）；未设置报 `env_var_missing`；`$${` 转义；`$VAR` 不展开 |
 
 ### 顶层配置键（节选，`config/types.go`）
 
@@ -514,12 +516,12 @@ Runtime 路径不读取下列状态；它们服务于无 Runtime 的命令行维
 
 ## 与其他模块的交互边界
 
-- **entry**：唯一的命令入口。`entry/entry.go` 经 `config.LoadRuntimeSpec`、`entry/runtime_logger.go` 经 `config.LoadSpec` 加载配置，命令定义在 `cli/<group>`，`cli/cli.go` 注册，`cli/tool/audit.go` 调用 `audit`；`main.go` 仅转发给 `cli.RunCmd()`。
+- **entry**：唯一的命令入口。`entry/entry.go` 经 `config.LoadRuntimeSpec`、`entry/runtime_logger.go` 经 `config.LoadSpec` 加载配置，命令定义在 `cli/<group>`，`cli/cli.go` 注册，`cli/tool/audit.go` 调用 `biz/audit`；`main.go` 仅转发给 `cli.RunCmd()`。
 - **biz**：`datadir.InitDataDirAt(dir)` 在显式目录初始化数据目录与语言包；`biz.RuntimeDeps` 内嵌共享的 `*rtenv.Env`（`Core`/`Clock`/`Config`/`Symbols`/`Storage`/`Markets`），再加 `Market`/`Strategies`/`Orders`/`Trading` 等 biz 独有句柄。
 - **runtime / strat / orm / data / opt / live / web**：只通过显式传入的 `core.State`、`btime.ClockState`、`marketstate.MarketState`、`config.Spec` 获取 Runtime 资源；缺依赖时返回错误或中性值，不读包级状态。
 - **web**：`web/live/access/auth.go` 从 Runtime 的配置快照（`Accounts` 与 `APIServer.Users`）构造登录用户；`web/dev/*`、`web/workspace/*` 调 `config.WriteConfigAtomic`、`config.LoadSpec`/`ParseSpec`（只解析，不安装），`entry/runtime_web.go` 调 `config.MergeConfigPaths`。
 - **banexg / banta / banstrats**：通过 `exg`（`market.NewMarkets`）和 banexg 能力接口接入；策略仓库使用 `core.Param`（`PNorm` 等）和 `RunPolicyConfig.Def/DefInt`。
-- **execution / factor**：`audit` 依赖 `ledger.AccountKey`、`store.CommittedEvent` 与 `fstore.VersionStore`；`config` 的 factor 段由 `config/advanced.go` 校验，编译在 `entry/factor_*`。
+- **execution / factor**：`biz/audit` 依赖 `ledger.AccountKey`、`store.CommittedEvent` 与 `fstore.VersionStore`；`config` 的 factor 段由 `config/advanced.go` 校验，编译在 `entry/factor_*`。
 - **llm**：`config/llm_models.go` 持有 `LLMModelConfig`、继承解析 `ResolveLLMModels` 与环境变量替换；`config` 不依赖 `llm`（`llm` 反向依赖 `config`）。
 
 ## 扩展与修改指南
@@ -585,7 +587,7 @@ Runtime 路径不读取下列状态；它们服务于无 Runtime 的命令行维
 
 ## 已知限制与设计取舍
 
-- 配置中的 `os.ExpandEnv` 作用于整段原文（含注释与密码里的字面量 `$`）；改为值级展开会让未加引号的 `port: ${PORT}` 变成字符串，因此保持整段展开。`llm_models` 段由 `extractLLMSection` 另行做值级展开。
+- `${VAR}` 只对字符串值展开，注释和键里的 `$` 不受影响；含字面 `${` 的值写 `$${`。检视服务文件与 `llm_models` 段经 `SubstituteEnvVars`，未设置的变量展开为默认值或空串而不报错。`tool config-upgrade` 不展开引用（按 YAML 节点改写，输出保留 `${VAR}` 原文），其有效性检查对本机未定义的变量代入占位默认值，不把它当作配置问题。
 - 进程级状态清单见「进程与运行时」：`core.SysLang`、版本常量、语言消息表等；熔断开关、进程登记、脚本接线、BanIO 连接、数据/策略目录已不是包级状态（熔断开关与进程登记、脚本接线由 `entry.Root` 持有，BanIO 连接由创建者持有，目录只读环境变量）；`orm` 没有进程级默认配置与默认存储。
 - `State.Mode()/IsLive()/IsBacktest()/IsReal()` 与 `ParallelOnBar()/ConcurNum()/NumTaCache()` 是供热路径直接读取的私有字段，读取不加锁，只在构造期（Option）或装配期 setter 写入。
 - `scripts/china.py` 的 tushare token 从环境变量 `TUSHARE_TOKEN` 读取，端点可用 `TUSHARE_HTTP_URL` 覆盖，密钥不得写入代码库。

@@ -64,4 +64,4 @@ function run(ctx) { /* ... */ }
 
 ## 真实账户交易（预授权规则）
 
-真实账户上脚本 trade 默认 Blocked（`Operation.LiveAccount && !PreAuthorized`）。解除的唯一途径是**人工创建的预授权规则**（`control/script_preauth.go`，存于 `<data_dir>/scripts/script-preauth.sqlite`）：绑定脚本名与程序哈希（哈希变化即失效）、账户、carrier、品种白名单、单笔上限 `max_cost`、每日名义额与次数、`reduce_only`、有效期（至多 7 天）。`Confirm` 只看宿主传入的 `PreAuthorized/PreAuthSummary`，不读规则存储；有规则时仍 `Required`，预览提示含规则摘要、账户、carrier 与 max_cost。意图级检查与额度预占由 `control.ScriptPreAuthGuard.Check`/`CheckIntent` 完成（`api_server.mcp.allow_real_account`、熔断、规则、品种、金额均在其中），被拒绝的意图不算脚本失败，不触发自动回滚。Agent 只能 `propose_script_preauth`，由人在 dashboard 输入密码批准。
+真实账户上脚本 trade 默认 Blocked（`Operation.LiveAccount && !PreAuthorized`）。解除的唯一途径是**人工创建的预授权规则**（`biz/control/script_preauth.go`，存于 `<data_dir>/scripts/script-preauth.sqlite`）：绑定脚本名与程序哈希（哈希变化即失效）、账户、carrier、品种白名单、单笔上限 `max_cost`、每日名义额与次数、`reduce_only`、有效期（至多 7 天）。`Confirm` 只看宿主传入的 `PreAuthorized/PreAuthSummary`，不读规则存储；有规则时仍 `Required`，预览提示含规则摘要、账户、carrier 与 max_cost。意图级检查与额度预占由 `control.ScriptPreAuthGuard.Check`/`CheckIntent` 完成（`api_server.mcp.allow_real_account`、熔断、规则、品种、金额均在其中），被拒绝的意图不算脚本失败，不触发自动回滚。Agent 只能 `propose_script_preauth`，由人在 dashboard 输入密码批准。

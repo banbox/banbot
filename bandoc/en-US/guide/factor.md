@@ -442,7 +442,7 @@ Only mature labels enter IC/diagnostics. Future returns cannot enter current inf
 
 ## Mixed time-series and factor replay
 
-Place both engines in one run_policy list. Mixed replay requires events. Give stable id/account and explicit capital_weight to multiple same-account strategies, and supply each factor policy's execution-price, funding and risk evidence:
+Place both engines in one run_policy list. Mixed replay requires `execution.mode: events` and exactly one market in `markets`: the shared execution composition drives the paper exchange of one trading venue, so several markets fail with `mixed factor backtest works on one market, this runtime has N (...)` and a hint to configure only the market to replay. Cross-venue mixed replay is not scheduled; to cover several markets, replay the time-series and factor configurations separately. Give stable id/account and explicit capital_weight to multiple same-account strategies, and supply each factor policy's execution-price, funding and risk evidence:
 
 ```yaml
 execution: {mode: events, funding_policy: explicit-zero}

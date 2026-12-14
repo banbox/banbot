@@ -157,7 +157,7 @@ Full 将遗漏的旧资产目标归零；Patch 保留遗漏目标。身份包含
 | `VisibleTrainingRows` / `RollingWindows` | 决策时特征可见、标签成熟、purge/embargo 与有界滚动窗口 |
 | `Models.Publish` / `Models.Load` | 临时文件、Sync/Rename 发布，恢复验证内容 hash 与 PIT；不是自动线上训练服务 |
 | `runner.RegisterModelPortfolioBuilder` | 注册已发布模型选股 builder，配置 hash 纳入 StrategyHash；无可见模型时跳过新目标 |
-| `risk.EstimateCovariance` / `risk.Optimize`（`quant/risk`） | 对角/收缩协方差、PSD 检查与有界投影优化；分别报告可行性、收敛和 violations |
+| `risk.EstimateCovariance` / `risk.Optimize`（`pkg/stats/risk`） | 对角/收缩协方差、PSD 检查与有界投影优化；分别报告可行性、收敛和 violations |
 | `runner.RegisterRiskPortfolioBuilder` | 注册风险分配 builder，冻结配置及 hash；预拟合矩阵须提供 SIDs/TrainingEnd/AvailableAt |
 | `SummarizeLifecycles` / `SummarizeCapital` / `EstimateCapacityCost` / `Attribute` | 真实持仓/退出延迟、资本、成本与 benchmark/阶段归因；调用者提供可核验事件 |
 | `FactorRegistry` / `OpenTrialLedger` / `CompareTrials` / `RandomBaselineScores` | 版本化元信息、JSONL trial、分离训练/样本外指标及可重复随机基线 |

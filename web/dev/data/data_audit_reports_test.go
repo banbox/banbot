@@ -16,7 +16,7 @@ import (
 	"github.com/banbox/banbot/web/dev/common"
 	wdata "github.com/banbox/banbot/web/workspace/data"
 
-	"github.com/banbox/banbot/audit"
+	"github.com/banbox/banbot/biz/audit"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/execution/ledger"

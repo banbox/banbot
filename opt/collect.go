@@ -11,8 +11,8 @@ import (
 	"strings"
 
 	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/fsx"
-	"github.com/banbox/banbot/textx"
+	"github.com/banbox/banbot/pkg/fsx"
+	"github.com/banbox/banbot/pkg/textx"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
 	"go.uber.org/zap"

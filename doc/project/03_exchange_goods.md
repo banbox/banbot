@@ -9,7 +9,7 @@
   - `exg/market`（装配）：为每个 Runtime 按配置 `markets` 创建 `MarketCtx` 与场所会话（`NewMarkets`，无进程级默认交易所与实例缓存），把 `venues.<id>` 参数、市场类型、账户凭证翻译为 banexg options，账户到场所的映射与规则补丁；
   - `exg/calendarsync`：banexg 日历到 `calendar.Calendar` 的转换（`calendar_id` 推导）、持久化接口与同步/装载；
   - `exg/rulemap`：`banexg.Market` 到 `rule.Spec` 的映射。
-- 分工原则：banexg 以中性事实（`Market` 的 Limits/Precision/Rules/FeeSpec/MarginSpec/Sessions/Calendar/ExgReal）与可选能力接口提供交易所差异；banbot 只做通用映射（`rulemap`、`calendarsync`），其余由 `rule/profile` 的数据兜底，代码中不按场所名或市场名分支（AGENTS.md 开发规约）。数据场所与交易场所分离：同一品种的行情与下单可落在不同场所，二者共用一个 `sid`。
+- 分工原则：banexg 以中性事实（`Market` 的 Limits/Precision/Rules/FeeSpec/MarginSpec/Sessions/Calendar/ExgReal）与可选能力接口提供交易所差异；banbot 只做通用映射（`rulemap`、`calendarsync`），其余由 `market/rule/profile` 的数据兜底，代码中不按场所名或市场名分支（AGENTS.md 开发规约）。数据场所与交易场所分离：同一品种的行情与下单可落在不同场所，二者共用一个 `sid`。
 - **goods/**：品种（交易对）筛选流水线。第一个过滤器必须是 `IProducer`，负责生成候选标的；其余过滤器按 config 顺序逐个过滤；最后应用 pairmgr 的 offset / limit，写入该 Runtime 的 `core.State`。所有入口都要求 `goods.FilterContext`。
 - **doc/cn_markets/**：纯文档，无对应 Go 包。内容为国内期货/股票的数据源、柜台接入（CTP、XTP 等）、期货交易规则（主力连续、复权、合约编码）。仓库代码没有针对国内市场的分支：国内场所（如 banexg 的 `tushare`、`china`、`tqsdk`）与其他场所一样经 `markets` 配置接入，规则来自内置 profile（`cn_stock`、`cn_future`，见 [10](10_rule.md)）。
 
@@ -258,7 +258,7 @@ banexg 将来新增而此处未列的 `OddLot`/`CloseMode`/`Delivery` 取值按�
 
 ### 7. 品种刷新入口
 
-`RefreshSelection(deps, timeMS)`（goods/select.go）按（策略, 市场）选品并返回 `*Selection`；`RefreshPairList(deps, timeMS)`（goods/biz.go）是写入 `core.State` 的刷新入口（`Selection` 并集的 sid 列表 + 各策略显式品种的 `additional`），没有包级过滤器链或 producer：过滤器对象每次刷新按 `deps.Config` 重新构造。调用方为 `trader.RefreshPairs`（`biz/trader/jobs.go`，回测启动与 `pairmgr.cron` 轮换经它进入）、`tools/dataio/tools.go`、`entry/runtime_entry.go`、`entry/series.go`、`entry/fin_down.go`、`entry/factor_storage.go`，各自用所属 Runtime 的状态组装 `goods.FilterContext`。
+`RefreshSelection(deps, timeMS)`（goods/select.go）按（策略, 市场）选品并返回 `*Selection`；`RefreshPairList(deps, timeMS)`（goods/biz.go）是写入 `core.State` 的刷新入口（`Selection` 并集的 sid 列表 + 各策略显式品种的 `additional`），没有包级过滤器链或 producer：过滤器对象每次刷新按 `deps.Config` 重新构造。调用方为 `trader.RefreshPairs`（`biz/trader/jobs.go`，回测启动与 `pairmgr.cron` 轮换经它进入）、`biz/dataio/tools.go`、`entry/runtime_entry.go`、`entry/series.go`、`entry/fin_down.go`、`entry/factor_storage.go`，各自用所属 Runtime 的状态组装 `goods.FilterContext`。
 
 ### 8. 品种刷新顺序
 

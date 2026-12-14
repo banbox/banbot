@@ -69,7 +69,7 @@ _, restored, err := models.Load(path, inferenceAsOf)
 
 ## 风险模型与优化 builder
 
-`risk.EstimateCovariance(timeRows, risk.CovOptions{Kind, Shrinkage})`（`quant/risk`；可选样本/收缩/对角/Ledoit-Wolf） 估计同资产顺序的样本协方差，支持对角模型与向对角矩阵收缩。`risk.Optimize` 是有界 projected-gradient 基线，检查 PSD，支持 gross、单资产、分组、net、beta、同周期波动率目标和目标单边换手。`LimitNet/LimitBeta/LimitTurnover` 区分零上限与未启用；long-only 显式配置。结果包含 Converged、Status、Violations、现金和剩余约束信息。不能把 infeasible 结果当普通目标，也不会静默放松换手。
+`risk.EstimateCovariance(timeRows, risk.CovOptions{Kind, Shrinkage})`（`pkg/stats/risk`；可选样本/收缩/对角/Ledoit-Wolf） 估计同资产顺序的样本协方差，支持对角模型与向对角矩阵收缩。`risk.Optimize` 是有界 projected-gradient 基线，检查 PSD，支持 gross、单资产、分组、net、beta、同周期波动率目标和目标单边换手。`LimitNet/LimitBeta/LimitTurnover` 区分零上限与未启用；long-only 显式配置。结果包含 Converged、Status、Violations、现金和剩余约束信息。不能把 infeasible 结果当普通目标，也不会静默放松换手。
 
 原生运行 builder 可用：
 

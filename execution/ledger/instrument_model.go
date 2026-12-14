@@ -4,7 +4,7 @@ import (
 	"errors"
 
 	"github.com/banbox/banbot/execution/dnum"
-	"github.com/banbox/banbot/rule"
+	"github.com/banbox/banbot/market/rule"
 )
 
 // Per-instrument strategies. What differs between asset classes is not a branch in the Book or the Store but a

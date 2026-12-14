@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/rpc"
+	rpc "github.com/banbox/banbot/notify/channel"
 	"github.com/banbox/banexg/log"
 	"github.com/banbox/banta"
 	"go.uber.org/zap/zapcore"

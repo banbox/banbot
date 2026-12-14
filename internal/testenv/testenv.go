@@ -4,7 +4,7 @@ package testenv
 
 import (
 	"github.com/banbox/banbot/btime"
-	"github.com/banbox/banbot/calendar/ohlcv"
+	"github.com/banbox/banbot/market/calendar/ohlcv"
 )
 
 // Setup applies the process setup of the entry point (UTC local zone, banbot timeframes).

@@ -3,14 +3,14 @@ package entry
 import (
 	"fmt"
 
-	"github.com/banbox/banbot/calendar"
 	"github.com/banbox/banbot/config"
 	venuepkg "github.com/banbox/banbot/execution/venue"
 	exgmarket "github.com/banbox/banbot/exg/market"
+	"github.com/banbox/banbot/market/calendar"
+	"github.com/banbox/banbot/market/rule"
+	"github.com/banbox/banbot/market/rule/profile"
 	"github.com/banbox/banbot/orm"
 	ormCatalog "github.com/banbox/banbot/orm/catalog"
-	"github.com/banbox/banbot/rule"
-	"github.com/banbox/banbot/rule/profile"
 	"github.com/banbox/banexg"
 )
 

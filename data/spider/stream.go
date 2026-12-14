@@ -13,9 +13,9 @@ import (
 	"github.com/banbox/banexg/utils"
 	"go.uber.org/zap"
 
-	"github.com/banbox/banbot/banio"
 	"github.com/banbox/banbot/internal/goroutine"
 	ormSeries "github.com/banbox/banbot/orm/series"
+	"github.com/banbox/banbot/pkg/banio"
 )
 
 // priceStreamKey is the single subscription key of the mark-price stream (it has no pairs).

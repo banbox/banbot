@@ -11,12 +11,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/banbox/banbot/calendar"
 	accountpkg "github.com/banbox/banbot/execution/account"
 	hubpkg "github.com/banbox/banbot/execution/hub"
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/execution/store"
-	"github.com/banbox/banbot/rule"
+	"github.com/banbox/banbot/market/calendar"
+	"github.com/banbox/banbot/market/rule"
 )
 
 // The settlement events of a Hub account hosted by a SEPARATE Hub process come from the same SettleHost an embedded

@@ -14,6 +14,7 @@ import (
 // The v0.5.7 template uses the removed single-venue keys: it is rejected with the key to use instead, and the
 // same template with only those keys rewritten to `markets`/`venues` still loads with its legacy sizing.
 func TestV05ConfigTemplateNeedsOnlyTheMarketsRewrite(t *testing.T) {
+	t.Setenv("OPENAI_API_KEY", "test-key") // ${VAR} without a default must be set
 	raw, err := os.ReadFile("testdata/v0.5.7.yml")
 	if err != nil {
 		t.Fatal(err)

@@ -4,8 +4,8 @@ import (
 	"math"
 	"testing"
 
-	"github.com/banbox/banbot/stats"
-	"github.com/banbox/banbot/tools"
+	tools "github.com/banbox/banbot/cli/tool/offline"
+	"github.com/banbox/banbot/pkg/stats"
 )
 
 func TestFilePerformanceAnnualization(t *testing.T) {

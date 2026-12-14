@@ -11,7 +11,7 @@ import (
 // one decision round; every stage lives in its own file and is assembled by name from a registry:
 //
 //	Selector    policy_selector.go    "score" | "ideal"          -> desired weights
-//	Allocator   policy_allocator.go   AllocationConfig.Method     -> per-side sizing (quant/risk solvers)
+//	Allocator   policy_allocator.go   AllocationConfig.Method     -> per-side sizing (pkg/stats/risk solvers)
 //	Stops       policy_stops.go       stop-loss, trailing-stop    -> forced exits
 //	Transition  policy_transition.go  TransitionConfig.Mode       -> how deselected assets leave
 //	Constraints policy_constraints.go registered, ordered limits  -> final scaling

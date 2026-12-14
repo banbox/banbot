@@ -3,7 +3,7 @@ package runtime
 import (
 	"testing"
 
-	"github.com/banbox/banbot/control"
+	"github.com/banbox/banbot/biz/control"
 	"github.com/banbox/banbot/rtenv"
 
 	"github.com/banbox/banbot/config"

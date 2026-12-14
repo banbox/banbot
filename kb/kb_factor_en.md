@@ -263,7 +263,7 @@ func RegisterRiskPortfolioBuilder(name string, config RiskBuilderConfig) error
 - Types: `Frame{GridTime, SnapshotID, PlanHash, DecisionTime, Values map[column name]map[SID]Numeric}` (includes output columns and the combined column `score`); `Universe{Version, Investable, Reference, Tradable, Evaluation, Tracked []int32, Static}`; `Numeric{Value, Validity}` (`valid missing null not-numeric non-finite warmup`); `Diagnostic{Code, Detail}`; `PortfolioSpec` includes StrategyID/AccountID/DecisionTime/ExecutableAt/ExpireAt/Budget{Version,Currency,NAV}/Mode etc.
 - `PortfolioContext` includes Frame, Universe, Ideal, Spec, ScoreName, Positions (`map[SID]PositionEvidence{Quantity,PendingQuantity,FirstFillTime,FillEvents..}`), Marks, Groups, Volatility, Beta, AssetNames, ForceExit, Previous, HoldingRules, TransitionRules, RebalanceDue, CapitalLimit, etc.; `PortfolioProposal{Target, NextState, Reasons, AcceptanceID, ReconcileSIDs, PlanSequence, DecisionTime, ExpireAt}`.
 - `TargetPortfolio`: `NewTargetPortfolio(spec, targets)`, `Spec/ID/Targets/EffectiveTargets(prev)/Notional(sid)`. `PortfolioTarget`: `NewPortfolioTarget(spec, map[SID]Allocation)`; `Allocation{Basis: nav-fraction|absolute-quantity, Value string}`; `Allocations()`, `AsWeightPortfolio()` (errors on quantity targets), `PortfolioTargetFromWeights`, `EffectiveAllocations(prev)`.
-- Lifecycle: `fportfolio.SelectPortfolio(frame, universe, spec, cfg)`, `SelectPortfolioScore(..., scoreName, groups)`, `AllocateSelected(selected, cfg, nav, scores, vol)`, `AllocateSelectedContext(selected, cfg, ctx, scores)`, `risk.EqualRiskContribution(cov)`（`quant/risk`）, `NewLifecyclePolicy`.
+- Lifecycle: `fportfolio.SelectPortfolio(frame, universe, spec, cfg)`, `SelectPortfolioScore(..., scoreName, groups)`, `AllocateSelected(selected, cfg, nav, scores, vol)`, `AllocateSelectedContext(selected, cfg, ctx, scores)`, `risk.EqualRiskContribution(cov)`（`pkg/stats/risk`）, `NewLifecyclePolicy`.
 - Registered names must carry a version (e.g. `rotation-v1`); when parameters/implementation change, bump the version or change the identity hash.
 
 ## 5. Go Registration Entry Points and Interfaces
@@ -328,7 +328,7 @@ func BuildManifest(spec ManifestSpec) (*Manifest, error)
 type PortfolioDefinition struct{ /* fields same as 4.1 portfolio keys; Rebalance/Selection/Holding/Transition/Allocation are *fportfolio.XxxConfig */ }
 ```
 - `Report`: per-column Coverage, missing-reason counts, per-label IC/RankIC/quintile returns/monotonicity, turnover, rank autocorrelation, risk exposures; cross-sectional correlation matrix; `Performance` (gross/net return, one-way turnover, cost); `EvaluationSpec`: `AsOf PrimaryLabel CostRate CurrentWeights PreviousWeights PreviousColumns Exposures`.
-- Rolling training: `VisibleTrainingRows(rows, window)`, `RollingWindows(start, end, trainMS, testMS, stepMS, embargoMS, minSamples)`; models: `research.DefaultModels()` returns `*Models` (`Register/Fit/Restore/Publish/Load`), `LinearModel`; trials: `OpenTrialLedger(path, max)`, `CompareTrials`, `SelectParameters`, `ResolveParameters`, `ResearchCache`; risk (`quant/risk`): `risk.EstimateCovariance(returns, CovOptions{Kind, Shrinkage})`, `risk.Optimize(OptimizeSpec)` (over-limit results cannot be used as ordinary targets).
+- Rolling training: `VisibleTrainingRows(rows, window)`, `RollingWindows(start, end, trainMS, testMS, stepMS, embargoMS, minSamples)`; models: `research.DefaultModels()` returns `*Models` (`Register/Fit/Restore/Publish/Load`), `LinearModel`; trials: `OpenTrialLedger(path, max)`, `CompareTrials`, `SelectParameters`, `ResolveParameters`, `ResearchCache`; risk (`pkg/stats/risk`): `risk.EstimateCovariance(returns, CovOptions{Kind, Shrinkage})`, `risk.Optimize(OptimizeSpec)` (over-limit results cannot be used as ordinary targets).
 - Others: `HACMean(values, lag)` (Newey-West for overlapping returns), `RankAutocorrelation`, `SummarizeLifecycles`, `Attribute`, `EstimateCapacityCost`.
 
 ### 5.5 Built-in `momentum-vol`
@@ -445,10 +445,10 @@ Cold-history SQLite archive, Events only: after resolution the path must be abso
 ## 8. Research Notes and Statistical Tools
 
 - Do not back-infer historical performance from full-sample optimal parameters.
-- Research numerical tools (`factor/stat`, `lab/afml`, `lab/chan`, `quant/risk`; `lab/*` is research-only and not importable by production packages):
+- Research numerical tools (`factor/stat`, `lab/afml`, `lab/chan`, `pkg/stats/risk`; `lab/*` is research-only and not importable by production packages):
   - Labels (`lab/afml`; `EventUniqueness` and `SequentialBootstrap` are in `factor/stat`): `TripleBarrierLabel`, `CalendarBarrierLabels`, `EventUniqueness`, `SequentialBootstrap`, `FractionalDifference`, `SelectStationaryFFD`.
   - Cross-validation (`lab/afml`; `TrainRandomForest` is in `factor/stat`): `PurgedKFold(spans, folds, embargoBars)`, `CombinatorialPurgedCV`, `RunCPCVResearch`; models: `TrainRandomForest`, `TrainSequentialBaggedClassifier`, `PurgedParameterSearch`, `RefitPurgedSearch`, `PurgedFeatureImportance` (fitting must be done inside the training fold).
-  - Dimensionality reduction/combination/tests: `stat.FitPCA`, `stat.FactorNeutralWeights`, `chanlab.FitFactorAnalysis` (`lab/chan`), `risk.HierarchicalRiskParity`, `risk.LongOnlyMinVariance` (`quant/risk`), `afml.PCARiskWeights`, `afml.ProbabilisticSharpe`, `afml.DeflatedSharpe`, `afml.CombinatorialSymmetricCV`.
+  - Dimensionality reduction/combination/tests: `stat.FitPCA`, `stat.FactorNeutralWeights`, `chanlab.FitFactorAnalysis` (`lab/chan`), `risk.HierarchicalRiskParity`, `risk.LongOnlyMinVariance` (`pkg/stats/risk`), `afml.PCARiskWeights`, `afml.ProbabilisticSharpe`, `afml.DeflatedSharpe`, `afml.CombinatorialSymmetricCV`.
 - Iterative fitting and portfolio experiments must explicitly set iteration/work/trial limits.
 
 ## 9. Complete Example

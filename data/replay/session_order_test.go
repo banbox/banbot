@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/banbox/banbot/calendar"
 	"github.com/banbox/banbot/data"
+	"github.com/banbox/banbot/market/calendar"
 	"github.com/banbox/banbot/orm"
 	ormSeries "github.com/banbox/banbot/orm/series"
 	"github.com/banbox/banexg"

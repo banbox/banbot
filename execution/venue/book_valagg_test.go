@@ -8,7 +8,7 @@ import (
 
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
-	"github.com/banbox/banbot/rule"
+	"github.com/banbox/banbot/market/rule"
 )
 
 // The incremental Value must equal ValueFull after every kind of change: fills (also refused ones, which roll

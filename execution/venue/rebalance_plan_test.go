@@ -5,7 +5,7 @@ import (
 
 	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/ledger"
-	"github.com/banbox/banbot/rule"
+	"github.com/banbox/banbot/market/rule"
 )
 
 // The planner stage of prepareRebalance is pure: these tests run it without a Store or an adapter.

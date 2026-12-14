@@ -5,7 +5,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/banbox/banbot/stats"
+	"github.com/banbox/banbot/pkg/stats"
 )
 
 func TestVidyamurthyFactorExampleAndSpecificRiskExclusion(t *testing.T) {

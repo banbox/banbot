@@ -1,9 +1,9 @@
 package strat
 
 import (
-	"github.com/banbox/banbot/calendar"
+	"github.com/banbox/banbot/market/calendar"
+	"github.com/banbox/banbot/market/rule"
 	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banbot/rule"
 )
 
 // Rules is the read-only essentials of the rule set of the job's instrument (job.Rules()). It is what a strategy

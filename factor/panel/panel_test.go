@@ -14,8 +14,8 @@ import (
 
 	"github.com/banbox/banbot/factor/core/coretest"
 
-	"github.com/banbox/banbot/calendar"
 	fcore "github.com/banbox/banbot/factor/core"
+	"github.com/banbox/banbot/market/calendar"
 	"github.com/banbox/banbot/orm/fin"
 	"github.com/banbox/banbot/orm/refdata"
 )

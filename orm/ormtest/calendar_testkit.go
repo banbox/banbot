@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/banbox/banbot/calendar"
+	"github.com/banbox/banbot/market/calendar"
 )
 
 // testCalMS parses "2006-01-02 15:04" in tz to UTC milliseconds.

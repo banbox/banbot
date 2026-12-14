@@ -9,7 +9,7 @@ import (
 
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
-	"github.com/banbox/banbot/rule"
+	"github.com/banbox/banbot/market/rule"
 )
 
 // A durable store keeps the three hottest payloads, the frozen order definition (exec_order.payload) and the

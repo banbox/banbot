@@ -1,11 +1,11 @@
 # time.Now() call sites. Allowed only for wall-clock concerns; business time uses btime.ClockState.
 # Format: <file> <count>  # reason (why wall-clock is correct, or 'pending cleanup')
-banio/wire.go 1  # rate limit of the drop warning log (5s window); a log throttle, not business time
+pkg/banio/wire.go 1  # rate limit of the drop warning log (5s window); a log throttle, not business time
 biz/account/wallet.go 3  # exchange balance-sync staleness (SyncMS stamp and its max-age check) of a real account; simulated accounts have no venue fetch, so no backtest time is read
 biz/orders/ts_committer.go 1  # journalCommitter.now: the live/dry-run journal committer stamps commands with wall-clock time; replayCommitter uses the simulated clock
 biz/rolls/roll_live.go 1  # live venue snapshot: asks the venue for price limits of the last 48 wall-clock hours; the roll book is live-only
-control/killswitch_guard.go 1  # UpdatedAt audit stamp written into the kill-switch state file (operator-facing, real time)
-control/script_preauth.go 1  # default of the injectable ScriptPreAuthGuard.Now; production guards run live and tests inject a clock
+biz/control/killswitch_guard.go 1  # UpdatedAt audit stamp written into the kill-switch state file (operator-facing, real time)
+biz/control/script_preauth.go 1  # default of the injectable ScriptPreAuthGuard.Now; production guards run live and tests inject a clock
 core/killswitch.go 2  # wall-clock: timeouts, deadlines, audit/log stamps (not strategy time)
 data/live/ingress_mailbox.go 1  # rate limit of the mailbox-full warning log; live ingress only, never reached by replay
 data/source/funding_rate_source.go 2  # archive cutover = start of the real current month (exchange archives exist up to the real month regardless of simulated time) and the fallback of an unbound env clock
@@ -24,7 +24,7 @@ execution/account/quote_reuse.go 2  # wall-clock: quote reuse compares against v
 execution/hub/embedded_hub.go 1  # wall-clock: live account hub/venue (not on the sim/backtest path); quote freshness and venue stamps
 execution/hub/hub.go 1  # wall-clock: live account hub/venue (not on the sim/backtest path); quote freshness and venue stamps
 execution/venue/banexg_adapter.go 1  # wallNow: the venue package's single wall-clock read; live venue stamps, quote freshness and ws pacing are wall time (BanexgAdapterConfig.NowMS injects a clock)
-fsx/file_util.go 1  # zip entry Modified header: the archive file mtime is real time
+pkg/fsx/file_util.go 1  # zip entry Modified header: the archive file mtime is real time
 internal/lifecycle/journal.go 4  # process lifecycle journal stamps (start, events, stop) of the real process, written for operators and crash forensics
 opt/backtest_lifecycle.go 1  # file mtime of the lifecycle sidecar (os.Chtimes must make it newer than the report on disk)
 orm/adjust/adj_factor_store.go 1  # wall-clock: valid-until stamp of a purge; storage versions are physical write times, not strategy time
@@ -48,9 +48,9 @@ orm/storage/metadata_version.go 1  # wall-clock: QuestDB metadata version = phys
 research/matrix.go 1  # withdrawal history audit stamp of the on-disk research matrix
 research/protocol.go 1  # protocol revision audit stamp of the on-disk research protocol
 research/stages.go 1  # stage start/finish audit stamps of the on-disk research run
-rpc/exc_notify.go 2  # dedup window of exception notifications (rate limit on the live notifier)
-rpc/telegram_commands.go 1  # display clock of a Telegram reply; commands run only in live/paper sessions
-rpc/telegram_runtime.go 1  # fallback of Telegram.nowMS for a session without a bound runtime Clock (tests); a bound session uses its Clock
+notify/channel/exc_notify.go 2  # dedup window of exception notifications (rate limit on the live notifier)
+notify/channel/telegram_commands.go 1  # display clock of a Telegram reply; commands run only in live/paper sessions
+notify/channel/telegram_runtime.go 1  # fallback of Telegram.nowMS for a session without a bound runtime Clock (tests); a bound session uses its Clock
 runtime/script_signal.go 1  # wall-clock: timeouts, deadlines, audit/log stamps (not strategy time)
 script/engine.go 2  # call start instant: becomes the call deadline (start+timeout) and Result.Duration, wall-clock execution budget of the JS call; and the live-only script time source for a call without as-of (backtest/as-of calls return their own as-of or epoch, never wall time)
 script/events.go 1  # AtMS audit stamp of an auto-rollback event written to the script store (live registry operation)

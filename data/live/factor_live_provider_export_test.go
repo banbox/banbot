@@ -6,12 +6,12 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/banbox/banbot/cliui"
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/data/pipeline"
 	"github.com/banbox/banbot/data/source"
 	"github.com/banbox/banbot/data/spider"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/pkg/cliui"
 	"github.com/banbox/banexg/errs"
 	utils2 "github.com/banbox/banexg/utils"
 )

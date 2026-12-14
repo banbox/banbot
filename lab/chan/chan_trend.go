@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"math"
 
-	"github.com/banbox/banbot/stats"
+	"github.com/banbox/banbot/pkg/stats"
 )
 
 // LocalLinearTrend has x[t]=[[1,1],[0,1]]x[t-1]+w[t],

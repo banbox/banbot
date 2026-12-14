@@ -7,7 +7,7 @@ import (
 
 	fstore "github.com/banbox/banbot/factor/store"
 	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banbot/quant/risk"
+	"github.com/banbox/banbot/pkg/stats/risk"
 )
 
 // point is one valid observation of a cross-sectional column: the SID, its

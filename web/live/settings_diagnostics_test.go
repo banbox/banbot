@@ -8,10 +8,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/banbox/banbot/control"
+	"github.com/banbox/banbot/biz/control"
 
 	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/rpc"
+	rpc "github.com/banbox/banbot/notify/channel"
 	"github.com/banbox/banbot/web/live/access"
 	"github.com/banbox/banbot/web/live/safeguard"
 	"github.com/gofiber/fiber/v2"

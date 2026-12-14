@@ -9,13 +9,13 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/banbox/banbot/control"
+	"github.com/banbox/banbot/biz/control"
 
 	"github.com/banbox/banbot/core"
 	exgmarket "github.com/banbox/banbot/exg/market"
 	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/marketstate"
-	"github.com/banbox/banbot/textx"
+	"github.com/banbox/banbot/pkg/textx"
 	"github.com/banbox/banbot/web/live/common"
 	"github.com/banbox/banbot/web/live/portfolio"
 	"github.com/banbox/banbot/web/op"

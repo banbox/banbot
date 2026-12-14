@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/banbox/banbot/stats"
+	"github.com/banbox/banbot/pkg/stats"
 )
 
 func TestChanARMAInnovationsAndCoefficientRecovery(t *testing.T) {

@@ -1,7 +1,7 @@
 package orm
 
 import (
-	"github.com/banbox/banbot/calendar"
+	"github.com/banbox/banbot/market/calendar"
 	utils2 "github.com/banbox/banexg/utils"
 )
 

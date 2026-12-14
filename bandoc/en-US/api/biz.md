@@ -12,7 +12,7 @@ The biz package family provides the business logic layer. Dependencies point dow
 | `biz/orders` | `SimBroker`, `TSOrderMgr`, time-series projection and admission |
 | `biz/trader` | `Trader`, `NewTrader`, `BindRuntimeDeps`, job refresh, equity curve |
 
-Offline tools live in `tools/dataio`, the gRPC feature server in `data/feaserver`, data-directory initialization in `entry/datadir` and the startup account check in `preflight`. Names below keep the package that owns them in parentheses where it is not obvious.
+Offline tools live in `biz/dataio`, the gRPC feature server in `data/feaserver`, data-directory initialization in `entry/datadir` and the startup account check in `entry/preflight`. Names below keep the package that owns them in parentheses where it is not obvious.
 
 ## Task Dependencies
 

@@ -8,11 +8,11 @@ import (
 	"github.com/banbox/banbot/strat/engine"
 
 	rollspkg "github.com/banbox/banbot/biz/rolls"
-	"github.com/banbox/banbot/calendar"
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/market/calendar"
+	"github.com/banbox/banbot/market/rule"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
-	"github.com/banbox/banbot/rule"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"

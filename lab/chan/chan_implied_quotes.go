@@ -4,7 +4,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/banbox/banbot/stats"
+	"github.com/banbox/banbot/pkg/stats"
 
 	afml "github.com/banbox/banbot/lab/afml"
 )

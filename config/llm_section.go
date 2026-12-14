@@ -6,25 +6,14 @@ import (
 	"strings"
 
 	"github.com/go-viper/mapstructure/v2"
-	"gopkg.in/yaml.v3"
 )
 
-func extractLLMSection(rawData []byte) (map[string]interface{}, error) {
-	var unpak map[string]interface{}
-	if err := yaml.Unmarshal(rawData, &unpak); err != nil {
-		return nil, err
+// extractLLMSection returns the llm_models section of one (already env-expanded) layer.
+func extractLLMSection(layer map[string]interface{}) map[string]interface{} {
+	if v, ok := layer["llm_models"]; ok {
+		return map[string]interface{}{"llm_models": v}
 	}
-	if len(unpak) == 0 {
-		return nil, nil
-	}
-	llmSection := make(map[string]interface{})
-	if v, ok := unpak["llm_models"]; ok {
-		llmSection["llm_models"] = SubstituteEnvValue(v)
-	}
-	if len(llmSection) == 0 {
-		return nil, nil
-	}
-	return llmSection, nil
+	return nil
 }
 
 func applyLLMConfig(llmSection map[string]interface{}, res *Config) error {

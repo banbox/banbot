@@ -6,7 +6,7 @@ import (
 	"math"
 	"slices"
 
-	"github.com/banbox/banbot/stats"
+	"github.com/banbox/banbot/pkg/stats"
 )
 
 // Ledger is the quantity-based accounting of one strategy sleeve: cash, signed quantities per instrument,

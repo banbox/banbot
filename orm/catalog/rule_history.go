@@ -8,9 +8,9 @@ import (
 	"sync/atomic"
 
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/market/rule"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/storage"
-	"github.com/banbox/banbot/rule"
 	"github.com/banbox/banexg/errs"
 )
 

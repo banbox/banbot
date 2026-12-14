@@ -5,7 +5,7 @@ import (
 	"slices"
 	"strings"
 
-	ctl "github.com/banbox/banbot/control"
+	ctl "github.com/banbox/banbot/biz/control"
 
 	"github.com/banbox/banbot/web/live/common"
 	"github.com/banbox/banbot/web/mcp"

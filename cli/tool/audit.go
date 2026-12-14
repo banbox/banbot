@@ -6,7 +6,7 @@ import (
 	"io"
 	"os"
 
-	"github.com/banbox/banbot/audit"
+	"github.com/banbox/banbot/biz/audit"
 	fstore "github.com/banbox/banbot/factor/store"
 	"github.com/banbox/banbot/orm"
 	"github.com/spf13/cobra"

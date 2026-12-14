@@ -8,8 +8,8 @@ import (
 
 	"github.com/banbox/banbot/exg/calendarsync"
 
-	"github.com/banbox/banbot/calendar"
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/market/calendar"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"

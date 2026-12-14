@@ -11,7 +11,7 @@ import (
 	"github.com/banbox/banbot/data"
 	dataspider "github.com/banbox/banbot/data/spider"
 	life "github.com/banbox/banbot/internal/lifecycle"
-	"github.com/banbox/banbot/sched"
+	"github.com/banbox/banbot/pkg/sched"
 	"github.com/banbox/banexg/errs"
 )
 

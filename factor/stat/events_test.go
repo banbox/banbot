@@ -6,7 +6,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/banbox/banbot/stats"
+	"github.com/banbox/banbot/pkg/stats"
 )
 
 func afmlNear(t *testing.T, got, want float64) {

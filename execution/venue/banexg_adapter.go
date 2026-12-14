@@ -18,7 +18,7 @@ import (
 	storepkg "github.com/banbox/banbot/execution/store"
 	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/internal/goroutine"
-	"github.com/banbox/banbot/rule"
+	"github.com/banbox/banbot/market/rule"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 )

@@ -10,8 +10,8 @@ import (
 	"slices"
 	"sort"
 
-	"github.com/banbox/banbot/calendar"
 	fcore "github.com/banbox/banbot/factor/core"
+	"github.com/banbox/banbot/market/calendar"
 )
 
 // A panel is the materialised daily form of one field or factor for cross-sectional research: a dates x

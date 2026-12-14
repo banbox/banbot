@@ -4,7 +4,7 @@ import (
 	"errors"
 
 	"github.com/banbox/banbot/execution/ledger"
-	"github.com/banbox/banbot/rule"
+	"github.com/banbox/banbot/market/rule"
 )
 
 const // RejectAdmissionLimit: the account admission policy (max_open_orders or

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/banbox/banbot/control"
+	"github.com/banbox/banbot/biz/control"
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"

@@ -3,7 +3,7 @@ package chanlab
 import (
 	"fmt"
 
-	"github.com/banbox/banbot/stats"
+	"github.com/banbox/banbot/pkg/stats"
 )
 
 // ARIMA supports integration orders0/1 using the existing conditional Gaussian

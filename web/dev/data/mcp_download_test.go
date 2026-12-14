@@ -4,10 +4,10 @@ import (
 	"context"
 	"testing"
 
-	"github.com/banbox/banbot/cliui"
 	"github.com/banbox/banbot/data"
 	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/orm/ormu"
+	"github.com/banbox/banbot/pkg/cliui"
 	"github.com/banbox/banbot/web/mcp"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"

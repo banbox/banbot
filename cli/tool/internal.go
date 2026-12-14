@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/banbox/banbot/runtimeplan"
+	runtimeplan "github.com/banbox/banbot/runtime/plan"
 	"github.com/spf13/cobra"
 )
 

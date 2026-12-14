@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"os"
 	"regexp"
 	"slices"
 	"strconv"
@@ -206,8 +207,12 @@ func encodeYamlNode(doc *yaml.Node) ([]byte, error) {
 
 // upgradeIssues loads the configuration the way `tool validate-config` does (strict load, then the market and
 // policy rules on a copy) and returns the problems found; nil means the configuration is valid.
+//
+// The upgrade is an offline rewrite: a ${VAR} reference stays in the output as written, and a variable the
+// machine running the upgrade does not define is no problem of the configuration, so the check substitutes a
+// placeholder default for it.
 func upgradeIssues(raw []byte) []Issue {
-	spec, err := ParseSpec(raw, "upgrade.yml")
+	spec, err := ParseSpec(defaultMissingEnvRefs(raw), "upgrade.yml")
 	if err != nil {
 		if issues := IssuesOf(err); len(issues) > 0 {
 			return issues
@@ -228,6 +233,19 @@ func upgradeIssues(raw []byte) []Issue {
 		return IssueOf(err, CodeConfigInvalid, spec.SecretValues())
 	}
 	return nil
+}
+
+var envRefPattern = regexp.MustCompile(`(^|[^$])\$\{([A-Za-z_][A-Za-z0-9_]*)\}`)
+
+// defaultMissingEnvRefs rewrites every ${NAME} whose variable is unset or empty to ${NAME:-x}, for validation only.
+func defaultMissingEnvRefs(raw []byte) []byte {
+	return envRefPattern.ReplaceAllFunc(raw, func(m []byte) []byte {
+		sub := envRefPattern.FindSubmatch(m)
+		if os.Getenv(string(sub[2])) != "" {
+			return m
+		}
+		return []byte(string(sub[1]) + "${" + string(sub[2]) + ":-x}")
+	})
 }
 
 func (r *upgradeRun) scanLegacy() {

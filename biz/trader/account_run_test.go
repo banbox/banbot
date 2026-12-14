@@ -6,9 +6,9 @@ import (
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/biz/account"
+	"github.com/banbox/banbot/biz/control"
 	"github.com/banbox/banbot/biz/orders"
 	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/control"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/rtenv"

@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/banbox/banbot/colls"
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/pkg/colls"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/utils"
 )

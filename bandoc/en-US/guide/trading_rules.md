@@ -252,7 +252,7 @@ default:
     - {name: commission, rate: 0, min: 0}
 ```
 
-Loading it (`profile` is `github.com/banbox/banbot/rule/profile`, the only package that decodes YAML):
+Loading it (`profile` is `github.com/banbox/banbot/market/rule/profile`, the only package that decodes YAML):
 
 ```go
 resolver, err := profile.NewResolver() // a resolver of its own holding every embedded profile

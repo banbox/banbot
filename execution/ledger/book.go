@@ -6,7 +6,7 @@ import (
 	"hash/fnv"
 
 	"github.com/banbox/banbot/execution/dnum"
-	"github.com/banbox/banbot/rule"
+	"github.com/banbox/banbot/market/rule"
 )
 
 // Book is the multi-asset ledger of one account: a cash book with one bucket set per currency, positions with

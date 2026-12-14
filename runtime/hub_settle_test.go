@@ -7,13 +7,13 @@ import (
 
 	"github.com/banbox/banbot/biz/orders"
 
-	"github.com/banbox/banbot/calendar"
 	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/hub"
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/execution/store"
-	"github.com/banbox/banbot/rule"
-	"github.com/banbox/banbot/rule/profile"
+	"github.com/banbox/banbot/market/calendar"
+	"github.com/banbox/banbot/market/rule"
+	"github.com/banbox/banbot/market/rule/profile"
 )
 
 // oldHub is a client of a Hub that does not serve the settle-event messages.

@@ -38,9 +38,11 @@
 | `problems[].code` | 稳定的规则码，不会改义 |
 | `problems[].field` | 被规则拒绝的配置路径（`markets.crypto.venue`、`run_policy[0].name`、`leverage`）；问题不针对单个字段时为空 |
 | `problems[].message` | 已脱敏的说明：连接串与凭据值被遮蔽或不出现 |
-| `problems[].severity` | `error` 或 `warning`；警告（`data_not_checked`、`factor_definition_not_checked`）不使 `ok` 为 false |
+| `problems[].severity` | `error` 或 `warning`；警告（`data_not_checked`、`factor_definition_not_checked`、`secret_in_user_config`）不使 `ok` 为 false |
 
 问题来自依次运行的几层：加载（YAML、未知键、类型、时间范围）、schema（枚举、范围、必填）、策略与市场（在副本上执行 `NormalizeRuntime`）、回测预检（策略名、因子定义）。前一层通过后才运行后一层；每层会一并报告它能发现的全部问题。
+
+`--user-level` 把 `--config` 文件和 `--config-data` 视为用户级配置，其中的字面凭据产生警告 `secret_in_user_config`（`field` 为配置路径，消息不含值；来自 `${VAR}` 的值不报，详见[配置](./configuration.md#凭据与环境变量)）。`${VAR}` 未设置为错误 `env_var_missing`，引用语法不合法为 `env_var_invalid`，消息只含字段与变量名。
 
 `--skip-strategy-names` 跳过需要已编译策略的检查：已注册的时序策略名（`strategy_not_found`）和因子定义的 Go builder（`definition_not_found`；其后的因子规则随之跳过，并给出警告 `factor_definition_not_checked`）。其余纯配置规则照常运行，因此站点可在没有策略二进制时预检配置。
 
@@ -48,7 +50,7 @@
 
 | 层 | 规则码 |
 | --- | --- |
-| 加载 | `config_not_yaml`、`yaml_syntax`、`datadir_required`、`unknown_key`、`invalid_value`、`time_invalid`、`time_range_required`、`config_invalid`（尚无专属码的规则） |
+| 加载 | `config_not_yaml`、`yaml_syntax`、`datadir_required`、`unknown_key`、`invalid_value`、`time_invalid`、`time_range_required`、`env_var_missing`、`env_var_invalid`、`secret_in_user_config`（警告）、`config_invalid`（尚无专属码的规则） |
 | Schema | `required`、`enum_invalid`、`below_min`、`above_max`、`not_a_number`、`advanced_unknown_field`、`advanced_invalid` |
 | 策略 | `policy_name_required`、`policy_engine_unsupported`、`policy_factor_override`、`policy_key_conflict`、`strategy_id_duplicate`、`capital_weight_invalid`、`capital_weight_missing`、`capital_weight_sum`、`policy_roll_unknown`、`account_unknown`、`account_not_tradable` |
 | 市场 | `markets_required`、`market_label_invalid`、`market_venue_required`、`market_venue_conflict`、`venue_unknown`、`venue_no_klines`、`venue_no_trading`、`profile_required`、`profile_unknown`、`market_type_unknown`、`market_adjust_unknown`、`market_filter_unknown`、`market_unknown`、`base_currency_required`、`account_venue_invalid` |

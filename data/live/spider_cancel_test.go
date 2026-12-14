@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/banbox/banbot/banio"
 	"github.com/banbox/banbot/data/spider"
+	"github.com/banbox/banbot/pkg/banio"
 )
 
 // RunLiveSpider needs real storage (timescale), so this test

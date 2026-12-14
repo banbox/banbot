@@ -359,9 +359,9 @@ func RegisterResidualStatArbParams(rg *runner.Registry, name string, build func(
 - **Signal Generation**: `"pca"` fits standardized `stat.FitPCA` to form eigenportfolio returns and regresses each coin's returns via `risk.LeastSquares`; `"benchmarks"` regresses each coin's returns on benchmark returns. Cumulative residuals `X_i` over `OUWindow` are fit with `stat.FitOU` (`sigma_eq = InnovationStd / sqrt(1 - (1+Slope)^2)`) and cross-sectionally centered to form `s_i = (X_{i,last} - m_eq_centered) / sigma_eq`.
 - **Dual-Neutral Projection and PIT**: `stat.FactorNeutralWeights` (expanding with `Benchmarks` or passive tradable universe hedges when the active set has fewer degrees of freedom than `1 + K`) enforces `|Σ w_i| < 1e-9` (dollar neutrality) and `|B^T w| < 1e-9` (factor-beta neutrality); assets leaving `Investable` or missing prices are immediately exited while keeping remaining weights neutral.
 
-## 3. Numerical API (`factor/stat`, `lab/chan`, `quant/risk`)
+## 3. Numerical API (`factor/stat`, `lab/chan`, `pkg/stats/risk`)
 
-> Production kernel: `factor/stat` (pairs, Johansen, Copula, PCA, random forest); covariance/allocators: `quant/risk`. Research-only AFML/Chan/option/microstructure functions listed below live in `lab/afml` and `lab/chan` and are not importable by production packages.
+> Production kernel: `factor/stat` (pairs, Johansen, Copula, PCA, random forest); covariance/allocators: `pkg/stats/risk`. Research-only AFML/Chan/option/microstructure functions listed below live in `lab/afml` and `lab/chan` and are not importable by production packages.
 
 Conventions: observations in ascending time order; matrix rows = observations, columns = variables, with column order identical for fitting and prediction. Non-finite input, non-identifiable models, dimension mismatch, and exceeding budget all return an error.
 
@@ -563,7 +563,7 @@ func BootstrapDurations(intervals []int, draws int, seed uint64, lower, upper fl
 
 ### 3.7 Portfolios, Factors and Rotation
 
-`FactorNeutralWeights` and `FitPCA`/`PCAModel` live in `factor/stat`; `HierarchicalRiskParity` and `LongOnlyMinVariance` live in `quant/risk` (which also has `EqualRiskContribution`, `EstimateCovariance`, `Optimize`); `FitFactorAnalysis`, `VarimaxLoadings`, `WinnerMinusLoserReturn` and `Chan*` live in `lab/chan` (research only).
+`FactorNeutralWeights` and `FitPCA`/`PCAModel` live in `factor/stat`; `HierarchicalRiskParity` and `LongOnlyMinVariance` live in `pkg/stats/risk` (which also has `EqualRiskContribution`, `EstimateCovariance`, `Optimize`); `FitFactorAnalysis`, `VarimaxLoadings`, `WinnerMinusLoserReturn` and `Chan*` live in `lab/chan` (research only).
 
 ```go
 type NeutralAllocation struct { Weights []float64; ConstraintRank int; Gross float64; Scaled, NoResidualAlpha bool }
@@ -582,8 +582,8 @@ func FitFactorAnalysis(ctx context.Context, rows [][]float64, config FactorAnaly
 func (m FactorAnalysisModel) FactorScores(row []float64, posterior bool) (FactorScoreResult, error)   // Scores, Residuals
 func VarimaxLoadings(rows [][]float64, kaiser bool, maxIterations int, tolerance float64) ([][]float64, error)   // rows is the loading matrix (assets×factors), assets<=256, factors<=assets; rotation preserves LL'
 func WinnerMinusLoserReturn(previous, current, lookback []float64) (float64, error)
-func HierarchicalRiskParity(cov [][]float64) (HRPResult, error)   // quant/risk   // HRPResult{Weights []float64; Order []int}; marginal variance>0, symmetric PSD
-func LongOnlyMinVariance(cov [][]float64, maxIterations int, tolerance float64) (MinVarianceResult, error)   // quant/risk; MinVarianceResult{Weights []float64; Variance, Lambda, KKTResidual float64; Iterations int}
+func HierarchicalRiskParity(cov [][]float64) (HRPResult, error)   // pkg/stats/risk   // HRPResult{Weights []float64; Order []int}; marginal variance>0, symmetric PSD
+func LongOnlyMinVariance(cov [][]float64, maxIterations int, tolerance float64) (MinVarianceResult, error)   // pkg/stats/risk; MinVarianceResult{Weights []float64; Variance, Lambda, KKTResidual float64; Iterations int}
 func ChanLongOnlyFrontier(mean []float64, cov [][]float64) (ChanFrontierResult, error)   // 2..12 assets; 21 target points; cov must be positive definite; result contains Tangency and MinimumVariance indices
 func ChanInverseRiskWeights(risk []float64) ([]float64, error)
 func ChanSignedTangency(mean []float64, cov [][]float64) ([]float64, error)

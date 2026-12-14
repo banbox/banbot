@@ -31,9 +31,9 @@ BanBot文档项目旨在为BanBot量化交易机器人的用户和开发者提�
 - opt.md: 回测与优化包，提供了策略回测和超参数优化的功能。
 - orm.md: 数据库交互包，提供了数据库访问和数据模型定义的功能。
 - runtime.md: Process/Runtime 生命周期、依赖注入与资源借用。
-- rpc.md: 远程过程调用包，用于消息通知和异常上报。
+- rpc.md: notify/channel 包（包名 channel）：通知会话、渠道与消息模板，用于消息通知和异常上报。
 - strat.md: 交易策略包，定义了策略的核心结构和管理逻辑。
-- utils.md: 原 utils 拆出的专职工具包（fsx/stats/textx/colls/sysx/cliui/banio/sched/notify/calendar）的主要导出 API。
+- utils.md: 原 utils 拆出的专职工具包（pkg/{fsx,stats,textx,colls,sysx,cliui,banio,sched}、notify、market/calendar）的主要导出 API。
 - web.md: Web服务包，提供了启动Web UI和监控面板的功能。
 
 ### `zh-CN/guide/` (使用指南)

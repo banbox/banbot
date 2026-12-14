@@ -1,6 +1,6 @@
-# rpc 包
+# notify/channel 包
 
-通知和远程控制通过每个 Runtime 的 rpc.Session 绑定任务，避免通知频道、订单管理器、钱包或语言配置跨任务串用。
+通知和远程控制通过每个 Runtime 的 channel.Session 绑定任务，避免通知频道、订单管理器、钱包或语言配置跨任务串用。
 
 ## Session
 
@@ -8,7 +8,7 @@
 
 `Session.Start(ctx context.Context) error` 构造已配置频道并启动消费；`Notify(ctx, msg notify.Message) error` 发送消息（`notify.SendMap(ctx, session, values)` 从 map 构造），`SetScripts(provider)` 绑定该任务的脚本命令提供者。`Stop`、`Join`（`Close` 等同 `Join`）与 Runtime 生命周期连接，关闭后不再接纳发送，等待已接纳消费者。SMTP sender 从会话 mail 配置构造，不使用另一个 Runtime 的全局 mail 设置。
 
-渠道可全局配置，也可经 `accounts.<账户名>.rpc_channels` 引用全局渠道并按账户覆盖，生成的渠道名为 `<name>_<账户名>`（`no_trade` 账户跳过）。支持 Telegram、企业微信和 email 渠道；`webhook` 是消息内容模板配置，并非通用 HTTP 发送渠道。远程交易指令使用所属会话的订单/钱包接口，不是查找“当前 Runtime”。实盘任务的通知和定时任务消息经所属 Session 发送，rpc 包没有包级发送函数或进程默认渠道。
+渠道可全局配置，也可经 `accounts.<账户名>.rpc_channels` 引用全局渠道并按账户覆盖，生成的渠道名为 `<name>_<账户名>`（`no_trade` 账户跳过）。支持 Telegram、企业微信和 email 渠道；`webhook` 是消息内容模板配置，并非通用 HTTP 发送渠道。远程交易指令使用所属会话的订单/钱包接口，不是查找“当前 Runtime”。实盘任务的通知和定时任务消息经所属 Session 发送，channel 包没有包级发送函数或进程默认渠道。
 
 `NotificationChannels(cfg, account) []NotificationChannel` 列出一个账户生效的渠道，`TestNotifications(ctx, cfg, account) []NotificationTestResult` 向这些渠道发送固定测试消息并返回各渠道结果。
 

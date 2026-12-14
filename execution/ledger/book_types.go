@@ -5,7 +5,7 @@ import (
 	"sort"
 
 	"github.com/banbox/banbot/execution/dnum"
-	"github.com/banbox/banbot/rule"
+	"github.com/banbox/banbot/market/rule"
 )
 
 // PosSide is a position direction. Its numeric value is the sign of the position.

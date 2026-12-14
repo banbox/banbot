@@ -8,7 +8,7 @@ import (
 
 	"github.com/banbox/banbot/rtenv"
 
-	"github.com/banbox/banbot/calendar"
+	"github.com/banbox/banbot/market/calendar"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/web/op"
 	"github.com/gofiber/fiber/v2"

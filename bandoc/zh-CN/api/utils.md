@@ -1,20 +1,20 @@
 # 工具包
 
-原 `utils` 包已不存在，其函数按职责拆入下列专职包。调用处使用包名限定，例如 `fsx.Exists(path)`。本页只列主要导出项，完整签名以源码为准；错误返回大多是 `*errs.Error`（`github.com/banbox/banexg/errs`）。
+原 `utils` 包已不存在，其函数按职责拆入下列专职包（通用库位于 `pkg/`，包名不带前缀；`notify` 在 `notify/`，日历在 `market/calendar/`）。调用处使用包名限定，例如 `fsx.Exists(path)`。本页只列主要导出项，完整签名以源码为准；错误返回大多是 `*errs.Error`（`github.com/banbox/banexg/errs`）。
 
 | 包 | 职责 |
 | --- | --- |
-| `fsx` | 文件、目录、CSV、gob、字体、zip、YAML 合并 |
-| `stats` | 收益风险指标、数值辅助、聚类、资产评分 |
-| `stats/corr` | 相关性矩阵及热力图 |
-| `textx` | 字符串、哈希、文本判断 |
-| `colls` | 泛型切片与映射、并行执行 |
-| `sysx` | 系统、网络、加密、性能剖析 |
-| `cliui` | 终端交互与进度条 |
-| `banio` | 加密 TCP 连接、服务端/客户端、键值与网络锁、行情线协议 |
-| `sched` | cron 表达式与调度器接口 |
+| `pkg/fsx` | 文件、目录、CSV、gob、字体、zip、YAML 合并 |
+| `pkg/stats` | 收益风险指标、数值辅助、聚类、资产评分 |
+| `pkg/stats/corr` | 相关性矩阵及热力图 |
+| `pkg/textx` | 字符串、哈希、文本判断 |
+| `pkg/colls` | 泛型切片与映射、并行执行 |
+| `pkg/sysx` | 系统、网络、加密、性能剖析 |
+| `pkg/cliui` | 终端交互与进度条 |
+| `pkg/banio` | 加密 TCP 连接、服务端/客户端、键值与网络锁、行情线协议 |
+| `pkg/sched` | cron 表达式与调度器接口 |
 | `notify`、`notify/mail` | 通知消息与端口接口；SMTP 邮件 |
-| `calendar`、`calendar/ohlcv` | 纯日历包；在日历上合成 K 线 |
+| `market/calendar`、`market/calendar/ohlcv` | 纯日历包；在日历上合成 K 线 |
 
 ## fsx：文件
 
@@ -33,7 +33,7 @@
 - 聚类：`KMeansVals(vals, num) *ClusterRes`
 - 资产评分：`CalcAssetStabilityScore`、`CalcAssetLinearScore`、`CalcAssetDrawDownScore`
 
-`stats/corr`：`CalcCorrMat(arrLen, dataArr [][]float64, useChgRate) (*mat.SymDense, []float64, error)` 计算相关矩阵；`GenCorrImg(m, title, names, fontName, fontSize) ([]byte, error)` 生成热力图图片字节。
+`pkg/stats/corr`：`CalcCorrMat(arrLen, dataArr [][]float64, useChgRate) (*mat.SymDense, []float64, error)` 计算相关矩阵；`GenCorrImg(m, title, names, fontName, fontSize) ([]byte, error)` 生成热力图图片字节。
 
 ## textx：文本
 
@@ -75,12 +75,12 @@ data、opt、orm 中的长任务通过这些进度类型汇报进度，传 nil �
 
 ## notify 与 notify/mail
 
-`notify` 定义通知消息与端口：`Message`（`FromMap`、`Values`）、`Notifier` 接口、`Func` 适配器、`Send(n, msg)` / `SendMap(n, values)`，以及供渠道读取订单、钱包、脚本状态的接口（`OrderManagerInterface`、`WalletInfoProvider`、`ScriptCommandProvider`、`ScriptBinder`）和 `SignalOrderMsg`。渠道实现见 [rpc](rpc.md)。
+`notify` 定义通知消息与端口：`Message`（`FromMap`、`Values`）、`Notifier` 接口、`Func` 适配器、`Send(n, msg)` / `SendMap(n, values)`，以及供渠道读取订单、钱包、脚本状态的接口（`OrderManagerInterface`、`WalletInfoProvider`、`ScriptCommandProvider`、`ScriptBinder`）和 `SignalOrderMsg`。渠道实现见 [notify/channel](rpc.md)。
 
 `notify/mail`：`NewMailSender(host, port, username, password) *MailSender`，`SendMail(from, to []string, subject, body string, attachments []Attachment, isHTML bool) error`。
 
-## calendar 与 calendar/ohlcv
+## market/calendar 与 market/calendar/ohlcv
 
 `calendar` 只依赖标准库，用法见[交易日历与时段](../guide/calendar_sessions.md)：`New(days, tz, opt) (*Calendar, error)`、`NewFromTemplates(spec, opt)`、`ExpandTemplates`、`NewRegistry()`（`Get/Set/Delete/IDs`）；`Calendar` 的 `IsOpen`、`NextOpen`、`PrevClose`、`TradingDay`、`SessionAt`、`Days(from, to)`、`Is24x7`；`Calendar.Bind(tfMS) Grid` 得到按周期分桶的 `Grid`（`Align`、`BarEnd`、`Next`、`Prev`、`Count`、`Bucket` 等）；年化辅助 `DaysPerYear`、`PeriodsPerYear`、`UnionTradingDay`；UTC 日期与时段辅助（`NamedSession`、`InUTCWindow`、`NthWeekdayOfMonthUTC` 等）；周期取整 `RoundSecsTF(secs) string` 与 `SecsToTfNum(secs) (string, int)`。
 
-`calendar/ohlcv`（依赖 banexg）：`BuildOHLCV(arr, toTFMSecs, preFire, resOHLCV, fromTFMS, cal *calendar.Calendar)` 把小周期 K 线按日历合成大周期；`FillOHLCVLacks(bars, startMS, endMS, tfMSecs)` 补齐缺失的 K 线并返回补齐数；`RegisterTimeframes()` 向 banexg 周期表追加 banbot 专用周期 `ws`（5 秒）。
+`market/calendar/ohlcv`（依赖 banexg）：`BuildOHLCV(arr, toTFMSecs, preFire, resOHLCV, fromTFMS, cal *calendar.Calendar)` 把小周期 K 线按日历合成大周期；`FillOHLCVLacks(bars, startMS, endMS, tfMSecs)` 补齐缺失的 K 线并返回补齐数；`RegisterTimeframes()` 向 banexg 周期表追加 banbot 专用周期 `ws`（5 秒）。

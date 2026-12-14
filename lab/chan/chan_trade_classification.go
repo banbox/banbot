@@ -3,7 +3,7 @@ package chanlab
 import (
 	"errors"
 
-	"github.com/banbox/banbot/stats"
+	"github.com/banbox/banbot/pkg/stats"
 )
 
 // MatchedTradeQuote contains an actual trade and a caller-matched historical

@@ -7,8 +7,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/banbox/banbot/cliui"
-	"github.com/banbox/banbot/sysx"
+	"github.com/banbox/banbot/pkg/cliui"
+	"github.com/banbox/banbot/pkg/sysx"
 	"github.com/banbox/banbot/web/base"
 	"github.com/banbox/banbot/web/ui"
 	"github.com/banbox/banbot/web/workspace/devapi"
