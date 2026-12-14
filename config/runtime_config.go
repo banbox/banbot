@@ -14,7 +14,8 @@ import (
 func (c *Config) NormalizeRuntime() *errs.Error { return c.normalizeRuntime(nil) }
 
 // normalizeRuntime is NormalizeRuntime that reports the yaml path of every default it applies.
-func (c *Config) normalizeRuntime(record func(path string)) *errs.Error {
+func (c *Config) normalizeRuntime(record func(path string)) (err *errs.Error) {
+	defer func() { err = c.scrubErr(err) }()
 	if err := validateTimeSeriesPolicies(c.TimeSeriesPolicies()); err != nil {
 		return err
 	}
@@ -37,7 +38,8 @@ func (c *Config) normalizeRuntime(record func(path string)) *errs.Error {
 
 // NormalizeRunPolicies prepares policy fields for an explicit runtime without
 // installing configuration into package-level state.
-func (c *Config) NormalizeRunPolicies() *errs.Error {
+func (c *Config) NormalizeRunPolicies() (err *errs.Error) {
+	defer func() { err = c.scrubErr(err) }()
 	if err := validateTimeSeriesPolicies(c.TimeSeriesPolicies()); err != nil {
 		return err
 	}

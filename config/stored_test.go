@@ -24,7 +24,7 @@ run_policy:
 `
 
 func TestStoredSnapshotsParseWithWarnings(t *testing.T) {
-	spec, warnings, err := ParseStored([]byte(storedLegacyYAML), "stored.yml")
+	spec, warnings, err := ParseStored([]byte(storedLegacyYAML), "stored.yml", EnvExpandAll())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -42,7 +42,7 @@ func TestStoredSnapshotsParseWithWarnings(t *testing.T) {
 
 func TestStoredSnapshotsKeepFailingOnBrokenStructure(t *testing.T) {
 	for _, bad := range []string{"run_policy: [{name: A}, {name: B, id: x, engine: factor}]\naccounts: {a: {}}\n", ": [\n"} {
-		if _, _, err := ParseStored([]byte(bad), "bad.yml"); err == nil {
+		if _, _, err := ParseStored([]byte(bad), "bad.yml", EnvExpandAll()); err == nil {
 			t.Errorf("accepted %q", bad)
 		}
 	}
@@ -50,7 +50,7 @@ func TestStoredSnapshotsKeepFailingOnBrokenStructure(t *testing.T) {
 
 // Anything that runs or re-runs a configuration is strict and names every key that needs changing.
 func TestRerunOfAStoredSnapshotIsStrictAndListsEveryKey(t *testing.T) {
-	_, err := ParseSpec([]byte("bogus_knob: 1\ndatabase: {urll: x}\nrun_policy: [{name: Demo}]\n"), "stored.yml")
+	_, err := ParseSpec([]byte("bogus_knob: 1\ndatabase: {urll: x}\nrun_policy: [{name: Demo}]\n"), "stored.yml", EnvExpandAll())
 	if err == nil {
 		t.Fatal("strict parse accepted a stored snapshot with unknown keys")
 	}
@@ -59,7 +59,7 @@ func TestRerunOfAStoredSnapshotIsStrictAndListsEveryKey(t *testing.T) {
 			t.Errorf("strict error does not name %s: %v", key, err)
 		}
 	}
-	if _, err := ParseSpec([]byte(storedLegacyYAML), "stored.yml"); err == nil || !strings.Contains(err.Error(), "exchange") {
+	if _, err := ParseSpec([]byte(storedLegacyYAML), "stored.yml", EnvExpandAll()); err == nil || !strings.Contains(err.Error(), "exchange") {
 		t.Errorf("strict error does not name the removed key: %v", err)
 	}
 	path := filepath.Join(t.TempDir(), "config.yml")

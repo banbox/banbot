@@ -30,7 +30,7 @@ func UpgradeConfigFile(path string, stdin io.Reader) (*ConfigUpgradeResult, erro
 	if err != nil {
 		return nil, cmdkit.Fail("config_unreadable", "Could not read the configuration file.")
 	}
-	out, report, err := config.UpgradeConfig(raw)
+	out, report, err := config.UpgradeConfig(raw, config.EnvExpandAll())
 	if err != nil {
 		return nil, cmdkit.Fail("config_not_yaml", "The input is not a YAML mapping.")
 	}

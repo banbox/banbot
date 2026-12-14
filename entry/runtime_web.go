@@ -60,11 +60,14 @@ func newDevRuntimeServer(root *Root, args *dev.CmdArgs, allowSetup bool, parse B
 	process := Process{
 		Root: root,
 		Load: config.LoadOptions{DataDir: config.ResolveDataDir(args.DataDir), TimeZone: args.TimeZone,
-			Configs: args.Configs, ConfigData: args.ConfigData},
+			Configs: args.Configs, ConfigData: args.ConfigData, Env: config.EnvExpandAll()},
 		Log: config.LogOptions{File: args.LogFile, Level: args.LogLevel},
 	}
 	if process.Load.DataDir == "" {
 		return nil, nil, errs.NewMsg(core.ErrBadConfig, "-datadir or env BanDataDir is required")
+	}
+	if args.EnvExpand {
+		process.RequestEnv = config.EnvExpandAll()
 	}
 	process.root() // one Root for every stage of the server (a nil root gets a private one)
 	fallback := config.NewSpecWithDirs(nil, process.Load.DataDir, os.Getenv("BanStratDir"))
@@ -118,6 +121,7 @@ func newDevRuntimeServer(root *Root, args *dev.CmdArgs, allowSetup bool, parse B
 	executor, closeExecutor := newBacktestExecutor(process.Root, snapshot, session.logger, parse)
 	server, err := dev.NewDevServer(dev.DevDeps{
 		BacktestExecutor:  executor,
+		RequestEnv:        process.RequestEnv,
 		Data:              rt.BizDeps().DataDeps(),
 		ConfigPaths:       process.Load.Configs,
 		SetupArgs:         &process.Load,
@@ -158,7 +162,7 @@ func newSetupDevWebServer(process Process, snapshot *config.Spec, session *expli
 		}
 		return nil, nil, err
 	}
-	server, err := dev.NewDevServer(dev.DevDeps{Data: deps, ConfigPaths: process.Load.Configs, SetupOnly: true, SetupArgs: &process.Load, Scripts: process.Root.Scripts()})
+	server, err := dev.NewDevServer(dev.DevDeps{Data: deps, ConfigPaths: process.Load.Configs, SetupOnly: true, SetupArgs: &process.Load, Scripts: process.Root.Scripts(), RequestEnv: process.RequestEnv})
 	if err != nil {
 		if cleanup != nil {
 			cleanup()

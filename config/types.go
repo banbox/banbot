@@ -120,6 +120,9 @@ type Config struct {
 	Webhook          map[string]map[string]string      `yaml:"webhook,omitempty" mapstructure:"webhook" doc:"Webhook message settings keyed by message type." doc_zh:"发送消息的 webhook 配置"`
 	SignalPush       *SignalPushConfig                 `yaml:"signal_push,omitempty" mapstructure:"signal_push" doc:"Push filled live order legs to a bansite signal (copy trading); only for live env prod/test." doc_zh:"实盘订单成交后推送到 bansite 信号，供跟单使用"`
 	LLMModels        map[string]*LLMModelConfig        `yaml:"llm_models" mapstructure:"llm_models" doc:"LLM model definitions (name, extend, api_type, api_key, base_url ...)." doc_zh:"LLM 模型定义"`
+
+	// scrub masks the values ${VAR} expansion put into this configuration in every message the Config returns.
+	scrub *envScrub
 }
 
 // OrderGuardConfig is the live order-submission safety policy of every execution account (see

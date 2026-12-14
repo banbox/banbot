@@ -45,13 +45,17 @@ Problems come from layers that run in order: loading (YAML, unknown keys, types,
 
 `--user-level` treats the `--config` files and `--config-data` as user-level configuration: each literal credential in them yields the warning `secret_in_user_config` (`field` is a config path, the message holds no value; values from `${VAR}` are not reported; see [Configuration](./configuration.md#credentials-and-environment-variables)). An unset `${VAR}` is the error `env_var_missing`, an invalid reference `env_var_invalid`; messages name only the field and the variable.
 
+`--for` selects what the configuration is validated for: `backtest` (default, as a backtest submission: time-series policies require a time range and the backtest preflight runs) or `config` (the configuration rules only: keys, types, markets, policies, budgets; no `time_start`/`timerange` is required and no backtest preflight runs; a stated range is still validated, and `engines` and `strategy_count` are reported as usual). Use `--for config` for a configuration that is deployed or archived rather than back-tested.
+
+`--no-env-expand` rejects `${VAR}` (`env_expand_disabled`) instead of reading the process environment; by default references expand as on any command line. An expanded value never appears in a `message`.
+
 `--skip-strategy-names` leaves out the checks that need compiled strategies: registered time-series strategy names (`strategy_not_found`) and the Go builder of a factor definition (`definition_not_found`; the factor rules behind it are skipped with the warning `factor_definition_not_checked`). Every pure configuration rule still runs, so a site can pre-check a configuration without the strategy binary.
 
 Codes (the list grows; unknown codes must be treated as an opaque `error`):
 
 | Layer | Codes |
 | --- | --- |
-| Load | `config_not_yaml`, `yaml_syntax`, `datadir_required`, `unknown_key`, `invalid_value`, `time_invalid`, `time_range_required`, `env_var_missing`, `env_var_invalid`, `secret_in_user_config` (warning), `config_invalid` (a rule without its own code) |
+| Load | `config_not_yaml`, `yaml_syntax`, `datadir_required`, `unknown_key`, `invalid_value`, `time_invalid`, `time_range_required`, `env_var_missing`, `env_var_invalid`, `env_expand_disabled`, `secret_in_user_config` (warning), `config_invalid` (a rule without its own code) |
 | Schema | `required`, `enum_invalid`, `below_min`, `above_max`, `not_a_number`, `advanced_unknown_field`, `advanced_invalid` |
 | Policies | `policy_name_required`, `policy_engine_unsupported`, `policy_factor_override`, `policy_key_conflict`, `strategy_id_duplicate`, `capital_weight_invalid`, `capital_weight_missing`, `capital_weight_sum`, `policy_roll_unknown`, `account_unknown`, `account_not_tradable` |
 | Markets | `markets_required`, `market_label_invalid`, `market_venue_required`, `market_venue_conflict`, `venue_unknown`, `venue_no_klines`, `venue_no_trading`, `profile_required`, `profile_unknown`, `market_type_unknown`, `market_adjust_unknown`, `market_filter_unknown`, `market_unknown`, `base_currency_required`, `account_venue_invalid` |
@@ -77,6 +81,8 @@ Rewrites an old configuration YAML (v0.9.x and earlier shapes) to the current sh
 | `applied[]` | `rule` (stable id), `from` (old key path), `to` (new path, with the new scalar where it is not a secret) |
 | `removed[]` | A key dropped because the current schema has no equivalent: `key`, `reason`. Keys the schema no longer declares are removed with a generic reason |
 | `review[]` | A decision the upgrader could not make mechanically (`key`, `reason`); when `valid` is false it also lists the validation problems left (`key` is the field) |
+
+The report is deterministic: the same input always yields byte-identical YAML and report (keys are visited in sorted order; when one account nests the credentials of several venues, "still invalid after the upgrade" always names the first venue by account name and venue name). How the validity check reads variables is described under the expansion policy in [Configuration](./configuration.md#credentials-and-environment-variables); the command line expands everything, an embedding host calls `config.UpgradeConfig(raw, config.EnvDisabled())`.
 | `yaml` | The upgraded document. It carries the values of the input (credentials included) exactly as the input did; the report fields never carry values |
 
 Exit status is `2` when `valid` is false (the result is still printed). Rule ids: `env-backtest-to-dry-run`, `exchange-name-to-venue`, `exchange-items-to-venues`, `market-type-to-type`, `contract-type-to-kind`, `extra-markets-to-markets`, `stake-currency-to-base-quote`, `account-credentials-to-venue`, `pair-params-colon-shorthand`; the list grows.
@@ -219,7 +225,7 @@ Lines are throttled to at most five per second; on success the final line (`pct`
 
 ## Fatal error line
 
-With `--error-format json` (a root flag; `--progress-format json` and the environment variable `BANBOT_ERROR_FORMAT=json` turn it on too) a failing command writes one line to stderr and exits with a classified status:
+With `--error-format json` (a persistent root flag that may precede or follow the subcommand: `banbot --error-format json tool validate-config` equals `banbot tool validate-config --error-format json`; `--progress-format json` and the environment variable `BANBOT_ERROR_FORMAT=json` turn it on too) a failing command writes one line to stderr and exits with a classified status:
 
 ```json
 {"schema_version":1,"code":"bad_config","message":"env must be one of prod, test, dry_run, got \"x\"","detail":"enum_invalid","field":"env"}
@@ -240,4 +246,4 @@ With `--error-format json` (a root flag; `--progress-format json` and the enviro
 | 8 | Credentials rejected | `auth_failed` |
 | 9 | Trading or risk condition | `liquidation`, `low_funds`, `low_amount`, `exchange_not_ready` |
 
-The database codes follow the `orm.DBError` kind first (`db_not_visible` is a QuestDB write whose rows were not readable before the deadline: the write may still land, so do not retry destructively), then the numeric error code of the failure. `command_failed` keeps the status the command chose.
+The database codes follow the `orm.DBError` kind first (`db_migration_required` is also reported for a database with no banbot schema at all while `database.auto_create` is off: run `tool db-migrate --apply` or enable `auto_create`; `db_not_visible` is a QuestDB write whose rows were not readable before the deadline: the write may still land, so do not retry destructively), then the numeric error code of the failure. `command_failed` keeps the status the command chose.

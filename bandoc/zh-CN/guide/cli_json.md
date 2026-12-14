@@ -45,13 +45,17 @@
 
 `--user-level` 把 `--config` 文件和 `--config-data` 视为用户级配置，其中的字面凭据产生警告 `secret_in_user_config`（`field` 为配置路径，消息不含值；来自 `${VAR}` 的值不报，详见[配置](./configuration.md#凭据与环境变量)）。`${VAR}` 未设置为错误 `env_var_missing`，引用语法不合法为 `env_var_invalid`，消息只含字段与变量名。
 
+`--for` 选择校验目的：`backtest`（默认，与回测提交一致：时序策略要求时间范围，并运行回测预检）或 `config`（只运行配置规则：键、类型、市场、策略、预算；不要求 `time_start`/`timerange`，不运行回测预检；写了时间范围仍会被校验，`engines`、`strategy_count` 照常给出）。部署或存档用的配置用 `--for config`。
+
+`--no-env-expand` 拒绝 `${VAR}`（`env_expand_disabled`），不读取进程环境；默认按命令行行为展开。展开出的值不会出现在任何 `message` 中。
+
 `--skip-strategy-names` 跳过需要已编译策略的检查：已注册的时序策略名（`strategy_not_found`）和因子定义的 Go builder（`definition_not_found`；其后的因子规则随之跳过，并给出警告 `factor_definition_not_checked`）。其余纯配置规则照常运行，因此站点可在没有策略二进制时预检配置。
 
 规则码（列表会增长；未知规则码应按不透明的 `error` 处理）：
 
 | 层 | 规则码 |
 | --- | --- |
-| 加载 | `config_not_yaml`、`yaml_syntax`、`datadir_required`、`unknown_key`、`invalid_value`、`time_invalid`、`time_range_required`、`env_var_missing`、`env_var_invalid`、`secret_in_user_config`（警告）、`config_invalid`（尚无专属码的规则） |
+| 加载 | `config_not_yaml`、`yaml_syntax`、`datadir_required`、`unknown_key`、`invalid_value`、`time_invalid`、`time_range_required`、`env_var_missing`、`env_var_invalid`、`env_expand_disabled`、`secret_in_user_config`（警告）、`config_invalid`（尚无专属码的规则） |
 | Schema | `required`、`enum_invalid`、`below_min`、`above_max`、`not_a_number`、`advanced_unknown_field`、`advanced_invalid` |
 | 策略 | `policy_name_required`、`policy_engine_unsupported`、`policy_factor_override`、`policy_key_conflict`、`strategy_id_duplicate`、`capital_weight_invalid`、`capital_weight_missing`、`capital_weight_sum`、`policy_roll_unknown`、`account_unknown`、`account_not_tradable` |
 | 市场 | `markets_required`、`market_label_invalid`、`market_venue_required`、`market_venue_conflict`、`venue_unknown`、`venue_no_klines`、`venue_no_trading`、`profile_required`、`profile_unknown`、`market_type_unknown`、`market_adjust_unknown`、`market_filter_unknown`、`market_unknown`、`base_currency_required`、`account_venue_invalid` |
@@ -77,6 +81,8 @@
 | `applied[]` | `rule`（稳定 id）、`from`（旧键路径）、`to`（新路径，非敏感标量带新值） |
 | `removed[]` | 当前 schema 无对应物而被删除的键：`key`、`reason`；schema 不再声明的键以通用原因删除 |
 | `review[]` | 升级器无法机械决定的事项（`key`、`reason`）；`valid` 为 false 时还列出剩余的校验问题（`key` 为字段） |
+
+报告是确定的：同一输入每次得到逐字节相同的 YAML 与报告（键按字典序遍历；一个账户嵌套多个场所凭据时，「升级后仍无效」固定指向按账户名、场所名字典序的第一个）。有效性检查读取变量的方式见[配置](./configuration.md#凭据与环境变量)的展开策略；命令行按全部展开，嵌入宿主调用 `config.UpgradeConfig(raw, config.EnvDisabled())`。
 | `yaml` | 升级后的文档。其中的取值（含凭据）与输入一致；报告字段本身不含任何取值 |
 
 `valid` 为 false 时退出码为 `2`（结果仍会输出）。规则 id：`env-backtest-to-dry-run`、`exchange-name-to-venue`、`exchange-items-to-venues`、`market-type-to-type`、`contract-type-to-kind`、`extra-markets-to-markets`、`stake-currency-to-base-quote`、`account-credentials-to-venue`、`pair-params-colon-shorthand`；列表会增长。
@@ -219,7 +225,7 @@
 
 ## 致命错误行
 
-使用 `--error-format json`（根级参数；`--progress-format json` 与环境变量 `BANBOT_ERROR_FORMAT=json` 同样开启）时，失败的命令向 stderr 写一行并以分类退出码结束：
+使用 `--error-format json`（根级持久参数，可放在子命令之前或之后：`banbot --error-format json tool validate-config` 与 `banbot tool validate-config --error-format json` 等价；`--progress-format json` 与环境变量 `BANBOT_ERROR_FORMAT=json` 同样开启）时，失败的命令向 stderr 写一行并以分类退出码结束：
 
 ```json
 {"schema_version":1,"code":"bad_config","message":"env must be one of prod, test, dry_run, got \"x\"","detail":"enum_invalid","field":"env"}
@@ -240,4 +246,4 @@
 | 8 | 凭据被拒绝 | `auth_failed` |
 | 9 | 交易或风控条件 | `liquidation`、`low_funds`、`low_amount`、`exchange_not_ready` |
 
-数据库码先按 `orm.DBError` 的 kind 判定（`db_not_visible` 指 QuestDB 写入后在截止前读不到：写入仍可能落地，不要据此做破坏性重试），再按失败的数值错误码判定。`command_failed` 保留命令自己选择的退出码。
+数据库码先按 `orm.DBError` 的 kind 判定（`db_migration_required` 也用于库里完全没有 banbot schema 且 `database.auto_create` 关闭（需要 `tool db-migrate --apply` 或开启 `auto_create`）；`db_not_visible` 指 QuestDB 写入后在截止前读不到：写入仍可能落地，不要据此做破坏性重试），再按失败的数值错误码判定。`command_failed` 保留命令自己选择的退出码。

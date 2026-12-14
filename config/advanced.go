@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"maps"
 	"math"
 	"reflect"
 	"slices"
@@ -197,7 +198,8 @@ func validateAdvanced(path string, fields map[string]any) error {
 		return nil // Explicitly open source/SID/parameter maps are adapter validated.
 	}
 	rules := advancedRules()
-	for key, value := range fields {
+	for _, key := range slices.Sorted(maps.Keys(fields)) { // sorted: the same field is reported on every run
+		value := fields[key]
 		field := path + "." + key
 		if !slices.Contains(section.Keys, key) {
 			return ruleErrorf(CodeAdvancedUnknownField, "%s: unknown advanced field", field)

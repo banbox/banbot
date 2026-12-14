@@ -5,7 +5,7 @@ import "testing"
 // The unified loader decodes policies with mapstructure: an integer 0 must stay distinct from "unset" there and in
 // the projection the time-series engine runs with.
 func TestUnifiedMinTfScoreKeepsExplicitZero(t *testing.T) {
-	unified, err := ParseSpec([]byte("run_policy:\n  - name: kept\n    min_tf_score: 0\n  - name: default\n"), "min_tf.yml")
+	unified, err := ParseSpec([]byte("run_policy:\n  - name: kept\n    min_tf_score: 0\n  - name: default\n"), "min_tf.yml", EnvExpandAll())
 	if err != nil {
 		t.Fatal(err)
 	}

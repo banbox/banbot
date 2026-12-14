@@ -17,7 +17,7 @@ func TestUnifiedLegacyImportPreservesSizingAndOpenMore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	u, err := ParseSpec(raw, "legacy.yml")
+	u, err := ParseSpec(raw, "legacy.yml", EnvExpandAll())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,7 +59,7 @@ func TestUnifiedVersionAndReservedFieldFailures(t *testing.T) {
 		"config_version: 2\nrun_policy: [{name: One, id: same}, {name: Two, id: same}]\n",
 	} {
 		t.Run(raw, func(t *testing.T) {
-			if _, err := ParseSpec([]byte(raw), "invalid.yml"); err == nil {
+			if _, err := ParseSpec([]byte(raw), "invalid.yml", EnvExpandAll()); err == nil {
 				t.Fatal("accepted invalid v2 configuration")
 			}
 		})
@@ -83,7 +83,7 @@ func TestUnifiedBudgetRules(t *testing.T) {
 		{"[{name: One, capital_weight: 0.5000000000001}, {name: Two, capital_weight: 0.5}]", false},
 	} {
 		t.Run(tc.policies, func(t *testing.T) {
-			u, err := ParseSpec([]byte("config_version: 2\nstake_amount: 100\nrun_policy: "+tc.policies+"\n"), "budget.yml")
+			u, err := ParseSpec([]byte("config_version: 2\nstake_amount: 100\nrun_policy: "+tc.policies+"\n"), "budget.yml", EnvExpandAll())
 			if (err == nil) != tc.valid {
 				t.Fatalf("valid=%v, error=%v", tc.valid, err)
 			}
@@ -107,12 +107,12 @@ func TestUnifiedBudgetsUseActualAccountBindings(t *testing.T) {
 		{"[{name: CS, engine: factor, account: missing}]", false},
 		{"[{name: CS, engine: factor, account: disabled}]", false},
 	} {
-		if _, err := ParseSpec([]byte(root+tc.policies+"\n"), "accounts.yml"); (err == nil) != tc.valid {
+		if _, err := ParseSpec([]byte(root+tc.policies+"\n"), "accounts.yml", EnvExpandAll()); (err == nil) != tc.valid {
 			t.Fatalf("%s: valid=%v, error=%v", tc.policies, tc.valid, err)
 		}
 	}
 	// Dry-run default selection uses the same sorted configured account as legacy initExgAccs.
-	if _, err := ParseSpec([]byte(strings.Replace(root, "env: prod", "env: dry_run", 1)+"[{name: TS}, {name: CS, engine: factor, account: a}]\n"), "paper.yml"); err == nil {
+	if _, err := ParseSpec([]byte(strings.Replace(root, "env: prod", "env: dry_run", 1)+"[{name: TS}, {name: CS, engine: factor, account: a}]\n"), "paper.yml", EnvExpandAll()); err == nil {
 		t.Fatal("synthetic default hid a shared-account mixed budget")
 	}
 }
@@ -129,7 +129,7 @@ func TestUnifiedOverlayWholeReplacementAndNoSourceWrites(t *testing.T) {
 		if err := os.WriteFile(last, overlay, 0600); err != nil {
 			t.Fatal(err)
 		}
-		u, err := ParseSpecFiles([]string{first, last}, false)
+		u, err := ParseSpecFiles([]string{first, last}, false, EnvExpandAll())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -157,7 +157,7 @@ func TestUnifiedOverlayWholeReplacementAndNoSourceWrites(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, parse := range []func() bool{
-		func() bool { _, err := ParseSpecFiles([]string{first, last}, false); return err != nil },
+		func() bool { _, err := ParseSpecFiles([]string{first, last}, false, EnvExpandAll()); return err != nil },
 		func() bool { _, err := ParseConfigs([]string{first, last}, false); return err != nil },
 	} {
 		if !parse() {
@@ -173,7 +173,7 @@ func TestUnifiedDataDirPathDoesNotInstallGlobalDirectory(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, path := range []string{"$/config.yml", "@/config.yml"} {
-		if _, err := ParseSpecFiles([]string{path}, false); err != nil {
+		if _, err := ParseSpecFiles([]string{path}, false, EnvExpandAll()); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -204,7 +204,7 @@ func TestLegacyEntrypointsRejectFactorBeforeMutation(t *testing.T) {
 func TestUnifiedYAMLRoundTripAndProjectionGuards(t *testing.T) {
 	raw := []byte("config_version: 2\nstake_amount: 100\nrun_policy: [{name: Demo, engine: factor, capital_weight: 0, factor: {portfolio: {k: 10}}, custom: {enabled: false}}]\ndata: {archive: '../${ARCHIVE}/input'}\nexecution: {store: relative/store}\n")
 	t.Setenv("ARCHIVE", "history")
-	u, err := ParseSpec(raw, "factor.yml")
+	u, err := ParseSpec(raw, "factor.yml", EnvExpandAll())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -212,7 +212,7 @@ func TestUnifiedYAMLRoundTripAndProjectionGuards(t *testing.T) {
 	if marshalErr != nil {
 		t.Fatal(marshalErr)
 	}
-	again, err := ParseSpec(serialized, "roundtrip.yml")
+	again, err := ParseSpec(serialized, "roundtrip.yml", EnvExpandAll())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -224,7 +224,7 @@ func TestUnifiedYAMLRoundTripAndProjectionGuards(t *testing.T) {
 		t.Fatal("time-series check accepted unsupported engine/overrides")
 	}
 	for _, extra := range []string{"capital_weight: 0.5", "id: persistent", "account: a"} {
-		cfg, err := ParseSpec([]byte("config_version: 2\naccounts: {a: {}}\nrun_policy: [{name: TS, "+extra+"}]\n"), "new.yml")
+		cfg, err := ParseSpec([]byte("config_version: 2\naccounts: {a: {}}\nrun_policy: [{name: TS, "+extra+"}]\n"), "new.yml", EnvExpandAll())
 		if err != nil {
 			t.Fatal(err)
 		}

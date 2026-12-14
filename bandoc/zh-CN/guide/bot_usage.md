@@ -65,6 +65,7 @@ bot hub --datadir /path/to/data
 | `--mcp-port` | `8001` | MCP 端口。仅默认端口被占用时只告警，Web 照常启动；显式指定 `--mcp` 或 `--mcp-port` 时冲突则启动失败 |
 | `--mcp-write` | 开启 | 允许回环 MCP 客户端编辑策略源码和触发构建；`--mcp-write=false` 仅读取/运行。经转发或非回环的 HTTP 请求始终只读并需 Basic Auth |
 | `--factor-research` | 关闭 | 在开发 Web 中启用归档研究任务，需 `--password` |
+| `--env-expand` | 关闭 | 让经 Web 请求提交的配置（编辑器内联文件、草稿、优化请求）里的 `${VAR}` 也读取服务进程环境；关闭时这类引用报 `env_expand_disabled`。服务自己的 `--config` 与数据目录文件始终展开 |
 
 stdio 命令 `bot mcp` 的 `--mcp-write` 仍默认关闭。接入方式见 [MCP 接入指南](../advanced/mcp.md)。
 

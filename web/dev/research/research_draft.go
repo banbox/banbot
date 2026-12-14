@@ -50,7 +50,7 @@ func (s *Handlers) restoreOptimizeDraft(ctx context.Context, id int64, req *opti
 
 func (s *Handlers) getDataBacktestDraft(_ context.Context, args wresearch.DataDraftArgs) (wresearch.DraftOut, error) {
 	out, err := wresearch.DataDraftDeps{
-		DataDir: s.DataDir(), Symbols: s.Symbols(), ProjectPath: s.ProjectPath, Secrets: &s.DraftSecrets,
+		DataDir: s.DataDir(), Env: s.RequestEnv, Symbols: s.Symbols(), ProjectPath: s.ProjectPath, Secrets: &s.DraftSecrets,
 		OpPath: func(file string) error { _, err := s.Project().OpPath(s.DataDir(), file, false); return err },
 	}.DataDraft(args)
 	return out, devapi.WorkspaceError(err)

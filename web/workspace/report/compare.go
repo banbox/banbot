@@ -181,7 +181,7 @@ func (s *Service) CompareRow(task *ormu.Task) CompareRow {
 		row.Inputs["timeWindow"] = []int64{task.StartAt, task.StopAt}
 	}
 	if snapshot, err := s.Layout().Snapshot(task); err == nil {
-		if spec, warnings, err := config.ParseStored([]byte(snapshot), "task.yml"); err == nil {
+		if spec, warnings, err := config.ParseStored([]byte(snapshot), "task.yml", config.EnvDisabled()); err == nil {
 			cfg := spec.View()
 			if len(warnings) > 0 {
 				row.Inputs["configWarnings"] = warnings

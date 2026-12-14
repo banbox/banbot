@@ -287,7 +287,8 @@ func validateTimeSeriesPolicies(policies []*RunPolicyConfig) *errs.Error {
 // CheckTimeSeriesOnly refuses a configuration that uses anything the time-series tools (optimizer, in-process
 // hyper-parameter search) cannot honor: factor-engine policies, data/execution overrides, and the
 // capital_weight / account / id budget fields.
-func (c *Config) CheckTimeSeriesOnly() *errs.Error {
+func (c *Config) CheckTimeSeriesOnly() (res *errs.Error) {
+	defer func() { res = c.scrubErr(res) }()
 	if err := c.validate(); err != nil {
 		return errs.New(core.ErrBadConfig, err)
 	}

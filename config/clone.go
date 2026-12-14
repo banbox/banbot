@@ -7,7 +7,8 @@ import (
 
 // Configurations are copied by one reflection walk over the exported fields, so a field added to a struct is
 // copied without touching this file. The only unexported state a configuration carries is the hyperparameter
-// definition cache of a policy (RunPolicyConfig.defs), which is copied explicitly.
+// definition cache of a policy (RunPolicyConfig.defs) and the shared, immutable env scrubber (Config.scrub),
+// which are copied explicitly.
 
 // Clone returns a deep copy that shares no map, slice or pointer with c.
 func (c *Config) Clone() *Config {
@@ -15,6 +16,7 @@ func (c *Config) Clone() *Config {
 		return nil
 	}
 	res := cloneConfigValue(c).(*Config)
+	res.scrub = c.scrub
 	for i, policy := range res.Policies {
 		if policy != nil && c.Policies[i] != nil {
 			policy.defs = cloneParamDefs(c.Policies[i].defs)

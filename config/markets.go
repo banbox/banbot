@@ -254,7 +254,8 @@ func normalizeCodes(field string, values []string, upper bool, allowed []string)
 // NormalizeMarkets validates `markets`, `venues`, `base_currency`, the venue binding of `accounts` and the
 // `markets` of every policy, and fills their defaults. It only consults the banexg registry and the embedded rule
 // profiles: no venue is created and nothing is read from the network.
-func (c *Config) NormalizeMarkets() *errs.Error {
+func (c *Config) NormalizeMarkets() (res *errs.Error) {
+	defer func() { res = c.scrubErr(res) }()
 	if err := c.normalizeMarkets(); err != nil {
 		return errs.New(core.ErrBadConfig, err)
 	}

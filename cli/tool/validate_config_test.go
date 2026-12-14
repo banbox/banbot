@@ -48,7 +48,7 @@ var validateSamples = []struct {
 
 func runValidate(t *testing.T, yaml string, skip bool) *ValidateConfigResult {
 	t.Helper()
-	return ValidateConfig(&config.LoadOptions{ConfigData: yaml, NoDefault: true}, skip)
+	return ValidateConfig(&config.LoadOptions{ConfigData: yaml, NoDefault: true, Env: config.EnvExpandAll()}, skip)
 }
 
 func TestValidateConfigGolden(t *testing.T) {
@@ -149,7 +149,7 @@ func TestValidateConfigUserLevelWarnsAboutLiteralCredentials(t *testing.T) {
 		"accounts: {default: {prod: {api_key: " + secretSentinel + ", api_secret: '${BANBOT_TEST_KEY_REF}'}}}\n" +
 		"venues: {binance: {api_token: " + secretSentinel + ", fee: 0.1}}\n" +
 		"database: {url: 'postgresql://admin:" + secretSentinel + "@127.0.0.1:1/test', db_type: postgres}\n"
-	res := ValidateConfig(&config.LoadOptions{ConfigData: user, NoDefault: true, UserLevel: true}, true)
+	res := ValidateConfig(&config.LoadOptions{ConfigData: user, NoDefault: true, Env: config.EnvExpandAll(), UserLevel: true}, true)
 	fields := map[string]config.Issue{}
 	for _, p := range res.Problems {
 		if p.Code == config.CodeSecretInUserConfig {
@@ -172,7 +172,7 @@ func TestValidateConfigUserLevelWarnsAboutLiteralCredentials(t *testing.T) {
 		t.Fatalf("leaked a secret: %s", raw)
 	}
 	// the same document is silent when it is not marked user-level
-	plain := ValidateConfig(&config.LoadOptions{ConfigData: user, NoDefault: true}, true)
+	plain := ValidateConfig(&config.LoadOptions{ConfigData: user, NoDefault: true, Env: config.EnvExpandAll()}, true)
 	for _, p := range plain.Problems {
 		if p.Code == config.CodeSecretInUserConfig {
 			t.Fatalf("worker-level config warned: %+v", p)
@@ -185,5 +185,61 @@ func TestValidateConfigMissingEnvVarIsATypedError(t *testing.T) {
 	if res.OK || len(res.Problems) != 1 || res.Problems[0].Code != config.CodeEnvVarMissing ||
 		res.Problems[0].Field != "accounts.default.prod.api_key" {
 		t.Fatalf("%+v", res)
+	}
+}
+
+// A configuration that is deployed or stored, not back-tested, carries no time range: validating it for
+// "config" must not ask for one, while the backtest purpose still does. A range that is present is checked.
+func TestValidateConfigForConfigNeedsNoTimeRange(t *testing.T) {
+	noRange := secretHeader + strings.Replace(strings.Replace(goodBody, "time_start: \"20240101\"\n", "", 1), "time_end: \"20240201\"\n", "", 1)
+	load := func() *config.LoadOptions {
+		return &config.LoadOptions{ConfigData: noRange, NoDefault: true, Env: config.EnvExpandAll()}
+	}
+	if res := ValidateConfigFor(load(), ValidateForBacktest, true); res.OK || res.Problems[0].Code != config.CodeTimeRangeRequired {
+		t.Fatalf("backtest purpose: %+v", res)
+	}
+	res := ValidateConfigFor(load(), ValidateForConfig, true)
+	if !res.OK || res.StrategyCount != 1 || len(res.Engines) != 1 || res.Engines[0] != config.EngineTimeSeries {
+		t.Fatalf("config purpose: %+v", res)
+	}
+	// the configuration rules still run, and a stated range is still validated
+	bad := &config.LoadOptions{ConfigData: noRange + "env: bogus\n", NoDefault: true, Env: config.EnvExpandAll()}
+	if res := ValidateConfigFor(bad, ValidateForConfig, true); res.OK {
+		t.Fatalf("config purpose hid a config error: %+v", res)
+	}
+	badRange := &config.LoadOptions{ConfigData: noRange + "time_start: not-a-date\n", NoDefault: true, Env: config.EnvExpandAll()}
+	if res := ValidateConfigFor(badRange, ValidateForConfig, true); res.OK || res.Problems[0].Code != config.CodeTimeInvalid {
+		t.Fatalf("a stated range must be validated: %+v", res)
+	}
+	// the command flag
+	cmd := NewValidateConfig()
+	cmd.SilenceUsage, cmd.SilenceErrors = true, true
+	var out bytes.Buffer
+	cmd.SetOut(&out)
+	cmd.SetErr(&bytes.Buffer{})
+	cmd.SetArgs([]string{"--json", "--for", "config", "--no-default", "--config-data", noRange})
+	if err := cmd.Execute(); err != nil || !strings.Contains(out.String(), `"ok":true`) {
+		t.Fatalf("--for config: %v %s", err, out.String())
+	}
+}
+
+func TestValidateConfigNoEnvExpandRejectsReferences(t *testing.T) {
+	t.Setenv("W20_SECRET", "Zq9-leak-Xv7")
+	doc := goodBody + "bt_slippage_bps: ${W20_SECRET}\n"
+	run := func(args ...string) string {
+		cmd := NewValidateConfig()
+		cmd.SilenceUsage, cmd.SilenceErrors = true, true
+		var out bytes.Buffer
+		cmd.SetOut(&out)
+		cmd.SetErr(&bytes.Buffer{})
+		cmd.SetArgs(append([]string{"--json", "--no-default", "--skip-strategy-names", "--config-data", doc}, args...))
+		_ = cmd.Execute()
+		return out.String()
+	}
+	if got := run("--no-env-expand"); !strings.Contains(got, config.CodeEnvExpandDisabled) || strings.Contains(got, "Zq9-leak-Xv7") {
+		t.Fatalf("disabled: %s", got)
+	}
+	if got := run(); strings.Contains(got, config.CodeEnvExpandDisabled) || strings.Contains(got, "Zq9-leak-Xv7") {
+		t.Fatalf("default expands and still never echoes: %s", got)
 	}
 }

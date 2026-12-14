@@ -130,7 +130,7 @@ func legacyTrialPolicy(fields map[string]any, trial opt.WorkbenchTrial) (map[str
 // the same window. startAt and stopAt are the task window; hasConfig tells whether the task kept its own config.
 func OptimizeDraft(snapshot string, startAt, stopAt int64, hasConfig bool) ([]byte, int64, int64, error) {
 	// the snapshot is only read to build a draft; submitting the draft validates it strictly
-	spec, warnings, err := config.ParseStored([]byte(snapshot), "task.yml")
+	spec, warnings, err := config.ParseStored([]byte(snapshot), "task.yml", config.EnvDisabled())
 	if err != nil {
 		return nil, 0, 0, fmt.Errorf("saved backtest configuration is invalid")
 	}

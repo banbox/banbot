@@ -43,7 +43,7 @@ An `@` / `$` prefix on configuration-file paths denotes the data directory; quot
 
 ## Credentials and environment variables
 
-**Environment references.** Every string value of every configuration layer (file, `--config-data`, stdin) may reference the process environment. This is the committed syntax:
+**Environment references.** On the command line, every string value of every configuration layer (file, `--config-data`, stdin) may reference the process environment. This is the committed syntax (a library caller that parses configuration chooses the expansion policy, see "Expansion policy" below):
 
 | Form | Meaning |
 | --- | --- |
@@ -52,6 +52,18 @@ An `@` / `$` prefix on configuration-file paths denotes the data directory; quot
 | `$${` | A literal `${` (escape); a bare `$` and `$VAR` are not expanded |
 
 Expansion runs after YAML decoding and only on values: map keys, comments and the YAML structure are never expanded, and expanded text cannot change the document structure. A plain (unquoted) scalar is typed after expansion (`port: ${PORT}` yields an integer); a quoted scalar stays a string. Write a bcrypt hash containing `$` as `"${HASH_VAR}"`. A placeholder in a field that a later layer overrides needs no variable (`${VAR}` in `config.yml` with a literal in `config.local.yml` is valid). An invalid reference (such as `${A-B}` or a missing `}`) is `env_var_invalid`. Both codes are typed problems that `tool validate-config` lists in `problems`. Credentials of `venues.<id>`, `accounts.<name>.prod/test`, `database.url`, notification channels and `llm_models` use the same syntax; `tool config-upgrade` keeps `${VAR}` as written and never writes expanded values.
+
+**Expansion policy.** Who may make `${VAR}` read the process environment is decided by the parser, not by the configuration text:
+
+| Policy | Used by | Behaviour of `${VAR}` |
+| --- | --- | --- |
+| Expand all (`config.EnvExpandAll()`) | The command line (default); the Web server's own `--config` files | Reads the whole process environment |
+| Disabled (`config.EnvDisabled()`, the zero value) | A host that parses configuration it did not write; configuration submitted through Web requests (default); stored snapshots | Every reference is the error `env_expand_disabled` (fatal only when the field is still supplied by the effective layer; the `$${` escape still works; a stored snapshot parses it as a warning) |
+| Allowlist / lookup (`config.EnvAllow(names...)`, `config.EnvLookup(fn)`) | A host that lets users reference a few variables | Reads only the listed variables (or what `fn` returns); any other name counts as unset (`env_var_missing`, or the default) |
+
+Command line: `--no-env-expand` (a common flag of every command, and of `tool validate-config`) selects "disabled". Web: `web --env-expand` lets configuration submitted by requests (inline editor files, drafts, optimization requests) read the server environment too; it is off by default, and the server's own `--config` and data-directory files always expand. Effective configuration that is written out (`EffectiveYAML`, `MarshalYAML`, managed-deployment configuration) escapes a literal `${` as `$${`, so reloading it in another process does not expand it again.
+
+**Expanded values never reach a message.** Validation errors quote the rejected value (`env must be one of prod, test, dry_run, got "…"`); when the value came from `${VAR}`, problems, errors, warnings and the output of `tool validate-config` and `tool config-upgrade` replace it with `***` (everywhere in the field and its parents and children; elsewhere only values of four characters or more).
 
 **Two configuration levels.** A site or platform splits the configuration in two so credentials stay out of the file users edit:
 

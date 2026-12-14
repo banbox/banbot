@@ -280,3 +280,29 @@ func TestQuestPlanCountWaitsForWalAndTimeoutKeepsTheGate(t *testing.T) {
 		t.Fatalf("an applied empty table passes: %+v", empty)
 	}
 }
+
+// With auto_create off nothing is created: a database holding no banbot schema is a migration-required
+// refusal (db_migration_required), not a schema-mismatch error from the first table read. Both backends share
+// the check; it only reads.
+func TestRequireSchemaPresent(t *testing.T) {
+	ctx := context.Background()
+	err := requireSchemaPresent(ctx, fakeProbe{tables: map[string]int64{"unrelated": 1}})
+	if !errors.Is(err, orm.ErrMigrationRequired) || !strings.Contains(err.Error(), "db-migrate") {
+		t.Fatalf("empty database: %v", err)
+	}
+	for _, table := range []string{"schema_migrations", "instrument"} {
+		if err := requireSchemaPresent(ctx, fakeProbe{tables: map[string]int64{table: 0}}); err != nil {
+			t.Fatalf("%s present: %v", table, err)
+		}
+	}
+	// a probe failure is a read failure, never the refusal (nothing may conclude "empty" from an error)
+	if err := requireSchemaPresent(ctx, failingExistsProbe{}); err == nil || errors.Is(err, orm.ErrMigrationRequired) {
+		t.Fatalf("probe failure: %v", err)
+	}
+}
+
+type failingExistsProbe struct{ fakeProbe }
+
+func (failingExistsProbe) exists(context.Context, string) (bool, error) {
+	return false, errors.New("connection reset")
+}
