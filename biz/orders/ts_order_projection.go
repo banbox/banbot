@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"runtime"
 	"sort"
 	"strconv"
@@ -161,7 +162,7 @@ func hubGoroutineID() uint64 {
 // shut down while waiting. Every success is paired with releaseDelivery.
 func (m *TSOrderMgr) acquireDelivery() error {
 	me := hubGoroutineID()
-	m.Mu.Lock()
+	m.Mu.LockClean() // the ownership is memory only
 	for m.delivery.gid != 0 && m.delivery.gid != me {
 		free := m.delivery.free
 		m.Mu.Unlock()
@@ -170,7 +171,7 @@ func (m *TSOrderMgr) acquireDelivery() error {
 		case <-m.Ctx.Done():
 			return m.Ctx.Err()
 		}
-		m.Mu.Lock()
+		m.Mu.LockClean()
 	}
 	if m.delivery.gid == 0 {
 		m.delivery.gid, m.delivery.free = me, make(chan struct{})
@@ -183,7 +184,7 @@ func (m *TSOrderMgr) acquireDelivery() error {
 // tryAcquireDelivery takes the delivery ownership only when no other goroutine holds it.
 func (m *TSOrderMgr) tryAcquireDelivery() bool {
 	me := hubGoroutineID()
-	m.Mu.Lock()
+	m.Mu.LockClean()
 	defer m.Mu.Unlock()
 	if m.delivery.gid != 0 && m.delivery.gid != me {
 		return false
@@ -196,7 +197,7 @@ func (m *TSOrderMgr) tryAcquireDelivery() bool {
 }
 
 func (m *TSOrderMgr) releaseDelivery() {
-	m.Mu.Lock()
+	m.Mu.LockClean()
 	if m.delivery.depth--; m.delivery.depth == 0 {
 		m.delivery.gid = 0
 		close(m.delivery.free)
@@ -226,7 +227,7 @@ func (m *TSOrderMgr) pollIfFree() error {
 
 func (m *TSOrderMgr) pollOwned(restore bool) error {
 	defer m.releaseDelivery()
-	m.Mu.Lock()
+	m.Mu.LockClean()
 	if m.delivery.polling {
 		// Only the owner gets here: a callback of the running poll called back
 		// into the manager. The running poll folds what the callback committed.
@@ -235,7 +236,7 @@ func (m *TSOrderMgr) pollOwned(restore bool) error {
 	}
 	m.delivery.polling = true
 	m.Mu.Unlock()
-	defer func() { m.Mu.Lock(); m.delivery.polling = false; m.Mu.Unlock() }()
+	defer func() { m.Mu.LockClean(); m.delivery.polling = false; m.Mu.Unlock() }()
 	if !restore {
 		m.deliverDrops()
 	}
@@ -298,7 +299,9 @@ func (m *TSOrderMgr) pollOwned(restore bool) error {
 				}
 			}
 		}
-		m.Mu.Lock()
+		// The settle of a page without news changes nothing: it takes the lock without marking the journal and
+		// marks each mutation it makes itself (settlePageLocked and what it calls, audited one by one).
+		m.Mu.LockClean()
 		endDeliveries, err := m.settlePageLocked(page, pg.records, restore)
 		if err != nil {
 			m.Mu.Unlock()
@@ -339,7 +342,7 @@ type hubPage struct {
 
 // fetchPage reads the next page of committed events from the owner and validates its sequence.
 func (m *TSOrderMgr) fetchPage() (*hubPage, error) {
-	m.Mu.Lock()
+	m.Mu.LockClean() // reads the journal; its only write is m.Pending, which is memory
 	keys := make([]exacct.TimeSeriesLotKey, 0, len(m.Journal.Lots))
 	for _, l := range m.Journal.Lots {
 		if !l.Terminal {
@@ -360,7 +363,7 @@ func (m *TSOrderMgr) fetchPage() (*hubPage, error) {
 	if err != nil {
 		return nil, err
 	}
-	m.Mu.Lock()
+	m.Mu.LockClean()
 	defer m.Mu.Unlock()
 	if page.Cursor > m.Journal.Cursor {
 		return nil, errors.New("biz: Hub projection cursor ahead of durable robot state")
@@ -560,8 +563,9 @@ func (m *TSOrderMgr) settlePageLocked(page exacct.TimeSeriesProjectionPage, reco
 	// Latest metadata/protection definitions are presentation only, installed
 	// after event replay so later exits cannot leak into earlier entry callbacks.
 	for k, r := range records {
-		if l := m.Journal.Lots[k]; l != nil && m.Journal.Cursor >= page.Snapshot.Checkpoint {
+		if l := m.Journal.Lots[k]; l != nil && m.Journal.Cursor >= page.Snapshot.Checkpoint && !reflect.DeepEqual(l.Record, r) {
 			l.Record = r
+			m.markDirtyLocked()
 		}
 	}
 	if m.Journal.Cursor >= page.Snapshot.Checkpoint {
@@ -588,8 +592,11 @@ func (m *TSOrderMgr) settlePageLocked(page exacct.TimeSeriesProjectionPage, reco
 			continue
 		}
 		_, active := m.Pending[key]
-		lot.Terminal = !active && held[key] == 0
-		newEnd := complete && m.MarkEntryEndLocked(key, lot, held[key])
+		if terminal := !active && held[key] == 0; lot.Terminal != terminal {
+			lot.Terminal = terminal
+			m.markDirtyLocked()
+		}
+		newEnd := complete && m.MarkEntryEndLocked(key, lot, held[key]) // marks the journal when it returns true
 		od, e := m.viewLocked(lot, true)
 		if e != nil {
 			return nil, e
@@ -603,7 +610,10 @@ func (m *TSOrderMgr) settlePageLocked(page exacct.TimeSeriesProjectionPage, reco
 			entryOpen := active && !entry.Canceled && entry.Entry.State != ledger.Expired && entry.Entry.State != ledger.Canceled && entry.Entry.QuantitySteps > entry.Entry.FilledSteps
 			if !entryOpen {
 				// a replay keeps no order history: nothing remains to be offered
-				lot.Archived = !m.committer().archives() || m.archiver.archive(m.Deps, od, timeSeriesArchiveKey(m.Config.Account, lot.Record.Strategy, lot.Record.Lot))
+				if archived := !m.committer().archives() || m.archiver.archive(m.Deps, od, timeSeriesArchiveKey(m.Config.Account, lot.Record.Strategy, lot.Record.Lot)); archived {
+					lot.Archived = true
+					m.markDirtyLocked()
+				}
 			}
 		}
 		ods, lock := m.Deps.Orders.GetOpenODs(m.Deps.DefaultAccount)
@@ -621,12 +631,14 @@ func (m *TSOrderMgr) settlePageLocked(page exacct.TimeSeriesProjectionPage, reco
 			}
 		}
 	}
-	if complete {
+	if complete && !m.Journal.EndNotifyInit {
 		m.Journal.EndNotifyInit = true
+		m.markDirtyLocked()
 	}
 	if len(endDeliveries) > 0 {
 		sort.Slice(endDeliveries, func(i, j int) bool { return endDeliveries[i].ID < endDeliveries[j].ID })
 		m.Journal.PendingDeliveries = append(m.Journal.PendingDeliveries, endDeliveries...)
+		m.markDirtyLocked()
 	}
 	m.publishJobsLocked()
 	if page.Reconciled {
@@ -1065,7 +1077,7 @@ func initTSOrderMgr(deps *biz.RuntimeDeps, callback FnOdCb) {
 }
 
 func (m *TSOrderMgr) deliverPending() error {
-	m.Mu.Lock()
+	m.Mu.LockClean()
 	pending := append([]hubOrderDelivery(nil), m.Journal.PendingDeliveries...)
 	m.Mu.Unlock()
 	for _, d := range pending {
