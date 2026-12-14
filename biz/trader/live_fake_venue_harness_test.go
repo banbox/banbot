@@ -1086,6 +1086,7 @@ func (rt *fvRuntime) startAccount(spec fvAccountSpec, base *biz.RuntimeDeps) *fv
 	if err != nil {
 		t.Fatalf("%s manager: %v", spec.Name, err)
 	}
+	a.mgr.EnableJournalAudit() // every skipped journal save is checked against the in-memory journal
 	base.Trading.SetOrderManager(spec.Name, a.mgr)
 	base.Strategies.AddAdjEventSub(a.mgr.ObserveAdjEvent)
 	for _, job := range base.Strategies.CollectJobs() {
@@ -1117,6 +1118,9 @@ func (rt *fvRuntime) Stop() {
 		fvEventually(t, "private reports delivered", rt.w.venues[a.spec.Venue].reportsSettled)
 	}
 	for _, a := range rt.accounts {
+		if err := a.mgr.AuditJournal(); err != nil {
+			t.Errorf("%s: %v", a.spec.Name, err)
+		}
 		a.mgr.CleanUp()
 		if err := a.hub.Close(); err != nil {
 			t.Error(err)

@@ -113,6 +113,7 @@
 | `biz/orders/bar_grid.go` | 订单管理器的 bar 网格算术：轮次键、N 根 bar 之后、已交易 bar 数、bar 的真实开始/结束（时段日历感知，全天候为 epoch 公式） |
 | `biz/orders/ts_admission.go` | `timeSeriesRoundMS`（时段品种的准入轮次，写入 `TimeSeriesMetadata.RoundMS`）；`admitTimeSeriesEntry`：execution 支撑的时序管理器共用的开仓数量准入（`max_open_orders`、`max_simul_open`、策略 `MaxOpen`/`MaxSimulOpen`），`TSOrderMgr`（实盘与回放）调用它；计数状态由 journal 持久化；计数在克隆的 map 上推进，只有放行才写回，通过准入后被拒的入场不占用 bar 名额。保存的限额与配置不一致时采用配置值覆盖并 WARN（旧→新），因为构造时已用 `SetAdmissionPolicy` 把配置限额推给 owner |
 | `biz/orders/ts_order_mgr.go` | `TSOrderMgr`：唯一的时序订单管理器（实盘、dry_run、混合回放同一类型）：journal 持久化（经 committer）、写者租约 fencing、命令冻结与重放、入口/出口、`RelayOrders`；`NewTSOrderMgr` 按 `HubOrderBridgeConfig.Replay` 选择 committer |
+| `biz/orders/ts_journal_audit.go` | 仅测试使用的跳过落盘校验：`EnableJournalAudit` 记录最近一次落盘的字节，每次被跳过的 `saveLocked` 都与内存 journal 比对，未标脏的修改使 `AuditJournal` 返回错误（见「journal 何时落盘」） |
 | `biz/orders/ts_committer.go` | `tsCommitter` 接口（`read/save/background/now/archives/capabilities/release/sessionID/facadeOrderID`）与两个实现：`journalCommitter`（文件 + flock + fsync + 后台协程，实盘/Hub）与 `replayCommitter`（内存、同步发送、无协程、模拟时钟、确定性 ID，混合回放）；`tsCapabilities` 是仅有的模式差异（见「统一管理器与 committer 能力」） |
 | `biz/orders/ts_replay.go` | 混合回放的驱动：`advanceReplay` 观察待成交的 feed 并以模拟发送时间推进 owner 的挂单（`ObservePendingFeed` + `AdvancePendingExecution`），不使用墙钟 |
 | `biz/orders/ts_order_lifecycle.go` | `TSOrderMgr.ReadOrderLifecycle`：订单详情的 execution 持久事实读取（委托 `account.ReadOrderLifecycle`） |
@@ -389,6 +390,16 @@
 - **自动外部接管（owner 侧事实，`execution/store/auto_takeover.go`、`execution/account/banexg_external.go`）**：每笔被证明的外部开仓/加仓成为新的独立 lot，记录成本基础、手续费、资金费与来源（`AutoTakeoverRecord`）；未知的私有成交回报只是线索（`ExternalOrderHint` 只含身份，不含数量与费用），owner 再取完整的终态订单并校验成交 ID、数量、成本与手续费，重放幂等；不晚于启动基线（`live-capital-bootstrap-v1`）的成交不计；场所持仓快照不提供获取历史，反向手动成交与强平须人工归属；活动或不确定订单存在时不接管；接管后必须通过完整对账才解除冻结、恢复发送。细节见 `06_execution.md`。
 - journal 带 `Imported`/`Migrated` 标记的记录在启动时被明确拒绝；`TSOrderMgr` 不导入任何其它管理器的检查点，换管理器的账户须先平仓/撤单并删除机器人 journal。
 - 订单门面的分层：投影纯函数（`ts_projection.go`、`ts_ladder.go`）、命令体（`ts_command.go`）与管理器本体只有一份；回放与实盘的差别全部收在 `tsCommitter`（见下节）。事件来源都是 owner 的 `TimeSeriesProjection` 页，命令去向都是 `ApplyPendingCommand`/`ApplyTimeSeriesExit`（回放走进程内 `ReplayHub`）。
+
+### 10a-0. journal 何时落盘
+
+`saveLocked` 是唯一的落盘入口（先落盘后发送、事件折叠后先落盘再执行回调/推进 Hub 游标），只在 journal 可能与已落盘内容不同时才写（序列化 + 临时文件 + fsync + rename + 目录 fsync）；空闲 tick 不序列化、不做任何文件 I/O，`JournalSaves()` 计写入次数。判定用 `TSOrderMgr.Mu`（`tsMutex`）上的“已落盘”标记：
+
+- journal 只在持 `Mu` 时被修改。`Mu.Lock()`（默认）获取时即标记“可能已变”；`Mu.LockClean()` 只给不改 journal、或在每处修改处自行调用 `markDirtyLocked()` 的临界区用（空闲轮询路径：交付所有权、`fetchPage`、发送协程选命令、`SubmitState`、bar 标价、`LastError`）。`tsMutex` 不嵌入 `sync.Mutex`，没有绕过标记的获取方式。
+- 只有保存成功才清除标记；保存失败标记保留，下一次必重写。持 `Lock()` 的临界区一旦保存过，区内之后的每次保存都照写（区内保存之后仍可能再改），且区结束（`Unlock`）时重新标记“可能已变”，所以变更后的下一个空闲 tick 至多再写一次。先落盘后发送与“事件折叠后落盘”的次序不变：被跳过的保存意味着 journal 自上次成功落盘以来没有变化，即已持久。
+- 页末结算（`settlePageLocked`）及其调用的函数在 `LockClean` 下运行，凡修改 journal 处都显式标记：`Record` 变化（`reflect.DeepEqual`）、`Terminal` 变化、`Archived`、`EndNotifyInit`、`PendingDeliveries`、入场结束字段（`MarkEntryEndLocked`）、`ExitSig/ExitFull`、`StratInfo` 排空、`MaxPftRate/MaxDrawDown`、接管 lot 创建、阶梯/OCO 编排（凡执行动作的步骤在动作前与编排结束时都标记）。
+- 回放 committer 的 `save` 为空操作，规则相同。
+- 测试：`ts_journal_save_test.go`（空闲不写、失败保留标记、标记后恰好写一次、崩溃前只有已落盘内容、区内二次保存必写、未标记的修改被审计抓到）；`live_idle_save_test.go`（持仓空闲轮询 0 次落盘）；时序 fake venue 与 hub 夹具启用 `EnableJournalAudit`，结束时 `AuditJournal` 必须为空。新增修改 journal 的代码若在 `LockClean` 临界区内，必须调用 `markDirtyLocked()`。
 
 ### 10a. 统一管理器与 committer 能力
 

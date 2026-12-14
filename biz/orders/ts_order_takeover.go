@@ -133,6 +133,7 @@ func (m *TSOrderMgr) adoptTakeoversLocked(page exacct.TimeSeriesProjectionPage, 
 			record = exacct.TimeSeriesProjectionRecord{TimeSeriesLotKey: exacct.TimeSeriesLotKey{Strategy: request.Strategy, Lot: request.Lot}, Metadata: metadata}
 		}
 		entered := absSharedSteps(request.ExpectedSignedSteps)
+		m.markDirtyLocked()
 		m.Journal.Lots[k] = &HubProjectedLot{Record: record, LotTotals: LotTotals{Entered: entered, Fees: adopted.Position.Fees}, EntryCost: adopted.Position.CostBasis, EntryMS: request.AtMS}
 	}
 	return m.saveLocked()

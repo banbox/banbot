@@ -85,6 +85,9 @@ func (m *TSOrderMgr) drainStratInfoLocked(lot *HubProjectedLot, orderID int64, s
 	staged := m.infoStage[orderID]
 	delete(m.infoStage, orderID)
 	m.infoMu.Unlock()
+	if len(staged) > 0 {
+		m.markDirtyLocked()
+	}
 	for key, w := range staged {
 		if w.Deleted {
 			if _, inSource := source[key]; inSource {
@@ -197,6 +200,12 @@ func (m *TSOrderMgr) applyProfitsLocked(lot *HubProjectedLot, od *ormo.InOutOrde
 		od.ProfitRate = 0
 		return
 	}
+	maxPft, maxDown := lot.MaxPftRate, lot.MaxDrawDown
+	defer func() {
+		if lot.MaxPftRate != maxPft || lot.MaxDrawDown != maxDown {
+			m.markDirtyLocked()
+		}
+	}()
 	if od.ProfitRate > lot.MaxPftRate {
 		lot.MaxPftRate = od.ProfitRate
 	} else if m.Deps.Orders.LegacyOrderMetrics() {
@@ -226,4 +235,5 @@ func (m *TSOrderMgr) captureExitScopeLocked(lot *HubProjectedLot) {
 	}
 	lot.ExitSig = sig
 	lot.ExitFull = md.ExitQuantitySteps >= lot.Entered-lot.Exited
+	m.markDirtyLocked()
 }
