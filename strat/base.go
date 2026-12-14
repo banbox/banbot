@@ -173,6 +173,37 @@ func (s *TradeStrat) WriteOutput(line string, date bool) {
 	}
 }
 
+// CandidateTimeFrames are the timeframes the strategy may run on: the policy's `run_timeframes`, else the
+// strategy's own RunTimeFrames, else the runtime configuration's.
+func (s *TradeStrat) CandidateTimeFrames() []string {
+	tfList := s.RunTimeFrames
+	if len(s.Policy.RunTimeframes) > 0 {
+		tfList = s.Policy.RunTimeframes
+	}
+	if len(tfList) == 0 && s.runtimeConfig != nil {
+		tfList = s.runtimeConfig.RunTimeframes
+	}
+	return tfList
+}
+
+// SoleTimeFrame returns the only timeframe the strategy may run on (ok false when there are several or none, or
+// the strategy picks timeframes itself with PickTimeFrame): scoring has nothing to choose then.
+func (s *TradeStrat) SoleTimeFrame() (tf string, ok bool) {
+	if s.PickTimeFrame != nil {
+		return "", false
+	}
+	tfs := s.CandidateTimeFrames()
+	if len(tfs) == 0 {
+		return "", false
+	}
+	for _, other := range tfs[1:] {
+		if other != tfs[0] {
+			return "", false
+		}
+	}
+	return tfs[0], true
+}
+
 /*
 Select the time period to trade from several candidate time periods. This method is called by the system
 从若干候选时间周期中选择要交易的时间周期。此方法由系统调用
@@ -183,16 +214,7 @@ func (s *TradeStrat) ChooseTimeFrame(symbol string, tfScores map[string]float64)
 	}
 	// 过滤当前需要的时间周期
 	useTfs := make(map[string]bool)
-	tfList := s.RunTimeFrames
-	if len(s.Policy.RunTimeframes) > 0 {
-		tfList = s.Policy.RunTimeframes
-	}
-	if len(tfList) == 0 {
-		if s.runtimeConfig != nil {
-			tfList = s.runtimeConfig.RunTimeframes
-		}
-	}
-	for _, tf := range tfList {
+	for _, tf := range s.CandidateTimeFrames() {
 		useTfs[tf] = true
 	}
 	curScores := make([]*core.TfScore, 0, len(tfScores))

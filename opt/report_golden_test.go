@@ -60,7 +60,7 @@ func goldenResult(t *testing.T) *BTResult {
 	r.TotProfit, r.TotProfitPct, r.TotFee, r.TotCost = 21.125, 2.1125, 2.4, 800
 	r.WinRatePct, r.FinBalance, r.SharpeRatio, r.SortinoRatio = 62.5, 1021.125, 1.75, 2.5
 	r.TfHits = map[string]int{"1h": 8}
-	r.AnnualDays = 365
+	r.AnnualDays, r.AnnualDaysSource = 365, AnnualSourceCalendar
 	r.OrderNum = len(orders)
 	ulcer, upi := 1.5, 3.25
 	r.UlcerIndex, r.UlcerPerformanceIndex, r.UlcerSource = &ulcer, &upi, "daily_equity"

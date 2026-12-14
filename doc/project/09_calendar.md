@@ -66,6 +66,8 @@
 
 所有周期都是定长 epoch 取整桶，与 banexg `AlignTfMSecs` 一致：原点 1970-01-01；3 天的倍数原点为 1970-01-02；其余 7 天的倍数原点为 1970-01-05（周一）。日线及以上在 `FullDay` 上是定长的（`1M` = 30 天），与时段日历的自然周/月不同。交易日为 UTC 日期。
 
+`FullDay` 也是未解析日历的落点：非加密品种的 `calendar_id` 为空或命名的日历未装载时，`Instrument.Calendar()` 退回它，`Instrument.CalendarUnresolved()` 暴露这种情况（回测 WARN 一次、`annualDaysSource` 记录），不是 24x7 市场的证据。
+
 ## 其它查询
 
 | 方法 | 语义 |

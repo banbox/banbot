@@ -515,9 +515,14 @@ func (s *Catalog) syncMarketVenue(ctx context.Context, market *exgmarket.MarketC
 	}
 	report.Venue = venue.ID
 	info := exchange.Info()
-	all, err := LoadMarkets(s, exchange, false, MarketLoad{Config: opts.Config, DataDir: opts.DataDir, Core: opts.Core})
+	all, err := LoadMarkets(s, exchange, false, MarketLoad{Config: opts.Config, DataDir: opts.DataDir, Core: opts.Core, Ctx: ctx})
 	if err != nil {
 		return nil, errs.NewMsg(err.Code, "market %s: load markets of %s venue %s: %s", market.Label, role, venue.ID, err.Short())
+	}
+	if UsesStoredMaster(s, exchange, MarketLoad{Config: opts.Config, Core: opts.Core}) {
+		// the stored master is the source: nothing to refresh, add or complete from the table built from it
+		report.Listed = len(all)
+		return report, nil
 	}
 	accepts := func(mar *banexg.Market) (*orm.Instrument, bool) {
 		ins, insErr := orm.NewInstrument(venue.ID, info, mar)

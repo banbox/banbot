@@ -123,6 +123,57 @@ func NewMarketFilter(label string, cfg *config.MarketConfig) (*MarketFilter, err
 	return &MarketFilter{Label: label, ctx: ctx}, nil
 }
 
+// Venues are the data and trade venue ids of the market.
+func (m *MarketFilter) Venues() []string { return m.venues() }
+
+// accepts is the market's decision for one instrument: a venue of the market lists it (its scope is that venue or
+// the venue has an alias of it, listed) and the market's asset/kind/quote/settle filters take it.
+func (m *MarketFilter) accepts(ins *orm.Instrument, listed map[int32]bool) bool {
+	return (listed[ins.ID] || slices.Contains(m.venues(), ins.Scope)) && m.ctx.Accepts(ins.Asset, ins.Kind, ins.Quote, ins.Settle)
+}
+
+// InMarket reports which of the instruments sids belong to the market: the same decision SearchInstruments takes
+// with InstrumentQuery.Market, for callers that hold sids already. Unknown sids are false.
+func (r *Reader) InMarket(ctx context.Context, m *MarketFilter, sids ...int32) (map[int32]bool, error) {
+	if m == nil {
+		return nil, argError("a market filter is required")
+	}
+	rows, err := catalog.On(r.q).ListInstrumentsByIDs(ctx, sids)
+	if err != nil {
+		return nil, err
+	}
+	listed, err := r.venueListings(ctx, m)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[int32]bool, len(sids))
+	for _, sid := range sids {
+		out[sid] = false
+	}
+	for _, ins := range rows {
+		out[ins.ID] = m.accepts(ins, listed)
+	}
+	return out, nil
+}
+
+// aliasSids are the sids that have an alias from any of the venues.
+func (r *Reader) aliasSids(ctx context.Context, venues []string) (map[int32]bool, error) {
+	if len(venues) == 0 {
+		return nil, nil
+	}
+	out := make(map[int32]bool)
+	for _, venue := range venues {
+		aliases, err := catalog.On(r.q).ListAliases(ctx, venue)
+		if err != nil {
+			return nil, err
+		}
+		for _, a := range aliases {
+			out[a.Sid] = true
+		}
+	}
+	return out, nil
+}
+
 func (m *MarketFilter) venues() []string {
 	var out []string
 	for _, id := range []string{m.ctx.DataVenueID(), m.ctx.TradeVenueID()} {
@@ -136,7 +187,13 @@ func (m *MarketFilter) venues() []string {
 // InstrumentQuery filters and pages the instrument search. Empty fields do not filter; the lists match any of
 // their values. Results are ordered by sid and paged with Cursor.
 type InstrumentQuery struct {
-	Scopes  []string
+	// Scopes match Instrument.Scope: the listing exchange (MIC) of a listed instrument, the venue id of a crypto
+	// or OTC one.
+	Scopes []string
+	// Venues match the venues that carry the instrument: an instrument matches when its Scope is one of them or
+	// one of them is a source of its aliases (Instrument.Venues). A stock listed on XSHG and served by the tushare
+	// venue is found by Scopes ["XSHG"] and by Venues ["tushare"].
+	Venues  []string
 	Assets  []string
 	Kinds   []string
 	Market  *MarketFilter
@@ -197,6 +254,10 @@ func (r *Reader) SearchInstruments(ctx context.Context, q InstrumentQuery) (*Ins
 	if err != nil {
 		return nil, err
 	}
+	onVenues, err := r.aliasSids(ctx, q.Venues)
+	if err != nil {
+		return nil, err
+	}
 	keyword := strings.ToLower(strings.TrimSpace(q.Keyword))
 	var raw map[int32][]string
 	var names map[int32][]catalog.InstrumentName
@@ -210,7 +271,7 @@ func (r *Reader) SearchInstruments(ctx context.Context, q InstrumentQuery) (*Ins
 	}
 	page := &InstrumentPage{Items: []Instrument{}}
 	for _, ins := range rows {
-		if !matchInstrument(ins, q, keyword, listed, raw, names) {
+		if !matchInstrument(ins, q, keyword, listed, onVenues, raw, names) {
 			continue
 		}
 		page.Total++
@@ -306,19 +367,18 @@ func chooseNames(rows []catalog.InstrumentName, scope string) []Name {
 	return out
 }
 
-func matchInstrument(ins *orm.Instrument, q InstrumentQuery, keyword string, listed map[int32]bool, raw map[int32][]string,
+func matchInstrument(ins *orm.Instrument, q InstrumentQuery, keyword string, listed, onVenues map[int32]bool, raw map[int32][]string,
 	names map[int32][]catalog.InstrumentName) bool {
 	if len(q.Scopes) > 0 && !slices.Contains(q.Scopes, ins.Scope) ||
 		len(q.Assets) > 0 && !slices.Contains(q.Assets, ins.Asset) ||
 		len(q.Kinds) > 0 && !slices.Contains(q.Kinds, ins.Kind) {
 		return false
 	}
-	if q.Market != nil {
-		venues := q.Market.venues()
-		onVenue := listed[ins.ID] || slices.Contains(venues, ins.Scope)
-		if !onVenue || !q.Market.ctx.Accepts(ins.Asset, ins.Kind, ins.Quote, ins.Settle) {
-			return false
-		}
+	if len(q.Venues) > 0 && !onVenues[ins.ID] && !slices.Contains(q.Venues, ins.Scope) {
+		return false
+	}
+	if q.Market != nil && !q.Market.accepts(ins, listed) {
+		return false
 	}
 	if keyword == "" {
 		return true

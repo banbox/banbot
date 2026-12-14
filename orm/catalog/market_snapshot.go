@@ -170,3 +170,16 @@ func historicalMarketType(market *banexg.Market) string {
 		return market.Type
 	}
 }
+
+// EncodeMarketSnapshot is the file content `venues.<venue>.market_snapshot` reads for markets of one venue and
+// market type, and its sha256 (`market_snapshot_sha256`).
+func EncodeMarketSnapshot(venue, marketType string, markets banexg.MarketMap) (data []byte, sum string, err error) {
+	if len(markets) == 0 {
+		return nil, "", fmt.Errorf("no markets to export for venue %s type %s", venue, marketType)
+	}
+	data, err = json.MarshalIndent(historicalMarketSnapshot{Exchange: venue, MarketType: marketType, Markets: markets}, "", " ")
+	if err != nil {
+		return nil, "", err
+	}
+	return data, fmt.Sprintf("%x", sha256.Sum256(data)), nil
+}

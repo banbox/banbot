@@ -19,6 +19,7 @@ type SymbolsOptions struct {
 	cmdkit.ConfigSourceFlags
 	Sid     int32
 	Scopes  []string
+	Venues  []string
 	Market  string
 	Assets  []string
 	Kinds   []string
@@ -30,8 +31,9 @@ type SymbolsOptions struct {
 func (o *SymbolsOptions) Bind(fs *pflag.FlagSet) {
 	o.ConfigSourceFlags.Bind(fs)
 	fs.Int32Var(&o.Sid, "sid", 0, "show the detail of one instrument by sid")
-	fs.StringSliceVar(&o.Scopes, "scope", nil, "scope (listing exchange MIC or venue id); may be repeated")
-	fs.StringSliceVar(&o.Scopes, "exchange", nil, "same as --scope")
+	fs.StringSliceVar(&o.Scopes, "scope", nil, "instrument scope = listing exchange MIC (XSHG, XNAS, XCME ...) for listed stocks/futures, the venue id for crypto and OTC; exact match; may be repeated")
+	fs.StringSliceVar(&o.Scopes, "exchange", nil, "same as --scope: matches the listing exchange of the instrument, not the data venue that serves it (use --venue for that)")
+	fs.StringSliceVar(&o.Venues, "venue", nil, "venue id that carries the instrument: its scope is the venue or the venue has an alias of it (see venues[] of the result); may be repeated")
 	fs.StringVar(&o.Market, "market", "", "configured market label (markets.<label> of the config)")
 	fs.StringSliceVar(&o.Assets, "asset", nil, "asset class: crypto, stock, etf, index, future, forex, cfd or bond; may be repeated")
 	fs.StringSliceVar(&o.Kinds, "kind", nil, "contract form: spot, perp, future or option; may be repeated")
@@ -99,7 +101,7 @@ func NewSymbols() *cobra.Command {
 				}
 				return SymbolDetail{SchemaVersion: readmodel.SchemaVersion, Backend: r.Backend(), Instrument: detail}, nil
 			}
-			query := readmodel.InstrumentQuery{Scopes: options.Scopes, Assets: options.Assets, Kinds: options.Kinds,
+			query := readmodel.InstrumentQuery{Scopes: options.Scopes, Venues: options.Venues, Assets: options.Assets, Kinds: options.Kinds,
 				Keyword: options.Keyword, Cursor: options.Cursor, Limit: options.Limit}
 			if options.Market != "" {
 				filter, err := readmodel.NewMarketFilter(options.Market, cfg.Markets[options.Market])

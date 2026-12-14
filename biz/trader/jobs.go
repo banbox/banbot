@@ -37,6 +37,12 @@ func RefreshJobs(deps *biz.RuntimeDeps, symbols *catalog.Catalog, pairs []*orm.I
 	if err != nil {
 		return nil, err
 	}
+	if deps.Core.IsBacktest() {
+		// a back-test whose pairs the K-line score all removed fails here with the scores, not later with "no pairs to run"
+		if rep := deps.Strategies.TfScoreReport(); rep.NoPairsToRun() {
+			return nil, rep.Error()
+		}
+	}
 	if len(accOds) > 0 {
 		for acc := range orders.ExecutionMapKeys(accOds, deps) {
 			odList := accOds[acc]
