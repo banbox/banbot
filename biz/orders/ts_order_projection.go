@@ -299,21 +299,7 @@ func (m *TSOrderMgr) pollOwned(restore bool) error {
 				}
 			}
 		}
-		// The settle of a page without news changes nothing: it takes the lock without marking the journal and
-		// marks each mutation it makes itself (settlePageLocked and what it calls, audited one by one).
-		m.Mu.LockClean()
-		endDeliveries, err := m.settlePageLocked(page, pg.records, restore)
-		if err != nil {
-			m.Mu.Unlock()
-			return err
-		}
-		if len(endDeliveries) > 0 {
-			err = m.saveLocked() // deliveries follow: a persist point
-		} else {
-			err = m.saveIfChangedLocked()
-		}
-		cursor := m.Journal.Cursor
-		m.Mu.Unlock()
+		endDeliveries, cursor, err := m.settleAndSavePage(page, pg.records, restore)
 		if err != nil {
 			return err
 		}
@@ -561,6 +547,26 @@ func (m *TSOrderMgr) foldLotLocked(event exacct.CommittedEvent, key exacct.TimeS
 	return out, nil
 }
 
+// settleAndSavePage is the end of a projection page: the settle, then the save. The settle of a page without news
+// changes nothing, so it takes the lock without marking the journal and marks each mutation it makes itself
+// (settlePageLocked and what it calls, audited one by one). A page that ended entries has callbacks to deliver, so
+// its save is a persist point; otherwise the save is skipped when nothing was marked. It returns the journal's
+// cursor, read under the lock, for the acknowledgement to the owner.
+func (m *TSOrderMgr) settleAndSavePage(page exacct.TimeSeriesProjectionPage, records map[string]exacct.TimeSeriesProjectionRecord, restore bool) ([]hubOrderDelivery, int64, error) {
+	m.Mu.LockClean()
+	defer m.Mu.Unlock()
+	endDeliveries, err := m.settlePageLocked(page, records, restore)
+	if err != nil {
+		return nil, 0, err
+	}
+	if len(endDeliveries) > 0 {
+		err = m.saveLocked() // deliveries follow: a persist point
+	} else {
+		err = m.saveIfChangedLocked()
+	}
+	return endDeliveries, m.Journal.Cursor, err
+}
+
 // settlePageLocked runs once the page's events were folded: it installs the owner's latest definitions, reconciles
 // ladders/OCO groups, rebuilds every lot's latest view and reports the entries that ended. The caller holds m.mu.
 func (m *TSOrderMgr) settlePageLocked(page exacct.TimeSeriesProjectionPage, records map[string]exacct.TimeSeriesProjectionRecord, restore bool) ([]hubOrderDelivery, error) {
@@ -641,8 +647,8 @@ func (m *TSOrderMgr) settlePageLocked(page exacct.TimeSeriesProjectionPage, reco
 	}
 	if len(endDeliveries) > 0 {
 		sort.Slice(endDeliveries, func(i, j int) bool { return endDeliveries[i].ID < endDeliveries[j].ID })
+		// (the page's save is a persist point whenever deliveries are returned: settleAndSavePage)
 		m.Journal.PendingDeliveries = append(m.Journal.PendingDeliveries, endDeliveries...)
-		m.markDirtyLocked()
 	}
 	m.publishJobsLocked()
 	if page.Reconciled {
@@ -840,7 +846,7 @@ func (m *TSOrderMgr) deliver(d hubOrderDelivery) {
 		}
 	}
 
-	m.Mu.Lock()
+	m.Mu.LockClean() // reads the job table only
 	job := m.jobOfOrderLocked(d.Order)
 	m.Mu.Unlock()
 	fn := func() {
@@ -1024,7 +1030,7 @@ func (m *TSOrderMgr) viewLocked(lot *HubProjectedLot, latest bool) (*ormo.InOutO
 
 // PublishJobs hands the open orders to the bound jobs (see reconcileRolls).
 func (m *TSOrderMgr) PublishJobs() {
-	m.Mu.Lock()
+	m.Mu.LockClean() // reads the job table and the order store; writes the jobs' projected orders, not the journal
 	defer m.Mu.Unlock()
 	m.publishJobsLocked()
 }
