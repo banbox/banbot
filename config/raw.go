@@ -42,6 +42,7 @@ type Raw struct {
 	warnings             []string
 	issues               []Issue  // non-fatal findings of the layers (secret_in_user_config)
 	scrub                envScrub // values ${VAR} expansion substituted: never echoed by a message
+	envLiteral           bool     // parsed with EnvKeepLiteral: ${VAR} text was kept, the configuration cannot run
 }
 
 // LoadRaw reads and merges the configuration sources named by args (default files, --config files, inline
@@ -281,7 +282,7 @@ func parseRawLayers(raws [][]byte, paths []string, userLevel []bool, lenient boo
 			return nil, errs.New(core.ErrBadConfig, NewIssue(CodeAccountUnknown, "execution.accounts."+name, "execution.accounts.%s refers to an unknown account", name))
 		}
 	}
-	return &Raw{fields: cloneStringMap(merged), origins: origins, llm: llmMerged, lenient: lenient, warnings: scrub.texts(warnings), issues: issues, scrub: scrub}, nil
+	return &Raw{fields: cloneStringMap(merged), origins: origins, llm: llmMerged, lenient: lenient, warnings: scrub.texts(warnings), issues: issues, scrub: scrub, envLiteral: env.mode == envKeep}, nil
 }
 
 func joinPath(parent, key string) string {
