@@ -38,6 +38,9 @@ type Capabilities struct {
 type Evidence struct {
 	E2E   []string `json:"e2e"`
 	Rules []string `json:"rules"`
+	// Paper names the tests that run the market through the paper (simulated venue) account path; they do not
+	// change the maturity and do not cover a real broker's order placement.
+	Paper []string `json:"paper"`
 }
 
 // ListProfiles describes every embedded rule profile, ordered by name.
@@ -85,7 +88,7 @@ func profileView(r *rule.Resolver, name string) *ProfileView {
 	}
 	if c := info.Capabilities; c != nil {
 		v.Capabilities = &Capabilities{AdjFactors: c.AdjFactors, Continuous: c.Continuous, Options: c.Options, Fundamentals: c.Fundamentals,
-			Maturity: c.Maturity(), Evidence: Evidence{E2E: nonNil(c.Evidence.E2E), Rules: nonNil(c.Evidence.Rules)}}
+			Maturity: c.Maturity(), Evidence: Evidence{E2E: nonNil(c.Evidence.E2E), Rules: nonNil(c.Evidence.Rules), Paper: nonNil(c.Evidence.Paper)}}
 	}
 	return v
 }

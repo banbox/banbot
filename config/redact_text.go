@@ -28,7 +28,14 @@ import (
 //
 // A ${VAR} placeholder holds no secret and is kept: a redacted value that consists of placeholders stays as they
 // are (a default after `:-` is replaced), a mixed value keeps its placeholders between "<redacted>" markers.
-// Comments and key order are kept; the output is YAML.
+// Only values are masked: key names, key order, nesting (maps, lists, lists of maps, flow style), anchors and
+// aliases, and comments are kept, so the output parses to the same key paths as the input. A comment that holds a
+// `key: value` line with a credential key (a commented-out setting) is masked like the setting itself. A value
+// that is an alias to a credential masks the anchored value too.
+//
+// Text that does not parse as YAML is redacted by a structural line pass (redactLines) that tracks nesting by
+// indentation and masks every line below a credential key or block, so it fails closed: the input is never
+// returned as is (except text without any key line or credential-like value).
 func RedactConfigText(text string) string {
 	dec := yaml.NewDecoder(strings.NewReader(text))
 	var docs []*yaml.Node
@@ -44,13 +51,13 @@ func RedactConfigText(text string) string {
 		docs = append(docs, &doc)
 	}
 	if len(docs) == 0 {
-		return text
+		return redactLines(text)
 	}
 	var out bytes.Buffer
 	enc := yaml.NewEncoder(&out)
 	enc.SetIndent(2)
 	for _, doc := range docs {
-		redactNode(doc, nil, false)
+		redactNode(doc, nil)
 		if err := enc.Encode(doc); err != nil {
 			return redactLines(text)
 		}
@@ -67,7 +74,7 @@ var (
 	userinfoPattern = regexp.MustCompile(`(?i)[a-z][a-z0-9+.-]*://[^\s/@:]*:[^\s/@]+@`)
 )
 
-// redactBlockKeys are the keys whose whole subtree is redacted, keyed by their path from the document root
+// redactBlockPaths are the keys whose whole subtree is redacted, keyed by their path from the document root
 // ("*" matches one map key).
 var redactBlockPaths = [][]string{
 	{"mail"}, {"venues"}, {"accounts", "*", "prod"}, {"accounts", "*", "test"}, {"markets", "*", "options"},
@@ -102,51 +109,63 @@ func dsnKey(key string) bool {
 	return k == "dsn" || strings.HasSuffix(k, "_dsn") || strings.Contains(k, "webhook")
 }
 
-func redactNode(n *yaml.Node, path []string, all bool) {
+// secretChild reports whether the value of key under the mapping at path is redacted as a whole (a credential key,
+// a DSN or webhook, a credential block, a channel credential or a database URL).
+func secretChild(path []string, key string) bool {
+	child := append(path[:len(path):len(path)], key)
+	inChannel := len(path) > 0 && pathIs(path[:len(path)-1], channelPaths)
+	return secretKeyName(key) || dsnKey(key) || pathIs(child, redactBlockPaths) ||
+		inChannel && channelSecretKey(key) ||
+		len(child) == 2 && child[0] == "database" && (key == "url" || key == "sid_registry_url")
+}
+
+func redactNode(n *yaml.Node, path []string) {
+	redactComments(n)
 	switch n.Kind {
-	case yaml.DocumentNode:
+	case yaml.DocumentNode, yaml.SequenceNode:
 		for _, c := range n.Content {
-			redactNode(c, path, all)
-		}
-	case yaml.SequenceNode:
-		for _, c := range n.Content {
-			redactNode(c, path, all)
+			redactNode(c, path)
 		}
 	case yaml.MappingNode:
-		inChannel := len(path) > 0 && pathIs(path[:len(path)-1], channelPaths)
 		for i := 0; i+1 < len(n.Content); i += 2 {
-			key, val := n.Content[i].Value, n.Content[i+1]
-			child := append(path[:len(path):len(path)], key)
-			secret := all || secretKeyName(key) || dsnKey(key) || pathIs(child, redactBlockPaths) ||
-				inChannel && channelSecretKey(key) ||
-				len(child) == 2 && child[0] == "database" && (key == "url" || key == "sid_registry_url")
-			if secret {
-				redactSubtree(val)
+			k, val := n.Content[i], n.Content[i+1]
+			redactComments(k)
+			if secretChild(path, k.Value) {
+				redactSubtree(val, map[*yaml.Node]bool{})
 				continue
 			}
-			redactNode(val, child, false)
+			redactNode(val, append(path[:len(path):len(path)], k.Value))
 		}
 	case yaml.ScalarNode:
-		if all {
-			redactScalar(n)
-		} else if userinfoPattern.MatchString(n.Value) {
+		if userinfoPattern.MatchString(n.Value) {
 			redactScalar(n)
 		}
 	}
 }
 
-// redactSubtree redacts every scalar below n (a mapping or sequence value of a secret key hides all it holds).
-func redactSubtree(n *yaml.Node) {
+// redactSubtree masks every scalar value below n (a mapping or sequence value of a secret key hides all it
+// holds). Mapping keys are kept. An alias masks the node it points to.
+func redactSubtree(n *yaml.Node, seen map[*yaml.Node]bool) {
+	if seen[n] {
+		return
+	}
+	seen[n] = true
+	redactComments(n)
 	switch n.Kind {
 	case yaml.ScalarNode:
 		redactScalar(n)
 	case yaml.AliasNode:
+		if n.Alias != nil {
+			redactSubtree(n.Alias, seen)
+		}
+	case yaml.MappingNode:
+		for i := 0; i+1 < len(n.Content); i += 2 {
+			redactComments(n.Content[i])
+			redactSubtree(n.Content[i+1], seen)
+		}
 	default:
 		for _, c := range n.Content {
-			if n.Kind == yaml.MappingNode && c == n.Content[0] {
-				continue
-			}
-			redactSubtree(c)
+			redactSubtree(c, seen)
 		}
 	}
 }
@@ -157,6 +176,49 @@ func redactScalar(n *yaml.Node) {
 	}
 	n.Value = maskKeepingPlaceholders(n.Value)
 	n.Tag, n.Style = "!!str", 0
+}
+
+// redactComments masks credential `key: value` lines inside the comments attached to n.
+func redactComments(n *yaml.Node) {
+	n.HeadComment = redactCommentText(n.HeadComment)
+	n.LineComment = redactCommentText(n.LineComment)
+	n.FootComment = redactCommentText(n.FootComment)
+}
+
+func redactCommentText(c string) string {
+	if c == "" {
+		return c
+	}
+	lines := strings.Split(c, "\n")
+	for i, line := range lines {
+		lines[i] = redactCommentLine(line)
+	}
+	return strings.Join(lines, "\n")
+}
+
+// redactCommentLine masks a comment line (leading `#`) that reads `key: value` with a credential key or value.
+func redactCommentLine(line string) string {
+	body := strings.TrimLeft(line, "# \t")
+	if body == "" {
+		return line
+	}
+	prefix := line[:len(line)-len(body)]
+	if m := lineKeyValue.FindStringSubmatch(body); m != nil {
+		if v := strings.TrimSpace(m[6]); v != "" && lineSecret(m[3], v) {
+			return prefix + m[1] + m[2] + m[3] + m[4] + m[5] + maskKeepingPlaceholders(strings.Trim(v, `"'`))
+		}
+		return line
+	}
+	if userinfoPattern.MatchString(line) {
+		return userinfoPattern.ReplaceAllString(line, "<redacted>@")
+	}
+	return line
+}
+
+// lineSecret reports whether a `key: value` line outside any known structure is redacted by key name or value.
+func lineSecret(key, value string) bool {
+	return secretKeyName(key) || dsnKey(key) || channelSecretKey(key) && strings.ToLower(key) != "key" ||
+		userinfoPattern.MatchString(value)
 }
 
 // maskKeepingPlaceholders replaces the literal parts of s by "<redacted>" and keeps its ${VAR} placeholders
@@ -186,29 +248,125 @@ func maskKeepingPlaceholders(s string) string {
 	return b.String()
 }
 
-var lineKeyValue = regexp.MustCompile(`^(\s*(?:-\s+)?)(["']?)([^\s:#"'][^:#"']*?)(["']?)(\s*:\s*)(.*)$`)
+var lineKeyValue = regexp.MustCompile(`^(\s*(?:-\s+)*)(["']?)([^\s:#"'\-][^:#"']*?|-[^\s:#"'][^:#"']*?)(["']?)(\s*:(?:\s+|$))(.*)$`)
 
-// redactLines redacts a document that does not parse as YAML, line by line: the value of a `key: value` line whose
-// key names a credential, a DSN or a webhook, and any value that embeds `user:password@` credentials. Blocks cannot
-// be recognised without structure, so a key holding a nested block redacts its first line only; the nested keys are
-// judged by their own names.
+// flowPair matches a `key: value` pair inside a flow mapping on one line.
+var flowPair = regexp.MustCompile(`([A-Za-z0-9_.\-]+)(\s*:\s*)([^,{}\[\]]+)`)
+
+type lineFrame struct {
+	indent int
+	key    string
+}
+
+// redactLines redacts a document that does not parse as YAML, line by line, and fails closed: nesting is tracked by
+// indentation, the value of a `key: value` line whose key names a credential, a DSN or a webhook (under the same
+// rules as the parsed path) is masked, and so is every line nested below such a key or below a credential block
+// (a continuation of a multi-line, folded or flow value included); keys are kept. Any value that embeds
+// `user:password@` credentials is masked, and so are credential pairs of a flow mapping on one line.
 func redactLines(text string) string {
 	lines := strings.Split(text, "\n")
+	var stack []lineFrame
+	maskBelow := -1 // lines indented deeper than this belong to a masked value
 	for i, line := range lines {
+		cr := ""
+		if strings.HasSuffix(line, "\r") {
+			line, cr = line[:len(line)-1], "\r"
+		}
+		trimmed := strings.TrimSpace(line)
+		indent := len(line) - len(strings.TrimLeft(line, " \t"))
+		if trimmed == "" {
+			lines[i] += ""
+			continue
+		}
+		if maskBelow >= 0 {
+			if indent > maskBelow {
+				lines[i] = maskLine(line, trimmed, indent) + cr
+				continue
+			}
+			maskBelow = -1
+		}
+		if strings.HasPrefix(trimmed, "#") {
+			lines[i] = redactCommentLine(line) + cr
+			continue
+		}
 		m := lineKeyValue.FindStringSubmatch(line)
 		if m == nil {
-			if userinfoPattern.MatchString(line) {
-				lines[i] = userinfoPattern.ReplaceAllString(line, "<redacted>@")
-			}
+			lines[i] = redactLooseLine(line) + cr
 			continue
 		}
 		key, value := m[3], strings.TrimSpace(m[6])
-		if value == "" || strings.HasPrefix(value, "#") {
+		keyIndent := len(m[1])
+		for len(stack) > 0 && stack[len(stack)-1].indent >= keyIndent {
+			stack = stack[:len(stack)-1]
+		}
+		path := make([]string, len(stack))
+		for j, f := range stack {
+			path[j] = f.key
+		}
+		if secretChild(path, key) || lineSecret(key, value) && value != "" && !strings.HasPrefix(value, "#") {
+			if value != "" && !strings.HasPrefix(value, "#") {
+				value = maskKeepingPlaceholders(strings.Trim(value, `"'`))
+			}
+			lines[i] = m[1] + m[2] + key + m[4] + m[5] + value + cr
+			maskBelow = keyIndent
 			continue
 		}
-		if secretKeyName(key) || dsnKey(key) || channelSecretKey(key) && strings.ToLower(key) != "key" || userinfoPattern.MatchString(value) {
-			lines[i] = m[1] + m[2] + key + m[4] + m[5] + maskKeepingPlaceholders(strings.Trim(value, `"'`))
+		if value == "" || strings.HasPrefix(value, "#") {
+			stack = append(stack, lineFrame{keyIndent, key})
+		} else if strings.ContainsAny(value[:1], "{[") {
+			lines[i] = m[1] + m[2] + key + m[4] + m[5] + redactFlow(m[6]) + cr
 		}
 	}
 	return strings.Join(lines, "\n")
+}
+
+// maskLine masks one line below a masked key: `key: value` keeps its key, `- item` keeps the dash, anything else
+// (a continuation line) is replaced.
+func maskLine(line, trimmed string, indent int) string {
+	lead := line[:indent]
+	if strings.HasPrefix(trimmed, "#") {
+		return lead + "# " + redactedValue
+	}
+	if m := lineKeyValue.FindStringSubmatch(line); m != nil {
+		if v := strings.TrimSpace(m[6]); v != "" {
+			return m[1] + m[2] + m[3] + m[4] + m[5] + maskKeepingPlaceholders(strings.Trim(v, `"'`))
+		}
+		return line
+	}
+	dash := ""
+	for strings.HasPrefix(trimmed, "- ") || trimmed == "-" {
+		dash += "- "
+		trimmed = strings.TrimSpace(strings.TrimPrefix(trimmed, "-"))
+	}
+	if trimmed == "" {
+		return lead + strings.TrimRight(dash, " ")
+	}
+	return lead + dash + maskKeepingPlaceholders(strings.Trim(trimmed, `"'`))
+}
+
+// redactLooseLine handles a line that is not `key: value` (a list item, a continuation): embedded credentials and
+// credential pairs of a flow mapping are masked.
+func redactLooseLine(line string) string {
+	if strings.ContainsAny(line, "{") {
+		line = redactFlow(line)
+	}
+	if userinfoPattern.MatchString(line) {
+		line = userinfoPattern.ReplaceAllString(line, "<redacted>@")
+	}
+	return line
+}
+
+// redactFlow masks the credential pairs and embedded credentials of the flow collections on one line.
+func redactFlow(s string) string {
+	s = flowPair.ReplaceAllStringFunc(s, func(pair string) string {
+		m := flowPair.FindStringSubmatch(pair)
+		if lineSecret(m[1], strings.TrimSpace(m[3])) {
+			return m[1] + m[2] + maskKeepingPlaceholders(strings.Trim(strings.TrimSpace(m[3]), `"'`))
+		}
+		return pair
+	})
+	if userinfoPattern.MatchString(s) {
+		s = userinfoPattern.ReplaceAllString(s, "<redacted>@")
+	}
+	return s
 }

@@ -33,7 +33,8 @@ var envNamePattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 // EnvPolicy decides what a ${VAR} reference in configuration text may read. The zero value disables
 // expansion: a reference is the typed issue env_expand_disabled (fatal when the field survives the layer
 // merge). A command line chooses EnvExpandAll; a host that parses configuration it did not write (a web
-// service validating user submissions) keeps the zero value or supplies EnvAllow / EnvLookup.
+// service validating user submissions) keeps the zero value or supplies EnvAllow / EnvLookup. A host that only
+// stores and redisplays configurations (it never runs them) chooses EnvKeepLiteral.
 type EnvPolicy struct {
 	mode   envMode
 	lookup func(name string) (string, bool)
@@ -45,6 +46,7 @@ const (
 	envDisabled envMode = iota
 	envAll
 	envFunc
+	envKeep
 )
 
 // EnvDisabled is the zero policy: ${VAR} references are rejected with env_expand_disabled.
@@ -77,8 +79,16 @@ func EnvLookup(fn func(name string) (string, bool)) EnvPolicy {
 	return EnvPolicy{mode: envFunc, lookup: fn}
 }
 
+// EnvKeepLiteral parses a reference as plain text: `${VAR}`, `${VAR:-x}` and `$${` stay in the value exactly as
+// written, raise no issue and read no variable. It is for hosts that store and redisplay configurations they never
+// run. The resulting Spec is marked (Spec.EnvLiteral): its placeholder text is not a value, so ForRuntime refuses
+// it with env_literal_not_runnable, and the YAML it writes (MarshalYAML, EffectiveYAML) keeps the placeholders
+// unescaped. A field typed other than string (`port: ${PORT}`) holds text and fails or warns like any other text
+// of the wrong type. Never use it for a configuration that will run.
+func EnvKeepLiteral() EnvPolicy { return EnvPolicy{mode: envKeep} }
+
 // Enabled reports whether the policy expands any reference.
-func (p EnvPolicy) Enabled() bool { return p.mode != envDisabled }
+func (p EnvPolicy) Enabled() bool { return p.mode == envAll || p.mode == envFunc }
 
 func (p EnvPolicy) get(name string) string {
 	switch p.mode {
@@ -102,7 +112,7 @@ type envRef struct {
 //
 // used lists the variable values that were substituted (never the defaults written in the text).
 func expandEnvText(s string, policy EnvPolicy) (text string, problems []envRef, used []string) {
-	if !strings.Contains(s, "$") {
+	if !strings.Contains(s, "$") || policy.mode == envKeep {
 		return s, nil, nil
 	}
 	var out strings.Builder
@@ -179,6 +189,13 @@ func expandLayerEnv(raw []byte, policy EnvPolicy) (layer map[string]any, envPath
 			envValues = append(envValues, used...)
 			for _, p := range problems {
 				issues = append(issues, Issue{Code: p.code, Field: path, Message: path + ": " + p.msg, Severity: SeverityError})
+			}
+			if policy.mode == envKeep {
+				// a placeholder is not a literal credential
+				if envPlaceholder.MatchString(strings.ReplaceAll(n.Value, "$${", "")) {
+					envPaths[path] = true
+				}
+				return
 			}
 			if value == n.Value {
 				return

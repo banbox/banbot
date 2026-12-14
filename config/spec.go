@@ -44,7 +44,13 @@ type Spec struct {
 	warnings []string // stored snapshots: what the lenient parse tolerated
 	issues   []Issue  // non-fatal findings of the source layers, see LayerIssues
 	scrub    envScrub // values ${VAR} expansion substituted: SecretValues lists them
+
+	envLiteral bool // parsed with EnvKeepLiteral: see EnvLiteral
 }
+
+// EnvLiteral reports whether the spec was parsed with EnvKeepLiteral: its ${VAR} references are kept as text, so
+// the configuration can be shown and stored but not run (ForRuntime refuses it).
+func (s *Spec) EnvLiteral() bool { return s != nil && s.envLiteral }
 
 // Warnings lists the removed or unknown keys and out-of-range values a lenient parse of a stored snapshot
 // tolerated (nil for specs loaded to run). Re-running such a snapshot validates strictly and fails on them.
@@ -198,7 +204,7 @@ func (s *Spec) WithStrategyDir(strategyDir string) *Spec {
 func (s *Spec) with(cfg *Config) *Spec {
 	return &Spec{
 		cfg: cfg, effective: cloneStringMap(s.effective), origins: maps.Clone(s.origins), args: s.args,
-		dataDir: s.dataDir, strategyDir: s.strategyDir, location: s.location, runtime: s.runtime, issues: s.issues, scrub: s.scrub,
+		dataDir: s.dataDir, strategyDir: s.strategyDir, location: s.location, runtime: s.runtime, issues: s.issues, scrub: s.scrub, envLiteral: s.envLiteral,
 	}
 }
 
@@ -258,6 +264,10 @@ func (s *Spec) WithExecutionMode(mode, source string) *Spec {
 func (s *Spec) ForRuntime() (*Spec, *errs.Error) {
 	if s == nil || s.cfg == nil {
 		return nil, errs.NewMsg(core.ErrBadConfig, "Spec is required")
+	}
+	if s.envLiteral {
+		return nil, errs.New(core.ErrBadConfig, NewIssue(CodeEnvLiteralNotRunnable, "",
+			"the configuration was parsed with its ${VAR} references kept as text (EnvKeepLiteral) and cannot run; parse it with an expanding policy"))
 	}
 	if s.runtime {
 		return s, nil
@@ -323,7 +333,16 @@ func (s *Spec) EffectiveYAML(redact bool) ([]byte, error) {
 		redactAccountCredentials(fields["accounts"])
 		redactConfigFields(fields)
 	}
-	return yaml.Marshal(escapeEnvValues(fields))
+	return yaml.Marshal(s.escapeValues(fields))
+}
+
+// escapeValues escapes the "${" of every written string so a loader never expands it; a spec parsed with
+// EnvKeepLiteral holds placeholder text on purpose and writes it as it was read.
+func (s *Spec) escapeValues(fields map[string]any) any {
+	if s.envLiteral {
+		return fields
+	}
+	return escapeEnvValues(fields)
 }
 
 // Hash is the SHA-256 of the redacted effective configuration, computed once.
@@ -494,6 +513,7 @@ func (r *Raw) Spec() (*Spec, *errs.Error) {
 		return nil, r.scrub.err(err)
 	}
 	spec.scrub = r.scrub
+	spec.envLiteral = r.envLiteral
 	spec.warnings = r.scrub.texts(spec.warnings)
 	return spec, nil
 }
@@ -674,7 +694,7 @@ func (s *Spec) MarshalYAML() (any, error) {
 		}
 		fields["accounts"] = accounts
 	}
-	return escapeEnvValues(fields), nil
+	return s.escapeValues(fields), nil
 }
 
 // SpecLenient is Spec for a stored snapshot that is only read (reports, research pages, comparisons): removed and

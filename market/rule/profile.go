@@ -57,6 +57,10 @@ type Capabilities struct {
 type Evidence struct {
 	E2E   []string // end-to-end or equivalence runs of the market on a real database
 	Rules []string // tests that pin the rule values of the profile against their sources
+	// Paper lists tests that run the market through the paper (simulated venue) account path: admission, the
+	// market-state guards of the simulated fills, fees and the ledger. They say nothing about a real broker's
+	// order placement, and they do not change the maturity.
+	Paper []string
 }
 
 // Maturity levels derived from the evidence of a profile.
@@ -84,6 +88,7 @@ func (c *Capabilities) clone() *Capabilities {
 	out := *c
 	out.Evidence.E2E = append([]string(nil), c.Evidence.E2E...)
 	out.Evidence.Rules = append([]string(nil), c.Evidence.Rules...)
+	out.Evidence.Paper = append([]string(nil), c.Evidence.Paper...)
 	return &out
 }
 

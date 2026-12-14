@@ -42,8 +42,15 @@ _ = effective
 | `config.EnvExpandAll()` | 读整个进程环境（命令行行为；只用于操作者自己的文件） |
 | `config.EnvAllow("A", "B")` | 只读列出的变量，其余按未设置 |
 | `config.EnvLookup(func(name string) (string, bool))` | 由调用方决定每个名字的值 |
+| `config.EnvKeepLiteral()` | 把 `${VAR}`、`${VAR:-x}`、`$${` 当作普通文本原样保留，不读变量、不报问题；只用于只存储、重新展示配置而从不运行它的宿主 |
+
+`EnvKeepLiteral()` 解析出的 `Spec` 带标记（`Spec.EnvLiteral()`）：占位符文本不是值，`ForRuntime()`（以及所有运行路径）以 `env_literal_not_runnable` 拒绝它；`EffectiveYAML`/`MarshalYAML` 不再转义 `${`，占位符原样写回。类型不是字符串的字段（`port: ${PORT}`）得到的是文本，与任何类型不符的文本一样报错或在已存快照中降为警告。**不要用它解析要运行的配置**：把 `${API_KEY}` 当作真实密钥字符串运行是危险的，所以运行必须使用能展开的策略。
+
+每个 `env_*` 问题都带字段路径（`Issue.Field`，消息以该路径开头）；`env_var_missing` 与 `env_expand_disabled` 还在消息里写出变量名，`env_var_invalid`（语法不合法）只给字段，不回显引用文本（可能是误写的密钥）。任何情形都不含值。已存快照（`ParseStored`）把同样的问题降为 `Spec.Warnings()` 中的警告，文字相同，前缀为文档名；展开不可用时引用展开为空串。
 
 嵌入 banbot 解析用户提交配置的宿主（站点、校验服务）必须：对用户文本传 `EnvDisabled()` 或 `EnvAllow`/`EnvLookup`，不要传 `EnvExpandAll()`；`UpgradeConfig(raw, env)` 的有效性检查同样按 `env` 读变量，传 `EnvDisabled()` 时所有引用取占位默认值；把返回的 `[]config.Issue`、`*errs.Error`、`Spec.Warnings()` 原样给用户是安全的（展开值已替换为 `***`），但 `EffectiveYAML(false)` 含全部值，对外只给 `EffectiveYAML(true)`。需要让 worker 在执行时展开的配置，把原文交给 worker，不要在宿主展开后转交。
+
+**展示配置原文。** `config.RedactConfigText(text)` 遮蔽配置文本中的凭据后再展示或写日志，输入不必通过校验：只掩取值（凭据键、`mail`/`venues`/`accounts.*.prod|test`/`markets.*.options` 等凭据块、通知渠道凭据、DSN 与 webhook、`user:password@`），键名、键序、嵌套（映射、列表、列表内映射、flow 写法）、锚点与别名、注释都保留，输出是解析结果与输入有相同键路径的合法 YAML；`${VAR}` 占位符保留（`:-默认值` 被掩）；注释里的 `key: 密钥` 行同样被掩；重复调用结果不变。不是合法 YAML 的文本按缩进逐行处理并失败即关闭：凭据键与凭据块之下的所有行（含多行值与 flow 续行）都被掩，原文不会原样返回。
 
 ## Spec API
 
