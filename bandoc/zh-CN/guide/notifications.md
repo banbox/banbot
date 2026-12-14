@@ -100,7 +100,7 @@ signal_push:
 
 ### 消息格式 {#signal_format}
 
-每条消息是一个 JSON 对象（`signal_version` 为 2）。字段只追加不改名：第一组是版本 1 的字段，第二组是版本 2 追加的品种身份字段。
+每条消息是一个 JSON 对象（`signal_version` 为 3）。字段只追加不改名：第一组是版本 1 的字段，其后是版本 2 追加的品种身份字段和版本 3 追加的腿意图字段。
 
 | 字段 | 含义 |
 | --- | --- |
@@ -113,7 +113,8 @@ signal_push:
 | `venue` | 该市场的交易场所 id；市场无经纪账户时为空串 |
 | `asset`、`kind`、`scope` | 资产类别（`crypto`/`stock`/`etf`/`index`/`future`/`forex`/`cfd`/`bond`）、品种类型（`spot`/`perp`/`future`/`option`）、归属范围（上市 MIC 或场所 id） |
 | `base`、`quote`、`multiplier` | 基础货币、计价货币、合约乘数 |
-| `signal_version` | 消息版本，当前为 2；没有此字段的消息是版本 1 |
+| `signal_version` | 消息版本，当前为 3；没有此字段的消息是版本 1 |
+| `is_exit`、`reduce_only`、`position_side` | 引擎在创建该腿时确定的角色（版本 3）：`is_exit` 为 true 表示出场腿（平仓或减仓），入场腿为 false；`reduce_only` 表示该腿只会减少持仓、不会开仓或加仓，目前与 `is_exit` 相同；`position_side` 为 `long` 或 `short`，是该腿所属持仓的方向（对冲模式即交易所持仓方向，单向和现货即订单方向）。现货卖出已持有的多头、单向模式下买入平空、对冲模式下任一方向的平仓腿都是 `is_exit`/`reduce_only`，接收方不必再用 `entry_local_id` 推断；版本 1、2 的消息没有这三个字段，可退回用 `entry_local_id` 是否非空判断 |
 
 品种目录不认识该 `sid` 时，`market`、`venue`、`asset`、`kind`、`scope`、`base`、`quote` 为空，`multiplier` 为 0，`sid` 与 `signal_version` 仍有值。
 

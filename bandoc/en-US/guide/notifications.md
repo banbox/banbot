@@ -100,7 +100,7 @@ signal_push:
 
 ### Message format {#signal_format}
 
-Each message is one JSON object (`signal_version` 2). Fields are only appended, never renamed: the first rows are the version 1 fields, the later rows the instrument identity fields appended in version 2.
+Each message is one JSON object (`signal_version` 3). Fields are only appended, never renamed: the first rows are the version 1 fields, followed by the instrument identity fields appended in version 2 and the leg intent fields appended in version 3.
 
 | Field | Meaning |
 | --- | --- |
@@ -113,7 +113,8 @@ Each message is one JSON object (`signal_version` 2). Fields are only appended, 
 | `venue` | Trading venue id of that market; empty when the market has no broker account |
 | `asset`, `kind`, `scope` | Asset class (`crypto`/`stock`/`etf`/`index`/`future`/`forex`/`cfd`/`bond`), instrument kind (`spot`/`perp`/`future`/`option`), scope (listing MIC or venue id) |
 | `base`, `quote`, `multiplier` | Base currency, quote currency, contract multiplier |
-| `signal_version` | Message version, currently 2; a message without it is version 1 |
+| `signal_version` | Message version, currently 3; a message without it is version 1 |
+| `is_exit`, `reduce_only`, `position_side` | The role the engine gave the leg when it created it (version 3): `is_exit` is true for an exit leg (closes or reduces the position) and false for the entry leg; `reduce_only` means the leg can only reduce the position and never opens or increases it, currently equal to `is_exit`; `position_side` is `long` or `short`, the side of the position the leg belongs to (the venue position side in hedge mode, the order direction in one-way and spot markets). A spot sell of held coins, a buy closing a one-way short and the closing leg of either side in hedge mode are all `is_exit`/`reduce_only`, so a receiver need not infer closes from `entry_local_id`; messages of version 1 and 2 lack these fields and can fall back to a non-empty `entry_local_id` |
 
 When the catalog does not know the `sid`, `market`, `venue`, `asset`, `kind`, `scope`, `base` and `quote` are empty and `multiplier` is 0; `sid` and `signal_version` are still set.
 

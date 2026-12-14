@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"testing"
 
+	"github.com/banbox/banbot/notify"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 )
@@ -160,14 +161,41 @@ func TestSignalOrderMsgGoldenJSON(t *testing.T) {
 		`"max_delay_secs":9,"price":100,"amount":2,"filled":2,"average":101,"cost":202,"fee":0.1,"fee_asset":"USDT",` +
 		`"status":` + strconv.Itoa(int(ormo.OdStatusClosed)) + `,"traded_at":1500,` +
 		`"sid":42,"market":"cn","venue":"binance","asset":"stock","kind":"spot","scope":"XSHG","base":"600000",` +
-		`"quote":"CNY","multiplier":1,"signal_version":2}`
+		`"quote":"CNY","multiplier":1,"signal_version":3,` +
+		`"is_exit":false,"reduce_only":false,"position_side":"long"}`
 	if string(raw) != want {
 		t.Fatalf("json drift:\n got %s\nwant %s", raw, want)
 	}
 	// Unknown instrument: identity fields stay empty, sid and version are still set.
 	bare, _ := NewSignalOrderMsg(od, true, "sec", 9, true)
 	ApplySignalInstrument(bare, nil, "", "")
-	if bare.Sid != 42 || bare.SignalVersion != 2 || bare.Asset != "" || bare.Market != "" {
+	if bare.Sid != 42 || bare.SignalVersion != notify.SignalVersion || bare.Asset != "" || bare.Market != "" {
 		t.Fatalf("bare: %+v", bare)
+	}
+}
+
+// TestSignalOrderMsgLegIntent: the engine states the role of each leg itself; the exit of a short position (a
+// buy in one-way, hedge and margin markets) and the sell of a spot long are both reduce-only exit legs.
+func TestSignalOrderMsgLegIntent(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		short bool
+		side  string // side of the exit leg
+		pos   string
+	}{
+		{"spot_or_oneway_long", false, "sell", "long"},
+		{"oneway_or_hedge_short", true, "buy", "short"},
+	} {
+		od := signalTestOrder()
+		od.Short = tc.short
+		od.Exit.Side = tc.side
+		enter, ok := NewSignalOrderMsg(od, true, "s", 0, true)
+		if !ok || enter.IsExit || enter.ReduceOnly || enter.PositionSide != tc.pos || enter.SignalVersion != 3 {
+			t.Fatalf("%s enter: %+v", tc.name, enter)
+		}
+		exit, ok := NewSignalOrderMsg(od, false, "s", 0, true)
+		if !ok || !exit.IsExit || !exit.ReduceOnly || exit.PositionSide != tc.pos || exit.Side != tc.side {
+			t.Fatalf("%s exit: %+v", tc.name, exit)
+		}
 	}
 }

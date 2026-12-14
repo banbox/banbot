@@ -179,7 +179,9 @@ func NewSignalOrderMsg(od *ormo.InOutOrder, isEnter bool, secret string, maxDela
 	}
 	leg, tag := od.Exit, od.ExitTag
 	localID, entryID := "", ""
+	intent := ormo.ExitIntentOf(od)
 	if isEnter {
+		intent = ormo.EnterIntentOf(od)
 		leg, tag = od.Enter, od.EnterTag
 		localID = SignalEnterLocalID(od)
 	} else {
@@ -225,6 +227,9 @@ func NewSignalOrderMsg(od *ormo.InOutOrder, isEnter bool, secret string, maxDela
 
 		Sid:           od.Sid,
 		SignalVersion: notify.SignalVersion,
+		IsExit:        intent.IsExit,
+		ReduceOnly:    intent.ReduceOnly,
+		PositionSide:  intent.PositionSide,
 	}, true
 }
 
