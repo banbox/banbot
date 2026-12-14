@@ -128,6 +128,19 @@ func (s *TradingState) OrderManagersSnapshot() map[string]accountpkg.IOrderMgr {
 	return result
 }
 
+// RangeOrderManagers calls fn for every registered manager under the registry's read lock and allocates nothing.
+// fn must not call back into the registry or block (use OrderManagersSnapshot for that).
+func (s *TradingState) RangeOrderManagers(fn func(accountpkg.IOrderMgr)) {
+	if s == nil {
+		return
+	}
+	s.registryMu.RLock()
+	for _, manager := range s.orderManagers {
+		fn(manager)
+	}
+	s.registryMu.RUnlock()
+}
+
 // WalletsSnapshot returns a typed copy of the wallet registry.
 func (s *TradingState) WalletsSnapshot() map[string]*accountpkg.VenueBalances {
 	if s == nil {

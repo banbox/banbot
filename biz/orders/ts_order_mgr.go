@@ -93,6 +93,9 @@ type TSOrderMgr struct {
 	callback FnOdCb
 	Mu       sync.Mutex
 	Journal  HubOrderJournal
+	// stamp mirrors Journal.Serial/Cursor and counts the sends in flight, so the account reader can read them without
+	// m.Mu: a poll holds Mu while it saves the journal (an fsync) on every tick, which must not look like a command.
+	stamp    orderStamp
 	Jobs     map[TSJobIdentity]*strat.StratJob
 	archiver orderArchiver
 	Pending  map[string]ledger.PendingDefinition
@@ -283,6 +286,7 @@ func (m *TSOrderMgr) loadJournal(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	m.stamp.publish(m.Journal.Serial, m.Journal.Cursor)
 	return fresh, nil
 }
 
@@ -449,7 +453,9 @@ func (m *TSOrderMgr) logResend(command *HubFrozenCommand) {
 }
 
 func (m *TSOrderMgr) sendLocked(command *HubFrozenCommand) error {
+	m.stamp.sending.Add(1)
 	results, err := m.callHub(command)
+	m.stamp.sending.Add(-1)
 	return m.finishSendLocked(command, results, err)
 }
 
@@ -578,6 +584,7 @@ func (m *TSOrderMgr) nextSeqLocked(strategy ledger.StrategyID, resume bool) (str
 	}
 	w.Sequence++
 	m.Journal.Serial++
+	m.stamp.publish(m.Journal.Serial, m.Journal.Cursor)
 	return fmt.Sprintf("ts/%s/%d", m.Journal.Session, m.Journal.Serial), w.Lease.Epoch, w.Sequence, nil
 }
 

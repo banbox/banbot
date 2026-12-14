@@ -272,6 +272,7 @@ func (m *TSOrderMgr) pollOwned(restore bool) error {
 				return err
 			}
 			m.Journal.Cursor = event.Checkpoint
+			m.stamp.publish(m.Journal.Serial, m.Journal.Cursor)
 			if !restore {
 				m.Journal.PendingDeliveries = deliveries
 			}
