@@ -193,6 +193,19 @@ func (c *Calendars) calendarStore() calendarsync.CalendarStore {
 	return store
 }
 
+// warnNoCalendar warns once per instrument that a non-crypto instrument names no calendar and trades as always open.
+func (c *Calendars) warnNoCalendar(ins *Instrument) {
+	key := "no-calendar-id:" + ins.Key()
+	c.mu.Lock()
+	seen := c.missing[key]
+	c.missing[key] = true
+	c.mu.Unlock()
+	if !seen {
+		log.Warn("instrument names no calendar id, treating it as always open (sessions and annualDays are guesses)",
+			zap.String("instrument", ins.Key()), zap.String("asset", ins.Asset))
+	}
+}
+
 // lazyLoad reads the stored calendar of an unloaded handle, once per id until BindStore, Set or Ensure.
 func (c *Calendars) lazyLoad(ref *CalRef) {
 	if ref.cal.Load() != nil {
@@ -268,6 +281,9 @@ func (c *Calendars) Ensure(ctx context.Context, need CalendarNeed) *errs.Error {
 	}
 	byID := make(map[string][]*Instrument)
 	for _, ins := range need.Instruments {
+		if ins != nil && ins.CalendarID == "" && ins.CalendarUnresolved() {
+			c.warnNoCalendar(ins)
+		}
 		if ins == nil || Is24x7ID(ins.CalendarID) {
 			continue
 		}
@@ -409,6 +425,27 @@ func (s *Instrument) Calendar() *calendar.Calendar {
 		return calendar.FullDay
 	}
 	return s.cal.Cal()
+}
+
+// CalendarUnresolved reports that Calendar is an always-open guess, not the instrument's calendar: a non-crypto
+// instrument that names no calendar, or one whose named calendar is neither registered nor stored (or has no
+// handle). Crypto instruments without a calendar id and instruments that declare the 24x7 id trade around the
+// clock by definition and are resolved.
+func (s *Instrument) CalendarUnresolved() bool {
+	if s == nil {
+		return false
+	}
+	if s.CalendarID == "" {
+		return s.Asset != "" && s.Asset != banexg.AssetCrypto
+	}
+	if s.CalendarID == calendar.FullDayID {
+		return false
+	}
+	if s.cal == nil {
+		return true
+	}
+	s.cal.Cal() // loads a stored calendar on first use
+	return !s.cal.Loaded()
 }
 
 // CalendarRef returns the handle Calendar reads through (nil = always open).

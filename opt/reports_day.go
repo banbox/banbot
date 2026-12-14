@@ -126,3 +126,46 @@ func fillDayCloses(byDate map[int32]float64, dates []int32) []float64 {
 	}
 	return closes
 }
+
+// Values of BTResult.AnnualDaysSource: where the annualisation factor of Sharpe / Sortino comes from.
+const (
+	// AnnualSourceCalendar: the factor is read from the calendars of the traded instruments (365 for 24x7 ones).
+	AnnualSourceCalendar = "calendar"
+	// AnnualSourceUnresolved: a traded instrument's calendar did not resolve and counted as always open; the
+	// factor may be 365 where the market trades fewer days.
+	AnnualSourceUnresolved = "calendar_unresolved"
+	// AnnualSourceUncovered: the stored calendars cover no date of the last year before the run end; 365.
+	AnnualSourceUncovered = "calendar_uncovered"
+	// AnnualSourceNoOrders: no order traded, so no calendar was read; 365.
+	AnnualSourceNoOrders = "no_orders"
+	// AnnualSourceNoBars: the run replayed no bar; 365.
+	AnnualSourceNoBars = "no_bars"
+)
+
+// unresolvedCalendars lists the instruments of the orders whose calendar is an always-open guess
+// (orm.Instrument.CalendarUnresolved), keyed by calendar id, or by instrument when it names none; an
+// instrument the catalog does not know is listed by its symbol.
+func (d *ReportDeps) unresolvedCalendars(orders []*ormo.InOutOrder) []string {
+	seen := map[string]bool{}
+	var keys []string
+	for _, od := range orders {
+		ins := d.instrumentOf(od)
+		var key string
+		switch {
+		case ins == nil:
+			key = "unknown:" + od.Symbol
+		case !ins.CalendarUnresolved():
+			continue
+		case ins.CalendarID != "":
+			key = ins.CalendarID
+		default:
+			key = ins.Key() + " (no calendar id)"
+		}
+		if !seen[key] {
+			seen[key] = true
+			keys = append(keys, key)
+		}
+	}
+	sort.Strings(keys)
+	return keys
+}
