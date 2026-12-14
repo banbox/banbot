@@ -268,7 +268,7 @@ banexg 将来新增而此处未列的 `OddLot`/`CloseMode`/`Delivery` 取值按�
 
 ### 8. 品种刷新顺序
 
-`RefreshSelection` 对每个策略（没有 `run_policy` 时为一个隐含策略）和该策略所跑的每个市场（`run_policy[].markets`，缺省全部市场）独立决定品种来源，优先级从高到低：
+`RefreshSelection` 读取的策略（`selectionPolicies`）是全部 time_series 策略，加上其他引擎（factor 等）中写了 `pairs` 的策略；没有 time_series 策略时，只在存在顶层池（顶层 `pairs`、市场 `universe` 或 `pairlists`）或没有任何写 `pairs` 的策略时再读一个隐含策略（顶层池），所以只含 factor 策略且各自写 `pairs` 的配置不需要顶层池；`RefreshPairList` 的 `additional` 同样包含这些策略的 `pairs`。它对每个策略（没有 `run_policy` 时为一个隐含策略）和该策略所跑的每个市场（`run_policy[].markets`，缺省全部市场）独立决定品种来源，优先级从高到低：
 
 1. 策略自己的 `pairs`（经 `Catalog.FindMarkets` 在策略的市场内解析，归属本市场的部分；名字写成 `label@symbol` 可指定市场）；
 2. 策略的 `universe`；
