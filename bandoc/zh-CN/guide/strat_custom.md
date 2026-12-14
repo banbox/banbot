@@ -22,7 +22,7 @@ AI助手虽然很方便，但依然会犯错，您必须检查并理解AI输出�
 
 策略项目只应依赖下面这些包；它们的导出名称由 `internal/archtest` 的 `TestSDKImportSetSurface` 固定（快照 `internal/sdkset/sdk_import_set.txt`），变更必须是有意的，并同步更新[策略 API 迁移](./strat_api_migration.md)。
 
-要自动同步白名单，请读取机器可读导出而不是手抄此表：`banbot tool sdk-imports --json` 输出 `{"version":1,"data":{"schema_version":1,"module":"github.com/banbox/banbot","packages":[...]}}`（`--json` 为标准信封；不带时每个包打印一行）。每个包有 `import_path` 与 `mode`：`package`（整个导出面稳定，`symbols` 列出 `{kind, name}`，kind 为 `func`、`type`、`const`、`var` 或 `method`，method 的名字为 `Type.Method`）、`symbols`（只有 `names` 里的顶层名及所列类型的方法稳定，如 `factor/research`：`ComboSpec`、`Equal`；`symbols` 给出完整列表）、或 `module`（由 `go.mod` 固定的其他模块）。数据模型包（`orm`、`orm/ormo`、`orm/fin`、`orm/catalog`）同样是 `symbols` 模式：只列出策略会用到的类型、常量与少数函数，存储、目录、会话类型不在其中。导出与守卫使用同一份定义，不会漂移；只有形状变化时 `schema_version` 才会变。
+要自动同步白名单，请读取机器可读导出而不是手抄此表：`banbot tool sdk-imports --json` 输出 `{"version":1,"data":{"schema_version":1,"module":"github.com/banbox/banbot","packages":[...]}}`（`--json` 为标准信封；不带时每个包打印一行）。每个包有 `import_path` 与 `mode`：`package`（整个导出面稳定，`symbols` 列出 `{kind, name}`，kind 为 `func`、`type`、`const`、`var` 或 `method`，method 的名字为 `Type.Method`）、`symbols`（只有 `names` 里的顶层名及所列类型的方法稳定，如 `factor/portfolio`：`PortfolioSpec`、`TargetPortfolio` 等；`symbols` 给出完整列表）、或 `module`（由 `go.mod` 固定的其他模块）。数据模型包（`orm`、`orm/ormo`、`orm/fin`、`orm/catalog`）同样是 `symbols` 模式：只列出策略会用到的类型、常量与少数函数，存储、目录、会话类型不在其中。导出与守卫使用同一份定义，不会漂移；只有形状变化时 `schema_version` 才会变。
 
 | 包 | 用途 |
 | --- | --- |
@@ -35,9 +35,11 @@ AI助手虽然很方便，但依然会犯错，您必须检查并理解AI输出�
 | `github.com/banbox/banbot/factor/core` | 因子图与会话（别名 `fcore`） |
 | `github.com/banbox/banbot/factor/runner` | 因子定义与运行 API（按符号限定）：`Default()`、`Registry`、`Params`、`Config`、`Run`/`RunMany`、`WriteRunArtifact`、注册函数与结果类型；实盘装配（`NewLive`、纸面/账户 sink、`NewOrmFin`/`NewStorageFin`、`LoadStorageMembership`）不在其中。`Config.Files` 只能由宿主设置；`Run`/`RunMany`/`WriteRunArtifact` 的文件路径限定在数据目录内 |
 | `github.com/banbox/banbot/factor/stat` | 价差、滞回带等引擎无关的统计原语 |
-| `github.com/banbox/banbot/factor/research` | 仅 `ComboSpec`、`Equal`（自定义因子定义的返回值） |
+| `github.com/banbox/banbot/factor/research` | 仅 `ComboSpec`、`Equal`（自定义因子定义的返回值）与 `PortfolioDefinition`（自定义组合构造器 `runner.PortfolioBuilder` 的入参）；研究流水线的其余类型不在其中 |
+| `github.com/banbox/banbot/factor/portfolio` | 仅自定义组合构造器的契约：`PortfolioSpec`、`FrozenBudget`、`PortfolioMode`（`Full`/`Patch`）、`Diagnostic`、`TargetPortfolio`、`NewTargetPortfolio`；组合策略引擎（`PortfolioPolicy`、分配器、止损、`SelectPortfolio` 等）不在其中 |
 | `github.com/banbox/banbot/factor/strategies/statarb` | 配对、篮子、残差统计套利的注册函数（别名 `fstatarb`），首参传 `runner.Default()` |
 | `github.com/banbox/banta`、`github.com/banbox/banta/tav` | 技术指标库（独立模块，版本随 `go.mod` 锁定） |
+| `gonum.org/v1/gonum/floats`、`gonum.org/v1/gonum/floats/scalar`、`gonum.org/v1/gonum/mat`、`gonum.org/v1/gonum/mathext`、`gonum.org/v1/gonum/optimize`、`gonum.org/v1/gonum/stat`、`gonum.org/v1/gonum/stat/distuv` | 数值计算库 gonum 的这几个纯计算子包（`module` 模式，版本随 `go.mod` 锁定）；两半可达性守卫都遍历它们，未发现可达的禁止项。`optimize.NewPrinter` 只写 `os.Stdout`。gonum 的其他子包（`graph`、`lapack`、`blas`、`spatial`、`unit` 等）不在稳定集合，宿主按白名单拒绝 |
 | `github.com/banbox/banexg/log`、`go.uber.org/zap` | 按符号限定的日志：`log.Debug/Info/Warn/Error(msg, zap.String(...)…)`、`log.With/Ctx`，与引擎同一套输出和级别；`zap` 只放行字段构造函数与 `Field`；`log.Setup`/`ReplaceGlobals`/`SetLevel`/`NewOutCapture`、`zap.Config`/`zap.Open`/`zap.ReplaceGlobals` 不在其中（独立模块，版本随 `go.mod` 锁定） |
 | `github.com/banbox/banexg` | 按符号限定：行情与订单词汇的数据类型（`Kline`、`PairTFKline`、`Trade`、`Ticker`、`OrderBook`、`Order`、`Position`、`Market`、`Fee`、`Balances` ……）、`NewOrderBook`/`NewQuoteBook` 和常量族（`OdType*`、`OdSide*`、`OdStatus*`、`PosSide*`、`PosMode*`、`Margin*`、`Market*`、`TimeInForce*`、`PrecMode*`）；交易所句柄与构造函数（`Venue`、`Exchange`、`bex.New`、`exchanges/*`）、网络与 I/O 以及可变包级映射（`DefReqHeaders` 等）不在其中 |
 | `github.com/banbox/banexg/errs` | 按符号限定：`*errs.Error`（`Enter/Exit` 的返回值）、`New*`、`CallStack` 与 `Code*` 常量；可变的 `PrintErr`、`UpdateErrNames` 不在其中 |
@@ -45,6 +47,8 @@ AI助手虽然很方便，但依然会犯错，您必须检查并理解AI输出�
 | `github.com/banbox/banbot/orm/ormo` | 按符号限定：`InOutOrder`（订单回调参数）、`ExitTrigger`、`InOutStatus*`、`OdInfo*` 等；`OrderState`、`Queries` 等存储类型不在其中 |
 | `github.com/banbox/banbot/orm/fin` | 按符号限定：`FinView` 等财报行视图与 `Fin*` 常量；存储类型不在其中 |
 | `github.com/banbox/banbot/orm/catalog` | 仅 `OptionChainQuery`、`OptionContract`；`Catalog` 及其存储不在其中，跨品种引用用 `s.Feeds().Ref` |
+
+`factor/research.PortfolioDefinition` 只含值类型（组合策略配置树、`json.RawMessage`），守卫未发现可达的禁止项，因此与 `factor/portfolio` 的构造器契约一同放行；组合策略引擎（`factor/portfolio` 的其余部分）与研究流水线是引擎内部实现。
 
 其余包（`biz`、`execution`、`runtime`、`opt`、`strat/engine` ……）是引擎内部实现，没有兼容承诺；用到它们的策略在升级时需要自行适配。`strat/engine` 是运行策略的引擎（`State`、`engine.Of(job)`），不是作者接口；作者可用的调仓辅助 `RebalanceBatchWeights` / `InverseVolWeights` 在 `strat` 里。
 

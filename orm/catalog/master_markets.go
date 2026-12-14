@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync/atomic"
 
 	exgvenue "github.com/banbox/banbot/exg/venue"
 
@@ -43,15 +44,41 @@ func UsesStoredMaster(state *Catalog, exchange banexg.Venue, load MarketLoad) bo
 	info := exchange.Info()
 	key := info.ID + "|" + info.MarketType
 	if decided, ok := state.masterVenues.Load(key); ok {
-		return decided.(bool)
+		return decided.(*masterDecision).use
 	}
-	use := len(exchange.GetCurMarkets()) == 0
-	if use {
-		_, err := exchange.LoadMarkets(false, nil)
-		use = err != nil
+	d := &masterDecision{use: len(exchange.GetCurMarkets()) == 0}
+	if d.use {
+		markets, err := exchange.LoadMarkets(false, nil)
+		d.use = err != nil
+		if err == nil {
+			if markets == nil {
+				markets = banexg.MarketMap{}
+			}
+			d.probed.Store(&markets) // the first LoadMarkets of the run reuses what the probe fetched
+		}
 	}
-	state.masterVenues.Store(key, use)
-	return use
+	state.masterVenues.Store(key, d)
+	return d.use
+}
+
+// masterDecision is the memo of UsesStoredMaster for one venue and market type.
+type masterDecision struct {
+	use    bool
+	probed atomic.Pointer[banexg.MarketMap]
+}
+
+// takeProbedMarkets returns, once, the market table the UsesStoredMaster probe loaded from the venue.
+func takeProbedMarkets(state *Catalog, exchange banexg.Venue) banexg.MarketMap {
+	if state == nil || exchange == nil || exchange.Info() == nil {
+		return nil
+	}
+	info := exchange.Info()
+	if decided, ok := state.masterVenues.Load(info.ID + "|" + info.MarketType); ok {
+		if m := decided.(*masterDecision).probed.Swap(nil); m != nil {
+			return *m
+		}
+	}
+	return nil
 }
 
 // MasterFactGap is one stored instrument whose facts are not enough to replay it.

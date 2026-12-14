@@ -178,7 +178,8 @@
               "e2e": [
                 "entry:TestE2EAShares"
               ],
-              "rules": []
+              "rules": [],
+              "paper": []
             }
           }
         }

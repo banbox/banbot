@@ -53,7 +53,12 @@ func LoadMarkets(state *Catalog, exchange banexg.Venue, reload bool, load Market
 	if UsesStoredMaster(state, exchange, load) {
 		return loadStoredMasterMarkets(state, exchange, load)
 	}
-	markets, err := exchange.LoadMarkets(reload, nil)
+	markets, err := banexg.MarketMap(nil), (*errs.Error)(nil)
+	if probed := takeProbedMarkets(state, exchange); probed != nil && !reload {
+		markets = probed
+	} else {
+		markets, err = exchange.LoadMarkets(reload, nil)
+	}
 	if err != nil || len(markets) > 0 || !exchange.IsContract(exInfo.MarketType) {
 		return markets, err
 	}

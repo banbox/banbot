@@ -353,6 +353,10 @@ func reachRootsWith(t *testing.T, extra map[string][]string) *reachWalker {
 		sdk[path] = append(slices.Clone(names), extra[path]...)
 		patterns = append(patterns, path)
 	}
+	for _, path := range sdkset.ExternalModules() {
+		sdk[path] = nil // the whole package
+		patterns = append(patterns, path)
+	}
 	pkgs, err := packages.Load(&packages.Config{Mode: packages.NeedName | packages.NeedTypes | packages.NeedImports | packages.NeedDeps,
 		Dir: filepath.Join("..", "..")}, patterns...)
 	if err != nil {
@@ -365,7 +369,7 @@ func reachRootsWith(t *testing.T, extra map[string][]string) *reachWalker {
 	}
 	w := newReachWalker(sdkset.Module, reachDeny, reachGated, func(path string) bool {
 		return strings.HasPrefix(path, sdkset.Module+"/") || strings.HasPrefix(path, "github.com/banbox/banexg") ||
-			strings.HasPrefix(path, "github.com/banbox/banta")
+			strings.HasPrefix(path, "github.com/banbox/banta") || strings.HasPrefix(path, "gonum.org/v1/gonum/")
 	})
 	w.tokenPkg = "internal/strathooks"
 	w.roots(pkgs, sdk)
@@ -445,6 +449,10 @@ func TestSDKStableSurfaceDoesNotTouchDeniedPackages(t *testing.T) {
 	}
 	for path, names := range sdkset.ExternalSymbols() {
 		sdk[path] = names
+		patterns = append(patterns, path)
+	}
+	for _, path := range sdkset.ExternalModules() {
+		sdk[path] = nil
 		patterns = append(patterns, path)
 	}
 	pkgs, err := packages.Load(&packages.Config{Mode: packages.NeedName | packages.NeedTypes | packages.NeedSyntax |
@@ -577,6 +585,35 @@ func TestReachWalkerFindsEveryShape(t *testing.T) {
 	for _, k := range got {
 		if strings.Contains(k, "Hidden") || strings.Contains(k, "NewKernel") || strings.Contains(k, "Kernel.Conn") || strings.Contains(k, "Safe") {
 			t.Errorf("the walker reported a clean shape: %q", k)
+		}
+	}
+}
+
+// The external modules of the stable set (banta, the numeric gonum packages) are listed as a whole, so the guard
+// must really have loaded and walked them: both halves of the guard cover them (reachRootsWith, the ambient scan),
+// and the walk enters their types. A module that stopped being pure (a value reaching a denied type, an exported
+// body calling a denied package) fails TestSDKReachabilityDenyList / TestSDKStableSurfaceDoesNotTouchDeniedPackages.
+func TestSDKExternalModulesAreClean(t *testing.T) {
+	w := reachRoots(t)
+	for _, path := range sdkset.ExternalModules() {
+		found := false
+		for k := range w.reached {
+			if strings.HasPrefix(k, path+".") {
+				found = true
+				break
+			}
+		}
+		// packages of plain functions (floats, mathext) define no named types for the walk to enter
+		typed := strings.HasSuffix(path, "/mat") || strings.HasSuffix(path, "/optimize") || strings.HasSuffix(path, "/distuv")
+		if !found && typed {
+			t.Errorf("the reachability walk never entered %s", path)
+		}
+	}
+	for k, why := range w.findings {
+		for _, path := range sdkset.ExternalModules() {
+			if strings.HasPrefix(k, path+".") {
+				t.Errorf("external module %s reaches a denied capability: %s  # %s", path, k, why)
+			}
 		}
 	}
 }

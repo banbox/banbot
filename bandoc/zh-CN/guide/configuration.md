@@ -57,6 +57,7 @@ bot backtest --datadir /path/to/data --no-default --config experiment.yml
 | --- | --- | --- |
 | 全部展开（`config.EnvExpandAll()`） | 命令行（默认）、Web 服务自己的 `--config` 文件 | 读整个进程环境 |
 | 禁用（`config.EnvDisabled()`，零值） | 解析不是自己写的配置的宿主；Web 请求提交的配置（默认）；已存快照 | 每个引用都是错误 `env_expand_disabled`（字段仍被生效层提供时才致命；`$${` 转义仍可用，已存快照解析时降为警告） |
+| 保留原文（`config.EnvKeepLiteral()`） | 只存储、重新展示配置而从不运行它的宿主 | `${VAR}` 作为普通文本原样保留，无问题；得到的 `Spec` 标记为不可运行（`env_literal_not_runnable`），写出时不转义 |
 | 允许名单 / 查询函数（`config.EnvAllow(names...)`、`config.EnvLookup(fn)`） | 只想让用户引用少数变量的宿主 | 只读名单内（或 `fn` 返回）的变量，其余按未设置处理（`env_var_missing` 或取默认值） |
 
 命令行：`--no-env-expand`（所有命令的公共参数，`tool validate-config` 也有）改用「禁用」。Web：`web --env-expand` 让请求提交的配置（编辑器内联文件、草稿、优化请求）也读服务环境，默认关闭；服务自己的 `--config` 与数据目录文件始终展开。写出的有效配置（`EffectiveYAML`、`MarshalYAML`、托管部署的配置）会把字面 `${` 转义为 `$${`，因此在另一个进程中重新加载时不会被再次展开。
