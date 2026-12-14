@@ -1205,6 +1205,11 @@ args=ok,no,no,no
   --dry-run short="" type=bool default="false" hidden=false noopt="true" usage="replay factor and mixed policies with historical input and simulated execution"
   --level short="" type=string default="info" hidden=false noopt="" usage="logging level"
   --live-provider short="" type=string default="" hidden=false noopt="" usage="override the registered factor live binding"
+## banbot tool venues
+use="venues" short="list the venues of the exchange registry with their asset classes, credentials, capabilities and verification" aliases=[] hidden=false runnable=true
+args=ok,no,no,no
+  --json short="" type=bool default="false" hidden=false noopt="true" usage="emit a versioned JSON result on stdout"
+  --venue short="" type=stringSlice default="[]" hidden=false noopt="" usage="only these venues (repeatable)"
   --logfile short="" type=string default="" hidden=false noopt="" usage="log file path"
   --max-pool-size short="" type=int default="0" hidden=false noopt="" usage="maximum database pool size"
   --mem-profile short="" type=bool default="false" hidden=false noopt="true" usage="enable memory profiling"

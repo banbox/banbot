@@ -232,6 +232,7 @@
 ```
 
 `code` 稳定。失败属于配置问题时附带 `detail` 与 `field`：即上文第一个问题的规则码与字段路径。`message` 为单行、不含调用栈、连接串已遮蔽。日志写入 stdout（及 `--logfile`），因此 stderr 上只有这一个 JSON 对象；若同时打印 panic 栈，取**最后一个** JSON 行。不使用 JSON 模式时按 `Error: …` 输出，退出码为 `1`。
+| `tool venues` | `venues[]`（按名称排序，列表永远是数组）：`name display_name asset_classes default_markets role modes{dry_run testnet prod} credentials host_variants capabilities verification verification_scope`。事实全部来自 banexg 注册表（`bex.Describe`、`bex.Find`）：`role` 为 `tradable`（有 `OrderTrader`）或 `data_only`；`modes.dry_run` 为有 `OHLCVFetcher`，`modes.prod` 为 `tradable`，`modes.testnet` 为 `tradable` 且构造器接受 `env: test`；`credentials` 是账户密钥块的 YAML 键（`a\|b` 表示二选一）；`default_markets` 是适配器默认加载的市场类型，不是支持保证；`host_variants` 是 `site`/`env` 可选的命名主机集；`verification` 取 `testnet_verified`、`partly_verified`、`not_verified`、`not_applicable`，`verification_scope` 说明覆盖范围。`--venue NAME`（可重复）只列指定场所，未注册为 `invalid_arguments`。不读配置、数据库和网络。bandoc「多市场」的场所目录表与它逐行相等 |
 
 | 退出码 | 含义 | 错误码 |
 | --- | --- | --- |
