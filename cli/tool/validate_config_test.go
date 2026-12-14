@@ -3,6 +3,7 @@ package tool
 import (
 	"bytes"
 	"encoding/json"
+	"github.com/banbox/banbot/cli/cmdkit"
 	"os"
 	"strings"
 	"testing"
@@ -56,7 +57,7 @@ func TestValidateConfigGolden(t *testing.T) {
 	for _, tc := range validateSamples {
 		got[tc.name] = runValidate(t, tc.yaml, tc.skip)
 	}
-	raw, err := json.MarshalIndent(got, "", "  ")
+	raw, err := json.MarshalIndent(cmdkit.NormalizeEmptyCollections(got), "", "  ")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -241,5 +242,28 @@ func TestValidateConfigNoEnvExpandRejectsReferences(t *testing.T) {
 	}
 	if got := run(); strings.Contains(got, config.CodeEnvExpandDisabled) || strings.Contains(got, "Zq9-leak-Xv7") {
 		t.Fatalf("default expands and still never echoes: %s", got)
+	}
+}
+
+// TestValidateConfigListsAreAlwaysArrays: engines and problems encode as [] (never null) for every --for purpose,
+// including a configuration without any policy.
+func TestValidateConfigListsAreAlwaysArrays(t *testing.T) {
+	for _, purpose := range []string{ValidateForBacktest, ValidateForConfig, ValidateForLive} {
+		for name, body := range map[string]string{"no policies": "base_currency: USDT\n", "bad": "bad_key: 1\n", "unparsable": "[x"} {
+			load := &config.LoadOptions{ConfigData: body, NoDefault: true, Env: config.EnvExpandAll()}
+			raw, err := json.Marshal(ValidateConfigFor(load, purpose, true))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var top map[string]json.RawMessage
+			if err := json.Unmarshal(raw, &top); err != nil {
+				t.Fatal(err)
+			}
+			for _, field := range []string{"engines", "problems"} {
+				if v := string(top[field]); !strings.HasPrefix(v, "[") {
+					t.Errorf("--for %s (%s): %s = %s", purpose, name, field, v)
+				}
+			}
+		}
 	}
 }

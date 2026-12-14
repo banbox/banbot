@@ -121,7 +121,7 @@ func (o *DownOrdersOptions) Bind(fs *pflag.FlagSet) {
 	o.Common.Bind(fs)
 	fs.StringVar(&o.Account, "account", "", "account whose API key will fetch orders")
 	fs.StringVar(&o.Exchange, "exchange", "", "venue identifier; default: the broker of the configuration's only market")
-	fs.StringVar(&o.Market, "market", "", "venue market type: spot, linear, inverse, or option; default: the market's `type`")
+	fs.StringVar(&o.Market, "market", "", "venue market type: spot, linear, inverse, or option; default: the market's type")
 	fs.StringVar(&o.Start, "timestart", "", "start time in a supported time format")
 	fs.StringVar(&o.End, "timeend", "", "end time in a supported time format")
 	fs.StringVar(&o.Pairs, "pairs", "", "comma-separated symbols")

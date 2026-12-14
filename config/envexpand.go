@@ -49,6 +49,22 @@ const (
 	envKeep
 )
 
+// NoEnvExpandFlag is the name, and NoEnvExpandUsage the help text, of the command-line switch every command that
+// loads configuration offers (cmdkit.EnvFlag binds it for the CLI, the web server binds it for itself).
+const (
+	NoEnvExpandFlag  = "no-env-expand"
+	NoEnvExpandUsage = "reject ${VAR} references in the configuration (env_expand_disabled) instead of reading the process environment"
+)
+
+// EnvForCommand is the policy of a command line: references read the process environment (the operator owns the
+// command line, the files and the environment) unless the command was given --no-env-expand.
+func EnvForCommand(noExpand bool) EnvPolicy {
+	if noExpand {
+		return EnvDisabled()
+	}
+	return EnvExpandAll()
+}
+
 // EnvDisabled is the zero policy: ${VAR} references are rejected with env_expand_disabled.
 func EnvDisabled() EnvPolicy { return EnvPolicy{} }
 

@@ -22,18 +22,13 @@ func NewCheckAccount() *cobra.Command {
 	var load config.LoadOptions
 	var source cmdkit.ConfigSourceFlags
 	var account, env string
-	var noEnv bool
 	source.Bind(cmd.Flags())
 	cmd.Flags().StringVar(&load.ConfigData, "config-data", "", "inline YAML config")
 	cmd.Flags().StringVar(&account, "account", "", "check only this account (default: every tradable account)")
 	cmd.Flags().StringVar(&env, "env", "", "environment whose credentials are checked: prod or test (testnet); default follows the configuration env (dry_run accounts have no credentials and are skipped)")
-	cmd.Flags().BoolVar(&noEnv, "no-env-expand", false, "reject ${VAR} references instead of reading them from the process environment")
 	cmdkit.AddJSONQuery(cmd, func(cmd *cobra.Command, _ []string) (any, error) {
 		load.DataDir, load.Configs, load.NoDefault = source.DataDir, config.ArrString(source.Configs), source.NoDefault
-		load.Env = config.EnvExpandAll()
-		if noEnv {
-			load.Env = config.EnvDisabled()
-		}
+		load.Env = source.Env()
 		if env != "" && env != "prod" && env != "test" {
 			return nil, cmdkit.Fail("invalid_arguments", "--env must be prod or test.")
 		}

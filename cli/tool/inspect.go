@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/banbox/banbot/cli/cmdkit"
 	"github.com/banbox/banbot/config"
 	rpc "github.com/banbox/banbot/notify/channel"
 	agentmodel "github.com/banbox/banbot/web/agent/model"
@@ -26,6 +27,7 @@ const inspectMsgType = "inspection"
 func NewInspect() *cobra.Command {
 	var configPath, servicesPath, summaryModel string
 	var once bool
+	var envFlag cmdkit.EnvFlag
 	cmd := &cobra.Command{
 		Use: "inspect", Short: "poll read-only live dashboard diagnostics",
 		Args: cobra.NoArgs,
@@ -38,11 +40,11 @@ func NewInspect() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			services, err := loadInspectServices(servicesPath)
+			services, err := loadInspectServices(servicesPath, envFlag.Env())
 			if err != nil {
 				return err
 			}
-			summarize, err := inspectSummarizer(services, summaryModel)
+			summarize, err := inspectSummarizer(services, summaryModel, envFlag.Env())
 			if err != nil {
 				return err
 			}
@@ -66,6 +68,7 @@ func NewInspect() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&configPath, "config", "", "path to the inspector YAML")
+	envFlag.Bind(cmd.Flags())
 	cmd.Flags().StringVar(&servicesPath, "services-config", "", "optional isolated RPC channel and model YAML")
 	cmd.Flags().StringVar(&summaryModel, "summary-model", "", "optional model for summarizing finding counts")
 	cmd.Flags().BoolVar(&once, "once", false, "take one snapshot per target without sending notifications")
@@ -93,7 +96,7 @@ type inspectServices struct {
 	LLMModels   map[string]*config.LLMModelConfig `yaml:"llm_models"`
 }
 
-func loadInspectServices(path string) (*config.Config, error) {
+func loadInspectServices(path string, env config.EnvPolicy) (*config.Config, error) {
 	cfg := &config.Config{Name: "Banbot Inspector"}
 	if path == "" {
 		return cfg, nil
@@ -110,7 +113,7 @@ func loadInspectServices(path string) (*config.Config, error) {
 	}
 	cfg.RPCChannels, cfg.Mail, cfg.LLMModels = services.RPCChannels, services.Mail, services.LLMModels
 	for _, channel := range cfg.RPCChannels {
-		config.SubstituteEnvValue(channel, config.EnvExpandAll())
+		config.SubstituteEnvValue(channel, env)
 		kind, _ := channel["type"].(string)
 		switch kind {
 		case "wework":
@@ -129,8 +132,8 @@ func loadInspectServices(path string) (*config.Config, error) {
 		channel["msg_types"] = []string{inspectMsgType}
 	}
 	if cfg.Mail != nil {
-		cfg.Mail.Username = config.SubstituteEnvVars(cfg.Mail.Username, config.EnvExpandAll())
-		cfg.Mail.Password = config.SubstituteEnvVars(cfg.Mail.Password, config.EnvExpandAll())
+		cfg.Mail.Username = config.SubstituteEnvVars(cfg.Mail.Username, env)
+		cfg.Mail.Password = config.SubstituteEnvVars(cfg.Mail.Password, env)
 	}
 	cfg.Webhook = map[string]map[string]string{inspectMsgType: {
 		"content": "Banbot inspection: {node} / {account}\nSnapshot: {snapshot_at}\n{finding}: {count}\n{link}",
@@ -165,7 +168,7 @@ func inspectNotifications(cfg *config.Config) (func(inspect.Alert), func(), erro
 	}, session.Close, nil
 }
 
-func inspectSummarizer(cfg *config.Config, name string) (func(context.Context, []inspect.Finding) string, error) {
+func inspectSummarizer(cfg *config.Config, name string, env config.EnvPolicy) (func(context.Context, []inspect.Finding) string, error) {
 	if name == "" {
 		return nil, nil
 	}
@@ -177,7 +180,7 @@ func inspectSummarizer(cfg *config.Config, name string) (func(context.Context, [
 	if selected == nil || !selected.AgentShareTradingData {
 		return nil, errors.New("inspector summary requires agent_share_trading_data on the selected model")
 	}
-	selected.APIKey = config.SubstituteEnvVars(selected.APIKey, config.EnvExpandAll())
+	selected.APIKey = config.SubstituteEnvVars(selected.APIKey, env)
 	model, err := agentmodel.NewToolCallingChatModel(selected)
 	if err != nil {
 		return nil, errors.New("cannot initialize inspector summary model")

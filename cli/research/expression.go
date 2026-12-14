@@ -3,6 +3,7 @@ package research
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"github.com/banbox/banbot/cli/cmdkit"
 	"io"
@@ -48,10 +49,27 @@ func AddExpressionCommands(root *cobra.Command) {
 		var path string
 		command := &cobra.Command{Use: name, Short: "compile a standalone YAML expression spec", Args: cobra.NoArgs}
 		var diagnostics []expr.Diagnostic // located problems of the last compile failure
+		// failure is the one error both output modes report, so a failure has the same code under `--json` and
+		// under `--error-format json`: invalid_arguments without --spec, otherwise invalid_expression. The text
+		// mode names the cause; the JSON envelope keeps to fixed text (a YAML error can quote the input).
+		failure := func(err error, text bool) error {
+			if len(diagnostics) > 0 {
+				msg := "The expression specification does not compile; see error.details.diagnostics."
+				if text {
+					msg = err.Error()
+				}
+				return cmdkit.FailWith("invalid_expression", msg,
+					map[string]any{"schema_version": ExpressionSchemaVersion, "diagnostics": diagnostics})
+			}
+			if text {
+				return cmdkit.Fail("invalid_expression", err.Error())
+			}
+			return cmdkit.Fail("invalid_expression", "Could not read or compile the standalone expression specification.")
+		}
 		compile := func() (any, error) {
 			diagnostics = nil
 			if path == "" {
-				return nil, fmt.Errorf("required flag(s) %q not set", "spec")
+				return nil, cmdkit.Fail("invalid_arguments", "--spec is required.")
 			}
 			file, err := os.Open(path)
 			if err != nil {
@@ -95,21 +113,22 @@ func AddExpressionCommands(root *cobra.Command) {
 		command.RunE = func(cmd *cobra.Command, _ []string) error {
 			data, err := compile()
 			if err != nil {
-				return err
+				var query *cmdkit.QueryError
+				if errors.As(err, &query) {
+					return err
+				}
+				return failure(err, true)
 			}
 			return json.NewEncoder(cmd.OutOrStdout()).Encode(data)
 		}
 		cmdkit.AddJSONQuery(command, func(*cobra.Command, []string) (any, error) {
-			if path == "" {
-				return nil, cmdkit.Fail("invalid_arguments", "--spec is required.")
-			}
 			data, err := compile()
 			if err != nil {
-				if len(diagnostics) > 0 {
-					return nil, cmdkit.FailWith("invalid_expression", "The expression specification does not compile; see error.details.diagnostics.",
-						map[string]any{"schema_version": ExpressionSchemaVersion, "diagnostics": diagnostics})
+				var query *cmdkit.QueryError
+				if errors.As(err, &query) {
+					return nil, err
 				}
-				return nil, cmdkit.Fail("invalid_expression", "Could not read or compile the standalone expression specification.")
+				return nil, failure(err, false)
 			}
 			return data, nil
 		})

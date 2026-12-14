@@ -70,7 +70,7 @@ func BatchDemo(pol *config.RunPolicyConfig) *strat.TradeStrat {
 				},
 			}),
 			OnBatchJobs: func(jobs []*strat.StratJob) {
-				if len(jobs) < 2 || jobs[0].IsWarmUp {
+				if len(jobs) < 2 || jobs[0].IsWarmUp() {
 					return
 				}
 				calcCorrs(jobs, false)
@@ -80,7 +80,7 @@ func BatchDemo(pol *config.RunPolicyConfig) *strat.TradeStrat {
 				for _, job := range jobs {
 					jobList = append(jobList, job.Job)
 				}
-				if len(jobList) < 2 || jobList[0].IsWarmUp {
+				if len(jobList) < 2 || jobList[0].IsWarmUp() {
 					return
 				}
 				calcCorrs(jobList, true)

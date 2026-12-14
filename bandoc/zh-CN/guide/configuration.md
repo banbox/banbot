@@ -60,7 +60,7 @@ bot backtest --datadir /path/to/data --no-default --config experiment.yml
 | 保留原文（`config.EnvKeepLiteral()`） | 只存储、重新展示配置而从不运行它的宿主 | `${VAR}` 作为普通文本原样保留，无问题；得到的 `Spec` 标记为不可运行（`env_literal_not_runnable`），写出时不转义 |
 | 允许名单 / 查询函数（`config.EnvAllow(names...)`、`config.EnvLookup(fn)`） | 只想让用户引用少数变量的宿主 | 只读名单内（或 `fn` 返回）的变量，其余按未设置处理（`env_var_missing` 或取默认值） |
 
-命令行：`--no-env-expand` 改用「禁用」。带公共配置参数的运行类命令（`backtest`、`trade`、`hub`、`optimize`、`bt-opt`、`research`、`kline`/`data`/`series`/`tick`/`live` 的各子命令等）以及 `tool validate-config`、`tool check-account` 有这个参数；只读查询命令（`tool symbols`、`markets`、`bars`、`fx-rates` 等）、`tool db-migrate`、`mcp` 没有，它们读取的配置始终按全部展开。Web：`web --env-expand` 让请求提交的配置（编辑器内联文件、草稿、优化请求）也读服务环境，默认关闭；服务自己的 `--config` 与数据目录文件始终展开。写出的有效配置（`EffectiveYAML`、`MarshalYAML`、托管部署的配置）会把字面 `${` 转义为 `$${`，因此在另一个进程中重新加载时不会被再次展开。
+命令行：`--no-env-expand` 改用「禁用」。每个读取配置（`--config`/`--config-data`）的命令都有这个参数，由 `cmdkit.EnvFlag` 统一提供：运行类命令（`backtest`、`trade`、`hub`、`optimize`、`bt-opt`、`research`、`kline`/`data`/`series`/`tick`/`live` 的各子命令等）、`tool` 下的查询与校验命令（`validate-config`、`check-account`、`symbols`、`markets`、`bars`、`fx-rates`、`inspect`、`config-upgrade`、`db-migrate` 等）、`web` 与 `mcp` 服务（`web` 的该参数只作用于服务自己的 `--config`）。Web：`web --env-expand` 让请求提交的配置（编辑器内联文件、草稿、优化请求）也读服务环境，默认关闭；服务自己的 `--config` 与数据目录文件始终展开。写出的有效配置（`EffectiveYAML`、`MarshalYAML`、托管部署的配置）会把字面 `${` 转义为 `$${`，因此在另一个进程中重新加载时不会被再次展开。
 
 **展开出来的值不会进入任何消息。** 校验错误会引用出错的值（`env must be one of prod, test, dry_run, got "…"`）；值来自 `${VAR}` 时，问题、错误、警告、`tool validate-config` 与 `tool config-upgrade` 的输出里一律替换为 `***`（本字段及其父子字段全部替换，其他字段只替换 4 个字符及以上的值）。
 
@@ -899,10 +899,10 @@ accounts:
 | --- | --- | --- | --- | --- |
 | `rule` | string |  | `lead` / `calendar` / `venue` | 换月表推导规则 |
 | `rank` | integer |  | >= 0 | 跟踪的合约序号 |
-| `lead_days` | integer |  | >= 0 | 到期前多少天换月 |
-| `expiry_days` | integer |  | >= 0 | 到期前多少天平仓 |
+| `lead_days` | integer |  | >= 0 | lead 规则：其他合约的成交量和持仓量都需连续领先多少个交易日才换月（0 即 1） |
+| `expiry_days` | integer |  | >= 0 | 0 为关闭；N > 0 时，持有合约距到期不足 N 个交易日也换到更晚到期的合约 |
 | `guard_days` | integer |  |  | 保护窗口天数 |
-| `close_retry_bars` | integer |  |  | 平仓重试间隔 bar 数 |
+| `close_retry_bars` | integer |  |  | 换月时旧合约平仓失败后，在换月 bar 之后最多再重试多少根 bar（0 即 5，负数不重试） |
 | `on_close_fail` | string |  |  | 平仓失败时的处理 |
 
 #### `accounts.<name>`

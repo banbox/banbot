@@ -11,11 +11,11 @@ func TestInspectSummaryRequiresExplicitModelOptIn(t *testing.T) {
 		"parent": {AgentShareTradingData: true},
 		"child":  {Extend: "parent"},
 	}}
-	summary, err := inspectSummarizer(cfg, "")
+	summary, err := inspectSummarizer(cfg, "", config.EnvExpandAll())
 	if summary != nil || err != nil {
 		t.Fatal("empty model must disable summaries")
 	}
-	summary, err = inspectSummarizer(cfg, "child")
+	summary, err = inspectSummarizer(cfg, "child", config.EnvExpandAll())
 	if summary != nil || err == nil {
 		t.Fatal("child model must explicitly opt in")
 	}

@@ -3,6 +3,7 @@ package tool
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/banbox/banbot/cli/cmdkit"
 	"os"
 	"path/filepath"
 	"strings"
@@ -65,7 +66,7 @@ func TestInstrumentNamesResultGolden(t *testing.T) {
 		Records: 4, Written: 2, Unchanged: 1, Problems: []NameProblem{{Index: 3, Code: NameProblemUnknown, Scope: "XSHG", Symbol: "NOPE", Lang: "zh"},
 			{Index: 4, Code: NameProblemInvalid, Sid: 9}}}
 	empty := InstrumentNamesResult{SchemaVersion: InstrumentNamesSchemaVersion, Backend: "timescale", Source: "user", Applied: true, Records: 1, Written: 1, Problems: []NameProblem{}}
-	raw, err := json.MarshalIndent(map[string]any{"problems": res, "applied": empty}, "", "  ")
+	raw, err := json.MarshalIndent(cmdkit.NormalizeEmptyCollections(map[string]any{"problems": res, "applied": empty}), "", "  ")
 	if err != nil {
 		t.Fatal(err)
 	}

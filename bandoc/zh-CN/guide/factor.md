@@ -17,7 +17,7 @@ Universe 分别声明 investable、reference、tradable、evaluation 和 tracked
 
 `banbot backtest` 和 `banbot trade` 加载一份 `run_policy`，按配置选择时序、因子或混合引擎路径，无需另选因子启动命令。回测模式依次取 `--mode weights|events`、`execution.mode`、默认 `events`；混合回放必须使用 `events`。纯时序任务保留已有回测行为。
 
-因子诊断使用根命令 `research --config strategy.yml`，版本归档使用 `data archive --input records.jsonl --out chunk.gob`，独立表达式使用根命令 `validate --spec formula.yml` / `explain --spec formula.yml`。策略配置统一使用 YAML。
+因子诊断使用根命令 `research --config strategy.yml`，版本归档使用 `data archive --input records.jsonl --out chunk.gob`，独立表达式使用根命令 `validate --spec formula.yml` / `explain --spec formula.yml`（带 `--json` 的输出与失败码 `invalid_expression` 见 [CLI JSON 契约](./cli_json.md#bot-validate-explain-json)）。策略配置统一使用 YAML。
 
 因子或混合配置的 `trade --dry-run` 启动历史 `events` 回放，不是实时行情模拟。所有引擎的实时模拟使用 YAML `env: dry_run`，经 Hub 的持久化 paper 账户执行，并要求 `funding_policy: explicit-zero`。`--live-provider` 仅供含因子策略的 `trade` 覆盖执行来源；纯时序配置通过 YAML 选择。启动步骤见[共享账户与 Hub](./execution.md)。
 

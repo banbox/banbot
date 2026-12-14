@@ -19,7 +19,7 @@ type ConfigUpgradeResult struct {
 }
 
 // UpgradeConfigFile reads an old configuration ("-" is stdin) and upgrades it.
-func UpgradeConfigFile(path string, stdin io.Reader) (*ConfigUpgradeResult, error) {
+func UpgradeConfigFile(path string, stdin io.Reader, env config.EnvPolicy) (*ConfigUpgradeResult, error) {
 	var raw []byte
 	var err error
 	if path == "-" {
@@ -30,7 +30,7 @@ func UpgradeConfigFile(path string, stdin io.Reader) (*ConfigUpgradeResult, erro
 	if err != nil {
 		return nil, cmdkit.Fail("config_unreadable", "Could not read the configuration file.")
 	}
-	out, report, err := config.UpgradeConfig(raw, config.EnvExpandAll())
+	out, report, err := config.UpgradeConfig(raw, env)
 	if err != nil {
 		return nil, cmdkit.Fail("config_not_yaml", "The input is not a YAML mapping.")
 	}
@@ -42,9 +42,11 @@ func UpgradeConfigFile(path string, stdin io.Reader) (*ConfigUpgradeResult, erro
 func NewConfigUpgrade() *cobra.Command {
 	cmd := &cobra.Command{Use: "config-upgrade FILE|-", Short: "upgrade an old configuration YAML to the current shape", Args: cobra.ExactArgs(1)}
 	var out string
+	var envFlag cmdkit.EnvFlag
+	envFlag.Bind(cmd.Flags())
 	cmd.Flags().StringVarP(&out, "out", "o", "", "write the upgraded YAML to this file instead of stdout (never the input file)")
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
-		res, err := UpgradeConfigFile(args[0], cmd.InOrStdin())
+		res, err := UpgradeConfigFile(args[0], cmd.InOrStdin(), envFlag.Env())
 		if err != nil {
 			return err
 		}
@@ -71,7 +73,7 @@ func NewConfigUpgrade() *cobra.Command {
 		return nil
 	}
 	cmdkit.AddJSONQuery(cmd, func(cmd *cobra.Command, args []string) (any, error) {
-		res, err := UpgradeConfigFile(args[0], cmd.InOrStdin())
+		res, err := UpgradeConfigFile(args[0], cmd.InOrStdin(), envFlag.Env())
 		if err != nil {
 			return nil, err
 		}

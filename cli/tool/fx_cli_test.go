@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/banbox/banbot/cli/cmdkit"
 	"os"
 	"path/filepath"
 	"strings"
@@ -33,7 +34,7 @@ func TestFXRatesPayloadGolden(t *testing.T) {
 				{Pair: "EUR/USD", Inverse: true, Stored: 1.1, KnownMS: 1767657600000, Used: 1 / 1.1, From: "USD", To: "EUR"}}},
 			{AtMs: 1767571199999, OK: false, Source: readmodel.FXSourceUnavailable, Legs: []refdata.FXLeg{}}}}},
 	}
-	raw, err := json.MarshalIndent(payloads, "", "  ")
+	raw, err := json.MarshalIndent(cmdkit.NormalizeEmptyCollections(payloads), "", "  ")
 	if err != nil {
 		t.Fatal(err)
 	}

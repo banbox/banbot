@@ -29,7 +29,7 @@ func TestDBMigrateResultGolden(t *testing.T) {
 			{Version: 0, Seq: 1, Kind: storage.StepCreate, Description: "create the missing bar tables"},
 		},
 	}}
-	got, err := json.MarshalIndent(res, "", "  ")
+	got, err := json.MarshalIndent(cmdkit.NormalizeEmptyCollections(res), "", "  ")
 	if err != nil {
 		t.Fatal(err)
 	}

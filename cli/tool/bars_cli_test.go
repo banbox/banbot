@@ -35,7 +35,7 @@ func TestBarsPayloadGolden(t *testing.T) {
 		"factors":       FactorsPayload{SchemaVersion: 1, Backend: "questdb", Sid: 7, Points: []readmodel.AdjustPoint{{StartMs: 1767663000000, Factor: 2, Share: 1}}},
 		"factors_empty": FactorsPayload{SchemaVersion: 1, Backend: "questdb", Sid: 7, Points: []readmodel.AdjustPoint{}},
 	}
-	raw, err := json.MarshalIndent(payloads, "", "  ")
+	raw, err := json.MarshalIndent(cmdkit.NormalizeEmptyCollections(payloads), "", "  ")
 	if err != nil {
 		t.Fatal(err)
 	}

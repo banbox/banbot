@@ -30,7 +30,8 @@ func TestFatalClassificationTable(t *testing.T) {
 	}{
 		{"usage", &UsageError{Err: errors.New("unknown flag: --x")}, "invalid_arguments", ExitUsage, "", ""},
 		{"cobra text", errors.New("unknown command \"x\" for \"banbot\""), "invalid_arguments", ExitUsage, "", ""},
-		{"query", Fail("invalid_artifact", "bad"), "invalid_artifact", 0, "", ""},
+		{"query", Fail("invalid_artifact", "bad"), "invalid_artifact", ExitUsage, "", ""},
+		{"query code in the table", Fail("db_not_found", "x"), "db_not_found", ExitDatabase, "", ""},
 		{"config issue", errs.New(core.ErrBadConfig, issue), "bad_config", ExitConfig, "markets.crypto.venue", "venue_unknown"},
 		{"config code", errs.NewMsg(core.ErrBadConfig, "x"), "bad_config", ExitConfig, "", ""},
 		{"db not found", orm.DBErrorf(orm.ErrNotFound, core.ErrDbReadFail, "no row"), "db_not_found", ExitDatabase, "", ""},
@@ -52,7 +53,7 @@ func TestFatalClassificationTable(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fatal, exit := ClassifyError(tc.err)
-			if fatal.Code != tc.code || exit != tc.exit && tc.exit != 0 || fatal.Field != tc.field || fatal.Detail != tc.detail || fatal.SchemaVersion != 1 {
+			if fatal.Code != tc.code || exit != tc.exit || fatal.Field != tc.field || fatal.Detail != tc.detail || fatal.SchemaVersion != 1 {
 				t.Fatalf("got %+v exit %d", fatal, exit)
 			}
 			if want, ok := FatalCodes[fatal.Code]; ok && want != exit {
@@ -121,6 +122,82 @@ func TestErrorFormatJSONDetection(t *testing.T) {
 	} {
 		if got := ErrorFormatJSON(strings.Fields(args)); got != want {
 			t.Fatalf("%q: got %v", args, got)
+		}
+	}
+}
+
+// TestEveryErrorCodeExitsNonZero walks every code of the table, and a code outside it (a query command's own
+// code such as invalid_config), through ClassifyError: no error may exit 0, and the exit status matches the
+// table in doc/project/08.
+func TestEveryErrorCodeExitsNonZero(t *testing.T) {
+	codes := map[string]bool{"invalid_config": true, "invalid_expression": true, "not_found": true, "": true}
+	for code := range FatalCodes {
+		codes[code] = true
+	}
+	for code := range codes {
+		fatal, exit := ClassifyError(Fail(code, "boom"))
+		if exit < ExitInternal || exit > ExitTrading {
+			t.Errorf("QueryError %q exits %d", code, exit)
+		}
+		if fatal.Code != code {
+			t.Errorf("QueryError %q classified as %q", code, fatal.Code)
+		}
+		if want, ok := FatalCodes[code]; ok && exit != want {
+			t.Errorf("QueryError %q exits %d, table says %d", code, exit, want)
+		}
+		var out bytes.Buffer
+		if got := WriteFatalJSON(&out, Fail(code, "boom")); got != exit || got == 0 {
+			t.Errorf("WriteFatalJSON(%q) = %d, classify says %d", code, got, exit)
+		}
+	}
+	for code, status := range FatalCodes {
+		if status < ExitInternal || status > ExitTrading {
+			t.Errorf("FatalCodes[%q] = %d", code, status)
+		}
+	}
+}
+
+// TestExitCodeTableMatchesDocs parses the exit-code table of doc/project/08 and compares it with FatalCodes.
+func TestExitCodeTableMatchesDocs(t *testing.T) {
+	raw, err := os.ReadFile("../../doc/project/08_entry_opt_web_rpc.md")
+	if err != nil {
+		t.Skipf("doc not available: %v", err)
+	}
+	doc := map[string]int{}
+	inTable := false
+	for _, line := range strings.Split(string(raw), "\n") {
+		if strings.HasPrefix(line, "  | 退出码 | 含义 | 码 |") {
+			inTable = true
+			continue
+		}
+		if !inTable {
+			continue
+		}
+		cells := strings.Split(strings.TrimSpace(line), "|")
+		if len(cells) < 4 {
+			break
+		}
+		status := 0
+		if _, err := fmt.Sscanf(strings.TrimSpace(cells[1]), "%d", &status); err != nil {
+			continue // the separator row
+		}
+		for _, part := range strings.Split(cells[3], "`") {
+			if part = strings.TrimSpace(part); part != "" && part != "、" && !strings.ContainsAny(part, "、") {
+				doc[part] = status
+			}
+		}
+	}
+	if len(doc) == 0 {
+		t.Fatal("exit-code table not found in doc/project/08")
+	}
+	for code, status := range FatalCodes {
+		if got, ok := doc[code]; !ok || got != status {
+			t.Errorf("code %q: doc says %d (listed=%v), FatalCodes says %d", code, got, ok, status)
+		}
+	}
+	for code := range doc {
+		if _, ok := FatalCodes[code]; !ok {
+			t.Errorf("doc lists %q, which is not in FatalCodes", code)
 		}
 	}
 }

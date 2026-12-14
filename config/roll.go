@@ -51,9 +51,9 @@ type RollConfig struct {
 	Rank int `yaml:"rank,omitempty" mapstructure:"rank" schema:"min=0" doc:"Contract rank to follow." doc_zh:"跟踪的合约序号"`
 	// LeadDays: trading days another contract must lead in both volume and open interest before the switch
 	// (default 1).
-	LeadDays int `yaml:"lead_days,omitempty" mapstructure:"lead_days" schema:"min=0" doc:"Days before expiry the roll happens (lead rule)." doc_zh:"到期前多少天换月"`
+	LeadDays int `yaml:"lead_days,omitempty" mapstructure:"lead_days" schema:"min=0" doc:"Lead rule: trading days another contract must lead in both volume and open interest before the roll switches to it (0 = 1)." doc_zh:"lead 规则：其他合约的成交量和持仓量都需连续领先多少个交易日才换月（0 即 1）"`
 	// ExpiryDays > 0 also rolls N trading days before the held contract's expiry.
-	ExpiryDays int `yaml:"expiry_days,omitempty" mapstructure:"expiry_days" schema:"min=0" doc:"Days before expiry positions are closed." doc_zh:"到期前多少天平仓"`
+	ExpiryDays int `yaml:"expiry_days,omitempty" mapstructure:"expiry_days" schema:"min=0" doc:"0 = off. N > 0 also rolls to a later contract once the held contract is within N trading days of its expiry." doc_zh:"0 为关闭；N > 0 时，持有合约距到期不足 N 个交易日也换到更晚到期的合约"`
 	// GuardDays is the expiry safety net: a position still open in a contract GuardDays trading days before its
 	// expiry or later is closed (never left to physical delivery). 0 = DefaultGuardDays, negative = off.
 	GuardDays int `yaml:"guard_days,omitempty" mapstructure:"guard_days" doc:"Guard window in days." doc_zh:"保护窗口天数"`
@@ -65,7 +65,7 @@ type RollConfig struct {
 	// EvtOrderRejected roll_close_deferred). Live and dry-run: the attempt is sent to the venue unless the known
 	// price limits, status and session already say it cannot fill; when the bound is exhausted OnCloseFail decides.
 	// 0 = DefaultCloseRetryBars (5), negative = no retry (the first failed attempt is the last).
-	CloseRetryBars int `yaml:"close_retry_bars,omitempty" mapstructure:"close_retry_bars" doc:"Bars between close retries." doc_zh:"平仓重试间隔 bar 数"`
+	CloseRetryBars int `yaml:"close_retry_bars,omitempty" mapstructure:"close_retry_bars" doc:"How many bars after the roll bar the close of the old contract is retried (0 = 5, negative = no retry)." doc_zh:"换月时旧合约平仓失败后，在换月 bar 之后最多再重试多少根 bar（0 即 5，负数不重试）"`
 	// OnCloseFail (live and dry-run only): OnCloseFailHold (default) or OnCloseFailRetryNextSession.
 	OnCloseFail string `yaml:"on_close_fail,omitempty" mapstructure:"on_close_fail" doc:"Behavior when closing fails." doc_zh:"平仓失败时的处理"`
 }

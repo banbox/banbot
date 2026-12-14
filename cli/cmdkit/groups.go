@@ -120,7 +120,7 @@ const (
 )
 
 func (f *ProgressFlag) Bind(fs *pflag.FlagSet) {
-	fs.StringVar(&f.Prefix, "prg", "", "prefix for text progress lines (`<prefix>: <fraction>`)")
+	fs.StringVar(&f.Prefix, "prg", "", "prefix for text progress lines ('<prefix>: <fraction>')")
 	fs.StringVar(&f.Format, "progress-format", ProgressText, "progress output format: text (needs --prg) or json (JSON lines {schema_version, ts, phase, done, total, pct, message})")
 	fs.IntVar(&f.FD, "progress-fd", 1, "file descriptor the progress lines are written to (1 = stdout, 2 = stderr, or an inherited pipe)")
 }

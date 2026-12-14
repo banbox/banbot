@@ -47,7 +47,7 @@ execution:
   funding_policy: explicit-zero
 ```
 
-纯时序实时入口的预检仍要求 `execution.store` 与发送租约声明，`env: dry_run` 同样要求，缺失会以 `requires a durable live ledger` 拒绝启动；`hub` 和 `trade` 的配置都须含 `time_start`，否则无法启动；Hub 实际账户数据库由主机在 `<datadir>/execution` 下按账户身份选择，机器人不能用 `store` 重定向远端账本。账户覆盖直接写在 `accounts.<账户名>`，例如 `accounts.default.hub_socket`，不要新建嵌套 execution 块。
+纯时序实时入口的预检仍要求 `execution.store` 与发送租约声明，`env: dry_run` 同样要求，缺失会以 `requires a durable live ledger` 拒绝启动；`hub` 和 `trade`（不带 `--dry-run`）实盘启动不要求 `time_start`（回放要求）；Hub 实际账户数据库由主机在 `<datadir>/execution` 下按账户身份选择，机器人不能用 `store` 重定向远端账本。账户覆盖直接写在 `accounts.<账户名>`，例如 `accounts.default.hub_socket`，不要新建嵌套 execution 块。
 
 Hub 配置提供数据库、公共市场及发送租约。账户凭据来自机器人的私有注册请求，Hub 不从自己的 YAML 初始化私有账户，也不把凭据传给公共行情采集器。任意 exchange SDK options 不会继承，依赖其中自定义端点/代理时须单独核查。
 

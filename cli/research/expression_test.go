@@ -3,11 +3,13 @@ package research
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/banbox/banbot/cli/cmdkit"
 	"github.com/spf13/cobra"
 )
 
@@ -129,5 +131,62 @@ func TestValidateJSONGolden(t *testing.T) {
 	want, err := os.ReadFile(path)
 	if err != nil || string(want) != string(got) {
 		t.Fatalf("validate payload changed (err=%v), got:\n%s", err, got)
+	}
+}
+
+// TestExpressionFailureCodeIsTheSameInEveryOutputMode: a user error in the specification carries the same code
+// under `--json` (envelope) and without it (the fatal line of `--error-format json`), with a non-zero exit in both.
+func TestExpressionFailureCodeIsTheSameInEveryOutputMode(t *testing.T) {
+	head := "schema_version: 1\ntimeframe: 1h\nbindings:\n  kline: {source: kline, timeframe: 1h}\noutputs:\n"
+	for _, tc := range []struct{ name, body, code string }{
+		{"unknown function", head + "  alpha: 'nosuch(kline.close)'\n", "invalid_expression"},
+		{"unknown yaml key", head + "  alpha: 'kline.close'\ntypo: 1\n", "invalid_expression"},
+		{"unreadable", "", "invalid_expression"},
+		{"missing spec", "", "invalid_arguments"},
+	} {
+		for _, name := range []string{"validate", "explain"} {
+			args := []string{name}
+			if tc.name != "missing spec" {
+				path := filepath.Join(t.TempDir(), "expression.yml")
+				if tc.name != "unreadable" {
+					if err := os.WriteFile(path, []byte(tc.body), 0600); err != nil {
+						t.Fatal(err)
+					}
+				}
+				args = append(args, "--spec", path)
+			}
+			var codes []string
+			for _, extra := range [][]string{nil, {"--json"}} {
+				cmd := expressionRoot()
+				var out bytes.Buffer
+				cmd.SetOut(&out)
+				cmd.SetErr(&bytes.Buffer{})
+				cmd.SetArgs(append(append([]string{}, args...), extra...))
+				err := cmd.Execute()
+				if err == nil {
+					t.Fatalf("%s %s %v: no error", tc.name, name, extra)
+				}
+				var exit cmdkit.QueryExit
+				if errors.As(err, &exit) {
+					var envelope struct{ Error struct{ Code string } }
+					if err := json.NewDecoder(&out).Decode(&envelope); err != nil {
+						t.Fatalf("%s %s: %v: %s", tc.name, name, err, out.Bytes())
+					}
+					codes = append(codes, envelope.Error.Code)
+					if exit.Code == 0 {
+						t.Fatalf("%s %s: exit 0", tc.name, name)
+					}
+					continue
+				}
+				fatal, status := cmdkit.ClassifyError(err)
+				if status == 0 {
+					t.Fatalf("%s %s %v: exit 0", tc.name, name, extra)
+				}
+				codes = append(codes, fatal.Code)
+			}
+			if codes[0] != tc.code || codes[1] != tc.code {
+				t.Errorf("%s %s: codes %v, want %s in both modes", tc.name, name, codes, tc.code)
+			}
+		}
 	}
 }

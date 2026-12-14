@@ -321,7 +321,7 @@
           "source": "tushare"
         }
       ],
-      "venues": null,
+      "venues": [],
       "margin_rate": 0,
       "max_leverage": 0,
       "maker": 0.0003,
@@ -380,7 +380,7 @@
             "source": "tushare"
           }
         ],
-        "venues": null
+        "venues": []
       }
     ],
     "total": 2,

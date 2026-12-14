@@ -194,3 +194,40 @@ func f(s *strat.StratJob, d float64) {
 		t.Errorf("unused core import kept:\n%s", out)
 	}
 }
+
+// A member read off an indexed job slice is rewritten like the plain form: `jobs[0].IsWarmUp` used to be left
+// as it was, unreported, and the migrated file did not compile.
+func TestIndexedJobMembersAreMigrated(t *testing.T) {
+	src := `package x
+
+import "github.com/banbox/banbot/strat"
+
+func f(jobs []*strat.StratJob, grid [][]*strat.StratJob, other []int) {
+	list := make([]*strat.StratJob, 0, 4)
+	lit := []*strat.StratJob{}
+	var declared []*strat.StratJob
+	_ = jobs[0].IsWarmUp
+	_ = list[1].IsWarmUp
+	_ = lit[0].OrderNum
+	_ = declared[2].LongOrders
+	_ = grid[0][1].IsWarmUp
+	_ = (jobs[0]).IsWarmUp
+	_ = other[0].IsWarmUp
+}
+`
+	out, res, err := MigrateSource("indexed.go", []byte(src))
+	if err != nil || len(res.Skipped) > 0 {
+		t.Fatalf("%v %+v", err, res)
+	}
+	for _, want := range []string{
+		"_ = jobs[0].IsWarmUp()", "_ = list[1].IsWarmUp()", "_ = lit[0].Orders().Count(strat.Both)",
+		"_ = declared[2].Orders().List(strat.Long)", "_ = grid[0][1].IsWarmUp()", "_ = (jobs[0]).IsWarmUp()",
+	} {
+		if !strings.Contains(string(out), want) {
+			t.Errorf("output lacks %s:\n%s", want, out)
+		}
+	}
+	if !strings.Contains(string(out), "_ = other[0].IsWarmUp\n") {
+		t.Errorf("a slice that is not of jobs must stay as it is:\n%s", out)
+	}
+}

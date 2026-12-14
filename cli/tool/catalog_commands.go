@@ -269,7 +269,7 @@ func newSidVerify() *cobra.Command {
 	var mappingPath string
 	cmd := &cobra.Command{Use: "verify", Short: "verify an exported mapping against this database (exit 1 when it differs)", Args: cobra.NoArgs}
 	source.Bind(cmd.Flags())
-	cmd.Flags().StringVar(&mappingPath, "mapping", "", "mapping file written by `tool sid export` (a bare envelope or its data); - reads stdin")
+	cmd.Flags().StringVar(&mappingPath, "mapping", "", "mapping file written by 'tool sid export' (a bare envelope or its data); - reads stdin")
 	cmdkit.AddJSONQuery(cmd, func(cmd *cobra.Command, _ []string) (any, error) {
 		if mappingPath == "" {
 			return nil, cmdkit.Fail("invalid_arguments", "Specify --mapping.")

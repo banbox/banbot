@@ -20,12 +20,14 @@ type ConfigSourceFlags struct {
 	DataDir   string
 	Configs   []string
 	NoDefault bool
+	EnvFlag
 }
 
 func (f *ConfigSourceFlags) Bind(fs *pflag.FlagSet) {
 	fs.StringVar(&f.DataDir, "datadir", "", "path to the data directory")
 	fs.StringArrayVar(&f.Configs, "config", nil, "config path; may be repeated")
 	fs.BoolVar(&f.NoDefault, "no-default", false, "ignore config.yml and config.local.yml")
+	f.EnvFlag.Bind(fs)
 }
 
 // QueryMarket reads the persisted market metadata through a direct database connection, so a query cannot
@@ -45,7 +47,7 @@ func QueryCatalog(ctx context.Context, args *ConfigSourceFlags, read func(contex
 	if pathErr != nil {
 		return nil, pathErr
 	}
-	spec, err := config.ParseSpecFiles(paths, false, config.EnvExpandAll())
+	spec, err := config.ParseSpecFiles(paths, false, args.Env())
 	if err != nil {
 		return nil, Fail("invalid_config", "Could not load configuration. Check the config sources and values.")
 	}

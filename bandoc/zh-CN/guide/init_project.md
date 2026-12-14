@@ -88,7 +88,7 @@ go build -o bot
 ./bot init --datadir /path/to/bandata
 ```
 
-生成的 `config.local.yml` 里，账户 `user1` 的 `prod` 凭据写成 `${BNB_API_KEY}`、`${BNB_API_SECRET}`。这两个环境变量未设置时，`init` 在写完文件后的配置检查，以及之后每条加载配置的命令，都以 `env_var_missing` 失败：只做回测时删除 `accounts.user1.prod` 这三行，实盘则在启动前导出这两个变量（见[凭据与环境变量](./configuration.md#凭据与环境变量)）。
+生成的 `config.local.yml` 不需要任何环境变量：`init` 和之后的 `backtest` 等命令都可直接运行。实盘用的交易所凭据块（`accounts.user1.prod`，值为 `${BNB_API_KEY}`、`${BNB_API_SECRET}`）以注释形式附在文件末尾；做实盘时取消注释并在启动前导出这两个变量，变量未设置时实盘命令会以 `env_var_missing` 拒绝启动（见[凭据与环境变量](./configuration.md#凭据与环境变量)）。
 
 将生成的 `config.local.yml` 中 `run_policy` 设置为 `name: ma:demo`、`engine: time_series` 和 `run_timeframes: [15m]`，并配置钱包、品种与回测时间范围，再执行 `./bot backtest --datadir /path/to/bandata`。Windows 使用 `go build -o bot.exe` 编译，并在 PowerShell 中将 `./bot` 替换为 `.\bot.exe`。
 

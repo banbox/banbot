@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/research"
 	"github.com/banbox/banbot/web/dev"
 	"github.com/banbox/banbot/web/mcp"
@@ -101,6 +102,7 @@ func NewCommand(factory dev.ServerFactory) *cobra.Command {
 	flags.StringVar(&args.DataDir, "datadir", "", "path to the data directory")
 	flags.StringArrayVar((*[]string)(&args.Configs), "config", nil, "config path; may be repeated")
 	flags.StringVar(&args.ConfigData, "config-data", "", "inline YAML config")
+	flags.BoolVar(&args.NoEnvExpand, config.NoEnvExpandFlag, false, config.NoEnvExpandUsage)
 	flags.StringVar(&args.LogLevel, "level", "info", "logging level")
 	flags.StringVar(&args.LogFile, "logfile", "", "log file path")
 	flags.StringVar(&args.TimeZone, "tz", "", "IANA display timezone; defaults to the host timezone")

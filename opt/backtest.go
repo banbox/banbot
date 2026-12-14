@@ -1182,7 +1182,9 @@ func (b *BackTest) cronDumpBtStatus() {
 			b.Logger().Error("dump backTest status collect fail", zap.Error(err))
 			return
 		}
-		b.printBtResult(false)
+		if err := b.printBtResult(false); err != nil {
+			b.Logger().Error("dump backTest status fail", zap.Error(err))
+		}
 	})
 	if err_ != nil {
 		b.Logger().Error("add Dump BackTest Status fail", zap.Error(err_))

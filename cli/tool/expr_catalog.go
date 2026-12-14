@@ -31,7 +31,7 @@ type ExprFunction struct {
 	Signature string      `json:"signature"`
 	Doc       string      `json:"doc"`
 	Inputs    *int        `json:"inputs"`
-	Params    []ExprParam `json:"params"`
+	Params    []ExprParam `json:"params" nullable:"true"` // null for the front-end forms (the signature is their only call shape)
 	Returns   string      `json:"returns"`
 }
 

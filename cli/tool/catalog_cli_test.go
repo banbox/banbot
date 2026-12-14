@@ -69,7 +69,7 @@ func TestCatalogPayloadGolden(t *testing.T) {
 			[]readmodel.SIDEntry{{Scope: "XSHG", Symbol: "600519.SH", Sid: 7}, {Scope: "XSHG", Symbol: "Y", Sid: 8}}),
 		"tables_head": readmodel.Tables()[:1],
 	}
-	raw, err := json.MarshalIndent(payloads, "", "  ")
+	raw, err := json.MarshalIndent(cmdkit.NormalizeEmptyCollections(payloads), "", "  ")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -14,8 +14,11 @@ import (
 
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/cli/cmdkit"
+	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/readmodel"
+	"github.com/banbox/banbot/orm/schemas"
 	"github.com/banbox/banbot/orm/storage"
 	"github.com/spf13/cobra"
 )
@@ -104,6 +107,11 @@ func newInstrumentNamesImport() *cobra.Command {
 			return nil, cmdkit.Fail("database_unavailable", "Could not connect to the configured database.")
 		}
 		defer st.Close()
+		if !dryRun {
+			if err := ensureNamesSchema(ctx, st, dbCfg); err != nil {
+				return nil, err
+			}
+		}
 		q, conn, connErr := st.Conn(ctx)
 		if connErr != nil {
 			return nil, cmdkit.Fail("database_unavailable", "Could not connect to the configured database.")
@@ -123,6 +131,41 @@ func newInstrumentNamesImport() *cobra.Command {
 		return result, nil
 	})
 	return cmd
+}
+
+// ensureNamesSchema runs the schema setup every writing command runs (Storage.EnsureSchema under the configuration's
+// own auto_create and migrate settings), so a database that never created instrument_name gets it before the
+// write. It creates what is missing and never drops or rewrites anything; with auto_create off, or a pending
+// destructive step the configuration does not allow, it refuses with a pointer to `tool db-migrate`.
+func ensureNamesSchema(ctx context.Context, st *storage.Storage, dbCfg *config.DatabaseConfig) error {
+	err := st.EnsureSchema(ctx, dbCfg, schemas.RefSteps())
+	if err == nil {
+		return nil
+	}
+	switch storage.KindOf(err) {
+	case orm.ErrMigrationRequired:
+		return cmdkit.Fail("migration_required", "The database schema needs setup before names can be written; run tool db-migrate --plan, then --apply.")
+	case orm.ErrReadOnly:
+		return cmdkit.Fail("read_only", "The storage is read-only.")
+	}
+	return cmdkit.Fail("migration_failed", "The database schema setup stopped; check the log and run tool db-migrate --plan.")
+}
+
+// namesWriteFailure is the error of a write that stopped: the rows already written stay (TimescaleDB writes in one
+// transaction, so nothing; QuestDB has no multi-statement transaction, so the statements before the failing one),
+// and a repeated import writes only what is missing.
+func namesWriteFailure(err error, written int) error {
+	msg := "The names could not be written completely; nothing is rolled back on QuestDB. Run the import again: it writes only what is missing."
+	switch storage.KindOf(err) {
+	case orm.ErrSchema:
+		return cmdkit.Fail("migration_required", "The instrument_name table does not exist; enable database.auto_create or run tool db-migrate --apply.")
+	case orm.ErrNotVisible:
+		msg = "The names were written but could not be read back in time. Run the import again to confirm: it writes only what is missing."
+	}
+	if written == 0 {
+		return cmdkit.Fail("write_failed", msg)
+	}
+	return cmdkit.FailWith("write_failed", msg, map[string]any{"written": written})
 }
 
 // importInstrumentNames resolves the records against the live instruments, drops what the database already holds
@@ -230,7 +273,7 @@ func importInstrumentNames(ctx context.Context, q catalog.Store, records []NameR
 	n, saveErr := q.SaveInstrumentNames(ctx, catalog.NameSourceUser, items, nowMS)
 	res.Written = n
 	if saveErr != nil {
-		return nil, cmdkit.Fail("write_failed", "The names could not be written completely; run the import again (it writes only what is missing).")
+		return nil, namesWriteFailure(saveErr, n)
 	}
 	res.Applied = true
 	return res, nil

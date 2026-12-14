@@ -201,6 +201,7 @@ func NewBtResult() *cobra.Command {
 
 // BtFactorsOptions are the flags of `tool bt-factor`.
 type BtFactorsOptions struct {
+	cmdkit.EnvFlag
 	Configs  []string
 	Factor   string
 	In       string
@@ -212,6 +213,7 @@ type BtFactorsOptions struct {
 }
 
 func (o *BtFactorsOptions) Bind(fs *pflag.FlagSet) {
+	o.EnvFlag.Bind(fs)
 	fs.StringArrayVar(&o.Configs, "config", nil, "config path; may be repeated")
 	fs.StringVar(&o.Factor, "factor", "", "factor to test")
 	fs.StringVar(&o.In, "in", "", "orders file containing all pairs")
@@ -228,7 +230,7 @@ func (o *BtFactorsOptions) Validate() error { return nil }
 func NewBtFactors() *cobra.Command {
 	command := cmdkit.Command("bt-factor", "backtest factors with orders", &BtFactorsOptions{},
 		func(_ context.Context, o *BtFactorsOptions) error {
-			return entry.RunBtFactors(o.Configs, opt.BtFactorsOptions{
+			return entry.RunBtFactors(o.Configs, o.Env(), opt.BtFactorsOptions{
 				Factor: o.Factor, In: o.In, Out: o.Out, MinBack: o.MinBack, MaxBack: o.MaxBack, Interval: o.Interval, Download: o.Download,
 			})
 		})

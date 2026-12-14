@@ -3,6 +3,7 @@ package tool
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/banbox/banbot/cli/cmdkit"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -37,7 +38,7 @@ func TestVenuesPayloadGolden(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	raw, err := json.MarshalIndent(VenuesPayload{SchemaVersion: VenuesSchemaVersion, Venues: venues}, "", "  ")
+	raw, err := json.MarshalIndent(cmdkit.NormalizeEmptyCollections(VenuesPayload{SchemaVersion: VenuesSchemaVersion, Venues: venues}), "", "  ")
 	if err != nil {
 		t.Fatal(err)
 	}
