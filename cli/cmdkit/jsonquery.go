@@ -1,14 +1,18 @@
 package cmdkit
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"strconv"
 	"strings"
 
+	"github.com/banbox/banexg/log"
 	"github.com/spf13/cobra"
+	"go.uber.org/zap/zapcore"
 )
 
 // SchemaVersion is the version of the JSON envelope of the query commands.
@@ -90,10 +94,11 @@ func jsonQueryEnabled(cmd *cobra.Command) bool {
 	return cmd.Annotations["banbot/json-query"] == "true"
 }
 
-func SetJSONQueryInvocation(root *cobra.Command, args []string) {
+// SetJSONQueryInvocation records on the selected command that machine output was requested and reports it.
+func SetJSONQueryInvocation(root *cobra.Command, args []string) bool {
 	cmd, rest, err := root.Find(args)
 	if err != nil || cmd.Flags().Lookup("json") == nil {
-		return
+		return false
 	}
 	// Skip known option values while looking for the machine-output flag.
 	flags := cmd.Flags()
@@ -120,6 +125,7 @@ func SetJSONQueryInvocation(root *cobra.Command, args []string) {
 		}
 		cmd.Annotations["banbot/json-query"] = "true"
 	}
+	return requested
 }
 
 func writeJSONQuery(cmd *cobra.Command, data any, err error) error {
@@ -160,3 +166,27 @@ type ExitError struct {
 }
 
 func (e ExitError) Error() string { return e.Message }
+
+type processStreamsKey struct{}
+
+// WithProcessStreams marks the context of a process entry point (RunCmd) that owns os.Stdout and the global
+// logger. Embedded callers do not set it, so their streams are never swapped.
+func WithProcessStreams(ctx context.Context) context.Context {
+	return context.WithValue(ctx, processStreamsKey{}, true)
+}
+
+// ReserveJSONStdout keeps stdout for the JSON document of a `--json` command: when the process owns its streams,
+// os.Stdout and the global logger move to stderr, and the command tree keeps writing its result to the original
+// stdout. Every `--json` command goes through here, so no log line or stray print can corrupt the document.
+func ReserveJSONStdout(ctx context.Context, root *cobra.Command) {
+	if owned, _ := ctx.Value(processStreamsKey{}).(bool); !owned {
+		return
+	}
+	root.SetOut(os.Stdout)
+	os.Stdout = os.Stderr
+	logger, props, err := log.InitLoggerWithWriteSyncer(&log.Config{Level: "debug", DisableErrorVerbose: true},
+		zapcore.Lock(zapcore.AddSync(os.Stderr)), nil)
+	if err == nil {
+		log.ReplaceGlobals(logger, props)
+	}
+}

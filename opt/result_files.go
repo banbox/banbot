@@ -223,6 +223,7 @@ func (r *BTResult) dumpDetail(outPath string) *errs.Error {
 		r.CreateMS = btime.UTCStamp()
 	}
 	r.SchemaVersion = DetailSchemaVersion
+	r.normalizeDetailShape()
 	if err := report.WriteDetail(outPath, r); err != nil {
 		if err.Code == errs.CodeMarshalFail {
 			r.logger().Error("marshal backtest detail fail", zap.Error(err))

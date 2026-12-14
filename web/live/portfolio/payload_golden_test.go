@@ -84,7 +84,7 @@ func TestPayloadGoldenTodayStats(t *testing.T) {
 }
 
 func TestPayloadGoldenStatistics(t *testing.T) {
-	assertGolden(t, "statistics", &accountStatistics{SchemaVersion: common.SchemaStatistics, DoneProfitMean: 1.5,
+	assertGolden(t, "statistics", &accountStatistics{SchemaVersion: common.SchemaStatistics, FxUnavailable: []string{}, DoneProfitMean: 1.5,
 		DoneProfitPctMean: 0.5, DoneProfitSum: 15, DoneProfitPctSum: 5, AllProfitMean: 1.4, AllProfitPctMean: 0.45,
 		AllProfitSum: 16, AllProfitPctSum: 5.5, OrderNum: 11, DoneOrderNum: 10, FirstOdTs: 1700000000000,
 		LastOdTs: 1700086400000, AvgDuration: 3600000, BestPair: "BTC/USDT", BestProfitPct: 12, WinNum: 6, LossNum: 4,

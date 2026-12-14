@@ -190,7 +190,7 @@ func TestE2EMultiMarketOneStrategy(t *testing.T) {
 		if math.Abs(conv-comb.Num("totProfit")) > 0.5 {
 			t.Errorf("%s: totProfit %.4f is not the FX-converted sum of the order profits %.4f", backend, comb.Num("totProfit"), conv)
 		}
-		if _, ok := comb.Detail["fxUnavailable"]; ok {
+		if got, ok := comb.Detail["fxUnavailable"].([]any); !ok || len(got) != 0 {
 			t.Errorf("%s: fxUnavailable = %v", backend, comb.Detail["fxUnavailable"])
 		}
 		t.Logf("%s combined: %d orders, totProfit %.2f CNY, totFee %.2f CNY, finBalance %.2f", backend, len(comb.Orders), comb.Num("totProfit"), comb.Num("totFee"), comb.Num("finBalance"))

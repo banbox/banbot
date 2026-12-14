@@ -98,7 +98,7 @@ The endpoint the site reads. Profits are in the base currency; "today" is the tr
 | `running` | The bot has a running task |
 | `dayDoneNum`, `dayDonePft` | Orders closed today and their profit |
 | `dayOpenNum`, `dayOpenPft` | Currently open orders and their floating profit |
-| `fxUnavailable` | Currencies without a rate whose profit is not in the sums; omitted when none |
+| `fxUnavailable` | Currencies without a rate whose profit is not in the sums; `[]` when none |
 
 ## Historical statistics
 

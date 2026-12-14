@@ -7,6 +7,7 @@ import (
 	"github.com/banbox/banbot/cli/cmdkit"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/schemas"
 	"github.com/banbox/banbot/orm/storage"
 	"github.com/spf13/cobra"
@@ -23,6 +24,9 @@ type DBMigrateResult struct {
 	Applied          bool                   `json:"applied"`
 	ResultingVersion int64                  `json:"resulting_version"`
 	Plan             *storage.MigrationPlan `json:"plan"`
+	// InstrumentsCompleted counts the instruments carried over from the former exsymbol catalog that got the
+	// base, quote and settle currencies their symbol names (0 outside --apply).
+	InstrumentsCompleted int `json:"instruments_completed"`
 }
 
 // NewDBMigrate is `tool db-migrate`: it lists the schema steps a start-up would run (default, --plan) without
@@ -87,5 +91,10 @@ func applyDBMigration(ctx context.Context, dbCfg *config.DatabaseConfig, dataDir
 	if afterErr != nil {
 		return nil, cmdkit.Fail("plan_failed", "The migration ran but the schema version could not be read back.")
 	}
-	return &DBMigrateResult{SchemaVersion: DBMigrateSchemaVersion, Mode: "apply", Applied: true, ResultingVersion: after.CurrentVersion, Plan: plan}, nil
+	completed, completeErr := catalog.CompleteCarriedCurrencies(ctx, st, dataDir)
+	if completeErr != nil {
+		return nil, cmdkit.Fail("instrument_completion_failed", "The schema is migrated but the carried-over instruments could not be completed; run --apply again.")
+	}
+	return &DBMigrateResult{SchemaVersion: DBMigrateSchemaVersion, Mode: "apply", Applied: true, ResultingVersion: after.CurrentVersion,
+		Plan: plan, InstrumentsCompleted: completed}, nil
 }

@@ -98,7 +98,7 @@
 | `running` | 机器人有运行中的任务 |
 | `dayDoneNum`、`dayDonePft` | 当日已平订单数与盈亏 |
 | `dayOpenNum`、`dayOpenPft` | 当前未平订单数与浮动盈亏 |
-| `fxUnavailable` | 缺汇率而未计入盈亏的币种；无则省略 |
+| `fxUnavailable` | 缺汇率而未计入盈亏的币种；无则为 `[]` |
 
 ## 历史统计
 

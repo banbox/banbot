@@ -78,7 +78,7 @@ func (a *App) RunCmd() {
 	deadlock.Opts.Disable = true
 	a.root.OwnProcessDisplay()
 	cobra.MousetrapHelpText = ""
-	if err := a.ExecuteContext(climcp.StdioContext(ctx, os.Args[1:]), os.Args[1:]); err != nil {
+	if err := a.ExecuteContext(climcp.StdioContext(cmdkit.WithProcessStreams(ctx), os.Args[1:]), os.Args[1:]); err != nil {
 		code := 1
 		jsonErrors := cmdkit.ErrorFormatJSON(os.Args[1:])
 		var exit cmdkit.ExitError
@@ -150,7 +150,9 @@ func (a *App) ExecuteContext(ctx context.Context, args []string) (execErr error)
 		command.SilenceErrors = true
 		command.SilenceUsage = true
 	}
-	cmdkit.SetJSONQueryInvocation(command, args)
+	if cmdkit.SetJSONQueryInvocation(command, args) {
+		cmdkit.ReserveJSONStdout(ctx, command)
+	}
 	command.SetArgs(args)
 	return command.ExecuteContext(ctx)
 }

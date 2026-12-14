@@ -223,7 +223,7 @@ func checkUSCNY(t *testing.T, env *e2eEnv, res *e2eResult) {
 	if got := res.Detail["rejectCounts"]; fmt.Sprint(got) != "map[below_lot:1]" {
 		t.Errorf("rejectCounts = %v, want map[below_lot:1]", got)
 	}
-	if got, ok := res.Detail["fxUnavailable"]; ok {
+	if got, ok := res.Detail["fxUnavailable"].([]any); !ok || len(got) != 0 {
 		t.Errorf("fxUnavailable = %v: the USD totals were not converted", got)
 	}
 	if res.Num("gapExits") != 0 || res.Num("delistExits") != 0 {

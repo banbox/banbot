@@ -92,7 +92,7 @@ CREATE EXTENSION IF NOT EXISTS timescaledb;
 banbot tool db-migrate --plan --json --datadir /path/to/data
 ```
 
-JSON 结果含 `schema_version`（1）、`mode`、`applied`、`resulting_version` 与 `plan`：`backend`、`current_version`、`target_version`、`pending_versions`、`requires_migrate`、`steps`。每个步骤有 `version`（0 表示每次启动都执行的缺失即创建环节）、`seq`、`kind`（`create`、`alter`、`rename`、`drop`、`delete`、`truncate`、`insert`、`update`、`other`）、`tables`、`destructive`、`description`、`statement`、`affected_rows`（被触及表的行数；条件删除时为上界；读不到时为 `null`）、`requires_migrate`。计划由迁移执行器实际执行的同一批语句生成。QuestDB 上的行数在该表 WAL 应用完毕后才读取，仍在追赶的表报告为未知而不是空表。计划以只读方式打开数据库，不会启动本机 QuestDB，输出不含连接串。
+JSON 结果含 `schema_version`（1）、`mode`、`applied`、`resulting_version` 与 `plan`：`backend`、`current_version`、`target_version`、`pending_versions`、`requires_migrate`、`steps`。每个步骤有 `version`（0 表示每次启动都执行的缺失即创建环节）、`seq`、`kind`（`create`、`alter`、`rename`、`drop`、`delete`、`truncate`、`insert`、`update`、`other`）、`tables`、`destructive`、`description`、`statement`、`affected_rows`（被触及表的行数；条件删除时为上界；读不到时为 `null`）、`requires_migrate`。计划由迁移执行器实际执行的同一批语句生成。QuestDB 上的行数在该表 WAL 应用完毕后才读取，仍在追赶的表报告为未知而不是空表。计划以只读方式打开数据库，不会启动本机 QuestDB，输出不含连接串。`--apply` 在迁移之后还会给从旧 `exsymbol` 带入的品种（只有身份与上下市时间）按代码补上基础币、计价币和结算币，结果的 `instruments_completed` 为补齐数；QuestDB 上等写入可见后才返回，超时则报 `instrument_completion_failed`，可重复执行 `--apply`。stdout 只有结果文档，日志写入 stderr。
 
 回退到旧版本见[回退升级](./upgrade_0_4.md#rollback)。
 

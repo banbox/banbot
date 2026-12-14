@@ -50,5 +50,6 @@
       }
     ],
     "requires_migrate": true
-  }
+  },
+  "instruments_completed": 0
 }

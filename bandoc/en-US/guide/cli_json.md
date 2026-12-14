@@ -17,7 +17,7 @@ Machine-readable CLI output is a versioned contract: every document carries a `s
 
 ## Query envelope
 
-Commands with `--json` print one object: `{"version":1,"data":...}` on success and `{"version":1,"error":{"code":"…","message":"…"}}` when the query itself failed. Exit status `0` is success, `2` an argument, query or output failure. See [Using the bot CLI](./bot_usage.md).
+Commands with `--json` print one object: `{"version":1,"data":...}` on success and `{"version":1,"error":{"code":"…","message":"…"}}` when the query itself failed. Exit status `0` is success, `2` an argument, query or output failure. Stdout carries only this JSON document: log lines and other notices go to stderr, so the whole of stdout parses as JSON (every command with `--json` behaves this way). See [Using the bot CLI](./bot_usage.md).
 
 ## `bot tool validate-config --json`
 
@@ -97,7 +97,7 @@ Rewrites the strategy Go sources under a directory from the v0.9.6 strategy API 
 
 ## `bot tool db-migrate --json`
 
-Lists the schema steps a start-up would run, without executing or writing anything (`--plan`, the default). `--apply` runs them, destructive steps included, and returns the same shape with `mode: "apply"`. See [schema protection](./database.md#schema-protection).
+Lists the schema steps a start-up would run, without executing or writing anything (`--plan`, the default). `--apply` runs them, destructive steps included, and returns the same shape with `mode: "apply"`; once the schema is migrated, the instruments carried over from the old `exsymbol` catalog (identity and listing times only) get the base, quote and settlement currencies their symbols name, counted in `instruments_completed`. See [schema protection](./database.md#schema-protection).
 
 ```json
 {"version":1,"data":{
@@ -112,6 +112,7 @@ Lists the schema steps a start-up would run, without executing or writing anythi
 | Field | Meaning |
 | --- | --- |
 | `mode`, `applied`, `resulting_version` | `plan` or `apply`; whether migrations ran; the schema version after the command (the current one for a plan) |
+| `instruments_completed` | Instruments `--apply` gave currencies to (0 for a plan); the rule facts (tick, lot, calendar ...) wait for the first market sync, see `facts_pending` of [`tool symbols`](#catalog-and-coverage-queries) |
 | `plan.backend` | `timescaledb` or `questdb` |
 | `plan.requires_migrate` | `true` when a step needs `database.migrate: true` (or `--apply`) |
 | `steps[].version` | Migration version; `0` marks the create-if-missing passes that run at every start |
@@ -174,7 +175,7 @@ The `--json` output of `bot tool symbols`, `markets`, `calendar`, `ranges`, `sid
 
 | Command | `data` fields |
 | --- | --- |
-| `tool symbols` | `items[]`: `sid scope symbol asset kind inverse product base quote settle multiplier tick lot min_qty list_ms delist_ms expiry strike opt_type underlying_sid calendar_id tz status combined ver names`, ordered by sid; `names[]` is `{lang name source}` (one per language, ordered by lang, `[]` when none) and `--q` also matches names; `total` (all matches) and `next` |
+| `tool symbols` | `items[]`: `sid scope symbol asset kind inverse product base quote settle multiplier tick lot min_qty list_ms delist_ms expiry strike opt_type underlying_sid calendar_id tz status combined facts_pending ver names`, ordered by sid; `names[]` is `{lang name source}` (one per language, ordered by lang, `[]` when none) and `--q` also matches names; `total` (all matches) and `next`; `facts_pending` is `true` while the row holds identity, listing times and at most the currencies its symbol names, because no venue market table has described it yet: `tick`, `lot`, `min_qty`, `multiplier`, `calendar_id` and `tz` are unknown (0 or empty) until the first market sync |
 | `tool symbols --sid N` | `instrument`: the fields above plus `margin_rate max_leverage maker taker fractional` and `aliases[]` (`source raw_id start_ms end_ms`); `not_found` when unknown |
 | `tool markets` | `markets[]` (`label profile data_venue trade_venue type assets kinds quotes settles instruments`), `scopes[]` (`scope instruments assets{asset class: count}`); with `--tables`, `tables[]` (`name description timescale questdb columns[]{name type key} versioned notes`) |
 | `tool calendar` | without `--id/--sid`: `calendars[]` (`id tz from_day to_day source updated_ms`); otherwise `calendar`, `days[]` (`date half_day sessions[]{kind start_ms end_ms}`) and `truncated` |
@@ -198,7 +199,7 @@ The `--json` output of `bot tool symbols`, `markets`, `calendar`, `ranges`, `sid
 | `pct` | `done / total`, in `[0, 1]`; the last line has `pct` 1 |
 | `message` | Short human text |
 
-Lines are throttled to at most five per second; the final line is always written. `--progress-fd N` chooses the descriptor (default `1`, stdout; `2` is stderr; any other must be an open inherited descriptor, otherwise the command fails with `invalid_arguments`). Log lines also go to stdout, so a consumer that needs a clean channel passes an extra pipe (for example `3>progress.pipe` with `--progress-fd 3`). Only the time-series back-test reports progress.
+Lines are throttled to at most five per second; on success the final line (`pct` 1) is always written, so even a very short back-test prints at least the `init` line and the final one, with `pct` never decreasing. With `--separate` the progress of the policies, run one after another, is mapped in order onto `[0, 1]` of the whole run. `--progress-fd N` chooses the descriptor (default `1`, stdout; `2` is stderr; any other must be an open inherited descriptor, otherwise the command fails with `invalid_arguments`). Log lines also go to stdout, so a consumer that needs a clean channel passes an extra pipe (for example `3>progress.pipe` with `--progress-fd 3`). Only the time-series back-test reports progress.
 
 ## Fatal error line
 

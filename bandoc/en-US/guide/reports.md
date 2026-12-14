@@ -50,9 +50,9 @@ Converted fields: `totProfit`, `totFee`, `totCost`, the `profitSum` and `costSum
 
 A currency without a rate is not counted as 0, not counted as 1, and not skipped silently:
 
-- Orders in that currency are left out of the money totals, and `fxUnavailable` in `detail.json` lists the currencies; group rows (the elements of `pairGrps`, `dateGrps`, `enterGrps`, `exitGrps`, `profitGrps`) carry their own `fxUnavailable`.
+- Orders in that currency are left out of the money totals, and `fxUnavailable` in `detail.json` lists the currencies; group rows (the elements of every group list) carry their own `fxUnavailable`. These fields are always present: an empty array `[]` when no rate is missing, never `null` and never omitted.
 - The metric table of the text report gains a `FX Unavailable (excluded)` row.
-- The live endpoints `statistics` and `today_num` return `fxUnavailable`.
+- The live endpoints `statistics` and `today_num` return `fxUnavailable` (`[]` when none is missing).
 
 A non-empty `fxUnavailable` marks the report as incomplete: the totals cover only the orders that could be converted. Add an `fx_rates` entry for the pair, or store its FX series locally with a command such as `series ref-sync --fx USD/CNY`. During a run a missing rate also rejects the affected orders with `fx_unavailable`, see [rejection counts](#rejects).
 
@@ -105,17 +105,17 @@ All groups in `detail.json` share one row shape (`title`, `orderNum`, `winCount`
 | `settleGrps` | Settlement currency (the currency of the order's ledger, else the instrument's `settle`, `quote`), by profit descending |
 | `policyGrps` | Strategy name (the contribution of each strategy in a portfolio / multi-strategy report), by profit descending |
 
-The last four (`marketGrps`, `assetGrps`, `settleGrps`, `policyGrps`) are contribution groups: besides the row fields above, every row has `profitShare` (its `profitSum` divided by the sum of `profitSum` over all rows of the group list, so the shares add up to 1; negative for a losing row; omitted when the sum is 0), and the rows of `marketGrps`/`assetGrps`/`settleGrps` also carry `market`/`asset`/`settle`. These groups do not compute `sharpe`, `sortino` or Ulcer (0 or null); use `pairGrps` for per-instrument risk measures. The rows of `pairGrps` also carry `market`, `asset` and `settle`, so they can be re-aggregated by these dimensions. Without orders none of these groups appear.
+The last four (`marketGrps`, `assetGrps`, `settleGrps`, `policyGrps`) are contribution groups: besides the row fields above, every row has `profitShare` (its `profitSum` divided by the sum of `profitSum` over all rows of the group list, so the shares add up to 1; negative for a losing row; omitted when the sum is 0), and the rows of `marketGrps`/`assetGrps`/`settleGrps` also carry `market`/`asset`/`settle`. These groups do not compute `sharpe`, `sortino` or Ulcer (0 or null); use `pairGrps` for per-instrument risk measures. The rows of `pairGrps` also carry `market`, `asset` and `settle`, so they can be re-aggregated by these dimensions. Without orders these groups are empty arrays `[]`.
 
 ### schema_version of detail.json {#detail_schema}
 
-The top-level `schema_version` of `detail.json` is the version of the file structure: currently `1`; a file without it is version 0 (written before versioning, its fields are a subset of version 1). Version 1 only appends to the old fields: `schema_version`, `marketGrps`, `assetGrps`, `settleGrps`, `policyGrps`, and `market`, `asset`, `settle`, `profitShare` on group rows. Existing fields keep their names and meaning; a newer reader gives fields missing from an old file their zero value.
+The top-level `schema_version` of `detail.json` is the version of the file structure: currently `1`; a file without it is version 0 (written before versioning, its fields are a subset of version 1). Version 1 only appends to the old fields: `schema_version`, `marketGrps`, `assetGrps`, `settleGrps`, `policyGrps`, and `market`, `asset`, `settle`, `profitShare` on group rows. Existing fields keep their names and meaning; a newer reader gives fields missing from an old file their zero value. A written file has a fixed shape: list and object fields (the group lists, `drawDowns`, `entLabels`, `entDatasets`, `tfHits`, `fxUnavailable`, `rejectCounts`) are always present and are `[]` or `{}` when empty, never `null`; only fields documented as appearing conditionally (such as `liquidated*`, `fundShortage`, `ulcerSource`, and `market`/`asset`/`settle`/`profitShare` on group rows) can be absent.
 
 ## Rejection counts {#rejects}
 
 Entry and exit requests refused by the rule set or the ledger are counted by reason code:
 
-- `rejectCounts` in `detail.json` maps `reason code -> count`; the field is absent when nothing was rejected.
+- `rejectCounts` in `detail.json` maps `reason code -> count`; it is the empty object `{}` when nothing was rejected.
 - The metric table of the text report has a `Rejections` row formatted as `code=count`, sorted by code.
 
 Common reason codes:

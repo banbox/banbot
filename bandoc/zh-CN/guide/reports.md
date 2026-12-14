@@ -50,9 +50,9 @@ pairs: [BTC/USDT, AAPL.US, 600519.SH]
 
 查不到汇率的货币既不按 0 计，也不按 1 计，更不会被静默跳过：
 
-- 该货币的订单被排除出金额合计，`detail.json` 的 `fxUnavailable` 列出这些货币；分组行（`pairGrps`、`dateGrps`、`enterGrps`、`exitGrps`、`profitGrps` 的元素）有各自的 `fxUnavailable`。
+- 该货币的订单被排除出金额合计，`detail.json` 的 `fxUnavailable` 列出这些货币；分组行（所有分组的元素）有各自的 `fxUnavailable`。这些字段始终存在，没有缺汇率时是空数组 `[]`，不是 `null` 也不省略。
 - 文本报告的指标表多一行 `FX Unavailable (excluded)`。
-- 实盘接口 `statistics`、`today_num` 返回 `fxUnavailable`。
+- 实盘接口 `statistics`、`today_num` 返回 `fxUnavailable`（无缺失时为 `[]`）。
 
 `fxUnavailable` 非空表示报告不完整：合计金额只覆盖能折算的订单。处理方法是为该货币对补一条 `fx_rates`，或用 `series ref-sync --fx USD/CNY` 这样的命令把该货币对的汇率序列存入本地。运行期间缺汇率还会让相应订单以 `fx_unavailable` 被拒，见[拒单统计](#rejects)。
 
@@ -105,17 +105,17 @@ pairs: [BTC/USDT, AAPL.US, 600519.SH]
 | `settleGrps` | 结算货币（订单账本的结算货币，缺失时取品种的 `settle`、`quote`），按利润降序 |
 | `policyGrps` | 策略名（组合/多策略报告里每个策略的贡献），按利润降序 |
 
-后四组（`marketGrps`、`assetGrps`、`settleGrps`、`policyGrps`）是贡献分组：除上面的行字段外，每行有 `profitShare`（该行 `profitSum` 占本组全部行 `profitSum` 之和的比例，和为 1；亏损行为负，总和为 0 时省略），`marketGrps`/`assetGrps`/`settleGrps` 的行另带 `market`/`asset`/`settle`。这四组不计算 `sharpe`、`sortino` 与 Ulcer（为 0 或 null），要逐品种的风险指标看 `pairGrps`。`pairGrps` 的行也带 `market`、`asset`、`settle`，可直接按这三个维度重新汇总。没有订单时这些分组不出现。
+后四组（`marketGrps`、`assetGrps`、`settleGrps`、`policyGrps`）是贡献分组：除上面的行字段外，每行有 `profitShare`（该行 `profitSum` 占本组全部行 `profitSum` 之和的比例，和为 1；亏损行为负，总和为 0 时省略），`marketGrps`/`assetGrps`/`settleGrps` 的行另带 `market`/`asset`/`settle`。这四组不计算 `sharpe`、`sortino` 与 Ulcer（为 0 或 null），要逐品种的风险指标看 `pairGrps`。`pairGrps` 的行也带 `market`、`asset`、`settle`，可直接按这三个维度重新汇总。没有订单时这些分组是空数组 `[]`。
 
 ### detail.json 的 schema_version {#detail_schema}
 
-`detail.json` 顶层的 `schema_version` 是文件结构的版本：当前为 `1`；没有此字段的文件是版本 0（早于版本化的旧文件，字段是版本 1 的子集）。版本 1 只在旧字段之上追加：`schema_version`、`marketGrps`、`assetGrps`、`settleGrps`、`policyGrps`，以及分组行的 `market`、`asset`、`settle`、`profitShare`。已有字段的名称与含义不变；新版读取旧文件时缺失的字段取零值。
+`detail.json` 顶层的 `schema_version` 是文件结构的版本：当前为 `1`；没有此字段的文件是版本 0（早于版本化的旧文件，字段是版本 1 的子集）。版本 1 只在旧字段之上追加：`schema_version`、`marketGrps`、`assetGrps`、`settleGrps`、`policyGrps`，以及分组行的 `market`、`asset`、`settle`、`profitShare`。已有字段的名称与含义不变；新版读取旧文件时缺失的字段取零值。写出的文件形状固定：列表与对象字段（各分组、`drawDowns`、`entLabels`、`entDatasets`、`tfHits`、`fxUnavailable`、`rejectCounts`）始终存在，为空时是 `[]` 或 `{}`，不是 `null`；只有说明为“出现时才有”的字段（如 `liquidated*`、`fundShortage`、`ulcerSource`、分组行的 `market`/`asset`/`settle`/`profitShare`）才可能缺省。
 
 ## 拒单统计 {#rejects}
 
 被规则集或账本拒绝的入场和出场请求按原因码计数：
 
-- `detail.json` 的 `rejectCounts` 是 `原因码 -> 次数`；没有拒单时该字段不出现。
+- `detail.json` 的 `rejectCounts` 是 `原因码 -> 次数`；没有拒单时是空对象 `{}`。
 - 文本报告的指标表有 `Rejections` 一行，格式为 `原因码=次数`，按原因码排序。
 
 常见原因码：

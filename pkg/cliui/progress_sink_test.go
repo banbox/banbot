@@ -53,3 +53,17 @@ func TestProgressSinkDrivenByStagedPrg(t *testing.T) {
 		t.Fatalf("lines = %q", lines)
 	}
 }
+
+// A run that finishes inside one throttle interval still reports the end of its last stage as exactly 1.
+func TestStagedPrgAlwaysReportsFinalStage(t *testing.T) {
+	var got []float64
+	prg := NewStagedPrg([]string{"a", "b", "c"}, []float64{1, 1, 1})
+	prg.AddTrigger("", func(_ string, rate float64) { got = append(got, rate) })
+	prg.SetProgress("a", 1)
+	prg.SetProgress("b", 1) // inside the interval of the first notification: throttled
+	prg.SetProgress("c", 0.5)
+	prg.SetProgress("c", 1)
+	if len(got) != 2 || got[len(got)-1] != 1 {
+		t.Fatalf("notifications = %v, want the first stage and a final 1", got)
+	}
+}

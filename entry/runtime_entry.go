@@ -592,7 +592,9 @@ func runTimeSeriesBacktest(ctx context.Context, opts RunOptions, spec *config.Sp
 		// and the bars of the shared pairs are read once
 		runner := session.trialRunner(1)
 		defer runner.Close()
-		for i, policy := range cfg.TimeSeriesPolicies() {
+		progress := opts.progressSink()
+		policies := cfg.TimeSeriesPolicies()
+		for i, policy := range policies {
 			if policy == nil {
 				return errs.NewMsg(core.ErrBadConfig, "nil run policy")
 			}
@@ -601,7 +603,8 @@ func runTimeSeriesBacktest(ctx context.Context, opts RunOptions, spec *config.Sp
 			policyCfg.Policies = []*config.RunPolicyConfig{policy.Clone()}
 			policySnapshot := config.NewSpecWithDirs(policyCfg, snapshot.DataDir(), snapshot.StrategyDir(), snapshot.Location())
 			policyOut := filepath.Join(outPath, fmt.Sprintf("policy_%d", i+1))
-			policyOut, runErr := runForkedBackTest(session, runner, policySnapshot, policyOut, orderLifecycle)
+			policyOut, runErr := runForkedBackTest(session, runner, policySnapshot, policyOut, orderLifecycle,
+				policyProgress(progress, i, len(policies)))
 			if runErr != nil {
 				return runErr
 			}
@@ -662,14 +665,28 @@ func runExplicitBackTestOnce(session *explicitEntrySession, snapshot *config.Spe
 	return result, err
 }
 
+// policyProgress maps the progress of the idx-th of n sequential runs onto the whole: run idx covers
+// [idx/n, (idx+1)/n]. nil stays nil.
+func policyProgress(progress cliui.FnTaskPrg, idx, n int) cliui.FnTaskPrg {
+	if progress == nil || n < 1 {
+		return nil
+	}
+	return func(task string, rate float64) {
+		progress(task, (float64(idx)+rate)/float64(n))
+	}
+}
+
 // runForkedBackTest runs one full back-test on a fork of the runner's base runtime.
-func runForkedBackTest(session *explicitEntrySession, runner *opt.TrialRunner, snapshot *config.Spec, outDir string, orderLifecycle bool) (string, *errs.Error) {
+func runForkedBackTest(session *explicitEntrySession, runner *opt.TrialRunner, snapshot *config.Spec, outDir string, orderLifecycle bool, progress cliui.FnTaskPrg) (string, *errs.Error) {
 	b, cleanup, err := runner.Backtest(snapshot, opt.BacktestOptions{Mode: opt.ModeFull, OutDir: outDir})
 	if err != nil {
 		return "", err
 	}
 	defer cleanup()
 	b.OrderLifecycle = orderLifecycle
+	if progress != nil {
+		b.PBar.AddTrigger("", progress)
+	}
 	return executeBackTest(b.OutDir, func() *errs.Error { return b.RunContext(session.ctx) })
 }
 
