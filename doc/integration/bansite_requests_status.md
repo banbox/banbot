@@ -53,3 +53,25 @@
 | 9 | 纯 Stop 入场单的 `StopBars` | 实盘一直生效；回测此前不生效，已修。使用该组合的策略回测结果会变化。 |
 
 单横线长参数（`-config` 等 18 项）不再支持，需改用双横线。
+
+## 对第三、四封反馈的答复（复测 `38be625f` 与安全反馈）
+
+| # | 反馈 | 结论 |
+|---|---|---|
+| 1 | 配置解析展开宿主环境变量并回显取值 | 已修。解析函数（`ParseRaw/ParseSpec/ParseSpecFiles/ParseStored/UpgradeConfig`，`LoadOptions.Env`）须传 `config.EnvPolicy`：零值即禁用，另有 `EnvExpandAll()`、`EnvAllow(names...)`、`EnvLookup(fn)`。禁用时 `${VAR}` 报 `env_expand_disabled`。展开得到的值在错误、警告、报告中以 `***` 遮蔽。CLI 默认展开（`--no-env-expand` 关闭）；web 请求携带的配置默认不展开（`web --env-expand` 开启）。 |
+| 2 | K 线只读读模型 | 新增 `tool bars` 与 `readmodel.Reader` 的 `ReadBars/UnfinishedBar/BarCoverage/AdjustFactors`（两个后端；行为 `orm.DataSeries`，保留自定义列与 NULL）。`--adjust none|pre|post`，默认 `none`；连续合约不支持。缺口回补仍由 worker 执行：`kline down`、`kline repair-ranges`。表结构属内部实现，读模型为契约。 |
+| 3 | schema 版本、全表读、scope | `Reader.SchemaStatus` 与 `version --json` 给出期望与当前版本；`ListInstrumentsByIDs` 等改为按键查询；`scope` 取 `exg_real`（非空时）属有意，原 `exchange` 保留为别名并经 `venues[]` 给出。 |
+| 4 | 市场规则只读字段 | `tool markets --json` 给出 profile 名称、说明、时区、时段模式；时段钟点来自 `tool calendar --json`。 |
+| 5 | `UpgradeConfig` 报告不稳定 | 已修（五处校验改为有序遍历）。 |
+| 6 | CLI | `--error-format json` 在子命令前后均可；空库（`auto_create: false`）报 `db_migration_required`；`tool validate-config --for config` 不要求 `time_start`。 |
+| 7 | `card.json` | 属稳定产物，带 `schema_version: 1`，见 bandoc reports。 |
+| 8 | banexg | grvt、longbridge、okx 查不到订单统一返回 `CodeOrderNotFound`；`Status` 为 suspended 时 `Active` 置 false；新增 `ClientOrderTraitsCapability`（重复 clientOrderId 的行为与能否按其查询；35 个场所中约 17 个为 `unknown`）；`CodeExecutionUnknown` 的处理规则见 banexg `docs/error_codes.md`。banbot 对该码不重发、按 client order id 对账。 |
+| 9 | `migrate-strategy` | `engine-types` 应用数 2 → 0 属预期（再平衡函数已移入 `strat`）；可编译数 36 → 38；每条规则须在语料或夹具上命中。 |
+| 10 | 稳定 import 清单 | `banbot tool sdk-imports --json`（按包给出 `mode` 与符号），与守卫同源。 |
+| 安全 1 | `strathooks.Token` 可在包外构造 | 已修。令牌不可伪造，零值 panic；`Kernel`、注销与替换策略、注册解析器均须令牌。 |
+| 安全 2 | `RuntimeConfigFor` 返回完整配置 | 已改为不导出（示例、文档与样本均未使用）。 |
+| 安全 3 | `factor/runner` 任意路径读写 | 已修。经 `os.Root` 限定在数据目录与配置文件所在目录。 |
+| 安全 4–6 | 符号清单、关闭展开、文本脱敏 | 见上（`tool sdk-imports`、`EnvPolicy`）；脱敏为 `config.RedactConfigText`。 |
+| 能力矩阵 | 按市场的只读声明 | `tool capabilities --json`（无需数据库）给出时区、说明、验证状态与各能力；`--coverage` 查询基本面、成分、汇率的已存覆盖。 |
+
+稳定集合现为符号级：`strat`、`orm`、`orm/ormo`、`orm/fin`、`orm/catalog`、`factor/runner`、`banexg`、`banexg/errs`、`banexg/log`、`zap` 均只放行所列符号；`internal/archtest` 的可达面守卫保证这些符号到不了交易所句柄、完整配置、凭据、数据库句柄与执行写入方。编译进引擎的 Go 策略与引擎同进程，`os`、`net`、`reflect`、`unsafe` 等只能由宿主的 import 检查禁止，进程隔离才是真正的边界。

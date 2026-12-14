@@ -169,6 +169,9 @@
 | 模拟盘 | dry_run 永续默认按场所真实资金费率记账（`funding_policy: venue-rate`）；纸面成交执行与回测相同的时段、竞价、涨跌停、停牌守卫；写接口一律校验角色（无 `acc_roles` 的用户只读） | 需要旧行为时设 `funding_policy: explicit-zero`；给用户配置 `acc_roles` |
 | 回测结果 | 纯 Stop 入场单的 `StopBars` 在回测中生效（此前只在实盘生效）；数量按十进制相乘（只影响末位）；`bt_compat: v0.9` 预设只含 `bt_legacy_exit_price`、`bt_legacy_open_equity`、`bt_legacy_stability`，不再打开 `bt_legacy_intrabar` | 使用该组合的策略重跑回测；需要 v0.4.2 之前的 bar 内路径时单独设 `bt_legacy_intrabar` |
 | 输出契约 | `--json` 命令的日志改走 stderr；`detail.json` 的 `fxUnavailable`、`rejectCounts` 与各列表字段恒输出；`strat/engine` 的 `RebalanceBatchWeights`、`InverseVolWeights` 等移入 `strat` | 解析 stdout 的脚本无需再过滤日志；策略改 import |
+| 配置解析 API | `config.ParseRaw/ParseSpec/ParseSpecFiles/ParseStored/UpgradeConfig` 末位须传 `config.EnvPolicy`（零值为禁用展开）；已存快照与托管部署按禁用解析；web 请求携带的配置默认不展开；写出的配置把 `${` 转义为 `$${` | 嵌入方按信任级别传 `EnvExpandAll()`/`EnvAllow(...)`；托管配置不再使用 `${VAR}`；需要时以 `web --env-expand` 启动 |
+| 策略 SDK 边界 | 稳定 import 集合细化到符号级（`strat`、`orm*`、`factor/runner`、`banexg*`、`zap`）；`RuntimeConfigFor` 不再导出；`RegisterStrategy` 重名时 panic 而不覆盖；引擎构造函数（`NewJob`、`InvokeFactory` 等）移出稳定集合；`factor/runner` 的文件读写限定在数据目录 | 用 `tool sdk-imports --json` 同步白名单；测试中替换策略改用 `engine.ReplaceStrategy` |
+| 实盘执行 | 对账周期进行中到达的指令等待该周期结束再判定，不再以“账户未对账”拒绝；合约换月先读取已提交的订单再判断持仓 | 无需操作 |
 
 ## 6. 遗留限制
 
