@@ -2,6 +2,14 @@
 name: us_stock
 desc: US listed equities (cash account)
 timezone: America/New_York
+capabilities: # static declaration, read by the read model (tool capabilities); evidence names the tests that exercise the market
+  adj_factors: true
+  continuous: false
+  options: true
+  fundamentals: true
+  evidence:
+    e2e: [entry:TestE2EUSStocksCNYAccount, entry:TestE2EEquityOptions]
+    rules: [market/rule:TestVerifiedRegulatoryFees]
 default:
   tradability:
     sell_lock_days: 0

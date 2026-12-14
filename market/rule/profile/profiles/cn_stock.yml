@@ -2,6 +2,14 @@
 name: cn_stock
 desc: China A-shares, ETFs and exchange-traded bonds
 timezone: Asia/Shanghai
+capabilities: # static declaration, read by the read model (tool capabilities); evidence names the tests that exercise the market
+  adj_factors: true
+  continuous: false
+  options: false
+  fundamentals: true
+  evidence:
+    e2e: [entry:TestE2EAShares]
+    rules: [market/rule:TestVerifiedSettlementAndLots]
 default:
   tradability:
     sell_lock_days: 1 # T+1: shares bought today can be sold from the next trading day

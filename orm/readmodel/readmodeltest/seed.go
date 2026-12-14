@@ -24,6 +24,9 @@ type Seeded struct {
 	Sids       map[string]int32 // symbol -> sid
 	// Names of the stock 600519.SH as the read model must choose them: lang -> {name, source}.
 	Names map[string][2]string
+	// Catalog holds the seeded instruments: a handle bound to it (catalog.On(q).WithCatalog) resolves each sid's
+	// bar family when writing series.
+	Catalog *catalog.Catalog
 }
 
 // Seed writes a run-unique scope through the write paths of the runtime and returns its identities. The stock
@@ -36,6 +39,7 @@ func Seed(ctx context.Context, t *testing.T, st *storage.Storage, dataDir string
 	seed := &Seeded{Scope: "rm" + run, CalendarID: "cal" + run, Sids: map[string]int32{}}
 	allocator := catalog.NewSIDAllocatorForStorage(st.Identity(), dataDir)
 	cat := catalog.NewCatalogWithStorage(st, allocator, seed.Scope)
+	seed.Catalog = cat
 	if err := catalog.BindExSymbolRecoveryDir(cat, dataDir); err != nil {
 		t.Fatal(err)
 	}

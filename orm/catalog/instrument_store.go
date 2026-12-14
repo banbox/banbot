@@ -3,7 +3,9 @@ package catalog
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -46,9 +48,77 @@ func (q Store) ListScopes(ctx context.Context) ([]string, error) {
 	return out, rows.Err()
 }
 
+// InstrumentFilter narrows an instrument read. Empty fields do not filter; a list matches any of its values.
+type InstrumentFilter struct {
+	Scopes []string
+	Assets []string
+	Kinds  []string
+	// Sids is a keyed lookup: only these instruments are read.
+	Sids []int32
+}
+
+// maxKeyedSids bounds the sid list of one statement; ListInstrumentsByIDs splits longer lists.
+const maxKeyedSids = 1000
+
+// sidList renders the sorted, de-duplicated sids as a comma list (numbers, written inline).
+func (f InstrumentFilter) sidList() string {
+	if len(f.Sids) == 0 {
+		return ""
+	}
+	sids := slices.Clone(f.Sids)
+	slices.Sort(sids)
+	sids = slices.Compact(sids)
+	var b strings.Builder
+	for i, sid := range sids {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		b.WriteString(strconv.Itoa(int(sid)))
+	}
+	return b.String()
+}
+
+// conds renders the filter as SQL conditions joined by AND, binding text values to args ($n). The sid list is
+// included only when withSids (QuestDB puts it in the LATEST BY scan instead).
+func (f InstrumentFilter) conds(args *[]any, withSids bool) string {
+	var parts []string
+	for _, c := range []struct {
+		col  string
+		vals []string
+	}{{"scope", f.Scopes}, {"asset", f.Assets}, {"kind", f.Kinds}} {
+		switch len(c.vals) {
+		case 0:
+		case 1:
+			*args = append(*args, c.vals[0])
+			parts = append(parts, fmt.Sprintf("%s = $%d", c.col, len(*args)))
+		default:
+			marks := make([]string, len(c.vals))
+			for i, v := range c.vals {
+				*args = append(*args, v)
+				marks[i] = "$" + strconv.Itoa(len(*args))
+			}
+			parts = append(parts, c.col+" IN ("+strings.Join(marks, ",")+")")
+		}
+	}
+	if sids := f.sidList(); withSids && sids != "" {
+		parts = append(parts, "sid IN ("+sids+")")
+	}
+	return strings.Join(parts, " AND ")
+}
+
 // ListInstruments returns the current version of every live instrument of scope ("" = every scope), by sid.
 func (q Store) ListInstruments(ctx context.Context, scope string) ([]*orm.Instrument, error) {
-	sqlText, args := q.catalogBackend().ListInstrumentsSQL(scope)
+	f := InstrumentFilter{}
+	if scope != "" {
+		f.Scopes = []string{scope}
+	}
+	return q.QueryInstruments(ctx, f)
+}
+
+// QueryInstruments returns the current version of the live instruments that pass f, by sid. The database
+// evaluates the filter, so the rows read are the rows returned (a sid list is a keyed lookup).
+func (q Store) QueryInstruments(ctx context.Context, f InstrumentFilter) ([]*orm.Instrument, error) {
+	sqlText, args := q.catalogBackend().ListInstrumentsSQL(f)
 	rows, err := q.DB.Query(ctx, sqlText, args...)
 	if err != nil {
 		return nil, err
@@ -56,26 +126,53 @@ func (q Store) ListInstruments(ctx context.Context, scope string) ([]*orm.Instru
 	return scanInstruments(rows)
 }
 
-// ListInstrumentsByIDs returns the current versions of the given sids.
+// ListInstrumentsByIDs returns the current versions of the given live sids, by sid. It is a keyed read: the
+// cost follows the number of sids asked for, not the size of the instrument table.
 func (q Store) ListInstrumentsByIDs(ctx context.Context, sids []int32) ([]*orm.Instrument, error) {
 	if len(sids) == 0 {
 		return nil, nil
 	}
-	want := make(map[int32]bool, len(sids))
-	for _, sid := range sids {
-		want[sid] = true
+	sorted := slices.Clone(sids)
+	slices.Sort(sorted)
+	sorted = slices.Compact(sorted)
+	var out []*orm.Instrument
+	for len(sorted) > 0 {
+		n := min(len(sorted), maxKeyedSids)
+		items, err := q.QueryInstruments(ctx, InstrumentFilter{Sids: sorted[:n]})
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, items...)
+		sorted = sorted[n:]
 	}
-	all, err := q.ListInstruments(ctx, "")
+	return out, nil
+}
+
+// ScopeAssetCount is the number of live instruments of one asset class in one scope.
+type ScopeAssetCount struct {
+	Scope, Asset string
+	Count        int
+}
+
+// ScopeAssetCounts counts the live instruments per (scope, asset), ordered by both; no instrument row is
+// transferred.
+func (q Store) ScopeAssetCounts(ctx context.Context) ([]ScopeAssetCount, error) {
+	rows, err := q.DB.Query(ctx, q.catalogBackend().ScopeAssetCountsSQL())
 	if err != nil {
 		return nil, err
 	}
-	out := all[:0]
-	for _, item := range all {
-		if want[item.ID] {
-			out = append(out, item)
+	defer rows.Close()
+	var out []ScopeAssetCount
+	for rows.Next() {
+		var c ScopeAssetCount
+		var n int64
+		if err := rows.Scan(&c.Scope, &c.Asset, &n); err != nil {
+			return nil, err
 		}
+		c.Count = int(n)
+		out = append(out, c)
 	}
-	return out, nil
+	return out, rows.Err()
 }
 
 type instrumentVersion struct {
@@ -399,9 +496,26 @@ var AliasSpec = &storage.TableSpec{
 
 // ListAliases returns the live aliases of source ("" = every source).
 func (q Store) ListAliases(ctx context.Context, source string) ([]*orm.SymbolAlias, error) {
+	return q.listAliases(ctx, source, nil)
+}
+
+// ListAliasesBySids returns the live aliases of the given instruments, ordered like ListAliases. sid is not part
+// of the alias key (an alias can move to another instrument), so it filters the current rows: TimescaleDB uses
+// the index on sid, QuestDB reads the alias table, which is small beside the instrument master.
+func (q Store) ListAliasesBySids(ctx context.Context, sids []int32) ([]*orm.SymbolAlias, error) {
+	if len(sids) == 0 {
+		return nil, nil
+	}
+	return q.listAliases(ctx, "", sids)
+}
+
+func (q Store) listAliases(ctx context.Context, source string, sids []int32) ([]*orm.SymbolAlias, error) {
 	var f storage.CurrentFilter
 	if source != "" {
 		f.Keys = append(f.Keys, storage.Eq("source", source))
+	}
+	if len(sids) > 0 {
+		f.Facts = append(f.Facts, storage.InInts("sid", sids))
 	}
 	b := q.Backend()
 	unlock, err := b.ReadLock(ctx, b.Table(AliasSpec))

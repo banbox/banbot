@@ -1,0 +1,117 @@
+{
+  "capabilities": {
+    "schema_version": 1,
+    "backend": "",
+    "profiles": [
+      {
+        "name": "cn_stock",
+        "description": "China A-shares",
+        "timezone": "Asia/Shanghai",
+        "sessions": [
+          {
+            "kind": "default",
+            "mode": "continuous"
+          }
+        ],
+        "capabilities": {
+          "adj_factors": true,
+          "continuous": false,
+          "options": false,
+          "fundamentals": true,
+          "maturity": "verified",
+          "evidence": {
+            "e2e": [
+              "entry:TestE2EAShares"
+            ],
+            "rules": []
+          }
+        }
+      }
+    ],
+    "coverage": null
+  },
+  "capabilities_coverage": {
+    "schema_version": 1,
+    "backend": "questdb",
+    "profiles": [
+      {
+        "name": "cn_stock",
+        "description": "China A-shares",
+        "timezone": "Asia/Shanghai",
+        "sessions": [
+          {
+            "kind": "default",
+            "mode": "continuous"
+          }
+        ],
+        "capabilities": {
+          "adj_factors": true,
+          "continuous": false,
+          "options": false,
+          "fundamentals": true,
+          "maturity": "verified",
+          "evidence": {
+            "e2e": [
+              "entry:TestE2EAShares"
+            ],
+            "rules": []
+          }
+        }
+      }
+    ],
+    "coverage": {
+      "fundamentals": [
+        {
+          "statement": "income",
+          "table": "fin_income",
+          "instruments": 2,
+          "rows": 9,
+          "first_period_end_ms": 1,
+          "last_period_end_ms": 2,
+          "last_published_ms": 3
+        },
+        {
+          "statement": "valuation",
+          "table": "fin_valuation",
+          "instruments": 0,
+          "rows": 0,
+          "first_period_end_ms": 0,
+          "last_period_end_ms": 0,
+          "last_published_ms": 0
+        }
+      ],
+      "membership": {
+        "total": 1,
+        "items": [
+          {
+            "group": "index:000300.SH",
+            "intervals": 5,
+            "current": 3,
+            "min_start_ms": 0,
+            "max_end_ms": 9,
+            "through_ms": 10,
+            "snapshot_ms": 8
+          }
+        ],
+        "next": ""
+      },
+      "fx_pairs": 1,
+      "instruments": null,
+      "pairs": {
+        "table": "fx_rate_1d",
+        "total": 1,
+        "items": [
+          {
+            "sid": 7,
+            "symbol": "USD/CNY",
+            "rows": 3,
+            "first_ms": 1,
+            "last_ms": 2,
+            "last_published_ms": 0
+          }
+        ],
+        "next": "v1.7"
+      }
+    }
+  }
+}

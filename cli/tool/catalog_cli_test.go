@@ -38,13 +38,19 @@ func TestCatalogPayloadGolden(t *testing.T) {
 		"symbol_detail": SymbolDetail{SchemaVersion: 1, Backend: "timescale", Instrument: detail},
 		"markets": MarketsPayload{SchemaVersion: 1, Backend: "questdb",
 			Markets: []readmodel.MarketSummary{{Label: "cn_stock", Profile: "cn_stock", DataVenue: "tushare", TradeVenue: "", Type: "",
-				Assets: []string{"stock"}, Kinds: []string{}, Quotes: []string{}, Settles: []string{}, Instruments: 5300}},
+				Assets: []string{"stock"}, Kinds: []string{}, Quotes: []string{}, Settles: []string{}, Instruments: 5300,
+				Rules: &readmodel.ProfileView{Name: "cn_stock", Description: "China A-shares", Timezone: "Asia/Shanghai",
+					Sessions: []readmodel.SessionPolicy{{Kind: "default", Mode: "continuous"}, {Kind: "open_auc", Mode: "auction"}},
+					Capabilities: &readmodel.Capabilities{AdjFactors: true, Fundamentals: true, Maturity: "verified",
+						Evidence: readmodel.Evidence{E2E: []string{"entry:TestE2EAShares"}, Rules: []string{}}}}}},
 			Scopes: []readmodel.ScopeSummary{{Scope: "XSHG", Instruments: 2200, Assets: map[string]int{"etf": 800, "stock": 1400}}}},
 		"calendars": CalendarList{SchemaVersion: 1, Backend: "timescale",
-			Calendars: []readmodel.CalendarInfo{{ID: "XSHG", TZ: "Asia/Shanghai", FromDay: 20200101, ToDay: 20261231, Source: "provider", UpdatedMs: 1700000000000}}},
+			Calendars: []readmodel.CalendarInfo{{ID: "XSHG", TZ: "Asia/Shanghai", FromDay: 20200101, ToDay: 20261231, Source: "provider", UpdatedMs: 1700000000000},
+				{ID: "tpl", TZ: "Asia/Shanghai", FromDay: 20260105, ToDay: 20260109, Source: "template", UpdatedMs: 1700000000000, Schedule: tplSchedule(t)}}},
 		"calendar_days": CalendarDetail{SchemaVersion: 1, Backend: "timescale", Truncated: true,
 			Calendar: &readmodel.CalendarInfo{ID: "XSHG", TZ: "Asia/Shanghai", FromDay: 20200101, ToDay: 20261231, Source: "provider", UpdatedMs: 1700000000000},
-			Days:     []readmodel.CalendarDay{{Date: 20260105, HalfDay: false, Sessions: []readmodel.SessionSpan{{Kind: "regular", StartMs: 1767576600000, EndMs: 1767583800000}}}}},
+			Days: []readmodel.CalendarDay{{Date: 20260105, HalfDay: false, Sessions: []readmodel.SessionSpan{{Kind: "regular", StartMs: 1767576600000, EndMs: 1767583800000}, {Kind: "regular", StartMs: 1767589200000, EndMs: 1767596400000}},
+				Breaks: []readmodel.SessionSpan{{Kind: "break", StartMs: 1767583800000, EndMs: 1767589200000}}}}},
 		"ranges": CoverageList{SchemaVersion: 1, Backend: "questdb", Total: 1, Next: "",
 			Items: []readmodel.Coverage{{Sid: 7, Table: "bar_stock_1d", Source: "kline", Timeframe: "1d", HasData: true, StartMs: 1, StopMs: 2, Segments: 3}}},
 		"ranges_empty":    CoverageList{SchemaVersion: 1, Backend: "timescale", Items: []readmodel.Coverage{}},
@@ -75,6 +81,15 @@ func TestCatalogPayloadGolden(t *testing.T) {
 	if string(want) != string(raw) {
 		t.Fatalf("the catalog JSON shape changed; review and run go test ./cli/tool -run TestCatalogPayloadGolden -update\n%s", raw)
 	}
+}
+
+func tplSchedule(t *testing.T) *readmodel.Schedule {
+	t.Helper()
+	sc, err := readmodel.ParseSchedule(`{"tz":"Asia/Shanghai","sessions":[{"kind":"regular","days":0,"start":570,"end":690},{"kind":"regular","days":0,"start":780,"end":900}]}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sc
 }
 
 func TestCatalogCommandsRejectBadArguments(t *testing.T) {
@@ -225,6 +240,9 @@ func realDBCatalogCommands(t *testing.T, env, dbType string) {
 		Markets []struct {
 			Label       string `json:"label"`
 			Instruments int    `json:"instruments"`
+			Rules       *struct {
+				Timezone string `json:"timezone"`
+			} `json:"rules"`
 		} `json:"markets"`
 		Scopes []struct {
 			Scope string `json:"scope"`
@@ -233,7 +251,7 @@ func realDBCatalogCommands(t *testing.T, env, dbType string) {
 	}
 	decode(run(NewMarkets(), "--tables"), &markets)
 	if len(markets.Markets) != 1 || markets.Markets[0].Label != "cn_stock" || markets.Markets[0].Instruments == 0 ||
-		len(markets.Scopes) == 0 || len(markets.Tables) < 8 {
+		len(markets.Scopes) == 0 || len(markets.Tables) < 8 || markets.Markets[0].Rules == nil || markets.Markets[0].Rules.Timezone != "Asia/Shanghai" {
 		t.Fatalf("markets = %+v", markets)
 	}
 

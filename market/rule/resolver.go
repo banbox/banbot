@@ -62,6 +62,46 @@ func (r *Resolver) Profiles() []string {
 	return names
 }
 
+// SessionPolicy is the trading mode a profile gives one session kind (open_auc, close_auc, regular, ...). Mode is
+// continuous, auction or closed. Kind "default" covers every kind not listed.
+type SessionPolicy struct{ Kind, Mode string }
+
+// ProfileInfo is an immutable, read-only description of one profile's default layer: its name, description, time
+// zone and per-session trading modes. Rule layers of the profile may refine rules per instrument (through
+// Resolve and RuleSet), so this is the profile default, not the rules of a particular instrument. The clock times
+// of sessions are not part of a profile; they come from the trading calendar.
+type ProfileInfo struct {
+	Name, Desc, Timezone string
+	Sessions             []SessionPolicy // "default" first, then by kind
+	Capabilities         *Capabilities   // nil when the profile declares none
+}
+
+// Profile returns a copy of the default-layer description of the named profile; false when it is not loaded.
+func (r *Resolver) Profile(name string) (ProfileInfo, bool) {
+	r.mu.RLock()
+	p := r.profiles[name]
+	r.mu.RUnlock()
+	if p == nil {
+		return ProfileInfo{}, false
+	}
+	info := ProfileInfo{Name: p.name, Desc: p.desc, Timezone: p.loc.String(), Capabilities: p.caps.clone()}
+	tr, _ := p.def["tradability"].(map[string]any)
+	sess, _ := tr["sessions"].(map[string]any)
+	for kind, v := range sess {
+		if mode, ok := v.(string); ok {
+			info.Sessions = append(info.Sessions, SessionPolicy{Kind: kind, Mode: mode})
+		}
+	}
+	sort.Slice(info.Sessions, func(i, j int) bool {
+		a, b := info.Sessions[i].Kind, info.Sessions[j].Kind
+		if (a == "default") != (b == "default") {
+			return a == "default"
+		}
+		return a < b
+	})
+	return info, true
+}
+
 // Resolve returns the rule set of spec under a profile, compiling it on first use and
 // whenever the spec differs from the one cached for the same (profile, scope, symbol).
 func (r *Resolver) Resolve(profileName string, spec *Spec) (*RuleSet, error) {
