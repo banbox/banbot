@@ -1,6 +1,8 @@
 package fcore
 
 import (
+	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/banbox/banbot/data/sector"
@@ -28,11 +30,60 @@ func Member(group, timeframe string) *Node {
 	return n
 }
 
-// IndexMember is Member for the constituents of an index.
-func IndexMember(index, timeframe string) *Node { return Member(refdata.IndexGroup(index), timeframe) }
+// IndexMember is Member for the constituents of an index. index is the bare code ("000300.SH") or the canonical
+// group id ("index:000300.SH"); the expression front end validates user input before it gets here.
+func IndexMember(index, timeframe string) *Node {
+	return Member(refdata.IndexGroup(strings.TrimPrefix(index, refdata.GroupKindIndex+":")), timeframe)
+}
 
-// FlagMember is Member for a flag such as risk_warning or suspended.
-func FlagMember(flag, timeframe string) *Node { return Member(refdata.FlagGroup(flag), timeframe) }
+// FlagMember is Member for a flag such as risk_warning or suspended; flag is bare or the canonical "flag:" id.
+func FlagMember(flag, timeframe string) *Node {
+	return Member(refdata.FlagGroup(strings.TrimPrefix(flag, refdata.GroupKindFlag+":")), timeframe)
+}
+
+// groupCatalog is the optional MembershipSource capability to answer whether a group (or any group under a
+// prefix) is stored at all. *refdata.MembershipIndex implements it.
+type groupCatalog interface {
+	HasGroup(group string) bool
+	HasGroupPrefix(prefix string) bool
+}
+
+var _ groupCatalog = (*refdata.MembershipIndex)(nil)
+
+// checkMembershipGroups fails when the plan reads a group (member, in_index, has_flag) or a sector scheme the
+// source does not store: such a leaf would silently be invalid for every instrument. A source without a catalog
+// is not checked. Built-in sectors read no group.
+func (p *Plan) checkMembershipGroups(src MembershipSource) error {
+	catalog, ok := src.(groupCatalog)
+	if !ok || p == nil {
+		return nil
+	}
+	var missing []string
+	seen := map[string]bool{}
+	for _, node := range p.nodes {
+		spec := node.spec
+		var name string
+		switch {
+		case spec.Operator == opMember:
+			if !catalog.HasGroup(spec.GroupField) {
+				name = spec.GroupField
+			}
+		case sectorScheme(spec) != "":
+			if prefix := refdata.SectorPrefix(spec.GroupField); !catalog.HasGroupPrefix(prefix) {
+				name = prefix + "*"
+			}
+		}
+		if name != "" && !seen[name] {
+			seen[name] = true
+			missing = append(missing, name)
+		}
+	}
+	if len(missing) > 0 {
+		sort.Strings(missing)
+		return fmt.Errorf("factor: group not found in the membership store: %s", strings.Join(missing, ", "))
+	}
+	return nil
+}
 
 func memberValue(src MembershipSource, group string, sid int32, gridMS int64) Numeric {
 	if src.Contains(group, sid, gridMS) {

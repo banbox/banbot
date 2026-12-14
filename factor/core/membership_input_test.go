@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"strings"
 	"testing"
 
 	fstore "github.com/banbox/banbot/factor/store"
@@ -237,5 +238,36 @@ func TestStaleFlagAndFreshOnAsOfStream(t *testing.T) {
 		} else if got := frame.Values["rank_fresh"][2]; got.Validity != Valid || got.Value != 1 {
 			t.Fatalf("grid %d: fresh rank %v", grid, got)
 		}
+	}
+}
+
+func TestCheckMembershipGroupsRejectsMissingGroups(t *testing.T) {
+	members := refdata.NewMembershipIndex([]*refdata.Membership{
+		{Group: refdata.IndexGroup("000300.SH"), Sid: 1},
+		{Group: refdata.SectorGroup("SW", "A"), Sid: 1},
+	})
+	price := Field("prices", "close", "1h")
+	compile := func(name string, n *Node) *Plan {
+		t.Helper()
+		plan, err := New().Add(name, n).Compile()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return plan
+	}
+	ok := []*Node{IndexMember("000300.SH", "1h"), IndexMember("index:000300.SH", "1h"), SectorZScoreBy(price, "SW"), SectorZScore(price)}
+	for i, n := range ok {
+		if err := compile("x", n).checkMembershipGroups(members); err != nil {
+			t.Fatalf("stored group %d: %v", i, err)
+		}
+	}
+	for want, n := range map[string]*Node{"index:399999.SZ": IndexMember("399999.SZ", "1h"), "flag:risk_warning": FlagMember("risk_warning", "1h"), "sector:Nope:*": SectorZScoreBy(price, "Nope")} {
+		err := compile("x", n).checkMembershipGroups(members)
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("missing %s: err = %v", want, err)
+		}
+	}
+	if err := compile("x", IndexMember("399999.SZ", "1h")).checkMembershipGroups(nil); err != nil {
+		t.Fatalf("no membership source is reported by the side-input check, not here: %v", err)
 	}
 }

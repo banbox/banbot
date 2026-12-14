@@ -111,6 +111,41 @@ func TestUseFrozenStaticPairsRequiresUnfilteredStrictHistoricalReplay(t *testing
 	}
 }
 
+func newFilterContext(state *core.State, allowRetired bool) *FilterContext {
+	deps := &FilterContext{AllowRetiredPairs: allowRetired}
+	deps.Env = &rtenv.Env{Core: state}
+	return deps
+}
+
+// A factor Weights backtest (AllowRetiredPairs) takes its explicit pairs as the universe without bt_strict and
+// bt_no_kline_download: the volume ranking and the minimum-order-cost filter would otherwise empty the pool.
+func TestFreezeExplicitPairsForFactorWeightsNeedsNoStrictSwitches(t *testing.T) {
+	backtest := core.NewStateWith(core.WithMode(core.ModeBacktest))
+	pairs := []string{"600000.SH", "000001.SZ"}
+	loose := &config.Config{PairMgr: &config.PairMgrConfig{}} // bt_strict and bt_no_kline_download unset
+	if freezeExplicitPairs(newFilterContext(backtest, false), loose, pairs) {
+		t.Fatal("an ordinary backtest must keep filtering explicit pairs without the strict switches")
+	}
+	weights := newFilterContext(backtest, true)
+	if !freezeExplicitPairs(weights, loose, pairs) {
+		t.Fatal("factor Weights explicit pairs were not frozen without bt_strict/bt_no_kline_download")
+	}
+	if freezeExplicitPairs(weights, loose, nil) {
+		t.Fatal("no pairs cannot be frozen")
+	}
+	if freezeExplicitPairs(weights, nil, pairs) {
+		t.Fatal("nil config froze pairs")
+	}
+	filtered := &config.Config{PairFilters: []*config.CommonPairFilter{{Name: "VolumePairFilter"}}}
+	if freezeExplicitPairs(weights, filtered, pairs) {
+		t.Fatal("pair filters apply to named pairs and must not be skipped")
+	}
+	forced := &config.Config{PairMgr: &config.PairMgrConfig{ForceFilters: true}}
+	if freezeExplicitPairs(weights, forced, pairs) {
+		t.Fatal("force_filters must not be skipped")
+	}
+}
+
 func TestUseFrozenStaticPairsWithRuntimeDataModeSkipsVolumeLookup(t *testing.T) {
 	cfg := &config.Config{
 		PairFilters: []*config.CommonPairFilter{{Name: "VolumePairFilter"}},

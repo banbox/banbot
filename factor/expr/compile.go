@@ -84,42 +84,48 @@ func Compile(spec Spec) (*fcore.Plan, error) {
 
 // CompileNodes validates and lowers Spec into named *factor.Node outputs before plan compilation.
 func CompileNodes(spec Spec) (map[string]*fcore.Node, error) {
+	_, outputs, err := compileSpec(spec)
+	return outputs, err
+}
+
+// compileSpec is CompileNodes that also returns the compiler, whose parsed definitions Diagnose inspects.
+func compileSpec(spec Spec) (*compiler, map[string]*fcore.Node, error) {
 	if spec.SchemaVersion != 1 {
-		return nil, fmt.Errorf("schema_version: expected 1, got %d", spec.SchemaVersion)
+		return nil, nil, fmt.Errorf("schema_version: expected 1, got %d", spec.SchemaVersion)
 	}
 	if strings.TrimSpace(spec.TimeFrame) == "" {
-		return nil, fmt.Errorf("timeframe: decision timeframe required")
+		return nil, nil, fmt.Errorf("timeframe: decision timeframe required")
 	}
 	if len(spec.Outputs) == 0 {
-		return nil, fmt.Errorf("outputs: at least one output required")
+		return nil, nil, fmt.Errorf("outputs: at least one output required")
 	}
 	if len(spec.Lets)+len(spec.Outputs) > maxDefinitions || len(spec.Bindings) > maxDefinitions || len(spec.Params) > maxDefinitions {
-		return nil, fmt.Errorf("spec: declaration count exceeds %d", maxDefinitions)
+		return nil, nil, fmt.Errorf("spec: declaration count exceeds %d", maxDefinitions)
 	}
 	for _, name := range names(spec.Bindings) {
 		b := spec.Bindings[name]
 		if !identifier(name) || name == "factor" || name == "param" || name == "label" || name == "ts" || name == "cs" || name == "group" || name == "mtf" || name == "ref" || reservedSideAlias(name) {
-			return nil, fmt.Errorf("bindings.%s: invalid or reserved alias", name)
+			return nil, nil, fmt.Errorf("bindings.%s: invalid or reserved alias", name)
 		}
 		if strings.TrimSpace(b.Source) == "" || strings.TrimSpace(b.TimeFrame) == "" {
-			return nil, fmt.Errorf("bindings.%s: source and timeframe required", name)
+			return nil, nil, fmt.Errorf("bindings.%s: source and timeframe required", name)
 		}
 		switch b.Sampling {
 		case "", "source-events":
 			if b.TimeFrame != spec.TimeFrame || b.MaxAgeMS != 0 {
-				return nil, fmt.Errorf("bindings.%s: cross-timeframe data requires asof sampling and positive max_age_ms", name)
+				return nil, nil, fmt.Errorf("bindings.%s: cross-timeframe data requires asof sampling and positive max_age_ms", name)
 			}
 		case "asof", "asof-latest":
 			if b.MaxAgeMS <= 0 {
-				return nil, fmt.Errorf("bindings.%s: asof requires positive max_age_ms", name)
+				return nil, nil, fmt.Errorf("bindings.%s: asof requires positive max_age_ms", name)
 			}
 		default:
-			return nil, fmt.Errorf("bindings.%s: unsupported sampling %q", name, b.Sampling)
+			return nil, nil, fmt.Errorf("bindings.%s: unsupported sampling %q", name, b.Sampling)
 		}
 	}
 	for _, name := range names(spec.Params) {
 		if !identifier(name) || !stats.IsFinite(spec.Params[name]) {
-			return nil, fmt.Errorf("params.%s: finite numeric parameter with valid name required", name)
+			return nil, nil, fmt.Errorf("params.%s: finite numeric parameter with valid name required", name)
 		}
 	}
 	c := &compiler{spec: spec, definitions: map[string]*exprlang.Node{}, paths: map[string]string{}, sources: map[string]string{}, nodes: map[string]*fcore.Node{}, visiting: map[string]bool{}, heights: map[*fcore.Node]int{}}
@@ -131,19 +137,19 @@ func CompileNodes(spec Spec) (map[string]*fcore.Node, error) {
 		for _, name := range names(section.values) {
 			path := section.name + "." + name
 			if !identifier(name) {
-				return nil, fmt.Errorf("%s: valid factor name required", path)
+				return nil, nil, fmt.Errorf("%s: valid factor name required", path)
 			}
 			if _, exists := c.definitions[name]; exists {
-				return nil, fmt.Errorf("%s: duplicate factor name", path)
+				return nil, nil, fmt.Errorf("%s: duplicate factor name", path)
 			}
 			source := section.values[name]
 			total += len(source)
 			if total > maxTotalText {
-				return nil, fmt.Errorf("%s: total expression text exceeds %d bytes", path, maxTotalText)
+				return nil, nil, fmt.Errorf("%s: total expression text exceeds %d bytes", path, maxTotalText)
 			}
 			e, err := parse(path, source, &count)
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			c.definitions[name], c.paths[name], c.sources[path] = e, path, source
 		}
@@ -153,24 +159,36 @@ func CompileNodes(spec Spec) (map[string]*fcore.Node, error) {
 	for _, name := range names(c.definitions) {
 		n, err := c.named(name)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if _, err = fcore.Compile(map[string]*fcore.Node{name: n}); err != nil {
-			return nil, c.error(c.paths[name], c.definitions[name], "%s", err)
+			return nil, nil, c.error(c.paths[name], c.definitions[name], "%s", err)
 		}
 	}
 	outputs := make(map[string]*fcore.Node, len(spec.Outputs))
 	for _, name := range names(spec.Outputs) {
 		outputs[name] = c.nodes[name]
 	}
-	return outputs, nil
+	return c, outputs, nil
 }
 func (c *compiler) error(path string, e *exprlang.Node, format string, args ...any) error {
+	return c.errorCode("", path, e, format, args...)
+}
+
+// errorCode is error with an explicit Diagnostic code; "" derives it from the message (arity or invalid).
+func (c *compiler) errorCode(code, path string, e *exprlang.Node, format string, args ...any) error {
 	line, col := 1, 1
 	if e != nil {
 		line, col = exprlang.Locate(c.sources[path], e.Pos)
 	}
-	return fmt.Errorf("%s:%d:%d: %s", path, line, col, fmt.Sprintf(format, args...))
+	msg := fmt.Sprintf(format, args...)
+	if code == "" {
+		code = CodeInvalid
+		if strings.Contains(msg, " expects ") && strings.Contains(msg, "argument") {
+			code = CodeArity
+		}
+	}
+	return &Diagnostic{Severity: SeverityError, Code: code, Path: path, Line: line, Column: col, Message: msg}
 }
 func (c *compiler) named(name string) (*fcore.Node, error) {
 	key := c.scopedFactorKey(name)
@@ -228,14 +246,14 @@ func (c *compiler) number(path string, e *exprlang.Node) (float64, error) {
 		return v, nil
 	}
 	if unknown != nil {
-		return 0, c.error(path, unknown, "unknown parameter %q", unknown.Name)
+		return 0, c.errorCode(CodeUnknownParam, path, unknown, "unknown parameter %q", unknown.Name)
 	}
 	return 0, c.error(path, e, "finite numeric literal or param.name required")
 }
 func (c *compiler) field(path string, e *exprlang.Node, alias, name string) (*fcore.Node, error) {
 	b, ok := c.spec.Bindings[alias]
 	if !ok {
-		return nil, c.error(path, e, "unknown binding %q", alias)
+		return nil, c.errorCode(CodeUnknownBinding, path, e, "unknown binding %q", alias)
 	}
 	if name == "" {
 		return nil, c.error(path, e, "field name must not be empty")
@@ -334,7 +352,7 @@ func (c *compiler) reference(path string, e *exprlang.Node) (*fcore.Node, error)
 		return nil, c.error(path, e, "inference cannot reference label namespace")
 	case "factor":
 		if _, ok := c.definitions[parts[1]]; !ok {
-			return nil, c.error(path, e, "unknown factor %q", parts[1])
+			return nil, c.errorCode(CodeUnknownFactor, path, e, "unknown factor %q", parts[1])
 		}
 		return c.named(parts[1])
 	case "param":
@@ -410,7 +428,7 @@ func (c *compiler) call(path string, e *exprlang.Node) (*fcore.Node, error) {
 		}
 		return fcore.MultiResidual(nodes[0], nodes[1:]...), nil
 	}
-	return nil, c.error(path, e, "unknown function %q", e.Name)
+	return nil, c.errorCode(CodeUnknownFunction, path, e, "unknown function %q", e.Name)
 }
 
 // operatorCall lowers a call to any operator that declares an expression form in the factor.OpDef registry:

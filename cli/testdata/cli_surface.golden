@@ -990,6 +990,17 @@ use="config-upgrade FILE|-" short="upgrade an old configuration YAML to the curr
 args=no,ok,no,no
   --json short="" type=bool default="false" hidden=false noopt="true" usage="emit a versioned JSON result on stdout"
   --out short="o" type=string default="" hidden=false noopt="" usage="write the upgraded YAML to this file instead of stdout (never the input file)"
+## banbot tool constituents
+use="constituents" short="read the members of an index, sector or flag group (at a time, or all intervals)" aliases=[] hidden=false runnable=true
+args=ok,no,no,no
+  --at-ms short="" type=int64 default="0" hidden=false noopt="" usage="members at this time (UTC ms); default every stored interval"
+  --config short="" type=stringArray default="[]" hidden=false noopt="" usage="config path; may be repeated"
+  --cursor short="" type=string default="" hidden=false noopt="" usage="next of the previous page"
+  --datadir short="" type=string default="" hidden=false noopt="" usage="path to the data directory"
+  --group short="" type=string default="" hidden=false noopt="" usage="canonical group id: index:000300.SH, sector:SW2021:801010.SI, flag:risk_warning"
+  --json short="" type=bool default="false" hidden=false noopt="true" usage="emit a versioned JSON result on stdout"
+  --limit short="" type=int default="100" hidden=false noopt="" usage="page size (1 to 500)"
+  --no-default short="" type=bool default="false" hidden=false noopt="true" usage="ignore config.yml and config.local.yml"
 ## banbot tool corr
 use="corr" short="calculate a symbol correlation matrix" aliases=[] hidden=false runnable=true
 args=ok,no,no,no
@@ -1060,10 +1071,32 @@ use="doctor" short="inspect local environment without loading credentials" alias
 args=ok,no,no,no
   --datadir short="" type=string default="" hidden=false noopt="" usage="path to the data directory"
   --json short="" type=bool default="false" hidden=false noopt="true" usage="emit a versioned JSON result on stdout"
+## banbot tool expr-catalog
+use="expr-catalog" short="list the expression functions, K-line fields and fundamentals fields (unit, sign) as JSON" aliases=[] hidden=false runnable=true
+args=ok,no,no,no
+  --json short="" type=bool default="false" hidden=false noopt="true" usage="emit a versioned JSON result on stdout"
 ## banbot tool factor-analysis
 use="factor-analysis DIR" short="single-factor analysis (IC, RankIC, quantile returns, turnover) of a factor run directory" aliases=[] hidden=false runnable=true
 args=no,ok,no,no
   --json short="" type=bool default="false" hidden=false noopt="true" usage="emit a versioned JSON result on stdout"
+## banbot tool fin-rows
+use="fin-rows" short="read the stored fundamentals rows of one instrument (point in time via --as-of-ms)" aliases=[] hidden=false runnable=true
+args=ok,no,no,no
+  --as-of-ms short="" type=int64 default="0" hidden=false noopt="" usage="only rows published at or before this time (what was known then)"
+  --config short="" type=stringArray default="[]" hidden=false noopt="" usage="config path; may be repeated"
+  --cursor short="" type=string default="" hidden=false noopt="" usage="next of the previous page"
+  --datadir short="" type=string default="" hidden=false noopt="" usage="path to the data directory"
+  --end-from-ms short="" type=int64 default="0" hidden=false noopt="" usage="fiscal period end >= this (UTC ms)"
+  --end-to-ms short="" type=int64 default="0" hidden=false noopt="" usage="fiscal period end < this (UTC ms)"
+  --fields short="" type=stringSlice default="[]" hidden=false noopt="" usage="figures to return (default all)"
+  --json short="" type=bool default="false" hidden=false noopt="true" usage="emit a versioned JSON result on stdout"
+  --limit short="" type=int default="100" hidden=false noopt="" usage="page size (1 to 500)"
+  --no-default short="" type=bool default="false" hidden=false noopt="true" usage="ignore config.yml and config.local.yml"
+  --period short="" type=string default="" hidden=false noopt="" usage="stored period kind: annual, quarter, ttm or daily (default all)"
+  --pub-from-ms short="" type=int64 default="0" hidden=false noopt="" usage="publication time >= this (UTC ms)"
+  --pub-to-ms short="" type=int64 default="0" hidden=false noopt="" usage="publication time < this (UTC ms)"
+  --sid short="" type=int32 default="0" hidden=false noopt="" usage="instrument sid"
+  --statement short="" type=string default="" hidden=false noopt="" usage="income, balance, cashflow or valuation"
 ## banbot tool fx-rates
 use="fx-rates" short="read stored daily FX rates of a currency pair, raw or as the engine converts at given times" aliases=[] hidden=false runnable=true
 args=ok,no,no,no
@@ -1251,6 +1284,18 @@ use="venues" short="list the venues of the exchange registry with their asset cl
 args=ok,no,no,no
   --json short="" type=bool default="false" hidden=false noopt="true" usage="emit a versioned JSON result on stdout"
   --venue short="" type=stringSlice default="[]" hidden=false noopt="" usage="only these venues (repeatable)"
+## banbot tool yield-curve
+use="yield-curve" short="read the stored daily yield curves of one curve instrument (symbol YC:<source>:<curve>)" aliases=[] hidden=false runnable=true
+args=ok,no,no,no
+  --config short="" type=stringArray default="[]" hidden=false noopt="" usage="config path; may be repeated"
+  --cursor short="" type=string default="" hidden=false noopt="" usage="next of the previous page"
+  --datadir short="" type=string default="" hidden=false noopt="" usage="path to the data directory"
+  --end-ms short="" type=int64 default="0" hidden=false noopt="" usage="curves with time < this (UTC ms); default everything stored"
+  --json short="" type=bool default="false" hidden=false noopt="true" usage="emit a versioned JSON result on stdout"
+  --limit short="" type=int default="100" hidden=false noopt="" usage="page size (1 to 500)"
+  --no-default short="" type=bool default="false" hidden=false noopt="true" usage="ignore config.yml and config.local.yml"
+  --sid short="" type=int32 default="0" hidden=false noopt="" usage="sid of the curve instrument (find it with `tool symbols --q YC:`)"
+  --start-ms short="" type=int64 default="0" hidden=false noopt="" usage="curves with time >= this (UTC ms)"
 ## banbot trade
 use="trade" short="trade time-series and factor strategies from run_policy" aliases=[] hidden=false runnable=true
 args=ok,no,no,no

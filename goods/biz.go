@@ -191,6 +191,18 @@ func keepRetiredStaticPairs(deps *FilterContext, vols []*SymbolVol, kept []strin
 	return out
 }
 
+// freezeExplicitPairs reports whether the named pairs are the universe as written, without the volume ranking and the
+// minimum-order-cost filter: always for a factor Weights backtest (deps.AllowRetiredPairs), which sizes positions in
+// unrounded weights and has no order minimum, as long as no pair filter applies to the named pairs; for any other
+// backtest only under bt_strict + bt_no_kline_download (useFrozenStaticPairsWithRuntime).
+func freezeExplicitPairs(deps *FilterContext, cfg *config.Config, pairs []string) bool {
+	if useFrozenStaticPairsWithRuntime(cfg, deps.Core, pairs) {
+		return true
+	}
+	return deps.AllowRetiredPairs && cfg != nil && len(pairs) > 0 && len(cfg.PairFilters) == 0 &&
+		(cfg.PairMgr == nil || !cfg.PairMgr.ForceFilters)
+}
+
 func useFrozenStaticPairsWithRuntime(cfg *config.Config, state *core.State, pairs []string) bool {
 	if cfg == nil {
 		return false

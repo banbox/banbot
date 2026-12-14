@@ -5,7 +5,6 @@ package expr
 
 import (
 	"errors"
-	"fmt"
 
 	"github.com/banbox/banbot/pkg/exprlang"
 )
@@ -25,7 +24,7 @@ func parse(path, source string, count *int) (*exprlang.Node, error) {
 		var se *exprlang.Error
 		if errors.As(err, &se) {
 			line, col := exprlang.Locate(source, se.Offset)
-			return nil, fmt.Errorf("%s:%d:%d: %s", path, line, col, se.Msg)
+			return nil, &Diagnostic{Severity: SeverityError, Code: CodeSyntax, Path: path, Line: line, Column: col, Message: se.Msg}
 		}
 		return nil, err
 	}

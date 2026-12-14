@@ -195,30 +195,40 @@
 ```json
 {"version":1,"data":{
   "schema_version":1, "quantiles":5,
-  "strategies":[{"strategy_id":"momentum","evaluations":3,"columns":[{
+  "strategies":[{"strategy_id":"momentum","evaluations":3,"decisions":3,"columns":[{
     "column":"momentum","mean_coverage":1,
     "top_quantile_turnover":{"mean":0,"series":[{"decision_time":200,"value":0}]},
     "mean_rank_autocorrelation":1,
-    "labels":[{"label":"r10","sections":3,"mean_ic":1,"mean_rank_ic":1,"ic_ir":null,"rank_ic_ir":null,
+    "labels":[{"label":"r10","horizon_ms":10,"sections":3,"matured_sections":3,"unmatured_sections":0,
+      "mean_long_short":0.08,"long_short_ir":null,
+      "mean_ic":1,"mean_rank_ic":1,"ic_ir":null,"rank_ic_ir":null,
       "quantile_means":[0.015,0.035,0.055,0.075,0.095],
       "series":[{"decision_time":100,"as_of":110,"pairs":10,"ic":1,"rank_ic":1,
-        "quantile_returns":[0.015,0.035,0.055,0.075,0.095],"monotonicity":1}]}]}]}]}}
+        "quantile_returns":[0.015,0.035,0.055,0.075,0.095],"long_short":0.08,"monotonicity":1}]}]}],
+    "portfolio":[{"label":"r10","horizon_ms":10,"kind":"executable-return","mean_gross":0.0425,"mean_net":0.04175,
+      "mean_one_way_turnover":0.375,
+      "series":[{"decision_time":100,"as_of":115,"gross":0.045,"net":0.044,"one_way_turnover":0.5,"costs":0.001}]}],
+    "correlations":{"columns":["momentum","value"],"matrix":[[1,-0.09],[-0.09,1]],"sections":[[3,3],[3,3]]}}]}}
 ```
 
 | 字段 | 含义 |
 | --- | --- |
 | `quantiles` | 分位数，当前恒为 5（五分位） |
-| `strategies[].strategy_id`、`evaluations` | 策略 id；该策略的评估截面数 |
+| `strategies[].strategy_id`、`evaluations`、`decisions` | 策略 id；评估事件数（每个决策、每个已成熟期限一条）；其中不同决策时点数 |
 | `columns[].column` | 因子列（计划输出，或 `score` 组合分） |
 | `mean_coverage` | 评估宇宙中因子值有效的平均占比，0–1 |
 | `top_quantile_turnover` | 最高分位（因子值最高 20%）相邻决策间的换手：`0` 为成员不变，`1` 为全换；`series` 从第二个决策起，`mean` 在没有前一决策时为 `null` |
 | `mean_rank_autocorrelation` | 相邻决策因子值排名的平均相关；无则 `null` |
-| `labels[].label`、`sections` | 标签（收益期限）名；有效 IC 截面数 |
+| `labels[].label`、`horizon_ms` | 标签（收益期限）名；收益期限毫秒数（早于记录该值的旧事件为 0）。同一因子列的 `labels` 按期限、名称排序，逐项的 `mean_ic` 即 IC 衰减曲线 |
+| `sections`、`matured_sections`、`unmatured_sections` | 有效 IC 截面数；该期限已成熟并评估的决策数；策略已有其他期限的评估、但该期限尚未成熟的决策数。未成熟的截面只对该期限排除，不会令整份产物失败 |
+| `mean_long_short`、`long_short_ir` | 多空序列（最高分位减最低分位的平均标签收益）的均值，及均值/标准差（规则同 `ic_ir`） |
 | `mean_ic`、`mean_rank_ic`、`ic_ir`、`rank_ic_ir` | IC 与 Rank IC 的均值，及均值/标准差（至少 2 个截面且方差非零，否则 `null`） |
 | `quantile_means` | 长度 5，各分位标签收益在各截面上的均值；第 1 项为因子值最低的分位 |
-| `series[]` | 逐决策时点的截面：`decision_time`、`as_of`（标签成熟可见的时刻）、`pairs`（因子与标签都有效的标的数）、`ic`、`rank_ic`、`quantile_returns`（长度 5）、`monotonicity`（分位收益与分位序号的相关） |
+| `portfolio[]` | 组合层面（目标权重在各标签期限上的已实现收益）：`label`、`horizon_ms`、`kind`（`executable-return` 或 `close-to-close`，后者是统计收益而非可执行收益）、`mean_gross`、`mean_net`（扣成本后）、`mean_one_way_turnover`、`series[]`（`decision_time as_of gross net one_way_turnover costs`；有非零仓位而标签未成熟可见时 `gross`/`net` 为 `null`）。从未有过仓位（没有目标权重）的标签不出现，所以无组合的运行是空数组 |
+| `correlations` | 因子列两两的截面相关（Pearson）在各决策上的均值：`columns[]` 与同序的 `matrix[i][j]`（对角为 1，没有有效截面为 `null`）、`sections[i][j]`（参与均值的决策数） |
+| `series[]` | 逐决策时点的截面：`decision_time`、`as_of`（标签成熟可见的时刻）、`pairs`（因子与标签都有效的标的数）、`ic`、`rank_ic`、`quantile_returns`（长度 5）、`long_short`（最高分位减最低分位，任一分位缺失为 `null`）、`monotonicity`（分位收益与分位序号的相关） |
 
-不可得的数值（样本不足、列为常数）是 `null`，不会写成 0。标签成熟前的决策没有截面。重叠标签（期限大于决策间隔）的截面不是独立样本，`ic_ir` 不代表统计显著性。组合层面的换手与成本在 `evaluation` 事件的 `Performance` 里，不在本输出内。
+不可得的数值（样本不足、列为常数）是 `null`，不会写成 0。标签成熟前的决策对该期限没有截面（计入 `unmatured_sections`），多个期限各自成熟，互不影响。重叠标签（期限大于决策间隔）的截面不是独立样本，`ic_ir` 不代表统计显著性。新增字段不提升 `schema_version`。
 
 ## 目录与覆盖查询
 
@@ -239,6 +249,19 @@
 | `tool sid export` | `source`（`instrument`/`registry`）、`backend`、`count`、`items[]`（`scope symbol sid`，按 scope、symbol 排序）；带 `--out` 时只返回 `count` 和 `out` |
 | `tool instrument-names import` | `schema_version backend source dry_run applied records written unchanged`，`problems[]`（`index code scope symbol sid lang`，不含名称）；有问题时退出码 1 且不写入（`--file` 必填，`--dry-run` 只读） |
 | `tool sid verify` | `ok matched checked extra`，`conflicts[]`（`scope symbol expected actual`）、`missing[]`、`taken[]`（`scope symbol sid taken_by_scope taken_by_symbol`）；`ok` 为 false 时仍在 `data` 中输出，退出码为 `1` |
+| `tool expr-catalog` | 离线（不连库）的表达式元数据，`data`：`schema_version`（1）、`functions[]{name aliases family signature doc inputs params[]{name kind} returns}`（`inputs`/`params` 为算子声明的调用形状：序列参数个数与其后的数值参数，`kind` 取 `period`、`non_negative`、`positive`、`unit_interval`、`number`；前端自行下降的形式 `mtf/ref/fin/member/group` 只有 `signature`，`inputs`/`params` 为 `null`；`returns` 恒为 `series`，条件为 1/0）、`bar_families[]{family fields[]{name type aggregation}}`（各表族的 K 线字段，类型 `float`/`int`，重采样聚合 `first/max/min/last/sum`；自定义扩展列不在内）、`fundamentals[]{statement name unit sign description}`（标准基本面字段的单位 `currency/currency_per_share/shares/ratio/multiple` 与符号 `positive/signed/outflow_negative`，与[因子指南](./factor.md#基本面字段)的表相同） |
+
+### `bot tool fin-rows` / `constituents` / `yield-curve`
+
+参考数据的行级只读读取，连库、不启动运行时，两种数据库（TimescaleDB、QuestDB）结果相同；`data` 带 `schema_version`（1）与 `backend`，列表永远是数组，`next` 为空串表示末页，错误码同上（另有 `not_found`）。
+
+| 命令 | `data` 字段 |
+| --- | --- |
+| `tool fin-rows --statement income\|balance\|cashflow\|valuation --sid N` | `statement table sid symbol as_of_ms items[]{period_end_ms period currency published_ms values{}} next`。一行是一个财期的一个发布版本；`published_ms` 是知晓时间：`--as-of-ms T` 只返回 `published_ms <= T` 的行，重述是同一 `period_end_ms` 的更晚一行，回测中读取基本面必须用它防止前视。`--pub-from-ms/--pub-to-ms`（`[from,to)`，不能与 `--as-of-ms` 同用）、`--end-from-ms/--end-to-ms`、`--period annual\|quarter\|ttm\|daily`、`--fields a,b`。`values` 按来源词典的单位与符号，未披露的字段不出现 |
+| `tool constituents --group index:000300.SH` | `group at_ms total items[]{sid symbol start_ms end_ms weight} next`。`--group` 必须是规范组 id（`index:`、`sector:体系:代码`、`flag:`），裸代码为 `invalid_arguments`，库里没有的组为 `not_found`。`--at-ms T` 返回 T 时刻的成员（区间 `[start,end)`：T 时纳入即成员，T 时剔除即非成员），缺省返回全部存储区间；`end_ms` 0 为仍是成员，`weight` 无则 `null`（小数，0.05 = 5%） |
+| `tool yield-curve --sid N` | `sid symbol standard_tenors[] items[]{time_ms available_ms tenors{}} next`。`sid` 是曲线品种（符号 `YC:<源>:<曲线>`，用 `tool symbols --q YC:` 查），`--start-ms/--end-ms` 半开窗口；`tenors` 为期限到收益率（小数），含全部披露的期限；`available_ms` 之前不可使用。非曲线品种为 `invalid_arguments`，品种不存在为 `not_found` |
+
+汇率读取不在此列。
 
 ## 进度行
 

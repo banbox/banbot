@@ -1,0 +1,99 @@
+{
+  "constituents": {
+    "schema_version": 1,
+    "backend": "timescale",
+    "group": "index:000300.SH",
+    "at_ms": 5,
+    "total": 2,
+    "items": [
+      {
+        "sid": 7,
+        "symbol": "600519.SH",
+        "start_ms": 1,
+        "end_ms": 0,
+        "weight": 0.04
+      },
+      {
+        "sid": 8,
+        "symbol": "000001.SZ",
+        "start_ms": 0,
+        "end_ms": 0,
+        "weight": null
+      }
+    ],
+    "next": ""
+  },
+  "empty_pages": [
+    {
+      "schema_version": 1,
+      "backend": "questdb",
+      "statement": "income",
+      "table": "fin_income",
+      "sid": 0,
+      "symbol": "",
+      "as_of_ms": 0,
+      "items": [],
+      "next": ""
+    },
+    {
+      "schema_version": 1,
+      "backend": "questdb",
+      "group": "flag:x",
+      "at_ms": 0,
+      "total": 0,
+      "items": [],
+      "next": ""
+    },
+    {
+      "schema_version": 1,
+      "backend": "questdb",
+      "sid": 0,
+      "symbol": "",
+      "standard_tenors": [],
+      "items": [],
+      "next": ""
+    }
+  ],
+  "fin_rows": {
+    "schema_version": 1,
+    "backend": "questdb",
+    "statement": "income",
+    "table": "fin_income",
+    "sid": 7,
+    "symbol": "600519.SH",
+    "as_of_ms": 30,
+    "items": [
+      {
+        "period_end_ms": 10,
+        "period": "quarter",
+        "currency": "CNY",
+        "published_ms": 20,
+        "values": {
+          "net_income": 2,
+          "revenue": 10
+        }
+      }
+    ],
+    "next": "v1.20.10.quarter"
+  },
+  "yield_curve": {
+    "schema_version": 1,
+    "backend": "questdb",
+    "sid": 9,
+    "symbol": "YC:src:CURVE",
+    "standard_tenors": [
+      "1M",
+      "10Y"
+    ],
+    "items": [
+      {
+        "time_ms": 100,
+        "available_ms": 200,
+        "tenors": {
+          "10Y": 0.03
+        }
+      }
+    ],
+    "next": ""
+  }
+}

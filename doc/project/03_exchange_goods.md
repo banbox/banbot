@@ -277,7 +277,7 @@ banexg 将来新增而此处未列的 `OddLot`/`CloseMode`/`Delivery` 取值按�
 
 一个市场用显式品种不会让其他市场也变成静态：每个（策略, 市场）各自决定。任何市场都不列出的名字、`universe.symbols` 中写错的名字都是错误（`ErrInvalidSymbol`），不会被静默保留。同一（市场, 来源）只计算一次，多个策略共享。
 
-显式品种（来源 1/3）：`EnsureCurSymbolsWithRuntimeConfig`（`AllowRetiredPairs` 时为 `EnsureCurSymbolsSkippingUnavailable`：窗口内无存量 K 线的退市品种从池中拿掉并记入 `Selection.Skipped` / `FilterContext.SkippedPairs`，见 02 文档）；若非冻结（`useFrozenStaticPairsWithRuntime`，回测严格模式下可冻结）则读 `priceTimeframe()` 的最近一根（24x7 市场 `1h`，有交易日历的市场 `1d`）并 `filterByMinCostWithRuntime`，仅 `AllowRetiredPairs`（因子 Weights 存储回放）时，被过滤、但库内 K 线范围与回测窗口相交的退市品种由 `keepRetiredStaticPairs` 放回；`pairmgr.force_filters` 为真时再应用 `pairlists` 中首项之后的过滤器；最后 pairmgr `offset`/`limit` 截断。
+显式品种（来源 1/3）：`EnsureCurSymbolsWithRuntimeConfig`（`AllowRetiredPairs` 时为 `EnsureCurSymbolsSkippingUnavailable`：窗口内无存量 K 线的退市品种从池中拿掉并记入 `Selection.Skipped` / `FilterContext.SkippedPairs`，见 02 文档）；若非冻结（`freezeExplicitPairs`：因子 Weights 存储回放（`AllowRetiredPairs`）且无 `pairlists` 过滤器、`force_filters` 未开时，显式 `pairs` 恒为原样的品种集合，不需要 `bt_strict`/`bt_no_kline_download`；其他回测仅 `useFrozenStaticPairsWithRuntime`，即 `bt_strict` + `bt_no_kline_download`）则读 `priceTimeframe()` 的最近一根（24x7 市场 `1h`，有交易日历的市场 `1d`）并 `filterByMinCostWithRuntime`，仅 `AllowRetiredPairs`（因子 Weights 存储回放）时，被过滤、但库内 K 线范围与回测窗口相交的退市品种由 `keepRetiredStaticPairs` 放回；`pairmgr.force_filters` 为真时再应用 `pairlists` 中首项之后的过滤器；最后 pairmgr `offset`/`limit` 截断。
 
 `universe`（来源 2/4）与 `pairlists`（来源 5）经 `Universe.Select`：producer（`Produce`，按 `timeMS` 作答）→ 登记所产品种（`symbols` 走显式品种的登记与最小下单额检查）→ 排名（`top_by` 非空：内部为 `VolumePairFilter`，`max` = `limit`；无 `top_by` 的 `max` 只截断）→ `filters`。`pairlists` 另应用 pairmgr 的 `offset`/`limit`，`universe` 不应用（用 `max`）。
 

@@ -1,0 +1,66 @@
+{
+  "failure": {
+    "error": {
+      "code": "invalid_expression",
+      "details": {
+        "diagnostics": [
+          {
+            "code": "unknown_function",
+            "column": 15,
+            "line": 1,
+            "message": "unknown function \"nosuch\"",
+            "path": "outputs.alpha",
+            "severity": "error"
+          }
+        ],
+        "schema_version": 1
+      },
+      "message": "The expression specification does not compile; see error.details.diagnostics."
+    },
+    "version": 1
+  },
+  "success": {
+    "data": {
+      "combine": {
+        "Columns": [
+          "alpha"
+        ],
+        "Method": "equal",
+        "Weights": null
+      },
+      "diagnostics": [
+        {
+          "code": "unknown_field",
+          "column": 15,
+          "line": 1,
+          "message": "field \"my_col\" is not a built-in column of source \"kline\" (open, high, low, close, volume, quote, buy_volume, trade_num, amount, pre_close, limit_up, limit_down, oi, settle, pre_settle, yield, accrued); fine for a custom column",
+          "path": "outputs.alpha",
+          "severity": "warning"
+        }
+      ],
+      "hash": "c1ecfaddcd25ed4161bd53467183c4c522f3756287586488e2ca50a2f15d9274",
+      "inputs": [
+        {
+          "AsOfLatest": false,
+          "Fields": [
+            "close",
+            "my_col"
+          ],
+          "MaxAge": 0,
+          "Source": "kline",
+          "TimeFrame": "1h",
+          "WarmupLength": 0
+        }
+      ],
+      "nodes": 3,
+      "outputs": [
+        "alpha"
+      ],
+      "retention": 2,
+      "schema_version": 1,
+      "timeframe": "1h",
+      "warmup": 0
+    },
+    "version": 1
+  }
+}

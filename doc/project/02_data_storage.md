@@ -776,6 +776,14 @@ K 线只存原始价；复权全部由因子线在读取后计算。
 - `MembershipCoverage`：`refdata.Store.MembershipCoverages` 经 `Backend.SelectCurrent` 对当前版本做 `GROUP BY grp`（区间数、`end_ms = 0` 的开放数、最小起点、最大终点），另对 `membership_sync` 聚合最新 `through_ms`/`snapshot_ms`。QuestDB 的“最新版本且未删除”由 `SelectCurrent` 保证。
 - 表不存在（`orm.ErrSchema`）按空处理。静态能力声明见 `10_rule.md`。测试：`orm/readmodel/refcoverage_realdb_test.go`（两个后端，唯一 sid/组/货币对，经存储句柄与只读直连）、`cli/tool/capabilities_cli_test.go` 与 `testdata/capabilities_payloads.golden.json`。
 
+基本面标准字段的单位与符号表是 `orm/fin/fin_fields.go` 的 `FinFieldCatalog`（`TestFinFieldCatalogCoversEveryStandardField` 保证与 `FinStdFields` 同集合）；长尾 `extra` 字段无元数据。
+
+**参考数据行级读取（`refrows.go`、`tool fin-rows|constituents|yield-curve`）。** 只读、按键、在库内分页，两个后端同一路径，载荷带 `schema_version`/`backend`。
+- `Reader.FinRows`：按 `(报表, sid)` 读 `fin.Store.ListFinRows`（`FinListOptions.Limit` 下推为 `LIMIT`，`After` 以 `(ts, period_end, period)` 复合条件续读，排序与逻辑键一致）。每行 `published_ms` 即引擎的可见性时间（`ts`）：`as_of_ms` 把读取限制为 `published_ms <= T`，重述是同一 `period_end` 的更晚一行，所以不会看到未来。游标 `v1.<pub>.<period_end>.<period>`；`period` 只能是存储值（`annual/quarter/ttm/daily`），`report` 视图不是存储值；数值保持词典的单位与符号，未披露的字段缺席而非 0。
+- `Reader.Constituents`：按规范组 id（`<kind>:<id>`，裸代码为 `invalid_arguments`）读 `refdata.Store.ListMemberships` 一个组的区间，`at_ms` 用 `[start, end)` 语义筛选，按 `(sid, start)` 翻页；组不存在返回 `nil`（命令为 `not_found`）。
+- `Reader.YieldCurve`：按曲线品种 sid（自定义品种 `YC:<源>:<曲线>`）经 `SeriesStore.Read`（`QuerySeriesRange` 的 `LIMIT`）读 `yield_curve_1d`，`tenors` 含全部披露的期限；`available_ms` 为该日结束，早于它不可用。
+- 汇率读取不在此（`fx_rate_1d` 由 FX 读取器负责）。测试：`orm/readmodel/refrows_realdb_test.go`（两个后端，经存储句柄与只读直连，含分页、`as_of` 与 `[start, end)`）、`cli/tool/reference_rows_test.go` 与 `testdata/reference_rows_payloads.golden.json`。
+
 **键查询与读模型细节。**
 - `catalog.Store.ListInstrumentsByIDs` 与 `QueryInstruments(InstrumentFilter{Scopes, Assets, Kinds, Sids})` 由后端 SQL 完成：TimescaleDB 为 `WHERE sid IN (...)`，QuestDB 把 `sid IN (...)` 放进 `LATEST BY sid` 子查询（计划为 `LatestByAllFiltered`），外层再滤 `is_deleted`；sid 去重排序，每批至多 `maxKeyedSids = 1000`。`ScopeAssetCounts`（`ListScopes`）与 `ListAliasesBySids`（`Venues`）同理，不再读全表。回归：`orm/catalog/instrument_keyed_test.go` 用 `MemInstrumentDB.RowsRead` 证明读 3 个 sid 时 50 行表与 3000 行表读到的行数都是 3（两个后端）；SQL 形状测试固定过滤位置。
 - 迁移版本：`storage.MigrationVersions(questDB)`/`ExpectedSchemaVersion` 解析内嵌脚本（`version --json` 与读模型共用），`Storage.ReadSchemaVersions` 以一行只读探针得到 `SchemaVersions{Current, Target, Pending}`，`Reader.SchemaStatus` 输出；`tool db-migrate --plan --json` 的 `plan.current_version/target_version/pending_versions` 是同一信息。
