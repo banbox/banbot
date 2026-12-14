@@ -1012,6 +1012,14 @@ func (m *TSOrderMgr) PublishJobs() {
 	m.publishJobsLocked()
 }
 
+// PublishFreshJobs folds every fact the journal has committed into the order store, then hands the open orders to
+// the jobs: afterwards a job's view holds every fill the account has acknowledged. A roll reads the jobs' orders
+// once, at the roll bar, so it asks for this first (see rolls.RollPositions).
+func (m *TSOrderMgr) PublishFreshJobs() {
+	_ = m.Poll(false)
+	m.PublishJobs()
+}
+
 func (m *TSOrderMgr) publishJobsLocked() {
 	ods, lock := m.Deps.Orders.GetOpenODs(m.Deps.DefaultAccount)
 	lock.Lock()

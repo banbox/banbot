@@ -103,23 +103,11 @@ func fvRollAt(t *testing.T, w *fvWorld, rt *fvRuntime) *fvRoll {
 	return r
 }
 
-// fvSettleRollJob waits until the strategy job's own view of its orders holds the filled leg on the old contract.
-// The roll reads that view when the roll bar arrives (rolls.RollPositions); the Hub publishes it after the fill is
-// projected, a moment after the store shows the fill. A real roll bar comes a bar later; a harness that feeds
-// the next bar at once must wait for the publication, otherwise the roll finds no leg to move. The in-bar
-// confirmation wait is a wall-clock bound that CPU starvation of the harness must not turn into "pending".
+// fvSettleRollJob lifts the in-bar confirmation wait of the live roll to a minute: it is a wall-clock bound, and
+// CPU starvation of the harness must not turn "confirmed within the bar" into "pending".
 func fvSettleRollJob(t *testing.T, rt *fvRuntime) {
 	t.Helper()
 	fvLiveRoll(rt).ConfirmWait = time.Minute
-	job := rt.job(fvAccFut, "ag888")
-	fvEventually(t, "the job view of the filled leg", func() bool {
-		for _, od := range job.Orders().On("ag2404") {
-			if od.HoldAmount() == 2 {
-				return true
-			}
-		}
-		return false
-	})
 }
 
 func fvRollWorld(t *testing.T) (*fvWorld, *fvRuntime, *fvRoll) {
@@ -385,5 +373,23 @@ func TestLiveRollRestartWhileDeferredResumesTheRecord(t *testing.T) {
 	time.Sleep(300 * time.Millisecond)
 	if got := fvCreateKeys(r.fut); fmt.Sprint(got) != fmt.Sprint(keys) {
 		t.Fatalf("a restart after the roll sent orders: %v -> %v", keys, got)
+	}
+}
+
+// The roll decision reads the account's committed order state, not a job view that may lag a fill the account has
+// acknowledged: with the job's view emptied (the state a fill is in between its commit and the publication to the
+// jobs) the roll bar still moves the whole position, on the bar that carries the roll.
+func TestLiveRollReadsCommittedOrdersNotALaggingJobView(t *testing.T) {
+	_, rt, r := fvRollWorld(t)
+	fvLiveRoll(rt).Quote = (&fvControl{}).quote
+	engine.Of(rt.job(fvAccFut, "ag888")).SetProjectedOrders(nil, nil)
+	if got := rt.job(fvAccFut, "ag888").Orders().On("ag2404"); len(got) != 0 {
+		t.Fatalf("the harness failed to blank the job view: %d", len(got))
+	}
+	r.bar("2030-03-06 10:00", 5100, nil)
+	r.bar("2030-03-06 13:00", 5100, nil)
+	fvEventually(t, "both legs", func() bool { return r.fut.position("ag2404") == 0 && r.fut.position("ag2405") == 2 })
+	if got := rollSeq(fvEvents(rt)); len(got) == 0 || got[0] != "contract_roll" {
+		t.Fatalf("events: %v", got)
 	}
 }
