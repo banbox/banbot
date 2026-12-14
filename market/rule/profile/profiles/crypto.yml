@@ -10,6 +10,14 @@
 name: crypto
 desc: crypto spot, perpetual and dated contracts
 timezone: UTC
+capabilities: # static declaration, read by the read model (tool capabilities); evidence names the tests that exercise the market
+  adj_factors: false
+  continuous: false
+  options: true
+  fundamentals: false
+  evidence:
+    e2e: [entry:TestE2ECryptoGolden, biz/trader:TestBtCompatV09ReproducesV097Orders]
+    rules: [market/rule:TestVerifiedMarginDefaults]
 default: # spot
   tradability:
     sell_lock_days: 0

@@ -73,6 +73,7 @@ type SessionPolicy struct{ Kind, Mode string }
 type ProfileInfo struct {
 	Name, Desc, Timezone string
 	Sessions             []SessionPolicy // "default" first, then by kind
+	Capabilities         *Capabilities   // nil when the profile declares none
 }
 
 // Profile returns a copy of the default-layer description of the named profile; false when it is not loaded.
@@ -83,7 +84,7 @@ func (r *Resolver) Profile(name string) (ProfileInfo, bool) {
 	if p == nil {
 		return ProfileInfo{}, false
 	}
-	info := ProfileInfo{Name: p.name, Desc: p.desc, Timezone: p.loc.String()}
+	info := ProfileInfo{Name: p.name, Desc: p.desc, Timezone: p.loc.String(), Capabilities: p.caps.clone()}
 	tr, _ := p.def["tradability"].(map[string]any)
 	sess, _ := tr["sessions"].(map[string]any)
 	for kind, v := range sess {

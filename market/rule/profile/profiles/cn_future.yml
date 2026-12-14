@@ -6,6 +6,14 @@
 name: cn_future
 desc: China commodity and financial futures
 timezone: Asia/Shanghai
+capabilities: # static declaration, read by the read model (tool capabilities); evidence names the tests that exercise the market
+  adj_factors: false
+  continuous: true
+  options: false
+  fundamentals: false
+  evidence:
+    e2e: [entry:TestE2EChinaFuturesContinuousRoll]
+    rules: [market/rule:TestVerifiedMarginDefaults]
 default:
   tradability:
     sell_lock_days: 0

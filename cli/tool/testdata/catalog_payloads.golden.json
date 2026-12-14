@@ -148,7 +148,20 @@
               "kind": "open_auc",
               "mode": "auction"
             }
-          ]
+          ],
+          "capabilities": {
+            "adj_factors": true,
+            "continuous": false,
+            "options": false,
+            "fundamentals": true,
+            "maturity": "verified",
+            "evidence": {
+              "e2e": [
+                "entry:TestE2EAShares"
+              ],
+              "rules": []
+            }
+          }
         }
       }
     ],

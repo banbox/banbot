@@ -3,6 +3,13 @@
 name: bond
 desc: cash bonds
 timezone: America/New_York
+capabilities: # static declaration, read by the read model (tool capabilities); evidence names the tests that exercise the market
+  adj_factors: false
+  continuous: false
+  options: false
+  fundamentals: false
+  evidence:
+    e2e: [entry:TestE2ETreasuryBond]
 default:
   # Prices are quoted in percent of par. With the quantity in units of face value the
   # multiplier is 0.01. UNVERIFIED convention: a venue that counts bonds instead must
