@@ -426,6 +426,8 @@ type e2eSetup struct {
 	TimeEnd      string
 	// Script is installed under the strategy name e2eScriptName for this run (run_policy name "e2e:script").
 	Script *strat.TradeStrat
+	// Options adjusts the run options (progress output, ...) before the run starts.
+	Options func(o *RunOptions)
 	// Checks asserts the result of ONE backend (called once per backend).
 	Checks func(t *testing.T, res *e2eResult)
 }
@@ -540,6 +542,9 @@ func e2eRunOne(t *testing.T, name, tag string, b e2eBackend, scenario func(env *
 	args := RunOptions{Process: Process{Load: config.LoadOptions{NoDefault: true, DataDir: dir, ConfigData: cfgText}, NetOff: true}, Out: out}
 	if setup.Script != nil {
 		e2eInstallScript(setup.Script)
+	}
+	if setup.Options != nil {
+		setup.Options(&args)
 	}
 	if runErr := runExplicitBackTest(args); runErr != nil {
 		t.Fatalf("runExplicitBackTest on %s: %v\nconfig:\n%s", b.Name, runErr, cfgText)

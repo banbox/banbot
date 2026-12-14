@@ -203,8 +203,14 @@ func (p *StagedPrg) SetProgress(task string, progress float64) {
 			totalPrg += p.taskMap[p.tasks[i]].Weight
 		}
 		p.Progress = totalPrg + t.Progress*t.Weight
+		// the end of the last stage is exactly 1 (the weight sum is not) and is always reported: a short run
+		// finishes inside one throttle interval and its consumers wait for the final line
+		finished := t.ID == len(p.tasks)-1 && progress >= 1
+		if finished {
+			p.Progress = 1
+		}
 		curTime := btime.UTCStamp()
-		if curTime-p.lastNotifyMS > p.minIntvMS {
+		if finished || curTime-p.lastNotifyMS > p.minIntvMS {
 			p.lastNotifyMS = curTime
 			for _, cb := range p.triggers {
 				cb(task, p.Progress)
