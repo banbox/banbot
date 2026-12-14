@@ -743,7 +743,7 @@ This is an account overlay fragment; retain credentials. `history` is cold histo
 
 Use one spelling per field in each configuration file: declaring both `run_policy[].factor.archive` and `run_policy[].archive`, or the same account execution field in both root `accounts` and legacy `execution.accounts`, is a conflict. Across files, later layers still override earlier ones after aliases are normalized. Relative paths follow the file that supplied the final field. Canonical exports omit `config_version` and legacy wrappers.
 
-The period fields are `timeframes` and `run_timeframes`; factor configuration uses `timeframe` throughout and has no `frequency` alias. Policies without explicit engine retain `More`, including names such as `id`, `account`, `archive` and `factor`; if a custom parameter collides with a field of `engine: factor` or `engine: time_series`, review that collision.
+The period fields are `timeframes` and `run_timeframes`; factor configuration uses `timeframe` throughout and has no `frequency` alias. Policies without explicit engine retain `More`, including names such as `id`, `account`, `archive` and `factor`. `engine` itself is a reserved key: when written it must be `time_series`, `factor` or an engine name the binary registered; a typo is rejected with `policy_engine_unsupported` and the nearest name, and a strategy parameter cannot be called `engine`. If a custom parameter collides with a field of `engine: factor` or `engine: time_series`, review that collision.
 
 ## Network Proxy
 
@@ -764,7 +764,7 @@ The venue proxy is read from `venues.<venue id>.proxy` (or the market's `options
 | `bt_rules_before_first` / `bt_rules_floor_notional` / `bt_rules_floor_qty` | A backtest uses the historical rule versions of an instrument (see [Trading Rules](trading_rules.md)). Before the earliest version: `relaxed` (default) keeps step and price rounding and drops minimum quantity and notional, or uses the smaller of today's value and `bt_rules_floor_*` when that is above 0; `earliest` uses the earliest version |
 | `bt_delist_penalty_bps` | Extra adverse bp on a delist exit, on top of `bt_slippage_bps`, default 0 (off) |
 | `bt_fresh_equity` | On by default: the equity curve, daily equity, drawdown and the bankruptcy check use the current profit of open orders; only an explicit `false` uses the wallet's cached unrealized PnL (for comparison with old results) |
-| `bt_legacy_intrabar` / `bt_legacy_order_metrics` / `bt_legacy_exit_price` / `bt_legacy_open_equity` / `bt_legacy_stability` / `bt_legacy_tf_score` | When `true`, restore the corresponding old backtest behaviour; for comparison with old results only. `bt_legacy_exit_price` (exits not rounded to the price tick), `bt_legacy_open_equity` (equity curve = balance + open orders' profit), `bt_legacy_stability` (the old stability scale) and `bt_legacy_tf_score` (a fixed pool with a single timeframe also drops pairs by the K-line quality score) are part of the `bt_compat: v0.9` preset; `bt_legacy_intrabar` (the pre-v0.4.2 price path) and `bt_legacy_order_metrics` are not. `bt_legacy_wallet_price` is accepted for stored configs and has no effect |
+| `bt_legacy_intrabar` / `bt_legacy_order_metrics` / `bt_legacy_exit_price` / `bt_legacy_open_equity` / `bt_legacy_stability` / `bt_legacy_tf_score` / `bt_legacy_date_groups` | When `true`, restore the corresponding old backtest behaviour; for comparison with old results only. `bt_legacy_exit_price` (exits not rounded to the price tick), `bt_legacy_open_equity` (equity curve = balance + open orders' profit), `bt_legacy_stability` (the old stability scale) `bt_legacy_tf_score` (a fixed pool with a single timeframe also drops pairs by the K-line quality score) and `bt_legacy_date_groups` (`dateGrps` by entry time) are part of the `bt_compat: v0.9` preset; `bt_legacy_intrabar` (the pre-v0.4.2 price path) and `bt_legacy_order_metrics` are not. `bt_legacy_wallet_price` is accepted for stored configs and has no effect |
 | `bt_bar_order` | Order of symbols due on the same bar: `hash` (default, with `bt_bar_order_seed`) or `symbol` (ascending) |
 | `bt_bar_order_seed` | Salt of the deterministic ordering of symbols due on the same bar, default 0 |
 
@@ -812,7 +812,7 @@ The tables below are generated from the configuration struct tags (`config/types
 | `open_vol_rate` | number | 1 | >= 0 | Maximum order quantity as a multiple of the average candle volume when no quantity is given. |
 | `min_open_rate` | number | 0.5 | >= 0 | An order is allowed when balance / stake amount is at least this ratio. |
 | `bt_net_cost` | number | 15 | >= 0 | Backtest order latency in seconds, usable to simulate slippage. |
-| `bt_compat` | string |  | `v0.9` | Old-engine equivalence preset: v0.9 reproduces v0.9.7 backtests; it switches on bt_legacy_exit_price, bt_legacy_open_equity, bt_legacy_stability and bt_legacy_tf_score (v0.9.x never rounded exit prices to the tick, counted open entry fees twice in the equity curve, scored stability with a typo and removed the pairs of a fixed pool with a single timeframe by the K-line score) unless set explicitly. |
+| `bt_compat` | string |  | `v0.9` | Old-engine equivalence preset: v0.9 reproduces v0.9.7 backtests; it switches on bt_legacy_exit_price, bt_legacy_open_equity, bt_legacy_stability, bt_legacy_tf_score and bt_legacy_date_groups (v0.9.x never rounded exit prices to the tick, counted open entry fees twice in the equity curve, scored stability with a typo, removed the pairs of a fixed pool with a single timeframe by the K-line score and grouped the report Date table by entry time) unless set explicitly. |
 | `bt_bar_order` | string |  | `hash` / `symbol` | Order of symbols due on the same bar: hash (default, neutral priority hash with bt_bar_order_seed) or symbol (ascending, the pre-level-6 order). |
 | `bt_legacy_intrabar` | bool |  |  | Use the pre-v0.4.2 intra-bar price path (older than the v0.9.x default; not part of bt_compat). |
 | `bt_legacy_order_metrics` | bool |  |  | Keep the legacy order drawdown statistics when comparing with historical results. |
@@ -826,6 +826,7 @@ The tables below are generated from the configuration struct tags (`config/types
 | `bt_legacy_open_equity` | bool |  |  | Backtest equity curve values open orders like v0.9.x: wallet balance (entry fees already paid) plus each open order's profit (net of the same entry fee again), so the curve is low by the open orders' entry fees; the bankruptcy check is unchanged. |
 | `bt_legacy_stability` | bool |  |  | Report: compute the stability score with the v0.9.x normalisation scale (a typo, 1e5 for 1e-5, that makes the drawdown part meaningless) so it matches v0.9.x results. |
 | `bt_legacy_tf_score` | bool |  |  | Remove pairs of a fixed pool by the K-line score even when the policy has a single run timeframe, like v0.9.x (included in bt_compat). |
+| `bt_legacy_date_groups` | bool |  |  | Report: group the Date table (dateGrps) by order entry time like v0.9.x instead of by exit time (included in bt_compat). |
 | `bt_legacy_approx_funding` | bool |  |  | Restore the unilateral long-only bt_funding_apr charging of earlier versions. |
 | `bt_bar_order_seed` | integer |  |  | Salt of the neutral per-bar symbol priority hash used when several symbols are due on the same bar. |
 | `bt_gap_bars` | integer |  | >= 0 | Backtest data-gap guard: more than N missing bars between two bars of a symbol force-closes its open orders at the last known price; 0 = off. |
@@ -974,7 +975,7 @@ The tables below are generated from the configuration struct tags (`config/types
 | `roll` | string |  | `auto` / `manual` / `close_only` | Position policy at a contract roll: auto (default), manual or close_only. |
 | `params` | map |  |  | Strategy parameters (name -> number). |
 | `pair_params` | map |  |  | Per-pair parameter overrides keyed market@symbol or symbol. |
-| `engine` | string |  | `time_series` / `factor` | Engine running the policy: time_series (default), factor, or the name of an engine the running binary registered. An explicit engine enables id/account/capital_weight/factor keys. |
+| `engine` | string |  | `time_series` / `factor` | Engine running the policy: time_series (default), factor, or the name of an engine the running binary registered; any other value is rejected (the key is reserved, strategy parameters go under params). An explicit engine enables id/account/capital_weight/factor keys. |
 | `id` | string |  |  | Unique strategy identity (explicit engine only). |
 | `account` | string |  |  | Account the policy trades on (explicit engine only). |
 | `capital_weight` | number |  | >= 0, <= 1 | Share of the account capital in [0,1] (explicit engine only), not an alias of stake_rate. |

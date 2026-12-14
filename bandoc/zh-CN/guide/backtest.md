@@ -177,7 +177,7 @@ bt_strict: true               # 严格历史回放（可选）
 bt_no_kline_download: true
 ```
 
-`bt_compat: v0.9` 复现 v0.9.7 的回测，一次打开四项：`bt_legacy_exit_price`（出场按未取整的模拟成交价入账；v0.9.x 只把入场价取整到价格 tick，默认出场也取整）、`bt_legacy_open_equity`（权益曲线按“余额 + 各未平订单利润”计，重复扣除一次未平订单的入场费；默认用账本权益）、`bt_legacy_stability`（`detail.json` 的 `stability` 沿用 v0.9.x 的归一化系数笔误）、`bt_legacy_tf_score`（只有一个 `run_timeframes` 的固定品种池也按 K 线质量分数剔除品种，见 [配置](./configuration.md) 的 `min_tf_score`；默认这种固定池保留全部品种）。显式写出的单项键优先于预设，例如 `bt_compat: v0.9` 加 `bt_legacy_exit_price: false` 只保留其余三项。
+`bt_compat: v0.9` 复现 v0.9.7 的回测，一次打开五项：`bt_legacy_exit_price`（出场按未取整的模拟成交价入账；v0.9.x 只把入场价取整到价格 tick，默认出场也取整）、`bt_legacy_open_equity`（权益曲线按“余额 + 各未平订单利润”计，重复扣除一次未平订单的入场费；默认用账本权益）、`bt_legacy_stability`（`detail.json` 的 `stability` 沿用 v0.9.x 的归一化系数笔误）、`bt_legacy_tf_score`（只有一个 `run_timeframes` 的固定品种池也按 K 线质量分数剔除品种，见 [配置](./configuration.md) 的 `min_tf_score`；默认这种固定池保留全部品种）、`bt_legacy_date_groups`（报告的日期分组 `dateGrps` 按订单入场时间；默认按出场时间）。显式写出的单项键优先于预设，例如 `bt_compat: v0.9` 加 `bt_legacy_exit_price: false` 只保留其余四项。
 
 v0.9.7 的默认值已经包含 hash 同 bar 顺序、新鲜权益、双边对称近似资金费和当前的 bar 内价格路径，所以预设**不**打开 `bt_legacy_intrabar`（v0.4.2 之前的更早路径）、`bt_legacy_order_metrics`、`bt_legacy_approx_funding`、`bt_bar_order: symbol`、`bt_fresh_equity: false`；这些键只用于复现更早的版本，需要时单独设置。已知残余差异（无开关）：资金占用统计 `maxFundOccup`/`maxOccupForPair` 与 v0.9.7 相差约 1%（探针用例 0.87%）。新引擎的可用资金是“账户权益 − 按标记价的保证金”；v0.9.7 的可用资金是旧钱包的 `Available`，保证金每根 bar 重算，并先用未实现盈亏充当保证金、亏损时还会追加保证金，这是旧钱包内部状态的副产物，无法在新引擎里不重写旧钱包而复现，因此不提供开关。订单、权益曲线和其余汇总指标不受影响。`bt_legacy_wallet_price` 已无效果，只为让旧配置可读。
 

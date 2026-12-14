@@ -68,12 +68,12 @@ Outputs that depend on the trading day:
 
 | Output | Behaviour |
 | --- | --- |
-| `dateGrps` (groups by date) | The granularity is chosen from the number of orders and the time span (year, quarter, month, week, day, 6 hours, 1 hour). At day granularity the title is the trading day `YYYY-MM-DD` of the order's entry time on its instrument's calendar |
+| `dateGrps` (groups by date) | The granularity is chosen from the number of orders and the time span (year, quarter, month, week, day, 6 hours, 1 hour). At day granularity orders are grouped by their exit time (the period the profit is realised in); at day granularity the title is the trading day `YYYY-MM-DD` of the order's exit time on its instrument's calendar. `bt_legacy_date_groups` (included in `bt_compat: v0.9`) restores the entry time of v0.9.x |
 | Order equity curve of a group | When the orders include an instrument that is not 24x7, the daily curve is built on the union of the instruments' trading days; on a date where one instrument is closed while another trades, the closed one carries its previous close and returns 0 for that day |
 | Live `today_num` | `dayDoneNum` and `dayDonePft` count the orders that exited on the current trading day of their instrument |
 | Live `statistics` | The daily profit series accumulates realised profit by the trading day of each order's exit time (the same convention as `today_num`) and feeds `expectancy`, `expectancyRatio`, `maxDrawdownPct`, `maxDrawdownVal` |
 
-There are exactly two day conventions: **realised profit belongs to the exit day** (the daily series of `today_num` and `statistics`), and **order groups are keyed by the entry day** (`dateGrps` attributes orders by their entry time, like the groups by tag or by hour; it is not a daily profit series).
+There is one day convention: **realised profit belongs to the exit day** (the daily series of `today_num` and `statistics`, and the groups of `dateGrps`). Only `bt_legacy_date_groups` or `bt_compat: v0.9` make `dateGrps` group by the entry time of v0.9.x.
 
 The daily series of a mixed portfolio is observed on the union of the trading days of all instruments involved: a date is an observation as soon as one market trades; with a 24x7 instrument every UTC day is an observation.
 

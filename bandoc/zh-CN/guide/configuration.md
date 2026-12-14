@@ -739,7 +739,7 @@ accounts:
 
 同一配置文件中的每个字段只使用一种路径：同时写 `run_policy[].factor.archive` 与 `run_policy[].archive`，或在根 `accounts` 与旧 `execution.accounts` 重复写同一账户执行字段，会报冲突。跨文件先规范别名，再按后层覆盖规则合并；相对路径跟随最终字段的来源文件。规范导出不输出 `config_version` 或旧包装层。
 
-周期字段为 `timeframes`、`run_timeframes`；因子相关配置统一使用 `timeframe`，没有 `frequency` 别名。未显式声明引擎的策略保留 More，包括 `id`、`account`、`archive`、`factor` 等同名自定义参数；若自定义参数与 `engine: factor`、`engine: time_series` 的字段同名，需核对冲突。
+周期字段为 `timeframes`、`run_timeframes`；因子相关配置统一使用 `timeframe`，没有 `frequency` 别名。未显式声明引擎的策略保留 More，包括 `id`、`account`、`archive`、`factor` 等同名自定义参数；`engine` 本身是保留键：写了就必须是 `time_series`、`factor` 或二进制注册的引擎名，拼错会报 `policy_engine_unsupported` 并提示最接近的名字，策略参数不能叫 `engine`。若自定义参数与 `engine: factor`、`engine: time_series` 的字段同名，需核对冲突。
 
 ## 网络代理
 
@@ -760,7 +760,7 @@ accounts:
 | `bt_rules_before_first` / `bt_rules_floor_notional` / `bt_rules_floor_qty` | 回测使用品种的历史规则版本（见 [交易规则](trading_rules.md)）；早于最早版本的时点：`relaxed`（默认）保留步长与价位取整并去掉最小数量与最小成交额，`bt_rules_floor_*` 大于0时改为取现值与下限的较小者；`earliest` 沿用最早版本 |
 | `bt_delist_penalty_bps` | 退市出场在 `bt_slippage_bps` 之外额外的不利bp，默认0不启用 |
 | `bt_fresh_equity` | 默认开启：权益曲线、日权益、回撤与爆仓检查按当前未平仓订单盈亏计算；仅显式 `false` 使用钱包缓存的未实现盈亏（用于与旧结果对比） |
-| `bt_legacy_intrabar` / `bt_legacy_order_metrics` / `bt_legacy_exit_price` / `bt_legacy_open_equity` / `bt_legacy_stability` / `bt_legacy_tf_score` | `true` 时恢复对应的旧版回测行为，仅用于与旧结果对比。`bt_legacy_exit_price`（出场价不取整到价格 tick）、`bt_legacy_open_equity`（权益曲线按余额加未平订单利润）、`bt_legacy_stability`（稳定性分数的旧系数）与 `bt_legacy_tf_score`（单一周期的固定品种池也按 K 线质量分数剔除）属于 `bt_compat: v0.9` 预设；`bt_legacy_intrabar`（v0.4.2 之前的价格路径）与 `bt_legacy_order_metrics` 不属于预设。`bt_legacy_wallet_price` 仅为兼容已存配置而接受，无效果 |
+| `bt_legacy_intrabar` / `bt_legacy_order_metrics` / `bt_legacy_exit_price` / `bt_legacy_open_equity` / `bt_legacy_stability` / `bt_legacy_tf_score` / `bt_legacy_date_groups` | `true` 时恢复对应的旧版回测行为，仅用于与旧结果对比。`bt_legacy_exit_price`（出场价不取整到价格 tick）、`bt_legacy_open_equity`（权益曲线按余额加未平订单利润）、`bt_legacy_stability`（稳定性分数的旧系数）、`bt_legacy_tf_score`（单一周期的固定品种池也按 K 线质量分数剔除）与 `bt_legacy_date_groups`（`dateGrps` 按入场时间）属于 `bt_compat: v0.9` 预设；`bt_legacy_intrabar`（v0.4.2 之前的价格路径）与 `bt_legacy_order_metrics` 不属于预设。`bt_legacy_wallet_price` 仅为兼容已存配置而接受，无效果 |
 | `bt_bar_order` | 同一 bar 多品种的处理顺序：`hash`（默认，配合 `bt_bar_order_seed`）或 `symbol`（品种升序） |
 | `bt_bar_order_seed` | 同一 bar 上多个品种的确定性排序盐值，默认0 |
 
@@ -808,7 +808,7 @@ accounts:
 | `open_vol_rate` | number | 1 | >= 0 | 未指定数量开单时，最大允许开单数量/平均蜡烛成交量的比值 |
 | `min_open_rate` | number | 0.5 | >= 0 | 余额不足单笔金额时，余额/单笔金额高于此比率允许开单 |
 | `bt_net_cost` | number | 15 | >= 0 | 回测时下单延迟，可用于模拟滑点，单位：秒 |
-| `bt_compat` | string |  | `v0.9` | 旧引擎等价预设：v0.9 复现 v0.9.7 的回测，打开 bt_legacy_exit_price（v0.9.x 的出场价从不取整到 tick）、bt_legacy_open_equity（v0.9.x 的权益曲线重复扣除未平订单的入场费）、bt_legacy_stability（v0.9.x 稳定性分数的系数笔误）与 bt_legacy_tf_score（v0.9.x 单一周期的固定品种池也按 K 线质量分数剔除品种）；显式设置的单项优先 |
+| `bt_compat` | string |  | `v0.9` | 旧引擎等价预设：v0.9 复现 v0.9.7 的回测，打开 bt_legacy_exit_price（v0.9.x 的出场价从不取整到 tick）、bt_legacy_open_equity（v0.9.x 的权益曲线重复扣除未平订单的入场费）、bt_legacy_stability（v0.9.x 稳定性分数的系数笔误）、bt_legacy_tf_score（v0.9.x 单一周期的固定品种池也按 K 线质量分数剔除品种）与 bt_legacy_date_groups（v0.9.x 报告的日期分组按入场时间）；显式设置的单项优先 |
 | `bt_bar_order` | string |  | `hash` / `symbol` | 同一根 bar 多品种的处理顺序：hash（默认，配合 bt_bar_order_seed 的中性哈希）/symbol（品种升序，6 级之前的旧顺序） |
 | `bt_legacy_intrabar` | bool |  |  | 使用 v0.4.2 之前的 bar 内价格路径（比 v0.9.x 默认路径更早，不属于 bt_compat） |
 | `bt_legacy_order_metrics` | bool |  |  | 对比历史结果时保留旧版订单回撤统计 |
@@ -822,6 +822,7 @@ accounts:
 | `bt_legacy_open_equity` | bool |  |  | 回测权益曲线按 v0.9.x 计值未平订单：钱包余额（已扣入场费）加各未平订单利润（再次扣除同一笔入场费），曲线因而低估未平订单的入场费；破产检查不变 |
 | `bt_legacy_stability` | bool |  |  | 报告：稳定性分数沿用 v0.9.x 的归一化系数（笔误，1e5 应为 1e-5，使回撤部分失去意义），以与 v0.9.x 结果一致 |
 | `bt_legacy_tf_score` | bool |  |  | 单一 run_timeframes 时固定品种池也按 K 线质量分数剔除品种，同 v0.9.x（已包含在 bt_compat 中） |
+| `bt_legacy_date_groups` | bool |  |  | 报告的日期分组（dateGrps）按订单入场时间，同 v0.9.x；默认按出场时间（已包含在 bt_compat 中） |
 | `bt_legacy_approx_funding` | bool |  |  | 恢复旧版仅多头单边计费的 bt_funding_apr |
 | `bt_bar_order_seed` | integer |  |  | 同一根 bar 多品种处理顺序 hash(bar时间, 品种, 盐) 的盐 |
 | `bt_gap_bars` | integer |  | >= 0 | 回测数据缺口保护：同一品种两根 bar 间缺失超过 N 根时按最后已知价强平，0 关闭 |
@@ -970,7 +971,7 @@ accounts:
 | `roll` | string |  | `auto` / `manual` / `close_only` | 合约换月时的持仓策略 |
 | `params` | map |  |  | 策略参数 |
 | `pair_params` | map |  |  | 按品种覆盖参数 |
-| `engine` | string |  | `time_series` / `factor` | 运行引擎：time_series（默认）、factor，或运行的二进制注册的引擎名 |
+| `engine` | string |  | `time_series` / `factor` | 运行引擎：time_series（默认）、factor，或运行的二进制注册的引擎名；其他值会被拒绝（该键保留，策略参数写在 params 下） |
 | `id` | string |  |  | 策略唯一标识（需显式 engine） |
 | `account` | string |  |  | 策略交易的账户（需显式 engine） |
 | `capital_weight` | number |  | >= 0, <= 1 | 账户资金占比 [0,1]（需显式 engine） |

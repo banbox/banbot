@@ -443,7 +443,7 @@ func runSeriesRepoRoundTrip(t *testing.T, storage *ormStorage.Storage, backend s
 	if err := repo.EnsureSeriesTable(ctx, info); err != nil {
 		t.Fatalf("EnsureSeriesTable failed: %v", err)
 	}
-	sid := int32(time.Now().UnixNano() % 1_000_000)
+	sid := int32(time.Now().UnixNano()%1_000_000) + 1 // never 0: the clock has microsecond resolution here, so the remainder is 0 once in a thousand
 	startMS := int64(1_700_000_000_000)
 	rows := []*orm.DataRecord{
 		{
@@ -551,7 +551,7 @@ func TestSeriesRepoQuestDBDeleteHidesMiddleHole(t *testing.T) {
 	}
 	defer storagetest.CleanupSeriesRepoTestTable(t, storage, info)
 
-	sid := int32(time.Now().UnixNano() % 1_000_000)
+	sid := int32(time.Now().UnixNano()%1_000_000) + 1 // never 0: the clock has microsecond resolution here, so the remainder is 0 once in a thousand
 	startMS := int64(1_700_000_000_000)
 	dayMS := int64(86_400_000)
 	rows := make([]*orm.DataRecord, 0, 3)
