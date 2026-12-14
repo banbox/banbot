@@ -384,6 +384,10 @@
         },
         {
           "kind": "func",
+          "name": "CalendarClock"
+        },
+        {
+          "kind": "func",
           "name": "ChaikinOsc"
         },
         {
@@ -461,6 +465,10 @@
         {
           "kind": "func",
           "name": "ER"
+        },
+        {
+          "kind": "func",
+          "name": "EpochClock"
         },
         {
           "kind": "func",
@@ -1028,6 +1036,34 @@
         },
         {
           "kind": "method",
+          "name": "GridClock.Back"
+        },
+        {
+          "kind": "method",
+          "name": "GridClock.Calendar"
+        },
+        {
+          "kind": "method",
+          "name": "GridClock.Floor"
+        },
+        {
+          "kind": "method",
+          "name": "GridClock.Interval"
+        },
+        {
+          "kind": "method",
+          "name": "GridClock.IsGrid"
+        },
+        {
+          "kind": "method",
+          "name": "GridClock.Next"
+        },
+        {
+          "kind": "method",
+          "name": "GridClock.Session"
+        },
+        {
+          "kind": "method",
           "name": "Numeric.MarshalJSON"
         },
         {
@@ -1292,7 +1328,15 @@
         },
         {
           "kind": "type",
+          "name": "GridClock"
+        },
+        {
+          "kind": "type",
           "name": "InputSpec"
+        },
+        {
+          "kind": "type",
+          "name": "InvalidRow"
         },
         {
           "kind": "type",
@@ -1835,6 +1879,10 @@
         {
           "kind": "method",
           "name": "Config.EffectiveRollingUniverse"
+        },
+        {
+          "kind": "method",
+          "name": "Config.GridClock"
         },
         {
           "kind": "method",
