@@ -408,6 +408,9 @@ type MarketSummary struct {
 	Quotes      []string `json:"quotes"`
 	Settles     []string `json:"settles"`
 	Instruments int      `json:"instruments"`
+	// Rules is the default layer of the market's rule profile (description, time zone, session modes); null
+	// when the profile is unknown.
+	Rules *ProfileView `json:"rules"`
 }
 
 // SummarizeMarkets reports every configured market (by label) with the number of live instruments it selects.
@@ -428,10 +431,14 @@ func (r *Reader) SummarizeMarkets(ctx context.Context, markets map[string]*confi
 		if err != nil {
 			return nil, err
 		}
+		rules, err := ProfileOf(cfg.Profile)
+		if err != nil {
+			return nil, err
+		}
 		out = append(out, MarketSummary{
 			Label: label, Profile: cfg.Profile, DataVenue: cfg.DataVenue(), TradeVenue: cfg.TradeVenue(), Type: cfg.Type,
 			Assets: nonNil(cfg.Asset), Kinds: nonNil(cfg.Kind), Quotes: nonNil(cfg.Quote), Settles: nonNil(cfg.Settle),
-			Instruments: page.Total,
+			Instruments: page.Total, Rules: rules,
 		})
 	}
 	return out, nil
