@@ -33,7 +33,7 @@
           "code": "unknown_field",
           "column": 15,
           "line": 1,
-          "message": "field \"my_col\" is not a built-in column of source \"kline\" (open, high, low, close, volume, quote, buy_volume, trade_num); fine for a custom column",
+          "message": "field \"my_col\" is not a built-in column of source \"kline\" (open, high, low, close, volume, quote, buy_volume, trade_num, amount, pre_close, limit_up, limit_down, oi, settle, pre_settle, yield, accrued); fine for a custom column",
           "path": "outputs.alpha",
           "severity": "warning"
         }
