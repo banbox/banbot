@@ -4,10 +4,13 @@ package preflight
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
 	"github.com/banbox/banbot/biz"
+	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/core"
 	exgmarket "github.com/banbox/banbot/exg/market"
 	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/notify"
@@ -28,16 +31,24 @@ type accCheckResult struct {
 	acctLv          string
 	marginMode      string
 	balanceSummary  string
-	errors          []string
-	warns           []string
+	// balances is the balance the venue reported, nil when it could not be read.
+	balances *banexg.Balances
+	errors   []string
+	warns    []string
 }
 
 const marginModeMixed = "mixed"
 
-// VerifyLiveAccounts runs the same startup account checks but
-// reports failures instead of setting NoTrade. The execution-backed order
-// managers do not honour AccountConfig.NoTrade, so a failed check there must
-// stop startup (fail closed) rather than be recorded in an ignored flag.
+// VerifyLiveAccounts is the account check of a live start. It runs, for every account the runtime's markets bind
+// to a broker, the check of `tool check-account` (checkAccountTypes) on every venue session the account trades:
+// one per market type. It reports failures instead of setting NoTrade: the execution-backed order managers do
+// not honour AccountConfig.NoTrade, so a failed check stops the start (fail closed).
+//
+// The rule is per account: one failing market type fails the whole account, so an account never trades the
+// market that passed while the one that failed is ignored. A check that cannot be performed (the venue is
+// unreachable or rejects the credentials, the market table cannot be loaded, the runtime state is missing) is a
+// failure. Nothing is checked only where nothing can be traded: a run that is not real (dry_run) and an account
+// no market with a broker is bound to.
 func VerifyLiveAccounts(deps *biz.RuntimeDeps) error {
 	failed := checkLiveAccounts(deps)
 	if len(failed) == 0 {
@@ -55,44 +66,82 @@ func VerifyLiveAccounts(deps *biz.RuntimeDeps) error {
 	return fmt.Errorf("live account check failed: %s", strings.Join(parts, " | "))
 }
 
-// checkLiveAccounts returns the failing accounts with their
-// error text.
+// liveRuntimeKey names a failure of the runtime itself in the result of checkLiveAccounts.
+const liveRuntimeKey = "(runtime)"
+
+// checkLiveAccounts returns the failing accounts with their error text, scrubbed of the accounts' credentials.
 func checkLiveAccounts(deps *biz.RuntimeDeps) map[string]string {
 	failed := make(map[string]string)
-	state := deps.Core
-	if state == nil || !state.IsReal() || deps.Markets.Len() == 0 {
+	if deps == nil || deps.Env == nil || deps.Core == nil {
+		// without the runtime state nothing says whether the run is real: the check could not be performed
+		failed[liveRuntimeKey] = "runtime state is not available: the accounts cannot be checked"
+		return failed
+	}
+	if !deps.Core.IsReal() {
+		// a simulated run sends nothing to a venue
 		return failed
 	}
 	logger := deps.Logger()
 	cfg := deps.ConfigView()
 	accounts := deps.AccountConfigs()
-	var expected map[string]float64
+	var wallet map[string]float64
 	var settleCoins []string
 	lang := ""
 	if cfg != nil {
-		expected = cfg.WalletAmounts
+		wallet = cfg.WalletAmounts
 		settleCoins = cfg.QuoteCurrencies()
 		lang = cfg.ShowLangCode
 	}
-	for account, accountCfg := range accounts {
-		if accountCfg == nil || accountCfg.NoTrade {
-			continue
+	// what decides is the market set: an account is checked when orders can reach a broker under its name,
+	// whatever the account book says about it
+	names := make([]string, 0, len(accounts))
+	for account := range accounts {
+		names = append(names, account)
+	}
+	var secrets []string
+	for _, market := range deps.Markets.List() {
+		if market.CanTrade() {
+			names = append(names, market.Accounts...)
 		}
-		// an account is checked on its own trading venue
-		exchange, exgErr := deps.Markets.AccountExchange(account)
-		if exgErr != nil {
+	}
+	sort.Strings(names)
+	names = slices.Compact(names)
+	for _, account := range names {
+		if accountCfg := accounts[account]; accountCfg != nil {
+			secrets = append(secrets, accountCfg.Secret("", core.RunEnvProd).SecretValues()...)
+			secrets = append(secrets, accountCfg.Secret("", core.RunEnvTest).SecretValues()...)
+		}
+	}
+	loaded := map[banexg.Venue]error{}
+	for _, account := range names {
+		sessions := liveSessions(deps.Markets, account)
+		if len(sessions) == 0 {
 			// no market with a broker is bound to the account: it cannot trade, there is nothing to check
-			logger.Warn("live account check skipped", zap.String("account", account), zap.Error(exgErr))
+			logger.Info("live account check: no trading venue, nothing to check", zap.String("account", account))
 			continue
 		}
-		res := runAccountCheck(lang, exchange, account, expected, settleCoins, AccountMarginAware(deps.Markets, account))
-		summary := buildAccSummary(lang, account, res)
-		logger.Info("live account check", zap.String("account", account), zap.String("summary", summary))
-		if len(res.warns) > 0 {
-			logger.Warn("live account check", zap.String("account", account), zap.String("warn", "WARN: "+strings.Join(res.warns, "; ")))
+		results := checkAccountTypes(deps.Context(), lang, account, sessions, wallet, settleCoins, loaded)
+		var errors []string
+		for _, one := range results {
+			logger.Info("live account check", zap.String("account", account), zap.String("market_type", one.MarketType),
+				zap.Strings("markets", one.Markets), zap.String("summary", scrubText(one.Summary, secrets)))
+			if len(one.Warnings) > 0 {
+				logger.Warn("live account check", zap.String("account", account), zap.String("market_type", one.MarketType),
+					zap.String("warn", "WARN: "+scrubText(strings.Join(one.Warnings, "; "), secrets)))
+			}
+			if one.Status == AccountPassed {
+				continue
+			}
+			// every session of the list is one the account trades: one that was not checked blocks like one
+			// that failed
+			text := strings.Join(one.Errors, "; ")
+			if text == "" {
+				text = "not checked (" + one.Reason + ")"
+			}
+			errors = append(errors, scrubText(one.MarketType+": "+text, secrets))
 		}
-		if len(res.errors) > 0 {
-			errMsg := "ERROR: " + strings.Join(res.errors, "; ")
+		if len(errors) > 0 {
+			errMsg := "ERROR: " + strings.Join(errors, "; ")
 			logger.Error("account disabled", zap.String("account", account), zap.String("error", errMsg))
 			if deps.Notifications != nil {
 				notify.SendMap(deps.Context(), deps.Notifications, map[string]interface{}{
@@ -101,21 +150,33 @@ func checkLiveAccounts(deps *biz.RuntimeDeps) map[string]string {
 					"status":  errMsg,
 				})
 			}
-			failed[account] = strings.Join(res.errors, "; ")
+			failed[account] = strings.Join(errors, "; ")
 		}
 	}
 	return failed
 }
 
-// AccountMarginAware reports whether one of the markets an account trades holds positions on margin (a contract
-// or margin market), so its margin mode is worth reading from the positions.
-func AccountMarginAware(markets *exgmarket.Markets, account string) bool {
-	for _, market := range markets.List() {
-		if market.TradedBy(account) && (banexg.IsContract(market.Type) || market.Type == banexg.MarketMargin) {
-			return true
+// liveSessions lists the venue sessions the runtime's markets bind an account to, in label order: one per
+// market type of its broker.
+func liveSessions(markets *exgmarket.Markets, account string) []typeSession {
+	var sessions []typeSession
+	var seen []*exgmarket.Venue
+	for _, market := range markets.AccountMarkets(account) {
+		if at := slices.Index(seen, market.Trade); at >= 0 {
+			sessions[at].labels = append(sessions[at].labels, market.Label)
+			continue
 		}
+		seen = append(seen, market.Trade)
+		sessions = append(sessions, typeSession{exchange: market.Trade.Exchange(), marketType: market.Type, labels: []string{market.Label}})
 	}
-	return false
+	return sessions
+}
+
+// scrubText is one line of a venue message without the credentials: venue errors carry their call stack (file
+// paths of the machine) after the message.
+func scrubText(text string, secrets []string) string {
+	text, _, _ = strings.Cut(text, "\n  at ")
+	return config.Scrub(text, secrets)
 }
 
 // AccountCheckReport is the outcome of the startup checks for one account.
@@ -138,14 +199,16 @@ type AccountCheckReport struct {
 	IPAny           *bool
 }
 
-// CheckAccount runs the legacy startup checks (trade permission,
-// withdraw/IP warnings, balance against expected wallet amounts, account
-// access capability) for one account on an explicit exchange and reports the
-// result without side effects such as notifications or NoTrade flags.
+// CheckAccount runs the startup checks (trade permission, withdraw/IP warnings, balance against expected wallet
+// amounts, account access capability) for one account on one venue session and reports the result without side
+// effects such as notifications or NoTrade flags.
 func CheckAccount(exchange banexg.Venue, account string, expected map[string]float64, settleCoins []string, marginAware bool) AccountCheckReport {
 	// texts in the default language: the caller has no runtime configuration
 	const lang = ""
-	res := runAccountCheck(lang, exchange, account, expected, settleCoins, marginAware)
+	return accountReport(lang, account, runAccountCheck(lang, exchange, account, expected, settleCoins, marginAware))
+}
+
+func accountReport(lang, account string, res *accCheckResult) AccountCheckReport {
 	known := func(known, value bool) *bool {
 		if !known {
 			return nil
@@ -162,6 +225,7 @@ func runAccountCheck(lang string, exchange banexg.Venue, account string, expecte
 	balances := fetchAccountBalance(lang, exchange, account, res)
 	if balances != nil {
 		balances.Init()
+		res.balances = balances
 		res.balanceSummary, res.errors = buildBalanceSummary(lang, balances, expected)
 	}
 	access, err := exgvenue.FetchAccountAccess(exchange, map[string]interface{}{
