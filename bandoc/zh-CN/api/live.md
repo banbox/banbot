@@ -1,6 +1,8 @@
 # live 包
 
-实盘机器人的外壳位于 `runtime` 包（`runtime/live_*.go`、`runtime/script_signal.go`），没有独立的 `live` 导入路径；下文的 `LiveShell` 等名称均属 `runtime` 包。它提供 Dashboard API、维护定时任务、脚本信号，账户体检在 `preflight`，平仓工具在 `control`。订单语义在 execution 和 biz 的订单管理器，Web 请求/响应在 web/live，截面驱动在 factor/runner。
+实盘机器人的外壳位于 `runtime` 包（`runtime/live_*.go`、`runtime/script_signal.go`），没有独立的 `live` 导入路径；下文的 `LiveShell` 等名称均属 `runtime` 包。它提供 Dashboard API、维护定时任务、脚本信号，账户体检在 `entry/preflight`，平仓工具在 `biz/control`。订单语义在 execution 和 biz 的订单管理器，Web 请求/响应在 web/live，截面驱动在 factor/runner。
+
+本页属于宿主/引擎 API，不在[策略稳定 import 集合](../guide/strat_custom.md#sdk_imports)内，签名可能随版本调整；策略代码只依赖稳定集合。
 
 ## CLI 入口与执行归属
 

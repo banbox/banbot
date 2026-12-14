@@ -1,7 +1,10 @@
 # 配置参考：默认启用时序示例；可选场景位于文末，取消注释后替换对应根配置。
 # 键由配置结构体 tag 声明：未知键加载时报错（给出最接近的键），枚举/范围越界报错；以 x- 开头的根键被忽略，可存放 YAML 锚点。
 # 全部键的类型、默认值与约束见 doc/config.schema.json 与 bandoc 配置指南末尾的「配置键参考」（均由 tag 生成）。
-# 相对资源路径基于声明它的 YAML 文件。市场、场所、账户的五个完整示例见文末「市场配置示例」。
+# 相对资源路径基于声明它的 YAML 文件。市场、场所、账户的完整示例见文末「市场配置示例」。
+# 环境变量引用：任意字符串值可写 ${VAR}（未设置或为空时报 env_var_missing）或 ${VAR:-默认值}，$${ 表示字面 "${"；键、注释不展开，
+# 未加引号的值展开后再定类型（port: ${PORT} 得到整数）。命令行默认展开；validate-config --no-env-expand 拒绝引用（env_expand_disabled）。
+# config_version: 2  # 可选，只能是整数 1 或 2；2 表示每个 run_policy 条目都必须写 engine
 name: local  # 机器人名称，用于在消息通知中区分不同机器人
 env: prod  # 运行环境，prod表示生产网络，test表示测试网络，dry_run表示模拟实盘交易
 
@@ -42,8 +45,10 @@ markets:
     #   # producer 至多写一个（都不写 = 行情场所上市的全部品种）：
     #   # symbols: [AAPL, MSFT]  # 显式列表，写错名字报错
     #   # index: 000300.SH  # 指数成分（刷新时刻的成员，回测随时间变化）
-    #   # future: {product: rb, mode: main}  # mode: main 主力合约 / chain 合约链(depth、min_days)；main 在市场有连续合约时产出连续合约（见 roll）
-    #   # producer: my_producer  # RegisterProducer 注册的自定义 producer，args 为其参数
+    #   # future: {product: rb, mode: main}  # product 单个品种代码，products: [rb, hc] 写多个；mode: main 主力合约（默认）/ chain 合约链（按到期升序）；
+    #   #   chain 时 depth: 取最近 N 个合约（0=全部）、min_days: 剔除 N 天内到期的合约（0=保留）；main 在市场有连续合约时产出连续合约（见 roll）
+    #   # producer: my_producer  # goods.RegisterProducer 注册的自定义 producer（或可产出品种的过滤器，如 MembershipFilter）
+    #   # args: {}  # 传给 producer 的参数
     # adjust: pre  # 读取时的复权方式 none/pre/post，默认 pre（动态前复权：最新一根 bar 是原始可成交价）；库中始终存原始价
     # roll:  # 连续合约（仅期货）：换月规则；universe 的 future.mode: main 在有连续合约时产出连续合约
     #   rule: lead  # lead（默认：另一合约成交量和持仓量都领先 lead_days 个交易日，下一交易日首个时段切换）/ calendar（第 rank 近的未到期合约）/ venue（跟随场所主力合约，轮询）
@@ -104,14 +109,29 @@ order_guard: # 实盘下单安全策略（可省略，均为默认值）；详�
   unknown_deadline_secs: 900 # 结果未知超过该时长后向策略给出类型化失败（订单继续对账，不重发）
 bt_net_cost: 15 # 回测时下单延迟，可用于模拟滑点，单位：秒，默认15
 bt_no_kline_download: false # 回测是否禁止隐式 K 线下载；严格历史回放还需要 historical_coverage
-bt_legacy_intrabar: false # 对比历史结果时保留旧版 bar 内价格路径
-bt_legacy_order_metrics: false # 对比历史结果时保留旧版订单回撤统计
-bt_legacy_wallet_price: false # 对比历史结果时保留旧版保证金估值时点
-bt_strict: false # 严格回测模式（重放覆盖/兼容钱包语义）；执行顺序的确定性（回测结果逐位可复现）自 BtFeatureLevel 5 起对所有回测默认生效，与此项无关
+bt_slippage_bps: 0 # 回测市价/止损成交的单边不利滑点（基点），0 关闭
+bt_funding_apr: 0 # 回测线性合约持仓的近似资金费率（年化百分比，正数多头付、空头收；反向合约不计），0 关闭
+bt_gap_bars: 0 # 回测数据缺口保护：同一品种两根 bar 间缺失超过 N 根（且超过 bt_gap_min_hours）时按最后已知价强平其未平订单，0 关闭
+# bt_gap_min_hours: 48 # 数据缺口还须超过的小时数，省略或 0 取 48
+bt_delist_penalty_bps: 0 # 退市退出（数据不再恢复）时在 bt_slippage_bps 之外额外的不利基点，0 关闭
+bt_record_signals: false # 回测时在报告中记录全部策略信号
+# bt_fresh_equity: true # 回测权益曲线与破产检查按未平订单当前收益计算（默认 true）；false 复现旧版曲线
+# bt_bar_order: hash # 同一根 bar 多品种的处理顺序：hash（默认，配合 bt_bar_order_seed 的中性哈希）/ symbol（品种升序）
+# ---- 旧引擎等价开关（仅在与 v0.9.x 或更早的历史结果逐项对比时使用；默认全部关闭）----
+# bt_compat: v0.9 # 预设：复现 v0.9.7 的回测，等于同时打开 bt_legacy_exit_price、bt_legacy_open_equity、bt_legacy_stability、bt_legacy_tf_score；显式写出的单项优先
+bt_legacy_exit_price: false # 出场按未取整的模拟价成交，同 v0.9.x（入场价始终按价格 tick 取整）
+bt_legacy_open_equity: false # 权益曲线按 v0.9.x 计值未平订单（重复扣除其入场费，曲线偏低）；破产检查不变
+bt_legacy_stability: false # 报告的稳定性分数沿用 v0.9.x 的归一化系数（1e5，应为 1e-5），以与 v0.9.x 结果一致
+bt_legacy_tf_score: false # 策略只有一个 run_timeframes 时，固定品种池也按 K 线质量分数剔除品种，同 v0.9.x
+bt_legacy_approx_funding: false # bt_funding_apr 恢复为仅多头单边计费（不属于 bt_compat）
+bt_legacy_intrabar: false # 使用 v0.4.2 之前的 bar 内价格路径（比 v0.9.x 的默认路径更早，不属于 bt_compat）
+bt_legacy_order_metrics: false # 对比历史结果时保留旧版订单回撤统计（不属于 bt_compat）
+bt_legacy_wallet_price: false # 仅为兼容已存配置而接受，已无效果
+bt_strict: false # 严格回测模式（重放覆盖/兼容钱包语义）；执行顺序的确定性（回测结果逐位可复现）对所有回测默认生效，与此项无关
 bt_rules_before_first: relaxed # 回测中早于品种最早已存规则版本的时点：relaxed(默认，保留价位/数量步长，去掉最小数量与最小成交额)/earliest(沿用最早版本)
 bt_rules_floor_notional: 0 # relaxed 时最小成交额的下限，0=去掉；>0 取 min(现值, 下限)
 bt_rules_floor_qty: 0 # relaxed 时最小数量的下限，0=去掉；>0 取 min(现值, 下限)
-bt_bar_order_seed: 0 # 回测同一根 bar 多品种的处理顺序按 hash(bar时间, 品种, 此盐) 升序（中性、可复现；BtFeatureLevel 6），改变盐=换一种确定性顺序
+bt_bar_order_seed: 0 # 回测同一根 bar 多品种的处理顺序按 hash(bar时间, 品种, 此盐) 升序（中性、可复现），改变盐=换一种确定性顺序；bt_bar_order: symbol 时不使用
 relay_sim_unfinish: false  # 交易新品种时(回测/实盘)，是否从开始时间未平仓订单接力开始交易
 order_bar_max: 500  # 查找开始时间未平仓订单向前模拟最大bar数量
 ntp_lang_code: none  # ntp真实时间同步，默认none不启用，支持的代码：zh-CN, zh-HK, zh-TW, ja-JP, ko-KR, zh-SG, global(表示全球ntp服务器：google、apple、facebook...)
@@ -132,6 +152,9 @@ fatal_stop:  # 全局止损，当全局损失达到限制时，禁止下单
   '180': 0.2  # 3小时损失20%
   '30': 0.3  # 半小时损失30%
 fatal_stop_hours: 8  # 触发全局止损时，禁止开单的小时；默认8
+# entry_gate:  # 每个执行账户的开仓闸门在启动时的状态（运行中用 POST /api/bot/open_gate 切换）
+#   allow_open: false  # false 启动时关闭新开仓（平仓、止损、止盈、只减仓订单照常）；true 重新打开此前存储的关闭；省略则保持已存状态
+# ingress_workers: 8  # 实盘数据接入的 worker 数；每个品种固定由其中一个按到达顺序处理；默认 CPU 核数，最多 64
 time_start: "20240701"  # 数据起始时间，支持多种格式，时间戳、日期、日期时间等
 time_end: "20250808"
 # timerange: '20240701-20250808' # time_start/time_end 的替代写法，不同时声明
@@ -171,8 +194,8 @@ strat_perf:
   min_od_num: 5 # 最小5，默认5，少于5个不计算性能
   max_od_num: 30 # 最大job订单数，最小8，默认30
   min_job_num: 10 # 最小标的数量，默认10，最小7
-  mid_weight: 0.2 # 收益中间档的开单权重
-  bad_weight: 0.1 # 收益较差档开单权重
+  mid_weight: 0.2 # 收益中间档的开单权重，默认0.3
+  bad_weight: 0.1 # 收益较差档开单权重，默认0.15
 # 品种名写法（根 pairs、run_policy[].pairs、pair_params 的键）：
 #   1) 场所的完整品种代码：BTC/USDT（现货）、BTC/USDT:USDT（U本位永续）、600519.SH、AAPL.US；
 #   2) 简写（基础币/代码）：按市场 quote、再按 base_currency 的优先顺序，在场所品种表与证券主表中展开为
@@ -285,6 +308,7 @@ database:  # 数据库配置
   retention: all
   max_pool_size: 50  # 连接池最大大小
   auto_create: true  # 数据库不存在时，是否自动创建
+  migrate: false  # 是否允许会删除/丢弃/重命名既有数据的升级步骤；false 时遇到此类步骤会中止启动（先用 tool db-migrate --plan 查看）
   url: postgresql://admin:quest@127.0.0.1:8812/qdb?sslmode=disable
 spider_addr: 127.0.0.1:6789  # 爬虫监听的端口和地址
 rpc_channels:  # 支持的全部rpc渠道
@@ -361,11 +385,43 @@ api_server:  # 供外部通过api控制机器人
   mcp:
     enable: false
     level: read # read | operate | trade，全局上限
+    allow_real_account: false # 允许审批流操作真实（非 dry_run）账户，默认 false；还需 approvals.enable、仅一个可交易账户，且每条规则带齐真实账户的硬性限额
     approvals:
-      enable: false # 仅支持 RuntimeDeps dry_run，并配置 node 和精确规则
+      enable: false # 开启写操作审批；需配置 node 和精确规则。真实账户另需 allow_real_account
       blocked: false # 也可在数据目录创建 mcp-approvals.block 即时阻断
       node: "" # 开启时使用稳定标识，1–64 个 ASCII 字母、数字、下划线或连字符
-      rules: [] # 每条规则含 principal、account、actions、pairs、strategies、max_order、max_cumulative、max_calls、max_in_flight
+      # slippage_buffer: 0.005 # 估算名义金额时的价格缓冲（价格 × (1+缓冲)），范围 [0, 0.1]；0 表示 dry_run 不加、真实账户取 0.005
+      # max_consecutive_failures: 3 # 连续 N 次下发失败/结果未知后自动阻断；0 表示真实账户取 3、dry_run 关闭
+      rules: [] # 每个 (account, principal) 一条规则，示例：
+      # rules:
+      #   - principal: guest  # 申请人的 API 登录用户名
+      #     account: user1
+      #     actions: [pause_entries, close_order]  # 可选值：pause_entries resume_entries close_order close_all_orders force_enter set_job_params enable_job disable_job
+      #     pairs: [BTC/USDT]
+      #     strategies: [Demo]
+      #     max_order: {USDT: 100}  # 单笔名义金额上限，按币种
+      #     max_cumulative: {USDT: 1000}  # 过去一小时内名义金额之和的上限，按币种
+      #     max_calls: 20  # 过去一小时内的申请数与下发数上限（1–600）
+      #     max_in_flight: 1  # 尚未记录结果的下发数上限（1–8）
+      #     valid_from: "2026-01-01T00:00:00Z"  # 规则生效时间（RFC3339），可省略
+      #     valid_until: "2026-01-15T00:00:00Z"  # 规则失效时间（RFC3339）；真实账户必填，且不得超过加载时刻起 30 天
+      #     reduce_only: false  # true 时只允许减仓类动作：pause_entries close_order close_all_orders disable_job
+      #     daily_max_calls: 10  # 每个 UTC 日的下发次数上限
+      #     daily_max_notional: {USDT: 500}  # 每个 UTC 日的名义金额上限，按币种
+      #     allow_symbols: []  # 在 pairs 之上的额外品种白名单，可省略
+      #     allow_params: {atr: {min: 5, max: 30}}  # 限定 set_job_params 可改的参数名与闭区间（同时受策略声明的范围约束）
+    # gateway_read:  # 允许多机器人网关只读访问本机器人
+    #   token_env: BANBOT_GATEWAY_TOKEN  # 存放网关令牌的环境变量；或用 token_file 指定令牌文件
+    #   grants: {alice: [user1]}  # 网关主体 -> 可读取的账户
+    # gateway_link:  # 机器人主动连接多机器人网关（WebSocket）；一个节点对应一个运行时账户
+    #   enable: true
+    #   url: wss://gateway.example.com  # 网关地址；ws:// 仅限本机回环
+    #   node_id: bot-1  # 节点令牌绑定的节点 ID
+    #   label: "bot 1"  # list_nodes 中显示的名称，可省略
+    #   token_env: BANBOT_NODE_TOKEN  # 存放节点令牌的环境变量；或用 token_file 指定令牌文件
+    #   dashboard_url: https://bot.example.com  # 审批链接使用的 dashboard 公网地址
+    #   grants: {alice: [user1]}  # 可选的主体 -> 账户白名单；为空接受网关授权的任何主体
+    #   write_actions: [close_order]  # 接受经网关提交申请的写工具；为空则不接受写申请
   users:
     - user: ban
       pwd: "123" # 兼容明文。设置 pwd_hash 后删除 pwd。
@@ -404,6 +460,7 @@ llm_models:
 #   namespace: factor-research
 #   page_rows: 1000
 #   prefetch_rows: 1000
+#   prefetch_concurrency: 4 # 后台预取分页的并发上限
 #   page_bytes: 10485760 # 逻辑解码载荷预算，0 不限；不是进程 RSS 限制
 #   max_records: 100000
 #   pit_policy: static-approximation
@@ -442,6 +499,8 @@ llm_models:
 #       long_notional: 0.5
 #       short_notional: 0.5
 #       mode: full # full 完整目标 / patch 增量目标
+#       # 组合策略的其余小节 policy/policy_params、rebalance、selection、holding、transition、allocation、universe/rolling_universe
+#       # 及 combo 的 min_samples/decay/direction/fallback 等键：写法见 doc/factor_portfolio_guide.md，全部键与约束见 doc/config.schema.json。
 #     decision:
 #       interval_ms: 3600000
 #       delay_ms: 0 # 归档决策可见性延迟，不改变逻辑网格
@@ -605,7 +664,7 @@ llm_models:
 # 配合 bt_no_kline_download 控制读取，不要用伪造范围替代数据可见性证明。
 
 # === 市场配置示例 ===
-# 以下五个示例各自是一份完整的最小配置（每个 `# >>>` 与 `# <<<` 之间去掉行首 "# " 即可单独使用），
+# 以下六个示例各自是一份完整的最小配置（每个 `# >>>` 与 `# <<<` 之间去掉行首 "# " 即可单独使用），
 # 其余键的含义与取值见上方参考。场所 id 均为 banexg 注册名。
 #
 # 配置校验报错速查（均在启动时给出，不访问网络）：

@@ -5,7 +5,7 @@ Shortest Go entry points: `RegisterFactor` (cross-section factors with `Params`)
 see the [factor guide](../../bandoc/en-US/guide/factor.md#writing-strategies-in-go-three-entry-points).
 
 Root `backtest` and `trade` consume one YAML `Spec` and dispatch time-series,
-factor or mixed engines. Omitted `engine` keeps the existing time-series behavior.
+factor or mixed engines. An item without `engine` is a time-series policy.
 Factor backtest mode is selected by `--mode`,
 then `execution.mode`, then `events`; mixed replay requires `events`.
 
@@ -59,6 +59,21 @@ YAML loading is read-only and needs no version marker. Factor options such as
 `run_policy` item. Root `accounts.<name>` holds account execution overrides;
 `execution` retains shared defaults. Panels, decisions, matured diagnostics and the final scalar summary stream as JSON
 lines. `Result.Unresolved` reports labels that extend beyond the supplied data.
+
+Each decision writes one `evaluation` event per label horizon once that horizon
+has matured (`research.labels` may declare several). `banbot tool factor-analysis
+RUN_DIR --json` aggregates them per strategy, factor column and horizon; a
+decision whose label has not matured is left out of that horizon only and
+counted in `unmatured_sections`.
+
+Storage replay started from a configuration file attaches the side inputs of
+the plan from the same storage: fundamentals through `NewStorageFin` (asked only
+when a plan reads them) and the membership history through
+`LoadStorageMembership` (one as-of index per run). Embedding callers set
+`Config.Fin`/`Config.FinLoader` and `Config.Membership` themselves. A plan that
+reads fundamentals without a loader, a universe that names groups without a
+membership input, and a group the membership store does not hold all fail at
+start.
 
 At least 25 closed hourly observations are needed before the default 24-period
 momentum/volatility strategy becomes eligible. For complete unified YAML examples,
@@ -189,19 +204,19 @@ continue to call `ValidateReplayConfig` or `ValidateLiveConfig` as appropriate.
 Compiled plans, computation groups, portfolio builders, historical-input factories
 and observation callbacks remain borrowed handles. The owner must keep them
 usable throughout the run and stop/join drivers before releasing shared services.
-The copy never opens inputs or borrows accounts/sessions. It retains the former
-runtime installation boundary's JSON serializability check, including rejection
-of nonfinite configuration numbers, without decoding the configuration or dropping
-nonserialized handles. Raw records still travel through `DataSeries.Values` and
+The copy never opens inputs or borrows accounts/sessions. It checks that the
+configuration is JSON-serializable, rejecting nonfinite configuration numbers,
+without decoding the configuration or dropping nonserialized handles. Raw records still travel through `DataSeries.Values` and
 `CloneVersionRecord`; configuration copying does not change their type/NULL rules.
 
 ## Current guides and live provider names
 
 See the [factor guide](../../bandoc/en-US/guide/factor.md) ([中文](../../bandoc/zh-CN/guide/factor.md)). `verified-session` above is an
 application registration example, not a built-in verified venue: register
-`entry.RegisterFactorLiveBinding("verified-session", factory)` with real evidence first. An empty or `banexg`
-provider selects the built-in adapter; missing capabilities or unknown names fail explicitly. No live-venue
-acceptance or automatic paper fallback is implied.
+`entry.RegisterFactorLiveBinding("verified-session", factory)` with real evidence first. An empty, `banexg` or
+`hub` provider trades through the local Hub, the only sender of a shared account; a robot cannot mix Hub and
+in-process providers. Missing capabilities or unknown names fail explicitly. No live-venue acceptance or
+automatic paper fallback is implied.
 
 ## Historical source-event decisions
 

@@ -2,6 +2,8 @@
 
 策略应用通过 `entry` 构建命令行入口。常规使用请看[命令指南](../guide/bot_usage.md)；扩展示例见[自定义命令](../advanced/custom_cmd.md)。
 
+本页属于宿主/引擎 API。策略项目的稳定 import 集合只含 `cli.RunCmd`（`main.go` 入口，见[稳定的 import 集合](../guide/strat_custom.md#sdk_imports)），其余签名可能随版本调整。
+
 ## 入口与命令注册
 
 以下函数位于包 `github.com/banbox/banbot/cli`（命令定义在 `cli/<group>`，`entry` 是它们调用的组合根）。

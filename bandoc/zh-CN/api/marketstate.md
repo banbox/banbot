@@ -1,6 +1,8 @@
 # marketstate 包
 
-marketstate 提供归属 Runtime 的市场状态；调度器在 `sched` 包。价格与采集进度只通过 `*PriceState`、`*PairCopiedState`、`*MarketState` 的方法读写，包内没有包级价格函数。
+marketstate 提供归属 Runtime 的市场状态；调度器在 `pkg/sched` 包。价格与采集进度只通过 `*PriceState`、`*PairCopiedState`、`*MarketState` 的方法读写，包内没有包级价格函数。
+
+本页属于宿主/引擎 API，不在[策略稳定 import 集合](../guide/strat_custom.md#sdk_imports)内，签名可能随版本调整；策略代码只依赖稳定集合。
 
 ## 市场状态
 
@@ -29,7 +31,7 @@ marketstate 提供归属 Runtime 的市场状态；调度器在 `sched` 包。�
 | `prices.Reset()` | — |
 | `prices.RefreshLatestPriceAt(nowMS, exchange, rt.Symbols, ins)` | `*errs.Error`；加载该场所的 ticker（最多每 3 秒一次）并检查 ins 有有效价格 |
 
-side 为 buy 时取 bid，为 sell 时取 ask，其他取两者均值。`expMS` 是可接受的价格时效，`PriceExpireMS`（默认 60000）是默认值，`PriceStrictExpireMS`（10000）用于据此做决定的调用方。使用返回值前应检查是否为正。`RefreshLatestPriceAt` 访问网络，不能代替回测价格；`exchange` 取品种所在市场的行情场所（`rt.Symbols.DataExchange(ins)`）。策略 K 线回调可直接读当前 s.Env 或 DataEvent。
+side 为 buy 时取 bid，为 sell 时取 ask，其他取两者均值。`expMS` 是可接受的价格时效，`PriceExpireMS`（默认 60000）是默认值，`PriceStrictExpireMS`（10000）用于据此做决定的调用方。使用返回值前应检查是否为正。`RefreshLatestPriceAt` 访问网络，不能代替回测价格；`exchange` 取品种所在市场的行情场所（`rt.MarketOf(ins).DataExchange()`）。策略 K 线回调可直接读当前 s.Env 或 DataEvent。
 
 ## Scheduler
 

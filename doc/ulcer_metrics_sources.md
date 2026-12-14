@@ -68,8 +68,8 @@ negative UPI when excess return is negative.
 ## Banbot API
 
 ```text
-CalcUlcerPerformance(nav, elapsedYears, annualRiskFree)
-    -> uiPercentPoints, upi, error
+stats.CalcUlcerPerformance(nav, elapsedYears, annualRiskFree)   // pkg/stats
+    -> *uiPercentPoints, *upi, error
 ```
 The Go accumulator counts
 explicit initial NAV, uses `sqrt(sum / count)`, annualizes using elapsed years,
@@ -79,7 +79,7 @@ midnight mark closes the preceding day, missing days carry the latest mark,
 and a final partial day uses the terminal mark. `daily_order_equity` uses
 reconstructed daily order equity over that group's active span and initial
 wallet capital. Group values are diagnostics, not additive portfolio metrics.
-`CalcUlcerPerformanceByReturns` counts only post-return observations while
+`stats.CalcUlcerPerformanceByReturns` counts only post-return observations while
 referencing an implicit initial NAV of one. UI is percentage points in JSON
 and CSV, UPI is dimensionless. Historical reports without full observations
 remain unavailable. Keep maximum drawdown, worst daily loss,

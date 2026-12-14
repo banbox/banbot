@@ -2,6 +2,8 @@
 
 The goods package chooses the instruments of every (policy, market): universes, producers and filters.
 
+This page documents host/engine API. It is outside the [stable import set](../guide/strat_custom.md#sdk_imports) for strategies and its signatures may change between versions; strategy code depends only on the stable set.
+
 ## Runtime-aware filters and pools
 
 `FilterContext` binds selection to one runtime: it embeds the task's shared `*rtenv.Env` (`Core`, `Clock`, `Config`, `Symbols *catalog.Catalog`, `Storage`, `Markets *market.Markets`; the data directory comes from `Config`) and has `ShowLog`, plus the optional `Refs *RefData` (point-in-time cache of memberships and fundamentals), `FX refdata.FXRateFunc` (quote currency to base currency rate, nil uses the rates in the storage) and `LoadBars BarLoader` (replaces the bar reader of turnover rankings). Selection runs per market: each market produces and filters its own instruments from its data venue, and the results are joined in label order. While it walks the markets the package sets `Market *market.MarketCtx` and `Exchange` to the current market and its data venue; a caller sets `Exchange` itself only to work on one venue directly. goods has no package-level filter or pair state and returns an error when a dependency is missing.

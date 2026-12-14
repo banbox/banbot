@@ -2,6 +2,8 @@
 
 The former `utils` package no longer exists; its functions live in the focused packages below (the generic libraries sit under `pkg/` and keep their bare package names; `notify` is in `notify/`, calendars in `market/calendar/`). Call sites qualify with the package name, for example `fsx.Exists(path)`. This page lists the main exported items only; the source is authoritative for full signatures. Most error returns are `*errs.Error` (`github.com/banbox/banexg/errs`).
 
+This page documents host/engine API. It is outside the [stable import set](../guide/strat_custom.md#sdk_imports) for strategies and its signatures may change between versions; strategy code depends only on the stable set.
+
 | Package | Role |
 | --- | --- |
 | `pkg/fsx` | Files, directories, CSV, gob, fonts, zip, YAML merge |
@@ -75,7 +77,7 @@ Long tasks in data, opt and orm report progress through these types; pass nil to
 
 ## notify and notify/mail
 
-`notify` defines notification messages and ports: `Message` (`FromMap`, `Values`), the `Notifier` interface, the `Func` adapter, `Send(n, msg)` / `SendMap(n, values)`, the interfaces channels use to read orders, wallets and script state (`OrderManagerInterface`, `WalletInfoProvider`, `ScriptCommandProvider`, `ScriptBinder`) and `SignalOrderMsg`. Channel implementations are in [notify/channel](rpc.md).
+`notify` defines notification messages and ports: `Message` (`FromMap`, `Values`), the `Notifier` interface, the `Func` adapter, `Send(ctx, n, msg)` / `SendMap(ctx, n, values)`, the interfaces channels use to read orders, wallets and script state (`OrderManagerInterface`, `WalletInfoProvider`, `ScriptCommandProvider`, `ScriptBinder`) and `SignalOrderMsg`. Channel implementations are in [notify/channel](rpc.md).
 
 `notify/mail`: `NewMailSender(host, port, username, password) *MailSender`, `SendMail(from, to []string, subject, body string, attachments []Attachment, isHTML bool) error`.
 

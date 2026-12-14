@@ -2,6 +2,8 @@
 
 原 `utils` 包已不存在，其函数按职责拆入下列专职包（通用库位于 `pkg/`，包名不带前缀；`notify` 在 `notify/`，日历在 `market/calendar/`）。调用处使用包名限定，例如 `fsx.Exists(path)`。本页只列主要导出项，完整签名以源码为准；错误返回大多是 `*errs.Error`（`github.com/banbox/banexg/errs`）。
 
+本页属于宿主/引擎 API，不在[策略稳定 import 集合](../guide/strat_custom.md#sdk_imports)内，签名可能随版本调整；策略代码只依赖稳定集合。
+
 | 包 | 职责 |
 | --- | --- |
 | `pkg/fsx` | 文件、目录、CSV、gob、字体、zip、YAML 合并 |
@@ -75,7 +77,7 @@ data、opt、orm 中的长任务通过这些进度类型汇报进度，传 nil �
 
 ## notify 与 notify/mail
 
-`notify` 定义通知消息与端口：`Message`（`FromMap`、`Values`）、`Notifier` 接口、`Func` 适配器、`Send(n, msg)` / `SendMap(n, values)`，以及供渠道读取订单、钱包、脚本状态的接口（`OrderManagerInterface`、`WalletInfoProvider`、`ScriptCommandProvider`、`ScriptBinder`）和 `SignalOrderMsg`。渠道实现见 [notify/channel](rpc.md)。
+`notify` 定义通知消息与端口：`Message`（`FromMap`、`Values`）、`Notifier` 接口、`Func` 适配器、`Send(ctx, n, msg)` / `SendMap(ctx, n, values)`，以及供渠道读取订单、钱包、脚本状态的接口（`OrderManagerInterface`、`WalletInfoProvider`、`ScriptCommandProvider`、`ScriptBinder`）和 `SignalOrderMsg`。渠道实现见 [notify/channel](rpc.md)。
 
 `notify/mail`：`NewMailSender(host, port, username, password) *MailSender`，`SendMail(from, to []string, subject, body string, attachments []Attachment, isHTML bool) error`。
 

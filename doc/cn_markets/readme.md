@@ -1,6 +1,6 @@
 # 国内股票、期货等市场
 
-本目录是国内市场的背景资料。banbot 经 banexg 场所适配器接入 tushare 等数据源（场所与市场配置见 bandoc 多市场指南）；AKShare、CTP、XTP 等没有内置适配，下文只是接入时的参考。连续合约、换月与交易规则的 banbot 实现见 [future.md](future.md) 末节与 [project/02_data_storage.md](../project/02_data_storage.md)。
+本目录是国内市场的背景资料。banbot 经 banexg 场所适配器接入国内市场：`tushare`（A 股只读数据源：行情、日历、复权因子、基本面、指数成分）、`china`（国内期货/期权合约规则库，离线）、`tqsdk`（天勤 TqSdk：期货/期权行情与交易，规则与费用沿用 `china`）；场所与市场配置见 [bandoc 多市场指南](../../bandoc/zh-CN/guide/multi_market.md)，各适配器的凭证与限制见 banexg 对应 `exchanges/<名>/readme.md`。AKShare、CTP 直连、XTP 等没有内置适配，下文只是接入时的参考。连续合约、换月与交易规则的 banbot 实现见 [future.md](future.md) 末节与 [project/02_data_storage.md](../project/02_data_storage.md)。
 
 ## 行情数据源
 ### tushare api
@@ -30,7 +30,7 @@ python -m aktools
 
 ## 实盘程序化交易
 ### 期货程序化交易
-首推CTP，开通门槛低，接口全面。[CTP接入文档](./ctp.md)
+banbot 内置经 `tqsdk` 的行情与交易；自行直连时首推CTP，开通门槛低，接口全面。[CTP接入文档](./ctp.md)
 
 ### 股票程序化交易
 股票监管较严，不允许公网api下单。目前主要有柜台api、文件单、量化交易终端、破解接口四种方式。  

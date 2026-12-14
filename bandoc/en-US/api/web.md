@@ -2,6 +2,8 @@
 
 web assembles HTTP services; it does not implement a second engine/account model. Development replay and live monitoring use distinct typed dependencies/lifecycles.
 
+This page documents host/engine API. It is outside the [stable import set](../guide/strat_custom.md#sdk_imports) for strategies and its signatures may change between versions; strategy code depends only on the stable set.
+
 ## Development server
 
 `web.NewDevCommandWithFactory(factory DevServerFactory)` injects the entry-owned server factory; `web.NewCommand(factories...)` and `web.RunDev(args, factories...)` are the matching command and execution entries. `DevServerFactory` is `web/dev.ServerFactory`: `func(*dev.CmdArgs) (*dev.DevServer, func(), error)`; entry creates the Runtime and session and returns cleanup. `dev.NewDevServer(dev.DevDeps)` takes `Data *data.RuntimeDeps`, the configuration paths, the data maintenance runner and the backtest preflight functions. Temporary data-tool tasks keep private state and release external dependencies according to borrowing contracts.

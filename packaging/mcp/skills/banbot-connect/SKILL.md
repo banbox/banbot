@@ -16,7 +16,7 @@ Banbot research tools come from the `banbot-research` server. If they are not av
 1. 问清两件事，用大白话问：用什么 AI 软件（Claude Code、Claude Desktop、Codex、Cursor，其它的说“不确定”也行）；想连哪种机器人（只做研究回测 → 研究端；看实盘/模拟盘 → 实盘端；管理多个机器人 → 多机器人网关）。
 2. 推荐路径：在 Web UI（研究）或实盘 dashboard（实盘）点“连接 AI”，复制那一句话发给我，我按它完成配置。该页面会生成短期有效的配对码，使用后立即失效；失效就让用户回页面重新复制一次。
 3. 配置落点与命名：研究端 `banbot-research`，实盘端 `banbot-live-<名称>`，多机器人 `banbot-fleet`。可以同时挂多个，名字不要改，`banbot-router` 靠名字分流。
-4. 命令行方式（页面入口不可用时）：先预览再应用。`./bot mcp install --client claude-code --datadir <研究数据目录>` 只预览，确认后加 `--apply` 才写入；支持 `claude-code`、`claude-desktop`、`codex`、`cursor`；若命令支持 `--client auto` 则可自动识别。卸载用 `--uninstall --apply`。命令里的 `--apply`、`--uninstall` 会改用户的配置文件，先告诉用户“将修改哪个文件”，得到同意再执行。
+4. 命令行方式（页面入口不可用时）：先预览再应用。`./bot mcp install --client claude-code --datadir <研究数据目录>` 只预览，确认后加 `--apply` 才写入；`--client` 支持 `claude-code`、`claude-desktop`、`codex`、`cursor`、`vscode`、`gemini`、`windsurf`、`generic`，或 `auto` 自动识别。卸载用 `--uninstall --apply`。命令里的 `--apply`、`--uninstall` 会改用户的配置文件，先告诉用户“将修改哪个文件”，得到同意再执行。
 5. 写完配置后一定告诉用户：必须重启（或重新加载）AI 客户端，工具才会出现。重启后再做 `banbot-onboarding` 第 4 步验证。
 6. 权限分三档：只读（read）、操作（operate）、交易（trade）。研究端默认只读加研究任务；实盘端默认只读。不要替用户提高档位或编辑令牌权限；要提高就告诉用户去哪里改、会有什么后果，由用户自己决定。
 7. 排障先跑体检：`./bot mcp doctor --datadir <研究数据目录>`（与安装用同样的参数）。它检查可执行文件、数据目录、握手、工具权限和策略注册。常见现象交给 `banbot-troubleshoot`。

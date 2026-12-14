@@ -2,6 +2,8 @@
 
 runtime 负责组装任务状态和资源借用。Context 只传播取消、deadline 与 I/O；具体状态经字段、receiver 和 RuntimeDeps 传递，不通过 Context.Value 查服务。
 
+本页属于宿主/引擎 API，不在[策略稳定 import 集合](../guide/strat_custom.md#sdk_imports)内，签名可能随版本调整；策略代码只依赖稳定集合。
+
 ## Process 与 Runtime
 
 Process 拥有账户 registry/共享账户服务、Runtime 构造与关闭协调、scheduler claim，以及按存储身份共享的 SID allocator/registry。一个 Process 可创建多个 Runtime，物理账户发送权由 owner 控制；不把多个 Runtime 视作无条件可并行共享可变外部服务。
@@ -48,7 +50,7 @@ Process.Close 等待其任务/构造并释放共享账户和 registry；入口�
 
 ## 依赖边界与验证
 
-任务状态只能经显式传入的依赖到达：`entry` 构建 `runtime.Runtime`，再投影为 `biz.RuntimeDeps` / `data.RuntimeDeps` / `goods.FilterContext`。市场为 `deps.Markets`（品种所在市场 `deps.Symbols.MarketOf(ins)`，其行情场所 `DataExchange()`、下单场所 `TradeExchange()`；账户的场所 `deps.Markets.AccountExchange(account)`），市场身份为 `deps.Core.Markets()`，品种为 `deps.Symbols`，价格为 `deps.Market.Prices`，订单为 `deps.Orders`，策略为 `deps.Strategies`，配置为 `deps.Config` 快照，时钟为 `deps.Clock`；依赖缺失时返回错误或中性值，不回退到进程级状态。plan.Inspect 使用局部状态。
+任务状态只能经显式传入的依赖到达：`entry` 构建 `runtime.Runtime`，再投影为 `biz.RuntimeDeps` / `data.RuntimeDeps` / `goods.FilterContext`。市场为 `deps.Markets`（品种所在市场 `deps.Symbols.MarketOf(ins)`，其行情场所 `DataExchange()`、下单场所 `TradeExchange()`；账户的场所 `deps.Markets.AccountExchange(account)`），市场身份为 `deps.Core.MarketRefs()`，品种为 `deps.Symbols`，价格为 `deps.Market.Prices`，订单为 `deps.Orders`，策略为 `deps.Strategies`，配置为 `deps.Config` 快照，时钟为 `deps.Clock`；依赖缺失时返回错误或中性值，不回退到进程级状态。`runtime/plan` 的 `Inspect` 使用局部状态。
 
 进程级保留的内容：core 的 `Ctx`/版本常量（运行模式只在 `core.State`，没有包级模拟时钟）、config 的数据目录与语言消息表、策略/数据源/品种挑选器的静态注册表，以及 kill switch。
 

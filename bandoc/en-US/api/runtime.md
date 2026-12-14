@@ -2,6 +2,8 @@
 
 runtime assembles task state and resource borrowing. Context carries cancellation, deadlines and I/O lifecycles; concrete state travels through fields, receivers and RuntimeDeps, not Context.Value service lookup.
 
+This page documents host/engine API. It is outside the [stable import set](../guide/strat_custom.md#sdk_imports) for strategies and its signatures may change between versions; strategy code depends only on the stable set.
+
 ## Process and Runtime ownership
 
 Process owns account registries/shared services, construction/shutdown coordination, scheduler claims and storage-identity SID allocators/registries. One Process can create several Runtimes; an account owner controls physical send authority. This does not authorize arbitrary concurrent sharing of mutable external services.
@@ -48,7 +50,7 @@ Process.Close waits for tasks/construction and releases shared accounts/registri
 
 ## Dependency boundary and validation
 
-Task state is reachable only through explicitly passed dependencies: `entry` builds a `runtime.Runtime` and projects it into `biz.RuntimeDeps` / `data.RuntimeDeps` / `goods.FilterContext`. Markets are `deps.Markets` (an instrument's market is `deps.Symbols.MarketOf(ins)`, with its data venue `DataExchange()` and trading venue `TradeExchange()`; an account's venue is `deps.Markets.AccountExchange(account)`), market identities are `deps.Core.Markets()`, symbols are `deps.Symbols`, prices are `deps.Market.Prices`, orders are `deps.Orders`, strategies are `deps.Strategies`, configuration is the `deps.Config` snapshot and the clock is `deps.Clock`; a missing dependency yields an error or a neutral value, never a fallback to process-level state. plan.Inspect uses local state.
+Task state is reachable only through explicitly passed dependencies: `entry` builds a `runtime.Runtime` and projects it into `biz.RuntimeDeps` / `data.RuntimeDeps` / `goods.FilterContext`. Markets are `deps.Markets` (an instrument's market is `deps.Symbols.MarketOf(ins)`, with its data venue `DataExchange()` and trading venue `TradeExchange()`; an account's venue is `deps.Markets.AccountExchange(account)`), market identities are `deps.Core.MarketRefs()`, symbols are `deps.Symbols`, prices are `deps.Market.Prices`, orders are `deps.Orders`, strategies are `deps.Strategies`, configuration is the `deps.Config` snapshot and the clock is `deps.Clock`; a missing dependency yields an error or a neutral value, never a fallback to process-level state. `Inspect` in `runtime/plan` uses local state.
 
 What stays process-level: core `Ctx` and the version constants (the run mode lives on `core.State` only and there is no package-level simulated clock), the config data directory and language message table, the static registration tables for strategies, data sources and pair pickers, and the kill switch.
 

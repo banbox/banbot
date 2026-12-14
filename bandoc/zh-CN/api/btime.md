@@ -2,6 +2,8 @@
 
 btime 包提供了时间处理相关的功能。
 
+`btime` 本身是宿主/引擎 API，不在[策略稳定 import 集合](../guide/strat_custom.md#sdk_imports)内；其中的日历与会话工具位于 `github.com/banbox/banbot/market/calendar`，属于该稳定集合（`calendar.Calendar` 也是 `s.Facts().Cal()` 的返回类型）。
+
 ## 运行时钟
 
 每个 `runtime.Runtime` 持有独立的 `btime.ClockState`：回测推进自己的模拟时间，实盘读取实时 UTC 时间。任务内的业务代码应通过 Runtime 传入的 ClockState 读取或推进时间，避免不同任务互相影响。
@@ -122,7 +124,7 @@ fmt.Println(nextMS - startMS) // 60000
 
 ## UTC 日历与会话工具
 
-这些工具位于 `calendar` 包（`calendar.IsFirstBarOfPeriodUTC`、`calendar.InUTCWindow` 等），不在 `btime`。
+这些工具位于 `calendar` 包（`calendar.IsFirstBarOfPeriodUTC`、`calendar.InUTCWindow` 等），不在 `btime`。 时间常量：`calendar.MinuteMS`、`calendar.HourMS`、`calendar.DayMS`（毫秒）与 `calendar.MinutesPerDay`（1440）。
 
 下列函数为纯函数，参数均为 UTC 毫秒时间戳，不依赖运行时钟；需要任务时间时先用 `clock.TimeMS()` 取得。
 

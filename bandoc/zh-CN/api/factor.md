@@ -7,7 +7,7 @@
 | 包 | 主要组件 | 边界 |
 | --- | --- | --- |
 | factor/core、factor/portfolio | Plan、Session、Batch、VersionStore、Snapshot、Universe、RoundBarrier、TargetPortfolio、PortfolioTarget、PortfolioPolicy | 冻结可见数据与计算、持仓生命周期提案，不管理交易所 |
-| factor/expr | Spec、Compile、CloneSpec | 启动编译声明；完整校验包括未使用声明 |
+| factor/expr | Spec、Compile、CompileNodes、Diagnose、CloneSpec | 启动编译声明；完整校验包括未使用声明 |
 | factor/research | ComboSpec、ICHistory、LabelQueue、ManifestSpec、模型/风险/实验接口 | 成熟标签、历史统计和研究产物与当期推理分离 |
 | factor/backtest | Book | weights 近似数量账本，支持 allocation，不替代 execution 账户 |
 | factor/runner | Config、Run、NewLive、ComputationGroup | replay/live 驱动 |
@@ -21,17 +21,19 @@
 
 其他逐点与截面构造函数包括 `Where`、`Clip`、`Sign`、`Gt/Ge/Lt/Le`、`TsSum/TsRank/TsSkew/TsKurt/TsSlope/TsRSquare/TsCorr/TsCov/TsBeta`、`PctRank`、`CsMean/CsSum`、`SectorDemean/SectorZScore`、`QuantileGroupDemean/ZScore/Rank/PctRank`，以及跨周期与基准读取 `AsOfNode`、`SubTF`、`RefAssetField`、`AsOfRefAssetField`、`AsOfField`。
 
-## 注册与编译
+## 注册与编译 {#register}
 
 包级 `runner.Register*` 函数都作用于进程级默认注册表 `runner.Default()`（CLI 入口使用它）；需要隔离的嵌入方和测试用 `runner.NewRegistry(runner.DefaultBuiltins())`（或 `NewDefaultRegistry()`）创建自己的 `*runner.Registry`，调用同名方法并设置 `Config.Registry`，`Registry.Install(runner.Registration)` 安装预构造的注册项。
 
 `runner.RegisterDefinition(name string, builder runner.DefinitionBuilder) error` 注册 Go 图；`DefinitionBuilder` 是 `func(runner.Config) (*fcore.Plan, research.ComboSpec, error)`。同名重复注册失败。内置定义为 momentum-vol。
 
-`runner.RegisterPortfolioBuilder(name string, builder runner.PortfolioBuilder) error` 注册自定义目标生成器；builder 接受 Frame、Universe、PortfolioSpec、PortfolioDefinition，返回目标、诊断和 error。唯一版本名不能使用保留的 top-bottom-k-v1。
+`runner.RegisterPortfolioBuilder(name string, builder runner.PortfolioBuilder) error` 注册自定义目标生成器；`PortfolioBuilder` 是 `func(fcore.Frame, fcore.Universe, fportfolio.PortfolioSpec, research.PortfolioDefinition) (*fportfolio.TargetPortfolio, []fportfolio.Diagnostic, error)`，接受冻结的推理结果与预算证据，不接触标签。唯一版本名不能使用保留的 top-bottom-k-v1。`research.PortfolioDefinition` 是策略配置中组合部分的值：`Builder`、`BuilderConfigHash`、`K`、`LongNotional`/`ShortNotional`、`LongMinScore`/`ShortMaxScore`、`UnfilledSlotPolicy`、`AssetCap`、`DriftThreshold`、`Mode`、`Policy`/`PolicyParams`，以及 `Rebalance`、`Selection`、`Holding`、`Transition`、`Allocation`、`Universe` 配置块；返回的目标用 `fportfolio.NewTargetPortfolio(spec, targets map[int32]float64)` 构造。
 
 `runner.RegisterPortfolioPolicy(name string, factory runner.PortfolioPolicyFactory) error` 注册完整有状态策略，名称须带版本（例如 `my-policy-v1`），同名注册失败。每个 run/策略调用工厂获得独立实例；内置名称为 `lifecycle-v1`。builder 生成理想组合，policy 根据真实持仓与在途证据形成可接纳目标。显式 builder 未配置 allocation 时保留其理想权重。
 
 `runner.CompileDefinition(c runner.Config)` 与 replay/live 使用相同定义解析。表达式 Config.Expressions 与 Plan/Definition 互斥。节点的 schema、缺失策略和版本构成可复现图身份。
+
+`expr.Diagnose(spec expr.Spec) []expr.Diagnostic` 做与 `expr.CompileNodes` 相同的编译并返回定位到声明的问题，不读数据库：`Diagnostic{Severity, Code, Path, Line, Column, Message}`，`Severity` 为 `error` 或 `warning`，`Path` 指向声明（`outputs.alpha`、`lets.z`、`bindings.kline`、`params.k`），`Line`/`Column` 是该声明文本内从 1 起的位置，问题属于声明本身时为 0。编译在首个错误处停止，因此至多返回一个错误；编译通过时返回警告（如 `unknown_field`），规范无问题时为空。
 
 ## 可编译的 Go definition
 
@@ -99,7 +101,7 @@ run_policy:
 
 `Params` 提供 `Float`、`Int`、`Bool`、`Err`、`Unused`，没有字符串读取方法。`fstatarb.Pair{Y, X}` 使用与运行时一致的标准 symbol。
 
-`statistics.NewRollingSpread(window int) (*RollingSpread, error)` 的 `Observe(x, y float64) (statistics.SpreadPoint, bool)` 消费两个对数价格；`statistics.NewBandTrader(cfg BandConfig) (*BandTrader, error)` 的 `Step(z float64) int` 返回 -1/0/+1。每个价差使用独立实例。它们不依赖任何引擎，只计算统计量与方向，不会创建订单，也不证明协整、成交同步或盈利。
+`factor/stat`（包名 `stat`）的 `stat.NewRollingSpread(window int) (*RollingSpread, error)` 的 `Observe(x, y float64) (stat.SpreadPoint, bool)` 消费两个对数价格；`stat.NewBandTrader(cfg BandConfig) (*BandTrader, error)` 的 `Step(z float64) int` 返回 -1/0/+1。每个价差使用独立实例。它们不依赖任何引擎，只计算统计量与方向，不会创建订单，也不证明协整、成交同步或盈利。
 
 `RegisterPortfolioFactory(name string, factory PortfolioFactory, validators ...PortfolioValidator)` 用于带可变状态的自定义组合。validator 只校验配置，不能借用账户或启动工作；`PreparePortfolioConfig` 在预检后为一次运行创建实例，不能把实例复用到另一轮回测。配对缺腿时会请求平仓并暂停；窗口内完全无数据且被标记不可用的配对会整次跳过，预算不转给其他配对。
 
@@ -140,11 +142,13 @@ Full 将遗漏的旧资产目标归零；Patch 保留遗漏目标。身份包含
 
 ## 多期限与历史合成
 
-`Manifest.Labels` 可声明多个 executable-return horizon，各自捕获执行价、成熟并报告未完成标签，共享冻结 Frame、有界队列。`ComboSpec.Label` 指定历史权重使用的标签；多标签省略时选择最短 horizon，同期限按名称排序，选择纳入 manifest；单标签省略保留原身份。
+`ManifestSpec.Labels` 可声明多个 executable-return horizon，各自捕获执行价、成熟并报告未完成标签，共享冻结 Frame、有界队列。`ComboSpec.Label` 指定历史权重使用的标签；多标签省略时选择最短 horizon，同期限按名称排序，选择纳入 manifest；单标签省略保留原身份。
 
 除 equal/fixed/history-ic 外，支持 history-rank-ic、history-icir、history-rank-icir 和 history-ewma。MinSamples 是历史截面数，MinPairs 是每截面有效资产对数；MinConfidence 是未经重叠调整的均值/标准误门槛。Decay 为 EWMA alpha，零值取 0.2；Direction 默认 signed，可选 positive；Fallback 默认 equal，可选 fixed/error。入库与选权重均检查决策时间、成熟和可见性。live 没有实时成熟历史 provider，拒绝全部 history 方法。
 
 `ColumnMetrics.RankAutocorrelation` 比较相邻参考截面，`Decay()` 提供分期限 IC；Accumulator 独立维护 column/label 顺序，允许较旧长周期样本晚于较新短周期样本成熟。重叠收益显著性使用 `research.HACMean(values, lag)`，lag 需按实际采样/持有周期选择。
+
+`research.Analysis{SchemaVersion, Quantiles, Strategies}` 是一次因子运行的单因子分析：逐策略、因子列与标签期限的 IC、RankIC、IR，各因子值分位的平均标签收益和最高分位的换手，由运行期间的逐决策评估报告经同一个 `Accumulator` 汇总，均值与 IR 等于 `run.json` 的 `Summary`；不可得的数字为 null 而不是 0。`research.BuildStrategyAnalysis(strategyID string, reports []Report) (StrategyAnalysis, error)` 构建单个策略的部分，命令 `tool factor-analysis RUN_DIR --json` 输出整个结构（[载荷](../guide/cli_json.md#bot-tool-factor-analysis-json)）。
 
 ## 原生 Go 研究扩展
 
@@ -194,3 +198,24 @@ Manifest 记录代码、图、Universe、可见性、输入引用、标签和执
 `Attribution` 仅 weights 账本生成，events/live 不输出。价格变动产生 LongPnL/ShortPnL；成本含 Fees、Slippage、Funding、PITCost，满足 `FinalNAV - InitialNAV = LongPnL + ShortPnL - Fees - Slippage - Funding - PITCost + Residual`。至多 20 个 TopSymbols 按绝对 Net 排序，Net 不含账户级资金费，所以所有品种 Net 的合计等于 NAV 变化加 Funding。运行出错提前返回时 Pairs/Attribution 可能缺失。
 
 在策略的 `research` 下设 `panel: none` 只关闭输出 panel 行，不改变事件、内存 summary 或账本；默认 all。实际示例与排障见[结果指南](../guide/statarb.md#结果解读)。
+
+## 稳定集合内的其余符号 {#stable-rest}
+
+`factor/core`、`factor/stat`、`factor/strategies/statarb` 整包属于[稳定 import 集合](index.md#stable)，`factor/runner`、`factor/research`、`factor/portfolio` 只有清单列出的名称在其中。上文未提到的稳定名称按用途归类如下，签名用 `go doc github.com/banbox/banbot/factor/<包> <名称>` 查看。
+
+| 归类 | 名称 |
+| --- | --- |
+| `factor/core` 图构造 | `New() *Builder`（`Add`、`Compile`）、`Compile(outputs map[string]*Node) (*Plan, error)`、`MomentumVolatility`、`NewSession(plan *Plan) (*Session, error)`；输入节点 `Field`、`Constant`、`RefAssetField`、`Fin`、`FinSourceField`、`Member`、`IndexMember`、`FlagMember`、`SectorCode`、`StaleFlag`、`Fresh`；自定义节点 `Custom(version, inputs, evaluate)` 与 `Linear(inputs, weights)` |
+| `factor/core` 逐点与窗口 | `Add`、`Sub`、`Mul`、`Div`、`Pow`、`Min`、`Max`、`Abs`、`Neg`、`Log`、`Sqrt`、`Positive`、`Lag`、`EMA`、`StdDev`、`Highest`、`Lowest`、`DecayLinear`、`TsArgMax`、`TsArgMin`、`TsProduct`、`TsZScore`、`TR`、`ChaikinOsc`、`KAMABy`；多输出指标的单列形式 `AroonUp`、`AroonDown`、`AroonOsc`、`DonchianUpper`、`DonchianMid`、`DonchianLower`、`KeltnerUpper`、`KeltnerMid`、`KeltnerLower`、`PlusDI`、`MinusDI`、`VortexPlus`、`VortexMinus`、`IchimokuBase`、`IchimokuConversion`、`SupertrendDir` |
+| `factor/core` 截面与分组 | `Rank`、`ZScore`、`Winsorize`、`Quantile`、`Residual`、`GroupDemean`、`GroupZScore`、`GroupDemeanByField`、`GroupZScoreByField`、`SectorDemeanBy`、`SectorZScoreBy`、`SectorRankBy`、`SectorPctRankBy`、`QuantileGroupZScore`、`QuantileGroupRank`、`QuantileGroupPctRank` |
+| `factor/core` 数据与状态 | `Frame`、`Universe`、`Snapshot`、`SnapshotSpec`、`SnapshotStatus`、`Freeze`、`Requirement`、`InputSpec`、`ScopedInputSpec`、`FinInputSpec`、`StreamKey`、`Record`、`RoundBarrier`、`RoundKey`、`RoundToken`、`SideInputs`、`FinSource`、`FinSet`（`NewFinSet`）、`FinSweep`（`NewFinSweep`）、`MembershipSource`、`Numeric`、`Number`、`Node`、`NodeSpec`、`SubTFContext`、`Stage`；`Validity` 取 `Valid`、`Missing`、`Null`、`NotNumeric`、`NonFinite`、`Stale`、`Warmup`，`NodeKind` 取 `TS`、`CS`、`GROUP`，`StageKind` 取 `StageTS`、`StageCS`；错误 `ErrRoundStale`、`ErrRoundFrozen`、`ErrRoundExpired`、`ErrSnapshotIncomplete`、`SnapshotIncompleteError`；复制 `CloneFrame`、`CloneUniverse`、`CloneSnapshotSpec`；上限 `MaxExprWindow`、`MaxIndicatorPeriod`（均为 10000）、`MaxQuantileBuckets`（1000）；基本面元字段 `FinFieldPeriodEnd`、`FinFieldPubMS`、`FinFieldAgeMS`、`FinIsMeta`、`FinRefText` |
+| `factor/core` 算子目录 | `Operators()`、`ExprNames()`、`ExprCatalog() []ExprHelp`、`LookupOp`、`LookupExpr`、`RegisterOp(def OpDef)`、`RegisterExprForm`、`OpDef`、`OpKind`（`OpPointwise`、`OpWindow`、`OpCrossSection`、`OpGroup`、`OpTechnical`）、`ParamDef`、`ParamKind`（`ParamPeriod`、`ParamPositive`、`ParamNonNegative`、`ParamUnitInterval`、`ParamAny`）、`ExprDef`、`ExprShape`、`ExprError`、`BatchFn`、`StepFn`、`ParseTimeFrameMS`、`SortedSIDs`、`ActiveFactorSIDs` |
+| `factor/runner` 配置 | `Config` 由 `InputConfig`、`DecisionConfig`、`AccountConfig`、`OutputConfig` 内嵌组成（字段提升，可直接写 `c.Chunks`）；`Mode` 取 `Research`、`Weights`、`Events`、`Trade`；`PriceStream{Source, TimeFrame, Field}`、`ComputationContext`、`NewComputationGroup()`、`RunObservers`、`Builtins`；校验 `ValidateStaticConfig`、`ValidateReplayConfig`、`ValidateLiveConfig`，以及 `ResolveDecisionPortfolio`、`PreparePortfolioConfig` |
+| `factor/runner` 定义元信息与扫描 | `DescribeDefinition(name string) (DefinitionMetadata, bool)`、`DefinitionCatalog() (builders, portfolios []string)`、`DefinitionInput`、`DefinitionParameter`、`DeclaredSchema`、`ScanParameters`（`ParamPoint`、`ParamPointResult`）、`PortfolioTrial`、`PortfolioTrialResult`、`NewPortfolioPolicy`、`RegisterPortfolioBuilderIdentity`、`ModelBuilderConfig`、`RiskBuilderConfig` |
+| `factor/runner` 输出 | `Output`、`JSONOutput`、`NavOutput`、`TargetAcceptedOutput`、`Sink`、`RunArtifact`、`RunArtifactOutput`、`SymbolContribution`、`IncompleteStream`、`UniverseDropItem`、`DashboardPair`、`DashboardStrategyPairs`、`FiniteOrNil` |
+| `factor/runner` 脚本钩子 | `ScriptRef`、`ScriptHookOptions`、`ScriptHookAudit`、`ScriptHookEvent`、`ScriptHookStats`、`ScriptCall`、`ScriptCaller`、`CallPure`、`RegisterScriptPortfolio`、`ScriptPortfolioName`、`ScriptHookIdentity`、`NewScriptAudit`、`MarkScriptParamsUsed`、`ScriptSlotPortfolio`、`ScriptSlotEntryFilter`、`ScriptOnErrorAllow`、`ScriptOnErrorDeny` |
+| `factor/portfolio` | `PortfolioSpec{StrategyID, AccountID, DecisionTime, ExecutableAt, ExpireAt, PlanSequence, SnapshotID, PlanHash, FactorPlanHash, UniverseVersion, Budget, Mode, Diagnostics}`、`FrozenBudget{Version, Currency, NAV}`（策略 NAV，不是账户权益、保证金或杠杆）、`PortfolioMode`（`Full`、`Patch`）、`Diagnostic{Code, Detail}`、`TargetPortfolio`（`Targets()`、`Notional(sid)`、`Spec()`、`ID()`，getter 返回副本） |
+| `factor/stat` 价差与交易带 | `RollingSpread`、`SpreadPoint`、`SpreadEstimator`（`NewSpreadEstimator(cfg SpreadModelConfig)`、`SpreadEstimate`）、模型名 `SpreadModelLogOLS`、`SpreadModelRawOLS`、`SpreadModelTLS`、`SpreadModelRatio`、`SpreadModelReturnDiff`、`SpreadModelKalman`、`SpreadModelCopula`、`KalmanPair`、`KalmanObservation`、`RollingReturnCorr`（`NewRollingReturnCorr`）、`BandTrader`、`BandConfig`（`BandModeReversion`、`BandModeMomentum`） |
+| `factor/stat` 检验与估计 | `AugmentedDickeyFuller`（`ADFSpec`、`ADFResult`）、`EngleGranger`、`Johansen`（`JohansenSpec`、`JohansenResult`、`JohansenTraceCriticalValues`、`JohansenMaxEigCriticalValues`）、`Regress`（`Regression`）、`FitOU`（`OU`）、`FitPCA`（`PCAModel`）、`HurstExponent`、`KendallTau`、`MeanStd`、`NormCDF`、`NormInv`、`WilderRSI`、`FactorNeutralWeights`（`NeutralAllocation`） |
+| `factor/stat` copula 与抽样 | `CopulaFamily`（`CopulaGaussian`、`CopulaClayton`、`CopulaGumbel`、`CopulaFrank`、`CopulaEmpirical`、`CopulaAuto`，`ValidateCopulaFamily`）、`CopulaConfig`、`CopulaPoint`、`RollingCopula`（`NewRollingCopula`）、`CopulaTrader`（`NewCopulaTrader`）、`CopulaConditionalCDF`、`EmpiricalCopulaConditionalCDF`、`CopulaLogDensity`、`CopulaParameterFromTau`、`CopulaProbitScore`、`FrankThetaFromTau`、`FrankDebye1`、`RankUniforms`；`EventSpan`、`EventUniqueness`、`SequentialBootstrap`、`ValidateSpans`；`RandomForest`（`RandomForestConfig`、`DefaultRandomForestConfig`、`TrainRandomForest`、`TrainSequentialBootstrapForest`、`RestoreRandomForest`） |
+| `factor/strategies/statarb` | 规格 `PairsSpec`、`RollingPairsSpec`、`BasketsSpec`、`BasketDef`、`ResidualStatArbSpec`、`Pair`；脚本入口 `RegisterScriptPairs`、`RegisterScriptRollingPairs`、`NewScriptEntryFilter`、`PairFilterContext` |
