@@ -54,7 +54,9 @@ func TestFeeBreakdownSumsToTheFees(t *testing.T) {
 	acc.add(itemised, 2, dateOf) // converted at rate 2
 	acc.add(plain, 1, dateOf)
 	got := acc.result()
-	sum := func(a FeeAmounts) float64 { return a.Commission + a.Tax + a.Transfer + a.Exchange + a.Other + a.Unitemised }
+	sum := func(a FeeAmounts) float64 {
+		return a.Commission + a.Tax + a.Transfer + a.Exchange + a.Other + a.Unitemised
+	}
 	if want := (3+10)*2.0 + 1 + 2; sum(got.FeeAmounts) != want {
 		t.Fatalf("total %v, want %v: %+v", sum(got.FeeAmounts), want, got.FeeAmounts)
 	}
