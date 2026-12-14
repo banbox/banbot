@@ -1,0 +1,37 @@
+{
+  "applied": {
+    "schema_version": 1,
+    "backend": "timescale",
+    "source": "user",
+    "dry_run": false,
+    "applied": true,
+    "records": 1,
+    "written": 1,
+    "unchanged": 0,
+    "problems": []
+  },
+  "problems": {
+    "schema_version": 1,
+    "backend": "questdb",
+    "source": "user",
+    "dry_run": true,
+    "applied": false,
+    "records": 4,
+    "written": 2,
+    "unchanged": 1,
+    "problems": [
+      {
+        "index": 3,
+        "code": "unknown_instrument",
+        "scope": "XSHG",
+        "symbol": "NOPE",
+        "lang": "zh"
+      },
+      {
+        "index": 4,
+        "code": "invalid_record",
+        "sid": 9
+      }
+    ]
+  }
+}

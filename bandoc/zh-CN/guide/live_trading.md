@@ -165,7 +165,7 @@ Stop-Limit 入场、OCO 组、多级止盈和追踪止损在回测与实盘（�
 | `maintenance_margin` | 纸面账户权益低于持仓维持保证金 | 10 分钟，仍低于则顺延 |
 | `order_rate_halt` | 下单速率熔断 | 直到重置 |
 
-闸门关闭时：新入场被拒绝，策略收到 `EvtOrderRejected`，订单事件的拒绝码为 `entries_closed`；平仓、止损/止盈、只减仓订单和保护单照常发送；已挂起、尚未发出的入场不会发出（目标被压回当前持仓）。接口：`GET /api/bot/open_gate` 返回 `{"allow_open":false,"reasons":[{"code":"operator","since_ms":…,"by":"…"}]}`，`POST /api/bot/open_gate` 请求体 `{"allow_open":false,"note":"…"}`（`allow_open` 必填），需要账户角色 `operate`、`trade` 或 `admin`，并记入远程审计；`GET /api/bot/exec_status` 的 `entry_gate` 给出同样的状态。启动配置 `entry_gate.allow_open`：`false` 启动时关闭，`true` 重新打开此前存储的关闭，省略则保持已存状态。
+闸门关闭时：新入场被拒绝，策略收到 `EvtOrderRejected`，订单事件的拒绝码为 `entries_closed`；平仓、止损/止盈、只减仓订单和保护单照常发送；已挂起、尚未发出的入场在下一个节拍以 `entries_closed` 结束（一次）；因子/策略目标中会开仓或加仓的部分被压回当前持仓，反向目标只平到零，被压回的部分同样以 `entries_closed` 报告给该策略（日志与账户事件中可见）。接口：`GET /api/bot/open_gate` 返回 `{"allow_open":false,"reasons":[{"code":"operator","since_ms":…,"by":"…"}]}`，`POST /api/bot/open_gate` 请求体 `{"allow_open":false,"note":"…"}`（`allow_open` 必填），需要账户角色 `operate`、`trade` 或 `admin`，并记入远程审计；`GET /api/bot/exec_status` 的 `entry_gate` 给出同样的状态。启动配置 `entry_gate.allow_open`：`false` 启动时关闭，`true` 重新打开此前存储的关闭，省略则保持已存状态。
 
 ## 实盘能力支持矩阵
 

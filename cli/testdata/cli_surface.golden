@@ -939,6 +939,7 @@ args=ok,no,no,no
   --config short="" type=stringArray default="[]" hidden=false noopt="" usage="config path; may be repeated"
   --config-data short="" type=string default="" hidden=false noopt="" usage="inline YAML config"
   --datadir short="" type=string default="" hidden=false noopt="" usage="path to the data directory"
+  --env short="" type=string default="" hidden=false noopt="" usage="environment whose credentials are checked: prod or test (testnet); default follows the configuration env (dry_run accounts have no credentials and are skipped)"
   --json short="" type=bool default="false" hidden=false noopt="true" usage="emit a versioned JSON result on stdout"
   --no-default short="" type=bool default="false" hidden=false noopt="true" usage="ignore config.yml and config.local.yml"
   --no-env-expand short="" type=bool default="false" hidden=false noopt="true" usage="reject ${VAR} references instead of reading them from the process environment"
@@ -1080,6 +1081,18 @@ args=ok,no,no,no
   --start-ms short="" type=int64 default="0" hidden=false noopt="" usage="first day start, UTC milliseconds (inclusive); with --engine the first time of the grid"
   --step-ms short="" type=int64 default="0" hidden=false noopt="" usage="with --engine: grid step in milliseconds (default one day)"
   --via short="" type=string default="" hidden=false noopt="" usage="with --engine: currency to convert through when the pair is not stored (default the configuration's base_currency)"
+## banbot tool instrument-names
+use="instrument-names" short="maintain user-supplied instrument display names" aliases=[] hidden=false runnable=false
+## banbot tool instrument-names import
+use="import" short="import display names (source=user) from a CSV or JSON file; idempotent, all-or-nothing" aliases=[] hidden=false runnable=true
+args=ok,no,no,no
+  --config short="" type=stringArray default="[]" hidden=false noopt="" usage="config path; may be repeated"
+  --datadir short="" type=string default="" hidden=false noopt="" usage="path to the data directory"
+  --dry-run short="" type=bool default="false" hidden=false noopt="true" usage="check and count the rows that would be written; write nothing"
+  --file short="" type=string default="" hidden=false noopt="" usage="CSV (header scope,symbol,lang,name or sid,lang,name) or JSON ([{scope,symbol|sid,lang,name}] or {items:[...]}); - reads stdin"
+  --format short="" type=string default="auto" hidden=false noopt="" usage="auto (by extension, else by content), csv or json"
+  --json short="" type=bool default="false" hidden=false noopt="true" usage="emit a versioned JSON result on stdout"
+  --no-default short="" type=bool default="false" hidden=false noopt="true" usage="ignore config.yml and config.local.yml"
 ## banbot tool list-strats
 use="list-strats" short="list registered strategies" aliases=[list_strats] hidden=false runnable=true
 args=ok,no,no,no

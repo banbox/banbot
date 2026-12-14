@@ -42,7 +42,7 @@ func TestCatalogPayloadGolden(t *testing.T) {
 				Rules: &readmodel.ProfileView{Name: "cn_stock", Description: "China A-shares", Timezone: "Asia/Shanghai",
 					Sessions: []readmodel.SessionPolicy{{Kind: "default", Mode: "continuous"}, {Kind: "open_auc", Mode: "auction"}},
 					Capabilities: &readmodel.Capabilities{AdjFactors: true, Fundamentals: true, Maturity: "verified",
-						Evidence: readmodel.Evidence{E2E: []string{"entry:TestE2EAShares"}, Rules: []string{}}}}}},
+						Evidence: readmodel.Evidence{E2E: []string{"entry:TestE2EAShares"}, Rules: []string{}, Paper: []string{}}}}}},
 			Scopes: []readmodel.ScopeSummary{{Scope: "XSHG", Instruments: 2200, Assets: map[string]int{"etf": 800, "stock": 1400}}}},
 		"calendars": CalendarList{SchemaVersion: 1, Backend: "timescale",
 			Calendars: []readmodel.CalendarInfo{{ID: "XSHG", TZ: "Asia/Shanghai", FromDay: 20200101, ToDay: 20261231, Source: "provider", UpdatedMs: 1700000000000},

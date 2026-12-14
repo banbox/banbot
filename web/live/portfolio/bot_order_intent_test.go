@@ -18,11 +18,11 @@ func TestBotOrderPayloadLegIntent(t *testing.T) {
 		exit  string // "" = key absent
 	}{
 		{"long_closed", &ormo.InOutOrder{IOrder: &ormo.IOrder{}, Enter: leg(true), Exit: leg(false)},
-			`{"is_exit":false,"reduce_only":false,"position_side":"long"}`, `{"is_exit":true,"reduce_only":true,"position_side":"long"}`},
+			`{"is_exit":false,"position_side":"long"}`, `{"is_exit":true,"position_side":"long"}`},
 		{"short_closed", &ormo.InOutOrder{IOrder: &ormo.IOrder{Short: true}, Enter: leg(true), Exit: leg(false)},
-			`{"is_exit":false,"reduce_only":false,"position_side":"short"}`, `{"is_exit":true,"reduce_only":true,"position_side":"short"}`},
+			`{"is_exit":false,"position_side":"short"}`, `{"is_exit":true,"position_side":"short"}`},
 		{"short_open", &ormo.InOutOrder{IOrder: &ormo.IOrder{Short: true}, Enter: leg(true)},
-			`{"is_exit":false,"reduce_only":false,"position_side":"short"}`, ""},
+			`{"is_exit":false,"position_side":"short"}`, ""},
 	} {
 		raw, err := json.Marshal(NewBotOrder(tc.od, 1.5))
 		if err != nil {

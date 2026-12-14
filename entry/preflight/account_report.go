@@ -30,6 +30,8 @@ const (
 	SkipNoCredentials = "no_credentials"
 	// SkipNoTradingVenue: no market with a broker is bound to the account, so there is no venue to check.
 	SkipNoTradingVenue = "no_trading_venue"
+	// SkipDryRunEnv: the checked environment is dry_run, whose accounts hold no credentials; pass env prod or test.
+	SkipDryRunEnv = "dry_run_env"
 )
 
 // AccountResult is the check of one account. Texts are redacted: no credential value and no connection string.
@@ -53,6 +55,9 @@ type AccountResult struct {
 // AccountsReport is the data of `tool check-account --json`.
 type AccountsReport struct {
 	SchemaVersion int `json:"schema_version"`
+	// Env is the environment whose credentials were checked: prod, test (against the testnet) or dry_run (nothing
+	// to check).
+	Env string `json:"env"`
 	// OK is true when no checked account failed.
 	OK      bool            `json:"ok"`
 	Checked int             `json:"checked"`
@@ -65,6 +70,9 @@ type AccountsReport struct {
 type AccountsOptions struct {
 	// Account restricts the check to one account; "" checks every tradable account.
 	Account string
+	// Env selects the credentials and the venue environment: "prod" or "test"; "" follows the configuration's env.
+	// A dry_run environment holds no credentials, so every account is skipped (SkipDryRunEnv).
+	Env string
 	// NewVenue replaces the venue constructor (exgmarket.MarketOptions.New); nil = the banexg registry.
 	NewVenue func(name string, options map[string]interface{}) (banexg.Venue, *errs.Error)
 }
@@ -73,7 +81,7 @@ type AccountsOptions struct {
 var ErrUnknownAccount = errors.New("account is not a tradable account of the configuration")
 
 // CheckAccounts runs CheckAccount, with the arguments the live start passes, for the tradable accounts of a
-// normalized configuration against their venues with the production credentials. It is read-only: it opens the
+// normalized configuration against their venues with the credentials of opts.Env (default: the configuration's env; test checks the testnet). It is read-only: it opens the
 // venue sessions of the configuration only (no database, no execution store, no account lease, no order, no
 // cancel), so it can run beside a live bot of the same account. Every text of the report is scrubbed of the
 // credentials of the configuration.
@@ -85,16 +93,31 @@ func CheckAccounts(ctx context.Context, cfg *config.Config, secrets []string, op
 		}
 		names = []string{opts.Account}
 	}
+	env := opts.Env
+	if env == "" {
+		env = cfg.Env
+	}
+	if env != core.RunEnvProd && env != core.RunEnvTest {
+		env = core.RunEnvDryRun
+	}
 	check := cfg.Clone()
-	check.Env = core.RunEnvProd
-	markets, err := exgmarket.NewMarkets(check, exgmarket.MarketOptions{Env: core.RunEnvProd, RealAccounts: true, New: opts.NewVenue})
+	check.Env = env
+	if env == core.RunEnvDryRun {
+		report := &AccountsReport{SchemaVersion: AccountCheckSchemaVersion, Env: env, OK: true, Results: []AccountResult{}}
+		for _, name := range names {
+			report.Results = append(report.Results, AccountResult{Account: name, Status: AccountSkipped, Reason: SkipDryRunEnv, Errors: []string{}, Warnings: []string{}})
+		}
+		report.Skipped = len(names)
+		return report, nil
+	}
+	markets, err := exgmarket.NewMarkets(check, exgmarket.MarketOptions{Env: env, RealAccounts: true, New: opts.NewVenue})
 	if err != nil {
 		return nil, err
 	}
 	defer markets.Close()
 	for _, name := range names {
 		if account := check.Accounts[name]; account != nil {
-			secrets = append(secrets, account.Secret("", core.RunEnvProd).SecretValues()...)
+			secrets = append(secrets, account.Secret("", env).SecretValues()...)
 		}
 	}
 	scrub := func(texts []string) []string {
@@ -106,7 +129,7 @@ func CheckAccounts(ctx context.Context, cfg *config.Config, secrets []string, op
 		}
 		return out
 	}
-	report := &AccountsReport{SchemaVersion: AccountCheckSchemaVersion, Results: []AccountResult{}}
+	report := &AccountsReport{SchemaVersion: AccountCheckSchemaVersion, Env: env, Results: []AccountResult{}}
 	loaded := map[banexg.Venue]error{}
 	for _, name := range names {
 		if err := ctx.Err(); err != nil {
@@ -118,7 +141,7 @@ func CheckAccounts(ctx context.Context, cfg *config.Config, secrets []string, op
 		switch {
 		case len(trading) == 0 || exgErr != nil:
 			result.Status, result.Reason = AccountSkipped, SkipNoTradingVenue
-		case check.Accounts[name].Secret(trading[0].Trade.ID, core.RunEnvProd).Empty():
+		case check.Accounts[name].Secret(trading[0].Trade.ID, env).Empty():
 			result.Venue = trading[0].Trade.ID
 			result.Status, result.Reason = AccountSkipped, SkipNoCredentials
 		default:

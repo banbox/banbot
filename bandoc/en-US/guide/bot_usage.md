@@ -19,7 +19,7 @@ The following commands accept `--json`. Stdout contains one JSON object and stde
 | --- | --- |
 | `bot version --json`, `bot tool doctor --json` | Versions and schema levels compiled into the binary, platform, and local directory status |
 | `bot tool validate-config --no-default --config config.yml --json [--for backtest\|live\|config] [--skip-strategy-names]` | Static configuration checks (backtest submission, `trade` start or configuration rules only) as a list of problems with stable codes and field paths |
-| `bot tool check-account --no-default --config config.yml --json [--account NAME]` | Read-only account check (credentials, permissions, position/margin mode, balances); places no order and takes no account lease; exit 0 all passed, 2 a failure |
+| `bot tool check-account --no-default --config config.yml --json [--account NAME] [--env prod|test]` | Read-only account check (credentials, permissions, position/margin mode, balances); places no order and takes no account lease; exit 0 all passed, 2 a failure |
 | `bot validate --spec formula.yml --json`, `bot explain --spec formula.yml --json` | Standalone expression compilation |
 | `bot tool db-migrate --plan --json` (`--apply` executes) | The schema steps a start would run and their row counts; writes nothing, see [Database](./database.md#schema-protection) |
 | `bot tool factor-analysis RUN_DIR --json` | Single-factor analysis (IC, rank IC, quantile returns, turnover) of a factor backtest run directory; no database, see [CLI JSON contract](./cli_json.md#bot-tool-factor-analysis-json) |

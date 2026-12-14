@@ -885,7 +885,7 @@ K 线只存原始价；复权全部由因子线在读取后计算。
 - **PG K 线写入**：`CopyFrom` 失败后回滚到保存点、DELETE 窗口再重试 COPY（同一事务内），假定输入按时间升序。旧 `banexg.Kline` 写入接口走同一路径。
 - **TimescaleDB 库内聚合不携带扩展列**：`refreshAggPg`/`refreshAggSessionPg` 只聚合表族列；QuestDB 的 Go 聚合会把源表的扩展列带到目标表（`ensureQuestKlineExtraColumns`）。
 - **后端判定**：auto 模式下探测失败被吞掉并乐观选择 QuestDB；空 `db_type` 且非 8812 端口时 `orm/storage/storage_identity.go` 视为非 QuestDB。
-- **显示名按场所报告**：名称来自各场所自己的 API，没有的语言就没有（不翻译、不回退）；没有导入命令，用户名称只能经 `SaveInstrumentNames` 写入。见 §15。
+- **显示名按场所报告**：名称来自各场所自己的 API，没有的语言就没有（不翻译、不回退）；用户名称经 `tool instrument-names import`（`cli/tool/instrument_names.go`，调用 `SaveInstrumentNames`）导入。见 §15。
 - **部分查询把数据库错误当作“无数据”**（如 `GetKlineRange` 一类），调用方需自行区分。
 - **SID 与订阅去重键**：`Key()` 与 `StreamKey.String` 作为 map key 使用（`strat/data_subs.go`、`data/source/subscription_plan.go`），修改格式需两侧同步检查。
 - **逐笔回放**：无成交的小时不写缓存文件；`SetSeek` 对齐到整点后首次加载会先前进 1 小时；缓存文件非原子写入，截断文件会被视为命中。

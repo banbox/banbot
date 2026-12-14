@@ -23,7 +23,8 @@
             "e2e": [
               "entry:TestE2EAShares"
             ],
-            "rules": []
+            "rules": [],
+            "paper": []
           }
         }
       }
@@ -54,7 +55,8 @@
             "e2e": [
               "entry:TestE2EAShares"
             ],
-            "rules": []
+            "rules": [],
+            "paper": []
           }
         }
       }
