@@ -12,6 +12,7 @@ func TestFacetsDoNotAllocate(t *testing.T) {
 	job := &StratJob{}
 	allocs := testing.AllocsPerRun(1000, func() {
 		facetSink += job.Orders().Count(0)
+		facetSink += job.Orders().PendingEntries() + job.Orders().PendingExits()
 		facetSink += int(job.Wallet().Equity())
 		if job.Facts().Continuous() {
 			facetSink++
@@ -68,5 +69,21 @@ func BenchmarkDirectCount(b *testing.B) {
 	b.ReportAllocs()
 	for i := 0; i < b.N; i++ {
 		facetSink += JobOrders{job}.Count(0)
+	}
+}
+
+// The queued-request view counts what Enter/Exit queued and the engine has not submitted yet.
+func TestPendingRequestCounts(t *testing.T) {
+	job := &StratJob{}
+	if job.Orders().PendingEntries() != 0 || job.Orders().PendingExits() != 0 {
+		t.Fatal("a fresh job has queued requests")
+	}
+	job.entrys = append(job.entrys, &EnterReq{}, &EnterReq{})
+	job.exits = append(job.exits, &ExitReq{})
+	if got := job.Orders().PendingEntries(); got != 2 {
+		t.Fatalf("PendingEntries = %d, want 2", got)
+	}
+	if got := job.Orders().PendingExits(); got != 1 {
+		t.Fatalf("PendingExits = %d, want 1", got)
 	}
 }

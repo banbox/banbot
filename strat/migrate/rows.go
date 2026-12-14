@@ -73,6 +73,7 @@ var RowRules = map[string]string{
 	"`s.LastBarMS`":                                                RuleJobFields,
 	"`s.MaxOpenLong` / `s.MaxOpenShort` (read)":                    RuleManualSite,
 	"`s.MaxOpenLong = n`":                                          RuleManualSite,
+	"`len(s.Entrys)`":                                              RuleJobFields,
 	"`s.Entrys`":                                                   RuleManualSite,
 	"`s.ExgStopLoss = false`":                                      RuleManualSite,
 	"`s.ExgTakeProfit = false`":                                    RuleManualSite,

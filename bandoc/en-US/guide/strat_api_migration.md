@@ -128,7 +128,8 @@ Option exclusion rules are unchanged: at most one of `Amount/Cost/Notional/Risk`
 | `s.Symbol.Exchange` / `ExgReal` / `Market` / `Combined` | manual: `Instrument.Scope` (exchange), `Asset` / `Kind` / `Inverse` (market), `Kind` (combined); the rename to `s.Ins` is applied |
 | `s.MaxOpenLong` / `s.MaxOpenShort` (read) | manual: `s.Orders().CanOpen(false)` / `s.Orders().CanOpen(true)` where the code tested for a disabled direction; manual otherwise |
 | `s.MaxOpenLong = n` / `s.MaxOpenShort = n` (write) | manual: set `Spec.EachMaxLong` / `Spec.EachMaxShort` (`-1` disables a direction, `0` is unlimited) in the strategy declaration |
-| `s.Entrys` / `s.Exits` / `s.TPMaxs` | manual: engine-owned queues and drawdown bookkeeping, no author view. A `len(s.Entrys) > 0` guard asked whether an earlier callback of this bar queued an entry: keep a flag in `s.More`, or drop the test when only one callback enters |
+| `len(s.Entrys)` / `len(s.Exits)` | `s.Orders().PendingEntries()` / `s.Orders().PendingExits()` (the number of requests queued by `Enter` / `Exit` and not yet submitted; a read-only count) |
+| `s.Entrys` / `s.Exits` / `s.TPMaxs` | manual: the queues are engine-owned: to inspect or edit the queued requests keep your own list of what you submitted (in `s.More`); `s.TPMaxs` is drawdown bookkeeping with no author equivalent |
 | `s.ExgStopLoss = false` (or `ExgStopLoss: false` in a job literal) | manual: `Spec.LocalStopLoss: true` in the strategy declaration |
 | `s.ExgTakeProfit = false` (or `ExgTakeProfit: false`) | manual: `Spec.LocalTakeProfit: true` in the strategy declaration |
 | `s.ExgStopLoss = true` / `s.ExgTakeProfit = true` / `s.CloseLong = true` / `s.CloseShort = true` (or the same in a job literal) | delete (these were the defaults) |

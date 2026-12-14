@@ -47,8 +47,8 @@ var engineIdents = map[string]bool{
 
 var manualJobFields = map[string]string{
 	"EnteredNum":    "count od.Enter != nil && od.Enter.Filled > 0 over s.Orders().List(strat.Both)",
-	"Entrys":        "engine-owned queue, no author view: a `len(s.Entrys) > 0` guard asked whether an earlier callback of this bar queued an entry; keep a flag in s.More, or drop the test when one callback enters",
-	"Exits":         "engine-owned queue, no author view: keep a flag in s.More if the code must know about an exit queued earlier in the bar",
+	"Entrys":        "the queue is engine-owned: len(s.Entrys) is s.Orders().PendingEntries(); to inspect or edit the queued requests keep your own list of what you submitted (s.More)",
+	"Exits":         "the queue is engine-owned: len(s.Exits) is s.Orders().PendingExits(); to inspect or edit the queued requests keep your own list of what you submitted (s.More)",
 	"TPMaxs":        "engine-owned bookkeeping, no author equivalent",
 	"MaxOpenLong":   "use Spec.EachMaxLong (or Orders().CanOpen(false) to test a disabled direction)",
 	"MaxOpenShort":  "use Spec.EachMaxShort (or Orders().CanOpen(true) to test a disabled direction)",
@@ -104,6 +104,10 @@ func (p *pass) callExpr(x *ast.CallExpr) {
 				side = "Short"
 			}
 			p.replace(RuleJobFields, x.Pos(), x.End(), p.text(sel.X)+".Orders().Count("+p.sel(side)+")")
+		}
+		if sel, ok := x.Args[0].(*ast.SelectorExpr); ok && p.isJob(sel.X) && (sel.Sel.Name == "Entrys" || sel.Sel.Name == "Exits") {
+			method := map[string]string{"Entrys": "PendingEntries", "Exits": "PendingExits"}[sel.Sel.Name]
+			p.replace(RuleJobFields, x.Pos(), x.End(), p.text(sel.X)+".Orders()."+method+"()")
 		}
 		return
 	}
@@ -256,6 +260,9 @@ func (p *pass) selectorExpr(x *ast.SelectorExpr, parent ast.Node, stack []ast.No
 	isCallee = isCallee && call.Fun == ast.Expr(x)
 	if isCallee {
 		return
+	}
+	if isLen(parent) && (name == "Entrys" || name == "Exits") {
+		return // len(s.Entrys): rewritten with the call
 	}
 	job := p.text(x.X)
 	switch name {
@@ -410,4 +417,14 @@ func fixImports(name string, src []byte, needs, drops map[string]bool) ([]byte, 
 		out = append(out[:e.start], append([]byte(e.text), out[e.end:]...)...)
 	}
 	return format.Source(out)
+}
+
+// isLen reports whether n is a call of the builtin len.
+func isLen(n ast.Node) bool {
+	call, ok := n.(*ast.CallExpr)
+	if !ok {
+		return false
+	}
+	id, ok := call.Fun.(*ast.Ident)
+	return ok && id.Name == "len"
 }
