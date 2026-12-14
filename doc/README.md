@@ -1,6 +1,6 @@
 # banbot 文档索引
 
-面向用户的完整文档在 [banbot.site](https://www.banbot.site/)（源码见 `bandoc/`）。本目录是仓库内的开发者与 AI 参考资料。
+面向用户的完整文档在 [docs.banbot.site](https://docs.banbot.site/)（源码见 [bandoc/](../bandoc/README.md)，中英文两份）。本目录是仓库内的开发者与 AI 参考资料。
 
 ## 项目总览与模块文档
 
@@ -35,11 +35,11 @@ text, err := kb.GetKB("cn", "ts", "factor")
 | 文件 | 内容 |
 |------|------|
 | [architecture.md](architecture.md) | 当前架构摘要：分层、所有权与横切规则、守卫、有意保留的设计 |
-| [arch_review/](arch_review/progress.md) | 重构记录：各波任务与结果（`progress.md`；最终记录 `SUMMARY.md`） |
+| [arch_review/](arch_review/progress.md) | 重构记录：各波任务与结果（[progress.md](arch_review/progress.md)；最终记录与破坏性变更表 [SUMMARY.md](arch_review/SUMMARY.md)） |
 | [integration/bansite_requests_status.md](integration/bansite_requests_status.md) | bansite 对接请求的处理状态（命令、接口与文档位置） |
-| [cn_markets/](cn_markets/readme.md) | 国内股票/期货的数据源、柜台接入与期货交易规则（参考资料） |
-| [banio.md](banio.md) | BanIO TCP 通信层 |
-| [contribute.md](contribute.md) | 贡献规范与常见开发问题 |
+| [cn_markets/](cn_markets/readme.md) | 国内股票/期货的数据源、柜台接入（[ctp.md](cn_markets/ctp.md)）与期货交易规则（[future.md](cn_markets/future.md)）（参考资料） |
+| [banio.md](banio.md) | BanIO TCP 通信层：消息、线协议（wire）与 `Values` 类型编码、连接与请求等待 |
+| [contribute.md](contribute.md) | 贡献规范、守卫测试与常见开发问题（性能分析、发版、UI 开发） |
 
 WebUI（SvelteKit）的结构、路由与约定见 [web/ui/README.md](../web/ui/README.md)；QuestDB / TimescaleDB 双后端与 WAL 规则、运行时所有权、多市场架构见 [project/](project/README.md) 的 01–03 章。
 
@@ -47,8 +47,8 @@ WebUI（SvelteKit）的结构、路由与约定见 [web/ui/README.md](../web/ui/
 
 | 文件 | 内容 |
 |------|------|
-| [series_usage.md](series_usage.md) | 定义、读写、订阅任意时序数据 |
-| [custom_data.md](custom_data.md) | 自定义数据源接入的完整实现说明 |
+| [series_usage.md](series_usage.md) | 任意时序数据的使用：定义、读写、订阅、派生序列（表达式） |
+| [custom_data.md](custom_data.md) | 任意时序数据的内部架构：`DataSeries` 模型、存储映射（TimescaleDB/QuestDB）、数据源接口与运行时主链路 |
 
 ## 因子与统计套利
 
@@ -67,8 +67,8 @@ WebUI（SvelteKit）的结构、路由与约定见 [web/ui/README.md](../web/ui/
 |------|------|
 | [config.yml](config.yml) | 完整配置参考模板 |
 | [config.schema.json](config.schema.json) | 由配置结构体生成的 JSON Schema |
-| [check_bot.sh](check_bot.sh) | 机器人存活检查脚本（见实盘文档） |
-| [aifea.proto](aifea.proto) | AI 特征 gRPC 协议 |
+| [check_bot.sh](check_bot.sh) | 机器人存活检查脚本（crontab + `mail`，用法见 [bandoc 实盘指南](../bandoc/zh-CN/guide/live_trading.md)） |
+| [aifea.proto](aifea.proto) | AI 特征 gRPC 协议（生成 `data/feaserver`） |
 | [ulcer_metrics_sources.md](ulcer_metrics_sources.md) | Ulcer Index / UPI 公式依据 |
 
 ## 维护约定

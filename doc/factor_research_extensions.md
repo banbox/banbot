@@ -6,7 +6,7 @@
 
 ## 稳健变换和中性化
 
-表达式新增：
+稳健截面处理与多暴露中性化的表达式函数（参数表见[表达式指南](factor_expression_guide.md#截面和回归函数)）：
 
 ```text
 cs.mad_winsorize(kline.close, 3)
@@ -23,11 +23,25 @@ MAD 使用参考中位数和 `1.4826 × median(abs(x-median))`。MAD 为零时 r
 
 ## 成熟历史合成和信号衰减
 
-组合新增 `history-rank-ic`、`history-icir`、`history-rank-icir`、`history-ewma`。`ComboSpec.Label` 选择驱动中的成熟标签；单标签省略时保留原身份，多标签省略时选最短 horizon，同期限按名称排序，并将选择写入 manifest。`MinSamples` 是截面样本数，`MinPairs` 是每个截面有效资产对数。`MinConfidence` 是均值/标准误阈值，`Decay` 是 EWMA alpha，零值使用 0.2；`Direction` 为 signed（默认）或 positive；`Fallback` 为 equal（默认）、fixed 或 error。
+历史合成方法为 `history-ic`、`history-rank-ic`、`history-icir`、`history-rank-icir`、`history-ewma`。`ComboSpec.Label` 选择驱动中的成熟标签；单标签省略时保留原身份，多标签省略时选最短 horizon，同期限按名称排序，并将选择写入 manifest。`MinSamples` 是截面样本数，`MinPairs` 是每个截面有效资产对数。`MinConfidence` 是均值/标准误阈值，`Decay` 是 EWMA alpha，零值使用 0.2；`Direction` 为 signed（默认）或 positive；`Fallback` 为 equal（默认）、fixed 或 error。
 
-这些模式继续受原有 live 禁止使用历史 IC 的规则约束。所有样本在入库和选权重时检查成熟、可见与原始决策时间，不通过未来标签筛选当期证券池。置信度是未经重叠调整的门槛，不能据此宣称独立显著性。重叠收益研究可使用 `HACMean(values, lag)`，lag 由实际持有/采样周期决定。
+实盘驱动拒绝全部历史方法。所有样本在入库和选权重时检查成熟、可见与原始决策时间，不通过未来标签筛选当期证券池。置信度是未经重叠调整的门槛，不能据此宣称独立显著性。重叠收益研究可使用 `HACMean(values, lag)`，lag 由实际持有/采样周期决定。
 
-`ColumnMetrics.RankAutocorrelation` 比较上次与本次冻结参考值，`Decay()` 提供分期限 IC；`RankAutocorrelation` 也可单独调用。Accumulator 各 column/label 维护独立顺序，允许短期限的较新决策先于长期限的较旧决策成熟，同期限重复报告仍拒绝。
+`ColumnMetrics.RankAutocorrelation` 比较上次与本次冻结参考值，`Decay()` 提供分期限 IC。Accumulator 各 column/label 维护独立顺序，允许短期限的较新决策先于长期限的较旧决策成熟，同期限重复报告仍拒绝。
+
+## 单因子分析与多期限
+
+`research.labels` 可声明多个收益期限（配置见[表达式指南](factor_expression_guide.md#5-放入策略配置并运行)）。各期限共享冻结 Frame，独立捕获价格与成熟；每个决策在每个期限成熟后由 `Evaluate` 各产出一份 `Report`，写为 `events.jsonl` 的一条 `evaluation` 事件（带 `StrategyID`）。
+
+`BuildStrategyAnalysis(strategyID, reports)` 把一个策略的全部 `Report` 按决策时点分组，经与运行摘要相同的 `Accumulator` 汇总为 `StrategyAnalysis`，因此均值与 IR 与 `run.json` 的 `Summary` 一致；同一决策时点同一标签重复则报错。某期限对某决策未成熟时只是没有该份报告：该决策仅从这个期限剔除，并计入 `LabelAnalysis.UnmaturedSections`，其他期限不受影响。结果 `Analysis`（`AnalysisSchemaVersion` = 1，`AnalysisQuantiles` = 5）包含：
+
+- `ColumnAnalysis`：每个因子列的平均覆盖率、最高分位换手、排名自相关，以及每个标签期限的 `LabelAnalysis`（截面数与成熟/未成熟计数、IC/RankIC 均值与 IR、多空均值与 IR、分位均值、逐决策 `SectionResult`）；`labels` 按期限、名称排序，逐项 `mean_ic` 即 IC 衰减曲线。
+- `PortfolioAnalysis`：目标权重在各标签期限上的毛/净收益与单边换手；有非零仓位而标签未成熟时该点为 null，从未有过目标权重的标签不出现。
+- `CorrelationMatrix`：因子列截面相关系数在各决策上的均值。
+
+不可得的数值（配对过少、常数列）为 null，不填 0。命令行入口是 `banbot tool factor-analysis RUN_DIR --json`，JSON 字段见 [CLI JSON 契约](../bandoc/zh-CN/guide/cli_json.md)的 `bot tool factor-analysis --json` 一节。
+
+把多个运行的日收益合成一条组合曲线后计算年化夏普/索提诺，用 `opt/metrics` 的 `MeasuresByReturns(returns, annualDays)`：`annualDays` 取合成组合自身交易日历的年化天数（24×7 市场 365，A 股约 242），无风险利率为 0，空序列返回 0。
 
 ## 执行生命周期、成本、归因
 
@@ -95,7 +109,7 @@ err := runner.RegisterRiskPortfolioBuilder("my-diagonal-risk-v1", runner.RiskBui
 定向测试覆盖稳健数值、共线暴露、组表达式、成熟历史权重、未来标签扰动、模型 hash/PIT/恢复、硬约束不可行、capacity/funding、生命周期、trial 幂等/损坏恢复、参数收缩与 LRU 失效。运行：
 
 ```sh
-go test ./factor ./factor/expr ./factor/research ./factor/runner
+go test ./factor/core ./factor/expr ./factor/research ./factor/runner
 go vet ./factor/...
 ```
 

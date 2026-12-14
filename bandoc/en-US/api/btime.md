@@ -2,6 +2,8 @@
 
 The btime package provides time processing functionality.
 
+`btime` itself is host/engine API outside the [stable import set](../guide/strat_custom.md#sdk_imports). The calendar and session helpers documented below live in `github.com/banbox/banbot/market/calendar`, which is part of that stable set (`calendar.Calendar` is also the return type of `s.Facts().Cal()`).
+
 ## Runtime Clock
 
 Each `runtime.Runtime` owns an independent `btime.ClockState`: a backtest advances its own simulated time, while live trading reads real UTC time. Business code inside a task should receive that ClockState through the Runtime and use it to read or advance time, avoiding interference between tasks.
@@ -122,7 +124,7 @@ Returns:
 
 ## UTC Calendar and Session Helpers
 
-These helpers live in the `calendar` package (`calendar.IsFirstBarOfPeriodUTC`, `calendar.InUTCWindow`, ...), not in `btime`.
+These helpers live in the `calendar` package (`calendar.IsFirstBarOfPeriodUTC`, `calendar.InUTCWindow`, ...), not in `btime`. Time constants: `calendar.MinuteMS`, `calendar.HourMS`, `calendar.DayMS` (milliseconds) and `calendar.MinutesPerDay` (1440).
 
 These are pure functions taking UTC millisecond timestamps; they do not depend on the runtime clock. To use task time, get it first with `clock.TimeMS()`.
 

@@ -2,6 +2,8 @@
 
 `exg` 目录本身没有 Go 文件，由四个子包组成：在任务构造边界创建 banexg 场所会话并组织为市场，提供能力查询，以及把 banexg 的日历和品种事实转成 `calendar` / `rule` 的中立输入。场所差异归 banexg，不在 banbot 根据场所名称实现专属业务。
 
+本页属于宿主/引擎 API，不在[策略稳定 import 集合](../guide/strat_custom.md#sdk_imports)内，签名可能随版本调整；策略代码只依赖稳定集合。
+
 | 包 | 导入路径 | 职责 |
 | --- | --- | --- |
 | `venue` | `github.com/banbox/banbot/exg/venue` | 能力访问（`Capability[T]`）、精度/符号/订单标识/归档等可选能力的包级入口 |

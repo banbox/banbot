@@ -2,6 +2,8 @@
 
 goods 包为每个（策略, 市场）选出交易品种：品种池（universe）、产出器与过滤器。
 
+本页属于宿主/引擎 API，不在[策略稳定 import 集合](../guide/strat_custom.md#sdk_imports)内，签名可能随版本调整；策略代码只依赖稳定集合。
+
 ## Runtime 过滤与品种池
 
 `FilterContext` 把选品绑定到一个运行实例：内嵌任务共享的 `*rtenv.Env`（`Core`、`Clock`、`Config`、`Symbols *catalog.Catalog`、`Storage`、`Markets *market.Markets`；数据目录取自 `Config`）与 `ShowLog`，以及可选的 `Refs *RefData`（成员关系与基本面的按时点缓存）、`FX refdata.FXRateFunc`（计价币到基准货币的汇率，nil 使用存储中的汇率）、`LoadBars BarLoader`（替换成交额排名的 bar 读取）。选品按市场进行：每个市场从自己的行情场所产出并过滤品种，结果按市场标签顺序合并；遍历市场时包内把 `Market *market.MarketCtx` 与 `Exchange` 设为当前市场及其行情场所，调用方只在直接针对单个场所工作时自行设置 `Exchange`。goods 没有包级过滤器或品种状态，缺少依赖时返回错误。

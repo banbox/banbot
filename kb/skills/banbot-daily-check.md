@@ -5,7 +5,7 @@
 1. 连通：实盘端 `get_bot_info`（运行状态、账户）；研究端不需要。多机器人先 `list_nodes`，对每台逐一检查（或用 `get_fleet_overview`）。
 2. 权益与风险：`get_balance`、`get_risk_summary`、`get_exec_status`；有熔断工具时读 `get_kill_switch`。记录总权益、杠杆/敞口、是否有风险告警。
 3. 异常订单：`list_orders` 找未成交很久、被拒绝、止损缺失的订单；对可疑单用 `get_order_detail`、`get_order_lifecycle` 看经过。
-4. 对账：看 `get_exec_status` 里的对账状态；出现 unknown 或差异时按 `banbot-troubleshoot` 处理，不要自行修正。
+4. 对账与开仓闸门：看 `get_exec_status` 里的对账状态；`entry_gate.allow_open` 为 false 表示新开仓被拒绝（`reasons` 给出原因：操作员关闭、亏损熔断、维持保证金、下单速率熔断），如实告知用户，不替他重新打开；出现 unknown 或差异时按 `banbot-troubleshoot` 处理，不要自行修正。
 5. 日志与通知：`tail_log` 读最近错误；`query_audit` 看有无异常的远程操作；`list_operations` 看是否有待审批项（提醒用户去 dashboard 处理）。
 6. 数据缺口：研究端 `get_data_coverage` 检查主要品种最近数据是否连续；有缺口只建议下载，下载要按 `banbot-risk-confirm`。
 7. 输出日报，模板：

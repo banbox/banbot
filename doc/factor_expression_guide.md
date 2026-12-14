@@ -37,7 +37,30 @@ go build -o banbot .
 ./banbot explain --spec formula.yml
 ```
 
-两条命令当前执行相同的编译检查，输出 JSON，包括 `hash`、`timeframe`、`outputs`、`nodes`、`warmup`、`retention`、`inputs`、`combine`。它们不连接行情、数据库或账户，不能证明字段在真实数据中存在、历史长度足够或数据符合可见性要求。`--spec` 读取独立表达式映射，不读取整个策略配置；文件必须是一个 YAML 文档，大小不超过 1 MiB，未知配置字段会报错。
+两条命令执行相同的编译检查，向 stdout 输出一行 JSON：`schema_version`（1）、`diagnostics`、`hash`、`timeframe`、`outputs`、`nodes`、`warmup`、`retention`、`inputs`、`combine`。它们不连接行情、数据库或账户，不能证明字段在真实数据中存在、历史长度足够或数据符合可见性要求。`--spec` 读取独立表达式映射，不读取整个策略配置；文件必须是一个 YAML 文档，大小不超过 1 MiB，未知配置字段会报错。
+
+### 结构化诊断
+
+每条诊断为 `{severity, code, path, line, column, message}`：`path` 指向声明（`outputs.alpha`、`lets.z`、`bindings.kline`、`params.k`），`line`/`column` 是该公式文本内从 1 开始的位置（问题属于声明本身时为 0），`code` 稳定、`message` 供人阅读。
+
+| `code` | 含义 |
+|---|---|
+| `syntax` | 公式文本无法解析 |
+| `arity` | 函数参数数量或种类错误 |
+| `unknown_function` | 函数不存在 |
+| `unknown_binding` / `unknown_factor` / `unknown_param` | `alias.field` 的别名未在 `bindings` 声明 / `factor.name` 无此定义 / `param.name` 无此参数 |
+| `unknown_field` | 警告：字段不在该源的内置列清单中（自定义列属正常，编译仍成功） |
+| `invalid` | 其余语言或配置规则，如窗口越界、保留别名、不支持的运算符、成分组前缀错误 |
+
+编译器遇到第一个错误即停止，所以错误至多一条；编译成功时 `diagnostics` 只含 `unknown_field` 警告（没有则为空数组）。失败时的输出取决于调用方式：
+
+- 默认：stderr 输出 `Error: outputs.alpha:1:5: unknown function "cs.zscor"`（`path:行:列: message`），退出码 1。
+- 加 `--json`：成功结果包在 `{"version":1,"data":{...}}` 中；失败输出 `{"version":1,"error":{"code":"invalid_expression","message":...,"details":{"schema_version":1,"diagnostics":[...]}}}`，退出码 2。
+- Go 进程内调用 `expr.Diagnose(spec)` 返回同样的 `[]expr.Diagnostic`，不读数据库；`expr.KnownFields(source)` 返回 `unknown_field` 所依据的内置列清单（自定义源返回 nil，不产生警告）。
+
+### 函数与字段目录
+
+`banbot tool expr-catalog --json` 离线输出由算子注册表生成的目录，是函数调用形状的权威清单：`functions[]{name, aliases, family, signature, doc, inputs, params[]{name, kind}, returns}`（`kind` 为 `period`、`non_negative`、`positive`、`unit_interval`、`number`；由表达式前端自行解析的形式如 `mtf.asof`、`ref.field`、`fin.*`、`member`、`group.*` 只有 `signature`，`inputs`/`params` 为 `null`）、`bar_families[]`（各表族的 K 线字段、类型和重采样聚合）与 `fundamentals[]`（标准基本面字段的报表、单位、符号、说明）。Go 中对应 `expr.Catalog()` 与 `expr.HelpMarkdown()`。第 3 节和[常见技术指标](factor_indicators.md)解释每个函数的语义，`factor/expr` 的 `TestDocumentationCoversRegistry` 保证注册表中的每个函数名都出现在这两页。
 
 ## 2. 配置字段与名称
 
@@ -213,6 +236,8 @@ research:
 
 这段映射直接放在 `run_policy[]` 的策略条目下。各期限分别占用有界 max_pending；长周期可能在回放尾端未成熟，未完成结果不能当零收益。纯交易回放使用固定/等权且不需要研究时，可显式设置 `research: {labels: []}`；`research` 和全部历史合成方法不能关闭标签。手工 Go 研究可另用 `research.ReturnLabel`、`LabelQueue`、`Evaluate`，并遵守各自标签的成熟和可见时间。
 
+每个决策在每个标签期限成熟后各写一条 `evaluation` 事件。`banbot tool factor-analysis RUN_DIR --json` 读取运行目录的 `events.jsonl`，按策略、因子列、标签期限汇总 IC、RankIC、IR、五分位收益、多空序列和最高分位换手，并给出组合毛/净收益、单边换手与因子相关矩阵；各期限独立成熟，未成熟的截面只从该期限剔除并计入 `unmatured_sections`，同一列的 `labels` 按期限排序即 IC 衰减曲线。字段见 [CLI JSON 契约](../bandoc/zh-CN/guide/cli_json.md)的 `bot tool factor-analysis --json` 一节，Go 类型见[研究扩展](factor_research_extensions.md#单因子分析与多期限)。
+
 从普通历史数据库读取时，使用已有数据库、市场、交易对池和 `time_range` 基础配置，移除 `archive`，声明 `data.pit_policy: static-approximation`。普通最新值存储不能证明历史修订的严格 PIT；需要严格 PIT 时使用具有可见性和版本记录的不可变归档或受验证的历史输入。
 
 成交价格 `prices` 独立于因子输入。资金费率、财务字段等不能作为隐式成交价格；归档模式未显式指定时只尝试已声明的通用 tick/kline 价格源。`events` 和真实交易还要求 tick/event 或 1m 可观察价格、执行单位及账户绑定。使用 `backtest --mode events` 或 `trade` 前须完成相应执行配置，单独一份公式不能提供这些资源。`funding_policy: explicit-zero` 是明确忽略资金费率的假设；需要真实资金费用时声明所需 funding 流。
@@ -223,7 +248,7 @@ research:
 
 Go builder 的基本链路是 `Field → 时序节点 → 截面节点 → 命名输出 → Compile`。组合规则由独立的 `research.ComboSpec` 提供；例如动量和低波各自做截面 z-score，再按 0.7/0.3 合成。
 
-下面是可构建的独立入口程序，可以保存为自己策略项目的 `cmd/factorbot/main.go`。它注册单因子 `CodeMomentumV1` 和多因子 `CodeMultiFactorV1`，然后运行 banbot 的命令入口。与表达式不同，新增或修改这段 Go 代码需要重新编译程序。
+下面是可构建的独立入口程序，保存为自己策略项目中某个 `main` 包的入口文件（下文命令假设该包目录为 cmd/factorbot）。它注册单因子 `CodeMomentumV1` 和多因子 `CodeMultiFactorV1`，然后运行 banbot 的命令入口。与表达式不同，新增或修改这段 Go 代码需要重新编译程序。
 
 ```go
 package main
@@ -232,7 +257,7 @@ import (
     "fmt"
     "math"
 
-    "github.com/banbox/banbot/entry"
+    "github.com/banbox/banbot/cli"
     fcore "github.com/banbox/banbot/factor/core"
     "github.com/banbox/banbot/factor/research"
     "github.com/banbox/banbot/factor/runner"
@@ -280,7 +305,7 @@ func init() {
     }); err != nil { panic(err) }
 }
 
-func main() { entry.RunCmd() }
+func main() { cli.RunCmd() }
 ```
 
 `RegisterDefinition` 注册的是完整计划构建器，重名或空构建器会失败。代码中的两个 definition 有独立名称，原策略可以继续并存。将定义放在独立 Go 包时，在主程序中导入该包以触发 `init`；仅创建文件而没有编入当前可执行程序，会得到 `unregistered definition`。
@@ -429,32 +454,15 @@ combine:
 
 有效性：首份报告发布前、字段不在该视图中、缺少上一期或去年同期为 `missing`；报告未披露该项为 `null`；增长率基期为 0 为 `non-finite`；超过陈旧上限为 `stale`。无效值不进入截面统计。
 
-盈利收益率在指数成分内做行业中性：
-
-```yaml
-schema_version: 1
-timeframe: 1d
-bindings:
-  kline: {source: kline, timeframe: 1d}
-lets:
-  ey: fin_income.ttm.net_income / fin_valuation.market_cap / in_index("000300.SH")
-outputs:
-  value: group.zscore(cs.pct_rank(factor.ey), sector("SW2021"))
-  momentum: cs.zscore(ts.return(kline.close, 20))
-combine: {method: fixed, weights: {value: 1, momentum: 1}}
-```
-
-除以 `in_index(...)` 使非成分（标记为 0）得到无效值，从而不参与排名。回放中也可以用宇宙配置 `universe: {mode: members, group: "index:000300.SH", exclude_groups: ["flag:risk_warning"]}` 让可投资集合逐网格等于该指数的成分。
-
-**混合日历的对齐规则。** 决策网格跟随一个参考日历（通常是池内多数标的的日历）。其他日历的标的通过 asof 绑定接入，每个网格取结束时间不晚于网格时刻的最新 bar：同一天较晚收盘的市场只提供上一交易日的收盘，不会提前泄露当日数据。休市或停牌的标的沿用上一个值，该值默认参与 `cs.*`/`group.*` 统计，并可用 `stale(alias)` 识别、用 `fresh(x, alias)` 剔除；超过绑定的 `max_age_ms` 时整条流无效。
-
 限制：这些引用只能在决策周期上使用，不能放进 `mtf.asof`；绑定别名不能叫 `fin` 或基本面表名；公式至少要引用一个数据流字段（例如 `kline.close`），否则没有可驱动决策网格的输入。
 
-提供输入（Go 装配）：`runner.Config.FinLoader = runner.NewOrmFin(q)` 或直接给 `Config.Fin`；`runner.Config.Membership` 给 `refdata.LoadMembershipIndex` 的结果。实盘在新报告入库后调用 `Live.RefreshFundamentals`。配置文件入口目前不注入这两项。
+混合日历下，其他日历的标的通过 asof 绑定接入，每个网格取结束时间不晚于网格时刻的最新 bar；休市或停牌沿用的上一个值默认参与 `cs.*`/`group.*` 统计，用 `stale(alias)` 识别、`fresh(x, alias)` 剔除，超过绑定的 `max_age_ms` 时整条流无效。完整示例（指数成分内行业中性的盈利收益率）与对齐规则见 [bandoc 因子指南](../bandoc/zh-CN/guide/factor.md#基本面成分与混合日历)，成分宇宙配置见[组合指南](factor_portfolio_guide.md#成分宇宙)，标准基本面字段的单位与符号见 `tool expr-catalog` 的 `fundamentals[]`。
+
+提供输入：配置文件启动的存储回放自动注入，基本面经 `runner.NewStorageFin` 从同一存储读取，成分关系由 `runner.LoadStorageMembership` 载入一次，数据须已同步。嵌入式 Go 程序自行设置 `runner.Config.FinLoader = runner.NewOrmFin(q)`（或直接给 `Config.Fin`）与 `runner.Config.Membership`（`refdata.LoadMembershipIndex` 的结果）；实盘在新报告入库后调用 `Live.RefreshFundamentals`。计划读取基本面而两者都未提供时启动报错。
 
 ## 9. 检查数值、有效性和因子效果
 
-有效性区分 Valid、Missing、Null、NotNumeric、NonFinite、Warmup。缺字段、显式 `nil`、字符串、溢出和历史不足都不填零。逐点函数按左到右传播第一个无效输入；时序/截面/回归函数沿用各自窗口和样本规则。
+有效性区分 Valid、Missing、Null、NotNumeric、NonFinite、Warmup、Stale（JSON 中为 `valid`、`missing`、`null`、`not-numeric`、`non-finite`、`warmup`、`stale`）。缺字段、显式 `nil`、字符串、溢出、历史不足和超过陈旧上限的值都不填零。逐点函数按左到右传播第一个无效输入；时序/截面/回归函数沿用各自窗口和样本规则。
 
 新增公式推荐按以下顺序验证：
 
@@ -463,7 +471,7 @@ combine: {method: fixed, weights: {value: 1, momentum: 1}}
 3. 用相同快照比较 Session 与 Batch；历史分块时保持同一个 Session 连续推进，避免重复初始化 EMA。
 4. 使用成熟标签研究覆盖率、IC/RankIC、因子相关性和稳定性，再按相同费用与价格口径做交易回测。
 
-下面是完整的 Go 小样本检查，可保存为 `factor_demo.go`，在 banbot 模块根目录执行 `go run /path/to/factor_demo.go`。它验证三资产收益 `[0,0.1,0.2]` 的总体 z-score 为 `[-sqrt(1.5),0,sqrt(1.5)]`。
+下面是完整的 Go 小样本检查：保存为任意目录下的一个 `.go` 文件，在 banbot 模块根目录用 `go run` 加该文件路径执行。它验证三资产收益 `[0,0.1,0.2]` 的总体 z-score 为 `[-sqrt(1.5),0,sqrt(1.5)]`。
 
 ```go
 package main
@@ -554,8 +562,9 @@ go test ./factor/... ./entry -run 'Expression|Arithmetic|Pointwise|Constant|Sess
 
 | 问题 | 检查方式 |
 |---|---|
-| `unknown binding/factor/parameter` | 核对命名空间、声明及拼写；裸 `close` 不等于 `kline.close` |
-| `unknown function` / 参数数量错误 | 使用上面的函数表；`ts.std` 必须提供第三个参数 |
+| `unknown binding` / `unknown factor` / `unknown parameter` | 核对命名空间、声明及拼写；裸 `close` 等字段简写只在声明了 `kline` 绑定时可用 |
+| `unknown function` / 参数数量错误（`arity`） | 对照 `tool expr-catalog` 的 `signature`；`ts.std` 必须提供第三个参数 |
+| `unknown_field` 警告 | 字段不在该源内置列中：拼写错误则改正，自定义列可忽略 |
 | 窗口或 `ddof` 超界 | 使用编译期整数参数；`ts.return(...,0)` 无效，零 lag 有效 |
 | `cyclic factor reference` | 将相互引用的 lets/outputs 改为无环依赖 |
 | 周期不匹配或缺少 asof | 同周期源用当前事件，不同周期/event 源显式配置采样和正最大年龄 |

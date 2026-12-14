@@ -23,7 +23,7 @@ banbot is a high-performance, event-driven trading system written in Go: multi-m
 * **Data backends**: TimescaleDB and QuestDB for time series, SQLite for orders and UI tasks. See [Database](bandoc/en-US/guide/database.md).
 * **Web UI**: write and compile strategies, download data, backtest, optimize (bayes/tpe/random/cmaes/ipop-cmaes/bipop-cmaes), deploy paper/live bots and monitor them from a dashboard, without an IDE.
 * **AI-ready**: the Web UI starts a local MCP endpoint, so Claude Code, Codex or Cursor can research, backtest and edit strategies; an embedded assistant and sandboxed JS scripts are built in. See [AI and MCP](bandoc/en-US/advanced/ai_operate.md).
-* **Scriptable CLI**: query commands print versioned JSON (`--json`, `--progress-format json`, `--error-format json`) with stable codes and exit statuses. See [CLI JSON contracts](bandoc/en-US/guide/cli_json.md).
+* **Scriptable CLI**: query commands print versioned JSON (`--json`, `--progress-format json`, `--error-format json`) with stable codes and exit statuses; read-only `bot tool` queries cover instruments, bars, coverage, markets, venues, capabilities, configuration checks and the strategy SDK import set. See [CLI JSON contracts](bandoc/en-US/guide/cli_json.md).
 * **Order types**: limit/stop entries, exchange-side stop-loss and take-profit, trailing stop, OCO.
 
 ![image](https://docs.banbot.site/uidev.gif)

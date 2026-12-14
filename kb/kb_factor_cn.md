@@ -30,7 +30,7 @@
 | `funding_source` | 资金费流 source 名（存储回放下 `storage`/`required-stream` 未显式指定时默认内置 `"funding_rate"`，按对应周期订阅 `rate` 字段；归档 `required-stream` 必填或自动推导 `funding`） |
 | `option_expiry_source` `terminal_settlement_source` | 期权到期 / 终局结算流 source，见 7.2 |
 | `pit_min_universe_ratio` `pit_delist_penalty_bps` | 回测 PIT 参数：`pit_min_universe_ratio`（≤1，0=默认 0.5，<0 关闭 PIT 缩减）为一轮内至少保留的 Investable 比例，分母是上一次被接受决策时的存活数（滚动，首个决策用名义池）；`pit_delist_penalty_bps`（有限数，0=默认 100，<0 关）为被剔持仓平仓时额外的不利惩罚 bp，数据恢复则退回并改按缺口前后更差价计价 |
-| `universe`（别名 `rolling_universe`，也可写在 `portfolio.universe`） | 时点滚动流动性宇宙重组：`{mode: rolling_liquid_top, top_n, lookback_days|lookback_bars, min_listing_days|min_age_bars, reconstitute_days|reconstitute_bars|schedule, always_include}`；默认 `lookback_days: 30`（优先 `quote`，回退 `close*volume`）、`min_listing_days: 14`（`<0` 关闭）、`reconstitute_days: 30`（或 `schedule: daily|weekly|monthly` UTC），在候选超集 `pairs` 上严格按 `≤ t` 可见 K 线定时重选前 `top_n` 进入 `Investable`，未入选但已上市候选后台预热时序指标，退池持仓在下一步自动平仓至 0 |
+| `universe`（别名 `rolling_universe`，也可写在 `portfolio.universe`） | 成分宇宙 `{mode: members（别名 index_members）, group: "index:000300.SH", exclude_groups: ["flag:risk_warning"]}`：逐网格取 `group` 当时的全部成分、排除属于任一 `exclude_groups` 的标的（只写 `group` 不写 `mode`/`top_n` 即此模式；`rolling_liquid_top` 也接受这两个键，只在合格成分内排名）。时点滚动流动性宇宙重组：`{mode: rolling_liquid_top, top_n, lookback_days|lookback_bars, min_listing_days|min_age_bars, reconstitute_days|reconstitute_bars|schedule, always_include}`；默认 `lookback_days: 30`（优先 `quote`，回退 `close*volume`）、`min_listing_days: 14`（`<0` 关闭）、`reconstitute_days: 30`（或 `schedule: daily|weekly|monthly` UTC），在候选超集 `pairs` 上严格按 `≤ t` 可见 K 线定时重选前 `top_n` 进入 `Investable`，未入选但已上市候选后台预热时序指标，退池持仓在下一步自动平仓至 0 |
 | `initial_nav` | 策略初始 NAV（正数）；缺省 `wallet_amounts[manifest.currency]`，无则 10000；再乘 `capital_weight` |
 | `max_records` | 每批最大记录数，缺省 100000；被 `data.max_records` 覆盖 |
 | `expressions` `combo` `decision` `research` `portfolio` `manifest` `snapshot` | 见第 2 节、1.4–1.6、4.2、1.9 |
@@ -139,7 +139,9 @@ expressions:
   combine: {method: equal}   # 可选，同 1.4
 ```
 
-- `banbot validate|explain --spec f.yml` 输出相同，JSON 键 `hash timeframe outputs nodes warmup retention inputs combine`；不验数据/账户。文件须单 YAML 文档、≤1 MiB、未知顶层键报错。
+- `banbot validate|explain --spec f.yml` 输出相同，JSON 键 `schema_version diagnostics hash timeframe outputs nodes warmup retention inputs combine`；不验数据/账户。文件须单 YAML 文档、≤1 MiB、未知顶层键报错。
+- 诊断 `{severity, code, path, line, column, message}`：`path` 如 `outputs.alpha`/`lets.z`/`bindings.kline`/`params.k`，`line`/`column` 为公式文本内从 1 起的位置（属于声明本身时为 0）；`code`：`syntax`、`arity`、`unknown_function`、`unknown_binding`、`unknown_factor`、`unknown_param`、`invalid`（错误，编译在首个错误停止，至多一条）与 `unknown_field`（警告：字段不在该源内置列中，自定义列属正常，编译仍成功并出现在成功输出的 `diagnostics`）。失败时默认 stderr 输出 `Error: path:行:列: message`、退出码 1；加 `--json` 时成功为 `{"version":1,"data":{...}}`，失败为 `error.code = invalid_expression`、`error.details.diagnostics`，退出码 2。Go 进程内用 `expr.Diagnose(spec)`（返回 `[]expr.Diagnostic`，不读库）。
+- `banbot tool expr-catalog --json` 离线输出函数目录（调用形状的权威清单）：`functions[]{name aliases family signature doc inputs params[]{name kind} returns}`、`bar_families[]`（各表族 K 线字段、类型、重采样聚合）、`fundamentals[]`（标准基本面字段的报表、单位、符号、说明）。
 - 标识符 `[A-Za-z_][A-Za-z0-9_]*`；binding 名不得用 `factor param label ts cs group mtf ref`。名字可前向引用，不允许环；未使用的声明也校验；禁用 `label.*`。
 - 限制：单表达式 ≤16 KiB，总 ≤256 KiB，AST ≤8192 节点，深度 ≤64，声明 ≤512，窗口 ≤10000。含 `"` 的表达式用 YAML 单引号：`'group.demean(x, "info", "sector")'`。
 - binding：`sampling` 缺省或 `source-events` 时 `timeframe` 须等于决策周期且 `max_age_ms=0`；`asof`/`asof-latest` 须 `max_age_ms>0`，慢频/event 源用它在字段叶节点采样到决策网格（叶节点 `asof` 后的窗口按**决策观察次数**计）；若需在慢频 K 线（如 `1d`、`4h`）上按原生源周期闭合 bar 推进指标再因果对齐到决策网格，用 `mtf.asof("1d", expr[, max_stale_ms])`（无需额外声明 `1d` binding）。跨周期未走 `asof` 或 `mtf.asof` 报 `cross-timeframe data requires asof sampling and positive max_age_ms`。
@@ -160,6 +162,8 @@ expressions:
   - `mtf.asof("1d", expr)` / `mtf.asof("1d", expr, max_stale_ms)`（别名 `asof_tf`）：在源周期 `"1d"`（须为不细于外层目标周期的 bar 周期，如 `1h` 决策下取 `"4h"`/`"1d"`/`"1w"`）上求值 `expr`——内部的裸字段/`kline.*`、`factor.let`、无参指标简写与 `ts.*` 均绑定到源周期，**仅在新闭合源 bar（`Closed=true` 且 `barEnd <= GridTime`，严格无未收盘前视）到达时推进一次时序窗口状态**，再将标量结果因果 `AsOf` 投影回外层周期；可选非负整数或 `param.name` 的 `max_stale_ms`（`>0` 时 `GridTime - EventTime > max_stale_ms` 输出 `Missing`，省省或 `0` 不限年龄）。例：`mtf.asof("1d", ts.ema(close, 20))` 计算真实 20 日均线并对齐到 `1h`。
   - `ref.field("BTC/USDT:USDT", "close")` / `ref.field("BTC/USDT:USDT", "funding_rate", "rate")`：读取指定基准/参考品种的字段并广播到当期所有活跃标的（两参形式默认 `kline` 源；三参形式第 2 参数可为已声明 binding 别名或直接源名）。可与 `ts.corr`/`ts.beta` 或 `mtf.asof` 直接组合，如山寨币对 BTC 滚动 Beta `ts.beta(ts.ret(close, 1), ts.ret(ref.field("BTC/USDT:USDT", "close"), 1), 20)` 或 BTC 日线牛熊门控 `mtf.asof("1d", ref.field("BTC/USDT:USDT", "close") > ts.sma(ref.field("BTC/USDT:USDT", "close"), 200))`；即使 `"BTC/USDT:USDT"` 不在 `pairs`/`Investable` 中，存储回放也会经 `SIDMap` 自动解析并预加载其所需周期流，且不会将其纳入交易池。
 - 回归/分组：`group.residual(y,x)`（单变量截面 OLS 残差含截距，参考池拟合，需 ≥2 个有效对）、`group.ols(y,x1,...)`（多元，至少一个暴露）、`group.wls(y,w,x1,...)`（权重须正且有效）、`group.demean(x,"alias","field")` / `group.zscore(...)`（按分类字段组内去均值/z-score（总体标准差）；字段原始类型/NULL 保留，经 binding 采样；缺字段=Missing，NULL=Null）、内置加密赛道中性化 `cs.sector_demean(x)` / `cs.sector_zscore(x)`（别名 `group.sector_demean(x)` / `group.sector_zscore(x)` 或 `group.demean(x, sector)` / `group.zscore(x, sector)`；按 `snapshot.sid_map` 归一化主币自动划分为 `L1`/`L2`/`DeFi`/`AI_DePin`/`Meme`/`Gaming`/`Infra`/`Other` 共 8 个内置赛道，剥离 `/USDT:USDT`、`/USDT` 与 `1000` 倍数前缀如 `1000PEPE`→`PEPE`，零外部表依赖；`sector_code()` 输出数值赛道编码 `0..7`）、连续指标动态分位桶中性化 `group.quantile_demean(x,metric,n_buckets)` / `group.quantile_zscore(x,metric,n_buckets)` / `group.quantile_rank(x,metric,n_buckets)` / `group.quantile_pct_rank(x,metric,n_buckets)`（每时刻在参考池按 `metric` 排名确定性划分为 `n_buckets∈[2,1000]` 个等频桶如市值/成交额分层 `ts.sma(kline.quote,30)`，桶内对 `x` 做去均值/z-score/排名）。
+- 基本面（无需 binding，按决策网格时刻做时点对齐，只见发布时间不晚于该时刻的报告；只能用于决策周期，不能放进 `mtf.asof`；binding 别名不得为 `fin` 或基本面表名；公式仍须至少引用一个数据流字段）：`fin_income.net_income`（表 `fin_income`/`fin_balance`/`fin_cashflow`/`fin_valuation`）、`fin_income.ttm.revenue`（视图 `report`（默认）/`annual`/`quarter`/`ttm`，估值表 `daily`；资产负债表无 `ttm`）、元字段 `.period_end`/`.pub_ms`/`.age_ms`、`fin.prev(x)`（上一期）、`fin.yoy(x)`（去年同期）、`fin.growth(x)`/`fin.yoy_growth(x)`（`(当前−基期)/abs(基期)`）、`fin.asof(x, "120d")`（陈旧上限，单位 `ms s m h d w` 或毫秒数；所有 `fin.*` 都可带该末位参数）、`fin.field("fin_income.ttm", "任意键")`。首份报告前/无基期为 `missing`，未披露为 `null`，基期为 0 为 `non-finite`，超陈旧上限为 `stale`。
+- 成分与采样：`member("index:000300.SH")`（只接受规范组 id `<kind>:<id>`）、`in_index("000300.SH")`、`has_flag("risk_warning")`（接受裸代码或本类规范 id，其他前缀、空串或非字符串字面量编译报错）输出 1/0；回放启动时计划读取的组不在成分库中报 `group not found in the membership store`。`group.demean/zscore/rank/pct_rank(x, sector("SW2021"))` 按该分类体系的时点行业归属做组内处理（`group.rank/pct_rank(x, sector)` 用内置赛道）。`stale(alias)`：asof 绑定在当前决策区间内无新 bar 时为 1；`fresh(x, alias)`：此时把 `x` 置为 `stale` 无效。存储回放自动从同一存储注入基本面与成分；嵌入式 Go 设置 `runner.Config.Fin`/`FinLoader` 与 `Membership`。
 
 - Go 同名：`ts.x`/`cs.x`→`fcore.X`（MACD/BBands 返回三节点；`group.ols/wls`→`MultiResidual/WeightedResidual`；`group.demean/zscore`→`...ByField`），见第 6 节。
 - 支持任意无环多阶段 `TS ↔ CS/GROUP` 管道（`fcore.Compile` 自动按 `StageTS`/`StageCS` 拓扑阶段交替划分求值）：标量时序窗口、技术指标与逐点算子均可直接作用于截面或分组回归输出，例如特质波动率 `cs.zscore(ts.std(group.residual(ts.return(kline.close,1), kline.open), 20, 0))`、残差动量 `ts.sum(group.demean(ts.return(kline.close,1), "info", "sector"), 20)`、降换手平滑排名 `ts.sma(cs.pct_rank(kline.volume), 5)`、双截面滚动相关 `ts.corr(cs.pct_rank(kline.close), cs.pct_rank(kline.volume), 10)`；跨阶段预热长度自动按依赖链累加（`上游预热 + 下游窗口预热`），`ts.lag(x,0)` 原样返回。
@@ -258,9 +262,9 @@ func RegisterModelPortfolioBuilder(name string, config ModelBuilderConfig) error
 func RegisterRiskPortfolioBuilder(name string, config RiskBuilderConfig) error
 ```
 
-**脚本版 PortfolioBuilder（slot=`portfolio`）**：`runner.RegisterScriptPortfolio(ref ScriptRef, opts ScriptHookOptions) (name, audit, err)` 把已编译的脚本（`ref` 由 `script/hosts` 的 `hosts.RunnerScriptRef(prog)` 构造；入口 `build(ctx)`，返回 `{weights:{symbol:number}}`）注册为 `js-<name>-v<identity12>`，把返回的名字填入 YAML `portfolio.builder` 即可（无新增 YAML 键）。`identity12` 是脚本内容哈希加 `Params/MaxGross/MaxWeight` 的 sha256 前 12 位，脚本版本或选项一变就是新名字，旧持仓/归档仍按旧名恢复（旧版本须在运行前已注册）。纯函数：不授予任何能力（无 notify/trade/kv/net/data），时钟为决策时间，随机种子由身份+决策时间推导。输入 `ctx`：`decisionTime/gridTime/executableAt/expireAt/mode/nav/currency`、`universe{investable,tradable,reference,evaluation,tracked}`（按 symbol 排序）、`columns`、`values[列][symbol]`（仅 `valid` 为数字，其余为 `null`）、`validity[列][symbol]`（`valid/missing/null/not-numeric/non-finite/warmup`）、`params`（`opts.Params` 与 YAML `params` 合并）。输出校验：未知字段、未知 symbol、非 investable∩tradable、非有限数、`|w|>MaxWeight`、`Σ|w|>MaxGross`（默认 1）均报错，脚本任何异常使该决策失败（不回退权重）；`audit.Snapshot()` 返回调用/失败计数与最近 64 条事件。不支持脚本标量因子（因子列仍用 `expressions`）与脚本退场；有状态 `PortfolioPolicy` 暂不提供脚本版。
+**脚本版 PortfolioBuilder（slot=`portfolio`）**：`runner.RegisterScriptPortfolio(ref ScriptRef, opts ScriptHookOptions) (name, audit, err)` 把已编译的脚本（`ref` 由 `script/hosts` 的 `hosts.RunnerScriptRef(prog)` 构造；入口 `build(ctx)`，返回 `{weights:{symbol:number}}`）注册为 `js-<name>-v<identity12>`，把返回的名字填入 YAML `portfolio.builder` 即可（无新增 YAML 键）。`identity12` 是脚本内容哈希加 `Params/MaxGross/MaxWeight` 的 sha256 前 12 位，脚本版本或选项一变就是新名字，旧持仓/归档仍按旧名恢复（旧版本须在运行前已注册）。纯函数：不授予任何能力（无 notify/trade/kv/net/data），时钟为决策时间，随机种子由身份+决策时间推导。输入 `ctx`：`decisionTime/gridTime/executableAt/expireAt/mode/nav/currency`、`universe{investable,tradable,reference,evaluation,tracked}`（按 symbol 排序）、`columns`、`values[列][symbol]`（仅 `valid` 为数字，其余为 `null`）、`validity[列][symbol]`（`valid/missing/null/not-numeric/non-finite/warmup/stale`）、`params`（`opts.Params` 与 YAML `params` 合并）。输出校验：未知字段、未知 symbol、非 investable∩tradable、非有限数、`|w|>MaxWeight`、`Σ|w|>MaxGross`（默认 1）均报错，脚本任何异常使该决策失败（不回退权重）；`audit.Snapshot()` 返回调用/失败计数与最近 64 条事件。不支持脚本标量因子（因子列仍用 `expressions`）与脚本退场；有状态 `PortfolioPolicy` 暂不提供脚本版。
 
-- 类型：`Frame{GridTime, SnapshotID, PlanHash, DecisionTime, Values map[列名]map[SID]Numeric}`（含输出列与合成列 `score`）；`Universe{Version, Investable, Reference, Tradable, Evaluation, Tracked []int32, Static}`；`Numeric{Value, Validity}`（`valid missing null not-numeric non-finite warmup`）；`Diagnostic{Code, Detail}`；`PortfolioSpec` 含 StrategyID/AccountID/DecisionTime/ExecutableAt/ExpireAt/Budget{Version,Currency,NAV}/Mode 等。
+- 类型：`Frame{GridTime, SnapshotID, PlanHash, DecisionTime, Values map[列名]map[SID]Numeric}`（含输出列与合成列 `score`）；`Universe{Version, Investable, Reference, Tradable, Evaluation, Tracked []int32, Static}`；`Numeric{Value, Validity}`（`valid missing null not-numeric non-finite warmup stale`）；`Diagnostic{Code, Detail}`；`PortfolioSpec` 含 StrategyID/AccountID/DecisionTime/ExecutableAt/ExpireAt/Budget{Version,Currency,NAV}/Mode 等。
 - `PortfolioContext` 含 Frame、Universe、Ideal、Spec、ScoreName、Positions(`map[SID]PositionEvidence{Quantity,PendingQuantity,FirstFillTime,FillEvents..}`)、Marks、Groups、Volatility、Beta、AssetNames、ForceExit、Previous、HoldingRules、TransitionRules、RebalanceDue、CapitalLimit 等；`PortfolioProposal{Target, NextState, Reasons, AcceptanceID, ReconcileSIDs, PlanSequence, DecisionTime, ExpireAt}`。
 - `TargetPortfolio`：`NewTargetPortfolio(spec, targets)`、`Spec/ID/Targets/EffectiveTargets(prev)/Notional(sid)`。`PortfolioTarget`：`NewPortfolioTarget(spec, map[SID]Allocation)`；`Allocation{Basis: nav-fraction|absolute-quantity, Value string}`；`Allocations()`、`AsWeightPortfolio()`（数量目标报错）、`PortfolioTargetFromWeights`、`EffectiveAllocations(prev)`。
 - 生命周期：`fportfolio.SelectPortfolio(frame, universe, spec, cfg)`、`SelectPortfolioScore(..., scoreName, groups)`、`AllocateSelected(selected, cfg, nav, scores, vol)`、`AllocateSelectedContext(selected, cfg, ctx, scores)`、`risk.EqualRiskContribution(cov)`（`pkg/stats/risk`）、`NewLifecyclePolicy`。
@@ -329,7 +333,8 @@ type PortfolioDefinition struct{ /* 字段同 4.1 portfolio 键；Rebalance/Sele
 ```
 - `Report`：每列 Coverage、缺失原因计数、每标签 IC/RankIC/五分位收益/单调性、换手、排名自相关、风险暴露；截面相关矩阵；`Performance`（毛/净收益、单边换手、成本）；`EvaluationSpec`：`AsOf PrimaryLabel CostRate CurrentWeights PreviousWeights PreviousColumns Exposures`。
 - 滚动训练：`VisibleTrainingRows(rows, window)`、`RollingWindows(start, end, trainMS, testMS, stepMS, embargoMS, minSamples)`；模型：`research.DefaultModels()` 返回 `*Models`（`Register/Fit/Restore/Publish/Load`）、`LinearModel`；试验：`OpenTrialLedger(path, max)`、`CompareTrials`、`SelectParameters`、`ResolveParameters`、`ResearchCache`；风险（`pkg/stats/risk`）：`risk.EstimateCovariance(returns, CovOptions{Kind, Shrinkage})`、`risk.Optimize(OptimizeSpec)`（超限结果不可作普通目标）。
-- 其它：`HACMean(values, lag)`（重叠收益用 Newey-West）、`RankAutocorrelation`、`SummarizeLifecycles`、`Attribute`、`EstimateCapacityCost`。
+- 其它：`HACMean(values, lag)`（重叠收益用 Newey-West）、`ColumnMetrics.RankAutocorrelation`（`Report` 字段）、`SummarizeLifecycles`、`Attribute`、`EstimateCapacityCost`。
+- 单因子分析：`BuildStrategyAnalysis(strategyID, reports)` 把一个策略的 `Report`（每个决策在每个标签期限成熟后各一份）按决策时点分组、经同一 `Accumulator` 汇总为 `StrategyAnalysis`（每列 × 每期限的 IC/RankIC 均值与 IR、五分位均值、多空、最高分位换手，组合毛/净收益，列相关矩阵）；某期限未成熟的决策只从该期限剔除并计入 `UnmaturedSections`。
 
 ### 5.5 内置 `momentum-vol`
 
@@ -357,10 +362,10 @@ func init() {
 对应 YAML（无 `expressions`）：`run_policy: [{name: my-mom-v1, engine: factor, run_timeframes: [1h], params: {window: 24, k: 10}, archive: data.gob, research: {labels: []}}]`
 入口程序须 `import _` 该包。
 
-## 6. 节点 API（`factor`）
+## 6. 节点 API（`factor/core`，包名 `fcore`）
 
 ```go
-type Numeric struct { Value float64; Validity Validity }  // Valid, Missing, Null, NotNumeric, NonFinite, Warmup
+type Numeric struct { Value float64; Validity Validity }  // Valid, Missing, Null, NotNumeric, NonFinite, Warmup, Stale
 func Number(values map[string]any, field string) Numeric
 func Field(source, field, timeframe string) *Node // 例：Field("open_interest", "oi_value", c.TimeFrame) 或 Field("premium_kline", "close", c.TimeFrame)（内置 premium_kline / index_kline / mark_kline 含 open/high/low/close；open_interest 含 oi/oi_value/top_ls_pos_ratio/top_ls_acc_ratio/global_ls_ratio/taker_ls_vol_ratio）
 func AsOfField(source, field, sourceTF, decisionTF string, maxAge int64) *Node // 例：AsOfField("funding_rate", "rate", "8h", c.TimeFrame, 12*3600*1000)、AsOfField("open_interest", "top_ls_pos_ratio", "5m", c.TimeFrame, 2*3600*1000) 或 AsOfField("mark_kline", "close", "5m", c.TimeFrame, 2*3600*1000)
@@ -416,6 +421,8 @@ func (p *Plan) Hash/TimeFrame/Outputs/Inputs/ScopedInputs/ReferenceSymbols/Warmu
 - `banbot validate|explain --spec f.yml`：独立表达式编译（无数据、无账户）。
 - `banbot data archive --input records.jsonl --out chunk.gob [--schema s.yml] [--max-records N]`：冻结 VersionRecord JSON 行为归档。
 - `banbot research --config cfg.yml`：因子研究，输出面板行、`decision`、`evaluation`（成熟诊断）、摘要 JSON 行；不创建账户。
+- `banbot tool factor-analysis RUN_DIR --json`：读运行目录 `events.jsonl` 的 `evaluation` 事件（每决策每标签期限成熟后一条），输出 `strategies[]{strategy_id, evaluations, decisions, columns[], portfolio[], correlations}`；`columns[].labels[]` 含 `label horizon_ms sections matured_sections unmatured_sections mean_ic mean_rank_ic ic_ir rank_ic_ir mean_long_short long_short_ir quantile_means series[]`，按期限排序即 IC 衰减曲线；不可得的数值为 null。不连库、不重算因子；`research: {labels: []}` 时 `strategies` 为空。
+- `banbot tool expr-catalog --json`：函数、K 线字段与基本面字段目录（见 2.1）。
 - `banbot backtest [--mode weights|events] --config cfg.yml [--out DIR]`：因子回测；`--separate` 不支持因子；`--mode weights` 要求有因子策略。
 - `banbot trade --dry-run --config cfg.yml`：因子/混合 Events 历史回放（强制 events；纯时序模拟仍用 `env: dry_run`）。
 - `banbot trade --config cfg.yml [--live-provider NAME]`：实盘。
@@ -445,6 +452,7 @@ func (p *Plan) Hash/TimeFrame/Outputs/Inputs/ScopedInputs/ReferenceSymbols/Warmu
 ## 8. 研究侧要点与统计工具
 
 - 不得用全样本最优参数反推历史表现。
+- 多个运行的日收益合成后年化：`opt/metrics` 的 `MeasuresByReturns(returns, annualDays)`（夏普、索提诺；`annualDays` 取合成组合自身日历，24×7 为 365、A 股约 242；无风险利率 0）。
 - 研究数值工具（`factor/stat`、`lab/afml`、`lab/chan`、`pkg/stats/risk`；`lab/*` 仅研究，生产包不可 import）：
   - 标签（`lab/afml`；`EventUniqueness`、`SequentialBootstrap` 在 `factor/stat`）：`TripleBarrierLabel`、`CalendarBarrierLabels`、`EventUniqueness`、`SequentialBootstrap`、`FractionalDifference`、`SelectStationaryFFD`。
   - 交叉验证（`lab/afml`；`TrainRandomForest` 在 `factor/stat`）：`PurgedKFold(spans, folds, embargoBars)`、`CombinatorialPurgedCV`、`RunCPCVResearch`；模型：`TrainRandomForest`、`TrainSequentialBaggedClassifier`、`PurgedParameterSearch`、`RefitPurgedSearch`、`PurgedFeatureImportance`（拟合须在训练折内完成）。

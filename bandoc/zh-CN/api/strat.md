@@ -101,7 +101,7 @@ strat 包提供了交易策略相关的功能定义和实现。
 | `Roll *RollClose` | `EvtRollClose`：`Stage`（`RollStageDeferred/Forced/Failed`）、`Reason`、`Try`、`Bars`、`OrderID`、`From`、`To`、`Tag`、`Short`、`Qty` |
 | `Reject *Rejection` | `EvtOrderRejected`：`Reason`（见下）、`Enter`、`Short`、`Tag`、`OrderID`、`Cost`（基础货币）、`Qty`、`Price`、`Msg` |
 
-每根主 bar 的投递顺序：排队的拒单、`EvtDayRoll`、`EvtSessionOpen`、`EvtSuspend/EvtResume`、`OnData/OnBar`、`EvtSessionClose`；`EvtCorpAction/EvtContractRoll` 在跨越除权/换月的那根 bar 之前投递；`EvtRollClose` 在任务的下一个投递点到达。拒单原因 `Rejection.Reason`：规则集码 `below_lot`、`below_min_qty`、`below_min_notional`、`no_short`、`not_sellable`、`exceeds_sellable`、`suspended`、`close_only`、`limit_up`、`limit_down`、`bad_input`，以及框架码 `fx_unavailable`（基础货币换不成结算币）、`value_unavailable`（账户无法估值）、`insufficient_funds`、`rounds_to_zero`（金额舍入为零）。每种原因计入 `State.RejectCounts()` 并出现在回测报告中；`Enter` 只对格式错误的请求返回错误，业务拒绝统一走 `EvtOrderRejected`。
+每根主 bar 的投递顺序：排队的拒单、`EvtDayRoll`、`EvtSessionOpen`、`EvtSuspend/EvtResume`、`OnData/OnBar`、`EvtSessionClose`；`EvtCorpAction/EvtContractRoll` 在跨越除权/换月的那根 bar 之前投递；`EvtRollClose` 在任务的下一个投递点到达。拒单原因 `Rejection.Reason`：规则集码 `below_lot`、`below_min_qty`、`below_min_notional`、`no_short`、`not_sellable`、`exceeds_sellable`、`suspended`、`close_only`、`limit_up`、`limit_down`、`bad_input`，下单换算码 `fx_unavailable`（基础货币换不成结算币）、`value_unavailable`（账户无法估值）、`insufficient_funds`、`rounds_to_zero`（金额舍入为零），以及账本码 `session_closed`、`unknown_instrument`、`position_closed`、`expired`、`price_off_tick`、`no_margin_model`、`underlying_unavailable`。各码的含义见[拒单统计](../guide/reports.md#rejects)；完整闭集在代码中的单一来源是引擎侧的 `rule.RejectCodes()`（`market/rule`，每项为 `RejectCode{Code, Layer}`，`Layer` 为 `rule`、`sizing`、`ledger` 或 `roll`）。每种原因计入 `State.RejectCounts()` 并出现在回测报告中；`Enter` 只对格式错误的请求返回错误，业务拒绝统一走 `EvtOrderRejected`。
 
 内置示例：`examples:ma_cross`（均线交叉，只用通用 API）与 `examples:quality_stock`（基本面+会话时段+T+1 可卖量的股票示例），源码见 `strat/examples`，配置见 `doc/config.yml` 示例 5。
 
@@ -201,7 +201,7 @@ strat 包提供了交易策略相关的功能定义和实现。
 
 ## 策略管理相关方法
 
-策略实例、任务、订单订阅和评分都属于任务的 `*engine.State`（`github.com/banbox/banbot/strat/engine`，`Runtime.Strategies`，依赖中为 `deps.Strategies`）；包级只有策略注册表（`RegisterStrategy`/`AddStratGroup`），`engine.NewState()` 在创建时对已注册工厂取快照。`engine.NewStateWithEnv(env *rtenv.Env)` 创建并绑定任务共享的 Env；`LoadJobs`、`ExitJobs`、`FireOdChange`、`CalcPairTfScores` 等入口是 `*State` 的方法，核心状态与品种目录取自 Env，品种的场所由其所在市场决定。任务与指标环境以 `EnvKey{Sid int32, TF string}` 为键（`Key(ins, tf)` 构造），辅助任务以 `JobKey{Strat, Sid, TF}` 为键；同一代码在两个市场是两个 sid。
+本节及其后的订单管理、性能计算、系统管理各节是引擎 API（`strat/engine`，不在稳定 import 集合内），供嵌入宿主使用。策略实例、任务、订单订阅和评分都属于任务的 `*engine.State`（`github.com/banbox/banbot/strat/engine`，`Runtime.Strategies`，依赖中为 `deps.Strategies`）；包级只有策略注册表（`RegisterStrategy`/`AddStratGroup`），`engine.NewState()` 在创建时对已注册工厂取快照。`engine.NewStateWithEnv(env *rtenv.Env)` 创建并绑定任务共享的 Env；`LoadJobs`、`ExitJobs`、`FireOdChange`、`CalcPairTfScores` 等入口是 `*State` 的方法，核心状态与品种目录取自 Env，品种的场所由其所在市场决定。任务与指标环境以 `EnvKey{Sid int32, TF string}` 为键（`Key(ins, tf)` 构造），辅助任务以 `JobKey{Strat, Sid, TF}` 为键；同一代码在两个市场是两个 sid。
 
 ### State.NewStrategy
 `(state *State) NewStrategy(pol *config.RunPolicyConfig) *TradeStrat` 在该状态的缓存中创建交易策略实例；状态为 nil 或策略参数被拒绝时 panic。`NewStrategyChecked(pol) (*TradeStrat, *errs.Error)` 改为返回 BadConfig 错误。包级函数 `engine.CheckPolicy(pol *config.RunPolicyConfig) *errs.Error` 只校验配置。
@@ -346,7 +346,7 @@ OnPostApi     FnOnPostApi
 OnShutDown    func(s *StratJob)
 ```
 
-`OnEvent` 事件类型：`EvtSessionOpen/SessionClose/DayRoll/CorpAction/ContractRoll/Suspend/Resume/OrderRejected`；`evt.Reject.Reason` 为拒单原因码（`no_short`、`below_lot`、`not_sellable`、`suspended`、`fx_unavailable`、`insufficient_funds` 等），同时计入 `RejectCounts()`；预热期不投递。`Notional` 的金额均为账户基础货币。`job.Facts().Rules()/Cal()/IsOpen()/TradingDay()/Exposure()` 提供品种规则、日历与持仓事实。
+`OnEvent` 的事件类型、每根 bar 的投递顺序与 `evt.Reject.Reason` 拒单原因码见[通用事实](#facts)；预热期不投递。
 
 `OnOrderChange` 的 `chgType` 为 `OdChgNew`、`OdChgEnter`、`OdChgEnterFill`、`OdChgExit`、`OdChgExitFill`、`OdChgOrderChanged`（真实订单被确认、修改或撤销，无成交）。
 
@@ -365,7 +365,7 @@ OnShutDown    func(s *StratJob)
 `RegisterStrategy(name, factory)` 注册完整名称，`AddStratGroup` 注册分组。运行中任务从 `rt.Strategies.CollectJobs()` 或 `LookupJob(account string, key EnvKey, strategy string)` 获取。动态修改品种时必须在 `PairUpdateReq.StrategyState` 传入所属 `rt.Strategies`；参见[策略指南](../guide/strat_custom.md)。
 
 ### UpdatePairs
-`engine.UpdatePairs(s *TradeStrat, req PairUpdateReq) (*PairUpdateResult, *errs.Error)` 在运行中增删品种。`PairUpdateReq{Strat, StrategyState, Core, Exchange, Add, Remove, CloseOnRemove, ForceAdd, Reason}`；`Add`/`Remove` 为品种代码（在该策略的每个市场中查找）或 `label@symbol`（指定市场）；`Strat`为空时取接收者，不等于接收者则返回错误。`PairUpdateResult{Added, Removed, Skipped, ExitOrders, Warnings}`。仅回测可用：实盘与 dry_run 的 execution 路径中品种在启动时固定，调用返回 `pair updates are not available in this runtime…` 错误。
+`engine.UpdatePairs(s *TradeStrat, req PairUpdateReq) (*PairUpdateResult, *errs.Error)` 在运行中增删品种。`PairUpdateReq{Strat, StrategyState, Core, Add, Remove, CloseOnRemove, ForceAdd, Reason}`；`Add`/`Remove` 为品种代码（在该策略的每个市场中查找）或 `label@symbol`（指定市场）；`Strat`为空时取接收者，不等于接收者则返回错误。`PairUpdateResult{Added, Removed, Skipped, ExitOrders, Warnings}`。仅回测可用：实盘与 dry_run 的 execution 路径中品种在启动时固定，调用返回 `pair updates are not available in this runtime…` 错误。
 
 ### 批量调仓
 在 `strat` 包中，属于稳定 import 集合。
@@ -374,3 +374,25 @@ OnShutDown    func(s *StratJob)
 
 ### 参数校验
 策略构造函数中可用`pol.Require(cond bool, msg string)`和`pol.Requiref(cond bool, format string, args ...any)`校验参数；不满足时该策略构造失败并按BadConfig（配置错误）报告，不会被缓存，普通运行时错误不会被改写为配置错误。
+
+## 其余稳定导出 {#stable-rest}
+
+`strat` 与 `strat/kit` 中属于稳定 import 集合、上文未单独介绍的名称：
+
+| 名称 | 说明 |
+| --- | --- |
+| `JobOrders`、`JobFeeds`、`JobFacts`、`JobWallet` | 四个分面的值类型，由 `Orders()/Feeds()/Facts()/Wallet()` 返回，无需自行构造 |
+| `Side`（`Long`、`Short`、`Both`）、`Timeframe`（`string` 的别名）、`Refine`、`Legs`、`Warms`、`FnOnData`、`FuncMakeStrat` | 策略定义与回调使用的基础类型；`FuncMakeStrat` 是 `func(pol *config.RunPolicyConfig) *TradeStrat` |
+| `NewDataSub(info *orm.SeriesInfo) *DataSub`、`IsFinSub(sub *DataSub) bool`、`WsSubKind(sub *DataSub) (WsKind, bool)` | 由独立序列定义生成订阅；判断订阅是否为时点基本面、是否为 websocket 推送及其类型 |
+| `FinView` | `Feeds().Fin(sub)` 返回的时点基本面游标：按名称读取的 `Float`、`Prev`、`YoY`、`Growth`、`YoYGrowth`、`Lag(k, name)`；先用 `Field(name) int` 解析再按索引读取的 `At`、`PrevAt`、`YoYAt`、`GrowthAt`、`YoYGrowthAt`、`LagAt`；以及 `OK()`、`PeriodEnd()`、`Period()`、`PubMS()`、`Currency()`、`AgeMS(nowMS)`、`Fresh(maxAgeMS)`、`Fields()`、`Data()`。nil 视图可安全调用，尚无已发布报告时返回 NaN / false / 0 |
+| `OrderEventTime(od *ormo.InOutOrder, evt int) int64` | 订单回调对应的交易所时间戳 |
+| `BatchRebalanceResult`、`BatchRebalanceAction`、`BatchRebalanceActionKind` | `RebalanceBatchWeights` 的返回值：`Equity`、`RawGrossExposure`、`EffectiveGrossExposure`、`ScaleFactor`，计数 `ClosedCount`、`ReducedCount`、`ReversedCount`、`OpenedCount`、`ScaledInCount`、`SkippedDriftCount`、`SkippedDustCount`、`ErrorCount`，以及按执行顺序的 `Actions`（`Symbol`、`Kind`、`Short`、`PrevWeight`、`TargetWeight`、`DeltaWeight`、`ExitRate`、`LegalCost`、`Err`）；`Kind` 为 `RebalanceActionClose`（`close`）、`RebalanceActionReduce`（`reduce`）、`RebalanceActionOpen`（`open`）或 `RebalanceActionScaleIn`（`scale_in`） |
+| `DefaultBatchRebalanceTag`（`rebalance`）、`DefaultBatchDriftThreshold`（0.02）、`DefaultBatchATRPeriod`（14） | `BatchRebalanceOpts` 与 `InverseVolWeights` 对应参数留空时的默认值 |
+| `RejectFXUnavailable`、`RejectValueUnavailable`、`RejectInsufficientFunds`、`RejectRoundsToZero` | 下单换算阶段的拒单原因码常量 |
+| `FailOpenCostTooLess`、`FailOpenBadDirtOrLimit`、`FailOpenNanNum`、`FailOpenBadStopLoss`、`FailOpenBadTakeProfit`、`FailOpenBarTooLate`、`FailOpenNoEntry`、`FailOpenNumLimit`、`FailOpenNumLimitPol` | 引擎统计入场被拦截次数时使用的原因名 |
+| `DefaultDataHubCache`（1500） | `DataHub` 每个序列默认保留的历史长度，`DataHub.SetMaxCache(limit)`、`DataFields.SetMaxCache(limit)` 调整 |
+| `OptionFacts`、`BondView`、`BondFacts` | `Facts().Option()` / `Facts().Bond()` 返回的条款与定价视图；`BondFacts` 是 `refdata.BondFacts` 的别名 |
+| `RegisterStrategy(name string, factory FuncMakeStrat)`、`GetStrategyFactory(name string) (FuncMakeStrat, bool)` | 注册、读取进程级策略定义 |
+| `kit.NewOpeningRangeTracker(anchorMinutesUTC, rangeMinutes int) *OpeningRangeTracker`、`kit.NewOpeningRangeTrackerWithOpts(anchorMinutesUTC, rangeMinutes int, opts OpeningRangeOptions)`、`kit.NewSessionRangeTracker(startMinUTC, endMinUTC int) *SessionRangeTracker`、`kit.NewPrevPeriodTracker(anchorMinutesUTC, maxDays int) *PrevPeriodTracker`、`kit.CalcRBreakerLevels(prev PrevOHLC) RBreakerSnap`、`kit.CalcRBreakerLevelsBy(prev PrevOHLC, f1, f2, f3 float64) RBreakerSnap` | 会话函数背后的跟踪器与纯计算，自行驱动 K 线时使用 |
+
+以下名称同在稳定集合内，但只有引擎装配与宿主用到，策略代码不需要：`Host`、`AccountBridge`、`EntryProbe`、`EntryVerdict`、`AccountMetrics`、`FuncAccountMetrics`、`FuncProcessOrders`、`ExecState`、`PlanJob`、`FinStore`、`FinKey`、`InlineDerivedCache`、`NewDeriveSub`、`DerivedSubscription`、`DerivedRegistration`、`DerivedRegistry`、`DerivedConsumer`、`EnvSid`、`RollEntryRequest`、`RollEntryCommandID`、`RollExitCommandID`、`EnterReq`、`ExitReq`。

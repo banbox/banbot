@@ -107,15 +107,15 @@ transition:
 | `group` | 成分组 ID，如 `index:000300.SH` |
 | `exclude_groups` | 排除在该时刻属于任一组的标的，如 `flag:risk_warning` |
 
-`rolling_liquid_top` 也接受 `group`/`exclude_groups`：排名只在合格成分内进行，两次重组之间离开成分或被标记的标的立即移出。成分区间为 `[start, end)`：纳入当根生效，剔除当根离开，离开时仍有报价的持仓在下一个可执行步平仓。运行需要 Go 装配方设置 `runner.Config.Membership`（配置文件入口目前不注入，缺少时启动报错）；实盘 `Live` 不做成分宇宙筛选，在公式中用 `in_index(...)`/`has_flag(...)` 取舍。
+`rolling_liquid_top` 也接受 `group`/`exclude_groups`：排名只在合格成分内进行，两次重组之间离开成分或被标记的标的立即移出。成分区间为 `[start, end)`：纳入当根生效，剔除当根离开，离开时仍有报价的持仓在下一个可执行步平仓。成分数据来自 `runner.Config.Membership`：配置文件启动的存储回放由 `runner.LoadStorageMembership` 自动载入已同步的成分关系，嵌入式 Go 程序自行设置，缺少时启动报错；实盘 `Live` 不做成分宇宙筛选，在公式中用 `in_index(...)`/`has_flag(...)` 取舍。
 
 ## Go 扩展与持久恢复
 
-无状态 `RegisterPortfolioBuilder` 产生理想权重；显式 builder 优先，未配置 allocation 时保留其权重。`RegisterPortfolioPolicy(versionedName, factory)` 每 run 创建实例，`policy_params` 由工厂验证。policy 消费只读 `PortfolioContext` 和已接纳 JSON 状态，返回目标/下一状态/诊断；不能直接写账户或提交订单。
+无状态 `RegisterPortfolioBuilder` 产生理想权重；显式 builder 优先，未配置 allocation 时保留其权重。builder 的第四个参数 `research.PortfolioDefinition` 是解析后的 `portfolio` 块（`Builder`、`K`、`LongNotional`/`ShortNotional`、`LongMinScore`/`ShortMaxScore`、`UnfilledSlotPolicy`、`AssetCap`、`DriftThreshold`、`Mode`、`Policy`/`PolicyParams`，以及 `Rebalance`/`Selection`/`Holding`/`Transition`/`Allocation`/`Universe` 子块指针），它也写入 manifest 参与策略身份；`EffectivePolicy()` 返回显式 policy 或自动提升的 `lifecycle-v1`，`PolicyConfig()` 给出对应的 `fportfolio.PortfolioPolicyConfig`。`RegisterPortfolioPolicy(versionedName, factory)` 每 run 创建实例，`policy_params` 由工厂验证。policy 消费只读 `PortfolioContext` 和已接纳 JSON 状态，返回目标/下一状态/诊断；不能直接写账户或提交订单。
 
 `Config.PolicyContext` 可注入或覆盖可见分组、波动率、beta、ForceExit、HoldingRules/TransitionRules 和 RebalanceDue。对于 `inverse-volatility`、`vol-target`、`beta_cap` 以及协方差优化加权（`erc`/`risk-parity`、`hrp`、`min-variance`、`mean-variance`），运行时会自动从 `Frame.Values` 提取保留输出列 `volatility` / `beta`（或 `allocation.volatility_column` / `beta_column`，默认合成自动忽略这些保留列）；若策略未显式输出风险列，`runner` 基于严格 PIT 可见的决策网格收盘价自动维护回看 `allocation.risk_window`（默认 20）的滚动收益率矩阵、波动率与市场 Beta（协方差预热不足 `risk_window` 时平滑回退为 `inverse-volatility` 或 `equal`）。`portfolio` 块配置了 `rebalance`/`selection`/`holding`/`transition`/`allocation` 且未指定 `policy` 时自动启用 `lifecycle-v1`；分组上限/配额仍需 `Config.PolicyContext` 提供可见分组。参数 resolver 应使用 `ResolveParameters` 检查 manifest、hash、训练结束和发布时间。自定义完整 policy 可返回有界 opaque JSON，并遵守冻结目标身份、版本及账户风险合同。
 
-新 `PortfolioTarget` allocation 明确区分 NAVFraction 与 AbsoluteQuantity，标准资产单位使用精确十进制。旧 `TargetPortfolio` 和旧 builder 仍为纯权重；数量目标不能通过旧 output/sink 丢失单位。JSON 输出使用版本化 allocation-decision/allocation-accepted，消费端需支持该合同。
+`PortfolioTarget` 的 allocation 明确区分 NAVFraction 与 AbsoluteQuantity，标准资产单位使用精确十进制。`TargetPortfolio` 和 `PortfolioBuilder` 为纯权重；数量目标不能经只支持权重的 output/sink 丢失单位。JSON 输出使用版本化 allocation-decision/allocation-accepted，消费端需支持该合同。
 
 owner 原子接纳执行计划、目标与 checkpoint，并校验 state version、ledger cursor 和 sequence。receipt 已接纳但 SendError 非空时，不回滚状态或生成新计划。近期缓存有界，历史重复通过持久记录校验、恢复原 frozen plan。启动先对账，随后加载匹配的 checkpoint 和成交来源；策略配置/schema 不兼容需要显式迁移。
 
@@ -123,6 +123,6 @@ owner 原子接纳执行计划、目标与 checkpoint，并校验 state version�
 
 ## 回测、研究和示例
 
-普通 `backtest` 的 weights 使用 Book 证据，events 使用共享 paper owner；live 使用真实账户证据。纯 CLI `research` 不创建持仓 Book，启用有状态 policy 会失败。做交易规则扫描使用 `ScanPortfolioTrials` 的隔离 weights，再将核验事件/观测交给研究 API；无状态因子预测期限研究可以直接使用多 horizon 的 research 命令。
+普通 `backtest` 的 weights 使用 Book 证据，events 使用共享 paper owner；live 使用真实账户证据。纯 CLI `research` 不创建持仓 Book，启用有状态 policy 会失败。做交易规则扫描使用 `ScanPortfolioTrials` 的隔离 weights，再将核验事件/观测交给研究 API；无状态因子预测期限研究直接用 `research.labels` 声明多个期限，再以 `tool factor-analysis` 读取各期限的 IC 与组合收益（见[研究接口](factor_research_extensions.md#单因子分析与多期限)）。
 
 banstrats 的 `examples/crosssection/lifecycle/` 提供可直接合并基础配置的模式示例、多期限研究与可执行 Go resolver 演示。模型/风险 builder、试验 ledger、HAC、容量和归因详见 [研究接口](factor_research_extensions.md)。当前没有自动线上训练服务、第三方 solver 或 CLI 逐批成交归因报告。

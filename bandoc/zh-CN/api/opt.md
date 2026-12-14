@@ -2,6 +2,8 @@
 
 `opt` 提供时序回测、超参优化、滚动优化和报告工具。因子/混合 `backtest` 由统一入口另行装配，不能直接复用此处的时序优化 API 搜索因子参数。使用命令行时参见[回测](../guide/backtest.md)、[优化](../guide/hyperopt.md)及[滚动回测](../guide/roll_btopt.md)。
 
+本页属于宿主/引擎 API，不在[策略稳定 import 集合](../guide/strat_custom.md#sdk_imports)内，签名可能随版本调整；策略代码只依赖稳定集合。
+
 ## 回测实例
 
 ```go
@@ -53,16 +55,16 @@ func RunSimBT(args *Options, snapshot *config.Spec, runner *TrialRunner) *errs.E
 | `AnnualDays` / `annualDays` | Sharpe/Sortino 的年化因子（每年的日观测数），由 `metrics.AnnualFactor(endMS, cals...)`（`opt/metrics`） 按所交易品种的日历计算：全天候市场为 365，否则为每年交易日数 |
 | `UlcerIndex`、`UlcerPerformanceIndex` | 指针指标，无法定义时可为 null |
 | `DailyEquity` / `dailyEquity` | `[UTC 日末毫秒, 权益]`，逐日不抽样 |
-| `DailyReturns` / `dailyReturns` | `[UTC 日末毫秒, 收益]`，观测日（`annualDays` 所计的日期）上相邻收盘的收益；`metrics.MeasuresByReturns(returns, annualDays)` 按给定年化因子算 Sharpe/Sortino |
+| `DailyReturns` / `dailyReturns` | `[UTC 日末毫秒, 收益]`，观测日（`annualDays` 所计的日期）上相邻收盘的收益；`metrics.MeasuresByReturns(returns, annualDays) (sharpe, sortino float64, err error)`（`opt/metrics`）按给定年化因子算 Sharpe/Sortino |
 | `FeeBreakdown` / `feeBreakdown` | 手续费按 `commission/tax/transfer/exchange/other/unitemised` 的基础货币合计及逐交易日 `daily[]`，之和等于 `totFee` |
 | `GapExits`、`DelistExits` | 数据空洞/退市强平单数 |
 | `GapExitPnlShare`、`DelistExitPnlShare` | 对应退出的绝对利润和占全部订单绝对利润和的比例 |
 | `FXUnavailable` / `fxUnavailable` | 缺少到基础货币汇率的结算货币；它们的订单不计入金额合计（`TotProfit`、`TotFee`、`TotCost`），非空表示报告不完整 |
-| `RejectCounts` / `rejectCounts` | 账本拒绝的订单数，按原因码统计 |
+| `RejectCounts` / `rejectCounts` | 被拒绝的入场/出场次数，按原因码统计；键取自封闭列表 `rule.RejectCodes() []rule.RejectCode`（`market/rule`，`RejectCode{Code, Layer}`，`Layer` 为 `rule`/`sizing`/`ledger`/`roll`），`strat.Reject*`、`ledger.Reject*` 与换月码都是它的别名；完整原因表见[报告说明](../guide/reports.md) |
 | `FundShortage` / `fundShortage` | 追加保证金失败和被拒绝/缩减的入场记录；没有时省略 |
 | `Liquidated` 等 | 爆仓/破产时的可选证据字段，见[回测指南](../guide/backtest.md) |
 
-`PlotData` 包含 `Labels`、`OdNum`、`JobNum`、`Real`、`Available`、`Profit`、`UnrealizedPOL`、`WithDraw` 和 `More`。`RowPart` 保存分组订单计数、收益、成本、风险指标和该分组的 `FXUnavailable`；`Orders` 类型为 `[]*ormo.InOutOrder`，不序列化到 JSON。
+`PlotData` 包含 `Labels`、`OdNum`、`JobNum`、`Real`、`Available`、`Profit`、`UnrealizedPOL`、`WithDraw` 和 `More`。`RowPart`（`opt/report`）保存分组订单计数、收益、成本、风险指标和该分组的 `FXUnavailable`；`Orders` 类型为 `[]*ormo.InOutOrder`，不序列化到 JSON。
 
 `BTResult.Score()` 用总收益百分比与展示回撤计算优化分数；`loss` 是其负值。普通回测写不出 `detail.json` 会返回错误并令命令非零退出；不可将缺失报告当成成功。爆仓按正常回测终止输出结果，不能只看退出码判断收益。
 

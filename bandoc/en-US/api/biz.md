@@ -2,12 +2,15 @@
 
 The biz package family provides the business logic layer. Dependencies point downward only (enforced by `internal/archtest`):
 
+This page documents host/engine API. It is outside the [stable import set](../guide/strat_custom.md#sdk_imports) for strategies and its signatures may change between versions; strategy code depends only on the stable set.
+
 | Package | Role |
 |---|---|
 | `biz/dashboard` | Order/balance change streams for live dashboards |
 | `biz/account` | `AccountLedger`, `VenueBalances`, `Account`, the `IOrderMgr` contract |
 | `biz` | Shared runtime state: `RuntimeDeps`, `TradingState`, bridge configs |
-| `control` | Remote commands, approvals, audit, script pre-authorization, kill switch, `CloseOrders` |
+| `biz/control` | Remote commands, approvals, audit, script pre-authorization, kill switch, `CloseOrders` |
+| `biz/audit` | Read-only funding and market-refresh review reports (`FundingReport`, `FlatPolicy`); no database writes or order sending |
 | `biz/rolls` | Continuous-contract roll state machine |
 | `biz/orders` | `SimBroker`, `TSOrderMgr`, time-series projection and admission |
 | `biz/trader` | `Trader`, `NewTrader`, `BindRuntimeDeps`, job refresh, equity curve |
@@ -18,7 +21,7 @@ Offline tools live in `biz/dataio`, the gRPC feature server in `data/feaserver`,
 
 Current traders receive one Runtime's core state, clock, market, strategies, orders, wallets, configuration, storage, and exchange dependencies through `biz.RuntimeDeps`; `NewTrader` never falls back to dynamically finding missing state. Mutable business state such as order processing and wallets therefore belongs to the task that created it.
 
-Order managers, wallets and traders are constructed only from `RuntimeDeps`; there is no mode unbound from a task. How dependencies are reached: markets are `deps.Markets` (an instrument's market is `deps.Symbols.MarketOf(ins)`, with its data venue `DataExchange()` and trading venue `TradeExchange()`, the latter returning an error when the market has no broker; an account's venue is `deps.Markets.AccountExchange(account)`), market identities are `deps.Core.Markets` (`[]core.MarketRef`), symbols are `deps.Symbols` (`*catalog.Catalog`, instruments identified by sid), prices are `deps.Market.Prices`, orders are `deps.Orders`, strategies are `deps.Strategies`, configuration is the `deps.Config` snapshot and the clock is `deps.Clock`.
+Order managers, wallets and traders are constructed only from `RuntimeDeps`; there is no mode unbound from a task. How dependencies are reached: markets are `deps.Markets` (an instrument's market is `deps.Symbols.MarketOf(ins)`, with its data venue `DataExchange()` and trading venue `TradeExchange()`, the latter returning an error when the market has no broker; an account's venue is `deps.Markets.AccountExchange(account)`), market identities are `deps.Core.MarketRefs()` (`[]core.MarketRef`), symbols are `deps.Symbols` (`*catalog.Catalog`, instruments identified by sid), prices are `deps.Market.Prices`, orders are `deps.Orders`, strategies are `deps.Strategies`, configuration is the `deps.Config` snapshot and the clock is `deps.Clock`.
 
 ## Main Structures
 

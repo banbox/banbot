@@ -57,7 +57,7 @@ The identity of one configured market of a task, plain data (for logs, reports a
 `State.Markets() []MarketRef` is in label order and set once when the task is created; read it with `MarketRefs()`, `MarketLabels() []string` and `MarketRef(label string) (MarketRef, bool)`.
 
 ### Instrument admission and bans
-- `Pairs []int32`, `SetPairs(pairs, additionalAllowed []int32)`, `PairEnabled(sid int32) bool`, `AdmissionPairs() []int32`, `SetAdmissionPair(sid int32, enabled bool)`: the task's current instrument set and order admission
+- `SetPairs(pairs, additionalAllowed []int32)`, `PairEnabled(sid int32) bool`, `AdmissionPairs() []int32`, `SetAdmissionPair(sid int32, enabled bool)`: the task's current instrument set and order admission
 - `SetPairBanUntil(sid int32, untilMS int64)` (a non-positive value clears), `IsPairBanned(sid int32, nowMS int64) bool`, `BannedPairs() []int32`: instrument no-entry time
 - `SetNoEnterUntil(account string, untilMS int64)` (a non-positive value clears), `NoEnterUntilFor(account string) (int64, bool)`: account-level no-entry time
 - `SetStrategyTimeFrame(strategy string, sid int32, timeframe string)`, `StrategyTimeFrame(strategy string, sid int32) (string, bool)`: the timeframe a strategy selected for an instrument

@@ -85,6 +85,11 @@ not stop it, Hub shutdown cancels and joins account work and closes store and ex
 - `SetLossStopPolicy`, `LossStopStatus`: the account equity loss breaker (`fatal_stop`); realized results, fees, funding
   and floating losses count and the pause is shared by every robot. The owner reports it and does not refuse a command
   that already arrived, so robots query it before freezing an entry command.
+- `EntryGateStatus`, `SetEntryGate` (routes `entry-gate`, `set-entry-gate`): the account-wide "may open new positions" gate
+  enforced by the owner. The merged status lists why it is closed (`operator`, `loss_stop`, `maintenance_margin`,
+  `order_rate_halt`); only the operator reason is set here and it survives restart. While closed, a new entry is refused
+  as `entries_closed` and owner plans are clamped to reductions; exits and protection are never refused. Web endpoint
+  `POST /api/bot/open_gate`, startup state `entry_gate` in the configuration.
 - `SetAdmissionPolicy`, `AdmissionStatus`: account-wide `max_open_orders` / `max_simul_open`, enforced by the owner
   on `create` (typed `admission_limit`). Each robot registers under its writer ID; the owner keeps the most
   restrictive non-zero value per field, an empty policy deregisters. Open lots are held or pending lots carrying
@@ -152,9 +157,9 @@ and inspect the book; unknown venue outcomes need authoritative recovery, never 
 
 Preparing a plan is one local transaction, so a refusal leaves no receipt, revision, plan or pending definition. A
 closed code set (`limit_off_tick`, `risk_limit`, `spot_short`, `self_cross`, `admission_limit`, `account_not_ready`,
-`stale_entry`, plus `venue_minimum`) is classified by `RejectedError` (`execution/ledger/hub_rejection.go`); the RPC
+`stale_entry`, `entries_closed`, `order_halted`, plus `venue_minimum`) is classified by `RejectedError` (`execution/ledger/hub_rejection.go`); the RPC
 returns the fixed code, never error text, and the client restores `ErrVenueMinimum` or `*RejectedError`.
-`venue_minimum` is reported for any operation; the others only for `create`, because refusing an exit, edit or
+`venue_minimum` is reported for any operation and `order_halted` for any new command while the order-rate guard is tripped; the others only for `create`, because refusing an exit, edit or
 protection change can stem from another lot of the same plan and dropping it would leave a position unmanaged. Do not
 resend a refused command unchanged. Limit prices (not trigger levels) are tick-checked at admission.
 

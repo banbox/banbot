@@ -32,7 +32,7 @@ _ = effective
 
 `LoadOptions.ExplicitFlags` records flags actually supplied. Go callers overriding YAML with zero/empty values must also set the relevant marker. `Pairs` and `TimeFrames` are comma-separated string lists split by `Init()`.
 
-## Embedding: parsing untrusted configuration
+## Embedding: parsing untrusted configuration {#embedding}
 
 Every in-process entry that parses configuration text **takes an explicit expansion policy**, `config.EnvPolicy`: the last argument of `ParseRaw`, `ParseSpec`, `ParseSpecFiles`, `ParseStored` and `UpgradeConfig`, and `LoadOptions.Env` (`LoadSpec`, `LoadRaw`, `LoadStored`). The zero value is "disabled", so forgetting to set it never reads the environment.
 
@@ -44,7 +44,7 @@ Every in-process entry that parses configuration text **takes an explicit expans
 | `config.EnvLookup(func(name string) (string, bool))` | The caller decides the value of every name |
 | `config.EnvKeepLiteral()` | Keeps `${VAR}`, `${VAR:-x}` and `$${` as plain text exactly as written: no variable is read and no issue is raised; for hosts that only store and redisplay configurations and never run them |
 
-A `Spec` parsed with `EnvKeepLiteral()` is marked (`Spec.EnvLiteral()`): placeholder text is not a value, so `ForRuntime()` (and with it every run path) refuses it with `env_literal_not_runnable`, and `EffectiveYAML`/`MarshalYAML` stop escaping `${` so the placeholders are written back as they were. A field that is not a string (`port: ${PORT}`) holds text and fails, or in a stored snapshot warns, like any other text of the wrong type. **Never use it for a configuration that will run**: running with a literal `${API_KEY}` as the key string is dangerous, so a run needs an expanding policy.
+A `Spec` parsed with `EnvKeepLiteral()` is marked (`Spec.EnvLiteral()`): placeholder text is not a value, so `ForRuntime()` (and with it every run path) refuses it with `env_literal_not_runnable`, and `EffectiveYAML`/`MarshalYAML` of such a Spec do not escape `${` so the placeholders are written back as they were. A field that is not a string (`port: ${PORT}`) holds text and fails, or in a stored snapshot warns, like any other text of the wrong type. **Never use it for a configuration that will run**: running with a literal `${API_KEY}` as the key string is dangerous, so a run needs an expanding policy.
 
 Every `env_*` issue carries the field path (`Issue.Field`, and the message starts with it); `env_var_missing` and `env_expand_disabled` also name the variable in the message, while `env_var_invalid` (bad syntax) gives the field only and never echoes the reference text (it may be a mistyped secret). No case contains a value. A stored snapshot (`ParseStored`) gets the same problems as warnings in `Spec.Warnings()` with the same text prefixed by the document name; with expansion unavailable a reference expands to the empty string.
 
@@ -72,9 +72,9 @@ For example, `spec.ResolvePath("data.archive")` follows the file actually supply
 
 ## Structure and validation
 
-Omitting `engine` retains legacy time-series `More` parameters. Explicit `time_series` / `factor` enables strategy identity, account, and capital allocation. Referenced accounts must exist, IDs must be unique within an account, and multiple strategies need explicit budgets totaling at most 1. `CapitalWeight` is distinct from `stake_rate` sizing.
+A policy that omits `engine` runs on the time-series engine and keeps its open `More` parameters. Explicit `time_series` / `factor` enables strategy identity (`id`), account, and capital allocation. Referenced accounts must exist, IDs must be unique within an account, and multiple strategies need explicit budgets totaling at most 1. `CapitalWeight` is distinct from `stake_rate` sizing. `ValidateLiveEnv(env string) error` is the check the live and paper paths apply to `env`: it accepts the unset value (normalized to `dry_run` later), `prod` and `dry_run`, and rejects `test`.
 
-Canonical YAML puts factor fields directly in `run_policy[]`, shared execution defaults in `execution`, and account overrides in `accounts.<name>`. `config_version` is optional; old 1/2 markers, `factor` wrappers, and `execution.accounts` remain readable. Duplicate spellings for the same field within one layer conflict. Advanced fields validate allowed keys and types.
+Canonical YAML puts factor fields directly in `run_policy[]`, shared execution defaults in `execution`, and account overrides in `accounts.<name>`. `config_version` is optional (1 or 2); the `factor` wrapper and the `execution.accounts` spelling are readable too. Duplicate spellings for the same field within one layer conflict. Advanced fields validate allowed keys and types.
 
 Configuration must be single-document YAML with a mapping root and no duplicate keys. Later layers wholly replace `run_policy`, `wallet_amounts`, `fatal_stop`, `watch_jobs`, and `historical_coverage`; other mappings normally deep-merge. See [configuration](../guide/configuration.md) for time representation changes and environment expansion.
 
@@ -106,7 +106,7 @@ Venues, market types and quote currencies are declared only under `markets`; an 
 
 Common root structures include `DatabaseConfig` (`DbType`, `Url`, `SIDRegistryURL`, etc.), `APIServerConfig`, `UserConfig`, `PairMgrConfig`, `StratPerfConfig`, and `AccountConfig`. The configuration template is the complete YAML reference. Credentials remain in root `accounts`; execution settings do not replace actual trading authorization. The keys are described in the [configuration guide](../guide/configuration.md). `Config.LLMModels` backs `llm_models`; `GetLLMModel(name) (*llm.LLMModelConfig, error)` reads one by name and `GetLLMModelNames() []string` returns the names in ascending order. `RPCChannels` maps channel configuration and supports `wework`, `mail`/`email`, and `telegram`; root `Webhook` holds message templates. See [notifications](../guide/notifications.md).
 
-## Strategy parameter constraints
+## Strategy parameter constraints {#params}
 
 A strategy factory can declare cross-parameter constraints with `RunPolicyConfig.Require` / `Requiref`; when the condition is false they panic with a `*BadParamError` (error code `core.ErrBadConfig`).
 
@@ -116,7 +116,7 @@ func Demo(pol *config.RunPolicyConfig) *strat.TradeStrat {
     slow := pol.Def("slow", 20, nil)
     pol.Require(fast < slow, "fast must be less than slow")
     pol.Requiref(slow >= 2, "slow=%v is too small", slow)
-    // ...
+    return &strat.TradeStrat{Spec: strat.Spec{WarmupNum: int(slow)}}
 }
 ```
 

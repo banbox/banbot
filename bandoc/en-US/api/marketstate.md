@@ -1,6 +1,8 @@
 # marketstate Package
 
-marketstate provides Runtime-owned market state; the scheduler lives in the `sched` package. Prices and copy progress are read and written only through `*PriceState`, `*PairCopiedState` and `*MarketState` methods; the package has no package-level price functions.
+marketstate provides Runtime-owned market state; the scheduler lives in the `pkg/sched` package. Prices and copy progress are read and written only through `*PriceState`, `*PairCopiedState` and `*MarketState` methods; the package has no package-level price functions.
+
+This page documents host/engine API. It is outside the [stable import set](../guide/strat_custom.md#sdk_imports) for strategies and its signatures may change between versions; strategy code depends only on the stable set.
 
 ## Market state
 
@@ -29,7 +31,7 @@ In an embedding host, let prices := rt.Market.Prices, nowMS := rt.Clock.TimeMS()
 | `prices.Reset()` | — |
 | `prices.RefreshLatestPriceAt(nowMS, exchange, rt.Symbols, ins)` | `*errs.Error`; loads the venue's tickers (at most every 3 seconds) and checks that ins has a valid price |
 
-side buy reads the bid, sell reads the ask, anything else their mean. `expMS` is the accepted price age: `PriceExpireMS` (60000 by default) is the default and `PriceStrictExpireMS` (10000) is for callers that decide on the price. Check that the result is positive before use. `RefreshLatestPriceAt` accesses the network and must not replace replay prices; `exchange` is the data venue of the instrument's market (`rt.Symbols.DataExchange(ins)`). Strategies can read the current s.Env or DataEvent in their K-line callback.
+side buy reads the bid, sell reads the ask, anything else their mean. `expMS` is the accepted price age: `PriceExpireMS` (60000 by default) is the default and `PriceStrictExpireMS` (10000) is for callers that decide on the price. Check that the result is positive before use. `RefreshLatestPriceAt` accesses the network and must not replace replay prices; `exchange` is the data venue of the instrument's market (`rt.MarketOf(ins).DataExchange()`). Strategies can read the current s.Env or DataEvent in their K-line callback.
 
 ## Scheduler
 

@@ -2,6 +2,8 @@
 
 `opt` provides time-series backtesting, hyperparameter/rolling optimization, and report tools. Unified entry separately assembles factor/mixed `backtest`; these time-series optimization APIs do not search factor parameters. See [backtesting](../guide/backtest.md), [optimization](../guide/hyperopt.md), and [rolling backtests](../guide/roll_btopt.md) for CLI use.
 
+This page documents host/engine API. It is outside the [stable import set](../guide/strat_custom.md#sdk_imports) for strategies and its signatures may change between versions; strategy code depends only on the stable set.
+
 ## Backtest instances
 
 ```go
@@ -53,16 +55,16 @@ These entries require a Snapshot and isolated factory: `NewTrialRunner(factory, 
 | `AnnualDays` / `annualDays` | Annualisation factor of Sharpe/Sortino (daily observations per year), computed by `metrics.AnnualFactor(endMS, cals...)` (`opt/metrics`) from the calendars of the traded instruments: 365 for round-the-clock markets, the trading days per year otherwise |
 | `UlcerIndex`, `UlcerPerformanceIndex` | Pointer metrics; may be null when undefined |
 | `DailyEquity` / `dailyEquity` | `[UTC day-end milliseconds, equity]`, daily without decimation |
-| `DailyReturns` / `dailyReturns` | `[UTC day-end milliseconds, return]` between consecutive closes on the observation days (the dates `annualDays` counts); `metrics.MeasuresByReturns(returns, annualDays)` computes Sharpe/Sortino with the given annualisation factor |
+| `DailyReturns` / `dailyReturns` | `[UTC day-end milliseconds, return]` between consecutive closes on the observation days (the dates `annualDays` counts); `metrics.MeasuresByReturns(returns, annualDays) (sharpe, sortino float64, err error)` (`opt/metrics`) computes Sharpe/Sortino with the given annualisation factor |
 | `FeeBreakdown` / `feeBreakdown` | Fees by `commission/tax/transfer/exchange/other/unitemised` in the base currency with per-trading-day `daily[]`; they add up to `totFee` |
 | `GapExits`, `DelistExits` | Data-gap/delisting forced-exit counts |
 | `GapExitPnlShare`, `DelistExitPnlShare` | Absolute profit sum for those exits divided by all orders' absolute profit sum |
 | `FXUnavailable` / `fxUnavailable` | Settlement currencies without an FX rate to the base currency; their orders are excluded from the money totals (`TotProfit`, `TotFee`, `TotCost`), so a non-empty list marks the report as incomplete |
-| `RejectCounts` / `rejectCounts` | Orders the ledger refused, counted by reason code |
+| `RejectCounts` / `rejectCounts` | Refused entries/exits counted by reason code; the keys come from the closed list `rule.RejectCodes() []rule.RejectCode` (`market/rule`; `RejectCode{Code, Layer}` with `Layer` one of `rule`/`sizing`/`ledger`/`roll`), of which `strat.Reject*`, `ledger.Reject*` and the roll codes are aliases; the reason table is in the [reports guide](../guide/reports.md) |
 | `FundShortage` / `fundShortage` | Failed margin top-ups and rejected/reduced entries; omitted when there were none |
 | `Liquidated` and related fields | Optional liquidation/bankruptcy evidence; see [backtesting](../guide/backtest.md) |
 
-`PlotData` includes `Labels`, `OdNum`, `JobNum`, `Real`, `Available`, `Profit`, `UnrealizedPOL`, `WithDraw`, and `More`. `RowPart` holds grouped order counts, profit, cost, risk metrics and the group's `FXUnavailable`. `Orders` is `[]*ormo.InOutOrder` and is not serialized to JSON.
+`PlotData` includes `Labels`, `OdNum`, `JobNum`, `Real`, `Available`, `Profit`, `UnrealizedPOL`, `WithDraw`, and `More`. `RowPart` (`opt/report`) holds grouped order counts, profit, cost, risk metrics and the group's `FXUnavailable`. `Orders` is `[]*ormo.InOutOrder` and is not serialized to JSON.
 
 `BTResult.Score()` uses total profit percentage and displayed drawdown; optimization `loss` is its negative. Ordinary backtests return an error and nonzero command exit if `detail.json` cannot be written. Missing output is not success. Liquidation ends normally with a result, so exit code alone does not establish profitability.
 

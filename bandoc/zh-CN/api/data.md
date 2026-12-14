@@ -2,6 +2,8 @@
 
 `data` 负责历史回放、实时采集、订阅需求与数据源生命周期，按职责拆成子包：`data/source`（`DataSource`、目录与内置源，自定义数据的扩展点）、根包 `data`（`RuntimeDeps`、feeder 核心 `SeriesFeeder`/`DBSeriesFeeder`/`TfSeriesLoader`/`FeederSet`、`BarWindowCache`、`QuerySeries`）、`data/replay`（`HistProvider`、`HistSeriesFeeder`、逐笔回放）、`data/live`（`LiveProvider`、`SeriesWatcher`、订阅安装）、`data/spider`（`LiveSpider`、`SeriesMsg`/`NotifySeries`）、`data/fundamentals`（基本面同步）、`data/pipeline`（bar 装配）。下文类型名不带包前缀。Provider、Feeder 和 Watcher 统一传递 `orm.DataSeries`；默认 K 线和扩展字段都在 `Values map[string]any` 中。`FnDataSeries` 与 `FuncEnvEnd` 均为 `func(*orm.DataSeries)`。
 
+本页属于宿主/引擎 API，不在[策略稳定 import 集合](../guide/strat_custom.md#sdk_imports)内，签名可能随版本调整；策略代码只依赖稳定集合。
+
 ## 通用时序数据
 
 ### DataSource 与 DataSink
@@ -101,7 +103,7 @@ Provider、Feeder 和 Watcher 的构造器只接收 `*data.RuntimeDeps`，返回
 
 ## Spider 与 Watcher
 
-`LiveSpider` 为每个（行情场所，场所市场类型）管理一个 `Miner`，负责采集、存储与广播。当前消息为 `NotifySeries{TFSecs, Interval, Rows []*orm.DataSeries}`；`SeriesMsg` 嵌入它并增加 `ExgName/Market/Pair/Sid`：`ExgName`、`Market` 是行情场所 id 与场所市场类型，`Sid` 是该品种的 sid（0 表示尚未解析）。存储任务是 `SaveSeries`。
+`LiveSpider` 为每个（行情场所，场所市场类型）管理一个 `Miner`，负责采集、存储与广播。当前消息为 `NotifySeries{TFSecs, Interval, Rows []*orm.DataSeries}`；`SeriesMsg` 嵌入它并增加 `Sid/Market/Stream`：`Sid` 是该品种的 sid（消费者据此解析品种），`Market` 是品种所属市场的标签（不属于任何市场时为空），`Stream` 是消息来源的 spider 流（`"ohlcv"` 为 spider 自身周期的已收盘源 K 线，由实时接入转成 feeder 的 bar；其他或为空按原样投递）。存储任务是 `SaveSeries`。
 
 `NewSeriesWatcher(deps, addr)` 创建所属任务的 TCP 客户端，`OnDataMsg func(*SeriesMsg)` 接收序列。`WatchJobs(exgName, marketType, jobType string, jobs ...WatchJob)` 订阅，`WatchJob{Ins, Symbol, TimeFrame, Since}` 以 `Ins` 指明品种：每个 job 按其品种所在市场的行情场所和场所市场类型订阅，一个任务可同时订阅多个市场；`exgName`/`marketType` 留空即按 job 确定，给出时与之不符的 job 被拒绝。`UnWatchJobs(exgName, marketType, jobType string, sids []int32)` 取消。Spider/Watcher 通过 BanIO 发送完整 Rows；网络 payload 使用 JSON，不能据此保证 map 内整数宽度或自定义 Go 类型自动往返，严格类型源必须有 schema 和解码校验。
 

@@ -2,6 +2,8 @@
 
 `data` manages historical replay, live ingestion, subscription requirements, and source lifecycles, split into sub-packages by responsibility: `data/source` (`DataSource`, the catalog and built-in sources: the extension point for custom data), the root `data` (`RuntimeDeps`, the feeder core `SeriesFeeder`/`DBSeriesFeeder`/`TfSeriesLoader`/`FeederSet`, `BarWindowCache`, `QuerySeries`), `data/replay` (`HistProvider`, `HistSeriesFeeder`, trade replay), `data/live` (`LiveProvider`, `SeriesWatcher`, subscription installation), `data/spider` (`LiveSpider`, `SeriesMsg`/`NotifySeries`), `data/fundamentals` (fundamentals sync) and `data/pipeline` (bar assembly). Type names below carry no package prefix. Providers, feeders, and watchers carry `orm.DataSeries`; both standard K-line fields and extension fields use `Values map[string]any`. `FnDataSeries` and `FuncEnvEnd` are `func(*orm.DataSeries)`.
 
+This page documents host/engine API. It is outside the [stable import set](../guide/strat_custom.md#sdk_imports) for strategies and its signatures may change between versions; strategy code depends only on the stable set.
+
 ## Generic Time-Series Data
 
 ### DataSource and DataSink
@@ -101,7 +103,7 @@ Built-in K-lines read the smallest physical period and aggregate derived periods
 
 ## Spider and Watcher
 
-`LiveSpider` manages one `Miner` per (data venue, venue market type), collecting, storing, and broadcasting data. The current message is `NotifySeries{TFSecs, Interval, Rows []*orm.DataSeries}`; `SeriesMsg` embeds it and adds `ExgName/Market/Pair/Sid`: `ExgName` and `Market` are the data venue id and the venue market type, and `Sid` is the instrument's sid (0 = not resolved yet). The storage task is `SaveSeries`.
+`LiveSpider` manages one `Miner` per (data venue, venue market type), collecting, storing, and broadcasting data. The current message is `NotifySeries{TFSecs, Interval, Rows []*orm.DataSeries}`; `SeriesMsg` embeds it and adds `Sid/Market/Stream`: `Sid` is the instrument's sid (consumers resolve the instrument from it), `Market` is the label of the instrument's market (empty outside every market), and `Stream` is the spider stream the message came from (`"ohlcv"` carries closed source bars of the spider's own timeframe, which live ingestion turns into feeder bars; anything else or empty is delivered as is). The storage task is `SaveSeries`.
 
 `NewSeriesWatcher(deps, addr)` creates the task's TCP client, with `OnDataMsg func(*SeriesMsg)` receiving series. `WatchJobs(exgName, marketType, jobType string, jobs ...WatchJob)` subscribes; `WatchJob{Ins, Symbol, TimeFrame, Since}` names the instrument with `Ins`: every job is subscribed with the data venue and venue market type of the market that serves its instrument, so one task can watch several markets. Leave `exgName`/`marketType` empty to decide per job; when given, a job of another identity is rejected. `UnWatchJobs(exgName, marketType, jobType string, sids []int32)` cancels them. Spider/Watcher send complete Rows through BanIO. Network payloads use JSON, which does not guarantee integer widths or arbitrary Go types inside maps survive automatically. Strictly typed sources need a schema and decode validation.
 

@@ -2,6 +2,8 @@
 
 通知和远程控制通过每个 Runtime 的 channel.Session 绑定任务，避免通知频道、订单管理器、钱包或语言配置跨任务串用。
 
+本页属于宿主/引擎 API，不在[策略稳定 import 集合](../guide/strat_custom.md#sdk_imports)内，签名可能随版本调整；策略代码只依赖稳定集合。
+
 ## Session
 
 `NewSession(snapshot *config.Spec, accounts map[string]*config.AccountConfig) *Session` 根据配置快照和执行账户创建会话。`Core`、`Clock`、`Orders`、`Wallets` 字段必须绑定同一任务；通知消息和远程命令使用这些实例依赖。

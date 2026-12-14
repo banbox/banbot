@@ -2,6 +2,8 @@
 
 web 是 HTTP 装配入口，不拥有另一套策略引擎或账户模型。开发回测和实时监控使用不同 typed dependencies 与生命周期。
 
+本页属于宿主/引擎 API，不在[策略稳定 import 集合](../guide/strat_custom.md#sdk_imports)内，签名可能随版本调整；策略代码只依赖稳定集合。
+
 ## 开发界面
 
 `web.NewDevCommandWithFactory(factory DevServerFactory)` 将 entry 提供的 server factory 注入命令；`web.NewCommand(factories...)` 与 `web.RunDev(args, factories...)` 是对应的命令与执行入口。`DevServerFactory` 即 `web/dev.ServerFactory`：`func(*dev.CmdArgs) (*dev.DevServer, func(), error)`，由 entry 创建 Runtime 与会话并返回 cleanup。`dev.NewDevServer(dev.DevDeps)` 接收 `Data *data.RuntimeDeps`、配置路径、数据维护执行器和回测预检函数。临时数据工具任务使用自己的状态，外部依赖按借用合同释放。
