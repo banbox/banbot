@@ -173,7 +173,7 @@ bt_no_kline_download: true
 
 `bt_compat: v0.9` 复现 v0.9.7 的回测，一次打开三项：`bt_legacy_exit_price`（出场按未取整的模拟成交价入账；v0.9.x 只把入场价取整到价格 tick，默认出场也取整）、`bt_legacy_open_equity`（权益曲线按“余额 + 各未平订单利润”计，重复扣除一次未平订单的入场费；默认用账本权益）、`bt_legacy_stability`（`detail.json` 的 `stability` 沿用 v0.9.x 的归一化系数笔误）。显式写出的单项键优先于预设，例如 `bt_compat: v0.9` 加 `bt_legacy_exit_price: false` 只保留其余两项。
 
-v0.9.7 的默认值已经包含 hash 同 bar 顺序、新鲜权益、双边对称近似资金费和当前的 bar 内价格路径，所以预设**不**打开 `bt_legacy_intrabar`（v0.4.2 之前的更早路径）、`bt_legacy_order_metrics`、`bt_legacy_approx_funding`、`bt_bar_order: symbol`、`bt_fresh_equity: false`；这些键只用于复现更早的版本，需要时单独设置。已知残余差异：资金占用统计 `maxFundOccup`/`maxOccupForPair` 与 v0.9.7 相差约 1%（可用资金口径不同）。`bt_legacy_wallet_price` 已无效果，只为让旧配置可读。
+v0.9.7 的默认值已经包含 hash 同 bar 顺序、新鲜权益、双边对称近似资金费和当前的 bar 内价格路径，所以预设**不**打开 `bt_legacy_intrabar`（v0.4.2 之前的更早路径）、`bt_legacy_order_metrics`、`bt_legacy_approx_funding`、`bt_bar_order: symbol`、`bt_fresh_equity: false`；这些键只用于复现更早的版本，需要时单独设置。已知残余差异（无开关）：资金占用统计 `maxFundOccup`/`maxOccupForPair` 与 v0.9.7 相差约 1%（探针用例 0.87%）。新引擎的可用资金是“账户权益 − 按标记价的保证金”；v0.9.7 的可用资金是旧钱包的 `Available`，保证金每根 bar 重算，并先用未实现盈亏充当保证金、亏损时还会追加保证金，这是旧钱包内部状态的副产物，无法在新引擎里不重写旧钱包而复现，因此不提供开关。订单、权益曲线和其余汇总指标不受影响。`bt_legacy_wallet_price` 已无效果，只为让旧配置可读。
 
 没有开关的差异（稳定遍历顺序、爆仓以 0 结束、资金费截止到回测结束、带日期的交易规则等）不会被预设撤销；`bt_rules_before_first: earliest` 可近似旧版单一规则。完整的开关与各 `BtFeatureLevel` 差异清单见项目文档 `doc/project/01_foundation.md`。旧版的 `orders.gob`、`detail.json` 和配置快照可被新版直接读取。
 

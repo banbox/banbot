@@ -472,7 +472,7 @@ Runtime 路径不读取下列状态；它们服务于无 Runtime 的命令行维
 
 `bt_bar_order_seed` 不是旧引擎开关：它是 hash 顺序的盐（默认 0，v0.9.7 同）。`bt_strict`、`bt_no_kline_download`、`historical_coverage` 控制重放覆盖而不改变撮合结果；`bt_legacy_order_metrics` 需要它们同时打开。
 
-已知残余差异：`maxFundOccup`/`maxOccupForPair`（资金占用统计，`MaxReal − 可用资金`）与 v0.9.7 相差约 1%：旧钱包的可用资金是“余额 − 冻结成本”，账本的 `FreeFunds` 是“权益 − 按标记价的保证金”，两者对未平仓浮盈和保证金标价的处理不同，与成交价无关，未提供开关。
+已知残余差异（无开关）：`maxFundOccup`/`maxOccupForPair` 以“回撤中的某根 bar 上 `MaxReal − 可用资金`”取最大值，权益口径已由 `bt_legacy_open_equity` 对齐，剩下的差在“可用资金”。新引擎取账本 `AccountLedger.FreeFunds`：账户权益（含浮盈）− Σ(按标记价的保证金 + 挂单占用)，这是通用的“权益减已用保证金”定义，也是新引擎的正确口径。v0.9.7 取 `ItemWallet.Available`：保证金每根 bar 按标记价重算（`updateOdsView`→`setMargin`），并优先用未实现盈亏充当保证金（`UsedUPol`，且只抵一次），亏损单还会触发追加保证金（`MarginWithLossTopUp`）；它是旧钱包可变状态的副产物，无法由账本状态推出，复现等于重新实现整个旧钱包。试过“余额 − 入场价保证金”和“账本值 − 浮盈”两种近似，探针用例上都比账本值离旧值更远（旧 371.46；账本 374.70；两种近似 380.4 与 383.1），故不提供开关，作为残余差异保留（探针用例上约 0.87%，只影响这两项统计，不影响订单、权益曲线与其余指标）。
 
 每个 BtFeatureLevel 对旧结果的影响与恢复方式（级别 → 与引入该级别之前的版本的差异 → 恢复手段）。v0.9.7 已带有 1–15 级的默认行为，所以这些单项键复现的是 v0.9.7 之前的版本，不属于 `bt_compat`；16 级起的新增（17、18）才是相对 v0.9.7 的变化：
 
