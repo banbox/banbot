@@ -128,6 +128,120 @@ var reachGated = map[string]string{
 	"strat.JobEngine": "returned only by strat.Kernel, which requires the unforgeable strathooks.Token; the zero value holds no job",
 }
 
+// Besides the deny list of types, a value strategy code obtains must not CARRY a credential: an exported field,
+// or a method result, that is named like one (token, secret, password, API key ...) and holds text or bytes, or
+// whose type is named like one. The engine holds such values (the caller's API token, venue keys, channel
+// secrets); author code gets the facts it needs without them. A finding reads "<member> -> credential".
+const (
+	credentialFinding = "credential"
+	credentialWhy     = "named or typed like a credential (token, secret, password, API key): strategy code must not obtain it"
+)
+
+// credentialWords are the lower-case words that name a credential; credentialPairs are two-word names.
+var (
+	credentialWords = []string{"token", "tokens", "secret", "secrets", "password", "passwd", "pwd", "passphrase", "credential", "credentials", "apikey", "privkey",
+		"dsn", "jwt", "bearer", "cookie", "cookies", "authorization"}
+	credentialPairs = [][2]string{{"api", "key"}, {"private", "key"}, {"access", "key"}, {"auth", "key"}, {"signing", "key"}}
+)
+
+// nameWords splits an identifier into lower-case words: APIKey -> api key, accessToken -> access token,
+// api_secret -> api secret.
+func nameWords(name string) []string {
+	var words []string
+	runes := []rune(name)
+	start := 0
+	flush := func(end int) {
+		if end > start {
+			words = append(words, strings.ToLower(string(runes[start:end])))
+		}
+		start = end
+	}
+	upper := func(r rune) bool { return r >= 'A' && r <= 'Z' }
+	lower := func(r rune) bool { return r >= 'a' && r <= 'z' }
+	for i, r := range runes {
+		switch {
+		case r == '_':
+			flush(i)
+			start = i + 1
+		case i > 0 && upper(r) && lower(runes[i-1]):
+			flush(i)
+		case i > 0 && i+1 < len(runes) && upper(r) && upper(runes[i-1]) && lower(runes[i+1]):
+			flush(i)
+		}
+	}
+	flush(len(runes))
+	return words
+}
+
+// credentialName reports whether an identifier names a credential.
+func credentialName(name string) bool {
+	words := nameWords(name)
+	for i, word := range words {
+		if slices.Contains(credentialWords, word) {
+			return true
+		}
+		for _, pair := range credentialPairs {
+			if word == pair[0] && i+1 < len(words) && (words[i+1] == pair[1] || words[i+1] == pair[1]+"s") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// carriesText reports whether a value of type t can hold a credential by itself: text or bytes, directly or in a
+// container. Counters, flags and durations named after a token are not credentials.
+func carriesText(t types.Type) bool {
+	switch u := types.Unalias(t).Underlying().(type) {
+	case *types.Basic:
+		return u.Info()&types.IsString != 0
+	case *types.Pointer:
+		return carriesText(u.Elem())
+	case *types.Slice:
+		if b, ok := u.Elem().Underlying().(*types.Basic); ok && b.Kind() == types.Byte {
+			return true
+		}
+		return carriesText(u.Elem())
+	case *types.Array:
+		return carriesText(u.Elem())
+	case *types.Map:
+		return carriesText(u.Elem())
+	case *types.Interface:
+		return true
+	}
+	return false
+}
+
+// credentialType reports whether t is (a pointer to or a container of) a named type that is named like a credential.
+func credentialType(t types.Type) bool {
+	switch u := types.Unalias(t).(type) {
+	case *types.Named:
+		return u.Obj().Pkg() != nil && credentialName(u.Obj().Name())
+	case *types.Pointer:
+		return credentialType(u.Elem())
+	case *types.Slice:
+		return credentialType(u.Elem())
+	case *types.Map:
+		return credentialType(u.Elem())
+	}
+	return false
+}
+
+// credentialMember reports whether a field of the given name and type carries a credential.
+func credentialMember(name string, t types.Type) bool {
+	return credentialType(t) || credentialName(name) && carriesText(t)
+}
+
+// credentialResult reports whether a method of the given name yields a credential.
+func credentialResult(name string, s *types.Signature) bool {
+	for v := range s.Results().Variables() {
+		if credentialMember(name, v.Type()) {
+			return true
+		}
+	}
+	return false
+}
+
 func (r reachRule) matches(module string, obj *types.TypeName) bool {
 	if obj.Pkg() == nil {
 		return false
@@ -258,6 +372,10 @@ func (w *reachWalker) fieldsOf(u types.Type, label string, _ types.Type) {
 	switch u := u.(type) {
 	case *types.Struct:
 		for f := range u.Fields() {
+			if f.Exported() && credentialMember(f.Name(), f.Type()) {
+				w.findings[label+"."+f.Name()+" -> "+credentialFinding] = credentialWhy
+				continue
+			}
 			if f.Exported() || f.Embedded() && exportedEmbedded(f) {
 				w.value(f.Type(), label+"."+f.Name())
 			}
@@ -279,6 +397,10 @@ func exportedEmbedded(f *types.Var) bool {
 func (w *reachWalker) ifaceMethods(it *types.Interface, label string) {
 	for m := range it.Methods() {
 		if m.Exported() {
+			if credentialResult(m.Name(), m.Type().(*types.Signature)) {
+				w.findings[label+"."+m.Name()+" -> "+credentialFinding] = credentialWhy
+				continue
+			}
 			w.callable(m.Type().(*types.Signature), label+"."+m.Name(), true)
 		}
 	}
@@ -292,6 +414,11 @@ func (w *reachWalker) methods(n *types.Named, label string) {
 	for sel := range types.NewMethodSet(types.NewPointer(n)).Methods() {
 		m := sel.Obj().(*types.Func)
 		if !m.Exported() {
+			continue
+		}
+		if w.seen[n.Obj()] && credentialResult(m.Name(), m.Type().(*types.Signature)) {
+			// only on a value strategy code obtained: the methods of a root type run on what the author put in
+			w.findings[label+"."+m.Name()+" -> "+credentialFinding] = credentialWhy
 			continue
 		}
 		w.callable(m.Type().(*types.Signature), label+"."+m.Name(), false)
@@ -606,6 +733,9 @@ func TestReachWalkerFindsEveryShape(t *testing.T) {
 		"sdk.WithCallback -> db.Pool",
 		"sdk.Inner.Pool -> db.Pool",
 		"sdk.Leaked -> sdk.Kernel",
+		"sdk.Caller.Token -> " + credentialFinding,
+		"sdk.Caller.Session -> " + credentialFinding,
+		"sdk.Caller.Password -> " + credentialFinding,
 	}
 	var got []string
 	for k := range w.findings {
@@ -618,7 +748,8 @@ func TestReachWalkerFindsEveryShape(t *testing.T) {
 		}
 	}
 	for _, k := range got {
-		if strings.Contains(k, "Hidden") || strings.Contains(k, "NewKernel") || strings.Contains(k, "Kernel.Conn") || strings.Contains(k, "Safe") {
+		if strings.Contains(k, "Hidden") || strings.Contains(k, "NewKernel") || strings.Contains(k, "Kernel.Conn") || strings.Contains(k, "Safe") ||
+			strings.Contains(k, "Caller.User") || strings.Contains(k, "TokenNum") || strings.Contains(k, "APIKey.ID") {
 			t.Errorf("the walker reported a clean shape: %q", k)
 		}
 	}
@@ -690,5 +821,20 @@ func TestReachGuardRejectsStreamHandles(t *testing.T) {
 	}
 	if !found {
 		t.Errorf("the walker did not report the write handle of optimize.Printer; findings: %v", w.findings)
+	}
+}
+
+// The credential rule goes by words, so a name that only contains the letters is not one.
+func TestCredentialNames(t *testing.T) {
+	for _, name := range []string{"Token", "AccessToken", "APIKey", "ApiKey", "api_secret", "APISecret", "Password", "Pwd", "PrivateKey",
+		"Credentials", "BotToken", "SecretValues", "DSN", "Authorization"} {
+		if !credentialName(name) {
+			t.Errorf("%s is a credential name", name)
+		}
+	}
+	for _, name := range []string{"User", "Key", "Tokenizer", "Secretary", "Keys", "JobKey", "StreamKey", "Roles", "Passed", "APIVersion"} {
+		if credentialName(name) {
+			t.Errorf("%s is not a credential name", name)
+		}
 	}
 }

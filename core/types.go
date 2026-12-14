@@ -63,14 +63,6 @@ type Param struct {
 	edgeY float64 // Calculate cache of normal distribution edge y 计算正态分布边缘y的缓存
 }
 
-type ApiClient struct {
-	IP        string
-	UserAgent string
-	User      string
-	AccRoles  map[string]string
-	Token     string
-}
-
 type TimeValueRange struct {
 	StartMS    int64   `json:"startMS"`
 	StopMS     int64   `json:"stopMS"`

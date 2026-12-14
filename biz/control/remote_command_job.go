@@ -10,7 +10,6 @@ import (
 
 	"github.com/banbox/banbot/biz"
 	accountpkg "github.com/banbox/banbot/biz/account"
-	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg/errs"
 )
@@ -246,7 +245,7 @@ func (s *RemoteCommandService) applyRemoteJobParams(cmd RemoteCommand, state *re
 			return err
 		}
 	}
-	if err := callback(&core.ApiClient{User: cmd.Actor}, payload, scope); err != nil {
+	if err := callback(&strat.ApiCaller{User: cmd.Actor}, payload, scope); err != nil {
 		return errs.NewMsg(errs.CodeParamInvalid, "strategy rejected live parameters: %v", err)
 	}
 	if payload["applied"] != true {

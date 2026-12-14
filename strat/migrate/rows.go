@@ -27,7 +27,7 @@ func Rules() []RuleInfo {
 		{RuleOnPairInfos, "OnPairInfos -> OnDataSubs"},
 		{RuleWsSubs, "Spec WsSubs -> OnDataSubs"},
 		{RuleCheckExit, "OnCheckExit returns []strat.Opt"},
-		{RulePackageMoves, "btime session helpers -> calendar, biz.ProcessJobOrders -> orders, entry.RunCmd -> cli.RunCmd, dissolved utils symbols, StratMake -> RegisterStrategy, core.LiveMode -> job.IsLive()"},
+		{RulePackageMoves, "btime session helpers -> calendar, biz.ProcessJobOrders -> orders, entry.RunCmd -> cli.RunCmd, dissolved utils symbols, StratMake -> RegisterStrategy, core.LiveMode -> job.IsLive(), core.ApiClient -> strat.ApiCaller"},
 		{RuleDataSubFields, "strat.DataSub{ExSymbol: x} -> Ins"},
 		{RuleManualSite, "sites a human must change; reported with file:line"},
 		{RuleOutsideSet, "names outside the stable import set that remain after migration; reported with file:line"},

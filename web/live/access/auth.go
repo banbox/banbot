@@ -117,7 +117,7 @@ func (h *Access) postStratCall(c *fiber.Ctx) error {
 	if token == "" {
 		return fiber.NewError(fiber.StatusBadRequest, "token required")
 	}
-	user, clientIP, err := h.authenticateStratToken(c, token)
+	user, _, err := h.authenticateStratToken(c, token)
 	if err != nil {
 		return err
 	}
@@ -132,21 +132,27 @@ func (h *Access) postStratCall(c *fiber.Ctx) error {
 	if strategy == "" {
 		return fiber.NewError(fiber.StatusBadRequest, "strategy required")
 	}
-	client := &core.ApiClient{
-		IP:        clientIP,
-		UserAgent: c.Get("User-Agent"),
-		User:      user.Username,
-		AccRoles:  roles,
-		Token:     token,
-	}
-	jobs, stg := h.stratJobsByAccount(client.AccRoles, strategy)
+	jobs, stg := h.stratJobsByAccount(roles, strategy)
 	if stg == nil {
 		return fiber.NewError(fiber.StatusBadRequest, "no job running with strategy: "+strategy)
 	}
 	if stg.OnPostApi == nil {
 		return fiber.NewError(fiber.StatusBadRequest, "OnPostApi not implement for strategy: "+strategy)
 	}
-	return h.runOnPostApi(stg, client, req, jobs, strategy)
+	return h.runOnPostApi(stg, stratCaller(user.Username, roles, jobs), req, jobs, strategy)
+}
+
+// stratCaller is what a strategy learns about the caller of its OnPostApi callback: the user name and the role on
+// each account whose jobs the callback receives. The token, the client address and the roles on other accounts
+// stay here.
+func stratCaller(user string, roles map[string]string, jobs map[string]map[string]*strat.StratJob) *strat.ApiCaller {
+	caller := &strat.ApiCaller{User: user, Roles: make(map[string]string, len(jobs))}
+	for account := range jobs {
+		if role, ok := roles[account]; ok {
+			caller.Roles[account] = role
+		}
+	}
+	return caller
 }
 
 // authenticateStratToken applies the strat_call rate limit and matches the token against the API users.
@@ -246,14 +252,14 @@ func (h *Access) refreshStratLatestPrices(jobs map[string]map[string]*strat.Stra
 }
 
 // runOnPostApi invokes the strategy's OnPostApi hook and, when it succeeds, processes the orders of every job.
-func (h *Access) runOnPostApi(stg *strat.TradeStrat, client *core.ApiClient, req map[string]interface{}, jobs map[string]map[string]*strat.StratJob, strategy string) error {
+func (h *Access) runOnPostApi(stg *strat.TradeStrat, caller *strat.ApiCaller, req map[string]interface{}, jobs map[string]map[string]*strat.StratJob, strategy string) error {
 	if h.Deps.Core == nil || h.Deps.Market == nil || h.Deps.Market.Prices == nil || h.Deps.Markets.Len() == 0 {
 		return errs.NewMsg(core.ErrBadConfig, "runtime core, prices, and markets are required")
 	}
 	if h.Deps.Core.IsLive() {
 		h.refreshStratLatestPrices(jobs)
 	}
-	err_ := stg.OnPostApi(client, req, jobs)
+	err_ := stg.OnPostApi(caller, req, jobs)
 	if err_ != nil {
 		log.Warn("OnPostApi fail", zap.String("strategy", strategy), zap.Any("msg", req), zap.Error(err_))
 		return err_

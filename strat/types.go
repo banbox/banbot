@@ -20,7 +20,24 @@ import (
 type CalcDDExitRate func(s *StratJob, od *ormo.InOutOrder, maxChg float64) float64
 type PickTimeFrameFunc func(symbol string, tfScores []*core.TfScore) string
 type FnOdChange func(acc string, od *ormo.InOutOrder, evt int)
-type FnOnPostApi func(client *core.ApiClient, msg map[string]interface{}, jobs map[string]map[string]*StratJob) error
+
+// ApiCaller is who invoked a strategy's OnPostApi callback: the facts a strategy may base a decision or an audit
+// line on. It carries no credential (the API token of the call stays in the web layer) and nothing about accounts
+// the call does not address.
+type ApiCaller struct {
+	// User is the authenticated API user of a POST /api/strat_call, or the actor of a dashboard / MCP command that
+	// updates the job's parameters.
+	User string
+	// Roles is the caller's role (trade or admin) on each account of the jobs passed to the callback: account ->
+	// role. A role the user holds on another account is not listed. It is the callback's own copy, and empty for a
+	// command that names only its actor.
+	Roles map[string]string
+}
+
+// FnOnPostApi handles a POST /api/strat_call addressed to the strategy (and the parameter updates of a dashboard
+// or MCP command): msg is the request body without the token, jobs are the running jobs of the strategy on the
+// accounts the caller may trade, account -> "symbol_timeframe" -> job.
+type FnOnPostApi func(caller *ApiCaller, msg map[string]interface{}, jobs map[string]map[string]*StratJob) error
 
 // Warms lists the timeframes to warm per instrument: sid -> timeframe -> bars.
 type Warms map[int32]map[string]int

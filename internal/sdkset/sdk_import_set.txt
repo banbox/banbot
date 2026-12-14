@@ -1684,6 +1684,7 @@ strat method TradeStrat.WriteOutput
 strat method Warms.Update
 strat type AccountBridge
 strat type AccountMetrics
+strat type ApiCaller
 strat type BarHistory
 strat type BatchMap
 strat type BatchRebalanceAction

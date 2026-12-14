@@ -2,7 +2,6 @@ package ma
 
 import (
 	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg/log"
 	"github.com/banbox/banexg/utils"
@@ -31,7 +30,7 @@ func PostApi(p *config.RunPolicyConfig) *strat.TradeStrat {
 			OnData: func(_ *strat.StratJob, _ *strat.DataEvent) {
 				// do nothing
 			},
-			OnPostApi: func(client *core.ApiClient, msg map[string]interface{}, jobs map[string]map[string]*strat.StratJob) error {
+			OnPostApi: func(client *strat.ApiCaller, msg map[string]interface{}, jobs map[string]map[string]*strat.StratJob) error {
 				action := utils.PopMapVal(msg, "action", "")
 				for acc, pairMap := range jobs {
 					for pairTF, job := range pairMap {

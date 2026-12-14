@@ -97,11 +97,12 @@ func importBase(spec *ast.ImportSpec) string {
 	return path.Base(pth)
 }
 
-// packageSelector handles `pkg.Name` for the moved and removed package-level identifiers.
+// packageSelector handles `pkg.Name` for the moved and removed package-level identifiers, and the fields of the
+// value whose type moved with them (the caller parameter of OnPostApi).
 func (p *pass) packageSelector(x *ast.SelectorExpr, parent ast.Node, stack []ast.Node) bool {
 	pkg := p.pkgOf(x.X)
 	if pkg == "" {
-		return false
+		return p.apiCallerField(x)
 	}
 	name := x.Sel.Name
 	switch pkg {
@@ -130,6 +131,11 @@ func (p *pass) packageSelector(x *ast.SelectorExpr, parent ast.Node, stack []ast
 		p.skip(RuleManualSite, x.Pos(), "exg."+name+": the process-wide exchange is gone: use s.Ins and s.Facts().Rules() for market facts")
 		return true
 	case corePath:
+		if name == "ApiClient" {
+			// the caller record of OnPostApi: the author-facing type without the token
+			p.replace(RulePackageMoves, x.Pos(), x.End(), p.sel("ApiCaller"))
+			return true
+		}
 		if name == "LiveMode" {
 			if job := p.enclosingJob(); job != "" {
 				if p.replace(RulePackageMoves, x.Pos(), x.End(), job+".IsLive()") {
@@ -188,6 +194,65 @@ func (p *pass) enclosingJob() string {
 		}
 	}
 	return ""
+}
+
+// apiCallerGone are the fields of the old core.ApiClient that strat.ApiCaller does not carry.
+var apiCallerGone = map[string]string{
+	"Token":     "strat.ApiCaller carries no token: the API token of the call stays in the web layer; identify the caller by User",
+	"IP":        "strat.ApiCaller carries no client address: restrict callers with api_server allow_ips / the user's allow_ips",
+	"UserAgent": "strat.ApiCaller carries no client user agent",
+}
+
+// apiCallerField handles `client.Field` where client is the caller parameter of OnPostApi: AccRoles is renamed,
+// the fields that are gone are reported.
+func (p *pass) apiCallerField(x *ast.SelectorExpr) bool {
+	name, ok := x.X.(*ast.Ident)
+	if !ok || !p.isApiClientParam(name.Name) {
+		return false
+	}
+	switch field := x.Sel.Name; {
+	case field == "AccRoles":
+		if p.replace(RulePackageMoves, x.Sel.Pos(), x.Sel.End(), "Roles") {
+			p.note(RulePackageMoves, x.Pos(), "AccRoles -> Roles: it lists the caller's role only on the accounts of the jobs passed to the callback")
+		}
+	case apiCallerGone[field] != "":
+		p.skip(RuleManualSite, x.Pos(), name.Name+"."+field+": "+apiCallerGone[field])
+	}
+	return true
+}
+
+// isApiClientParam reports whether name is the caller parameter (*core.ApiClient, *strat.ApiCaller) of an enclosing
+// function.
+func (p *pass) isApiClientParam(name string) bool {
+	for i := len(p.stack) - 1; i >= 0; i-- {
+		var params *ast.FieldList
+		switch f := p.stack[i].(type) {
+		case *ast.FuncLit:
+			params = f.Type.Params
+		case *ast.FuncDecl:
+			params = f.Type.Params
+		default:
+			continue
+		}
+		for _, field := range params.List {
+			star, ok := field.Type.(*ast.StarExpr)
+			if !ok {
+				continue
+			}
+			// the old type, or the new one once the pass that rewrote it has run (the sites of the gone fields
+			// are reported on the migrated file)
+			sel, ok := star.X.(*ast.SelectorExpr)
+			if !ok || !(p.pkgOf(sel.X) == corePath && sel.Sel.Name == "ApiClient" || p.isStrat(star.X, "ApiCaller")) {
+				continue
+			}
+			for _, n := range field.Names {
+				if n.Name == name {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 func isAnchor(name string) bool { _, ok := btimeAnchors[name]; return ok }

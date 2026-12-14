@@ -4784,6 +4784,7 @@
         "AccountMetrics",
         "AddStratGroup",
         "Amount",
+        "ApiCaller",
         "BarHistory",
         "BarPriority",
         "Bars",
@@ -5982,6 +5983,10 @@
         {
           "kind": "type",
           "name": "AccountMetrics"
+        },
+        {
+          "kind": "type",
+          "name": "ApiCaller"
         },
         {
           "kind": "type",

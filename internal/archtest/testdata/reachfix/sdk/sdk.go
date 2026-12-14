@@ -45,3 +45,22 @@ func Leaked() Kernel { return Kernel{} }
 type Hidden struct{ c *db.Conn }
 
 func (h Hidden) Name() string { return "" }
+
+// OnCall hands author code the caller of a request: a field or method that carries a credential is a finding,
+// by its name or by the name of its type.
+func OnCall(cb func(c *Caller)) {}
+
+type Caller struct {
+	User     string
+	Token    string
+	Session  APIKey
+	TokenNum int // a counter is not a credential: only text, bytes and credential-typed values are
+	note     string
+}
+
+type APIKey struct{ ID string }
+
+func (*Caller) Password() string { return "" }
+
+// SafeTokens is clean: the type is a root (a literal holds what the author put in) and nothing yields a value of it.
+type SafeTokens struct{ Token string }
