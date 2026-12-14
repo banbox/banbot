@@ -2,10 +2,8 @@ package tool
 
 import (
 	"fmt"
-	"regexp"
 	"runtime"
 	"runtime/debug"
-	"strconv"
 
 	"github.com/banbox/banbot/cli/cmdkit"
 	"github.com/banbox/banbot/core"
@@ -53,15 +51,12 @@ type BuildInfo struct {
 	VCSModified bool   `json:"vcs_modified"`
 }
 
-var migrationMarker = regexp.MustCompile(`(?m)^-- version (\d+)\s*$`)
-
-// scriptVersions lists the `-- version N` markers of a migration script in order.
-func scriptVersions(ddl string) MigrationScript {
+// scriptVersions lists the versions a backend's embedded migration script defines.
+func scriptVersions(questDB bool) MigrationScript {
 	res := MigrationScript{Versions: []int{}}
-	for _, m := range migrationMarker.FindAllStringSubmatch(ddl, -1) {
-		n, _ := strconv.Atoi(m[1])
-		res.Versions = append(res.Versions, n)
-		res.Latest = max(res.Latest, n)
+	for _, v := range storage.MigrationVersions(questDB) {
+		res.Versions = append(res.Versions, int(v))
+		res.Latest = max(res.Latest, int(v))
 	}
 	return res
 }
@@ -71,7 +66,7 @@ func Version() *VersionInfo {
 	info := &VersionInfo{
 		SchemaVersion: VersionSchemaVersion, Version: core.Version, UIVersion: core.UIVersion,
 		BtFeatureLevel: core.BtFeatureLevel, WireVersion: int(banio.WireVersion), ExecSchema: entry.ExecSchemaVersion,
-		Migrations: MigrationVersions{Postgres: scriptVersions(storage.DdlPgMigrations), QuestDB: scriptVersions(storage.DdlQdbMigrations)},
+		Migrations: MigrationVersions{Postgres: scriptVersions(false), QuestDB: scriptVersions(true)},
 		GoVersion:  runtime.Version(), OS: runtime.GOOS, Arch: runtime.GOARCH,
 	}
 	if bi, ok := debug.ReadBuildInfo(); ok {

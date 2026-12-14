@@ -27,6 +27,7 @@ execution/venue/banexg_adapter.go 1  # wallNow: the venue package's single wall-
 pkg/fsx/file_util.go 1  # zip entry Modified header: the archive file mtime is real time
 internal/lifecycle/journal.go 4  # process lifecycle journal stamps (start, events, stop) of the real process, written for operators and crash forensics
 opt/backtest_lifecycle.go 1  # file mtime of the lifecycle sidecar (os.Chtimes must make it newer than the report on disk)
+orm/readmodel/bars.go 1  # Reader.now: the read model describes the stored data as of the real present (end of an open window, freshness of the cached unfinished bar); WithClock injects a clock
 orm/adjust/adj_factor_store.go 1  # wall-clock: valid-until stamp of a purge; storage versions are physical write times, not strategy time
 orm/calendarstore/calendar_store.go 1  # wall-clock: UpdatedMS audit stamp of a stored calendar coverage row
 orm/catalog/backend_catalog_pg.go 3  # wall-clock: instrument version = physical write time in UTC microseconds (kept monotonic with cur.Ver+1), identical across run modes

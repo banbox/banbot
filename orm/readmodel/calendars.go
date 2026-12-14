@@ -2,7 +2,10 @@ package readmodel
 
 import (
 	"context"
+	"fmt"
+	"slices"
 
+	"github.com/banbox/banbot/exg/calendarsync"
 	"github.com/banbox/banbot/orm/calendarstore"
 )
 
@@ -15,6 +18,9 @@ type CalendarInfo struct {
 	ToDay     int32  `json:"to_day"`   // YYYYMMDD, inclusive
 	Source    string `json:"source"`   // provider or template
 	UpdatedMs int64  `json:"updated_ms"`
+	// Schedule is the weekly session template (clock times and breaks) of a template calendar; null for
+	// calendars without one, such as provider calendars.
+	Schedule *Schedule `json:"schedule"`
 }
 
 // SessionSpan is one continuous trading interval, [start_ms, end_ms) in UTC milliseconds.
@@ -29,6 +35,7 @@ type CalendarDay struct {
 	Date     int32         `json:"date"` // YYYYMMDD in the calendar's zone
 	HalfDay  bool          `json:"half_day"`
 	Sessions []SessionSpan `json:"sessions"`
+	Breaks   []SessionSpan `json:"breaks"` // gaps between consecutive sessions of the day, kind "break"; [] when none
 }
 
 // ListCalendars returns the coverage record of every stored calendar, ordered by id.
@@ -39,7 +46,11 @@ func (r *Reader) ListCalendars(ctx context.Context) ([]CalendarInfo, error) {
 	}
 	out := make([]CalendarInfo, 0, len(rows))
 	for _, row := range rows {
-		out = append(out, newCalendarInfo(row.ID, row.TZ, row.From, row.To, row.Source, row.UpdatedMS))
+		info, err := newCalendarInfo(row)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, info)
 	}
 	return out, nil
 }
@@ -53,12 +64,19 @@ func (r *Reader) GetCalendar(ctx context.Context, id string) (*CalendarInfo, err
 	if row == nil {
 		return nil, nil
 	}
-	info := newCalendarInfo(row.ID, row.TZ, row.From, row.To, row.Source, row.UpdatedMS)
+	info, perr := newCalendarInfo(row)
+	if perr != nil {
+		return nil, perr
+	}
 	return &info, nil
 }
 
-func newCalendarInfo(id, tz string, from, to int32, source string, updated int64) CalendarInfo {
-	return CalendarInfo{ID: id, TZ: tz, FromDay: from, ToDay: to, Source: source, UpdatedMs: updated}
+func newCalendarInfo(row *calendarsync.CalendarCoverage) (CalendarInfo, error) {
+	sched, err := ParseSchedule(row.Template)
+	if err != nil {
+		return CalendarInfo{}, fmt.Errorf("calendar %s: %w", row.ID, err)
+	}
+	return CalendarInfo{ID: row.ID, TZ: row.TZ, FromDay: row.From, ToDay: row.To, Source: row.Source, UpdatedMs: row.UpdatedMS, Schedule: sched}, nil
 }
 
 // CalendarDays returns the stored trading days of calendar id with from <= date <= to (YYYYMMDD), ascending.
@@ -72,11 +90,27 @@ func (r *Reader) CalendarDays(ctx context.Context, id string, from, to int32) ([
 	}
 	out := make([]CalendarDay, 0, len(days))
 	for _, day := range days {
-		item := CalendarDay{Date: day.Date, HalfDay: day.HalfDay, Sessions: make([]SessionSpan, 0, len(day.Sessions))}
+		item := CalendarDay{Date: day.Date, HalfDay: day.HalfDay, Sessions: make([]SessionSpan, 0, len(day.Sessions)), Breaks: []SessionSpan{}}
 		for _, s := range day.Sessions {
 			item.Sessions = append(item.Sessions, SessionSpan{Kind: s.Kind, StartMs: s.Start, EndMs: s.End})
 		}
+		item.Breaks = dayBreaks(item.Sessions)
 		out = append(out, item)
 	}
 	return out, nil
+}
+
+// dayBreaks returns the gaps between consecutive sessions of one day (ordered by start), as "break" spans.
+func dayBreaks(sessions []SessionSpan) []SessionSpan {
+	out := []SessionSpan{}
+	sorted := slices.Clone(sessions)
+	slices.SortStableFunc(sorted, func(a, b SessionSpan) int { return int(a.StartMs - b.StartMs) })
+	end := int64(0)
+	for i, s := range sorted {
+		if i > 0 && s.StartMs > end {
+			out = append(out, SessionSpan{Kind: "break", StartMs: end, EndMs: s.StartMs})
+		}
+		end = max(end, s.EndMs)
+	}
+	return out
 }

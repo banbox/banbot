@@ -375,6 +375,35 @@ func getUnFinish(ctx context.Context, sess *storage.Queries, sid int32, timeFram
 	return bar, stopMS, nil
 }
 
+// UnfinishedBar is the bar the live worker last cached for (sid, timeframe) in kline_un / kline_un_q.
+type UnfinishedBar struct {
+	Bar *banexg.Kline
+	// StopMS is the end of the data the bar has seen so far (the last sub-bar it was built from).
+	StopMS int64
+	// ExpireMS is when the cache entry stops being current: the worker rewrites it at least once a minute while
+	// the bar is forming.
+	ExpireMS int64
+}
+
+// ReadUnfinished reads the cached unfinished bar of (sid, timeframe) without computing or writing anything: the
+// engine's own query (getUnFinish) refreshes an expired entry from the smaller timeframes and writes it back,
+// which a read-only reader must not do. It returns nil when no bar is cached.
+func (q Store) ReadUnfinished(ctx context.Context, sid int32, timeFrame string) (*UnfinishedBar, *errs.Error) {
+	q.Queries = q.WithReadContext(ctx)
+	bar, stop, expire, err := q.queryUnfinish(ctx, sid, timeFrame, 0)
+	if err != nil {
+		if storage.IsNotFound(err) {
+			return nil, nil
+		}
+		return nil, storage.NewDbErr(core.ErrDbReadFail, err)
+	}
+	out := &UnfinishedBar{Bar: bar, StopMS: stop}
+	if expire != nil {
+		out.ExpireMS = *expire
+	}
+	return out, nil
+}
+
 func (q Store) queryUnfinish(ctx context.Context, sid int32, timeFrame string, barStartMS int64) (*banexg.Kline, int64, *int64, error) {
 	return q.SeriesBackend().QueryUnfinish(ctx, q.Queries, sid, timeFrame, barStartMS)
 }

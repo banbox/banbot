@@ -154,6 +154,7 @@ The result directory of a time-series backtest contains:
 | File | Content |
 | --- | --- |
 | `detail.json` | All metrics, groups, the equity curve `plots`, `dailyEquity`, and the `annualDays`, `fxUnavailable`, `rejectCounts` of this page |
+| `card.json` | Equity curve preview for task lists, see [card.json](#card_schema) |
 | `orders.csv` | One row per order with the columns `sid, symbol, timeframe, direction, leverage, entAt, entTag, entPrice, entAmount, entCost, entFee, exitAt, exitTag, exitPrice, exitAmount, exitGot, exitFee, maxPftRate, maxDrawDown, profitRate, profit, strategy, funding`; amounts are in the order's settlement currency |
 | `orders.gob` | Binary dump of the orders |
 | `assets.html`, `enters.html` | Asset curve and entry distribution charts |
@@ -167,6 +168,18 @@ The metric table of the text report gains these rows when they apply:
 | `Trading Days / Year` | `annualDays` is not 365 |
 | `FX Unavailable (excluded)` | A currency has no FX rate |
 | `Rejections` | Orders were rejected |
+
+### schema_version of card.json {#card_schema}
+
+`BTResult.DumpCharts` writes `card.json` next to `assets.html` (temp file plus rename); the web task list reads it to draw the equity thumbnail. Fields:
+
+| Field | Meaning |
+| --- | --- |
+| `schema_version` | Currently `1`, written first |
+| `reals` | The Real asset curve |
+| `used` | The Available curve, omitted when empty |
+
+Each curve has at most 160 points (evenly sampled, first and last kept, non-finite values dropped). The file is not written when there is no Real curve. Consumers ignore unknown fields and treat a missing `schema_version` as `0` (a file from before versioning, whose fields are a subset of version 1). For an older report without `card.json` the web parses `assets.html` and caches the result as `card.json`.
 
 Factor and mixed backtests use their own NAV and ledger artifacts, see the [factor guide](./factor.md).
 
