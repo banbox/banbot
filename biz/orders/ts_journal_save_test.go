@@ -35,7 +35,7 @@ func TestSaveLockedWritesOnlyAChangedJournal(t *testing.T) {
 	}
 	// the section that saved may have mutated after its save, so the next save writes once more; then it is idle
 	m.Mu.LockClean()
-	err := m.saveLocked()
+	err := m.saveIfChangedLocked()
 	m.Mu.Unlock()
 	if err != nil || m.JournalSaves() != 2 {
 		t.Fatalf("settling save: saves=%d err=%v", m.JournalSaves(), err)
@@ -44,7 +44,7 @@ func TestSaveLockedWritesOnlyAChangedJournal(t *testing.T) {
 	for i := 0; i < 50; i++ { // idle ticks: reads under LockClean, saves that find nothing to write
 		m.Mu.LockClean()
 		_ = len(m.Journal.Lots)
-		err := m.saveLocked()
+		err := m.saveIfChangedLocked()
 		m.Mu.Unlock()
 		if err != nil {
 			t.Fatal(err)
@@ -65,7 +65,7 @@ func TestSaveLockedWritesOnlyAChangedJournal(t *testing.T) {
 		t.Fatalf("an unsaved mutation reached the file: %d", got.Serial)
 	}
 	m.Mu.LockClean() // a later idle tick does not clear the mark
-	err = m.saveLocked()
+	err = m.saveIfChangedLocked()
 	m.Mu.Unlock()
 	if err != nil || m.JournalSaves() != 3 || journalOnDisk(t, m).Serial != 7 {
 		t.Fatalf("the marked journal was not persisted once: saves=%d err=%v", m.JournalSaves(), err)
@@ -75,7 +75,7 @@ func TestSaveLockedWritesOnlyAChangedJournal(t *testing.T) {
 	m.Mu.LockClean()
 	m.Journal.Serial = 8
 	m.markDirtyLocked()
-	err = m.saveLocked()
+	err = m.saveIfChangedLocked()
 	m.Mu.Unlock()
 	if err != nil || m.JournalSaves() != 4 || journalOnDisk(t, m).Serial != 8 {
 		t.Fatalf("a self-marked mutation: saves=%d err=%v", m.JournalSaves(), err)
@@ -97,13 +97,51 @@ func TestFailedSaveKeepsTheJournalMarked(t *testing.T) {
 	m.Mu.Unlock()
 	m.Config.StatePath = good
 	m.Mu.LockClean()
-	err := m.saveLocked()
+	err := m.saveIfChangedLocked()
 	m.Mu.Unlock()
 	if err != nil || m.JournalSaves() != 2 {
 		t.Fatalf("the retry after a failed save was skipped: saves=%d err=%v", m.JournalSaves(), err)
 	}
 	if _, err = os.Stat(good); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A failed save inside a clean-locked section (the end of a projection page) keeps the mark it was given: the next
+// idle tick writes.
+func TestFailedSaveInACleanSectionKeepsTheMark(t *testing.T) {
+	m := hubProjectionTestManager(t)
+	m.Mu.Lock()
+	if err := m.saveLocked(); err != nil {
+		t.Fatal(err)
+	}
+	m.Mu.Unlock()
+	m.Mu.LockClean()
+	if err := m.saveIfChangedLocked(); err != nil {
+		t.Fatal(err)
+	}
+	m.Mu.Unlock()
+	blocker := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(blocker, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	good := m.Config.StatePath
+	m.Config.StatePath = filepath.Join(blocker, "robot.json")
+	m.Mu.LockClean()
+	m.Journal.Serial = 4
+	m.markDirtyLocked()
+	err := m.saveIfChangedLocked()
+	m.Mu.Unlock()
+	if err == nil {
+		t.Fatal("save into a file-as-directory succeeded")
+	}
+	m.Config.StatePath = good
+	saves := m.JournalSaves()
+	m.Mu.LockClean()
+	err = m.saveIfChangedLocked()
+	m.Mu.Unlock()
+	if err != nil || m.JournalSaves() != saves+1 || journalOnDisk(t, m).Serial != 4 {
+		t.Fatalf("the retry after a failed save was skipped: saves=%d err=%v", m.JournalSaves()-saves, err)
 	}
 }
 
@@ -117,7 +155,7 @@ func TestJournalAuditCatchesAnUnmarkedMutation(t *testing.T) {
 	}
 	m.Mu.Unlock()
 	m.Mu.LockClean() // the idle tick that settles the section above
-	if err := m.saveLocked(); err != nil {
+	if err := m.saveIfChangedLocked(); err != nil {
 		t.Fatal(err)
 	}
 	m.Mu.Unlock()
@@ -126,7 +164,7 @@ func TestJournalAuditCatchesAnUnmarkedMutation(t *testing.T) {
 	}
 	m.Mu.LockClean()
 	m.Journal.Cursor = 99 // a mutation that forgot markDirtyLocked
-	err := m.saveLocked()
+	err := m.saveIfChangedLocked()
 	m.Mu.Unlock()
 	if err != nil {
 		t.Fatal(err)
@@ -147,7 +185,7 @@ func TestMutationAfterASaveInTheSameSectionIsNotLost(t *testing.T) {
 	m.Journal.Serial = 5 // after the section's last save
 	m.Mu.Unlock()
 	m.Mu.LockClean()
-	err := m.saveLocked()
+	err := m.saveIfChangedLocked()
 	m.Mu.Unlock()
 	if err != nil || journalOnDisk(t, m).Serial != 5 {
 		t.Fatalf("the mutation after the save was skipped: %v", err)
@@ -157,7 +195,7 @@ func TestMutationAfterASaveInTheSameSectionIsNotLost(t *testing.T) {
 	}
 }
 
-// Within a Lock section that already saved, a further save writes: the section may have mutated in between.
+// Within a section that already saved, the page-end save writes too: the section may have mutated in between.
 func TestSecondSaveInOneSectionWrites(t *testing.T) {
 	m := hubProjectionTestManager(t)
 	m.Mu.Lock()
@@ -166,7 +204,30 @@ func TestSecondSaveInOneSectionWrites(t *testing.T) {
 		t.Fatal(err)
 	}
 	m.Journal.Serial = 3
-	if err := m.saveLocked(); err != nil || m.JournalSaves() != 2 || journalOnDisk(t, m).Serial != 3 {
+	if err := m.saveIfChangedLocked(); err != nil || m.JournalSaves() != 2 || journalOnDisk(t, m).Serial != 3 {
 		t.Fatalf("the second save of a section was skipped: saves=%d err=%v", m.JournalSaves(), err)
+	}
+}
+
+// A persist point (saveLocked: before a send, before a delivery is acted on) writes whatever the marks say: a
+// mutation that forgot its mark in a clean-locked section is still durable before the command leaves.
+func TestPersistPointWritesWithoutAMark(t *testing.T) {
+	m := hubProjectionTestManager(t)
+	m.Mu.Lock()
+	if err := m.saveLocked(); err != nil {
+		t.Fatal(err)
+	}
+	m.Mu.Unlock()
+	m.Mu.LockClean() // the idle tick that settles the section above
+	if err := m.saveIfChangedLocked(); err != nil {
+		t.Fatal(err)
+	}
+	m.Mu.Unlock()
+	m.Mu.LockClean()
+	m.Journal.Serial = 9 // a frozen command whose mutation forgot markDirtyLocked
+	err := m.saveLocked()
+	m.Mu.Unlock()
+	if err != nil || journalOnDisk(t, m).Serial != 9 {
+		t.Fatalf("the persist point skipped an unmarked mutation: %v", err)
 	}
 }

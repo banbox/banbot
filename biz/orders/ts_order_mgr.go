@@ -381,19 +381,10 @@ func (x *tsMutex) LockClean() { x.mu.Lock(); x.wide = false }
 // markDirtyLocked records that the journal changed inside a LockClean section (m.Mu held).
 func (m *TSOrderMgr) markDirtyLocked() { m.Mu.clean = false }
 
-// saveLocked makes the journal durable through the committer: the persist point before every send, and before a
-// folded event's deliveries are acted on. It writes only when the journal may differ from the persisted one: the
-// journal is mutated only under m.Mu, which is taken with Lock (marks it) or LockClean (marks each mutation), and
-// only a successful save clears the mark. A section that saved may mutate after its save, so within it every further
-// save writes, and a Lock section marks the journal changed again when it ends. A journal that did not change is
-// already durable, so skipping the write keeps persist-before-send intact. An idle poll therefore marshals nothing
-// and does no file I/O.
+// saveLocked is a persist point: it makes the journal durable through the committer before a command is sent and
+// before a folded event's deliveries are acted on. It always writes, whatever the marks say, so persist-before-send
+// never depends on a mutation having been marked.
 func (m *TSOrderMgr) saveLocked() error {
-	if m.Mu.clean && !m.Mu.saved {
-		// (a section that saved before may have mutated since: its next save always writes)
-		m.auditCleanLocked()
-		return nil
-	}
 	if m.audit != nil {
 		m.auditRecordLocked()
 	}
@@ -403,6 +394,22 @@ func (m *TSOrderMgr) saveLocked() error {
 	}
 	m.Mu.clean, m.Mu.saved = true, true
 	return nil
+}
+
+// saveIfChangedLocked is the save of a pass that usually has nothing to persist (the end of a projection page: the
+// idle poll). It writes only when the journal may differ from the persisted one: the journal is mutated only under
+// m.Mu, which is taken with Lock (marks it) or LockClean (marks each mutation), and only a successful save clears
+// the mark. A section that saved may mutate after its save, so within it this save writes too, and a Lock section
+// marks the journal changed again when it ends. An idle poll therefore marshals nothing and does no file I/O.
+// Nothing may be sent or delivered on the strength of this save alone: a step that sends or delivers calls
+// saveLocked.
+func (m *TSOrderMgr) saveIfChangedLocked() error {
+	if m.Mu.clean && !m.Mu.saved {
+		// (a section that saved before may have mutated since: its next save always writes)
+		m.auditCleanLocked()
+		return nil
+	}
+	return m.saveLocked()
 }
 
 // JournalSaves counts the journal persist calls (marshal, write, fsync) of this manager.

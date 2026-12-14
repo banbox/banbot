@@ -307,7 +307,11 @@ func (m *TSOrderMgr) pollOwned(restore bool) error {
 			m.Mu.Unlock()
 			return err
 		}
-		err = m.saveLocked()
+		if len(endDeliveries) > 0 {
+			err = m.saveLocked() // deliveries follow: a persist point
+		} else {
+			err = m.saveIfChangedLocked()
+		}
 		cursor := m.Journal.Cursor
 		m.Mu.Unlock()
 		if err != nil {
