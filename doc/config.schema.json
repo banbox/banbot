@@ -886,7 +886,7 @@
         "string",
         "null"
       ],
-      "description": "Old-engine equivalence preset: v0.9 reproduces v0.9.7 backtests; it switches on bt_legacy_exit_price, bt_legacy_open_equity, bt_legacy_stability and bt_legacy_tf_score (v0.9.x never rounded exit prices to the tick, counted open entry fees twice in the equity curve, scored stability with a typo and removed the pairs of a fixed pool with a single timeframe by the K-line score) unless set explicitly.",
+      "description": "Old-engine equivalence preset: v0.9 reproduces v0.9.7 backtests; it switches on bt_legacy_exit_price, bt_legacy_open_equity, bt_legacy_stability, bt_legacy_tf_score and bt_legacy_date_groups (v0.9.x never rounded exit prices to the tick, counted open entry fees twice in the equity curve, scored stability with a typo, removed the pairs of a fixed pool with a single timeframe by the K-line score and grouped the report Date table by entry time) unless set explicitly.",
       "enum": [
         "v0.9"
       ]
@@ -969,6 +969,13 @@
         "null"
       ],
       "description": "Restore the unilateral long-only bt_funding_apr charging of earlier versions."
+    },
+    "bt_legacy_date_groups": {
+      "type": [
+        "boolean",
+        "null"
+      ],
+      "description": "Report: group the Date table (dateGrps) by order entry time like v0.9.x instead of by exit time (included in bt_compat)."
     },
     "bt_legacy_exit_price": {
       "type": [

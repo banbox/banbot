@@ -182,6 +182,12 @@ func (c *Config) LegacyTfScore() bool {
 	return c != nil && (c.BTLegacyTfScore || c.compatV09())
 }
 
+// LegacyDateGroups reports bt_legacy_date_groups or the bt_compat preset: the report's Date table groups orders by
+// their entry time, as v0.9.x did. Off, it groups by exit time, the day the profit is realised.
+func (c *Config) LegacyDateGroups() bool {
+	return c != nil && (c.BTLegacyDateGroups || c.compatV09())
+}
+
 // FixedPool reports whether the pairs of a policy are the ones the user named and no filter selects them: the
 // policy lists `pairs` itself, or it inherits the top-level `pairs` and neither `pairlists` nor
 // `pairmgr.force_filters` narrows or extends them, and the policy has no `filters`.
