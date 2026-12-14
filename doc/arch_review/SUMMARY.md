@@ -88,7 +88,7 @@
 
 ### 目录重组（尚未执行）
 
-顶层 52 个目录的归并方案由 `scripts/dirmove`（幂等，`moves.txt` 为清单）一次完成：通用库（`colls fsx textx sysx cliui banio sched stats`、`pkg/stats/risk`）入 `pkg/`，纯市场模型（`calendar rule pricing`）入 `market/`，`control biz/dataio audit` 入 `biz/`，`preflight` 入 `entry/`，`rpc→notify/channel`，`runtimeplan→runtime/plan`，`tools→cli/tool/offline`，`derive→orm/derive`；试跑 52→35 个顶层目录，`go build/vet`、`go test ./internal/archtest/ ./scripts/` 通过。有意不动：公开 SDK 路径（`core config btime strat orm exg data execution factor biz entry opt goods kb script`，被 banstrats/banstagy 与 bandoc 引用）、`series`（并入 `rtenv` 会让 Env 句柄包依赖 `orm/fin`，并入 `data` 会让 `strat` 反向依赖 `data`）、`rtenv`、`marketstate`、`research`/`lab`、`tmp`（嵌套模块边界，由 `scripts/module_isolation_test.go` 守卫）。文档中的包路径在迁移时由 `go run ./scripts/dirmove -docs` 改写。
+顶层 52 个目录归并为 34 个，由一次性迁移工具 `scripts/dirmove` 完成（迁移后已删除）：通用库（`colls fsx textx sysx cliui banio sched stats`、`pkg/stats/risk`）入 `pkg/`，纯市场模型（`calendar rule pricing`）入 `market/`，`control biz/dataio audit` 入 `biz/`，`preflight` 入 `entry/`，`rpc→notify/channel`，`runtimeplan→runtime/plan`，`tools→cli/tool/offline`，`derive→orm/derive`；`go build/vet` 与全量测试通过。有意不动：公开 SDK 路径（`core config btime strat orm exg data execution factor biz entry opt goods kb script`，被 banstrats/banstagy 与 bandoc 引用）、`series`（并入 `rtenv` 会让 Env 句柄包依赖 `orm/fin`，并入 `data` 会让 `strat` 反向依赖 `data`）、`rtenv`、`marketstate`、`research`/`lab`、`tmp`（嵌套模块边界，由 `scripts/module_isolation_test.go` 守卫）。
 
 ## 3. 有意保留的设计与实测证据
 
@@ -175,5 +175,4 @@
 - Web 仍有手写 handler（WebSocket 升级、multipart 上传、`strat_call` 自由 JSON、Agent SSE）与 3 处直接 `mcp.RegisterExposed`。
 - 因子函数目录与 `derive` 函数目录因 NaN 语义不兼容保持两份，重叠区靠属性测试对拍。
 - 回放中 TP/入场 `StopBars` 的触发边界与旧共享路径不同（§2 biz）。
-- 目录重组尚未执行；执行前需重新试跑 `scripts/dirmove`。
 - 自动化覆盖的限制：默认 `go test ./...` 无库可跑，需真库的测试均为后端契约、WAL、迁移与端到端；QuestDB e2e 在多进程并发下被真库争用放大。

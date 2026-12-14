@@ -25,7 +25,7 @@
 | L3 | `data`、`execution` |
 | L2 | `orm/derive`、`orm`、`rtenv`、`series`、`marketstate`、`execution/dnum`、`opt/metrics`、`opt/report`、`opt/tools` |
 | L1 | `market/calendar`（含 `market/calendar/ohlcv`）、`market/pricing`、`exg`（含 `exg/venue`、`exg/market`、`exg/calendarsync`、`exg/rulemap`） |
-| L0 | `btime`、`config`、`core`、`internal`、`kb`、`notify`、`market/rule`（含 `market/rule/profile`）、`orm/sqlitex`、`pkg/*`（`banio`、`cliui`、`colls`、`exprlang`、`fsx`、`sched`、`stats`（含 `pkg/stats/corr`、`stats/risk`）、`sysx`、`textx`）、`cli/tool/offline` |
+| L0 | `btime`、`config`、`core`、`internal`、`kb`、`notify`、`market/rule`（含 `market/rule/profile`）、`orm/sqlitex`、`pkg/*`（`banio`、`cliui`、`colls`、`exprlang`、`fsx`、`sched`、`stats`（含 `pkg/stats/corr`、`pkg/stats/risk`）、`sysx`、`textx`）、`cli/tool/offline` |
 
 同层内被禁止的边：`entry→cli`、`web→cli`（命令行在组合根之上）、`biz→notify/channel`（业务层只经 `notify` 端口）、`script/hosts→{opt,web}`、`data→strat`、`execution→strat`、`factor/runner→script`、`strat→script`（JS 适配器在 `script/stratjs`，向 `strat` 注册）、`strat→strat/engine`（SDK 不 import 运行它的引擎）。
 
