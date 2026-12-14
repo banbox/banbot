@@ -11,6 +11,7 @@ import (
 
 	"github.com/banbox/banbot/factor/backtest"
 	fportfolio "github.com/banbox/banbot/factor/portfolio"
+	"github.com/banbox/banbot/factor/research"
 )
 
 // TargetAcceptedOutput reports successful admission, without claiming a fill.
@@ -39,7 +40,7 @@ func makeRunArtifact(result Result, err error) RunArtifact {
 	if err != nil {
 		artifact.Status = "incomplete"
 		artifact.Errors = []string{err.Error()}
-	} else if result.Unresolved > 0 {
+	} else if result.Unresolved > 0 || research.HasError(result.Issues) {
 		artifact.Status = "incomplete"
 	}
 	return artifact

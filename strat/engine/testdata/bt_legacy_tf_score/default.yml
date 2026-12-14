@@ -1,0 +1,11 @@
+name: tf-score-fixed-pool
+env: prod
+market_type: linear
+time_start: "2024-01-01T00:00:00Z"
+time_end: "2024-03-01T00:00:00Z"
+wallet_amounts: {USDT: 10000}
+stake_amount: 100
+run_policy:
+  - name: ma:demo
+    run_timeframes: [1h]
+    pairs: [BTC/USDT:USDT, ETH/USDT:USDT]

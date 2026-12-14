@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"sync"
 
 	datalive "github.com/banbox/banbot/data/live"
 	datasource "github.com/banbox/banbot/data/source"
@@ -24,6 +25,15 @@ type factorLiveSourceSink struct {
 	warmupThrough    map[orm.StreamKey]int64
 	rememberRevision func(*orm.DataSeries, fstore.VersionRecord)
 	mappings         preparedSeriesMappings
+	gridOnce         sync.Once
+	grid             fcore.GridClock
+}
+
+// closesDecisionGrid reports whether a bar of the decision timeframe ends at t on the strategy's decision grid
+// (the calendar's bar ends on a session market, UTC multiples around the clock).
+func (s *factorLiveSourceSink) closesDecisionGrid(t int64) bool {
+	s.gridOnce.Do(func() { s.grid = s.cfg.GridClock() })
+	return s.grid.IsGrid(t)
 }
 
 func (s *factorLiveSourceSink) observeAt(sub *series.DataSub, rows []*orm.DataSeries, received int64) ([]int64, error) {
@@ -48,7 +58,7 @@ func (s *factorLiveSourceSink) observeAt(sub *series.DataSub, rows []*orm.DataSe
 		if s.rememberRevision != nil {
 			s.rememberRevision(raw, record)
 		}
-		if s.engine.HasSID(raw.Sid) && raw.Closed && raw.EndMS > s.warmupThrough[sub.Key()] && raw.EndMS%s.cfg.DecisionInterval == 0 && received < raw.EndMS+s.cfg.ExpiryMS {
+		if s.engine.HasSID(raw.Sid) && raw.Closed && raw.EndMS > s.warmupThrough[sub.Key()] && s.closesDecisionGrid(raw.EndMS) && received < raw.EndMS+s.cfg.ExpiryMS {
 			grids[raw.EndMS] = true
 		}
 	}

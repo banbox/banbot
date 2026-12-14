@@ -129,6 +129,7 @@
 | F4 分析输出 | 已有 | `factor-analysis` 含多空序列、组合毛/净收益与单边换手、相关矩阵（`schema_version` 仍为 1） |
 | F5 多 horizon | 已有 | 每个 horizon 只丢弃自身未成熟的截面并计数，按 horizon 输出 IC |
 | F10 `in_index` 入参 | 已有 | `in_index`/`has_flag`/`member` 的组参数在编译期校验，回放与实盘在成分库不存在该组时报错 |
+| 日线当地零点与因子决策网格 | 已有 | 约定：会话日历市场的日线标签是首个交易日的当地零点、`EndMS` 是收盘（`09_calendar.md`），不要平移到 UTC 零点；因子引擎的决策网格改为日历 bar 结束时刻（含夏令时），日线在收盘可见；网格错位时运行以 `factor_grid_misaligned` 错误（`incomplete`）结束，`events.jsonl` 的 `run-completed` 行与 `factor-analysis --json` 的 `issues` 给出代码、路径、期望/实际相位和样本时间；跨市场时网格跟随多数日历，其他日历的流用 `asof`（`07_factor_engine.md`） |
 | P2 年化 | 已有 | 引擎按 `annualDays` 年化；`detail.json` 增 `dailyReturns`，`metrics.MeasuresByReturns(returns, annualDays)`。Web UI 的 `web/ui/src/lib/results/return-stats.ts` 仍按 365 年化（§4） |
 | 补1 年化收益 | 已有 | `detail.json` 增 `annualReturnPct`（百分数，可为 `null`）、`annualReturnDays`、`annualReturnMethod`（`cagr_observation_days`）、`annualReturnReason`，均恒输出，`schema_version` 仍为 1。定义：观测日几何收益按 `annualDays` 折算，`(∏(1+r))^(annualDays/n) − 1`，与夏普/索提诺同一组观测日与年化因子。观测日少于 30（`too_short`）、权益归零（`total_loss`，含爆仓）、没有观测日（`no_observations`）时为 `null` 并给出原因。文本报告恒有 `Annual Return %` 行；`metrics.MeasuresByReturns` 返回 `ReturnMeasures{Sharpe, Sortino, AnnualReturn}`，`metrics.AnnualReturnOf` 单独可用。`card.json` 只有曲线，没有指标；分组行不输出年化收益（分组曲线只覆盖该组订单的时间段）。见 bandoc `reports.md`「年化与风险指标的采样单位」 |
 | P4 分项费用 | 已有 | `detail.json` 增 `feeBreakdown`（六项之和等于 `totFee`，另有逐交易日 `daily[]`） |

@@ -442,11 +442,13 @@ func bindFactorStorageSymbols(task *runtimectx.Runtime, c *runner.Config) error 
 		spotSet[sid] = true
 	}
 	var cals []*calendar.Calendar
+	var instruments []*orm.Instrument
 	for _, sid := range requiredIDs {
 		symbol := task.Symbols.BySID(sid)
 		if symbol == nil {
 			return fmt.Errorf("factor: storage SID %d missing symbol identity", sid)
 		}
+		instruments = append(instruments, symbol)
 		if cal := symbol.Calendar(); !slices.Contains(cals, cal) {
 			cals = append(cals, cal)
 		}
@@ -462,9 +464,14 @@ func bindFactorStorageSymbols(task *runtimectx.Runtime, c *runner.Config) error 
 			spotSet[sid] = true
 		}
 	}
+	var startMS, endMS int64
 	if view := task.Config.View(); view != nil && view.TimeRange != nil {
+		startMS, endMS = view.TimeRange.StartMS, view.TimeRange.EndMS
 		c.Manifest.Labels = slices.Clone(c.Manifest.Labels)
 		calendarLabelPeriods(c.Manifest.Labels, view.TimeRange.EndMS, cals)
+	}
+	if err := bindFactorGridCalendar(c, instruments, startMS, endMS, "run_timeframes"); err != nil {
+		return err
 	}
 	if len(spotSet) > 0 {
 		spotIDs := make([]int32, 0, len(spotSet))

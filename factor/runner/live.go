@@ -55,6 +55,7 @@ type Live struct {
 	lastWarmGrid            int64
 	warmGridCount           int
 	liveStarted             bool
+	grid                    fcore.GridClock // the decision grid: where a bar of the decision timeframe closes
 }
 
 func NewLive(ctx context.Context, c Config, sink Sink, clock func() int64, out Output) (*Live, error) {
@@ -108,7 +109,7 @@ func NewLive(ctx context.Context, c Config, sink Sink, clock func() int64, out O
 		}
 	}
 	life, cancel := context.WithCancel(ctx)
-	l := &Live{c: c, sink: sink, out: out, clock: clock, engine: engine, policy: policy, rows: map[fcore.StreamKey]fstore.VersionRecord{}, quotes: map[int32]backtest.Quote{}, ctx: life, cancel: cancel, joined: make(chan struct{})}
+	l := &Live{grid: c.GridClock(), c: c, sink: sink, out: out, clock: clock, engine: engine, policy: policy, rows: map[fcore.StreamKey]fstore.VersionRecord{}, quotes: map[int32]backtest.Quote{}, ctx: life, cancel: cancel, joined: make(chan struct{})}
 	l.bindStep()
 	return l, nil
 }
@@ -154,7 +155,10 @@ func (l *Live) ValidateWarmup(anchorMS int64) error {
 	if anchorMS < l.c.DecisionDelayMS {
 		return errors.New("runner: startup history has no eligible decision boundary")
 	}
-	through := (anchorMS - l.c.DecisionDelayMS) / l.c.DecisionInterval * l.c.DecisionInterval
+	through, ok := l.grid.Floor(anchorMS - l.c.DecisionDelayMS)
+	if !ok {
+		return errors.New("runner: startup time lies outside the decision calendar")
+	}
 	if l.warmGridCount < needed || l.lastWarmGrid != through {
 		return fmt.Errorf("runner: startup history incomplete: completed %d decision grids (need %d), through %d (need %d)", l.warmGridCount, needed, l.lastWarmGrid, through)
 	}
@@ -365,7 +369,7 @@ func (l *Live) advanceWarmGrids(now int64) error {
 	for _, records := range l.warmRows {
 		for _, row := range records {
 			all = append(all, row)
-			if row.Series.Closed && row.EventTime > l.lastWarmGrid && row.EventTime%l.c.DecisionInterval == 0 {
+			if row.Series.Closed && row.EventTime > l.lastWarmGrid && l.grid.IsGrid(row.EventTime) {
 				grids[row.EventTime] = true
 			}
 		}

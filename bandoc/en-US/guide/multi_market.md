@@ -367,6 +367,10 @@ A declaration says the engine has a path for the capability, not that a particul
 
 Credential fields, default market types, host variants, the capability list and the verification scope are in `tool venues --json`, not in this table.
 
+## Bar timestamps of session markets
+
+Markets with a session calendar (A-shares, US stocks, futures) label bars like this: the timestamp of a daily or longer bar is the local midnight of its first trading day in the calendar's time zone (a Shanghai daily bar is 16:00 UTC of the previous day) and its real close is the end of the last trading session (15:00/16:00 local); an intraday bar starts at the open of the first bar-forming session and is cut at the end of the day (A-share 1h: 09:30, 10:30, 13:00, 14:00). Importers, storage, the time-series engine and the factor engine share this. The factor engine decides at the close of a bar: a daily bar is visible at its close, not at its timestamp. The decision grid of a factor strategy follows the calendar most instruments trade on; instruments on another calendar use `asof` to read the latest closed bar. When an instrument's `calendar_id` is empty or its calendar is not loaded it is treated as a 24x7 UTC day, so daily bars at local midnight miss the decision grid and the run ends with the error `factor_grid_misaligned` (visible in the `run-completed` line of `events.jsonl` and in `issues` of `tool factor-analysis --json`). Fix the `calendar_id`; do not shift the data to UTC midnight.
+
 ## Related per-market settings
 
 - `markets.<label>.rules`: rule patches of the market (`class` and per-instrument `symbols`), see [Trading Rules](./trading_rules.md), "Override rules in the configuration".

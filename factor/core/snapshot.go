@@ -92,8 +92,20 @@ type SnapshotStatus struct {
 	Expected []StreamKey
 	Arrived  []StreamKey
 	Invalid  []StreamKey
-	Sources  []string
-	Ready    bool
+	// InvalidRows says why each Invalid stream was rejected: the event time of the row that arrived against the
+	// time the requirement asked for (same order as Invalid).
+	InvalidRows []InvalidRow
+	Sources     []string
+	Ready       bool
+}
+
+// InvalidRow is a stream whose newest visible row does not satisfy its requirement: Found is the row's event time
+// (the end of its bar), Want the grid time it had to equal (or, as-of, not exceed); Closed is false for a row
+// that is still forming.
+type InvalidRow struct {
+	StreamKey
+	Found, Want int64
+	Closed      bool
 }
 
 // Snapshot keeps all mutable contents private. Accessors return independent
@@ -234,6 +246,7 @@ func (snapshot *Snapshot) classify(requirements []Requirement) error {
 		}
 		if invalid {
 			snapshot.status.Invalid = append(snapshot.status.Invalid, key)
+			snapshot.status.InvalidRows = append(snapshot.status.InvalidRows, InvalidRow{StreamKey: key, Found: row.EventTime, Want: required.EventTime, Closed: row.Series.Closed})
 		}
 	}
 	for source := range sourceSet {
@@ -265,6 +278,7 @@ func (s *Snapshot) Status() SnapshotStatus {
 	v.Expected = slices.Clone(v.Expected)
 	v.Arrived = slices.Clone(v.Arrived)
 	v.Invalid = slices.Clone(v.Invalid)
+	v.InvalidRows = slices.Clone(v.InvalidRows)
 	v.Sources = slices.Clone(v.Sources)
 	return v
 }

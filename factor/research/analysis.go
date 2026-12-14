@@ -25,6 +25,10 @@ type Analysis struct {
 	SchemaVersion int                `json:"schema_version"`
 	Quantiles     int                `json:"quantiles"`
 	Strategies    []StrategyAnalysis `json:"strategies"`
+	// Issues are the typed problems the run reported (run-completed events), e.g. factor_grid_misaligned when the
+	// decision grid and the stored bars disagree; empty for a clean run. A run with an error issue has no
+	// evaluations: read this before concluding the factor is empty.
+	Issues []Issue `json:"issues"`
 }
 
 // StrategyAnalysis is the analysis of the evaluations one strategy wrote. StrategyID is empty for events written
