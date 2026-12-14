@@ -48,12 +48,13 @@ BanBot文档项目旨在为BanBot量化交易机器人的用户和开发者提�
 - continuous_futures.md: 连续合约与自动移仓：换月表、roll 配置、持仓策略与到期保护。
 - options_bonds.md: 期权与债券：仅回测与因子 dry-run 回放支持，账户路径（实盘与 dry_run）类型化拒绝；规则数据与限制。
 - reports.md: 报告口径：交易日、基准货币换算与年化。
+- upgrade_guide.md: 升级指南：`tool config-upgrade` 升级配置、`tool migrate-strategy` 迁移策略源码，及需要人工决定的条目。
 - upgrade_0_4.md: 从 v0.9.x 升级到 v1.0：配置、策略 API、数据库迁移与回退、接口载荷、命令行的变化与升级检查清单。
 - strat_api_migration.md: 策略 API 迁移对照表（TradeStrat 拆为 Spec/Handlers、单一 OnData 入口、选项式 Enter/Exit、strat/kit 会话函数、引擎方法移到 engine.Of(job)，作者方法按分面 Orders/Feeds/Facts/Wallet 分组、JS 适配器移到 script/stratjs）。
 - workflow.md: 典型使用流程：从安装、初始化、回测、优化到实盘、AI 协作与版本升级的完整路径，每步给出入口页面。
 - basic.md: 介绍BanBot的基本概念、术语、核心组件和执行逻辑。
 - bot_usage.md: 指导如何使用编译后的`bot`可执行文件，涵盖了WebUI、回测、实盘交易和各种子命令的用法。
-- cli_json.md: CLI 机器可读输出契约：`--json` 信封、`tool validate-config` 问题列表、`tool db-migrate` 计划、`version`、`tool factor-analysis` 单因子分析、目录与覆盖查询、JSON 行进度、致命错误行与退出码表。
+- cli_json.md: CLI 机器可读输出契约：`--json` 信封、`tool validate-config` 问题列表、`tool config-upgrade` 与 `tool migrate-strategy` 报告、`tool db-migrate` 计划、`version`、`tool factor-analysis` 单因子分析、目录与覆盖查询、JSON 行进度、致命错误行与退出码表。
 - dashboard_api.md: 实盘 Dashboard 的登录、余额、账户快照与统计接口载荷：`schema_version` 版本规则、各接口字段表、golden 测试位置。
 - backtest.md: 回测指南：回测引擎特点、运行方式与结果解读。
 - configuration.md: 详细介绍了 `banbot` 的 `yaml` 配置文件结构和所有可用选项。
