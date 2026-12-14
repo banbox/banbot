@@ -104,11 +104,10 @@ The stable import set of strategy projects ([Stable import set](./strat_custom.m
 {"version":1,"data":{"schema_version":1,"module":"github.com/banbox/banbot","packages":[
   {"import_path":"github.com/banbox/banbot/factor/research","mode":"symbols","names":["ComboSpec","Equal"],
    "symbols":[{"kind":"const","name":"Equal"},{"kind":"type","name":"ComboSpec"}]},
-  {"import_path":"github.com/banbox/banbot/orm","mode":"types"},
   {"import_path":"github.com/banbox/banta","mode":"module"}]}}
 ```
 
-`mode` is `package` (whole exported surface, listed in `symbols`), `symbols` (only `names` and the methods of listed types), `types` (type names only, no symbol list) or `module` (another module pinned by `go.mod`). `kind` is `func`, `type`, `const`, `var` or `method` (`Type.Method`). Packages are sorted by `import_path`, symbols by kind and name. Without `--json` the command prints one line per package.
+`mode` is `package` (whole exported surface, listed in `symbols`), `symbols` (only `names` and the methods of listed types; the data-model packages `orm`, `orm/ormo`, `orm/fin`, `orm/catalog` are of this kind too) or `module` (another module pinned by `go.mod`). `kind` is `func`, `type`, `const`, `var` or `method` (`Type.Method`). Packages are sorted by `import_path`, symbols by kind and name. Without `--json` the command prints one line per package.
 
 ## `bot tool db-migrate --json`
 

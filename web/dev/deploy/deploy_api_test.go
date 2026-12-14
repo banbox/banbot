@@ -3,6 +3,7 @@ package deploy
 import (
 	"context"
 	"encoding/json"
+	"github.com/banbox/banbot/strat/engine"
 	"github.com/banbox/banbot/web/base"
 	"io"
 	"net"
@@ -63,7 +64,7 @@ run_policy:
 		t.Fatal(configErr)
 	}
 	strat.RegisterStrategy("deploy-test", func(*config.RunPolicyConfig) *strat.TradeStrat { return &strat.TradeStrat{} })
-	t.Cleanup(func() { strat.UnregisterStrategy("deploy-test") })
+	t.Cleanup(func() { engine.UnregisterStrategy("deploy-test") })
 	s := newDevServer(testDeps{DeploymentConfig: baseSpec, InspectPaper: func(_ context.Context, spec *config.Spec, account string) []deploy.Check {
 		u := spec.View()
 		if u.Env != "dry_run" || u.SpiderAddr != "127.0.0.1:19223" ||

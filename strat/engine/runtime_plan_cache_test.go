@@ -13,7 +13,7 @@ import (
 func TestNewStrategyCacheHitKeepsStateOwnedPolicy(t *testing.T) {
 	const name = "runtime_plan_cache_policy_fixture"
 	strat.RegisterStrategy(name, func(*config.RunPolicyConfig) *strat.TradeStrat { return &strat.TradeStrat{} })
-	t.Cleanup(func() { strat.UnregisterStrategy(name) })
+	t.Cleanup(func() { UnregisterStrategy(name) })
 
 	firstPolicy := &config.RunPolicyConfig{Name: name, Params: map[string]float64{}}
 	secondPolicy := firstPolicy.Clone()

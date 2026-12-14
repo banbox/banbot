@@ -2,6 +2,7 @@ package strat
 
 import (
 	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/internal/strathooks"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -16,7 +17,7 @@ func TestReRegisteringResolverAndFactoryIsAtomic(t *testing.T) {
 		return func(*config.RunPolicyConfig) *TradeStrat { return nil }, true
 	}}
 	fac := func(*config.RunPolicyConfig) *TradeStrat { return nil }
-	RegisterStrategyResolver(prefix, res)
+	RegisterStrategyResolver(strathooks.Mint(), prefix, res)
 	RegisterStrategy("replace_atomic_test", fac)
 	t.Cleanup(func() {
 		_ = stratResolvers.Unregister(prefix)
@@ -29,7 +30,7 @@ func TestReRegisteringResolverAndFactoryIsAtomic(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			for !stop.Load() {
-				RegisterStrategyResolver(prefix, res)
+				RegisterStrategyResolver(strathooks.Mint(), prefix, res)
 				RegisterStrategy("replace_atomic_test", fac)
 			}
 		}()

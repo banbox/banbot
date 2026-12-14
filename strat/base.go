@@ -35,7 +35,7 @@ func (s *TradeStrat) GetStakeAmount(j *StratJob) float64 {
 	if j != nil {
 		account = j.Account
 	}
-	if cfg := s.RuntimeConfigFor(j); cfg != nil {
+	if cfg := s.runtimeConfigFor(j); cfg != nil {
 		amount = runtimeStakeAmount(cfg, s.runtimeAccountsFor(j), account)
 	}
 	// 乘以策略倍率
@@ -58,7 +58,10 @@ func (s *TradeStrat) GetStakeAmount(j *StratJob) float64 {
 	return amount
 }
 
-func (s *TradeStrat) RuntimeConfigFor(j *StratJob) *config.Config {
+// runtimeConfigFor is the runtime configuration of a job: the engine host's view, else the one bound to the strategy.
+// It is unexported on purpose: the full config carries database URLs and API keys, and strategy code reads its
+// stake through GetStakeAmount and the run policy through Params. The engine reaches it through JobEngine.RuntimeConfig.
+func (s *TradeStrat) runtimeConfigFor(j *StratJob) *config.Config {
 	if h := j.host(); h != nil && h.ConfigView() != nil {
 		return h.ConfigView()
 	}
@@ -488,7 +491,7 @@ func (s *StratJob) capCostByVolume(req *EnterReq, enterPrice float64) {
 	avgVol := s.avgVolume(5) // 最近5个蜡烛成交量
 	reqAmt := req.LegalCost / unit
 	openVolRate := 1.0
-	if cfg := s.Strat.RuntimeConfigFor(s); cfg != nil {
+	if cfg := s.Strat.runtimeConfigFor(s); cfg != nil {
 		openVolRate = cfg.OpenVolRate
 		if openVolRate == 0 {
 			openVolRate = 1

@@ -287,7 +287,7 @@ func (s *BatchState) resolveBarOrderSeed(tasks *strat.BatchMap) (uint64, bool) {
 				continue
 			}
 			job := task.Job
-			if cfg := job.Strat.RuntimeConfigFor(job); cfg != nil {
+			if cfg := Of(job).Eng().RuntimeConfig(); cfg != nil {
 				seed, symbolOrder, found = cfg.BTBarOrderSeed, cfg.BarOrderSymbol(), true
 				break
 			}

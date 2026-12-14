@@ -1,6 +1,7 @@
 package plan
 
 import (
+	"github.com/banbox/banbot/strat/engine"
 	"strings"
 	"testing"
 
@@ -21,7 +22,7 @@ func TestInspectDistinguishesBadConfigFromRuntimeErrorInConstructor(t *testing.T
 				},
 			}
 		})
-		t.Cleanup(func() { strat.UnregisterStrategy(strategyName) })
+		t.Cleanup(func() { engine.UnregisterStrategy(strategyName) })
 
 		output, err := Inspect(validRequest(t, strategyName), t.TempDir())
 		if err == nil || output == nil {
@@ -47,7 +48,7 @@ func TestInspectDistinguishesBadConfigFromRuntimeErrorInConstructor(t *testing.T
 				},
 			}
 		})
-		t.Cleanup(func() { strat.UnregisterStrategy(strategyName) })
+		t.Cleanup(func() { engine.UnregisterStrategy(strategyName) })
 
 		output, err := Inspect(validRequest(t, strategyName), t.TempDir())
 		if err == nil || output == nil || len(output.Unsupported) != 1 {

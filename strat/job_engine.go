@@ -2,6 +2,7 @@ package strat
 
 import (
 	"github.com/banbox/banbot/btime"
+	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/internal/strathooks"
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
@@ -12,15 +13,19 @@ import (
 )
 
 // JobEngine is the engine-facing kernel of a StratJob: the per-bar steps that read the job's unexported state (data
-// hub, fundamentals views, event tracker, reusable event). Strategy code never calls it; strat/engine drives it
-// through Kernel, which only packages of this module can call (the token type is internal). The registries,
+// hub, fundamentals views, event tracker, reusable event). Strategy code never holds one; strat/engine drives it
+// through Kernel, which needs the token only this module can mint (the zero JobEngine holds no job). The registries,
 // execution bookkeeping, rotation and batch handling live in strat/engine. StratJob itself exports only the
 // author-facing surface (see facets.go).
 type JobEngine struct{ job *StratJob }
 
-// Kernel returns the engine-facing kernel of a job. The token (strathooks.Token) is only constructible inside this
-// module, which keeps the kernel off the surface strategy authors can reach.
-func Kernel(s *StratJob, _ strathooks.Token) JobEngine { return JobEngine{s} }
+// Kernel returns the engine-facing kernel of a job. The token is minted only by code of this module and a zero or
+// forged one panics (see package strathooks), which keeps the kernel, and through it the exchange handle, off the
+// values strategy authors can obtain.
+func Kernel(s *StratJob, tok strathooks.Token) JobEngine {
+	tok.Require()
+	return JobEngine{s}
+}
 
 // Local returns the per-job value stored under key, creating it with mk on first use. Packages built on the SDK
 // (strat/kit) keep their per-job state here. A job is owned by one goroutine, but mk may run twice when readers
@@ -206,6 +211,15 @@ func (e JobEngine) ResolveRef(symbol string, ensure bool) *orm.Instrument {
 // NewEvent resets and returns the job's reusable OnData payload.
 func (e JobEngine) NewEvent(role DataRole, fields *DataFields, ins *orm.Instrument, env *ta.BarEnv) *DataEvent {
 	return e.job.event(role, fields, ins, env)
+}
+
+// RuntimeConfig is the full runtime configuration the job reads its stake and bar-order settings from (nil when
+// none is bound). Engine-only: it holds secrets.
+func (e JobEngine) RuntimeConfig() *config.Config {
+	if e.job == nil || e.job.Strat == nil {
+		return nil
+	}
+	return e.job.Strat.runtimeConfigFor(e.job)
 }
 
 // Exec returns the job's execution state (lock and request-queue bookkeeping, see ExecState).

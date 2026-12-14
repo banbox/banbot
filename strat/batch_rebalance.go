@@ -537,7 +537,7 @@ func batchJobsBarMSAndSeed(jobs []*StratJob) (int64, uint64, bool) {
 			barMS = last
 		}
 		if !resolvedSeed && job.Strat != nil {
-			if cfg := job.Strat.RuntimeConfigFor(job); cfg != nil {
+			if cfg := job.Strat.runtimeConfigFor(job); cfg != nil {
 				seed, symbolOrder = cfg.BTBarOrderSeed, cfg.BarOrderSymbol()
 				resolvedSeed = true
 			}

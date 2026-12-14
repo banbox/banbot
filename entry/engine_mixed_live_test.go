@@ -77,7 +77,7 @@ func TestMixedLiveBuildsRealJobsOnSharedAccount(t *testing.T) {
 			},
 		}
 	})
-	t.Cleanup(func() { strat.UnregisterStrategy("mixed-live-ts") })
+	t.Cleanup(func() { engine.UnregisterStrategy("mixed-live-ts") })
 	ex := &mixedReplayExchange{}
 	unit, unitErr := mixedReplayInstrument(ex, "ASSET/USD:USD", "USD")
 	if unitErr != nil {
@@ -399,7 +399,7 @@ func testMixedLiveAutomaticBinding(t *testing.T, factoryFrames bool) {
 			},
 		}
 	})
-	t.Cleanup(func() { strat.UnregisterStrategy("automatic-live-ts") })
+	t.Cleanup(func() { engine.UnregisterStrategy("automatic-live-ts") })
 	sourceJoined := make(chan struct{})
 	var output lockedBuffer
 	err = datasource.RegisterDataSourceFactory(name, func() datasource.DataSource {

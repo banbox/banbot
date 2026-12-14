@@ -117,7 +117,7 @@ func TestCrossSymbolRefKlineFiltersAltcoinWithoutTradingRefSymbol(t *testing.T) 
 			},
 		}
 	})
-	t.Cleanup(func() { strat.UnregisterStrategy(stratID) })
+	t.Cleanup(func() { engine.UnregisterStrategy(stratID) })
 
 	cfg := &config.Config{
 		Name:          "ts04-ref-bt",

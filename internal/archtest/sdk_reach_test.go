@@ -1,0 +1,545 @@
+package archtest
+
+import (
+	"bufio"
+	"go/ast"
+	"go/types"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"testing"
+
+	"github.com/banbox/banbot/internal/sdkset"
+	"golang.org/x/tools/go/packages"
+)
+
+// The strategy SDK is a trust boundary: strategy code is compiled into the engine process and may use exactly the
+// stable import set. What matters is therefore not which names it can write but which VALUES it can come to hold.
+// This guard type-checks the stable set with go/types and follows every value strategy code can obtain to a fixed
+// point:
+//
+//   - roots are the results of the exported functions, the exported variables and the exported methods of the
+//     exported types (a type literal holds only what the author put in, so its fields are not followed from the
+//     root, only from a value that was obtained);
+//   - from a value of a named type the walk follows exported fields (including embedded ones), exported methods
+//     (the method set of the pointer type), the elements of containers, the results of function values and the
+//     parameters of callbacks (the engine hands those to author code);
+//   - types of this module, banexg and banta are entered; other modules and the standard library are only checked
+//     against the deny list.
+//
+// Reaching a denied type is a finding. A finding is either fixed (the handle is replaced by a narrow facet or the
+// symbol leaves the stable set) or listed in sdk_reach_allowlist.txt with the reason it is a deliberate author
+// capability. Entries that no longer match fail the test, so the file only shrinks.
+
+// reachDeny is the deny list, by type identity: "pkgpath" denies every type of a package, "pkgpath.Type" one
+// type. Module paths are relative to github.com/banbox/banbot. A package rule lists its permitted types after the
+// reason as "except" names.
+type reachRule struct {
+	pkg    string
+	typ    string   // "" = the whole package
+	except []string // types of a whole-package rule that stay allowed
+	why    string
+}
+
+var reachDeny = []reachRule{
+	// exchange handles and credentials
+	{pkg: "github.com/banbox/banexg", typ: "Venue", why: "exchange handle: Call and GetAccount give raw signed requests and account credentials"},
+	{pkg: "github.com/banbox/banexg", typ: "Exchange", why: "exchange handle"},
+	{pkg: "github.com/banbox/banexg", typ: "Account", why: "exchange account state with credentials"},
+	{pkg: "github.com/banbox/banexg", typ: "Credential", why: "API credentials"},
+	{pkg: "github.com/banbox/banexg", typ: "Token", why: "venue access token"},
+	// configuration with secrets: only the policy types a strategy reads stay allowed
+	{pkg: "config", except: []string{"RunPolicyConfig", "UniverseConfig", "FutureUniverseConfig", "CommonPairFilter", "StratPerfConfig", "TimeTuple", "BadParamError", "ParamRange"},
+		why: "the full config carries database URLs, API keys and secrets"},
+	// storage and database handles
+	{pkg: "orm/storage", why: "storage backend, queries and database pools"},
+	{pkg: "orm/qdbx", why: "QuestDB handles"},
+	{pkg: "orm/sqlitex", why: "SQLite handles"},
+	{pkg: "exg/calendarsync", why: "calendar storage"},
+	{pkg: "exg/market", why: "market context holding exchange handles"},
+	{pkg: "github.com/jackc/pgx/v5", why: "database connection"},
+	{pkg: "github.com/jackc/pgx/v5/pgxpool", why: "database pool"},
+	{pkg: "github.com/jackc/pgx/v5/pgconn", why: "database connection"},
+	{pkg: "github.com/questdb/go-questdb-client/v3", why: "QuestDB ingestion client"},
+	{pkg: "database/sql", typ: "DB", why: "database handle"},
+	{pkg: "database/sql", typ: "Tx", why: "database transaction"},
+	{pkg: "database/sql", typ: "Conn", why: "database connection"},
+	{pkg: "os", typ: "File", why: "raw file handle"},
+	{pkg: "os", typ: "Root", why: "raw filesystem root"},
+	// execution hub, store and ledger writers, process root
+	{pkg: "execution/store", why: "execution store"},
+	// the ledger package is mostly value types (snapshots, specs, enums) that results may carry; its writers are denied
+	{pkg: "execution/ledger", typ: "Ledger", why: "ledger writer"},
+	{pkg: "execution/ledger", typ: "Book", why: "ledger book"},
+	{pkg: "execution/ledger", typ: "BookLedger", why: "ledger writer"},
+	{pkg: "execution/ledger", typ: "LedgerEnv", why: "ledger environment"},
+	{pkg: "execution/ledger", typ: "Sleeve", why: "strategy sleeve of the shared account"},
+	{pkg: "execution/ledger", typ: "SleeveObserver", why: "sleeve writer"},
+	{pkg: "execution/ledger", typ: "SettleEmitter", why: "settlement writer"},
+	{pkg: "execution/ledger", typ: "ExecutionAdapter", why: "venue execution adapter"},
+	{pkg: "execution/ledger", typ: "NativeConditionalAdapter", why: "venue execution adapter"},
+	{pkg: "execution/account", why: "account executor and shared account", except: []string{"PaperFillModel"}},
+	{pkg: "execution/venue", why: "venue adapters that send orders"},
+	{pkg: "execution/hub", why: "execution hub"},
+	{pkg: "rtenv", why: "runtime environment: config, accounts, symbols, process state"},
+	{pkg: "internal/shutdown", why: "process kill switch"},
+	{pkg: "internal/lifecycle", why: "process lifecycle"},
+	// engine-side capabilities
+	{pkg: "internal/strathooks", why: "engine-only capability token"},
+}
+
+// reachGated are exported types whose values only the engine can produce: every function that returns them takes
+// the engine capability token, and the type's zero value is inert. They are not walked.
+var reachGated = map[string]string{
+	"strat.JobEngine": "returned only by strat.Kernel, which requires the unforgeable strathooks.Token; the zero value holds no job",
+}
+
+func (r reachRule) matches(module string, obj *types.TypeName) bool {
+	if obj.Pkg() == nil {
+		return false
+	}
+	path := strings.TrimPrefix(obj.Pkg().Path(), module+"/")
+	if path != r.pkg {
+		return false
+	}
+	if r.typ != "" {
+		return obj.Name() == r.typ
+	}
+	for _, e := range r.except {
+		if e == obj.Name() {
+			return false
+		}
+	}
+	return true
+}
+
+func relPath(p string) string { return strings.TrimPrefix(p, sdkset.Module+"/") }
+
+func (w *reachWalker) key(obj *types.TypeName) string {
+	if obj.Pkg() == nil {
+		return obj.Name()
+	}
+	return strings.TrimPrefix(obj.Pkg().Path(), w.module+"/") + "." + obj.Name()
+}
+
+type reachWalker struct {
+	tokenPkg string // package below the module whose Token parameter gates a function
+	module   string // import path prefix of the module under test; its packages are named relative to it
+	rules    []reachRule
+	gated    map[string]string
+	follow   func(pkgPath string) bool
+	findings map[string]string // "from -> denied" => reason
+	seen     map[*types.TypeName]bool
+	methSeen map[*types.TypeName]bool
+	reached  map[string]bool // every named type reached, "pkg.Name"
+}
+
+func newReachWalker(module string, rules []reachRule, gated map[string]string, follow func(string) bool) *reachWalker {
+	return &reachWalker{module: module, rules: rules, gated: gated, follow: follow, findings: map[string]string{}, seen: map[*types.TypeName]bool{},
+		methSeen: map[*types.TypeName]bool{}, reached: map[string]bool{}}
+}
+
+func (w *reachWalker) denied(obj *types.TypeName) string {
+	for _, r := range w.rules {
+		if r.matches(w.module, obj) {
+			return r.why
+		}
+	}
+	return ""
+}
+
+// value walks a value of type t that strategy code holds; label names how it was reached.
+func (w *reachWalker) value(t types.Type, label string) {
+	switch t := t.(type) {
+	case *types.Named:
+		obj := t.Obj()
+		if obj.Pkg() == nil {
+			return
+		}
+		if why := w.denied(obj); why != "" {
+			w.findings[label+" -> "+w.key(obj)] = why
+			return
+		}
+		if _, gated := w.gated[w.key(obj)]; gated {
+			w.findings[label+" -> "+w.key(obj)] = "gated engine type reached without the capability token"
+			return
+		}
+		if !w.follow(obj.Pkg().Path()) {
+			return
+		}
+		w.reached[w.key(obj)] = true
+		for i := 0; i < t.TypeArgs().Len(); i++ {
+			w.value(t.TypeArgs().At(i), label)
+		}
+		if w.seen[obj] {
+			return
+		}
+		w.seen[obj] = true
+		w.fieldsOf(t.Origin().Underlying(), w.key(obj), t)
+		w.methods(t.Origin(), w.key(obj))
+	case *types.Alias:
+		w.value(types.Unalias(t), label)
+	case *types.Pointer:
+		w.value(t.Elem(), label)
+	case *types.Slice:
+		w.value(t.Elem(), label)
+	case *types.Array:
+		w.value(t.Elem(), label)
+	case *types.Chan:
+		w.value(t.Elem(), label)
+	case *types.Map:
+		w.value(t.Key(), label)
+		w.value(t.Elem(), label)
+	case *types.Signature:
+		w.callable(t, label, true)
+	case *types.Struct:
+		w.fieldsOf(t, label, nil)
+	case *types.Interface:
+		w.ifaceMethods(t, label)
+	}
+}
+
+// callable follows what a function value yields: its results, and the parameters of callbacks it takes (and, for a
+// function VALUE that strategy code assigned or the engine calls, its own parameters when received is true).
+func (w *reachWalker) callable(s *types.Signature, label string, received bool) {
+	for v := range s.Results().Variables() {
+		w.value(v.Type(), label)
+	}
+	for v := range s.Params().Variables() {
+		if fn, ok := types.Unalias(v.Type()).Underlying().(*types.Signature); ok {
+			for p := range fn.Params().Variables() {
+				w.value(p.Type(), label)
+			}
+		} else if received {
+			w.value(v.Type(), label)
+		}
+	}
+}
+
+func (w *reachWalker) fieldsOf(u types.Type, label string, _ types.Type) {
+	switch u := u.(type) {
+	case *types.Struct:
+		for f := range u.Fields() {
+			if f.Exported() || f.Embedded() && exportedEmbedded(f) {
+				w.value(f.Type(), label+"."+f.Name())
+			}
+		}
+	case *types.Interface:
+		w.ifaceMethods(u, label)
+	case *types.Signature:
+		w.callable(u, label, true)
+	default:
+		w.value(u, label)
+	}
+}
+
+func exportedEmbedded(f *types.Var) bool {
+	// the promoted exported fields and methods of an embedded unexported type are reachable; walk it
+	return true
+}
+
+func (w *reachWalker) ifaceMethods(it *types.Interface, label string) {
+	for m := range it.Methods() {
+		if m.Exported() {
+			w.callable(m.Type().(*types.Signature), label+"."+m.Name(), true)
+		}
+	}
+}
+
+// methods follows the exported methods of the pointer method set of a named type.
+func (w *reachWalker) methods(n *types.Named, label string) {
+	if _, ok := n.Underlying().(*types.Interface); ok {
+		return
+	}
+	for sel := range types.NewMethodSet(types.NewPointer(n)).Methods() {
+		m := sel.Obj().(*types.Func)
+		if !m.Exported() {
+			continue
+		}
+		w.callable(m.Type().(*types.Signature), label+"."+m.Name(), false)
+	}
+}
+
+// tokenGated reports whether a function takes the engine capability token.
+func (w *reachWalker) tokenGated(s *types.Signature) bool {
+	for v := range s.Params().Variables() {
+		if n, ok := types.Unalias(v.Type()).(*types.Named); ok && n.Obj().Pkg() != nil &&
+			strings.TrimPrefix(n.Obj().Pkg().Path(), w.module+"/") == w.tokenPkg {
+			return true
+		}
+	}
+	return false
+}
+
+// roots walks the stable set from its roots: sdk maps a package path below the module to the names it is narrowed
+// to (nil = every exported name).
+func (w *reachWalker) roots(pkgs []*packages.Package, sdk map[string][]string) {
+	for _, p := range pkgs {
+		rel := strings.TrimPrefix(p.PkgPath, w.module+"/")
+		names, isSDK := sdk[rel]
+		only := map[string]bool{}
+		for _, n := range names {
+			only[n] = true
+		}
+		scope := p.Types.Scope()
+		for _, n := range scope.Names() {
+			obj := scope.Lookup(n)
+			if !obj.Exported() || isSDK && len(names) > 0 && !only[n] {
+				continue
+			}
+			label := rel + "." + n
+			switch o := obj.(type) {
+			case *types.Func:
+				if isSDK && !w.tokenGated(o.Type().(*types.Signature)) {
+					w.callable(o.Type().(*types.Signature), label, false)
+				}
+			case *types.Var:
+				if isSDK {
+					w.value(o.Type(), label)
+				}
+			case *types.TypeName:
+				named, ok := types.Unalias(o.Type()).(*types.Named)
+				if !ok {
+					continue
+				}
+				if _, gated := w.gated[w.key(named.Obj())]; gated {
+					continue
+				}
+				if why := w.denied(named.Obj()); why != "" {
+					w.findings[label+" -> "+w.key(named.Obj())] = why
+					continue
+				}
+				w.methods(named, label)
+			}
+		}
+	}
+}
+
+func reachRoots(t *testing.T) *reachWalker {
+	t.Helper()
+	sdk := sdkset.Packages()
+	var patterns []string
+	for rel := range sdk {
+		patterns = append(patterns, sdkset.Module+"/"+rel)
+	}
+	pkgs, err := packages.Load(&packages.Config{Mode: packages.NeedName | packages.NeedTypes | packages.NeedImports | packages.NeedDeps,
+		Dir: filepath.Join("..", "..")}, patterns...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range pkgs {
+		if len(p.Errors) > 0 {
+			t.Fatalf("%s: %v", p.PkgPath, p.Errors[0])
+		}
+	}
+	w := newReachWalker(sdkset.Module, reachDeny, reachGated, func(path string) bool {
+		return strings.HasPrefix(path, sdkset.Module+"/") || strings.HasPrefix(path, "github.com/banbox/banexg") ||
+			strings.HasPrefix(path, "github.com/banbox/banta")
+	})
+	w.tokenPkg = "internal/strathooks"
+	w.roots(pkgs, sdk)
+	return w
+}
+
+func loadReachAllowlist(t *testing.T) map[string]string {
+	t.Helper()
+	f, err := os.Open("sdk_reach_allowlist.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	out := map[string]string{}
+	sc := bufio.NewScanner(f)
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		key, why, ok := strings.Cut(line, " # ")
+		if !ok || strings.TrimSpace(why) == "" {
+			t.Fatalf("allowlist line needs a reason after ' # ': %q", line)
+		}
+		out[strings.TrimSpace(key)] = strings.TrimSpace(why)
+	}
+	return out
+}
+
+func TestSDKReachabilityDenyList(t *testing.T) {
+	w := reachRoots(t)
+	if os.Getenv("SDK_REACH_PRINT") != "" {
+		var r []string
+		for k := range w.reached {
+			r = append(r, k)
+		}
+		sort.Strings(r)
+		t.Log("REACHED\n" + strings.Join(r, "\n"))
+	}
+	allow := loadReachAllowlist(t)
+	var fresh, stale []string
+	for k, why := range w.findings {
+		if _, ok := allow[k]; !ok {
+			fresh = append(fresh, k+"  # "+why)
+		}
+	}
+	for k := range allow {
+		if _, ok := w.findings[k]; !ok && !strings.HasPrefix(k, "ambient ") {
+			stale = append(stale, k)
+		}
+	}
+	sort.Strings(fresh)
+	sort.Strings(stale)
+	if len(fresh) > 0 {
+		t.Errorf("strategy code reaches %d denied capabilities through the stable import set:\n  %s\n"+
+			"fix them (narrow facet, or leave the stable set) or list a deliberate capability with its reason in sdk_reach_allowlist.txt",
+			len(fresh), strings.Join(fresh, "\n  "))
+	}
+	if len(stale) > 0 {
+		t.Errorf("sdk_reach_allowlist.txt entries no longer match any finding, delete them:\n  %s", strings.Join(stale, "\n  "))
+	}
+}
+
+// TestSDKStableSurfaceDoesNotTouchDeniedPackages is the second half of the guard: the first follows the VALUES a
+// strategy can obtain, this one looks at what the exported functions and methods of the stable set DO. An exported
+// body that calls into a denied package (opens a database, writes the execution ledger, reads a file by a caller
+// supplied path) acts with the process's authority even though no handle is returned. Such uses are findings the
+// same way; a deliberate one is listed in sdk_reach_allowlist.txt as "ambient pkg.Func -> deniedpackage".
+func TestSDKStableSurfaceDoesNotTouchDeniedPackages(t *testing.T) {
+	sdk := sdkset.Packages()
+	var patterns []string
+	for rel := range sdk {
+		patterns = append(patterns, sdkset.Module+"/"+rel)
+	}
+	pkgs, err := packages.Load(&packages.Config{Mode: packages.NeedName | packages.NeedTypes | packages.NeedSyntax |
+		packages.NeedTypesInfo | packages.NeedImports, Dir: filepath.Join("..", "..")}, patterns...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := map[string]string{}
+	for _, p := range pkgs {
+		if len(p.Errors) > 0 {
+			t.Fatalf("%s: %v", p.PkgPath, p.Errors[0])
+		}
+		rel := relPath(p.PkgPath)
+		names := sdk[rel]
+		only := map[string]bool{}
+		for _, n := range names {
+			only[n] = true
+		}
+		for _, file := range p.Syntax {
+			for _, decl := range file.Decls {
+				fn, ok := decl.(*ast.FuncDecl)
+				if !ok || fn.Body == nil || !fn.Name.IsExported() {
+					continue
+				}
+				top := fn.Name.Name
+				label := rel + "." + fn.Name.Name
+				if fn.Recv != nil {
+					top = recvName(fn.Recv.List[0].Type)
+					if !ast.IsExported(top) {
+						continue
+					}
+					label = rel + "." + top + "." + fn.Name.Name
+				}
+				if len(names) > 0 && !only[top] {
+					continue
+				}
+				ast.Inspect(fn.Body, func(n ast.Node) bool {
+					sel, ok := n.(*ast.SelectorExpr)
+					if !ok {
+						return true
+					}
+					use := p.TypesInfo.Uses[sel.Sel]
+					if use == nil || use.Pkg() == nil || use.Pkg() == p.Types {
+						return true
+					}
+					if why := deniedPackage(use); why != "" {
+						found["ambient "+label+" -> "+relPath(use.Pkg().Path())] = why
+					}
+					return true
+				})
+			}
+		}
+	}
+	allow := loadReachAllowlist(t)
+	var fresh, stale []string
+	for k, why := range found {
+		if _, ok := allow[k]; !ok {
+			fresh = append(fresh, k+"  # "+why)
+		}
+	}
+	for k := range allow {
+		if strings.HasPrefix(k, "ambient ") {
+			if _, ok := found[k]; !ok {
+				stale = append(stale, k)
+			}
+		}
+	}
+	sort.Strings(fresh)
+	sort.Strings(stale)
+	if len(fresh) > 0 {
+		t.Errorf("exported functions of the stable import set act through denied packages:\n  %s", strings.Join(fresh, "\n  "))
+	}
+	if len(stale) > 0 {
+		t.Errorf("sdk_reach_allowlist.txt entries no longer match, delete them:\n  %s", strings.Join(stale, "\n  "))
+	}
+}
+
+// deniedPackage reports why the object's package is on the deny list as a whole (an object whose package has only
+// type-level rules is not an ambient use).
+func deniedPackage(obj types.Object) string {
+	path := relPath(obj.Pkg().Path())
+	for _, r := range reachDeny {
+		if r.pkg == path && r.typ == "" && len(r.except) == 0 && path != "internal/strathooks" {
+			return r.why
+		}
+	}
+	return ""
+}
+
+// The walker itself is tested on a fixture module: each denied shape must be found (result fields, methods of a
+// root type, callback parameters, embedded promotion, gated types without the token) and the clean shapes must not.
+func TestReachWalkerFindsEveryShape(t *testing.T) {
+	dir, err := filepath.Abs(filepath.Join("testdata", "reachfix"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pkgs, err := packages.Load(&packages.Config{Mode: packages.NeedName | packages.NeedTypes | packages.NeedImports | packages.NeedDeps,
+		Dir: dir, Env: append(os.Environ(), "GOWORK=off", "GOFLAGS=-mod=mod")}, "./sdk")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range pkgs {
+		if len(p.Errors) > 0 {
+			t.Fatal(p.Errors[0])
+		}
+	}
+	w := newReachWalker("fixture.test/reach",
+		[]reachRule{{pkg: "db", why: "database"}, {pkg: "internal/hooks", why: "token"}},
+		map[string]string{"sdk.Kernel": "gated"},
+		func(path string) bool { return strings.HasPrefix(path, "fixture.test/reach/") })
+	w.tokenPkg = "internal/hooks"
+	w.roots(pkgs, map[string][]string{"sdk": nil})
+	want := []string{
+		"sdk.Session.Conn -> db.Conn",
+		"sdk.Facet.Raw -> db.Conn",
+		"sdk.WithCallback -> db.Pool",
+		"sdk.Inner.Pool -> db.Pool",
+		"sdk.Leaked -> sdk.Kernel",
+	}
+	var got []string
+	for k := range w.findings {
+		got = append(got, k)
+	}
+	sort.Strings(got)
+	for _, k := range want {
+		if _, ok := w.findings[k]; !ok {
+			t.Errorf("the walker missed %q; found %v", k, got)
+		}
+	}
+	for _, k := range got {
+		if strings.Contains(k, "Hidden") || strings.Contains(k, "NewKernel") || strings.Contains(k, "Kernel.Conn") || strings.Contains(k, "Safe") {
+			t.Errorf("the walker reported a clean shape: %q", k)
+		}
+	}
+}

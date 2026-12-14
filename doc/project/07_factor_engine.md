@@ -152,6 +152,7 @@
 | `policy_scope.go` | `Live.RetainPolicyScope`（保留旧 SID 的代际切换） |
 | `registry.go` | 显式 `Registry` 值：definition（`internal/defs.Registry`：名称、版本、`ParamSchema`、构造函数）、portfolio builder/factory、默认数据要求、组合策略、配对腿解析器（均为 `internal/registry` 值）与绑定/身份/脚本名映射、`Models`（`research.Models`）。`NewRegistry(DefaultBuiltins())` 以内置 `momentum-vol`、`lifecycle-v1` 与内置模型播种；`Config.Registry` 指定解析所用注册表，为 nil 时用进程级 `Default()`（仅供 CLI 入口）。互不共享状态，同进程多引擎/测试互相隔离，无需清理钩子 |
 | `registry_default.go` | 包级 `RegisterDefinition`/`RegisterFactor`/`RegisterPortfolioBuilder`/`RegisterPortfolioFactory`/`RegisterPortfolioPolicy`/`RegisterModelPortfolioBuilder`/`RegisterRiskPortfolioBuilder`/`RegisterScriptPortfolio` 与 `DefinitionCatalog`/`DescribeDefinition`/`NewPortfolioPolicy` 对 `Default()` 的薄封装 |
+| `files.go` / `artifact.go` | `Config.confineFiles`：`Run`/`RunMany` 开头把 `Chunks[].Path` 与 `ArtifactPath` 经 `InputConfig.Files`（`internal/fsroot.Root`，`json:"-"`，只有宿主设置）解析为数据目录内的绝对路径（`..`、根外绝对路径、指向根外的符号链接被拒；带路径却无根的配置报错）；`WriteRunArtifact(files, path, artifact)` 同样经根解析 |
 | `sinks.go` | 账户 sink 构造包装：`NewPaperSink`/`NewPaperSinks`/`NewPaperSinkWithAccount(s)`/`NewHubAccountSink`（带运行时完成时钟 `clock`）接受 `Config` 后委托 `factor/account` |
 | `script_hooks.go` | 脚本钩子运行时：`ScriptRef`/`ScriptHookOptions`/`CallPure`/`ScriptHookAudit` |
 | `runnertest/` | 引擎测试夹具（只被测试 import） |
@@ -463,7 +464,7 @@ lifecycle policy 下的 PIT：被剔标的若已有标记/持仓/policy 状态�
 
 | 调用方 / 被调方 | 方向与内容 |
 |---|---|
-| `entry/` | 唯一的装配入口：`entry/factor_config.go`（YAML → 配置）、`entry/engine_factor_live.go`（`PreparePortfolioConfig` → `NewLive`）、`entry/engine_factor_hub.go`、`entry/factor.go`（`FactorSinkFactory`）；`factor_config.go` 打开归档 `VersionStore` |
+| `entry/` | 唯一的装配入口：`entry/factor_config.go`（YAML → 配置；`factorFileRoot` 设置 `Config.Files`：有数据目录时归档与产物路径限定在其内，无数据目录时为命令行操作者的 `Unconfined`）、`entry/engine_factor_live.go`（`PreparePortfolioConfig` → `NewLive`）、`entry/engine_factor_hub.go`、`entry/factor.go`（`FactorSinkFactory`）；`factor_config.go` 打开归档 `VersionStore` |
 | `runtime/` | `Runtime.InstallFactorReplay` 持有回放配置并经 `runner.RunMany` 运行 |
 | `cli/research` | 离线表达式编译检查（`AddExpressionCommands`）与 `research` 命令 |
 | `biz/audit/` | `biz/audit/market.go` 把 `orm.DataSeries` 转成 `fstore.VersionRecord` 做对账 |

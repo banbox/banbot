@@ -1,6 +1,7 @@
 package plan
 
 import (
+	"github.com/banbox/banbot/strat/engine"
 	"strings"
 	"testing"
 
@@ -19,7 +20,7 @@ func TestInspectResolvesSymbolsThroughConfiguredMarkets(t *testing.T) {
 			},
 		}
 	})
-	t.Cleanup(func() { strat.UnregisterStrategy(strategyName) })
+	t.Cleanup(func() { engine.UnregisterStrategy(strategyName) })
 	req := validRequest(t, strategyName)
 	req.ConfigYAML = "base_currency: USDT\n" +
 		"markets:\n" +

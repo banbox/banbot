@@ -29,7 +29,7 @@ func TestNewStrategyRequireReturnsBadConfigAndDoesNotPolluteCache(t *testing.T) 
 			},
 		}
 	})
-	t.Cleanup(func() { strat.UnregisterStrategy(name) })
+	t.Cleanup(func() { UnregisterStrategy(name) })
 
 	state := NewState()
 	badPol := &config.RunPolicyConfig{
@@ -69,7 +69,7 @@ func TestNewStrategyExplicitConstructorPanicBecomesBadConfig(t *testing.T) {
 			},
 		}
 	})
-	t.Cleanup(func() { strat.UnregisterStrategy(name) })
+	t.Cleanup(func() { UnregisterStrategy(name) })
 
 	state := NewState()
 	pol := &config.RunPolicyConfig{
@@ -157,7 +157,7 @@ func TestRuntimeErrorsInConstructorAreNeverClassifiedAsBadConfig(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			stratName := "ts08_rtbug_" + tc.name
 			strat.RegisterStrategy(stratName, tc.fn)
-			t.Cleanup(func() { strat.UnregisterStrategy(stratName) })
+			t.Cleanup(func() { UnregisterStrategy(stratName) })
 
 			state := NewState()
 			pol := &config.RunPolicyConfig{Name: stratName}
@@ -198,7 +198,7 @@ func TestLoadStratJobsAndCalcPairTfScoresPropagateBadConfigAndReleaseLocks(t *te
 			},
 		}
 	})
-	t.Cleanup(func() { strat.UnregisterStrategy(name) })
+	t.Cleanup(func() { UnregisterStrategy(name) })
 
 	runtimeCore, coreErr := core.NewState(nil)
 	if coreErr != nil {

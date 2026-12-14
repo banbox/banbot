@@ -2,6 +2,7 @@ package strat
 
 import (
 	"errors"
+	"github.com/banbox/banbot/internal/strathooks"
 	"runtime"
 	"strings"
 
@@ -473,8 +474,9 @@ type StrategyResolver struct {
 
 var stratResolvers = registry.New[string, StrategyResolver]("strat.resolver")
 
-// RegisterStrategyResolver registers (or replaces) the resolver of a name prefix.
-func RegisterStrategyResolver(prefix string, r StrategyResolver) {
+// RegisterStrategyResolver registers (or replaces) the resolver of a name prefix. Engine-only: it needs the token.
+func RegisterStrategyResolver(tok strathooks.Token, prefix string, r StrategyResolver) {
+	tok.Require()
 	if prefix == "" || r.Resolve == nil {
 		panic("strategy resolver requires prefix and Resolve")
 	}
@@ -521,8 +523,9 @@ func PrepareStratPolicy(host Host, pol *config.RunPolicyConfig) {
 }
 
 // UnregisterStrategy removes a process-wide strategy definition. Runtime
-// states retain the construction snapshot they already own.
-func UnregisterStrategy(name string) {
+// states retain the construction snapshot they already own. Engine-only: it needs the token.
+func UnregisterStrategy(tok strathooks.Token, name string) {
+	tok.Require()
 	deleteStratFactory(name)
 }
 

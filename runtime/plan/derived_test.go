@@ -2,6 +2,7 @@ package plan
 
 import (
 	"github.com/banbox/banbot/series"
+	"github.com/banbox/banbot/strat/engine"
 	"slices"
 	"testing"
 
@@ -27,7 +28,7 @@ func TestInspectExpandsDerivedLegs(t *testing.T) {
 			},
 		}
 	})
-	t.Cleanup(func() { strat.UnregisterStrategy(name) })
+	t.Cleanup(func() { engine.UnregisterStrategy(name) })
 	req := validRequest(t, name)
 	req.InitialSymbols = []string{"ETH/USDT:USDT"}
 	req.InputPairsSHA256 = mustInputPairsSHA256(t, req.InitialSymbols)

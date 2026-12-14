@@ -45,11 +45,24 @@ func TestSDKImportsJSONGolden(t *testing.T) {
 		"github.com/banbox/banbot/factor/research": sdkset.ModeSymbols,
 		"github.com/banbox/banbot/core":            sdkset.ModeSymbols,
 		"github.com/banbox/banbot/market/calendar": sdkset.ModeSymbols,
-		"github.com/banbox/banbot/orm":             sdkset.ModeTypes,
+		"github.com/banbox/banbot/orm":             sdkset.ModeSymbols,
+		"github.com/banbox/banbot/orm/catalog":     sdkset.ModeSymbols,
+		"github.com/banbox/banbot/factor/runner":   sdkset.ModeSymbols,
 		"github.com/banbox/banta":                  sdkset.ModeModule,
 	} {
 		if modes[path] != mode {
 			t.Errorf("%s: mode %q, want %q", path, modes[path], mode)
+		}
+	}
+	// the engine assembly of the factor runner and the storage types of the data model stay out of the set
+	for _, p := range exp.Packages {
+		for _, name := range p.Names {
+			switch p.ImportPath + "." + name {
+			case "github.com/banbox/banbot/factor/runner.NewLive", "github.com/banbox/banbot/factor/runner.NewPaperSink",
+				"github.com/banbox/banbot/factor/runner.NewHubAccountSink", "github.com/banbox/banbot/orm/catalog.Catalog",
+				"github.com/banbox/banbot/orm/ormo.Queries", "github.com/banbox/banbot/orm/fin.Store":
+				t.Errorf("%s is engine-side and must not be exported", p.ImportPath+"."+name)
+			}
 		}
 	}
 	var pretty bytes.Buffer

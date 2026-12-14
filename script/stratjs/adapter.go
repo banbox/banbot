@@ -234,7 +234,7 @@ func sourceOf(s *engine.State) Source {
 // Register installs the "js:" strategy resolver in the process-wide strategy table. Registering again replaces the same entry; the entry
 // point and Runtime call it, the table the resolver consults belongs to the State asking.
 func Register() {
-	strat.RegisterStrategyResolver(Prefix, strat.StrategyResolver{
+	engine.RegisterStrategyResolver(Prefix, strat.StrategyResolver{
 		Resolve: func(host strat.Host, name string) (strat.FuncMakeStrat, bool) {
 			state, _ := host.(*engine.State)
 			return resolveScriptStrategy(state, name)

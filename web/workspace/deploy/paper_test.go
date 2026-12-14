@@ -1,6 +1,7 @@
 package deploy
 
 import (
+	"github.com/banbox/banbot/strat/engine"
 	"testing"
 	"time"
 
@@ -48,7 +49,7 @@ run_policy:
 		t.Fatal(configErr)
 	}
 	strat.RegisterStrategy("deploy-test", func(*config.RunPolicyConfig) *strat.TradeStrat { return &strat.TradeStrat{} })
-	t.Cleanup(func() { strat.UnregisterStrategy("deploy-test") })
+	t.Cleanup(func() { engine.UnregisterStrategy("deploy-test") })
 	workspace, research := base.View(), base.View().Clone()
 	research.SpiderAddr = "127.0.0.1:19224"
 	fields, err := managedConfig(base, workspace, research, &Draft{
