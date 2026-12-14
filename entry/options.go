@@ -49,7 +49,8 @@ func (o RunOptions) progressSink() cliui.FnTaskPrg {
 }
 
 // progressWriter resolves a descriptor number: 0 and 1 are stdout, 2 is stderr, any other one is an inherited
-// descriptor (a pipe the parent process passed down). A closed descriptor falls back to stdout.
+// descriptor (a pipe the parent process passed down), written through a private duplicate. A closed descriptor falls
+// back to stdout.
 func progressWriter(fd int) io.Writer {
 	switch fd {
 	case 0, 1:
@@ -57,11 +58,9 @@ func progressWriter(fd int) io.Writer {
 	case 2:
 		return os.Stderr
 	}
-	f := os.NewFile(uintptr(fd), "progress")
-	if f == nil {
-		return os.Stdout
-	}
-	if _, err := f.Stat(); err != nil {
+	// a private duplicate: its finalizer closes only the duplicate, never the parent's descriptor number
+	f, err := cliui.DupProgressFD(fd)
+	if err != nil {
 		return os.Stdout
 	}
 	return f
