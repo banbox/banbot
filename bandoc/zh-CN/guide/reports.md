@@ -80,6 +80,7 @@ pairs: [BTC/USDT, AAPL.US, 600519.SH]
 | 指标 | 采样与年化 |
 | --- | --- |
 | `annualDays` | 年化因子，即每年的日观测数。取所交易品种日历的并集：以回测结束日为终点的 365 个日期中，至少一个日历开市的日期数，按 365 天折算。全天候市场或含全天候品种的组合恒为 365；单一市场等于它每年的交易日数（美股约 252，A 股约 243）；窗口内没有任何日历覆盖时为 365 |
+| `annualDaysSource` | `annualDays` 的来源：`calendar`（涉及品种的日历均已解析）、`calendar_unresolved`（有非加密品种的日历 ID 为空或未装载，退回按 365 计，同时每个日历 ID 警告一次）、`calendar_uncovered`（日历未覆盖回测末尾）、`no_orders`、`no_bars` |
 | `sharpeRatio`、`sortinoRatio` | 由权益曲线 `plots.real` 计算，目标周期为日，每年周期数为 `annualDays`（取整）。曲线样本远少于应有的日观测数时，改用样本实际间隔作为周期 |
 | 分组的 `sharpe`、`sortino` | 由该分组订单的日权益曲线计算，年化因子取该分组订单涉及的日历 |
 | `ulcerIndex`、`ulcerPerformanceIndex` | 来源 `ulcerSource: daily_equity`。`dailyEquity` 每个 UTC 日记录一行 `[UTC 日末毫秒, 权益]`，不抽样。组合含非全天候品种时，只有 UTC 日期属于交易日并集的行参与计算（初始权益总是第一个观测），周末和节假日的重复收盘不会稀释指数。UPI 的年数按日历时间（365.2425 天/年）计算，不随市场变化 |
@@ -153,7 +154,7 @@ pairs: [BTC/USDT, AAPL.US, 600519.SH]
 
 | 文件 | 内容 |
 | --- | --- |
-| `detail.json` | 全部指标、分组、权益曲线 `plots`、`dailyEquity`，以及本页的 `annualDays`、`fxUnavailable`、`rejectCounts` |
+| `detail.json` | 全部指标、分组、权益曲线 `plots`、`dailyEquity`，以及本页的 `annualDays`、`annualDaysSource`、`fxUnavailable`、`rejectCounts`、`tfScoreMisses`（K 线评分低于 `min_tf_score` 的品种：`policy`、`symbol`、`minTfScore`、各周期 `scores`、`action` 为 `dropped` 或 `kept_fixed_pool`；没有时省略） |
 | `card.json` | 权益曲线预览（任务列表用），见 [card.json](#card_schema) |
 | `orders.csv` | 逐单明细，列为 `sid, symbol, timeframe, direction, leverage, entAt, entTag, entPrice, entAmount, entCost, entFee, exitAt, exitTag, exitPrice, exitAmount, exitGot, exitFee, maxPftRate, maxDrawDown, profitRate, profit, strategy, funding`，金额为订单结算货币 |
 | `orders.gob` | 订单的二进制转储 |

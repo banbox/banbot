@@ -468,6 +468,7 @@ Runtime 路径不读取下列状态；它们服务于无 Runtime 的命令行维
 | `bt_legacy_exit_price` | 是 | 回测出场按未取整的模拟成交价入账（`bookExitWith` 不再 `RoundPrice`）；v0.9.x 只把入场价取整到价格 tick，出场市价成交价（如 `2245.77248333`）不取整。仅回测；默认（关）出场与入场一样取整到 tick | 出场价、`exitGot`、出场费、利润 |
 | `bt_legacy_open_equity` | 是 | 权益曲线 = 钱包余额（不含浮盈）+ 各未平订单利润（`opt/result_state.go:legacyOpenEquity`）。余额已扣入场费，订单利润又扣一次，所以曲线比账本价值低未平订单的入场费之和；默认用账本的权益。破产检查不受影响 | 日权益、回撤、夏普、Ulcer、`stability` 的输入 |
 | `bt_legacy_stability` | 是 | 稳定性分数沿用 v0.9.x 的归一化系数（`stats.CalcAssetStabilityScoreV09`：`scaleRate = 1/(1+minBtm) - 1e5`，笔误，应为 `1e-5`，回撤部分因此失去意义）；默认用修正后的 `CalcAssetStabilityScore` | `detail.json` 的 `stability` |
+| `bt_legacy_tf_score` | 是（`bt_compat: v0.9` 同样生效，经 `Config.LegacyTfScore()`） | 固定品种池且只有一个候选周期时，K 线评分低于 `min_tf_score` 的品种也建 Job（评分无从选择周期，只是剔除品种，见 [04](04_strategy_runtime.md)）；`true` 恢复 v0.9.7 的行为：一律剔除。动态/带过滤的品种池、多周期策略不受影响 | `detail.json` 的 `tfScoreMisses` |
 | `bt_legacy_intrabar` | 否 | v0.4.2 之前的 bar 内价格路径：`SimMarketPrice/Rate`、止损入场触发、`OHLCProfile` 的切分（`execution/sim/ohlc_profile.go`）；仅回测生效 | 更早版本的价格 |
 | `bt_legacy_order_metrics` | 否 | 旧版订单回撤/最大浮盈统计（`ormo` `LegacyOrderMetrics`）；只在严格历史回放（`bt_strict` + `historical_coverage`）下生效 | 更早版本的订单指标 |
 | `bt_legacy_approx_funding` | 否 | `bt_funding_apr` 仅多头单边计费（空头不付不收；v0.7.5 之前） | 资金费 |

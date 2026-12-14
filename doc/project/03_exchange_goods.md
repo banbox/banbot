@@ -291,7 +291,7 @@ producer 种类（`config.UniverseConfig`，至多一个）：
 
 `Selection`：`Entries []*SelectionEntry`（策略序、市场标签序；含 `Policy`、`Market`、`Source`、`Instruments`、`Contracts`）、`Instruments()`（并集：市场标签序、市场内选择序、sid 去重；同一代码在两个市场是两个品种）、`Pairs()`（符号视图，同代码只出现一次）、`ForPolicy(policy.ID())`、`ForMarket(label)`、`Contracts()`、`Skipped`。
 
-按时点排名的边界：`bt_strict` + `bt_no_kline_download` 且无 `historical_coverage` 时榜单直接读库，`pairmgr.cron` 每次刷新按刷新时刻重排。候选来自当前交易所市场表或 `market_snapshot`，不在其中的已下架品种不会入选。
+按时点排名的边界：`bt_strict` + `bt_no_kline_download` 且无 `historical_coverage` 时榜单直接读库，`pairmgr.cron` 每次刷新按刷新时刻重排。候选来自当前交易所市场表或 `market_snapshot`，不在其中的已下架品种不会入选；离线（`--net-off`）且无快照的回测/数据模式，市场表由存储的品种主表合成（见 [02](02_data_storage.md)「离线回测的市场表」）。
 
 `RefreshPairList` 最后 `deps.Core.SetPairs(sids, additional)`，并对已被禁用的 banned 标的清除 ban 时间；任何一步失败都不改变 `core.State`。
 
@@ -325,7 +325,7 @@ producer 种类（`config.UniverseConfig`，至多一个）：
 
 ### 配置（doc/config.yml 为权威模板）
 
-- 市场与场所：`markets.<label>`（`profile`、`venue` 或 `data`+`broker`、`type`、`asset`、`kind`、`quote`、`settle`、`adjust`、`options`）、`venues.<id>`（传给 banexg 的选项，key 自动转驼峰；`fees` 为嵌套 map；`market_snapshot` 为回测使用的历史品种表快照）、`base_currency`、`env`。校验规则见 [01](01_foundation.md)「市场、场所与账户配置」。
+- 市场与场所：`markets.<label>`（`profile`、`venue` 或 `data`+`broker`、`type`、`asset`、`kind`、`quote`、`settle`、`adjust`、`options`）、`venues.<id>`（传给 banexg 的选项，key 自动转驼峰；`fees` 为嵌套 map；`market_snapshot` 为回测使用的历史品种表快照，可由 `tool market-snapshot` 从品种主表导出；离线无快照时回测直接用品种主表）、`base_currency`、`env`。校验规则见 [01](01_foundation.md)「市场、场所与账户配置」。
 - 账户：`accounts.<name>` 的 `venue`、`prod`/`test`（各含 `api_key` / `api_secret` / `password`）、`no_trade`、`stake_rate`、`max_stake_amt`、`max_pair` 等（凭证由 `AccountConfig.Secret(venue, env)` 按环境取）。
 - 品种：`pairs`（显式品种；只决定其所属市场，不影响其他市场）、`markets.<label>.universe` 与 `run_policy[].universe`（品种池，字段见 config/universe.go `UniverseConfig`，策略的覆盖市场的）、`pairmgr`（`cron`、`offset`、`limit`、`force_filters`、`use_latest`；offset/limit 只作用于显式品种与 `pairlists`）、`pairlists`（没有其他来源的市场的默认品种池，字段见 types.go 的 `yaml` tag）、`stake_amount`、`max_stake_amt`。`universe` 校验在 `NormalizeMarkets` 中（未知键、多个 producer、`top_by`/`future.mode` 取值、`back_period` 格式、负数、`min_value`/`back_period` 缺 `top_by`）。
 - 策略级：`run_policy[].filters`（同样的过滤器配置，经 `strat/engine/main.go` 调用 `GetPairFiltersWithConfig`）、`run_policy[].pairs`、`run_policy[].universe`、`run_policy[].markets`。

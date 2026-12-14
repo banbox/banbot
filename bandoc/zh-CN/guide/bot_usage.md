@@ -23,7 +23,8 @@ bot --version
 | `bot tool db-migrate --plan --json`（`--apply` 执行） | 一次启动会执行的 schema 步骤及其行数，不写入，见[数据库](./database.md#schema-protection) |
 | `bot tool factor-analysis RUN_DIR --json` | 因子回测运行目录的单因子分析（IC、Rank IC、五分位收益、换手），不连数据库，见[CLI JSON 契约](./cli_json.md#bot-tool-factor-analysis-json) |
 | `bot tool list-strats --json`、`bot series list --json` | 注册的策略和时序数据源 |
-| `bot tool symbols --market cn_stock --kind spot --q 600 --limit 50 --json` | 品种搜索：`--scope`（`--exchange`）、`--market`、`--asset`、`--kind`、`--q` 关键字（含中英文显示名），`--cursor` 翻页（取上一页的 `next`）；`--sid 42` 取单品种详情 |
+| `bot tool symbols --market cn_stock --kind spot --q 600 --limit 50 --json` | 品种搜索：`--scope`（`--exchange`，匹配品种的 scope：上市股票/期货是上市交易所 MIC 如 `XSHG`，加密/场外是场所 ID，不是数据场所）、`--venue`（承载该品种的场所：scope 等于该场所或该场所有它的别名，如 A 股用 `--venue tushare`）、`--market`、`--asset`、`--kind`、`--q` 关键字（含中英文显示名），`--cursor` 翻页（取上一页的 `next`）；`--sid 42` 取单品种详情 |
+| `bot tool market-snapshot --venue tushare --type spot --json` | 从品种主表导出 `venues.<场所>.market_snapshot` 文件并输出 `sha256`（默认写到 `@market_snapshot/<场所>_<type>.json`，`--out` 改路径）；缺事实的品种列在 `pending` |
 | `bot tool markets --tables --json` | 配置的市场及其品种数、库内各 scope 的品种数，`--tables` 附带稳定的表与列清单 |
 | `bot tool calendar --sid 42 --from 20260101 --to 20260131 --json` | 已存交易日历的覆盖与交易时段（不带 `--id/--sid` 时列出全部日历） |
 | `bot tool ranges --sid 42 --timeframe 1d --json` | 已存数据覆盖汇总，`--segments` 列出逐段记录 |

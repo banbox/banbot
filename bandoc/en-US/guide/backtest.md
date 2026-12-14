@@ -74,6 +74,12 @@ Ordinary time-series backtests can fill required bars and write them to the data
 
 Recheck coverage after changing symbols, timeframes, fields, or intervals. Unknown listing times may only warn outside strict mode. Existing rows do not prove historical decision-time visibility. See the strict historical contract below.
 
+### Offline backtests without a market snapshot {#offline-master}
+
+Markets outside crypto (stocks, futures, ...) have no public market list, and a backtest does not need `venues.<venue>.market_snapshot` for them: with `--net-off` the market table is built from the instrument master stored in the database, and the rules (price tick, quantity step, minimum quantity and amount, lot size, calendar) come from the version in effect at each bar time. An instrument has these facts after one online market sync (or `banbot instrument import-rules`); an instrument with an identity only (`facts_pending`) makes the backtest fail with `FactsMissing`, and the error lists the facts missing per instrument. Online runs still read the venue's market list.
+
+To pin a backtest to a fixed market table, export a snapshot: `banbot tool market-snapshot --venue <venue> --type spot`, then put the printed path and `sha256` into `venues.<venue>.market_snapshot` and `market_snapshot_sha256`. The synthesised table holds the facts of the master only, not adapter-private extras (futures contract specs, fee and margin specs).
+
 ## Backtesting Notes
 
 ### Order Matching Timeframe (`refine_tf`)
@@ -172,7 +178,7 @@ bt_strict: true               # strict historical replay (optional)
 bt_no_kline_download: true
 ```
 
-`bt_compat: v0.9` reproduces v0.9.7 backtests by turning on three keys: `bt_legacy_exit_price` (exits are booked at the unrounded simulated fill price; v0.9.x rounded entry prices to the price tick only, the default rounds exits too), `bt_legacy_open_equity` (the equity curve is "balance + each open order's profit", which deducts an open order's entry fee twice; the default uses the ledger equity) and `bt_legacy_stability` (the `stability` field of `detail.json` keeps the v0.9.x normalisation-scale typo). An explicit single key wins over the preset, e.g. `bt_compat: v0.9` plus `bt_legacy_exit_price: false` keeps only the other two.
+`bt_compat: v0.9` reproduces v0.9.7 backtests by turning on three keys: `bt_legacy_exit_price` (exits are booked at the unrounded simulated fill price; v0.9.x rounded entry prices to the price tick only, the default rounds exits too), `bt_legacy_open_equity` (the equity curve is "balance + each open order's profit", which deducts an open order's entry fee twice; the default uses the ledger equity) and `bt_legacy_stability` (the `stability` field of `detail.json` keeps the v0.9.x normalisation-scale typo). The preset also keeps the v0.9.7 score-based removal of pairs from a fixed pool (see `min_tf_score` in [Configuration](./configuration.md); the key is `bt_legacy_tf_score`). An explicit single key wins over the preset, e.g. `bt_compat: v0.9` plus `bt_legacy_exit_price: false` keeps only the other two.
 
 The v0.9.7 defaults already include the hash bar order, fresh equity, symmetric approximate funding and the current intra-bar price path, so the preset does **not** turn on `bt_legacy_intrabar` (the older pre-v0.4.2 path), `bt_legacy_order_metrics`, `bt_legacy_approx_funding`, `bt_bar_order: symbol` or `bt_fresh_equity: false`; those keys only reproduce earlier releases and are set individually when needed. Known residual difference (no switch): the fund-occupancy statistics `maxFundOccup`/`maxOccupForPair` differ from v0.9.7 by about 1% (0.87% on the probe case). The new engine measures free funds as account equity minus the margin of every position at its mark price; v0.9.7 used the old wallet's `Available`, whose margin is recomputed every bar, is first paid from unrealized profit, and is topped up on losing orders. That is a by-product of the old wallet's internal state and cannot be reproduced without rewriting the old wallet, so there is no switch. Orders, the equity curve and all other summary metrics are unaffected. `bt_legacy_wallet_price` has no effect any more and is accepted only so old configs stay readable.
 
