@@ -9,10 +9,15 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/execution/ledger"
+	"github.com/banbox/banbot/internal/fsroot"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/qdbx"
+	"github.com/banbox/banbot/orm/readmodel"
 	"github.com/banbox/banexg/errs"
 )
 
@@ -47,6 +52,26 @@ func TestFatalClassificationTable(t *testing.T) {
 		{"io", errs.NewMsg(core.ErrIOWriteFail, "disk"), "io_write_failed", ExitIO, "", ""},
 		{"auth", errs.NewMsg(core.ErrAuthFail, "no"), "auth_failed", ExitAuth, "", ""},
 		{"funds", errs.NewMsg(core.ErrLowFunds, "no"), "low_funds", ExitTrading, "", ""},
+		{"facts missing", errs.NewMsg(core.ErrFactsMissing, "stored instrument master of venue sse lacks facts"), "facts_missing", ExitDatabase, "", ""},
+		{"exg param", errs.NewMsg(errs.CodeParamInvalid, "bad"), "invalid_param", ExitConfig, "", ""},
+		{"exg not supported", errs.NewMsg(errs.CodeNotSupport, "no"), "not_supported", ExitConfig, "", ""},
+		{"exg io", errs.NewMsg(errs.CodeIOReadFail, "no file"), "io_read_failed", ExitIO, "", ""},
+		{"exg rate limit", errs.NewMsg(errs.CodeRateLimit, "slow down"), "rate_limited", ExitNetwork, "", ""},
+		{"exg unauthorized", errs.NewMsg(errs.CodeUnauthorized, "key"), "auth_failed", ExitAuth, "", ""},
+		{"exg order", errs.NewMsg(errs.CodeOrderRejected, "no"), "order_rejected", ExitTrading, "", ""},
+		{"exg cancel", errs.NewMsg(errs.CodeCancel, "stop"), "canceled", ExitCanceled, "", ""},
+		{"runtime code", errs.NewMsg(errs.CodeRunTime, "boom"), "internal_error", ExitInternal, "", ""},
+		{"runtime code around a cancellation", errs.New(core.ErrRunTime, context.Canceled), "canceled", ExitCanceled, "", ""},
+		{"bad param", config.NewBadParamError("ma", "length must be positive"), "bad_config", ExitConfig, "", ""},
+		{"run plan rule", fmt.Errorf("plan: %w", config.ValidateLiveEnv("test")), "bad_config", ExitConfig, "", "live_env"},
+		{"qdb visibility timeout", &qdbx.TimeoutError{What: "rows", Waited: time.Second}, "db_not_visible", ExitDatabase, "", ""},
+		{"qdb swap", &qdbx.SwapError{Err: errors.New("rename failed")}, "db_backend", ExitDatabase, "", ""},
+		{"series byte limit", &orm.SeriesByteLimitError{Limit: 1, Observed: 2}, "out_of_resource", ExitInternal, "", ""},
+		{"readmodel connect", &readmodel.ConnectError{Code: "database_unavailable", Message: "down"}, "db_conn_failed", ExitDatabase, "", ""},
+		{"readmodel config", &readmodel.ConnectError{Code: "invalid_config", Message: "no url"}, "bad_config", ExitConfig, "", ""},
+		{"readmodel argument", fmt.Errorf("%w: bad cursor", readmodel.ErrArgument), "invalid_param", ExitConfig, "", ""},
+		{"ledger unsupported", &ledger.UnsupportedError{Feature: "options exercise"}, "not_supported", ExitConfig, "", ""},
+		{"path escape", fmt.Errorf("fsroot: %w", fsroot.ErrEscape), "invalid_path", ExitConfig, "", ""},
 		{"canceled", fmt.Errorf("run: %w", context.Canceled), "canceled", ExitCanceled, "", ""},
 		{"deadline", context.DeadlineExceeded, "timeout", ExitCanceled, "", ""},
 		{"unknown", errors.New("boom"), "internal_error", ExitInternal, "", ""},
@@ -64,9 +89,11 @@ func TestFatalClassificationTable(t *testing.T) {
 }
 
 func TestEveryDocumentedCodeHasAnExitStatus(t *testing.T) {
-	for _, code := range coreCodes {
-		if _, ok := FatalCodes[code]; !ok {
-			t.Fatalf("code %q is not in FatalCodes", code)
+	for _, table := range []map[int]string{coreCodes, exgCodes} {
+		for _, code := range table {
+			if _, ok := FatalCodes[code]; !ok {
+				t.Fatalf("code %q is not in FatalCodes", code)
+			}
 		}
 	}
 	for _, code := range dbKindCodes {

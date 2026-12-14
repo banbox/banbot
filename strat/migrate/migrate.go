@@ -408,6 +408,7 @@ func MigrateSource(name string, src []byte) ([]byte, *FileResult, error) {
 		}
 	}
 	if len(res.Applied) == 0 {
+		res.Skipped = withOutside(name, src, res.Skipped)
 		return src, res, nil
 	}
 	out, err := fixImports(name, cur, needs, drops)
@@ -421,6 +422,7 @@ func MigrateSource(name string, src []byte) ([]byte, *FileResult, error) {
 			res.Skipped = p.skipped
 		}
 	}
+	res.Skipped = withOutside(name, out, res.Skipped)
 	return out, res, nil
 }
 

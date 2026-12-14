@@ -10,7 +10,11 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/execution/ledger"
+	"github.com/banbox/banbot/internal/fsroot"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/qdbx"
+	"github.com/banbox/banbot/orm/readmodel"
 	"github.com/banbox/banexg/errs"
 )
 
@@ -23,7 +27,7 @@ const (
 	ExitInternal = 1 // unclassified failure, runtime failure, panic
 	ExitUsage    = 2 // invalid command line, or a JSON query command that failed
 	ExitConfig   = 3 // invalid configuration or input value
-	ExitDatabase = 4 // database failure (orm.DBError kinds, core.ErrDb*)
+	ExitDatabase = 4 // database failure (orm.DBError kinds, core.ErrDb*) or stored data a run needs is missing (facts_missing)
 	ExitNetwork  = 5 // network or remote exchange failure
 	ExitIO       = 6 // file system failure
 	ExitCanceled = 7 // canceled or timed out
@@ -47,14 +51,17 @@ var FatalCodes = map[string]int{
 	"internal_error": ExitInternal, "command_failed": ExitInternal, "invalid_arguments": ExitUsage, "query_failed": ExitUsage,
 	"bad_config": ExitConfig, "invalid_path": ExitConfig, "invalid_timeframe": ExitConfig, "invalid_symbol": ExitConfig,
 	"invalid_bars": ExitConfig, "invalid_addr": ExitConfig, "invalid_cost": ExitConfig,
-	"db_backend": ExitDatabase, "db_not_found": ExitDatabase, "db_conflict": ExitDatabase, "db_not_visible": ExitDatabase,
+	"invalid_param": ExitConfig, "invalid_data": ExitConfig, "not_supported": ExitConfig, "data_not_found": ExitConfig,
+	"facts_missing": ExitDatabase,
+	"db_backend":    ExitDatabase, "db_not_found": ExitDatabase, "db_conflict": ExitDatabase, "db_not_visible": ExitDatabase,
 	"db_schema": ExitDatabase, "db_canceled": ExitCanceled, "db_read_only": ExitDatabase, "db_migration_required": ExitDatabase,
 	"db_conn_failed": ExitDatabase, "db_read_failed": ExitDatabase, "db_exec_failed": ExitDatabase, "db_unique_violation": ExitDatabase,
-	"net_error": ExitNetwork, "net_timeout": ExitNetwork, "remote_error": ExitNetwork,
+	"net_error": ExitNetwork, "net_timeout": ExitNetwork, "remote_error": ExitNetwork, "rate_limited": ExitNetwork,
 	"io_read_failed": ExitIO, "io_write_failed": ExitIO, "eof": ExitIO,
 	"canceled": ExitCanceled, "timeout": ExitCanceled,
 	"auth_failed": ExitAuth,
 	"liquidation": ExitTrading, "low_funds": ExitTrading, "low_amount": ExitTrading, "exchange_not_ready": ExitTrading,
+	"order_rejected":  ExitTrading,
 	"out_of_resource": ExitInternal, "cache_error": ExitInternal, "codec_error": ExitInternal,
 }
 
@@ -74,8 +81,8 @@ var coreCodes = map[int]string{
 	core.ErrDecryptFail: "codec_error", core.ErrEncryptFail: "codec_error",
 	core.ErrBadConfig: "bad_config", core.ErrInvalidPath: "invalid_path", core.ErrInvalidTF: "invalid_timeframe",
 	core.ErrInvalidSymbol: "invalid_symbol", core.ErrInvalidBars: "invalid_bars", core.ErrInvalidAddr: "invalid_addr",
-	core.ErrInvalidCost: "invalid_cost",
-	core.ErrDbConnFail:  "db_conn_failed", core.ErrDbReadFail: "db_read_failed", core.ErrDbExecFail: "db_exec_failed",
+	core.ErrInvalidCost: "invalid_cost", core.ErrFactsMissing: "facts_missing",
+	core.ErrDbConnFail: "db_conn_failed", core.ErrDbReadFail: "db_read_failed", core.ErrDbExecFail: "db_exec_failed",
 	core.ErrDbUniqueViolation: "db_unique_violation",
 	core.ErrLiquidation:       "liquidation", core.ErrLowFunds: "low_funds", core.ErrLowSrcAmount: "low_amount",
 	core.ErrExgNotInit:   "exchange_not_ready",
@@ -83,6 +90,42 @@ var coreCodes = map[int]string{
 	core.ErrNetTimeout: "net_timeout", core.ErrNetTemporary: "net_error", core.ErrNetConnect: "net_error",
 	core.ErrIOReadFail: "io_read_failed", core.ErrIOWriteFail: "io_write_failed", core.ErrEOF: "eof",
 	core.ErrAuthFail: "auth_failed", core.ErrRemoteError: "remote_error", core.ErrOutOfResource: "out_of_resource",
+}
+
+// exgCodes are the codes of banexg errors (errs.Code*): an exchange adapter failure, and every banbot error built
+// with one of them.
+var exgCodes = map[int]string{
+	errs.CodeRunTime: "internal_error",
+	errs.CodeNetFail: "net_error", errs.CodeConnectFail: "net_error", errs.CodeWsReadFail: "net_error", errs.CodeNetDisable: "net_error",
+	errs.CodeRateLimit: "rate_limited", errs.CodeTemporarilyBanned: "rate_limited",
+	errs.CodeInvalidResponse: "remote_error", errs.CodeWsInvalidMsg: "remote_error", errs.CodeExpired: "remote_error",
+	errs.CodeSystemBusy: "remote_error", errs.CodeServerError: "remote_error", errs.CodeExecutionUnknown: "remote_error",
+	errs.CodeExchangeError: "remote_error", errs.CodeStreamExpired: "remote_error", errs.CodeMarketUnavailable: "remote_error",
+	errs.CodeNotSupport: "not_supported", errs.CodeUnsupportMarket: "not_supported", errs.CodeSandboxNotSupport: "not_supported",
+	errs.CodeInvalidRequest: "invalid_param", errs.CodeParamRequired: "invalid_param", errs.CodeParamInvalid: "invalid_param",
+	errs.CodePrecDecFail: "invalid_param", errs.CodeInvalidData: "invalid_data", errs.CodeDataNotFound: "data_not_found",
+	errs.CodeInvalidTimeFrame: "invalid_timeframe", errs.CodeSymbolInvalid: "invalid_symbol", errs.CodeNoTrade: "invalid_symbol",
+	errs.CodeBadExgName:  "bad_config",
+	errs.CodeAccKeyError: "auth_failed", errs.CodeCredsRequired: "auth_failed", errs.CodeSignFail: "auth_failed",
+	errs.CodeUnauthorized: "auth_failed", errs.CodeForbidden: "auth_failed", errs.CodeAccountRestricted: "auth_failed",
+	errs.CodeMarketNotLoad: "exchange_not_ready",
+	errs.CodeMarshalFail:   "codec_error", errs.CodeUnmarshalFail: "codec_error",
+	errs.CodeIOWriteFail: "io_write_failed", errs.CodeIOReadFail: "io_read_failed",
+	errs.CodeCancel: "canceled", errs.CodeShutdown: "canceled", errs.CodeTimeout: "timeout", errs.CodeOOM: "out_of_resource",
+	errs.CodeInsufficientFunds: "low_funds", errs.CodeInsufficientMargin: "low_funds",
+	errs.CodeOrderNotFound: "order_rejected", errs.CodeOrderRejected: "order_rejected", errs.CodeRiskLimit: "order_rejected",
+	errs.CodePositionModeConflict: "order_rejected", errs.CodeReduceOnlyRejected: "order_rejected",
+	errs.CodeDuplicateRequest: "order_rejected", errs.CodeNoChange: "order_rejected", errs.CodeOrderWouldTrigger: "order_rejected",
+	errs.CodeOrderNotCancelable: "order_rejected", errs.CodeLeverageInvalid: "order_rejected",
+	errs.CodePrecisionViolation: "order_rejected",
+}
+
+// CodeOf is the stable fatal code of a banexg / core error code, "" for a code outside both tables.
+func CodeOf(code int) string {
+	if name, ok := coreCodes[code]; ok {
+		return name
+	}
+	return exgCodes[code]
 }
 
 var dbKindCodes = map[orm.ErrKind]string{
@@ -100,8 +143,43 @@ func (e *UsageError) Unwrap() error { return e.Err }
 var usagePrefixes = []string{"unknown command", "unknown flag", "unknown shorthand flag", "flag needs an argument",
 	"invalid argument", "required flag", "accepts ", "requires at least", "requires at most", "if any flags in the group"}
 
+// typedCode is the code of the typed errors that carry no banexg / core code of their own. ErrorClasses lists
+// every error type of the module with its class; the ones absent here are internal_error.
+func typedCode(err error) (code, detail string) {
+	var (
+		plan       *config.RunPlanError
+		notVisible *qdbx.TimeoutError
+		swap       *qdbx.SwapError
+		byteLimit  *orm.SeriesByteLimitError
+		connect    *readmodel.ConnectError
+	)
+	switch {
+	case errors.As(err, &plan):
+		return "bad_config", string(plan.Rule)
+	case errors.As(err, &notVisible):
+		return "db_not_visible", ""
+	case errors.As(err, &swap):
+		return "db_backend", ""
+	case errors.As(err, &byteLimit):
+		return "out_of_resource", ""
+	case errors.As(err, &connect):
+		if connect.Code == "invalid_config" {
+			return "bad_config", ""
+		}
+		return "db_conn_failed", ""
+	case errors.Is(err, ledger.ErrUnsupported): // also *ledger.UnsupportedError
+		return "not_supported", ""
+	case errors.Is(err, fsroot.ErrEscape):
+		return "invalid_path", ""
+	case errors.Is(err, readmodel.ErrArgument):
+		return "invalid_param", ""
+	}
+	return "", ""
+}
+
 // ClassifyError maps a command failure onto a FatalError and its exit status, in the precedence: JSON query error,
-// usage error, database kind, typed config issue, banexg/core error code, cancellation, otherwise internal.
+// usage error, database kind, typed config issue, banexg/core error code, typed error without a code,
+// cancellation, otherwise internal. A run-plan refusal (config.RunPlanError) carries its rule in Detail.
 func ClassifyError(err error) (FatalError, int) {
 	res := FatalError{SchemaVersion: FatalSchemaVersion, Message: oneLine(err)}
 	set := func(code string) (FatalError, int) {
@@ -131,9 +209,13 @@ func ClassifyError(err error) (FatalError, int) {
 	}
 	var be *errs.Error
 	if errors.As(err, &be) {
-		if code, ok := coreCodes[be.Code]; ok {
+		if code := CodeOf(be.Code); code != "" && code != "internal_error" {
 			return set(code)
 		}
+	}
+	if code, detail := typedCode(err); code != "" {
+		res.Detail = detail
+		return set(code)
 	}
 	if errors.Is(err, context.Canceled) {
 		return set("canceled")

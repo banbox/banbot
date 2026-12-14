@@ -34,14 +34,15 @@ Only the stable import set carries a compatibility promise: a strategy project s
 | `github.com/banbox/banbot/strat` | symbols | [strat](strat.md); all but the engine assembly entry points (`internal/sdkset.EngineOnly`) |
 | `github.com/banbox/banbot/strat/kit` | package | [strat](strat.md) |
 | `github.com/banbox/banbot/config` | symbols | `RunPolicyConfig` only, see [config](config.md#params) |
-| `github.com/banbox/banbot/core` | symbols | `PNorm`, `PNormF`, `PUniform`, `Param` only, see [core](core.md) |
+| `github.com/banbox/banbot/core` | symbols | `PNorm`, `PNormF`, `PUniform`, `Param`, the constants `OdDirt*`, `OrderType*`, `AmtDust`, the functions `IsLimitOrder`, `SplitSymbol`, see [core](core.md) |
 | `github.com/banbox/banbot/orm`, `orm/ormo`, `orm/fin`, `orm/catalog` | symbols | The data model, see [orm](orm.md) |
 | `github.com/banbox/banbot/factor/core`, `factor/stat`, `factor/strategies/statarb` | package | [factor](factor.md) |
 | `github.com/banbox/banbot/factor/runner`, `factor/research`, `factor/portfolio` | symbols | [factor](factor.md) |
 | `github.com/banbox/banbot/market/calendar` | symbols | Session and calendar helpers, see [utils](utils.md) |
 | `github.com/banbox/banbot/cli` | symbols | `RunCmd` only, see [entry](entry.md) |
 | `github.com/banbox/banta`, `github.com/banbox/banta/tav` | module | Indicator library |
-| `gonum.org/v1/gonum/floats`, `gonum.org/v1/gonum/floats/scalar`, `gonum.org/v1/gonum/mat`, `gonum.org/v1/gonum/mathext`, `gonum.org/v1/gonum/optimize`, `gonum.org/v1/gonum/stat`, `gonum.org/v1/gonum/stat/distuv` | module | Numeric computation; other gonum packages are not in the set |
+| `gonum.org/v1/gonum/floats`, `gonum.org/v1/gonum/floats/scalar`, `gonum.org/v1/gonum/mat`, `gonum.org/v1/gonum/mathext`, `gonum.org/v1/gonum/stat`, `gonum.org/v1/gonum/stat/distuv` | module | Numeric computation; other gonum packages are not in the set |
+| `gonum.org/v1/gonum/optimize` | symbols | The optimizers with their types and constants; `Printer` and `NewPrinter` are not in it |
 | `github.com/banbox/banexg`, `github.com/banbox/banexg/errs`, `github.com/banbox/banexg/log`, `go.uber.org/zap` | symbols | Market-data and order vocabulary, `*errs.Error`, the logger and its fields |
 
 Modes: `package` means every exported name of the package is stable; `symbols` means only the listed top-level names and their methods are; `module` is a package of another module whose version is pinned by `go.mod`.

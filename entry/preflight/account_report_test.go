@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"strings"
 	"testing"
@@ -31,12 +32,13 @@ run_policy:
 // reportVenue is a broker whose answers depend on the account. Every call is recorded: the check must only read.
 type reportVenue struct {
 	banexg.Venue
-	access *banexg.AccountAccess
-	reads  *[]string
+	access     *banexg.AccountAccess
+	reads      *[]string
+	marketType string
 }
 
 func (v reportVenue) Info() *banexg.ExgInfo {
-	return &banexg.ExgInfo{ID: "binance", MarketType: banexg.MarketLinear}
+	return &banexg.ExgInfo{ID: "binance", MarketType: v.marketType}
 }
 func (v reportVenue) SetNetDisable(bool) {}
 func (v reportVenue) Close() *errs.Error { return nil }
@@ -61,8 +63,8 @@ func (v reportVenue) LoadMarkets(bool, map[string]interface{}) (banexg.MarketMap
 }
 
 func (v reportVenue) FetchBalance(params map[string]interface{}) (*banexg.Balances, *errs.Error) {
-	*v.reads = append(*v.reads, "FetchBalance")
-	if params[banexg.ParamAccount] == "bad" {
+	*v.reads = append(*v.reads, "FetchBalance:"+v.marketType)
+	if params[banexg.ParamAccount] == "bad" || (v.marketType == banexg.MarketInverse && params[banexg.ParamAccount] == "good") {
 		// a venue message that quotes the key: the report must scrub it
 		return nil, errs.NewMsg(errs.CodeUnauthorized, "invalid key %s", reportSecret)
 	}
@@ -97,14 +99,30 @@ func runReport(t *testing.T, account string) (*AccountsReport, []string, error) 
 }
 
 func runReportEnv(t *testing.T, text, account, env string) (*AccountsReport, []string, error) {
+	return runReportTypes(t, text, account, env, nil)
+}
+
+// reportVenueTypes are the market types whose account the fake venue's adapter reads; spot is its default.
+var reportVenueTypes = []string{banexg.MarketSpot, banexg.MarketLinear, banexg.MarketInverse}
+
+func runReportTypes(t *testing.T, text, account, env string, types []string) (*AccountsReport, []string, error) {
 	cfg, secrets := loadReportConfigText(t, text)
 	var reads []string
 	var envs []any
 	newVenue := func(name string, options map[string]interface{}) (banexg.Venue, *errs.Error) {
 		envs = append(envs, options[banexg.OptEnv])
-		return reportVenue{access: &banexg.AccountAccess{TradeKnown: true, TradeAllowed: true, PosMode: banexg.PosModeOneWay, MarginMode: banexg.MarginCross}, reads: &reads}, nil
+		marketType, _ := options[banexg.OptMarketType].(string)
+		if marketType == "" {
+			marketType = banexg.MarketSpot
+		}
+		access := &banexg.AccountAccess{TradeKnown: true, TradeAllowed: true}
+		if banexg.IsContract(marketType) {
+			access.PosMode, access.MarginMode = banexg.PosModeOneWay, banexg.MarginCross
+		}
+		return reportVenue{access: access, reads: &reads, marketType: marketType}, nil
 	}
-	report, err := CheckAccounts(context.Background(), cfg, secrets, AccountsOptions{Account: account, Env: env, NewVenue: newVenue})
+	report, err := CheckAccounts(context.Background(), cfg, secrets, AccountsOptions{Account: account, Env: env, MarketTypes: types, NewVenue: newVenue,
+		VenueTypes: func(string) []string { return reportVenueTypes }})
 	lastEnvs = envs
 	return report, reads, err
 }
@@ -153,6 +171,111 @@ func TestCheckAccountsSelectsOneAccount(t *testing.T) {
 	}
 	if _, _, err := runReport(t, "nope"); err != ErrUnknownAccount {
 		t.Fatalf("unknown account: %v", err)
+	}
+}
+
+// typeStatuses renders the market types of an account as "type=status[/reason][labels]".
+func typeStatuses(result AccountResult) string {
+	parts := make([]string, 0, len(result.MarketTypes))
+	for _, one := range result.MarketTypes {
+		text := one.MarketType + "=" + one.Status
+		if one.Reason != "" {
+			text += "/" + one.Reason
+		}
+		parts = append(parts, text+"["+strings.Join(one.Markets, ",")+"]")
+	}
+	return strings.Join(parts, " ")
+}
+
+const multiTypeConfig = `base_currency: USDT
+env: prod
+markets:
+  fut: {venue: binance, type: linear, profile: crypto}
+  spot: {venue: binance, type: spot, profile: crypto}
+  spot2: {venue: binance, profile: crypto}
+accounts:
+  good: {venue: binance, prod: {api_key: K, api_secret: S}}
+run_policy:
+  - {name: X, run_timeframes: [1h]}
+`
+
+// The default is what the configuration declares for the account, not the adapter's default market type: an account
+// bound to a contract market and a spot market is checked on both, each on its own session. A market without a
+// type is the venue's default and folds into the market that names it.
+func TestCheckAccountsDefaultsToDeclaredMarketTypes(t *testing.T) {
+	report, reads, err := runReportTypes(t, multiTypeConfig, "", "", nil)
+	if err != nil || report.Selection != SelectDeclared || !report.OK || report.Checked != 1 {
+		t.Fatalf("%+v %v", report, err)
+	}
+	if got := typeStatuses(report.Results[0]); got != "linear=passed[fut] spot=passed[spot,spot2]" {
+		t.Fatalf("market types: %s", got)
+	}
+	linear := report.Results[0].MarketTypes[0]
+	if linear.PositionMode != banexg.PosModeOneWay || linear.MarginMode != banexg.MarginCross || report.Results[0].MarketTypes[1].PositionMode != "" {
+		t.Fatalf("facts are per market type: %+v", report.Results[0].MarketTypes)
+	}
+	if strings.Count(strings.Join(reads, " "), "FetchBalance:linear") != 1 || strings.Count(strings.Join(reads, " "), "FetchBalance:spot") != 1 {
+		t.Fatalf("one balance read per market type: %v", reads)
+	}
+	// only the contract account has positions to read the margin mode from
+	if strings.Count(strings.Join(reads, " "), "FetchAccountPositions") != 0 {
+		t.Fatalf("margin mode was reported by the venue, positions need no read: %v", reads)
+	}
+}
+
+// --type selects market types the configuration does not declare; each is probed on a session of that type and
+// reported separately, one failing type fails the account, and a type the venue's adapter reads no account for
+// is skipped with a reason instead of being answered by another type's account.
+func TestCheckAccountsSelectedMarketTypes(t *testing.T) {
+	report, _, err := runReportTypes(t, reportConfig, "good", "", []string{banexg.MarketSpot})
+	if err != nil || report.Selection != SelectExplicit || !report.OK || typeStatuses(report.Results[0]) != "spot=passed[]" {
+		t.Fatalf("one type: %+v %v", report, err)
+	}
+	report, reads, err := runReportTypes(t, reportConfig, "good", "", []string{SelectAll})
+	if err != nil || report.Selection != SelectAll || report.OK || report.Failed != 1 || report.Results[0].Status != AccountFailed ||
+		typeStatuses(report.Results[0]) != "spot=passed[] linear=passed[crypto] inverse=failed[]" {
+		t.Fatalf("all: %+v %v", report, err)
+	}
+	for _, call := range reads {
+		if strings.HasPrefix(call, "Create") || strings.HasPrefix(call, "Cancel") {
+			t.Fatalf("unexpected venue call %s", call)
+		}
+	}
+	report, _, err = runReportTypes(t, reportConfig, "good", "", []string{banexg.MarketOption, banexg.MarketLinear})
+	if err != nil || !report.OK || report.Results[0].Status != AccountPassed ||
+		typeStatuses(report.Results[0]) != "option=skipped/market_type_not_offered[] linear=passed[crypto]" {
+		t.Fatalf("not offered: %+v %v", report, err)
+	}
+	report, _, err = runReportTypes(t, reportConfig, "good", "", []string{banexg.MarketOption})
+	if err != nil || !report.OK || report.Skipped != 1 || report.Results[0].Status != AccountSkipped {
+		t.Fatalf("only a type that is not offered: %+v %v", report, err)
+	}
+	for _, bad := range [][]string{{"futures"}, {SelectAll, banexg.MarketSpot}} {
+		if _, _, err := runReportTypes(t, reportConfig, "good", "", bad); !errors.Is(err, ErrUnknownMarketType) {
+			t.Fatalf("%v: %v", bad, err)
+		}
+	}
+}
+
+// The balance floor of wallet_amounts applies to the market types the configuration trades, not to a type that
+// was only selected for the check.
+func TestCheckAccountsBalanceFloorOnlyOnDeclaredTypes(t *testing.T) {
+	text := strings.Replace(reportConfig, "env: prod", "env: prod\nwallet_amounts: {USDT: 1000}", 1)
+	report, _, err := runReportTypes(t, text, "good", "", []string{banexg.MarketSpot, banexg.MarketLinear})
+	if err != nil || typeStatuses(report.Results[0]) != "spot=passed[] linear=failed[crypto]" {
+		t.Fatalf("%+v %v", report, err)
+	}
+	// an account the configuration trades on several market types: the one amount cannot be attributed to one
+	// wallet, so no type fails on it and each says so
+	text = strings.Replace(multiTypeConfig, "base_currency: USDT", "base_currency: USDT\nwallet_amounts: {USDT: 1000}", 1)
+	report, _, err = runReportTypes(t, text, "", "", nil)
+	if err != nil || len(report.Results) == 0 {
+		t.Fatalf("%+v %v", report, err)
+	}
+	for _, one := range report.Results[0].MarketTypes {
+		if one.Status != AccountPassed || len(one.Warnings) != 1 || !strings.Contains(one.Warnings[0], "wallet_amounts floor not checked") {
+			t.Fatalf("%s: %+v", one.MarketType, one)
+		}
 	}
 }
 

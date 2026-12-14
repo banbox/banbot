@@ -29,7 +29,7 @@ AI助手虽然很方便，但依然会犯错，您必须检查并理解AI输出�
 | `github.com/banbox/banbot/strat` | 时序策略：`TradeStrat`、`Spec`、`Handlers`、`StratJob`、`DataEvent`、下单选项、`AddStratGroup`、批量目标权重调仓 `RebalanceBatchWeights` / `InverseVolWeights` |
 | `github.com/banbox/banbot/strat/kit` | 时序策略的任务与会话辅助 |
 | `github.com/banbox/banbot/config` | 仅 `RunPolicyConfig`（策略函数的参数） |
-| `github.com/banbox/banbot/core` | 仅超参分布 `PNorm`、`PNormF`、`PUniform`（`pol.Def/DefInt` 的第三个参数）及其类型 `Param` |
+| `github.com/banbox/banbot/core` | 按符号限定：超参分布 `PNorm`、`PNormF`、`PUniform`（`pol.Def/DefInt` 的第三个参数）及其类型 `Param`；下单词汇常量 `OdDirtShort/OdDirtBoth/OdDirtLong`（`ExitReq.Dirt` 等 int 方向，与 `strat.Short/Both/Long` 同值）、`OrderTypeEmpty/Market/Limit/LimitMaker`（`strat.OrderType(t)` 的参数）与 `IsLimitOrder`、`AmtDust`；纯函数 `SplitSymbol`。`core` 的进程状态与其余名字不在其中 |
 | `github.com/banbox/banbot/market/calendar` | 时段与日历辅助：`NamedSession`、`InUTCWindow`、`IsNearSessionEnd` 等，及 `Calendar`（`s.Facts().Cal()` 的返回类型） |
 | `github.com/banbox/banbot/cli` | 仅 `RunCmd`（`main.go` 入口） |
 | `github.com/banbox/banbot/factor/core` | 因子图与会话（别名 `fcore`） |
@@ -39,7 +39,8 @@ AI助手虽然很方便，但依然会犯错，您必须检查并理解AI输出�
 | `github.com/banbox/banbot/factor/portfolio` | 仅自定义组合构造器的契约：`PortfolioSpec`、`FrozenBudget`、`PortfolioMode`（`Full`/`Patch`）、`Diagnostic`、`TargetPortfolio`、`NewTargetPortfolio`；组合策略引擎（`PortfolioPolicy`、分配器、止损、`SelectPortfolio` 等）不在其中 |
 | `github.com/banbox/banbot/factor/strategies/statarb` | 配对、篮子、残差统计套利的注册函数（别名 `fstatarb`），首参传 `runner.Default()` |
 | `github.com/banbox/banta`、`github.com/banbox/banta/tav` | 技术指标库（独立模块，版本随 `go.mod` 锁定） |
-| `gonum.org/v1/gonum/floats`、`gonum.org/v1/gonum/floats/scalar`、`gonum.org/v1/gonum/mat`、`gonum.org/v1/gonum/mathext`、`gonum.org/v1/gonum/optimize`、`gonum.org/v1/gonum/stat`、`gonum.org/v1/gonum/stat/distuv` | 数值计算库 gonum 的这几个纯计算子包（`module` 模式，版本随 `go.mod` 锁定）；两半可达性守卫都遍历它们，未发现可达的禁止项。`optimize.NewPrinter` 只写 `os.Stdout`。gonum 的其他子包（`graph`、`lapack`、`blas`、`spatial`、`unit` 等）不在稳定集合，宿主按白名单拒绝 |
+| `gonum.org/v1/gonum/floats`、`gonum.org/v1/gonum/floats/scalar`、`gonum.org/v1/gonum/mat`、`gonum.org/v1/gonum/mathext`、`gonum.org/v1/gonum/stat`、`gonum.org/v1/gonum/stat/distuv` | 数值计算库 gonum 的这几个纯计算子包（`module` 模式，版本随 `go.mod` 锁定）；两半可达性守卫都遍历它们，未发现可达的禁止项。gonum 的其他子包（`graph`、`lapack`、`blas`、`spatial`、`unit` 等）不在稳定集合，宿主按白名单拒绝 |
+| `gonum.org/v1/gonum/optimize` | 按符号限定：优化器、线搜索、收敛判据及其类型与常量（`Minimize`、`Problem`、`Settings`、`Result`、`NelderMead`、`BFGS`、`LBFGS`、`CmaEsChol`、`Recorder` ……）；`Printer` / `NewPrinter` 不在其中（其 `Writer` 字段持有进程标准输出的写句柄），需要过程记录时自行实现 `optimize.Recorder` |
 | `github.com/banbox/banexg/log`、`go.uber.org/zap` | 按符号限定的日志：`log.Debug/Info/Warn/Error(msg, zap.String(...)…)`、`log.With/Ctx`，与引擎同一套输出和级别；`zap` 只放行字段构造函数与 `Field`；`log.Setup`/`ReplaceGlobals`/`SetLevel`/`NewOutCapture`、`zap.Config`/`zap.Open`/`zap.ReplaceGlobals` 不在其中（独立模块，版本随 `go.mod` 锁定） |
 | `github.com/banbox/banexg` | 按符号限定：行情与订单词汇的数据类型（`Kline`、`PairTFKline`、`Trade`、`Ticker`、`OrderBook`、`Order`、`Position`、`Market`、`Fee`、`Balances` ……）、`NewOrderBook`/`NewQuoteBook` 和常量族（`OdType*`、`OdSide*`、`OdStatus*`、`PosSide*`、`PosMode*`、`Margin*`、`Market*`、`TimeInForce*`、`PrecMode*`）；交易所句柄与构造函数（`Venue`、`Exchange`、`bex.New`、`exchanges/*`）、网络与 I/O 以及可变包级映射（`DefReqHeaders` 等）不在其中 |
 | `github.com/banbox/banexg/errs` | 按符号限定：`*errs.Error`（`Enter/Exit` 的返回值）、`New*`、`CallStack` 与 `Code*` 常量；可变的 `PrintErr`、`UpdateErrNames` 不在其中 |

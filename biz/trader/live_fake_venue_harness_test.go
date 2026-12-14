@@ -1082,11 +1082,10 @@ func (rt *fvRuntime) startAccount(spec fvAccountSpec, base *biz.RuntimeDeps) *fv
 	a.deps.SharedExecution = a.borrow
 	a.deps.DefaultAccount = spec.Name
 	a.deps.HubOrderBridge = a.bridge
-	a.mgr, err = orderspkg.NewTSOrderMgr(a.deps, a.bridge, nil)
+	a.mgr, err = orderspkg.NewTSOrderMgr(a.deps, a.bridge, nil, orderspkg.WithJournalAudit()) // every skipped journal save is checked against the in-memory journal, startup included
 	if err != nil {
 		t.Fatalf("%s manager: %v", spec.Name, err)
 	}
-	a.mgr.EnableJournalAudit() // every skipped journal save is checked against the in-memory journal
 	base.Trading.SetOrderManager(spec.Name, a.mgr)
 	base.Strategies.AddAdjEventSub(a.mgr.ObserveAdjEvent)
 	for _, job := range base.Strategies.CollectJobs() {

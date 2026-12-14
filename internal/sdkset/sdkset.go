@@ -122,8 +122,15 @@ func Packages() map[string][]string {
 			"SeriesSourceFinValuation",
 		},
 		"orm/catalog": {"OptionChainQuery", "OptionContract"},
-		// core: the hyperparameter distributions of RunPolicyConfig.Def/DefInt
-		"core": {"PNorm", "PNormF", "PUniform", "Param"},
+		// core: the hyperparameter distributions of RunPolicyConfig.Def/DefInt, and the constant vocabulary of the int
+		// fields and options of the strat API (the direction of ExitReq.Dirt, the order type of strat.OrderType, the
+		// dust quantity) with the two pure helpers that go with it. Nothing of the process state of core is listed.
+		"core": {
+			"PNorm", "PNormF", "PUniform", "Param",
+			"OdDirtShort", "OdDirtBoth", "OdDirtLong",
+			"OrderTypeEmpty", "OrderTypeMarket", "OrderTypeLimit", "OrderTypeLimitMaker", "IsLimitOrder",
+			"AmtDust", "SplitSymbol",
+		},
 		// market/calendar: the session and calendar helpers (the btime helpers moved here, strat/migrate rewrites to them)
 		"market/calendar": {
 			"InUTCWindow", "SessionDayIndex", "SessionStartMS", "MinutesIntoSession", "IsNearSessionEnd", "BarInUTCWindow",
@@ -164,15 +171,15 @@ func SurfaceNames(rel string) []string {
 
 // ExternalModules are imports of other modules a strategy may use as a whole next to the SDK: the indicator library
 // banta and the numeric packages of gonum that real strategies and the engine's own statistics use (floats, mat,
-// stat, stat/distuv, optimize, mathext: pure computation, no I/O or process or network handles). They are versioned
+// stat, stat/distuv, mathext: pure computation, no I/O or process or network handles). They are versioned
 // by go.mod, not by the surface snapshot, and both halves of the reachability guard walk them
-// (archtest.TestSDKExternalModulesAreClean). Other gonum packages are not part of the stable set.
+// (archtest.TestSDKExternalModulesAreClean). gonum's optimize is narrowed by name (ExternalSymbols); other gonum
+// packages are not part of the stable set.
 func ExternalModules() []string {
 	return []string{
 		"github.com/banbox/banta", "github.com/banbox/banta/tav",
 		"gonum.org/v1/gonum/floats", "gonum.org/v1/gonum/floats/scalar", "gonum.org/v1/gonum/mat",
-		"gonum.org/v1/gonum/mathext", "gonum.org/v1/gonum/optimize", "gonum.org/v1/gonum/stat",
-		"gonum.org/v1/gonum/stat/distuv",
+		"gonum.org/v1/gonum/mathext", "gonum.org/v1/gonum/stat", "gonum.org/v1/gonum/stat/distuv",
 	}
 }
 
@@ -222,6 +229,25 @@ func ExternalSymbols() map[string][]string {
 			"Field", "String", "Strings", "Int", "Ints", "Int32", "Int64", "Int64s", "Uint", "Uint32", "Uint64", "Float32",
 			"Float64", "Float64s", "Bool", "Bools", "Duration", "Time", "Error", "Errors", "NamedError", "Any", "Stringer",
 			"Binary", "ByteString", "Namespace", "Skip",
+		},
+		// the optimizers of gonum: everything of the package except Printer / NewPrinter, the recorder that holds a
+		// write handle (its Writer field is the process's standard output). A strategy that wants the progress of a
+		// run implements optimize.Recorder itself.
+		"gonum.org/v1/gonum/optimize": {
+			"Minimize", "Problem", "Settings", "Result", "Location", "Stats", "Status", "NewStatus", "Statuser", "Operation",
+			"Method", "Task", "Available", "Converger", "FunctionConverge", "NeverTerminate", "Recorder",
+			"BFGS", "LBFGS", "CG", "CGVariant", "DaiYuan", "FletcherReeves", "HagerZhang", "HestenesStiefel",
+			"PolakRibierePolyak", "CmaEsChol", "GradientDescent", "GuessAndCheck", "ListSearch", "NelderMead", "Newton",
+			"Linesearcher", "LinesearchMethod", "NextDirectioner", "Backtracking", "Bisection", "MoreThuente",
+			"StepSizer", "ConstantStepSize", "FirstOrderStepSize", "QuadraticStepSize",
+			"ArmijoConditionMet", "StrongWolfeConditionsMet", "WeakWolfeConditionsMet",
+			"ErrFunc", "ErrGrad", "ErrLinesearcherBound", "ErrLinesearcherFailure", "ErrMissingGrad", "ErrMissingHess",
+			"ErrNoProgress", "ErrNonDescentDirection", "ErrZeroDimensional",
+			"NotTerminated", "Success", "Failure", "FunctionThreshold", "FunctionConvergence", "GradientThreshold",
+			"StepConvergence", "FunctionNegativeInfinity", "MethodConverge", "IterationLimit", "RuntimeLimit",
+			"FunctionEvaluationLimit", "GradientEvaluationLimit", "HessianEvaluationLimit",
+			"NoOperation", "InitIteration", "PostIteration", "MajorIteration", "MethodDone", "FuncEvaluation",
+			"GradEvaluation", "HessEvaluation",
 		},
 	}
 }

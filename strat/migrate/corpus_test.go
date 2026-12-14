@@ -20,6 +20,9 @@ const (
 	// missing rules; the number only goes down.
 	corpusSilentCeiling = 16
 	corpusCompileFloor  = 38
+	// corpusStableFloor is the number of corpus files that compile after migration AND name nothing outside the
+	// stable import set: what a host that checks imports by symbol accepts without a manual edit. It only goes up.
+	corpusStableFloor = 35
 )
 
 type corpusFile struct {
@@ -195,6 +198,12 @@ func TestCorpusCompiles(t *testing.T) {
 	}
 	errs := compileEach(t, srcs)
 	ok := corpusSize - len(errs)
+	stable := 0
+	for n, src := range srcs {
+		if refs, err := OutsideStableSet(n, src); err == nil && len(refs) == 0 && len(errs[n]) == 0 {
+			stable++
+		}
+	}
 	cats := map[string]int{}
 	for _, msgs := range errs {
 		for _, m := range msgs {
@@ -212,6 +221,7 @@ func TestCorpusCompiles(t *testing.T) {
 	sort.Slice(list, func(i, j int) bool { return list[i].N > list[j].N || list[i].N == list[j].N && list[i].K < list[j].K })
 	var rep strings.Builder
 	fmt.Fprintf(&rep, "corpus: %d/%d compile after migration (%d unparsable)\n", ok, corpusSize, len(unparsable))
+	fmt.Fprintf(&rep, "corpus: %d/%d compile and stay inside the stable import set\n", stable, corpusSize)
 	for _, e := range list {
 		fmt.Fprintf(&rep, "  %4d  %s\n", e.N, e.K)
 	}
@@ -238,6 +248,9 @@ func TestCorpusCompiles(t *testing.T) {
 	t.Log("\n" + rep.String())
 	if silent > corpusSilentCeiling {
 		t.Errorf("%d failing corpus files have no reported site, the ceiling is %d", silent, corpusSilentCeiling)
+	}
+	if stable < corpusStableFloor {
+		t.Errorf("only %d of %d corpus files compile inside the stable import set, the floor is %d", stable, corpusSize, corpusStableFloor)
 	}
 	if ok < corpusCompileFloor {
 		t.Errorf("only %d of %d corpus files compile after migration, the floor is %d", ok, corpusSize, corpusCompileFloor)

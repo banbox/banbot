@@ -1,6 +1,6 @@
 # bansite 对接请求处理状态
 
-本文按请求编号给出当前状态与文档位置。来源：登记请求 `bansite/doc/bridge_integration/banbot_requests.md`（20 项），探测报告 `probe/8714231a.md`、`probe/f4f66a1b.md`、`probe/38be625f.md`，以及第 3、4、5、7 封来信（第 5 封的条目按甲/乙/丙分组，第 7 封按 F/P/A/W 分组）。
+本文按请求编号给出当前状态与文档位置。来源：登记请求 `bansite/doc/bridge_integration/banbot_requests.md`（20 项），探测报告 `probe/8714231a.md`、`probe/f4f66a1b.md`、`probe/38be625f.md`，以及第 3、4、5、7 封来信（第 5 封的条目按甲/乙/丙分组，第 7 封按 F/P/A/W 分组）和其后的一组补充请求（补1–补4）。
 
 状态用词：**已有** = 已实现并合入 `bridge`；**未做** = 评估后未实现（原因与工作量见 §3）；**待用户决定** = 需用户明确授权。
 
@@ -50,6 +50,7 @@
 | 探2-5 `detail.json` 省略 `fxUnavailable`、`rejectCounts` | 已有 | 两者及各列表字段恒输出（`[]`/`{}`）；文档标明“仅在相关时出现”的字段（`liquidated*`、`fundShortage` 等）仍可缺省 |
 | 复6 CLI | 已有 | `--error-format json` 在子命令前后均可；空库（`auto_create: false`）报 `db_migration_required`；`tool validate-config --for config` 不要求 `time_start` |
 | 复7 `card.json` | 已有 | 稳定产物，带 `schema_version: 1`（`opt/report.CardSchemaVersion`），见 bandoc `reports.md` |
+| 补2 致命错误码表 | 已有 | `ErrFactsMissing` 报 `facts_missing`（退出码 4）。此前 banexg 的 `errs.Code*`（57 个）全部落到 `internal_error`，现各有稳定码，新增 `invalid_param`、`invalid_data`、`not_supported`、`data_not_found`（退出码 3）、`rate_limited`（5）、`order_rejected`（9）；`config.RunPlanError`、`qdbx.TimeoutError`、`qdbx.SwapError`、`orm.SeriesByteLimitError`、`readmodel.ConnectError`、`readmodel.ErrArgument`、`ledger.ErrUnsupported`、`fsroot.ErrEscape` 也有对应码。守卫枚举每个错误码常量、每个错误类型与包级 error 值，未归类即失败（`cli/cmdkit/fatal_audit_test.go`，清单 `cli/cmdkit/testdata/error_classes.txt`）。码表见 bandoc `cli_json.md`、doc/project/08 |
 | 探1 `bt-opt --out` | 不提供 | `bt-opt` 没有 `--out`（旧版同样未绑定）：结果写入 `<datadir>/backtest/bt_opt_<hash>/`，启动日志打印该路径；用 `--datadir` 控制位置 |
 
 ### 2.2 回测等价与选品
@@ -100,16 +101,18 @@
 |---|---|---|
 | 复10 稳定 import 清单 | 已有 | `banbot tool sdk-imports --json`（按包给出 `mode` 与符号），与守卫同源。`strat`、`orm`、`orm/ormo`、`orm/fin`、`orm/catalog`、`factor/runner`、`banexg`、`banexg/errs`、`banexg/log`、`zap` 只放行所列符号；`internal/archtest` 的可达面守卫（`sdk_reach_test.go`）保证这些符号到不了交易所句柄、完整配置、凭据、数据库句柄与执行写入方。编译进引擎的 Go 策略与引擎同进程，`os`、`net`、`reflect`、`unsafe` 等只能由宿主的 import 检查禁止，进程隔离才是真正的边界 |
 | 探2-8 策略代码的日志入口 | 已有 | `banexg/log` 与 `go.uber.org/zap` 在稳定集合内；示例与文档中的 Go 代码块由守卫测试校验只用稳定包 |
-| 丙27 gonum 与 `PortfolioDefinition` | 已有 | `gonum` 的 `floats`、`floats/scalar`、`mat`、`mathext`、`optimize`、`stat`、`stat/distuv` 在稳定集合内；`factor/research.PortfolioDefinition` 及收窄后的组合构建接口已开放；策略工厂路径不开放 |
+| 丙27 gonum 与 `PortfolioDefinition` | 已有 | `gonum` 的 `floats`、`floats/scalar`、`mat`、`mathext`、`stat`、`stat/distuv` 整包在稳定集合内，`optimize` 按符号收窄（见下一行）；`factor/research.PortfolioDefinition` 及收窄后的组合构建接口已开放；策略工厂路径不开放 |
 | 探2-7 `strat/engine` 文档矛盾 | 已有 | `RebalanceBatchWeights`、`InverseVolWeights` 等在 `strat` 包，`strat/engine` 为引擎内部包；kb 已更正 |
 | 探1、探2-4、复9 `tool migrate-strategy` | 已有 | 不可读、不可解析或不可写的文件逐个记入报告的 `failed` 列表并跳过，其余继续，命令以退出码 1 结束；`--json` 的数组为 `[]`。77 个真实旧策略作为回归语料（`strat/migrate/testdata/corpus`），迁移后可编译数的下限 `corpusCompileFloor` 为 38（只升不降）；其余样本为自身缺陷（缺 import、重复声明、缺 return、`strat/migrate/testdata/corpus/old/repo/repo01.go.txt` 不可解析）或含需人工处理的位置，`--json` 逐处给出 file:line、规则与原因。每条规则须在语料或夹具上命中（`TestEveryRuleFires`）；所有可输出的导入路径与符号都由测试校验存在。机械规则包括：`entry.RunCmd` → `cli.RunCmd`；`s.Symbol` → `s.Ins`；`len(s.Entrys)`/`len(s.Exits)` → `s.Orders().PendingEntries()`/`PendingExits()`；`btime` 会话/日历函数 → `calendar.X`；`DataSub{ExSymbol:}` → `Ins:`；已解散 `utils` 包的 125 个符号；`Short: expr` 提前为 `side` 变量；顶层 `WsSubs` 入 `Spec`；`Infos: 变量`、`OnPairInfos: nil`/`WsSubs: nil`、`core.LiveMode`。仍需人工：`s.MaxOpenLong/Short` 的运行期读写、`orm.GetExSymbolCur`、`core.MinStakeAmount`、`exg.*`、`OnWs*` 处理器、对 `s.Entrys` 的遍历或切片、再平衡函数（键改为 sid）。指引见迁移表“Step 4” |
+| 补3 稳定集合与迁移器的缺口（`core.OdDirtShort`、`core.SplitSymbol`、`core.MinStakeAmount`、`orm.GetExSymbolCur`） | 已有 | `core` 的稳定名单增加下单词汇常量 `OdDirtShort/OdDirtBoth/OdDirtLong`、`OrderTypeEmpty/Market/Limit/LimitMaker`、`AmtDust` 与纯函数 `IsLimitOrder`、`SplitSymbol`（稳定面里 `ExitReq.Dirt`、`strat.OrderType(t)` 的取值词汇；常量与纯函数，可达面守卫零发现）。需要 `strat.Side` 的位置迁移器仍改写为 `strat.Long/Short/Both`，包在 `float64(...)` 里的方向常量也直接改写。`core.MinStakeAmount`、`orm.GetExSymbolCur` 已删除且没有等价的机械改写，为 `manual` 站点，逐处报告并给出稳定集合内的替代（`s.Facts().Rules().MinNotional/MinQty/Lot`；`OnDataSubs` 里的 `s.Feeds().Ref(symbol, tf, warmup)`）。迁移后文件里其余稳定集合之外的 `pkg.Name` 逐处以规则 `outside-stable-set` 进 `skipped`（每次运行都报告）。77 个语料迁移后仍在集合外的名字由 `TestCorpusStaysInStableSet` 按次数列出（当前 15 个：已删除的 `orm.GetExSymbolCur` 5、`core.MinStakeAmount` 4、`exg.Default` 3、`orm.ExSymbol` 2、`biz.GetWallets` 1、`core.LiveMode` 1 为 `manual`；`orders.ProcessJobOrders` 4、`btime.ToDateStr`/`UTCStamp`、`core.ApiClient`/`DefaultDateFmt`、`colls.KeysOfMap`、`corr.CalcCorrMat`、banexg `utils.PopMapVal` 各 1 为 `outside-stable-set`；`strat.BarEvent` 1 是夹具引用了不存在的名字）；可编译数 38/77 不变，其中可编译且全部在稳定集合内的为 35（下限 `corpusStableFloor`）。未解决：辅助回调里处理下单请求的 `orders.ProcessJobOrders` 与 `OnPostApi` 回调的参数类型 `core.ApiClient`（含调用方令牌）在稳定集合内没有对应入口，见 §3 |
+| 补3 gonum `optimize.NewPrinter`/`Printer` 的写句柄 | 已有 | `gonum.org/v1/gonum/optimize` 由整包改为按符号收窄（`tool sdk-imports --json` 中 `mode` 由 `module` 变为 `symbols`，列出除 `Printer`、`NewPrinter` 之外的全部导出名）：`Printer.Writer` 持有进程标准输出的写句柄。可达面守卫的禁止项增加流句柄（`io.Writer`/`io.Reader` 系接口、`io/fs.FS`、`bufio`、`log.Logger`、`os.Process`），对全部稳定集合（banbot 各包、banta、gonum、banexg/zap 名单）重新求值只有这一处发现；其余整包条目（`strat`、`strat/kit`、`factor/core`、`factor/stat`、`factor/strategies/statarb`、banta、gonum 的 `floats`、`floats/scalar`、`mat`、`mathext`、`stat`、`stat/distuv`）不 import `os`、`net`、`os/exec`、`syscall`，没有文件、网络、进程或环境变量访问（`mat` 的 `MarshalBinaryTo`/`UnmarshalBinaryFrom` 只使用调用方传入的 `io.Writer`/`io.Reader`） |
 | 探1 `tool config-upgrade` | 已有 | 与 bansite 自研转换器在 21 份配置上一致；`${VAR}` 原样保留 |
 
 ### 2.6 实盘与账户
 
 | 条目 | 状态 | 现状 |
 |---|---|---|
-| 乙21 账户体检 | 已有 | `tool check-account --json [--account NAME] [--env prod\|test]`：只读、不占租约、不下单；`--env` 缺省跟随配置的 `env`；退出码 0 全部通过、2 有失败 |
+| 乙21、补4 账户体检 | 已有 | `tool check-account --json [--account NAME] [--env prod\|test] [--type TYPE,…\|all]`：只读、不占租约、不下单；`--env` 缺省跟随配置的 `env`；退出码 0 全部通过、2 有失败。按市场类型逐个体检与报告（`schema_version` 2：`accounts[].market_types[]`，原先在账户层的 `position_mode`、`errors` 等字段移入其中，新增 `selection`）：缺省为配置给该账户声明的市场类型（不是适配器默认类型），`--type linear` 等指定类型，`--type all` 取场所适配器单独读取账户的全部类型（banexg `Describe(venue).AccountMarkets`）；同一账户绑定多个市场类型时不再整体以 `no_trading_venue` 跳过 |
 | 乙23 实盘静态校验 | 已有 | `tool validate-config --for live`：不要求时间范围、不联网；需联网的检查由 `check-account` 覆盖 |
 | 乙24 只平不开 | 已有 | `GET/POST /api/bot/open_gate`，启动键 `entry_gate.allow_open`；关闭后新开仓以 `entries_closed` 拒绝，平仓与止损止盈照常；状态见 `exec_status.entry_gate`；操作员关闭重启后保持 |
 | 乙25 平仓判定 | 已有 | `bot_orders`（`enter_intent`/`exit_intent`）与 `SignalOrderMsg`（`signal_version` 3）给出 `is_exit` 与 `position_side`。不提供 `reduce_only`：引擎不记录是否带场所的只减仓标志 |
@@ -128,6 +131,7 @@
 | F10 `in_index` 入参 | 已有 | `in_index`/`has_flag`/`member` 的组参数在编译期校验，回放与实盘在成分库不存在该组时报错 |
 | 日线当地零点与因子决策网格 | 已有 | 约定：会话日历市场的日线标签是首个交易日的当地零点、`EndMS` 是收盘（`09_calendar.md`），不要平移到 UTC 零点；因子引擎的决策网格改为日历 bar 结束时刻（含夏令时），日线在收盘可见；网格错位时运行以 `factor_grid_misaligned` 错误（`incomplete`）结束，`events.jsonl` 的 `run-completed` 行与 `factor-analysis --json` 的 `issues` 给出代码、路径、期望/实际相位和样本时间；跨市场时网格跟随多数日历，其他日历的流用 `asof`（`07_factor_engine.md`） |
 | P2 年化 | 已有 | 引擎按 `annualDays` 年化；`detail.json` 增 `dailyReturns`，`metrics.MeasuresByReturns(returns, annualDays)`。Web UI 的 `web/ui/src/lib/results/return-stats.ts` 仍按 365 年化（§4） |
+| 补1 年化收益 | 已有 | `detail.json` 增 `annualReturnPct`（百分数，可为 `null`）、`annualReturnDays`、`annualReturnMethod`（`cagr_observation_days`）、`annualReturnReason`，均恒输出，`schema_version` 仍为 1。定义：观测日几何收益按 `annualDays` 折算，`(∏(1+r))^(annualDays/n) − 1`，与夏普/索提诺同一组观测日与年化因子。观测日少于 30（`too_short`）、权益归零（`total_loss`，含爆仓）、没有观测日（`no_observations`）时为 `null` 并给出原因。文本报告恒有 `Annual Return %` 行；`metrics.MeasuresByReturns` 返回 `ReturnMeasures{Sharpe, Sortino, AnnualReturn}`，`metrics.AnnualReturnOf` 单独可用。`card.json` 只有曲线，没有指标；分组行不输出年化收益（分组曲线只覆盖该组订单的时间段）。见 bandoc `reports.md`「年化与风险指标的采样单位」 |
 | P4 分项费用 | 已有 | `detail.json` 增 `feeBreakdown`（六项之和等于 `totFee`，另有逐交易日 `daily[]`） |
 
 ## 3. 未做的条目
@@ -140,6 +144,8 @@
 | W2 markets 块生成、W4 建议值 | 未做 | 新功能，可做 | 各约 1–2 天 |
 | W3 策略 lint | 未做，不建议做 | 静态检查不可靠；运行期的前视对照更可靠 | — |
 | W5 非加密 PIT 宇宙 | 未做 | 成分已按时点、`top_by` 只读历史 K 线；建议先用 A 股端到端验证缺口 | 未评估 |
+| 稳定集合内的“辅助回调处理下单请求”入口（现为引擎 API `orders.ProcessJobOrders`） | 未做 | 需在 `strat` 增加作者侧入口并经 `strat.Host` 接到运行时订单处理器，属新 API 且在下单路径上；迁移器目前逐处以 `outside-stable-set` 报告 | 约 1 天（含基准对照） |
+| `OnPostApi` 回调的参数类型 `core.ApiClient` | 未做 | 该类型带调用方的 `Token`，不宜加入稳定集合；需先把回调参数收窄为不含令牌的调用方记录 | 约 0.5 天 |
 | 乙25 `reduce_only` | 不提供 | 引擎不记录是否带场所的只减仓标志 | — |
 | #15(1) 跨场所/多市场混合回放 | 无排期 | 混合回放只允许一个市场 | — |
 | #15(2) 测试网（`env: test`）实盘接线 | 无排期 | 无测试网接线；用 `dry_run` 或小额 `prod` 验证 | — |

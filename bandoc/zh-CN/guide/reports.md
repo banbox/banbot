@@ -84,12 +84,16 @@ pairs: [BTC/USDT, AAPL.US, 600519.SH]
 | `annualDays` | 年化因子，即每年的日观测数。取所交易品种日历的并集：以回测结束日为终点的 365 个日期中，至少一个日历开市的日期数，按 365 天折算。全天候市场或含全天候品种的组合恒为 365；单一市场等于它每年的交易日数（美股约 252，A 股约 243）；窗口内没有任何日历覆盖时为 365 |
 | `annualDaysSource` | `annualDays` 的来源，按下列顺序判定，取第一个成立的：`no_bars`（回放没有任何 bar，365）、`no_orders`（没有订单，365）、`calendar_unresolved`（有成交品种的日历 ID 为空或未装载，按全天候计，因子可能退回 365，同时每个日历 ID 警告一次）、`calendar_uncovered`（已存日历没有覆盖回测结束前一年的任何日期，365）、`calendar`（涉及品种的日历均已解析并覆盖） |
 | `sharpeRatio`、`sortinoRatio` | 由权益曲线 `plots.real` 计算，目标周期为日，每年周期数为 `annualDays`（取整）。曲线样本远少于应有的日观测数时，改用样本实际间隔作为周期 |
-| `dailyReturns` | 观测日收益序列，每行 `[UTC 日末毫秒, 收益]`，由 `dailyEquity` 取相邻观测日收盘的简单收益；观测日与 `annualDays` 相同（非全天候组合只含并集交易日，周末与节假日不产生 0 收益行），首个收盘（初始权益）只作基准。恒输出，无数据时为 `[]`。用它在站点侧合成多份报告的组合夏普/索提诺时，年化因子用组合自己日历的 `annualDays`，不要用 365：`metrics.MeasuresByReturns(returns, annualDays)`（`opt/metrics`）按此年化 |
+| `dailyReturns` | 观测日收益序列，每行 `[UTC 日末毫秒, 收益]`，由 `dailyEquity` 取相邻观测日收盘的简单收益；观测日与 `annualDays` 相同（非全天候组合只含并集交易日，周末与节假日不产生 0 收益行），首个收盘（初始权益）只作基准。恒输出，无数据时为 `[]`。用它在站点侧合成多份报告的组合夏普/索提诺时，年化因子用组合自己日历的 `annualDays`，不要用 365：`metrics.MeasuresByReturns(returns, annualDays)`（`opt/metrics`）按此年化，同时给出同一口径的年化收益 |
+| `annualReturnPct` | 年化收益率（百分数），与夏普/索提诺同一口径：观测日上的几何（复利）收益按每年 `annualDays` 个观测日折算，`((1+r₁)·…·(1+rₙ))^(annualDays/n) − 1`，其中 `r` 为 `dailyReturns` 的各行、`n` 为 `annualReturnDays`。242 日市场按每年 242 期复利，全天候市场按 365 期；不按自然日折算。没有可靠数值时为 `null`，原因见 `annualReturnReason`。恒输出 |
+| `annualReturnDays` | `annualReturnPct` 所用的观测日数 `n`（即 `dailyReturns` 的行数）。恒输出 |
+| `annualReturnMethod` | 定义的名称，当前恒为 `cagr_observation_days`。恒输出 |
+| `annualReturnReason` | `annualReturnPct` 为 `null` 的原因，有数值时为 `""`：`no_observations`（没有观测日收益）、`too_short`（观测日少于 30 个，外推倍数过大）、`total_loss`（某个观测日权益归零或为负，亏损 ≥ 100%，含爆仓）、`no_annual_days`（`annualDays` 不是正数）、`overflow`（复利结果不是有限数）。恒输出 |
 | 分组的 `sharpe`、`sortino` | 由该分组订单的日权益曲线计算，年化因子取该分组订单涉及的日历 |
 | `ulcerIndex`、`ulcerPerformanceIndex` | 来源 `ulcerSource: daily_equity`。`dailyEquity` 每个 UTC 日记录一行 `[UTC 日末毫秒, 权益]`，不抽样。组合含非全天候品种时，只有 UTC 日期属于交易日并集的行参与计算（初始权益总是第一个观测），周末和节假日的重复收盘不会稀释指数。UPI 的年数按日历时间（365.2425 天/年）计算，不随市场变化 |
 | 分组的 `ulcerIndex`、`ulcerPerformanceIndex` | 来源 `ulcerSource: daily_order_equity`，由该分组订单的日权益曲线计算 |
 
-`annualDays` 不等于 365 时，文本报告的指标表多一行 `Trading Days / Year`。比较两份报告的夏普或索提诺之前，先确认它们的 `annualDays` 相同。
+`annualDays` 不等于 365 时，文本报告的指标表多一行 `Trading Days / Year`。比较两份报告的夏普或索提诺之前，先确认它们的 `annualDays` 相同。文本报告的 `Annual Return %` 行恒输出：有数值时为 `12.3% (240 obs days, 242.0/yr)`，否则为 `n/a (原因, N obs days)`。分组行没有年化收益：分组曲线只覆盖该组订单自身的时间段，且以整个账户的初始资金为基数，年化后不可比。
 
 `winRatePct` 是百分数，实盘 `statistics` 的 `winRate` 是 0–1 的比例；实盘 `expectancy` 按日盈亏采样，不是每笔订单的期望。
 
@@ -113,7 +117,7 @@ pairs: [BTC/USDT, AAPL.US, 600519.SH]
 
 ### detail.json 的 schema_version {#detail_schema}
 
-`detail.json` 顶层的 `schema_version` 是文件结构的版本：当前为 `1`；没有此字段的文件是版本 0（早于版本化的旧文件，字段是版本 1 的子集）。版本 1 只在旧字段之上追加：`schema_version`、`marketGrps`、`assetGrps`、`settleGrps`、`policyGrps`、`dailyReturns`、`feeBreakdown`，以及分组行的 `market`、`asset`、`settle`、`profitShare`。已有字段的名称与含义不变；新版读取旧文件时缺失的字段取零值。写出的文件形状固定：列表与对象字段（各分组、`drawDowns`、`entLabels`、`entDatasets`、`tfHits`、`fxUnavailable`、`rejectCounts`、`dailyReturns`、`feeBreakdown.daily`）始终存在，为空时是 `[]` 或 `{}`，不是 `null`；只有说明为“出现时才有”的字段（如 `liquidated*`、`fundShortage`、`ulcerSource`、分组行的 `market`/`asset`/`settle`/`profitShare`）才可能缺省。
+`detail.json` 顶层的 `schema_version` 是文件结构的版本：当前为 `1`；没有此字段的文件是版本 0（早于版本化的旧文件，字段是版本 1 的子集）。版本 1 只在旧字段之上追加：`schema_version`、`marketGrps`、`assetGrps`、`settleGrps`、`policyGrps`、`dailyReturns`、`feeBreakdown`、`annualReturnPct`、`annualReturnDays`、`annualReturnMethod`、`annualReturnReason`，以及分组行的 `market`、`asset`、`settle`、`profitShare`。已有字段的名称与含义不变；新版读取旧文件时缺失的字段取零值。写出的文件形状固定：列表与对象字段（各分组、`drawDowns`、`entLabels`、`entDatasets`、`tfHits`、`fxUnavailable`、`rejectCounts`、`dailyReturns`、`feeBreakdown.daily`）始终存在，为空时是 `[]` 或 `{}`，不是 `null`；只有说明为“出现时才有”的字段（如 `liquidated*`、`fundShortage`、`ulcerSource`、分组行的 `market`/`asset`/`settle`/`profitShare`）才可能缺省。
 
 ## 拒单统计 {#rejects}
 

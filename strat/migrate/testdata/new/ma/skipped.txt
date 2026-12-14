@@ -1,5 +1,10 @@
 batch.go:78 manual: jobs are keyed by sid (int32), not by symbol: change the key type and look symbols up through JobEnv
+batch.go:19 outside-stable-set: corr.CalcCorrMat (github.com/banbox/banbot/pkg/stats/corr) is outside the stable import set: use gonum.org/v1/gonum/stat.CorrelationMatrix
+post_api.go:34 outside-stable-set: core.ApiClient (github.com/banbox/banbot/core) is outside the stable import set: the caller record of the OnPostApi callback is not part of the stable set
+post_api.go:35 outside-stable-set: utils.PopMapVal (github.com/banbox/banexg/utils) is outside the stable import set
 ta_undo.go:34 manual: OnWsKline: merge into OnData (ev.Role) by hand
+ta_undo.go:35 outside-stable-set: btime.UTCStamp (github.com/banbox/banbot/btime) is outside the stable import set: the engine clock is not part of the stable set: use the time of the current bar (s.Env.TimeStop)
 websocket.go:29 manual: OnWsTrades: merge into OnData (ev.Role) by hand
 websocket.go:33 manual: OnWsDepth: merge into OnData (ev.Role) by hand
 websocket.go:21 manual: OnWsKline: merge into OnData (ev.Role) by hand
+websocket.go:24 outside-stable-set: orders.ProcessJobOrders (github.com/banbox/banbot/biz/orders) is outside the stable import set: engine API: the stable set has no call that processes the requests queued in an auxiliary callback

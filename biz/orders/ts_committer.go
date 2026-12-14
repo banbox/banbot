@@ -27,8 +27,9 @@ import (
 type tsCommitter interface {
 	// read returns the persisted journal body; found is false on a first start.
 	read() (body []byte, found bool, err error)
-	// save makes the journal durable. It is the persist point of persist-before-send.
-	save(j *HubOrderJournal) error
+	// save makes the journal durable and returns the bytes it wrote (nil when nothing is persisted). It is the
+	// persist point of persist-before-send.
+	save(j *HubOrderJournal) ([]byte, error)
 	// background reports that the sender and poller goroutines run; otherwise every public call sends and polls
 	// inline and no goroutine runs.
 	background() bool
@@ -101,18 +102,18 @@ func (c *journalCommitter) read() ([]byte, bool, error) {
 	return body, err == nil, err
 }
 
-func (c *journalCommitter) save(j *HubOrderJournal) error {
+func (c *journalCommitter) save(j *HubOrderJournal) ([]byte, error) {
 	body, err := json.Marshal(j)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	dir := filepath.Dir(c.path)
 	if err = os.MkdirAll(dir, 0700); err != nil {
-		return err
+		return nil, err
 	}
 	f, err := os.CreateTemp(dir, ".hub-robot-*")
 	if err != nil {
-		return err
+		return nil, err
 	}
 	name := f.Name()
 	defer os.Remove(name)
@@ -137,7 +138,10 @@ func (c *journalCommitter) save(j *HubOrderJournal) error {
 			d.Close()
 		}
 	}
-	return err
+	if err != nil {
+		return nil, err
+	}
+	return body, nil
 }
 
 func (c *journalCommitter) background() bool                 { return true }
@@ -161,11 +165,11 @@ func (c *journalCommitter) release() {
 // the clock is the simulated one, so a replay is deterministic and runs no goroutine.
 type replayCommitter struct{ clock func() int64 }
 
-func (c replayCommitter) read() ([]byte, bool, error) { return nil, false, nil }
-func (c replayCommitter) save(*HubOrderJournal) error { return nil }
-func (c replayCommitter) background() bool            { return false }
-func (c replayCommitter) now() time.Time              { return time.UnixMilli(c.clock()) }
-func (c replayCommitter) archives() bool              { return false }
+func (c replayCommitter) read() ([]byte, bool, error)           { return nil, false, nil }
+func (c replayCommitter) save(*HubOrderJournal) ([]byte, error) { return nil, nil }
+func (c replayCommitter) background() bool                      { return false }
+func (c replayCommitter) now() time.Time                        { return time.UnixMilli(c.clock()) }
+func (c replayCommitter) archives() bool                        { return false }
 
 func (c replayCommitter) capabilities() tsCapabilities {
 	// the replay reports an order change when the venue acknowledges, fills partly, cancels or rejects it

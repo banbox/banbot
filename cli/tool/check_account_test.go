@@ -74,3 +74,19 @@ func TestCheckAccountDryRunEnvIsSkippedWithAReason(t *testing.T) {
 		t.Fatalf("err=%v out=%s", err, out)
 	}
 }
+
+// --type selects the market types (echoed as the selection); a value that is no market type is a usage error.
+func TestCheckAccountTypeFlag(t *testing.T) {
+	for args, selection := range map[string]string{"": "declared", "--type=spot,linear": "explicit", "--type=all": "all"} {
+		out, err := runCheckAccount(t, strings.Fields(args)...)
+		if err != nil || !strings.Contains(out, `"selection":"`+selection+`"`) || !strings.Contains(out, `"market_types":[]`) {
+			t.Fatalf("%q: err=%v out=%s", args, err, out)
+		}
+	}
+	for _, bad := range []string{"--type=futures", "--type=all,spot"} {
+		out, err := runCheckAccount(t, bad)
+		if err == nil || !strings.Contains(out, `"invalid_arguments"`) || strings.Contains(out, `"data"`) {
+			t.Fatalf("%s: err=%v out=%s", bad, err, out)
+		}
+	}
+}

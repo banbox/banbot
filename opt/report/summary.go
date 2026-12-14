@@ -1,6 +1,7 @@
 package report
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"strconv"
@@ -40,9 +41,23 @@ type Summary struct {
 	LiquidatedSymbol string
 	LiquidatedAt     string
 	AnnualDays       float64
-	FXUnavailable    []string
-	RejectCounts     map[string]int
-	Best, Worst      *OrderExtreme // nil without orders
+	// AnnualReturnPct is nil with AnnualReturnReason; AnnualReturnDays are the observation days it compounds over.
+	AnnualReturnPct    *float64
+	AnnualReturnDays   int
+	AnnualReturnReason string
+	FXUnavailable      []string
+	RejectCounts       map[string]int
+	Best, Worst        *OrderExtreme // nil without orders
+}
+
+// annualReturn is the "Annual Return %" cell: the rate with its convention (observation days / days per year), or
+// n/a with the reason.
+func (s Summary) annualReturn() string {
+	if s.AnnualReturnPct == nil {
+		return fmt.Sprintf("n/a (%s, %d obs days)", cmp.Or(s.AnnualReturnReason, "no_observations"), s.AnnualReturnDays)
+	}
+	return fmt.Sprintf("%s%% (%d obs days, %s/yr)", strconv.FormatFloat(*s.AnnualReturnPct, 'f', 1, 64),
+		s.AnnualReturnDays, strconv.FormatFloat(cmp.Or(s.AnnualDays, float64(calendar.AnnualWindowDays)), 'f', 1, 64))
 }
 
 // Table renders the Metric / Value table.
@@ -66,6 +81,7 @@ func (s Summary) Table() string {
 		{"Final WithDraw", strconv.FormatFloat(s.FinWithdraw, 'f', 2, 64)},
 		{"Absolute Profit", strconv.FormatFloat(s.TotProfit, 'f', 2, 64)},
 		{"Total Profit %", totProfitPct + "%"},
+		{"Annual Return %", s.annualReturn()},
 		{"Total Fee", strconv.FormatFloat(s.TotFee, 'f', 2, 64)},
 		{"Avg Profit %%", avfProfit + "%%"},
 		{"Total Cost", strconv.FormatFloat(s.TotCost, 'f', 2, 64)},

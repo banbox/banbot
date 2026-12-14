@@ -3,6 +3,7 @@ package opt
 import (
 	"slices"
 
+	"github.com/banbox/banbot/opt/metrics"
 	"github.com/banbox/banbot/orm/ormo"
 )
 
@@ -13,8 +14,30 @@ type DetailExtras struct {
 	// [UTC day end ms, return]; the observation days are the ones annualDays counts (trading days of the traded
 	// calendars, every UTC day for 24x7 markets). Annualise with annualDays.
 	DailyReturns [][2]float64 `json:"dailyReturns"`
+	// AnnualReturnPct is the annualised return in percent: the geometric return over the observation days of
+	// dailyReturns scaled to annualDays observation days a year (metrics.AnnualReturnOf), the convention of
+	// Sharpe / Sortino. null with AnnualReturnReason when the definition gives no honest number.
+	AnnualReturnPct *float64 `json:"annualReturnPct"`
+	// AnnualReturnDays is the number of observation days annualReturnPct compounds over (the rows of dailyReturns).
+	AnnualReturnDays int `json:"annualReturnDays"`
+	// AnnualReturnMethod is the definition used (metrics.AnnualReturnMethod).
+	AnnualReturnMethod string `json:"annualReturnMethod"`
+	// AnnualReturnReason says why annualReturnPct is null: no_observations, too_short (fewer than
+	// metrics.MinAnnualReturnDays observation days), total_loss (the equity reached zero), no_annual_days or
+	// overflow; "" with a value.
+	AnnualReturnReason string `json:"annualReturnReason"`
 	// FeeBreakdown itemises totFee by fee component, in the base currency.
 	FeeBreakdown FeeBreakdown `json:"feeBreakdown"`
+}
+
+// setAnnualReturn annualises DailyReturns with annualDays.
+func (e *DetailExtras) setAnnualReturn(annualDays float64) {
+	returns := make([]float64, len(e.DailyReturns))
+	for i, row := range e.DailyReturns {
+		returns[i] = row[1]
+	}
+	a := metrics.AnnualReturnOf(returns, annualDays)
+	e.AnnualReturnPct, e.AnnualReturnDays, e.AnnualReturnMethod, e.AnnualReturnReason = a.Pct(), a.Days, a.Method, a.Reason
 }
 
 func (e *DetailExtras) normalize() {

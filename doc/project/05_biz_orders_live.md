@@ -113,7 +113,7 @@
 | `biz/orders/bar_grid.go` | 订单管理器的 bar 网格算术：轮次键、N 根 bar 之后、已交易 bar 数、bar 的真实开始/结束（时段日历感知，全天候为 epoch 公式） |
 | `biz/orders/ts_admission.go` | `timeSeriesRoundMS`（时段品种的准入轮次，写入 `TimeSeriesMetadata.RoundMS`）；`admitTimeSeriesEntry`：execution 支撑的时序管理器共用的开仓数量准入（`max_open_orders`、`max_simul_open`、策略 `MaxOpen`/`MaxSimulOpen`），`TSOrderMgr`（实盘与回放）调用它；计数状态由 journal 持久化；计数在克隆的 map 上推进，只有放行才写回，通过准入后被拒的入场不占用 bar 名额。保存的限额与配置不一致时采用配置值覆盖并 WARN（旧→新），因为构造时已用 `SetAdmissionPolicy` 把配置限额推给 owner |
 | `biz/orders/ts_order_mgr.go` | `TSOrderMgr`：唯一的时序订单管理器（实盘、dry_run、混合回放同一类型）：journal 持久化（经 committer）、写者租约 fencing、命令冻结与重放、入口/出口、`RelayOrders`；`NewTSOrderMgr` 按 `HubOrderBridgeConfig.Replay` 选择 committer |
-| `biz/orders/ts_journal_audit.go` | 仅测试使用的跳过落盘校验：`EnableJournalAudit` 记录最近一次落盘的字节，每次被跳过的 `saveIfChangedLocked` 都与内存 journal 比对，未标脏的修改使 `AuditJournal` 返回错误（见「journal 何时落盘」） |
+| `biz/orders/ts_journal_witness.go` | `journalWitness`：最近一次成功落盘的字节与页末被跳过保存的兜底。`checkDriftLocked` 每 `journalDriftEvery`（10 秒）在轮询协程上序列化 journal 并与最近落盘字节比较，不同就记一条 ERROR（只含差异所在的段/字段名与数量，不含值）并落盘；审计（仅测试：`WithJournalAudit` 选项、`EnableJournalAudit`）则在每次被跳过的保存都比较，把首个违例留给 `AuditJournal`（见「journal 何时落盘」） |
 | `biz/orders/ts_committer.go` | `tsCommitter` 接口（`read/save/background/now/archives/capabilities/release/sessionID/facadeOrderID`）与两个实现：`journalCommitter`（文件 + flock + fsync + 后台协程，实盘/Hub）与 `replayCommitter`（内存、同步发送、无协程、模拟时钟、确定性 ID，混合回放）；`tsCapabilities` 是仅有的模式差异（见「统一管理器与 committer 能力」） |
 | `biz/orders/ts_replay.go` | 混合回放的驱动：`advanceReplay` 观察待成交的 feed 并以模拟发送时间推进 owner 的挂单（`ObservePendingFeed` + `AdvancePendingExecution`），不使用墙钟 |
 | `biz/orders/ts_order_lifecycle.go` | `TSOrderMgr.ReadOrderLifecycle`：订单详情的 execution 持久事实读取（委托 `account.ReadOrderLifecycle`） |
@@ -164,7 +164,7 @@
 | `data/feaserver/server.go` | gRPC FeaFeeder 服务 `DataServer`：监听地址与收发消息上限由 `Options{Address, MaxMsgBytes}` 配置（默认 `:6789`、100MB；CLI `data-server --listen --max-msg-mb`）；特征任务实现登记在 `DataServer` 实例上（`RegisterFeaGenerator`/`GetFeaGenerator`/`SnapshotFeaGenerators`） |
 | `data/feaserver/aifea.pb.go` / `aifea_grpc.pb.go` | 生成代码（`doc/aifea.proto`，不纳入人工维护） |
 | `entry/datadir/datadir.go` | `InitDataDirAt(dir)`：写入嵌入的默认配置与文案；`config.yml`、`config.local.yml`、`zh-CN/`、`en-US/`（两份 `messages.json` key 集合一致，各 154 个）嵌入该包；`config.local.yml` 的 `accounts` 凭据块（`${BNB_API_KEY}`/`${BNB_API_SECRET}`）以注释提供，全新安装无需环境变量即可回测，实盘取消注释并导出变量（`TestFreshInitNeedsNoEnvironmentForBacktest`） |
-| `entry/preflight/account_check.go` | 启动前账户体检：`VerifyLiveAccounts` 返回错误（内嵌 provider 机器人失败即终止启动）；`CheckAccount` 对显式交易所返回无副作用的 `AccountCheckReport`（Hub 生产账户注册用）。检查项：交易/提币/IP 权限、余额与 `wallet_amounts` 对比、持仓/账户/保证金模式；`AccountCheckReport` 另给结构化的 `AccountMode`/`MarginMode`/`TradeAllowed`/`WithdrawAllowed`/`IPAny`。`account_report.go`：`CheckAccounts` 为 `tool check-account` 的只读体检（见 08 文档） |
+| `entry/preflight/account_check.go` | 启动前账户体检：`VerifyLiveAccounts` 返回错误（内嵌 provider 机器人失败即终止启动）；`CheckAccount` 对显式交易所返回无副作用的 `AccountCheckReport`（Hub 生产账户注册用）。检查项：交易/提币/IP 权限、余额与 `wallet_amounts` 对比、持仓/账户/保证金模式；`AccountCheckReport` 另给结构化的 `AccountMode`/`MarginMode`/`TradeAllowed`/`WithdrawAllowed`/`IPAny`。`account_report.go`：`CheckAccounts` 为 `tool check-account` 的只读体检，按市场类型逐个探测与报告（见 08 文档） |
 
 ### runtime 中的 live 外壳 / 定时任务 / 脚本信号（非测试文件）
 
@@ -396,18 +396,21 @@
 
 ### 10a-0. journal 何时落盘
 
-落盘入口有两个（一次写入 = 序列化 + 临时文件 + fsync + rename + 目录 fsync，`JournalSaves()` 计写入次数）：
+落盘入口有两个（一次写入 = 序列化 + 临时文件 + fsync + rename + 目录 fsync，`JournalSaves()` 计写入次数；committer 的 `save` 返回写入的字节，管理器把它记为 `witness.last`，只有保存成功才更新）：
 
-- `saveLocked` 是持久化点（先落盘后发送、事件折叠后先落盘再执行回调/推进 Hub 游标、页末有入场结束回调待交付时）：无条件写入，不看标记，所以“先落盘后发送/先落盘后交付”不依赖任何一处修改是否标记。
-- `saveIfChangedLocked` 只用于通常无事可写的两处：页末结算后的保存（无入场结束回调时）与 `adoptTakeoversLocked` 末尾。它只在 journal 可能与已落盘内容不同时才写；空闲 tick 不序列化、不做任何文件 I/O。凡之后要发送或交付的步骤一律用 `saveLocked`。
+- `saveLocked` 是持久化点（先落盘后发送、事件折叠后先落盘再执行回调/推进 Hub 游标、页末有入场结束回调待交付时）：无条件写入，不看标记，所以“先落盘后发送/先落盘后交付”不依赖任何一处修改是否标记。保存失败时把 journal 重新标脏（调用方可能已在保存前修改过）。
+- `saveIfChangedLocked` 只用于通常无事可写的两处：页末结算后的保存（无入场结束回调时，由 `settleAndSavePage` 选择 `saveLocked` 或它）与 `adoptTakeoversLocked` 末尾。它只在 journal 可能与已落盘内容不同时才写；空闲 tick 不做任何文件 I/O。凡之后要发送或交付的步骤一律用 `saveLocked`。
 
 `saveIfChangedLocked` 的判定用 `TSOrderMgr.Mu`（`tsMutex`）上的“已落盘”标记：
 
-- journal 只在持 `Mu` 时被修改。`Mu.Lock()`（默认）获取时即标记“可能已变”；`Mu.LockClean()` 只给不改 journal、或在每处修改处自行调用 `markDirtyLocked()` 的临界区用（空闲轮询路径：交付所有权、`fetchPage`、发送协程选命令、`SubmitState`、bar 标价、`LastError`）。`tsMutex` 不嵌入 `sync.Mutex`，没有绕过标记的获取方式。
-- 只有保存成功才清除标记；保存失败标记保留，下一次必重写。任何临界区一旦保存过，区内之后的 `saveIfChangedLocked` 也照写（区内保存之后仍可能再改，例如编排阶梯时先冻结保存、发送后再清 `Cmd`）；持 `Lock()` 的区结束（`Unlock`）时还会重新标记“可能已变”，所以变更后的下一个空闲 tick 至多再写一次。被跳过的保存意味着 journal 自上次成功落盘以来没有变化，即已持久；漏标记最多推迟页末结算自身字段（视图/展示状态、计划清理）的落盘，不会让命令或回调先于落盘。
-- 页末结算（`settlePageLocked`）及其调用的函数在 `LockClean` 下运行，凡修改 journal 处都显式标记：`Record` 变化（`reflect.DeepEqual`）、`Terminal` 变化、`Archived`、`EndNotifyInit`、`PendingDeliveries`、入场结束字段（`MarkEntryEndLocked`）、`ExitSig/ExitFull`、`StratInfo` 排空、`MaxPftRate/MaxDrawDown`、接管 lot 创建、阶梯/OCO 编排（凡执行动作的步骤在动作前与编排结束时都标记）。
-- 回放 committer 的 `save` 为空操作，规则相同。
-- 测试：`ts_journal_save_test.go`（空闲不写、失败保留标记（含 `LockClean` 区内失败）、标记后恰好写一次、崩溃前只有已落盘内容、区内二次保存必写、持久化点不看标记必写、未标记的修改被审计抓到）；`live_idle_save_test.go`（持仓空闲轮询 0 次落盘）；时序 fake venue 与 hub 夹具启用 `EnableJournalAudit`，结束时 `AuditJournal` 必须为空。新增修改 journal 的代码若在 `LockClean` 临界区内，必须调用 `markDirtyLocked()`。
+- journal 只在持 `Mu` 时被修改。`Mu.Lock()`（默认）获取时即标记“可能已变”；`Mu.LockClean()`/`TryLockClean()` 只给不改 journal、或在每处修改处自行调用 `markDirtyLocked()` 的临界区用。`tsMutex` 不嵌入 `sync.Mutex`，没有绕过标记的获取方式。只读路径一律 `LockClean`（已逐个核对被调函数没有写 journal 的）：交付所有权、`fetchPage`、发送协程选命令、`SubmitState`、bar 标价、`LastError`、`deliver` 取 job、`PublishJobs`、`rollExitWorking`、`RollBook` 的 `Owns`、`PendingRollEntries`、`McpApprovalEvidence`。
+- 只有保存成功才清除标记。任何临界区一旦保存过，区内之后的 `saveIfChangedLocked` 也照写（区内保存之后仍可能再改，例如编排阶梯时先冻结保存、发送后再清 `Cmd`）；持 `Lock()` 的区结束（`Unlock`）时还会重新标记“可能已变”，所以变更后的下一个空闲 tick 至多再写一次。被跳过的保存意味着 journal 自上次成功落盘以来没有变化，即已持久；漏标记最多推迟页末结算自身字段（视图/展示状态、计划清理）的落盘，不会让命令或回调先于落盘。
+- 页末结算（`settlePageLocked`）及其调用的函数在 `LockClean` 下运行，凡修改 journal 且之后没有 `saveLocked` 的地方都显式标记：`Record` 变化（`reflect.DeepEqual`）、`Terminal` 变化、`Archived`、`EndNotifyInit`、入场结束字段（`MarkEntryEndLocked`）、`ExitSig/ExitFull`、`StratInfo` 排空、`MaxPftRate/MaxDrawDown`、接管 lot 创建、已结束 lot 的跟单清理。阶梯/OCO 编排的其它改动（冻结、发送结果、计划标志）都以 `saveLocked` 结尾，保存过的区页末必写，所以不再另标；`PendingDeliveries` 追加不标记：页末返回交付时 `settleAndSavePage` 走 `saveLocked`。
+- 回放 committer 的 `save` 为空操作（不返回字节，没有兜底），规则相同。
+
+**兜底**：每 `journalDriftEvery`（10 秒，每个管理器一次，在轮询协程上，从不在发送路径）一次被跳过的页末保存会序列化 journal 并与最近落盘字节比较。相等只花一次序列化和比较（200 个 lot 约 0.4 ms、3000 次分配，分摊到 100ms 的空闲轮询约 +2% 时间、+5% 分配）；不等说明某处修改漏了标记：记一条 ERROR（`hub journal changed without being marked`，`differs` 列出差异的段/字段类别如 `Lots[].Terminal x3`，只有名字和数量），并立即落盘，之后恢复空闲。所以漏标记的最坏后果是内存领先磁盘至多约 10 秒、日志里有一条可定位的错误，而不是无限期。选 10 秒是因为每 tick 一次序列化的代价约等于整个空闲轮询，而被标记保护的只是页末结算自身的展示字段（owner 可重新推出）。
+
+- 测试：`ts_journal_save_test.go`（空闲不写、失败保留标记（含 `LockClean` 区内失败、持久化点失败）、标记后恰好写一次、崩溃前只有已落盘内容、区内二次保存必写、持久化点不看标记必写、未标记的修改被审计抓到）；`ts_journal_marks_test.go`（每处标记一个用例：空闲的页末结算接到“只经快照/待定单/记录/策略暂存写入”的单项变化，必须恰好保存一次且文件等于内存；去掉对应标记即失败）；`ts_journal_witness_test.go`（兜底：未标记修改在间隔内被写入并记录一次、未变化不写、失败保存不移动基线、日志只含名字；`BenchmarkSkippedSave`）；`live_idle_save_test.go`（持仓空闲轮询 0 次落盘）；时序 fake venue 与 hub 夹具用 `WithJournalAudit` 构造（启动阶段也审计），结束时 `AuditJournal` 必须为空。新增修改 journal 的代码若在 `LockClean` 临界区内且之后没有 `saveLocked`，必须调用 `markDirtyLocked()` 并补一个 `ts_journal_marks_test.go` 用例。
 
 ### 10a. 统一管理器与 committer 能力
 
