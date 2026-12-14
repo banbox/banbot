@@ -22,6 +22,8 @@ const SchemaVersion = 1
 type QueryError struct {
 	Code    string `json:"code"`
 	Message string `json:"message"`
+	// Details is optional structured context of the failure (for example located diagnostics); omitted when nil.
+	Details any `json:"details,omitempty"`
 }
 
 func (e *QueryError) Error() string { return e.Message }
@@ -39,6 +41,11 @@ func (e QueryExit) Error() string { return fmt.Sprintf("JSON command exited with
 
 // Fail builds the error of a JSON query command.
 func Fail(code, message string) error { return &QueryError{Code: code, Message: message} }
+
+// FailWith is Fail with structured details; details must hold no secrets.
+func FailWith(code, message string, details any) error {
+	return &QueryError{Code: code, Message: message, Details: details}
+}
 
 // AddJSONQuery registers machine output on one command. The legacy handler retains
 // its existing output and errors when --json is unset.

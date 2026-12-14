@@ -14,13 +14,42 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+// ExpressionSchemaVersion is the schema_version of the validate/explain --json payload and of the failure details.
+// Adding a field does not bump it.
+const ExpressionSchemaVersion = 1
+
+// failureDiagnostics is the located explanation of a compile failure: the diagnostics of the specification, or none
+// when the failure is not about the expressions (a bad combination, for instance).
+func failureDiagnostics(spec expr.Spec, err error) []expr.Diagnostic {
+	var out []expr.Diagnostic
+	for _, d := range expr.Diagnose(spec) {
+		if d.Severity == expr.SeverityError {
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
+// warningsOf keeps the non-error diagnostics; the slice is never nil so the JSON is an array.
+func warningsOf(all []expr.Diagnostic) []expr.Diagnostic {
+	out := []expr.Diagnostic{}
+	for _, d := range all {
+		if d.Severity != expr.SeverityError {
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
 // These commands compile a standalone expression spec without opening market
 // data, execution accounts or a database. Research uses the normal factor command.
 func AddExpressionCommands(root *cobra.Command) {
 	for _, name := range []string{"validate", "explain"} {
 		var path string
 		command := &cobra.Command{Use: name, Short: "compile a standalone YAML expression spec", Args: cobra.NoArgs}
+		var diagnostics []expr.Diagnostic // located problems of the last compile failure
 		compile := func() (any, error) {
+			diagnostics = nil
 			if path == "" {
 				return nil, fmt.Errorf("required flag(s) %q not set", "spec")
 			}
@@ -52,9 +81,11 @@ func AddExpressionCommands(root *cobra.Command) {
 				},
 			})
 			if err != nil {
+				diagnostics = failureDiagnostics(spec, err)
 				return nil, err
 			}
 			return map[string]any{
+				"schema_version": ExpressionSchemaVersion, "diagnostics": warningsOf(expr.Diagnose(spec)),
 				"hash": plan.Hash(), "timeframe": plan.TimeFrame(), "outputs": plan.Outputs(),
 				"nodes": plan.NodeCount(), "warmup": plan.WarmupLength(), "retention": plan.StateRetention(),
 				"inputs": plan.Inputs(), "combine": combo,
@@ -74,6 +105,10 @@ func AddExpressionCommands(root *cobra.Command) {
 			}
 			data, err := compile()
 			if err != nil {
+				if len(diagnostics) > 0 {
+					return nil, cmdkit.FailWith("invalid_expression", "The expression specification does not compile; see error.details.diagnostics.",
+						map[string]any{"schema_version": ExpressionSchemaVersion, "diagnostics": diagnostics})
+				}
 				return nil, cmdkit.Fail("invalid_expression", "Could not read or compile the standalone expression specification.")
 			}
 			return data, nil

@@ -129,6 +129,8 @@ bot tool bt-result --datadir /path/to/data --config report-config.yml --in /path
 
 独立表达式检查使用根命令 `bot validate --spec formula.yml` / `bot explain --spec formula.yml`。更多因子配置和数据要求见[因子指南](./factor.md)。
 
+`--json` 失败时 `error.code` 为 `invalid_expression`，`error.details = {schema_version:1, diagnostics:[{severity, code, path, line, column, message}]}` 给出定位：`path` 是定义（`outputs.alpha`、`lets.z`、`bindings.kline`），`line`/`column` 是该定义文本内从 1 起的行与列（声明级问题为 0），`code` 取 `syntax`、`arity`、`unknown_function`、`unknown_binding`、`unknown_factor`、`unknown_param`、`invalid`。编译器遇到第一个错误即停，所以最多一条。成功时 `data.diagnostics` 是警告数组：`unknown_field` 表示字段不在该数据源的内置列清单里（自定义列可忽略）。进程内等价函数是 `factor/expr.Diagnose(spec)`。不做 PIT 分析。
+
 ### 开发端数据诊断
 
 打开 **数据 → 序列数据** 查看数据源的字段结构。填写标的 ID 与时间区间后，可查看原值、覆盖与缺口。当前市场支持下载的序列可提交下载，页面提供任务状态链接。高级维护使用 `series down` 或 [K 线工具](../advanced/kline_tools.md)。

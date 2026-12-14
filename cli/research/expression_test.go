@@ -53,3 +53,81 @@ func expressionRoot() *cobra.Command {
 	AddExpressionCommands(root)
 	return root
 }
+
+func runValidateJSON(t *testing.T, name, body string) (map[string]any, error) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "expression.yml")
+	if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := expressionRoot()
+	var out bytes.Buffer
+	cmd.SetOut(&out)
+	cmd.SetErr(&bytes.Buffer{})
+	cmd.SetArgs([]string{name, "--spec", path, "--json"})
+	err := cmd.Execute()
+	var envelope map[string]any
+	if jsonErr := json.Unmarshal(bytes.SplitN(out.Bytes(), []byte("\n"), 2)[0], &envelope); jsonErr != nil {
+		t.Fatalf("not JSON: %s", out.Bytes())
+	}
+	return envelope, err
+}
+
+// TestValidateJSONReportsLocatedDiagnostics: a failing expression returns path/line/column/message with a stable
+// code; a clean one lists its warnings (here a field the K-line catalog does not know).
+func TestValidateJSONReportsLocatedDiagnostics(t *testing.T) {
+	head := "schema_version: 1\ntimeframe: 1h\nbindings:\n  kline: {source: kline, timeframe: 1h}\noutputs:\n"
+	for _, tc := range []struct {
+		name, expr, code string
+		line, col        int
+	}{
+		{"validate", "  alpha: |\n    kline.close +\n      nosuch(kline.close)\n", "unknown_function", 2, 3},
+		{"explain", "  alpha: 'ts.ema(kline.close)'\n", "arity", 1, 1},
+	} {
+		envelope, err := runValidateJSON(t, tc.name, head+tc.expr)
+		if err == nil {
+			t.Fatalf("%s: expected a failing exit", tc.name)
+		}
+		fail, _ := envelope["error"].(map[string]any)
+		details, _ := fail["details"].(map[string]any)
+		list, _ := details["diagnostics"].([]any)
+		if fail["code"] != "invalid_expression" || details["schema_version"] != float64(1) || len(list) != 1 {
+			t.Fatalf("%s: envelope = %v", tc.name, envelope)
+		}
+		d := list[0].(map[string]any)
+		if d["severity"] != "error" || d["code"] != tc.code || d["path"] != "outputs.alpha" || d["line"] != float64(tc.line) || d["column"] != float64(tc.col) || d["message"] == "" {
+			t.Fatalf("%s: diagnostic = %v", tc.name, d)
+		}
+	}
+	envelope, err := runValidateJSON(t, "validate", head+"  alpha: 'kline.close * kline.my_col'\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, _ := envelope["data"].(map[string]any)
+	warnings, _ := data["diagnostics"].([]any)
+	if data["schema_version"] != float64(1) || len(warnings) != 1 || warnings[0].(map[string]any)["code"] != "unknown_field" || warnings[0].(map[string]any)["severity"] != "warning" {
+		t.Fatalf("data = %v", data)
+	}
+}
+
+// TestValidateJSONGolden pins the shape of the failure details and of the success payload.
+func TestValidateJSONGolden(t *testing.T) {
+	head := "schema_version: 1\ntimeframe: 1h\nbindings:\n  kline: {source: kline, timeframe: 1h}\noutputs:\n"
+	failure, _ := runValidateJSON(t, "validate", head+"  alpha: 'kline.close + nosuch(kline.close)'\n")
+	success, _ := runValidateJSON(t, "explain", head+"  alpha: 'kline.close * kline.my_col'\n")
+	got, err := json.MarshalIndent(map[string]any{"failure": failure, "success": success}, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got = append(got, '\n')
+	const path = "testdata/validate_diagnostics.golden.json"
+	if os.Getenv("UPDATE_GOLDEN") == "1" {
+		if err := os.WriteFile(path, got, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want, err := os.ReadFile(path)
+	if err != nil || string(want) != string(got) {
+		t.Fatalf("validate payload changed (err=%v), got:\n%s", err, got)
+	}
+}

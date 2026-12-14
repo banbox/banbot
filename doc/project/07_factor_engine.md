@@ -112,6 +112,7 @@
 | `compile.go` | `Spec`/`Binding`/`compiler`；名称绑定、参数检查（常量折叠用 `exprlang.Const`）、`lower` 为 `fcore.Node`（二元算子表 `binaryBuilders` 只含 `+ - * / > < >= <=`；前端同样解析的 `^ == != && || !` 与带引号符号在此以明确错误拒绝）；每个定义先单独 `fcore.Compile` 校验，再整体编译 |
 | `mtf_ref.go` | `mtf.asof`/`asof_tf` 源周期作用域切换（内部字段、常量、`lets` 与 `ts.*` 自动绑定至源周期）及 `ref.field` 特定参考标的字段解析 |
 | `sectors.go` | 内置赛道中性化与动态分位桶表达式下降（`compiler.sectorOrQuantileCall`：`sector_code()`、`cs.sector_demean`/`cs.sector_zscore`、`group.sector_demean`/`group.sector_zscore`、`group.demean(x, sector)`/`group.zscore(x, sector)`、`group.quantile_{demean,zscore,rank,pct_rank}`） |
+| `diagnose.go` | 带位置的诊断：`Diagnostic{Severity,Code,Path,Line,Column,Message}`（也是编译器返回的 `error`，文本仍为 `path:line:col: message`）、进程内公开入口 `Diagnose(spec)`（首个错误或 `unknown_field` 警告）、`KnownFields(source)`（内置列清单：kline、mark/index/premium kline、open_interest、funding_rate） |
 | `side.go` | 基本面、成分与陈旧度语法下降（`compiler.sideCall`/`finReference`）：`fin_<表>.[视图.]字段`、`fin.prev/yoy/growth/yoy_growth/asof/field`、`member`/`in_index`/`has_flag`（`fcore.GroupArg`/`MembershipGroupArg` 校验：`member` 只收规范组 id，`in_index`/`has_flag` 收裸代码或本类规范 id，其他前缀、空代码、含 `:` 的代码编译报错）、`group.*(x, sector("体系"))`、`stale(alias)`/`fresh(x, alias)`；绑定别名 `fin` 与 `fin_*` 表名保留 |
 
 ### factor/backtest（回测账本）

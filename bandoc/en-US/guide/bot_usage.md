@@ -129,6 +129,8 @@ bot tool bt-result --datadir /path/to/data --config report-config.yml --in /path
 
 Standalone expressions use root `bot validate --spec formula.yml` / `bot explain --spec formula.yml`. See the [factor guide](./factor.md) for configuration and data requirements.
 
+On failure `--json` returns `error.code` `invalid_expression` with `error.details = {schema_version:1, diagnostics:[{severity, code, path, line, column, message}]}`: `path` is the definition (`outputs.alpha`, `lets.z`, `bindings.kline`), `line`/`column` are 1-based inside that definition's text (0 for declaration-level problems), and `code` is one of `syntax`, `arity`, `unknown_function`, `unknown_binding`, `unknown_factor`, `unknown_param`, `invalid`. The compiler stops at the first error, so there is at most one. On success `data.diagnostics` is an array of warnings: `unknown_field` means the field is not in the source's built-in column list (ignore it for a custom column). The in-process equivalent is `factor/expr.Diagnose(spec)`. No PIT analysis is done.
+
 ### Data diagnostics in the developer Web UI
 
 Open **Data → Series data** to inspect a source's schema. Add a symbol ID and time range to see raw values, coverage and gaps. For supported sources in the active market, the download button queues a task and opens its status link. Use `series down` or the [K-line tools](../advanced/kline_tools.md) for expert maintenance.
