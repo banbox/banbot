@@ -161,7 +161,7 @@ Stop-Limit 入场、OCO 组、多级止盈和追踪止损在回测与实盘（�
 | 对冲（双向）持仓模式 | 拒绝 | Hub 账户注册体检报错；持仓需为单向模式 |
 | 现货、股票、线性与反向合约（永续与现金交割合约） | 支持（按品种） | 账户按 `execution.instruments` 与场所元数据逐品种注册；一个账户一种结算币 |
 | 多腿期权、反向期权、结算币与账户不同的品种、无法解析标的的期权 | 拒绝（按品种） | 账户注册该品种时返回 unsupported 错误，期权见[期权与债券](./options_bonds.md) |
-| 测试网（`env: test`） | 拒绝 | 启动报 `testnet live trading is not supported by the execution path; use env: dry_run or prod` |
+| 测试网（`env: test`） | 拒绝 | 启动报 `testnet live trading is not supported by the execution path; use env: dry_run or prod`；执行路径（Hub 账户注册、纸面与实盘适配）尚未接入测试网，暂无排期；想在不动资金的情况下验证，用 `env: dry_run`（实时行情加 Hub 纸面账户），需要真实下单链路时用 `env: prod` 小额验证。`accounts.<name>.test` 凭据块可以声明，但运行计划检查在注册任何账户之前就拒绝 `env: test` |
 | 单笔订单杠杆、分档杠杆自动缩量 | 拒绝 | 杠杆只能按账户声明，由 Hub 账户 owner 设置；逐单杠杆被拒绝，超出交易所档位的下单由交易所拒绝 |
 | 动态 `UpdatePairs`、选币轮动（`pairlists`、`pairmgr.cron`） | 拒绝 / 忽略 | 品种在启动时固定；`UpdatePairs` 返回错误，选币键告警后忽略 |
 | 追加保证金 `margin_add_rate`、`charge_on_bomb`，最小开单比率 `min_open_rate`（非 0.5 时） | 忽略 | 告警；风险由 owner 的准入与亏损熔断承担 |

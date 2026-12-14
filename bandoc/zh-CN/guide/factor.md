@@ -442,7 +442,7 @@ research:
 
 ## 时序与截面混合
 
-同一 `run_policy` 可放入时序和因子策略。混合历史回放要求 `execution.mode: events`；配置中每个策略设置稳定 id、account，同账户多个策略显式声明 capital_weight，并让每个因子策略都具备所需价格/资金费率/风险证据：
+同一 `run_policy` 可放入时序和因子策略。混合历史回放要求 `execution.mode: events`，且 `markets` 只能配置一个市场：共享的执行组合只驱动一个下单场所的纸面交易所，多于一个市场时报错 `mixed factor backtest works on one market, this runtime has N (...)`，并提示只配置要回放的市场（跨场所的混合回放目前没有排期；需要多市场时，分别回放纯时序与纯因子配置）。配置中每个策略设置稳定 id、account，同账户多个策略显式声明 capital_weight，并让每个因子策略都具备所需价格/资金费率/风险证据：
 
 ```yaml
 execution: {mode: events, funding_policy: explicit-zero}

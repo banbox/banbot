@@ -985,6 +985,7 @@ MCP 申请人可用 `list_operations` 发现同一节点与账户内自己最近
 
 ## 8. 已知限制与设计取舍
 
+- 受管模拟盘的市场限制：`deploy.SoleMarket`（`web/workspace/deploy/market.go`）要求配置恰有一个市场且写明 `type` 与下单场所（`TradeVenue()`），任意市场类型都通过，该市场能否纸面交易由部署预检的检查项判定；`managedConfig`（`paper.go`）要求研究与部署的 `markets` 相同，`deploy_process_storage.go` 用它校验进程规格。一个机器人对应一个下单场所会话，运行记录、日志身份与转实盘评审都按这个市场命名，因此多市场不支持、暂无放宽排期；`env: test` 同上被执行路径拒绝（见 06）。
 - 实盘 MCP 在 Fiber 的同端口路由使用无会话 Streamable HTTP 的 JSON 响应。GET 和 DELETE 返回 405，不提供 SSE 推送或 stdio。审批写入默认仅支持 `RuntimeDeps` 的 `dry_run` 运行时，真实账户须按下文「真实账户审批」显式开启，否则仅可读取。
 
 - dry_run 的 paper 成本由 `entry/hub_robot_config.go:registerRobotHubAccount` 写入账户注册：纯时序账户（全部 `runner.Config.StrategyID` 为空）在 `Manifest.Costs.FeeRate` 为 0 时取 `configuredTakerFee`（账户 broker 会话的 `venues.<场所 id>.fees.<type>.taker`，可被该场所同类型市场的 `options.fees` 覆盖），未配置则为 0 并告警；含因子策略的账户沿用策略的 `fee_rate`/`slippage_rate`。滑点不另设：Hub 的 dry_run 使用 `PaperBidAsk` 按买一/卖一成交。费率属于注册内容，变更后既有 dry_run 账本因注册不一致而拒绝启动。
