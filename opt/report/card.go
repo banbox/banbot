@@ -14,20 +14,26 @@ const CardFile = "card.json"
 // CardPoints is the maximum number of points per series in a Card.
 const CardPoints = 160
 
+// CardSchemaVersion is the version of the card.json layout. A file without schema_version is version 0 (the
+// layout before versioning, a subset of version 1) and is still read. Consumers ignore unknown fields.
+const CardSchemaVersion = 1
+
 // Card holds the downsampled Real and Available asset curves of one report.
 type Card struct {
+	SchemaVersion int       `json:"schema_version"`
 	Reals []float64 `json:"reals"`
 	Used  []float64 `json:"used,omitempty"`
 }
 
 // NewCard downsamples the curves to at most CardPoints each.
 func NewCard(reals, used []float64) Card {
-	return Card{Reals: DownsampleSeries(reals, CardPoints), Used: DownsampleSeries(used, CardPoints)}
+	return Card{SchemaVersion: CardSchemaVersion, Reals: DownsampleSeries(reals, CardPoints), Used: DownsampleSeries(used, CardPoints)}
 }
 
 // WriteCard writes card.json into dir (temp file + rename). Series without values are skipped;
 // nothing is written when there is no Real curve.
 func WriteCard(dir string, card Card) error {
+	card.SchemaVersion = CardSchemaVersion
 	card.Reals = finiteOnly(card.Reals)
 	card.Used = finiteOnly(card.Used)
 	if len(card.Reals) == 0 {

@@ -57,3 +57,14 @@ func TestAppendCardUsesValidatedSeparateReport(t *testing.T) {
 		t.Fatalf("assets were not loaded from separate report: %#v", row)
 	}
 }
+
+func TestLoadCardReadsLegacyCardWithoutSchemaVersion(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, optreport.CardFile), []byte(`{"reals":[1,2,3]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	reals, used := LoadCard([]string{dir})
+	if len(reals) != 3 || len(used) != 0 {
+		t.Fatalf("legacy card = %v %v", reals, used)
+	}
+}
