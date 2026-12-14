@@ -142,3 +142,48 @@ func TestValidateConfigCommandPrintsTheResultAndExitsNonZero(t *testing.T) {
 		t.Fatalf("err=%v out=%s", err, out.String())
 	}
 }
+
+func TestValidateConfigUserLevelWarnsAboutLiteralCredentials(t *testing.T) {
+	t.Setenv("BANBOT_TEST_KEY_REF", "from-env-"+secretSentinel)
+	user := goodBody +
+		"accounts: {default: {prod: {api_key: " + secretSentinel + ", api_secret: '${BANBOT_TEST_KEY_REF}'}}}\n" +
+		"venues: {binance: {api_token: " + secretSentinel + ", fee: 0.1}}\n" +
+		"database: {url: 'postgresql://admin:" + secretSentinel + "@127.0.0.1:1/test', db_type: postgres}\n"
+	res := ValidateConfig(&config.LoadOptions{ConfigData: user, NoDefault: true, UserLevel: true}, true)
+	fields := map[string]config.Issue{}
+	for _, p := range res.Problems {
+		if p.Code == config.CodeSecretInUserConfig {
+			fields[p.Field] = p
+		}
+	}
+	for _, want := range []string{"accounts.default.prod.api_key", "venues.binance.api_token", "database.url"} {
+		if p, ok := fields[want]; !ok || p.Severity != config.SeverityWarning {
+			t.Fatalf("%s not reported as a warning: %+v", want, res.Problems)
+		}
+	}
+	if _, ok := fields["accounts.default.prod.api_secret"]; ok {
+		t.Fatalf("an env reference was reported: %+v", res.Problems)
+	}
+	if _, ok := fields["venues.binance.fee"]; ok {
+		t.Fatalf("a non-credential was reported: %+v", res.Problems)
+	}
+	raw, _ := json.Marshal(res)
+	if strings.Contains(string(raw), secretSentinel) {
+		t.Fatalf("leaked a secret: %s", raw)
+	}
+	// the same document is silent when it is not marked user-level
+	plain := ValidateConfig(&config.LoadOptions{ConfigData: user, NoDefault: true}, true)
+	for _, p := range plain.Problems {
+		if p.Code == config.CodeSecretInUserConfig {
+			t.Fatalf("worker-level config warned: %+v", p)
+		}
+	}
+}
+
+func TestValidateConfigMissingEnvVarIsATypedError(t *testing.T) {
+	res := runValidate(t, goodBody+"accounts: {default: {prod: {api_key: '${BANBOT_TEST_UNSET_VAR_X}'}}}\n", true)
+	if res.OK || len(res.Problems) != 1 || res.Problems[0].Code != config.CodeEnvVarMissing ||
+		res.Problems[0].Field != "accounts.default.prod.api_key" {
+		t.Fatalf("%+v", res)
+	}
+}

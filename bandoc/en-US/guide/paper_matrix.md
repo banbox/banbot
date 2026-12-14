@@ -12,7 +12,7 @@ This page answers which of A-shares, HK stocks, futures and crypto can use manag
 | Crypto spot | Selectable (not verified end to end) | Yes | |
 | Crypto perpetual (linear) | Yes (the verified managed shape) | Yes, with `funding_policy: venue-rate` (default, real funding) or `explicit-zero` | Leverage and margin rate declarations are required |
 
-The managed robot needs exactly one market that sets `type` and has a trading venue (any market type; one robot is one trading-venue session, and the run record, journal identity and live review name that one market, so several markets are not supported), one credential-free paper account, time-series strategies only and `env: dry_run`; otherwise the preflight reports `research and deployment market must match`. `env: test` is always refused, one account binds one trading-venue session, and the cross-venue paper (`CrossVenuePaper`) is a spot-only research API that is not wired into configs or bots.
+The managed robot needs exactly one market that sets `type` and has a trading venue (any market type; one robot is one trading-venue session, and the run record, journal identity and live review name that one market, so several markets are not supported and lifting that is not scheduled; to cover several markets deploy one robot per single-market configuration), one credential-free paper account, time-series strategies only and `env: dry_run`; otherwise the preflight reports `research and deployment market must match`. `env: test` is always refused (the execution path has no testnet wiring and none is scheduled), one account binds one trading-venue session, and the cross-venue paper (`CrossVenuePaper`) is a spot-only research API that is not wired into configs or bots.
 
 ## Order types
 

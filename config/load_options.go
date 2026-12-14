@@ -21,6 +21,7 @@ type LoadOptions struct {
 	ConfigData    string
 	DataDir       string
 	NoDefault     bool
+	UserLevel     bool // the --config files and ConfigData are user-level: literal credentials in them are reported (secret_in_user_config)
 	TimeZone      string
 	MaxPoolSize   int
 	TimeRange     string
