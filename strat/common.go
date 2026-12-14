@@ -447,8 +447,9 @@ func RegisterStrategy(name string, factory FuncMakeStrat) {
 	if factory == nil {
 		panic("strategy factory must not be nil")
 	}
-	_ = stratFactories.Unregister(name)
-	stratFactories.MustRegister(name, factory)
+	if err := stratFactories.Set(name, factory); err != nil {
+		panic(err)
+	}
 }
 
 // GetStrategyFactory returns a registered process-wide strategy definition.
@@ -477,8 +478,9 @@ func RegisterStrategyResolver(prefix string, r StrategyResolver) {
 	if prefix == "" || r.Resolve == nil {
 		panic("strategy resolver requires prefix and Resolve")
 	}
-	_ = stratResolvers.Unregister(prefix)
-	stratResolvers.MustRegister(prefix, r)
+	if err := stratResolvers.Set(prefix, r); err != nil {
+		panic(err)
+	}
 }
 
 // LookupFactory finds a strategy factory in table (a snapshot of the registrations), then asks the resolver whose

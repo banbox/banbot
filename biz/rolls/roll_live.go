@@ -33,6 +33,8 @@ type LiveRoll struct {
 	Instrument func(symbol string) (ledger.Instrument, bool)
 	// quote overrides the default market view of an old contract (tests, custom sources).
 	Quote func(old *orm.Instrument, atMS int64) ledger.LiveQuote
+	// ConfirmWait bounds the in-bar wait for the venue to confirm a close (DefaultRollConfirmWait when zero).
+	ConfirmWait time.Duration
 }
 
 func (x *LiveRoll) Begin(*RollBook, *strat.StratJob, []*ormo.InOutOrder, *orm.AdjEvent) {}
@@ -94,7 +96,11 @@ func (x *LiveRoll) Try(b *RollBook, leg *RollLeg, od *ormo.InOutOrder, job *stra
 
 // await waits for the venue's answer to the close just submitted.
 func (x *LiveRoll) await(b *RollBook, leg *RollLeg) RollTry {
-	deadline := time.Now().Add(rollConfirmWait)
+	wait := x.ConfirmWait
+	if wait <= 0 {
+		wait = DefaultRollConfirmWait
+	}
+	deadline := time.Now().Add(wait)
 	for {
 		if x.Settle != nil {
 			x.Settle(50 * time.Millisecond)

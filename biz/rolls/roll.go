@@ -42,6 +42,11 @@ func RollPositions(strategies *engine.State, ours func(*strat.StratJob) bool, mg
 	if strategies == nil || mgr == nil || evt == nil || evt.Kind != orm.AdjEventRoll || evt.Warmup || evt.PrevSubIns == nil {
 		return
 	}
+	if p, ok := mgr.(freshJobPublisher); ok {
+		// the decision reads the jobs' orders exactly once, on the roll bar: a fill the account acknowledged but
+		// the jobs were not yet told of would stay on the old contract until its expiry
+		p.PublishFreshJobs()
+	}
 	for _, job := range strategies.CollectJobs() {
 		if job == nil || job.Ins == nil || job.Ins.ID != evt.Sid || !ours(job) {
 			continue

@@ -13,6 +13,12 @@ type rollIntentStore interface {
 	PendingRollEntries(job *strat.StratJob, state *engine.State) []*strat.EnterReq
 }
 
+// freshJobPublisher is implemented by managers whose jobs see the orders through a projection that can lag the
+// account's committed state: PublishFreshJobs applies everything committed, then publishes.
+type freshJobPublisher interface {
+	PublishFreshJobs()
+}
+
 // jobPublisher is implemented by order managers that hand the open orders to the strategy jobs themselves.
 type jobPublisher interface {
 	PublishJobs()

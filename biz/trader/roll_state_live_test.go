@@ -99,7 +99,15 @@ func fvRollAt(t *testing.T, w *fvWorld, rt *fvRuntime) *fvRoll {
 		ods := fvOpenOrders(rt, fvAccFut)
 		return len(ods) == 1 && ods[0].Enter.Filled == 2
 	})
+	fvSettleRollJob(t, rt)
 	return r
+}
+
+// fvSettleRollJob lifts the in-bar confirmation wait of the live roll to a minute: it is a wall-clock bound, and
+// CPU starvation of the harness must not turn "confirmed within the bar" into "pending".
+func fvSettleRollJob(t *testing.T, rt *fvRuntime) {
+	t.Helper()
+	fvLiveRoll(rt).ConfirmWait = time.Minute
 }
 
 func fvRollWorld(t *testing.T) (*fvWorld, *fvRuntime, *fvRoll) {
@@ -199,7 +207,13 @@ func runLiveRoll(t *testing.T, sc rollScenario) (seq []string, a, b float64) {
 		}
 		r.bar(at, 5100, nil)
 	}
-	time.Sleep(300 * time.Millisecond)
+	// the fill of the new leg is reported to the venue's report worker after the bar returned: wait for the state
+	// the scenarios end in (the caller compares it to the back-test and fails with both side by side if it never
+	// comes) instead of a fixed pause
+	deadline := time.Now().Add(30 * time.Second)
+	for (r.fut.position("ag2404") != 0 || r.fut.position("ag2405") != 2) && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
 	return rollSeq(fvEvents(rt)), r.fut.position("ag2404"), r.fut.position("ag2405")
 }
 
@@ -323,6 +337,7 @@ func fvRestartAt(t *testing.T, w *fvWorld, rt *fvRuntime, next string) (*fvRunti
 	history := []scnBar{{At: "2030-03-04 13:00", C: 4990}, {At: "2030-03-04 14:00", C: 4995}, {At: "2030-03-06 09:00", C: 5000}, {At: "2030-03-06 10:00", C: 5100}}
 	r.feed = nrt.env.attachFeeder(1, line, core.AdjFront, nil, history, nil)
 	r.feed.warm(next, 4)
+	fvLiveRoll(nrt).ConfirmWait = time.Minute
 	return nrt, r
 }
 
@@ -358,5 +373,23 @@ func TestLiveRollRestartWhileDeferredResumesTheRecord(t *testing.T) {
 	time.Sleep(300 * time.Millisecond)
 	if got := fvCreateKeys(r.fut); fmt.Sprint(got) != fmt.Sprint(keys) {
 		t.Fatalf("a restart after the roll sent orders: %v -> %v", keys, got)
+	}
+}
+
+// The roll decision reads the account's committed order state, not a job view that may lag a fill the account has
+// acknowledged: with the job's view emptied (the state a fill is in between its commit and the publication to the
+// jobs) the roll bar still moves the whole position, on the bar that carries the roll.
+func TestLiveRollReadsCommittedOrdersNotALaggingJobView(t *testing.T) {
+	_, rt, r := fvRollWorld(t)
+	fvLiveRoll(rt).Quote = (&fvControl{}).quote
+	engine.Of(rt.job(fvAccFut, "ag888")).SetProjectedOrders(nil, nil)
+	if got := rt.job(fvAccFut, "ag888").Orders().On("ag2404"); len(got) != 0 {
+		t.Fatalf("the harness failed to blank the job view: %d", len(got))
+	}
+	r.bar("2030-03-06 10:00", 5100, nil)
+	r.bar("2030-03-06 13:00", 5100, nil)
+	fvEventually(t, "both legs", func() bool { return r.fut.position("ag2404") == 0 && r.fut.position("ag2405") == 2 })
+	if got := rollSeq(fvEvents(rt)); len(got) == 0 || got[0] != "contract_roll" {
+		t.Fatalf("events: %v", got)
 	}
 }
