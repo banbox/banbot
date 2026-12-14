@@ -1122,6 +1122,7 @@ args=ok,no,no,no
   --json short="" type=bool default="false" hidden=false noopt="true" usage="emit a versioned JSON result on stdout"
   --no-default short="" type=bool default="false" hidden=false noopt="true" usage="ignore config.yml and config.local.yml"
   --skip-strategy-names short="" type=bool default="false" hidden=false noopt="true" usage="do not require the strategies to be compiled into this binary"
+  --user-level short="" type=bool default="false" hidden=false noopt="true" usage="treat the --config files and --config-data as user-level: warn (secret_in_user_config) about literal credentials in them"
 ## banbot trade
 use="trade" short="trade time-series and factor strategies from run_policy" aliases=[] hidden=false runnable=true
 args=ok,no,no,no

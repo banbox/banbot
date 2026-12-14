@@ -328,7 +328,7 @@ func selectStrategy(base *config.Config, name string) (*config.Config, error) {
 
 func managedConfig(spec *config.Spec, base, source *config.Config, draft *Draft) (map[string]any, error) {
 	root := base
-	// A managed paper robot trades one linear market through the Hub; research and deployment must agree on it.
+	// A managed paper robot trades one market (any market type the venue can paper-trade) through the Hub; research and deployment must agree on it.
 	label, market := SoleMarket(root)
 	if market == nil || root.Database == nil || !reflect.DeepEqual(source.Markets, root.Markets) ||
 		len(source.Policies) == 0 || len(source.Policies) > 16 {

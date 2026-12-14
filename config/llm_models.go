@@ -2,8 +2,6 @@ package config
 
 import (
 	"fmt"
-	"os"
-	"regexp"
 )
 
 // LLMModelConfig represents a single LLM model configuration.
@@ -36,24 +34,6 @@ func ResolveLLMModels(models map[string]*LLMModelConfig) error {
 		}
 	}
 	return nil
-}
-
-var envVarPattern = regexp.MustCompile(`\$\{([^}:]+)(?::([^}]*))?\}`)
-
-// SubstituteEnvVars replaces ${VAR_NAME} or ${VAR_NAME:default} with environment variable values.
-func SubstituteEnvVars(content string) string {
-	return envVarPattern.ReplaceAllStringFunc(content, func(match string) string {
-		parts := envVarPattern.FindStringSubmatch(match)
-		varName := parts[1]
-		defaultValue := ""
-		if len(parts) > 2 {
-			defaultValue = parts[2]
-		}
-		if value := os.Getenv(varName); value != "" {
-			return value
-		}
-		return defaultValue
-	})
 }
 
 // SubstituteEnvValue applies SubstituteEnvVars recursively to a value tree.

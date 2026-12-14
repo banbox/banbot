@@ -33,11 +33,36 @@ bot backtest --datadir /path/to/data --no-default --config experiment.yml
 
 映射通常按字段合并；列表由后层替换。`run_policy`、`wallet_amounts`、`fatal_stop`、`watch_jobs`、`historical_coverage` 整块替换，因此覆盖 `run_policy` 时要提供完整策略列表。后层声明 `timerange` 会取代前层 `time_start/time_end`，反之亦然。
 
-配置只接受单文档、根为 mapping、无重复键的 YAML，不支持 JSON 配置。`${VAR}` / `$VAR` 在 YAML 解码前展开；未设置的变量可能变成空值，请先设置凭据环境变量。普通加载不会迁移、备份或改写文件。
+配置只接受单文档、根为 mapping、无重复键的 YAML，不支持 JSON 配置。字符串值里的 `${VAR}` 在 YAML 解码后展开，未设置的变量报错（见[凭据与环境变量](#凭据与环境变量)）。普通加载不会迁移、备份或改写文件。
 
 配置键按声明校验：任何结构化层级上的未知键都会在加载时报错并给出最接近的已知键（`database.urll is not a configuration key (did you mean "url"?)`），枚举与范围越界同样报错；以 `x-` 开头的根键被忽略，可用来存放 YAML 锚点（`x-common: &common {...}`）。策略参数、`venues`、`options` 等开放 map 接受任意键。默认值在为 Runtime 准备运行时生效；每个值都保留来源（文件、内联、`cli`、`default` 或 `${VAR}` 展开）供 Web 预检显示。见本页末尾生成的配置键参考与 `doc/config.schema.json`。
 
 配置文件路径的 `@` / `$` 前缀表示数据目录；在 shell 中使用引号保护 `$`。因子归档和执行存储等配置字段的相对路径按最终提供该字段的配置文件定位，不统一按最后一个文件定位。
+
+## 凭据与环境变量
+
+**环境变量引用。** 任一配置层（文件、`--config-data`、stdin）的每个字符串值都可引用进程环境，这是对外承诺的语法：
+
+| 写法 | 含义 |
+| --- | --- |
+| `${VAR}` | `VAR` 的值；未设置或为空是错误 `env_var_missing`，报错只含字段路径和变量名，不含任何值 |
+| `${VAR:-默认}` | `VAR` 的值，未设置或为空时取默认 |
+| `$${` | 字面量 `${`（转义）；单独的 `$` 与 `$VAR` 不展开 |
+
+展开发生在 YAML 解码之后，只作用于值：映射键、注释与 YAML 结构不展开，展开出来的文本也不能改变文档结构。未加引号的标量按展开后的文本定型（`port: ${PORT}` 得整数），加引号的保持字符串；含 `$` 的 bcrypt 哈希请写成 `"${HASH_VAR}"`。合并后的字段若被后面的层覆盖，被覆盖层里的占位符不需要变量（`config.yml` 写 `${VAR}`、`config.local.yml` 写字面值是合法的）。引用语法不合法（如 `${A-B}`、缺少 `}`）报 `env_var_invalid`。两个错误码都是类型化问题，`tool validate-config` 会在 `problems` 中给出。`venues.<id>`、`accounts.<name>.prod/test`、`database.url`、通知渠道与 `llm_models` 的凭据都用同一语法；`tool config-upgrade` 保留 `${VAR}` 原文，不写入展开后的值。
+
+**两级配置。** 站点或平台把配置分成两层，凭据不进用户编辑的文件：
+
+| 层 | 内容 | 位置 |
+| --- | --- | --- |
+| 用户级 | `markets`、`run_policy`、`data`、`execution` 等策略与数据选择 | 用户的 YAML，经 `--config` 或 `--config-data` 传入 |
+| worker 本地 | `venues`、`accounts`（`prod`/`test` 凭据与账户绑定）、`database`、通知渠道 | worker 数据目录的 `config.local.yml`（或任一层里的 `${VAR}`） |
+
+用户 YAML 只含 `markets` 与 `run_policy` 是受支持的：账户由 `accounts.<name>` 在 `config.local.yml` 声明，策略通过 `run_policy[].account` 引用；`markets.<label>.venue` 只写场所 id，凭据在加载账户时按场所与环境选取。合并顺序固定，后者覆盖前者：`config.yml` → `config.local.yml` → 按出现顺序的 `--config` → `--config-data` → 显式 CLI 覆盖。因此用户文件里的 `venues`/`accounts` 会覆盖 worker 本地的同名键，平台应在提交前拒绝或剥离它们。
+
+**用户级守卫。** `tool validate-config --user-level` 把所有 `--config` 文件和 `--config-data` 视为用户级（数据目录的 `config.yml`/`config.local.yml` 不算），其中的字面凭据产生警告 `secret_in_user_config`：键名含 secret、password、token、api_key、access_key、private_key 等，`accounts.*.prod/test` 下除 `uid` 外的值，以及内嵌口令的 URL。来自 `${VAR}` 的值、`*_env` 与 `*_file` 键不报。警告不使 `ok` 为 false，字段是配置路径，消息不含值，见 [CLI JSON 契约](./cli_json.md)。
+
+**快照脱敏。** 回测、优化与组合结果目录里的 `config.yml` 是脱敏副本：丢弃账户的 `prod`/`test` 与账户级 `api_server`、`venues`、市场的 `options`、`database.url`、`mail`，以及通知渠道（含账户级渠道）里名含 secret、token、password、key 的键和 `url`、`proxy`、`corp_id`、`chat_id`、`agent_id`、`touser`、`webhook`，`signal_push.secret`，`api_server` 的 `jwt_secret_key`、Turnstile 密钥、MCP 网关条目与用户口令/哈希，`llm_models.*.api_key`。
 
 ## 展示时区
 

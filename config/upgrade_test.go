@@ -121,3 +121,33 @@ func TestUpgradeRejectsNonMapping(t *testing.T) {
 		t.Fatal("accepted a sequence root")
 	}
 }
+
+// An upgraded configuration keeps its ${VAR} references as written (the rewrite works on YAML nodes, never on
+// expanded values), and a variable the upgrading machine does not define does not make it invalid.
+func TestUpgradeKeepsEnvReferencesUnexpanded(t *testing.T) {
+	t.Setenv("BB_UPG_SET", "EXPANDEDVALUE")
+	legacy := "exchange: {name: binance, binance: {fees: {x: 1}}}\nmarket_type: spot\nstake_currency: [USDT]\n" +
+		"accounts:\n  u:\n    binance:\n      prod: {api_key: '${BB_UPG_SET}', api_secret: '${BB_UPG_UNSET}', note: '$${literal}'}\n"
+	out, report, err := UpgradeConfig([]byte(legacy))
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(out)
+	for _, want := range []string{"${BB_UPG_SET}", "${BB_UPG_UNSET}", "$${literal}"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("placeholder %s lost:\n%s", want, text)
+		}
+	}
+	if strings.Contains(text, "EXPANDEDVALUE") {
+		t.Errorf("an expanded value was written:\n%s", text)
+	}
+	for _, review := range report.Review {
+		if strings.Contains(review.Reason, CodeEnvVarMissing) {
+			t.Errorf("an unset variable must not be reported: %+v", review)
+		}
+	}
+	again, report2, err := UpgradeConfig(out)
+	if err != nil || report2.Changed || !bytes.Equal(again, out) {
+		t.Fatalf("not idempotent: %v %+v", err, report2)
+	}
+}

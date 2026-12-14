@@ -245,6 +245,8 @@ dnum ← ledger ← store ← account ← {hub, venue}        sim（旁支，可
 
 ## 已知限制与设计取舍
 
+- **测试网（`env: test`）**：实盘/模拟盘路径只接受空、`prod`、`dry_run`（`config.ValidateLiveEnv`，`config/run_plan.go`；`entry/runtime_entry.go:rejectUnsupportedLiveEnv`、`entry/run_plan.go`、`entry/engine_ts.go` 共用 `UnsupportedLiveEnvMessage`）。配置层仍认 `env: test`：`AccountConfig.Secret(venue, env)` 选 `accounts.<name>.test`（`config/markets.go`），场所会话选项带 `OptEnv`（`exg/market/market.go`）；Hub 账户注册、纸面与实盘适配没有测试网接线，无排期。
+- **混合回放的单市场限制**：`planMixedReplay`（`entry/engine_mixed_replay.go`）经 `Markets.Sole("mixed factor backtest")` 取唯一市场，其 `PaperExchange()` 是共享执行组合与 `rp.exchange`（品种单位、`Info()`、`GetMarket`）的唯一场所；多于一个市场返回 `errs.CodeNotSupport` 并提示只配置要回放的市场。跨场所需要每个账户各自的场所与结算域，目前没有排期。
 - 实盘提交的限制：速率保护状态与发送协程的退避只在内存，重启复位；对真实券商/场所的限流、拒绝码映射与双向持仓下单只用离线假场所验证。
 
 - **多资产账本的未实现项（均以 `*UnsupportedError` 或文档明示）**：实物交割（`EventExpiry` 对 `Delivery=physical` 的合约报错并保留持仓）；融券成本未建模。场所现金对账只核对结算域币种（`VenueSnapshot.Cash` 是单一金额），其他币种的现金以 `Book` 为准；`BanexgAdapter` 仍拒绝非结算域币种结算的品种。双向持仓下账户保证金与敞口的风险计算仍按净仓；owner 自己的订单不会主动建立两侧同时持仓。拆股/配股时带活动订单的品种被拒绝而不是自动重述订单。
