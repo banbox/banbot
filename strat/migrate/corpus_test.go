@@ -54,11 +54,7 @@ var (
 // compiler messages per name; a name without messages compiled.
 func compileEach(t *testing.T, srcs map[string][]byte) map[string][]string {
 	t.Helper()
-	tmp, err := os.MkdirTemp("testdata", "_build_") // under testdata: the repo walkers skip it
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer os.RemoveAll(tmp)
+	tmp := scratchModule(t)
 	dirs := map[string]string{} // dir -> name
 	var names []string
 	for n := range srcs {
@@ -76,21 +72,27 @@ func compileEach(t *testing.T, srcs map[string][]byte) map[string][]string {
 		}
 		dirs[d] = n
 	}
+	run := func(args ...string) string {
+		cmd := exec.Command("go", args...)
+		cmd.Dir = tmp
+		cmd.Env = append(os.Environ(), "GOFLAGS=-mod=mod")
+		out, _ := cmd.CombinedOutput()
+		return string(out)
+	}
 	res := map[string][]string{}
 	var pkgs []string
 	for d, n := range dirs {
 		// go list reports load errors (unknown import path, syntax errors) per package without stopping.
-		out, _ := exec.Command("go", "list", "-e", "-f", "{{if or .Error .DepsErrors}}{{.Error}}{{range .DepsErrors}} {{.Err}}{{end}}{{end}}", "./"+tmp+"/"+d).CombinedOutput()
-		if msg := strings.TrimSpace(string(out)); msg != "" {
+		out := run("list", "-e", "-f", "{{if or .Error .DepsErrors}}{{.Error}}{{range .DepsErrors}} {{.Err}}{{end}}{{end}}", "./"+d)
+		if msg := strings.TrimSpace(out); msg != "" {
 			res[n] = append(res[n], "load: "+firstLine(msg))
 			continue
 		}
-		pkgs = append(pkgs, "./"+tmp+"/"+d)
+		pkgs = append(pkgs, "./"+d)
 	}
 	sort.Strings(pkgs)
-	args := append([]string{"build", "-gcflags=-e", "-o", os.DevNull}, pkgs...)
-	out, _ := exec.Command("go", args...).CombinedOutput()
-	for _, line := range strings.Split(string(out), "\n") {
+	out := run(append([]string{"build", "-gcflags=-e", "-o", os.DevNull}, pkgs...)...)
+	for _, line := range strings.Split(out, "\n") {
 		m := errLine.FindStringSubmatch(strings.TrimSpace(line))
 		if m == nil {
 			continue
@@ -104,6 +106,34 @@ func compileEach(t *testing.T, srcs map[string][]byte) map[string][]string {
 		}
 	}
 	return res
+}
+
+// scratchModule creates a module outside the repository (so no repo-wide source scan sees the sources) that
+// requires the repository: its go.mod is the repository's with the module renamed and a replace to the checkout.
+func scratchModule(t *testing.T) string {
+	t.Helper()
+	root, err := filepath.Abs("../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mod, err := os.ReadFile(filepath.Join(root, "go.mod"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum, err := os.ReadFile(filepath.Join(root, "go.sum"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmp := t.TempDir()
+	gomod := regexp.MustCompile(`(?m)^module .*$`).ReplaceAllString(string(mod), "module corpuscheck")
+	gomod += "\nrequire github.com/banbox/banbot v0.0.0\nreplace github.com/banbox/banbot => " + root + "\n"
+	if err := os.WriteFile(filepath.Join(tmp, "go.mod"), []byte(gomod), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(tmp, "go.sum"), sum, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return tmp
 }
 
 func firstLine(s string) string {
