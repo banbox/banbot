@@ -405,6 +405,11 @@ func MigrateDir(dir string, dryRun bool) (*Report, error) {
 				return nil
 			}
 		}
+		for _, list := range []*[]Item{&res.Applied, &res.Skipped, &res.Review} {
+			if *list == nil {
+				*list = []Item{} // JSON arrays, never null
+			}
+		}
 		if res.Changed || len(res.Skipped) > 0 || len(res.Review) > 0 {
 			rep.Files = append(rep.Files, res)
 			if res.Changed {

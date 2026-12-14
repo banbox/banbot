@@ -36,4 +36,6 @@ bot tool migrate-strategy ./mystrats              # 原地改写 .go 文件
 
 迁移器应用[策略 API 迁移表](./strat_api_migration.md)里的每条机械改写（从 v0.9.6 串联）：字面量拆成 `Spec`/`Handlers`、`Enter`/`Exit` 选项、facet 方法、`StratJob` 字段、`OnPairInfos`/`WsSubs` 改 `OnDataSubs` 等。它在语法位置上编辑源码文本，所以注释和排版保留，结果经 gofmt 格式化、自动修正 import，且幂等。需要人工处理的位置（`manual:` 行，如 `OnInfoBar`、`OnWs*`、动态构造的请求结构体）以 `文件:行号` 打印，并在 `--json` 的 `skipped` 中列出。先提交或备份源码并审阅 diff，然后针对当前 banbot 编译。
 
+`--json`（[报告结构](./cli_json.md)）的 `files` 中每个文件一项：`applied`（规则、行号）、`skipped`（规则、行号、原因：每一处 `manual:` 都在其中，站点可据此精确提示用户要改什么）和 `review`（已改写，但需核对语义）。无法解析或写入的文件列入 `failed`（路径、错误）并跳过，其余文件照常迁移，写完报告后命令以状态码 1 退出。除 `Spec`/`Handlers` 与 facet 行外，表还覆盖搬走的包（`btime` 的时段函数到 `calendar`、`biz.ProcessJobOrders` 到 `orders`、已拆散的 `utils`）与已移除的全局量（`core.MinStakeAmount`、`orm.GetExSymbolCur`、`exg.Default`、`s.Entrys` 等）：前者直接改写，后者为 `manual:` 并写明应改用什么。
+
 迁移器只读语法：通过声明识别策略 job（`*strat.StratJob` 参数、结构体字段、对 job 集合的 range），因此保存在无类型变量里的 job 不会被改写。

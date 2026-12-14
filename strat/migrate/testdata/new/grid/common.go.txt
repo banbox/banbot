@@ -8,9 +8,9 @@ import (
 	"strings"
 
 	"github.com/banbox/banbot/btime"
-	"github.com/banbox/banbot/colls"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm/ormo"
+	"github.com/banbox/banbot/pkg/colls"
 	"github.com/banbox/banbot/strat"
 	ta "github.com/banbox/banta"
 )

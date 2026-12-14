@@ -10,7 +10,7 @@ import (
 
 const (
 	btimePath    = "github.com/banbox/banbot/btime"
-	calendarPath = "github.com/banbox/banbot/calendar"
+	calendarPath = "github.com/banbox/banbot/market/calendar"
 	bizPath      = "github.com/banbox/banbot/biz"
 	ordersPath   = "github.com/banbox/banbot/biz/orders"
 	ormPath      = "github.com/banbox/banbot/orm"

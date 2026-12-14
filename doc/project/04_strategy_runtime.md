@@ -295,7 +295,10 @@ K 线只存原始价。有因子线（`orm.FactorLine`，`Queries.GetFactorLine(
 - 策略 job 靠声明识别：`*strat.StratJob` 形参、结构体字段、对 job 切片/映射的 range；其他接收者不改写。
 - 不能机械改写的位置（表中 `manual:` 行及非字面量形态，如动态构造的请求、`Short: expr`、`OnInfoBar/OnWs*`）不改，作为 `skipped`（规则 `manual` 或所属规则）带 `file:line` 报告；需留意的语义变化（`OnStratExit`→`OnShutDown`、方向包 `strat.Side`）进 `review`。表中 `info:` 行是行为说明，无需改写。
 - 夹具：`strat/migrate/testdata/old`（banstrats 的 `ma/`、`grid/` 与迁移前一提交的 `strat/examples`），`testdata/new` 是黄金输出与 `skipped.txt`；`TestMigratedSamplesCompile` 把迁移结果放进模块内临时目录并 `go build`（导入已解散 `utils` 的文件及依赖它们的文件在 `compileExcluded` 中列明原因）。
-- `cli/tool/migrate_strategy.go`：`tool migrate-strategy [--dry-run] [--json] DIR`，`--json` 为带 `schema_version` 的 `Report`（golden：`cli/tool/testdata/migrate_strategy.golden.json`）。
+- 逐文件容错：读取/解析/写入失败的文件进 `Report.Failed`（`path`、`error`，不含源码文本）并跳过，其余文件继续；`tool migrate-strategy` 在输出报告后以状态码 1 退出（`cmdkit.QueryExit`）。
+- `moves.go`（规则 `package-moves`、`data-sub-fields`）：`btime` 时段函数→`calendar`（同名同签名；锚点常量展开为分钟数并保留旧名注释）、`biz.ProcessJobOrders`→`orders`、`strat.StratMake[k]=f`→`RegisterStrategy`、`DataSub{ExSymbol:}`→`Ins:`、已拆散 `utils` 的符号（`utils_moves.go`，`TestUtilsMovesExist` 核对目标存在）→新包；`removedAPIs`/`manualJobMethods` 把已移除全局量（`core.MinStakeAmount`、`orm.GetExSymbolCur`、`exg.*`、`s.GetStakeAmount()` 等）和 `s.Entrys` 等作为 `manual` 站点逐处报告。`Short: expr` 的 `EnterReq` 在语句前提升 `side` 变量；`s.Symbol`→`s.Ins`；`Dirt: d` 变量→`OnSide(Side(d))`；具名辅助函数的 `strat.DataEvent` 形参改指针。
+- 语料回归：`testdata/corpus/old/{ma,grid,repo,tl}`（77 个真实旧策略，按来源包分组），`TestCorpusCompiles` 逐文件迁移后各自独立编译，`corpusCompileFloor` 只升不降（当前 29/77；其余是需人工处理的 `manual` 站点、夹具自身缺陷或依赖 banta 变更），`corpusSilentCeiling` 限制“编译失败且迁移器无任何报告”的文件数。
+- `cli/tool/migrate_strategy.go`：`tool migrate-strategy [--dry-run] [--json] DIR`，`--json` 为带 `schema_version` 的 `Report`（`failed` 列表见上；golden：`cli/tool/testdata/migrate_strategy.golden.json`）。
 
 ## 配置项与外部依赖
 

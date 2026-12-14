@@ -2,7 +2,7 @@ package ma
 
 import (
 	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/stats/corr"
+	"github.com/banbox/banbot/pkg/stats/corr"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg/log"
 	"go.uber.org/zap"
