@@ -32,6 +32,36 @@ func hasPolicyEngine(fields map[string]any) bool {
 	return ok && KnownEngine(name)
 }
 
+// KnownEngines lists the engine names a run_policy may name, sorted.
+func KnownEngines() []string {
+	names := engineNames.Keys()
+	slices.Sort(names)
+	return names
+}
+
+// checkPolicyEngine validates the reserved `engine` key of a raw run_policy entry: when present it must be a
+// string naming a known engine (built-in or registered). A typo is a configuration error, never a strategy
+// parameter: strategy parameters of that name cannot be written in a run_policy entry.
+func checkPolicyEngine(index int, fields map[string]any) error {
+	value, exists := fields["engine"]
+	if !exists {
+		return nil
+	}
+	field := fmt.Sprintf("run_policy[%d].engine", index)
+	name, ok := value.(string)
+	if !ok {
+		return NewIssue(CodePolicyEngine, field, "run_policy[%d].engine must be one of %s, got %v", index, strings.Join(KnownEngines(), ", "), value)
+	}
+	if name == "" || KnownEngine(name) {
+		return nil // an empty engine is an unset one (EngineKind); an unexpanded ${VAR} is reported by the env check
+	}
+	hint := ""
+	if near := closestKey(name, KnownEngines()); near != "" {
+		hint = fmt.Sprintf(" (did you mean %q?)", near)
+	}
+	return NewIssue(CodePolicyEngine, field, "run_policy[%d]: unsupported engine %q%s; known engines: %s", index, name, hint, strings.Join(KnownEngines(), ", "))
+}
+
 // engineNames are the engines a run_policy may name: the two built-in ones and every engine installed with
 // RegisterEngineName (entry.RegisterEngine does it). config cannot see the engine implementations, only names.
 var engineNames = registry.New[string, struct{}]("engine names")

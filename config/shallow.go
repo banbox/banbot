@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 )
 
 // ts_facade is a removed key: it stays in the allowed list only so that
@@ -95,12 +96,15 @@ func normalizeConfigLayer(layer map[string]any, marked bool) ([]string, error) {
 		if !ok {
 			continue // validateV2Fields reports the malformed list entry.
 		}
+		if err := checkPolicyEngine(i, policy); err != nil {
+			return nil, err
+		}
 		if marked {
 			if _, exists := policy["engine"]; !exists {
 				policy["engine"] = EngineTimeSeries
 			}
 			if !hasPolicyEngine(policy) {
-				return nil, fmt.Errorf("run_policy[%d]: unsupported engine %v", i, policy["engine"])
+				return nil, NewIssue(CodePolicyEngine, fmt.Sprintf("run_policy[%d].engine", i), "run_policy[%d]: a versioned configuration needs a known engine (%s), got %q", i, strings.Join(KnownEngines(), ", "), policy["engine"])
 			}
 		}
 		if policy["engine"] == EngineFactor {

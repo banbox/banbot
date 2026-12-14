@@ -87,7 +87,7 @@ func TestV05ConfigTemplateNeedsOnlyTheMarketsRewrite(t *testing.T) {
 	}
 }
 
-func TestUnmarkedPoliciesRetainLegacyMoreThroughExport(t *testing.T) {
+func TestUnmarkedPoliciesRetainStrategyKeysThroughExport(t *testing.T) {
 	raw := []byte(`time_start: '20240101'
 run_policy:
   - name: Legacy
@@ -96,7 +96,6 @@ run_policy:
     capital_weight: 'not-a-budget'
     factor: [custom, values]
     archive: '../user-value'
-    engine: custom-engine
 `)
 	old, err := ParseYmlConfig(raw, "legacy.yml")
 	if err != nil {
@@ -254,5 +253,40 @@ func TestFactorNestedListsUseTheirOwnFieldValidation(t *testing.T) {
 		if _, err := ParseSpec([]byte(invalid), "factor.yml", EnvExpandAll()); err == nil {
 			t.Fatalf("accepted invalid nested list: %s", invalid)
 		}
+	}
+}
+
+// `engine` is a reserved run_policy key: a value that names no known engine is a configuration error (never a
+// strategy parameter that silently runs the policy on the time-series engine).
+func TestPolicyEngineIsReservedAndMustBeKnown(t *testing.T) {
+	cases := map[string]struct{ doc, want string }{
+		"typo":        {"run_policy: [{name: A, engine: facter}]\n", `did you mean "factor"`},
+		"unknown":     {"run_policy: [{name: A, engine: custom-engine}]\n", "known engines: factor, time_series"},
+		"not string":  {"run_policy: [{name: A, engine: [factor]}]\n", "must be one of factor, time_series"},
+		"marked typo": {"config_version: 2\nrun_policy: [{name: A, engine: facter}]\n", `unsupported engine "facter"`},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			_, err := ParseSpec([]byte("time_start: '20240101'\n"+tc.doc), "e.yml", EnvExpandAll())
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("err = %v, want %q", err, tc.want)
+			}
+			issues := IssuesOf(err)
+			if len(issues) == 0 || issues[0].Code != CodePolicyEngine || issues[0].Field != "run_policy[0].engine" {
+				t.Fatalf("issues = %+v, want %s at run_policy[0].engine", issues, CodePolicyEngine)
+			}
+		})
+	}
+}
+
+// The upgrader does not guess the engine of a policy: a typo is reported for review and the file stays invalid.
+func TestUpgradeReportsUnknownPolicyEngine(t *testing.T) {
+	_, report, err := UpgradeConfig([]byte("time_start: '20240101'\nrun_policy: [{name: A, engine: facter}]\n"), EnvExpandAll())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.Valid || report.Changed || len(report.Review) != 1 || report.Review[0].Key != "run_policy[0].engine" ||
+		!strings.Contains(report.Review[0].Reason, `did you mean "factor"`) {
+		t.Fatalf("report = %+v", report)
 	}
 }

@@ -169,7 +169,22 @@ func textGroupProfitRanges(r *BTResult) string {
 
 func (r *BTResult) groupByDates(orders []*ormo.InOutOrder) {
 	units := []string{"1Y", "1Q", "1M", "1w", "1d", "6h", "1h"}
-	startMS, endMS := orders[0].RealEnterMS(), orders[len(orders)-1].RealEnterMS()
+	// A group is the period an order's profit is realised in: its exit time. bt_legacy_date_groups / bt_compat: v0.9
+	// keep v0.9.x's entry time.
+	legacy := false
+	if deps := r.reportRuntimeDeps(); deps != nil && deps.Config != nil {
+		legacy = deps.Config.View().LegacyDateGroups()
+	}
+	groupMS := func(od *ormo.InOutOrder) int64 {
+		if legacy {
+			return od.RealEnterMS()
+		}
+		return od.RealExitMS()
+	}
+	startMS, endMS := groupMS(orders[0]), groupMS(orders[0])
+	for _, od := range orders {
+		startMS, endMS = min(startMS, groupMS(od)), max(endMS, groupMS(od))
+	}
 	var bestTF string
 	var bestTFSecs int
 	var bestScore float64
@@ -194,7 +209,7 @@ func (r *BTResult) groupByDates(orders []*ormo.InOutOrder) {
 	}
 	tfUnit := bestTF[1]
 	groups, _ := groupItemsWithDeps(orders, false, func(od *ormo.InOutOrder, i int) string {
-		entMS := od.RealEnterMS()
+		entMS := groupMS(od)
 		if tfUnit == 'Y' {
 			return r.dateStr(entMS, "2006")
 		} else if tfUnit == 'Q' {

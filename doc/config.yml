@@ -118,10 +118,11 @@ bt_record_signals: false # 回测时在报告中记录全部策略信号
 # bt_fresh_equity: true # 回测权益曲线与破产检查按未平订单当前收益计算（默认 true）；false 复现旧版曲线
 # bt_bar_order: hash # 同一根 bar 多品种的处理顺序：hash（默认，配合 bt_bar_order_seed 的中性哈希）/ symbol（品种升序）
 # ---- 旧引擎等价开关（仅在与 v0.9.x 或更早的历史结果逐项对比时使用；默认全部关闭）----
-# bt_compat: v0.9 # 预设：复现 v0.9.7 的回测，等于同时打开 bt_legacy_exit_price、bt_legacy_open_equity、bt_legacy_stability、bt_legacy_tf_score；显式写出的单项优先
+# bt_compat: v0.9 # 预设：复现 v0.9.7 的回测，等于同时打开 bt_legacy_exit_price、bt_legacy_open_equity、bt_legacy_stability、bt_legacy_tf_score、bt_legacy_date_groups；显式写出的单项优先
 bt_legacy_exit_price: false # 出场按未取整的模拟价成交，同 v0.9.x（入场价始终按价格 tick 取整）
 bt_legacy_open_equity: false # 权益曲线按 v0.9.x 计值未平订单（重复扣除其入场费，曲线偏低）；破产检查不变
 bt_legacy_stability: false # 报告的稳定性分数沿用 v0.9.x 的归一化系数（1e5，应为 1e-5），以与 v0.9.x 结果一致
+bt_legacy_date_groups: false # 报告的日期分组（dateGrps）按订单入场时间，同 v0.9.x；默认按出场时间
 bt_legacy_tf_score: false # 策略只有一个 run_timeframes 时，固定品种池也按 K 线质量分数剔除品种，同 v0.9.x
 bt_legacy_approx_funding: false # bt_funding_apr 恢复为仅多头单边计费（不属于 bt_compat）
 bt_legacy_intrabar: false # 使用 v0.4.2 之前的 bar 内价格路径（比 v0.9.x 的默认路径更早，不属于 bt_compat）

@@ -207,8 +207,9 @@ func TestRegisteredEngineIsSelectableFromConfig(t *testing.T) {
 		}
 		return spec.View().Policies[0]
 	}
-	if p := load(); p.ExplicitEngine || p.EngineKind() != config.EngineTimeSeries {
-		t.Fatalf("an unregistered engine name is no engine selection: %+v", p)
+	if _, err := config.LoadSpec(&config.LoadOptions{NoDefault: true, ConfigData: yaml}, false); err == nil ||
+		!strings.Contains(err.Error(), "unsupported engine") {
+		t.Fatalf("an unregistered engine name must be rejected: %v", err)
 	}
 	var ran []string
 	if err := RegisterEngine(name, fakeEngine{name: name, ran: &ran}); err != nil {
