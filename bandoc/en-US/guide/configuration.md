@@ -614,7 +614,7 @@ Changing `env` is not historical-data isolation. Check database and market ident
 #### Product Filtering and Periodic Refresh
 In addition to configuring fixed products through `pairs`, you can also use a `universe` (`markets.<label>.universe` or `run_policy[].universe`) or `pairlists` to determine trading products dynamically. The source priority, producers, ranking, `pairmgr` refresh and back-test point-in-time semantics are described in [Universe](./universe.md); filter parameters are in [pair filters](./pair_filters.md). `pairmgr.cron` and `pairlists` only take effect in backtests; the default dry-run / live path fixes its pairs at startup, see "Settings not applied on the default Hub live path" above.
 
-A strategy only starts a job for a pair whose K-line quality score reaches its threshold (default 0.75); pairs below it are dropped with a warning. To keep a fixed universe whole, set `min_tf_score: 0` on that `run_policy`.
+A strategy only starts a job for a pair whose K-line quality score reaches its threshold (default 0.75); pairs below it are dropped with a warning that shows the threshold and the score of each timeframe. For a fixed universe (`pairs` without `pairlists`, `force_filters` or policy `filters`) with a single candidate timeframe the score has nothing to choose: a pair below the threshold still gets its job on that timeframe, and its score is recorded in `tfScoreMisses` of `detail.json` (`action: kept_fixed_pool`); a pair without stored K-lines to score is still dropped. With several candidate timeframes, a dynamic universe, `bt_compat: v0.9` or `bt_legacy_tf_score: true`, pairs below the threshold are dropped; when a backtest loses every pair this way it fails with `ErrBadConfig` listing the scores per pair. To keep pairs unconditionally, set `min_tf_score: 0` on that `run_policy`.
 
 When `pairmgr` and `pairlists` are enabled in a backtest, historical data is used for filtering. Results still depend on historical coverage, market metadata, and configuration; equality with later live selections is not guaranteed.
 
@@ -813,7 +813,7 @@ The tables below are generated from the configuration struct tags (`config/types
 | `open_vol_rate` | number | 1 | >= 0 | Maximum order quantity as a multiple of the average candle volume when no quantity is given. |
 | `min_open_rate` | number | 0.5 | >= 0 | An order is allowed when balance / stake amount is at least this ratio. |
 | `bt_net_cost` | number | 15 | >= 0 | Backtest order latency in seconds, usable to simulate slippage. |
-| `bt_compat` | string |  | `v0.9` | Old-engine equivalence preset: v0.9 reproduces v0.9.7 backtests; it switches on bt_legacy_exit_price, bt_legacy_open_equity and bt_legacy_stability (v0.9.x never rounded exit prices to the tick, counted open entry fees twice in the equity curve and scored stability with a typo) unless set explicitly. |
+| `bt_compat` | string |  | `v0.9` | Old-engine equivalence preset: v0.9 reproduces v0.9.7 backtests; it switches on bt_legacy_exit_price, bt_legacy_open_equity, bt_legacy_stability and bt_legacy_tf_score (v0.9.x never rounded exit prices to the tick, counted open entry fees twice in the equity curve, scored stability with a typo and removed the pairs of a fixed pool with a single timeframe by the K-line score) unless set explicitly. |
 | `bt_bar_order` | string |  | `hash` / `symbol` | Order of symbols due on the same bar: hash (default, neutral priority hash with bt_bar_order_seed) or symbol (ascending, the pre-level-6 order). |
 | `bt_legacy_intrabar` | bool |  |  | Use the pre-v0.4.2 intra-bar price path (older than the v0.9.x default; not part of bt_compat). |
 | `bt_legacy_order_metrics` | bool |  |  | Keep the legacy order drawdown statistics when comparing with historical results. |
@@ -826,6 +826,7 @@ The tables below are generated from the configuration struct tags (`config/types
 | `bt_legacy_exit_price` | bool |  |  | Backtest: book exit fills at the unrounded simulated price like v0.9.x (entries are always rounded to the price tick). |
 | `bt_legacy_open_equity` | bool |  |  | Backtest equity curve values open orders like v0.9.x: wallet balance (entry fees already paid) plus each open order's profit (net of the same entry fee again), so the curve is low by the open orders' entry fees; the bankruptcy check is unchanged. |
 | `bt_legacy_stability` | bool |  |  | Report: compute the stability score with the v0.9.x normalisation scale (a typo, 1e5 for 1e-5, that makes the drawdown part meaningless) so it matches v0.9.x results. |
+| `bt_legacy_tf_score` | bool |  |  | Remove pairs of a fixed pool by the K-line score even when the policy has a single run timeframe, like v0.9.x (included in bt_compat). |
 | `bt_legacy_approx_funding` | bool |  |  | Restore the unilateral long-only bt_funding_apr charging of earlier versions. |
 | `bt_bar_order_seed` | integer |  |  | Salt of the neutral per-bar symbol priority hash used when several symbols are due on the same bar. |
 | `bt_gap_bars` | integer |  | >= 0 | Backtest data-gap guard: more than N missing bars between two bars of a symbol force-closes its open orders at the last known price; 0 = off. |

@@ -3,6 +3,8 @@ package tool
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -14,6 +16,7 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/cli/cmdkit"
+	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/ormtest"
 	"github.com/banbox/banbot/orm/readmodel"
 	"github.com/banbox/banbot/orm/readmodel/readmodeltest"
@@ -35,6 +38,9 @@ func TestCatalogPayloadGolden(t *testing.T) {
 	payloads := map[string]any{
 		"symbols":       SymbolsPage{SchemaVersion: 1, Backend: "timescale", InstrumentPage: page},
 		"symbols_empty": SymbolsPage{SchemaVersion: 1, Backend: "questdb", InstrumentPage: &readmodel.InstrumentPage{Items: []readmodel.Instrument{}}},
+		"market_snapshot": MarketSnapshotPayload{SchemaVersion: 1, Backend: "timescale", Venue: "tushare", MarketType: "spot",
+			Path: "@market_snapshot/tushare_spot.json", SHA256: "00ff", Markets: 2,
+			Pending: []catalog.MasterFactGap{{Sid: 9, Key: "XSHG:000001.SZ", Missing: []string{"tick", "calendar_id"}}}},
 		"symbol_detail": SymbolDetail{SchemaVersion: 1, Backend: "timescale", Instrument: detail},
 		"markets": MarketsPayload{SchemaVersion: 1, Backend: "questdb",
 			Markets: []readmodel.MarketSummary{{Label: "cn_stock", Profile: "cn_stock", DataVenue: "tushare", TradeVenue: "", Type: "",
@@ -213,9 +219,11 @@ func realDBCatalogCommands(t *testing.T, env, dbType string) {
 	}
 	var detail struct {
 		Instrument struct {
-			Symbol  string            `json:"symbol"`
-			Aliases []json.RawMessage `json:"aliases"`
-			Names   []readmodel.Name  `json:"names"`
+			Symbol  string `json:"symbol"`
+			Aliases []struct {
+				Source string `json:"source"`
+			} `json:"aliases"`
+			Names []readmodel.Name `json:"names"`
 		} `json:"instrument"`
 	}
 	decode(run(NewSymbols(), "--sid", fmt.Sprint(stock)), &detail)
@@ -225,6 +233,39 @@ func realDBCatalogCommands(t *testing.T, env, dbType string) {
 	}
 	if detail.Instrument.Symbol != "600519.SH" || len(detail.Instrument.Aliases) != 1 {
 		t.Fatalf("detail = %+v", detail)
+	}
+	// --exchange/--scope match the instrument's scope (its listing exchange), --venue the venues that carry it:
+	// the alias source finds the instrument through --venue only
+	srcVenue := detail.Instrument.Aliases[0].Source
+	for name, c := range map[string]struct {
+		args []string
+		want int
+	}{
+		"venue":         {[]string{"--venue", srcVenue}, 1},
+		"exchange only": {[]string{"--exchange", srcVenue}, 0},
+		"scope + venue": {[]string{"--exchange", seed.Scope, "--venue", srcVenue}, 1},
+		"scope venue":   {[]string{"--venue", seed.Scope, "--asset", "stock", "--q", "6005"}, 1},
+		"unknown venue": {[]string{"--venue", "nosuchvenue"}, 0},
+	} {
+		decode(run(NewSymbols(), c.args...), &symbols)
+		if symbols.Total != c.want {
+			t.Fatalf("symbols %s %v = %+v, want %d", name, c.args, symbols, c.want)
+		}
+	}
+	// tool market-snapshot writes the file the venue option loads, and reports its digest
+	snapDir := t.TempDir()
+	var snap MarketSnapshotPayload
+	decode(run(NewMarketSnapshot(), "--venue", seed.Scope, "--type", "spot", "--datadir", snapDir), &snap)
+	body, err := os.ReadFile(filepath.Join(snapDir, "market_snapshot", seed.Scope+"_spot.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sum := sha256.Sum256(body); snap.SHA256 != hex.EncodeToString(sum[:]) || snap.Markets == 0 || snap.Venue != seed.Scope ||
+		snap.Path != "@market_snapshot/"+seed.Scope+"_spot.json" || snap.Pending == nil || snap.Backend != wantBackend {
+		t.Fatalf("market-snapshot = %+v (file %d bytes)", snap, len(body))
+	}
+	if e := runJSON(t, NewMarketSnapshot(), append([]string{"--venue", seed.Scope, "--type", "swap", "--datadir", snapDir}, base...)); e.Error == nil || e.Error.Code != "invalid_arguments" {
+		t.Fatalf("bad market type envelope = %+v", e)
 	}
 	if e := runJSON(t, NewSymbols(), append([]string{"--sid", "2000000000"}, base...)); e.Error == nil || e.Error.Code != "not_found" {
 		t.Fatalf("unknown sid envelope = %+v", e)

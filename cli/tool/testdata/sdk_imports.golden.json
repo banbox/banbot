@@ -3710,6 +3710,10 @@
         },
         {
           "kind": "method",
+          "name": "Instrument.CalendarUnresolved"
+        },
+        {
+          "kind": "method",
           "name": "Instrument.Clone"
         },
         {
@@ -3727,6 +3731,10 @@
         {
           "kind": "method",
           "name": "Instrument.Key"
+        },
+        {
+          "kind": "method",
+          "name": "Instrument.MissingFacts"
         },
         {
           "kind": "method",
@@ -5875,6 +5883,10 @@
         },
         {
           "kind": "method",
+          "name": "TradeStrat.CandidateTimeFrames"
+        },
+        {
+          "kind": "method",
           "name": "TradeStrat.ChooseTimeFrame"
         },
         {
@@ -5900,6 +5912,10 @@
         {
           "kind": "method",
           "name": "TradeStrat.SnapshotOutputs"
+        },
+        {
+          "kind": "method",
+          "name": "TradeStrat.SoleTimeFrame"
         },
         {
           "kind": "method",

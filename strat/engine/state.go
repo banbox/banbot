@@ -94,9 +94,14 @@ type State struct {
 	infoJobsMu     sync.RWMutex
 	policyMu       sync.Mutex
 	policyFilters  map[string][]goods.Filter
-	refineMu       sync.RWMutex
-	refineTF       map[string]map[string]string
-	strategyRefine map[string]any
+	// tfScoreMiss are the pairs below min_tf_score of the last load, by policy and sid (TfScoreReport).
+	tfScoreMu       sync.Mutex
+	tfScoreMiss     map[string]map[int32]TfScoreMiss
+	tfScoreAdmitted int
+	tfScoreLoads    int
+	refineMu        sync.RWMutex
+	refineTF        map[string]map[string]string
+	strategyRefine  map[string]any
 	// Registry snapshots are rebuilt only after a registry write. Readers on
 	// the bar path borrow these immutable maps instead of cloning them for
 	// every event. The underlying StratJob pointers remain state-owned; only

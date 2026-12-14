@@ -3,6 +3,7 @@ package engine
 import (
 	"cmp"
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -122,6 +123,7 @@ func (strategyState *State) loadJobs(pairs []*orm.Instrument, tfScores map[int32
 		log.Info("exit pairs", zap.Int("num", len(keys)), zap.Strings("arr", keys))
 	}
 	setAdmissionSnapshot(state, pr.newPairs)
+	strategyState.setTfScoreAdmitted(len(pr.newPairs))
 	// 从AccInfoJobs中移除已取消的项
 	if lockErr := pruneAccInfoJobs(strategyState, state, run.symbols, pr.exitJobs, pr.pairTfs, pr.envKeys, run.tfSecs, run.strict); lockErr != nil {
 		return nil, nil, lockErr
@@ -159,6 +161,9 @@ type policyRun struct {
 	oldAddPairs  map[int32]bool
 	oldAllowOpen bool
 	failTfScores map[int32]map[string]float64
+	// keptTfScores are the pairs below min_tf_score that got a job because the pool is fixed and the policy has a
+	// single timeframe (see admitPair).
+	keptTfScores map[int32]map[string]float64
 }
 
 // loadPolicy creates the jobs of one run policy over its candidate pairs, honouring MaxPair and account limits.
@@ -175,6 +180,7 @@ func (run *loadJobsRun) loadPolicy(pol *config.RunPolicyConfig, pairs []*orm.Ins
 	ss.versions[stgy.Name] = stgy.Version
 	pr := &policyRun{pol: pol, polID: polID, stgy: stgy, dirt: pol.OdDirt(), maxNum: pol.MaxPair,
 		oldAddPairs: make(map[int32]bool), failTfScores: make(map[int32]map[string]float64),
+		keptTfScores: make(map[int32]map[string]float64),
 		// 旧job允许开单的，先添加计数
 		oldAllowOpen: stgy.OrderOnRotation == "open"}
 	if pr.maxNum == 0 {
@@ -197,8 +203,39 @@ func (run *loadJobsRun) loadPolicy(pol *config.RunPolicyConfig, pairs []*orm.Ins
 			return err
 		}
 	}
-	printFailTfScores(ss, polID, pr.failTfScores)
+	printFailTfScores(ss, polID, stgy.MinTfScore, pr.failTfScores)
+	ss.recordTfScoreMisses(polID, tfScoreMisses(ss, polID, stgy.MinTfScore, pr))
 	return nil
+}
+
+// tfScoreMisses are the pairs of one policy below min_tf_score, the dropped and the kept ones.
+func tfScoreMisses(ss *State, polID string, minScore float64, pr *policyRun) map[int32]TfScoreMiss {
+	out := make(map[int32]TfScoreMiss, len(pr.failTfScores)+len(pr.keptTfScores))
+	add := func(src map[int32]map[string]float64, action string) {
+		for sid, scores := range src {
+			out[sid] = TfScoreMiss{Policy: polID, Symbol: ss.symbolLabel(sid), MinTfScore: minScore, Scores: maps.Clone(scores), Action: action}
+		}
+	}
+	add(pr.failTfScores, TfScoreDropped)
+	add(pr.keptTfScores, TfScoreKept)
+	return out
+}
+
+// fixedPoolTimeFrame is the timeframe a pair below min_tf_score runs on anyway: the user named the pair (a fixed
+// pool, config.FixedPool) and the policy has one candidate timeframe, so the score has nothing to choose and
+// removing the pair would only shrink the pool the user wrote. The score still removes pairs of a filtered pool,
+// pairs of a policy with several timeframes, strategies that pick timeframes themselves (PickTimeFrame), pairs
+// without stored bars, and every pair under bt_legacy_tf_score / bt_compat: v0.9.
+func (run *loadJobsRun) fixedPoolTimeFrame(pr *policyRun, scores map[string]float64) (string, bool) {
+	cfg := runtimeConfigFor(run.ss)
+	if cfg == nil || cfg.LegacyTfScore() || !cfg.FixedPool(pr.pol) || len(scores) == 0 {
+		return "", false
+	}
+	tf, ok := pr.stgy.SoleTimeFrame()
+	if _, scored := scores[tf]; !ok || !scored {
+		return "", false
+	}
+	return tf, true
 }
 
 // countOldJobs counts the jobs left from the previous load that may still open orders against the account limits.
@@ -240,10 +277,15 @@ func (run *loadJobsRun) admitPair(pr *policyRun, exs *orm.Instrument, tfScores m
 	scores := tfScores[exs.ID]
 	tf := curStgy.ChooseTimeFrame(exs.Symbol, scores)
 	if tf == "" {
-		if !pairAdded {
-			pr.failTfScores[exs.ID] = scores
+		sole, kept := run.fixedPoolTimeFrame(pr, scores)
+		if !kept {
+			if !pairAdded {
+				pr.failTfScores[exs.ID] = scores
+			}
+			return nil
 		}
-		return nil
+		tf = sole
+		pr.keptTfScores[exs.ID] = scores
 	}
 	if jobType := jobForbidType(ss, exs.ID, tf, polID); jobType > 0 {
 		if jobType > 1 && !pairAdded {
@@ -563,7 +605,7 @@ func callSymbols(strategyState *State, state *core.State, symbols *ormCatalog.Ca
 	return res, nil
 }
 
-func printFailTfScores(state *State, stratName string, pairTfScores map[int32]map[string]float64) {
+func printFailTfScores(state *State, stratName string, minScore float64, pairTfScores map[int32]map[string]float64) {
 	if len(pairTfScores) == 0 {
 		return
 	}
@@ -581,8 +623,8 @@ func printFailTfScores(state *State, stratName string, pairTfScores map[int32]ma
 		lines = append(lines, fmt.Sprintf("%v: %v", pair, strings.Join(scoreStrs, ", ")))
 	}
 	// A dropped pair shrinks the universe the user configured: make it visible.
-	log.Warn(fmt.Sprintf("%v: %d pairs get no job, their K-line score is below min_tf_score (set `run_policy[].min_tf_score: 0` to keep them): \n%v",
-		stratName, len(pairTfScores), strings.Join(lines, "\n")))
+	log.Warn(fmt.Sprintf("%v: %d pairs get no job, their K-line score is below min_tf_score %.3g (set `run_policy[].min_tf_score: 0` to keep them): \n%v",
+		stratName, len(pairTfScores), minScore, strings.Join(lines, "\n")))
 }
 
 // Historical K-line feeds use an unqualified symbol name as their key, so a K-line reference must be the instrument

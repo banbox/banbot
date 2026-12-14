@@ -80,6 +80,7 @@ The daily series of a mixed portfolio is observed on the union of the trading da
 | Metric | Sampling and annualization |
 | --- | --- |
 | `annualDays` | The annualization factor: daily observations per year. It is taken on the union of the calendars of the traded instruments: of the 365 dates ending at the backtest end date, the number on which at least one calendar trades, scaled to a 365-day year. A 24x7 market, or any portfolio containing a 24x7 instrument, is always 365; a single market equals its own trading days per year (about 252 for US equities, about 243 for A-shares); 365 when no calendar covers the window |
+| `annualDaysSource` | Where `annualDays` comes from: `calendar` (every traded instrument has a resolved calendar), `calendar_unresolved` (a non-crypto instrument has no calendar ID or its calendar is not loaded, so 365 was used; one warning per calendar ID), `calendar_uncovered` (the calendar does not reach the end of the backtest), `no_orders`, `no_bars` |
 | `sharpeRatio`, `sortinoRatio` | Computed from the equity curve `plots.real` with a daily target period and `annualDays` (rounded) periods per year. When the curve has far fewer samples than the expected daily observations, the actual sample spacing is used as the period |
 | `dailyReturns` | The observation-day returns, rows of `[UTC day-end milliseconds, return]`: the simple returns between consecutive observation-day closes of `dailyEquity`; the observation days are those of `annualDays` (a portfolio with session calendars has the union of trading days only, weekends and holidays produce no zero-return rows) and the first close (the starting equity) is only the baseline. Always written, `[]` when empty. To compose a portfolio Sharpe/Sortino from several reports use the `annualDays` of the composite's own calendars, never 365: `metrics.MeasuresByReturns(returns, annualDays)` (`opt/metrics`) annualises with it |
 | Group `sharpe`, `sortino` | Computed from the daily equity curve of the group's orders; the factor uses the calendars of those orders |
@@ -161,7 +162,7 @@ The result directory of a time-series backtest contains:
 
 | File | Content |
 | --- | --- |
-| `detail.json` | All metrics, groups, the equity curve `plots`, `dailyEquity`, and the `annualDays`, `dailyReturns`, `fxUnavailable`, `rejectCounts`, `feeBreakdown` of this page |
+| `detail.json` | All metrics, groups, the equity curve `plots`, `dailyEquity`, and the `annualDays`, `annualDaysSource`, `dailyReturns`, `fxUnavailable`, `rejectCounts`, `feeBreakdown` and `tfScoreMisses` of this page (pairs whose K-line score is below `min_tf_score`: `policy`, `symbol`, `minTfScore`, `scores` per timeframe, `action` `dropped` or `kept_fixed_pool`; omitted when none) |
 | `card.json` | Equity curve preview for task lists, see [card.json](#card_schema) |
 | `orders.csv` | One row per order with the columns `sid, symbol, timeframe, direction, leverage, entAt, entTag, entPrice, entAmount, entCost, entFee, exitAt, exitTag, exitPrice, exitAmount, exitGot, exitFee, maxPftRate, maxDrawDown, profitRate, profit, strategy, funding`; amounts are in the order's settlement currency |
 | `orders.gob` | Binary dump of the orders |

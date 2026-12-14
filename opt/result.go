@@ -90,12 +90,21 @@ type BTResult struct {
 	// AnnualDays is the annualisation factor (daily observations per year) of Sharpe / Sortino, AnnualFactor of the
 	// calendars of the traded instruments: 365 for 24x7 markets, the trading days per year otherwise.
 	AnnualDays float64 `json:"annualDays"`
+	// AnnualDaysSource says where AnnualDays comes from: calendar, calendar_unresolved (an instrument's calendar
+	// did not resolve and counted as always open), calendar_uncovered (no stored calendar covers the last year),
+	// no_orders or no_bars; AnnualDays is 365 in the last four. Always written.
+	AnnualDaysSource string `json:"annualDaysSource"`
+	// TfScoreMisses lists the pairs whose K-line score was below min_tf_score at the last job load: dropped ones
+	// got no job, kept_fixed_pool ones are named pairs of a single-timeframe policy that ran anyway. Each entry
+	// has the policy, the threshold and the score of every candidate timeframe. Absent when no pair missed.
+	TfScoreMisses []engine.TfScoreMiss `json:"tfScoreMisses,omitempty"`
 	// FXUnavailable lists the settlement currencies without an FX rate to the base currency; the money totals
 	// (TotProfit, TotFee, TotCost) exclude their orders, so a non-empty list marks the report as incomplete.
 	FXUnavailable []string `json:"fxUnavailable"`
 	// RejectCounts counts the orders the ledger refused, by typed reason code (below_lot, no_short, ...).
-	RejectCounts map[string]int       `json:"rejectCounts"`
-	obsCals      []*calendar.Calendar // calendars of the traded instruments: the Ulcer observation days
+	RejectCounts    map[string]int       `json:"rejectCounts"`
+	warnedCalendars map[string]bool      // unresolved calendars already reported by setAnnualDays
+	obsCals         []*calendar.Calendar // calendars of the traded instruments: the Ulcer observation days
 	// DailyUlcer holds DailyEquity (052: [UTC day end ms, equity], every day, never decimated) and the Ulcer state.
 	metrics.DailyUlcer
 	DetailExtras
@@ -324,7 +333,10 @@ func (r *BTResult) collect() *errs.Error {
 	r.FXUnavailable = fxMissing
 	r.FeeBreakdown = fees.result()
 	r.obsCals = rdeps.orderCalendars(orders)
-	r.AnnualDays = metrics.AnnualFactor(r.EndMS, r.obsCals...)
+	r.setAnnualDays(rdeps, orders)
+	if rdeps != nil && rdeps.Strategies != nil {
+		r.TfScoreMisses = rdeps.Strategies.TfScoreReport().Misses
+	}
 	r.RejectCounts = r.rejectCounts(orders)
 	r.TotProfit = sumProfit
 	r.TotCost = stats.NanInfTo(sumCost, 0)
@@ -480,3 +492,33 @@ calculate cumulative profit curve data for orders (obtain K-line and calculate r
 
 生成订单累计利润曲线数据（获取K线，计算实时持仓累计利润）
 */
+
+// setAnnualDays sets AnnualDays and AnnualDaysSource from the calendars of the traded instruments, and warns once
+// per unresolved calendar that the factor rests on a guess.
+func (r *BTResult) setAnnualDays(rdeps *ReportDeps, orders []*ormo.InOutOrder) {
+	factor, covered := calendar.DaysPerYear(r.EndMS, r.obsCals...)
+	r.AnnualDays = factor
+	unresolved := rdeps.unresolvedCalendars(orders)
+	switch {
+	case r.BarNum == 0:
+		r.AnnualDaysSource = AnnualSourceNoBars
+	case len(orders) == 0:
+		r.AnnualDaysSource = AnnualSourceNoOrders
+	case len(unresolved) > 0:
+		r.AnnualDaysSource = AnnualSourceUnresolved
+	case !covered:
+		r.AnnualDaysSource = AnnualSourceUncovered
+	default:
+		r.AnnualDaysSource = AnnualSourceCalendar
+	}
+	for _, key := range unresolved {
+		if r.warnedCalendars == nil {
+			r.warnedCalendars = map[string]bool{}
+		}
+		if !r.warnedCalendars[key] {
+			r.warnedCalendars[key] = true
+			log.Warn("calendar did not resolve: the instrument counts as always open and annualDays may be 365 (detail.json annualDaysSource)",
+				zap.String("calendar", key))
+		}
+	}
+}
