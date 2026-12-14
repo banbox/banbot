@@ -185,6 +185,7 @@
       "tz": "Asia/Shanghai",
       "status": "",
       "combined": false,
+      "facts_pending": false,
       "ver": 1700000000000000,
       "names": [
         {
@@ -242,6 +243,7 @@
         "tz": "Asia/Shanghai",
         "status": "",
         "combined": false,
+        "facts_pending": false,
         "ver": 1700000000000000,
         "names": [
           {

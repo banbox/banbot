@@ -39,6 +39,11 @@ type Instrument struct {
 	TZ            string  `json:"tz"`
 	Status        string  `json:"status"` // "" = normal
 	Combined      bool    `json:"combined"`
+	// FactsPending is true while the row holds identity, listing state and (at most) the currencies its symbol
+	// names: it was carried over from the former exsymbol catalog and no venue market table has described it
+	// yet, so tick, lot, min_qty, multiplier, calendar_id and tz are unknown (0 or "") until the first market
+	// sync of a run completes it. quote and settle may also be empty then when the symbol names no pair.
+	FactsPending bool `json:"facts_pending"`
 	// Ver is the effective time of the stored version, UTC microseconds.
 	Ver int64 `json:"ver"`
 	// Names are the display names, at most one per language, ordered by lang; [] when none is stored.
@@ -80,7 +85,7 @@ func newInstrument(ins *orm.Instrument) Instrument {
 		Product: ins.Product, Base: ins.Base, Quote: ins.Quote, Settle: ins.Settle, Multiplier: ins.Multiplier,
 		Tick: ins.Tick, Lot: ins.Lot, MinQty: ins.MinQty, ListMs: ins.ListMs, DelistMs: ins.DelistMs,
 		Expiry: ins.Expiry, Strike: ins.Strike, OptType: ins.OptType, UnderlyingSid: ins.UnderlyingSid,
-		CalendarID: ins.CalendarID, TZ: ins.TZ, Status: ins.Status, Combined: ins.Combined, Ver: ins.Ver,
+		CalendarID: ins.CalendarID, TZ: ins.TZ, Status: ins.Status, Combined: ins.Combined, FactsPending: ins.Factless(), Ver: ins.Ver,
 		Names: []Name{},
 	}
 }
