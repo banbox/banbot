@@ -2,10 +2,10 @@ package cmdkit
 
 import (
 	"fmt"
-	"os"
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/entry"
+	"github.com/banbox/banbot/pkg/cliui"
 	"github.com/spf13/pflag"
 )
 
@@ -139,13 +139,11 @@ func (f *ProgressFlag) Validate() error {
 		return fmt.Errorf("--progress-fd must be a descriptor number >= 1, got %d", f.FD)
 	}
 	if f.FD > 2 && (f.Prefix != "" || f.JSON()) {
-		file := os.NewFile(uintptr(f.FD), "progress")
-		if file == nil {
+		file, err := cliui.DupProgressFD(f.FD)
+		if err != nil {
 			return fmt.Errorf("--progress-fd %d is not an open descriptor", f.FD)
 		}
-		if _, err := file.Stat(); err != nil {
-			return fmt.Errorf("--progress-fd %d is not an open descriptor", f.FD)
-		}
+		_ = file.Close()
 	}
 	return nil
 }
