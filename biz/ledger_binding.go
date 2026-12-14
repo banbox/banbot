@@ -137,6 +137,39 @@ func (l DashboardLedger) ResetOrderHalt(ctx context.Context, by string) (bound b
 	return true, hub.ResetOrderHalt(ctx, l.Account, by)
 }
 
+// EntryGate reads the merged entry gate of the bound account: the embedded one directly, a Hub one through the
+// Hub RPC. ok is false when no account is bound or the Hub does not answer.
+func (l DashboardLedger) EntryGate(ctx context.Context) (gate exacct.EntryGateStatus, ok bool) {
+	if l.owner != nil {
+		g, err := l.owner.Service().EntryGateStatus(ctx)
+		return g, err == nil
+	}
+	if hub, can := l.Hub.(interface {
+		EntryGateStatus(context.Context, ledger.AccountKey) (exacct.EntryGateStatus, error)
+	}); can {
+		if g, err := hub.EntryGateStatus(ctx, l.Account); err == nil {
+			return g, true
+		}
+	}
+	return gate, false
+}
+
+// SetEntryGate closes or opens the operator entry gate. bound is false when no execution account supports it.
+func (l DashboardLedger) SetEntryGate(ctx context.Context, closed bool, by, note string) (gate exacct.EntryGateStatus, bound bool, err error) {
+	if l.owner != nil {
+		gate, err = l.owner.Service().SetEntryGate(ctx, closed, by, note)
+		return gate, true, err
+	}
+	hub, ok := l.Hub.(interface {
+		SetEntryGate(context.Context, ledger.AccountKey, bool, string, string) (exacct.EntryGateStatus, error)
+	})
+	if !ok {
+		return gate, false, nil
+	}
+	gate, err = hub.SetEntryGate(ctx, l.Account, closed, by, note)
+	return gate, true, err
+}
+
 // Targets reads the latest factor target plan of the bound account; nil when unavailable.
 func (l DashboardLedger) Targets(ctx context.Context) *exacct.DashboardTargetPlan {
 	if l.owner != nil {

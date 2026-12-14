@@ -932,6 +932,16 @@ args=ok,no,no,no
   --limit short="" type=int default="100" hidden=false noopt="" usage="page size of --statement and --fx-pairs (1 to 500)"
   --no-default short="" type=bool default="false" hidden=false noopt="true" usage="ignore config.yml and config.local.yml"
   --statement short="" type=string default="" hidden=false noopt="" usage="with --coverage: list the instruments of one fundamentals statement (income, balance, cashflow, valuation)"
+## banbot tool check-account
+use="check-account" short="check the tradable accounts of a configuration against their venues, read-only" aliases=[] hidden=false runnable=true
+args=ok,no,no,no
+  --account short="" type=string default="" hidden=false noopt="" usage="check only this account (default: every tradable account)"
+  --config short="" type=stringArray default="[]" hidden=false noopt="" usage="config path; may be repeated"
+  --config-data short="" type=string default="" hidden=false noopt="" usage="inline YAML config"
+  --datadir short="" type=string default="" hidden=false noopt="" usage="path to the data directory"
+  --json short="" type=bool default="false" hidden=false noopt="true" usage="emit a versioned JSON result on stdout"
+  --no-default short="" type=bool default="false" hidden=false noopt="true" usage="ignore config.yml and config.local.yml"
+  --no-env-expand short="" type=bool default="false" hidden=false noopt="true" usage="reject ${VAR} references instead of reading them from the process environment"
 ## banbot tool cmp-orders
 use="cmp-orders" short="compare exchange orders with a backtest" aliases=[cmp_orders] hidden=false runnable=true
 args=ok,no,no,no
@@ -1184,17 +1194,22 @@ args=ok,no,no,no
   --tz short="" type=string default="" hidden=false noopt="" usage="IANA display and CLI input timezone; defaults to the host timezone"
   --workbench-spec short="" type=string default="" hidden=true noopt="" usage="Web optimization workbench settings: JSON, or @file"
 ## banbot tool validate-config
-use="validate-config" short="statically validate a backtest configuration" aliases=[] hidden=false runnable=true
+use="validate-config" short="statically validate a backtest, live or stored configuration" aliases=[] hidden=false runnable=true
 args=ok,no,no,no
   --config short="" type=stringArray default="[]" hidden=false noopt="" usage="config path; may be repeated"
   --config-data short="" type=string default="" hidden=false noopt="" usage="inline YAML config"
   --datadir short="" type=string default="" hidden=false noopt="" usage="path to the data directory"
-  --for short="" type=string default="backtest" hidden=false noopt="" usage="what the configuration is validated for: backtest (a time range is required, the backtest preflight runs) or config (configuration rules only: no time range, no preflight)"
+  --for short="" type=string default="backtest" hidden=false noopt="" usage="what the configuration is validated for: backtest (a time range is required, the backtest preflight runs), live (the static pre-flight of trade: no time range, no network, no database) or config (configuration rules only: no time range, no preflight)"
   --json short="" type=bool default="false" hidden=false noopt="true" usage="emit a versioned JSON result on stdout"
   --no-default short="" type=bool default="false" hidden=false noopt="true" usage="ignore config.yml and config.local.yml"
   --no-env-expand short="" type=bool default="false" hidden=false noopt="true" usage="reject ${VAR} references (env_expand_disabled) instead of reading them from the process environment; for configuration text that did not come from this machine's operator"
   --skip-strategy-names short="" type=bool default="false" hidden=false noopt="true" usage="do not require the strategies to be compiled into this binary"
   --user-level short="" type=bool default="false" hidden=false noopt="true" usage="treat the --config files and --config-data as user-level: warn (secret_in_user_config) about literal credentials in them"
+## banbot tool venues
+use="venues" short="list the venues of the exchange registry with their asset classes, credentials, capabilities and verification" aliases=[] hidden=false runnable=true
+args=ok,no,no,no
+  --json short="" type=bool default="false" hidden=false noopt="true" usage="emit a versioned JSON result on stdout"
+  --venue short="" type=stringSlice default="[]" hidden=false noopt="" usage="only these venues (repeatable)"
 ## banbot trade
 use="trade" short="trade time-series and factor strategies from run_policy" aliases=[] hidden=false runnable=true
 args=ok,no,no,no

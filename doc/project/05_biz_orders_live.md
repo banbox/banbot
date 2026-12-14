@@ -122,7 +122,7 @@
 | `biz/orders/ts_order_edit.go` | Hub 改单：转为 PendingCommand 冻结后发送 |
 | `biz/orders/ts_order_ladder.go` | Hub 路径的阶梯止盈与 OCO：机器人侧在既有 owner 命令之上编排（`HubLotPlan`/`TpLadder`/`HubFollowup`，`orchestrateLocked`），见「Hub 阶梯止盈与 OCO」 |
 | `biz/orders/ts_callback_orders.go` | `refreshJobForCallback`：回调前给 job 装入「开放订单注册表 + 本次事件订单」的视图（Hub 只在一页投影结束时才发布注册表） |
-| `biz/orders/order_notify.go` | `NewOrderMessage`：成交腿的 entry/exit 通知载荷构建，`live` 路径与 execution 路径共用；`NewSignalOrderMsg`/`ApplySignalInstrument`：bansite 信号消息（`notify.SignalOrderMsg`，`signal_version` 2）的构建：`NewSignalOrderMsg` 填订单与腿字段及 `sid`，`ApplySignalInstrument` 用目录品种与服务它的市场标签/交易场所填 `market`、`venue`、`asset`、`kind`、`scope`、`base`、`quote`、`multiplier`（品种未知时留空，不猜）。`symbol` 是品种规范代码，仅在同一 `scope` 内唯一，多市场下接收方须以 `sid` 或 `(scope, symbol)` 识别。字段只追加，版本 1 的 JSON 字段名与值不变（`TestSignalOrderMsgGoldenJSON` 固定整条 JSON） |
+| `biz/orders/order_notify.go` | `NewOrderMessage`：成交腿的 entry/exit 通知载荷构建，`live` 路径与 execution 路径共用；`NewSignalOrderMsg`/`ApplySignalInstrument`：bansite 信号消息（`notify.SignalOrderMsg`，`signal_version` 3）的构建：`NewSignalOrderMsg` 填订单与腿字段、`sid` 及腿意图 `is_exit`/`reduce_only`/`position_side`（取自 `ormo.LegIntent`：`ormo.EnterIntentOf`/`ExitIntentOf`，角色即创建腿时持久化的 `ExOrder.Enter`，出场腿恒为 reduce-only，`position_side` 取订单方向；`orm/ormo/leg_intent.go`），`ApplySignalInstrument` 用目录品种与服务它的市场标签/交易场所填 `market`、`venue`、`asset`、`kind`、`scope`、`base`、`quote`、`multiplier`（品种未知时留空，不猜）。`symbol` 是品种规范代码，仅在同一 `scope` 内唯一，多市场下接收方须以 `sid` 或 `(scope, symbol)` 识别。字段只追加，版本 1 的 JSON 字段名与值不变（`TestSignalOrderMsgGoldenJSON` 固定整条 JSON） |
 | `biz/orders/ts_price_tick.go` | 时序请求的价格 tick 取整：`roundToTick`、`roundEntryLimits`、`exitTick` |
 | `biz/orders/ts_order_lock_unix.go` | journal 独占文件锁（flock / LockFileEx） |
 | `biz/orders/intent_bridge.go` | 引擎请求值 `strat.EnterReq`/`ExitReq`（由 `Enter/Exit` 选项构造）翻译为 `ledger.EligibleIntent`，数量换算与风控上限 |
@@ -162,7 +162,7 @@
 | `data/feaserver/server.go` | gRPC FeaFeeder 服务 `DataServer`：监听地址与收发消息上限由 `Options{Address, MaxMsgBytes}` 配置（默认 `:6789`、100MB；CLI `data-server --listen --max-msg-mb`）；特征任务实现登记在 `DataServer` 实例上（`RegisterFeaGenerator`/`GetFeaGenerator`/`SnapshotFeaGenerators`） |
 | `data/feaserver/aifea.pb.go` / `aifea_grpc.pb.go` | 生成代码（`doc/aifea.proto`，不纳入人工维护） |
 | `entry/datadir/datadir.go` | `InitDataDirAt(dir)`：写入嵌入的默认配置与文案；`config.yml`、`config.local.yml`、`zh-CN/`、`en-US/`（两份 `messages.json` key 集合一致，各 154 个）嵌入该包 |
-| `entry/preflight/account_check.go` | 启动前账户体检：`VerifyLiveAccounts` 返回错误（内嵌 provider 机器人失败即终止启动）；`CheckAccount` 对显式交易所返回无副作用的 `AccountCheckReport`（Hub 生产账户注册用）。检查项：交易/提币/IP 权限、余额与 `wallet_amounts` 对比、持仓/账户/保证金模式 |
+| `entry/preflight/account_check.go` | 启动前账户体检：`VerifyLiveAccounts` 返回错误（内嵌 provider 机器人失败即终止启动）；`CheckAccount` 对显式交易所返回无副作用的 `AccountCheckReport`（Hub 生产账户注册用）。检查项：交易/提币/IP 权限、余额与 `wallet_amounts` 对比、持仓/账户/保证金模式；`AccountCheckReport` 另给结构化的 `AccountMode`/`MarginMode`/`TradeAllowed`/`WithdrawAllowed`/`IPAny`。`account_report.go`：`CheckAccounts` 为 `tool check-account` 的只读体检（见 08 文档） |
 
 ### runtime 中的 live 外壳 / 定时任务 / 脚本信号（非测试文件）
 

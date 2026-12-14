@@ -166,6 +166,10 @@ banexg 日历到 `calendar.Calendar` 的转换、持久化接口与同步/装载
 - 凭据只装配给下单场所（某个市场的 broker）：`no_trade` 账户以 `OptNoTrade` 凭据加入；可交易账户在实盘（`RealAccounts`）下只取 `venue` 等于该场所的账户并以各自名字登记，非实盘下所有可交易账户折叠为一个纸面账户 `default`（名为 `default` 的账户优先，否则取排序后的第一个，没有账户时注入空凭据）。凭据按环境经 `AccountConfig.Secret(venue, env)` 取，每个账户的凭据表由 `ApiSecretConfig.Options()` 生成（`APIKey`/`APISecret`/`Password`，以及非空的 `UID`/`Token` 和 `extra` 中的场所专有账户选项）。
 - `MarketCtx.Accounts`：实盘为绑定到该市场 broker 的可交易账户；非实盘为 `["default"]`，纸面账户交易所有市场；实盘下无 broker 的市场没有账户。
 
+### 2a. 场所目录（`cli/tool/venues.go`、`tool venues --json`）
+
+场所级事实只读 banexg：`bex.Find[banexg.Venue]` 给名称，`bex.Describe` 给资产类别（注册表）、能力接口名、必填凭据字段、默认市场（`CareMarkets`）、命名主机变体、构造器是否接受 `env: test`（`Description.TestEnv`，由 `bex.Describe` 实际构造一次得出）与验证记录（`Description.Verification`/`VerificationScope`，表在 banexg `bex/verification.go`，由 banexg 的 `TestVerificationMatchesSupportDoc` 与其 `docs/support.md` 对齐）。banbot 只做派生：`role`（`OrderTrader` → `tradable`）、`modes`（`dry_run` = `OHLCVFetcher`，`prod` = 可交易，`testnet` = 可交易且接受 test 环境）和凭据键名（`config.RequiredCredentialKeys`，字段名转 YAML 键）。输出带 `schema_version`，形状由 `cli/tool/testdata/venues_payload.golden.json`（假注册表）固定，`TestDocsVenueTableMatchesRegistry` 保证 bandoc「多市场」两种语言的场所目录表与真实注册表一致。banbot 内不含任何按场所名分支的逻辑。
+
 ### 4. 精度换算
 
 价格与数量精度没有 `exg` 包装，execution 适配器直接调用 `exchange.PrecPrice`/`PrecAmount`。对 `amount`：若 `market.Contract && ContractSize != 1`，先除以合约乘数再 `PrecAmount`，结果再乘回。`source` 不在 cost/price/amount/fee 中会 `panic`。

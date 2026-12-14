@@ -31,7 +31,7 @@ func TestAdmitPendingGateTable(t *testing.T) {
 		{"fresh time-series create", staleMeta, true, true, 1000, "", false},
 	}
 	for _, c := range cases {
-		err := account.AdmitPendingGate(c.c, c.declared, c.ready, c.now)
+		err := account.AdmitPendingGate(c.c, c.declared, c.ready, c.now, store.EntryGateStatus{Open: true})
 		if (err != nil) != c.bad {
 			t.Errorf("%s: %v", c.name, err)
 			continue

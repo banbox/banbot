@@ -73,7 +73,16 @@ func (e *OwnerExecutor) prepareRebalance(request ledger.CombinedRebalance, check
 			if err != nil {
 				return err
 			}
-			planned, err := ledger.PlanRebalance(request, requestHash, facts)
+			planRequest := request
+			if closed, err := e.entryGateClosedNow(ctx, request.DecisionMS); err != nil {
+				return err
+			} else if closed {
+				// reduce-only: no target opens or adds while the entry gate is closed
+				if planRequest, _, err = clampEntries(request, facts.Snapshot); err != nil {
+					return err
+				}
+			}
+			planned, err := ledger.PlanRebalance(planRequest, requestHash, facts)
 			if err != nil {
 				return err
 			}
@@ -83,7 +92,7 @@ func (e *OwnerExecutor) prepareRebalance(request ledger.CombinedRebalance, check
 			}
 			result.Plan = planned.Plan
 			result.Coordinations = planned.Coordinations
-			return e.commitRebalance(ctx, request, planned, &result)
+			return e.commitRebalance(ctx, planRequest, planned, &result)
 		})
 	})
 	return result, err

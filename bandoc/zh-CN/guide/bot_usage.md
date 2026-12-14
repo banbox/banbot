@@ -18,7 +18,8 @@ bot --version
 | 命令 | 查询内容 |
 | --- | --- |
 | `bot version --json`、`bot tool doctor --json` | 编译进二进制的版本与 schema 级别、平台、目录状态 |
-| `bot tool validate-config --no-default --config config.yml --json [--skip-strategy-names]` | 回测配置静态预检，返回带稳定规则码和字段路径的问题列表 |
+| `bot tool validate-config --no-default --config config.yml --json [--for backtest\|live\|config] [--skip-strategy-names]` | 配置静态预检（回测提交、`trade` 启动或仅配置规则），返回带稳定规则码和字段路径的问题列表 |
+| `bot tool check-account --no-default --config config.yml --json [--account NAME]` | 只读账户体检（凭据、权限、持仓/保证金模式、余额），不下单、不取账户租约；退出码 0 全部通过、2 有失败 |
 | `bot validate --spec formula.yml --json`、`bot explain --spec formula.yml --json` | 独立表达式编译 |
 | `bot tool db-migrate --plan --json`（`--apply` 执行） | 一次启动会执行的 schema 步骤及其行数，不写入，见[数据库](./database.md#schema-protection) |
 | `bot tool factor-analysis RUN_DIR --json` | 因子回测运行目录的单因子分析（IC、Rank IC、五分位收益、换手），不连数据库，见[CLI JSON 契约](./cli_json.md#bot-tool-factor-analysis-json) |

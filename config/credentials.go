@@ -163,6 +163,24 @@ func requiredCredentials(venue string) ([]string, error) {
 	return item.required, item.err
 }
 
+// RequiredCredentialKeys lists the credential fields a venue requires as their YAML keys of an account's secret
+// block (api_key, api_secret, ...); an entry "a|b" is satisfied by either. The facts are the venue descriptor's.
+func RequiredCredentialKeys(venue string) ([]string, error) {
+	required, err := requiredCredentials(venue)
+	if err != nil {
+		return nil, err
+	}
+	keys := make([]string, len(required))
+	for i, entry := range required {
+		names := strings.Split(entry, "|")
+		for j, name := range names {
+			names[j] = credentialKey(name)
+		}
+		keys[i] = strings.Join(names, "|")
+	}
+	return keys, nil
+}
+
 // CheckCredentials reports whether secret carries every credential field the venue's descriptor requires
 // (bex.Describe(venue).Creds; an entry "A|B" is satisfied by either). The error names the missing fields by their
 // YAML keys. Fields the descriptor does not list are optional and not checked. An unregistered venue is an error.

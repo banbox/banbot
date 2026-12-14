@@ -1,0 +1,80 @@
+{
+  "schema_version": 1,
+  "venues": [
+    {
+      "name": "alpha",
+      "display_name": "Alpha",
+      "asset_classes": [
+        "crypto"
+      ],
+      "default_markets": [
+        "spot",
+        "linear"
+      ],
+      "role": "tradable",
+      "modes": {
+        "dry_run": true,
+        "testnet": true,
+        "prod": true
+      },
+      "credentials": [
+        "api_key",
+        "api_secret"
+      ],
+      "host_variants": [
+        "demo"
+      ],
+      "capabilities": [
+        "OHLCVFetcher",
+        "OrderTrader"
+      ],
+      "verification": "testnet_verified",
+      "verification_scope": "Spot testnet only."
+    },
+    {
+      "name": "beta",
+      "display_name": "Beta",
+      "asset_classes": [
+        "stock",
+        "etf"
+      ],
+      "default_markets": [],
+      "role": "data_only",
+      "modes": {
+        "dry_run": true,
+        "testnet": false,
+        "prod": false
+      },
+      "credentials": [],
+      "host_variants": [],
+      "capabilities": [
+        "OHLCVFetcher"
+      ],
+      "verification": "not_applicable",
+      "verification_scope": "Nothing run live."
+    },
+    {
+      "name": "gamma",
+      "display_name": "Gamma",
+      "asset_classes": [
+        "forex"
+      ],
+      "default_markets": [],
+      "role": "tradable",
+      "modes": {
+        "dry_run": false,
+        "testnet": true,
+        "prod": true
+      },
+      "credentials": [
+        "uid|api_key"
+      ],
+      "host_variants": [],
+      "capabilities": [
+        "OrderTrader"
+      ],
+      "verification": "not_verified",
+      "verification_scope": "Offline only."
+    }
+  ]
+}

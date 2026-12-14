@@ -45,16 +45,21 @@ func (h *Core) DashboardPrincipal(c *fiber.Ctx) (op.Principal, error) {
 // requireAccountRole enforces the per-account role of a dashboard write.
 // Callers without roles (MCP, whose level was checked by the adapter, and embedding callers that delegate
 // authorization) pass.
-func (h *Core) requireAccountRole(ctx context.Context, required string) error {
+func (h *Core) requireAccountRole(ctx context.Context, required ...string) error {
 	p, ok := op.PrincipalFrom(ctx)
 	if !ok || p.Roles == nil {
 		return nil
 	}
 	role := p.Roles[p.Account]
-	if !strings.EqualFold(role, "admin") && !strings.EqualFold(role, required) {
-		return &mcp.ToolError{Code: mcp.CodeForbidden, Stage: "authorization", Field: "role", Reason: required + " or admin account role required"}
+	if strings.EqualFold(role, "admin") {
+		return nil
 	}
-	return nil
+	for _, r := range required {
+		if strings.EqualFold(role, r) {
+			return nil
+		}
+	}
+	return &mcp.ToolError{Code: mcp.CodeForbidden, Stage: "authorization", Field: "role", Reason: strings.Join(required, " or ") + " or admin account role required"}
 }
 
 type marketKey struct{}
@@ -97,14 +102,14 @@ func MarketFromRequest(c *fiber.Ctx) error {
 
 type roleOp struct {
 	op.Op
-	h    *Core
-	role string
+	h     *Core
+	roles []string
 }
 
 // Call checks the per-account role before the input is decoded, so a caller without the role learns nothing
 // about the input rules.
 func (o roleOp) Call(ctx context.Context, decode func(any) error) (any, error) {
-	if err := o.h.requireAccountRole(ctx, o.role); err != nil {
+	if err := o.h.requireAccountRole(ctx, o.roles...); err != nil {
 		return nil, err
 	}
 	return o.Op.Call(ctx, decode)
@@ -112,5 +117,10 @@ func (o roleOp) Call(ctx context.Context, decode func(any) error) (any, error) {
 
 // accountWriteOp is accountOp for a write the dashboard guards with a per-account role.
 func AccountWriteOp[In, Out any](h *Core, role string, meta op.Meta, fn func(ctx context.Context, account string, in In) (Out, error)) op.Op {
-	return roleOp{Op: AccountOp(h, meta, fn), h: h, role: role}
+	return roleOp{Op: AccountOp(h, meta, fn), h: h, roles: []string{role}}
+}
+
+// AccountWriteOpAny is AccountWriteOp for a write any of the given roles (or admin) may make.
+func AccountWriteOpAny[In, Out any](h *Core, roles []string, meta op.Meta, fn func(ctx context.Context, account string, in In) (Out, error)) op.Op {
+	return roleOp{Op: AccountOp(h, meta, fn), h: h, roles: roles}
 }

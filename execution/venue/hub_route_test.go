@@ -83,6 +83,12 @@ func routeCases() []routeCase {
 		{"reset-order-halt", func(ctx context.Context, c *hubpkg.HubClient, k ledger.AccountKey) (any, error) {
 			return nil, c.ResetOrderHalt(ctx, k, "operator")
 		}},
+		{"entry-gate", func(ctx context.Context, c *hubpkg.HubClient, k ledger.AccountKey) (any, error) {
+			return c.EntryGateStatus(ctx, k)
+		}},
+		{"set-entry-gate", func(ctx context.Context, c *hubpkg.HubClient, k ledger.AccountKey) (any, error) {
+			return c.SetEntryGate(ctx, k, false, "operator", "")
+		}},
 		{"order-reopen", func(ctx context.Context, c *hubpkg.HubClient, k ledger.AccountKey) (any, error) {
 			return c.ReopenRejectedOrder(ctx, k, store.OrderReopen{ID: "reopen-x", OrderID: "none", ClientID: "none", By: "op", Reason: "r", Evidence: "e"})
 		}},

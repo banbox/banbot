@@ -328,6 +328,16 @@ func (c *HubClient) ResetOrderHalt(ctx context.Context, account ledger.AccountKe
 	return err
 }
 
+// EntryGateStatus reads the merged entry gate of the Hub account.
+func (c *HubClient) EntryGateStatus(ctx context.Context, account ledger.AccountKey) (store.EntryGateStatus, error) {
+	return CallHub(ctx, c, routeEntryGate, hubAccountReq{account})
+}
+
+// SetEntryGate closes or opens the operator entry gate of the Hub account; by names the operator.
+func (c *HubClient) SetEntryGate(ctx context.Context, account ledger.AccountKey, closed bool, by, note string) (store.EntryGateStatus, error) {
+	return CallHub(ctx, c, routeSetEntryGate, hubSetGateReq{account, closed, by, note})
+}
+
 // ReopenRejectedOrder is the audited operator command that moves a rejected order that later received a fill
 // back to Unknown for recovery (order_reopen.go). It reports false for a replay of a recorded command.
 func (c *HubClient) ReopenRejectedOrder(ctx context.Context, account ledger.AccountKey, cmd store.OrderReopen) (bool, error) {

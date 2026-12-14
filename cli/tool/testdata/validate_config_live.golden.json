@@ -1,0 +1,120 @@
+{
+  "dry_run_needs_no_credentials": {
+    "schema_version": 1,
+    "ok": true,
+    "engines": [
+      "time_series"
+    ],
+    "strategy_count": 1,
+    "problems": []
+  },
+  "no_execution_declaration": {
+    "schema_version": 1,
+    "ok": false,
+    "engines": [
+      "time_series"
+    ],
+    "strategy_count": 1,
+    "problems": [
+      {
+        "code": "live_plan_invalid",
+        "field": "",
+        "message": "time-series execution: prod/dry_run requires explicit execution ledger, risk, funding and protection declarations; the former live sender is disabled",
+        "severity": "error"
+      }
+    ]
+  },
+  "ok_no_time_range": {
+    "schema_version": 1,
+    "ok": true,
+    "engines": [
+      "time_series"
+    ],
+    "strategy_count": 1,
+    "problems": []
+  },
+  "prod_partial_credentials": {
+    "schema_version": 1,
+    "ok": false,
+    "engines": [],
+    "strategy_count": 0,
+    "problems": [
+      {
+        "code": "config_invalid",
+        "field": "accounts.main.prod",
+        "message": "accounts.main.prod: venue binance requires credential api_secret",
+        "severity": "error"
+      }
+    ]
+  },
+  "prod_without_credentials": {
+    "schema_version": 1,
+    "ok": false,
+    "engines": [
+      "time_series"
+    ],
+    "strategy_count": 1,
+    "problems": [
+      {
+        "code": "account_credentials_missing",
+        "field": "accounts.main.prod",
+        "message": "account main has no production credentials for venue binance",
+        "severity": "error"
+      }
+    ]
+  },
+  "strategy_not_found": {
+    "schema_version": 1,
+    "ok": false,
+    "engines": [
+      "time_series"
+    ],
+    "strategy_count": 1,
+    "problems": [
+      {
+        "code": "strategy_not_found",
+        "field": "run_policy[0].name",
+        "message": "strategy not found: NoSuchStrategy (build and run the strategy project that registers it)",
+        "severity": "error"
+      }
+    ]
+  },
+  "unknown_role_and_channel": {
+    "schema_version": 1,
+    "ok": false,
+    "engines": [
+      "time_series"
+    ],
+    "strategy_count": 1,
+    "problems": [
+      {
+        "code": "role_unknown",
+        "field": "api_server.users[0].acc_roles.main",
+        "message": "unknown role (known: read, operate, trade, admin)",
+        "severity": "warning"
+      },
+      {
+        "code": "rpc_channel_type_unknown",
+        "field": "rpc_channels.c.type",
+        "message": "RPCChannel not support: the type is not registered",
+        "severity": "error"
+      }
+    ]
+  },
+  "unsupported_env": {
+    "schema_version": 1,
+    "ok": false,
+    "engines": [
+      "time_series"
+    ],
+    "strategy_count": 1,
+    "problems": [
+      {
+        "code": "live_env",
+        "field": "",
+        "message": "testnet live trading is not supported by the execution path; use env: dry_run or prod",
+        "severity": "error"
+      }
+    ]
+  }
+}

@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "ok": false,
+  "checked": 2,
+  "failed": 1,
+  "skipped": 1,
+  "accounts": [
+    {
+      "account": "bad",
+      "venue": "binance",
+      "status": "failed",
+      "position_mode": "oneway",
+      "margin_mode": "cross",
+      "trade_allowed": true,
+      "summary": "bad Trade:Yes Withdraw:unknown IP:unknown Position:One-way Account:unknown/Margin:Cross Balance: unknown",
+      "errors": [
+        "Balance fetch failed: [Unauthorized] invalid key ***"
+      ],
+      "warnings": []
+    },
+    {
+      "account": "good",
+      "venue": "binance",
+      "status": "passed",
+      "position_mode": "oneway",
+      "margin_mode": "cross",
+      "trade_allowed": true,
+      "summary": "good Trade:Yes Withdraw:unknown IP:unknown Position:One-way Account:unknown/Margin:Cross Balance: unknown",
+      "errors": [],
+      "warnings": []
+    },
+    {
+      "account": "paper",
+      "venue": "binance",
+      "status": "skipped",
+      "reason": "no_credentials",
+      "errors": [],
+      "warnings": []
+    }
+  ]
+}

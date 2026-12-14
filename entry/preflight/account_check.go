@@ -85,7 +85,7 @@ func checkLiveAccounts(deps *biz.RuntimeDeps) map[string]string {
 			logger.Warn("live account check skipped", zap.String("account", account), zap.Error(exgErr))
 			continue
 		}
-		res := runAccountCheck(lang, exchange, account, expected, settleCoins, accountMarginAware(deps.Markets, account))
+		res := runAccountCheck(lang, exchange, account, expected, settleCoins, AccountMarginAware(deps.Markets, account))
 		summary := buildAccSummary(lang, account, res)
 		logger.Info("live account check", zap.String("account", account), zap.String("summary", summary))
 		if len(res.warns) > 0 {
@@ -107,9 +107,9 @@ func checkLiveAccounts(deps *biz.RuntimeDeps) map[string]string {
 	return failed
 }
 
-// accountMarginAware reports whether one of the markets an account trades holds positions on margin (a contract
+// AccountMarginAware reports whether one of the markets an account trades holds positions on margin (a contract
 // or margin market), so its margin mode is worth reading from the positions.
-func accountMarginAware(markets *exgmarket.Markets, account string) bool {
+func AccountMarginAware(markets *exgmarket.Markets, account string) bool {
 	for _, market := range markets.List() {
 		if market.TradedBy(account) && (banexg.IsContract(market.Type) || market.Type == banexg.MarketMargin) {
 			return true
@@ -120,11 +120,22 @@ func accountMarginAware(markets *exgmarket.Markets, account string) bool {
 
 // AccountCheckReport is the outcome of the startup checks for one account.
 // Texts never contain credentials.
+//
+// The venue-reported facts are nil / empty when the venue does not report them: a missing fact is unknown,
+// never false.
 type AccountCheckReport struct {
 	Errors  []string
 	Warns   []string
 	PosMode string
 	Summary string
+	// AccountMode is the venue account mode (banexg.AcctMode*), empty when unknown.
+	AccountMode string
+	// MarginMode is banexg.MarginCross, banexg.MarginIsolated or "mixed", empty when unknown.
+	MarginMode string
+	// TradeAllowed, WithdrawAllowed and IPAny are the key permissions the venue reports.
+	TradeAllowed    *bool
+	WithdrawAllowed *bool
+	IPAny           *bool
 }
 
 // CheckAccount runs the legacy startup checks (trade permission,
@@ -135,7 +146,15 @@ func CheckAccount(exchange banexg.Venue, account string, expected map[string]flo
 	// texts in the default language: the caller has no runtime configuration
 	const lang = ""
 	res := runAccountCheck(lang, exchange, account, expected, settleCoins, marginAware)
-	return AccountCheckReport{Errors: res.errors, Warns: res.warns, PosMode: res.posMode, Summary: buildAccSummary(lang, account, res)}
+	known := func(known, value bool) *bool {
+		if !known {
+			return nil
+		}
+		return &value
+	}
+	return AccountCheckReport{Errors: res.errors, Warns: res.warns, PosMode: res.posMode, Summary: buildAccSummary(lang, account, res),
+		AccountMode: res.acctMode, MarginMode: res.marginMode, TradeAllowed: known(res.tradeKnown, res.tradeAllowed),
+		WithdrawAllowed: known(res.withdrawKnown, res.withdrawAllowed), IPAny: known(res.ipKnown, res.ipAny)}
 }
 
 func runAccountCheck(lang string, exchange banexg.Venue, account string, expected map[string]float64, settleCoins []string, marginAware bool) *accCheckResult {
