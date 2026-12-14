@@ -110,3 +110,27 @@ func TestRootOfSeveralDirectories(t *testing.T) {
 		t.Error("Open without directories must fail")
 	}
 }
+
+func TestWithAddsAnOutputDirectory(t *testing.T) {
+	data, out := t.TempDir(), t.TempDir()
+	root, err := Open(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := root.Resolve(filepath.Join(out, "a.json")); err == nil {
+		t.Fatal("output directory must be outside before With")
+	}
+	wider, err := root.With(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := wider.Resolve(filepath.Join(out, "a.json")); err != nil {
+		t.Errorf("With dir: %v", err)
+	}
+	if _, err := root.Resolve(filepath.Join(out, "a.json")); err == nil {
+		t.Error("With must not widen the receiver")
+	}
+	if u, _ := Unconfined().With(out); !!u.Confined() && u != nil {
+		t.Error("an unconfined root stays unconfined")
+	}
+}

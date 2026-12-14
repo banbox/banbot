@@ -62,6 +62,19 @@ func Open(dirs ...string) (*Root, error) {
 	return r, nil
 }
 
+// With returns a Root that also admits the existing directory dir (an output directory the host chose, not the
+// configuration). An unconfined root stays unconfined; a nil or zero root becomes a root of dir alone.
+func (r *Root) With(dir string) (*Root, error) {
+	if r != nil && r.open {
+		return r, nil
+	}
+	var dirs []string
+	if r != nil {
+		dirs = append(dirs, r.bases...)
+	}
+	return Open(append(dirs, dir)...)
+}
+
 // Unconfined is the root of an operator-run process whose configuration is trusted (the command line): paths are
 // made absolute and cleaned but not restricted. Only engine code can call it.
 func Unconfined() *Root { return &Root{open: true} }

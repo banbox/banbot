@@ -196,6 +196,12 @@ func unifiedFactorBacktestOutputContext(ctx context.Context, env *BacktestEnv, c
 	}()
 	for i := range configs {
 		configs[i].ArtifactPath = filepath.Join(path, fmt.Sprintf("strategy-%d.json", i+1))
+		// the output directory is the host's choice (--out / run directory), not the configuration's
+		files, withErr := configs[i].Files.With(path)
+		if withErr != nil {
+			return errs.New(core.ErrIOWriteFail, withErr)
+		}
+		configs[i].Files = files
 	}
 	var writer io.Writer = events
 	if out != nil {
