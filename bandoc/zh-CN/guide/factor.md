@@ -482,7 +482,7 @@ provider 选择顺序为 `--live-provider`、`accounts.<账户名>.live_provider
 
 ### 单因子分析
 
-`bot tool factor-analysis RUN_DIR --json` 读取运行目录 `events.jsonl` 里的 `evaluation` 事件，输出每个因子列、每个标签期限的 IC、Rank IC、五分位收益和最高分位换手，不连数据库、不重算因子。字段见 [CLI JSON 契约](./cli_json.md#bot-tool-factor-analysis-json)。
+`bot tool factor-analysis RUN_DIR --json` 读取运行目录 `events.jsonl` 里的 `evaluation` 事件，输出每个因子列、每个标签期限的 IC、Rank IC、五分位收益、多空序列和最高分位换手，以及组合层的毛/净收益、单边换手和因子相关矩阵。配置多个标签期限时各期限独立成熟，未成熟的决策只对该期限排除并计数，期限按长短排列即 IC 衰减曲线。不连数据库、不重算因子。字段见 [CLI JSON 契约](./cli_json.md#bot-tool-factor-analysis-json)。
 
 ### 多空归因与大池输出
 

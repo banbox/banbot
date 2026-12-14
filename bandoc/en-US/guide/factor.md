@@ -482,7 +482,7 @@ Factor-engine runs stream panels, decisions, matured diagnostics and final scala
 
 ### Single-factor analysis
 
-`bot tool factor-analysis RUN_DIR --json` reads the `evaluation` events in the run directory's `events.jsonl` and prints IC, rank IC, quantile returns and top-quantile turnover per factor column and label horizon; it does not connect to a database or recompute factors. Fields are in the [CLI JSON contract](./cli_json.md#bot-tool-factor-analysis-json).
+`bot tool factor-analysis RUN_DIR --json` reads the `evaluation` events in the run directory's `events.jsonl` and prints IC, rank IC, quantile returns, the long-short series and top-quantile turnover per factor column and label horizon, plus the portfolio-level gross/net return and one-way turnover and the factor correlation matrix. With several label horizons each matures independently: a decision whose horizon has not matured is excluded for that horizon only and counted, and the horizons in order form the IC decay curve. It does not connect to a database or recompute factors. Fields are in the [CLI JSON contract](./cli_json.md#bot-tool-factor-analysis-json).
 
 ### Long/short attribution and large-pool output
 

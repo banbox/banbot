@@ -194,30 +194,40 @@ Compiled-in constants only; no database, file or network is touched.
 ```json
 {"version":1,"data":{
   "schema_version":1, "quantiles":5,
-  "strategies":[{"strategy_id":"momentum","evaluations":3,"columns":[{
+  "strategies":[{"strategy_id":"momentum","evaluations":3,"decisions":3,"columns":[{
     "column":"momentum","mean_coverage":1,
     "top_quantile_turnover":{"mean":0,"series":[{"decision_time":200,"value":0}]},
     "mean_rank_autocorrelation":1,
-    "labels":[{"label":"r10","sections":3,"mean_ic":1,"mean_rank_ic":1,"ic_ir":null,"rank_ic_ir":null,
+    "labels":[{"label":"r10","horizon_ms":10,"sections":3,"matured_sections":3,"unmatured_sections":0,
+      "mean_long_short":0.08,"long_short_ir":null,
+      "mean_ic":1,"mean_rank_ic":1,"ic_ir":null,"rank_ic_ir":null,
       "quantile_means":[0.015,0.035,0.055,0.075,0.095],
       "series":[{"decision_time":100,"as_of":110,"pairs":10,"ic":1,"rank_ic":1,
-        "quantile_returns":[0.015,0.035,0.055,0.075,0.095],"monotonicity":1}]}]}]}]}}
+        "quantile_returns":[0.015,0.035,0.055,0.075,0.095],"long_short":0.08,"monotonicity":1}]}]}],
+    "portfolio":[{"label":"r10","horizon_ms":10,"kind":"executable-return","mean_gross":0.0425,"mean_net":0.04175,
+      "mean_one_way_turnover":0.375,
+      "series":[{"decision_time":100,"as_of":115,"gross":0.045,"net":0.044,"one_way_turnover":0.5,"costs":0.001}]}],
+    "correlations":{"columns":["momentum","value"],"matrix":[[1,-0.09],[-0.09,1]],"sections":[[3,3],[3,3]]}}]}}
 ```
 
 | Field | Meaning |
 | --- | --- |
 | `quantiles` | Number of quantiles, currently always 5 (quintiles) |
-| `strategies[].strategy_id`, `evaluations` | Strategy id; number of evaluated cross sections |
+| `strategies[].strategy_id`, `evaluations`, `decisions` | Strategy id; number of evaluation events (one per decision and matured horizon); number of distinct decision times among them |
 | `columns[].column` | Factor column (a plan output, or the combined `score`) |
 | `mean_coverage` | Mean share of the evaluation universe with a valid factor value, 0-1 |
 | `top_quantile_turnover` | Turnover of the top quantile (highest 20% of factor values) between consecutive decisions: `0` same members, `1` all replaced; `series` starts at the second decision, `mean` is `null` without a previous decision |
 | `mean_rank_autocorrelation` | Mean correlation of the factor ranks of consecutive decisions; `null` when none |
-| `labels[].label`, `sections` | Label (return horizon) name; number of valid IC sections |
+| `labels[].label`, `horizon_ms` | Label (return horizon) name; the horizon in milliseconds (0 for older events that did not record it). The `labels` of one factor column are ordered by horizon then name, so their `mean_ic` values are the IC decay curve |
+| `sections`, `matured_sections`, `unmatured_sections` | Number of valid IC sections; decisions whose label of this horizon matured and was evaluated; decisions the strategy evaluated for another horizon but whose label of this horizon has not matured. An unmatured cross section is excluded for that horizon only and never fails the artifact |
+| `mean_long_short`, `long_short_ir` | Mean of the long-short series (mean label return of the highest quantile minus the lowest), and mean over standard deviation (same rule as `ic_ir`) |
 | `mean_ic`, `mean_rank_ic`, `ic_ir`, `rank_ic_ir` | Mean IC and rank IC, and mean over standard deviation (needs at least 2 sections and a nonzero variance, else `null`) |
 | `quantile_means` | Length 5: mean over sections of each quantile's label return; item 1 is the quantile of the lowest factor values |
-| `series[]` | Per decision time: `decision_time`, `as_of` (when the label matured and became visible), `pairs` (instruments with both a valid factor value and label), `ic`, `rank_ic`, `quantile_returns` (length 5), `monotonicity` (correlation of the quantile returns with the quantile index) |
+| `portfolio[]` | Portfolio level (realized return of the target weights per label horizon): `label`, `horizon_ms`, `kind` (`executable-return` or `close-to-close`; the latter is a statistical return, not an executable one), `mean_gross`, `mean_net` (after costs), `mean_one_way_turnover`, `series[]` (`decision_time as_of gross net one_way_turnover costs`; `gross`/`net` are `null` when a nonzero position had no matured visible label). A label that never had a position (no target weights) is omitted, so a run without a portfolio gives an empty array |
+| `correlations` | Mean over decisions of the cross-sectional (Pearson) correlation between factor columns: `columns[]` and the same-ordered `matrix[i][j]` (diagonal 1, `null` without any valid section) and `sections[i][j]` (decisions in the mean) |
+| `series[]` | Per decision time: `decision_time`, `as_of` (when the label matured and became visible), `pairs` (instruments with both a valid factor value and label), `ic`, `rank_ic`, `quantile_returns` (length 5), `long_short` (highest minus lowest quantile, `null` when either is missing), `monotonicity` (correlation of the quantile returns with the quantile index) |
 
-Unavailable numbers (too few samples, a constant column) are `null`, never 0. A decision whose label has not matured has no section. Sections of overlapping labels (horizon longer than the decision interval) are not independent samples, so `ic_ir` is not a significance claim. Portfolio-level turnover and costs are in `Performance` of the `evaluation` event and not part of this output.
+Unavailable numbers (too few samples, a constant column) are `null`, never 0. A decision whose label has not matured has no section for that horizon (counted in `unmatured_sections`); horizons mature independently. Sections of overlapping labels (horizon longer than the decision interval) are not independent samples, so `ic_ir` is not a significance claim. Added fields do not bump `schema_version`.
 
 ## Catalog and coverage queries
 

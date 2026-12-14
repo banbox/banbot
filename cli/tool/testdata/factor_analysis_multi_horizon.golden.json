@@ -1,0 +1,437 @@
+{
+  "quantiles": 5,
+  "schema_version": 1,
+  "strategies": [
+    {
+      "columns": [
+        {
+          "column": "momentum",
+          "labels": [
+            {
+              "horizon_ms": 10,
+              "ic_ir": null,
+              "label": "r10",
+              "long_short_ir": null,
+              "matured_sections": 4,
+              "mean_ic": 1,
+              "mean_long_short": 0.08,
+              "mean_rank_ic": 1,
+              "quantile_means": [
+                0.015,
+                0.035,
+                0.055,
+                0.075,
+                0.095
+              ],
+              "rank_ic_ir": null,
+              "sections": 4,
+              "series": [
+                {
+                  "as_of": 115,
+                  "decision_time": 100,
+                  "ic": 1,
+                  "long_short": 0.08,
+                  "monotonicity": 1,
+                  "pairs": 10,
+                  "quantile_returns": [
+                    0.015,
+                    0.035,
+                    0.055,
+                    0.075,
+                    0.095
+                  ],
+                  "rank_ic": 1
+                },
+                {
+                  "as_of": 215,
+                  "decision_time": 200,
+                  "ic": 1,
+                  "long_short": 0.08,
+                  "monotonicity": 1,
+                  "pairs": 10,
+                  "quantile_returns": [
+                    0.015,
+                    0.035,
+                    0.055,
+                    0.075,
+                    0.095
+                  ],
+                  "rank_ic": 1
+                },
+                {
+                  "as_of": 315,
+                  "decision_time": 300,
+                  "ic": 1,
+                  "long_short": 0.08,
+                  "monotonicity": 1,
+                  "pairs": 10,
+                  "quantile_returns": [
+                    0.015,
+                    0.035,
+                    0.055,
+                    0.075,
+                    0.095
+                  ],
+                  "rank_ic": 1
+                },
+                {
+                  "as_of": 415,
+                  "decision_time": 400,
+                  "ic": 1,
+                  "long_short": 0.08,
+                  "monotonicity": 1,
+                  "pairs": 10,
+                  "quantile_returns": [
+                    0.015,
+                    0.035,
+                    0.055,
+                    0.075,
+                    0.095
+                  ],
+                  "rank_ic": 1
+                }
+              ],
+              "unmatured_sections": 0
+            },
+            {
+              "horizon_ms": 150,
+              "ic_ir": null,
+              "label": "r150",
+              "long_short_ir": null,
+              "matured_sections": 2,
+              "mean_ic": -1,
+              "mean_long_short": -0.08,
+              "mean_rank_ic": -1,
+              "quantile_means": [
+                0.185,
+                0.165,
+                0.145,
+                0.125,
+                0.105
+              ],
+              "rank_ic_ir": null,
+              "sections": 2,
+              "series": [
+                {
+                  "as_of": 255,
+                  "decision_time": 100,
+                  "ic": -1,
+                  "long_short": -0.08,
+                  "monotonicity": -1,
+                  "pairs": 10,
+                  "quantile_returns": [
+                    0.185,
+                    0.165,
+                    0.145,
+                    0.125,
+                    0.105
+                  ],
+                  "rank_ic": -1
+                },
+                {
+                  "as_of": 355,
+                  "decision_time": 200,
+                  "ic": -1,
+                  "long_short": -0.08,
+                  "monotonicity": -1,
+                  "pairs": 10,
+                  "quantile_returns": [
+                    0.185,
+                    0.165,
+                    0.145,
+                    0.125,
+                    0.105
+                  ],
+                  "rank_ic": -1
+                }
+              ],
+              "unmatured_sections": 2
+            }
+          ],
+          "mean_coverage": 1,
+          "mean_rank_autocorrelation": 1,
+          "top_quantile_turnover": {
+            "mean": 0,
+            "series": [
+              {
+                "decision_time": 200,
+                "value": 0
+              },
+              {
+                "decision_time": 300,
+                "value": 0
+              },
+              {
+                "decision_time": 400,
+                "value": 0
+              }
+            ]
+          }
+        },
+        {
+          "column": "value",
+          "labels": [
+            {
+              "horizon_ms": 10,
+              "ic_ir": -0.40920008,
+              "label": "r10",
+              "long_short_ir": -0.367015892,
+              "matured_sections": 4,
+              "mean_ic": -0.09176062,
+              "mean_long_short": -0.01125,
+              "mean_rank_ic": -0.109090909,
+              "quantile_means": [
+                0.06,
+                0.05375,
+                0.05875,
+                0.05375,
+                0.04875
+              ],
+              "rank_ic_ir": -0.486901603,
+              "sections": 4,
+              "series": [
+                {
+                  "as_of": 115,
+                  "decision_time": 100,
+                  "ic": -0.2,
+                  "long_short": -0.02,
+                  "monotonicity": -1,
+                  "pairs": 10,
+                  "quantile_returns": [
+                    0.065,
+                    0.06,
+                    0.055,
+                    0.05,
+                    0.045
+                  ],
+                  "rank_ic": -0.2
+                },
+                {
+                  "as_of": 215,
+                  "decision_time": 200,
+                  "ic": 0.125988158,
+                  "long_short": 0.02,
+                  "monotonicity": 0.186052102,
+                  "pairs": 10,
+                  "quantile_returns": [
+                    0.055,
+                    0.035,
+                    0.085,
+                    0.025,
+                    0.075
+                  ],
+                  "rank_ic": 0.103030303
+                },
+                {
+                  "as_of": 315,
+                  "decision_time": 300,
+                  "ic": 0.060522753,
+                  "long_short": 0.005,
+                  "monotonicity": 0,
+                  "pairs": 10,
+                  "quantile_returns": [
+                    0.045,
+                    0.065,
+                    0.06,
+                    0.055,
+                    0.05
+                  ],
+                  "rank_ic": 0.042424242
+                },
+                {
+                  "as_of": 415,
+                  "decision_time": 400,
+                  "ic": -0.353553391,
+                  "long_short": -0.05,
+                  "monotonicity": -0.434121571,
+                  "pairs": 10,
+                  "quantile_returns": [
+                    0.075,
+                    0.055,
+                    0.035,
+                    0.085,
+                    0.025
+                  ],
+                  "rank_ic": -0.381818182
+                }
+              ],
+              "unmatured_sections": 0
+            },
+            {
+              "horizon_ms": 150,
+              "ic_ir": 0.16054042,
+              "label": "r150",
+              "long_short_ir": -0,
+              "matured_sections": 2,
+              "mean_ic": 0.037005921,
+              "mean_long_short": -0,
+              "mean_rank_ic": 0.048484848,
+              "quantile_means": [
+                0.14,
+                0.1525,
+                0.13,
+                0.1625,
+                0.14
+              ],
+              "rank_ic_ir": 0.22627417,
+              "sections": 2,
+              "series": [
+                {
+                  "as_of": 255,
+                  "decision_time": 100,
+                  "ic": 0.2,
+                  "long_short": 0.02,
+                  "monotonicity": 1,
+                  "pairs": 10,
+                  "quantile_returns": [
+                    0.135,
+                    0.14,
+                    0.145,
+                    0.15,
+                    0.155
+                  ],
+                  "rank_ic": 0.2
+                },
+                {
+                  "as_of": 355,
+                  "decision_time": 200,
+                  "ic": -0.125988158,
+                  "long_short": -0.02,
+                  "monotonicity": -0.186052102,
+                  "pairs": 10,
+                  "quantile_returns": [
+                    0.145,
+                    0.165,
+                    0.115,
+                    0.175,
+                    0.125
+                  ],
+                  "rank_ic": -0.103030303
+                }
+              ],
+              "unmatured_sections": 2
+            }
+          ],
+          "mean_coverage": 1,
+          "mean_rank_autocorrelation": 0.454545455,
+          "top_quantile_turnover": {
+            "mean": 0.5,
+            "series": [
+              {
+                "decision_time": 200,
+                "value": 0.5
+              },
+              {
+                "decision_time": 300,
+                "value": 0.5
+              },
+              {
+                "decision_time": 400,
+                "value": 0.5
+              }
+            ]
+          }
+        }
+      ],
+      "correlations": {
+        "columns": [
+          "momentum",
+          "value"
+        ],
+        "matrix": [
+          [
+            1,
+            -0.09176062
+          ],
+          [
+            -0.09176062,
+            1
+          ]
+        ],
+        "sections": [
+          [
+            4,
+            4
+          ],
+          [
+            4,
+            4
+          ]
+        ]
+      },
+      "decisions": 4,
+      "evaluations": 6,
+      "portfolio": [
+        {
+          "horizon_ms": 10,
+          "kind": "executable-return",
+          "label": "r10",
+          "mean_gross": 0.0425,
+          "mean_net": 0.04175,
+          "mean_one_way_turnover": 0.375,
+          "series": [
+            {
+              "as_of": 115,
+              "costs": 0.001,
+              "decision_time": 100,
+              "gross": 0.045,
+              "net": 0.044,
+              "one_way_turnover": 0.5
+            },
+            {
+              "as_of": 215,
+              "costs": 0,
+              "decision_time": 200,
+              "gross": 0.045,
+              "net": 0.045,
+              "one_way_turnover": 0
+            },
+            {
+              "as_of": 315,
+              "costs": 0,
+              "decision_time": 300,
+              "gross": 0.045,
+              "net": 0.045,
+              "one_way_turnover": 0
+            },
+            {
+              "as_of": 415,
+              "costs": 0.002,
+              "decision_time": 400,
+              "gross": 0.035,
+              "net": 0.033,
+              "one_way_turnover": 1
+            }
+          ]
+        },
+        {
+          "horizon_ms": 150,
+          "kind": "executable-return",
+          "label": "r150",
+          "mean_gross": -0.045,
+          "mean_net": -0.0455,
+          "mean_one_way_turnover": 0.25,
+          "series": [
+            {
+              "as_of": 255,
+              "costs": 0.001,
+              "decision_time": 100,
+              "gross": -0.045,
+              "net": -0.046,
+              "one_way_turnover": 0.5
+            },
+            {
+              "as_of": 355,
+              "costs": 0,
+              "decision_time": 200,
+              "gross": -0.045,
+              "net": -0.045,
+              "one_way_turnover": 0
+            }
+          ]
+        }
+      ],
+      "strategy_id": "multi"
+    }
+  ]
+}
