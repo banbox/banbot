@@ -2,7 +2,6 @@ package engine
 
 import (
 	"cmp"
-	"encoding/binary"
 	"slices"
 	"sort"
 	"strconv"
@@ -22,28 +21,6 @@ type BatchState struct {
 	hasSeed atomic.Bool
 	// symOrder caches the bt_bar_order of the first valid task while a seed is pinned: 0 unknown, 1 hash, 2 symbol
 	symOrder atomic.Int32
-}
-
-// BarPriority returns the neutral, reproducible priority of a symbol within one bar time:
-// 64-bit FNV-1a over (seed, barMS, symbol) with a final avalanche mix. Lower value runs first.
-func BarPriority(barMS int64, symbol string, seed uint64) uint64 {
-	const offset, prime = 14695981039346656037, 1099511628211
-	h := uint64(offset)
-	var buf [16]byte
-	binary.LittleEndian.PutUint64(buf[:8], seed)
-	binary.LittleEndian.PutUint64(buf[8:], uint64(barMS))
-	for _, c := range buf {
-		h ^= uint64(c)
-		h *= prime
-	}
-	for i := 0; i < len(symbol); i++ {
-		h ^= uint64(symbol[i])
-		h *= prime
-	}
-	h ^= h >> 33
-	h *= 0xff51afd7ed558ccd
-	h ^= h >> 33
-	return h
 }
 
 // SetBarOrderSeed pins an explicit neutral bar-order hash seed on this BatchState.
@@ -417,7 +394,7 @@ func sortedBatchJobKeysWithSeed(tasks *strat.BatchMap, seed uint64) []string {
 	for key, task := range tasks.Map {
 		ordered = append(ordered, batchKeyedPriority{
 			key:  key,
-			prio: BarPriority(barMS, batchTaskSymbol(key, task), seed),
+			prio: strat.BarPriority(barMS, batchTaskSymbol(key, task), seed),
 		})
 	}
 	slices.SortFunc(ordered, func(a, b batchKeyedPriority) int {

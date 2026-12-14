@@ -16,6 +16,8 @@ const (
 	ormPath      = "github.com/banbox/banbot/orm"
 	utilsPath    = "github.com/banbox/banbot/utils"
 	exgPath      = "github.com/banbox/banbot/exg"
+	entryPath    = "github.com/banbox/banbot/entry"
+	cliPath      = "github.com/banbox/banbot/cli"
 
 	// RulePackageMoves rewrites package-level identifiers that moved to another package or became a call.
 	RulePackageMoves = "package-moves"
@@ -127,6 +129,11 @@ func (p *pass) packageSelector(x *ast.SelectorExpr, parent ast.Node, stack []ast
 	case exgPath:
 		p.skip(RuleManualSite, x.Pos(), "exg."+name+": the process-wide exchange is gone: use s.Ins and s.Facts().Rules() for market facts")
 		return true
+	case entryPath:
+		if name == "RunCmd" {
+			p.moveTo(x, "cli", cliPath, entryPath)
+			return true
+		}
 	case bizPath:
 		if name == "ProcessJobOrders" {
 			p.moveTo(x, "orders", ordersPath, bizPath)

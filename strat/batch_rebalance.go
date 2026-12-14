@@ -1,11 +1,10 @@
-package engine
+package strat
 
 import (
 	"cmp"
+	"encoding/binary"
 	"math"
 	"slices"
-
-	"github.com/banbox/banbot/strat"
 
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm/ormo"
@@ -93,7 +92,7 @@ type BatchRebalanceResult struct {
 }
 
 type pendingBatchOpen struct {
-	job          *strat.StratJob
+	job          *StratJob
 	symbol       string
 	short        bool
 	scaleIn      bool
@@ -113,7 +112,7 @@ type pendingBatchOpen struct {
 //  2. Pass 2 opens new legs and scales into underweight legs (|target| > |cur| + DriftThreshold)
 //     in descending LegalCost order (tie-broken by neutral BarPriority then symbol), silently
 //     leaving dust orders to the rule set (below_lot / below_min_notional rejections).
-func RebalanceBatchWeights(jobs []*strat.StratJob, targetWeights map[int32]float64, opts BatchRebalanceOpts) BatchRebalanceResult {
+func RebalanceBatchWeights(jobs []*StratJob, targetWeights map[int32]float64, opts BatchRebalanceOpts) BatchRebalanceResult {
 	rb := rebalancer{opts: opts, tag: opts.Tag, drift: normalizeRebalanceDrift(opts.DriftThreshold)}
 	if rb.tag == "" {
 		rb.tag = DefaultBatchRebalanceTag
@@ -145,7 +144,7 @@ func RebalanceBatchWeights(jobs []*strat.StratJob, targetWeights map[int32]float
 	// Pass 1: full closes, opposite-side reversal closes, and same-side partial reductions.
 	seen := make(map[int32]struct{}, len(jobs))
 	for _, job := range jobs {
-		if job == nil || job.Ins == nil || job.Ins.Symbol == "" || Of(job).IsWarmUpState() {
+		if job == nil || job.Ins == nil || job.Ins.Symbol == "" || job.IsWarmUp() {
 			continue
 		}
 		if _, dup := seen[job.Ins.ID]; dup {
@@ -193,10 +192,10 @@ func rebalanceRawGross(targetWeights map[int32]float64) float64 {
 }
 
 // rebalanceEquity returns the equity of the first valid job; warm reports a warm-up job that stops the rebalance.
-func rebalanceEquity(jobs []*strat.StratJob) (equity float64, warm bool) {
+func rebalanceEquity(jobs []*StratJob) (equity float64, warm bool) {
 	for _, job := range jobs {
 		if job != nil && job.Ins != nil && job.Ins.Symbol != "" {
-			if Of(job).IsWarmUpState() {
+			if job.IsWarmUp() {
 				return 0, true
 			}
 			return job.Wallet().Equity(), false
@@ -219,7 +218,7 @@ func (rb *rebalancer) targetWeight(targetWeights map[int32]float64, sid int32) f
 
 // pass1 reconciles one job: flat targets close everything, otherwise the opposite leg is closed and the
 // same-side leg is reduced, queued for scale-in, or opened in pass 2.
-func (rb *rebalancer) pass1(job *strat.StratJob, targetW float64) {
+func (rb *rebalancer) pass1(job *StratJob, targetW float64) {
 	sym := job.Ins.Symbol
 	longOrders := job.Orders().List(core.OdDirtLong)
 	shortOrders := job.Orders().List(core.OdDirtShort)
@@ -285,8 +284,8 @@ func (rb *rebalancer) pass1(job *strat.StratJob, targetW float64) {
 }
 
 // closeAll closes both legs of a job whose target is flat.
-func (rb *rebalancer) closeAll(job *strat.StratJob, short bool, netPrevWeight float64) {
-	err := Of(job).SubmitExit(&strat.ExitReq{Tag: rb.tag, Dirt: core.OdDirtBoth})
+func (rb *rebalancer) closeAll(job *StratJob, short bool, netPrevWeight float64) {
+	err := job.submitExit(&ExitReq{Tag: rb.tag, Dirt: core.OdDirtBoth})
 	if err != nil {
 		rb.res.ErrorCount++
 	} else {
@@ -306,12 +305,12 @@ func (rb *rebalancer) closeAll(job *strat.StratJob, short bool, netPrevWeight fl
 
 // closeOpposite closes the leg opposite to the target side (a reversal when no same-side leg exists).
 // side is the target side sign (+1 long, -1 short); the closed leg carries the opposite sign.
-func (rb *rebalancer) closeOpposite(job *strat.StratJob, wantShort bool, side, oppWeight, targetW float64, reversal bool) {
+func (rb *rebalancer) closeOpposite(job *StratJob, wantShort bool, side, oppWeight, targetW float64, reversal bool) {
 	dirt := core.OdDirtShort
 	if wantShort {
 		dirt = core.OdDirtLong
 	}
-	err := Of(job).SubmitExit(&strat.ExitReq{Tag: rb.tag, Dirt: dirt})
+	err := job.submitExit(&ExitReq{Tag: rb.tag, Dirt: dirt})
 	if err != nil {
 		rb.res.ErrorCount++
 	} else {
@@ -333,13 +332,13 @@ func (rb *rebalancer) closeOpposite(job *strat.StratJob, wantShort bool, side, o
 }
 
 // reduce partially closes an overweight same-side leg; diff is the negative |target| - |cur| distance.
-func (rb *rebalancer) reduce(job *strat.StratJob, wantShort bool, side, sameWeight, targetW, diff float64) {
+func (rb *rebalancer) reduce(job *StratJob, wantShort bool, side, sameWeight, targetW, diff float64) {
 	dirt := core.OdDirtLong
 	if wantShort {
 		dirt = core.OdDirtShort
 	}
 	exitRate := clampExitRate((-diff) / sameWeight)
-	err := Of(job).SubmitExit(&strat.ExitReq{Tag: rb.tag, Dirt: dirt, ExitRate: exitRate})
+	err := job.submitExit(&ExitReq{Tag: rb.tag, Dirt: dirt, ExitRate: exitRate})
 	if err != nil {
 		rb.res.ErrorCount++
 	} else {
@@ -383,7 +382,7 @@ func (rb *rebalancer) pass2() {
 
 func (rb *rebalancer) open(item pendingBatchOpen) {
 	req := buildRebalanceEnterReq(item.job, rb.tag, item.short, item.legalCost, rb.opts)
-	err := Of(item.job).SubmitEnter(req)
+	err := item.job.submitEnter(req)
 	kind := RebalanceActionOpen
 	if item.scaleIn {
 		kind = RebalanceActionScaleIn
@@ -416,7 +415,7 @@ func (rb *rebalancer) open(item pendingBatchOpen) {
 //
 // It evaluates ta.NATR unconditionally across every job in jobs on each call so incremental banta
 // series caches stay aligned even when a symbol's signal is 0 on intermediate bars.
-func InverseVolWeights(jobs []*strat.StratJob, signals map[int32]float64, atrPeriod int, targetGross float64) map[int32]float64 {
+func InverseVolWeights(jobs []*StratJob, signals map[int32]float64, atrPeriod int, targetGross float64) map[int32]float64 {
 	weights := make(map[int32]float64)
 	if len(jobs) == 0 {
 		return weights
@@ -518,7 +517,7 @@ func jobCurrentNATR(env *ta.BarEnv, atrPeriod int) float64 {
 	return vals[len(vals)-1]
 }
 
-func batchJobsBarMSAndSeed(jobs []*strat.StratJob) (int64, uint64, bool) {
+func batchJobsBarMSAndSeed(jobs []*StratJob) (int64, uint64, bool) {
 	var barMS int64
 	var seed uint64
 	var symbolOrder bool
@@ -534,7 +533,7 @@ func batchJobsBarMSAndSeed(jobs []*strat.StratJob) (int64, uint64, bool) {
 				barMS = job.Env.TimeStart
 			}
 		}
-		if last := Of(job).LastBarEndMS(); last > barMS {
+		if last := (JobEngine{job}).LastBarEndMS(); last > barMS {
 			barMS = last
 		}
 		if !resolvedSeed && job.Strat != nil {
@@ -547,13 +546,13 @@ func batchJobsBarMSAndSeed(jobs []*strat.StratJob) (int64, uint64, bool) {
 	return barMS, seed, symbolOrder
 }
 
-func jobMarkPrice(job *strat.StratJob) float64 {
+func jobMarkPrice(job *StratJob) float64 {
 	if job == nil {
 		return 0
 	}
-	if !Of(job).IsWarmUpState() && job.Ins != nil && job.Ins.Symbol != "" {
-		if Of(job).Eng().Runtime().Prices != nil {
-			if px := Of(job).Eng().CurrentPrice(""); isFinitePositive(px) {
+	if !job.IsWarmUp() && job.Ins != nil && job.Ins.Symbol != "" {
+		if job.runtime().Prices != nil {
+			if px := job.currentPrice(""); isFinitePositive(px) {
 				return px
 			}
 		}
@@ -566,7 +565,7 @@ func jobMarkPrice(job *strat.StratJob) float64 {
 	return 0
 }
 
-func jobEntryRefPrice(job *strat.StratJob, short bool) float64 {
+func jobEntryRefPrice(job *StratJob, short bool) float64 {
 	if job == nil {
 		return 0
 	}
@@ -574,9 +573,9 @@ func jobEntryRefPrice(job *strat.StratJob, short bool) float64 {
 	if short {
 		odSide = banexg.OdSideSell
 	}
-	if !Of(job).IsWarmUpState() && job.Ins != nil && job.Ins.Symbol != "" {
-		if Of(job).Eng().Runtime().Core != nil {
-			if px := Of(job).Eng().CurrentPrice(odSide); isFinitePositive(px) {
+	if !job.IsWarmUp() && job.Ins != nil && job.Ins.Symbol != "" {
+		if job.runtime().Core != nil {
+			if px := job.currentPrice(odSide); isFinitePositive(px) {
 				return px
 			}
 		}
@@ -589,7 +588,7 @@ func jobEntryRefPrice(job *strat.StratJob, short bool) float64 {
 	return 0
 }
 
-func calcJobOrdersNotional(job *strat.StratJob, orders []*ormo.InOutOrder, _ bool) float64 {
+func calcJobOrdersNotional(job *StratJob, orders []*ormo.InOutOrder, _ bool) float64 {
 	if len(orders) == 0 {
 		return 0
 	}
@@ -636,8 +635,8 @@ func clampExitRate(rate float64) float64 {
 	return rate
 }
 
-func buildRebalanceEnterReq(job *strat.StratJob, tag string, short bool, legalCost float64, opts BatchRebalanceOpts) *strat.EnterReq {
-	req := &strat.EnterReq{
+func buildRebalanceEnterReq(job *StratJob, tag string, short bool, legalCost float64, opts BatchRebalanceOpts) *EnterReq {
+	req := &EnterReq{
 		Tag:       tag,
 		Short:     short,
 		LegalCost: legalCost,
@@ -664,4 +663,26 @@ func buildRebalanceEnterReq(job *strat.StratJob, tag string, short bool, legalCo
 		req.TakeProfitVal = refPrice * tpRate
 	}
 	return req
+}
+
+// BarPriority returns the neutral, reproducible priority of a symbol within one bar time:
+// 64-bit FNV-1a over (seed, barMS, symbol) with a final avalanche mix. Lower value runs first.
+func BarPriority(barMS int64, symbol string, seed uint64) uint64 {
+	const offset, prime = 14695981039346656037, 1099511628211
+	h := uint64(offset)
+	var buf [16]byte
+	binary.LittleEndian.PutUint64(buf[:8], seed)
+	binary.LittleEndian.PutUint64(buf[8:], uint64(barMS))
+	for _, c := range buf {
+		h ^= uint64(c)
+		h *= prime
+	}
+	for i := 0; i < len(symbol); i++ {
+		h ^= uint64(symbol[i])
+		h *= prime
+	}
+	h ^= h >> 33
+	h *= 0xff51afd7ed558ccd
+	h ^= h >> 33
+	return h
 }

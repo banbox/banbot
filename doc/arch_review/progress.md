@@ -356,3 +356,9 @@
 | 任务 | 内容 | 请求编号 | 状态 | 备注 |
 |---|---|---|---|---|
 | W18-MIGRATE | `tool migrate-strategy` 逐文件容错（解析失败的文件进报告 `failed` 并跳过，退出码 1）；迁移表新增第 4 步（`btime`→`calendar`、`biz.ProcessJobOrders`→`orders`、已拆散 `utils`、`StratMake`、`DataSub.ExSymbol`、`s.Symbol`→`s.Ins`、`Short: expr` 提升方向变量、`Dirt: d` 变量）与逐处报告的 `manual` 行（已移除全局量、`s.Entrys` 等）；77 个 bansite 真实旧策略语料回归：可编译 22→36（第二轮：`Orders().PendingEntries/PendingExits`）（`corpusCompileFloor`），其余为 `manual` 站点或夹具自身缺陷；`bt-opt` 无 `--out` 是 932ec935 之前就有的有意设计（输出目录由数据目录与参数哈希推导），已在 roll_btopt 写明替代做法 | 7、19 | 完成 | 分支 refactor/w18-migrate；`len(s.Entrys/Exits)` 机械改写为新增的 `Orders().PendingEntries/PendingExits` |
+
+## 第 19 波（bansite 探测 f4f66a1b）
+
+| 任务 | 内容 | 状态 | 备注 |
+|---|---|---|---|
+| W19-SDKDOC | 迁移器：`entry.RunCmd`→`cli.RunCmd`（只导入 `entry` 的 `main.go` 也处理）、`SetData`/`InitBar` 改写为 `engine.Of(s).Eng().X`（原目标 `engine.Job` 上不存在）、`RebalanceBatchWeights`/`InverseVolWeights` 不再指向 `engine`；新增 `targets_test.go`（每个可写出的导入路径是存在的包、每个 `pkg.Symbol` 与 facet/引擎方法目标存在）；语料 36/77，`corpusCompileFloor` 29→36。调仓辅助（`RebalanceBatchWeights`/`InverseVolWeights`/`BatchRebalance*`/`BarPriority`）从 `strat/engine` 移到 `strat`（SDK 稳定面），`strat/engine` 仍是引擎内部包。稳定 import 集合扩到 `core`（超参分布）、`market/calendar`、`factor/research`（收窄名单）、日志 `banexg/log`+`zap`、类型用包 `orm/ormo/fin/catalog`、`banexg`、`errs`；新增守卫 `sdk_import_docs_test.go`（示例、kb 与 bandoc 策略文档的 import 都在集合内，bandoc 表与守卫一致）。 | 完成 | `bandoc/*/api/factor.md` 的 `entry.RunCmd` 改为 `cli.RunCmd`；`probe` 报告中的 `banbot/calendar` 路径在迁移器里不存在（`calendarPath` 一直是 `market/calendar`），已用测试固定 |

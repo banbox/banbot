@@ -21,8 +21,9 @@
 | `s.Orders().Close(&strat.ExitReq{Tag: "y", Dirt: core.OdDirtLong})` | `s.Exit(strat.Tag("y"), strat.OnSide(strat.Long))` |
 | `s.OpeningRange(a, n)`、`SessionRange`、`PrevDayOHLC`、`PrevNDaysStats`、`DualThrustBands`、`RBreakerLevels(By)` | `kit.OpeningRange(s, a, n)` 等（`github.com/banbox/banbot/strat/kit`） |
 | `s.MinutesSinceOpen()` / `s.MinutesToClose()` | `kit.MinutesSinceOpen(s)` / `kit.MinutesToClose(s)` |
-| `s.SetData`、`s.InitBar`、`s.BeginOrderProcessing` 等引擎方法 | `engine.Of(s).…`（只给 biz/runtime/opt；`engine.Of(s).Eng()` 背后的内核只有本模块可达，策略不应调用） |
-| `strat.State`、`strat.NewState`、`strat.NewBatchState`、`strat.FinalizePairRotation`、`strat.CheckPolicy`、`strat.DataJobs`、`(*TradeStrat).UpdatePairs`、`strat.RebalanceBatchWeights`、`strat.BatchRebalanceOpts`、`strat.BatchRebalanceResult`、`strat.InverseVolWeights` | `engine.State`、`engine.NewState`、`engine.NewBatchState`、`engine.FinalizePairRotation`、`engine.CheckPolicy`、`engine.DataJobs`、`engine.UpdatePairs(stgy, req)`、`engine.RebalanceBatchWeights` 及另外三个（目标权重的键是 sid，`map[int32]float64`）（`github.com/banbox/banbot/strat/engine`） |
+| `s.SetData`、`s.InitBar`、`s.BeginOrderProcessing` 等引擎方法 | `engine.Of(s).…`（`SetData`、`InitBar` 在内核上：`engine.Of(s).Eng().SetData(evt)`）（只给 biz/runtime/opt；`engine.Of(s).Eng()` 背后的内核只有本模块可达，策略不应调用） |
+| `strat.State`、`strat.NewState`、`strat.NewBatchState`、`strat.FinalizePairRotation`、`strat.CheckPolicy`、`strat.DataJobs`、`(*TradeStrat).UpdatePairs` | `engine.State`、`engine.NewState`、`engine.NewBatchState`、`engine.FinalizePairRotation`、`engine.CheckPolicy`、`engine.DataJobs`、`engine.UpdatePairs(stgy, req)`（`github.com/banbox/banbot/strat/engine`） |
+| `strat.RebalanceBatchWeights(jobs, targets, opts)` / `strat.InverseVolWeights(...)`（键为品种名的 `map[string]float64`） | manual: 两个辅助函数仍在 `strat`（同名，`strat.BatchRebalanceOpts`、`strat.BatchRebalanceResult`）；权重与信号的键改为 sid（`job.Ins.ID`，`map[int32]float64`），碎单阈值为 `BatchRebalanceOpts.MinCost` |
 | `s.BarHistory()`、`s.Local(key, mk)`、`s.JobKey()`、`s.LastBarEndMS()`、`s.OrderCounts()` | `strat.Bars(s)`、`strat.Local(s, key, mk)`（供 `strat/kit` 等 SDK 扩展包使用）；`engine.Of(s).JobKey()/LastBarEndMS()/OrderCounts()` |
 | `strat.ScriptHost`、`strat.NewScriptRegistrySource`、`state.SetScriptSource` | manual: `stratjs.Host`、`stratjs.NewRegistrySource`、`stratjs.SetSource(state, src)`（`github.com/banbox/banbot/script/stratjs`，先调用 `stratjs.Register()`） |
 | `strat.ListStrats` / `NewListStratsCommand` | manual: 命令行 `tool list-strats` 在 `cli/tool`；程序内用 `strat.SnapshotStrategyFactories()` |
@@ -177,6 +178,7 @@ SDK 拆分过程中搬走或消失的包级标识符。`tool migrate-strategy` �
 | `btime.MinutesOfDayUTC(ms)` | `calendar.MinutesIntoSession(ms, 0)` |
 | `btime.SessionNewYork`、`SessionLondon`、`SessionAsia`、`SessionUSCash`、`SessionCME`、`SessionUTC0`、`KillzoneAsia`、`KillzoneLondon`、`KillzoneNewYork`、`KillzoneLondonExit` | manual: `calendar.NamedSession("NewYork")` 返回 `(window, ok)`，或用上面的锚点分钟调用 `calendar.InUTCWindow(ms, startMin, endMin)` |
 | `biz.ProcessJobOrders(s)` | `orders.ProcessJobOrders(s)`（`github.com/banbox/banbot/biz/orders`） |
+| `entry.RunCmd()`（`main.go`） | `cli.RunCmd()`（`github.com/banbox/banbot/cli`） |
 | `utils.<Name>`，该符号属于已拆散的 `utils` 包且只有一个新归属 | `colls`、`stats`、`corr`、`fsx`、`textx`、`sysx`、`banio`、`cliui`、`mail`、`sched` 中的 `<pkg>.<Name>`（位于 `pkg/` 与 `notify/` 下；同名同签名） |
 | `utils.<Name>`，其他符号 | manual: 没有一一对应的替代（`ReadXlsx`、邮件与网络锁辅助、`Dec*Ratio*` 等已删除或重写） |
 | `exg.<Name>`（进程级交易所 `exg.Default`） | manual: 用 `s.Ins` 与 `s.Facts().Rules()` 取市场信息（最小价位、手数、精度）；策略无法访问交易所 |

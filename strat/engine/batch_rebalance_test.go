@@ -274,11 +274,11 @@ func (h *rebalanceTestHarness) sidWeights(jobs []*strat.StratJob, bySymbol map[s
 	return res
 }
 
-func (h *rebalanceTestHarness) rebalance(jobs []*strat.StratJob, targets map[string]float64, opts BatchRebalanceOpts) BatchRebalanceResult {
-	return RebalanceBatchWeights(jobs, h.sidWeights(jobs, targets), opts)
+func (h *rebalanceTestHarness) rebalance(jobs []*strat.StratJob, targets map[string]float64, opts strat.BatchRebalanceOpts) strat.BatchRebalanceResult {
+	return strat.RebalanceBatchWeights(jobs, h.sidWeights(jobs, targets), opts)
 }
 
-// inverseVol runs InverseVolWeights with symbol-keyed signals and returns symbol-keyed weights.
+// inverseVol runs strat.InverseVolWeights with symbol-keyed signals and returns symbol-keyed weights.
 func (h *rebalanceTestHarness) inverseVol(jobs []*strat.StratJob, signals map[string]float64, lookback int, targetGross float64) map[string]float64 {
 	var sigs map[int32]float64
 	if signals != nil {
@@ -289,7 +289,7 @@ func (h *rebalanceTestHarness) inverseVol(jobs []*strat.StratJob, signals map[st
 		names[job.Ins.ID] = job.Ins.Symbol
 	}
 	res := make(map[string]float64)
-	for sid, w := range InverseVolWeights(jobs, sigs, lookback, targetGross) {
+	for sid, w := range strat.InverseVolWeights(jobs, sigs, lookback, targetGross) {
 		res[names[sid]] = w
 	}
 	return res
@@ -389,14 +389,14 @@ func TestRebalanceBatchWeightsFullLifecycle(t *testing.T) {
 		{symbol: "XRP/USDT:USDT", price: 0.5, natr: 4.0},
 	})
 
-	// Step 1: Empty -> Initial portfolio construction + dust below BatchRebalanceOpts.MinCost ignored + descending LegalCost order.
+	// Step 1: Empty -> Initial portfolio construction + dust below strat.BatchRebalanceOpts.MinCost ignored + descending LegalCost order.
 	// BTC: +0.40 ($4,000), ETH: -0.25 ($2,500), SOL: +0.15 ($1,500), XRP: +0.0004 ($4.00 < MinCost 5.5 -> dust skip).
 	r1 := h.rebalance(h.jobs, map[string]float64{
 		"BTC/USDT:USDT": 0.40,
 		"ETH/USDT:USDT": -0.25,
 		"SOL/USDT:USDT": 0.15,
 		"XRP/USDT:USDT": 0.0004,
-	}, BatchRebalanceOpts{
+	}, strat.BatchRebalanceOpts{
 		StopLossRate:   0.05,
 		TakeProfitRate: 0.10,
 		CallbackPct:    1.5,
@@ -419,7 +419,7 @@ func TestRebalanceBatchWeightsFullLifecycle(t *testing.T) {
 
 	// Verify protective StopLoss / TakeProfit / CallbackPct / Leverage on queued EnterReq!
 	btcEntry := Of(h.jobsBySym["BTC/USDT:USDT"]).ExecutionSnapshot().Entrys[0]
-	if btcEntry.Tag != DefaultBatchRebalanceTag ||
+	if btcEntry.Tag != strat.DefaultBatchRebalanceTag ||
 		math.Abs(btcEntry.StopLoss-47_500) > 1e-6 ||
 		math.Abs(btcEntry.TakeProfit-55_000) > 1e-6 ||
 		btcEntry.CallbackPct != 1.5 ||
@@ -439,7 +439,7 @@ func TestRebalanceBatchWeightsFullLifecycle(t *testing.T) {
 		"BTC/USDT:USDT": 0.415,  // +0.015 < 0.02
 		"ETH/USDT:USDT": -0.235, // +0.015 < 0.02
 		"SOL/USDT:USDT": 0.140,  // -0.010 < 0.02
-	}, BatchRebalanceOpts{})
+	}, strat.BatchRebalanceOpts{})
 	if r2.SkippedDriftCount != 3 || len(r2.Actions) != 0 || r2.ErrorCount != 0 {
 		t.Fatalf("Step 2 expected all 3 within drift buffer, got skippedDrift=%d actions=%+v", r2.SkippedDriftCount, r2.Actions)
 	}
@@ -454,7 +454,7 @@ func TestRebalanceBatchWeightsFullLifecycle(t *testing.T) {
 		"ETH/USDT:USDT": 0.30,
 		"SOL/USDT:USDT": 0.00,
 		"XRP/USDT:USDT": 0.35,
-	}, BatchRebalanceOpts{Tag: "cta_reb"})
+	}, strat.BatchRebalanceOpts{Tag: "cta_reb"})
 
 	if r3.ClosedCount != 2 || r3.ReducedCount != 1 || r3.ReversedCount != 1 || r3.OpenedCount != 2 || r3.ErrorCount != 0 {
 		t.Fatalf("Step 3 summary mismatch: %+v", r3)
@@ -464,7 +464,7 @@ func TestRebalanceBatchWeightsFullLifecycle(t *testing.T) {
 	}
 	// First 3 actions MUST be Pass 1 exits (reduce/close), last 2 MUST be Pass 2 opens ordered XRP ($3500) -> ETH ($3000).
 	for i := 0; i < 3; i++ {
-		if r3.Actions[i].Kind != RebalanceActionClose && r3.Actions[i].Kind != RebalanceActionReduce {
+		if r3.Actions[i].Kind != strat.RebalanceActionClose && r3.Actions[i].Kind != strat.RebalanceActionReduce {
 			t.Fatalf("action[%d] = %+v, expected Pass 1 close/reduce before any open", i, r3.Actions[i])
 		}
 	}
@@ -487,19 +487,19 @@ func TestRebalanceBatchWeightsFullLifecycle(t *testing.T) {
 		"BTC/USDT:USDT": 0.45,
 		"ETH/USDT:USDT": 0.30, // unchanged -> drift skip
 		"XRP/USDT:USDT": -0.20,
-	}, BatchRebalanceOpts{})
+	}, strat.BatchRebalanceOpts{})
 	if r4.ClosedCount != 1 || r4.ReversedCount != 1 || r4.ScaledInCount != 1 || r4.OpenedCount != 1 || r4.SkippedDriftCount != 1 {
 		t.Fatalf("Step 4 summary mismatch: %+v", r4)
 	}
-	if r4.Actions[0].Symbol != "XRP/USDT:USDT" || r4.Actions[0].Kind != RebalanceActionClose ||
-		r4.Actions[1].Symbol != "BTC/USDT:USDT" || r4.Actions[1].Kind != RebalanceActionScaleIn || math.Abs(r4.Actions[1].LegalCost-2500) > 1e-9 ||
-		r4.Actions[2].Symbol != "XRP/USDT:USDT" || r4.Actions[2].Kind != RebalanceActionOpen || !r4.Actions[2].Short || math.Abs(r4.Actions[2].LegalCost-2000) > 1e-9 {
+	if r4.Actions[0].Symbol != "XRP/USDT:USDT" || r4.Actions[0].Kind != strat.RebalanceActionClose ||
+		r4.Actions[1].Symbol != "BTC/USDT:USDT" || r4.Actions[1].Kind != strat.RebalanceActionScaleIn || math.Abs(r4.Actions[1].LegalCost-2500) > 1e-9 ||
+		r4.Actions[2].Symbol != "XRP/USDT:USDT" || r4.Actions[2].Kind != strat.RebalanceActionOpen || !r4.Actions[2].Short || math.Abs(r4.Actions[2].LegalCost-2000) > 1e-9 {
 		t.Fatalf("Step 4 actions mismatch: %+v", r4.Actions)
 	}
 	h.applySimFills(t)
 
 	// Step 5: Flatten entire portfolio by passing empty map.
-	r5 := h.rebalance(h.jobs, nil, BatchRebalanceOpts{Tag: "flatten_all"})
+	r5 := h.rebalance(h.jobs, nil, strat.BatchRebalanceOpts{Tag: "flatten_all"})
 	if r5.ClosedCount != 3 || r5.OpenedCount != 0 || r5.ErrorCount != 0 {
 		t.Fatalf("Step 5 flatten mismatch: %+v", r5)
 	}
@@ -524,7 +524,7 @@ func TestRebalanceBatchWeightsMaxGrossExposureAndMarkToMarket(t *testing.T) {
 		"BTC/USDT:USDT": 0.80,
 		"ETH/USDT:USDT": -0.60,
 		"SOL/USDT:USDT": 0.02, // scaled to 0.01 ($100 >= $5.50), < DriftThreshold(0.02) yet opens cleanly from flat!
-	}, BatchRebalanceOpts{MaxGrossExposure: 0.71})
+	}, strat.BatchRebalanceOpts{MaxGrossExposure: 0.71})
 
 	wantRaw := 1.42
 	wantScale := 0.71 / wantRaw // 0.5
@@ -553,7 +553,7 @@ func TestRebalanceBatchWeightsMaxGrossExposureAndMarkToMarket(t *testing.T) {
 	h.metrics.Equity = 14_000
 	r2 := h.rebalance([]*strat.StratJob{h.jobsBySym["BTC/USDT:USDT"]}, map[string]float64{
 		"BTC/USDT:USDT": 0.40,
-	}, BatchRebalanceOpts{})
+	}, strat.BatchRebalanceOpts{})
 	if r2.ReducedCount != 1 || len(Of(h.jobsBySym["BTC/USDT:USDT"]).ExecutionSnapshot().Exits) != 1 {
 		t.Fatalf("expected mark-to-market overweight BTC to be reduced, got %+v", r2)
 	}

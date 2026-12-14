@@ -2,7 +2,7 @@ package migrate
 
 // utilsMoves lists the exported symbols of the dissolved package utils (removed with the commit that split it) that
 // now live, with the same name and signature, in exactly one package; the value is that package's import path.
-// TestUtilsMovesExist checks every entry against the tree.
+// TestEmittedSymbolsExist checks every entry against the tree.
 func utilsMoves() map[string]string {
 	return map[string]string{
 		"BanConn":                       "github.com/banbox/banbot/pkg/banio",

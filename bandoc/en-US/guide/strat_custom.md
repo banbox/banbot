@@ -24,17 +24,23 @@ A strategy project should depend on these packages only. Their exported names ar
 
 | Package | Use |
 | --- | --- |
-| `github.com/banbox/banbot/strat` | Time-series strategies: `TradeStrat`, `Spec`, `Handlers`, `StratJob`, `DataEvent`, order options, `AddStratGroup` |
+| `github.com/banbox/banbot/strat` | Time-series strategies: `TradeStrat`, `Spec`, `Handlers`, `StratJob`, `DataEvent`, order options, `AddStratGroup`, batch target-weight rebalancing `RebalanceBatchWeights` / `InverseVolWeights` |
 | `github.com/banbox/banbot/strat/kit` | Job and session helpers of time-series strategies |
 | `github.com/banbox/banbot/config` | `RunPolicyConfig` only (the argument of a strategy function) |
+| `github.com/banbox/banbot/core` | Hyperparameter distributions `PNorm`, `PNormF`, `PUniform` (third argument of `pol.Def/DefInt`) and their type `Param` only |
+| `github.com/banbox/banbot/market/calendar` | Session and calendar helpers: `NamedSession`, `InUTCWindow`, `IsNearSessionEnd`, ... and `Calendar` (the return type of `s.Facts().Cal()`) |
 | `github.com/banbox/banbot/cli` | `RunCmd` only (the `main.go` entry) |
 | `github.com/banbox/banbot/factor/core` | Factor graph and session (alias `fcore`) |
 | `github.com/banbox/banbot/factor/runner` | Factor strategy registry and params: `Default()`, `Registry`, `Params`, `Config` |
 | `github.com/banbox/banbot/factor/stat` | Engine-independent statistics: spreads, hysteresis bands |
+| `github.com/banbox/banbot/factor/research` | `ComboSpec` and `Equal` only (the return value of a custom factor definition) |
 | `github.com/banbox/banbot/factor/strategies/statarb` | Registration of pairs, baskets and residual stat-arb (alias `fstatarb`); pass `runner.Default()` first |
-| `github.com/banbox/banta` | Indicator library (a separate module, pinned by `go.mod`) |
+| `github.com/banbox/banta`, `github.com/banbox/banta/tav` | Indicator library (a separate module, pinned by `go.mod`) |
+| `github.com/banbox/banexg/log`, `go.uber.org/zap` | Logging: strategies log with `log.Info/Warn/Error(msg, zap.String(...)...)`, the same output and levels as the engine (separate modules, pinned by `go.mod`) |
+| `github.com/banbox/banexg`, `github.com/banbox/banexg/errs` | Instrument and venue data types (`banexg.Kline`, ...) and `*errs.Error` (the result of `Enter/Exit`) |
+| `github.com/banbox/banbot/orm`, `orm/ormo`, `orm/fin`, `orm/catalog` | Types only: `orm.Instrument` (`s.Ins`), `ormo.InOutOrder` (order callback argument), `fin.Fin*` (statement rows), `catalog.Catalog`; read their fields and methods, do not call the engine functions of these packages; they have no surface snapshot of their own and follow the engine data model, changes are listed in [Strategy API migration](./strat_api_migration.md) |
 
-Every other package (`biz`, `orm`, `execution`, `runtime`, `opt`, ...) is engine internals without a compatibility promise; a strategy that uses them has to adapt on upgrades.
+Every other package (`biz`, `execution`, `runtime`, `opt`, `strat/engine`, ...) is engine internals without a compatibility promise; a strategy that uses them has to adapt on upgrades. `strat/engine` is the engine that runs strategies (`State`, `engine.Of(job)`), not an author interface; the rebalancing helpers `RebalanceBatchWeights` / `InverseVolWeights` authors use live in `strat`.
 
 ## Strategy Naming
 The recommended naming format is `folder:strategy_name`. You may have many different categories of trading strategies. For easy long-term maintenance, it is recommended to put similar strategies in the same folder. The depth is not limited.
