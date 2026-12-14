@@ -813,6 +813,26 @@ args=ok,no,no,no
 use="backtest-summary DIR" short="read summary metrics from existing backtest artifacts" aliases=[] hidden=false runnable=true
 args=no,ok,no,no
   --json short="" type=bool default="false" hidden=false noopt="true" usage="emit a versioned JSON result on stdout"
+## banbot tool bars
+use="bars" short="read stored bars of one instrument: closed, unfinished, coverage gaps or adjustment factors" aliases=[] hidden=false runnable=true
+args=ok,no,no,no
+  --adjust short="" type=string default="none" hidden=false noopt="" usage="none, pre or post: the adjustment applied to prices and volume"
+  --anchor-ms short="" type=int64 default="0" hidden=false noopt="" usage="price anchor of --adjust pre, UTC milliseconds (default the newest factor point)"
+  --config short="" type=stringArray default="[]" hidden=false noopt="" usage="config path; may be repeated"
+  --coverage short="" type=bool default="false" hidden=false noopt="true" usage="show the covered, checked-empty and never-fetched spans of the window instead of bars"
+  --cursor short="" type=string default="" hidden=false noopt="" usage="next of the previous page"
+  --datadir short="" type=string default="" hidden=false noopt="" usage="path to the data directory"
+  --end-ms short="" type=int64 default="0" hidden=false noopt="" usage="end of the window, UTC milliseconds (exclusive; default now)"
+  --factors short="" type=bool default="false" hidden=false noopt="true" usage="show the stored adjustment factor points instead of bars"
+  --fields short="" type=stringSlice default="[]" hidden=false noopt="" usage="columns to return; default the bar family's columns, \"*\" every column of the stored table"
+  --json short="" type=bool default="false" hidden=false noopt="true" usage="emit a versioned JSON result on stdout"
+  --limit short="" type=int default="1000" hidden=false noopt="" usage="page size (1 to 5000)"
+  --no-default short="" type=bool default="false" hidden=false noopt="true" usage="ignore config.yml and config.local.yml"
+  --order short="" type=string default="asc" hidden=false noopt="" usage="asc (oldest first) or desc (newest first)"
+  --sid short="" type=int32 default="0" hidden=false noopt="" usage="instrument sid (required)"
+  --start-ms short="" type=int64 default="0" hidden=false noopt="" usage="first bar label, UTC milliseconds (inclusive)"
+  --timeframe short="" type=string default="" hidden=false noopt="" usage="timeframe, for example 1m, 1h, 1d or 4h (required except with --factors)"
+  --unfinished short="" type=bool default="false" hidden=false noopt="true" usage="show the cached bar still forming instead of closed bars"
 ## banbot tool bt-factor
 use="bt-factor" short="backtest factors with orders" aliases=[bt_factor] hidden=false runnable=true
 args=ok,no,no,no
@@ -1028,6 +1048,10 @@ args=ok,no,no,no
   --source short="" type=string default="" hidden=false noopt="" usage="series source; kline selects every bar table"
   --table short="" type=string default="" hidden=false noopt="" usage="physical table, for example bar_stock_1d"
   --timeframe short="" type=string default="" hidden=false noopt="" usage="stored timeframe"
+## banbot tool sdk-imports
+use="sdk-imports" short="list the stable import set of strategy projects" aliases=[] hidden=false runnable=true
+args=ok,no,no,no
+  --json short="" type=bool default="false" hidden=false noopt="true" usage="emit a versioned JSON result on stdout"
 ## banbot tool sid
 use="sid" short="export and verify the (scope, symbol) to sid mapping" aliases=[] hidden=false runnable=false
 ## banbot tool sid export

@@ -8,6 +8,7 @@ Machine-readable CLI output is a versioned contract: every document carries a `s
 | [`tool validate-config`](#bot-tool-validate-config-json) | `--json` | stdout (`data`) | 1 |
 | [`tool config-upgrade`](#bot-tool-config-upgrade-json) | `--json` | stdout (`data`) | 1 |
 | [`tool migrate-strategy`](#bot-tool-migrate-strategy-json) | `--json` | stdout (`data`) | 1 |
+| [`tool sdk-imports`](#bot-tool-sdk-imports-json) | `--json` | stdout (`data`) | 1 |
 | [`tool db-migrate`](#bot-tool-db-migrate-json) | `--json` | stdout (`data`) | 1 |
 | [`version`](#bot-version-json) | `--json` | stdout (`data`) | 1 |
 | [`tool factor-analysis`](#bot-tool-factor-analysis-json) | `--json` | stdout (`data`) | 1 |
@@ -101,6 +102,20 @@ Rewrites the strategy Go sources under a directory from the v0.9.6 strategy API 
 
 `files` lists only files that changed or have `skipped`/`review` entries; `path` is relative to the directory. `skipped[]` are the sites the tool could not rewrite (the `manual:` rows of the tables and non-literal shapes), `line` refers to the migrated file. The output carries paths, rule ids, lines and fixed reasons, never source text.
 
+## `bot tool sdk-imports --json`
+
+The stable import set of strategy projects ([Stable import set](./strat_custom.md#sdk_imports)), generated from the definitions the architecture guard enforces, so an allowlist can be synced instead of copied.
+
+```json
+{"version":1,"data":{"schema_version":1,"module":"github.com/banbox/banbot","packages":[
+  {"import_path":"github.com/banbox/banbot/factor/research","mode":"symbols","names":["ComboSpec","Equal"],
+   "symbols":[{"kind":"const","name":"Equal"},{"kind":"type","name":"ComboSpec"}]},
+  {"import_path":"github.com/banbox/banbot/orm","mode":"types"},
+  {"import_path":"github.com/banbox/banta","mode":"module"}]}}
+```
+
+`mode` is `package` (whole exported surface, listed in `symbols`), `symbols` (only `names` and the methods of listed types), `types` (type names only, no symbol list) or `module` (another module pinned by `go.mod`). `kind` is `func`, `type`, `const`, `var` or `method` (`Type.Method`). Packages are sorted by `import_path`, symbols by kind and name. Without `--json` the command prints one line per package.
+
 ## `bot tool db-migrate --json`
 
 Lists the schema steps a start-up would run, without executing or writing anything (`--plan`, the default). `--apply` runs them, destructive steps included, and returns the same shape with `mode: "apply"`; once the schema is migrated, the instruments carried over from the old `exsymbol` catalog (identity and listing times only) get the base, quote and settlement currencies their symbols name, counted in `instruments_completed`. See [schema protection](./database.md#schema-protection).
@@ -181,11 +196,12 @@ The `--json` output of `bot tool symbols`, `markets`, `calendar`, `ranges`, `sid
 
 | Command | `data` fields |
 | --- | --- |
-| `tool symbols` | `items[]`: `sid scope symbol asset kind inverse product base quote settle multiplier tick lot min_qty list_ms delist_ms expiry strike opt_type underlying_sid calendar_id tz status combined facts_pending ver names`, ordered by sid; `names[]` is `{lang name source}` (one per language, ordered by lang, `[]` when none) and `--q` also matches names; `total` (all matches) and `next`; `facts_pending` is `true` while the row holds identity, listing times and at most the currencies its symbol names, because no venue market table has described it yet: `tick`, `lot`, `min_qty`, `multiplier`, `calendar_id` and `tz` are unknown (0 or empty) until the first market sync |
+| `tool symbols` | `items[]`: `sid scope symbol asset kind inverse product base quote settle multiplier tick lot min_qty list_ms delist_ms expiry strike opt_type underlying_sid calendar_id tz status combined facts_pending ver names venues`, ordered by sid; `venues[]` are the alias sources (original venue names, alphabetical, `[]` when none), see [Database](./database.md) for the rule of `scope`; `names[]` is `{lang name source}` (one per language, ordered by lang, `[]` when none) and `--q` also matches names; `total` (all matches) and `next`; `facts_pending` is `true` while the row holds identity, listing times and at most the currencies its symbol names, because no venue market table has described it yet: `tick`, `lot`, `min_qty`, `multiplier`, `calendar_id` and `tz` are unknown (0 or empty) until the first market sync |
 | `tool symbols --sid N` | `instrument`: the fields above plus `margin_rate max_leverage maker taker fractional` and `aliases[]` (`source raw_id start_ms end_ms`); `not_found` when unknown |
-| `tool markets` | `markets[]` (`label profile data_venue trade_venue type assets kinds quotes settles instruments`), `scopes[]` (`scope instruments assets{asset class: count}`); with `--tables`, `tables[]` (`name description timescale questdb columns[]{name type key} versioned notes`) |
-| `tool calendar` | without `--id/--sid`: `calendars[]` (`id tz from_day to_day source updated_ms`); otherwise `calendar`, `days[]` (`date half_day sessions[]{kind start_ms end_ms}`) and `truncated` |
+| `tool markets` | `markets[]` (`label profile data_venue trade_venue type assets kinds quotes settles instruments rules`; `rules` is the profile default layer `{name description timezone sessions[]{kind mode}}`, `null` for an unknown profile; `mode` is `continuous`/`auction`/`closed` and the kind `default` covers unlisted sessions; the profile carries session modes only, the clock times are in `tool calendar`), `scopes[]` (`scope instruments assets{asset class: count}`); with `--tables`, `tables[]` (`name description timescale questdb columns[]{name type key} versioned notes`) |
+| `tool calendar` | without `--id/--sid`: `calendars[]` (`id tz from_day to_day source updated_ms schedule`); otherwise `calendar`, `days[]` (`date half_day sessions[]{kind start_ms end_ms} breaks[]{kind start_ms end_ms}`, where `breaks` are the gaps between consecutive sessions of the day, kind `break`, always an array) and `truncated`; `schedule` is the weekly template of a template calendar `{tz sessions[]{kind weekdays[] start end start_min end_min next_day} breaks[]{kind weekdays[] start end start_min end_min next_day}}` (`weekdays` 0 = Sunday; `start`/`end` are `HH:MM`; a break is the gap between consecutive sessions of one kind and weekday set), `null` for provider calendars |
 | `tool ranges` | `items[]` (`sid table source timeframe has_data start_ms stop_ms segments`), `total`, `next`; with `--segments`, `segments[]` (`sid table timeframe start_ms stop_ms has_data`) |
+| `tool bars` | `--sid` is required, and `--timeframe` too (except with `--factors`). Default: `sid symbol timeframe adjust anchor_ms columns[] items[]{time_ms end_ms values{}} next` (closed bars; `--start-ms/--end-ms` half-open window, `--limit` 1-5000, `--cursor`, `--order asc\|desc`, `--fields` column names or `*`, `--adjust none\|pre\|post`, `--anchor-ms`); `--unfinished`: `unfinished{bar, stop_ms, expire_ms, fresh}` or `null` (the cached row only, never recomputed); `--coverage`: `covered[] empty[] gaps[]` (each `{start_ms, stop_ms}`); `--factors`: `points[]{start_ms factor share}`. `values` keeps custom columns and NULL (`null`); other timeframes are aggregated by the engine's rules |
 | `tool sid export` | `source` (`instrument`/`registry`), `backend`, `count`, `items[]` (`scope symbol sid`, ordered by scope, symbol); with `--out` only `count` and `out` |
 | `tool sid verify` | `ok matched checked extra`, `conflicts[]` (`scope symbol expected actual`), `missing[]`, `taken[]` (`scope symbol sid taken_by_scope taken_by_symbol`); a false `ok` is still printed in `data` and the exit status is `1` |
 

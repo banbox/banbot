@@ -130,6 +130,10 @@
 - `EarlyClose[date] = 分钟`：该日日盘在此分钟截断，之后开始的时段丢弃，并置 `HalfDay`。
 - 时刻按当地墙上时间换算，夏令时切换前后 UTC 偏移自动变化。
 
+## 只读视图（orm/readmodel）
+
+`orm/readmodel.ParseSchedule` 把存储的 `calendar_cov.template`（`CalendarTemplateJSON`，只含出 K 线的 regular/night）解码为 `Schedule{TZ, Sessions, Breaks}`：`Days` 掩码展开为显式 `weekdays`（0 = 周日…6 = 周六；掩码 0 展开为周一至周五）、`start`/`end` 为 `HH:MM` 与分钟数（`end_min >= 1440` 时 `next_day`），`Breaks` 是同一 kind、同一星期集合的相邻时段之间的空档（kind `break`）。模板日历的 `CalendarInfo.Schedule` 有值，数据商日历为 `null`。`CalendarDays` 的每一天另带 `breaks`（相邻时段之间的空档，始终为数组）。profile 只给时段的模式，时钟时间来自日历；break 是时段之间的空档。
+
 ## 实现要点与不变量
 
 - 成 bar 时段展开为 `segs`（每段带"当日此前累计交易毫秒"和"当日总交易毫秒"），按 1 天网格的 `hint` 表定位"第一个在 `ts` 之后结束的段"，再在同日的少数几段内线性扫描，日内 `Bucket` 不依赖任何按周期的状态。

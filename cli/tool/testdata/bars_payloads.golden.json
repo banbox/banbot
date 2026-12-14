@@ -1,0 +1,119 @@
+{
+  "bars": {
+    "schema_version": 1,
+    "backend": "timescale",
+    "sid": 7,
+    "symbol": "600519.SH",
+    "timeframe": "1m",
+    "adjust": "pre",
+    "anchor_ms": 1767663000000,
+    "columns": [
+      "open",
+      "close",
+      "volume",
+      "limit_up",
+      "p51_ext"
+    ],
+    "items": [
+      {
+        "time_ms": 1767576600000,
+        "end_ms": 1767576660000,
+        "values": {
+          "close": 11,
+          "limit_up": null,
+          "open": 10.5,
+          "p51_ext": 4,
+          "volume": 3
+        }
+      }
+    ],
+    "next": "v1.1767576660000"
+  },
+  "bars_empty": {
+    "schema_version": 1,
+    "backend": "questdb",
+    "sid": 7,
+    "symbol": "600519.SH",
+    "timeframe": "1d",
+    "adjust": "none",
+    "anchor_ms": 0,
+    "columns": [
+      "open"
+    ],
+    "items": [],
+    "next": ""
+  },
+  "coverage": {
+    "schema_version": 1,
+    "backend": "timescale",
+    "sid": 7,
+    "timeframe": "1m",
+    "start_ms": 100,
+    "end_ms": 1100,
+    "covered": [
+      {
+        "start_ms": 100,
+        "stop_ms": 400
+      }
+    ],
+    "empty": [
+      {
+        "start_ms": 400,
+        "stop_ms": 450
+      }
+    ],
+    "gaps": [
+      {
+        "start_ms": 450,
+        "stop_ms": 1100
+      }
+    ]
+  },
+  "factors": {
+    "schema_version": 1,
+    "backend": "questdb",
+    "sid": 7,
+    "points": [
+      {
+        "start_ms": 1767663000000,
+        "factor": 2,
+        "share": 1
+      }
+    ]
+  },
+  "factors_empty": {
+    "schema_version": 1,
+    "backend": "questdb",
+    "sid": 7,
+    "points": []
+  },
+  "unfinished": {
+    "schema_version": 1,
+    "backend": "questdb",
+    "sid": 7,
+    "timeframe": "5m",
+    "unfinished": {
+      "bar": {
+        "time_ms": 1767576600000,
+        "end_ms": 1767576900000,
+        "values": {
+          "close": 2,
+          "high": 2.5,
+          "low": 1.25,
+          "open": 1.5,
+          "volume": 7
+        }
+      },
+      "stop_ms": 1767576800000,
+      "expire_ms": 1767576840000,
+      "fresh": false
+    }
+  },
+  "unfinished_none": {
+    "schema_version": 1,
+    "backend": "timescale",
+    "sid": 7,
+    "timeframe": "1h",
+    "unfinished": null
+  }
+}

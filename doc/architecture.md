@@ -93,7 +93,7 @@ pkg/{colls,fsx,textx,sysx,cliui,banio,sched,stats,exprlang}（通用库）, cli/
 | `TestComplexity` | 圈复杂度 ≤40，上限只降 | `complexity_allowlist.txt`：3 项（`Book.Trade`、`OHLCProfile.MatchPending`、`CorrelationFilter.filter`） |
 | `TestCloneFamilies` | AST 指纹克隆族必须合并 | `clone_allowlist.txt`：0 项（保持为空） |
 | `orm.TestEngineBranchesLiveInBackends`（`orm/backend_branch_test.go`）与 `orm/qdbx` 的回归测试 | 存储引擎分支只在 Backend；QuestDB 可见性超时与表替换删前验证有专项回归测试（不在 archtest 包内） | 无 |
-| `TestBanexgConcreteTypesAreNeverAsserted`、`TestSDKImportSetSurface`、`TestStrategySDKHasOneWayPerThing` | 不断言具体交易所类型；SDK 稳定 import 集合快照（`testdata/sdk_import_set.txt`）；策略 SDK 每件事一种写法 | 无 |
+| `TestBanexgConcreteTypesAreNeverAsserted`、`TestSDKImportSetSurface`、`TestStrategySDKHasOneWayPerThing` | 不断言具体交易所类型；SDK 稳定 import 集合快照（`internal/sdkset/sdk_import_set.txt`，导出 `tool sdk-imports --json`）；策略 SDK 每件事一种写法 | 无 |
 | `TestWebAdapterPackagesStaySmall` | web 适配包非测试代码：单包 ≤3000 行；`web/dev` 整树 ≤5000、单包 ≤1000 | 无 |
 | `TestGoFilesAreGofmtClean` | 全仓 gofmt 干净 | 无 |
 

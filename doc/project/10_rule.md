@@ -15,7 +15,7 @@
 | `doc.go` | 包说明与分层顺序 |
 | `types.go` | `Side`、`Offset`、`Reason`、`Spec` 及其事实类型（`Tri`、`Count`、`Rate`、`SpecFee`、`SpecMargin`、`TickBand`），六个组件的声明类型（`Tradability`/`Sizing`/`Margin`/`Settlement`/`PositionMode`/`FeeDef`），`SessionMode` |
 | `profile.go` | 文档结构（`ProfileDoc`/`RuleDoc`/`Match`/`Tree`）、校验（`validateDoc`）与展开（`expandDoc`）为 `profile`、匹配与分层、`Spec` 事实层（`specFacts`、`feeFacts`）、树合并（`mergeTree`）、`Patch`/`NewPatch`/`MergePatches` |
-| `resolver.go` | `Resolver`：`Load(*ProfileDoc)` 加载/叠加、按品种编译并缓存 |
+| `resolver.go` | `Resolver`：`Load(*ProfileDoc)` 加载/叠加、按品种编译并缓存；`Profile(name) (ProfileInfo, bool)` 只读视图（`Name`、`Desc`、`Timezone`、`Sessions []SessionPolicy{Kind, Mode}`，`default` 在前、其余按 kind 排序，均为副本） |
 | `tree.go` | 声明结构体与 `Tree` 之间的严格反射编解码（`rule` 标签） |
 | `ruleset.go` | `RuleSet` 编译：`build` = 解析（`resolveDef`：合并分层并严格解码）→ 校验（`validate`：非负、枚举、阶梯）→ 展开（`expand`：网格、tick 阶梯、保证金率与阶梯）→ 冻结（`freeze`：编译费用组件）四个纯函数；数量/价格规整、名义价值、保证金、盈亏、可交易性、平仓拆分 |
 | `fee.go` | 费用组件编译与逐笔计算（`Fill`、`FeeState`、`FeeResult`） |
@@ -78,6 +78,8 @@
 - 场所已知的 `Maker/Taker`（见上）取代声明了 `rate_from: spec` 的组件的全部计价：按成交额比例收取，不再套用该组件的 `basis`、`min`/`max`/`max_rate`、`close`/`close_today` 与 `schedule`。内嵌 profile 的佣金组件都声明了 `rate_from: spec`，所以零佣金券商的真零费率不会回落到 profile 的默认佣金，而监管费、税费等其它组件照收。
 - 没有对应类型的场所组件时，`StampDuty`（`TransferFee`）为 `No` 禁用、为 `Yes` 启用 profile 中 `tax`（`transfer`）类型的组件；未知则保持 profile（如 ETF 的类别规则）。
 - 场所组件的币种取 `SpecFee.Currency`，否则 `Spec.FeeCurrency`，否则结算币；与同方向其余组件币种不一致时编译报错。
+
+`Resolver.Profile` 描述 profile 的默认层：`desc`（叠加/`extends` 时文档的非空 `desc` 覆盖基础的）、时区与 `tradability.sessions` 的各时段模式（continuous/auction/closed）；不含时钟时间（时段起止来自交易日历）。profile 的规则层可按品种细化，品种级结果仍以 `Resolve` 为准。`orm/readmodel` 把它暴露为 `ProfileOf`。
 
 `Resolver` 是实例级对象，无包级可变状态，读写并发安全。编译结果按 `Key{Profile, Scope, Symbol}` 缓存；同一键的 `Spec` 变化（品种新版本）会重新编译并替换缓存。`Resolver.Load` 会清空缓存，已发出的 `*RuleSet` 不受影响。调用方应把 `*RuleSet` 存进自己的 `sid` 索引表，热路径只做指针读取。
 

@@ -8,6 +8,7 @@
 | [`tool validate-config`](#bot-tool-validate-config-json) | `--json` | stdout（`data`） | 1 |
 | [`tool config-upgrade`](#bot-tool-config-upgrade-json) | `--json` | stdout（`data`） | 1 |
 | [`tool migrate-strategy`](#bot-tool-migrate-strategy-json) | `--json` | stdout（`data`） | 1 |
+| [`tool sdk-imports`](#bot-tool-sdk-imports-json) | `--json` | stdout（`data`） | 1 |
 | [`tool db-migrate`](#bot-tool-db-migrate-json) | `--json` | stdout（`data`） | 1 |
 | [`version`](#bot-version-json) | `--json` | stdout（`data`） | 1 |
 | [`tool factor-analysis`](#bot-tool-factor-analysis-json) | `--json` | stdout（`data`） | 1 |
@@ -101,6 +102,20 @@
 
 `files` 只列出有改动或有 `skipped`/`review` 的文件，`path` 相对于目录。`skipped[]` 是工具无法改写的位置（表中 `manual:` 行及非字面量形态），`line` 指迁移后文件的行号。输出只含路径、规则 id、行号和固定原因，不含源码文本。
 
+## `bot tool sdk-imports --json`
+
+策略项目的稳定 import 集合（见[稳定导入集合](./strat_custom.md#sdk_imports)），由架构守卫强制的同一份定义生成，可据此同步白名单而不必手抄。
+
+```json
+{"version":1,"data":{"schema_version":1,"module":"github.com/banbox/banbot","packages":[
+  {"import_path":"github.com/banbox/banbot/factor/research","mode":"symbols","names":["ComboSpec","Equal"],
+   "symbols":[{"kind":"const","name":"Equal"},{"kind":"type","name":"ComboSpec"}]},
+  {"import_path":"github.com/banbox/banbot/orm","mode":"types"},
+  {"import_path":"github.com/banbox/banta","mode":"module"}]}}
+```
+
+`mode` 为 `package`（整个导出面，列在 `symbols`）、`symbols`（只有 `names` 及所列类型的方法）、`types`（只能使用类型名，无符号列表）或 `module`（由 `go.mod` 固定的其他模块）。`kind` 为 `func`、`type`、`const`、`var` 或 `method`（`Type.Method`）。包按 `import_path` 排序，符号按 kind 和名称排序。不带 `--json` 时每个包打印一行。
+
 ## `bot tool db-migrate --json`
 
 列出一次启动会执行的 schema 步骤，不执行、不写入（`--plan`，默认）。`--apply` 执行这些步骤（含破坏性步骤），返回同一结构，`mode` 为 `"apply"`；迁移完成后，把旧 `exsymbol` 带入的品种（只有身份与上下市时间）按其代码补上基础币、计价币和结算币，数量见 `instruments_completed`。见 [Schema 保护](./database.md#schema-protection)。
@@ -181,11 +196,12 @@
 
 | 命令 | `data` 字段 |
 | --- | --- |
-| `tool symbols` | `items[]`：`sid scope symbol asset kind inverse product base quote settle multiplier tick lot min_qty list_ms delist_ms expiry strike opt_type underlying_sid calendar_id tz status combined facts_pending ver names`，按 sid 排序；`names[]` 为 `{lang name source}`（每个语言一条，按 lang 排序，无名称为 `[]`），`--q` 也匹配名称；`total`（命中总数）、`next`；`facts_pending` 为 `true` 表示该行只有身份、上下市时间和（至多）由代码补出的币种，尚无场所品种表描述它：`tick`、`lot`、`min_qty`、`multiplier`、`calendar_id`、`tz` 未知（0 或空），等第一次行情同步补齐 |
+| `tool symbols` | `items[]`：`sid scope symbol asset kind inverse product base quote settle multiplier tick lot min_qty list_ms delist_ms expiry strike opt_type underlying_sid calendar_id tz status combined facts_pending ver names venues`，按 sid 排序；`venues[]` 是别名来源（场所原名，字母序，无则 `[]`），`scope` 的取值规则见[数据库](./database.md)；`names[]` 为 `{lang name source}`（每个语言一条，按 lang 排序，无名称为 `[]`），`--q` 也匹配名称；`total`（命中总数）、`next`；`facts_pending` 为 `true` 表示该行只有身份、上下市时间和（至多）由代码补出的币种，尚无场所品种表描述它：`tick`、`lot`、`min_qty`、`multiplier`、`calendar_id`、`tz` 未知（0 或空），等第一次行情同步补齐 |
 | `tool symbols --sid N` | `instrument`：上列字段加 `margin_rate max_leverage maker taker fractional` 与 `aliases[]`（`source raw_id start_ms end_ms`）；不存在为 `not_found` |
-| `tool markets` | `markets[]`（`label profile data_venue trade_venue type assets kinds quotes settles instruments`）、`scopes[]`（`scope instruments assets{资产类别:数量}`）；`--tables` 时 `tables[]`（`name description timescale questdb columns[]{name type key} versioned notes`） |
-| `tool calendar` | 无 `--id/--sid`：`calendars[]`（`id tz from_day to_day source updated_ms`）；否则 `calendar`、`days[]`（`date half_day sessions[]{kind start_ms end_ms}`）、`truncated` |
+| `tool markets` | `markets[]`（`label profile data_venue trade_venue type assets kinds quotes settles instruments rules`；`rules` 是 profile 默认层 `{name description timezone sessions[]{kind mode}}`，未知 profile 为 `null`；`mode` 是 `continuous`/`auction`/`closed`，`kind` 的 `default` 覆盖未列出的时段；profile 只给时段模式，时钟时间见 `tool calendar`）、`scopes[]`（`scope instruments assets{资产类别:数量}`）；`--tables` 时 `tables[]`（`name description timescale questdb columns[]{name type key} versioned notes`） |
+| `tool calendar` | 无 `--id/--sid`：`calendars[]`（`id tz from_day to_day source updated_ms schedule`）；否则 `calendar`、`days[]`（`date half_day sessions[]{kind start_ms end_ms} breaks[]{kind start_ms end_ms}`，`breaks` 是相邻时段之间的空档，kind 为 `break`，始终为数组）；`schedule` 是模板日历的周模板 `{tz sessions[]{kind weekdays[] start end start_min end_min next_day} breaks[]{kind weekdays[] start end start_min end_min next_day}}`（`weekdays` 0 = 周日；`start`/`end` 为 `HH:MM`；break 为同 kind、同星期集合的相邻时段空档），数据商日历为 `null`、`truncated` |
 | `tool ranges` | `items[]`（`sid table source timeframe has_data start_ms stop_ms segments`）、`total`、`next`；`--segments` 时 `segments[]`（`sid table timeframe start_ms stop_ms has_data`） |
+| `tool bars` | 必须 `--sid`，另需 `--timeframe`（`--factors` 除外）。默认：`sid symbol timeframe adjust anchor_ms columns[] items[]{time_ms end_ms values{}} next`（已收盘 K 线，`--start-ms/--end-ms` 半开窗口、`--limit` 1–5000、`--cursor`、`--order asc\|desc`、`--fields` 列名或 `*`、`--adjust none\|pre\|post`、`--anchor-ms`）；`--unfinished`：`unfinished{bar, stop_ms, expire_ms, fresh}` 或 `null`（只读缓存行，不重新计算）；`--coverage`：`covered[] empty[] gaps[]`（各为 `{start_ms, stop_ms}`）；`--factors`：`points[]{start_ms factor share}`。`values` 保留自定义列与 NULL（`null`），不同周期按引擎规则聚合 |
 | `tool sid export` | `source`（`instrument`/`registry`）、`backend`、`count`、`items[]`（`scope symbol sid`，按 scope、symbol 排序）；带 `--out` 时只返回 `count` 和 `out` |
 | `tool sid verify` | `ok matched checked extra`，`conflicts[]`（`scope symbol expected actual`）、`missing[]`、`taken[]`（`scope symbol sid taken_by_scope taken_by_symbol`）；`ok` 为 false 时仍在 `data` 中输出，退出码为 `1` |
 

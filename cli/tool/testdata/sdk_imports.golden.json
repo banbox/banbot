@@ -1,0 +1,4889 @@
+{
+  "schema_version": 1,
+  "module": "github.com/banbox/banbot",
+  "packages": [
+    {
+      "import_path": "github.com/banbox/banbot/cli",
+      "mode": "symbols",
+      "names": [
+        "RunCmd"
+      ],
+      "symbols": [
+        {
+          "kind": "func",
+          "name": "RunCmd"
+        }
+      ]
+    },
+    {
+      "import_path": "github.com/banbox/banbot/config",
+      "mode": "symbols",
+      "names": [
+        "RunPolicyConfig"
+      ],
+      "symbols": [
+        {
+          "kind": "method",
+          "name": "RunPolicyConfig.Clone"
+        },
+        {
+          "kind": "method",
+          "name": "RunPolicyConfig.Def"
+        },
+        {
+          "kind": "method",
+          "name": "RunPolicyConfig.DefInt"
+        },
+        {
+          "kind": "method",
+          "name": "RunPolicyConfig.EngineKind"
+        },
+        {
+          "kind": "method",
+          "name": "RunPolicyConfig.HyperParams"
+        },
+        {
+          "kind": "method",
+          "name": "RunPolicyConfig.ID"
+        },
+        {
+          "kind": "method",
+          "name": "RunPolicyConfig.IsEngine"
+        },
+        {
+          "kind": "method",
+          "name": "RunPolicyConfig.IsInt"
+        },
+        {
+          "kind": "method",
+          "name": "RunPolicyConfig.KeepHyperOnly"
+        },
+        {
+          "kind": "method",
+          "name": "RunPolicyConfig.Key"
+        },
+        {
+          "kind": "method",
+          "name": "RunPolicyConfig.MarshalYAML"
+        },
+        {
+          "kind": "method",
+          "name": "RunPolicyConfig.MergeDefsFrom"
+        },
+        {
+          "kind": "method",
+          "name": "RunPolicyConfig.OdDirt"
+        },
+        {
+          "kind": "method",
+          "name": "RunPolicyConfig.PairDup"
+        },
+        {
+          "kind": "method",
+          "name": "RunPolicyConfig.Param"
+        },
+        {
+          "kind": "method",
+          "name": "RunPolicyConfig.Require"
+        },
+        {
+          "kind": "method",
+          "name": "RunPolicyConfig.Requiref"
+        },
+        {
+          "kind": "method",
+          "name": "RunPolicyConfig.ToYaml"
+        },
+        {
+          "kind": "type",
+          "name": "RunPolicyConfig"
+        }
+      ]
+    },
+    {
+      "import_path": "github.com/banbox/banbot/core",
+      "mode": "symbols",
+      "names": [
+        "PNorm",
+        "PNormF",
+        "PUniform",
+        "Param"
+      ],
+      "symbols": [
+        {
+          "kind": "func",
+          "name": "PNorm"
+        },
+        {
+          "kind": "func",
+          "name": "PNormF"
+        },
+        {
+          "kind": "func",
+          "name": "PUniform"
+        },
+        {
+          "kind": "method",
+          "name": "Param.OptSpace"
+        },
+        {
+          "kind": "method",
+          "name": "Param.ToRegular"
+        },
+        {
+          "kind": "type",
+          "name": "Param"
+        }
+      ]
+    },
+    {
+      "import_path": "github.com/banbox/banbot/factor/core",
+      "mode": "package",
+      "symbols": [
+        {
+          "kind": "const",
+          "name": "CS"
+        },
+        {
+          "kind": "const",
+          "name": "FinFieldAgeMS"
+        },
+        {
+          "kind": "const",
+          "name": "FinFieldPeriodEnd"
+        },
+        {
+          "kind": "const",
+          "name": "FinFieldPubMS"
+        },
+        {
+          "kind": "const",
+          "name": "GROUP"
+        },
+        {
+          "kind": "const",
+          "name": "MaxExprWindow"
+        },
+        {
+          "kind": "const",
+          "name": "MaxIndicatorPeriod"
+        },
+        {
+          "kind": "const",
+          "name": "MaxQuantileBuckets"
+        },
+        {
+          "kind": "const",
+          "name": "Missing"
+        },
+        {
+          "kind": "const",
+          "name": "NonFinite"
+        },
+        {
+          "kind": "const",
+          "name": "NotNumeric"
+        },
+        {
+          "kind": "const",
+          "name": "Null"
+        },
+        {
+          "kind": "const",
+          "name": "OpCrossSection"
+        },
+        {
+          "kind": "const",
+          "name": "OpGroup"
+        },
+        {
+          "kind": "const",
+          "name": "OpPointwise"
+        },
+        {
+          "kind": "const",
+          "name": "OpTechnical"
+        },
+        {
+          "kind": "const",
+          "name": "OpWindow"
+        },
+        {
+          "kind": "const",
+          "name": "ParamAny"
+        },
+        {
+          "kind": "const",
+          "name": "ParamNonNegative"
+        },
+        {
+          "kind": "const",
+          "name": "ParamPeriod"
+        },
+        {
+          "kind": "const",
+          "name": "ParamPositive"
+        },
+        {
+          "kind": "const",
+          "name": "ParamUnitInterval"
+        },
+        {
+          "kind": "const",
+          "name": "StageCS"
+        },
+        {
+          "kind": "const",
+          "name": "StageTS"
+        },
+        {
+          "kind": "const",
+          "name": "Stale"
+        },
+        {
+          "kind": "const",
+          "name": "TS"
+        },
+        {
+          "kind": "const",
+          "name": "Valid"
+        },
+        {
+          "kind": "const",
+          "name": "Warmup"
+        },
+        {
+          "kind": "func",
+          "name": "ADL"
+        },
+        {
+          "kind": "func",
+          "name": "ADOSC"
+        },
+        {
+          "kind": "func",
+          "name": "ADX"
+        },
+        {
+          "kind": "func",
+          "name": "ALMA"
+        },
+        {
+          "kind": "func",
+          "name": "ATR"
+        },
+        {
+          "kind": "func",
+          "name": "Abs"
+        },
+        {
+          "kind": "func",
+          "name": "ActiveFactorSIDs"
+        },
+        {
+          "kind": "func",
+          "name": "Add"
+        },
+        {
+          "kind": "func",
+          "name": "Aroon"
+        },
+        {
+          "kind": "func",
+          "name": "AroonDown"
+        },
+        {
+          "kind": "func",
+          "name": "AroonOsc"
+        },
+        {
+          "kind": "func",
+          "name": "AroonUp"
+        },
+        {
+          "kind": "func",
+          "name": "AsOfField"
+        },
+        {
+          "kind": "func",
+          "name": "AsOfNode"
+        },
+        {
+          "kind": "func",
+          "name": "AsOfRefAssetField"
+        },
+        {
+          "kind": "func",
+          "name": "BBands"
+        },
+        {
+          "kind": "func",
+          "name": "CCI"
+        },
+        {
+          "kind": "func",
+          "name": "CHOP"
+        },
+        {
+          "kind": "func",
+          "name": "CMF"
+        },
+        {
+          "kind": "func",
+          "name": "CVD"
+        },
+        {
+          "kind": "func",
+          "name": "ChaikinOsc"
+        },
+        {
+          "kind": "func",
+          "name": "Clip"
+        },
+        {
+          "kind": "func",
+          "name": "CloneFrame"
+        },
+        {
+          "kind": "func",
+          "name": "CloneSnapshotSpec"
+        },
+        {
+          "kind": "func",
+          "name": "CloneUniverse"
+        },
+        {
+          "kind": "func",
+          "name": "Compile"
+        },
+        {
+          "kind": "func",
+          "name": "Constant"
+        },
+        {
+          "kind": "func",
+          "name": "CsMean"
+        },
+        {
+          "kind": "func",
+          "name": "CsSum"
+        },
+        {
+          "kind": "func",
+          "name": "Custom"
+        },
+        {
+          "kind": "func",
+          "name": "DEMA"
+        },
+        {
+          "kind": "func",
+          "name": "DMI"
+        },
+        {
+          "kind": "func",
+          "name": "DecayLinear"
+        },
+        {
+          "kind": "func",
+          "name": "Div"
+        },
+        {
+          "kind": "func",
+          "name": "Donchian"
+        },
+        {
+          "kind": "func",
+          "name": "DonchianLower"
+        },
+        {
+          "kind": "func",
+          "name": "DonchianMid"
+        },
+        {
+          "kind": "func",
+          "name": "DonchianUpper"
+        },
+        {
+          "kind": "func",
+          "name": "EMA"
+        },
+        {
+          "kind": "func",
+          "name": "ER"
+        },
+        {
+          "kind": "func",
+          "name": "ExprCatalog"
+        },
+        {
+          "kind": "func",
+          "name": "ExprNames"
+        },
+        {
+          "kind": "func",
+          "name": "Field"
+        },
+        {
+          "kind": "func",
+          "name": "Fin"
+        },
+        {
+          "kind": "func",
+          "name": "FinIsMeta"
+        },
+        {
+          "kind": "func",
+          "name": "FinRefText"
+        },
+        {
+          "kind": "func",
+          "name": "FinSourceField"
+        },
+        {
+          "kind": "func",
+          "name": "FlagMember"
+        },
+        {
+          "kind": "func",
+          "name": "Freeze"
+        },
+        {
+          "kind": "func",
+          "name": "Fresh"
+        },
+        {
+          "kind": "func",
+          "name": "GarmanKlassVol"
+        },
+        {
+          "kind": "func",
+          "name": "Ge"
+        },
+        {
+          "kind": "func",
+          "name": "GroupDemean"
+        },
+        {
+          "kind": "func",
+          "name": "GroupDemeanByField"
+        },
+        {
+          "kind": "func",
+          "name": "GroupZScore"
+        },
+        {
+          "kind": "func",
+          "name": "GroupZScoreByField"
+        },
+        {
+          "kind": "func",
+          "name": "Gt"
+        },
+        {
+          "kind": "func",
+          "name": "HMA"
+        },
+        {
+          "kind": "func",
+          "name": "Highest"
+        },
+        {
+          "kind": "func",
+          "name": "Hurst"
+        },
+        {
+          "kind": "func",
+          "name": "IchimokuBase"
+        },
+        {
+          "kind": "func",
+          "name": "IchimokuConversion"
+        },
+        {
+          "kind": "func",
+          "name": "IndexMember"
+        },
+        {
+          "kind": "func",
+          "name": "KAMA"
+        },
+        {
+          "kind": "func",
+          "name": "KAMABy"
+        },
+        {
+          "kind": "func",
+          "name": "Kalman1D"
+        },
+        {
+          "kind": "func",
+          "name": "Keltner"
+        },
+        {
+          "kind": "func",
+          "name": "KeltnerLower"
+        },
+        {
+          "kind": "func",
+          "name": "KeltnerMid"
+        },
+        {
+          "kind": "func",
+          "name": "KeltnerUpper"
+        },
+        {
+          "kind": "func",
+          "name": "Lag"
+        },
+        {
+          "kind": "func",
+          "name": "Le"
+        },
+        {
+          "kind": "func",
+          "name": "Linear"
+        },
+        {
+          "kind": "func",
+          "name": "Log"
+        },
+        {
+          "kind": "func",
+          "name": "LookupExpr"
+        },
+        {
+          "kind": "func",
+          "name": "LookupOp"
+        },
+        {
+          "kind": "func",
+          "name": "Lowest"
+        },
+        {
+          "kind": "func",
+          "name": "Lt"
+        },
+        {
+          "kind": "func",
+          "name": "MACD"
+        },
+        {
+          "kind": "func",
+          "name": "MADWinsorize"
+        },
+        {
+          "kind": "func",
+          "name": "MFI"
+        },
+        {
+          "kind": "func",
+          "name": "MOM"
+        },
+        {
+          "kind": "func",
+          "name": "Max"
+        },
+        {
+          "kind": "func",
+          "name": "Member"
+        },
+        {
+          "kind": "func",
+          "name": "Min"
+        },
+        {
+          "kind": "func",
+          "name": "MinusDI"
+        },
+        {
+          "kind": "func",
+          "name": "MomentumVolatility"
+        },
+        {
+          "kind": "func",
+          "name": "Mul"
+        },
+        {
+          "kind": "func",
+          "name": "MultiResidual"
+        },
+        {
+          "kind": "func",
+          "name": "NATR"
+        },
+        {
+          "kind": "func",
+          "name": "Neg"
+        },
+        {
+          "kind": "func",
+          "name": "New"
+        },
+        {
+          "kind": "func",
+          "name": "NewFinSet"
+        },
+        {
+          "kind": "func",
+          "name": "NewFinSweep"
+        },
+        {
+          "kind": "func",
+          "name": "NewSession"
+        },
+        {
+          "kind": "func",
+          "name": "Number"
+        },
+        {
+          "kind": "func",
+          "name": "OBV"
+        },
+        {
+          "kind": "func",
+          "name": "Operators"
+        },
+        {
+          "kind": "func",
+          "name": "ParkinsonVol"
+        },
+        {
+          "kind": "func",
+          "name": "ParseTimeFrameMS"
+        },
+        {
+          "kind": "func",
+          "name": "PctRank"
+        },
+        {
+          "kind": "func",
+          "name": "PlusDI"
+        },
+        {
+          "kind": "func",
+          "name": "Positive"
+        },
+        {
+          "kind": "func",
+          "name": "Pow"
+        },
+        {
+          "kind": "func",
+          "name": "Quantile"
+        },
+        {
+          "kind": "func",
+          "name": "QuantileGroupDemean"
+        },
+        {
+          "kind": "func",
+          "name": "QuantileGroupPctRank"
+        },
+        {
+          "kind": "func",
+          "name": "QuantileGroupRank"
+        },
+        {
+          "kind": "func",
+          "name": "QuantileGroupZScore"
+        },
+        {
+          "kind": "func",
+          "name": "RMA"
+        },
+        {
+          "kind": "func",
+          "name": "ROC"
+        },
+        {
+          "kind": "func",
+          "name": "RSI"
+        },
+        {
+          "kind": "func",
+          "name": "Rank"
+        },
+        {
+          "kind": "func",
+          "name": "Record"
+        },
+        {
+          "kind": "func",
+          "name": "RefAssetField"
+        },
+        {
+          "kind": "func",
+          "name": "RegisterExprForm"
+        },
+        {
+          "kind": "func",
+          "name": "RegisterOp"
+        },
+        {
+          "kind": "func",
+          "name": "Residual"
+        },
+        {
+          "kind": "func",
+          "name": "Return"
+        },
+        {
+          "kind": "func",
+          "name": "RobustZScore"
+        },
+        {
+          "kind": "func",
+          "name": "RollingCVD"
+        },
+        {
+          "kind": "func",
+          "name": "SAR"
+        },
+        {
+          "kind": "func",
+          "name": "SMA"
+        },
+        {
+          "kind": "func",
+          "name": "STC"
+        },
+        {
+          "kind": "func",
+          "name": "SectorCode"
+        },
+        {
+          "kind": "func",
+          "name": "SectorDemean"
+        },
+        {
+          "kind": "func",
+          "name": "SectorDemeanBy"
+        },
+        {
+          "kind": "func",
+          "name": "SectorPctRankBy"
+        },
+        {
+          "kind": "func",
+          "name": "SectorRankBy"
+        },
+        {
+          "kind": "func",
+          "name": "SectorZScore"
+        },
+        {
+          "kind": "func",
+          "name": "SectorZScoreBy"
+        },
+        {
+          "kind": "func",
+          "name": "Sign"
+        },
+        {
+          "kind": "func",
+          "name": "SortedSIDs"
+        },
+        {
+          "kind": "func",
+          "name": "Sqrt"
+        },
+        {
+          "kind": "func",
+          "name": "StaleFlag"
+        },
+        {
+          "kind": "func",
+          "name": "StdDev"
+        },
+        {
+          "kind": "func",
+          "name": "Stoch"
+        },
+        {
+          "kind": "func",
+          "name": "Sub"
+        },
+        {
+          "kind": "func",
+          "name": "SubTF"
+        },
+        {
+          "kind": "func",
+          "name": "Supertrend"
+        },
+        {
+          "kind": "func",
+          "name": "SupertrendDir"
+        },
+        {
+          "kind": "func",
+          "name": "TEMA"
+        },
+        {
+          "kind": "func",
+          "name": "TR"
+        },
+        {
+          "kind": "func",
+          "name": "TRIMA"
+        },
+        {
+          "kind": "func",
+          "name": "TakerBuyRatio"
+        },
+        {
+          "kind": "func",
+          "name": "TsArgMax"
+        },
+        {
+          "kind": "func",
+          "name": "TsArgMin"
+        },
+        {
+          "kind": "func",
+          "name": "TsBeta"
+        },
+        {
+          "kind": "func",
+          "name": "TsCorr"
+        },
+        {
+          "kind": "func",
+          "name": "TsCov"
+        },
+        {
+          "kind": "func",
+          "name": "TsKurt"
+        },
+        {
+          "kind": "func",
+          "name": "TsProduct"
+        },
+        {
+          "kind": "func",
+          "name": "TsRSquare"
+        },
+        {
+          "kind": "func",
+          "name": "TsRank"
+        },
+        {
+          "kind": "func",
+          "name": "TsSkew"
+        },
+        {
+          "kind": "func",
+          "name": "TsSlope"
+        },
+        {
+          "kind": "func",
+          "name": "TsSum"
+        },
+        {
+          "kind": "func",
+          "name": "TsZScore"
+        },
+        {
+          "kind": "func",
+          "name": "VWMA"
+        },
+        {
+          "kind": "func",
+          "name": "VolumeDelta"
+        },
+        {
+          "kind": "func",
+          "name": "Vortex"
+        },
+        {
+          "kind": "func",
+          "name": "VortexMinus"
+        },
+        {
+          "kind": "func",
+          "name": "VortexPlus"
+        },
+        {
+          "kind": "func",
+          "name": "WMA"
+        },
+        {
+          "kind": "func",
+          "name": "WeightedResidual"
+        },
+        {
+          "kind": "func",
+          "name": "Where"
+        },
+        {
+          "kind": "func",
+          "name": "WillR"
+        },
+        {
+          "kind": "func",
+          "name": "Winsorize"
+        },
+        {
+          "kind": "func",
+          "name": "YangZhangVol"
+        },
+        {
+          "kind": "func",
+          "name": "ZScore"
+        },
+        {
+          "kind": "method",
+          "name": "Builder.Add"
+        },
+        {
+          "kind": "method",
+          "name": "Builder.Compile"
+        },
+        {
+          "kind": "method",
+          "name": "ExprDef.Shape"
+        },
+        {
+          "kind": "method",
+          "name": "ExprError.Error"
+        },
+        {
+          "kind": "method",
+          "name": "ExprShape.CheckParam"
+        },
+        {
+          "kind": "method",
+          "name": "FinSet.FinSet"
+        },
+        {
+          "kind": "method",
+          "name": "FinSet.FinSourceIdentity"
+        },
+        {
+          "kind": "method",
+          "name": "FinSet.Identity"
+        },
+        {
+          "kind": "method",
+          "name": "FinSet.Sources"
+        },
+        {
+          "kind": "method",
+          "name": "FinSet.Timeline"
+        },
+        {
+          "kind": "method",
+          "name": "FinSweep.At"
+        },
+        {
+          "kind": "method",
+          "name": "Numeric.MarshalJSON"
+        },
+        {
+          "kind": "method",
+          "name": "Numeric.UnmarshalJSON"
+        },
+        {
+          "kind": "method",
+          "name": "Plan.Batch"
+        },
+        {
+          "kind": "method",
+          "name": "Plan.BatchWith"
+        },
+        {
+          "kind": "method",
+          "name": "Plan.FinInputs"
+        },
+        {
+          "kind": "method",
+          "name": "Plan.Hash"
+        },
+        {
+          "kind": "method",
+          "name": "Plan.Inputs"
+        },
+        {
+          "kind": "method",
+          "name": "Plan.NodeCount"
+        },
+        {
+          "kind": "method",
+          "name": "Plan.Outputs"
+        },
+        {
+          "kind": "method",
+          "name": "Plan.ReferenceSymbols"
+        },
+        {
+          "kind": "method",
+          "name": "Plan.ScopedInputs"
+        },
+        {
+          "kind": "method",
+          "name": "Plan.StageCount"
+        },
+        {
+          "kind": "method",
+          "name": "Plan.Stages"
+        },
+        {
+          "kind": "method",
+          "name": "Plan.StateRetention"
+        },
+        {
+          "kind": "method",
+          "name": "Plan.TimeFrame"
+        },
+        {
+          "kind": "method",
+          "name": "Plan.WarmupLength"
+        },
+        {
+          "kind": "method",
+          "name": "RoundBarrier.Begin"
+        },
+        {
+          "kind": "method",
+          "name": "RoundBarrier.Cancel"
+        },
+        {
+          "kind": "method",
+          "name": "RoundBarrier.Compute"
+        },
+        {
+          "kind": "method",
+          "name": "RoundBarrier.Context"
+        },
+        {
+          "kind": "method",
+          "name": "RoundBarrier.Freeze"
+        },
+        {
+          "kind": "method",
+          "name": "RoundBarrier.Join"
+        },
+        {
+          "kind": "method",
+          "name": "RoundBarrier.Latest"
+        },
+        {
+          "kind": "method",
+          "name": "RoundBarrier.Observe"
+        },
+        {
+          "kind": "method",
+          "name": "RoundBarrier.Stop"
+        },
+        {
+          "kind": "method",
+          "name": "Session.Evaluate"
+        },
+        {
+          "kind": "method",
+          "name": "Session.RetainedValues"
+        },
+        {
+          "kind": "method",
+          "name": "Session.SetSideInputs"
+        },
+        {
+          "kind": "method",
+          "name": "Session.SideInputs"
+        },
+        {
+          "kind": "method",
+          "name": "Session.Updates"
+        },
+        {
+          "kind": "method",
+          "name": "Session.Warmup"
+        },
+        {
+          "kind": "method",
+          "name": "SideInputs.Identity"
+        },
+        {
+          "kind": "method",
+          "name": "Snapshot.ID"
+        },
+        {
+          "kind": "method",
+          "name": "Snapshot.Numeric"
+        },
+        {
+          "kind": "method",
+          "name": "Snapshot.RefNumeric"
+        },
+        {
+          "kind": "method",
+          "name": "Snapshot.ResolveSymbolSID"
+        },
+        {
+          "kind": "method",
+          "name": "Snapshot.Row"
+        },
+        {
+          "kind": "method",
+          "name": "Snapshot.Spec"
+        },
+        {
+          "kind": "method",
+          "name": "Snapshot.Status"
+        },
+        {
+          "kind": "method",
+          "name": "SnapshotIncompleteError.Error"
+        },
+        {
+          "kind": "method",
+          "name": "SnapshotIncompleteError.Unwrap"
+        },
+        {
+          "kind": "method",
+          "name": "SnapshotSpec.ResolveSymbolSID"
+        },
+        {
+          "kind": "method",
+          "name": "SubTFContext.BuyVolume"
+        },
+        {
+          "kind": "method",
+          "name": "SubTFContext.Close"
+        },
+        {
+          "kind": "method",
+          "name": "SubTFContext.Constant"
+        },
+        {
+          "kind": "method",
+          "name": "SubTFContext.Field"
+        },
+        {
+          "kind": "method",
+          "name": "SubTFContext.High"
+        },
+        {
+          "kind": "method",
+          "name": "SubTFContext.Low"
+        },
+        {
+          "kind": "method",
+          "name": "SubTFContext.Open"
+        },
+        {
+          "kind": "method",
+          "name": "SubTFContext.RefAssetField"
+        },
+        {
+          "kind": "method",
+          "name": "SubTFContext.TimeFrame"
+        },
+        {
+          "kind": "method",
+          "name": "SubTFContext.Volume"
+        },
+        {
+          "kind": "method",
+          "name": "Validity.MarshalText"
+        },
+        {
+          "kind": "method",
+          "name": "Validity.String"
+        },
+        {
+          "kind": "method",
+          "name": "Validity.UnmarshalText"
+        },
+        {
+          "kind": "type",
+          "name": "BatchFn"
+        },
+        {
+          "kind": "type",
+          "name": "Builder"
+        },
+        {
+          "kind": "type",
+          "name": "ExprDef"
+        },
+        {
+          "kind": "type",
+          "name": "ExprError"
+        },
+        {
+          "kind": "type",
+          "name": "ExprHelp"
+        },
+        {
+          "kind": "type",
+          "name": "ExprShape"
+        },
+        {
+          "kind": "type",
+          "name": "FinInputSpec"
+        },
+        {
+          "kind": "type",
+          "name": "FinSet"
+        },
+        {
+          "kind": "type",
+          "name": "FinSource"
+        },
+        {
+          "kind": "type",
+          "name": "FinSweep"
+        },
+        {
+          "kind": "type",
+          "name": "Frame"
+        },
+        {
+          "kind": "type",
+          "name": "InputSpec"
+        },
+        {
+          "kind": "type",
+          "name": "MembershipSource"
+        },
+        {
+          "kind": "type",
+          "name": "Node"
+        },
+        {
+          "kind": "type",
+          "name": "NodeKind"
+        },
+        {
+          "kind": "type",
+          "name": "NodeSpec"
+        },
+        {
+          "kind": "type",
+          "name": "Numeric"
+        },
+        {
+          "kind": "type",
+          "name": "OpDef"
+        },
+        {
+          "kind": "type",
+          "name": "OpKind"
+        },
+        {
+          "kind": "type",
+          "name": "ParamDef"
+        },
+        {
+          "kind": "type",
+          "name": "ParamKind"
+        },
+        {
+          "kind": "type",
+          "name": "Plan"
+        },
+        {
+          "kind": "type",
+          "name": "Requirement"
+        },
+        {
+          "kind": "type",
+          "name": "RoundBarrier"
+        },
+        {
+          "kind": "type",
+          "name": "RoundKey"
+        },
+        {
+          "kind": "type",
+          "name": "RoundToken"
+        },
+        {
+          "kind": "type",
+          "name": "ScopedInputSpec"
+        },
+        {
+          "kind": "type",
+          "name": "Session"
+        },
+        {
+          "kind": "type",
+          "name": "SideInputs"
+        },
+        {
+          "kind": "type",
+          "name": "Snapshot"
+        },
+        {
+          "kind": "type",
+          "name": "SnapshotIncompleteError"
+        },
+        {
+          "kind": "type",
+          "name": "SnapshotSpec"
+        },
+        {
+          "kind": "type",
+          "name": "SnapshotStatus"
+        },
+        {
+          "kind": "type",
+          "name": "Stage"
+        },
+        {
+          "kind": "type",
+          "name": "StageKind"
+        },
+        {
+          "kind": "type",
+          "name": "StepFn"
+        },
+        {
+          "kind": "type",
+          "name": "StreamKey"
+        },
+        {
+          "kind": "type",
+          "name": "SubTFContext"
+        },
+        {
+          "kind": "type",
+          "name": "Universe"
+        },
+        {
+          "kind": "type",
+          "name": "Validity"
+        },
+        {
+          "kind": "var",
+          "name": "ErrRoundExpired"
+        },
+        {
+          "kind": "var",
+          "name": "ErrRoundFrozen"
+        },
+        {
+          "kind": "var",
+          "name": "ErrRoundStale"
+        },
+        {
+          "kind": "var",
+          "name": "ErrSnapshotIncomplete"
+        }
+      ]
+    },
+    {
+      "import_path": "github.com/banbox/banbot/factor/research",
+      "mode": "symbols",
+      "names": [
+        "ComboSpec",
+        "Equal"
+      ],
+      "symbols": [
+        {
+          "kind": "const",
+          "name": "Equal"
+        },
+        {
+          "kind": "type",
+          "name": "ComboSpec"
+        }
+      ]
+    },
+    {
+      "import_path": "github.com/banbox/banbot/factor/runner",
+      "mode": "package",
+      "symbols": [
+        {
+          "kind": "const",
+          "name": "Events"
+        },
+        {
+          "kind": "const",
+          "name": "Research"
+        },
+        {
+          "kind": "const",
+          "name": "ScriptOnErrorAllow"
+        },
+        {
+          "kind": "const",
+          "name": "ScriptOnErrorDeny"
+        },
+        {
+          "kind": "const",
+          "name": "ScriptSlotEntryFilter"
+        },
+        {
+          "kind": "const",
+          "name": "ScriptSlotPortfolio"
+        },
+        {
+          "kind": "const",
+          "name": "Trade"
+        },
+        {
+          "kind": "const",
+          "name": "Weights"
+        },
+        {
+          "kind": "func",
+          "name": "CallPure"
+        },
+        {
+          "kind": "func",
+          "name": "CloneConfig"
+        },
+        {
+          "kind": "func",
+          "name": "CompileDefinition"
+        },
+        {
+          "kind": "func",
+          "name": "DeclaredSchema"
+        },
+        {
+          "kind": "func",
+          "name": "Default"
+        },
+        {
+          "kind": "func",
+          "name": "DefaultBuiltins"
+        },
+        {
+          "kind": "func",
+          "name": "DefinitionCatalog"
+        },
+        {
+          "kind": "func",
+          "name": "DescribeDefinition"
+        },
+        {
+          "kind": "func",
+          "name": "FiniteOrNil"
+        },
+        {
+          "kind": "func",
+          "name": "LoadStorageMembership"
+        },
+        {
+          "kind": "func",
+          "name": "MarkScriptParamsUsed"
+        },
+        {
+          "kind": "func",
+          "name": "NewComputationGroup"
+        },
+        {
+          "kind": "func",
+          "name": "NewDefaultRegistry"
+        },
+        {
+          "kind": "func",
+          "name": "NewHubAccountSink"
+        },
+        {
+          "kind": "func",
+          "name": "NewLive"
+        },
+        {
+          "kind": "func",
+          "name": "NewOrmFin"
+        },
+        {
+          "kind": "func",
+          "name": "NewPaperSink"
+        },
+        {
+          "kind": "func",
+          "name": "NewPaperSinkWithAccount"
+        },
+        {
+          "kind": "func",
+          "name": "NewPaperSinks"
+        },
+        {
+          "kind": "func",
+          "name": "NewPaperSinksWithAccounts"
+        },
+        {
+          "kind": "func",
+          "name": "NewPortfolioPolicy"
+        },
+        {
+          "kind": "func",
+          "name": "NewRegistry"
+        },
+        {
+          "kind": "func",
+          "name": "NewScriptAudit"
+        },
+        {
+          "kind": "func",
+          "name": "NewStorageFin"
+        },
+        {
+          "kind": "func",
+          "name": "PreparePortfolioConfig"
+        },
+        {
+          "kind": "func",
+          "name": "RegisterDefinition"
+        },
+        {
+          "kind": "func",
+          "name": "RegisterFactor"
+        },
+        {
+          "kind": "func",
+          "name": "RegisterModelPortfolioBuilder"
+        },
+        {
+          "kind": "func",
+          "name": "RegisterPortfolioBuilder"
+        },
+        {
+          "kind": "func",
+          "name": "RegisterPortfolioBuilderIdentity"
+        },
+        {
+          "kind": "func",
+          "name": "RegisterPortfolioFactory"
+        },
+        {
+          "kind": "func",
+          "name": "RegisterPortfolioPolicy"
+        },
+        {
+          "kind": "func",
+          "name": "RegisterRiskPortfolioBuilder"
+        },
+        {
+          "kind": "func",
+          "name": "RegisterScriptPortfolio"
+        },
+        {
+          "kind": "func",
+          "name": "ResolveDecisionPortfolio"
+        },
+        {
+          "kind": "func",
+          "name": "Run"
+        },
+        {
+          "kind": "func",
+          "name": "RunMany"
+        },
+        {
+          "kind": "func",
+          "name": "ScanParameters"
+        },
+        {
+          "kind": "func",
+          "name": "ScanPortfolioTrials"
+        },
+        {
+          "kind": "func",
+          "name": "ScriptHookIdentity"
+        },
+        {
+          "kind": "func",
+          "name": "ScriptPortfolioName"
+        },
+        {
+          "kind": "func",
+          "name": "ValidateLiveConfig"
+        },
+        {
+          "kind": "func",
+          "name": "ValidateReplayConfig"
+        },
+        {
+          "kind": "func",
+          "name": "ValidateStaticConfig"
+        },
+        {
+          "kind": "func",
+          "name": "WriteRunArtifact"
+        },
+        {
+          "kind": "method",
+          "name": "AccountConfig.SpotSIDList"
+        },
+        {
+          "kind": "method",
+          "name": "Config.AccountSpec"
+        },
+        {
+          "kind": "method",
+          "name": "Config.DefinitionSchema"
+        },
+        {
+          "kind": "method",
+          "name": "Config.EffectiveRollingUniverse"
+        },
+        {
+          "kind": "method",
+          "name": "Config.InputRules"
+        },
+        {
+          "kind": "method",
+          "name": "Config.Params"
+        },
+        {
+          "kind": "method",
+          "name": "FactorContext.BuyVolume"
+        },
+        {
+          "kind": "method",
+          "name": "FactorContext.Close"
+        },
+        {
+          "kind": "method",
+          "name": "FactorContext.Field"
+        },
+        {
+          "kind": "method",
+          "name": "FactorContext.High"
+        },
+        {
+          "kind": "method",
+          "name": "FactorContext.Low"
+        },
+        {
+          "kind": "method",
+          "name": "FactorContext.Open"
+        },
+        {
+          "kind": "method",
+          "name": "FactorContext.Quote"
+        },
+        {
+          "kind": "method",
+          "name": "FactorContext.RefField"
+        },
+        {
+          "kind": "method",
+          "name": "FactorContext.RefSourceField"
+        },
+        {
+          "kind": "method",
+          "name": "FactorContext.SectorCode"
+        },
+        {
+          "kind": "method",
+          "name": "FactorContext.SourceField"
+        },
+        {
+          "kind": "method",
+          "name": "FactorContext.SubTF"
+        },
+        {
+          "kind": "method",
+          "name": "FactorContext.Volume"
+        },
+        {
+          "kind": "method",
+          "name": "JSONOutput.AllocationAccepted"
+        },
+        {
+          "kind": "method",
+          "name": "JSONOutput.Decision"
+        },
+        {
+          "kind": "method",
+          "name": "JSONOutput.DecisionAllocation"
+        },
+        {
+          "kind": "method",
+          "name": "JSONOutput.Evaluation"
+        },
+        {
+          "kind": "method",
+          "name": "JSONOutput.Executed"
+        },
+        {
+          "kind": "method",
+          "name": "JSONOutput.Nav"
+        },
+        {
+          "kind": "method",
+          "name": "JSONOutput.RunFinished"
+        },
+        {
+          "kind": "method",
+          "name": "JSONOutput.TargetAccepted"
+        },
+        {
+          "kind": "method",
+          "name": "Live.DashboardPairs"
+        },
+        {
+          "kind": "method",
+          "name": "Live.DataSIDs"
+        },
+        {
+          "kind": "method",
+          "name": "Live.ExecutionOwnsFunding"
+        },
+        {
+          "kind": "method",
+          "name": "Live.ExecutionSIDs"
+        },
+        {
+          "kind": "method",
+          "name": "Live.Flush"
+        },
+        {
+          "kind": "method",
+          "name": "Live.FlushAt"
+        },
+        {
+          "kind": "method",
+          "name": "Live.FundingSIDs"
+        },
+        {
+          "kind": "method",
+          "name": "Live.HasFundingSID"
+        },
+        {
+          "kind": "method",
+          "name": "Live.HasSID"
+        },
+        {
+          "kind": "method",
+          "name": "Live.InheritAdmission"
+        },
+        {
+          "kind": "method",
+          "name": "Live.Inputs"
+        },
+        {
+          "kind": "method",
+          "name": "Live.InstrumentForSID"
+        },
+        {
+          "kind": "method",
+          "name": "Live.Join"
+        },
+        {
+          "kind": "method",
+          "name": "Live.Observe"
+        },
+        {
+          "kind": "method",
+          "name": "Live.RefreshFundamentals"
+        },
+        {
+          "kind": "method",
+          "name": "Live.RetainPolicyScope"
+        },
+        {
+          "kind": "method",
+          "name": "Live.ScopedInputs"
+        },
+        {
+          "kind": "method",
+          "name": "Live.SharesComputation"
+        },
+        {
+          "kind": "method",
+          "name": "Live.Stop"
+        },
+        {
+          "kind": "method",
+          "name": "Live.ValidateWarmup"
+        },
+        {
+          "kind": "method",
+          "name": "Live.Warmup"
+        },
+        {
+          "kind": "method",
+          "name": "OrmFin.FinFingerprint"
+        },
+        {
+          "kind": "method",
+          "name": "OrmFin.FinPublishedBetween"
+        },
+        {
+          "kind": "method",
+          "name": "OrmFin.LoadFin"
+        },
+        {
+          "kind": "method",
+          "name": "Params.Bool"
+        },
+        {
+          "kind": "method",
+          "name": "Params.Declared"
+        },
+        {
+          "kind": "method",
+          "name": "Params.Err"
+        },
+        {
+          "kind": "method",
+          "name": "Params.Float"
+        },
+        {
+          "kind": "method",
+          "name": "Params.Int"
+        },
+        {
+          "kind": "method",
+          "name": "Params.Unused"
+        },
+        {
+          "kind": "method",
+          "name": "Params.Validate"
+        },
+        {
+          "kind": "method",
+          "name": "Registration.Register"
+        },
+        {
+          "kind": "method",
+          "name": "Registry.BindDefinitionBuilder"
+        },
+        {
+          "kind": "method",
+          "name": "Registry.BoundDefinitionBuilder"
+        },
+        {
+          "kind": "method",
+          "name": "Registry.ClaimScriptName"
+        },
+        {
+          "kind": "method",
+          "name": "Registry.DefinitionCatalog"
+        },
+        {
+          "kind": "method",
+          "name": "Registry.DefinitionSchema"
+        },
+        {
+          "kind": "method",
+          "name": "Registry.DescribeDefinition"
+        },
+        {
+          "kind": "method",
+          "name": "Registry.Install"
+        },
+        {
+          "kind": "method",
+          "name": "Registry.NewPortfolioBuilder"
+        },
+        {
+          "kind": "method",
+          "name": "Registry.NewPortfolioPolicy"
+        },
+        {
+          "kind": "method",
+          "name": "Registry.PortfolioPolicyCatalog"
+        },
+        {
+          "kind": "method",
+          "name": "Registry.RegisterDefinition"
+        },
+        {
+          "kind": "method",
+          "name": "Registry.RegisterDefinitionMetadata"
+        },
+        {
+          "kind": "method",
+          "name": "Registry.RegisterDefinitionSpec"
+        },
+        {
+          "kind": "method",
+          "name": "Registry.RegisterFactor"
+        },
+        {
+          "kind": "method",
+          "name": "Registry.RegisterModelPortfolioBuilder"
+        },
+        {
+          "kind": "method",
+          "name": "Registry.RegisterPairLegs"
+        },
+        {
+          "kind": "method",
+          "name": "Registry.RegisterPortfolioBuilder"
+        },
+        {
+          "kind": "method",
+          "name": "Registry.RegisterPortfolioBuilderIdentity"
+        },
+        {
+          "kind": "method",
+          "name": "Registry.RegisterPortfolioFactory"
+        },
+        {
+          "kind": "method",
+          "name": "Registry.RegisterPortfolioPolicy"
+        },
+        {
+          "kind": "method",
+          "name": "Registry.RegisterRiskPortfolioBuilder"
+        },
+        {
+          "kind": "method",
+          "name": "Registry.RegisterScriptPortfolio"
+        },
+        {
+          "kind": "method",
+          "name": "Registry.ReleaseScriptName"
+        },
+        {
+          "kind": "method",
+          "name": "Registry.ValidatePortfolioBuilder"
+        },
+        {
+          "kind": "method",
+          "name": "ScriptHookAudit.Record"
+        },
+        {
+          "kind": "method",
+          "name": "ScriptHookAudit.Snapshot"
+        },
+        {
+          "kind": "method",
+          "name": "ScriptHookOptions.Validate"
+        },
+        {
+          "kind": "method",
+          "name": "ScriptRef.Validate"
+        },
+        {
+          "kind": "type",
+          "name": "AccountConfig"
+        },
+        {
+          "kind": "type",
+          "name": "AllocationOutput"
+        },
+        {
+          "kind": "type",
+          "name": "Attribution"
+        },
+        {
+          "kind": "type",
+          "name": "BudgetSource"
+        },
+        {
+          "kind": "type",
+          "name": "Builtins"
+        },
+        {
+          "kind": "type",
+          "name": "ComputationContext"
+        },
+        {
+          "kind": "type",
+          "name": "ComputationGroup"
+        },
+        {
+          "kind": "type",
+          "name": "Config"
+        },
+        {
+          "kind": "type",
+          "name": "DashboardPair"
+        },
+        {
+          "kind": "type",
+          "name": "DashboardStrategyPairs"
+        },
+        {
+          "kind": "type",
+          "name": "DecisionConfig"
+        },
+        {
+          "kind": "type",
+          "name": "DefinitionBuilder"
+        },
+        {
+          "kind": "type",
+          "name": "DefinitionInput"
+        },
+        {
+          "kind": "type",
+          "name": "DefinitionMetadata"
+        },
+        {
+          "kind": "type",
+          "name": "DefinitionParameter"
+        },
+        {
+          "kind": "type",
+          "name": "FactorContext"
+        },
+        {
+          "kind": "type",
+          "name": "FactorSpec"
+        },
+        {
+          "kind": "type",
+          "name": "FinQueries"
+        },
+        {
+          "kind": "type",
+          "name": "FundingObserver"
+        },
+        {
+          "kind": "type",
+          "name": "IncompleteStream"
+        },
+        {
+          "kind": "type",
+          "name": "InputConfig"
+        },
+        {
+          "kind": "type",
+          "name": "JSONOutput"
+        },
+        {
+          "kind": "type",
+          "name": "Live"
+        },
+        {
+          "kind": "type",
+          "name": "Mode"
+        },
+        {
+          "kind": "type",
+          "name": "ModelBuilderConfig"
+        },
+        {
+          "kind": "type",
+          "name": "NavOutput"
+        },
+        {
+          "kind": "type",
+          "name": "OrmFin"
+        },
+        {
+          "kind": "type",
+          "name": "Output"
+        },
+        {
+          "kind": "type",
+          "name": "OutputConfig"
+        },
+        {
+          "kind": "type",
+          "name": "PairEpisode"
+        },
+        {
+          "kind": "type",
+          "name": "PairResult"
+        },
+        {
+          "kind": "type",
+          "name": "ParamPoint"
+        },
+        {
+          "kind": "type",
+          "name": "ParamPointResult"
+        },
+        {
+          "kind": "type",
+          "name": "Params"
+        },
+        {
+          "kind": "type",
+          "name": "PolicyReconciler"
+        },
+        {
+          "kind": "type",
+          "name": "PolicySink"
+        },
+        {
+          "kind": "type",
+          "name": "PortfolioBuilder"
+        },
+        {
+          "kind": "type",
+          "name": "PortfolioFactory"
+        },
+        {
+          "kind": "type",
+          "name": "PortfolioPolicyFactory"
+        },
+        {
+          "kind": "type",
+          "name": "PortfolioTrial"
+        },
+        {
+          "kind": "type",
+          "name": "PortfolioTrialResult"
+        },
+        {
+          "kind": "type",
+          "name": "PortfolioValidator"
+        },
+        {
+          "kind": "type",
+          "name": "PriceStream"
+        },
+        {
+          "kind": "type",
+          "name": "QuoteObserver"
+        },
+        {
+          "kind": "type",
+          "name": "Registration"
+        },
+        {
+          "kind": "type",
+          "name": "Registry"
+        },
+        {
+          "kind": "type",
+          "name": "Result"
+        },
+        {
+          "kind": "type",
+          "name": "RiskBuilderConfig"
+        },
+        {
+          "kind": "type",
+          "name": "RunArtifact"
+        },
+        {
+          "kind": "type",
+          "name": "RunArtifactOutput"
+        },
+        {
+          "kind": "type",
+          "name": "RunObservers"
+        },
+        {
+          "kind": "type",
+          "name": "ScriptCall"
+        },
+        {
+          "kind": "type",
+          "name": "ScriptCaller"
+        },
+        {
+          "kind": "type",
+          "name": "ScriptHookAudit"
+        },
+        {
+          "kind": "type",
+          "name": "ScriptHookEvent"
+        },
+        {
+          "kind": "type",
+          "name": "ScriptHookOptions"
+        },
+        {
+          "kind": "type",
+          "name": "ScriptHookStats"
+        },
+        {
+          "kind": "type",
+          "name": "ScriptRef"
+        },
+        {
+          "kind": "type",
+          "name": "Sink"
+        },
+        {
+          "kind": "type",
+          "name": "StateSource"
+        },
+        {
+          "kind": "type",
+          "name": "SymbolContribution"
+        },
+        {
+          "kind": "type",
+          "name": "TargetAcceptedOutput"
+        },
+        {
+          "kind": "type",
+          "name": "UniverseDropItem"
+        }
+      ]
+    },
+    {
+      "import_path": "github.com/banbox/banbot/factor/stat",
+      "mode": "package",
+      "symbols": [
+        {
+          "kind": "const",
+          "name": "BandModeMomentum"
+        },
+        {
+          "kind": "const",
+          "name": "BandModeReversion"
+        },
+        {
+          "kind": "const",
+          "name": "CopulaAuto"
+        },
+        {
+          "kind": "const",
+          "name": "CopulaClayton"
+        },
+        {
+          "kind": "const",
+          "name": "CopulaEmpirical"
+        },
+        {
+          "kind": "const",
+          "name": "CopulaFrank"
+        },
+        {
+          "kind": "const",
+          "name": "CopulaGaussian"
+        },
+        {
+          "kind": "const",
+          "name": "CopulaGumbel"
+        },
+        {
+          "kind": "const",
+          "name": "SpreadModelCopula"
+        },
+        {
+          "kind": "const",
+          "name": "SpreadModelKalman"
+        },
+        {
+          "kind": "const",
+          "name": "SpreadModelLogOLS"
+        },
+        {
+          "kind": "const",
+          "name": "SpreadModelRatio"
+        },
+        {
+          "kind": "const",
+          "name": "SpreadModelRawOLS"
+        },
+        {
+          "kind": "const",
+          "name": "SpreadModelReturnDiff"
+        },
+        {
+          "kind": "const",
+          "name": "SpreadModelTLS"
+        },
+        {
+          "kind": "func",
+          "name": "AugmentedDickeyFuller"
+        },
+        {
+          "kind": "func",
+          "name": "CopulaConditionalCDF"
+        },
+        {
+          "kind": "func",
+          "name": "CopulaLogDensity"
+        },
+        {
+          "kind": "func",
+          "name": "CopulaParameterFromTau"
+        },
+        {
+          "kind": "func",
+          "name": "CopulaProbitScore"
+        },
+        {
+          "kind": "func",
+          "name": "DefaultRandomForestConfig"
+        },
+        {
+          "kind": "func",
+          "name": "EmpiricalCopulaConditionalCDF"
+        },
+        {
+          "kind": "func",
+          "name": "EngleGranger"
+        },
+        {
+          "kind": "func",
+          "name": "EventUniqueness"
+        },
+        {
+          "kind": "func",
+          "name": "FactorNeutralWeights"
+        },
+        {
+          "kind": "func",
+          "name": "FitOU"
+        },
+        {
+          "kind": "func",
+          "name": "FitPCA"
+        },
+        {
+          "kind": "func",
+          "name": "FrankDebye1"
+        },
+        {
+          "kind": "func",
+          "name": "FrankThetaFromTau"
+        },
+        {
+          "kind": "func",
+          "name": "HurstExponent"
+        },
+        {
+          "kind": "func",
+          "name": "Johansen"
+        },
+        {
+          "kind": "func",
+          "name": "JohansenMaxEigCriticalValues"
+        },
+        {
+          "kind": "func",
+          "name": "JohansenTraceCriticalValues"
+        },
+        {
+          "kind": "func",
+          "name": "KendallTau"
+        },
+        {
+          "kind": "func",
+          "name": "MeanStd"
+        },
+        {
+          "kind": "func",
+          "name": "NewBandTrader"
+        },
+        {
+          "kind": "func",
+          "name": "NewCopulaTrader"
+        },
+        {
+          "kind": "func",
+          "name": "NewRollingCopula"
+        },
+        {
+          "kind": "func",
+          "name": "NewRollingReturnCorr"
+        },
+        {
+          "kind": "func",
+          "name": "NewRollingSpread"
+        },
+        {
+          "kind": "func",
+          "name": "NewSpreadEstimator"
+        },
+        {
+          "kind": "func",
+          "name": "NormCDF"
+        },
+        {
+          "kind": "func",
+          "name": "NormInv"
+        },
+        {
+          "kind": "func",
+          "name": "RankUniforms"
+        },
+        {
+          "kind": "func",
+          "name": "Regress"
+        },
+        {
+          "kind": "func",
+          "name": "RestoreRandomForest"
+        },
+        {
+          "kind": "func",
+          "name": "SequentialBootstrap"
+        },
+        {
+          "kind": "func",
+          "name": "TrainRandomForest"
+        },
+        {
+          "kind": "func",
+          "name": "TrainSequentialBootstrapForest"
+        },
+        {
+          "kind": "func",
+          "name": "ValidateCopulaFamily"
+        },
+        {
+          "kind": "func",
+          "name": "ValidateSpans"
+        },
+        {
+          "kind": "func",
+          "name": "WilderRSI"
+        },
+        {
+          "kind": "method",
+          "name": "BandConfig.CloseReason"
+        },
+        {
+          "kind": "method",
+          "name": "BandConfig.Validate"
+        },
+        {
+          "kind": "method",
+          "name": "BandTrader.Position"
+        },
+        {
+          "kind": "method",
+          "name": "BandTrader.Preview"
+        },
+        {
+          "kind": "method",
+          "name": "BandTrader.Reset"
+        },
+        {
+          "kind": "method",
+          "name": "BandTrader.Step"
+        },
+        {
+          "kind": "method",
+          "name": "CopulaConfig.Normalize"
+        },
+        {
+          "kind": "method",
+          "name": "CopulaTrader.LastCloseReason"
+        },
+        {
+          "kind": "method",
+          "name": "CopulaTrader.Position"
+        },
+        {
+          "kind": "method",
+          "name": "CopulaTrader.Preview"
+        },
+        {
+          "kind": "method",
+          "name": "CopulaTrader.Reset"
+        },
+        {
+          "kind": "method",
+          "name": "CopulaTrader.Step"
+        },
+        {
+          "kind": "method",
+          "name": "JohansenResult.CointegrationRank"
+        },
+        {
+          "kind": "method",
+          "name": "JohansenResult.IsCointegrated"
+        },
+        {
+          "kind": "method",
+          "name": "JohansenResult.MaxEigRank"
+        },
+        {
+          "kind": "method",
+          "name": "JohansenResult.TraceRank"
+        },
+        {
+          "kind": "method",
+          "name": "KalmanPair.Observe"
+        },
+        {
+          "kind": "method",
+          "name": "PCAModel.Residual"
+        },
+        {
+          "kind": "method",
+          "name": "PCAModel.Transform"
+        },
+        {
+          "kind": "method",
+          "name": "RandomForest.ImpurityGains"
+        },
+        {
+          "kind": "method",
+          "name": "RandomForest.PredictProbability"
+        },
+        {
+          "kind": "method",
+          "name": "RandomForest.Snapshot"
+        },
+        {
+          "kind": "method",
+          "name": "RollingCopula.Observe"
+        },
+        {
+          "kind": "method",
+          "name": "RollingReturnCorr.Last"
+        },
+        {
+          "kind": "method",
+          "name": "RollingReturnCorr.ObserveLog"
+        },
+        {
+          "kind": "method",
+          "name": "RollingReturnCorr.ResetPrev"
+        },
+        {
+          "kind": "method",
+          "name": "RollingSpread.EvalWithBeta"
+        },
+        {
+          "kind": "method",
+          "name": "RollingSpread.Observe"
+        },
+        {
+          "kind": "method",
+          "name": "RollingSpread.Window"
+        },
+        {
+          "kind": "method",
+          "name": "SpreadEstimator.EvalFrozenZ"
+        },
+        {
+          "kind": "method",
+          "name": "SpreadEstimator.ObserveLog"
+        },
+        {
+          "kind": "method",
+          "name": "SpreadEstimator.WindowSeries"
+        },
+        {
+          "kind": "method",
+          "name": "SpreadModelConfig.Normalize"
+        },
+        {
+          "kind": "type",
+          "name": "ADFResult"
+        },
+        {
+          "kind": "type",
+          "name": "ADFSpec"
+        },
+        {
+          "kind": "type",
+          "name": "BandConfig"
+        },
+        {
+          "kind": "type",
+          "name": "BandTrader"
+        },
+        {
+          "kind": "type",
+          "name": "CopulaConfig"
+        },
+        {
+          "kind": "type",
+          "name": "CopulaFamily"
+        },
+        {
+          "kind": "type",
+          "name": "CopulaPoint"
+        },
+        {
+          "kind": "type",
+          "name": "CopulaTrader"
+        },
+        {
+          "kind": "type",
+          "name": "EventSpan"
+        },
+        {
+          "kind": "type",
+          "name": "JohansenResult"
+        },
+        {
+          "kind": "type",
+          "name": "JohansenSpec"
+        },
+        {
+          "kind": "type",
+          "name": "KalmanObservation"
+        },
+        {
+          "kind": "type",
+          "name": "KalmanPair"
+        },
+        {
+          "kind": "type",
+          "name": "NeutralAllocation"
+        },
+        {
+          "kind": "type",
+          "name": "OU"
+        },
+        {
+          "kind": "type",
+          "name": "PCAModel"
+        },
+        {
+          "kind": "type",
+          "name": "RandomForest"
+        },
+        {
+          "kind": "type",
+          "name": "RandomForestConfig"
+        },
+        {
+          "kind": "type",
+          "name": "Regression"
+        },
+        {
+          "kind": "type",
+          "name": "RollingCopula"
+        },
+        {
+          "kind": "type",
+          "name": "RollingReturnCorr"
+        },
+        {
+          "kind": "type",
+          "name": "RollingSpread"
+        },
+        {
+          "kind": "type",
+          "name": "SpreadEstimate"
+        },
+        {
+          "kind": "type",
+          "name": "SpreadEstimator"
+        },
+        {
+          "kind": "type",
+          "name": "SpreadModelConfig"
+        },
+        {
+          "kind": "type",
+          "name": "SpreadPoint"
+        }
+      ]
+    },
+    {
+      "import_path": "github.com/banbox/banbot/factor/strategies/statarb",
+      "mode": "package",
+      "symbols": [
+        {
+          "kind": "func",
+          "name": "BuildBasketsParamsRegistration"
+        },
+        {
+          "kind": "func",
+          "name": "BuildBasketsRegistration"
+        },
+        {
+          "kind": "func",
+          "name": "BuildResidualStatArbParamsRegistration"
+        },
+        {
+          "kind": "func",
+          "name": "BuildResidualStatArbRegistration"
+        },
+        {
+          "kind": "func",
+          "name": "NewScriptEntryFilter"
+        },
+        {
+          "kind": "func",
+          "name": "RegisterBaskets"
+        },
+        {
+          "kind": "func",
+          "name": "RegisterBasketsParams"
+        },
+        {
+          "kind": "func",
+          "name": "RegisterPairs"
+        },
+        {
+          "kind": "func",
+          "name": "RegisterResidualStatArb"
+        },
+        {
+          "kind": "func",
+          "name": "RegisterResidualStatArbParams"
+        },
+        {
+          "kind": "func",
+          "name": "RegisterRollingPairs"
+        },
+        {
+          "kind": "func",
+          "name": "RegisterScriptPairs"
+        },
+        {
+          "kind": "func",
+          "name": "RegisterScriptRollingPairs"
+        },
+        {
+          "kind": "method",
+          "name": "PairFilterContext.FeatureX"
+        },
+        {
+          "kind": "method",
+          "name": "PairFilterContext.FeatureY"
+        },
+        {
+          "kind": "type",
+          "name": "BasketDef"
+        },
+        {
+          "kind": "type",
+          "name": "BasketsSpec"
+        },
+        {
+          "kind": "type",
+          "name": "Pair"
+        },
+        {
+          "kind": "type",
+          "name": "PairFilterContext"
+        },
+        {
+          "kind": "type",
+          "name": "PairsSpec"
+        },
+        {
+          "kind": "type",
+          "name": "ResidualStatArbSpec"
+        },
+        {
+          "kind": "type",
+          "name": "RollingPairsSpec"
+        }
+      ]
+    },
+    {
+      "import_path": "github.com/banbox/banbot/market/calendar",
+      "mode": "symbols",
+      "names": [
+        "BarInUTCWindow",
+        "BarTouchesUTCWeekdays",
+        "Calendar",
+        "DayMS",
+        "DayOfWeekUTC",
+        "DaysBeforeMonthEndUTC",
+        "DaysFromMonthStartUTC",
+        "DaysInMonthUTC",
+        "FullDay",
+        "HourMS",
+        "ISODayOfWeekUTC",
+        "InMonthRangeUTC",
+        "InUTCWindow",
+        "IsFirstBarOfPeriodUTC",
+        "IsLeapYearUTC",
+        "IsMonthlyExpiryDayUTC",
+        "IsNearSessionEnd",
+        "IsNthWeekdayOfMonthUTC",
+        "IsTurnOfMonthUTC",
+        "LastWeekdayOfMonthUTC",
+        "MinuteMS",
+        "MinutesIntoSession",
+        "MinutesPerDay",
+        "NamedSession",
+        "NormalizeDayMinutes",
+        "NthWeekdayOfMonthUTC",
+        "SessionDayIndex",
+        "SessionStartMS",
+        "UTCCalendarParts",
+        "UTCSessionWindow",
+        "WeekOfMonthUTC"
+      ],
+      "symbols": [
+        {
+          "kind": "const",
+          "name": "DayMS"
+        },
+        {
+          "kind": "const",
+          "name": "HourMS"
+        },
+        {
+          "kind": "const",
+          "name": "MinuteMS"
+        },
+        {
+          "kind": "const",
+          "name": "MinutesPerDay"
+        },
+        {
+          "kind": "func",
+          "name": "BarInUTCWindow"
+        },
+        {
+          "kind": "func",
+          "name": "BarTouchesUTCWeekdays"
+        },
+        {
+          "kind": "func",
+          "name": "DayOfWeekUTC"
+        },
+        {
+          "kind": "func",
+          "name": "DaysBeforeMonthEndUTC"
+        },
+        {
+          "kind": "func",
+          "name": "DaysFromMonthStartUTC"
+        },
+        {
+          "kind": "func",
+          "name": "DaysInMonthUTC"
+        },
+        {
+          "kind": "func",
+          "name": "ISODayOfWeekUTC"
+        },
+        {
+          "kind": "func",
+          "name": "InMonthRangeUTC"
+        },
+        {
+          "kind": "func",
+          "name": "InUTCWindow"
+        },
+        {
+          "kind": "func",
+          "name": "IsFirstBarOfPeriodUTC"
+        },
+        {
+          "kind": "func",
+          "name": "IsLeapYearUTC"
+        },
+        {
+          "kind": "func",
+          "name": "IsMonthlyExpiryDayUTC"
+        },
+        {
+          "kind": "func",
+          "name": "IsNearSessionEnd"
+        },
+        {
+          "kind": "func",
+          "name": "IsNthWeekdayOfMonthUTC"
+        },
+        {
+          "kind": "func",
+          "name": "IsTurnOfMonthUTC"
+        },
+        {
+          "kind": "func",
+          "name": "LastWeekdayOfMonthUTC"
+        },
+        {
+          "kind": "func",
+          "name": "MinutesIntoSession"
+        },
+        {
+          "kind": "func",
+          "name": "NamedSession"
+        },
+        {
+          "kind": "func",
+          "name": "NormalizeDayMinutes"
+        },
+        {
+          "kind": "func",
+          "name": "NthWeekdayOfMonthUTC"
+        },
+        {
+          "kind": "func",
+          "name": "SessionDayIndex"
+        },
+        {
+          "kind": "func",
+          "name": "SessionStartMS"
+        },
+        {
+          "kind": "func",
+          "name": "UTCCalendarParts"
+        },
+        {
+          "kind": "func",
+          "name": "WeekOfMonthUTC"
+        },
+        {
+          "kind": "method",
+          "name": "Calendar.Bind"
+        },
+        {
+          "kind": "method",
+          "name": "Calendar.ClosedRanges"
+        },
+        {
+          "kind": "method",
+          "name": "Calendar.Covers"
+        },
+        {
+          "kind": "method",
+          "name": "Calendar.Day"
+        },
+        {
+          "kind": "method",
+          "name": "Calendar.DayLabel"
+        },
+        {
+          "kind": "method",
+          "name": "Calendar.Days"
+        },
+        {
+          "kind": "method",
+          "name": "Calendar.Full"
+        },
+        {
+          "kind": "method",
+          "name": "Calendar.HolidaysKnown"
+        },
+        {
+          "kind": "method",
+          "name": "Calendar.Is24x7"
+        },
+        {
+          "kind": "method",
+          "name": "Calendar.IsOpen"
+        },
+        {
+          "kind": "method",
+          "name": "Calendar.IsOpenAt"
+        },
+        {
+          "kind": "method",
+          "name": "Calendar.NextClose"
+        },
+        {
+          "kind": "method",
+          "name": "Calendar.NextOpen"
+        },
+        {
+          "kind": "method",
+          "name": "Calendar.PrevClose"
+        },
+        {
+          "kind": "method",
+          "name": "Calendar.Range"
+        },
+        {
+          "kind": "method",
+          "name": "Calendar.SessionAt"
+        },
+        {
+          "kind": "method",
+          "name": "Calendar.SinceOpen"
+        },
+        {
+          "kind": "method",
+          "name": "Calendar.ToClose"
+        },
+        {
+          "kind": "method",
+          "name": "Calendar.TradingDay"
+        },
+        {
+          "kind": "method",
+          "name": "Calendar.TradingDayAt"
+        },
+        {
+          "kind": "method",
+          "name": "Calendar.Zone"
+        },
+        {
+          "kind": "method",
+          "name": "UTCSessionWindow.Contains"
+        },
+        {
+          "kind": "method",
+          "name": "UTCSessionWindow.DurationMinutes"
+        },
+        {
+          "kind": "type",
+          "name": "Calendar"
+        },
+        {
+          "kind": "type",
+          "name": "UTCSessionWindow"
+        },
+        {
+          "kind": "var",
+          "name": "FullDay"
+        }
+      ]
+    },
+    {
+      "import_path": "github.com/banbox/banbot/orm",
+      "mode": "types"
+    },
+    {
+      "import_path": "github.com/banbox/banbot/orm/catalog",
+      "mode": "types"
+    },
+    {
+      "import_path": "github.com/banbox/banbot/orm/fin",
+      "mode": "types"
+    },
+    {
+      "import_path": "github.com/banbox/banbot/orm/ormo",
+      "mode": "types"
+    },
+    {
+      "import_path": "github.com/banbox/banbot/strat",
+      "mode": "package",
+      "symbols": [
+        {
+          "kind": "const",
+          "name": "Both"
+        },
+        {
+          "kind": "const",
+          "name": "DataRoleCustom"
+        },
+        {
+          "kind": "const",
+          "name": "DataRoleDepth"
+        },
+        {
+          "kind": "const",
+          "name": "DataRoleDerived"
+        },
+        {
+          "kind": "const",
+          "name": "DataRoleInfo"
+        },
+        {
+          "kind": "const",
+          "name": "DataRoleLive"
+        },
+        {
+          "kind": "const",
+          "name": "DataRoleMain"
+        },
+        {
+          "kind": "const",
+          "name": "DataRoleTrades"
+        },
+        {
+          "kind": "const",
+          "name": "DefaultBatchATRPeriod"
+        },
+        {
+          "kind": "const",
+          "name": "DefaultBatchDriftThreshold"
+        },
+        {
+          "kind": "const",
+          "name": "DefaultBatchRebalanceTag"
+        },
+        {
+          "kind": "const",
+          "name": "DefaultDataHubCache"
+        },
+        {
+          "kind": "const",
+          "name": "EvtContractRoll"
+        },
+        {
+          "kind": "const",
+          "name": "EvtCorpAction"
+        },
+        {
+          "kind": "const",
+          "name": "EvtDayRoll"
+        },
+        {
+          "kind": "const",
+          "name": "EvtOrderRejected"
+        },
+        {
+          "kind": "const",
+          "name": "EvtResume"
+        },
+        {
+          "kind": "const",
+          "name": "EvtRollClose"
+        },
+        {
+          "kind": "const",
+          "name": "EvtSessionClose"
+        },
+        {
+          "kind": "const",
+          "name": "EvtSessionOpen"
+        },
+        {
+          "kind": "const",
+          "name": "EvtSuspend"
+        },
+        {
+          "kind": "const",
+          "name": "Long"
+        },
+        {
+          "kind": "const",
+          "name": "OdChgEnter"
+        },
+        {
+          "kind": "const",
+          "name": "OdChgEnterFill"
+        },
+        {
+          "kind": "const",
+          "name": "OdChgExit"
+        },
+        {
+          "kind": "const",
+          "name": "OdChgExitFill"
+        },
+        {
+          "kind": "const",
+          "name": "OdChgNew"
+        },
+        {
+          "kind": "const",
+          "name": "OdChgOrderChanged"
+        },
+        {
+          "kind": "const",
+          "name": "RebalanceActionClose"
+        },
+        {
+          "kind": "const",
+          "name": "RebalanceActionOpen"
+        },
+        {
+          "kind": "const",
+          "name": "RebalanceActionReduce"
+        },
+        {
+          "kind": "const",
+          "name": "RebalanceActionScaleIn"
+        },
+        {
+          "kind": "const",
+          "name": "RejectFXUnavailable"
+        },
+        {
+          "kind": "const",
+          "name": "RejectInsufficientFunds"
+        },
+        {
+          "kind": "const",
+          "name": "RejectRoundsToZero"
+        },
+        {
+          "kind": "const",
+          "name": "RejectValueUnavailable"
+        },
+        {
+          "kind": "const",
+          "name": "RollStageDeferred"
+        },
+        {
+          "kind": "const",
+          "name": "RollStageFailed"
+        },
+        {
+          "kind": "const",
+          "name": "RollStageForced"
+        },
+        {
+          "kind": "const",
+          "name": "Short"
+        },
+        {
+          "kind": "const",
+          "name": "WsDepth"
+        },
+        {
+          "kind": "const",
+          "name": "WsKline"
+        },
+        {
+          "kind": "const",
+          "name": "WsTrade"
+        },
+        {
+          "kind": "func",
+          "name": "AddStratGroup"
+        },
+        {
+          "kind": "func",
+          "name": "Amount"
+        },
+        {
+          "kind": "func",
+          "name": "BarPriority"
+        },
+        {
+          "kind": "func",
+          "name": "Bars"
+        },
+        {
+          "kind": "func",
+          "name": "CalcDrawDownExitRate"
+        },
+        {
+          "kind": "func",
+          "name": "CheckCustomExits"
+        },
+        {
+          "kind": "func",
+          "name": "CheckJobInOutNum"
+        },
+        {
+          "kind": "func",
+          "name": "ClientID"
+        },
+        {
+          "kind": "func",
+          "name": "CloneTradeStrat"
+        },
+        {
+          "kind": "func",
+          "name": "CollectDataSubs"
+        },
+        {
+          "kind": "func",
+          "name": "CollectDataSubsWithSymbolState"
+        },
+        {
+          "kind": "func",
+          "name": "CollectFinSubs"
+        },
+        {
+          "kind": "func",
+          "name": "CollectWsSubs"
+        },
+        {
+          "kind": "func",
+          "name": "CommandID"
+        },
+        {
+          "kind": "func",
+          "name": "Cost"
+        },
+        {
+          "kind": "func",
+          "name": "EnterTag"
+        },
+        {
+          "kind": "func",
+          "name": "EnvSid"
+        },
+        {
+          "kind": "func",
+          "name": "FilledOnly"
+        },
+        {
+          "kind": "func",
+          "name": "FinSub"
+        },
+        {
+          "kind": "func",
+          "name": "Force"
+        },
+        {
+          "kind": "func",
+          "name": "GetJobInOutNum"
+        },
+        {
+          "kind": "func",
+          "name": "GetStrategyFactory"
+        },
+        {
+          "kind": "func",
+          "name": "Info"
+        },
+        {
+          "kind": "func",
+          "name": "InverseVolWeights"
+        },
+        {
+          "kind": "func",
+          "name": "InvokeFactory"
+        },
+        {
+          "kind": "func",
+          "name": "IsFinSub"
+        },
+        {
+          "kind": "func",
+          "name": "Kernel"
+        },
+        {
+          "kind": "func",
+          "name": "Key"
+        },
+        {
+          "kind": "func",
+          "name": "Leverage"
+        },
+        {
+          "kind": "func",
+          "name": "Limit"
+        },
+        {
+          "kind": "func",
+          "name": "Local"
+        },
+        {
+          "kind": "func",
+          "name": "LookupFactory"
+        },
+        {
+          "kind": "func",
+          "name": "NewDataHub"
+        },
+        {
+          "kind": "func",
+          "name": "NewDataSub"
+        },
+        {
+          "kind": "func",
+          "name": "NewDeriveSub"
+        },
+        {
+          "kind": "func",
+          "name": "NewJob"
+        },
+        {
+          "kind": "func",
+          "name": "NewPlanJob"
+        },
+        {
+          "kind": "func",
+          "name": "NewRefKlineSub"
+        },
+        {
+          "kind": "func",
+          "name": "Notional"
+        },
+        {
+          "kind": "func",
+          "name": "OCO"
+        },
+        {
+          "kind": "func",
+          "name": "OnSide"
+        },
+        {
+          "kind": "func",
+          "name": "OrderEventTime"
+        },
+        {
+          "kind": "func",
+          "name": "OrderID"
+        },
+        {
+          "kind": "func",
+          "name": "OrderType"
+        },
+        {
+          "kind": "func",
+          "name": "PrepareStratPolicy"
+        },
+        {
+          "kind": "func",
+          "name": "Quiet"
+        },
+        {
+          "kind": "func",
+          "name": "Rate"
+        },
+        {
+          "kind": "func",
+          "name": "RebalanceBatchWeights"
+        },
+        {
+          "kind": "func",
+          "name": "RefineRange"
+        },
+        {
+          "kind": "func",
+          "name": "RefineSplit"
+        },
+        {
+          "kind": "func",
+          "name": "RefineTo"
+        },
+        {
+          "kind": "func",
+          "name": "RegisterStrategy"
+        },
+        {
+          "kind": "func",
+          "name": "RegisterStrategyResolver"
+        },
+        {
+          "kind": "func",
+          "name": "ResolveEnter"
+        },
+        {
+          "kind": "func",
+          "name": "ResolveExit"
+        },
+        {
+          "kind": "func",
+          "name": "Risk"
+        },
+        {
+          "kind": "func",
+          "name": "RollEntryCommandID"
+        },
+        {
+          "kind": "func",
+          "name": "RollEntryRequest"
+        },
+        {
+          "kind": "func",
+          "name": "RollExitCommandID"
+        },
+        {
+          "kind": "func",
+          "name": "RouteData"
+        },
+        {
+          "kind": "func",
+          "name": "SnapshotStrategyFactories"
+        },
+        {
+          "kind": "func",
+          "name": "Stop"
+        },
+        {
+          "kind": "func",
+          "name": "StopBars"
+        },
+        {
+          "kind": "func",
+          "name": "StopLoss"
+        },
+        {
+          "kind": "func",
+          "name": "StopLossDist"
+        },
+        {
+          "kind": "func",
+          "name": "StopLossLimit"
+        },
+        {
+          "kind": "func",
+          "name": "StopLossRate"
+        },
+        {
+          "kind": "func",
+          "name": "StopLossTag"
+        },
+        {
+          "kind": "func",
+          "name": "Tag"
+        },
+        {
+          "kind": "func",
+          "name": "TakeProfit"
+        },
+        {
+          "kind": "func",
+          "name": "TakeProfitDist"
+        },
+        {
+          "kind": "func",
+          "name": "TakeProfitLadder"
+        },
+        {
+          "kind": "func",
+          "name": "TakeProfitLimit"
+        },
+        {
+          "kind": "func",
+          "name": "TakeProfitRate"
+        },
+        {
+          "kind": "func",
+          "name": "TakeProfitTag"
+        },
+        {
+          "kind": "func",
+          "name": "Trail"
+        },
+        {
+          "kind": "func",
+          "name": "UnfilledOnly"
+        },
+        {
+          "kind": "func",
+          "name": "UnregisterStrategy"
+        },
+        {
+          "kind": "func",
+          "name": "WsSubKind"
+        },
+        {
+          "kind": "method",
+          "name": "BarHistory.CountLocked"
+        },
+        {
+          "kind": "method",
+          "name": "BarHistory.EpochLocked"
+        },
+        {
+          "kind": "method",
+          "name": "BarHistory.LastBarNumLocked"
+        },
+        {
+          "kind": "method",
+          "name": "BarHistory.Lock"
+        },
+        {
+          "kind": "method",
+          "name": "BarHistory.ObserveLocked"
+        },
+        {
+          "kind": "method",
+          "name": "BarHistory.ReplayLocked"
+        },
+        {
+          "kind": "method",
+          "name": "BarHistory.Unlock"
+        },
+        {
+          "kind": "method",
+          "name": "BondView.AccruedPct"
+        },
+        {
+          "kind": "method",
+          "name": "BondView.CarryPct"
+        },
+        {
+          "kind": "method",
+          "name": "BondView.CleanPrice"
+        },
+        {
+          "kind": "method",
+          "name": "BondView.Convexity"
+        },
+        {
+          "kind": "method",
+          "name": "BondView.ModifiedDuration"
+        },
+        {
+          "kind": "method",
+          "name": "BondView.YearsToMaturity"
+        },
+        {
+          "kind": "method",
+          "name": "BondView.Yield"
+        },
+        {
+          "kind": "method",
+          "name": "DataEvent.IsKline"
+        },
+        {
+          "kind": "method",
+          "name": "DataEvent.IsMain"
+        },
+        {
+          "kind": "method",
+          "name": "DataEvent.IsPush"
+        },
+        {
+          "kind": "method",
+          "name": "DataEvent.LiveBar"
+        },
+        {
+          "kind": "method",
+          "name": "DataFields.BarEnv"
+        },
+        {
+          "kind": "method",
+          "name": "DataFields.Float64"
+        },
+        {
+          "kind": "method",
+          "name": "DataFields.Has"
+        },
+        {
+          "kind": "method",
+          "name": "DataFields.Int64"
+        },
+        {
+          "kind": "method",
+          "name": "DataFields.MaxCache"
+        },
+        {
+          "kind": "method",
+          "name": "DataFields.Raw"
+        },
+        {
+          "kind": "method",
+          "name": "DataFields.RawValue"
+        },
+        {
+          "kind": "method",
+          "name": "DataFields.RawValues"
+        },
+        {
+          "kind": "method",
+          "name": "DataFields.Series"
+        },
+        {
+          "kind": "method",
+          "name": "DataFields.SetMaxCache"
+        },
+        {
+          "kind": "method",
+          "name": "DataFields.String"
+        },
+        {
+          "kind": "method",
+          "name": "DataHub.AllReady"
+        },
+        {
+          "kind": "method",
+          "name": "DataHub.Configure"
+        },
+        {
+          "kind": "method",
+          "name": "DataHub.Get"
+        },
+        {
+          "kind": "method",
+          "name": "DataHub.MaxCache"
+        },
+        {
+          "kind": "method",
+          "name": "DataHub.ResetSid"
+        },
+        {
+          "kind": "method",
+          "name": "DataHub.Set"
+        },
+        {
+          "kind": "method",
+          "name": "DataHub.SetMaxCache"
+        },
+        {
+          "kind": "method",
+          "name": "EnterReq.Clone"
+        },
+        {
+          "kind": "method",
+          "name": "EnterReq.GetZapFields"
+        },
+        {
+          "kind": "method",
+          "name": "EventKind.String"
+        },
+        {
+          "kind": "method",
+          "name": "ExitReq.Clone"
+        },
+        {
+          "kind": "method",
+          "name": "ExitReq.GetZapFields"
+        },
+        {
+          "kind": "method",
+          "name": "Exposure.Net"
+        },
+        {
+          "kind": "method",
+          "name": "FinStore.Demands"
+        },
+        {
+          "kind": "method",
+          "name": "FinStore.Ensure"
+        },
+        {
+          "kind": "method",
+          "name": "FinStore.Gen"
+        },
+        {
+          "kind": "method",
+          "name": "FinStore.HasSync"
+        },
+        {
+          "kind": "method",
+          "name": "FinStore.Refresh"
+        },
+        {
+          "kind": "method",
+          "name": "FinStore.Reset"
+        },
+        {
+          "kind": "method",
+          "name": "FinStore.SetLoader"
+        },
+        {
+          "kind": "method",
+          "name": "FinStore.SetSync"
+        },
+        {
+          "kind": "method",
+          "name": "FinStore.Timeline"
+        },
+        {
+          "kind": "method",
+          "name": "FinView.AgeMS"
+        },
+        {
+          "kind": "method",
+          "name": "FinView.At"
+        },
+        {
+          "kind": "method",
+          "name": "FinView.Currency"
+        },
+        {
+          "kind": "method",
+          "name": "FinView.Data"
+        },
+        {
+          "kind": "method",
+          "name": "FinView.Field"
+        },
+        {
+          "kind": "method",
+          "name": "FinView.Fields"
+        },
+        {
+          "kind": "method",
+          "name": "FinView.Float"
+        },
+        {
+          "kind": "method",
+          "name": "FinView.Fresh"
+        },
+        {
+          "kind": "method",
+          "name": "FinView.Growth"
+        },
+        {
+          "kind": "method",
+          "name": "FinView.GrowthAt"
+        },
+        {
+          "kind": "method",
+          "name": "FinView.Instrument"
+        },
+        {
+          "kind": "method",
+          "name": "FinView.Lag"
+        },
+        {
+          "kind": "method",
+          "name": "FinView.LagAt"
+        },
+        {
+          "kind": "method",
+          "name": "FinView.NowMS"
+        },
+        {
+          "kind": "method",
+          "name": "FinView.OK"
+        },
+        {
+          "kind": "method",
+          "name": "FinView.Period"
+        },
+        {
+          "kind": "method",
+          "name": "FinView.PeriodEnd"
+        },
+        {
+          "kind": "method",
+          "name": "FinView.Prev"
+        },
+        {
+          "kind": "method",
+          "name": "FinView.PrevAt"
+        },
+        {
+          "kind": "method",
+          "name": "FinView.PubMS"
+        },
+        {
+          "kind": "method",
+          "name": "FinView.Timeline"
+        },
+        {
+          "kind": "method",
+          "name": "FinView.YoY"
+        },
+        {
+          "kind": "method",
+          "name": "FinView.YoYAt"
+        },
+        {
+          "kind": "method",
+          "name": "FinView.YoYGrowth"
+        },
+        {
+          "kind": "method",
+          "name": "FinView.YoYGrowthAt"
+        },
+        {
+          "kind": "method",
+          "name": "InlineDerivedCache.Reset"
+        },
+        {
+          "kind": "method",
+          "name": "InlineDerivedCache.Subscription"
+        },
+        {
+          "kind": "method",
+          "name": "JobEngine.AddOrderCount"
+        },
+        {
+          "kind": "method",
+          "name": "JobEngine.AdvanceFin"
+        },
+        {
+          "kind": "method",
+          "name": "JobEngine.AfterBar"
+        },
+        {
+          "kind": "method",
+          "name": "JobEngine.BarHistory"
+        },
+        {
+          "kind": "method",
+          "name": "JobEngine.BeforeBar"
+        },
+        {
+          "kind": "method",
+          "name": "JobEngine.CheckMS"
+        },
+        {
+          "kind": "method",
+          "name": "JobEngine.CurrentPrice"
+        },
+        {
+          "kind": "method",
+          "name": "JobEngine.DeliverAdjEvent"
+        },
+        {
+          "kind": "method",
+          "name": "JobEngine.DeliverData"
+        },
+        {
+          "kind": "method",
+          "name": "JobEngine.DeliverMain"
+        },
+        {
+          "kind": "method",
+          "name": "JobEngine.DerivedSubs"
+        },
+        {
+          "kind": "method",
+          "name": "JobEngine.DrainOrderRequests"
+        },
+        {
+          "kind": "method",
+          "name": "JobEngine.DropEntryRequests"
+        },
+        {
+          "kind": "method",
+          "name": "JobEngine.EffectiveExchange"
+        },
+        {
+          "kind": "method",
+          "name": "JobEngine.EffectiveSymbols"
+        },
+        {
+          "kind": "method",
+          "name": "JobEngine.EnqueueEntry"
+        },
+        {
+          "kind": "method",
+          "name": "JobEngine.EnqueueExit"
+        },
+        {
+          "kind": "method",
+          "name": "JobEngine.Exec"
+        },
+        {
+          "kind": "method",
+          "name": "JobEngine.ExecutionSnapshot"
+        },
+        {
+          "kind": "method",
+          "name": "JobEngine.ExpandDerivedSub"
+        },
+        {
+          "kind": "method",
+          "name": "JobEngine.FinBound"
+        },
+        {
+          "kind": "method",
+          "name": "JobEngine.FinUnbound"
+        },
+        {
+          "kind": "method",
+          "name": "JobEngine.FinViews"
+        },
+        {
+          "kind": "method",
+          "name": "JobEngine.FinishOrderProcessing"
+        },
+        {
+          "kind": "method",
+          "name": "JobEngine.Flags"
+        },
+        {
+          "kind": "method",
+          "name": "JobEngine.FlushEvents"
+        },
+        {
+          "kind": "method",
+          "name": "JobEngine.HasDerivedSubscriptions"
+        },
+        {
+          "kind": "method",
+          "name": "JobEngine.HiddenDataSub"
+        },
+        {
+          "kind": "method",
+          "name": "JobEngine.HoldRollEntry"
+        },
+        {
+          "kind": "method",
+          "name": "JobEngine.Host"
+        },
+        {
+          "kind": "method",
+          "name": "JobEngine.InitBar"
+        },
+        {
+          "kind": "method",
+          "name": "JobEngine.InitDataHub"
+        },
+        {
+          "kind": "method",
+          "name": "JobEngine.IsWarmUp"
+        },
+        {
+          "kind": "method",
+          "name": "JobEngine.Job"
+        },
+        {
+          "kind": "method",
+          "name": "JobEngine.LastBarEndMS"
+        },
+        {
+          "kind": "method",
+          "name": "JobEngine.Local"
+        },
+        {
+          "kind": "method",
+          "name": "JobEngine.NewEvent"
+        },
+        {
+          "kind": "method",
+          "name": "JobEngine.NotifyRollClose"
+        },
+        {
+          "kind": "method",
+          "name": "JobEngine.OrderCounts"
+        },
+        {
+          "kind": "method",
+          "name": "JobEngine.OrderExtreme"
+        },
+        {
+          "kind": "method",
+          "name": "JobEngine.PendingEntryCount"
+        },
+        {
+          "kind": "method",
+          "name": "JobEngine.Planning"
+        },
+        {
+          "kind": "method",
+          "name": "JobEngine.QueueEvent"
+        },
+        {
+          "kind": "method",
+          "name": "JobEngine.QueuedEvents"
+        },
+        {
+          "kind": "method",
+          "name": "JobEngine.RaiseDataHubCache"
+        },
+        {
+          "kind": "method",
+          "name": "JobEngine.RebindMarket"
+        },
+        {
+          "kind": "method",
+          "name": "JobEngine.ReplaceDerived"
+        },
+        {
+          "kind": "method",
+          "name": "JobEngine.RescaleLevels"
+        },
+        {
+          "kind": "method",
+          "name": "JobEngine.ResetFacts"
+        },
+        {
+          "kind": "method",
+          "name": "JobEngine.ResolveRef"
+        },
+        {
+          "kind": "method",
+          "name": "JobEngine.Runtime"
+        },
+        {
+          "kind": "method",
+          "name": "JobEngine.SetData"
+        },
+        {
+          "kind": "method",
+          "name": "JobEngine.SetDerived"
+        },
+        {
+          "kind": "method",
+          "name": "JobEngine.SetLastBarEndMS"
+        },
+        {
+          "kind": "method",
+          "name": "JobEngine.SetOpenLimits"
+        },
+        {
+          "kind": "method",
+          "name": "JobEngine.SetOrderCounts"
+        },
+        {
+          "kind": "method",
+          "name": "JobEngine.SetOrderExtreme"
+        },
+        {
+          "kind": "method",
+          "name": "JobEngine.SetProjectedOrders"
+        },
+        {
+          "kind": "method",
+          "name": "JobEngine.SetRequests"
+        },
+        {
+          "kind": "method",
+          "name": "JobEngine.SetRuntime"
+        },
+        {
+          "kind": "method",
+          "name": "JobEngine.SetWarmUp"
+        },
+        {
+          "kind": "method",
+          "name": "JobEngine.SubmitEnter"
+        },
+        {
+          "kind": "method",
+          "name": "JobEngine.SubmitExit"
+        },
+        {
+          "kind": "method",
+          "name": "JobEngine.TakeRollEntries"
+        },
+        {
+          "kind": "method",
+          "name": "JobEngine.UpdateOrders"
+        },
+        {
+          "kind": "method",
+          "name": "JobEngine.WantsEvents"
+        },
+        {
+          "kind": "method",
+          "name": "JobFacts.Bond"
+        },
+        {
+          "kind": "method",
+          "name": "JobFacts.Cal"
+        },
+        {
+          "kind": "method",
+          "name": "JobFacts.Continuous"
+        },
+        {
+          "kind": "method",
+          "name": "JobFacts.ContractSymbols"
+        },
+        {
+          "kind": "method",
+          "name": "JobFacts.Exposure"
+        },
+        {
+          "kind": "method",
+          "name": "JobFacts.IsOpen"
+        },
+        {
+          "kind": "method",
+          "name": "JobFacts.Mapped"
+        },
+        {
+          "kind": "method",
+          "name": "JobFacts.Option"
+        },
+        {
+          "kind": "method",
+          "name": "JobFacts.OptionChain"
+        },
+        {
+          "kind": "method",
+          "name": "JobFacts.RollPolicy"
+        },
+        {
+          "kind": "method",
+          "name": "JobFacts.Rules"
+        },
+        {
+          "kind": "method",
+          "name": "JobFacts.TradingDay"
+        },
+        {
+          "kind": "method",
+          "name": "JobFacts.YieldCurve"
+        },
+        {
+          "kind": "method",
+          "name": "JobFeeds.Derive"
+        },
+        {
+          "kind": "method",
+          "name": "JobFeeds.Env"
+        },
+        {
+          "kind": "method",
+          "name": "JobFeeds.Fin"
+        },
+        {
+          "kind": "method",
+          "name": "JobFeeds.Ref"
+        },
+        {
+          "kind": "method",
+          "name": "JobFeeds.RefFin"
+        },
+        {
+          "kind": "method",
+          "name": "JobFeeds.TmpEnv"
+        },
+        {
+          "kind": "method",
+          "name": "JobFeeds.Ws"
+        },
+        {
+          "kind": "method",
+          "name": "JobOrders.AvgCost"
+        },
+        {
+          "kind": "method",
+          "name": "JobOrders.AvgPrice"
+        },
+        {
+          "kind": "method",
+          "name": "JobOrders.CanOpen"
+        },
+        {
+          "kind": "method",
+          "name": "JobOrders.Count"
+        },
+        {
+          "kind": "method",
+          "name": "JobOrders.List"
+        },
+        {
+          "kind": "method",
+          "name": "JobOrders.Lists"
+        },
+        {
+          "kind": "method",
+          "name": "JobOrders.On"
+        },
+        {
+          "kind": "method",
+          "name": "JobOrders.PendingEntries"
+        },
+        {
+          "kind": "method",
+          "name": "JobOrders.PendingExits"
+        },
+        {
+          "kind": "method",
+          "name": "JobOrders.RollEntry"
+        },
+        {
+          "kind": "method",
+          "name": "JobOrders.SetStopLoss"
+        },
+        {
+          "kind": "method",
+          "name": "JobOrders.SetTakeProfit"
+        },
+        {
+          "kind": "method",
+          "name": "JobWallet.Available"
+        },
+        {
+          "kind": "method",
+          "name": "JobWallet.Drawdown"
+        },
+        {
+          "kind": "method",
+          "name": "JobWallet.Equity"
+        },
+        {
+          "kind": "method",
+          "name": "JobWallet.MarginMode"
+        },
+        {
+          "kind": "method",
+          "name": "OptionFacts.Greeks"
+        },
+        {
+          "kind": "method",
+          "name": "OptionFacts.ImpliedVol"
+        },
+        {
+          "kind": "method",
+          "name": "OptionFacts.Intrinsic"
+        },
+        {
+          "kind": "method",
+          "name": "OptionFacts.Price"
+        },
+        {
+          "kind": "method",
+          "name": "OptionFacts.Years"
+        },
+        {
+          "kind": "method",
+          "name": "PlanJob.Effects"
+        },
+        {
+          "kind": "method",
+          "name": "Refine.IsZero"
+        },
+        {
+          "kind": "method",
+          "name": "Refine.Selector"
+        },
+        {
+          "kind": "method",
+          "name": "Spec.Clone"
+        },
+        {
+          "kind": "method",
+          "name": "Spec.Validate"
+        },
+        {
+          "kind": "method",
+          "name": "StratJob.Data"
+        },
+        {
+          "kind": "method",
+          "name": "StratJob.Enter"
+        },
+        {
+          "kind": "method",
+          "name": "StratJob.Exit"
+        },
+        {
+          "kind": "method",
+          "name": "StratJob.Facts"
+        },
+        {
+          "kind": "method",
+          "name": "StratJob.Feeds"
+        },
+        {
+          "kind": "method",
+          "name": "StratJob.IsBacktest"
+        },
+        {
+          "kind": "method",
+          "name": "StratJob.IsLive"
+        },
+        {
+          "kind": "method",
+          "name": "StratJob.IsRealLive"
+        },
+        {
+          "kind": "method",
+          "name": "StratJob.IsWarmUp"
+        },
+        {
+          "kind": "method",
+          "name": "StratJob.NowMS"
+        },
+        {
+          "kind": "method",
+          "name": "StratJob.Orders"
+        },
+        {
+          "kind": "method",
+          "name": "StratJob.Position"
+        },
+        {
+          "kind": "method",
+          "name": "StratJob.Wallet"
+        },
+        {
+          "kind": "method",
+          "name": "TradeStrat.BindRuntime"
+        },
+        {
+          "kind": "method",
+          "name": "TradeStrat.ChooseTimeFrame"
+        },
+        {
+          "kind": "method",
+          "name": "TradeStrat.DrainOutputs"
+        },
+        {
+          "kind": "method",
+          "name": "TradeStrat.GetStakeAmount"
+        },
+        {
+          "kind": "method",
+          "name": "TradeStrat.NeedsData"
+        },
+        {
+          "kind": "method",
+          "name": "TradeStrat.OrderBarMax"
+        },
+        {
+          "kind": "method",
+          "name": "TradeStrat.RuntimeConfigFor"
+        },
+        {
+          "kind": "method",
+          "name": "TradeStrat.RuntimeExplicit"
+        },
+        {
+          "kind": "method",
+          "name": "TradeStrat.SnapshotOutputs"
+        },
+        {
+          "kind": "method",
+          "name": "TradeStrat.WriteOutput"
+        },
+        {
+          "kind": "method",
+          "name": "Warms.Update"
+        },
+        {
+          "kind": "type",
+          "name": "AccountBridge"
+        },
+        {
+          "kind": "type",
+          "name": "AccountMetrics"
+        },
+        {
+          "kind": "type",
+          "name": "BarHistory"
+        },
+        {
+          "kind": "type",
+          "name": "BatchMap"
+        },
+        {
+          "kind": "type",
+          "name": "BatchRebalanceAction"
+        },
+        {
+          "kind": "type",
+          "name": "BatchRebalanceActionKind"
+        },
+        {
+          "kind": "type",
+          "name": "BatchRebalanceOpts"
+        },
+        {
+          "kind": "type",
+          "name": "BatchRebalanceResult"
+        },
+        {
+          "kind": "type",
+          "name": "BondFacts"
+        },
+        {
+          "kind": "type",
+          "name": "BondView"
+        },
+        {
+          "kind": "type",
+          "name": "CalcDDExitRate"
+        },
+        {
+          "kind": "type",
+          "name": "DataEvent"
+        },
+        {
+          "kind": "type",
+          "name": "DataFields"
+        },
+        {
+          "kind": "type",
+          "name": "DataHandlers"
+        },
+        {
+          "kind": "type",
+          "name": "DataHub"
+        },
+        {
+          "kind": "type",
+          "name": "DataRole"
+        },
+        {
+          "kind": "type",
+          "name": "DataSub"
+        },
+        {
+          "kind": "type",
+          "name": "DerivedConsumer"
+        },
+        {
+          "kind": "type",
+          "name": "DerivedRegistration"
+        },
+        {
+          "kind": "type",
+          "name": "DerivedRegistry"
+        },
+        {
+          "kind": "type",
+          "name": "DerivedSubscription"
+        },
+        {
+          "kind": "type",
+          "name": "EnterReq"
+        },
+        {
+          "kind": "type",
+          "name": "EntryProbe"
+        },
+        {
+          "kind": "type",
+          "name": "EntryVerdict"
+        },
+        {
+          "kind": "type",
+          "name": "EnvKey"
+        },
+        {
+          "kind": "type",
+          "name": "Event"
+        },
+        {
+          "kind": "type",
+          "name": "EventKind"
+        },
+        {
+          "kind": "type",
+          "name": "ExecState"
+        },
+        {
+          "kind": "type",
+          "name": "ExecutionSnapshot"
+        },
+        {
+          "kind": "type",
+          "name": "ExitReq"
+        },
+        {
+          "kind": "type",
+          "name": "Exposure"
+        },
+        {
+          "kind": "type",
+          "name": "FinKey"
+        },
+        {
+          "kind": "type",
+          "name": "FinStore"
+        },
+        {
+          "kind": "type",
+          "name": "FinView"
+        },
+        {
+          "kind": "type",
+          "name": "FnOdChange"
+        },
+        {
+          "kind": "type",
+          "name": "FnOnData"
+        },
+        {
+          "kind": "type",
+          "name": "FnOnPostApi"
+        },
+        {
+          "kind": "type",
+          "name": "FuncAccountMetrics"
+        },
+        {
+          "kind": "type",
+          "name": "FuncMakeStrat"
+        },
+        {
+          "kind": "type",
+          "name": "FuncProcessOrders"
+        },
+        {
+          "kind": "type",
+          "name": "Handlers"
+        },
+        {
+          "kind": "type",
+          "name": "Host"
+        },
+        {
+          "kind": "type",
+          "name": "InlineDerivedCache"
+        },
+        {
+          "kind": "type",
+          "name": "JobEngine"
+        },
+        {
+          "kind": "type",
+          "name": "JobEnv"
+        },
+        {
+          "kind": "type",
+          "name": "JobFacts"
+        },
+        {
+          "kind": "type",
+          "name": "JobFeeds"
+        },
+        {
+          "kind": "type",
+          "name": "JobKey"
+        },
+        {
+          "kind": "type",
+          "name": "JobOrders"
+        },
+        {
+          "kind": "type",
+          "name": "JobWallet"
+        },
+        {
+          "kind": "type",
+          "name": "Legs"
+        },
+        {
+          "kind": "type",
+          "name": "Opt"
+        },
+        {
+          "kind": "type",
+          "name": "OptionFacts"
+        },
+        {
+          "kind": "type",
+          "name": "PickTimeFrameFunc"
+        },
+        {
+          "kind": "type",
+          "name": "PlanJob"
+        },
+        {
+          "kind": "type",
+          "name": "PositionSide"
+        },
+        {
+          "kind": "type",
+          "name": "Refine"
+        },
+        {
+          "kind": "type",
+          "name": "Rejection"
+        },
+        {
+          "kind": "type",
+          "name": "RollClose"
+        },
+        {
+          "kind": "type",
+          "name": "Rules"
+        },
+        {
+          "kind": "type",
+          "name": "Runtime"
+        },
+        {
+          "kind": "type",
+          "name": "Side"
+        },
+        {
+          "kind": "type",
+          "name": "Spec"
+        },
+        {
+          "kind": "type",
+          "name": "StratJob"
+        },
+        {
+          "kind": "type",
+          "name": "StrategyResolver"
+        },
+        {
+          "kind": "type",
+          "name": "TakeProfitTarget"
+        },
+        {
+          "kind": "type",
+          "name": "Timeframe"
+        },
+        {
+          "kind": "type",
+          "name": "TradeStrat"
+        },
+        {
+          "kind": "type",
+          "name": "Warms"
+        },
+        {
+          "kind": "type",
+          "name": "WsKind"
+        },
+        {
+          "kind": "var",
+          "name": "FailOpenBadDirtOrLimit"
+        },
+        {
+          "kind": "var",
+          "name": "FailOpenBadStopLoss"
+        },
+        {
+          "kind": "var",
+          "name": "FailOpenBadTakeProfit"
+        },
+        {
+          "kind": "var",
+          "name": "FailOpenBarTooLate"
+        },
+        {
+          "kind": "var",
+          "name": "FailOpenCostTooLess"
+        },
+        {
+          "kind": "var",
+          "name": "FailOpenNanNum"
+        },
+        {
+          "kind": "var",
+          "name": "FailOpenNoEntry"
+        },
+        {
+          "kind": "var",
+          "name": "FailOpenNumLimit"
+        },
+        {
+          "kind": "var",
+          "name": "FailOpenNumLimitPol"
+        }
+      ]
+    },
+    {
+      "import_path": "github.com/banbox/banbot/strat/kit",
+      "mode": "package",
+      "symbols": [
+        {
+          "kind": "func",
+          "name": "CalcRBreakerLevels"
+        },
+        {
+          "kind": "func",
+          "name": "CalcRBreakerLevelsBy"
+        },
+        {
+          "kind": "func",
+          "name": "DualThrustBands"
+        },
+        {
+          "kind": "func",
+          "name": "MinutesSinceOpen"
+        },
+        {
+          "kind": "func",
+          "name": "MinutesToClose"
+        },
+        {
+          "kind": "func",
+          "name": "NewOpeningRangeTracker"
+        },
+        {
+          "kind": "func",
+          "name": "NewOpeningRangeTrackerWithOpts"
+        },
+        {
+          "kind": "func",
+          "name": "NewPrevPeriodTracker"
+        },
+        {
+          "kind": "func",
+          "name": "NewSessionRangeTracker"
+        },
+        {
+          "kind": "func",
+          "name": "OpeningRange"
+        },
+        {
+          "kind": "func",
+          "name": "OpeningRangeWithOpts"
+        },
+        {
+          "kind": "func",
+          "name": "PrevDayOHLC"
+        },
+        {
+          "kind": "func",
+          "name": "PrevNDaysStats"
+        },
+        {
+          "kind": "func",
+          "name": "RBreakerLevels"
+        },
+        {
+          "kind": "func",
+          "name": "RBreakerLevelsBy"
+        },
+        {
+          "kind": "func",
+          "name": "SessionRange"
+        },
+        {
+          "kind": "method",
+          "name": "OpeningRangeTracker.Reset"
+        },
+        {
+          "kind": "method",
+          "name": "OpeningRangeTracker.Snapshot"
+        },
+        {
+          "kind": "method",
+          "name": "OpeningRangeTracker.Update"
+        },
+        {
+          "kind": "method",
+          "name": "OpeningRangeTracker.UpdateBar"
+        },
+        {
+          "kind": "method",
+          "name": "PrevPeriodTracker.DualThrustBands"
+        },
+        {
+          "kind": "method",
+          "name": "PrevPeriodTracker.PrevDayOHLC"
+        },
+        {
+          "kind": "method",
+          "name": "PrevPeriodTracker.PrevNDaysStats"
+        },
+        {
+          "kind": "method",
+          "name": "PrevPeriodTracker.RBreakerLevels"
+        },
+        {
+          "kind": "method",
+          "name": "PrevPeriodTracker.RBreakerLevelsBy"
+        },
+        {
+          "kind": "method",
+          "name": "PrevPeriodTracker.Reset"
+        },
+        {
+          "kind": "method",
+          "name": "PrevPeriodTracker.Update"
+        },
+        {
+          "kind": "method",
+          "name": "PrevPeriodTracker.UpdateBar"
+        },
+        {
+          "kind": "method",
+          "name": "SessionRangeTracker.Reset"
+        },
+        {
+          "kind": "method",
+          "name": "SessionRangeTracker.Snapshot"
+        },
+        {
+          "kind": "method",
+          "name": "SessionRangeTracker.Update"
+        },
+        {
+          "kind": "method",
+          "name": "SessionRangeTracker.UpdateBar"
+        },
+        {
+          "kind": "type",
+          "name": "OpeningRangeOptions"
+        },
+        {
+          "kind": "type",
+          "name": "OpeningRangeSnapshot"
+        },
+        {
+          "kind": "type",
+          "name": "OpeningRangeTracker"
+        },
+        {
+          "kind": "type",
+          "name": "PrevNDaysSummary"
+        },
+        {
+          "kind": "type",
+          "name": "PrevOHLC"
+        },
+        {
+          "kind": "type",
+          "name": "PrevPeriodTracker"
+        },
+        {
+          "kind": "type",
+          "name": "RBreakerSnap"
+        },
+        {
+          "kind": "type",
+          "name": "SessionRangeSnapshot"
+        },
+        {
+          "kind": "type",
+          "name": "SessionRangeTracker"
+        }
+      ]
+    },
+    {
+      "import_path": "github.com/banbox/banexg",
+      "mode": "module"
+    },
+    {
+      "import_path": "github.com/banbox/banexg/errs",
+      "mode": "module"
+    },
+    {
+      "import_path": "github.com/banbox/banexg/log",
+      "mode": "module"
+    },
+    {
+      "import_path": "github.com/banbox/banta",
+      "mode": "module"
+    },
+    {
+      "import_path": "github.com/banbox/banta/tav",
+      "mode": "module"
+    },
+    {
+      "import_path": "go.uber.org/zap",
+      "mode": "module"
+    }
+  ]
+}

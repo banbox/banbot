@@ -107,6 +107,7 @@ type layer struct {
 // profile is an immutable, validated profile. Load replaces it rather than changing it.
 type profile struct {
 	name   string
+	desc   string
 	loc    *time.Location
 	def    Tree
 	layers []layer // in declaration order
@@ -236,9 +237,12 @@ func validateDoc(f *ProfileDoc) error {
 // expandDoc turns a validated document into a profile, on top of base (nil for a new profile): the base layers
 // first, then the document's own, with the time zone and default body merged over the base's.
 func expandDoc(f *ProfileDoc, base *profile) (*profile, error) {
-	p := &profile{name: f.Name, loc: time.UTC}
+	p := &profile{name: f.Name, loc: time.UTC, desc: f.Desc}
 	if base != nil {
 		p.loc, p.def = base.loc, base.def
+		if f.Desc == "" {
+			p.desc = base.desc
+		}
 		p.layers = append(p.layers, base.layers...)
 	}
 	if f.Timezone != "" {

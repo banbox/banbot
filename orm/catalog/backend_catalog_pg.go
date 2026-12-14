@@ -18,14 +18,17 @@ func (b pgCatalog) ListScopesSQL() string {
 	return `SELECT DISTINCT scope FROM instrument ORDER BY scope`
 }
 
-func (b pgCatalog) ListInstrumentsSQL(scope string) (string, []any) {
-	sqlText := `SELECT ` + orm.InstrumentColumns + ` FROM instrument`
+func (b pgCatalog) ListInstrumentsSQL(f InstrumentFilter) (string, []any) {
 	var args []any
-	if scope != "" {
-		sqlText += ` WHERE scope = $1`
-		args = []any{scope}
+	sqlText := `SELECT ` + orm.InstrumentColumns + ` FROM instrument`
+	if conds := f.conds(&args, true); conds != "" {
+		sqlText += ` WHERE ` + conds
 	}
 	return sqlText + ` ORDER BY sid`, args
+}
+
+func (b pgCatalog) ScopeAssetCountsSQL() string {
+	return `SELECT scope, coalesce(asset, ''), count(*) FROM instrument GROUP BY scope, asset ORDER BY scope, asset`
 }
 
 func (b pgCatalog) InstrumentVersionTable() string { return "instrument_ver" }

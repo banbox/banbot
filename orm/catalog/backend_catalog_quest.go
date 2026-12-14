@@ -28,18 +28,31 @@ WHERE coalesce(is_deleted, false) = false
 ORDER BY scope`
 }
 
-func (b questCatalog) ListInstrumentsSQL(scope string) (string, []any) {
-	sqlText := `SELECT ` + b.InstrumentSelect() + `
-FROM (SELECT * FROM instrument_q
-  LATEST BY sid)
-WHERE coalesce(is_deleted, false) = false`
+func (b questCatalog) ListInstrumentsSQL(f InstrumentFilter) (string, []any) {
 	var args []any
-	if scope != "" {
-		sqlText += ` AND scope = $1`
-		args = []any{scope}
+	// a sid list is part of the LATEST BY scan: sid is the key, so filtering before or after picks the same rows
+	inner := `SELECT * FROM instrument_q
+  LATEST BY sid`
+	if sids := f.sidList(); sids != "" {
+		inner += ` WHERE sid IN (` + sids + `)`
+	}
+	sqlText := `SELECT ` + b.InstrumentSelect() + `
+FROM (` + inner + `)
+WHERE coalesce(is_deleted, false) = false`
+	if conds := f.conds(&args, false); conds != "" {
+		sqlText += ` AND ` + conds
 	}
 	return sqlText + `
 ORDER BY sid`, args
+}
+
+func (b questCatalog) ScopeAssetCountsSQL() string {
+	return `SELECT scope, coalesce(asset, ''), count(*)
+FROM (SELECT * FROM instrument_q
+  LATEST BY sid)
+WHERE coalesce(is_deleted, false) = false
+GROUP BY scope, asset
+ORDER BY scope, asset`
 }
 
 func (b questCatalog) InstrumentVersionTable() string { return storage.InstrumentTableQ }

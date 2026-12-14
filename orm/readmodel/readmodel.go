@@ -22,6 +22,7 @@ package readmodel
 import (
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/banbox/banbot/orm/storage"
 )
@@ -31,7 +32,9 @@ const SchemaVersion = 1
 
 // Reader answers the read-model queries on one database handle. It never writes.
 type Reader struct {
-	q *storage.Queries
+	q     *storage.Queries
+	cals  calendars
+	clock func() time.Time
 }
 
 // On wraps a query handle. The handle needs no catalog, symbol source or exchange.

@@ -154,6 +154,7 @@ pairs: [BTC/USDT, AAPL.US, 600519.SH]
 | 文件 | 内容 |
 | --- | --- |
 | `detail.json` | 全部指标、分组、权益曲线 `plots`、`dailyEquity`，以及本页的 `annualDays`、`fxUnavailable`、`rejectCounts` |
+| `card.json` | 权益曲线预览（任务列表用），见 [card.json](#card_schema) |
 | `orders.csv` | 逐单明细，列为 `sid, symbol, timeframe, direction, leverage, entAt, entTag, entPrice, entAmount, entCost, entFee, exitAt, exitTag, exitPrice, exitAmount, exitGot, exitFee, maxPftRate, maxDrawDown, profitRate, profit, strategy, funding`，金额为订单结算货币 |
 | `orders.gob` | 订单的二进制转储 |
 | `assets.html`、`enters.html` | 资产曲线与入场分布图 |
@@ -167,6 +168,18 @@ pairs: [BTC/USDT, AAPL.US, 600519.SH]
 | `Trading Days / Year` | `annualDays` 不是 365 |
 | `FX Unavailable (excluded)` | 有货币缺少汇率 |
 | `Rejections` | 有拒单 |
+
+### card.json 的 schema_version {#card_schema}
+
+`card.json` 由 `BTResult.DumpCharts` 在 `assets.html` 旁写出（临时文件加改名），Web 任务列表读它来画权益缩略图。字段：
+
+| 字段 | 含义 |
+| --- | --- |
+| `schema_version` | 当前为 `1`，位于最前 |
+| `reals` | Real 资产曲线 |
+| `used` | Available 曲线，为空时省略 |
+
+两条曲线各最多 160 个点（等距抽样，保留首尾，丢弃非有限值）。没有 Real 曲线时不写该文件。读取方忽略未知字段，把缺失的 `schema_version` 当作 `0`（版本化之前的旧文件，字段是版本 1 的子集）。没有 `card.json` 的旧报告由 Web 解析 `assets.html` 并缓存为 `card.json`。
 
 因子与混合回测使用它们自己的 NAV 与账本产物，见[因子指南](./factor.md)。
 

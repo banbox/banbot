@@ -35,3 +35,23 @@ func TestCardRoundTripDownsamplesAndDropsNonFinite(t *testing.T) {
 		t.Fatal("an empty curve must not produce a card")
 	}
 }
+
+func TestCardSchemaVersion(t *testing.T) {
+	dir := t.TempDir()
+	if err := WriteCard(dir, Card{Reals: []float64{1, 2}}); err != nil {
+		t.Fatal(err)
+	}
+	data, _ := os.ReadFile(filepath.Join(dir, CardFile))
+	if string(data) != `{"schema_version":1,"reals":[1,2]}` {
+		t.Fatalf("card.json = %s", data)
+	}
+	// A file from before versioning has no schema_version: version 0, still readable.
+	legacy := t.TempDir()
+	if err := os.WriteFile(filepath.Join(legacy, CardFile), []byte(`{"reals":[1,2,3],"used":[4,5]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	card, err := ReadCard(legacy)
+	if err != nil || card.SchemaVersion != 0 || len(card.Reals) != 3 || len(card.Used) != 2 {
+		t.Fatalf("legacy card = %+v err=%v", card, err)
+	}
+}
