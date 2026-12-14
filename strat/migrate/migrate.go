@@ -75,6 +75,9 @@ type pass struct {
 	file  *ast.File
 	names struct{ strat, core string }
 	jobs  map[string]bool // identifiers known to hold a *strat.StratJob
+	// colls are the identifiers (and selector names) holding slices/maps of jobs, with their nesting depth: an
+	// index of a depth-1 collection (`jobs[0]`) is a job
+	colls map[string]int
 	// selector names (struct fields, `x.job`) known to hold a *strat.StratJob
 	jobFields map[string]bool
 
@@ -168,7 +171,14 @@ func (p *pass) scan() bool {
 		}
 		return false
 	}
-	colls := map[string]int{} // identifiers holding slices/maps of jobs: nesting depth
+	p.scanJobs()
+	return true
+}
+
+// scanJobs finds the identifiers that hold jobs, and the ones that hold collections of them.
+func (p *pass) scanJobs() {
+	p.colls = map[string]int{}
+	colls := p.colls
 	isJobType := func(e ast.Expr) bool {
 		star, ok := e.(*ast.StarExpr)
 		return ok && p.isStrat(star.X, "StratJob")
@@ -209,11 +219,40 @@ func (p *pass) scan() bool {
 			for _, name := range x.Names {
 				if x.Type != nil && isJobType(x.Type) {
 					p.jobs[name.Name] = true
+				} else if x.Type != nil && name.Name != "_" && collDepth(x.Type) > 0 {
+					colls[name.Name] = collDepth(x.Type)
+				}
+			}
+		case *ast.AssignStmt:
+			// `list := make([]*strat.StratJob, 0, n)` / `list := []*strat.StratJob{...}`
+			if len(x.Lhs) == len(x.Rhs) {
+				for i, lhs := range x.Lhs {
+					id, ok := lhs.(*ast.Ident)
+					if !ok || id.Name == "_" {
+						continue
+					}
+					var typ ast.Expr
+					switch rhs := x.Rhs[i].(type) {
+					case *ast.CompositeLit:
+						typ = rhs.Type
+					case *ast.CallExpr:
+						if fn, isID := rhs.Fun.(*ast.Ident); isID && (fn.Name == "make" || fn.Name == "new") && len(rhs.Args) > 0 {
+							typ = rhs.Args[0]
+						}
+					}
+					if typ != nil && collDepth(typ) > 0 {
+						colls[id.Name] = collDepth(typ)
+					}
 				}
 			}
 		}
 		return true
 	})
+	p.scanJobRanges(colls)
+}
+
+// scanJobRanges marks `for _, j := range jobs` values over collections of jobs.
+func (p *pass) scanJobRanges(colls map[string]int) {
 	// `for _, j := range jobs` over a collection of jobs
 	ast.Inspect(p.file, func(n ast.Node) bool {
 		if r, ok := n.(*ast.RangeStmt); ok {
@@ -232,7 +271,6 @@ func (p *pass) scan() bool {
 		}
 		return true
 	})
-	return true
 }
 
 // isStrat reports whether e is `<strat>.Name`.
@@ -253,8 +291,26 @@ func (p *pass) isJob(e ast.Expr) bool {
 		return p.jobFields[x.Sel.Name]
 	case *ast.ParenExpr:
 		return p.isJob(x.X)
+	case *ast.IndexExpr:
+		return p.collDepthOf(x.X) == 1
 	}
 	return false
+}
+
+// collDepthOf is the nesting depth of the collection of jobs e names (0 when it is not one): `jobs` is 1 for
+// []*strat.StratJob, `jobs[i]` of a [][]*strat.StratJob is 1 too.
+func (p *pass) collDepthOf(e ast.Expr) int {
+	switch x := e.(type) {
+	case *ast.Ident:
+		return p.colls[x.Name]
+	case *ast.SelectorExpr:
+		return p.colls[x.Sel.Name]
+	case *ast.ParenExpr:
+		return p.collDepthOf(x.X)
+	case *ast.IndexExpr:
+		return max(p.collDepthOf(x.X)-1, 0)
+	}
+	return 0
 }
 
 // run walks the file once and queues the edits of every rule.

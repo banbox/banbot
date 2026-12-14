@@ -92,7 +92,7 @@ func checkGolden(t *testing.T, path string, got []byte) {
 // (github.com/banbox/banbot/utils was dissolved long before); they are migrated and checked against the golden
 // files, but cannot be compiled.
 var compileExcluded = map[string]string{
-	"ma/batch.go":     "imports the dissolved package utils",
+	"ma/batch.go":     "OnBatchInfos: map[string]*strat.JobEnv is a skipped (manual) site (keyed by sid now)",
 	"ma/ta_undo.go":   "OnWsKline: a skipped (manual) site",
 	"ma/websocket.go": "OnWsKline/OnWsTrades/OnWsDepth: skipped (manual) sites",
 	"grid/common.go":  "imports the dissolved package utils",
