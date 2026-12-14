@@ -21,7 +21,7 @@ bot optimize --datadir /path/to/data --config experiment.yml --out /path/to/resu
 | --- | --- |
 | `--opt-rounds` | Rounds per optimization task, default 30; convergence or search-space limits may end a search earlier |
 | `--sampler` | `bayes` (default), `tpe`, `random`, `cmaes`, `ipop-cmaes`, `bipop-cmaes` |
-| `--sampler-seed` | Random seed of the goptuna samplers (`tpe`, `random`, `cmaes` family), default 0; `bayes` ignores it |
+| `--sampler-seed` | Random seed of the samplers (`bayes`, `tpe`, `random`, `cmaes` family), default 0 |
 | `--picker` | Result selection method, default `good3` |
 | `--each-pairs` | Search separately for each symbol |
 | `--concur` | Number of policy groups optimized at the same time, default 1 |

@@ -60,6 +60,7 @@ run_policy:
 | `research` | `labels`、`label_wait_ms`、`panel` |
 | `manifest.costs` | `fee_rate`、`slippage_rate`、`funding_policy`、`funding_apr` |
 | `funding_source`、`initial_nav`、`max_records`、`archive` | 资金费流、初始净值、记录上限、不可变归档输入 |
+| `option_expiry_source`、`terminal_settlement_source` | 仅 events 回放：驱动期权到期与终止结算的数据源名，live 不接受 |
 | `pit_min_universe_ratio`、`pit_delist_penalty_bps` | 缺数据品种的时点剔除阈值与退市惩罚，见下文 |
 
 未知键会在启动时报错。`funding_policy`（写在 `execution` 或 `manifest.costs`）取 `explicit-zero`、`required-stream` 或 `storage`；存储回放必须显式声明，`storage` 默认读取内置 `funding_rate` 数据源，只对合约腿结算。
@@ -97,12 +98,13 @@ universe:
 
 | 键 | 说明 |
 | --- | --- |
-| `mode` | `rolling_liquid_top`（别名 `liquid_top`）或 `static`（关闭） |
+| `mode` | `rolling_liquid_top`（别名 `liquid_top`）、`members`（别名 `index_members`，只按成分，不排名）或 `static`（关闭） |
 | `top_n` | 每次入选数量，1–10000 |
 | `lookback_days` / `lookback_bars` | 成交额回看窗口，二选一；默认 30 天，使用 `quote`，缺失时回退 `close * volume` |
 | `min_listing_days` / `min_age_bars` | 最短可见上市跨度，二选一；默认 14 天，`-1` 关闭 |
 | `reconstitute_days` / `reconstitute_bars` / `schedule` | 重选间隔，三选一；默认 30 天，`schedule` 取 `daily`、`weekly`、`monthly`（UTC 日历边界） |
 | `always_include` | 常驻品种，可写完整符号 |
+| `group` / `exclude_groups` | 成分分组 id（如 `index:000300.SH`）与要排除的分组（如 `flag:risk_warning`），每个决策网格按时点读取；`members` 模式至少要写其一，且不能带流动性参数；`static` 模式不能带它们 |
 
 每个重选边界只使用该时刻已可见的 K 线；成交额降序，同额按符号排序。已上市但未入选的候选在后台预热指标，但不进入截面参考池。退出宇宙且仍有报价的持仓在下一个可执行步平仓。`universe` 与 `rolling_universe` 不能同时设置，也可写在 `portfolio` 下。
 
@@ -315,8 +317,8 @@ run_policy:
 | 回归与分组 | `group.residual`、`group.ols`、`group.wls`、`group.demean`、`group.zscore` |
 | 加密赛道 | `cs.sector_demean`、`cs.sector_zscore`（别名 `group.sector_*`），按内置 8 类赛道（`L1`、`L2`、`DeFi`、`AI_DePin`、`Meme`、`Gaming`、`Infra`、`Other`）由符号推导，无需外部表；`sector_code()` 输出 0–7 编码 |
 | 分位分层 | `group.quantile_demean/zscore/rank/pct_rank(x, metric, n)`：每期按连续指标 `metric`（如 `ts.sma(kline.quote,30)`）在参考池分成 `n`（2–1000）个等频桶，桶内处理 `x` |
-| 跨周期与基准 | `mtf.asof("1d", expr[, max_stale_ms])`（别名 `asof_tf`）；`ref.field("BTC/USDT:USDT", "close")`（可选第三参数指定数据源） |
-| 技术指标 | `ts.sma/rma/wma/dema/tema/hma/kama/alma/trima/er/kalman1d/hurst`、`ts.rsi/roc/mom/cci/macd*/bbands_*/stoch/willr`、`ts.tr/atr/natr/adx/dmi_*/chop/aroon_*/vortex_*/donchian_*/keltner_*/supertrend*/sar/stc/ichimoku_*`、`ts.highest/lowest/vwma/obv/mfi/cmf/adl/adosc`，订单流 `ts.volume_delta/cvd/rolling_cvd/taker_buy_ratio`，波动率 `ts.parkinson_vol/garman_klass_vol/yang_zhang_vol` |
+| 跨周期与基准 | `mtf.asof("1d", expr[, max_stale_ms])`（别名 `asof_tf`）；`ref.field("BTC/USDT:USDT", "close")`（读基准品种的 K 线字段）；三参数写法 `ref.field("BTC/USDT:USDT", "来源或绑定别名", "字段")` 读其他来源；`field("别名", "字段")` 读绑定的任意原始字段 |
+| 技术指标 | `ts.sma/rma/wma/dema/tema/hma/kama/alma/trima/er/kalman1d/hurst`、`ts.rsi/roc/mom/cci/macd*/bbands_*/stoch/willr`、`ts.tr/atr/natr/adx/dmi_*/chop/aroon_*/vortex_*/donchian_*/keltner_*/supertrend*/sar/stc/ichimoku_*`、`ts.highest/lowest/vwma/obv/mfi/cmf/adl/adosc`，订单流 `ts.volume_delta/cvd/rolling_cvd/taker_buy_ratio`，波动率 `ts.parkinson_vol/garman_klass_vol/yang_zhang_vol`；别名 `ts.plus_di`/`ts.minus_di`（= `dmi_plus`/`dmi_minus`）、`ts.chaikin_osc`（= `adosc`）、`ts.donchian_middle`、`ts.keltner_middle` |
 
 声明 `kline` 绑定后可直接写 `open`、`high`、`low`、`close`、`volume`、`buy_volume`，OHLC 类指标可省略字段参数，如 `ts.adx(14)`、`ts.volume_delta()`。绑定别名不能使用 `factor`、`param`、`label`、`ts`、`cs`、`group`、`mtf`、`ref`。窗口必须是整数常量或 `param.name`，范围 1–10000。
 
@@ -334,7 +336,7 @@ run_policy:
 | `fin.prev(x)`、`fin.yoy(x)`、`fin.growth(x)`、`fin.yoy_growth(x)` | 上一期、去年同期、环比增长率、同比增长率 |
 | `fin.asof(x, "120d")` | 陈旧上限，超过后无效；所有 `fin.*` 函数都可带这个末位参数（`ms`/`s`/`m`/`h`/`d`/`w`） |
 | `fin.field("fin_income.ttm", "任意键")` | 字段名不是标识符时使用 |
-| `member("index:000300.SH")`、`in_index("000300.SH")`、`has_flag("risk_warning")` | 该时刻是否属于该组，1 或 0。组 id 的规范形式是 `<kind>:<id>`（`index:`、`sector:体系:代码`、`flag:`），与成分表和宇宙 `group` 一致：`member` 只接受规范 id；`in_index`、`has_flag` 接受裸代码或本类的规范 id（`in_index("index:000300.SH")` 与 `in_index("000300.SH")` 等价），其他前缀或空代码在编译时报错。回放启动时，计划读取的组（或行业体系）在成分库里不存在会直接报错，而不是对所有标的悄悄无效 |
+| `member("index:000300.SH")`、`in_index("000300.SH")`、`has_flag("risk_warning")` | 该时刻是否属于该组，1 或 0。组 id 的规范形式是 `<kind>:<id>`（`index:`、`sector:体系:代码`、`flag:`），与成分表和宇宙 `group` 一致：`member` 只接受规范 id；`in_index`、`has_flag` 接受裸代码或本类的规范 id（`in_index("index:000300.SH")` 与 `in_index("000300.SH")` 等价），其他前缀或空代码在编译时报错（如 `member: group "000300.SH" is not a canonical group id such as "index:000300.SH" (in_index and has_flag take the bare code)`）。参数必须是非空字符串字面量，且不能写在 `mtf.asof` 内部（成员关系只在决策网格上取样）。回放启动时，计划读取的组（或行业体系）在成分库里不存在会直接报错，而不是对所有标的悄悄无效 |
 | `group.demean/zscore/rank/pct_rank(x, sector("SW2021"))` | 按分类体系在该时刻的行业归属做组内处理 |
 | `stale(alias)`、`fresh(x, alias)` | asof 绑定在当前决策区间内没有新 bar 时 `stale` 为 1；`fresh` 把这类沿用值置为无效 |
 
@@ -493,7 +495,7 @@ FactorRegistry、JSONL TrialLedger、样本外比较、随机基线和有界 LRU
 
 输入为 `fstore.VersionRecord` JSON lines；整数宽度需要 `--schema fields.yml` 显式声明。所有原始修订保留；快照按 event time、available/published time 和本地接收门槛选取当轮可见版本。归档 `DecisionDelayMS` 调整可见性截止，不改变逻辑决策网格；实盘使用实际接收时间。
 
-普通配置默认一个决策周期的 executable-return 标签。`research.labels` 可声明多个 horizon（毫秒），各期限独立捕获执行价、成熟和记录未完成标签，共享冻结 Frame 与有界队列。例如在策略中加入：
+普通配置默认一个决策周期的 executable-return 标签。`research.labels` 可声明多个期限，各期限独立捕获执行价、成熟和记录未完成标签，共享冻结 Frame 与有界队列。每项的键：`name`、`kind`（`executable-return` 或 `close-to-close`）、`horizon`（毫秒）、`periods_per_year` 必填且为正，`overlapping` 可选。例如在策略中加入：
 
 ```yaml
 research:
@@ -542,11 +544,24 @@ provider 选择顺序为 `--live-provider`、`accounts.<账户名>.live_provider
 
 ## 读取结果与排障
 
-因子引擎输出 JSON lines：panel、decision、成熟 diagnostics 和最终标量 summary。普通回测另写 resolved.json（最终默认值和配置来源）、account-&lt;account&gt;/manifest.json 与版本化 event/posting Gob 块。成功必须在输出 sync/close 与资源 cleanup 之后判定，失败保留主错误和清理错误。
+因子引擎把 JSON lines 同时写到 stdout 和运行目录的 `events.jsonl`：panel 行（无 `Kind`，逐品种逐列；`research.panel: none` 时没有）、`decision`、`allocation-decision`、`target-accepted`、`allocation-accepted`、`nav`、每个已成熟标签期限的 `evaluation`，以及结尾的 `run-completed`（含 `Result`）。
+
+普通回测的运行目录由 `--out` 指定（缺省 `<datadir>/backtest/factor`，已存在则加 `_1`、`_2` 后缀），包含：
+
+| 文件 | 内容 |
+| --- | --- |
+| `config.yml` | 生效配置 |
+| `resolved.json` | 最终默认值及其来源 |
+| `events.jsonl` | 上述事件流 |
+| `strategy-N.json` | 第 N 个因子策略的运行产物 `{version, status, errors, result}` |
+| `run.json` | 汇总 `{Version, Status, Errors, Results[]}`，另有 `skipped_pairs`、`all_pairs_unavailable`（仅在出现时存在）；有 `Unresolved` 标签时 `Status` 为 `incomplete` |
+| `account-<account>/` | 仅 events 模式：`manifest.json` 与版本化 event/posting Gob 块（`chunk-NNNNNN.gob`） |
+
+成功必须在输出 sync/close 与资源 cleanup 之后判定，失败保留主错误和清理错误。
 
 ### 单因子分析
 
-`bot tool factor-analysis RUN_DIR --json` 读取运行目录 `events.jsonl` 里的 `evaluation` 事件，输出每个因子列、每个标签期限的 IC、Rank IC、五分位收益、多空序列和最高分位换手，以及组合层的毛/净收益、单边换手和因子相关矩阵。配置多个标签期限时各期限独立成熟，未成熟的决策只对该期限排除并计数，期限按长短排列即 IC 衰减曲线。不连数据库、不重算因子。字段见 [CLI JSON 契约](./cli_json.md#bot-tool-factor-analysis-json)。
+`bot tool factor-analysis RUN_DIR --json` 读取运行目录 `events.jsonl` 里的 `evaluation` 事件，输出每个因子列、每个标签期限的 IC、Rank IC、五分位收益、多空序列和最高分位换手，以及组合层的毛/净收益、单边换手和因子相关矩阵。配置多个标签期限时各期限独立成熟：每个因子列的 `labels[]` 按 `horizon_ms` 排列，逐项 `mean_ic` 即 IC 衰减曲线；未成熟的决策只对该期限排除并计入 `unmatured_sections`；`portfolio[]` 给出各期限上目标权重的毛/净收益，`correlations` 给出因子列两两相关。不连数据库、不重算因子。字段见 [CLI JSON 契约](./cli_json.md#bot-tool-factor-analysis-json)。
 
 ### 多空归因与大池输出
 
@@ -564,7 +579,9 @@ provider 选择顺序为 `--live-provider`、`accounts.<账户名>.live_provider
 
 ## 完整的普通存储回测配置
 
-下面是一份配置结构完整的 weights 回测示例，可保存为 factors.yml。数据库 URL、市场和交易对是待替换的本地示例；执行前需要实际可读数据库、已导入行情和对应 metadata。无资源预检只能证明配置与静态装配合法，不能证明数据库内容或行情供应能力。weights 回放里显式写出的 `pairs` 就是品种集合，不需要 `bt_strict` 与 `bt_no_kline_download`，也不按成交额或最小下单额筛选；库内窗口内没有 K 线的品种会被跳过并写入 `run.json` 的 `skipped_pairs`。配置了 `pairlists` 过滤器或 `pairmgr.force_filters` 时过滤器仍对显式品种生效。
+下面是一份配置结构完整的 weights 回测示例，可保存为 factors.yml。数据库 URL、市场和交易对是待替换的本地示例；执行前需要实际可读数据库、已导入行情和对应 metadata。无资源预检只能证明配置与静态装配合法，不能证明数据库内容或行情供应能力。存储回放的品种集合按优先级确定：根 `pairs`；没有时用 `markets.<label>.universe`；再没有时用根 `pairlists`；都没有则报 `market X has no pairs or universe: ...`（写法见[品种池](./universe.md#品种从哪里来)）。因子策略自己的 `run_policy[].pairs`（在该策略的 `markets` 内解析，名字须已在品种目录中，建议同时写在根 `pairs`）取代这个集合，成为该策略的 Universe。
+
+纯 weights 回放（没有时序策略）里，没有配置 `pairlists` 且未开启 `pairmgr.force_filters` 时，显式 `pairs` 原样使用：不需要 `bt_strict` 与 `bt_no_kline_download`，不按成交额排名，也没有最小下单额检查；库内窗口内没有 K 线的品种被跳过，写入 `run.json` 的 `skipped_pairs`，其余品种照常运行。配置了 `pairlists` 时仍做最小下单额检查，`pairmgr.force_filters` 还会把 `pairlists` 的过滤器作用于显式品种。
 
 ```yaml
 time_start: '20240101'

@@ -32,7 +32,7 @@ _ = effective
 
 `LoadOptions.ExplicitFlags` 标记调用方真正传入的 flag；直接以 Go 构造参数时，如需用零值/空值覆盖 YAML，也要提供相应标记。`Pairs`、`TimeFrames` 为逗号分隔的字符串列表，由 `Init()` 拆分。
 
-## 宿主嵌入：解析不可信配置
+## 宿主嵌入：解析不可信配置 {#embedding}
 
 所有进程内解析配置文本的入口都**必须显式给出展开策略** `config.EnvPolicy`：`ParseRaw`、`ParseSpec`、`ParseSpecFiles`、`ParseStored`、`UpgradeConfig` 的最后一个参数，以及 `LoadOptions.Env`（`LoadSpec`、`LoadRaw`、`LoadStored`）。零值是「禁用」，忘记设置不会读到环境。
 
@@ -44,7 +44,7 @@ _ = effective
 | `config.EnvLookup(func(name string) (string, bool))` | 由调用方决定每个名字的值 |
 | `config.EnvKeepLiteral()` | 把 `${VAR}`、`${VAR:-x}`、`$${` 当作普通文本原样保留，不读变量、不报问题；只用于只存储、重新展示配置而从不运行它的宿主 |
 
-`EnvKeepLiteral()` 解析出的 `Spec` 带标记（`Spec.EnvLiteral()`）：占位符文本不是值，`ForRuntime()`（以及所有运行路径）以 `env_literal_not_runnable` 拒绝它；`EffectiveYAML`/`MarshalYAML` 不再转义 `${`，占位符原样写回。类型不是字符串的字段（`port: ${PORT}`）得到的是文本，与任何类型不符的文本一样报错或在已存快照中降为警告。**不要用它解析要运行的配置**：把 `${API_KEY}` 当作真实密钥字符串运行是危险的，所以运行必须使用能展开的策略。
+`EnvKeepLiteral()` 解析出的 `Spec` 带标记（`Spec.EnvLiteral()`）：占位符文本不是值，`ForRuntime()`（以及所有运行路径）以 `env_literal_not_runnable` 拒绝它；此时 `EffectiveYAML`/`MarshalYAML` 不转义 `${`，占位符原样写回。类型不是字符串的字段（`port: ${PORT}`）得到的是文本，与任何类型不符的文本一样报错或在已存快照中降为警告。**不要用它解析要运行的配置**：把 `${API_KEY}` 当作真实密钥字符串运行是危险的，所以运行必须使用能展开的策略。
 
 每个 `env_*` 问题都带字段路径（`Issue.Field`，消息以该路径开头）；`env_var_missing` 与 `env_expand_disabled` 还在消息里写出变量名，`env_var_invalid`（语法不合法）只给字段，不回显引用文本（可能是误写的密钥）。任何情形都不含值。已存快照（`ParseStored`）把同样的问题降为 `Spec.Warnings()` 中的警告，文字相同，前缀为文档名；展开不可用时引用展开为空串。
 
@@ -72,9 +72,9 @@ _ = effective
 
 ## 配置结构与验证
 
-省略 `engine` 保留旧时序策略开放参数 `More`；显式 `time_series` / `factor` 启用新策略身份、账户和资本份额语义。引用的账户必须存在，同账户 ID 不可重复，多策略预算需明确且合计不得超过 1。`CapitalWeight` 与开单倍率 `stake_rate` 不同。
+省略 `engine` 的策略按时序引擎运行并保留开放参数 `More`；显式 `time_series` / `factor` 启用策略身份（`id`）、账户和资本份额语义。引用的账户必须存在，同账户 ID 不可重复，多策略预算需明确且合计不得超过 1。`CapitalWeight` 与开单倍率 `stake_rate` 不同。`ValidateLiveEnv(env string) error` 是实盘与模拟盘路径对 `env` 的校验：接受空值（随后归一为 `dry_run`）、`prod` 与 `dry_run`，拒绝 `test`。
 
-规范 YAML 把因子字段直接放在 `run_policy[]`，公共执行默认值放 `execution`，账户覆盖放 `accounts.<name>`。`config_version` 非必需；旧 1/2、`factor` 包装和 `execution.accounts` 仍可读，但同层同字段双路径冲突会被拒绝。高级字段按允许键和类型校验。
+规范 YAML 把因子字段直接放在 `run_policy[]`，公共执行默认值放 `execution`，账户覆盖放 `accounts.<name>`。`config_version` 非必需（可写 1 或 2）；`factor` 包装和 `execution.accounts` 写法同样可读，但同层同字段双路径冲突会被拒绝。高级字段按允许键和类型校验。
 
 配置必须是无重复键的单文档 YAML mapping。`run_policy`、`wallet_amounts`、`fatal_stop`、`watch_jobs`、`historical_coverage` 后层整块替换，其他映射通常深合并。时间表示切换及环境变量展开见[配置指南](../guide/configuration.md)。
 
@@ -106,7 +106,7 @@ _ = effective
 
 常用根结构包括 `DatabaseConfig`（`DbType`、`Url`、`SIDRegistryURL` 等）、`APIServerConfig`、`UserConfig`、`PairMgrConfig`、`StratPerfConfig` 和 `AccountConfig`。完整 YAML 字段以配置模板为准；凭据在根 `accounts`，不能用执行账户配置替代真实交易授权。键的含义见[配置指南](../guide/configuration.md)。`Config.LLMModels` 对应 `llm_models`，`GetLLMModel(name) (*llm.LLMModelConfig, error)` 按名读取，`GetLLMModelNames() []string` 返回升序模型名。`RPCChannels` 是类型配置映射，支持 `wework`、`mail`/`email`、`telegram`；根 `Webhook` 是消息模板。通知参数见[通知指南](../guide/notifications.md)。
 
-## 策略参数约束
+## 策略参数约束 {#params}
 
 策略工厂内可用 `RunPolicyConfig.Require` / `Requiref` 声明跨参数约束，条件不成立时 panic 为 `*BadParamError`（错误码 `core.ErrBadConfig`）。
 
@@ -116,7 +116,7 @@ func Demo(pol *config.RunPolicyConfig) *strat.TradeStrat {
     slow := pol.Def("slow", 20, nil)
     pol.Require(fast < slow, "fast must be less than slow")
     pol.Requiref(slow >= 2, "slow=%v is too small", slow)
-    // ...
+    return &strat.TradeStrat{Spec: strat.Spec{WarmupNum: int(slow)}}
 }
 ```
 

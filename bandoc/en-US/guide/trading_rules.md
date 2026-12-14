@@ -18,7 +18,7 @@ A profile is only a fallback: a fact the venue reports wins over the profile def
 | `crypto` | Crypto spot, perpetuals, dated contracts, options | UTC | T+0 | Not on spot; yes on contracts and options | None | Spot fully paid; contracts `leverage` (caller's choice) | Net |
 | `us_stock` | US stocks and ETFs (cash account) | America/New_York | T+0 | No | None | Fully paid | Net |
 | `hk_stock` | Hong Kong stocks and ETFs | Asia/Hong_Kong | T+0 | No | None | Fully paid | Net |
-| `cn_stock` | A-shares, ETFs, exchange-traded bonds | Asia/Shanghai | T+1 | No | No fills at a locked limit | Fully paid | Net |
+| `cn_stock` | A-shares, ETFs, exchange-traded bonds | Asia/Shanghai | T+1 (exchange-traded bonds T+0) | No | No fills at a locked limit | Fully paid | Net |
 | `cn_future` | China commodity and financial futures | Asia/Shanghai | T+0 | Yes | No fills at a locked limit (limit prices in the data, or, when the venue reports a limit percentage and the row carries `pre_settle`, derived as `pre_settle x (1 +/- percentage)`) | Fixed margin rate 12%, maintenance margin = initial (liquidated when equity falls below the margin in use) | Hedge |
 | `us_future` | US futures | America/Chicago | T+0 | Yes | No fills at a locked limit when the data carries limit prices (US futures have no limit-percentage data, so without a price column it never triggers) | Fixed margin rate 10%, maintenance margin only from venue facts (no data, no liquidation) | Net |
 | `forex` | Margin FX and CFDs | America/New_York | T+0 | Yes | None | Fixed margin rate 3.33% (CFDs 5%) | Net |
@@ -129,32 +129,7 @@ OnEvent: func(s *strat.StratJob, evt *strat.Event) {
 
 Fields of `evt.Reject`: `Reason`, `Enter`, `Short`, `Tag`, `OrderID` (0 when the request was refused before an order existed), `Cost` (a base-currency amount), `Qty`, `Price`, `Msg`.
 
-Reason codes from the rule set:
-
-| Code | Meaning | Typical case |
-| --- | --- | --- |
-| `bad_input` | Non-positive or non-finite quantity, price or cost | |
-| `suspended` | The instrument is suspended: no orders | The suspended status of the day in the data |
-| `close_only` | The instrument only accepts reductions | |
-| `no_short` | Opening by selling is not allowed | Spot, stocks in a cash account |
-| `not_sellable` | Nothing can be closed now: T+N lock or no position | Selling an A-share on the day it was bought |
-| `exceeds_sellable` | The close quantity is larger than the sellable quantity | |
-| `below_lot` | Rounds down to less than one lot or quantity step | The stake cannot buy 100 shares |
-| `below_min_qty` | Below the minimum order quantity | |
-| `below_min_notional` | Below the minimum order value | The minimum notional of a crypto venue |
-| `limit_up` | A buy is blocked at the upper price limit, or the price is above the band | |
-| `limit_down` | A sell is blocked at the lower price limit, or the price is below the band | |
-
-Reason codes from funds and conversion:
-
-| Code | Meaning |
-| --- | --- |
-| `fx_unavailable` | The base currency cannot be converted to the instrument's settlement currency (add `fx_rates` or bars of the currency pair) |
-| `value_unavailable` | The account cannot be valued (a mark price or a rate is missing) |
-| `insufficient_funds` | The account cannot pay for the order |
-| `rounds_to_zero` | The quantity sized from the amount is zero |
-
-At fill time the account ledger may also answer `session_closed` (the session does not accept orders), `price_off_tick` (a limit price off the tick grid), `expired` (the contract has expired), `position_closed`, `unknown_instrument`, and for short options `no_margin_model` and `underlying_unavailable`.
+The codes are a closed list (the 11 reasons of the rule set plus the codes of conversion, funds, ledger admission and contract rolls); their meanings are in [Reports · Rejection counts](./reports.md#rejects), which is also the only description of the keys of `rejectCounts`. Typical cases: `no_short` (selling to open spot or a stock in a cash account), `not_sellable` (selling an A-share on the day it was bought), `below_lot` (the stake cannot buy 100 shares), `below_min_notional` (the minimum notional of a crypto venue), `suspended` (the suspended status of the day in the data).
 
 The rule checks are run by the account ledger in backtests and by Hub admission in `dry_run` (short selling, lots, sellable quantity and so on; paper fills in `dry_run` use the same session, auction, price-limit and suspension guards as backtests, see the [paper trading capability matrix](./paper_matrix.md)). A real account has no local ledger: `Enter` still checks short selling against the rule set, and for the rest the venue's own answer is authoritative. A rejected exit is not retried automatically: write exits as conditions on state (e.g. "close while the fast average is below the slow one and a long is open") so the next bar tries again; the part of an A-share position locked by T+1 is thereby sold on the next day.
 
@@ -252,7 +227,7 @@ default:
     - {name: commission, rate: 0, min: 0}
 ```
 
-Loading it (`profile` is `github.com/banbox/banbot/market/rule/profile`, the only package that decodes YAML):
+Loading it (`profile` is `github.com/banbox/banbot/market/rule/profile`, the only package that decodes YAML; it and `catalog.Catalog` are outside the [stable import set](./strat_custom.md#sdk_imports) and carry no compatibility promise):
 
 ```go
 resolver, err := profile.NewResolver() // a resolver of its own holding every embedded profile

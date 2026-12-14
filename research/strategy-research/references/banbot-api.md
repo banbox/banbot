@@ -1,6 +1,6 @@
 # Banbot 底层 API
 
-以工作区 `go.mod` 解析的 Banbot 版本为准。优先看 `kb/kb_ts_cn.md`、`strat/types.go`、`strat/data_access.go`、`strat/kit/session.go` 和 `doc/project/04_strategy_runtime.md`。指标接口可核对对应依赖版本的 banta `core.go`、指标实现及测试。Banstrats 的 `examples/tsfeatures/` 有 ORB、分批止盈、权益定仓及调仓实例。
+以工作区 `go.mod` 解析的 Banbot 版本为准。优先看 `kb/kb_ts_cn.md`、`strat/types.go`、`strat/data_access.go`、`strat/kit/session.go` 和 `doc/project/04_strategy_runtime.md`。指标接口可核对对应依赖版本的 banta `core.go`、指标实现及测试。策略项目的稳定 import 集合以 `banbot tool sdk-imports --json` 为准；`strat/engine` 不在其中，下文凡用 `engine.*` 处只用于研究观察，优先改用 `strat` 与 `strat/kit` 的作者面（`Orders()/Feeds()/Facts()/Wallet()`）。Banstrats 的 `examples/tsfeatures/` 有 ORB、分批止盈、权益定仓及调仓实例。
 
 ## 状态和事件
 
@@ -59,10 +59,18 @@ exitErr := job.Exit(strat.Tag("fade"), strat.EnterTag("breakout"), strat.Rate(0.
 ```go
 OnBatchJobs: func(jobs []*strat.StratJob) {
     // 确认两腿都存在，当前收盘对齐，且各自行情与风险输入已就绪。
-    result := strat.RebalanceBatchWeights(jobs, map[string]float64{
-        "BTC/USDT:USDT": 0.25,
-        "ETH/USDT:USDT": -0.25,
-    }, strat.BatchRebalanceOpts{Tag: "hedge", MaxGrossExposure: 0.5, Leverage: 1})
+    // 键是 sid（job.Ins.ID），不是品种名。
+    weights := map[int32]float64{}
+    for _, j := range jobs {
+        switch j.Ins.Symbol {
+        case "BTC/USDT:USDT":
+            weights[j.Ins.ID] = 0.25
+        case "ETH/USDT:USDT":
+            weights[j.Ins.ID] = -0.25
+        }
+    }
+    result := strat.RebalanceBatchWeights(jobs, weights,
+        strat.BatchRebalanceOpts{Tag: "hedge", MaxGrossExposure: 0.5, Leverage: 1})
     _ = result // 记录出错腿，后续按实际成交状态对账。
 },
 ```

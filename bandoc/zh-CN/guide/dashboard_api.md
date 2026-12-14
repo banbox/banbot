@@ -24,7 +24,7 @@
 | [分组统计](#分组统计) | `GET /api/bot/group_sta` | 1 |
 | [绩效分组](#绩效分组) | `GET /api/bot/performance` | 1 |
 
-站点实际使用的是 `POST /api/login`（取 `token`）和 `GET /api/bot/today_num`（每 10 分钟更新机器人的当日成交/持仓盈亏）；其余接口供 Dashboard 前端与 AI 工具读取。`/api/bot/*` 请求需带 `X-Authorization: Bearer <token>` 和 `X-Account: <账户名>`。开发端 Web（`web/dev`）的接口属于研究端 UI，不在本页的契约内。
+站点实际使用的是 `POST /api/login`（取 `token`）和 `GET /api/bot/today_num`（每 10 分钟更新机器人的当日成交/持仓盈亏）；其余接口供 Dashboard 前端与 AI 工具读取。`/api/bot/*` 请求需带 `X-Authorization: Bearer <token>` 和 `X-Account: <账户名>`。控制类接口（`/api/bot/open_gate`、`/api/bot/order_halt`、`/api/bot/exec_status`）不带 `schema_version`，见[实盘交易](./live_trading.md#开仓闸门-只平不开)与[共享账户与 Hub](./execution.md#运行与排障)。开发端 Web（`web/dev`）的接口属于研究端 UI，不在本页的契约内。
 
 ## 登录
 

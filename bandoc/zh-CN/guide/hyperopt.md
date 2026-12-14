@@ -21,7 +21,7 @@ bot optimize --datadir /path/to/data --config experiment.yml --out /path/to/resu
 | --- | --- |
 | `--opt-rounds` | 每个优化任务的轮数，默认 30；实际次数可能因采样器收敛或搜索空间而提前结束 |
 | `--sampler` | `bayes`（默认）、`tpe`、`random`、`cmaes`、`ipop-cmaes`、`bipop-cmaes` |
-| `--sampler-seed` | goptuna 采样器（`tpe`、`random`、`cmaes` 系列）的随机种子，默认 0；`bayes` 不受其控制 |
+| `--sampler-seed` | 采样器（`bayes`、`tpe`、`random`、`cmaes` 系列）的随机种子，默认 0 |
 | `--picker` | 结果挑选方法，默认 `good3` |
 | `--each-pairs` | 按品种分别搜索 |
 | `--concur` | 同时优化的策略组数量，默认 1 |

@@ -2,6 +2,8 @@
 
 Strategy applications use `entry` to build their CLI. See the [command guide](../guide/bot_usage.md) for ordinary use and [custom commands](../advanced/custom_cmd.md) for extensions.
 
+This page documents host/engine API. The strategy project's [stable import set](../guide/strat_custom.md#sdk_imports) contains only `cli.RunCmd` from here (the `main.go` entry point); the other signatures may change between versions.
+
 ## Entry points and registration
 
 These functions live in package `github.com/banbox/banbot/cli` (commands are defined in `cli/<group>`; `entry` is the composition root they call).

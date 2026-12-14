@@ -24,7 +24,7 @@ The account and statistics endpoints of the live Dashboard (`api_server`) are a 
 | [Group statistics](#group-statistics) | `GET /api/bot/group_sta` | 1 |
 | [Performance groups](#performance-groups) | `GET /api/bot/performance` | 1 |
 
-The site itself calls `POST /api/login` (to get `token`) and `GET /api/bot/today_num` (every 10 minutes, to refresh a bot's daily closed/open profit); the other endpoints serve the Dashboard front end and AI tools. `/api/bot/*` requests need `X-Authorization: Bearer <token>` and `X-Account: <account name>`. The endpoints of the development web (`web/dev`) belong to the research UI and are not covered by this contract.
+The site itself calls `POST /api/login` (to get `token`) and `GET /api/bot/today_num` (every 10 minutes, to refresh a bot's daily closed/open profit); the other endpoints serve the Dashboard front end and AI tools. `/api/bot/*` requests need `X-Authorization: Bearer <token>` and `X-Account: <account name>`. The control endpoints (`/api/bot/open_gate`, `/api/bot/order_halt`, `/api/bot/exec_status`) carry no `schema_version`; see [Live trading](./live_trading.md#entry-gate-close-only-mode) and [Shared accounts and Hub](./execution.md#operation-and-troubleshooting). The endpoints of the development web (`web/dev`) belong to the research UI and are not covered by this contract.
 
 ## Login
 

@@ -18,7 +18,7 @@ profile 只是兜底：场所报告了的事实优先于 profile 的默认值。
 | `crypto` | 加密货币现货、永续、交割合约、期权 | UTC | T+0 | 现货不可；合约与期权可以 | 无 | 现货全额；合约 `leverage`（杠杆可选） | 净持仓 |
 | `us_stock` | 美股与 ETF（现金账户） | America/New_York | T+0 | 不可 | 无 | 全额 | 净持仓 |
 | `hk_stock` | 港股与 ETF | Asia/Hong_Kong | T+0 | 不可 | 无 | 全额 | 净持仓 |
-| `cn_stock` | A 股、ETF、交易所债券 | Asia/Shanghai | T+1 | 不可 | 封板不成交 | 全额 | 净持仓 |
+| `cn_stock` | A 股、ETF、交易所债券 | Asia/Shanghai | T+1（交易所债券 T+0） | 不可 | 封板不成交 | 全额 | 净持仓 |
 | `cn_future` | 国内商品与金融期货 | Asia/Shanghai | T+0 | 可以 | 封板不成交（行情带涨跌停价，或场所报告涨跌幅百分比且行带 `pre_settle` 时按 `pre_settle×(1±百分比)` 推算） | 固定保证金率 12%，维持保证金＝初始（权益低于占用保证金即强平） | 双向持仓 |
 | `us_future` | 美国期货 | America/Chicago | T+0 | 可以 | 行情带涨跌停价时封板不成交（美国期货没有涨跌幅百分比数据，无价格列即不触发） | 固定保证金率 10%，维持保证金只取场所事实（无数据则不强平） | 净持仓 |
 | `forex` | 保证金外汇与 CFD | America/New_York | T+0 | 可以 | 无 | 固定保证金率 3.33%（CFD 5%） | 净持仓 |
@@ -129,32 +129,7 @@ OnEvent: func(s *strat.StratJob, evt *strat.Event) {
 
 `evt.Reject` 的字段：`Reason`、`Enter`、`Short`、`Tag`、`OrderID`（请求在生成订单前被拒时为 0）、`Cost`（基准货币金额）、`Qty`、`Price`、`Msg`。
 
-来自规则集的原因码：
-
-| 原因码 | 含义 | 典型场景 |
-| --- | --- | --- |
-| `bad_input` | 数量、价格或金额非正或非有限数 | |
-| `suspended` | 品种停牌，不接受订单 | 行情中的当日停牌状态 |
-| `close_only` | 品种只接受减仓 | |
-| `no_short` | 不允许卖出开仓 | 现货、现金账户的股票 |
-| `not_sellable` | 当前没有可平数量：T+N 锁定或没有持仓 | A 股当日买入当日卖出 |
-| `exceeds_sellable` | 平仓数量超过可卖数量 | |
-| `below_lot` | 取整后不足一手或一个数量步长 | 金额买不起 100 股 |
-| `below_min_qty` | 低于最小下单数量 | |
-| `below_min_notional` | 低于最小下单金额 | 加密货币的最小名义金额 |
-| `limit_up` | 涨停价买入不成交，或价格高于涨停 | |
-| `limit_down` | 跌停价卖出不成交，或价格低于跌停 | |
-
-来自资金与换算的原因码：
-
-| 原因码 | 含义 |
-| --- | --- |
-| `fx_unavailable` | 基准货币无法换算为品种的结算货币（补 `fx_rates` 或相应货币对行情） |
-| `value_unavailable` | 账户无法估值（缺少标记价或汇率） |
-| `insufficient_funds` | 账户资金不足以支付订单 |
-| `rounds_to_zero` | 按金额换算出的数量为零 |
-
-账户账本在成交时刻还可能给出：`session_closed`（该时段不接受订单）、`price_off_tick`（限价不在价位网格上）、`expired`（合约已到期）、`position_closed`、`unknown_instrument`，以及期权空头的 `no_margin_model`、`underlying_unavailable`。
+原因码是封闭列表（规则集的 11 个原因，加上换算、资金、账本准入与换月的原因码），含义见[报告 · 拒单统计](./reports.md#rejects)，它也是 `rejectCounts` 的键的唯一说明。典型场景：`no_short`（现货、现金账户的股票卖出开仓）、`not_sellable`（A 股当日买入当日卖出）、`below_lot`（金额买不起 100 股）、`below_min_notional`（加密货币的最小名义金额）、`suspended`（行情中的当日停牌状态）。
 
 规则检查在回测中由账户账本执行，在 `dry_run` 中由 Hub 准入执行（做空、手数、可卖量等；`dry_run` 的纸面成交与回测使用同一套时段、竞价、涨跌停与停牌守卫，见[模拟盘能力矩阵](./paper_matrix.md)）；真实账户没有本地账本，`Enter` 仍按规则集检查能否做空，其余以场所的实际回报为准。被拒的平仓不会自动重试：按状态写退出条件（如"快线在慢线下方且仍有多单就平仓"），下一根 bar 会再次尝试，A 股 T+1 锁定的部分因此顺延到次日卖出。
 
@@ -252,7 +227,7 @@ default:
     - {name: commission, rate: 0, min: 0}
 ```
 
-加载方式（`profile` 即 `github.com/banbox/banbot/market/rule/profile`，YAML 解码只在该包）：
+加载方式（`profile` 即 `github.com/banbox/banbot/market/rule/profile`，YAML 解码只在该包；它和 `catalog.Catalog` 不在[稳定的 import 集合](./strat_custom.md#sdk_imports)内，没有兼容承诺）：
 
 ```go
 resolver, err := profile.NewResolver() // 含全部内置 profile 的独立解析器

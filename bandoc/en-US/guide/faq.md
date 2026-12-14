@@ -86,7 +86,7 @@ Check database connectivity, logs and `database.max_pool_size`. QuestDB WAL writ
 
 ## Why does SQLite report NOT NULL for a float64 field?
 
-NaN/Inf may become NULL when written to SQLite. Validate fields that require finite numbers, or apply `utils.NanInfTo(v, 0)` before writing. Explicit NULL and missing values in custom time-series fields have distinct meanings; do not replace all of them with zero.
+NaN/Inf may become NULL when written to SQLite. Validate fields that require finite numbers, or apply `stats.NanInfTo(v, 0)` (`github.com/banbox/banbot/pkg/stats`) before writing. Explicit NULL and missing values in custom time-series fields have distinct meanings; do not replace all of them with zero.
 
 ## Why do Go dependency downloads fail with unexpected EOF?
 

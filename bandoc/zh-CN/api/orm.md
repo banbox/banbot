@@ -426,12 +426,13 @@ target := items[0] // target.ID 即 sid
 `(q *CatalogQueries) LoadVenue(ctx context.Context, venue string) *errs.Error` 从数据库把某场所的品种（scope 为该场所的品种、该场所的别名及其指向的品种）加载到所绑定的品种目录；`LoadAll(ctx)` 加载全部品种与别名。句柄由 `catalog.On(q).WithCatalog(catalog)` 取得。
 
 ### 按时点读取
-（`catalog.On(q)`）`ListInstruments(ctx, scope string) ([]*Instrument, error)` 返回某 scope（空为全部）下所有品种的当前版本。`ListInstrumentsAt(ctx, scope string, atMS int64)` 与 `GetInstrumentAt(ctx, sid int32, atMS int64)` 返回指定时刻生效的版本：不晚于该时刻的最后一个版本；首个版本晚于该时刻的品种返回其首个版本；该时刻已删除的品种不返回。`ListInstrumentVersions(ctx, sid int32)` 返回一个品种的全部版本。
+（`catalog.On(q)`）`ListInstruments(ctx, scope string) ([]*Instrument, error)` 返回某 scope（空为全部）下所有品种的当前版本。`ListInstrumentsAt(ctx, scope string, atMS int64)` 与 `GetInstrumentAt(ctx, sid int32, atMS int64)` 返回指定时刻生效的版本：不晚于该时刻的最后一个版本；首个版本晚于该时刻的品种返回其首个版本；该时刻已删除的品种不返回。`ListInstrumentVersions(ctx, sid int32)` 返回一个品种的全部版本。`ListInstrumentsByIDs(ctx, sids []int32) ([]*Instrument, error)` 按 sid 键读取给定品种的当前版本，开销只随 sid 数量增长，与主表大小无关。
 
 ### EnsureCurSymbolsWithRuntimeConfig
-`download.EnsureCurSymbolsWithRuntimeConfig(state *Catalog, exchange banexg.Venue, symbols []string, cfg *config.Config, dataDir string, runtimeCore *core.State) *errs.Error` 按任务配置确保当前交易所的指定交易对已登记到该品种目录。
+`download.EnsureCurSymbolsWithRuntimeConfig(ctx context.Context, state *Catalog, exchange banexg.Venue, symbols []string, cfg *config.Config, dataDir string, runtimeCore *core.State) *errs.Error` 按任务配置确保当前交易所的指定交易对已登记到该品种目录。
 
 参数：
+- `ctx context.Context` - 上下文对象
 - `state *Catalog` - 所属任务的品种目录
 - `exchange banexg.Venue` - 交易所接口
 - `symbols []string` - 交易对名称列表
@@ -661,6 +662,8 @@ target := items[0] // target.ID 即 sid
 
 ## 复权与公司行动
 
+类型在 `orm` 根包；`(q *Queries)` 读写方法在 `adjust.On(q)`，`Sync*` 函数在 `orm/download`。
+
 - `CorpAction{Sid, ExMS, Type, Ratio, Cash, Currency, PayMS}` 是在除权时间 `ExMS` 生效的一条公司行动，`Type` 为 `CorpDividend`（现金分红，`Cash` 为每股金额）、`CorpSplit`（拆股、并股、送股，`Ratio` 为每旧股对应的新股数）或 `CorpRights`（配股，每旧股 `Ratio` 新股、价格 `Cash`）。读写：`(q *Queries) SaveCorpActions(ctx, items)`、`ListCorpActions(ctx, sid, startMS, endMS)`、`DelCorpActions(ctx, sid, keys...)`。
 - `SyncCorpActions(ctx, q, exchange, ins, sinceMS, untilMS)` 从具备 `banexg.CorpActionFetcher` 的场所下载公司行动并 upsert，场所不具备该能力时返回 `errs.CodeNotSupport`；`SyncAdjFactors(ctx, q, exchange, ins, untilMS)` 用场所发布的因子延长普通品种的复权线，场所不发布时由已存公司行动推导；`SyncAdjustments(ctx, q, exchange, ins, untilMS)` 依次执行两者。
 - `FactorLine{Sid, Points []AdjPoint}` 是一个品种的复权历史，`AdjPoint{StartMS, Factor, Share, SubID, Ins}` 按 `StartMS` 升序，首个点之前因子为 1。`(q *Queries) GetFactorLine(ctx, sid)` 返回共享、只读的复权线（没有点时为 nil）；`Adjust(rows, mode, anchorMS)` 返回复权后的行且不修改输入，`Segments(mode, anchorMS, endMS)` 返回 `[]*AdjInfo`，`Events(ins, afterMS, untilMS)` 返回 `[]*AdjEvent`。`(q *Queries) AppendAdjFactors(ctx, sid, points)` 追加点，`GetAdjFactors(ctx, sid)` 读取存储点。
@@ -669,6 +672,8 @@ target := items[0] // target.ID 即 sid
 
 ## 成分与分组
 
+本节在 `orm/refdata`，`(q *Queries)` 方法在 `refdata.On(q)`。
+
 - `Membership{Group, Sid, StartMS, EndMS, Weight}` 是品种在某个分组内的一段区间：`EndMS` 不含，0 表示仍在组内；`Weight` 为小数权重，来源没有时为 0。分组名由 `IndexGroup(symbol)`（`index:000300.SH`）、`SectorGroup(scheme, code)`（`sector:SW2021:801010.SI`）、`FlagGroup(flag)`（`flag:risk_warning`）生成，`GroupRiskWarning`、`GroupSuspended` 是内置的标记分组。
 - 读写：`(q *Queries) SaveMemberships(ctx, rows)`、`ListMemberships(ctx, group, sids)`、`MembersAt(ctx, group, tMS)`（时点成分 sid，升序）、`ListMembershipGroups(ctx, prefix)`。
 - `SyncMembership(ctx, q, exchange, catalog, group, nowMS) (*MembershipSyncResult, *errs.Error)` 从具备 `banexg.ConstituentFetcher` 的场所增量下载分组成分；品种目录中不存在的符号不落库，列在 `Unknown` 中。
@@ -676,12 +681,16 @@ target := items[0] // target.ID 即 sid
 
 ## 基本面数据
 
+本节在 `orm/fin`，`(q *Queries)` 方法在 `fin.On(q)`。
+
 - 报表类型为 `FinIncome`、`FinBalance`、`FinCashflow`、`FinValuation`，表名由 `FinTable(statement)` 给出（`fin_income`、`fin_balance`、`fin_cashflow`、`fin_valuation`）。存储的期间类型（`FinPeriods(statement)`）：利润表与现金流量表为 `quarter`/`annual`/`ttm`，资产负债表为 `quarter`/`annual`，估值为 `daily`；读取视图另有 `report`（最新发布的报告期）。`FinSource(statement, period)` 是订阅用的 source 名：默认视图为表名，其余为 `<表名>.<period>`（如 `fin_income.ttm`）。
 - `FinRow{Sid, PubMS, PeriodEnd, Period, Currency, Items map[string]float64}` 是一个报告期的一个已发布版本，`PubMS` 之前不可见。读写：`(q *Queries) SaveFinReports(ctx, statement, sid, rows, nowMS)`、`ListFinRows(ctx, statement, FinListOptions)`、`ReadFinSeries(ctx, statement, ins, startMS, endMS, limit)`（按发布时间返回 `[]*DataSeries`）。这些表不经通用 `SeriesStore` 读写。
 - `SyncFinReports(ctx, q, exchange, ins, FinSyncOptions) (*FinSyncResult, *errs.Error)` 增量下载；没有发布时间的报告只有在设置 `AssumePubLagMS` 时才落库。
 - 时点读取：`(q *Queries) LoadFinTimelines(ctx, FinLoadOptions) (map[int32]*FinTimeline, *errs.Error)` 构建各品种的时间线，`FinTimeline.At(tMS)` 返回该时刻的游标；`(q *Queries) FinAsOf(ctx, FinAsOfQuery{Statement, Period, Sids, Fields, Times, MaxAgeMS, Mode}) (*FinMatrix, *errs.Error)` 批量返回「时间 × 品种」矩阵，`Fields` 写作 `<field>` 或 `<field>@prev|yoy|growth|yoy_growth`，没有可见报告、报告不含该字段或超过 `MaxAgeMS` 的单元为 NaN。
 
 ## 汇率与参考序列
+
+本节在 `orm/refdata`。
 
 - `fx_rate`（`NewFXRateSeriesInfo()`，字段 `rate`）由自定义品种 `FXInstrument(base, quote)`（scope 为 `ScopeCustom`，符号 `BASE/QUOTE`）承载，`SyncFXRates(ctx, store, exchange, symbol, ins, startMS, endMS)` 下载。
 - `NewFXRates(ctx, FXOptions{Base, Pivots, MaxStaleMS, Aliases, Loader}) *FXRates` 是并发安全的内存汇率源：`Rate(from, to, tsMS) (float64, bool)`、`Convert(amount, from, to, tsMS)`、`Set`/`Put`、`Refresh(ctx)`。`NewFXStoreLoader(store, catalog, FXStoreOptions{Bars})` 从存储读取：先用 `fx_rate`，该货币对完全没有行时才用 `Bars`。
@@ -695,18 +704,24 @@ target := items[0] // target.ID 即 sid
 - `LoadYieldCurve(ctx, store, ins, atMS) (curve *pricing.Curve, asOfMS int64, err *errs.Error)`：`atMS` 时已发布的最新收益率曲线（在已发布期限之间线性插值），`asOfMS` 为该行的起始时间。
 - 债券的行情表族为 `bond`（`bar_bond_<tf>`，在股票族列之外有可选列 `yield`、`accrued`）。
 
-## 只读模型（orm/readmodel）
+## 只读模型（orm/readmodel） {#readmodel}
 
 `readmodel` 是数据库的只读目录与覆盖契约，供 `tool symbols|markets|calendar|ranges|sid` 等只查看数据库的工具使用，不需要 Runtime、Catalog 或场所会话。载荷版本 `readmodel.SchemaVersion`（现为 1）：已有 JSON 字段只增不改，排序是契约的一部分，不输出数据库 URL、凭据或文件路径。
 
 - `readmodel.Connect(ctx, ConnectOptions{URL, DBType, DataDir}) (*Reader, func(), error)` 以只读 Storage 打开数据库并返回关闭函数；失败为 `*ConnectError`（`Code` 为 `invalid_config` 或 `database_unavailable`）。`readmodel.On(q *storage.Queries) *Reader` 包装已有查询句柄。
-- `Reader` 方法：`Backend()`（`questdb`/`timescale`）、`SearchInstruments(ctx, InstrumentQuery)`（`Scopes` 匹配品种的 scope，`Venues` 匹配承载该品种的场所：scope 等于它或它有别名；`Market` 取 `NewMarketFilter` 的结果）、`InMarket(ctx, filter, sids...)`（品种是否属于配置的市场，与 `Market` 过滤同一判断）、`GetInstrument(ctx, sid)`、`ListScopes(ctx)`、`SummarizeMarkets(ctx, markets)`、`ListCoverage(ctx, RangeQuery)`、`ListSegments(ctx, sid, table, timeframe)`、`ListCalendars(ctx)`、`GetCalendar(ctx, id)`、`CalendarDays(ctx, id, from, to)`、`ExportSIDs(ctx, scope)`、`VerifySIDs(ctx, want []SIDEntry)`、`ReadCloses(ctx, CloseQuery)`（存储周期表的原始行，闭区间 `[FromMs, ToMs]`，含未对齐行，不要求 bar 已完成、不复权；行为 `orm.DataSeries`，`Values` 默认只有 `close`）、`BarStats(ctx, BarStatQuery)`（库内统计窗口内对齐/未对齐行数、首末对齐标签与缺口列表）、`MarketSnapshot(ctx, venue, marketType)`（由品种主表生成市场快照文件内容与 sha256）、`SchemaStatus(ctx)`；`CompareSIDs` 比较两份 sid 映射。参数错误包装 `readmodel.ErrArgument`。`readmodel.Tables()` 返回两个后端共有的逻辑表与列契约。`SchemaStatus` 返回库内迁移版本与本构建期望的版本（`current_version`、`target_version`、`pending_versions`、`up_to_date`）；`Instrument.Venues` 是别名来源（行情场所原名）；`Reader.WithClock` 供测试注入时钟。
+- `Reader` 方法：`Backend()`（`questdb`/`timescale`）、`SearchInstruments(ctx, InstrumentQuery{Scopes, Venues, Assets, Kinds, Market, Keyword, Cursor, Limit}) (*InstrumentPage, error)`（`Scopes` 匹配品种的 scope，`Venues` 匹配承载该品种的场所：scope 等于它或它有别名；`Market` 取 `NewMarketFilter(label, cfg)` 的结果；`Limit` 默认 100、上限 500，下一页传上一页的 `Next`）、`InMarket(ctx, filter, sids...)`（品种是否属于配置的市场，与 `Market` 过滤同一判断）、`GetInstrument(ctx, sid)`、`ListScopes(ctx)`、`SummarizeMarkets(ctx, markets)`、`ListCoverage(ctx, RangeQuery)`、`ListSegments(ctx, sid, table, timeframe)`、`ListCalendars(ctx)`、`GetCalendar(ctx, id)`、`CalendarDays(ctx, id, from, to)`、`ExportSIDs(ctx, scope)`、`VerifySIDs(ctx, want []SIDEntry)`、`ReadCloses(ctx, CloseQuery{Sid, Timeframe, FromMs, ToMs, EndExclusive, Fields, Limit})`（存储周期表的原始行，闭区间 `[FromMs, ToMs]`，`EndExclusive` 时为 `[FromMs, ToMs)`，`ToMs` 为 0 不设上界；含未对齐行，不要求 bar 已完成、不复权；行为 `orm.DataSeries`，`Values` 默认只有 `close`，`Fields` 可指定存储表的其他列；`Limit` 默认 `DefaultCloseLimit`（100000），窗口内行数超过时返回参数错误）、`BarStats(ctx, BarStatQuery{Sid, Timeframe, FromMs, ToMs, GapBars})`（库内统计 `[FromMs, ToMs)` 窗口内对齐/未对齐行数、首末对齐标签与缺口列表，相邻行相隔超过 `GapBars` 个周期记为缺口）、`MarketSnapshot(ctx, venue, marketType)`（由品种主表生成市场快照文件内容与 sha256）、`SchemaStatus(ctx)`；`CompareSIDs` 比较两份 sid 映射，`ExportRegistrySIDs(ctx, registryURL)` 导出 SID 注册库的映射。参数错误包装 `readmodel.ErrArgument`。`readmodel.Tables()` 返回两个后端共有的逻辑表与列契约。`SchemaStatus` 返回库内迁移版本与本构建期望的版本（`current_version`、`target_version`、`pending_versions`、`up_to_date`）；`Instrument.Venues` 是别名来源（行情场所原名）；`Reader.WithClock` 供测试注入时钟。
 - 规则与能力：`ProfileOf(name) (*ProfileView, error)` 描述内嵌规则 profile 的默认层（`name description timezone sessions[]{kind mode} capabilities`，未知名为 nil），`ListProfiles()` 列出全部内嵌 profile；`capabilities` 是 profile 的静态声明 `{adj_factors continuous options fundamentals maturity evidence{e2e rules paper}}`，`maturity`（`verified`/`rules_verified`/`declared`）由证据测试名推出。`MarketSummary.Rules` 是所属 profile 的 `ProfileView`。`ParseSchedule(template) (*Schedule, error)` 解码日历模板（`CalendarInfo.Schedule`，数据商日历为 nil）；profile 只给时段模式，时钟时间来自日历，break 是时段之间的空档（`CalendarDay.Breaks`、`Schedule.Breaks`）。
 - 参考数据覆盖（`refcoverage.go`，聚合均在数据库内完成）：`FinCoverage(ctx)` 每个基本面报表一行（`instruments rows first_period_end_ms last_period_end_ms last_published_ms`）；`FinInstrumentCoverage(ctx, InstrumentCoverageQuery{Statement, Cursor, Limit})` 与 `FXCoverage(ctx, InstrumentCoverageQuery)` 按 sid 键翻页给出每个品种/货币对的行数与区间；`MembershipCoverage(ctx, cursor, limit)` 每个成分组的区间数、仍有效数、起止与同步水位；`ReferenceCoverage(ctx, ReferenceCoverageQuery)` 合并上述摘要。表不存在按空处理。
 - K 线读取（`bars.go`）：`ReadBars(ctx, BarQuery{Sid, Timeframe, StartMs, EndMs, Fields, Limit, Cursor, Order, Adjust, AnchorMs}) (*BarPage, error)` 读已收盘 K 线，窗口半开 `[StartMs, EndMs)`（`EndMs` 为 0 取当前），`Limit` 默认 1000、上限 5000，游标 `v1.<毫秒>` 以时间为键，不受空洞影响；`Order` 为 `asc`/`desc`。行是 `orm.DataSeries`，`Values map[string]any` 保留自定义列与 NULL；`Fields` 为空取该行情表族的列，`*` 取存储表的全部列（只限已存储的周期）；非存储周期与引擎一样由小周期聚合。
   - 复权：`Adjust` 为 `none`（默认，与引擎默认的前复权不同）/`pre`/`post`，复用引擎的 `FactorLine.Adjust`（`AnchorMs` 是前复权的价格锚，默认最新因子点），连续合约序列不支持复权；`AdjustFactors(ctx, sid)` 返回因子点。
   - 未完成与缺口：`UnfinishedBar(ctx, sid, tf)` 读未完成 K 线缓存行（`kline_un`/`kline_un_q`：`Bar`、`StopMs`、`ExpireMs`、`Fresh`），不重新计算也不写入，没有时为 nil。`BarCoverage(ctx, BarCoverageQuery{Sid, Timeframe, StartMs, EndMs})` 返回窗口内已覆盖（`covered`）、已检查为空（`empty`）与从未取得（`gaps`）的区间，非存储周期取其存储子周期的覆盖。缺口回填是写操作，不在读模型内：用 `kline down` 补下载，用 `kline repair-ranges` 重建覆盖元数据（见[K线工具](../advanced/kline_tools.md)）。
-  - 键查询：`ListInstrumentsByIDs`、品种搜索与 `ListScopes` 由数据库按键或条件读取（QuestDB 的 `LATEST BY` 内带 `sid IN (...)`），读取行数与表大小无关。
+  - 键查询：`catalog.On(q).ListInstrumentsByIDs`、品种搜索与 `ListScopes` 由数据库按键或条件读取（QuestDB 的 `LATEST BY` 内带 `sid IN (...)`），读取行数与表大小无关。
+
+- 参考数据行（`refrows.go`、`fx.go`）：按品种、成分组或曲线键读取，在数据库内分页，下一页传上一页的 `Next`；`Limit` 默认 100、上限 500，汇率读取默认 1000、上限 5000。表不存在按空处理。
+  - `FinRows(ctx, FinRowsQuery{Statement, Sid, Period, Fields, AsOfMS, PubFromMS, PubToMS, EndFromMS, EndToMS, Cursor, Limit}) (*FinRowsPage, error)` 读一个品种某张报表的已发布版本，按 `(published_ms, period_end_ms, period)` 排序。`AsOfMS` 只返回当时已发布的行（`published_ms <= AsOfMS`），重述是同一报告期更晚的一行，因此按历史回放的读取方不会看到未来；它不能与发布时间窗口 `PubFromMS`/`PubToMS`（`[from, to)`）同用。`EndFromMS`/`EndToMS` 限定报告期末，`Period` 只能是存储的期间类型（`annual`、`quarter`、`ttm`、`daily`，空为全部）。行为 `FinRowItem{PeriodEndMS, Period, Currency, PublishedMS, Values map[string]float64}`，未披露的字段缺席而不是 0。
+  - `Constituents(ctx, ConstituentsQuery{Group, AtMS, Cursor, Limit}) (*ConstituentsPage, error)` 读一个成分组（规范 id `<kind>:<id>`，如 `index:000300.SH`）的区间，按 `(sid, start_ms)` 翻页。`AtMS > 0` 只返回该时刻的成分（区间为 `[start, end)`），0 返回全部区间；没有任何区间的组返回 nil，与空组不同。行为 `Constituent{Sid, Symbol, StartMS, EndMS, Weight *float64}`，来源没有权重时 `Weight` 为 nil。
+  - `YieldCurve(ctx, YieldCurveQuery{Sid, StartMS, EndMS, Cursor, Limit}) (*YieldCurvePage, error)` 读一条曲线品种（符号 `YC:<source>:<curve>`）在 `[StartMS, EndMS)` 内的日曲线，`EndMS` 为 0 取已存的全部。行为 `YieldCurvePoint{TimeMS, AvailableMS, Tenors map[string]float64}`：收益率为小数，`AvailableMS`（当日结束）之前不可使用。
+  - `ReadFXRates(ctx, FXRatesQuery{Base, Quote, StartMs, EndMs, Limit, Cursor}) (*FXRatesPage, error)` 按存储方向读一个货币对 `[StartMs, EndMs)` 的日汇率，行为 `FXRateRow{TimeMs, KnownMs, Rate, Usable}`；货币对未存储时返回空页（`Stored` 为 false，`InverseStored` 表示反向货币对已存）。`ReadFXQuotes(ctx, FXQuotesQuery{From, To, AtMs, StartMs, EndMs, StepMs, Limit, Cursor, Base, Fixed}) (*FXQuotesPage, error)` 返回引擎在各时刻实际采用的换算率（时刻取 `AtMs` 列表，或 `StartMs` 起步长 `StepMs` 的网格，步长为 0 取一天）：先查固定汇率 `Fixed`（配置的 `fx_rates`），再用该时刻前已结束交易日的最新存储汇率，依次尝试正向、反向、经 `Base` 三角换算。行为 `FXQuote{AtMs, OK, Rate, Source, Legs}`，`Source` 为 `FXSourceIdentity`、`FXSourceFixed`、`FXSourceStored` 或 `FXSourceUnavailable`。
 
 ## 日历存储与换月推导
 
@@ -714,6 +729,30 @@ target := items[0] // target.ID 即 sid
 - `roll.DeriveRolls(cal *calendar.Calendar, contracts []RollContract, rule orm.RollRule) ([]RollSwitch, error)` 由各合约日线推导换月点，`roll.RollPoints(switches, prev)` 转为复权点；`SyncRollTable` 在此之上落库。
 - `catalog.Catalog.SyncMarkets(ctx, markets *market.Markets, MarketSyncOptions{Config, DataDir, Core, NowMS}) ([]*MarketSyncReport, *errs.Error)` 按各市场的行情场所同步证券主表（`Runtime.SyncMarkets` 的实现）；按市场解析用 `ResolveIn(market, symbol)`、`FindMarket`、`MarketFor(ins)`、`InMarket(ins, market)`、`MarketSymbols(market)`、`ResolveMarketSymbols`、`DataExchange(ins)`、`TradeExchange(ins)`、`PaperExchange(ins)`。
 - `archive.ParseVerifyArgsWithSymbolState(VerifyOptions{Pairs, Tables, BatchSize}, symbols, exchange, market)` 与 `archive.VerifyDataRangesWithQueries(ctx, q, symbols, args) ([]*VerifyTFResult, *errs.Error)` 校验已存数据与覆盖范围的一致性。
+
+## 订单模型（orm/ormo） {#ormo}
+
+策略回调收到的订单是 `*ormo.InOutOrder`：一次入场加出场的完整记录。本节的类型和常量在稳定 import 集合内；`OrderState`、`Queries` 等存储类型是引擎 API。
+
+- `InOutOrder` 内嵌 `*IOrder`，另有 `Enter`、`Exit *ExOrder`（入场与出场的交易所订单，`Exit` 在请求退出前为 nil）、`Info map[string]interface{}` 与 `OCOGroup`。`IOrder` 的字段：`ID`、`TaskID`、`Symbol`、`Sid`、`Timeframe`、`Short`、`Status`、`EnterTag`、`ExitTag`、`Stop`、`InitPrice`、`QuoteCost`、`Leverage`、`EnterAt`、`ExitAt`、`Strategy`、`StgVer`、`MaxPftRate`、`MaxDrawDown`、`ProfitRate`、`Profit`、`Info`。`ExOrder` 的字段：`ID`、`TaskID`、`InoutID`、`Symbol`、`Enter`、`OrderType`、`OrderID`、`Side`、`CreateAt`、`UpdateAt`、`Price`、`Average`、`Amount`、`Filled`、`Status`、`Fee`、`FeeQuote`、`FeeType`。
+- 状态：`IOrder.Status` 取 `InOutStatusInit`、`InOutStatusPartEnter`、`InOutStatusFullEnter`、`InOutStatusPartExit`、`InOutStatusFullExit`、`InOutStatusDelete`（`InOutStatusMap` 给出名称）；`ExOrder.Status` 取 `OdStatusInit`、`OdStatusPartOK`、`OdStatusClosed`。
+- 读取：`Key()`、`HoldAmount()`、`HoldCost()`、`EnterCost()`、`CalcProfit(price float64) float64`、`CanClose()`、`Currency()`、`RealEnterMS()`、`RealExitMS()`、`SignalSid()`、`SignalSymbol()`、`Reject()`（账本拒绝码，未被拒为空）、`Ledger() *OrderLedger`、`GetStopLoss()` / `GetTakeProfit() *TriggerState`、`GetTakeProfits() *TPLadderState`、`IsLocalStopLoss()`、`IsLocalTakeProfit()`、`GetInfoFloat64` / `GetInfoInt64` / `GetInfoString(key string)`、`Clone()`。
+- 修改：策略用 `job.Orders().SetStopLoss` / `SetTakeProfit` 与 `Exit` 选项调整订单，用 `SetInfo(key string, val interface{})` 写入附加信息；订单上的 `SetStopLoss(args *ExitTrigger)`、`SetTakeProfit`、`SetTrailingStop(callbackPct, activationPrice float64)`、`SetExit`、`LocalExit`、`Save` 等由引擎调用。
+- `ExitTrigger{Price, Limit, Rate, Tag}`：触发价、触发后的限价（0 为市价）、平仓比例 `(0,1]`（0 为全部）与退出原因。`TriggerState` 内嵌 `*ExitTrigger`，另有 `Range`、`Hit`、`OrderId`、`ClientId`、`Old`。`TPLadderState{Rungs, RemainingShare, Resolved}` 是阶梯止盈的状态，`TPLadderRung` 的字段与 `strat.TakeProfitTarget` 相同并多一个 `Done`。
+- `OrderLedger{Currency, Multiplier, Inverse, Funding, Income, EnterFees, ExitFees, Legs}` 是账本对订单的估值与记账：`Currency` 是 `Profit` 与费用的结算币，`Funding`（资金费与隔夜利息，正为收入）和 `Income`（分红、票息）已计入 `Profit`。`FeeItems{Currency, Commission, Tax, Transfer, Exchange, Other}` 是一条腿的费用明细，提供 `Total()`、`Add`、`Scale`；`LedgerLeg{Enter, Offset, Qty, Price, AtMS, Fee}` 是一笔成交及其开平标志。
+- `Info` 的键：`OdInfoLegalCost`、`OdInfoStopAfter`、`OdInfoStopBars`、`OdInfoStopLoss`、`OdInfoTakeProfit`、`OdInfoTakeProfits`、`OdInfoCallbackPct`、`OdInfoActivePrice`、`OdInfoTrailingBest`、`OdInfoTrailingID`、`OdInfoLocalTrailing`、`OdInfoLocalStopLoss`、`OdInfoLocalTakeProfit`、`OdInfoOCOGroup`、`OdInfoSignalSid`、`OdInfoSignalSymbol`、`OdInfoClientID`、`OdInfoRetry`、`OdInfoSLTP`、`OdInfoLedger`、`OdInfoReject`、`OdInfoArchiveKey`，以及 `KeyStatusMsg`。订单动作名：`OdActionEnter`、`OdActionExit`、`OdActionLimitEnter`、`OdActionLimitExit`、`OdActionStopLoss`、`OdActionTakeProfit`、`OdActionTrailing`。
+
+## 错误分类 {#errors}
+
+数据库错误是 `*orm.DBError{Kind, Code, Op, Retry, Err}`，其 `Kind`（`orm.ErrKind`）同时是 `errors.Is` 的哨兵：`ErrBackend`、`ErrNotFound`、`ErrConflict`、`ErrNotVisible`（写后读在期限内未变为可见；写入仍可能落地，调用方保留恢复标记，不据此做破坏性操作）、`ErrSchema`（缺表、缺列或不匹配）、`ErrCanceled`、`ErrReadOnly`（经只读 Storage 写入、改 schema 或迁移）。引擎侧另有 `ErrMigrationRequired`（schema 初始化需要执行破坏性迁移步骤而未设置 `database.migrate: true`）与取出类别的 `orm.KindOf(err) ErrKind`。驱动错误到类别的映射由 `orm/storage` 的后端实现完成。
+
+## 其余稳定常量与类型 {#stable-rest}
+
+- 字段名 `KlineClose`（`close`）、`KlineVolume`（`volume`）、`KlineBuyVolume`（`buy_volume`）、`FieldFactor`（`factor`，运行时已应用的价格比）；`DayMS` 是一天的毫秒数；`SeriesSourceDerived`（`derived`）是派生表达式序列的 source。
+- `BarField.AggRuleOf` 的代码 `BarAggFirst`、`BarAggLast`、`BarAggSum`、`BarAggMax`、`BarAggMin`（对应 `Agg` 的规则名）；`BarField.Feed` 的取值 `BarFeedLimitUpper`、`BarFeedLimitLower`、`BarFeedLimitRef`、`BarFeedSettle`、`BarFeedSettleOI`、`BarFeedPrevSettle`，指明该列由场所涨跌停或结算记录的哪一项填充。
+- `FrequencyKind` 取 `FrequencyBar`（`bar`）或 `FrequencyEvent`（`event`）。换月原因 `RollReasonInitial`、`RollReasonLead`、`RollReasonExpiry`、`RollReasonExpired`。
+- `orm/fin`：期间常量 `FinPeriodAnnual`、`FinPeriodQuarter`、`FinPeriodTTM`、`FinPeriodDaily`、`FinPeriodReport`，`FinTimeFrame`（`event`），元字段列名 `FinColPeriodEnd`、`FinColPeriod`、`FinColCurrency`、`FinColExtra`、`FinColPubMS`。读取视图 `fin.FinView` 取 `FinViewCur`、`FinViewPrev`、`FinViewYoY`、`FinViewGrowth`、`FinViewYoYGrowth`；`FinFieldRef{Name, View, Index}` 的文本形式为 `<field>` 或 `<field>@<view>`。`FinCursor` 是 `FinTimeline` 上的读取位置（`Advance(tMS)`、`OK()`、`Get(ref)`、按列索引的 `Float` / `Prev` / `Growth`、`PeriodEnd()`、`PubMS()`、`Currency()`），`fin.FinKey{PeriodEnd, Period}` 标识一个报告期，`FinCoverage{FromMS, ThroughMS, HasData}` 是同步水位。
+- `orm/catalog`：`OptionContract{Instrument, Strike, Right, ExpiryMS, Moneyness}` 是期权链的一项，`Moneyness` 为行权价除以标的价，查询未给标的价时为 0。
 
 ## 因子引擎集成
 

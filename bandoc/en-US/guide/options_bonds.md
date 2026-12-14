@@ -24,14 +24,13 @@ banbot can simulate listed options and cash bonds in **back-tests**: premium and
 - **Underlying**: an option's underlying is resolved from the venue market's `underlying` on the same venue; when the venue does not list it the option is refused with a typed error.
 - **Not verified against a real broker**: the margin formula, fees and accrual conventions are verified on a fixture venue only.
 
-Live still refuses multi-leg orders, portfolio margin and inverse options, and the cases below (typed `*execution.UnsupportedError` or an explicit error):
-
-Also refused per instrument:
+Live still refuses multi-leg orders, portfolio margin and inverse options, and the cases below (typed `*ledger.UnsupportedError` or an explicit error; the full text of an `UnsupportedError` is `execution: <feature> is not supported (<instrument>)`, the table gives the feature part):
 
 | Case | Error text |
 | --- | --- |
 | An option whose underlying cannot be resolved | `option without a resolved underlying instrument` |
 | A T+N bond without a trading calendar | `the trading calendar of a bond settling on T+N is unknown` (`ErrCalendarUnknown`) |
+| Physical delivery of a futures contract (the ledger settles contracts in cash) | `physical delivery of a contract (the ledger settles contracts in cash)` |
 | An instrument settled in another currency than the account | `instrument settled in X on an account whose settlement currency is Y` |
 | An instrument whose market has no trading venue (`broker`) | `market <label> has no broker: <symbol> can only be researched and backtested` |
 
@@ -49,13 +48,13 @@ Option rules live in the `kind: option` entry of a profile. The built-in profile
 | Quantity step | 1 contract, any lot | From the venue |
 | Long margin | None, the premium is paid in full (`margin.mode: rate`, `rate: 1`) | Same |
 | Short margin model `margin.option` | `{rate: 0.2, floor: 0.1}` | `{rate: 0.2, floor: 0.1}` |
-| Commission | 0.65 per contract, minimum 1.00 per order | Rate 0.0003 (taker and maker) |
+| Commission | 0.65 per contract, minimum 1.00 per order; plus the per-contract FINRA TAF (see [Trading Rules](./trading_rules.md)) | Rate 0.0003 (taker and maker) |
 | Physical delivery at expiry `settlement.exercise_policy` | `auto_close` | Not set (same as `auto_close`) |
 
 The contract multiplier, tick size, exercise style (European / American), delivery, strike, expiry and underlying come from the venue's instrument data, not from the profile.
 
 ::: warning These numbers are approximations
-The 20% / 10% of `margin.option` come from the uncovered margin formula of US equity options and approximate what a broker really requires; for crypto options they are only a conservative placeholder, since exchanges margin options by portfolio or by their own schedules. The option commissions of both profiles are marked UNVERIFIED in the profile (unverified broker defaults, not exchange rules). Margin amounts and fee rates the venue itself reports win over these defaults. Back-test results obtained with these numbers must not be read as real margin usage and cost.
+The 20% / 10% of `margin.option` come from the uncovered margin formula of US equity options and approximate what a broker really requires; for crypto options they are only a conservative placeholder, since exchanges margin options by portfolio or by their own schedules. The `us_stock` option commission is one broker's default rate and the `crypto` option commission is marked UNVERIFIED in the profile; neither is an exchange rule. Margin amounts and fee rates the venue itself reports win over these defaults. Back-test results obtained with these numbers must not be read as real margin usage and cost.
 :::
 
 ### Premium and Margin
@@ -136,7 +135,7 @@ universe:
 | `right` | `call` or `put` |
 | `tf` | Bar timeframe the underlying price is read from, `1d` by default |
 
-`underlying` is resolved inside the market the universe belongs to, so `option_chain` only fits a market that lists both the underlying and its options (the market must not filter the underlying out with `kind: option`); otherwise name the contracts with `pairs`, or query the chain in the strategy with `s.Facts().OptionChain`. A moneyness window without a bar of the underlying fails with `option_chain: no 1d bar of X before ... to place the moneyness window`. See [Universe](./universe.md) for the rest of the universe syntax.
+`underlying` is resolved inside the market the universe belongs to, so `option_chain` only fits a market that lists both the underlying and its options (the market must not filter the underlying out with `kind: option`); otherwise name the contracts with `pairs`, or query the chain in the strategy with `s.Facts().OptionChain`. `min_days`, `max_days`, `strike_*` and `moneyness_*` must be non-negative numbers, an upper bound must not be below its lower bound and `right` must be `call` or `put`; otherwise the configuration is rejected. A moneyness window without a bar of the underlying fails with `option_chain: no 1d bar of X before ... to place the moneyness window`. See [Universe](./universe.md) for the rest of the universe syntax.
 
 ### Strategy API
 
@@ -294,4 +293,4 @@ Scope limits: coupon schedules are regular and generated backwards from maturity
 
 - The terms of options and bonds come from the data venue's instrument data; a term the venue does not provide (exercise style, delivery, `qty_unit`) is treated as unknown and not assumed.
 - An option back-test needs the bars of the option contracts themselves and of the underlying; the framework does not synthesize option prices from a pricing model.
-- The factor engine supports explicitly declared cash European options (`valuation: cash_european_option`) only in historical event replay (`trade --dry-run`); weight replay and live modes reject them with `runner: cash options require Events paper accounting; Weights and live Trade unsupported`. See [Shared Account and Hub](./execution.md) for how to run it.
+- The factor engine supports explicitly declared cash European options (`valuation: cash_european_option`) only in historical event replay (`trade --dry-run`); weight replay rejects them with `runner: cash options require Events paper accounting; Weights and live Trade unsupported`, and factor live rejects them with `runner: live cash options require a venue-specific exercise and settlement adapter`. See [Shared Account and Hub](./execution.md) for how to run it.

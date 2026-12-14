@@ -80,7 +80,7 @@ pairs: [BTC/USDT, AAPL.US, 600519.SH]
 | 指标 | 采样与年化 |
 | --- | --- |
 | `annualDays` | 年化因子，即每年的日观测数。取所交易品种日历的并集：以回测结束日为终点的 365 个日期中，至少一个日历开市的日期数，按 365 天折算。全天候市场或含全天候品种的组合恒为 365；单一市场等于它每年的交易日数（美股约 252，A 股约 243）；窗口内没有任何日历覆盖时为 365 |
-| `annualDaysSource` | `annualDays` 的来源：`calendar`（涉及品种的日历均已解析）、`calendar_unresolved`（有非加密品种的日历 ID 为空或未装载，退回按 365 计，同时每个日历 ID 警告一次）、`calendar_uncovered`（日历未覆盖回测末尾）、`no_orders`、`no_bars` |
+| `annualDaysSource` | `annualDays` 的来源，按下列顺序判定，取第一个成立的：`no_bars`（回放没有任何 bar，365）、`no_orders`（没有订单，365）、`calendar_unresolved`（有成交品种的日历 ID 为空或未装载，按全天候计，因子可能退回 365，同时每个日历 ID 警告一次）、`calendar_uncovered`（已存日历没有覆盖回测结束前一年的任何日期，365）、`calendar`（涉及品种的日历均已解析并覆盖） |
 | `sharpeRatio`、`sortinoRatio` | 由权益曲线 `plots.real` 计算，目标周期为日，每年周期数为 `annualDays`（取整）。曲线样本远少于应有的日观测数时，改用样本实际间隔作为周期 |
 | `dailyReturns` | 观测日收益序列，每行 `[UTC 日末毫秒, 收益]`，由 `dailyEquity` 取相邻观测日收盘的简单收益；观测日与 `annualDays` 相同（非全天候组合只含并集交易日，周末与节假日不产生 0 收益行），首个收盘（初始权益）只作基准。恒输出，无数据时为 `[]`。用它在站点侧合成多份报告的组合夏普/索提诺时，年化因子用组合自己日历的 `annualDays`，不要用 365：`metrics.MeasuresByReturns(returns, annualDays)`（`opt/metrics`）按此年化 |
 | 分组的 `sharpe`、`sortino` | 由该分组订单的日权益曲线计算，年化因子取该分组订单涉及的日历 |
@@ -162,7 +162,7 @@ pairs: [BTC/USDT, AAPL.US, 600519.SH]
 
 | 文件 | 内容 |
 | --- | --- |
-| `detail.json` | 全部指标、分组、权益曲线 `plots`、`dailyEquity`，以及本页的 `annualDays`、`annualDaysSource`、`dailyReturns`、`fxUnavailable`、`rejectCounts`、`tfScoreMisses`（K 线评分低于 `min_tf_score` 的品种：`policy`、`symbol`、`minTfScore`、各周期 `scores`、`action` 为 `dropped` 或 `kept_fixed_pool`；没有时省略） |
+| `detail.json` | 全部指标、分组、权益曲线 `plots`、`dailyEquity`，以及本页的 `annualDays`、`annualDaysSource`、`dailyReturns`、`feeBreakdown`、`fxUnavailable`、`rejectCounts`、`tfScoreMisses`（任务载入时 K 线评分低于 `min_tf_score` 的品种，每项含 `policy`、`symbol`、`minTfScore`、各周期的 `scores`（没有已存 K 线时为空对象）和 `action`：`dropped` 表示所有候选周期都低于阈值、该品种没有分到作业，`kept_fixed_pool` 表示它是只有一个周期的策略显式写出的固定品种，仍然运行；没有时省略） |
 | `card.json` | 权益曲线预览（任务列表用），见 [card.json](#card_schema) |
 | `orders.csv` | 逐单明细，列为 `sid, symbol, timeframe, direction, leverage, entAt, entTag, entPrice, entAmount, entCost, entFee, exitAt, exitTag, exitPrice, exitAmount, exitGot, exitFee, maxPftRate, maxDrawDown, profitRate, profit, strategy, funding`，金额为订单结算货币 |
 | `orders.gob` | 订单的二进制转储 |

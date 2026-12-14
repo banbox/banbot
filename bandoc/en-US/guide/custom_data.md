@@ -105,6 +105,10 @@ When a backtest order closes, if the database holds `funding_rate` records for t
 
 ## Registering a Data Source
 
+::: tip Outside the stable import set
+The samples on this page that register a data source, write a series or add K-line extension columns import the engine packages `data/source`, `orm/series`, `orm/storage` and `orm/catalog` (the `Catalog` part), which are not in the [stable import set](./strat_custom.md#sdk_imports): they carry no compatibility promise, and hosts that whitelist imports reject them.
+:::
+
 The simplest method is a function-based data source. The historical fetch function returns data for a specified time range; the optional live subscription function can be omitted when the source is only used for backtesting and startup backfill.
 
 This example assumes you implement a provider adapter named `fetchMetricRecords(ctx, sub, startMS, endMS)` returning `([]*orm.DataRecord, error)`. It registers historical access only and does not generate live data:

@@ -16,6 +16,6 @@ bot tool data-server --config strategy.yml
 
 ## LLM 模型配置
 
-配置位于 `llm_models`，支持配置继承、环境变量替换、超时与并发限制，完整字段见[配置](../guide/configuration.md)。模型由 Web 浏览器助手（`web/agent`）和 `tool inspect` 使用，按配置键排序取第一项有效配置。
+配置位于 `llm_models`，支持配置继承、环境变量替换、超时与并发限制，完整字段见[配置](../guide/configuration.md)。模型由 Web 浏览器助手（`web/agent`）和 `inspect` 命令使用，按配置键排序取第一项有效配置。
 
 普通回测和实盘入口不会自动调用 LLM；仅添加配置不会让策略自动获得预测或交易信号。外部请求存在耗时和失败，应由调用方决定超时、重试及如何将结果传回策略；不要假定回测重跑会从外部模型得到相同结果。

@@ -60,7 +60,7 @@ bot backtest --datadir /path/to/data --no-default --config experiment.yml
 | 保留原文（`config.EnvKeepLiteral()`） | 只存储、重新展示配置而从不运行它的宿主 | `${VAR}` 作为普通文本原样保留，无问题；得到的 `Spec` 标记为不可运行（`env_literal_not_runnable`），写出时不转义 |
 | 允许名单 / 查询函数（`config.EnvAllow(names...)`、`config.EnvLookup(fn)`） | 只想让用户引用少数变量的宿主 | 只读名单内（或 `fn` 返回）的变量，其余按未设置处理（`env_var_missing` 或取默认值） |
 
-命令行：`--no-env-expand`（所有命令的公共参数，`tool validate-config` 也有）改用「禁用」。Web：`web --env-expand` 让请求提交的配置（编辑器内联文件、草稿、优化请求）也读服务环境，默认关闭；服务自己的 `--config` 与数据目录文件始终展开。写出的有效配置（`EffectiveYAML`、`MarshalYAML`、托管部署的配置）会把字面 `${` 转义为 `$${`，因此在另一个进程中重新加载时不会被再次展开。
+命令行：`--no-env-expand` 改用「禁用」。带公共配置参数的运行类命令（`backtest`、`trade`、`hub`、`optimize`、`bt-opt`、`research`、`kline`/`data`/`series`/`tick`/`live` 的各子命令等）以及 `tool validate-config`、`tool check-account` 有这个参数；只读查询命令（`tool symbols`、`markets`、`bars`、`fx-rates` 等）、`tool db-migrate`、`mcp` 没有，它们读取的配置始终按全部展开。Web：`web --env-expand` 让请求提交的配置（编辑器内联文件、草稿、优化请求）也读服务环境，默认关闭；服务自己的 `--config` 与数据目录文件始终展开。写出的有效配置（`EffectiveYAML`、`MarshalYAML`、托管部署的配置）会把字面 `${` 转义为 `$${`，因此在另一个进程中重新加载时不会被再次展开。
 
 **展开出来的值不会进入任何消息。** 校验错误会引用出错的值（`env must be one of prod, test, dry_run, got "…"`）；值来自 `${VAR}` 时，问题、错误、警告、`tool validate-config` 与 `tool config-upgrade` 的输出里一律替换为 `***`（本字段及其父子字段全部替换，其他字段只替换 4 个字符及以上的值）。
 
@@ -761,7 +761,7 @@ accounts:
 | `bt_rules_before_first` / `bt_rules_floor_notional` / `bt_rules_floor_qty` | 回测使用品种的历史规则版本（见 [交易规则](trading_rules.md)）；早于最早版本的时点：`relaxed`（默认）保留步长与价位取整并去掉最小数量与最小成交额，`bt_rules_floor_*` 大于0时改为取现值与下限的较小者；`earliest` 沿用最早版本 |
 | `bt_delist_penalty_bps` | 退市出场在 `bt_slippage_bps` 之外额外的不利bp，默认0不启用 |
 | `bt_fresh_equity` | 默认开启：权益曲线、日权益、回撤与爆仓检查按当前未平仓订单盈亏计算；仅显式 `false` 使用钱包缓存的未实现盈亏（用于与旧结果对比） |
-| `bt_legacy_intrabar` / `bt_legacy_order_metrics` / `bt_legacy_exit_price` / `bt_legacy_open_equity` / `bt_legacy_stability` | `true` 时恢复对应的旧版回测行为，仅用于与旧结果对比。`bt_legacy_exit_price`（出场价不取整到价格 tick）、`bt_legacy_open_equity`（权益曲线按余额加未平订单利润）、`bt_legacy_stability`（稳定性分数的旧系数）属于 `bt_compat: v0.9` 预设；`bt_legacy_intrabar`（v0.4.2 之前的价格路径）与 `bt_legacy_order_metrics` 不属于预设。`bt_legacy_wallet_price` 仅为兼容已存配置而接受，无效果 |
+| `bt_legacy_intrabar` / `bt_legacy_order_metrics` / `bt_legacy_exit_price` / `bt_legacy_open_equity` / `bt_legacy_stability` / `bt_legacy_tf_score` | `true` 时恢复对应的旧版回测行为，仅用于与旧结果对比。`bt_legacy_exit_price`（出场价不取整到价格 tick）、`bt_legacy_open_equity`（权益曲线按余额加未平订单利润）、`bt_legacy_stability`（稳定性分数的旧系数）与 `bt_legacy_tf_score`（单一周期的固定品种池也按 K 线质量分数剔除）属于 `bt_compat: v0.9` 预设；`bt_legacy_intrabar`（v0.4.2 之前的价格路径）与 `bt_legacy_order_metrics` 不属于预设。`bt_legacy_wallet_price` 仅为兼容已存配置而接受，无效果 |
 | `bt_bar_order` | 同一 bar 多品种的处理顺序：`hash`（默认，配合 `bt_bar_order_seed`）或 `symbol`（品种升序） |
 | `bt_bar_order_seed` | 同一 bar 上多个品种的确定性排序盐值，默认0 |
 

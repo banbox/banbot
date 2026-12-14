@@ -1,11 +1,12 @@
 # 贡献指南
 
-包依赖层级、各包职责与公开方法：层级见 [architecture.md](architecture.md)（由 `go test ./internal/archtest/` 守护），目录职责见 [project/README.md](project/README.md) §3，公开 API 见[文档站](https://www.banbot.site/en-US/api/)。
+包依赖层级、各包职责与公开方法：层级见 [architecture.md](architecture.md)（由 `go test ./internal/archtest/` 守护），目录职责见 [project/README.md](project/README.md) §3，公开 API 见[文档站](https://docs.banbot.site/en-US/api/)。
 
 # 代码规范
 * 可使用AI辅助开发并贡献代码，但提pr前必须逐行审查代码，删除不必要、未使用、不规范的文档或代码。
 * 不接受AI生成的大段文档，此代码库中文档应保持精炼；可将示例配置维护到doc/config.yml，将其他文档维护到bandoc（也可发邮件到anyongjin163@163.com）
 * 注意多语言支持：用户文档放 `bandoc` 的 zh-CN 与 en-US 两份，二者结构必须一致；
+* 文档相关测试：`go test ./internal/archtest/ ./scripts/ ./kb/... ./factor/expr/ ./cli/...`（其中部分测试读取 `doc/` 与 `bandoc/`）；改动 bandoc 后在仓库根运行 `python scripts/check_documentation_links.py` 检查内部链接，并按 [bandoc/README.md](../bandoc/README.md) 编译站点；
 * 提交前运行 `go test ./internal/archtest/`：层级与禁止边、包级可变状态、`context.Background()`/`time.Now()`、圈复杂度、克隆族与 gofmt 的守卫都在其中，白名单只许减少（见 [architecture.md](architecture.md) §3）；
 * 后台 goroutine 必须经 `internal/goroutine` 的 `Go`/`Detached`/`Capture` 启动（`TestGoroutineLauncher`），不要写裸 `go`；
 * 改热路径（逐 bar、逐成交）须用 `-benchmem` 做串行交替 A/B，回退不超过 5%，allocs 不得增加；
@@ -15,17 +16,17 @@
 
 # 常见问题
 ### 如何进行函数性能测试？（不含IO）
-回测时添加`-cpu-profile`参数，启用性能测试，输出`cpu.profile`到进程当前工作目录。命令退出时停止采样并关闭文件。然后执行下面命令可以查看结果
+回测时添加`--cpu-profile`参数，启用性能测试，输出`cpu.profile`到进程当前工作目录（同时在 6060 端口提供 pprof）。命令退出时停止采样并关闭文件。然后执行下面命令可以查看结果
 ```shell
 go tool pprof -http :6060 cpu.profile
 ```
 ### 如何进行函数性能测试？（包含IO）
-回测时添加`-cpu-profile`参数，启用性能测试，然后执行下面命令可以查看结果
+回测时添加`--cpu-profile`参数（6060 端口提供 fgprof），然后执行下面命令可以查看结果
 ```shell
 go tool pprof --http=:6061 http://localhost:6060/debug/fgprof?seconds=10
 ```
 ### 如何分析内存泄露？(初级)
-命令行启动添加`-mem-profile`参数，将会在6060端口提供pprof分析接口。执行下面命令查看当前内存占用最多：
+命令行启动添加`--mem-profile`参数（不与`--cpu-profile`同用），将会在6060端口提供pprof分析接口。执行下面命令查看当前内存占用最多：
 ```shell
 go tool pprof http://localhost:6060/debug/pprof/heap
 > top
@@ -60,7 +61,7 @@ beta 标签在 GitHub 上创建 prerelease；发布说明应列出配置兼容�
 3. 发布后若要使用远端版本，再执行`go get 模块名@version`并移除本地`replace`。
 
 ### 如何修改测试web UI？
-在`web/ui`目录安装依赖后执行`npm run dev`，浏览器访问`http://localhost:5173`，即可实时预览ui变动。开发服务器不需要更换`adapter-static`；该适配器用于生成打包进 Go 程序的静态页面。
+在`web/ui`目录按 [web/ui/README.md](../web/ui/README.md) 安装依赖并生成 paraglide 文案后执行`npm run dev`，浏览器访问`http://localhost:5173`，即可实时预览ui变动。开发服务器不需要更换`adapter-static`；该适配器用于生成打包进 Go 程序的静态页面。
 后端接口默认访问`http://localhost:8000`。
 
 ### 如何编写新的运行时组件？

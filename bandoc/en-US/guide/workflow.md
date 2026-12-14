@@ -42,9 +42,10 @@ A finished backtest, optimization trial or chosen strategy can open **Paper depl
 
 ## 8. Live trading
 
-1. Start the Hub (public market data and account execution), then `bot trade`. With `api_server` configured you get the live Dashboard: board, orders, performance, risk, execution status, audit and inspection.
-2. Configure WeCom, Telegram or email through `rpc_channels`; see [Notifications](./notifications.md).
-3. Write actions requested by an AI wait on the approvals page for your confirmation. AI operation of real accounts is off by default and must be enabled explicitly as described in [Live trading](./live_trading.md); an emergency kill switch is available.
+1. Run two checks before starting: `bot tool validate-config --for live` (static pre-flight) and `bot tool check-account` (a read-only account check over the network), see [Live Trading](./live_trading.md).
+2. Start the Hub (public market data and account execution), then `bot trade`. With `api_server` configured you get the live Dashboard: board, orders, performance, risk, execution status, audit and inspection.
+3. Configure WeCom, Telegram or email through `rpc_channels`; see [Notifications](./notifications.md).
+4. Write actions requested by an AI wait on the approvals page for your confirmation. AI operation of real accounts is off by default and must be enabled explicitly as described in [Live trading](./live_trading.md); an emergency kill switch is available.
 
 Validate fully in paper trading before considering a small live amount.
 
@@ -56,4 +57,4 @@ Validate fully in paper trading before considering a small live amount.
 
 ## 10. Upgrading from an older version
 
-When upgrading from v0.9.x, start with [Upgrading from v0.9.x](./upgrade_0_4.md) (configuration, database migration and rollback, API payloads, checklist); strategy code changes are in [Strategy API migration](./strat_api_migration.md).
+When upgrading from v0.9.x, start with [Upgrading from v0.9.x](./upgrade_0_4.md) (configuration, database migration and rollback, API payloads, checklist). Configuration and strategy sources each have an upgrade command (`bot tool config-upgrade`, `bot tool migrate-strategy`), described in the [upgrade guide](./upgrade_guide.md); the row-by-row rewrite tables for strategy code are in [Strategy API migration](./strat_api_migration.md).

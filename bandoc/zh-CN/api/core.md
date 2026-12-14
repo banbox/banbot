@@ -57,7 +57,7 @@ core 包提供了系统核心的数据结构、常量和错误定义。
 `State.Markets() []MarketRef` 按标签排序、创建任务时设定一次；`MarketRefs()`、`MarketLabels() []string`、`MarketRef(label string) (MarketRef, bool)` 读取。
 
 ### 品种准入与禁入
-- `Pairs []int32`、`SetPairs(pairs, additionalAllowed []int32)`、`PairEnabled(sid int32) bool`、`AdmissionPairs() []int32`、`SetAdmissionPair(sid int32, enabled bool)`：任务当前的品种集合与下单准入
+- `SetPairs(pairs, additionalAllowed []int32)`、`PairEnabled(sid int32) bool`、`AdmissionPairs() []int32`、`SetAdmissionPair(sid int32, enabled bool)`：任务当前的品种集合与下单准入
 - `SetPairBanUntil(sid int32, untilMS int64)`（非正值清除）、`IsPairBanned(sid int32, nowMS int64) bool`、`BannedPairs() []int32`：品种禁入时间
 - `SetNoEnterUntil(account string, untilMS int64)`（非正值清除）、`NoEnterUntilFor(account string) (int64, bool)`：账户级禁止开单时间
 - `SetStrategyTimeFrame(strategy string, sid int32, timeframe string)`、`StrategyTimeFrame(strategy string, sid int32) (string, bool)`：策略在某品种上选定的周期

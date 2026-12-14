@@ -2,6 +2,8 @@
 
 The `exg` directory itself has no Go files. It consists of four sub-packages that create banexg venue sessions at task construction and organize them into markets, provide capability lookup, and turn banexg calendar and instrument facts into neutral inputs for `calendar` / `rule`. Venue-specific behavior belongs in banexg, not venue-name branches in banbot.
 
+This page documents host/engine API. It is outside the [stable import set](../guide/strat_custom.md#sdk_imports) for strategies and its signatures may change between versions; strategy code depends only on the stable set.
+
 | Package | Import path | Role |
 | --- | --- | --- |
 | `venue` | `github.com/banbox/banbot/exg/venue` | Capability access (`Capability[T]`), package-level entry points for optional capabilities (precision, symbols, order ids, archives) |

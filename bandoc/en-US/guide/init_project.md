@@ -90,6 +90,8 @@ go build -o bot
 ./bot init --datadir /path/to/bandata
 ```
 
+In the generated `config.local.yml`, the `prod` credentials of account `user1` are written as `${BNB_API_KEY}` and `${BNB_API_SECRET}`. While these two environment variables are unset, the configuration check `init` runs after writing the files, and every later command that loads the configuration, fail with `env_var_missing`: for backtests only, delete the three `accounts.user1.prod` lines; for live trading, export both variables before starting (see [Credentials and environment variables](./configuration.md#credentials-and-environment-variables)).
+
 In the generated `config.local.yml`, set `run_policy` to `name: ma:demo`, `engine: time_series` and `run_timeframes: [15m]`. Configure the wallet, symbols and backtest range, then run `./bot backtest --datadir /path/to/bandata`. On Windows, compile with `go build -o bot.exe` and replace `./bot` with `.\bot.exe` in PowerShell.
 
 `OnData` receives main, auxiliary and custom-series events; this example handles only main events. To handle only the main timeframe you can use `OnBar` instead. `Enter`/`Exit` enqueue requests for the order manager; success does not mean a fill. See [Custom strategy](./strat_custom.md) for subscriptions and error handling.

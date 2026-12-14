@@ -52,6 +52,8 @@ To sync an allowlist automatically, read the machine-readable export instead of 
 
 Every other package (`biz`, `execution`, `runtime`, `opt`, `strat/engine`, ...) is engine internals without a compatibility promise; a strategy that uses them has to adapt on upgrades. `strat/engine` is the engine that runs strategies (`State`, `engine.Of(job)`), not an author interface; the rebalancing helpers `RebalanceBatchWeights` / `InverseVolWeights` authors use live in `strat`.
 
+The extension points beyond strategies are outside the stable set too: [custom commands](../advanced/custom_cmd.md) (`cli.NewApp`, Cobra), [custom data sources and series writes](./custom_data.md) (`data/source`, `orm/series`, `orm/catalog.Catalog`), [universe producers](./universe.md) (`goods`) and [rule profile overlays](./trading_rules.md) (`market/rule/profile`). They are for projects you compile and run yourself and carry no compatibility promise; a host that checks imports against the whitelist rejects them.
+
 ### Trust boundary and host checks {#sdk_trust}
 
 A compiled Go strategy runs **in the engine process**; there is no sandbox. What the stable set draws is a boundary on the **values** strategy code can obtain through the allowed symbols, provided the host allows only the stable set and its listed symbols. `internal/archtest` enforces it with a reachability guard (`TestSDKReachabilityDenyList`, `TestSDKStableSurfaceDoesNotTouchDeniedPackages`): go/types follows every symbol of the stable set through result types, exported fields, exported methods and callback parameters to a fixed point and fails on a denied type, listed by type identity: exchange handles and credentials (`banexg.Venue`/`Exchange`/`Account`/`Credential`), the full config (`config.Config` and its account, database, mail and LLM blocks), storage and database handles (`orm/storage`, `qdbx`, `sqlitex`, pgx, `sql.DB`), the execution hub, ledger and account writers (`execution/*`, `rtenv`), the process root and kill switch, `os.Root`/`os.File`, and the engine-only capability token `strathooks.Token`; justified exceptions are listed with a reason in `sdk_reach_allowlist.txt`.
@@ -190,6 +192,7 @@ type Spec struct {
 	OrderOnRotation string // old job after its symbol rotated out: open keeps entries allowed; closing follows pairmgr.pos_on_rotation
 	EachMaxLong   int      // max concurrent long orders per symbol, 0 = unlimited
 	EachMaxShort  int      // max concurrent short orders per symbol, 0 = unlimited
+	TimeFrames    string   // comma-separated run timeframes, used when RunTimeFrames is empty
 	RunTimeFrames []Timeframe // allowed run timeframes, default from the runtime config snapshot
 	RefineTF      Refine   // default order matching timeframe: strat.RefineTo("5m"), RefineSplit(12), RefineRange(3, 6); run_policy.refine_tf wins when set
 	Outputs       []string // text file lines output by the strategy
@@ -603,7 +606,7 @@ One strategy source can run on crypto, US stocks, A-shares and futures: the mark
   if m, ok := kit.MinutesToClose(s); ok && m <= 10 { /* close */ }
   ```
 - **Position**: `s.Facts().Exposure()` reads long/short quantity, `Sellable` (T+1 lock and working orders deducted), today/yesterday quantity, average cost and open profit (settlement and base currency) from the account ledger; `Orders().List` are the strategy's order view.
-- **Events**: set `TradeStrat.OnEvent`; one callback receives every non-market event: `EvtSessionOpen/SessionClose/DayRoll/CorpAction/ContractRoll/Suspend/Resume/OrderRejected`. A refusal (`evt.Reject.Reason`: `below_lot`, `no_short`, `not_sellable`, `suspended`, `limit_up`, `fx_unavailable`, `insufficient_funds`, `rounds_to_zero`, ...) does not make `Enter`/`Exit` return an error; it is delivered as `EvtOrderRejected` and counted in the report's `rejectCounts`. Nothing is delivered during warm-up. Fields and order: [strat API](../api/strat.md#facts).
+- **Events**: set `TradeStrat.OnEvent`; one callback receives every non-market event: `EvtSessionOpen/SessionClose/DayRoll/CorpAction/ContractRoll/Suspend/Resume/OrderRejected/RollClose`. A refusal (`evt.Reject.Reason`, such as `below_lot`, `no_short`, `not_sellable`, `insufficient_funds`; the full list of reason codes is under [Reports · Rejection counts](./reports.md#rejects)) does not make `Enter`/`Exit` return an error; it is delivered as `EvtOrderRejected` and counted in the report's `rejectCounts`. Nothing is delivered during warm-up. Fields and order: [strat API](../api/strat.md#facts).
 - **Fundamentals**: declare `strat.FinSub(fin.FinValuation, "", "roe", "pe_ttm")` in `OnDataSubs` and read `s.Feeds().Fin(sub).Float("roe")`: the latest report that was public at the end of the bar, no look-ahead.
 
 Built-in examples (`strat/examples`, strategy names `examples:ma_cross`, `examples:quality_stock`). `ma_cross` uses only the generic API:

@@ -2,12 +2,15 @@
 
 biz 包族提供业务逻辑层，依赖只向下（由 `internal/archtest` 强制）：
 
+本页属于宿主/引擎 API，不在[策略稳定 import 集合](../guide/strat_custom.md#sdk_imports)内，签名可能随版本调整；策略代码只依赖稳定集合。
+
 | 包 | 职责 |
 |---|---|
 | `biz/dashboard` | 实盘仪表盘的订单/余额变动流 |
 | `biz/account` | `AccountLedger`、`VenueBalances`、`Account`、`IOrderMgr` 契约 |
 | `biz` | 共享运行时状态：`RuntimeDeps`、`TradingState`、桥配置 |
-| `control` | 远程命令、审批、审计、脚本预授权、熔断、`CloseOrders` |
+| `biz/control` | 远程命令、审批、审计、脚本预授权、熔断、`CloseOrders` |
+| `biz/audit` | 只读的资金费与行情刷新复核报告（`FundingReport`、`FlatPolicy`），不写库也不发单 |
 | `biz/rolls` | 连续合约换月状态机 |
 | `biz/orders` | `SimBroker`、`TSOrderMgr`、时序投影与准入 |
 | `biz/trader` | `Trader`、`NewTrader`、`BindRuntimeDeps`、任务刷新、权益曲线 |
@@ -18,7 +21,7 @@ biz 包族提供业务逻辑层，依赖只向下（由 `internal/archtest` 强�
 
 当前交易器通过 `biz.RuntimeDeps` 接收一个 Runtime 的核心状态、时钟、市场、策略、订单、钱包、配置、存储与交易所依赖；`NewTrader` 不会回退查找缺失状态。订单处理和钱包等可变业务状态因此归属创建它们的任务。
 
-订单管理器、钱包和交易器只能通过 `RuntimeDeps` 构造，没有未绑定任务的模式。依赖的取用约定：市场为 `deps.Markets`（品种所在市场 `deps.Symbols.MarketOf(ins)`，其行情场所 `DataExchange()`、下单场所 `TradeExchange()`，后者在市场没有 broker 时返回错误；账户的场所 `deps.Markets.AccountExchange(account)`），市场身份为 `deps.Core.Markets`（`[]core.MarketRef`），品种为 `deps.Symbols`（`*catalog.Catalog`，按 sid 标识品种），价格为 `deps.Market.Prices`，订单为 `deps.Orders`，策略为 `deps.Strategies`，配置为 `deps.Config` 快照，时钟为 `deps.Clock`。
+订单管理器、钱包和交易器只能通过 `RuntimeDeps` 构造，没有未绑定任务的模式。依赖的取用约定：市场为 `deps.Markets`（品种所在市场 `deps.Symbols.MarketOf(ins)`，其行情场所 `DataExchange()`、下单场所 `TradeExchange()`，后者在市场没有 broker 时返回错误；账户的场所 `deps.Markets.AccountExchange(account)`），市场身份为 `deps.Core.MarketRefs()`（`[]core.MarketRef`），品种为 `deps.Symbols`（`*catalog.Catalog`，按 sid 标识品种），价格为 `deps.Market.Prices`，订单为 `deps.Orders`，策略为 `deps.Strategies`，配置为 `deps.Config` 快照，时钟为 `deps.Clock`。
 
 ## 主要结构体
 

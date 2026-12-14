@@ -49,10 +49,7 @@ export default defineConfig({
                         { text: 'Universe selection', link: '/en-US/guide/universe' },
                         { text: 'Continuous futures and roll', link: '/en-US/guide/continuous_futures' },
                         { text: 'Options and bonds', link: '/en-US/guide/options_bonds' },
-                        { text: 'Report conventions', link: '/en-US/guide/reports' },
-                        { text: 'Upgrading from v0.9.x to v1.0', link: '/en-US/guide/upgrade_0_4' },
-                        { text: 'Upgrade guide: configuration and strategies', link: '/en-US/guide/upgrade_guide' },
-                        { text: 'Strategy API migration', link: '/en-US/guide/strat_api_migration' }
+                        { text: 'Report conventions', link: '/en-US/guide/reports' }
                     ]
                 },{
                     text: 'Advanced',
@@ -65,6 +62,13 @@ export default defineConfig({
                         {text: 'AI', link: '/en-US/advanced/ai'},
                         { text: 'Operate Banbot with AI', link: '/en-US/advanced/ai_operate' },
                         { text: 'MCP research tools', link: '/en-US/advanced/mcp' }
+                    ]
+                },{
+                    text: 'Upgrading',
+                    items: [
+                        { text: 'Upgrading from v0.9.x to v1.0', link: '/en-US/guide/upgrade_0_4' },
+                        { text: 'Upgrade guide: configuration and strategies', link: '/en-US/guide/upgrade_guide' },
+                        { text: 'Strategy API migration', link: '/en-US/guide/strat_api_migration' }
                     ]
                 }
             ],

@@ -7,10 +7,10 @@
 ```bash
 bot tool config-upgrade old.yml --out new.yml     # YAML 写入 new.yml，报告输出到 stderr
 bot tool config-upgrade old.yml --json            # YAML 与报告一并以 JSON 输出
-bot tool validate-config --config new.yml --skip-strategy-names --json
+bot tool validate-config --no-default --config new.yml --skip-strategy-names --json
 ```
 
-输入文件不会被修改。命令改写发生过变化的形状：
+输入文件不会被修改。校验时带 `--no-default`，否则数据目录里尚未升级的 `config.yml`、`config.local.yml` 会先被加载并报错。命令改写发生过变化的形状：
 
 | 旧 | 新 |
 | --- | --- |
@@ -38,4 +38,4 @@ bot tool migrate-strategy ./mystrats              # 原地改写 .go 文件
 
 `--json`（[报告结构](./cli_json.md)）的 `files` 中每个文件一项：`applied`（规则、行号）、`skipped`（规则、行号、原因：每一处 `manual:` 都在其中，站点可据此精确提示用户要改什么）和 `review`（已改写，但需核对语义）。无法解析或写入的文件列入 `failed`（路径、错误）并跳过，其余文件照常迁移，写完报告后命令以状态码 1 退出。除 `Spec`/`Handlers` 与 facet 行外，表还覆盖搬走的包（`btime` 的时段函数到 `calendar`、`biz.ProcessJobOrders` 到 `orders`、`entry.RunCmd` 到 `cli.RunCmd`、已拆散的 `utils`）与已移除的全局量（`core.MinStakeAmount`、`orm.GetExSymbolCur`、`exg.Default`、`s.Entrys` 等）：前者直接改写，后者为 `manual:` 并写明应改用什么。
 
-迁移器只读语法：通过声明识别策略 job（`*strat.StratJob` 参数、结构体字段、对 job 集合的 range），因此保存在无类型变量里的 job 不会被改写。
+迁移器只读语法：通过声明识别策略 job（`*strat.StratJob` 参数、结构体字段、对 job 集合的 range），因此保存在无类型变量里的 job，以及对 job 切片下标取值后直接读取的成员（如 `jobs[0].IsWarmUp`）不会被改写，也不会列入 `skipped`；这类位置由编译错误指出。

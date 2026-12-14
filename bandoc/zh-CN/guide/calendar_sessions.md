@@ -112,7 +112,7 @@
 | `strat.EvtSessionOpen` | 交易日开盘（当日第一个成 bar 时段开始），`evt.TimeMS` 是开盘时刻 | 不投递 |
 | `strat.EvtSessionClose` | bar 到达当日最后一个成 bar 时段的收盘，`evt.TimeMS` 是收盘时刻 | 不投递 |
 
-同一根 bar 上的顺序是：`EvtDayRoll`、`EvtSessionOpen`，然后是 bar 回调（`OnBar`），最后是 `EvtSessionClose`。预热 bar 不投递事件；回测与实盘的事件顺序和内容一致。
+同一根 bar 上的顺序是：排队的 `EvtOrderRejected`、`EvtDayRoll`、`EvtSessionOpen`、`EvtSuspend`/`EvtResume`（状态变化时），然后是 bar 回调（`OnBar`），最后是 `EvtSessionClose`。预热 bar 不投递事件；回测与实盘的事件顺序和内容一致。
 
 ```go
 func DayTrader(pol *config.RunPolicyConfig) *strat.TradeStrat {

@@ -2,6 +2,8 @@
 
 Notifications and remote commands bind to a per-Runtime channel.Session, preventing channels, order managers, wallets and language settings from crossing task boundaries.
 
+This page documents host/engine API. It is outside the [stable import set](../guide/strat_custom.md#sdk_imports) for strategies and its signatures may change between versions; strategy code depends only on the stable set.
+
 ## Session
 
 `NewSession(snapshot *config.Spec, accounts map[string]*config.AccountConfig) *Session` derives a session from the snapshot and the execution accounts. Bind the `Core`, `Clock`, `Orders` and `Wallets` fields to the same task; messages and remote commands use these instance dependencies.
