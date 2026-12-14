@@ -71,7 +71,9 @@ pairs: [BTC/USDT, AAPL.US, 600519.SH]
 | `dateGrps`（按日期分组） | 分组粒度由订单数量和时间跨度自动选择（年、季、月、周、日、6 小时、1 小时）。粒度为日时，标题是订单入场时刻在其品种日历上的交易日 `YYYY-MM-DD` |
 | 分组的订单权益曲线 | 订单含非全天候品种时，按日的曲线建立在各品种交易日的并集上；某品种休市而其他品种开市的日期沿用它上一个收盘价，当日收益为 0 |
 | 实盘 `today_num` | `dayDoneNum`、`dayDonePft` 统计在品种当前交易日出场的订单 |
-| 实盘 `statistics` | 日盈亏序列按订单入场时刻所在的交易日累计，用于 `expectancy`、`expectancyRatio`、`maxDrawdownPct`、`maxDrawdownVal` |
+| 实盘 `statistics` | 日盈亏序列按订单出场时刻所在的交易日累计已实现利润（与 `today_num` 同口径），用于 `expectancy`、`expectancyRatio`、`maxDrawdownPct`、`maxDrawdownVal` |
+
+日口径只有两条：**已实现盈亏归属出场日**（`today_num`、`statistics` 的日盈亏序列）；**订单分组归属入场日**（`dateGrps` 是按订单入场时间对订单做的归因分组，与按标签、按小时的分组同类，不是日盈亏序列）。
 
 混合市场的日序列以所有涉及品种的交易日并集为观测日：只要有一个市场开市，这一天就是一个观测日；含全天候品种时每个 UTC 日都是观测日。
 
