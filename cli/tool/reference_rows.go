@@ -108,7 +108,7 @@ func NewYieldCurve() *cobra.Command {
 	cmd := &cobra.Command{Use: "yield-curve", Short: "read the stored daily yield curves of one curve instrument (symbol YC:<source>:<curve>)", Args: cobra.NoArgs}
 	source.Bind(cmd.Flags())
 	f := cmd.Flags()
-	f.Int32Var(&q.Sid, "sid", 0, "sid of the curve instrument (find it with `tool symbols --q YC:`)")
+	f.Int32Var(&q.Sid, "sid", 0, "sid of the curve instrument (find it with 'tool symbols --q YC:')")
 	f.Int64Var(&q.StartMS, "start-ms", 0, "curves with time >= this (UTC ms)")
 	f.Int64Var(&q.EndMS, "end-ms", 0, "curves with time < this (UTC ms); default everything stored")
 	f.StringVar(&q.Cursor, "cursor", "", "next of the previous page")

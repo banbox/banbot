@@ -78,7 +78,7 @@ func newMCPDoctorCommand() *cobra.Command {
 	opts.bind(cmd)
 	cmd.Flags().StringVar(&strategy, "strategy", "", "also require a specific registered strategy name")
 	cmd.Flags().StringVar(&mcpURL, "url", "", "check a remote Streamable HTTP endpoint instead of the stdio binary")
-	cmd.Flags().StringVar(&name, "name", "", "check a saved connection (created by `bot mcp connect`)")
+	cmd.Flags().StringVar(&name, "name", "", "check a saved connection (created by 'bot mcp connect')")
 	cmd.Flags().StringVar(&tokenEnv, "token-env", "", "environment variable holding the bearer token")
 	cmd.Flags().StringVar(&tokenFile, "token-file", "", "file holding the bearer token")
 	cmd.Flags().StringVar(&account, "account", "", "live account sent as X-Account")

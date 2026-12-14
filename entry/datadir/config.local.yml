@@ -14,9 +14,11 @@ run_policy:
     run_timeframes: [8h]
     # pairs: [BTC]
     params: {atr: 15}
-accounts:
-  user1:
-    venue: binance
-    prod:
-      api_key: ${BNB_API_KEY}
-      api_secret: ${BNB_API_SECRET}
+# Live trading needs exchange credentials. Uncomment this block and export BNB_API_KEY / BNB_API_SECRET
+# before running `trade`; a live run without them is refused. Backtests do not need it.
+# accounts:
+#   user1:
+#     venue: binance
+#     prod:
+#       api_key: ${BNB_API_KEY}
+#       api_secret: ${BNB_API_SECRET}

@@ -698,6 +698,7 @@ func runExplicitTradeContext(ctx context.Context, opts RunOptions, startup runti
 	if err := ctx.Err(); err != nil {
 		return errs.New(core.ErrRunTime, err)
 	}
+	opts.Load = LiveLoadOptions(opts.Load)
 	spec, err := opts.loadSpec()
 	if err != nil {
 		return err
@@ -846,8 +847,8 @@ func RunReport(p Process, o opt.Options) *errs.Error {
 }
 
 // RunBtFactors backtests factors with orders (tool bt-factor) on a runtime of the given config files.
-func RunBtFactors(configs []string, options opt.BtFactorsOptions) error {
-	p := Process{Load: config.LoadOptions{Configs: config.ArrString(configs), Env: config.EnvExpandAll()}}
+func RunBtFactors(configs []string, env config.EnvPolicy, options opt.BtFactorsOptions) error {
+	p := Process{Load: config.LoadOptions{Configs: config.ArrString(configs), Env: env}}
 	session, snapshot, err := openExplicitEntrySession(p)
 	if err != nil {
 		return err

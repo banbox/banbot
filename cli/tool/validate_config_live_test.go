@@ -3,6 +3,7 @@ package tool
 import (
 	"bytes"
 	"encoding/json"
+	"github.com/banbox/banbot/cli/cmdkit"
 	"os"
 	"strings"
 	"testing"
@@ -50,7 +51,7 @@ func TestValidateConfigLiveGolden(t *testing.T) {
 	for _, tc := range liveSamples {
 		got[tc.name] = runValidateLive(t, tc.yaml, tc.skip)
 	}
-	raw, err := json.MarshalIndent(got, "", "  ")
+	raw, err := json.MarshalIndent(cmdkit.NormalizeEmptyCollections(got), "", "  ")
 	if err != nil {
 		t.Fatal(err)
 	}

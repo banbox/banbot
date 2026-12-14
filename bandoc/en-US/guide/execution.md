@@ -47,7 +47,7 @@ execution:
   funding_policy: explicit-zero
 ```
 
-Time-series live preflight still requires `execution.store` and sender-lease declarations, also for `env: dry_run` (a missing one fails with `requires a durable live ledger`). The `hub` and `trade` configurations must both contain `time_start`, or startup is refused. Hub chooses the actual account database under `<datadir>/execution` by account identity; a robot cannot redirect the remote ledger with `store`. Put account overrides directly in `accounts.<name>`, for example `accounts.default.hub_socket`, without a nested execution block.
+Time-series live preflight still requires `execution.store` and sender-lease declarations, also for `env: dry_run` (a missing one fails with `requires a durable live ledger`). `hub` and `trade` (without `--dry-run`) need no `time_start` to start live (a replay does). Hub chooses the actual account database under `<datadir>/execution` by account identity; a robot cannot redirect the remote ledger with `store`. Put account overrides directly in `accounts.<name>`, for example `accounts.default.hub_socket`, without a nested execution block.
 
 Hub configuration supplies database/public-market settings and the sender lease. Private account credentials arrive in robot registration requests. Hub does not initialize private accounts from its own YAML or give credentials to public miners. Arbitrary exchange SDK options are not inherited; old configurations relying on custom endpoints/proxies in those options require separate checking.
 

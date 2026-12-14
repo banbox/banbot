@@ -62,7 +62,7 @@ Expansion runs after YAML decoding and only on values: map keys, comments and th
 | Keep literal (`config.EnvKeepLiteral()`) | A host that only stores and redisplays configurations and never runs them | `${VAR}` stays as plain text exactly as written, no issue; the resulting `Spec` is marked not runnable (`env_literal_not_runnable`) and is written back unescaped |
 | Allowlist / lookup (`config.EnvAllow(names...)`, `config.EnvLookup(fn)`) | A host that lets users reference a few variables | Reads only the listed variables (or what `fn` returns); any other name counts as unset (`env_var_missing`, or the default) |
 
-Command line: `--no-env-expand` selects "disabled". The run commands that take the common configuration flags (`backtest`, `trade`, `hub`, `optimize`, `bt-opt`, `research`, the `kline`/`data`/`series`/`tick`/`live` subcommands and so on) and `tool validate-config` and `tool check-account` have it; the read-only query commands (`tool symbols`, `markets`, `bars`, `fx-rates` and so on), `tool db-migrate` and `mcp` do not, and the configuration they read always expands everything. Web: `web --env-expand` lets configuration submitted by requests (inline editor files, drafts, optimization requests) read the server environment too; it is off by default, and the server's own `--config` and data-directory files always expand. Effective configuration that is written out (`EffectiveYAML`, `MarshalYAML`, managed-deployment configuration) escapes a literal `${` as `$${`, so reloading it in another process does not expand it again.
+Command line: `--no-env-expand` selects "disabled". Every command that reads configuration (`--config`/`--config-data`) has it, provided by `cmdkit.EnvFlag`: the run commands (`backtest`, `trade`, `hub`, `optimize`, `bt-opt`, `research`, the `kline`/`data`/`series`/`tick`/`live` subcommands and so on), the `tool` query and validation commands (`validate-config`, `check-account`, `symbols`, `markets`, `bars`, `fx-rates`, `inspect`, `config-upgrade`, `db-migrate` and so on), and the `web` and `mcp` servers (on `web` it applies to the server's own `--config`). Web: `web --env-expand` lets configuration submitted by requests (inline editor files, drafts, optimization requests) read the server environment too; it is off by default, and the server's own `--config` and data-directory files always expand. Effective configuration that is written out (`EffectiveYAML`, `MarshalYAML`, managed-deployment configuration) escapes a literal `${` as `$${`, so reloading it in another process does not expand it again.
 
 **Expanded values never reach a message.** Validation errors quote the rejected value (`env must be one of prod, test, dry_run, got "…"`); when the value came from `${VAR}`, problems, errors, warnings and the output of `tool validate-config` and `tool config-upgrade` replace it with `***` (everywhere in the field and its parents and children; elsewhere only values of four characters or more).
 
@@ -903,10 +903,10 @@ The tables below are generated from the configuration struct tags (`config/types
 | --- | --- | --- | --- | --- |
 | `rule` | string |  | `lead` / `calendar` / `venue` | How the roll table is derived: lead, calendar or venue. |
 | `rank` | integer |  | >= 0 | Contract rank to follow. |
-| `lead_days` | integer |  | >= 0 | Days before expiry the roll happens (lead rule). |
-| `expiry_days` | integer |  | >= 0 | Days before expiry positions are closed. |
+| `lead_days` | integer |  | >= 0 | Lead rule: trading days another contract must lead in both volume and open interest before the roll switches to it (0 = 1). |
+| `expiry_days` | integer |  | >= 0 | 0 = off. N > 0 also rolls to a later contract once the held contract is within N trading days of its expiry. |
 | `guard_days` | integer |  |  | Guard window in days. |
-| `close_retry_bars` | integer |  |  | Bars between close retries. |
+| `close_retry_bars` | integer |  |  | How many bars after the roll bar the close of the old contract is retried (0 = 5, negative = no retry). |
 | `on_close_fail` | string |  |  | Behavior when closing fails. |
 
 #### `accounts.<name>`

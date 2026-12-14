@@ -5,6 +5,7 @@ Machine-readable CLI output is a versioned contract: every document carries a `s
 | Output | Switch | Channel | `schema_version` |
 | --- | --- | --- | --- |
 | [Query envelope](#query-envelope) | `--json` | stdout | envelope `version` 1 |
+| [`validate`, `explain`](#bot-validate-explain-json) | `--json` | stdout (`data`) | 1 |
 | [`tool validate-config`](#bot-tool-validate-config-json) | `--json` | stdout (`data`) | 1 |
 | [`tool check-account`](#bot-tool-check-account-json) | `--json` | stdout (`data`) | 1 |
 | [`tool config-upgrade`](#bot-tool-config-upgrade-json) | `--json` | stdout (`data`) | 1 |
@@ -22,7 +23,20 @@ Machine-readable CLI output is a versioned contract: every document carries a `s
 
 ## Query envelope
 
-Commands with `--json` print one object: `{"version":1,"data":...}` on success and `{"version":1,"error":{"code":"…","message":"…"}}` when the query itself failed. Exit status `0` is success, `2` an argument, query or output failure. Stdout carries only this JSON document: log lines and other notices go to stderr, so the whole of stdout parses as JSON (every command with `--json` behaves this way). See [Using the bot CLI](./bot_usage.md).
+Commands with `--json` print one object: `{"version":1,"data":...}` on success and `{"version":1,"error":{"code":"…","message":"…"}}` when the query itself failed. Exit status `0` is success, `2` an argument, query or output failure. Stdout carries only this JSON document: log lines and other notices go to stderr, so the whole of stdout parses as JSON (every command with `--json` behaves this way). A field documented as a list or map is always written as `[]`/`{}`, never `null` (a few fields are explicitly nullable in the contract, such as `params` of a front-end form in the expression catalog). See [Using the bot CLI](./bot_usage.md).
+
+## `bot validate --json` / `bot explain --json`
+
+`bot validate --spec formula.yml --json` compiles a standalone factor expression and prints the compile result; `bot explain --spec formula.yml --json` prints the same result for inspecting nodes, warm-up and inputs. Both also accept `--error-format json`.
+
+```json
+{"version":1,"data":{
+  "schema_version":1, "diagnostics":[], "hash":"…", "timeframe":"1h",
+  "outputs":["…"], "nodes":[…], "warmup":{…}, "retention":{…}, "inputs":[],
+  "combine":{"Columns":[], "Method":"", "Weights":{}}}}
+```
+
+`diagnostics[]` holds the warnings that do not stop compilation (`severity`, `code`, `path`, `line`, `column`, `message`); it is `[]` when there are none. When the expression cannot be compiled (unreadable file, invalid YAML, a non-conforming expression), the error code is `invalid_expression` with exit status `2`, whether the command ran with `--json` or `--error-format json`; `error.details` is `{schema_version, diagnostics[]}` and every diagnostic names the failing path with line and column. A missing `--spec` is `invalid_arguments`, also exit status `2`. Without `--json`, `validate`/`explain` print the compile result as text.
 
 ## `bot tool validate-config --json`
 

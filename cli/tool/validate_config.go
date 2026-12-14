@@ -53,12 +53,24 @@ const (
 // ValidateForLive).
 func ValidateConfigFor(load *config.LoadOptions, purpose string, skipStrategyNames bool) *ValidateConfigResult {
 	staticOnly := purpose == ValidateForConfig
-	if staticOnly || purpose == ValidateForLive {
+	if staticOnly {
 		opts := *load
 		opts.TimeRangeOptional = true
 		load = &opts
+	} else if purpose == ValidateForLive {
+		opts := entry.LiveLoadOptions(*load) // the load `trade` and `hub` do at startup
+		load = &opts
 	}
 	res := &ValidateConfigResult{SchemaVersion: ValidateConfigSchemaVersion, Engines: []string{}, Problems: []config.Issue{}}
+	// the lists are always arrays: an engine list taken from the spec or the live pre-flight may be nil
+	defer func() {
+		if res.Engines == nil {
+			res.Engines = []string{}
+		}
+		if res.Problems == nil {
+			res.Problems = []config.Issue{}
+		}
+	}()
 	spec, err := config.LoadSpec(load, false)
 	if err != nil {
 		res.Problems = loadProblems(err)
@@ -130,23 +142,19 @@ func NewValidateConfig() *cobra.Command {
 	cmd := &cobra.Command{Use: "validate-config", Short: "statically validate a backtest, live or stored configuration", Args: cobra.NoArgs}
 	var load config.LoadOptions
 	var source cmdkit.ConfigSourceFlags
-	var skipNames, noEnv bool
+	var skipNames bool
 	purpose := ValidateForBacktest
 	source.Bind(cmd.Flags())
 	cmd.Flags().StringVar(&load.ConfigData, "config-data", "", "inline YAML config")
 	cmd.Flags().BoolVar(&load.UserLevel, "user-level", false, "treat the --config files and --config-data as user-level: warn (secret_in_user_config) about literal credentials in them")
 	cmd.Flags().BoolVar(&skipNames, "skip-strategy-names", false, "do not require the strategies to be compiled into this binary")
-	cmd.Flags().BoolVar(&noEnv, "no-env-expand", false, "reject ${VAR} references (env_expand_disabled) instead of reading them from the process environment; for configuration text that did not come from this machine's operator")
 	cmd.Flags().StringVar(&purpose, "for", ValidateForBacktest, "what the configuration is validated for: backtest (a time range is required, the backtest preflight runs), live (the static pre-flight of trade: no time range, no network, no database) or config (configuration rules only: no time range, no preflight)")
 	cmdkit.AddJSONQuery(cmd, func(*cobra.Command, []string) (any, error) {
 		if !slices.Contains([]string{ValidateForBacktest, ValidateForConfig, ValidateForLive}, purpose) {
 			return nil, cmdkit.Fail("invalid_arguments", "--for must be backtest, live or config.")
 		}
 		load.DataDir, load.Configs, load.NoDefault = source.DataDir, config.ArrString(source.Configs), source.NoDefault
-		load.Env = config.EnvExpandAll()
-		if noEnv {
-			load.Env = config.EnvDisabled()
-		}
+		load.Env = source.Env()
 		res := ValidateConfigFor(&load, purpose, skipNames)
 		if !res.OK {
 			return res, cmdkit.QueryExit{Code: 2}

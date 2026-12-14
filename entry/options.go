@@ -27,6 +27,15 @@ type Process struct {
 	RequestEnv config.EnvPolicy
 }
 
+// LiveLoadOptions are the load options of a live run (`trade` without --dry-run, `hub`): a live run starts at the
+// wall clock (Profile.AnchorsAtRange is false), so the configuration needs no time_start/timerange. A range that is
+// present is still validated. `tool validate-config --for live` loads with the same function, so what it reports is
+// what startup refuses; a replay (`backtest`, `trade --dry-run`) keeps requiring the range.
+func LiveLoadOptions(load config.LoadOptions) config.LoadOptions {
+	load.TimeRangeOptional = true
+	return load
+}
+
 // RunOptions are the inputs of the back-test / trade / research family: the process plus the output and
 // replay controls those commands share.
 type RunOptions struct {

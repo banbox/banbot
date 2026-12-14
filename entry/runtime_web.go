@@ -60,7 +60,7 @@ func newDevRuntimeServer(root *Root, args *dev.CmdArgs, allowSetup bool, parse B
 	process := Process{
 		Root: root,
 		Load: config.LoadOptions{DataDir: config.ResolveDataDir(args.DataDir), TimeZone: args.TimeZone,
-			Configs: args.Configs, ConfigData: args.ConfigData, Env: config.EnvExpandAll()},
+			Configs: args.Configs, ConfigData: args.ConfigData, Env: config.EnvForCommand(args.NoEnvExpand)},
 		Log: config.LogOptions{File: args.LogFile, Level: args.LogLevel},
 	}
 	if process.Load.DataDir == "" {

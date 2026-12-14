@@ -58,6 +58,16 @@ var FatalCodes = map[string]int{
 	"out_of_resource": ExitInternal, "cache_error": ExitInternal, "codec_error": ExitInternal,
 }
 
+// ExitStatusOf is the process exit status of a fatal error code: the FatalCodes entry, or ExitUsage for a code
+// outside the table. Only a QueryError carries such a code (the query commands own their error codes, such as
+// invalid_artifact); a failed query exits 2, as it does under --json, so no error ever exits 0.
+func ExitStatusOf(code string) int {
+	if status, ok := FatalCodes[code]; ok && status != 0 {
+		return status
+	}
+	return ExitUsage
+}
+
 var coreCodes = map[int]string{
 	core.ErrRunTime: "internal_error", core.ErrTimeout: "timeout", core.ErrCacheErr: "cache_error",
 	core.ErrMarshalFail: "codec_error", core.ErrCompressFail: "codec_error", core.ErrDeCompressFail: "codec_error",
@@ -96,12 +106,13 @@ func ClassifyError(err error) (FatalError, int) {
 	res := FatalError{SchemaVersion: FatalSchemaVersion, Message: oneLine(err)}
 	set := func(code string) (FatalError, int) {
 		res.Code = code
-		return res, FatalCodes[code]
+		return res, ExitStatusOf(code)
 	}
 	var query *QueryError
 	if errors.As(err, &query) {
 		res.Message = config.RedactText(query.Message)
-		return set(query.Code)
+		res.Code = query.Code
+		return res, ExitStatusOf(query.Code)
 	}
 	var usage *UsageError
 	if errors.As(err, &usage) {

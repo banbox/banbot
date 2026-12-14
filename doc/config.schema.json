@@ -2978,14 +2978,14 @@
                   "integer",
                   "null"
                 ],
-                "description": "Bars between close retries."
+                "description": "How many bars after the roll bar the close of the old contract is retried (0 = 5, negative = no retry)."
               },
               "expiry_days": {
                 "type": [
                   "integer",
                   "null"
                 ],
-                "description": "Days before expiry positions are closed.",
+                "description": "0 = off. N \u003e 0 also rolls to a later contract once the held contract is within N trading days of its expiry.",
                 "minimum": 0
               },
               "guard_days": {
@@ -3000,7 +3000,7 @@
                   "integer",
                   "null"
                 ],
-                "description": "Days before expiry the roll happens (lead rule).",
+                "description": "Lead rule: trading days another contract must lead in both volume and open interest before the roll switches to it (0 = 1).",
                 "minimum": 0
               },
               "on_close_fail": {

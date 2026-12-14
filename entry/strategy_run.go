@@ -38,6 +38,9 @@ type TradeOptions struct {
 
 // Trade runs the `trade` command: the engines of the RunSpec trade live (or replay with DryRun).
 func Trade(ctx context.Context, opts RunOptions, o TradeOptions, out io.Writer) error {
+	if !o.DryRun {
+		opts.Load = LiveLoadOptions(opts.Load)
+	}
 	spec, loadErr := opts.loadSpec()
 	if loadErr != nil {
 		return loadErr

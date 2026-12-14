@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/banbox/banbot/cli/cmdkit"
 	"os"
 	"path/filepath"
 	"strings"
@@ -36,7 +37,7 @@ func TestReferenceRowsPayloadGolden(t *testing.T) {
 			YieldCurvePayload{SchemaVersion: 1, Backend: "questdb", YieldCurvePage: &readmodel.YieldCurvePage{Tenors: []string{}, Items: []readmodel.YieldCurvePoint{}}},
 		},
 	}
-	raw, err := json.MarshalIndent(payloads, "", "  ")
+	raw, err := json.MarshalIndent(cmdkit.NormalizeEmptyCollections(payloads), "", "  ")
 	if err != nil {
 		t.Fatal(err)
 	}

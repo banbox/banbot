@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/banbox/banbot/cli/cmdkit"
 	"os"
 	"path/filepath"
 	"testing"
@@ -34,7 +35,7 @@ func TestCapabilitiesPayloadGolden(t *testing.T) {
 		"capabilities":          CapabilitiesPayload{SchemaVersion: 1, Profiles: []*readmodel.ProfileView{view}},
 		"capabilities_coverage": CapabilitiesPayload{SchemaVersion: 1, Backend: "questdb", Profiles: []*readmodel.ProfileView{view}, Coverage: cov},
 	}
-	raw, err := json.MarshalIndent(payloads, "", "  ")
+	raw, err := json.MarshalIndent(cmdkit.NormalizeEmptyCollections(payloads), "", "  ")
 	if err != nil {
 		t.Fatal(err)
 	}

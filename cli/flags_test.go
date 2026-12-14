@@ -2,7 +2,11 @@ package cli
 
 import (
 	"bytes"
+	"strings"
 	"testing"
+
+	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 )
 
 func TestBacktestCommandsExposeStrictFlag(t *testing.T) {
@@ -55,4 +59,22 @@ func TestStrategyCommandsHaveHelp(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+}
+
+// TestFlagUsagesHaveNoBackquotes: Go's flag help treats a back-quoted word in a usage string as the value's name
+// (`--mapping tool sid export   mapping file written by tool sid export`), which garbles the help text. Quote with
+// double quotes instead. Every flag of every command is checked, inherited ones included.
+func TestFlagUsagesHaveNoBackquotes(t *testing.T) {
+	var walk func(c *cobra.Command)
+	walk = func(c *cobra.Command) {
+		c.Flags().VisitAll(func(f *pflag.Flag) {
+			if strings.Contains(f.Usage, "`") {
+				t.Errorf("%s --%s: usage contains a backquote: %q", c.CommandPath(), f.Name, f.Usage)
+			}
+		})
+		for _, sub := range c.Commands() {
+			walk(sub)
+		}
+	}
+	walk(NewRootCommand())
 }

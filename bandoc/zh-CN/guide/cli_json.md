@@ -5,6 +5,7 @@
 | 输出 | 开关 | 通道 | `schema_version` |
 | --- | --- | --- | --- |
 | [查询信封](#查询信封) | `--json` | stdout | 信封 `version` 1 |
+| [`validate`、`explain`](#bot-validate-explain-json) | `--json` | stdout（`data`） | 1 |
 | [`tool validate-config`](#bot-tool-validate-config-json) | `--json` | stdout（`data`） | 1 |
 | [`tool check-account`](#bot-tool-check-account-json) | `--json` | stdout（`data`） | 1 |
 | [`tool config-upgrade`](#bot-tool-config-upgrade-json) | `--json` | stdout（`data`） | 1 |
@@ -22,7 +23,20 @@
 
 ## 查询信封
 
-带 `--json` 的命令输出一个对象：成功为 `{"version":1,"data":...}`，查询本身失败为 `{"version":1,"error":{"code":"…","message":"…"}}`。退出码 `0` 成功，`2` 为参数、查询或输出失败。stdout 只有这一份 JSON 文档：日志和其他提示写入 stderr，整个 stdout 可直接按 JSON 解析（所有带 `--json` 的命令都如此）。参见[使用 bot 命令](./bot_usage.md)。
+带 `--json` 的命令输出一个对象：成功为 `{"version":1,"data":...}`，查询本身失败为 `{"version":1,"error":{"code":"…","message":"…"}}`。退出码 `0` 成功，`2` 为参数、查询或输出失败。stdout 只有这一份 JSON 文档：日志和其他提示写入 stderr，整个 stdout 可直接按 JSON 解析（所有带 `--json` 的命令都如此）。文档中声明为列表或映射的字段永远输出为 `[]`/`{}`，不会是 `null`（个别字段在契约中明确可为 `null`，如表达式目录里前端形式的 `params`）。参见[使用 bot 命令](./bot_usage.md)。
+
+## `bot validate --json` / `bot explain --json`
+
+`bot validate --spec formula.yml --json` 编译独立因子表达式并输出编译结果；`bot explain --spec formula.yml --json` 输出同一份结果，供查看节点、预热与输入。两个命令同样接受 `--error-format json`。
+
+```json
+{"version":1,"data":{
+  "schema_version":1, "diagnostics":[], "hash":"…", "timeframe":"1h",
+  "outputs":["…"], "nodes":[…], "warmup":{…}, "retention":{…}, "inputs":[],
+  "combine":{"Columns":[], "Method":"", "Weights":{}}}}
+```
+
+`diagnostics[]` 是不阻断编译的警告（`severity`、`code`、`path`、`line`、`column`、`message`），无警告时为 `[]`。表达式无法编译（文件不可读、YAML 不合法、表达式不合规）时，无论带 `--json` 还是 `--error-format json`，错误码都是 `invalid_expression`，退出码 `2`；`error.details` 为 `{schema_version, diagnostics[]}`，每条诊断给出出错的路径与行列。缺少 `--spec` 为 `invalid_arguments`，同样退出码 `2`。不带 `--json` 时，`validate`/`explain` 输出原编译结果文本。
 
 ## `bot tool validate-config --json`
 
@@ -51,7 +65,7 @@
 
 `--for` 选择校验目的：`backtest`（默认，与回测提交一致：时序策略要求时间范围，并运行回测预检）或 `config`（只运行配置规则：键、类型、市场、策略、预算；不要求 `time_start`/`timerange`，不运行回测预检；写了时间范围仍会被校验，`engines`、`strategy_count` 照常给出）。部署或存档用的配置用 `--for config`。`live`：配置规则加 `trade` 启动前不需要网络和数据库的静态预检（`entry.InspectLiveRunSpec`）：不要求时间范围，不运行回测预检，`engines`、`strategy_count` 照常给出。预检依次是运行计划（`NewRunPlan`：实盘环境只允许 `prod`/`dry_run`、时序策略的显式 `execution` 声明、引擎路由、策略所用账户、拓扑；规则码 `live_env`、`embedded_forbidden`、`hub_funding_policy`，其余为 `live_plan_invalid`）、策略（已注册的策略名 `strategy_not_found`，因子定义与因子实盘计划；受 `--skip-strategy-names` 影响）、`prod` 环境下每个交易账户的券商凭据字段（`account_credentials_missing`，字段由 banexg 描述符声明）、`api_server` 的安全项与各账户/用户角色（`api_server_invalid`；未知角色为警告 `role_unknown`）、通知渠道（`rpc_channel_type_unknown`、`rpc_channel_unknown`、`rpc_channel_name_required`）。**需要联网的检查不在其中**：凭据是否有效、交易权限、持仓模式与保证金模式、余额与 `wallet_amounts` 的对比，由 [`tool check-account`](#bot-tool-check-account-json) 负责。
 
-`--no-env-expand` 拒绝 `${VAR}`（`env_expand_disabled`），不读取进程环境；默认按命令行行为展开。展开出的值不会出现在任何 `message` 中。
+`--no-env-expand` 拒绝 `${VAR}`（`env_expand_disabled`），不读取进程环境；默认按命令行行为展开；所有读取配置的命令都有这个参数（见[配置](./configuration.md#凭据与环境变量)）。展开出的值不会出现在任何 `message` 中。
 
 `--skip-strategy-names` 跳过需要已编译策略的检查：已注册的时序策略名（`strategy_not_found`）和因子定义的 Go builder（`definition_not_found`；其后的因子规则随之跳过，并给出警告 `factor_definition_not_checked`）。其余纯配置规则照常运行，因此站点可在没有策略二进制时预检配置。
 

@@ -91,7 +91,7 @@ BanStratDir=E:\quant\banstrats
 在策略项目下，Linux/macOS 执行 `./bot init`，Windows PowerShell 执行 `.\bot.exe init`，即可在 `BanDataDir` 下初始化 `config.yml` 和 `config.local.yml`。未设置环境变量时，可用 `./bot init --datadir /path/to/bandata`
 <img style="width:780px;margin-top:10px" src="/img/init_config.jpg"/>
 
-生成的 `config.local.yml` 里，账户 `user1` 的 `prod` 凭据写成 `${BNB_API_KEY}`、`${BNB_API_SECRET}`。这两个环境变量未设置时，`init` 在写完文件后的配置检查，以及之后每条加载配置的命令，都以 `env_var_missing` 失败：只做回测时删除 `accounts.user1.prod` 这三行，实盘则在启动前导出这两个变量（见[凭据与环境变量](./configuration.md#凭据与环境变量)）。
+生成的 `config.local.yml` 不需要任何环境变量：`init` 和之后的 `backtest` 等命令都可直接运行。实盘用的交易所凭据块（`accounts.user1.prod`，值为 `${BNB_API_KEY}`、`${BNB_API_SECRET}`）以注释形式附在文件末尾；做实盘时取消注释并在启动前导出这两个变量，变量未设置时实盘命令会以 `env_var_missing` 拒绝启动（见[凭据与环境变量](./configuration.md#凭据与环境变量)）。
 
 然后编辑 `config.local.yml`，设置单笔金额、虚拟钱包、策略和周期。下面是时序回测示例；`ma:demo` 必须已注册到所编译的策略项目中。
 

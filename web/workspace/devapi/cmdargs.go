@@ -22,6 +22,7 @@ type CmdArgs struct {
 	MCPWrite       bool
 	MCPPort        int
 	FactorResearch bool
+	NoEnvExpand    bool // reject ${VAR} in the server's own --config files / --config-data instead of expanding them
 	EnvExpand      bool // expand ${VAR} of request-supplied configuration from the server environment
 	OpenBrowser    bool // open the Web UI in the default browser once the listener is up
 }
@@ -57,7 +58,8 @@ func WebCommand(run func(*CmdArgs) error) *cobra.Command {
 	f.BoolVar(&ag.MCPWrite, "mcp-write", true, "allow MCP source editing and builds (use --mcp-write=false for read/run only)")
 	f.BoolVar(&ag.FactorResearch, "factor-research", false, "enable archive research jobs in the developer Web UI (requires --password)")
 	f.IntVar(&ag.MCPPort, "mcp-port", 8001, "MCP HTTP port on 127.0.0.1")
-	f.BoolVar(&ag.EnvExpand, "env-expand", false, "let ${VAR} in configuration submitted through the Web UI or API read the server environment (the server's own --config files always expand)")
+	f.BoolVar(&ag.NoEnvExpand, config.NoEnvExpandFlag, false, config.NoEnvExpandUsage)
+	f.BoolVar(&ag.EnvExpand, "env-expand", false, "let ${VAR} in configuration submitted through the Web UI or API read the server environment (the server's own --config files expand unless --no-env-expand)")
 	f.BoolVar(&ag.OpenBrowser, "open", true, "open the Web UI in the default browser after startup (loopback hosts on a desktop only; use --open=false to disable)")
 	return command
 }

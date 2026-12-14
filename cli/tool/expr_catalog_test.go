@@ -2,6 +2,7 @@ package tool
 
 import (
 	"encoding/json"
+	"github.com/banbox/banbot/cli/cmdkit"
 	"os"
 	"path/filepath"
 	"strings"
@@ -41,7 +42,7 @@ func TestExprCatalogPayload(t *testing.T) {
 	if len(got.Fundamentals) != want {
 		t.Fatalf("%d fundamentals entries for %d standard fields", len(got.Fundamentals), want)
 	}
-	raw, err := json.MarshalIndent(got, "", "  ")
+	raw, err := json.MarshalIndent(cmdkit.NormalizeEmptyCollections(got), "", "  ")
 	if err != nil {
 		t.Fatal(err)
 	}

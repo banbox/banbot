@@ -47,6 +47,7 @@ func publicHubSnapshot(snapshot *config.Spec) (*config.Spec, error) {
 }
 
 func runHubWith(p Process, socket string, startup dataspider.SpiderStartupFunc) (result *errs.Error) {
+	p.Load = LiveLoadOptions(p.Load)
 	session, original, err := openExplicitEntrySession(p, "hub")
 	if err != nil {
 		return err

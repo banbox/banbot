@@ -61,7 +61,7 @@ args=ok,no,no,no
   --order-lifecycle short="" type=bool default="false" hidden=false noopt="true" usage="write order-lifecycle.jsonl next to a time-series backtest report"
   --out short="" type=string default="" hidden=false noopt="" usage="output file or directory"
   --pairs short="" type=string default="" hidden=false noopt="" usage="comma-separated pairs"
-  --prg short="" type=string default="" hidden=false noopt="" usage="prefix for text progress lines (`<prefix>: <fraction>`)"
+  --prg short="" type=string default="" hidden=false noopt="" usage="prefix for text progress lines ('<prefix>: <fraction>')"
   --progress-fd short="" type=int default="1" hidden=false noopt="" usage="file descriptor the progress lines are written to (1 = stdout, 2 = stderr, or an inherited pipe)"
   --progress-format short="" type=string default="text" hidden=false noopt="" usage="progress output format: text (needs --prg) or json (JSON lines {schema_version, ts, phase, done, total, pct, message})"
   --separate short="" type=bool default="false" hidden=false noopt="true" usage="backtest each policy separately"
@@ -190,6 +190,7 @@ args=ok,no,no,no
 use="inspect" short="poll read-only live dashboard diagnostics" aliases=[] hidden=false runnable=true
 args=ok,no,no,no
   --config short="" type=string default="" hidden=false noopt="" usage="path to the inspector YAML"
+  --no-env-expand short="" type=bool default="false" hidden=false noopt="true" usage="reject ${VAR} references in the configuration (env_expand_disabled) instead of reading the process environment"
   --once short="" type=bool default="false" hidden=false noopt="true" usage="take one snapshot per target without sending notifications"
   --services-config short="" type=string default="" hidden=false noopt="" usage="optional isolated RPC channel and model YAML"
   --summary-model short="" type=string default="" hidden=false noopt="" usage="optional model for summarizing finding counts"
@@ -393,6 +394,7 @@ args=ok,no,no,no
   --json short="" type=bool default="false" hidden=false noopt="true" usage="emit a versioned JSON result on stdout"
   --limit short="" type=int default="100" hidden=false noopt="" usage="maximum segments (1 to 500)"
   --no-default short="" type=bool default="false" hidden=false noopt="true" usage="ignore config.yml and config.local.yml"
+  --no-env-expand short="" type=bool default="false" hidden=false noopt="true" usage="reject ${VAR} references in the configuration (env_expand_disabled) instead of reading the process environment"
   --offset short="" type=int default="0" hidden=false noopt="" usage="number of segments to skip"
   --sid short="" type=int32 default="0" hidden=false noopt="" usage="instrument ID from tool symbols"
 ## banbot kline repair-ranges
@@ -471,7 +473,7 @@ args=ok,no,no,no
   --force short="" type=bool default="false" hidden=false noopt="true" usage="force checking from the order timestamp"
   --level short="" type=string default="info" hidden=false noopt="" usage="logging level"
   --logfile short="" type=string default="" hidden=false noopt="" usage="log file path"
-  --market short="" type=string default="" hidden=false noopt="" usage="venue market type: spot, linear, inverse, or option; default: the market's `type`"
+  --market short="" type=string default="" hidden=false noopt="" usage="venue market type: spot, linear, inverse, or option; default: the market's type"
   --max-pool-size short="" type=int default="0" hidden=false noopt="" usage="maximum database pool size"
   --mem-profile short="" type=bool default="false" hidden=false noopt="true" usage="enable memory profiling"
   --net-off short="" type=bool default="false" hidden=false noopt="true" usage="disable network requests"
@@ -490,6 +492,7 @@ args=ok,no,no,no
   --level short="" type=string default="info" hidden=false noopt="" usage="logging level"
   --logfile short="" type=string default="" hidden=false noopt="" usage="log file path"
   --mcp-write short="" type=bool default="false" hidden=false noopt="true" usage="enable MCP source editing and builds"
+  --no-env-expand short="" type=bool default="false" hidden=false noopt="true" usage="reject ${VAR} references in the configuration (env_expand_disabled) instead of reading the process environment"
   --project-dir short="" type=string default="" hidden=false noopt="" usage="strategy project directory"
   --read-only short="" type=bool default="false" hidden=false noopt="true" usage="only expose read-only research tools"
   --research-root short="" type=string default="" hidden=false noopt="" usage="explicit root for external strategy research runs"
@@ -532,7 +535,7 @@ args=ok,no,no,no
   --client short="" type=string default="" hidden=false noopt="" usage="also check that this client's configuration contains the saved connection (with --name)"
   --config short="" type=stringArray default="[]" hidden=false noopt="" usage="research YAML file path; may be repeated"
   --datadir short="" type=string default="" hidden=false noopt="" usage="research data directory (defaults to BanDataDir)"
-  --name short="" type=string default="" hidden=false noopt="" usage="check a saved connection (created by `bot mcp connect`)"
+  --name short="" type=string default="" hidden=false noopt="" usage="check a saved connection (created by 'bot mcp connect')"
   --project-dir short="" type=string default="" hidden=false noopt="" usage="strategy project directory (defaults to the working directory)"
   --strategy short="" type=string default="" hidden=false noopt="" usage="also require a specific registered strategy name"
   --timeout short="" type=duration default="20s" hidden=false noopt="" usage="maximum time for MCP checks"
@@ -854,6 +857,7 @@ args=ok,no,no,no
   --json short="" type=bool default="false" hidden=false noopt="true" usage="emit a versioned JSON result on stdout"
   --limit short="" type=int default="1000" hidden=false noopt="" usage="page size (1 to 5000)"
   --no-default short="" type=bool default="false" hidden=false noopt="true" usage="ignore config.yml and config.local.yml"
+  --no-env-expand short="" type=bool default="false" hidden=false noopt="true" usage="reject ${VAR} references in the configuration (env_expand_disabled) instead of reading the process environment"
   --order short="" type=string default="asc" hidden=false noopt="" usage="asc (oldest first) or desc (newest first)"
   --sid short="" type=int32 default="0" hidden=false noopt="" usage="instrument sid (required)"
   --start-ms short="" type=int64 default="0" hidden=false noopt="" usage="first bar label, UTC milliseconds (inclusive)"
@@ -869,6 +873,7 @@ args=ok,no,no,no
   --interval short="" type=string default="4M" hidden=false noopt="" usage="interval between refreshes"
   --max-back short="" type=string default="2y" hidden=false noopt="" usage="maximum lookback period"
   --min-back short="" type=string default="1y" hidden=false noopt="" usage="minimum lookback period"
+  --no-env-expand short="" type=bool default="false" hidden=false noopt="true" usage="reject ${VAR} references in the configuration (env_expand_disabled) instead of reading the process environment"
   --out short="" type=string default="" hidden=false noopt="" usage="output directory"
 ## banbot tool bt-result
 use="bt-result" short="build a backtest result from orders.gob and config" aliases=[bt_result] hidden=false runnable=true
@@ -918,6 +923,7 @@ args=ok,no,no,no
   --json short="" type=bool default="false" hidden=false noopt="true" usage="emit a versioned JSON result on stdout"
   --limit short="" type=int default="400" hidden=false noopt="" usage="maximum trading days returned (1 to 5000)"
   --no-default short="" type=bool default="false" hidden=false noopt="true" usage="ignore config.yml and config.local.yml"
+  --no-env-expand short="" type=bool default="false" hidden=false noopt="true" usage="reject ${VAR} references in the configuration (env_expand_disabled) instead of reading the process environment"
   --sid short="" type=int32 default="0" hidden=false noopt="" usage="use the calendar of this instrument"
   --to short="" type=int32 default="0" hidden=false noopt="" usage="last trading day, YYYYMMDD (default: end of the calendar)"
 ## banbot tool capabilities
@@ -931,6 +937,7 @@ args=ok,no,no,no
   --json short="" type=bool default="false" hidden=false noopt="true" usage="emit a versioned JSON result on stdout"
   --limit short="" type=int default="100" hidden=false noopt="" usage="page size of --statement and --fx-pairs (1 to 500)"
   --no-default short="" type=bool default="false" hidden=false noopt="true" usage="ignore config.yml and config.local.yml"
+  --no-env-expand short="" type=bool default="false" hidden=false noopt="true" usage="reject ${VAR} references in the configuration (env_expand_disabled) instead of reading the process environment"
   --statement short="" type=string default="" hidden=false noopt="" usage="with --coverage: list the instruments of one fundamentals statement (income, balance, cashflow, valuation)"
 ## banbot tool check-account
 use="check-account" short="check the tradable accounts of a configuration against their venues, read-only" aliases=[] hidden=false runnable=true
@@ -942,7 +949,7 @@ args=ok,no,no,no
   --env short="" type=string default="" hidden=false noopt="" usage="environment whose credentials are checked: prod or test (testnet); default follows the configuration env (dry_run accounts have no credentials and are skipped)"
   --json short="" type=bool default="false" hidden=false noopt="true" usage="emit a versioned JSON result on stdout"
   --no-default short="" type=bool default="false" hidden=false noopt="true" usage="ignore config.yml and config.local.yml"
-  --no-env-expand short="" type=bool default="false" hidden=false noopt="true" usage="reject ${VAR} references instead of reading them from the process environment"
+  --no-env-expand short="" type=bool default="false" hidden=false noopt="true" usage="reject ${VAR} references in the configuration (env_expand_disabled) instead of reading the process environment"
 ## banbot tool cmp-orders
 use="cmp-orders" short="compare exchange orders with a backtest" aliases=[cmp_orders] hidden=false runnable=true
 args=ok,no,no,no
@@ -989,6 +996,7 @@ args=ok,ok,ok,ok
 use="config-upgrade FILE|-" short="upgrade an old configuration YAML to the current shape" aliases=[] hidden=false runnable=true
 args=no,ok,no,no
   --json short="" type=bool default="false" hidden=false noopt="true" usage="emit a versioned JSON result on stdout"
+  --no-env-expand short="" type=bool default="false" hidden=false noopt="true" usage="reject ${VAR} references in the configuration (env_expand_disabled) instead of reading the process environment"
   --out short="o" type=string default="" hidden=false noopt="" usage="write the upgraded YAML to this file instead of stdout (never the input file)"
 ## banbot tool constituents
 use="constituents" short="read the members of an index, sector or flag group (at a time, or all intervals)" aliases=[] hidden=false runnable=true
@@ -1001,6 +1009,7 @@ args=ok,no,no,no
   --json short="" type=bool default="false" hidden=false noopt="true" usage="emit a versioned JSON result on stdout"
   --limit short="" type=int default="100" hidden=false noopt="" usage="page size (1 to 500)"
   --no-default short="" type=bool default="false" hidden=false noopt="true" usage="ignore config.yml and config.local.yml"
+  --no-env-expand short="" type=bool default="false" hidden=false noopt="true" usage="reject ${VAR} references in the configuration (env_expand_disabled) instead of reading the process environment"
 ## banbot tool corr
 use="corr" short="calculate a symbol correlation matrix" aliases=[] hidden=false runnable=true
 args=ok,no,no,no
@@ -1065,6 +1074,7 @@ args=ok,no,no,no
   --datadir short="" type=string default="" hidden=false noopt="" usage="path to the data directory"
   --json short="" type=bool default="false" hidden=false noopt="true" usage="emit a versioned JSON result on stdout"
   --no-default short="" type=bool default="false" hidden=false noopt="true" usage="ignore config.yml and config.local.yml"
+  --no-env-expand short="" type=bool default="false" hidden=false noopt="true" usage="reject ${VAR} references in the configuration (env_expand_disabled) instead of reading the process environment"
   --plan short="" type=bool default="false" hidden=false noopt="true" usage="list the migration steps that would run, with affected row counts, and execute nothing (default)"
 ## banbot tool doctor
 use="doctor" short="inspect local environment without loading credentials" aliases=[] hidden=false runnable=true
@@ -1092,6 +1102,7 @@ args=ok,no,no,no
   --json short="" type=bool default="false" hidden=false noopt="true" usage="emit a versioned JSON result on stdout"
   --limit short="" type=int default="100" hidden=false noopt="" usage="page size (1 to 500)"
   --no-default short="" type=bool default="false" hidden=false noopt="true" usage="ignore config.yml and config.local.yml"
+  --no-env-expand short="" type=bool default="false" hidden=false noopt="true" usage="reject ${VAR} references in the configuration (env_expand_disabled) instead of reading the process environment"
   --period short="" type=string default="" hidden=false noopt="" usage="stored period kind: annual, quarter, ttm or daily (default all)"
   --pub-from-ms short="" type=int64 default="0" hidden=false noopt="" usage="publication time >= this (UTC ms)"
   --pub-to-ms short="" type=int64 default="0" hidden=false noopt="" usage="publication time < this (UTC ms)"
@@ -1110,6 +1121,7 @@ args=ok,no,no,no
   --json short="" type=bool default="false" hidden=false noopt="true" usage="emit a versioned JSON result on stdout"
   --limit short="" type=int default="1000" hidden=false noopt="" usage="page size (1 to 5000)"
   --no-default short="" type=bool default="false" hidden=false noopt="true" usage="ignore config.yml and config.local.yml"
+  --no-env-expand short="" type=bool default="false" hidden=false noopt="true" usage="reject ${VAR} references in the configuration (env_expand_disabled) instead of reading the process environment"
   --quote short="" type=string default="" hidden=false noopt="" usage="quote currency of the pair (required); with --engine the currency converted to"
   --start-ms short="" type=int64 default="0" hidden=false noopt="" usage="first day start, UTC milliseconds (inclusive); with --engine the first time of the grid"
   --step-ms short="" type=int64 default="0" hidden=false noopt="" usage="with --engine: grid step in milliseconds (default one day)"
@@ -1126,6 +1138,7 @@ args=ok,no,no,no
   --format short="" type=string default="auto" hidden=false noopt="" usage="auto (by extension, else by content), csv or json"
   --json short="" type=bool default="false" hidden=false noopt="true" usage="emit a versioned JSON result on stdout"
   --no-default short="" type=bool default="false" hidden=false noopt="true" usage="ignore config.yml and config.local.yml"
+  --no-env-expand short="" type=bool default="false" hidden=false noopt="true" usage="reject ${VAR} references in the configuration (env_expand_disabled) instead of reading the process environment"
 ## banbot tool list-strats
 use="list-strats" short="list registered strategies" aliases=[list_strats] hidden=false runnable=true
 args=ok,no,no,no
@@ -1138,6 +1151,7 @@ args=ok,no,no,no
   --datadir short="" type=string default="" hidden=false noopt="" usage="path to the data directory"
   --json short="" type=bool default="false" hidden=false noopt="true" usage="emit a versioned JSON result on stdout"
   --no-default short="" type=bool default="false" hidden=false noopt="true" usage="ignore config.yml and config.local.yml"
+  --no-env-expand short="" type=bool default="false" hidden=false noopt="true" usage="reject ${VAR} references in the configuration (env_expand_disabled) instead of reading the process environment"
   --out short="" type=string default="" hidden=false noopt="" usage="BanDataDir-relative output path (default @market_snapshot/<venue>_<type>.json)"
   --type short="" type=string default="" hidden=false noopt="" usage="market type of the venue session: spot, linear, inverse or option"
   --venue short="" type=string default="" hidden=false noopt="" usage="venue id whose instruments are exported (scope or alias source)"
@@ -1148,6 +1162,7 @@ args=ok,no,no,no
   --datadir short="" type=string default="" hidden=false noopt="" usage="path to the data directory"
   --json short="" type=bool default="false" hidden=false noopt="true" usage="emit a versioned JSON result on stdout"
   --no-default short="" type=bool default="false" hidden=false noopt="true" usage="ignore config.yml and config.local.yml"
+  --no-env-expand short="" type=bool default="false" hidden=false noopt="true" usage="reject ${VAR} references in the configuration (env_expand_disabled) instead of reading the process environment"
   --tables short="" type=bool default="false" hidden=false noopt="true" usage="include the stable table and column contract"
 ## banbot tool merge-assets
 use="merge-assets FILE FILE [FILE...]" short="merge multiple assets.html files" aliases=[merge_assets] hidden=false runnable=true
@@ -1170,6 +1185,7 @@ args=ok,no,no,no
   --json short="" type=bool default="false" hidden=false noopt="true" usage="emit a versioned JSON result on stdout"
   --limit short="" type=int default="100" hidden=false noopt="" usage="maximum rows (1 to 500)"
   --no-default short="" type=bool default="false" hidden=false noopt="true" usage="ignore config.yml and config.local.yml"
+  --no-env-expand short="" type=bool default="false" hidden=false noopt="true" usage="reject ${VAR} references in the configuration (env_expand_disabled) instead of reading the process environment"
   --segments short="" type=bool default="false" hidden=false noopt="true" usage="list the individual spans of --sid instead of the summary"
   --sid short="" type=int32 default="0" hidden=false noopt="" usage="instrument sid"
   --source short="" type=string default="" hidden=false noopt="" usage="series source; kline selects every bar table"
@@ -1189,6 +1205,7 @@ args=ok,no,no,no
   --from short="" type=string default="instrument" hidden=false noopt="" usage="instrument (live instruments) or registry (database.sid_registry_url)"
   --json short="" type=bool default="false" hidden=false noopt="true" usage="emit a versioned JSON result on stdout"
   --no-default short="" type=bool default="false" hidden=false noopt="true" usage="ignore config.yml and config.local.yml"
+  --no-env-expand short="" type=bool default="false" hidden=false noopt="true" usage="reject ${VAR} references in the configuration (env_expand_disabled) instead of reading the process environment"
   --out short="" type=string default="" hidden=false noopt="" usage="write the mapping to this file instead of the command output"
   --scope short="" type=string default="" hidden=false noopt="" usage="export one scope only"
 ## banbot tool sid verify
@@ -1197,8 +1214,9 @@ args=ok,no,no,no
   --config short="" type=stringArray default="[]" hidden=false noopt="" usage="config path; may be repeated"
   --datadir short="" type=string default="" hidden=false noopt="" usage="path to the data directory"
   --json short="" type=bool default="false" hidden=false noopt="true" usage="emit a versioned JSON result on stdout"
-  --mapping short="" type=string default="" hidden=false noopt="" usage="mapping file written by `tool sid export` (a bare envelope or its data); - reads stdin"
+  --mapping short="" type=string default="" hidden=false noopt="" usage="mapping file written by 'tool sid export' (a bare envelope or its data); - reads stdin"
   --no-default short="" type=bool default="false" hidden=false noopt="true" usage="ignore config.yml and config.local.yml"
+  --no-env-expand short="" type=bool default="false" hidden=false noopt="true" usage="reject ${VAR} references in the configuration (env_expand_disabled) instead of reading the process environment"
 ## banbot tool sim-bt
 use="sim-bt" short="run a backtest simulation from a report" aliases=[sim_bt] hidden=false runnable=true
 args=ok,no,no,no
@@ -1230,6 +1248,7 @@ args=ok,no,no,no
   --limit short="" type=int default="100" hidden=false noopt="" usage="maximum rows (1 to 500)"
   --market short="" type=string default="" hidden=false noopt="" usage="configured market label (markets.<label> of the config)"
   --no-default short="" type=bool default="false" hidden=false noopt="true" usage="ignore config.yml and config.local.yml"
+  --no-env-expand short="" type=bool default="false" hidden=false noopt="true" usage="reject ${VAR} references in the configuration (env_expand_disabled) instead of reading the process environment"
   --q short="" type=string default="" hidden=false noopt="" usage="case-insensitive keyword of the symbol, base, product, source id or display name"
   --scope short="" type=stringSlice default="[]" hidden=false noopt="" usage="instrument scope = listing exchange MIC (XSHG, XNAS, XCME ...) for listed stocks/futures, the venue id for crypto and OTC; exact match; may be repeated"
   --sid short="" type=int32 default="0" hidden=false noopt="" usage="show the detail of one instrument by sid"
@@ -1276,7 +1295,7 @@ args=ok,no,no,no
   --for short="" type=string default="backtest" hidden=false noopt="" usage="what the configuration is validated for: backtest (a time range is required, the backtest preflight runs), live (the static pre-flight of trade: no time range, no network, no database) or config (configuration rules only: no time range, no preflight)"
   --json short="" type=bool default="false" hidden=false noopt="true" usage="emit a versioned JSON result on stdout"
   --no-default short="" type=bool default="false" hidden=false noopt="true" usage="ignore config.yml and config.local.yml"
-  --no-env-expand short="" type=bool default="false" hidden=false noopt="true" usage="reject ${VAR} references (env_expand_disabled) instead of reading them from the process environment; for configuration text that did not come from this machine's operator"
+  --no-env-expand short="" type=bool default="false" hidden=false noopt="true" usage="reject ${VAR} references in the configuration (env_expand_disabled) instead of reading the process environment"
   --skip-strategy-names short="" type=bool default="false" hidden=false noopt="true" usage="do not require the strategies to be compiled into this binary"
   --user-level short="" type=bool default="false" hidden=false noopt="true" usage="treat the --config files and --config-data as user-level: warn (secret_in_user_config) about literal credentials in them"
 ## banbot tool venues
@@ -1294,7 +1313,8 @@ args=ok,no,no,no
   --json short="" type=bool default="false" hidden=false noopt="true" usage="emit a versioned JSON result on stdout"
   --limit short="" type=int default="100" hidden=false noopt="" usage="page size (1 to 500)"
   --no-default short="" type=bool default="false" hidden=false noopt="true" usage="ignore config.yml and config.local.yml"
-  --sid short="" type=int32 default="0" hidden=false noopt="" usage="sid of the curve instrument (find it with `tool symbols --q YC:`)"
+  --no-env-expand short="" type=bool default="false" hidden=false noopt="true" usage="reject ${VAR} references in the configuration (env_expand_disabled) instead of reading the process environment"
+  --sid short="" type=int32 default="0" hidden=false noopt="" usage="sid of the curve instrument (find it with 'tool symbols --q YC:')"
   --start-ms short="" type=int64 default="0" hidden=false noopt="" usage="curves with time >= this (UTC ms)"
 ## banbot trade
 use="trade" short="trade time-series and factor strategies from run_policy" aliases=[] hidden=false runnable=true
@@ -1333,7 +1353,7 @@ args=ok,no,no,no
   --config short="" type=stringArray default="[]" hidden=false noopt="" usage="config path; may be repeated"
   --config-data short="" type=string default="" hidden=false noopt="" usage="inline YAML config"
   --datadir short="" type=string default="" hidden=false noopt="" usage="path to the data directory"
-  --env-expand short="" type=bool default="false" hidden=false noopt="true" usage="let ${VAR} in configuration submitted through the Web UI or API read the server environment (the server's own --config files always expand)"
+  --env-expand short="" type=bool default="false" hidden=false noopt="true" usage="let ${VAR} in configuration submitted through the Web UI or API read the server environment (the server's own --config files expand unless --no-env-expand)"
   --factor-research short="" type=bool default="false" hidden=false noopt="true" usage="enable archive research jobs in the developer Web UI (requires --password)"
   --host short="" type=string default="127.0.0.1" hidden=false noopt="" usage="host IP to bind"
   --level short="" type=string default="info" hidden=false noopt="" usage="logging level"
@@ -1341,6 +1361,7 @@ args=ok,no,no,no
   --mcp short="" type=bool default="true" hidden=false noopt="true" usage="serve the developer MCP HTTP endpoint (use --mcp=false to disable)"
   --mcp-port short="" type=int default="8001" hidden=false noopt="" usage="MCP HTTP port on 127.0.0.1"
   --mcp-write short="" type=bool default="true" hidden=false noopt="true" usage="allow MCP source editing and builds (use --mcp-write=false for read/run only)"
+  --no-env-expand short="" type=bool default="false" hidden=false noopt="true" usage="reject ${VAR} references in the configuration (env_expand_disabled) instead of reading the process environment"
   --open short="" type=bool default="true" hidden=false noopt="true" usage="open the Web UI in the default browser after startup (loopback hosts on a desktop only; use --open=false to disable)"
   --password short="" type=string default="" hidden=false noopt="" usage="password required to access the Web UI"
   --port short="" type=int default="8000" hidden=false noopt="" usage="port to listen on"

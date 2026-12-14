@@ -64,7 +64,7 @@ func AddJSONQuery(cmd *cobra.Command, run func(*cobra.Command, []string) (any, e
 			}
 			encoder := json.NewEncoder(cmd.OutOrStdout())
 			encoder.SetIndent("", "  ")
-			if encodeErr := encoder.Encode(data); encodeErr != nil {
+			if encodeErr := encoder.Encode(NormalizeEmptyCollections(data)); encodeErr != nil {
 				return encodeErr
 			}
 			return err // a QueryExit after the result was written
@@ -136,7 +136,7 @@ func SetJSONQueryInvocation(root *cobra.Command, args []string) bool {
 }
 
 func writeJSONQuery(cmd *cobra.Command, data any, err error) error {
-	body := queryEnvelope{Version: SchemaVersion, Data: data}
+	body := queryEnvelope{Version: SchemaVersion, Data: NormalizeEmptyCollections(data)}
 	var exit QueryExit
 	code := 0
 	switch {

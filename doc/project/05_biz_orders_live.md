@@ -162,7 +162,7 @@
 | `biz/dataio/tools.go` | 离线工具：zip K 线导入、日历导入、K 线导出/清理/聚合、相关性、历史回放、交易所订单缓存（gob；条件单历史查询返回 `CodeNotSupport` 的市场视为没有条件单，普通订单照常下载） |
 | `data/feaserver/server.go` | gRPC FeaFeeder 服务 `DataServer`：监听地址与收发消息上限由 `Options{Address, MaxMsgBytes}` 配置（默认 `:6789`、100MB；CLI `data-server --listen --max-msg-mb`）；特征任务实现登记在 `DataServer` 实例上（`RegisterFeaGenerator`/`GetFeaGenerator`/`SnapshotFeaGenerators`） |
 | `data/feaserver/aifea.pb.go` / `aifea_grpc.pb.go` | 生成代码（`doc/aifea.proto`，不纳入人工维护） |
-| `entry/datadir/datadir.go` | `InitDataDirAt(dir)`：写入嵌入的默认配置与文案；`config.yml`、`config.local.yml`、`zh-CN/`、`en-US/`（两份 `messages.json` key 集合一致，各 154 个）嵌入该包 |
+| `entry/datadir/datadir.go` | `InitDataDirAt(dir)`：写入嵌入的默认配置与文案；`config.yml`、`config.local.yml`、`zh-CN/`、`en-US/`（两份 `messages.json` key 集合一致，各 154 个）嵌入该包；`config.local.yml` 的 `accounts` 凭据块（`${BNB_API_KEY}`/`${BNB_API_SECRET}`）以注释提供，全新安装无需环境变量即可回测，实盘取消注释并导出变量（`TestFreshInitNeedsNoEnvironmentForBacktest`） |
 | `entry/preflight/account_check.go` | 启动前账户体检：`VerifyLiveAccounts` 返回错误（内嵌 provider 机器人失败即终止启动）；`CheckAccount` 对显式交易所返回无副作用的 `AccountCheckReport`（Hub 生产账户注册用）。检查项：交易/提币/IP 权限、余额与 `wallet_amounts` 对比、持仓/账户/保证金模式；`AccountCheckReport` 另给结构化的 `AccountMode`/`MarginMode`/`TradeAllowed`/`WithdrawAllowed`/`IPAny`。`account_report.go`：`CheckAccounts` 为 `tool check-account` 的只读体检（见 08 文档） |
 
 ### runtime 中的 live 外壳 / 定时任务 / 脚本信号（非测试文件）

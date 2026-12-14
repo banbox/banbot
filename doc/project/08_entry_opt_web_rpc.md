@@ -26,7 +26,7 @@
 | --- | --- | --- |
 | `cli` | `cli.go` | `RunCmd`（进程入口：`entry.SetupProcess`、信号处理、panic 分类、退出码）、`Execute`/`ExecuteContext`、隐式 web 判断（`isImplicitWebInvocation`：首个参数以 `--` 开头且不是 `--help`/`--version`，先由 `stripRootFlags` 去掉前导的 `--error-format`）、`NewRootCommand`、`registerBuiltInCommands`（命令表：每个内置命令所属的组）。根命令只有持久 flag `--error-format text|json`；无参数运行等同 `web`。 |
 | | `registry.go` | `App`（`NewApp`）：持有 `entry.Root` 与扩展命令注册表；`AddGroup`/`AddCommand`/`AddCommandFactory` 供嵌入应用注册命令组与命令（同一进程构建多棵命令树时用 `AddCommandFactory`，已挂载的命令再次挂载会 panic）。 |
-| `cli/cmdkit` | `common.go` | `Options`（`Bind`/`Validate`）；`Common`（进程级 flag：`--datadir`/`--config`/`--no-default`/`--config-data`/`--logfile`/`--level`/`--tz`/`--max-pool-size`/`--cpu-profile`/`--mem-profile`/`--net-off`/`--no-env-expand`；`Capture` 记录显式给出的 flag，`Process()` 产出 `entry.Process`，`--no-env-expand` 决定配置的 `config.EnvPolicy`，见 [01](01_foundation.md)）；`Deadlock`（`--dlock`）；`Applier` 与 `Build`（把带 `Apply` 的 flag 组写入 `config.LoadOptions`）；`Split`。 |
+| `cli/cmdkit` | `common.go`、`envflag.go`、`jsonshape.go` | `Options`（`Bind`/`Validate`）；`Common`（进程级 flag：`--datadir`/`--config`/`--no-default`/`--config-data`/`--logfile`/`--level`/`--tz`/`--max-pool-size`/`--cpu-profile`/`--mem-profile`/`--net-off`/`--no-env-expand`；`Capture` 记录显式给出的 flag，`Process()` 产出 `entry.Process`，`--no-env-expand` 决定配置的 `config.EnvPolicy`，见 [01](01_foundation.md)）；`EnvFlag`（`envflag.go`：`--no-env-expand` 的唯一定义，`Common` 与 `ConfigSourceFlags` 内嵌，`Env()` 经 `config.EnvForCommand` 得 `config.EnvPolicy`；`cli/env_flag_test.go` 的 `TestEveryConfigCommandOffersNoEnvExpand` 枚举所有带 `--config`/`--config-data` 的命令，`TestEnvPolicyIsChosenInOnePlace` 禁止 cli 源码直接调用 `config.EnvExpandAll()`）；`NormalizeEmptyCollections`（`jsonshape.go`：`--json` 的 `data` 中值为 nil 的切片/映射字段输出为 `[]`/`{}`，只有带 `nullable:"true"` tag、`omitempty`/`omitzero`、`json:"-"`、`[]byte` 或自带 marshaler 的字段例外；`TestNormalizeEmptyCollections`、`TestValidateConfigListsAreAlwaysArrays`）；`Deadlock`（`--dlock`）；`Applier` 与 `Build`（把带 `Apply` 的 flag 组写入 `config.LoadOptions`）；`Split`。 |
 | | `groups.go` | 可嵌入的 flag 组：`TimeRangeFlags`（`--timerange`/`--timestart`/`--timeend`）、`PairFlags`、`TimeFrameFlags`、`StakeFlags`、`BTStrictFlag`、`MarketFlag`（`--market`）、`InputFlag`、`OutputFlag`、`NoLifecycleFlag`（隐藏的 `--no-lifecycle`）、`ProgressFlag`（`--prg`、`--progress-format text|json`、`--progress-fd`）、`ConcurFlag`、`ParallelFlag`。 |
 | | `command.go` | 泛型命令构造 `Command`/`CommandOut`/`CommandArgs`（`Validate` 的错误包成 `UsageError`）；`Err`（`*errs.Error` → `error` 的 nil 安全转换）。 |
 | | `fatal.go` | `--error-format json` 的致命错误行：`FatalError`、`ClassifyError`、`WriteFatalJSON`/`WriteFatalLine`、`ErrorFormatJSON`、`UsageError`、`FatalCodes`（稳定错误码 → 退出码 `ExitInternal`…`ExitTrading`，`TestEveryDocumentedCodeHasAnExitStatus` 校验每个码都有退出码）。契约见 §4.1「机器可读的进度与错误」。 |
@@ -143,7 +143,7 @@
 
 **结果文件**
 
-- `dumpDetail` 经 `report.WriteDetail` 先写 `detail.json.tmp` 再改名，失败返回 `*errs.Error`（`errs.CodeMarshalFail`/`errs.CodeIOWriteFail`）；`dumpBtFiles`/`printBtResult` 向上传递，最终回测写不出 `detail.json` 时命令以非 0 退出。`orders.csv`、`orders.gob` 写失败只记日志。NaN/Inf 指标由 sonic 序列化为 null，不报错（`TestDumpDetailReportsWriteFailure`、`TestDumpDetailNaNInfAreSafeAndAtomic`）。
+- `dumpDetail` 经 `report.WriteDetail` 先写 `detail.json.tmp` 再改名，失败返回 `*errs.Error`（`errs.CodeMarshalFail`/`errs.CodeIOWriteFail`）；`dumpBtFiles`/`printBtResult` 向上传递，最终回测写不出 `detail.json` 时命令以非 0 退出。`dumpBtFiles` 尝试写出全部文件：`orders.csv`、`orders.gob`、`config.yml`（`dumpConfig` 返回错误，运行时配置为空也算失败）写失败时在 `detail.json` 写完后汇总为 `errs.CodeIOWriteFail`（`result files not written: …`）使回测以非 0 退出（`detail.json` 的错误优先）；资金曲线、卡片、入场、策略日志与策略备份写失败仍只记日志（`TestDumpBtFilesFailsWhenAResultFileCannotBeWritten`）。NaN/Inf 指标由 sonic 序列化为 null，不报错（`TestDumpDetailReportsWriteFailure`、`TestDumpDetailNaNInfAreSafeAndAtomic`）。
 - `detail.json` 顶层 `schema_version` = `DetailSchemaVersion`（当前 1）；无该字段的旧文件为版本 0。版本 1 只在旧字段之上追加，旧字段名不变（`TestDetailJSONDimsShape` 与 `opt/testdata/golden/detail.json` 固定形状）。
 - 维度分组 `marketGrps`/`assetGrps`/`settleGrps`/`policyGrps`（`opt/result_dims.go`）在 `Collect` 内计算一次，不在逐 bar/逐成交路径；不算 Sharpe/Sortino/Ulcer，行带 `profitShare`，按利润降序，未知维度记 `unknown`；同时给 `pairGrps` 行补 `market`/`asset`/`settle`。
 - 强平统计：`DelistExits`/`GapExits`（退市/数据空洞强平单数）、`DelistExitPnlShare`/`GapExitPnlShare`（对应强平单 Σ|利润| 占全部订单 Σ|利润| 的比例）。
@@ -409,7 +409,7 @@ banbot tool compare-backtests /path/to/left-run /path/to/right-run
 3. **隐式 Web**：`stripRootFlags` 先去掉开头的根级持久 flag（`--error-format X` / `--error-format=X`）；剩余首参数若是 `--help`/`--version` 以外的 `--xxx`，`isImplicitWebInvocation` 把剩余参数交给 `web` 命令（`web.NewDevCommandWithFactory(entry.NewDevWebServer(root, cliresearch.ParseBacktestTask))`），即默认启动开发 Web。无参数时根命令的 `RunE`（`runDefaultWeb`）同样启动开发 Web。
 4. **命令树**：`NewRootCommand` 先注册命令组（`cli/registry.go` 的 `commandGroups` 与扩展组），再由 `registerBuiltInCommands`（`cli/cli.go`，命令表）和 `registerExtraCommands` 挂载命令。`App.AddGroup`/`AddCommand`/`AddCommandFactory`（`cli/registry.go`）供外部嵌入注册。根命令的 flag 错误经 `SetFlagErrorFunc` 包成 `cmdkit.UsageError`。`cmdkit.Command`/`CommandOut`/`CommandArgs` 的 `runWith` 从 cobra 上下文取出 `entry.Root`（`entry.RootFrom`），`Common.Process()` 把它写入 `entry.Process.Root`；选项的 `Validate` 错误同样包成 `UsageError`。
 5. **flag 形式**：长参数只接受双横线（`--datadir`），单横线长参数不被改写。Web 工作区持久化的回测任务参数（`task.Args`）也是双横线形式；库里遗留的单横线行在服务启动恢复时由 `task.MigrateLegacyArgs`（`web/workspace/task/store.go`）一次性改写。
-6. **命令面守卫**：`cli/cli_surface_test.go` 的 `TestCLISurfaceGolden` 把整棵命令树（含隐藏命令与隐藏 flag 的名称、类型、默认值、用法文本）与 `cli/testdata/cli_surface.golden` 比对，增删命令或 flag 必须同时更新黄金文件。
+6. **命令面守卫**：`cli/cli_surface_test.go` 的 `TestCLISurfaceGolden` 把整棵命令树（含隐藏命令与隐藏 flag 的名称、类型、默认值、用法文本）与 `cli/testdata/cli_surface.golden` 比对，增删命令或 flag 必须同时更新黄金文件。flag 用法文本不得含反引号（pflag/`flag` 把反引号包住的词当作值名并改写帮助行）：`cli/flags_test.go` 的 `TestFlagUsagesHaveNoBackquotes` 遍历整棵命令树。`doc/*.sh` 在 git 中须为可执行模式：`scripts/doc_scripts_test.go` 的 `TestDocShellScriptsAreExecutable`。
 
 #### CLI 查询的 JSON 契约
 
@@ -450,7 +450,7 @@ banbot tool compare-backtests /path/to/left-run /path/to/right-run
 3. 按 `--for` 分支：
    - `backtest`（默认，与回测提交相同）：要求时间范围，运行回测预检 `entry.InspectBacktestRunSpecWith`；无类型的预检错误以 `preflight_failed` 回退，文本用 `Spec.SecretValues()` 与连接串遮蔽清理；预检警告以 `severity: warning` 输出。
    - `config`：只运行配置规则，`engines`/`strategy_count` 取自 `Spec`。`LoadOptions.TimeRangeOptional` 使 `time_start`/`timerange` 可省略，写了的时间范围仍校验。
-   - `live`：同样 `TimeRangeOptional`，改运行 `entry.InspectLiveRunSpec`（`entry/live_inspect.go`，不联网、不开库、不取租约）：
+   - `live`：经 `entry.LiveLoadOptions`（与 `trade`/`hub` 启动同一函数，`TimeRangeOptional`），改运行 `entry.InspectLiveRunSpec`（`entry/live_inspect.go`，不联网、不开库、不取租约）：
      - `NewRunPlan(spec, CommandTrade)`：`config.ValidateLiveEnv`/`ValidateLiveTopology`、时序引擎的显式 `execution` 声明、策略账户、拓扑。`*config.RunPlanError` 以规则名（`live_env`、`embedded_forbidden`、`hub_funding_policy`、`strategy_registered`）为码，其余为 `live_plan_invalid`；没有 `run_policy` 为 `run_policy_required`。
      - 策略名（`validateBacktestStrategyNames`）；含因子引擎时 `buildFactorConfigs(runner.Trade)` 与 `planFactorLiveRun`。
      - `env: prod` 下每个交易账户的券商凭据字段（`accountBroker` + `config.CheckCredentials`）：缺失为 `account_credentials_missing`，账户场所无法确定为 `account_venue_invalid`。
@@ -494,7 +494,7 @@ banbot tool compare-backtests /path/to/left-run /path/to/right-run
 | `kline ranges --sid ID [--limit N] [--offset N]` | 该 SID 的时序覆盖元数据（含缺口）：`items` 和 `total`，`--limit` 1–500（默认 100）与 `--offset` 翻页（`cli/kline/ranges.go`，无 `schema_version`/`backend`）。 |
 | `tool sid export [--scope S] [--from instrument\|registry] [--out FILE]` | `(scope, symbol) → sid` 映射：`source`、`count`、`items`（按 scope、symbol 排序）。`--from registry` 读 `database.sid_registry_url` 的 SID 注册库（只读连接，输出不含 URL，未配置为 `invalid_config`）。`--out` 写文件（失败 `output_failed`），stdout 仅返回计数。 |
 | `tool sid verify --mapping FILE\|-` | 将导出的映射（信封或其 `data`）与本库比对：`ok`、`checked`、`matched`、`conflicts`（同身份不同 sid）、`missing`、`taken`（缺失身份的 sid 已被库内另一身份占用）、`extra`。`ok:false` 时仍返回 `data`，退出码 1。 |
-| `tool instrument-names import --file FILE\|- [--format auto\|csv\|json] [--dry-run]` | 把 CSV/JSON 的用户显示名写成 `instrument_name` 的 `source=user`（`instrument_names.go`）：`{schema_version, backend, source, dry_run, applied, records, written, unchanged, problems[]}`。按 `(scope, symbol)` 或 `sid` 解析到存活品种，全有或全无：`problems[]`（`unknown_instrument`、`ambiguous_symbol`、`invalid_record`、`conflicting_records`）非空时退出码 1、不写入、不回显名称。已同名的行不重写（幂等）；`--dry-run` 用只读存储；写入走 `catalog.Store.SaveInstrumentNames`（版本化写，QuestDB 等待可见）。形状由 `testdata/instrument_names.golden.json` 固定。 |
+| `tool instrument-names import --file FILE\|- [--format auto\|csv\|json] [--dry-run]` | 把 CSV/JSON 的用户显示名写成 `instrument_name` 的 `source=user`（`instrument_names.go`）：`{schema_version, backend, source, dry_run, applied, records, written, unchanged, problems[]}`。按 `(scope, symbol)` 或 `sid` 解析到存活品种，全有或全无：`problems[]`（`unknown_instrument`、`ambiguous_symbol`、`invalid_record`、`conflicting_records`）非空时退出码 1、不写入、不回显名称。已同名的行不重写（幂等）；`--dry-run` 用只读存储；非 `--dry-run` 先 `ensureNamesSchema`（`storage.EnsureSchema(…, schemas.RefSteps())`，遵守 `database.auto_create` 与迁移开关；`migration_required`/`read_only`/`migration_failed`）；写入走 `catalog.Store.SaveInstrumentNames`（版本化写，QuestDB 等待可见）。TimescaleDB 的写入是一个事务（失败不留行）；QuestDB 无跨语句事务，每 1000 行一条语句，中途失败（`namesWriteFailure`：`write_failed`，已写入时 `details.written`；读不回为同码、消息不同）留下已写部分，不回滚也不删除，重跑只补缺失行（幂等）。形状由 `testdata/instrument_names.golden.json` 固定。 |
 | `tool market-snapshot --venue V --type spot\|linear\|inverse\|option [--out @path] [--datadir D]` | 从存储的品种主表写出 `venues.<V>.market_snapshot` 可加载的快照文件（默认 `@market_snapshot/<V>_<type>.json`，必须在 BanDataDir 内）：`venue`、`market_type`、`path`、`sha256`、`markets`、`pending`（缺事实的品种）。没有可导出的品种时 `invalid_arguments` 并列出缺的事实；写文件失败 `io_failed`（`market_snapshot.go`）。 |
 | `tool venues [--venue NAME]...` | `venues[]`（按名称排序）：`name display_name asset_classes default_markets role modes{dry_run testnet prod} credentials host_variants capabilities verification verification_scope`（`venues.go`，`VenuesSchemaVersion`）。不读配置、数据库和网络，事实全部来自 banexg 注册表（`bex.Describe`、`bex.Find`），字段语义见下。未注册的 `--venue` 为 `invalid_arguments`。形状由 `testdata/venues_payload.golden.json` 固定，bandoc「多市场」的场所目录表与它逐行相等。 |
 
@@ -553,7 +553,7 @@ banbot tool compare-backtests /path/to/left-run /path/to/right-run
 
 - 形状：stderr 上一行 `FatalError{schema_version, code, message[, detail, field]}`（`FatalSchemaVersion` 1）。消息单行、无调用栈、连接串遮蔽（`config.RedactText`）。
 - `cmdkit.ClassifyError` 按下列优先级取码：
-  1. `QueryError` 自带的码。
+  1. `QueryError` 自带的码；码不在 `FatalCodes` 时（查询命令自有的码，如 `invalid_config`、`invalid_expression`）退出码为 `cmdkit.ExitStatusOf` 的 2，与 `--json` 一致，任何错误都不会以 0 退出。
   2. `UsageError` → `invalid_arguments`（根命令的 flag 错误、`cmdkit.Command` 的 `Validate` 错误）。
   3. `orm.DBError.Kind` → `db_backend`、`db_not_found`、`db_conflict`、`db_not_visible`、`db_schema`、`db_canceled`、`db_read_only`、`db_migration_required`（待执行步骤含破坏性迁移而未显式允许，或 `auto_create` 关闭时库里没有 banbot 结构；处理方式是 `tool db-migrate --apply`，见 [02](02_data_storage.md)）。
   4. 类型化 `config.Issue` → `bad_config`，`detail` 为第一条问题的规则码，`field` 为其字段路径。
@@ -576,7 +576,7 @@ banbot tool compare-backtests /path/to/left-run /path/to/right-run
   | 9 | 交易/风控 | `liquidation`、`low_funds`、`low_amount`、`exchange_not_ready` |
 
 - 文本模式下失败仍是 `Error: …` 与退出码 1（JSON 查询命令保留自己的退出码）。
-- 守卫：`cli/cmdkit/fatal_test.go`（`TestFatalClassificationTable`、`TestEveryDocumentedCodeHasAnExitStatus`、`TestFatalLineGolden` 对 `testdata/fatal_json.golden`、`TestFatalLineIsOneRedactedLine`、`TestErrorFormatJSONDetection`）；`cli/fatal_process_test.go`（`TestFatalErrorsAreOneJSONLineWithAClassifiedExit`、`TestTextErrorsKeepExitOne`、`TestStripRootFlags`）。黄金文件用 `UPDATE_GOLDEN=1 go test` 重新生成；`cli/tool/testdata/version_shape.golden` 固定 `version --json` 的形状。
+- 守卫：`cli/cmdkit/fatal_test.go`（`TestFatalClassificationTable`、`TestEveryDocumentedCodeHasAnExitStatus`、`TestEveryErrorCodeExitsNonZero`、`TestExitCodeTableMatchesDocs`（本表与 `FatalCodes` 逐码一致）、`TestFatalLineGolden` 对 `testdata/fatal_json.golden`、`TestFatalLineIsOneRedactedLine`、`TestErrorFormatJSONDetection`）；`cli/fatal_process_test.go`（`TestFatalErrorsAreOneJSONLineWithAClassifiedExit`、`TestTextErrorsKeepExitOne`、`TestStripRootFlags`）。黄金文件用 `UPDATE_GOLDEN=1 go test` 重新生成；`cli/tool/testdata/version_shape.golden` 固定 `version --json` 的形状。
 
 #### `instrument import-rules`
 
@@ -1637,7 +1637,7 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 - `backtest`：`--mode weights|events`（覆盖因子 `execution.mode`）、`--separate`、`--out`、`--order-lifecycle`（在时序回测报告旁写 `order-lifecycle.jsonl`）、进度参数 `--prg`、`--progress-format text|json`、`--progress-fd`（见 §4.1「机器可读的进度与错误」）。
 - `trade`：`--dry-run`（用历史输入与模拟执行回放因子与混合策略）、`--live-provider`（覆盖注册的因子实盘绑定）。
 - `hub`（别名 `spider`）：`--execution-socket`（默认 `<datadir>/execution/hub.sock`；必须是绝对路径，受 Unix socket 路径长度限制，见 [06](06_execution.md)）。
-- `hub` 与含时序策略的 `trade` 的配置必须含 `time_start`：`Config.Apply`（`config/overrides.go`）在 `run_policy` 为空或含时序策略时要求时间范围，缺少 `time_start`/`timerange` 时返回 `` `time_start` in yml is required ``。
+- 回放（`backtest`、`trade --dry-run` 的因子回放）要求时间范围：`Config.Apply`（`config/overrides.go`）在 `run_policy` 为空或含时序策略时要求 `time_start`/`timerange`，缺少时返回 `` `time_start` in yml is required ``。实盘（`trade` 非 `--dry-run`、`hub`、`validate-config --for live`）不要求：三者都经 `entry.LiveLoadOptions`（`TimeRangeOptional`）加载，实盘档位从当前时钟起算，实盘侧所有 `cfg.TimeRange` 读取都容忍 nil；`TestLiveStartupNeedsNoTimeRange` 守卫。
 - `optimize` / `bt-opt`：`--sampler`（默认 `bayes`，`cli/opt`）、`--opt-rounds`、`--concur`、`--parallel`、`--picker`、`--each-pairs`；`bt-opt` 另有 `--review-period`、`--run-period`、`--alpha`、`--pair-picker`。
 - `web`：
   - 监听：`--host`（默认 `127.0.0.1`，Docker 下为 `0.0.0.0`）和 `--port`（默认 8000）。
