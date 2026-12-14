@@ -347,6 +347,9 @@ func (tx *memRepo) putRecord(kind recordKind, r memoryRecord, conflict recordCon
 		if conflict == insertRecord {
 			return errors.New("execution: duplicate execution record")
 		}
+		if kind == recordsCheckpoint && old.Payload == r.Payload {
+			return nil // an identical rewrite stages nothing (no history row either)
+		}
 		update(&old)
 		r = old
 	}
