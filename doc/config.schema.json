@@ -1311,1029 +1311,78 @@
               },
               "instruments": {
                 "type": "object",
-                "properties": {
-                  "funding_policy": {
-                    "type": "string",
-                    "minLength": 1
-                  },
-                  "history": {
-                    "type": "string",
-                    "minLength": 1
-                  },
-                  "hub_socket": {
-                    "type": "string",
-                    "minLength": 1
-                  },
-                  "instruments": {
-                    "type": "object",
-                    "properties": {
-                      "funding_policy": {
-                        "type": "string",
-                        "minLength": 1
-                      },
-                      "history": {
-                        "type": "string",
-                        "minLength": 1
-                      },
-                      "hub_socket": {
-                        "type": "string",
-                        "minLength": 1
-                      },
-                      "instruments": {
-                        "type": "object",
-                        "properties": {
-                          "funding_policy": {
-                            "type": "string",
-                            "minLength": 1
-                          },
-                          "history": {
-                            "type": "string",
-                            "minLength": 1
-                          },
-                          "hub_socket": {
-                            "type": "string",
-                            "minLength": 1
-                          },
-                          "instruments": {
-                            "type": "object",
-                            "properties": {
-                              "funding_policy": {
-                                "type": "string",
-                                "minLength": 1
-                              },
-                              "history": {
-                                "type": "string",
-                                "minLength": 1
-                              },
-                              "hub_socket": {
-                                "type": "string",
-                                "minLength": 1
-                              },
-                              "instruments": {
-                                "type": "object",
-                                "properties": {
-                                  "funding_policy": {
-                                    "type": "string",
-                                    "minLength": 1
-                                  },
-                                  "history": {
-                                    "type": "string",
-                                    "minLength": 1
-                                  },
-                                  "hub_socket": {
-                                    "type": "string",
-                                    "minLength": 1
-                                  },
-                                  "instruments": {
-                                    "type": "object",
-                                    "properties": {
-                                      "funding_policy": {
-                                        "type": "string",
-                                        "minLength": 1
-                                      },
-                                      "history": {
-                                        "type": "string",
-                                        "minLength": 1
-                                      },
-                                      "hub_socket": {
-                                        "type": "string",
-                                        "minLength": 1
-                                      },
-                                      "instruments": {
-                                        "type": "object",
-                                        "properties": {
-                                          "funding_policy": {
-                                            "type": "string",
-                                            "minLength": 1
-                                          },
-                                          "history": {
-                                            "type": "string",
-                                            "minLength": 1
-                                          },
-                                          "hub_socket": {
-                                            "type": "string",
-                                            "minLength": 1
-                                          },
-                                          "instruments": {
-                                            "type": "object",
-                                            "properties": {
-                                              "funding_policy": {
-                                                "type": "string",
-                                                "minLength": 1
-                                              },
-                                              "history": {
-                                                "type": "string",
-                                                "minLength": 1
-                                              },
-                                              "hub_socket": {
-                                                "type": "string",
-                                                "minLength": 1
-                                              },
-                                              "instruments": {
-                                                "type": "object",
-                                                "properties": {
-                                                  "funding_policy": {
-                                                    "type": "string",
-                                                    "minLength": 1
-                                                  },
-                                                  "history": {
-                                                    "type": "string",
-                                                    "minLength": 1
-                                                  },
-                                                  "hub_socket": {
-                                                    "type": "string",
-                                                    "minLength": 1
-                                                  },
-                                                  "instruments": {
-                                                    "type": "object",
-                                                    "properties": {
-                                                      "funding_policy": {
-                                                        "type": "string",
-                                                        "minLength": 1
-                                                      },
-                                                      "history": {
-                                                        "type": "string",
-                                                        "minLength": 1
-                                                      },
-                                                      "hub_socket": {
-                                                        "type": "string",
-                                                        "minLength": 1
-                                                      },
-                                                      "instruments": {
-                                                        "type": "object",
-                                                        "properties": {
-                                                          "funding_policy": {
-                                                            "type": "string",
-                                                            "minLength": 1
-                                                          },
-                                                          "history": {
-                                                            "type": "string",
-                                                            "minLength": 1
-                                                          },
-                                                          "hub_socket": {
-                                                            "type": "string",
-                                                            "minLength": 1
-                                                          },
-                                                          "instruments": {
-                                                            "type": "object"
-                                                          },
-                                                          "live_provider": {
-                                                            "type": "string",
-                                                            "minLength": 1
-                                                          },
-                                                          "margin_rate": {
-                                                            "type": [
-                                                              "string",
-                                                              "number"
-                                                            ],
-                                                            "description": "Nonnegative decimal; a string keeps full precision."
-                                                          },
-                                                          "max_account_margin": {
-                                                            "type": [
-                                                              "string",
-                                                              "number"
-                                                            ],
-                                                            "description": "Nonnegative decimal; a string keeps full precision."
-                                                          },
-                                                          "max_virtual_gross": {
-                                                            "type": [
-                                                              "string",
-                                                              "number"
-                                                            ],
-                                                            "description": "Nonnegative decimal; a string keeps full precision."
-                                                          },
-                                                          "mode": {
-                                                            "type": "string",
-                                                            "enum": [
-                                                              "research",
-                                                              "weights",
-                                                              "events",
-                                                              "paper",
-                                                              "live",
-                                                              "trade",
-                                                              "backtest"
-                                                            ]
-                                                          },
-                                                          "near_limit_bps": true,
-                                                          "order_mode": {
-                                                            "type": "string",
-                                                            "enum": [
-                                                              "local",
-                                                              "exchange_first"
-                                                            ]
-                                                          },
-                                                          "paper_fill_model": {
-                                                            "type": "string",
-                                                            "minLength": 1
-                                                          },
-                                                          "protection_mode": {
-                                                            "type": "string",
-                                                            "enum": [
-                                                              "software",
-                                                              "native_preferred"
-                                                            ]
-                                                          },
-                                                          "sender_lease_dir": {
-                                                            "type": "string",
-                                                            "minLength": 1
-                                                          },
-                                                          "store": {
-                                                            "type": "string",
-                                                            "minLength": 1
-                                                          },
-                                                          "strategy_gross_limit": {
-                                                            "type": [
-                                                              "string",
-                                                              "number"
-                                                            ],
-                                                            "description": "Nonnegative decimal; a string keeps full precision."
-                                                          },
-                                                          "ts_facade": {
-                                                            "description": "Removed key.",
-                                                            "not": true
-                                                          }
-                                                        },
-                                                        "additionalProperties": false
-                                                      },
-                                                      "live_provider": {
-                                                        "type": "string",
-                                                        "minLength": 1
-                                                      },
-                                                      "margin_rate": {
-                                                        "type": [
-                                                          "string",
-                                                          "number"
-                                                        ],
-                                                        "description": "Nonnegative decimal; a string keeps full precision."
-                                                      },
-                                                      "max_account_margin": {
-                                                        "type": [
-                                                          "string",
-                                                          "number"
-                                                        ],
-                                                        "description": "Nonnegative decimal; a string keeps full precision."
-                                                      },
-                                                      "max_virtual_gross": {
-                                                        "type": [
-                                                          "string",
-                                                          "number"
-                                                        ],
-                                                        "description": "Nonnegative decimal; a string keeps full precision."
-                                                      },
-                                                      "mode": {
-                                                        "type": "string",
-                                                        "enum": [
-                                                          "research",
-                                                          "weights",
-                                                          "events",
-                                                          "paper",
-                                                          "live",
-                                                          "trade",
-                                                          "backtest"
-                                                        ]
-                                                      },
-                                                      "near_limit_bps": true,
-                                                      "order_mode": {
-                                                        "type": "string",
-                                                        "enum": [
-                                                          "local",
-                                                          "exchange_first"
-                                                        ]
-                                                      },
-                                                      "paper_fill_model": {
-                                                        "type": "string",
-                                                        "minLength": 1
-                                                      },
-                                                      "protection_mode": {
-                                                        "type": "string",
-                                                        "enum": [
-                                                          "software",
-                                                          "native_preferred"
-                                                        ]
-                                                      },
-                                                      "sender_lease_dir": {
-                                                        "type": "string",
-                                                        "minLength": 1
-                                                      },
-                                                      "store": {
-                                                        "type": "string",
-                                                        "minLength": 1
-                                                      },
-                                                      "strategy_gross_limit": {
-                                                        "type": [
-                                                          "string",
-                                                          "number"
-                                                        ],
-                                                        "description": "Nonnegative decimal; a string keeps full precision."
-                                                      },
-                                                      "ts_facade": {
-                                                        "description": "Removed key.",
-                                                        "not": true
-                                                      }
-                                                    },
-                                                    "additionalProperties": false
-                                                  },
-                                                  "live_provider": {
-                                                    "type": "string",
-                                                    "minLength": 1
-                                                  },
-                                                  "margin_rate": {
-                                                    "type": [
-                                                      "string",
-                                                      "number"
-                                                    ],
-                                                    "description": "Nonnegative decimal; a string keeps full precision."
-                                                  },
-                                                  "max_account_margin": {
-                                                    "type": [
-                                                      "string",
-                                                      "number"
-                                                    ],
-                                                    "description": "Nonnegative decimal; a string keeps full precision."
-                                                  },
-                                                  "max_virtual_gross": {
-                                                    "type": [
-                                                      "string",
-                                                      "number"
-                                                    ],
-                                                    "description": "Nonnegative decimal; a string keeps full precision."
-                                                  },
-                                                  "mode": {
-                                                    "type": "string",
-                                                    "enum": [
-                                                      "research",
-                                                      "weights",
-                                                      "events",
-                                                      "paper",
-                                                      "live",
-                                                      "trade",
-                                                      "backtest"
-                                                    ]
-                                                  },
-                                                  "near_limit_bps": true,
-                                                  "order_mode": {
-                                                    "type": "string",
-                                                    "enum": [
-                                                      "local",
-                                                      "exchange_first"
-                                                    ]
-                                                  },
-                                                  "paper_fill_model": {
-                                                    "type": "string",
-                                                    "minLength": 1
-                                                  },
-                                                  "protection_mode": {
-                                                    "type": "string",
-                                                    "enum": [
-                                                      "software",
-                                                      "native_preferred"
-                                                    ]
-                                                  },
-                                                  "sender_lease_dir": {
-                                                    "type": "string",
-                                                    "minLength": 1
-                                                  },
-                                                  "store": {
-                                                    "type": "string",
-                                                    "minLength": 1
-                                                  },
-                                                  "strategy_gross_limit": {
-                                                    "type": [
-                                                      "string",
-                                                      "number"
-                                                    ],
-                                                    "description": "Nonnegative decimal; a string keeps full precision."
-                                                  },
-                                                  "ts_facade": {
-                                                    "description": "Removed key.",
-                                                    "not": true
-                                                  }
-                                                },
-                                                "additionalProperties": false
-                                              },
-                                              "live_provider": {
-                                                "type": "string",
-                                                "minLength": 1
-                                              },
-                                              "margin_rate": {
-                                                "type": [
-                                                  "string",
-                                                  "number"
-                                                ],
-                                                "description": "Nonnegative decimal; a string keeps full precision."
-                                              },
-                                              "max_account_margin": {
-                                                "type": [
-                                                  "string",
-                                                  "number"
-                                                ],
-                                                "description": "Nonnegative decimal; a string keeps full precision."
-                                              },
-                                              "max_virtual_gross": {
-                                                "type": [
-                                                  "string",
-                                                  "number"
-                                                ],
-                                                "description": "Nonnegative decimal; a string keeps full precision."
-                                              },
-                                              "mode": {
-                                                "type": "string",
-                                                "enum": [
-                                                  "research",
-                                                  "weights",
-                                                  "events",
-                                                  "paper",
-                                                  "live",
-                                                  "trade",
-                                                  "backtest"
-                                                ]
-                                              },
-                                              "near_limit_bps": true,
-                                              "order_mode": {
-                                                "type": "string",
-                                                "enum": [
-                                                  "local",
-                                                  "exchange_first"
-                                                ]
-                                              },
-                                              "paper_fill_model": {
-                                                "type": "string",
-                                                "minLength": 1
-                                              },
-                                              "protection_mode": {
-                                                "type": "string",
-                                                "enum": [
-                                                  "software",
-                                                  "native_preferred"
-                                                ]
-                                              },
-                                              "sender_lease_dir": {
-                                                "type": "string",
-                                                "minLength": 1
-                                              },
-                                              "store": {
-                                                "type": "string",
-                                                "minLength": 1
-                                              },
-                                              "strategy_gross_limit": {
-                                                "type": [
-                                                  "string",
-                                                  "number"
-                                                ],
-                                                "description": "Nonnegative decimal; a string keeps full precision."
-                                              },
-                                              "ts_facade": {
-                                                "description": "Removed key.",
-                                                "not": true
-                                              }
-                                            },
-                                            "additionalProperties": false
-                                          },
-                                          "live_provider": {
-                                            "type": "string",
-                                            "minLength": 1
-                                          },
-                                          "margin_rate": {
-                                            "type": [
-                                              "string",
-                                              "number"
-                                            ],
-                                            "description": "Nonnegative decimal; a string keeps full precision."
-                                          },
-                                          "max_account_margin": {
-                                            "type": [
-                                              "string",
-                                              "number"
-                                            ],
-                                            "description": "Nonnegative decimal; a string keeps full precision."
-                                          },
-                                          "max_virtual_gross": {
-                                            "type": [
-                                              "string",
-                                              "number"
-                                            ],
-                                            "description": "Nonnegative decimal; a string keeps full precision."
-                                          },
-                                          "mode": {
-                                            "type": "string",
-                                            "enum": [
-                                              "research",
-                                              "weights",
-                                              "events",
-                                              "paper",
-                                              "live",
-                                              "trade",
-                                              "backtest"
-                                            ]
-                                          },
-                                          "near_limit_bps": true,
-                                          "order_mode": {
-                                            "type": "string",
-                                            "enum": [
-                                              "local",
-                                              "exchange_first"
-                                            ]
-                                          },
-                                          "paper_fill_model": {
-                                            "type": "string",
-                                            "minLength": 1
-                                          },
-                                          "protection_mode": {
-                                            "type": "string",
-                                            "enum": [
-                                              "software",
-                                              "native_preferred"
-                                            ]
-                                          },
-                                          "sender_lease_dir": {
-                                            "type": "string",
-                                            "minLength": 1
-                                          },
-                                          "store": {
-                                            "type": "string",
-                                            "minLength": 1
-                                          },
-                                          "strategy_gross_limit": {
-                                            "type": [
-                                              "string",
-                                              "number"
-                                            ],
-                                            "description": "Nonnegative decimal; a string keeps full precision."
-                                          },
-                                          "ts_facade": {
-                                            "description": "Removed key.",
-                                            "not": true
-                                          }
-                                        },
-                                        "additionalProperties": false
-                                      },
-                                      "live_provider": {
-                                        "type": "string",
-                                        "minLength": 1
-                                      },
-                                      "margin_rate": {
-                                        "type": [
-                                          "string",
-                                          "number"
-                                        ],
-                                        "description": "Nonnegative decimal; a string keeps full precision."
-                                      },
-                                      "max_account_margin": {
-                                        "type": [
-                                          "string",
-                                          "number"
-                                        ],
-                                        "description": "Nonnegative decimal; a string keeps full precision."
-                                      },
-                                      "max_virtual_gross": {
-                                        "type": [
-                                          "string",
-                                          "number"
-                                        ],
-                                        "description": "Nonnegative decimal; a string keeps full precision."
-                                      },
-                                      "mode": {
-                                        "type": "string",
-                                        "enum": [
-                                          "research",
-                                          "weights",
-                                          "events",
-                                          "paper",
-                                          "live",
-                                          "trade",
-                                          "backtest"
-                                        ]
-                                      },
-                                      "near_limit_bps": true,
-                                      "order_mode": {
-                                        "type": "string",
-                                        "enum": [
-                                          "local",
-                                          "exchange_first"
-                                        ]
-                                      },
-                                      "paper_fill_model": {
-                                        "type": "string",
-                                        "minLength": 1
-                                      },
-                                      "protection_mode": {
-                                        "type": "string",
-                                        "enum": [
-                                          "software",
-                                          "native_preferred"
-                                        ]
-                                      },
-                                      "sender_lease_dir": {
-                                        "type": "string",
-                                        "minLength": 1
-                                      },
-                                      "store": {
-                                        "type": "string",
-                                        "minLength": 1
-                                      },
-                                      "strategy_gross_limit": {
-                                        "type": [
-                                          "string",
-                                          "number"
-                                        ],
-                                        "description": "Nonnegative decimal; a string keeps full precision."
-                                      },
-                                      "ts_facade": {
-                                        "description": "Removed key.",
-                                        "not": true
-                                      }
-                                    },
-                                    "additionalProperties": false
-                                  },
-                                  "live_provider": {
-                                    "type": "string",
-                                    "minLength": 1
-                                  },
-                                  "margin_rate": {
-                                    "type": [
-                                      "string",
-                                      "number"
-                                    ],
-                                    "description": "Nonnegative decimal; a string keeps full precision."
-                                  },
-                                  "max_account_margin": {
-                                    "type": [
-                                      "string",
-                                      "number"
-                                    ],
-                                    "description": "Nonnegative decimal; a string keeps full precision."
-                                  },
-                                  "max_virtual_gross": {
-                                    "type": [
-                                      "string",
-                                      "number"
-                                    ],
-                                    "description": "Nonnegative decimal; a string keeps full precision."
-                                  },
-                                  "mode": {
-                                    "type": "string",
-                                    "enum": [
-                                      "research",
-                                      "weights",
-                                      "events",
-                                      "paper",
-                                      "live",
-                                      "trade",
-                                      "backtest"
-                                    ]
-                                  },
-                                  "near_limit_bps": true,
-                                  "order_mode": {
-                                    "type": "string",
-                                    "enum": [
-                                      "local",
-                                      "exchange_first"
-                                    ]
-                                  },
-                                  "paper_fill_model": {
-                                    "type": "string",
-                                    "minLength": 1
-                                  },
-                                  "protection_mode": {
-                                    "type": "string",
-                                    "enum": [
-                                      "software",
-                                      "native_preferred"
-                                    ]
-                                  },
-                                  "sender_lease_dir": {
-                                    "type": "string",
-                                    "minLength": 1
-                                  },
-                                  "store": {
-                                    "type": "string",
-                                    "minLength": 1
-                                  },
-                                  "strategy_gross_limit": {
-                                    "type": [
-                                      "string",
-                                      "number"
-                                    ],
-                                    "description": "Nonnegative decimal; a string keeps full precision."
-                                  },
-                                  "ts_facade": {
-                                    "description": "Removed key.",
-                                    "not": true
-                                  }
-                                },
-                                "additionalProperties": false
-                              },
-                              "live_provider": {
-                                "type": "string",
-                                "minLength": 1
-                              },
-                              "margin_rate": {
-                                "type": [
-                                  "string",
-                                  "number"
-                                ],
-                                "description": "Nonnegative decimal; a string keeps full precision."
-                              },
-                              "max_account_margin": {
-                                "type": [
-                                  "string",
-                                  "number"
-                                ],
-                                "description": "Nonnegative decimal; a string keeps full precision."
-                              },
-                              "max_virtual_gross": {
-                                "type": [
-                                  "string",
-                                  "number"
-                                ],
-                                "description": "Nonnegative decimal; a string keeps full precision."
-                              },
-                              "mode": {
-                                "type": "string",
-                                "enum": [
-                                  "research",
-                                  "weights",
-                                  "events",
-                                  "paper",
-                                  "live",
-                                  "trade",
-                                  "backtest"
-                                ]
-                              },
-                              "near_limit_bps": true,
-                              "order_mode": {
-                                "type": "string",
-                                "enum": [
-                                  "local",
-                                  "exchange_first"
-                                ]
-                              },
-                              "paper_fill_model": {
-                                "type": "string",
-                                "minLength": 1
-                              },
-                              "protection_mode": {
-                                "type": "string",
-                                "enum": [
-                                  "software",
-                                  "native_preferred"
-                                ]
-                              },
-                              "sender_lease_dir": {
-                                "type": "string",
-                                "minLength": 1
-                              },
-                              "store": {
-                                "type": "string",
-                                "minLength": 1
-                              },
-                              "strategy_gross_limit": {
-                                "type": [
-                                  "string",
-                                  "number"
-                                ],
-                                "description": "Nonnegative decimal; a string keeps full precision."
-                              },
-                              "ts_facade": {
-                                "description": "Removed key.",
-                                "not": true
-                              }
-                            },
-                            "additionalProperties": false
-                          },
-                          "live_provider": {
-                            "type": "string",
-                            "minLength": 1
-                          },
-                          "margin_rate": {
-                            "type": [
-                              "string",
-                              "number"
-                            ],
-                            "description": "Nonnegative decimal; a string keeps full precision."
-                          },
-                          "max_account_margin": {
-                            "type": [
-                              "string",
-                              "number"
-                            ],
-                            "description": "Nonnegative decimal; a string keeps full precision."
-                          },
-                          "max_virtual_gross": {
-                            "type": [
-                              "string",
-                              "number"
-                            ],
-                            "description": "Nonnegative decimal; a string keeps full precision."
-                          },
-                          "mode": {
-                            "type": "string",
-                            "enum": [
-                              "research",
-                              "weights",
-                              "events",
-                              "paper",
-                              "live",
-                              "trade",
-                              "backtest"
-                            ]
-                          },
-                          "near_limit_bps": true,
-                          "order_mode": {
-                            "type": "string",
-                            "enum": [
-                              "local",
-                              "exchange_first"
-                            ]
-                          },
-                          "paper_fill_model": {
-                            "type": "string",
-                            "minLength": 1
-                          },
-                          "protection_mode": {
-                            "type": "string",
-                            "enum": [
-                              "software",
-                              "native_preferred"
-                            ]
-                          },
-                          "sender_lease_dir": {
-                            "type": "string",
-                            "minLength": 1
-                          },
-                          "store": {
-                            "type": "string",
-                            "minLength": 1
-                          },
-                          "strategy_gross_limit": {
-                            "type": [
-                              "string",
-                              "number"
-                            ],
-                            "description": "Nonnegative decimal; a string keeps full precision."
-                          },
-                          "ts_facade": {
-                            "description": "Removed key.",
-                            "not": true
-                          }
-                        },
-                        "additionalProperties": false
-                      },
-                      "live_provider": {
-                        "type": "string",
-                        "minLength": 1
-                      },
-                      "margin_rate": {
-                        "type": [
-                          "string",
-                          "number"
-                        ],
-                        "description": "Nonnegative decimal; a string keeps full precision."
-                      },
-                      "max_account_margin": {
-                        "type": [
-                          "string",
-                          "number"
-                        ],
-                        "description": "Nonnegative decimal; a string keeps full precision."
-                      },
-                      "max_virtual_gross": {
-                        "type": [
-                          "string",
-                          "number"
-                        ],
-                        "description": "Nonnegative decimal; a string keeps full precision."
-                      },
-                      "mode": {
-                        "type": "string",
-                        "enum": [
-                          "research",
-                          "weights",
-                          "events",
-                          "paper",
-                          "live",
-                          "trade",
-                          "backtest"
-                        ]
-                      },
-                      "near_limit_bps": true,
-                      "order_mode": {
-                        "type": "string",
-                        "enum": [
-                          "local",
-                          "exchange_first"
-                        ]
-                      },
-                      "paper_fill_model": {
-                        "type": "string",
-                        "minLength": 1
-                      },
-                      "protection_mode": {
-                        "type": "string",
-                        "enum": [
-                          "software",
-                          "native_preferred"
-                        ]
-                      },
-                      "sender_lease_dir": {
-                        "type": "string",
-                        "minLength": 1
-                      },
-                      "store": {
-                        "type": "string",
-                        "minLength": 1
-                      },
-                      "strategy_gross_limit": {
-                        "type": [
-                          "string",
-                          "number"
-                        ],
-                        "description": "Nonnegative decimal; a string keeps full precision."
-                      },
-                      "ts_facade": {
-                        "description": "Removed key.",
-                        "not": true
-                      }
+                "additionalProperties": {
+                  "type": "object",
+                  "properties": {
+                    "bond": {
+                      "type": "object"
                     },
-                    "additionalProperties": false
+                    "calendar": true,
+                    "contract_size": {
+                      "type": [
+                        "string",
+                        "number"
+                      ],
+                      "description": "Nonnegative decimal; a string keeps full precision."
+                    },
+                    "expiry_ms": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "id": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "min_notional": {
+                      "type": [
+                        "string",
+                        "number"
+                      ],
+                      "description": "Nonnegative decimal; a string keeps full precision."
+                    },
+                    "min_steps": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "money_scale": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "option": {
+                      "type": "object"
+                    },
+                    "price_tick": {
+                      "type": [
+                        "string",
+                        "number"
+                      ],
+                      "description": "Nonnegative decimal; a string keeps full precision."
+                    },
+                    "quantity_step": {
+                      "type": [
+                        "string",
+                        "number"
+                      ],
+                      "description": "Nonnegative decimal; a string keeps full precision."
+                    },
+                    "settlement_currency": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "valuation": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "version": {
+                      "type": "string",
+                      "minLength": 1
+                    }
                   },
-                  "live_provider": {
-                    "type": "string",
-                    "minLength": 1
-                  },
-                  "margin_rate": {
-                    "type": [
-                      "string",
-                      "number"
-                    ],
-                    "description": "Nonnegative decimal; a string keeps full precision."
-                  },
-                  "max_account_margin": {
-                    "type": [
-                      "string",
-                      "number"
-                    ],
-                    "description": "Nonnegative decimal; a string keeps full precision."
-                  },
-                  "max_virtual_gross": {
-                    "type": [
-                      "string",
-                      "number"
-                    ],
-                    "description": "Nonnegative decimal; a string keeps full precision."
-                  },
-                  "mode": {
-                    "type": "string",
-                    "enum": [
-                      "research",
-                      "weights",
-                      "events",
-                      "paper",
-                      "live",
-                      "trade",
-                      "backtest"
-                    ]
-                  },
-                  "near_limit_bps": true,
-                  "order_mode": {
-                    "type": "string",
-                    "enum": [
-                      "local",
-                      "exchange_first"
-                    ]
-                  },
-                  "paper_fill_model": {
-                    "type": "string",
-                    "minLength": 1
-                  },
-                  "protection_mode": {
-                    "type": "string",
-                    "enum": [
-                      "software",
-                      "native_preferred"
-                    ]
-                  },
-                  "sender_lease_dir": {
-                    "type": "string",
-                    "minLength": 1
-                  },
-                  "store": {
-                    "type": "string",
-                    "minLength": 1
-                  },
-                  "strategy_gross_limit": {
-                    "type": [
-                      "string",
-                      "number"
-                    ],
-                    "description": "Nonnegative decimal; a string keeps full precision."
-                  },
-                  "ts_facade": {
-                    "description": "Removed key.",
-                    "not": true
-                  }
+                  "additionalProperties": false
                 },
-                "additionalProperties": false
+                "propertyNames": {
+                  "pattern": "^[1-9][0-9]*$"
+                }
               },
               "live_provider": {
                 "type": "string",
@@ -2427,7 +1476,79 @@
           "minLength": 1
         },
         "instruments": {
-          "type": "object"
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "bond": {
+                "type": "object"
+              },
+              "calendar": true,
+              "contract_size": {
+                "type": [
+                  "string",
+                  "number"
+                ],
+                "description": "Nonnegative decimal; a string keeps full precision."
+              },
+              "expiry_ms": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "min_notional": {
+                "type": [
+                  "string",
+                  "number"
+                ],
+                "description": "Nonnegative decimal; a string keeps full precision."
+              },
+              "min_steps": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "money_scale": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "option": {
+                "type": "object"
+              },
+              "price_tick": {
+                "type": [
+                  "string",
+                  "number"
+                ],
+                "description": "Nonnegative decimal; a string keeps full precision."
+              },
+              "quantity_step": {
+                "type": [
+                  "string",
+                  "number"
+                ],
+                "description": "Nonnegative decimal; a string keeps full precision."
+              },
+              "settlement_currency": {
+                "type": "string",
+                "minLength": 1
+              },
+              "valuation": {
+                "type": "string",
+                "minLength": 1
+              },
+              "version": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "additionalProperties": false
+          },
+          "propertyNames": {
+            "pattern": "^[1-9][0-9]*$"
+          }
         },
         "live_provider": {
           "type": "string",

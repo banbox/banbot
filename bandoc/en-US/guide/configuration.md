@@ -1084,6 +1084,7 @@ The tables below are generated from the configuration struct tags (`config/types
 | `data` | `namespace`, `page_rows`, `prefetch_rows`, `prefetch_concurrency`, `page_bytes`, `archive`, `max_records`, `pit_policy` |
 | `execution` | `ts_facade`, `mode`, `store`, `history`, `sender_lease_dir`, `hub_socket`, `live_provider`, `funding_policy`, `protection_mode`, `order_mode`, `near_limit_bps`, `paper_fill_model`, `instruments`, `margin_rate`, `max_account_margin`, `max_virtual_gross`, `strategy_gross_limit`, `accounts` |
 | `account` | `ts_facade`, `mode`, `store`, `history`, `sender_lease_dir`, `hub_socket`, `live_provider`, `funding_policy`, `protection_mode`, `order_mode`, `near_limit_bps`, `paper_fill_model`, `instruments`, `margin_rate`, `max_account_margin`, `max_virtual_gross`, `strategy_gross_limit` |
+| `instrument` | `id`, `version`, `valuation`, `option`, `bond`, `settlement_currency`, `quantity_step`, `contract_size`, `price_tick`, `money_scale`, `min_steps`, `min_notional`, `expiry_ms`, `calendar` |
 | `factor` | `archive`, `chunks`, `snapshot`, `combo`, `portfolio`, `decision`, `research`, `manifest`, `prices`, `funding_source`, `initial_nav`, `max_records`, `definition`, `expressions`, `option_expiry_source`, `terminal_settlement_source`, `pit_min_universe_ratio`, `pit_delist_penalty_bps`, `universe`, `rolling_universe` |
 | `expressions` | `schema_version`, `timeframe`, `bindings`, `params`, `lets`, `outputs`, `combine` |
 | `binding` | `source`, `timeframe`, `sampling`, `max_age_ms` |
