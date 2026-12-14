@@ -469,6 +469,7 @@ func fvStartRoll(t *testing.T, w *fvWorld, rt *fvRuntime, open bool) *fvRoll {
 		r.bar("2030-03-06 10:00", 5000, nil)
 		r.bar("2030-03-06 13:00", 5000, nil)
 	}
+	fvSettleRollJob(t, rt)
 	return r
 }
 
@@ -618,6 +619,7 @@ func fvRestart(t *testing.T, w *fvWorld, rt *fvRuntime, through, next string) (*
 	rt.Stop()
 	nrt := w.start()
 	t.Cleanup(nrt.Stop)
+	fvSettleRollJob(t, nrt)
 	r := &fvRoll{w: w, rt: nrt, fut: w.venues["fv-cnfut"]}
 	history := []scnBar{{At: "2030-03-04 13:00", C: 4990}, {At: "2030-03-04 14:00", C: 4995}}
 	n := 2

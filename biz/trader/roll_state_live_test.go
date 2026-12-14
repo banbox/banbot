@@ -128,7 +128,11 @@ func TestLiveRollLimitLockDefersWithoutSending(t *testing.T) {
 	fvLiveRoll(rt).Quote = ctl.quote
 	ctl.locked.Store(true)
 	r.bar("2030-03-06 10:00", 5100, nil)
-	time.Sleep(200 * time.Millisecond)
+	// a close sent in spite of the lock is a command frozen in the journal inside the bar; draining the sender
+	// proves that none exists (a fixed pause only proved that none had arrived yet)
+	if !rt.account(fvAccFut).mgr.FlushSends(30 * time.Second) {
+		t.Fatalf("the sender did not drain")
+	}
 	if n := fvSellsOf(r.fut, "ag2404"); n != 0 {
 		t.Fatalf("a locked old leg reached the venue: %d sells", n)
 	}
@@ -137,10 +141,11 @@ func TestLiveRollLimitLockDefersWithoutSending(t *testing.T) {
 	}
 	ctl.locked.Store(false)
 	r.bar("2030-03-06 13:00", 5100, nil)
-	if r.fut.position("ag2404") != 0 || r.fut.position("ag2405") != 2 {
-		t.Logf("refusals: %v", r.fut.refusals)
-		t.Fatalf("both legs must be done within the bar that closed: ag2404=%v ag2405=%v", r.fut.position("ag2404"), r.fut.position("ag2405"))
-	}
+	// the entry of the new leg is frozen inside the bar but sent by the account's sender afterwards: wait for the
+	// state the roll ends in
+	fvEventually(t, "both legs done within the bar that closed", func() bool {
+		return r.fut.position("ag2404") == 0 && r.fut.position("ag2405") == 2
+	})
 	got := rollSeq(fvEvents(rt))
 	t.Logf("events: %v", got)
 }
