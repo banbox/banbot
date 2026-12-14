@@ -58,7 +58,7 @@ func eventClockConfig(t *testing.T, rows []fstore.VersionRecord) Config {
 		t.Fatal(err)
 	}
 	c.Chunks = []finput.Chunk{{Path: path, From: 90, To: 330}}
-	c.Files = fsroot.Unconfined()
+	c.Files = fsroot.UnconfinedGrant()
 	return c
 }
 

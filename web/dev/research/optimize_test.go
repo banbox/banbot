@@ -26,6 +26,7 @@ import (
 	"github.com/banbox/banbot/opt"
 	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banbot/strat"
+	"github.com/banbox/banbot/strat/engine"
 	"github.com/gofiber/fiber/v2"
 )
 
@@ -44,7 +45,7 @@ run_policy:
 
 func optimizeTestServer(t *testing.T) (*Handlers, *fiber.App) {
 	t.Helper()
-	strat.RegisterStrategy("wp2_test_strategy", func(pol *config.RunPolicyConfig) *strat.TradeStrat {
+	engine.ReplaceStrategy("wp2_test_strategy", func(pol *config.RunPolicyConfig) *strat.TradeStrat {
 		pol.DefInt("lookback", 3, core.PUniform(1, 8))
 		return &strat.TradeStrat{}
 	})

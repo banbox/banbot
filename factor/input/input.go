@@ -6,10 +6,12 @@ import (
 	"errors"
 	"io"
 	"math"
+	"os"
 	"sort"
 
 	fcore "github.com/banbox/banbot/factor/core"
 	fstore "github.com/banbox/banbot/factor/store"
+	"github.com/banbox/banbot/internal/fsroot"
 )
 
 // HistoricalBatch groups observations by their effective visibility time.
@@ -19,6 +21,29 @@ import (
 type Chunk struct {
 	Path     string
 	From, To int64
+	// Files is the root the archive is opened through; the runner sets it from Config.Files, so that opening
+	// refuses a path that leaves the data directory even if a link was swapped in after the check. The zero
+	// Grant (code of this module reading a file it chose itself) opens the path directly.
+	Files fsroot.Grant `json:"-" mapstructure:"-"`
+}
+
+// OpenChunk opens the archive file of the chunk. These are functions, not methods, so that the Chunk values of a
+// run configuration expose no file operation to strategy code.
+func OpenChunk(c Chunk) (*os.File, error) {
+	if root := fsroot.RootOf(c.Files); root != nil {
+		return root.Open(c.Path)
+	}
+	return os.Open(c.Path)
+}
+
+// OpenChunkStore loads the archive of the chunk as a version store.
+func OpenChunkStore(c Chunk, maxRecords int) (*fstore.VersionStore, error) {
+	file, err := OpenChunk(c)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	return fstore.ReadVersionStore(file, maxRecords)
 }
 
 // Rules is the part of a run's configuration that decides which stored records an input delivers and when.
@@ -144,7 +169,7 @@ func OpenArchiveInput(ctx context.Context, c Rules, chunk Chunk) (HistoricalInpu
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	store, err := fstore.OpenVersionStore(chunk.Path, c.MaxRecords)
+	store, err := OpenChunkStore(chunk, c.MaxRecords)
 	if err != nil {
 		return nil, err
 	}

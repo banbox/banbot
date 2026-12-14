@@ -49,7 +49,7 @@ func seedArchiveRollingUniverse(c Config, chunk finput.Chunk, rolling *finputs.R
 	if rolling == nil || c.HistoricalInput != nil || chunk.Path == "" {
 		return nil
 	}
-	store, err := fstore.OpenVersionStore(chunk.Path, c.MaxRecords)
+	store, err := finput.OpenChunkStore(chunk, c.MaxRecords)
 	if err != nil {
 		return err
 	}

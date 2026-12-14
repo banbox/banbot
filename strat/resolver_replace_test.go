@@ -18,7 +18,7 @@ func TestReRegisteringResolverAndFactoryIsAtomic(t *testing.T) {
 	}}
 	fac := func(*config.RunPolicyConfig) *TradeStrat { return nil }
 	RegisterStrategyResolver(strathooks.Mint(), prefix, res)
-	RegisterStrategy("replace_atomic_test", fac)
+	ReplaceStrategy(strathooks.Mint(), "replace_atomic_test", fac)
 	t.Cleanup(func() {
 		_ = stratResolvers.Unregister(prefix)
 		deleteStratFactory("replace_atomic_test")
@@ -31,7 +31,7 @@ func TestReRegisteringResolverAndFactoryIsAtomic(t *testing.T) {
 			defer wg.Done()
 			for !stop.Load() {
 				RegisterStrategyResolver(strathooks.Mint(), prefix, res)
-				RegisterStrategy("replace_atomic_test", fac)
+				ReplaceStrategy(strathooks.Mint(), "replace_atomic_test", fac)
 			}
 		}()
 	}

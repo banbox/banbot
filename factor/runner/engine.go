@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"sort"
 
 	"github.com/banbox/banbot/core"
@@ -282,7 +281,7 @@ func (rt *replayRun) buildEngine(ctx context.Context) (err error) {
 		if rt.c.HistoricalInput != nil {
 			break
 		}
-		f, err := os.Open(chunk.Path)
+		f, err := finput.OpenChunk(chunk)
 		if err != nil {
 			return err
 		}

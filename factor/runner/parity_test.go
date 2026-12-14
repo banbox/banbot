@@ -66,7 +66,7 @@ func TestArchiveDecisionDelayMatchesLiveVisibilityAndRejectsFutureRevision(t *te
 		t.Fatal(err)
 	}
 	c.Chunks = []finput.Chunk{{Path: path, From: grid, To: grid + 4}}
-	c.Files = fsroot.Unconfined()
+	c.Files = fsroot.UnconfinedGrant()
 	o := &parityOutput{Capture: Capture{Targets: map[int64]map[int32]float64{}}}
 	r, err := Run(context.Background(), c, nil, o)
 	if err != nil {

@@ -3,6 +3,7 @@ package runner
 import (
 	"errors"
 	"fmt"
+	"github.com/banbox/banbot/internal/fsroot"
 	"slices"
 )
 
@@ -16,19 +17,21 @@ func (c *Config) confineFiles() error {
 	if len(c.Chunks) == 0 && c.ArtifactPath == "" {
 		return nil
 	}
-	if c.Files == nil {
+	root := fsroot.RootOf(c.Files)
+	if root == nil {
 		return errors.New("runner: the configuration names files (archive chunks or an artifact path) but has no data directory root; the host must set Config.Files")
 	}
 	c.Chunks = slices.Clone(c.Chunks)
 	for i := range c.Chunks {
-		path, err := c.Files.Resolve(c.Chunks[i].Path)
+		path, err := root.Resolve(c.Chunks[i].Path)
 		if err != nil {
 			return fmt.Errorf("runner: chunk %d: %w", i, err)
 		}
 		c.Chunks[i].Path = path
+		c.Chunks[i].Files = c.Files
 	}
 	if c.ArtifactPath != "" {
-		path, err := c.Files.Resolve(c.ArtifactPath)
+		path, err := root.Resolve(c.ArtifactPath)
 		if err != nil {
 			return fmt.Errorf("runner: artifact path: %w", err)
 		}

@@ -78,7 +78,7 @@ func TestFactorComponentClonesNestedConfigAndBorrowsHandles(t *testing.T) {
 				Reference: []int32{3, 1, 3}, Investable: []int32{2, 1, 2}, Tracked: []int32{},
 			}},
 			Chunks:          []finput.Chunk{{Path: "original"}},
-			Files:           fsroot.Unconfined(),
+			Files:           fsroot.UnconfinedGrant(),
 			HistoricalInput: &factorOwnedInput{},
 		},
 		OutputConfig: runner.OutputConfig{

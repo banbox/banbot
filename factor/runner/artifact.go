@@ -1,6 +1,8 @@
 package runner
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"github.com/banbox/banbot/internal/fsroot"
@@ -49,24 +51,30 @@ func (o *JSONOutput) RunFinished(artifact RunArtifact) error {
 	}{"run-completed", artifact})
 }
 
-// WriteRunArtifact publishes only a fully written/synced versioned JSON file. The path is confined to files (see
-// Config.Files): a nil root, `..`, an absolute path or a symbolic link leading outside it is rejected.
-func WriteRunArtifact(files *fsroot.Root, path string, artifact RunArtifact) (err error) {
+// WriteRunArtifact publishes only a fully written/synced versioned JSON file. Every file operation runs through
+// files (see Config.Files), which holds the data directory open: a nil root, `..`, an absolute path outside it or a
+// symbolic link leading out of it is rejected, also when the link appears after the path was first checked.
+func WriteRunArtifact(grant fsroot.Grant, path string, artifact RunArtifact) (err error) {
+	files := fsroot.RootOf(grant)
 	if files == nil {
 		return errors.New("runner: writing a run artifact needs the data directory root of the host")
 	}
 	if path, err = files.Resolve(path); err != nil {
 		return err
 	}
-	if err = os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+	if err = files.MkdirAll(filepath.Dir(path), 0755); err != nil {
 		return err
 	}
-	file, err := os.CreateTemp(filepath.Dir(path), ".run-*.json")
+	var suffix [8]byte
+	if _, err = rand.Read(suffix[:]); err != nil {
+		return err
+	}
+	tmp := filepath.Join(filepath.Dir(path), ".run-"+hex.EncodeToString(suffix[:])+".json")
+	file, err := files.OpenFile(tmp, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return err
 	}
-	tmp := file.Name()
-	defer func() { _ = file.Close(); _ = os.Remove(tmp) }()
+	defer func() { _ = file.Close(); _ = files.Remove(tmp) }()
 	if err = json.NewEncoder(file).Encode(artifact); err != nil {
 		return err
 	}
@@ -76,5 +84,5 @@ func WriteRunArtifact(files *fsroot.Root, path string, artifact RunArtifact) (er
 	if err = file.Close(); err != nil {
 		return err
 	}
-	return os.Rename(tmp, path)
+	return files.Rename(tmp, path)
 }

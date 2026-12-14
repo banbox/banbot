@@ -48,7 +48,7 @@ func TestReplayReportsMissingAndStaleStreamsWithoutAdmittingPartialFrames(t *tes
 		t.Fatal(err)
 	}
 	c.Chunks = []finput.Chunk{{Path: path, From: hour, To: 4*hour + 2}}
-	c.Files = fsroot.Unconfined()
+	c.Files = fsroot.UnconfinedGrant()
 	result, err := Run(context.Background(), c, nil, nil)
 	if err != nil {
 		t.Fatal(err)

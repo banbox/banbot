@@ -4623,7 +4623,190 @@
     },
     {
       "import_path": "github.com/banbox/banbot/strat",
-      "mode": "package",
+      "mode": "symbols",
+      "names": [
+        "AccountBridge",
+        "AccountMetrics",
+        "AddStratGroup",
+        "Amount",
+        "BarHistory",
+        "BarPriority",
+        "Bars",
+        "BatchMap",
+        "BatchRebalanceAction",
+        "BatchRebalanceActionKind",
+        "BatchRebalanceOpts",
+        "BatchRebalanceResult",
+        "BondFacts",
+        "BondView",
+        "Both",
+        "CalcDDExitRate",
+        "CalcDrawDownExitRate",
+        "ClientID",
+        "CommandID",
+        "Cost",
+        "DataEvent",
+        "DataFields",
+        "DataHandlers",
+        "DataHub",
+        "DataRole",
+        "DataRoleCustom",
+        "DataRoleDepth",
+        "DataRoleDerived",
+        "DataRoleInfo",
+        "DataRoleLive",
+        "DataRoleMain",
+        "DataRoleTrades",
+        "DataSub",
+        "DefaultBatchATRPeriod",
+        "DefaultBatchDriftThreshold",
+        "DefaultBatchRebalanceTag",
+        "DefaultDataHubCache",
+        "DerivedConsumer",
+        "DerivedRegistration",
+        "DerivedRegistry",
+        "DerivedSubscription",
+        "EnterReq",
+        "EnterTag",
+        "EntryProbe",
+        "EntryVerdict",
+        "EnvKey",
+        "EnvSid",
+        "Event",
+        "EventKind",
+        "EvtContractRoll",
+        "EvtCorpAction",
+        "EvtDayRoll",
+        "EvtOrderRejected",
+        "EvtResume",
+        "EvtRollClose",
+        "EvtSessionClose",
+        "EvtSessionOpen",
+        "EvtSuspend",
+        "ExecState",
+        "ExecutionSnapshot",
+        "ExitReq",
+        "Exposure",
+        "FailOpenBadDirtOrLimit",
+        "FailOpenBadStopLoss",
+        "FailOpenBadTakeProfit",
+        "FailOpenBarTooLate",
+        "FailOpenCostTooLess",
+        "FailOpenNanNum",
+        "FailOpenNoEntry",
+        "FailOpenNumLimit",
+        "FailOpenNumLimitPol",
+        "FilledOnly",
+        "FinKey",
+        "FinStore",
+        "FinSub",
+        "FinView",
+        "FnOdChange",
+        "FnOnData",
+        "FnOnPostApi",
+        "Force",
+        "FuncAccountMetrics",
+        "FuncMakeStrat",
+        "FuncProcessOrders",
+        "GetStrategyFactory",
+        "Handlers",
+        "Host",
+        "Info",
+        "InlineDerivedCache",
+        "InverseVolWeights",
+        "IsFinSub",
+        "JobEnv",
+        "JobFacts",
+        "JobFeeds",
+        "JobKey",
+        "JobOrders",
+        "JobWallet",
+        "Key",
+        "Legs",
+        "Leverage",
+        "Limit",
+        "Local",
+        "Long",
+        "NewDataSub",
+        "NewDeriveSub",
+        "NewRefKlineSub",
+        "Notional",
+        "OCO",
+        "OdChgEnter",
+        "OdChgEnterFill",
+        "OdChgExit",
+        "OdChgExitFill",
+        "OdChgNew",
+        "OdChgOrderChanged",
+        "OnSide",
+        "Opt",
+        "OptionFacts",
+        "OrderEventTime",
+        "OrderID",
+        "OrderType",
+        "PickTimeFrameFunc",
+        "PlanJob",
+        "PositionSide",
+        "Quiet",
+        "Rate",
+        "RebalanceActionClose",
+        "RebalanceActionOpen",
+        "RebalanceActionReduce",
+        "RebalanceActionScaleIn",
+        "RebalanceBatchWeights",
+        "Refine",
+        "RefineRange",
+        "RefineSplit",
+        "RefineTo",
+        "RegisterStrategy",
+        "RejectFXUnavailable",
+        "RejectInsufficientFunds",
+        "RejectRoundsToZero",
+        "RejectValueUnavailable",
+        "Rejection",
+        "ResolveEnter",
+        "ResolveExit",
+        "Risk",
+        "RollClose",
+        "RollEntryCommandID",
+        "RollEntryRequest",
+        "RollExitCommandID",
+        "RollStageDeferred",
+        "RollStageFailed",
+        "RollStageForced",
+        "RouteData",
+        "Rules",
+        "Runtime",
+        "Short",
+        "Side",
+        "Spec",
+        "Stop",
+        "StopBars",
+        "StopLoss",
+        "StopLossDist",
+        "StopLossLimit",
+        "StopLossRate",
+        "StopLossTag",
+        "StratJob",
+        "Tag",
+        "TakeProfit",
+        "TakeProfitDist",
+        "TakeProfitLadder",
+        "TakeProfitLimit",
+        "TakeProfitRate",
+        "TakeProfitTag",
+        "TakeProfitTarget",
+        "Timeframe",
+        "TradeStrat",
+        "Trail",
+        "UnfilledOnly",
+        "Warms",
+        "WsDepth",
+        "WsKind",
+        "WsKline",
+        "WsSubKind",
+        "WsTrade"
+      ],
       "symbols": [
         {
           "kind": "const",
@@ -4819,35 +5002,7 @@
         },
         {
           "kind": "func",
-          "name": "CheckCustomExits"
-        },
-        {
-          "kind": "func",
-          "name": "CheckJobInOutNum"
-        },
-        {
-          "kind": "func",
           "name": "ClientID"
-        },
-        {
-          "kind": "func",
-          "name": "CloneTradeStrat"
-        },
-        {
-          "kind": "func",
-          "name": "CollectDataSubs"
-        },
-        {
-          "kind": "func",
-          "name": "CollectDataSubsWithSymbolState"
-        },
-        {
-          "kind": "func",
-          "name": "CollectFinSubs"
-        },
-        {
-          "kind": "func",
-          "name": "CollectWsSubs"
         },
         {
           "kind": "func",
@@ -4879,10 +5034,6 @@
         },
         {
           "kind": "func",
-          "name": "GetJobInOutNum"
-        },
-        {
-          "kind": "func",
           "name": "GetStrategyFactory"
         },
         {
@@ -4895,15 +5046,7 @@
         },
         {
           "kind": "func",
-          "name": "InvokeFactory"
-        },
-        {
-          "kind": "func",
           "name": "IsFinSub"
-        },
-        {
-          "kind": "func",
-          "name": "Kernel"
         },
         {
           "kind": "func",
@@ -4923,27 +5066,11 @@
         },
         {
           "kind": "func",
-          "name": "LookupFactory"
-        },
-        {
-          "kind": "func",
-          "name": "NewDataHub"
-        },
-        {
-          "kind": "func",
           "name": "NewDataSub"
         },
         {
           "kind": "func",
           "name": "NewDeriveSub"
-        },
-        {
-          "kind": "func",
-          "name": "NewJob"
-        },
-        {
-          "kind": "func",
-          "name": "NewPlanJob"
         },
         {
           "kind": "func",
@@ -4975,10 +5102,6 @@
         },
         {
           "kind": "func",
-          "name": "PrepareStratPolicy"
-        },
-        {
-          "kind": "func",
           "name": "Quiet"
         },
         {
@@ -5007,10 +5130,6 @@
         },
         {
           "kind": "func",
-          "name": "RegisterStrategyResolver"
-        },
-        {
-          "kind": "func",
           "name": "ResolveEnter"
         },
         {
@@ -5036,10 +5155,6 @@
         {
           "kind": "func",
           "name": "RouteData"
-        },
-        {
-          "kind": "func",
-          "name": "SnapshotStrategyFactories"
         },
         {
           "kind": "func",
@@ -5104,10 +5219,6 @@
         {
           "kind": "func",
           "name": "UnfilledOnly"
-        },
-        {
-          "kind": "func",
-          "name": "UnregisterStrategy"
         },
         {
           "kind": "func",
@@ -5424,274 +5535,6 @@
         {
           "kind": "method",
           "name": "InlineDerivedCache.Subscription"
-        },
-        {
-          "kind": "method",
-          "name": "JobEngine.AddOrderCount"
-        },
-        {
-          "kind": "method",
-          "name": "JobEngine.AdvanceFin"
-        },
-        {
-          "kind": "method",
-          "name": "JobEngine.AfterBar"
-        },
-        {
-          "kind": "method",
-          "name": "JobEngine.BarHistory"
-        },
-        {
-          "kind": "method",
-          "name": "JobEngine.BeforeBar"
-        },
-        {
-          "kind": "method",
-          "name": "JobEngine.CheckMS"
-        },
-        {
-          "kind": "method",
-          "name": "JobEngine.CurrentPrice"
-        },
-        {
-          "kind": "method",
-          "name": "JobEngine.DeliverAdjEvent"
-        },
-        {
-          "kind": "method",
-          "name": "JobEngine.DeliverData"
-        },
-        {
-          "kind": "method",
-          "name": "JobEngine.DeliverMain"
-        },
-        {
-          "kind": "method",
-          "name": "JobEngine.DerivedSubs"
-        },
-        {
-          "kind": "method",
-          "name": "JobEngine.DrainOrderRequests"
-        },
-        {
-          "kind": "method",
-          "name": "JobEngine.DropEntryRequests"
-        },
-        {
-          "kind": "method",
-          "name": "JobEngine.EffectiveExchange"
-        },
-        {
-          "kind": "method",
-          "name": "JobEngine.EffectiveSymbols"
-        },
-        {
-          "kind": "method",
-          "name": "JobEngine.EnqueueEntry"
-        },
-        {
-          "kind": "method",
-          "name": "JobEngine.EnqueueExit"
-        },
-        {
-          "kind": "method",
-          "name": "JobEngine.Exec"
-        },
-        {
-          "kind": "method",
-          "name": "JobEngine.ExecutionSnapshot"
-        },
-        {
-          "kind": "method",
-          "name": "JobEngine.ExpandDerivedSub"
-        },
-        {
-          "kind": "method",
-          "name": "JobEngine.FinBound"
-        },
-        {
-          "kind": "method",
-          "name": "JobEngine.FinUnbound"
-        },
-        {
-          "kind": "method",
-          "name": "JobEngine.FinViews"
-        },
-        {
-          "kind": "method",
-          "name": "JobEngine.FinishOrderProcessing"
-        },
-        {
-          "kind": "method",
-          "name": "JobEngine.Flags"
-        },
-        {
-          "kind": "method",
-          "name": "JobEngine.FlushEvents"
-        },
-        {
-          "kind": "method",
-          "name": "JobEngine.HasDerivedSubscriptions"
-        },
-        {
-          "kind": "method",
-          "name": "JobEngine.HiddenDataSub"
-        },
-        {
-          "kind": "method",
-          "name": "JobEngine.HoldRollEntry"
-        },
-        {
-          "kind": "method",
-          "name": "JobEngine.Host"
-        },
-        {
-          "kind": "method",
-          "name": "JobEngine.InitBar"
-        },
-        {
-          "kind": "method",
-          "name": "JobEngine.InitDataHub"
-        },
-        {
-          "kind": "method",
-          "name": "JobEngine.IsWarmUp"
-        },
-        {
-          "kind": "method",
-          "name": "JobEngine.Job"
-        },
-        {
-          "kind": "method",
-          "name": "JobEngine.LastBarEndMS"
-        },
-        {
-          "kind": "method",
-          "name": "JobEngine.Local"
-        },
-        {
-          "kind": "method",
-          "name": "JobEngine.NewEvent"
-        },
-        {
-          "kind": "method",
-          "name": "JobEngine.NotifyRollClose"
-        },
-        {
-          "kind": "method",
-          "name": "JobEngine.OrderCounts"
-        },
-        {
-          "kind": "method",
-          "name": "JobEngine.OrderExtreme"
-        },
-        {
-          "kind": "method",
-          "name": "JobEngine.PendingEntryCount"
-        },
-        {
-          "kind": "method",
-          "name": "JobEngine.Planning"
-        },
-        {
-          "kind": "method",
-          "name": "JobEngine.QueueEvent"
-        },
-        {
-          "kind": "method",
-          "name": "JobEngine.QueuedEvents"
-        },
-        {
-          "kind": "method",
-          "name": "JobEngine.RaiseDataHubCache"
-        },
-        {
-          "kind": "method",
-          "name": "JobEngine.RebindMarket"
-        },
-        {
-          "kind": "method",
-          "name": "JobEngine.ReplaceDerived"
-        },
-        {
-          "kind": "method",
-          "name": "JobEngine.RescaleLevels"
-        },
-        {
-          "kind": "method",
-          "name": "JobEngine.ResetFacts"
-        },
-        {
-          "kind": "method",
-          "name": "JobEngine.ResolveRef"
-        },
-        {
-          "kind": "method",
-          "name": "JobEngine.Runtime"
-        },
-        {
-          "kind": "method",
-          "name": "JobEngine.RuntimeConfig"
-        },
-        {
-          "kind": "method",
-          "name": "JobEngine.SetData"
-        },
-        {
-          "kind": "method",
-          "name": "JobEngine.SetDerived"
-        },
-        {
-          "kind": "method",
-          "name": "JobEngine.SetLastBarEndMS"
-        },
-        {
-          "kind": "method",
-          "name": "JobEngine.SetOpenLimits"
-        },
-        {
-          "kind": "method",
-          "name": "JobEngine.SetOrderCounts"
-        },
-        {
-          "kind": "method",
-          "name": "JobEngine.SetOrderExtreme"
-        },
-        {
-          "kind": "method",
-          "name": "JobEngine.SetProjectedOrders"
-        },
-        {
-          "kind": "method",
-          "name": "JobEngine.SetRequests"
-        },
-        {
-          "kind": "method",
-          "name": "JobEngine.SetRuntime"
-        },
-        {
-          "kind": "method",
-          "name": "JobEngine.SetWarmUp"
-        },
-        {
-          "kind": "method",
-          "name": "JobEngine.SubmitEnter"
-        },
-        {
-          "kind": "method",
-          "name": "JobEngine.SubmitExit"
-        },
-        {
-          "kind": "method",
-          "name": "JobEngine.TakeRollEntries"
-        },
-        {
-          "kind": "method",
-          "name": "JobEngine.UpdateOrders"
-        },
-        {
-          "kind": "method",
-          "name": "JobEngine.WantsEvents"
         },
         {
           "kind": "method",
@@ -6143,10 +5986,6 @@
         },
         {
           "kind": "type",
-          "name": "JobEngine"
-        },
-        {
-          "kind": "type",
           "name": "JobEnv"
         },
         {
@@ -6224,10 +6063,6 @@
         {
           "kind": "type",
           "name": "StratJob"
-        },
-        {
-          "kind": "type",
-          "name": "StrategyResolver"
         },
         {
           "kind": "type",
@@ -6459,15 +6294,831 @@
     },
     {
       "import_path": "github.com/banbox/banexg",
-      "mode": "module"
+      "mode": "symbols",
+      "names": [
+        "Asset",
+        "Balances",
+        "BookSnapshot",
+        "BoolFalse",
+        "BoolNull",
+        "BoolTrue",
+        "Fee",
+        "Kline",
+        "MarginCross",
+        "MarginIsolated",
+        "Market",
+        "MarketFuture",
+        "MarketInverse",
+        "MarketLimits",
+        "MarketLinear",
+        "MarketMargin",
+        "MarketOption",
+        "MarketSpot",
+        "MarketSwap",
+        "NewOrderBook",
+        "NewQuoteBook",
+        "OdBookSide",
+        "OdSideBuy",
+        "OdSideSell",
+        "OdStatusCanceled",
+        "OdStatusCanceling",
+        "OdStatusExpired",
+        "OdStatusFilled",
+        "OdStatusOpen",
+        "OdStatusPartFilled",
+        "OdStatusRejected",
+        "OdTypeLimit",
+        "OdTypeMarket",
+        "OdTypeStopLimit",
+        "OdTypeStopMarket",
+        "OdTypeTakeProfitLimit",
+        "OdTypeTakeProfitMarket",
+        "OdTypeTrailingStopMarket",
+        "Order",
+        "OrderBook",
+        "PairTFKline",
+        "PosModeHedge",
+        "PosModeOneWay",
+        "PosSideBoth",
+        "PosSideLong",
+        "PosSideShort",
+        "Position",
+        "PrecModeDecimalPlace",
+        "PrecModeSignifDigits",
+        "PrecModeTickSize",
+        "Precision",
+        "Ticker",
+        "TimeInForceDay",
+        "TimeInForceFOK",
+        "TimeInForceGTC",
+        "TimeInForceGTD",
+        "TimeInForceGTX",
+        "TimeInForceIOC",
+        "TimeInForcePO",
+        "Trade",
+        "TradeFee"
+      ],
+      "symbols": [
+        {
+          "kind": "const",
+          "name": "BoolFalse"
+        },
+        {
+          "kind": "const",
+          "name": "BoolNull"
+        },
+        {
+          "kind": "const",
+          "name": "BoolTrue"
+        },
+        {
+          "kind": "const",
+          "name": "MarginCross"
+        },
+        {
+          "kind": "const",
+          "name": "MarginIsolated"
+        },
+        {
+          "kind": "const",
+          "name": "MarketFuture"
+        },
+        {
+          "kind": "const",
+          "name": "MarketInverse"
+        },
+        {
+          "kind": "const",
+          "name": "MarketLinear"
+        },
+        {
+          "kind": "const",
+          "name": "MarketMargin"
+        },
+        {
+          "kind": "const",
+          "name": "MarketOption"
+        },
+        {
+          "kind": "const",
+          "name": "MarketSpot"
+        },
+        {
+          "kind": "const",
+          "name": "MarketSwap"
+        },
+        {
+          "kind": "const",
+          "name": "OdSideBuy"
+        },
+        {
+          "kind": "const",
+          "name": "OdSideSell"
+        },
+        {
+          "kind": "const",
+          "name": "OdStatusCanceled"
+        },
+        {
+          "kind": "const",
+          "name": "OdStatusCanceling"
+        },
+        {
+          "kind": "const",
+          "name": "OdStatusExpired"
+        },
+        {
+          "kind": "const",
+          "name": "OdStatusFilled"
+        },
+        {
+          "kind": "const",
+          "name": "OdStatusOpen"
+        },
+        {
+          "kind": "const",
+          "name": "OdStatusPartFilled"
+        },
+        {
+          "kind": "const",
+          "name": "OdStatusRejected"
+        },
+        {
+          "kind": "const",
+          "name": "OdTypeLimit"
+        },
+        {
+          "kind": "const",
+          "name": "OdTypeMarket"
+        },
+        {
+          "kind": "const",
+          "name": "OdTypeStopLimit"
+        },
+        {
+          "kind": "const",
+          "name": "OdTypeStopMarket"
+        },
+        {
+          "kind": "const",
+          "name": "OdTypeTakeProfitLimit"
+        },
+        {
+          "kind": "const",
+          "name": "OdTypeTakeProfitMarket"
+        },
+        {
+          "kind": "const",
+          "name": "OdTypeTrailingStopMarket"
+        },
+        {
+          "kind": "const",
+          "name": "PosModeHedge"
+        },
+        {
+          "kind": "const",
+          "name": "PosModeOneWay"
+        },
+        {
+          "kind": "const",
+          "name": "PosSideBoth"
+        },
+        {
+          "kind": "const",
+          "name": "PosSideLong"
+        },
+        {
+          "kind": "const",
+          "name": "PosSideShort"
+        },
+        {
+          "kind": "const",
+          "name": "PrecModeDecimalPlace"
+        },
+        {
+          "kind": "const",
+          "name": "PrecModeSignifDigits"
+        },
+        {
+          "kind": "const",
+          "name": "PrecModeTickSize"
+        },
+        {
+          "kind": "const",
+          "name": "TimeInForceDay"
+        },
+        {
+          "kind": "const",
+          "name": "TimeInForceFOK"
+        },
+        {
+          "kind": "const",
+          "name": "TimeInForceGTC"
+        },
+        {
+          "kind": "const",
+          "name": "TimeInForceGTD"
+        },
+        {
+          "kind": "const",
+          "name": "TimeInForceGTX"
+        },
+        {
+          "kind": "const",
+          "name": "TimeInForceIOC"
+        },
+        {
+          "kind": "const",
+          "name": "TimeInForcePO"
+        },
+        {
+          "kind": "func",
+          "name": "NewOrderBook"
+        },
+        {
+          "kind": "func",
+          "name": "NewQuoteBook"
+        },
+        {
+          "kind": "method",
+          "name": "Asset.IsEmpty"
+        },
+        {
+          "kind": "method",
+          "name": "Balances.Init"
+        },
+        {
+          "kind": "method",
+          "name": "Kline.Clone"
+        },
+        {
+          "kind": "method",
+          "name": "Kline.TimeMS"
+        },
+        {
+          "kind": "method",
+          "name": "Market.BoardLot"
+        },
+        {
+          "kind": "method",
+          "name": "Market.CalendarMIC"
+        },
+        {
+          "kind": "method",
+          "name": "Market.CheckBoardLot"
+        },
+        {
+          "kind": "method",
+          "name": "Market.ListingMIC"
+        },
+        {
+          "kind": "method",
+          "name": "Market.Location"
+        },
+        {
+          "kind": "method",
+          "name": "Market.MakerTaker"
+        },
+        {
+          "kind": "method",
+          "name": "Market.NameIn"
+        },
+        {
+          "kind": "method",
+          "name": "Market.SessionsOn"
+        },
+        {
+          "kind": "method",
+          "name": "Market.SetName"
+        },
+        {
+          "kind": "method",
+          "name": "Market.SymbolOrEmpty"
+        },
+        {
+          "kind": "method",
+          "name": "Market.TickAt"
+        },
+        {
+          "kind": "method",
+          "name": "MarketLimits.ToString"
+        },
+        {
+          "kind": "method",
+          "name": "OdBookSide.AvgPrice"
+        },
+        {
+          "kind": "method",
+          "name": "OdBookSide.Level"
+        },
+        {
+          "kind": "method",
+          "name": "OdBookSide.Set"
+        },
+        {
+          "kind": "method",
+          "name": "OdBookSide.SumVolTo"
+        },
+        {
+          "kind": "method",
+          "name": "OdBookSide.Update"
+        },
+        {
+          "kind": "method",
+          "name": "OrderBook.Apply"
+        },
+        {
+          "kind": "method",
+          "name": "OrderBook.AvgPrice"
+        },
+        {
+          "kind": "method",
+          "name": "OrderBook.Reset"
+        },
+        {
+          "kind": "method",
+          "name": "OrderBook.SetQuote"
+        },
+        {
+          "kind": "method",
+          "name": "OrderBook.SetSide"
+        },
+        {
+          "kind": "method",
+          "name": "OrderBook.Snapshot"
+        },
+        {
+          "kind": "method",
+          "name": "OrderBook.SumVolTo"
+        },
+        {
+          "kind": "method",
+          "name": "OrderBook.Update"
+        },
+        {
+          "kind": "method",
+          "name": "Precision.ToString"
+        },
+        {
+          "kind": "type",
+          "name": "Asset"
+        },
+        {
+          "kind": "type",
+          "name": "Balances"
+        },
+        {
+          "kind": "type",
+          "name": "BookSnapshot"
+        },
+        {
+          "kind": "type",
+          "name": "Fee"
+        },
+        {
+          "kind": "type",
+          "name": "Kline"
+        },
+        {
+          "kind": "type",
+          "name": "Market"
+        },
+        {
+          "kind": "type",
+          "name": "MarketLimits"
+        },
+        {
+          "kind": "type",
+          "name": "OdBookSide"
+        },
+        {
+          "kind": "type",
+          "name": "Order"
+        },
+        {
+          "kind": "type",
+          "name": "OrderBook"
+        },
+        {
+          "kind": "type",
+          "name": "PairTFKline"
+        },
+        {
+          "kind": "type",
+          "name": "Position"
+        },
+        {
+          "kind": "type",
+          "name": "Precision"
+        },
+        {
+          "kind": "type",
+          "name": "Ticker"
+        },
+        {
+          "kind": "type",
+          "name": "Trade"
+        },
+        {
+          "kind": "type",
+          "name": "TradeFee"
+        }
+      ]
     },
     {
       "import_path": "github.com/banbox/banexg/errs",
-      "mode": "module"
+      "mode": "symbols",
+      "names": [
+        "CallStack",
+        "CodeAccKeyError",
+        "CodeAccountRestricted",
+        "CodeBadExgName",
+        "CodeCancel",
+        "CodeConnectFail",
+        "CodeCredsRequired",
+        "CodeDataNotFound",
+        "CodeDuplicateRequest",
+        "CodeExchangeError",
+        "CodeExecutionUnknown",
+        "CodeExpired",
+        "CodeForbidden",
+        "CodeIOReadFail",
+        "CodeIOWriteFail",
+        "CodeInsufficientFunds",
+        "CodeInsufficientMargin",
+        "CodeInvalidData",
+        "CodeInvalidRequest",
+        "CodeInvalidResponse",
+        "CodeInvalidTimeFrame",
+        "CodeLeverageInvalid",
+        "CodeMarketNotLoad",
+        "CodeMarketUnavailable",
+        "CodeMarshalFail",
+        "CodeNetDisable",
+        "CodeNetFail",
+        "CodeNoChange",
+        "CodeNoTrade",
+        "CodeNotSupport",
+        "CodeOOM",
+        "CodeOrderNotCancelable",
+        "CodeOrderNotFound",
+        "CodeOrderRejected",
+        "CodeOrderWouldTrigger",
+        "CodeParamInvalid",
+        "CodeParamRequired",
+        "CodePositionModeConflict",
+        "CodePrecDecFail",
+        "CodePrecisionViolation",
+        "CodeRateLimit",
+        "CodeReduceOnlyRejected",
+        "CodeRiskLimit",
+        "CodeRunTime",
+        "CodeSandboxNotSupport",
+        "CodeServerError",
+        "CodeShutdown",
+        "CodeSignFail",
+        "CodeStreamExpired",
+        "CodeSymbolInvalid",
+        "CodeSystemBusy",
+        "CodeTemporarilyBanned",
+        "CodeTimeout",
+        "CodeUnauthorized",
+        "CodeUnmarshalFail",
+        "CodeUnsupportMarket",
+        "CodeWsInvalidMsg",
+        "CodeWsReadFail",
+        "Error",
+        "New",
+        "NewFull",
+        "NewMsg",
+        "NewMsgNoStack"
+      ],
+      "symbols": [
+        {
+          "kind": "const",
+          "name": "CodeAccKeyError"
+        },
+        {
+          "kind": "const",
+          "name": "CodeAccountRestricted"
+        },
+        {
+          "kind": "const",
+          "name": "CodeBadExgName"
+        },
+        {
+          "kind": "const",
+          "name": "CodeCancel"
+        },
+        {
+          "kind": "const",
+          "name": "CodeConnectFail"
+        },
+        {
+          "kind": "const",
+          "name": "CodeCredsRequired"
+        },
+        {
+          "kind": "const",
+          "name": "CodeDataNotFound"
+        },
+        {
+          "kind": "const",
+          "name": "CodeDuplicateRequest"
+        },
+        {
+          "kind": "const",
+          "name": "CodeExchangeError"
+        },
+        {
+          "kind": "const",
+          "name": "CodeExecutionUnknown"
+        },
+        {
+          "kind": "const",
+          "name": "CodeExpired"
+        },
+        {
+          "kind": "const",
+          "name": "CodeForbidden"
+        },
+        {
+          "kind": "const",
+          "name": "CodeIOReadFail"
+        },
+        {
+          "kind": "const",
+          "name": "CodeIOWriteFail"
+        },
+        {
+          "kind": "const",
+          "name": "CodeInsufficientFunds"
+        },
+        {
+          "kind": "const",
+          "name": "CodeInsufficientMargin"
+        },
+        {
+          "kind": "const",
+          "name": "CodeInvalidData"
+        },
+        {
+          "kind": "const",
+          "name": "CodeInvalidRequest"
+        },
+        {
+          "kind": "const",
+          "name": "CodeInvalidResponse"
+        },
+        {
+          "kind": "const",
+          "name": "CodeInvalidTimeFrame"
+        },
+        {
+          "kind": "const",
+          "name": "CodeLeverageInvalid"
+        },
+        {
+          "kind": "const",
+          "name": "CodeMarketNotLoad"
+        },
+        {
+          "kind": "const",
+          "name": "CodeMarketUnavailable"
+        },
+        {
+          "kind": "const",
+          "name": "CodeMarshalFail"
+        },
+        {
+          "kind": "const",
+          "name": "CodeNetDisable"
+        },
+        {
+          "kind": "const",
+          "name": "CodeNetFail"
+        },
+        {
+          "kind": "const",
+          "name": "CodeNoChange"
+        },
+        {
+          "kind": "const",
+          "name": "CodeNoTrade"
+        },
+        {
+          "kind": "const",
+          "name": "CodeNotSupport"
+        },
+        {
+          "kind": "const",
+          "name": "CodeOOM"
+        },
+        {
+          "kind": "const",
+          "name": "CodeOrderNotCancelable"
+        },
+        {
+          "kind": "const",
+          "name": "CodeOrderNotFound"
+        },
+        {
+          "kind": "const",
+          "name": "CodeOrderRejected"
+        },
+        {
+          "kind": "const",
+          "name": "CodeOrderWouldTrigger"
+        },
+        {
+          "kind": "const",
+          "name": "CodeParamInvalid"
+        },
+        {
+          "kind": "const",
+          "name": "CodeParamRequired"
+        },
+        {
+          "kind": "const",
+          "name": "CodePositionModeConflict"
+        },
+        {
+          "kind": "const",
+          "name": "CodePrecDecFail"
+        },
+        {
+          "kind": "const",
+          "name": "CodePrecisionViolation"
+        },
+        {
+          "kind": "const",
+          "name": "CodeRateLimit"
+        },
+        {
+          "kind": "const",
+          "name": "CodeReduceOnlyRejected"
+        },
+        {
+          "kind": "const",
+          "name": "CodeRiskLimit"
+        },
+        {
+          "kind": "const",
+          "name": "CodeRunTime"
+        },
+        {
+          "kind": "const",
+          "name": "CodeSandboxNotSupport"
+        },
+        {
+          "kind": "const",
+          "name": "CodeServerError"
+        },
+        {
+          "kind": "const",
+          "name": "CodeShutdown"
+        },
+        {
+          "kind": "const",
+          "name": "CodeSignFail"
+        },
+        {
+          "kind": "const",
+          "name": "CodeStreamExpired"
+        },
+        {
+          "kind": "const",
+          "name": "CodeSymbolInvalid"
+        },
+        {
+          "kind": "const",
+          "name": "CodeSystemBusy"
+        },
+        {
+          "kind": "const",
+          "name": "CodeTemporarilyBanned"
+        },
+        {
+          "kind": "const",
+          "name": "CodeTimeout"
+        },
+        {
+          "kind": "const",
+          "name": "CodeUnauthorized"
+        },
+        {
+          "kind": "const",
+          "name": "CodeUnmarshalFail"
+        },
+        {
+          "kind": "const",
+          "name": "CodeUnsupportMarket"
+        },
+        {
+          "kind": "const",
+          "name": "CodeWsInvalidMsg"
+        },
+        {
+          "kind": "const",
+          "name": "CodeWsReadFail"
+        },
+        {
+          "kind": "func",
+          "name": "CallStack"
+        },
+        {
+          "kind": "func",
+          "name": "New"
+        },
+        {
+          "kind": "func",
+          "name": "NewFull"
+        },
+        {
+          "kind": "func",
+          "name": "NewMsg"
+        },
+        {
+          "kind": "func",
+          "name": "NewMsgNoStack"
+        },
+        {
+          "kind": "method",
+          "name": "Error.CodeName"
+        },
+        {
+          "kind": "method",
+          "name": "Error.Error"
+        },
+        {
+          "kind": "method",
+          "name": "Error.Message"
+        },
+        {
+          "kind": "method",
+          "name": "Error.Short"
+        },
+        {
+          "kind": "method",
+          "name": "Error.Unwrap"
+        },
+        {
+          "kind": "type",
+          "name": "Error"
+        }
+      ]
     },
     {
       "import_path": "github.com/banbox/banexg/log",
-      "mode": "module"
+      "mode": "symbols",
+      "names": [
+        "Ctx",
+        "Debug",
+        "Error",
+        "Info",
+        "MLogger",
+        "Type",
+        "Warn",
+        "With"
+      ],
+      "symbols": [
+        {
+          "kind": "func",
+          "name": "Ctx"
+        },
+        {
+          "kind": "func",
+          "name": "Debug"
+        },
+        {
+          "kind": "func",
+          "name": "Error"
+        },
+        {
+          "kind": "func",
+          "name": "Info"
+        },
+        {
+          "kind": "func",
+          "name": "Type"
+        },
+        {
+          "kind": "func",
+          "name": "Warn"
+        },
+        {
+          "kind": "func",
+          "name": "With"
+        },
+        {
+          "kind": "method",
+          "name": "MLogger.With"
+        },
+        {
+          "kind": "type",
+          "name": "MLogger"
+        }
+      ]
     },
     {
       "import_path": "github.com/banbox/banta",
@@ -6479,7 +7130,146 @@
     },
     {
       "import_path": "go.uber.org/zap",
-      "mode": "module"
+      "mode": "symbols",
+      "names": [
+        "Any",
+        "Binary",
+        "Bool",
+        "Bools",
+        "ByteString",
+        "Duration",
+        "Error",
+        "Errors",
+        "Field",
+        "Float32",
+        "Float64",
+        "Float64s",
+        "Int",
+        "Int32",
+        "Int64",
+        "Int64s",
+        "Ints",
+        "NamedError",
+        "Namespace",
+        "Skip",
+        "String",
+        "Stringer",
+        "Strings",
+        "Time",
+        "Uint",
+        "Uint32",
+        "Uint64"
+      ],
+      "symbols": [
+        {
+          "kind": "func",
+          "name": "Any"
+        },
+        {
+          "kind": "func",
+          "name": "Binary"
+        },
+        {
+          "kind": "func",
+          "name": "Bool"
+        },
+        {
+          "kind": "func",
+          "name": "Bools"
+        },
+        {
+          "kind": "func",
+          "name": "ByteString"
+        },
+        {
+          "kind": "func",
+          "name": "Duration"
+        },
+        {
+          "kind": "func",
+          "name": "Error"
+        },
+        {
+          "kind": "func",
+          "name": "Errors"
+        },
+        {
+          "kind": "func",
+          "name": "Float32"
+        },
+        {
+          "kind": "func",
+          "name": "Float64"
+        },
+        {
+          "kind": "func",
+          "name": "Float64s"
+        },
+        {
+          "kind": "func",
+          "name": "Int"
+        },
+        {
+          "kind": "func",
+          "name": "Int32"
+        },
+        {
+          "kind": "func",
+          "name": "Int64"
+        },
+        {
+          "kind": "func",
+          "name": "Int64s"
+        },
+        {
+          "kind": "func",
+          "name": "Ints"
+        },
+        {
+          "kind": "func",
+          "name": "NamedError"
+        },
+        {
+          "kind": "func",
+          "name": "Namespace"
+        },
+        {
+          "kind": "func",
+          "name": "Skip"
+        },
+        {
+          "kind": "func",
+          "name": "String"
+        },
+        {
+          "kind": "func",
+          "name": "Stringer"
+        },
+        {
+          "kind": "func",
+          "name": "Strings"
+        },
+        {
+          "kind": "func",
+          "name": "Time"
+        },
+        {
+          "kind": "func",
+          "name": "Uint"
+        },
+        {
+          "kind": "func",
+          "name": "Uint32"
+        },
+        {
+          "kind": "func",
+          "name": "Uint64"
+        },
+        {
+          "kind": "type",
+          "name": "Field"
+        }
+      ]
     }
   ]
 }

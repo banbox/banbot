@@ -175,7 +175,7 @@ func TestRollingUniverseListingEntryAndGracefulDropoutExit(t *testing.T) {
 			},
 			InputConfig: runner.InputConfig{
 				Chunks: []finput.Chunk{{Path: archivePath, From: fromMS, To: toMS}},
-				Files:  fsroot.Unconfined(),
+				Files:  fsroot.UnconfinedGrant(),
 				Prices: runner.PriceStream{Source: "tick", TimeFrame: "event", Field: "price"},
 				RollingUniverse: &finputs.RollingUniverseConfig{
 					Mode:             "rolling_liquid_top",
@@ -309,7 +309,7 @@ func TestRollingUniverseStrictPITNoLookaheadReplay(t *testing.T) {
 			},
 			InputConfig: runner.InputConfig{
 				Chunks: []finput.Chunk{{Path: path, From: fromMS, To: midToMS}},
-				Files:  fsroot.Unconfined(),
+				Files:  fsroot.UnconfinedGrant(),
 				Prices: runner.PriceStream{Source: "tick", TimeFrame: "event", Field: "price"},
 				RollingUniverse: &finputs.RollingUniverseConfig{
 					Mode:             "rolling_liquid_top",

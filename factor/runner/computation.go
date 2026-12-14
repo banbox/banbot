@@ -6,8 +6,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	finput "github.com/banbox/banbot/factor/input"
 	"io"
-	"os"
 	"sync"
 
 	"github.com/banbox/banbot/execution/account"
@@ -59,7 +59,7 @@ func computationKey(c Config, plan *fcore.Plan) (string, error) {
 		if c.HistoricalInput != nil {
 			break
 		}
-		file, err := os.Open(chunk.Path)
+		file, err := finput.OpenChunk(chunk)
 		if err != nil {
 			return "", err
 		}

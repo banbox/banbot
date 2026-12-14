@@ -82,7 +82,7 @@ func pitConfigFn(t *testing.T, present func(sid int32, bar int64) bool, bars int
 		t.Fatal(err)
 	}
 	c.Chunks = []finput.Chunk{{Path: path, From: hour, To: bars*hour + 2}}
-	c.Files = fsroot.Unconfined()
+	c.Files = fsroot.UnconfinedGrant()
 	return c
 }
 

@@ -14,6 +14,7 @@ package sdkset
 
 import (
 	_ "embed"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -31,7 +32,8 @@ const (
 	ModePackage = "package"
 	// ModeSymbols: only the listed top-level names (and the methods of listed types) are stable.
 	ModeSymbols = "symbols"
-	// ModeModule: another module versioned by go.mod, not by the surface snapshot.
+	// ModeModule: another module versioned by go.mod, not by the surface snapshot. (Packages of another module that
+	// are narrowed to listed names are ModeSymbols with the full import path.)
 	ModeModule = "module"
 )
 
@@ -132,14 +134,85 @@ func Packages() map[string][]string {
 	}
 }
 
-// ExternalModules are imports of other modules a strategy may use next to the SDK: the indicator library, the
-// logging pair of every banbot component (banexg/log writes through zap fields) and the shared error and venue
-// types of banexg. They are versioned by go.mod, not by the surface snapshot.
+// EngineOnly lists, per whole-package entry of Packages (nil names), the exported symbols that are engine API: they
+// stay exported because the engine and its tests live in other packages, but they are not part of the stable set.
+// Such an entry is exported in ModeSymbols with the remaining names (SurfaceNames), so a host that checks imports
+// by symbol rejects them. Constructors of engine objects, the strategy registry's mutators and the lookups the
+// engine does for itself belong here; a new exported name of such a package is stable unless it is listed.
+func EngineOnly() map[string][]string {
+	return map[string][]string{
+		"strat": {
+			"Kernel", "JobEngine", "RegisterStrategyResolver", "StrategyResolver", "UnregisterStrategy", "ReplaceStrategy",
+			"NewJob", "NewPlanJob", "NewDataHub", "InvokeFactory", "LookupFactory", "PrepareStratPolicy", "CloneTradeStrat",
+			"SnapshotStrategyFactories", "CheckCustomExits", "CheckJobInOutNum", "GetJobInOutNum", "CollectDataSubs",
+			"CollectDataSubsWithSymbolState", "CollectFinSubs", "CollectWsSubs",
+		},
+	}
+}
+
+// SurfaceNames are the top-level names of the stable surface of a package: those of the snapshot.
+func SurfaceNames(rel string) []string {
+	seen := map[string]bool{}
+	for _, sym := range ParseSnapshot(snapshot)[rel] {
+		top, _, _ := strings.Cut(sym.Name, ".")
+		seen[top] = true
+	}
+	return slices.Sorted(maps.Keys(seen))
+}
+
+// ExternalModules are imports of other modules a strategy may use as a whole next to the SDK: the indicator library
+// banta. They are versioned by go.mod, not by the surface snapshot.
 func ExternalModules() []string {
-	return []string{
-		"github.com/banbox/banta", "github.com/banbox/banta/tav",
-		"github.com/banbox/banexg", "github.com/banbox/banexg/errs",
-		"github.com/banbox/banexg/log", "go.uber.org/zap",
+	return []string{"github.com/banbox/banta", "github.com/banbox/banta/tav"}
+}
+
+// ExternalSymbols are packages of other modules that a strategy may use only by the listed top-level names (full
+// import path to names), like the narrowed banbot packages: the exchange library banexg is the data types and
+// constants of the venue vocabulary and the error and logging pair, never its exchange constructors, I/O or
+// mutable package state; zap is the field constructors the logger takes. The surface is snapshotted next to the
+// banbot packages, keyed by the full import path.
+func ExternalSymbols() map[string][]string {
+	return map[string][]string{
+		// market data and order vocabulary: records and the constants of their string fields
+		"github.com/banbox/banexg": {
+			"Kline", "PairTFKline", "Trade", "TradeFee", "Fee", "Ticker", "OrderBook", "OdBookSide", "BookSnapshot",
+			"NewOrderBook", "NewQuoteBook", "Order", "Position", "Market", "Precision", "MarketLimits", "Balances", "Asset",
+			"BoolNull", "BoolFalse", "BoolTrue",
+			"PrecModeDecimalPlace", "PrecModeSignifDigits", "PrecModeTickSize",
+			"MarketSpot", "MarketMargin", "MarketLinear", "MarketInverse", "MarketOption", "MarketSwap", "MarketFuture",
+			"MarginCross", "MarginIsolated", "PosModeHedge", "PosModeOneWay",
+			"OdStatusOpen", "OdStatusPartFilled", "OdStatusFilled", "OdStatusCanceled", "OdStatusCanceling",
+			"OdStatusRejected", "OdStatusExpired",
+			"OdTypeMarket", "OdTypeLimit", "OdTypeStopMarket", "OdTypeStopLimit", "OdTypeTakeProfitLimit",
+			"OdTypeTakeProfitMarket", "OdTypeTrailingStopMarket", "OdSideBuy", "OdSideSell",
+			"PosSideLong", "PosSideShort", "PosSideBoth",
+			"TimeInForceGTC", "TimeInForceIOC", "TimeInForceFOK", "TimeInForceGTX", "TimeInForceGTD", "TimeInForcePO",
+			"TimeInForceDay",
+		},
+		// the error type of every API result and its codes (not PrintErr, the mutable error printer, nor UpdateErrNames)
+		"github.com/banbox/banexg/errs": {
+			"Error", "New", "NewFull", "NewMsg", "NewMsgNoStack", "CallStack",
+			"CodeNetFail", "CodeNotSupport", "CodeInvalidRequest", "CodeAccKeyError", "CodeCredsRequired", "CodeSignFail",
+			"CodeRunTime", "CodeMarketNotLoad", "CodeUnsupportMarket", "CodeSandboxNotSupport", "CodeInvalidResponse",
+			"CodeMarshalFail", "CodeUnmarshalFail", "CodeParamRequired", "CodeParamInvalid", "CodeWsInvalidMsg",
+			"CodeWsReadFail", "CodeConnectFail", "CodeInvalidTimeFrame", "CodePrecDecFail", "CodeBadExgName",
+			"CodeIOWriteFail", "CodeIOReadFail", "CodeInvalidData", "CodeExpired", "CodeNetDisable", "CodeCancel",
+			"CodeShutdown", "CodeTimeout", "CodeOOM", "CodeSystemBusy", "CodeUnauthorized", "CodeForbidden",
+			"CodeDataNotFound", "CodeServerError", "CodeNoTrade", "CodeRateLimit", "CodeTemporarilyBanned",
+			"CodeExecutionUnknown", "CodeExchangeError", "CodeSymbolInvalid", "CodeMarketUnavailable", "CodeOrderNotFound",
+			"CodeOrderRejected", "CodeInsufficientFunds", "CodeInsufficientMargin", "CodeRiskLimit",
+			"CodePositionModeConflict", "CodeReduceOnlyRejected", "CodeDuplicateRequest", "CodeNoChange",
+			"CodeAccountRestricted", "CodeStreamExpired", "CodeOrderWouldTrigger", "CodeOrderNotCancelable",
+			"CodeLeverageInvalid", "CodePrecisionViolation",
+		},
+		// the logger every banbot component writes through (not Setup, ReplaceGlobals, SetLevel or the file capture)
+		"github.com/banbox/banexg/log": {"Debug", "Info", "Warn", "Error", "Type", "MLogger", "Ctx", "With"},
+		// the structured-log fields of the logger calls (not zap.Config, zap.Open or zap.ReplaceGlobals)
+		"go.uber.org/zap": {
+			"Field", "String", "Strings", "Int", "Ints", "Int32", "Int64", "Int64s", "Uint", "Uint32", "Uint64", "Float32",
+			"Float64", "Float64s", "Bool", "Bools", "Duration", "Time", "Error", "Errors", "NamedError", "Any", "Stringer",
+			"Binary", "ByteString", "Namespace", "Skip",
+		},
 	}
 }
 
@@ -156,6 +229,9 @@ func Allowed(path string) bool {
 		return true // standard library
 	}
 	if slices.Contains(ExternalModules(), path) {
+		return true
+	}
+	if _, ok := ExternalSymbols()[path]; ok {
 		return true
 	}
 	prefix := Module + "/"
@@ -182,7 +258,7 @@ type Package struct {
 	ImportPath string `json:"import_path"`
 	Mode       string `json:"mode"`
 	// Names is the narrowing list of ModeSymbols packages (top-level names); Symbols is the full pinned surface
-	// (ModePackage and ModeSymbols only).
+	// (ModePackage and ModeSymbols only; the Names of an external package are listed under its full import path).
 	Names   []string `json:"names,omitempty"`
 	Symbols []Symbol `json:"symbols,omitempty"`
 }
@@ -216,7 +292,17 @@ func Build() Export {
 		p := Package{ImportPath: Module + "/" + rel, Mode: ModePackage, Symbols: syms[rel]}
 		if len(names) > 0 {
 			p.Mode, p.Names = ModeSymbols, slices.Sorted(slices.Values(names))
+		} else if len(EngineOnly()[rel]) > 0 {
+			p.Mode, p.Names = ModeSymbols, SurfaceNames(rel)
 		}
+		sort.SliceStable(p.Symbols, func(i, j int) bool {
+			a, b := p.Symbols[i], p.Symbols[j]
+			return a.Kind < b.Kind || a.Kind == b.Kind && a.Name < b.Name
+		})
+		exp.Packages = append(exp.Packages, p)
+	}
+	for path, names := range ExternalSymbols() {
+		p := Package{ImportPath: path, Mode: ModeSymbols, Names: slices.Sorted(slices.Values(names)), Symbols: syms[path]}
 		sort.SliceStable(p.Symbols, func(i, j int) bool {
 			a, b := p.Symbols[i], p.Symbols[j]
 			return a.Kind < b.Kind || a.Kind == b.Kind && a.Name < b.Name

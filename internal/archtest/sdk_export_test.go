@@ -1,7 +1,6 @@
 package archtest
 
 import (
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -25,6 +24,9 @@ func TestSDKExportMatchesGuard(t *testing.T) {
 	for _, p := range sdkExternalModules {
 		want[p] = true
 	}
+	for p := range sdkExternalSymbols {
+		want[p] = true
+	}
 	got := map[string]bool{}
 	for _, p := range exp.Packages {
 		if got[p.ImportPath] {
@@ -36,13 +38,20 @@ func TestSDKExportMatchesGuard(t *testing.T) {
 		}
 		rel := strings.TrimPrefix(p.ImportPath, modulePrefix)
 		names, isSDK := sdkPackages[rel]
+		if ext, ok := sdkExternalSymbols[p.ImportPath]; ok {
+			rel, names, isSDK = p.ImportPath, ext, true
+		}
 		switch p.Mode {
 		case sdkset.ModePackage, sdkset.ModeSymbols:
-			if !isSDK || (p.Mode == sdkset.ModePackage) != (len(names) == 0) || !slices.Equal(p.Names, slices.Sorted(slices.Values(names))) {
+			wantNames := slices.Sorted(slices.Values(names))
+			if len(names) == 0 && len(sdkset.EngineOnly()[rel]) > 0 {
+				wantNames = sdkset.SurfaceNames(rel) // a whole package minus its engine-only names is exported by names
+			}
+			if !isSDK || (p.Mode == sdkset.ModePackage) != (len(wantNames) == 0) || !slices.Equal(p.Names, wantNames) {
 				t.Errorf("%s: mode %s / names %v do not match the guard %v", p.ImportPath, p.Mode, p.Names, names)
 				continue
 			}
-			live, err := exportedSurface(filepath.Join("..", "..", filepath.FromSlash(rel)), names)
+			live, err := exportedSurface(sdkSurfaceDir(t, rel), names, sdkset.EngineOnly()[rel]...)
 			if err != nil {
 				t.Errorf("%s: %v", p.ImportPath, err)
 				continue

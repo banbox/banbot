@@ -2,6 +2,7 @@ package fsroot
 
 import (
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -132,5 +133,92 @@ func TestWithAddsAnOutputDirectory(t *testing.T) {
 	}
 	if u, _ := Unconfined().With(out); !!u.Confined() && u != nil {
 		t.Error("an unconfined root stays unconfined")
+	}
+}
+
+// A directory swapped for a symbolic link between the check and the use fails closed: the file operations run
+// through a held os.Root, they do not re-resolve a string path.
+func TestSwapToSymlinkBetweenCheckAndUseFailsClosed(t *testing.T) {
+	data, outside := t.TempDir(), t.TempDir()
+	if err := os.WriteFile(filepath.Join(outside, "secret.txt"), []byte("secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sub := filepath.Join(data, "sub")
+	if err := os.Mkdir(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(sub, "secret.txt"), []byte("inside"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	root, err := Open(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	checked, err := root.Resolve(filepath.Join("sub", "secret.txt"))
+	if err != nil {
+		t.Fatalf("the check passes while sub is a directory: %v", err)
+	}
+	// the swap: sub becomes a link to a directory outside the root
+	if err := os.RemoveAll(sub); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, sub); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	if f, err := root.Open(checked); err == nil {
+		got, _ := io.ReadAll(f)
+		f.Close()
+		t.Fatalf("Open followed the swapped link and read %q", got)
+	}
+	if f, err := root.Create(filepath.Join("sub", "new.txt")); err == nil {
+		f.Close()
+		t.Fatal("Create wrote through the swapped link")
+	}
+	if _, err := os.Stat(filepath.Join(outside, "new.txt")); err == nil {
+		t.Fatal("a file appeared outside the root")
+	}
+	if err := root.MkdirAll(filepath.Join("sub", "deep", "er"), 0o755); err == nil {
+		t.Fatal("MkdirAll went through the swapped link")
+	}
+	// the same link given as a file path of an unchecked absolute name
+	if _, err := root.ReadFile(filepath.Join(sub, "secret.txt")); err == nil {
+		t.Fatal("ReadFile followed the link")
+	}
+}
+
+func TestFileOperationsStayInsideAndRoundTrip(t *testing.T) {
+	data := t.TempDir()
+	root, err := Open(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	if err := root.MkdirAll("a/b", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	f, err := root.OpenFile("a/b/x.tmp", os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = f.WriteString("hello")
+	f.Close()
+	if err := root.Rename("a/b/x.tmp", "a/b/x.txt"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := root.ReadFile(filepath.Join(data, "a", "b", "x.txt"))
+	if err != nil || string(got) != "hello" {
+		t.Fatalf("round trip: %q %v", got, err)
+	}
+	for _, bad := range []string{"../x", "a/../../x", "/etc/passwd"} {
+		if _, err := root.Open(bad); err == nil {
+			t.Errorf("Open(%q) must be rejected", bad)
+		}
+	}
+	if err := root.Rename("a/b/x.txt", "../x.txt"); err == nil {
+		t.Error("Rename out of the root must be rejected")
+	}
+	if err := root.Remove("a/b/x.txt"); err != nil {
+		t.Fatal(err)
 	}
 }

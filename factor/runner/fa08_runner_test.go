@@ -105,7 +105,7 @@ func TestRunnerDriftThresholdAndHybridStopLifecycleReplay(t *testing.T) {
 			},
 			InputConfig: InputConfig{
 				Chunks: []finput.Chunk{{Path: archivePath, From: hour, To: 8*hour + 2}},
-				Files:  fsroot.Unconfined(),
+				Files:  fsroot.UnconfinedGrant(),
 				Prices: PriceStream{Source: "tick", TimeFrame: "event", Field: "price"},
 				Snapshot: fcore.SnapshotSpec{
 					Universe:          fcore.Universe{Version: "u", Investable: sids, Reference: sids, Tradable: sids, Evaluation: sids, Tracked: sids, Static: true},

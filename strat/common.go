@@ -2,6 +2,7 @@ package strat
 
 import (
 	"errors"
+	"fmt"
 	"github.com/banbox/banbot/internal/strathooks"
 	"runtime"
 	"strings"
@@ -437,16 +438,28 @@ func AddStratGroup(group string, items map[string]FuncMakeStrat) {
 	}
 }
 
-// RegisterStrategy registers one process-wide strategy definition. Strategy
-// definitions are immutable during a Runtime; each State snapshots them.
-// Registering a name again replaces the definition (tests and embedding
-// applications re-register per run); AddStratGroup panics on duplicates.
+// RegisterStrategy registers one process-wide strategy definition, normally from an init function. Strategy
+// definitions are immutable during a Runtime; each State snapshots them. Registering a name that is already taken
+// (a built-in, a group member or another strategy) panics: an author cannot replace or shadow a definition. The
+// engine replaces definitions with ReplaceStrategy, which needs the engine token.
 func RegisterStrategy(name string, factory FuncMakeStrat) {
 	if name == "" {
 		panic("strategy name must not be empty")
 	}
 	if factory == nil {
 		panic("strategy factory must not be nil")
+	}
+	if err := stratFactories.Register(name, factory); err != nil {
+		panic(fmt.Sprintf("strat.RegisterStrategy(%q): the name is already registered; a strategy cannot replace another definition (%v)", name, err))
+	}
+}
+
+// ReplaceStrategy registers name or replaces its definition (tests and embedding applications re-register per
+// run). Engine-only: it needs the token.
+func ReplaceStrategy(tok strathooks.Token, name string, factory FuncMakeStrat) {
+	tok.Require()
+	if name == "" || factory == nil {
+		panic("strategy name and factory are required")
 	}
 	if err := stratFactories.Set(name, factory); err != nil {
 		panic(err)

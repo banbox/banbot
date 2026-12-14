@@ -38,8 +38,9 @@ AI助手虽然很方便，但依然会犯错，您必须检查并理解AI输出�
 | `github.com/banbox/banbot/factor/research` | 仅 `ComboSpec`、`Equal`（自定义因子定义的返回值） |
 | `github.com/banbox/banbot/factor/strategies/statarb` | 配对、篮子、残差统计套利的注册函数（别名 `fstatarb`），首参传 `runner.Default()` |
 | `github.com/banbox/banta`、`github.com/banbox/banta/tav` | 技术指标库（独立模块，版本随 `go.mod` 锁定） |
-| `github.com/banbox/banexg/log`、`go.uber.org/zap` | 日志：策略里统一用 `log.Info/Warn/Error(msg, zap.String(...)…)`，与引擎同一套输出和级别（独立模块，版本随 `go.mod` 锁定） |
-| `github.com/banbox/banexg`、`github.com/banbox/banexg/errs` | 品种与交易所数据类型（`banexg.Kline` 等）和 `*errs.Error`（`Enter/Exit` 的返回值） |
+| `github.com/banbox/banexg/log`、`go.uber.org/zap` | 按符号限定的日志：`log.Debug/Info/Warn/Error(msg, zap.String(...)…)`、`log.With/Ctx`，与引擎同一套输出和级别；`zap` 只放行字段构造函数与 `Field`；`log.Setup`/`ReplaceGlobals`/`SetLevel`/`NewOutCapture`、`zap.Config`/`zap.Open`/`zap.ReplaceGlobals` 不在其中（独立模块，版本随 `go.mod` 锁定） |
+| `github.com/banbox/banexg` | 按符号限定：行情与订单词汇的数据类型（`Kline`、`PairTFKline`、`Trade`、`Ticker`、`OrderBook`、`Order`、`Position`、`Market`、`Fee`、`Balances` ……）、`NewOrderBook`/`NewQuoteBook` 和常量族（`OdType*`、`OdSide*`、`OdStatus*`、`PosSide*`、`PosMode*`、`Margin*`、`Market*`、`TimeInForce*`、`PrecMode*`）；交易所句柄与构造函数（`Venue`、`Exchange`、`bex.New`、`exchanges/*`）、网络与 I/O 以及可变包级映射（`DefReqHeaders` 等）不在其中 |
+| `github.com/banbox/banexg/errs` | 按符号限定：`*errs.Error`（`Enter/Exit` 的返回值）、`New*`、`CallStack` 与 `Code*` 常量；可变的 `PrintErr`、`UpdateErrNames` 不在其中 |
 | `github.com/banbox/banbot/orm` | 按符号限定的数据模型：`Instrument`（`s.Ins`）、`DataSeries`、`SeriesInfo`、`NewSeriesInfo`、`RegisterAggRule` 及常量族（`SeriesSource*`、`Field*`、`Kind*` 等） |
 | `github.com/banbox/banbot/orm/ormo` | 按符号限定：`InOutOrder`（订单回调参数）、`ExitTrigger`、`InOutStatus*`、`OdInfo*` 等；`OrderState`、`Queries` 等存储类型不在其中 |
 | `github.com/banbox/banbot/orm/fin` | 按符号限定：`FinView` 等财报行视图与 `Fin*` 常量；存储类型不在其中 |
@@ -51,16 +52,16 @@ AI助手虽然很方便，但依然会犯错，您必须检查并理解AI输出�
 
 编译进引擎的 Go 策略与引擎**同进程运行**，没有沙箱。稳定集合划定的边界是：只允许稳定集合的包和符号时，策略代码通过这些符号**能取得什么值**。这一点由 `internal/archtest` 的可达性守卫（`TestSDKReachabilityDenyList`、`TestSDKStableSurfaceDoesNotTouchDeniedPackages`）强制：它用 go/types 从稳定集合的每个符号出发，沿结果类型、导出字段、导出方法与回调参数求不动点，一旦触到按类型身份列出的禁止项就失败。禁止项包括交易所句柄与凭据（`banexg.Venue`/`Exchange`/`Account`/`Credential`）、完整配置（`config.Config` 及账户、数据库、邮件、LLM 等配置块）、存储与数据库句柄（`orm/storage`、`qdbx`、`sqlitex`、pgx、`sql.DB`）、执行中心/账本/账户写入者（`execution/*`、`rtenv`）、进程根与终止开关、`os.Root`/`os.File`，以及引擎专用能力令牌 `strathooks.Token`；有理由的例外写在 `sdk_reach_allowlist.txt`。
 
-引擎入口（`strat.Kernel`、`strat.UnregisterStrategy`、`strat.RegisterStrategyResolver`）需要只有本模块能铸造的令牌：令牌类型在 `internal/` 包中，带不可导出字段，零值与 `struct{}{}` 都会被拒绝（panic）。`TradeStrat` 不再导出运行配置；策略读取资金用 `GetStakeAmount`、`Wallet()`，读取策略参数用 `Params`。因子 `Run`/`RunMany`/`WriteRunArtifact` 的归档与产物路径由宿主给定的数据目录根限定（解析符号链接，拒绝 `..` 与目录外绝对路径）。
+引擎入口和注册表管理不在稳定集合：`strat.Kernel`/`JobEngine`、`UnregisterStrategy`、`ReplaceStrategy`、`RegisterStrategyResolver`/`StrategyResolver`，以及 `NewJob`、`NewPlanJob`、`NewDataHub`、`InvokeFactory`、`LookupFactory`、`PrepareStratPolicy`、`CloneTradeStrat`、`SnapshotStrategyFactories`、`CheckCustomExits`、`CheckJobInOutNum`、`GetJobInOutNum`、`Collect*Subs`（`internal/sdkset.EngineOnly`）。`strat` 因此以 `symbols` 模式导出（名单见 `tool sdk-imports --json`）。其中改动注册表的三个入口还需要只有本模块能铸造的令牌：令牌类型在 `internal/` 包中，带不可导出字段，零值与 `struct{}{}` 都会被拒绝（panic，与策略自己的 panic 走同一条隔离路径：工厂里是该策略的参数错误，运行中是该运行的 goroutine 故障）。`strat.RegisterStrategy`（在 `init` 中注册）是作者接口，但重名（内置策略、分组成员或其他策略）会直接 panic，不会覆盖；替换只有引擎（`engine.ReplaceStrategy`）能做。`TradeStrat` 不再导出运行配置；策略读取资金用 `GetStakeAmount`、`Wallet()`，读取策略参数用 `Params`。因子 `Run`/`RunMany`/`WriteRunArtifact` 的归档与产物路径由宿主给定的数据目录根限定：所有文件操作都经 `os.Root` 句柄完成（拒绝 `..`、目录外绝对路径和指向目录外的符号链接，检查之后目录被换成链接也会失败），不是先解析再打开。
 
-边界**不是**沙箱，只在宿主同时做下列检查时成立：
+边界**不是**沙箱，只在宿主同时做下列检查时成立。判定规则是白名单：**稳定集合（`tool sdk-imports --json`）之外的一切导入都禁止**，下面的清单只是示例，不是穷举：
 
-- 导入检查：策略源码只能导入稳定集合、`banta`/`banexg`/日志模块和作者自己的包（`tool sdk-imports --json`）；标准库只放行宿主认可的部分，至少禁止 `os`（文件与环境）、`os/exec`、`syscall`、`net`/`net/http`（网络出口）、`plugin`、`debug/*`、`runtime/debug`；
-- 禁止 `unsafe`、`import "C"`（cgo）、`//go:linkname`、`//go:embed` 之外的编译指令，以及 `reflect`（可绕过不可导出字段与类型检查，同样适用于 `reflect` 的包装包）；
-- 按符号放行 `symbols` 模式包，不要放行整个包；
+- 导入检查：策略源码只能导入标准库中宿主认可的部分、稳定集合、`banta`、`tool sdk-imports` 列出的 `banexg`/`log`/`zap` 符号和作者自己的包。标准库中必须禁止的包括：`unsafe`、`reflect`、`os`（文件与环境）、`os/exec`、`os/signal`、`os/user`、`syscall`、`plugin`、`net` 及其所有子包（`net/http`、`net/rpc`、`net/smtp`……）、`runtime`（`Goexit` 等）、`runtime/debug`、`runtime/pprof`、`runtime/cgo`、`debug/*`、`database/sql`、`io/ioutil`、`path/filepath`（`Walk` 读文件系统）、`expvar`、`flag`、`log/slog` 与标准库 `log`（可替换全局输出）、`go/*`、`testing`；第三方模块一律禁止，除非在稳定集合中；
+- 按符号放行：`symbols` 模式的包（含 `strat`、`orm`、`orm/ormo`、`orm/fin`、`orm/catalog`、`factor/runner`、`banexg`、`banexg/errs`、`banexg/log`、`go.uber.org/zap` 等）只放行 `names` 里的符号，不要放行整个包；
+- 编译指令与语言逃逸：禁止 `import "C"`（cgo）、`//go:linkname`、除 `//go:embed` 外的编译指令、汇编文件（`.s`）与构建期外部代码生成；`unsafe` 与 `reflect` 同样适用于包装它们的第三方包；
 - 在独立进程、容器或用户隔离中运行不受信任的策略：令牌与类型约束挡不住有意绕过的同进程代码，内存、CPU、文件与网络配额也只能由操作系统施加。
 
-`banexg` 整包放行意味着策略可以用自己的凭据构造自己的交易所客户端（不涉及宿主的凭据）；`banexg` 导出的少量可变包级映射（`DefReqHeaders` 等）也可被修改，需要时宿主应在隔离进程内运行。
+`banexg` 现在按符号限定：作者拿不到交易所构造函数、网络客户端和可变包级映射。仍然成立的是，策略代码与引擎同进程，宿主必须靠上面的导入检查而不是类型来拦住 `net`、`os` 与 `reflect`。
 
 ## 策略命名
 推荐的命名格式是`文件夹:策略名称`。您可能会有很多不同类别的交易策略，为方便长期维护，建议您将类似的策略放在同一个文件夹中。深度不限。
