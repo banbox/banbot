@@ -2,6 +2,7 @@ package runner
 
 import (
 	"context"
+	"github.com/banbox/banbot/internal/fsroot"
 	"math"
 	"path/filepath"
 	"testing"
@@ -109,6 +110,7 @@ func buildRegimeArchive(t *testing.T, priceTable [][4]float64) Config {
 		},
 		InputConfig: InputConfig{
 			Chunks: []finput.Chunk{{Path: path, From: hour, To: end}},
+			Files:  fsroot.Unconfined(),
 			Snapshot: fcore.SnapshotSpec{
 				Universe:          fcore.Universe{Version: "u-4", Investable: sids, Reference: sids, Tradable: sids, Evaluation: sids, Tracked: sids, Static: true},
 				SIDMap:            symbols,

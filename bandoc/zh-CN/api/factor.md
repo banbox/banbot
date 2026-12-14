@@ -173,6 +173,8 @@ Full 将遗漏的旧资产目标归零；Patch 保留遗漏目标。身份包含
 
 `runner.Run(ctx, c Config, sink Sink, out Output) (Result, error)` 是历史驱动（`RunMany` 批量运行共享计算的多个配置）；`runner.NewLive(ctx context.Context, c Config, sink Sink, clock func() int64, out Output) (*Live, error)` 使用调用者注入的时钟与已对账账户 sink，不创建行情定时器。`Observe(ctx, record)` 接收当前版本记录并同步推进处理；`Flush(ctx, decision)` / `FlushAt(ctx, decision, cutoff)` 由外部源驱动轮次完成。`Stop` 禁止新输入，`Join` 等待已接纳回调和计算后释放共享 Session。共享计算不合并目标、预算或研究状态。
 
+文件路径：`Config.Files`（只能由宿主设置的数据目录根）限定 `Chunks[].Path` 与 `ArtifactPath`；`Run`/`RunMany` 对未设置根却带路径的配置直接报错，`runner.WriteRunArtifact(files, path, artifact)` 同样要求根。相对路径落在数据目录下，`..`、目录外的绝对路径和指向目录外的符号链接都会被拒绝（`internal/fsroot`）。`NewLive`、纸面/账户 sink、`NewOrmFin`/`NewStorageFin`/`LoadStorageMembership` 是嵌入式程序的装配 API，不属于[策略稳定导入集合](../guide/strat_custom.md#sdk_imports)。
+
 嵌入式数据装配使用 `*runtime.Runtime` 的方法 `CompileFactorsLivePlan`、`SubscribeFactorsLive`、`InstallFactorsLive`、`BindFactorsLive`。CLI 默认通过 Hub：`execution.live_provider` 省略、`banexg` 或 `hub` 均走本机私有 socket；`runner.NewHubAccountSink` 使用 Hub 的账户应用接口，账户所有权不在机器人。
 
 自定义生产嵌入才使用 `entry.RegisterFactorLiveBinding(name, factory)` 提供 transport、metadata、revision/funding 与账户证据；不能同机器人混用 Hub。实时 `env: dry_run` 只允许 Hub paper；`trade --dry-run` 是历史回放。live 拒绝全部 history 合成、source-event 决策及回放专用期权/终止结算能力。不提供完整真实 venue 的生产验收保证。运行与恢复见[共享账户指南](../guide/execution.md)。

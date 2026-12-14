@@ -3,6 +3,7 @@ package fstatarb
 import (
 	"context"
 	"fmt"
+	"github.com/banbox/banbot/internal/fsroot"
 	"math"
 	"math/rand"
 	"path/filepath"
@@ -544,6 +545,7 @@ func TestPairsExtraFeaturesAndEntryFilterZeroLookahead(t *testing.T) {
 		c.Snapshot.SIDMap = map[int32]string{1: "ETH", 2: "BTC"}
 		c.MaxRecords, c.MaxPending, c.DecisionInterval, c.ExpiryMS = 2000, 10, hour, 60000
 		c.Chunks = []finput.Chunk{{Path: path, From: hour, To: totalBars*hour + 2}}
+		c.Files = fsroot.Unconfined()
 
 		out := &runnertest.Capture{Targets: map[int64]map[int32]float64{}}
 		res, err := runner.Run(context.Background(), c, nil, out)

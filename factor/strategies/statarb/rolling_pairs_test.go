@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"github.com/banbox/banbot/internal/fsroot"
 	"math"
 	"math/rand"
 	"path/filepath"
@@ -142,6 +143,7 @@ func makeMultiSymbolReplayConfig(t *testing.T, defName string, sidMap map[int32]
 	c.LatencyMS = 1
 	c.ExpiryMS = 60000
 	c.Chunks = []finput.Chunk{{Path: path, From: hour, To: bars*hour + 2}}
+	c.Files = fsroot.Unconfined()
 	return c
 }
 

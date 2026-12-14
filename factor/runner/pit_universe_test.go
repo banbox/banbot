@@ -2,6 +2,7 @@ package runner
 
 import (
 	"context"
+	"github.com/banbox/banbot/internal/fsroot"
 	"math"
 	"path/filepath"
 	"testing"
@@ -81,6 +82,7 @@ func pitConfigFn(t *testing.T, present func(sid int32, bar int64) bool, bars int
 		t.Fatal(err)
 	}
 	c.Chunks = []finput.Chunk{{Path: path, From: hour, To: bars*hour + 2}}
+	c.Files = fsroot.Unconfined()
 	return c
 }
 

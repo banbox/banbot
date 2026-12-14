@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/banbox/banbot/internal/fsroot"
 	"io"
 	"net/url"
 	"path/filepath"
@@ -131,6 +132,10 @@ func buildFactorConfigsWithArchiveInspection(spec *config.Spec, mode runner.Mode
 func buildOneFactorConfig(spec *config.Spec, u *config.Config, mode runner.Mode, inspectArchive bool, index int, policy *config.RunPolicyConfig, identities map[string]bool) (runner.Config, error) {
 	var zero runner.Config
 	c := newFactorBaseConfig(u, policy, mode)
+	var err error
+	if c.Files, err = factorFileRoot(spec); err != nil {
+		return zero, err
+	}
 	timeframe, err := applyFactorTimeframe(u, policy, &c)
 	if err != nil {
 		return zero, err
@@ -158,6 +163,25 @@ func buildOneFactorConfig(spec *config.Spec, u *config.Config, mode runner.Mode,
 		return zero, err
 	}
 	return c, nil
+}
+
+// factorFileRoot is the file root of the factor runs of a spec: the data directory and the directories of the
+// configuration files (a relative archive path of a file is taken from its directory), so a configuration cannot
+// name archive or artifact paths elsewhere. A run without a data directory is the operator's command line, whose
+// paths are trusted.
+func factorFileRoot(spec *config.Spec) (*fsroot.Root, error) {
+	dir := spec.DataDir()
+	if dir == "" {
+		return fsroot.Unconfined(), nil
+	}
+	dirs := []string{dir}
+	for _, origin := range spec.Origins() {
+		if origin.Kind == "file" && origin.Source != "" {
+			dirs = append(dirs, filepath.Dir(origin.Source))
+		}
+	}
+	slices.Sort(dirs[1:])
+	return fsroot.Open(dirs...)
 }
 
 // newFactorBaseConfig builds the default runner config of a policy before any override applies.
@@ -464,6 +488,14 @@ func applyFactorDataAndExecution(spec *config.Spec, u *config.Config, index int,
 	}
 	if pit, ok := u.Data["pit_policy"].(string); ok && len(c.Chunks) > 0 && pit != "available-at" && pit != "strict" {
 		return fmt.Errorf("data.pit_policy: unsupported archive visibility policy %q", pit)
+	}
+	// the archive is opened for inspection below and by the run: confine it before anything reads it
+	for i := range c.Chunks {
+		path, err := c.Files.Resolve(c.Chunks[i].Path)
+		if err != nil {
+			return fmt.Errorf("factor archive %q: %w", c.Chunks[i].Path, err)
+		}
+		c.Chunks[i].Path = path
 	}
 	return nil
 }

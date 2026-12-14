@@ -3,6 +3,7 @@ package runner
 import (
 	"context"
 	"encoding/json"
+	"github.com/banbox/banbot/internal/fsroot"
 	"path/filepath"
 	"testing"
 
@@ -47,6 +48,7 @@ func TestReplayReportsMissingAndStaleStreamsWithoutAdmittingPartialFrames(t *tes
 		t.Fatal(err)
 	}
 	c.Chunks = []finput.Chunk{{Path: path, From: hour, To: 4*hour + 2}}
+	c.Files = fsroot.Unconfined()
 	result, err := Run(context.Background(), c, nil, nil)
 	if err != nil {
 		t.Fatal(err)

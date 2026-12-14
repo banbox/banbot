@@ -3,6 +3,7 @@ package runner
 import (
 	"context"
 	"errors"
+	"github.com/banbox/banbot/internal/fsroot"
 	"io"
 	"path/filepath"
 	"reflect"
@@ -278,6 +279,7 @@ func TestArchiveRunAsOfKeepsReceivedOlderEventWhenLatestReceptionIsFuture(t *tes
 		t.Fatal(err)
 	}
 	c.Chunks = []finput.Chunk{{Path: path, From: hour, To: 2 * hour}}
+	c.Files = fsroot.Unconfined()
 	output := &parityOutput{Capture: Capture{Targets: map[int64]map[int32]float64{}}}
 	result, err := Run(context.Background(), c, nil, output)
 	if err != nil {
