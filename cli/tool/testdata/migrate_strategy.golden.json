@@ -86,6 +86,11 @@
           "rule": "manual",
           "line": 21,
           "reason": "OnWsKline: merge into OnData (ev.Role) by hand"
+        },
+        {
+          "rule": "outside-stable-set",
+          "line": 24,
+          "reason": "orders.ProcessJobOrders (github.com/banbox/banbot/biz/orders) is outside the stable import set: engine API: the stable set has no call that processes the requests queued in an auxiliary callback"
         }
       ],
       "review": []
@@ -93,6 +98,6 @@
   ],
   "changed_files": 2,
   "applied": 14,
-  "skipped": 3,
+  "skipped": 4,
   "failed": []
 }

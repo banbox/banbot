@@ -51,7 +51,7 @@ const sessionWindowWhy = "the predefined window variables are data now: calendar
 // removedAPIs are package-level identifiers without a mechanical replacement, by import path. Every use is
 // reported as a manual site with the reason.
 var removedAPIs = map[string]string{
-	"core.MinStakeAmount":   "the global minimum stake is gone: the instrument's rule set decides, and a too small order arrives as EvtOrderRejected in OnEvent",
+	"core.MinStakeAmount":   "the global minimum stake is gone: the instrument's rule set decides (s.Facts().Rules().MinNotional / MinQty / Lot), and a too small order arrives as EvtOrderRejected in OnEvent",
 	"core.LiveMode":         "no process-wide mode flag: use s.IsLive() / s.IsRealLive() on the job",
 	"core.ExgName":          "no process-wide exchange: use s.Ins (the job's instrument)",
 	"core.Market":           "no process-wide market: use s.Ins.Asset / s.Ins.Kind",
@@ -60,7 +60,7 @@ var removedAPIs = map[string]string{
 	"biz.GetWallets":        "use s.Wallet() (Equity, Available, Drawdown, MarginMode)",
 	"orm.GetExSymbol":       exSymbolGone,
 	"orm.GetExSymbolCur":    exSymbolGone,
-	"orm.GetSymbolByID":     "orm.ExSymbol is gone: look the instrument up in the runtime catalog (Catalog.BySID)",
+	"orm.GetSymbolByID":     "orm.ExSymbol is gone: a strategy reads its own instrument from s.Ins; the runtime catalog (Catalog.BySID) is engine-side",
 	"orm.ExSymbol":          "orm.ExSymbol is gone: the instrument type is *orm.Instrument",
 	"config.GetStakeAmount": "the stake config is not a global: size orders with strat.Cost / strat.Notional / strat.Risk",
 	"config.GetAccLeverage": "the account config is not a global: pass strat.Leverage to Enter",
@@ -73,7 +73,7 @@ var removedAPIs = map[string]string{
 	"btime.KillzoneLondonExit": sessionWindowWhy,
 }
 
-const exSymbolGone = "orm.ExSymbol is gone: reference another symbol with s.Feeds().Ref(symbol, tf, warmup), or look it up in the runtime catalog (Catalog.Lookup)"
+const exSymbolGone = "orm.ExSymbol is gone: to subscribe another symbol replace the lookup and the strat.DataSub{Ins: x, ...} literal built from it with s.Feeds().Ref(symbol, tf, warmup) in OnDataSubs; the runtime catalog (Catalog.Lookup) is engine-side"
 
 // manualJobMethods are removed StratJob methods without an author equivalent.
 var manualJobMethods = map[string]string{

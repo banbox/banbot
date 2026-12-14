@@ -34,14 +34,15 @@
 | `github.com/banbox/banbot/strat` | 符号 | [strat](strat.md)；引擎装配入口（`internal/sdkset.EngineOnly`）除外 |
 | `github.com/banbox/banbot/strat/kit` | 整包 | [strat](strat.md) |
 | `github.com/banbox/banbot/config` | 符号 | 仅 `RunPolicyConfig`，见 [config](config.md#params) |
-| `github.com/banbox/banbot/core` | 符号 | 仅 `PNorm`、`PNormF`、`PUniform`、`Param`，见 [core](core.md) |
+| `github.com/banbox/banbot/core` | 符号 | `PNorm`、`PNormF`、`PUniform`、`Param`，常量 `OdDirt*`、`OrderType*`、`AmtDust`，函数 `IsLimitOrder`、`SplitSymbol`，见 [core](core.md) |
 | `github.com/banbox/banbot/orm`、`orm/ormo`、`orm/fin`、`orm/catalog` | 符号 | 数据模型，见 [orm](orm.md) |
 | `github.com/banbox/banbot/factor/core`、`factor/stat`、`factor/strategies/statarb` | 整包 | [factor](factor.md) |
 | `github.com/banbox/banbot/factor/runner`、`factor/research`、`factor/portfolio` | 符号 | [factor](factor.md) |
 | `github.com/banbox/banbot/market/calendar` | 符号 | 时段与日历辅助，见 [utils](utils.md) |
 | `github.com/banbox/banbot/cli` | 符号 | 仅 `RunCmd`，见 [entry](entry.md) |
 | `github.com/banbox/banta`、`github.com/banbox/banta/tav` | 模块 | 技术指标库 |
-| `gonum.org/v1/gonum/floats`、`gonum.org/v1/gonum/floats/scalar`、`gonum.org/v1/gonum/mat`、`gonum.org/v1/gonum/mathext`、`gonum.org/v1/gonum/optimize`、`gonum.org/v1/gonum/stat`、`gonum.org/v1/gonum/stat/distuv` | 模块 | 数值计算；gonum 的其他子包不在集合内 |
+| `gonum.org/v1/gonum/floats`、`gonum.org/v1/gonum/floats/scalar`、`gonum.org/v1/gonum/mat`、`gonum.org/v1/gonum/mathext`、`gonum.org/v1/gonum/stat`、`gonum.org/v1/gonum/stat/distuv` | 模块 | 数值计算；gonum 的其他子包不在集合内 |
+| `gonum.org/v1/gonum/optimize` | 符号 | 优化器及其类型与常量；`Printer`、`NewPrinter` 不在其中 |
 | `github.com/banbox/banexg`、`github.com/banbox/banexg/errs`、`github.com/banbox/banexg/log`、`go.uber.org/zap` | 符号 | 行情与订单词汇、`*errs.Error`、日志及其字段 |
 
 模式含义：「整包」是包的全部导出名稳定；「符号」是只有清单列出的顶层名及其方法稳定；「模块」是另一个模块的包，版本由 `go.mod` 固定。

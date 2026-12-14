@@ -30,6 +30,7 @@ func Rules() []RuleInfo {
 		{RulePackageMoves, "btime session helpers -> calendar, biz.ProcessJobOrders -> orders, entry.RunCmd -> cli.RunCmd, dissolved utils symbols, StratMake -> RegisterStrategy, core.LiveMode -> job.IsLive()"},
 		{RuleDataSubFields, "strat.DataSub{ExSymbol: x} -> Ins"},
 		{RuleManualSite, "sites a human must change; reported with file:line"},
+		{RuleOutsideSet, "names outside the stable import set that remain after migration; reported with file:line"},
 	}
 }
 
@@ -114,17 +115,19 @@ var RowRules = map[string]string{
 	"`utils.<Name>` for any other":                                 RuleManualSite,
 	"`exg.<Name>`":                                                 RuleManualSite,
 	"`core.MinStakeAmount`":                                        RuleManualSite,
-	"`core.LiveMode` (inside a function":                           RulePackageMoves,
-	"`core.ExgName`":                                               RuleManualSite,
-	"`biz.GetWallets(account)`":                                    RuleManualSite,
-	"`orm.GetExSymbol`":                                            RuleManualSite,
-	"`strat.DataSub{ExSymbol: x}`":                                 RuleDataSubFields,
-	"`config.GetStakeAmount`":                                      RuleManualSite,
-	"`s.GetStakeAmount()`":                                         RuleManualSite,
-	"`strat.GetJobs`":                                              RuleManualSite,
-	"`map[string]*strat.JobEnv`":                                   RuleManualSite,
-	"`Rolled`, `SignalSid`":                                        RuleManualSite,
-	"`GapNextOpen`, `GapRecoverMS`":                                RuleManualSite,
+	"`core.OdDirtLong` / `OdDirtShort` / `OdDirtBoth`, `core.OrderTypeEmpty`": RuleManualSite,
+	"any other `pkg.Name` outside the stable import set":                      RuleOutsideSet,
+	"`core.LiveMode` (inside a function":                                      RulePackageMoves,
+	"`core.ExgName`":                                                          RuleManualSite,
+	"`biz.GetWallets(account)`":                                               RuleManualSite,
+	"`orm.GetExSymbol`":                                                       RuleManualSite,
+	"`strat.DataSub{ExSymbol: x}`":                                            RuleDataSubFields,
+	"`config.GetStakeAmount`":                                                 RuleManualSite,
+	"`s.GetStakeAmount()`":                                                    RuleManualSite,
+	"`strat.GetJobs`":                                                         RuleManualSite,
+	"`map[string]*strat.JobEnv`":                                              RuleManualSite,
+	"`Rolled`, `SignalSid`":                                                   RuleManualSite,
+	"`GapNextOpen`, `GapRecoverMS`":                                           RuleManualSite,
 	// The `Field: x` rows of tables 3.2 and 3.3 are checked one by one by running the migrator on the row
 	// (TestFieldRowsMigrate), so they need no entry here.
 }
