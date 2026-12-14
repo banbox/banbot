@@ -362,7 +362,8 @@ cli.App ── entry.Root ──┬─ core.KillSwitch          （经 Process �
 | `TestXC7`（`xc7_{errorf,ctxbg,timenow,logfacade}_allowlist.txt`）、`TestGoroutineLauncher`（`xc7_goroutine_allowlist.txt`） | 错误包装、根 ctx、墙钟读取、日志入口、裸 `go` |
 | `TestNoEnvMutationThroughValueCopies`、`TestSpecViewIsReadOnly` | 共享 `Env` 不经值拷贝改写；`Spec.View()` 只读 |
 | `TestBanexgConcreteTypesAreNeverAsserted` | 不对 banexg 具体类型断言或经 `GetExg` 取基础结构 |
-| `TestStrategySDKHasOneWayPerThing`、`TestSDKImportSetSurface`（`testdata/sdk_import_set.txt`） | 策略 SDK 一事一法；策略作者导入面的导出名快照（有意变更用 `UPDATE_SDK_SURFACE=1` 重新生成，并同步 bandoc `strat_api_migration`） |
+| `TestStrategySDKHasOneWayPerThing`、`TestSDKImportSetSurface`（`testdata/sdk_import_set.txt`） | 策略 SDK 一事一法；策略作者导入面的导出名快照（`sdkPackages`：`strat`、`strat/kit`、`core`/`config`/`market/calendar`/`factor/research`/`cli` 的收窄名单、`factor/core|runner|stat|strategies/statarb`；有意变更用 `UPDATE_SDK_SURFACE=1` 重新生成，并同步 bandoc `strat_api_migration`） |
+| `TestSDKExamplesUseStableImports`、`TestSDKDocsUseStableImports`、`TestSDKImportTableMatchesGuard`（`sdk_import_docs_test.go`） | `strat/examples` 与 kb、bandoc 策略文档中 Go 示例的 import 只能是标准库、`sdkPackages`、仅作类型使用的 `sdkDataTypePackages`（`orm`、`orm/ormo`、`orm/fin`、`orm/catalog`）、`sdkExternalModules`（banta、banexg、banexg/log、zap）或作者自己的包；bandoc `strat_custom` 的稳定导入表必须列出守卫里的每个包 |
 | `TestWebAdapterPackagesStaySmall`、`TestGoFilesAreGofmtClean` | web 适配包规模上限；gofmt 干净 |
 
 ### 市场、场所与账户模型

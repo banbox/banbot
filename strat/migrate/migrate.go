@@ -156,11 +156,18 @@ func (p *pass) scan() bool {
 			p.names.core = importName(spec, "core")
 		}
 	}
-	if p.names.strat == "" || p.names.strat == "_" || p.names.strat == "." {
-		return false
-	}
 	p.jobs = map[string]bool{}
 	p.jobFields = map[string]bool{}
+	if p.names.strat == "" || p.names.strat == "_" || p.names.strat == "." {
+		// a main.go imports the process entry but no strat: only the package-level moves apply
+		p.names.strat = ""
+		for _, path := range p.imps {
+			if path == entryPath {
+				return true
+			}
+		}
+		return false
+	}
 	colls := map[string]int{} // identifiers holding slices/maps of jobs: nesting depth
 	isJobType := func(e ast.Expr) bool {
 		star, ok := e.(*ast.StarExpr)

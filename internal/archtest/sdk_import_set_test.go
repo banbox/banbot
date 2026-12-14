@@ -23,14 +23,26 @@ import (
 //
 // Commit the regenerated file together with the migration note (bandoc strat_api_migration) of the change.
 var sdkPackages = map[string][]string{
-	"strat":                     nil, // TradeStrat, Spec, Handlers, StratJob, DataEvent, order options, AddStratGroup
-	"strat/kit":                 nil, // job / session helpers of time-series strategies
-	"factor/core":               nil, // fcore: Plan, Session, Batch, indicator graph
-	"factor/runner":             nil, // Registry, Default, Config, Params, Run
-	"factor/stat":               nil, // BandConfig and spread statistics used by specs
-	"factor/strategies/statarb": nil, // fstatarb: RegisterPairs / RegisterRollingPairs / RegisterBaskets...
+	"strat":                     nil,                    // TradeStrat, Spec, Handlers, StratJob, DataEvent, order options, AddStratGroup
+	"strat/kit":                 nil,                    // job / session helpers of time-series strategies
+	"factor/core":               nil,                    // fcore: Plan, Session, Batch, indicator graph
+	"factor/runner":             nil,                    // Registry, Default, Config, Params, Run
+	"factor/stat":               nil,                    // BandConfig and spread statistics used by specs
+	"factor/strategies/statarb": nil,                    // fstatarb: RegisterPairs / RegisterRollingPairs / RegisterBaskets...
+	"factor/research":           {"ComboSpec", "Equal"}, // the return type of a custom factor definition
 	"config":                    {"RunPolicyConfig"},
 	"cli":                       {"RunCmd"},
+	// core: the hyperparameter distributions of RunPolicyConfig.Def/DefInt
+	"core": {"PNorm", "PNormF", "PUniform", "Param"},
+	// market/calendar: the session and calendar helpers (the btime helpers moved here, strat/migrate rewrites to them)
+	"market/calendar": {
+		"InUTCWindow", "SessionDayIndex", "SessionStartMS", "MinutesIntoSession", "IsNearSessionEnd", "BarInUTCWindow",
+		"BarTouchesUTCWeekdays", "NormalizeDayMinutes", "UTCSessionWindow", "NamedSession", "MinuteMS", "HourMS", "DayMS",
+		"MinutesPerDay", "DayOfWeekUTC", "ISODayOfWeekUTC", "DaysInMonthUTC", "DaysFromMonthStartUTC",
+		"DaysBeforeMonthEndUTC", "WeekOfMonthUTC", "InMonthRangeUTC", "IsFirstBarOfPeriodUTC", "IsLeapYearUTC",
+		"IsMonthlyExpiryDayUTC", "IsNthWeekdayOfMonthUTC", "IsTurnOfMonthUTC", "LastWeekdayOfMonthUTC",
+		"NthWeekdayOfMonthUTC", "UTCCalendarParts", "Calendar", "FullDay",
+	},
 }
 
 func TestSDKImportSetSurface(t *testing.T) {

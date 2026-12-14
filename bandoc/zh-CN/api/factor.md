@@ -42,7 +42,7 @@ package main
 
 import (
     "fmt"
-    "github.com/banbox/banbot/entry"
+    "github.com/banbox/banbot/cli"
     fcore "github.com/banbox/banbot/factor/core"
     "github.com/banbox/banbot/factor/research"
     "github.com/banbox/banbot/factor/runner"
@@ -68,7 +68,7 @@ func main() {
     if err := runner.RegisterDefinition("CodeMomentumV1", buildMomentum); err != nil {
         panic(err)
     }
-    entry.RunCmd()
+    cli.RunCmd()
 }
 ```
 

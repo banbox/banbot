@@ -37,12 +37,14 @@ var kitFuncs = map[string]bool{
 }
 
 var engineMethods = map[string]bool{
-	"SetData": true, "InitBar": true, "BeginOrderProcessing": true, "JobKey": true, "LastBarEndMS": true, "OrderCounts": true,
+	"BeginOrderProcessing": true, "JobKey": true, "LastBarEndMS": true, "OrderCounts": true,
 }
+
+// engineKernelMethods live on the job kernel (strat.JobEngine), reached by engine.Of(job).Eng().
+var engineKernelMethods = map[string]bool{"SetData": true, "InitBar": true}
 
 var engineIdents = map[string]bool{
 	"State": true, "NewState": true, "NewBatchState": true, "FinalizePairRotation": true, "CheckPolicy": true, "DataJobs": true,
-	"RebalanceBatchWeights": true, "BatchRebalanceOpts": true, "BatchRebalanceResult": true, "InverseVolWeights": true,
 }
 
 var manualJobFields = map[string]string{
@@ -168,6 +170,10 @@ func (p *pass) callExpr(x *ast.CallExpr) {
 		if p.replace(RuleEngineMethods, sel.X.Pos(), sel.X.End(), "engine.Of("+recv+")") {
 			p.need(enginePath)
 		}
+	case engineKernelMethods[name]:
+		if p.replace(RuleEngineMethods, sel.X.Pos(), sel.X.End(), "engine.Of("+recv+").Eng()") {
+			p.need(enginePath)
+		}
 	case name == "BarHistory" && len(x.Args) == 0:
 		p.replace(RuleSDKHelpers, x.Pos(), x.End(), p.sel("Bars")+"("+recv+")")
 	case name == "Local" && len(x.Args) == 2:
@@ -243,10 +249,9 @@ func (p *pass) selectorExpr(x *ast.SelectorExpr, parent ast.Node, stack []ast.No
 		case engineIdents[x.Sel.Name]:
 			if p.replace(RuleEngineTypes, x.Pos(), x.End(), "engine."+x.Sel.Name) {
 				p.need(enginePath)
-				if x.Sel.Name == "RebalanceBatchWeights" {
-					p.note(RuleEngineTypes, x.Pos(), "the target weights are keyed by sid (int32), not by symbol")
-				}
 			}
+		case x.Sel.Name == "RebalanceBatchWeights" || x.Sel.Name == "InverseVolWeights":
+			p.skip(RuleManualSite, x.Pos(), "strat."+x.Sel.Name+": the weights are keyed by sid (int32, job.Ins.ID), not by symbol; the dust threshold is BatchRebalanceOpts.MinCost")
 		case x.Sel.Name == "ScriptHost" || x.Sel.Name == "NewScriptRegistrySource" || x.Sel.Name == "ListStrats" || x.Sel.Name == "NewListStratsCommand":
 			p.skip(RuleManualSite, x.Pos(), "strat."+x.Sel.Name+" moved: see the migration table")
 		}
