@@ -19,10 +19,15 @@ The following commands accept `--json`. Stdout contains one JSON object and stde
 | --- | --- |
 | `bot version --json`, `bot tool doctor --json` | Versions and schema levels compiled into the binary, platform, and local directory status |
 | `bot tool validate-config --no-default --config config.yml --json [--for backtest\|live\|config] [--skip-strategy-names]` | Static configuration checks (backtest submission, `trade` start or configuration rules only) as a list of problems with stable codes and field paths |
-| `bot tool check-account --no-default --config config.yml --json [--account NAME] [--env prod|test]` | Read-only account check (credentials, permissions, position/margin mode, balances); places no order and takes no account lease; exit 0 all passed, 2 a failure |
+| `bot tool check-account --no-default --config config.yml --json [--account NAME] [--env prod\|test]` | Read-only account check (credentials, permissions, position/margin mode, balances); places no order and takes no account lease; exit 0 all passed, 2 a failure |
 | `bot validate --spec formula.yml --json`, `bot explain --spec formula.yml --json` | Standalone expression compilation |
 | `bot tool db-migrate --plan --json` (`--apply` executes) | The schema steps a start would run and their row counts; writes nothing, see [Database](./database.md#schema-protection) |
-| `bot tool fin-rows` / `constituents` / `yield-curve --json` | Read-only reads of fundamentals rows (`--as-of-ms` prevents look-ahead), index constituents (by group and time) and yield curves; see the [CLI JSON contract](./cli_json.md) |
+| `bot tool fin-rows` / `constituents` / `yield-curve --json` | Read-only reads of fundamentals rows (`--as-of-ms` prevents look-ahead), index constituents (by group and time) and yield curves; see the [CLI JSON contract](./cli_json.md#market-and-reference-data-reads) |
+| `bot tool bars --sid 42 --timeframe 1d --json` | Read-only read of stored K-lines (`--start-ms/--end-ms`, `--adjust`, `--fields`, `--cursor`); `--unfinished` reads the unfinished bar, `--coverage` the coverage and gaps, `--factors` the adjustment factors |
+| `bot tool fx-rates --base USD --quote CNY --json` | Stored daily FX rates; `--engine` shows the rate the engine converts with at given times and where it came from, see [Multi-market configuration](./multi_market.md) for the convention |
+| `bot tool capabilities --json`, `bot tool venues --json` | Capabilities declared by each rule profile (`--coverage` also reads the stored coverage of fundamentals, constituents and FX rates) and the venues of the exchange registry; offline without `--coverage` |
+| `bot tool expr-catalog --json`, `bot tool sdk-imports --json` | Catalog of expression functions, K-line fields and fundamentals fields; the stable import set of strategy projects. Both offline |
+| `bot tool instrument-names import --file names.csv --json` | Imports user-supplied instrument display names (`--dry-run` checks without writing); idempotent, nothing is written when any row has a problem |
 | `bot tool factor-analysis RUN_DIR --json` | Single-factor analysis (IC, rank IC, quantile returns, turnover) of a factor backtest run directory; no database, see [CLI JSON contract](./cli_json.md#bot-tool-factor-analysis-json) |
 | `bot tool list-strats --json`, `bot series list --json` | Registered strategies and series sources |
 | `bot tool symbols --market cn_stock --kind spot --q 600 --limit 50 --json` | Instrument search: `--scope` (`--exchange`; matches the instrument scope: the listing-exchange MIC such as `XSHG` for listed stocks and futures, the venue ID for crypto and OTC, not the data venue), `--venue` (the venue that carries the instrument: its scope or one of its alias sources, e.g. `--venue tushare` for A-shares), `--market`, `--asset`, `--kind`, `--q` keyword (also matches display names), `--cursor` paging (use `next` of the previous page); `--sid 42` shows one instrument |
@@ -36,7 +41,7 @@ The following commands accept `--json`. Stdout contains one JSON object and stde
 | `bot tool backtest-summary path/to/report --json` | Existing backtest report summary |
 | `bot tool compare-backtests path/to/left path/to/right --json` | Determinism comparison and first difference |
 
-Field-by-field schemas, the progress lines and the fatal-error line with its exit-code table are in [CLI JSON contracts](./cli_json.md).
+Field-by-field schemas, the progress lines and the fatal-error line with its exit-code table are in [CLI JSON contracts](./cli_json.md). The root flag `--error-format json` applies to every command: a failure prints one JSON line with a stable `code` on stderr and exits with a status classified by error kind, see [Fatal error line](./cli_json.md#fatal-error-line).
 
 Use `--datadir` for instrument, calendar, coverage, and task queries. Instrument, calendar, and coverage queries also accept `--no-default --config FILE`. The catalog queries are read-only: they connect directly, never start QuestDB, migrate, or initialize an exchange, and their `data` carries `schema_version` and `backend`. The compatibility promise (fields, meaning, ordering) is in [Database](./database.md#read-only-catalog-and-coverage). Without `--json`, `series list`, `compare-backtests`, `validate`, and `explain` retain their legacy JSON formats.
 

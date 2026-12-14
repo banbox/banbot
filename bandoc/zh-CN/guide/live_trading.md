@@ -76,7 +76,7 @@ export BanDataDir=/ban/data
 
 行情服务（spider）与机器人之间使用带版本号的二进制帧协议，两端必须同时升级到同一版本；版本不符时连接会被拒绝并在日志中说明。实盘接入的并发度由配置 `ingress_workers` 控制（默认 CPU 核数）。
 
-启动前可先做两步只读预检（详见[CLI JSON 契约](./cli_json.md)）：`bot tool validate-config --for live --config live.yml --json` 静态检查 `trade` 启动前不需联网的全部规则（运行计划、策略、`prod` 凭据字段、API 访问与角色、通知渠道），不要求时间范围，不连网络和数据库；`bot tool check-account --config live.yml --json` 用 `prod` 凭据联网体检账户（凭据有效性、交易权限、持仓/保证金模式、余额），不下单、不取账户租约，可与运行中的机器人并行执行。
+启动前可先做两步只读预检（详见[CLI JSON 契约](./cli_json.md)）：`bot tool validate-config --for live --config live.yml --json` 静态检查 `trade` 启动前不需联网的全部规则（运行计划、策略、`prod` 凭据字段、API 访问与角色、通知渠道），不要求时间范围（`trade` 与 `hub` 真正启动时仍要求配置含 `time_start`，该预检不会提示），不连网络和数据库；`bot tool check-account --config live.yml --json` 按配置 `env` 对应的凭据（`prod`）联网体检账户（凭据有效性、交易权限、持仓/保证金模式、余额），`dry_run` 账户没有凭据而被跳过，不下单、不取账户租约，可与运行中的机器人并行执行。
 
 先按共享账户指南准备完整 `hub.yml` 和 `live.yml`。首次启动在前台检查 Hub 监听、账户注册、恢复/对账和策略预热；通过后可转入进程管理器或后台运行并保留 stdout/stderr：
 
@@ -165,7 +165,7 @@ Stop-Limit 入场、OCO 组、多级止盈和追踪止损在回测与实盘（�
 | `maintenance_margin` | 纸面账户权益低于持仓维持保证金 | 10 分钟，仍低于则顺延 |
 | `order_rate_halt` | 下单速率熔断 | 直到重置 |
 
-闸门关闭时：新入场被拒绝，策略收到 `EvtOrderRejected`，订单事件的拒绝码为 `entries_closed`；平仓、止损/止盈、只减仓订单和保护单照常发送；已挂起、尚未发出的入场在下一个节拍以 `entries_closed` 结束（一次）；因子/策略目标中会开仓或加仓的部分被压回当前持仓，反向目标只平到零，被压回的部分同样以 `entries_closed` 报告给该策略（日志与账户事件中可见）。接口：`GET /api/bot/open_gate` 返回 `{"allow_open":false,"reasons":[{"code":"operator","since_ms":…,"by":"…"}]}`，`POST /api/bot/open_gate` 请求体 `{"allow_open":false,"note":"…"}`（`allow_open` 必填），需要账户角色 `operate`、`trade` 或 `admin`，并记入远程审计；`GET /api/bot/exec_status` 的 `entry_gate` 给出同样的状态。启动配置 `entry_gate.allow_open`：`false` 启动时关闭，`true` 重新打开此前存储的关闭，省略则保持已存状态。
+闸门关闭时：新入场被拒绝，策略收到 `EvtOrderRejected`，订单事件的拒绝码为 `entries_closed`；平仓、止损/止盈、只减仓订单和保护单照常发送；已挂起、尚未发出的入场在下一个节拍以 `entries_closed` 结束（一次）；因子/策略目标中会开仓或加仓的部分被压回当前持仓，反向目标只平到零，被压回的部分同样以 `entries_closed` 报告给该策略（日志与账户事件中可见）。接口：`GET /api/bot/open_gate` 返回 `{"allow_open":false,"reasons":[{"code":"operator","since_ms":…,"by":"…","note":"…"}]}`（每个原因含 `code`、`since_ms`，按需含 `until_ms`、`by`、`note`），`POST /api/bot/open_gate` 请求体 `{"allow_open":false,"note":"…"}`（`allow_open` 必填），需要账户角色 `operate`、`trade` 或 `admin`，并记入远程审计；`GET /api/bot/exec_status` 的 `entry_gate` 给出同样的状态。启动配置 `entry_gate.allow_open`：`false` 启动时关闭，`true` 重新打开此前存储的关闭，省略则保持已存状态。
 
 ## 实盘能力支持矩阵
 
@@ -309,7 +309,7 @@ api_server:
 ### 监控存活
 `check_bot.sh` 只按命令行中的配置文件名判断进程存在；下面的 `live` 对应 `live.yml`，不是 `trade` 子命令。还应监控 Hub 的恢复告警、账户冻结和行情可用性；进程存活不能证明保护有效。
 
-您可使用`crontab`定期执行[check_bot.sh](https://github.com/banbox/banbot/blob/main/doc/check_bot.sh)脚本，检查机器人存活情况，发送邮件通知。
+您可使用`crontab`定期执行仓库中的[doc/check_bot.sh](https://github.com/banbox/banbot/blob/main/doc/check_bot.sh)脚本（先复制到服务器，下面以 `/ban/check_bot.sh` 为例），检查机器人存活情况；进程状态变化（运行/停止）时才发送邮件通知。
 ```shell
 # for centos 8
 dnf install mailx

@@ -6,7 +6,7 @@ v1.0 把 banbot 从“一个交易所、一种市场”改为同时运行多个�
 
 ## 配置 {#config}
 
-配置加载只读，不会自动改写旧文件。仍含旧键的配置在加载时直接报错，错误信息给出替代写法；必须手动修改 YAML。
+配置加载只读，不会自动改写旧文件。仍含旧键的配置在加载时直接报错，错误信息给出替代写法。`bot tool config-upgrade old.yml --out new.yml` 按本节的规则生成新文件并列出需要人工决定的条目，用法见[升级指南](./upgrade_guide.md)；下面各小节说明它做的改写，也可据此手动修改。
 
 ### 被拒绝的旧键
 
@@ -268,15 +268,15 @@ Web 接口载荷中，品种统一用 `sid`、`symbol`、`scope`、`asset`、`ki
 - **货币**：金额以 `base_currency` 表示并按汇率换算；缺汇率的订单以 `fx_unavailable` 被拒，估值和报告把该货币标为不可用，不按 0 或 1 处理。
 - **手续费**：按佣金、印花税、过户费、交易所费等分项记录在订单的 `Info.Ledger`。
 - **交易日**：报告分组、实盘“今日”和年化因子按品种的交易日历计算；加密货币的结果与按 UTC 日计算相同。见[报告](./reports.md)。
-- **报告字段**：`detail.json` 新增 `annualDays`、`fxUnavailable`、`rejectCounts`。
+- **报告字段**：`detail.json` 新增 `annualDays`、`annualDaysSource`、`fxUnavailable`、`rejectCounts`、`dailyReturns`、`feeBreakdown`，以及有品种低于 K 线质量阈值时的 `tfScoreMisses`，含义见[报告](./reports.md)。
 - **`low_cost_action`**：该键已删除，写入会被拒绝；最小下单量由品种规则集决定。
 
 ## 升级检查清单 {#checklist}
 
-1. 备份数据库与数据目录。迁移没有回退步骤。
+1. 备份数据库与数据目录。迁移只有升级方向，回退靠备份或[回退脚本](#rollback)。
 2. 停止使用同一数据库的全部旧版进程（爬虫、机器人、开发 Web、MCP 实例），再启动新版本；爬虫与机器人使用同一版本。
-3. 改写配置：删除 `exchange`、`market_type`、`contract_type`、`extra_markets`、`stake_currency`，增加 `markets`、`venues`、`base_currency`；把账户凭据改为 `venue` 加 `prod`/`test`。
-4. 修改策略代码：`s.Symbol` 改为 `s.Ins`；`Warms` 与 `OnBatchInfos` 改为 sid 键；移除对已删除的包级全局和函数的引用；需要感知拒单时实现 `OnEvent`。重新编译。
+3. 改写配置（`bot tool config-upgrade`，见[升级指南](./upgrade_guide.md)，或手动）：删除 `exchange`、`market_type`、`contract_type`、`extra_markets`、`stake_currency`，增加 `markets`、`venues`、`base_currency`；把账户凭据改为 `venue` 加 `prod`/`test`。
+4. 修改策略代码（先运行 `bot tool migrate-strategy`，再处理它列出的 `manual` 位置）：`s.Symbol` 改为 `s.Ins`；`Warms` 与 `OnBatchInfos` 改为 sid 键；移除对已删除的包级全局和函数的引用；需要感知拒单时实现 `OnEvent`。重新编译。
 5. 运行 `banbot tool db-migrate --plan --json` 查看破坏性步骤；确认 `database.auto_create: true` 并设置 `database.migrate: true`（或运行 `banbot tool db-migrate --apply`），再用新版本运行一次会连接数据库的命令（如回测）。QuestDB 每改名一张 K 线表输出一条 `bar table migrated` 日志。迁移报错时按错误信息处理后重新启动，未完成的步骤会重试。
 6. 启动行情同步，使迁移过来的品种补全货币与规则信息、复权因子重建；需要基本面或汇率时运行 `series fin-down`、`series ref-sync`。
 7. 调用接口的外部程序按[接口与命令行](#payloads)调整字段：`exchange`/`exg_real` 改为 `venue`/`scope`，`market` 传市场标签，尽量用 `sid` 指定品种。

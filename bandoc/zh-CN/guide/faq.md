@@ -86,7 +86,7 @@ bot tool cmp-orders --datadir /path/to/data --config live.yml --bot-name bot1 --
 
 ## SQLite 提示 float64 字段违反 NOT NULL 约束？
 
-NaN/Inf 写入 SQLite 可能转换成 NULL。对必须为有限数值的订单/报告字段，在写入前校验或使用 `utils.NanInfTo(v, 0)`。自定义时序数据中显式 NULL 与缺失字段有独立语义，不应一律替换为 0。
+NaN/Inf 写入 SQLite 可能转换成 NULL。对必须为有限数值的订单/报告字段，在写入前校验或使用 `stats.NanInfTo(v, 0)`（`github.com/banbox/banbot/pkg/stats`）。自定义时序数据中显式 NULL 与缺失字段有独立语义，不应一律替换为 0。
 
 ## 下载 Go 依赖出现 unexpected EOF？
 

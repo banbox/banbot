@@ -7,10 +7,10 @@ Two commands move an installation written for v0.9.x (or an earlier bridge shape
 ```bash
 bot tool config-upgrade old.yml --out new.yml     # YAML to new.yml, report on stderr
 bot tool config-upgrade old.yml --json            # YAML and report as JSON
-bot tool validate-config --config new.yml --skip-strategy-names --json
+bot tool validate-config --no-default --config new.yml --skip-strategy-names --json
 ```
 
-The input file is never modified. The command rewrites the shapes that changed:
+The input file is never modified. Validate with `--no-default`; otherwise the not yet upgraded `config.yml` and `config.local.yml` of the data directory are loaded first and fail. The command rewrites the shapes that changed:
 
 | Old | New |
 | --- | --- |
@@ -38,4 +38,4 @@ The migrator applies every mechanical row of the [strategy API migration tables]
 
 `--json` ([report shape](./cli_json.md)) has one entry per file under `files` with `applied` (rule, line), `skipped` (rule, line, reason: every `manual:` occurrence, so a site can show the user exactly what to fix) and `review` (rewritten, but check the semantics). A file that cannot be parsed or written is listed under `failed` (path, error) and skipped; the other files are still migrated, and the command exits with status 1 after it has written the report. Besides the `Spec`/`Handlers` and facet rows, the tables cover the packages that moved (`btime` session helpers to `calendar`, `biz.ProcessJobOrders` to `orders`, `entry.RunCmd` to `cli.RunCmd`, the dissolved `utils`) and the removed globals (`core.MinStakeAmount`, `orm.GetExSymbolCur`, `exg.Default`, `s.Entrys`, ...): the first are rewritten, the second are `manual:` with the replacement to use.
 
-The migrator reads syntax only. It recognises a strategy job by its declaration (`*strat.StratJob` parameters, struct fields and ranges over job collections), so a job held in an untyped variable is not rewritten.
+The migrator reads syntax only. It recognises a strategy job by its declaration (`*strat.StratJob` parameters, struct fields and ranges over job collections), so a job held in an untyped variable, and a member read directly off an indexed job slice (such as `jobs[0].IsWarmUp`), is neither rewritten nor listed in `skipped`; the compiler points these out.

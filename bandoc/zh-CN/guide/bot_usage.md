@@ -19,10 +19,15 @@ bot --version
 | --- | --- |
 | `bot version --json`、`bot tool doctor --json` | 编译进二进制的版本与 schema 级别、平台、目录状态 |
 | `bot tool validate-config --no-default --config config.yml --json [--for backtest\|live\|config] [--skip-strategy-names]` | 配置静态预检（回测提交、`trade` 启动或仅配置规则），返回带稳定规则码和字段路径的问题列表 |
-| `bot tool check-account --no-default --config config.yml --json [--account NAME] [--env prod|test]` | 只读账户体检（凭据、权限、持仓/保证金模式、余额），不下单、不取账户租约；退出码 0 全部通过、2 有失败 |
+| `bot tool check-account --no-default --config config.yml --json [--account NAME] [--env prod\|test]` | 只读账户体检（凭据、权限、持仓/保证金模式、余额），不下单、不取账户租约；退出码 0 全部通过、2 有失败 |
 | `bot validate --spec formula.yml --json`、`bot explain --spec formula.yml --json` | 独立表达式编译 |
 | `bot tool db-migrate --plan --json`（`--apply` 执行） | 一次启动会执行的 schema 步骤及其行数，不写入，见[数据库](./database.md#schema-protection) |
-| `bot tool fin-rows` / `constituents` / `yield-curve --json` | 基本面行（`--as-of-ms` 防前视）、指数成分（按组与时刻）、收益率曲线的只读读取，见[CLI JSON 契约](./cli_json.md) |
+| `bot tool fin-rows` / `constituents` / `yield-curve --json` | 基本面行（`--as-of-ms` 防前视）、指数成分（按组与时刻）、收益率曲线的只读读取，见[CLI JSON 契约](./cli_json.md#行情与参考数据读取) |
+| `bot tool bars --sid 42 --timeframe 1d --json` | 已存 K 线的只读读取（`--start-ms/--end-ms`、`--adjust`、`--fields`、`--cursor`）；`--unfinished` 读未完成 bar，`--coverage` 读覆盖与缺口，`--factors` 读复权因子 |
+| `bot tool fx-rates --base USD --quote CNY --json` | 已存的日汇率；`--engine` 给出引擎在指定时刻换算所用的汇率及其来源，口径见[多市场配置](./multi_market.md) |
+| `bot tool capabilities --json`、`bot tool venues --json` | 各规则 profile 声明的能力（`--coverage` 另读库内基本面、成分与汇率的覆盖）、交易所注册表的场所清单；不带 `--coverage` 时离线 |
+| `bot tool expr-catalog --json`、`bot tool sdk-imports --json` | 表达式函数、K 线字段与基本面字段目录；策略项目的稳定 import 集合。均离线 |
+| `bot tool instrument-names import --file names.csv --json` | 导入用户提供的品种显示名（`--dry-run` 只检查不写入）；幂等，有问题时整批不写 |
 | `bot tool factor-analysis RUN_DIR --json` | 因子回测运行目录的单因子分析（IC、Rank IC、五分位收益、换手），不连数据库，见[CLI JSON 契约](./cli_json.md#bot-tool-factor-analysis-json) |
 | `bot tool list-strats --json`、`bot series list --json` | 注册的策略和时序数据源 |
 | `bot tool symbols --market cn_stock --kind spot --q 600 --limit 50 --json` | 品种搜索：`--scope`（`--exchange`，匹配品种的 scope：上市股票/期货是上市交易所 MIC 如 `XSHG`，加密/场外是场所 ID，不是数据场所）、`--venue`（承载该品种的场所：scope 等于该场所或该场所有它的别名，如 A 股用 `--venue tushare`）、`--market`、`--asset`、`--kind`、`--q` 关键字（含中英文显示名），`--cursor` 翻页（取上一页的 `next`）；`--sid 42` 取单品种详情 |
@@ -36,7 +41,7 @@ bot --version
 | `bot tool backtest-summary path/to/report --json` | 已有回测报告摘要 |
 | `bot tool compare-backtests path/to/left path/to/right --json` | 确定性比较及首处差异 |
 
-各输出的逐字段 schema、进度行与致命错误行（含退出码表）见 [CLI JSON 契约](./cli_json.md)。
+各输出的逐字段 schema、进度行与致命错误行（含退出码表）见 [CLI JSON 契约](./cli_json.md)。根级参数 `--error-format json` 对所有命令有效：失败时在 stderr 输出一行带稳定 `code` 的 JSON，并按错误类别返回退出码，见[致命错误行](./cli_json.md#致命错误行)。
 
 `tool symbols/markets/calendar/ranges/sid`、`kline ranges` 和 `tool task-status` 可用 `--datadir` 指定数据目录。品种、日历和覆盖范围查询也可传入 `--no-default --config FILE`。这些目录查询只读：直连数据库，不启动 QuestDB、不迁移、不初始化交易所，`data` 带 `schema_version` 与 `backend`，字段、含义与排序的兼容承诺见[数据库](./database.md#只读目录与覆盖)。省略 `--json` 时，`series list`、`compare-backtests`、`validate` 和 `explain` 保留原有 JSON 格式。
 

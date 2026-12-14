@@ -98,6 +98,8 @@ Note that generally, you need to open a new terminal window for the changes to t
 In the strategy project, run `./bot init` on Linux/macOS or `.\bot.exe init` in Windows PowerShell to initialize `config.yml` and `config.local.yml` in `BanDataDir`. Without the environment variable, use `./bot init --datadir /path/to/bandata`.
 <img style="width:780px;margin-top:10px" src="/img/init_config.jpg"/>
 
+In the generated `config.local.yml`, the `prod` credentials of account `user1` are written as `${BNB_API_KEY}` and `${BNB_API_SECRET}`. While these two environment variables are unset, the configuration check `init` runs after writing the files, and every later command that loads the configuration, fail with `env_var_missing`: for backtests only, delete the three `accounts.user1.prod` lines; for live trading, export both variables before starting (see [Credentials and environment variables](./configuration.md#credentials-and-environment-variables)).
+
 Edit `config.local.yml` to set the stake, simulated wallet, strategy and timeframe. This example is for a time-series backtest; `ma:demo` must be registered in the compiled strategy project.
 
 Example:

@@ -92,6 +92,14 @@ bot series fin-down --pairs 600519.SH,000001.SZ --statements income,valuation --
 
 命令别名为 `series sync-fin`。结束时先打印同步的品种数与没有基本面来源的品种数，再按报表打印 `requests`、`fetched`、`written`、`unchanged`、`restated`、`invalid`、`skipped`、`unsupported`、`failed`。带 `--net-off` 时命令报错 `fundamentals download: the network is disabled`；没有任何品种的行情场所支持基本面时报 `no data venue of the N symbols serves fundamentals`。
 
+### 检查已入库的行
+
+```shell
+bot tool fin-rows --sid 123 --statement income --as-of-ms 1704067200000 --json
+```
+
+只读，连库但不启动运行时。一行是一个财期的一个发布版本，`published_ms` 即发布时间；`--as-of-ms T` 只返回 `published_ms <= T` 的行，即当时已知的数据，用它核对回测不会前视。重述表现为同一 `period_end_ms` 的更晚一行。`--pub-from-ms/--pub-to-ms` 按发布时间取 `[from, to)`，不能与 `--as-of-ms` 同用（报 `as_of cannot be combined with a publication window`）。其余参数与字段见[CLI JSON 契约](./cli_json.md#行情与参考数据读取)。
+
 ## 在策略中读取
 
 在 `OnDataSubs` 中用 `strat.FinSub` 声明视图，回调里用 `s.Feeds().Fin(sub)` 读取。处理每根 K 线（或其它数据事件）之前，视图被推进到该事件的结束时间。它不需要注册数据源，不占预热，也不会每根 K 线查询数据库。
@@ -149,7 +157,7 @@ func GrowthValue(pol *config.RunPolicyConfig) *strat.TradeStrat {
 | `NowMS()` | 视图所处的时刻：正在处理的事件的结束时间 |
 | `AgeMS(nowMS)` | 报告已发布多久，没有报告时为 -1 |
 | `Fresh(maxAgeMS)` | 有报告且发布时间距当前事件不超过给定时长 |
-| `Fields()` / `Data()` / `Instrument()` | 视图的字段列表、对应的 `DataFields`、读取的品种 |
+| `Fields()` / `Data()` / `Instrument()` / `Timeline()` | 视图的字段列表、对应的 `DataFields`、读取的品种、读取的基本面时间线（未装载时为 nil） |
 
 `Lag` 在 k 大于 1 时需要遍历已发布的行，不适合在很长的历史上逐根 K 线调用。
 

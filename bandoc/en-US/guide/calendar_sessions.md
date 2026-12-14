@@ -112,7 +112,7 @@ Set `TradeStrat.OnEvent` to receive trading-day and session events:
 | `strat.EvtSessionOpen` | The trading day opens (its first bar-forming session starts); `evt.TimeMS` is the open | Not delivered |
 | `strat.EvtSessionClose` | The bar reaches the close of the day's last bar-forming session; `evt.TimeMS` is the close | Not delivered |
 
-On one bar the order is `EvtDayRoll`, `EvtSessionOpen`, then the bar callback (`OnBar`), then `EvtSessionClose`. Warm-up bars deliver no events; order and content of the events are the same in backtests and live.
+On one bar the order is the queued `EvtOrderRejected` events, `EvtDayRoll`, `EvtSessionOpen`, `EvtSuspend`/`EvtResume` (when the status changed), then the bar callback (`OnBar`), then `EvtSessionClose`. Warm-up bars deliver no events; order and content of the events are the same in backtests and live.
 
 ```go
 func DayTrader(pol *config.RunPolicyConfig) *strat.TradeStrat {

@@ -160,6 +160,10 @@ markets:
 
 The built-in `option_chain` produces the option chain of an underlying at the refresh time, see [Options and Bonds](./options_bonds.md).
 
+::: tip Outside the stable import set
+Registering a producer imports the engine package `goods`, which is not in the [stable import set](./strat_custom.md#sdk_imports): it carries no compatibility promise, and hosts that whitelist imports reject it.
+:::
+
 A custom producer implements the `goods.Producer` interface and is registered at program start:
 
 ```go
@@ -259,4 +263,4 @@ In a back-test with `pairmgr.cron`, every refresh only uses what existed at the 
 
 ## Relation to the Factor Engine
 
-The `universe` of a factor engine (`engine: factor`) policy is its own rolling universe configuration with different fields, see [Multi-Factor and Cross-Sectional Strategies](./factor.md).
+The `universe` of a factor engine (`engine: factor`) policy is its own rolling universe configuration with different fields, see [Multi-Factor and Cross-Sectional Strategies](./factor.md#point-in-time-rolling-liquidity-universe). The storage replay of a factor strategy decides its root instrument set with the priority of this page too (root `pairs`, market `universe`, `pairlists`); the strategy's own `pairs` replaces it, see [Complete storage replay configuration](./factor.md#complete-storage-replay-configuration).

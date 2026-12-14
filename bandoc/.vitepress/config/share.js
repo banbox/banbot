@@ -6,6 +6,7 @@ export function getApiMenus(lang=''){
         {text: 'web', link: `${prefix}/web`},
         {text: 'factor / cross-section', link: `${prefix}/factor`},
         {text: 'core', link: `${prefix}/core`},
+        {text: 'marketstate', link: `${prefix}/marketstate`},
         {text: 'btime', link: `${prefix}/btime`},
         {text: 'utils / tool packages', link: `${prefix}/utils`},
         {text: 'config', link: `${prefix}/config`},

@@ -74,7 +74,7 @@ On each decision bar the spread is fitted on the last `Window` valid observation
 
 - `z <= -Entry` goes long the spread (buy Y, sell X), `z >= Entry` goes short, and `|z| <= Exit` takes profit.
 - `|z| >= Stop` (optional) stops out; `MaxHold` (optional, in decision bars) closes at expiry. After a stop or expiry, z must return inside `[-Exit, Exit]` before the pair may re-enter.
-- `BandConfig.Mode` is `reversion` (default) or `momentum` (breakout following); `LongOnly`/`ShortOnly` restrict direction. Validation requires `Entry > 0` and `0 <= Exit < Entry`, and in reversion mode `Stop` is 0 or greater than `Entry`. There are no built-in threshold defaults.
+- `BandConfig.Mode` is `reversion` (default) or `momentum` (breakout following); `LongOnly`/`ShortOnly` restrict direction. Validation requires `Entry > 0` and `0 <= Exit < Entry`, in reversion mode `Stop` is 0 or greater than `Entry`, and in `momentum` mode `Stop` is 0 or greater than `Exit`. There are no built-in threshold defaults.
 - Each pair's gross notional is `Gross` (fraction of strategy NAV; default `1/pair count`; the total must not exceed 1). The Y leg weight is `s·G/(1+|β|)` and the X leg `-s·G·β/(1+|β|)`. Weights add up when a symbol appears in several pairs.
 
 ### Hedge ratio and exit z
@@ -109,7 +109,7 @@ These only block new entries; exits and stops of open positions are never affect
 | `FeatureExprs` / `ExtraFeatures` | Per-leg feature columns (expressions or factor nodes; binding alias `kline`) |
 | `EntryFilter` | `func(PairFilterContext) bool`; reads point-in-time features (`FeatureY/FeatureX`) at entry and blocks when it returns false |
 
-[pairs.go](https://github.com/banbox/banstrats/blob/main/examples/statarb/pairs.go) in banstrats uses `FeatureExprs` plus `EntryFilter` to refuse entries while either leg's volatility spikes. These gates, together with the optional parameters of `BandMode`, the Kalman and the copula models, are controlled through `params`; changing any parameter produces a new strategy identity.
+[pairs.go](https://github.com/banbox/banstrats/blob/main/examples/statarb/pairs.go) in banstrats uses `FeatureExprs` plus `EntryFilter` to refuse entries while either leg's volatility spikes. These gates, together with the optional parameters of `Band.Mode`, the Kalman and the copula models, are controlled through `params`; changing any parameter produces a new strategy identity.
 
 ### Missing data
 
@@ -136,7 +136,7 @@ fstatarb.RegisterRollingPairs(runner.Default(), "SARollingPairs", func(p *runner
 })
 ```
 
-- `SelectionMethod`: `cointegration` (default; Engle-Granger residual ADF `<= MaxADF`, default -2.86, plus a half-life range) or `distance` (Gatev minimum distance). Coverage (`MinCoverage`) and correlation (`MinCorr`) requirements also apply.
+- `SelectionMethod`: `cointegration` (default; Engle-Granger residual ADF `<= MaxADF`, default -2.86, plus a half-life range) or `distance` (Gatev minimum distance). Coverage (`MinCoverage`, default 0.9) and correlation (`MinCorr`, default 0.5 under `cointegration`) requirements also apply; the half-life upper bound defaults to `FormationBars`. `PairCount` defaults to 5 and `MaxPerSymbol` to 2; `Candidates` restricts the candidates to a subset of the run's pool, and all investable symbols are used when it is omitted.
 - At each reselection the best `PairCount` pairs are chosen greedily by ascending score, each symbol appearing at most `MaxPerSymbol` times; ties break deterministically by symbol, so identical inputs give bit-identical results.
 - There is no target until `FormationBars` bars are available; newly selected pairs are warmed up from previously visible history and can trade in the same round.
 - `HandoffMode`: `graceful` (default) lets pairs that were not re-selected only exit until they close normally; `immediate` closes them on the rotation bar.

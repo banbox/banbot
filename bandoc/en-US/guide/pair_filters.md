@@ -40,7 +40,7 @@ In markets with a trading calendar (stocks, futures) `back_period` counts tradin
 Allows filtering instrument lists by price.
 ```yaml
 - name: PriceFilter # Price filter
-  max_unit_value: 100 # The value corresponding to the maximum allowed unit price change (for the pricing currency, usually USDT).
+  max_unit_value: 100 # Maximum of (minimum buy unit x price), in the quote currency.
   precision: 0.0015 # Filter trading pairs by price precision, maximum tick/price ratio; 0 disables this check
   min: 0.001 # Minimum price
   max: 100000 # Maximum price
@@ -97,7 +97,9 @@ A variety blacklist filter used to filter specified varieties.
 According to the given offset, take the specified number of symbols. Usually used at the end
 ```yaml
 - name: OffsetFilter # Offset limit selection. Usually used at the end
+  reverse: false # true reverses the list before the offset is applied
   offset: 10 # Skip the first 10
+  rate: 0 # 0 < rate < 1 keeps that share (rounded), then limit applies
   limit: 30 # Take up to 30
 ```
 ## ShuffleFilter
@@ -193,4 +195,4 @@ PriceFilter uses the latest 1h close; `max_unit_value` checks the smallest buy u
 
 CorrelationFilter requires back_num≥10; fewer than four usable series returns the original list. Without sort: asc/desc it preserves input order, so top_n does not automatically choose the lowest correlations. Sorting is greedy, not cluster optimization. Setting only min does not activate filtering: also set max, top_n or top_rate.
 
-ShuffleFilter accepts a reproducible fixed seed. OffsetFilter applies reverse, offset, then rate/limit; offset is zero-based and an out-of-range offset returns an empty list. See [goods API](../api/goods.md) for custom registration.
+ShuffleFilter accepts a reproducible fixed seed. OffsetFilter reverses first only when `reverse: true`, then applies offset, then rate/limit; offset is zero-based and an out-of-range offset returns an empty list. See [goods API](../api/goods.md) for custom registration.

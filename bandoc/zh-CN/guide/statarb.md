@@ -74,7 +74,7 @@ func init() {
 
 - `z <= -Entry` 做多价差（买 Y 卖 X），`z >= Entry` 做空价差，`|z| <= Exit` 止盈平仓。
 - `|z| >= Stop`（可选）止损；`MaxHold`（可选，决策 bar 数）到期平仓。止损或到期后，z 回到 `[-Exit, Exit]` 内才允许再入场。
-- `BandConfig.Mode` 取 `reversion`（默认，均值回归）或 `momentum`（顺势突破）；`LongOnly`/`ShortOnly` 限制方向。校验要求 `Entry > 0`、`0 <= Exit < Entry`，均值回归模式下 `Stop` 为 0 或大于 `Entry`。阈值没有内置默认值。
+- `BandConfig.Mode` 取 `reversion`（默认，均值回归）或 `momentum`（顺势突破）；`LongOnly`/`ShortOnly` 限制方向。校验要求 `Entry > 0`、`0 <= Exit < Entry`，均值回归模式下 `Stop` 为 0 或大于 `Entry`，`momentum` 模式下 `Stop` 为 0 或大于 `Exit`。阈值没有内置默认值。
 - 每对总名义为 `Gross`（占策略 NAV，默认 `1/配对数`，合计不得超过 1）。Y 腿权重 `s·G/(1+|β|)`，X 腿 `-s·G·β/(1+|β|)`。同一品种出现在多对时权重叠加。
 
 ### 对冲比与退出 z
@@ -109,7 +109,7 @@ func init() {
 | `FeatureExprs` / `ExtraFeatures` | 为每条腿生成特征列（表达式或因子节点，绑定别名 `kline`） |
 | `EntryFilter` | `func(PairFilterContext) bool`，在入场时读取当期无前视特征（`FeatureY/FeatureX`），返回 false 则拦截 |
 
-banstrats 的 [pairs.go](https://github.com/banbox/banstrats/blob/main/examples/statarb/pairs.go) 展示了用 `FeatureExprs` 加 `EntryFilter` 在任一腿波动率飙升时拒绝开仓。这些闸门配合 `BandMode`、Kalman 与 copula 模型的可选参数，都由 `params` 控制，改动任何参数即产生新的策略身份。
+banstrats 的 [pairs.go](https://github.com/banbox/banstrats/blob/main/examples/statarb/pairs.go) 展示了用 `FeatureExprs` 加 `EntryFilter` 在任一腿波动率飙升时拒绝开仓。这些闸门配合 `Band.Mode`、Kalman 与 copula 模型的可选参数，都由 `params` 控制，改动任何参数即产生新的策略身份。
 
 ### 缺数据处理
 
@@ -136,7 +136,7 @@ fstatarb.RegisterRollingPairs(runner.Default(), "SARollingPairs", func(p *runner
 })
 ```
 
-- `SelectionMethod`：`cointegration`（默认，Engle-Granger 残差 ADF `<= MaxADF`，缺省 -2.86，加半衰期范围）或 `distance`（Gatev 最小距离法）。另有覆盖率 `MinCoverage`、相关 `MinCorr` 要求。
+- `SelectionMethod`：`cointegration`（默认，Engle-Granger 残差 ADF `<= MaxADF`，缺省 -2.86，加半衰期范围）或 `distance`（Gatev 最小距离法）。另有覆盖率 `MinCoverage`（默认 0.9）、相关 `MinCorr`（`cointegration` 默认 0.5）要求；半衰期上限缺省为 `FormationBars`。`PairCount` 缺省 5，`MaxPerSymbol` 缺省 2；`Candidates` 可把候选限定为运行品种池的子集，省略时用全部可投资品种。
 - 每个重选点按得分升序贪心选出至多 `PairCount` 对，同一品种至多出现 `MaxPerSymbol` 次，并列按符号确定性打破，同输入结果逐位一致。
 - 首次满 `FormationBars` 之前没有目标；新入选配对用此前可见历史预热，当轮即可交易。
 - `HandoffMode`：`graceful`（默认）让未连任的持仓配对只退不进直到正常出场，`immediate` 在换期当根平仓。
