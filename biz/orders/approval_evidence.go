@@ -9,7 +9,7 @@ import (
 )
 
 func (hub *TSOrderMgr) McpApprovalEvidence(strategy, commandID string, orderID int64) (account.RemoteApprovalEvidence, bool) {
-	if !hub.Mu.TryLock() {
+	if !hub.Mu.TryLockClean() { // reads the command table only
 		return account.RemoteApprovalEvidence{}, false
 	}
 	defer hub.Mu.Unlock()

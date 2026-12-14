@@ -147,20 +147,13 @@ func ocoOpen(p ledger.PendingDefinition) bool {
 // owner refusal or a failed send is logged, retried and eventually recomputed.
 //
 // It runs in the idle poll's clean-locked section: a pass that only looks (every plan waiting for the owner or for a
-// back-off) mutates nothing and marks nothing. Any step that acts - a delete, a flag, a follow-up freeze or send
-// (sequence, command, plan state) - marks the journal before it and again when the pass ends, so the page's save
-// persists everything the step left behind.
+// back-off) mutates nothing and marks nothing. Every step that changes the journal other than the dropped
+// follow-up of a finished lot (marked where it happens) ends in saveLocked (a freeze, a send's outcome, a plan
+// flag), and a section that saved always writes again at the page end, so those steps need no mark.
 func (m *TSOrderMgr) orchestrateLocked(snap ledger.AccountSnapshot) error {
 	if len(m.Journal.Plans) == 0 {
 		return nil
 	}
-	acted := false
-	act := func() { acted = true; m.markDirtyLocked() }
-	defer func() {
-		if acted {
-			m.markDirtyLocked()
-		}
-	}()
 	held := map[string]int64{}
 	for _, l := range snap.Lots {
 		held[hubLotKey(l.Strategy, l.ID)] = l.SignedSteps
@@ -190,7 +183,7 @@ func (m *TSOrderMgr) orchestrateLocked(snap ledger.AccountSnapshot) error {
 		p, active := m.Pending[k]
 		if !active {
 			if plan.Cmd != "" && lot.Terminal {
-				act()
+				m.markDirtyLocked() // no save follows in this step
 				delete(m.Journal.Followups, plan.Cmd)
 				plan.Cmd = ""
 			}
@@ -202,7 +195,6 @@ func (m *TSOrderMgr) orchestrateLocked(snap ledger.AccountSnapshot) error {
 					continue // waiting out a back-off: nothing to do, nothing changed
 				}
 			}
-			act()
 			if err := m.RetryFollowupLocked(k, plan, p, now); err != nil {
 				return err
 			}
@@ -213,7 +205,6 @@ func (m *TSOrderMgr) orchestrateLocked(snap ledger.AccountSnapshot) error {
 		}
 		md := lot.Record.Metadata
 		if plan.OCOGroup != "" && !plan.OCOCancelled && won[hubOCOKey{md.StrategyName, md.Symbol, plan.OCOGroup}] && !filled(k) {
-			act()
 			if !ocoOpen(p) {
 				plan.OCOCancelled = true // already cancelled/expired: nothing to send
 				if err := m.saveLocked(); err != nil {
@@ -228,13 +219,11 @@ func (m *TSOrderMgr) orchestrateLocked(snap ledger.AccountSnapshot) error {
 		}
 		if plan.Ladder != nil && !lot.Terminal {
 			if next, need := m.LadderStep(*plan.Ladder, lot, p, held[k]); need {
-				act()
 				if err := m.sendLadderLocked(k, plan, lot, now); err != nil {
 					return err
 				}
 			} else if plan.Ladder.BEPending && !next.BEPending {
 				// The owner's stop is already at break-even (e.g. a user edit landed).
-				act()
 				plan.Ladder.BEPending = false
 				if err := m.saveLocked(); err != nil {
 					return err
@@ -443,7 +432,6 @@ func (m *TSOrderMgr) PruneLocked() error {
 			}
 		}
 		if drop {
-			m.markDirtyLocked()
 			delete(m.Journal.Plans, k)
 			changed = true
 		}

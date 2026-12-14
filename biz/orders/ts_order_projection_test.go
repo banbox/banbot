@@ -26,7 +26,7 @@ import (
 	"github.com/banbox/banbot/strat"
 )
 
-func hubProjectionTestManager(t *testing.T) *TSOrderMgr {
+func hubProjectionTestManager(t testing.TB) *TSOrderMgr {
 	t.Helper()
 	i := ledger.Instrument{ID: "BTC", Version: "v1", Valuation: "linear_perpetual", SettlementCurrency: "USD", QuantityStep: dnum.RequireFromString("0.1"), ContractSize: dnum.NewFromInt(1), PriceTick: dnum.NewFromInt(1), MoneyScale: 3}
 	return &TSOrderMgr{Deps: &biz.RuntimeDeps{

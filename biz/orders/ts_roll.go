@@ -129,7 +129,7 @@ func (m *TSOrderMgr) PendingRollEntries(job *strat.StratJob, state *engine.State
 	if job == nil || !job.Facts().Continuous() || state == nil {
 		return nil
 	}
-	m.Mu.Lock()
+	m.Mu.LockClean() // reads the roll intents of the journal
 	defer m.Mu.Unlock()
 	var keys []string
 	for key, in := range m.Journal.RollIntents {
@@ -252,7 +252,7 @@ func (m *TSOrderMgr) RollBook() *rollspkg.RollBook {
 		env := rollspkg.RollEnv{Deps: m.Deps, Account: m.Deps.DefaultAccount, Mgr: func() accountpkg.IOrderMgr { return m }, KeepOnFail: true,
 			Clock: m.Deps.Clock.TimeMS,
 			Owns: func(j *strat.StratJob) bool {
-				m.Mu.Lock()
+				m.Mu.LockClean() // reads the job table only
 				defer m.Mu.Unlock()
 				for _, mine := range m.Jobs {
 					if mine == j {
@@ -279,7 +279,7 @@ func (m *TSOrderMgr) RollBook() *rollspkg.RollBook {
 
 // rollExitWorking reports that a close of the order is frozen, unknown at the venue, or resting there.
 func (m *TSOrderMgr) rollExitWorking(od *ormo.InOutOrder) bool {
-	m.Mu.Lock()
+	m.Mu.LockClean() // reads commands, lots and pending definitions
 	defer m.Mu.Unlock()
 	if m.submitStateLocked(od.ID) != "" {
 		return true
