@@ -379,7 +379,11 @@ func (r *BTResult) collect() *errs.Error {
 	}
 	r.collectUlcer()
 	r.CalcDiff = math.Abs((r.FinBalance-r.TotProfit)/r.TotalInvest - 1)
-	r.Stability = stats.CalcAssetStabilityScore(r.Plots.Real, 0)
+	if deps := r.reportRuntimeDeps(); deps != nil && deps.Config != nil && deps.Config.View().LegacyStability() {
+		r.Stability = stats.CalcAssetStabilityScoreV09(r.Plots.Real, 0)
+	} else {
+		r.Stability = stats.CalcAssetStabilityScore(r.Plots.Real, 0)
+	}
 	return nil
 }
 

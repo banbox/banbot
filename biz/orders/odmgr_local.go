@@ -605,10 +605,16 @@ func (o *SimBroker) runPendingAction(act *barActionItem, evt *orm.DataSeries, ba
 func (o *SimBroker) expireStaleLimitEntries(orders []*ormo.InOutOrder) {
 	curMS := o.priceNow()
 	for _, od := range orders {
-		if od.Status > ormo.InOutStatusInit || od.Enter.Price == 0 ||
-			!strings.Contains(od.Enter.OrderType, banexg.OdTypeLimit) {
-			// Skip entered and non-limit orders
-			// 跳过已入场的以及非限价单
+		// An entered order never expires. A limit entry needs its limit price; a pure Stop entry (od.Stop set, no
+		// limit) carries a stop-after window only when the strategy asked for StopBars.
+		if od.Status > ormo.InOutStatusInit {
+			continue
+		}
+		limitEntry := od.Enter.Price != 0 && strings.Contains(od.Enter.OrderType, banexg.OdTypeLimit)
+		pureStop := od.Stop > 0 && od.Enter.Price == 0
+		if !limitEntry && !pureStop {
+			// Skip other non-limit orders
+			// 跳过其他非限价单
 			continue
 		}
 		stopAfter := od.GetInfoInt64(ormo.OdInfoStopAfter)

@@ -241,8 +241,11 @@ func (i Instrument) Settlement() rule.Settlement {
 }
 
 // Quantity converts steps to the float quantity the rule set works in.
+//
+// The product is formed in decimal and rounded to float64 once, so the result is the float nearest to the exact
+// quantity (87 steps of 0.001 give 0.087, not 87*0.001 = 0.08700000000000001).
 func (i Instrument) Quantity(steps int64) float64 {
-	return float64(steps) * i.QuantityStep.InexactFloat64()
+	return i.QuantityStep.Mul(dnum.NewFromInt(steps)).InexactFloat64()
 }
 
 // StepsOf converts a rule-set quantity to steps; ok is false when it is not on the step lattice.

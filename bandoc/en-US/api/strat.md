@@ -163,7 +163,7 @@ Entry options (`Enter`):
 - `TakeProfit(price)`, `TakeProfitDist(dist)`, `TakeProfitLimit(price)`, `TakeProfitRate(rate)`, `TakeProfitTag(tag)` - Same for take profit
 - `TakeProfitLadder(rungs...)` - Multi-stage take-profit ladder of `TakeProfitTarget`; cannot be combined with the other take-profit options and ignores `Spec.TakeProfit`
 - `Trail(activation, callbackPct)` - Trailing stop: activation price (0 = active immediately) and callback percent (unit %, 1.5 means 1.5%, within `[0.05, 50]`); live prefers the exchange's native trailing order and falls back to local monitoring when it is unsupported or rejected
-- `StopBars(n)` - Number of bars after which an unfilled entry limit order is cancelled
+- `StopBars(n)` - Number of bars after which an unfilled entry order is cancelled. Limit and stop-limit entries default to `stop_enter_bars` when unset. A pure Stop entry (a trigger price, no limit) honours it too, but expires only when `StopBars` is set explicitly; `stop_enter_bars` does not apply to it
 - `ClientID(id)` - Trailing part of the ClientOrderID submitted to the exchange
 - `Info(k, v)` - Additional string information stored on the order (repeatable)
 - `OrderType(t)` - Order type; `Limit` cannot be combined with `core.OrderTypeMarket`

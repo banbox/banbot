@@ -163,7 +163,7 @@ strat 包提供了交易策略相关的功能定义和实现。
 - `TakeProfit(price)`、`TakeProfitDist(dist)`、`TakeProfitLimit(price)`、`TakeProfitRate(rate)`、`TakeProfitTag(tag)` - 止盈同理
 - `TakeProfitLadder(rungs...)` - 由 `TakeProfitTarget` 组成的多级阶梯止盈；不能与其它止盈选项同时使用，且忽略 `Spec.TakeProfit`
 - `Trail(activation, callbackPct)` - 追踪止损：激活价（0为立即激活）与回调百分比（单位%，1.5表示1.5%，范围`[0.05, 50]`）；实盘优先使用交易所原生追踪单，不支持或被拒时回退本地监控
-- `StopBars(n)` - 限价入场单超过该K线数未成交则撤销
+- `StopBars(n)` - 入场单超过该K线数未成交则撤销。限价/Stop-Limit 入场单未设置时取 `stop_enter_bars`；只有触发价（`Stop`）、没有限价的纯 Stop 入场单同样生效，但只在显式设置 `StopBars` 时才会过期，不套用 `stop_enter_bars`
 - `ClientID(id)` - 提交到交易所的 ClientOrderID 尾部
 - `Info(k, v)` - 存入订单的附加字符串信息（可重复）
 - `OrderType(t)` - 订单类型；`core.OrderTypeMarket` 时不能设置 `Limit`
