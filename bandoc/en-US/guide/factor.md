@@ -80,7 +80,7 @@ Events replay and live accept only `event` (tick) or `1m` price streams. Raising
 
 ### Aggregated decision timeframes
 
-`run_timeframes` (and the expression `timeframe` and `kline` binding `timeframe`) may be a stored timeframe (1m, 5m, 15m, 1h, 1d) or any timeframe divisible by one of them, such as 30m, 2h, 4h, 8h, 12h, 3d or 1w. Aggregated bars are built from finer bars at read time, aligned in UTC (3d/1w use the same alignment anchors as the time-series engine). A bucket is invisible before it closes and an incomplete trailing bucket is dropped. `every_bars`, windows and `ts.lag` count aggregated bars. A timeframe not divisible by a stored one fails before the database opens and the error lists the stored timeframes; `prices.timeframe` is checked as well.
+`run_timeframes` (and the expression `timeframe` and `kline` binding `timeframe`) may be a stored timeframe (1m, 5m, 15m, 1h, 1d) or any timeframe divisible by one of them, such as 30m, 2h, 4h, 8h, 12h, 3d or 1w. Aggregated bars are built from finer bars at read time, aligned in UTC on 24x7 markets such as crypto (3d/1w use the same alignment anchors as the time-series engine) and on the trading calendar on session markets such as A-shares or US stocks, where a daily bar is labelled with the local midnight of its trading day (see [Multi-Market Configuration](./multi_market.md#bar-timestamps-of-session-markets)). Decisions happen at the bar close. A bucket is invisible before it closes and an incomplete trailing bucket is dropped. `every_bars`, windows and `ts.lag` count aggregated bars. A timeframe not divisible by a stored one fails before the database opens and the error lists the stored timeframes; `prices.timeframe` is checked as well.
 
 ### Point-in-time rolling liquidity universe
 
