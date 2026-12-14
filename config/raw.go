@@ -351,6 +351,9 @@ func validateLayerSections(layer map[string]any) error {
 		if !ok {
 			return fmt.Errorf("run_policy[%d] must be a mapping", i)
 		}
+		if err := checkPolicyEngine(i, policy); err != nil {
+			return err
+		}
 		if !hasPolicyEngine(policy) {
 			continue
 		}

@@ -743,7 +743,7 @@ This is an account overlay fragment; retain credentials. `history` is cold histo
 
 Use one spelling per field in each configuration file: declaring both `run_policy[].factor.archive` and `run_policy[].archive`, or the same account execution field in both root `accounts` and legacy `execution.accounts`, is a conflict. Across files, later layers still override earlier ones after aliases are normalized. Relative paths follow the file that supplied the final field. Canonical exports omit `config_version` and legacy wrappers.
 
-The period fields are `timeframes` and `run_timeframes`; factor configuration uses `timeframe` throughout and has no `frequency` alias. Policies without explicit engine retain `More`, including names such as `id`, `account`, `archive` and `factor`; if a custom parameter collides with a field of `engine: factor` or `engine: time_series`, review that collision.
+The period fields are `timeframes` and `run_timeframes`; factor configuration uses `timeframe` throughout and has no `frequency` alias. Policies without explicit engine retain `More`, including names such as `id`, `account`, `archive` and `factor`. `engine` itself is a reserved key: when written it must be `time_series`, `factor` or an engine name the binary registered; a typo is rejected with `policy_engine_unsupported` and the nearest name, and a strategy parameter cannot be called `engine`. If a custom parameter collides with a field of `engine: factor` or `engine: time_series`, review that collision.
 
 ## Network Proxy
 
@@ -974,7 +974,7 @@ The tables below are generated from the configuration struct tags (`config/types
 | `roll` | string |  | `auto` / `manual` / `close_only` | Position policy at a contract roll: auto (default), manual or close_only. |
 | `params` | map |  |  | Strategy parameters (name -> number). |
 | `pair_params` | map |  |  | Per-pair parameter overrides keyed market@symbol or symbol. |
-| `engine` | string |  | `time_series` / `factor` | Engine running the policy: time_series (default), factor, or the name of an engine the running binary registered. An explicit engine enables id/account/capital_weight/factor keys. |
+| `engine` | string |  | `time_series` / `factor` | Engine running the policy: time_series (default), factor, or the name of an engine the running binary registered; any other value is rejected (the key is reserved, strategy parameters go under params). An explicit engine enables id/account/capital_weight/factor keys. |
 | `id` | string |  |  | Unique strategy identity (explicit engine only). |
 | `account` | string |  |  | Account the policy trades on (explicit engine only). |
 | `capital_weight` | number |  | >= 0, <= 1 | Share of the account capital in [0,1] (explicit engine only), not an alias of stake_rate. |

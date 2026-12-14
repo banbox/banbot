@@ -739,7 +739,7 @@ accounts:
 
 同一配置文件中的每个字段只使用一种路径：同时写 `run_policy[].factor.archive` 与 `run_policy[].archive`，或在根 `accounts` 与旧 `execution.accounts` 重复写同一账户执行字段，会报冲突。跨文件先规范别名，再按后层覆盖规则合并；相对路径跟随最终字段的来源文件。规范导出不输出 `config_version` 或旧包装层。
 
-周期字段为 `timeframes`、`run_timeframes`；因子相关配置统一使用 `timeframe`，没有 `frequency` 别名。未显式声明引擎的策略保留 More，包括 `id`、`account`、`archive`、`factor` 等同名自定义参数；若自定义参数与 `engine: factor`、`engine: time_series` 的字段同名，需核对冲突。
+周期字段为 `timeframes`、`run_timeframes`；因子相关配置统一使用 `timeframe`，没有 `frequency` 别名。未显式声明引擎的策略保留 More，包括 `id`、`account`、`archive`、`factor` 等同名自定义参数；`engine` 本身是保留键：写了就必须是 `time_series`、`factor` 或二进制注册的引擎名，拼错会报 `policy_engine_unsupported` 并提示最接近的名字，策略参数不能叫 `engine`。若自定义参数与 `engine: factor`、`engine: time_series` 的字段同名，需核对冲突。
 
 ## 网络代理
 
@@ -970,7 +970,7 @@ accounts:
 | `roll` | string |  | `auto` / `manual` / `close_only` | 合约换月时的持仓策略 |
 | `params` | map |  |  | 策略参数 |
 | `pair_params` | map |  |  | 按品种覆盖参数 |
-| `engine` | string |  | `time_series` / `factor` | 运行引擎：time_series（默认）、factor，或运行的二进制注册的引擎名 |
+| `engine` | string |  | `time_series` / `factor` | 运行引擎：time_series（默认）、factor，或运行的二进制注册的引擎名；其他值会被拒绝（该键保留，策略参数写在 params 下） |
 | `id` | string |  |  | 策略唯一标识（需显式 engine） |
 | `account` | string |  |  | 策略交易的账户（需显式 engine） |
 | `capital_weight` | number |  | >= 0, <= 1 | 账户资金占比 [0,1]（需显式 engine） |

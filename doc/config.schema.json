@@ -2767,7 +2767,7 @@
               "string",
               "null"
             ],
-            "description": "Engine running the policy: time_series (default), factor, or the name of an engine the running binary registered. An explicit engine enables id/account/capital_weight/factor keys.",
+            "description": "Engine running the policy: time_series (default), factor, or the name of an engine the running binary registered; any other value is rejected (the key is reserved, strategy parameters go under params). An explicit engine enables id/account/capital_weight/factor keys.",
             "enum": [
               "time_series",
               "factor"
