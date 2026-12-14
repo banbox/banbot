@@ -5,7 +5,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
+	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -36,6 +39,9 @@ type MemInstrumentDB struct {
 	InsWrites   int // versions written (new instruments, updates, tombstones)
 	AliasWrites int
 	Statements  []string // every Exec and every writing QueryRow
+	// RowsRead counts the instrument rows the master returned to reads of the live set: a keyed read returns only
+	// the rows it was asked for, whatever the table holds.
+	RowsRead int
 }
 
 func NewMemInstrumentDB(quest bool) *MemInstrumentDB {
@@ -365,6 +371,9 @@ func (d *MemInstrumentDB) Query(_ context.Context, sql string, args ...interface
 			if len(args) == 1 && a.Source != args[0].(string) {
 				continue
 			}
+			if want := memSidFilter(sql); want != nil && !want[a.Sid] {
+				continue
+			}
 			rows = append(rows, []any{a.Sid, a.Source, a.RawID, a.StartMs, a.EndMs})
 		}
 		return NewFakeRows(rows), nil
@@ -372,13 +381,39 @@ func (d *MemInstrumentDB) Query(_ context.Context, sql string, args ...interface
 		if d.Quest {
 			d.pollIns()
 		}
+		if strings.Contains(sql, "GROUP BY scope, asset") {
+			counts := map[[2]string]int64{}
+			for _, item := range d.Live() {
+				counts[[2]string{item.Scope, item.Asset}]++
+			}
+			keys := make([][2]string, 0, len(counts))
+			for k := range counts {
+				keys = append(keys, k)
+			}
+			sort.Slice(keys, func(i, j int) bool {
+				if keys[i][0] != keys[j][0] {
+					return keys[i][0] < keys[j][0]
+				}
+				return keys[i][1] < keys[j][1]
+			})
+			var rows [][]any
+			for _, k := range keys {
+				rows = append(rows, []any{k[0], k[1], counts[k]})
+			}
+			return NewFakeRows(rows), nil
+		}
+		wantSids := memSidFilter(sql)
 		var rows [][]any
 		for _, item := range d.Live() {
 			if len(args) == 1 && item.Scope != args[0].(string) {
 				continue
 			}
+			if wantSids != nil && !wantSids[item.ID] {
+				continue
+			}
 			rows = append(rows, InstrumentRowValues(item))
 		}
+		d.RowsRead += len(rows)
 		return NewFakeRows(rows), nil
 	}
 	return nil, errors.New("MemInstrumentDB: unexpected Query: " + sql)
@@ -406,4 +441,21 @@ func (d *MemInstrumentDB) ShowPending() {
 	for _, v := range d.AliasVers {
 		v.Wait = 0
 	}
+}
+
+var memSidFilterRe = regexp.MustCompile(`sid IN \(([0-9,]+)\)`)
+
+// memSidFilter parses the keyed sid list of an instrument read (nil = no sid filter).
+func memSidFilter(sql string) map[int32]bool {
+	m := memSidFilterRe.FindStringSubmatch(sql)
+	if m == nil {
+		return nil
+	}
+	out := map[int32]bool{}
+	for _, f := range strings.Split(m[1], ",") {
+		if n, err := strconv.Atoi(f); err == nil {
+			out[int32(n)] = true
+		}
+	}
+	return out
 }

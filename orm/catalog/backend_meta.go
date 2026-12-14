@@ -14,8 +14,11 @@ type CatalogOps interface {
 	InstrumentSelect() string
 	// ListScopesSQL lists the scopes that have a live instrument.
 	ListScopesSQL() string
-	// ListInstrumentsSQL reads the current version of every live instrument of scope ("" = all), by sid.
-	ListInstrumentsSQL(scope string) (string, []any)
+	// ListInstrumentsSQL reads the current version of the live instruments that pass f (the zero filter = all),
+	// by sid. A sid list is a keyed read: only those rows are looked up and returned.
+	ListInstrumentsSQL(f InstrumentFilter) (string, []any)
+	// ScopeAssetCountsSQL counts the live instruments per (scope, asset), ordered by both.
+	ScopeAssetCountsSQL() string
 	// InstrumentVersionTable is the table of every stored instrument version.
 	InstrumentVersionTable() string
 	// CurrentInstrument reads the current version of sid for a change of it; QuestDB waits until the row is

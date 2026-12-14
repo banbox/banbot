@@ -15,8 +15,11 @@ import (
 // Instrument is one instrument of the master as the read model publishes it. Money-like and rule facts that only
 // the trading engine needs (fee schedules, margin tiers, rule patches) are not part of it.
 type Instrument struct {
-	Sid           int32   `json:"sid"`
-	Scope         string  `json:"scope"`  // ISO 10383 MIC of the listing exchange, else the venue id, "custom" for user data
+	Sid int32 `json:"sid"`
+	// Scope is the identity namespace: the ISO 10383 MIC of the listing exchange when the instrument has one, else
+	// the venue id, "custom" for user data. For instruments carried over from the former exsymbol catalog it is
+	// exg_real when that was non-empty, else exchange (the venue); see Venues for the original venue name.
+	Scope         string  `json:"scope"`
 	Symbol        string  `json:"symbol"` // identity is (scope, symbol)
 	Asset         string  `json:"asset"`  // crypto stock etf index future forex cfd bond
 	Kind          string  `json:"kind"`   // spot perp future option
@@ -48,6 +51,10 @@ type Instrument struct {
 	Ver int64 `json:"ver"`
 	// Names are the display names, at most one per language, ordered by lang; [] when none is stored.
 	Names []Name `json:"names"`
+	// Venues are the sources (venue ids) that carry an alias of the instrument, sorted. A migrated instrument
+	// keeps the exchange name of the former exsymbol row here (its alias source), also when its Scope became the
+	// listing MIC; [] when it has no alias.
+	Venues []string `json:"venues"`
 }
 
 // Name is the display name of an instrument in one language. Lang is a language tag ("zh", "en", "zh-HK", "ko").
@@ -86,7 +93,7 @@ func newInstrument(ins *orm.Instrument) Instrument {
 		Tick: ins.Tick, Lot: ins.Lot, MinQty: ins.MinQty, ListMs: ins.ListMs, DelistMs: ins.DelistMs,
 		Expiry: ins.Expiry, Strike: ins.Strike, OptType: ins.OptType, UnderlyingSid: ins.UnderlyingSid,
 		CalendarID: ins.CalendarID, TZ: ins.TZ, Status: ins.Status, Combined: ins.Combined, FactsPending: ins.Factless(), Ver: ins.Ver,
-		Names: []Name{},
+		Names: []Name{}, Venues: []string{},
 	}
 }
 
@@ -180,12 +187,9 @@ func (r *Reader) SearchInstruments(ctx context.Context, q InstrumentQuery) (*Ins
 		return nil, argError("limit must be between 1 and %d", MaxLimit)
 	}
 	store := catalog.On(r.q)
-	var rows []*orm.Instrument
-	if len(q.Scopes) == 1 {
-		rows, err = store.ListInstruments(ctx, q.Scopes[0])
-	} else {
-		rows, err = store.ListInstruments(ctx, "")
-	}
+	// scope, asset and kind are evaluated by the database; matchInstrument still applies every filter, so the
+	// result does not depend on how much of it the database narrowed.
+	rows, err := store.QueryInstruments(ctx, catalog.InstrumentFilter{Scopes: q.Scopes, Assets: q.Assets, Kinds: q.Kinds})
 	if err != nil {
 		return nil, err
 	}
@@ -220,20 +224,46 @@ func (r *Reader) SearchInstruments(ctx context.Context, q InstrumentQuery) (*Ins
 		}
 	}
 	if len(page.Items) > 0 {
+		sids := make([]int32, len(page.Items))
+		for i := range page.Items {
+			sids[i] = page.Items[i].Sid
+		}
 		if names == nil { // a keyword search read them all
-			sids := make([]int32, len(page.Items))
-			for i := range page.Items {
-				sids[i] = page.Items[i].Sid
-			}
 			if names, err = r.names(ctx, sids); err != nil {
 				return nil, err
 			}
 		}
+		venues, err := r.venuesOf(ctx, sids)
+		if err != nil {
+			return nil, err
+		}
 		for i := range page.Items {
 			page.Items[i].Names = chooseNames(names[page.Items[i].Sid], page.Items[i].Scope)
+			page.Items[i].Venues = venues[page.Items[i].Sid]
+			if page.Items[i].Venues == nil {
+				page.Items[i].Venues = []string{}
+			}
 		}
 	}
 	return page, nil
+}
+
+// venuesOf reads the alias sources of sids: sid -> sorted distinct sources.
+func (r *Reader) venuesOf(ctx context.Context, sids []int32) (map[int32][]string, error) {
+	aliases, err := catalog.On(r.q).ListAliasesBySids(ctx, sids)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[int32][]string)
+	for _, a := range aliases {
+		if !slices.Contains(out[a.Sid], a.Source) {
+			out[a.Sid] = append(out[a.Sid], a.Source)
+		}
+	}
+	for _, list := range out {
+		slices.Sort(list)
+	}
+	return out, nil
 }
 
 // names reads the stored display names of sids (nil = all), grouped by sid.
@@ -353,15 +383,17 @@ func (r *Reader) GetInstrument(ctx context.Context, sid int32) (*InstrumentDetai
 		return nil, err
 	}
 	detail.Names = chooseNames(names[sid], ins.Scope)
-	aliases, err := store.ListAliases(ctx, "")
+	aliases, err := store.ListAliasesBySids(ctx, []int32{sid})
 	if err != nil {
 		return nil, err
 	}
 	for _, a := range aliases {
-		if a.Sid == sid {
-			detail.Aliases = append(detail.Aliases, Alias{Source: a.Source, RawID: a.RawID, StartMs: a.StartMs, EndMs: a.EndMs})
+		detail.Aliases = append(detail.Aliases, Alias{Source: a.Source, RawID: a.RawID, StartMs: a.StartMs, EndMs: a.EndMs})
+		if !slices.Contains(detail.Venues, a.Source) {
+			detail.Venues = append(detail.Venues, a.Source)
 		}
 	}
+	slices.Sort(detail.Venues)
 	return detail, nil
 }
 
@@ -374,25 +406,19 @@ type ScopeSummary struct {
 
 // ListScopes summarizes the live instruments per scope, ordered by scope.
 func (r *Reader) ListScopes(ctx context.Context) ([]ScopeSummary, error) {
-	rows, err := catalog.On(r.q).ListInstruments(ctx, "")
+	counts, err := catalog.On(r.q).ScopeAssetCounts(ctx) // grouped by the database: no instrument row is read
 	if err != nil {
 		return nil, err
 	}
-	index := make(map[string]*ScopeSummary)
-	for _, ins := range rows {
-		s := index[ins.Scope]
-		if s == nil {
-			s = &ScopeSummary{Scope: ins.Scope, Assets: map[string]int{}}
-			index[ins.Scope] = s
+	out := make([]ScopeSummary, 0, len(counts))
+	for _, c := range counts { // ordered by scope
+		if n := len(out); n == 0 || out[n-1].Scope != c.Scope {
+			out = append(out, ScopeSummary{Scope: c.Scope, Assets: map[string]int{}})
 		}
-		s.Instruments++
-		s.Assets[ins.Asset]++
+		s := &out[len(out)-1]
+		s.Instruments += c.Count
+		s.Assets[c.Asset] += c.Count
 	}
-	out := make([]ScopeSummary, 0, len(index))
-	for _, s := range index {
-		out = append(out, *s)
-	}
-	slices.SortFunc(out, func(a, b ScopeSummary) int { return strings.Compare(a.Scope, b.Scope) })
 	return out, nil
 }
 

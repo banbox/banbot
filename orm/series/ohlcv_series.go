@@ -141,6 +141,11 @@ type ReadRequest struct {
 	// Raw reads the stored series as it is, without the historical coverage policy.
 	Raw   bool
 	Order ReadOrder
+	// ExactWindow makes StartMS and EndMS the bounds of the labels read, [StartMS, EndMS) with EndMS 0 = the
+	// clock, and Limit a plain row limit. The default window follows the engine's rule instead: a limit counts
+	// calendar bars from the start (or back from the end), so a series with holes returns fewer rows than a
+	// plain limit would. A window cannot page reliably under that rule; an exact one can.
+	ExactWindow bool
 }
 
 func (r *ReadRequest) reverse() bool {
@@ -233,7 +238,11 @@ func (q Store) planStoredRead(req ReadRequest, revRead bool) (*storedReadPlan, *
 	options := q.KlineRuntimeOptions()
 	plan.cal = catalog.On(q.Queries).CalendarOf(exs)
 	cal := plan.cal
-	startMs, endMs = ParseDownArgsCal(cal, tfMSecs, startMs, endMs, limit, withUnFinish, options.Now())
+	if req.ExactWindow {
+		startMs, endMs = exactWindow(cal, tfMSecs, startMs, endMs, options.Now())
+	} else {
+		startMs, endMs = ParseDownArgsCal(cal, tfMSecs, startMs, endMs, limit, withUnFinish, options.Now())
+	}
 	plan.endMs, plan.maxEndMs = endMs, endMs
 	finishEndMS := cal.Bind(tfMSecs).Align(endMs)
 	if withUnFinish {
@@ -263,6 +272,18 @@ func (q Store) planStoredRead(req ReadRequest, revRead bool) (*storedReadPlan, *
 	}
 	plan.startMs, plan.finishEndMS = startMs, finishEndMS
 	return plan, nil
+}
+
+// exactWindow is the window of an ExactWindow read: start moves up to the first bar that begins at or after it,
+// end is the label of the bar that is open at end (so that bar is not read), 0 = the clock.
+func exactWindow(cal *calendar.Calendar, tfMSecs, startMs, endMs, nowMs int64) (int64, int64) {
+	if startMs > 0 {
+		startMs = cal.Bind(tfMSecs).First(startMs)
+	}
+	if endMs == 0 {
+		endMs = nowMs
+	}
+	return startMs, cal.Bind(tfMSecs).Align(endMs)
 }
 
 // restoreListingPrefix prepends the 1m rows of the listing bucket that precede the stored bars, when the plan

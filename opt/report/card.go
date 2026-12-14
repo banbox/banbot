@@ -21,8 +21,8 @@ const CardSchemaVersion = 1
 // Card holds the downsampled Real and Available asset curves of one report.
 type Card struct {
 	SchemaVersion int       `json:"schema_version"`
-	Reals []float64 `json:"reals"`
-	Used  []float64 `json:"used,omitempty"`
+	Reals         []float64 `json:"reals"`
+	Used          []float64 `json:"used,omitempty"`
 }
 
 // NewCard downsamples the curves to at most CardPoints each.

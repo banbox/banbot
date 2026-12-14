@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -141,6 +142,68 @@ func (s *Storage) PlanMigrations(ctx context.Context) (*MigrationPlan, *errs.Err
 		return s.planFor(ctx, questProbe{s, s.pool}, "questdb", questMigrationVersions(DdlQdbMigrations))
 	}
 	return s.planFor(ctx, pgProbe{s}, "timescaledb", pgMigrationVersions(DdlPgMigrations))
+}
+
+// MigrationVersions lists the versions the embedded migration script of a backend defines, ascending.
+func MigrationVersions(questDB bool) []int64 {
+	versions := pgMigrationVersions(DdlPgMigrations)
+	if questDB {
+		versions = questMigrationVersions(DdlQdbMigrations)
+	}
+	out := make([]int64, 0, len(versions))
+	for _, v := range versions {
+		if v.err == nil && v.Version > 0 {
+			out = append(out, v.Version)
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+// ExpectedSchemaVersion is the newest schema version this binary migrates a database of the backend to.
+func ExpectedSchemaVersion(questDB bool) int64 {
+	if versions := MigrationVersions(questDB); len(versions) > 0 {
+		return versions[len(versions)-1]
+	}
+	return 0
+}
+
+// SchemaVersions says which schema version the database is at and which this binary expects.
+type SchemaVersions struct {
+	// Current is the highest applied migration version, 0 for a database without migrations.
+	Current int64 `json:"current_version"`
+	// Target is the newest version this binary migrates to (never below Current).
+	Target int64 `json:"target_version"`
+	// Pending are the versions above Current the binary would apply, ascending.
+	Pending []int64 `json:"pending_versions"`
+}
+
+// UpToDate reports whether no migration is pending.
+func (v SchemaVersions) UpToDate() bool { return len(v.Pending) == 0 }
+
+// ReadSchemaVersions reads the applied version and compares it with the embedded scripts. It reads one row, counts
+// nothing and writes nothing: it works on a read-only Storage (PlanMigrations is the heavier, per-step view).
+func (s *Storage) ReadSchemaVersions(ctx context.Context) (*SchemaVersions, *errs.Error) {
+	if s == nil || s.pool == nil {
+		return nil, errs.NewMsg(core.ErrDbConnFail, "storage pool is not configured")
+	}
+	var probe tableProbe = pgProbe{s}
+	if s.QuestDB {
+		probe = questProbe{s, s.pool}
+	}
+	current, err := probe.applied(ctx)
+	if err != nil {
+		return nil, NewDbErr(core.ErrDbReadFail, err)
+	}
+	out := &SchemaVersions{Current: current, Pending: []int64{}}
+	for _, v := range MigrationVersions(s.QuestDB) {
+		out.Target = max(out.Target, v)
+		if v > current {
+			out.Pending = append(out.Pending, v)
+		}
+	}
+	out.Target = max(out.Target, current)
+	return out, nil
 }
 
 // planFor describes the units of versions above the applied version, in the order the runners execute them.
