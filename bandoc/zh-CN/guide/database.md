@@ -135,6 +135,8 @@ JSON 结果含 `schema_version`（1）、`mode`、`applied`、`resulting_version
 
 读出时每个品种带 `names`：每个语言一条 `{lang, name, source}`，按 `lang` 排序，没有名称为 `[]`；同一语言有多个来源时取 `user`，其次是该品种所属场所的名称，再按来源 ID 字母序。`tool symbols --q` 会匹配任意语言、任意来源的名称。`names` 是新增字段，`schema_version` 仍为 1。
 
+**导入用户名称。** `banbot tool instrument-names import --file FILE [--format auto|csv|json] [--dry-run] [--json]` 把自己的显示名写成 `source=user`（读出时优先于场所名称）。输入：CSV 表头 `scope,symbol,lang,name`（或 `sid,lang,name`），或 JSON `[{scope,symbol|sid,lang,name}]`（也接受 `{items:[...]}` 与 `--json` 信封）；只给 `symbol` 而不给 `scope` 时，该符号在库内必须唯一。命令是全有或全无：任何记录有问题（`unknown_instrument`、`ambiguous_symbol`、`invalid_record`、`conflicting_records`）就什么都不写，退出码 1，`problems[]` 给出记录序号与原因（不回显名称）。幂等：库里已是同名的行不重写，重复导入 `written` 为 0；`--dry-run` 只读库并给出会写入的行数。写入经与启动同步相同的版本化写路径，两个后端都等到行可读后才返回；结果 `{schema_version, backend, source, dry_run, applied, records, written, unchanged, problems[]}`。需要已有 `instrument_name` 表（先运行 `tool db-migrate --apply` 或带 `auto_create` 启动一次）。
+
 ## 跨库稳定的标的身份
 
 同一个 `(scope, symbol)` 在不同数据库里的 `sid` 可以不同（各库独立分配，除非共用 SID 注册库）。持久化 sid 的外部系统应保存 `(scope, symbol)`，并在换库、恢复或合并数据前校验：
