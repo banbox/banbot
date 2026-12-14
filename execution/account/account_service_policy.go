@@ -309,13 +309,13 @@ func (s *SharedAccount) accountRisk(ctx context.Context, request *ledger.Combine
 			request.DecisionMS = max(request.DecisionMS, market.clock())
 		}
 		if !q.Bid.IsPositive() || q.Ask.LessThan(q.Bid) || q.AtMS <= 0 || q.AtMS > q.ReceivedMS || q.ReceivedMS > request.DecisionMS || q.ValidUntilMS <= request.DecisionMS {
-			return risk, 0, fmt.Errorf("execution: account mark stale or unavailable: %s", id)
+			return risk, 0, ledger.ErrQuoteExpired("account mark stale or unavailable: " + id)
 		}
 		risk.Marks[id] = q.Bid.Add(q.Ask).Div(dnum.NewFromInt(2))
 		validUntil = min(validUntil, q.ValidUntilMS)
 	}
 	if validUntil <= request.DecisionMS {
-		return risk, 0, errors.New("execution: account marks expired during collection")
+		return risk, 0, ledger.ErrQuoteExpired("account marks expired during collection")
 	}
 	return risk, validUntil, nil
 }
