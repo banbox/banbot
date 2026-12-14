@@ -3,6 +3,7 @@ package trader
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"sync"
 	"testing"
 
@@ -38,7 +39,8 @@ func TestOrmQueries(t *testing.T) {
 	}
 	results := make(chan result, totalTests)
 
-	_, _ = runOrmoTest()
+	dir := t.TempDir() // the order database of the run, not a file in the package directory
+	_, _ = runOrmoTest(dir)
 	var wg sync.WaitGroup
 	for i := 0; i < concurrency; i++ {
 		wg.Add(1)
@@ -56,7 +58,7 @@ func TestOrmQueries(t *testing.T) {
 				remainingTests--
 				mu.Unlock()
 
-				elapsed, err := runOrmoTest()
+				elapsed, err := runOrmoTest(dir)
 				results <- result{elapsed: elapsed, err: err}
 			}
 		}(i)
@@ -106,12 +108,12 @@ func TestOrmQueries(t *testing.T) {
 	}
 }
 
-func runOrmoTest() (int64, *errs.Error) {
+func runOrmoTest(dir string) (int64, *errs.Error) {
 	start := btime.UTCStamp()
 
 	// 获取数据库连接
 	state := ormo.NewOrderState()
-	state.BindTradesPath(ormo.DBName)
+	state.BindTradesPath(filepath.Join(dir, ormo.DBName+".db"))
 	sess, conn, err := state.Conn(context.Background(), true)
 	if err != nil {
 		return -1, err
