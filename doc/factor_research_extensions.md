@@ -41,7 +41,7 @@ MAD 使用参考中位数和 `1.4826 × median(abs(x-median))`。MAD 为零时 r
 
 不可得的数值（配对过少、常数列）为 null，不填 0。命令行入口是 `banbot tool factor-analysis RUN_DIR --json`，JSON 字段见 [CLI JSON 契约](../bandoc/zh-CN/guide/cli_json.md)的 `bot tool factor-analysis --json` 一节。
 
-把多个运行的日收益合成一条组合曲线后计算年化夏普/索提诺，用 `opt/metrics` 的 `MeasuresByReturns(returns, annualDays)`：`annualDays` 取合成组合自身交易日历的年化天数（24×7 市场 365，A 股约 242），无风险利率为 0，空序列返回 0。
+把多个运行的日收益合成一条组合曲线后计算年化夏普/索提诺，用 `opt/metrics` 的 `MeasuresByReturns(returns, annualDays)`：`annualDays` 取合成组合自身交易日历的年化天数（24×7 市场 365，A 股约 242），无风险利率为 0，空序列返回 0。返回值 `ReturnMeasures` 含 `Sharpe`、`Sortino` 与同一口径的年化收益 `AnnualReturn`（观测日几何收益按 `annualDays` 折算；观测日少于 30、权益归零或序列为空时 `Rate` 为 nil 并给出 `Reason`）。
 
 ## 执行生命周期、成本、归因
 

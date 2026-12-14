@@ -97,6 +97,27 @@ var reachDeny = []reachRule{
 	{pkg: "rtenv", why: "runtime environment: config, accounts, symbols, process state"},
 	{pkg: "internal/shutdown", why: "process kill switch"},
 	{pkg: "internal/lifecycle", why: "process lifecycle"},
+	// stream handles: a value that writes to (or reads from) a file, the process's standard streams or a socket,
+	// whatever sits behind the interface. Taking one as a parameter is fine (the author supplies it), obtaining one is not.
+	{pkg: "io", typ: "Writer", why: "write handle (file, standard stream or socket behind the interface)"},
+	{pkg: "io", typ: "WriteCloser", why: "write handle"},
+	{pkg: "io", typ: "WriteSeeker", why: "write handle"},
+	{pkg: "io", typ: "WriterAt", why: "write handle"},
+	{pkg: "io", typ: "StringWriter", why: "write handle"},
+	{pkg: "io", typ: "ReadWriter", why: "read/write handle"},
+	{pkg: "io", typ: "ReadWriteCloser", why: "read/write handle"},
+	{pkg: "io", typ: "ReadWriteSeeker", why: "read/write handle"},
+	{pkg: "io", typ: "Reader", why: "read handle (file, standard stream or socket behind the interface)"},
+	{pkg: "io", typ: "ReadCloser", why: "read handle"},
+	{pkg: "io", typ: "ReadSeeker", why: "read handle"},
+	{pkg: "io", typ: "ReadSeekCloser", why: "read handle"},
+	{pkg: "io", typ: "ReaderAt", why: "read handle"},
+	{pkg: "io/fs", typ: "FS", why: "filesystem handle"},
+	{pkg: "io/fs", typ: "File", why: "file handle"},
+	{pkg: "bufio", why: "buffered stream over a read/write handle"},
+	{pkg: "log", typ: "Logger", why: "standard logger: writes to a stream of the process"},
+	{pkg: "os", typ: "Process", why: "process handle"},
+	{pkg: "os", typ: "Signal", why: "process signal"},
 	// engine-side capabilities
 	{pkg: "internal/strathooks", why: "engine-only capability token"},
 }
@@ -645,5 +666,29 @@ func TestReachGuardRejectsExchangeSymbolsOfBanexg(t *testing.T) {
 		if !strings.Contains(joined, want) {
 			t.Errorf("no finding mentions %s; findings:\n%s", want, joined)
 		}
+	}
+}
+
+// A value that holds a stream handle is a finding whatever the interface hides: gonum's optimize.Printer carries
+// the process's standard output in its Writer field, which is why the stable set narrows that package by name.
+func TestReachGuardRejectsStreamHandles(t *testing.T) {
+	const pkg = "gonum.org/v1/gonum/optimize"
+	for _, name := range []string{"NewPrinter", "Printer"} {
+		if slices.Contains(sdkset.ExternalSymbols()[pkg], name) {
+			t.Errorf("%s.%s is in the stable set", pkg, name)
+		}
+	}
+	if slices.Contains(sdkset.ExternalModules(), pkg) {
+		t.Errorf("%s is listed as a whole package: Printer would be part of the stable set", pkg)
+	}
+	w := reachRootsWith(t, map[string][]string{pkg: {"NewPrinter"}})
+	found := false
+	for k := range w.findings {
+		if strings.Contains(k, "optimize.Printer.Writer -> io.Writer") {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("the walker did not report the write handle of optimize.Printer; findings: %v", w.findings)
 	}
 }

@@ -43,7 +43,8 @@ func (r *BTResult) textMetrics(orders []*ormo.InOutOrder) string {
 		TfHits: r.TfHits, WinRatePct: r.WinRatePct, Sharpe: r.SharpeRatio, Sortino: r.SortinoRatio,
 		UlcerIndex: r.UlcerIndex, UlcerPerformance: r.UlcerPerformanceIndex,
 		Liquidated: r.Liquidated, LiquidatedSymbol: r.LiquidatedSymbol,
-		AnnualDays: r.AnnualDays, FXUnavailable: r.FXUnavailable, RejectCounts: r.RejectCounts,
+		AnnualDays: r.AnnualDays, AnnualReturnPct: r.AnnualReturnPct, AnnualReturnDays: r.AnnualReturnDays,
+		AnnualReturnReason: r.AnnualReturnReason, FXUnavailable: r.FXUnavailable, RejectCounts: r.RejectCounts,
 	}
 	if short := r.FundShortage; short != nil {
 		sum.FundShortage = fmt.Sprintf("%d / %d", short.EntryRejects, short.EntryReduced)

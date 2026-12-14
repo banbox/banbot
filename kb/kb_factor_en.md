@@ -452,7 +452,7 @@ Cold-history SQLite archive, Events only: after resolution the path must be abso
 ## 8. Research Notes and Statistical Tools
 
 - Do not back-infer historical performance from full-sample optimal parameters.
-- Annualizing the composed daily returns of several runs: `MeasuresByReturns(returns, annualDays)` of `opt/metrics` (Sharpe, Sortino; `annualDays` is that of the composite's own calendars, 365 for 24x7 markets, about 242 for A-shares; risk-free rate 0).
+- Annualizing the composed daily returns of several runs: `MeasuresByReturns(returns, annualDays)` of `opt/metrics` (returns `ReturnMeasures`: Sharpe, Sortino and the annualised return `AnnualReturn` on the same convention; `annualDays` is that of the composite's own calendars, 365 for 24x7 markets, about 242 for A-shares; risk-free rate 0).
 - Research numerical tools (`factor/stat`, `lab/afml`, `lab/chan`, `pkg/stats/risk`; `lab/*` is research-only and not importable by production packages):
   - Labels (`lab/afml`; `EventUniqueness` and `SequentialBootstrap` are in `factor/stat`): `TripleBarrierLabel`, `CalendarBarrierLabels`, `EventUniqueness`, `SequentialBootstrap`, `FractionalDifference`, `SelectStationaryFFD`.
   - Cross-validation (`lab/afml`; `TrainRandomForest` is in `factor/stat`): `PurgedKFold(spans, folds, embargoBars)`, `CombinatorialPurgedCV`, `RunCPCVResearch`; models: `TrainRandomForest`, `TrainSequentialBaggedClassifier`, `PurgedParameterSearch`, `RefitPurgedSearch`, `PurgedFeatureImportance` (fitting must be done inside the training fold).

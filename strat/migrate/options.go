@@ -64,7 +64,7 @@ func literalFields(lit *ast.CompositeLit) (names []string, vals map[string]ast.E
 }
 
 func dirtOption(p *pass, e ast.Expr) (opt string, ok bool) {
-	switch x := e.(type) {
+	switch x := unconvert(e).(type) {
 	case *ast.SelectorExpr:
 		switch x.Sel.Name {
 		case "OdDirtLong":

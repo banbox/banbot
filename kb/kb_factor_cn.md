@@ -452,7 +452,7 @@ func (p *Plan) Hash/TimeFrame/Outputs/Inputs/ScopedInputs/ReferenceSymbols/Warmu
 ## 8. 研究侧要点与统计工具
 
 - 不得用全样本最优参数反推历史表现。
-- 多个运行的日收益合成后年化：`opt/metrics` 的 `MeasuresByReturns(returns, annualDays)`（夏普、索提诺；`annualDays` 取合成组合自身日历，24×7 为 365、A 股约 242；无风险利率 0）。
+- 多个运行的日收益合成后年化：`opt/metrics` 的 `MeasuresByReturns(returns, annualDays)`（返回 `ReturnMeasures`：夏普、索提诺与同一口径的年化收益 `AnnualReturn`；`annualDays` 取合成组合自身日历，24×7 为 365、A 股约 242；无风险利率 0）。
 - 研究数值工具（`factor/stat`、`lab/afml`、`lab/chan`、`pkg/stats/risk`；`lab/*` 仅研究，生产包不可 import）：
   - 标签（`lab/afml`；`EventUniqueness`、`SequentialBootstrap` 在 `factor/stat`）：`TripleBarrierLabel`、`CalendarBarrierLabels`、`EventUniqueness`、`SequentialBootstrap`、`FractionalDifference`、`SelectStationaryFFD`。
   - 交叉验证（`lab/afml`；`TrainRandomForest` 在 `factor/stat`）：`PurgedKFold(spans, folds, embargoBars)`、`CombinatorialPurgedCV`、`RunCPCVResearch`；模型：`TrainRandomForest`、`TrainSequentialBaggedClassifier`、`PurgedParameterSearch`、`RefitPurgedSearch`、`PurgedFeatureImportance`（拟合须在训练折内完成）。
