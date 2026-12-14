@@ -82,6 +82,9 @@ type ExecutionStatus struct {
 	Settlement *settlementStatus `json:"settlement,omitempty"`
 	// OrderHalt is the order-rate guard of an embedded execution account (Halted: sending is stopped until reset).
 	OrderHalt *orders.OrderHaltStatus `json:"order_halt,omitempty"`
+	// EntryGate is the merged entry gate of the bound execution account: allow_open false lists every reason new
+	// entries are refused (operator, loss_stop, maintenance_margin, order_rate_halt).
+	EntryGate *account.EntryGateStatus `json:"entry_gate,omitempty"`
 	// RollFailures lists the contract rolls whose old leg could not be closed.
 	RollFailures []rollpkg.RollFailure `json:"roll_failures,omitempty"`
 }
@@ -202,6 +205,9 @@ func (h *Dashboard) readExecutionStatusWithContext(ctx context.Context, account 
 		result.Settlement = &settlementStatus{Degraded: robot.Degraded, Robot: &robot, Warnings: robot.Warnings}
 	}
 	result.OrderHalt = h.ReadOrderHalt(ctx, ledger)
+	if gate, ok := ledger.EntryGate(ctx); ok {
+		result.EntryGate = &gate
+	}
 	result.RollFailures = rollpkg.RollFailures(h.Deps, account)
 	result.Mode, result.Currency = ledger.Mode, ledger.Currency
 	metrics := h.DashboardMetrics(account, ledger.Snapshot)
@@ -347,6 +353,10 @@ func (h *Dashboard) readRiskSummaryWithContext(ctx context.Context, account stri
 		if peak := h.Deps.Strategies.AccountPeakEquity(account); peak > 0 {
 			result.AccountDrawdown = common.FiniteNumber(max(0, 1-metrics.Equity/peak))
 		}
+	}
+	if gate, ok := ledger.EntryGate(ctx); ok && !gate.Open {
+		enabled = false
+		result.EntryEnabled = &enabled
 	}
 	if ledger.Snapshot == nil {
 		return result

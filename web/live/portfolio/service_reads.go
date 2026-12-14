@@ -55,9 +55,24 @@ type BotOrderArgs struct {
 	ExitTag   string
 }
 
+// BotOrder is one position of the bot_orders payload. EnterIntent and ExitIntent are the engine's own role
+// statements of its legs (ormo.LegIntent); ExitIntent is present once the order has an exit leg. The site reads
+// them instead of inferring closes from entry links.
 type BotOrder struct {
 	*ormo.InOutOrder
-	CurPrice float64 `json:"curPrice"`
+	CurPrice    float64         `json:"curPrice"`
+	EnterIntent ormo.LegIntent  `json:"enter_intent"`
+	ExitIntent  *ormo.LegIntent `json:"exit_intent,omitempty"`
+}
+
+// NewBotOrder wraps od with its mark price and leg intents.
+func NewBotOrder(od *ormo.InOutOrder, curPrice float64) *BotOrder {
+	b := &BotOrder{InOutOrder: od, CurPrice: curPrice, EnterIntent: ormo.EnterIntentOf(od)}
+	if od.Exit != nil {
+		exit := ormo.ExitIntentOf(od)
+		b.ExitIntent = &exit
+	}
+	return b
 }
 
 func (h *Portfolio) ReadOrderDetail(ctx context.Context, account string, id int) (*BotOrder, error) {
@@ -205,10 +220,7 @@ func (h *Portfolio) ReadBotOrders(ctx context.Context, acc string, data BotOrder
 			// Order info is an open-ended strategy metadata map.
 			od.Info = nil
 		}
-		odList = append(odList, &BotOrder{
-			InOutOrder: od,
-			CurPrice:   price,
-		})
+		odList = append(odList, NewBotOrder(od, price))
 	}
 	if scoped {
 		// Merge ledger projections and history in ID order before limiting the page.

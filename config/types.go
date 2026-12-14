@@ -119,6 +119,7 @@ type Config struct {
 	RPCChannels      map[string]map[string]interface{} `yaml:"rpc_channels,omitempty" mapstructure:"rpc_channels" doc:"Notification channels keyed by name (type: telegram, wework, ...)." doc_zh:"消息通知渠道，按名称"`
 	Mail             *MailConfig                       `yaml:"mail,omitempty" mapstructure:"mail" doc:"Mail sender settings." doc_zh:"发送邮件配置"`
 	Webhook          map[string]map[string]string      `yaml:"webhook,omitempty" mapstructure:"webhook" doc:"Webhook message settings keyed by message type." doc_zh:"发送消息的 webhook 配置"`
+	EntryGate        *EntryGateConfig                  `yaml:"entry_gate,omitempty" mapstructure:"entry_gate" doc:"Startup state of the account entry gate of every execution account (see POST /api/bot/open_gate)." doc_zh:"每个执行账户的开仓闸门启动状态（见 POST /api/bot/open_gate）"`
 	SignalPush       *SignalPushConfig                 `yaml:"signal_push,omitempty" mapstructure:"signal_push" doc:"Push filled live order legs to a bansite signal (copy trading); only for live env prod/test." doc_zh:"实盘订单成交后推送到 bansite 信号，供跟单使用"`
 	LLMModels        map[string]*LLMModelConfig        `yaml:"llm_models" mapstructure:"llm_models" doc:"LLM model definitions (name, extend, api_type, api_key, base_url ...)." doc_zh:"LLM 模型定义"`
 
@@ -138,6 +139,13 @@ type OrderGuardConfig struct {
 	ProtectionRetrySecs int `yaml:"protection_retry_secs,omitempty" mapstructure:"protection_retry_secs" doc:"Hold before a refused stop-loss/take-profit exit fires again (default 60)." doc_zh:"被拒绝的止损/止盈退出再次触发前的等待秒数（默认60）"`                // hold before a refused stop-loss/take-profit exit fires again (default 60)
 	ProtectionAttempts  int `yaml:"protection_attempts,omitempty" mapstructure:"protection_attempts" doc:"Sends of a stop-loss/take-profit exit before it is given up (default 3)." doc_zh:"止损/止盈退出放弃前的发送次数（默认3）"`                             // sends of a stop-loss/take-profit exit before it is given up (default 3)
 	UnknownDeadlineSecs int `yaml:"unknown_deadline_secs,omitempty" mapstructure:"unknown_deadline_secs" doc:"An order whose outcome stays unknown this long is reported as a typed failure (default 900)." doc_zh:"结果未知超过该秒数的订单按失败上报（默认900）"` // an order whose outcome stays unknown this long is reported as a typed failure (default 900)
+}
+
+// EntryGateConfig is the startup state of the account entry gate. The gate itself is stored with the account
+// (operator reason): allow_open false closes it before the first order is planned; true opens an operator
+// closure stored by an earlier run; omitted keeps the stored state.
+type EntryGateConfig struct {
+	AllowOpen *bool `yaml:"allow_open,omitempty" mapstructure:"allow_open" doc:"false closes new entries at startup (exits, stop-loss, take-profit and reduce-only orders still run); true reopens a closure stored earlier; omitted keeps the stored state." doc_zh:"false 启动时关闭新开仓（平仓、止损、止盈、只减仓订单照常）；true 重新打开此前存储的关闭；省略则保持已存状态"`
 }
 
 // The strategy to run, multiple strategies can be run at the same time 运行的策略，可以多个策略同时运行

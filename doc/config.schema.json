@@ -1259,6 +1259,23 @@
       "description": "Backtest: the part of the balance above this value is withdrawn and no longer traded; 0 = off.",
       "minimum": 0
     },
+    "entry_gate": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "allow_open": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "false closes new entries at startup (exits, stop-loss, take-profit and reduce-only orders still run); true reopens a closure stored earlier; omitted keeps the stored state."
+        }
+      },
+      "description": "Startup state of the account entry gate of every execution account (see POST /api/bot/open_gate).",
+      "additionalProperties": false
+    },
     "env": {
       "type": [
         "string",

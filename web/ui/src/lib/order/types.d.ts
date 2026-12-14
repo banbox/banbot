@@ -48,6 +48,14 @@ export interface InOutOrder extends IOrder {
 	// eslint-disable-next-line @typescript-eslint/no-explicit-any -- untyped JSON / server payload boundary
 	info?: Record<string, any>;
 	curPrice?: number;
+	enter_intent?: LegIntent;
+	exit_intent?: LegIntent;
+}
+
+export interface LegIntent {
+	is_exit: boolean;
+	reduce_only: boolean;
+	position_side: 'long' | 'short';
 }
 
 export interface BanExgOrder {

@@ -130,6 +130,17 @@
 
 `GET /api/bot/performance?group_by=symbol|month|week|day`：`{schema_version, items[], enters[], exits[]}`，三个数组的元素同上（无 `nums`、`minTime`、`maxTime`），`enters`/`exits` 按入场/出场标签分组。没有运行任务时三个数组为空。
 
+## 机器人订单
+
+`GET /api/bot/orders`（`list_orders`）与 `GET /api/bot/order_detail`、Agent 订单读取返回的每个订单是一个持仓记录：`enter` 为入场腿，`exit` 为出场腿（有出场后才有）。除订单字段与 `curPrice` 外，引擎给出各腿的角色，站点不必再用入场关联推断平仓：
+
+| 字段 | 含义 |
+| --- | --- |
+| `enter_intent` | 入场腿：`{is_exit:false, reduce_only:false, position_side}` |
+| `exit_intent` | 出场腿（包括部分平仓拆出的腿），订单尚无出场腿时省略：`{is_exit:true, reduce_only:true, position_side}` |
+
+`position_side` 为 `long` 或 `short`，即订单所属持仓的方向（对冲模式的交易所持仓方向；单向和现货为订单方向）。角色取自创建腿时写入的 `enter` 标记，旧订单同样适用，无需迁移。
+
 ## 兼容性保证与测试
 
 - `web/live/portfolio/testdata/golden/*.json` 与 `web/live/access/testdata/golden/login.json` 固定每个载荷的字段、类型与顺序；改动字段须同步更新 golden（`UPDATE_GOLDEN=1 go test ./web/live/...`）、本页和 `web/live/common/schema.go` 的版本常量。

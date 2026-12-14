@@ -10,6 +10,14 @@ import (
 // DefaultUnknownDeadline is how long an order may stay unknown before the strategy hears a typed failure.
 const DefaultUnknownDeadline = 15 * time.Minute
 
+// EntryGateOf is the startup state of the account entry gate the configuration declares (nil: keep the stored one).
+func EntryGateOf(cfg *config.Config) *bool {
+	if cfg == nil || cfg.EntryGate == nil {
+		return nil
+	}
+	return cfg.EntryGate.AllowOpen
+}
+
 // SubmitGuardOf converts the order_guard config into the submit policy of an execution account.
 func SubmitGuardOf(cfg *config.Config) account.SubmitGuardConfig {
 	if cfg == nil || cfg.OrderGuard == nil {

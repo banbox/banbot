@@ -304,6 +304,56 @@ Each embedded rule profile declares the capabilities of its market and the evide
 
 A declaration says the engine has a path for the capability, not that a particular database holds data: the fundamentals, index constituents and FX rates actually stored are in `tool capabilities --coverage`. The verification status is derived from the evidence: `verified` means an end-to-end or equivalence test runs the market on a real database, `rules_verified` means only the rule values are pinned by tests against their sources, and `declared` means a declaration without tests.
 
+## Venue directory
+
+`bot tool venues --json` lists every venue in the banexg registry. The facts come from banexg's own descriptors (capability interfaces, credential fields, whether the constructor accepts the test environment, the verification record); the test `TestDocsVenueTableMatchesRegistry` compares this table row by row with the registry. `role`: `tradable` can place orders (it has the `OrderTrader` capability), `data_only` only serves data. `dry_run`: the venue serves candles, so a dry-run account can use it as its data source; `testnet`: it trades and its constructor accepts `env: test`; `prod`: it can trade on the real venue. Verification: `testnet_verified` placed orders on the venue's test environment (scope per venue), `partly_verified` ran only some authenticated calls, `not_verified` is tested offline only, `not_applicable` is a data source or local rules. A capability does not mean it was verified on the real venue: start on a test environment with small amounts.
+
+| Venue | Asset classes | Role | dry_run | testnet | prod | Verification |
+| --- | --- | --- | --- | --- | --- | --- |
+| `alpaca` | stock, etf | `tradable` | yes | yes | yes | `testnet_verified` |
+| `aster` | crypto | `tradable` | yes | yes | yes | `not_verified` |
+| `backpack` | crypto | `tradable` | yes | yes | yes | `not_verified` |
+| `binance` | crypto | `tradable` | yes | yes | yes | `testnet_verified` |
+| `bingx` | crypto | `tradable` | yes | yes | yes | `not_verified` |
+| `bitget` | crypto | `tradable` | yes | yes | yes | `not_verified` |
+| `bybit` | crypto | `tradable` | yes | yes | yes | `not_verified` |
+| `china` | future | `data_only` | no | no | no | `not_applicable` |
+| `coinbase` | crypto | `tradable` | yes | yes | yes | `not_verified` |
+| `cryptocom` | crypto | `tradable` | yes | yes | yes | `not_verified` |
+| `ctrader` | forex, cfd | `tradable` | yes | yes | yes | `not_verified` |
+| `databento` | future | `data_only` | yes | no | no | `not_applicable` |
+| `deribit` | crypto | `tradable` | yes | yes | yes | `testnet_verified` |
+| `dydx` | crypto | `tradable` | yes | yes | yes | `partly_verified` |
+| `edgex` | crypto | `tradable` | yes | yes | yes | `not_verified` |
+| `eodhd` | stock, etf, index | `data_only` | yes | no | no | `not_applicable` |
+| `extended` | crypto | `tradable` | yes | yes | yes | `not_verified` |
+| `gate` | crypto | `tradable` | yes | yes | yes | `testnet_verified` |
+| `grvt` | crypto | `tradable` | yes | yes | yes | `not_verified` |
+| `htx` | crypto | `tradable` | yes | no | yes | `not_verified` |
+| `hyperliquid` | crypto | `tradable` | yes | yes | yes | `not_verified` |
+| `ig` | forex, cfd | `tradable` | yes | yes | yes | `not_verified` |
+| `kis` | stock, etf | `tradable` | yes | yes | yes | `not_verified` |
+| `kraken` | crypto | `tradable` | yes | yes | yes | `not_verified` |
+| `kucoin` | crypto | `tradable` | yes | no | yes | `not_verified` |
+| `lighter` | crypto | `tradable` | yes | yes | yes | `not_verified` |
+| `longbridge` | stock, etf | `tradable` | yes | no | yes | `not_verified` |
+| `massive` | stock, etf | `data_only` | yes | no | no | `not_applicable` |
+| `mexc` | crypto | `tradable` | yes | no | yes | `not_verified` |
+| `oanda` | forex, cfd | `tradable` | yes | yes | yes | `not_verified` |
+| `okx` | crypto | `tradable` | yes | yes | yes | `testnet_verified` |
+| `pacifica` | crypto | `tradable` | yes | yes | yes | `not_verified` |
+| `paradex` | crypto | `tradable` | yes | yes | yes | `partly_verified` |
+| `saxo` | stock, etf, forex | `tradable` | yes | yes | yes | `testnet_verified` |
+| `tiger` | stock, etf | `tradable` | yes | yes | yes | `not_verified` |
+| `tqsdk` | future | `tradable` | yes | yes | yes | `not_verified` |
+| `tradovate` | future | `tradable` | yes | yes | yes | `not_verified` |
+| `tushare` | stock, etf, index | `data_only` | yes | no | no | `not_applicable` |
+| `ustreasury` | bond | `data_only` | yes | no | no | `not_applicable` |
+| `webull` | stock, etf | `tradable` | yes | yes | yes | `not_verified` |
+| `zerodha` | stock, etf, future | `tradable` | yes | yes | yes | `not_verified` |
+
+Credential fields, default market types, host variants, the capability list and the verification scope are in `tool venues --json`, not in this table.
+
 ## Related per-market settings
 
 - `markets.<label>.rules`: rule patches of the market (`class` and per-instrument `symbols`), see [Trading Rules](./trading_rules.md), "Override rules in the configuration".

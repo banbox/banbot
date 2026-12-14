@@ -28,6 +28,7 @@ var referenceSections = []struct {
 	{"pairmgr", "pairmgr", reflect.TypeFor[PairMgrConfig]()},
 	{"strat_perf", "strat_perf", reflect.TypeFor[StratPerfConfig]()},
 	{"order_guard", "order_guard", reflect.TypeFor[OrderGuardConfig]()},
+	{"entry_gate", "entry_gate", reflect.TypeFor[EntryGateConfig]()},
 	{"signal_push", "signal_push", reflect.TypeFor[SignalPushConfig]()},
 	{"mail", "mail", reflect.TypeFor[MailConfig]()},
 	{"api_server", "api_server", reflect.TypeFor[APIServerConfig]()},

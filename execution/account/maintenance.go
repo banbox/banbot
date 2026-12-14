@@ -11,8 +11,8 @@ import (
 
 // Reasons of a durable entry pause (LossStopStatus.Reason).
 const (
-	PauseLossStop          = "loss_stop"
-	PauseMaintenanceMargin = "maintenance_margin"
+	PauseLossStop          = store.GateLossStop
+	PauseMaintenanceMargin = store.GateMaintenanceMargin
 )
 
 // maintenancePauseMS is how long a maintenance-margin breach pauses new entries; every observation that still

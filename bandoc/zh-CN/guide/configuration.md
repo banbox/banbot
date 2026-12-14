@@ -868,6 +868,7 @@ accounts:
 | `rpc_channels` | map |  |  | 消息通知渠道，按名称 |
 | `mail` | map |  |  | 发送邮件配置 |
 | `webhook` | map |  |  | 发送消息的 webhook 配置 |
+| `entry_gate` | map |  |  | 每个执行账户的开仓闸门启动状态（见 POST /api/bot/open_gate） |
 | `signal_push` | map |  |  | 实盘订单成交后推送到 bansite 信号，供跟单使用 |
 | `llm_models` | map |  |  | LLM 模型定义 |
 
@@ -1011,6 +1012,12 @@ accounts:
 | `protection_retry_secs` | integer |  |  | 被拒绝的止损/止盈退出再次触发前的等待秒数（默认60） |
 | `protection_attempts` | integer |  |  | 止损/止盈退出放弃前的发送次数（默认3） |
 | `unknown_deadline_secs` | integer |  |  | 结果未知超过该秒数的订单按失败上报（默认900） |
+
+#### `entry_gate`
+
+| 键 | 类型 | 默认值 | 约束 | 说明 |
+| --- | --- | --- | --- | --- |
+| `allow_open` | bool |  |  | false 启动时关闭新开仓（平仓、止损、止盈、只减仓订单照常）；true 重新打开此前存储的关闭；省略则保持已存状态 |
 
 #### `signal_push`
 

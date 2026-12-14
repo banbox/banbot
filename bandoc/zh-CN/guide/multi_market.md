@@ -304,6 +304,56 @@ database:
 
 声明表示引擎有对应路径，不表示某个数据库里一定有数据：实际存储的基本面、指数成分和汇率见 `tool capabilities --coverage`。验证状态由证据推出：`verified` 表示有在真实数据库上跑该市场的端到端或等价测试，`rules_verified` 表示只有规则取值被测试对照来源固定，`declared` 表示只有声明、没有测试。
 
+## 场所目录
+
+`bot tool venues --json` 列出 banexg 注册表里的全部场所，事实都来自 banexg 的描述（能力接口、凭据字段、测试环境构造、验证记录），本表由测试 `TestDocsVenueTableMatchesRegistry` 与注册表逐行比对。`角色`：`tradable` 能下单（有 `OrderTrader` 能力），`data_only` 只提供数据。`dry_run`：场所能提供 K 线，可作为模拟盘的数据来源；`testnet`：能交易且构造器接受 `env: test`；`prod`：能在真实场所交易。验证状态：`testnet_verified` 在场所测试环境下过单（范围见各场所说明）、`partly_verified` 只跑过部分鉴权调用、`not_verified` 只有离线测试、`not_applicable` 数据源或本地规则。能力不等于已在真实场所验证，先用测试环境和小额验证。
+
+| 场所 | 资产类别 | 角色 | dry_run | testnet | prod | 验证状态 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `alpaca` | stock, etf | `tradable` | 是 | 是 | 是 | `testnet_verified` |
+| `aster` | crypto | `tradable` | 是 | 是 | 是 | `not_verified` |
+| `backpack` | crypto | `tradable` | 是 | 是 | 是 | `not_verified` |
+| `binance` | crypto | `tradable` | 是 | 是 | 是 | `testnet_verified` |
+| `bingx` | crypto | `tradable` | 是 | 是 | 是 | `not_verified` |
+| `bitget` | crypto | `tradable` | 是 | 是 | 是 | `not_verified` |
+| `bybit` | crypto | `tradable` | 是 | 是 | 是 | `not_verified` |
+| `china` | future | `data_only` | 否 | 否 | 否 | `not_applicable` |
+| `coinbase` | crypto | `tradable` | 是 | 是 | 是 | `not_verified` |
+| `cryptocom` | crypto | `tradable` | 是 | 是 | 是 | `not_verified` |
+| `ctrader` | forex, cfd | `tradable` | 是 | 是 | 是 | `not_verified` |
+| `databento` | future | `data_only` | 是 | 否 | 否 | `not_applicable` |
+| `deribit` | crypto | `tradable` | 是 | 是 | 是 | `testnet_verified` |
+| `dydx` | crypto | `tradable` | 是 | 是 | 是 | `partly_verified` |
+| `edgex` | crypto | `tradable` | 是 | 是 | 是 | `not_verified` |
+| `eodhd` | stock, etf, index | `data_only` | 是 | 否 | 否 | `not_applicable` |
+| `extended` | crypto | `tradable` | 是 | 是 | 是 | `not_verified` |
+| `gate` | crypto | `tradable` | 是 | 是 | 是 | `testnet_verified` |
+| `grvt` | crypto | `tradable` | 是 | 是 | 是 | `not_verified` |
+| `htx` | crypto | `tradable` | 是 | 否 | 是 | `not_verified` |
+| `hyperliquid` | crypto | `tradable` | 是 | 是 | 是 | `not_verified` |
+| `ig` | forex, cfd | `tradable` | 是 | 是 | 是 | `not_verified` |
+| `kis` | stock, etf | `tradable` | 是 | 是 | 是 | `not_verified` |
+| `kraken` | crypto | `tradable` | 是 | 是 | 是 | `not_verified` |
+| `kucoin` | crypto | `tradable` | 是 | 否 | 是 | `not_verified` |
+| `lighter` | crypto | `tradable` | 是 | 是 | 是 | `not_verified` |
+| `longbridge` | stock, etf | `tradable` | 是 | 否 | 是 | `not_verified` |
+| `massive` | stock, etf | `data_only` | 是 | 否 | 否 | `not_applicable` |
+| `mexc` | crypto | `tradable` | 是 | 否 | 是 | `not_verified` |
+| `oanda` | forex, cfd | `tradable` | 是 | 是 | 是 | `not_verified` |
+| `okx` | crypto | `tradable` | 是 | 是 | 是 | `testnet_verified` |
+| `pacifica` | crypto | `tradable` | 是 | 是 | 是 | `not_verified` |
+| `paradex` | crypto | `tradable` | 是 | 是 | 是 | `partly_verified` |
+| `saxo` | stock, etf, forex | `tradable` | 是 | 是 | 是 | `testnet_verified` |
+| `tiger` | stock, etf | `tradable` | 是 | 是 | 是 | `not_verified` |
+| `tqsdk` | future | `tradable` | 是 | 是 | 是 | `not_verified` |
+| `tradovate` | future | `tradable` | 是 | 是 | 是 | `not_verified` |
+| `tushare` | stock, etf, index | `data_only` | 是 | 否 | 否 | `not_applicable` |
+| `ustreasury` | bond | `data_only` | 是 | 否 | 否 | `not_applicable` |
+| `webull` | stock, etf | `tradable` | 是 | 是 | 是 | `not_verified` |
+| `zerodha` | stock, etf, future | `tradable` | 是 | 是 | 是 | `not_verified` |
+
+凭据字段、默认市场类型、主机变体、能力接口列表与验证范围说明见 `tool venues --json`，不在此表中。
+
 ## 相关的每市场设置
 
 - `markets.<标签>.rules`：该市场的规则补丁（`class` 与按品种的 `symbols`），见[交易规则](./trading_rules.md)“在配置中覆盖规则”。

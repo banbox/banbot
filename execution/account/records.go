@@ -27,6 +27,7 @@ type (
 	LossStopPolicy         = store.LossStopPolicy
 	LossStopWindow         = store.LossStopWindow
 	LossStopStatus         = store.LossStopStatus
+	EntryGateStatus        = store.EntryGateStatus
 	OrderHalt              = store.OrderHalt
 	StrategyTotals         = store.StrategyTotals
 	FundingSettlement      = store.FundingSettlement
