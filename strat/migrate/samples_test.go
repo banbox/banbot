@@ -121,7 +121,7 @@ func TestMigratedSamplesCompile(t *testing.T) {
 	}
 	for _, dir := range sampleDirs {
 		t.Run(dir, func(t *testing.T) {
-			tmp, err := os.MkdirTemp(".", "_compile_"+dir+"_")
+			tmp, err := os.MkdirTemp("testdata", "_compile_"+dir+"_")
 			if err != nil {
 				t.Fatal(err)
 			}

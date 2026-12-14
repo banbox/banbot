@@ -54,7 +54,7 @@ var (
 // compiler messages per name; a name without messages compiled.
 func compileEach(t *testing.T, srcs map[string][]byte) map[string][]string {
 	t.Helper()
-	tmp, err := os.MkdirTemp(".", "_corpus_")
+	tmp, err := os.MkdirTemp("testdata", "_build_") // under testdata: the repo walkers skip it
 	if err != nil {
 		t.Fatal(err)
 	}
