@@ -86,16 +86,23 @@ func TestMeasuresByReturnsUsesAnnualDays(t *testing.T) {
 	if annual < 238 || annual > 246 {
 		t.Fatalf("annualDays = %v for a 242 day calendar", annual)
 	}
-	s242, so242, err := MeasuresByReturns(flat, annual)
+	m242, err := MeasuresByReturns(flat, annual)
+	s242, so242 := m242.Sharpe, m242.Sortino
 	if err != nil || s242 <= 0 || so242 <= 0 && !math.IsInf(so242, 1) {
 		t.Fatalf("sharpe %v sortino %v err %v", s242, so242, err)
 	}
-	s365, _, _ := MeasuresByReturns(flat, 365)
+	m365, _ := MeasuresByReturns(flat, 365)
+	s365 := m365.Sharpe
 	want := math.Sqrt(float64(FactorPeriods(annual)) / 365)
 	if got := s242 / s365; math.Abs(got-want) > 1e-9 {
 		t.Fatalf("sharpe ratio %v, want sqrt(%d/365) = %v", got, FactorPeriods(annual), want)
 	}
-	if s, so, err := MeasuresByReturns(nil, annual); s != 0 || so != 0 || err != nil {
-		t.Fatalf("empty returns: %v %v %v", s, so, err)
+	if m, err := MeasuresByReturns(nil, annual); m.Sharpe != 0 || m.Sortino != 0 || err != nil ||
+		m.AnnualReturn.Rate != nil || m.AnnualReturn.Reason != AnnualReasonNoObservations {
+		t.Fatalf("empty returns: %+v %v", m, err)
+	}
+	// the annualised return of the same call is on the same convention
+	if a := m242.AnnualReturn; a.Rate == nil || a.AnnualDays != annual || a.Days != len(flat) || a.Method != AnnualReturnMethod {
+		t.Fatalf("annual return of the 242 day run: %+v", a)
 	}
 }

@@ -950,6 +950,7 @@ args=ok,no,no,no
   --json short="" type=bool default="false" hidden=false noopt="true" usage="emit a versioned JSON result on stdout"
   --no-default short="" type=bool default="false" hidden=false noopt="true" usage="ignore config.yml and config.local.yml"
   --no-env-expand short="" type=bool default="false" hidden=false noopt="true" usage="reject ${VAR} references in the configuration (env_expand_disabled) instead of reading the process environment"
+  --type short="" type=stringSlice default="[]" hidden=false noopt="" usage="venue market types every account is checked on, each reported separately: spot, margin, linear, inverse, option (repeatable or comma separated), or all for every type whose account the venue reads (default: the types of the markets the configuration binds to the account)"
 ## banbot tool cmp-orders
 use="cmp-orders" short="compare exchange orders with a backtest" aliases=[cmp_orders] hidden=false runnable=true
 args=ok,no,no,no

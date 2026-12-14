@@ -7,7 +7,7 @@
 | [查询信封](#查询信封) | `--json` | stdout | 信封 `version` 1 |
 | [`validate`、`explain`](#bot-validate-explain-json) | `--json` | stdout（`data`） | 1 |
 | [`tool validate-config`](#bot-tool-validate-config-json) | `--json` | stdout（`data`） | 1 |
-| [`tool check-account`](#bot-tool-check-account-json) | `--json` | stdout（`data`） | 1 |
+| [`tool check-account`](#bot-tool-check-account-json) | `--json` | stdout（`data`） | 2 |
 | [`tool config-upgrade`](#bot-tool-config-upgrade-json) | `--json` | stdout（`data`） | 1 |
 | [`tool migrate-strategy`](#bot-tool-migrate-strategy-json) | `--json` | stdout（`data`） | 1 |
 | [`tool sdk-imports`](#bot-tool-sdk-imports-json) | `--json` | stdout（`data`） | 1 |
@@ -84,26 +84,45 @@
 
 按 `trade` 启动时的账户检查（凭据、交易权限、持仓/保证金模式、余额，复用 `preflight.CheckAccount`），用配置 `env` 对应的凭据（`env: test` 用 `test` 凭据并连接测试网，`env: prod` 用 `prod` 凭据）对配置中的可交易账户做只读体检；`--env prod|test` 显式覆盖。`dry_run` 环境的账户没有凭据，全部以 `dry_run_env` 跳过（需要体检时加 `--env prod|test`）；不下单、不撤单，不打开数据库，不取账户租约，因此可以与同一账户正在运行的机器人并行执行（只创建场所会话，读取市场表、余额与账户权限）。`--account NAME` 只查一个账户（不是可交易账户时为 `invalid_arguments`）。不需要时间范围；配置来源与 `validate-config` 相同（`--config`、`--config-data`、`--no-default`、`--datadir`、`--no-env-expand`）。
 
-退出码与 `validate-config` 一致：`0` 全部通过（被跳过的账户不算失败），`2` 有账户失败（结果仍在 `data` 中）或参数/配置错误（此时是 `error` 信封）。
+每个账户按场所的市场类型逐个体检、逐个报告，每个类型用一个该类型的场所会话（与 `trade` 启动时打开的会话相同）。`--type` 选择市场类型，取值与配置 `markets.<label>.type` 相同：
+
+| `--type` | 体检的市场类型 |
+| --- | --- |
+| 省略 | 配置中绑定该账户的各市场所声明的类型（不是场所适配器的默认类型）；未写 `type` 的市场按场所默认类型体检并以该类型报告 |
+| `spot`、`margin`、`linear`、`inverse`、`option`（可重复或逗号分隔） | 指定的类型，配置未声明的也可以 |
+| `all` | 场所适配器单独读取账户状态的全部市场类型（banexg `Describe(venue).AccountMarkets`，如 binance 为 `spot`、`margin`、`linear`、`inverse`） |
+
+指定的类型既未在配置中声明、场所适配器也不单独读取其账户时，该类型以 `market_type_not_offered` 跳过，不会用别的类型的账户代答。`wallet_amounts` 的余额下限只在配置让该账户恰好交易一个市场类型时、对该类型检查；声明了多个类型时这一金额无法归到某个钱包，不做检查，各类型带一条说明此事的警告。取值非法（或 `all` 与其他值同时出现）为 `invalid_arguments`。
+
+退出码与 `validate-config` 一致：`0` 全部通过（被跳过的账户或类型不算失败），`2` 有任一账户的任一市场类型失败（结果仍在 `data` 中）或参数/配置错误（此时是 `error` 信封）。
 
 ```json
 {"version":1,"data":{
-  "schema_version":1, "env":"prod", "ok":false, "checked":2, "failed":1, "skipped":1,
+  "schema_version":2, "env":"prod", "selection":"all", "ok":false, "checked":1, "failed":1, "skipped":1,
   "accounts":[
-    {"account":"bad","venue":"binance","status":"failed","position_mode":"oneway","margin_mode":"cross","trade_allowed":true,
-     "summary":"bad Trade:Yes …","errors":["Balance fetch failed: [Unauthorized] invalid key ***"],"warnings":[]},
-    {"account":"paper","venue":"binance","status":"skipped","reason":"no_credentials","errors":[],"warnings":[]}
+    {"account":"main","venue":"binance","status":"failed","market_types":[
+      {"market_type":"spot","markets":[],"status":"passed","trade_allowed":true,
+       "summary":"main Trade:Yes …","errors":[],"warnings":[]},
+      {"market_type":"linear","markets":["crypto"],"status":"failed","position_mode":"oneway","margin_mode":"cross","trade_allowed":true,
+       "summary":"main Trade:Yes …","errors":["Balance fetch failed: [Unauthorized] invalid key ***"],"warnings":[]}
+    ]},
+    {"account":"paper","venue":"binance","status":"skipped","reason":"no_credentials","market_types":[]}
   ]}}
 ```
 
 | 字段 | 含义 |
 | --- | --- |
 | `env` | 实际体检的环境：`prod`、`test` 或 `dry_run`（无可检查内容） |
-| `ok` | 没有账户失败时为 `true` |
+| `selection` | 市场类型的选择方式：`declared`（省略 `--type`）、`all` 或 `explicit`（指定了类型） |
+| `ok` | 没有任何账户的任何市场类型失败时为 `true` |
 | `checked`、`failed`、`skipped` | 已检查、失败、跳过的账户数（`checked` 不含跳过的） |
-| `accounts[].status` | `passed`、`failed` 或 `skipped` |
-| `accounts[].reason` | 跳过原因：`no_credentials`（账户在该环境没有凭据，如纸面账户）、`dry_run_env`（环境为 `dry_run`）或 `no_trading_venue`（没有带券商的市场绑定该账户） |
+| `accounts[].status` | 账户汇总：有市场类型失败为 `failed`，否则有通过的为 `passed`，否则 `skipped` |
+| `accounts[].reason` | 整个账户被跳过的原因：`no_credentials`（账户在该环境没有凭据，如纸面账户）、`dry_run_env`（环境为 `dry_run`）或 `no_trading_venue`（没有带券商的市场绑定该账户）；此时 `market_types` 为 `[]` |
 | `accounts[].venue` | 账户的交易场所 |
+| `accounts[].market_types[]` | 每个体检的市场类型一项（恒输出）；以下字段都在其中 |
+| `market_type` | 场所会话的市场类型（`spot`/`margin`/`linear`/`inverse`/`option`） |
+| `markets[]` | 配置中声明该类型的市场标签；仅由 `--type` 选中的类型为 `[]` |
+| `status`、`reason` | 该类型的 `passed`、`failed` 或 `skipped`；跳过原因为 `market_type_not_offered` |
 | `position_mode`、`account_mode`、`margin_mode` | 场所报告的模式（`oneway`/`hedge`；`margin_mode` 为 `cross`/`isolated`/`mixed`）；场所未报告则省略 |
 | `trade_allowed`、`withdraw_allowed`、`ip_any` | 场所报告的权限；未报告则省略（未知不是 false） |
 | `summary` | 与启动日志相同的一行摘要 |
@@ -148,7 +167,7 @@
     "review":[{"rule":"on-strat-exit","line":12,"reason":"OnShutDown runs once per job instead of once per strategy: check the body is idempotent"}]}]}}
 ```
 
-`files` 只列出有改动或有 `skipped`/`review` 的文件，`path` 相对于目录。无法解析或写入的文件列入 `failed[]`（`path`、`error`）并跳过，此时退出码为 `1`，结果仍在 `data` 中；没有失败时 `failed` 为空数组。`skipped[]` 是工具无法改写的位置（表中 `manual:` 行及非字面量形态），`line` 指迁移后文件的行号。输出只含路径、规则 id、行号和固定原因，不含源码文本。
+`files` 只列出有改动或有 `skipped`/`review` 的文件，`path` 相对于目录。无法解析或写入的文件列入 `failed[]`（`path`、`error`）并跳过，此时退出码为 `1`，结果仍在 `data` 中；没有失败时 `failed` 为空数组。`skipped[]` 是工具无法改写的位置（表中 `manual:` 行及非字面量形态），以及以规则 `outside-stable-set` 报告的、迁移后文件里每一处稳定 import 集合之外的 `pkg.Name`（原因写明限定名与 import 路径，常见名字给出替代；每次运行都报告，无需改写的文件也一样）；`line` 指迁移后文件的行号。输出只含路径、规则 id、行号和固定原因，不含源码文本。
 
 ## `bot tool sdk-imports --json`
 
@@ -161,7 +180,7 @@
   {"import_path":"github.com/banbox/banta","mode":"module"}]}}
 ```
 
-`mode` 为 `package`（整个导出面，列在 `symbols`）、`symbols`（只有 `names` 及所列类型的方法；数据模型包 `orm`、`orm/ormo`、`orm/fin`、`orm/catalog`，以及按符号限定的 `strat`（整包去掉引擎侧导出）、`banexg`、`banexg/errs`、`banexg/log`、`go.uber.org/zap` 同属此类，其他模块的包 `import_path` 为完整路径）或 `module`（由 `go.mod` 固定的其他模块）。`kind` 为 `func`、`type`、`const`、`var` 或 `method`（`Type.Method`）。包按 `import_path` 排序，符号按 kind 和名称排序。不带 `--json` 时每个包打印一行。
+`mode` 为 `package`（整个导出面，列在 `symbols`）、`symbols`（只有 `names` 及所列类型的方法；数据模型包 `orm`、`orm/ormo`、`orm/fin`、`orm/catalog`，以及按符号限定的 `strat`（整包去掉引擎侧导出）、`banexg`、`banexg/errs`、`banexg/log`、`go.uber.org/zap` 与 `gonum.org/v1/gonum/optimize`（不含持有标准输出写句柄的 `Printer`/`NewPrinter`）同属此类，其他模块的包 `import_path` 为完整路径）或 `module`（由 `go.mod` 固定的其他模块）。`kind` 为 `func`、`type`、`const`、`var` 或 `method`（`Type.Method`）。包按 `import_path` 排序，符号按 kind 和名称排序。不带 `--json` 时每个包打印一行。
 
 ## `bot tool db-migrate --json`
 
@@ -325,12 +344,27 @@
 | 0 | 成功 | |
 | 1 | 内部或未分类失败 | `internal_error`、`command_failed`、`out_of_resource`、`cache_error`、`codec_error` |
 | 2 | 命令行无效，或 `--json` 查询失败 | `invalid_arguments`、`query_failed` 及各命令自己的查询码 |
-| 3 | 配置或输入值无效 | `bad_config`、`invalid_path`、`invalid_timeframe`、`invalid_symbol`、`invalid_bars`、`invalid_addr`、`invalid_cost` |
-| 4 | 数据库失败 | `db_backend`、`db_not_found`、`db_conflict`、`db_not_visible`、`db_schema`、`db_read_only`、`db_migration_required`、`db_conn_failed`、`db_read_failed`、`db_exec_failed`、`db_unique_violation` |
-| 5 | 网络或交易所远端失败 | `net_error`、`net_timeout`、`remote_error` |
+| 3 | 配置或输入值无效 | `bad_config`、`invalid_path`、`invalid_timeframe`、`invalid_symbol`、`invalid_bars`、`invalid_addr`、`invalid_cost`、`invalid_param`、`invalid_data`、`not_supported`、`data_not_found` |
+| 4 | 数据库失败，或运行所需的库内数据缺失 | `db_backend`、`db_not_found`、`db_conflict`、`db_not_visible`、`db_schema`、`db_read_only`、`db_migration_required`、`db_conn_failed`、`db_read_failed`、`db_exec_failed`、`db_unique_violation`、`facts_missing` |
+| 5 | 网络或交易所远端失败 | `net_error`、`net_timeout`、`remote_error`、`rate_limited` |
 | 6 | 文件系统失败 | `io_read_failed`、`io_write_failed`、`eof` |
 | 7 | 已取消或超时 | `canceled`、`timeout`、`db_canceled` |
 | 8 | 凭据被拒绝 | `auth_failed` |
-| 9 | 交易或风控条件 | `liquidation`、`low_funds`、`low_amount`、`exchange_not_ready` |
+| 9 | 交易或风控条件 | `liquidation`、`low_funds`、`low_amount`、`exchange_not_ready`、`order_rejected` |
 
 数据库码先按 `orm.DBError` 的 kind 判定（`db_migration_required` 也用于库里完全没有 banbot schema 且 `database.auto_create` 关闭（需要 `tool db-migrate --apply` 或开启 `auto_create`）；`db_not_visible` 指 QuestDB 写入后在截止前读不到：写入仍可能落地，不要据此做破坏性重试），再按失败的数值错误码判定。`command_failed` 保留命令自己选择的退出码。
+
+数值错误码包括 banbot 自己的和交易所适配层（banexg）的，每一个都对应上表的一个码：
+
+| 错误码 | 何时出现 |
+| --- | --- |
+| `facts_missing` | 库内品种主表缺少运行需要的事实（行仍为 `facts_pending`），消息逐项列出缺口；补齐主表或提供 `market_snapshot` 后重试 |
+| `invalid_param` | 参数缺失或取值无效（含只读查询的游标、范围等参数） |
+| `invalid_data` | 输入数据内容无效 |
+| `not_supported` | 请求的功能、市场类型或沙盒环境不被支持 |
+| `data_not_found` | 请求的数据不存在 |
+| `rate_limited` | 交易所限频或临时封禁 |
+| `order_rejected` | 交易所拒绝订单操作（找不到订单、风控限额、只减仓、精度、杠杆等） |
+| `invalid_path` | 路径无效，或路径越出数据目录 |
+
+以运行期错误码（`internal_error`）包裹的取消会报 `canceled`。运行计划规则的拒绝（如实盘不支持的 `env`）报 `bad_config`，`detail` 为规则名（如 `live_env`）。

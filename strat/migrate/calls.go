@@ -215,7 +215,7 @@ func (p *pass) sideArg(x *ast.CallExpr, sel *ast.SelectorExpr) {
 }
 
 func (p *pass) sideLiteral(e ast.Expr) (string, bool) {
-	switch x := e.(type) {
+	switch x := unconvert(e).(type) {
 	case *ast.BasicLit:
 		switch x.Value {
 		case "1":
@@ -432,4 +432,22 @@ func isLen(n ast.Node) bool {
 	}
 	id, ok := call.Fun.(*ast.Ident)
 	return ok && id.Name == "len"
+}
+
+// unconvert strips parentheses and the numeric conversions old code wrapped a direction constant in
+// (`float64(core.OdDirtShort)`): the constant decides the side, not its numeric type.
+func unconvert(e ast.Expr) ast.Expr {
+	for {
+		switch x := e.(type) {
+		case *ast.ParenExpr:
+			e = x.X
+			continue
+		case *ast.CallExpr:
+			if fn, ok := x.Fun.(*ast.Ident); ok && len(x.Args) == 1 && (fn.Name == "float64" || fn.Name == "int") {
+				e = x.Args[0]
+				continue
+			}
+		}
+		return e
+	}
 }

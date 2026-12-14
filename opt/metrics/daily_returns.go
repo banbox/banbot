@@ -11,7 +11,7 @@ import (
 // AnnualFactor counts: with a session calendar among cals only the UTC dates that are a trading day of at least
 // one calendar (a weekend or holiday repeats the previous close and is no observation), otherwise every UTC day.
 // The starting equity (the first row) is the baseline and has no return. A previous close <= 0 gives 0. The list
-// is never nil. Annualise its Sharpe / Sortino with the report's annualDays (MeasuresByReturns).
+// is never nil. Annualise it with the report's annualDays (MeasuresByReturns).
 func (u *DailyUlcer) ObservationReturns(cals []*calendar.Calendar) [][2]float64 {
 	out := [][2]float64{}
 	filter := HasCalendarDays(cals)
@@ -37,17 +37,26 @@ func utcDate(ms int64) int32 {
 	return int32(t.Year()*10000 + int(t.Month())*100 + t.Day())
 }
 
-// MeasuresByReturns annualises the Sharpe / Sortino of daily returns with annualDays observations per year, the
-// annualDays of the report (AnnualFactor of the calendars of the traded markets: 365 for 24x7 markets, about 242
-// for A-shares). Use it for a portfolio that is composed from several reports: take the annualDays of the
-// composite's own calendars, not 365. The risk-free rate is 0.
-func MeasuresByReturns(returns []float64, annualDays float64) (sharpe, sortino float64, err error) {
+// ReturnMeasures are the annualised measures of a series of observation-day returns, all on one convention:
+// annualDays observation days per year.
+type ReturnMeasures struct {
+	Sharpe, Sortino float64
+	AnnualReturn    AnnualReturn
+}
+
+// MeasuresByReturns annualises daily returns with annualDays observations per year, the annualDays of the report
+// (AnnualFactor of the calendars of the traded markets: 365 for 24x7 markets, about 242 for A-shares): Sharpe /
+// Sortino with a risk-free rate of 0, and the annualised return by AnnualReturnOf. Use it for a portfolio that is
+// composed from several reports: take the annualDays of the composite's own calendars, not 365.
+func MeasuresByReturns(returns []float64, annualDays float64) (ReturnMeasures, error) {
+	out := ReturnMeasures{AnnualReturn: AnnualReturnOf(returns, annualDays)}
 	if len(returns) == 0 {
-		return 0, 0, nil
+		return out, nil
 	}
-	s, so, e := CalcMeasures(returns, FactorPeriods(annualDays), 0)
+	sharpe, sortino, e := CalcMeasures(returns, FactorPeriods(annualDays), 0)
 	if e != nil {
-		return 0, 0, e
+		return out, e
 	}
-	return s, so, nil
+	out.Sharpe, out.Sortino = sharpe, sortino
+	return out, nil
 }

@@ -104,12 +104,58 @@
       "import_path": "github.com/banbox/banbot/core",
       "mode": "symbols",
       "names": [
+        "AmtDust",
+        "IsLimitOrder",
+        "OdDirtBoth",
+        "OdDirtLong",
+        "OdDirtShort",
+        "OrderTypeEmpty",
+        "OrderTypeLimit",
+        "OrderTypeLimitMaker",
+        "OrderTypeMarket",
         "PNorm",
         "PNormF",
         "PUniform",
-        "Param"
+        "Param",
+        "SplitSymbol"
       ],
       "symbols": [
+        {
+          "kind": "const",
+          "name": "AmtDust"
+        },
+        {
+          "kind": "const",
+          "name": "OdDirtBoth"
+        },
+        {
+          "kind": "const",
+          "name": "OdDirtLong"
+        },
+        {
+          "kind": "const",
+          "name": "OdDirtShort"
+        },
+        {
+          "kind": "const",
+          "name": "OrderTypeEmpty"
+        },
+        {
+          "kind": "const",
+          "name": "OrderTypeLimit"
+        },
+        {
+          "kind": "const",
+          "name": "OrderTypeLimitMaker"
+        },
+        {
+          "kind": "const",
+          "name": "OrderTypeMarket"
+        },
+        {
+          "kind": "func",
+          "name": "IsLimitOrder"
+        },
         {
           "kind": "func",
           "name": "PNorm"
@@ -121,6 +167,10 @@
         {
           "kind": "func",
           "name": "PUniform"
+        },
+        {
+          "kind": "func",
+          "name": "SplitSymbol"
         },
         {
           "kind": "method",
@@ -7402,7 +7452,707 @@
     },
     {
       "import_path": "gonum.org/v1/gonum/optimize",
-      "mode": "module"
+      "mode": "symbols",
+      "names": [
+        "ArmijoConditionMet",
+        "Available",
+        "BFGS",
+        "Backtracking",
+        "Bisection",
+        "CG",
+        "CGVariant",
+        "CmaEsChol",
+        "ConstantStepSize",
+        "Converger",
+        "DaiYuan",
+        "ErrFunc",
+        "ErrGrad",
+        "ErrLinesearcherBound",
+        "ErrLinesearcherFailure",
+        "ErrMissingGrad",
+        "ErrMissingHess",
+        "ErrNoProgress",
+        "ErrNonDescentDirection",
+        "ErrZeroDimensional",
+        "Failure",
+        "FirstOrderStepSize",
+        "FletcherReeves",
+        "FuncEvaluation",
+        "FunctionConverge",
+        "FunctionConvergence",
+        "FunctionEvaluationLimit",
+        "FunctionNegativeInfinity",
+        "FunctionThreshold",
+        "GradEvaluation",
+        "GradientDescent",
+        "GradientEvaluationLimit",
+        "GradientThreshold",
+        "GuessAndCheck",
+        "HagerZhang",
+        "HessEvaluation",
+        "HessianEvaluationLimit",
+        "HestenesStiefel",
+        "InitIteration",
+        "IterationLimit",
+        "LBFGS",
+        "LinesearchMethod",
+        "Linesearcher",
+        "ListSearch",
+        "Location",
+        "MajorIteration",
+        "Method",
+        "MethodConverge",
+        "MethodDone",
+        "Minimize",
+        "MoreThuente",
+        "NelderMead",
+        "NeverTerminate",
+        "NewStatus",
+        "Newton",
+        "NextDirectioner",
+        "NoOperation",
+        "NotTerminated",
+        "Operation",
+        "PolakRibierePolyak",
+        "PostIteration",
+        "Problem",
+        "QuadraticStepSize",
+        "Recorder",
+        "Result",
+        "RuntimeLimit",
+        "Settings",
+        "Stats",
+        "Status",
+        "Statuser",
+        "StepConvergence",
+        "StepSizer",
+        "StrongWolfeConditionsMet",
+        "Success",
+        "Task",
+        "WeakWolfeConditionsMet"
+      ],
+      "symbols": [
+        {
+          "kind": "const",
+          "name": "Failure"
+        },
+        {
+          "kind": "const",
+          "name": "FuncEvaluation"
+        },
+        {
+          "kind": "const",
+          "name": "FunctionConvergence"
+        },
+        {
+          "kind": "const",
+          "name": "FunctionEvaluationLimit"
+        },
+        {
+          "kind": "const",
+          "name": "FunctionNegativeInfinity"
+        },
+        {
+          "kind": "const",
+          "name": "FunctionThreshold"
+        },
+        {
+          "kind": "const",
+          "name": "GradEvaluation"
+        },
+        {
+          "kind": "const",
+          "name": "GradientEvaluationLimit"
+        },
+        {
+          "kind": "const",
+          "name": "GradientThreshold"
+        },
+        {
+          "kind": "const",
+          "name": "HessEvaluation"
+        },
+        {
+          "kind": "const",
+          "name": "HessianEvaluationLimit"
+        },
+        {
+          "kind": "const",
+          "name": "InitIteration"
+        },
+        {
+          "kind": "const",
+          "name": "IterationLimit"
+        },
+        {
+          "kind": "const",
+          "name": "MajorIteration"
+        },
+        {
+          "kind": "const",
+          "name": "MethodConverge"
+        },
+        {
+          "kind": "const",
+          "name": "MethodDone"
+        },
+        {
+          "kind": "const",
+          "name": "NoOperation"
+        },
+        {
+          "kind": "const",
+          "name": "NotTerminated"
+        },
+        {
+          "kind": "const",
+          "name": "PostIteration"
+        },
+        {
+          "kind": "const",
+          "name": "RuntimeLimit"
+        },
+        {
+          "kind": "const",
+          "name": "StepConvergence"
+        },
+        {
+          "kind": "const",
+          "name": "Success"
+        },
+        {
+          "kind": "func",
+          "name": "ArmijoConditionMet"
+        },
+        {
+          "kind": "func",
+          "name": "Minimize"
+        },
+        {
+          "kind": "func",
+          "name": "NewStatus"
+        },
+        {
+          "kind": "func",
+          "name": "StrongWolfeConditionsMet"
+        },
+        {
+          "kind": "func",
+          "name": "WeakWolfeConditionsMet"
+        },
+        {
+          "kind": "method",
+          "name": "BFGS.Init"
+        },
+        {
+          "kind": "method",
+          "name": "BFGS.InitDirection"
+        },
+        {
+          "kind": "method",
+          "name": "BFGS.NextDirection"
+        },
+        {
+          "kind": "method",
+          "name": "BFGS.Run"
+        },
+        {
+          "kind": "method",
+          "name": "BFGS.Status"
+        },
+        {
+          "kind": "method",
+          "name": "BFGS.Uses"
+        },
+        {
+          "kind": "method",
+          "name": "Backtracking.Init"
+        },
+        {
+          "kind": "method",
+          "name": "Backtracking.Iterate"
+        },
+        {
+          "kind": "method",
+          "name": "Bisection.Init"
+        },
+        {
+          "kind": "method",
+          "name": "Bisection.Iterate"
+        },
+        {
+          "kind": "method",
+          "name": "CG.Init"
+        },
+        {
+          "kind": "method",
+          "name": "CG.InitDirection"
+        },
+        {
+          "kind": "method",
+          "name": "CG.NextDirection"
+        },
+        {
+          "kind": "method",
+          "name": "CG.Run"
+        },
+        {
+          "kind": "method",
+          "name": "CG.Status"
+        },
+        {
+          "kind": "method",
+          "name": "CG.Uses"
+        },
+        {
+          "kind": "method",
+          "name": "CmaEsChol.Init"
+        },
+        {
+          "kind": "method",
+          "name": "CmaEsChol.Run"
+        },
+        {
+          "kind": "method",
+          "name": "CmaEsChol.Status"
+        },
+        {
+          "kind": "method",
+          "name": "CmaEsChol.Uses"
+        },
+        {
+          "kind": "method",
+          "name": "ConstantStepSize.Init"
+        },
+        {
+          "kind": "method",
+          "name": "ConstantStepSize.StepSize"
+        },
+        {
+          "kind": "method",
+          "name": "DaiYuan.Beta"
+        },
+        {
+          "kind": "method",
+          "name": "DaiYuan.Init"
+        },
+        {
+          "kind": "method",
+          "name": "ErrFunc.Error"
+        },
+        {
+          "kind": "method",
+          "name": "ErrGrad.Error"
+        },
+        {
+          "kind": "method",
+          "name": "FirstOrderStepSize.Init"
+        },
+        {
+          "kind": "method",
+          "name": "FirstOrderStepSize.StepSize"
+        },
+        {
+          "kind": "method",
+          "name": "FletcherReeves.Beta"
+        },
+        {
+          "kind": "method",
+          "name": "FletcherReeves.Init"
+        },
+        {
+          "kind": "method",
+          "name": "FunctionConverge.Converged"
+        },
+        {
+          "kind": "method",
+          "name": "FunctionConverge.Init"
+        },
+        {
+          "kind": "method",
+          "name": "GradientDescent.Init"
+        },
+        {
+          "kind": "method",
+          "name": "GradientDescent.InitDirection"
+        },
+        {
+          "kind": "method",
+          "name": "GradientDescent.NextDirection"
+        },
+        {
+          "kind": "method",
+          "name": "GradientDescent.Run"
+        },
+        {
+          "kind": "method",
+          "name": "GradientDescent.Status"
+        },
+        {
+          "kind": "method",
+          "name": "GradientDescent.Uses"
+        },
+        {
+          "kind": "method",
+          "name": "GuessAndCheck.Init"
+        },
+        {
+          "kind": "method",
+          "name": "GuessAndCheck.Run"
+        },
+        {
+          "kind": "method",
+          "name": "GuessAndCheck.Uses"
+        },
+        {
+          "kind": "method",
+          "name": "HagerZhang.Beta"
+        },
+        {
+          "kind": "method",
+          "name": "HagerZhang.Init"
+        },
+        {
+          "kind": "method",
+          "name": "HestenesStiefel.Beta"
+        },
+        {
+          "kind": "method",
+          "name": "HestenesStiefel.Init"
+        },
+        {
+          "kind": "method",
+          "name": "LBFGS.Init"
+        },
+        {
+          "kind": "method",
+          "name": "LBFGS.InitDirection"
+        },
+        {
+          "kind": "method",
+          "name": "LBFGS.NextDirection"
+        },
+        {
+          "kind": "method",
+          "name": "LBFGS.Run"
+        },
+        {
+          "kind": "method",
+          "name": "LBFGS.Status"
+        },
+        {
+          "kind": "method",
+          "name": "LBFGS.Uses"
+        },
+        {
+          "kind": "method",
+          "name": "LinesearchMethod.Init"
+        },
+        {
+          "kind": "method",
+          "name": "LinesearchMethod.Iterate"
+        },
+        {
+          "kind": "method",
+          "name": "ListSearch.Init"
+        },
+        {
+          "kind": "method",
+          "name": "ListSearch.Run"
+        },
+        {
+          "kind": "method",
+          "name": "ListSearch.Status"
+        },
+        {
+          "kind": "method",
+          "name": "ListSearch.Uses"
+        },
+        {
+          "kind": "method",
+          "name": "MoreThuente.Init"
+        },
+        {
+          "kind": "method",
+          "name": "MoreThuente.Iterate"
+        },
+        {
+          "kind": "method",
+          "name": "NelderMead.Init"
+        },
+        {
+          "kind": "method",
+          "name": "NelderMead.Run"
+        },
+        {
+          "kind": "method",
+          "name": "NelderMead.Status"
+        },
+        {
+          "kind": "method",
+          "name": "NelderMead.Uses"
+        },
+        {
+          "kind": "method",
+          "name": "NeverTerminate.Converged"
+        },
+        {
+          "kind": "method",
+          "name": "NeverTerminate.Init"
+        },
+        {
+          "kind": "method",
+          "name": "Newton.Init"
+        },
+        {
+          "kind": "method",
+          "name": "Newton.InitDirection"
+        },
+        {
+          "kind": "method",
+          "name": "Newton.NextDirection"
+        },
+        {
+          "kind": "method",
+          "name": "Newton.Run"
+        },
+        {
+          "kind": "method",
+          "name": "Newton.Status"
+        },
+        {
+          "kind": "method",
+          "name": "Newton.Uses"
+        },
+        {
+          "kind": "method",
+          "name": "Operation.String"
+        },
+        {
+          "kind": "method",
+          "name": "PolakRibierePolyak.Beta"
+        },
+        {
+          "kind": "method",
+          "name": "PolakRibierePolyak.Init"
+        },
+        {
+          "kind": "method",
+          "name": "QuadraticStepSize.Init"
+        },
+        {
+          "kind": "method",
+          "name": "QuadraticStepSize.StepSize"
+        },
+        {
+          "kind": "method",
+          "name": "Status.Early"
+        },
+        {
+          "kind": "method",
+          "name": "Status.Err"
+        },
+        {
+          "kind": "method",
+          "name": "Status.String"
+        },
+        {
+          "kind": "type",
+          "name": "Available"
+        },
+        {
+          "kind": "type",
+          "name": "BFGS"
+        },
+        {
+          "kind": "type",
+          "name": "Backtracking"
+        },
+        {
+          "kind": "type",
+          "name": "Bisection"
+        },
+        {
+          "kind": "type",
+          "name": "CG"
+        },
+        {
+          "kind": "type",
+          "name": "CGVariant"
+        },
+        {
+          "kind": "type",
+          "name": "CmaEsChol"
+        },
+        {
+          "kind": "type",
+          "name": "ConstantStepSize"
+        },
+        {
+          "kind": "type",
+          "name": "Converger"
+        },
+        {
+          "kind": "type",
+          "name": "DaiYuan"
+        },
+        {
+          "kind": "type",
+          "name": "ErrFunc"
+        },
+        {
+          "kind": "type",
+          "name": "ErrGrad"
+        },
+        {
+          "kind": "type",
+          "name": "FirstOrderStepSize"
+        },
+        {
+          "kind": "type",
+          "name": "FletcherReeves"
+        },
+        {
+          "kind": "type",
+          "name": "FunctionConverge"
+        },
+        {
+          "kind": "type",
+          "name": "GradientDescent"
+        },
+        {
+          "kind": "type",
+          "name": "GuessAndCheck"
+        },
+        {
+          "kind": "type",
+          "name": "HagerZhang"
+        },
+        {
+          "kind": "type",
+          "name": "HestenesStiefel"
+        },
+        {
+          "kind": "type",
+          "name": "LBFGS"
+        },
+        {
+          "kind": "type",
+          "name": "LinesearchMethod"
+        },
+        {
+          "kind": "type",
+          "name": "Linesearcher"
+        },
+        {
+          "kind": "type",
+          "name": "ListSearch"
+        },
+        {
+          "kind": "type",
+          "name": "Location"
+        },
+        {
+          "kind": "type",
+          "name": "Method"
+        },
+        {
+          "kind": "type",
+          "name": "MoreThuente"
+        },
+        {
+          "kind": "type",
+          "name": "NelderMead"
+        },
+        {
+          "kind": "type",
+          "name": "NeverTerminate"
+        },
+        {
+          "kind": "type",
+          "name": "Newton"
+        },
+        {
+          "kind": "type",
+          "name": "NextDirectioner"
+        },
+        {
+          "kind": "type",
+          "name": "Operation"
+        },
+        {
+          "kind": "type",
+          "name": "PolakRibierePolyak"
+        },
+        {
+          "kind": "type",
+          "name": "Problem"
+        },
+        {
+          "kind": "type",
+          "name": "QuadraticStepSize"
+        },
+        {
+          "kind": "type",
+          "name": "Recorder"
+        },
+        {
+          "kind": "type",
+          "name": "Result"
+        },
+        {
+          "kind": "type",
+          "name": "Settings"
+        },
+        {
+          "kind": "type",
+          "name": "Stats"
+        },
+        {
+          "kind": "type",
+          "name": "Status"
+        },
+        {
+          "kind": "type",
+          "name": "Statuser"
+        },
+        {
+          "kind": "type",
+          "name": "StepSizer"
+        },
+        {
+          "kind": "type",
+          "name": "Task"
+        },
+        {
+          "kind": "var",
+          "name": "ErrLinesearcherBound"
+        },
+        {
+          "kind": "var",
+          "name": "ErrLinesearcherFailure"
+        },
+        {
+          "kind": "var",
+          "name": "ErrMissingGrad"
+        },
+        {
+          "kind": "var",
+          "name": "ErrMissingHess"
+        },
+        {
+          "kind": "var",
+          "name": "ErrNoProgress"
+        },
+        {
+          "kind": "var",
+          "name": "ErrNonDescentDirection"
+        },
+        {
+          "kind": "var",
+          "name": "ErrZeroDimensional"
+        }
+      ]
     },
     {
       "import_path": "gonum.org/v1/gonum/stat",

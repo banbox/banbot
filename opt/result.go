@@ -454,6 +454,10 @@ func (r *BTResult) normalizeDetailShape() {
 		r.RejectCounts = map[string]int{}
 	}
 	r.DetailExtras.normalize()
+	if r.AnnualReturnMethod == "" {
+		// never collected, or read from a file written before the field existed: derive it from what is there
+		r.setAnnualReturn(r.AnnualDays)
+	}
 }
 
 func ParseBtResult(path string) (*BTResult, *errs.Error) {

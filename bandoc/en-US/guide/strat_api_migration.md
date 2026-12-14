@@ -162,7 +162,7 @@ Option exclusion rules are unchanged: at most one of `Amount/Cost/Notional/Risk`
 | Old | New |
 | --- | --- |
 | `s.Orders().List(d)` / `Count(d)` / `AvgPrice(d, tag)` / `SetStopLoss(d, args)` / `SetTakeProfit(d, args)` / `s.Position(d, tag)` with `d` = `1` or `core.OdDirtLong` | the same call with `strat.Long` |
-| the same calls with `d` = `-1` or `core.OdDirtShort` | the same call with `strat.Short` |
+| the same calls with `d` = `-1` or `core.OdDirtShort` (also inside a numeric conversion: `float64(core.OdDirtShort)`) | the same call with `strat.Short` |
 | the same calls with `d` = `0` or `core.OdDirtBoth` | the same call with `strat.Both` |
 | the same calls with a `float64` variable `d` | manual: convert at the call site with `strat.Side(d)` after checking it is `-1`, `0` or `1` |
 
@@ -178,16 +178,18 @@ Package-level identifiers that moved or disappeared while the SDK was split. `to
 | `btime.UTC0Minutes`, `AsiaOpenMinutes`, `AsiaCloseMinutes`, `LondonOpenMinutes`, `LondonCashOpenMinutes`, `LondonCloseMinutes`, `NYKillzoneOpenMinutes`, `NewYorkOpenMinutes`, `USCashCloseMinutes`, `NewYorkCloseMinutes`, `CMEOpenMinutes`, `CMECloseMinutes` | the value in minutes from 00:00 UTC with the old name as a comment: `0`, `0`, `480`, `420`, `480`, `960`, `720`, `810`, `1200`, `1260`, `1380`, `1320` (the session windows are data now: `calendar.NamedSession("NewYork")` returns `StartMin` / `EndMin`) |
 | `btime.MinutesOfDayUTC(ms)` | `calendar.MinutesIntoSession(ms, 0)` |
 | `btime.SessionNewYork`, `SessionLondon`, `SessionAsia`, `SessionUSCash`, `SessionCME`, `SessionUTC0`, `KillzoneAsia`, `KillzoneLondon`, `KillzoneNewYork`, `KillzoneLondonExit` | manual: `calendar.NamedSession("NewYork")` returns `(window, ok)`, or call `calendar.InUTCWindow(ms, startMin, endMin)` with the anchor minutes above |
-| `biz.ProcessJobOrders(s)` | `orders.ProcessJobOrders(s)` (`github.com/banbox/banbot/biz/orders`) |
+| `biz.ProcessJobOrders(s)` | `orders.ProcessJobOrders(s)` (`github.com/banbox/banbot/biz/orders`; engine API outside the [stable import set](./strat_custom.md#sdk_imports), so every use is also reported under `outside-stable-set`) |
 | `entry.RunCmd()` (`main.go`) | `cli.RunCmd()` (`github.com/banbox/banbot/cli`) |
-| `utils.<Name>` for a symbol of the dissolved package `utils` that has one new home | `<pkg>.<Name>` in `colls`, `stats`, `corr`, `fsx`, `textx`, `sysx`, `banio`, `cliui`, `mail`, `sched` (under `pkg/` and `notify/`; same name and signature) |
+| `utils.<Name>` for a symbol of the dissolved package `utils` that has one new home | `<pkg>.<Name>` in `colls`, `stats`, `corr`, `fsx`, `textx`, `sysx`, `banio`, `cliui`, `mail`, `sched` (under `pkg/` and `notify/`; same name and signature; these packages are outside the stable import set, so every use is also reported under `outside-stable-set`) |
 | `utils.<Name>` for any other symbol | manual: no one-to-one replacement (`ReadXlsx`, the e-mail and net-lock helpers, `Dec*Ratio*` and others were removed or rewritten) |
 | `exg.<Name>` (the process-wide exchange `exg.Default`) | manual: use `s.Ins` and `s.Facts().Rules()` for market facts (tick, lot, precision); exchange access is not available to strategies |
-| `core.MinStakeAmount` | manual: the global minimum stake is gone; the instrument's rule set decides and a too small order arrives as `EvtOrderRejected` in `OnEvent` |
+| `core.MinStakeAmount` | manual: the global minimum stake is gone; the instrument's rule set decides (`s.Facts().Rules().MinNotional` / `MinQty` / `Lot`) and a too small order arrives as `EvtOrderRejected` in `OnEvent` |
+| `core.OdDirtLong` / `OdDirtShort` / `OdDirtBoth`, `core.OrderTypeEmpty` / `OrderTypeMarket` / `OrderTypeLimit` / `OrderTypeLimitMaker`, `core.IsLimitOrder`, `core.AmtDust`, `core.SplitSymbol` used as plain values | info: unchanged and part of the stable import set (the direction constants equal `strat.Short` / `strat.Both` / `strat.Long`; where a `strat.Side` is expected the rows of 3.6 apply) |
+| any other `pkg.Name` outside the stable import set that is left in the migrated file (`btime.UTCStamp`, `btime.ToDateStr`, `core.DefaultDateFmt`, `core.ApiClient`, `colls.KeysOfMap`, `corr.CalcCorrMat`, banexg `utils.*`, the engine-side names of `strat`, ...) | manual: reported per occurrence with rule `outside-stable-set`, the import path and, for the common names, the replacement (the bar time `s.Env.TimeStop`, `time.UnixMilli(ms).UTC().Format(layout)`, the layout string, `slices.Collect(maps.Keys(m))`, `gonum.org/v1/gonum/stat.CorrelationMatrix`); the file may compile, but a host that limits imports to the stable set rejects it |
 | `core.LiveMode` (inside a function that has the job) | `s.IsLive()` on that job (`s.IsRealLive()` when a real-money account was meant; the migrator reports a review note); elsewhere manual: pass the job or the flag in |
 | `core.ExgName` / `core.Market` / `core.IsContract` / `core.ContractType` | manual: `s.Ins` (`Asset`, `Kind`) and `s.Facts().Rules()` |
 | `biz.GetWallets(account)` | manual: `s.Wallet()` (`Equity`, `Available`, `Drawdown`, `MarginMode`) |
-| `orm.GetExSymbol` / `orm.GetExSymbolCur` / `orm.GetSymbolByID` / `orm.ExSymbol` | manual: reference another symbol with `s.Feeds().Ref(symbol, tf, warmup)`; otherwise look it up in the runtime catalog (`Catalog.Lookup`, `Catalog.BySID`); the instrument type is `*orm.Instrument` |
+| `orm.GetExSymbol` / `orm.GetExSymbolCur` / `orm.GetSymbolByID` / `orm.ExSymbol` | manual: to subscribe another symbol, replace the lookup and the `strat.DataSub{Ins: x, ...}` literal built from it with `s.Feeds().Ref(symbol, tf, warmup)` in `OnDataSubs`; the job's own instrument is `s.Ins`; the runtime catalog (`Catalog.Lookup`, `Catalog.BySID`) is engine-side and not reachable from the stable set; the instrument type is `*orm.Instrument` |
 | `strat.DataSub{ExSymbol: x}` (also as an element of <code v-pre>[]*strat.DataSub{{ExSymbol: x}}</code>) | `strat.DataSub{Ins: x}` (`x` is a `*orm.Instrument`) |
 | `config.GetStakeAmount` / `config.GetAccLeverage` | manual: size orders with `strat.Cost` / `strat.Notional` / `strat.Risk` and pass `strat.Leverage` to `Enter` |
 | `s.GetStakeAmount()` / `s.Strat.GetStakeAmount(s)` | manual: size orders with `strat.Cost` / `strat.Notional` / `strat.Risk` |

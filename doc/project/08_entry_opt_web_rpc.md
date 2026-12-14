@@ -132,7 +132,7 @@
 | `tool_cut_orders.go`、`tool_build_result.go` | `cutOrdersInRange`；`BuildBtResult`（`tool bt-result`：由 `orders.gob` 与配置重建报告）。 |
 | `sim_bt.go` | `RunSimBT`（`tool sim-bt`）：从报告回放一段时间的回测。日志中的品种按“计价币(n): 代码…”记录，符号按唯一市场的类型重建，配置含多个市场时报 `errs.CodeNotSupport`。 |
 | `search/` | 采样器接口与注册表（`Sampler`：`Ask(n)`/`Tell`，内置 bayes/random/tpe/cmaes/ipop-cmaes/bipop-cmaes/grid）和泛型选择器注册表 `Pickers[T]`。 |
-| `metrics/` | 纯指标（`internal/archtest` 的 L2 包，不依赖 biz/runtime）：`AnnualFactor(endMS, cals...)`（唯一的年化因子入口，包装 `calendar.DaysPerYear`）、`FactorPeriods`、`HasCalendarDays`、`CalcMeasures`/`CalcMeasuresByReal`/`MeasuresByCurve`/`MeasuresByReturns`（Sharpe/Sortino，复用 `stats`）、`CalcBtScore`、`SampleOdNums`、`TopDrawdowns`，以及 `DailyUlcer`（UTC 日收盘记录、交易日历观察日重建、爆仓钳零、`Summary` 产出 Ulcer/UPI 与 `dailyEquity` 行、`ObservationReturns`；`BTResult` 内嵌它，`ReplayEquity` 直接使用）。 |
+| `metrics/` | 纯指标（`internal/archtest` 的 L2 包，不依赖 biz/runtime）：`AnnualFactor(endMS, cals...)`（唯一的年化因子入口，包装 `calendar.DaysPerYear`）、`FactorPeriods`、`HasCalendarDays`、`CalcMeasures`/`CalcMeasuresByReal`/`MeasuresByCurve`（Sharpe/Sortino，复用 `stats`）、`MeasuresByReturns`（返回 `ReturnMeasures{Sharpe, Sortino, AnnualReturn}`）、`AnnualReturnOf`（`annual_return.go`：年化收益的唯一定义）、`CalcBtScore`、`SampleOdNums`、`TopDrawdowns`，以及 `DailyUlcer`（UTC 日收盘记录、交易日历观察日重建、爆仓钳零、`Summary` 产出 Ulcer/UPI 与 `dailyEquity` 行、`ObservationReturns`；`BTResult` 内嵌它，`ReplayEquity` 直接使用）。 |
 | `report/` | 输出写入器（L2 包；字节级稳定，`TestReportOutputsAreByteStable` 对照 `opt/testdata/golden`）：`Chart`/`ChartDs`/`DumpChart`（内嵌 `lines.html`）、`Card`（`card.json`，`schema_version` = `CardSchemaVersion`，旧文件缺该字段视为 0）、`RowItem`/`RowPart` 与文本表 `RenderTable`/`PrintGroups`、`Summary.Table`（指标表）、`DrawdownTable`、`Compose`、`WriteOrdersCSV`（`orders.csv`）、`WriteDetail`（`detail.json`）。 |
 | `tools/` | 与回测内部无关的工具（L2 包）：`MergeAssetsHtml`（`tool merge-assets`，合并 `assets.html` 曲线）；`ZipBacktestResult`（超过 `maxFileSize` 的文件一律略过）与 `ZipBacktestResultStrict`（供回传站点：`detail.json` 必须在场，不受 `maxFileSize` 约束而受 `maxDetailSize` 约束，缺失/超限/读写失败返回错误且不清理目录；`TestZipBacktestResultStrictKeepsLargeDetail`）。 |
 | `repro/` | 按需读取已完成的回测产物，生成带版本的确定性投影并定位首个差异，见「确定性结果比对」。 |
@@ -439,7 +439,7 @@ banbot tool compare-backtests /path/to/left-run /path/to/right-run
 | 命令（加 `--json`） | `data` 与行为 |
 | --- | --- |
 | `tool validate-config --config FILE [--config-data YAML] [--for backtest\|live\|config] [--no-env-expand] [--user-level] [--skip-strategy-names]` | `{schema_version, ok, engines, strategy_count, problems:[{code, field, message, severity}]}`。有错误级问题时 `ok:false`、退出码 2，结果仍在 `data`。各 `--for` 的检查范围见下「`validate-config` 的检查层次」。 |
-| `tool check-account [--account NAME] [--env prod\|test] [--no-env-expand]` | `{schema_version, env, ok, checked, failed, skipped, accounts:[…]}`。有账户失败时退出码 2，结果仍在 `data`。见下「`check-account` 的只读账户检查」。 |
+| `tool check-account [--account NAME] [--env prod\|test] [--type TYPE,…\|all] [--no-env-expand]` | `{schema_version, env, selection, ok, checked, failed, skipped, accounts:[{account, venue, status, reason, market_types:[…]}]}`（`schema_version` 2）。任一账户的任一市场类型失败时退出码 2，结果仍在 `data`。见下「`check-account` 的只读账户检查」。 |
 | `tool config-upgrade FILE\|- [--out F]` | 把旧形态（v0.9.x 及更早）的配置 YAML 升级为当前形态：`{schema_version, changed, valid, applied[{rule,from,to}], removed[{key,reason}], review[{key,reason}], yaml}`（`config.UpgradeReport` + `yaml`，`config_upgrade.go`）。`yaml` 原样携带输入中的值（含凭据），报告部分只有键路径与原因。`-` 读 stdin；`--out` 把 YAML 写入文件（0600，不得等于输入文件）。`valid:false` 时退出码 2 且仍返回 `data`。错误码 `config_unreadable`、`config_not_yaml`、`output_failed`。升级器 `config.UpgradeConfig`（`config/upgrade.go`）见 [01](01_foundation.md)，形状由 `testdata/config_upgrade.golden.json` 固定。 |
 | `tool db-migrate [--plan\|--apply]` | `{schema_version, mode("plan"\|"apply"), applied, resulting_version, plan, instruments_completed}`（`db_migrate.go`）。`plan` 为命令开始时的待执行计划：`current_version`/`target_version`/`pending_versions`/`requires_migrate` 与每步的 `version`/`seq`/`kind`/`tables`/`destructive`/`description`/`affected_rows`。默认（`--plan`）以只读存储打开，不执行、不写入。`--apply` 以 `auto_create=true, migrate=true` 执行（含破坏性步骤），随后调用 `catalog.CompleteCarriedCurrencies`：从旧 `exsymbol` 带入的“无事实”品种（`Instrument.Factless()`）按代码补上 base/quote/settle（`symbolCurrencies`，通用符号解析、无场所特例），经 `SaveInstruments` 写新版本（QuestDB 等写入可见，超时即错误且不回退，可重复执行），`instruments_completed` 为写入数；tick/lot/日历等规则字段需场所品种表，留待第一次行情同步，读模型以 `facts_pending` 标明。错误码 `database_unavailable`、`plan_failed`、`read_only`、`migration_failed`、`instrument_completion_failed`（结构已迁移、补全失败，重跑 `--apply`）。迁移机制见 [02「配置项与外部依赖」](02_data_storage.md#配置项与外部依赖)，形状由 `testdata/db_migrate.golden.json` 固定。 |
 
@@ -465,10 +465,11 @@ banbot tool compare-backtests /path/to/left-run /path/to/right-run
 
 - 配置来源同 `validate-config`（`TimeRangeOptional`），载入并规范化配置副本。
 - 环境：默认取配置 `env`，`--env prod|test` 覆盖（`test` 用 `test` 凭据连测试网）。`dry_run` 无凭据：全部账户 `skipped`/`dry_run_env`，不建会话。
-- 会话：`exgmarket.NewMarkets(…, RealAccounts)` 只创建场所会话。不开数据库和执行库，不取账户租约/写者租约，不下单撤单，可与运行中的同账户机器人并行。
-- 每个可交易账户（`NoTrade` 除外）经 `Markets.AccountExchange` 取交易场所：无带券商的绑定市场为 `skipped`/`no_trading_venue`，该环境无凭据为 `skipped`/`no_credentials`；其余先 `LoadMarkets`（公开读取，每个场所一次），再调与实盘启动相同的 `preflight.CheckAccount(exchange, account, wallet_amounts, QuoteCurrencies(), AccountMarginAware)`，不分叉。
-- 每个账户的结果：`account`、`venue`、`status`（`passed`/`failed`/`skipped`）、`reason`、`position_mode`、`account_mode`、`margin_mode`、`trade_allowed`、`withdraw_allowed`、`ip_any`（场所未报告时省略）、`summary`、`errors[]`、`warnings[]`。文本去掉调用栈（`\n  at` 之后），并用 `Spec.SecretValues()`、各账户 `SecretValues()` 与连接串遮蔽清理。
-- 退出：全部通过 0；有账户失败为 `QueryExit{2}`。`--account` 不是可交易账户、`--env` 取值非法为 `invalid_arguments`；配置问题以其类型化规则码、其余以 `check_failed` 返回错误信封（退出码 2）。
+- 市场类型（`AccountsOptions.MarketTypes`，CLI `--type`）：缺省为配置中交易场所等于账户 `venue` 的各市场所声明的 `type`（`selection: declared`）；指定名称（`explicit`，须为 banexg 市场类型，否则 `ErrUnknownMarketType`）；`all` 取场所适配器单独读取账户状态的类型（`exgmarket.AccountMarketTypes` → banexg `bex.Describe(venue).AccountMarkets`；banbot 不维护场所表）。指定的类型未在配置声明且不在该列表内时，该类型 `skipped`/`market_type_not_offered`。
+- 会话：`planAccountChecks` 把配置副本的 `markets` 换成探测市场，每个（场所，类型）一个：有同类型的配置市场则取第一个（会话与实盘启动一致），否则复制该场所第一个市场并改 `type`、清空品种过滤。`exgmarket.NewMarkets(…, RealAccounts, TradeOnly)` 只创建交易场所会话（不开行情场所）。不开数据库和执行库，不取账户租约/写者租约，不下单撤单，可与运行中的同账户机器人并行。
+- 每个可交易账户（`NoTrade` 除外）：无带券商的绑定市场为 `skipped`/`no_trading_venue`，该环境无凭据为 `skipped`/`no_credentials`；其余对每个市场类型的会话先 `LoadMarkets`（公开读取，每个会话一次），再调与实盘启动相同的 `preflight.CheckAccount(exchange, account, wallet_amounts, QuoteCurrencies(), marginAware)`，不分叉。`wallet_amounts` 只在配置给该账户恰好声明一个市场类型时传给该类型（多个声明类型时金额无法归到某个钱包，不检查并各记一条警告）；`marginAware` 为合约或 `margin` 类型。会话报告的市场类型（`Info().MarketType`）相同的探测合并为一项（未写 `type` 的市场与写明场所默认类型的市场是同一个账户）。
+- 每个账户的结果：`account`、`venue`、`status`（有类型失败为 `failed`，否则有通过为 `passed`，否则 `skipped`）、`reason`（整个账户被跳过）、`market_types[]`（恒输出）。每个市场类型一项：`market_type`、`markets[]`（声明该类型的配置市场标签）、`status`、`reason`、`position_mode`、`account_mode`、`margin_mode`、`trade_allowed`、`withdraw_allowed`、`ip_any`（场所未报告时省略）、`summary`、`errors[]`、`warnings[]`。文本去掉调用栈（`\n  at` 之后），并用 `Spec.SecretValues()`、各账户 `SecretValues()` 与连接串遮蔽清理。
+- 退出：全部通过 0；有账户失败为 `QueryExit{2}`。`--account` 不是可交易账户、`--env` 或 `--type` 取值非法为 `invalid_arguments`；配置问题以其类型化规则码、其余以 `check_failed` 返回错误信封（退出码 2）。
 - 契约测试：`entry/preflight/testdata/check_accounts.golden.json`（假场所，断言只发读调用）、`cli/tool/check_account_test.go`。
 
 **品种主表与只读读模型**
@@ -557,23 +558,25 @@ banbot tool compare-backtests /path/to/left-run /path/to/right-run
   2. `UsageError` → `invalid_arguments`（根命令的 flag 错误、`cmdkit.Command` 的 `Validate` 错误）。
   3. `orm.DBError.Kind` → `db_backend`、`db_not_found`、`db_conflict`、`db_not_visible`、`db_schema`、`db_canceled`、`db_read_only`、`db_migration_required`（待执行步骤含破坏性迁移而未显式允许，或 `auto_create` 关闭时库里没有 banbot 结构；处理方式是 `tool db-migrate --apply`，见 [02](02_data_storage.md)）。
   4. 类型化 `config.Issue` → `bad_config`，`detail` 为第一条问题的规则码，`field` 为其字段路径。
-  5. `*errs.Error` 的 `core.Err*` 码（`coreCodes` 表）。
-  6. `context` 取消/超时 → `canceled`/`timeout`。
-  7. cobra 参数错误的文本前缀（`usagePrefixes`）→ `invalid_arguments`。
-  8. 其余 → `internal_error`。
+  5. `*errs.Error` 的数值码：`core.Err*`（`coreCodes` 表，含 `ErrFactsMissing` → `facts_missing`）与 banexg 的 `errs.Code*`（`exgCodes` 表），`cmdkit.CodeOf(code)` 合并查询。映射到 `internal_error` 的码（`ErrRunTime`/`CodeRunTime`）不在此返回，继续向下判定，故以运行期码包裹的取消报 `canceled`。
+  6. 不带数值码的类型化错误（`typedCode`）：`config.RunPlanError` → `bad_config`（`detail` 为规则名）、`qdbx.TimeoutError` → `db_not_visible`、`qdbx.SwapError` → `db_backend`、`orm.SeriesByteLimitError` → `out_of_resource`、`readmodel.ConnectError` → `bad_config`/`db_conn_failed`、`ledger.ErrUnsupported`（含 `UnsupportedError`）→ `not_supported`、`fsroot.ErrEscape` → `invalid_path`、`readmodel.ErrArgument` → `invalid_param`。
+  7. `context` 取消/超时 → `canceled`/`timeout`。
+  8. cobra 参数错误的文本前缀（`usagePrefixes`）→ `invalid_arguments`。
+  9. 其余 → `internal_error`。
+- 完备性守卫（`cli/cmdkit/fatal_audit_test.go`，用 `go/packages` 对整个模块做类型检查，`-short` 下跳过）：`TestEveryErrorCodeConstantHasAFatalCode` 枚举 `core.Err*`、banexg `errs.Code*` 的全部整型常量与 `orm.ErrKind` 的全部取值，任何一个没有稳定码即失败；`TestEveryErrorTypeIsClassified` 枚举模块非测试代码里每个实现 `error` 的类型与每个包级 error 变量，与 `cli/cmdkit/testdata/error_classes.txt` 逐项对照（类别为 `FatalCodes` 的码，或 `internal`、`=error_code`、`=db_kind`、`=query_code`、`=exit_status`、`=config_rule` 之一），新增的错误类型或哨兵值未归类即失败（`UPDATE_GOLDEN=1` 重写清单，新项记为 `UNCLASSIFIED`）。归为具体码的类型在 `TestFatalClassificationTable` 里逐个构造验证。
 - 退出码（`cmdkit.FatalCodes` 与 `Exit*` 常量）：
 
   | 退出码 | 含义 | 码 |
   | --- | --- | --- |
   | 1 | 内部/未分类 | `internal_error`、`command_failed`、`out_of_resource`、`cache_error`、`codec_error` |
   | 2 | 用法或查询失败 | `invalid_arguments`、`query_failed` |
-  | 3 | 配置或输入值 | `bad_config`、`invalid_path`、`invalid_timeframe`、`invalid_symbol`、`invalid_bars`、`invalid_addr`、`invalid_cost` |
-  | 4 | 数据库 | `db_backend`、`db_not_found`、`db_conflict`、`db_not_visible`、`db_schema`、`db_read_only`、`db_migration_required`、`db_conn_failed`、`db_read_failed`、`db_exec_failed`、`db_unique_violation` |
-  | 5 | 网络/远端 | `net_error`、`net_timeout`、`remote_error` |
+  | 3 | 配置或输入值 | `bad_config`、`invalid_path`、`invalid_timeframe`、`invalid_symbol`、`invalid_bars`、`invalid_addr`、`invalid_cost`、`invalid_param`、`invalid_data`、`not_supported`、`data_not_found` |
+  | 4 | 数据库（含库内数据缺失） | `db_backend`、`db_not_found`、`db_conflict`、`db_not_visible`、`db_schema`、`db_read_only`、`db_migration_required`、`db_conn_failed`、`db_read_failed`、`db_exec_failed`、`db_unique_violation`、`facts_missing` |
+  | 5 | 网络/远端 | `net_error`、`net_timeout`、`remote_error`、`rate_limited` |
   | 6 | 文件 IO | `io_read_failed`、`io_write_failed`、`eof` |
   | 7 | 取消或超时 | `canceled`、`timeout`、`db_canceled` |
   | 8 | 鉴权 | `auth_failed` |
-  | 9 | 交易/风控 | `liquidation`、`low_funds`、`low_amount`、`exchange_not_ready` |
+  | 9 | 交易/风控 | `liquidation`、`low_funds`、`low_amount`、`exchange_not_ready`、`order_rejected` |
 
 - 文本模式下失败仍是 `Error: …` 与退出码 1（JSON 查询命令保留自己的退出码）。
 - 守卫：`cli/cmdkit/fatal_test.go`（`TestFatalClassificationTable`、`TestEveryDocumentedCodeHasAnExitStatus`、`TestEveryErrorCodeExitsNonZero`、`TestExitCodeTableMatchesDocs`（本表与 `FatalCodes` 逐码一致）、`TestFatalLineGolden` 对 `testdata/fatal_json.golden`、`TestFatalLineIsOneRedactedLine`、`TestErrorFormatJSONDetection`）；`cli/fatal_process_test.go`（`TestFatalErrorsAreOneJSONLineWithAClassifiedExit`、`TestTextErrorsKeepExitOne`、`TestStripRootFlags`）。黄金文件用 `UPDATE_GOLDEN=1 go test` 重新生成；`cli/tool/testdata/version_shape.golden` 固定 `version --json` 的形状。
@@ -1579,6 +1582,7 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 
 - `dailyReturns` 与 `feeBreakdown`（`opt/result_extras.go`，`BTResult` 内嵌 `DetailExtras`）：
   - `dailyReturns` 由 `DailyUlcer.ObservationReturns(obsCals)` 在 `collectUlcer` 里从 `dailyEquity` 取观测日（与 `AnnualFactor` 同一日期集：含非 24x7 日历时只留并集交易日）相邻收盘的简单收益；初始权益是基准、无收益，前值 ≤ 0 记 0。`metrics.MeasuresByReturns(returns, annualDays)` 用调用方给的年化因子算 Sharpe/Sortino，组合站点用组合日历的 `annualDays`，不用 365。`ReplayParams.AnnualDays` 为 0 时按 365 年化（离线重放不带日历，调用方应传 `detail.json` 的 `annualDays`）。
+  - `annualReturnPct`/`annualReturnDays`/`annualReturnMethod`/`annualReturnReason`：`collectUlcer` 在得到 `dailyReturns` 后调 `DetailExtras.setAnnualReturn(AnnualDays)` → `metrics.AnnualReturnOf`。定义只有一个（`AnnualReturnMethod = "cagr_observation_days"`）：`exp(Σln(1+r) · annualDays / n) − 1`，`r` 为观测日收益、`n` 为其个数，`annualDays` 即报告的年化因子（不取整），与 Sharpe/Sortino 同一组观测日。不给数值而给原因的情形按此顺序判定：`no_observations`（`n = 0`）、`no_annual_days`（因子非正）、`total_loss`（任一 `1+r ≤ 0`，权益归零无法复利，爆仓钳零属此类）、`too_short`（`n < MinAnnualReturnDays = 30`）、`overflow`（结果非有限数）。`annualReturnPct` 为百分数指针（`null` 即无数值）。`normalizeDetailShape` 对 `annualReturnMethod` 为空的结果（未 collect，或读自早于该字段的文件后重写）按现有 `dailyReturns` 与 `annualDays` 补算。文本报告 `Annual Return %` 行恒输出（`report.Summary.annualReturn`）。分组行不输出年化收益：分组曲线只覆盖该组订单的时间段且以账户初始资金为基数。`ReplayEquity` 不带日历，不输出。`MeasuresByReturns` 的 `AnnualReturn` 用同一函数。
   - `feeBreakdown` 由 `collect` 里的 `feeAccumulator` 把每单 `Ledger().EnterFees/ExitFees`（`ormo.FeeItems`）按 `orderBaseRate` 折算累加；`unitemised` = 费用合计（`ExOrder.FeeQuote`）减去分项和（账本没有分项的订单），故六项之和等于 `TotFee`。`daily[]` 把入场费记在入场成交、出场费记在出场成交所在交易日（`ormo.TradingDate` 按品种日历）。
 - `annualDaysSource` 说明 `annualDays` 怎么来的：`calendar`（所有涉及品种的日历都已解析，含 24x7 的 365）、`calendar_unresolved`（有非加密品种没有可解析的日历：`calendar_id` 为空，或命名的日历未装载，`Instrument.Calendar()` 退回 24x7，年化按 365 算）、`calendar_uncovered`（日历有但未覆盖回测末尾）、`no_orders`、`no_bars`（没有订单/K 线，年化取默认 365）。每个未解析的日历在一次回测内只 WARN 一次（`orm/calendars.go` 的 `warnNoCalendar`、`lazyLoad`，以及报告对出现在订单里的品种）；未解析日历的来源见 [02_data_storage.md](02_data_storage.md)。命名但没有覆盖回测窗口的日历由 `Calendars.Ensure` 报错（`calendars [...] do not cover`）；空 `calendar_id` 的非加密品种只会来自 `Factless()`/迁移行，离线主表模式以 `ErrFactsMissing` 拒绝（见 02），其余路径保持 WARN 与可机读的来源，由调用方决定是否接受。守护：`opt/annual_source_test.go`。
 - `tfScoreMisses`（无低分品种时省略）列出最后一次加载中 K 线评分低于 `min_tf_score` 的品种：`policy`、`symbol`、`minTfScore`、`scores`（周期 → 评分，空表示没有存储 K 线）、`action`（`dropped` 无 Job，`kept_fixed_pool` 见 [04](04_strategy_runtime.md)）。
@@ -1589,7 +1593,7 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 
 **订单偏移**。`web/base/order_excursion.go`：非 24x7 品种的 K 线网格取 `Grid.NextBucket`（`cal.Bind(周期毫秒)`，跳过午休/休市日），24x7 仍为 epoch 对齐。
 
-守护测试：`orm/ormo/dayreport_test.go`、`opt/reports_day_test.go`、`opt/result_extras_test.go`、`opt/ulcer_test.go`、`opt/annual_source_test.go`、`opt/result_dims_test.go`。
+守护测试：`orm/ormo/dayreport_test.go`、`opt/reports_day_test.go`、`opt/result_extras_test.go`、`opt/metrics/annual_return_test.go`、`opt/ulcer_test.go`、`opt/annual_source_test.go`、`opt/result_dims_test.go`。
 
 ## 5. 配置项与外部依赖
 

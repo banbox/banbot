@@ -34,7 +34,7 @@
 | 文件 | 作用 |
 |------|------|
 | `market.go` | `Venue`、`MarketCtx`、`Markets`、`MarketOptions`、`NewMarkets`、`MarketsOf`、`AddMarket`、`venueOptions`（config→banexg options）、`venueKey`（会话指纹）、`marketAccounts` |
-| `market_type.go` | `MarketTypeOf(kind, inverse)`：品种合约形态到 banexg 市场类型字符串的推导（只用于与 banexg 会话/市场表比较的边界） |
+| `market_type.go` | `MarketTypeOf(kind, inverse)`：品种合约形态到 banexg 市场类型字符串的推导（只用于与 banexg 会话/市场表比较的边界）；`AccountMarketTypes(id)`：场所适配器单独读取账户状态的市场类型（`bex.Describe(id).AccountMarkets`），供 `tool check-account --type all` 使用 |
 
 ### exg/calendarsync/
 

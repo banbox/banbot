@@ -162,7 +162,7 @@
 | 旧 | 新 |
 | --- | --- |
 | `s.Orders().List(d)` / `Count(d)` / `AvgPrice(d, tag)` / `SetStopLoss(d, args)` / `SetTakeProfit(d, args)` / `s.Position(d, tag)`，`d` 为 `1` 或 `core.OdDirtLong` | 同一调用改传 `strat.Long` |
-| 同样的调用，`d` 为 `-1` 或 `core.OdDirtShort` | 改传 `strat.Short` |
+| 同样的调用，`d` 为 `-1` 或 `core.OdDirtShort`（包在数值转换里也一样：`float64(core.OdDirtShort)`） | 改传 `strat.Short` |
 | 同样的调用，`d` 为 `0` 或 `core.OdDirtBoth` | 改传 `strat.Both` |
 | 同样的调用，`d` 是 `float64` 变量 | manual: 确认取值为 `-1`、`0`、`1` 后在调用处用 `strat.Side(d)` 转换 |
 
@@ -178,16 +178,18 @@ SDK 拆分过程中搬走或消失的包级标识符。`tool migrate-strategy` �
 | `btime.UTC0Minutes`、`AsiaOpenMinutes`、`AsiaCloseMinutes`、`LondonOpenMinutes`、`LondonCashOpenMinutes`、`LondonCloseMinutes`、`NYKillzoneOpenMinutes`、`NewYorkOpenMinutes`、`USCashCloseMinutes`、`NewYorkCloseMinutes`、`CMEOpenMinutes`、`CMECloseMinutes` | 距 00:00 UTC 的分钟数，旧名作为注释保留：依次为 `0`、`0`、`480`、`420`、`480`、`960`、`720`、`810`、`1200`、`1260`、`1380`、`1320`（交易时段窗口现在是数据：`calendar.NamedSession("NewYork")` 返回 `StartMin` / `EndMin`） |
 | `btime.MinutesOfDayUTC(ms)` | `calendar.MinutesIntoSession(ms, 0)` |
 | `btime.SessionNewYork`、`SessionLondon`、`SessionAsia`、`SessionUSCash`、`SessionCME`、`SessionUTC0`、`KillzoneAsia`、`KillzoneLondon`、`KillzoneNewYork`、`KillzoneLondonExit` | manual: `calendar.NamedSession("NewYork")` 返回 `(window, ok)`，或用上面的锚点分钟调用 `calendar.InUTCWindow(ms, startMin, endMin)` |
-| `biz.ProcessJobOrders(s)` | `orders.ProcessJobOrders(s)`（`github.com/banbox/banbot/biz/orders`） |
+| `biz.ProcessJobOrders(s)` | `orders.ProcessJobOrders(s)`（`github.com/banbox/banbot/biz/orders`；属引擎 API，不在[稳定 import 集合](./strat_custom.md#sdk_imports)内，每处使用同时以 `outside-stable-set` 报告） |
 | `entry.RunCmd()`（`main.go`） | `cli.RunCmd()`（`github.com/banbox/banbot/cli`） |
-| `utils.<Name>`，该符号属于已拆散的 `utils` 包且只有一个新归属 | `colls`、`stats`、`corr`、`fsx`、`textx`、`sysx`、`banio`、`cliui`、`mail`、`sched` 中的 `<pkg>.<Name>`（位于 `pkg/` 与 `notify/` 下；同名同签名） |
+| `utils.<Name>`，该符号属于已拆散的 `utils` 包且只有一个新归属 | `colls`、`stats`、`corr`、`fsx`、`textx`、`sysx`、`banio`、`cliui`、`mail`、`sched` 中的 `<pkg>.<Name>`（位于 `pkg/` 与 `notify/` 下；同名同签名；这些包不在稳定 import 集合内，每处使用同时以 `outside-stable-set` 报告） |
 | `utils.<Name>`，其他符号 | manual: 没有一一对应的替代（`ReadXlsx`、邮件与网络锁辅助、`Dec*Ratio*` 等已删除或重写） |
 | `exg.<Name>`（进程级交易所 `exg.Default`） | manual: 用 `s.Ins` 与 `s.Facts().Rules()` 取市场信息（最小价位、手数、精度）；策略无法访问交易所 |
-| `core.MinStakeAmount` | manual: 全局最小下单额已取消，由品种规则集决定，过小的订单以 `EvtOrderRejected` 在 `OnEvent` 中送达 |
+| `core.MinStakeAmount` | manual: 全局最小下单额已取消，由品种规则集决定（`s.Facts().Rules().MinNotional` / `MinQty` / `Lot`），过小的订单以 `EvtOrderRejected` 在 `OnEvent` 中送达 |
+| `core.OdDirtLong` / `OdDirtShort` / `OdDirtBoth`、`core.OrderTypeEmpty` / `OrderTypeMarket` / `OrderTypeLimit` / `OrderTypeLimitMaker`、`core.IsLimitOrder`、`core.AmtDust`、`core.SplitSymbol` 作为普通值使用 | info: 不变，且在稳定 import 集合内（方向常量与 `strat.Short` / `strat.Both` / `strat.Long` 同值；需要 `strat.Side` 的位置按 3.6 的行处理） |
+| 迁移后文件里仍留有的、稳定 import 集合之外的其他 `pkg.Name`（`btime.UTCStamp`、`btime.ToDateStr`、`core.DefaultDateFmt`、`core.ApiClient`、`colls.KeysOfMap`、`corr.CalcCorrMat`、banexg 的 `utils.*`、`strat` 的引擎侧名字等） | manual: 逐处以规则 `outside-stable-set` 报告，带 import 路径，常见名字给出替代（当前 K 线时间 `s.Env.TimeStop`、`time.UnixMilli(ms).UTC().Format(layout)`、直接写布局字符串、`slices.Collect(maps.Keys(m))`、`gonum.org/v1/gonum/stat.CorrelationMatrix`）；文件可能仍能编译，但只放行稳定集合的宿主会拒绝 |
 | `core.LiveMode`（在持有 Job 的函数内） | 该 Job 的 `s.IsLive()`（指实盘账户时用 `s.IsRealLive()`；迁移器给出复核提示）；其他位置为 manual: 把 Job 或标志传进来 |
 | `core.ExgName` / `core.Market` / `core.IsContract` / `core.ContractType` | manual: 用 `s.Ins`（`Asset`、`Kind`）与 `s.Facts().Rules()` |
 | `biz.GetWallets(account)` | manual: 用 `s.Wallet()`（`Equity`、`Available`、`Drawdown`、`MarginMode`） |
-| `orm.GetExSymbol` / `orm.GetExSymbolCur` / `orm.GetSymbolByID` / `orm.ExSymbol` | manual: 引用其他品种用 `s.Feeds().Ref(symbol, tf, warmup)`；否则从运行时品种目录查（`Catalog.Lookup`、`Catalog.BySID`）；品种类型为 `*orm.Instrument` |
+| `orm.GetExSymbol` / `orm.GetExSymbolCur` / `orm.GetSymbolByID` / `orm.ExSymbol` | manual: 订阅其他品种时，把查找及由它构造的 `strat.DataSub{Ins: x, ...}` 字面量换成 `OnDataSubs` 里的 `s.Feeds().Ref(symbol, tf, warmup)`；Job 自身的品种是 `s.Ins`；运行时品种目录（`Catalog.Lookup`、`Catalog.BySID`）属引擎侧，从稳定集合取不到；品种类型为 `*orm.Instrument` |
 | `strat.DataSub{ExSymbol: x}`（也包括 <code v-pre>[]*strat.DataSub{{ExSymbol: x}}</code> 的元素） | `strat.DataSub{Ins: x}`（`x` 为 `*orm.Instrument`） |
 | `config.GetStakeAmount` / `config.GetAccLeverage` | manual: 用 `strat.Cost` / `strat.Notional` / `strat.Risk` 确定下单量，用 `strat.Leverage` 传杠杆 |
 | `s.GetStakeAmount()` / `s.Strat.GetStakeAmount(s)` | manual: 用 `strat.Cost` / `strat.Notional` / `strat.Risk` 确定下单量 |
