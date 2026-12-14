@@ -275,7 +275,7 @@ run_policy:
 - `type` 取 `MarketTypes`（spot/margin/linear/inverse/option），`asset` 取 `MarketAssets`，`kind` 取 `MarketKinds`（spot/perp/future/option）；`quote`/`settle` 转大写；四个过滤字段去重。
 - `adjust` 取 `MarketAdjusts`（none/pre/post），去空白转小写；省略为 pre。它是该市场 K 线读取时的复权方式（见 04_strategy_runtime“复权变化与预热重放”），库中始终存原始价。
 - `venues` 的键须是已注册场所。
-- `base_currency` 省略时（`normalizeCurrencies`），仅当每个声明了 `quote` 的市场都只写一个 `quote`、这些 `quote` 是同一种货币且没有 `type: inverse` 的市场才取该值；多个 `quote` 或币本位市场报 `config.CodeBaseCurrencyAmbiguous`，其余无法推导报 `CodeBaseCurrencyRequired`，不静默取首个 `quote`。币本位持仓以结算币记账（`wallet_amounts` 写结算币），`base_currency` 决定报表与单笔金额的币种，结算币到它的换算走汇率口径（`02_data_storage.md` §14）。
+- `base_currency` 省略时（`normalizeCurrencies`），仅当每个声明了 `quote` 的市场都只写一个 `quote`、这些 `quote` 是同一种货币且没有 `type: inverse` 的市场才取该值；多个 `quote` 或币本位市场报 `config.CodeBaseCurrencyAmbiguous`（`base_currency_ambiguous`），其余无法推导报 `CodeBaseCurrencyRequired`（`base_currency_required`），不静默取首个 `quote`。币本位持仓以结算币记账（`wallet_amounts` 写结算币），`base_currency` 决定报表与单笔金额的币种，结算币到它的换算走汇率口径（`02_data_storage.md` §14）。
 - 账户（`normalizeAccountVenues`）：写了 `venue` 的账户，其值须是某个市场的下单场所；未写时，只有一个下单场所则绑定它；有多个下单场所且账户带凭据则报错；无凭据且未写 `venue` 的账户保持未绑定（纸面账户，可在 dry_run/回测中交易所有市场）。已绑定场所的账户，其非空的 `prod`/`test` 须满足 `CheckCredentials`：场所描述 `Creds` 列出的必填字段齐全（`A|B` 表示其一即可），否则报 `accounts.<name>.prod: venue <id> requires credential <yaml 键>`；空块或省略合法；描述未列出的字段（可选字段）不检查；`extra` 中不得出现凭据字段名。
 - `roll` 经 `RollConfig.Normalize` 校验（`rule` 取 lead/calendar/venue，`rank`/`lead_days`/`expiry_days` 不得为负）；`markets.<label>.universe` 与 `run_policy[].universe` 经 `UniverseConfig.Normalize` 校验（未知键、多个 producer、`top_by` 取 amount/quote/volume、`back_period` 格式、负数、`min_value`/`back_period` 缺 `top_by`、`future.mode` 取 main/chain）。
 - `run_policy[].markets` 须引用已配置的标签，去重保序；空表示全部市场（`PolicyMarkets`）。

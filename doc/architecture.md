@@ -104,7 +104,7 @@ pkg/{colls,fsx,textx,sysx,cliui,banio,sched,stats,exprlang}（通用库）, cli/
 - **存储**：引擎分支只在 `orm/storage` 的 `Backend` 实现里；`VersionedTable` 承载元数据表；`orm/qdbx` 是 WAL 可见性、恢复标记与表替换的唯一实现，`Replace` 只接受 `VerifiedPlan`；`storage.ReadOnly()` 打开的存储拒绝写、`EnsureSchema` 与迁移（`orm.ErrReadOnly`），目录/覆盖类 CLI 经 `orm/readmodel` 使用它。
 - **订单与账户**：单写者与先落库后发送见上文「运行时全景」；账户级“是否允许新开仓”由 owner 执行的开仓闸门统一裁决（操作员关闭、止损暂停、维持保证金不足、下单限速停机，拒绝码 `entries_closed`）；业务层经 `execution/account` 能力接口使用执行层；回测与实盘共用 `TSOrderMgr` 的规则，提交语义由 `tsCommitter`（实盘 journal / 混合回放内存同步）区分。
 - **回测与模拟盘**：dry_run 与受管模拟盘经 `paperMarketSink` 把已收盘 bar 的市场状态送给模拟场，与回测共用 `Instrument.GuardFill`（时段、涨跌停、停牌）与成本模型；永续资金费由 `funding_policy`（`venue-rate` 缺省 / `explicit-zero`）决定。
-- **Web**：`web/op` 的 `Operation` 一次声明生成 HTTP 路由、MCP 工具、OpenAPI 与 TS 客户端；业务在 `web/workspace/*`（不依赖 Fiber）；写接口始终校验账户角色。
+- **Web**：`web/op` 的 `Operation` 一次声明生成 HTTP 路由、MCP 工具、OpenAPI 与 TS 客户端；业务在 `web/workspace/*`（不 import `web/dev`，`web/dev` 只做薄适配）；写接口始终校验账户角色。
 - **策略 SDK**：`StratJob` 导出方法 13 个，其余经 `Orders()/Feeds()/Facts()/Wallet()` facet 访问，导出字段 7 个；引擎内核与注册表管理经 `internal/strathooks` 不可伪造令牌门控；稳定集合的可达面由 `sdk_reach_test.go` 守卫（交易所句柄、完整配置、存储句柄、执行写入者不可达）。
 - **性能**：热路径改动用串行交替 A/B 对比，回退 ≤5%，allocs 不得增加；JS 策略开销有倍数门禁。
 
