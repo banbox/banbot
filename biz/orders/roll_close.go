@@ -8,6 +8,7 @@ import (
 	accountpkg "github.com/banbox/banbot/biz/account"
 	rollspkg "github.com/banbox/banbot/biz/rolls"
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/market/rule"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/orm/series"
@@ -18,7 +19,7 @@ import (
 
 // RejectRollCloseDeferred is the code of the EvtOrderRejected sent when the old leg of a back-test roll could not
 // be closed on the old contract's market within the retry bound and was closed at its last known price.
-const RejectRollCloseDeferred = "roll_close_deferred"
+const RejectRollCloseDeferred = rule.CodeRollCloseDeferred
 
 // RollBarReader returns the stored raw bar of ins with timeframe tf opening at startMS, nil when there is none.
 type RollBarReader func(ins *orm.Instrument, tf string, startMS, endMS int64) (*orm.DataSeries, *errs.Error)

@@ -295,6 +295,7 @@ func (a *App) registerBuiltInCommands(root *cobra.Command, groups map[string]*co
 	add("tool", clitool.NewCalendar())
 	add("tool", clitool.NewRanges())
 	add("tool", clitool.NewBars())
+	add("tool", clitool.NewFXRates())
 	add("tool", clitool.NewCapabilities())
 	add("tool", clitool.NewVenues())
 	add("tool", clitool.NewSid())

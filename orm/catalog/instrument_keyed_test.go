@@ -25,6 +25,10 @@ func TestInstrumentFilterSQL(t *testing.T) {
 		strings.Count(sql, "sid IN") != 1 || !slices.Equal(args, []any{"a", "b", "stock", "spot"}) {
 		t.Fatalf("quest sql = %s %v", sql, args)
 	}
+	sql, args = pg.ListInstrumentsSQL(InstrumentFilter{Scopes: []string{"custom"}, Symbols: []string{"USD/CNY", "CNY/USD"}})
+	if !strings.Contains(sql, "WHERE scope = $1 AND symbol IN ($2,$3) ORDER BY sid") || !slices.Equal(args, []any{"custom", "USD/CNY", "CNY/USD"}) {
+		t.Fatalf("symbol filter sql = %s %v", sql, args)
+	}
 	if sql, args = pg.ListInstrumentsSQL(InstrumentFilter{}); strings.Contains(sql, "WHERE") || len(args) != 0 {
 		t.Fatalf("zero filter = %s %v", sql, args)
 	}

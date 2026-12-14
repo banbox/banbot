@@ -654,11 +654,8 @@ func (f *ledgerFX) rate(from, to string) (float64, bool) {
 	if f == nil {
 		return 0, false
 	}
-	if r, ok := f.fixed[from+"/"+to]; ok && r > 0 {
+	if r, ok := refdata.FixedRate(f.fixed, from, to); ok {
 		return r, true
-	}
-	if r, ok := f.fixed[to+"/"+from]; ok && r > 0 {
-		return 1 / r, true
 	}
 	f.priced = true
 	key := from + "/" + to

@@ -403,16 +403,16 @@ type OrderRejection struct {
 }
 
 const (
-	RejectInsufficientFunds = "insufficient_funds"
-	RejectSessionClosed     = "session_closed"
-	RejectUnknownInstrument = "unknown_instrument"
-	RejectPositionClosed    = "position_closed"
-	RejectExpired           = "expired"
-	RejectPriceOffTick      = "price_off_tick"
+	RejectInsufficientFunds = rule.CodeInsufficientFunds
+	RejectSessionClosed     = rule.CodeSessionClosed
+	RejectUnknownInstrument = rule.CodeUnknownInstrument
+	RejectPositionClosed    = rule.CodePositionClosed
+	RejectExpired           = rule.CodeExpired
+	RejectPriceOffTick      = rule.CodePriceOffTick
 	// RejectNoMarginModel: a short option order on an instrument whose margin neither the venue nor the rule
 	// set declares; RejectUnderlyingUnavailable: the underlying's price needed for that margin is not known.
-	RejectNoMarginModel         = "no_margin_model"
-	RejectUnderlyingUnavailable = "underlying_unavailable"
+	RejectNoMarginModel         = rule.CodeNoMarginModel
+	RejectUnderlyingUnavailable = rule.CodeUnderlyingUnavailable
 )
 
 func (e *OrderRejection) Error() string {

@@ -377,3 +377,29 @@ func TestRefSeriesFetchersConvertVenueData(t *testing.T) {
 		t.Fatalf("bar points = %+v", bars)
 	}
 }
+
+// TestFXRatesExplainFollowsRate: Explain answers exactly what Rate answers and lists the stored rows read.
+func TestFXRatesExplainFollowsRate(t *testing.T) {
+	r := fxTestRates(FXOptions{Base: "USD", Pivots: []string{"EUR"}})
+	for _, c := range []struct {
+		from, to string
+		at       int64
+		legs     int
+	}{{"USD", "USD", 0, 0}, {"EUR", "USD", 250, 1}, {"USD", "EUR", 250, 1}, {"EUR", "JPY", 260, 2}, {"GBP", "CNH", 200, 3 - 1}, {"EUR", "USD", 50, 0}, {"EUR", "XXX", 300, 0}} {
+		want, wantOK := r.Rate(c.from, c.to, c.at)
+		got, tr, ok := r.Explain(c.from, c.to, c.at)
+		if got != want || ok != wantOK || ok && len(tr.Legs) != c.legs || !ok && len(tr.Legs) != 0 {
+			t.Errorf("%s/%s at %d: explain %v %v %d legs, rate %v %v", c.from, c.to, c.at, got, ok, len(tr.Legs), want, wantOK)
+		}
+	}
+	_, tr, _ := r.Explain("EUR", "JPY", 260)
+	if tr.Legs[0].Pair != "EUR/USD" || tr.Legs[0].Inverse || tr.Legs[0].KnownMS != 200 || tr.Legs[1].Pair != "USD/JPY" || tr.Legs[1].KnownMS != 250 {
+		t.Errorf("legs = %+v", tr.Legs)
+	}
+	if rate, ok := FixedRate(map[string]float64{"USD/CNY": 7}, "CNY", "USD"); !ok || math.Abs(rate-1.0/7) > 1e-15 {
+		t.Errorf("inverse fixed rate = %v %v", rate, ok)
+	}
+	if _, ok := FixedRate(map[string]float64{"USD/CNY": 0}, "USD", "CNY"); ok {
+		t.Error("a non-positive fixed rate is not a rate")
+	}
+}
