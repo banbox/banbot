@@ -52,7 +52,7 @@ func TestDecisionSessionSharingIsolationAndFailedBorrow(t *testing.T) {
 	bad := c
 	bad.Manifest.Currency = ""
 	bad.Chunks = []finput.Chunk{{Path: "missing-input"}}
-	bad.Files = fsroot.Unconfined()
+	bad.Files = fsroot.UnconfinedGrant()
 	if _, err := newDecisionEngine(bad, plan, combo); err == nil || !strings.Contains(err.Error(), "manifest") {
 		t.Fatalf("manifest must fail before input: %v", err)
 	}

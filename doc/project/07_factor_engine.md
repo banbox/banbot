@@ -39,7 +39,7 @@
 | 文件 | 作用 |
 |---|---|
 | `hash.go` | `ContentHash`（按位哈希，`-0` 与 `+0` 不同；唯一编码器 `appendCanonical`（`append*` 原语写入 `[]byte`，无 fmt），`map[string]any` 与 `VersionRecord` 按类型分派到 `RecordHasher` 的专用追加器，其余走反射，三者共用同一套写入原语；类型头映射固定，哈希字节稳定）、`CloneValues`（标量行直接拷贝 map，其余走反射深拷贝） |
-| `version_store.go` | `VersionStore`：有界内存分片；`Export`（gob + `os.Link` 原子发布）与 `OpenVersionStore`（校验 hash） |
+| `version_store.go` | `VersionStore`：有界内存分片；`Export`（gob + `os.Link` 原子发布）、`OpenVersionStore(path)` 与 `ReadVersionStore(reader)`（校验 hash；后者由调用方决定如何打开文件，如经 `fsroot`） |
 | `record_hash.go` | `RecordHasher`：`VersionRecord` 按布局缓存直接追加 canonical 字节再 sha256，摘要与 `ContentHash(record)` 逐位相同（回放 `InputDigest` 逐记录折入的就是它；`appendCanonical` 遇到 `VersionRecord`/`map[string]any` 时调用 `appendRecord`/`appendValues`，同一份键序缓存与标量编码，不存在第二套实现）。键序按键集缓存。Values 中的非标量（嵌套 map/slice、`int32` 等）只对该值走反射编码，记录外壳与其余标量仍在快路径。`VersionRecord`/`orm.DataSeries` 字段布局与预期不符，或记录带 `Ins`/`Adj`/私有聚合缓存时才整条退回反射路径——结果不变且仍是唯一正确口径，故没有做成“拒绝”（持久化记录与扩展字段必须可哈希）；`TestRecordHasherMatchesLegacy` 对照反射实现并断言快路径仍启用 |
 | `version_store.go`（接管/浅复制） | `CloneVersionRecord` 深复制；`AdoptVersionRecord` 校验身份并去掉运行时对象，标量 Values 按引用接管（调用方独占该 map），否则深复制，返回是否全标量；`CloneScalarRecord` 对已接管的全标量记录用 `maps.Clone` 复制 |
 
@@ -152,7 +152,7 @@
 | `policy_scope.go` | `Live.RetainPolicyScope`（保留旧 SID 的代际切换） |
 | `registry.go` | 显式 `Registry` 值：definition（`internal/defs.Registry`：名称、版本、`ParamSchema`、构造函数）、portfolio builder/factory、默认数据要求、组合策略、配对腿解析器（均为 `internal/registry` 值）与绑定/身份/脚本名映射、`Models`（`research.Models`）。`NewRegistry(DefaultBuiltins())` 以内置 `momentum-vol`、`lifecycle-v1` 与内置模型播种；`Config.Registry` 指定解析所用注册表，为 nil 时用进程级 `Default()`（仅供 CLI 入口）。互不共享状态，同进程多引擎/测试互相隔离，无需清理钩子 |
 | `registry_default.go` | 包级 `RegisterDefinition`/`RegisterFactor`/`RegisterPortfolioBuilder`/`RegisterPortfolioFactory`/`RegisterPortfolioPolicy`/`RegisterModelPortfolioBuilder`/`RegisterRiskPortfolioBuilder`/`RegisterScriptPortfolio` 与 `DefinitionCatalog`/`DescribeDefinition`/`NewPortfolioPolicy` 对 `Default()` 的薄封装 |
-| `files.go` / `artifact.go` | `Config.confineFiles`：`Run`/`RunMany` 开头把 `Chunks[].Path` 与 `ArtifactPath` 经 `InputConfig.Files`（`internal/fsroot.Root`，`json:"-"`，只有宿主设置）解析为数据目录内的绝对路径（`..`、根外绝对路径、指向根外的符号链接被拒；带路径却无根的配置报错）；`WriteRunArtifact(files, path, artifact)` 同样经根解析 |
+| `files.go` / `artifact.go` | `Config.confineFiles`：`Run`/`RunMany` 开头把 `Chunks[].Path` 与 `ArtifactPath` 经 `InputConfig.Files`（`internal/fsroot.Grant`，`json:"-"`，只有宿主设置；每个 `Chunk.Files` 同步写入，`finput.OpenChunk`/`OpenChunkStore` 经 `os.Root` 打开归档，检查后换成符号链接会失败）解析为数据目录内的绝对路径（`..`、根外绝对路径、指向根外的符号链接被拒；带路径却无根的配置报错）；`WriteRunArtifact(grant, path, artifact)` 的目录创建、临时文件、写入与改名同样经根完成 |
 | `sinks.go` | 账户 sink 构造包装：`NewPaperSink`/`NewPaperSinks`/`NewPaperSinkWithAccount(s)`/`NewHubAccountSink`（带运行时完成时钟 `clock`）接受 `Config` 后委托 `factor/account` |
 | `script_hooks.go` | 脚本钩子运行时：`ScriptRef`/`ScriptHookOptions`/`CallPure`/`ScriptHookAudit` |
 | `runnertest/` | 引擎测试夹具（只被测试 import） |
@@ -178,7 +178,7 @@
 
 | 文件 | 作用 |
 |---|---|
-| `input.go` | 归档输入 `ArchiveInput`（`OpenVersionStore` 全量加载后分批）与 `replayInput` |
+| `input.go` | `Chunk`（`Files` 为 `fsroot.Grant`）与 `OpenChunk`/`OpenChunkStore`（有根时经 `os.Root` 打开）；归档输入 `ArchiveInput`（`OpenChunkStore` 全量加载后分批）与 `replayInput` |
 | `storage_input.go` | 分页存储输入：strict（需 `VersionPageFactory`）与 static-approximation（`QueryPage`）两种可见性策略；static 路径对 K 线流在后台预读下一页（页内容与顺序不变，`QueryPage` 对 K 线流须可并发调用）。后台并发由 `data.prefetch_concurrency`（缺省 4，范围 1..32，不进入输入身份）限制，且在同一 factory 的所有输入间共享：**每个回测进程额外占用的 Postgres 连接 ≤ `prefetch_concurrency`（缺省 4），另加每个正在回放的输入同步读取的 1 个**。已预读但未消费的页（每流至多一页，≤ `prefetch_rows` = 页大小×流数 ≤ `max_records/2` 行）不计入保留预算，常驻行数上界为 1.5×`max_records`；`pctx` 派生自首次 `Next` 的 ctx，调用方须全程传同一个运行级 ctx。页大小 = `prefetch_rows / 流数`，`prefetch_rows` 缺省取 `max_records / 2`，`max_records` 缺省 500000（`entry/factor_config.go:defaultFactorMaxRecords`；它进入输入身份哈希，因此改默认值会改变 ManifestID，不影响指标与事件） |
 | `input_digest.go` | `inputDigester`：按投递顺序把回放每条记录的内容摘要折入运行的输入摘要；无 `ObserveBatch` 回调时在独立 goroutine 中计算（`Run` 返回前等待），摘要字节与同步计算相同 |
 

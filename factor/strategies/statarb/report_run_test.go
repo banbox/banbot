@@ -71,7 +71,7 @@ func pairsRunConfig(t *testing.T, name string, bars int64) runner.Config {
 		t.Fatal(err)
 	}
 	c.Chunks = []finput.Chunk{{Path: path, From: hour, To: bars*hour + 2}}
-	c.Files = fsroot.Unconfined()
+	c.Files = fsroot.UnconfinedGrant()
 	return c
 }
 

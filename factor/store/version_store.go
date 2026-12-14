@@ -4,6 +4,7 @@ import (
 	"encoding/gob"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"os"
 	"path/filepath"
@@ -276,16 +277,22 @@ func (s *VersionStore) Export(path string) (string, error) {
 }
 
 func OpenVersionStore(path string, maxRecords int) (*VersionStore, error) {
-	store, err := NewVersionStore(maxRecords)
-	if err != nil {
-		return nil, err
-	}
 	file, err := os.Open(path)
 	if err != nil {
 		return nil, err
 	}
 	defer file.Close()
-	decoder := gob.NewDecoder(file)
+	return ReadVersionStore(file, maxRecords)
+}
+
+// ReadVersionStore loads a version chunk written by Export from r (the caller chose and opened the file, for
+// instance through a confined root) and verifies its header and content hash.
+func ReadVersionStore(r io.Reader, maxRecords int) (*VersionStore, error) {
+	store, err := NewVersionStore(maxRecords)
+	if err != nil {
+		return nil, err
+	}
+	decoder := gob.NewDecoder(r)
 	var header versionHeader
 	if err = decoder.Decode(&header); err != nil {
 		return nil, err

@@ -52,7 +52,7 @@ func ritaHoleConfig(t *testing.T, sids []int32, holes map[int32][2]int64, last m
 		t.Fatal(err)
 	}
 	c.Chunks = []finput.Chunk{{Path: path, From: hour, To: bars*hour + 2}}
-	c.Files = fsroot.Unconfined()
+	c.Files = fsroot.UnconfinedGrant()
 	_ = research.ComboSpec{}
 	return c
 }

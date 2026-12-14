@@ -28,7 +28,6 @@ import (
 	fportfolio "github.com/banbox/banbot/factor/portfolio"
 	"github.com/banbox/banbot/factor/research"
 	"github.com/banbox/banbot/factor/runner"
-	fstore "github.com/banbox/banbot/factor/store"
 	"github.com/banbox/banbot/market/calendar"
 	"github.com/banbox/banbot/orm"
 	runtimectx "github.com/banbox/banbot/runtime"
@@ -133,9 +132,11 @@ func buildOneFactorConfig(spec *config.Spec, u *config.Config, mode runner.Mode,
 	var zero runner.Config
 	c := newFactorBaseConfig(u, policy, mode)
 	var err error
-	if c.Files, err = factorFileRoot(spec); err != nil {
+	files, err := factorFileRoot(spec)
+	if err != nil {
 		return zero, err
 	}
+	c.Files = fsroot.GrantOf(files)
 	timeframe, err := applyFactorTimeframe(u, policy, &c)
 	if err != nil {
 		return zero, err
@@ -491,11 +492,12 @@ func applyFactorDataAndExecution(spec *config.Spec, u *config.Config, index int,
 	}
 	// the archive is opened for inspection below and by the run: confine it before anything reads it
 	for i := range c.Chunks {
-		path, err := c.Files.Resolve(c.Chunks[i].Path)
+		path, err := fsroot.RootOf(c.Files).Resolve(c.Chunks[i].Path)
 		if err != nil {
 			return fmt.Errorf("factor archive %q: %w", c.Chunks[i].Path, err)
 		}
 		c.Chunks[i].Path = path
+		c.Chunks[i].Files = c.Files
 	}
 	return nil
 }
@@ -667,7 +669,7 @@ func inspectArchiveChunk(c *runner.Config, index int, sids map[int32]bool, schem
 		}
 		inputs = plan.ScopedInputs()
 	}
-	store, err := fstore.OpenVersionStore(c.Chunks[index].Path, c.MaxRecords)
+	store, err := finput.OpenChunkStore(c.Chunks[index], c.MaxRecords)
 	if err != nil {
 		return err
 	}

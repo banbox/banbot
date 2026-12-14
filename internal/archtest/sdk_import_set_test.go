@@ -6,7 +6,9 @@ import (
 	"go/parser"
 	"go/token"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -24,20 +26,42 @@ import (
 var (
 	sdkPackages          = sdkset.Packages()
 	sdkExternalModules   = sdkset.ExternalModules()
+	sdkExternalSymbols   = sdkset.ExternalSymbols()
 	sdkSnapshotPath      = filepath.Join("..", "sdkset", sdkset.SnapshotFile)
 	modulePrefix         = sdkset.Module + "/"
 	sdkImportAllowedFunc = sdkset.Allowed
 )
 
+// sdkSurfaceDir is the source directory of a snapshot key: a banbot package below the module, or the full import
+// path of a narrowed package of another module (resolved by the go tool, so the module cache or a replace works).
+func sdkSurfaceDir(t *testing.T, key string) string {
+	t.Helper()
+	if _, ok := sdkExternalSymbols[key]; !ok {
+		return filepath.Join("..", "..", filepath.FromSlash(key))
+	}
+	out, err := exec.Command("go", "list", "-f", "{{.Dir}}", key).Output()
+	if err != nil || strings.TrimSpace(string(out)) == "" {
+		t.Fatalf("go list %s: %v", key, err)
+	}
+	return strings.TrimSpace(string(out))
+}
+
 func TestSDKImportSetSurface(t *testing.T) {
 	var lines []string
-	pkgs := make([]string, 0, len(sdkPackages))
-	for pkg := range sdkPackages {
+	names := map[string][]string{}
+	for pkg, n := range sdkPackages {
+		names[pkg] = n
+	}
+	for pkg, n := range sdkExternalSymbols {
+		names[pkg] = n
+	}
+	pkgs := make([]string, 0, len(names))
+	for pkg := range names {
 		pkgs = append(pkgs, pkg)
 	}
 	sort.Strings(pkgs)
 	for _, pkg := range pkgs {
-		names, err := exportedSurface(filepath.Join("..", "..", filepath.FromSlash(pkg)), sdkPackages[pkg])
+		names, err := exportedSurface(sdkSurfaceDir(t, pkg), names[pkg], sdkset.EngineOnly()[pkg]...)
 		if err != nil {
 			t.Fatalf("%s: %v", pkg, err)
 		}
@@ -91,12 +115,15 @@ func toSet(s string) map[string]bool {
 // exportedSurface lists the exported top-level declarations of a package directory (tests excluded): funcs,
 // methods of exported types as "Type.Method", types, consts and vars. only narrows to the named top-level names
 // (and their methods).
-func exportedSurface(dir string, only []string) ([]string, error) {
+func exportedSurface(dir string, only []string, except ...string) ([]string, error) {
 	files, err := filepath.Glob(filepath.Join(dir, "*.go"))
 	if err != nil {
 		return nil, err
 	}
 	keep := func(name string) bool {
+		if slices.Contains(except, name) {
+			return false
+		}
 		if len(only) == 0 {
 			return true
 		}
@@ -183,4 +210,32 @@ func recvName(expr ast.Expr) string {
 		return e.Name
 	}
 	return ""
+}
+
+// Every engine-only name exists in its package (a rename cannot silently put the symbol back into the set) and
+// the excluded names are not part of the snapshot.
+func TestEngineOnlyNamesExistAndStayOutOfTheSnapshot(t *testing.T) {
+	snap := sdkset.ParseSnapshot(sdkset.Snapshot())
+	for rel, names := range sdkset.EngineOnly() {
+		live, err := exportedSurface(sdkSurfaceDir(t, rel), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, n := range names {
+			found := false
+			for _, l := range live {
+				if strings.HasSuffix(l, " "+n) {
+					found = true
+				}
+			}
+			if !found {
+				t.Errorf("%s: engine-only name %s does not exist", rel, n)
+			}
+			for _, sym := range snap[rel] {
+				if top, _, _ := strings.Cut(sym.Name, "."); top == n {
+					t.Errorf("%s: engine-only name %s is in the stable snapshot", rel, n)
+				}
+			}
+		}
+	}
 }

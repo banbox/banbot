@@ -294,7 +294,7 @@ func TestPairsDriftBandSuppressesChurnAndReconcilesLedger(t *testing.T) {
 			t.Fatal(err)
 		}
 		c.Chunks = []finput.Chunk{{Path: path, From: hour, To: 220*hour + 2}}
-		c.Files = fsroot.Unconfined()
+		c.Files = fsroot.UnconfinedGrant()
 		res, err := runner.Run(context.Background(), c, nil, nil)
 		if err != nil {
 			t.Fatal(err)

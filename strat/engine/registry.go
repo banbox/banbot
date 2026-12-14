@@ -13,3 +13,8 @@ func UnregisterStrategy(name string) { strat.UnregisterStrategy(strathooks.Mint(
 func RegisterStrategyResolver(prefix string, r strat.StrategyResolver) {
 	strat.RegisterStrategyResolver(strathooks.Mint(), prefix, r)
 }
+
+// ReplaceStrategy registers name or replaces its definition; strat.RegisterStrategy refuses a taken name.
+func ReplaceStrategy(name string, factory strat.FuncMakeStrat) {
+	strat.ReplaceStrategy(strathooks.Mint(), name, factory)
+}

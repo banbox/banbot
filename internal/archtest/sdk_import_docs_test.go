@@ -112,6 +112,9 @@ func TestSDKImportTableMatchesGuard(t *testing.T) {
 			want = append(want, modulePrefix+p)
 		}
 		want = append(want, sdkExternalModules...)
+		for p := range sdkExternalSymbols {
+			want = append(want, p)
+		}
 		sort.Strings(want)
 		for _, p := range want {
 			if !strings.Contains(doc, "`"+p+"`") {
