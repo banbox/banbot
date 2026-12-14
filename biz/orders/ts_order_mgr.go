@@ -79,6 +79,9 @@ type HubOrderJournal struct {
 	Commands          map[string]*HubFrozenCommand
 	Cursor            int64
 	Lots              map[string]*HubProjectedLot
+	// Retired are the tombstones of the settled lots dropped from Lots (ts_order_retention.go): lot key to the
+	// time it was dropped. Additive: journals without it load unchanged.
+	Retired map[string]int64 `json:",omitempty"`
 	// Plans/Followups hold the robot-side take-profit ladder and OCO state
 	// (hub_order_ladder.go). Additive: journals without them load unchanged.
 	Plans     map[string]*HubLotPlan  `json:",omitempty"`
@@ -103,6 +106,8 @@ type TSOrderMgr struct {
 	Backoff  map[string]*hubBackoff // per-lot follow-up retry state, memory only
 	// takeoverWarned dedupes takeover warnings; memory only.
 	takeoverWarned map[string]bool
+	// tombstoneSweepAt is when Journal.Retired is next swept for tombstones past their memory (memory only).
+	tombstoneSweepAt int64
 	// marks: last price per symbol seen by UpdateByDataSeries (mark for the
 	// profit fields of open views). infoMu guards infoStage/infoWarned, the
 	// staging area of strategy SetInfo writes (see hub_order_view_state.go); it is

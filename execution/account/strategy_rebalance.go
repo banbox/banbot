@@ -94,6 +94,18 @@ func (s *SharedAccount) PrepareStrategiesWithCheckpoint(updates []StrategyRebala
 // PrepareStrategiesWithCheckpoints freezes every strategy checkpoint in one
 // account transaction. Checkpoint contents participate in retry identity.
 func (s *SharedAccount) PrepareStrategiesWithCheckpoints(updates []StrategyRebalance, ctx context.Context, policyCheckpoints []store.StrategyCheckpoint) (PreparedRebalance, error) {
+	return s.prepareStrategies(updates, ctx, policyCheckpoints, false)
+}
+
+// PrepareTickStrategies is PrepareStrategiesWithCheckpoints for an autonomous pending tick. Its plan identity
+// is derived from the tick's inputs, so no one replays or resumes it: when the tick decides nothing new (the
+// plan would equal the latest one, see OwnerExecutor.PrepareUnlessUnchanged) it stores no plan and no
+// per-plan identity record, only the state records that really changed, and returns Unchanged.
+func (s *SharedAccount) PrepareTickStrategies(updates []StrategyRebalance, ctx context.Context, policyCheckpoints []store.StrategyCheckpoint) (PreparedRebalance, error) {
+	return s.prepareStrategies(updates, ctx, policyCheckpoints, true)
+}
+
+func (s *SharedAccount) prepareStrategies(updates []StrategyRebalance, ctx context.Context, policyCheckpoints []store.StrategyCheckpoint, tick bool) (PreparedRebalance, error) {
 	if !s.Ready {
 		return PreparedRebalance{}, errors.New("execution: shared account is not reconciled")
 	}
@@ -179,12 +191,29 @@ func (s *SharedAccount) PrepareStrategiesWithCheckpoints(updates []StrategyRebal
 	checkpoints = append(checkpoints, policyCheckpoints...)
 	checkpoints = append(checkpoints, ordering...)
 	for _, update := range updates {
-		checkpoints = append(checkpoints, store.StrategyCheckpoint{Strategy: update.Strategy, Name: name, Payload: data})
+		checkpoints = append(checkpoints, store.StrategyCheckpoint{Strategy: update.Strategy, Name: name, Payload: data, PlanScoped: true})
 	}
 	if revision.Empty {
+		if tick {
+			checkpoints = withoutPlanScoped(checkpoints)
+		}
 		return PreparedRebalance{}, s.savePolicyCheckpoints(ctx, checkpoints)
 	}
+	if tick {
+		return s.prepareRebalanceUnlessUnchanged(combined, ctx, checkpoints)
+	}
 	return s.prepareRebalanceWithCheckpoints(combined, ctx, checkpoints)
+}
+
+// withoutPlanScoped drops the records that only exist with a stored plan.
+func withoutPlanScoped(checkpoints []store.StrategyCheckpoint) []store.StrategyCheckpoint {
+	kept := make([]store.StrategyCheckpoint, 0, len(checkpoints))
+	for _, c := range checkpoints {
+		if !c.PlanScoped {
+			kept = append(kept, c)
+		}
+	}
+	return kept
 }
 
 // normalizeStrategyUpdates sorts a copy of the batch, defaults and validates every revision, requires one plan

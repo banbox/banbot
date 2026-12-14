@@ -91,8 +91,10 @@ func (e *EmbeddedHub) run(ctx context.Context, account *accountpkg.SharedAccount
 		previous := e.err
 		e.err = err
 		e.mu.Unlock()
-		// The account's own report worker runs the same tick and freezes the
-		// account on failure; this extra tick only reports, once per change.
+		// This is a full tick (prepare and send), serialised with the report
+		// worker's own tick by the account's WithState. The worker freezes the
+		// account on failure; this one only reports, once per change. It gives the
+		// embedded robot a 1 s trigger cadence against the worker's ReportTick.
 		if err != nil && (previous == nil || previous.Error() != err.Error()) {
 			log.Warn("embedded hub pending tick failed", zap.Error(err))
 		} else if err == nil && previous != nil {

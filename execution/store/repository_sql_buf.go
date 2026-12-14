@@ -154,7 +154,7 @@ func buildPostings(n int) string {
 
 func buildCheckpoints(n int) string {
 	return "INSERT INTO exec_checkpoint(account,kind,strategy,name,payload) VALUES" + repeatRows("(?,'strategy',?,?,?)", n) +
-		" ON CONFLICT(account,kind,strategy,name) DO UPDATE SET payload=excluded.payload"
+		" ON CONFLICT(account,kind,strategy,name) DO UPDATE SET payload=excluded.payload WHERE exec_checkpoint.payload IS NOT excluded.payload" // an identical rewrite dirties no page
 }
 
 func buildStamps(n int) string {

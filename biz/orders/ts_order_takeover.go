@@ -134,6 +134,7 @@ func (m *TSOrderMgr) adoptTakeoversLocked(page exacct.TimeSeriesProjectionPage, 
 		}
 		entered := absSharedSteps(request.ExpectedSignedSteps)
 		m.markDirtyLocked()
+		delete(m.Journal.Retired, k) // held again: a new life of a lot dropped earlier
 		m.Journal.Lots[k] = &HubProjectedLot{Record: record, LotTotals: LotTotals{Entered: entered, Fees: adopted.Position.Fees}, EntryCost: adopted.Position.CostBasis, EntryMS: request.AtMS}
 	}
 	return m.saveIfChangedLocked() // usually nothing was adopted: the idle poll passes here

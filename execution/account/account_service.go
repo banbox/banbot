@@ -15,6 +15,8 @@ import (
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
 	storepkg "github.com/banbox/banbot/execution/store"
+	"github.com/banbox/banexg/log"
+	"go.uber.org/zap"
 )
 
 // SharedExecutionOptions describes a process-owned service, never a second
@@ -173,6 +175,13 @@ func NewSharedAccount(owner *AccountHandle, opts SharedExecutionOptions) (*Share
 		cancel()
 		_ = store.Close()
 		return nil, err
+	}
+	if pruned, err := store.PruneIdleTickPlans(ctx); err != nil {
+		cancel()
+		_ = store.Close()
+		return nil, err
+	} else if pruned > 0 {
+		log.Info("execution: pruned plans of idle pending ticks", zap.Int("plans", pruned))
 	}
 	if err := account.Executor.Gate.load(ctx, store); err != nil {
 		cancel()
@@ -488,6 +497,15 @@ func (s *SharedAccount) prepareRebalance(request ledger.CombinedRebalance, opera
 }
 
 func (s *SharedAccount) prepareRebalanceWithCheckpoints(request ledger.CombinedRebalance, operationCtx context.Context, checkpoints []storepkg.StrategyCheckpoint) (PreparedRebalance, error) {
+	return s.prepareRebalanceRecords(request, operationCtx, checkpoints, false)
+}
+
+// prepareRebalanceUnlessUnchanged is prepareRebalanceWithCheckpoints for an autonomous tick (see OwnerExecutor.PrepareUnlessUnchanged).
+func (s *SharedAccount) prepareRebalanceUnlessUnchanged(request ledger.CombinedRebalance, operationCtx context.Context, checkpoints []storepkg.StrategyCheckpoint) (PreparedRebalance, error) {
+	return s.prepareRebalanceRecords(request, operationCtx, checkpoints, true)
+}
+
+func (s *SharedAccount) prepareRebalanceRecords(request ledger.CombinedRebalance, operationCtx context.Context, checkpoints []storepkg.StrategyCheckpoint, unlessUnchanged bool) (PreparedRebalance, error) {
 	risk, validUntil, riskErr := s.rebalanceRisk(operationCtx, &request)
 	if riskErr != nil {
 		return PreparedRebalance{}, riskErr
@@ -520,7 +538,7 @@ func (s *SharedAccount) prepareRebalanceWithCheckpoints(request ledger.CombinedR
 	}
 	if err == nil {
 		carryKnownPlan(&request, plan)
-		return s.executeRebalancePrepare(operationCtx, request, checkpoints)
+		return s.executeRebalancePrepare(operationCtx, request, checkpoints, false)
 	}
 	if err := s.carryContributorConstraints(operationCtx, &request, latestPlan); err != nil {
 		return PreparedRebalance{}, err
@@ -528,7 +546,7 @@ func (s *SharedAccount) prepareRebalanceWithCheckpoints(request ledger.CombinedR
 	if err := s.carryLatestPlan(operationCtx, &request, latestPlan); err != nil {
 		return PreparedRebalance{}, err
 	}
-	return s.executeRebalancePrepare(operationCtx, request, checkpoints)
+	return s.executeRebalancePrepare(operationCtx, request, checkpoints, unlessUnchanged)
 }
 
 // rebalanceRisk reads the portfolio risk and the quote validity horizon under the owner's local lane.
@@ -545,8 +563,11 @@ func (s *SharedAccount) rebalanceRisk(operationCtx context.Context, request *led
 	return risk, validUntil, err
 }
 
-func (s *SharedAccount) executeRebalancePrepare(operationCtx context.Context, request ledger.CombinedRebalance, checkpoints []storepkg.StrategyCheckpoint) (PreparedRebalance, error) {
+func (s *SharedAccount) executeRebalancePrepare(operationCtx context.Context, request ledger.CombinedRebalance, checkpoints []storepkg.StrategyCheckpoint, unlessUnchanged bool) (PreparedRebalance, error) {
 	executor := s.executorFor(operationCtx)
+	if unlessUnchanged {
+		return executor.PrepareUnlessUnchanged(request, checkpoints)
+	}
 	if len(checkpoints) > 0 {
 		return executor.PrepareRebalanceWithCheckpoints(request, checkpoints)
 	}

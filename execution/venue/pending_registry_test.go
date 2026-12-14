@@ -47,7 +47,7 @@ func TestPendingBookRejectsInvalidDefinitions(t *testing.T) {
 	}
 }
 
-func saveTestPendingBook(t *testing.T, store *storepkg.Store, definitions []ledger.PendingDefinition) {
+func saveTestPendingBook(t testing.TB, store *storepkg.Store, definitions []ledger.PendingDefinition) {
 	t.Helper()
 	checkpoint, err := storepkg.PendingBookCheckpoint(definitions)
 	if err != nil {
