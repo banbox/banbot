@@ -1,6 +1,7 @@
 package opt
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -60,20 +61,24 @@ func (r *BTResult) cmdReports(orders []*ormo.InOutOrder) string {
 	}, r.textMetrics(orders))
 }
 
+// dumpBtFiles writes the result files of a run. detail.json, orders.csv, orders.gob and config.yml are inputs of
+// `opt/repro` (compare, verify) and of `tool bt-result` / `tool sim-bt`, so a failure to write any of them fails the
+// run; every file is still attempted (a partial result directory is easier to diagnose than a missing one). The
+// charts, the strategy output logs and the strategy source backup are conveniences: their failure is only logged.
 func (r *BTResult) dumpBtFiles(reset bool) *errs.Error {
-	csvPath := fmt.Sprintf("%s/orders.csv", r.OutDir)
 	orders := r.historyOrders()
-	err_ := dumpOrdersCSV(orders, csvPath, r.reportRuntimeDeps())
-	if err_ != nil {
-		r.logger().Error("dump orders.csv fail", zap.Error(err_))
+	var failed []error
+	if err := dumpOrdersCSV(orders, filepath.Join(r.OutDir, "orders.csv"), r.reportRuntimeDeps()); err != nil {
+		r.logger().Error("dump orders.csv fail", zap.Error(err))
+		failed = append(failed, fmt.Errorf("orders.csv: %w", err))
 	}
-
-	err := ormo.DumpOrdersGobItems(filepath.Join(r.OutDir, "orders.gob"), orders)
-	if err != nil {
-		r.logger().Warn("dump orders.gob fail", zap.Error(err))
+	if err := ormo.DumpOrdersGobItems(filepath.Join(r.OutDir, "orders.gob"), orders); err != nil {
+		r.logger().Error("dump orders.gob fail", zap.Error(err))
+		failed = append(failed, fmt.Errorf("orders.gob: %w", err))
 	}
-
-	r.dumpConfig()
+	if err := r.dumpConfig(); err != nil {
+		failed = append(failed, fmt.Errorf("config.yml: %w", err))
+	}
 
 	if reset {
 		r.dumpStrategy()
@@ -83,7 +88,14 @@ func (r *BTResult) dumpBtFiles(reset bool) *errs.Error {
 
 	r.DumpCharts()
 
-	return r.dumpDetail("")
+	detailErr := r.dumpDetail("")
+	if detailErr != nil {
+		return detailErr
+	}
+	if len(failed) > 0 {
+		return errs.New(errs.CodeIOWriteFail, fmt.Errorf("result files not written: %w", errors.Join(failed...)))
+	}
+	return nil
 }
 
 // DumpOrdersCSV uses the run's timezone and configuration, so
@@ -92,23 +104,24 @@ func DumpOrdersCSV(orders []*ormo.InOutOrder, outPath string, deps *biz.RuntimeD
 	return dumpOrdersCSV(orders, outPath, NewReportDeps(deps))
 }
 
-func (r *BTResult) dumpConfig() {
+func (r *BTResult) dumpConfig() error {
 	cfg := r.runtimeConfig()
 	if cfg == nil {
 		r.logger().Error("runtime config is unavailable while dumping backtest config")
-		return
+		return errors.New("runtime config is unavailable")
 	}
 	data, err := cfg.Desensitize().DumpYaml()
 	if err != nil {
 		r.logger().Error("marshal config as yaml fail", zap.Error(err))
-		return
+		return err
 	}
-	outName := fmt.Sprintf("%s/config.yml", r.OutDir)
+	outName := filepath.Join(r.OutDir, "config.yml")
 	// 这里不检查是否存在，直接覆盖，因webUI创建的带有敏感信息
-	err_ := os.WriteFile(outName, data, 0644)
-	if err_ != nil {
-		r.logger().Error("save yaml to file fail", zap.Error(err_))
+	if err := os.WriteFile(outName, data, 0644); err != nil {
+		r.logger().Error("save yaml to file fail", zap.Error(err))
+		return err
 	}
+	return nil
 }
 
 func (r *BTResult) dumpStrategy() {
