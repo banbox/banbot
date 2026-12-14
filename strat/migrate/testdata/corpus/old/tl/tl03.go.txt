@@ -1,0 +1,76 @@
+package main
+
+import (
+	"time"
+
+	"github.com/banbox/banbot/btime"
+	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/strat"
+	ta "github.com/banbox/banta"
+)
+
+func init() {
+	strat.RegisterStrategy("demo", Demo)
+}
+
+// Demo: 快慢 SMA 比较策略。fast>=slow 时持续买入，fast<slow 时清仓。
+func Demo(pol *config.RunPolicyConfig) *strat.TradeStrat {
+	slow := pol.DefInt("slowWindow", 10, core.PNorm(5, 60))
+	fast := pol.DefInt("fastWindow", 1, core.PNorm(1, 10))
+	pol.Require(fast < slow, "require fast < slow")
+
+	// loading 对应原策略的固定买入股数。可通过 pair_params 为每个品种配置。
+	loading := pol.Params["loading"]
+
+	// 09:30 EST(UTC-5 固定) = 14:30 UTC；16:00 EST = 21:00 UTC
+	const openMin = 870
+	const closeMin = btime.NewYorkCloseMinutes
+	const checkIntervalMin = 20
+
+	return &strat.TradeStrat{
+		WarmupNum:    slow * 3,
+		EachMaxLong:  0,  // 原策略每次满足条件都重复买入，不限同向单数
+		EachMaxShort: -1, // 原策略只有买入与卖出平仓，不做空
+		OnData: strat.RouteData(strat.DataHandlers{
+			Main: func(s *strat.StratJob, _ strat.DataEvent) {
+				e := s.Env
+
+				// 指标每根 bar 无条件计算
+				fastMa := ta.SMA(e.Close, fast).Get(0)
+				slowMa := ta.SMA(e.Close, slow).Get(0)
+
+				// 交易时段过滤：周一至周五美股常规时段（EST 换算为 UTC）
+				if !btime.BarTouchesUTCWeekdays(e.TimeStart, e.TimeStop,
+					time.Monday, time.Tuesday, time.Wednesday, time.Thursday, time.Friday) {
+					return
+				}
+				if !btime.BarInUTCWindow(e.TimeStart, e.TimeStop, openMin, closeMin) {
+					return
+				}
+
+				// 原策略从 09:30 开始每隔 20 分钟检查一次，首次检查为 09:50。
+				checkTime := time.UnixMilli(e.TimeStop).UTC()
+				minuteOfDay := checkTime.Hour()*60 + checkTime.Minute()
+				minutesSinceOpen := minuteOfDay - openMin
+				if checkTime.Second() != 0 || checkTime.Nanosecond() != 0 ||
+					minutesSinceOpen <= 0 || minutesSinceOpen%checkIntervalMin != 0 {
+					return
+				}
+
+				if fastMa >= slowMa { // NaN 时为 false
+					// 使用原策略每个品种配置的固定买入数量，不回退到默认单笔金额。
+					if loading > 0 {
+						s.OpenOrder(&strat.EnterReq{
+							Tag:    "fast_ge_slow_buy",
+							Amount: loading,
+						})
+					}
+				} else {
+					// SELL/Liquidation：清掉全部持仓
+					s.CloseOrders(&strat.ExitReq{Tag: "fast_lt_slow_sell", Dirt: core.OdDirtLong})
+				}
+			},
+		}),
+	}
+}

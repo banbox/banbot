@@ -1,0 +1,318 @@
+package main
+
+// 规则清单：
+// 1. show_a/show_b：分别启用 Model A、Model B 的信号及交易；显示颜色、画线、标签、箭头和告警属于图形界面功能，不影响交易。
+// 2. in_london/in_ny：按 GMT/UTC 会话判断，重叠时 London 优先；NY 开始时重置 Model A。
+// 3. lon_oh/lon_ch、ny_oh/ny_ch、ldk_oh/ldk_ch、ny_ent_oh/ny_ent_ch：保留源码默认 UTC 时段，窗口过滤使用 bar 重叠语义。
+// 4. new_day、pdh/pdl：UTC 日切重置 Model B，使用上一完整 UTC 日的最高、最低价，避免前视。
+// 5. Model B sweep：伦敦 kill zone 内首次扫破 PDL 或 PDH 时确定方向；同根同时扫破时 PDL 优先；reclaim 前持续更新同方向极值。
+// 6. Model B reclaim：扫低后收盘重新高于 PDL，或扫高后收盘重新低于 PDH；取前根实体作为 OB，允许扫破当根 reclaim。
+// 7. Model A opening range：NY 起始后的前 orN 根 K 线形成区间，在下一根确认。
+// 8. Model A displacement：确认 OR 后，至少等待 dispN 根；最近 dispN 根收盘全部严格位于 OR 上方或下方；取其之前一根实体作为供需区。
+// 9. entry_a/entry_b：当前或前根 K 线触及对应区域，且当前实体吞没前根实体并满足方向和区域边界条件；A 限 NY，B 限 NY entry 窗口。
+// 10. done_a/done_b：A 每个 NY 会话、B 每个 UTC 日最多产生一次信号；信号出现即置位，即使交易请求未被接受也不重复发信号。
+// 11. sl_a/sl_b、rr_a/rr_b：按区域边界或 sweep 极值设置止损，按信号收盘价至止损的距离计算固定止盈。
+// 12. 原脚本是 indicator，不含实际下单、仓位、信号平仓、追踪止损或时间平仓；此处将标注的 Entry/SL/TP 转为市价入场和触价保护单，仓位由 Banbot 配置决定。
+// 13. timeframe：主运行周期由 Banbot 工作流/配置选择，不在策略内强制过滤周期。
+// 14. ldn_open/ldn_close/ldn_bias 仅用于图表标签，不参与任何交易条件；图形展示不转换。
+
+import (
+	"math"
+
+	"github.com/banbox/banbot/btime"
+	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/exg"
+	"github.com/banbox/banbot/strat"
+	"github.com/banbox/banexg"
+)
+
+type momentumState struct {
+	prevSession int
+	dayIndex    int64
+	daySet      bool
+	barIndex    int64
+
+	nyStart int64
+	orIndex int64
+	orHigh  float64
+	orLow   float64
+	orSet   bool
+
+	displaced bool
+	aBull     bool
+	aZoneOn   bool
+	aZoneHigh float64
+	aZoneLow  float64
+	doneA     bool
+
+	bSweepStarted bool
+	bSwept        bool
+	bBull         bool
+	bExtreme      float64
+	bReclaim      bool
+	bZoneOn       bool
+	bZoneHigh     float64
+	bZoneLow      float64
+	doneB         bool
+}
+
+func init() {
+	strat.RegisterStrategy("demo", Demo)
+}
+
+func Demo(pol *config.RunPolicyConfig) *strat.TradeStrat {
+	showA := pol.DefInt("showA", 1, core.PNorm(0, 1))
+	showB := pol.DefInt("showB", 1, core.PNorm(0, 1))
+	rrA := pol.Def("rrA", 1.8, core.PNorm(0.5, 5))
+	slA := pol.Def("slA", 12, core.PNorm(0, 30))
+	rrB := pol.Def("rrB", 2.0, core.PNorm(0.5, 5))
+	slB := pol.Def("slB", 8, core.PNorm(0, 30))
+	dispN := pol.DefInt("dispN", 4, core.PNorm(2, 5))
+	orN := pol.DefInt("orN", 1, core.PNorm(1, 5))
+
+	// 这些是源码中的会话输入，单位为 UTC 小时。
+	lonOpen := pol.DefInt("lonOpen", 7, core.PNorm(0, 23))
+	lonClose := pol.DefInt("lonClose", 13, core.PNorm(0, 23))
+	nyOpen := pol.DefInt("nyOpen", 13, core.PNorm(0, 23))
+	nyClose := pol.DefInt("nyClose", 21, core.PNorm(0, 23))
+	ldkOpen := pol.DefInt("ldkOpen", 7, core.PNorm(0, 23))
+	ldkClose := pol.DefInt("ldkClose", 11, core.PNorm(0, 23))
+	nyEntryOpen := pol.DefInt("nyEntryOpen", 13, core.PNorm(0, 23))
+	nyEntryClose := pol.DefInt("nyEntryClose", 17, core.PNorm(0, 23))
+
+	pol.Require(showA >= 0 && showA <= 1, "require showA in [0, 1]")
+	pol.Require(showB >= 0 && showB <= 1, "require showB in [0, 1]")
+	pol.Require(rrA >= 0.5 && rrB >= 0.5, "require rrA and rrB >= 0.5")
+	pol.Require(slA >= 0 && slB >= 0, "require nonnegative SL buffers")
+	pol.Require(dispN >= 2 && dispN <= 5, "require dispN in [2, 5]")
+	pol.Require(orN >= 1 && orN <= 5, "require orN in [1, 5]")
+	pol.Require(lonOpen >= 0 && lonOpen < 24 && lonClose >= 0 && lonClose < 24 && lonOpen != lonClose, "require valid London hours")
+	pol.Require(nyOpen >= 0 && nyOpen < 24 && nyClose >= 0 && nyClose < 24 && nyOpen != nyClose, "require valid NY hours")
+	pol.Require(ldkOpen >= 0 && ldkOpen < 24 && ldkClose >= 0 && ldkClose < 24 && ldkOpen != ldkClose, "require valid kill-zone hours")
+	pol.Require(nyEntryOpen >= 0 && nyEntryOpen < 24 && nyEntryClose >= 0 && nyEntryClose < 24 && nyEntryOpen != nyEntryClose, "require valid NY entry hours")
+
+	return &strat.TradeStrat{
+		WarmupNum:    100,
+		EachMaxLong:  0,
+		EachMaxShort: 0,
+		OnStartUp: func(s *strat.StratJob) {
+			s.More = &momentumState{}
+		},
+		OnData: strat.RouteData(strat.DataHandlers{
+			Main: func(s *strat.StratJob, _ strat.DataEvent) {
+				e := s.Env
+				st := s.More.(*momentumState)
+				st.barIndex++
+
+				// 无条件推进上一完整 UTC 日的统计，包括预热期。
+				prevDay, prevDayOK := s.PrevDayOHLC(btime.UTC0Minutes)
+
+				inLondon := btime.BarInUTCWindow(e.TimeStart, e.TimeStop, lonOpen*60, lonClose*60)
+				inNY := btime.BarInUTCWindow(e.TimeStart, e.TimeStop, nyOpen*60, nyClose*60)
+				inKillzone := btime.BarInUTCWindow(e.TimeStart, e.TimeStop, ldkOpen*60, ldkClose*60)
+				inNYEntry := btime.BarInUTCWindow(e.TimeStart, e.TimeStop, nyEntryOpen*60, nyEntryClose*60)
+
+				// 对应 Pine cur：London 的优先级高于 NY。
+				session := 0 // OFF
+				if inLondon {
+					session = 1
+				} else if inNY {
+					session = 2
+				}
+				nyStart := session == 2 && st.prevSession != 2
+				st.prevSession = session
+
+				day := btime.SessionDayIndex(e.TimeStart, btime.UTC0Minutes)
+				if st.daySet && day != st.dayIndex {
+					st.bSweepStarted = false
+					st.bSwept = false
+					st.bBull = false
+					st.bExtreme = 0
+					st.bReclaim = false
+					st.bZoneOn = false
+					st.bZoneHigh = 0
+					st.bZoneLow = 0
+					st.doneB = false
+				}
+				st.dayIndex = day
+				st.daySet = true
+
+				o, h, l, c := e.Open.Get(0), e.High.Get(0), e.Low.Get(0), e.Close.Get(0)
+				if math.IsNaN(o) || math.IsNaN(h) || math.IsNaN(l) || math.IsNaN(c) || c <= 0 {
+					return
+				}
+
+				if nyStart {
+					st.nyStart = st.barIndex
+					st.orIndex = 0
+					st.orHigh = 0
+					st.orLow = 0
+					st.orSet = false
+					st.displaced = false
+					st.aBull = false
+					st.aZoneOn = false
+					st.aZoneHigh = 0
+					st.aZoneLow = 0
+					st.doneA = false
+				}
+
+				po, pc := e.Open.Get(1), e.Close.Get(1)
+				ph, pl := e.High.Get(1), e.Low.Get(1)
+				previousReady := !math.IsNaN(po) && !math.IsNaN(pc) &&
+					!math.IsNaN(ph) && !math.IsNaN(pl)
+
+				// Model B：先扫破，再在同一根或后续 K 线确认 reclaim。
+				if showB != 0 && prevDayOK && inKillzone && !st.bSwept {
+					if l < prevDay.Low {
+						if !st.bSweepStarted {
+							st.bSweepStarted = true
+							st.bBull = true
+							st.bExtreme = l
+						}
+						if st.bBull && l < st.bExtreme {
+							st.bExtreme = l
+						}
+					}
+					if h > prevDay.High {
+						if !st.bSweepStarted {
+							st.bSweepStarted = true
+							st.bBull = false
+							st.bExtreme = h
+						}
+						if !st.bBull && h > st.bExtreme {
+							st.bExtreme = h
+						}
+					}
+				}
+				if showB != 0 && prevDayOK && st.bSweepStarted && !st.bReclaim && !st.doneB {
+					reclaim := (st.bBull && c > prevDay.Low) || (!st.bBull && c < prevDay.High)
+					if reclaim {
+						st.bReclaim = true
+						st.bSwept = true
+						// Pine 在前根不可用时得到 na 区域，不产生有效入场。
+						if previousReady {
+							st.bZoneHigh = math.Max(po, pc)
+							st.bZoneLow = math.Min(po, pc)
+							st.bZoneOn = true
+						}
+					}
+				}
+
+				// Model A：源码以 bar 数而非固定分钟数定义 OR。
+				if showA != 0 && session == 2 && !st.orSet && st.nyStart > 0 {
+					barsIn := st.barIndex - st.nyStart
+					if barsIn < int64(orN) {
+						if barsIn == 0 {
+							st.orHigh, st.orLow = h, l
+						} else {
+							st.orHigh = math.Max(st.orHigh, h)
+							st.orLow = math.Min(st.orLow, l)
+						}
+					} else if barsIn == int64(orN) && st.orHigh > 0 {
+						st.orSet = true
+						st.orIndex = st.barIndex
+					}
+				}
+
+				if showA != 0 && session == 2 && st.orSet && !st.displaced &&
+					st.barIndex >= st.orIndex+int64(dispN) {
+					bull, bear := true, true
+					for i := 0; i < dispN; i++ {
+						v := e.Close.Get(i)
+						if math.IsNaN(v) || v <= st.orHigh {
+							bull = false
+						}
+						if math.IsNaN(v) || v >= st.orLow {
+							bear = false
+						}
+					}
+					if bull || bear {
+						zoneOpen, zoneClose := e.Open.Get(dispN), e.Close.Get(dispN)
+						st.displaced = true
+						st.aBull = bull
+						if !math.IsNaN(zoneOpen) && !math.IsNaN(zoneClose) {
+							st.aZoneHigh = math.Max(zoneOpen, zoneClose)
+							st.aZoneLow = math.Min(zoneOpen, zoneClose)
+							st.aZoneOn = true
+						}
+					}
+				}
+
+				if !previousReady {
+					return
+				}
+				prevBodyHigh, prevBodyLow := math.Max(po, pc), math.Min(po, pc)
+				bodyHigh, bodyLow := math.Max(o, c), math.Min(o, c)
+				bullEngulf := c > o && bodyLow <= prevBodyLow && bodyHigh >= prevBodyHigh
+				bearEngulf := c < o && bodyHigh >= prevBodyHigh && bodyLow <= prevBodyLow
+
+				// Pine 的 pip 为当前品种最小报价单位的 10 倍。
+				// 无法从市场信息确定固定 tick 时，不以价格比例替代。
+				pip := math.NaN()
+				market := exg.Default.Markets[s.Symbol.Symbol]
+				if market != nil && market.Precision != nil {
+					switch market.Precision.ModePrice {
+					case banexg.PrecModeTickSize:
+						pip = market.Precision.Price * 10
+					case banexg.PrecModeDecimalPlace:
+						pip = math.Pow(10, -market.Precision.Price) * 10
+					}
+				}
+
+				if showA != 0 && session == 2 && st.aZoneOn && !st.doneA {
+					inZone := (pl <= st.aZoneHigh && ph >= st.aZoneLow) ||
+						(l <= st.aZoneHigh && h >= st.aZoneLow)
+					bull := st.aBull && bullEngulf && c > st.aZoneLow
+					bear := !st.aBull && bearEngulf && c < st.aZoneHigh
+					if inZone && (bull || bear) {
+						st.doneA = true
+						sl := st.aZoneLow - slA*pip
+						if bear {
+							sl = st.aZoneHigh + slA*pip
+						}
+						risk := math.Abs(c - sl)
+						tp := c + risk*rrA
+						if bear {
+							tp = c - risk*rrA
+						}
+						// 原指标允许画出方向无效的 SL；交易引擎不能接受该保护单。
+						if !s.IsWarmUp && pip > 0 && risk > 0 && sl > 0 && tp > 0 &&
+							((bull && sl < c) || (bear && sl > c)) {
+							_ = s.OpenOrder(&strat.EnterReq{
+								Tag: "A_ny_momentum", Short: bear,
+								StopLoss: sl, TakeProfit: tp, Log: true,
+							})
+						}
+					}
+				}
+
+				if showB != 0 && inNYEntry && st.bZoneOn && !st.doneB {
+					inZone := (pl <= st.bZoneHigh && ph >= st.bZoneLow) ||
+						(l <= st.bZoneHigh && h >= st.bZoneLow)
+					bull := st.bBull && bullEngulf && c > st.bZoneLow
+					bear := !st.bBull && bearEngulf && c < st.bZoneHigh
+					if inZone && (bull || bear) {
+						st.doneB = true
+						sl := st.bExtreme - slB*pip
+						if bear {
+							sl = st.bExtreme + slB*pip
+						}
+						risk := math.Abs(c - sl)
+						tp := c + risk*rrB
+						if bear {
+							tp = c - risk*rrB
+						}
+						if !s.IsWarmUp && pip > 0 && risk > 0 && sl > 0 && tp > 0 &&
+							((bull && sl < c) || (bear && sl > c)) {
+							_ = s.OpenOrder(&strat.EnterReq{
+								Tag: "B_london_reversal", Short: bear,
+								StopLoss: sl, TakeProfit: tp, Log: true,
+							})
+						}
+					}
+				}
+			},
+		}),
+	}
+}

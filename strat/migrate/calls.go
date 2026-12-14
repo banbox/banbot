@@ -42,12 +42,13 @@ var engineMethods = map[string]bool{
 
 var engineIdents = map[string]bool{
 	"State": true, "NewState": true, "NewBatchState": true, "FinalizePairRotation": true, "CheckPolicy": true, "DataJobs": true,
+	"RebalanceBatchWeights": true, "BatchRebalanceOpts": true, "BatchRebalanceResult": true, "InverseVolWeights": true,
 }
 
 var manualJobFields = map[string]string{
 	"EnteredNum":    "count od.Enter != nil && od.Enter.Filled > 0 over s.Orders().List(strat.Both)",
-	"Entrys":        "engine-owned queue, no author equivalent",
-	"Exits":         "engine-owned queue, no author equivalent",
+	"Entrys":        "engine-owned queue, no author view: a `len(s.Entrys) > 0` guard asked whether an earlier callback of this bar queued an entry; keep a flag in s.More, or drop the test when one callback enters",
+	"Exits":         "engine-owned queue, no author view: keep a flag in s.More if the code must know about an exit queued earlier in the bar",
 	"TPMaxs":        "engine-owned bookkeeping, no author equivalent",
 	"MaxOpenLong":   "use Spec.EachMaxLong (or Orders().CanOpen(false) to test a disabled direction)",
 	"MaxOpenShort":  "use Spec.EachMaxShort (or Orders().CanOpen(true) to test a disabled direction)",
@@ -59,6 +60,12 @@ var manualJobFields = map[string]string{
 	"CloseShort":    "closing cannot be switched off per job; guard the Exit calls",
 	"ExgStopLoss":   "set Spec.LocalStopLoss: true in the strategy declaration",
 	"ExgTakeProfit": "set Spec.LocalTakeProfit: true in the strategy declaration",
+}
+
+// ExSymbol fields that Instrument does not have under the same name (ID and Symbol are unchanged).
+var exSymbolMoved = map[string]string{
+	"Exchange": "use Instrument.Scope", "ExgReal": "use Instrument.Scope",
+	"Market": "use Instrument.Asset, Kind, Inverse (and Quote, Settle)", "Combined": "use Instrument.Kind",
 }
 
 func (p *pass) need(path string) { p.imports[path] = true }
@@ -89,6 +96,7 @@ func (p *pass) requestLit(arg ast.Expr, name string) *ast.CompositeLit {
 }
 
 func (p *pass) callExpr(x *ast.CallExpr) {
+	p.packageCall(x)
 	if id, ok := x.Fun.(*ast.Ident); ok && id.Name == "len" && len(x.Args) == 1 {
 		if sel, ok := x.Args[0].(*ast.SelectorExpr); ok && p.isJob(sel.X) && (sel.Sel.Name == "LongOrders" || sel.Sel.Name == "ShortOrders") {
 			side := "Long"
@@ -105,13 +113,18 @@ func (p *pass) callExpr(x *ast.CallExpr) {
 	}
 	if job, ok := p.orderCall(sel, "OpenOrder", "Open"); ok && len(x.Args) == 1 {
 		if lit := p.requestLit(x.Args[0], "EnterReq"); lit != nil {
+			p.hoist = nil
 			opts, side, ok, why := p.enterOpts(lit)
 			if !ok {
+				p.hoist = nil
 				p.skip(RuleEnterLiteral, x.Pos(), why)
 				return
 			}
 			args := append([]string{side}, opts...)
-			p.replace(RuleEnterLiteral, x.Pos(), x.End(), joinCall(p.text(job), "Enter", args...))
+			if p.replace(RuleEnterLiteral, x.Pos(), x.End(), joinCall(p.text(job), "Enter", args...)) && p.hoist != nil {
+				p.edits = append(p.edits, edit{p.off(p.hoist.stmt.Pos()), p.off(p.hoist.stmt.Pos()), p.hoist.text})
+			}
+			p.hoist = nil
 			return
 		}
 		p.skip(RuleEnterLiteral, x.Pos(), "the request is built dynamically: rebuild it as a []strat.Opt list")
@@ -217,12 +230,18 @@ func (p *pass) sideLiteral(e ast.Expr) (string, bool) {
 	return "", false
 }
 
-func (p *pass) selectorExpr(x *ast.SelectorExpr, parent ast.Node, _ []ast.Node) {
+func (p *pass) selectorExpr(x *ast.SelectorExpr, parent ast.Node, stack []ast.Node) {
+	if p.packageSelector(x, parent, stack) {
+		return
+	}
 	if id, ok := x.X.(*ast.Ident); ok && id.Name == p.names.strat {
 		switch {
 		case engineIdents[x.Sel.Name]:
 			if p.replace(RuleEngineTypes, x.Pos(), x.End(), "engine."+x.Sel.Name) {
 				p.need(enginePath)
+				if x.Sel.Name == "RebalanceBatchWeights" {
+					p.note(RuleEngineTypes, x.Pos(), "the target weights are keyed by sid (int32), not by symbol")
+				}
 			}
 		case x.Sel.Name == "ScriptHost" || x.Sel.Name == "NewScriptRegistrySource" || x.Sel.Name == "ListStrats" || x.Sel.Name == "NewListStratsCommand":
 			p.skip(RuleManualSite, x.Pos(), "strat."+x.Sel.Name+" moved: see the migration table")
@@ -252,6 +271,11 @@ func (p *pass) selectorExpr(x *ast.SelectorExpr, parent ast.Node, _ []ast.Node) 
 			side = "Short"
 		}
 		p.replace(RuleJobFields, x.Pos(), x.End(), job+".Orders().List("+p.sel(side)+")")
+	case "Symbol":
+		p.replace(RuleJobFields, x.Sel.Pos(), x.Sel.End(), "Ins")
+		if f, ok := parent.(*ast.SelectorExpr); ok && f.X == ast.Expr(x) && exSymbolMoved[f.Sel.Name] != "" {
+			p.skip(RuleManualSite, f.Sel.Pos(), "ExSymbol."+f.Sel.Name+": "+exSymbolMoved[f.Sel.Name])
+		}
 	case "OrderNum":
 		p.replace(RuleJobFields, x.Pos(), x.End(), job+".Orders().Count("+p.sel("Both")+")")
 	case "CheckMS":
@@ -286,6 +310,7 @@ func (p *pass) isAssignTarget(x ast.Expr, parent ast.Node) bool {
 
 // assign deletes `s.ExgStopLoss = true` style statements: they set what is now the default.
 func (p *pass) assign(x *ast.AssignStmt) {
+	p.assignStratMake(x)
 	if len(x.Lhs) != 1 || len(x.Rhs) != 1 || x.Tok != token.ASSIGN {
 		return
 	}
@@ -302,7 +327,7 @@ func (p *pass) assign(x *ast.AssignStmt) {
 }
 
 // fixImports adds the imports the rewrites need and drops `core` when nothing uses it any more.
-func fixImports(name string, src []byte, needs map[string]bool) ([]byte, error) {
+func fixImports(name string, src []byte, needs, drops map[string]bool) ([]byte, error) {
 	fset := token.NewFileSet()
 	file, err := parser.ParseFile(fset, name, src, parser.ParseComments)
 	if err != nil {
@@ -321,22 +346,43 @@ func fixImports(name string, src []byte, needs map[string]bool) ([]byte, error) 
 	sort.Strings(add)
 	off := func(pos token.Pos) int { return fset.Position(pos).Offset }
 	var edits []edit
-	if spec := have[corePath]; spec != nil && spec.Name == nil {
+	// `core` and the packages the rewrites moved away from go when nothing uses them any more.
+	unused := map[string]bool{corePath: true}
+	for path := range drops {
+		unused[path] = true
+	}
+	var dropPaths []string
+	for path := range unused {
+		dropPaths = append(dropPaths, path)
+	}
+	sort.Strings(dropPaths)
+	for _, ipath := range dropPaths {
+		spec := have[ipath]
+		if spec == nil || spec.Name != nil {
+			continue
+		}
+		base := importBase(spec)
 		used := false
 		ast.Inspect(file, func(n ast.Node) bool {
 			if s, ok := n.(*ast.SelectorExpr); ok {
-				if id, ok := s.X.(*ast.Ident); ok && id.Name == "core" {
+				if id, ok := s.X.(*ast.Ident); ok && id.Name == base {
 					used = true
 				}
 			}
 			return !used
 		})
 		if !used {
-			end := off(spec.End())
+			start, end := off(spec.Pos()), off(spec.End())
+			for start > 0 && (src[start-1] == '\t' || src[start-1] == ' ') {
+				start--
+			}
 			for end < len(src) && src[end] != '\n' {
 				end++
 			}
-			edits = append(edits, edit{off(spec.Pos()), end, ""})
+			if end < len(src) {
+				end++ // the whole line goes, so no blank line is left in the import group
+			}
+			edits = append(edits, edit{start, end, ""})
 		}
 	}
 	if len(add) > 0 {

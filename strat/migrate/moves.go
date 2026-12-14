@@ -1,0 +1,229 @@
+package migrate
+
+import (
+	"go/ast"
+	"go/token"
+	"path"
+	"strconv"
+	"strings"
+)
+
+const (
+	btimePath    = "github.com/banbox/banbot/btime"
+	calendarPath = "github.com/banbox/banbot/market/calendar"
+	bizPath      = "github.com/banbox/banbot/biz"
+	ordersPath   = "github.com/banbox/banbot/biz/orders"
+	ormPath      = "github.com/banbox/banbot/orm"
+	utilsPath    = "github.com/banbox/banbot/utils"
+	exgPath      = "github.com/banbox/banbot/exg"
+
+	// RulePackageMoves rewrites package-level identifiers that moved to another package or became a call.
+	RulePackageMoves = "package-moves"
+	// RuleDataSubFields renames the fields of a strat.DataSub literal.
+	RuleDataSubFields = "data-sub-fields"
+)
+
+// btimeMoved lists the UTC session and calendar helpers that moved from package btime to package calendar with
+// the same name and signature.
+var btimeMoved = map[string]bool{
+	"InUTCWindow": true, "SessionDayIndex": true, "SessionStartMS": true, "MinutesIntoSession": true,
+	"IsNearSessionEnd": true, "BarInUTCWindow": true, "BarTouchesUTCWeekdays": true, "NormalizeDayMinutes": true,
+	"UTCSessionWindow": true, "MinuteMS": true, "HourMS": true, "DayMS": true, "MinutesPerDay": true,
+	"DayOfWeekUTC": true, "ISODayOfWeekUTC": true, "DaysInMonthUTC": true, "DaysFromMonthStartUTC": true,
+	"DaysBeforeMonthEndUTC": true, "WeekOfMonthUTC": true, "InMonthRangeUTC": true, "IsFirstBarOfPeriodUTC": true,
+	"IsLeapYearUTC": true, "IsMonthlyExpiryDayUTC": true, "IsNthWeekdayOfMonthUTC": true, "IsTurnOfMonthUTC": true,
+	"LastWeekdayOfMonthUTC": true, "NthWeekdayOfMonthUTC": true, "UTCCalendarParts": true,
+}
+
+// btimeAnchors are the removed session anchor constants (minutes from 00:00 UTC); each becomes its value.
+var btimeAnchors = map[string]int{
+	"UTC0Minutes": 0, "AsiaOpenMinutes": 0, "AsiaCloseMinutes": 8 * 60, "LondonOpenMinutes": 7 * 60,
+	"LondonCashOpenMinutes": 8 * 60, "LondonCloseMinutes": 16 * 60, "NYKillzoneOpenMinutes": 12 * 60,
+	"NewYorkOpenMinutes": 13*60 + 30, "USCashCloseMinutes": 20 * 60, "NewYorkCloseMinutes": 21 * 60,
+	"CMEOpenMinutes": 23 * 60, "CMECloseMinutes": 22 * 60,
+}
+
+const sessionWindowWhy = "the predefined window variables are data now: calendar.NamedSession(\"NewYork\") returns (window, ok); " +
+	"or use calendar.InUTCWindow(ms, startMin, endMin) with the anchor minutes"
+
+// removedAPIs are package-level identifiers without a mechanical replacement, by import path. Every use is
+// reported as a manual site with the reason.
+var removedAPIs = map[string]string{
+	"core.MinStakeAmount":   "the global minimum stake is gone: the instrument's rule set decides, and a too small order arrives as EvtOrderRejected in OnEvent",
+	"core.LiveMode":         "no process-wide mode flag: use s.IsLive() / s.IsRealLive() on the job",
+	"core.ExgName":          "no process-wide exchange: use s.Ins (the job's instrument)",
+	"core.Market":           "no process-wide market: use s.Ins.Asset / s.Ins.Kind",
+	"core.IsContract":       "no process-wide market: use s.Ins.Kind and s.Facts().Rules()",
+	"core.ContractType":     "no process-wide market: use s.Ins.Kind and s.Facts().Rules()",
+	"biz.GetWallets":        "use s.Wallet() (Equity, Available, Drawdown, MarginMode)",
+	"orm.GetExSymbol":       exSymbolGone,
+	"orm.GetExSymbolCur":    exSymbolGone,
+	"orm.GetSymbolByID":     "orm.ExSymbol is gone: look the instrument up in the runtime catalog (Catalog.BySID)",
+	"orm.ExSymbol":          "orm.ExSymbol is gone: the instrument type is *orm.Instrument",
+	"config.GetStakeAmount": "the stake config is not a global: size orders with strat.Cost / strat.Notional / strat.Risk",
+	"config.GetAccLeverage": "the account config is not a global: pass strat.Leverage to Enter",
+	"strat.GetJobs":         "the job registry belongs to the runtime (strat/engine.State)",
+	"strat.GetInfoJobs":     "the job registry belongs to the runtime (strat/engine.State)",
+	"strat.GetEnv":          "use s.Feeds().Env(symbol, tf)",
+	"btime.SessionUTC0":     sessionWindowWhy, "btime.SessionAsia": sessionWindowWhy, "btime.SessionLondon": sessionWindowWhy,
+	"btime.SessionNewYork": sessionWindowWhy, "btime.SessionUSCash": sessionWindowWhy, "btime.SessionCME": sessionWindowWhy,
+	"btime.KillzoneAsia": sessionWindowWhy, "btime.KillzoneLondon": sessionWindowWhy, "btime.KillzoneNewYork": sessionWindowWhy,
+	"btime.KillzoneLondonExit": sessionWindowWhy,
+}
+
+const exSymbolGone = "orm.ExSymbol is gone: reference another symbol with s.Feeds().Ref(symbol, tf, warmup), or look it up in the runtime catalog (Catalog.Lookup)"
+
+// manualJobMethods are removed StratJob methods without an author equivalent.
+var manualJobMethods = map[string]string{
+	"GetStakeAmount": "the stake config is not a global: size orders with strat.Cost / strat.Notional / strat.Risk",
+}
+
+// pkgOf resolves an identifier to the import path it names, or "".
+func (p *pass) pkgOf(e ast.Expr) string {
+	id, ok := e.(*ast.Ident)
+	if !ok {
+		return ""
+	}
+	return p.imps[id.Name]
+}
+
+func importBase(spec *ast.ImportSpec) string {
+	pth := strings.Trim(spec.Path.Value, `"`)
+	if spec.Name != nil {
+		return spec.Name.Name
+	}
+	return path.Base(pth)
+}
+
+// packageSelector handles `pkg.Name` for the moved and removed package-level identifiers.
+func (p *pass) packageSelector(x *ast.SelectorExpr, parent ast.Node, stack []ast.Node) bool {
+	pkg := p.pkgOf(x.X)
+	if pkg == "" {
+		return false
+	}
+	name := x.Sel.Name
+	switch pkg {
+	case btimePath:
+		switch {
+		case btimeMoved[name]:
+			p.moveTo(x, "calendar", calendarPath, btimePath)
+			return true
+		case isAnchor(name):
+			text := strconv.Itoa(btimeAnchors[name]) + " /* " + name + " */"
+			if p.replace(RulePackageMoves, x.Pos(), x.End(), text) {
+				p.drops[btimePath] = true
+			}
+			return true
+		case name == "MinutesOfDayUTC":
+			return true // rewritten with its call
+		}
+	case utilsPath:
+		if target := utilsMoves()[name]; target != "" {
+			p.moveTo(x, path.Base(target), target, utilsPath)
+		} else {
+			p.skip(RuleManualSite, x.Pos(), "utils."+name+": package utils was dissolved and this symbol has no one-to-one replacement")
+		}
+		return true
+	case exgPath:
+		p.skip(RuleManualSite, x.Pos(), "exg."+name+": the process-wide exchange is gone: use s.Ins and s.Facts().Rules() for market facts")
+		return true
+	case bizPath:
+		if name == "ProcessJobOrders" {
+			p.moveTo(x, "orders", ordersPath, bizPath)
+			return true
+		}
+	case stratPath:
+		if name == "StratMake" {
+			if !p.isStratMakeAssign(parent, stack) {
+				p.skip(RuleManualSite, x.Pos(), "strat.StratMake is gone: register with strat.RegisterStrategy(name, factory)")
+			}
+			return true
+		}
+	}
+	if why := removedAPIs[path.Base(pkg)+"."+name]; why != "" {
+		p.skip(RuleManualSite, x.Pos(), id(x.X)+"."+name+": "+why)
+		return true
+	}
+	return false
+}
+
+func isAnchor(name string) bool { _, ok := btimeAnchors[name]; return ok }
+
+func id(e ast.Expr) string {
+	if i, ok := e.(*ast.Ident); ok {
+		return i.Name
+	}
+	return ""
+}
+
+// moveTo replaces the package qualifier of x with the new package name and queues its import.
+func (p *pass) moveTo(x *ast.SelectorExpr, name, newPath, oldPath string) {
+	if p.replace(RulePackageMoves, x.X.Pos(), x.X.End(), name) {
+		p.need(newPath)
+		p.drops[oldPath] = true
+	}
+}
+
+func (p *pass) isStratMakeAssign(parent ast.Node, stack []ast.Node) bool {
+	idx, ok := parent.(*ast.IndexExpr)
+	if !ok || len(stack) < 3 {
+		return false
+	}
+	as, ok := stack[len(stack)-3].(*ast.AssignStmt)
+	return ok && len(as.Lhs) == 1 && as.Lhs[0] == ast.Expr(idx) && len(as.Rhs) == 1 && as.Tok == token.ASSIGN
+}
+
+// packageCall handles the calls of the moved package functions whose arguments change.
+func (p *pass) packageCall(x *ast.CallExpr) {
+	sel, ok := x.Fun.(*ast.SelectorExpr)
+	if !ok {
+		return
+	}
+	if p.pkgOf(sel.X) == btimePath && sel.Sel.Name == "MinutesOfDayUTC" && len(x.Args) == 1 {
+		if p.replace(RulePackageMoves, x.Pos(), x.End(), "calendar.MinutesIntoSession("+p.text(x.Args[0])+", 0)") {
+			p.need(calendarPath)
+			p.drops[btimePath] = true
+		}
+		return
+	}
+	if p.isJob(sel.X) {
+		if why := manualJobMethods[sel.Sel.Name]; why != "" {
+			p.skip(RuleManualSite, x.Pos(), sel.Sel.Name+": "+why)
+		}
+		return
+	}
+	// s.Strat.GetStakeAmount(s)
+	if inner, ok := sel.X.(*ast.SelectorExpr); ok && inner.Sel.Name == "Strat" && p.isJob(inner.X) {
+		if why := manualJobMethods[sel.Sel.Name]; why != "" {
+			p.skip(RuleManualSite, x.Pos(), sel.Sel.Name+": "+why)
+		}
+	}
+}
+
+// assignStratMake rewrites `strat.StratMake[name] = factory` to strat.RegisterStrategy(name, factory).
+func (p *pass) assignStratMake(x *ast.AssignStmt) {
+	if len(x.Lhs) != 1 || len(x.Rhs) != 1 || x.Tok != token.ASSIGN {
+		return
+	}
+	idx, ok := x.Lhs[0].(*ast.IndexExpr)
+	if !ok || !p.isStrat(idx.X, "StratMake") {
+		return
+	}
+	p.replace(RulePackageMoves, x.Pos(), x.End(), p.sel("RegisterStrategy")+"("+p.text(idx.Index)+", "+p.text(x.Rhs[0])+")")
+}
+
+// dataSubLit renames the ExSymbol key of a strat.DataSub literal to Ins.
+func (p *pass) dataSubLit(lit *ast.CompositeLit) {
+	if kv := findKV(lit, "ExSymbol"); kv != nil {
+		p.replace(RuleDataSubFields, kv.Key.Pos(), kv.Key.End(), "Ins")
+	}
+}
+
+// jobEnvMap reports `map[string]*strat.JobEnv`: the jobs of OnBatchInfos are keyed by sid (int32) now.
+func (p *pass) jobEnvMap(t *ast.MapType) {
+	key, ok := t.Key.(*ast.Ident)
+	star, isStar := t.Value.(*ast.StarExpr)
+	if ok && key.Name == "string" && isStar && p.isStrat(star.X, "JobEnv") {
+		p.skip(RuleManualSite, t.Pos(), "jobs are keyed by sid (int32), not by symbol: change the key type and look symbols up through JobEnv")
+	}
+}

@@ -1,0 +1,155 @@
+package main
+
+import (
+	"math"
+
+	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/strat"
+	ta "github.com/banbox/banta"
+)
+
+func init() {
+	// 使用 demo 作为此策略名称
+	strat.RegisterStrategy("demo", Demo)
+}
+
+// donState 每个 job 的可变状态：仅保存 BTC 趋势状态
+type donState struct {
+	// 1=BTC 多头，0=空头，-1=无法判断（禁止入场，但不影响出场）
+	btc int
+}
+
+// Demo: 日线只做多 Donchian 突破策略
+//
+//	入场: 收盘 > 前 donchianLen 根最高价(不含当前K线) + strengthAtr*ATR，且 BTC 收盘 > BTC SMA(btcRegimeLen)
+//	出场: 入场价 - atrStopMult*ATR 的固定止损，或收盘跌破前 exitChannelLen 根最低价；无固定止盈
+//	仓位: 单笔风险为权益的 riskPerTradePct%（以配置的单笔金额 stake_amount 作为权益代理）
+func Demo(pol *config.RunPolicyConfig) *strat.TradeStrat {
+	donchianLen := pol.DefInt("donchianLen", 55, core.PNorm(20, 100))
+	atrStopMult := pol.Def("atrStopMult", 4.0, core.PNorm(2.0, 6.0))
+	riskPerTradePct := pol.Def("riskPerTradePct", 2.0, core.PNorm(0.5, 3.0))
+	exitChannelLen := pol.DefInt("exitChannelLen", 10, core.PNorm(5, 30))
+	strengthAtr := pol.Def("strengthAtr", 1.0, core.PNorm(0.0, 2.0))
+	btcRegimeLen := pol.DefInt("btcRegimeLen", 200, core.PNorm(100, 250))
+	atrLen := pol.DefInt("atrLen", 14, core.PNorm(7, 30))
+	// 单笔仓位占可用资金的最大比例（原代码硬编码 0.95）
+	cashUsageRatio := pol.Def("cashUsageRatio", 0.95, core.PNorm(0.5, 1.0))
+
+	warmup := donchianLen + atrLen + 2
+	if exitChannelLen+2 > warmup {
+		warmup = exitChannelLen + 2
+	}
+
+	return &strat.TradeStrat{
+		WarmupNum:    warmup,
+		EachMaxLong:  1,  // 每个品种仅空仓时入场
+		EachMaxShort: -1, // 现货只做多
+
+		OnStartUp: func(s *strat.StratJob) {
+			s.More = &donState{btc: -1}
+		},
+
+		// 订阅 BTC K线用于趋势过滤，周期与主周期一致；BTC/USDT 需在品种集合内
+		OnDataSubs: func(s *strat.StratJob) []*strat.DataSub {
+			btc, err := orm.GetExSymbolCur("BTC/USDT")
+			if err != nil {
+				return nil
+			}
+			return []*strat.DataSub{{
+				Source:       orm.SeriesSourceKline,
+				ExSymbol:     btc,
+				TimeFrame:    s.TimeFrame,
+				WarmupNum:    btcRegimeLen + 1,
+				SeriesFields: []string{"close"},
+			}}
+		},
+
+		OnData: strat.RouteData(strat.DataHandlers{
+			// Info：更新 BTC 趋势状态（BTC 收盘 > BTC SMA）
+			Info: func(s *strat.StratJob, d strat.DataEvent) {
+				closeSer := d.Series("close")
+				if closeSer == nil {
+					return
+				}
+				// 指标每根K线无条件计算，保持缓存对齐
+				sma := ta.SMA(closeSer, btcRegimeLen).Get(0)
+				c := closeSer.Get(0)
+				if !d.Closed {
+					return
+				}
+				st := s.More.(*donState)
+				if math.IsNaN(sma) || math.IsNaN(c) {
+					st.btc = -1 // 无法判断：禁止入场，不等同于空头
+					return
+				}
+				if c > sma {
+					st.btc = 1
+				} else {
+					st.btc = 0
+				}
+			},
+
+			Main: func(s *strat.StratJob, _ strat.DataEvent) {
+				e := s.Env
+				st := s.More.(*donState)
+
+				// ---- 指标（每根K线无条件计算）----
+				atr := ta.ATR(e.High, e.Low, e.Close, atrLen).Get(0)
+				// Donchian 窗口含当前根，用 Back(1) 取"前 N 根"的通道
+				dcUpper, _, _ := ta.Donchian(e.High, e.Low, donchianLen)
+				_, _, exitLower := ta.Donchian(e.High, e.Low, exitChannelLen)
+				dcHigh := dcUpper.Back(1).Get(0)
+				exitLow := exitLower.Back(1).Get(0)
+				closePrice := e.Close.Get(0)
+
+				// ---- 持仓：仅处理通道出场（固定止损已随订单设置）----
+				if s.GetOrderNum(core.OdDirtLong) > 0 {
+					if !math.IsNaN(exitLow) && closePrice < exitLow {
+						s.CloseOrders(&strat.ExitReq{Tag: "channel_exit", Dirt: core.OdDirtLong})
+					}
+					return
+				}
+
+				// ---- 入场 ----
+				// BTC 必须为多头（无法判断也禁止入场）
+				if st.btc != 1 {
+					return
+				}
+				// 避免同一根K线重复入场
+				if len(s.Entrys) > 0 || s.OrderNum > 0 {
+					return
+				}
+				if math.IsNaN(dcHigh) || math.IsNaN(atr) || atr <= 0 {
+					return
+				}
+				trigger := dcHigh + strengthAtr*atr
+				if closePrice <= trigger {
+					return
+				}
+
+				// 初始止损距离 = ATR * atrStopMult
+				stopDist := atr * atrStopMult
+
+				// 仓位：风险金额 = 权益*risk%，qty = 风险金额/止损距离，
+				// 名义金额占权益比例 = risk% * 价格 / 止损距离；
+				// 以 stake_amount 作为权益代理，并按 cashUsageRatio 封顶（只缩小不放大）
+				costRate := riskPerTradePct / 100 * closePrice / stopDist
+				if costRate > cashUsageRatio {
+					costRate = cashUsageRatio
+				}
+				if costRate <= 0 || math.IsNaN(costRate) {
+					return
+				}
+
+				s.OpenOrder(&strat.EnterReq{
+					Tag:         "donchian_breakout",
+					CostRate:    costRate,
+					StopLossVal: stopDist, // 入场价 - atrStopMult*ATR
+					StopLossTag: "atr_stop",
+				})
+			},
+		}),
+	}
+}

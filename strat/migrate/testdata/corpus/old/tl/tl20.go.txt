@@ -1,0 +1,735 @@
+package main
+
+// 规则清单：
+// 01. OnInit / InpAllowedSymbolRoot：只运行 XAUUSD 或 BTCUSD，允许券商前后缀；默认只选 XAUUSD，由 run_policy.pairs 选择标的，不能把 XAU/USDT 永续当作 Exness 黄金 CFD -> 已实现
+// 02. OnTick / last_bar_time：只在新信号周期收盘时评估一次，不读未收盘 K 线；timeframe 默认 1h，可由 run_policy.run_timeframes 改为 15m/4h/1d -> 已实现
+// 03. LoadPersistentState / SavePersistentState：用终端全局变量跨重启恢复已处理 bar、日初权益和历史权益峰值 -> 未实现：依赖 MT5 持久化状态；下方去重和日初权益为运行期状态，不能据此声称重启后不会重复开仓
+// 04. Signal / InpFastEMA / InpSlowEMA：多头快 EMA 大于慢 EMA 且快 EMA 上升；空头反之 -> 已实现
+// 05. Signal / InpTrendTimeframe / InpTrendFastEMA / InpTrendSlowEMA：同品种已收盘 H4 EMA50/200 同向确认，不用主周期倍数近似 -> 已实现
+// 06. BreakoutLevels / InpBreakoutBars：信号收盘严格突破此前 N 根最高价或最低价；排除信号 K 线 -> 已实现
+// 07. Signal / InpRSIPeriod / InpBuyRSI / InpSellRSI：多头 buyRSI≤RSI<75；空头 25<RSI≤sellRSI -> 已实现
+// 08. Signal / InpADXPeriod / InpMinimumADX：ADX 达标且方向 DI 严格占优；按 MT5 iADX 的 EMA 平滑口径计算，不以 Wilder ADX 替代 -> 已实现
+// 09. Signal / InpATRPeriod / factor_*：价格、历史和 ATR 有效后才评估；五项全部满足才入场；任一方向达 4/5 但未确认只发 WATCH -> 已实现
+// 10. OnTick / InpEnableTrading / InpEmergencyStop：默认只发信号并尝试影子交易；启用策略下单才走下单分支；急停只阻止新下单，不平已有仓位，也不把失败的下单降级成影子交易 -> 已实现
+// 11. ExecutionAllowed / InpConfirmLiveAccount / InpAuthorizedAccount / InpLiveConfirmation / InpRequireExnessServer：实盘账号、确认短语、Exness 服务器、终端与账户交易授权检查 -> 未实现：依赖 MT5 账户和终端状态；此文件不应部署到 prod
+// 12. HasOpenPosition / HasGuardPosition：同品种有单不再进场；策略自身不反手、不加仓；同一账户同批次的策略任务只允许一个入场请求 -> 已实现
+// 13. HasOpenPosition / HasGuardPosition：跨策略、跨批次、跨进程限制，以及账户上手工仓位或以 ExnessGoldGuard 为前缀的家族持仓检查 -> 未实现：依赖全账户仓位与 MT5 comment；回测用独占账户、单一 policy 和 max_open_orders: 1 统一接管
+// 14. DailyStats / InpMaxTradesPerDay：同账户、同品种、同任务每交易日最多 5 次入场；按首次收到正成交量的框架订单计数，不按提交请求计数 -> 已实现
+// 15. DailyStats：按 MT5 deal 分笔统计（一个订单的分次成交可分别计数）并恢复当日已成交次数、佣金、掉期与已实现盈亏 -> 未实现：依赖 MT5 成交历史；Banbot 使用自己的订单历史与费用模型
+// 16. RefreshPersistentRiskState / InpDailyLossLimitPct / InpMaxDrawdownPct：日初权益跌 0.15% 或峰值权益回撤达 1.00% 时阻止新入场，不平仓；回测用 UTC 日界和主周期权益采样 -> 已实现
+// 17. ExecutionAllowed / InpAvoidRolloverHour / InpRolloverHourServer：禁止日切 23:00–24:00 新入场；回测按 UTC 的决策时刻判断，不用长 K 线与整段时窗的重叠来误挡交易 -> 已实现
+// 18. ServerDayId / StartOfServerDay / TimeTradeServer：Exness 服务器时区、逐 tick 权益采样、午夜实际权益基准 -> 未实现：依赖券商服务器时钟与权益流；UTC 回测口径不等同于该数据
+// 19. UpdateNewsGuard / InpEnableNewsGuard：高影响 USD 事件前 30 分钟和后 15 分钟禁开仓；日历不可用时默认阻断；新闻提醒去重；MT5 Tester 中禁用新闻保护 -> 未实现：六个内置源不含经济日历；历史回测沿用 Tester OFF，不代表实盘日历不可用时可以放行
+// 20. PlaceOrder / InpMaxTickAgeSeconds / InpMaxSpreadATRPercent：实时交易缺少有效盘口时拒绝入场；有效盘口必须不超过 10 秒且点差不超过 0.12 ATR；影子进场不套用这两项实单过滤 -> 已实现
+// 21. PlaceOrder / InpMaxSpreadPoints / InpDeviationPoints：500 MT5 points 点差硬上限、30 points 成交偏差和券商填单模式 -> 未实现：依赖券商 point、实时 bid/ask 和执行适配器；只有 OHLC 的回测不构造假盘口
+// 22. RiskVolume / InpRiskPercent：按权益和止损距离定仓；默认 0.02 表示 0.02%，传给 Banbot 的比例是 0.0002；回测必须禁止最低下单额向上补齐 -> 已实现
+// 23. RiskVolume / ShadowVolume / OrderCalcProfit / InpMaxVolumeLots：按 MT5 合约手数步进向下取整，低于最小手数拒绝，上限 5 手，并按账户货币换算 -> 未实现：依赖 Exness 合约规格及账户货币换算，不能把 5 手硬写成 5 个标的单位
+// 24. PlaceOrder / InpMinimumFreeMarginPct：入场前可用余额低于权益 80% 时直接拒绝，这是原投影保证金门槛的必要条件 -> 已实现
+// 25. PlaceOrder / OrderCalcMargin / InpMaxMarginUsePct：新增保证金不超过权益 5%，入场后剩余保证金不低于权益 80%，计算失败拒绝 -> 未实现：需要按拟下单数量、券商阶梯杠杆和币种换算预估保证金；回测配置的杠杆和敞口限制不是同一公式
+// 26. PlaceOrder / InpStopATR / InpTargetATR：市价入场，初始 SL=1.5 ATR、TP=3 ATR；提交盘中触价的全仓保护，不用收盘价触发 -> 已实现
+// 27. PlaceOrder / NormalizePrice / SYMBOL_TRADE_STOPS_LEVEL：按实时 bid/ask 外扩到券商最小保护距离，再按券商报价规则归一化 -> 未实现：依赖 Exness stop level 和报价精度；下方提交的是未作 MT5 外扩的 ATR 保护价
+// 28. PlaceOrder / protection_ok：成交后核验保护，缺失时尝试补挂，仍失败则请求紧急平仓并报警；下方检查的是 Banbot 本地保护状态 -> 已实现
+// 29. PlaceOrder：核验远端券商确实挂上两张保护单，以及确认紧急平仓实际成交 -> 未实现：取决于 execution 适配器和券商订单回报；本地触发器存在不等于远端保护已确认
+// 30. OnTick / MonitorPositionMilestones：反向信号不出场；没有追踪止损、时间出场、保本/回撤出场或分批减仓；达到 0.5R、1R、1.5R 只提醒，一次跨多档只报最高档 -> 已实现
+// 31. OnTradeTransaction / SaveExecutionStats：记录框架成交、退出、退出原因及参考价到成交均价的滑点；用订单保存初始风险和提醒档位，不给下一笔继承 -> 已实现
+// 32. StartShadowTrade / UpdateShadowTrade：仅 signals-only 时启动单一虚拟仓；以多 ask/空 bid 入场、多 bid/空 ask 估值和触价退出，按实际触发报价计 R，保留 MFE、MAE、胜负、毛盈亏、净 R、峰值及最大回撤 -> 已实现
+// 33. ShadowVolume / SaveShadowState / LoadShadowState：精确的 MT5 手数、实际风险现金、跨重启恢复及历史逐报价影子撮合 -> 未实现：依赖券商规格、原终端状态和历史 bid/ask；影子现金为百万参考权益下的线性估算，没有盘口时不虚构影子成交
+// 34. QueueAlert / JournalActivity / SendQueuedAlerts / ExportDashboard / UpdateChart：保留策略日志事件；MetaQuotes 推送、WhatsApp 中继、原格式 CSV、live.json schema 2 和终端图表交由部署侧告警/日志/面板接管 -> 未实现：不是 Banbot 回测输出契约，且不在策略回调中做阻塞文件或网络 I/O
+
+import (
+	"fmt"
+	"log"
+	"math"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/banbox/banbot/btime"
+	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/orm/ormo"
+	"github.com/banbox/banbot/strat"
+	"github.com/banbox/banexg"
+	ta "github.com/banbox/banta"
+)
+
+const (
+	dayLoss         = 0.0015 // 0.15%
+	peakDrawdown    = 0.01   // 1.00%
+	dailyEntries    = 5
+	minFreeFraction = 0.80
+	maxSpreadATR    = 0.12
+	maxQuoteAgeMS   = 10_000
+	shadowEquity    = 1_000_000.0
+)
+
+type h4Trend struct {
+	end        int64
+	fast, slow float64
+}
+
+type evaluation struct {
+	end                                   int64
+	close, fast, previous, slow           float64
+	high, low, rsi, adx, plus, minus, atr float64
+	ready                                 bool
+}
+
+type quote struct {
+	ms       int64
+	bid, ask float64
+}
+
+type paperPosition struct {
+	direction            int
+	entry, stop, target  float64
+	riskCash, mfeR, maeR float64
+}
+
+type paperStats struct {
+	trades, wins, losses                   int
+	grossWinR, grossLossR, netR, peakR, ddR float64
+}
+
+type jobState struct {
+	mu sync.Mutex
+
+	h4                  [2]h4Trend
+	pending             evaluation
+	lastEnd             int64
+	trend               int
+	day                 int64
+	dayEquity, peak     float64
+	entries             int
+	entryIDs            map[int64]struct{}
+	lastOrderCheckPrice float64
+
+	q      quote
+	paper  paperPosition
+	pstats paperStats
+}
+
+func init() {
+	strat.RegisterStrategy("demo", Demo)
+}
+
+func Demo(pol *config.RunPolicyConfig) *strat.TradeStrat {
+	fast := pol.DefInt("fastEMA", 20, core.PNorm(2, 200))
+	slow := pol.DefInt("slowEMA", 50, core.PNorm(3, 400))
+	tfFast := pol.DefInt("trendFastEMA", 50, core.PNorm(2, 200))
+	tfSlow := pol.DefInt("trendSlowEMA", 200, core.PNorm(3, 500))
+	rsiN := pol.DefInt("rsiPeriod", 14, core.PNorm(2, 100))
+	adxN := pol.DefInt("adxPeriod", 14, core.PNorm(2, 100))
+	atrN := pol.DefInt("atrPeriod", 14, core.PNorm(2, 100))
+	breakN := pol.DefInt("breakoutBars", 20, core.PNorm(2, 200))
+	minADX := pol.Def("minimumADX", 22, core.PNorm(0, 100))
+	buyRSI := pol.Def("buyRSI", 55, core.PNorm(0, 100))
+	sellRSI := pol.Def("sellRSI", 45, core.PNorm(0, 100))
+	slATR := pol.Def("stopATR", 1.5, core.PNorm(0.1, 10))
+	tpATR := pol.Def("targetATR", 3, core.PNorm(0.1, 20))
+	riskPct := pol.Def("riskPercent", 0.02, core.PNorm(0.001, 1))
+
+	// 这两个是部署开关，不是信号参数；不要在优化时扫描它们。
+	enableTrading := pol.DefInt("enableTrading", 0, core.PNorm(0, 1))
+	emergencyStop := pol.DefInt("emergencyStop", 0, core.PNorm(0, 1))
+
+	pol.Require(fast >= 2 && fast <= 200 && fast < slow, "require 2 <= fastEMA <= 200 and fastEMA < slowEMA")
+	pol.Require(tfFast >= 2 && tfFast <= 200 && tfFast < tfSlow, "require 2 <= trendFastEMA <= 200 and trendFastEMA < trendSlowEMA")
+	pol.Require(rsiN >= 2 && rsiN <= 100 && adxN >= 2 && adxN <= 100 &&
+		atrN >= 2 && atrN <= 100, "require indicator periods in [2,100]")
+	pol.Require(breakN >= 2 && breakN <= 200, "require breakoutBars in [2,200]")
+	pol.Require(minADX >= 0 && minADX <= 100 && buyRSI >= 0 && buyRSI <= 100 &&
+		sellRSI >= 0 && sellRSI <= 100, "require ADX and RSI thresholds in [0,100]")
+	pol.Require(slATR > 0 && !math.IsInf(slATR, 0) &&
+		tpATR > 0 && !math.IsInf(tpATR, 0), "require finite positive ATR multipliers")
+	pol.Require(riskPct > 0 && riskPct <= 1, "require 0 < riskPercent <= 1")
+	pol.Require((enableTrading == 0 || enableTrading == 1) &&
+		(emergencyStop == 0 || emergencyStop == 1), "require execution switches in {0,1}")
+
+	// Params 只能存数值。timeframe 取 policy 的 run_timeframes；无配置时用 1h。
+	// 为复现原策略，每个 policy 只选一个主周期。
+	runTFs := pol.RunTimeFrames
+	if len(runTFs) == 0 {
+		runTFs = []string{"1h"}
+	}
+	pol.Require(len(runTFs) == 1, "require exactly one signal timeframe per policy")
+	for _, tf := range runTFs {
+		pol.Require(tf == "15m" || tf == "1h" || tf == "4h" || tf == "1d",
+			"require signal timeframe in {15m,1h,4h,1d}")
+	}
+
+	h4Warm := 4 * tfSlow
+	warm := max(4*slow, 4*rsiN, 4*adxN, atrN+2, breakN+1)
+	for _, tf := range runTFs {
+		if tf == "4h" {
+			warm = max(warm, h4Warm)
+		}
+	}
+
+	// 策略独立于交易所；这里只做原 EA 的标的白名单，不做交易所特判。
+	allowed := func(symbol string) bool {
+		symbol = strings.ToUpper(symbol)
+		symbol = strings.NewReplacer("/", "", "-", "", "_", "").Replace(symbol)
+		return strings.Contains(symbol, "XAUUSD") || strings.Contains(symbol, "BTCUSD")
+	}
+	logEvent := func(s *strat.StratJob, event, msg string) {
+		log.Printf("EXNESS GOLD GUARD %s | %s | %s", event, s.Symbol.Symbol, msg)
+	}
+
+	return &strat.TradeStrat{
+		Version:         132,
+		RunTimeFrames:   runTFs,
+		WarmupNum:       warm,
+		EachMaxLong:     1,
+		EachMaxShort:    1,
+		HedgeOff:        true,
+		DrawDownExit:    false,
+		OrderOnRotation: "hold",
+		BatchInOut:      true,
+		WsSubs:          map[string]string{"depth": ""},
+
+		OnSymbols: func(symbols []string) []string {
+			out := make([]string, 0, len(symbols))
+			for _, sym := range symbols {
+				if allowed(sym) {
+					out = append(out, sym)
+				}
+			}
+			return out
+		},
+		OnStartUp: func(s *strat.StratJob) {
+			s.More = &jobState{entryIDs: make(map[int64]struct{})}
+		},
+		OnDataSubs: func(s *strat.StratJob) []*strat.DataSub {
+			if s.TimeFrame == "4h" {
+				return nil // 同周期时直接使用主 K 线，不订阅第二份。
+			}
+			return []*strat.DataSub{s.RefKlineSub("", "4h", h4Warm)}
+		},
+
+		OnData: strat.RouteData(strat.DataHandlers{
+			Info: func(s *strat.StratJob, d strat.DataEvent) {
+				if !d.Closed || d.TimeFrame != "4h" {
+					return
+				}
+				e := s.RefEnv("", "4h")
+				if e == nil {
+					return
+				}
+				a, b := ta.EMA(e.Close, tfFast).Get(0), ta.EMA(e.Close, tfSlow).Get(0)
+				st := s.More.(*jobState)
+				st.mu.Lock()
+				st.storeH4(e.TimeStop, a, b, e.Close.Len(), tfSlow)
+				st.mu.Unlock()
+			},
+			Main: func(s *strat.StratJob, d strat.DataEvent) {
+				if !d.Closed {
+					return
+				}
+				e := s.Env
+
+				// 每根已收盘 bar（包括预热）推进指标，之后再做交易门控。
+				f := ta.EMA(e.Close, fast)
+				l := ta.EMA(e.Close, slow)
+				rsi := ta.RSI(e.Close, rsiN).Get(0)
+				adx, plus, minus := (*jobState)(nil).mt5ADX(e, adxN)
+				// MT5 iATR 的滚动真实波幅均值，不改用 Wilder RMA ATR。
+				atr := ta.SMA(ta.TR(e.High, e.Low, e.Close), atrN).Get(0)
+				priorHigh := ta.Highest(e.High, breakN).Get(1)
+				priorLow := ta.Lowest(e.Low, breakN).Get(1)
+
+				st := s.More.(*jobState)
+				st.mu.Lock()
+				defer st.mu.Unlock()
+				if s.TimeFrame == "4h" {
+					a, b := ta.EMA(e.Close, tfFast).Get(0), ta.EMA(e.Close, tfSlow).Get(0)
+					st.storeH4(e.TimeStop, a, b, e.Close.Len(), tfSlow)
+				}
+				if s.IsWarmUp || d.IsWarmUp || e.TimeStop <= st.lastEnd {
+					return
+				}
+
+				st.lastEnd = e.TimeStop
+				st.sampleEquity(e.TimeStop, s.AccountEquity())
+				p := evaluation{
+					end: e.TimeStop, close: e.Close.Get(0),
+					fast: f.Get(0), previous: f.Get(1), slow: l.Get(0),
+					high: priorHigh, low: priorLow,
+					rsi: rsi, adx: adx, plus: plus, minus: minus, atr: atr,
+				}
+				p.ready = e.Close.Len() >= max(breakN+1, 2*adxN+1, atrN+1) &&
+					st.finite(p.close, p.fast, p.previous, p.slow, p.high, p.low,
+						p.rsi, p.adx, p.plus, p.minus, p.atr) && p.close > 0 && p.atr > 0
+				st.pending = p
+			},
+		}),
+
+		OnBatchJobs: func(jobs []*strat.StratJob) {
+			// 同批次跨品种互斥。跨批次和其他 policy 的全局额度由运行配置锁住。
+			busy := make(map[string]bool, len(jobs))
+			for _, s := range jobs {
+				if s.GetOrderNum(0) > 0 || len(s.Entrys) > 0 {
+					busy[s.Account] = true
+				}
+			}
+			for _, s := range jobs {
+				st := s.More.(*jobState)
+				st.mu.Lock()
+				p := st.pending
+				st.pending = evaluation{}
+				h4 := st.h4At(p.end)
+				if !p.ready || h4.end == 0 {
+					st.mu.Unlock()
+					continue
+				}
+
+				// 每项独立保留，决定 5/5、4/5 和趋势变化的语义。
+				upMain := p.fast > p.slow && p.fast > p.previous
+				dnMain := p.fast < p.slow && p.fast < p.previous
+				upH4, dnH4 := h4.fast > h4.slow, h4.fast < h4.slow
+				buy := st.count(upMain, upH4, p.close > p.high,
+					p.rsi >= buyRSI && p.rsi < 75, p.adx >= minADX && p.plus > p.minus)
+				sell := st.count(dnMain, dnH4, p.close < p.low,
+					p.rsi <= sellRSI && p.rsi > 25, p.adx >= minADX && p.minus > p.plus)
+				trend := 0
+				if upMain && upH4 {
+					trend = 1
+				} else if dnMain && dnH4 {
+					trend = -1
+				}
+				trendChanged := trend != 0 && st.trend != trend
+				st.trend = trend
+				st.mu.Unlock()
+
+				detail := fmt.Sprintf("BUY %d/5 | SELL %d/5 | RSI %.1f | ADX %.1f | ATR %.3f",
+					buy, sell, p.rsi, p.adx, p.atr)
+				logEvent(s, "EVALUATION", detail)
+				if trendChanged {
+					logEvent(s, "TREND", st.side(trend)+" | "+detail)
+				}
+
+				direction := 0
+				switch {
+				case buy == 5:
+					direction = 1
+				case sell == 5:
+					direction = -1
+				default:
+					if max(buy, sell) >= 4 {
+						near := 1
+						if sell > buy {
+							near = -1
+						}
+						logEvent(s, "WATCH", st.side(near)+" | "+detail+" | NO TRADE")
+					}
+					continue
+				}
+
+				logEvent(s, "TRADE", st.side(direction)+" confirmed | "+detail)
+				if enableTrading == 0 {
+					if s.GetOrderNum(0) == 0 {
+						st.mu.Lock()
+						msg := st.startPaper(direction, p.atr, riskPct, slATR, tpATR)
+						st.mu.Unlock()
+						if msg != "" {
+							logEvent(s, "SHADOW_ENTRY", msg)
+						}
+					}
+					continue
+				}
+
+				if emergencyStop != 0 || busy[s.Account] || s.GetOrderNum(0) != 0 ||
+					len(s.Entrys) != 0 || !s.CanOpen(direction < 0) {
+					logEvent(s, "RISK", "entry blocked: emergency stop, open order, or direction unavailable")
+					continue
+				}
+
+				equity, free := s.AccountEquity(), s.AvailableBalance()
+				st.mu.Lock()
+				reason := st.riskBlock(p.end, equity, free, s.AccountDrawdown())
+				q := st.q
+				st.mu.Unlock()
+				if reason != "" {
+					logEvent(s, "RISK", reason)
+					continue
+				}
+
+				entry := p.close // OHLC 回测的参考价；实际撮合价格由引擎决定。
+				if core.LiveMode && q.ms <= 0 {
+					logEvent(s, "RISK", "entry blocked: live market quote unavailable")
+					continue
+				}
+				if q.ms > 0 {
+					age := time.Now().UnixMilli() - q.ms // 只用于已收到的实时盘口。
+					if age < 0 || age > maxQuoteAgeMS || q.ask-q.bid > maxSpreadATR*p.atr {
+						logEvent(s, "RISK", "stale quote or spread above 12% of ATR")
+						continue
+					}
+					entry = q.ask
+					if direction < 0 {
+						entry = q.bid
+					}
+				}
+
+				sl := entry - float64(direction)*slATR*p.atr
+				tp := entry + float64(direction)*tpATR*p.atr
+				if sl <= 0 || tp <= 0 || !st.finite(entry, sl, tp) {
+					logEvent(s, "RISK", "invalid protection prices")
+					continue
+				}
+
+				// 不指定 Amount/LegalCost，让 Banbot 根据账户权益与有效止损计算数量。
+				// 使用绝对保护价，避免成交偏移时把两张保护单一并挪动。
+				req := &strat.EnterReq{
+					Tag: "gold_guard_breakout", Short: direction < 0,
+					OrderType: core.OrderTypeMarket,
+					RiskRate: riskPct / 100, StopLoss: sl, TakeProfit: tp,
+					StopLossTag: "stop_loss", TakeProfitTag: "take_profit", Log: true,
+					Infos: map[string]string{
+						"gg_ref": strconv.FormatFloat(entry, 'g', -1, 64),
+						"gg_sl":  strconv.FormatFloat(sl, 'g', -1, 64),
+						"gg_tp":  strconv.FormatFloat(tp, 'g', -1, 64),
+					},
+				}
+				if err := s.OpenOrder(req); err != nil {
+					logEvent(s, "RISK", fmt.Sprintf("entry rejected: %v", err))
+					continue
+				}
+				busy[s.Account] = true
+			}
+		},
+
+		OnWsDepth: func(s *strat.StratJob, book *banexg.OrderBook) {
+			if book == nil || book.Asks == nil || book.Bids == nil ||
+				len(book.Asks.Price) == 0 || len(book.Bids.Price) == 0 {
+				return
+			}
+			st := s.More.(*jobState)
+			q := quote{ms: book.TimeStamp, bid: book.Bids.Price[0], ask: book.Asks.Price[0]}
+			if !st.finite(q.bid, q.ask) || q.ms <= 0 || q.bid <= 0 || q.ask < q.bid {
+				return
+			}
+			st.mu.Lock()
+			if q.ms < st.q.ms {
+				st.mu.Unlock()
+				return
+			}
+			st.q = q
+			msg := st.updatePaper(q)
+			st.mu.Unlock()
+			if msg != "" {
+				logEvent(s, "SHADOW_EXIT", msg)
+			}
+		},
+
+		OnOrderChange: func(s *strat.StratJob, od *ormo.InOutOrder, chg int) {
+			if od == nil || od.EnterTag != "gold_guard_breakout" {
+				return
+			}
+			st := s.More.(*jobState)
+			if (chg == strat.OdChgOrderChanged || chg == strat.OdChgEnterFill) &&
+				od.Enter != nil && od.Enter.Filled > 0 {
+				st.mu.Lock()
+				// 订单可能在之后的交易日首次成交，按成交时钟而非提交时钟计数。
+				ms := od.RealEnterMS()
+				if ms <= 0 {
+					ms = s.Env.TimeStop
+				}
+				st.sampleEquity(ms, s.AccountEquity())
+				if _, seen := st.entryIDs[od.ID]; !seen &&
+					od.GetInfoInt64("gg_counted") == 0 {
+					st.entryIDs[od.ID] = struct{}{}
+					od.SetInfo("gg_counted", int64(1))
+					if btime.SessionDayIndex(ms, btime.UTC0Minutes) == st.day {
+						st.entries++
+					}
+				}
+				st.mu.Unlock()
+			}
+
+			if chg == strat.OdChgEnterFill && od.Enter != nil && od.Enter.Filled > 0 {
+				sl, _ := strconv.ParseFloat(od.GetInfoString("gg_sl"), 64)
+				tp, _ := strconv.ParseFloat(od.GetInfoString("gg_tp"), 64)
+				ref, _ := strconv.ParseFloat(od.GetInfoString("gg_ref"), 64)
+				filled := od.Enter.Average
+				logEvent(s, "FILL", fmt.Sprintf("qty %.8f | ref %.6f | fill %.6f | abs slip %.6f",
+					od.Enter.Filled, ref, filled, math.Abs(filled-ref)))
+
+				// 同一订单只设置一次。用引擎的合约盈亏计算，而非直接以数量乘价差。
+				if od.GetInfoFloat64("gg_original_risk") <= 0 && sl > 0 && filled > 0 {
+					risk := math.Abs(od.CalcProfit(sl))
+					if st.finite(risk) && risk > 0 {
+						od.SetInfo("gg_original_risk", risk)
+					}
+				}
+
+				// 防止保护挂错方向（例如跳空成交已越过初始保护价）。
+				valid := false
+				if filled > 0 && sl > 0 && tp > 0 {
+					if od.Short {
+						valid = tp < filled && filled < sl
+					} else {
+						valid = sl < filled && filled < tp
+					}
+				}
+				if valid {
+					if od.GetStopLoss() == nil {
+						_ = od.SetStopLoss(&ormo.ExitTrigger{Price: sl, Tag: "stop_loss"})
+					}
+					if od.GetTakeProfit() == nil {
+						_ = od.SetTakeProfit(&ormo.ExitTrigger{Price: tp, Tag: "take_profit"})
+					}
+				}
+				if !valid || od.GetStopLoss() == nil || od.GetTakeProfit() == nil {
+					dirt := core.OdDirtLong
+					if od.Short {
+						dirt = core.OdDirtShort
+					}
+					err := s.CloseOrders(&strat.ExitReq{
+						Tag: "guard_protection_failed", OrderID: od.ID, Dirt: dirt,
+						Force: true, FilledOnly: true, Log: true,
+					})
+					if err != nil {
+						logEvent(s, "CRITICAL", fmt.Sprintf("protection failed; close request rejected: %v", err))
+					} else {
+						logEvent(s, "CRITICAL", "protection failed; emergency close requested, not yet confirmed")
+					}
+				}
+			}
+
+			if chg == strat.OdChgExitFill {
+				risk := od.GetInfoFloat64("gg_original_risk")
+				if risk > 0 {
+					logEvent(s, "EXIT", fmt.Sprintf("P/L %.2f | %.2fR | %s", od.Profit, od.Profit/risk, od.ExitTag))
+				} else {
+					logEvent(s, "EXIT", fmt.Sprintf("P/L %.2f | %s", od.Profit, od.ExitTag))
+				}
+			}
+		},
+
+		// 只观察，不返回 ExitReq。回测以收盘时的浮盈估值；盘中 SL/TP 仍由引擎处理。
+		OnCheckExit: func(s *strat.StratJob, od *ormo.InOutOrder) *strat.ExitReq {
+			if od.EnterTag != "gold_guard_breakout" {
+				return nil
+			}
+			st := s.More.(*jobState)
+			price := s.Env.Close.Get(0)
+			st.mu.Lock()
+			q := st.q
+			st.mu.Unlock()
+			if q.ms > 0 {
+				price = q.bid
+				if od.Short {
+					price = q.ask
+				}
+			}
+			risk := od.GetInfoFloat64("gg_original_risk")
+			if risk <= 0 || price <= 0 || !st.finite(price, risk) {
+				return nil
+			}
+			pnl := od.CalcProfit(price)
+			r := pnl / risk
+			reached := 0.0
+			switch {
+			case r >= 1.5:
+				reached = 1.5
+			case r >= 1.0:
+				reached = 1.0
+			case r >= 0.5:
+				reached = 0.5
+			}
+			if reached > od.GetInfoFloat64("gg_milestone_r") {
+				od.SetInfo("gg_milestone_r", reached)
+				logEvent(s, "PROFIT", fmt.Sprintf("reached %.2fR | floating P/L %.2f | no automatic exit", reached, pnl))
+			}
+			return nil
+		},
+	}
+}
+
+func (*jobState) finite(values ...float64) bool {
+	for _, v := range values {
+		if math.IsNaN(v) || math.IsInf(v, 0) {
+			return false
+		}
+	}
+	return true
+}
+
+func (*jobState) count(values ...bool) int {
+	n := 0
+	for _, v := range values {
+		if v {
+			n++
+		}
+	}
+	return n
+}
+
+func (*jobState) side(direction int) string {
+	if direction > 0 {
+		return "BUY"
+	}
+	if direction < 0 {
+		return "SELL"
+	}
+	return "WAIT"
+}
+
+func (st *jobState) storeH4(end int64, fast, slow float64, bars, required int) {
+	if end <= st.h4[0].end || bars < required || !st.finite(fast, slow) {
+		return
+	}
+	st.h4[1] = st.h4[0]
+	st.h4[0] = h4Trend{end: end, fast: fast, slow: slow}
+}
+
+func (st *jobState) h4At(end int64) h4Trend {
+	for _, t := range st.h4 {
+		if t.end > 0 && t.end <= end {
+			return t
+		}
+	}
+	return h4Trend{}
+}
+
+// iADX（不是 iADXWilder）：先求每根 DM/TR 比值，再分别 EMA 平滑两条 DI，
+// 最后 EMA 平滑 DX。序列缓存保证每根 K 线只递推一次，预热吸收种子差异。
+func (*jobState) mt5ADX(e *ta.BarEnv, n int) (adx, plus, minus float64) {
+	p := e.Close.To("gg_mt5_plus_di", n)
+	m := e.Close.To("gg_mt5_minus_di", n)
+	a := e.Close.To("gg_mt5_adx", n)
+	if a.Cached() {
+		return a.Get(0), p.Get(0), m.Get(0)
+	}
+	plus, minus, adx = 0, 0, 0
+	if e.Close.Len() >= 2 {
+		h, l, prevClose := e.High.Get(0), e.Low.Get(0), e.Close.Get(1)
+		up := h - e.High.Get(1)
+		down := e.Low.Get(1) - l
+		tr := math.Max(h-l, math.Max(math.Abs(h-prevClose), math.Abs(l-prevClose)))
+		rawP, rawM := 0.0, 0.0
+		if tr > 0 && up > 0 && up > down {
+			rawP = 100 * up / tr
+		}
+		if tr > 0 && down > 0 && down > up {
+			rawM = 100 * down / tr
+		}
+		k := 2.0 / float64(n+1)
+		plus = k * rawP
+		minus = k * rawM
+		if p.Len() > 0 {
+			plus += (1 - k) * p.Get(0)
+			minus += (1 - k) * m.Get(0)
+		}
+		if plus+minus > 0 {
+			adx = k * 100 * math.Abs(plus-minus) / (plus + minus)
+		}
+		if a.Len() > 0 {
+			adx += (1 - k) * a.Get(0)
+		}
+	}
+	p.Append(plus)
+	m.Append(minus)
+	a.Append(adx)
+	return adx, plus, minus
+}
+
+func (st *jobState) sampleEquity(ms int64, equity float64) {
+	if ms <= 0 || equity <= 0 || !st.finite(equity) {
+		return
+	}
+	day := btime.SessionDayIndex(ms, btime.UTC0Minutes)
+	if st.dayEquity <= 0 || day > st.day {
+		st.day, st.dayEquity = day, equity
+		st.entries = 0
+		clear(st.entryIDs)
+	}
+	st.peak = math.Max(st.peak, equity)
+}
+
+func (st *jobState) riskBlock(ms int64, equity, free, engineDD float64) string {
+	if equity <= 0 || st.dayEquity <= 0 || !st.finite(equity, free, engineDD) {
+		return "account equity or free margin unavailable"
+	}
+	if st.entries >= dailyEntries {
+		return "daily entry limit reached"
+	}
+	if equity <= st.dayEquity*(1-dayLoss) {
+		return "daily equity loss limit reached"
+	}
+	if engineDD >= peakDrawdown || (st.peak > 0 && equity <= st.peak*(1-peakDrawdown)) {
+		return "account peak drawdown limit reached"
+	}
+	// 原 EA 检查下单时刻，不检查信号 K 线覆盖过的每一分钟。
+	if btime.BarInUTCWindow(ms, ms+1, 23*60, 0) {
+		return "rollover hour blocked (UTC replay clock)"
+	}
+	if free < equity*minFreeFraction {
+		return "free margin already below 80% before entry"
+	}
+	return ""
+}
+
+func (st *jobState) startPaper(direction int, atr, riskPct, slATR, tpATR float64) string {
+	q := st.q
+	if st.paper.direction != 0 || q.ms <= 0 || atr <= 0 {
+		return ""
+	}
+	entry := q.ask
+	if direction < 0 {
+		entry = q.bid
+	}
+	sl := entry - float64(direction)*slATR*atr
+	tp := entry + float64(direction)*tpATR*atr
+	if sl <= 0 || tp <= 0 || !st.finite(entry, sl, tp) {
+		return ""
+	}
+	risk := shadowEquity * riskPct / 100
+	st.paper = paperPosition{
+		direction: direction, entry: entry, stop: sl, target: tp, riskCash: risk,
+	}
+	return fmt.Sprintf("virtual %s | entry %.6f | SL %.6f | TP %.6f | reference risk %.2f",
+		st.side(direction), entry, sl, tp, risk)
+}
+
+func (st *jobState) updatePaper(q quote) string {
+	p := &st.paper
+	if p.direction == 0 {
+		return ""
+	}
+	exit := q.bid
+	if p.direction < 0 {
+		exit = q.ask
+	}
+	r := float64(p.direction) * (exit - p.entry) / math.Abs(p.entry-p.stop)
+	p.mfeR = math.Max(p.mfeR, r)
+	p.maeR = math.Min(p.maeR, r)
+	result := ""
+	if (p.direction > 0 && exit <= p.stop) || (p.direction < 0 && exit >= p.stop) {
+		result = "STOP"
+	} else if (p.direction > 0 && exit >= p.target) || (p.direction < 0 && exit <= p.target) {
+		result = "TARGET"
+	}
+	if result == "" {
+		return ""
+	}
+
+	ps := &st.pstats
+	ps.trades++
+	if r > 0 {
+		ps.wins++
+		ps.grossWinR += r
+	} else {
+		ps.losses++
+		ps.grossLossR += math.Abs(r)
+	}
+	ps.netR += r
+	ps.peakR = math.Max(ps.peakR, ps.netR)
+	ps.ddR = math.Max(ps.ddR, ps.peakR-ps.netR)
+	msg := fmt.Sprintf("virtual %s | exit %.6f | %.2fR | estimated P/L %.2f | MFE %.2fR | MAE %.2fR | trades %d | net %.2fR | DD %.2fR",
+		result, exit, r, r*p.riskCash, p.mfeR, p.maeR, ps.trades, ps.netR, ps.ddR)
+	st.paper = paperPosition{}
+	return msg
+}

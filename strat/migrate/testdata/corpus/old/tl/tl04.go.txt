@@ -1,0 +1,148 @@
+package main
+
+import (
+	"math"
+	"strconv"
+	"time"
+
+	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/orm/ormo"
+	"github.com/banbox/banbot/strat"
+	ta "github.com/banbox/banta"
+)
+
+func init() {
+	strat.RegisterStrategy("demo", Demo)
+}
+
+// Demo: 主周期突破信号 + EMA 偏向，只做多；tp1 减仓并把止损移到入场价，最多持有 maxHoldBars 根。
+func Demo(pol *config.RunPolicyConfig) *strat.TradeStrat {
+	minStopAtrMult := pol.Def("minStopAtrMult", 1.0, core.PNorm(0.5, 2.0))
+	maxStopAtrMult := pol.Def("maxStopAtrMult", 8.0, core.PNorm(3.0, 12.0))
+	maxRR := pol.Def("maxRR", 3.0, core.PNorm(2.0, 5.0))
+	fallbackRR := pol.Def("fallbackRR", 2.0, core.PNorm(1.5, 3.0))
+	maxHoldBars := pol.DefInt("maxHoldBars", 300, core.PNorm(60, 600))
+	riskPerTrade := pol.Def("riskPerTrade", 500, core.PNorm(100, 1000))
+	pointValue := pol.Def("pointValue", 2, core.PNorm(1, 20))
+	tradeStartHour := pol.DefInt("tradeStartHour", 3, core.PNorm(0, 9))
+	tradeEndHour := pol.DefInt("tradeEndHour", 16, core.PNorm(11, 20))
+	ormStartMin := pol.DefInt("ormStartMinute", 570, core.PNorm(540, 600))
+	ormEndMin := pol.DefInt("ormEndMinute", 600, core.PNorm(570, 630))
+	trimFraction := pol.Def("trimFraction", 0.5, core.PNorm(0.25, 0.75))
+
+	const atrLen = 14
+	const emaLen = 50
+	const breakLen = 20
+	const stopLen = 10
+	const maxNotional = 20000.0 // 单笔名义金额上限（USDT）
+
+	etLoc, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		etLoc = time.UTC
+	}
+
+	return &strat.TradeStrat{
+		WarmupNum: emaLen * 2,
+
+		OnData: strat.RouteData(strat.DataHandlers{
+			Main: func(s *strat.StratJob, data strat.DataEvent) {
+				e := s.Env
+
+				// 指标每根K线无条件计算
+				curAtr := ta.ATR(e.High, e.Low, e.Close, atrLen).Get(0)
+				ema := ta.EMA(e.Close, emaLen).Get(0)
+				prevHigh := ta.Highest(e.High, breakLen).Back(1).Get(0)
+				prevLow := ta.Lowest(e.Low, stopLen).Back(1).Get(0)
+
+				if math.IsNaN(curAtr) || math.IsNaN(ema) || math.IsNaN(prevHigh) || math.IsNaN(prevLow) {
+					return
+				}
+				if curAtr <= 0 {
+					return
+				}
+
+				ep := e.Close.Get(0)
+				// 偏向：收盘在 EMA 之上为多
+				if ep <= ema {
+					return
+				}
+				// 信号：收盘突破前 N 根最高价
+				if ep <= prevHigh {
+					return
+				}
+
+				// 模型止损
+				stop := math.Min(prevLow, ep-1.5*curAtr)
+				if stop >= ep {
+					return
+				}
+				sd := ep - stop
+				if sd < minStopAtrMult*curAtr || sd > maxStopAtrMult*curAtr {
+					return
+				}
+
+				tp1 := ep + sd*fallbackRR
+				rr := (tp1 - ep) / sd
+				if rr >= maxRR {
+					return
+				}
+
+				// 时间过滤：K线开盘时刻换算为 US/Eastern
+				barStart := time.UnixMilli(e.TimeStop - e.TFMSecs).In(etLoc)
+				hour, minute := barStart.Hour(), barStart.Minute()
+				if !(tradeStartHour <= hour && hour < tradeEndHour) {
+					return
+				}
+				minOfDay := hour*60 + minute
+				if minOfDay >= ormStartMin && minOfDay <= ormEndMin {
+					return
+				}
+
+				if len(s.Entrys) > 0 || s.GetOrderNum(0) > 0 {
+					return
+				}
+
+				// 仓位：风险预算 / (止损距离 × 每点价值) 得到数量，名义金额封顶
+				qty := riskPerTrade / (sd * pointValue)
+				notional := math.Min(qty*ep, maxNotional)
+				if notional < core.MinStakeAmount*2 {
+					return
+				}
+
+				s.OpenOrder(&strat.EnterReq{
+					Tag:       "breakout",
+					LegalCost: notional,
+					StopLoss:  stop,
+					Infos: map[string]string{
+						"tp1": strconv.FormatFloat(tp1, 'f', -1, 64),
+					},
+				})
+			},
+		}),
+
+		// 持仓管理：超时平仓；到达 tp1 减仓并把止损移到入场价
+		OnCheckExit: func(s *strat.StratJob, od *ormo.InOutOrder) *strat.ExitReq {
+			if s.Env.BarCount(od.EnterAt) >= float64(maxHoldBars) {
+				return &strat.ExitReq{Tag: "timeout"}
+			}
+
+			if od.GetInfoString("trimmed") == "1" {
+				return nil
+			}
+			tp1 := od.GetInfoFloat64("tp1")
+			if tp1 <= 0 || s.Env.High.Get(0) < tp1 {
+				return nil
+			}
+			od.SetInfo("trimmed", "1")
+
+			od.SetStopLoss(&ormo.ExitTrigger{Price: od.Enter.Average, Tag: "breakeven"})
+
+			if trimFraction <= 0 || trimFraction >= 1 {
+				return nil
+			}
+			return &strat.ExitReq{Tag: "tp1", ExitRate: trimFraction}
+		},
+	}
+}
+

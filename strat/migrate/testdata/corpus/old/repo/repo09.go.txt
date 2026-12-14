@@ -1,0 +1,24 @@
+package main
+import (
+	"time"
+	"github.com/banbox/banbot/strat"
+	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/config"
+)
+const (
+	maSMMA   = 2
+	defStart = 8*60 + 30
+)
+func Demo(pol *config.RunPolicyConfig) *strat.TradeStrat {
+	rebDay := pol.DefInt("rebalanceDay", int(time.Friday), core.PNorm(0, 6))
+	basis := pol.DefInt("basisType", maSMMA, core.PNorm(0, 3))
+	startMin := pol.DefInt("startMin", defStart, core.PNorm(6*60, 12*60))
+	ratio := pol.Def("ratio", 1.0/4.0, core.PNorm(0.1, 0.9))
+	dyn := pol.DefInt("dyn", computeDefault(), core.PNorm(1, 10))
+	costRate := pol.Def("costRate", 0.7, core.PNorm(0.1, 1.0))
+	_ = pol.DefInt("deadBlank", 1, core.PNorm(0, 1))
+	deadVar := pol.DefInt("deadVar", 2, core.PNorm(1, 5))
+	_ = deadVar
+	_ = rebDay + basis + startMin + int(ratio*10) + dyn + int(costRate*10)
+	return &strat.TradeStrat{}
+}

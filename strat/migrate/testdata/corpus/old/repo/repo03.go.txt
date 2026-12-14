@@ -1,0 +1,10 @@
+package main
+
+import (
+	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/strat"
+)
+
+func Demo(pol *config.RunPolicyConfig) *strat.TradeStrat { return &strat.TradeStrat{} }
+
+func init() { strat.StratMake["legacy"] = Demo }

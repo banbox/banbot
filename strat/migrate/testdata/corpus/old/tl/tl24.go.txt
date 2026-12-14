@@ -1,0 +1,236 @@
+package main
+
+import (
+	"math"
+
+	"github.com/banbox/banbot/btime"
+	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/orm/ormo"
+	"github.com/banbox/banbot/strat"
+	ta "github.com/banbox/banta"
+)
+
+type jobState struct {
+	orderID     int64
+	trailActive bool
+	trailHigh   float64
+	trailStop   float64
+
+	dayInitialized bool
+	dayIndex       int64
+	maxToday       float64
+	previousHigh   float64
+}
+
+func init() {
+	strat.RegisterStrategy("demo", Demo)
+}
+
+func Demo(pol *config.RunPolicyConfig) *strat.TradeStrat {
+	tp := pol.Def("tp", 9, core.PNorm(0.5, 100))
+	sl := pol.Def("sl", 3, core.PNorm(0.5, 100))
+	slTrl := pol.Def("slTrl", 2, core.PNorm(0.5, 100))
+	atrl := pol.Def("atrl", 1, core.PNorm(0.5, 100))
+	gap := pol.Def("gap", 1, core.PNorm(-50, 50))
+	tsN := pol.DefInt("tsN", 1, core.PNorm(0, 1))
+	closeEma := pol.DefInt("closeEma", 0, core.PNorm(0, 1))
+	len1 := pol.DefInt("len1", 10, core.PNorm(1, 200))
+	rocEnable := pol.DefInt("rocEnable", 0, core.PNorm(0, 1))
+	rocThreshold := pol.Def("rocThreshold", 1, core.PNorm(0, 50))
+
+	pol.Require(sl > 0 && sl < 100, "require 0 < sl < 100")
+	pol.Require(tp > 0, "require tp > 0")
+	pol.Require(slTrl > 0 && atrl > 0, "require positive trailing parameters")
+	pol.Require(gap > -100, "require gap > -100")
+	pol.Require(len1 >= 1, "require len1 >= 1")
+
+	return &strat.TradeStrat{
+		WarmupNum:    len1 * 3,
+		HedgeOff:     true,
+		EachMaxLong:  1,
+		EachMaxShort: -1,
+		RefineTF:     "1m",
+
+		OnStartUp: func(s *strat.StratJob) {
+			s.More = &jobState{}
+		},
+
+		OnDataSubs: func(s *strat.StratJob) []*strat.DataSub {
+			return []*strat.DataSub{
+				s.RefKlineSub("", "1d", 2),
+			}
+		},
+
+		OnOrderChange: func(s *strat.StratJob, od *ormo.InOutOrder, chg int) {
+			if chg != strat.OdChgEnterFill || od.Short || od.Enter == nil {
+				return
+			}
+			entry := od.Enter.Average
+			if entry <= 0 || math.IsNaN(entry) {
+				return
+			}
+
+			st := s.More.(*jobState)
+			st.orderID = od.ID
+			st.trailActive = false
+			st.trailHigh = 0
+			st.trailStop = 0
+
+			_ = od.SetStopLoss(&ormo.ExitTrigger{
+				Price: entry * (1 - sl/100),
+				Tag:   "stop_loss",
+			})
+			_ = od.SetTakeProfit(&ormo.ExitTrigger{
+				Price: entry * (1 + tp/100),
+				Tag:   "take_profit",
+			})
+		},
+
+		OnData: strat.RouteData(strat.DataHandlers{
+			Main: func(s *strat.StratJob, _ strat.DataEvent) {
+				e := s.Env
+				st := s.More.(*jobState)
+
+				ema := ta.EMA(e.Close, len1)
+				cross := e.Close.Cross(ema)
+
+				closePrice := e.Close.Get(0)
+				high := e.High.Get(0)
+				if math.IsNaN(closePrice) || math.IsNaN(high) ||
+					closePrice <= 0 || high <= 0 {
+					return
+				}
+
+				// 昨日高点按主图 K 线的日切换维护，与固定日线收盘价分开。
+				dayIndex := btime.SessionDayIndex(e.TimeStart, 0)
+				if !st.dayInitialized {
+					st.dayInitialized = true
+					st.dayIndex = dayIndex
+					st.maxToday = high
+				} else if dayIndex != st.dayIndex {
+					st.previousHigh = st.maxToday
+					st.dayIndex = dayIndex
+					st.maxToday = high
+				} else if high > st.maxToday {
+					st.maxToday = high
+				}
+
+				orders := s.GetOrders(float64(core.OdDirtLong))
+
+				for _, od := range orders {
+					if od.Enter == nil || od.Enter.Filled <= 0 || !od.CanClose() {
+						continue
+					}
+					entry := od.Enter.Average
+					if entry <= 0 || math.IsNaN(entry) {
+						continue
+					}
+					if st.orderID != od.ID {
+						st.orderID = od.ID
+						st.trailActive = false
+						st.trailHigh = 0
+						st.trailStop = 0
+					}
+
+					if tsN != 0 {
+						// 入场发生在本根 K 线内时，不能将其整根最高价
+						// 当作入场后的极值；从下一根完整 K 线开始更新。
+						enterMS := od.RealEnterMS()
+						if enterMS <= 0 || enterMS > e.TimeStart {
+							continue
+						}
+
+						activation := entry + high*slTrl/100
+						offset := high * atrl / 100
+						if !st.trailActive && high >= activation {
+							st.trailActive = true
+							st.trailHigh = high
+						}
+						if st.trailActive {
+							if high > st.trailHigh {
+								st.trailHigh = high
+							}
+							candidate := st.trailHigh - offset
+							fixedStop := entry * (1 - sl/100)
+							if candidate < fixedStop {
+								candidate = fixedStop
+							}
+							if candidate > st.trailStop {
+								st.trailStop = candidate
+								if candidate >= closePrice {
+									_ = s.CloseOrders(&strat.ExitReq{
+										Tag:     "trailing_stop",
+										Dirt:    core.OdDirtLong,
+										OrderID: od.ID,
+									})
+								} else {
+									_ = od.SetStopLoss(&ormo.ExitTrigger{
+										Price: candidate,
+										Tag:   "trailing_stop",
+									})
+								}
+							}
+						}
+					}
+				}
+
+				if closeEma != 0 && cross == -1 {
+					_ = s.CloseOrders(&strat.ExitReq{
+						Tag:  "ema_cross_down",
+						Dirt: core.OdDirtLong,
+					})
+				}
+
+				if st.previousHigh <= 0 || math.IsNaN(st.previousHigh) {
+					return
+				}
+
+				rocOK := true
+				if rocEnable != 0 {
+					daily := s.RefEnv("", "1d")
+					if daily == nil {
+						return
+					}
+					offset := 0
+					if daily.TimeStop > e.TimeStop {
+						offset = 1
+					}
+					previousClose := daily.Close.Get(offset)
+					if previousClose <= 0 || math.IsNaN(previousClose) {
+						return
+					}
+					rocOK = (closePrice-previousClose)/previousClose*100 > rocThreshold
+				}
+				if closePrice >= st.previousHigh || !rocOK {
+					return
+				}
+
+				trigger := st.previousHigh * (1 + gap/100)
+				if trigger <= 0 || math.IsNaN(trigger) {
+					return
+				}
+
+				for _, od := range orders {
+					if od.Status == ormo.InOutStatusInit && od.EnterTag == "Entry" {
+						od.Stop = trigger
+						return
+					}
+					if od.Enter != nil && od.Enter.Filled > 0 {
+						return
+					}
+				}
+				if len(s.Entrys) != 0 || s.GetOrderNum(0) != 0 {
+					return
+				}
+
+				_ = s.OpenOrder(&strat.EnterReq{
+					Tag:       "Entry",
+					Stop:      trigger,
+					LegalCost: s.AccountEquity() * 0.10,
+					Log:       true,
+				})
+			},
+		}),
+	}
+}

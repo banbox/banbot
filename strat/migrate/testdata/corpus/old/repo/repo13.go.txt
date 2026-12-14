@@ -1,0 +1,5 @@
+package main
+
+import "github.com/banbox/banbot/strat"
+
+func Demo() *strat.TradeStrat { return &strat.TradeStrat{OnData: func(s *strat.StratJob) {}} }

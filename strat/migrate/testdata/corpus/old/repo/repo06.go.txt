@@ -1,0 +1,33 @@
+package main
+
+import (
+	"github.com/banbox/banbot/strat"
+	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/config"
+	ta "github.com/banbox/banta"
+)
+
+var seen = map[string]bool{}
+var total float64
+
+func Demo(pol *config.RunPolicyConfig) *strat.TradeStrat {
+	fast := pol.DefInt("fast", 10, core.PNorm(5, 50))
+	var prev float64
+	inPos := false
+	states := make(map[string]*state)
+	hold := &state{}
+	return &strat.TradeStrat{
+		OnData: strat.RouteData(strat.DataHandlers{Main: func(s *strat.StratJob, _ strat.DataEvent) {
+			x := ta.SMA(s.Env.Close, fast).Get(0)
+			if x > prev {
+				inPos = true
+			}
+			prev = x
+			total += x
+			hold.peak = x
+			states[s.Symbol.Symbol] = &state{}
+			seen[s.Symbol.Symbol] = true
+			func() { prev++ }()
+		}}),
+	}
+}

@@ -1,0 +1,49 @@
+package main
+
+import (
+	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/strat"
+	ta "github.com/banbox/banta"
+)
+
+func init() {
+	strat.RegisterStrategy("demo", Demo)
+}
+
+// Demo implements a long-only dual moving average crossover strategy.
+// The original Python code dynamically optimized the moving-average windows.
+// In Banbot, the windows are exposed as configurable strategy parameters.
+func Demo(pol *config.RunPolicyConfig) *strat.TradeStrat {
+	shortPeriod := pol.DefInt("shortPeriod", 20, core.PNorm(5, 300))
+	longPeriod := pol.DefInt("longPeriod", 100, core.PNorm(20, 800))
+
+	return &strat.TradeStrat{
+		WarmupNum:   longPeriod,
+		EachMaxLong: 1,
+		EachMaxShort: -1,
+
+		OnData: strat.RouteData(strat.DataHandlers{
+			Main: func(s *strat.StratJob, _ strat.DataEvent) {
+				e := s.Env
+
+				shortMA := ta.SMA(e.Close, shortPeriod)
+				longMA := ta.SMA(e.Close, longPeriod)
+
+				// Cross must be called on every bar so its event state remains aligned.
+				cross := shortMA.Cross(longMA)
+
+				if cross == 1 {
+					s.OpenOrder(&strat.EnterReq{
+						Tag: "dmac_long",
+					})
+				} else if cross == -1 {
+					s.CloseOrders(&strat.ExitReq{
+						Tag:  "dmac_exit",
+						Dirt: core.OdDirtLong,
+					})
+				}
+			},
+		}),
+	}
+}

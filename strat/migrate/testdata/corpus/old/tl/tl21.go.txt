@@ -1,0 +1,316 @@
+package main
+
+import (
+	"math"
+	"time"
+
+	"github.com/banbox/banbot/biz"
+	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/strat"
+)
+
+type noiseSession struct {
+	moves map[int]float64
+}
+
+type momentumState struct {
+	location *time.Location
+
+	sessionKey    int
+	sessionOpen   float64
+	previousClose float64
+	lastClose     float64
+	sessionMoves  map[int]float64
+	history       []noiseSession
+
+	cumulativePV     float64
+	cumulativeVolume float64
+
+	dayEquity float64
+	dayVol    float64
+
+	latestDailyVol float64
+	dailyDoneMS    int64
+}
+
+func init() {
+	strat.RegisterStrategy("demo", Demo)
+}
+
+func Demo(pol *config.RunPolicyConfig) *strat.TradeStrat {
+	lookbackDays := pol.DefInt("lookbackDays", 14, core.PNorm(5, 60))
+	volatilityMultiplier := pol.Def("volatilityMultiplier", 1.0, core.PNorm(0.5, 3.0))
+	entryBufferPct := pol.Def("entryBufferPct", 0.001, core.PNorm(0, 0.01))
+	targetDailyVol := pol.Def("targetDailyVol", 0.02, core.PNorm(0.005, 0.05))
+	maxLeverage := pol.Def("maxLeverage", 4.0, core.PNorm(1, 6))
+	dailyVolLookback := pol.DefInt("dailyVolLookback", 14, core.PNorm(5, 60))
+
+	onMinute := func(s *strat.StratJob, d strat.DataEvent) {
+		if !d.Closed {
+			return
+		}
+		e := d.BarEnv()
+		if e == nil {
+			return
+		}
+		st := s.More.(*momentumState)
+
+		barStart := time.UnixMilli(e.TimeStart).In(st.location)
+		year, month, day := barStart.Date()
+		key := year*10000 + int(month)*100 + day
+
+		openTime := time.Date(year, month, day, 9, 30, 0, 0, st.location)
+		entryTime := time.Date(year, month, day, 10, 0, 0, 0, st.location)
+		closeTime := time.Date(year, month, day, 16, 0, 0, 0, st.location)
+		openMS := openTime.UnixMilli()
+		closeMS := closeTime.UnixMilli()
+
+		// 仅使用完整落在常规交易时段内的分钟 K 线。
+		if e.TimeStart < openMS || e.TimeStop > closeMS {
+			return
+		}
+
+		if st.sessionKey != key {
+			if st.sessionKey != 0 {
+				st.previousClose = st.lastClose
+				st.history = append(st.history, noiseSession{moves: st.sessionMoves})
+				if len(st.history) > lookbackDays {
+					st.history = st.history[len(st.history)-lookbackDays:]
+				}
+			}
+
+			st.sessionKey = key
+			st.sessionOpen = e.Open.Get(0)
+			st.lastClose = 0
+			st.sessionMoves = make(map[int]float64)
+			st.cumulativePV = 0
+			st.cumulativeVolume = 0
+			st.dayEquity = s.AccountEquity()
+			st.dayVol = math.NaN()
+
+			if st.dailyDoneMS > 0 && st.dailyDoneMS <= openMS {
+				st.dayVol = st.latestDailyVol
+			}
+		}
+
+		closePrice := e.Close.Get(0)
+		volume := e.Volume.Get(0)
+		if math.IsNaN(closePrice) || math.IsInf(closePrice, 0) ||
+			closePrice <= 0 || math.IsNaN(st.sessionOpen) ||
+			math.IsInf(st.sessionOpen, 0) || st.sessionOpen <= 0 {
+			return
+		}
+
+		st.lastClose = closePrice
+		if !math.IsNaN(volume) && !math.IsInf(volume, 0) && volume > 0 {
+			st.cumulativePV += closePrice * volume
+			st.cumulativeVolume += volume
+		}
+
+		timeKey := barStart.Hour()*60 + barStart.Minute()
+		move := math.Abs(closePrice/st.sessionOpen - 1)
+
+		sigma := 0.0
+		sigmaReady := len(st.history) == lookbackDays
+		if sigmaReady {
+			for _, session := range st.history {
+				value, ok := session.moves[timeKey]
+				if !ok {
+					sigmaReady = false
+					break
+				}
+				sigma += value
+			}
+			if sigmaReady {
+				sigma /= float64(lookbackDays)
+			}
+		}
+		st.sessionMoves[timeKey] = move
+
+		// 辅助 K 线事件中的交易请求必须在当前事件内处理。
+		if !d.IsMain() {
+			defer func() {
+				_, _, _ = biz.ProcessJobOrders(s)
+			}()
+		}
+
+		if e.TimeStop >= closeMS {
+			if !d.IsWarmUp {
+				_ = s.CloseOrders(&strat.ExitReq{Tag: "eod"})
+			}
+			return
+		}
+
+		if d.IsWarmUp || !sigmaReady || st.previousClose <= 0 ||
+			st.cumulativeVolume <= 0 || math.IsNaN(st.dayVol) ||
+			math.IsInf(st.dayVol, 0) || st.dayVol <= 0 ||
+			st.dayEquity <= 0 {
+			return
+		}
+
+		// 按分钟 K 线的纽约本地时间分别执行每个半小时决策。
+		if barStart.Before(entryTime) ||
+			(barStart.Minute() != 0 && barStart.Minute() != 30) ||
+			barStart.Second() != 0 {
+			return
+		}
+
+		upper := math.Max(st.sessionOpen, st.previousClose) *
+			(1 + volatilityMultiplier*sigma)
+		lower := math.Min(st.sessionOpen, st.previousClose) *
+			(1 - volatilityMultiplier*sigma)
+		vwap := st.cumulativePV / st.cumulativeVolume
+
+		longOpen := s.GetOrderNum(core.OdDirtLong) > 0
+		shortOpen := s.GetOrderNum(core.OdDirtShort) > 0
+		pos := 0
+		if longOpen {
+			pos = 1
+		} else if shortOpen {
+			pos = -1
+		}
+
+		stopped := false
+		if pos > 0 && closePrice <= math.Max(upper, vwap) {
+			_ = s.CloseOrders(&strat.ExitReq{
+				Tag: "stop", Dirt: core.OdDirtLong,
+			})
+			pos = 0
+			stopped = true
+		} else if pos < 0 && closePrice >= math.Min(lower, vwap) {
+			_ = s.CloseOrders(&strat.ExitReq{
+				Tag: "stop", Dirt: core.OdDirtShort,
+			})
+			pos = 0
+			stopped = true
+		}
+
+		desired := 0
+		if closePrice > upper*(1+entryBufferPct) {
+			desired = 1
+		} else if closePrice < lower*(1-entryBufferPct) {
+			desired = -1
+		}
+		if desired == pos {
+			return
+		}
+
+		if pos != 0 {
+			tag := "band_exit"
+			if desired != 0 {
+				tag = "reverse"
+			}
+			dirt := core.OdDirtLong
+			if pos < 0 {
+				dirt = core.OdDirtShort
+			}
+			_ = s.CloseOrders(&strat.ExitReq{Tag: tag, Dirt: dirt})
+		}
+		if desired == 0 {
+			return
+		}
+
+		leverage := math.Min(maxLeverage, targetDailyVol/st.dayVol)
+		legalCost := st.dayEquity * leverage * closePrice / st.sessionOpen
+		if legalCost <= 0 || math.IsNaN(legalCost) || math.IsInf(legalCost, 0) {
+			return
+		}
+
+		if stopped {
+			if desired > 0 && longOpen {
+				s.MaxOpenLong = 0
+			} else if desired < 0 && shortOpen {
+				s.MaxOpenShort = 0
+			}
+		}
+		tag := "noise_long"
+		if desired < 0 {
+			tag = "noise_short"
+		}
+		_ = s.OpenOrder(&strat.EnterReq{
+			Tag:       tag,
+			Short:     desired < 0,
+			LegalCost: legalCost,
+			Leverage:  maxLeverage,
+		})
+		s.MaxOpenLong = 1
+		s.MaxOpenShort = 1
+	}
+
+	return &strat.TradeStrat{
+		WarmupNum:    (lookbackDays + 3) * 390,
+		EachMaxLong:  1,
+		EachMaxShort: 1,
+
+		OnStartUp: func(s *strat.StratJob) {
+			loc, err := time.LoadLocation("America/New_York")
+			if err != nil {
+				panic(err)
+			}
+			s.More = &momentumState{
+				location:       loc,
+				latestDailyVol: math.NaN(),
+				dayVol:         math.NaN(),
+			}
+		},
+
+		OnDataSubs: func(s *strat.StratJob) []*strat.DataSub {
+			subs := []*strat.DataSub{
+				s.RefKlineSub("", "1d", dailyVolLookback+2),
+			}
+			if s.TimeFrame != "1m" {
+				subs = append(subs, s.RefKlineSub("", "1m", (lookbackDays+3)*390))
+			}
+			return subs
+		},
+
+		OnData: strat.RouteData(strat.DataHandlers{
+			Main: func(s *strat.StratJob, d strat.DataEvent) {
+				if s.TimeFrame == "1m" {
+					onMinute(s, d)
+				}
+			},
+			Info: func(s *strat.StratJob, d strat.DataEvent) {
+				if !d.Closed {
+					return
+				}
+				if d.TimeFrame == "1m" {
+					onMinute(s, d)
+					return
+				}
+				if d.TimeFrame != "1d" {
+					return
+				}
+				env := d.BarEnv()
+				if env == nil {
+					return
+				}
+
+				// pandas rolling.std() 使用样本标准差，分母为 N-1。
+				sum, sumSquares := 0.0, 0.0
+				for i := 0; i < dailyVolLookback; i++ {
+					cur := env.Close.Get(i)
+					prev := env.Close.Get(i + 1)
+					if math.IsNaN(cur) || math.IsNaN(prev) ||
+						math.IsInf(cur, 0) || math.IsInf(prev, 0) || prev <= 0 {
+						s.More.(*momentumState).latestDailyVol = math.NaN()
+						return
+					}
+					ret := cur/prev - 1
+					sum += ret
+					sumSquares += ret * ret
+				}
+				n := float64(dailyVolLookback)
+				variance := (sumSquares - sum*sum/n) / (n - 1)
+				if variance < 0 {
+					variance = 0
+				}
+
+				st := s.More.(*momentumState)
+				st.latestDailyVol = math.Sqrt(variance)
+				st.dailyDoneMS = env.TimeStop
+			},
+		}),
+	}
+}

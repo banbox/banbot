@@ -1,0 +1,265 @@
+package main
+
+// 规则清单：
+// - conservative.onTick：汇总 ORB、VWAP、Momentum、EMA 四个持续状态；
+//   ORB 在区间结束后不可用时从有效票数中剔除，其余 Hold 仍计入分母。
+// - MIN_AGREE：胜出方向票数须达到 min(minAgree, activeCount)，平票选 Buy。
+// - EMA 趋势门控：胜出方向必须与 EMA 当前状态一致。
+// - deriveStoploss/median：收集四个子策略位于入场价正确一侧的有效止损，取中位数。
+// - computeTarget：按止损距离和 targetRR 计算目标价，RR 四舍五入到两位后比较。
+// - ORB 时刻参数按 IST 分钟解释，使用 UTC 原语前转换为 UTC 分钟。
+// - 原始策略是筛选器，没有下单、仓位或止损止盈执行规则。
+
+import (
+	"fmt"
+	"math"
+	"sort"
+	"strings"
+
+	"github.com/banbox/banbot/btime"
+	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/strat"
+	ta "github.com/banbox/banta"
+)
+
+// signalState 同时保存四个子策略状态和 conservative 的输出。
+// 这些值属于单个品种和周期，不能由 TradeStrat 的闭包共享。
+type signalState struct {
+	dayIndex int64
+	daySeen  bool
+	dayOpen  float64
+
+	emaCount int
+	shortEMA float64
+	longEMA  float64
+	emaReady bool
+	emaVote  int
+
+	signal     int // 1=Buy, -1=Sell, 0=Hold
+	confidence int
+	rr         float64
+	stoploss   float64
+	target     float64
+	gate       string
+}
+
+func init() {
+	strat.RegisterStrategy("demo", Demo)
+}
+
+func Demo(pol *config.RunPolicyConfig) *strat.TradeStrat {
+	minAgree := pol.DefInt("minAgree", 3, core.PNorm(1, 4))
+	minRR := pol.Def("minRR", 1.8, core.PNorm(0.5, 5))
+	targetRR := pol.Def("targetRR", 2, core.PNorm(1, 5))
+	momentumThreshold := pol.Def("momentumThresholdPct", 0.5, core.PNorm(0.1, 5))
+	vwapThreshold := pol.Def("vwapThresholdPct", 0.1, core.PNorm(0, 2))
+	shortPeriod := pol.DefInt("emaShortPeriod", 9, core.PNorm(2, 50))
+	longPeriod := pol.DefInt("emaLongPeriod", 21, core.PNorm(5, 200))
+	orbStart := pol.DefInt("orbStartTime", 555, core.PNorm(540, 600))
+	orbEnd := pol.DefInt("orbEndTime", 570, core.PNorm(555, 660))
+
+	pol.Require(shortPeriod < longPeriod, "require emaShortPeriod < emaLongPeriod")
+	pol.Require(orbStart < orbEnd, "require orbStartTime < orbEndTime")
+
+	// 参数为 IST 当日分钟数；IST 比 UTC 快 5 小时 30 分钟。
+	orbStartUTC := ((orbStart-330)%1440 + 1440) % 1440
+	orbDuration := orbEnd - orbStart
+
+	return &strat.TradeStrat{
+		WarmupNum: longPeriod * 3,
+		OnStartUp: func(s *strat.StratJob) {
+			s.More = &signalState{gate: "Waiting"}
+		},
+		OnData: strat.RouteData(strat.DataHandlers{
+			Main: func(s *strat.StratJob, _ strat.DataEvent) {
+				e := s.Env
+				st := s.More.(*signalState)
+
+				// 原始数据使用逐笔成交价及交易所 VWAP；这里以收盘价和
+				// 锚定开盘的 K 线 SessionVWAP 近似。
+				price := e.Close.Get(0)
+				vwap := ta.SessionVWAP(e, orbStartUTC).Get(0)
+				orb := s.OpeningRange(orbStartUTC, orbDuration)
+
+				// 交易日锚定 IST 开盘时刻对应的 UTC 时刻。首次接收到的
+				// 该交易日 K 线开盘价近似 Kite 的 ohlc.open。
+				day := btime.SessionDayIndex(e.TimeStart, orbStartUTC)
+				if !st.daySeen || day != st.dayIndex {
+					st.daySeen = true
+					st.dayIndex = day
+					st.dayOpen = e.Open.Get(0)
+				}
+
+				// JS 的 EMA 每次递推后即保留两位，下一次递推继续使用
+				// 已舍入的值；这不同于标准、全精度 ta.EMA，故单独维护。
+				if price > 0 && !math.IsNaN(price) && !math.IsInf(price, 0) {
+					st.emaCount++
+					if !st.emaReady {
+						st.shortEMA = math.Round(price*100) / 100
+						st.longEMA = st.shortEMA
+						st.emaReady = true
+					} else {
+						prevShort, prevLong := st.shortEMA, st.longEMA
+						shortK := 2.0 / float64(shortPeriod+1)
+						longK := 2.0 / float64(longPeriod+1)
+						st.shortEMA = math.Round(
+							(price*shortK+prevShort*(1-shortK))*100,
+						) / 100
+						st.longEMA = math.Round(
+							(price*longK+prevLong*(1-longK))*100,
+						) / 100
+
+						if st.emaCount >= longPeriod {
+							if prevShort <= prevLong && st.shortEMA > st.longEMA {
+								st.emaVote = 1
+							} else if prevShort >= prevLong && st.shortEMA < st.longEMA {
+								st.emaVote = -1
+							}
+						}
+					}
+				}
+
+				// 预热期间也必须推进 EMA、VWAP 和 ORB 状态。
+				if s.IsWarmUp {
+					return
+				}
+
+				st.signal, st.confidence = 0, 0
+				st.rr, st.stoploss, st.target = 0, 0, 0
+				st.gate = "Waiting"
+				if price <= 0 || math.IsNaN(price) || math.IsInf(price, 0) {
+					return
+				}
+
+				// vote 与 stop 按 ORB、VWAP、Momentum、EMA 排列。
+				votes := [4]int{}
+				stops := [4]float64{}
+				active := [4]bool{true, true, true, true}
+
+				// 本根形成 ORB 时不以其自身高低点制造突破；
+				// 仅在完成后的区间外 K 线上判断。
+				if orb.Ready && orb.InPostRange {
+					if price > orb.High {
+						votes[0], stops[0] = 1, orb.Low
+					} else if price < orb.Low {
+						votes[0], stops[0] = -1, orb.High
+					}
+				} else if !orb.Ready &&
+					btime.MinutesIntoSession(e.TimeStart, orbStartUTC) >= orbDuration {
+					// 窗口已经结束却没有可用区间，例如历史缺口或
+					// 主周期过粗，按原逻辑移除 ORB 票。
+					active[0] = false
+				}
+
+				if vwap > 0 && !math.IsNaN(vwap) && !math.IsInf(vwap, 0) {
+					diffPct := (price - vwap) / vwap * 100
+					if diffPct > vwapThreshold {
+						votes[1] = 1
+						stops[1] = math.Round(vwap*100) / 100
+					} else if diffPct < -vwapThreshold {
+						votes[1] = -1
+						stops[1] = math.Round(vwap*100) / 100
+					}
+				}
+
+				if st.dayOpen > 0 && !math.IsNaN(st.dayOpen) && !math.IsInf(st.dayOpen, 0) {
+					changePct := (price - st.dayOpen) / st.dayOpen * 100
+					if changePct >= momentumThreshold {
+						votes[2], stops[2] = 1, st.dayOpen
+					} else if changePct <= -momentumThreshold {
+						votes[2], stops[2] = -1, st.dayOpen
+					}
+				}
+
+				votes[3] = st.emaVote
+				if st.emaVote != 0 {
+					stops[3] = st.longEMA
+				}
+
+				activeCount, buys, sells := 0, 0, 0
+				for i, vote := range votes {
+					if !active[i] {
+						continue
+					}
+					activeCount++
+					if vote == 1 {
+						buys++
+					} else if vote == -1 {
+						sells++
+					}
+				}
+
+				winner, winnerCount := 1, buys
+				if sells > buys {
+					winner, winnerCount = -1, sells
+				}
+
+				required := minAgree
+				if activeCount < required {
+					required = activeCount
+				}
+				agreementPass := winnerCount >= required
+				trendPass := votes[3] == winner
+
+				// 源码从所有子策略止损中取符合方向的值，
+				// 不要求该子策略本身投的是胜出方向。
+				candidates := make([]float64, 0, 4)
+				for _, sl := range stops {
+					if sl <= 0 || math.IsNaN(sl) || math.IsInf(sl, 0) {
+						continue
+					}
+					if (winner == 1 && sl < price) || (winner == -1 && sl > price) {
+						candidates = append(candidates, sl)
+					}
+				}
+				sort.Float64s(candidates)
+
+				stop := 0.0
+				if n := len(candidates); n > 0 {
+					stop = candidates[n/2]
+					if n%2 == 0 {
+						stop = (candidates[n/2-1] + candidates[n/2]) / 2
+					}
+				}
+
+				target, rr := 0.0, 0.0
+				if stop > 0 {
+					risk := math.Abs(price - stop)
+					if risk > 0 && !math.IsInf(risk, 0) {
+						target = math.Round((price+float64(winner)*risk*targetRR)*100) / 100
+						rr = math.Round(math.Abs(target-price)/risk*100) / 100
+					}
+				}
+				rrPass := rr >= minRR
+
+				if agreementPass && trendPass && rrPass && target > 0 && stop > 0 {
+					st.signal = winner
+					if activeCount > 0 {
+						st.confidence = int(math.Round(float64(winnerCount) / float64(activeCount) * 100))
+					}
+					st.stoploss, st.target, st.rr = stop, target, rr
+					st.gate = fmt.Sprintf("PASS (%d/%d)", winnerCount, activeCount)
+				} else {
+					reasons := make([]string, 0, 3)
+					if !agreementPass {
+						reasons = append(reasons, fmt.Sprintf("agree<%d", required))
+					}
+					if !trendPass {
+						reasons = append(reasons, "EMA trend")
+					}
+					if !rrPass {
+						reasons = append(reasons, fmt.Sprintf("RR<%g", minRR))
+					}
+					if len(reasons) > 0 {
+						st.gate = "BLOCKED: " + strings.Join(reasons, ", ")
+					}
+				}
+
+				// 原始代码是筛选器而非交易执行策略：
+				// st.signal != 0 等价于 matchesCriteria。
+				// 不擅自将展示用 stoploss/target 改成触价平仓订单。
+			},
+		}),
+	}
+}

@@ -1,0 +1,16 @@
+package main
+
+import (
+	"github.com/banbox/banbot/strat"
+	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/config"
+)
+func Demo(pol *config.RunPolicyConfig) *strat.TradeStrat {
+	fast := pol.DefInt("fast", 10, core.PNorm(5, 30))
+	mode := pol.DefInt("mode", 0, core.PNorm(0, 3))
+	costRate := pol.Def("costRate", 0.5, core.PNorm(0.1, 1.0))
+	dead := pol.DefInt("dead", 1, core.PNorm(0, 1))
+	_ = dead
+	_ = fast + mode + int(costRate*10)
+	return &strat.TradeStrat{}
+}

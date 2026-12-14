@@ -2,9 +2,8 @@ package ma
 
 import (
 	"fmt"
-	"github.com/banbox/banbot/biz"
+	"github.com/banbox/banbot/biz/orders"
 	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/log"
@@ -13,6 +12,7 @@ import (
 
 func ws(p *config.RunPolicyConfig) *strat.TradeStrat {
 	return &strat.TradeStrat{
+
 		Handlers: strat.Handlers{
 			OnData: func(s *strat.StratJob, _ *strat.DataEvent) {
 				e := s.Env
@@ -21,7 +21,7 @@ func ws(p *config.RunPolicyConfig) *strat.TradeStrat {
 			OnWsKline: func(s *strat.StratJob, pair string, k *banexg.Kline) {
 				log.Info(fmt.Sprintf("OnWsKline %v: %v", k.Time, k.Close))
 				s.Enter(strat.Long, strat.Tag("long"), strat.Quiet())
-				_, _, err := biz.ProcessJobOrders(s)
+				_, _, err := orders.ProcessJobOrders(s)
 				if err != nil {
 					log.Error("process order fail", zap.Error(err))
 				}
@@ -35,11 +35,13 @@ func ws(p *config.RunPolicyConfig) *strat.TradeStrat {
 				ap1, am1 := dep.Asks.Price[0], dep.Asks.Size[0]
 				log.Info(fmt.Sprintf("OnWsDepth %v %v, %v,, %v, %v", dep.TimeStamp, bp1, bm1, ap1, am1))
 			},
-		},
-		WsSubs: map[string]string{
-			core.WsSubDepth: "",
-			core.WsSubTrade: "",
-			core.WsSubKLine: "",
+			OnDataSubs: func(s *strat.StratJob) []*strat.DataSub {
+				return []*strat.DataSub{
+					s.Feeds().Ws(strat.WsDepth, ""),
+					s.Feeds().Ws(strat.WsTrade, ""),
+					s.Feeds().Ws(strat.WsKline, ""),
+				}
+			},
 		},
 	}
 }

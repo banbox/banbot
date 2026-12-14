@@ -10,8 +10,8 @@ import (
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm/ormo"
+	"github.com/banbox/banbot/pkg/colls"
 	"github.com/banbox/banbot/strat"
-	"github.com/banbox/banbot/utils"
 	ta "github.com/banbox/banta"
 )
 
@@ -86,12 +86,11 @@ func (m *Grid) Open(s *strat.StratJob) {
 	m.OneAmt = s.Strat.GetStakeAmount(s) / c
 	m.openNeed = true
 	m.takeNeed = true
-	s.OpenOrder(&strat.EnterReq{
-		Tag:         tag,
-		Amount:      m.InitRate * m.OneAmt,
-		Short:       m.Dirt < 0,
-		StopLossVal: m.Unit * m.SLRate,
-	})
+	enterSide := strat.Long
+	if m.Dirt < 0 {
+		enterSide = strat.Short
+	}
+	s.Enter(enterSide, strat.Tag(tag), strat.Amount(m.InitRate*m.OneAmt), strat.StopLossDist(m.Unit*m.SLRate), strat.Quiet())
 	if m.Debug {
 		m.log(s.Env, "init open, dir: %v, size: %v, grid: %.3f, pct: %.1f",
 			m.Dirt, m.InitRate, m.Unit, m.Unit*100/c)
@@ -146,12 +145,11 @@ func (m *Grid) CheckPos(s *strat.StratJob) {
 		} else {
 			// Severe losses, buy additional positions
 			// 剧烈亏损，买入额外持仓
-			s.OpenOrder(&strat.EnterReq{
-				Tag:      tag,
-				Amount:   extAmt,
-				Short:    m.Dirt < 0,
-				StopLoss: m.stopLossPrice(odList[0]),
-			})
+			enterSide2 := strat.Long
+			if m.Dirt < 0 {
+				enterSide2 = strat.Short
+			}
+			s.Enter(enterSide2, strat.Tag(tag), strat.Amount(extAmt), strat.StopLoss(m.stopLossPrice(odList[0])), strat.Quiet())
 		}
 		if m.Debug {
 			jumpStr = fmt.Sprintf("jump %v %.0f ", tag, jumpNum)
@@ -172,13 +170,11 @@ func (m *Grid) CheckPos(s *strat.StratJob) {
 				openInfo = "open=nil "
 			}
 		} else {
-			s.OpenOrder(&strat.EnterReq{
-				Tag:      "add",
-				Limit:    openPrice,
-				Amount:   m.OneAmt,
-				Short:    m.Dirt < 0,
-				StopLoss: m.stopLossPrice(odList[0]),
-			})
+			enterSide3 := strat.Long
+			if m.Dirt < 0 {
+				enterSide3 = strat.Short
+			}
+			s.Enter(enterSide3, strat.Tag("add"), strat.Limit(openPrice), strat.Amount(m.OneAmt), strat.StopLoss(m.stopLossPrice(odList[0])), strat.Quiet())
 			if m.Debug {
 				openInfo = fmt.Sprintf("open=%.4f ", openPrice)
 			}
@@ -285,7 +281,7 @@ func printAmts(amts map[string]int, prefix string) string {
 	if len(amts) == 0 {
 		return ""
 	}
-	ents := utils.KeysOfMap(amts)
+	ents := colls.KeysOfMap(amts)
 	slices.Sort(ents)
 	for i, k := range ents {
 		if amts[k] > 1 {

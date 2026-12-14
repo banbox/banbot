@@ -1,0 +1,21 @@
+package main
+import (
+    "math"
+    "github.com/banbox/banbot/btime"
+    "github.com/banbox/banbot/strat"
+)
+var strategy = strat.DataHandlers{Main: func(s *strat.StratJob, _ strat.BarEvent) {
+    st := s.More.(*levels)
+    e := s.Env
+    if day := btime.SessionDayIndex(e.TimeStart, 0); day != st.day {
+        st.day = day
+        st.high = e.High.Get(0)
+        st.low = e.Low.Get(0)
+    } else {
+        st.high = math.Max(st.high, e.High.Get(0))
+        st.low = math.Min(st.low, e.Low.Get(0))
+    }
+    if e.Close.Get(0) > (st.high + st.low) / 2 {
+        s.OpenOrder(&strat.EnterReq{})
+    }
+}}

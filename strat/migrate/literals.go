@@ -46,7 +46,7 @@ func fieldSet(v any) map[string]bool {
 var (
 	specFields = func() map[string]bool {
 		m := fieldSet(strat.Spec{})
-		m["BatchInOut"], m["BatchInfo"] = true, true
+		m["BatchInOut"], m["BatchInfo"], m["WsSubs"] = true, true, true
 		return m
 	}()
 	handlerFields = func() map[string]bool {
@@ -101,6 +101,8 @@ func (p *pass) compositeLit(lit *ast.CompositeLit) {
 		if kv := findKV(lit, "RefineTF"); kv != nil {
 			p.refineTF(kv)
 		}
+	case p.isLit(lit, "DataSub"):
+		p.dataSubLit(lit)
 	case p.isLit(lit, "WsSub"), p.isLit(lit, "PairSub"):
 		p.skip(RuleManualSite, lit.Pos(), "strat."+lit.Type.(*ast.SelectorExpr).Sel.Name+" values: use s.Feeds().Ws / s.Feeds().Ref")
 	}
@@ -195,7 +197,7 @@ func (p *pass) splitLiteral(lit *ast.CompositeLit) {
 	}
 	p.onStratExit(handlers)
 	p.onPairInfos(handlers)
-	p.wsSubs(spec, handlers)
+	p.wsSubs(lit, spec, handlers)
 	for _, name := range []string{"OnInfoBar", "OnWsTrades", "OnWsDepth", "OnWsKline", "OnWsData"} {
 		if kv := findKV(handlers, name); kv != nil {
 			p.skip(RuleManualSite, kv.Pos(), name+": merge into OnData (ev.Role) by hand")
@@ -223,6 +225,11 @@ func (p *pass) batchFlags(spec, handlers *ast.CompositeLit, flag, handler string
 
 func (p *pass) refineTF(kv *ast.KeyValueExpr) {
 	lit, ok := kv.Value.(*ast.BasicLit)
+	if id, isID := kv.Value.(*ast.Ident); isID && !ok {
+		if c := p.fileConst(id.Name); c != nil && p.refineText(c, id) {
+			return // a package-level constant with a literal value: the option is picked from the literal's kind
+		}
+	}
 	if !ok {
 		if call, isCall := kv.Value.(*ast.CallExpr); isCall && strings.HasPrefix(p.text(call.Fun), p.sel("Refine")) {
 			return
@@ -394,7 +401,7 @@ func (p *pass) onPairInfos(handlers *ast.CompositeLit) {
 
 var wsKinds = map[string]string{"WsSubTrade": "WsTrade", "WsSubDepth": "WsDepth", "WsSubKLine": "WsKline"}
 
-func (p *pass) wsSubs(spec, handlers *ast.CompositeLit) {
+func (p *pass) wsSubs(strategy, spec, handlers *ast.CompositeLit) {
 	kv := findKV(spec, "WsSubs")
 	if kv == nil {
 		return
@@ -469,7 +476,11 @@ func (p *pass) wsSubs(spec, handlers *ast.CompositeLit) {
 	}
 	added := p.appendElem(RuleWsSubs, handlers, "OnDataSubs: "+p.dataSubsFunc("s", calls))
 	if added {
-		p.remove(RuleWsSubs, kv)
+		if specKV := findKV(strategy, "Spec"); len(spec.Elts) == 1 && specKV != nil {
+			p.remove(RuleWsSubs, specKV) // WsSubs was the only Spec field
+		} else {
+			p.remove(RuleWsSubs, kv)
+		}
 	}
 }
 
@@ -540,4 +551,61 @@ func (p *pass) onCheckExit(kv *ast.KeyValueExpr) {
 		p.replace(RuleCheckExit, s.from, s.to, s.text)
 	}
 	p.replace(RuleCheckExit, star.Pos(), star.End(), "[]"+p.sel("Opt"))
+}
+
+// eventParam makes the event of a `func(s *strat.StratJob, ..., ev strat.DataEvent)` callback or helper a
+// pointer (the shape of the OnData callbacks, named or literal).
+func (p *pass) eventParam(ft *ast.FuncType) {
+	if ft.Params == nil || len(ft.Params.List) < 2 {
+		return
+	}
+	first, last := ft.Params.List[0], ft.Params.List[len(ft.Params.List)-1]
+	star, ok := first.Type.(*ast.StarExpr)
+	if !ok || !p.isStrat(star.X, "StratJob") || !p.isStrat(last.Type, "DataEvent") {
+		return
+	}
+	p.replace(RuleOnDataPointer, last.Type.Pos(), last.Type.Pos(), "*")
+}
+
+// fileConst returns the literal value of a package-level const or var `name = <literal>` of the file.
+func (p *pass) fileConst(name string) *ast.BasicLit {
+	for _, d := range p.file.Decls {
+		g, ok := d.(*ast.GenDecl)
+		if !ok || (g.Tok != token.CONST && g.Tok != token.VAR) {
+			continue
+		}
+		for _, sp := range g.Specs {
+			vs := sp.(*ast.ValueSpec)
+			for i, n := range vs.Names {
+				if n.Name == name && vs.Type == nil && i < len(vs.Values) && len(vs.Names) == len(vs.Values) {
+					lit, _ := vs.Values[i].(*ast.BasicLit)
+					return lit
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// refineText rewrites `RefineTF: name` for a constant holding a literal: the constant keeps its value, the
+// option is picked from the literal's kind.
+func (p *pass) refineText(c *ast.BasicLit, id *ast.Ident) bool {
+	var text string
+	switch c.Kind {
+	case token.STRING:
+		val, _ := strconv.Unquote(c.Value)
+		if a, b, found := strings.Cut(val, "-"); found {
+			if _, e1 := strconv.Atoi(a); e1 == nil {
+				if _, e2 := strconv.Atoi(b); e2 == nil {
+					return false // a range needs its two numbers: leave to the literal path (reported manual)
+				}
+			}
+		}
+		text = p.sel("RefineTo") + "(" + id.Name + ")"
+	case token.INT:
+		text = p.sel("RefineSplit") + "(" + id.Name + ")"
+	default:
+		return false
+	}
+	return p.replace(RuleRefineTF, id.Pos(), id.End(), text)
 }

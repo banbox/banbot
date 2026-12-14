@@ -4,16 +4,16 @@ Configuration, database and payload upgrade steps are in [Upgrading from v0.9.x]
 
 The strategy SDK is separated from the engine: strategy authors face `TradeStrat` (`Spec` + `Handlers`), the single data entry `OnData`, option-style `Enter/Exit` and the `strat/kit` session functions; engine internals plus `State`, the registries and the batch pool moved to `strat/engine` (`engine.Of(job)`, `engine.State`); a few per-bar entry points stay on `job.Eng()`. Old strategies need the changes below; behavior is unchanged except where a row says otherwise.
 
-**Order of application.** The tables are chained: a strategy written for v0.9.6 applies Step 1, then Step 2, then Step 3, and ends on the API of the last table. Each row is a mechanical rewrite unless its New column starts with `manual:` (a human decision is needed; the reason follows) or `info:` (a behavior note, nothing to rewrite). `banbot tool migrate-strategy <dir>` applies every mechanical row and lists each `manual:` site it can detect, with `file:line` (see [Upgrade guide](./upgrade_guide.md)). A row quotes the call or field form before and after; `…` stands for unchanged arguments. The last section lists the common v0.9.6 forms end to end.
+**Order of application.** The tables are chained: a strategy written for v0.9.6 applies Step 1, then Step 2, then Step 3, and ends on the API of the last table (Step 4 is independent of the order). Each row is a mechanical rewrite unless its New column starts with `manual:` (a human decision is needed; the reason follows) or `info:` (a behavior note, nothing to rewrite). `banbot tool migrate-strategy <dir>` applies every mechanical row and lists each `manual:` site it can detect, with `file:line` (see [Upgrade guide](./upgrade_guide.md)). A row quotes the call or field form before and after; `…` stands for unchanged arguments. The last section lists the common v0.9.6 forms end to end.
 
 ## Step 1: SDK and engine split
 
 | Old | New |
 | --- | --- |
 | `&strat.TradeStrat{WarmupNum: 100, OnBar: f}` | `&strat.TradeStrat{Spec: strat.Spec{WarmupNum: 100}, Handlers: strat.Handlers{OnBar: f}}` (Go 1.26 literals cannot set promoted fields directly) |
-| `RefineTF: "5m"` / `12` / `"3-6"` | `RefineTF: strat.RefineTo("5m")` / `strat.RefineSplit(12)` / `strat.RefineRange(3, 6)` |
+| `RefineTF: "5m"` / `12` / `"3-6"` | `RefineTF: strat.RefineTo("5m")` / `strat.RefineSplit(12)` / `strat.RefineRange(3, 6)`; `RefineTF: name` for a package-level constant holding a string or integer literal becomes `strat.RefineTo(name)` / `strat.RefineSplit(name)` |
 | `WsSubs: map[string]string{core.WsSubTrade: "_cur_"}` | <code v-pre>WsSubs: []strat.WsSub{{Kind: strat.WsTrade}}</code> (empty `Pairs` is the current symbol; `Kind` is `WsTrade/WsDepth/WsKline`) |
-| `OnData func(s, data strat.DataEvent)` | `OnData func(s, ev *strat.DataEvent)`; the event is reused by the job and valid only during the callback |
+| `OnData func(s, data strat.DataEvent)` | `OnData func(s, ev *strat.DataEvent)`; the event is reused by the job and valid only during the callback; named helper functions with a `*strat.StratJob` first and a `strat.DataEvent` last parameter change the same way |
 | `OnInfoBar(s, e, pair, tf)` | manual: `ev.Role == strat.DataRoleInfo` in `OnData`: `ev.Env`, `ev.Symbol.Symbol`, `ev.TimeFrame` |
 | `OnWsTrades` / `OnWsDepth` / `OnWsKline` / `OnWsData` | manual: in `OnData`: `DataRoleTrades` (`ev.Trades`), `DataRoleDepth` (`ev.Depth`), `DataRoleLive` (`ev.Row`, `ev.LiveBar()`) |
 | `OnData` and `OnBar` were exclusive | info: both may be set: main events go to `OnBar`, the rest to `OnData` |
@@ -22,7 +22,7 @@ The strategy SDK is separated from the engine: strategy authors face `TradeStrat
 | `s.OpeningRange(a, n)`, `SessionRange`, `PrevDayOHLC`, `PrevNDaysStats`, `DualThrustBands`, `RBreakerLevels(By)` | `kit.OpeningRange(s, a, n)` etc. (`github.com/banbox/banbot/strat/kit`) |
 | `s.MinutesSinceOpen()` / `s.MinutesToClose()` | `kit.MinutesSinceOpen(s)` / `kit.MinutesToClose(s)` |
 | `s.SetData`, `s.InitBar`, `s.BeginOrderProcessing` and other engine methods | `engine.Of(s).…` (for biz/runtime/opt only; the kernel behind `engine.Of(s).Eng()` is reachable only from this module; strategies must not call them) |
-| `strat.State`, `strat.NewState`, `strat.NewBatchState`, `strat.FinalizePairRotation`, `strat.CheckPolicy`, `strat.DataJobs`, `(*TradeStrat).UpdatePairs` | `engine.State`, `engine.NewState`, `engine.NewBatchState`, `engine.FinalizePairRotation`, `engine.CheckPolicy`, `engine.DataJobs`, `engine.UpdatePairs(stgy, req)` (`github.com/banbox/banbot/strat/engine`) |
+| `strat.State`, `strat.NewState`, `strat.NewBatchState`, `strat.FinalizePairRotation`, `strat.CheckPolicy`, `strat.DataJobs`, `(*TradeStrat).UpdatePairs`, `strat.RebalanceBatchWeights`, `strat.BatchRebalanceOpts`, `strat.BatchRebalanceResult`, `strat.InverseVolWeights` | `engine.State`, `engine.NewState`, `engine.NewBatchState`, `engine.FinalizePairRotation`, `engine.CheckPolicy`, `engine.DataJobs`, `engine.UpdatePairs(stgy, req)`, `engine.RebalanceBatchWeights` and the other three (the target weights are keyed by sid, `map[int32]float64`) (`github.com/banbox/banbot/strat/engine`) |
 | `s.BarHistory()`, `s.Local(key, mk)`, `s.JobKey()`, `s.LastBarEndMS()`, `s.OrderCounts()` | `strat.Bars(s)`, `strat.Local(s, key, mk)` (for SDK extension packages such as `strat/kit`); `engine.Of(s).JobKey()/LastBarEndMS()/OrderCounts()` |
 | `strat.ScriptHost`, `strat.NewScriptRegistrySource`, `state.SetScriptSource` | manual: `stratjs.Host`, `stratjs.NewRegistrySource`, `stratjs.SetSource(state, src)` (`github.com/banbox/banbot/script/stratjs`; call `stratjs.Register()` first) |
 | `strat.ListStrats` / `NewListStratsCommand` | manual: the `tool list-strats` command lives in `cli/tool`; in code use `strat.SnapshotStrategyFactories()` |
@@ -59,7 +59,7 @@ The author-facing methods of `StratJob` are grouped into four value views (no al
 | Old | New |
 | --- | --- |
 | `Short: true` / `Short: false` | side argument `strat.Short` / `strat.Long` |
-| `Short: expr` (not a literal bool) | manual: pick the side before the call (`side := strat.Long; if expr { side = strat.Short }`) |
+| `EnterReq` literal with `Short: expr` (not a literal bool) | `side := strat.Long; if expr { side = strat.Short }` inserted before the statement holding the call (an expression, assignment, declaration or return statement directly in a block), then `s.Enter(side, ...)`; manual when the call sits in an `if`/`for`/`switch` header |
 | `Tag: x` | `strat.Tag(x)` |
 | `Amount: x` | `strat.Amount(x)` |
 | `CostRate: x` | `strat.Cost(x)` |
@@ -99,6 +99,7 @@ Option exclusion rules are unchanged: at most one of `Amount/Cost/Notional/Risk`
 | `Tag: x` | `strat.Tag(x)` |
 | `EnterTag: x` | `strat.EnterTag(x)` |
 | `Dirt: core.OdDirtLong` / `core.OdDirtShort` / `core.OdDirtBoth` (or `1` / `-1` / `0`) | `strat.OnSide(strat.Long)` / `strat.OnSide(strat.Short)` / no option (default both) |
+| `ExitReq` literal with `Dirt: d` (a variable) | `strat.OnSide(strat.Side(d))` (check `d` is `-1`, `0` or `1`; dropped in `OnCheckExit`) |
 | `ExitRate: x` | `strat.Rate(x)` |
 | `Amount: x` | `strat.Amount(x)` |
 | `Limit: x` | `strat.Limit(x)` |
@@ -123,9 +124,11 @@ Option exclusion rules are unchanged: at most one of `Amount/Cost/Notional/Risk`
 | `s.EnteredNum` (read) | manual: count `od.Enter != nil && od.Enter.Filled > 0` over `s.Orders().List(strat.Both)` |
 | `s.CheckMS` (read) | `s.NowMS()` |
 | `s.LastBarMS` (read) | `s.Env.TimeStop` |
+| `s.Symbol` (field read) | `s.Ins` (`*orm.Instrument`; `ID` and `Symbol` keep their names) |
+| `s.Symbol.Exchange` / `ExgReal` / `Market` / `Combined` | manual: `Instrument.Scope` (exchange), `Asset` / `Kind` / `Inverse` (market), `Kind` (combined); the rename to `s.Ins` is applied |
 | `s.MaxOpenLong` / `s.MaxOpenShort` (read) | manual: `s.Orders().CanOpen(false)` / `s.Orders().CanOpen(true)` where the code tested for a disabled direction; manual otherwise |
 | `s.MaxOpenLong = n` / `s.MaxOpenShort = n` (write) | manual: set `Spec.EachMaxLong` / `Spec.EachMaxShort` (`-1` disables a direction, `0` is unlimited) in the strategy declaration |
-| `s.Entrys` / `s.Exits` / `s.TPMaxs` | manual: engine-owned queues and drawdown bookkeeping, no author equivalent |
+| `s.Entrys` / `s.Exits` / `s.TPMaxs` | manual: engine-owned queues and drawdown bookkeeping, no author view. A `len(s.Entrys) > 0` guard asked whether an earlier callback of this bar queued an entry: keep a flag in `s.More`, or drop the test when only one callback enters |
 | `s.ExgStopLoss = false` (or `ExgStopLoss: false` in a job literal) | manual: `Spec.LocalStopLoss: true` in the strategy declaration |
 | `s.ExgTakeProfit = false` (or `ExgTakeProfit: false`) | manual: `Spec.LocalTakeProfit: true` in the strategy declaration |
 | `s.ExgStopLoss = true` / `s.ExgTakeProfit = true` / `s.CloseLong = true` / `s.CloseShort = true` (or the same in a job literal) | delete (these were the defaults) |
@@ -159,6 +162,33 @@ Option exclusion rules are unchanged: at most one of `Amount/Cost/Notional/Risk`
 | the same calls with `d` = `-1` or `core.OdDirtShort` | the same call with `strat.Short` |
 | the same calls with `d` = `0` or `core.OdDirtBoth` | the same call with `strat.Both` |
 | the same calls with a `float64` variable `d` | manual: convert at the call site with `strat.Side(d)` after checking it is `-1`, `0` or `1` |
+
+## Step 4: moved packages and removed globals
+
+Package-level identifiers that moved or disappeared while the SDK was split. `tool migrate-strategy` rewrites the mechanical rows and reports every `manual:` occurrence with `file:line`, rule `manual` and the reason (see [Upgrade guide](./upgrade_guide.md)).
+
+| Old | New |
+| --- | --- |
+| `strat.StratMake[name] = f` | `strat.RegisterStrategy(name, f)` |
+| `strat.StratMake` (read, or any other use) | manual: the map is gone; `strat.GetStrategyFactory(name)` returns `(factory, ok)`, `strat.SnapshotStrategyFactories()` lists all |
+| `btime.InUTCWindow`, `btime.SessionDayIndex`, `btime.SessionStartMS`, `btime.MinutesIntoSession`, `btime.IsNearSessionEnd`, `btime.BarInUTCWindow`, `btime.BarTouchesUTCWeekdays`, `btime.NormalizeDayMinutes`, `btime.UTCSessionWindow`, `btime.MinuteMS` / `HourMS` / `DayMS` / `MinutesPerDay` and the UTC calendar helpers (`DayOfWeekUTC`, `DaysInMonthUTC`, `IsMonthlyExpiryDayUTC`, ...) | the same name in `calendar` (`github.com/banbox/banbot/market/calendar`), same signature |
+| `btime.UTC0Minutes`, `AsiaOpenMinutes`, `AsiaCloseMinutes`, `LondonOpenMinutes`, `LondonCashOpenMinutes`, `LondonCloseMinutes`, `NYKillzoneOpenMinutes`, `NewYorkOpenMinutes`, `USCashCloseMinutes`, `NewYorkCloseMinutes`, `CMEOpenMinutes`, `CMECloseMinutes` | the value in minutes from 00:00 UTC with the old name as a comment: `0`, `0`, `480`, `420`, `480`, `960`, `720`, `810`, `1200`, `1260`, `1380`, `1320` (the session windows are data now: `calendar.NamedSession("NewYork")` returns `StartMin` / `EndMin`) |
+| `btime.MinutesOfDayUTC(ms)` | `calendar.MinutesIntoSession(ms, 0)` |
+| `btime.SessionNewYork`, `SessionLondon`, `SessionAsia`, `SessionUSCash`, `SessionCME`, `SessionUTC0`, `KillzoneAsia`, `KillzoneLondon`, `KillzoneNewYork`, `KillzoneLondonExit` | manual: `calendar.NamedSession("NewYork")` returns `(window, ok)`, or call `calendar.InUTCWindow(ms, startMin, endMin)` with the anchor minutes above |
+| `biz.ProcessJobOrders(s)` | `orders.ProcessJobOrders(s)` (`github.com/banbox/banbot/biz/orders`) |
+| `utils.<Name>` for a symbol of the dissolved package `utils` that has one new home | `<pkg>.<Name>` in `colls`, `stats`, `corr`, `fsx`, `textx`, `sysx`, `banio`, `cliui`, `mail`, `sched` (under `pkg/` and `notify/`; same name and signature) |
+| `utils.<Name>` for any other symbol | manual: no one-to-one replacement (`ReadXlsx`, the e-mail and net-lock helpers, `Dec*Ratio*` and others were removed or rewritten) |
+| `exg.<Name>` (the process-wide exchange `exg.Default`) | manual: use `s.Ins` and `s.Facts().Rules()` for market facts (tick, lot, precision); exchange access is not available to strategies |
+| `core.MinStakeAmount` | manual: the global minimum stake is gone; the instrument's rule set decides and a too small order arrives as `EvtOrderRejected` in `OnEvent` |
+| `core.LiveMode` | manual: `s.IsLive()` / `s.IsRealLive()` on the job |
+| `core.ExgName` / `core.Market` / `core.IsContract` / `core.ContractType` | manual: `s.Ins` (`Asset`, `Kind`) and `s.Facts().Rules()` |
+| `biz.GetWallets(account)` | manual: `s.Wallet()` (`Equity`, `Available`, `Drawdown`, `MarginMode`) |
+| `orm.GetExSymbol` / `orm.GetExSymbolCur` / `orm.GetSymbolByID` / `orm.ExSymbol` | manual: reference another symbol with `s.Feeds().Ref(symbol, tf, warmup)`; otherwise look it up in the runtime catalog (`Catalog.Lookup`, `Catalog.BySID`); the instrument type is `*orm.Instrument` |
+| `strat.DataSub{ExSymbol: x}` | `strat.DataSub{Ins: x}` (`x` is a `*orm.Instrument`) |
+| `config.GetStakeAmount` / `config.GetAccLeverage` | manual: size orders with `strat.Cost` / `strat.Notional` / `strat.Risk` and pass `strat.Leverage` to `Enter` |
+| `s.GetStakeAmount()` / `s.Strat.GetStakeAmount(s)` | manual: size orders with `strat.Cost` / `strat.Notional` / `strat.Risk` |
+| `strat.GetJobs` / `strat.GetInfoJobs` / `strat.GetEnv` | manual: the job registry belongs to the runtime (`strat/engine.State`); use `s.Feeds().Env(symbol, tf)` for another symbol's bars |
+| `map[string]*strat.JobEnv` (the `jobs` of `OnBatchInfos`) | manual: the map is keyed by sid (`map[int32]*strat.JobEnv`); change the key type and look symbols up through `JobEnv` |
 
 ## From v0.9.6 end to end
 

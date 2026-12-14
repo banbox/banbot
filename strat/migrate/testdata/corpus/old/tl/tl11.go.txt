@@ -1,0 +1,195 @@
+package main
+
+import (
+	"math"
+	"time"
+	_ "time/tzdata"
+
+	"github.com/banbox/banbot/btime"
+	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/strat"
+	ta "github.com/banbox/banta"
+)
+
+type orbState struct {
+	widths []float64
+}
+
+func init() {
+	strat.RegisterStrategy("demo", Demo)
+}
+
+func Demo(pol *config.RunPolicyConfig) *strat.TradeStrat {
+	tprValue := pol.Def("tprValue", 2, core.PNorm(1, 10))
+	riskPercent := pol.DefInt("allowedRiskPercentOfAccount", 1, core.PNorm(1, 5))
+	volumeEnabled := pol.DefInt("breakoutCandleVolumeCheckEnabled", 0, core.PNorm(0, 1))
+	volumeBars := pol.DefInt("volumeCheckAverageBarCount", 5, core.PNorm(3, 20))
+	volumeMultiple := pol.Def("volumeCheckHowFarAboveAverage", 1.5, core.PNorm(1, 3))
+	widthEnabled := pol.DefInt("openingRangeWidthCheckEnabled", 0, core.PNorm(0, 1))
+	minWidth := pol.DefInt("openingRangeMinWidth", 20, core.PNorm(5, 100))
+	maxWidth := pol.DefInt("openingRangeMaxWidth", 80, core.PNorm(50, 200))
+	vwapEnabled := pol.DefInt("vwapCheckEnabled", 0, core.PNorm(0, 1))
+	rangeMinutes := pol.DefInt("openingRangeMinutes", 30, core.PNorm(5, 60))
+	tradingMinutes := pol.DefInt("tradingMinutes", 120, core.PNorm(30, 390))
+
+	pol.Require(minWidth <= maxWidth, "require openingRangeMinWidth <= openingRangeMaxWidth")
+	pol.Require(rangeMinutes > 0 && tradingMinutes > 0, "require positive session durations")
+	pol.Require(volumeBars > 0, "require volumeCheckAverageBarCount > 0")
+	pol.Require(riskPercent > 0 && riskPercent <= 100, "require risk percentage in (0, 100]")
+	pol.Require(tprValue > 0 && volumeMultiple > 0, "require positive multipliers")
+
+	newYork, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		panic(err)
+	}
+
+	return &strat.TradeStrat{
+		WarmupNum:    2000,
+		EachMaxLong:  1,
+		EachMaxShort: 1,
+		OnStartUp: func(s *strat.StratJob) {
+			s.More = &orbState{widths: make([]float64, 0, 60)}
+		},
+		OnData: strat.RouteData(strat.DataHandlers{
+			Main: func(s *strat.StratJob, _ strat.DataEvent) {
+				e := s.Env
+				st := s.More.(*orbState)
+
+				// 根据当地交易日的 09:30 确定 UTC 锚点，包括夏令时切换。
+				local := time.UnixMilli(e.TimeStart).In(newYork)
+				open := time.Date(local.Year(), local.Month(), local.Day(),
+					9, 30, 0, 0, newYork).UTC()
+				anchorMin := open.Hour()*60 + open.Minute()
+
+				volumeAvg := ta.SMA(e.Volume, volumeBars).Back(1).Get(0)
+				orb := s.OpeningRange(anchorMin, rangeMinutes)
+
+				if orb.JustCompleted && !math.IsNaN(orb.Width) && !math.IsInf(orb.Width, 0) {
+					if len(st.widths) == 60 {
+						copy(st.widths, st.widths[1:])
+						st.widths = st.widths[:59]
+					}
+					st.widths = append(st.widths, orb.Width)
+				}
+
+				if s.IsWarmUp || !orb.Applicable || !orb.Ready || !orb.InPostRange {
+					return
+				}
+
+				startMin := (anchorMin + rangeMinutes) % (24 * 60)
+				endMin := (startMin + tradingMinutes) % (24 * 60)
+				if !btime.BarInUTCWindow(e.TimeStart, e.TimeStop, startMin, endMin) {
+					return
+				}
+
+				closeNow := e.Close.Get(0)
+				closePrev := e.Close.Get(1)
+				if math.IsNaN(closeNow) || math.IsNaN(closePrev) ||
+					math.IsNaN(orb.High) || math.IsNaN(orb.Low) || closeNow <= 0 {
+					return
+				}
+
+				longSignal := closePrev <= orb.High && closeNow > orb.High
+				shortSignal := closePrev >= orb.Low && closeNow < orb.Low
+				if !longSignal && !shortSignal {
+					return
+				}
+
+				if volumeEnabled != 0 {
+					vol := e.Volume.Get(0)
+					if math.IsNaN(vol) || math.IsNaN(volumeAvg) ||
+						vol < volumeAvg*volumeMultiple {
+						return
+					}
+				}
+
+				// 原策略中 VWAP 实际固定为 0。
+				if vwapEnabled != 0 {
+					const sourceVWAP = 0.0
+					if (longSignal && closeNow <= sourceVWAP) ||
+						(shortSignal && closeNow >= sourceVWAP) {
+						return
+					}
+				}
+
+				if widthEnabled != 0 {
+					// 原策略历史不足时 ATR 固定为 0。
+					if len(st.widths) < 30 {
+						return
+					}
+					sum := 0.0
+					for _, width := range st.widths {
+						sum += width
+					}
+					avg := sum / float64(len(st.widths))
+					if avg <= 0 || math.IsNaN(avg) || math.IsInf(avg, 0) {
+						return
+					}
+					percentage := orb.Width * 100 / avg
+					if percentage < float64(minWidth) || percentage > float64(maxWidth) {
+						return
+					}
+				}
+
+				if len(s.Entrys) != 0 {
+					return
+				}
+
+				// core.Exg 不存在；此处以固定值近似，不能保证等于交易所实际价格步长。
+				tickSize := 0.01
+				if tickSize <= 0 || math.IsNaN(tickSize) || math.IsInf(tickSize, 0) {
+					return
+				}
+
+				padding := 2 * tickSize
+				stopPrice := orb.Low - padding
+				if shortSignal {
+					stopPrice = orb.High + padding
+				}
+				riskDistance := math.Abs(closeNow - stopPrice)
+				if stopPrice <= 0 || riskDistance <= 0 ||
+					math.IsNaN(riskDistance) || math.IsInf(riskDistance, 0) {
+					return
+				}
+
+				if longSignal {
+					if s.GetOrderNum(1) > 0 {
+						return
+					}
+					if err := s.CloseOrders(&strat.ExitReq{
+						Tag:  "orb_reverse_close_short",
+						Dirt: core.OdDirtShort,
+					}); err != nil {
+						return
+					}
+					_ = s.OpenOrder(&strat.EnterReq{
+						Tag:           "orb_long",
+						StopLoss:      stopPrice,
+						TakeProfitVal: riskDistance * tprValue,
+						RiskRate:      float64(riskPercent) / 100,
+						Log:           true,
+					})
+				} else {
+					if s.GetOrderNum(-1) > 0 {
+						return
+					}
+					if err := s.CloseOrders(&strat.ExitReq{
+						Tag:  "orb_reverse_close_long",
+						Dirt: core.OdDirtLong,
+					}); err != nil {
+						return
+					}
+					_ = s.OpenOrder(&strat.EnterReq{
+						Tag:           "orb_short",
+						Short:         true,
+						StopLoss:      stopPrice,
+						TakeProfitVal: riskDistance * tprValue,
+						RiskRate:      float64(riskPercent) / 100,
+						Log:           true,
+					})
+				}
+			},
+		}),
+	}
+}

@@ -39,7 +39,7 @@
           "line": 50
         }
       ],
-      "skipped": null,
+      "skipped": [],
       "review": []
     },
     {
@@ -51,12 +51,24 @@
           "line": 15
         },
         {
+          "rule": "ws-subs",
+          "line": 45
+        },
+        {
+          "rule": "ws-subs",
+          "line": 16
+        },
+        {
           "rule": "ondata-event-pointer",
-          "line": 17
+          "line": 24
         },
         {
           "rule": "enter-req-to-options",
-          "line": 23
+          "line": 30
+        },
+        {
+          "rule": "package-moves",
+          "line": 31
         }
       ],
       "skipped": [
@@ -80,6 +92,7 @@
     }
   ],
   "changed_files": 2,
-  "applied": 11,
-  "skipped": 3
+  "applied": 14,
+  "skipped": 3,
+  "failed": []
 }

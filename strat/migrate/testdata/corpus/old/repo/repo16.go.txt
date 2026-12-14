@@ -1,0 +1,15 @@
+package main
+
+import (
+	"github.com/banbox/banbot/strat"
+	ta "github.com/banbox/banta"
+)
+
+func Demo() func(*strat.StratJob) {
+	return func(s *strat.StratJob) {
+		e := s.Env
+		if value, ok := e.Data["minAllowedPrice"]; ok {
+			_ = value.(float64)
+		}
+	}
+}

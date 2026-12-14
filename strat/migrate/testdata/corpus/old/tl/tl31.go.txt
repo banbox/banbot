@@ -1,0 +1,235 @@
+package main
+
+import (
+	"math"
+	"strings"
+	"time"
+
+	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/orm/ormo"
+	"github.com/banbox/banbot/strat"
+	ta "github.com/banbox/banta"
+)
+
+const (
+	startHour       = 7
+	stopHour        = 16
+	fridayCloseHour = 20
+	riskPct         = 5.0
+	signalTimeFrame = "15m"
+)
+
+func init() {
+	strat.RegisterStrategy("demo", Demo)
+}
+
+type jobState struct {
+	longRate  float64
+	shortRate float64
+	fastMA    float64
+	slowMA    float64
+}
+
+func maByMethod(src *ta.Series, method, period int) *ta.Series {
+	switch method {
+	case 1:
+		return ta.EMA(src, period)
+	case 2:
+		return ta.RMA(src, period)
+	case 3:
+		return ta.WMA(src, period)
+	default:
+		return ta.SMA(src, period)
+	}
+}
+
+// FX 点数按常用报价位数换算成 pip：JPY 报价为 0.01，其余报价为 0.0001。
+func priceUnit(symbol string) float64 {
+	_, quote, _, _ := core.SplitSymbol(symbol)
+	if strings.EqualFold(quote, "JPY") {
+		return 0.01
+	}
+	return 0.0001
+}
+
+func localBarTime(ms int64) time.Time {
+	return time.UnixMilli(ms).Local()
+}
+
+func updateTrailing(s *strat.StratJob, price, unit float64, trailStop, trailStep, stopLoss int) {
+	if price <= 0 || unit <= 0 || trailStop <= 0 {
+		return
+	}
+
+	ts := float64(trailStop) * unit
+	tstep := float64(trailStep) * unit
+
+	for _, od := range s.GetOrders(0) {
+		if od.Enter == nil || od.Enter.Average <= 0 {
+			continue
+		}
+		avg := od.Enter.Average
+		curSL := od.GetInfoFloat64("trail_sl")
+
+		if !od.Short {
+			if curSL == 0 && stopLoss > 0 {
+				curSL = avg - float64(stopLoss)*unit
+			}
+			if price-avg > ts+tstep && curSL < price-(ts+tstep) {
+				newSL := price - ts
+				if od.SetStopLoss(&ormo.ExitTrigger{Price: newSL, Tag: "trailing"}) == nil {
+					od.SetInfo("trail_sl", newSL)
+				}
+			}
+		} else {
+			if curSL == 0 && stopLoss > 0 {
+				curSL = avg + float64(stopLoss)*unit
+			}
+			if avg-price > ts+tstep && (curSL > price+(ts+tstep) || curSL == 0) {
+				newSL := price + ts
+				if od.SetStopLoss(&ormo.ExitTrigger{Price: newSL, Tag: "trailing"}) == nil {
+					od.SetInfo("trail_sl", newSL)
+				}
+			}
+		}
+	}
+}
+
+func Demo(pol *config.RunPolicyConfig) *strat.TradeStrat {
+	fastP := pol.DefInt("fastMaPeriod", 10, core.PNorm(5, 30))
+	slowP := pol.DefInt("slowMaPeriod", 80, core.PNorm(40, 200))
+	stopLoss := pol.DefInt("stopLoss", 50, core.PNorm(0, 200))
+	takeProfit := pol.DefInt("takeProfit", 50, core.PNorm(0, 200))
+	breakOut := pol.DefInt("breakOutLevel", 10, core.PNorm(0, 50))
+	trailStop := pol.DefInt("trailingStop", 15, core.PNorm(0, 100))
+	trailStep := pol.DefInt("trailingStep", 5, core.PNorm(1, 50))
+	fastMethod := pol.DefInt("fastMaMethod", 0, core.PUniform(0, 3))
+	slowMethod := pol.DefInt("slowMaMethod", 0, core.PUniform(0, 3))
+
+	pol.Require(fastP < slowP, "require fastMaPeriod < slowMaPeriod")
+	pol.Require(trailStop == 0 || trailStep > 0, "require trailingStep > 0 when trailingStop enabled")
+
+	return &strat.TradeStrat{
+		WarmupNum:    slowP * 3,
+		RunTimeFrames: []string{"1m"},
+		EachMaxLong:  1,
+		EachMaxShort: 1,
+		OnStartUp: func(s *strat.StratJob) {
+			s.More = &jobState{
+				fastMA: math.NaN(),
+				slowMA: math.NaN(),
+			}
+		},
+		OnDataSubs: func(s *strat.StratJob) []*strat.DataSub {
+			return []*strat.DataSub{
+				s.RefKlineSub("", signalTimeFrame, slowP*3),
+			}
+		},
+		OnData: strat.RouteData(strat.DataHandlers{
+			Info: func(s *strat.StratJob, d strat.DataEvent) {
+				if !d.Closed {
+					return
+				}
+				e := d.BarEnv()
+				if e == nil {
+					return
+				}
+				st := s.More.(*jobState)
+				st.fastMA = maByMethod(e.Close, fastMethod, fastP).Get(0)
+				st.slowMA = maByMethod(e.Close, slowMethod, slowP).Get(0)
+			},
+			Main: func(s *strat.StratJob, _ strat.DataEvent) {
+				e := s.Env
+				st := s.More.(*jobState)
+				if s.IsWarmUp {
+					return
+				}
+
+				c := e.Close.Get(0)
+				unit := priceUnit(s.Symbol.Symbol)
+
+				// Bar 回调用于回测等没有逐笔行情回调的环境；实盘逐笔更新由 OnWsTrades 处理。
+				updateTrailing(s, c, unit, trailStop, trailStep, stopLoss)
+
+				// 原策略按交易服务器时间判断。此处使用运行环境本地时区解释 bar 时间。
+				barTime := localBarTime(e.TimeStop)
+				buyExit, sellExit := false, false
+				maOK := !math.IsNaN(st.fastMA) && !math.IsNaN(st.slowMA) &&
+					st.fastMA != 0 && st.slowMA != 0
+
+				if fridayCloseHour != -1 &&
+					barTime.Weekday() == time.Friday &&
+					barTime.Hour() >= fridayCloseHour {
+					buyExit, sellExit = true, true
+				} else if maOK {
+					buyExit = st.fastMA < st.slowMA
+					sellExit = st.fastMA > st.slowMA
+				}
+
+				longN := s.GetOrderNum(1)
+				shortN := s.GetOrderNum(-1)
+				if buyExit && longN > 0 {
+					_ = s.CloseOrders(&strat.ExitReq{Tag: "ma_exit_long", Dirt: core.OdDirtLong})
+					longN = 0
+				}
+				if sellExit && shortN > 0 {
+					_ = s.CloseOrders(&strat.ExitReq{Tag: "ma_exit_short", Dirt: core.OdDirtShort})
+					shortN = 0
+				}
+
+				if longN+shortN > 0 || len(s.Entrys) > 0 {
+					return
+				}
+
+				buyEntry, sellEntry := false, false
+				inHours := true
+				if startHour != -1 && stopHour != -1 {
+					hour := localBarTime(e.TimeStop).Hour()
+					inHours = hour >= startHour && hour <= stopHour
+				}
+				if inHours && maOK {
+					buyEntry = st.fastMA > st.slowMA
+					sellEntry = st.fastMA < st.slowMA
+				}
+
+				brk := float64(breakOut) * unit
+				if st.longRate > 0 && buyEntry && c >= st.longRate {
+					req := &strat.EnterReq{Tag: "brk_long"}
+					if stopLoss > 0 {
+						req.StopLossVal = float64(stopLoss) * unit
+					}
+					if takeProfit > 0 {
+						req.TakeProfitVal = float64(takeProfit) * unit
+					}
+					// LegalCost 表示名义开仓金额；框架未提供读取账户杠杆及品种保证金率的接口，
+					// 因而不能把可用保证金预算伪装成按保证金规则换算后的名义金额。
+					// 保留原策略的 5% 可用余额预算作为名义金额近似。
+					if cost := s.AvailableBalance() * riskPct / 100; cost > 0 {
+						req.LegalCost = cost
+					}
+					_ = s.OpenOrder(req)
+					st.longRate = 0
+				}
+
+				// 原始 HandleOpenSell 首行 return，空头实际不会开仓。
+				if st.shortRate > 0 && sellEntry {
+					_ = st.shortRate
+				}
+
+				if buyEntry && st.longRate == 0 {
+					st.longRate = c + brk
+					st.shortRate = 0
+					return
+				}
+				if sellEntry && st.shortRate == 0 {
+					st.shortRate = c - brk
+					st.longRate = 0
+				}
+			},
+		}),
+		OnWsTrades: func(s *strat.StratJob, pair string, trades []*struct{}) {
+			// 由框架的逐笔行情回调更新追踪止损。
+		},
+	}
+}

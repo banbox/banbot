@@ -1,0 +1,57 @@
+package main
+
+// 规则清单：
+// 1. strategy 声明：初始资金、每合约手续费、2 tick 滑点及 Bar Magnifier
+//    -> 未实现：需由回测和执行配置层接管；现金每合约手续费未必能直接映射。
+// 2. qtyInput、pyramiding=0、单向持仓、按整手拆分 lot1/lot2/lot3
+//    -> 未实现：Banbot 按金额定仓与原期货整手、合约乘数及交易所数量精度无法直接等价。
+// 3. emaTrend、emaSlope、smartTrail、trailState、ATR、swingHigh/swingLow
+//    -> 未实现：需要完成状态计算，并明确跨品种的 tick 归一化方法。
+// 4. f_exh 与 L1/L2/L3 耗竭信号、active 状态和周期计数
+//    -> 未实现：需要分别维护图表及各辅助周期状态；原 HTF 计数按主图 bar 推进。
+// 5. f_htf_data、5m/15m/1h 参考数据及确认后的 HTF 指标
+//    -> 未实现：需要实现辅助周期订阅和事件时间对齐。
+// 6. 图表 FVG、反转 IFVG 的创建、失效、缓冲限制及最新有效区间
+//    -> 未实现：需要逐周期保存和更新完整区间状态。
+// 7. f_ifvg_htf_levels 与 f_ifvg_target_price 的可选来源、方向及价位
+//    -> 未实现：原 HTF IFVG 使用 lookahead_on 且没有历史偏移，存在历史前视；
+//    因果实现与原回测结果不会严格一致。
+// 8. f_eval 的全部周期、指标、比较、交叉、耗竭和禁用周期选项
+//    -> 未实现：尚未实现通用条件解析器及对应的数值化配置。
+// 9. fireLong/fireShort、longArmed/shortArmed、safety disarm 和 macro killswitch
+//    -> 未实现：依赖上述条件和耗竭状态。
+// 10. IFVG、HTF waterfall、swing、Smart Trail、固定 tick、ATR 初始止损，
+//     abort/snap 和 maxLossTrade 硬风险覆盖
+//     -> 未实现：依赖 IFVG、各周期状态及合约乘数；不能安全地假定 NQ 点值适用于其他品种。
+// 11. TP1/TP2/TP3 动态 IFVG 目标、按整手分批平仓和 TP1 后推保本
+//     -> 未实现：原代码每根 bar 重算目标并用 high/low 判定后提交市价平仓，
+//     不能简单替换为固定价格的阶梯限价止盈。
+// 12. TP1 后 Smart Trail 跟踪、microscalpDelay、EMA 反转及 MAE 平仓
+//     -> 未实现：依赖持仓阶段、实际成交时间及合约点值。
+// 13. consecutive losses、cooldown、dailyPnL、dailyTrades、48% 盈利限制与日亏损熔断
+//     -> 未实现：需要按原代码的“仓位从非零变为零”时机处理部分平仓及最终交易盈亏。
+// 14. America/New_York RTH、18:00 重置及 16:08 强制平仓
+//     -> 未实现：需要处理纽约夏令时；普通主 K 线回调也不能保证逐 tick 准时清仓。
+// 15. 固定新闻窗口 kill_start/kill_end、禁止武装及持仓清理
+//     -> 未实现：源码仅提供 2026 年少量硬编码事件，无法作为持续有效的外部新闻日历。
+// 16. 绘图、标签和调试日志
+//     -> 未实现：属于图表展示，不影响交易执行。
+//
+// 安全提示：以下仅注册一个不会下单的占位策略，不是完整转换，不能用于实盘。
+// 特别是源码的动态止损、日内熔断和合规清仓尚未实现；不能将本文件视为已具备这些保护。
+
+import (
+	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/strat"
+)
+
+func init() {
+	strat.RegisterStrategy("demo", Demo)
+}
+
+func Demo(pol *config.RunPolicyConfig) *strat.TradeStrat {
+	// 未完成交易规则前，故意不注册下单回调，避免产生无保护交易。
+	return &strat.TradeStrat{
+		HedgeOff: true,
+	}
+}

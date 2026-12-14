@@ -6,7 +6,6 @@ import (
 
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/log"
@@ -91,9 +90,11 @@ func taUndo(p *config.RunPolicyConfig) *strat.TradeStrat {
 				sum5 := ta.Sum(e.Close, 5).Get(0)
 				log.Info("OnBar", zap.Float64("sum5", sum5), zap.Float64s("cls", e.Close.Range(0, 5)))
 			},
-		},
-		WsSubs: map[string]string{
-			core.WsSubKLine: "",
+			OnDataSubs: func(s *strat.StratJob) []*strat.DataSub {
+				return []*strat.DataSub{
+					s.Feeds().Ws(strat.WsKline, ""),
+				}
+			},
 		},
 	}
 }

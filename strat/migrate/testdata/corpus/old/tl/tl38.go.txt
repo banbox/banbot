@@ -1,0 +1,293 @@
+package main
+
+import (
+	"math"
+
+	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/strat"
+	ta "github.com/banbox/banta"
+)
+
+func init() {
+	strat.RegisterStrategy("demo", Demo)
+}
+
+// Demo: Gold Bands v4.3 (4H Optimized, Best Calmar)
+// 自适应 DMA + ATR 通道带 + 动量状态(趋势/震荡) + RSI + 12H HTF 趋势门，
+// 含 DMA 失效退出与退出后冷却，双向交易，pyramiding=3。
+func Demo(pol *config.RunPolicyConfig) *strat.TradeStrat {
+	// ---- 可调超参数 ----
+	cooldownBars := pol.DefInt("cooldownBars", 9, core.PNorm(0, 20))
+	momentumThreshold := pol.Def("momentumThreshold", 0.6689848303, core.PNorm(0, 1))
+	lowerOuterMult := pol.Def("lowerOuterMult", 2.036201516, core.PNorm(1.5, 3.5))
+	upperOuterMult := pol.Def("upperOuterMult", 2.191568563, core.PNorm(1.5, 3.5))
+	rsiOversold := pol.DefInt("rsiOversold", 29, core.PNorm(10, 40))
+	rsiOverbought := pol.DefInt("rsiOverbought", 66, core.PNorm(60, 90))
+	fastMinLen := pol.DefInt("fastMinLen", 9, core.PNorm(5, 15))
+	slowMinLen := pol.DefInt("slowMinLen", 29, core.PNorm(20, 40))
+	slowMaxLen := pol.DefInt("slowMaxLen", 53, core.PNorm(40, 100))
+	dmaExitBars := pol.DefInt("dmaExitBars", 2, core.PNorm(1, 5))
+	momentumLookback := pol.DefInt("momentumLookback", 92, core.PNorm(50, 250))
+
+	// ---- 固定输入（与 Pine 默认值一致）----
+	const (
+		fastMaxLen             = 18
+		dmaAtrLen              = 13
+		atrLen                 = 12
+		upperInnerMult         = 1.145847283
+		lowerInnerMult         = 1.358937984
+		momentumLen            = 12
+		slopeLookback          = 1
+		rsiLen                 = 15
+		enableShorts           = true
+		useDmaFailExit         = true
+		dmaExitBufferAtr       = 0.1540654458
+		useDirectionalMomentum = false
+		rocLen                 = 18
+		rangingConfirmBar      = true
+		useHtfFilter           = true
+		htfTF                  = "12h"
+	)
+
+	// 每个 job 独立、需在 Info 与 Main 间同步的状态：仅保留 HTF DMA 最新值
+	type state struct {
+		htfFast, htfSlow float64 // 最近一根已收盘 HTF 的 DMA（lookahead_off）
+	}
+
+	// volIndexOf：波动率指数（fast/slow 共用），每个周期上下文只计算一次
+	volIndexOf := func(tr, src *ta.Series, atrN int) *ta.Series {
+		res := src.To("mcg_volidx", atrN)
+		if res.Cached() {
+			return res
+		}
+		vol := ta.SMA(tr, atrN).Div(src)
+		volLow := ta.Lowest(vol, 100).Get(0)
+		volHigh := ta.Highest(vol, 100).Get(0)
+		volRange := math.Max(volHigh-volLow, 1e-9)
+		return res.Append((vol.Get(0) - volLow) / volRange)
+	}
+
+	// f_mcg_dma：自适应长度 DMA（递归状态通过自定义序列保存）
+	mcgDma := func(name string, src, volIndex *ta.Series, minLen, maxLen int) *ta.Series {
+		res := src.To("mcgdma_"+name, minLen*1000+maxLen)
+		if res.Cached() {
+			return res
+		}
+		dynLen := float64(maxLen) - float64(maxLen-minLen)*volIndex.Get(0)
+		finalLen := math.Round(dynLen)
+		alpha := 2.0 / (finalLen + 1)
+
+		prev := res.Get(1)
+		var v float64
+		if math.IsNaN(prev) || math.IsNaN(alpha) {
+			v = src.Get(0)
+		} else {
+			v = alpha*src.Get(0) + (1-alpha)*prev
+		}
+		return res.Append(v)
+	}
+
+	wu := 300
+	if need := momentumLookback + momentumLen + 100 + dmaAtrLen; need > wu {
+		wu = need
+	}
+
+	return &strat.TradeStrat{
+		WarmupNum:    wu,
+		HedgeOff:     true, // Pine 仅支持单向持仓
+		EachMaxLong:  3,    // pyramiding=3
+		EachMaxShort: 3,
+		OnStartUp: func(s *strat.StratJob) {
+			s.More = &state{
+				htfFast: math.NaN(),
+				htfSlow: math.NaN(),
+			}
+		},
+		// 订阅 12H K线，对应 request.security(syminfo.tickerid, "12H", ...)
+		OnDataSubs: func(s *strat.StratJob) []*strat.DataSub {
+			return []*strat.DataSub{{Source: "kline", TimeFrame: htfTF, WarmupNum: 150}}
+		},
+		OnData: strat.RouteData(strat.DataHandlers{
+			// HTF：仅在 HTF K线收盘时更新（对应 lookahead_off，无未来函数）
+			Info: func(s *strat.StratJob, data strat.DataEvent) {
+				if !data.Closed {
+					return
+				}
+				hh, hl, hc := data.Series("high"), data.Series("low"), data.Series("close")
+				if hh == nil || hl == nil || hc == nil {
+					return
+				}
+				st := s.More.(*state)
+				htfTr := ta.TR(hh, hl, hc)
+				htfVolIdx := volIndexOf(htfTr, hc, dmaAtrLen)
+				st.htfFast = mcgDma("fast", hc, htfVolIdx, fastMinLen, fastMaxLen).Get(0)
+				st.htfSlow = mcgDma("slow", hc, htfVolIdx, slowMinLen, slowMaxLen).Get(0)
+			},
+			Main: func(s *strat.StratJob, data strat.DataEvent) {
+				e := s.Env
+				st := s.More.(*state)
+
+				closeP, openP := e.Close.Get(0), e.Open.Get(0)
+				high, low := e.High.Get(0), e.Low.Get(0)
+
+				// --- TR 只算一次：供 ATR 与 DMA 波动率共用 ---
+				tr := ta.TR(e.High, e.Low, e.Close)
+				atrSma := ta.SMA(tr, atrLen).Get(0)
+				volIdx := volIndexOf(tr, e.Close, dmaAtrLen)
+
+				// --- 快慢 DMA ---
+				fastSeries := mcgDma("fast", e.Close, volIdx, fastMinLen, fastMaxLen)
+				slowSeries := mcgDma("slow", e.Close, volIdx, slowMinLen, slowMaxLen)
+				fastDma, slowDma := fastSeries.Get(0), slowSeries.Get(0)
+				fastSlope := fastDma - fastSeries.Get(slopeLookback)
+				slowSlope := slowDma - slowSeries.Get(slopeLookback)
+
+				// --- HTF 趋势门 ---
+				hfSeries := e.Close.To("htf_fast", 1).Append(st.htfFast)
+				hsSeries := e.Close.To("htf_slow", 1).Append(st.htfSlow)
+				htfFastSlope := st.htfFast - hfSeries.Get(slopeLookback)
+				htfSlowSlope := st.htfSlow - hsSeries.Get(slopeLookback)
+				htfUpOk := st.htfFast > st.htfSlow && htfFastSlope > 0 && htfSlowSlope > 0
+				htfDnOk := st.htfFast < st.htfSlow && htfFastSlope < 0 && htfSlowSlope < 0
+
+				// --- 动量状态：mom = |close/close[n] - 1| ---
+				mom := e.Close.Div(e.Close.Back(momentumLen)).Sub(1).Abs()
+				momPrank := ta.PercentRank(mom, momentumLookback).Get(0)
+
+				// --- RSI / ROC（无条件计算）---
+				rsi := ta.RSI(e.Close, rsiLen).Get(0)
+				rocVal := ta.ROC(e.Close, rocLen).Get(0)
+
+				// --- 趋势判定 ---
+				isUptrend := fastDma > slowDma && fastSlope > 0 && slowSlope > 0
+				isDowntrend := fastDma < slowDma && fastSlope < 0 && slowSlope < 0
+
+				// --- 通道带 ---
+				channelUpperMa, channelLowerMa := slowDma, fastDma
+				if isUptrend {
+					channelUpperMa, channelLowerMa = fastDma, slowDma
+				}
+				upperOuter := channelUpperMa + atrSma*upperOuterMult
+				upperInner := channelUpperMa + atrSma*upperInnerMult
+				lowerInner := channelLowerMa - atrSma*lowerInnerMult
+				lowerOuter := channelLowerMa - atrSma*lowerOuterMult
+
+				// --- 动量状态 ---
+				isTrending := momPrank > momentumThreshold*100.0
+				isRanging := !isTrending
+
+				// --- RSI ---
+				isOversoldRsi := rsi < float64(rsiOversold)
+				isOverboughtRsi := rsi > float64(rsiOverbought)
+
+				// --- 可选方向动量过滤 ---
+				momLongOk := !useDirectionalMomentum || rocVal > 0
+				momShortOk := !useDirectionalMomentum || rocVal < 0
+
+				// --- LONG ENTRIES ---
+				goldenZoneEntry := isUptrend && low <= fastDma && closeP > fastDma
+				trendingLongEntry := isTrending && goldenZoneEntry && momLongOk
+				rangingDip := isRanging && low < lowerOuter && isOversoldRsi
+				if rangingConfirmBar {
+					rangingDip = rangingDip && closeP > openP
+				}
+				rangingLongEntry := rangingDip && momLongOk
+				longEntries := (trendingLongEntry || rangingLongEntry) && (!useHtfFilter || htfUpOk)
+
+				// --- SHORT ENTRIES ---
+				shortEntries := false
+				if enableShorts {
+					goldenZoneShort := isDowntrend && high >= fastDma && closeP < fastDma
+					trendingShortEntry := isTrending && goldenZoneShort && momShortOk
+
+					rangingSpike := isRanging && high > upperOuter && isOverboughtRsi
+					if rangingConfirmBar {
+						rangingSpike = rangingSpike && closeP < openP
+					}
+					rangingShortEntry := rangingSpike && momShortOk
+					shortEntries = (trendingShortEntry || rangingShortEntry) && (!useHtfFilter || htfDnOk)
+
+					if longEntries && shortEntries {
+						longEntries = false
+						shortEntries = false
+					}
+				}
+
+				// --- 计数器 ---
+				counter := func(name string, cond bool) float64 {
+					ser := e.Close.To(name, 1)
+					v := 0.0
+					if cond {
+						prev := ser.Get(1)
+						if math.IsNaN(prev) {
+							prev = 0
+						}
+						v = prev + 1
+					}
+					ser.Append(v)
+					return v
+				}
+
+				// --- LONG EXITS ---
+				isBelowDmaBuffered := closeP < slowDma-dmaExitBufferAtr*atrSma
+				barsBelow := counter("bars_below", isBelowDmaBuffered)
+				dmaFailLongExit := useDmaFailExit && barsBelow >= float64(dmaExitBars)
+				trendInvalidationExit := isTrending && closeP < slowDma
+				rangeProfitExit := isRanging && high >= upperInner
+				longExits := trendInvalidationExit || rangeProfitExit || dmaFailLongExit
+
+				// --- SHORT EXITS ---
+				isAboveDmaBuffered := closeP > slowDma+dmaExitBufferAtr*atrSma
+				barsAbove := counter("bars_above", isAboveDmaBuffered)
+				shortExits := false
+				if enableShorts {
+					dmaFailShortExit := useDmaFailExit && barsAbove >= float64(dmaExitBars)
+					trendInvalidationShortExit := isTrending && closeP > slowDma
+					rangeProfitShortExit := isRanging && low <= lowerInner
+					shortExits = trendInvalidationShortExit || rangeProfitShortExit || dmaFailShortExit
+				}
+
+				// --- 退出后冷却 ---
+				// 仅当真实存在对应方向持仓且出场信号触发时，才视为一次"真实出场"。
+				// 否则出场条件（趋势态下多/空出场互补、震荡入场位必然满足反向内轨出场）
+				// 每根 bar 都会成立，导致冷却永远无法通过，策略永不开仓。
+				hasLong := s.GetOrderNum(1) > 0
+				hasShort := s.GetOrderNum(-1) > 0
+				realExit := (longExits && hasLong) || (enableShorts && shortExits && hasShort)
+				bseSeries := e.Close.To("bars_since_exit", 1)
+				if realExit {
+					bseSeries.Append(0)
+				} else {
+					bseSeries.Append(bseSeries.Get(1) + 1)
+				}
+				bse := bseSeries.Get(0)
+				// 从未出过场（NaN）视为冷却已通过
+				cooldownOk := cooldownBars == 0 || math.IsNaN(bse) || bse >= float64(cooldownBars)
+
+				longEntries = longEntries && cooldownOk
+				if enableShorts {
+					shortEntries = shortEntries && cooldownOk
+				}
+
+				// --- Orders ---
+				if longEntries {
+					s.OpenOrder(&strat.EnterReq{Tag: "L"})
+				}
+				if longExits {
+					s.CloseOrders(&strat.ExitReq{Tag: "long-exit", Dirt: core.OdDirtLong})
+				}
+				if enableShorts {
+					if shortEntries {
+						s.OpenOrder(&strat.EnterReq{Tag: "S", Short: true})
+					}
+					if shortExits {
+						s.CloseOrders(&strat.ExitReq{Tag: "short-exit", Dirt: core.OdDirtShort})
+					}
+				}
+				_ = data
+			},
+		}),
+	}
+}
+

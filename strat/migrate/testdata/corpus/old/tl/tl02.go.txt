@@ -1,0 +1,96 @@
+package main
+
+import (
+	"math"
+
+	"github.com/banbox/banbot/btime"
+	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/strat"
+	ta "github.com/banbox/banta"
+)
+
+func init() {
+	strat.RegisterStrategy("demo", Demo)
+}
+
+func Demo(pol *config.RunPolicyConfig) *strat.TradeStrat {
+	// fibLevel 原为离散选项，此处以连续范围近似。
+	fibLevel := pol.Def("fibLevel", 0.382, core.PNorm(0.236, 0.786))
+	lookback := pol.DefInt("lookback", 100, core.PNorm(10, 200))
+	maLen := pol.DefInt("maLen", 200, core.PNorm(50, 300))
+	slMult := pol.Def("slMult", 2.0, core.PNorm(1, 4))
+	tpMult := pol.Def("tpMult", 4.0, core.PNorm(2, 8))
+	entryMin := pol.DefInt("entryHour", 480, core.PNorm(0, 1380))
+	riskPct := pol.Def("riskPct", 1.0, core.PNorm(0.1, 2.0))
+
+	// 引擎未提供品种交易所时区；以 UTC 解释入场小时，不再假定 CST。
+	winStart := ((entryMin % 1440) + 1440) % 1440
+	winStart = winStart / 60 * 60
+	winEnd := (winStart + 60) % 1440
+
+	warm := lookback
+	if maLen > warm {
+		warm = maLen
+	}
+
+	return &strat.TradeStrat{
+		WarmupNum:    warm * 3,
+		HedgeOff:     true,
+		EachMaxLong:  1,
+		EachMaxShort: 1,
+		OnData: strat.RouteData(strat.DataHandlers{
+			Main: func(s *strat.StratJob, _ strat.DataEvent) {
+				e := s.Env
+
+				highestPrice := ta.Highest(e.High, lookback).Get(0)
+				lowestPrice := ta.Lowest(e.Low, lookback).Get(0)
+				emaTrend := ta.EMA(e.Close, maLen).Get(0)
+				atr := ta.ATR(e.High, e.Low, e.Close, 14).Get(0)
+				closePrice := e.Close.Get(0)
+
+				if math.IsNaN(highestPrice) || math.IsNaN(lowestPrice) || math.IsNaN(emaTrend) ||
+					math.IsNaN(atr) || math.IsNaN(closePrice) {
+					return
+				}
+
+				priceRange := highestPrice - lowestPrice
+				fibLongPrice := lowestPrice + priceRange*fibLevel
+				fibShortPrice := highestPrice - priceRange*fibLevel
+
+				isTargetTime := btime.InUTCWindow(e.TimeStart, winStart, winEnd)
+				isBullish := closePrice > emaTrend
+				isBearish := closePrice < emaTrend
+
+				longCondition := isTargetTime && isBullish && closePrice <= fibLongPrice
+				shortCondition := isTargetTime && isBearish && closePrice >= fibShortPrice
+
+				stopDist := atr * slMult
+				if stopDist <= 0 {
+					return
+				}
+				if len(s.Entrys) != 0 || s.GetOrderNum(0) != 0 {
+					return
+				}
+
+				// 保护价格固定在信号 K 线收盘价附近。
+				if longCondition {
+					s.OpenOrder(&strat.EnterReq{
+						Tag:        "Fib Long",
+						RiskRate:   riskPct / 100,
+						StopLoss:   closePrice - stopDist,
+						TakeProfit: closePrice + atr*tpMult,
+					})
+				} else if shortCondition {
+					s.OpenOrder(&strat.EnterReq{
+						Tag:        "Fib Short",
+						Short:      true,
+						RiskRate:   riskPct / 100,
+						StopLoss:   closePrice + stopDist,
+						TakeProfit: closePrice - atr*tpMult,
+					})
+				}
+			},
+		}),
+	}
+}

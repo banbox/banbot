@@ -1,0 +1,214 @@
+package main
+
+// 规则清单：
+// - Grid.constructor 读取 GRID_MARKET/LOWER_PRICE/UPPER_PRICE/NUMBER_OF_GRIDS/UPPER_FORCE_CLOSE/LOWER_FORCE_CLOSE/GRID_PNL
+//   -> 已实现：绝对价位改写为相对首根可交易K线收盘价(ref)的百分比 lowerPct/upperPct/forceUpperPct/forceLowerPct；
+//      numGrids 保留；gridPnl 改写为占账户权益的比例
+// - gridStep = (upper-lower)/numGrids -> 已实现（step 由 lower/upper/numGrids 计算）
+// - generateGridOrders：第 i 档价格 = lower + i*step（i=0..numGrids-1），价格<lastPrice 为 Bid(做多)，否则 Ask(做空) -> 已实现
+// - placeGridOrders：每档挂 postOnly 限价单，单档金额 = capitalAvailable/numGrids，capitalAvailable = 可用权益*杠杆*0.95 -> 已实现（LegalCost = AvailableBalance*leverage*0.95/numGrids，leverage 为超参）
+// - cancelAllOrders：重建网格前撤销全部挂单 -> 已实现（force_close 时 CloseOrders 同时取消未成交单）
+// - handleOrderFill：订单成交/撤销后，对不在簿上的档位按当前价重新判定方向并重挂 -> 已实现（OnOrderChange + 每根主K线 ensureGrid）
+// - 交易所单向净持仓：多空成交相互抵消 -> 已实现（成交后平掉最早的反向网格单与本单，近似净额抵消）
+// - forceClose：markPrice >= upperClose 强平 -> 已实现（用本根 High 近似逐笔 markPrice）
+// - forceClose：markPrice <= lowerClose 强平 -> 已实现（用本根 Low）
+// - forceClose：(pnlRealized + pnlUnrealized) - 手续费 >= gridPnl 强平止盈 -> 已实现（已实现部分在 OnOrderChange 累计，未实现部分按收盘价估算，手续费按名义价值估算；阈值为权益比例）
+// - forceClose 后 this.run() 以最新价重建网格 -> 已实现（清空状态，下一根K线以新收盘价为 ref 重建）
+// - 仅当存在持仓时才检查强平 -> 已实现
+// - connectPrivate/connectPublic WebSocket、setInterval 30s 重连、签名 auth、sqlite 缓存、API 取市场精度 -> 未实现：由框架/回测配置层接管
+// - 数量按 stepSize 取整、价格按 tickSize 格式化 -> 未实现：由框架下单精度处理接管
+// - timeframe 仅占位，不做周期过滤 -> 已实现（不限制主周期）
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/orm/ormo"
+	"github.com/banbox/banbot/strat"
+)
+
+func init() {
+	strat.RegisterStrategy("demo", Demo)
+}
+
+// gridState 每个品种独立的网格状态
+type gridState struct {
+	ready      bool    // 网格是否已建立
+	lower      float64 // 网格下边界
+	step       float64 // 网格间距
+	upperForce float64 // 强平上限价
+	lowerForce float64 // 强平下限价
+	realized   float64 // 本轮网格已实现盈亏(计价货币)
+}
+
+const gridPrefix = "grid_"
+
+// 手续费估算(maker+taker 合计比例)，对应源码 forceClose 中的 closeFee+openFee
+const feeEst = 0.001
+
+func Demo(pol *config.RunPolicyConfig) *strat.TradeStrat {
+	// 源码 LOWER_PRICE/UPPER_PRICE 为绝对价格，改写为相对参考价的百分比
+	lowerPct := pol.Def("lowerPct", 0.05, core.PNorm(0.01, 0.3))
+	upperPct := pol.Def("upperPct", 0.05, core.PNorm(0.01, 0.3))
+	numGrids := pol.DefInt("numGrids", 10, core.PNorm(5, 50))
+	// 源码 UPPER_FORCE_CLOSE/LOWER_FORCE_CLOSE 同样改写为相对参考价的百分比
+	forceUpperPct := pol.Def("forceUpperPct", 0.08, core.PNorm(0.02, 0.5))
+	forceLowerPct := pol.Def("forceLowerPct", 0.08, core.PNorm(0.02, 0.5))
+	// 源码 GRID_PNL 为账户货币金额，改写为占账户权益的比例
+	gridPnl := pol.Def("gridPnl", 0.02, core.PNorm(0.005, 0.1))
+	leverage := pol.Def("leverage", 3, core.PNorm(1, 10))
+	pol.Require(forceUpperPct > upperPct, "require forceUpperPct > upperPct")
+	pol.Require(forceLowerPct > lowerPct, "require forceLowerPct > lowerPct")
+
+	// 对应 placeGridOrders / handleOrderFill：补齐所有未挂单的档位
+	ensureGrid := func(s *strat.StratJob, st *gridState) {
+		if !st.ready || s.IsWarmUp {
+			return
+		}
+		last := s.Env.Close.Get(0)
+		// 已挂(未成交/部分成交)档位 + 本事件已入队档位
+		pending := make(map[string]bool)
+		for _, od := range s.GetOrders(0) {
+			if od.Status == ormo.InOutStatusInit || od.Status == ormo.InOutStatusPartEnter {
+				pending[od.EnterTag] = true
+			}
+		}
+		for _, r := range s.Entrys {
+			pending[r.Tag] = true
+		}
+		// 单档金额 = 可用资金*杠杆*0.95/档数
+		cost := s.AvailableBalance() * leverage * 0.95 / float64(numGrids)
+		if cost < core.MinStakeAmount {
+			return
+		}
+		for i := 0; i < numGrids; i++ {
+			tag := fmt.Sprintf("%s%d", gridPrefix, i)
+			if pending[tag] {
+				continue
+			}
+			price := st.lower + float64(i)*st.step
+			if price <= 0 || price == last {
+				continue
+			}
+			// 价格低于当前价挂买(Bid)，否则挂卖(Ask)
+			_ = s.OpenOrder(&strat.EnterReq{
+				Tag:       tag,
+				Short:     !(price < last),
+				OrderType: core.OrderTypeLimitMaker, // 源码 postOnly: true
+				Limit:     price,
+				LegalCost: cost,
+				Leverage:  leverage,
+			})
+		}
+	}
+
+	// 抵消反向持仓：模拟交易所单向净持仓，多空网格单成交后相互对冲
+	netOpposite := func(s *strat.StratJob, od *ormo.InOutOrder) {
+		oppDirt := float64(core.OdDirtShort)
+		ownDirt := core.OdDirtLong
+		if od.Short {
+			oppDirt = float64(core.OdDirtLong)
+			ownDirt = core.OdDirtShort
+		}
+		var pick *ormo.InOutOrder
+		for _, o := range s.GetOrders(oppDirt) {
+			if o.ID == od.ID || !strings.HasPrefix(o.EnterTag, gridPrefix) {
+				continue
+			}
+			if o.Status != ormo.InOutStatusFullEnter && o.Status != ormo.InOutStatusPartEnter {
+				continue
+			}
+			if !o.CanClose() {
+				continue
+			}
+			if pick == nil || o.EnterAt < pick.EnterAt {
+				pick = o
+			}
+		}
+		if pick == nil {
+			return
+		}
+		pickDirt := core.OdDirtShort
+		if !pick.Short {
+			pickDirt = core.OdDirtLong
+		}
+		_ = s.CloseOrders(&strat.ExitReq{Tag: "grid_net", OrderID: pick.ID, Dirt: pickDirt})
+		_ = s.CloseOrders(&strat.ExitReq{Tag: "grid_net", OrderID: od.ID, Dirt: ownDirt})
+	}
+
+	return &strat.TradeStrat{
+		WarmupNum:    1,
+		EachMaxLong:  0, // 网格每档可重复成交，不限同向单数
+		EachMaxShort: 0,
+		RefineTF:     "5m", // 粗周期下用子K线撮合多档限价单
+		OnStartUp: func(s *strat.StratJob) {
+			s.More = &gridState{}
+		},
+		OnData: strat.RouteData(strat.DataHandlers{
+			Main: func(s *strat.StratJob, d strat.DataEvent) {
+				if s.IsWarmUp {
+					return
+				}
+				e := s.Env
+				st := s.More.(*gridState)
+				last := e.Close.Get(0)
+
+				// 对应 run()：以最新价建立网格
+				if !st.ready {
+					st.lower = last * (1 - lowerPct)
+					upper := last * (1 + upperPct)
+					st.step = (upper - st.lower) / float64(numGrids)
+					st.upperForce = last * (1 + forceUpperPct)
+					st.lowerForce = last * (1 - forceLowerPct)
+					st.realized = 0
+					st.ready = true
+				}
+
+				// 对应 forceClose：仅在有持仓时检查
+				var unreal, holdCost float64
+				hasPos := false
+				for _, od := range s.GetOrders(0) {
+					if od.Status == ormo.InOutStatusFullEnter || od.Status == ormo.InOutStatusPartEnter ||
+						od.Status == ormo.InOutStatusPartExit {
+						hasPos = true
+						unreal += od.CalcProfit(last)
+						holdCost += od.HoldCost()
+					}
+				}
+				if hasPos {
+					equity := s.AccountEquity()
+					// 净盈亏 = 已实现 + 未实现 - 手续费(估算)；换算为权益比例与 gridPnl 比较
+					pnlRate := 0.0
+					if equity > 0 {
+						pnlRate = (st.realized + unreal - holdCost*feeEst) / equity
+					}
+					if e.High.Get(0) >= st.upperForce || e.Low.Get(0) <= st.lowerForce || pnlRate >= gridPnl {
+						// 强平并撤销全部挂单，下一根K线以新价重建网格
+						_ = s.CloseOrders(&strat.ExitReq{Tag: "force_close", Dirt: core.OdDirtBoth, Force: true})
+						st.ready = false
+						return
+					}
+				}
+
+				ensureGrid(s, st)
+			},
+		}),
+		OnOrderChange: func(s *strat.StratJob, od *ormo.InOutOrder, chgType int) {
+			st, ok := s.More.(*gridState)
+			if !ok || !strings.HasPrefix(od.EnterTag, gridPrefix) && chgType != strat.OdChgExitFill {
+				return
+			}
+			switch chgType {
+			case strat.OdChgEnterFill:
+				netOpposite(s, od)
+				ensureGrid(s, st) // 对应 handleOrderFill：成交后重挂该档
+			case strat.OdChgExitFill:
+				st.realized += od.Profit
+			case strat.OdChgOrderChanged:
+				ensureGrid(s, st) // 订单被撤销后补挂
+			}
+		},
+	}
+}

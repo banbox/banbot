@@ -121,11 +121,7 @@ func TestMigratedSamplesCompile(t *testing.T) {
 	}
 	for _, dir := range sampleDirs {
 		t.Run(dir, func(t *testing.T) {
-			tmp, err := os.MkdirTemp(".", "_compile_"+dir+"_")
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer os.RemoveAll(tmp)
+			tmp := scratchModule(t)
 			for name, src := range migratedSamples(t, dir) {
 				if compileExcluded[dir+"/"+name] != "" {
 					continue
@@ -142,7 +138,9 @@ func TestMigratedSamplesCompile(t *testing.T) {
 			if dir == "grid" {
 				t.Skip("grid/common.go imports the dissolved package utils; the whole package is excluded")
 			}
-			cmd := exec.Command("go", "build", "-o", os.DevNull, "./"+tmp)
+			cmd := exec.Command("go", "build", "-o", os.DevNull, ".")
+			cmd.Dir = tmp
+			cmd.Env = append(os.Environ(), "GOFLAGS=-mod=mod")
 			out, err := cmd.CombinedOutput()
 			if err != nil {
 				t.Fatalf("migrated %s does not compile:\n%s", dir, out)

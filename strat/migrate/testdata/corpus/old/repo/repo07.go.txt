@@ -1,0 +1,17 @@
+package main
+
+import (
+	"github.com/banbox/banbot/strat"
+	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/config"
+)
+func Demo(pol *config.RunPolicyConfig) *strat.TradeStrat {
+	fast := pol.DefInt("fast", 10, core.PNorm(5, 50))
+	mult := pol.Def("mult", 2.5, core.PNorm(0.5, 5))
+	thr := pol.Def("thr", -0.2, core.PUniform(-1, 1))
+	small := pol.Def("small", 0.001, core.PNormF(0.0001, 0.01, 0.001, 1))
+	cash := pol.Def("initialCapital", 10000, core.PNorm(1000, 100000))
+	bad := pol.Def("bad", 1, core.PNorm(3, 3))
+	noRange := pol.Def("noRange", 1, nil)
+	return nil
+}

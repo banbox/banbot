@@ -1,0 +1,230 @@
+package main
+
+import (
+	"math"
+
+	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/strat"
+	ta "github.com/banbox/banta"
+)
+
+const (
+	// 原策略的手数计算以 EURUSD 标准手为基准；这里采用其对应的 pip 和标准手大小。
+	// 其他品种需要根据品种规格配置对应点值和合约大小。
+	orbPipSize     = 0.0001
+	orbLotUnits    = 100000.0
+	orbCheckOffset = 10
+	orbStartMinute = 2 * 60
+	orbEndMinute   = 6 * 60
+	orbDayMS       = int64(24 * 3600 * 1000)
+)
+
+type orbState struct {
+	lastTradeMS int64
+}
+
+// orbValidBreakout 对应 HasValidBreakout，从指定偏移开始检查连续收盘价。
+func orbValidBreakout(e *ta.BarEnv, level float64, up bool, need int) bool {
+	cnt := 0
+	for i := 0; i <= need; i++ {
+		v := e.Close.Get(orbCheckOffset + i)
+		if math.IsNaN(v) {
+			break
+		}
+		ok := v > level
+		if !up {
+			ok = v < level
+		}
+		if !ok {
+			break
+		}
+		cnt++
+	}
+	return cnt >= need
+}
+
+func Demo(pol *config.RunPolicyConfig) *strat.TradeStrat {
+	stopLossPips := pol.Def("stopLossPips", 98, core.PNorm(5, 100))
+	takeProfitPips := pol.Def("takeProfitPips", 11, core.PNorm(5, 150))
+	riskPct := pol.Def("riskPercentage", 27, core.PNorm(0.1, 50))
+	upNeed := pol.DefInt("consecutiveClosesAboveRequired", 4, core.PNorm(1, 20))
+	downNeed := pol.DefInt("consecutiveClosesBelowRequired", 7, core.PNorm(1, 20))
+	rsiOB := pol.DefInt("rsiOverbought", 72, core.PNorm(50, 100))
+	rsiOS := pol.DefInt("rsiOversold", 28, core.PNorm(0, 50))
+	emaLen := pol.DefInt("emaPeriod", 66, core.PNorm(20, 200))
+	emaDistPips := pol.Def("minDistanceFromEma", 8, core.PNorm(5, 30))
+	maxAtrPips := pol.Def("maxAtrPips", 15, core.PNorm(5, 150))
+	minAtrPips := pol.Def("minAtrPips", 2, core.PNorm(0.01, 10))
+	maxSpread := pol.Def("maxAllowedSpread", 2, core.PNorm(0.1, 100))
+	// 回测没有实时盘口点差，保留该参数占位。
+	_ = maxSpread
+
+	pol.Require(minAtrPips < maxAtrPips, "require minAtrPips < maxAtrPips")
+	pol.Require(rsiOS < rsiOB, "require rsiOversold < rsiOverbought")
+
+	slDistance := stopLossPips * orbPipSize
+	tpDistance := takeProfitPips * orbPipSize
+	minEmaDistance := emaDistPips * orbPipSize
+	minAtr := minAtrPips * orbPipSize
+	maxAtr := maxAtrPips * orbPipSize
+
+	// 原策略默认启用账户百分比定仓；关闭时使用固定 3 手。
+	const useCapitalPercentage = true
+	const fixedLots = 3.0
+
+	warmup := emaLen * 3
+	if warmup < 200 {
+		warmup = 200
+	}
+
+	allReady := func(vals ...float64) bool {
+		for _, v := range vals {
+			if math.IsNaN(v) || math.IsInf(v, 0) {
+				return false
+			}
+		}
+		return true
+	}
+
+	return &strat.TradeStrat{
+		WarmupNum:    warmup,
+		EachMaxLong:  1,
+		EachMaxShort: 1,
+		OnStartUp: func(s *strat.StratJob) {
+			s.More = &orbState{}
+		},
+		OnDataSubs: func(s *strat.StratJob) []*strat.DataSub {
+			if s.TimeFrame == "1m" {
+				return nil
+			}
+			return []*strat.DataSub{s.RefKlineSub("", "1m")}
+		},
+		OnData: strat.RouteData(strat.DataHandlers{
+			Main: func(s *strat.StratJob, _ strat.DataEvent) {
+				e := s.Env
+
+				// 每根主周期 K 线无条件推进指标。
+				rsiS := ta.RSI(e.Close, 12)
+				macdS, sigS := ta.MACD(e.Close, 7, 21, 6)
+				bbUp, bbSMA, _ := ta.BBANDS(e.Close, 18, 2.5, 2.5)
+				bbTEMA := ta.TEMA(e.Close, 18)
+				atrS := ta.EMA(ta.TR(e.High, e.Low, e.Close), 14)
+				emaS := ta.EMA(e.Close, emaLen)
+
+				// 窗口右端延长一根主周期，以包含开盘时间恰为 06:00 的 K 线。
+				endMinute := orbEndMinute + int(e.TFMSecs/60000)
+				sess := s.SessionRange(orbStartMinute, endMinute)
+
+				if s.IsWarmUp {
+					return
+				}
+				st := s.More.(*orbState)
+
+				if !sess.Completed || sess.High <= sess.Low {
+					return
+				}
+				needLen := orbCheckOffset + upNeed + 2
+				if downNeed > upNeed {
+					needLen = orbCheckOffset + downNeed + 2
+				}
+				if e.Close.Len() < needLen {
+					return
+				}
+				if st.lastTradeMS > 0 && e.TimeStart-st.lastTradeMS < orbDayMS {
+					return
+				}
+				if s.GetOrderNum(0) > 0 {
+					return
+				}
+
+				// 原策略默认参考周期为 M1；主周期为 M1 时直接读取主环境。
+				ref := e
+				if s.TimeFrame != "1m" {
+					ref = s.RefEnv("", "1m")
+				}
+				if ref == nil {
+					return
+				}
+
+				close0 := e.Close.Get(0)
+				cOpen := e.Open.Get(orbCheckOffset)
+				cClose := e.Close.Get(orbCheckOffset)
+				refOpen, refClose := ref.Open.Get(0), ref.Close.Get(0)
+				rsiV := rsiS.Get(0)
+				macdV, sigV := macdS.Get(0), sigS.Get(0)
+				temaV := bbTEMA.Get(0)
+				bandWidth := bbUp.Get(0) - bbSMA.Get(0)
+				upV, midV, loV := temaV+bandWidth, temaV, temaV-bandWidth
+				atrV := atrS.Get(0)
+				emaV := emaS.Get(0)
+				if !allReady(close0, cOpen, cClose, refOpen, refClose, rsiV,
+					macdV, sigV, upV, midV, loV, atrV, emaV) {
+					return
+				}
+
+				if atrV < minAtr || atrV > maxAtr {
+					return
+				}
+
+				hist := macdV - sigV
+				bullMacd := macdV > sigV && hist > 0
+				bearMacd := macdV < sigV && hist < 0
+				emaDistance := math.Abs(close0 - emaV)
+
+				buySignal := cOpen > sess.High && cClose > sess.High &&
+					orbValidBreakout(e, sess.High, true, upNeed) &&
+					close0 > sess.High &&
+					rsiV < float64(rsiOB) &&
+					refClose >= refOpen &&
+					bullMacd &&
+					close0 > midV && close0 < upV-(upV-midV)*0.3 &&
+					close0 > emaV && emaDistance >= minEmaDistance
+
+				sellSignal := cOpen < sess.Low && cClose < sess.Low &&
+					orbValidBreakout(e, sess.Low, false, downNeed) &&
+					close0 < sess.Low &&
+					rsiV > float64(rsiOS) &&
+					refClose <= refOpen &&
+					bearMacd &&
+					close0 < midV && close0 > loV+(midV-loV)*0.3 &&
+					close0 < emaV && emaDistance >= minEmaDistance
+
+				lots := fixedLots
+				if useCapitalPercentage {
+					// 框架提供实时账户权益；空仓时用于近似原策略账户余额。
+					riskAmount := s.AccountEquity() * riskPct / 100
+					lots = riskAmount / stopLossPips / 10
+					lots = math.Max(0.01, math.Min(50, lots))
+					lots = math.RoundToEven(lots*100) / 100
+				}
+				amount := lots * orbLotUnits
+
+				if buySignal {
+					if err := s.OpenOrder(&strat.EnterReq{
+						Tag:           "ORB_Buy",
+						StopLossVal:   slDistance,
+						TakeProfitVal: tpDistance,
+						Amount:        amount,
+					}); err == nil {
+						st.lastTradeMS = e.TimeStart
+					}
+				} else if sellSignal {
+					if err := s.OpenOrder(&strat.EnterReq{
+						Tag:           "ORB_Sell",
+						Short:         true,
+						StopLossVal:   slDistance,
+						TakeProfitVal: tpDistance,
+						Amount:        amount,
+					}); err == nil {
+						st.lastTradeMS = e.TimeStart
+					}
+				}
+			},
+		}),
+	}
+}
+
+func init() {
+	strat.RegisterStrategy("demo", Demo)
+}

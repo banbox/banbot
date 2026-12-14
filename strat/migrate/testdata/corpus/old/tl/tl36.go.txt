@@ -1,0 +1,185 @@
+package main
+
+import (
+	"math"
+
+	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/strat"
+	ta "github.com/banbox/banta"
+)
+
+func init() {
+	strat.RegisterStrategy("demo", Demo)
+}
+
+// Demo: RSRS 择时开关包装策略。
+// 底层策略照常运行。RSRS 不看多时，禁止开多，并强制清掉该标的多头持仓。
+func Demo(pol *config.RunPolicyConfig) *strat.TradeStrat {
+	// 字符串类参数无法用 Def/DefInt 表达，这里作为常量（请按需修改）
+	const baseStrategy = "demo:base" // 被包裹的底层策略注册名（必填，不能是 "demo" 自身）
+	const marketSymbol = "510300"    // market 模式下的择时基准标的
+
+	buyThreshold := pol.Def("buyThreshold", 0.7, core.PNorm(-1.0, 2.0))
+	regWindow := pol.DefInt("regWindow", 18, core.PNorm(10, 40))
+	zWindow := pol.DefInt("zWindow", 120, core.PNorm(60, 500))
+	gateMode := pol.DefInt("gateMode", 0, core.PNorm(0, 1))         // 0=per_symbol 逐标的；1=market 大盘总开关
+	useRsquared := pol.DefInt("useRsquared", 1, core.PNorm(0, 1)) // 1=使用R²修正
+
+	// 前置校验
+	if baseStrategy == "" {
+		panic("rsrs_gated 需要配置 baseStrategy（被包裹的底层策略名）")
+	}
+	if baseStrategy == "demo" {
+		panic("baseStrategy 不能是 rsrs_gated 自身")
+	}
+	makeBase := strat.GetStrategyFactory(baseStrategy)
+	if makeBase == nil {
+		panic("底层策略未注册: " + baseStrategy)
+	}
+	// baseParams：底层策略的超参数与本策略共用同一个 run_policy.params
+	base := makeBase(pol)
+	if base.OnData == nil {
+		panic("底层策略需使用 OnData 接口: " + baseStrategy)
+	}
+	baseOnData := base.OnData
+	baseSubs := base.OnDataSubs
+
+	// RSRS 标准分：用 high 对 low 做 regWindow 窗口回归得到斜率 beta，
+	// 再对最近 zWindow 个 beta 求 z-score；useRsquared 时乘以当前窗口 R²。
+	// 注：原代码 _rsrs_score 内部算法未给出，此处为标准 RSRS 实现。数据不足或 std=0 视为 None（不看多）。
+	rsrsScore := func(high, low *ta.Series) (float64, bool) {
+		need := zWindow + regWindow - 1
+		if high == nil || low == nil || high.Len() < need || low.Len() < need {
+			return 0, false
+		}
+		hi := high.Range(0, need)
+		lo := low.Range(0, need)
+		if len(hi) < need || len(lo) < need {
+			return 0, false
+		}
+		betas := make([]float64, zWindow)
+		r2Last := 0.0
+		for k := 0; k < zWindow; k++ {
+			x := lo[k : k+regWindow]
+			y := hi[k : k+regWindow]
+			var mx, my float64
+			for i := 0; i < regWindow; i++ {
+				mx += x[i]
+				my += y[i]
+			}
+			mx /= float64(regWindow)
+			my /= float64(regWindow)
+			var sxx, sxy, syy float64
+			for i := 0; i < regWindow; i++ {
+				dx, dy := x[i]-mx, y[i]-my
+				sxx += dx * dx
+				sxy += dx * dy
+				syy += dy * dy
+			}
+			if sxx <= 0 || math.IsNaN(sxx) || math.IsNaN(sxy) {
+				return 0, false
+			}
+			betas[k] = sxy / sxx
+			if k == 0 && syy > 0 {
+				r2Last = sxy * sxy / (sxx * syy)
+			}
+		}
+		var mean float64
+		for _, b := range betas {
+			mean += b
+		}
+		mean /= float64(zWindow)
+		var variance float64
+		for _, b := range betas {
+			variance += (b - mean) * (b - mean)
+		}
+		std := math.Sqrt(variance / float64(zWindow))
+		if std <= 0 || math.IsNaN(std) {
+			return 0, false
+		}
+		z := (betas[0] - mean) / std
+		if useRsquared == 1 {
+			z *= r2Last
+		}
+		return z, true
+	}
+
+	// market 模式：额外订阅大盘基准标的的K线
+	var marketSym *orm.ExSymbol
+	base.OnDataSubs = func(s *strat.StratJob) []*strat.DataSub {
+		var subs []*strat.DataSub
+		if baseSubs != nil {
+			subs = baseSubs(s)
+		}
+		if gateMode == 1 {
+			if marketSym == nil {
+				if ms, err := orm.GetExSymbolCur(marketSymbol); err == nil {
+					marketSym = ms
+				}
+			}
+			if marketSym != nil {
+				subs = append(subs, &strat.DataSub{
+					Source:    orm.SeriesSourceKline,
+					ExSymbol:  marketSym,
+					TimeFrame: s.TimeFrame,
+					WarmupNum: regWindow + zWindow,
+				})
+			}
+		}
+		return subs
+	}
+
+	// 预热期需覆盖 RSRS 所需长度
+	if base.WarmupNum < regWindow+zWindow {
+		base.WarmupNum = regWindow + zWindow
+	}
+
+	base.OnData = func(s *strat.StratJob, data strat.DataEvent) {
+		// 非主K线事件（辅助周期/自定义序列）原样交给底层策略
+		if !data.IsMain() {
+			baseOnData(s, data)
+			return
+		}
+
+		// 2) 计算择时准入（无数据/None 视为不看多）
+		var z float64
+		var ok bool
+		if gateMode == 1 {
+			if marketSym != nil {
+				df := s.Data(&strat.DataSub{
+					Source:    orm.SeriesSourceKline,
+					ExSymbol:  marketSym,
+					TimeFrame: s.TimeFrame,
+				})
+				if df != nil {
+					z, ok = rsrsScore(df.Series("high"), df.Series("low"))
+				}
+			}
+		} else {
+			z, ok = rsrsScore(s.Env.High, s.Env.Low)
+		}
+		bullish := ok && z >= buyThreshold
+
+		// 买入放行：底层策略信号原样透传
+		if bullish {
+			baseOnData(s, data)
+			return
+		}
+
+		// 看空：底层的买入被拦截（禁止开多），其余逻辑（如底层自身的卖出）照常执行
+		oldMaxLong := s.MaxOpenLong
+		s.MaxOpenLong = -1
+		baseOnData(s, data)
+		s.MaxOpenLong = oldMaxLong
+
+		// 强制清仓（target_weight=0，转现金）。
+		// 框架无法拦截底层的买入意图，这里将看空视为"底层想买 → 强制空仓"，直接清掉该标的多头
+		if s.GetOrderNum(1) > 0 {
+			s.CloseOrders(&strat.ExitReq{Tag: "rsrs_bear", Dirt: core.OdDirtLong})
+		}
+	}
+
+	return base
+}

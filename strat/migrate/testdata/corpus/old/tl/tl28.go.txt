@@ -1,0 +1,51 @@
+package main
+
+// 规则清单：
+// 1. run_window：每个品种、每个不重叠的六个月窗口独立回测，初始资金
+//    10,000，固定参数、不调优 -> 未实现：由回测配置和外部工作流接管。
+// 2. LondonNYBreakout.next：纽约时间每日重置状态；在窗口开始时，
+//    若无持仓，使用此前 pre_window_lookback_min 根 M1 K 线计算区间，
+//    然后挂双向突破单 -> 未实现：实际配置模板缺失，无法确定完整入场参数。
+// 3. _place_entry_orders：在区间上沿加缓冲处挂买入停止单，在区间下沿
+//    减缓冲处挂卖出停止单；一侧成交后撤销另一侧 -> 未实现：
+//    breakout_buffer 的实际模式与参数位于未提供的 strategy_template.yaml。
+// 4. _breakout_buffer_price：仅实现 fixed_pips、percent_of_range；
+//    ATR_BASED、HYBRID 在原代码中抛出 NotImplementedError ->
+//    未实现：固定点数和区间百分比的实际参数未提供；不能凭空指定。
+// 5. _compute_stop_price：支持固定点数、半区间、对边加缓冲；ATR 和
+//    HYBRID 在原代码中未实现 -> 未实现：实际模式及点数参数未提供。
+// 6. _compute_tp_price：支持区间宽度倍数、固定点数；ATR 在原代码中
+//    未实现 -> 未实现：实际模式及固定点数参数未提供。
+// 7. _compute_size：支持固定手数和按账户权益、止损距离及品种 pip
+//    价值计算风险仓位，后者按 0.01 手四舍五入 -> 未实现：
+//    实际仓位模式未提供，Banbot 的交易标的和原外汇合约规格也可能不同。
+// 8. notify_order：入场成交后设置事先计算的绝对价格止损和止盈；
+//    其中一个成交后取消另一个 -> 未实现：依赖上述未确定的价格参数。
+// 9. next：交易窗口结束后撤销未成交入场单；纽约当地 EOD 时平仓，
+//    并取消保护单 -> 未实现：EOD 实际配置未提供；纽约时间存在夏令时，
+//    不能始终用表中固定的 1260 UTC 分钟忠实替代。
+// 10. range.source、max_chase、trend_filter、max_trades_per_day、
+//     trailing_stop、news_filter、exit_timing.mode：配置类虽声明这些
+//     选项，但所给 LondonNYBreakout.next 未实际使用它们控制交易；
+//     不应将配置声明臆造为已执行的交易规则 -> 已实现：不虚构其行为。
+// 11. DukascopyData：原行情包含 Bid 和 Ask OHLC，策略标准 OHLC
+//     使用 Bid；Banbot 标准 K 线不能保证等同该数据 -> 未实现：
+//     数据及成交模型须由回测配置层提供和校验。
+// 12. 统计、CSV 和 QuantStats HTML 报告 -> 未实现：由外部分析工作流接管。
+
+import (
+	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/strat"
+)
+
+func init() {
+	strat.RegisterStrategy("demo", Demo)
+}
+
+// Demo 有意快速失败，避免把缺失的配置猜测成真实策略并产生误导性回测。
+// 请提供 configs/templates/strategy_template.yaml，尤其是 breakout_buffer、
+// stop_loss、take_profit、position_sizing 和 exit_timing 的实际值；
+// 补齐后才能生成可执行且可验证的忠实转换。
+func Demo(pol *config.RunPolicyConfig) *strat.TradeStrat {
+	panic("无法忠实转换：缺少 configs/templates/strategy_template.yaml；请提供完整策略配置")
+}

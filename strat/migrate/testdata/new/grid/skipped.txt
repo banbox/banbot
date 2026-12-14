@@ -1,3 +1,1 @@
-common.go:89 enter-req-to-options: Short is not a literal bool
-common.go:149 enter-req-to-options: Short is not a literal bool
-common.go:175 enter-req-to-options: Short is not a literal bool
+common.go:86 manual: GetStakeAmount: the stake config is not a global: size orders with strat.Cost / strat.Notional / strat.Risk

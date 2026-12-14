@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"go/ast"
 	"go/token"
+	"strconv"
 	"strings"
 )
 
@@ -114,7 +115,11 @@ func (p *pass) enterOpts(lit *ast.CompositeLit) (opts []string, side string, ok 
 		case name == "Short":
 			b, isBool := boolIdent(v)
 			if !isBool {
-				return nil, "", false, "Short is not a literal bool"
+				side = p.sideVar(v)
+				if side == "" {
+					return nil, "", false, "Short is not a literal bool and the call is not a plain statement: pick the side before the call"
+				}
+				continue
 			}
 			if b {
 				side = p.sel("Short")
@@ -193,7 +198,12 @@ func (p *pass) exitOpts(lit *ast.CompositeLit, quiet bool) (opts []string, _ str
 		case name == "Dirt":
 			opt, isDirt := dirtOption(p, v)
 			if !isDirt {
-				return nil, "", false, "Dirt is not core.OdDirt* or 1/-1/0"
+				// a variable: wrap it in strat.Side, the engine sets the direction itself for OnCheckExit
+				if quiet {
+					opts = append(opts, p.sel("OnSide")+"("+p.sel("Side")+"("+p.text(v)+"))")
+					p.note(RuleExitLiteral, v.Pos(), "direction wrapped in strat.Side(...): check the value is -1, 0 or 1")
+				}
+				continue
 			}
 			if opt != "" && quiet {
 				opts = append(opts, opt)
@@ -235,4 +245,66 @@ func (p *pass) exitOpts(lit *ast.CompositeLit, quiet bool) (opts []string, _ str
 
 func joinCall(recv, fn string, args ...string) string {
 	return fmt.Sprintf("%s.%s(%s)", recv, fn, strings.Join(args, ", "))
+}
+
+// sideVar hoists a non-literal `Short: expr` into `side := strat.Long; if expr { side = strat.Short }` before the
+// statement holding the call and returns the variable name; "" when the call is not in a plain statement. The
+// hoist is queued only if the call itself is rewritten (see enterCall).
+func (p *pass) sideVar(expr ast.Expr) string {
+	stmt := p.hoistStmt()
+	if stmt == nil {
+		return ""
+	}
+	name := p.freshName("enterSide")
+	p.hoist = &hoist{stmt: stmt, name: name, text: name + " := " + p.sel("Long") + "\nif " + p.text(expr) + " {\n" + name + " = " + p.sel("Short") + "\n}\n"}
+	return name
+}
+
+type hoist struct {
+	stmt       ast.Stmt
+	name, text string
+}
+
+// hoistStmt is the statement a hoisted declaration can precede: the nearest enclosing statement of the visited
+// call when it is an expression, assignment, declaration or return statement listed directly in a block.
+func (p *pass) hoistStmt() ast.Stmt {
+	for i := len(p.stack) - 2; i >= 0; i-- {
+		stmt, ok := p.stack[i].(ast.Stmt)
+		if !ok {
+			continue
+		}
+		switch stmt.(type) {
+		case *ast.ExprStmt, *ast.AssignStmt, *ast.DeclStmt, *ast.ReturnStmt:
+		default:
+			return nil
+		}
+		if i == 0 {
+			return nil
+		}
+		switch p.stack[i-1].(type) {
+		case *ast.BlockStmt, *ast.CaseClause, *ast.CommClause:
+			return stmt
+		}
+		return nil
+	}
+	return nil
+}
+
+// freshName returns base, or base2, base3, ... that no identifier of the file uses.
+func (p *pass) freshName(base string) string {
+	if p.idents == nil {
+		p.idents = map[string]bool{}
+		ast.Inspect(p.file, func(n ast.Node) bool {
+			if id, ok := n.(*ast.Ident); ok {
+				p.idents[id.Name] = true
+			}
+			return true
+		})
+	}
+	name := base
+	for i := 2; p.idents[name]; i++ {
+		name = base + strconv.Itoa(i)
+	}
+	p.idents[name] = true
+	return name
 }

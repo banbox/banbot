@@ -1,0 +1,229 @@
+package main
+
+import (
+	"math"
+	"sort"
+	"strings"
+
+	"github.com/banbox/banbot/biz"
+	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/strat"
+	ta "github.com/banbox/banta"
+)
+
+func init() {
+	strat.RegisterStrategy("demo", Demo)
+}
+
+// contractSize 对应 SLEEVES[s].cs：XAUUSD 为 100，BTCUSD 为 1。
+func contractSize(symbol string) float64 {
+	if strings.HasPrefix(symbol, "XAU") {
+		return 100.0
+	}
+	return 1.0
+}
+
+func sign(x float64) float64 {
+	if math.IsNaN(x) || x == 0 {
+		return 0
+	}
+	if x > 0 {
+		return 1
+	}
+	return -1
+}
+
+// trailingSignAt 对应 trailing_sign：sign(close/close.shift(n)-1).fillna(0)，off 为向前偏移的 bar 数（用于 shift）
+func trailingSignAt(close *ta.Series, n, off int) float64 {
+	past := close.Get(n + off)
+	cur := close.Get(off)
+	if math.IsNaN(past) || past == 0 || math.IsNaN(cur) {
+		return 0
+	}
+	return sign(cur/past - 1)
+}
+
+// quantile 对应 pandas 默认的线性插值分位数
+func quantile(xs []float64, q float64) float64 {
+	tmp := make([]float64, len(xs))
+	copy(tmp, xs)
+	sort.Float64s(tmp)
+	pos := q * float64(len(tmp)-1)
+	lo := int(math.Floor(pos))
+	hi := int(math.Ceil(pos))
+	if lo == hi {
+		return tmp[lo]
+	}
+	return tmp[lo] + (tmp[hi]-tmp[lo])*(pos-float64(lo))
+}
+
+// 序列缓存安全上限：所有回看窗口不得超过该值，否则 Series.Get 返回 NaN
+const (
+	maxWin      = 800
+	maxLookback = 600
+)
+
+// Demo: blend5050 时间序列动量 + 方向过滤 + 波动率分位空仓 + 波动率目标权重(long_only)，
+// 目标权重按 alloc*权益换算为手数，向下取整到 lotStep，低于最小手数时空仓(floor)或取最小手数(forcemin)。
+func Demo(pol *config.RunPolicyConfig) *strat.TradeStrat {
+	slowDays := pol.DefInt("slowDays", 60, core.PNorm(20, 250))
+	fastDays := pol.DefInt("fastDays", 10, core.PNorm(3, 30))
+	volTarget := pol.Def("volTarget", 0.10, core.PNorm(0.05, 0.20))
+	maxLeverage := pol.Def("maxLeverage", 3.0, core.PNorm(1.0, 5.0))
+	alloc := pol.Def("alloc", 0.5, core.PNorm(0.1, 1.0))
+	volWindowDays := pol.DefInt("volWindowDays", 20, core.PNorm(10, 60))
+	volRegimeDecile := pol.Def("volRegimeDecile", 0.90, core.PNorm(0.80, 0.99))
+	volRegimeYears := pol.DefInt("volRegimeLookbackYears", 2, core.PNorm(1, 5))
+	// mode: 0 = "floor"（低于最小手数则空仓），1 = "forcemin"（取最小手数）
+	forceMin := pol.DefInt("forceMin", 0, core.PNorm(0, 1)) == 1
+	minLot := pol.Def("minLot", 0.01, core.PNorm(0.01, 1.0))
+	lotStep := pol.Def("lotStep", 0.01, core.PNorm(0.01, 0.1))
+
+	return &strat.TradeStrat{
+		WarmupNum:    850,
+		EachMaxLong:  0,
+		EachMaxShort: -1, // DIRECTION = long_only
+		OnData: strat.RouteData(strat.DataHandlers{
+			Main: func(s *strat.StratJob, _ strat.DataEvent) {
+				e := s.Env
+
+				// 每日 bar 数（近似 bars_per_day）
+				bpd := 86400000.0 / float64(e.TFMSecs)
+				clampI := func(v float64, lo, hi int) int {
+					return int(math.Max(float64(lo), math.Min(float64(hi), math.Round(v))))
+				}
+				slowBars := clampI(float64(slowDays)*bpd, 2, maxWin)
+				fastBars := clampI(float64(fastDays)*bpd, 1, slowBars)
+				volWindow := clampI(float64(volWindowDays)*bpd, 2, 300)
+				lookback := clampI(252*float64(volRegimeYears)*bpd, 1, maxLookback)
+				maBars := slowBars // ma_bars = slow_bars
+
+				// 指标必须每根K线无条件计算（各只调用一次）
+				maS := ta.SMA(e.Close, maBars)
+				roc := ta.ROC(e.Close, 1) // (close/prev-1)*100
+				rvStd, _ := ta.StdDevBy(roc, volWindow, 1)
+				cl := e.Close.Get(0)
+
+				// 每 bar 收益率标准差（ddof=1，未年化）；ROC 为百分数，故除以 100
+				rvAt := func(off int) float64 {
+					return rvStd.Get(off) / 100.0
+				}
+
+				// periods_per_year：加密货币 7x24 交易，直接用 365.25*bpd
+				ppy := 365.25 * bpd
+
+				// posAt(off)：off 根之前那根 bar 算出的 pos
+				posAt := func(off int) float64 {
+					c := e.Close.Get(off)
+					if math.IsNaN(c) {
+						return 0
+					}
+					pos := 0.5*trailingSignAt(e.Close, slowBars, off) + 0.5*trailingSignAt(e.Close, fastBars, off)
+
+					// directional_filter：pos 方向须与 sign(close-MA) 一致
+					allow := 0.0
+					if m := maS.Get(off); !math.IsNaN(m) {
+						allow = sign(c - m)
+					}
+					if sign(pos) != allow {
+						pos = 0
+					}
+
+					rv := rvAt(off)
+
+					// vol_regime_flat：rv 高于滚动分位阈值则空仓
+					if !math.IsNaN(rv) && lookback > 0 {
+						hist := make([]float64, 0, lookback)
+						for j := 0; j < lookback; j++ {
+							v := rvAt(off + j)
+							if !math.IsNaN(v) {
+								hist = append(hist, v)
+							}
+						}
+						if len(hist) >= volWindow*3 && rv > quantile(hist, volRegimeDecile) {
+							pos = 0
+						}
+					}
+
+					// 波动率目标缩放：NaN/inf -> 0，上限 maxLeverage
+					scale := 0.0
+					if !math.IsNaN(rv) {
+						rvAnn := rv * math.Sqrt(ppy)
+						if rvAnn > 0 && !math.IsInf(rvAnn, 0) {
+							scale = math.Min(volTarget/rvAnn, maxLeverage)
+						}
+					}
+					pos = pos * scale
+					return math.Max(pos, 0) // long_only
+				}
+
+				if s.IsWarmUp || math.IsNaN(cl) || cl <= 0 {
+					return
+				}
+
+				// W[i] = pos.shift(1)：本根用上一根算出的 pos 定仓位
+				w := math.Max(-maxLeverage, math.Min(maxLeverage, posAt(1)))
+				if math.IsNaN(w) {
+					w = 0
+				}
+
+				// ---- 目标手数：target_notional = W * ALLOC * equity ----
+				cs := contractSize(s.Symbol.Symbol)
+				equity := 0.0
+				if wallets := biz.GetWallets(s.Account); wallets != nil {
+					equity = wallets.TotalLegal(nil, true)
+				}
+				if math.IsNaN(equity) || equity <= 0 {
+					// 回退：使用配置的单笔基准金额（stake_amount）作为权益
+					equity = s.GetStakeAmount()
+				}
+				if math.IsNaN(equity) || equity <= 0 {
+					return
+				}
+				targetNotional := w * alloc * equity
+				raw := targetNotional / (cl * cs)
+
+				// 向下取整到手数步长；低于最小手数：forcemin 取最小手数，否则空仓
+				tgt := math.Floor(raw/lotStep+1e-9) * lotStep
+				if tgt < minLot {
+					if forceMin && w > 0 {
+						tgt = minLot
+					} else {
+						tgt = 0
+					}
+				}
+
+				// 当前持仓手数
+				held := 0.0
+				for _, od := range s.GetOrders(1) {
+					held += od.HoldAmount() / cs
+				}
+
+				// ---- 调仓：无止损、无止盈、无时间退出 ----
+				d := tgt - held
+				if math.Abs(d) <= 1e-9 {
+					return
+				}
+				if d > 0 {
+					cost := d * cs * cl
+					if cost < core.MinStakeAmount {
+						return
+					}
+					s.OpenOrder(&strat.EnterReq{
+						Tag:       "rebalance_up",
+						LegalCost: cost,
+					})
+				} else if tgt == 0 {
+					s.CloseOrders(&strat.ExitReq{Tag: "flat", Dirt: core.OdDirtLong})
+				} else if held > 0 {
+					s.CloseOrders(&strat.ExitReq{
+						Tag:      "rebalance_down",
+						Dirt:     core.OdDirtLong,
+						ExitRate: math.Min(1, -d/held),
+					})
+				}
+			},
+		}),
+	}
+}
