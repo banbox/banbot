@@ -136,7 +136,7 @@ func (m *TSOrderMgr) adoptTakeoversLocked(page exacct.TimeSeriesProjectionPage, 
 		m.markDirtyLocked()
 		m.Journal.Lots[k] = &HubProjectedLot{Record: record, LotTotals: LotTotals{Entered: entered, Fees: adopted.Position.Fees}, EntryCost: adopted.Position.CostBasis, EntryMS: request.AtMS}
 	}
-	return m.saveLocked()
+	return m.saveIfChangedLocked() // usually nothing was adopted: the idle poll passes here
 }
 
 func (m *TSOrderMgr) warnTakeoverOnce(key, msg string, err error) {
