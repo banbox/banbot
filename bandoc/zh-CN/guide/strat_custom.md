@@ -24,17 +24,23 @@ AI助手虽然很方便，但依然会犯错，您必须检查并理解AI输出�
 
 | 包 | 用途 |
 | --- | --- |
-| `github.com/banbox/banbot/strat` | 时序策略：`TradeStrat`、`Spec`、`Handlers`、`StratJob`、`DataEvent`、下单选项、`AddStratGroup` |
+| `github.com/banbox/banbot/strat` | 时序策略：`TradeStrat`、`Spec`、`Handlers`、`StratJob`、`DataEvent`、下单选项、`AddStratGroup`、批量目标权重调仓 `RebalanceBatchWeights` / `InverseVolWeights` |
 | `github.com/banbox/banbot/strat/kit` | 时序策略的任务与会话辅助 |
 | `github.com/banbox/banbot/config` | 仅 `RunPolicyConfig`（策略函数的参数） |
+| `github.com/banbox/banbot/core` | 仅超参分布 `PNorm`、`PNormF`、`PUniform`（`pol.Def/DefInt` 的第三个参数）及其类型 `Param` |
+| `github.com/banbox/banbot/market/calendar` | 时段与日历辅助：`NamedSession`、`InUTCWindow`、`IsNearSessionEnd` 等，及 `Calendar`（`s.Facts().Cal()` 的返回类型） |
 | `github.com/banbox/banbot/cli` | 仅 `RunCmd`（`main.go` 入口） |
 | `github.com/banbox/banbot/factor/core` | 因子图与会话（别名 `fcore`） |
 | `github.com/banbox/banbot/factor/runner` | 因子策略注册表与参数：`Default()`、`Registry`、`Params`、`Config` |
 | `github.com/banbox/banbot/factor/stat` | 价差、滞回带等引擎无关的统计原语 |
+| `github.com/banbox/banbot/factor/research` | 仅 `ComboSpec`、`Equal`（自定义因子定义的返回值） |
 | `github.com/banbox/banbot/factor/strategies/statarb` | 配对、篮子、残差统计套利的注册函数（别名 `fstatarb`），首参传 `runner.Default()` |
-| `github.com/banbox/banta` | 技术指标库（独立模块，版本随 `go.mod` 锁定） |
+| `github.com/banbox/banta`、`github.com/banbox/banta/tav` | 技术指标库（独立模块，版本随 `go.mod` 锁定） |
+| `github.com/banbox/banexg/log`、`go.uber.org/zap` | 日志：策略里统一用 `log.Info/Warn/Error(msg, zap.String(...)…)`，与引擎同一套输出和级别（独立模块，版本随 `go.mod` 锁定） |
+| `github.com/banbox/banexg`、`github.com/banbox/banexg/errs` | 品种与交易所数据类型（`banexg.Kline` 等）和 `*errs.Error`（`Enter/Exit` 的返回值） |
+| `github.com/banbox/banbot/orm`、`orm/ormo`、`orm/fin`、`orm/catalog` | 仅作类型使用：`orm.Instrument`（`s.Ins`）、`ormo.InOutOrder`（订单回调参数）、`fin.Fin*`（财报行）、`catalog.Catalog`；可读取字段和方法，不要调用这些包里的引擎函数；没有单独的导出快照，随引擎数据模型变化，变更写入[策略 API 迁移](./strat_api_migration.md) |
 
-其余包（`biz`、`orm`、`execution`、`runtime`、`opt` ……）是引擎内部实现，没有兼容承诺；用到它们的策略在升级时需要自行适配。
+其余包（`biz`、`execution`、`runtime`、`opt`、`strat/engine` ……）是引擎内部实现，没有兼容承诺；用到它们的策略在升级时需要自行适配。`strat/engine` 是运行策略的引擎（`State`、`engine.Of(job)`），不是作者接口；作者可用的调仓辅助 `RebalanceBatchWeights` / `InverseVolWeights` 在 `strat` 里。
 
 ## 策略命名
 推荐的命名格式是`文件夹:策略名称`。您可能会有很多不同类别的交易策略，为方便长期维护，建议您将类似的策略放在同一个文件夹中。深度不限。

@@ -352,7 +352,7 @@ return &strat.TradeStrat{
 - `GetDrawDownExitRate`（`func(*StratJob,*ormo.InOutOrder,maxChg float64) float64`）：回撤比例 r；`>0` 采用，`0` 不设置，`<0`/未设回调用默认表
 - `OnOrderChange`（`func(*StratJob,*ormo.InOutOrder,chgType int)`）：§3.7
 - `OnEvent`（`func(*StratJob, *Event)`）：交易日/时段/除权/换月/停复牌/拒单事件，§3.7
-- `OnBatchJobs`（`func([]*StratJob)`）：同一时间戳所有主周期 job（设置即开启主周期批量模式，各 job 自己的入场/出场保留到回调执行之后；确定性回测下按 `engine.BarPriority(barMS, symbol, bt_bar_order_seed)` 中性哈希序排列，不偏向字母靠前品种）
+- `OnBatchJobs`（`func([]*StratJob)`）：同一时间戳所有主周期 job（设置即开启主周期批量模式，各 job 自己的入场/出场保留到回调执行之后；确定性回测下按 `strat.BarPriority(barMS, symbol, bt_bar_order_seed)` 中性哈希序排列，不偏向字母靠前品种）
 - `OnBatchInfos`（`func(tf string, jobs map[int32]*JobEnv)`）：同一时间戳所有辅助 job（设置即开启辅助周期批量处理）；键为 sid，`JobEnv{Job, Env, Sid, Symbol, Data}`
 - `PickTimeFrame`（`func(symbol string, tfScores []*core.TfScore) string`）：为品种选周期（默认取第一个 Score≥MinTfScore 的）
 - `OnPostApi`（`func(*core.ApiClient, map[string]interface{}, jobs) error`）：PostAPI 回调
@@ -540,8 +540,8 @@ s.Exit(strat.OnSide(strat.Long), strat.EnterTag("ma_up"), strat.Rate(0.5), strat
 ### 3.9 批量截面目标权重调仓与波动率倒数配权（`OnBatchJobs` 专用）
 适用于多品种趋势风险平价 CTA、横截面强弱选币 + 个币止损混血、龙头（如 BTC）突破带动滞涨高 Beta 山寨币（Lead-Lag）等需在 `Handlers{OnBatchJobs: ...}` 中统一分配账户总权益名义权重的策略（注意：若需支持同向分批补仓，请保持 `EachMaxLong: 0, EachMaxShort: 0` 不限同向单数）：
 
-- 以下函数在 `github.com/banbox/banbot/strat/engine` 包（`engine.`）。
-- **`engine.RebalanceBatchWeights(jobs []*strat.StratJob, targetWeights map[int32]float64, opts engine.BatchRebalanceOpts) engine.BatchRebalanceResult`**：
+- 以下函数在 `github.com/banbox/banbot/strat` 包（`strat.`），不在 `strat/engine`。
+- **`strat.RebalanceBatchWeights(jobs []*strat.StratJob, targetWeights map[int32]float64, opts strat.BatchRebalanceOpts) strat.BatchRebalanceResult`**：
   - `targetWeights`：`sid（job.Ins.ID）-> 目标有符号名义权重`（相对 `Wallet().Equity()` 的比例，如 `0.4` 做多 40% 名义敞口，`-0.3` 做空 30%，`0` 或未出现表示清仓）。
   - `BatchRebalanceOpts`：
     - `Tag string`：入场/平仓信号标签（默认 `"rebalance"`）。
@@ -551,12 +551,12 @@ s.Exit(strat.OnSide(strat.Long), strat.EnterTag("ma_up"), strat.Rate(0.5), strat
     - `MinCost float64`：小于此金额（账户基础货币）的开/补仓跳过并计入 `SkippedDustCount`；`0` 不过滤，碎单交给规则集拒绝（`below_lot`/`below_min_notional`）。
   - **两阶段执行顺序**：
     1. 第一遍扫描全部 `jobs`：目标为 `0` 的全平；方向相反（多翻空/空翻多）的先 `Exit` 平掉旧向持仓并将全额目标记入待开队列；同向超配（`|target| < |cur| - DriftThreshold`）的按 `Rate((|cur| - |target|) / |cur|)` 部分减仓，优先释放保证金。
-    2. 第二遍对待开新仓与同向补仓（`|target| > |cur| + DriftThreshold`）按金额 `Wallet().Equity() * deltaWeight` **从大到小**排序（同额按 `engine.BarPriority(barMS, symbol, seed)` 中性哈希与品种名确定性决胜）依次调用 `Enter`，低于 `opts.MinCost` 的碎单跳过（计入 `SkippedDustCount`）。
+    2. 第二遍对待开新仓与同向补仓（`|target| > |cur| + DriftThreshold`）按金额 `Wallet().Equity() * deltaWeight` **从大到小**排序（同额按 `strat.BarPriority(barMS, symbol, seed)` 中性哈希与品种名确定性决胜）依次调用 `Enter`，低于 `opts.MinCost` 的碎单跳过（计入 `SkippedDustCount`）。
   - 返回 `BatchRebalanceResult`（含 `Equity`、`RawGrossExposure`、`EffectiveGrossExposure`、`ScaleFactor`、`ClosedCount`、`ReducedCount`、`ReversedCount`、`OpenedCount`、`ScaledInCount`、`SkippedDriftCount`、`SkippedDustCount`、`ErrorCount` 及按实际执行序排列的 `Actions []BatchRebalanceAction`）。
-- **`engine.InverseVolWeights(jobs []*strat.StratJob, signals map[int32]float64, atrPeriod int, targetGross float64) map[int32]float64`**：
+- **`strat.InverseVolWeights(jobs []*strat.StratJob, signals map[int32]float64, atrPeriod int, targetGross float64) map[int32]float64`**：
   - 输入各品种方向/强度信号 `signals`（键为 sid `job.Ins.ID`，返回的权重同键；值如 `+1`/`-1`/`0` 或连续打分）、`atrPeriod`（`<=0` 默认 `14`）及目标总绝对敞口 `targetGross`（如 `0.8`）。
   - 内部对每个 `job` **无条件计算** `ta.NATR(e.High, e.Low, e.Close, atrPeriod)`（保证 `signal==0` 时增量 RMA 序列缓存不错位），按 `signal / NATR` 波动率倒数赋予低波动品种更高权重、高波动品种更低权重，并精确归一化使 `Σ|w| == targetGross`。
-- **`engine.BarPriority(barMS int64, symbol string, seed uint64) uint64`**：同 bar 多品种中性可复现 64 位哈希优先级（数值越小越优先）。
+- **`strat.BarPriority(barMS int64, symbol string, seed uint64) uint64`**：同 bar 多品种中性可复现 64 位哈希优先级（数值越小越优先）。
 
 ### 3.10 粗周期 K 线网格与双边限价做市（`RefineTF` + `OnOrderChange` 因果补单）
 适用于 `1h`/`4h`/`1d` 等中粗周期上同时挂多层买/卖限价单（网格、通道回归、ATR 阶梯挂单）并在某档成交后立刻挂出反向止盈/补单的策略：
@@ -705,6 +705,7 @@ OnData: strat.RouteData(strat.DataHandlers{
 18. `DrawDownExit` 覆盖订单止损触发器（§4.2）；`Spec.LocalStopLoss` 仅隐藏远端挂单仍保留本地止损监控（§3.3）；`MAMA/VPCI/DX/Fisher` 与标准定义不同；旧 API 新代码不用。
 19. **`TradeStrat` 被该策略的所有品种共用**（工厂每个 policy 只调用一次，除非配置了 `pair_params`）：工厂函数体内的闭包变量和包级变量对所有品种共享。逐品种变化的状态（上一根信号、峰值、追踪止损位、计数器）定义成结构体，在 `OnStartUp` 赋给 `s.More`，回调里 `s.More.(*T)` 读取；不要用闭包变量或按品种做键的 map。
 20. 常见编译错误：品种是 `s.Ins`（`*orm.Instrument`，没有 `s.Symbol`），品种名字符串是 `s.Ins.Symbol`，跨品种 map 用 sid `s.Ins.ID`（`int32`）作键；`pol.Params` 是 `map[string]float64`，超参只有数值（开关用 0/1），用 `pol.Def/DefInt` 读取，没有 `DefBool/DefStr/core.PInt`；`Orders().List/Count/...` 的方向参数是 `strat.Side`（`strat.Long/Short/Both`）；K线时间用 `e.TimeStart/TimeStop`、周期用 `e.TFMSecs`（没有 `e.Time/TFSecs`）；订单类型在 `github.com/banbox/banbot/orm/ormo`（`*ormo.InOutOrder`、`*ormo.ExitTrigger`）；`EnterReq` 没有 `Qty/Dirt` 字段（数量 `Amount`、金额 `LegalCost`/`CostRate`、按风险比例定仓 `RiskRate`、做空 `Short: true`）；查询账户权益/可用余额/峰值回撤用 `s.Wallet().Equity()` / `s.Wallet().Available()` / `s.Wallet().Drawdown()`（无 `GetEquity`），单笔基准金额用 `s.Strat.GetStakeAmount(s)`。
+21. 日志与导入：策略里用 `github.com/banbox/banexg/log` 与 `go.uber.org/zap` 打日志（`log.Info/Warn/Error(msg, zap.String(...)…)`，与引擎同一个日志器和级别），不要用 `fmt.Print`。除稳定 import 集合（bandoc `strat_custom` 的「稳定的 import 集合」）里的包外，策略只导入自己的包；`strat/engine`、`biz` 是引擎内部实现。
 
 ## 8. 超参与优化
 超参用 `pol.Def/DefInt` 声明（分布见 §1.5；`DefInt` 自动取整）；存在跨参数合法性关系（如 `fast < slow`、`maFast < maMid && maMid < maSlow`、`callbackMin <= callbackMax`）时，必须在工厂函数内调用 `pol.Require(cond, "require ...")` / `pol.Requiref(...)` 显式校验，使非法参数组合以 `[BadConfig]` 快速返回而非触发崩溃重试。`banbot optimize --config x.yml`（另有 `bt-opt` 滚动回测）；`--sampler tpe|bayes|random|cmaes|ipop-cmaes|bipop-cmaes`（默认 bayes），`--opt-rounds`（默认 30）。
@@ -844,8 +845,8 @@ OnBatchJobs: func(jobs []*strat.StratJob) {
 			signals[j.Ins.ID] = st.signal // 键为 sid；如趋势突破 +1/-1/0，或 BTC 突破时给滞涨高 Beta 币赋 +1
 		}
 	}
-	weights := engine.InverseVolWeights(jobs, signals, 14, 1.0) // 按 1/NATR(14) 归一化至总敞口 1.0x
-	engine.RebalanceBatchWeights(jobs, weights, engine.BatchRebalanceOpts{
+	weights := strat.InverseVolWeights(jobs, signals, 14, 1.0) // 按 1/NATR(14) 归一化至总敞口 1.0x
+	strat.RebalanceBatchWeights(jobs, weights, strat.BatchRebalanceOpts{
 		Tag:              "rp_cta",
 		DriftThreshold:   0.03,
 		MaxGrossExposure: 1.2,

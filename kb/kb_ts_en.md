@@ -352,7 +352,7 @@ One strategy is shared by the jobs of all its symbols. All callbacks of one job 
 - `GetDrawDownExitRate` (`func(*StratJob,*ormo.InOutOrder,maxChg float64) float64`): drawdown ratio r; `>0` is used, `0` means not set, `<0`/callback unset uses the default table
 - `OnOrderChange` (`func(*StratJob,*ormo.InOutOrder,chgType int)`): §3.7
 - `OnEvent` (`func(*StratJob, *Event)`): trading-day/session/corporate-action/contract-roll/suspension/rejection events, §3.7
-- `OnBatchJobs` (`func([]*StratJob)`): all main-timeframe jobs at the same timestamp (setting it enables main-timeframe batch mode, which holds each job's own entries/exits until the callback ran; ordered in deterministic backtests by neutral `engine.BarPriority(barMS, symbol, bt_bar_order_seed)` hash priority rather than alphabetical order)
+- `OnBatchJobs` (`func([]*StratJob)`): all main-timeframe jobs at the same timestamp (setting it enables main-timeframe batch mode, which holds each job's own entries/exits until the callback ran; ordered in deterministic backtests by neutral `strat.BarPriority(barMS, symbol, bt_bar_order_seed)` hash priority rather than alphabetical order)
 - `OnBatchInfos` (`func(tf string, jobs map[int32]*JobEnv)`): all auxiliary jobs at the same timestamp (setting it enables auxiliary batch processing); keyed by sid, `JobEnv{Job, Env, Sid, Symbol, Data}`
 - `PickTimeFrame` (`func(symbol string, tfScores []*core.TfScore) string`): choose a timeframe for a symbol (default: the first with Score≥MinTfScore)
 - `OnPostApi` (`func(*core.ApiClient, map[string]interface{}, jobs) error`): PostAPI callback
@@ -540,8 +540,8 @@ Runtime events (`evt.Kind` of `OnEvent`, never delivered during warmup): `strat.
 ### 3.9 Cross-Symbol Target-Weight Rebalancing & Inverse-Volatility Sizing (`OnBatchJobs`)
 Designed for multi-asset risk-parity trend CTA, cross-sectional selection + per-coin stop-loss hybrids, and leader-laggard (e.g. BTC breakout driving lagging high-beta altcoins) strategies running inside `Handlers{OnBatchJobs: ...}` (keep `EachMaxLong: 0, EachMaxShort: 0` when enabling same-direction scale-in orders):
 
-- The functions below live in the `github.com/banbox/banbot/strat/engine` package (`engine.`).
-- **`engine.RebalanceBatchWeights(jobs []*strat.StratJob, targetWeights map[int32]float64, opts engine.BatchRebalanceOpts) engine.BatchRebalanceResult`**:
+- The functions below live in the `github.com/banbox/banbot/strat` package (`strat.`), not in `strat/engine`.
+- **`strat.RebalanceBatchWeights(jobs []*strat.StratJob, targetWeights map[int32]float64, opts strat.BatchRebalanceOpts) strat.BatchRebalanceResult`**:
   - `targetWeights`: `sid (job.Ins.ID) -> signed target notional fraction of Wallet().Equity()` (e.g. `0.4` = 40% long notional, `-0.3` = 30% short notional, `0` or omitted = flat).
   - `BatchRebalanceOpts`:
     - `Tag string`: entry/exit signal tag (default `"rebalance"`).
@@ -551,12 +551,12 @@ Designed for multi-asset risk-parity trend CTA, cross-sectional selection + per-
     - `MinCost float64`: entries / top-ups smaller than this amount (account base currency) are skipped and counted in `SkippedDustCount`; `0` filters nothing and leaves dust to the rule set (`below_lot`/`below_min_notional` rejections).
   - **Two-pass execution order**:
     1. Pass 1 scans all `jobs`: closes flat targets (`0`), closes opposite-direction positions on reversals before queueing the full new-side target, and partially closes overweight same-direction positions (`|target| < |cur| - DriftThreshold`) with `Rate((|cur| - |target|) / |cur|)` so margin is released first.
-    2. Pass 2 sorts new entries and same-direction top-ups (`|target| > |cur| + DriftThreshold`) by cost `Wallet().Equity() * deltaWeight` **descending** (tie-broken deterministically by neutral `engine.BarPriority(barMS, symbol, seed)` then symbol) before calling `Enter`, skipping dust orders below `opts.MinCost` (`SkippedDustCount`).
+    2. Pass 2 sorts new entries and same-direction top-ups (`|target| > |cur| + DriftThreshold`) by cost `Wallet().Equity() * deltaWeight` **descending** (tie-broken deterministically by neutral `strat.BarPriority(barMS, symbol, seed)` then symbol) before calling `Enter`, skipping dust orders below `opts.MinCost` (`SkippedDustCount`).
   - Returns `BatchRebalanceResult` (`Equity`, `RawGrossExposure`, `EffectiveGrossExposure`, `ScaleFactor`, `ClosedCount`, `ReducedCount`, `ReversedCount`, `OpenedCount`, `ScaledInCount`, `SkippedDriftCount`, `SkippedDustCount`, `ErrorCount`, and chronological `Actions []BatchRebalanceAction`).
-- **`engine.InverseVolWeights(jobs []*strat.StratJob, signals map[int32]float64, atrPeriod int, targetGross float64) map[int32]float64`**:
+- **`strat.InverseVolWeights(jobs []*strat.StratJob, signals map[int32]float64, atrPeriod int, targetGross float64) map[int32]float64`**:
   - Given directional/strength `signals` keyed by sid `job.Ins.ID` (the returned weights use the same keys) (e.g. `+1`/`-1`/`0` or continuous scores), `atrPeriod` (`<=0` defaults to `14`), and `targetGross` (e.g. `0.8`).
   - Unconditionally evaluates `ta.NATR(e.High, e.Low, e.Close, atrPeriod)` across every job in `jobs` (preserving incremental RMA cache alignment even when `signal == 0`), weights active legs by `signal / NATR`, and normalizes so `Σ|w| == targetGross`.
-- **`engine.BarPriority(barMS int64, symbol string, seed uint64) uint64`**: neutral, reproducible 64-bit per-bar symbol hash priority (lower runs first).
+- **`strat.BarPriority(barMS int64, symbol string, seed uint64) uint64`**: neutral, reproducible 64-bit per-bar symbol hash priority (lower runs first).
 
 ### 3.10 Coarse-Timeframe K-Line Grid & Two-Sided Limit Strategies (`RefineTF` + Causal `OnOrderChange` Replenishment)
 Designed for K-line grid, range-reversion, and multi-rung limit ladder strategies on coarse timeframes (`1h`/`4h`/`1d`) that maintain simultaneous buy/sell limit orders and replenish counter-orders immediately upon intrabar fills:
@@ -705,6 +705,7 @@ With `OnBatchInfos` set, use `JobEnv.Data` in it to coordinate multiple symbols.
 18. `DrawDownExit` overrides the order's stop-loss trigger (§4.2); `Spec.LocalStopLoss` hides remote pre-posting while keeping local stop-loss monitoring active (§3.3); `MAMA/VPCI/DX/Fisher` differ from standard definitions; do not use legacy APIs in new code.
 19. **A `TradeStrat` is shared by every symbol of the strategy** (the factory runs once per policy unless `pair_params` is configured): closure variables of the factory body and package-level variables are shared by all symbols. Keep state that changes per symbol (previous signal, peaks, trailing stop level, counters) in a struct assigned to `s.More` in `OnStartUp` and read it with `s.More.(*T)` in the callbacks; never use closure variables or a map keyed by symbol for it.
 20. Common compile errors: the instrument is `s.Ins` (`*orm.Instrument`; there is no `s.Symbol`), the symbol name string is `s.Ins.Symbol`, and cross-symbol maps are keyed by the sid `s.Ins.ID` (`int32`); `pol.Params` is `map[string]float64`, hyperparameters are numeric only (0/1 switches), read with `pol.Def/DefInt`, there is no `DefBool/DefStr/core.PInt`; the side argument of `Orders().List/Count/...` is `strat.Side` (`strat.Long/Short/Both`); bar times are `e.TimeStart/TimeStop` and the period is `e.TFMSecs` (no `e.Time/TFSecs`); order types live in `github.com/banbox/banbot/orm/ormo` (`*ormo.InOutOrder`, `*ormo.ExitTrigger`); there is no `Qty` option (quantity `Amount`, amount `Notional`/`Cost`, risk-fractional sizing `Risk`, short = side `strat.Short`); read account equity/available balance/peak drawdown via `s.Wallet().Equity()` / `s.Wallet().Available()` / `s.Wallet().Drawdown()` (no `GetEquity`), and the base stake is `s.Strat.GetStakeAmount(s)`.
+21. Logging and imports: strategy code logs with `log.Info/Warn/Error(msg, zap.String(...)...)` from `github.com/banbox/banexg/log` and `go.uber.org/zap` (the engine's own logger and levels); never `fmt.Print`. Besides the packages in the stable import set (bandoc `strat_custom` §Stable import set) a strategy imports only its own packages; `strat/engine` and `biz` are engine internals.
 
 ## 8. Hyperparameters and Optimization
 Declare hyperparameters with `pol.Def/DefInt` (distributions see §1.5; `DefInt` rounds automatically). Enforce cross-parameter constraints (such as `fast < slow`, `maFast < maMid && maMid < maSlow`, `callbackMin <= callbackMax`) inside the factory with `pol.Require(cond, "require ...")` / `pol.Requiref(...)` so invalid sampled combinations exit cleanly with `[BadConfig]` rather than consuming crash retries. `banbot optimize --config x.yml` (there is also `bt-opt` rolling backtest); `--sampler tpe|bayes|random|cmaes|ipop-cmaes|bipop-cmaes` (default bayes), `--opt-rounds` (default 30).
@@ -844,8 +845,8 @@ OnBatchJobs: func(jobs []*strat.StratJob) {
 			signals[j.Ins.ID] = st.signal // keyed by sid; e.g. +1/-1/0 trend breakout, or +1 on lagging beta alts after BTC breakout
 		}
 	}
-	weights := engine.InverseVolWeights(jobs, signals, 14, 1.0) // 1/NATR(14) normalized to 1.0x gross exposure
-	engine.RebalanceBatchWeights(jobs, weights, engine.BatchRebalanceOpts{
+	weights := strat.InverseVolWeights(jobs, signals, 14, 1.0) // 1/NATR(14) normalized to 1.0x gross exposure
+	strat.RebalanceBatchWeights(jobs, weights, strat.BatchRebalanceOpts{
 		Tag:              "rp_cta",
 		DriftThreshold:   0.03,
 		MaxGrossExposure: 1.2,

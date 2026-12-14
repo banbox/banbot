@@ -66,6 +66,8 @@ strat 包提供了交易策略相关的功能定义和实现。
 - `strat.Bars(s) *BarHistory`、`strat.Local(s, key, mk func() any) any`：供 `strat/kit` 等 SDK 扩展包保存每任务的K线记录与状态，策略代码通常不需要。
 - 引擎侧方法（`ProcessRuntimeOrders`、`ExecutionSnapshot`、`PendingEntryCount`、`SetData`、`InitBar`、`BeginOrderProcessing`、`OrderCounts`、`SubmitEnter/SubmitExit` 等）不在 `StratJob` 上，由 biz/runtime 通过 `engine.Of(job)`（`github.com/banbox/banbot/strat/engine`，其 `Eng()` 返回逐 bar 内核；内核由 internal 令牌守卫，其它模块不可达）调用，策略不应使用。`StratJob` 的导出方法仅有 `Data, Enter, Exit, Facts, Feeds, IsBacktest, IsLive, IsRealLive, IsWarmUp, NowMS, Orders, Position, Wallet`。
 
+策略代码只导入稳定 import 集合（[自定义策略](../guide/strat_custom.md#sdk_imports)）；`strat/engine` 是引擎，不是作者接口。日志用 `github.com/banbox/banexg/log` 与 `go.uber.org/zap`：`log.Info/Warn/Error(msg, zap.String(...)…)`。
+
 日内方法的锚点为UTC当日分钟数，状态按任务独立、无未来函数：区间在`Ready`/`Completed`之前`High/Low`等为0；`Applicable=false`表示周期不适用（1d及以上、与区间未对齐，或周期粗于区间且未开启`AllowSingleBarFallback`）。
 
 ### 通用事实：Rules / Exposure / Event {#facts}
@@ -366,6 +368,8 @@ OnShutDown    func(s *StratJob)
 `engine.UpdatePairs(s *TradeStrat, req PairUpdateReq) (*PairUpdateResult, *errs.Error)` 在运行中增删品种。`PairUpdateReq{Strat, StrategyState, Core, Exchange, Add, Remove, CloseOnRemove, ForceAdd, Reason}`；`Add`/`Remove` 为品种代码（在该策略的每个市场中查找）或 `label@symbol`（指定市场）；`Strat`为空时取接收者，不等于接收者则返回错误。`PairUpdateResult{Added, Removed, Skipped, ExitOrders, Warnings}`。仅回测可用：实盘与 dry_run 的 execution 路径中品种在启动时固定，调用返回 `pair updates are not available in this runtime…` 错误。
 
 ### 批量调仓
+在 `strat` 包中，属于稳定 import 集合。
+
 `RebalanceBatchWeights(jobs []*StratJob, targetWeights map[int32]float64, opts BatchRebalanceOpts) BatchRebalanceResult` 在 `OnBatchJobs` 中把各任务的持仓调整到目标权重（键为 sid，值为占 `Wallet().Equity()` 的带符号名义比例：正为多、负为空、0 或缺省为平仓）：先平仓/减仓释放保证金，再按金额从大到小开仓/加仓。`BatchRebalanceOpts{Tag, DriftThreshold, MaxGrossExposure, StopLossRate, TakeProfitRate, CallbackPct, Leverage, MinCost}`，`MinCost` 为账户基础货币金额。`InverseVolWeights(jobs []*StratJob, signals map[int32]float64, atrPeriod int, targetGross float64) map[int32]float64` 按 `1/NATR` 把方向信号换算为 `Σ|w| == targetGross` 的权重。
 
 ### 参数校验

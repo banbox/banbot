@@ -66,6 +66,8 @@ Public methods (see the [strategy guide](../guide/strat_custom.md) for usage of 
 - `strat.Bars(s) *BarHistory`, `strat.Local(s, key, mk func() any) any`: per-job bar record and state for SDK extension packages such as `strat/kit`; strategy code rarely needs them.
 - Engine-side methods (`ProcessRuntimeOrders`, `ExecutionSnapshot`, `PendingEntryCount`, `SetData`, `InitBar`, `BeginOrderProcessing`, `OrderCounts`, `SubmitEnter/SubmitExit`, ...) are not on `StratJob`; biz and runtime call them through `engine.Of(job)` (`github.com/banbox/banbot/strat/engine`, whose `Eng()` returns the per-bar kernel; the kernel is gated by an internal token and not reachable from other modules), and strategies must not use them. The exported methods of `StratJob` are exactly `Data, Enter, Exit, Facts, Feeds, IsBacktest, IsLive, IsRealLive, IsWarmUp, NowMS, Orders, Position, Wallet`.
 
+Strategy code imports only the stable import set ([Custom strategy](../guide/strat_custom.md#sdk_imports)); `strat/engine` is the engine, not an author interface. Logging uses `log.Info/Warn/Error(msg, zap.String(...)...)` from `github.com/banbox/banexg/log` and `go.uber.org/zap`.
+
 Intraday methods take anchors as UTC minutes of the day; state is kept per job and has no lookahead: range values such as `High/Low` are 0 before `Ready`/`Completed`, and `Applicable=false` means the timeframe does not fit (1d or coarser, not aligned to the range, or coarser than the range without `AllowSingleBarFallback`).
 
 ### Generic facts: Rules / Exposure / Event {#facts}
@@ -366,6 +368,8 @@ Open/close requests made in `OnBatchJobs` are submitted automatically by the fra
 `engine.UpdatePairs(s *TradeStrat, req PairUpdateReq) (*PairUpdateResult, *errs.Error)` adds or removes symbols at runtime. `PairUpdateReq{Strat, StrategyState, Core, Exchange, Add, Remove, CloseOnRemove, ForceAdd, Reason}`; `Add`/`Remove` hold symbols (read in every market of the policy) or `label@symbol` (one market); an empty `Strat` defaults to the receiver, and a different one returns an error. `PairUpdateResult{Added, Removed, Skipped, ExitOrders, Warnings}`. Backtest only: on the execution path (live and dry_run) pairs are fixed at startup and the call returns a `pair updates are not available in this runtime…` error.
 
 ### Batch rebalancing
+Package `strat`; both functions are in the stable import set.
+
 `RebalanceBatchWeights(jobs []*StratJob, targetWeights map[int32]float64, opts BatchRebalanceOpts) BatchRebalanceResult` moves the positions of the jobs toward target weights inside `OnBatchJobs` (keyed by sid; the value is the signed notional fraction of `Wallet().Equity()`: positive long, negative short, 0 or absent flat): it first closes/reduces to free margin, then opens/scales in from the largest amount down. `BatchRebalanceOpts{Tag, DriftThreshold, MaxGrossExposure, StopLossRate, TakeProfitRate, CallbackPct, Leverage, MinCost}`; `MinCost` is an amount in the account base currency. `InverseVolWeights(jobs []*StratJob, signals map[int32]float64, atrPeriod int, targetGross float64) map[int32]float64` converts directional signals by `1/NATR` into weights with `Σ|w| == targetGross`.
 
 ### Parameter validation

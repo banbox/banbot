@@ -19,7 +19,7 @@ const (
 	// manual site, no review note). Those are fixture defects (files that never compiled against any SDK) or
 	// missing rules; the number only goes down.
 	corpusSilentCeiling = 16
-	corpusCompileFloor  = 29
+	corpusCompileFloor  = 36
 )
 
 type corpusFile struct {
