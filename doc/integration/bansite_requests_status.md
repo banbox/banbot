@@ -26,3 +26,14 @@
 | 18 | P1 | 已有 | `banbot tool factor-analysis RUN_DIR --json`（`research.Analysis`，`schema_version` 1，逐策略/因子列/标签的 IC、RankIC、IR、五分位均值、逐决策序列与最高分位换手；复用同一 `Accumulator`，不另起引擎）；`events.jsonl` 的 `evaluation` 事件带 `StrategyID`；golden `cli/tool/testdata/factor_analysis.golden.json` | bandoc `cli_json.md`、`factor.md`、doc/project/07、08 |
 | 19 | P0 | 已有（W13-SDK + W14-UPGRADE + W18-MIGRATE：第 4 步包搬迁与已移除全局量） | `strat_api_migration.md` 按 `| Old | New |` 两列从 v0.9.6 串联到当前；`manual:` 行写明原因，`info:` 行为纯行为说明；`TestEveryTableRowHasARule` 保证每条机械行都有迁移器规则，`TestGuideLanguagesAgree` 保证中英表逐行一致 | bandoc `strat_api_migration.md`、`upgrade_guide.md` |
 | 20 | P1 | 已有 | 能力矩阵（订单类型、做空、T+N、手数、涨跌停、时段、费用、保证金、资金费/换月、公司行为；纸面与回测逐格核对）。结论：受管模拟盘只支持唯一的、写明 `type` 且带下单场所的市场；A 股、港股只能经 `dry_run` 账户且依赖场所下单能力（端到端未核实）；纸面成交与回测共用时段/涨跌停/停牌守卫（`paperMarketSink` 与 Hub `settle-market` 路由），永续资金费取场所真实费率（`funding_policy: venue-rate`，缺省）或显式 `explicit-zero`；期货涨跌停带与维持保证金规则与回测一致 | bandoc `paper_matrix.md`、doc/project/06「纸面交易与回测能力矩阵」 |
+
+## 对 bansite 实测反馈的答复（探测报告 `probe/8714231a.md`）
+
+- `tool config-upgrade`：与 bansite 自研转换器在 21 份配置上一致，无需改动。配置中的 `${VAR}` 在升级输出里原样保留。
+- `tool migrate-strategy`：
+  - 不可读、不可解析或不可写的文件逐个记入报告的 `failed` 列表并跳过，其余文件继续，命令最终以退出码 1 结束；`--json` 的数组为 `[]`（不再是 `null`）。
+  - 77 个样本已作为回归语料（`strat/migrate/testdata/corpus`），迁移后可编译数 22 → 36，并作为只升不降的下限（`corpusCompileFloor`）。其余 41 个中 16 个是样本自身缺陷（缺 import、重复声明、缺 return、`repo01.go` 不可解析），25 个含需人工处理的位置，`--json` 逐处给出 file:line、规则与原因。
+  - 新增机械规则：`s.Symbol` → `s.Ins`；`len(s.Entrys)`/`len(s.Exits)` → `s.Orders().PendingEntries()`/`PendingExits()`（SDK 新增的只读计数）；`btime` 会话/日历函数 → `calendar.X`；`DataSub{ExSymbol:}` → `Ins:`；已解散 `utils` 包的 125 个符号；`Short: expr` 提前为 `side` 变量；顶层 `WsSubs` 入 `Spec` 等。
+  - 仍需人工：`s.MaxOpenLong/Short` 的运行期读写、`orm.GetExSymbolCur`、`s.OpenOrder` 的 `Infos: 变量`、`core.MinStakeAmount`、`exg.*`、`OnWs*` 处理器、对 `s.Entrys` 的遍历或切片。指引见迁移表“Step 4”。
+- 包路径变化（目录重组后）：`colls fsx textx sysx cliui banio sched stats` → `pkg/<name>`；`calendar rule pricing` → `market/<name>`；`rpc` → `notify/channel`；`runtimeplan` → `runtime/plan`；`tools` → `cli/tool/offline`；`derive` → `orm/derive`；`control audit` → `biz/<name>`；`preflight` → `entry/preflight`。迁移器的目标路径已按新路径。
+- `bt-opt` 没有 `--out`（旧版同样未绑定）：结果写入 `<datadir>/backtest/bt_opt_<hash>/`，启动日志打印该路径；用 `--datadir` 控制位置。
