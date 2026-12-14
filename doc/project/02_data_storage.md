@@ -773,7 +773,7 @@ K 线只存原始价；复权全部由因子线在读取后计算。
 - `db_type`：`questdb` 或 `timescale`（别名 `timescaledb` / `postgres` / `postgresql` / `postgresql+timescale`）。未设置时按端口识别：8812 为 QuestDB，5432 为 PostgreSQL，其他端口探测。建议显式配置。
 - `url`：连接串，例如 `postgresql://banbot:...@127.0.0.1:5432/banbot?sslmode=disable`。
 - `max_pool_size`：默认 `max(40, NumCPU*4)`（`orm/storage/base.go`）。
-- `auto_create`：初始化/升级 banbot schema（不创建 PG 服务、账号或数据库）。缺失即创建与增量步骤自动执行。
+- `auto_create`：初始化/升级 banbot schema（不创建 PG 服务、账号或数据库）。缺失即创建与增量步骤自动执行。关闭时 `EnsureSchema` 不建任何东西，但库里既无 `schema_migrations` 也无 `instrument` 表（完全没有 banbot schema）时返回 `orm.ErrMigrationRequired`（致命码 `db_migration_required`，提示 `tool db-migrate --apply` 或开启 `auto_create`），而不是首次读表时的 `db_schema`；该检查只读（`requireSchemaPresent`，两种后端共用 `tableProbe`）。
 - `migrate`（默认 false）：允许破坏性升级步骤（删除行、`DROP TABLE`、`TRUNCATE`、重命名数据）。`EnsureSchema` 先 `PlanMigrations`：待执行步骤中 `requires_migrate`（破坏性且触及行数，或行数未知）非空而 `migrate` 为 false 时，在执行任何语句之前返回 `orm.ErrMigrationRequired`；目标表不存在或为空的步骤（全新库）不拦截。测试夹具（`ormtest.RealDBConfig`、`testutil` 配置等）显式开启。CLI：`banbot tool db-migrate [--plan|--apply] --json`（`cli/tool/db_migrate.go`，输出 `schema_version` 1，golden 见 `cli/tool/testdata/db_migrate.golden.json`）；`--plan` 以只读存储打开且不自动拉起 QuestDB。
 - `sid_registry_url`、`qdb_mem_pct`、`qdb_max_mem_mb`、`retention`。
 

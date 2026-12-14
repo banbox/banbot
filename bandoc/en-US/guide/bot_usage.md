@@ -65,6 +65,7 @@ Developer MCP flags:
 | `--mcp-port` | `8001` | MCP port. If only the default port is busy Web warns and still starts; a conflict with an explicit `--mcp` or `--mcp-port` fails startup |
 | `--mcp-write` | on | Let loopback MCP clients edit strategy source and trigger builds; `--mcp-write=false` keeps read/run only. Forwarded or non-loopback HTTP requests are always read-only and need Basic Auth |
 | `--factor-research` | off | Enable archive research jobs in the developer Web UI; requires `--password` |
+| `--env-expand` | off | Let `${VAR}` in configuration submitted through Web requests (inline editor files, drafts, optimization requests) read the server process environment; when off such a reference is `env_expand_disabled`. The server's own `--config` and data-directory files always expand |
 
 The stdio command `bot mcp` still defaults `--mcp-write` to off. See the [MCP guide](../advanced/mcp.md) for client setup.
 

@@ -192,7 +192,9 @@ func TestValidateConfigMissingEnvVarIsATypedError(t *testing.T) {
 // "config" must not ask for one, while the backtest purpose still does. A range that is present is checked.
 func TestValidateConfigForConfigNeedsNoTimeRange(t *testing.T) {
 	noRange := secretHeader + strings.Replace(strings.Replace(goodBody, "time_start: \"20240101\"\n", "", 1), "time_end: \"20240201\"\n", "", 1)
-	load := func() *config.LoadOptions { return &config.LoadOptions{ConfigData: noRange, NoDefault: true, Env: config.EnvExpandAll()} }
+	load := func() *config.LoadOptions {
+		return &config.LoadOptions{ConfigData: noRange, NoDefault: true, Env: config.EnvExpandAll()}
+	}
 	if res := ValidateConfigFor(load(), ValidateForBacktest, true); res.OK || res.Problems[0].Code != config.CodeTimeRangeRequired {
 		t.Fatalf("backtest purpose: %+v", res)
 	}

@@ -14,6 +14,7 @@ const envLeak = "Zq9-leak-Xv7" // a value read from the environment that no mess
 // envShapes are configurations whose ${LEAK} lands in a field of a different validation rule: enum, type,
 // range, time, key, policy and credential shapes.
 var envShapes = map[string]string{
+	"enum env":                 "env: ${LEAK}\n",
 	"enum margin_mode":         "margin_mode: ${LEAK}\n",
 	"enum base_currency":       "base_currency: ${LEAK}\n",
 	"type int":                 "leverage: ${LEAK}\n",
