@@ -47,7 +47,7 @@ func TestFactorLiveUnsupportedBindingFailsClosedBeforeRuntimeIO(t *testing.T) {
 	err = validateFactorLiveConfig(runner.Config{
 		InputConfig: runner.InputConfig{
 			Chunks: []finput.Chunk{{Path: "archive.gob"}},
-			Files:  fsroot.Unconfined(),
+			Files:  fsroot.UnconfinedGrant(),
 		},
 	})
 	if err == nil || !strings.Contains(err.Error(), "refuses archive") {

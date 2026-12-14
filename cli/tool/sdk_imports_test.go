@@ -41,7 +41,12 @@ func TestSDKImportsJSONGolden(t *testing.T) {
 		}
 	}
 	for path, mode := range map[string]string{
-		"github.com/banbox/banbot/strat":           sdkset.ModePackage,
+		"github.com/banbox/banbot/strat":           sdkset.ModeSymbols,
+		"github.com/banbox/banbot/strat/kit":       sdkset.ModePackage,
+		"github.com/banbox/banexg":                 sdkset.ModeSymbols,
+		"github.com/banbox/banexg/errs":            sdkset.ModeSymbols,
+		"github.com/banbox/banexg/log":             sdkset.ModeSymbols,
+		"go.uber.org/zap":                          sdkset.ModeSymbols,
 		"github.com/banbox/banbot/factor/research": sdkset.ModeSymbols,
 		"github.com/banbox/banbot/core":            sdkset.ModeSymbols,
 		"github.com/banbox/banbot/market/calendar": sdkset.ModeSymbols,
@@ -60,7 +65,10 @@ func TestSDKImportsJSONGolden(t *testing.T) {
 			switch p.ImportPath + "." + name {
 			case "github.com/banbox/banbot/factor/runner.NewLive", "github.com/banbox/banbot/factor/runner.NewPaperSink",
 				"github.com/banbox/banbot/factor/runner.NewHubAccountSink", "github.com/banbox/banbot/orm/catalog.Catalog",
-				"github.com/banbox/banbot/orm/ormo.Queries", "github.com/banbox/banbot/orm/fin.Store":
+				"github.com/banbox/banbot/orm/ormo.Queries", "github.com/banbox/banbot/orm/fin.Store",
+				"github.com/banbox/banbot/strat.Kernel", "github.com/banbox/banbot/strat.NewJob", "github.com/banbox/banbot/strat.UnregisterStrategy",
+				"github.com/banbox/banbot/strat.RegisterStrategyResolver", "github.com/banbox/banexg.Venue", "github.com/banbox/banexg.NewHttpClient",
+				"github.com/banbox/banexg/log.Setup", "github.com/banbox/banexg/errs.PrintErr", "go.uber.org/zap.ReplaceGlobals":
 				t.Errorf("%s is engine-side and must not be exported", p.ImportPath+"."+name)
 			}
 		}

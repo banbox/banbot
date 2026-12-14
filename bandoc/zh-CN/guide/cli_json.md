@@ -113,7 +113,7 @@
   {"import_path":"github.com/banbox/banta","mode":"module"}]}}
 ```
 
-`mode` 为 `package`（整个导出面，列在 `symbols`）、`symbols`（只有 `names` 及所列类型的方法；数据模型包 `orm`、`orm/ormo`、`orm/fin`、`orm/catalog` 同属此类）或 `module`（由 `go.mod` 固定的其他模块）。`kind` 为 `func`、`type`、`const`、`var` 或 `method`（`Type.Method`）。包按 `import_path` 排序，符号按 kind 和名称排序。不带 `--json` 时每个包打印一行。
+`mode` 为 `package`（整个导出面，列在 `symbols`）、`symbols`（只有 `names` 及所列类型的方法；数据模型包 `orm`、`orm/ormo`、`orm/fin`、`orm/catalog`，以及按符号限定的 `strat`（整包去掉引擎侧导出）、`banexg`、`banexg/errs`、`banexg/log`、`go.uber.org/zap` 同属此类，其他模块的包 `import_path` 为完整路径）或 `module`（由 `go.mod` 固定的其他模块）。`kind` 为 `func`、`type`、`const`、`var` 或 `method`（`Type.Method`）。包按 `import_path` 排序，符号按 kind 和名称排序。不带 `--json` 时每个包打印一行。
 
 ## `bot tool db-migrate --json`
 

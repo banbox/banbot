@@ -62,7 +62,7 @@ type InputConfig struct {
 	// Files is the data directory root the file paths of the run (Chunks and OutputConfig.ArtifactPath) are
 	// confined to. Only the host sets it (the type is internal to the engine); a configuration that names a path
 	// without one is rejected by Run, RunMany and WriteRunArtifact.
-	Files                    *fsroot.Root                                        `json:"-" mapstructure:"-"`
+	Files                    fsroot.Grant                                        `json:"-" mapstructure:"-"`
 	HistoricalInput          finput.HistoricalInputFactory                       `json:"-"`
 	ObserveBatch             func(context.Context, finput.HistoricalBatch) error `json:"-"`
 	Snapshot                 fcore.SnapshotSpec

@@ -127,7 +127,7 @@ func TestRunManySharesActualComputationAndIsolatesConsumers(t *testing.T) {
 
 func TestCanceledRunArtifactPreservesFailure(t *testing.T) {
 	c := Config{
-		InputConfig: InputConfig{Files: fsroot.Unconfined()},
+		InputConfig: InputConfig{Files: fsroot.UnconfinedGrant()},
 		OutputConfig: OutputConfig{
 			ArtifactPath: filepath.Join(t.TempDir(), "run.json"),
 		},
@@ -421,7 +421,7 @@ func TestEventsDefaultMemoryMatchesExplicitLedger(t *testing.T) {
 	}
 	c.Execution.StorePath = ""
 	c.Execution.SenderLeaseDir = ""
-	c.ArtifactPath, c.Files = filepath.Join(t.TempDir(), "run.json"), fsroot.Unconfined()
+	c.ArtifactPath, c.Files = filepath.Join(t.TempDir(), "run.json"), fsroot.UnconfinedGrant()
 	memory, err := Run(context.Background(), c, nil, nil)
 	if err != nil {
 		t.Fatal(err)

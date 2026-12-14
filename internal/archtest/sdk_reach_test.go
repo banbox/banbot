@@ -6,6 +6,7 @@ import (
 	"go/types"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -49,6 +50,17 @@ var reachDeny = []reachRule{
 	{pkg: "github.com/banbox/banexg", typ: "Account", why: "exchange account state with credentials"},
 	{pkg: "github.com/banbox/banexg", typ: "Credential", why: "API credentials"},
 	{pkg: "github.com/banbox/banexg", typ: "Token", why: "venue access token"},
+	// exchange constructors and adapters, and the network clients a strategy could use to reach one
+	{pkg: "github.com/banbox/banexg/bex", why: "exchange constructors (bex.New builds a client with credentials)"},
+	{pkg: "github.com/banbox/banexg/exchanges/...", why: "exchange adapters"},
+	{pkg: "github.com/banbox/banexg/onchain/...", why: "on-chain venue adapters"},
+	{pkg: "github.com/banbox/banexg/utils", typ: "HttpClient", why: "HTTP client"},
+	{pkg: "net/http", why: "HTTP clients, transports and servers", except: []string{"Header", "Cookie"}},
+	{pkg: "net", why: "network connections and listeners", except: []string{"IP", "IPNet", "HardwareAddr"}},
+	{pkg: "github.com/gorilla/websocket", why: "websocket connections"},
+	{pkg: "os/exec", why: "process execution"},
+	{pkg: "plugin", why: "dynamic code loading"},
+	{pkg: "syscall", why: "raw system calls"},
 	// configuration with secrets: only the policy types a strategy reads stay allowed
 	{pkg: "config", except: []string{"RunPolicyConfig", "UniverseConfig", "FutureUniverseConfig", "CommonPairFilter", "StratPerfConfig", "TimeTuple", "BadParamError", "ParamRange"},
 		why: "the full config carries database URLs, API keys and secrets"},
@@ -100,7 +112,11 @@ func (r reachRule) matches(module string, obj *types.TypeName) bool {
 		return false
 	}
 	path := strings.TrimPrefix(obj.Pkg().Path(), module+"/")
-	if path != r.pkg {
+	if prefix, ok := strings.CutSuffix(r.pkg, "/..."); ok {
+		if path != prefix && !strings.HasPrefix(path, prefix+"/") {
+			return false
+		}
+	} else if path != r.pkg {
 		return false
 	}
 	if r.typ != "" {
@@ -311,17 +327,31 @@ func (w *reachWalker) roots(pkgs []*packages.Package, sdk map[string][]string) {
 					continue
 				}
 				w.methods(named, label)
+				if rel == p.PkgPath {
+					// a narrowed type of another module: its values come from the engine, so what its fields hold counts
+					w.value(named, label)
+				}
 			}
 		}
 	}
 }
 
-func reachRoots(t *testing.T) *reachWalker {
+func reachRoots(t *testing.T) *reachWalker { return reachRootsWith(t, nil) }
+
+// reachRootsWith adds names to the external packages of the stable set (to prove the guard rejects them).
+func reachRootsWith(t *testing.T, extra map[string][]string) *reachWalker {
 	t.Helper()
 	sdk := sdkset.Packages()
 	var patterns []string
 	for rel := range sdk {
 		patterns = append(patterns, sdkset.Module+"/"+rel)
+	}
+	for rel := range sdkset.EngineOnly() {
+		sdk[rel] = sdkset.SurfaceNames(rel) // the stable names of a package minus its engine-only symbols
+	}
+	for path, names := range sdkset.ExternalSymbols() {
+		sdk[path] = append(slices.Clone(names), extra[path]...)
+		patterns = append(patterns, path)
 	}
 	pkgs, err := packages.Load(&packages.Config{Mode: packages.NeedName | packages.NeedTypes | packages.NeedImports | packages.NeedDeps,
 		Dir: filepath.Join("..", "..")}, patterns...)
@@ -409,6 +439,13 @@ func TestSDKStableSurfaceDoesNotTouchDeniedPackages(t *testing.T) {
 	var patterns []string
 	for rel := range sdk {
 		patterns = append(patterns, sdkset.Module+"/"+rel)
+	}
+	for rel := range sdkset.EngineOnly() {
+		sdk[rel] = sdkset.SurfaceNames(rel)
+	}
+	for path, names := range sdkset.ExternalSymbols() {
+		sdk[path] = names
+		patterns = append(patterns, path)
 	}
 	pkgs, err := packages.Load(&packages.Config{Mode: packages.NeedName | packages.NeedTypes | packages.NeedSyntax |
 		packages.NeedTypesInfo | packages.NeedImports, Dir: filepath.Join("..", "..")}, patterns...)
@@ -540,6 +577,22 @@ func TestReachWalkerFindsEveryShape(t *testing.T) {
 	for _, k := range got {
 		if strings.Contains(k, "Hidden") || strings.Contains(k, "NewKernel") || strings.Contains(k, "Kernel.Conn") || strings.Contains(k, "Safe") {
 			t.Errorf("the walker reported a clean shape: %q", k)
+		}
+	}
+}
+
+// Names that would hand strategy code an exchange client or a network client are findings: the guard really
+// reaches through the narrowed banexg list.
+func TestReachGuardRejectsExchangeSymbolsOfBanexg(t *testing.T) {
+	w := reachRootsWith(t, map[string][]string{"github.com/banbox/banexg": {"Venue", "Exchange", "NewHttpClient", "Account"}})
+	var got []string
+	for k := range w.findings {
+		got = append(got, k)
+	}
+	joined := strings.Join(got, "\n")
+	for _, want := range []string{"banexg.Venue", "banexg.Exchange", "net/http.Client"} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("no finding mentions %s; findings:\n%s", want, joined)
 		}
 	}
 }

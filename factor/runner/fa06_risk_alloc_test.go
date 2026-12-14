@@ -117,7 +117,7 @@ func buildOrthogonalArchive(t *testing.T, prices [][]float64) Config {
 		},
 		InputConfig: InputConfig{
 			Chunks: []finput.Chunk{{Path: path, From: hour, To: end}},
-			Files:  fsroot.Unconfined(),
+			Files:  fsroot.UnconfinedGrant(),
 			Snapshot: fcore.SnapshotSpec{
 				Universe:          fcore.Universe{Version: "u-fa06", Investable: sids, Reference: sids, Tradable: sids, Evaluation: sids, Tracked: sids, Static: true},
 				SIDMap:            symbols,

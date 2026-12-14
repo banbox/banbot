@@ -92,7 +92,7 @@ func ArchiveConfig(t testing.TB, perturb bool) Config {
 		},
 		InputConfig: InputConfig{
 			Chunks:        []finput.Chunk{{Path: path, From: hour, To: 28*hour + 2}},
-			Files:         fsroot.Unconfined(),
+			Files:         fsroot.UnconfinedGrant(),
 			Snapshot:      fcore.SnapshotSpec{Universe: fcore.Universe{Version: "u", Investable: sids, Reference: sids, Tradable: sids, Evaluation: sids, Tracked: sids, Static: true}, SIDMap: symbols, Schemas: map[string]string{"kline": "s1", "tick": "s1", "funding": "s1"}, SourceVersions: map[string]string{"kline": "v1", "tick": "v1", "funding": "v1"}, VisibilityPolicy: "available-at", AdjustmentVersion: "raw"},
 			Prices:        PriceStream{Source: "tick", TimeFrame: "event", Field: "price"},
 			FundingSource: "funding",
