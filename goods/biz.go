@@ -53,7 +53,7 @@ func RefreshPairList(deps *FilterContext, timeMS int64) ([]*orm.Instrument, *err
 	// Names configured by policies (`run_policy[].pairs`) stay eligible for order admission.
 	var labels []string
 	additional := make([]int32, 0)
-	for _, policy := range cfg.TimeSeriesPolicies() {
+	for _, policy := range cfg.Policies {
 		if policy == nil || len(policy.Pairs) == 0 {
 			continue
 		}

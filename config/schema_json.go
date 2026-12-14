@@ -157,6 +157,10 @@ func (b *schemaBuilder) advancedSchema(path string, rule advRule) *jsonschema.Sc
 				prop := &jsonschema.Schema{Type: "object"}
 				prop.AdditionalProperties = b.advancedSchema(childPath+".<name>", advRule{Kind: advMap})
 				res.Properties[name] = prop
+			case name == "instruments" && (section.Name == "execution" || section.Name == "account"):
+				prop := &jsonschema.Schema{Type: "object", PropertyNames: &jsonschema.Schema{Pattern: "^[1-9][0-9]*$"}}
+				prop.AdditionalProperties = b.advancedSchema(childPath+".<sid>", advRule{Kind: advMap})
+				res.Properties[name] = prop
 			case name == "chunks" || name == "labels":
 				res.Properties[name] = &jsonschema.Schema{Type: "array", Items: b.advancedSchema(childPath+"[0]", advRule{Kind: advMap})}
 			default:

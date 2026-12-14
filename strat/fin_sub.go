@@ -15,8 +15,8 @@ import (
 // FinPeriodAnnual and FinPeriodQuarter the others. fields are the figures the strategy reads: standard
 // dictionary names or any field the source publishes; none = the statement's standard fields.
 //
-// The returned subscription targets the job's own instrument; set Ins (or use StratJob.RefFinSub) to read
-// another one. The view is read with StratJob.Fin (typed, allocation-free) or StratJob.Data (the same report
+// The returned subscription targets the job's own instrument; set Ins (or use StratJob.Feeds().RefFin) to read
+// another one. The view is read with StratJob.Feeds().Fin (typed, allocation-free) or StratJob.Data (the same report
 // as a DataFields: the figures plus period_end, period, currency and pub_ms). It needs no data source and no
 // warm-up: at any event the view holds the report that was public at the end time of that event.
 //

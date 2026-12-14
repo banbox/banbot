@@ -15,8 +15,8 @@ import (
 // Plan, ComputationGroup, PortfolioBuilder, HistoricalInput, ObserveBatch and
 // the internal replay timeline are borrowed handles, retained by identity.
 // Decimal fields are immutable values. No borrowed resource is read or closed.
-// JSON validation preserves the former runtime boundary's rejection of NaN/Inf
-// without decoding values or losing fields excluded from serialization.
+// JSON validation rejects NaN/Inf without decoding values or losing fields excluded from
+// serialization.
 func CloneConfig(c Config) (Config, error) {
 	if _, err := json.Marshal(c); err != nil {
 		return Config{}, err

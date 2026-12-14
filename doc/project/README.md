@@ -9,7 +9,7 @@ banbot 是一个 Go 编写的量化交易系统，覆盖：策略配置、品种
 
 - **多市场**：一个 Runtime 持有一组配置的市场（`markets.<label>`：加密、美股/港股/A 股、期货、外汇、债券、期权等），每个市场声明行情场所、下单场所（可无，只研究与回测）和规则 profile。品种由证券主表中的 `Instrument`（sid）标识，没有“当前交易所”。交易日历（[09](09_calendar.md)）、市场规则（[10](10_rule.md)）、定价函数（[11](11_pricing.md)）是与交易所无关的纯包，场所事实经 banexg 翻译后注入。
 
-- **策略引擎**由 `run_policy.engine` 选择，是 `entry.Engine` 注册表中的名字（内置两个；新增引擎要 `entry.RegisterEngine`，并让配置校验接受新的引擎名：`config` 目前只接受 `time_series` 与 `factor`，见 [08](08_entry_opt_web_rpc.md)「策略引擎」）：
+- **策略引擎**由 `run_policy.engine` 选择，是 `entry.Engine` 注册表中的名字（内置两个；新增引擎只需 `entry.RegisterEngine`（它同时让 `config` 认得该引擎名），见 [08](08_entry_opt_web_rpc.md)「策略引擎」）：
   - `time_series`：时序策略，每个「策略 × 周期 × 品种」一个 `StratJob`，由 `trader.Trader` 分发 K 线/数据并产生进出场请求。
   - `factor`：截面因子 / 多因子组合策略，含统计套利（配对），用 DAG 计算因子，由组合策略（portfolio policy）生成目标持仓。
   - 多个引擎可混合（`entry.Composite`），共用一个 `account.SharedAccount` 与事件时钟，按归属与预算净额执行。
@@ -124,7 +124,7 @@ banbot 是一个 Go 编写的量化交易系统，覆盖：策略配置、品种
 | 想做的事 | 先看 |
 |----------|------|
 | 新增时序策略/回调 | [04](04_strategy_runtime.md)「扩展与修改指南」，知识库 `kb/kb_ts_cn.md` |
-| 新增策略引擎（统计套利、期权等） | [08](08_entry_opt_web_rpc.md)「策略引擎」：实现 `entry.Engine`（+`LiveEngine`）并 `RegisterEngine`；同时在 `config` 的引擎名校验（`config/raw.go`、`config/policy.go`）中加入新名字 |
+| 新增策略引擎（统计套利、期权等） | [08](08_entry_opt_web_rpc.md)「策略引擎」：实现 `entry.Engine`（+`LiveEngine`）并 `RegisterEngine`（同时登记配置可用的引擎名） |
 | 新增因子/算子/表达式函数 | [07](07_factor_engine.md)，`doc/factor_expression_guide.md`、`doc/factor_indicators.md` |
 | 新增/复用扩展点注册表（`internal/registry`：`Register` 重复报错、`MustRegister` 用于 init、`Unregister`/`Update`/`GetOrCreate`、`Freeze`） | [01](01_foundation.md)，各模块文档的扩展点表；现有注册表：算子/组合阶段（07）、definition/组合 builder/配对腿（07）、采样器/选择器/交易对选择器/因子函数（08）、渠道/命令组/实盘绑定（08）、过滤器/producer（03）、策略工厂与解析器（04）、数据源工厂（02） |
 | 新增 definition / 参数 schema / 试验记录（`internal/defs`、`internal/trial`） | [07](07_factor_engine.md)「新增 definition / 参数声明」、[08](08_entry_opt_web_rpc.md)（`trials.jsonl` 同形试验记录） |

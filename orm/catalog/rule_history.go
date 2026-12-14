@@ -88,6 +88,20 @@ type ruleHistory struct {
 	byID   map[int32]*ruleTimeline
 }
 
+// recompiled returns the history with the same stored versions and none of their compiled rule sets (they depend on
+// the resolver and profile function the catalog had when they were compiled).
+func (h *ruleHistory) recompiled() *ruleHistory {
+	out := &ruleHistory{policy: h.policy, byID: make(map[int32]*ruleTimeline, len(h.byID))}
+	for sid, tl := range h.byID {
+		nt := &ruleTimeline{vers: make([]*ruleVersion, len(tl.vers))}
+		for i, v := range tl.vers {
+			nt.vers[i] = &ruleVersion{fromMS: v.fromMS, ins: v.ins, before: v.before}
+		}
+		out.byID[sid] = nt
+	}
+	return out
+}
+
 // RuleHistoryReport summarises LoadRuleHistory.
 type RuleHistoryReport struct {
 	Instruments int   // instruments of the catalog that have stored versions
@@ -100,7 +114,7 @@ type RuleHistoryReport struct {
 // LoadRuleHistory reads the stored versions of the catalog's instruments and makes RuleSetAt time-aware. A
 // backtest calls it once after the market sync; without it (live trading, tools) RuleSetAt is RuleSet. The versions
 // are resolved lazily, on the first lookup that falls into them, with the profiles and market patches of the catalog
-// at that moment: SetRuleProfiles drops the history.
+// at that moment (SetRuleProfiles keeps the versions and recompiles them).
 func (s *Catalog) LoadRuleHistory(ctx context.Context, policy RuleHistoryPolicy) (*RuleHistoryReport, *errs.Error) {
 	if s == nil {
 		return nil, errs.NewMsg(core.ErrBadConfig, "rule history needs an instrument catalog")

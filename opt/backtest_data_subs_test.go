@@ -60,7 +60,7 @@ func TestBackTestInitEnsuresThirdPartyBeforeLoop(t *testing.T) {
 	steps := make([]string, 0, 3)
 	deps.Strategies.SetJobMap(deps.DefaultAccount, strat.Key(job.Ins, "1h"), map[string]*strat.StratJob{"stg": job})
 	bt := &BackTest{BackTestLite: &BackTestLite{Trader: newBacktestTraderForTest(t, deps)}}
-	bt.seriesRuntime = datasource.NewSeriesRuntimeWithCatalog(backtestTestCatalog(t, "macro"), nil)
+	bt.seriesRuntime = datasource.NewSeriesRuntimeWithCatalog(backtestTestCatalog(t, "macro"))
 	bt.seriesRuntime.EnsureFunc = func(ctx context.Context, plan *datasource.ThirdPartySeriesBootstrap) *errs.Error {
 		steps = append(steps, fmt.Sprintf("ensure:%d:%d", plan.StartMS, plan.EndMS))
 		if len(plan.Subs) != 1 || plan.Subs[0].Source != "macro" {
@@ -122,7 +122,7 @@ func TestBackTestEnsureThirdPartyRangeUsesWarmupDepthAndRunWindow(t *testing.T) 
 
 	var gotStart, gotEnd int64
 	bt := &BackTest{BackTestLite: &BackTestLite{Trader: newBacktestTraderForTest(t, deps)}}
-	bt.seriesRuntime = datasource.NewSeriesRuntimeWithCatalog(backtestTestCatalog(t, "macro"), nil)
+	bt.seriesRuntime = datasource.NewSeriesRuntimeWithCatalog(backtestTestCatalog(t, "macro"))
 	bt.seriesRuntime.EnsureFunc = func(ctx context.Context, plan *datasource.ThirdPartySeriesBootstrap) *errs.Error {
 		gotStart, gotEnd = plan.StartMS, plan.EndMS
 		return nil
@@ -154,7 +154,7 @@ func TestBackTestEnsureFailureStopsBeforeLoop(t *testing.T) {
 	}}
 	deps.Strategies.SetJobMap(deps.DefaultAccount, strat.Key(job.Ins, "1h"), map[string]*strat.StratJob{"macro": job})
 	bt := &BackTest{BackTestLite: &BackTestLite{Trader: newBacktestTraderForTest(t, deps)}}
-	bt.seriesRuntime = datasource.NewSeriesRuntimeWithCatalog(backtestTestCatalog(t, "macro"), nil)
+	bt.seriesRuntime = datasource.NewSeriesRuntimeWithCatalog(backtestTestCatalog(t, "macro"))
 	bt.seriesRuntime.EnsureFunc = func(ctx context.Context, plan *datasource.ThirdPartySeriesBootstrap) *errs.Error {
 		return errs.NewMsg(core.ErrRunTime, "bootstrap ensure source=macro sid=5 tf=1d phase=ensure: fail")
 	}
@@ -254,7 +254,7 @@ func TestExplicitBacktestSeriesSyncDoesNotUseLegacyCatalog(t *testing.T) {
 	}
 	deps.Strategies.SetJobMap(deps.DefaultAccount, strat.Key(job.Ins, "1h"), map[string]*strat.StratJob{"test": job})
 	backtest := &BackTest{BackTestLite: &BackTestLite{Trader: trader}}
-	backtest.seriesRuntime = datasource.NewSeriesRuntimeWithCatalog(nil, nil)
+	backtest.seriesRuntime = datasource.NewSeriesRuntimeWithCatalog(nil)
 	ensureCalls := 0
 	backtest.seriesRuntime.EnsureFunc = func(context.Context, *datasource.ThirdPartySeriesBootstrap) *errs.Error {
 		ensureCalls++
@@ -331,7 +331,7 @@ func TestBackTestEnsureThirdPartyUsesLoadedJobs(t *testing.T) {
 
 	var calls int
 	bt := &BackTest{BackTestLite: &BackTestLite{Trader: newBacktestTraderForTest(t, deps)}}
-	bt.seriesRuntime = datasource.NewSeriesRuntimeWithCatalog(backtestTestCatalog(t, "macro", "flow"), nil)
+	bt.seriesRuntime = datasource.NewSeriesRuntimeWithCatalog(backtestTestCatalog(t, "macro", "flow"))
 	bt.seriesRuntime.EnsureFunc = func(ctx context.Context, plan *datasource.ThirdPartySeriesBootstrap) *errs.Error {
 		calls++
 		if len(plan.Subs) != 2 {

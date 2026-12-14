@@ -221,7 +221,7 @@ api_server:
       acc_roles: 
         user1: admin  # user1对应accounts中的用户key
 ```
-共享账户实盘中，时序、因子、混合机器人只在恰有一个账户时启动 `api_server`（多个账户时不启动并记录告警）；请求须带 `X-Authorization: Bearer <token>` 和 `X-Account`，详见[共享账户与 Hub](./execution.md#运行与排障)。`/api/bot` 使用 JWT，账户操作还需角色授权；`/api/kline`、`/api/kline/csv/upload`、`/api/ws` 不在 JWT 鉴权组内，公网部署必须在反向代理处保护这些路径。
+共享账户实盘中，时序、因子、混合机器人只在恰有一个账户时启动 `api_server`（多个账户时不启动并记录告警）；请求须带 `X-Authorization: Bearer <token>` 和 `X-Account`，详见[共享账户与 Hub](./execution.md#运行与排障)。`/api/bot` 使用 JWT，账户操作还需角色授权；`/api/kline`、`/api/ws` 默认同样要求登录，`/api/kline/csv/upload` 还要求某个账户上有 operate、trade 或 admin 角色；只有 `api_server.allow_unauthenticated_chart_api: true` 才让 `/api/kline` 与 `/api/ws` 免登录（上传仍需登录和写角色）。该开关默认关闭，公网部署应保持关闭并在反向代理处限制这些路径的来源。
 
 概览页（`/dash/board`）按账户账本显示：
 - **分币种资金**：每个币种的总额、可用、冻结、未结算（T+N 卖出回款）、待收，以及折合基准币的金额；没有汇率的币种显示“汇率不可用”，基准币合计随之显示“合计不可用”并列出缺汇率的币种，不会按 0 计入。

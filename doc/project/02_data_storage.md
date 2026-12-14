@@ -215,7 +215,7 @@ K 线与通用序列：
 | kline_physical.go | TimescaleDB 物理 K 线覆盖清单与校验（只检查不修复） |
 | kline_visibility.go | QuestDB K 线窗口/覆盖/写后行的可见性轮询（经 `qdbx.Visibility`），超时返回 `ErrTimeout` |
 | bar_enrich.go | 按能力补齐表族列：`BarEnricher`（涨跌停价、结算价/持仓量，按补齐类别 `BarEnrichLimit`/`BarEnrichSettle` 尽力而为），`BarFamily.EnrichKinds()/LimitBandFields()`（定义在 orm 根包 `bar_enrich.go`），见“行情表族” |
-| bar_enrich_gap.go | 补齐缺口：记录（`sranges` 伪表 `bar_enrich:<kind>`）、查询（`BarEnrichGaps`/`BarEnrichGapsOf`/`HasBarEnrichGap`）、下次下载时重试（`RetryBarEnrichGaps`）、向已有 bar 行回写表族列（`updateBarColumns`）与 QuestDB 可见性确认 |
+| bar_enrich_gap.go | 补齐缺口：记录（`sranges` 伪表 `bar_enrich:<kind>`）、查询（`BarEnrichGaps`/`BarEnrichGapsOf`/`HasBarEnrichGap`）、下次下载时重试（`RetryBarEnrichGaps`）、向已有 bar 行只填空地回写表族列（`updateBarColumns`，`IS NULL` 守卫）与 QuestDB 可见性确认 |
 | ohlcv_series.go | K 线 DataSeries 的查询/写入（PG COPY、QuestDB INSERT）、聚合合并、保留字段与 NULL 语义；列集合一律取自表族 |
 | kline.go | 旧 `banexg.Kline` 接口的查询与写入，K 线区间与 holes 更新，插入所有权 |
 | srange.go | sranges 进程内缓存、合并、`UpdateSRanges`（QuestDB 分支） |
@@ -307,7 +307,7 @@ data/feaserver gRPC 特征服务（FeaFeeder）       只依赖根包；监听�
 | 文件 | 作用 |
 |---|---|
 | env.go | `Env`：内置源需要的运行时窗口（`NowMS`、`HistoryDownloadAllowed`、`DataVenue(s)`、`SourceCatalog`、`Store`、`HasClock`、`ReadSession`），所有方法对 nil 接收者安全 |
-| series_source.go | `DataSource` 接口、`TimeFrameSeriesSource` / `SubTimeFrameResampleSource` 多周期数据源契约、`SeriesRuntime` / `SeriesPlan`、覆盖范围补齐（`EnsureSeriesRange`）、数据源激活 |
+| series_source.go | `DataSource` 接口、`TimeFrameSeriesSource` / `SubTimeFrameResampleSource` 多周期数据源契约、`SeriesRuntime` / `SeriesPlan`、覆盖范围补齐（`EnsureSeriesRange`）、`DataSourceCatalog.ActivateDataSources` |
 | source_catalog.go | `DataSourceCatalog`：数据源注册、工厂、状态；按 Runtime 生成独立实例并经 `BindEnv(Env)` 绑定运行时（`EnvBinder`、`HistoryDownloadController`）；`IsolateDefinitions`（测试隔离静态定义表） |
 | funding_rate_source.go | 内置永续合约资金费率数据源 `FundingRateDataSource`（`funding_rate`，默认 `8h`，表 `funding_rate_8h`，字段 `rate`）：优先通过 `venue.FetchFundingRateArchive` 拉取月度归档、近月回退 `FetchFundingRateHistory`，以 `EndMS=结算时刻` 落库避免前视，遵循 `NetDisable` 与 `bt_no_kline_download` |
 | refseries_sources.go | 内置数据源 `yield_curve`/`swap_rate`/`fx_rate`（`RefSeriesSource`）：按能力在运行时的数据场所中选源，走通用补齐 |
@@ -443,7 +443,7 @@ data 与策略运行时之间的契约：订阅词汇，以及 data 反向调用
 | `DataSource` | data/source/series_source.go | `Info()`、`FetchHistory(ctx, sub, startMS, endMS)`、`SubscribeLive(ctx, subs, sink)` |
 | `PagedHistorySource` | data/source/history_page.go | 分页历史接口 `FetchHistoryPage` |
 | `ObservationWarmupSource` | data/source/series_source.go | event 流按真实观测计数预热 |
-| `SeriesRuntime` / `SeriesPlan` | data/source/series_source.go | 回测补齐与实盘激活的统一入口（`ThirdPartySeriesBootstrap` 为兼容别名） |
+| `SeriesRuntime` / `SeriesPlan` | data/source/series_source.go | 回测第三方序列补齐入口：`Plan` 规划订阅与区间，`Ensure` 载入基本面并补齐覆盖（`ThirdPartySeriesBootstrap` 为兼容别名）；实盘订阅激活不经过它，由 `data/live/install_plan.go` 直接对数据源调用 `SubscribeLive` |
 | `DataSourceCatalog` / `DataSourceFactory` | data/source/source_catalog.go | 数据源注册表；工厂为每个 Runtime 生成独立实例 |
 | `RuntimeDeps` | data/runtime_deps.go | Runtime 依赖集合（内嵌共享的 `*rtenv.Env`：Symbols、Storage、Config、Clock、`Markets`；另有 Catalog、Market、Strategies 等）。行情按品种从其市场的行情场所读取：`For(ins)`/`ForSymbol(symbol)`/`ForMarket(m)` 返回限定到该市场的视图（`Exchange` = 行情场所；根依赖调用过 `EnableScopes()` 时按市场缓存）；`Exchange`/`ExchangeName`/`MarketType` 字段是“一个市场”的作用域，供直接针对单个场所的调用方设置；`IsReference(ins)` 判断品种是否在所有市场之外（参考数据） |
 | `FuncDataSource` | data/source/func_source.go | 用函数回调实现 DataSource |
@@ -502,7 +502,7 @@ K 线按资产模式分表，全部存原始价（不复权）。表名 `bar_<fa
 - 补齐是尽力而为（`orm/series/bar_enrich_gap.go`）：bar 总是入库。某一类别（`limit` = 涨跌停价与昨收，`settle` = 结算价/持仓量）的请求出错时，该类别的列留空（NULL），其余列照常写入；本次下载不再重试该类别，只记一条警告（每品种每次下载一条）。
   - 缺口记录：复用 `sranges`（TimescaleDB）/`sranges_q`（QuestDB），`tbl = bar_enrich:<kind>`、`timeframe` = 存储周期、`[start_ms, stop_ms)` = 未补齐的 bar 区间，`has_data = true` 表示待补，`false` 表示已补。没有 bar 表叫这个名字，按 bar 表读 sranges 的逻辑都不受影响；区间合并、QuestDB 版本/墓碑、进程内覆盖层、压缩全部沿用。由下载周期聚合出来的存储周期（时段日历 1m→5m→15m→1h，全天候另有 1h→1d）会继承 NULL，同一批 bar 也按其 bar 边界向外对齐记为这些周期的缺口。
   - 写入顺序：缺口先于该批 bar 写入（崩溃不会留下没有标记的 bar；缺口写不进去则该批失败）。QuestDB 上下载结束时等待缺口记录在库内可见，超时只告警、记录保留。
-  - 重试：该品种的下一次下载（即使请求的 bar 区间已全部覆盖）对每个有缺口的存储周期执行 `RetryBarEnrichGaps`：只处理落在 bar 覆盖（`sranges` 的 bar 表记录）内的部分——重新请求参考数据，按与下载相同的规则算出各 bar 的列值（`DayEnd` 列只在日线上），对取值相同的连续 bar（通常是一个交易日）发一条 `UPDATE` 回写表族列（不写 NULL；语句没有 `IS NULL` 条件，取到的非空值会覆盖该区间已存的值），再把这些列读回比对，全部可见后才清除缺口（QuestDB 上轮询等待 WAL 应用；超时返回错误、缺口保留）。bar 覆盖记为无数据（`has_data = false`）的部分直接清除；没有覆盖记录的部分、有覆盖但读不到 bar 的部分保留（一次读空不构成清除依据），因此聚合周期里尚未闭合的桶对应的缺口会留到该桶入库之后。请求再次失败时缺口保留并告警一次。按页处理（`BarEnrichRetryPage` 根 bar 一页），逐页清除，可中断续做。场所没有对应能力时不请求、缺口不动。
+  - 重试：该品种的下一次下载（即使请求的 bar 区间已全部覆盖）对每个有缺口的存储周期执行 `RetryBarEnrichGaps`：只处理落在 bar 覆盖（`sranges` 的 bar 表记录）内的部分——重新请求参考数据，按与下载相同的规则算出各 bar 的列值（`DayEnd` 列只在日线上），对取值相同的连续 bar（通常是一个交易日）按列各发一条 `UPDATE` 回写表族列（只填空：语句带 `<列> IS NULL`，不写 NULL，已存的值——用户修正的、其他写入方在缺口记录之后写入的——不会被覆盖；缺口的含义就是“列为 NULL = 尚未取到”），再读回确认这些 bar 的每个列都有值（自己写入的或原有的），全部可见后才清除缺口（QuestDB 上轮询等待 WAL 应用；超时返回错误、缺口保留）。bar 覆盖记为无数据（`has_data = false`）的部分直接清除；没有覆盖记录的部分、有覆盖但读不到 bar 的部分保留（一次读空不构成清除依据），因此聚合周期里尚未闭合的桶对应的缺口会留到该桶入库之后。请求再次失败时缺口保留并告警一次。按页处理（`BarEnrichRetryPage` 根 bar 一页），逐页清除，可中断续做。场所没有对应能力时不请求、缺口不动。
   - 读取：`series.Store` 的 `BarEnrichGapsOf(ctx, sid, tf, kind)`、`BarEnrichGaps(ctx, sid, tf)`（该品种表族全部类别合并；非存储周期取其读取来源的存储周期）、`HasBarEnrichGap(ctx, ins, kind)`（每个补齐类别一次查询，表族没有补齐列的品种不查询）。缺口内的 NULL 表示“尚未取得”，不是“没有涨跌停”。`DelKData` 删除某周期 bar 时一并清除其缺口。
   - 回放侧：`TfSeriesLoader` 对存有价带列（`BarFamily.LimitBandFields()`，即由 `limit.upper`/`limit.lower` 供给的列）的表族总是读取这些列；feeder 在预热之外的每根已闭合 bar 上检查，首次遇到价带为 NULL/缺失时把品种记入 `RuntimeDeps.MissingLimitSids()`（`LimitMissing(sid)`、`Feeder.LimitMissing()`），非实盘模式下每品种每次运行告警一次（`data/limit_gap.go`）。行情只读的参考品种与没有价带列的表族不检查。
 - 分区（`BarFamily.Parts`，理由见 `bar_family.go` 注释：单分区/块行数控制在千万级以内，使乱序写入与压缩代价可控）：
@@ -718,7 +718,7 @@ K 线只存原始价；复权全部由因子线在读取后计算。
 - `ListInstrumentsAt(ctx, scope, atMS)` / `GetInstrumentAt(ctx, sid, atMS)` 返回 `atMS` 时生效的版本：不晚于该毫秒（含该毫秒内写入的微秒版本）的最后一个版本；首个版本晚于 `atMS` 的品种返回其首个版本（主表在第一次见到品种时才知道其事实，这是对更早时点的最佳认知）；在 `atMS` 及之前已删除的品种不返回。
 - **历史规则版本**（orm/catalog/rule_history.go、rule_import.go、rule_provider.go）：
   - 版本来源：实盘/爬虫同步 `Catalog.SyncVenue` 对任一落库事实（含 `Rules`/`Fees`/`Margin`，由 `SameFacts` 判定）变化都写一个带生效时间的新版本；回测与数据模式不刷新已存事实。更早的历史只能来自导入：banexg 与交易所接口只给出当前市场表，没有历史规则。
-  - 按时点查询：`Catalog.LoadRuleHistory(ctx, RuleHistoryPolicy)` 一次读出全部版本（`listInstrumentVersions`），为每个品种建立按生效时间排序的时间线（跳过墓碑与无事实行 `factless`）；`SetRuleVersions(versions, policy)` 同样建立时间线但不读存储。`RuleSetAt(sid, atMS)` 在时间线上二分取不晚于 `atMS` 的版本，规则集首次使用时编译并缓存在版本上（原子指针），之后查询零分配、不访问存储；无历史、`atMS<=0` 或品种无时间线时退回当前 `RuleSet(sid)`。`RuleSetsOf(sid)` 返回全部规则集（撮合取最细步长），`HasRuleHistory()`。`SetRuleProfiles`（`BindMarkets` 也会调用它）丢弃整份已加载的历史，`HasRuleHistory()` 变为 false，需重新 `LoadRuleHistory`。
+  - 按时点查询：`Catalog.LoadRuleHistory(ctx, RuleHistoryPolicy)` 一次读出全部版本（`listInstrumentVersions`），为每个品种建立按生效时间排序的时间线（跳过墓碑与无事实行 `factless`）；`SetRuleVersions(versions, policy)` 同样建立时间线但不读存储。`RuleSetAt(sid, atMS)` 在时间线上二分取不晚于 `atMS` 的版本，规则集首次使用时编译并缓存在版本上（原子指针），之后查询零分配、不访问存储；无历史、`atMS<=0` 或品种无时间线时退回当前 `RuleSet(sid)`。`RuleSetsOf(sid)` 返回全部规则集（撮合取最细步长），`HasRuleHistory()`。`SetRuleProfiles`（`BindMarkets` 也会调用它）保留已加载历史中的各存储版本，只丢弃已编译的规则集（按新的解析器/profile 惰性重编译），因此无论 `BindMarkets` 发生在 `LoadRuleHistory` 之前还是之后，回测都不会退回按当前规则判断历史行情（回归测试 `TestRuleHistorySurvivesRebinding`）。
   - 最早版本之前：`RuleHistoryPolicy.BeforeFirst`（配置 `bt_rules_before_first`）。`earliest` 沿用最早版本；`relaxed`（默认）在最早版本前插入一个只保留价位/数量步长的版本，去掉 `min_qty`/`min_notional`，或以 `bt_rules_floor_qty`/`bt_rules_floor_notional`（与现值取较小者）为下限。默认取 `relaxed`：回测早于任何已存版本时，把今天才有的更严最小下单额用于历史会拒绝当时合法的小单，与旧版本结果相比失真；步长和价位仍按已知事实取整。
   - 启用条件：`runtime.Runtime.SyncMarkets` 在回测模式、有存储且没有任何行情/交易场所配置 `venues.<v>.market_snapshot`（静态历史市场表）时经 `Runtime.loadRuleHistory`（`runtime/markets.go`，只在目录首次同步时执行，`Runtime.Fork` 与复用同步缓存时不重复）调用 `LoadRuleHistory`，并以 `rule history loaded` 日志输出品种数、有多个版本的品种数（`dated`）与最早版本前的策略。实盘不启用。
   - 离线回测的市场表（`orm/catalog/master_markets.go`）：回测/数据模式、场所未配置 `market_snapshot`、离线（`--net-off` 或场所 `NetDisable`）且场所自己取不到市场表（内存里没有、离线加载也失败）时，`Catalog.LoadMarkets` 由存储的品种主表（`instrument` 当前版本）合成市场表（`UsesStoredMaster`，每个场所+市场类型只判断一次，记在目录上）；场所自己能离线给出市场表（适配器缓存）时仍用它。这是非加密（股票、期货等没有公开市场表的场所）无快照回测的主路径；联网回测仍读场所市场表，快照仍是显式固定输入。合成市场只带主表事实（价位/数量步长、最小量/额、合约乘数、手数、上市/退市、日历与时区、状态），不带适配器私有扩展（`FutureSpec`、`Ext`、费率/保证金规格）；这些事实按 bar 时间走上面的规则历史（`RuleSetAt`），合成表只服务场所会话（精度、限额、`GetMarket`）。`Factless()` 行（只有身份、未经过一次市场同步，`facts_pending`）不进市场表；回测品种里含这样的行时 `SyncMarkets` 返回 `ErrFactsMissing`，错误列出每个品种缺的事实（`quote/settle/tick/calendar_id/tz`，最多 20 条）并提示补事实（先联网同步一次、`instrument import-rules`）或配置快照。`ensureCurSymbolsWithRuntimeConfig` 在该模式用存储的品种行建立目录，不会用合成市场重建身份。
@@ -963,7 +963,7 @@ K 线只存原始价；复权全部由因子线在读取后计算。
 - `max_pool_size`：默认 `max(40, NumCPU*4)`（`orm/storage/base.go`）。
 - `auto_create`：初始化/升级 banbot schema（不创建 PG 服务、账号或数据库）。缺失即创建与增量步骤自动执行。关闭时 `EnsureSchema` 不建任何东西，但库里既无 `schema_migrations` 也无 `instrument` 表（完全没有 banbot schema）时返回 `orm.ErrMigrationRequired`（致命码 `db_migration_required`，提示 `tool db-migrate --apply` 或开启 `auto_create`），而不是首次读表时的 `db_schema`；该检查只读（`requireSchemaPresent`，两种后端共用 `tableProbe`）。
 - `migrate`（默认 false）：允许破坏性升级步骤（删除行、`DROP TABLE`、`TRUNCATE`、重命名数据）。`EnsureSchema` 先 `PlanMigrations`：待执行步骤中 `requires_migrate`（破坏性且触及行数，或行数未知）非空而 `migrate` 为 false 时，在执行任何语句之前返回 `orm.ErrMigrationRequired`；目标表不存在或为空的步骤（全新库）不拦截。测试夹具（`ormtest.RealDBConfig`、`testutil` 配置等）显式开启。CLI：`banbot tool db-migrate [--plan|--apply] --json`（`cli/tool/db_migrate.go`，输出 `schema_version` 1，golden 见 `cli/tool/testdata/db_migrate.golden.json`）；`--plan` 以只读存储打开且不自动拉起 QuestDB。
-- `sid_registry_url`、`ilp_addr`（QuestDB ILP 的 HTTP 端点，默认 url 主机 + 9000，`off` 关闭）、`qdb_mem_pct`、`qdb_max_mem_mb`。`retention` 字段已声明，但没有代码读取它。
+- `sid_registry_url`、`ilp_addr`（QuestDB ILP 的 HTTP 端点，默认 url 主机 + 9000，`off` 关闭）、`qdb_mem_pct`、`qdb_max_mem_mb`。旧配置里的 `database.retention` 已不再是配置项：载入时忽略并告警（数据库保留全部数据，清理用 db 工具）。
 
 ### 只读存储与回退
 

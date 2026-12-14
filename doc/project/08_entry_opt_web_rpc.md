@@ -681,7 +681,7 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 代码在 `entry/engine.go`，内置引擎为 `entry/engine_factor.go` 的 `factorEngine` 与 `entry/engine_ts.go` 的 `timeSeriesEngine`。
 
 - **接口**：`Engine{Name, Plan, Backtest, Live}`。`Plan(spec, cmd)` 是资源无关的校验（不开会话、运行时或连接；`NewRunPlan`、Web 预检和命令入口共用），结果为 `EnginePlan`（引擎名、实盘账户、日志名、`Composite` 的各部分计划）；`Backtest(ctx, *BacktestEnv)` 回放；`Live(ctx, *LiveEnv, account)` 运行一个账户的机器人。实盘引擎另实现 `LiveEngine{PrepareLive, BindLive}`，未实现者进入 `runLive` 时报 `does not support live trading`。引擎是无状态单例，每次运行的状态放在 `LiveEnv.SetState`/`liveState`。
-- **注册与选择**：注册表是 `internal/registry` 的 `engineRegistry`，`init` 注册 `factor`（`config.EngineFactor`）与 `time_series`（`config.EngineTimeSeries`）。`RegisterEngine(name, engine)` 拒绝空名、`nil`、`engine.Name()` 与注册名不一致以及重复注册；`LookupEngine` 查询。`engineForSpec` 取 `spec.Engines()`（各 policy 的 `engine`，未写的 policy 为 `time_series`；没有 policy 时也按 `time_series`）：一个名字返回注册引擎，多个返回 `Composite`，未注册的名字报 `unknown strategy engine`。配置校验在此之前只接受 `time_series` 与 `factor` 两个引擎名（`config/raw.go` 的 run_policy 检查与 `config/policy.go` 的 `CodePolicyEngine`），新增引擎除 `RegisterEngine` 外还须在这两处放行其名字。
+- **注册与选择**：注册表是 `internal/registry` 的 `engineRegistry`，`init` 注册 `factor`（`config.EngineFactor`）与 `time_series`（`config.EngineTimeSeries`）。`RegisterEngine(name, engine)` 拒绝空名、`nil`、`engine.Name()` 与注册名不一致以及重复注册；`LookupEngine` 查询。`engineForSpec` 取 `spec.Engines()`（各 policy 的 `engine`，未写的 policy 为 `time_series`；没有 policy 时也按 `time_series`）：一个名字返回注册引擎，多个返回 `Composite`，未注册的名字报 `unknown strategy engine`。`RegisterEngine` 同时调用 `config.RegisterEngineName`，配置因此认得该名字：`config.KnownEngine`（内置 `time_series`、`factor` 加已注册名，`internal/registry`）决定 `run_policy[].engine` 是否是引擎选择（`hasPolicyEngine`，写出已知引擎名才启用 id/account/capital_weight/factor 语义）与 `CodePolicyEngine`；未注册的字符串仍是时序策略的开放键（保留旧行为，写错引擎名不报错而按时序运行）。引擎注册表是由本模块构建的二进制的扩展点，`entry` 不在稳定策略导入集（`internal/sdkset`）内，策略作者不能依赖它（测试 `TestRegisteredEngineIsSelectableFromConfig`）。
 - **新增引擎的范围**：`NewRunPlan`、回测/实盘驱动与 Web 预检只经注册表取引擎，新增引擎不需要改动它们。但配置层只接受 `time_series` 与 `factor`：`config/raw.go`（`config_version: 2` 的字段校验）、`config/shallow.go` 与 `config/policy.go`（`hasPolicyEngine`、`validatePolicies`）各有一处写死的取值判断，新增引擎必须同时放开这三处，否则带新 `engine` 值的配置在加载时被拒绝。
 - **Composite**：`NewComposite` 把实现 `ReplayHost` 的引擎排在前面，名字为各部分名用 `+` 连接。
   - 回放：拥有历史时钟的 `ReplayHost`（因子）承载，其余引擎必须实现 `ReplayGuest`，经 `joinReplay` 把每账户消费者挂到同一 `sharedReplay`（一个进程账户、一个事件时钟，同一 SharedAccount 看到全部订单）。没有宿主、有部分不能作客、带 `--separate` 或自定义 sink 时报错。
@@ -1556,7 +1556,7 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 **交易日**
 
 - `Instrument.Calendar().TradingDay(ts)`：收盘时刻属于当日；两交易日之间取下一交易日，实盘“今日”取上一交易日。`ormo.TradingDate(cal, ts, prev)`（`orm/ormo/dayreport.go`）是封装，日历语义见 [09_calendar.md](09_calendar.md)。
-- 使用方：`groupByDates` 在日粒度（`1d`）下按订单品种的入场交易日分组；`web/live/portfolio` 的 `get_today_stats`（`/today_num`）统计出场落在品种当前交易日的完成订单与持仓盈亏（`web/live/common/tradingday.go` 的 `OnCurrentTradingDay`，回看 10 天）；`get_statistics`（`/statistics`）把完成订单利润按入场交易日汇总成日盈亏序列，再算期望值与最大回撤。
+- 使用方：`groupByDates` 在日粒度（`1d`）下按订单品种的入场交易日分组；`web/live/portfolio` 的 `get_today_stats`（`/today_num`）统计出场落在品种当前交易日的完成订单与持仓盈亏（`web/live/common/tradingday.go` 的 `OnCurrentTradingDay`，回看 10 天）；`get_statistics`（`/statistics`）把完成订单利润按出场交易日（`realisedByDay`，与 `/today_num` 同口径）汇总成日盈亏序列，再算期望值与最大回撤。日口径约定：已实现盈亏归出场日；`groupByDates` 是按入场时间的订单归因分组（与按标签、小时分组同类），不是日盈亏序列。
 
 **日收益网格**
 
@@ -1876,11 +1876,11 @@ MCP 申请人用 `list_operations` 分页读取同一节点与账户内自己的
 | `url` | 网关来源，`wss://`（仅回环或 `localhost` 允许 `ws://`），`https://`/`http://` 自动转为 `wss://`/`ws://`，不带路径 |
 | `node_id`、`label` | 节点 ID（须与节点令牌绑定一致）与显示名 |
 | `token_env`/`token_file` | `bbn_` 节点令牌，不得等于 `jwt_secret_key`，每次连接重新读取 |
-| `dashboard_url` | 审批链接使用的 dashboard 来源 |
+| `dashboard_url` | 审批链接使用的 dashboard 来源；规则与网关校验 hello 的规则是同一个函数 `config.ValidDashboardURL`（无凭据/路径/查询/片段，`https`，`http` 仅回环或 `localhost`，不超过 256 字符，尾部 `/` 先去掉），加载配置（`APIServerConfig.Validate`）与启动链接时都据此报错 |
 | `grants` | 可选的主体到账户白名单；空表示接受网关已授权的任何主体 |
 | `write_actions` | 接受转发的写工具（契约内的名字）；空表示不接受写 |
 
-只在运行时绑定单账户时启用，`hello` 只报这一个账户；多账户机器人每账户运行一个节点进程，各用一个节点 ID 与令牌（`TestGatewayLinkRequiresSingleBoundAccountAndSafeConfig`）。配置无效只告警，不影响 API 启动。断线后指数退避重连，1 秒起、上限 60 秒，另加至多 25% 抖动，连接稳定 30 秒后复位（`TestGatewayLinkServesReadsAndReconnects`）；出站连接遵循代理环境变量。节点同时处理 4 个请求（读写共用），超出回 429。
+只在运行时绑定单账户时启用，`hello` 只报这一个账户；多账户机器人每账户运行一个节点进程，各用一个节点 ID 与令牌（`TestGatewayLinkRequiresSingleBoundAccountAndSafeConfig`）。配置无效只告警，不影响 API 启动。网关以 `bye{code:"rejected"}`（hello 无效，或账户未绑定到节点令牌）拒绝时，同一份配置每次都会被拒，链接记一条错误日志（含网关给的原因）并停止重连，修正配置或令牌后重启（`TestGatewayLinkStopsOnPermanentRejection`）；其余断线（`replaced`、`timeout`、`revoked`、网络错误）按指数退避重连，1 秒起、上限 60 秒，另加至多 25% 抖动，连接稳定 30 秒后复位（`TestGatewayLinkServesReadsAndReconnects`）；出站连接遵循代理环境变量。节点同时处理 4 个请求（读写共用），超出回 429。
 
 节点对每个 `req` 依次校验：`ts` 与本地时间（以 `hello` 的 `server_time_ms` 校正）相差不超过 60 秒，否则 409；帧 `id` 与 `nonce` 两分钟内不得重复，重复 409（去重表上限 4096 条，满时回 429）；`account` 等于绑定账户、主体通过 `grants`、账本绑定账户一致，否则 403（`TestGatewayLinkRejectsReplaysAndOverreach`）。读请求只放行声明了 `mcp.ExposeGateway` 的工具，以 `mcp.Read` 调用本地注册表，错误脱敏规则与 `gateway_read` 相同。
 

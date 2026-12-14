@@ -12,7 +12,7 @@ import (
 
 // Continuous futures. A strategy runs on a continuous instrument (Instrument.Combined): its bars, indicators and
 // signals are those of the contract in effect, stitched through the roll table. Orders, positions, fills and the
-// ledger always live on actual contracts at raw prices: the contract in effect is StratJob.Mapped, an order
+// ledger always live on actual contracts at raw prices: the contract in effect is StratJob.Facts().Mapped, an order
 // opened by the job lives on it and remembers the continuous instrument as its signal source
 // (ormo.InOutOrder.SignalSid), which is what the job owns it by. At a roll (orm.AdjEventRoll) the mapping moves to
 // the new contract before the price levels of the job are rescaled and EvtContractRoll is delivered.
@@ -125,7 +125,7 @@ func (v JobOrders) RollEntry(od *ormo.InOutOrder, qty, priceRatio float64) *errs
 }
 
 // RollEntryCommandID is the command identity of the entry leg that continues the order orderID at a roll
-// (StratJob.RollEntry). It is derived from the old leg alone, so an order manager that persists commands (the Hub)
+// (StratJob.Orders().RollEntry). It is derived from the old leg alone, so an order manager that persists commands (the Hub)
 // answers a replayed roll with the entry it already holds instead of a second one.
 func RollEntryCommandID(orderID int64) string {
 	return "roll-enter-" + strconv.FormatInt(orderID, 10)
@@ -139,7 +139,7 @@ func RollExitCommandID(tag string, orderID int64) string {
 
 // RollEntryRequest builds the entry that continues a position on the contract in effect: same direction, quantity
 // and entry tag, the protective levels of the old leg (raw prices of the old contract) converted by ratio. It is
-// what StratJob.RollEntry holds, for callers that rebuild a roll from a record (a restart).
+// what StratJob.Orders().RollEntry holds, for callers that rebuild a roll from a record (a restart).
 func RollEntryRequest(strategy string, orderID int64, tag string, short bool, qty, leverage, stopLoss, takeProfit, ratio float64) *EnterReq {
 	req := &EnterReq{Tag: tag, Short: short, Amount: qty, Leverage: leverage, StratName: strategy, Rolled: true, CommandID: RollEntryCommandID(orderID)}
 	if stopLoss > 0 && ratio > 0 {

@@ -39,6 +39,10 @@
       "reason": "write roles are always enforced"
     },
     {
+      "key": "database.retention",
+      "reason": "nothing read it; the database keeps all data (delete data with the db tools)"
+    },
+    {
       "key": "low_cost_action",
       "reason": "the minimum order size comes from the instrument rule set"
     }

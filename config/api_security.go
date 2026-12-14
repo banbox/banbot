@@ -2,6 +2,8 @@ package config
 
 import (
 	"fmt"
+	"net/netip"
+	"net/url"
 	"os"
 	"strings"
 
@@ -114,6 +116,10 @@ func (c *APIServerConfig) Validate() error {
 	if err := c.MCP.Approvals.ValidateStatic(); err != nil {
 		return err
 	}
+	if link := c.MCP.GatewayLink; link != nil && link.DashboardURL != "" && !ValidDashboardURL(link.HelloDashboardURL()) {
+		return fmt.Errorf("api_server.mcp.gateway_link.dashboard_url must be a bare https:// origin (http:// only for loopback) of at most %d characters, got %q",
+			MaxDashboardURLLen, link.DashboardURL)
+	}
 	g := c.LoginGuard
 	if g.MaxFailures < 0 || g.WindowSeconds < 0 || g.LockSeconds < 0 || g.MaxLockSeconds < 0 || g.GlobalPerMin < 0 {
 		return fmt.Errorf("api_server.login_guard values must not be negative")
@@ -132,4 +138,23 @@ func (c *APIServerConfig) LogSecurityWarnings() {
 	if (c.Turnstile.Enable || c.PowCaptcha.Enable) && c.TrustedProxyHeader == "" {
 		log.Info("api_server captcha enabled; behind Cloudflare or a reverse proxy also set api_server.trusted_proxy_header so rate limits use the real client IP")
 	}
+}
+
+// MaxDashboardURLLen bounds a dashboard origin.
+const MaxDashboardURLLen = 256
+
+// HelloDashboardURL is the dashboard origin the robot announces to the gateway: dashboard_url without trailing slashes.
+func (g GatewayLinkConfig) HelloDashboardURL() string { return strings.TrimRight(g.DashboardURL, "/") }
+
+// ValidDashboardURL is the rule for a dashboard origin, shared by the configuration check, the robot's gateway
+// link and the gateway that accepts or rejects the announcement: a bare origin (no credentials, query,
+// fragment or path), https, or http only for loopback.
+func ValidDashboardURL(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || len(raw) > MaxDashboardURLLen ||
+		u.Path != "" && u.Path != "/" {
+		return false
+	}
+	ip, _ := netip.ParseAddr(u.Hostname())
+	return u.Scheme == "https" || u.Scheme == "http" && (ip.IsLoopback() || u.Hostname() == "localhost")
 }

@@ -191,15 +191,7 @@ func RefreshSelection(deps *FilterContext, timeMS int64) (*Selection, *errs.Erro
 			scopes = append(scopes, deps.forMarket(market))
 		}
 	}
-	policies := make([]*config.RunPolicyConfig, 0, len(cfg.TimeSeriesPolicies()))
-	for _, policy := range cfg.TimeSeriesPolicies() {
-		if policy != nil {
-			policies = append(policies, policy)
-		}
-	}
-	if len(policies) == 0 {
-		policies = append(policies, nil)
-	}
+	policies := selectionPolicies(cfg)
 	run := &selectionRun{deps: deps, scopes: scopes, timeMS: timeMS, parts: make(map[string]*part), sel: &Selection{AsOfMS: timeMS}}
 	for _, scope := range scopes {
 		run.sel.labels = append(run.sel.labels, marketLabelOf(scope))
@@ -210,6 +202,46 @@ func RefreshSelection(deps *FilterContext, timeMS int64) (*Selection, *errs.Erro
 		}
 	}
 	return run.sel, nil
+}
+
+// selectionPolicies lists the policies whose pairs the selection reads: every time-series policy, and every policy of
+// another engine (factor ...) that names its own `pairs`. A policy of another engine without pairs trades the
+// top-level pool (the nil policy), which is read when no time-series policy exists and a pool is configured, or
+// when nothing else would be selected (the market then reports that it has no pairs or universe).
+func selectionPolicies(cfg *config.Config) []*config.RunPolicyConfig {
+	var policies []*config.RunPolicyConfig
+	timeSeries, named := 0, 0
+	for _, policy := range cfg.Policies {
+		if policy == nil {
+			continue
+		}
+		switch {
+		case policy.IsEngine(config.EngineTimeSeries):
+			policies = append(policies, policy)
+			timeSeries++
+		case len(policy.Pairs) > 0:
+			policies = append(policies, policy)
+			named++
+		}
+	}
+	if timeSeries == 0 && (named == 0 || hasRootPool(cfg)) {
+		policies = append(policies, nil)
+	}
+	return policies
+}
+
+// hasRootPool reports whether the configuration names a pool outside the policies: top-level pairs, a market
+// universe or pairlists.
+func hasRootPool(cfg *config.Config) bool {
+	if len(cfg.Pairs) > 0 || len(pairFilters(cfg)) > 0 {
+		return true
+	}
+	for _, market := range cfg.Markets {
+		if market != nil && market.Universe != nil {
+			return true
+		}
+	}
+	return false
 }
 
 type selectionRun struct {

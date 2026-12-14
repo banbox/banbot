@@ -635,10 +635,11 @@ func TestRetryBarEnrichGapsQuestUpdateNotVisibleKeepsGap(t *testing.T) {
 	if filled != 0 || d.cleared() {
 		t.Fatalf("the gap must not be cleared before the update is visible: filled=%d execs=%v", filled, d.execs)
 	}
-	if d.Count(`UPDATE "bar_stock_1m" SET`) != 1 || d.readBacks != 3 {
-		t.Fatalf("one UPDATE for the day and one read-back per poll: execs=%v readBacks=%d", d.execs, d.readBacks)
+	if d.Count(`UPDATE "bar_stock_1m" SET`) != 3 || d.readBacks != 3 {
+		t.Fatalf("one UPDATE per column for the day and one read-back per poll: execs=%v readBacks=%d", d.execs, d.readBacks)
 	}
-	want := `UPDATE "bar_stock_1m" SET "pre_close" = $1, "limit_up" = $2, "limit_down" = $3 WHERE sid = $4 AND "ts" >= cast($5 as timestamp) AND "ts" <= cast($6 as timestamp)`
+	// fill-only: a stored value is never replaced
+	want := `UPDATE "bar_stock_1m" SET "pre_close" = $1 WHERE sid = $2 AND "ts" >= cast($3 as timestamp) AND "ts" <= cast($4 as timestamp) AND "pre_close" IS NULL`
 	if d.execs[0] != want {
 		t.Fatalf("update SQL = %s\nwant %s", d.execs[0], want)
 	}

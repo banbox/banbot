@@ -479,7 +479,7 @@ func TestActivateDataSourcesRequiresSink(t *testing.T) {
 	}
 }
 
-func TestSeriesRuntimeSyncLiveEnsuresThenActivatesNewSubs(t *testing.T) {
+func TestSeriesRuntimeEnsureUsesTheRuntimePlan(t *testing.T) {
 	job := &strat.StratJob{
 		Ins: &orm.Instrument{ID: 7, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"},
 		Strat: &strat.TradeStrat{
@@ -490,84 +490,35 @@ func TestSeriesRuntimeSyncLiveEnsuresThenActivatesNewSubs(t *testing.T) {
 			},
 		},
 	}
-	steps := make([]string, 0, 3)
-	rt := NewSeriesRuntimeWithCatalog(NewDataSourceCatalog(), stubDataSink{})
+	steps := make([]string, 0, 1)
+	rt := NewSeriesRuntimeWithCatalog(NewDataSourceCatalog())
 	rt.EnsureFunc = func(ctx context.Context, plan *SeriesPlan) *errs.Error {
 		steps = append(steps, fmt.Sprintf("ensure:%d:%d", plan.StartMS, plan.EndMS))
 		return nil
 	}
-	rt.ActivateFn = func(ctx context.Context, subs []*series.DataSub, sink DataSink) ([]*series.DataSub, error) {
-		steps = append(steps, fmt.Sprintf("activate:%d", len(subs)))
-		if sink == nil {
-			t.Fatalf("expected runtime sink")
-		}
-		return subs, nil
-	}
-
-	plan, err := rt.SyncLive(context.Background(), engine.DataJobs([]*strat.StratJob{job}), 200_000_000)
+	plan, err := rt.Plan(context.Background(), engine.DataJobs([]*strat.StratJob{job}), 200_000_000, 200_000_000)
 	if err != nil {
-		t.Fatalf("SyncLive failed: %v", err)
+		t.Fatalf("Plan failed: %v", err)
 	}
 	if plan.StartMS != 27_200_000 || plan.EndMS != 200_000_000 {
 		t.Fatalf("unexpected live plan range: %+v", plan)
 	}
-	want := []string{"ensure:27200000:200000000", "activate:1"}
-	if strings.Join(steps, ",") != strings.Join(want, ",") {
+	if err := rt.Ensure(context.Background(), plan); err != nil {
+		t.Fatalf("Ensure failed: %v", err)
+	}
+	if want := []string{"ensure:27200000:200000000"}; strings.Join(steps, ",") != strings.Join(want, ",") {
 		t.Fatalf("unexpected runtime steps want=%v got=%v", want, steps)
 	}
-
-	steps = steps[:0]
-	if _, err := rt.SyncLive(context.Background(), engine.DataJobs([]*strat.StratJob{job}), 200_000_000); err != nil {
-		t.Fatalf("second SyncLive failed: %v", err)
-	}
-	want = []string{"ensure:27200000:200000000"}
-	if strings.Join(steps, ",") != strings.Join(want, ",") {
-		t.Fatalf("expected already-active sub to skip activation, got %v", steps)
-	}
 }
 
-func TestSeriesRuntimePartialActivationKeepsFailedSubsRetryable(t *testing.T) {
-	subs := []*series.DataSub{
-		{Source: "alpha", Ins: &orm.Instrument{ID: 9}, TimeFrame: "1d"},
-		{Source: "beta", Ins: &orm.Instrument{ID: 9}, TimeFrame: "1d"},
+// fieldsContain reports whether have holds every field of want.
+func fieldsContain(have, want []string) bool {
+	for _, field := range want {
+		if !slices.Contains(have, field) {
+			return false
+		}
 	}
-	rt := NewSeriesRuntimeWithCatalog(NewDataSourceCatalog(), stubDataSink{})
-	rt.ActivateFn = func(ctx context.Context, subs []*series.DataSub, sink DataSink) ([]*series.DataSub, error) {
-		return subs[:1], fmt.Errorf("activate data source \"beta\": bad source")
-	}
-
-	err := rt.ActivateNew(context.Background(), subs)
-	if err == nil || !strings.Contains(err.Error(), "phase=activate") {
-		t.Fatalf("expected activate phase error, got %v", err)
-	}
-	if !rt.Active(series.DataSubKey("alpha", 9, "1d")) {
-		t.Fatalf("expected successful alpha activation to be remembered")
-	}
-	if rt.Active(series.DataSubKey("beta", 9, "1d")) {
-		t.Fatalf("expected failed beta activation to remain retryable")
-	}
-}
-
-func TestSeriesRuntimeReactivatesExpandedFields(t *testing.T) {
-	rt := NewSeriesRuntimeWithCatalog(NewDataSourceCatalog(), stubDataSink{})
-	var calls [][]string
-	rt.ActivateFn = func(ctx context.Context, subs []*series.DataSub, sink DataSink) ([]*series.DataSub, error) {
-		calls = append(calls, append([]string(nil), subs[0].Fields...))
-		return subs, nil
-	}
-	exs := &orm.Instrument{ID: 9}
-	if err := rt.ActivateNew(context.Background(), []*series.DataSub{{Source: "macro", Ins: exs, TimeFrame: "1d", Fields: []string{"value"}}}); err != nil {
-		t.Fatalf("first activation failed: %v", err)
-	}
-	if err := rt.ActivateNew(context.Background(), []*series.DataSub{{Source: "macro", Ins: exs, TimeFrame: "1d", Fields: []string{"value"}}}); err != nil {
-		t.Fatalf("duplicate activation failed: %v", err)
-	}
-	if err := rt.ActivateNew(context.Background(), []*series.DataSub{{Source: "macro", Ins: exs, TimeFrame: "1d", Fields: []string{"value", "revision"}}}); err != nil {
-		t.Fatalf("expanded activation failed: %v", err)
-	}
-	if len(calls) != 2 || !reflect.DeepEqual(calls[1], []string{"value", "revision"}) {
-		t.Fatalf("expected one initial and one expanded activation, got %v", calls)
-	}
+	return true
 }
 
 func TestCollectRuntimeDataSubsFiltersKlinesAndDeduplicates(t *testing.T) {

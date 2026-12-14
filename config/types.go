@@ -172,7 +172,7 @@ type RunPolicyConfig struct {
 	PairParams    map[string]map[string]float64 `yaml:"pair_params,omitempty" mapstructure:"pair_params" doc:"Per-pair parameter overrides keyed market@symbol or symbol." doc_zh:"按品种覆盖参数"`
 	// Engine selects the engine that runs the policy: time_series (default) or factor. Only an explicit
 	// engine opts into the id/account/capital_weight/factor semantics; a policy without one keeps its open More map.
-	Engine         string   `yaml:"engine,omitempty" mapstructure:"engine" schema:"enum=time_series|factor" doc:"Engine running the policy: time_series (default) or factor. An explicit engine enables id/account/capital_weight/factor keys." doc_zh:"运行引擎：time_series（默认）或 factor"`
+	Engine         string   `yaml:"engine,omitempty" mapstructure:"engine" schema:"enum=time_series|factor hint" doc:"Engine running the policy: time_series (default), factor, or the name of an engine the running binary registered. An explicit engine enables id/account/capital_weight/factor keys." doc_zh:"运行引擎：time_series（默认）、factor，或运行的二进制注册的引擎名"`
 	StrategyID     string   `yaml:"id,omitempty" mapstructure:"id" doc:"Unique strategy identity (explicit engine only)." doc_zh:"策略唯一标识（需显式 engine）"`
 	Account        string   `yaml:"account,omitempty" mapstructure:"account" doc:"Account the policy trades on (explicit engine only)." doc_zh:"策略交易的账户（需显式 engine）"`
 	CapitalWeight  *float64 `yaml:"capital_weight,omitempty" mapstructure:"capital_weight" schema:"min=0 max=1" doc:"Share of the account capital in [0,1] (explicit engine only), not an alias of stake_rate." doc_zh:"账户资金占比 [0,1]（需显式 engine）"`
@@ -222,7 +222,6 @@ type StratPerfConfig struct {
 
 type DatabaseConfig struct {
 	Url            string  `yaml:"url,omitempty" mapstructure:"url" doc:"Connection URL (postgres://... for QuestDB PGWire or TimescaleDB)." doc_zh:"数据库连接 URL"`
-	Retention      string  `yaml:"retention,omitempty" mapstructure:"retention" doc:"Data retention period." doc_zh:"数据保留期"`
 	MaxPoolSize    int     `yaml:"max_pool_size,omitempty" mapstructure:"max_pool_size" schema:"min=0" doc:"Maximum pooled connections." doc_zh:"最大连接池大小"`
 	AutoCreate     bool    `yaml:"auto_create" mapstructure:"auto_create" doc:"Create the database/schema when missing." doc_zh:"不存在时自动创建数据库"`
 	Migrate        bool    `yaml:"migrate,omitempty" mapstructure:"migrate" doc:"Allow schema upgrade steps that delete, drop or rename existing data; without it such a step stops the start-up (see tool db-migrate --plan)." doc_zh:"允许删除/丢弃/重命名既有数据的升级步骤；未开启时遇到此类步骤会中止启动（先用 tool db-migrate --plan 查看）"`

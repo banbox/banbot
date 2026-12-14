@@ -53,3 +53,24 @@ func TestAPIServerValidate(t *testing.T) {
 		t.Fatalf("mutual exclusion error: %v", err)
 	}
 }
+
+func TestValidDashboardURLAndGatewayLinkCheck(t *testing.T) {
+	for raw, want := range map[string]bool{
+		"https://bot.example.net": true, "https://bot.example.net/": true, "http://127.0.0.1:8000": true, "http://localhost": true,
+		"http://bot.example.net": false, "https://bot.example.net/ui": false, "https://bot.example.net/?a=1": false,
+		"https://u:p@bot.example.net": false, "javascript:alert(1)": false, "https://" + strings.Repeat("a", MaxDashboardURLLen) + ".net": false,
+	} {
+		if got := ValidDashboardURL(raw); got != want {
+			t.Errorf("ValidDashboardURL(%q) = %v, want %v", raw, got, want)
+		}
+	}
+	api := &APIServerConfig{}
+	api.MCP.GatewayLink = &GatewayLinkConfig{DashboardURL: "http://bot.example.net"}
+	if err := api.Validate(); err == nil || !strings.Contains(err.Error(), "gateway_link.dashboard_url") {
+		t.Fatalf("a dashboard_url the gateway rejects must fail the configuration check: %v", err)
+	}
+	api.MCP.GatewayLink.DashboardURL = "https://bot.example.net//"
+	if err := api.Validate(); err != nil {
+		t.Fatalf("trailing slashes are trimmed before the announcement: %v", err)
+	}
+}

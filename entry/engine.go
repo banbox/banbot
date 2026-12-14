@@ -153,8 +153,9 @@ func init() {
 	engineRegistry.MustRegister(config.EngineTimeSeries, timeSeriesEngine{})
 }
 
-// RegisterEngine installs a strategy engine under the `engine:` name of run_policy entries. A name can be
-// registered once.
+// RegisterEngine installs a strategy engine under the `engine:` name of run_policy entries and makes the
+// configuration accept that name (config.RegisterEngineName). A name can be registered once. The registry is the
+// extension point of a binary built from this module (entry is not part of the stable strategy import set).
 func RegisterEngine(name string, engine Engine) error {
 	if name == "" || engine == nil {
 		return errors.New("engine: name and implementation required")
@@ -162,7 +163,14 @@ func RegisterEngine(name string, engine Engine) error {
 	if engine.Name() != name {
 		return fmt.Errorf("engine: %q registered as %q", engine.Name(), name)
 	}
-	return engineRegistry.Register(name, engine)
+	if err := config.RegisterEngineName(name); err != nil {
+		return err
+	}
+	if err := engineRegistry.Register(name, engine); err != nil {
+		_ = config.UnregisterEngineName(name)
+		return err
+	}
+	return nil
 }
 
 // LookupEngine returns the registered engine.

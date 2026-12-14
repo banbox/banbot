@@ -56,7 +56,7 @@ type HubProjectedLot struct {
 	ExitSig  string `json:",omitempty"`
 	ExitFull bool   `json:",omitempty"`
 	// EndTag/EndReason/EndCancel/EndMS describe why an entry that never filled
-	// ended (hub_order_entry_end.go): the LocalOrderMgr exit tag, the owner's
+	// ended (hub_order_entry_end.go): the SimBroker exit tag, the owner's
 	// reason code or message, whether the strategy itself cancelled it, and when.
 	// EndNotified is set in the same journal save that queues the OdChgExitFill
 	// delivery, so the callback is produced exactly once.
@@ -544,7 +544,7 @@ func (m *TSOrderMgr) foldLotLocked(event exacct.CommittedEvent, key exacct.TimeS
 		out = append(out, hubOrderDelivery{Order: visible, Kind: kind, ID: event.ID})
 	}
 	// An unfilled entry that ended is reported once, by its OdChgExitFill at
-	// the end of the page (as LocalOrderMgr does); its order-state events
+	// the end of the page (as SimBroker does); its order-state events
 	// would only show a dead order.
 	if event.Kind == "OrderState" && !m.EntryEndedLocked(k, lot, 0) && m.reportsOrderState(event) {
 		visible, e := m.viewLocked(lot, false)

@@ -23,7 +23,7 @@ const (
 	hubDropLadder = "ladder_unsupported"
 )
 
-// hubDropTag maps a refusal code to the LocalOrderMgr tag of the analogous case:
+// hubDropTag maps a refusal code to the SimBroker tag of the analogous case:
 // a request whose size cannot be traded is the zero-amount case (fatal_err); any
 // other refusal by the owner is the insufficient-funds/risk case (force_exit).
 func hubDropTag(code string) string {
@@ -198,7 +198,7 @@ func (m *TSOrderMgr) queueCommandDropLocked(command *HubFrozenCommand, code stri
 	if command == nil || command.Pending == nil || command.Pending.Action != exacct.PendingCreate || command.Pending.Metadata == nil {
 		return
 	}
-	// max_open_orders / max_simul_open refusals are silent in LocalOrderMgr (no
+	// max_open_orders / max_simul_open refusals are silent in SimBroker (no
 	// order, no callback); the owner's account-wide limit is the same gate.
 	if code == account.RejectAdmissionLimit {
 		return

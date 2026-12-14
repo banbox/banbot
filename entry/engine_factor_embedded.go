@@ -233,7 +233,7 @@ func (s *explicitEntrySession) assembleFactorLive(ctx context.Context, snapshot 
 		return asm, nil
 	}
 	// The time-series part of a mixed account trades through orders.TSOrderMgr
-	// over an in-process Hub port onto this very account (the removed SharedOrderMgr was
+	// over an in-process Hub port onto this very account (the shared order bridge is
 	// backtest-only). The factor runner keeps using the borrowed account
 	// directly, with strategy IDs distinct from the bridge's.
 	borrow, err := s.process.BorrowAccount(binding.Account, opts)

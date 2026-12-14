@@ -8,13 +8,13 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
-	"net/netip"
-	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/banbox/banbot/config"
 )
 
 // Node tokens and client tokens live in different files and carry different prefixes,
@@ -109,15 +109,8 @@ func (s nodeTokenStore) authenticate(raw string) (nodeTokenRecord, bool) {
 	return s.lookup(hex.EncodeToString(sum[:]))
 }
 
-func validDashboardURL(raw string) bool {
-	u, err := url.Parse(raw)
-	if err != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || len(raw) > 256 ||
-		u.Path != "" && u.Path != "/" {
-		return false
-	}
-	ip, _ := netip.ParseAddr(u.Hostname())
-	return u.Scheme == "https" || u.Scheme == "http" && (ip.IsLoopback() || u.Hostname() == "localhost")
-}
+// validDashboardURL is config.ValidDashboardURL: the robot checks the same rule before it dials.
+func validDashboardURL(raw string) bool { return config.ValidDashboardURL(raw) }
 
 func randomToken(prefix string) (string, error) {
 	var raw [32]byte

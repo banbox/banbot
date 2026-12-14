@@ -6,6 +6,7 @@ import (
 	"math"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -92,12 +93,15 @@ func advancedRules() map[string]advRule {
 		"margin_rate": {Kind: advDecimal}, "max_account_margin": {Kind: advDecimal}, "max_virtual_gross": {Kind: advDecimal}, "strategy_gross_limit": {Kind: advDecimal},
 		"static": {Kind: advBool}, "static_universe": {Kind: advBool}, "overlapping": {Kind: advBool}, "source_event_decisions": {Kind: advBool},
 		"columns": {Kind: advStrList},
+		// one execution.instruments entry (execution/ledger.Instrument)
+		"quantity_step": {Kind: advDecimal}, "contract_size": {Kind: advDecimal}, "price_tick": {Kind: advDecimal}, "min_notional": {Kind: advDecimal},
+		"money_scale": {Kind: advNonNeg}, "min_steps": {Kind: advNonNeg},
 	}
 
 	for _, key := range strings.Fields("archive store history sender_lease_dir hub_socket path namespace live_provider funding_policy pit_policy " +
 		"source timeframe field version adjustment_version visibility_policy currency code_revision factor_plan_hash universe_version " +
 		"execution_mode latency_assumption name kind builder definition sampling option_expiry_source terminal_settlement_source " +
-		"paper_fill_model volatility_column beta_column") {
+		"paper_fill_model volatility_column beta_column id valuation settlement_currency") {
 		rules[key] = advRule{Kind: advString}
 	}
 	for _, key := range strings.Fields("chunks labels snapshots investable reference tradable evaluation tracked") {
@@ -105,7 +109,7 @@ func advancedRules() map[string]advRule {
 	}
 	for _, key := range strings.Fields("snapshot combo portfolio decision research manifest prices universe rolling_universe costs accounts weights " +
 		"parameters schemas source_versions sid_map instruments expressions bindings params lets outputs combine policy_params " +
-		"rebalance selection holding transition allocation by_asset") {
+		"rebalance selection holding transition allocation by_asset option bond") {
 		rules[key] = advRule{Kind: advMap}
 	}
 	return rules
@@ -126,11 +130,33 @@ var (
 	accountExecutionKeys = strings.Fields("ts_facade mode store history sender_lease_dir hub_socket live_provider funding_policy protection_mode order_mode near_limit_bps paper_fill_model instruments margin_rate max_account_margin max_virtual_gross strategy_gross_limit")
 	factorPolicyKeys     = strings.Fields("archive chunks snapshot combo portfolio decision research manifest prices funding_source initial_nav max_records definition expressions option_expiry_source terminal_settlement_source pit_min_universe_ratio pit_delist_penalty_bps universe rolling_universe")
 
+	// instrumentKeys are the keys of one `instruments.<sid>` entry: the fields of execution/ledger.Instrument
+	// (entry.TestInstrumentConfigKeysMatchLedger keeps the two in step).
+	instrumentKeys = strings.Fields("id version valuation option bond settlement_currency quantity_step contract_size price_tick money_scale min_steps min_notional expiry_ms calendar")
+
 	defaultModes     = strings.Fields("research weights events paper live trade backtest")
 	universeModes    = strings.Fields("rolling_liquid_top liquid_top static")
 	comboMethods     = strings.Fields("equal fixed history-ic history-rank-ic history-icir history-rank-icir history-ewma")
 	allocationMethod = strings.Fields("equal score fixed-notional inverse-volatility vol-target erc risk-parity hrp min-variance mean-variance")
 )
+
+// isInstrumentPath matches one entry of an `instruments` map (execution.instruments.<sid>,
+// accounts.<name>.instruments.<sid> or execution.accounts.<name>.instruments.<sid>), the declaration of one
+// ledger instrument. The key of the map is the SID, not a field name.
+func isInstrumentPath(p string) bool {
+	parts := strings.Split(p, ".")
+	n := len(parts)
+	if n < 3 || parts[n-2] != "instruments" {
+		return false
+	}
+	switch parts[0] {
+	case "execution":
+		return n == 3 || n == 5 && parts[1] == "accounts"
+	case "accounts":
+		return n == 4
+	}
+	return false
+}
 
 func has(suffix string) func(string) bool {
 	return func(path string) bool { return strings.HasSuffix(path, suffix) }
@@ -145,8 +171,10 @@ func advancedSections() []advSection {
 		{Name: "data", Match: func(p string) bool { return p == "data" }, Keys: strings.Fields("namespace page_rows prefetch_rows prefetch_concurrency page_bytes archive max_records pit_policy")},
 		{Name: "execution", Match: func(p string) bool { return p == "execution" }, Keys: append(slices.Clone(accountExecutionKeys), "accounts"), Modes: defaultModes},
 		{Name: "account", Match: func(p string) bool {
-			return strings.HasPrefix(p, "execution.accounts.") || strings.HasPrefix(p, "accounts.") && strings.Count(p, ".") == 1
+			return strings.HasPrefix(p, "execution.accounts.") && strings.Count(p, ".") == 2 ||
+				strings.HasPrefix(p, "accounts.") && strings.Count(p, ".") == 1
 		}, Keys: accountExecutionKeys, Modes: defaultModes},
+		{Name: "instrument", Match: isInstrumentPath, Keys: instrumentKeys},
 		{Name: "factor", Match: func(p string) bool {
 			return strings.HasSuffix(p, ".factor") || strings.HasPrefix(p, "run_policy[") && strings.HasSuffix(p, "]") && !strings.Contains(p, ".")
 		}, Keys: factorPolicyKeys},
@@ -219,6 +247,12 @@ func validateAdvanced(path string, fields map[string]any) error {
 		if err := rule.check(key, field, value); err != nil {
 			return err
 		}
+		if key == "instruments" && (section.Name == "execution" || section.Name == "account") {
+			if err := validateInstruments(field, value); err != nil {
+				return err
+			}
+			continue
+		}
 		if nested, ok := value.(map[string]any); ok {
 			if key == "accounts" || key == "by_asset" {
 				for account, item := range nested {
@@ -247,6 +281,46 @@ func validateAdvanced(path string, fields map[string]any) error {
 		}
 	}
 	return nil
+}
+
+// validateInstruments checks an `instruments` map: every key is a positive SID (YAML may give it as a number or
+// a string) and every entry a mapping of ledger instrument fields.
+func validateInstruments(field string, value any) error {
+	iter := reflect.ValueOf(value).MapRange()
+	entries := map[string]any{}
+	for iter.Next() {
+		entries[fmt.Sprint(iter.Key().Interface())] = iter.Value().Interface()
+	}
+	for _, key := range slices.Sorted(maps.Keys(entries)) {
+		path := field + "." + key
+		if sid, err := strconv.ParseInt(key, 10, 32); err != nil || sid <= 0 {
+			return ruleErrorf(CodeAdvancedInvalid, "%s: the key of an instrument is its positive SID, got %q", field, key)
+		}
+		entry, ok := stringKeyed(entries[key])
+		if !ok {
+			return ruleErrorf(CodeAdvancedInvalid, "%s must be a mapping", path)
+		}
+		if err := validateAdvanced(path, entry); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// stringKeyed returns a mapping with string keys: the mapping itself, or a copy of one keyed by other scalars.
+func stringKeyed(value any) (map[string]any, bool) {
+	if m, ok := value.(map[string]any); ok {
+		return m, true
+	}
+	if value == nil || reflect.TypeOf(value).Kind() != reflect.Map {
+		return nil, false
+	}
+	out := map[string]any{}
+	iter := reflect.ValueOf(value).MapRange()
+	for iter.Next() {
+		out[fmt.Sprint(iter.Key().Interface())] = iter.Value().Interface()
+	}
+	return out, true
 }
 
 // check validates value against the rule; key is the bare key (some messages depend on it).

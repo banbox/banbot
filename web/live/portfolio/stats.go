@@ -13,6 +13,7 @@ import (
 	"github.com/banbox/banbot/pkg/colls"
 	"github.com/banbox/banbot/pkg/stats"
 
+	"github.com/banbox/banbot/market/calendar"
 	"github.com/banbox/banbot/opt/metrics"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banexg/log"
@@ -193,6 +194,26 @@ type accountStatistics struct {
 	Pairs             []string         `json:"pairs"`
 }
 
+// realisedByDay sums the realised profit of closed orders per trading date. A profit belongs to the trading day
+// of the instrument's calendar on which the order exited (the same day /today_num counts it on), not to the day
+// it was entered.
+type realisedByDay map[int32]float64
+
+func (d realisedByDay) add(cal *calendar.Calendar, od *ormo.InOutOrder, profit float64) {
+	d[ormo.TradingDate(cal, od.RealExitMS(), false)] += profit
+}
+
+// series is the daily profits in date order.
+func (d realisedByDay) series() []float64 {
+	keys := colls.KeysOfMap(d)
+	slices.Sort(keys)
+	out := make([]float64, 0, len(keys))
+	for _, key := range keys {
+		out = append(out, d[key])
+	}
+	return out
+}
+
 func (h *Portfolio) statisticsCore(ctx context.Context, acc string) (*accountStatistics, error) {
 	sess, conn, err := h.OrderConn(false)
 	if err != nil {
@@ -227,7 +248,7 @@ func (h *Portfolio) statisticsCore(ctx context.Context, acc string) (*accountSta
 	// profits are base currency amounts; a day is the trading day of the order's instrument
 	conv := h.Deps.BaseConv(acc, orders)
 	var fxMissing []string
-	dayPft := make(map[int32]float64) // trading date (YYYYMMDD) -> profit, 每日利润
+	dayPft := make(realisedByDay) // trading date (YYYYMMDD) of the exit -> realised profit, 每日利润
 	for _, od := range orders {
 		if od.Status < ormo.InOutStatusPartEnter || od.Status > ormo.InOutStatusFullExit {
 			continue
@@ -266,15 +287,10 @@ func (h *Portfolio) statisticsCore(ctx context.Context, acc string) (*accountSta
 			doneProfitSum += pft
 			doneProfitRateSum += od.ProfitRate
 			doneTotalCost += od.EnterCost()
-			dayPft[ormo.TradingDate(h.OrderCalendar(od), od.RealEnterMS(), false)] += pft
+			dayPft.add(h.OrderCalendar(od), od, pft)
 		}
 	}
-	dayKeys := colls.KeysOfMap(dayPft)
-	slices.Sort(dayKeys)
-	dayProfits := make([]float64, 0, len(dayKeys)) // Daily Profit 每日利润
-	for _, key := range dayKeys {
-		dayProfits = append(dayProfits, dayPft[key])
-	}
+	dayProfits := dayPft.series() // Daily Profit 每日利润
 	doneProfitMean := doneProfitSum / float64(max(1, doneNum))
 	profitMean := profitSum / float64(max(1, odNum))
 	profitFactor := winValue / max(1e-6, math.Abs(lossValue))

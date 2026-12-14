@@ -109,8 +109,8 @@ func TestSnapshotAcceptsExplicitDirectories(t *testing.T) {
 
 func TestConfigCloneAndSnapshotPreserveDatabase(t *testing.T) {
 	source := &Config{Database: &DatabaseConfig{
-		Url:       "http://questdb.example:9000/runtime_namespace",
-		Retention: "30d", MaxPoolSize: 4, AutoCreate: true, DbType: "questdb",
+		Url:         "http://questdb.example:9000/runtime_namespace",
+		MaxPoolSize: 4, AutoCreate: true, DbType: "questdb",
 		SIDRegistryURL: "postgresql://registry.example/banbot",
 	}}
 

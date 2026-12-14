@@ -554,7 +554,7 @@ func TestMixedLiveQuoteSourceIsFresh(t *testing.T) {
 	}
 }
 
-// Mixed accounts no longer build SharedOrderMgr in live: the runtime refuses the
+// Mixed accounts no longer build a shared order bridge in live: the runtime refuses the
 // legacy bridge outside backtest mode.
 func TestMixedLiveRejectsSharedOrderBridge(t *testing.T) {
 	dir := t.TempDir()

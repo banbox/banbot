@@ -109,16 +109,3 @@ func (c *Config) ValidateLiveRunPlan(facts LiveRunFacts, registered func(name st
 	}
 	return nil
 }
-
-// UnregisteredTimeSeries lists the time-series policy names for which
-// registered reports false, in policy order. It is the shared strategy check of
-// the Web preflight and the backtest entries.
-func (c *Config) UnregisteredTimeSeries(registered func(name string) bool) []string {
-	var missing []string
-	for _, policy := range c.TimeSeriesPolicies() {
-		if !registered(policy.Name) {
-			missing = append(missing, policy.Name)
-		}
-	}
-	return missing
-}

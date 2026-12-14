@@ -24,7 +24,7 @@ import (
 
 // embeddedHubFixture is an embedded production robot with the Hub order manager: ONE
 // SharedAccount owned by the process, borrowed by the runtime (SharedExecution)
-// and served to a TSOrderMgr through an in-process Hub port. No SharedOrderMgr
+// and served to a TSOrderMgr through an in-process Hub port. No other order manager
 // exists for the account.
 type embeddedHubFixture struct {
 	process *Process

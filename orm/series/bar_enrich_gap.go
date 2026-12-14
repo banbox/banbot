@@ -587,11 +587,12 @@ func sameBarColumnValues(run *barColumnRun, names []string, values []any) bool {
 	return true
 }
 
-// updateBarColumns writes the values rows carry for the family columns fields onto the EXISTING bars of an
-// instrument (rows ascending, every stored bar of the covered time span present), then reads the columns back
-// and fails unless every written value is visible: on QuestDB that waits for the WAL to apply the update, and
-// a timeout is an error the caller must treat as "not written". One UPDATE covers a run of bars with equal
-// values, e.g. the bars of one trading day.
+// updateBarColumns fills the family columns fields of the EXISTING bars of an instrument (rows ascending, every
+// stored bar of the covered time span present) with the values rows carry, where the column is still NULL: a
+// stored value is never overwritten. It then reads the columns back and fails unless every bar of rows has a value
+// in each column it brings: on QuestDB that waits for the WAL to apply the update, and a timeout is an error the
+// caller must treat as "not written". One UPDATE per column covers a run of bars with equal values, e.g. the
+// bars of one trading day.
 func (q Store) updateBarColumns(ctx context.Context, exs *orm.Instrument, timeFrame string, fields []*orm.BarField, rows []*orm.DataSeries) *errs.Error {
 	runs := barColumnRuns(fields, rows)
 	if len(runs) == 0 {
@@ -613,20 +614,18 @@ func (q Store) updateBarColumns(ctx context.Context, exs *orm.Instrument, timeFr
 	defer unlock()
 	for i := range runs {
 		run := &runs[i]
-		assigns := make([]string, len(run.names))
-		args := make([]any, 0, len(run.names)+3)
+		// Fill-only: a column is written where it is still NULL ("not fetched yet", what a gap means). A stored
+		// value is never replaced, so a value a user corrected or another writer stored in the meantime survives a
+		// retry. One statement per column, because the NULL test is per column.
 		for j, name := range run.names {
-			assigns[j] = fmt.Sprintf("%s = $%d", storage.QuoteIdent(name), j+1)
-			args = append(args, run.values[j])
-		}
-		n := len(run.names)
-		fromSQL, fromArg := be.BarTimeBound(n+2, run.fromMS)
-		toSQL, toArg := be.BarTimeBound(n+3, run.toMS)
-		sqlText := fmt.Sprintf("UPDATE %s SET %s WHERE sid = $%d AND %s >= %s AND %s <= %s", storage.QuoteIdent(table),
-			strings.Join(assigns, ", "), n+1, storage.QuoteIdent(timeColumn), fromSQL, storage.QuoteIdent(timeColumn), toSQL)
-		args = append(args, exs.ID, fromArg, toArg)
-		if _, err := q.DB.Exec(ctx, sqlText, args...); err != nil {
-			return storage.NewDbErr(core.ErrDbExecFail, err)
+			fromSQL, fromArg := be.BarTimeBound(3, run.fromMS)
+			toSQL, toArg := be.BarTimeBound(4, run.toMS)
+			col := storage.QuoteIdent(name)
+			sqlText := fmt.Sprintf("UPDATE %s SET %s = $1 WHERE sid = $2 AND %s >= %s AND %s <= %s AND %s IS NULL", storage.QuoteIdent(table),
+				col, storage.QuoteIdent(timeColumn), fromSQL, storage.QuoteIdent(timeColumn), toSQL, col)
+			if _, err := q.DB.Exec(ctx, sqlText, run.values[j], exs.ID, fromArg, toArg); err != nil {
+				return storage.NewDbErr(core.ErrDbExecFail, err)
+			}
 		}
 	}
 	check := func() (bool, error) {
@@ -635,8 +634,8 @@ func (q Store) updateBarColumns(ctx context.Context, exs *orm.Instrument, timeFr
 	return be.AwaitBarColumns(ctx, q.Queries, check, table, exs.ID, runs[0].fromMS, runs[len(runs)-1].toMS)
 }
 
-// barColumnsStored reads the columns of fields for the time span of rows and reports whether every non-NULL
-// value rows carry is stored on its bar.
+// barColumnsStored reads the columns of fields for the time span of rows and reports whether every bar has a
+// value (the one rows carry, or one that was stored before: updates are fill-only) in each column rows bring.
 func (q Store) barColumnsStored(ctx context.Context, table, timeColumn string, sid int32, fields []*orm.BarField, rows []*orm.DataSeries) (bool, error) {
 	be := q.SeriesBackend()
 	first, last := int64(0), int64(0)
@@ -698,11 +697,6 @@ func (q Store) barColumnsStored(ctx context.Context, table, timeColumn string, s
 				continue
 			}
 			if got[i+1] == nil {
-				return false, nil
-			}
-			wantNum, wantErr := stats.ToFloat64(val)
-			gotNum, gotErr := stats.ToFloat64(got[i+1])
-			if wantErr != nil || gotErr != nil || wantNum != gotNum {
 				return false, nil
 			}
 			pending--

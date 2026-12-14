@@ -278,7 +278,6 @@ database: # 数据库配置
   # sid_registry_url: postgresql://user:password@127.0.0.1:5432/banbot # QuestDB 多写进程 SID 注册库
   qdb_mem_pct: 0.3 # QuestDB 内存使用比例
   qdb_max_mem_mb: 16384 # QuestDB 最大内存 MB
-  retention: all
   max_pool_size: 50 # 连接池最大大小
   auto_create: true # 数据库不存在时，是否自动创建
   url: postgresql://admin:quest@127.0.0.1:8812/qdb?sslmode=disable

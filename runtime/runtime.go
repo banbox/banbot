@@ -885,7 +885,7 @@ func (r *Runtime) Done() <-chan struct{} {
 	return r.Core.Done()
 }
 
-// Scheduler returns the scheduler owned by this Runtime. Callers of com.Cron keep
+// Scheduler returns the scheduler owned by this Runtime. Callers of the Cron field keep
 // using it; typed runners must schedule work on this instance.
 func (r *Runtime) Scheduler() sched.Scheduler {
 	if r == nil {

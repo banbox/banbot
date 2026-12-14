@@ -7,6 +7,10 @@
     {
       "key": "api_server.enforce_legacy_write_roles",
       "reason": "write roles are always enforced"
+    },
+    {
+      "key": "database.retention",
+      "reason": "nothing read it; the database keeps all data (delete data with the db tools)"
     }
   ],
   "review": []

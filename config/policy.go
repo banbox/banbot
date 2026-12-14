@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/internal/registry"
 	"github.com/banbox/banexg/errs"
 	"gopkg.in/yaml.v3"
 )
@@ -27,7 +28,39 @@ var policyEngineKeys = []string{"engine", "id", "account", "capital_weight", "fa
 // hasPolicyEngine reports whether the raw policy names a known engine. Only an explicit engine opts a strategy
 // into identity/budget semantics; versionless policies keep their open More map, including same-name keys.
 func hasPolicyEngine(fields map[string]any) bool {
-	return fields["engine"] == EngineTimeSeries || fields["engine"] == EngineFactor
+	name, ok := fields["engine"].(string)
+	return ok && KnownEngine(name)
+}
+
+// engineNames are the engines a run_policy may name: the two built-in ones and every engine installed with
+// RegisterEngineName (entry.RegisterEngine does it). config cannot see the engine implementations, only names.
+var engineNames = registry.New[string, struct{}]("engine names")
+
+func init() {
+	engineNames.MustRegister(EngineTimeSeries, struct{}{})
+	engineNames.MustRegister(EngineFactor, struct{}{})
+}
+
+// RegisterEngineName lets run_policy entries select the engine `name`; it fails for an empty or known name.
+func RegisterEngineName(name string) error {
+	if strings.TrimSpace(name) == "" {
+		return errors.New("engine name is required")
+	}
+	return engineNames.Register(name, struct{}{})
+}
+
+// UnregisterEngineName removes a name installed by RegisterEngineName; the built-in engines stay.
+func UnregisterEngineName(name string) error {
+	if name == EngineTimeSeries || name == EngineFactor {
+		return fmt.Errorf("built-in engine %q cannot be unregistered", name)
+	}
+	return engineNames.Unregister(name)
+}
+
+// KnownEngine reports whether run_policy may name the engine.
+func KnownEngine(name string) bool {
+	_, ok := engineNames.Lookup(name)
+	return ok
 }
 
 // EngineKind is the engine that runs the policy; an unset engine is the time-series engine.
@@ -178,7 +211,7 @@ func (c *Config) validatePolicies() error {
 			return NewIssue(CodePolicyNameRequired, fmt.Sprintf("run_policy[%d].name", i), "run_policy[%d] requires a strategy name", i)
 		}
 		engine := policy.EngineKind()
-		if engine != EngineTimeSeries && engine != EngineFactor {
+		if !KnownEngine(engine) {
 			return NewIssue(CodePolicyEngine, fmt.Sprintf("run_policy[%d].engine", i), "run_policy[%d]: unsupported engine %q", i, policy.Engine)
 		}
 		if err := validateAdvanced(fmt.Sprintf("run_policy[%d]", i), policy.Factor); err != nil {

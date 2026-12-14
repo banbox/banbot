@@ -7,7 +7,7 @@
 // rejects every path), so strategy code that assembles a configuration itself cannot widen it.
 //
 // Resolve checks a path early and returns its absolute, symlink-resolved form, for diagnostics and for naming a
-// file. The file operations (Open, Create, OpenFile, MkdirAll, Rename, Remove, ReadFile, WriteFile) do not trust that
+// file. The file operations (Open, Create, OpenFile, MkdirAll, Rename, Remove, ReadFile) do not trust that
 // check: they run through os.Root, which resolves every path element relative to a directory handle held open and
 // refuses symbolic links and `..` that leave it, so replacing a directory by a link between the check and the use
 // fails closed (the operation errors). A strategy compiled into the engine process can still use `os` directly:

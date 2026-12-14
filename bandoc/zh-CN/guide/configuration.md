@@ -266,7 +266,6 @@ accounts:
       pwd: abc
       role: admin  # 可选admin/guest
 database:  # 数据库配置，支持 QuestDB 和 TimescaleDB
-  retention: all
   max_pool_size: 50  # 连接池最大大小
   auto_create: true  # 连接成功后是否初始化/升级 banbot schema
   migrate: false  # true 才允许删除/重命名数据的升级步骤，先看 `banbot tool db-migrate --plan`
@@ -938,7 +937,6 @@ accounts:
 | 键 | 类型 | 默认值 | 约束 | 说明 |
 | --- | --- | --- | --- | --- |
 | `url` | string |  |  | 数据库连接 URL |
-| `retention` | string |  |  | 数据保留期 |
 | `max_pool_size` | integer |  | >= 0 | 最大连接池大小 |
 | `auto_create` | bool |  |  | 不存在时自动创建数据库 |
 | `migrate` | bool |  |  | 允许删除/丢弃/重命名既有数据的升级步骤；未开启时遇到此类步骤会中止启动（先用 tool db-migrate --plan 查看） |
@@ -972,7 +970,7 @@ accounts:
 | `roll` | string |  | `auto` / `manual` / `close_only` | 合约换月时的持仓策略 |
 | `params` | map |  |  | 策略参数 |
 | `pair_params` | map |  |  | 按品种覆盖参数 |
-| `engine` | string |  | `time_series` / `factor` | 运行引擎：time_series（默认）或 factor |
+| `engine` | string |  | `time_series` / `factor` | 运行引擎：time_series（默认）、factor，或运行的二进制注册的引擎名 |
 | `id` | string |  |  | 策略唯一标识（需显式 engine） |
 | `account` | string |  |  | 策略交易的账户（需显式 engine） |
 | `capital_weight` | number |  | >= 0, <= 1 | 账户资金占比 [0,1]（需显式 engine） |
@@ -1080,6 +1078,7 @@ accounts:
 | `data` | `namespace`, `page_rows`, `prefetch_rows`, `prefetch_concurrency`, `page_bytes`, `archive`, `max_records`, `pit_policy` |
 | `execution` | `ts_facade`, `mode`, `store`, `history`, `sender_lease_dir`, `hub_socket`, `live_provider`, `funding_policy`, `protection_mode`, `order_mode`, `near_limit_bps`, `paper_fill_model`, `instruments`, `margin_rate`, `max_account_margin`, `max_virtual_gross`, `strategy_gross_limit`, `accounts` |
 | `account` | `ts_facade`, `mode`, `store`, `history`, `sender_lease_dir`, `hub_socket`, `live_provider`, `funding_policy`, `protection_mode`, `order_mode`, `near_limit_bps`, `paper_fill_model`, `instruments`, `margin_rate`, `max_account_margin`, `max_virtual_gross`, `strategy_gross_limit` |
+| `instrument` | `id`, `version`, `valuation`, `option`, `bond`, `settlement_currency`, `quantity_step`, `contract_size`, `price_tick`, `money_scale`, `min_steps`, `min_notional`, `expiry_ms`, `calendar` |
 | `factor` | `archive`, `chunks`, `snapshot`, `combo`, `portfolio`, `decision`, `research`, `manifest`, `prices`, `funding_source`, `initial_nav`, `max_records`, `definition`, `expressions`, `option_expiry_source`, `terminal_settlement_source`, `pit_min_universe_ratio`, `pit_delist_penalty_bps`, `universe`, `rolling_universe` |
 | `expressions` | `schema_version`, `timeframe`, `bindings`, `params`, `lets`, `outputs`, `combine` |
 | `binding` | `source`, `timeframe`, `sampling`, `max_age_ms` |
