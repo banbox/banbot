@@ -21,7 +21,9 @@ import (
 // Expansion works on parsed values, after YAML decoding: map keys, comments and the YAML structure are never
 // expanded, and an expanded value cannot change the document. A plain (unquoted) scalar is typed after
 // expansion, so `port: ${PORT}` yields an integer; a quoted scalar stays a string. Errors name the field and
-// the variable, never a value.
+// the variable, never a value. A problem is fatal only when the field is still supplied by that layer after
+// the layers are merged: a ${VAR} that a later layer overrides (config.yml placeholders overridden by
+// config.local.yml) needs no variable.
 var envNamePattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 // envRef is one problem found while expanding a string.
@@ -77,9 +79,9 @@ func expandEnvText(s string) (string, []envRef) {
 }
 
 // expandLayerEnv decodes one YAML document into a map with every string value expanded. envPaths lists the
-// leaf paths whose value came from an expansion. In strict mode a problem is an error carrying every issue of
-// the document; in lenient mode (stored snapshots) it is returned as warnings and the reference expands empty.
-func expandLayerEnv(raw []byte, lenient bool) (layer map[string]any, envPaths map[string]bool, warnings []string, err error) {
+// leaf paths whose value came from an expansion. A problem expands the reference to the empty string and is
+// returned as an issue; the caller decides whether it is fatal (a later layer may override the field).
+func expandLayerEnv(raw []byte) (layer map[string]any, envPaths map[string]bool, issues []Issue, err error) {
 	var doc yaml.Node
 	if err := yaml.Unmarshal(raw, &doc); err != nil {
 		return nil, nil, nil, err
@@ -88,7 +90,6 @@ func expandLayerEnv(raw []byte, lenient bool) (layer map[string]any, envPaths ma
 		return nil, nil, nil, nil
 	}
 	envPaths = make(map[string]bool)
-	var issues []Issue
 	var walk func(path string, n *yaml.Node)
 	walk = func(path string, n *yaml.Node) {
 		switch n.Kind {
@@ -120,18 +121,10 @@ func expandLayerEnv(raw []byte, lenient bool) (layer map[string]any, envPaths ma
 		}
 	}
 	walk("", doc.Content[0])
-	if len(issues) > 0 {
-		if !lenient {
-			return nil, nil, nil, &IssueList{Issues: issues}
-		}
-		for _, issue := range issues {
-			warnings = append(warnings, issue.Message)
-		}
-	}
 	if err := doc.Content[0].Decode(&layer); err != nil {
 		return nil, nil, nil, err
 	}
-	return layer, envPaths, warnings, nil
+	return layer, envPaths, issues, nil
 }
 
 // SubstituteEnvVars expands the references of free text outside a configuration layer (the inspector

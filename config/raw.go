@@ -209,6 +209,7 @@ func configVersionIsV2(raw []byte) bool {
 func parseRawLayers(raws [][]byte, paths []string, userLevel []bool, lenient bool) (*Raw, *errs.Error) {
 	var warnings []string
 	var issues []Issue
+	var pendingEnv []pendingEnvIssue
 	merged := make(map[string]any)
 	llmMerged := make(map[string]any)
 	origins := make(map[string]FieldOrigin)
@@ -223,15 +224,16 @@ func parseRawLayers(raws [][]byte, paths []string, userLevel []bool, lenient boo
 			}
 			return nil, errs.New(core.ErrBadConfig, yamlIssue(err, paths[i]))
 		}
-		layer, envPaths, envWarnings, err := expandLayerEnv(raw, lenient)
+		layer, envPaths, envIssues, err := expandLayerEnv(raw)
 		if err != nil {
-			if len(IssuesOf(err)) > 0 {
-				return nil, errs.New(core.ErrBadConfig, layerIssue(err, paths[i]))
-			}
 			return nil, errs.New(core.ErrBadConfig, yamlIssue(err, paths[i]))
 		}
-		for _, w := range envWarnings {
-			warnings = append(warnings, paths[i]+": "+w)
+		for _, issue := range envIssues {
+			if lenient {
+				warnings = append(warnings, paths[i]+": "+issue.Message)
+			} else {
+				pendingEnv = append(pendingEnv, pendingEnvIssue{issue: issue, source: paths[i]})
+			}
 		}
 		colls.DeepCopyMap(llmMerged, extractLLMSection(layer))
 		if i < len(userLevel) && userLevel[i] {
@@ -260,6 +262,9 @@ func parseRawLayers(raws [][]byte, paths []string, userLevel []bool, lenient boo
 		}
 		recordLayerOrigins(origins, merged, layer, paths[i], envPaths)
 		mergeConfigLayer(merged, layer)
+	}
+	if err := fatalEnvIssues(pendingEnv, origins); err != nil {
+		return nil, errs.New(core.ErrBadConfig, err)
 	}
 	for name := range aliasedAccounts {
 		if !declaredAccounts[name] {
@@ -498,4 +503,29 @@ func (r *Raw) decode() (*Config, *errs.Error) {
 
 func decodeInto(fields map[string]any, target any) error {
 	return mapstructure.Decode(fields, target)
+}
+
+// pendingEnvIssue is an env_var_* problem of one layer, judged once all layers are merged.
+type pendingEnvIssue struct {
+	issue  Issue
+	source string
+}
+
+// fatalEnvIssues keeps the problems whose field is still supplied by the layer that has them; a field a later
+// layer overrides never uses the unresolved reference.
+func fatalEnvIssues(pending []pendingEnvIssue, origins map[string]FieldOrigin) error {
+	var kept []Issue
+	for _, p := range pending {
+		if origin, ok := origins[p.issue.Field]; ok && origin.Source == p.source {
+			issue := p.issue
+			if len(pending) > 1 {
+				issue.Message = filepath.Base(p.source) + ": " + issue.Message
+			}
+			kept = append(kept, issue)
+		}
+	}
+	if len(kept) == 0 {
+		return nil
+	}
+	return &IssueList{Issues: kept}
 }

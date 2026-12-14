@@ -175,3 +175,21 @@ llm_models: {m: {api_type: openai, api_key: `+s+`}}
 		t.Fatal("Desensitize must not modify the source config")
 	}
 }
+
+// A placeholder that a later layer overrides needs no variable (config.yml placeholders, config.local.yml
+// literals); one the merged result still takes from its layer is an error.
+func TestEnvPlaceholderOverriddenByLaterLayerIsNotAnError(t *testing.T) {
+	dir := t.TempDir()
+	base := filepath.Join(dir, "config.yml")
+	local := filepath.Join(dir, "config.local.yml")
+	os.WriteFile(base, []byte("base_currency: '${BB_OVR_A}'\nleverage: '${BB_OVR_B}'\n"), 0o600)
+	os.WriteFile(local, []byte("base_currency: USDT\n"), 0o600)
+	_, err := ParseSpecFiles([]string{base, local}, false)
+	issues := IssuesOf(err)
+	if len(issues) != 1 || issues[0].Field != "leverage" || issues[0].Code != CodeEnvVarMissing {
+		t.Fatalf("want only the un-overridden leverage: %v", err)
+	}
+	if strings.Contains(err.Error(), "BB_OVR_A") {
+		t.Fatalf("overridden placeholder reported: %v", err)
+	}
+}

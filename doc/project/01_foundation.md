@@ -185,7 +185,7 @@
 4. `readRaw`（`config/raw.go`）读取文件，拒绝 `.json`；`parseRawLayers` 逐层处理：
    - `configDocument`：要求单个 YAML 文档、根为 mapping、不能有重复键、根上没有因子引擎键；`config_version` 只能是整数 1/2 且被忽略。
    - `extractLLMSection`：单独抽出 `llm_models`（经 `SubstituteEnvValue`（`config/llm_models.go`））。模型的 `agent_share_trading_data` 缺省为 `false`，需在助手实际使用的模型上显式开启，模型继承不传递此权限。
-   - `expandLayerEnv`（`config/envexpand.go`）：YAML 解码成 `yaml.Node` 后对每个字符串**值**做 `${VAR}` / `${VAR:-default}` 展开（映射键、注释、结构不展开；`$${` 是字面 `${`，裸 `$` 与 `$VAR` 不展开）；未加引号的标量展开后按文本重新定型（`port: ${PORT}` 得整数），引号标量保持字符串。变量未设置或为空且无默认值是 `env_var_missing`，引用语法不合法是 `env_var_invalid`（类型化 `config.Issue`，字段为值的路径，消息只含变量名、不含值；一份文档的全部问题一并返回）。宽松解析（已存快照）把这些问题降为警告并展开为空串。展开自 `${VAR}` 的叶子在来源里记 `Env: true`。
+   - `expandLayerEnv`（`config/envexpand.go`）：YAML 解码成 `yaml.Node` 后对每个字符串**值**做 `${VAR}` / `${VAR:-default}` 展开（映射键、注释、结构不展开；`$${` 是字面 `${`，裸 `$` 与 `$VAR` 不展开）；未加引号的标量展开后按文本重新定型（`port: ${PORT}` 得整数），引号标量保持字符串。变量未设置或为空且无默认值是 `env_var_missing`，引用语法不合法是 `env_var_invalid`（类型化 `config.Issue`，字段为值的路径，消息只含变量名、不含值；问题先记下，各层合并后只保留字段仍由该层提供的（`fatalEnvIssues`：被后面的层覆盖的占位符不要求变量），一并报出）。宽松解析（已存快照）把这些问题降为警告并展开为空串。展开自 `${VAR}` 的叶子在来源里记 `Env: true`。
    - 用户级层（`LoadOptions.UserLevel`，`tool validate-config --user-level`）：除数据目录默认文件外，所有 `--config` 文件与 `--config-data` 为用户级，`userLevelSecrets`（`config/user_level.go`）把其中的字面凭据（键名含 secret/password/token/api_key 等、`accounts.*.prod|test` 下除 `uid` 外的值、带内嵌凭据的 URL）报为警告 `secret_in_user_config`（`Spec.LayerIssues()`；来自 `${VAR}` 的值、`*_env`/`*_file` 键不报）。
    - `normalizeConfigLayer`（`config/shallow.go`）：去掉 `config_version`，展开 `factor` 块为扁平键，处理 `execution.accounts` 别名，规范密码为文本。
    - `validateLayerSections`：data/execution/accounts/run_policy 的结构与允许键校验（`advanced.go` 的声明式表）。

@@ -254,6 +254,8 @@ func TestPackageConfigEnvPlaceholdersResolve(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("BANBOT_ACCOUNTS_LIVE_PROD_API_KEY", "env-key")
+	t.Setenv("BANBOT_ACCOUNTS_LIVE_PROD_API_SECRET", "env-secret")
+	t.Setenv("BANBOT_RPC_CHANNELS_TG_TOKEN", "env-token")
 	t.Setenv("BANBOT_DATABASE_URL", "postgresql://u:p@h:1/db")
 	t.Setenv(packageTurnstileEnv, "ts-secret")
 	main := filepath.Join(dir, "config.yml")

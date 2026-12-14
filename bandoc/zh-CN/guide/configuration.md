@@ -49,7 +49,7 @@ bot backtest --datadir /path/to/data --no-default --config experiment.yml
 | `${VAR:-默认}` | `VAR` 的值，未设置或为空时取默认 |
 | `$${` | 字面量 `${`（转义）；单独的 `$` 与 `$VAR` 不展开 |
 
-展开发生在 YAML 解码之后，只作用于值：映射键、注释与 YAML 结构不展开，展开出来的文本也不能改变文档结构。未加引号的标量按展开后的文本定型（`port: ${PORT}` 得整数），加引号的保持字符串；含 `$` 的 bcrypt 哈希请写成 `"${HASH_VAR}"`。引用语法不合法（如 `${A-B}`、缺少 `}`）报 `env_var_invalid`。两个错误码都是类型化问题，`tool validate-config` 会在 `problems` 中给出。`venues.<id>`、`accounts.<name>.prod/test`、`database.url`、通知渠道与 `llm_models` 的凭据都用同一语法；`tool config-upgrade` 保留 `${VAR}` 原文，不写入展开后的值。
+展开发生在 YAML 解码之后，只作用于值：映射键、注释与 YAML 结构不展开，展开出来的文本也不能改变文档结构。未加引号的标量按展开后的文本定型（`port: ${PORT}` 得整数），加引号的保持字符串；含 `$` 的 bcrypt 哈希请写成 `"${HASH_VAR}"`。合并后的字段若被后面的层覆盖，被覆盖层里的占位符不需要变量（`config.yml` 写 `${VAR}`、`config.local.yml` 写字面值是合法的）。引用语法不合法（如 `${A-B}`、缺少 `}`）报 `env_var_invalid`。两个错误码都是类型化问题，`tool validate-config` 会在 `problems` 中给出。`venues.<id>`、`accounts.<name>.prod/test`、`database.url`、通知渠道与 `llm_models` 的凭据都用同一语法；`tool config-upgrade` 保留 `${VAR}` 原文，不写入展开后的值。
 
 **两级配置。** 站点或平台把配置分成两层，凭据不进用户编辑的文件：
 
