@@ -98,6 +98,7 @@ type BTResult struct {
 	obsCals      []*calendar.Calendar // calendars of the traded instruments: the Ulcer observation days
 	// DailyUlcer holds DailyEquity (052: [UTC day end ms, equity], every day, never decimated) and the Ulcer state.
 	metrics.DailyUlcer
+	DetailExtras
 	stateMu   sync.Mutex // serialises the feed goroutine (logState/applyLiquidation) with Collect (status-dump timer)
 	CalcDiff  float64    `json:"calcDiff"`
 	Stability float64    `json:"stability"`
@@ -273,6 +274,7 @@ func (r *BTResult) collect() *errs.Error {
 	rdeps := r.reportRuntimeDeps()
 	conv := rdeps.baseConv(orders)
 	var fxMissing []string
+	var fees feeAccumulator
 	for _, od := range orders {
 		// money totals are base currency amounts; an order without an FX rate is flagged, not counted as 0
 		rate, rateOK := orderBaseRate(conv, od)
@@ -295,6 +297,7 @@ func (r *BTResult) collect() *errs.Error {
 		if od.Exit != nil {
 			sumFee += od.Exit.FeeQuote * rate
 		}
+		fees.add(od, rate, func(ms int64) int32 { return ormo.TradingDate(rdeps.instrumentOf(od).Calendar(), ms, false) })
 		sumCost += od.EnterCost() / od.Leverage * rate
 		if od.Profit > 0 {
 			winCount += 1
@@ -319,6 +322,7 @@ func (r *BTResult) collect() *errs.Error {
 	}
 	r.TfHits = tfHits
 	r.FXUnavailable = fxMissing
+	r.FeeBreakdown = fees.result()
 	r.obsCals = rdeps.orderCalendars(orders)
 	r.AnnualDays = metrics.AnnualFactor(r.EndMS, r.obsCals...)
 	r.RejectCounts = r.rejectCounts(orders)
@@ -437,6 +441,7 @@ func (r *BTResult) normalizeDetailShape() {
 	if r.RejectCounts == nil {
 		r.RejectCounts = map[string]int{}
 	}
+	r.DetailExtras.normalize()
 }
 
 func ParseBtResult(path string) (*BTResult, *errs.Error) {

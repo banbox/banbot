@@ -410,7 +410,7 @@ Related root keys:
 #### Defaults
 
 - `profile`: may be omitted when the label itself is a built-in profile (the label is used); any other label needs `profile`.
-- `base_currency`: when omitted it is derived only if the first `quote` of every market that declares `quote` is the same currency; otherwise it is required.
+- `base_currency`: when omitted it is derived only if every market that declares `quote` lists exactly one, they are the same currency and no market is `type: inverse`; otherwise loading fails with `base_currency_ambiguous` (a market lists several `quote` currencies, or a market is coin-margined) or `base_currency_required` (nothing to derive it from) and it must be written; the engine never silently takes the first `quote`.
 - Account `venue`: may be omitted when the markets have exactly one trading venue; with several trading venues an account that carries credentials must set it. An account with neither credentials nor `venue` is a paper account that can trade every market in `dry_run` and backtests.
 - `run_policy[].markets`: when omitted the policy runs on every market.
 
@@ -438,7 +438,7 @@ These errors are reported when the configuration is loaded, without any network 
 | Data venue cannot serve K-lines; broker cannot trade | `cannot serve klines`; `cannot trade` |
 | Label is not a built-in profile and `profile` is missing; unknown `profile` | `profile is required`; `unknown rule profile` |
 | `type`, `asset` or `kind` outside the allowed values | `unknown market type`; `unknown value` |
-| `base_currency` omitted and not derivable | `` `base_currency` is required `` |
+| `base_currency` omitted and not derivable | `` `base_currency` is required `` (`base_currency_required`; `base_currency_ambiguous` for several `quote` currencies or a coin-margined market) |
 | Account `venue` is not the broker of any market; account with credentials lacks `venue` while there are several trading venues | `is not the broker of any market`; `venue is required` |
 | A non-empty `prod`/`test` block lacks a credential field its venue requires | `accounts.main.prod: venue longbridge requires credential token` |
 | Unknown key under `prod`/`test` (a typo such as `api_keyy`) | `... is not a credential key` |

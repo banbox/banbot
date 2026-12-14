@@ -38,10 +38,10 @@ func (k EventKind) String() string {
 // (below_lot, below_min_qty, below_min_notional, no_short, not_sellable, exceeds_sellable, suspended,
 // close_only, limit_up, limit_down, bad_input).
 const (
-	RejectFXUnavailable     = "fx_unavailable"     // the base currency cannot be converted to the settlement currency
-	RejectValueUnavailable  = "value_unavailable"  // the account cannot be valued (missing mark or rate)
-	RejectInsufficientFunds = "insufficient_funds" // the account cannot pay for the order
-	RejectRoundsToZero      = "rounds_to_zero"     // the sized quantity is zero
+	RejectFXUnavailable     = rule.CodeFXUnavailable     // the base currency cannot be converted to the settlement currency
+	RejectValueUnavailable  = rule.CodeValueUnavailable  // the account cannot be valued (missing mark or rate)
+	RejectInsufficientFunds = rule.CodeInsufficientFunds // the account cannot pay for the order
+	RejectRoundsToZero      = rule.CodeRoundsToZero      // the sized quantity is zero
 )
 
 // Rejection says why an entry or exit was refused. Delivered with EvtOrderRejected and counted by reason.

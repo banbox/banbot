@@ -408,7 +408,7 @@ llm_models:  # LLM 模型配置，键为模型名；需由策略项目或工具�
 #### 默认值规则
 
 - `profile`：标签本身是内置 profile 时可省略（取标签）；其他标签必须写 `profile`。
-- `base_currency`：省略时，只有所有声明了 `quote` 的市场的首个 `quote` 恰好是同一种货币才自动取该值；否则必须填写。
+- `base_currency`：省略时，只有每个声明了 `quote` 的市场都只写一个 `quote`、这些 `quote` 是同一种货币、且没有 `type: inverse` 的市场，才自动取该值；否则报 `base_currency_ambiguous`（某个市场写了多个 `quote`，或有币本位市场）或 `base_currency_required`（无法推导），必须显式填写，引擎不会静默取第一个 `quote`。
 - 账户的 `venue`：全部市场只有一个下单场所时可省略；有多个下单场所时，带凭据的账户必须填写。没有凭据也没有 `venue` 的账户是纸面账户，可在 `dry_run` 与回测中交易所有市场。
 - `run_policy[].markets`：省略时策略运行在全部市场。
 
@@ -436,7 +436,7 @@ llm_models:  # LLM 模型配置，键为模型名；需由策略项目或工具�
 | 行情场所不能提供 K 线；下单场所不能交易 | `cannot serve klines`；`cannot trade` |
 | 标签不是内置 profile 且未写 `profile`；`profile` 不存在 | `profile is required`；`unknown rule profile` |
 | `type`、`asset`、`kind` 取值不在允许范围 | `unknown market type`；`unknown value` |
-| `base_currency` 省略且无法推导 | `` `base_currency` is required `` |
+| `base_currency` 省略且无法推导 | `` `base_currency` is required ``（`base_currency_required`；多个 `quote` 或币本位市场为 `base_currency_ambiguous`） |
 | 账户 `venue` 不是任何市场的下单场所；多个下单场所时带凭据的账户未写 `venue` | `is not the broker of any market`；`venue is required` |
 | 非空的 `prod`/`test` 缺少场所要求的凭据字段 | `accounts.main.prod: venue longbridge requires credential token` |
 | `prod`/`test` 下有未知键（如拼错 `api_keyy`） | `... is not a credential key` |
