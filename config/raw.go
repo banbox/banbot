@@ -361,9 +361,6 @@ func validateLayerSections(layer map[string]any) error {
 				}
 			}
 		}
-		if value, exists := policy["engine"]; exists && value != EngineTimeSeries && value != EngineFactor {
-			return fmt.Errorf("run_policy[%d]: unsupported engine %q", i, value)
-		}
 		if value, exists := policy["capital_weight"]; exists {
 			switch value.(type) {
 			case int, uint64, float64:

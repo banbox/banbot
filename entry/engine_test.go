@@ -193,3 +193,38 @@ func TestRunLiveDrivesRegisteredEngine(t *testing.T) {
 		t.Fatalf("non-live engine accepted: %v", err)
 	}
 }
+
+// An engine installed with RegisterEngine is selectable from YAML: config recognises the names the registry
+// installed instead of a fixed pair. An unregistered name stays an open strategy key of a time-series policy.
+func TestRegisteredEngineIsSelectableFromConfig(t *testing.T) {
+	const name = "stat_arb_test_engine"
+	yaml := "base_currency: USDT\nmarkets: {crypto: {venue: binance, type: linear}}\ntime_start: '20240101'\ntime_end: '20240201'\n" +
+		"run_policy:\n  - {name: Demo, engine: " + name + ", id: demo}\n"
+	load := func() *config.RunPolicyConfig {
+		spec, err := config.LoadSpec(&config.LoadOptions{NoDefault: true, ConfigData: yaml}, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return spec.View().Policies[0]
+	}
+	if p := load(); p.ExplicitEngine || p.EngineKind() != config.EngineTimeSeries {
+		t.Fatalf("an unregistered engine name is no engine selection: %+v", p)
+	}
+	var ran []string
+	if err := RegisterEngine(name, fakeEngine{name: name, ran: &ran}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = engineRegistry.Unregister(name)
+		_ = config.UnregisterEngineName(name)
+	})
+	if p := load(); !p.ExplicitEngine || p.EngineKind() != name || p.StrategyID != "demo" {
+		t.Fatalf("a registered engine must be selected from YAML: %+v", p)
+	}
+	if err := RegisterEngine(name, fakeEngine{name: name, ran: &ran}); err == nil {
+		t.Fatal("duplicate registration accepted")
+	}
+	if config.KnownEngine("nope") || !config.KnownEngine(config.EngineFactor) {
+		t.Fatal("KnownEngine must answer for registered names only")
+	}
+}

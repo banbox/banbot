@@ -976,7 +976,7 @@ The tables below are generated from the configuration struct tags (`config/types
 | `roll` | string |  | `auto` / `manual` / `close_only` | Position policy at a contract roll: auto (default), manual or close_only. |
 | `params` | map |  |  | Strategy parameters (name -> number). |
 | `pair_params` | map |  |  | Per-pair parameter overrides keyed market@symbol or symbol. |
-| `engine` | string |  | `time_series` / `factor` | Engine running the policy: time_series (default) or factor. An explicit engine enables id/account/capital_weight/factor keys. |
+| `engine` | string |  | `time_series` / `factor` | Engine running the policy: time_series (default), factor, or the name of an engine the running binary registered. An explicit engine enables id/account/capital_weight/factor keys. |
 | `id` | string |  |  | Unique strategy identity (explicit engine only). |
 | `account` | string |  |  | Account the policy trades on (explicit engine only). |
 | `capital_weight` | number |  | >= 0, <= 1 | Share of the account capital in [0,1] (explicit engine only), not an alias of stake_rate. |

@@ -972,7 +972,7 @@ accounts:
 | `roll` | string |  | `auto` / `manual` / `close_only` | 合约换月时的持仓策略 |
 | `params` | map |  |  | 策略参数 |
 | `pair_params` | map |  |  | 按品种覆盖参数 |
-| `engine` | string |  | `time_series` / `factor` | 运行引擎：time_series（默认）或 factor |
+| `engine` | string |  | `time_series` / `factor` | 运行引擎：time_series（默认）、factor，或运行的二进制注册的引擎名 |
 | `id` | string |  |  | 策略唯一标识（需显式 engine） |
 | `account` | string |  |  | 策略交易的账户（需显式 engine） |
 | `capital_weight` | number |  | >= 0, <= 1 | 账户资金占比 [0,1]（需显式 engine） |
