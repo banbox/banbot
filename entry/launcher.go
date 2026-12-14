@@ -2,6 +2,8 @@ package entry
 
 import (
 	"context"
+	"errors"
+	"sync"
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"
@@ -160,8 +162,14 @@ func (l *Launcher) Open(ctx context.Context, robot LiveRobot) (handle *LiveHandl
 		// Embedded mode holds the account credentials. The execution-backed order managers do not honour
 		// AccountConfig.NoTrade, so a failed check stops the robot (fail closed) instead of silently trading a
 		// misconfigured account. Hub robots hold no credentials: the Hub account owner verifies its accounts.
-		if err = l.verify(rt.BizDeps()); err != nil {
+		err = l.verify(rt.BizDeps())
+		// the robots of a run start concurrently: none goes on before every account passed its check
+		gateErr := s.verifyGate.pass(ctx, err == nil)
+		if err != nil {
 			return nil, err
+		}
+		if gateErr != nil {
+			return nil, gateErr
 		}
 	}
 	for _, symbol := range robot.Symbols {
@@ -190,6 +198,52 @@ func (l *Launcher) Open(ctx context.Context, robot LiveRobot) (handle *LiveHandl
 		return nil, err
 	}
 	return h, nil
+}
+
+// verifyGate is the barrier of one live run between the account check of its robots and everything after it
+// (market sync, account bring-up, order recovery, jobs, dashboard): every robot reports the outcome of its check
+// and goes on only when all of them passed. One failure, or the end of the run, releases the others with an error.
+type verifyGate struct {
+	mu      sync.Mutex
+	pending int
+	failed  bool
+	done    chan struct{}
+	closed  bool
+}
+
+// newVerifyGate is the gate of a run of n robots.
+func newVerifyGate(n int) *verifyGate {
+	return &verifyGate{pending: n, done: make(chan struct{})}
+}
+
+// pass reports the outcome of one robot's account check and, for a robot that passed, waits for the others. A
+// nil gate (a robot launched on its own) lets the robot through.
+func (g *verifyGate) pass(ctx context.Context, ok bool) error {
+	if g == nil {
+		return nil
+	}
+	g.mu.Lock()
+	g.pending--
+	g.failed = g.failed || !ok
+	if (g.failed || g.pending <= 0) && !g.closed {
+		g.closed = true
+		close(g.done)
+	}
+	g.mu.Unlock()
+	if !ok {
+		return nil
+	}
+	select {
+	case <-g.done:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.failed {
+		return errors.New("live account check: another account of this run failed its check, no account starts")
+	}
+	return nil
 }
 
 func (l *Launcher) verify(deps *biz.RuntimeDeps) error {

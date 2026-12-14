@@ -68,7 +68,10 @@ type explicitEntrySession struct {
 	// newVenue replaces the venue constructor (exgmarket.MarketOptions.New); nil = the banexg registry.
 	newVenue func(name string, options map[string]interface{}) (banexg.Venue, *errs.Error)
 	// hooks replace launch stages (test doubles of the Launcher); the zero value runs the real stages.
-	hooks          LaunchHooks
+	hooks LaunchHooks
+	// verifyGate holds the robots of a live run after their account check until every account passed (nil: a
+	// robot launched on its own).
+	verifyGate     *verifyGate
 	profileStarted bool
 	profileStop    func()
 }

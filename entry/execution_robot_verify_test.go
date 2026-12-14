@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/banbox/banbot/rtenv"
 
@@ -99,5 +100,71 @@ func TestAccountOnTwoMarketTypesIsRefusedBeforeLaunch(t *testing.T) {
 	venue, err := resolveAccountVenue(cfg, markets, "acc")
 	if err == nil || venue != nil || err.Code != errs.CodeNotSupport || !strings.Contains(err.Message(), "several sessions") {
 		t.Fatalf("a two-type account must be refused, got %v %v", venue, err)
+	}
+}
+
+// The robots of one run start concurrently: none goes past its account check before every account of the run
+// passed its own, so an account never trades while the check of another can still fail (and stop the run).
+func TestNoRobotStartsBeforeEveryAccountPassedItsCheck(t *testing.T) {
+	reached := errors.New("startup reached")
+	startup := func(context.Context, *runtimepkg.LiveShell) error { return reached }
+
+	// the other account fails its check: this one passes its own and stops at the verify stage
+	session, snapshot, c, binding, _ := timeSeriesAccountStartupFixture(t)
+	session.verifyGate = newVerifyGate(2)
+	var stages []Stage
+	session.hooks.Trace = func(stage Stage) { stages = append(stages, stage) }
+	if err := session.verifyGate.pass(context.Background(), false); err != nil {
+		t.Fatalf("the failing account reports and does not wait: %v", err)
+	}
+	err := session.runTimeSeriesExecutionAccount(context.Background(), snapshot, c, binding, startup)
+	if err == nil || errors.Is(err, reached) || !strings.Contains(err.Error(), "another account") {
+		t.Fatalf("an account must not start when another failed its check, got %v", err)
+	}
+	if len(stages) == 0 || stages[len(stages)-1] != StageVerify {
+		t.Fatalf("stages = %v, want to stop at verify", stages)
+	}
+
+	// the other account is still being checked: this one waits, and starts once it passed
+	session, snapshot, c, binding, _ = timeSeriesAccountStartupFixture(t)
+	gate := newVerifyGate(2)
+	session.verifyGate = gate
+	synced := make(chan struct{})
+	realSync := session.hooks.Sync
+	session.hooks.Sync = func(ctx context.Context, rt *runtimepkg.Runtime) *errs.Error {
+		close(synced)
+		if realSync != nil {
+			return realSync(ctx, rt)
+		}
+		return session.syncRuntime(ctx, rt)
+	}
+	result := make(chan error, 1)
+	go func() {
+		result <- session.runTimeSeriesExecutionAccount(context.Background(), snapshot, c, binding, startup)
+	}()
+	select {
+	case <-synced:
+		t.Fatal("the robot went past the verify stage while another account was unchecked")
+	case err := <-result:
+		t.Fatalf("the robot ended while another account was unchecked: %v", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	if err := gate.pass(context.Background(), true); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-result; !errors.Is(err, reached) {
+		t.Fatalf("every account passed: the robot must start, got %v", err)
+	}
+
+	// a cancelled run releases the waiters
+	gate = newVerifyGate(2)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := gate.pass(ctx, true); !errors.Is(err, context.Canceled) {
+		t.Fatalf("a cancelled run must release the gate, got %v", err)
+	}
+	var none *verifyGate
+	if err := none.pass(context.Background(), true); err != nil {
+		t.Fatalf("no gate: %v", err)
 	}
 }
