@@ -99,7 +99,8 @@ func TestLiveFakeVenueThrottledEntryIsBoundedThenTyped(t *testing.T) {
 func TestLiveFakeVenueOrderRateGuardHaltsTheAccount(t *testing.T) {
 	w := newFVWorld(t, fvSpecs())
 	w.setPrice("BTC/USDT:USDT", 100)
-	w.guard = exacct.SubmitGuardConfig{MaxOrders: 2, Window: time.Minute}
+	// the guard counts sends on the wall clock: the window must outlast the test however starved the machine is
+	w.guard = exacct.SubmitGuardConfig{MaxOrders: 2, Window: time.Hour}
 	rt := w.start()
 	defer rt.Stop()
 	v := w.venues["fv-crypto"]

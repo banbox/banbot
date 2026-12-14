@@ -99,6 +99,10 @@ func (b *SharedAccountBorrow) ApplyPendingCommand(caller context.Context, comman
 		return 0, err
 	}
 	var revision int64
+	// a routine reconciliation cycle holds the account unready for a moment: wait it out instead of refusing
+	if err = b.service.awaitReconcileCycle(b.Ctx, caller); err != nil {
+		return 0, err
+	}
 	err = b.Use(func(s *SharedAccount) error {
 		ctx, done := JoinedOperationContext(b.Ctx, caller)
 		defer done()

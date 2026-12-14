@@ -120,6 +120,8 @@ type SharedAccount struct {
 	haltMu               sync.Mutex        // orders the stored halted state of the guard against its reset (order_halt.go)
 	settle               settleTracker     // settlement event delivery record (settle_remote.go)
 	quotes               pendingQuoteState // in-process quote bookkeeping of pending execution (pending_registry.go)
+	cycleMu              sync.Mutex        // guards cycle (reconcile_cycle.go)
+	cycle                chan struct{}     // open while the report worker runs a reconciliation cycle
 }
 
 func NewSharedAccount(owner *AccountHandle, opts SharedExecutionOptions) (*SharedAccount, error) {
