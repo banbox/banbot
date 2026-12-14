@@ -163,6 +163,10 @@
 | JS 策略 | `ctx.ta` 参数错误改为可捕获的 TypeError | 依赖旧的静默行为的脚本需检查 |
 | 回测/研究 | research 与 dev 回测默认进程内执行；超参 trial 进程内并行，结果写 `trials.jsonl`（格式不变），不再解析文本日志 | 外部脚本如解析旧日志需改读 `trials.jsonl` |
 | 数据与序列 | 无产出方的 `opt_greeks` 序列与 `SyncOptGreeks` 删除（不建表、不做 DROP 迁移）；债券条款随 `series ref-sync --bonds` 同步 | 无需操作 |
+| 包路径 | 顶层目录 52 → 34：`colls fsx textx sysx cliui banio sched stats` → `pkg/<name>`，`quant/risk` → `pkg/stats/risk`，`calendar rule pricing` → `market/<name>`，`control audit tools/dataio` → `biz/<name>`，`preflight` → `entry/preflight`，`derive` → `orm/derive`，`rpc` → `notify/channel`（包名 `channel`），`runtimeplan` → `runtime/plan`（包名 `plan`），`tools` → `cli/tool/offline`（包名 `offline`） | 外部代码改 import；策略源码用 `tool migrate-strategy` |
+| 配置变量 | 字符串值内只展开 `${VAR}` 与 `${VAR:-默认}`，`$${` 为字面量；裸 `$VAR` 不再展开；未设置的变量报 `env_var_missing` | 把 `$VAR` 改成 `${VAR}` |
+| CLI | `version --json` 的 `banbot` 键改为 `version`；`tool symbols` 删除 `--symbol`/`--after-id` 与旧输出形状（改用 `--q`/`--cursor`）；`tool test-live-bars` 删除；破坏性数据库迁移须 `database.migrate: true` 或 `tool db-migrate --apply` | 调整脚本与部署配置 |
+| 模拟盘 | dry_run 永续默认按场所真实资金费率记账（`funding_policy: venue-rate`）；纸面成交执行与回测相同的时段、竞价、涨跌停、停牌守卫；写接口一律校验角色（无 `acc_roles` 的用户只读） | 需要旧行为时设 `funding_policy: explicit-zero`；给用户配置 `acc_roles` |
 
 ## 6. 遗留限制
 
