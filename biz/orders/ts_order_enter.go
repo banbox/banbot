@@ -130,7 +130,7 @@ func (m *TSOrderMgr) normalizeEntryLocked(e *hubEntry) error {
 	if req.Leverage == 0 {
 		req.Leverage = gate.accountLeverage()
 	}
-	// A stop entry (trigger, no limit) keeps the empty type like LocalOrderMgr's
+	// A stop entry (trigger, no limit) keeps the empty type like SimBroker's
 	// request: a default limit near the market would turn it into a stop-limit
 	// whose limit can no longer fill after the trigger.
 	defaultStyle := req.OrderType == core.OrderTypeEmpty && e.defaults.orderType != "" && !(req.Stop > 0 && req.Limit == 0)

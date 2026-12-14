@@ -70,7 +70,7 @@ func ocoEntryOpen(o *ledger.PendingOrder) bool {
 // Executable now is the owner's own evaluation of AdvancePendingEntries: the
 // entry advanced on a copy (same policy and exclusivity) and then strictly
 // evaluated (a resting venue limit is delegated, not executable). Tie-break,
-// mirroring SharedOrderMgr.cancelSimultaneousOCOSiblings (lowest order ID among
+// mirroring the simultaneous-OCO sibling cancel of the in-process manager (lowest order ID among
 // the executable): the lowest admission sequence (creation order), then the
 // lot ID. One refinement the owner can see and the in-process manager cannot
 // is that a member that already has a fill, a venue order or a reservation

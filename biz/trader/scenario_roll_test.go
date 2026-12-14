@@ -264,7 +264,7 @@ func TestScenarioExpiryGuardClosesBeforeExpiry(t *testing.T) {
 }
 
 // fakeRollMgr records what the roll handler asks of an order manager. Back-test (SimBroker) and live / dry-run
-// (SharedOrderMgr) call the same rollPositions with themselves as the manager, so what the handler asks of the
+// (TSOrderMgr) call the same rollPositions with themselves as the manager, so what the handler asks of the
 // manager is the whole contract between them.
 type fakeRollMgr struct {
 	acct.IOrderMgr
