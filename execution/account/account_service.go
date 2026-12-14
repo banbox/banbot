@@ -41,6 +41,9 @@ type SharedExecutionOptions struct {
 	Calendars ledger.CalendarSource
 	// SubmitGuard is the submit policy of the account: throttle retry bounds and the order-rate guard (zero = defaults).
 	SubmitGuard SubmitGuardConfig
+	// EntryGate is the startup state of the operator entry gate (entry_gate.go): false closes it (stored before the
+	// first order is planned), true opens an earlier closure, nil keeps the stored state.
+	EntryGate *bool
 	// Timing is the report worker cadence (zero fields = defaults); not part of the borrower identity.
 	Timing ExecutionTiming
 }
@@ -118,6 +121,7 @@ type SharedAccount struct {
 	policyEvidenceCache  map[ledger.StrategyID]policyFillCache
 	Guard                *SubmitGuard      `json:"-"`
 	haltMu               sync.Mutex        // orders the stored halted state of the guard against its reset (order_halt.go)
+	gateMu               sync.Mutex        // orders the stored operator entry gate (entry_gate.go)
 	settle               settleTracker     // settlement event delivery record (settle_remote.go)
 	quotes               pendingQuoteState // in-process quote bookkeeping of pending execution (pending_registry.go)
 	cycleMu              sync.Mutex        // guards cycle (reconcile_cycle.go)
@@ -169,6 +173,13 @@ func NewSharedAccount(owner *AccountHandle, opts SharedExecutionOptions) (*Share
 		cancel()
 		_ = store.Close()
 		return nil, err
+	}
+	if opts.EntryGate != nil {
+		if _, err := account.SetEntryGate(ctx, !*opts.EntryGate, "config", "entry_gate.allow_open"); err != nil {
+			cancel()
+			_ = store.Close()
+			return nil, err
+		}
 	}
 	return account, nil
 }

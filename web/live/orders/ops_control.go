@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	ctl "github.com/banbox/banbot/biz/control"
+	exacct "github.com/banbox/banbot/execution/account"
 
 	"github.com/banbox/banbot/web/live/common"
 	"github.com/banbox/banbot/web/mcp"
@@ -73,6 +74,45 @@ func (h *Orders) ControlOps() []op.Op {
 				h.Remote.RecordControlEvent(account, by, "order_halt", "reset")
 				return op.Ack{OK: true}, nil
 			}),
+		common.AccountOp(h.Core, op.Meta{Name: "get_open_gate", Path: "/open_gate", Level: op.Read, Idempotent: true,
+			Summary: "Read the entry gate of the bound execution account: whether new entries are allowed and every reason they are not"},
+			func(ctx context.Context, _ string, _ struct{}) (*exacct.EntryGateStatus, error) {
+				dctx, cancel := h.DashboardContext()
+				defer cancel()
+				gate, ok := h.DashboardLedgerBinding(false).EntryGate(dctx)
+				if !ok {
+					return nil, fiber.NewError(fiber.StatusNotFound, "no execution account is bound")
+				}
+				return &gate, nil
+			}),
+		common.AccountWriteOpAny(h.Core, []string{"operate", "trade"}, op.Meta{Name: "set_open_gate", Path: "/open_gate", Method: "POST", Level: op.Operate,
+			Summary: "Close or reopen new entries of the bound execution account. Closed: new entries are refused (entries_closed); exits, stop-loss, take-profit and reduce-only orders proceed. The state is stored and survives a restart"},
+			func(ctx context.Context, account string, in openGateIn) (*exacct.EntryGateStatus, error) {
+				p, _ := op.PrincipalFrom(ctx)
+				// the operator name outlives the request (store record, audit ledger)
+				by := strings.Clone(p.User)
+				if by == "" {
+					by = strings.Clone(p.IP)
+				}
+				if by == "" {
+					by = "api"
+				}
+				dctx, cancel := h.DashboardContext()
+				defer cancel()
+				gate, bound, err := h.DashboardLedgerBinding(false).SetEntryGate(dctx, !*in.AllowOpen, by, in.Note)
+				if !bound {
+					return nil, fiber.NewError(fiber.StatusNotFound, "no execution account is bound")
+				}
+				if err != nil {
+					return nil, fiber.NewError(fiber.StatusBadGateway, "open gate change failed: "+err.Error())
+				}
+				state := "closed"
+				if *in.AllowOpen {
+					state = "open"
+				}
+				h.Remote.RecordControlEvent(account, by, "open_gate", state)
+				return &gate, nil
+			}),
 		common.AccountOp(h.Core, op.Meta{Name: "get_config_yaml", Path: "/config", Level: op.Read, Idempotent: true, NoStore: true,
 			Summary: "Read the desensitized runtime configuration as YAML text"},
 			func(context.Context, string, struct{}) (*configYAML, error) {
@@ -98,6 +138,11 @@ type orderHaltView struct {
 
 type orderHaltIn struct {
 	Action string `json:"action" validate:"required,oneof=reset"`
+}
+
+type openGateIn struct {
+	AllowOpen *bool  `json:"allow_open" validate:"required"`
+	Note      string `json:"note,omitempty" validate:"max=200"`
 }
 
 type configYAML struct {

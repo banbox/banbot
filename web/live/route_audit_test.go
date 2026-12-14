@@ -66,6 +66,7 @@ var liveRouteTable = map[string]routeClass{
 	"POST /api/bot/delay_entry":                 classAccountWrite, // trade
 	"POST /api/bot/exit_order":                  classAccountWrite, // trade
 	"POST /api/bot/force_enter":                 classAccountWrite, // trade
+	"POST /api/bot/open_gate":                   classAccountWrite, // operate or trade (open_gate_api_test.go)
 	"POST /api/bot/refresh_wallet":              classAccountWrite, // operate
 	"POST /api/bot/set_entry_pause":             classAccountWrite, // trade
 	"POST /api/bot/set_job_enabled":             classAccountWrite, // trade

@@ -90,6 +90,14 @@ func (c *OrderGuardConfig) Clone() *OrderGuardConfig {
 }
 
 // Clone returns a deep copy; a nil receiver gives nil.
+func (c *EntryGateConfig) Clone() *EntryGateConfig {
+	if c == nil {
+		return nil
+	}
+	return cloneConfigValue(c).(*EntryGateConfig)
+}
+
+// Clone returns a deep copy; a nil receiver gives nil.
 func (c *SignalPushConfig) Clone() *SignalPushConfig {
 	if c == nil {
 		return nil

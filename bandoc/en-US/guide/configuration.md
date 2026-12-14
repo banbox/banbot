@@ -871,6 +871,7 @@ The tables below are generated from the configuration struct tags (`config/types
 | `rpc_channels` | map |  |  | Notification channels keyed by name (type: telegram, wework, ...). |
 | `mail` | map |  |  | Mail sender settings. |
 | `webhook` | map |  |  | Webhook message settings keyed by message type. |
+| `entry_gate` | map |  |  | Startup state of the account entry gate of every execution account (see POST /api/bot/open_gate). |
 | `signal_push` | map |  |  | Push filled live order legs to a bansite signal (copy trading); only for live env prod/test. |
 | `llm_models` | map |  |  | LLM model definitions (name, extend, api_type, api_key, base_url ...). |
 
@@ -1014,6 +1015,12 @@ The tables below are generated from the configuration struct tags (`config/types
 | `protection_retry_secs` | integer |  |  | Hold before a refused stop-loss/take-profit exit fires again (default 60). |
 | `protection_attempts` | integer |  |  | Sends of a stop-loss/take-profit exit before it is given up (default 3). |
 | `unknown_deadline_secs` | integer |  |  | An order whose outcome stays unknown this long is reported as a typed failure (default 900). |
+
+#### `entry_gate`
+
+| Key | Type | Default | Constraint | Description |
+| --- | --- | --- | --- | --- |
+| `allow_open` | bool |  |  | false closes new entries at startup (exits, stop-loss, take-profit and reduce-only orders still run); true reopens a closure stored earlier; omitted keeps the stored state. |
 
 #### `signal_push`
 

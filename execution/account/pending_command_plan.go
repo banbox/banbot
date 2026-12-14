@@ -17,7 +17,7 @@ import (
 // errors (fail closed). A frozen create resent long after its signal (robot restart, outage) would fill at a
 // price the strategy never chose, so a stale one is refused too (after the receipt branch, so an accepted
 // command still replays idempotently).
-func AdmitPendingGate(c PendingCommand, declared, ready bool, now int64) error {
+func AdmitPendingGate(c PendingCommand, declared, ready bool, now int64, gate store.EntryGateStatus) error {
 	if !declared {
 		return errors.New("execution: pending command requires a reconciled, declared strategy")
 	}
@@ -26,6 +26,9 @@ func AdmitPendingGate(c PendingCommand, declared, ready bool, now int64) error {
 			return ledger.RejectedAt(RejectAccountNotReady, "execution: account is not reconciled; new entry refused", ledger.RejectionScope{Strategy: c.Strategy, Lot: c.Lot, Instrument: c.Create.Instrument, Kind: ledger.EntryIntent})
 		}
 		return errors.New("execution: pending command requires a reconciled, declared strategy")
+	}
+	if c.Create != nil && !gate.Open {
+		return entryGateError(gate, ledger.RejectionScope{Strategy: c.Strategy, Lot: c.Lot, Instrument: c.Create.Instrument, Kind: ledger.EntryIntent})
 	}
 	if c.Create != nil && c.Metadata != nil && StaleEntry(c.Metadata, now) {
 		return ledger.RejectedAt(RejectStaleEntry, "execution: entry signal is stale; new entry refused", ledger.RejectionScope{Strategy: c.Strategy, Lot: c.Lot, Instrument: c.Create.Instrument, Kind: ledger.EntryIntent})

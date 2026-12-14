@@ -76,6 +76,8 @@ Several strategies/robots can share one physical account through one Hub while r
 
 The spider and the bot talk through a versioned binary frame protocol: upgrade both to the same version together; a mismatched peer is refused with a log message naming both versions. The live ingress concurrency is set by `ingress_workers` (default: number of CPUs).
 
+Two read-only checks can run before the start (see [CLI JSON contract](./cli_json.md)): `bot tool validate-config --for live --config live.yml --json` checks statically everything a `trade` start decides without the network (run plan, strategies, `prod` credential fields, API access and roles, notification channels), needs no time range and touches neither the network nor a database; `bot tool check-account --config live.yml --json` checks the accounts against their venues with the `prod` credentials (credential validity, trade permission, position/margin mode, balances), places no order, takes no account lease and can run beside a running bot.
+
 Prepare complete `hub.yml` and `live.yml` files using the shared-account guide. Check Hub listening, account registration, recovery/reconciliation and strategy warmup in the foreground first. After verification, use a process manager or background execution while retaining stdout/stderr:
 
 ```sh
@@ -151,6 +153,19 @@ A protective exit (stop-loss / take-profit trigger) refused by the venue fires a
 The halted state (trip time and reason) is written to the account store before the tripping order is refused, so a process restart, crash loop or deploy leaves the account halted; `restored: true` marks a halt that came from an earlier process. If the stored state cannot be read the account fails to start instead of assuming it may send. Only an explicit reset resumes sending: an administrator calls `POST /api/bot/order_halt` (body `{"action":"reset"}`; `GET /api/bot/order_halt` reads the state), a Hub account uses the Hub protocol route `/v1/reset-order-halt` (`HubClient.ResetOrderHalt`). The reset writes the store first and then resumes sending, and is recorded in the remote audit (`order_halt`/`reset`). The throttle backoff (`throttle_*`) and the send-window count are not stored: a backoff is a wait of at most `throttle_total_ms` inside one submit, the venue created nothing, and after a restart the order is either still Prepared (sent again with a fresh budget) or already Sending/Unknown (never resent, reconciled by client order id); the window only counts the last `window_secs` of sends and the halted state itself is stored. A memory account (simulation without a store path) keeps its halt for the process only.
 
 Config key `order_guard` (all fields optional, defaults apply): `max_orders` (orders per window before the account halts, default 300, negative disables), `window_secs` (60), `throttle_attempts` (4), `throttle_base_ms` (250), `throttle_cap_ms` (4000), `throttle_total_ms` (10000), `protection_retry_secs` (60), `protection_attempts` (3), `unknown_deadline_secs` (900). The legacy sender (`fenced_sender.go`) never retries (`retry=0`) and is outside the rate guard.
+
+### Entry gate (close-only mode)
+
+An account has an "entries allowed" gate that its execution owner enforces, so an external supervisor (such as bansite) can stop new entries without stopping the bot. Several reasons can close it at once:
+
+| Reason | Source | Lasts |
+| --- | --- | --- |
+| `operator` | An operator calls `POST /api/bot/open_gate`, or the startup config `entry_gate.allow_open: false` | Until an operator reopens it; stored with the account, so it stays closed after a restart |
+| `loss_stop` | The loss circuit breaker (`fatal_stop`) paused entries | Until `until_ms` |
+| `maintenance_margin` | A paper account's equity fell below the maintenance margin of its positions | 10 minutes, extended while it stays below |
+| `order_rate_halt` | The order-rate guard tripped | Until reset |
+
+While the gate is closed, new entries are refused: the strategy receives `EvtOrderRejected` and the order event carries the reject code `entries_closed`. Exits, stop-loss / take-profit, reduce-only orders and protection orders are sent as usual, and entries that were pending but not yet sent stay unsent (their target is held at the current position). `GET /api/bot/open_gate` returns `{"allow_open":false,"reasons":[{"code":"operator","since_ms":...,"by":"..."}]}`; `POST /api/bot/open_gate` takes `{"allow_open":false,"note":"..."}` (`allow_open` is required), needs the account role `operate`, `trade` or `admin`, and is written to the remote audit. `GET /api/bot/exec_status` shows the same state in `entry_gate`. The startup config `entry_gate.allow_open`: `false` closes the gate at startup, `true` reopens a closure stored earlier, omitted keeps the stored state.
 
 ## Live capability support matrix
 

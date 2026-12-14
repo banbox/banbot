@@ -76,6 +76,8 @@ export BanDataDir=/ban/data
 
 行情服务（spider）与机器人之间使用带版本号的二进制帧协议，两端必须同时升级到同一版本；版本不符时连接会被拒绝并在日志中说明。实盘接入的并发度由配置 `ingress_workers` 控制（默认 CPU 核数）。
 
+启动前可先做两步只读预检（详见[CLI JSON 契约](./cli_json.md)）：`bot tool validate-config --for live --config live.yml --json` 静态检查 `trade` 启动前不需联网的全部规则（运行计划、策略、`prod` 凭据字段、API 访问与角色、通知渠道），不要求时间范围，不连网络和数据库；`bot tool check-account --config live.yml --json` 用 `prod` 凭据联网体检账户（凭据有效性、交易权限、持仓/保证金模式、余额），不下单、不取账户租约，可与运行中的机器人并行执行。
+
 先按共享账户指南准备完整 `hub.yml` 和 `live.yml`。首次启动在前台检查 Hub 监听、账户注册、恢复/对账和策略预热；通过后可转入进程管理器或后台运行并保留 stdout/stderr：
 
 ```sh
@@ -151,6 +153,19 @@ Stop-Limit 入场、OCO 组、多级止盈和追踪止损在回测与实盘（�
 熔断状态（含跳闸时间与原因）在拒绝触发订单之前写入账户存储，进程重启、崩溃重启或部署后账户仍处于熔断，`restored: true` 标出它来自上一个进程；存储读不出来时账户启动失败，不会默认可发送。只有显式重置才恢复发送：管理员调用 `POST /api/bot/order_halt`（请求体 `{"action":"reset"}`，`GET /api/bot/order_halt` 读取状态），Hub 账户用 Hub 协议的 `/v1/reset-order-halt`（`HubClient.ResetOrderHalt`）；重置先写存储、再恢复发送，并记入远程审计（`order_halt`/`reset`）。限流退避（`throttle_*`）与发送窗口计数不落盘：退避只是一次提交内至多 `throttle_total_ms` 的等待，场所未创建订单，重启后订单要么仍是 Prepared（以全新预算重发）、要么已是 Sending/Unknown（永不重发，按 client order id 对账）；窗口只统计最近 `window_secs` 的发送，熔断状态本身已落盘。内存账户（模拟、无存储路径）的熔断只在进程内有效。
 
 配置键 `order_guard`（均可省略，取默认值）：`max_orders`（窗口内最大下单数，默认 300，负数关闭）、`window_secs`（60）、`throttle_attempts`（4）、`throttle_base_ms`（250）、`throttle_cap_ms`（4000）、`throttle_total_ms`（10000）、`protection_retry_secs`（60）、`protection_attempts`（3）、`unknown_deadline_secs`（900）。遗留发送器（`fenced_sender.go`）不重试（`retry=0`），也不在速率保护之内。
+
+### 开仓闸门（只平不开）
+
+账户有一个“是否允许新开仓”的闸门，由账户的执行 owner 强制执行，供外部监管（如 bansite）在不停机的情况下阻止新入场。闸门关闭的原因可以叠加：
+
+| 原因 | 来源 | 持续 |
+| --- | --- | --- |
+| `operator` | 操作员调用 `POST /api/bot/open_gate` 或启动配置 `entry_gate.allow_open: false` | 直到操作员重新打开；存入账户存储，重启后仍关闭 |
+| `loss_stop` | 亏损熔断（`fatal_stop`）暂停入场 | `until_ms` 之前 |
+| `maintenance_margin` | 纸面账户权益低于持仓维持保证金 | 10 分钟，仍低于则顺延 |
+| `order_rate_halt` | 下单速率熔断 | 直到重置 |
+
+闸门关闭时：新入场被拒绝，策略收到 `EvtOrderRejected`，订单事件的拒绝码为 `entries_closed`；平仓、止损/止盈、只减仓订单和保护单照常发送；已挂起、尚未发出的入场不会发出（目标被压回当前持仓）。接口：`GET /api/bot/open_gate` 返回 `{"allow_open":false,"reasons":[{"code":"operator","since_ms":…,"by":"…"}]}`，`POST /api/bot/open_gate` 请求体 `{"allow_open":false,"note":"…"}`（`allow_open` 必填），需要账户角色 `operate`、`trade` 或 `admin`，并记入远程审计；`GET /api/bot/exec_status` 的 `entry_gate` 给出同样的状态。启动配置 `entry_gate.allow_open`：`false` 启动时关闭，`true` 重新打开此前存储的关闭，省略则保持已存状态。
 
 ## 实盘能力支持矩阵
 
