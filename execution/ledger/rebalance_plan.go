@@ -471,3 +471,31 @@ func PlanConditionalOrders(p PendingRebalance, planID string, risk *PortfolioRis
 	}
 	return orders
 }
+
+// NoWork reports that the plan creates no execution: no new intent, no real or conditional order and no internal
+// match, so committing it would only record its declarations (targets, constraints, carried intents).
+func (p RebalancePlan) NoWork() bool {
+	if len(p.Plan.ConditionalIntents) != 0 {
+		return false
+	}
+	for _, pending := range p.Pending {
+		if len(pending.Intents) != 0 || len(pending.Coordination.Legs) != 0 || len(pending.Request.ConditionalReservations) != 0 {
+			return false
+		}
+	}
+	return true
+}
+
+// SameDecision reports whether two plans declare the same execution state: identical targets, carried members,
+// contributor constraints, open intents and instrument descriptors. Identity (ID, Sequence, RequestHash) and the
+// clocks (DecisionMS, ExpiresMS, RiskValidUntilMS) are ignored: a plan is frozen at one decision time, and the
+// same declarations restated at a later time change nothing.
+func (p Plan) SameDecision(other Plan) bool {
+	for _, plan := range []*Plan{&p, &other} {
+		plan.ID, plan.Sequence, plan.RequestHash = "", 0, ""
+		plan.DecisionMS, plan.ExpiresMS, plan.RiskValidUntilMS = 0, 0, 0
+	}
+	a, errA := Payload(p)
+	b, errB := Payload(other)
+	return errA == nil && errB == nil && a == b
+}
