@@ -385,12 +385,22 @@ func checkMarketVenues(path string, market *MarketConfig) error {
 	return nil
 }
 
-// normalizeCurrencies fixes the base currency (inferred from a single common quote) and the pegged currencies.
+// normalizeCurrencies fixes the base currency and the pegged currencies. An omitted base_currency is inferred
+// only when it is unambiguous: every market that declares a quote declares exactly one, they are all the same
+// currency, and no market is coin-margined (type inverse: its equity is held in the settle coin, which the quote
+// does not name). Anything else is a typed error instead of a silent pick of the first quote.
 func (c *Config) normalizeCurrencies() error {
 	c.BaseCurrency = strings.ToUpper(strings.TrimSpace(c.BaseCurrency))
 	if c.BaseCurrency == "" {
 		quotes := make(map[string]bool)
-		for _, market := range c.Markets {
+		for _, label := range c.MarketLabels() {
+			market := c.Markets[label]
+			if strings.EqualFold(strings.TrimSpace(market.Type), "inverse") {
+				return NewIssue(CodeBaseCurrencyAmbiguous, "base_currency", "`base_currency` is required for the coin-margined market %q (type inverse): its positions settle in the %s coin while `quote` names the pricing currency, so write the currency stake amounts, wallets and account equity are expressed in (the settle coin, or the quote currency for a reporting view)", label, settleHint(market))
+			}
+			if len(market.Quote) > 1 {
+				return NewIssue(CodeBaseCurrencyAmbiguous, "base_currency", "`base_currency` is required: market %q lists several quote currencies (%s) and the first is not taken silently; write the currency stake amounts, wallets and account equity are expressed in", label, strings.Join(market.Quote, ", "))
+			}
 			if len(market.Quote) > 0 {
 				quotes[market.Quote[0]] = true
 			}
@@ -410,6 +420,14 @@ func (c *Config) normalizeCurrencies() error {
 	}
 	c.PeggedCurrencies = pegged
 	return nil
+}
+
+// settleHint names the settle currencies of a market for an error message.
+func settleHint(m *MarketConfig) string {
+	if len(m.Settle) == 0 {
+		return "settle"
+	}
+	return strings.Join(m.Settle, "/")
 }
 
 func (c *Config) normalizePolicyMarkets(path string, policy *RunPolicyConfig) error {

@@ -191,15 +191,15 @@ func TestNormalizeMarketsAcceptsValidConfigs(t *testing.T) {
 		{
 			name: "base currency derived from the single market quote",
 			cfg: &Config{Markets: map[string]*MarketConfig{
-				"crypto": {Venue: "binance", Type: "linear", Quote: []string{" usdt ", "USDT", "", "usdc"}, Settle: []string{"usdt"}},
+				"crypto": {Venue: "binance", Type: "linear", Quote: []string{" usdt ", "USDT", ""}, Settle: []string{"usdt"}},
 			}},
 			check: func(t *testing.T, cfg *Config) {
 				market := cfg.Markets["crypto"]
-				if cfg.BaseCurrency != "USDT" || !reflect.DeepEqual(market.Quote, []string{"USDT", "USDC"}) ||
+				if cfg.BaseCurrency != "USDT" || !reflect.DeepEqual(market.Quote, []string{"USDT"}) ||
 					!reflect.DeepEqual(market.Settle, []string{"USDT"}) {
 					t.Fatalf("base %q quote %v settle %v", cfg.BaseCurrency, market.Quote, market.Settle)
 				}
-				if !reflect.DeepEqual(cfg.QuoteCurrencies(), []string{"USDT", "USDC"}) {
+				if !reflect.DeepEqual(cfg.QuoteCurrencies(), []string{"USDT"}) {
 					t.Fatalf("quote currencies = %v", cfg.QuoteCurrencies())
 				}
 			},
@@ -208,14 +208,14 @@ func TestNormalizeMarketsAcceptsValidConfigs(t *testing.T) {
 			name: "base currency derived when every market agrees on the first quote",
 			cfg: &Config{Markets: map[string]*MarketConfig{
 				"crypto": {Venue: "binance", Type: "linear", Quote: []string{"USDT"}},
-				"spot":   {Profile: "crypto", Venue: "okx", Type: "spot", Quote: []string{"usdt", "BTC"}},
+				"spot":   {Profile: "crypto", Venue: "okx", Type: "spot", Quote: []string{"usdt"}},
 				"growth": {Profile: "us_stock", Data: "eodhd"},
 			}},
 			check: func(t *testing.T, cfg *Config) {
 				if cfg.BaseCurrency != "USDT" {
 					t.Fatalf("base currency = %q", cfg.BaseCurrency)
 				}
-				if !reflect.DeepEqual(cfg.QuoteCurrencies(), []string{"USDT", "BTC"}) {
+				if !reflect.DeepEqual(cfg.QuoteCurrencies(), []string{"USDT"}) {
 					t.Fatalf("quote currencies = %v", cfg.QuoteCurrencies())
 				}
 			},
@@ -491,6 +491,12 @@ func TestNormalizeMarketsRejectsInvalidConfigs(t *testing.T) {
 			Venues: map[string]map[string]interface{}{"okx": {}, "nope": {"proxy": "no"}}},
 			"venues.nope: unknown venue, registered venues: " + marketsTestVenues()},
 		{"base currency missing without quotes", &Config{Markets: binance()}, needBase},
+		{"several quotes need an explicit base currency", &Config{Markets: map[string]*MarketConfig{
+			"crypto": {Venue: "binance", Type: "linear", Quote: []string{"usdt", "usdc"}}}},
+			"`base_currency` is required: market \"crypto\" lists several quote currencies (USDT, USDC) and the first is not taken silently; write the currency stake amounts, wallets and account equity are expressed in"},
+		{"a coin-margined market needs an explicit base currency", &Config{Markets: map[string]*MarketConfig{
+			"crypto": {Venue: "binance", Type: "inverse", Quote: []string{"usd"}, Settle: []string{"btc"}}}},
+			"`base_currency` is required for the coin-margined market \"crypto\" (type inverse): its positions settle in the BTC coin while `quote` names the pricing currency, so write the currency stake amounts, wallets and account equity are expressed in (the settle coin, or the quote currency for a reporting view)"},
 		{"base currency blank without quotes", &Config{Markets: binance(), BaseCurrency: "  "}, needBase},
 		{"base currency ambiguous", &Config{Markets: map[string]*MarketConfig{
 			"crypto":   {Venue: "binance", Type: "linear", Quote: []string{"USDT"}},
@@ -1220,5 +1226,28 @@ func TestDesensitizeStripsCredentialsAndVenueOptions(t *testing.T) {
 		source.Markets["crypto"].Options["api_token"] != "market-token" || source.Markets["us_stock"].Options["token"] != "data-token" ||
 		source.Markets["crypto"].Quote[0] != "USDT" || source.Markets["crypto"].Venue != "binance" || len(source.Markets) != 3 {
 		t.Fatal("desensitizing mutated the source venue or market options")
+	}
+}
+
+// TestBaseCurrencyAmbiguousIsTyped: a market with several quotes, or a coin-margined market, without an explicit
+// base_currency is the typed base_currency_ambiguous issue on the field base_currency, and writing it fixes it.
+func TestBaseCurrencyAmbiguousIsTyped(t *testing.T) {
+	for name, market := range map[string]*MarketConfig{
+		"several quotes": {Venue: "binance", Type: "linear", Quote: []string{"USDT", "USDC"}},
+		"coin margined":  {Venue: "binance", Type: "inverse", Quote: []string{"USD"}, Settle: []string{"BTC"}},
+	} {
+		cfg := &Config{Markets: map[string]*MarketConfig{"crypto": market}}
+		err := cfg.NormalizeMarkets()
+		if err == nil {
+			t.Fatalf("%s: accepted", name)
+		}
+		issues := IssuesOf(err)
+		if len(issues) != 1 || issues[0].Code != CodeBaseCurrencyAmbiguous || issues[0].Field != "base_currency" {
+			t.Fatalf("%s: issues = %+v", name, issues)
+		}
+		cfg = &Config{Markets: map[string]*MarketConfig{"crypto": market}, BaseCurrency: "usdt"}
+		if err := cfg.NormalizeMarkets(); err != nil || cfg.BaseCurrency != "USDT" {
+			t.Fatalf("%s: explicit base_currency: %v %q", name, err, cfg.BaseCurrency)
+		}
 	}
 }

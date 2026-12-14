@@ -11,6 +11,7 @@ import (
 	"github.com/banbox/banbot/orm"
 	ormCatalog "github.com/banbox/banbot/orm/catalog"
 	ormSeries "github.com/banbox/banbot/orm/series"
+	ormstorage "github.com/banbox/banbot/orm/storage"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 )
@@ -53,6 +54,18 @@ func NewFXRateSeriesInfo() *orm.SeriesInfo {
 func FXInstrument(base, quote string) *orm.Instrument {
 	return &orm.Instrument{Scope: orm.ScopeCustom, Symbol: base + fxSymbolSeparator + quote, Asset: banexg.AssetForex, Kind: orm.KindSpot,
 		Base: base, Quote: quote, Settle: quote}
+}
+
+// FixedRate is the rate of the configured fixed rates (config fx_rates, keys "BASE/QUOTE"): the pair itself, else
+// its inverse. The engine consults them before any price or stored rate.
+func FixedRate(fixed map[string]float64, from, to string) (float64, bool) {
+	if r, ok := fixed[from+fxSymbolSeparator+to]; ok && r > 0 {
+		return r, true
+	}
+	if r, ok := fixed[to+fxSymbolSeparator+from]; ok && r > 0 {
+		return 1 / r, true
+	}
+	return 0, false
 }
 
 // FXRateFunc is the function form of an FX provider: the value of one unit of `from` in `to` as of tsMS, and
@@ -115,11 +128,17 @@ func newFXSeries(points []FXPoint) *fxSeries {
 	return s
 }
 
-// at returns the newest rate with time <= tsMS that is not older than maxStale (0: any age).
+// At returns the newest rate with time <= tsMS that is not older than maxStale (0: any age).
 func (s *fxSeries) At(tsMS, maxStale int64) (float64, bool) {
+	rate, _, ok := s.lookup(tsMS, maxStale)
+	return rate, ok
+}
+
+// lookup is At that also returns the time the rate is known from.
+func (s *fxSeries) lookup(tsMS, maxStale int64) (rate float64, knownMS int64, ok bool) {
 	n := len(s.times)
 	if n == 0 || tsMS < s.times[0] {
-		return 0, false
+		return 0, 0, false
 	}
 	i := int(s.cursor.Load())
 	switch {
@@ -141,9 +160,9 @@ func (s *fxSeries) At(tsMS, maxStale int64) (float64, bool) {
 		s.cursor.Store(int64(i))
 	}
 	if maxStale > 0 && tsMS-s.times[i] > maxStale {
-		return 0, false
+		return 0, 0, false
 	}
-	return s.rates[i], true
+	return s.rates[i], s.times[i], true
 }
 
 // FXRates is a concurrency-safe, in-memory FX provider. Pairs are loaded on first use and kept (a pair without
@@ -220,18 +239,42 @@ func (r *FXRates) swapLocked(old map[fxPair]*fxSeries, key fxPair, s *fxSeries) 
 	r.table.Store(&next)
 }
 
-// leg is the rate of a pair as-of tsMS from its own history or from the inverse pair's.
-func (r *FXRates) leg(from, to string, tsMS int64) (float64, bool) {
+// FXLeg is one step of a conversion: the stored pair it read, whether it was read inverted (1 / rate), the
+// stored rate and the time that rate is known from.
+type FXLeg struct {
+	Pair    string  `json:"pair"` // the stored pair BASE/QUOTE
+	Inverse bool    `json:"inverse"`
+	Stored  float64 `json:"stored_rate"`
+	KnownMS int64   `json:"known_ms"`
+	Used    float64 `json:"rate"` // the rate this step contributes (1 / Stored when Inverse)
+	From    string  `json:"from"`
+	To      string  `json:"to"`
+}
+
+// FXTrace records the steps Rate takes; pass one to Explain.
+type FXTrace struct {
+	Legs []FXLeg
+}
+
+// leg is the rate of a pair as-of tsMS from its own history or from the inverse pair's. A non-nil trace gets the
+// step appended.
+func (r *FXRates) leg(from, to string, tsMS int64, tr *FXTrace) (float64, bool) {
 	if from == to {
 		return 1, true
 	}
 	if s := r.series(from, to); s != nil {
-		if rate, ok := s.At(tsMS, r.opts.MaxStaleMS); ok {
+		if rate, known, ok := s.lookup(tsMS, r.opts.MaxStaleMS); ok {
+			if tr != nil {
+				tr.Legs = append(tr.Legs, FXLeg{Pair: from + fxSymbolSeparator + to, Stored: rate, KnownMS: known, Used: rate, From: from, To: to})
+			}
 			return rate, true
 		}
 	}
 	if s := r.series(to, from); s != nil {
-		if rate, ok := s.At(tsMS, r.opts.MaxStaleMS); ok {
+		if rate, known, ok := s.lookup(tsMS, r.opts.MaxStaleMS); ok {
+			if tr != nil {
+				tr.Legs = append(tr.Legs, FXLeg{Pair: to + fxSymbolSeparator + from, Inverse: true, Stored: rate, KnownMS: known, Used: 1 / rate, From: from, To: to})
+			}
 			return 1 / rate, true
 		}
 	}
@@ -241,23 +284,49 @@ func (r *FXRates) leg(from, to string, tsMS int64) (float64, bool) {
 // Rate returns the value of one unit of `from` in `to` as of tsMS: the newest rate known at or before tsMS.
 // ok is false when no rate is known (or the newest is older than MaxStaleMS); the rate is then 0.
 func (r *FXRates) Rate(from, to string, tsMS int64) (rate float64, ok bool) {
+	return r.resolve(from, to, tsMS, nil)
+}
+
+// Explain is Rate that also reports the steps taken: none when from == to (or the canonical currencies are
+// equal), one for a direct or inverse pair, two when it went through a pivot. It follows exactly the rule of Rate.
+func (r *FXRates) Explain(from, to string, tsMS int64) (rate float64, tr FXTrace, ok bool) {
+	rate, ok = r.resolve(from, to, tsMS, &tr)
+	return rate, tr, ok
+}
+
+// Canon is the currency a currency is valued as (its alias, else itself).
+func (r *FXRates) Canon(cur string) string {
+	if r == nil {
+		return cur
+	}
+	return r.canon(cur)
+}
+
+func (r *FXRates) resolve(from, to string, tsMS int64, tr *FXTrace) (rate float64, ok bool) {
 	if r == nil || from == "" || to == "" {
 		return 0, false
 	}
 	from, to = r.canon(from), r.canon(to)
-	if rate, ok = r.leg(from, to, tsMS); ok {
+	if rate, ok = r.leg(from, to, tsMS, tr); ok {
 		return rate, true
 	}
 	for _, pivot := range r.pivots {
 		if pivot == from || pivot == to {
 			continue
 		}
-		first, ok := r.leg(from, pivot, tsMS)
+		mark := 0
+		if tr != nil {
+			mark = len(tr.Legs)
+		}
+		first, ok := r.leg(from, pivot, tsMS, tr)
 		if !ok {
 			continue
 		}
-		if second, ok := r.leg(pivot, to, tsMS); ok {
+		if second, ok := r.leg(pivot, to, tsMS, tr); ok {
 			return first * second, true
+		}
+		if tr != nil {
+			tr.Legs = tr.Legs[:mark]
 		}
 	}
 	return 0, false
@@ -340,28 +409,55 @@ type FXStoreOptions struct {
 	// Bars supplies the rates of a pair that has no fx_rate rows, from another stored series: usually the daily
 	// closes of an instrument BASE/QUOTE that a configured market lists (see FXBarPoints). nil: fx_rate only.
 	Bars FXLoader
+	// ReadOnly reads without creating the series table (a read-only handle cannot). A missing table or a pair
+	// without an instrument is then no rates.
+	ReadOnly bool
 }
+
+// FXPairLookup returns the custom instrument BASE/QUOTE (see FXInstrument), nil when it is not registered.
+type FXPairLookup func(ctx context.Context, base, quote string) (*orm.Instrument, error)
 
 // NewFXStoreLoader reads rates from storage. Precedence per pair: the fx_rate series of the custom instrument
 // "BASE/QUOTE" of catalog; only when that has no row at all, opts.Bars. The two are never mixed for one pair,
 // so a pair's history comes from one source.
 func NewFXStoreLoader(store *ormSeries.SeriesStore, catalog *ormCatalog.Catalog, opts FXStoreOptions) FXLoader {
+	if catalog == nil {
+		return NewFXLoader(store, nil, opts)
+	}
+	return NewFXLoader(store, func(_ context.Context, base, quote string) (*orm.Instrument, error) {
+		return catalog.Get(orm.ScopeCustom, base+fxSymbolSeparator+quote), nil
+	}, opts)
+}
+
+// NewFXLoader is NewFXStoreLoader with the pair instrument supplied by lookup (a database read instead of a
+// loaded catalog). The precedence and the row-to-rate rule (FXSeriesPoints) are the same, so every consumer of
+// stored rates sees the same history.
+func NewFXLoader(store *ormSeries.SeriesStore, lookup FXPairLookup, opts FXStoreOptions) FXLoader {
 	info := NewFXRateSeriesInfo()
 	var ensured sync.Once
 	var ensureErr *errs.Error
 	return func(ctx context.Context, base, quote string) ([]FXPoint, error) {
-		if store == nil || catalog == nil {
+		if store == nil || lookup == nil {
 			return nil, errs.NewMsg(core.ErrBadConfig, "fx loader needs a series store and a catalog")
 		}
 		var points []FXPoint
-		if ins := catalog.Get(orm.ScopeCustom, base+fxSymbolSeparator+quote); ins != nil {
-			ensured.Do(func() { ensureErr = store.Ensure(ctx, info) })
-			if ensureErr != nil {
-				return nil, ensureErr
+		ins, err := lookup(ctx, base, quote)
+		if err != nil {
+			return nil, err
+		}
+		if ins != nil {
+			if !opts.ReadOnly {
+				ensured.Do(func() { ensureErr = store.Ensure(ctx, info) })
+				if ensureErr != nil {
+					return nil, ensureErr
+				}
 			}
-			rows, err := store.Read(ctx, info, ins, fxDefaultLoadFromMS, refSeriesReadEndMS, 0)
-			if err != nil {
-				return nil, err
+			rows, rerr := store.Read(ctx, info, ins, fxDefaultLoadFromMS, refSeriesReadEndMS, 0)
+			if rerr != nil {
+				if opts.ReadOnly && ormstorage.KindOf(rerr) == orm.ErrSchema {
+					return nil, nil // the table was never created: no rates
+				}
+				return nil, rerr
 			}
 			points = FXSeriesPoints(rows, FieldFXRate)
 		}

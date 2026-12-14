@@ -22,6 +22,7 @@ bot --version
 | `bot tool check-account --no-default --config config.yml --json [--account NAME] [--env prod|test]` | 只读账户体检（凭据、权限、持仓/保证金模式、余额），不下单、不取账户租约；退出码 0 全部通过、2 有失败 |
 | `bot validate --spec formula.yml --json`、`bot explain --spec formula.yml --json` | 独立表达式编译 |
 | `bot tool db-migrate --plan --json`（`--apply` 执行） | 一次启动会执行的 schema 步骤及其行数，不写入，见[数据库](./database.md#schema-protection) |
+| `bot tool fin-rows` / `constituents` / `yield-curve --json` | 基本面行（`--as-of-ms` 防前视）、指数成分（按组与时刻）、收益率曲线的只读读取，见[CLI JSON 契约](./cli_json.md) |
 | `bot tool factor-analysis RUN_DIR --json` | 因子回测运行目录的单因子分析（IC、Rank IC、五分位收益、换手），不连数据库，见[CLI JSON 契约](./cli_json.md#bot-tool-factor-analysis-json) |
 | `bot tool list-strats --json`、`bot series list --json` | 注册的策略和时序数据源 |
 | `bot tool symbols --market cn_stock --kind spot --q 600 --limit 50 --json` | 品种搜索：`--scope`（`--exchange`，匹配品种的 scope：上市股票/期货是上市交易所 MIC 如 `XSHG`，加密/场外是场所 ID，不是数据场所）、`--venue`（承载该品种的场所：scope 等于该场所或该场所有它的别名，如 A 股用 `--venue tushare`）、`--market`、`--asset`、`--kind`、`--q` 关键字（含中英文显示名），`--cursor` 翻页（取上一页的 `next`）；`--sid 42` 取单品种详情 |
@@ -129,6 +130,8 @@ bot tool bt-result --datadir /path/to/data --config report-config.yml --in /path
 `kline load/agg/export/purge/adj-calc/adj-export` 与 `tool corr` 在配置了多个市场时须用 `--market <标签>` 指定一个市场（单市场无需）。`live down-order` 另支持 `--exchange`、`--market`（`spot`、`linear`、`inverse`、`option`）和 `--force`。`live close-order` 的 `--account`、`--pair`、`--strat` 为空表示不限制相应维度；`--exg` 表示直接平交易所持仓。执行前明确筛选范围。`tool bt-factor` 的自定义因子注册接口是 `opt.RegisterFactor`，不能使用不存在的 `strat.FactorMap`。
 
 独立表达式检查使用根命令 `bot validate --spec formula.yml` / `bot explain --spec formula.yml`。更多因子配置和数据要求见[因子指南](./factor.md)。
+
+`--json` 失败时 `error.code` 为 `invalid_expression`，`error.details = {schema_version:1, diagnostics:[{severity, code, path, line, column, message}]}` 给出定位：`path` 是定义（`outputs.alpha`、`lets.z`、`bindings.kline`），`line`/`column` 是该定义文本内从 1 起的行与列（声明级问题为 0），`code` 取 `syntax`、`arity`、`unknown_function`、`unknown_binding`、`unknown_factor`、`unknown_param`、`invalid`。编译器遇到第一个错误即停，所以最多一条。成功时 `data.diagnostics` 是警告数组：`unknown_field` 表示字段不在该数据源的内置列清单里（自定义列可忽略）。进程内等价函数是 `factor/expr.Diagnose(spec)`。不做 PIT 分析。
 
 ### 开发端数据诊断
 

@@ -422,7 +422,7 @@ combine:
 | `fin.growth(x)` / `fin.yoy_growth(x)` | 环比 / 同比增长率 `(当前 - 基期) / abs(基期)` |
 | `fin.asof(x, "120d")` | 加陈旧上限：当前报告发布超过该时长后输出无效（`stale`）。所有 `fin.*` 函数都接受这个可选的末位参数，单位 `ms`/`s`/`m`/`h`/`d`/`w`，或毫秒数 |
 | `fin.field("fin_income.ttm", "任意键")` | 字段名不是标识符时使用 |
-| `member("index:000300.SH")` / `in_index("000300.SH")` / `has_flag("risk_warning")` | 网格时刻是否属于该组，1 或 0 |
+| `member("index:000300.SH")` / `in_index("000300.SH")` / `has_flag("risk_warning")` | 网格时刻是否属于该组，1 或 0。`member` 只接受规范组 id `<kind>:<id>`；`in_index`/`has_flag` 接受裸代码或本类规范 id（`in_index("index:000300.SH")` 等价于 `in_index("000300.SH")`），其他前缀编译报错；回放启动时计划读取的组在成分库中不存在也报错 |
 | `group.demean/zscore/rank/pct_rank(x, sector("SW2021"))` | 按该分类体系在网格时刻的行业归属做组内处理；没有分类的标的无效。`group.rank/pct_rank(x, sector)` 使用内置赛道分类 |
 | `stale(alias)` | asof 绑定 `alias` 在当前决策区间内没有新 bar 时为 1 |
 | `fresh(x, alias)` | `stale(alias)` 为 1 时把 `x` 置为无效（`stale`） |

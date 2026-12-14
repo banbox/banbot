@@ -82,6 +82,7 @@ pairs: [BTC/USDT, AAPL.US, 600519.SH]
 | `annualDays` | 年化因子，即每年的日观测数。取所交易品种日历的并集：以回测结束日为终点的 365 个日期中，至少一个日历开市的日期数，按 365 天折算。全天候市场或含全天候品种的组合恒为 365；单一市场等于它每年的交易日数（美股约 252，A 股约 243）；窗口内没有任何日历覆盖时为 365 |
 | `annualDaysSource` | `annualDays` 的来源：`calendar`（涉及品种的日历均已解析）、`calendar_unresolved`（有非加密品种的日历 ID 为空或未装载，退回按 365 计，同时每个日历 ID 警告一次）、`calendar_uncovered`（日历未覆盖回测末尾）、`no_orders`、`no_bars` |
 | `sharpeRatio`、`sortinoRatio` | 由权益曲线 `plots.real` 计算，目标周期为日，每年周期数为 `annualDays`（取整）。曲线样本远少于应有的日观测数时，改用样本实际间隔作为周期 |
+| `dailyReturns` | 观测日收益序列，每行 `[UTC 日末毫秒, 收益]`，由 `dailyEquity` 取相邻观测日收盘的简单收益；观测日与 `annualDays` 相同（非全天候组合只含并集交易日，周末与节假日不产生 0 收益行），首个收盘（初始权益）只作基准。恒输出，无数据时为 `[]`。用它在站点侧合成多份报告的组合夏普/索提诺时，年化因子用组合自己日历的 `annualDays`，不要用 365：`metrics.MeasuresByReturns(returns, annualDays)`（`opt/metrics`）按此年化 |
 | 分组的 `sharpe`、`sortino` | 由该分组订单的日权益曲线计算，年化因子取该分组订单涉及的日历 |
 | `ulcerIndex`、`ulcerPerformanceIndex` | 来源 `ulcerSource: daily_equity`。`dailyEquity` 每个 UTC 日记录一行 `[UTC 日末毫秒, 权益]`，不抽样。组合含非全天候品种时，只有 UTC 日期属于交易日并集的行参与计算（初始权益总是第一个观测），周末和节假日的重复收盘不会稀释指数。UPI 的年数按日历时间（365.2425 天/年）计算，不随市场变化 |
 | 分组的 `ulcerIndex`、`ulcerPerformanceIndex` | 来源 `ulcerSource: daily_order_equity`，由该分组订单的日权益曲线计算 |
@@ -110,7 +111,7 @@ pairs: [BTC/USDT, AAPL.US, 600519.SH]
 
 ### detail.json 的 schema_version {#detail_schema}
 
-`detail.json` 顶层的 `schema_version` 是文件结构的版本：当前为 `1`；没有此字段的文件是版本 0（早于版本化的旧文件，字段是版本 1 的子集）。版本 1 只在旧字段之上追加：`schema_version`、`marketGrps`、`assetGrps`、`settleGrps`、`policyGrps`，以及分组行的 `market`、`asset`、`settle`、`profitShare`。已有字段的名称与含义不变；新版读取旧文件时缺失的字段取零值。写出的文件形状固定：列表与对象字段（各分组、`drawDowns`、`entLabels`、`entDatasets`、`tfHits`、`fxUnavailable`、`rejectCounts`）始终存在，为空时是 `[]` 或 `{}`，不是 `null`；只有说明为“出现时才有”的字段（如 `liquidated*`、`fundShortage`、`ulcerSource`、分组行的 `market`/`asset`/`settle`/`profitShare`）才可能缺省。
+`detail.json` 顶层的 `schema_version` 是文件结构的版本：当前为 `1`；没有此字段的文件是版本 0（早于版本化的旧文件，字段是版本 1 的子集）。版本 1 只在旧字段之上追加：`schema_version`、`marketGrps`、`assetGrps`、`settleGrps`、`policyGrps`、`dailyReturns`、`feeBreakdown`，以及分组行的 `market`、`asset`、`settle`、`profitShare`。已有字段的名称与含义不变；新版读取旧文件时缺失的字段取零值。写出的文件形状固定：列表与对象字段（各分组、`drawDowns`、`entLabels`、`entDatasets`、`tfHits`、`fxUnavailable`、`rejectCounts`、`dailyReturns`、`feeBreakdown.daily`）始终存在，为空时是 `[]` 或 `{}`，不是 `null`；只有说明为“出现时才有”的字段（如 `liquidated*`、`fundShortage`、`ulcerSource`、分组行的 `market`/`asset`/`settle`/`profitShare`）才可能缺省。
 
 ## 拒单统计 {#rejects}
 
@@ -119,7 +120,7 @@ pairs: [BTC/USDT, AAPL.US, 600519.SH]
 - `detail.json` 的 `rejectCounts` 是 `原因码 -> 次数`；没有拒单时是空对象 `{}`。
 - 文本报告的指标表有 `Rejections` 一行，格式为 `原因码=次数`，按原因码排序。
 
-常见原因码：
+`rejectCounts` 的键是 `detail.json` 版本 1 契约的一部分，来自下面这份封闭列表（引擎只会产生这些键，代码中的单一来源是 `rule.RejectCodes()`；读取方遇到未知键应原样保留）：
 
 | 原因码 | 含义 |
 | --- | --- |
@@ -131,6 +132,11 @@ pairs: [BTC/USDT, AAPL.US, 600519.SH]
 | `limit_up`、`limit_down` | 触及涨停或跌停 |
 | `insufficient_funds` | 资金不足 |
 | `fx_unavailable`、`value_unavailable` | 缺少汇率无法换算，或账户无法估值（缺标记价或汇率） |
+| `bad_input` | 数量、价格或金额不是正的有限数 |
+| `session_closed`、`unknown_instrument`、`position_closed`、`expired` | 账本准入：品种所在市场不在交易时段、账本不认识该品种、没有可减的持仓、合约已到期 |
+| `price_off_tick` | 限价不是最小变动价位的整数倍 |
+| `no_margin_model`、`underlying_unavailable` | 期权卖出开仓：没有任何来源声明保证金，或保证金所需的标的价格未知 |
+| `roll_close_failed`、`roll_close_deferred` | 换月：实盘旧合约平不掉（持仓留在旧合约），或回测旧合约在重试上限内平不掉，按其最后已知价格平仓 |
 
 策略在运行时通过 `OnEvent` 的 `EvtOrderRejected` 收到同样的原因码，见[自定义策略](./strat_custom.md#multi_market)。各市场的规则来源见[交易规则](./trading_rules.md)。
 
@@ -146,6 +152,8 @@ pairs: [BTC/USDT, AAPL.US, 600519.SH]
 | `income` | 分红与票息，已计入订单利润 |
 | `legs` | 各次成交的数量、价格、时间与费用 |
 
+`detail.json` 的 `feeBreakdown` 给出分项合计，不必读 `orders.gob`：`commission`、`tax`、`transfer`、`exchange`、`other`（含义同上，基础货币，折算汇率与 `totFee` 相同）与 `unitemised`（账本没有记录分项的订单的费用），六项之和等于 `totFee`；`daily[]` 是逐交易日的同样六项加 `date`（`YYYYMMDD`，按订单品种的日历）：入场费计入入场成交所在交易日，出场费计入出场成交所在交易日，没有费用的日子不出现，按日期升序。
+
 `orders.csv` 的 `entFee`、`exitFee` 是两腿的费用合计，`funding` 列单独给出订单的资金费，`exitFee` 不含这部分。
 
 ## 输出文件 {#files}
@@ -154,7 +162,7 @@ pairs: [BTC/USDT, AAPL.US, 600519.SH]
 
 | 文件 | 内容 |
 | --- | --- |
-| `detail.json` | 全部指标、分组、权益曲线 `plots`、`dailyEquity`，以及本页的 `annualDays`、`annualDaysSource`、`fxUnavailable`、`rejectCounts`、`tfScoreMisses`（K 线评分低于 `min_tf_score` 的品种：`policy`、`symbol`、`minTfScore`、各周期 `scores`、`action` 为 `dropped` 或 `kept_fixed_pool`；没有时省略） |
+| `detail.json` | 全部指标、分组、权益曲线 `plots`、`dailyEquity`，以及本页的 `annualDays`、`annualDaysSource`、`dailyReturns`、`fxUnavailable`、`rejectCounts`、`tfScoreMisses`（K 线评分低于 `min_tf_score` 的品种：`policy`、`symbol`、`minTfScore`、各周期 `scores`、`action` 为 `dropped` 或 `kept_fixed_pool`；没有时省略） |
 | `card.json` | 权益曲线预览（任务列表用），见 [card.json](#card_schema) |
 | `orders.csv` | 逐单明细，列为 `sid, symbol, timeframe, direction, leverage, entAt, entTag, entPrice, entAmount, entCost, entFee, exitAt, exitTag, exitPrice, exitAmount, exitGot, exitFee, maxPftRate, maxDrawDown, profitRate, profit, strategy, funding`，金额为订单结算货币 |
 | `orders.gob` | 订单的二进制转储 |

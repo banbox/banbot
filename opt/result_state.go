@@ -122,6 +122,7 @@ func (r *BTResult) collectUlcer() {
 		r.UlcerIndex, r.UlcerPerformanceIndex = index, performance
 		r.UlcerSource = "daily_equity"
 	}
+	r.DailyReturns = r.ObservationReturns(r.obsCals)
 }
 
 // freshEquity: the logged equity is read from the open orders (default; off only with bt_fresh_equity: false, see config.Config.FreshEquity).

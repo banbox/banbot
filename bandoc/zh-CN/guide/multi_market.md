@@ -132,7 +132,8 @@ markets:
 ## 基准货币、汇率与钱包
 
 - `base_currency` 是基准货币：`stake_amount`、`strat.Notional` 等单笔金额、钱包与账户权益都以它表示，不论品种用什么货币计价。框架按汇率、合约乘数、保证金和手数把金额换算成下单数量。
-- 省略 `base_currency` 时，只有所有声明了 `quote` 的市场的首个 `quote` 恰好是同一种货币才能自动推导，否则报 `` `base_currency` is required ``。多个市场计价币不同时必须显式填写。
+- 省略 `base_currency` 时，只有每个声明了 `quote` 的市场都只写一个 `quote`、且是同一种货币、且没有 `type: inverse` 的市场才能自动推导；否则报 `base_currency_required`（无法推导，如多个市场计价币不同）或 `base_currency_ambiguous`（某个市场写了多个 `quote`，或有币本位市场）。`quote` 同时是品种过滤和简写名的优先顺序，引擎不会因此静默取第一个。
+- 币本位市场（`type: inverse`）：持仓用结算币（如 `BTC`）保证金和结算，账本按结算币记账（`wallet_amounts` 的键写 `BTC`），而 `quote`（如 `USD`）只是报价币，说不出权益用哪种货币表示，所以必须显式写 `base_currency`。写结算币（`BTC`）时单笔金额、钱包与权益以币计，写 `USD`/`USDT` 时按币对价格折算：币对价格来自报价该币对的品种（合约自身的 `BTC/USD` 价格）或 `fx_rates`，缺失时按 `fx_unavailable` 处理（见汇率口径）。
 - `fx_rates` 是固定汇率，写法 `"FROM/TO": 汇率`，表示 1 FROM 折合多少 TO，反方向自动取倒数。它只用于没有行情可换算的货币对（如把 `USDT` 视作 1 `USD`）；其余货币对取报价该货币对的品种的最新价格。
 - 查不到汇率时不会按 0 计：相关订单被拒（`EvtOrderRejected`，原因 `fx_unavailable`；账户无法估值时为 `value_unavailable`），账户估值报告为不可用。
 - `wallet_amounts` 是回测与 `dry_run` 的初始资金，键是货币代码，值是该货币的初始余额。
@@ -143,6 +144,18 @@ fx_rates: {USD/CNY: 7.2, USDT/USD: 1}  # 1 USD = 7.2 CNY；USDT 视作 1 USD
 wallet_amounts: {USD: 100000}
 stake_amount: 2000  # 单笔本金，USD 金额
 ```
+
+### 汇率口径
+
+存储的汇率是普通序列 `fx_rate`（周期 `1d`，字段 `rate`），自定义品种 `BASE/QUOTE`（`scope=custom`），`rate` 表示 1 单位 BASE 值多少 QUOTE。引擎各处折算共用同一个查询（`refdata.FXRates`），规则如下：
+
+- **用哪个收盘**：一天的收盘价从该日结束时（`end_ms`，即次日 00:00 UTC）起才可用，当天内不可见，避免用到未来；查询时刻 T 取“可用时间不晚于 T”的最新一条。
+- **周末与节假日**：没有行时不填 0 也不插值，沿用最近一条已知值，没有过期上限；第一条之前的时刻没有汇率。同一时刻有多条时取最后写入的一条，不大于 0 或非有限的值被丢弃。
+- **换算路径**：同币种为 1；先找 `FROM/TO` 的存储序列，再找 `TO/FROM`（取倒数）；都没有时经基准货币 `base_currency`：`FROM → base → TO`，每条腿同样先正向后反向、同一时刻。引擎不配置其他中转货币，也不把稳定币视同锚定币（那要写进 `fx_rates`）。
+- **优先级**：账本估值先看配置 `fx_rates`（正向或反向，只回答它自己的币对，不参与三角换算），再看市场里报价该货币对的品种的最新价格，最后才是存储的汇率（取运行时钟，回测为当前 K 线时刻）。报表折算（实盘统计与回测报告）先看 `fx_rates`，再看存储汇率，取订单的平仓时刻（未平仓取开仓时刻）；每个订单用一个汇率折算，不逐日重估。
+- **缺失**：没有汇率就是“不可用”，绝不按 1 或 0 代替。开仓定量与准入返回 `fx_unavailable`（计入 `rejectCounts`，发 `EvtOrderRejected`）；账户估值缺汇率时 `Available=false` 并列出缺失币种；报表中对应订单被排除并把币种列入 `fxUnavailable`；选股的换手折算在严格模式下报 `fx_unavailable` 错误，非严格模式带警告保持原币种。
+
+只读读取与引擎一致：`bot tool fx-rates --base USD --quote CNY --start-ms … --end-ms … --json` 按币对和日期区间分页返回存储行（`time_ms` 为该日起点，`known_ms` 为可用起点，`rate`，`usable`）；加 `--engine` 则按上述规则返回引擎在给定时刻（`--at-ms`，或 `--start-ms/--end-ms/--step-ms` 网格，默认一天）使用的汇率，含 `source`（`stored`、`fixed`、`identity`、`unavailable`）与所读存储行（`legs[]`）。`--engine` 使用配置里的 `fx_rates` 与 `base_currency`（可用 `--via` 覆盖中转币）。引擎运行时才有的“品种最新价”一层不在读取范围内。两个后端（TimescaleDB、QuestDB）返回相同结果，读取不写库。
 
 ## 让策略运行在指定市场
 

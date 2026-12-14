@@ -334,7 +334,7 @@ run_policy:
 | `fin.prev(x)`、`fin.yoy(x)`、`fin.growth(x)`、`fin.yoy_growth(x)` | 上一期、去年同期、环比增长率、同比增长率 |
 | `fin.asof(x, "120d")` | 陈旧上限，超过后无效；所有 `fin.*` 函数都可带这个末位参数（`ms`/`s`/`m`/`h`/`d`/`w`） |
 | `fin.field("fin_income.ttm", "任意键")` | 字段名不是标识符时使用 |
-| `member("index:000300.SH")`、`in_index("000300.SH")`、`has_flag("risk_warning")` | 该时刻是否属于该组，1 或 0 |
+| `member("index:000300.SH")`、`in_index("000300.SH")`、`has_flag("risk_warning")` | 该时刻是否属于该组，1 或 0。组 id 的规范形式是 `<kind>:<id>`（`index:`、`sector:体系:代码`、`flag:`），与成分表和宇宙 `group` 一致：`member` 只接受规范 id；`in_index`、`has_flag` 接受裸代码或本类的规范 id（`in_index("index:000300.SH")` 与 `in_index("000300.SH")` 等价），其他前缀或空代码在编译时报错。回放启动时，计划读取的组（或行业体系）在成分库里不存在会直接报错，而不是对所有标的悄悄无效 |
 | `group.demean/zscore/rank/pct_rank(x, sector("SW2021"))` | 按分类体系在该时刻的行业归属做组内处理 |
 | `stale(alias)`、`fresh(x, alias)` | asof 绑定在当前决策区间内没有新 bar 时 `stale` 为 1；`fresh` 把这类沿用值置为无效 |
 
@@ -363,6 +363,70 @@ expressions:
 这些输入由装配提供：嵌入式 Go 程序设置 `runner.Config.FinLoader = runner.NewOrmFin(q)` 与 `runner.Config.Membership`（取 `refdata.LoadMembershipIndex` 的结果），实盘在新报告入库后调用 `Live.RefreshFundamentals`。配置文件启动的 `factor` 命令在存储可用时自动注入：基本面从存储读取（`runner.NewStorageFin`），成分关系载入一次（`runner.LoadStorageMembership`），数据需要已经同步，见[时点基本面数据](./fundamentals.md)。这些引用只能用于决策周期，不能放进 `mtf.asof`；公式至少要引用一个数据流字段。
 
 研究用的日频面板（`fpanel.PanelStore.FinPanel`、`fpanel.AlignBars`、`fpanel.PanelRank` 等）使用相同的对齐与陈旧规则，按参考日历的自然年分块缓存，新报告只使其发布时间之后的块失效。
+
+### 基本面字段
+
+标准字段（`fin_<报表>.<字段>`）由适配器统一到下表的单位与符号；来源发布的其他数值保存在 `extra` 中，按来源自己的单位，不在表内。`bot tool expr-catalog --json` 输出同一份清单，另含表达式函数的调用形状与各表族的 K 线字段（类型与重采样聚合规则）。
+
+| 报表 | 字段 | 单位 | 符号 | 含义 |
+| --- | --- | --- | --- | --- |
+| income | `revenue` | 货币单位（行的币种，非千元/万元） | 通常为正（成本、费用记正数） | total operating revenue |
+| income | `cost_of_revenue` | 货币单位（行的币种，非千元/万元） | 通常为正（成本、费用记正数） | cost of goods and services sold (a positive amount) |
+| income | `gross_profit` | 货币单位（行的币种，非千元/万元） | 可正可负（亏损为负） | revenue minus cost of revenue |
+| income | `operating_expense` | 货币单位（行的币种，非千元/万元） | 通常为正（成本、费用记正数） | total operating expenses excluding cost of revenue (a positive amount) |
+| income | `rd_expense` | 货币单位（行的币种，非千元/万元） | 通常为正（成本、费用记正数） | research and development expense (a positive amount) |
+| income | `sga_expense` | 货币单位（行的币种，非千元/万元） | 通常为正（成本、费用记正数） | selling, general and administrative expense (a positive amount) |
+| income | `operating_income` | 货币单位（行的币种，非千元/万元） | 可正可负（亏损为负） | operating profit; a loss is negative |
+| income | `interest_expense` | 货币单位（行的币种，非千元/万元） | 通常为正（成本、费用记正数） | interest expense (a positive amount) |
+| income | `pretax_income` | 货币单位（行的币种，非千元/万元） | 可正可负（亏损为负） | profit before income tax; a loss is negative |
+| income | `income_tax` | 货币单位（行的币种，非千元/万元） | 通常为正（成本、费用记正数） | income tax expense (a positive amount) |
+| income | `net_income_total` | 货币单位（行的币种，非千元/万元） | 可正可负（亏损为负） | net profit including minority interests; a loss is negative |
+| income | `net_income` | 货币单位（行的币种，非千元/万元） | 可正可负（亏损为负） | net profit attributable to the parent's (common) shareholders; a loss is negative |
+| income | `ebit` | 货币单位（行的币种，非千元/万元） | 可正可负（亏损为负） | earnings before interest and tax |
+| income | `ebitda` | 货币单位（行的币种，非千元/万元） | 可正可负（亏损为负） | earnings before interest, tax, depreciation and amortization |
+| income | `eps_basic` | 每股币种单位 | 可正可负（亏损为负） | basic earnings per share |
+| income | `eps_diluted` | 每股币种单位 | 可正可负（亏损为负） | diluted earnings per share |
+| balance | `total_assets` | 货币单位（行的币种，非千元/万元） | 通常为正（成本、费用记正数） | total assets |
+| balance | `current_assets` | 货币单位（行的币种，非千元/万元） | 通常为正（成本、费用记正数） | current assets |
+| balance | `cash` | 货币单位（行的币种，非千元/万元） | 通常为正（成本、费用记正数） | cash and cash equivalents |
+| balance | `receivables` | 货币单位（行的币种，非千元/万元） | 通常为正（成本、费用记正数） | accounts (trade) receivable |
+| balance | `inventory` | 货币单位（行的币种，非千元/万元） | 通常为正（成本、费用记正数） | inventory |
+| balance | `fixed_assets` | 货币单位（行的币种，非千元/万元） | 通常为正（成本、费用记正数） | property, plant and equipment, net |
+| balance | `goodwill` | 货币单位（行的币种，非千元/万元） | 通常为正（成本、费用记正数） | goodwill |
+| balance | `intangibles` | 货币单位（行的币种，非千元/万元） | 通常为正（成本、费用记正数） | intangible assets excluding goodwill |
+| balance | `total_liabilities` | 货币单位（行的币种，非千元/万元） | 通常为正（成本、费用记正数） | total liabilities |
+| balance | `current_liabilities` | 货币单位（行的币种，非千元/万元） | 通常为正（成本、费用记正数） | current liabilities |
+| balance | `payables` | 货币单位（行的币种，非千元/万元） | 通常为正（成本、费用记正数） | accounts (trade) payable |
+| balance | `short_debt` | 货币单位（行的币种，非千元/万元） | 通常为正（成本、费用记正数） | short-term borrowings |
+| balance | `long_debt` | 货币单位（行的币种，非千元/万元） | 通常为正（成本、费用记正数） | long-term borrowings |
+| balance | `total_equity_total` | 货币单位（行的币种，非千元/万元） | 可正可负（亏损为负） | total equity including minority interests |
+| balance | `total_equity` | 货币单位（行的币种，非千元/万元） | 可正可负（亏损为负） | equity attributable to the parent's shareholders |
+| balance | `minority_interest` | 货币单位（行的币种，非千元/万元） | 可正可负（亏损为负） | minority interest |
+| balance | `retained_earnings` | 货币单位（行的币种，非千元/万元） | 可正可负（亏损为负） | retained earnings; accumulated losses are negative |
+| cashflow | `cash_from_operations` | 货币单位（行的币种，非千元/万元） | 可正可负（亏损为负） | net cash from operating activities; inflows positive, outflows negative |
+| cashflow | `cash_from_investing` | 货币单位（行的币种，非千元/万元） | 可正可负（亏损为负） | net cash from investing activities; inflows positive, outflows negative |
+| cashflow | `cash_from_financing` | 货币单位（行的币种，非千元/万元） | 可正可负（亏损为负） | net cash from financing activities; inflows positive, outflows negative |
+| cashflow | `capex` | 货币单位（行的币种，非千元/万元） | 流出，通常为负 | purchase of fixed and intangible assets, an outflow (normally negative) |
+| cashflow | `dividends_paid` | 货币单位（行的币种，非千元/万元） | 流出，通常为负 | dividends paid, an outflow (normally negative) |
+| cashflow | `depreciation_amortization` | 货币单位（行的币种，非千元/万元） | 通常为正（成本、费用记正数） | depreciation and amortization |
+| cashflow | `free_cash_flow` | 货币单位（行的币种，非千元/万元） | 可正可负（亏损为负） | cash from operations plus capex |
+| cashflow | `net_change_in_cash` | 货币单位（行的币种，非千元/万元） | 可正可负（亏损为负） | net change in cash and cash equivalents |
+| valuation | `market_cap` | 货币单位（行的币种，非千元/万元） | 通常为正（成本、费用记正数） | total market value |
+| valuation | `float_market_cap` | 货币单位（行的币种，非千元/万元） | 通常为正（成本、费用记正数） | market value of the free-float (tradable) shares |
+| valuation | `shares_total` | 股 | 通常为正（成本、费用记正数） | total shares outstanding |
+| valuation | `shares_float` | 股 | 通常为正（成本、费用记正数） | tradable (float) shares |
+| valuation | `pe` | 倍数 | 可正可负（亏损为负） | price over earnings of the last fiscal year |
+| valuation | `pe_ttm` | 倍数 | 可正可负（亏损为负） | price over trailing twelve months earnings |
+| valuation | `pe_forward` | 倍数 | 可正可负（亏损为负） | price over forward earnings |
+| valuation | `pb` | 倍数 | 可正可负（亏损为负） | price over book value |
+| valuation | `ps` | 倍数 | 通常为正（成本、费用记正数） | price over sales of the last fiscal year |
+| valuation | `ps_ttm` | 倍数 | 通常为正（成本、费用记正数） | price over trailing twelve months sales |
+| valuation | `dividend_yield` | 小数（0.05 = 5%） | 通常为正（成本、费用记正数） | decimal (0.05 = 5%), trailing twelve months unless the adapter says otherwise |
+| valuation | `turnover_rate` | 小数（0.05 = 5%） | 通常为正（成本、费用记正数） | traded shares over total shares of the day, decimal |
+| valuation | `enterprise_value` | 货币单位（行的币种，非千元/万元） | 可正可负（亏损为负） | enterprise value |
+| valuation | `ev_ebitda` | 倍数 | 可正可负（亏损为负） | enterprise value over EBITDA |
+| valuation | `roe` | 小数（0.05 = 5%） | 可正可负（亏损为负） | return on equity, decimal |
+| valuation | `roa` | 小数（0.05 = 5%） | 可正可负（亏损为负） | return on assets, decimal |
 
 ## 使用常见技术指标
 
@@ -482,7 +546,7 @@ provider 选择顺序为 `--live-provider`、`accounts.<账户名>.live_provider
 
 ### 单因子分析
 
-`bot tool factor-analysis RUN_DIR --json` 读取运行目录 `events.jsonl` 里的 `evaluation` 事件，输出每个因子列、每个标签期限的 IC、Rank IC、五分位收益和最高分位换手，不连数据库、不重算因子。字段见 [CLI JSON 契约](./cli_json.md#bot-tool-factor-analysis-json)。
+`bot tool factor-analysis RUN_DIR --json` 读取运行目录 `events.jsonl` 里的 `evaluation` 事件，输出每个因子列、每个标签期限的 IC、Rank IC、五分位收益、多空序列和最高分位换手，以及组合层的毛/净收益、单边换手和因子相关矩阵。配置多个标签期限时各期限独立成熟，未成熟的决策只对该期限排除并计数，期限按长短排列即 IC 衰减曲线。不连数据库、不重算因子。字段见 [CLI JSON 契约](./cli_json.md#bot-tool-factor-analysis-json)。
 
 ### 多空归因与大池输出
 
@@ -500,7 +564,7 @@ provider 选择顺序为 `--live-provider`、`accounts.<账户名>.live_provider
 
 ## 完整的普通存储回测配置
 
-下面是一份配置结构完整的 weights 回测示例，可保存为 factors.yml。数据库 URL、市场和交易对是待替换的本地示例；执行前需要实际可读数据库、已导入行情和对应 metadata。无资源预检只能证明配置与静态装配合法，不能证明数据库内容或行情供应能力。
+下面是一份配置结构完整的 weights 回测示例，可保存为 factors.yml。数据库 URL、市场和交易对是待替换的本地示例；执行前需要实际可读数据库、已导入行情和对应 metadata。无资源预检只能证明配置与静态装配合法，不能证明数据库内容或行情供应能力。weights 回放里显式写出的 `pairs` 就是品种集合，不需要 `bt_strict` 与 `bt_no_kline_download`，也不按成交额或最小下单额筛选；库内窗口内没有 K 线的品种会被跳过并写入 `run.json` 的 `skipped_pairs`。配置了 `pairlists` 过滤器或 `pairmgr.force_filters` 时过滤器仍对显式品种生效。
 
 ```yaml
 time_start: '20240101'

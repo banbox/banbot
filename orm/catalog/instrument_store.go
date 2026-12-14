@@ -53,6 +53,8 @@ type InstrumentFilter struct {
 	Scopes []string
 	Assets []string
 	Kinds  []string
+	// Symbols selects by exact symbol (for example the custom FX instrument "USD/CNY").
+	Symbols []string
 	// Sids is a keyed lookup: only these instruments are read.
 	Sids []int32
 }
@@ -85,7 +87,7 @@ func (f InstrumentFilter) conds(args *[]any, withSids bool) string {
 	for _, c := range []struct {
 		col  string
 		vals []string
-	}{{"scope", f.Scopes}, {"asset", f.Assets}, {"kind", f.Kinds}} {
+	}{{"scope", f.Scopes}, {"asset", f.Assets}, {"kind", f.Kinds}, {"symbol", f.Symbols}} {
 		switch len(c.vals) {
 		case 0:
 		case 1:

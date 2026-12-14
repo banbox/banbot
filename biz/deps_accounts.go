@@ -68,11 +68,8 @@ func (d *RuntimeDeps) BaseConv(account string, orders []*ormo.InOutOrder) *ormo.
 			ormSeries.NewSeriesStore(ormSeries.NewSeriesRepo(d.Storage)), d.Symbols, refdata.FXStoreOptions{})})
 	}
 	return &ormo.BaseConv{Base: base, Rate: func(from, to string, tsMS int64) (float64, bool) {
-		if r, ok := fixed[from+"/"+to]; ok && r > 0 {
+		if r, ok := refdata.FixedRate(fixed, from, to); ok {
 			return r, true
-		}
-		if r, ok := fixed[to+"/"+from]; ok && r > 0 {
-			return 1 / r, true
 		}
 		if rates != nil {
 			if r, ok := rates.Rate(from, to, tsMS); ok && r > 0 {

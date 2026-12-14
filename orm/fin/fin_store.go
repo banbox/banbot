@@ -323,6 +323,17 @@ type FinListOptions struct {
 	// Fields selects the figures to load; nil loads everything (all standard fields and the whole extra
 	// object). Naming fields avoids decoding the extra JSON unless a non-standard field is among them.
 	Fields []string
+	// After resumes behind a row key: only rows after it in (publication time, period end, period) order, which
+	// is the order of a single-sid read. Needs exactly one sid.
+	After *FinRowAfter
+	// Limit bounds the rows read (0 = no limit); it runs in the database.
+	Limit int
+}
+
+// FinRowAfter is the key of the last row of a previous page.
+type FinRowAfter struct {
+	PubMS, PeriodEnd int64
+	Period           string
 }
 
 // ListFinRows reads stored rows ordered by (sid, publication time, period end, period).
@@ -370,6 +381,9 @@ func (q Store) scanFinRows(ctx context.Context, statement string, opts FinListOp
 	sel := newFinSelection(statement, opts.Fields, q.Backend(), true)
 	where, args := q.finWhere(opts)
 	sql := "SELECT " + sel.columns() + " FROM " + table + where + " ORDER BY sid, ts, period_end, period"
+	if opts.Limit > 0 {
+		sql += " LIMIT " + strconv.Itoa(opts.Limit)
+	}
 	return q.queryFin(ctx, sql, args, sel, func(sid int32, pubMS, periodEnd int64, period, currency string, vals []float64, extra []byte) error {
 		row := &FinRow{Sid: sid, PubMS: pubMS, PeriodEnd: periodEnd, Period: period, Currency: currency,
 			Items: make(map[string]float64, len(vals))}
@@ -424,6 +438,10 @@ func (q Store) finWhere(opts FinListOptions) (string, []any) {
 	}
 	if opts.EndTo > 0 {
 		conds = append(conds, "period_end < "+arg(opts.EndTo))
+	}
+	if a := opts.After; a != nil {
+		ts, end, period := arg(q.finTS(a.PubMS)), arg(a.PeriodEnd), arg(a.Period)
+		conds = append(conds, "(ts > "+ts+" OR (ts = "+ts+" AND (period_end > "+end+" OR (period_end = "+end+" AND period > "+period+"))))")
 	}
 	if len(conds) == 0 {
 		return "", nil

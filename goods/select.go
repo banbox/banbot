@@ -463,7 +463,7 @@ func selectExplicit(deps *FilterContext, pairs []string, timeMS int64) ([]string
 		deps.ConfigView(), deps.DataDir(), deps.Core, false); err != nil {
 		return nil, nil, err
 	}
-	if len(pairs) > 0 && !useFrozenStaticPairsWithRuntime(cfg, deps.Core, pairs) {
+	if len(pairs) > 0 && !freezeExplicitPairs(deps, cfg, pairs) {
 		pairVols, volErr := deps.symbolVols(pairs, "", deps.priceTimeframe(), 1, timeMS, true)
 		if volErr != nil {
 			return nil, nil, volErr

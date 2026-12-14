@@ -14,6 +14,8 @@ import (
 )
 
 type LabelMetrics struct {
+	// HorizonMS is the label's return horizon (EndAt-BeginAt); it orders labels into a decay curve.
+	HorizonMS       int64
 	Pairs           int
 	IC, RankIC      fcore.Numeric
 	QuintileReturns [5]fcore.Numeric
@@ -163,8 +165,18 @@ func Evaluate(frame fcore.Frame, universe fcore.Universe, labels []Label, spec E
 	if err != nil {
 		return Report{}, err
 	}
+	horizons := make(map[string]int64, len(byLabel))
+	for _, label := range labels {
+		if _, visible := byLabel[label.Name]; visible {
+			horizons[label.Name] = label.EndAt - label.BeginAt
+		}
+	}
 	for _, name := range names {
 		report.Columns[name] = columnMetrics(name, frame.Values[name], sids, byLabel, spec)
+		for label, lm := range report.Columns[name].Labels {
+			lm.HorizonMS = horizons[label]
+			report.Columns[name].Labels[label] = lm
+		}
 	}
 	for i, left := range names {
 		for _, right := range names[i+1:] {

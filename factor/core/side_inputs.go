@@ -6,6 +6,7 @@ import (
 	"math"
 	"slices"
 	"sort"
+	"sync/atomic"
 
 	"github.com/banbox/banbot/orm/fin"
 )
@@ -39,6 +40,34 @@ type planSideMeta struct {
 	finNodes       []*finNodeMeta // by node index, nil for other nodes
 	needFin        bool
 	needMembership bool
+	// groupCheck memoizes the last checkMembershipGroups result per membership source, so the check runs once per
+	// source and not on every evaluation.
+	groupCheck atomic.Pointer[groupCheckResult]
+}
+
+type groupCheckResult struct {
+	src MembershipSource
+	err error
+}
+
+// membershipChecked runs Plan.checkMembershipGroups once for src.
+func (m *planSideMeta) membershipChecked(p *Plan, src MembershipSource) error {
+	if last := m.groupCheck.Load(); last != nil && sameSource(last.src, src) {
+		return last.err
+	}
+	result := &groupCheckResult{src: src, err: p.checkMembershipGroups(src)}
+	m.groupCheck.Store(result)
+	return result.err
+}
+
+// sameSource compares two sources by identity; an uncomparable dynamic type is never the same.
+func sameSource(a, b MembershipSource) (same bool) {
+	defer func() {
+		if recover() != nil {
+			same = false
+		}
+	}()
+	return a == b
 }
 
 func isSideLeafOperator(op string) bool {
@@ -188,6 +217,11 @@ func (p *Plan) checkSideInputs(inputs SideInputs) (*FinSet, error) {
 	}
 	if meta.needMembership && inputs.Membership == nil {
 		return nil, errors.New("factor: plan reads group membership but no membership input is attached")
+	}
+	if meta.needMembership {
+		if err := meta.membershipChecked(p, inputs.Membership); err != nil {
+			return nil, err
+		}
 	}
 	if !meta.needFin {
 		return nil, nil

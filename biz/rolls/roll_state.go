@@ -16,6 +16,7 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/market/calendar"
+	"github.com/banbox/banbot/market/rule"
 	"github.com/banbox/banbot/notify"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
@@ -35,7 +36,7 @@ const (
 const (
 	// RejectRollCloseFailed is the code of the EvtOrderRejected sent when the old leg of a live roll could not be
 	// closed and the position stays on the old contract.
-	RejectRollCloseFailed = "roll_close_failed"
+	RejectRollCloseFailed = rule.CodeRollCloseFailed
 
 	RollReasonUnfilled   = "unfilled"    // the close was sent (or matched) and did not fill
 	rollReasonSendFailed = "send_failed" // the manager could not submit the close

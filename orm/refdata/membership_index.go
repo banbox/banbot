@@ -146,6 +146,24 @@ func (x *MembershipIndex) Groups() []string {
 	return slices.Clone(x.names)
 }
 
+// HasGroup reports whether the group is stored (it has at least one interval).
+func (x *MembershipIndex) HasGroup(group string) bool {
+	if x == nil {
+		return false
+	}
+	_, found := slices.BinarySearch(x.names, group)
+	return found
+}
+
+// HasGroupPrefix reports whether any stored group starts with prefix.
+func (x *MembershipIndex) HasGroupPrefix(prefix string) bool {
+	if x == nil {
+		return false
+	}
+	lo, hi := x.prefixRange(prefix)
+	return hi > lo
+}
+
 // Len returns the number of indexed intervals.
 func (x *MembershipIndex) Len() int {
 	n := 0
