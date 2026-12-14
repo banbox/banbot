@@ -939,6 +939,7 @@ args=ok,no,no,no
   --config short="" type=stringArray default="[]" hidden=false noopt="" usage="config path; may be repeated"
   --config-data short="" type=string default="" hidden=false noopt="" usage="inline YAML config"
   --datadir short="" type=string default="" hidden=false noopt="" usage="path to the data directory"
+  --env short="" type=string default="" hidden=false noopt="" usage="environment whose credentials are checked: prod or test (testnet); default follows the configuration env (dry_run accounts have no credentials and are skipped)"
   --json short="" type=bool default="false" hidden=false noopt="true" usage="emit a versioned JSON result on stdout"
   --no-default short="" type=bool default="false" hidden=false noopt="true" usage="ignore config.yml and config.local.yml"
   --no-env-expand short="" type=bool default="false" hidden=false noopt="true" usage="reject ${VAR} references instead of reading them from the process environment"

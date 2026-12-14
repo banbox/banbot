@@ -27,7 +27,7 @@
 
 ```json
 {"version":1,"data":{
-  "schema_version":1, "ok":false, "engines":[], "strategy_count":0,
+  "schema_version":1, "env":"prod", "ok":false, "engines":[], "strategy_count":0,
   "problems":[
     {"code":"venue_unknown","field":"markets.crypto.venue","message":"markets.crypto.venue: unknown venue \"x\", registered venues: …","severity":"error"}
   ]}}
@@ -65,13 +65,13 @@
 
 ## `bot tool check-account --json`
 
-按 `trade` 启动时的账户检查（凭据、交易权限、持仓/保证金模式、余额，复用 `preflight.CheckAccount`），用 **`prod` 凭据**对配置中的可交易账户做只读体检；不下单、不撤单，不打开数据库，不取账户租约，因此可以与同一账户正在运行的机器人并行执行（只创建场所会话，读取市场表、余额与账户权限）。`--account NAME` 只查一个账户（不是可交易账户时为 `invalid_arguments`）。不需要时间范围；配置来源与 `validate-config` 相同（`--config`、`--config-data`、`--no-default`、`--datadir`、`--no-env-expand`）。
+按 `trade` 启动时的账户检查（凭据、交易权限、持仓/保证金模式、余额，复用 `preflight.CheckAccount`），用配置 `env` 对应的凭据（`env: test` 用 `test` 凭据并连接测试网，`env: prod` 用 `prod` 凭据）对配置中的可交易账户做只读体检；`--env prod|test` 显式覆盖。`dry_run` 环境的账户没有凭据，全部以 `dry_run_env` 跳过（需要体检时加 `--env prod|test`）；不下单、不撤单，不打开数据库，不取账户租约，因此可以与同一账户正在运行的机器人并行执行（只创建场所会话，读取市场表、余额与账户权限）。`--account NAME` 只查一个账户（不是可交易账户时为 `invalid_arguments`）。不需要时间范围；配置来源与 `validate-config` 相同（`--config`、`--config-data`、`--no-default`、`--datadir`、`--no-env-expand`）。
 
 退出码与 `validate-config` 一致：`0` 全部通过（被跳过的账户不算失败），`2` 有账户失败（结果仍在 `data` 中）或参数/配置错误（此时是 `error` 信封）。
 
 ```json
 {"version":1,"data":{
-  "schema_version":1, "ok":false, "checked":2, "failed":1, "skipped":1,
+  "schema_version":1, "env":"prod", "ok":false, "checked":2, "failed":1, "skipped":1,
   "accounts":[
     {"account":"bad","venue":"binance","status":"failed","position_mode":"oneway","margin_mode":"cross","trade_allowed":true,
      "summary":"bad Trade:Yes …","errors":["Balance fetch failed: [Unauthorized] invalid key ***"],"warnings":[]},
@@ -81,10 +81,11 @@
 
 | 字段 | 含义 |
 | --- | --- |
+| `env` | 实际体检的环境：`prod`、`test` 或 `dry_run`（无可检查内容） |
 | `ok` | 没有账户失败时为 `true` |
 | `checked`、`failed`、`skipped` | 已检查、失败、跳过的账户数（`checked` 不含跳过的） |
 | `accounts[].status` | `passed`、`failed` 或 `skipped` |
-| `accounts[].reason` | 跳过原因：`no_credentials`（账户没有 `prod` 凭据，如纸面账户）或 `no_trading_venue`（没有带券商的市场绑定该账户） |
+| `accounts[].reason` | 跳过原因：`no_credentials`（账户在该环境没有凭据，如纸面账户）、`dry_run_env`（环境为 `dry_run`）或 `no_trading_venue`（没有带券商的市场绑定该账户） |
 | `accounts[].venue` | 账户的交易场所 |
 | `position_mode`、`account_mode`、`margin_mode` | 场所报告的模式（`oneway`/`hedge`；`margin_mode` 为 `cross`/`isolated`/`mixed`）；场所未报告则省略 |
 | `trade_allowed`、`withdraw_allowed`、`ip_any` | 场所报告的权限；未报告则省略（未知不是 false） |

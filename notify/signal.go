@@ -2,7 +2,7 @@ package notify
 
 // SignalVersion is the signal_version of the current SignalOrderMsg shape. Version 1 (no signal_version field)
 // carried only the fields up to traded_at; version 2 appended the instrument identity fields; version 3 appended
-// the engine's leg intent (is_exit, reduce_only, position_side).
+// the engine's leg intent (is_exit, position_side).
 const SignalVersion = 3
 
 // SignalOrderMsg mirrors bansite biz.SignalOrderMsg (JSON field names are the protocol). Fields are only ever
@@ -51,6 +51,5 @@ type SignalOrderMsg struct {
 	// Appended in signal_version 3: the engine's own role of the leg (see ormo.LegIntent). An older sender omits
 	// them, a receiver then falls back to entry_local_id != "" for is_exit.
 	IsExit       bool   `json:"is_exit"`       // the leg closes or reduces the position; false for the entry leg
-	ReduceOnly   bool   `json:"reduce_only"`   // the leg can only reduce the position (equals is_exit today)
 	PositionSide string `json:"position_side"` // long or short: the side of the position the leg belongs to
 }

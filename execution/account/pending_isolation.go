@@ -200,29 +200,11 @@ func IsolateRejections(snapshot ledger.AccountSnapshot, definitions []ledger.Pen
 		}
 		c := &candidates[n]
 		c.excluded = true
-		request := &current[c.request]
-		request.Targets[c.target].SignedSteps = c.held
-		kept := request.IntentConstraints[:0]
-		for _, constraint := range request.IntentConstraints {
-			if constraint.Strategy != c.ref.Strategy || constraint.Lot != c.ref.Lot {
-				kept = append(kept, constraint)
-			}
-		}
-		request.IntentConstraints = kept
-		od := &definitions[c.definition].Order
-		od.Canceled, od.Desired = true, c.held
-		od.Entry.State = ledger.Canceled
-		od.Entry.FilledSteps = ledger.AbsSteps(c.held)
-		od.Entry.ReservedSteps = 0
-		od.Entry.VenueLimit = nil
-		body, merr := json.Marshal(IsolationRecord{Code: code, Instrument: c.instrument, AtMS: now})
+		record, merr := excludeCandidate(c, current, definitions, code, now)
 		if merr != nil {
 			return PreparedRebalance{}, merr
 		}
-		records = append(records, store.StrategyCheckpoint{
-			Strategy: c.ref.Strategy, Name: "pending-isolated:" + string(c.ref.Lot), Payload: body,
-			Events: []store.StrategyAcceptedEvent{{Strategy: c.ref.Strategy, Lot: c.ref.Lot, Kind: ledger.EntryIntent, CommandID: fmt.Sprintf("isolated-%s-%d", code, now), AtMS: now, Rejected: code}},
-		})
+		records = append(records, record)
 		done = append(done, excluded{c.ref, c.instrument, code})
 		prepared, perr := prepare(current, records)
 		if perr == nil {
@@ -234,4 +216,58 @@ func IsolateRejections(snapshot ledger.AccountSnapshot, definitions []ledger.Pen
 		err = perr
 	}
 	return PreparedRebalance{}, err
+}
+
+// excludeCandidate ends one pending entry the owner refuses: its target is held at the lot's position, its
+// contributor conditions are dropped, the definition is cancelled and the record carries the typed rejection the
+// strategy hears once. current is the working copy of the requests; definitions is mutated for the entry.
+func excludeCandidate(c *isolationCandidate, current []ledger.InstrumentRebalance, definitions []ledger.PendingDefinition, code string, now int64) (store.StrategyCheckpoint, error) {
+	request := &current[c.request]
+	request.Targets[c.target].SignedSteps = c.held
+	kept := request.IntentConstraints[:0]
+	for _, constraint := range request.IntentConstraints {
+		if constraint.Strategy != c.ref.Strategy || constraint.Lot != c.ref.Lot {
+			kept = append(kept, constraint)
+		}
+	}
+	request.IntentConstraints = kept
+	od := &definitions[c.definition].Order
+	od.Canceled, od.Desired = true, c.held
+	od.Entry.State = ledger.Canceled
+	od.Entry.FilledSteps = ledger.AbsSteps(c.held)
+	od.Entry.ReservedSteps = 0
+	od.Entry.VenueLimit = nil
+	body, err := json.Marshal(IsolationRecord{Code: code, Instrument: c.instrument, AtMS: now})
+	if err != nil {
+		return store.StrategyCheckpoint{}, err
+	}
+	return store.StrategyCheckpoint{
+		Strategy: c.ref.Strategy, Name: "pending-isolated:" + string(c.ref.Lot), Payload: body,
+		Events: []store.StrategyAcceptedEvent{{Strategy: c.ref.Strategy, Lot: c.ref.Lot, Kind: ledger.EntryIntent, CommandID: fmt.Sprintf("isolated-%s-%d", code, now), AtMS: now, Rejected: code}},
+	}, nil
+}
+
+// IsolateEntries ends every pending entry that has not reached the venue (an open, increasing lot with no live
+// order) with the typed code, then prepares the plan once. An autonomous tick runs it while the entry gate is
+// closed: an entry that was pending when the gate closed is refused like one that arrives later, and its strategy
+// hears entries_closed once. Entries with a live order and every reduction are left to the plan (which the
+// owner clamps to reduce-only).
+func IsolateEntries(snapshot ledger.AccountSnapshot, definitions []ledger.PendingDefinition, requests []ledger.InstrumentRebalance, now int64, code string,
+	prepare func([]ledger.InstrumentRebalance, []store.StrategyCheckpoint) (PreparedRebalance, error)) (PreparedRebalance, error) {
+	candidates := isolationCandidates(snapshot, requests, definitions)
+	current := make([]ledger.InstrumentRebalance, len(requests))
+	for n, r := range requests {
+		current[n] = r
+		current[n].Targets = append([]ledger.ExecutableTarget(nil), r.Targets...)
+		current[n].IntentConstraints = append([]ledger.EligibleIntent(nil), r.IntentConstraints...)
+	}
+	var records []store.StrategyCheckpoint
+	for n := range candidates {
+		record, err := excludeCandidate(&candidates[n], current, definitions, code, now)
+		if err != nil {
+			return PreparedRebalance{}, err
+		}
+		records = append(records, record)
+	}
+	return prepare(current, records)
 }

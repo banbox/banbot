@@ -162,7 +162,7 @@ func TestSignalOrderMsgGoldenJSON(t *testing.T) {
 		`"status":` + strconv.Itoa(int(ormo.OdStatusClosed)) + `,"traded_at":1500,` +
 		`"sid":42,"market":"cn","venue":"binance","asset":"stock","kind":"spot","scope":"XSHG","base":"600000",` +
 		`"quote":"CNY","multiplier":1,"signal_version":3,` +
-		`"is_exit":false,"reduce_only":false,"position_side":"long"}`
+		`"is_exit":false,"position_side":"long"}`
 	if string(raw) != want {
 		t.Fatalf("json drift:\n got %s\nwant %s", raw, want)
 	}
@@ -190,11 +190,11 @@ func TestSignalOrderMsgLegIntent(t *testing.T) {
 		od.Short = tc.short
 		od.Exit.Side = tc.side
 		enter, ok := NewSignalOrderMsg(od, true, "s", 0, true)
-		if !ok || enter.IsExit || enter.ReduceOnly || enter.PositionSide != tc.pos || enter.SignalVersion != 3 {
+		if !ok || enter.IsExit || enter.PositionSide != tc.pos || enter.SignalVersion != 3 {
 			t.Fatalf("%s enter: %+v", tc.name, enter)
 		}
 		exit, ok := NewSignalOrderMsg(od, false, "s", 0, true)
-		if !ok || !exit.IsExit || !exit.ReduceOnly || exit.PositionSide != tc.pos || exit.Side != tc.side {
+		if !ok || !exit.IsExit || exit.PositionSide != tc.pos || exit.Side != tc.side {
 			t.Fatalf("%s exit: %+v", tc.name, exit)
 		}
 	}

@@ -2,6 +2,7 @@ package venue
 
 import (
 	"context"
+	"encoding/json"
 	"path/filepath"
 	"testing"
 
@@ -150,5 +151,131 @@ func TestEntryGateSurvivesRestart(t *testing.T) {
 	}
 	if _, err := svc.SetEntryGate(context.Background(), false, "", ""); err == nil {
 		t.Fatal("a change without an operator name was accepted")
+	}
+}
+
+// BenchmarkEntryCommandGate is the per-entry-command decision of the owner: the gate read plus the admission
+// check. Open must be memory reads only (0 allocs); closed builds the typed refusal.
+func BenchmarkEntryCommandGate(b *testing.B) {
+	for _, closed := range []bool{false, true} {
+		name := map[bool]string{false: "open", true: "closed"}[closed]
+		b.Run(name, func(b *testing.B) {
+			borrow, _ := strategyService(b, true)
+			ctx := context.Background()
+			svc := borrow.Service()
+			if closed {
+				if _, err := svc.SetEntryGate(ctx, true, "ops", ""); err != nil {
+					b.Fatal(err)
+				}
+			}
+			create := pendingCreate("bench", "a")
+			ex := svc.Executor
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				gate := store.EntryGateStatus{Open: true}
+				if open, ok := ex.EntriesOpen(10); !ok || !open {
+					gate, _ = ex.EntryGate(ctx, 10)
+				}
+				err := account.AdmitPendingGate(create, true, true, 10, gate)
+				if (err != nil) != closed {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
+// gatedEvents lists the lots that heard an entries_closed rejection, with the command id of the event.
+func gatedEvents(t *testing.T, b *account.SharedAccountBorrow) map[ledger.VirtualLotID][]string {
+	t.Helper()
+	events, err := b.Service().AccountStore.EventsAfter(context.Background(), 0, 10000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[ledger.VirtualLotID][]string{}
+	for _, e := range events {
+		if e.Kind != "StrategyAccepted" {
+			continue
+		}
+		var accepted store.StrategyAcceptedEvent
+		if err := json.Unmarshal(e.Payload, &accepted); err != nil {
+			t.Fatal(err)
+		}
+		if accepted.Rejected == account.RejectEntriesClosed {
+			out[accepted.Lot] = append(out[accepted.Lot], accepted.CommandID)
+		}
+	}
+	return out
+}
+
+// A target the closed gate holds back is reported to its strategy as the typed entries_closed rejection: a flip
+// sells the held lot to flat (the exit leg fills) and reports the entry leg; an add reports the whole increase.
+func TestEntryGateReportsClampedTargets(t *testing.T) {
+	b, _ := strategyService(t, true)
+	ctx := context.Background()
+	if err := b.RebalanceStrategy(strategyRequest("a", "open", 10, account.StrategyTargetsFull, ledger.ExecutableTarget{Lot: "held", SignedSteps: 6}), 11); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.Service().SetEntryGate(ctx, true, "ops", ""); err != nil {
+		t.Fatal(err)
+	}
+	prepared, err := b.PrepareStrategy(strategyRequest("a", "add", 20, account.StrategyTargetsFull, ledger.ExecutableTarget{Lot: "held", SignedSteps: 9}))
+	if err != nil || len(prepared.Gated) != 1 || prepared.Gated[0].Wanted != 9 || prepared.Gated[0].Held != 6 || prepared.Gated[0].Flip {
+		t.Fatalf("add: %+v %v", prepared.Gated, err)
+	}
+	if got := gatedEvents(t, b)["held"]; len(got) != 1 || got[0] != "gated-add" {
+		t.Fatalf("events after add: %v", got)
+	}
+	if err := b.RebalanceStrategy(strategyRequest("a", "flip", 30, account.StrategyTargetsFull, ledger.ExecutableTarget{Lot: "held", SignedSteps: -3}), 31); err != nil {
+		t.Fatal(err)
+	}
+	if got := gateLotSteps(t, b, "held"); got != 0 {
+		t.Fatalf("the exit leg must fill to flat, got %d", got)
+	}
+	got := gatedEvents(t, b)["held"]
+	if len(got) != 2 || got[1] != "gated-flip" {
+		t.Fatalf("events after flip: %v", got)
+	}
+	// a reduction alone reports nothing
+	if err := b.RebalanceStrategy(strategyRequest("a", "open2", 40, account.StrategyTargetsFull, ledger.ExecutableTarget{Lot: "held", SignedSteps: 0}), 41); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(gatedEvents(t, b)["held"]); n != 2 {
+		t.Fatalf("a plan that only reduces reported %d events", n)
+	}
+}
+
+// An entry that was pending (not yet sent) when the gate closed ends with entries_closed at the next tick; the
+// lot is cancelled, so reopening does not revive it.
+func TestEntryGateEndsPendingEntriesAtTheTick(t *testing.T) {
+	b, _ := strategyService(t, true)
+	ctx := context.Background()
+	if _, err := b.ApplyPendingCommand(ctx, pendingCreate("pre", "b"), 12); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.Service().SetEntryGate(ctx, true, "ops", ""); err != nil {
+		t.Fatal(err)
+	}
+	// the limit now crosses the market: the entry would be sent at the next tick (an edit is not an entry)
+	edit := account.PendingCommand{ID: "edit", Strategy: "b", Lot: "lot-b", ExpectedRevision: 1, Action: account.PendingEditLimit, Limit: intentPrice("100")}
+	if _, err := b.ApplyPendingCommand(ctx, edit, 15); err != nil {
+		t.Fatalf("edit refused by the gate: %v", err)
+	}
+	if err := b.AdvancePendingExecution(ctx, 20); err != nil {
+		t.Fatal(err)
+	}
+	if got := gatedEvents(t, b)["lot-b"]; len(got) != 1 {
+		t.Fatalf("the pending entry must hear entries_closed once: %v", got)
+	}
+	book, _ := b.PendingOrders(ctx)
+	if len(book) != 1 || !book[0].Order.Canceled {
+		t.Fatalf("the pending entry stays live: %+v", book)
+	}
+	if err := b.AdvancePendingExecution(ctx, 21); err != nil {
+		t.Fatal(err)
+	}
+	if got := gatedEvents(t, b)["lot-b"]; len(got) != 1 {
+		t.Fatalf("a second tick repeated the report: %v", got)
 	}
 }

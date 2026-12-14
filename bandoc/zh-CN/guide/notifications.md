@@ -114,7 +114,7 @@ signal_push:
 | `asset`、`kind`、`scope` | 资产类别（`crypto`/`stock`/`etf`/`index`/`future`/`forex`/`cfd`/`bond`）、品种类型（`spot`/`perp`/`future`/`option`）、归属范围（上市 MIC 或场所 id） |
 | `base`、`quote`、`multiplier` | 基础货币、计价货币、合约乘数 |
 | `signal_version` | 消息版本，当前为 3；没有此字段的消息是版本 1 |
-| `is_exit`、`reduce_only`、`position_side` | 引擎在创建该腿时确定的角色（版本 3）：`is_exit` 为 true 表示出场腿（平仓或减仓），入场腿为 false；`reduce_only` 表示该腿只会减少持仓、不会开仓或加仓，目前与 `is_exit` 相同；`position_side` 为 `long` 或 `short`，是该腿所属持仓的方向（对冲模式即交易所持仓方向，单向和现货即订单方向）。现货卖出已持有的多头、单向模式下买入平空、对冲模式下任一方向的平仓腿都是 `is_exit`/`reduce_only`，接收方不必再用 `entry_local_id` 推断；版本 1、2 的消息没有这三个字段，可退回用 `entry_local_id` 是否非空判断 |
+| `is_exit`、`position_side` | 引擎在创建该腿时确定的角色（版本 3）：`is_exit` 为 true 表示出场腿（平仓或减仓），入场腿为 false；交易所的 reduce-only 下单标志不是字段（引擎不记录各腿是否带该标志，现货没有该标志，出场腿本身必然只减仓）；`position_side` 为 `long` 或 `short`，是该腿所属持仓的方向（对冲模式即交易所持仓方向，单向和现货即订单方向）。现货卖出已持有的多头、单向模式下买入平空、对冲模式下任一方向的平仓腿都是 `is_exit`，接收方不必再用 `entry_local_id` 推断；版本 1、2 的消息没有这两个字段，可退回用 `entry_local_id` 是否非空判断 |
 
 品种目录不认识该 `sid` 时，`market`、`venue`、`asset`、`kind`、`scope`、`base`、`quote` 为空，`multiplier` 为 0，`sid` 与 `signal_version` 仍有值。
 

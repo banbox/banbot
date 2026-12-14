@@ -29,7 +29,11 @@ func (b *SharedAccountBorrow) SetLossStopPolicy(ctx context.Context, policy stor
 				return nil
 			}
 			state.Policy, state.Samples = policy, nil
-			return s.AccountStore.SaveLossStopState(ownerCtx, state)
+			if err := s.AccountStore.SaveLossStopState(ownerCtx, state); err != nil {
+				return err
+			}
+			s.Executor.Gate.setPause(state.LossStopStatus)
+			return nil
 		})
 	})
 }
@@ -73,6 +77,7 @@ func (b *SharedAccountBorrow) LossStopStatus(ctx context.Context, now int64) (st
 			if err := s.AccountStore.SaveLossStopState(ownerCtx, state); err != nil {
 				return err
 			}
+			s.Executor.Gate.setPause(state.LossStopStatus)
 			status = state.LossStopStatus
 			return nil
 		})
