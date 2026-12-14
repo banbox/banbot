@@ -234,7 +234,7 @@ func TestAdvancedOverridesStrictTypesAndAccountReferences(t *testing.T) {
 		"run_policy: [{name: CS, engine: factor, config: {Definition: Custom}}]",
 		"run_policy: [{name: CS, engine: factor, factor: {config: {Definition: Custom}}}]",
 	} {
-		if _, err := ParseSpec([]byte("config_version: 2\n"+block+"\n"), "bad.yml"); err == nil {
+		if _, err := ParseSpec([]byte("config_version: 2\n"+block+"\n"), "bad.yml", EnvExpandAll()); err == nil {
 			t.Fatalf("accepted %s", block)
 		}
 	}
@@ -243,7 +243,7 @@ func TestAdvancedOverridesStrictTypesAndAccountReferences(t *testing.T) {
 		"accounts: {a: {}}\nexecution: {accounts: {a: {margin_rate: '0.10000000000000000001'}}}",
 		"run_policy: [{name: TS, custom_open_parameter: {any: [null, false]}}]",
 	} {
-		if _, err := ParseSpec([]byte("config_version: 2\n"+block+"\n"), "valid.yml"); err != nil {
+		if _, err := ParseSpec([]byte("config_version: 2\n"+block+"\n"), "valid.yml", EnvExpandAll()); err != nil {
 			t.Fatalf("rejected %s: %v", block, err)
 		}
 	}

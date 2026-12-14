@@ -68,6 +68,7 @@ type DataDraftArgs struct {
 // DataDraftDeps are the server facts a data draft reads.
 type DataDraftDeps struct {
 	DataDir string
+	Env     config.EnvPolicy // ${VAR} policy of the request-supplied configuration
 	Symbols *catalog.Catalog
 	// ProjectPath resolves an editor path; OpPath checks that the file may be read.
 	ProjectPath func(string) (string, error)
@@ -116,7 +117,7 @@ func (d DataDraftDeps) DataDraft(args DataDraftArgs) (DraftOut, error) {
 		return DraftOut{}, badDraft("could not read data draft configuration")
 	}
 	defer os.RemoveAll(dir)
-	spec, specErr := config.LoadSpec(&config.LoadOptions{Configs: paths, NoDefault: true, DataDir: d.DataDir}, false)
+	spec, specErr := config.LoadSpec(&config.LoadOptions{Configs: paths, NoDefault: true, DataDir: d.DataDir, Env: d.Env}, false)
 	if specErr != nil {
 		return DraftOut{}, badDraft("invalid data draft configuration")
 	}
@@ -152,7 +153,7 @@ func TrialDraftFrom(secrets *DraftSecrets, task *ormu.Task, snapshot []byte, tri
 	}
 	source := DraftSource{TaskID: task.ID, TrialID: trial.ID, StartMS: trial.StartMS, EndMS: trial.EndMS,
 		ConfigFingerprint: fingerprint}
-	if spec, _, err := config.ParseStored(snapshot, "config.yml"); err == nil {
+	if spec, _, err := config.ParseStored(snapshot, "config.yml", config.EnvDisabled()); err == nil {
 		cfg := spec.View()
 		source.DataSource = dataSource(cfg, Evidence(cfg.Data)["namespace"])
 	}

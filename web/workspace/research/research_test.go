@@ -159,7 +159,7 @@ run_policy:
 	if err != nil || args.Configs[draft.Path] != raw || !strings.Contains(edited.Config, "# Keep this comment") {
 		t.Fatalf("edit = %+v, %v", edited, err)
 	}
-	unified, parseErr := config.ParseSpec([]byte(edited.Config), edited.Path)
+	unified, parseErr := config.ParseSpec([]byte(edited.Config), edited.Path, config.EnvExpandAll())
 	if parseErr != nil {
 		t.Fatal(parseErr)
 	}
@@ -199,7 +199,7 @@ func TestFactorDraftClearsOptionalDecisionFields(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	spec, parseErr := config.ParseSpec([]byte(result.Config), result.Path)
+	spec, parseErr := config.ParseSpec([]byte(result.Config), result.Path, config.EnvExpandAll())
 	if parseErr != nil {
 		t.Fatal(parseErr)
 	}

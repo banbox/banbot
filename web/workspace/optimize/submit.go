@@ -26,6 +26,7 @@ type Source struct {
 	// Defaults are the configuration paths the server runs with.
 	Defaults []string
 	DataDir  string
+	Env      config.EnvPolicy // ${VAR} policy of the configuration the request supplies
 	// Expand resolves an editor path to its file.
 	Expand func(string) (string, error)
 }
@@ -34,6 +35,7 @@ type Source struct {
 func (src Source) Spec(req Request) (*config.Spec, error) {
 	paths := src.Defaults
 	noDefault := false
+	env := config.EnvExpandAll() // the server's own configuration files belong to its operator
 	if len(req.Paths) != 0 || len(req.Configs) != 0 {
 		paths = req.Paths
 		if len(paths) == 0 {
@@ -44,9 +46,9 @@ func (src Source) Spec(req Request) (*config.Spec, error) {
 			return nil, invalid(err.Error())
 		}
 		defer os.RemoveAll(dir)
-		paths, noDefault = resolved, true
+		paths, noDefault, env = resolved, true, src.Env
 	}
-	spec, err := config.LoadSpec(&config.LoadOptions{Configs: paths, DataDir: src.DataDir, NoDefault: noDefault}, false)
+	spec, err := config.LoadSpec(&config.LoadOptions{Configs: paths, DataDir: src.DataDir, NoDefault: noDefault, Env: env}, false)
 	if err != nil {
 		return nil, invalid(err.Short())
 	}

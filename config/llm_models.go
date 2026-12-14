@@ -37,28 +37,28 @@ func ResolveLLMModels(models map[string]*LLMModelConfig) error {
 }
 
 // SubstituteEnvValue applies SubstituteEnvVars recursively to a value tree.
-func SubstituteEnvValue(val interface{}) interface{} {
+func SubstituteEnvValue(val interface{}, policy EnvPolicy) interface{} {
 	switch v := val.(type) {
 	case string:
-		return SubstituteEnvVars(v)
+		return SubstituteEnvVars(v, policy)
 	case map[string]interface{}:
 		for k, vv := range v {
-			v[k] = SubstituteEnvValue(vv)
+			v[k] = SubstituteEnvValue(vv, policy)
 		}
 		return v
 	case map[interface{}]interface{}:
 		for k, vv := range v {
-			v[k] = SubstituteEnvValue(vv)
+			v[k] = SubstituteEnvValue(vv, policy)
 		}
 		return v
 	case []interface{}:
 		for i, vv := range v {
-			v[i] = SubstituteEnvValue(vv)
+			v[i] = SubstituteEnvValue(vv, policy)
 		}
 		return v
 	case []string:
 		for i, vv := range v {
-			v[i] = SubstituteEnvVars(vv)
+			v[i] = SubstituteEnvVars(vv, policy)
 		}
 		return v
 	default:

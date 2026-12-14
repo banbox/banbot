@@ -86,7 +86,7 @@ func TestIssueOfFallbackScrubsSecrets(t *testing.T) {
 }
 
 func TestSpecSecretValues(t *testing.T) {
-	spec, err := ParseSpec([]byte("database: {url: 'postgresql://u:"+issueSecret+"@h/db', db_type: postgres}\nbase_currency: USDT\n"), "c.yml")
+	spec, err := ParseSpec([]byte("database: {url: 'postgresql://u:"+issueSecret+"@h/db', db_type: postgres}\nbase_currency: USDT\n"), "c.yml", EnvExpandAll())
 	if err != nil {
 		t.Fatal(err)
 	}

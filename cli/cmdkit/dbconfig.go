@@ -14,7 +14,7 @@ func LoadDatabaseConfig(args *ConfigSourceFlags) (*config.DatabaseConfig, string
 	if pathErr != nil {
 		return nil, "", pathErr
 	}
-	spec, err := config.ParseSpecFiles(paths, false)
+	spec, err := config.ParseSpecFiles(paths, false, config.EnvExpandAll())
 	if err != nil {
 		return nil, "", Fail("invalid_config", "Could not load configuration. Check the config sources and values.")
 	}

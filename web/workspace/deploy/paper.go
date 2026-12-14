@@ -290,9 +290,12 @@ func marshalConfig(fields map[string]any) ([]byte, error) {
 	if err := document.Encode(fields); err != nil {
 		return nil, err
 	}
+	// The loader expands ${VAR} in string values: write the already-resolved workspace values (bcrypt
+	// hashes, literal "${") escaped so they load back unchanged in any process.
 	var quoteDollars func(*yaml.Node)
 	quoteDollars = func(node *yaml.Node) {
 		if node.Kind == yaml.ScalarNode && node.Tag == "!!str" && strings.Contains(node.Value, "$") {
+			node.Value = config.EscapeEnvText(node.Value)
 			node.Style = yaml.DoubleQuotedStyle
 		}
 		for _, child := range node.Content {
@@ -300,13 +303,7 @@ func marshalConfig(fields map[string]any) ([]byte, error) {
 		}
 	}
 	quoteDollars(&document)
-	raw, err := yaml.Marshal(&document)
-	if err != nil {
-		return nil, err
-	}
-	// LoadSpec expands the YAML before parsing it. Preserve literal
-	// values from the already-resolved workspace, including bcrypt hashes.
-	return []byte(strings.ReplaceAll(string(raw), "$", `\u0024`)), nil
+	return yaml.Marshal(&document)
 }
 
 func selectStrategy(base *config.Config, name string) (*config.Config, error) {

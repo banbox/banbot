@@ -19,7 +19,7 @@ func (s *Handlers) RegOptimizeAPI(api fiber.Router) {
 
 // SubmitOptimize supplies the same task ID to HTTP and in-process callers.
 func (s *Handlers) SubmitOptimize(ctx context.Context, req optimize.Request) (int64, error) {
-	job, err := optimize.Source{Defaults: s.ConfigPaths, DataDir: s.DataDir(), Expand: s.ProjectPath}.Job(req)
+	job, err := optimize.Source{Defaults: s.ConfigPaths, DataDir: s.DataDir(), Env: s.RequestEnv, Expand: s.ProjectPath}.Job(req)
 	if err != nil {
 		return 0, devapi.FaultError(err)
 	}

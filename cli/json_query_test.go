@@ -20,7 +20,12 @@ import (
 
 func TestJSONQueryProcess(t *testing.T) {
 	if os.Getenv("BANBOT_TEST_JSON_QUERY") == "1" {
-		os.Args = append([]string{"banbot"}, os.Args[2:]...)
+		// the parent puts "--" first so the test binary's flag parser leaves root flags before the subcommand alone
+		rest := os.Args[2:]
+		if len(rest) > 0 && rest[0] == "--" {
+			rest = rest[1:]
+		}
+		os.Args = append([]string{"banbot"}, rest...)
 		RunCmd()
 		os.Exit(0)
 	}
@@ -145,7 +150,7 @@ func createJSONQueryTask(t *testing.T, dir string) string {
 
 func runJSONQueryProcess(t *testing.T, args []string) ([]byte, []byte, int) {
 	t.Helper()
-	cmd := exec.CommandContext(t.Context(), os.Args[0], append([]string{"-test.run=^TestJSONQueryProcess$"}, args...)...)
+	cmd := exec.CommandContext(t.Context(), os.Args[0], append([]string{"-test.run=^TestJSONQueryProcess$", "--"}, args...)...)
 	cmd.Env = append(os.Environ(), "BANBOT_TEST_JSON_QUERY=1")
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr

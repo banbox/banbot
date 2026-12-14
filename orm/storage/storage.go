@@ -156,7 +156,9 @@ func OpenStorage(ctx context.Context, dbCfg *config.DatabaseConfig, dataDir stri
 // OpenStorage leaves to callers; a Storage migrates at most once. steps are the reference tables to ensure
 // (nil is an error: see RefSchemaStep). Create-if-missing work and additive migration steps run automatically;
 // a pending step that deletes, drops or renames existing rows is refused with orm.ErrMigrationRequired unless
-// dbCfg.Migrate is set (see PlanMigrations). A read-only Storage refuses with orm.ErrReadOnly.
+// dbCfg.Migrate is set (see PlanMigrations). With auto_create off nothing is created: a database that holds no
+// banbot schema at all is refused with orm.ErrMigrationRequired too (it needs `banbot tool db-migrate --apply`
+// or auto_create). A read-only Storage refuses with orm.ErrReadOnly.
 func (s *Storage) EnsureSchema(ctx context.Context, dbCfg *config.DatabaseConfig, steps []RefSchemaStep) *errs.Error {
 	if s == nil {
 		return errs.NewMsg(core.ErrDbConnFail, "storage is not configured")
@@ -164,8 +166,13 @@ func (s *Storage) EnsureSchema(ctx context.Context, dbCfg *config.DatabaseConfig
 	if err := s.errIfReadOnly("ensure schema"); err != nil {
 		return NewDbErr(core.ErrDbExecFail, err)
 	}
-	if dbCfg == nil || !dbCfg.AutoCreate {
+	if dbCfg == nil {
 		return nil
+	}
+	if !dbCfg.AutoCreate {
+		// nothing is created here, so a database without the banbot schema can only fail later on its first
+		// table read; say now that it needs initialising
+		return s.requireSchemaPresent(ctx)
 	}
 	if steps == nil {
 		return errs.NewMsg(core.ErrBadConfig, "schema setup needs its reference table steps: pass schemas.RefSteps(), or storage.NoRefSchema() for none")

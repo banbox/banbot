@@ -63,7 +63,7 @@ func TestV05ConfigTemplateNeedsOnlyTheMarketsRewrite(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	spec, loadErr := LoadSpec(&LoadOptions{NoDefault: true, Configs: []string{migrationFixture(t, "config.yml", string(rewritten))}}, false)
+	spec, loadErr := LoadSpec(&LoadOptions{NoDefault: true, Env: EnvExpandAll(), Configs: []string{migrationFixture(t, "config.yml", string(rewritten))}}, false)
 	if loadErr != nil {
 		t.Fatal(loadErr)
 	}
@@ -117,7 +117,7 @@ run_policy:
 	if bytes.Contains(exported, []byte("config_version:")) || bytes.Contains(exported, []byte("engine: time_series")) {
 		t.Fatalf("export reinterprets legacy More:\n%s", exported)
 	}
-	copy, err := ParseSpec(exported, "copy.yml")
+	copy, err := ParseSpec(exported, "copy.yml", EnvExpandAll())
 	if err != nil || !reflect.DeepEqual(copy.View().Policies[0].More, old.Policies[0].More) {
 		t.Fatalf("round trip changed More: %v", err)
 	}
@@ -148,7 +148,7 @@ func TestShallowFactorAliasesCanonicalOriginsAndAccounts(t *testing.T) {
 	if marshalErr != nil {
 		t.Fatal(marshalErr)
 	}
-	copy, err := ParseSpec(raw, "copy.yml")
+	copy, err := ParseSpec(raw, "copy.yml", EnvExpandAll())
 	if err != nil || !reflect.DeepEqual(cfg, copy.View()) {
 		t.Fatalf("shallow config round trip differs: %v\n%s", err, raw)
 	}
@@ -192,7 +192,7 @@ func TestShallowConfigRejectsConflictsAndInvalidAdvancedValues(t *testing.T) {
 		"run_policy: [{name: CS, engine: factor, expressions: {frequency: 1h}}]",
 		"run_policy: [{name: CS, engine: factor, decision: {latency_ms: -1}}]",
 	} {
-		if _, err := ParseSpec([]byte(raw), "invalid.yml"); err == nil {
+		if _, err := ParseSpec([]byte(raw), "invalid.yml", EnvExpandAll()); err == nil {
 			t.Fatalf("accepted %s", raw)
 		}
 	}
@@ -201,14 +201,14 @@ func TestShallowConfigRejectsConflictsAndInvalidAdvancedValues(t *testing.T) {
 		"x-template: &p {name: Demo, id: {legacy: true}}\nrun_policy: [*p]",
 		"x-fields: &p {factor: [custom]}\nrun_policy: [{name: Demo, <<: *p}]",
 	} {
-		if _, err := ParseSpec([]byte(raw), "old.yml"); err != nil {
+		if _, err := ParseSpec([]byte(raw), "old.yml", EnvExpandAll()); err != nil {
 			t.Fatalf("rejected old YAML syntax %s: %v", raw, err)
 		}
 	}
 }
 
 func TestExplicitTimeSeriesIdentitySurvivesMarkerlessRoundTrip(t *testing.T) {
-	u, err := ParseSpec([]byte("accounts: {a: {}}\nrun_policy: [{name: TS, engine: time_series, id: ts, account: a, capital_weight: 0.5}]"), "ts.yml")
+	u, err := ParseSpec([]byte("accounts: {a: {}}\nrun_policy: [{name: TS, engine: time_series, id: ts, account: a, capital_weight: 0.5}]"), "ts.yml", EnvExpandAll())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -219,7 +219,7 @@ func TestExplicitTimeSeriesIdentitySurvivesMarkerlessRoundTrip(t *testing.T) {
 	if strings.Contains(string(raw), "config_version") || !strings.Contains(string(raw), "engine: time_series") {
 		t.Fatalf("identity activation lost:\n%s", raw)
 	}
-	again, err := ParseSpec(raw, "copy.yml")
+	again, err := ParseSpec(raw, "copy.yml", EnvExpandAll())
 	if err != nil || !reflect.DeepEqual(u.View(), again.View()) {
 		t.Fatalf("TS identity round trip changed: %v", err)
 	}
@@ -243,7 +243,7 @@ func TestLegacyParsersRejectUnsupportedMarkerlessExecution(t *testing.T) {
 
 func TestFactorNestedListsUseTheirOwnFieldValidation(t *testing.T) {
 	valid := "run_policy: [{name: CS, engine: factor, chunks: [{path: bars.gob, from: 0, to: 1000}], research: {labels: [{name: forward_return, kind: return, horizon: 1}]}}]"
-	if _, err := ParseSpec([]byte(valid), "factor.yml"); err != nil {
+	if _, err := ParseSpec([]byte(valid), "factor.yml", EnvExpandAll()); err != nil {
 		t.Fatal(err)
 	}
 	for _, invalid := range []string{
@@ -251,7 +251,7 @@ func TestFactorNestedListsUseTheirOwnFieldValidation(t *testing.T) {
 		strings.Replace(valid, "path: bars.gob", "unexpected: bars.gob", 1),
 		strings.Replace(valid, "name: forward_return", "unexpected: forward_return", 1),
 	} {
-		if _, err := ParseSpec([]byte(invalid), "factor.yml"); err == nil {
+		if _, err := ParseSpec([]byte(invalid), "factor.yml", EnvExpandAll()); err == nil {
 			t.Fatalf("accepted invalid nested list: %s", invalid)
 		}
 	}

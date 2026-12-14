@@ -18,14 +18,14 @@ type PreflightArgs struct {
 }
 
 func (s *Handlers) loadBacktestRunSpec(paths []string) (*config.Spec, *config.Config, []byte, error) {
-	return wresearch.LoadRunSpec(s.DataDir(), paths, s.backtestPreflight)
+	return wresearch.LoadRunSpec(s.DataDir(), s.RequestEnv, paths, s.backtestPreflight)
 }
 
 func (s *Handlers) BacktestPreflightInspection(ctx context.Context, args *PreflightArgs) (*common.BacktestInspection, error) {
 	if len(args.Paths) == 0 {
 		args.Paths = DefaultConfigPaths(args.Configs)
 	}
-	return wresearch.InspectBacktest(ctx, s.Data, s.DataDir(), s.ProjectPath, args.Configs, args.Paths, s.inspectBacktest)
+	return wresearch.InspectBacktest(ctx, s.Data, s.DataDir(), s.RequestEnv, s.ProjectPath, args.Configs, args.Paths, s.inspectBacktest)
 }
 
 func DefaultConfigPaths(configs map[string]string) []string { return slices.Sorted(maps.Keys(configs)) }

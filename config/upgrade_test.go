@@ -44,7 +44,7 @@ func TestUpgradeRealConfigs(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			out, report, err := UpgradeConfig(legacy)
+			out, report, err := UpgradeConfig(legacy, EnvExpandAll())
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -58,7 +58,7 @@ func TestUpgradeRealConfigs(t *testing.T) {
 			} else if !report.Valid {
 				t.Fatalf("upgraded config does not load: %+v\n%s", report.Review, out)
 			}
-			again, report2, err := UpgradeConfig(out)
+			again, report2, err := UpgradeConfig(out, EnvExpandAll())
 			if err != nil || report2.Changed || !bytes.Equal(again, out) || len(report2.Applied)+len(report2.Removed) != 0 {
 				t.Fatalf("not idempotent: %v %+v", err, report2)
 			}
@@ -75,7 +75,7 @@ func TestUpgradeCurrentConfigIsUntouched(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, report, err := UpgradeConfig(raw)
+	out, report, err := UpgradeConfig(raw, EnvExpandAll())
 	if err != nil || report.Changed || !bytes.Equal(out, raw) || !report.Valid {
 		t.Fatalf("doc/config.yml changed or invalid: %v %+v", err, report)
 	}
@@ -84,7 +84,7 @@ func TestUpgradeCurrentConfigIsUntouched(t *testing.T) {
 func TestUpgradeReportCarriesNoValues(t *testing.T) {
 	legacy := "exchange: {name: binance, binance: {fees: {x: 1}}}\nmarket_type: spot\nstake_currency: [USDT]\n" +
 		"accounts:\n  u:\n    binance:\n      prod: {api_key: SECRETKEY, api_secret: SECRETVAL}\nbogus_secret_knob: SECRETKNOB\n"
-	_, report, err := UpgradeConfig([]byte(legacy))
+	_, report, err := UpgradeConfig([]byte(legacy), EnvExpandAll())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,7 +117,7 @@ func TestUpgradeRuleCoverage(t *testing.T) {
 }
 
 func TestUpgradeRejectsNonMapping(t *testing.T) {
-	if _, _, err := UpgradeConfig([]byte("- a\n- b\n")); err == nil {
+	if _, _, err := UpgradeConfig([]byte("- a\n- b\n"), EnvExpandAll()); err == nil {
 		t.Fatal("accepted a sequence root")
 	}
 }
@@ -128,7 +128,7 @@ func TestUpgradeKeepsEnvReferencesUnexpanded(t *testing.T) {
 	t.Setenv("BB_UPG_SET", "EXPANDEDVALUE")
 	legacy := "exchange: {name: binance, binance: {fees: {x: 1}}}\nmarket_type: spot\nstake_currency: [USDT]\n" +
 		"accounts:\n  u:\n    binance:\n      prod: {api_key: '${BB_UPG_SET}', api_secret: '${BB_UPG_UNSET}', note: '$${literal}'}\n"
-	out, report, err := UpgradeConfig([]byte(legacy))
+	out, report, err := UpgradeConfig([]byte(legacy), EnvExpandAll())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,8 +146,66 @@ func TestUpgradeKeepsEnvReferencesUnexpanded(t *testing.T) {
 			t.Errorf("an unset variable must not be reported: %+v", review)
 		}
 	}
-	again, report2, err := UpgradeConfig(out)
+	again, report2, err := UpgradeConfig(out, EnvExpandAll())
 	if err != nil || report2.Changed || !bytes.Equal(again, out) {
 		t.Fatalf("not idempotent: %v %+v", err, report2)
+	}
+}
+
+// An account nesting the credentials of several venues used to name a different venue in the "still invalid"
+// item on every run (map iteration order). Every report and output byte must be identical across runs.
+func TestUpgradeConfigIsDeterministic(t *testing.T) {
+	docs := map[string]string{
+		"nested venues": `exchange:
+  name: binance
+  items:
+    - name: binance
+    - name: bybit
+accounts:
+  main:
+    binance:
+      prod: {api_key: k1, api_secret: s1}
+    bybit:
+      prod: {api_key: k2, api_secret: s2}
+    okx:
+      prod: {api_key: k3, api_secret: s3}
+    gate:
+      prod: {api_key: k4, api_secret: s4}
+  other:
+    huobi:
+      prod: {api_key: k5, api_secret: s5}
+    kraken:
+      test: {api_key: k6, api_secret: s6}
+`,
+		"several bad keys": `market_type: spot
+exchange: {name: binance}
+accounts:
+  a: {prod: {api_key: k, api_secret: s, bogus_one: 1, bogus_two: 2, bogus_three: 3}}
+  b: {prod: {api_key: k, api_secret: s}, zeta: 1, alpha: 2, mid: 3}
+run_policy:
+  - {name: x, bogus_a: 1, bogus_b: 2, bogus_c: 3}
+unknown_c: 1
+unknown_a: 1
+unknown_b: 1
+`,
+	}
+	for name, doc := range docs {
+		t.Run(name, func(t *testing.T) {
+			first, firstReport, err := UpgradeConfig([]byte(doc), EnvDisabled())
+			if err != nil {
+				t.Fatal(err)
+			}
+			want, _ := json.Marshal(firstReport)
+			for i := 0; i < 50; i++ {
+				out, report, err := UpgradeConfig([]byte(doc), EnvDisabled())
+				if err != nil {
+					t.Fatal(err)
+				}
+				got, _ := json.Marshal(report)
+				if string(got) != string(want) || string(out) != string(first) {
+					t.Fatalf("run %d differs:\n%s\n%s", i, got, want)
+				}
+			}
+		})
 	}
 }

@@ -54,7 +54,7 @@ func UpdateLocal(dataDir string, configPaths []string, configData string, noDefa
 	if err != nil {
 		return errs.New(errs.CodeIOReadFail, err)
 	}
-	if _, err := ParseSpec([]byte(content), localCfgPath); err != nil {
+	if _, err := ParseSpec([]byte(content), localCfgPath, EnvExpandAll()); err != nil {
 		return err
 	}
 	return WriteConfigAtomic(localCfgPath, expected, []byte(content))

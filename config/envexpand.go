@@ -11,8 +11,9 @@ import (
 
 // Environment references in configuration values.
 //
-// Every string value of every configuration layer (file, --config-data, stdin) may reference the process
-// environment:
+// Which names a reference may read is the EnvPolicy of the parse; the zero value disables expansion, so a
+// caller that never chose a policy cannot read the process environment. With a policy that allows it, every
+// string value of every configuration layer (file, --config-data, stdin) may reference the environment:
 //
 //	${VAR}           the value of VAR; unset or empty is a configuration error (env_var_missing)
 //	${VAR:-default}  the value of VAR, or default when VAR is unset or empty
@@ -24,7 +25,72 @@ import (
 // the variable, never a value. A problem is fatal only when the field is still supplied by that layer after
 // the layers are merged: a ${VAR} that a later layer overrides (config.yml placeholders overridden by
 // config.local.yml) needs no variable.
+//
+// Values that came out of an expansion never appear in an Issue, error, warning or snapshot message: the
+// parse remembers them and scrubs every message it returns (see scrubEnv).
 var envNamePattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+// EnvPolicy decides what a ${VAR} reference in configuration text may read. The zero value disables
+// expansion: a reference is the typed issue env_expand_disabled (fatal when the field survives the layer
+// merge). A command line chooses EnvExpandAll; a host that parses configuration it did not write (a web
+// service validating user submissions) keeps the zero value or supplies EnvAllow / EnvLookup.
+type EnvPolicy struct {
+	mode   envMode
+	lookup func(name string) (string, bool)
+}
+
+type envMode uint8
+
+const (
+	envDisabled envMode = iota
+	envAll
+	envFunc
+)
+
+// EnvDisabled is the zero policy: ${VAR} references are rejected with env_expand_disabled.
+func EnvDisabled() EnvPolicy { return EnvPolicy{} }
+
+// EnvExpandAll lets a reference read any variable of the process environment (the command-line behaviour).
+func EnvExpandAll() EnvPolicy { return EnvPolicy{mode: envAll} }
+
+// EnvAllow lets a reference read only the listed variables of the process environment; any other name is
+// treated as unset.
+func EnvAllow(names ...string) EnvPolicy {
+	allowed := make(map[string]bool, len(names))
+	for _, name := range names {
+		allowed[name] = true
+	}
+	return EnvLookup(func(name string) (string, bool) {
+		if !allowed[name] {
+			return "", false
+		}
+		return os.LookupEnv(name)
+	})
+}
+
+// EnvLookup lets a reference read what fn returns; ok=false (or an empty value) is an unset variable. A nil
+// fn disables expansion.
+func EnvLookup(fn func(name string) (string, bool)) EnvPolicy {
+	if fn == nil {
+		return EnvPolicy{}
+	}
+	return EnvPolicy{mode: envFunc, lookup: fn}
+}
+
+// Enabled reports whether the policy expands any reference.
+func (p EnvPolicy) Enabled() bool { return p.mode != envDisabled }
+
+func (p EnvPolicy) get(name string) string {
+	switch p.mode {
+	case envAll:
+		return os.Getenv(name)
+	case envFunc:
+		if v, ok := p.lookup(name); ok {
+			return v
+		}
+	}
+	return ""
+}
 
 // envRef is one problem found while expanding a string.
 type envRef struct {
@@ -33,12 +99,13 @@ type envRef struct {
 
 // expandEnvText expands the references of one string. A problem is reported once per reference and the
 // reference is replaced by the empty string, so the caller decides whether it is fatal.
-func expandEnvText(s string) (string, []envRef) {
+//
+// used lists the variable values that were substituted (never the defaults written in the text).
+func expandEnvText(s string, policy EnvPolicy) (text string, problems []envRef, used []string) {
 	if !strings.Contains(s, "$") {
-		return s, nil
+		return s, nil, nil
 	}
 	var out strings.Builder
-	var problems []envRef
 	for i := 0; i < len(s); {
 		if s[i] != '$' {
 			out.WriteByte(s[i])
@@ -67,27 +134,30 @@ func expandEnvText(s string) (string, []envRef) {
 			problems = append(problems, envRef{CodeEnvVarInvalid, "invalid ${...} reference: a variable name is letters, digits and _ (write $${ for a literal ${)"})
 			continue
 		}
-		if value := os.Getenv(name); value != "" {
+		if !policy.Enabled() {
+			problems = append(problems, envRef{CodeEnvExpandDisabled, "${" + name + "} cannot be used here: environment expansion is disabled for this configuration (write $${ for a literal ${)"})
+		} else if value := policy.get(name); value != "" {
 			out.WriteString(value)
+			used = append(used, value)
 		} else if hasDef {
 			out.WriteString(def)
 		} else {
 			problems = append(problems, envRef{CodeEnvVarMissing, fmt.Sprintf("environment variable %s is not set or empty", name)})
 		}
 	}
-	return out.String(), problems
+	return out.String(), problems, used
 }
 
 // expandLayerEnv decodes one YAML document into a map with every string value expanded. envPaths lists the
 // leaf paths whose value came from an expansion. A problem expands the reference to the empty string and is
 // returned as an issue; the caller decides whether it is fatal (a later layer may override the field).
-func expandLayerEnv(raw []byte) (layer map[string]any, envPaths map[string]bool, issues []Issue, err error) {
+func expandLayerEnv(raw []byte, policy EnvPolicy) (layer map[string]any, envPaths map[string]bool, envValues []string, issues []Issue, err error) {
 	var doc yaml.Node
 	if err := yaml.Unmarshal(raw, &doc); err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, nil, err
 	}
 	if len(doc.Content) == 0 {
-		return nil, nil, nil, nil
+		return nil, nil, nil, nil, nil
 	}
 	envPaths = make(map[string]bool)
 	var walk func(path string, n *yaml.Node)
@@ -105,7 +175,8 @@ func expandLayerEnv(raw []byte) (layer map[string]any, envPaths map[string]bool,
 			if n.ShortTag() != "!!str" || !strings.Contains(n.Value, "$") {
 				return
 			}
-			value, problems := expandEnvText(n.Value)
+			value, problems, used := expandEnvText(n.Value, policy)
+			envValues = append(envValues, used...)
 			for _, p := range problems {
 				issues = append(issues, Issue{Code: p.code, Field: path, Message: path + ": " + p.msg, Severity: SeverityError})
 			}
@@ -122,14 +193,47 @@ func expandLayerEnv(raw []byte) (layer map[string]any, envPaths map[string]bool,
 	}
 	walk("", doc.Content[0])
 	if err := doc.Content[0].Decode(&layer); err != nil {
-		return nil, nil, nil, err
+		return nil, envPaths, envValues, nil, err
 	}
-	return layer, envPaths, issues, nil
+	return layer, envPaths, envValues, issues, nil
 }
 
 // SubstituteEnvVars expands the references of free text outside a configuration layer (the inspector
-// file); unlike a layer, an unset variable expands to its default or the empty string.
-func SubstituteEnvVars(content string) string {
-	out, _ := expandEnvText(content)
+// file) under policy; unlike a layer, an unset variable (or a disabled policy) expands to its default or
+// the empty string.
+func SubstituteEnvVars(content string, policy EnvPolicy) string {
+	out, _, _ := expandEnvText(content, policy)
 	return out
+}
+
+// EscapeEnvText encodes literal text so that loading it back yields the text unchanged: every "${" becomes
+// the escape "$${". A document written from resolved values (EffectiveYAML, Spec.MarshalYAML) escapes its
+// string values with it, so a value that was a literal "${...}" in the source (or that an expansion produced)
+// is never expanded a second time by whichever process loads the artifact.
+func EscapeEnvText(s string) string {
+	if !strings.Contains(s, "${") {
+		return s
+	}
+	return strings.ReplaceAll(s, "${", "$${")
+}
+
+// escapeEnvValues returns v with EscapeEnvText applied to every string of the tree (maps and slices are copied).
+func escapeEnvValues(v any) any {
+	switch x := v.(type) {
+	case string:
+		return EscapeEnvText(x)
+	case map[string]any:
+		out := make(map[string]any, len(x))
+		for k, child := range x {
+			out[k] = escapeEnvValues(child)
+		}
+		return out
+	case []any:
+		out := make([]any, len(x))
+		for i, child := range x {
+			out[i] = escapeEnvValues(child)
+		}
+		return out
+	}
+	return v
 }

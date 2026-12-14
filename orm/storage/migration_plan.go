@@ -320,6 +320,34 @@ func (s *Storage) requireMigrateOptIn(ctx context.Context, migrate bool) *errs.E
 	return MigrationRequiredErr(blocking)
 }
 
+// requireSchemaPresent refuses a database that holds no banbot schema (neither the migration ledger nor the
+// instrument table) with orm.ErrMigrationRequired. It only reads: a table another process created a moment ago
+// that is not visible yet makes this refuse, never act.
+func (s *Storage) requireSchemaPresent(ctx context.Context) *errs.Error {
+	if s == nil || s.pool == nil {
+		return errs.NewMsg(core.ErrDbConnFail, "storage pool is not configured")
+	}
+	var probe tableProbe = pgProbe{s}
+	if s.QuestDB {
+		probe = questProbe{s, s.pool}
+	}
+	return requireSchemaPresent(ctx, probe)
+}
+
+func requireSchemaPresent(ctx context.Context, probe tableProbe) *errs.Error {
+	for _, table := range []string{"schema_migrations", "instrument"} {
+		ok, err := probe.exists(ctx, table)
+		if err != nil {
+			return NewDbErr(core.ErrDbReadFail, err)
+		}
+		if ok {
+			return nil
+		}
+	}
+	return orm.DBErrorf(orm.ErrMigrationRequired, core.ErrDbReadFail,
+		"the database has no banbot schema: set database.auto_create: true to create it on start, or run `banbot tool db-migrate --apply`")
+}
+
 // MigrationRequiredErr is the refusal of a schema setup whose destructive steps were not opted into.
 func MigrationRequiredErr(blocking []MigrationStep) *errs.Error {
 	parts := make([]string, 0, len(blocking))
