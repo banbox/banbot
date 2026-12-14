@@ -144,6 +144,9 @@ func (r *BTResult) equityNow(wallets *acct.VenueBalances) float64 {
 	if deps.Orders == nil {
 		return wallets.TotalLegal(nil, true)
 	}
+	if deps.Config != nil && deps.Config.View().LegacyOpenEquity() {
+		return r.legacyOpenEquity(wallets, deps)
+	}
 	openOds, lock := deps.Orders.GetOpenODs(r.reportAccount())
 	lock.Lock()
 	open := make([]*ormo.InOutOrder, 0, len(openOds))
@@ -152,6 +155,26 @@ func (r *BTResult) equityNow(wallets *acct.VenueBalances) float64 {
 	}
 	lock.Unlock()
 	return wallets.EquityWithOrders(open)
+}
+
+// legacyOpenEquity is the v0.9.x curve value (bt_legacy_open_equity): the balance without unrealized profit plus the
+// profit of every open order. The balance has already paid the entry fees and each order's profit is net of its
+// entry fee again, so the curve sits below the ledger value by the open orders' entry fees. Only a contract market is
+// valued this way, a spot account is its wallet value.
+func (r *BTResult) legacyOpenEquity(wallets *acct.VenueBalances, deps *ReportDeps) float64 {
+	equity := wallets.TotalLegal(nil, false)
+	if !wallets.ContractMarket() {
+		return equity
+	}
+	openOds, lock := deps.Orders.GetOpenODs(r.reportAccount())
+	lock.Lock()
+	defer lock.Unlock()
+	for _, od := range openOds {
+		if od != nil && od.Status < ormo.InOutStatusFullExit {
+			equity += od.Profit
+		}
+	}
+	return equity
 }
 
 func (r *BTResult) logState(startMS, timeMS int64, odNum int) {

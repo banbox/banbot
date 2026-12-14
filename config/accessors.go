@@ -150,45 +150,54 @@ func (c *Config) compatV09() bool {
 	return c != nil && c.BTCompat == BtCompatV09
 }
 
-// LegacyIntrabar reports bt_legacy_intrabar or the bt_compat preset (old-engine intra-bar price path).
+// LegacyIntrabar reports bt_legacy_intrabar: the pre-v0.4.2 intra-bar price path. It is deliberately not part of
+// the bt_compat preset: v0.9.x runs its default path (the one used here without the flag), and the flag is the
+// even older path of earlier releases.
 func (c *Config) LegacyIntrabar() bool {
-	return c != nil && (c.BTLegacyIntrabar || c.compatV09())
+	return c != nil && c.BTLegacyIntrabar
 }
 
-// LegacyOrderMetrics reports bt_legacy_order_metrics or the bt_compat preset (old order drawdown statistics;
-// effective only under strict historical replay).
+// LegacyExitPrice reports bt_legacy_exit_price or the bt_compat preset: exits are booked at the simulated fill price
+// without rounding to the price tick (v0.9.x rounded entries only).
+func (c *Config) LegacyExitPrice() bool {
+	return c != nil && (c.BTLegacyExitPrice || c.compatV09())
+}
+
+// LegacyOpenEquity reports bt_legacy_open_equity or the bt_compat preset: the equity curve is the wallet balance plus
+// the open orders' profit (entry fees counted twice), as in v0.9.x.
+func (c *Config) LegacyOpenEquity() bool {
+	return c != nil && (c.BTLegacyOpenEquity || c.compatV09())
+}
+
+// LegacyStability reports bt_legacy_stability or the bt_compat preset: the stability score keeps the v0.9.x drawdown
+// normalisation scale (a typo that makes the score meaningless).
+func (c *Config) LegacyStability() bool {
+	return c != nil && (c.BTLegacyStability || c.compatV09())
+}
+
+// LegacyOrderMetrics reports bt_legacy_order_metrics (old order drawdown statistics; effective only under strict
+// historical replay). Not part of the bt_compat preset: it is off by default in v0.9.x.
 func (c *Config) LegacyOrderMetrics() bool {
-	return c != nil && (c.BTLegacyOrderMetrics || c.compatV09())
+	return c != nil && c.BTLegacyOrderMetrics
 }
 
-// LegacyApproxFunding reports bt_legacy_approx_funding or the bt_compat preset (unilateral long-only bt_funding_apr).
+// LegacyApproxFunding reports bt_legacy_approx_funding (unilateral long-only bt_funding_apr). Not part of the
+// bt_compat preset: v0.9.x already charges symmetrically.
 func (c *Config) LegacyApproxFunding() bool {
-	return c != nil && (c.BTLegacyApproxFunding || c.compatV09())
+	return c != nil && c.BTLegacyApproxFunding
 }
 
-// BarOrderSymbol reports whether symbols due on the same bar run in ascending symbol order (bt_bar_order: symbol or
-// the bt_compat preset) instead of the neutral priority hash.
+// BarOrderSymbol reports whether symbols due on the same bar run in ascending symbol order (bt_bar_order: symbol)
+// instead of the neutral priority hash. Not part of the bt_compat preset: v0.9.x backtests already use the hash.
 func (c *Config) BarOrderSymbol() bool {
-	if c == nil {
-		return false
-	}
-	if c.BTBarOrder != "" {
-		return c.BTBarOrder == BtBarOrderSymbol
-	}
-	return c.compatV09()
+	return c != nil && c.BTBarOrder == BtBarOrderSymbol
 }
 
 // FreshEquity reports whether the backtest equity (curve and bankruptcy check) is read from the open orders now
-// (BtFeatureLevel 12). Default on; an explicit bt_fresh_equity wins, otherwise the bt_compat preset turns it off
-// (the legacy cached-UnrealizedPOL curve).
+// (BtFeatureLevel 12). Default on, as in v0.9.x, so not part of the bt_compat preset; bt_fresh_equity: false
+// restores the cached-UnrealizedPOL curve of earlier releases.
 func (c *Config) FreshEquity() bool {
-	if c == nil {
-		return true
-	}
-	if c.BTFreshEquity != nil {
-		return *c.BTFreshEquity
-	}
-	return !c.compatV09()
+	return c == nil || c.BTFreshEquity == nil || *c.BTFreshEquity
 }
 
 // Values of bt_rules_before_first.

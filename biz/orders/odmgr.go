@@ -55,6 +55,7 @@ type runtimeOrderConfig struct {
 	delistPenaltyBps     float64 // bt_delist_penalty_bps (071)
 	fundingApr           float64
 	legacyApproxFunding  bool
+	legacyExitPrice      bool // bt_legacy_exit_price: exits skip the price-tick rounding (backtest only)
 	accountLeverage      float64
 	accountMaxOpenOrders int
 }
@@ -538,6 +539,7 @@ func MakeRuntimeOrderConfig(deps *biz.RuntimeDeps, account string) runtimeOrderC
 	result.delistPenaltyBps = cfg.BTDelistPenaltyBps
 	result.fundingApr = cfg.BTFundingApr
 	result.legacyApproxFunding = cfg.LegacyApproxFunding()
+	result.legacyExitPrice = cfg.LegacyExitPrice()
 	result.accountLeverage = cfg.Leverage
 	if acc := cfg.Accounts[account]; acc != nil {
 		if acc.Leverage > 0 {
@@ -1032,7 +1034,8 @@ func (o *SimBroker) newEntryOrder(exs *orm.Instrument, tf string, req *strat.Ent
 	return od
 }
 
-// applyEntryLimitInfo sets the order type and the stop-after window of a limit entry.
+// applyEntryLimitInfo sets the order type and the stop-after window of a limit entry. A pure Stop entry (trigger
+// price, no limit) expires only at an explicit EnterReq.StopBars; the stop_enter_bars default is for limit entries.
 func (o *SimBroker) applyEntryLimitInfo(od *ormo.InOutOrder, exs *orm.Instrument, req *strat.EnterReq) {
 	if req.Limit > 0 && req.OrderType == core.OrderTypeEmpty {
 		od.Enter.OrderType = banexg.OdTypeLimit
@@ -1041,13 +1044,16 @@ func (o *SimBroker) applyEntryLimitInfo(od *ormo.InOutOrder, exs *orm.Instrument
 		od.Enter.OrderType = o.orderType()
 	}
 	if req.Limit <= 0 {
-		return
-	}
-	if req.Stop == 0 {
-		od.InitPrice = req.Limit
-	}
-	if req.StopBars == 0 {
-		req.StopBars = o.stopEnterBars()
+		if req.Stop <= 0 || req.StopBars <= 0 {
+			return
+		}
+	} else {
+		if req.Stop == 0 {
+			od.InitPrice = req.Limit
+		}
+		if req.StopBars == 0 {
+			req.StopBars = o.stopEnterBars()
+		}
 	}
 	if req.StopBars > 0 {
 		stopAfter := barsAheadEndMS(exs, od.Timeframe, o.priceNow(), req.StopBars)

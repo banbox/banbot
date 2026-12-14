@@ -4,8 +4,25 @@ import (
 	"math"
 )
 
+// normalizeEps is subtracted from the normalisation scale so the top value stays below 1. v0.9.x subtracted 1e5
+// instead (a typo that made the scale hugely negative and the drawdown score meaningless);
+// CalcAssetStabilityScoreV09 reproduces that for bt_legacy_stability.
+const (
+	normalizeEps    = 1e-5
+	normalizeEpsV09 = 1e5
+)
+
 // CalcAssetStabilityScore 计算稳定性分数[-1~1]，method=0自动，1仅回撤，2仅线性拟合
 func CalcAssetStabilityScore(values []float64, method int) float64 {
+	return calcAssetStabilityScore(values, method, normalizeEps)
+}
+
+// CalcAssetStabilityScoreV09 is CalcAssetStabilityScore with the v0.9.x normalisation scale (see normalizeEps).
+func CalcAssetStabilityScoreV09(values []float64, method int) float64 {
+	return calcAssetStabilityScore(values, method, normalizeEpsV09)
+}
+
+func calcAssetStabilityScore(values []float64, method int, eps float64) float64 {
 	if method < 0 || method > 2 {
 		panic("invalid method for CalcAssetStabilityScore")
 	}
@@ -16,7 +33,7 @@ func CalcAssetStabilityScore(values []float64, method int) float64 {
 		weiSum += linearWei
 	}
 	if method != 2 {
-		drawDownScore = CalcAssetDrawDownScore(values)
+		drawDownScore = calcAssetDrawDownScore(values, eps)
 		weiSum += drawDownWei
 	}
 	return (linearScore*linearWei + drawDownScore*drawDownWei) / (weiSum)
@@ -86,6 +103,10 @@ func CalcAssetLinearScore(values []float64) float64 {
 
 // CalcAssetDrawDownScore 计算资产净值曲线稳定性分数；返回[-1,1]，1表示一路向上，-1表示一路向下
 func CalcAssetDrawDownScore(values []float64) float64 {
+	return calcAssetDrawDownScore(values, normalizeEps)
+}
+
+func calcAssetDrawDownScore(values []float64, eps float64) float64 {
 	if len(values) <= 2 {
 		return 0
 	}
@@ -96,7 +117,7 @@ func CalcAssetDrawDownScore(values []float64) float64 {
 		maxVal = max(maxVal, v)
 	}
 	if minVal < 0 || maxVal > 1 {
-		values = NormalizeFloat64(values, 0.3)
+		values = normalizeFloat64(values, 0.3, eps)
 	}
 
 	// 判断趋势：上升或下降
@@ -211,6 +232,10 @@ func findNewExtremes(values []float64, dirt float64) []extremePoint {
 
 // NormalizeFloat64 归一化到minBtm-1范围
 func NormalizeFloat64(values []float64, minBtm float64) []float64 {
+	return normalizeFloat64(values, minBtm, normalizeEps)
+}
+
+func normalizeFloat64(values []float64, minBtm, eps float64) []float64 {
 	if len(values) == 0 {
 		return values
 	}
@@ -238,7 +263,7 @@ func NormalizeFloat64(values []float64, minBtm float64) []float64 {
 	// 归一化到minBtm-1范围
 	result := make([]float64, len(values))
 	range_ := maxVal - minVal
-	scaleRate := 1/(1+minBtm) - 1e-5
+	scaleRate := 1/(1+minBtm) - eps
 	for i, v := range values {
 		result[i] = ((v-minVal)/range_ + minBtm) * scaleRate
 	}

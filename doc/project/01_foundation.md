@@ -412,7 +412,7 @@ Runtime 路径不读取下列状态；它们服务于无 Runtime 的命令行维
 - 交易环境：`env`（prod/test/dry_run，默认 dry_run；实盘只支持 prod/dry_run，`test` 在实盘启动时被拒绝）、`markets`（必填）、`venues`、`base_currency`、`pairs`、`pairlists`、`pairmgr`。完整键说明与示例见 [`doc/config.yml`](../config.yml)。
 - 资金：`stake_amount`、`stake_pct`、`max_stake_amt`、`wallet_amounts`、`fx_rates`（固定汇率 `FROM/TO: 率`，供回测账本估值与定量；无行情也无固定汇率的货币对视为不可用）、`draw_balance_over`、`leverage`、`margin_mode`（`cross`/`isolated`，另有 `accounts.<名>.margin_mode`、`markets.<标签>.margin_mode`，见 05「资金检查」）、`margin_add_rate`。
 - 执行：`order_type`、`limit_vol_secs`、`put_limit_secs`（execution 路径忽略）、`stop_enter_bars`、`close_on_stuck`、`order_bar_max`、`max_open_orders`、`max_simul_open`、`fatal_stop`、`fatal_stop_hours`、`relay_sim_unfinish`、`take_over_strat`。
-- 回测：`timerange` 或 `time_start/time_end`、`bt_net_cost`、`bt_strict`、`bt_bar_order_seed`（uint64 盐，默认 0；回测中同一 bar 时间多品种处理顺序的哈希盐，改变它即换一种确定性的"抽签"）、`bt_no_kline_download`（回测不下载 K 线写回共享库，缺数据时静默使用库内已有数据；单独开启可用，`bt_strict` 才要求 `historical_coverage`）、`bt_record_signals`、`bt_legacy_*`（历史兼容开关：`bt_legacy_intrabar`、`bt_legacy_order_metrics`、`bt_legacy_wallet_price`、`bt_legacy_approx_funding` 单边近似资金费）、`bt_slippage_bps`（市价/止损成交的单边不利滑点，bp，0=关）、`bt_funding_apr`（回测中线性永续合约持仓的双边对称近似资金费，年化百分比，正向时多头支付、空头收取，0=关）、`bt_gap_bars` / `bt_gap_min_hours`（K 线空洞守卫与退市判定，见 05）、`bt_rules_before_first`（`relaxed`〔默认〕/`earliest`，最早规则版本之前的时点如何取规则，见 02 §10）、`bt_rules_floor_notional` / `bt_rules_floor_qty`（`relaxed` 下的最小成交额/最小数量下限，0=不设，缺省即去掉该项最小值）、`bt_delist_penalty_bps`（退市强平在 `bt_slippage_bps` 之外额外的不利 bp，0=关）、`bt_fresh_equity`（默认开；权益曲线〔plots、日权益、回撤、Ulcer〕按未平仓订单当下求和而不是钱包缓存的 `UnrealizedPOL`，见 `opt/result_state.go` 的 `BTResult.equityNow`、`config.Config.FreshEquity`；`false` 仅用于与旧结果对照）、`historical_coverage`。
+- 回测：`timerange` 或 `time_start/time_end`、`bt_net_cost`、`bt_strict`、`bt_bar_order_seed`（uint64 盐，默认 0；回测中同一 bar 时间多品种处理顺序的哈希盐，改变它即换一种确定性的"抽签"）、`bt_no_kline_download`（回测不下载 K 线写回共享库，缺数据时静默使用库内已有数据；单独开启可用，`bt_strict` 才要求 `historical_coverage`）、`bt_record_signals`、`bt_legacy_*`（历史兼容开关：`bt_legacy_intrabar`、`bt_legacy_order_metrics`、`bt_legacy_wallet_price`、`bt_legacy_approx_funding` 单边近似资金费、`bt_legacy_exit_price` 出场价不取整）、`bt_slippage_bps`（市价/止损成交的单边不利滑点，bp，0=关）、`bt_funding_apr`（回测中线性永续合约持仓的双边对称近似资金费，年化百分比，正向时多头支付、空头收取，0=关）、`bt_gap_bars` / `bt_gap_min_hours`（K 线空洞守卫与退市判定，见 05）、`bt_rules_before_first`（`relaxed`〔默认〕/`earliest`，最早规则版本之前的时点如何取规则，见 02 §10）、`bt_rules_floor_notional` / `bt_rules_floor_qty`（`relaxed` 下的最小成交额/最小数量下限，0=不设，缺省即去掉该项最小值）、`bt_delist_penalty_bps`（退市强平在 `bt_slippage_bps` 之外额外的不利 bp，0=关）、`bt_fresh_equity`（默认开；权益曲线〔plots、日权益、回撤、Ulcer〕按未平仓订单当下求和而不是钱包缓存的 `UnrealizedPOL`，见 `opt/result_state.go` 的 `BTResult.equityNow`、`config.Config.FreshEquity`；`false` 仅用于与旧结果对照）、`historical_coverage`。
 - 时间与 K 线：`timeframes`、`run_timeframes`、`kline_source`、`concur_num`、`odbook_ttl`（execution 路径忽略）、`ntp_lang_code`、`show_lang_code`。
 - 服务：`database`（url、auto_create、db_type、sid_registry_url、max_pool_size、qdb_mem_pct、qdb_max_mem_mb、ilp_addr）、`api_server`（bind_ip、port、jwt_secret_key、users、CORS_origins）、`spider_addr`（默认 127.0.0.1:6789）、`mail`、`webhook`、`rpc_channels`、`signal_push`（enable、addr、secret、accounts、strategies、max_delay_secs；`Desensitize` 清空 secret）、`bt_in_live`、`llm_models`、`strat_perf`。
 - 实盘 API 用户和账户的登录配置支持 bcrypt `pwd_hash`，并兼容原有 `pwd`。脱敏配置隐藏这两个字段。旧写路由角色及图表鉴权开关见 [实盘 API](08_entry_opt_web_rpc.md#47-实盘-api)。
@@ -454,20 +454,27 @@ Runtime 路径不读取下列状态；它们服务于无 Runtime 的命令行维
 
 ### 旧引擎等价（`bt_compat`）
 
-目标：让新构建在需要时复现 v0.9.x 时序引擎的回测结果。所有“只为对比旧结果”的开关归在这一组，其余 `bt_*` 键是新能力，不改变旧语义。组由一个预设键加五个单项键构成；预设 `bt_compat: v0.9` 等于把下表每一项都打开，**显式设置的单项键优先于预设**（`config/accessors.go`：`LegacyIntrabar`/`LegacyOrderMetrics`/`LegacyApproxFunding`/`BarOrderSymbol`/`FreshEquity`，调用点不再直接读字段）。平铺的旧键保留，因为 bansite 的已存配置使用它们；`config.ParseStored` 照常读取，无需映射。
+目标：让新构建在需要时复现 v0.9.x 时序引擎的回测结果。所有“只为对比旧结果”的开关归在这一组，其余 `bt_*` 键是新能力，不改变旧语义。组由一个预设键加若干单项键构成；预设 `bt_compat: v0.9` 等于把下表标“预设”的每一项都打开，**显式设置的单项键优先于预设**（`config/accessors.go`：`LegacyExitPrice`/`LegacyOpenEquity`/`LegacyStability`/…，调用点不再直接读字段）。平铺的旧键保留，因为 bansite 的已存配置使用它们；`config.ParseStored` 照常读取，无需映射。
 
-| 单项键 | 预设 v0.9 取值 | 恢复的旧行为 | 引入级别 |
+基线是 v0.9.7（`v0.9.7-6`）的真实重跑，不是“v0.9.x 之前的行为”：v0.9.7 的默认值已经包含 bar 内价格路径（`bt_legacy_intrabar` 是 v0.4.2 之前的更早路径）、hash 同 bar 顺序（v0.7.2）、新鲜权益曲线（v0.7.3）、双边对称近似资金费（v0.7.5）；这些旧键在 v0.9.7 里默认都是关/默认值，因此**不在预设里**，只能单独打开去复现更早的版本。预设只打开 v0.9.7 与当前引擎真正不同、且已被真实重跑验证的三处：
+
+| 单项键 | 预设 | 恢复的旧行为（v0.9.7 实际行为） | 影响 |
 |---|---|---|---|
-| `bt_legacy_intrabar` | true | 旧版 bar 内价格路径：`SimMarketPrice/Rate`、止损入场触发、`OHLCProfile` 的切分（`execution/sim/ohlc_profile.go`）；仅回测生效，实盘/模拟盘不变 | 旧引擎路径，不属于级别体系 |
-| `bt_legacy_order_metrics` | true | 旧版订单回撤/最大浮盈统计（`ormo` `LegacyOrderMetrics`）；只在严格历史回放（`bt_strict` + `historical_coverage`，`StrictHistoricalReplay`）下生效 | 同上 |
-| `bt_legacy_approx_funding` | true | `bt_funding_apr` 仅多头单边计费（空头不付不收） | 15 |
-| `bt_bar_order` | `symbol` | 同一 bar 到期的品种按品种升序（旧顺序），而不是 hash(bar 时间, 品种, `bt_bar_order_seed`)；回放堆（`data/replay/driver_hist.go`）、批量任务排序与再平衡优先级（`strat/engine/batch_*.go`）三处一致。取值 `hash`（默认）/`symbol` | 6 |
-| `bt_fresh_equity` | false | 权益曲线/日权益/回撤/夏普/Ulcer 用钱包缓存的 UnrealizedPOL；破产检查不受影响，仍用新鲜权益 | 12 |
-| `bt_legacy_wallet_price` | 无 | 已无任何读取点（钱包估值不再依赖它）；字段仍被接受，使含该键的已存配置可读，不再有任何效果 | — |
+| `bt_legacy_exit_price` | 是 | 回测出场按未取整的模拟成交价入账（`bookExitWith` 不再 `RoundPrice`）；v0.9.x 只把入场价取整到价格 tick，出场市价成交价（如 `2245.77248333`）不取整。仅回测；默认（关）出场与入场一样取整到 tick | 出场价、`exitGot`、出场费、利润 |
+| `bt_legacy_open_equity` | 是 | 权益曲线 = 钱包余额（不含浮盈）+ 各未平订单利润（`opt/result_state.go:legacyOpenEquity`）。余额已扣入场费，订单利润又扣一次，所以曲线比账本价值低未平订单的入场费之和；默认用账本的权益。破产检查不受影响 | 日权益、回撤、夏普、Ulcer、`stability` 的输入 |
+| `bt_legacy_stability` | 是 | 稳定性分数沿用 v0.9.x 的归一化系数（`stats.CalcAssetStabilityScoreV09`：`scaleRate = 1/(1+minBtm) - 1e5`，笔误，应为 `1e-5`，回撤部分因此失去意义）；默认用修正后的 `CalcAssetStabilityScore` | `detail.json` 的 `stability` |
+| `bt_legacy_intrabar` | 否 | v0.4.2 之前的 bar 内价格路径：`SimMarketPrice/Rate`、止损入场触发、`OHLCProfile` 的切分（`execution/sim/ohlc_profile.go`）；仅回测生效 | 更早版本的价格 |
+| `bt_legacy_order_metrics` | 否 | 旧版订单回撤/最大浮盈统计（`ormo` `LegacyOrderMetrics`）；只在严格历史回放（`bt_strict` + `historical_coverage`）下生效 | 更早版本的订单指标 |
+| `bt_legacy_approx_funding` | 否 | `bt_funding_apr` 仅多头单边计费（空头不付不收；v0.7.5 之前） | 资金费 |
+| `bt_bar_order` | 否（`symbol` 单独设置） | 同一 bar 到期的品种按品种升序，而不是 hash(bar 时间, 品种, `bt_bar_order_seed`)；回放堆（`data/replay/driver_hist.go`）、批量任务排序与再平衡优先级（`strat/engine/batch_*.go`）一致。取值 `hash`（默认）/`symbol` | 资金竞争下的成交顺序 |
+| `bt_fresh_equity` | 否（`false` 单独设置） | 权益曲线/日权益/回撤/夏普/Ulcer 用钱包缓存的 UnrealizedPOL（v0.7.3 之前）；破产检查仍用新鲜权益 | 权益曲线 |
+| `bt_legacy_wallet_price` | 无 | 已无任何读取点；字段仍被接受，使含该键的已存配置可读，不再有任何效果 | — |
 
-`bt_bar_order_seed` 不是旧引擎开关：它是 hash 顺序的盐（默认 0）。旧引擎没有 hash 顺序，等价运行用 `bt_bar_order: symbol`，此时盐不起作用。`bt_strict`、`bt_no_kline_download`、`historical_coverage` 控制重放覆盖而不改变撮合结果；`bt_legacy_order_metrics` 需要它们同时打开。
+`bt_bar_order_seed` 不是旧引擎开关：它是 hash 顺序的盐（默认 0，v0.9.7 同）。`bt_strict`、`bt_no_kline_download`、`historical_coverage` 控制重放覆盖而不改变撮合结果；`bt_legacy_order_metrics` 需要它们同时打开。
 
-每个 BtFeatureLevel 对旧结果的影响与恢复方式（级别 → 与 v0.9.x 的差异 → 恢复手段）：
+已知残余差异：`maxFundOccup`/`maxOccupForPair`（资金占用统计，`MaxReal − 可用资金`）与 v0.9.7 相差约 1%：旧钱包的可用资金是“余额 − 冻结成本”，账本的 `FreeFunds` 是“权益 − 按标记价的保证金”，两者对未平仓浮盈和保证金标价的处理不同，与成交价无关，未提供开关。
+
+每个 BtFeatureLevel 对旧结果的影响与恢复方式（级别 → 与引入该级别之前的版本的差异 → 恢复手段）。v0.9.7 已带有 1–15 级的默认行为，所以这些单项键复现的是 v0.9.7 之前的版本，不属于 `bt_compat`；16 级起的新增（17、18）才是相对 v0.9.7 的变化：
 
 | 级别 | 对 v0.9.x 结果的影响 | 恢复手段 |
 |---|---|---|
@@ -487,7 +494,7 @@ Runtime 路径不读取下列状态；它们服务于无 Runtime 的命令行维
 | 17 | 已存资金费止于 `TimeRange.EndMS`、报告曲线不读窗口后 K 线、入场同 bar 保护触发按整根 bar、零成交余量修复、`min_tf_score` 覆盖 | 无开关（均为修正） |
 | 18 | 带日期的交易规则：回测按 bar 时间所在版本检查与定量；早于最早版本按 `bt_rules_before_first` | 近似旧行为：`bt_rules_before_first: earliest`（沿用最早已存版本；旧版用当时唯一的规则） |
 
-“等价”只承诺上表有开关的差异；无开关的行（5、10、17 等）要么不属于 v0.9 的结果路径，要么是修正，新旧结果可能因此不同。回归保护：`config/bt_compat_test.go`（预设与单项键等价、显式单项优先）、`data/replay/provider_test.go:TestRunHistFeedersBarOrderSymbolCompat`（回放顺序）、`biz/trader/bt_compat_test.go`（预设恢复 bar 内价格与单边资金费，且不设预设时是当前引擎）。
+“等价”只承诺上面“预设”三项与已知残余差异之外没有差异（用探针用例 `crypto_perp_15m_ma_cross` 验证：54 笔订单全部字段、汇总指标与权益曲线一致，仅占用统计除外）；无开关的行（5、10、17、18 等）要么不属于 v0.9 的结果路径，要么是修正，其他场景新旧结果可能因此不同。回归保护：`config/bt_compat_test.go`（预设只含上表标“是”的三项、单项键独立可用）、`data/replay/provider_test.go:TestRunHistFeedersBarOrderSymbolCompat`（`bt_bar_order: symbol` 的回放顺序；预设保持 hash 顺序）、`opt/legacy_open_equity_test.go`（未平订单利润计入权益）、`pkg/stats/asset_score_norm_test.go:TestCalcAssetStabilityScoreV09ReproducesV097`（夹具 `pkg/stats/testdata/v0.9.7_stability.json`：v0.9.7 `detail.json` 的权益曲线与记录的 `stability`）、`biz/trader/bt_compat_test.go`（预设恢复单边资金费，不设预设时是当前引擎，预设不改变 bar 内价格路径）、`biz/trader/bt_compat_equiv_test.go`（夹具 `biz/trader/testdata/v0.9.7_equiv/`：v0.9.7 真实重跑的 ETH 永续 15m 均线交叉用例〔27 笔订单，行情为该次运行的存储 K 线，订单为其 `orders.csv`〕；`TestBtCompatV09ReproducesV097Orders` 在 `bt_compat: v0.9` 下经 `report.WriteOrdersCSV` 逐列核对价格〔8 位〕、数量、`entCost`/`exitGot`〔4 位〕、费用、利润与最终钱包余额，`TestDefaultRoundsExitPricesToTick` 钉住默认出场价取整）。成交数量由 `ledger.Instrument.Quantity` 以十进制相乘再转 float64（87 步 × 0.001 = 0.087，不是 0.08700000000000001），使 `entCost` 的 4 位输出与旧引擎在恰好落在舍入平局的订单上一致。
 
 ### 历史结果文件兼容
 
