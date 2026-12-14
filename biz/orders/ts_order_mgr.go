@@ -16,6 +16,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/banbox/banbot/execution/dnum"
@@ -91,7 +92,7 @@ type TSOrderMgr struct {
 	Deps     *biz.RuntimeDeps
 	Config   biz.HubOrderBridgeConfig
 	callback FnOdCb
-	Mu       sync.Mutex
+	Mu       tsMutex
 	Journal  HubOrderJournal
 	// stamp mirrors Journal.Serial/Cursor and counts the sends in flight, so the account reader can read them without
 	// m.Mu: a poll holds Mu while it saves the journal (an fsync) on every tick, which must not look like a command.
@@ -117,6 +118,8 @@ type TSOrderMgr struct {
 	cancel     context.CancelFunc
 	done       chan struct{}
 	commit     tsCommitter
+	saves      atomic.Int64
+	audit      *journalAudit // test-only check of the skipped saves (EnableJournalAudit)
 	// delivery is the single ownership under which the journal is folded and
 	// strategy callbacks run (hub_order_projection.go, "Delivery ownership").
 	delivery hubDeliveryOwner
@@ -229,7 +232,7 @@ func NewTSOrderMgr(deps *biz.RuntimeDeps, cfg *biz.HubOrderBridgeConfig, callbac
 		return nil, err
 	}
 	success = true
-	m.Mu.Lock()
+	m.Mu.LockClean()
 	m.sendReady = true
 	m.Mu.Unlock()
 	if commit.background() {
@@ -337,8 +340,73 @@ func (m *TSOrderMgr) registerPolicies(ctx context.Context, deps *biz.RuntimeDeps
 	return nil
 }
 
-// saveLocked makes the journal durable through the committer: the persist point before every send.
-func (m *TSOrderMgr) saveLocked() error { return m.committer().save(&m.Journal) }
+// tsMutex is the manager mutex. Every critical section taken with Lock may mutate the journal, so Lock marks the
+// journal as possibly changed since its last persist. LockClean is for sections that provably leave the journal
+// alone, or that call markDirtyLocked at each journal mutation they make: the idle poll is the one that matters.
+// There is no promoted sync.Mutex method, so no acquisition can skip the mark by accident.
+type tsMutex struct {
+	mu sync.Mutex
+	// clean is true when the persisted journal equals the in-memory one. Written under mu only.
+	clean bool
+	// saved: the current section saved. Whatever it mutated after that save is unmarked, so every further save of
+	// the section writes. wide: the section was taken with Lock, so it may mutate anywhere and Unlock marks the
+	// journal changed again after a save; a LockClean section marks each mutation itself, after any save it made.
+	// Written under mu only.
+	wide, saved bool
+}
+
+func (x *tsMutex) Lock() { x.mu.Lock(); x.clean, x.wide = false, true }
+
+func (x *tsMutex) Unlock() {
+	if x.saved {
+		x.saved = false
+		if x.wide {
+			x.clean = false
+		}
+	}
+	x.mu.Unlock()
+}
+
+func (x *tsMutex) TryLock() bool {
+	if !x.mu.TryLock() {
+		return false
+	}
+	x.clean, x.wide = false, true
+	return true
+}
+
+// LockClean acquires the mutex without marking the journal changed.
+func (x *tsMutex) LockClean() { x.mu.Lock(); x.wide = false }
+
+// markDirtyLocked records that the journal changed inside a LockClean section (m.Mu held).
+func (m *TSOrderMgr) markDirtyLocked() { m.Mu.clean = false }
+
+// saveLocked makes the journal durable through the committer: the persist point before every send, and before a
+// folded event's deliveries are acted on. It writes only when the journal may differ from the persisted one: the
+// journal is mutated only under m.Mu, which is taken with Lock (marks it) or LockClean (marks each mutation), and
+// only a successful save clears the mark. A section that saved may mutate after its save, so within it every further
+// save writes, and a Lock section marks the journal changed again when it ends. A journal that did not change is
+// already durable, so skipping the write keeps persist-before-send intact. An idle poll therefore marshals nothing
+// and does no file I/O.
+func (m *TSOrderMgr) saveLocked() error {
+	if m.Mu.clean && !m.Mu.saved {
+		// (a section that saved before may have mutated since: its next save always writes)
+		m.auditCleanLocked()
+		return nil
+	}
+	if m.audit != nil {
+		m.auditRecordLocked()
+	}
+	m.saves.Add(1)
+	if err := m.committer().save(&m.Journal); err != nil {
+		return err
+	}
+	m.Mu.clean, m.Mu.saved = true, true
+	return nil
+}
+
+// JournalSaves counts the journal persist calls (marshal, write, fsync) of this manager.
+func (m *TSOrderMgr) JournalSaves() int64 { return m.saves.Load() }
 
 func (m *TSOrderMgr) RunWithBotClose() {
 	defer close(m.done)
@@ -350,7 +418,7 @@ func (m *TSOrderMgr) RunWithBotClose() {
 		case <-m.Ctx.Done():
 			return
 		case <-ticker.C:
-			m.Mu.Lock()
+			m.Mu.LockClean()
 			started := m.started
 			m.Mu.Unlock()
 			if !started {
@@ -379,7 +447,7 @@ func (m *TSOrderMgr) RunWithBotClose() {
 }
 
 func (m *TSOrderMgr) fail(err error) {
-	m.Mu.Lock()
+	m.Mu.LockClean()
 	m.lastError = err
 	m.Mu.Unlock()
 	m.cancel()
@@ -388,7 +456,7 @@ func (m *TSOrderMgr) fail(err error) {
 	}
 }
 
-func (m *TSOrderMgr) LastError() error { m.Mu.Lock(); defer m.Mu.Unlock(); return m.lastError }
+func (m *TSOrderMgr) LastError() error { m.Mu.LockClean(); defer m.Mu.Unlock(); return m.lastError }
 
 func (m *TSOrderMgr) CleanUp() *errs.Error {
 	m.cancel()
@@ -1018,7 +1086,7 @@ func (m *TSOrderMgr) UpdateByDataSeries(_ []*ormo.InOutOrder, evt *orm.DataSerie
 	if err := m.observeLedgerBar(evt); err != nil {
 		return tsBridgeError(err)
 	}
-	m.Mu.Lock()
+	m.Mu.LockClean() // the marks are memory only
 	m.started = true
 	if evt != nil && !evt.IsWarmUp {
 		// The bar close is the mark of open views; the poll below rebuilds them.
@@ -1063,7 +1131,7 @@ func (m *TSOrderMgr) OnEnvEnd(row *orm.DataSeries) *errs.Error {
 	}
 	// A symbol this robot holds nothing on has nothing to close: no command is sent, so the end of an unrelated
 	// instrument neither reaches the owner nor makes it evaluate other lots' protections.
-	m.Mu.Lock()
+	m.Mu.LockClean()
 	holds := len(m.unknownLots) > 0
 	for _, lot := range m.Journal.Lots {
 		if lot.Record.Metadata.Symbol == exs.Symbol && !lot.Terminal {
@@ -1101,7 +1169,7 @@ func (m *TSOrderMgr) BindJobs(jobs []*strat.StratJob) error {
 		}
 		pending[key] = j
 	}
-	m.Mu.Lock()
+	m.Mu.LockClean()
 	for key, j := range pending {
 		m.Jobs[key] = j
 	}
@@ -1122,7 +1190,7 @@ func (m *TSOrderMgr) ProcessOrders(job *strat.StratJob) ([]*ormo.InOutOrder, []*
 		}
 	}()
 	if job.Strat != nil && job.Ins != nil {
-		m.Mu.Lock()
+		m.Mu.LockClean()
 		m.Jobs[TSJobIdentity{job.Strat.Name, job.Ins.Symbol, job.TimeFrame}] = job
 		m.started = true
 		m.Mu.Unlock()

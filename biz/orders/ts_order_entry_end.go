@@ -110,6 +110,7 @@ func (m *TSOrderMgr) MarkEntryEndLocked(k string, lot *HubProjectedLot, held int
 		lot.EndMS = m.Deps.Clock.TimeMS()
 	}
 	lot.EndNotified = true
+	m.markDirtyLocked()
 	return true
 }
 
@@ -235,16 +236,16 @@ func (m *TSOrderMgr) deliverDropsIfFree() {
 
 func (m *TSOrderMgr) deliverDropsOwned() {
 	defer m.releaseDelivery()
-	m.Mu.Lock()
+	m.Mu.LockClean()
 	if m.delivery.draining {
 		m.Mu.Unlock()
 		return
 	}
 	m.delivery.draining = true
 	m.Mu.Unlock()
-	defer func() { m.Mu.Lock(); m.delivery.draining = false; m.Mu.Unlock() }()
+	defer func() { m.Mu.LockClean(); m.delivery.draining = false; m.Mu.Unlock() }()
 	for {
-		m.Mu.Lock()
+		m.Mu.LockClean()
 		if len(m.Journal.EntryDrops) == 0 {
 			m.Mu.Unlock()
 			return
