@@ -433,6 +433,20 @@ func TestSDKReachabilityDenyList(t *testing.T) {
 	}
 }
 
+// strat.Host and strat.Runtime are exported (and so in the stable surface) because the engine and its test doubles
+// name them, but their methods and fields hand out the full config, the account book and the catalog. That is safe
+// only while no value of either type can reach strategy code: they appear solely behind the token-gated
+// strat.JobEngine (Host/Runtime/SetRuntime) and in engine-only parameters. A new function, field or method that
+// returns or exposes one of them to a strategy must fail here before the deny rules even apply.
+func TestSDKHostAndRuntimeAreNotAuthorReachable(t *testing.T) {
+	w := reachRoots(t)
+	for _, name := range []string{"strat.Host", "strat.Runtime", "strat.JobEngine", "rtenv.AccountBook", "orm/catalog.Catalog", "config.Config"} {
+		if w.reached[name] {
+			t.Errorf("%s is reachable from strategy code through the stable import set", name)
+		}
+	}
+}
+
 // TestSDKStableSurfaceDoesNotTouchDeniedPackages is the second half of the guard: the first follows the VALUES a
 // strategy can obtain, this one looks at what the exported functions and methods of the stable set DO. An exported
 // body that calls into a denied package (opens a database, writes the execution ledger, reads a file by a caller
