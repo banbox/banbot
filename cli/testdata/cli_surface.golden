@@ -1028,6 +1028,10 @@ args=ok,no,no,no
   --source short="" type=string default="" hidden=false noopt="" usage="series source; kline selects every bar table"
   --table short="" type=string default="" hidden=false noopt="" usage="physical table, for example bar_stock_1d"
   --timeframe short="" type=string default="" hidden=false noopt="" usage="stored timeframe"
+## banbot tool sdk-imports
+use="sdk-imports" short="list the stable import set of strategy projects" aliases=[] hidden=false runnable=true
+args=ok,no,no,no
+  --json short="" type=bool default="false" hidden=false noopt="true" usage="emit a versioned JSON result on stdout"
 ## banbot tool sid
 use="sid" short="export and verify the (scope, symbol) to sid mapping" aliases=[] hidden=false runnable=false
 ## banbot tool sid export

@@ -12,23 +12,6 @@ import (
 	"testing"
 )
 
-const modulePrefix = "github.com/banbox/banbot/"
-
-// sdkDataTypePackages are packages whose data types appear in the signatures of the SDK (orm.Instrument of
-// StratJob.Ins, ormo.InOutOrder of the order callbacks, errs.Error of Enter/Exit, ...). Strategy code names these
-// types and reads their fields and methods; it does not call the engine functions of those packages. They carry
-// no surface snapshot of their own: the types are the engine's data model and change with its migration notes.
-var sdkDataTypePackages = []string{"orm", "orm/ormo", "orm/fin", "orm/catalog"}
-
-// sdkExternalModules are imports of other modules a strategy may use next to the SDK: the indicator library, the
-// logging pair of every banbot component (banexg/log writes through zap fields) and the shared error and venue
-// types of banexg. They are versioned by go.mod, not by the surface snapshot.
-var sdkExternalModules = []string{
-	"github.com/banbox/banta", "github.com/banbox/banta/tav",
-	"github.com/banbox/banexg", "github.com/banbox/banexg/errs",
-	"github.com/banbox/banexg/log", "go.uber.org/zap",
-}
-
 // sdkDocFiles are the strategy-author documents whose Go code blocks may only import the stable set.
 var sdkDocFiles = []string{
 	"kb/kb_ts_cn.md", "kb/kb_ts_en.md", "kb/kb_factor_cn.md", "kb/kb_factor_en.md",
@@ -41,36 +24,7 @@ var sdkDocFiles = []string{
 	"bandoc/zh-CN/guide/init_project.md", "bandoc/en-US/guide/init_project.md",
 }
 
-// sdkImportAllowed reports whether a strategy source may import path: the standard library, the stable set, the
-// data-type packages, the external modules, and the author's own packages (anything outside banbot and its
-// sibling modules).
-func sdkImportAllowed(path string) bool {
-	first, _, _ := strings.Cut(path, "/")
-	if !strings.Contains(first, ".") {
-		return true // standard library
-	}
-	for _, m := range sdkExternalModules {
-		if path == m {
-			return true
-		}
-	}
-	if !strings.HasPrefix(path, modulePrefix) {
-		// banbot itself is "github.com/banbox/banbot"; other banbox modules are listed above, anything else is
-		// the author's (or a third party's) package
-		return !strings.HasPrefix(path, "github.com/banbox/banexg") && !strings.HasPrefix(path, "github.com/banbox/banta") &&
-			path != strings.TrimSuffix(modulePrefix, "/")
-	}
-	rel := strings.TrimPrefix(path, modulePrefix)
-	if _, ok := sdkPackages[rel]; ok {
-		return true
-	}
-	for _, p := range sdkDataTypePackages {
-		if rel == p {
-			return true
-		}
-	}
-	return false
-}
+func sdkImportAllowed(path string) bool { return sdkImportAllowedFunc(path) }
 
 func TestSDKExamplesUseStableImports(t *testing.T) {
 	files, _ := filepath.Glob(filepath.Join("..", "..", "strat", "examples", "*.go"))

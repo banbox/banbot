@@ -10,40 +10,25 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"github.com/banbox/banbot/internal/sdkset"
 )
 
-// sdkPackages is the stable import set for strategy authors (documented in bandoc, guide "strategy import set").
-// The value narrows a package to the listed top-level names; nil means the whole exported surface. banta
-// (github.com/banbox/banta) is the indicator library of its own module and is not part of this list.
-//
-// Changing an exported name of these packages breaks every strategy project: the surface is snapshotted in
-// testdata/sdk_import_set.txt, and a diff fails the test until the snapshot is regenerated on purpose:
+// The stable import set is defined once, in internal/sdkset (shared with `banbot tool sdk-imports`); these are the
+// guard's views of it. The surface is snapshotted in internal/sdkset/sdk_import_set.txt and a diff fails the test
+// until the snapshot is regenerated on purpose:
 //
 //	UPDATE_SDK_SURFACE=1 go test ./internal/archtest/ -run TestSDKImportSetSurface
 //
 // Commit the regenerated file together with the migration note (bandoc strat_api_migration) of the change.
-var sdkPackages = map[string][]string{
-	"strat":                     nil,                    // TradeStrat, Spec, Handlers, StratJob, DataEvent, order options, AddStratGroup
-	"strat/kit":                 nil,                    // job / session helpers of time-series strategies
-	"factor/core":               nil,                    // fcore: Plan, Session, Batch, indicator graph
-	"factor/runner":             nil,                    // Registry, Default, Config, Params, Run
-	"factor/stat":               nil,                    // BandConfig and spread statistics used by specs
-	"factor/strategies/statarb": nil,                    // fstatarb: RegisterPairs / RegisterRollingPairs / RegisterBaskets...
-	"factor/research":           {"ComboSpec", "Equal"}, // the return type of a custom factor definition
-	"config":                    {"RunPolicyConfig"},
-	"cli":                       {"RunCmd"},
-	// core: the hyperparameter distributions of RunPolicyConfig.Def/DefInt
-	"core": {"PNorm", "PNormF", "PUniform", "Param"},
-	// market/calendar: the session and calendar helpers (the btime helpers moved here, strat/migrate rewrites to them)
-	"market/calendar": {
-		"InUTCWindow", "SessionDayIndex", "SessionStartMS", "MinutesIntoSession", "IsNearSessionEnd", "BarInUTCWindow",
-		"BarTouchesUTCWeekdays", "NormalizeDayMinutes", "UTCSessionWindow", "NamedSession", "MinuteMS", "HourMS", "DayMS",
-		"MinutesPerDay", "DayOfWeekUTC", "ISODayOfWeekUTC", "DaysInMonthUTC", "DaysFromMonthStartUTC",
-		"DaysBeforeMonthEndUTC", "WeekOfMonthUTC", "InMonthRangeUTC", "IsFirstBarOfPeriodUTC", "IsLeapYearUTC",
-		"IsMonthlyExpiryDayUTC", "IsNthWeekdayOfMonthUTC", "IsTurnOfMonthUTC", "LastWeekdayOfMonthUTC",
-		"NthWeekdayOfMonthUTC", "UTCCalendarParts", "Calendar", "FullDay",
-	},
-}
+var (
+	sdkPackages          = sdkset.Packages()
+	sdkDataTypePackages  = sdkset.DataTypePackages()
+	sdkExternalModules   = sdkset.ExternalModules()
+	sdkSnapshotPath      = filepath.Join("..", "sdkset", sdkset.SnapshotFile)
+	modulePrefix         = sdkset.Module + "/"
+	sdkImportAllowedFunc = sdkset.Allowed
+)
 
 func TestSDKImportSetSurface(t *testing.T) {
 	var lines []string
@@ -65,11 +50,8 @@ func TestSDKImportSetSurface(t *testing.T) {
 		}
 	}
 	got := strings.Join(lines, "\n") + "\n"
-	path := filepath.Join("testdata", "sdk_import_set.txt")
+	path := sdkSnapshotPath
 	if os.Getenv("UPDATE_SDK_SURFACE") != "" {
-		if err := os.MkdirAll("testdata", 0o755); err != nil {
-			t.Fatal(err)
-		}
 		if err := os.WriteFile(path, []byte(got), 0o644); err != nil {
 			t.Fatal(err)
 		}

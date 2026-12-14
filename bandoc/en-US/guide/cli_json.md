@@ -8,6 +8,7 @@ Machine-readable CLI output is a versioned contract: every document carries a `s
 | [`tool validate-config`](#bot-tool-validate-config-json) | `--json` | stdout (`data`) | 1 |
 | [`tool config-upgrade`](#bot-tool-config-upgrade-json) | `--json` | stdout (`data`) | 1 |
 | [`tool migrate-strategy`](#bot-tool-migrate-strategy-json) | `--json` | stdout (`data`) | 1 |
+| [`tool sdk-imports`](#bot-tool-sdk-imports-json) | `--json` | stdout (`data`) | 1 |
 | [`tool db-migrate`](#bot-tool-db-migrate-json) | `--json` | stdout (`data`) | 1 |
 | [`version`](#bot-version-json) | `--json` | stdout (`data`) | 1 |
 | [`tool factor-analysis`](#bot-tool-factor-analysis-json) | `--json` | stdout (`data`) | 1 |
@@ -94,6 +95,20 @@ Rewrites the strategy Go sources under a directory from the v0.9.6 strategy API 
 ```
 
 `files` lists only files that changed or have `skipped`/`review` entries; `path` is relative to the directory. `skipped[]` are the sites the tool could not rewrite (the `manual:` rows of the tables and non-literal shapes), `line` refers to the migrated file. The output carries paths, rule ids, lines and fixed reasons, never source text.
+
+## `bot tool sdk-imports --json`
+
+The stable import set of strategy projects ([Stable import set](./strat_custom.md#sdk_imports)), generated from the definitions the architecture guard enforces, so an allowlist can be synced instead of copied.
+
+```json
+{"version":1,"data":{"schema_version":1,"module":"github.com/banbox/banbot","packages":[
+  {"import_path":"github.com/banbox/banbot/factor/research","mode":"symbols","names":["ComboSpec","Equal"],
+   "symbols":[{"kind":"const","name":"Equal"},{"kind":"type","name":"ComboSpec"}]},
+  {"import_path":"github.com/banbox/banbot/orm","mode":"types"},
+  {"import_path":"github.com/banbox/banta","mode":"module"}]}}
+```
+
+`mode` is `package` (whole exported surface, listed in `symbols`), `symbols` (only `names` and the methods of listed types), `types` (type names only, no symbol list) or `module` (another module pinned by `go.mod`). `kind` is `func`, `type`, `const`, `var` or `method` (`Type.Method`). Packages are sorted by `import_path`, symbols by kind and name. Without `--json` the command prints one line per package.
 
 ## `bot tool db-migrate --json`
 

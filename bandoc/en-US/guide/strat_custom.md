@@ -20,7 +20,9 @@ Time-series strategies can also reuse engine-independent primitives: `NewRolling
 
 ## Stable import set {#sdk_imports}
 
-A strategy project should depend on these packages only. Their exported names are pinned by `TestSDKImportSetSurface` in `internal/archtest` (snapshot `internal/archtest/testdata/sdk_import_set.txt`): a change has to be deliberate and must update [Strategy API migration](./strat_api_migration.md).
+A strategy project should depend on these packages only. Their exported names are pinned by `TestSDKImportSetSurface` in `internal/archtest` (snapshot `internal/sdkset/sdk_import_set.txt`): a change has to be deliberate and must update [Strategy API migration](./strat_api_migration.md).
+
+To sync an allowlist automatically, read the machine-readable export instead of copying this table: `banbot tool sdk-imports --json` prints `{"version":1,"data":{"schema_version":1,"module":"github.com/banbox/banbot","packages":[...]}}` (`--json` is the standard envelope; without it the command prints one line per package). Each package has `import_path` and `mode`: `package` (the whole exported surface is stable; `symbols` lists it as `{kind, name}`, kind is `func`, `type`, `const`, `var` or `method` with `Type.Method` names), `symbols` (only the top-level `names` and the methods of listed types are stable, e.g. `factor/research`: `ComboSpec`, `Equal`; `symbols` lists them), `types` (an engine data-model package: strategies may name its types and read their fields, no symbol list) or `module` (another module pinned by `go.mod`). The export comes from the same definitions the guard enforces, so it cannot drift; `schema_version` changes only when the shape changes.
 
 | Package | Use |
 | --- | --- |
