@@ -334,7 +334,7 @@ run_policy:
 | `fin.prev(x)`、`fin.yoy(x)`、`fin.growth(x)`、`fin.yoy_growth(x)` | 上一期、去年同期、环比增长率、同比增长率 |
 | `fin.asof(x, "120d")` | 陈旧上限，超过后无效；所有 `fin.*` 函数都可带这个末位参数（`ms`/`s`/`m`/`h`/`d`/`w`） |
 | `fin.field("fin_income.ttm", "任意键")` | 字段名不是标识符时使用 |
-| `member("index:000300.SH")`、`in_index("000300.SH")`、`has_flag("risk_warning")` | 该时刻是否属于该组，1 或 0 |
+| `member("index:000300.SH")`、`in_index("000300.SH")`、`has_flag("risk_warning")` | 该时刻是否属于该组，1 或 0。组 id 的规范形式是 `<kind>:<id>`（`index:`、`sector:体系:代码`、`flag:`），与成分表和宇宙 `group` 一致：`member` 只接受规范 id；`in_index`、`has_flag` 接受裸代码或本类的规范 id（`in_index("index:000300.SH")` 与 `in_index("000300.SH")` 等价），其他前缀或空代码在编译时报错。回放启动时，计划读取的组（或行业体系）在成分库里不存在会直接报错，而不是对所有标的悄悄无效 |
 | `group.demean/zscore/rank/pct_rank(x, sector("SW2021"))` | 按分类体系在该时刻的行业归属做组内处理 |
 | `stale(alias)`、`fresh(x, alias)` | asof 绑定在当前决策区间内没有新 bar 时 `stale` 为 1；`fresh` 把这类沿用值置为无效 |
 

@@ -334,7 +334,7 @@ Fundamentals and group membership are not declared in `bindings`; reference them
 | `fin.prev(x)`, `fin.yoy(x)`, `fin.growth(x)`, `fin.yoy_growth(x)` | Previous period, same period a year ago, period-over-period growth, year-over-year growth |
 | `fin.asof(x, "120d")` | Staleness limit, invalid beyond it; every `fin.*` function accepts this optional last argument (`ms`/`s`/`m`/`h`/`d`/`w`) |
 | `fin.field("fin_income.ttm", "any key")` | For field names that are not identifiers |
-| `member("index:000300.SH")`, `in_index("000300.SH")`, `has_flag("risk_warning")` | 1 or 0: whether the instrument belongs to the group at that time |
+| `member("index:000300.SH")`, `in_index("000300.SH")`, `has_flag("risk_warning")` | 1 or 0: whether the instrument belongs to the group at that time. The canonical group id is `<kind>:<id>` (`index:`, `sector:scheme:code`, `flag:`), as in the membership tables and the universe `group`: `member` takes only the canonical id; `in_index` and `has_flag` take the bare code or the canonical id of their own kind (`in_index("index:000300.SH")` equals `in_index("000300.SH")`); any other prefix or an empty code is a compile error. When a run starts, a group (or sector scheme) the plan reads that the membership store does not hold is an error instead of being silently invalid for every instrument |
 | `group.demean/zscore/rank/pct_rank(x, sector("SW2021"))` | Within-group processing by the instrument's sector in that classification scheme at that time |
 | `stale(alias)`, `fresh(x, alias)` | `stale` is 1 when the asof binding has no new bar inside the current decision interval; `fresh` invalidates such carried values |
 

@@ -7,6 +7,7 @@ import (
 
 	fcore "github.com/banbox/banbot/factor/core"
 	ormFin "github.com/banbox/banbot/orm/fin"
+	"github.com/banbox/banbot/orm/refdata"
 	"github.com/banbox/banbot/pkg/exprlang"
 )
 
@@ -22,6 +23,8 @@ import (
 //	fin.field("fin_income.ttm", "any key")      a figure whose name is not an identifier
 //
 //	member("index:000300.SH") in_index("000300.SH") has_flag("risk_warning")   1/0 as of the grid time
+//	                                   member takes the canonical group id "<kind>:<id>"; in_index and has_flag take
+//	                                   the bare code or the same canonical id ("index:000300.SH", "flag:risk_warning")
 //	group.demean(x, sector("SW2021")) group.zscore(..) group.rank(..) group.pct_rank(..)
 //	stale(alias)                       1 when the as-of binding carries an observation older than one decision bar
 //	fresh(x, alias)                    x, invalid (stale) while stale(alias) is set
@@ -234,9 +237,20 @@ func (c *compiler) membershipCall(path string, e *exprlang.Node) (*fcore.Node, e
 	}
 	switch e.Name {
 	case "in_index":
-		return fcore.IndexMember(name, c.currentTF()), nil
+		code, err := fcore.GroupArg(refdata.GroupKindIndex, name)
+		if err != nil {
+			return nil, c.error(path, e.Args[0], "in_index: %v", err)
+		}
+		return fcore.IndexMember(code, c.currentTF()), nil
 	case "has_flag":
-		return fcore.FlagMember(name, c.currentTF()), nil
+		code, err := fcore.GroupArg(refdata.GroupKindFlag, name)
+		if err != nil {
+			return nil, c.error(path, e.Args[0], "has_flag: %v", err)
+		}
+		return fcore.FlagMember(code, c.currentTF()), nil
+	}
+	if err := fcore.MembershipGroupArg(name); err != nil {
+		return nil, c.error(path, e.Args[0], "member: %v", err)
 	}
 	return fcore.Member(name, c.currentTF()), nil
 }

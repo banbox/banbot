@@ -300,6 +300,9 @@ func (rt *replayRun) buildEngine(ctx context.Context) (err error) {
 	if rt.c.Fin, err = resolveFinSource(ctx, rt.c.InputConfig, rt.plan, false); err != nil {
 		return err
 	}
+	if err = rt.plan.CheckMembershipGroups(rt.c.Membership); err != nil {
+		return err
+	}
 	rt.engine, err = newDecisionEngine(rt.c, rt.plan, rt.combo)
 	if err != nil {
 		return err

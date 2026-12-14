@@ -106,6 +106,12 @@ func TestSideSyntaxErrors(t *testing.T) {
 		`member()`:                                         "expects 1 string argument",
 		`member(kline.close)`:                              "non-empty string literal",
 		`in_index(" ")`:                                    "non-empty string literal",
+		`in_index("sector:SW2021")`:                        "not a index group",
+		`in_index("index:")`:                               "no index code",
+		`in_index("index:index:000300.SH")`:                "no index code",
+		`has_flag("index:000300.SH")`:                      "not a flag group",
+		`member("000300.SH")`:                              "canonical group id",
+		`member("index:")`:                                 "canonical group id",
 		`group.rank(kline.close)`:                          "group.rank expects",
 		`group.rank(kline.close, kline.close)`:             "as its group",
 		`group.zscore(kline.close, sector())`:              "one classification scheme",
@@ -207,6 +213,30 @@ func TestEarningsYieldSectorNeutralOverIndexMembers(t *testing.T) {
 			if !near(z[3], -1) || !near(z[4], 1) || !near(rank[4], 1) {
 				t.Fatalf("bar 4: %v %v %v", z[3], z[4], rank[4])
 			}
+		}
+	}
+}
+
+// TestGroupArgumentsAcceptBareAndCanonical: in_index and has_flag take the bare code or the canonical group id of
+// their kind and lower to the same node as member() with that id.
+func TestGroupArgumentsAcceptBareAndCanonical(t *testing.T) {
+	cases := map[string]string{
+		`in_index("000300.SH")`:         "index:000300.SH",
+		`in_index("index:000300.SH")`:   "index:000300.SH",
+		`has_flag("risk_warning")`:      "flag:risk_warning",
+		`has_flag("flag:risk_warning")`: "flag:risk_warning",
+	}
+	for source, group := range cases {
+		got, err := Compile(specFor(source))
+		if err != nil {
+			t.Fatalf("%s: %v", source, err)
+		}
+		want, err := Compile(specFor(`member("` + group + `")`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Hash() != want.Hash() {
+			t.Fatalf("%s lowers to a different plan than member(%q)", source, group)
 		}
 	}
 }

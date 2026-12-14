@@ -85,6 +85,9 @@ func NewLive(ctx context.Context, c Config, sink Sink, clock func() int64, out O
 	if c.Fin, err = resolveFinSource(ctx, c.InputConfig, plan, true); err != nil {
 		return nil, err
 	}
+	if err = plan.CheckMembershipGroups(c.Membership); err != nil {
+		return nil, err
+	}
 	engine, err := newDecisionEngine(c, plan, combo)
 	if err != nil {
 		return nil, err
