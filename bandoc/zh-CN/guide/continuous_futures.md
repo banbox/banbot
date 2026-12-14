@@ -172,7 +172,7 @@ OnBar: func(job *strat.StratJob) {
 | --- | --- | --- |
 | 行情 | 按换月表逐段读取各合约已保存的 K 线 | 行情进程订阅映射到的真实合约，按换月表把 K 线重标为连续序列；提前订阅即将生效的合约，旧合约在换月 10 分钟后退订 |
 | 旧腿平仓 | 在换月 K 线上用旧合约该时刻的原始 K 线正常撮合（涨跌停、停牌、时段都生效），按开盘价加滑点成交 | 先预检再发送：旧合约原始 K 线的 `limit_up`/`limit_down`、场所的涨跌停快照（经 banexg `PriceLimitFetcher`，按交易日缓存）、最新价、停牌与时段；已知封板、停牌或时段外则不下单，记为一次 K 线尝试。限价取可成交价，对齐最小变动价位并限制在涨跌停带内；涨跌停未知则照常发送 |
-| 旧腿无法成交（涨跌停封板、停牌、非交易时段、可重试的场所拒绝） | 平仓保持挂起，之后每根 K 线重试，至多 `close_retry_bars` 根；用尽后按旧合约最后价强平并记 WARN，策略收到 `EvtOrderRejected`（`evt.Reject.Reason` 为 `roll_close_deferred`）。旧合约在换月 K 线上没有数据时，立即按最后价平仓并记 WARN | 同样每根交易时段内的 K 线重试一次，至多 `close_retry_bars` 根（休市期间不计次）；每次推迟策略收到 `EvtRollClose`（`stage=deferred`）。用尽后持仓保留在旧合约，策略收到 `EvtRollClose`（`stage=failed`）与 `EvtOrderRejected`（`roll_close_failed`），记 ERROR 告警，该仓位不再自动移仓，到期保护仍然生效。不可重试的拒绝（如只减仓被拒、权限不足）立即失败，不占用重试次数 |
+| 旧腿无法成交（涨跌停封板、停牌、非交易时段、可重试的场所拒绝） | 平仓保持挂起，之后每根 K 线重试，至多 `close_retry_bars` 根，每次推迟策略收到 `EvtRollClose`（`stage=deferred`）；用尽后按旧合约最后价强平并记 WARN，策略收到 `EvtRollClose`（`stage=forced`）与 `EvtOrderRejected`（`evt.Reject.Reason` 为 `roll_close_deferred`）。旧合约在换月 K 线上没有数据时，立即按最后价平仓并记 WARN | 同样每根交易时段内的 K 线重试一次，至多 `close_retry_bars` 根（休市期间不计次）；每次推迟策略收到 `EvtRollClose`（`stage=deferred`）。用尽后持仓保留在旧合约，策略收到 `EvtRollClose`（`stage=failed`）与 `EvtOrderRejected`（`roll_close_failed`），记 ERROR 告警，该仓位不再自动移仓，到期保护仍然生效。不可重试的拒绝（如只减仓被拒、权限不足）立即失败，不占用重试次数 |
 | 新腿开仓 | 与旧腿在同一根 K 线以新合约开盘价成交，两腿之间没有空仓 K 线也没有重叠 | 旧腿全部确认平仓后才下达，且只下达一次（命令 ID 幂等，重启不重复）；两腿之间存在一根 K 线以内的敞口空档。旧腿只平掉一部分时，新腿只开已平数量 |
 | `manual` 下退出旧合约 | 旧合约不再有新 K 线，策略发出的退出按该合约最后价立即成交 | 按正常订单执行 |
 | 重启 | 不适用 | 移仓状态（`pending_close` → `closed_pending_open` → `done`/`failed`）、重试次数与命令 ID 持久化：重启后在任何状态都从原处继续，不会重复平仓或开仓 |

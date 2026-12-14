@@ -52,6 +52,8 @@ AI助手虽然很方便，但依然会犯错，您必须检查并理解AI输出�
 
 其余包（`biz`、`execution`、`runtime`、`opt`、`strat/engine` ……）是引擎内部实现，没有兼容承诺；用到它们的策略在升级时需要自行适配。`strat/engine` 是运行策略的引擎（`State`、`engine.Of(job)`），不是作者接口；作者可用的调仓辅助 `RebalanceBatchWeights` / `InverseVolWeights` 在 `strat` 里。
 
+策略之外的扩展点同样落在稳定集合之外：[自定义命令](../advanced/custom_cmd.md)（`cli.NewApp`、Cobra）、[自定义数据源与时序写入](./custom_data.md)（`data/source`、`orm/series`、`orm/catalog.Catalog`）、[品种池产出器](./universe.md)（`goods`）和[规则 profile 叠加](./trading_rules.md)（`market/rule/profile`）。它们用于自己编译和运行的项目，没有兼容承诺；按白名单检查导入的宿主会拒绝它们。
+
 ### 信任边界与宿主检查 {#sdk_trust}
 
 编译进引擎的 Go 策略与引擎**同进程运行**，没有沙箱。稳定集合划定的边界是：只允许稳定集合的包和符号时，策略代码通过这些符号**能取得什么值**。这一点由 `internal/archtest` 的可达性守卫（`TestSDKReachabilityDenyList`、`TestSDKStableSurfaceDoesNotTouchDeniedPackages`）强制：它用 go/types 从稳定集合的每个符号出发，沿结果类型、导出字段、导出方法与回调参数求不动点，一旦触到按类型身份列出的禁止项就失败。禁止项包括交易所句柄与凭据（`banexg.Venue`/`Exchange`/`Account`/`Credential`）、完整配置（`config.Config` 及账户、数据库、邮件、LLM 等配置块）、存储与数据库句柄（`orm/storage`、`qdbx`、`sqlitex`、pgx、`sql.DB`）、执行中心/账本/账户写入者（`execution/*`、`rtenv`）、进程根与终止开关、`os.Root`/`os.File`，以及引擎专用能力令牌 `strathooks.Token`；有理由的例外写在 `sdk_reach_allowlist.txt`。
@@ -190,6 +192,7 @@ type Spec struct {
 	OrderOnRotation string // 品种被轮换移出后的旧任务：open表示有订单时仍允许继续开单；平仓与否见pairmgr.pos_on_rotation
 	EachMaxLong   int      // 单个品种最大同时开多数量，默认0不限制
 	EachMaxShort  int      // 单个品种最大同时开空数量，默认0不限制
+	TimeFrames    string   // 逗号分隔的运行周期，RunTimeFrames 为空时使用
 	RunTimeFrames []Timeframe // 允许运行的时间周期，不提供时使用当前 Runtime 配置快照中的默认周期
 	RefineTF      Refine   // 策略默认的订单撮合周期：strat.RefineTo("5m")、RefineSplit(12)、RefineRange(3, 6)；run_policy.refine_tf显式配置时优先
 	Outputs       []string // 策略输出的文本文件内容，每个字符串是一行
@@ -602,7 +605,7 @@ Main: func(s *strat.StratJob, _ *strat.DataEvent) {
   if m, ok := kit.MinutesToClose(s); ok && m <= 10 { /* 平仓 */ }
   ```
 - **持仓**：`s.Facts().Exposure()` 读账户账本的多空数量、`Sellable`（T+1 锁定与挂单占用已扣除）、今仓/昨仓、均价、浮盈（结算币与基础货币）；`Orders().List` 是策略订单视角。
-- **事件**：设置 `TradeStrat.OnEvent`，一个回调接收所有非行情事件：`EvtSessionOpen/SessionClose/DayRoll/CorpAction/ContractRoll/Suspend/Resume/OrderRejected`。拒单（`evt.Reject.Reason`：`below_lot`、`no_short`、`not_sellable`、`suspended`、`limit_up`、`fx_unavailable`、`insufficient_funds`、`rounds_to_zero` 等）不再让 `Enter`/`Exit` 返回错误，而是以 `EvtOrderRejected` 投递并计入报告的 `rejectCounts`。预热期不投递事件。字段与顺序见 [strat API](../api/strat.md#facts)。
+- **事件**：设置 `TradeStrat.OnEvent`，一个回调接收所有非行情事件：`EvtSessionOpen/SessionClose/DayRoll/CorpAction/ContractRoll/Suspend/Resume/OrderRejected/RollClose`。拒单（`evt.Reject.Reason`，如 `below_lot`、`no_short`、`not_sellable`、`insufficient_funds`；完整原因码见[报告 · 拒单统计](./reports.md#rejects)）不让 `Enter`/`Exit` 返回错误，而是以 `EvtOrderRejected` 投递并计入报告的 `rejectCounts`。预热期不投递事件。字段与顺序见 [strat API](../api/strat.md#facts)。
 - **基本面**：`OnDataSubs` 中 `strat.FinSub(fin.FinValuation, "", "roe", "pe_ttm")`，回调里 `s.Feeds().Fin(sub).Float("roe")` 读取"该 bar 结束时已公开"的最新报告，不会前视。
 
 内置示例（`strat/examples`，策略名 `examples:ma_cross`、`examples:quality_stock`）。`ma_cross` 只用上述通用 API：

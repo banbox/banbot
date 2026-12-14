@@ -24,14 +24,13 @@ banbot 可以在**回测**中模拟场内期权与现券的交易：权利金与
 - **标的**：期权的标的由场所市场的 `underlying` 在同一场所解析为账户内的品种；场所没有列出该标的时，期权被类型化拒绝。
 - **未经真实券商验证**：保证金公式、费用与应计口径只在夹具场所上验证。
 
-实盘仍然按品种拒绝：多腿组合、组合保证金、反向期权，以及下列情形（均为类型化 `*execution.UnsupportedError` 或明确错误）：
-
-同样按品种拒绝的还有：
+实盘仍然按品种拒绝：多腿组合、组合保证金、反向期权，以及下列情形（均为类型化 `*ledger.UnsupportedError` 或明确错误；`UnsupportedError` 的完整文本是 `execution: <特性> is not supported (<品种>)`，下表给出特性部分）：
 
 | 情形 | 错误文本 |
 | --- | --- |
 | 无法解析标的的期权 | `option without a resolved underlying instrument` |
 | 没有交易日历的 T+N 债券 | `the trading calendar of a bond settling on T+N is unknown`（`ErrCalendarUnknown`） |
+| 物理交割的期货合约（账本只做现金结算） | `physical delivery of a contract (the ledger settles contracts in cash)` |
 | 结算币与账户结算币不同的品种 | `instrument settled in X on an account whose settlement currency is Y` |
 | 品种所在市场没有下单场所（`broker`） | `market <标签> has no broker: <品种> can only be researched and backtested` |
 
@@ -49,13 +48,13 @@ banbot 可以在**回测**中模拟场内期权与现券的交易：权利金与
 | 数量步长 | 1 张，不限整手 | 来自场所 |
 | 多头保证金 | 无，权利金全额支付（`margin.mode: rate`、`rate: 1`） | 同左 |
 | 空头保证金模型 `margin.option` | `{rate: 0.2, floor: 0.1}` | `{rate: 0.2, floor: 0.1}` |
-| 佣金 | 每张 0.65，单笔最低 1.00 | 费率 0.0003（吃单与挂单） |
+| 佣金 | 每张 0.65，单笔最低 1.00；另有按张的 FINRA TAF（见[交易规则](./trading_rules.md)） | 费率 0.0003（吃单与挂单） |
 | 实物交割到期处理 `settlement.exercise_policy` | `auto_close` | 未设置（等同 `auto_close`） |
 
 合约乘数、最小变动价位、行权方式（欧式 / 美式）、交割方式、行权价、到期日和标的来自场所的品种数据，不来自 profile。
 
 ::: warning 这些数值是近似
-`margin.option` 的 20% / 10% 取自美国股票期权的未备兑保证金公式，是券商实际要求的近似；用在加密货币期权上只是保守的占位，交易所按组合或自己的档位计算保证金。两个 profile 的期权佣金在 profile 中标记为 UNVERIFIED（未核实的券商默认值，不是交易所规则）。场所自己报告的保证金金额与费率优先于这些默认值。用这些数值得到的回测结果不能当作实际保证金占用和成本。
+`margin.option` 的 20% / 10% 取自美国股票期权的未备兑保证金公式，是券商实际要求的近似；用在加密货币期权上只是保守的占位，交易所按组合或自己的档位计算保证金。`us_stock` 的期权佣金是某券商的默认费率，`crypto` 的期权佣金在 profile 中标记为 UNVERIFIED，二者都不是交易所规则。场所自己报告的保证金金额与费率优先于这些默认值。用这些数值得到的回测结果不能当作实际保证金占用和成本。
 :::
 
 ### 权利金与保证金
@@ -136,7 +135,7 @@ universe:
 | `right` | `call` 或 `put` |
 | `tf` | 读取标的价格的 K 线周期，默认 `1d` |
 
-`underlying` 在该品种池所属的市场内解析，所以 `option_chain` 只适用于同时列出标的与其期权的市场（市场不能用 `kind: option` 把标的过滤掉）；其它情况下用 `pairs` 指定合约，或在策略中用 `s.Facts().OptionChain` 查询。用了行权价比例窗口却没有标的 K 线时报 `option_chain: no 1d bar of X before ... to place the moneyness window`。品种池的其它写法见[品种池](./universe.md)。
+`underlying` 在该品种池所属的市场内解析，所以 `option_chain` 只适用于同时列出标的与其期权的市场（市场不能用 `kind: option` 把标的过滤掉）；其它情况下用 `pairs` 指定合约，或在策略中用 `s.Facts().OptionChain` 查询。`min_days`、`max_days`、`strike_*`、`moneyness_*` 须为非负数，上界不能低于下界，`right` 只能是 `call` 或 `put`，否则配置报错。用了行权价比例窗口却没有标的 K 线时报 `option_chain: no 1d bar of X before ... to place the moneyness window`。品种池的其它写法见[品种池](./universe.md)。
 
 ### 策略接口
 
@@ -294,4 +293,4 @@ OnBar: func(s *strat.StratJob) {
 
 - 期权与债券的条款来自行情场所的品种数据，场所没有提供的条款（行权方式、交割方式、`qty_unit`）按“未知”处理，不做假设。
 - 期权回测需要期权合约自己的 K 线和标的的 K 线；框架不用定价模型合成期权价格。
-- 因子引擎只在历史事件回放（`trade --dry-run`）中支持显式声明的现金欧式期权（`valuation: cash_european_option`）；权重回放与实盘模式拒绝它，报 `runner: cash options require Events paper accounting; Weights and live Trade unsupported`。运行方式见[共享账户与 Hub](./execution.md)。
+- 因子引擎只在历史事件回放（`trade --dry-run`）中支持显式声明的现金欧式期权（`valuation: cash_european_option`）；权重回放拒绝它，报 `runner: cash options require Events paper accounting; Weights and live Trade unsupported`；因子实盘同样拒绝，报 `runner: live cash options require a venue-specific exercise and settlement adapter`。运行方式见[共享账户与 Hub](./execution.md)。

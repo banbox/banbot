@@ -6,7 +6,7 @@ The new model is described in full in [multi-market configuration](./multi_marke
 
 ## Configuration {#config}
 
-Loading a configuration is read-only and never rewrites an old file. A configuration that still carries a removed key fails to load with an error that names the replacement; the YAML has to be edited by hand.
+Loading a configuration is read-only and never rewrites an old file. A configuration that still carries a removed key fails to load with an error that names the replacement. `bot tool config-upgrade old.yml --out new.yml` writes the new file by the rules of this section and lists the decisions left to you, see the [upgrade guide](./upgrade_guide.md); the subsections below describe the rewrites it makes, and are enough to edit the YAML by hand.
 
 ### Rejected legacy keys
 
@@ -268,15 +268,15 @@ A request that needs one market answers 400 on a runtime with several markets wh
 - **Currency**: amounts are expressed in `base_currency` and converted with FX rates; an order without a rate is rejected with `fx_unavailable`, and valuations and reports mark the currency as unavailable instead of treating it as 0 or 1.
 - **Fees**: itemized as commission, stamp duty, transfer fee, exchange fee and so on in `Info.Ledger` of the order.
 - **Trading days**: report groups, "today" in live statistics and the annualization factor follow the trading calendar of each instrument; for crypto the results equal the UTC-day ones. See [reports](./reports.md).
-- **Report fields**: `detail.json` gains `annualDays`, `fxUnavailable` and `rejectCounts`.
+- **Report fields**: `detail.json` gains `annualDays`, `annualDaysSource`, `fxUnavailable`, `rejectCounts`, `dailyReturns` and `feeBreakdown`, plus `tfScoreMisses` when an instrument scores below the K-line quality threshold; see [Reports](./reports.md) for their meaning.
 - **`low_cost_action`**: the key is removed and a configuration that still sets it is rejected; the minimum order size comes from the instrument rule set.
 
 ## Upgrade checklist {#checklist}
 
-1. Back up the database and the data directory. Migrations have no downgrade step.
+1. Back up the database and the data directory. Migrations only go forward; going back means the backup or the [rollback script](#rollback).
 2. Stop every old process that uses the same database (spider, bots, dev Web, MCP instances) before starting the new version; run the spider and the bots on the same version.
-3. Rewrite the configuration: remove `exchange`, `market_type`, `contract_type`, `extra_markets`, `stake_currency`; add `markets`, `venues`, `base_currency`; change account credentials to `venue` with `prod`/`test`.
-4. Change strategy code: `s.Symbol` becomes `s.Ins`; `Warms` and `OnBatchInfos` use sid keys; remove references to the deleted package globals and functions; implement `OnEvent` where rejections matter. Rebuild.
+3. Rewrite the configuration (`bot tool config-upgrade`, see the [upgrade guide](./upgrade_guide.md), or by hand): remove `exchange`, `market_type`, `contract_type`, `extra_markets`, `stake_currency`; add `markets`, `venues`, `base_currency`; change account credentials to `venue` with `prod`/`test`.
+4. Change strategy code (run `bot tool migrate-strategy` first, then handle the `manual` sites it lists): `s.Symbol` becomes `s.Ins`; `Warms` and `OnBatchInfos` use sid keys; remove references to the deleted package globals and functions; implement `OnEvent` where rejections matter. Rebuild.
 5. Run `banbot tool db-migrate --plan --json` and read the destructive steps. Make sure `database.auto_create: true` and `database.migrate: true` (or run `banbot tool db-migrate --apply`), then run one command of the new version that connects to the database (a backtest, for example). QuestDB logs one `bar table migrated` line per renamed bar table. When a migration fails, act on the error message and start again; unfinished steps are retried.
 6. Start market data sync so that migrated instruments receive their currency and rule facts and adjustment factors are rebuilt; run `series fin-down` and `series ref-sync` when fundamentals or FX rates are needed.
 7. Adjust external programs that call the APIs as described in [APIs and command line](#payloads): `exchange`/`exg_real` become `venue`/`scope`, `market` carries a market label, and `sid` is the preferred way to name an instrument.

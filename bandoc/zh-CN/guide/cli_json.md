@@ -14,6 +14,9 @@
 | [`version`](#bot-version-json) | `--json` | stdout（`data`） | 1 |
 | [`tool factor-analysis`](#bot-tool-factor-analysis-json) | `--json` | stdout（`data`） | 1 |
 | [目录与覆盖查询](#目录与覆盖查询) | `--json` | stdout（`data`） | 1 |
+| [行情与参考数据读取](#行情与参考数据读取) | `--json` | stdout（`data`） | 1 |
+| [离线目录](#离线目录) | `--json` | stdout（`data`） | 1 |
+| [导出与导入工具](#导出与导入工具) | `--json` | stdout（`data`） | 1 |
 | [进度行](#进度行) | `--progress-format json` | stdout 或 `--progress-fd` | 1 |
 | [致命错误行](#致命错误行) | `--error-format json` | stderr | 1 |
 
@@ -27,7 +30,7 @@
 
 ```json
 {"version":1,"data":{
-  "schema_version":1, "env":"prod", "ok":false, "engines":[], "strategy_count":0,
+  "schema_version":1, "ok":false, "engines":[], "strategy_count":0,
   "problems":[
     {"code":"venue_unknown","field":"markets.crypto.venue","message":"markets.crypto.venue: unknown venue \"x\", registered venues: …","severity":"error"}
   ]}}
@@ -112,9 +115,9 @@
 | `applied[]` | `rule`（稳定 id）、`from`（旧键路径）、`to`（新路径，非敏感标量带新值） |
 | `removed[]` | 当前 schema 无对应物而被删除的键：`key`、`reason`；schema 不再声明的键以通用原因删除 |
 | `review[]` | 升级器无法机械决定的事项（`key`、`reason`）；`valid` 为 false 时还列出剩余的校验问题（`key` 为字段） |
+| `yaml` | 升级后的文档。其中的取值（含凭据）与输入一致；报告字段本身不含任何取值 |
 
 报告是确定的：同一输入每次得到逐字节相同的 YAML 与报告（键按字典序遍历；一个账户嵌套多个场所凭据时，「升级后仍无效」固定指向按账户名、场所名字典序的第一个）。有效性检查读取变量的方式见[配置](./configuration.md#凭据与环境变量)的展开策略；命令行按全部展开，嵌入宿主调用 `config.UpgradeConfig(raw, config.EnvDisabled())`。
-| `yaml` | 升级后的文档。其中的取值（含凭据）与输入一致；报告字段本身不含任何取值 |
 
 `valid` 为 false 时退出码为 `2`（结果仍会输出）。规则 id：`env-backtest-to-dry-run`、`exchange-name-to-venue`、`exchange-items-to-venues`、`market-type-to-type`、`contract-type-to-kind`、`extra-markets-to-markets`、`stake-currency-to-base-quote`、`account-credentials-to-venue`、`pair-params-colon-shorthand`；列表会增长。
 
@@ -131,7 +134,7 @@
     "review":[{"rule":"on-strat-exit","line":12,"reason":"OnShutDown runs once per job instead of once per strategy: check the body is idempotent"}]}]}}
 ```
 
-`files` 只列出有改动或有 `skipped`/`review` 的文件，`path` 相对于目录。`skipped[]` 是工具无法改写的位置（表中 `manual:` 行及非字面量形态），`line` 指迁移后文件的行号。输出只含路径、规则 id、行号和固定原因，不含源码文本。
+`files` 只列出有改动或有 `skipped`/`review` 的文件，`path` 相对于目录。无法解析或写入的文件列入 `failed[]`（`path`、`error`）并跳过，此时退出码为 `1`，结果仍在 `data` 中；没有失败时 `failed` 为空数组。`skipped[]` 是工具无法改写的位置（表中 `manual:` 行及非字面量形态），`line` 指迁移后文件的行号。输出只含路径、规则 id、行号和固定原因，不含源码文本。
 
 ## `bot tool sdk-imports --json`
 
@@ -238,30 +241,42 @@
 | --- | --- |
 | `tool symbols` | `items[]`：`sid scope symbol asset kind inverse product base quote settle multiplier tick lot min_qty list_ms delist_ms expiry strike opt_type underlying_sid calendar_id tz status combined facts_pending ver names venues`，按 sid 排序；`venues[]` 是别名来源（场所原名，字母序，无则 `[]`），`scope` 的取值规则见[数据库](./database.md)；`names[]` 为 `{lang name source}`（每个语言一条，按 lang 排序，无名称为 `[]`），`--q` 也匹配名称；`total`（命中总数）、`next`；`facts_pending` 为 `true` 表示该行只有身份、上下市时间和（至多）由代码补出的币种，尚无场所品种表描述它：`tick`、`lot`、`min_qty`、`multiplier`、`calendar_id`、`tz` 未知（0 或空），等第一次行情同步补齐 |
 | `tool symbols --sid N` | `instrument`：上列字段加 `margin_rate max_leverage maker taker fractional` 与 `aliases[]`（`source raw_id start_ms end_ms`）；不存在为 `not_found` |
-| `tool market-snapshot` | `venue market_type path sha256 markets pending[]`：`path` 是 BanDataDir 内的 `@` 相对路径，`sha256` 与 `markets` 描述写出的快照文件，`pending[]`（`sid key missing[]`）是主表缺事实、未写入快照的品种，永不为 `null` |
 | `tool markets` | `markets[]`（`label profile data_venue trade_venue type assets kinds quotes settles instruments rules`；`rules` 是 profile 默认层 `{name description timezone sessions[]{kind mode}}`，未知 profile 为 `null`；`mode` 是 `continuous`/`auction`/`closed`，`kind` 的 `default` 覆盖未列出的时段；profile 只给时段模式，时钟时间见 `tool calendar`）、`scopes[]`（`scope instruments assets{资产类别:数量}`）；`--tables` 时 `tables[]`（`name description timescale questdb columns[]{name type key} versioned notes`） |
 | `tool calendar` | 无 `--id/--sid`：`calendars[]`（`id tz from_day to_day source updated_ms schedule`）；否则 `calendar`、`days[]`（`date half_day sessions[]{kind start_ms end_ms} breaks[]{kind start_ms end_ms}`，`breaks` 是相邻时段之间的空档，kind 为 `break`，始终为数组）；`schedule` 是模板日历的周模板 `{tz sessions[]{kind weekdays[] start end start_min end_min next_day} breaks[]{kind weekdays[] start end start_min end_min next_day}}`（`weekdays` 0 = 周日；`start`/`end` 为 `HH:MM`；break 为同 kind、同星期集合的相邻时段空档），数据商日历为 `null`、`truncated` |
 | `tool ranges` | `items[]`（`sid table source timeframe has_data start_ms stop_ms segments`）、`total`、`next`；`--segments` 时 `segments[]`（`sid table timeframe start_ms stop_ms has_data`） |
-| `tool bars` | 必须 `--sid`，另需 `--timeframe`（`--factors` 除外）。默认：`sid symbol timeframe adjust anchor_ms columns[] items[]{time_ms end_ms values{}} next`（已收盘 K 线，`--start-ms/--end-ms` 半开窗口、`--limit` 1–5000、`--cursor`、`--order asc\|desc`、`--fields` 列名或 `*`、`--adjust none\|pre\|post`、`--anchor-ms`）；`--unfinished`：`unfinished{bar, stop_ms, expire_ms, fresh}` 或 `null`（只读缓存行，不重新计算）；`--coverage`：`covered[] empty[] gaps[]`（各为 `{start_ms, stop_ms}`）；`--factors`：`points[]{start_ms factor share}`。`values` 保留自定义列与 NULL（`null`），不同周期按引擎规则聚合 |
-| `tool fx-rates` | 必须 `--base` 与 `--quote`。默认：`pair base quote sid stored inverse_stored items[]{time_ms known_ms rate usable} next`（存储的日汇率，`--start-ms/--end-ms` 半开窗口、`--limit` 1–5000、`--cursor`；币对未存储是空页而非错误，`inverse_stored` 提示反向币对有数据）；`--engine`：`from to base items[]{at_ms ok rate source legs[]{pair inverse stored_rate known_ms rate from to}} next`，时刻取 `--at-ms`（可重复）或 `--start-ms/--end-ms/--step-ms` 网格，`source` 为 `stored`/`fixed`/`identity`/`unavailable`，`rate` 不可用时为 `null`；口径见 `guide/multi_market.md` |
-| `tool capabilities` | 无数据库：`profiles[]`（每个内置规则 profile 的 `name description timezone sessions[] capabilities{adj_factors continuous options fundamentals maturity evidence{e2e rules paper}}`），`backend` 为空串、`coverage` 为 `null`。`maturity` 由证据推出：`verified`（有真库端到端/等价测试）、`rules_verified`（只有规则取值测试）、`declared`；`evidence.paper` 是走纸面账户路径（准入、守卫、费用、账本）的测试，不改变 `maturity`，也不代表真实券商下单。`--coverage` 连接数据库后 `coverage`：`fundamentals[]`（每个报表 `statement table instruments rows first_period_end_ms last_period_end_ms last_published_ms`）、`membership{total items[]{group intervals current min_start_ms max_end_ms through_ms snapshot_ms} next}`、`fx_pairs`；`--statement income\|balance\|cashflow\|valuation` 加 `instruments{table total items[]{sid symbol rows first_ms last_ms last_published_ms} next}`，`--fx-pairs` 加同形的 `pairs`（`--cursor`、`--limit` 翻页）。聚合都在数据库内完成，表不存在按空处理 |
-| `tool venues` | `venues[]`（按名称排序，列表永远是数组）：`name display_name asset_classes default_markets role modes{dry_run testnet prod} credentials host_variants capabilities verification verification_scope`。事实全部来自 banexg 注册表（`bex.Describe`、`bex.Find`）：`role` 为 `tradable`（有 `OrderTrader`）或 `data_only`；`modes.dry_run` 为有 `OHLCVFetcher`，`modes.prod` 为 `tradable`，`modes.testnet` 为 `tradable` 且构造器接受 `env: test`；`credentials` 是账户密钥块的 YAML 键（`a\|b` 表示二选一）；`default_markets` 是适配器默认加载的市场类型，不是支持保证；`host_variants` 是 `site`/`env` 可选的命名主机集；`verification` 取 `testnet_verified`、`partly_verified`、`not_verified`、`not_applicable`，`verification_scope` 说明覆盖范围。`--venue NAME`（可重复）只列指定场所，未注册为 `invalid_arguments`。不读配置、数据库和网络。bandoc「多市场」的场所目录表与它逐行相等 |
 | `tool sid export` | `source`（`instrument`/`registry`）、`backend`、`count`、`items[]`（`scope symbol sid`，按 scope、symbol 排序）；带 `--out` 时只返回 `count` 和 `out` |
-| `tool instrument-names import` | `schema_version backend source dry_run applied records written unchanged`，`problems[]`（`index code scope symbol sid lang`，不含名称）；有问题时退出码 1 且不写入（`--file` 必填，`--dry-run` 只读） |
 | `tool sid verify` | `ok matched checked extra`，`conflicts[]`（`scope symbol expected actual`）、`missing[]`、`taken[]`（`scope symbol sid taken_by_scope taken_by_symbol`）；`ok` 为 false 时仍在 `data` 中输出，退出码为 `1` |
-| `tool expr-catalog` | 离线（不连库）的表达式元数据，`data`：`schema_version`（1）、`functions[]{name aliases family signature doc inputs params[]{name kind} returns}`（`inputs`/`params` 为算子声明的调用形状：序列参数个数与其后的数值参数，`kind` 取 `period`、`non_negative`、`positive`、`unit_interval`、`number`；前端自行下降的形式 `mtf/ref/fin/member/group` 只有 `signature`，`inputs`/`params` 为 `null`；`returns` 恒为 `series`，条件为 1/0）、`bar_families[]{family fields[]{name type aggregation}}`（各表族的 K 线字段，类型 `float`/`int`，重采样聚合 `first/max/min/last/sum`；自定义扩展列不在内）、`fundamentals[]{statement name unit sign description}`（标准基本面字段的单位 `currency/currency_per_share/shares/ratio/multiple` 与符号 `positive/signed/outflow_negative`，与[因子指南](./factor.md#基本面字段)的表相同） |
 
-### `bot tool fin-rows` / `constituents` / `yield-curve`
+## 行情与参考数据读取
 
-参考数据的行级只读读取，连库、不启动运行时，两种数据库（TimescaleDB、QuestDB）结果相同；`data` 带 `schema_version`（1）与 `backend`，列表永远是数组，`next` 为空串表示末页，错误码同上（另有 `not_found`）。
+`bot tool bars`、`fx-rates`、`fin-rows`、`constituents`、`yield-curve` 的 `--json` 输出：行级只读读取，连库、不启动运行时；`data` 带 `schema_version`（1）与 `backend`，列表永远是数组，`next` 为空串表示末页，错误码同[目录与覆盖查询](#目录与覆盖查询)。`fin-rows`、`constituents`、`yield-curve` 在两种数据库（TimescaleDB、QuestDB）上结果相同。
 
 | 命令 | `data` 字段 |
 | --- | --- |
+| `tool bars` | 必须 `--sid`，另需 `--timeframe`（`--factors` 除外）。默认：`sid symbol timeframe adjust anchor_ms columns[] items[]{time_ms end_ms values{}} next`（已收盘 K 线，`--start-ms/--end-ms` 半开窗口、`--limit` 1–5000、`--cursor`、`--order asc\|desc`、`--fields` 列名或 `*`、`--adjust none\|pre\|post`、`--anchor-ms`）；`--unfinished`：`unfinished{bar, stop_ms, expire_ms, fresh}` 或 `null`（只读缓存行，不重新计算）；`--coverage`：`start_ms end_ms covered[] empty[] gaps[]`（窗口，及各为 `{start_ms, stop_ms}` 的已覆盖、已检查为空、从未抓取的区段）；`--factors`：`points[]{start_ms factor share}`。`values` 保留自定义列与 NULL（`null`），不同周期按引擎规则聚合 |
+| `tool fx-rates` | 必须 `--base` 与 `--quote`。默认：`pair base quote sid stored inverse_stored items[]{time_ms known_ms rate usable} next`（存储的日汇率，`--start-ms/--end-ms` 半开窗口、`--limit` 1–5000、`--cursor`；币对未存储是空页而非错误，`inverse_stored` 提示反向币对有数据）；`--engine`：`from to base items[]{at_ms ok rate source legs[]{pair inverse stored_rate known_ms rate from to}} next`，时刻取 `--at-ms`（可重复）或 `--start-ms/--end-ms/--step-ms` 网格，`source` 为 `stored`/`fixed`/`identity`/`unavailable`，`rate` 不可用时为 `null`，币对未存储时经 `--via` 指定的货币换算（缺省为配置的 `base_currency`）；口径见 `guide/multi_market.md` |
 | `tool fin-rows --statement income\|balance\|cashflow\|valuation --sid N` | `statement table sid symbol as_of_ms items[]{period_end_ms period currency published_ms values{}} next`。一行是一个财期的一个发布版本；`published_ms` 是知晓时间：`--as-of-ms T` 只返回 `published_ms <= T` 的行，重述是同一 `period_end_ms` 的更晚一行，回测中读取基本面必须用它防止前视。`--pub-from-ms/--pub-to-ms`（`[from,to)`，不能与 `--as-of-ms` 同用）、`--end-from-ms/--end-to-ms`、`--period annual\|quarter\|ttm\|daily`、`--fields a,b`。`values` 按来源词典的单位与符号，未披露的字段不出现 |
 | `tool constituents --group index:000300.SH` | `group at_ms total items[]{sid symbol start_ms end_ms weight} next`。`--group` 必须是规范组 id（`index:`、`sector:体系:代码`、`flag:`），裸代码为 `invalid_arguments`，库里没有的组为 `not_found`。`--at-ms T` 返回 T 时刻的成员（区间 `[start,end)`：T 时纳入即成员，T 时剔除即非成员），缺省返回全部存储区间；`end_ms` 0 为仍是成员，`weight` 无则 `null`（小数，0.05 = 5%） |
 | `tool yield-curve --sid N` | `sid symbol standard_tenors[] items[]{time_ms available_ms tenors{}} next`。`sid` 是曲线品种（符号 `YC:<源>:<曲线>`，用 `tool symbols --q YC:` 查），`--start-ms/--end-ms` 半开窗口；`tenors` 为期限到收益率（小数），含全部披露的期限；`available_ms` 之前不可使用。非曲线品种为 `invalid_arguments`，品种不存在为 `not_found` |
 
-汇率读取不在此列。
+## 离线目录
+
+`bot tool capabilities`、`venues`、`expr-catalog` 描述编译进二进制的事实：不读配置、不连数据库、不联网（`capabilities --coverage` 除外）。策略项目的稳定 import 集合见 [`tool sdk-imports`](#bot-tool-sdk-imports-json)。`data` 带 `schema_version`（1）。
+
+| 命令 | `data` 字段 |
+| --- | --- |
+| `tool capabilities` | 无数据库：`profiles[]`（每个内置规则 profile 的 `name description timezone sessions[] capabilities{adj_factors continuous options fundamentals maturity evidence{e2e rules paper}}`），`backend` 为空串、`coverage` 为 `null`。`maturity` 由证据推出：`verified`（有真库端到端/等价测试）、`rules_verified`（只有规则取值测试）、`declared`；`evidence.paper` 是走纸面账户路径（准入、守卫、费用、账本）的测试，不改变 `maturity`，也不代表真实券商下单。`--coverage` 连接数据库后 `coverage`：`fundamentals[]`（每个报表 `statement table instruments rows first_period_end_ms last_period_end_ms last_published_ms`）、`membership{total items[]{group intervals current min_start_ms max_end_ms through_ms snapshot_ms} next}`、`fx_pairs`；`--statement income\|balance\|cashflow\|valuation` 加 `instruments{table total items[]{sid symbol rows first_ms last_ms last_published_ms} next}`，`--fx-pairs` 加同形的 `pairs`（`--cursor`、`--limit` 翻页）。聚合都在数据库内完成，表不存在按空处理 |
+| `tool venues` | `venues[]`（按名称排序，列表永远是数组）：`name display_name asset_classes default_markets role modes{dry_run testnet prod} credentials host_variants capabilities verification verification_scope`。事实全部来自 banexg 注册表（`bex.Describe`、`bex.Find`）：`role` 为 `tradable`（有 `OrderTrader`）或 `data_only`；`modes.dry_run` 为有 `OHLCVFetcher`，`modes.prod` 为 `tradable`，`modes.testnet` 为 `tradable` 且构造器接受 `env: test`；`credentials` 是账户密钥块的 YAML 键（`a\|b` 表示二选一）；`default_markets` 是适配器默认加载的市场类型，不是支持保证；`host_variants` 是 `site`/`env` 可选的命名主机集；`verification` 取 `testnet_verified`、`partly_verified`、`not_verified`、`not_applicable`，`verification_scope` 说明覆盖范围。`--venue NAME`（可重复）只列指定场所，未注册为 `invalid_arguments`。不读配置、数据库和网络。bandoc「多市场」的场所目录表与它逐行相等 |
+| `tool expr-catalog` | 离线（不连库）的表达式元数据，`data`：`schema_version`（1）、`functions[]{name aliases family signature doc inputs params[]{name kind} returns}`（`inputs`/`params` 为算子声明的调用形状：序列参数个数与其后的数值参数，`kind` 取 `period`、`non_negative`、`positive`、`unit_interval`、`number`；前端自行下降的形式 `mtf/ref/fin/member/group` 只有 `signature`，`inputs`/`params` 为 `null`；`returns` 恒为 `series`，条件为 1/0）、`bar_families[]{family fields[]{name type aggregation}}`（各表族的 K 线字段，类型 `float`/`int`，重采样聚合 `first/max/min/last/sum`；自定义扩展列不在内）、`fundamentals[]{statement name unit sign description}`（标准基本面字段的单位 `currency/currency_per_share/shares/ratio/multiple` 与符号 `positive/signed/outflow_negative`，与[因子指南](./factor.md#基本面字段)的表相同） |
+
+## 导出与导入工具
+
+这两个命令连库并写入：`market-snapshot` 写快照文件，`instrument-names import` 写品种显示名。`data` 带 `schema_version`（1）与 `backend`，错误码同[目录与覆盖查询](#目录与覆盖查询)。
+
+| 命令 | `data` 字段 |
+| --- | --- |
+| `tool market-snapshot` | `venue market_type path sha256 markets pending[]`：`path` 是 BanDataDir 内的 `@` 相对路径，`sha256` 与 `markets` 描述写出的快照文件，`pending[]`（`sid key missing[]`）是主表缺事实、未写入快照的品种，永不为 `null` |
+| `tool instrument-names import` | `schema_version backend source dry_run applied records written unchanged`，`problems[]`（`index code scope symbol sid lang`，不含名称）；有问题时退出码 1 且不写入（`--file` 必填，`--dry-run` 只读） |
 
 ## 进度行
 

@@ -188,7 +188,7 @@ SDK 拆分过程中搬走或消失的包级标识符。`tool migrate-strategy` �
 | `core.ExgName` / `core.Market` / `core.IsContract` / `core.ContractType` | manual: 用 `s.Ins`（`Asset`、`Kind`）与 `s.Facts().Rules()` |
 | `biz.GetWallets(account)` | manual: 用 `s.Wallet()`（`Equity`、`Available`、`Drawdown`、`MarginMode`） |
 | `orm.GetExSymbol` / `orm.GetExSymbolCur` / `orm.GetSymbolByID` / `orm.ExSymbol` | manual: 引用其他品种用 `s.Feeds().Ref(symbol, tf, warmup)`；否则从运行时品种目录查（`Catalog.Lookup`、`Catalog.BySID`）；品种类型为 `*orm.Instrument` |
-| `strat.DataSub{ExSymbol: x}`（也包括 `[]*strat.DataSub{{ExSymbol: x}}` 的元素） | `strat.DataSub{Ins: x}`（`x` 为 `*orm.Instrument`） |
+| `strat.DataSub{ExSymbol: x}`（也包括 <code v-pre>[]*strat.DataSub{{ExSymbol: x}}</code> 的元素） | `strat.DataSub{Ins: x}`（`x` 为 `*orm.Instrument`） |
 | `config.GetStakeAmount` / `config.GetAccLeverage` | manual: 用 `strat.Cost` / `strat.Notional` / `strat.Risk` 确定下单量，用 `strat.Leverage` 传杠杆 |
 | `s.GetStakeAmount()` / `s.Strat.GetStakeAmount(s)` | manual: 用 `strat.Cost` / `strat.Notional` / `strat.Risk` 确定下单量 |
 | `strat.GetJobs` / `strat.GetInfoJobs` / `strat.GetEnv` | manual: Job 注册表归运行时所有（`strat/engine.State`）；取其他品种的 K 线用 `s.Feeds().Env(symbol, tf)` |

@@ -60,6 +60,7 @@ These keys sit directly under a `run_policy[]` entry, next to `name`, `engine`, 
 | `research` | `labels`, `label_wait_ms`, `panel` |
 | `manifest.costs` | `fee_rate`, `slippage_rate`, `funding_policy`, `funding_apr` |
 | `funding_source`, `initial_nav`, `max_records`, `archive` | Funding stream, initial NAV, record cap, immutable archive input |
+| `option_expiry_source`, `terminal_settlement_source` | Events replay only: source names that drive option expiry and terminal settlement; live rejects them |
 | `pit_min_universe_ratio`, `pit_delist_penalty_bps` | Point-in-time removal threshold and delisting penalty; see below |
 
 Unknown keys are rejected at startup. `funding_policy` (under `execution` or `manifest.costs`) is `explicit-zero`, `required-stream` or `storage`; storage replay requires an explicit choice. `storage` reads the built-in `funding_rate` source by default and settles contract legs only.
@@ -97,12 +98,13 @@ universe:
 
 | Key | Description |
 | --- | --- |
-| `mode` | `rolling_liquid_top` (alias `liquid_top`) or `static` (off) |
+| `mode` | `rolling_liquid_top` (alias `liquid_top`), `members` (alias `index_members`: membership only, no ranking) or `static` (off) |
 | `top_n` | Names selected each time, 1-10000 |
 | `lookback_days` / `lookback_bars` | Turnover lookback, choose one; default 30 days, using `quote` and falling back to `close * volume` |
 | `min_listing_days` / `min_age_bars` | Minimum visible listing span, choose one; default 14 days, `-1` disables |
 | `reconstitute_days` / `reconstitute_bars` / `schedule` | Reselection interval, choose one; default 30 days; `schedule` is `daily`, `weekly` or `monthly` (UTC calendar boundaries) |
 | `always_include` | Permanent members; full symbols |
+| `group` / `exclude_groups` | Membership group id (such as `index:000300.SH`) and groups to exclude (such as `flag:risk_warning`), read point-in-time at every decision grid; `members` mode needs at least one of them and takes no liquidity parameters; `static` mode takes neither |
 
 At each boundary only bars visible at that instant are used; ranking is by turnover descending, ties by symbol. Listed candidates that are not selected keep warming up indicators in the background but stay out of the cross-sectional reference pool. A held name that leaves the universe and still has quotes is closed at the next executable step. `universe` and `rolling_universe` cannot both be set; either may also sit under `portfolio`.
 
@@ -315,8 +317,8 @@ Factor expressions and strategy derived series (`Feeds().Derive`) share one pars
 | Regression and groups | `group.residual`, `group.ols`, `group.wls`, `group.demean`, `group.zscore` |
 | Crypto sectors | `cs.sector_demean`, `cs.sector_zscore` (aliases `group.sector_*`), using 8 built-in sectors (`L1`, `L2`, `DeFi`, `AI_DePin`, `Meme`, `Gaming`, `Infra`, `Other`) derived from the symbol with no external table; `sector_code()` outputs a 0-7 code |
 | Quantile buckets | `group.quantile_demean/zscore/rank/pct_rank(x, metric, n)`: each period the reference pool is split into `n` (2-1000) equal-count buckets by a continuous `metric` (e.g. `ts.sma(kline.quote,30)`), and `x` is processed within each bucket |
-| Cross-timeframe and benchmark | `mtf.asof("1d", expr[, max_stale_ms])` (alias `asof_tf`); `ref.field("BTC/USDT:USDT", "close")` (an optional third argument names the source) |
-| Technical indicators | `ts.sma/rma/wma/dema/tema/hma/kama/alma/trima/er/kalman1d/hurst`, `ts.rsi/roc/mom/cci/macd*/bbands_*/stoch/willr`, `ts.tr/atr/natr/adx/dmi_*/chop/aroon_*/vortex_*/donchian_*/keltner_*/supertrend*/sar/stc/ichimoku_*`, `ts.highest/lowest/vwma/obv/mfi/cmf/adl/adosc`, order flow `ts.volume_delta/cvd/rolling_cvd/taker_buy_ratio`, volatility `ts.parkinson_vol/garman_klass_vol/yang_zhang_vol` |
+| Cross-timeframe and benchmark | `mtf.asof("1d", expr[, max_stale_ms])` (alias `asof_tf`); `ref.field("BTC/USDT:USDT", "close")` (a kline field of the benchmark symbol); the three-argument form `ref.field("BTC/USDT:USDT", "source or binding alias", "field")` reads another source; `field("alias", "name")` reads any raw field of a binding |
+| Technical indicators | `ts.sma/rma/wma/dema/tema/hma/kama/alma/trima/er/kalman1d/hurst`, `ts.rsi/roc/mom/cci/macd*/bbands_*/stoch/willr`, `ts.tr/atr/natr/adx/dmi_*/chop/aroon_*/vortex_*/donchian_*/keltner_*/supertrend*/sar/stc/ichimoku_*`, `ts.highest/lowest/vwma/obv/mfi/cmf/adl/adosc`, order flow `ts.volume_delta/cvd/rolling_cvd/taker_buy_ratio`, volatility `ts.parkinson_vol/garman_klass_vol/yang_zhang_vol`; aliases `ts.plus_di`/`ts.minus_di` (= `dmi_plus`/`dmi_minus`), `ts.chaikin_osc` (= `adosc`), `ts.donchian_middle`, `ts.keltner_middle` |
 
 With a `kline` binding you can write `open`, `high`, `low`, `close`, `volume` and `buy_volume` directly, and OHLC indicators may omit field arguments, as in `ts.adx(14)` or `ts.volume_delta()`. Binding aliases cannot be `factor`, `param`, `label`, `ts`, `cs`, `group`, `mtf` or `ref`. Windows must be integer constants or `param.name`, in the range 1-10000.
 
@@ -334,7 +336,7 @@ Fundamentals and group membership are not declared in `bindings`; reference them
 | `fin.prev(x)`, `fin.yoy(x)`, `fin.growth(x)`, `fin.yoy_growth(x)` | Previous period, same period a year ago, period-over-period growth, year-over-year growth |
 | `fin.asof(x, "120d")` | Staleness limit, invalid beyond it; every `fin.*` function accepts this optional last argument (`ms`/`s`/`m`/`h`/`d`/`w`) |
 | `fin.field("fin_income.ttm", "any key")` | For field names that are not identifiers |
-| `member("index:000300.SH")`, `in_index("000300.SH")`, `has_flag("risk_warning")` | 1 or 0: whether the instrument belongs to the group at that time. The canonical group id is `<kind>:<id>` (`index:`, `sector:scheme:code`, `flag:`), as in the membership tables and the universe `group`: `member` takes only the canonical id; `in_index` and `has_flag` take the bare code or the canonical id of their own kind (`in_index("index:000300.SH")` equals `in_index("000300.SH")`); any other prefix or an empty code is a compile error. When a run starts, a group (or sector scheme) the plan reads that the membership store does not hold is an error instead of being silently invalid for every instrument |
+| `member("index:000300.SH")`, `in_index("000300.SH")`, `has_flag("risk_warning")` | 1 or 0: whether the instrument belongs to the group at that time. The canonical group id is `<kind>:<id>` (`index:`, `sector:scheme:code`, `flag:`), as in the membership tables and the universe `group`: `member` takes only the canonical id; `in_index` and `has_flag` take the bare code or the canonical id of their own kind (`in_index("index:000300.SH")` equals `in_index("000300.SH")`); any other prefix or an empty code is a compile error (for example `member: group "000300.SH" is not a canonical group id such as "index:000300.SH" (in_index and has_flag take the bare code)`). The argument must be a non-empty string literal and cannot appear inside `mtf.asof` (membership is sampled on the decision grid only). When a run starts, a group (or sector scheme) the plan reads that the membership store does not hold is an error instead of being silently invalid for every instrument |
 | `group.demean/zscore/rank/pct_rank(x, sector("SW2021"))` | Within-group processing by the instrument's sector in that classification scheme at that time |
 | `stale(alias)`, `fresh(x, alias)` | `stale` is 1 when the asof binding has no new bar inside the current decision interval; `fresh` invalidates such carried values |
 
@@ -493,7 +495,7 @@ For archive input set archive and match Universe, SIDMap, schemas, source versio
 
 Input is fstore.VersionRecord JSON lines. Use --schema fields.yml when concrete integer widths matter. Raw revisions remain available; round snapshots apply event-time, available/publication and local-reception gates. Archive DecisionDelayMS advances visibility cutoff while retaining decision cadence. Live uses actual receipt time.
 
-The default executable-return label spans one decision interval. research.labels accepts multiple horizons in milliseconds, with independent execution-price capture, maturity and unresolved counts, sharing a frozen Frame and bounded queue. For example, add this to the strategy:
+The default executable-return label spans one decision interval. research.labels accepts multiple horizons, with independent execution-price capture, maturity and unresolved counts, sharing a frozen Frame and bounded queue. Each entry takes `name`, `kind` (`executable-return` or `close-to-close`), `horizon` (milliseconds) and `periods_per_year`, all required and positive, plus the optional `overlapping`. For example, add this to the strategy:
 
 ```yaml
 research:
@@ -542,11 +544,24 @@ Required live funding records contain exact decimal strings `mark`, `rate`, `acc
 
 ## Results and troubleshooting
 
-Factor-engine runs stream panels, decisions, matured diagnostics and final scalar summaries as JSON lines. Ordinary backtests also write resolved.json with defaults/origins, account-&lt;account&gt;/manifest.json and versioned event/posting Gob chunks. Completion follows output sync/close and resource cleanup; primary and cleanup errors remain visible.
+The factor engine writes JSON lines to stdout and to `events.jsonl` in the run directory: panel rows (no `Kind`; one per symbol and column; absent with `research.panel: none`), `decision`, `allocation-decision`, `target-accepted`, `allocation-accepted`, `nav`, one `evaluation` per matured label horizon, and a final `run-completed` (carrying the `Result`).
+
+The run directory of an ordinary backtest is chosen with `--out` (default `<datadir>/backtest/factor`; an existing one gets a `_1`, `_2` suffix) and holds:
+
+| File | Content |
+| --- | --- |
+| `config.yml` | Effective configuration |
+| `resolved.json` | Final defaults and their origins |
+| `events.jsonl` | The event stream above |
+| `strategy-N.json` | Run artifact `{version, status, errors, result}` of the N-th factor strategy |
+| `run.json` | Summary `{Version, Status, Errors, Results[]}`, plus `skipped_pairs` and `all_pairs_unavailable` (present only when they occur); `Status` is `incomplete` while any label is `Unresolved` |
+| `account-<account>/` | Events mode only: `manifest.json` and versioned event/posting Gob chunks (`chunk-NNNNNN.gob`) |
+
+Completion follows output sync/close and resource cleanup; primary and cleanup errors remain visible.
 
 ### Single-factor analysis
 
-`bot tool factor-analysis RUN_DIR --json` reads the `evaluation` events in the run directory's `events.jsonl` and prints IC, rank IC, quantile returns, the long-short series and top-quantile turnover per factor column and label horizon, plus the portfolio-level gross/net return and one-way turnover and the factor correlation matrix. With several label horizons each matures independently: a decision whose horizon has not matured is excluded for that horizon only and counted, and the horizons in order form the IC decay curve. It does not connect to a database or recompute factors. Fields are in the [CLI JSON contract](./cli_json.md#bot-tool-factor-analysis-json).
+`bot tool factor-analysis RUN_DIR --json` reads the `evaluation` events in the run directory's `events.jsonl` and prints IC, rank IC, quantile returns, the long-short series and top-quantile turnover per factor column and label horizon, plus the portfolio-level gross/net return and one-way turnover and the factor correlation matrix. With several label horizons each matures independently: the `labels[]` of a factor column are ordered by `horizon_ms`, so the `mean_ic` values in turn are the IC decay curve; a decision whose horizon has not matured is excluded for that horizon only and counted in `unmatured_sections`; `portfolio[]` gives the gross/net return of the target weights per horizon and `correlations` the pairwise factor correlation. It does not connect to a database or recompute factors. Fields are in the [CLI JSON contract](./cli_json.md#bot-tool-factor-analysis-json).
 
 ### Long/short attribution and large-pool output
 
@@ -565,7 +580,9 @@ See [Configuration](./configuration.md), [Backtesting](./backtest.md), [Live Tra
 ## Complete storage replay configuration
 
 Save this structurally complete weights example as factors.yml. Replace the local database URL, market and symbols; execution needs actual readable storage, imported data and matching metadata. Resource-free preflight proves configuration/static assembly, not data availability or provider capabilities.
-In a weights replay the explicit `pairs` are the instrument set as written: `bt_strict` and `bt_no_kline_download` are not needed, and no turnover ranking or minimum order cost applies; a symbol without stored bars inside the window is skipped and listed in `skipped_pairs` of `run.json`. Configured `pairlists` filters or `pairmgr.force_filters` still apply to explicit pairs.
+The instrument set of a storage replay is decided by priority: root `pairs`; else `markets.<label>.universe`; else the root `pairlists`; if none exists the run fails with `market X has no pairs or universe: ...` (see [Universe](./universe.md#where-instruments-come-from)). The factor strategy's own `run_policy[].pairs` (resolved inside that strategy's `markets`; the names must already be in the instrument catalog, so also list them in root `pairs`) replaces that set as the strategy's Universe.
+
+In a pure weights replay (no time-series strategy), explicit `pairs` are used as written when no `pairlists` is configured and `pairmgr.force_filters` is off: `bt_strict` and `bt_no_kline_download` are not needed, there is no turnover ranking and no minimum-order-cost check; a symbol without stored bars inside the window is skipped and listed in `skipped_pairs` of `run.json`, and the rest run normally. With `pairlists` configured the minimum-order-cost check still applies, and `pairmgr.force_filters` also applies the `pairlists` filters to explicit pairs.
 
 ```yaml
 time_start: '20240101'

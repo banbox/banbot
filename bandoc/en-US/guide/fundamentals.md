@@ -92,6 +92,14 @@ bot series fin-down --pairs 600519.SH,000001.SZ --statements income,valuation --
 
 `series sync-fin` is an alias. At the end the command prints the number of synced instruments and of instruments without a fundamentals source, then per statement `requests`, `fetched`, `written`, `unchanged`, `restated`, `invalid`, `skipped`, `unsupported`, `failed`. With `--net-off` the command fails with `fundamentals download: the network is disabled`; when no instrument's data venue serves fundamentals it fails with `no data venue of the N symbols serves fundamentals`.
 
+### Inspecting the stored rows
+
+```shell
+bot tool fin-rows --sid 123 --statement income --as-of-ms 1704067200000 --json
+```
+
+Read-only: it connects to the database but starts no runtime. A row is one published version of one fiscal period and `published_ms` is its publication time; `--as-of-ms T` returns only rows with `published_ms <= T`, i.e. what was known then, which is how to confirm that a backtest cannot look ahead. A restatement is a later row of the same `period_end_ms`. `--pub-from-ms/--pub-to-ms` bound the publication time as `[from, to)` and cannot be combined with `--as-of-ms` (error `as_of cannot be combined with a publication window`). The other flags and the fields are in the [CLI JSON contract](./cli_json.md#market-and-reference-data-reads).
+
 ## Reading in a Strategy
 
 Declare a view with `strat.FinSub` in `OnDataSubs` and read it with `s.Feeds().Fin(sub)` in the callbacks. Before each bar (or any other data event) is handled, the view is moved to the end time of that event. It needs no registered data source, takes no warm-up, and does not query the database per bar.
@@ -149,7 +157,7 @@ func GrowthValue(pol *config.RunPolicyConfig) *strat.TradeStrat {
 | `NowMS()` | The time the view is positioned at: the end time of the event being handled |
 | `AgeMS(nowMS)` | How long ago the report was published, -1 when none |
 | `Fresh(maxAgeMS)` | A report is public and was published at most this long before the current event |
-| `Fields()` / `Data()` / `Instrument()` | The view's field list, its `DataFields`, the instrument it reads |
+| `Fields()` / `Data()` / `Instrument()` / `Timeline()` | The view's field list, its `DataFields`, the instrument it reads, the fundamentals timeline it reads (nil when none is loaded) |
 
 `Lag` with k above 1 walks the published rows and is not meant for per-bar use on long histories.
 

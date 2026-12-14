@@ -42,9 +42,10 @@
 
 ## 8. 实盘
 
-1. 启动 Hub（公共行情和账户执行），再启动 `bot trade`；配置 `api_server` 后即有实盘 Dashboard，可查看看板、订单、绩效、风控、执行状态、审计与巡检。
-2. 通过 `rpc_channels` 配置企业微信、Telegram 或邮件通知，见[消息通知](./notifications.md)。
-3. AI 的写操作进入审批页等待你确认；真实账户默认关闭 AI 操作，需按[实时交易](./live_trading.md)中的步骤显式开启，并有紧急熔断。
+1. 启动前先做两项检查：`bot tool validate-config --for live`（静态预检）和 `bot tool check-account`（联网、只读的账户体检），见[实时交易](./live_trading.md)。
+2. 启动 Hub（公共行情和账户执行），再启动 `bot trade`；配置 `api_server` 后即有实盘 Dashboard，可查看看板、订单、绩效、风控、执行状态、审计与巡检。
+3. 通过 `rpc_channels` 配置企业微信、Telegram 或邮件通知，见[消息通知](./notifications.md)。
+4. AI 的写操作进入审批页等待你确认；真实账户默认关闭 AI 操作，需按[实时交易](./live_trading.md)中的步骤显式开启，并有紧急熔断。
 
 先完整验证模拟盘，再考虑小金额实盘。
 
@@ -56,4 +57,4 @@
 
 ## 10. 从旧版本升级
 
-从 v0.9.x 升级先读[从 v0.9.x 升级](./upgrade_0_4.md)（配置、数据库迁移与回退、接口载荷、检查清单），策略代码改写见[策略 API 迁移](./strat_api_migration.md)。
+从 v0.9.x 升级先读[从 v0.9.x 升级](./upgrade_0_4.md)（配置、数据库迁移与回退、接口载荷、检查清单）。配置和策略源码各有一条升级命令（`bot tool config-upgrade`、`bot tool migrate-strategy`），用法见[升级指南](./upgrade_guide.md)；策略代码的逐行改写表见[策略 API 迁移](./strat_api_migration.md)。

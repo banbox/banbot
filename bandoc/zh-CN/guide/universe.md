@@ -160,6 +160,10 @@ markets:
 
 内置的 `option_chain` 产出某个标的在刷新时刻的期权链，见[期权与债券](./options_bonds.md)。
 
+::: tip 不在稳定 import 集合内
+注册产出器要导入引擎包 `goods`，它不在[稳定的 import 集合](./strat_custom.md#sdk_imports)内：没有兼容承诺，按白名单检查导入的宿主会拒绝它。
+:::
+
 自定义产出器实现 `goods.Producer` 接口并在程序启动时注册：
 
 ```go
@@ -259,4 +263,4 @@ pairlists:
 
 ## 与因子引擎的关系
 
-因子引擎（`engine: factor`）策略的 `universe` 是它自己的滚动品种池配置，字段与本页不同，见[多因子与截面策略](./factor.md)。
+因子引擎（`engine: factor`）策略的 `universe` 是它自己的滚动品种池配置，字段与本页不同，见[多因子与截面策略](./factor.md#时点滚动流动性宇宙)。因子策略的存储回放同样按本页的优先级确定根品种集合（根 `pairs`、市场 `universe`、`pairlists`），策略自己的 `pairs` 取代它，详见[完整的普通存储回测配置](./factor.md#完整的普通存储回测配置)。

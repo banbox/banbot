@@ -105,6 +105,10 @@ bot series down --tables funding_rate,open_interest --pairs BTC --timerange 2024
 
 ## 注册数据源
 
+::: tip 不在稳定 import 集合内
+本页注册数据源、写入序列和 K 线扩展列的示例导入引擎包 `data/source`、`orm/series`、`orm/storage`、`orm/catalog`（`Catalog` 部分），它们不在[稳定的 import 集合](./strat_custom.md#sdk_imports)内：没有兼容承诺，按白名单检查导入的宿主会拒绝它们。
+:::
+
 最简单的方式是使用函数式数据源。历史抓取函数负责返回指定时间范围的数据；实时订阅函数可选，未提供时该数据源仍可用于回测和启动时回填。
 
 下面假定您已实现供应商适配器 `fetchMetricRecords(ctx, sub, startMS, endMS)`，返回 `([]*orm.DataRecord, error)`。示例只注册历史读取，不会生成实时数据：

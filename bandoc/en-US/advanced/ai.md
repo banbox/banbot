@@ -16,6 +16,6 @@ Keep field definitions, warmup, missing values and data availability rules consi
 
 ## LLM model configuration
 
-Model settings live under `llm_models` and support inheritance, environment substitution, timeouts and concurrency limits; see [Configuration](../guide/configuration.md). The browser assistant (`web/agent`) and `tool inspect` use them, taking the first valid entry in key order.
+Model settings live under `llm_models` and support inheritance, environment substitution, timeouts and concurrency limits; see [Configuration](../guide/configuration.md). The browser assistant (`web/agent`) and the `inspect` command use them, taking the first valid entry in key order.
 
 Ordinary backtest and live entry points do not automatically call LLMs. Adding configuration alone does not create predictions or trading signals. External requests have latency and may fail; the caller controls timeouts, retries and delivery of results to strategies. Do not assume external model responses repeat identically in a backtest rerun.

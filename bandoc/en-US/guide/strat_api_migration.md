@@ -2,7 +2,7 @@
 
 Configuration, database and payload upgrade steps are in [Upgrading from v0.9.x](./upgrade_0_4.md); this page covers only strategy code.
 
-The strategy SDK is separated from the engine: strategy authors face `TradeStrat` (`Spec` + `Handlers`), the single data entry `OnData`, option-style `Enter/Exit` and the `strat/kit` session functions; engine internals plus `State`, the registries and the batch pool moved to `strat/engine` (`engine.Of(job)`, `engine.State`); a few per-bar entry points stay on `job.Eng()`. Old strategies need the changes below; behavior is unchanged except where a row says otherwise.
+The strategy SDK is separated from the engine: strategy authors face `TradeStrat` (`Spec` + `Handlers`), the single data entry `OnData`, option-style `Enter/Exit` and the `strat/kit` session functions; engine internals plus `State`, the registries and the batch pool moved to `strat/engine` (`engine.Of(job)`, `engine.State`); a few per-bar entry points are on `engine.Of(job).Eng()`. Old strategies need the changes below; behavior is unchanged except where a row says otherwise.
 
 **Order of application.** The tables are chained: a strategy written for v0.9.6 applies Step 1, then Step 2, then Step 3, and ends on the API of the last table (Step 4 is independent of the order). Each row is a mechanical rewrite unless its New column starts with `manual:` (a human decision is needed; the reason follows) or `info:` (a behavior note, nothing to rewrite). `banbot tool migrate-strategy <dir>` applies every mechanical row and lists each `manual:` site it can detect, with `file:line` (see [Upgrade guide](./upgrade_guide.md)). A row quotes the call or field form before and after; `…` stands for unchanged arguments. The last section lists the common v0.9.6 forms end to end.
 
@@ -188,7 +188,7 @@ Package-level identifiers that moved or disappeared while the SDK was split. `to
 | `core.ExgName` / `core.Market` / `core.IsContract` / `core.ContractType` | manual: `s.Ins` (`Asset`, `Kind`) and `s.Facts().Rules()` |
 | `biz.GetWallets(account)` | manual: `s.Wallet()` (`Equity`, `Available`, `Drawdown`, `MarginMode`) |
 | `orm.GetExSymbol` / `orm.GetExSymbolCur` / `orm.GetSymbolByID` / `orm.ExSymbol` | manual: reference another symbol with `s.Feeds().Ref(symbol, tf, warmup)`; otherwise look it up in the runtime catalog (`Catalog.Lookup`, `Catalog.BySID`); the instrument type is `*orm.Instrument` |
-| `strat.DataSub{ExSymbol: x}` (also as an element of `[]*strat.DataSub{{ExSymbol: x}}`) | `strat.DataSub{Ins: x}` (`x` is a `*orm.Instrument`) |
+| `strat.DataSub{ExSymbol: x}` (also as an element of <code v-pre>[]*strat.DataSub{{ExSymbol: x}}</code>) | `strat.DataSub{Ins: x}` (`x` is a `*orm.Instrument`) |
 | `config.GetStakeAmount` / `config.GetAccLeverage` | manual: size orders with `strat.Cost` / `strat.Notional` / `strat.Risk` and pass `strat.Leverage` to `Enter` |
 | `s.GetStakeAmount()` / `s.Strat.GetStakeAmount(s)` | manual: size orders with `strat.Cost` / `strat.Notional` / `strat.Risk` |
 | `strat.GetJobs` / `strat.GetInfoJobs` / `strat.GetEnv` | manual: the job registry belongs to the runtime (`strat/engine.State`); use `s.Feeds().Env(symbol, tf)` for another symbol's bars |

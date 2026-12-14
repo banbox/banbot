@@ -98,7 +98,9 @@ yaml的品种过滤器列表的第一个必须是能产出品种的过滤器，�
 按给定偏移，取指定数量的品种。一般用在最后
 ```yaml
   - name: OffsetFilter  # 偏移限定数量选择。一般用在最后
+    reverse: false  # true 时先把列表倒序，再取偏移
     offset: 10  # 跳过前 10 个取
+    rate: 0  # 0 < rate < 1 时按比例保留（四舍五入），再受 limit 限制
     limit: 30  # 最多取30个
 ```
 ## ShuffleFilter
@@ -194,4 +196,4 @@ PriceFilter 使用最近 1h bar 收盘价；`max_unit_value` 检查最小买入�
 
 CorrelationFilter 要求 back_num≥10；少于四个可用序列时返回原列表。未设置 sort: asc/desc 时保留原始顺序，top_n 不会自动选择最低相关性。sort 使用贪心相关性排序，不是聚类优化。仅设 min 不能启用过滤，还须设置 max、top_n 或 top_rate。
 
-ShuffleFilter 使用 seed；固定 seed 可复现。OffsetFilter 先 reverse，再 offset，再 rate/limit；offset 从 0 起，超出列表返回空。自定义过滤器注册方式见 [goods API](../api/goods.md)。
+ShuffleFilter 使用 seed；固定 seed 可复现。OffsetFilter 在 `reverse: true` 时先倒序，再 offset，再 rate/limit；offset 从 0 起，超出列表返回空。自定义过滤器注册方式见 [goods API](../api/goods.md)。

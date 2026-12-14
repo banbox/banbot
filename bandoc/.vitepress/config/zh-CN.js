@@ -51,10 +51,7 @@ export default defineConfig({
                         { text: '品种池', link: '/zh-CN/guide/universe' },
                         { text: '连续合约与换月', link: '/zh-CN/guide/continuous_futures' },
                         { text: '期权与债券', link: '/zh-CN/guide/options_bonds' },
-                        { text: '报告口径', link: '/zh-CN/guide/reports' },
-                        { text: '从 v0.9.x 升级到 v1.0', link: '/zh-CN/guide/upgrade_0_4' },
-                        { text: '升级指南：配置与策略', link: '/zh-CN/guide/upgrade_guide' },
-                        { text: '策略 API 迁移（SDK 与引擎拆分）', link: '/zh-CN/guide/strat_api_migration' }
+                        { text: '报告口径', link: '/zh-CN/guide/reports' }
                     ]
                 },{
                     text: '进阶',
@@ -67,6 +64,13 @@ export default defineConfig({
                         {text: 'AI', link: '/zh-CN/advanced/ai'},
                         { text: '用 AI 操作 Banbot', link: '/zh-CN/advanced/ai_operate' },
                         { text: 'MCP 研究工具', link: '/zh-CN/advanced/mcp' }
+                    ]
+                },{
+                    text: '升级',
+                    items: [
+                        { text: '从 v0.9.x 升级到 v1.0', link: '/zh-CN/guide/upgrade_0_4' },
+                        { text: '升级指南：配置与策略', link: '/zh-CN/guide/upgrade_guide' },
+                        { text: '策略 API 迁移（SDK 与引擎拆分）', link: '/zh-CN/guide/strat_api_migration' }
                     ]
                 }
             ],
