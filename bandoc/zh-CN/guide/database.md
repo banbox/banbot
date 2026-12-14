@@ -119,6 +119,16 @@ JSON 结果含 `schema_version`（1）、`mode`、`applied`、`resulting_version
 
 `bot tool markets --tables --json` 返回稳定的表与列清单（逻辑名、TimescaleDB 与 QuestDB 的物理表名、列、类型、主键列和读取说明），覆盖：`instrument`、`symbol_alias`、`instrument_name`、`sranges`、`calendar_day`、`calendar_coverage`、`membership`、`membership_sync`、`fx_rate`、`fin_income`、`fin_balance`、`fin_cashflow`、`fin_valuation`。清单是列的最低保证：物理表可以有更多列，已列出的列在同一 `schema_version` 内不改名、不改类型。QuestDB 的版本化表保留每个键的全部版本，读取时取每个键的最新版本并跳过 `is_deleted = true` 的行；TimescaleDB 每个键一行。直接写 SQL 的工具应按清单读取，或优先使用上述命令。
 
+### K 线读取与表结构
+
+`bot tool bars --sid N --timeframe 1h --json` 读已收盘 K 线（分页、升降序、`--adjust none|pre|post`），`--unfinished` 读缓存中的未完成 K 线，`--coverage` 读窗口内已覆盖、已检查为空和从未取得的区间，`--factors` 读复权因子点；Go 程序用 `readmodel.Reader` 的 `ReadBars`、`UnfinishedBar`、`BarCoverage`、`AdjustFactors`。每一行的 `values` 是按列名的映射，自定义列保持原类型，NULL 为 `null`；复权（股票等有因子的品种）与引擎使用同一段代码，默认 `none` 返回存储的原始价，连续合约序列不支持复权。读到的缺口只是信息：回填是写操作，请用 `bot kline down`（补下载）和 `bot kline repair-ranges`（重建覆盖元数据），读取接口不写库。
+
+`bar_<族>_<周期>`、`kline_un`/`kline_un_q`、`adj_factors` 等行情表的物理结构属于内部实现，可能变化，不在兼容承诺内；读取请使用 `tool bars` 与 `readmodel`，只有 `tool markets --tables` 清单中的表是稳定的。库内迁移版本与本构建期望的版本见 `bot tool db-migrate --plan --json` 的 `plan.current_version`/`target_version`/`pending_versions`，`bot version --json` 的 `migrations.*.latest` 给出本构建内嵌的最新版本，Go 读取方用 `Reader.SchemaStatus`。
+
+### 品种的 scope 与场所原名
+
+品种的 `scope` 是上市范围：上市品种取上市交易所的 MIC（旧库的 `exg_real`），其余取场所 ID；从 0.3.x 迁移时，`exg_real` 非空则 `scope = exg_real`，否则取旧 `exchange`。这是有意的：同一品种不论经哪个场所接入都是同一个身份。旧的 `exchange`（场所原名）保留为别名行（`symbol_alias`，`source` 为该场所 ID，`raw_id` 为原符号），所以仍可经场所别名找到该品种。读取时 `tool symbols` 的 `venues[]`（`readmodel.Instrument.Venues`）按字母序给出该品种的别名来源，需要原交易所名称的读取方用它，不必读 `symbol_alias`。
+
 ### 品种显示名
 
 `instrument_name` 表保存品种的显示名，键为 `(sid, lang, source)`：`lang` 是语言标签（`zh`、`en`、`zh-HK`、`ko`），`source` 是报告该名称的场所 ID，或 `user`（用户自定义名称）。名称来自各场所自己的接口（例如 tushare 的中文简称与英文名、长桥的中/英/繁体名称、Saxo、Alpaca 等券商的英文名称），没有的语言就没有：不会翻译，也不会从一种语言回退到另一种；加密货币通常没有显示名（用 `base`）。启动时的品种同步把变化的名称写入该表，重复同步不会重复写入；表在 `auto_create` 下由初始化步骤创建，旧库没有该表时读取方按“没有名称”处理。

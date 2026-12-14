@@ -8,7 +8,8 @@
       "from_day": 20200101,
       "to_day": 20261231,
       "source": "provider",
-      "updated_ms": 1700000000000
+      "updated_ms": 1700000000000,
+      "schedule": null
     },
     "days": [
       {
@@ -19,6 +20,18 @@
             "kind": "regular",
             "start_ms": 1767576600000,
             "end_ms": 1767583800000
+          },
+          {
+            "kind": "regular",
+            "start_ms": 1767589200000,
+            "end_ms": 1767596400000
+          }
+        ],
+        "breaks": [
+          {
+            "kind": "break",
+            "start_ms": 1767583800000,
+            "end_ms": 1767589200000
           }
         ]
       }
@@ -35,7 +48,68 @@
         "from_day": 20200101,
         "to_day": 20261231,
         "source": "provider",
-        "updated_ms": 1700000000000
+        "updated_ms": 1700000000000,
+        "schedule": null
+      },
+      {
+        "id": "tpl",
+        "tz": "Asia/Shanghai",
+        "from_day": 20260105,
+        "to_day": 20260109,
+        "source": "template",
+        "updated_ms": 1700000000000,
+        "schedule": {
+          "tz": "Asia/Shanghai",
+          "sessions": [
+            {
+              "kind": "regular",
+              "weekdays": [
+                1,
+                2,
+                3,
+                4,
+                5
+              ],
+              "start": "09:30",
+              "end": "11:30",
+              "start_min": 570,
+              "end_min": 690,
+              "next_day": false
+            },
+            {
+              "kind": "regular",
+              "weekdays": [
+                1,
+                2,
+                3,
+                4,
+                5
+              ],
+              "start": "13:00",
+              "end": "15:00",
+              "start_min": 780,
+              "end_min": 900,
+              "next_day": false
+            }
+          ],
+          "breaks": [
+            {
+              "kind": "break",
+              "weekdays": [
+                1,
+                2,
+                3,
+                4,
+                5
+              ],
+              "start": "11:30",
+              "end": "13:00",
+              "start_min": 690,
+              "end_min": 780,
+              "next_day": false
+            }
+          ]
+        }
       }
     ]
   },
@@ -60,7 +134,22 @@
         "kinds": [],
         "quotes": [],
         "settles": [],
-        "instruments": 5300
+        "instruments": 5300,
+        "rules": {
+          "name": "cn_stock",
+          "description": "China A-shares",
+          "timezone": "Asia/Shanghai",
+          "sessions": [
+            {
+              "kind": "default",
+              "mode": "continuous"
+            },
+            {
+              "kind": "open_auc",
+              "mode": "auction"
+            }
+          ]
+        }
       }
     ],
     "scopes": [
@@ -199,6 +288,7 @@
           "source": "tushare"
         }
       ],
+      "venues": null,
       "margin_rate": 0,
       "max_leverage": 0,
       "maker": 0.0003,
@@ -256,7 +346,8 @@
             "name": "贵州茅台",
             "source": "tushare"
           }
-        ]
+        ],
+        "venues": null
       }
     ],
     "total": 2,
