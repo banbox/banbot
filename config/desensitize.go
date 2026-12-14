@@ -63,17 +63,21 @@ func (c *Config) Desensitize() *Config {
 	return res
 }
 
-// redactChannel drops the credential and recipient keys of one notification channel: every key that names a
-// secret, token, password or key, a URL or proxy (which may embed one), and the recipient ids.
+// channelSecretKey reports whether a notification channel key holds a credential or a recipient: a key that names
+// a secret, token, password or key, a URL or proxy (which may embed one), and the recipient ids.
+func channelSecretKey(key string) bool {
+	switch strings.ToLower(key) {
+	case "corp_id", "chat_id", "agent_id", "url", "proxy", "touser", "webhook", "key":
+		return true
+	}
+	return secretKeyName(key)
+}
+
+// redactChannel drops the credential and recipient keys of one notification channel (see channelSecretKey).
 func redactChannel(channel map[string]interface{}) {
 	for key := range channel {
-		switch strings.ToLower(key) {
-		case "corp_id", "chat_id", "agent_id", "url", "proxy", "touser", "webhook", "key":
+		if channelSecretKey(key) {
 			delete(channel, key)
-		default:
-			if secretKeyName(key) {
-				delete(channel, key)
-			}
 		}
 	}
 }
