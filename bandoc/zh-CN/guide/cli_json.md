@@ -6,6 +6,7 @@
 | --- | --- | --- | --- |
 | [查询信封](#查询信封) | `--json` | stdout | 信封 `version` 1 |
 | [`tool validate-config`](#bot-tool-validate-config-json) | `--json` | stdout（`data`） | 1 |
+| [`tool check-account`](#bot-tool-check-account-json) | `--json` | stdout（`data`） | 1 |
 | [`tool config-upgrade`](#bot-tool-config-upgrade-json) | `--json` | stdout（`data`） | 1 |
 | [`tool migrate-strategy`](#bot-tool-migrate-strategy-json) | `--json` | stdout（`data`） | 1 |
 | [`tool sdk-imports`](#bot-tool-sdk-imports-json) | `--json` | stdout（`data`） | 1 |
@@ -45,7 +46,7 @@
 
 `--user-level` 把 `--config` 文件和 `--config-data` 视为用户级配置，其中的字面凭据产生警告 `secret_in_user_config`（`field` 为配置路径，消息不含值；来自 `${VAR}` 的值不报，详见[配置](./configuration.md#凭据与环境变量)）。`${VAR}` 未设置为错误 `env_var_missing`，引用语法不合法为 `env_var_invalid`，消息只含字段与变量名。
 
-`--for` 选择校验目的：`backtest`（默认，与回测提交一致：时序策略要求时间范围，并运行回测预检）或 `config`（只运行配置规则：键、类型、市场、策略、预算；不要求 `time_start`/`timerange`，不运行回测预检；写了时间范围仍会被校验，`engines`、`strategy_count` 照常给出）。部署或存档用的配置用 `--for config`。
+`--for` 选择校验目的：`backtest`（默认，与回测提交一致：时序策略要求时间范围，并运行回测预检）或 `config`（只运行配置规则：键、类型、市场、策略、预算；不要求 `time_start`/`timerange`，不运行回测预检；写了时间范围仍会被校验，`engines`、`strategy_count` 照常给出）。部署或存档用的配置用 `--for config`。`live`：配置规则加 `trade` 启动前不需要网络和数据库的静态预检（`entry.InspectLiveRunSpec`）：不要求时间范围，不运行回测预检，`engines`、`strategy_count` 照常给出。预检依次是运行计划（`NewRunPlan`：实盘环境只允许 `prod`/`dry_run`、时序策略的显式 `execution` 声明、引擎路由、策略所用账户、拓扑；规则码 `live_env`、`embedded_forbidden`、`hub_funding_policy`，其余为 `live_plan_invalid`）、策略（已注册的策略名 `strategy_not_found`，因子定义与因子实盘计划；受 `--skip-strategy-names` 影响）、`prod` 环境下每个交易账户的券商凭据字段（`account_credentials_missing`，字段由 banexg 描述符声明）、`api_server` 的安全项与各账户/用户角色（`api_server_invalid`；未知角色为警告 `role_unknown`）、通知渠道（`rpc_channel_type_unknown`、`rpc_channel_unknown`、`rpc_channel_name_required`）。**需要联网的检查不在其中**：凭据是否有效、交易权限、持仓模式与保证金模式、余额与 `wallet_amounts` 的对比，由 [`tool check-account`](#bot-tool-check-account-json) 负责。
 
 `--no-env-expand` 拒绝 `${VAR}`（`env_expand_disabled`），不读取进程环境；默认按命令行行为展开。展开出的值不会出现在任何 `message` 中。
 
@@ -60,6 +61,35 @@
 | 策略 | `policy_name_required`、`policy_engine_unsupported`、`policy_factor_override`、`policy_key_conflict`、`strategy_id_duplicate`、`capital_weight_invalid`、`capital_weight_missing`、`capital_weight_sum`、`policy_roll_unknown`、`account_unknown`、`account_not_tradable` |
 | 市场 | `markets_required`、`market_label_invalid`、`market_venue_required`、`market_venue_conflict`、`venue_unknown`、`venue_no_klines`、`venue_no_trading`、`profile_required`、`profile_unknown`、`market_type_unknown`、`market_adjust_unknown`、`market_filter_unknown`、`market_unknown`、`base_currency_required`、`account_venue_invalid` |
 | 预检 | `run_policy_required`、`strategy_not_found`、`definition_not_found`、`preflight_failed`（尚无专属码的规则）、`invalid_config`（文本可能引用输入值而被隐去的加载失败） |
+| 实盘（`--for live`） | `live_env`、`embedded_forbidden`、`hub_funding_policy`、`live_plan_invalid`、`account_credentials_missing`、`api_server_invalid`、`role_unknown`（警告）、`rpc_channel_type_unknown`、`rpc_channel_unknown`、`rpc_channel_name_required` |
+
+## `bot tool check-account --json`
+
+按 `trade` 启动时的账户检查（凭据、交易权限、持仓/保证金模式、余额，复用 `preflight.CheckAccount`），用 **`prod` 凭据**对配置中的可交易账户做只读体检；不下单、不撤单，不打开数据库，不取账户租约，因此可以与同一账户正在运行的机器人并行执行（只创建场所会话，读取市场表、余额与账户权限）。`--account NAME` 只查一个账户（不是可交易账户时为 `invalid_arguments`）。不需要时间范围；配置来源与 `validate-config` 相同（`--config`、`--config-data`、`--no-default`、`--datadir`、`--no-env-expand`）。
+
+退出码与 `validate-config` 一致：`0` 全部通过（被跳过的账户不算失败），`2` 有账户失败（结果仍在 `data` 中）或参数/配置错误（此时是 `error` 信封）。
+
+```json
+{"version":1,"data":{
+  "schema_version":1, "ok":false, "checked":2, "failed":1, "skipped":1,
+  "accounts":[
+    {"account":"bad","venue":"binance","status":"failed","position_mode":"oneway","margin_mode":"cross","trade_allowed":true,
+     "summary":"bad Trade:Yes …","errors":["Balance fetch failed: [Unauthorized] invalid key ***"],"warnings":[]},
+    {"account":"paper","venue":"binance","status":"skipped","reason":"no_credentials","errors":[],"warnings":[]}
+  ]}}
+```
+
+| 字段 | 含义 |
+| --- | --- |
+| `ok` | 没有账户失败时为 `true` |
+| `checked`、`failed`、`skipped` | 已检查、失败、跳过的账户数（`checked` 不含跳过的） |
+| `accounts[].status` | `passed`、`failed` 或 `skipped` |
+| `accounts[].reason` | 跳过原因：`no_credentials`（账户没有 `prod` 凭据，如纸面账户）或 `no_trading_venue`（没有带券商的市场绑定该账户） |
+| `accounts[].venue` | 账户的交易场所 |
+| `position_mode`、`account_mode`、`margin_mode` | 场所报告的模式（`oneway`/`hedge`；`margin_mode` 为 `cross`/`isolated`/`mixed`）；场所未报告则省略 |
+| `trade_allowed`、`withdraw_allowed`、`ip_any` | 场所报告的权限；未报告则省略（未知不是 false） |
+| `summary` | 与启动日志相同的一行摘要 |
+| `errors[]`、`warnings[]` | 已脱敏的单行文本：配置里所有凭据值与连接串被遮蔽，不含调用栈 |
 
 ## `bot tool config-upgrade --json`
 
@@ -202,6 +232,7 @@
 | `tool ranges` | `items[]`（`sid table source timeframe has_data start_ms stop_ms segments`）、`total`、`next`；`--segments` 时 `segments[]`（`sid table timeframe start_ms stop_ms has_data`） |
 | `tool bars` | 必须 `--sid`，另需 `--timeframe`（`--factors` 除外）。默认：`sid symbol timeframe adjust anchor_ms columns[] items[]{time_ms end_ms values{}} next`（已收盘 K 线，`--start-ms/--end-ms` 半开窗口、`--limit` 1–5000、`--cursor`、`--order asc\|desc`、`--fields` 列名或 `*`、`--adjust none\|pre\|post`、`--anchor-ms`）；`--unfinished`：`unfinished{bar, stop_ms, expire_ms, fresh}` 或 `null`（只读缓存行，不重新计算）；`--coverage`：`covered[] empty[] gaps[]`（各为 `{start_ms, stop_ms}`）；`--factors`：`points[]{start_ms factor share}`。`values` 保留自定义列与 NULL（`null`），不同周期按引擎规则聚合 |
 | `tool capabilities` | 无数据库：`profiles[]`（每个内置规则 profile 的 `name description timezone sessions[] capabilities{adj_factors continuous options fundamentals maturity evidence{e2e rules}}`），`backend` 为空串、`coverage` 为 `null`。`maturity` 由证据推出：`verified`（有真库端到端/等价测试）、`rules_verified`（只有规则取值测试）、`declared`。`--coverage` 连接数据库后 `coverage`：`fundamentals[]`（每个报表 `statement table instruments rows first_period_end_ms last_period_end_ms last_published_ms`）、`membership{total items[]{group intervals current min_start_ms max_end_ms through_ms snapshot_ms} next}`、`fx_pairs`；`--statement income\|balance\|cashflow\|valuation` 加 `instruments{table total items[]{sid symbol rows first_ms last_ms last_published_ms} next}`，`--fx-pairs` 加同形的 `pairs`（`--cursor`、`--limit` 翻页）。聚合都在数据库内完成，表不存在按空处理 |
+| `tool venues` | `venues[]`（按名称排序，列表永远是数组）：`name display_name asset_classes default_markets role modes{dry_run testnet prod} credentials host_variants capabilities verification verification_scope`。事实全部来自 banexg 注册表（`bex.Describe`、`bex.Find`）：`role` 为 `tradable`（有 `OrderTrader`）或 `data_only`；`modes.dry_run` 为有 `OHLCVFetcher`，`modes.prod` 为 `tradable`，`modes.testnet` 为 `tradable` 且构造器接受 `env: test`；`credentials` 是账户密钥块的 YAML 键（`a\|b` 表示二选一）；`default_markets` 是适配器默认加载的市场类型，不是支持保证；`host_variants` 是 `site`/`env` 可选的命名主机集；`verification` 取 `testnet_verified`、`partly_verified`、`not_verified`、`not_applicable`，`verification_scope` 说明覆盖范围。`--venue NAME`（可重复）只列指定场所，未注册为 `invalid_arguments`。不读配置、数据库和网络。bandoc「多市场」的场所目录表与它逐行相等 |
 | `tool sid export` | `source`（`instrument`/`registry`）、`backend`、`count`、`items[]`（`scope symbol sid`，按 scope、symbol 排序）；带 `--out` 时只返回 `count` 和 `out` |
 | `tool sid verify` | `ok matched checked extra`，`conflicts[]`（`scope symbol expected actual`）、`missing[]`、`taken[]`（`scope symbol sid taken_by_scope taken_by_symbol`）；`ok` 为 false 时仍在 `data` 中输出，退出码为 `1` |
 
@@ -232,7 +263,6 @@
 ```
 
 `code` 稳定。失败属于配置问题时附带 `detail` 与 `field`：即上文第一个问题的规则码与字段路径。`message` 为单行、不含调用栈、连接串已遮蔽。日志写入 stdout（及 `--logfile`），因此 stderr 上只有这一个 JSON 对象；若同时打印 panic 栈，取**最后一个** JSON 行。不使用 JSON 模式时按 `Error: …` 输出，退出码为 `1`。
-| `tool venues` | `venues[]`（按名称排序，列表永远是数组）：`name display_name asset_classes default_markets role modes{dry_run testnet prod} credentials host_variants capabilities verification verification_scope`。事实全部来自 banexg 注册表（`bex.Describe`、`bex.Find`）：`role` 为 `tradable`（有 `OrderTrader`）或 `data_only`；`modes.dry_run` 为有 `OHLCVFetcher`，`modes.prod` 为 `tradable`，`modes.testnet` 为 `tradable` 且构造器接受 `env: test`；`credentials` 是账户密钥块的 YAML 键（`a\|b` 表示二选一）；`default_markets` 是适配器默认加载的市场类型，不是支持保证；`host_variants` 是 `site`/`env` 可选的命名主机集；`verification` 取 `testnet_verified`、`partly_verified`、`not_verified`、`not_applicable`，`verification_scope` 说明覆盖范围。`--venue NAME`（可重复）只列指定场所，未注册为 `invalid_arguments`。不读配置、数据库和网络。bandoc「多市场」的场所目录表与它逐行相等 |
 
 | 退出码 | 含义 | 错误码 |
 | --- | --- | --- |

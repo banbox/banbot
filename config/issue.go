@@ -65,6 +65,14 @@ const (
 	CodeEnvVarInvalid        = "env_var_invalid"
 	CodeEnvExpandDisabled    = "env_expand_disabled"
 	CodeSecretInUserConfig   = "secret_in_user_config"
+	// Live-run rules (`tool validate-config --for live`).
+	CodeLivePlanInvalid       = "live_plan_invalid"
+	CodeAccountCredentials    = "account_credentials_missing"
+	CodeAPIServerInvalid      = "api_server_invalid"
+	CodeRoleUnknown           = "role_unknown"
+	CodeRPCChannelTypeUnknown = "rpc_channel_type_unknown"
+	CodeRPCChannelUnknown     = "rpc_channel_unknown"
+	CodeRPCChannelNameMissing = "rpc_channel_name_required"
 )
 
 // Issue is one machine-readable configuration problem. Message never carries a secret: it names the field and

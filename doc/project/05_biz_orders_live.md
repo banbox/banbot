@@ -162,7 +162,7 @@
 | `data/feaserver/server.go` | gRPC FeaFeeder 服务 `DataServer`：监听地址与收发消息上限由 `Options{Address, MaxMsgBytes}` 配置（默认 `:6789`、100MB；CLI `data-server --listen --max-msg-mb`）；特征任务实现登记在 `DataServer` 实例上（`RegisterFeaGenerator`/`GetFeaGenerator`/`SnapshotFeaGenerators`） |
 | `data/feaserver/aifea.pb.go` / `aifea_grpc.pb.go` | 生成代码（`doc/aifea.proto`，不纳入人工维护） |
 | `entry/datadir/datadir.go` | `InitDataDirAt(dir)`：写入嵌入的默认配置与文案；`config.yml`、`config.local.yml`、`zh-CN/`、`en-US/`（两份 `messages.json` key 集合一致，各 154 个）嵌入该包 |
-| `entry/preflight/account_check.go` | 启动前账户体检：`VerifyLiveAccounts` 返回错误（内嵌 provider 机器人失败即终止启动）；`CheckAccount` 对显式交易所返回无副作用的 `AccountCheckReport`（Hub 生产账户注册用）。检查项：交易/提币/IP 权限、余额与 `wallet_amounts` 对比、持仓/账户/保证金模式 |
+| `entry/preflight/account_check.go` | 启动前账户体检：`VerifyLiveAccounts` 返回错误（内嵌 provider 机器人失败即终止启动）；`CheckAccount` 对显式交易所返回无副作用的 `AccountCheckReport`（Hub 生产账户注册用）。检查项：交易/提币/IP 权限、余额与 `wallet_amounts` 对比、持仓/账户/保证金模式；`AccountCheckReport` 另给结构化的 `AccountMode`/`MarginMode`/`TradeAllowed`/`WithdrawAllowed`/`IPAny`。`account_report.go`：`CheckAccounts` 为 `tool check-account` 的只读体检（见 08 文档） |
 
 ### runtime 中的 live 外壳 / 定时任务 / 脚本信号（非测试文件）
 

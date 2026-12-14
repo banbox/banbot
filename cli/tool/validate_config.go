@@ -1,6 +1,8 @@
 package tool
 
 import (
+	"slices"
+
 	"github.com/banbox/banbot/cli/cmdkit"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/entry"
@@ -41,12 +43,17 @@ const (
 	// range is required and no backtest preflight runs. For a configuration that is deployed or stored, not
 	// back-tested.
 	ValidateForConfig = "config"
+	// ValidateForLive applies the configuration rules and the static pre-flight of `trade` (entry.InspectLiveRunSpec):
+	// run plan, strategies, production credential fields, API access and notification channels. No time range is
+	// required and nothing touches the network, a database or a venue; what needs the network is `tool check-account`.
+	ValidateForLive = "live"
 )
 
-// ValidateConfigFor is ValidateConfig for an explicit purpose (ValidateForBacktest or ValidateForConfig).
+// ValidateConfigFor is ValidateConfig for an explicit purpose (ValidateForBacktest, ValidateForConfig or
+// ValidateForLive).
 func ValidateConfigFor(load *config.LoadOptions, purpose string, skipStrategyNames bool) *ValidateConfigResult {
 	staticOnly := purpose == ValidateForConfig
-	if staticOnly {
+	if staticOnly || purpose == ValidateForLive {
 		opts := *load
 		opts.TimeRangeOptional = true
 		load = &opts
@@ -72,6 +79,16 @@ func ValidateConfigFor(load *config.LoadOptions, purpose string, skipStrategyNam
 		res.OK = true
 		res.Engines = spec.Engines()
 		res.StrategyCount = len(spec.View().Policies)
+		return res
+	}
+	if purpose == ValidateForLive {
+		live := entry.InspectLiveRunSpec(spec, entry.InspectOptions{SkipStrategyNames: skipStrategyNames})
+		res.OK = !live.Failed()
+		res.Engines, res.StrategyCount = live.Engines, live.Strategies
+		for _, problem := range live.Problems {
+			problem.Message = config.Scrub(problem.Message, spec.SecretValues())
+			res.Problems = append(res.Problems, problem)
+		}
 		return res
 	}
 	report, inspectErr := entry.InspectBacktestRunSpecWith(spec, entry.InspectOptions{SkipStrategyNames: skipStrategyNames})
@@ -110,7 +127,7 @@ func loadProblems(err error) []config.Issue {
 }
 
 func NewValidateConfig() *cobra.Command {
-	cmd := &cobra.Command{Use: "validate-config", Short: "statically validate a backtest configuration", Args: cobra.NoArgs}
+	cmd := &cobra.Command{Use: "validate-config", Short: "statically validate a backtest, live or stored configuration", Args: cobra.NoArgs}
 	var load config.LoadOptions
 	var source cmdkit.ConfigSourceFlags
 	var skipNames, noEnv bool
@@ -120,10 +137,10 @@ func NewValidateConfig() *cobra.Command {
 	cmd.Flags().BoolVar(&load.UserLevel, "user-level", false, "treat the --config files and --config-data as user-level: warn (secret_in_user_config) about literal credentials in them")
 	cmd.Flags().BoolVar(&skipNames, "skip-strategy-names", false, "do not require the strategies to be compiled into this binary")
 	cmd.Flags().BoolVar(&noEnv, "no-env-expand", false, "reject ${VAR} references (env_expand_disabled) instead of reading them from the process environment; for configuration text that did not come from this machine's operator")
-	cmd.Flags().StringVar(&purpose, "for", ValidateForBacktest, "what the configuration is validated for: backtest (a time range is required, the backtest preflight runs) or config (configuration rules only: no time range, no preflight)")
+	cmd.Flags().StringVar(&purpose, "for", ValidateForBacktest, "what the configuration is validated for: backtest (a time range is required, the backtest preflight runs), live (the static pre-flight of trade: no time range, no network, no database) or config (configuration rules only: no time range, no preflight)")
 	cmdkit.AddJSONQuery(cmd, func(*cobra.Command, []string) (any, error) {
-		if purpose != ValidateForBacktest && purpose != ValidateForConfig {
-			return nil, cmdkit.Fail("invalid_arguments", "--for must be backtest or config.")
+		if !slices.Contains([]string{ValidateForBacktest, ValidateForConfig, ValidateForLive}, purpose) {
+			return nil, cmdkit.Fail("invalid_arguments", "--for must be backtest, live or config.")
 		}
 		load.DataDir, load.Configs, load.NoDefault = source.DataDir, config.ArrString(source.Configs), source.NoDefault
 		load.Env = config.EnvExpandAll()
