@@ -130,6 +130,17 @@ The endpoint the site reads. Profits are in the base currency; "today" is the tr
 
 `GET /api/bot/performance?group_by=symbol|month|week|day`: `{schema_version, items[], enters[], exits[]}`; the elements are as above (without `nums`, `minTime`, `maxTime`); `enters`/`exits` group by entry/exit tag. All three arrays are empty when no task is running.
 
+## Bot orders
+
+Each order returned by `GET /api/bot/orders` (`list_orders`), `GET /api/bot/order_detail` and the agent order read is one position record: `enter` is the entry leg and `exit` the exit leg (present once the order has exited). Besides the order fields and `curPrice`, the engine states the role of each leg, so the site need not infer closes from entry links:
+
+| Field | Meaning |
+| --- | --- |
+| `enter_intent` | Entry leg: `{is_exit:false, reduce_only:false, position_side}` |
+| `exit_intent` | Exit leg (including legs split off by a partial exit); omitted while the order has no exit leg: `{is_exit:true, reduce_only:true, position_side}` |
+
+`position_side` is `long` or `short`, the side of the position the order belongs to (the venue position side in hedge mode, the order direction in one-way and spot markets). The role comes from the `enter` flag stored when the leg was created, so it also holds for orders stored earlier; no migration is needed.
+
 ## Compatibility guarantee and tests
 
 - `web/live/portfolio/testdata/golden/*.json` and `web/live/access/testdata/golden/login.json` pin the fields, types and order of every payload. A field change must update the golden (`UPDATE_GOLDEN=1 go test ./web/live/...`), this page and the version constants in `web/live/common/schema.go`.

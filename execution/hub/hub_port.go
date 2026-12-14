@@ -35,6 +35,8 @@ type HubOperations interface {
 	DashboardTargets(ctx context.Context, account ledger.AccountKey) (*DashboardTargetPlan, error)
 	OrderHaltStatus(ctx context.Context, account ledger.AccountKey) (store.OrderHalt, error)
 	ResetOrderHalt(ctx context.Context, account ledger.AccountKey, by string) error
+	EntryGateStatus(ctx context.Context, account ledger.AccountKey) (store.EntryGateStatus, error)
+	SetEntryGate(ctx context.Context, account ledger.AccountKey, closed bool, by, note string) (store.EntryGateStatus, error)
 	AccountRisk(ctx context.Context, account ledger.AccountKey) (ledger.PortfolioRisk, error)
 	StrategyTotals(ctx context.Context, account ledger.AccountKey, strategy ledger.StrategyID) (store.StrategyTotals, error)
 	InstrumentSettled(ctx context.Context, account ledger.AccountKey, instrument ledger.Instrument, option bool) (bool, error)

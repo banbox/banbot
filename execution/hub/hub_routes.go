@@ -65,6 +65,13 @@ type hubResetHaltReq struct {
 	By      string
 }
 
+type hubSetGateReq struct {
+	Account ledger.AccountKey
+	Closed  bool
+	By      string
+	Note    string
+}
+
 type hubAdmissionReq struct {
 	Account    ledger.AccountKey
 	Registrant string
@@ -126,6 +133,12 @@ var (
 	})
 	routeResetOrderHalt = NewHubRoute("reset-order-halt", func(ctx context.Context, h *Hub, r hubResetHaltReq) (HubNone, error) {
 		return HubNone{}, h.ResetOrderHalt(ctx, r.Account, r.By)
+	})
+	routeEntryGate = NewHubRoute("entry-gate", func(ctx context.Context, h *Hub, r hubAccountReq) (store.EntryGateStatus, error) {
+		return h.EntryGateStatus(ctx, r.Account)
+	})
+	routeSetEntryGate = NewHubRoute("set-entry-gate", func(ctx context.Context, h *Hub, r hubSetGateReq) (store.EntryGateStatus, error) {
+		return h.SetEntryGate(ctx, r.Account, r.Closed, r.By, r.Note)
 	})
 	routeLossStop = NewHubRoute("loss-stop", func(ctx context.Context, h *Hub, r hubAccountReq) (store.LossStopStatus, error) {
 		return h.LossStopStatus(ctx, r.Account)
@@ -221,7 +234,7 @@ func HubRouteTable() map[string]hubEndpoint {
 	for _, e := range []hubEndpoint{
 		routeWriterLease.endpoint(), routeRegister.endpoint(), routeRegisterContributor.endpoint(), routeSnapshot.endpoint(),
 		routeRecoveryStatus.endpoint(), routeDashboardStatus.endpoint(), routeDashboardTargets.endpoint(), routeLifecycle.endpoint(),
-		routeSetLossStop.endpoint(), routeOrderHalt.endpoint(), routeResetOrderHalt.endpoint(), routeLossStop.endpoint(), routeOrderReopen.endpoint(),
+		routeSetLossStop.endpoint(), routeOrderHalt.endpoint(), routeResetOrderHalt.endpoint(), routeEntryGate.endpoint(), routeSetEntryGate.endpoint(), routeLossStop.endpoint(), routeOrderReopen.endpoint(),
 		routeSetAdmission.endpoint(), routeAdmission.endpoint(), routeAccountRisk.endpoint(), routeStrategyTotals.endpoint(),
 		routeVisibleQuote.endpoint(), routeDefaultLimitPrice.endpoint(), routeInstrumentSettled.endpoint(), RouteSettleEvent.endpoint(),
 		RouteSettleState.endpoint(), routeSettleStatus.endpoint(), routeSettleMarket.endpoint(), RouteRebalance.endpoint(), routeTargetResume.endpoint(),

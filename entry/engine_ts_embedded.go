@@ -341,7 +341,7 @@ func (s *explicitEntrySession) assembleTimeSeriesExecution(ctx context.Context, 
 	if err != nil {
 		return nil, err
 	}
-	options := exacct.SharedExecutionOptions{StorePath: c.Execution.StorePath, SenderLeaseDir: c.Execution.SenderLeaseDir, Adapter: asm.adapter, AuthoritativeSnapshot: true, Instruments: ruleBoundUnits(plan.units), SubmitGuard: orders.SubmitGuardOf(cfg)}
+	options := exacct.SharedExecutionOptions{StorePath: c.Execution.StorePath, SenderLeaseDir: c.Execution.SenderLeaseDir, Adapter: asm.adapter, AuthoritativeSnapshot: true, Instruments: ruleBoundUnits(plan.units), SubmitGuard: orders.SubmitGuardOf(cfg), EntryGate: orders.EntryGateOf(cfg)}
 	if options.TakeoverStrategy, err = executionTakeoverOwner(cfg, &asm.bridge); err != nil {
 		return nil, err
 	}

@@ -24,7 +24,12 @@ const // RejectStaleEntry: a time-series create whose signal time (metadata
 // replays idempotently; only a first admission is refused.
 RejectStaleEntry = "stale_entry"
 
-var HubRejectCodes = map[string]bool{RejectOrderHalted: true, ledger.RejectLimitOffTick: true, ledger.RejectRiskLimit: true, ledger.RejectSpotShort: true, ledger.RejectSelfCross: true, RejectAdmissionLimit: true, RejectAccountNotReady: true, RejectStaleEntry: true}
+const // RejectEntriesClosed: the account entry gate is closed (operator, loss stop, maintenance margin or
+// order-rate halt, see store/entry_gate.go). State dependent ("not now"): a new entry is dropped, exits and
+// protection are never refused with it.
+RejectEntriesClosed = "entries_closed"
+
+var HubRejectCodes = map[string]bool{RejectEntriesClosed: true, RejectOrderHalted: true, ledger.RejectLimitOffTick: true, ledger.RejectRiskLimit: true, ledger.RejectSpotShort: true, ledger.RejectSelfCross: true, RejectAdmissionLimit: true, RejectAccountNotReady: true, RejectStaleEntry: true}
 
 // orderRejectCodes is the closed set of order-entry rejection codes (*OrderRejection) a Hub reports as such:
 // every rule reason (rule.Reason.String) and the ledger's own codes. Like hubRejectCodes they are fixed strings.

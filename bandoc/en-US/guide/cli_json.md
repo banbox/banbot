@@ -6,6 +6,7 @@ Machine-readable CLI output is a versioned contract: every document carries a `s
 | --- | --- | --- | --- |
 | [Query envelope](#query-envelope) | `--json` | stdout | envelope `version` 1 |
 | [`tool validate-config`](#bot-tool-validate-config-json) | `--json` | stdout (`data`) | 1 |
+| [`tool check-account`](#bot-tool-check-account-json) | `--json` | stdout (`data`) | 1 |
 | [`tool config-upgrade`](#bot-tool-config-upgrade-json) | `--json` | stdout (`data`) | 1 |
 | [`tool migrate-strategy`](#bot-tool-migrate-strategy-json) | `--json` | stdout (`data`) | 1 |
 | [`tool sdk-imports`](#bot-tool-sdk-imports-json) | `--json` | stdout (`data`) | 1 |
@@ -45,7 +46,7 @@ Problems come from layers that run in order: loading (YAML, unknown keys, types,
 
 `--user-level` treats the `--config` files and `--config-data` as user-level configuration: each literal credential in them yields the warning `secret_in_user_config` (`field` is a config path, the message holds no value; values from `${VAR}` are not reported; see [Configuration](./configuration.md#credentials-and-environment-variables)). An unset `${VAR}` is the error `env_var_missing`, an invalid reference `env_var_invalid`; messages name only the field and the variable.
 
-`--for` selects what the configuration is validated for: `backtest` (default, as a backtest submission: time-series policies require a time range and the backtest preflight runs) or `config` (the configuration rules only: keys, types, markets, policies, budgets; no `time_start`/`timerange` is required and no backtest preflight runs; a stated range is still validated, and `engines` and `strategy_count` are reported as usual). Use `--for config` for a configuration that is deployed or archived rather than back-tested.
+`--for` selects what the configuration is validated for: `backtest` (default, as a backtest submission: time-series policies require a time range and the backtest preflight runs) or `config` (the configuration rules only: keys, types, markets, policies, budgets; no `time_start`/`timerange` is required and no backtest preflight runs; a stated range is still validated, and `engines` and `strategy_count` are reported as usual). Use `--for config` for a configuration that is deployed or archived rather than back-tested. `live`: the configuration rules plus the static pre-flight of a `trade` start that needs no network and no database (`entry.InspectLiveRunSpec`): no time range is required, no backtest preflight runs, and `engines` and `strategy_count` are reported as usual. The pre-flight runs the run plan (`NewRunPlan`: live env only `prod`/`dry_run`, the explicit `execution` declarations of time-series policies, engine routes, the accounts the policies trade on, the topology; rule codes `live_env`, `embedded_forbidden`, `hub_funding_policy`, any other refusal `live_plan_invalid`), the strategies (registered strategy names `strategy_not_found`, factor definitions and the factor live plan; affected by `--skip-strategy-names`), in `prod` the broker credential fields of every traded account (`account_credentials_missing`; the fields come from the banexg descriptor), the `api_server` security options and the per-account/user roles (`api_server_invalid`; an unknown role is the warning `role_unknown`) and the notification channels (`rpc_channel_type_unknown`, `rpc_channel_unknown`, `rpc_channel_name_required`). **Checks that need the network are not part of it**: whether the credentials are valid, trade permission, position and margin mode, and the balance against `wallet_amounts` belong to [`tool check-account`](#bot-tool-check-account-json).
 
 `--no-env-expand` rejects `${VAR}` (`env_expand_disabled`) instead of reading the process environment; by default references expand as on any command line. An expanded value never appears in a `message`.
 
@@ -60,6 +61,35 @@ Codes (the list grows; unknown codes must be treated as an opaque `error`):
 | Policies | `policy_name_required`, `policy_engine_unsupported`, `policy_factor_override`, `policy_key_conflict`, `strategy_id_duplicate`, `capital_weight_invalid`, `capital_weight_missing`, `capital_weight_sum`, `policy_roll_unknown`, `account_unknown`, `account_not_tradable` |
 | Markets | `markets_required`, `market_label_invalid`, `market_venue_required`, `market_venue_conflict`, `venue_unknown`, `venue_no_klines`, `venue_no_trading`, `profile_required`, `profile_unknown`, `market_type_unknown`, `market_adjust_unknown`, `market_filter_unknown`, `market_unknown`, `base_currency_required`, `account_venue_invalid` |
 | Preflight | `run_policy_required`, `strategy_not_found`, `definition_not_found`, `preflight_failed` (a rule without its own code), `invalid_config` (a load failure whose text is withheld because it can quote input values) |
+| Live (`--for live`) | `live_env`, `embedded_forbidden`, `hub_funding_policy`, `live_plan_invalid`, `account_credentials_missing`, `api_server_invalid`, `role_unknown` (warning), `rpc_channel_type_unknown`, `rpc_channel_unknown`, `rpc_channel_name_required` |
+
+## `bot tool check-account --json`
+
+Runs the account check of a `trade` start (credentials, trade permission, position and margin mode, balances; `preflight.CheckAccount` itself) read-only for the tradable accounts of a configuration, **with the `prod` credentials**. It places and cancels nothing, opens no database and takes no account lease, so it can run beside the live bot of the same account (it only creates the venue sessions and reads the market table, balances and account permissions). `--account NAME` checks one account (`invalid_arguments` when it is not a tradable account). No time range is needed; the configuration sources are those of `validate-config` (`--config`, `--config-data`, `--no-default`, `--datadir`, `--no-env-expand`).
+
+Exit status as `validate-config`: `0` all passed (skipped accounts do not count as failed), `2` an account failed (the result is still printed in `data`) or an argument/configuration error (an `error` envelope then).
+
+```json
+{"version":1,"data":{
+  "schema_version":1, "ok":false, "checked":2, "failed":1, "skipped":1,
+  "accounts":[
+    {"account":"bad","venue":"binance","status":"failed","position_mode":"oneway","margin_mode":"cross","trade_allowed":true,
+     "summary":"bad Trade:Yes …","errors":["Balance fetch failed: [Unauthorized] invalid key ***"],"warnings":[]},
+    {"account":"paper","venue":"binance","status":"skipped","reason":"no_credentials","errors":[],"warnings":[]}
+  ]}}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `ok` | `true` when no account failed |
+| `checked`, `failed`, `skipped` | Accounts checked, failed and skipped (`checked` excludes skipped ones) |
+| `accounts[].status` | `passed`, `failed` or `skipped` |
+| `accounts[].reason` | Why an account was skipped: `no_credentials` (no `prod` credentials, e.g. a paper account) or `no_trading_venue` (no market with a broker is bound to the account) |
+| `accounts[].venue` | The trading venue of the account |
+| `position_mode`, `account_mode`, `margin_mode` | Modes the venue reports (`oneway`/`hedge`; `margin_mode` is `cross`/`isolated`/`mixed`); omitted when the venue does not report them |
+| `trade_allowed`, `withdraw_allowed`, `ip_any` | Permissions the venue reports; omitted when not reported (unknown is not false) |
+| `summary` | The one-line summary of the start-up log |
+| `errors[]`, `warnings[]` | Redacted single-line texts: every credential value of the configuration and connection strings are masked, no call stacks |
 
 ## `bot tool config-upgrade --json`
 
@@ -202,6 +232,7 @@ The `--json` output of `bot tool symbols`, `markets`, `calendar`, `ranges`, `sid
 | `tool ranges` | `items[]` (`sid table source timeframe has_data start_ms stop_ms segments`), `total`, `next`; with `--segments`, `segments[]` (`sid table timeframe start_ms stop_ms has_data`) |
 | `tool bars` | `--sid` is required, and `--timeframe` too (except with `--factors`). Default: `sid symbol timeframe adjust anchor_ms columns[] items[]{time_ms end_ms values{}} next` (closed bars; `--start-ms/--end-ms` half-open window, `--limit` 1-5000, `--cursor`, `--order asc\|desc`, `--fields` column names or `*`, `--adjust none\|pre\|post`, `--anchor-ms`); `--unfinished`: `unfinished{bar, stop_ms, expire_ms, fresh}` or `null` (the cached row only, never recomputed); `--coverage`: `covered[] empty[] gaps[]` (each `{start_ms, stop_ms}`); `--factors`: `points[]{start_ms factor share}`. `values` keeps custom columns and NULL (`null`); other timeframes are aggregated by the engine's rules |
 | `tool capabilities` | no database: `profiles[]` (for each embedded rule profile `name description timezone sessions[] capabilities{adj_factors continuous options fundamentals maturity evidence{e2e rules paper}}`), `backend` is the empty string and `coverage` is `null`. `maturity` is derived from the evidence: `verified` (an end-to-end/equivalence test on a real database), `rules_verified` (only rule-value tests), `declared`; `evidence.paper` lists tests that run the market through the paper account path (admission, guards, fees, ledger): it does not change `maturity` and does not cover a real broker's order placement. With `--coverage` the database is read and `coverage` holds `fundamentals[]` (per statement `statement table instruments rows first_period_end_ms last_period_end_ms last_published_ms`), `membership{total items[]{group intervals current min_start_ms max_end_ms through_ms snapshot_ms} next}` and `fx_pairs`; `--statement income\|balance\|cashflow\|valuation` adds `instruments{table total items[]{sid symbol rows first_ms last_ms last_published_ms} next}` and `--fx-pairs` adds `pairs` of the same shape (`--cursor`, `--limit` page them). All aggregation runs in the database; a missing table reads as empty |
+| `tool venues` | `venues[]` (sorted by name, lists are always arrays): `name display_name asset_classes default_markets role modes{dry_run testnet prod} credentials host_variants capabilities verification verification_scope`. Every fact comes from the banexg registry (`bex.Describe`, `bex.Find`): `role` is `tradable` (has `OrderTrader`) or `data_only`; `modes.dry_run` means it has `OHLCVFetcher`, `modes.prod` equals `tradable`, `modes.testnet` is `tradable` and the constructor accepts `env: test`; `credentials` are the YAML keys of the account secret block (`a\|b` means either one); `default_markets` are the market types the adapter loads by default, not a support guarantee; `host_variants` are the named host sets `site`/`env` accept; `verification` is `testnet_verified`, `partly_verified`, `not_verified` or `not_applicable`, and `verification_scope` says what was covered. `--venue NAME` (repeatable) lists only the named venues; an unregistered name is `invalid_arguments`. It reads no configuration, database or network. The venue directory table of the bandoc multi-market page equals it row by row |
 | `tool sid export` | `source` (`instrument`/`registry`), `backend`, `count`, `items[]` (`scope symbol sid`, ordered by scope, symbol); with `--out` only `count` and `out` |
 | `tool instrument-names import` | `schema_version backend source dry_run applied records written unchanged`, `problems[]` (`index code scope symbol sid lang`, never a name); with problems it exits 1 and writes nothing (`--file` required, `--dry-run` is read-only) |
 | `tool sid verify` | `ok matched checked extra`, `conflicts[]` (`scope symbol expected actual`), `missing[]`, `taken[]` (`scope symbol sid taken_by_scope taken_by_symbol`); a false `ok` is still printed in `data` and the exit status is `1` |

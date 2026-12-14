@@ -350,7 +350,11 @@ func (s *SharedAccount) admitPendingCommand(ctx context.Context, c PendingComman
 	if err != nil {
 		return nil, err
 	}
-	return ordering, AdmitPendingGate(c, policy.StrategyGrossLimits[c.Strategy].IsPositive(), s.Ready, now)
+	gate, err := s.admitGate(ctx, now)
+	if err != nil {
+		return nil, err
+	}
+	return ordering, AdmitPendingGate(c, policy.StrategyGrossLimits[c.Strategy].IsPositive(), s.Ready, now, gate)
 }
 
 // checkCommandMetadata validates the time-series metadata of a command against the entry it belongs to.
