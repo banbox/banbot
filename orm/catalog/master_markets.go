@@ -26,8 +26,10 @@ const maxListedGaps = 20
 
 // UsesStoredMaster reports whether a run resolves the instruments of a venue from the stored instrument master
 // (instrument / instrument_ver) instead of a venue market table: a back-test or data run with no
-// `venues.<venue>.market_snapshot`, on a venue whose network is disabled (`--net-off`), so no live table exists.
-// Online runs keep loading the venue's table. state may be nil (then false).
+// `venues.<venue>.market_snapshot`, offline (`--net-off` or a venue whose network is disabled), on a venue that
+// cannot serve a market table without the network. A venue that already holds a table, or loads one offline (the
+// adapter's cache), keeps it. The decision is made once per venue and market type and kept on the catalog.
+// state may be nil (then false).
 func UsesStoredMaster(state *Catalog, exchange banexg.Venue, load MarketLoad) bool {
 	if state == nil || exchange == nil || exchange.Info() == nil || !marketSnapshotModeFor(load.Core) {
 		return false
@@ -35,7 +37,21 @@ func UsesStoredMaster(state *Catalog, exchange banexg.Venue, load MarketLoad) bo
 	if hasConfiguredMarketSnapshotForConfig(load.Config, exgvenue.VenueID(exchange), load.Core) {
 		return false
 	}
-	return load.Core.NetDisabled() || exchange.GetNetDisable()
+	if !load.Core.NetDisabled() && !exchange.GetNetDisable() {
+		return false
+	}
+	info := exchange.Info()
+	key := info.ID + "|" + info.MarketType
+	if decided, ok := state.masterVenues.Load(key); ok {
+		return decided.(bool)
+	}
+	use := len(exchange.GetCurMarkets()) == 0
+	if use {
+		_, err := exchange.LoadMarkets(false, nil)
+		use = err != nil
+	}
+	state.masterVenues.Store(key, use)
+	return use
 }
 
 // MasterFactGap is one stored instrument whose facts are not enough to replay it.

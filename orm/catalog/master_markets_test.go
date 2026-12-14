@@ -69,8 +69,18 @@ func TestResolveStoredMasterTypedErrors(t *testing.T) {
 	}
 }
 
+// offlineVenue is a venue with no market table that cannot fetch one without the network.
+type offlineVenue struct{ *ormtest.MarketVenue }
+
+func (offlineVenue) LoadMarkets(bool, map[string]interface{}) (banexg.MarketMap, *errs.Error) {
+	return nil, errs.NewMsg(errs.CodeNetFail, "net disabled")
+}
+
+func (offlineVenue) GetCurMarkets() banexg.MarketMap { return nil }
+
 func TestUsesStoredMasterConditions(t *testing.T) {
-	c, feed := masterFixture(t)
+	c, loaded := masterFixture(t)
+	feed := offlineVenue{loaded}
 	backtest := func(net bool) *core.State {
 		return core.NewStateWith(core.WithMode(core.ModeBacktest), core.WithNetDisable(net))
 	}
@@ -85,10 +95,16 @@ func TestUsesStoredMasterConditions(t *testing.T) {
 		{"online back-test keeps the venue table", c, MarketLoad{Core: backtest(false)}, false},
 		{"a configured snapshot wins", c, MarketLoad{Config: cfgWith, Core: backtest(true)}, false},
 		{"live is never on the master", c, MarketLoad{Core: core.NewStateWith(core.WithMode(core.ModeLive), core.WithNetDisable(true))}, false},
+		{"a venue that loads a table offline keeps it", c, MarketLoad{Core: backtest(true)}, false},
 		{"no catalog", nil, MarketLoad{Core: backtest(true)}, false},
 	}
 	for _, tc := range cases {
-		if got := UsesStoredMaster(tc.state, feed, tc.load); got != tc.want {
+		venue := banexg.Venue(feed)
+		if strings.Contains(tc.name, "loads a table") {
+			venue = loaded
+			tc.state = NewCatalogWithAllocator(nil) // the decision is kept per catalog
+		}
+		if got := UsesStoredMaster(tc.state, venue, tc.load); got != tc.want {
 			t.Errorf("%s: got %v want %v", tc.name, got, tc.want)
 		}
 	}

@@ -1017,11 +1017,13 @@ orm method Instrument.BarTable
 orm method Instrument.CalHandle
 orm method Instrument.Calendar
 orm method Instrument.CalendarRef
+orm method Instrument.CalendarUnresolved
 orm method Instrument.Clone
 orm method Instrument.Factless
 orm method Instrument.GetValidStart
 orm method Instrument.IsContract
 orm method Instrument.Key
+orm method Instrument.MissingFacts
 orm method Instrument.Normalize
 orm method Instrument.SameFacts
 orm method Instrument.SetAggRules
@@ -1484,6 +1486,7 @@ strat method StratJob.Orders
 strat method StratJob.Position
 strat method StratJob.Wallet
 strat method TradeStrat.BindRuntime
+strat method TradeStrat.CandidateTimeFrames
 strat method TradeStrat.ChooseTimeFrame
 strat method TradeStrat.DrainOutputs
 strat method TradeStrat.GetStakeAmount
@@ -1491,6 +1494,7 @@ strat method TradeStrat.NeedsData
 strat method TradeStrat.OrderBarMax
 strat method TradeStrat.RuntimeExplicit
 strat method TradeStrat.SnapshotOutputs
+strat method TradeStrat.SoleTimeFrame
 strat method TradeStrat.WriteOutput
 strat method Warms.Update
 strat type AccountBridge
