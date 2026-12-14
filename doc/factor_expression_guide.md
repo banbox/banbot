@@ -370,7 +370,7 @@ run_policy:
 
 `trade` 默认（`execution.live_provider` 省略、`banexg` 或 `hub`）经本机 Hub 执行，Hub 是共享账户的唯一发送者；Hub 不可用时报错，不回退本地发送。自定义进程内账户/数据集成通过 `entry.RegisterFactorLiveBinding(name, factory)` 注册并以 `--live-provider`/`execution.live_provider` 选择，签名和返回结构见 [engine_factor_live.go](../entry/engine_factor_live.go)；`entry.NewBanexgLiveBinding` 是内置 banexg 账户绑定，可用自定义名字注册以走进程内路径，同一机器人不能混用 Hub 与进程内 provider。交易所适配由 banexg 提供统一接口，策略不编写交易所独有分支。
 
-配置、Hub 启动、资金分配和订单恢复见 [bandoc 因子指南](../bandoc/zh-CN/guide/factor.md#实盘) 与[共享账户与 Hub](../bandoc/zh-CN/guide/execution.md)；小额实盘验收见 [contribute.md](contribute.md)。`ValidateLiveConfig` 是纯配置检查，不能替代 transport、账户快照和恢复能力的运行验证；SDK 能力缺失或账户核对失败时禁止启动交易。
+配置、Hub 启动、资金分配和订单恢复见 [bandoc 因子指南](../bandoc/zh-CN/guide/factor.md#实盘接入) 与[共享账户与 Hub](../bandoc/zh-CN/guide/execution.md)；小额实盘验收见 [contribute.md](contribute.md)。`ValidateLiveConfig` 是纯配置检查，不能替代 transport、账户快照和恢复能力的运行验证；SDK 能力缺失或账户核对失败时禁止启动交易。
 
 完成这些集成后，在包含市场/账户、资金费率政策及独立报价配置的 `live_base.yml` 上叠加策略：
 

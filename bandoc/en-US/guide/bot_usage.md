@@ -134,3 +134,32 @@ Open **Data → Series data** to inspect a source's schema. Add a symbol ID and 
 Open **Data → Derived series** to preview the legs, alignment and warm-up of an expression or JSON declaration. For declarations made by Go strategy callbacks, use the compiled strategy's `internal inspect-data-plan --help`.
 
 Save the JSON printed by `tool data-audit refresh-review` or `tool data-audit funding` as `<data directory>/audit-reports/<ID>.json` to view it under **Data → Audit reports**. Use letters, digits, underscores or hyphens in the report ID, beginning with a letter or digit. The report list supports a time range or the staged archive's filename. Reports are shared with authorized users of that developer Web instance.
+
+## Additional commands and flags
+
+The table lists commands and flags not covered above; `bot <command> --help` is authoritative.
+
+| Command | Flags and notes |
+| --- | --- |
+| `backtest` | `--order-lifecycle`: write `order-lifecycle.jsonl` next to a time-series backtest report |
+| `trade` / `hub` | `--no-lifecycle`: do not record robot lifecycle journals |
+| `kline down` | `--medium db\|file`: data medium |
+| `instrument import-rules` | `--format yaml\|csv` (default: by file extension); `--from-venue <venue>`: ask that venue's adapter for its market history |
+| `series ref-sync` | `--group-kinds`: sync every group of these kinds a venue lists (e.g. `sector`); `--group-param key=value`: passed to the venue's group listing; `--swap`: store today's overnight financing rates of venues that publish them |
+| `tool ranges` | `--source`: series source (`kline` selects every bar table); `--has-data true\|false`: spans with data / checked-empty spans |
+| `tool bt-factor` | `--down`: download missing klines; `--interval` (default `4M`): refresh interval; `--min-back` (`1y`) / `--max-back` (`2y`): lookback period |
+| `tool calc-perfs` / `tool corr` | `--in-type` input data type; `corr` also has `--out-type` output type and `--run-every` run interval |
+| `tool merge-assets FILE FILE...` | `--lines`: line names to extract (default `Real,Available`); `--out` (default `merged_assets.html`) |
+| `tool data-audit refresh-review` | `--min-fraction`: minimum flat fraction of observed symbols (0,1]; `--min-symbols`: minimum simultaneous flat symbols (at least 2) |
+| `internal inspect-data-plan` | `--request` request JSON, `--output` output JSON (run it in the compiled strategy program) |
+| `mcp token create` / `list` / `revoke <id>` | Manage local research API tokens, for a person at the keyboard only; `create` prints the token once, `--ttl` (default 7 days for read, 24 hours for operate) |
+| `mcp doctor` | Check the strategy binary, research paths, MCP handshake and permissions; `--timeout` (default `20s`), `--token-file` |
+| `mcp install` | Preview, install or remove the managed MCP entry; a remote HTTP entry takes its token from `--token-file` |
+| `mcp connect <code\|URL>` | Pair this machine's Agent client with a one-time code; `--no-doctor` skips the connection check, `--skills` also installs the Banbot skills |
+| `mcp gateway pair` | Create a one-time pairing code for a fleet client; `--lang zh\|en`, `--ttl-hours` (0 selects the default) |
+| `mcp gateway node-token issue` / `revoke` | Issue a node token bound to a node ID and accounts (secret shown once; `--dashboard-url` sets the dashboard origin used in approval links) / revoke every token of a node, a connected node is disconnected within seconds |
+| `research status` / `protocol` / `advance` / `revalidate` | Read stage state and history / read protocol, deviations and revision history / run one matrix trial to completion with the workspace binary / save a frozen plan or run one frozen trial (`RUN_DIR [PLAN.json]`) |
+| `research set-protocol RUN_DIR PRESET_OR_FILE` | Replace the protocol; `--reason` records the revision reason |
+| `research stage RUN_DIR STAGE ACTION` | Record a stage transition or save its narrative; `--note` gives the reason for failed, blocked or reopen |
+| `research audit RUN_DIR PRIMARY` | Write audit, report evidence, rating and metrics; `--fidelity faithful\|adapted` (default `faithful`), `--offline` (verify local evidence without querying K-lines) |
+| `research register-metrics` / `prune` | Verify and register trial metrics and rating / preview or apply verified cleanup (`RUN_DIR`) |
