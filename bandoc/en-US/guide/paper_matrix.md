@@ -6,7 +6,7 @@ This page answers which of A-shares, HK stocks, futures and crypto can use manag
 
 | Market | Managed paper robot | `dry_run` account | Notes |
 | --- | --- | --- | --- |
-| A-shares | Needs a trading venue (no longer `type: linear`); the preflight decides; not verified | Needs a venue that can trade; only tiger lists A-share trading today, not verified end to end | A market with tushare data only is research and backtest only: the paper quote stream is opened on the trading venue and tushare only has polled bars without a book, so the "must be able to trade" check cannot be relaxed for paper alone |
+| A-shares | Needs a trading venue (no longer `type: linear`); the preflight decides; not verified | Needs a venue that can trade; only tiger lists A-share trading today and that broker's order placement is not verified end to end; the paper-account side (lots, T+1, auction / lunch / suspension / price-limit guards, fees, ledger) is covered by the simulated-venue end-to-end test `TestPaperAShareEndToEndGuards` | A market with tushare data only is research and backtest only: the paper quote stream is opened on the trading venue and tushare only has polled bars without a book, so the "must be able to trade" check cannot be relaxed for paper alone |
 | HK stocks | As A-shares | Yes (longbridge, tiger) | The lot size must come from the venue |
 | CN / US futures | The market must set `type` and have a trading venue (tqsdk, tradovate) | Yes | Daily mark-to-market needs a robot with bars; tqsdk is not live-verified |
 | Crypto spot | Selectable (not verified end to end) | Yes | |

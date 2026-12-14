@@ -35,6 +35,7 @@ type capsFile struct {
 	Evidence     struct {
 		E2E   []string `yaml:"e2e"`
 		Rules []string `yaml:"rules"`
+		Paper []string `yaml:"paper"`
 	} `yaml:"evidence"`
 }
 
@@ -79,7 +80,7 @@ func ParseDoc(data []byte) (*rule.ProfileDoc, error) {
 	doc := &rule.ProfileDoc{Name: f.Name, Extends: f.Extends, Desc: f.Desc, Timezone: f.Timezone}
 	if c := f.Caps; c != nil {
 		doc.Capabilities = &rule.Capabilities{AdjFactors: c.AdjFactors, Continuous: c.Continuous, Options: c.Options, Fundamentals: c.Fundamentals,
-			Evidence: rule.Evidence{E2E: c.Evidence.E2E, Rules: c.Evidence.Rules}}
+			Evidence: rule.Evidence{E2E: c.Evidence.E2E, Rules: c.Evidence.Rules, Paper: c.Evidence.Paper}}
 	}
 	var err error
 	if doc.Default, err = body(&f.Default); err != nil {

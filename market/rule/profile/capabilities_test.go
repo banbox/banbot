@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -31,7 +32,7 @@ func TestEveryProfileDeclaresCapabilities(t *testing.T) {
 			t.Errorf("profile %s declares no capabilities block", name)
 			continue
 		}
-		for _, ev := range append(append([]string(nil), c.Evidence.E2E...), c.Evidence.Rules...) {
+		for _, ev := range slices.Concat(c.Evidence.E2E, c.Evidence.Rules, c.Evidence.Paper) {
 			if !testExists(t, ev) {
 				t.Errorf("profile %s: evidence %q is not a test of the repository (want <dir>:<TestName>)", name, ev)
 			}
