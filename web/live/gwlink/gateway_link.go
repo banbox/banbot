@@ -79,11 +79,9 @@ func (h *Link) NewGatewayLink(cfg config.GatewayLinkConfig, market *common.Dashb
 	if view := h.Deps.ConfigView(); view != nil && view.APIServer != nil && secret == view.APIServer.JWTSecretKey {
 		return nil, errors.New("gateway link requires a separate credential")
 	}
-	if cfg.DashboardURL != "" {
-		u, err := url.Parse(cfg.DashboardURL)
-		if err != nil || u.Host == "" || u.User != nil || u.Scheme != "https" && u.Scheme != "http" {
-			return nil, errors.New("invalid gateway link dashboard_url")
-		}
+	if cfg.DashboardURL != "" && !config.ValidDashboardURL(cfg.HelloDashboardURL()) {
+		// the gateway rejects the hello of an origin that fails this rule, and the robot would reconnect forever
+		return nil, errors.New("invalid gateway link dashboard_url: a bare https:// origin (http:// only for loopback) is required")
 	}
 	grants := make(map[string]bool)
 	for subject, accounts := range cfg.Grants {
@@ -162,6 +160,13 @@ func (l *gatewayLink) run(ctx context.Context) {
 		if time.Since(started) >= linkStableSession {
 			backoff = linkMinBackoff
 		}
+		var bye *byeError
+		if errors.As(err, &bye) && bye.permanent() {
+			// the same hello is rejected every time: retrying only hammers the gateway
+			log.Error("gateway link stopped: the gateway rejected this node's hello; fix the gateway_link settings or the node token and restart",
+				zap.String("node", l.cfg.NodeID), zap.String("code", bye.code), zap.String("reason", bye.reason))
+			return
+		}
 		log.Warn("gateway link disconnected", zap.String("node", l.cfg.NodeID), zap.String("reason", linkReason(err)))
 		wait := backoff
 		if n, rerr := rand.Int(rand.Reader, big.NewInt(int64(backoff/4)+1)); rerr == nil {
@@ -193,9 +198,14 @@ func linkReason(err error) string {
 
 var errLinkAuth = errors.New("gateway rejected the node token")
 
-type byeError struct{ code string }
+type byeError struct{ code, reason string }
 
 func (e *byeError) Error() string { return "gateway closed the link: " + e.code }
+
+// permanent reports a rejection that repeats until the configuration changes ("rejected": the hello is invalid
+// or the account is not bound to the node token). Other codes (replaced, timeout, revoked, protocol, shutdown)
+// are transient.
+func (e *byeError) permanent() bool { return e.code == "rejected" }
 
 func (l *gatewayLink) session(ctx context.Context) error {
 	secret, err := gateway.ReadSecret(l.cfg.TokenEnv, l.cfg.TokenFile)
@@ -231,7 +241,7 @@ func (l *gatewayLink) session(ctx context.Context) error {
 	defer conn.Close()
 
 	hello := gateway.Frame{Type: gateway.FrameHello, Version: 1, NodeID: l.cfg.NodeID, Label: l.cfg.Label, Accounts: []string{l.account},
-		DashboardURL: strings.TrimRight(l.cfg.DashboardURL, "/"), BotVersion: core.Version, WriteActions: l.writes, MaxInflight: linkSlots}
+		DashboardURL: l.cfg.HelloDashboardURL(), BotVersion: core.Version, WriteActions: l.writes, MaxInflight: linkSlots}
 	if err := send(hello); err != nil {
 		return err
 	}
@@ -241,7 +251,7 @@ func (l *gatewayLink) session(ctx context.Context) error {
 		return errors.New("no hello from gateway")
 	}
 	if reply.Type == gateway.FrameBye {
-		return &byeError{clipCode(reply.Code)}
+		return &byeError{clipCode(reply.Code), clipText(reply.Reason, 120)}
 	}
 	if reply.Type != gateway.FrameHello || reply.NodeID != l.cfg.NodeID {
 		return errors.New("unexpected hello")
@@ -266,7 +276,7 @@ func (l *gatewayLink) session(ctx context.Context) error {
 			}
 		case gateway.FramePong:
 		case gateway.FrameBye:
-			return &byeError{clipCode(f.Code)}
+			return &byeError{clipCode(f.Code), clipText(f.Reason, 120)}
 		case gateway.FrameReq:
 			select {
 			case l.slots <- struct{}{}:
@@ -284,9 +294,11 @@ func (l *gatewayLink) session(ctx context.Context) error {
 	}
 }
 
-func clipCode(s string) string {
-	if len(s) > 32 {
-		return s[:32]
+func clipCode(s string) string { return clipText(s, 32) }
+
+func clipText(s string, n int) string {
+	if len(s) > n {
+		return s[:n]
 	}
 	return s
 }

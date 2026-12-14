@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -203,6 +204,10 @@ func TestGatewayLinkRequiresSingleBoundAccountAndSafeConfig(t *testing.T) {
 		"reset forbidden":  func(c *config.GatewayLinkConfig) { c.WriteActions = []string{"reset_kill_switch"} },
 		"bad grant":        func(c *config.GatewayLinkConfig) { c.Grants = map[string][]string{"a b": {"acc"}} },
 		"bad dashboardurl": func(c *config.GatewayLinkConfig) { c.DashboardURL = "javascript:alert(1)" },
+		// the gateway rejects these announcements, so the link must refuse them before it dials
+		"remote http dashboard": func(c *config.GatewayLinkConfig) { c.DashboardURL = "http://bot.example.net" },
+		"dashboard path":        func(c *config.GatewayLinkConfig) { c.DashboardURL = "https://bot.example.net/ui" },
+		"dashboard query":       func(c *config.GatewayLinkConfig) { c.DashboardURL = "https://bot.example.net/?a=1" },
 	} {
 		cfg := good
 		mutate(&cfg)
@@ -387,3 +392,46 @@ func TestGatewayWriteWithoutLocalUserIsDenied(t *testing.T) {
 }
 
 func writeTestFile(path string, raw []byte) error { return os.WriteFile(path, raw, 0o600) }
+
+// A hello the gateway rejects ("rejected": here the account is not bound to the node token) repeats until the
+// configuration changes: the link reports it and stops instead of reconnecting forever.
+func TestGatewayLinkStopsOnPermanentRejection(t *testing.T) {
+	_, h := linkTestApp(t)
+	lg := startLinkGateway(t, nil)
+	nodes := filepath.Join(t.TempDir(), "nodes.json")
+	token, err := gateway.IssueNodeToken(nodes, "robot", "Robot One", "", []string{"other"}, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// a gateway that only knows the node token of another account
+	conf := filepath.Join(t.TempDir(), "gw.json")
+	clients := filepath.Join(t.TempDir(), "clients.json")
+	for path, value := range map[string]any{clients: map[string]any{"tokens": []any{}, "revoked_sha256": []string{}},
+		conf: map[string]any{"audience": "link-test", "token_file": clients, "node_token_file": nodes}} {
+		raw, _ := json.Marshal(value)
+		if err := writeTestFile(path, raw); err != nil {
+			t.Fatal(err)
+		}
+	}
+	g, err := gateway.Load(conf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var dials atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		dials.Add(1)
+		g.Handler().ServeHTTP(w, r)
+	}))
+	t.Cleanup(func() { g.Close(); srv.Close() })
+	lg.nodeToken, lg.srv = token, srv
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	if err := h.StartGatewayLink(ctx, linkConfig(lg, t), nil); err != nil {
+		t.Fatal(err)
+	}
+	// the minimum reconnect delay is one second: a retrying link would have dialled again by now
+	time.Sleep(2500 * time.Millisecond)
+	if n := dials.Load(); n != 1 {
+		t.Fatalf("the link dialled %d times after a permanent rejection, want 1", n)
+	}
+}

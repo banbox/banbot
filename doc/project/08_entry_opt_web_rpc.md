@@ -1876,11 +1876,11 @@ MCP 申请人用 `list_operations` 分页读取同一节点与账户内自己的
 | `url` | 网关来源，`wss://`（仅回环或 `localhost` 允许 `ws://`），`https://`/`http://` 自动转为 `wss://`/`ws://`，不带路径 |
 | `node_id`、`label` | 节点 ID（须与节点令牌绑定一致）与显示名 |
 | `token_env`/`token_file` | `bbn_` 节点令牌，不得等于 `jwt_secret_key`，每次连接重新读取 |
-| `dashboard_url` | 审批链接使用的 dashboard 来源 |
+| `dashboard_url` | 审批链接使用的 dashboard 来源；规则与网关校验 hello 的规则是同一个函数 `config.ValidDashboardURL`（无凭据/路径/查询/片段，`https`，`http` 仅回环或 `localhost`，不超过 256 字符，尾部 `/` 先去掉），加载配置（`APIServerConfig.Validate`）与启动链接时都据此报错 |
 | `grants` | 可选的主体到账户白名单；空表示接受网关已授权的任何主体 |
 | `write_actions` | 接受转发的写工具（契约内的名字）；空表示不接受写 |
 
-只在运行时绑定单账户时启用，`hello` 只报这一个账户；多账户机器人每账户运行一个节点进程，各用一个节点 ID 与令牌（`TestGatewayLinkRequiresSingleBoundAccountAndSafeConfig`）。配置无效只告警，不影响 API 启动。断线后指数退避重连，1 秒起、上限 60 秒，另加至多 25% 抖动，连接稳定 30 秒后复位（`TestGatewayLinkServesReadsAndReconnects`）；出站连接遵循代理环境变量。节点同时处理 4 个请求（读写共用），超出回 429。
+只在运行时绑定单账户时启用，`hello` 只报这一个账户；多账户机器人每账户运行一个节点进程，各用一个节点 ID 与令牌（`TestGatewayLinkRequiresSingleBoundAccountAndSafeConfig`）。配置无效只告警，不影响 API 启动。网关以 `bye{code:"rejected"}`（hello 无效，或账户未绑定到节点令牌）拒绝时，同一份配置每次都会被拒，链接记一条错误日志（含网关给的原因）并停止重连，修正配置或令牌后重启（`TestGatewayLinkStopsOnPermanentRejection`）；其余断线（`replaced`、`timeout`、`revoked`、网络错误）按指数退避重连，1 秒起、上限 60 秒，另加至多 25% 抖动，连接稳定 30 秒后复位（`TestGatewayLinkServesReadsAndReconnects`）；出站连接遵循代理环境变量。节点同时处理 4 个请求（读写共用），超出回 429。
 
 节点对每个 `req` 依次校验：`ts` 与本地时间（以 `hello` 的 `server_time_ms` 校正）相差不超过 60 秒，否则 409；帧 `id` 与 `nonce` 两分钟内不得重复，重复 409（去重表上限 4096 条，满时回 429）；`account` 等于绑定账户、主体通过 `grants`、账本绑定账户一致，否则 403（`TestGatewayLinkRejectsReplaysAndOverreach`）。读请求只放行声明了 `mcp.ExposeGateway` 的工具，以 `mcp.Read` 调用本地注册表，错误脱敏规则与 `gateway_read` 相同。
 
