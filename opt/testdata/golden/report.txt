@@ -36,30 +36,31 @@
 |:-------------------:|:-----------:|:-------------------:|:------------:|:--------------:|
 | 2023-11-14 17:13:20 |   1012.50   | 2023-11-14 22:13:20 |   1008.25    |     -4.25      |
 
-|              METRIC |               VALUE |
-|--------------------:|--------------------:|
-|       Backtest From | 2023-11-14 17:13:20 |
-|         Backtest To | 2023-11-17 05:13:20 |
-|     Max Open Orders |                   3 |
-| Total Orders/BarNum |               8/480 |
-|    Total Investment |                1000 |
-|       Final Balance |             1021.12 |
-|      Final WithDraw |                0.00 |
-|     Absolute Profit |               21.12 |
-|      Total Profit % |                2.1% |
-|           Total Fee |                2.40 |
-|       Avg Profit %% |             26.41%% |
-|          Total Cost |              800.00 |
-|            Avg Cost |              100.00 |
-|          Best Order |         12.5  12.5% |
-|         Worst Order |         -6.0  -6.0% |
-|          Max Assets |              1021.5 |
-|          Min Assets |               990.2 |
-|        Max DrawDown |       1.25% / 1.50% |
-|        Max DrawDown |             12 / 16 |
-|     Max Fund Occupy |                 300 |
-|  Max Occupy by Pair |                 120 |
-|          TimeFrames |                  1h |
-|            Win Rate |               62.5% |
-|      Sharpe/Sortino |         1.75 / 2.50 |
-|   Ulcer Index / UPI |      1.500% / 3.250 |
+|              METRIC |                             VALUE |
+|--------------------:|----------------------------------:|
+|       Backtest From |               2023-11-14 17:13:20 |
+|         Backtest To |               2023-11-17 05:13:20 |
+|     Max Open Orders |                                 3 |
+| Total Orders/BarNum |                             8/480 |
+|    Total Investment |                              1000 |
+|       Final Balance |                           1021.12 |
+|      Final WithDraw |                              0.00 |
+|     Absolute Profit |                             21.12 |
+|      Total Profit % |                              2.1% |
+|     Annual Return % | n/a (no_observations, 0 obs days) |
+|           Total Fee |                              2.40 |
+|       Avg Profit %% |                           26.41%% |
+|          Total Cost |                            800.00 |
+|            Avg Cost |                            100.00 |
+|          Best Order |                       12.5  12.5% |
+|         Worst Order |                       -6.0  -6.0% |
+|          Max Assets |                            1021.5 |
+|          Min Assets |                             990.2 |
+|        Max DrawDown |                     1.25% / 1.50% |
+|        Max DrawDown |                           12 / 16 |
+|     Max Fund Occupy |                               300 |
+|  Max Occupy by Pair |                               120 |
+|          TimeFrames |                                1h |
+|            Win Rate |                             62.5% |
+|      Sharpe/Sortino |                       1.75 / 2.50 |
+|   Ulcer Index / UPI |                    1.500% / 3.250 |

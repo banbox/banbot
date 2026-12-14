@@ -55,7 +55,8 @@ func RunSimBT(args *Options, snapshot *config.Spec, runner *TrialRunner) *errs.E
 | `AnnualDays` / `annualDays` | Sharpe/Sortino 的年化因子（每年的日观测数），由 `metrics.AnnualFactor(endMS, cals...)`（`opt/metrics`） 按所交易品种的日历计算：全天候市场为 365，否则为每年交易日数 |
 | `UlcerIndex`、`UlcerPerformanceIndex` | 指针指标，无法定义时可为 null |
 | `DailyEquity` / `dailyEquity` | `[UTC 日末毫秒, 权益]`，逐日不抽样 |
-| `DailyReturns` / `dailyReturns` | `[UTC 日末毫秒, 收益]`，观测日（`annualDays` 所计的日期）上相邻收盘的收益；`metrics.MeasuresByReturns(returns, annualDays) (sharpe, sortino float64, err error)`（`opt/metrics`）按给定年化因子算 Sharpe/Sortino |
+| `DailyReturns` / `dailyReturns` | `[UTC 日末毫秒, 收益]`，观测日（`annualDays` 所计的日期）上相邻收盘的收益；`metrics.MeasuresByReturns(returns, annualDays) (metrics.ReturnMeasures, error)`（`opt/metrics`）按给定年化因子算 `Sharpe`、`Sortino` 与 `AnnualReturn` |
+| `AnnualReturnPct` / `annualReturnPct`、`AnnualReturnDays`、`AnnualReturnMethod`、`AnnualReturnReason` | 年化收益率（百分数，指针，无可靠数值时为 null 并给出原因）、所用观测日数、定义名 `cagr_observation_days`、为空原因；由 `metrics.AnnualReturnOf(returns, annualDays) metrics.AnnualReturn`（字段 `Rate`、`Days`、`AnnualDays`、`Method`、`Reason`，方法 `Pct()`）计算，口径见[回测报告](../guide/reports.md#sampling) |
 | `FeeBreakdown` / `feeBreakdown` | 手续费按 `commission/tax/transfer/exchange/other/unitemised` 的基础货币合计及逐交易日 `daily[]`，之和等于 `totFee` |
 | `GapExits`、`DelistExits` | 数据空洞/退市强平单数 |
 | `GapExitPnlShare`、`DelistExitPnlShare` | 对应退出的绝对利润和占全部订单绝对利润和的比例 |
