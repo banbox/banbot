@@ -5,7 +5,7 @@ import (
 	"math"
 	"math/rand"
 
-	"github.com/banbox/banbot/stats"
+	"github.com/banbox/banbot/pkg/stats"
 )
 
 type OUExitConfig struct {

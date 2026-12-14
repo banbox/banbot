@@ -6,7 +6,7 @@ package trader
 // its OnBar, the Trader feeds hand-made bars (orm.DataSeries with Values), SimBroker matches the working
 // orders against the next bar and books every fill, fee and settlement event in the account ledger
 // (AccountLedger over ledger.Book, driven by the instrument's rule.RuleSet). The expectations in the tests
-// are computed by hand from the rule profiles (rule/profile/profiles/*.yml), not read back from the program.
+// are computed by hand from the rule profiles (market/rule/profile/profiles/*.yml), not read back from the program.
 
 import (
 	"math"
@@ -20,16 +20,16 @@ import (
 	accountpkg "github.com/banbox/banbot/biz/account"
 	"github.com/banbox/banbot/biz/orders"
 	"github.com/banbox/banbot/btime"
-	"github.com/banbox/banbot/calendar"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	exgmarket "github.com/banbox/banbot/exg/market"
+	"github.com/banbox/banbot/market/calendar"
+	"github.com/banbox/banbot/market/rule/profile"
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
 	ormCatalog "github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/rtenv"
-	"github.com/banbox/banbot/rule/profile"
 	"github.com/banbox/banbot/series"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"

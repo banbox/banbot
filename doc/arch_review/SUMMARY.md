@@ -20,7 +20,7 @@
 
 - 订单管理器收敛为 `SimBroker`（回测撮合与账本）与唯一的 `TSOrderMgr`；提交语义由 `tsCommitter` 区分（实盘 journal committer；混合回放用 `ReplayHub` + 内存同步 committer，不写文件、无协程）。`SharedOrderMgr` 删除，投影与 TP 阶梯只有一份，远程命令改为命令表。
 - 回放中 TP 触发时机的决定：阶梯止盈每个观察 bar 最多触发一档，入场 `StopBars` 按观察到的 feed 收盘 bar 计数，到期入场在推进模拟场所前处理；混合回放输出因此在这些边界上与旧共享路径不同（见 `project/05_biz_orders_live.md`）。
-- `biz` 拆为 `biz/{dashboard,account,rolls,orders,trader}` 与 `control`、`tools/dataio`，方向由 `bizDirection` 守护；`live` 包删除，外壳、cron、脚本信号并入 `runtime`，信号内核为 `script/signal`。
+- `biz` 拆为 `biz/{dashboard,account,rolls,orders,trader}` 与 `control`、`biz/dataio`，方向由 `bizDirection` 守护；`live` 包删除，外壳、cron、脚本信号并入 `runtime`，信号内核为 `script/signal`。
 - `biz/trader` 的 bar 流水线只有一条，模式差异收进 `BarPolicy`（`backtestPolicy`/`livePolicy`/`plainPolicy`）；串并行共用 `runAccount`，回测永远串行且按 key 排序；账户预解析使每 bar 零 map 查找。
 - 业务层只经 `execution/account` 的能力接口使用执行层，只经 `notify` 端口发通知。
 
@@ -28,7 +28,7 @@
 
 - `data` 拆为 `source/pipeline/replay/live/spider/fundamentals/sector/feaserver`；`data/pipeline.BarAssembler` 回测与实盘共用，`FeederSet + Driver` 取代泛型 Provider，订阅安装为状态机；实盘 ingress 用按 sid 哈希的固定 mailbox，spider 与 bot 之间为带类型标记的二进制帧。
 - `exg` 拆为 `venue/market/calendarsync/rulemap`。banexg 删除 `BanExchange` 全接口：`Venue` 为核心（身份、市场/币种目录、精度与手续费、录制回放），其余能力是适配器按需实现的小接口，调用方用 `banexg.As[T]`、`exg/venue` 的 `Capability`/`Require` 取用；banbot 删除 `VenueExchange`/`BotExchange`/`GetExg()`，`TestBanexgConcreteTypesAreNeverAsserted` 禁止断言具体交易所类型。`rule.Spec`/`calendar.Template` 是 banbot 类型，`rulemap` 是唯一映射层，有意不迁入 banexg。
-- `Calendar.Bind(tf)` 返回 `Grid`（ms 单口径，24x7 算术快路径）；`rule` 解析、校验、展开、冻结，YAML 在 `rule/profile`；goods 过滤器统一为 `Filter.Apply(*FilterContext)`；引用同步记忆由调用方持有，RefData 缓存挂在 `orm/catalog.Catalog` 上。
+- `Calendar.Bind(tf)` 返回 `Grid`（ms 单口径，24x7 算术快路径）；`rule` 解析、校验、展开、冻结，YAML 在 `market/rule/profile`；goods 过滤器统一为 `Filter.Apply(*FilterContext)`；引用同步记忆由调用方持有，RefData 缓存挂在 `orm/catalog.Catalog` 上。
 - 品种显示名：banexg `Market.Names` + 14 个适配器填写，banbot 侧 `instrument_name` 边表在市场同步时写入变化的名称（两个后端同一 TableSpec），读模型与 `tool symbols` 暴露 `names`。
 
 ### entry / opt / rpc / cli（ENT）
@@ -48,7 +48,7 @@
 ### factor（FAC）
 
 - 拆为 `factor/{core,store,inputs,panel,portfolio,input,account,expr,runner,strategies/statarb,backtest,research,stat}`；`OpDef` 注册表驱动 expr 与指标，Batch 与增量一致由 81 个算子的性质测试保证；`Validity uint8` 与稠密列使 500 资产动量 −36%。
-- `runner.Run` 拆为 Engine 阶段，回放与实盘共用 `runner/step.go` 的 `roundStep` 回合步进核；`Config` 拆为内嵌的 `InputConfig/DecisionConfig/AccountConfig/OutputConfig`。组合管线 Selector→Allocator→Constraints，风险数学统一在 `quant/risk`，生产统计内核 `factor/stat` 与离线 `lab/*` 分离（`TestLabIsolated`）。
+- `runner.Run` 拆为 Engine 阶段，回放与实盘共用 `runner/step.go` 的 `roundStep` 回合步进核；`Config` 拆为内嵌的 `InputConfig/DecisionConfig/AccountConfig/OutputConfig`。组合管线 Selector→Allocator→Constraints，风险数学统一在 `pkg/stats/risk`，生产统计内核 `factor/stat` 与离线 `lab/*` 分离（`TestLabIsolated`）。
 - 账本：`ledger.Ledger` 接口，float64 `Sleeve`（因子回放）与 dnum `BookLedger`（对拍）共用资金费/爆仓规则。
 - 注册表：`runner.Registry`、`research.Models` 等显式值，`internal/defs` 的 `Definition` 与 `internal/trial` 的 `Trial`（opt 与 factor 共享）。
 - `pkg/exprlang` 是 `derive` 与 `factor/expr` 共用的词法/解析/AST/限额/元数/常量折叠前端（FAC-14，见 §3）。
@@ -58,7 +58,7 @@
 - `rtenv.Env`（`Core, Clock, Config, Symbols, Storage, Markets`）取代 5 处依赖袋，`core.State` 拆分，`core.Mode` 枚举替代冗余字段，约 168 个 `With*` 迁移后缀移除；`runtime.Exec`(local/shared/hub) 与 `lifecycle` 类型化；`Runtime.Fork` 供 trial 并行。
 - 配置 `Raw → Spec` 两层：结构体 tag 驱动校验、默认值、JSON Schema（`doc/config.schema.json`）与键参考；运行时持不可变 `*config.Spec`（`TestSpecViewIsReadOnly`）。未知键报错；历史快照宽松只读解析。
 - 策略 SDK：`OnData` 单一入口、`Spec` + `Handlers`、选项式 `Enter/Exit`；`StratJob` 导出方法 13 个（`Data/Enter/Exit/Position/IsLive/IsBacktest/IsRealLive/IsWarmUp/NowMS` 与 `Orders()/Feeds()/Facts()/Wallet()` 四个值类型 facet），导出字段 7 个，执行状态私有并经 `strat.JobEngine` 访问；引擎内核在 `strat/engine`，JS 适配器在 `script/stratjs`（预编译 Callable，DualMA 9.2→2.3µs/bar，JS/原生约 15×→4×）。
-- 关停钩子统一为 `internal/shutdown.Stack`（LIFO、带 ctx、错误合并、幂等）；`utils` 解散为 `banio/stats/fsx/textx/colls/sysx/cliui/notify`，`com` 拆为 `marketstate`/`sched`。
+- 关停钩子统一为 `internal/shutdown.Stack`（LIFO、带 ctx、错误合并、幂等）；`utils` 解散为 `pkg/banio/stats/fsx/textx/colls/sysx/cliui/notify`，`com` 拆为 `marketstate`/`sched`。
 - 进程级单例（熔断开关、进程登记、脚本宿主接线、BanIO 连接等）收归 `entry.Root`，由 `cli.App` 创建，经 cobra 上下文与 `entry.Process.Root` 向下传递。
 
 ### orm / derive（ORM）
@@ -88,7 +88,7 @@
 
 ### 目录重组（尚未执行）
 
-顶层 52 个目录的归并方案由 `scripts/dirmove`（幂等，`moves.txt` 为清单）一次完成：通用库（`colls fsx textx sysx cliui banio sched stats`、`quant/risk`）入 `pkg/`，纯市场模型（`calendar rule pricing`）入 `market/`，`control tools/dataio audit` 入 `biz/`，`preflight` 入 `entry/`，`rpc→notify/channel`，`runtimeplan→runtime/plan`，`tools→cli/tool/offline`，`derive→orm/derive`；试跑 52→35 个顶层目录，`go build/vet`、`go test ./internal/archtest/ ./scripts/` 通过。有意不动：公开 SDK 路径（`core config btime strat orm exg data execution factor biz entry opt goods kb script`，被 banstrats/banstagy 与 bandoc 引用）、`series`（并入 `rtenv` 会让 Env 句柄包依赖 `orm/fin`，并入 `data` 会让 `strat` 反向依赖 `data`）、`rtenv`、`marketstate`、`research`/`lab`、`tmp`（嵌套模块边界，由 `scripts/module_isolation_test.go` 守卫）。文档中的包路径在迁移时由 `go run ./scripts/dirmove -docs` 改写。
+顶层 52 个目录归并为 34 个，由一次性迁移工具 `scripts/dirmove` 完成（迁移后已删除）：通用库（`colls fsx textx sysx cliui banio sched stats`、`pkg/stats/risk`）入 `pkg/`，纯市场模型（`calendar rule pricing`）入 `market/`，`control biz/dataio audit` 入 `biz/`，`preflight` 入 `entry/`，`rpc→notify/channel`，`runtimeplan→runtime/plan`，`tools→cli/tool/offline`，`derive→orm/derive`；`go build/vet` 与全量测试通过。有意不动：公开 SDK 路径（`core config btime strat orm exg data execution factor biz entry opt goods kb script`，被 banstrats/banstagy 与 bandoc 引用）、`series`（并入 `rtenv` 会让 Env 句柄包依赖 `orm/fin`，并入 `data` 会让 `strat` 反向依赖 `data`）、`rtenv`、`marketstate`、`research`/`lab`、`tmp`（嵌套模块边界，由 `scripts/module_isolation_test.go` 守卫）。
 
 ## 3. 有意保留的设计与实测证据
 
@@ -143,7 +143,7 @@
 - 回测 feeder 保持单线程堆调度（多 goroutine 更慢且结果不一致，确定性优先）；`BarPriority` 哈希排序；`deferOpenBucket` 合并未闭合桶；`determinism.go` 的稳定遍历与 `cachedOpenOrders` 增量补丁。
 - `rollBook` + `rollExec`（共享状态机 + 可替换执行器，回测/实盘一致性有测试，是其他重构的范本）；`ts_admission` 的 `admitTimeSeriesEntry`。
 - WebSocket 的“监控不得阻塞交易事件循环”的非阻塞发布；`mcp.Registry` 的 Level 机制；登录加固（PoW、login guard、turnstile）与配对协议、凭据生成的算法本身。
-- 本地 Unix socket 的 4MiB 上限、禁止未知字段、失败原因不回传的安全策略；`calendar/pricing` 的算法与基准；`allocation.go` 的 `big.Rat` 精确量化；`computation.go` 的多消费者 lockstep 共享计算（10 消费者摊销 5.1→2.65ms）；Session 的 `fork/commit` 事务语义。
+- 本地 Unix socket 的 4MiB 上限、禁止未知字段、失败原因不回传的安全策略；`market/calendar/pricing` 的算法与基准；`allocation.go` 的 `big.Rat` 精确量化；`computation.go` 的多消费者 lockstep 共享计算（10 消费者摊销 5.1→2.65ms）；Session 的 `fork/commit` 事务语义。
 - 日志批量写（`buffered_log.go`）、`opt/equity_replay.go` 与 `opt/repro` 的确定性比对；`btime.ClockState` 每 Runtime 独立时钟。
 
 ## 5. 破坏性变更
@@ -153,7 +153,7 @@
 | 范围 | 变更 | 处理方式 |
 |---|---|---|
 | 策略 SDK | `OnData` 单一数据入口（`OnBar` 为主周期语法糖），`OnWs*`/`OnInfoBar` 删除；`TradeStrat` = `Spec` + `Handlers`；选项式 `Enter/Exit`；`btime` 会话常量删除，改用 `calendar.NamedSession`；`StratJob` 导出方法收敛为 13 个（其余移入 `Orders()/Feeds()/Facts()/Wallet()` facet），`job.Eng()` 删除，检查/规划改用 `strat.PlanJob` | 按 `strat_api_migration.md` 的新旧对照迁移 |
-| Go 导入路径 | `utils` 解散为 `banio/stats/fsx/textx/colls/sysx/cliui/notify/calendar`；`orm`、`execution`、`factor`、`data`、`biz`、`exg` 拆为子包；`factor/statistics` 拆为 `factor/stat` 与 `lab/*`；`com` 拆为 `marketstate`/`sched`；`llm` → `web/agent/model`；`live` 包删除（外壳/cron/脚本信号 → `runtime`，信号内核 → `script/signal`）；`core.ExitCalls/AddExitCall/RunExitCalls/StopAll` 删除，改用 `State.OnExit`/`Runtime.OnClose`（LIFO）；`init()` 副作用改为显式 `entry.SetupProcess()`/`testenv.Setup()`；orm 公开方法 ctx 在前，`InOutOrder.Save(ctx)`；`runner.Config` 拆为嵌入子结构；`exg/venue.PutOrderRes`、`orm.DumpSink` 删除 | 按编译错误迁移；包职责见 `project/README.md` §3；目录重组执行后路径再变一次（见 §2） |
+| Go 导入路径 | `utils` 解散为 `pkg/banio/stats/fsx/textx/colls/sysx/cliui/notify/calendar`；`orm`、`execution`、`factor`、`data`、`biz`、`exg` 拆为子包；`factor/statistics` 拆为 `factor/stat` 与 `lab/*`；`com` 拆为 `marketstate`/`sched`；`llm` → `web/agent/model`；`live` 包删除（外壳/cron/脚本信号 → `runtime`，信号内核 → `script/signal`）；`core.ExitCalls/AddExitCall/RunExitCalls/StopAll` 删除，改用 `State.OnExit`/`Runtime.OnClose`（LIFO）；`init()` 副作用改为显式 `entry.SetupProcess()`/`testenv.Setup()`；orm 公开方法 ctx 在前，`InOutOrder.Save(ctx)`；`runner.Config` 拆为嵌入子结构；`exg/venue.PutOrderRes`、`orm.DumpSink` 删除 | 按编译错误迁移；包职责见 `project/README.md` §3；目录重组执行后路径再变一次（见 §2） |
 | 命令行与嵌入 | 命令迁入 `cli/<group>`，`config.CmdArgs` 删除；`normalizeLegacyFlags` 删除（旧单横线参数不再被改写，统一 `--flag`）；嵌入方由 `entry.AddCommand/RunCmd/RunBackTest(args)` 改为 `cli.*` 与 `entry.RunBackTest(entry.RunOptions)`；子进程用显式参数（`--workbench-spec @file`、隐藏 `--no-lifecycle`），不再读 `BANBOT_OPT_WORKBENCH`/`BANBOT_LIFECYCLE`/`BANBOT_BT_ORDER_LIFECYCLE`；`tool test-live-bars` 删除，实盘不再支持 `--out` 转储 | 命令行用法不变（golden 测试锁定）；嵌入代码按编译错误迁移 |
 | 配置 | 未知配置键报错；已存的历史快照宽松只读解析（未知键为警告），重跑仍严格；`UnifiedConfig/RunSpec/Snapshot/PolicyV2/GetConfig` 删除；新增键 `ingress_workers`；`api_server.enforce_legacy_write_roles` 删除（配置中仍写会被拒绝） | 以 `doc/config.schema.json` 与键参考校验配置；旧引擎等价行为用 `bt_compat` 预设 |
 | Hub 与机器人 | 泛型类型化 RPC 的线协议变更，Hub 与机器人必须同一构建；spider↔bot 改为带类型标记的二进制帧（int64/float64 位精确/NULL）+ 整数 topic，不再是 JSON | 两端同时升级 |
@@ -175,5 +175,4 @@
 - Web 仍有手写 handler（WebSocket 升级、multipart 上传、`strat_call` 自由 JSON、Agent SSE）与 3 处直接 `mcp.RegisterExposed`。
 - 因子函数目录与 `derive` 函数目录因 NaN 语义不兼容保持两份，重叠区靠属性测试对拍。
 - 回放中 TP/入场 `StopBars` 的触发边界与旧共享路径不同（§2 biz）。
-- 目录重组尚未执行；执行前需重新试跑 `scripts/dirmove`。
 - 自动化覆盖的限制：默认 `go test ./...` 无库可跑，需真库的测试均为后端契约、WAL、迁移与端到端；QuestDB e2e 在多进程并发下被真库争用放大。

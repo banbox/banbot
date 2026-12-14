@@ -8,7 +8,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/banbox/banbot/textx"
+	"github.com/banbox/banbot/pkg/textx"
 )
 
 // Severity of an Issue.

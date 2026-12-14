@@ -17,12 +17,12 @@ import (
 
 	"github.com/banbox/banbot/strat/engine"
 
-	"github.com/banbox/banbot/calendar"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/data/source"
 	"github.com/banbox/banbot/internal/testutil"
+	"github.com/banbox/banbot/market/calendar"
 	"github.com/banbox/banbot/orm"
 	ormFin "github.com/banbox/banbot/orm/fin"
 	ormStorage "github.com/banbox/banbot/orm/storage"

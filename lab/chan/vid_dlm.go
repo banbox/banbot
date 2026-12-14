@@ -3,7 +3,7 @@ package chanlab
 import (
 	"errors"
 
-	"github.com/banbox/banbot/stats"
+	"github.com/banbox/banbot/pkg/stats"
 )
 
 // DynamicAR1 models Pole Ch3: y[t]=beta[t]*y[t-1]+epsilon[t], with

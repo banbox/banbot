@@ -228,7 +228,7 @@ pairlists:  # 交易对过滤器，按从上到下的顺序逐个过滤应用。
   - name: ShuffleFilter  # 随机打乱
     seed: 42  # 随机数种子，可选
 accounts:
-  user1:  # 这里是账户名字，可任意，会在rpc消息中使用
+  user1:  # 这里是账户名字，可任意，会在通知消息中使用
     no_trade: false  # 是否禁止此账户交易
     stake_rate: 1  # 开单金额倍率，相对于默认的
     leverage: 0  # 合约杠杆，优先级高于默认的
@@ -276,12 +276,12 @@ rpc_channels:  # 支持的全部rpc渠道
     min_intv_secs: 300  # 最小发送间隔（秒）
     touser: 'recipient@abc.com'  # 收件人邮箱地址
   # 企业微信通知渠道
-  wx_notify:  # rpc的渠道名
+  wx_notify:  # 通知渠道名
     corp_id: ww0f5246485154fgf
     agent_id: '100034234'
     corp_secret: brfgnkerntkjbvheokrgmkg-BfgmierBfgvcx
     touser: '@all'
-    type: wework  # rpc类型
+    type: wework  # 通知渠道类型
     msg_types: [exception]  # 允许发送的消息类型
     accounts: []  # 允许的账户，为空允许所有
     keywords: []  # 消息过滤关键词

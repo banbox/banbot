@@ -7,7 +7,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/banbox/banbot/textx"
+	"github.com/banbox/banbot/pkg/textx"
 )
 
 // A configuration split across two levels keeps credentials out of the file users edit:

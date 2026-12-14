@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/rpc"
+	rpc "github.com/banbox/banbot/notify/channel"
 	agentmodel "github.com/banbox/banbot/web/agent/model"
 	"github.com/banbox/banbot/web/inspect"
 	"github.com/cloudwego/eino/schema"

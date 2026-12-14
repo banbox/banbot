@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/btime"
-	"github.com/banbox/banbot/cliui"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
 	datasource "github.com/banbox/banbot/data/source"
@@ -27,6 +26,7 @@ import (
 	"github.com/banbox/banbot/orm/series"
 	"github.com/banbox/banbot/orm/series/seriestest"
 	ormStorage "github.com/banbox/banbot/orm/storage"
+	"github.com/banbox/banbot/pkg/cliui"
 	"github.com/banbox/banbot/web/op"
 	wdata "github.com/banbox/banbot/web/workspace/data"
 	"github.com/banbox/banexg"

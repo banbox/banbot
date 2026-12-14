@@ -13,12 +13,12 @@ import (
 	"strings"
 
 	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/fsx"
 	"github.com/banbox/banbot/opt"
 	optools "github.com/banbox/banbot/opt/tools"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/orm/ormu"
-	"github.com/banbox/banbot/textx"
+	"github.com/banbox/banbot/pkg/fsx"
+	"github.com/banbox/banbot/pkg/textx"
 	"github.com/banbox/banbot/web/base"
 	utils2 "github.com/banbox/banexg/utils"
 )

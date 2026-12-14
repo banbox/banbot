@@ -5,8 +5,8 @@ import (
 	"math"
 
 	fcore "github.com/banbox/banbot/factor/core"
-	"github.com/banbox/banbot/quant/risk"
-	"github.com/banbox/banbot/stats"
+	"github.com/banbox/banbot/pkg/stats"
+	"github.com/banbox/banbot/pkg/stats/risk"
 )
 
 // PopulateContextRiskFromFrame extracts valid positive "volatility" (or cfg.VolatilityColumn)

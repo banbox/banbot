@@ -2,8 +2,8 @@ package runtime
 
 import (
 	"github.com/banbox/banbot/biz"
-	"github.com/banbox/banbot/control"
-	"github.com/banbox/banbot/rpc"
+	"github.com/banbox/banbot/biz/control"
+	rpc "github.com/banbox/banbot/notify/channel"
 )
 
 // newNotificationSession assembles the rpc session of one runtime: delivery

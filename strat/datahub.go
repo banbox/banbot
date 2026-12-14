@@ -9,7 +9,7 @@ import (
 	"sync/atomic"
 
 	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banbot/stats"
+	"github.com/banbox/banbot/pkg/stats"
 	utils2 "github.com/banbox/banexg/utils"
 	ta "github.com/banbox/banta"
 )

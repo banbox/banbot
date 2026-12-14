@@ -4,7 +4,7 @@ import (
 	"errors"
 	"math"
 
-	"github.com/banbox/banbot/stats"
+	"github.com/banbox/banbot/pkg/stats"
 )
 
 // CUSUMEvents implements AFML snippet 2.4 on levels (use log prices for log returns).

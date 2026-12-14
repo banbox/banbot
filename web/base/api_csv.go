@@ -12,7 +12,7 @@ import (
 	"strings"
 
 	"github.com/banbox/banbot/btime"
-	"github.com/banbox/banbot/fsx"
+	"github.com/banbox/banbot/pkg/fsx"
 	"github.com/banbox/banbot/web/op"
 	"github.com/gofiber/fiber/v2"
 )

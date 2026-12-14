@@ -3,9 +3,9 @@ package ledger
 import (
 	"math"
 
-	"github.com/banbox/banbot/calendar"
 	"github.com/banbox/banbot/execution/dnum"
-	"github.com/banbox/banbot/rule"
+	"github.com/banbox/banbot/market/calendar"
+	"github.com/banbox/banbot/market/rule"
 )
 
 // Live pre-check of an order against what is already known about the market, shared by the roll legs of a

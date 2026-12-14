@@ -13,9 +13,9 @@ import (
 
 	"github.com/banbox/banbot/core"
 	bdata "github.com/banbox/banbot/data"
-	"github.com/banbox/banbot/derive"
 	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/derive"
 	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banbot/web/base"

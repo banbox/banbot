@@ -4,7 +4,7 @@ import (
 	"errors"
 	"math"
 
-	"github.com/banbox/banbot/stats"
+	"github.com/banbox/banbot/pkg/stats"
 )
 
 // ProbabilisticSharpe implements AFML 14.7.2. Observed and benchmark Sharpe

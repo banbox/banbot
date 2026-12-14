@@ -7,10 +7,10 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/banbox/banbot/colls"
 	"github.com/banbox/banbot/data/source"
 	"github.com/banbox/banbot/internal/goroutine"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/pkg/colls"
 )
 
 // LiveSourceSubscription explicitly owns producers that outlive SubscribeLive.

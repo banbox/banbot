@@ -11,7 +11,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/banbox/banbot/textx"
+	"github.com/banbox/banbot/pkg/textx"
 )
 
 // Attachment 表示邮件附件

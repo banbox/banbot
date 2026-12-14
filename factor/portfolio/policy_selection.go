@@ -6,7 +6,7 @@ import (
 	"sort"
 
 	fcore "github.com/banbox/banbot/factor/core"
-	"github.com/banbox/banbot/stats"
+	"github.com/banbox/banbot/pkg/stats"
 )
 
 type rankedAsset struct {

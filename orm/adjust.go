@@ -6,7 +6,7 @@ import (
 	"strings"
 
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/stats"
+	"github.com/banbox/banbot/pkg/stats"
 )
 
 // Names of the adjustment modes in configuration and APIs.

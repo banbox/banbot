@@ -6,9 +6,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/banbox/banbot/market/rule"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormtest"
-	"github.com/banbox/banbot/rule"
 	"github.com/banbox/banexg"
 )
 

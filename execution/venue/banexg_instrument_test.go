@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/execution/ledger"
-	"github.com/banbox/banbot/rule"
+	"github.com/banbox/banbot/market/rule"
 	"github.com/banbox/banexg"
 )
 

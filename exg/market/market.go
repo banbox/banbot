@@ -14,9 +14,9 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/rule"
-	"github.com/banbox/banbot/rule/profile"
-	"github.com/banbox/banbot/textx"
+	"github.com/banbox/banbot/market/rule"
+	"github.com/banbox/banbot/market/rule/profile"
+	"github.com/banbox/banbot/pkg/textx"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/bex"
 	"github.com/banbox/banexg/errs"

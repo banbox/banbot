@@ -5,7 +5,7 @@ import (
 	"math"
 	"slices"
 
-	"github.com/banbox/banbot/stats"
+	"github.com/banbox/banbot/pkg/stats"
 )
 
 // SequentialQuantileTails sorts independently inside each prior tail, in column

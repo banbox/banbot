@@ -6,7 +6,7 @@ import (
 
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
-	"github.com/banbox/banbot/rule"
+	"github.com/banbox/banbot/market/rule"
 )
 
 // BenchmarkBookTrade is the in-memory ledger's cost per fill: a rule-bound futures round trip (open, then

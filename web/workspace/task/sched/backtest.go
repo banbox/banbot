@@ -13,7 +13,7 @@ import (
 
 	"github.com/banbox/banbot/internal/goroutine"
 	"github.com/banbox/banbot/orm/ormu"
-	"github.com/banbox/banbot/sysx"
+	"github.com/banbox/banbot/pkg/sysx"
 	tasks "github.com/banbox/banbot/web/workspace/task"
 	"go.uber.org/zap"
 )

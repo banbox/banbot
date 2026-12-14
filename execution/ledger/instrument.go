@@ -8,7 +8,7 @@ import (
 	"math"
 
 	"github.com/banbox/banbot/execution/dnum"
-	"github.com/banbox/banbot/rule"
+	"github.com/banbox/banbot/market/rule"
 )
 
 // ErrUnsupported marks a market feature the ledger does not implement. errors.Is matches every

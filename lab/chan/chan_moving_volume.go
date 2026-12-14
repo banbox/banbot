@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"math"
 
-	"github.com/banbox/banbot/stats"
+	"github.com/banbox/banbot/pkg/stats"
 )
 
 // MovingVolumeBarPrices rebuilds equal-volume bar terminal prices backwards

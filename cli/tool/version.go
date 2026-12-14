@@ -7,11 +7,11 @@ import (
 	"runtime/debug"
 	"strconv"
 
-	"github.com/banbox/banbot/banio"
 	"github.com/banbox/banbot/cli/cmdkit"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/entry"
 	"github.com/banbox/banbot/orm/storage"
+	"github.com/banbox/banbot/pkg/banio"
 	"github.com/spf13/cobra"
 )
 

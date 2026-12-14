@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/btime"
-	"github.com/banbox/banbot/calendar/ohlcv"
+	"github.com/banbox/banbot/market/calendar/ohlcv"
 )
 
 func TestMain(m *testing.M) {

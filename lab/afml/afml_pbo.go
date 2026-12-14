@@ -5,7 +5,7 @@ import (
 	"math"
 	"math/big"
 
-	"github.com/banbox/banbot/stats"
+	"github.com/banbox/banbot/pkg/stats"
 )
 
 // CSCVMetric scores one trial's time-ordered synchronous performance samples;

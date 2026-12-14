@@ -63,12 +63,12 @@ import (
 
 	"github.com/banbox/banbot/orm/schemas"
 
-	"github.com/banbox/banbot/calendar"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/exg/calendarsync"
 	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/internal/testenv"
 	"github.com/banbox/banbot/internal/testutil"
+	"github.com/banbox/banbot/market/calendar"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/calendarstore"
 	ormCatalog "github.com/banbox/banbot/orm/catalog"

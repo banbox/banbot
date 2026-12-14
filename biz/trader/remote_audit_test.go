@@ -13,9 +13,9 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/biz"
+	"github.com/banbox/banbot/biz/control"
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/control"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banexg/log"

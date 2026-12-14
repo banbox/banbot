@@ -6,7 +6,7 @@ import (
 	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
-	"github.com/banbox/banbot/rule"
+	"github.com/banbox/banbot/market/rule"
 )
 
 // A China-futures account below its margin in use is due for liquidation in the backtest ledger (Book.Value, the

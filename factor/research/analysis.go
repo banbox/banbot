@@ -7,7 +7,7 @@ import (
 	"sort"
 
 	fcore "github.com/banbox/banbot/factor/core"
-	"github.com/banbox/banbot/stats"
+	"github.com/banbox/banbot/pkg/stats"
 )
 
 // AnalysisSchemaVersion is the schema_version of Analysis, the stable single-factor analysis result

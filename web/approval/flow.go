@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	ctl "github.com/banbox/banbot/control"
+	ctl "github.com/banbox/banbot/biz/control"
 
 	"github.com/banbox/banbot/internal/goroutine"
 	"github.com/banbox/banbot/web/mcp"

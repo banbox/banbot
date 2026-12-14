@@ -5,7 +5,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/banbox/banbot/calendar"
+	"github.com/banbox/banbot/market/calendar"
 	"github.com/banbox/banbot/orm"
 	ormCatalog "github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/ormtest"

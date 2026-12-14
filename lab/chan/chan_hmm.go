@@ -7,7 +7,7 @@ import (
 	"runtime"
 	"sync"
 
-	"github.com/banbox/banbot/stats"
+	"github.com/banbox/banbot/pkg/stats"
 )
 
 // BinaryHMM has two hidden states and symbols 0 (down) and 1 (up). Initial

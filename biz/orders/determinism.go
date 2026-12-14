@@ -7,9 +7,9 @@ import (
 	"slices"
 
 	"github.com/banbox/banbot/biz"
-	"github.com/banbox/banbot/colls"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/orm/ormo"
+	"github.com/banbox/banbot/pkg/colls"
 	"github.com/banbox/banbot/strat"
 )
 

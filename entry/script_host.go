@@ -7,7 +7,7 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/banbox/banbot/control"
+	"github.com/banbox/banbot/biz/control"
 	"github.com/banbox/banbot/core"
 
 	"github.com/banbox/banbot/biz"

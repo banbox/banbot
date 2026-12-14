@@ -252,7 +252,7 @@ default:
     - {name: commission, rate: 0, min: 0}
 ```
 
-加载方式（`profile` 即 `github.com/banbox/banbot/rule/profile`，YAML 解码只在该包）：
+加载方式（`profile` 即 `github.com/banbox/banbot/market/rule/profile`，YAML 解码只在该包）：
 
 ```go
 resolver, err := profile.NewResolver() // 含全部内置 profile 的独立解析器

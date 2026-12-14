@@ -12,14 +12,14 @@ import (
 	"sync"
 	"time"
 
-	"github.com/banbox/banbot/control"
+	"github.com/banbox/banbot/biz/control"
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/internal/goroutine"
 	"github.com/banbox/banbot/notify"
-	"github.com/banbox/banbot/rpc"
-	"github.com/banbox/banbot/sched"
+	rpc "github.com/banbox/banbot/notify/channel"
+	"github.com/banbox/banbot/pkg/sched"
 	"github.com/banbox/banbot/script"
 	"github.com/banbox/banbot/script/hosts"
 	scriptsignal "github.com/banbox/banbot/script/signal"

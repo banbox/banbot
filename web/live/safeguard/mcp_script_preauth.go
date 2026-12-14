@@ -11,7 +11,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/banbox/banbot/control"
+	"github.com/banbox/banbot/biz/control"
 
 	"github.com/banbox/banbot/web/live/access"
 	"github.com/banbox/banbot/web/live/common"

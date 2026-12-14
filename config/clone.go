@@ -1,8 +1,8 @@
 package config
 
 import (
-	"github.com/banbox/banbot/colls"
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/pkg/colls"
 )
 
 // Configurations are copied by one reflection walk over the exported fields, so a field added to a struct is

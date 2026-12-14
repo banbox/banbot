@@ -10,15 +10,15 @@ import (
 	"github.com/banbox/banbot/rtenv"
 
 	"github.com/banbox/banbot/marketstate"
-	"github.com/banbox/banbot/stats"
+	"github.com/banbox/banbot/pkg/stats"
 
 	utils2 "github.com/banbox/banexg/utils"
 
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/market/rule"
 	"github.com/banbox/banbot/orm/ormo"
-	"github.com/banbox/banbot/rule"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	ta "github.com/banbox/banta"

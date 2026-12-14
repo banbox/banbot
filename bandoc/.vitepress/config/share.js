@@ -2,7 +2,7 @@ export function getApiMenus(lang=''){
     const prefix = `${lang}/api`
     return [
         {text: 'runtime', link: `${prefix}/runtime`},
-        {text: 'rpc', link: `${prefix}/rpc`},
+        {text: 'notify/channel', link: `${prefix}/rpc`},
         {text: 'web', link: `${prefix}/web`},
         {text: 'factor / cross-section', link: `${prefix}/factor`},
         {text: 'core', link: `${prefix}/core`},

@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/banbox/banbot/audit"
+	"github.com/banbox/banbot/biz/audit"
 	"github.com/banbox/banbot/execution/ledger"
 	fstore "github.com/banbox/banbot/factor/store"
 	"github.com/banbox/banbot/orm"

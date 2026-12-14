@@ -18,7 +18,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/banbox/banbot/stats"
+	"github.com/banbox/banbot/pkg/stats"
 	"gopkg.in/yaml.v3"
 )
 

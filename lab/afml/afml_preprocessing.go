@@ -5,7 +5,7 @@ import (
 	"math"
 	"slices"
 
-	"github.com/banbox/banbot/stats"
+	"github.com/banbox/banbot/pkg/stats"
 )
 
 // ExpandingFractionalDifference implements AFML snippet 5.2, including its

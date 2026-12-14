@@ -6,13 +6,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/banbox/banbot/banio"
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/data/spider"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/catalog"
+	"github.com/banbox/banbot/pkg/banio"
 	"github.com/banbox/banbot/rtenv"
 )
 

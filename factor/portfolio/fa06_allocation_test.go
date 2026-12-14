@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	fcore "github.com/banbox/banbot/factor/core"
-	"github.com/banbox/banbot/quant/risk"
+	"github.com/banbox/banbot/pkg/stats/risk"
 )
 
 func TestFA06DiagonalIdentitiesAndCorrelatedCovarianceProperties(t *testing.T) {

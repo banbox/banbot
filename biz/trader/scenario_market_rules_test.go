@@ -4,8 +4,8 @@ import (
 	"github.com/banbox/banbot/strat/engine"
 	"testing"
 
-	"github.com/banbox/banbot/calendar"
 	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/market/calendar"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"

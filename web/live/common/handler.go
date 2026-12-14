@@ -3,7 +3,7 @@ package common
 import (
 	"sync"
 
-	"github.com/banbox/banbot/control"
+	"github.com/banbox/banbot/biz/control"
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/web/approval"

@@ -3,9 +3,9 @@ package download
 import (
 	"context"
 
-	"github.com/banbox/banbot/cliui"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/series"
+	"github.com/banbox/banbot/pkg/cliui"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 )

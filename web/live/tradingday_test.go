@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/banbox/banbot/calendar"
+	"github.com/banbox/banbot/market/calendar"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/web/live/common"
 )

@@ -5,11 +5,11 @@ import (
 	"math"
 	"time"
 
+	"github.com/banbox/banbot/market/pricing"
 	"github.com/banbox/banbot/orm"
 	ormCatalog "github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/refdata"
 	ormSeries "github.com/banbox/banbot/orm/series"
-	"github.com/banbox/banbot/pricing"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 )

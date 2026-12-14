@@ -1,18 +1,18 @@
-# 09 交易日历与分桶（calendar/）模块介绍
+# 09 交易日历与分桶（market/calendar/）模块介绍
 
-> 读者：要修改 `calendar/` 或在上层接入日历分桶的开发者或 AI。
+> 读者：要修改 `market/calendar/` 或在上层接入日历分桶的开发者或 AI。
 > 依据：当前工作区源码。日历的取数、`calendar_id` 推导与装载见 [03](03_exchange_goods.md) §6a，持久化与运行时日历服务见 [02](02_data_storage.md)「运行时日历服务」。
 
 ## 定位与职责
 
-`calendar/` 是纯包（只依赖标准库，不依赖 banbot 其它包与 banexg），回答两类问题：
+`market/calendar/` 是纯包（只依赖标准库，不依赖 banbot 其它包与 banexg），回答两类问题：
 
 - 某个时刻属于哪个交易日、哪个时段，是否在交易中，下一次开盘/上一次收盘是何时；
 - 某个时刻属于某周期的哪根 bar（桶），两个时刻之间有多少根 bar，从某时刻回推 N 根 bar 的起点。
 
 `Calendar` 构建后不可变，可并发读；查询走预计算索引，不分配内存。所有“按周期”的查询只有一套 API：`Calendar.Bind(tfMS) Grid`，周期统一用毫秒（`int64`）。24x7 市场使用内置的 `FullDay`，所有操作是纯 epoch 取整。包内不出现任何交易所名或市场名，差异全部由传入的交易日数据表达。
 
-不负责：日历的持久化、从 banexg 拉取与类型转换（由上层把 `banexg.TradingDay` 转成 `calendar.Day`）、时区数据库的嵌入（`New` 用 `time.LoadLocation`，可执行文件需带 tzdata；`btime` 与 `rule/profile` 已 `import _ "time/tzdata"`）。
+不负责：日历的持久化、从 banexg 拉取与类型转换（由上层把 `banexg.TradingDay` 转成 `calendar.Day`）、时区数据库的嵌入（`New` 用 `time.LoadLocation`，可执行文件需带 tzdata；`btime` 与 `market/rule/profile` 已 `import _ "time/tzdata"`）。
 
 ## 文件地图
 

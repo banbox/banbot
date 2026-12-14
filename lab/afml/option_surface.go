@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"math"
 
-	"github.com/banbox/banbot/stats"
+	"github.com/banbox/banbot/pkg/stats"
 )
 
 // SurfaceOption is an already published implied volatility, not an assumption

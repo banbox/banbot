@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/banbox/banbot/rule/profile"
+	"github.com/banbox/banbot/market/rule/profile"
 )
 
 const marketRulesYAML = `

@@ -7,7 +7,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/banbox/banbot/colls"
+	"github.com/banbox/banbot/pkg/colls"
 	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/series"
 	"github.com/banbox/banbot/strat"

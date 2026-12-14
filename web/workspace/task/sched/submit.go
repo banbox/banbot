@@ -11,9 +11,9 @@ import (
 
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/fsx"
 	"github.com/banbox/banbot/orm/ormu"
-	"github.com/banbox/banbot/textx"
+	"github.com/banbox/banbot/pkg/fsx"
+	"github.com/banbox/banbot/pkg/textx"
 	"github.com/banbox/banbot/web/workspace/report"
 	tasks "github.com/banbox/banbot/web/workspace/task"
 	"go.uber.org/zap"

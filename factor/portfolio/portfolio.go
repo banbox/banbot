@@ -9,7 +9,7 @@ import (
 
 	fcore "github.com/banbox/banbot/factor/core"
 	fstore "github.com/banbox/banbot/factor/store"
-	"github.com/banbox/banbot/stats"
+	"github.com/banbox/banbot/pkg/stats"
 )
 
 type PortfolioMode string

@@ -9,11 +9,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/banbox/banbot/cliui"
 	"github.com/banbox/banbot/data"
 	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/catalog"
+	"github.com/banbox/banbot/pkg/cliui"
 	"github.com/banbox/banbot/web/base"
 	"github.com/banbox/banbot/web/op"
 	"github.com/banbox/banexg"

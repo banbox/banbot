@@ -9,8 +9,8 @@ import (
 
 	"github.com/banbox/banbot/strat/engine"
 
-	"github.com/banbox/banbot/cliui"
 	"github.com/banbox/banbot/data/pipeline"
+	"github.com/banbox/banbot/pkg/cliui"
 	"github.com/banbox/banbot/rtenv"
 
 	"github.com/banbox/banbot/config"

@@ -5,10 +5,10 @@ import (
 	"math"
 	"strconv"
 
-	"github.com/banbox/banbot/stats"
+	"github.com/banbox/banbot/pkg/stats"
 
 	"github.com/banbox/banbot/execution/dnum"
-	"github.com/banbox/banbot/rule"
+	"github.com/banbox/banbot/market/rule"
 )
 
 // BookLedger is the dnum Ledger: the sleeve runs on an in-memory Book (decimal cash, integer steps, journaled

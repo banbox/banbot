@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/banbox/banbot/derive"
 	fcore "github.com/banbox/banbot/factor/core"
+	"github.com/banbox/banbot/orm/derive"
 	"github.com/banbox/banbot/pkg/exprlang"
 )
 

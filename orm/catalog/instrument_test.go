@@ -8,9 +8,9 @@ import (
 	"github.com/banbox/banbot/exg/rulemap"
 	"github.com/banbox/banbot/orm/ormtest"
 
+	"github.com/banbox/banbot/market/rule"
+	"github.com/banbox/banbot/market/rule/profile"
 	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banbot/rule"
-	"github.com/banbox/banbot/rule/profile"
 )
 
 // Every fact of rule.Spec survives persistence: for each asset class, the spec rebuilt from a stored row equals

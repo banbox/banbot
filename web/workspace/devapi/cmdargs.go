@@ -2,7 +2,7 @@ package devapi
 
 import (
 	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/sysx"
+	"github.com/banbox/banbot/pkg/sysx"
 	"github.com/spf13/cobra"
 )
 

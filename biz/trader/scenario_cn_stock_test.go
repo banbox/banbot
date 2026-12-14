@@ -4,14 +4,14 @@ import (
 	"github.com/banbox/banbot/strat/engine"
 	"testing"
 
-	"github.com/banbox/banbot/calendar"
+	"github.com/banbox/banbot/market/calendar"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
 )
 
-// The A-share scenarios run on the cn_stock profile (rule/profile/profiles/cn_stock.yml) in 2024:
+// The A-share scenarios run on the cn_stock profile (market/rule/profile/profiles/cn_stock.yml) in 2024:
 //   - buys in lots of 100 shares, sales from the next trading day (T+1), no short selling;
 //   - commission 0.025% with a CNY 5 minimum per order, both sides;
 //   - stamp duty 0.05% (the rate from 2023-08-28), seller only;

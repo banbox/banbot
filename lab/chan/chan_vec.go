@@ -3,7 +3,7 @@ package chanlab
 import (
 	"fmt"
 
-	"github.com/banbox/banbot/stats"
+	"github.com/banbox/banbot/pkg/stats"
 )
 
 // ForecastVEC0 rewrites unrestricted VAR(1) as delta y=c+(A-I)y.

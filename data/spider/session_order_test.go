@@ -3,8 +3,8 @@ package spider
 import (
 	"testing"
 
-	"github.com/banbox/banbot/calendar"
 	"github.com/banbox/banbot/data"
+	"github.com/banbox/banbot/market/calendar"
 )
 
 func sessionTestAShare(t *testing.T) *calendar.Calendar {

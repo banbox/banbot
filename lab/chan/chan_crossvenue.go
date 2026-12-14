@@ -3,7 +3,7 @@ package chanlab
 import (
 	"fmt"
 
-	"github.com/banbox/banbot/stats"
+	"github.com/banbox/banbot/pkg/stats"
 )
 
 type CrossVenueQuote struct {

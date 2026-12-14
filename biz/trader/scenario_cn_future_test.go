@@ -4,15 +4,15 @@ import (
 	"github.com/banbox/banbot/strat/engine"
 	"testing"
 
-	"github.com/banbox/banbot/calendar"
+	"github.com/banbox/banbot/market/calendar"
+	"github.com/banbox/banbot/market/rule"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
-	"github.com/banbox/banbot/rule"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
 )
 
-// China futures on the cn_future profile (rule/profile/profiles/cn_future.yml): hedge position mode with open / close
+// China futures on the cn_future profile (market/rule/profile/profiles/cn_future.yml): hedge position mode with open / close
 // flags, daily mark-to-market at the settlement price, margin as a rate of the contract value. The instrument
 // carries the facts its exchange reports, which replace the profile's fallbacks:
 //   - multiplier 10, margin rate 10% (Instrument.MarginRate);

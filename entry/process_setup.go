@@ -2,8 +2,8 @@ package entry
 
 import (
 	"github.com/banbox/banbot/btime"
-	"github.com/banbox/banbot/calendar/ohlcv"
-	"github.com/banbox/banbot/sysx"
+	"github.com/banbox/banbot/market/calendar/ohlcv"
+	"github.com/banbox/banbot/pkg/sysx"
 )
 
 // SetupProcess performs the explicit process-wide setup every banbot binary needs before it runs: the UTC local

@@ -6,8 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/banbox/banbot/fsx"
 	optreport "github.com/banbox/banbot/opt/report"
+	"github.com/banbox/banbot/pkg/fsx"
 	utils2 "github.com/banbox/banexg/utils"
 )
 

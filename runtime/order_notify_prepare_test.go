@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/rpc"
+	rpc "github.com/banbox/banbot/notify/channel"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zaptest/observer"
 )

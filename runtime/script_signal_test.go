@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	ctl "github.com/banbox/banbot/control"
+	ctl "github.com/banbox/banbot/biz/control"
 	"github.com/banbox/banbot/rtenv"
 
 	"github.com/banbox/banbot/biz"

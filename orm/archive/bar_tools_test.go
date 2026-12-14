@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/banbox/banbot/cliui"
 	"github.com/banbox/banbot/orm"
 	ormCatalog "github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/catalog/catalogtest"
@@ -17,6 +16,7 @@ import (
 	"github.com/banbox/banbot/orm/series/seriestest"
 	ormStorage "github.com/banbox/banbot/orm/storage"
 	"github.com/banbox/banbot/orm/storage/storagetest"
+	"github.com/banbox/banbot/pkg/cliui"
 	"github.com/banbox/banexg"
 )
 

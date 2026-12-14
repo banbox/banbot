@@ -20,7 +20,7 @@
 | [marketstate](marketstate.md) | 按 sid 的市场价格、采集进度与调度器 |
 | [opt](opt.md) | 回测、优化、滚动回放与报告 |
 | [live](live.md) | 实盘外壳（`runtime.LiveShell`）、维护定时任务与远程控制边界 |
-| [rpc](rpc.md) | 任务通知会话、渠道与消息模板 |
+| [notify/channel](rpc.md) | 任务通知会话、渠道与消息模板 |
 | [web](web.md) | 开发服务、实时监控与认证 |
 | [entry](entry.md) | 命令扩展、引擎分派和资源装配 |
 | [utils](utils.md) | 原 `utils` 拆出的工具包：fsx、stats、textx、colls、sysx、cliui、banio、sched、notify、calendar |

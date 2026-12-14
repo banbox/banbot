@@ -6,7 +6,7 @@ import (
 
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
-	"github.com/banbox/banbot/rule"
+	"github.com/banbox/banbot/market/rule"
 )
 
 // BenchmarkBookValueMany values an account holding 100 positions (of 200 registered instruments) in five settlement

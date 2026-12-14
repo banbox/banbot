@@ -7,7 +7,7 @@ import (
 	finputs "github.com/banbox/banbot/factor/inputs"
 	fportfolio "github.com/banbox/banbot/factor/portfolio"
 	"github.com/banbox/banbot/internal/defs"
-	"github.com/banbox/banbot/stats"
+	"github.com/banbox/banbot/pkg/stats"
 )
 
 // ClonePortfolioDefinition preserves legacy JSON identity when policy is absent.

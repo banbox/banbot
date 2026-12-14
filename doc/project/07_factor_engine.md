@@ -21,7 +21,7 @@
 - **研究**（`factor/research`）：标签、IC 合成、诊断、实验台账、模型训练与发布、风险优化、生命周期统计。
 - **运行装配**（`factor/runner`）：回放 `Run`、实盘 `Live`、决策引擎、`Config`/`Result`/`Sink`、显式 `Registry`、组合策略运行时。输入与账户接纳分别在 `factor/input`、`factor/account`；factor 内 `runner` 只被 `statarb` 与 `runnertest` import（`entry`/`runtime`/`web` 等装配层可直接 import）。
 - **统计内核**（`factor/stat`）：生产路径调用的数值原语：协整与配对（`Johansen`、`EngleGranger`、`FitOU`、`KalmanPair`）、价差估计器与带状/Copula 交易器、`FitPCA`、`FactorNeutralWeights`、随机森林。不依赖 `factor/core`。
-- **风险与组合分配**（`quant/risk`，顶层包）：协方差估计（样本/收缩/对角/Ledoit-Wolf、`CovarianceStream`）、Cholesky/求解（小矩阵标量核，N≥256 用 gonum）、`LeastSquares`、`Allocator` 接口与 `NewAllocators()` 注册表（`min-variance`、`mean-variance`、`erc`/`risk-parity`、`hrp`）、有约束投影梯度优化器 `Optimize`。`factor/core`、`factor/portfolio`、`factor/research`、`factor/stat`、`factor/runner` 共用这一份实现。
+- **风险与组合分配**（`pkg/stats/risk`，顶层包）：协方差估计（样本/收缩/对角/Ledoit-Wolf、`CovarianceStream`）、Cholesky/求解（小矩阵标量核，N≥256 用 gonum）、`LeastSquares`、`Allocator` 接口与 `NewAllocators()` 注册表（`min-variance`、`mean-variance`、`erc`/`risk-parity`、`hrp`）、有约束投影梯度优化器 `Optimize`。`factor/core`、`factor/portfolio`、`factor/research`、`factor/stat`、`factor/runner` 共用这一份实现。
 - **研究工具箱**（`lab/afml`、`lab/chan`）：AFML 与 Chan 系列、期权、订单流、Vidyamurthy 等研究用函数（索引见 `lab/README.md`）。不被任何生产包 import，由 `internal/archtest` 的 `TestLabIsolated` 强制。
 
 不负责：数据采集与数据库写入（由 `orm`/数据源层完成）、交易所对接（由 `banexg`/`execution` 层完成，见 AGENTS.md 开发规约）、配置文件的 YAML 解析（由 `entry/` 完成）。
@@ -101,7 +101,7 @@
 | `policy_cohort.go` | cohort 模式（`cohortProposers` 注册表，键 `cohort`，整轮替代 `proposeLifecycle`）：批次创建、成交对账、过期与内部转移 |
 | `zero_omissions.go` | `FullZeroOmissions`：标的退出执行成员后无需新报价的合成清零声明（显式目标保留，调用方仍须核对已平仓结算证据） |
 | `policy_constraints.go` | `Constraint` 注册表（按注册序：`visible-inputs`、`asset-cap`、`side-budget`、`group-cap`、`net-beta-cap`、`capital-limit`、`turnover`；`ConstraintState.Scale` 统一缩放与记录原因；换手限制后以 `turnover=0` 重跑全部约束）、保留 `allocateRemainder`、漂移缓冲 `applyDriftThreshold` |
-| `policy_selection.go` / `policy_risk_alloc.go` | 分数排序与多空选股 `SelectPortfolioScoreCooldown`、`AllocateSelected`；`quant/risk` 分配器调用（ERC/HRP/最小方差/均值方差）、协方差收缩与预热回退 |
+| `policy_selection.go` / `policy_risk_alloc.go` | 分数排序与多空选股 `SelectPortfolioScoreCooldown`、`AllocateSelected`；`pkg/stats/risk` 分配器调用（ERC/HRP/最小方差/均值方差）、协方差收缩与预热回退 |
 
 ### factor/expr（表达式前端）
 
@@ -148,7 +148,7 @@
 | `live.go` | 实盘 `Live`（推送源+屏障驱动）：`NewLive`、`Warmup`、`Observe`、`FlushAt`、`prepareRound`、`process`（喂入报价/资金费）、`settle`（普通策略，调 `roundStep`）、`Stop`/`Join` |
 | `live_dashboard.go` | `Live.DashboardPairs` 按需读取配对与篮子模型状态 |
 | `live_policy.go` | 实盘组合策略路径：`proposePolicyRound`、`monitorPolicy`、`settlePolicy`（均调 `roundStep`，其余为锁、过期/代际检查与屏障） |
-| `policy_run.go` / `risk_alloc.go` | 组合策略运行态 `policyRun`：`propose`、`refresh`、`proposalReady`、待提案 `pendingProposal`；PIT 决策网格滚动收益率/波动率/市场 Beta 缓冲 `riskHistoryTracker`，保留风险列绑定，；协方差组合分配统一走 `quant/risk` 的 `Allocator`（`PortfolioContext.RiskOptimizer` 仅作可选覆盖） |
+| `policy_run.go` / `risk_alloc.go` | 组合策略运行态 `policyRun`：`propose`、`refresh`、`proposalReady`、待提案 `pendingProposal`；PIT 决策网格滚动收益率/波动率/市场 Beta 缓冲 `riskHistoryTracker`，保留风险列绑定，；协方差组合分配统一走 `pkg/stats/risk` 的 `Allocator`（`PortfolioContext.RiskOptimizer` 仅作可选覆盖） |
 | `policy_scope.go` | `Live.RetainPolicyScope`（保留旧 SID 的代际切换） |
 | `registry.go` | 显式 `Registry` 值：definition（`internal/defs.Registry`：名称、版本、`ParamSchema`、构造函数）、portfolio builder/factory、默认数据要求、组合策略、配对腿解析器（均为 `internal/registry` 值）与绑定/身份/脚本名映射、`Models`（`research.Models`）。`NewRegistry(DefaultBuiltins())` 以内置 `momentum-vol`、`lifecycle-v1` 与内置模型播种；`Config.Registry` 指定解析所用注册表，为 nil 时用进程级 `Default()`（仅供 CLI 入口）。互不共享状态，同进程多引擎/测试互相隔离，无需清理钩子 |
 | `registry_default.go` | 包级 `RegisterDefinition`/`RegisterFactor`/`RegisterPortfolioBuilder`/`RegisterPortfolioFactory`/`RegisterPortfolioPolicy`/`RegisterModelPortfolioBuilder`/`RegisterRiskPortfolioBuilder`/`RegisterScriptPortfolio` 与 `DefinitionCatalog`/`DescribeDefinition`/`NewPortfolioPolicy` 对 `Default()` 的薄封装 |
@@ -205,9 +205,9 @@
 
 ### factor/stat（生产统计内核）
 
-文件（约 4k 行，不含测试）：`johansen.go`（`Johansen` VECM、匹配确定性项的渐近临界值、秩检验）、`stationarity.go`（ADF 与 EngleGranger，非 p 值）、`pairs.go`（`Regress`、`FitOU`、`KalmanPair`、`MeanStd`）、`pair_signal.go`（`BandTrader` z 分数滞回，`reversion`/`momentum`；`RollingSpread`）、`spread_model.go`（`SpreadEstimator`：`log_ols`/`raw_ols`/`tls`/`kalman`/`ratio`/`return_diff`/`copula`，`HurstExponent`、`WilderRSI`、`RollingReturnCorr`）、`copula.go`（滚动中位秩变换、二元 Copula 条件概率、`CopulaTrader`）、`pca.go`（`FitPCA`）、`neutral_allocation.go`（`FactorNeutralWeights`）、`forest.go`（随机森林，`ImpurityGains` 供 `lab` 计算 MDI）、`events.go`（`EventSpan`、`EventUniqueness`、`SequentialBootstrap`）。有限值判断统一用 `stats.IsFinite`/`stats.AllFinite`；最小二乘来自 `quant/risk`。
+文件（约 4k 行，不含测试）：`johansen.go`（`Johansen` VECM、匹配确定性项的渐近临界值、秩检验）、`stationarity.go`（ADF 与 EngleGranger，非 p 值）、`pairs.go`（`Regress`、`FitOU`、`KalmanPair`、`MeanStd`）、`pair_signal.go`（`BandTrader` z 分数滞回，`reversion`/`momentum`；`RollingSpread`）、`spread_model.go`（`SpreadEstimator`：`log_ols`/`raw_ols`/`tls`/`kalman`/`ratio`/`return_diff`/`copula`，`HurstExponent`、`WilderRSI`、`RollingReturnCorr`）、`copula.go`（滚动中位秩变换、二元 Copula 条件概率、`CopulaTrader`）、`pca.go`（`FitPCA`）、`neutral_allocation.go`（`FactorNeutralWeights`）、`forest.go`（随机森林，`ImpurityGains` 供 `lab` 计算 MDI）、`events.go`（`EventSpan`、`EventUniqueness`、`SequentialBootstrap`）。有限值判断统一用 `stats.IsFinite`/`stats.AllFinite`；最小二乘来自 `pkg/stats/risk`。
 
-### quant/risk（协方差、线代与分配）
+### pkg/stats/risk（协方差、线代与分配）
 
 `cov.go`（`EstimateCovariance(returns, CovOptions{Kind, Shrinkage})`，经 `CenterScaled` 做 2 的幂缩放，不可表示的协方差报错）、`cov_stream.go`（`CovarianceStream`，并行可合并）、`linalg.go`（`Cholesky` 在最大对角归一化后判定，枢轴阈值 1e-13；`SolveCholesky`、`IsPositiveDefinite`、`ShrinkOffDiagonal`）、`regression.go`（`LeastSquares`：二次重正交 QR，相关列按声明顺序剔除，权重须严格为正）、`allocator.go`（`Input`/`Allocator`、`NewAllocators()`、`Allocate(method, in)`）、`weights.go`（`EqualRiskContribution`、`SimplexMinVariance`、均值方差投影梯度）、`hrp.go`（`HierarchicalRiskParity`）、`minvar.go`（`LongOnlyMinVariance` 有效集 + KKT 校验，n≤128）、`optimize.go`（`Optimize`：带 gross/单名/净/Beta/波动/换手/分组约束的投影梯度基线，不可行结果保留 violations）。最小方差分配器先用 `LongOnlyMinVariance`，失败或 n>128 回退 `SimplexMinVariance`。
 
@@ -302,7 +302,7 @@ lifecycle policy 下的 PIT：被剔标的若已有标记/持仓/policy 状态�
 `LifecyclePolicy.Propose`（`portfolio/policy.go`）只做编排，阶段按 `Selector → Allocator → Stops/Transition → Constraints → Cohort` 划分，每段为小接口，经 `internal/registry` 注册表按配置名装配（`portfolio/policy_*.go`）：
 - 前置：`NormalizePortfolioPolicyConfig`（构造时）、`normalizeContext`（默认网格/评分列、校验持仓与过渡规则）、`openState`（`DecodeLifecycleState`、checkpoint 身份校验、重复网格返回 `duplicate-grid`）、`syncLifecycle`（`pruneReleasedLifecycle`、调仓调度、已平仓重置、`adoptPosition`）、`evaluateStops`（`StopRule` 逐持仓因果止损/追踪止盈，严格排除建仓决策当根 K 线极值；触发标的进入 `cooldown_bars` 冷却集）；
 - cohort 分支：`Transition.Mode=cohort` 命中 `cohortProposers`，整轮交给 `proposeCohort`（`portfolio/policy_cohort.go`：`ReconcileCohortContributions`、`TransferCohortContributions`）；
-- 普通分支 `proposeLifecycle`：`effectiveConfig`（按当期 `Frame` 中可选 `exposure_scale` / `long_scale` / `short_scale` 动态缩放多空预算，不修改静态 `ConfigHash`）→ `Selector`（`score`：`SelectPortfolioScoreCooldown`，含 `long_min_score` / `short_max_score` 门控、`unfilled_slot_policy`、冷却跳过；`ideal`：外部目标）→ `Allocator`（`AllocateSelectedContext`，`equal`/`score`/`fixed-notional`/`inverse-volatility`/`vol-target`/`erc`(`risk-parity`)/`hrp`/`min-variance`/`mean-variance`；协方差族走 `quant/risk`）→ `applyRetention`（阈值门控不通过或处于冷却期的持仓不被 `retain_rank`/`dropout` 保留；成员变化时重算非等权分配）→ `applyHolding`（逐资产强制退出/风险回夹/再入选/最短持有，淘汰资产交 `Transition.Retire`）→ 调仓轮 `Transition.Blend` 与 `allocateRemainder` → `runConstraints`（`Constraint` 链）→ `applyDriftThreshold`（同向非零持仓 `|w_target - w_cur| < drift_threshold` 时保留精确持仓数量以避免微调换手）→ `recordTargets` → `finish`（非调仓步仅触发强制风险/止损清仓时以 `Patch` 模式单独输出清仓腿，其余持仓自然随市价漂移零换手）→ `NewPortfolioTarget`（`portfolio.go`）。
+- 普通分支 `proposeLifecycle`：`effectiveConfig`（按当期 `Frame` 中可选 `exposure_scale` / `long_scale` / `short_scale` 动态缩放多空预算，不修改静态 `ConfigHash`）→ `Selector`（`score`：`SelectPortfolioScoreCooldown`，含 `long_min_score` / `short_max_score` 门控、`unfilled_slot_policy`、冷却跳过；`ideal`：外部目标）→ `Allocator`（`AllocateSelectedContext`，`equal`/`score`/`fixed-notional`/`inverse-volatility`/`vol-target`/`erc`(`risk-parity`)/`hrp`/`min-variance`/`mean-variance`；协方差族走 `pkg/stats/risk`）→ `applyRetention`（阈值门控不通过或处于冷却期的持仓不被 `retain_rank`/`dropout` 保留；成员变化时重算非等权分配）→ `applyHolding`（逐资产强制退出/风险回夹/再入选/最短持有，淘汰资产交 `Transition.Retire`）→ 调仓轮 `Transition.Blend` 与 `allocateRemainder` → `runConstraints`（`Constraint` 链）→ `applyDriftThreshold`（同向非零持仓 `|w_target - w_cur| < drift_threshold` 时保留精确持仓数量以避免微调换手）→ `recordTargets` → `finish`（非调仓步仅触发强制风险/止损清仓时以 `Patch` 模式单独输出清仓腿，其余持仓自然随市价漂移零换手）→ `NewPortfolioTarget`（`portfolio.go`）。
 - 注册表键与配置名一致，未知的分配方法/过渡模式返回错误；新增阶段实现只需在对应文件 `init` 注册一次，不改 `portfolio/policy.go`。
 
 运行态在 `runner/policy_run.go`：`policyRun.propose`与 `refresh`产出 `pendingProposal`，版本号递增。
@@ -447,7 +447,7 @@ lifecycle policy 下的 PIT：被剔标的若已有标记/持仓/policy 状态�
   - cohort 要求 `every_bars > 0`，calendar/duration 调度与 cohort 互斥（`policy_config.go`）。
 - `run_policy[].factor.research` 键：`labels`、`label_wait_ms`、`panel`（字符串 `all`/`none`，其他类型或取值报错，见第 10 节）。
 - 运行配置：`runner/runner.go` 的 `Config`（含 `Chunks`、`HistoricalInput`、`ComputationGroup`、`Execution`、`Manifest`、`DecisionInterval`、`LatencyMS`、`ExpiryMS`、`MaxRecords`、`Snapshot.VisibilityPolicy` 等）。`Execution` 中含 `StorePath`、`SenderLeaseDir`、`HistoryPath`、`MarginRate` 等。
-- 研究默认值：动量因子窗口 24、1h、winsor 0.01（`factor/research/combine.go`）；优化迭代默认 500、上限 10000（`quant/risk/optimize.go`）；滚动窗口上限 100000（`factor/research/model.go`）；Kalman 拟合 4000 次评估（`lab/chan/kalman_fit.go`）。
+- 研究默认值：动量因子窗口 24、1h、winsor 0.01（`factor/research/combine.go`）；优化迭代默认 500、上限 10000（`pkg/stats/risk/optimize.go`）；滚动窗口上限 100000（`factor/research/model.go`）；Kalman 拟合 4000 次评估（`lab/chan/kalman_fit.go`）。
 - 旁路输入：`runner.Config.Fin`/`FinLoader`/`Membership` 为运行时对象（`json:"-"`），由装配方注入；生产实现为 `runner.NewOrmFin(*storage.Queries)` / `runner.NewStorageFin(*storage.Storage)`（每次读取各取一个池化连接，可与运行同寿）与 `runner.LoadStorageMembership`（经 `refdata.LoadMembershipIndex` 载入完整成分历史）。存储回放入口 `entry/factor_storage.go:assembleFactorStorageInputs` 在配置未给 `Fin`/`FinLoader`/`Membership` 时用后两者注入，所以经 YAML 启动的存储回放可直接读取基本面与成分。宇宙配置键 `group`、`exclude_groups` 与 `mode: members` 见 `universe_rolling.go`。
 - 版本常量：`"builtin-1/banta-0.4.1"`（`factor/core/dag.go`）与 `"indicators-1/banta-0.4.1"`（`factor/core/indicators_registry.go`）须与 banta 版本同步；`MaxIndicatorPeriod = 10000`（`factor/core/indicators_registry.go`）。
 
@@ -466,13 +466,13 @@ lifecycle policy 下的 PIT：被剔标的若已有标记/持仓/policy 状态�
 | `entry/` | 唯一的装配入口：`entry/factor_config.go`（YAML → 配置）、`entry/engine_factor_live.go`（`PreparePortfolioConfig` → `NewLive`）、`entry/engine_factor_hub.go`、`entry/factor.go`（`FactorSinkFactory`）；`factor_config.go` 打开归档 `VersionStore` |
 | `runtime/` | `Runtime.InstallFactorReplay` 持有回放配置并经 `runner.RunMany` 运行 |
 | `cli/research` | 离线表达式编译检查（`AddExpressionCommands`）与 `research` 命令 |
-| `audit/` | `audit/market.go` 把 `orm.DataSeries` 转成 `fstore.VersionRecord` 做对账 |
+| `biz/audit/` | `biz/audit/market.go` 把 `orm.DataSeries` 转成 `fstore.VersionRecord` 做对账 |
 | `execution`（经 `runner` 的 Sink） | 账户、纸面、hub 的下单与成交接纳；runner 只通过 `AccountApplication` 接口调用，不直接写交易所逻辑（符合 AGENTS.md 规约） |
 | `banta` / `banta/tav` | 技术指标与向量化计算后端（`indicators_*.go` 的 `Step`/`Batch`） |
 | `orm` | `DataSeries` 与版本记录（`store/version_store.go`、`input/storage_input.go`） |
 | `web/dev/research`、`web/workspace/research` | 开发端 `/factor` 工作台的预览编译与研究任务（`factor_jobs.go`，见第 8 节）；`web/live/portfolio` 的因子面板读取 |
 
-依赖方向（应保持，`TestFactorLayering` 强制）：`store ← core ← {inputs, portfolio, input}`；`panel → core, inputs`；`expr → core`；`research → core, portfolio`；`factor/stat` 与 `quant/risk` 不依赖 `factor/core`（`core → quant/risk`）；`lab → factor/stat、quant/risk`（反向禁止）；`backtest → core, execution`；`account → portfolio, research, backtest`；`runner → 以上全部`；`strategies/statarb → runner`。`core` 永不 import `portfolio`/`inputs`/`panel`；`runner` 只被 `statarb` 与 `runnertest` import；`research`、`stat`、`backtest`、`expr` 不依赖 `runner`，`backtest` 与 `expr` 互不依赖。
+依赖方向（应保持，`TestFactorLayering` 强制）：`store ← core ← {inputs, portfolio, input}`；`panel → core, inputs`；`expr → core`；`research → core, portfolio`；`factor/stat` 与 `pkg/stats/risk` 不依赖 `factor/core`（`core → pkg/stats/risk`）；`lab → factor/stat、pkg/stats/risk`（反向禁止）；`backtest → core, execution`；`account → portfolio, research, backtest`；`runner → 以上全部`；`strategies/statarb → runner`。`core` 永不 import `portfolio`/`inputs`/`panel`；`runner` 只被 `statarb` 与 `runnertest` import；`research`、`stat`、`backtest`、`expr` 不依赖 `runner`，`backtest` 与 `expr` 互不依赖。
 
 ## 扩展与修改指南
 

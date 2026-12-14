@@ -2,7 +2,7 @@ package ledger
 
 import (
 	"github.com/banbox/banbot/execution/dnum"
-	"github.com/banbox/banbot/rule"
+	"github.com/banbox/banbot/market/rule"
 )
 
 // Currencies lists the currencies the ledger holds cash, unsettled cash or receivables in, sorted.

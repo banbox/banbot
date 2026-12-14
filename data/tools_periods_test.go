@@ -3,7 +3,7 @@ package data
 import (
 	"testing"
 
-	"github.com/banbox/banbot/tools"
+	tools "github.com/banbox/banbot/cli/tool/offline"
 )
 
 func TestFilePerfPeriods(t *testing.T) {

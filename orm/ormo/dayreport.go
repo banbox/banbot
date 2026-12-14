@@ -6,7 +6,7 @@ import (
 	"sort"
 	"time"
 
-	"github.com/banbox/banbot/calendar"
+	"github.com/banbox/banbot/market/calendar"
 )
 
 // BaseConv converts amounts to the account base currency with an FX provider. A nil *BaseConv, a nil Rate or

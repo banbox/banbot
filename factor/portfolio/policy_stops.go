@@ -4,7 +4,7 @@ import (
 	"fmt"
 
 	"github.com/banbox/banbot/internal/registry"
-	"github.com/banbox/banbot/stats"
+	"github.com/banbox/banbot/pkg/stats"
 )
 
 // StopView is the post-entry price context one StopRule evaluates for a single held asset.

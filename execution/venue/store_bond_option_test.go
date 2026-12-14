@@ -9,7 +9,7 @@ import (
 
 	"github.com/banbox/banbot/execution/ledger"
 	storepkg "github.com/banbox/banbot/execution/store"
-	"github.com/banbox/banbot/rule"
+	"github.com/banbox/banbot/market/rule"
 )
 
 // A bond and an option survive the account store on both backends: their descriptors (bond terms, option

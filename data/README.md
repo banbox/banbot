@@ -2,7 +2,7 @@
 
 [English API](../bandoc/en-US/api/data.md) / [中文 API](../bandoc/zh-CN/api/data.md)
 
-data 管理数据注册、订阅需求、历史回放和实盘采集，按职责拆成子包：`source`（数据源框架与内置源，自定义数据的扩展点）、根包（`RuntimeDeps` 与 feeder 核心）、`replay`（回测回放）、`live`（实盘接入）、`spider`（采集进程）、`fundamentals`（基本面同步）、`pipeline`（bar 装配）、`sector`（内置加密板块字典）、`feaserver`（gRPC 特征服务）；依赖方向由 `internal/archtest` 守卫，Tick/绩效等离线工具在 `tools`。主链路使用 orm.DataSeries，默认 K 线和扩展字段统一放在 Values map[string]any；SeriesOHLCV 是兼容视图，不替代通用传输。
+data 管理数据注册、订阅需求、历史回放和实盘采集，按职责拆成子包：`source`（数据源框架与内置源，自定义数据的扩展点）、根包（`RuntimeDeps` 与 feeder 核心）、`replay`（回测回放）、`live`（实盘接入）、`spider`（采集进程）、`fundamentals`（基本面同步）、`pipeline`（bar 装配）、`sector`（内置加密板块字典）、`feaserver`（gRPC 特征服务）；依赖方向由 `internal/archtest` 守卫，Tick/绩效等离线工具在 `cli/tool/offline`。主链路使用 orm.DataSeries，默认 K 线和扩展字段统一放在 Values map[string]any；SeriesOHLCV 是兼容视图，不替代通用传输。
 
 ## 接入与任务隔离
 

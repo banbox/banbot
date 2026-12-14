@@ -5,7 +5,7 @@ import (
 	"math"
 	"sort"
 
-	"github.com/banbox/banbot/stats"
+	"github.com/banbox/banbot/pkg/stats"
 )
 
 const afmlDayMillis int64 = 24 * 60 * 60 * 1000

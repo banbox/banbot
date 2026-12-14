@@ -4,7 +4,7 @@ import (
 	"math"
 	"slices"
 
-	"github.com/banbox/banbot/stats"
+	"github.com/banbox/banbot/pkg/stats"
 )
 
 // fundingAccrual is the funding approximation of a strategy sleeve (081, net basis): percent per year charged on

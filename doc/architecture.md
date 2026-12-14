@@ -7,7 +7,7 @@
 - `orm.DataSeries.Values map[string]any` 是统一运行时模型，不引入 typed OHLCV 快速路径；自定义字段及其类型/NULL 语义在聚合、复权、序列化、DataHub、feeder、回测与实盘回调中全程保留。
 - QuestDB 与 TimescaleDB 同等支持；QuestDB WAL 是“写后读异步”，破坏性操作前必须等待可见并验证快照，可见性超时保留恢复标记。
 - banbot 内不写交易所专属逻辑，场所差异只在 banexg。
-- 单账户单写者，先持久化后发送；`calendar`、`rule`、`pricing` 保持纯标准库。
+- 单账户单写者，先持久化后发送；`market/calendar`、`market/rule`、`market/pricing` 保持纯标准库。
 
 ---
 
@@ -20,14 +20,14 @@
 | L8 | `lab`（研究工具箱，生产包不得 import）、`internal/testenv` |
 | L7 | 根包（`main.go`）、`cmd`、`cli`、`entry`、`web`、`research`、`packaging`、`scripts` |
 | L6 | `runtime` |
-| L5 | `audit`、`biz`、`preflight`、`control`、`tools/dataio`、`goods`、`opt`、`rpc`、`runtimeplan`、`script`、`script/signal`、`script/stratjs`、`strat`、`strat/engine`、`strat/kit`、`strat/perf` |
+| L5 | `biz`、`biz/audit`、`biz/control`、`biz/dataio`、`entry/preflight`、`goods`、`opt`、`notify/channel`、`runtime/plan`、`script`、`script/signal`、`script/stratjs`、`strat`、`strat/engine`、`strat/kit`、`strat/perf` |
 | L4 | `factor` |
 | L3 | `data`、`execution` |
-| L2 | `derive`、`orm`、`rtenv`、`series`、`marketstate`、`execution/dnum`、`opt/metrics`、`opt/report`、`opt/tools` |
-| L1 | `quant`、`calendar`、`exg`（含 `exg/venue`、`exg/market`、`exg/calendarsync`、`exg/rulemap`）、`pricing` |
-| L0 | `orm/sqlitex`、`banio`、`rule`（含 `rule/profile`）、`btime`、`cliui`、`colls`、`config`、`core`、`fsx`、`internal`、`notify`、`kb`、`pkg/exprlang`、`sched`、`stats`、`sysx`、`textx`、`tools` |
+| L2 | `orm/derive`、`orm`、`rtenv`、`series`、`marketstate`、`execution/dnum`、`opt/metrics`、`opt/report`、`opt/tools` |
+| L1 | `market/calendar`（含 `market/calendar/ohlcv`）、`market/pricing`、`exg`（含 `exg/venue`、`exg/market`、`exg/calendarsync`、`exg/rulemap`） |
+| L0 | `btime`、`config`、`core`、`internal`、`kb`、`notify`、`market/rule`（含 `market/rule/profile`）、`orm/sqlitex`、`pkg/*`（`banio`、`cliui`、`colls`、`exprlang`、`fsx`、`sched`、`stats`（含 `pkg/stats/corr`、`pkg/stats/risk`）、`sysx`、`textx`）、`cli/tool/offline` |
 
-同层内被禁止的边：`entry→cli`、`web→cli`（命令行在组合根之上）、`biz→rpc`（业务层只经 `notify` 端口）、`script/hosts→{opt,web}`、`data→strat`、`execution→strat`、`factor/runner→script`、`strat→script`（JS 适配器在 `script/stratjs`，向 `strat` 注册）、`strat→strat/engine`（SDK 不 import 运行它的引擎）。
+同层内被禁止的边：`entry→cli`、`web→cli`（命令行在组合根之上）、`biz→notify/channel`（业务层只经 `notify` 端口）、`script/hosts→{opt,web}`、`data→strat`、`execution→strat`、`factor/runner→script`、`strat→script`（JS 适配器在 `script/stratjs`，向 `strat` 注册）、`strat→strat/engine`（SDK 不 import 运行它的引擎）。
 
 ### 子树内部的方向
 
@@ -38,9 +38,9 @@
 | `data` | `source`、`pipeline` 为叶子；根包 → source、pipeline；`fundamentals`、`spider`、`feaserver` → 根；`replay` → 根、source、fundamentals、pipeline；`live` 再加 spider；`replay` 与 `live` 互不 import | `TestDataSubpackageDependencies` |
 | `factor` | `store < core < {inputs, portfolio, input}`；`panel` → core、inputs；`backtest` → core、store、portfolio；`account` → portfolio、research、backtest；`runner` → 以上全部；`strategies/statarb` → runner；`stat` 无依赖；`lab` 与生产隔离 | `TestFactorLayering`、`TestLabIsolated` |
 | `exg` | `venue < market`；`calendarsync`、`rulemap` 是叶子 | `TestExgLayering` |
-| `biz` | `biz/dashboard < biz/account < biz < {control, tools/dataio} < biz/rolls < biz/orders < biz/trader`；`control` 与 `orders` 互不知晓 | `TestLayerRules`（`bizDirection`） |
+| `biz` | `biz/dashboard < biz/account < biz < {biz/control, biz/dataio} < biz/rolls < biz/orders < biz/trader`；`biz/control` 与 `biz/orders` 互不知晓 | `TestLayerRules`（`bizDirection`） |
 | `biz` → `execution` | 业务层不得 import `execution/{store,hub,venue}`，只用 `execution/account` 的能力接口 | `TestBizDoesNotImportExecutionInternals`、`TestExecutionInternalsOnlyImportedByRootsAndDomain` |
-| 纯包 | `calendar`、`rule`、`pricing` 只依赖标准库；`rule/profile` 只加 yaml.v3；`calendar/ohlcv` 只加 banexg | `TestPurePackagesImportStdlibOnly` |
+| 纯包 | `market/calendar`、`market/rule`、`market/pricing` 只依赖标准库；`market/rule/profile` 只加 yaml.v3；`market/calendar/ohlcv` 只加 banexg | `TestPurePackagesImportStdlibOnly` |
 
 ### 目录总览
 
@@ -48,18 +48,16 @@
 main.go, cmd/, cli/    入口；cli/<group> 是命令与 flag；entry/ 是组合根（RunPlan、Launcher、Engine 注册、entry.Root）
 runtime/, rtenv/       Process→Runtime 所有权；不可变 rtenv.Env；runtime.Exec(local|shared|hub)
 strat/                 策略 SDK（Spec+Handlers、OnData、选项式 Enter/Exit）；strat/engine 状态与派发；strat/kit 会话算法
-biz/{dashboard,account,rolls,orders,trader}, control/   订单门面、账户抽象、换月、远程命令与审批
-factor/{core,store,inputs,panel,portfolio,input,account,expr,runner,strategies/statarb,backtest,research,stat}, quant/risk, lab/
+biz/{dashboard,account,rolls,orders,trader,control,dataio,audit}   订单门面、账户抽象、换月、远程命令与审批、数据 IO、审计
+factor/{core,store,inputs,panel,portfolio,input,account,expr,runner,strategies/statarb,backtest,research,stat}, lab/
 execution/{dnum,ledger,store,account,hub,venue,sim,testkit}
 data/{source,pipeline,replay,live,spider,fundamentals,sector,feaserver}, goods/, series/（契约层）
-orm/{storage,qdbx,calendarstore,catalog,roll,adjust,series,download,refdata,fin,archive,schemas,readmodel,sqlitex,ormo,ormu,...}, derive/
-exg/{venue,market,calendarsync,rulemap}, calendar/, rule/, pricing/
-opt/{search,metrics,report,tools,repro}, notify/, rpc/, script/{hosts,signal,stratjs}, preflight/
+orm/{storage,qdbx,calendarstore,catalog,roll,adjust,series,download,refdata,fin,archive,schemas,readmodel,sqlitex,ormo,ormu,derive,...}
+exg/{venue,market,calendarsync,rulemap}, market/{calendar,rule,pricing}
+opt/{search,metrics,report,tools,repro}, notify/（channel/ 为通知渠道实现）, script/{hosts,signal,stratjs}, entry/preflight/
 web/{op,opgen,dev,live,workspace,approval,mcp,wshub,connect,agent,...}
-pkg/exprlang, internal/{archtest,goroutine,lock,registry,defs,trial,lifecycle,shutdown,strathooks,testenv,testutil}
+pkg/{colls,fsx,textx,sysx,cliui,banio,sched,stats,exprlang}（通用库）, cli/tool/offline（离线工具）, internal/{archtest,goroutine,lock,registry,defs,trial,lifecycle,shutdown,strathooks,testenv,testutil}
 ```
-
-顶层目录的归并方案（`scripts/dirmove`）尚未执行，路径以当前树为准。
 
 ---
 
@@ -88,6 +86,7 @@ pkg/exprlang, internal/{archtest,goroutine,lock,registry,defs,trial,lifecycle,sh
 | `TestLayerRules` | 层级、同层禁止边、`bizDirection` | `allowedViolations` 空 |
 | `TestOrmPackageDirection`、`TestExecutionLayering`、`TestExecutionDoesNotDependOnORM`、`TestDataSubpackageDependencies`、`TestFactorLayering`、`TestExgLayering`、`TestBizDoesNotImportExecutionInternals`、`TestExecutionInternalsOnlyImportedByRootsAndDomain`、`TestLabIsolated`、`TestPurePackagesImportStdlibOnly`、`TestTestSupportOnlyImportedByTests` | 子树方向、纯包、研究代码与测试夹具不进生产 | 无 |
 | `TestGlobals` | 零新增包级可变状态；只读查表与 `sync.Once*` 惰性常量按结构识别，不登记 | `globals_allowlist.txt`：5 项（3 个包：`execution/account`、`factor/inputs`、`factor/store`），均为身份计数器与性能池/类型记忆 |
+| `TestPkgImportGuard` | `pkg/` 只 import 标准库、`pkg/*`、`pkgBaseAllowed`（`btime`、`core`、`internal/goroutine`、`internal/registry`，测试另可用 `internal/testutil`）与 `pkgThirdParty` 批准的第三方模块；不得 import 其他 banbot 包 | 两张批准表（只许减少，无调用方的条目视为过期） |
 | `TestNoEnvMutationThroughValueCopies`、`TestSpecViewIsReadOnly` | Env 与 Spec 只读 | 无 |
 | `TestXC7` | `fmt.Errorf` 带错误必须 `%w`；`context.Background()/TODO()/WithoutCancel` 只在组合根与分离点；`time.Now()` 仅墙钟（纯耗时/截止算术按结构放行）；日志只经 facade | `xc7_errorf` 0、`xc7_logfacade` 0、`xc7_ctxbg` 53 个文件/72 处、`xc7_timenow` 86 个文件/144 处 |
 | `TestGoroutineLauncher` | 非测试 `go` 语句只在 `internal/goroutine` | `xc7_goroutine_allowlist.txt`：4 个文件/9 处（fork-join 工作者须 fail-fast，逐 bar 扇出） |
@@ -112,7 +111,7 @@ pkg/exprlang, internal/{archtest,goroutine,lock,registry,defs,trial,lifecycle,sh
 | 执行存储保留内存与 SQLite 两个 `Repository` 实现 | 单笔 fill 内存约 40µs、SQLite 约 370µs；`synchronous=OFF` 仅快约 9%；单一核心写穿会让实盘失去并发只读快照。漂移由 `store/repository_parity_test.go` 逐方法对拍守护 |
 | 因子 Batch 不改为全量重放 Step（FAC-9） | 重放实测 +87% 时间、allocs ×24（超过 ≤2% 门槛）；Step 已是单一语义，43 个 tav 向量化覆盖由 81 个算子的 Batch==重放==增量性质测试守护 |
 | Freeze 不做列式抽取、哈希只剩一个编码器（FAC-11） | `loadFields`/`Number` <0.3% 采样；`appendCanonical` 是唯一编码器，摘要逐位不变，`Digest` 0 allocs |
-| `derive` 与 `factor/expr` 共享 `pkg/exprlang` 前端、函数目录各自保留（FAC-14） | 同名函数 NaN/有效性语义不兼容；重叠区由属性测试对拍；derive 编译 allocs 199→82 |
+| `orm/derive` 与 `factor/expr` 共享 `pkg/exprlang` 前端、函数目录各自保留（FAC-14） | 同名函数 NaN/有效性语义不兼容；重叠区由属性测试对拍；derive 编译 allocs 199→82 |
 | float64 `Sleeve` 与 dnum `BookLedger` 两个账本 | float64 快速路径是因子回放的性能前提；共用资金费/爆仓规则并由对拍测试守护 |
 | 单一 `TSOrderMgr` + `tsCommitter` | 实盘 journal 与混合回放内存同步两种提交语义；回放热路径不写 journal 文件 |
 | 三处复杂度例外 | `Book.Trade` 拆阶段使每笔成交逃逸（0→3 allocs）；`MatchPending` 拆分实测 +13~39% |

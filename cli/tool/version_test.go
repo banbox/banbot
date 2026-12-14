@@ -10,10 +10,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/banbox/banbot/banio"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/entry"
 	"github.com/banbox/banbot/orm/storage"
+	"github.com/banbox/banbot/pkg/banio"
 )
 
 // shapeOf lists the key paths of a decoded JSON value with the JSON type of each leaf.

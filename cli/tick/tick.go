@@ -5,7 +5,7 @@ import (
 	"context"
 
 	"github.com/banbox/banbot/cli/cmdkit"
-	"github.com/banbox/banbot/tools"
+	tools "github.com/banbox/banbot/cli/tool/offline"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 )
