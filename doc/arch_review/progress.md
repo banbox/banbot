@@ -284,7 +284,7 @@
 - 全部 43 个子项中没有超过 10% 的回退。两次运行中出现过 +5%～+9% 的子项（`ArchitectureHotPath/TS/columns-8/consumers-1`、`ClosedBarOpenOrders/sort/16`）单独交替复测后两侧中位数相差 1% 以内，属负载噪声。
 - allocs 只有 `BenchmarkAligner` 为 2→3：该基准的输出值恒为 0，Go 对零值装箱不分配，所以基线少算一次；现实现一行输出只做一次整块装箱分配，非零数据下单输出持平、多输出更少。`StorageReplay1m` 的 +75（万分之一）为运行间抖动。
 - 回测主路径 allocs：`BacktestBaseline` 1,397,090 → 1,021,895（-27%），`CoreSignalsReplay` 1,368,158 → 1,007,584（-26%），`SessionMarket1m` 2,202,490 → 1,596,079（-28%）。
-- 全量测试：冻结快照 `6eb8dc3f`（全部任务合并后）真库（TimescaleDB + QuestDB）全量 163 包全部通过，无 FAIL、无 panic。
+- 全量测试：冻结快照 `b801fb0e`（第 19 波合并后）真库（TimescaleDB + QuestDB）全量 163 包全部通过，无 FAIL、无 panic。
 
 ## 第 11 波（用户批准 banexg 改造与订单管理器合并）
 
