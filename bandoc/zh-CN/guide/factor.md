@@ -500,7 +500,7 @@ provider 选择顺序为 `--live-provider`、`accounts.<账户名>.live_provider
 
 ## 完整的普通存储回测配置
 
-下面是一份配置结构完整的 weights 回测示例，可保存为 factors.yml。数据库 URL、市场和交易对是待替换的本地示例；执行前需要实际可读数据库、已导入行情和对应 metadata。无资源预检只能证明配置与静态装配合法，不能证明数据库内容或行情供应能力。
+下面是一份配置结构完整的 weights 回测示例，可保存为 factors.yml。数据库 URL、市场和交易对是待替换的本地示例；执行前需要实际可读数据库、已导入行情和对应 metadata。无资源预检只能证明配置与静态装配合法，不能证明数据库内容或行情供应能力。weights 回放里显式写出的 `pairs` 就是品种集合，不需要 `bt_strict` 与 `bt_no_kline_download`，也不按成交额或最小下单额筛选；库内窗口内没有 K 线的品种会被跳过并写入 `run.json` 的 `skipped_pairs`。配置了 `pairlists` 过滤器或 `pairmgr.force_filters` 时过滤器仍对显式品种生效。
 
 ```yaml
 time_start: '20240101'

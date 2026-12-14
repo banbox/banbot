@@ -501,6 +501,7 @@ See [Configuration](./configuration.md), [Backtesting](./backtest.md), [Live Tra
 ## Complete storage replay configuration
 
 Save this structurally complete weights example as factors.yml. Replace the local database URL, market and symbols; execution needs actual readable storage, imported data and matching metadata. Resource-free preflight proves configuration/static assembly, not data availability or provider capabilities.
+In a weights replay the explicit `pairs` are the instrument set as written: `bt_strict` and `bt_no_kline_download` are not needed, and no turnover ranking or minimum order cost applies; a symbol without stored bars inside the window is skipped and listed in `skipped_pairs` of `run.json`. Configured `pairlists` filters or `pairmgr.force_filters` still apply to explicit pairs.
 
 ```yaml
 time_start: '20240101'
