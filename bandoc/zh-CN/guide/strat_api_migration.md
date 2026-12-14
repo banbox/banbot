@@ -185,7 +185,9 @@ SDK 拆分过程中搬走或消失的包级标识符。`tool migrate-strategy` �
 | `exg.<Name>`（进程级交易所 `exg.Default`） | manual: 用 `s.Ins` 与 `s.Facts().Rules()` 取市场信息（最小价位、手数、精度）；策略无法访问交易所 |
 | `core.MinStakeAmount` | manual: 全局最小下单额已取消，由品种规则集决定（`s.Facts().Rules().MinNotional` / `MinQty` / `Lot`），过小的订单以 `EvtOrderRejected` 在 `OnEvent` 中送达 |
 | `core.OdDirtLong` / `OdDirtShort` / `OdDirtBoth`、`core.OrderTypeEmpty` / `OrderTypeMarket` / `OrderTypeLimit` / `OrderTypeLimitMaker`、`core.IsLimitOrder`、`core.AmtDust`、`core.SplitSymbol` 作为普通值使用 | info: 不变，且在稳定 import 集合内（方向常量与 `strat.Short` / `strat.Both` / `strat.Long` 同值；需要 `strat.Side` 的位置按 3.6 的行处理） |
-| 迁移后文件里仍留有的、稳定 import 集合之外的其他 `pkg.Name`（`btime.UTCStamp`、`btime.ToDateStr`、`core.DefaultDateFmt`、`core.ApiClient`、`colls.KeysOfMap`、`corr.CalcCorrMat`、banexg 的 `utils.*`、`strat` 的引擎侧名字等） | manual: 逐处以规则 `outside-stable-set` 报告，带 import 路径，常见名字给出替代（当前 K 线时间 `s.Env.TimeStop`、`time.UnixMilli(ms).UTC().Format(layout)`、直接写布局字符串、`slices.Collect(maps.Keys(m))`、`gonum.org/v1/gonum/stat.CorrelationMatrix`）；文件可能仍能编译，但只放行稳定集合的宿主会拒绝 |
+| 迁移后文件里仍留有的、稳定 import 集合之外的其他 `pkg.Name`（`btime.UTCStamp`、`btime.ToDateStr`、`core.DefaultDateFmt`、`colls.KeysOfMap`、`corr.CalcCorrMat`、banexg 的 `utils.*`、`strat` 的引擎侧名字等） | manual: 逐处以规则 `outside-stable-set` 报告，带 import 路径，常见名字给出替代（当前 K 线时间 `s.Env.TimeStop`、`time.UnixMilli(ms).UTC().Format(layout)`、直接写布局字符串、`slices.Collect(maps.Keys(m))`、`gonum.org/v1/gonum/stat.CorrelationMatrix`）；文件可能仍能编译，但只放行稳定集合的宿主会拒绝 |
+| `*core.ApiClient`（`OnPostApi` 回调的参数类型） | `*strat.ApiCaller`：只有 `User` 与 `Roles`；`client.AccRoles` 改写为 `client.Roles`（只列回调所收 job 的账户上的角色，迁移器给出复核提示） |
+| `client.Token` / `client.IP` / `client.UserAgent`（`OnPostApi` 的调用方记录） | manual: 已移除，策略不再得到 API 令牌与客户端地址；用 `client.User` 识别调用方，来源地址用 `api_server` 的 `allow_ips` 限制 |
 | `core.LiveMode`（在持有 Job 的函数内） | 该 Job 的 `s.IsLive()`（指实盘账户时用 `s.IsRealLive()`；迁移器给出复核提示）；其他位置为 manual: 把 Job 或标志传进来 |
 | `core.ExgName` / `core.Market` / `core.IsContract` / `core.ContractType` | manual: 用 `s.Ins`（`Asset`、`Kind`）与 `s.Facts().Rules()` |
 | `biz.GetWallets(account)` | manual: 用 `s.Wallet()`（`Equity`、`Available`、`Drawdown`、`MarginMode`） |

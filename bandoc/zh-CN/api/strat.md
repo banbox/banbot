@@ -348,6 +348,8 @@ OnShutDown    func(s *StratJob)
 
 `OnEvent` 的事件类型、每根 bar 的投递顺序与 `evt.Reject.Reason` 拒单原因码见[通用事实](#facts)；预热期不投递。
 
+`OnPostApi` 的类型是 `func(caller *ApiCaller, msg map[string]interface{}, jobs map[string]map[string]*StratJob) error`，处理发给该策略的 `POST /api/strat_call` 以及仪表盘/MCP 的参数更新命令。`caller.User` 是通过认证的 API 用户名（或命令的发起者），`caller.Roles` 是调用方在 `jobs` 中各账户上的角色（账户 -> `trade`/`admin`；只带发起者的命令为空）；`msg` 是去掉令牌后的请求体，`jobs` 为账户 -> `品种_周期` -> job。策略得不到 API 令牌、客户端地址和其他账户的角色。
+
 `OnOrderChange` 的 `chgType` 为 `OdChgNew`、`OdChgEnter`、`OdChgEnterFill`、`OdChgExit`、`OdChgExitFill`、`OdChgOrderChanged`（真实订单被确认、修改或撤销，无成交）。
 
 **未成交即终止的订单**：`Enter` 返回 `nil` 表示订单已创建；之后若它未成交就结束，`OnOrderChange` 会收到 `OdChgExitFill`（`od.Enter.Filled == 0`，`od.ExitTag` 为原因），同时账本拒绝仍以 `EvtOrderRejected` 投递，两者都会送达。原因标签：成交时账本拒绝（`insufficient_funds` 为 `force_exit`，其余如 `below_lot`、`below_min_notional`、`limit_up`、`suspended` 为 `fatal_err`；`od.Reject()` 为拒绝码）、限价入场超时 `ent_expire`、OCO 败者 `oco_cancel`、策略自己撤销未成交入场则为其 `Exit` 的 `Tag`。实盘 Hub 路径对齐（Hub 丢弃/被 owner 拒绝/超时撤销的入场同样只触发 `OdChgExitFill`），共享账户路径的真实订单撤销/拒绝触发 `OdChgOrderChanged`。因此用“待成交标志”的策略应在 `OdChgEnterFill` 与 `OdChgExitFill` 两种事件上清除标志。

@@ -467,7 +467,7 @@ banbot tool compare-backtests /path/to/left-run /path/to/right-run
 - 环境：默认取配置 `env`，`--env prod|test` 覆盖（`test` 用 `test` 凭据连测试网）。`dry_run` 无凭据：全部账户 `skipped`/`dry_run_env`，不建会话。
 - 市场类型（`AccountsOptions.MarketTypes`，CLI `--type`）：缺省为配置中交易场所等于账户 `venue` 的各市场所声明的 `type`（`selection: declared`）；指定名称（`explicit`，须为 banexg 市场类型，否则 `ErrUnknownMarketType`）；`all` 取场所适配器单独读取账户状态的类型（`exgmarket.AccountMarketTypes` → banexg `bex.Describe(venue).AccountMarkets`；banbot 不维护场所表）。指定的类型未在配置声明且不在该列表内时，该类型 `skipped`/`market_type_not_offered`。
 - 会话：`planAccountChecks` 把配置副本的 `markets` 换成探测市场，每个（场所，类型）一个：有同类型的配置市场则取第一个（会话与实盘启动一致），否则复制该场所第一个市场并改 `type`、清空品种过滤。`exgmarket.NewMarkets(…, RealAccounts, TradeOnly)` 只创建交易场所会话（不开行情场所）。不开数据库和执行库，不取账户租约/写者租约，不下单撤单，可与运行中的同账户机器人并行。
-- 每个可交易账户（`NoTrade` 除外）：无带券商的绑定市场为 `skipped`/`no_trading_venue`，该环境无凭据为 `skipped`/`no_credentials`；其余对每个市场类型的会话先 `LoadMarkets`（公开读取，每个会话一次），再调与实盘启动相同的 `preflight.CheckAccount(exchange, account, wallet_amounts, QuoteCurrencies(), marginAware)`，不分叉。`wallet_amounts` 只在配置给该账户恰好声明一个市场类型时传给该类型（多个声明类型时金额无法归到某个钱包，不检查并各记一条警告）；`marginAware` 为合约或 `margin` 类型。会话报告的市场类型（`Info().MarketType`）相同的探测合并为一项（未写 `type` 的市场与写明场所默认类型的市场是同一个账户）。
+- 每个可交易账户（`NoTrade` 除外）：无带券商的绑定市场为 `skipped`/`no_trading_venue`，该环境无凭据为 `skipped`/`no_credentials`；其余交给 `checkAccountTypes`，即实盘启动（`VerifyLiveAccounts`）运行的同一函数，不分叉：对每个市场类型的会话先 `LoadMarkets`（公开读取，每个会话一次；加载失败该类型 `failed`），再按 `CheckAccount` 的规则读取余额、权限与持仓/账户/保证金模式。`wallet_amounts` 下限只作用于配置声明的类型：恰好一个声明类型时该类型钱包须达到金额的 1/3；多个声明类型时取其钱包中最大的一个比较，不达标则各声明类型均 `failed`（`Balance below 1/3 of wallet_amounts on every market type: …`）。`marginAware` 为合约或 `margin` 类型。实盘启动与本命令的差别只在对象与结论：实盘启动检查运行时市场绑定的账户，无凭据不跳过而是失败，任何未通过的类型都阻止启动。会话报告的市场类型（`Info().MarketType`）相同的探测合并为一项（未写 `type` 的市场与写明场所默认类型的市场是同一个账户）。
 - 每个账户的结果：`account`、`venue`、`status`（有类型失败为 `failed`，否则有通过为 `passed`，否则 `skipped`）、`reason`（整个账户被跳过）、`market_types[]`（恒输出）。每个市场类型一项：`market_type`、`markets[]`（声明该类型的配置市场标签）、`status`、`reason`、`position_mode`、`account_mode`、`margin_mode`、`trade_allowed`、`withdraw_allowed`、`ip_any`（场所未报告时省略）、`summary`、`errors[]`、`warnings[]`。文本去掉调用栈（`\n  at` 之后），并用 `Spec.SecretValues()`、各账户 `SecretValues()` 与连接串遮蔽清理。
 - 退出：全部通过 0；有账户失败为 `QueryExit{2}`。`--account` 不是可交易账户、`--env` 或 `--type` 取值非法为 `invalid_arguments`；配置问题以其类型化规则码、其余以 `check_failed` 返回错误信封（退出码 2）。
 - 契约测试：`entry/preflight/testdata/check_accounts.golden.json`（假场所，断言只发读调用）、`cli/tool/check_account_test.go`。
@@ -650,7 +650,7 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 |------|------|
 | `compose` | `process.NewRuntime` 建运行时，执行 `AfterCompose` |
 | `attach` | `Services.Notifier` 时 `attachRuntimeNotifications`；设置 `LogFile`；`warnIgnoredExecutionConfig` |
-| `verify` | `Services.VerifyAccounts` 时做账户体检（默认 `preflight.VerifyLiveAccounts`），失败即终止；随后把机器人品种写入品种缓存（`Symbols.CacheChecked`） |
+| `verify` | `Services.VerifyAccounts` 时做账户体检（默认 `preflight.VerifyLiveAccounts`：每个绑定账户的每个市场类型，无法检查即失败，规则见 [05](05_biz_orders_live.md) 启动流程），失败即终止；通过后在 `verifyGate` 等待同一次运行的其余账户，全部通过才继续，任一失败即全部终止；随后把机器人品种写入品种缓存（`Symbols.CacheChecked`） |
 | `sync` | 运行时的市场同步（`session.syncRuntime`） |
 | `prepare` | `LiveRobot.Prepare`：内嵌账户的启动，依次为报价源、策略绑定校验、资本、启动订单恢复、现金恢复、对账、成交回报 worker |
 | `bind` | `LiveRobot.BindJobs`：绑定时序 job |
@@ -1124,7 +1124,7 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 - **公开路由**：`/api/connect/exchange`、`/api/ping`、`/api/auth_options`、`/api/captcha_challenge`、`/api/login`（`Access.PublicOps`，经 `RequestPrincipal`，限速错误携带 `Retry-After`，应答 `Cache-Control: no-store`）及 `/api/inspect_result`（`get_inspect_report`，查询串 `account` 决定账户，Agent 的 `get_inspect_result` 只报告发现代码与计数）。
 - **仅 MCP 的操作**（无路径）：`get_config`、`query_series`、`get_kill_switch`、`trip_kill_switch`、`get_inspect_result`，以及审批写工具与 `get_operation`、`list_operations`（见「实盘审批包」）。
 - **通用约束**：`Meta.NoStore` 的路由在成功与失败应答上都带 `Cache-Control: no-store`。写路由不接受查询串，带请求体时声明的 `Content-Type` 必须是 JSON（415），`Principal.IdempotencyKey` 承载 `Idempotency-Key` 头。
-- **手写路由及原因**：`POST /api/strat_call`（请求体是策略自定义的自由 JSON，经 `OnPostApi` 回调，自带限速与令牌校验）、`/api/bot/ws` 与 `/api/ws` 的 WebSocket、`/api/mcp`（MCP HTTP 传输，`mcpTokenAuth` 先认 API 密钥再回落 JWT）、网关读取与网关链路（协议端点）、Agent 对话（SSE 流）、`openapi.json`（返回预生成文档，经账户状态鉴权）；它们与操作路由共用 JWT 鉴权和账户检查。
+- **手写路由及原因**：`POST /api/strat_call`（请求体是策略自定义的自由 JSON，经 `OnPostApi` 回调，自带限速与令牌校验；回调得到的调用方记录是 `strat.ApiCaller`：用户名与调用方在所传 job 的账户上的角色，令牌、客户端地址与其他账户的角色留在 web 层）、`/api/bot/ws` 与 `/api/ws` 的 WebSocket、`/api/mcp`（MCP HTTP 传输，`mcpTokenAuth` 先认 API 密钥再回落 JWT）、网关读取与网关链路（协议端点）、Agent 对话（SSE 流）、`openapi.json`（返回预生成文档，经账户状态鉴权）；它们与操作路由共用 JWT 鉴权和账户检查。
 
 | 获取文档 | 鉴权 | 内容 |
 | --- | --- | --- |

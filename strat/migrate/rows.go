@@ -117,6 +117,8 @@ var RowRules = map[string]string{
 	"`core.MinStakeAmount`":                                        RuleManualSite,
 	"`core.OdDirtLong` / `OdDirtShort` / `OdDirtBoth`, `core.OrderTypeEmpty`": RuleManualSite,
 	"any other `pkg.Name` outside the stable import set":                      RuleOutsideSet,
+	"`*core.ApiClient` (the parameter type":                                   RulePackageMoves,
+	"`client.Token` / `client.IP`":                                            RuleManualSite,
 	"`core.LiveMode` (inside a function":                                      RulePackageMoves,
 	"`core.ExgName`":                                                          RuleManualSite,
 	"`biz.GetWallets(account)`":                                               RuleManualSite,
