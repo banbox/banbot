@@ -61,6 +61,10 @@ func initApp() (banexg.Venue, *ormStorage.Storage, *errs.Error) {
 
 func TestStratRun(t *testing.T) {
 	testutil.RequireIntegration(t)
+	// "hammer" lives in a private strategy repository; it is only present in a binary built with it
+	if _, ok := strat.GetStrategyFactory("hammer"); !ok {
+		t.Skip("strategy \"hammer\" is not compiled into this test binary")
+	}
 	exchange, storage, err := initApp()
 	if err != nil {
 		panic(err)

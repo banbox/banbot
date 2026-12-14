@@ -1097,6 +1097,23 @@ args=ok,no,no,no
   --pub-to-ms short="" type=int64 default="0" hidden=false noopt="" usage="publication time < this (UTC ms)"
   --sid short="" type=int32 default="0" hidden=false noopt="" usage="instrument sid"
   --statement short="" type=string default="" hidden=false noopt="" usage="income, balance, cashflow or valuation"
+## banbot tool fx-rates
+use="fx-rates" short="read stored daily FX rates of a currency pair, raw or as the engine converts at given times" aliases=[] hidden=false runnable=true
+args=ok,no,no,no
+  --at-ms short="" type=int64Slice default="[]" hidden=false noopt="" usage="with --engine: the times to convert at, UTC milliseconds (instead of a grid)"
+  --base short="" type=string default="" hidden=false noopt="" usage="base currency of the pair (required); with --engine the currency converted from"
+  --config short="" type=stringArray default="[]" hidden=false noopt="" usage="config path; may be repeated"
+  --cursor short="" type=string default="" hidden=false noopt="" usage="next of the previous page"
+  --datadir short="" type=string default="" hidden=false noopt="" usage="path to the data directory"
+  --end-ms short="" type=int64 default="0" hidden=false noopt="" usage="end of the window, UTC milliseconds (exclusive)"
+  --engine short="" type=bool default="false" hidden=false noopt="true" usage="show the rate the engine converts with at each time: fixed fx_rates first, then the stored rates direct, inverse or through base_currency"
+  --json short="" type=bool default="false" hidden=false noopt="true" usage="emit a versioned JSON result on stdout"
+  --limit short="" type=int default="1000" hidden=false noopt="" usage="page size (1 to 5000)"
+  --no-default short="" type=bool default="false" hidden=false noopt="true" usage="ignore config.yml and config.local.yml"
+  --quote short="" type=string default="" hidden=false noopt="" usage="quote currency of the pair (required); with --engine the currency converted to"
+  --start-ms short="" type=int64 default="0" hidden=false noopt="" usage="first day start, UTC milliseconds (inclusive); with --engine the first time of the grid"
+  --step-ms short="" type=int64 default="0" hidden=false noopt="" usage="with --engine: grid step in milliseconds (default one day)"
+  --via short="" type=string default="" hidden=false noopt="" usage="with --engine: currency to convert through when the pair is not stored (default the configuration's base_currency)"
 ## banbot tool instrument-names
 use="instrument-names" short="maintain user-supplied instrument display names" aliases=[] hidden=false runnable=false
 ## banbot tool instrument-names import

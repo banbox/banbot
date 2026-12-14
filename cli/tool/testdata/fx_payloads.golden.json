@@ -1,0 +1,76 @@
+{
+  "quotes": {
+    "schema_version": 1,
+    "backend": "questdb",
+    "from": "CNY",
+    "to": "EUR",
+    "base": "USD",
+    "items": [
+      {
+        "at_ms": 1767657600000,
+        "ok": true,
+        "rate": 7.25,
+        "source": "stored",
+        "legs": [
+          {
+            "pair": "USD/CNY",
+            "inverse": true,
+            "stored_rate": 7.25,
+            "known_ms": 1767657600000,
+            "rate": 0.13793103448275862,
+            "from": "CNY",
+            "to": "USD"
+          },
+          {
+            "pair": "EUR/USD",
+            "inverse": true,
+            "stored_rate": 1.1,
+            "known_ms": 1767657600000,
+            "rate": 0.9090909090909091,
+            "from": "USD",
+            "to": "EUR"
+          }
+        ]
+      },
+      {
+        "at_ms": 1767571199999,
+        "ok": false,
+        "rate": null,
+        "source": "unavailable",
+        "legs": []
+      }
+    ],
+    "next": ""
+  },
+  "rates": {
+    "schema_version": 1,
+    "backend": "timescale",
+    "pair": "USD/CNY",
+    "base": "USD",
+    "quote": "CNY",
+    "sid": 12,
+    "stored": true,
+    "inverse_stored": false,
+    "items": [
+      {
+        "time_ms": 1767571200000,
+        "known_ms": 1767657600000,
+        "rate": 7.25,
+        "usable": true
+      }
+    ],
+    "next": "v1.1767657600000"
+  },
+  "rates_not_stored": {
+    "schema_version": 1,
+    "backend": "questdb",
+    "pair": "CNY/USD",
+    "base": "CNY",
+    "quote": "USD",
+    "sid": 0,
+    "stored": false,
+    "inverse_stored": true,
+    "items": [],
+    "next": ""
+  }
+}

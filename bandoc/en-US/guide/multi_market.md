@@ -132,7 +132,8 @@ markets:
 ## Base currency, FX rates and wallets
 
 - `base_currency` is the base currency: `stake_amount`, `strat.Notional` and other per-order amounts, wallets and account equity are expressed in it, whatever currency an instrument is priced in. The framework converts an amount into an order quantity through the FX rate, the contract multiplier, the margin and the lot.
-- Without `base_currency` it can only be derived when the first `quote` of every market that declares one is the same currency; otherwise loading fails with `` `base_currency` is required ``. Markets priced in different currencies need it written explicitly.
+- Without `base_currency` it is derived only when every market that declares `quote` lists exactly one, they are the same currency and no market is `type: inverse`; otherwise loading fails with `base_currency_required` (nothing to derive it from, e.g. markets priced in different currencies) or `base_currency_ambiguous` (a market lists several `quote` currencies, or a market is coin-margined). `quote` is a filter and the preference order of short names; the engine never silently takes the first one.
+- Coin-margined markets (`type: inverse`): positions are margined and settled in the settle coin (for example `BTC`) and the ledger books cash in it (the key of `wallet_amounts` is `BTC`), while `quote` (for example `USD`) is only the pricing currency and does not say which currency equity is expressed in, so `base_currency` must be written. With the settle coin (`BTC`) stake amounts, wallets and equity are in coins; with `USD`/`USDT` they are converted at the pair price, taken from an instrument that quotes the pair (the contract's own `BTC/USD` price) or from `fx_rates`; a missing rate is `fx_unavailable` (see the FX convention).
 - `fx_rates` are fixed conversion rates, written `"FROM/TO": rate`: 1 FROM is worth that many TO; the opposite direction is the reciprocal. They are meant for pairs no price series covers (e.g. treating `USDT` as 1 `USD`); other pairs use the latest price of an instrument quoting the pair.
 - A missing rate is never counted as 0: the affected orders are rejected (`EvtOrderRejected`, reason `fx_unavailable`; `value_unavailable` when the account cannot be valued) and the account value is reported as unavailable.
 - `wallet_amounts` is the starting capital of backtests and `dry_run`: keys are currency codes, values the starting balance in that currency.
@@ -143,6 +144,18 @@ fx_rates: {USD/CNY: 7.2, USDT/USD: 1}  # 1 USD = 7.2 CNY; USDT counts as 1 USD
 wallet_amounts: {USD: 100000}
 stake_amount: 2000  # stake per order, a USD amount
 ```
+
+### FX convention
+
+Stored rates are the ordinary series `fx_rate` (timeframe `1d`, field `rate`) of the custom instrument `BASE/QUOTE` (`scope=custom`); `rate` is how many QUOTE one BASE is worth. Every conversion of the engine goes through one lookup (`refdata.FXRates`) with these rules:
+
+- **Which close**: a day's close is usable from the end of that day (`end_ms`, the next 00:00 UTC), not during it, so nothing from the future is used; a lookup at time T takes the newest rate usable at or before T.
+- **Weekends and holidays**: a missing day is neither zero nor interpolated; the last known rate carries forward with no staleness limit; times before the first row have no rate. Of several rows at one time the last written wins, and values that are not positive or not finite are dropped.
+- **Route**: the same currency is 1; then the stored series `FROM/TO`, then `TO/FROM` (reciprocal); when neither exists the conversion goes through the base currency `base_currency`: `FROM -> base -> TO`, each leg direct then inverse, at the same time. The engine configures no other pivot currency and does not treat a stablecoin as its peg (write that in `fx_rates`).
+- **Priority**: ledger valuation first looks at the configured `fx_rates` (direct or inverse; they answer only their own pair and are no leg of a triangulation), then at the latest price of an instrument that quotes the pair, and only then at the stored rates (at the runtime clock; in a backtest the time of the current bar). Report conversion (live statistics and backtest reports) looks at `fx_rates`, then at the stored rates, at the exit time of each order (the entry time while open); one rate per order, no daily revaluation.
+- **Missing**: no rate means "unavailable", never 1 and never 0. Sizing and admission return `fx_unavailable` (counted in `rejectCounts`, `EvtOrderRejected`); account valuation with a missing rate has `Available=false` and lists the currencies; in reports the affected orders are excluded and the currency is listed in `fxUnavailable`; the turnover conversion of pair filters raises an `fx_unavailable` error in strict mode and keeps the original currency with a warning otherwise.
+
+The read-only access follows the engine: `bot tool fx-rates --base USD --quote CNY --start-ms ... --end-ms ... --json` returns the stored rows of a pair over a date range, paged (`time_ms` the day start, `known_ms` the instant it becomes usable, `rate`, `usable`); with `--engine` it returns the rate the engine uses at given times (`--at-ms`, or a `--start-ms/--end-ms/--step-ms` grid, default one day) with `source` (`stored`, `fixed`, `identity`, `unavailable`) and the stored rows read (`legs[]`). `--engine` applies the configuration's `fx_rates` and `base_currency` (`--via` overrides the pivot). The "latest instrument price" layer exists only while the engine runs and is not part of the read. Both backends (TimescaleDB, QuestDB) return the same results; nothing is written.
 
 ## Running a strategy on chosen markets
 

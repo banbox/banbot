@@ -53,6 +53,8 @@ These entries require a Snapshot and isolated factory: `NewTrialRunner(factory, 
 | `AnnualDays` / `annualDays` | Annualisation factor of Sharpe/Sortino (daily observations per year), computed by `metrics.AnnualFactor(endMS, cals...)` (`opt/metrics`) from the calendars of the traded instruments: 365 for round-the-clock markets, the trading days per year otherwise |
 | `UlcerIndex`, `UlcerPerformanceIndex` | Pointer metrics; may be null when undefined |
 | `DailyEquity` / `dailyEquity` | `[UTC day-end milliseconds, equity]`, daily without decimation |
+| `DailyReturns` / `dailyReturns` | `[UTC day-end milliseconds, return]` between consecutive closes on the observation days (the dates `annualDays` counts); `metrics.MeasuresByReturns(returns, annualDays)` computes Sharpe/Sortino with the given annualisation factor |
+| `FeeBreakdown` / `feeBreakdown` | Fees by `commission/tax/transfer/exchange/other/unitemised` in the base currency with per-trading-day `daily[]`; they add up to `totFee` |
 | `GapExits`, `DelistExits` | Data-gap/delisting forced-exit counts |
 | `GapExitPnlShare`, `DelistExitPnlShare` | Absolute profit sum for those exits divided by all orders' absolute profit sum |
 | `FXUnavailable` / `fxUnavailable` | Settlement currencies without an FX rate to the base currency; their orders are excluded from the money totals (`TotProfit`, `TotFee`, `TotCost`), so a non-empty list marks the report as incomplete |

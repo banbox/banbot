@@ -53,6 +53,8 @@ func RunSimBT(args *Options, snapshot *config.Spec, runner *TrialRunner) *errs.E
 | `AnnualDays` / `annualDays` | Sharpe/Sortino 的年化因子（每年的日观测数），由 `metrics.AnnualFactor(endMS, cals...)`（`opt/metrics`） 按所交易品种的日历计算：全天候市场为 365，否则为每年交易日数 |
 | `UlcerIndex`、`UlcerPerformanceIndex` | 指针指标，无法定义时可为 null |
 | `DailyEquity` / `dailyEquity` | `[UTC 日末毫秒, 权益]`，逐日不抽样 |
+| `DailyReturns` / `dailyReturns` | `[UTC 日末毫秒, 收益]`，观测日（`annualDays` 所计的日期）上相邻收盘的收益；`metrics.MeasuresByReturns(returns, annualDays)` 按给定年化因子算 Sharpe/Sortino |
+| `FeeBreakdown` / `feeBreakdown` | 手续费按 `commission/tax/transfer/exchange/other/unitemised` 的基础货币合计及逐交易日 `daily[]`，之和等于 `totFee` |
 | `GapExits`、`DelistExits` | 数据空洞/退市强平单数 |
 | `GapExitPnlShare`、`DelistExitPnlShare` | 对应退出的绝对利润和占全部订单绝对利润和的比例 |
 | `FXUnavailable` / `fxUnavailable` | 缺少到基础货币汇率的结算货币；它们的订单不计入金额合计（`TotProfit`、`TotFee`、`TotCost`），非空表示报告不完整 |

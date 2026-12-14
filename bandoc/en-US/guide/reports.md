@@ -82,6 +82,7 @@ The daily series of a mixed portfolio is observed on the union of the trading da
 | `annualDays` | The annualization factor: daily observations per year. It is taken on the union of the calendars of the traded instruments: of the 365 dates ending at the backtest end date, the number on which at least one calendar trades, scaled to a 365-day year. A 24x7 market, or any portfolio containing a 24x7 instrument, is always 365; a single market equals its own trading days per year (about 252 for US equities, about 243 for A-shares); 365 when no calendar covers the window |
 | `annualDaysSource` | Where `annualDays` comes from: `calendar` (every traded instrument has a resolved calendar), `calendar_unresolved` (a non-crypto instrument has no calendar ID or its calendar is not loaded, so 365 was used; one warning per calendar ID), `calendar_uncovered` (the calendar does not reach the end of the backtest), `no_orders`, `no_bars` |
 | `sharpeRatio`, `sortinoRatio` | Computed from the equity curve `plots.real` with a daily target period and `annualDays` (rounded) periods per year. When the curve has far fewer samples than the expected daily observations, the actual sample spacing is used as the period |
+| `dailyReturns` | The observation-day returns, rows of `[UTC day-end milliseconds, return]`: the simple returns between consecutive observation-day closes of `dailyEquity`; the observation days are those of `annualDays` (a portfolio with session calendars has the union of trading days only, weekends and holidays produce no zero-return rows) and the first close (the starting equity) is only the baseline. Always written, `[]` when empty. To compose a portfolio Sharpe/Sortino from several reports use the `annualDays` of the composite's own calendars, never 365: `metrics.MeasuresByReturns(returns, annualDays)` (`opt/metrics`) annualises with it |
 | Group `sharpe`, `sortino` | Computed from the daily equity curve of the group's orders; the factor uses the calendars of those orders |
 | `ulcerIndex`, `ulcerPerformanceIndex` | Source `ulcerSource: daily_equity`. `dailyEquity` records one row `[UTC day end ms, equity]` per UTC day and is never decimated. When the portfolio contains an instrument that is not 24x7, only rows whose UTC date is in the union of trading days take part (the starting equity is always the first observation), so repeated weekend and holiday closes do not dilute the index. The years of UPI are calendar time (365.2425 days per year) and do not change with the market |
 | Group `ulcerIndex`, `ulcerPerformanceIndex` | Source `ulcerSource: daily_order_equity`, computed from the daily equity curve of the group's orders |
@@ -110,7 +111,7 @@ The last four (`marketGrps`, `assetGrps`, `settleGrps`, `policyGrps`) are contri
 
 ### schema_version of detail.json {#detail_schema}
 
-The top-level `schema_version` of `detail.json` is the version of the file structure: currently `1`; a file without it is version 0 (written before versioning, its fields are a subset of version 1). Version 1 only appends to the old fields: `schema_version`, `marketGrps`, `assetGrps`, `settleGrps`, `policyGrps`, and `market`, `asset`, `settle`, `profitShare` on group rows. Existing fields keep their names and meaning; a newer reader gives fields missing from an old file their zero value. A written file has a fixed shape: list and object fields (the group lists, `drawDowns`, `entLabels`, `entDatasets`, `tfHits`, `fxUnavailable`, `rejectCounts`) are always present and are `[]` or `{}` when empty, never `null`; only fields documented as appearing conditionally (such as `liquidated*`, `fundShortage`, `ulcerSource`, and `market`/`asset`/`settle`/`profitShare` on group rows) can be absent.
+The top-level `schema_version` of `detail.json` is the version of the file structure: currently `1`; a file without it is version 0 (written before versioning, its fields are a subset of version 1). Version 1 only appends to the old fields: `schema_version`, `marketGrps`, `assetGrps`, `settleGrps`, `policyGrps`, `dailyReturns`, `feeBreakdown`, and `market`, `asset`, `settle`, `profitShare` on group rows. Existing fields keep their names and meaning; a newer reader gives fields missing from an old file their zero value. A written file has a fixed shape: list and object fields (the group lists, `drawDowns`, `entLabels`, `entDatasets`, `tfHits`, `fxUnavailable`, `rejectCounts`, `dailyReturns`, `feeBreakdown.daily`) are always present and are `[]` or `{}` when empty, never `null`; only fields documented as appearing conditionally (such as `liquidated*`, `fundShortage`, `ulcerSource`, and `market`/`asset`/`settle`/`profitShare` on group rows) can be absent.
 
 ## Rejection counts {#rejects}
 
@@ -119,7 +120,7 @@ Entry and exit requests refused by the rule set or the ledger are counted by rea
 - `rejectCounts` in `detail.json` maps `reason code -> count`; it is the empty object `{}` when nothing was rejected.
 - The metric table of the text report has a `Rejections` row formatted as `code=count`, sorted by code.
 
-Common reason codes:
+The keys of `rejectCounts` are part of the version 1 contract of `detail.json` and come from the closed list below (the engine produces no others; the single source in code is `rule.RejectCodes()`; a reader keeps unknown keys as they are):
 
 | Code | Meaning |
 | --- | --- |
@@ -131,6 +132,11 @@ Common reason codes:
 | `limit_up`, `limit_down` | The price is at the upper or lower limit |
 | `insufficient_funds` | The account cannot pay for the order |
 | `fx_unavailable`, `value_unavailable` | No FX rate for the conversion, or the account cannot be valued (missing mark or rate) |
+| `bad_input` | A quantity, price or amount that is not a positive finite number |
+| `session_closed`, `unknown_instrument`, `position_closed`, `expired` | Ledger admission: the instrument's market is not in session, the ledger does not know the instrument, there is no position to reduce, the contract expired |
+| `price_off_tick` | The limit price is not a multiple of the tick |
+| `no_margin_model`, `underlying_unavailable` | Opening a short option: no source declares its margin, or the underlying price the margin needs is unknown |
+| `roll_close_failed`, `roll_close_deferred` | Contract roll: the old leg could not be closed live (the position stays on the old contract), or in a back-test within the retry bound, so it was closed at its last known price |
 
 A strategy receives the same codes at run time through `EvtOrderRejected` in `OnEvent`, see [custom strategies](./strat_custom.md#multi_market). Where each market's rules come from is described in [trading rules](./trading_rules.md).
 
@@ -146,6 +152,8 @@ A strategy receives the same codes at run time through `EvtOrderRejected` in `On
 | `income` | Dividends and coupons, already part of the order profit |
 | `legs` | Quantity, price, time and fee of each fill |
 
+`feeBreakdown` in `detail.json` gives the itemised totals without reading `orders.gob`: `commission`, `tax`, `transfer`, `exchange`, `other` (meaning as above, in the base currency, converted with the same rate as `totFee`) and `unitemised` (the fees of orders whose ledger recorded no items); the six add up to `totFee`. `daily[]` has the same six per trading day plus `date` (`YYYYMMDD`, on the calendar of the order's instrument): entry fees fall on the trading day of the entry fill, exit fees on that of the exit fill; days without fees are absent, ascending by date.
+
 `entFee` and `exitFee` in `orders.csv` are the fee totals of the two legs; the `funding` column reports the order's funding separately and `exitFee` excludes it.
 
 ## Output files {#files}
@@ -154,7 +162,7 @@ The result directory of a time-series backtest contains:
 
 | File | Content |
 | --- | --- |
-| `detail.json` | All metrics, groups, the equity curve `plots`, `dailyEquity`, and the `annualDays`, `annualDaysSource`, `fxUnavailable`, `rejectCounts` and `tfScoreMisses` of this page (pairs whose K-line score is below `min_tf_score`: `policy`, `symbol`, `minTfScore`, `scores` per timeframe, `action` `dropped` or `kept_fixed_pool`; omitted when none) |
+| `detail.json` | All metrics, groups, the equity curve `plots`, `dailyEquity`, and the `annualDays`, `annualDaysSource`, `dailyReturns`, `fxUnavailable`, `rejectCounts`, `feeBreakdown` and `tfScoreMisses` of this page (pairs whose K-line score is below `min_tf_score`: `policy`, `symbol`, `minTfScore`, `scores` per timeframe, `action` `dropped` or `kept_fixed_pool`; omitted when none) |
 | `card.json` | Equity curve preview for task lists, see [card.json](#card_schema) |
 | `orders.csv` | One row per order with the columns `sid, symbol, timeframe, direction, leverage, entAt, entTag, entPrice, entAmount, entCost, entFee, exitAt, exitTag, exitPrice, exitAmount, exitGot, exitFee, maxPftRate, maxDrawDown, profitRate, profit, strategy, funding`; amounts are in the order's settlement currency |
 | `orders.gob` | Binary dump of the orders |
