@@ -31,7 +31,7 @@ type RowPart struct {
 	UlcerSource           string             `json:"ulcerSource,omitempty"`
 	// FXUnavailable lists the settlement currencies of the group without an FX rate to the base currency: their
 	// orders are not in the money sums (ProfitSum, CostSum) and not in the measures.
-	FXUnavailable []string `json:"fxUnavailable,omitempty"`
+	FXUnavailable []string `json:"fxUnavailable"`
 }
 
 // RowItem is one report group. Market, Asset and Settle are the group's dimension values (market label, asset

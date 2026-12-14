@@ -1,5 +1,6 @@
 {
   "schema_version": 1,
+  "fxUnavailable": [],
   "doneProfitMean": 1.5,
   "doneProfitPctMean": 0.5,
   "doneProfitSum": 15,

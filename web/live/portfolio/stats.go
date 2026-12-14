@@ -101,7 +101,7 @@ type todayStats struct {
 	DayOpenNum    int     `json:"dayOpenNum"`
 	DayOpenPft    float64 `json:"dayOpenPft"`
 	// FxUnavailable lists currencies without a rate; their profit is not in the sums.
-	FxUnavailable []string `json:"fxUnavailable,omitempty"`
+	FxUnavailable []string `json:"fxUnavailable"`
 }
 
 func (h *Portfolio) todayStatsCore(ctx context.Context, acc string) (*todayStats, error) {
@@ -153,13 +153,16 @@ func (h *Portfolio) todayStatsCore(ctx context.Context, acc string) (*todayStats
 	res := &todayStats{SchemaVersion: common.SchemaTodayStats, Running: taskId > 0, DayDoneNum: dayDoneNum, DayDonePft: dayDonePft, DayOpenNum: dayOpenNum, DayOpenPft: dayOpenPft}
 	// profits are in the base currency; these currencies have no rate and are not in the sums
 	res.FxUnavailable = fxMissing
+	if res.FxUnavailable == nil {
+		res.FxUnavailable = []string{}
+	}
 	return res, nil
 }
 
 // accountStatistics is the whole-history statistics of the bot orders of an account.
 type accountStatistics struct {
 	SchemaVersion     int              `json:"schema_version"`
-	FxUnavailable     []string         `json:"fxUnavailable,omitempty"`
+	FxUnavailable     []string         `json:"fxUnavailable"`
 	DoneProfitMean    float64          `json:"doneProfitMean"`
 	DoneProfitPctMean float64          `json:"doneProfitPctMean"`
 	DoneProfitSum     float64          `json:"doneProfitSum"`
@@ -308,6 +311,9 @@ func (h *Portfolio) statisticsCore(ctx context.Context, acc string) (*accountSta
 		tfMap[arr[1]] = true
 	}
 	fxUnavailable := common.AddMissingCurrencies(nil, fxMissing...)
+	if fxUnavailable == nil {
+		fxUnavailable = []string{}
+	}
 	return &accountStatistics{
 		SchemaVersion:     common.SchemaStatistics,
 		FxUnavailable:     fxUnavailable,

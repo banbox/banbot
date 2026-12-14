@@ -68,10 +68,10 @@ type BTResult struct {
 	EnterGrps             []*report.RowItem      `json:"enterGrps"`
 	ExitGrps              []*report.RowItem      `json:"exitGrps"`
 	ProfitGrps            []*report.RowItem      `json:"profitGrps"`
-	MarketGrps            []*report.RowItem      `json:"marketGrps,omitempty"` // contribution per market label
-	AssetGrps             []*report.RowItem      `json:"assetGrps,omitempty"`  // contribution per asset class
-	SettleGrps            []*report.RowItem      `json:"settleGrps,omitempty"` // contribution per settlement currency
-	PolicyGrps            []*report.RowItem      `json:"policyGrps,omitempty"` // contribution per policy (strategy)
+	MarketGrps            []*report.RowItem      `json:"marketGrps"` // contribution per market label
+	AssetGrps             []*report.RowItem      `json:"assetGrps"`  // contribution per asset class
+	SettleGrps            []*report.RowItem      `json:"settleGrps"` // contribution per settlement currency
+	PolicyGrps            []*report.RowItem      `json:"policyGrps"` // contribution per policy (strategy)
 	DrawDowns             []*core.TimeValueRange `json:"drawDowns"`
 	TmpDrawDown           *core.TimeValueRange   `json:"-"`
 	TotProfit             float64                `json:"totProfit"`
@@ -92,9 +92,9 @@ type BTResult struct {
 	AnnualDays float64 `json:"annualDays"`
 	// FXUnavailable lists the settlement currencies without an FX rate to the base currency; the money totals
 	// (TotProfit, TotFee, TotCost) exclude their orders, so a non-empty list marks the report as incomplete.
-	FXUnavailable []string `json:"fxUnavailable,omitempty"`
+	FXUnavailable []string `json:"fxUnavailable"`
 	// RejectCounts counts the orders the ledger refused, by typed reason code (below_lot, no_short, ...).
-	RejectCounts map[string]int       `json:"rejectCounts,omitempty"`
+	RejectCounts map[string]int       `json:"rejectCounts"`
 	obsCals      []*calendar.Calendar // calendars of the traded instruments: the Ulcer observation days
 	// DailyUlcer holds DailyEquity (052: [UTC day end ms, equity], every day, never decimated) and the Ulcer state.
 	metrics.DailyUlcer
@@ -397,6 +397,41 @@ func (r *BTResult) DelBigObjects() {
 			p.Orders = nil
 			p.Durations = nil
 		}
+	}
+}
+
+// normalizeDetailShape turns the nil lists and maps of the always-present detail.json fields into empty ones, so
+// the file has a stable shape ([] and {} instead of null or a missing key).
+func (r *BTResult) normalizeDetailShape() {
+	grps := []*[]*report.RowItem{&r.PairGrps, &r.DateGrps, &r.EnterGrps, &r.ExitGrps, &r.ProfitGrps,
+		&r.MarketGrps, &r.AssetGrps, &r.SettleGrps, &r.PolicyGrps}
+	for _, list := range grps {
+		if *list == nil {
+			*list = []*report.RowItem{}
+		}
+		for _, row := range *list {
+			if row != nil && row.FXUnavailable == nil {
+				row.FXUnavailable = []string{}
+			}
+		}
+	}
+	if r.DrawDowns == nil {
+		r.DrawDowns = []*core.TimeValueRange{}
+	}
+	if r.EntLabels == nil {
+		r.EntLabels = []string{}
+	}
+	if r.EntDatasets == nil {
+		r.EntDatasets = []*report.ChartDs{}
+	}
+	if r.TfHits == nil {
+		r.TfHits = map[string]int{}
+	}
+	if r.FXUnavailable == nil {
+		r.FXUnavailable = []string{}
+	}
+	if r.RejectCounts == nil {
+		r.RejectCounts = map[string]int{}
 	}
 }
 
