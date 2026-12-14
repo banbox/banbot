@@ -129,6 +129,15 @@ func (p *pass) packageSelector(x *ast.SelectorExpr, parent ast.Node, stack []ast
 	case exgPath:
 		p.skip(RuleManualSite, x.Pos(), "exg."+name+": the process-wide exchange is gone: use s.Ins and s.Facts().Rules() for market facts")
 		return true
+	case corePath:
+		if name == "LiveMode" {
+			if job := p.enclosingJob(); job != "" {
+				if p.replace(RulePackageMoves, x.Pos(), x.End(), job+".IsLive()") {
+					p.note(RulePackageMoves, x.Pos(), "core.LiveMode -> IsLive(): use IsRealLive() when the code meant a real-money account")
+				}
+				return true
+			}
+		}
 	case entryPath:
 		if name == "RunCmd" {
 			p.moveTo(x, "cli", cliPath, entryPath)
@@ -152,6 +161,33 @@ func (p *pass) packageSelector(x *ast.SelectorExpr, parent ast.Node, stack []ast
 		return true
 	}
 	return false
+}
+
+// enclosingJob is the name of the nearest enclosing function parameter of type *strat.StratJob, or "".
+func (p *pass) enclosingJob() string {
+	for i := len(p.stack) - 1; i >= 0; i-- {
+		var params *ast.FieldList
+		switch f := p.stack[i].(type) {
+		case *ast.FuncLit:
+			params = f.Type.Params
+		case *ast.FuncDecl:
+			params = f.Type.Params
+		default:
+			continue
+		}
+		for _, field := range params.List {
+			star, ok := field.Type.(*ast.StarExpr)
+			if !ok || !p.isStrat(star.X, "StratJob") {
+				continue
+			}
+			for _, n := range field.Names {
+				if n.Name != "_" {
+					return n.Name
+				}
+			}
+		}
+	}
+	return ""
 }
 
 func isAnchor(name string) bool { _, ok := btimeAnchors[name]; return ok }

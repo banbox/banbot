@@ -12,7 +12,7 @@
 | --- | --- |
 | `&strat.TradeStrat{WarmupNum: 100, OnBar: f}` | `&strat.TradeStrat{Spec: strat.Spec{WarmupNum: 100}, Handlers: strat.Handlers{OnBar: f}}`（Go 1.26 的字面量不能直接写提升字段） |
 | `RefineTF: "5m"` / `12` / `"3-6"` | `RefineTF: strat.RefineTo("5m")` / `strat.RefineSplit(12)` / `strat.RefineRange(3, 6)`；`RefineTF: name` 指向包级常量（字符串或整数字面量）时改为 `strat.RefineTo(name)` / `strat.RefineSplit(name)` |
-| `WsSubs: map[string]string{core.WsSubTrade: "_cur_"}` | <code v-pre>WsSubs: []strat.WsSub{{Kind: strat.WsTrade}}</code>（空 `Pairs` 为当前品种，`Kind` 为 `WsTrade/WsDepth/WsKline`） |
+| `WsSubs: map[string]string{core.WsSubTrade: "_cur_"}`（Kind 也可写成字符串 `"trade"`、`"depth"`、`"uohlcv"`） | <code v-pre>WsSubs: []strat.WsSub{{Kind: strat.WsTrade}}</code>（空 `Pairs` 为当前品种，`Kind` 为 `WsTrade/WsDepth/WsKline`） |
 | `OnData func(s, data strat.DataEvent)` | `OnData func(s, ev *strat.DataEvent)`；事件由 Job 复用，仅在回调内有效；第一个参数是 `*strat.StratJob`、最后一个参数是 `strat.DataEvent` 的具名辅助函数同样改为指针 |
 | `OnInfoBar(s, e, pair, tf)` | manual: `OnData` 里 `ev.Role == strat.DataRoleInfo`：`ev.Env`、`ev.Symbol.Symbol`、`ev.TimeFrame` |
 | `OnWsTrades` / `OnWsDepth` / `OnWsKline` / `OnWsData` | manual: `OnData` 里 `DataRoleTrades`（`ev.Trades`）、`DataRoleDepth`（`ev.Depth`）、`DataRoleLive`（`ev.Row`、`ev.LiveBar()`） |
@@ -84,7 +84,7 @@
 | `TakeProfits: []strat.TakeProfitTarget{t1, t2}` | `strat.TakeProfitLadder(t1, t2)` |
 | `StopBars: n` | `strat.StopBars(n)` |
 | `ClientID: x` | `strat.ClientID(x)` |
-| `Infos: map[string]string{k: v, ...}` | 每个键值一个 `strat.Info(k, v)` |
+| `Infos: map[string]string{k: v, ...}` | 每个键值一个 `strat.Info(k, v)`；`Infos: m` 是 map 变量时，在调用前构造选项列表（`opts := []strat.Opt{...}`、`for k, v := range m { opts = append(opts, strat.Info(k, v)) }`、`s.Enter(side, opts...)`） |
 | `OrderType: x` | `strat.OrderType(x)` |
 | `CommandID: x` | `strat.CommandID(x)` |
 | `Log: true` | 无选项（默认）；`Log: false` 或未写：`strat.Quiet()` |
@@ -150,6 +150,7 @@
 | `OnStratExit: f` 与 `OnShutDown: g` 同时存在 | manual: 把两段逻辑合并到一个 `OnShutDown`（先做 job 级工作，再做 `f` 的工作） |
 | `OnPairInfos: func(s *strat.StratJob) []*strat.PairSub { return []*strat.PairSub{ {Pair: p, TimeFrame: tf, WarmupNum: w}, ... } }`（没有 `OnDataSubs`） | `OnDataSubs: func(s *strat.StratJob) []*strat.DataSub { return []*strat.DataSub{ s.Feeds().Ref(p, tf, w), ... } }`；省略的 `WarmupNum` 是 `0`，需显式传入（省略 `Ref` 的预热参数会默认取 `Spec.WarmupNum`）；`Market: m` 写成品种名 `m + "@" + p` |
 | `OnPairInfos: f` 与 `OnDataSubs: g` 同时存在 | manual: 合成一个 `OnDataSubs`，先返回 `Ref` 订阅，再接 `g` 的结果（`append(refs, g(s)...)`） |
+| `OnPairInfos: nil` / `WsSubs: nil` | 删除该字段（本就没有订阅） |
 | 在 `OnPairInfos` 之外构造的 `PairSub` | manual: `s.Feeds().Ref(pair, tf, warmup)` |
 | <code v-pre>Spec{WsSubs: []strat.WsSub{ {Kind: K, Pairs: []string{p1, p2}} }}</code> | 删除该字段；在 `OnDataSubs` 里返回 `s.Feeds().Ws(K, p1), s.Feeds().Ws(K, p2)`（并入已有的 `OnDataSubs`）；`Pairs` 为空或 `_cur_` 写成 `s.Feeds().Ws(K, "")` |
 | `strat.WsSub{...}` 值 | manual: `s.Feeds().Ws(kind, pair)` |
@@ -183,11 +184,11 @@ SDK 拆分过程中搬走或消失的包级标识符。`tool migrate-strategy` �
 | `utils.<Name>`，其他符号 | manual: 没有一一对应的替代（`ReadXlsx`、邮件与网络锁辅助、`Dec*Ratio*` 等已删除或重写） |
 | `exg.<Name>`（进程级交易所 `exg.Default`） | manual: 用 `s.Ins` 与 `s.Facts().Rules()` 取市场信息（最小价位、手数、精度）；策略无法访问交易所 |
 | `core.MinStakeAmount` | manual: 全局最小下单额已取消，由品种规则集决定，过小的订单以 `EvtOrderRejected` 在 `OnEvent` 中送达 |
-| `core.LiveMode` | manual: 用 Job 上的 `s.IsLive()` / `s.IsRealLive()` |
+| `core.LiveMode`（在持有 Job 的函数内） | 该 Job 的 `s.IsLive()`（指实盘账户时用 `s.IsRealLive()`；迁移器给出复核提示）；其他位置为 manual: 把 Job 或标志传进来 |
 | `core.ExgName` / `core.Market` / `core.IsContract` / `core.ContractType` | manual: 用 `s.Ins`（`Asset`、`Kind`）与 `s.Facts().Rules()` |
 | `biz.GetWallets(account)` | manual: 用 `s.Wallet()`（`Equity`、`Available`、`Drawdown`、`MarginMode`） |
 | `orm.GetExSymbol` / `orm.GetExSymbolCur` / `orm.GetSymbolByID` / `orm.ExSymbol` | manual: 引用其他品种用 `s.Feeds().Ref(symbol, tf, warmup)`；否则从运行时品种目录查（`Catalog.Lookup`、`Catalog.BySID`）；品种类型为 `*orm.Instrument` |
-| `strat.DataSub{ExSymbol: x}` | `strat.DataSub{Ins: x}`（`x` 为 `*orm.Instrument`） |
+| `strat.DataSub{ExSymbol: x}`（也包括 `[]*strat.DataSub{{ExSymbol: x}}` 的元素） | `strat.DataSub{Ins: x}`（`x` 为 `*orm.Instrument`） |
 | `config.GetStakeAmount` / `config.GetAccLeverage` | manual: 用 `strat.Cost` / `strat.Notional` / `strat.Risk` 确定下单量，用 `strat.Leverage` 传杠杆 |
 | `s.GetStakeAmount()` / `s.Strat.GetStakeAmount(s)` | manual: 用 `strat.Cost` / `strat.Notional` / `strat.Risk` 确定下单量 |
 | `strat.GetJobs` / `strat.GetInfoJobs` / `strat.GetEnv` | manual: Job 注册表归运行时所有（`strat/engine.State`）；取其他品种的 K 线用 `s.Feeds().Env(symbol, tf)` |

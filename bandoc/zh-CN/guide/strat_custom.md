@@ -20,7 +20,9 @@ AI助手虽然很方便，但依然会犯错，您必须检查并理解AI输出�
 
 ## 稳定的 import 集合 {#sdk_imports}
 
-策略项目只应依赖下面这些包；它们的导出名称由 `internal/archtest` 的 `TestSDKImportSetSurface` 固定（快照 `internal/archtest/testdata/sdk_import_set.txt`），变更必须是有意的，并同步更新[策略 API 迁移](./strat_api_migration.md)。
+策略项目只应依赖下面这些包；它们的导出名称由 `internal/archtest` 的 `TestSDKImportSetSurface` 固定（快照 `internal/sdkset/sdk_import_set.txt`），变更必须是有意的，并同步更新[策略 API 迁移](./strat_api_migration.md)。
+
+要自动同步白名单，请读取机器可读导出而不是手抄此表：`banbot tool sdk-imports --json` 输出 `{"version":1,"data":{"schema_version":1,"module":"github.com/banbox/banbot","packages":[...]}}`（`--json` 为标准信封；不带时每个包打印一行）。每个包有 `import_path` 与 `mode`：`package`（整个导出面稳定，`symbols` 列出 `{kind, name}`，kind 为 `func`、`type`、`const`、`var` 或 `method`，method 的名字为 `Type.Method`）、`symbols`（只有 `names` 里的顶层名及所列类型的方法稳定，如 `factor/research`：`ComboSpec`、`Equal`；`symbols` 给出完整列表）、`types`（引擎数据模型包：策略可以引用其类型并读取字段，无符号列表）或 `module`（由 `go.mod` 固定的其他模块）。导出与守卫使用同一份定义，不会漂移；只有形状变化时 `schema_version` 才会变。
 
 | 包 | 用途 |
 | --- | --- |

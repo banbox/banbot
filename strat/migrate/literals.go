@@ -63,6 +63,19 @@ func (p *pass) isLit(lit *ast.CompositeLit, name string) bool {
 	return lit.Type != nil && p.isStrat(lit.Type, name)
 }
 
+// isDataSubList reports a []strat.DataSub or []*strat.DataSub literal.
+func (p *pass) isDataSubList(lit *ast.CompositeLit) bool {
+	arr, ok := lit.Type.(*ast.ArrayType)
+	if !ok {
+		return false
+	}
+	elem := arr.Elt
+	if star, isStar := elem.(*ast.StarExpr); isStar {
+		elem = star.X
+	}
+	return p.isStrat(elem, "DataSub")
+}
+
 func findKV(lit *ast.CompositeLit, key string) *ast.KeyValueExpr {
 	if lit == nil {
 		return nil
@@ -103,6 +116,12 @@ func (p *pass) compositeLit(lit *ast.CompositeLit) {
 		}
 	case p.isLit(lit, "DataSub"):
 		p.dataSubLit(lit)
+	case p.isDataSubList(lit):
+		for _, el := range lit.Elts { // []*strat.DataSub{{ExSymbol: x}}: the element type is elided
+			if c, ok := el.(*ast.CompositeLit); ok && c.Type == nil {
+				p.dataSubLit(c)
+			}
+		}
 	case p.isLit(lit, "WsSub"), p.isLit(lit, "PairSub"):
 		p.skip(RuleManualSite, lit.Pos(), "strat."+lit.Type.(*ast.SelectorExpr).Sel.Name+" values: use s.Feeds().Ws / s.Feeds().Ref")
 	}
@@ -333,6 +352,10 @@ func (p *pass) onPairInfos(handlers *ast.CompositeLit) {
 	if kv == nil {
 		return
 	}
+	if isNilIdent(kv.Value) {
+		p.remove(RuleOnPairInfos, kv) // an explicit nil subscribes nothing
+		return
+	}
 	if findKV(handlers, "OnDataSubs") != nil {
 		p.skip(RuleOnPairInfos, kv.Pos(), "OnDataSubs also set: append the Ref subscriptions to it by hand")
 		return
@@ -401,9 +424,36 @@ func (p *pass) onPairInfos(handlers *ast.CompositeLit) {
 
 var wsKinds = map[string]string{"WsSubTrade": "WsTrade", "WsSubDepth": "WsDepth", "WsSubKLine": "WsKline"}
 
+// wsKindValues are the values of the core.WsSub* constants, for sources that spelled the kind as a string literal.
+var wsKindValues = map[string]string{`"trade"`: "WsTrade", `"depth"`: "WsDepth", `"uohlcv"`: "WsKline"}
+
+func isNilIdent(e ast.Expr) bool {
+	id, ok := e.(*ast.Ident)
+	return ok && id.Name == "nil"
+}
+
+// wsKindOf maps the key of a WsSubs entry (core.WsSub* or its string value) to the strat.Ws* constant name.
+func wsKindOf(e ast.Expr) string {
+	switch k := e.(type) {
+	case *ast.SelectorExpr:
+		return wsKinds[k.Sel.Name]
+	case *ast.BasicLit:
+		return wsKindValues[k.Value]
+	}
+	return ""
+}
+
 func (p *pass) wsSubs(strategy, spec, handlers *ast.CompositeLit) {
 	kv := findKV(spec, "WsSubs")
 	if kv == nil {
+		return
+	}
+	if isNilIdent(kv.Value) {
+		if specKV := findKV(strategy, "Spec"); len(spec.Elts) == 1 && specKV != nil {
+			p.remove(RuleWsSubs, specKV)
+		} else {
+			p.remove(RuleWsSubs, kv)
+		}
 		return
 	}
 	if findKV(handlers, "OnDataSubs") != nil || findKV(handlers, "OnPairInfos") != nil {
@@ -419,13 +469,13 @@ func (p *pass) wsSubs(strategy, spec, handlers *ast.CompositeLit) {
 	for _, el := range lit.Elts {
 		switch e := el.(type) {
 		case *ast.KeyValueExpr: // map[string]string{core.WsSubTrade: "_cur_"}
-			sel, isSel := e.Key.(*ast.SelectorExpr)
+			kind := wsKindOf(e.Key)
 			val, isStr := e.Value.(*ast.BasicLit)
-			if !isSel || !isStr || wsKinds[sel.Sel.Name] == "" || (val.Value != `"_cur_"` && val.Value != `""`) {
+			if kind == "" || !isStr || (val.Value != `"_cur_"` && val.Value != `""`) {
 				p.skip(RuleWsSubs, kv.Pos(), "WsSubs entry is not a core.WsSub* kind with the current symbol")
 				return
 			}
-			calls = append(calls, "s.Feeds().Ws("+p.sel(wsKinds[sel.Sel.Name])+`, "")`)
+			calls = append(calls, "s.Feeds().Ws("+p.sel(kind)+`, "")`)
 		case *ast.CompositeLit: // []strat.WsSub{{Kind: K, Pairs: ...}}
 			kind, pairs := "", []string{`""`}
 			for _, f := range e.Elts {

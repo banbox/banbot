@@ -12,7 +12,7 @@ The strategy SDK is separated from the engine: strategy authors face `TradeStrat
 | --- | --- |
 | `&strat.TradeStrat{WarmupNum: 100, OnBar: f}` | `&strat.TradeStrat{Spec: strat.Spec{WarmupNum: 100}, Handlers: strat.Handlers{OnBar: f}}` (Go 1.26 literals cannot set promoted fields directly) |
 | `RefineTF: "5m"` / `12` / `"3-6"` | `RefineTF: strat.RefineTo("5m")` / `strat.RefineSplit(12)` / `strat.RefineRange(3, 6)`; `RefineTF: name` for a package-level constant holding a string or integer literal becomes `strat.RefineTo(name)` / `strat.RefineSplit(name)` |
-| `WsSubs: map[string]string{core.WsSubTrade: "_cur_"}` | <code v-pre>WsSubs: []strat.WsSub{{Kind: strat.WsTrade}}</code> (empty `Pairs` is the current symbol; `Kind` is `WsTrade/WsDepth/WsKline`) |
+| `WsSubs: map[string]string{core.WsSubTrade: "_cur_"}` (the kind may also be written as the string `"trade"`, `"depth"` or `"uohlcv"`) | <code v-pre>WsSubs: []strat.WsSub{{Kind: strat.WsTrade}}</code> (empty `Pairs` is the current symbol; `Kind` is `WsTrade/WsDepth/WsKline`) |
 | `OnData func(s, data strat.DataEvent)` | `OnData func(s, ev *strat.DataEvent)`; the event is reused by the job and valid only during the callback; named helper functions with a `*strat.StratJob` first and a `strat.DataEvent` last parameter change the same way |
 | `OnInfoBar(s, e, pair, tf)` | manual: `ev.Role == strat.DataRoleInfo` in `OnData`: `ev.Env`, `ev.Symbol.Symbol`, `ev.TimeFrame` |
 | `OnWsTrades` / `OnWsDepth` / `OnWsKline` / `OnWsData` | manual: in `OnData`: `DataRoleTrades` (`ev.Trades`), `DataRoleDepth` (`ev.Depth`), `DataRoleLive` (`ev.Row`, `ev.LiveBar()`) |
@@ -84,7 +84,7 @@ The author-facing methods of `StratJob` are grouped into four value views (no al
 | `TakeProfits: []strat.TakeProfitTarget{t1, t2}` | `strat.TakeProfitLadder(t1, t2)` |
 | `StopBars: n` | `strat.StopBars(n)` |
 | `ClientID: x` | `strat.ClientID(x)` |
-| `Infos: map[string]string{k: v, ...}` | one `strat.Info(k, v)` per entry |
+| `Infos: map[string]string{k: v, ...}` | one `strat.Info(k, v)` per entry; an `Infos: m` map variable becomes an option list built before the call (`opts := []strat.Opt{...}`, `for k, v := range m { opts = append(opts, strat.Info(k, v)) }`, `s.Enter(side, opts...)`) |
 | `OrderType: x` | `strat.OrderType(x)` |
 | `CommandID: x` | `strat.CommandID(x)` |
 | `Log: true` | no option (default); `Log: false` or absent: `strat.Quiet()` |
@@ -150,6 +150,7 @@ Option exclusion rules are unchanged: at most one of `Amount/Cost/Notional/Risk`
 | `OnStratExit: f` together with `OnShutDown: g` | manual: merge both bodies into one `OnShutDown` (per-job work first, then `f`'s work) |
 | `OnPairInfos: func(s *strat.StratJob) []*strat.PairSub { return []*strat.PairSub{ {Pair: p, TimeFrame: tf, WarmupNum: w}, ... } }` (no `OnDataSubs`) | `OnDataSubs: func(s *strat.StratJob) []*strat.DataSub { return []*strat.DataSub{ s.Feeds().Ref(p, tf, w), ... } }`; an omitted `WarmupNum` is `0`, pass it explicitly (an omitted `Ref` warm-up would default to `Spec.WarmupNum`); `Market: m` becomes the pair `m + "@" + p` |
 | `OnPairInfos: f` together with `OnDataSubs: g` | manual: one `OnDataSubs` returning the `Ref` subscriptions first, then `g`'s result (`append(refs, g(s)...)`) |
+| `OnPairInfos: nil` / `WsSubs: nil` | delete the field (nothing was subscribed) |
 | `PairSub` values built outside `OnPairInfos` | manual: `s.Feeds().Ref(pair, tf, warmup)` |
 | <code v-pre>Spec{WsSubs: []strat.WsSub{ {Kind: K, Pairs: []string{p1, p2}} }}</code> | delete the field; in `OnDataSubs` return `s.Feeds().Ws(K, p1), s.Feeds().Ws(K, p2)` (merge into an existing `OnDataSubs` body); `Pairs` empty or `_cur_` becomes `s.Feeds().Ws(K, "")` |
 | `strat.WsSub{...}` values | manual: `s.Feeds().Ws(kind, pair)` |
@@ -183,11 +184,11 @@ Package-level identifiers that moved or disappeared while the SDK was split. `to
 | `utils.<Name>` for any other symbol | manual: no one-to-one replacement (`ReadXlsx`, the e-mail and net-lock helpers, `Dec*Ratio*` and others were removed or rewritten) |
 | `exg.<Name>` (the process-wide exchange `exg.Default`) | manual: use `s.Ins` and `s.Facts().Rules()` for market facts (tick, lot, precision); exchange access is not available to strategies |
 | `core.MinStakeAmount` | manual: the global minimum stake is gone; the instrument's rule set decides and a too small order arrives as `EvtOrderRejected` in `OnEvent` |
-| `core.LiveMode` | manual: `s.IsLive()` / `s.IsRealLive()` on the job |
+| `core.LiveMode` (inside a function that has the job) | `s.IsLive()` on that job (`s.IsRealLive()` when a real-money account was meant; the migrator reports a review note); elsewhere manual: pass the job or the flag in |
 | `core.ExgName` / `core.Market` / `core.IsContract` / `core.ContractType` | manual: `s.Ins` (`Asset`, `Kind`) and `s.Facts().Rules()` |
 | `biz.GetWallets(account)` | manual: `s.Wallet()` (`Equity`, `Available`, `Drawdown`, `MarginMode`) |
 | `orm.GetExSymbol` / `orm.GetExSymbolCur` / `orm.GetSymbolByID` / `orm.ExSymbol` | manual: reference another symbol with `s.Feeds().Ref(symbol, tf, warmup)`; otherwise look it up in the runtime catalog (`Catalog.Lookup`, `Catalog.BySID`); the instrument type is `*orm.Instrument` |
-| `strat.DataSub{ExSymbol: x}` | `strat.DataSub{Ins: x}` (`x` is a `*orm.Instrument`) |
+| `strat.DataSub{ExSymbol: x}` (also as an element of `[]*strat.DataSub{{ExSymbol: x}}`) | `strat.DataSub{Ins: x}` (`x` is a `*orm.Instrument`) |
 | `config.GetStakeAmount` / `config.GetAccLeverage` | manual: size orders with `strat.Cost` / `strat.Notional` / `strat.Risk` and pass `strat.Leverage` to `Enter` |
 | `s.GetStakeAmount()` / `s.Strat.GetStakeAmount(s)` | manual: size orders with `strat.Cost` / `strat.Notional` / `strat.Risk` |
 | `strat.GetJobs` / `strat.GetInfoJobs` / `strat.GetEnv` | manual: the job registry belongs to the runtime (`strat/engine.State`); use `s.Feeds().Env(symbol, tf)` for another symbol's bars |

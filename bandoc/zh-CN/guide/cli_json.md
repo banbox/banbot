@@ -8,6 +8,7 @@
 | [`tool validate-config`](#bot-tool-validate-config-json) | `--json` | stdout（`data`） | 1 |
 | [`tool config-upgrade`](#bot-tool-config-upgrade-json) | `--json` | stdout（`data`） | 1 |
 | [`tool migrate-strategy`](#bot-tool-migrate-strategy-json) | `--json` | stdout（`data`） | 1 |
+| [`tool sdk-imports`](#bot-tool-sdk-imports-json) | `--json` | stdout（`data`） | 1 |
 | [`tool db-migrate`](#bot-tool-db-migrate-json) | `--json` | stdout（`data`） | 1 |
 | [`version`](#bot-version-json) | `--json` | stdout（`data`） | 1 |
 | [`tool factor-analysis`](#bot-tool-factor-analysis-json) | `--json` | stdout（`data`） | 1 |
@@ -94,6 +95,20 @@
 ```
 
 `files` 只列出有改动或有 `skipped`/`review` 的文件，`path` 相对于目录。`skipped[]` 是工具无法改写的位置（表中 `manual:` 行及非字面量形态），`line` 指迁移后文件的行号。输出只含路径、规则 id、行号和固定原因，不含源码文本。
+
+## `bot tool sdk-imports --json`
+
+策略项目的稳定 import 集合（见[稳定导入集合](./strat_custom.md#sdk_imports)），由架构守卫强制的同一份定义生成，可据此同步白名单而不必手抄。
+
+```json
+{"version":1,"data":{"schema_version":1,"module":"github.com/banbox/banbot","packages":[
+  {"import_path":"github.com/banbox/banbot/factor/research","mode":"symbols","names":["ComboSpec","Equal"],
+   "symbols":[{"kind":"const","name":"Equal"},{"kind":"type","name":"ComboSpec"}]},
+  {"import_path":"github.com/banbox/banbot/orm","mode":"types"},
+  {"import_path":"github.com/banbox/banta","mode":"module"}]}}
+```
+
+`mode` 为 `package`（整个导出面，列在 `symbols`）、`symbols`（只有 `names` 及所列类型的方法）、`types`（只能使用类型名，无符号列表）或 `module`（由 `go.mod` 固定的其他模块）。`kind` 为 `func`、`type`、`const`、`var` 或 `method`（`Type.Method`）。包按 `import_path` 排序，符号按 kind 和名称排序。不带 `--json` 时每个包打印一行。
 
 ## `bot tool db-migrate --json`
 
