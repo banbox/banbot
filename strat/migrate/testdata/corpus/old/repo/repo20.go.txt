@@ -1,0 +1,72 @@
+package dev
+
+import (
+	"github.com/banbox/banbot/strat"
+	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/config"
+	ta "github.com/banbox/banta"
+	"math"
+	"github.com/banbox/banbot/orm/ormo"
+)
+
+import (
+	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/orm/ormo"
+	"github.com/banbox/banbot/strat"
+	ta "github.com/banbox/banta"
+	"math"
+)
+
+func Demo(pol *config.RunPolicyConfig) *strat.TradeStrat {
+	length := pol.DefInt("length", 5, core.PNorm(3, 20))
+	numATRs := pol.Def("numATRs", 0.75, core.PNorm(0.5, 3))
+	return &strat.TradeStrat{
+		WarmupNum:    length,
+		HedgeOff:     true, // 单向持仓
+		OnData: func(s *strat.StratJob, data strat.DataEvent) {
+			if !data.IsMain() {
+				return
+			}
+			e := s.Env
+
+			// 计算ATR值
+			trueRange := ta.TR(e.High, e.Low, e.Close)
+			atr := ta.SMA(trueRange, length)
+			atrs := atr.Get(0) * numATRs
+
+			// 获取当前收盘价
+			closePrice := e.Close.Get(0)
+			if math.IsNaN(closePrice) || math.IsNaN(atrs) {
+				return
+			}
+
+			upp, dnn := closePrice+atrs, closePrice-atrs
+
+			if len(s.LongOrders) == 0 {
+				s.OpenOrder(&strat.EnterReq{
+					Tag:  "VltClsLE",
+					Stop: upp,
+				})
+			} else {
+				od := s.LongOrders[0]
+				if od.Status == ormo.InOutStatusInit {
+					od.Stop = upp
+				}
+			}
+
+			if len(s.ShortOrders) == 0 {
+				s.OpenOrder(&strat.EnterReq{
+					Tag:   "VltClsSE",
+					Short: true,
+					Stop:  dnn,
+				})
+			} else {
+				od := s.ShortOrders[0]
+				if od.Status == ormo.InOutStatusInit {
+					od.Stop = dnn
+				}
+			}
+		},
+	}
+}

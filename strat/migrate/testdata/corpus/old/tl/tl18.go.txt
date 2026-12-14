@@ -1,0 +1,257 @@
+package main
+
+// 规则清单：
+// 1. generate_signal/calculate_indicators：主周期计算 EMA 8/13/21、RSI、ROC(3)、
+//    ATR 和摆动高低点；趋势周期默认 1h，使用已收盘 K 线的同组 EMA。
+// 2. generate_signal：多头要求趋势周期和主周期均 EMA快 > EMA中 > EMA慢，
+//    且主周期 close > VWAP、ROC > 0、RSI < rsi_overbought。
+// 3. generate_signal：空头要求趋势周期和主周期均 EMA快 < EMA中 < EMA慢，
+//    且主周期 close < VWAP、ROC < 0、RSI > rsi_oversold。
+// 4. fetch_data/calculate_indicators：每次最多取 300 根已收盘 K 线，VWAP 为
+//    该窗口典型价的成交量加权均价，而非日内重置 VWAP。
+// 5. place_order：多头在当前摆动高点加缓冲处挂突破单，止损为摆动低点减
+//    atrMultiplier×ATR，止盈为入场价加 rrRatio 倍风险距离；空头镜像。
+// 6. pip_buffer/_min_entry_distance_abs：按品种计算 pip 缓冲，并应用
+//    黄金和白银的最低绝对入场距离。
+// 7. _ensure_order_sanity：拒绝无效价格和无效风险距离。
+// 8. calculate_position_size：按计划突破价与止损价的距离计算风险仓位；
+//    Banbot 使用实时权益而非 OANDA 账户余额。
+// 9. has_existing_trade：同一策略品种存在未完成挂单或持仓时，不再开新单；
+//    无反向信号平仓、追踪止损或持仓超时规则。
+// 10. _should_cancel_order/sync_order_updates：未成交突破单价格向止损方向
+//     移动入场至止损距离的 50% 时撤单；使用主 K 线收盘价近似原实时 bid/ask，
+//     挂单保护状态仅保存在任务内存，重启后的旧挂单无法恢复此撤单规则。
+// 11. run：UTC 周末暂停新交易和挂单清理；使用 bar 覆盖星期过滤，粗周期为
+//     近似；已有止损止盈仍由引擎执行。
+// 12. timeframe：趋势周期默认 1h；其他趋势周期需修改 trendTF 常量。
+// 13. roc_period、risk_percent、symbol_params：ROC 默认 3、风险默认 1%；
+//     支持以数值参数和 pair_params 配置。
+// 14. load_symbol_params：外部 JSON 的 net_r 排序、正收益筛选及前十品种选择
+//     由回测或运行配置层统一指定。
+// 15. OANDA 报价、订单同步、Telegram、CSV、EOD/周报及 keepalive
+//     依赖外部服务或由 Banbot 执行、记录和报告设施接管。
+// 16. 原源码已有明确挂单、止损、止盈和定仓规则。
+
+import (
+	"math"
+	"time"
+
+	"github.com/banbox/banbot/btime"
+	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/strat"
+	ta "github.com/banbox/banta"
+)
+
+type jobState struct {
+	pendingEntry float64
+	pendingStop  float64
+}
+
+func init() {
+	strat.RegisterStrategy("demo", Demo)
+}
+
+func Demo(pol *config.RunPolicyConfig) *strat.TradeStrat {
+	const trendTF = "1h"
+	const vwapWindow = 300
+
+	fast := pol.DefInt("emaFast", 8, core.PNorm(2, 20))
+	mid := pol.DefInt("emaMid", 13, core.PNorm(5, 30))
+	slow := pol.DefInt("emaSlow", 21, core.PNorm(10, 60))
+	pol.Require(fast < mid && mid < slow, "require emaFast < emaMid < emaSlow")
+
+	overbought := pol.DefInt("rsiOverbought", 70, core.PNorm(55, 90))
+	oversold := pol.DefInt("rsiOversold", 30, core.PNorm(10, 45))
+	pol.Require(oversold < overbought, "require rsiOversold < rsiOverbought")
+
+	atrMul := pol.Def("atrMultiplier", 2, core.PNorm(0.5, 5))
+	rr := pol.Def("rrRatio", 2, core.PNorm(1, 5))
+	swingLen := pol.DefInt("swingLookback", 21, core.PNorm(5, 60))
+	atrLen := pol.DefInt("atrPeriod", 5, core.PNorm(2, 30))
+	rsiLen := pol.DefInt("rsiPeriod", 14, core.PNorm(5, 30))
+	rocLen := pol.DefInt("rocPeriod", 3, core.PNorm(1, 20))
+	pipBuffer := pol.DefInt("pipBuffer", 3, core.PNorm(0, 20))
+	riskPercent := pol.Def("riskPercent", 1, core.PNorm(0.1, 5))
+
+	return &strat.TradeStrat{
+		WarmupNum:    vwapWindow + slow*3,
+		EachMaxLong:  1,
+		EachMaxShort: 1,
+
+		OnStartUp: func(s *strat.StratJob) {
+			s.More = &jobState{}
+		},
+
+		OnDataSubs: func(s *strat.StratJob) []*strat.DataSub {
+			return []*strat.DataSub{
+				s.RefKlineSub("", trendTF, vwapWindow+slow*3),
+			}
+		},
+
+		OnData: strat.RouteData(strat.DataHandlers{
+			Info: func(s *strat.StratJob, d strat.DataEvent) {
+				if !d.Closed {
+					return
+				}
+				e := s.RefEnv("", trendTF)
+				if e == nil {
+					return
+				}
+				// 预热期也推进辅助周期指标。
+				ta.EMA(e.Close, fast)
+				ta.EMA(e.Close, mid)
+				ta.EMA(e.Close, slow)
+			},
+
+			Main: func(s *strat.StratJob, _ strat.DataEvent) {
+				e := s.Env
+				st := s.More.(*jobState)
+
+				// 所有主周期指标每根 bar 无条件推进。
+				emaFast := ta.EMA(e.Close, fast).Get(0)
+				emaMid := ta.EMA(e.Close, mid).Get(0)
+				emaSlow := ta.EMA(e.Close, slow).Get(0)
+				rsi := ta.RSI(e.Close, rsiLen).Get(0)
+				roc := ta.ROC(e.Close, rocLen).Get(0)
+				atr := ta.ATR(e.High, e.Low, e.Close, atrLen).Get(0)
+				swingHigh := ta.Highest(e.High, swingLen).Get(0)
+				swingLow := ta.Lowest(e.Low, swingLen).Get(0)
+
+				// Python 每次重新请求最近 300 根，故使用滚动和。
+				typical := e.High.Add(e.Low).Add(e.Close).Div(3)
+				weighted := typical.Mul(e.Volume)
+				sumPV := ta.Sum(weighted, vwapWindow).Get(0)
+				sumVol := ta.Sum(e.Volume, vwapWindow).Get(0)
+
+				if s.IsWarmUp {
+					return
+				}
+
+				weekday := btime.BarTouchesUTCWeekdays(
+					e.TimeStart, e.TimeStop,
+					time.Monday, time.Tuesday, time.Wednesday,
+					time.Thursday, time.Friday,
+				)
+				if !weekday {
+					return
+				}
+
+				closePrice := e.Close.Get(0)
+
+				// 以已收盘 K 线价格近似实时 bid/ask。
+				orders := s.GetOrders(0)
+				if len(orders) > 0 {
+					if st.pendingEntry > 0 && st.pendingStop > 0 {
+						distance := math.Abs(st.pendingEntry - st.pendingStop)
+						for _, od := range orders {
+							if od.Enter == nil || od.Enter.Filled > 0 {
+								continue
+							}
+							cancel := (!od.Short && closePrice <= st.pendingEntry-0.5*distance) ||
+								(od.Short && closePrice >= st.pendingEntry+0.5*distance)
+							if cancel {
+								_ = s.CloseOrders(&strat.ExitReq{
+									Tag:        "pending_adverse_move",
+									OrderID:    od.ID,
+									UnFillOnly: true,
+								})
+							}
+						}
+					}
+					return
+				}
+				st.pendingEntry = 0
+				st.pendingStop = 0
+				if len(s.Entrys) != 0 {
+					return
+				}
+
+				trend := s.RefEnv("", trendTF)
+				if trend == nil || sumVol <= 0 {
+					return
+				}
+				// Info 分支已逐根推进；这里读取相同缓存。
+				trendFast := ta.EMA(trend.Close, fast).Get(0)
+				trendMid := ta.EMA(trend.Close, mid).Get(0)
+				trendSlow := ta.EMA(trend.Close, slow).Get(0)
+				vwap := sumPV / sumVol
+
+				values := []float64{
+					closePrice, emaFast, emaMid, emaSlow, rsi, roc, atr,
+					swingHigh, swingLow, vwap, trendFast, trendMid, trendSlow,
+				}
+				for _, v := range values {
+					if math.IsNaN(v) || math.IsInf(v, 0) {
+						return
+					}
+				}
+				if closePrice <= 0 || atr <= 0 {
+					return
+				}
+
+				bull := trendFast > trendMid && trendMid > trendSlow &&
+					emaFast > emaMid && emaMid > emaSlow &&
+					closePrice > vwap && roc > 0 && rsi < float64(overbought)
+				bear := trendFast < trendMid && trendMid < trendSlow &&
+					emaFast < emaMid && emaMid < emaSlow &&
+					closePrice < vwap && roc < 0 && rsi > float64(oversold)
+				if !bull && !bear {
+					return
+				}
+
+				base, quote, _, _ := core.SplitSymbol(s.Symbol.Symbol)
+				pipSize := 0.0001
+				if quote == "JPY" {
+					pipSize = 0.01
+				} else if base == "XAU" || base == "XAG" {
+					pipSize = 0.1
+				}
+				buffer := float64(pipBuffer) * pipSize
+				if base == "XAU" {
+					buffer = math.Max(buffer, 1.0)
+				} else if base == "XAG" {
+					buffer = math.Max(buffer, 0.10)
+				}
+
+				var entry, stop, target float64
+				if bull {
+					entry = swingHigh + buffer
+					stop = swingLow - atrMul*atr
+					target = entry + (entry-stop)*rr
+				} else {
+					entry = swingLow - buffer
+					stop = swingHigh + atrMul*atr
+					target = entry - (stop-entry)*rr
+				}
+				if entry <= 0 || stop <= 0 || target <= 0 ||
+					(bull && !(stop < entry && entry < target)) ||
+					(bear && !(target < entry && entry < stop)) {
+					return
+				}
+
+				// 名义金额以账户权益计价；按突破价对应的相对止损距离定仓，
+				// 避免框架以当前收盘价作为纯 Stop 单的风险计算基准。
+				riskDistance := math.Abs(entry - stop)
+				legalCost := s.AccountEquity() * (riskPercent / 100) * entry / riskDistance
+				if legalCost <= 0 || math.IsNaN(legalCost) || math.IsInf(legalCost, 0) {
+					return
+				}
+
+				err := s.OpenOrder(&strat.EnterReq{
+					Tag:        "ema_vwap_breakout",
+					Short:      bear,
+					Stop:       entry,
+					StopLoss:   stop,
+					TakeProfit: target,
+					LegalCost:  legalCost,
+					Log:        true,
+				})
+				if err == nil {
+					st.pendingEntry = entry
+					st.pendingStop = stop
+				}
+			},
+		}),
+	}
+}

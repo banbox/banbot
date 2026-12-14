@@ -1,0 +1,140 @@
+package main
+
+import (
+	"math"
+
+	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/orm/ormo"
+	"github.com/banbox/banbot/strat"
+)
+
+func init() {
+	strat.RegisterStrategy("demo", Demo)
+}
+
+// Demo 实现交替止损挂单的双向马丁格尔阶梯。
+func Demo(pol *config.RunPolicyConfig) *strat.TradeStrat {
+	takeProfit := pol.DefInt("takeProfit", 200, core.PNorm(50, 500))
+	stopLoss := pol.DefInt("stopLoss", 400, core.PNorm(100, 800))
+
+	lot1 := pol.Def("lot1", 0.01, core.PNorm(0.01, 0.1))
+	lot2 := pol.Def("lot2", 0.03, core.PNorm(0.01, 0.3))
+	lot3 := pol.Def("lot3", 0.09, core.PNorm(0.01, 0.9))
+	lot4 := pol.Def("lot4", 0.27, core.PNorm(0.01, 1))
+	lot5 := pol.Def("lot5", 0.81, core.PNorm(0.01, 2))
+	lot6 := pol.Def("lot6", 2.43, core.PNorm(0.01, 5))
+	lot7 := pol.Def("lot7", 7.29, core.PNorm(0.01, 15))
+	lot8 := pol.Def("lot8", 21.87, core.PNorm(0.01, 40))
+	lot9 := pol.Def("lot9", 65.61, core.PNorm(0.01, 100))
+	lots := [11]float64{lot1, lot2, lot3, lot4, lot5, lot6, lot7, lot8, lot9, 196.83, 590.49}
+
+	// MT4 的 Point 和每手标的数量依赖品种规格。此处沿用原代码的
+	// 五位报价假设，并将 lot 值作为标的数量；其他规格需调整这两个常量。
+	const point = 0.00001
+	const unitsPerLot = 1.0
+
+	tpDist := float64(takeProfit) * point
+	slDist := float64(stopLoss) * point
+
+	// 成交回调和主 K 线共用同一套订单状态检查。
+	reconcile := func(s *strat.StratJob, initialize bool) {
+		c := s.Env.Close.Get(0)
+		if math.IsNaN(c) || math.IsInf(c, 0) || c <= 0 {
+			return
+		}
+		if len(s.Entrys) > 0 || len(s.Exits) > 0 {
+			return
+		}
+
+		var openL, openS, pendL, pendS int
+		ods := s.GetOrders(0)
+		total := len(ods)
+		for _, od := range ods {
+			pending := od.Status == ormo.InOutStatusInit
+			switch {
+			case pending && od.Short:
+				pendS++
+			case pending:
+				pendL++
+			case od.Short:
+				openS++
+			default:
+				openL++
+			}
+		}
+
+		if total == 0 {
+			if !initialize {
+				return
+			}
+			_ = s.OpenOrder(&strat.EnterReq{
+				Tag:           "openbuy",
+				Amount:        lots[0] * unitsPerLot,
+				StopLossVal:   slDist,
+				TakeProfitVal: tpDist,
+			})
+			stopPx := c - tpDist
+			_ = s.OpenOrder(&strat.EnterReq{
+				Tag:        "sellstop",
+				Short:      true,
+				Stop:       stopPx,
+				Amount:     lots[1] * unitsPerLot,
+				StopLoss:   stopPx + slDist,
+				TakeProfit: stopPx - tpDist,
+			})
+			return
+		}
+
+		if total == 1 && openL == 0 && openS == 0 && (pendL == 1 || pendS == 1) {
+			_ = s.CloseOrders(&strat.ExitReq{
+				Tag:        "del_pending",
+				Dirt:       core.OdDirtBoth,
+				UnFillOnly: true,
+			})
+			return
+		}
+
+		if pendL == 0 && pendS == 0 && total >= 2 && total <= 10 &&
+			openL == (total+1)/2 && openS == total/2 {
+			amount := lots[total] * unitsPerLot
+			if total%2 == 0 {
+				stopPx := c + tpDist
+				_ = s.OpenOrder(&strat.EnterReq{
+					Tag:        "buystop",
+					Stop:       stopPx,
+					Amount:     amount,
+					StopLoss:   stopPx - slDist,
+					TakeProfit: stopPx + tpDist,
+				})
+			} else {
+				stopPx := c - tpDist
+				_ = s.OpenOrder(&strat.EnterReq{
+					Tag:        "sellstop",
+					Short:      true,
+					Stop:       stopPx,
+					Amount:     amount,
+					StopLoss:   stopPx + slDist,
+					TakeProfit: stopPx - tpDist,
+				})
+			}
+		}
+	}
+
+	return &strat.TradeStrat{
+		WarmupNum:    2,
+		EachMaxLong:  0,
+		EachMaxShort: 0,
+		RefineTF:     "5m",
+		OnData: strat.RouteData(strat.DataHandlers{
+			Main: func(s *strat.StratJob, _ strat.DataEvent) {
+				reconcile(s, true)
+			},
+		}),
+		OnOrderChange: func(s *strat.StratJob, od *ormo.InOutOrder, chgType int) {
+			if chgType == strat.OdChgEnterFill || chgType == strat.OdChgExitFill {
+				reconcile(s, false)
+			}
+		},
+	}
+}

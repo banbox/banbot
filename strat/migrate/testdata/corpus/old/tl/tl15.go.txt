@@ -1,0 +1,103 @@
+package main
+
+import (
+	"math"
+	"strings"
+
+	"github.com/banbox/banbot/btime"
+	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/strat"
+)
+
+func init() {
+	strat.RegisterStrategy("demo", Demo)
+}
+
+type tqqqState struct {
+	sessionDay int64
+	hasSession bool
+	entered    bool
+}
+
+// Demo 使用纳斯达克指数已收盘日线生成信号，分别在 TQQQ 和 SQQQ 上做多。
+// 主周期应配置为日内细粒度周期；指数参考数据应使用与原策略一致的复权收盘价。
+func Demo(pol *config.RunPolicyConfig) *strat.TradeStrat {
+	thrPct := pol.Def("switchThreshold", 1.5, core.PNorm(0.5, 2.5))
+	thrFrac := thrPct / 100.0
+
+	return &strat.TradeStrat{
+		WarmupNum:    5,
+		EachMaxLong:  1,
+		EachMaxShort: 1,
+		OnStartUp: func(s *strat.StratJob) {
+			s.More = &tqqqState{}
+		},
+		OnDataSubs: func(s *strat.StratJob) []*strat.DataSub {
+			return []*strat.DataSub{
+				s.RefKlineSub("^IXIC", "1d", 5),
+			}
+		},
+		OnData: strat.RouteData(strat.DataHandlers{
+			Main: func(s *strat.StratJob, _ strat.DataEvent) {
+				e := s.Env
+				st := s.More.(*tqqqState)
+
+				base, _, _, _ := core.SplitSymbol(s.Symbol.Symbol)
+				base = strings.ToUpper(base)
+				if base != "TQQQ" && base != "SQQQ" {
+					return
+				}
+
+				day := btime.SessionDayIndex(e.TimeStart, 0)
+				if !st.hasSession || st.sessionDay != day {
+					st.sessionDay = day
+					st.hasSession = true
+					st.entered = false
+				}
+
+				// 在美股现金交易时段结束附近退出；日内周期越细，越接近收盘。
+				if btime.IsNearSessionEnd(e.TimeStart, e.TimeStop, btime.USCashCloseMinutes) {
+					if s.GetOrderNum(core.OdDirtLong) > 0 {
+						s.CloseOrders(&strat.ExitReq{
+							Tag:  "session_close",
+							Dirt: core.OdDirtLong,
+						})
+					}
+					return
+				}
+
+				if s.IsWarmUp || st.entered ||
+					!btime.BarInUTCWindow(e.TimeStart, e.TimeStop, btime.NewYorkOpenMinutes, btime.USCashCloseMinutes) ||
+					btime.MinutesIntoSession(e.TimeStart, 0) < btime.NewYorkOpenMinutes {
+					return
+				}
+
+				ref := s.RefEnv("^IXIC", "1d")
+				if ref == nil || ref.TimeStop > e.TimeStart {
+					return
+				}
+				c0 := ref.Close.Get(0)
+				c1 := ref.Close.Get(1)
+				if math.IsNaN(c0) || math.IsNaN(c1) || c1 <= 0 {
+					return
+				}
+				prevChg := c0/c1 - 1.0
+
+				var wantLong bool
+				if math.Abs(prevChg) < thrFrac {
+					wantLong = prevChg >= 0
+				} else {
+					wantLong = prevChg < 0
+				}
+
+				selected := (wantLong && base == "TQQQ") || (!wantLong && base == "SQQQ")
+				if selected && s.GetOrderNum(0) == 0 && s.CanOpen(false) {
+					if s.OpenOrder(&strat.EnterReq{Tag: "session_long"}) == nil {
+						st.entered = true
+					}
+				}
+			},
+		}),
+	}
+}

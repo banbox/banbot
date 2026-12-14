@@ -1,0 +1,200 @@
+package main
+
+import (
+	"math"
+
+	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/exg"
+	"github.com/banbox/banbot/orm/ormo"
+	"github.com/banbox/banbot/strat"
+	ta "github.com/banbox/banta"
+)
+
+func init() {
+	strat.RegisterStrategy("demo", Demo)
+}
+
+// kcState 每个 job 独立的可变状态（对应 Pine 中带 [1] 引用的 series 变量）
+type kcState struct {
+	bprice     float64 // bprice 初值 0.0
+	sprice     float64 // sprice 初值 0.0
+	crossBcond bool    // crossBcond 初值 False（置 True 后从不重置）
+	crossScond bool    // crossScond 初值 False（置 True 后从不重置）
+}
+
+// fallbackMinTick 获取不到品种精度时的保底最小变动价位
+const fallbackMinTick = 1e-8
+
+// getMinTick 获取品种最小价格变动单位（syminfo.mintick），带完整空指针防护
+func getMinTick(s *strat.StratJob) (tick float64) {
+	tick = fallbackMinTick
+	defer func() {
+		if r := recover(); r != nil {
+			tick = fallbackMinTick
+		}
+	}()
+	if s == nil || s.Symbol == nil || exg.Default == nil {
+		return fallbackMinTick
+	}
+	mkt, err := exg.Default.GetMarket(s.Symbol.Symbol)
+	if err != nil || mkt == nil || mkt.Precision == nil || mkt.Precision.Price <= 0 {
+		return fallbackMinTick
+	}
+	p := mkt.Precision.Price
+	if p < 1 || p != math.Floor(p) {
+		return p // TickSize 模式
+	}
+	return math.Pow(10, -p) // DecimalPlace 模式
+}
+
+// pendingOrder 返回未入场（挂单中）的订单，没有则返回 nil
+func pendingOrder(ods []*ormo.InOutOrder) *ormo.InOutOrder {
+	for _, od := range ods {
+		if od != nil && od.IOrder != nil && od.Status == ormo.InOutStatusInit {
+			return od
+		}
+	}
+	return nil
+}
+
+func Demo(pol *config.RunPolicyConfig) *strat.TradeStrat {
+	length := pol.DefInt("length", 20, core.PNorm(5, 100))
+	mult := pol.Def("mult", 2.0, core.PNorm(0.5, 5.0))
+	atrLen := pol.DefInt("atrlength", 10, core.PNorm(5, 50))
+	// bandsStyle: 0="Average True Range", 1="True Range", 2="Range"
+	bandsStyle := pol.DefInt("bandsStyle", 0, core.PNorm(0, 2))
+	// exp: 1=使用EMA, 0=使用SMA
+	exp := pol.DefInt("exp", 1, core.PNorm(0, 1))
+	// 止损入场价相对 high/low 的偏移（单位 mintick）
+	stopOffsetTicks := pol.DefInt("stopOffsetTicks", 1, core.PNorm(0, 5))
+
+	return &strat.TradeStrat{
+		WarmupNum: max(length, atrLen) * 3,
+		HedgeOff:  true, // Pine 仅支持单向持仓
+		OnStartUp: func(s *strat.StratJob) {
+			s.More = &kcState{}
+		},
+		OnData: func(s *strat.StratJob, data strat.DataEvent) {
+			if !data.IsMain() {
+				return
+			}
+			e := s.Env
+			st, ok := s.More.(*kcState)
+			if !ok || st == nil {
+				st = &kcState{}
+				s.More = st
+			}
+			src := e.Close // src = close
+
+			// 指标每根K线无条件计算
+			smaS := ta.SMA(src, length)
+			emaS := ta.EMA(src, length)
+			trS := ta.TR(e.High, e.Low, e.Close)
+			atrS := ta.ATR(e.High, e.Low, e.Close, atrLen)
+			rngS := ta.RMA(e.High.Sub(e.Low), length) // ta.rma(high - low, length)
+
+			// esma: exp ? ema : sma
+			ma := smaS
+			if exp != 0 {
+				ma = emaS
+			}
+			// rangema 按 BandsStyle 选择
+			var rangema *ta.Series
+			switch bandsStyle {
+			case 1:
+				rangema = trS // True Range
+			case 0:
+				rangema = atrS // Average True Range
+			default:
+				rangema = rngS // Range
+			}
+
+			// upper/lower 用序列表示，以便做 Cross
+			band := rangema.Mul(mult)
+			upper := ma.Add(band)
+			lower := ma.Sub(band)
+			// 每根K线都必须调用 Cross；==1/-1 表示本根刚上穿/下穿
+			crossUpper := src.Cross(upper) == 1
+			crossLower := src.Cross(lower) == -1
+
+			closeP := src.Get(0)
+			high := e.High.Get(0)
+			low := e.Low.Get(0)
+			maV := ma.Get(0)
+
+			if math.IsNaN(closeP) || math.IsNaN(high) || math.IsNaN(low) || math.IsNaN(maV) {
+				return
+			}
+
+			// bprice / sprice：突破时更新，否则沿用上一根（nz 初值 0）
+			if crossUpper || crossLower {
+				offset := float64(stopOffsetTicks) * getMinTick(s)
+				if crossUpper {
+					st.bprice = high + offset
+				}
+				if crossLower {
+					st.sprice = low - offset
+				}
+			}
+			// crossBcond / crossScond：一旦为 True 不再重置
+			if crossUpper {
+				st.crossBcond = true
+			}
+			if crossLower {
+				st.crossScond = true
+			}
+
+			cancelBcond := st.crossBcond && (closeP < maV || high >= st.bprice)
+			cancelScond := st.crossScond && (closeP > maV || low <= st.sprice)
+
+			// ===== 多头 =====
+			longPend := pendingOrder(s.LongOrders)
+			longCanceled := false
+			if cancelBcond || (crossUpper && longPend != nil) {
+				// strategy.cancel("KltChLE")：仅撤销未成交的挂单
+				if longPend != nil {
+					s.CloseOrders(&strat.ExitReq{
+						Tag:        "cancel_KltChLE",
+						Dirt:       core.OdDirtLong,
+						EnterTag:   "KltChLE",
+						UnFillOnly: true,
+					})
+					longCanceled = true
+				}
+			}
+			if crossUpper && st.bprice > 0 {
+				// 撤销旧挂单后以新触发价重新挂单；无任何多单也直接挂
+				if longPend != nil || len(s.LongOrders) == 0 {
+					_ = longCanceled
+					s.OpenOrder(&strat.EnterReq{
+						Tag:  "KltChLE",
+						Stop: st.bprice,
+					})
+				}
+			}
+
+			// ===== 空头 =====
+			shortPend := pendingOrder(s.ShortOrders)
+			if cancelScond || (crossLower && shortPend != nil) {
+				if shortPend != nil {
+					s.CloseOrders(&strat.ExitReq{
+						Tag:        "cancel_KltChSE",
+						Dirt:       core.OdDirtShort,
+						EnterTag:   "KltChSE",
+						UnFillOnly: true,
+					})
+				}
+			}
+			if crossLower && st.sprice > 0 {
+				if shortPend != nil || len(s.ShortOrders) == 0 {
+					s.OpenOrder(&strat.EnterReq{
+						Tag:   "KltChSE",
+						Short: true,
+						Stop:  st.sprice,
+					})
+				}
+			}
+		},
+	}
+}

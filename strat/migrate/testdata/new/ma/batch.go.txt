@@ -2,8 +2,8 @@ package ma
 
 import (
 	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/stats/corr"
 	"github.com/banbox/banbot/strat"
-	"github.com/banbox/banbot/utils"
 	"github.com/banbox/banexg/log"
 	"go.uber.org/zap"
 )
@@ -16,7 +16,7 @@ func calcCorrs(jobs []*strat.StratJob, isBig bool) {
 	for _, j := range jobs {
 		dataArr = append(dataArr, j.Env.Close.Range(0, 70))
 	}
-	_, arr, err := utils.CalcCorrMat(70, dataArr, true)
+	_, arr, err := corr.CalcCorrMat(70, dataArr, true)
 	if err != nil {
 		log.Error("calc corr mat fail", zap.Error(err))
 		return

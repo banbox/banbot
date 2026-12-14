@@ -1,0 +1,83 @@
+package main
+
+// 规则清单：
+// 1. Invoke：tradeObjs.openTrades.Count() >= 1 时直接返回（同一时间最多一笔持仓） -> 已实现（s.GetOrderNum(0)>0 或 len(s.Entrys)>0 时 return）
+// 2. Invoke：randomInt = new Random().Next(2)，0 做空(SELL)，1 做多(BUY) -> 已实现（按品种独立的确定性伪随机数生成器，存于 s.More；每根主K线抛一次硬币）
+// 3. Invoke：direction 默认 BUY，randomInt==0 切换为 SELL -> 已实现
+// 4. DictionaryKeyStrings.OpenTrade(symbol,date) 生成 dealReference -> 已实现（用 Tag 表达入场信号名，框架自行生成订单ID）
+// 5. STOP_DISTANCE_IN_PIPS 止损距离（点数，超参 stopDistanceInPips）-> 已实现（点数换算为价格百分比，经 StopLossVal 下单；盘中触价止损与原文挂单SL语义一致）
+// 6. LIMIT_DISTANCE_IN_PIPS 止盈距离（点数，超参 limitDistanceInPips）-> 已实现（同上，经 TakeProfitVal 下单）
+// 7. TRADING_SIZE 下单手数（超参 tradingSize）-> 已实现（转换为 EnterReq.CostRate 开单倍率，不使用固定币数）
+// 8. EnvironmentVariables.GetScalingFactor(symbol) 点值缩放 -> 已实现（pip 按原品种典型价格换算为价格百分比：1 pip 约 0.01%，即 pipPct=0.0001）
+// 9. requestOpenTrade.Request(openOrderRequest) 提交开仓请求 -> 已实现（s.OpenOrder）
+// 10. During(priceObj) 空实现 -> 已实现（无逻辑，无需回调）
+// 11. timeframe 超参 -> 未实现：由回测配置/工作流的 run_timeframes 统一接管
+// 12. 回测配置层的价格对象 priceObj 的 bid/ask 点差 -> 未实现：由回测配置层统一接管
+
+import (
+	"math/rand"
+
+	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/strat"
+)
+
+func init() {
+	strat.RegisterStrategy("demo", Demo)
+}
+
+// symState 逐品种状态：每个品种独立的随机数发生器
+type symState struct {
+	rng *rand.Rand
+}
+
+// pipPct 换算依据：原策略以外汇点数(pip)计，EURUSD 典型价格约 1.10，
+// 1 pip = 0.0001 / 1.10 约 0.0091%，这里近似取 0.01% 作为每点的价格百分比。
+const pipPct = 0.0001
+
+func Demo(pol *config.RunPolicyConfig) *strat.TradeStrat {
+	// 源码未指定默认值，这里给出常见取值：止损/止盈各 20 点，手数倍率 1
+	stopPips := pol.Def("stopDistanceInPips", 20, core.PNorm(5, 100))
+	limitPips := pol.Def("limitDistanceInPips", 20, core.PNorm(5, 100))
+	tradingSize := pol.Def("tradingSize", 1, core.PNorm(0.5, 3))
+
+	return &strat.TradeStrat{
+		WarmupNum:    1,
+		EachMaxLong:  1,
+		EachMaxShort: 1,
+		OnStartUp: func(s *strat.StratJob) {
+			// 以品种ID为种子，保证回测可复现且各品种序列互相独立
+			s.More = &symState{rng: rand.New(rand.NewSource(int64(s.Symbol.ID)*7919 + 12345))}
+		},
+		OnData: strat.RouteData(strat.DataHandlers{
+			Main: func(s *strat.StratJob, d strat.DataEvent) {
+				st := s.More.(*symState)
+				// 无条件抛硬币，保证随机序列推进与是否持仓无关
+				randomInt := st.rng.Intn(2)
+
+				// 最多同时一笔持仓（含本事件内已入队的请求）
+				if s.IsWarmUp || len(s.Entrys) > 0 || s.GetOrderNum(0) > 0 {
+					return
+				}
+
+				e := s.Env
+				price := e.Close.Get(0)
+				if price <= 0 {
+					return
+				}
+
+				// 默认 BUY，randomInt==0 切换为 SELL
+				short := randomInt == 0
+
+				// pips -> 价格距离（价格 × 百分比）
+				_ = s.OpenOrder(&strat.EnterReq{
+					Tag:           "random_entry",
+					Short:         short,
+					CostRate:      tradingSize,
+					StopLossVal:   price * stopPips * pipPct,
+					TakeProfitVal: price * limitPips * pipPct,
+				})
+			},
+		}),
+	}
+}

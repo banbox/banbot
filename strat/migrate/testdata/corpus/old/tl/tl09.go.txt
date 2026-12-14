@@ -1,0 +1,134 @@
+package main
+
+import (
+	"math"
+
+	"github.com/banbox/banbot/btime"
+	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/orm/ormo"
+	"github.com/banbox/banbot/strat"
+)
+
+type dayState struct {
+	day          int64
+	initialized  bool
+	armed        bool
+	squaredOff   bool
+	markReady    bool
+	markHigh     float64
+	markLow      float64
+	closeOnFill  bool
+}
+
+func init() {
+	strat.RegisterStrategy("demo", Demo)
+}
+
+func Demo(pol *config.RunPolicyConfig) *strat.TradeStrat {
+	riskPerTrade := pol.Def("riskPerTrade", 0.01, core.PNorm(0.005, 0.02))
+	breakoutMinute := pol.DefInt("breakoutMinute", 585, core.PNorm(480, 960))
+	squareOffMinute := pol.DefInt("squareOffMinute", 900, core.PNorm(840, 960))
+
+	const markDurationMinutes = 5
+	pol.Require(
+		breakoutMinute+markDurationMinutes < squareOffMinute,
+		"require breakoutMinute + 5 < squareOffMinute",
+	)
+
+	// 参数沿用源码的 UTC+05:30 本地分钟数，转换为 UTC 后使用。
+	const localOffsetMinutes = 330
+	breakoutUTC := (breakoutMinute - localOffsetMinutes + 1440) % 1440
+	squareOffUTC := (squareOffMinute - localOffsetMinutes + 1440) % 1440
+	const localDayAnchorUTC = 1440 - localOffsetMinutes
+
+	return &strat.TradeStrat{
+		EachMaxLong:  1,
+		EachMaxShort: 1,
+		OnStartUp: func(s *strat.StratJob) {
+			s.More = &dayState{}
+		},
+		OnData: strat.RouteData(strat.DataHandlers{
+			Main: func(s *strat.StratJob, _ strat.DataEvent) {
+				e := s.Env
+				st := s.More.(*dayState)
+
+				day := btime.SessionDayIndex(e.TimeStart, localDayAnchorUTC)
+				if !st.initialized || st.day != day {
+					st.day = day
+					st.initialized = true
+					st.armed = false
+					st.squaredOff = false
+					st.markReady = false
+					st.markHigh = 0
+					st.markLow = 0
+					st.closeOnFill = false
+				}
+
+				orb := s.OpeningRange(breakoutUTC, markDurationMinutes)
+				if orb.Applicable && orb.JustCompleted && orb.Ready {
+					st.markHigh = orb.High
+					st.markLow = orb.Low
+					st.markReady = true
+					// 标记 K 线本身不参与突破判断。
+					return
+				}
+
+				// 源策略在指定开盘时刻的 K 线处理结束后清仓。
+				squareOffBar := btime.MinutesIntoSession(e.TimeStart, 0) == squareOffUTC
+				if !s.IsWarmUp && !st.squaredOff && !st.armed && st.markReady {
+					high := e.High.Get(0)
+					low := e.Low.Get(0)
+					longSignal := high >= st.markHigh
+					shortSignal := !longSignal && low <= st.markLow
+
+					if longSignal || shortSignal {
+						st.armed = true
+						width := st.markHigh - st.markLow
+						if width > 0 && st.markLow > 0 && s.GetOrderNum(0) == 0 {
+							amount := math.Floor(s.AccountEquity() * riskPerTrade / width)
+							if amount > 0 && !math.IsNaN(amount) && !math.IsInf(amount, 0) {
+								stopLoss := st.markLow
+								if shortSignal {
+									stopLoss = st.markHigh
+								}
+
+								// 双边触及时优先做多，成交后立即请求退出；
+								// 同一根清仓 K 线上产生的入场也在成交后退出。
+								st.closeOnFill = squareOffBar ||
+									(longSignal && low <= st.markLow) ||
+									(shortSignal && high >= st.markHigh)
+								err := s.OpenOrder(&strat.EnterReq{
+									Tag:      "breakout_long",
+									Short:    shortSignal,
+									Amount:   amount,
+									StopLoss: stopLoss,
+									Log:      true,
+								})
+								if err != nil {
+									st.closeOnFill = false
+								}
+							}
+						}
+					}
+				}
+
+				if squareOffBar && !s.IsWarmUp && !st.squaredOff {
+					_ = s.CloseOrders(&strat.ExitReq{Tag: "square_off"})
+					st.squaredOff = true
+					st.markReady = false
+				}
+			},
+		}),
+		OnOrderChange: func(s *strat.StratJob, od *ormo.InOutOrder, chgType int) {
+			st := s.More.(*dayState)
+			if chgType == strat.OdChgEnterFill && st.closeOnFill {
+				st.closeOnFill = false
+				_ = s.CloseOrders(&strat.ExitReq{
+					Tag:     "same_bar_exit",
+					OrderID: od.ID,
+				})
+			}
+		},
+	}
+}

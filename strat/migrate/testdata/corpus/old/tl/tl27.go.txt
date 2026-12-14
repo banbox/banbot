@@ -1,0 +1,300 @@
+package main
+
+import (
+	"math"
+	"sort"
+	"strconv"
+	"time"
+
+	"github.com/banbox/banbot/btime"
+	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/orm/ormo"
+	"github.com/banbox/banbot/strat"
+)
+
+func init() {
+	strat.RegisterStrategy("demo", Demo)
+}
+
+const (
+	tagRsiRev = "rsi_rev"
+	tagTueRev = "tue_turnaround"
+
+	rsiSignalTimeKey = "rsi_signal_time"
+)
+
+// jobState 保存每个品种独立的指标和当前 bar 信号。
+type jobState struct {
+	gainSum float64
+	lossSum float64
+	weight  float64
+	rsiBars int
+
+	close     float64
+	prevClose float64
+	rsi       float64
+	maTrend   float64
+	maExit    float64
+	ibsOK     bool
+	monday    bool
+	tuesday   bool
+	ready     bool
+}
+
+// adjustedRSI 与 pandas ewm(alpha=1/period, adjust=True).mean() 一致。
+// 首根 K 线的涨幅和跌幅均为零，且每根主 K 线都必须调用。
+func (st *jobState) adjustedRSI(close, prevClose float64, period int) float64 {
+	gain, loss := 0.0, 0.0
+	if !math.IsNaN(prevClose) {
+		delta := close - prevClose
+		if delta > 0 {
+			gain = delta
+		} else if delta < 0 {
+			loss = -delta
+		}
+	}
+
+	decay := 1.0 - 1.0/float64(period)
+	st.gainSum = st.gainSum*decay + gain
+	st.lossSum = st.lossSum*decay + loss
+	st.weight = st.weight*decay + 1
+	st.rsiBars++
+
+	if st.rsiBars < period || st.weight == 0 {
+		return math.NaN()
+	}
+	if st.lossSum == 0 {
+		if st.gainSum == 0 {
+			return math.NaN()
+		}
+		return 100
+	}
+	return 100 - 100/(1+st.gainSum/st.lossSum)
+}
+
+func Demo(pol *config.RunPolicyConfig) *strat.TradeStrat {
+	rsiPeriod := pol.DefInt("rsiPeriod", 2, core.PNorm(2, 14))
+	rsiEntry := pol.DefInt("rsiEntry", 10, core.PNorm(2, 30))
+	useIbs := pol.DefInt("useIbsFilter", 1, core.PNorm(0, 1))
+	ibsThr := pol.Def("ibsThreshold", 0.3, core.PNorm(0.0, 1.0))
+	smaTrend := pol.DefInt("smaTrendPeriod", 200, core.PNorm(50, 300))
+	exitMa := pol.DefInt("exitMaPeriod", 5, core.PNorm(2, 20))
+	stopPct := pol.Def("stopLossPct", 0.05, core.PNorm(0.01, 0.20))
+	maxHold := pol.DefInt("maxHoldDays", 10, core.PNorm(1, 30))
+	tueDrop := pol.Def("tuesdayDropPct", 0.01, core.PNorm(0.002, 0.05))
+	posPct := pol.Def("positionPct", 0.40, core.PNorm(0.05, 0.50))
+
+	pol.Require(smaTrend > exitMa, "require smaTrendPeriod > exitMaPeriod")
+	pol.Require(posPct > 0 && posPct <= 0.5, "require 0 < positionPct <= 0.5")
+	pol.Require(stopPct > 0 && stopPct < 1, "require 0 < stopLossPct < 1")
+
+	return &strat.TradeStrat{
+		WarmupNum:    smaTrend + 10,
+		EachMaxLong:  0, // 同事件平仓后允许重新入场；按标签自行限制持仓数
+		EachMaxShort: -1,
+		BatchInOut:   true,
+		OnStartUp: func(s *strat.StratJob) {
+			s.More = &jobState{}
+		},
+		OnData: strat.RouteData(strat.DataHandlers{
+			Main: func(s *strat.StratJob, _ strat.DataEvent) {
+				e := s.Env
+				st := s.More.(*jobState)
+
+				close0 := e.Close.Get(0)
+				prevClose := e.Close.Get(1)
+				st.rsi = st.adjustedRSI(close0, prevClose, rsiPeriod)
+				st.maTrend = ta.SMA(e.Close, smaTrend).Get(0)
+				st.maExit = ta.SMA(e.Close, exitMa).Get(0)
+				st.close = close0
+				st.prevClose = prevClose
+
+				st.ibsOK = true
+				if useIbs > 0 {
+					hi, lo := e.High.Get(0), e.Low.Get(0)
+					st.ibsOK = hi > lo && (close0-lo)/(hi-lo) < ibsThr
+				}
+				st.monday = btime.BarTouchesUTCWeekdays(e.TimeStart, e.TimeStop, time.Monday)
+				st.tuesday = btime.BarTouchesUTCWeekdays(e.TimeStart, e.TimeStop, time.Tuesday)
+				st.ready = !s.IsWarmUp && !math.IsNaN(close0)
+			},
+		}),
+		OnBatchJobs: func(jobs []*strat.StratJob) {
+			// 原策略按 SPY、QQQ 顺序处理；倒序排列也为其他品种提供确定性顺序。
+			ordered := append([]*strat.StratJob(nil), jobs...)
+			sort.SliceStable(ordered, func(i, j int) bool {
+				return ordered[i].Symbol.Symbol > ordered[j].Symbol.Symbol
+			})
+
+			type batchState struct {
+				job    *strat.StratJob
+				state  *jobState
+				hasRSI bool
+				hasTue bool
+			}
+			states := make([]batchState, 0, len(ordered))
+			var equity, cash float64
+			initialized := false
+
+			for _, s := range ordered {
+				st := s.More.(*jobState)
+				if !st.ready {
+					continue
+				}
+				if !initialized {
+					equity = s.AccountEquity()
+					cash = s.AvailableBalance()
+					initialized = true
+				}
+				states = append(states, batchState{
+					job:    s,
+					state:  st,
+					hasRSI: len(ordersByTag(s, tagRsiRev)) > 0,
+					hasTue: len(ordersByTag(s, tagTueRev)) > 0,
+				})
+			}
+
+			// 先处理所有 RSI 出场，再处理所有 Tuesday 出场。
+			for i := range states {
+				bs := &states[i]
+				s, st := bs.job, bs.state
+				for _, od := range ordersByTag(s, tagRsiRev) {
+					if !od.CanClose() {
+						continue
+					}
+					entry := enterPrice(od)
+					if entry <= 0 {
+						continue
+					}
+					holdBars := rsiHoldBars(s, od)
+					pnlPct := (st.close - entry) / entry
+					reason := ""
+					switch {
+					case !math.IsNaN(st.maExit) && st.close > st.maExit:
+						reason = "exit_above_ma"
+					case pnlPct <= -stopPct:
+						reason = "stop_loss"
+					case holdBars >= float64(maxHold):
+						reason = "time_stop"
+					}
+					if reason != "" {
+						err := s.CloseOrders(&strat.ExitReq{
+							Tag: reason, Dirt: core.OdDirtLong, OrderID: od.ID,
+						})
+						if err == nil {
+							bs.hasRSI = false
+							cash += od.HoldAmount() * st.close
+						}
+					}
+				}
+			}
+			for i := range states {
+				bs := &states[i]
+				if !bs.state.tuesday {
+					continue
+				}
+				for _, od := range ordersByTag(bs.job, tagTueRev) {
+					if !od.CanClose() {
+						continue
+					}
+					err := bs.job.CloseOrders(&strat.ExitReq{
+						Tag: "tue_exit", Dirt: core.OdDirtLong, OrderID: od.ID,
+					})
+					if err == nil {
+						bs.hasTue = false
+						cash += od.HoldAmount() * bs.state.close
+					}
+				}
+			}
+
+			// 再按品种顺序处理全部 RSI 入场，并立即更新预计持仓及现金。
+			for i := range states {
+				bs := &states[i]
+				st := bs.state
+				if bs.hasRSI || math.IsNaN(st.rsi) || math.IsNaN(st.maTrend) {
+					continue
+				}
+				if st.close > st.maTrend && st.rsi < float64(rsiEntry) && st.ibsOK {
+					infos := map[string]string{
+						rsiSignalTimeKey: strconv.FormatInt(bs.job.Env.TimeStart, 10),
+					}
+					if openByPct(bs.job, tagRsiRev, posPct, 0.5, equity, &cash, infos) {
+						bs.hasRSI = true
+					}
+				}
+			}
+
+			// 最后处理 Tuesday 入场；包括本事件中新提交的 RSI 入场。
+			for i := range states {
+				bs := &states[i]
+				st := bs.state
+				if !st.monday || bs.hasTue || bs.hasRSI {
+					continue
+				}
+				if !math.IsNaN(st.prevClose) && st.prevClose > 0 &&
+					(st.close-st.prevClose)/st.prevClose <= -tueDrop {
+					if openByPct(bs.job, tagTueRev, posPct, 0.3, equity, &cash, nil) {
+						bs.hasTue = true
+					}
+				}
+			}
+		},
+	}
+}
+
+// ordersByTag 返回当前订单快照中指定标签的未完成订单。
+func ordersByTag(s *strat.StratJob, tag string) []*ormo.InOutOrder {
+	var res []*ormo.InOutOrder
+	for _, od := range s.GetOrders(0) {
+		if od.EnterTag == tag {
+			res = append(res, od)
+		}
+	}
+	return res
+}
+
+func enterPrice(od *ormo.InOutOrder) float64 {
+	if od.Enter != nil && od.Enter.Filled > 0 && od.Enter.Average > 0 {
+		return od.Enter.Average
+	}
+	return od.InitPrice
+}
+
+// rsiHoldBars 优先使用持久化的信号时间，兼容已有订单的实际入场时间。
+func rsiHoldBars(s *strat.StratJob, od *ormo.InOutOrder) float64 {
+	signalMS, _ := strconv.ParseInt(od.GetInfoString(rsiSignalTimeKey), 10, 64)
+	if signalMS <= 0 {
+		signalMS = od.RealEnterMS()
+	}
+	if signalMS <= 0 {
+		signalMS = od.EnterAt
+	}
+	if signalMS <= 0 || s.Env.TFMSecs <= 0 {
+		return 0
+	}
+	return float64(s.Env.TimeStart-signalMS) / float64(s.Env.TFMSecs)
+}
+
+// openByPct 使用批次内预计现金分配资金；请求成功后立即扣减。
+func openByPct(
+	s *strat.StratJob,
+	tag string,
+	pct, minCashRatio, equity float64,
+	cash *float64,
+	infos map[string]string,
+) bool {
+	target := equity * pct
+	if target <= 0 || *cash < target*minCashRatio {
+		return false
+	}
+	cost := math.Min(target, *cash*0.9)
+	if cost < core.MinStakeAmount {
+		return false
+	}
+	if s.OpenOrder(&strat.EnterReq{Tag: tag, LegalCost: cost, Infos: infos}) != nil {
+		return false
+	}
+	*cash -= cost
+	return true
+}

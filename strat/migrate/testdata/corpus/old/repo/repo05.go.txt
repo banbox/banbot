@@ -1,0 +1,28 @@
+package main
+
+import (
+	"github.com/banbox/banbot/strat"
+	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/config"
+	ta "github.com/banbox/banta"
+)
+
+type st struct{ prev float64 }
+
+func Demo(pol *config.RunPolicyConfig) *strat.TradeStrat {
+	fast := pol.DefInt("fast", 10, core.PNorm(5, 50))
+	slow := pol.DefInt("slow", 30, core.PNorm(20, 200))
+	warm := slow + 2
+	return &strat.TradeStrat{
+		WarmupNum: warm,
+		OnStartUp: func(s *strat.StratJob) { s.More = &st{} },
+		OnData: strat.RouteData(strat.DataHandlers{Main: func(s *strat.StratJob, _ strat.DataEvent) {
+			m := s.More.(*st)
+			x := ta.SMA(s.Env.Close, fast).Get(0)
+			m.prev = x
+			warm := 3
+			warm++
+			_ = warm
+		}}),
+	}
+}

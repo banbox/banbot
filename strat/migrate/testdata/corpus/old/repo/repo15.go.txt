@@ -1,0 +1,15 @@
+package main
+
+import (
+	"github/banbox/banbot/strat"
+	"github/banbox/banexg/log"
+	ta "github/banbox/banta"
+	"github/banbox/unknown/pkg"
+	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/strat"
+)
+
+// github/banbox/banbot/strat in a comment must remain unchanged.
+const malformedPath = "github/banbox/banbot/core"
+
+var _ = []interface{}{strat.TradeStrat{}, log.Info, ta.BarEnv{}, core.PNorm, pkg.Value}

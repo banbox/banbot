@@ -1,0 +1,7 @@
+package main
+import ("github.com/banbox/banbot/orm"; "github.com/banbox/banbot/strat")
+func Demo(pol *config.RunPolicyConfig) {
+	var s *strat.TradeStrat
+	_ = s.RefKlineSub("BTC/USDT:USDT", "1h", 50)
+	_ = orm.SeriesSourceFundingRate
+}

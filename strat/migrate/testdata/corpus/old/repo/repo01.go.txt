@@ -1,0 +1,11 @@
+package strategy
+import (
+	"github.com/banbox/banbot/btime"
+	"github.com/banbox/banbot/strat"
+	ta "github.com/banbox/banta"
+	"math"
+)
+type memo struct { basis, hi, lo float64; day, done int64 }
+func Demo() *strat.TradeStrat {
+	return &strat.TradeStrat{
+		OnDataSubs: func(s *strat.StratJob) []*strat.DataSub { return []*strat.DataSub{

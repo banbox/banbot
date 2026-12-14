@@ -1,4 +1,5 @@
-ta_undo.go:35 manual: OnWsKline: merge into OnData (ev.Role) by hand
+batch.go:78 manual: jobs are keyed by sid (int32), not by symbol: change the key type and look symbols up through JobEnv
+ta_undo.go:34 manual: OnWsKline: merge into OnData (ev.Role) by hand
 websocket.go:29 manual: OnWsTrades: merge into OnData (ev.Role) by hand
 websocket.go:33 manual: OnWsDepth: merge into OnData (ev.Role) by hand
 websocket.go:21 manual: OnWsKline: merge into OnData (ev.Role) by hand

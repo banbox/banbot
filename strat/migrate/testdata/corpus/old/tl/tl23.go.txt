@@ -1,0 +1,573 @@
+package main
+
+// Ghost Zone v8 — "demo"
+//
+// GZ8_FEEDS_JSON 将交易品种映射到明确的检测标的，键和值使用规范品种名：
+//   {"<交易品种>":{"spot":"<指数现货品种>"}}
+//
+// 默认读取指定指数现货的已收盘 1m Close，作为 Zerodha 扫描 LTP 的近似值。
+// 如果当前行情适配器不能跨市场解析该现货，可导入原始 LTP 快照：
+//   {"<交易品种>":{"spot":"<指数现货品种>","ltp_source":"my_index_ltp"}}
+// 自定义 1m 序列须先注册，并在该交易任务品种的数据键下提供指定指数的快照；
+// ltp 为现货价格，TimeMS 为扫描时刻，DoneMS 为数据可用时刻。数据键不代表价格来源。
+// 未配置或无法解析指定现货时，不回退到交易合约行情。
+//
+// minBodyPts 是固定点数，实体筛选和区域去重使用同一阈值。默认 15；
+// 通过 pair_params 为 BANKNIFTY、SENSEX 对应的交易任务设置 40、50。
+// bodyRefPrice 仅为兼容旧配置保留，不参与计算。
+//
+// 每个通过冷却的非预热信号在检测回调中独立输出为 [GZ8_SIGNAL] JSON。
+// 主周期只决定下单频率：每次使用当时已可用的最新信号，不补做历史分钟订单。
+// 1m 主周期可在同一分钟处理先于主事件送达的检测信号；若辅助事件后到，
+// 则等下一次主回调，不在辅助回调下单，也不回填成交。
+// BUY_CE / BUY_PE 仍映射为交易品种的做多 / 做空，不自动选期权合约。
+
+import (
+	"encoding/json"
+	"fmt"
+	"log"
+	"math"
+	"os"
+	"time"
+
+	"github.com/banbox/banbot/btime"
+	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/strat"
+	ta "github.com/banbox/banta"
+)
+
+const (
+	gzDemand = "DEMAND"
+	gzSupply = "SUPPLY"
+	gzStrong = "GHST_ST"
+
+	gzDemandInvalid = 0.995
+	gzSupplyInvalid = 1.005
+	gzIndiaDayUTC   = -330 // 印度当地 00:00 = UTC 前一天 18:30。
+)
+
+type gzParams struct {
+	bodyMult, minBodyPts, bodyRef, minBounce float64
+	zoneViolation, retestEntry               float64
+	targetPct, slPct, stopATRMult            float64
+	lookback, maxZones                       int
+	cooldownMS                              int64
+}
+
+type gzFeed struct {
+	Spot      string `json:"spot"`
+	LTPSource string `json:"ltp_source"`
+}
+
+type gzTick struct {
+	bucket int64
+	price  float64
+}
+
+type gzCandle struct {
+	start                  int64
+	open, high, low, close float64
+	body, bodyMult         float64
+}
+
+type gzZone struct {
+	createdAt, lastRetest int64
+	top, bot, body, mult  float64
+	active               bool
+	retests              int
+}
+
+type gzSignal struct {
+	at, readyAt          int64
+	orderTag, kind, side string
+	top, bot, mult       float64
+	spot, bounce         float64
+}
+
+type gzZoneView struct {
+	Top     float64 `json:"top"`
+	Bot     float64 `json:"bot"`
+	Mult    float64 `json:"mult"`
+	Retests int     `json:"retests"`
+}
+
+type gzState struct {
+	feed         gzFeed
+	refSID       int32
+	feedReady    bool
+	sampleOnMain bool
+
+	ticks        []gzTick
+	candles      []gzCandle
+	demand       []gzZone
+	supply       []gzZone
+	day          int64
+	lastSampleMS int64
+	hasSample    bool
+	lastSignalMS int64
+	hasSignal    bool
+
+	orderCandidates []gzSignal // 仅用于主周期订单选择；这些信号已独立输出。
+	intent          *gzSignal  // 反手时保留，直到确认旧单已退出。
+}
+
+func init() {
+	strat.RegisterStrategy("demo", Demo)
+}
+
+func Demo(pol *config.RunPolicyConfig) *strat.TradeStrat {
+	p := gzParams{
+		bodyMult:      pol.Def("bodyMultThreshold", 2.0, core.PNorm(1.5, 4.0)),
+		lookback:      pol.DefInt("lookbackBars", 20, core.PNorm(10, 60)),
+		minBodyPts:    pol.Def("minBodyPts", 15, core.PNorm(5, 100)),
+		bodyRef:       pol.Def("bodyRefPrice", 25000, core.PNorm(1, 1000000)),
+		minBounce:     pol.Def("minBouncePct", 0.05, core.PNorm(0.01, 0.5)),
+		maxZones:      pol.DefInt("maxZonesPerType", 5, core.PNorm(3, 20)),
+		cooldownMS:    int64(pol.DefInt("signalCooldown", 180, core.PNorm(60, 600))) * 1000,
+		targetPct:     pol.Def("targetPct", 20, core.PNorm(5, 50)),
+		slPct:         pol.Def("slPct", 10, core.PNorm(3, 30)),
+		zoneViolation: pol.Def("zoneViolationBuffer", 0.998, core.PNorm(0.99, 0.999)),
+		retestEntry:   pol.Def("retestEntryBuffer", 1.002, core.PNorm(1.0, 1.01)),
+		stopATRMult:   pol.Def("stopAtrMult", 2.0, core.PNorm(0.5, 5.0)),
+	}
+	pol.Require(gzPositive(p.minBodyPts), "require minBodyPts > 0")
+	pol.Require(p.zoneViolation < 1 && p.retestEntry >= 1,
+		"require zoneViolationBuffer < 1 <= retestEntryBuffer")
+
+	// 工厂只读取配置；检测、冷却和执行状态均由各 job 独立持有。
+	var feeds map[string]gzFeed
+	if raw := os.Getenv("GZ8_FEEDS_JSON"); raw != "" {
+		err := json.Unmarshal([]byte(raw), &feeds)
+		pol.Require(err == nil, "GZ8_FEEDS_JSON must map trade symbols to spot feed definitions")
+	}
+
+	const atrLen = 14
+	const sampleTF = "1m"
+	warmup := p.lookback + 15
+	minuteWarmup := 3 * (p.lookback + 15)
+
+	return &strat.TradeStrat{
+		Version:      8,
+		TimeFrames:   "15m",
+		RefineTF:     "1m", // 子周期撮合，不是信号订阅。
+		WarmupNum:    warmup,
+		EachMaxLong:  1,
+		EachMaxShort: 1,
+		HedgeOff:     true,
+		OnStartUp: func(s *strat.StratJob) {
+			s.More = &gzState{feed: feeds[s.Symbol.Symbol]}
+		},
+		OnDataSubs: func(s *strat.StratJob) []*strat.DataSub {
+			st := s.More.(*gzState)
+			st.feedReady, st.sampleOnMain = false, false
+			ref := st.feed.Spot
+			if ref == "" {
+				log.Printf("[GhostZone v8] %s: no spot configured in GZ8_FEEDS_JSON", s.Symbol.Symbol)
+				return nil
+			}
+
+			if source := st.feed.LTPSource; source != "" {
+				if source == "kline" {
+					log.Printf("[GhostZone v8] %s: ltp_source must be a custom LTP series", s.Symbol.Symbol)
+					return nil
+				}
+				st.feedReady = true
+				return []*strat.DataSub{{
+					Source:    source,
+					TimeFrame: sampleTF,
+					WarmupNum: minuteWarmup,
+					Fields:    []string{"ltp"},
+				}}
+			}
+
+			sameSpot := ref == s.Symbol.Symbol && s.Symbol.Market == "spot"
+			if sameSpot && s.TimeFrame == sampleTF {
+				st.refSID, st.feedReady, st.sampleOnMain = s.Symbol.ID, true, true
+				return nil
+			}
+
+			sub := s.RefKlineSub(ref, sampleTF, minuteWarmup)
+			if sub != nil {
+				resolved := sub.ExSymbol
+				// nil 只在已明确配置任务自身为现货检测标的时才有意义。
+				if resolved == nil && sameSpot {
+					resolved = s.Symbol
+				}
+				if resolved != nil && resolved.Symbol == ref && resolved.Market == "spot" {
+					st.refSID, st.feedReady = resolved.ID, true
+					return []*strat.DataSub{sub}
+				}
+			}
+			log.Printf("[GhostZone v8] %s: cannot resolve spot %q; configure an imported ltp_source if needed",
+				s.Symbol.Symbol, ref)
+			return nil
+		},
+		OnData: strat.RouteData(strat.DataHandlers{
+			Info: func(s *strat.StratJob, d strat.DataEvent) {
+				st := s.More.(*gzState)
+				if st.feedReady && st.feed.LTPSource == "" && !st.sampleOnMain &&
+					d.Closed && d.TimeFrame == sampleTF && d.Sid == st.refSID {
+					st.sampleBar(s.Symbol.Symbol, d.BarEnv(), p, d.IsWarmUp)
+				}
+			},
+			Custom: func(s *strat.StratJob, d strat.DataEvent) {
+				st := s.More.(*gzState)
+				if st.feedReady && st.feed.LTPSource != "" && d.Source == st.feed.LTPSource &&
+					d.TimeFrame == sampleTF && d.TimeMS > 0 && d.DoneMS >= d.TimeMS {
+					st.sampleAndPublish(s.Symbol.Symbol, d.Float64("ltp"),
+						d.TimeMS, d.TimeMS, d.DoneMS, p, d.IsWarmUp)
+				}
+			},
+			Main: func(s *strat.StratJob, d strat.DataEvent) {
+				e := s.Env
+				// ATR 只使用交易品种，且每根主 K 线推进，不参与区域检测。
+				atr := ta.ATR(e.High, e.Low, e.Close, atrLen).Get(0)
+				st := s.More.(*gzState)
+				if st.sampleOnMain && d.Closed {
+					st.sampleBar(s.Symbol.Symbol, e, p, s.IsWarmUp)
+				}
+				if !st.feedReady || s.IsWarmUp {
+					return
+				}
+				st.execute(s, p, atr)
+			},
+		}),
+	}
+}
+
+func (st *gzState) sampleBar(tradeSymbol string, e *ta.BarEnv, p gzParams, warmup bool) {
+	if e == nil {
+		return
+	}
+	// 以现货 1m K 线开始时刻归桶，但直到收盘才知道其 Close。
+	st.sampleAndPublish(tradeSymbol, e.Close.Get(0), e.TimeStart, e.TimeStop, e.TimeStop, p, warmup)
+}
+
+func (st *gzState) sampleAndPublish(
+	tradeSymbol string, spot float64, sampleMS, signalMS, readyMS int64, p gzParams, warmup bool,
+) {
+	sig := st.sample(spot, sampleMS, signalMS, p)
+	if sig == nil || warmup {
+		return
+	}
+	sig.readyAt = readyMS
+
+	// 发布不受主周期、持仓或日切影响。订单只引用这一路信号的副本。
+	fields := sig.info(p)
+	fields["trade_symbol"] = tradeSymbol
+	fields["spot_symbol"] = st.feed.Spot
+	fields["available_ms"] = fmt.Sprint(readyMS)
+	if st.feed.LTPSource == "" {
+		fields["feed"] = "spot_1m_close"
+	} else {
+		fields["feed"] = st.feed.LTPSource
+	}
+	payload, _ := json.Marshal(fields) // map[string]string 不含不可编码类型。
+	log.Printf("[GZ8_SIGNAL] %s", payload)
+
+	st.orderCandidates = append(st.orderCandidates, *sig)
+}
+
+func (st *gzState) sample(spot float64, sampleMS, signalMS int64, p gzParams) *gzSignal {
+	if (st.hasSample && sampleMS <= st.lastSampleMS) || !gzPositive(spot) {
+		return nil
+	}
+
+	// UTC 与印度时区的偏移恰好是 3 分钟的整数倍。
+	bucket := time.UnixMilli(sampleMS).UTC().Truncate(3 * time.Minute).UnixMilli()
+	day := btime.SessionDayIndex(sampleMS, gzIndiaDayUTC)
+	if st.hasSample && day != st.day {
+		st.demand, st.supply = nil, nil
+		// 不把上一交易日未执行的信号带入新一天，也不撤销已独立输出的信号。
+		st.orderCandidates, st.intent = nil, nil
+		if n := len(st.ticks); n > 60 {
+			st.ticks = st.ticks[n-60:]
+		}
+	}
+	st.day, st.lastSampleMS, st.hasSample = day, sampleMS, true
+	st.ticks = append(st.ticks, gzTick{bucket: bucket, price: spot})
+	if n := len(st.ticks); n > 500 {
+		st.ticks = st.ticks[n-500:]
+	}
+
+	st.rebuild(p.lookback)
+	st.detect(p)
+	best := st.retests(spot, signalMS, p)
+	if best == nil {
+		return nil
+	}
+	if st.hasSignal && best.at-st.lastSignalMS < p.cooldownMS {
+		return nil
+	}
+	st.lastSignalMS, st.hasSignal = best.at, true
+	return best
+}
+
+func (st *gzState) rebuild(lookback int) {
+	if len(st.ticks) < 5 {
+		return
+	}
+	cs := make([]gzCandle, 0, len(st.ticks)/3+1)
+	for _, t := range st.ticks {
+		if len(cs) == 0 || cs[len(cs)-1].start != t.bucket {
+			cs = append(cs, gzCandle{
+				start: t.bucket, open: t.price, high: t.price, low: t.price, close: t.price,
+			})
+			continue
+		}
+		c := &cs[len(cs)-1]
+		c.high = math.Max(c.high, t.price)
+		c.low = math.Min(c.low, t.price)
+		c.close = t.price
+	}
+	if len(cs) < 10 {
+		return
+	}
+
+	// Python 的切片是 [i-lookback, i]（两端都包含），不是 lookback 根。
+	sum := 0.0
+	for i := range cs {
+		c := &cs[i]
+		c.body = math.Abs(c.close - c.open)
+		sum += c.body
+		n := i + 1
+		if i > lookback {
+			sum -= cs[i-lookback-1].body
+			n = lookback + 1
+		}
+		if sum > 0 {
+			c.bodyMult = c.body / (sum / float64(n))
+		}
+	}
+	st.candles = cs
+}
+
+func (st *gzState) detect(p gzParams) {
+	cs := st.candles
+	if len(cs) < 15 {
+		return
+	}
+	minBody := p.minBodyPts
+	start := len(cs) - 5
+	if start < p.lookback {
+		start = p.lookback
+	}
+	for i := start; i < len(cs); i++ {
+		c := cs[i]
+		if c.bodyMult < p.bodyMult || c.body < minBody {
+			continue
+		}
+		top, bot := math.Max(c.open, c.close), math.Min(c.open, c.close)
+		if gzDuplicate(st.demand, top, bot, minBody) ||
+			gzDuplicate(st.supply, top, bot, minBody) {
+			continue
+		}
+
+		bull := c.close > c.open
+		violated := false
+		// 只看扫描当下已经存在的后续桶；最后一桶可以尚未完成。
+		for j := i + 1; j < len(cs) && j <= i+3; j++ {
+			close := cs[j].close
+			if (bull && close < bot*p.zoneViolation) ||
+				(!bull && close > top*p.retestEntry) {
+				violated = true
+				break
+			}
+		}
+		if violated {
+			continue
+		}
+		z := gzZone{
+			createdAt: c.start, top: top, bot: bot,
+			body: c.body, mult: c.bodyMult, active: true,
+		}
+		if bull {
+			st.demand = gzAppendZone(st.demand, z, p.maxZones)
+		} else {
+			st.supply = gzAppendZone(st.supply, z, p.maxZones)
+		}
+	}
+}
+
+func gzDuplicate(zones []gzZone, top, bot, tolerance float64) bool {
+	for _, z := range zones {
+		if math.Abs(z.top-top) < tolerance && math.Abs(z.bot-bot) < tolerance {
+			return true
+		}
+	}
+	return false
+}
+
+func gzAppendZone(zones []gzZone, z gzZone, capPerSide int) []gzZone {
+	zones = append(zones, z)
+	if len(zones) > capPerSide {
+		return zones[len(zones)-capPerSide:]
+	}
+	return zones
+}
+
+func (st *gzState) retests(spot float64, at int64, p gzParams) *gzSignal {
+	if len(st.candles) < 3 {
+		return nil
+	}
+	c := st.candles[len(st.candles)-1]
+	var best *gzSignal
+	record := func(z *gzZone, side, tag string, pct float64) {
+		z.retests++
+		z.lastRetest = at
+		if best == nil || z.mult > best.mult {
+			best = &gzSignal{
+				at: at, orderTag: tag, kind: gzStrong, side: side,
+				top: z.top, bot: z.bot, mult: z.mult, spot: spot, bounce: pct,
+			}
+		}
+	}
+	for i := range st.demand {
+		z := &st.demand[i]
+		if !z.active {
+			continue
+		}
+		lower := z.bot * gzDemandInvalid
+		if c.close < lower {
+			z.active = false
+			continue
+		}
+		if c.low >= lower && c.low <= z.top*p.retestEntry &&
+			c.close > z.top && c.close > c.open {
+			bounce := (c.close - z.top) / z.top * 100
+			if bounce >= p.minBounce {
+				record(z, gzDemand, "BUY_CE_GZ8", bounce)
+			}
+		}
+	}
+	for i := range st.supply {
+		z := &st.supply[i]
+		if !z.active {
+			continue
+		}
+		upper := z.top * gzSupplyInvalid
+		if c.close > upper {
+			z.active = false
+			continue
+		}
+		if c.high >= z.bot*p.zoneViolation && c.high <= upper &&
+			c.close < z.bot && c.close < c.open {
+			reject := (z.bot - c.close) / z.bot * 100
+			if reject >= p.minBounce {
+				record(z, gzSupply, "BUY_PE_GZ8", reject)
+			}
+		}
+	}
+	return best
+}
+
+func (st *gzState) execute(s *strat.StratJob, p gzParams, atr float64) {
+	// 只消费主 K 线结束前已知的候选。保留尚不可用的候选，
+	// 并按信号时刻选择最新者，而不是按回调到达顺序覆盖。
+	cutoff := s.Env.TimeStop
+	keep := st.orderCandidates[:0]
+	var latest gzSignal
+	hasLatest := false
+	for _, candidate := range st.orderCandidates {
+		if candidate.readyAt > cutoff {
+			keep = append(keep, candidate)
+			continue
+		}
+		if !hasLatest || candidate.at > latest.at {
+			latest, hasLatest = candidate, true
+		}
+	}
+	st.orderCandidates = keep
+	if hasLatest {
+		st.intent = &latest
+	}
+
+	sig := st.intent
+	if sig == nil {
+		return
+	}
+
+	short := sig.side == gzSupply
+	opposite := core.OdDirtShort
+	if short {
+		opposite = core.OdDirtLong
+	}
+	if s.GetOrderNum(float64(opposite)) > 0 {
+		// 请求被接受不等于成交。等后续主回调确认旧单退出后才反手。
+		if len(s.Exits) == 0 {
+			_ = s.CloseOrders(&strat.ExitReq{
+				Tag: "gz8_reverse", Dirt: opposite, OrderType: core.OrderTypeMarket, Log: true,
+			})
+		}
+		return
+	}
+	if s.GetOrderNum(0) > 0 || len(s.Entrys) > 0 {
+		st.intent = nil // 同向已有订单，不加仓。
+		return
+	}
+	if len(s.Exits) > 0 {
+		return
+	}
+	st.intent = nil
+
+	entryRef := s.Env.Close.Get(0)
+	if !s.CanOpen(short) || !gzPositive(atr) || !gzPositive(entryRef) {
+		return
+	}
+	stopDist := math.Min(atr*p.stopATRMult, entryRef*p.slPct/100)
+	if !gzPositive(stopDist) {
+		return
+	}
+
+	_ = s.OpenOrder(&strat.EnterReq{
+		Tag: sig.orderTag, Short: short, OrderType: core.OrderTypeMarket,
+		StopLossVal: stopDist,
+		// Rate 是价格比例，0.20 表示从实际入场均价向盈利方向移动 20%。
+		TakeProfits: []strat.TakeProfitTarget{
+			{Rate: p.targetPct / 100, ExitRate: 1, Tag: "take_profit"},
+		},
+		Infos: sig.info(p),
+		Log:   true,
+	})
+}
+
+func (sig *gzSignal) info(p gzParams) map[string]string {
+	bot, top := int64(sig.bot), int64(sig.top)
+	return map[string]string{
+		"type":       sig.orderTag,
+		"strategy":   "Ghost Zone v8",
+		"signal_type": sig.kind,
+		"signal_ms":  fmt.Sprint(sig.at),
+		"zone_type":  sig.side,
+		"zone_top":   fmt.Sprint(sig.top),
+		"zone_bot":   fmt.Sprint(sig.bot),
+		"zone_range": fmt.Sprintf("%d-%d", bot, top),
+		"zone_mult":  fmt.Sprint(sig.mult),
+		"spot":       fmt.Sprint(sig.spot),
+		"bounce_pct": fmt.Sprint(sig.bounce),
+		"target_pct": fmt.Sprint(p.targetPct),
+		"sl_pct":     fmt.Sprint(p.slPct),
+		"reason": fmt.Sprintf("GZ v8 %s zone %d-%d (%.1fx) T=%g%% SL cap=%g%%",
+			sig.side, bot, top, sig.mult, p.targetPct, p.slPct),
+	}
+}
+
+func (st *gzState) GetZones() map[string][]gzZoneView {
+	view := func(zones []gzZone) []gzZoneView {
+		out := make([]gzZoneView, 0, len(zones))
+		for _, z := range zones {
+			if z.active {
+				out = append(out, gzZoneView{
+					Top: z.top, Bot: z.bot, Mult: z.mult, Retests: z.retests,
+				})
+			}
+		}
+		return out
+	}
+	return map[string][]gzZoneView{"demand": view(st.demand), "supply": view(st.supply)}
+}
+
+func gzPositive(v float64) bool {
+	return v > 0 && !math.IsInf(v, 0)
+}

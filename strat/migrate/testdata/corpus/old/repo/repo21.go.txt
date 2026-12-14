@@ -1,0 +1,14 @@
+package main
+
+import (
+    "github.com/banbox/banbot/strat"
+    "github.com/banbox/banbot/config"
+)
+
+func init() {
+    // 使用 demo 即可作为此策略名称
+    strat.RegisterStrategy("demo", Demo)
+}
+func Demo(pol *config.RunPolicyConfig) *strat.TradeStrat {
+
+}

@@ -1,0 +1,591 @@
+package main
+
+// 规则清单：
+// - backtest_orb / SessionConfig：按 America/New_York 切分交易日并处理夏令时，纳入起始时间在 09:30–17:00（含两端）的 K 线 -> 已实现
+// - compute_opening_range：用 [09:30, 09:45) 的 K 线锁定高低点；无区间或区间宽度不大于零时不交易 -> 已实现
+// - compute_atr_series / atrPeriodBars：连续计算 TR 的 Wilder 指数平滑，首个 TR 为种子，满周期后再滞后一根使用；跨日不重置 -> 已实现
+// - simulate_day / bufferAtrMult：区间结束后按 High/Low 触碰 ATR 缓冲价入场；首个信号获胜，同根双向触发时做多优先 -> 已实现
+// - simulate_day / stopAtrMult / targetAtrMult：以模型入场触发价和入场时的 ATR 固定止损、止盈；只检查入场后的 K 线，同根冲突时止损优先 -> 已实现
+// - simulate_day / session_close：研究回放按当日最后一根会话 K 线收盘价退出；Banbot 在收到 17:00 起始的 K 线后请求退出，若缺失则在收到其后的首个事件时请求退出 -> 已实现
+// - simulate_day / backtest_orb：每会话最多一笔；不反手、不加减仓，无信号出场、追踪止损、盈利保护或大盘门控 -> 已实现
+// - size_position / RiskConfig：固定参考权益 $100,000、风险 0.5%；按 GC 的 $100/点/手向下取整，最少 1 手、最多 20 手 -> 已实现
+// - CostConfig / Trade：研究账本记录合约数、风险及毛净损益；每手每边扣 $2.51 手续费及 1 tick（$10）滑点；原模型不按 $0.10 tick 对触发价取整 -> 已实现
+// - backtest_orb / simulate_day：Banbot 订单的实际成交价、数量约束、费用及滑点不由策略强制设为 Python 模型值 -> 未实现：由 Banbot 撮合、市场数量单位及回测配置层接管；精确模型值由研究回放输出
+// - run_optuna_search / SearchSpaceConfig：每轮请求独立搜索，仅搜索三个 ATR 倍数，传递搜索区间、nTrials 和种子 42，按样本内 Sharpe 最大化，同分取首个试验 -> 已实现
+// - Optuna TPESampler：内置 Go 代码不仿写 Optuna 的 TPE -> 未实现：由研究工作流通过 SearchRunner 接入外部 Optuna；不静默改成随机搜索
+// - run_walk_forward / WalkForwardConfig：实现滚动 IS/OOS、日历月月底截断、embargo、最少 20/5 个交易日、参数冻结及无有效周期报错 -> 已实现
+// - _aligned_daily_returns / _annualized_sharpe：无交易日记零；输入为每日净美元 P&L，同日期最后一笔覆盖；用样本标准差年化，默认每年 252 个交易日 -> 已实现
+// - WalkForwardResult：按周期拼接 OOS 交易和日期；忠实保留重叠窗口产生的重复日期，并计算拼接 Sharpe -> 已实现
+// - timeframe：主周期由 run_policy.run_timeframes 选择，默认 15m；选 1h/4h/1d 时订阅同品种 15m K 线驱动日内规则，不用粗周期 OHLC 猜测开盘区间或触价顺序 -> 已实现
+// - all_session_days / df：GC 连续行情、合约换月及交易日历由研究数据输入和 Banbot 数据配置提供 -> 未实现：源代码也不负责生成这些外部数据
+
+import (
+	"fmt"
+	"math"
+	"sort"
+	"time"
+	_ "time/tzdata"
+
+	"github.com/banbox/banbot/biz"
+	"github.com/banbox/banbot/btime"
+	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/orm/ormo"
+	"github.com/banbox/banbot/strat"
+)
+
+const (
+	decisionTF          = "15m"
+	pointValueUSD       = 100.0
+	tickValueUSD        = 10.0
+	referenceEquityUSD  = 100_000.0
+	riskPerTrade        = 0.005
+	maxContracts        = 20
+	commissionPerSide   = 0.85 + 1.65 + 0.01
+	slippageTicks       = 1.0
+	openingRangeMinutes = 15
+)
+
+func init() {
+	strat.RegisterStrategy("demo", Demo)
+}
+
+type Params struct {
+	StopATR, TargetATR, BufferATR float64
+}
+
+func strategyParams(pol *config.RunPolicyConfig) Params {
+	return Params{
+		StopATR:   pol.Def("stopAtrMult", 2.25, core.PNorm(0.5, 4.0)),
+		TargetATR: pol.Def("targetAtrMult", 3.25, core.PNorm(0.5, 6.0)),
+		BufferATR: pol.Def("bufferAtrMult", 0.75, core.PNorm(0, 1.5)),
+	}
+}
+
+type Bar struct {
+	Time             time.Time // K 线起始时刻，必须带有正确的时区或 UTC 偏移
+	High, Low, Close float64
+}
+
+type Trade struct {
+	Date, EntryTime, ExitTime         time.Time
+	Direction, Contracts              int
+	EntryPrice, ExitPrice             float64
+	ExitReason                       string
+	RangeWidth, ATRAtEntry            float64
+	Params                           Params
+	IntendedRiskUSD, ActualRiskUSD    float64
+	GrossPnLUSD, CostUSD, NetPnLUSD    float64
+}
+
+// 对应 pandas ewm(alpha=1/period, adjust=false, min_periods=period).shift(1)。
+// 不用 SMA 作为种子；输入约定为有效且按时间递增的 OHLC。
+type atrState struct {
+	count         int
+	ema, prevClose float64
+}
+
+func (a *atrState) push(b Bar, period int) float64 {
+	lag := math.NaN()
+	if a.count >= period {
+		lag = a.ema
+	}
+	tr := b.High - b.Low
+	if a.count == 0 {
+		a.ema = tr
+	} else {
+		tr = math.Max(tr, math.Max(math.Abs(b.High-a.prevClose), math.Abs(b.Low-a.prevClose)))
+		alpha := 1.0 / float64(period)
+		a.ema = (1-alpha)*a.ema + alpha*tr
+	}
+	if a.count < period {
+		a.count++
+	}
+	a.prevClose = b.Close
+	return lag
+}
+
+func civilDate(t time.Time, loc *time.Location) time.Time {
+	y, m, d := t.Date()
+	return time.Date(y, m, d, 0, 0, 0, 0, loc)
+}
+
+type session struct {
+	day, open, rangeEnd, close time.Time
+	high, low                  float64
+	hasRange, used             bool
+	position                   *Trade
+}
+
+func newSession(day time.Time) session {
+	return session{
+		day:      day,
+		open:     day.Add(9*time.Hour + 30*time.Minute),
+		rangeEnd: day.Add(9*time.Hour + 45*time.Minute),
+		close:    day.Add(17 * time.Hour),
+	}
+}
+
+// 用当地墙钟构造会话，而不是从午夜加经过时长：夏令时切换日两者不同。
+func sessionFor(day time.Time) session {
+	s := newSession(day)
+	y, m, d := day.Date()
+	loc := day.Location()
+	s.open = time.Date(y, m, d, 9, 30, 0, 0, loc)
+	s.rangeEnd = s.open.Add(openingRangeMinutes * time.Minute)
+	s.close = time.Date(y, m, d, 17, 0, 0, 0, loc)
+	return s
+}
+
+func (s *session) contains(t time.Time) bool {
+	return !t.Before(s.open) && !t.After(s.close)
+}
+
+func sizePosition(stopDistance float64) (int, float64) {
+	if !(stopDistance > 0) {
+		return 0, 0
+	}
+	perContract := stopDistance * pointValueUSD
+	raw := referenceEquityUSD * riskPerTrade / perContract
+	n := int(math.Min(maxContracts, math.Max(1, math.Floor(raw))))
+	return n, float64(n) * perContract
+}
+
+func (s *session) finish(b Bar, price float64, reason string) *Trade {
+	t := s.position
+	if t == nil {
+		return nil
+	}
+	s.position = nil
+	t.ExitTime, t.ExitPrice, t.ExitReason = b.Time, price, reason
+	qty := float64(t.Contracts)
+	t.GrossPnLUSD = float64(t.Direction) * (price - t.EntryPrice) * pointValueUSD * qty
+	t.CostUSD = 2 * (commissionPerSide + slippageTicks*tickValueUSD) * qty
+	t.NetPnLUSD = t.GrossPnLUSD - t.CostUSD
+	return t
+}
+
+// 两个返回值分别是本根产生的入场和退出；入场根不得检测止损或止盈。
+func (s *session) onBar(b Bar, atr float64, p Params, allowEntry bool) (entry, exit *Trade) {
+	if !s.contains(b.Time) {
+		return nil, nil
+	}
+	if b.Time.Before(s.rangeEnd) {
+		if !s.hasRange {
+			s.high, s.low, s.hasRange = b.High, b.Low, true
+		} else {
+			s.high, s.low = math.Max(s.high, b.High), math.Min(s.low, b.Low)
+		}
+		return nil, nil
+	}
+	if t := s.position; t != nil {
+		sign := float64(t.Direction)
+		stop := t.EntryPrice - sign*t.Params.StopATR*t.ATRAtEntry
+		target := t.EntryPrice + sign*t.Params.TargetATR*t.ATRAtEntry
+		hitStop := (t.Direction > 0 && b.Low <= stop) || (t.Direction < 0 && b.High >= stop)
+		hitTarget := (t.Direction > 0 && b.High >= target) || (t.Direction < 0 && b.Low <= target)
+		if hitStop {
+			return nil, s.finish(b, stop, "stop")
+		}
+		if hitTarget {
+			return nil, s.finish(b, target, "target")
+		}
+		return nil, nil
+	}
+	if !allowEntry || s.used || !s.hasRange || !(s.high > s.low) || math.IsNaN(atr) {
+		return nil, nil
+	}
+	longTrigger, shortTrigger := s.high+p.BufferATR*atr, s.low-p.BufferATR*atr
+	var direction int
+	var price float64
+	switch {
+	case b.High >= longTrigger:
+		direction, price = 1, longTrigger
+	case b.Low <= shortTrigger:
+		direction, price = -1, shortTrigger
+	default:
+		return nil, nil
+	}
+	s.used = true // 首次触发后即使无法定仓，也不再尝试别的信号。
+	n, actualRisk := sizePosition(p.StopATR * atr)
+	if n == 0 {
+		return nil, nil
+	}
+	s.position = &Trade{
+		Date: s.day, Direction: direction, EntryTime: b.Time, EntryPrice: price,
+		RangeWidth: s.high - s.low, ATRAtEntry: atr, Params: p, Contracts: n,
+		IntendedRiskUSD: referenceEquityUSD * riskPerTrade, ActualRiskUSD: actualRisk,
+	}
+	return s.position, nil
+}
+
+type jobState struct {
+	atr         atrState
+	session     session
+	lastSession Bar
+	pendingExit string
+}
+
+// Demo 注册单一策略。默认主周期 15m；在 run_policy.run_timeframes 中可改为
+// 1h/4h/1d，届时由辅助 15m 的闭合事件驱动策略和 ATR。
+// 这里提交的是市场请求。止损和止盈依据 15m 的 High/Low 判定，而不是依据 Close；
+// 不预挂两张保护单，因为引擎的盘中路径不能保证“入场根不退出、后续同根止损优先”。
+// 因此实盘不提供交易所侧的盘中保护，信号价也不是成交保证。
+func Demo(pol *config.RunPolicyConfig) *strat.TradeStrat {
+	p := strategyParams(pol)
+	period := pol.DefInt("atrPeriodBars", 14, core.PNorm(5, 50))
+	pol.Require(period >= 5 && period <= 50, "require 5 <= atrPeriodBars <= 50")
+	pol.Require(p.StopATR >= 0.5 && p.StopATR <= 4 &&
+		p.TargetATR >= 0.5 && p.TargetATR <= 6 &&
+		p.BufferATR >= 0 && p.BufferATR <= 1.5, "ORB multipliers outside search ranges")
+
+	ny, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		panic(err)
+	}
+	handle := func(s *strat.StratJob, d strat.DataEvent) {
+		if !d.Closed || d.TimeFrame != decisionTF {
+			return
+		}
+		e := d.BarEnv()
+		if e == nil {
+			return
+		}
+		st := s.More.(*jobState)
+		b := Bar{
+			Time: time.UnixMilli(e.TimeStart).In(ny),
+			High: e.High.Get(0), Low: e.Low.Get(0), Close: e.Close.Get(0),
+		}
+		atr := st.atr.push(b, period) // 包括预热、隔夜和非交易时段。
+		active := !s.IsWarmUp && !d.IsWarmUp
+
+		if active && s.GetOrderNum(0) == 0 {
+			st.pendingExit = ""
+		}
+		day := civilDate(b.Time, ny)
+		if !st.session.day.Equal(day) {
+			if t := st.session.finish(st.lastSession, st.lastSession.Close, "session_close"); t != nil {
+				st.pendingExit = t.ExitReason
+			}
+			st.session = sessionFor(day)
+		}
+		ss := &st.session
+
+		// UTC 窗口由当日纽约时钟转换。右端加一分钟仅为纳入
+		// 17:00 起始的 K 线；contains 再按源代码的起始时间精确限定。
+		o, c := ss.open.UTC(), ss.close.UTC()
+		inWindow := btime.BarInUTCWindow(e.TimeStart, e.TimeStop,
+			o.Hour()*60+o.Minute(), c.Hour()*60+c.Minute()+1)
+		if inWindow && ss.contains(b.Time) {
+			st.lastSession = b
+			ent, out := ss.onBar(b, atr, p, active)
+			if ent != nil && st.pendingExit == "" && s.GetOrderNum(0) == 0 && len(s.Entrys) == 0 {
+				// Amount 是标的数量，不是手数。仅在适配器以金衡盎司
+				// 接收数量时，GC 的 1 手才应传 100；若适配器以手为单位，
+				// 接入时须换为 float64(ent.Contracts)，不可再乘合约乘数。
+				_ = s.OpenOrder(&strat.EnterReq{
+					Tag: "orb", Short: ent.Direction < 0,
+					Amount: float64(ent.Contracts) * pointValueUSD, Log: true,
+				})
+			}
+			if out == nil && b.Time.Equal(ss.close) {
+				out = ss.finish(b, b.Close, "session_close")
+			}
+			if out != nil {
+				st.pendingExit = out.ExitReason
+			}
+		} else if b.Time.After(ss.close) {
+			// 若数据没有 17:00 根，实时流只有收到后续事件才知道。
+			if t := ss.finish(st.lastSession, st.lastSession.Close, "session_close"); t != nil {
+				st.pendingExit = t.ExitReason
+			}
+		}
+		if active && st.pendingExit != "" && s.GetOrderNum(0) > 0 && len(s.Entrys) == 0 {
+			_ = s.CloseOrders(&strat.ExitReq{Tag: st.pendingExit, EnterTag: "orb", Log: true})
+		}
+	}
+
+	return &strat.TradeStrat{
+		Version: 1, WarmupNum: period, TimeFrames: decisionTF,
+		EachMaxLong: 1, EachMaxShort: 1, HedgeOff: true,
+		OnStartUp: func(s *strat.StratJob) { s.More = &jobState{} },
+		OnDataSubs: func(s *strat.StratJob) []*strat.DataSub {
+			if s.TimeFrame == decisionTF {
+				return nil
+			}
+			return []*strat.DataSub{s.RefKlineSub("", decisionTF, period)}
+		},
+		OnData: strat.RouteData(strat.DataHandlers{
+			Main: handle,
+			Info: func(s *strat.StratJob, d strat.DataEvent) {
+				if d.TimeFrame != decisionTF || s.TimeFrame == decisionTF {
+					return
+				}
+				handle(s, d)
+				if len(s.Entrys) != 0 || len(s.Exits) != 0 {
+					_, _, _ = biz.ProcessJobOrders(s)
+				}
+			},
+		}),
+		OnOrderChange: func(s *strat.StratJob, od *ormo.InOutOrder, chg int) {
+			// 如在最后一根才入场，等引擎确认成交再提交平仓，不预先
+			// 取消该笔入场。成交价格和成交时点仍由执行层决定。
+			if chg == strat.OdChgEnterFill && od.EnterTag == "orb" {
+				if tag := s.More.(*jobState).pendingExit; tag != "" {
+					_ = s.CloseOrders(&strat.ExitReq{OrderID: od.ID, Tag: tag, Log: true})
+				}
+			}
+		},
+	}
+}
+
+// 以下是离线研究工作流，不在 OnData 内启动优化，也不将研究窗口
+// 做成交易门控。普通 Banbot backtest 不会自动调用 RunWalkForward。
+
+type StudyOptions struct {
+	NTrials, InSampleMonths, OutOfSampleMonths int
+	StepMonths, EmbargoDays, ATRPeriodBars     int
+}
+
+func (o *StudyOptions) ReadPolicy(pol *config.RunPolicyConfig) {
+	o.NTrials = pol.DefInt("nTrials", 150, core.PNorm(50, 500))
+	o.InSampleMonths = pol.DefInt("inSampleMonths", 12, core.PNorm(6, 24))
+	o.OutOfSampleMonths = pol.DefInt("outOfSampleMonths", 3, core.PNorm(1, 6))
+	o.StepMonths = pol.DefInt("stepMonths", 3, core.PNorm(1, 6))
+	o.EmbargoDays = pol.DefInt("embargoDays", 1, core.PNorm(1, 5))
+	o.ATRPeriodBars = pol.DefInt("atrPeriodBars", 14, core.PNorm(5, 50))
+}
+
+type SearchSpec struct {
+	StopRange, TargetRange, BufferRange [2]float64
+	NTrials                            int
+	Seed                               int64
+}
+
+// SearchRunner 由研究驱动注入。每次调用都应创建一个新的 maximize study，
+// 用 spec.Seed 初始化 TPESampler，按 trial.number 顺序串行调用 objective，
+// 将分数反馈给 sampler。不得把上轮试验传入新一轮。
+type SearchRunner func(spec SearchSpec, objective func(Params) (float64, error)) error
+
+type TrialRecord struct {
+	TrialNumber, NTrades           int
+	Params                         Params
+	SharpeAnnualized, NetPnLUSD    float64
+	DailyReturnsUSD                []float64
+}
+
+type OptimizationResult struct {
+	Trials       []TrialRecord
+	BestTrialIdx int
+}
+
+type WalkForwardCycle struct {
+	CycleNumber                      int
+	ISStart, ISEnd, OOSStart, OOSEnd  time.Time
+	Selected                         Params
+	ISSharpeAnnualized               float64
+	OOSTrades                        []Trade
+	OOSSharpeAnnualized              float64
+	OOSNTrades                       int
+	Optimization                     OptimizationResult
+}
+
+type WalkForwardResult struct {
+	Cycles                      []WalkForwardCycle
+	StitchedOOSTrades           []Trade
+	StitchedOOSDailyReturns     []float64
+	StitchedOOSSharpeAnnualized float64
+}
+
+type studyBar struct {
+	bar Bar
+	atr float64
+}
+
+func replay(days []time.Time, bars map[time.Time][]studyBar, p Params) []Trade {
+	var trades []Trade
+	for _, day := range days {
+		ss := sessionFor(day)
+		var last Bar
+		for _, item := range bars[day] {
+			last = item.bar
+			if _, out := ss.onBar(item.bar, item.atr, p, true); out != nil {
+				trades = append(trades, *out)
+				break
+			}
+		}
+		if out := ss.finish(last, last.Close, "session_close"); out != nil {
+			trades = append(trades, *out)
+		}
+	}
+	return trades
+}
+
+func alignedDaily(trades []Trade, days []time.Time) []float64 {
+	byDate := make(map[time.Time]float64, len(trades))
+	for _, t := range trades {
+		byDate[t.Date] = t.NetPnLUSD // pandas loc 赋值，不是按日求和。
+	}
+	out := make([]float64, len(days))
+	for i, day := range days {
+		out[i] = byDate[day]
+	}
+	return out
+}
+
+func annualizedSharpe(xs []float64, periods int) float64 {
+	if len(xs) < 2 {
+		return 0
+	}
+	mean, m2 := 0.0, 0.0
+	for i, x := range xs {
+		d := x - mean
+		mean += d / float64(i+1)
+		m2 += d * (x - mean)
+	}
+	if m2 <= 0 {
+		return 0
+	}
+	return mean / math.Sqrt(m2/float64(len(xs)-1)) * math.Sqrt(float64(periods))
+}
+
+func addMonths(t time.Time, n int) time.Time {
+	y, m, d := t.Date()
+	month := time.Date(y, m+time.Month(n), 1, 0, 0, 0, 0, t.Location())
+	maxDay := month.AddDate(0, 1, -1).Day()
+	if d > maxDay {
+		d = maxDay
+	}
+	return month.AddDate(0, 0, d-1)
+}
+
+func daysBetween(days []time.Time, lo, hi time.Time) []time.Time {
+	a := sort.Search(len(days), func(i int) bool { return !days[i].Before(lo) })
+	b := sort.Search(len(days), func(i int) bool { return !days[i].Before(hi) })
+	return days[a:b]
+}
+
+// RunWalkForward 接收连续的分钟级行情（与 Banbot 默认对照时传 15m）
+// 和交易日历。allSessionDays 是日期标签，按其年/月/日读取，不做 UTC 到纽约的
+// 瞬时时间转换；bars.Time 是实际时间戳，两者都要求严格递增。
+// periodsPerYear=0 时使用原 StatsConfig 的默认值 252。
+func (o StudyOptions) RunWalkForward(
+	bars []Bar, allSessionDays []time.Time, periodsPerYear int, search SearchRunner,
+) (WalkForwardResult, error) {
+	var res WalkForwardResult
+	if search == nil {
+		return res, fmt.Errorf("walk-forward requires a SearchRunner")
+	}
+	if len(allSessionDays) == 0 || o.NTrials < 1 || o.InSampleMonths < 1 ||
+		o.OutOfSampleMonths < 1 || o.StepMonths < 1 || o.EmbargoDays < 0 || o.ATRPeriodBars < 1 {
+		return res, fmt.Errorf("invalid walk-forward options or empty trading calendar")
+	}
+	if periodsPerYear == 0 {
+		periodsPerYear = 252
+	}
+	if periodsPerYear < 0 {
+		return res, fmt.Errorf("periodsPerYear must be positive")
+	}
+	ny, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		return res, err
+	}
+	days := make([]time.Time, len(allSessionDays))
+	for i, day := range allSessionDays {
+		days[i] = civilDate(day, ny)
+		if i > 0 && !days[i].After(days[i-1]) {
+			return res, fmt.Errorf("trading calendar must be strictly increasing at index %d", i)
+		}
+	}
+
+	cache := make(map[time.Time][]studyBar)
+	var a atrState
+	for i, b := range bars {
+		if i > 0 && !b.Time.After(bars[i-1].Time) {
+			return res, fmt.Errorf("bar timestamps must be strictly increasing at index %d", i)
+		}
+		for _, v := range []float64{b.High, b.Low, b.Close} {
+			if math.IsNaN(v) || math.IsInf(v, 0) {
+				return res, fmt.Errorf("non-finite OHLC at index %d", i)
+			}
+		}
+		b.Time = b.Time.In(ny)
+		lag := a.push(b, o.ATRPeriodBars)
+		day := civilDate(b.Time, ny)
+		ss := sessionFor(day)
+		if ss.contains(b.Time) {
+			cache[day] = append(cache[day], studyBar{bar: b, atr: lag})
+		}
+	}
+
+	spec := SearchSpec{
+		StopRange: [2]float64{0.5, 4}, TargetRange: [2]float64{0.5, 6},
+		BufferRange: [2]float64{0, 1.5}, NTrials: o.NTrials, Seed: 42,
+	}
+	inRange := func(x float64, r [2]float64) bool { return x >= r[0] && x <= r[1] }
+	lastDay := days[len(days)-1]
+	var stitchedDays []time.Time
+
+	for isStart := days[0]; ; isStart = addMonths(isStart, o.StepMonths) {
+		isEnd := addMonths(isStart, o.InSampleMonths)
+		oosStart := isEnd.AddDate(0, 0, o.EmbargoDays)
+		oosEnd := addMonths(oosStart, o.OutOfSampleMonths)
+		if oosEnd.After(lastDay) {
+			break
+		}
+		isDays := daysBetween(days, isStart, isEnd)
+		oosDays := daysBetween(days, oosStart, oosEnd)
+		if len(isDays) < 20 || len(oosDays) < 5 {
+			continue
+		}
+		opt := OptimizationResult{Trials: make([]TrialRecord, 0, o.NTrials), BestTrialIdx: -1}
+		err := search(spec, func(p Params) (float64, error) {
+			i := len(opt.Trials)
+			if i >= spec.NTrials || !inRange(p.StopATR, spec.StopRange) ||
+				!inRange(p.TargetATR, spec.TargetRange) || !inRange(p.BufferATR, spec.BufferRange) {
+				return 0, fmt.Errorf("trial %d: budget exceeded or parameters outside search space", i)
+			}
+			trades := replay(isDays, cache, p)
+			daily := alignedDaily(trades, isDays)
+			score := annualizedSharpe(daily, periodsPerYear)
+			total := 0.0
+			for _, t := range trades {
+				total += t.NetPnLUSD
+			}
+			opt.Trials = append(opt.Trials, TrialRecord{
+				TrialNumber: i, Params: p, SharpeAnnualized: score, NTrades: len(trades),
+				NetPnLUSD: total, DailyReturnsUSD: daily,
+			})
+			if opt.BestTrialIdx < 0 || score > opt.Trials[opt.BestTrialIdx].SharpeAnnualized {
+				opt.BestTrialIdx = i
+			}
+			return score, nil
+		})
+		if err != nil {
+			return res, fmt.Errorf("cycle %d search: %w", len(res.Cycles), err)
+		}
+		if len(opt.Trials) != o.NTrials {
+			return res, fmt.Errorf("cycle %d: expected %d trials, got %d",
+				len(res.Cycles), o.NTrials, len(opt.Trials))
+		}
+
+		best := opt.Trials[opt.BestTrialIdx]
+		trades := replay(oosDays, cache, best.Params)
+		res.Cycles = append(res.Cycles, WalkForwardCycle{
+			CycleNumber: len(res.Cycles), ISStart: isStart, ISEnd: isEnd,
+			OOSStart: oosStart, OOSEnd: oosEnd, Selected: best.Params,
+			ISSharpeAnnualized: best.SharpeAnnualized, OOSTrades: trades,
+			OOSSharpeAnnualized: annualizedSharpe(alignedDaily(trades, oosDays), periodsPerYear),
+			OOSNTrades:          len(trades), Optimization: opt,
+		})
+		res.StitchedOOSTrades = append(res.StitchedOOSTrades, trades...)
+		stitchedDays = append(stitchedDays, oosDays...)
+	}
+	if len(res.Cycles) == 0 {
+		return res, fmt.Errorf("no walk-forward cycles: need %d months IS + %d months OOS with a %d-day embargo and enough trading days",
+			o.InSampleMonths, o.OutOfSampleMonths, o.EmbargoDays)
+	}
+	res.StitchedOOSDailyReturns = alignedDaily(res.StitchedOOSTrades, stitchedDays)
+	res.StitchedOOSSharpeAnnualized = annualizedSharpe(res.StitchedOOSDailyReturns, periodsPerYear)
+	return res, nil
+}

@@ -1,0 +1,255 @@
+package main
+
+import (
+	"log"
+	"math"
+
+	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/strat"
+)
+
+const (
+	// 保留数据源的品种别名；接入层须将其映射到对应的美股 ETF。
+	signalTicker = "SPY/USDT"
+	riskTicker   = "SSO/USDT"
+	safeTicker   = "BIL/USDT"
+	rotationTag  = "etf_rotation"
+)
+
+type AdjustedDailyClose struct {
+	SessionCloseMS int64
+	Close          float64
+}
+
+type RotationSnapshot struct {
+	DecisionMS           int64
+	LatestSessionCloseMS int64
+	NextOpenMS           int64
+
+	AccountEligible      bool
+	HasOpenOrders        bool
+	BuyingPower          float64
+	PortfolioValue       float64
+	RiskPositionQty      float64
+	SafePositionQty      float64
+	RiskRawClose         float64
+	SafeRawClose         float64
+	AdjustedSignalWindow []AdjustedDailyClose
+}
+
+// RotationOPG 只包含一个方向的请求。OpenMS 是美股交易日历给出的有效开盘，
+// 不是下一根 Banbot K 线的开始时间。
+type RotationOPG struct {
+	Account    string
+	Symbol     string
+	DecisionMS int64
+	OpenMS     int64
+	Enter      *strat.EnterReq
+	Exit       *strat.ExitReq
+}
+
+// RotationAdapter 是应用层接线接口，不是 Banbot 内置 API。
+// Banbot 的普通市价请求不能表达 OPG；缺少此适配器时不允许启动策略。
+type RotationAdapter interface {
+	// Snapshot 非阻塞地读取同一决策时点的快照。只有在市场已关闭、处于
+	// 19:00–09:28 ET 提交窗口且数据就绪时才返回 true。batchEndMS 用于关联
+	// 日线批次，不作为实际提交时钟；调度层须在提交窗口内驱动该决策。
+	//
+	// 持仓、购买力、权益和挂单状态均取账户级数据。目标价格取已完成日线的
+	// 未复权收盘价；信号窗口须恰有 window 根按时间正序排列的复权日线，
+	// 复权口径等价于 Adjustment.ALL，回测只使用决策时点已知的公司行动。
+	// NextOpenMS 须来自美股交易日历，涵盖假日、临时休市和夏令时。
+	Snapshot(account, signalSymbol string, batchEndMS int64, window int) (RotationSnapshot, bool)
+
+	// EnqueueOPG 非阻塞入队。执行层须按账户串行，在实际提交前重新检查
+	// 提交窗口及全账户未完成订单（包括其他品种和来源），并以账户和
+	// DecisionMS 做幂等去重。已受理但未终结的 OPG 也计入未完成订单。
+	//
+	// 实盘提交原生 market + tif=opg，不支持则拒绝，不降级为普通市价单。
+	// 回测只在 OpenMS 到达时按该场次未复权开盘价撮合，并将成交同步到
+	// 持仓和钱包；不得用决策 bar 的价格成交或在卖单成交回调中补发买单。
+	EnqueueOPG(req RotationOPG) error
+}
+
+var rotationAdapter RotationAdapter
+
+// ConfigureRotationAdapter 由宿主在启动 Banbot 前调用；运行期间不得更换。
+func ConfigureRotationAdapter(adapter RotationAdapter) {
+	rotationAdapter = adapter
+}
+
+type jobState struct {
+	closedBatchMS  int64
+	lastDecisionMS int64
+}
+
+type rotationJobs struct {
+	risk, safe *strat.StratJob
+	ambiguous  bool
+}
+
+func init() {
+	strat.RegisterStrategy("demo", Demo)
+}
+
+func Demo(pol *config.RunPolicyConfig) *strat.TradeStrat {
+	maWindow := pol.DefInt("maWindow", 200, core.PNorm(50, 400))
+	bufferPct := pol.Def("bufferPct", 0.0175, core.PNorm(0.0, 0.1))
+	cashRebalanceBuffer := pol.Def("cashRebalanceBuffer", 0.005, core.PNorm(0.0, 0.05))
+
+	pol.Require(maWindow > 0, "require maWindow > 0")
+	pol.Require(bufferPct >= 0 && bufferPct < 1, "require 0 <= bufferPct < 1")
+	pol.Require(cashRebalanceBuffer >= 0, "require cashRebalanceBuffer >= 0")
+	adapter := rotationAdapter
+	pol.Require(adapter != nil, "demo requires an equity data and OPG execution adapter")
+
+	return &strat.TradeStrat{
+		WarmupNum:    maWindow + 10,
+		BatchInOut:   true,
+		EachMaxLong:  0,
+		EachMaxShort: 0,
+		OnStartUp: func(s *strat.StratJob) {
+			s.More = &jobState{}
+		},
+		OnData: strat.RouteData(strat.DataHandlers{
+			Main: func(s *strat.StratJob, d strat.DataEvent) {
+				st := s.More.(*jobState)
+				st.closedBatchMS = 0
+				if d.Closed && !d.IsWarmUp && s.TimeFrame == "1d" {
+					st.closedBatchMS = s.Env.TimeStop
+				}
+			},
+		}),
+		OnBatchJobs: func(jobs []*strat.StratJob) {
+			byAccount := make(map[string]rotationJobs)
+			for _, j := range jobs {
+				if j.IsWarmUp || j.TimeFrame != "1d" || j.Symbol == nil {
+					continue
+				}
+				pair := byAccount[j.Account]
+				switch j.Symbol.Symbol {
+				case riskTicker:
+					pair.ambiguous = pair.ambiguous || pair.risk != nil
+					pair.risk = j
+				case safeTicker:
+					pair.ambiguous = pair.ambiguous || pair.safe != nil
+					pair.safe = j
+				default:
+					continue
+				}
+				byAccount[j.Account] = pair
+			}
+
+			for account, pair := range byAccount {
+				if pair.ambiguous || pair.risk == nil || pair.safe == nil {
+					continue
+				}
+				riskState := pair.risk.More.(*jobState)
+				safeState := pair.safe.More.(*jobState)
+				batchMS := riskState.closedBatchMS
+				if batchMS <= 0 || batchMS != safeState.closedBatchMS ||
+					batchMS != pair.risk.Env.TimeStop || batchMS != pair.safe.Env.TimeStop {
+					continue
+				}
+
+				snap, ready := adapter.Snapshot(account, signalTicker, batchMS, maWindow)
+				if !ready || snap.DecisionMS <= riskState.lastDecisionMS ||
+					snap.DecisionMS < snap.LatestSessionCloseMS ||
+					snap.NextOpenMS <= snap.DecisionMS {
+					continue
+				}
+				riskOn, valid := adjustedRegime(snap, maWindow)
+				if !valid {
+					continue
+				}
+				riskState.lastDecisionMS = snap.DecisionMS
+				if !snap.AccountEligible || snap.HasOpenOrders {
+					continue
+				}
+
+				source, target := riskTicker, safeTicker
+				sourceQty, targetQty := snap.RiskPositionQty, snap.SafePositionQty
+				targetClose := snap.SafeRawClose
+				if riskOn {
+					source, target = safeTicker, riskTicker
+					sourceQty, targetQty = snap.SafePositionQty, snap.RiskPositionQty
+					targetClose = snap.RiskRawClose
+				}
+				if !nonnegativeFinite(sourceQty) || !nonnegativeFinite(targetQty) {
+					continue
+				}
+				sourceQty, targetQty = math.Trunc(sourceQty), math.Trunc(targetQty)
+
+				req := RotationOPG{
+					Account:    account,
+					DecisionMS: snap.DecisionMS,
+					OpenMS:     snap.NextOpenMS,
+				}
+				if sourceQty > 0 {
+					// 本次只卖。下一次独立决策重新读取信号、持仓和购买力。
+					req.Symbol = source
+					req.Exit = &strat.ExitReq{
+						Tag:       rotationTag,
+						Dirt:      core.OdDirtLong,
+						OrderType: core.OrderTypeMarket,
+						Amount:    sourceQty,
+					}
+				} else {
+					cash := snap.BuyingPower
+					if !nonnegativeFinite(cash) || !positiveFinite(targetClose) {
+						continue
+					}
+					if targetQty > 0 {
+						if !positiveFinite(snap.PortfolioValue) ||
+							cash < snap.PortfolioValue*(bufferPct+cashRebalanceBuffer) {
+							continue
+						}
+					}
+					shares := math.Floor(cash * (1 - bufferPct) / targetClose)
+					if !positiveFinite(shares) {
+						continue
+					}
+					req.Symbol = target
+					req.Enter = &strat.EnterReq{
+						Tag:       rotationTag,
+						OrderType: core.OrderTypeMarket,
+						Amount:    shares,
+					}
+				}
+
+				if err := adapter.EnqueueOPG(req); err != nil {
+					log.Printf("%s: OPG enqueue failed for %s: %v", rotationTag, req.Symbol, err)
+				}
+			}
+		},
+	}
+}
+
+func adjustedRegime(snap RotationSnapshot, window int) (riskOn, valid bool) {
+	// 窗口长度由 Snapshot 的就绪条件保证。这里直接用交付的复权快照
+	// 计算均线，避免把不同复权基准的日线逐根累积到同一个缓存。
+	var lastMS int64
+	var lastClose, sum float64
+	for _, bar := range snap.AdjustedSignalWindow {
+		if bar.SessionCloseMS <= lastMS || bar.SessionCloseMS > snap.DecisionMS ||
+			!positiveFinite(bar.Close) {
+			return false, false
+		}
+		lastMS, lastClose = bar.SessionCloseMS, bar.Close
+		sum += bar.Close
+	}
+	sma := sum / float64(window)
+	if lastMS != snap.LatestSessionCloseMS || !positiveFinite(sma) {
+		return false, false
+	}
+	return lastClose > sma, true
+}
+
+func positiveFinite(v float64) bool {
+	return v > 0 && !math.IsInf(v, 0)
+}
+
+func nonnegativeFinite(v float64) bool {
+	return v >= 0 && !math.IsInf(v, 0)
+}

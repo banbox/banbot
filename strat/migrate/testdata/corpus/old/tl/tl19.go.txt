@@ -1,0 +1,78 @@
+package main
+
+import (
+	"math"
+
+	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/strat"
+)
+
+func init() {
+	strat.RegisterStrategy("demo", Demo)
+}
+
+// 逐品种状态：对应源码的 IS_SPIKE 和 is_active。
+type soraState struct {
+	isSpike int
+	active  bool
+}
+
+func Demo(pol *config.RunPolicyConfig) *strat.TradeStrat {
+	candleSize := pol.DefInt("candleSize", 30, core.PNorm(10, 100))
+
+	checkCandle := func(s *strat.StratJob, o, c float64) {
+		st := s.More.(*soraState)
+		if math.IsNaN(o) || math.IsNaN(c) || math.IsInf(o, 0) || math.IsInf(c, 0) || o <= 0 {
+			return
+		}
+
+		// MQL 的 int 转换向零截断，阈值为绝对价格差。
+		body := math.Trunc(o - c)
+		bodyAbs := math.Abs(body)
+		thr := float64(candleSize)
+
+		if bodyAbs >= thr {
+			if !st.active && !s.IsWarmUp && len(s.Entrys) == 0 {
+				if body >= thr {
+					if s.GetOrderNum(float64(core.OdDirtShort)) == 0 {
+						s.CloseOrders(&strat.ExitReq{Tag: "rev_to_short", Dirt: core.OdDirtLong})
+						if s.OpenOrder(&strat.EnterReq{Tag: "range_short", Short: true}) == nil {
+							st.active = true
+						}
+					}
+				} else {
+					if s.GetOrderNum(float64(core.OdDirtLong)) == 0 {
+						s.CloseOrders(&strat.ExitReq{Tag: "rev_to_long", Dirt: core.OdDirtShort})
+						if s.OpenOrder(&strat.EnterReq{Tag: "range_long"}) == nil {
+							st.active = true
+						}
+					}
+				}
+			}
+			if st.isSpike == 0 {
+				st.isSpike = 1
+			}
+		}
+
+		if st.isSpike == 1 && bodyAbs < thr {
+			st.isSpike = 0
+		}
+	}
+
+	return &strat.TradeStrat{
+		WarmupNum:    2,
+		EachMaxLong:  1,
+		EachMaxShort: 1,
+		WsSubs:       map[string]string{"kline": ""},
+		OnStartUp: func(s *strat.StratJob) {
+			s.More = &soraState{}
+		},
+		OnData: strat.RouteData(strat.DataHandlers{
+			Main: func(s *strat.StratJob, _ strat.DataEvent) {
+				e := s.Env
+				checkCandle(s, e.Open.Get(0), e.Close.Get(0))
+			},
+		}),
+	}
+}

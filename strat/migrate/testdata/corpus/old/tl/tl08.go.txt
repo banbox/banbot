@@ -1,0 +1,101 @@
+package main
+
+// 规则清单：
+// - input emaFastLen(9)/emaSlowLen(21)/emaTrendLen(34)：EMA 周期超参，pol.DefInt 声明，fast<slow 用 pol.Require 校验 -> 已实现
+// - src = close：EMA 计算源，使用 e.Close -> 已实现
+// - emaFast/emaSlow/emaTrend = ta.ema(src, len)：三条 EMA -> 已实现
+// - isGreenCloud = emaFast >= emaSlow：云层颜色状态（纯绘图），以 EMA 快慢关系记录于订单 Infos，不影响交易 -> 已实现
+// - ema34Color = close >= emaTrend：EMA34 变色（纯绘图）；仅作为信息记录于订单 Infos，不作为过滤条件，保持与源码信号一致 -> 已实现
+// - buySignal = ta.crossover(emaFast, emaSlow)：金叉信号，开多 -> 已实现
+// - sellSignal = ta.crossunder(emaFast, emaSlow)：死叉信号，开空 -> 已实现
+// - showEma34/showCrossSignal/颜色/线宽 等 input：纯显示选项 -> 未实现：绘图相关，无交易含义
+// - plot/fill/plotshape/alertcondition：绘图与告警 -> 未实现：由 buy/sell 信号下单替代
+// - timeframe 超参：由工作流/配置 run_timeframes 决定 -> 未实现：回测配置层统一接管
+// - 反向信号先平掉当前持仓再按新方向开仓 -> 已实现（执行补全）
+// - ATR 止损 stopAtrMult(默认2，超参) -> 已实现（执行补全）
+// - 风险回报比止盈 rrRatio(默认2，超参) -> 已实现（执行补全）
+// - 仓位使用系统默认单笔金额，同品种同向最多一单（EachMaxLong/Short=1） -> 已实现（执行补全）
+
+import (
+	"math"
+
+	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/strat"
+	ta "github.com/banbox/banta"
+)
+
+func init() {
+	strat.RegisterStrategy("demo", Demo)
+}
+
+func Demo(pol *config.RunPolicyConfig) *strat.TradeStrat {
+	emaFastLen := pol.DefInt("emaFastLen", 9, core.PNorm(3, 20))
+	emaSlowLen := pol.DefInt("emaSlowLen", 21, core.PNorm(10, 50))
+	emaTrendLen := pol.DefInt("emaTrendLen", 34, core.PNorm(20, 100))
+	pol.Require(emaFastLen < emaSlowLen, "require emaFastLen < emaSlowLen")
+	atrLen := pol.DefInt("atrLen", 14, core.PNorm(7, 30))
+	stopAtrMult := pol.Def("stopAtrMult", 2, core.PNorm(1, 4))
+	rrRatio := pol.Def("rrRatio", 2, core.PNorm(1, 4))
+
+	maxLen := emaSlowLen
+	if emaTrendLen > maxLen {
+		maxLen = emaTrendLen
+	}
+
+	return &strat.TradeStrat{
+		WarmupNum:    maxLen*3 + atrLen,
+		EachMaxLong:  1,
+		EachMaxShort: 1,
+		OnData: strat.RouteData(strat.DataHandlers{
+			Main: func(s *strat.StratJob, _ strat.DataEvent) {
+				e := s.Env
+				// 指标每根K线无条件计算
+				emaFast := ta.EMA(e.Close, emaFastLen)
+				emaSlow := ta.EMA(e.Close, emaSlowLen)
+				emaTrend := ta.EMA(e.Close, emaTrendLen)
+				cross := emaFast.Cross(emaSlow) // ==1 金叉(crossover)，==-1 死叉(crossunder)
+				atr := ta.ATR(e.High, e.Low, e.Close, atrLen).Get(0)
+
+				trend := emaTrend.Get(0)
+				if math.IsNaN(atr) || math.IsNaN(trend) || atr <= 0 {
+					return
+				}
+				closeP := e.Close.Get(0)
+				cloud := "red"
+				if emaFast.Get(0) >= emaSlow.Get(0) {
+					cloud = "green"
+				}
+				above := "below"
+				if closeP >= trend {
+					above = "above"
+				}
+				infos := map[string]string{"cloud": cloud, "ema34": above}
+
+				slDist := atr * stopAtrMult
+				tpDist := slDist * rrRatio
+
+				if cross == 1 {
+					// 金叉：先平空，再开多
+					s.CloseOrders(&strat.ExitReq{Tag: "sell_reverse", Dirt: core.OdDirtShort})
+					s.OpenOrder(&strat.EnterReq{
+						Tag:           "buy_cross",
+						StopLossVal:   slDist,
+						TakeProfitVal: tpDist,
+						Infos:         infos,
+					})
+				} else if cross == -1 {
+					// 死叉：先平多，再开空
+					s.CloseOrders(&strat.ExitReq{Tag: "buy_reverse", Dirt: core.OdDirtLong})
+					s.OpenOrder(&strat.EnterReq{
+						Tag:           "sell_cross",
+						Short:         true,
+						StopLossVal:   slDist,
+						TakeProfitVal: tpDist,
+						Infos:         infos,
+					})
+				}
+			},
+		}),
+	}
+}

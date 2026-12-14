@@ -1,0 +1,14 @@
+package main
+
+import (
+	"github.com/banbox/banbot/strat"
+	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/config"
+)
+func Demo(pol *config.RunPolicyConfig) *strat.TradeStrat {
+	maFast := pol.DefInt("maFast", 5, core.PNorm(2, 20))
+	maMid := pol.DefInt("maMid", 20, core.PNorm(10, 60))
+	maSlow := pol.DefInt("maSlow", 50, core.PNorm(30, 200))
+	_ = maFast + maMid + maSlow
+	return &strat.TradeStrat{}
+}

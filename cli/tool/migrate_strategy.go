@@ -1,6 +1,7 @@
 package tool
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -24,16 +25,23 @@ func NewMigrateStrategy() *cobra.Command {
 		}
 		rep, err := migrate.MigrateDir(args[0], dryRun)
 		if err != nil {
-			return nil, cmdkit.Fail("migrate_failed", "A source file could not be parsed or rewritten.")
+			return nil, cmdkit.Fail("migrate_failed", "The directory could not be walked.")
+		}
+		if len(rep.Failed) > 0 {
+			return rep, cmdkit.QueryExit{Code: 1}
 		}
 		return rep, nil
 	}
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
 		rep, err := run(args)
-		if err != nil {
+		var partial cmdkit.QueryExit
+		if err != nil && !errors.As(err, &partial) {
 			return err
 		}
 		out := cmd.OutOrStdout()
+		for _, f := range rep.Failed {
+			fmt.Fprintf(cmd.ErrOrStderr(), "%s: not migrated: %s\n", filepath.Join(args[0], f.Path), f.Error)
+		}
 		for _, f := range rep.Files {
 			path := filepath.Join(args[0], f.Path)
 			if f.Changed {
@@ -46,8 +54,8 @@ func NewMigrateStrategy() *cobra.Command {
 				fmt.Fprintf(out, "%s:%d: manual %s: %s\n", path, item.Line, item.Rule, item.Reason)
 			}
 		}
-		fmt.Fprintf(out, "%d file(s) changed, %d rewrite(s), %d site(s) need a human\n", rep.Changed, rep.Applied, rep.Skipped)
-		return nil
+		fmt.Fprintf(out, "%d file(s) changed, %d rewrite(s), %d site(s) need a human, %d file(s) failed\n", rep.Changed, rep.Applied, rep.Skipped, len(rep.Failed))
+		return err
 	}
 	cmdkit.AddJSONQuery(cmd, func(_ *cobra.Command, args []string) (any, error) { return run(args) })
 	return cmd

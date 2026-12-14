@@ -1,0 +1,183 @@
+package main
+
+import (
+	"math"
+
+	"github.com/banbox/banbot/biz"
+	"github.com/banbox/banbot/btime"
+	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/orm/ormo"
+	"github.com/banbox/banbot/strat"
+	ta "github.com/banbox/banta"
+)
+
+func init() {
+	strat.RegisterStrategy("demo", Demo)
+}
+
+const (
+	// 原策略未提供品种的 _Point 和每手合约数量。
+	// 此处保留原转换代码使用的黄金规格假设；实际交易时须按品种调整。
+	pricePoint      = 0.01
+	unitsPerLot     = 100.0
+	startTradingHour = 10
+	stopTradingHour  = 13
+	expiryTimeFrame  = "1m"
+)
+
+func Demo(pol *config.RunPolicyConfig) *strat.TradeStrat {
+	slPoint := pol.DefInt("slPoint", 340, core.PNorm(100, 600))
+	tpFactor := pol.Def("tpFactor", 0.45, core.PNorm(0.1, 1.0))
+	baselinePeriod := pol.DefInt("baselinePeriod", 100, core.PNorm(20, 200))
+	atrFastPeriod := pol.DefInt("atrFastPeriod", 20, core.PNorm(5, 50))
+	atrSlowPeriod := pol.DefInt("atrSlowPeriod", 100, core.PNorm(50, 200))
+	atrBaselinePeriod := pol.DefInt("atrBaselinePeriod", 35, core.PNorm(10, 60))
+	minimumBars := pol.DefInt("minimumBars", 10, core.PNorm(1, 30))
+	commission := pol.Def("commission", 4.0, core.PNorm(0, 10))
+	tpMode := pol.DefInt("tpMode", 0, core.PNorm(0, 1))
+	expirationHours := pol.DefInt("expirationHours", 2, core.PNorm(1, 8))
+	useTimeFilter := pol.DefInt("useTimeFilter", 1, core.PNorm(0, 1))
+	pol.Require(atrFastPeriod < atrSlowPeriod, "require atrFastPeriod < atrSlowPeriod")
+
+	tpPoint := float64(int(float64(slPoint) * tpFactor))
+	slDistance := float64(slPoint) * pricePoint
+	tpDistance := tpPoint * pricePoint
+	expirationMS := int64(expirationHours) * 3600000
+
+	warmup := max(baselinePeriod, atrSlowPeriod, atrBaselinePeriod, atrFastPeriod) * 3
+
+	cancelExpired := func(s *strat.StratJob, nowMS int64) bool {
+		cancelled := false
+		for _, od := range s.GetOrders(0) {
+			if od.Status != ormo.InOutStatusInit || od.Enter == nil {
+				continue
+			}
+			createdMS := od.Enter.CreateAt
+			if createdMS <= 0 || nowMS < createdMS+expirationMS {
+				continue
+			}
+			if s.CloseOrders(&strat.ExitReq{
+				Tag:        "expiration",
+				OrderID:    od.ID,
+				UnFillOnly: true,
+			}) == nil {
+				cancelled = true
+			}
+		}
+		return cancelled
+	}
+
+	return &strat.TradeStrat{
+		WarmupNum:    warmup,
+		EachMaxLong:  1,
+		EachMaxShort: 1,
+		RefineTF:     expiryTimeFrame,
+		OnDataSubs: func(s *strat.StratJob) []*strat.DataSub {
+			if s.TimeFrame == expiryTimeFrame {
+				return nil
+			}
+			return []*strat.DataSub{s.RefKlineSub("", expiryTimeFrame, 1)}
+		},
+		OnData: strat.RouteData(strat.DataHandlers{
+			Info: func(s *strat.StratJob, d strat.DataEvent) {
+				if !d.Closed || d.IsWarmUp || s.IsWarmUp {
+					return
+				}
+				if cancelExpired(s, d.DoneMS) {
+					_, _, _ = biz.ProcessJobOrders(s)
+				}
+			},
+			Main: func(s *strat.StratJob, _ strat.DataEvent) {
+				e := s.Env
+				baseline := ta.EMA(e.Close, baselinePeriod).Get(0)
+				atrBase := ta.ATR(e.High, e.Low, e.Close, atrBaselinePeriod).Get(0)
+				fastSer := ta.ATR(e.High, e.Low, e.Close, atrFastPeriod)
+				slowSer := ta.ATR(e.High, e.Low, e.Close, atrSlowPeriod)
+				fast0, fast1 := fastSer.Get(0), fastSer.Get(1)
+				slow0, slow1 := slowSer.Get(0), slowSer.Get(1)
+				if s.IsWarmUp {
+					return
+				}
+
+				cancelExpired(s, e.TimeStop)
+
+				if math.IsNaN(baseline) || math.IsNaN(atrBase) || math.IsNaN(fast0) ||
+					math.IsNaN(fast1) || math.IsNaN(slow0) || math.IsNaN(slow1) {
+					return
+				}
+
+				allowed := true
+				if useTimeFilter != 0 {
+					allowed = btime.BarInUTCWindow(e.TimeStop, e.TimeStop+e.TFMSecs,
+						startTradingHour*60, stopTradingHour*60+30)
+				}
+
+				if !allowed {
+					for _, od := range s.GetOrders(0) {
+						if od.Status == ormo.InOutStatusInit {
+							_ = s.CloseOrders(&strat.ExitReq{
+								Tag:        "time_cancel",
+								OrderID:    od.ID,
+								UnFillOnly: true,
+							})
+						}
+					}
+					return
+				}
+
+				open := e.Open.Get(0)
+				high := e.High.Get(0)
+				low := e.Low.Get(0)
+				closeP := e.Close.Get(0)
+
+				upper := baseline + atrBase
+				lower := baseline - atrBase
+				cond3 := fast0 > slow0 && fast1 < slow1
+				if !cond3 {
+					return
+				}
+
+				if closeP > open && closeP > upper && low > lower && s.GetOrderNum(1) == 0 {
+					_ = s.OpenOrder(&strat.EnterReq{
+						Tag:           "atr_explosion_long",
+						Stop:          high,
+						StopLossVal:   slDistance,
+						TakeProfitVal: tpDistance,
+					})
+				}
+				if closeP < open && closeP < lower && high < upper && s.GetOrderNum(-1) == 0 {
+					_ = s.OpenOrder(&strat.EnterReq{
+						Tag:           "atr_explosion_short",
+						Short:         true,
+						Stop:          low,
+						StopLossVal:   slDistance,
+						TakeProfitVal: tpDistance,
+					})
+				}
+			},
+		}),
+		OnCheckExit: func(s *strat.StratJob, od *ormo.InOutOrder) *strat.ExitReq {
+			if tpMode != 0 || od.Enter == nil || od.Enter.Average <= 0 {
+				return nil
+			}
+			if int(s.Env.BarCount(od.EnterAt)) <= minimumBars {
+				return nil
+			}
+
+			amount := od.HoldAmount()
+			if amount <= 0 {
+				return nil
+			}
+			profit := (s.Env.Close.Get(0) - od.Enter.Average) * amount
+			if od.Short {
+				profit = -profit
+			}
+			commissionAmount := amount / unitsPerLot * commission
+			if profit > commissionAmount {
+				return &strat.ExitReq{Tag: "bailout_commission"}
+			}
+			return nil
+		},
+	}
+}

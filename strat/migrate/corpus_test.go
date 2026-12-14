@@ -1,0 +1,215 @@
+package migrate
+
+import (
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+	"testing"
+)
+
+// corpusCompileFloor is the number of corpus files (of corpusSize) that compile after migration. It only goes up:
+// a rule change that loses a compiling file fails the test, a rule that gains one raises this number.
+const (
+	corpusSize = 77
+	// corpusSilentCeiling is the number of non-compiling files for which the migrator reported nothing (no
+	// manual site, no review note). Those are fixture defects (files that never compiled against any SDK) or
+	// missing rules; the number only goes down.
+	corpusSilentCeiling = 16
+	corpusCompileFloor  = 29
+)
+
+type corpusFile struct {
+	Name string // group/file.go
+	Src  []byte
+}
+
+// loadCorpus reads the real-world old-API strategies of testdata/corpus/old, grouped by their source package
+// (ma, grid: banstrats packages; repo, tl: standalone strategy files).
+func loadCorpus(t *testing.T) []corpusFile {
+	t.Helper()
+	paths, _ := filepath.Glob("testdata/corpus/old/*/*.go.txt")
+	sort.Strings(paths)
+	var out []corpusFile
+	for _, p := range paths {
+		src, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rel, _ := filepath.Rel("testdata/corpus/old", p)
+		out = append(out, corpusFile{Name: strings.TrimSuffix(filepath.ToSlash(rel), ".txt"), Src: src})
+	}
+	return out
+}
+
+var (
+	pkgClause = regexp.MustCompile(`(?m)^package\s+\w+`)
+	errLine   = regexp.MustCompile(`^(?:\./)?(\S+?\.go):(\d+):(\d+): (.*)$`)
+)
+
+// compileEach builds every source as its own package (so files do not influence each other) and returns the
+// compiler messages per name; a name without messages compiled.
+func compileEach(t *testing.T, srcs map[string][]byte) map[string][]string {
+	t.Helper()
+	tmp, err := os.MkdirTemp(".", "_corpus_")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(tmp)
+	dirs := map[string]string{} // dir -> name
+	var names []string
+	for n := range srcs {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	for i, n := range names {
+		d := fmt.Sprintf("p%03d", i)
+		if err := os.MkdirAll(filepath.Join(tmp, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		body := pkgClause.ReplaceAll(srcs[n], []byte("package pk"))
+		if err := os.WriteFile(filepath.Join(tmp, d, "x.go"), body, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		dirs[d] = n
+	}
+	res := map[string][]string{}
+	var pkgs []string
+	for d, n := range dirs {
+		// go list reports load errors (unknown import path, syntax errors) per package without stopping.
+		out, _ := exec.Command("go", "list", "-e", "-f", "{{if or .Error .DepsErrors}}{{.Error}}{{range .DepsErrors}} {{.Err}}{{end}}{{end}}", "./"+tmp+"/"+d).CombinedOutput()
+		if msg := strings.TrimSpace(string(out)); msg != "" {
+			res[n] = append(res[n], "load: "+firstLine(msg))
+			continue
+		}
+		pkgs = append(pkgs, "./"+tmp+"/"+d)
+	}
+	sort.Strings(pkgs)
+	args := append([]string{"build", "-gcflags=-e", "-o", os.DevNull}, pkgs...)
+	out, _ := exec.Command("go", args...).CombinedOutput()
+	for _, line := range strings.Split(string(out), "\n") {
+		m := errLine.FindStringSubmatch(strings.TrimSpace(line))
+		if m == nil {
+			continue
+		}
+		parts := strings.Split(filepath.ToSlash(m[1]), "/")
+		if len(parts) < 2 {
+			continue
+		}
+		if n, ok := dirs[parts[len(parts)-2]]; ok {
+			res[n] = append(res[n], fmt.Sprintf("%s: %s", m[2], m[4]))
+		}
+	}
+	return res
+}
+
+func firstLine(s string) string {
+	if i := strings.IndexByte(s, '\n'); i >= 0 {
+		return s[:i]
+	}
+	return s
+}
+
+// errCategory reduces a compiler message to the missing thing, so counts group by symbol.
+var categoryRes = []*regexp.Regexp{
+	regexp.MustCompile(`(?:undefined|unknown field) ?:? ?(\S+)`),
+}
+
+func errCategory(msg string) string {
+	if i := strings.Index(msg, ": "); i >= 0 && strings.Trim(msg[:i], "0123456789") == "" {
+		msg = msg[i+2:]
+	}
+	switch {
+	case strings.HasPrefix(msg, "load: "):
+		return msg
+	case strings.HasPrefix(msg, "undefined: "):
+		return msg
+	case strings.Contains(msg, " undefined (type "):
+		f := strings.Fields(msg)[0]
+		return f + " undefined"
+	case strings.HasPrefix(msg, "unknown field "):
+		return strings.Join(strings.Fields(msg)[:3], " ") + " " + strings.Join(strings.Fields(msg)[len(strings.Fields(msg))-1:], "")
+	}
+	if len(msg) > 90 {
+		msg = msg[:90]
+	}
+	return msg
+}
+
+// TestCorpusCompiles migrates the whole corpus and compiles every file against the current module. The compile
+// count is a floor; the error categories are logged so the next rule to write is visible.
+func TestCorpusCompiles(t *testing.T) {
+	if testing.Short() {
+		t.Skip("compiles against the whole module")
+	}
+	files := loadCorpus(t)
+	if len(files) != corpusSize {
+		t.Fatalf("corpus has %d files, want %d", len(files), corpusSize)
+	}
+	srcs := map[string][]byte{}
+	reported := map[string]bool{}
+	unparsable := map[string]string{}
+	for _, f := range files {
+		out, res, err := MigrateSource(f.Name, f.Src)
+		if err != nil {
+			unparsable[f.Name] = err.Error()
+			out = f.Src
+			reported[f.Name] = true // the parse failure itself is reported (Report.Failed)
+		} else {
+			reported[f.Name] = len(res.Skipped)+len(res.Review) > 0
+		}
+		srcs[f.Name] = out
+	}
+	errs := compileEach(t, srcs)
+	ok := corpusSize - len(errs)
+	cats := map[string]int{}
+	for _, msgs := range errs {
+		for _, m := range msgs {
+			cats[errCategory(m)]++
+		}
+	}
+	type kv struct {
+		K string
+		N int
+	}
+	var list []kv
+	for k, n := range cats {
+		list = append(list, kv{k, n})
+	}
+	sort.Slice(list, func(i, j int) bool { return list[i].N > list[j].N || list[i].N == list[j].N && list[i].K < list[j].K })
+	var rep strings.Builder
+	fmt.Fprintf(&rep, "corpus: %d/%d compile after migration (%d unparsable)\n", ok, corpusSize, len(unparsable))
+	for _, e := range list {
+		fmt.Fprintf(&rep, "  %4d  %s\n", e.N, e.K)
+	}
+	if os.Getenv("CORPUS_FILES") == "1" {
+		var ns []string
+		for n := range errs {
+			ns = append(ns, n)
+		}
+		sort.Strings(ns)
+		for _, n := range ns {
+			fmt.Fprintf(&rep, "FAIL %s: %s\n", n, strings.Join(errs[n][:min(3, len(errs[n]))], " | "))
+		}
+	}
+	silent := 0
+	for n := range errs {
+		if !reported[n] {
+			silent++
+			if os.Getenv("CORPUS_FILES") == "1" {
+				fmt.Fprintf(&rep, "SILENT %s\n", n)
+			}
+		}
+	}
+	fmt.Fprintf(&rep, "%d failing files have no reported site\n", silent)
+	t.Log("\n" + rep.String())
+	if silent > corpusSilentCeiling {
+		t.Errorf("%d failing corpus files have no reported site, the ceiling is %d", silent, corpusSilentCeiling)
+	}
+	if ok < corpusCompileFloor {
+		t.Errorf("only %d of %d corpus files compile after migration, the floor is %d", ok, corpusSize, corpusCompileFloor)
+	}
+}

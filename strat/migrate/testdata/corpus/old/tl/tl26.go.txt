@@ -1,0 +1,302 @@
+// 规则清单：
+// 1. RestrictToHours 交易时段限制（ET 9:30-11:00 入场窗口）-> 已实现：btime.BarInUTCWindow(e.TimeStart,e.TimeStop,btime.NewYorkOpenMinutes, btime.NewYorkOpenMinutes+90)（ET→UTC 用 NY 开盘锚点 13:30 UTC）
+// 2. Opening Range 形成（BuildOpeningRangeFromM1：_orHigh/_orLow 累积、_orFormed）-> 已实现：自管理 orbState，锚点开盘后 openingRangeMinutes 内逐根累积 High/Low
+// 3. 向上突破 ORHigh 做多 -> 已实现
+// 4. 向下突破 ORLow 做空 -> 已实现
+// 5. BreakoutEntryMode.OnTick 逐笔触价入场 -> 已实现：OCO 双向 Stop 突破挂单（价格触及 High/Low 即成交，先触先入）
+// 6. BreakoutEntryMode.OnBarClose 收盘确认入场 -> 已实现：收盘价 c>_orHigh / c<_orLow 判断
+// 7. 止损价 ComputeStopPrice = ORHigh-OR范围*slReturnPct%（多）/ ORLow+OR范围*slReturnPct%（空）-> 已实现：EnterReq.StopLoss 绝对价
+// 8. 止盈 = 止损距离 * TpRR -> 已实现：EnterReq.TakeProfitVal（相对入场距离，RR = tpRr）
+// 9. RiskPercent 按止损距离风险百分比定仓（VolumeForRisk）-> 已实现：EnterReq.RiskRate = riskPercent/100
+// 10. MaxTradesPerDay 每日最大交易次数（_tradesToday）-> 已实现：orbState.tradesToday + OnOrderChange 成交计数
+// 11. AllowMultiplePositions 是否允许多仓（HasOpenPosition）-> 已实现：allowMulti 控制入场前 GetOrderNum(0) 检查
+// 12. CloseAtSessionEnd ET16:00 前 5 分钟平仓（CloseAll）-> 已实现：btime.IsNearSessionEnd(e.TimeStart,e.TimeStop, btime.USCashCloseMinutes-5)
+// 13. RR Steps 阶梯移动止损（ApplyRrSteps：按 R 倍数 trigger 将 SL 移至 entry+Move*risk）-> 已实现：两档 rrStep（数值超参），可扩展；
+//     原 RrStepsStr 字符串改为 rrTrigger1/rrMove1/rrTrigger2/rrMove2；initRisk 记录于入场成交
+// 14. 每日重置（ResetDay：trades/orHigh/orLow/orFormed）-> 已实现：锚点交易日 SessionStartMS 变化时重置
+// 15. StoreRisk/CurrentRR/SlAtRR（风险与 R 倍数计算）-> 已实现：od.Info("risk") 存初始风险，收盘价计算 RR
+// 16. EtStartStr/EtEndStr/CloseAtSessionEnd 时段字符串 -> 未直接实现为超参：映射为固定 NY 开盘窗口与 USCash 收盘（见注释）
+// 17. 参数 timeframe（15m）由回测工作流决定主周期 -> 未实现为超参：由 run 配置/workflow 扫描主周期决定
+package main
+
+import (
+	"math"
+
+	"github.com/banbox/banbot/btime"
+	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/orm/ormo"
+	"github.com/banbox/banbot/strat"
+)
+
+func init() {
+	// 注册名 demo；YAML run_policy[].name 必须为 "demo"
+	strat.RegisterStrategy("demo", Demo)
+}
+
+// orbState 每个 (策略, 周期, 品种) 独立状态，存放于 s.More。
+type orbState struct {
+	inited      bool
+	dayStartMS  int64   // 当前 NY 锚点交易日开始的毫秒
+	orHigh      float64 // 开盘区间最高
+	orLow       float64 // 开盘区间最低
+	orReady     bool    // 区间是否已形成
+	tradesToday int     // 当日已成交入场次数
+	orbPlaced   bool    // OnTick 模式是否已挂出双向突破单
+}
+
+// rrStep 一档 R 倍数阶梯止损：RR 达到 Trigger 时把 SL 移到 entry + Move*risk（多）/ entry - Move*risk（空）。
+type rrStep struct {
+	Trigger float64
+	Move    float64
+}
+
+// Demo 开盘区间突破（ORB）策略：
+// 在 NY 开盘（13:30 UTC）后 openingRangeMinutes 内形成开盘区间；
+// 向上突破 ORHigh 做多、向下跌破 ORLow 做空；
+// 固定止损 = OR 回撤 slReturnPct%；止盈 = 止损距离 * tpRr；
+// 按风险百分比定仓、每日限次、ET 收盘前平仓，并支持 R 倍数阶梯移动止损。
+func Demo(pol *config.RunPolicyConfig) *strat.TradeStrat {
+	riskPercent := pol.Def("riskPercent", 1.0, core.PNorm(0.1, 5.0))
+	tpRr := pol.Def("tpRr", 2.0, core.PNorm(0.5, 10.0))
+	restrictToHours := pol.DefInt("restrictToHours", 1, core.PUniform(0, 1)) // 0/1
+	orMinutes := pol.DefInt("openingRangeMinutes", 15, core.PNorm(5, 60))
+	slReturnPct := pol.Def("slReturnPct", 30.0, core.PNorm(1.0, 100.0))
+	maxTrades := pol.DefInt("maxTradesPerDay", 1, core.PNorm(1, 10))
+	allowMulti := pol.DefInt("allowMultiplePositions", 0, core.PUniform(0, 1)) // 0/1
+	entryMode := pol.DefInt("entryMode", 0, core.PUniform(0, 1))               // 0=OnTick(Stop单) 1=OnBarClose(收盘确认)
+
+	// RR 阶梯止损（两档，0 表示禁用；对应原 RrStepsStr 的 (trigger,to) 配对）
+	rrTrig1 := pol.Def("rrTrigger1", 0.0, core.PNorm(0, 10))
+	rrMove1 := pol.Def("rrMove1", 0.0, core.PNorm(0, 5))
+	rrTrig2 := pol.Def("rrTrigger2", 0.0, core.PNorm(0, 10))
+	rrMove2 := pol.Def("rrMove2", 0.0, core.PNorm(0, 5))
+
+	// 阶梯顺序约束：第一档触发阈值不得晚于第二档
+	pol.Require(rrTrig2 <= 0 || rrTrig1 <= rrTrig2, "require rrTrigger1 <= rrTrigger2")
+
+	// 收集启用的阶梯
+	var steps []rrStep
+	if rrTrig1 > 0 {
+		steps = append(steps, rrStep{Trigger: rrTrig1, Move: rrMove1})
+	}
+	if rrTrig2 > 0 {
+		steps = append(steps, rrStep{Trigger: rrTrig2, Move: rrMove2})
+	}
+
+	// 入场窗口结束（ET 11:00 = 开盘后 90 分钟）的 UTC 分钟
+	inEndMin := btime.NewYorkOpenMinutes + 90
+
+	return &strat.TradeStrat{
+		// 无 ta 指标缓存依赖，但需覆盖开盘区间形成
+		WarmupNum: orMinutes + 5,
+		// 日内突破撮合精度：用 1m 子 K 线推进 Stop 触发与 OCO 互斥
+		RefineTF: "1m",
+		More:     nil,
+
+		OnStartUp: func(s *strat.StratJob) {
+			s.More = &orbState{orHigh: math.Inf(-1), orLow: math.Inf(1)}
+		},
+
+		OnData: strat.RouteData(strat.DataHandlers{
+			Main: func(s *strat.StratJob, _ strat.DataEvent) {
+				if s.IsWarmUp {
+					return
+				}
+				e := s.Env
+				st := s.More.(*orbState)
+
+				// 锚点交易日（以 NY 开盘 13:30 UTC 为日界）
+				dayStart := btime.SessionStartMS(e.TimeStart, btime.NewYorkOpenMinutes)
+				if !st.inited || dayStart != st.dayStartMS {
+					// ResetDay：新交易日重置状态
+					st.inited = true
+					st.dayStartMS = dayStart
+					st.orHigh = math.Inf(-1)
+					st.orLow = math.Inf(1)
+					st.orReady = false
+					st.tradesToday = 0
+					st.orbPlaced = false
+				}
+
+				orEndMS := dayStart + int64(orMinutes)*60000
+
+				// ET 16:00 前 5 分钟全平（CloseAtSessionEnd）
+				if btime.IsNearSessionEnd(e.TimeStart, e.TimeStop, btime.USCashCloseMinutes-5) {
+					s.CloseOrders(&strat.ExitReq{Tag: "eod_close"})
+					return
+				}
+
+				// 形成开盘区间（BuildOpeningRangeFromM1）
+				if !st.orReady {
+					if e.TimeStart < orEndMS {
+						st.orHigh = math.Max(st.orHigh, e.High.Get(0))
+						st.orLow = math.Min(st.orLow, e.Low.Get(0))
+					}
+					if e.TimeStop >= orEndMS {
+						// 粗于 OR 时长的主周期无有效区间数据时用当前 bar 兜底，避免 NaN
+						if math.IsInf(st.orHigh, -1) || st.orHigh <= st.orLow {
+							st.orHigh = e.High.Get(0)
+							st.orLow = e.Low.Get(0)
+						}
+						st.orReady = true
+					}
+				}
+
+				// 入场时段过滤（RestrictToHours：ET 9:30-11:00）
+				inWindow := restrictToHours == 0 ||
+					btime.BarInUTCWindow(e.TimeStart, e.TimeStop, btime.NewYorkOpenMinutes, inEndMin)
+
+				orRange := st.orHigh - st.orLow
+				retrace := orRange * slReturnPct / 100.0 // 止损回撤 = OR 范围 * slReturnPct%
+
+				if st.orReady && inWindow && st.tradesToday < maxTrades {
+					canOpen := allowMulti != 0 || s.GetOrderNum(0) == 0
+
+					if entryMode == 0 {
+						// OnTick 语义：OCO 双向 Stop 突破挂单，先触先入、互斥取消
+						if canOpen && !st.orbPlaced {
+							if retrace > 0 {
+								s.OpenOrder(&strat.EnterReq{
+									Tag:           "orb_long",
+									Stop:          st.orHigh,
+									StopLoss:      st.orHigh - retrace,
+									TakeProfitVal: retrace * tpRr,
+									OCOGroup:      "orb",
+									RiskRate:      riskPercent / 100.0,
+								})
+								s.OpenOrder(&strat.EnterReq{
+									Tag:           "orb_short",
+									Short:         true,
+									Stop:          st.orLow,
+									StopLoss:      st.orLow + retrace,
+									TakeProfitVal: retrace * tpRr,
+									OCOGroup:      "orb",
+									RiskRate:      riskPercent / 100.0,
+								})
+								st.orbPlaced = true
+							}
+						}
+					} else {
+						// OnBarClose：收盘价确认突破
+						c := e.Close.Get(0)
+						if canOpen && !math.IsNaN(c) && retrace > 0 {
+							if c > st.orHigh {
+								s.OpenOrder(&strat.EnterReq{
+									Tag:           "orb_long",
+									StopLoss:      st.orHigh - retrace,
+									TakeProfitVal: (c - (st.orHigh - retrace)) * tpRr,
+									RiskRate:      riskPercent / 100.0,
+								})
+							} else if c < st.orLow {
+								s.OpenOrder(&strat.EnterReq{
+									Tag:           "orb_short",
+									Short:         true,
+									StopLoss:      st.orLow + retrace,
+									TakeProfitVal: ((st.orLow + retrace) - c) * tpRr,
+									RiskRate:      riskPercent / 100.0,
+								})
+							}
+						}
+					}
+				}
+
+				// 入场窗口结束后撤销未成交的突破挂单
+				if entryMode == 0 && !inWindow && st.orbPlaced {
+					s.CloseOrders(&strat.ExitReq{Tag: "cancel_orb", UnFillOnly: true})
+					st.orbPlaced = false
+				}
+
+				// RR 阶梯移动止损（ApplyRrSteps）
+				applyRrSteps(s, steps)
+			},
+		}),
+
+		OnOrderChange: func(s *strat.StratJob, od *ormo.InOutOrder, chgType int) {
+			if chgType != strat.OdChgEnterFill {
+				return
+			}
+			if od.EnterTag != "orb_long" && od.EnterTag != "orb_short" {
+				return
+			}
+			st := s.More.(*orbState)
+			st.tradesToday++ // MaxTradesPerDay 计数
+
+			// StoreRisk：记录初始风险（止损距离），供 RR 计算
+			var r float64
+			if od.Short {
+				r = od.Stop - od.Enter.Average
+			} else {
+				r = od.Enter.Average - od.Stop
+			}
+			if r > 0 {
+				od.SetInfo("risk", r)
+			}
+		},
+	}
+}
+
+// applyRrSteps 对已入场订单按 R 倍数阶梯上移止损：
+// 当 RR 达到 Trigger 时，将止损移动到 entry ± Move*risk（只向有利方向移动）。
+func applyRrSteps(s *strat.StratJob, steps []rrStep) {
+	if len(steps) == 0 {
+		return
+	}
+	c := s.Env.Close.Get(0)
+	if math.IsNaN(c) {
+		return
+	}
+	for _, od := range s.GetOrders(0) {
+		if od.EnterTag != "orb_long" && od.EnterTag != "orb_short" {
+			continue
+		}
+		entry := od.Enter.Average
+		risk := od.GetInfoFloat64("risk")
+		if risk <= 0 {
+			// 兜底：用当前止损估算初始风险
+			if od.Short {
+				risk = od.Stop - entry
+			} else {
+				risk = entry - od.Stop
+			}
+			if risk <= 0 {
+				continue
+			}
+			od.SetInfo("risk", risk)
+		}
+
+		// 当前 RR
+		var rr float64
+		if od.Short {
+			rr = (entry - c) / risk
+		} else {
+			rr = (c - entry) / risk
+		}
+
+		bestSL := od.Stop
+		for _, step := range steps {
+			if rr < step.Trigger {
+				continue
+			}
+			if od.Short {
+				nsl := entry - step.Move*risk
+				if nsl < bestSL {
+					bestSL = nsl
+				}
+			} else {
+				nsl := entry + step.Move*risk
+				if nsl > bestSL {
+					bestSL = nsl
+				}
+			}
+		}
+
+		improved := bestSL > od.Stop
+		if od.Short {
+			improved = bestSL < od.Stop
+		}
+		if improved {
+			od.SetStopLoss(&ormo.ExitTrigger{Price: bestSL})
+		}
+	}
+}

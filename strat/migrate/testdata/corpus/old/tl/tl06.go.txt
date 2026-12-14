@@ -1,0 +1,51 @@
+package main
+
+import (
+	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/strat"
+)
+
+func init() {
+	// 使用 demo 作为此策略名称
+	strat.RegisterStrategy("demo", Demo)
+}
+
+// Demo 合并后的策略。
+// 原始文件是 stride.backtest.run 的测试：包含数据准备、ETF 检查、结果落库、CLI 参数等，
+// 不含任何入场/出场/加减仓/风控判定逻辑（run_backtest 的实现未给出），
+// 因此合并后的策略只声明超参数，OnData 为空实现，不产生任何订单。
+//
+// 以下内容不属于策略逻辑，由 yaml 配置或 Banbot 命令自带，此处不处理：
+//   - initialCash(1e4)、backtestStart/backtestEnd、timeframe(1d)：回测配置
+//   - 数据库路径、报告输出、CLI 参数：backtest 命令自带
+func Demo(pol *config.RunPolicyConfig) *strat.TradeStrat {
+	// SSO 30 日中位价差：原代码为 None 时 ETF 检查不通过，不构建杠杆历史
+	medianSpread30d := pol.Def("medianSpread30d", 0.001, core.PNorm(0, 0.01))
+	// SSO 对标的 SPY 的杠杆倍数
+	leverageMultiple := pol.DefInt("leverageMultiple", 2, core.PNorm(1, 3))
+	// SSO 费率，用于构建杠杆历史
+	expenseRatio := pol.Def("expenseRatio", 0.009, core.PNorm(0, 0.02))
+	// SSO 资产规模，参与 ETF 检查
+	aumUsd := pol.Def("aumUsd", 1e9, core.PNorm(1e7, 1e11))
+	// 常数利率序列（RATE），供回测与汇总使用
+	riskFreeRate := pol.Def("riskFreeRate", 0.02, core.PNorm(0, 0.05))
+	// SSO 保留 iloc[300:]，此前使用合成历史
+	ssoLaunchRow := pol.DefInt("ssoLaunchRow", 300, core.PNorm(0, 630))
+	// 合成 close 日收益均值（仅测试数据）
+	syntheticDrift := pol.Def("syntheticDrift", 0.0008, core.PNorm(-0.001, 0.002))
+	// 合成 close 日收益标准差（仅测试数据）
+	syntheticVol := pol.Def("syntheticVol", 0.015, core.PNorm(0.005, 0.03))
+
+	// 这些参数仅用于数据准备与 ETF 检查，策略层面无对应逻辑，仅占位避免未使用变量
+	_, _, _, _, _, _, _, _ = medianSpread30d, leverageMultiple, expenseRatio, aumUsd,
+		riskFreeRate, ssoLaunchRow, syntheticDrift, syntheticVol
+
+	return &strat.TradeStrat{
+		OnData: strat.RouteData(strat.DataHandlers{
+			Main: func(s *strat.StratJob, _ strat.DataEvent) {
+				// 原文件没有信号计算、入场、出场、仓位或风控判定逻辑，此处不产生任何订单
+			},
+		}),
+	}
+}

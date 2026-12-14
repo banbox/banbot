@@ -46,6 +46,12 @@ type FileResult struct {
 	Review  []Item `json:"review"`
 }
 
+// Failure is one file that could not be parsed, rewritten or written; the run goes on without it.
+type Failure struct {
+	Path  string `json:"path"`
+	Error string `json:"error"`
+}
+
 // Report is the stable JSON contract of `tool migrate-strategy --json`. It lists paths, rule ids, lines and
 // fixed reasons only, never source text.
 type Report struct {
@@ -55,6 +61,7 @@ type Report struct {
 	Changed       int           `json:"changed_files"`
 	Applied       int           `json:"applied"`
 	Skipped       int           `json:"skipped"`
+	Failed        []Failure     `json:"failed"`
 }
 
 type edit struct {
@@ -70,6 +77,14 @@ type pass struct {
 	jobs  map[string]bool // identifiers known to hold a *strat.StratJob
 	// selector names (struct fields, `x.job`) known to hold a *strat.StratJob
 	jobFields map[string]bool
+
+	imps  map[string]string // local package name -> import path
+	drops map[string]bool   // import paths to remove when the rewrites left them unused
+	stack []ast.Node        // ancestors of the node being visited
+	// idents are all identifiers of the file (for fresh names); hoist is the declaration the call being
+	// rewritten needs before its statement
+	idents map[string]bool
+	hoist  *hoist
 
 	edits   []edit
 	applied []Item
@@ -128,8 +143,12 @@ func importName(spec *ast.ImportSpec, def string) string {
 }
 
 func (p *pass) scan() bool {
+	p.imps = map[string]string{}
 	for _, spec := range p.file.Imports {
 		path := strings.Trim(spec.Path.Value, `"`)
+		if spec.Name == nil || (spec.Name.Name != "_" && spec.Name.Name != ".") {
+			p.imps[importBase(spec)] = path
+		}
 		switch path {
 		case stratPath:
 			p.names.strat = importName(spec, "strat")
@@ -244,9 +263,16 @@ func (p *pass) run() {
 			parent = stack[len(stack)-1]
 		}
 		stack = append(stack, n)
+		p.stack = stack
 		switch x := n.(type) {
 		case *ast.CompositeLit:
 			p.compositeLit(x)
+		case *ast.MapType:
+			p.jobEnvMap(x)
+		case *ast.FuncDecl:
+			p.eventParam(x.Type)
+		case *ast.FuncLit:
+			p.eventParam(x.Type)
 		case *ast.CallExpr:
 			p.callExpr(x)
 		case *ast.SelectorExpr:
@@ -267,7 +293,7 @@ func migratePass(name string, src []byte) (out []byte, p *pass, err error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	p = &pass{fset: fset, src: src, file: file, imports: map[string]bool{}}
+	p = &pass{fset: fset, src: src, file: file, imports: map[string]bool{}, drops: map[string]bool{}}
 	if !p.scan() {
 		return src, p, nil
 	}
@@ -275,7 +301,12 @@ func migratePass(name string, src []byte) (out []byte, p *pass, err error) {
 	if len(p.edits) == 0 {
 		return src, p, nil
 	}
-	sort.Slice(p.edits, func(i, j int) bool { return p.edits[i].start > p.edits[j].start })
+	sort.Slice(p.edits, func(i, j int) bool {
+		if p.edits[i].start != p.edits[j].start {
+			return p.edits[i].start > p.edits[j].start
+		}
+		return p.edits[i].end > p.edits[j].end // an insertion at the start of a replaced range goes in last
+	})
 	out = append([]byte(nil), src...)
 	for _, e := range p.edits {
 		out = append(out[:e.start], append([]byte(e.text), out[e.end:]...)...)
@@ -288,7 +319,7 @@ func migratePass(name string, src []byte) (out []byte, p *pass, err error) {
 func MigrateSource(name string, src []byte) ([]byte, *FileResult, error) {
 	res := &FileResult{Path: name, Applied: []Item{}, Skipped: []Item{}, Review: []Item{}}
 	cur := src
-	needs := map[string]bool{}
+	needs, drops := map[string]bool{}, map[string]bool{}
 	for range maxPasses {
 		next, p, err := migratePass(name, cur)
 		if err != nil {
@@ -296,6 +327,9 @@ func MigrateSource(name string, src []byte) ([]byte, *FileResult, error) {
 		}
 		for path := range p.imports {
 			needs[path] = true
+		}
+		for path := range p.drops {
+			drops[path] = true
 		}
 		if len(p.edits) == 0 {
 			res.Skipped = append(res.Skipped, p.skipped...)
@@ -313,7 +347,7 @@ func MigrateSource(name string, src []byte) ([]byte, *FileResult, error) {
 	if len(res.Applied) == 0 {
 		return src, res, nil
 	}
-	out, err := fixImports(name, cur, needs)
+	out, err := fixImports(name, cur, needs, drops)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -328,9 +362,17 @@ func MigrateSource(name string, src []byte) ([]byte, *FileResult, error) {
 }
 
 // MigrateDir migrates every .go file under dir (testdata and hidden directories excluded unless dir itself is one).
-// Nothing is written when dryRun is set.
+// Nothing is written when dryRun is set. A file that cannot be read, parsed or written is listed in
+// Report.Failed and skipped; the other files are still migrated.
 func MigrateDir(dir string, dryRun bool) (*Report, error) {
-	rep := &Report{SchemaVersion: SchemaVersion, DryRun: dryRun, Files: []*FileResult{}}
+	rep := &Report{SchemaVersion: SchemaVersion, DryRun: dryRun, Files: []*FileResult{}, Failed: []Failure{}}
+	fail := func(path string, err error) {
+		rel := path
+		if r, rerr := filepath.Rel(dir, path); rerr == nil {
+			rel = filepath.ToSlash(r)
+		}
+		rep.Failed = append(rep.Failed, Failure{Path: rel, Error: strings.TrimPrefix(err.Error(), path+":")})
+	}
 	err := filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -346,18 +388,21 @@ func MigrateDir(dir string, dryRun bool) (*Report, error) {
 		}
 		src, err := os.ReadFile(path)
 		if err != nil {
-			return err
+			fail(path, err)
+			return nil
 		}
 		out, res, err := MigrateSource(path, src)
 		if err != nil {
-			return err
+			fail(path, err)
+			return nil
 		}
 		if rel, rerr := filepath.Rel(dir, path); rerr == nil {
 			res.Path = filepath.ToSlash(rel)
 		}
 		if res.Changed && !dryRun {
 			if err := os.WriteFile(path, out, 0o644); err != nil {
-				return err
+				fail(path, err)
+				return nil
 			}
 		}
 		if res.Changed || len(res.Skipped) > 0 || len(res.Review) > 0 {
