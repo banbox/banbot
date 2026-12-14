@@ -7,7 +7,7 @@ Machine-readable CLI output is a versioned contract: every document carries a `s
 | [Query envelope](#query-envelope) | `--json` | stdout | envelope `version` 1 |
 | [`validate`, `explain`](#bot-validate-explain-json) | `--json` | stdout (`data`) | 1 |
 | [`tool validate-config`](#bot-tool-validate-config-json) | `--json` | stdout (`data`) | 1 |
-| [`tool check-account`](#bot-tool-check-account-json) | `--json` | stdout (`data`) | 1 |
+| [`tool check-account`](#bot-tool-check-account-json) | `--json` | stdout (`data`) | 2 |
 | [`tool config-upgrade`](#bot-tool-config-upgrade-json) | `--json` | stdout (`data`) | 1 |
 | [`tool migrate-strategy`](#bot-tool-migrate-strategy-json) | `--json` | stdout (`data`) | 1 |
 | [`tool sdk-imports`](#bot-tool-sdk-imports-json) | `--json` | stdout (`data`) | 1 |
@@ -84,26 +84,45 @@ Codes (the list grows; unknown codes must be treated as an opaque `error`):
 
 Runs the account check of a `trade` start (credentials, trade permission, position and margin mode, balances; `preflight.CheckAccount` itself) read-only for the tradable accounts of a configuration, **with the credentials of the configuration `env`** (`env: test` uses the `test` credentials against the testnet, `env: prod` the `prod` ones; `--env prod|test` overrides it). A `dry_run` environment holds no credentials, so every account is skipped with `dry_run_env` (add `--env prod|test` to check). It places and cancels nothing, opens no database and takes no account lease, so it can run beside the live bot of the same account (it only creates the venue sessions and reads the market table, balances and account permissions). `--account NAME` checks one account (`invalid_arguments` when it is not a tradable account). No time range is needed; the configuration sources are those of `validate-config` (`--config`, `--config-data`, `--no-default`, `--datadir`, `--no-env-expand`).
 
-Exit status as `validate-config`: `0` all passed (skipped accounts do not count as failed), `2` an account failed (the result is still printed in `data`) or an argument/configuration error (an `error` envelope then).
+Every account is checked and reported per market type of its venue, each on a venue session of that type (the session a `trade` start opens). `--type` selects the market types, with the values of the configuration key `markets.<label>.type`:
+
+| `--type` | Market types checked |
+| --- | --- |
+| omitted | The types declared by the markets the configuration binds to the account (not the default type of the venue adapter); a market without `type` is checked on, and reported as, the venue default |
+| `spot`, `margin`, `linear`, `inverse`, `option` (repeatable or comma separated) | The named types, declared by the configuration or not |
+| `all` | Every market type whose account state the venue adapter reads separately (banexg `Describe(venue).AccountMarkets`, e.g. `spot`, `margin`, `linear`, `inverse` for binance) |
+
+A named type that the configuration does not declare and whose account the venue adapter does not read separately is skipped with `market_type_not_offered`; it is never answered by the account of another type. The balance floor of `wallet_amounts` is checked only when the configuration trades the account on exactly one market type, and on that type; with several declared types the amount cannot be attributed to one wallet, so it is not checked and each type carries a warning that says so. An invalid value (or `all` together with other values) is `invalid_arguments`.
+
+Exit status as `validate-config`: `0` all passed (skipped accounts or types do not count as failed), `2` any market type of any account failed (the result is still printed in `data`) or an argument/configuration error (an `error` envelope then).
 
 ```json
 {"version":1,"data":{
-  "schema_version":1, "env":"prod", "ok":false, "checked":2, "failed":1, "skipped":1,
+  "schema_version":2, "env":"prod", "selection":"all", "ok":false, "checked":1, "failed":1, "skipped":1,
   "accounts":[
-    {"account":"bad","venue":"binance","status":"failed","position_mode":"oneway","margin_mode":"cross","trade_allowed":true,
-     "summary":"bad Trade:Yes …","errors":["Balance fetch failed: [Unauthorized] invalid key ***"],"warnings":[]},
-    {"account":"paper","venue":"binance","status":"skipped","reason":"no_credentials","errors":[],"warnings":[]}
+    {"account":"main","venue":"binance","status":"failed","market_types":[
+      {"market_type":"spot","markets":[],"status":"passed","trade_allowed":true,
+       "summary":"main Trade:Yes …","errors":[],"warnings":[]},
+      {"market_type":"linear","markets":["crypto"],"status":"failed","position_mode":"oneway","margin_mode":"cross","trade_allowed":true,
+       "summary":"main Trade:Yes …","errors":["Balance fetch failed: [Unauthorized] invalid key ***"],"warnings":[]}
+    ]},
+    {"account":"paper","venue":"binance","status":"skipped","reason":"no_credentials","market_types":[]}
   ]}}
 ```
 
 | Field | Meaning |
 | --- | --- |
 | `env` | The environment that was checked: `prod`, `test` or `dry_run` (nothing to check) |
-| `ok` | `true` when no account failed |
+| `selection` | How the market types were selected: `declared` (`--type` omitted), `all` or `explicit` (types were named) |
+| `ok` | `true` when no market type of any account failed |
 | `checked`, `failed`, `skipped` | Accounts checked, failed and skipped (`checked` excludes skipped ones) |
-| `accounts[].status` | `passed`, `failed` or `skipped` |
-| `accounts[].reason` | Why an account was skipped: `no_credentials` (no credentials in that environment, e.g. a paper account), `dry_run_env` (the environment is `dry_run`) or `no_trading_venue` (no market with a broker is bound to the account) |
+| `accounts[].status` | The account as a whole: `failed` when a market type failed, else `passed` when one passed, else `skipped` |
+| `accounts[].reason` | Why the whole account was skipped: `no_credentials` (no credentials in that environment, e.g. a paper account), `dry_run_env` (the environment is `dry_run`) or `no_trading_venue` (no market with a broker is bound to the account); `market_types` is `[]` then |
 | `accounts[].venue` | The trading venue of the account |
+| `accounts[].market_types[]` | One entry per checked market type (always present); the fields below are inside it |
+| `market_type` | The market type of the venue session (`spot`/`margin`/`linear`/`inverse`/`option`) |
+| `markets[]` | Labels of the configured markets that declare the type; `[]` for a type selected by `--type` only |
+| `status`, `reason` | `passed`, `failed` or `skipped` for the type; the skip reason is `market_type_not_offered` |
 | `position_mode`, `account_mode`, `margin_mode` | Modes the venue reports (`oneway`/`hedge`; `margin_mode` is `cross`/`isolated`/`mixed`); omitted when the venue does not report them |
 | `trade_allowed`, `withdraw_allowed`, `ip_any` | Permissions the venue reports; omitted when not reported (unknown is not false) |
 | `summary` | The one-line summary of the start-up log |
@@ -148,7 +167,7 @@ Rewrites the strategy Go sources under a directory from the v0.9.6 strategy API 
     "review":[{"rule":"on-strat-exit","line":12,"reason":"OnShutDown runs once per job instead of once per strategy: check the body is idempotent"}]}]}}
 ```
 
-`files` lists only files that changed or have `skipped`/`review` entries; `path` is relative to the directory. A file that cannot be parsed or written is listed in `failed[]` (`path`, `error`) and skipped; the exit status is then `1` and the result is still in `data`. `failed` is an empty array when nothing failed. `skipped[]` are the sites the tool could not rewrite (the `manual:` rows of the tables and non-literal shapes), `line` refers to the migrated file. The output carries paths, rule ids, lines and fixed reasons, never source text.
+`files` lists only files that changed or have `skipped`/`review` entries; `path` is relative to the directory. A file that cannot be parsed or written is listed in `failed[]` (`path`, `error`) and skipped; the exit status is then `1` and the result is still in `data`. `failed` is an empty array when nothing failed. `skipped[]` are the sites the tool could not rewrite (the `manual:` rows of the tables and non-literal shapes) and, with rule `outside-stable-set`, every `pkg.Name` of the migrated file that is outside the stable import set (the reason names the qualified name and its import path, with the replacement for the common ones; reported on every run, also for a file that needs no rewrite); `line` refers to the migrated file. The output carries paths, rule ids, lines and fixed reasons, never source text.
 
 ## `bot tool sdk-imports --json`
 
@@ -161,7 +180,7 @@ The stable import set of strategy projects ([Stable import set](./strat_custom.m
   {"import_path":"github.com/banbox/banta","mode":"module"}]}}
 ```
 
-`mode` is `package` (whole exported surface, listed in `symbols`), `symbols` (only `names` and the methods of listed types; the data-model packages `orm`, `orm/ormo`, `orm/fin`, `orm/catalog`, and the symbol-limited `strat` (the whole package minus its engine-side exports), `banexg`, `banexg/errs`, `banexg/log` and `go.uber.org/zap` are of this kind too; packages of other modules carry their full `import_path`) or `module` (another module pinned by `go.mod`). `kind` is `func`, `type`, `const`, `var` or `method` (`Type.Method`). Packages are sorted by `import_path`, symbols by kind and name. Without `--json` the command prints one line per package.
+`mode` is `package` (whole exported surface, listed in `symbols`), `symbols` (only `names` and the methods of listed types; the data-model packages `orm`, `orm/ormo`, `orm/fin`, `orm/catalog`, and the symbol-limited `strat` (the whole package minus its engine-side exports), `banexg`, `banexg/errs`, `banexg/log`, `go.uber.org/zap` and `gonum.org/v1/gonum/optimize` (without `Printer`/`NewPrinter`, which hold a write handle to the standard output) are of this kind too; packages of other modules carry their full `import_path`) or `module` (another module pinned by `go.mod`). `kind` is `func`, `type`, `const`, `var` or `method` (`Type.Method`). Packages are sorted by `import_path`, symbols by kind and name. Without `--json` the command prints one line per package.
 
 ## `bot tool db-migrate --json`
 
@@ -325,12 +344,27 @@ With `--error-format json` (a persistent root flag that may precede or follow th
 | 0 | Success | |
 | 1 | Internal or unclassified failure | `internal_error`, `command_failed`, `out_of_resource`, `cache_error`, `codec_error` |
 | 2 | Invalid command line, or a failed `--json` query | `invalid_arguments`, `query_failed` and the query codes of the command |
-| 3 | Invalid configuration or input value | `bad_config`, `invalid_path`, `invalid_timeframe`, `invalid_symbol`, `invalid_bars`, `invalid_addr`, `invalid_cost` |
-| 4 | Database failure | `db_backend`, `db_not_found`, `db_conflict`, `db_not_visible`, `db_schema`, `db_read_only`, `db_migration_required`, `db_conn_failed`, `db_read_failed`, `db_exec_failed`, `db_unique_violation` |
-| 5 | Network or remote exchange failure | `net_error`, `net_timeout`, `remote_error` |
+| 3 | Invalid configuration or input value | `bad_config`, `invalid_path`, `invalid_timeframe`, `invalid_symbol`, `invalid_bars`, `invalid_addr`, `invalid_cost`, `invalid_param`, `invalid_data`, `not_supported`, `data_not_found` |
+| 4 | Database failure, or stored data the run needs is missing | `db_backend`, `db_not_found`, `db_conflict`, `db_not_visible`, `db_schema`, `db_read_only`, `db_migration_required`, `db_conn_failed`, `db_read_failed`, `db_exec_failed`, `db_unique_violation`, `facts_missing` |
+| 5 | Network or remote exchange failure | `net_error`, `net_timeout`, `remote_error`, `rate_limited` |
 | 6 | File system failure | `io_read_failed`, `io_write_failed`, `eof` |
 | 7 | Canceled or timed out | `canceled`, `timeout`, `db_canceled` |
 | 8 | Credentials rejected | `auth_failed` |
-| 9 | Trading or risk condition | `liquidation`, `low_funds`, `low_amount`, `exchange_not_ready` |
+| 9 | Trading or risk condition | `liquidation`, `low_funds`, `low_amount`, `exchange_not_ready`, `order_rejected` |
 
 The database codes follow the `orm.DBError` kind first (`db_migration_required` is also reported for a database with no banbot schema at all while `database.auto_create` is off: run `tool db-migrate --apply` or enable `auto_create`; `db_not_visible` is a QuestDB write whose rows were not readable before the deadline: the write may still land, so do not retry destructively), then the numeric error code of the failure. `command_failed` keeps the status the command chose.
+
+The numeric error codes are banbot's own and those of the exchange adapter layer (banexg); every one of them maps to a code of the table above:
+
+| Code | When |
+| --- | --- |
+| `facts_missing` | The stored instrument master lacks facts the run needs (rows still `facts_pending`); the message lists every gap. Complete the master or supply a `market_snapshot`, then retry |
+| `invalid_param` | A parameter is missing or has an invalid value (the cursor, range and similar arguments of the read-only queries included) |
+| `invalid_data` | The content of the input data is invalid |
+| `not_supported` | The requested feature, market type or sandbox environment is not supported |
+| `data_not_found` | The requested data does not exist |
+| `rate_limited` | The exchange rate-limited or temporarily banned the client |
+| `order_rejected` | The exchange refused an order operation (order not found, risk limit, reduce-only, precision, leverage and the like) |
+| `invalid_path` | A path is invalid, or leaves the data directory |
+
+A cancellation wrapped in a runtime error code (`internal_error`) is reported as `canceled`. A refusal by a run-plan rule (such as an `env` live trading does not support) is reported as `bad_config` with the rule name in `detail` (for example `live_env`).
