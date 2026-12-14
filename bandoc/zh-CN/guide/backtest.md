@@ -76,7 +76,7 @@ bot backtest --datadir /path/to/data --config experiment.yml --separate
 
 ### 没有行情快照的离线回测 {#offline-master}
 
-非加密场所（股票、期货等）没有公开的市场表，也可以不配置 `venues.<场所>.market_snapshot`：加 `--net-off` 运行回测时，市场表由数据库里存储的品种主表合成，规则（价位、数量步长、最小量/额、手数、日历）按 bar 时间取当时的版本。品种要先经过一次联网的市场同步（或 `banbot instrument import-rules`）才有这些事实；只有身份、没有事实的品种（`facts_pending`）会让回测以 `FactsMissing` 失败，错误列出每个品种缺的事实。联网运行仍读场所的市场表。
+非加密场所（股票、期货等）没有公开的市场表，也可以不配置 `venues.<场所>.market_snapshot`：加 `--net-off` 运行回测且场所自己取不到市场表时，市场表由数据库里存储的品种主表合成，规则（价位、数量步长、最小量/额、手数、日历）按 bar 时间取当时的版本。品种要先经过一次联网的市场同步（或 `banbot instrument import-rules`）才有这些事实；只有身份、没有事实的品种（`facts_pending`）会让回测以 `FactsMissing` 失败，错误列出每个品种缺的事实。联网运行仍读场所的市场表。
 
 需要把回测钉在固定的市场表上时导出快照：`banbot tool market-snapshot --venue <场所> --type spot`，把输出的路径和 `sha256` 填到 `venues.<场所>.market_snapshot` 与 `market_snapshot_sha256`。合成的市场表只含主表里的事实，不含适配器私有扩展（期货合约规格、费率/保证金规格）。
 
