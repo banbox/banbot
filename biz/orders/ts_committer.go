@@ -61,6 +61,10 @@ type tsCapabilities struct {
 	// view was published when it settled, and an event that touches it again reopens it. The live rule rebuilds
 	// every lot on every page.
 	SettledLotsFrozen bool
+	// KeepSettledLots keeps every settled lot in the journal for good. The live rule drops a lot that has been
+	// settled for settledLotRetention (retireSettledLotsLocked): its history lives in the order archive, and the
+	// journal is rewritten whole on every real save.
+	KeepSettledLots bool
 	// FailFast returns a transient hub failure to the caller instead of retrying it with wall-clock back-off. A
 	// replay is single-threaded on the simulated clock: waiting would block it, so the caller decides.
 	FailFast bool
@@ -173,7 +177,7 @@ func (c replayCommitter) archives() bool                        { return false }
 
 func (c replayCommitter) capabilities() tsCapabilities {
 	// the replay reports an order change when the venue acknowledges, fills partly, cancels or rejects it
-	return tsCapabilities{Relay: true, LeverageChange: true, FailFast: true, SettledLotsFrozen: true, AckedOrderChangesOnly: true, PageAdvance: true}
+	return tsCapabilities{Relay: true, LeverageChange: true, FailFast: true, SettledLotsFrozen: true, KeepSettledLots: true, AckedOrderChangesOnly: true, PageAdvance: true}
 }
 
 func (c replayCommitter) release() {}

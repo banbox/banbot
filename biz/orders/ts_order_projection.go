@@ -64,6 +64,20 @@ type HubProjectedLot struct {
 	EndCancel         bool   `json:",omitempty"`
 	EndMS             int64  `json:",omitempty"`
 	EndNotified       bool   `json:",omitempty"`
+
+	// Memory only (never journaled). viewSettled: the lot's latest view was built while the lot was settled (see
+	// settled) and nothing has touched the lot since, so the page-end settle does not rebuild it. settledAtMS:
+	// when that view was built, on the committer's clock; it starts the retention of the lot (retireSettledLotsLocked).
+	viewSettled bool
+	settledAtMS int64
+}
+
+// settled reports a lot that is over for good: flat at the owner with no pending definition, and either
+// copied to the order history (a lot that filled) or an entry that ended without a fill and was announced (there
+// is nothing to copy). Its view and journal record are then only kept for the callbacks and lookups that may still
+// refer to it, and an event that touches it again reopens it (seatLotLocked).
+func (l *HubProjectedLot) settled() bool {
+	return l.Terminal && (l.Archived || l.Entered == 0 && l.Exited == 0 && l.EndNotified)
 }
 
 // protectionExitTagLocked names the protection that executed the exit fill being
@@ -430,6 +444,9 @@ func (m *TSOrderMgr) foldEventLocked(event exacct.CommittedEvent, records map[st
 	})
 	var deliveries []hubOrderDelivery
 	for _, key := range orderedKeys {
+		if _, retired := m.Journal.Retired[hubLotKey(key.Strategy, key.Lot)]; retired {
+			continue // a settled lot dropped from the journal: nothing is left to fold into (ts_order_retention.go)
+		}
 		record, ok := records[hubLotKey(key.Strategy, key.Lot)]
 		if !ok {
 			continue
@@ -450,6 +467,9 @@ func (m *TSOrderMgr) seatLotLocked(event exacct.CommittedEvent, key exacct.TimeS
 		record.Metadata = *accepted.Metadata
 	}
 	lot := m.Journal.Lots[k]
+	if lot != nil {
+		lot.viewSettled = false // an event touches the lot: its view is rebuilt on this page
+	}
 	if lot != nil && lot.Archived && m.committer().capabilities().SettledLotsFrozen {
 		lot.Archived = false // a later event touches a settled lot: rebuild its view on this page
 	}
@@ -575,6 +595,7 @@ func (m *TSOrderMgr) settlePageLocked(page exacct.TimeSeriesProjectionPage, reco
 	for k, r := range records {
 		if l := m.Journal.Lots[k]; l != nil && m.Journal.Cursor >= page.Snapshot.Checkpoint && !reflect.DeepEqual(l.Record, r) {
 			l.Record = r
+			l.viewSettled = false
 			m.markDirtyLocked()
 		}
 	}
@@ -597,6 +618,15 @@ func (m *TSOrderMgr) settlePageLocked(page exacct.TimeSeriesProjectionPage, reco
 	complete := m.Journal.Cursor >= page.Snapshot.Checkpoint
 	var endDeliveries []hubOrderDelivery
 	frozen := m.committer().capabilities().SettledLotsFrozen
+	var now int64 // the committer's clock, read when a lot is first settled or retention is checked
+	clock := func() int64 {
+		if now == 0 {
+			now = m.committer().now().UnixMilli()
+		}
+		return now
+	}
+	anySettled := false
+	staged := m.anyStagedInfo() // strategy SetInfo writes wait for their lot's next view
 	for key, lot := range m.Journal.Lots {
 		if frozen && lot.Archived && lot.Terminal {
 			continue
@@ -604,7 +634,12 @@ func (m *TSOrderMgr) settlePageLocked(page exacct.TimeSeriesProjectionPage, reco
 		_, active := m.Pending[key]
 		if terminal := !active && held[key] == 0; lot.Terminal != terminal {
 			lot.Terminal = terminal
+			lot.viewSettled = false
 			m.markDirtyLocked()
+		}
+		if lot.viewSettled && lot.settled() && m.Journal.Plans[key] == nil && !(staged && m.hasStagedInfo(lot.Record.Metadata.OrderID)) {
+			anySettled = true
+			continue // settled and untouched since its view was built: that view stands
 		}
 		newEnd := complete && m.MarkEntryEndLocked(key, lot, held[key]) // marks the journal when it returns true
 		od, e := m.viewLocked(lot, true)
@@ -630,6 +665,10 @@ func (m *TSOrderMgr) settlePageLocked(page exacct.TimeSeriesProjectionPage, reco
 		lock.Lock()
 		ods[od.ID] = od
 		lock.Unlock()
+		if settled := lot.settled() && m.Journal.Plans[key] == nil; settled != lot.viewSettled {
+			lot.viewSettled, lot.settledAtMS = settled, clock()
+			anySettled = anySettled || settled
+		}
 		// Journals written before entry-end callbacks existed hold ended lots
 		// that were announced differently: they are marked, not announced.
 		if newEnd && !restore && m.Journal.EndNotifyInit {
@@ -644,6 +683,14 @@ func (m *TSOrderMgr) settlePageLocked(page exacct.TimeSeriesProjectionPage, reco
 	if complete && !m.Journal.EndNotifyInit {
 		m.Journal.EndNotifyInit = true
 		m.markDirtyLocked()
+	}
+	if complete && !restore && !m.committer().capabilities().KeepSettledLots {
+		if anySettled {
+			m.retireSettledLotsLocked(clock())
+		}
+		if len(m.Journal.Retired) > 0 {
+			m.forgetRetiredLocked(clock())
+		}
 	}
 	if len(endDeliveries) > 0 {
 		sort.Slice(endDeliveries, func(i, j int) bool { return endDeliveries[i].ID < endDeliveries[j].ID })
