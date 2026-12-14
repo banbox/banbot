@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"context"
 	"net"
 	"os"
 	"path/filepath"
@@ -46,6 +47,26 @@ func tsMetricsJob(rt *Runtime) *strat.StratJob {
 	return job
 }
 
+// awaitFillsApplied waits until the manager's poll has folded every committed event of the account (its ledger
+// cursor reached the Hub's checkpoint): from then on only a new command or fill can move the cache's stamp.
+func (f *hubTSFixture) awaitFillsApplied(t *testing.T) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		snap, err := f.client.Snapshot(context.Background(), f.owner.key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if stamp, idle := f.manager.OrderStamp(); idle && stamp[1] >= snap.Checkpoint {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("manager never applied the committed events up to checkpoint %d", snap.Checkpoint)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
 // Time-series Hub robots read account metrics through the cached reader.
 func TestHubTSAccountMetricsCachedAndMatchFreshRead(t *testing.T) {
 	f := newHubTSFixture(t, nil)
@@ -59,18 +80,10 @@ func TestHubTSAccountMetricsCachedAndMatchFreshRead(t *testing.T) {
 	}
 	clock := freezeReaderClock(reader)
 	job := tsMetricsJob(f.rt)
-	// The manager's background poll may still apply the fill (it moves the
-	// ledger cursor and legitimately refreshes the cache): wait for quiet.
-	for quiet := 0; quiet < 5; {
-		before := reader.RPCRounds()
-		job.Wallet().Equity()
-		if reader.RPCRounds() == before {
-			quiet++
-		} else {
-			quiet = 0
-			time.Sleep(50 * time.Millisecond)
-		}
-	}
+	// The manager's background poll applies the fill by moving the ledger cursor, which legitimately expires the
+	// cache once per committed event: wait for that end state, not for a quiet stretch of reads.
+	f.awaitFillsApplied(t)
+	job.Wallet().Equity()
 	eq, av := job.Wallet().Equity(), job.Wallet().Available()
 	if eq <= 0 || av >= eq {
 		t.Fatalf("open position not reflected: equity=%v available=%v", eq, av)
@@ -96,22 +109,54 @@ func TestHubTSAccountMetricsCachedAndMatchFreshRead(t *testing.T) {
 	if n := reader.RPCRounds(); n <= base {
 		t.Fatalf("rounds after own order = %d, want > %d", n, base)
 	}
-	for quiet := 0; quiet < 5; {
-		before := reader.RPCRounds()
-		job.Wallet().Equity()
-		if reader.RPCRounds() == before {
-			quiet++
-		} else {
-			quiet = 0
-			time.Sleep(50 * time.Millisecond)
-		}
-	}
+	f.awaitFillsApplied(t)
+	job.Wallet().Equity()
 	// After the TTL a new round happens even though nothing else changed.
 	base = reader.RPCRounds()
 	clock.advance(hubTTLStep)
 	job.Wallet().Equity()
 	if n := reader.RPCRounds(); n != base+1 {
 		t.Fatalf("rounds after TTL = %d, want %d", n, base+1)
+	}
+}
+
+// The manager's poll holds its mutex while it saves the journal (an fsync on every tick). A read that finds the
+// manager locked for that reason is not a read taken during a command: it is served from the cache, and the cached
+// read allocates nothing.
+func TestHubTSAccountReaderIgnoresPollLockAndDoesNotAllocate(t *testing.T) {
+	f := newHubTSFixture(t, nil)
+	if od, e := f.manager.EnterOrder(&orm.Instrument{ID: 1, Symbol: "BTC"}, "ws", &strat.EnterReq{CommandID: "open", Tag: "x"}); e != nil || od == nil {
+		t.Fatal(od, e)
+	}
+	deps := f.rt.BizDeps()
+	reader := orders.BoundHubAccountReader(deps)
+	freezeReaderClock(reader)
+	// The fill is applied by the polling worker: wait for that end state (the ledger cursor reached the
+	// checkpoint of the fill), then prime the cache.
+	var m strat.AccountMetrics
+	for deadline := time.Now().Add(10 * time.Second); ; {
+		if m = reader.Read(deps); m.Valid && m.Equity > m.Available {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("open position never reflected: %+v", m)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	f.awaitFillsApplied(t)
+	reader.Read(deps)
+	base := reader.RPCRounds()
+	f.manager.Mu.Lock() // what the poll does while it saves the journal
+	for i := 0; i < 50; i++ {
+		reader.Read(deps)
+	}
+	allocs := testing.AllocsPerRun(100, func() { reader.Read(deps) })
+	f.manager.Mu.Unlock()
+	if n := reader.RPCRounds(); n != base {
+		t.Fatalf("rounds while the manager mutex was held by a poll = %d, want %d", n, base)
+	}
+	if allocs != 0 {
+		t.Fatalf("cached read allocates %v times", allocs)
 	}
 }
 

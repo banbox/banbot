@@ -291,6 +291,7 @@ func (m *TSOrderMgr) buildEntryLocked(e *hubEntry) error {
 		// Nothing was frozen or sent: give the unused command identity back.
 		m.Journal.Writers[e.binding.ID].Sequence--
 		m.Journal.Serial--
+		m.stamp.publish(m.Journal.Serial, m.Journal.Cursor)
 		m.Deps.Logger().Warn("entry rejected: size below the tradable minimum or above the strategy allowance",
 			zap.String("strategy", e.name), zap.String("symbol", e.exs.Symbol), zap.String("tag", e.req.Tag),
 			zap.String("reference_price", c.ReferencePrice.String()), zap.String("min_notional", e.instrument.MinNotional.String()), zap.Int64("min_steps", e.instrument.MinSteps))

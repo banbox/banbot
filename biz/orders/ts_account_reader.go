@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/banbox/banbot/execution/ledger"
@@ -222,26 +223,40 @@ func HubTSAccountReader(deps *biz.RuntimeDeps) *HubAccountReader {
 // command or applies a polled change (a fill by another writer). While a
 // manager is busy with a command it reports ok=false.
 func hubOrderStamp(state *biz.TradingState) (v [2]int64, ok bool) {
-	for _, mgr := range biz.GetAllOdMgr(state) {
+	ok = true
+	state.RangeOrderManagers(func(mgr accountpkg.IOrderMgr) {
 		m, isHub := mgr.(accountpkg.OrderStamper)
-		if !isHub {
-			continue
+		if !isHub || !ok {
+			return
 		}
 		stamp, idle := m.OrderStamp()
 		if !idle {
-			return v, false
+			ok = false
+			return
 		}
 		v[0] += stamp[0]
 		v[1] += stamp[1]
-	}
-	return v, true
+	})
+	return v, ok
 }
 
-// orderStamp is the manager's command serial and ledger cursor; ok=false while a command is in flight.
+// orderStamp mirrors the command serial and ledger cursor of a TSOrderMgr and counts its sends in flight. The
+// writers publish under the manager's Mu; readers use atomics only, so a read never waits for a command and a
+// poll that holds Mu to save the journal does not look like one.
+type orderStamp struct {
+	serial, cursor atomic.Int64
+	sending        atomic.Int32
+}
+
+func (s *orderStamp) publish(serial, cursor int64) {
+	s.serial.Store(serial)
+	s.cursor.Store(cursor)
+}
+
+// OrderStamp is the manager's command serial and ledger cursor; ok=false while a command is being sent to the Hub.
 func (m *TSOrderMgr) OrderStamp() (v [2]int64, ok bool) {
-	if !m.Mu.TryLock() {
+	if m.stamp.sending.Load() != 0 {
 		return v, false
 	}
-	defer m.Mu.Unlock()
-	return [2]int64{m.Journal.Serial, m.Journal.Cursor}, true
+	return [2]int64{m.stamp.serial.Load(), m.stamp.cursor.Load()}, true
 }
