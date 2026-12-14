@@ -364,6 +364,70 @@ expressions:
 
 研究用的日频面板（`fpanel.PanelStore.FinPanel`、`fpanel.AlignBars`、`fpanel.PanelRank` 等）使用相同的对齐与陈旧规则，按参考日历的自然年分块缓存，新报告只使其发布时间之后的块失效。
 
+### 基本面字段
+
+标准字段（`fin_<报表>.<字段>`）由适配器统一到下表的单位与符号；来源发布的其他数值保存在 `extra` 中，按来源自己的单位，不在表内。`bot tool expr-catalog --json` 输出同一份清单，另含表达式函数的调用形状与各表族的 K 线字段（类型与重采样聚合规则）。
+
+| 报表 | 字段 | 单位 | 符号 | 含义 |
+| --- | --- | --- | --- | --- |
+| income | `revenue` | 货币单位（行的币种，非千元/万元） | 通常为正（成本、费用记正数） | total operating revenue |
+| income | `cost_of_revenue` | 货币单位（行的币种，非千元/万元） | 通常为正（成本、费用记正数） | cost of goods and services sold (a positive amount) |
+| income | `gross_profit` | 货币单位（行的币种，非千元/万元） | 可正可负（亏损为负） | revenue minus cost of revenue |
+| income | `operating_expense` | 货币单位（行的币种，非千元/万元） | 通常为正（成本、费用记正数） | total operating expenses excluding cost of revenue (a positive amount) |
+| income | `rd_expense` | 货币单位（行的币种，非千元/万元） | 通常为正（成本、费用记正数） | research and development expense (a positive amount) |
+| income | `sga_expense` | 货币单位（行的币种，非千元/万元） | 通常为正（成本、费用记正数） | selling, general and administrative expense (a positive amount) |
+| income | `operating_income` | 货币单位（行的币种，非千元/万元） | 可正可负（亏损为负） | operating profit; a loss is negative |
+| income | `interest_expense` | 货币单位（行的币种，非千元/万元） | 通常为正（成本、费用记正数） | interest expense (a positive amount) |
+| income | `pretax_income` | 货币单位（行的币种，非千元/万元） | 可正可负（亏损为负） | profit before income tax; a loss is negative |
+| income | `income_tax` | 货币单位（行的币种，非千元/万元） | 通常为正（成本、费用记正数） | income tax expense (a positive amount) |
+| income | `net_income_total` | 货币单位（行的币种，非千元/万元） | 可正可负（亏损为负） | net profit including minority interests; a loss is negative |
+| income | `net_income` | 货币单位（行的币种，非千元/万元） | 可正可负（亏损为负） | net profit attributable to the parent's (common) shareholders; a loss is negative |
+| income | `ebit` | 货币单位（行的币种，非千元/万元） | 可正可负（亏损为负） | earnings before interest and tax |
+| income | `ebitda` | 货币单位（行的币种，非千元/万元） | 可正可负（亏损为负） | earnings before interest, tax, depreciation and amortization |
+| income | `eps_basic` | 每股币种单位 | 可正可负（亏损为负） | basic earnings per share |
+| income | `eps_diluted` | 每股币种单位 | 可正可负（亏损为负） | diluted earnings per share |
+| balance | `total_assets` | 货币单位（行的币种，非千元/万元） | 通常为正（成本、费用记正数） | total assets |
+| balance | `current_assets` | 货币单位（行的币种，非千元/万元） | 通常为正（成本、费用记正数） | current assets |
+| balance | `cash` | 货币单位（行的币种，非千元/万元） | 通常为正（成本、费用记正数） | cash and cash equivalents |
+| balance | `receivables` | 货币单位（行的币种，非千元/万元） | 通常为正（成本、费用记正数） | accounts (trade) receivable |
+| balance | `inventory` | 货币单位（行的币种，非千元/万元） | 通常为正（成本、费用记正数） | inventory |
+| balance | `fixed_assets` | 货币单位（行的币种，非千元/万元） | 通常为正（成本、费用记正数） | property, plant and equipment, net |
+| balance | `goodwill` | 货币单位（行的币种，非千元/万元） | 通常为正（成本、费用记正数） | goodwill |
+| balance | `intangibles` | 货币单位（行的币种，非千元/万元） | 通常为正（成本、费用记正数） | intangible assets excluding goodwill |
+| balance | `total_liabilities` | 货币单位（行的币种，非千元/万元） | 通常为正（成本、费用记正数） | total liabilities |
+| balance | `current_liabilities` | 货币单位（行的币种，非千元/万元） | 通常为正（成本、费用记正数） | current liabilities |
+| balance | `payables` | 货币单位（行的币种，非千元/万元） | 通常为正（成本、费用记正数） | accounts (trade) payable |
+| balance | `short_debt` | 货币单位（行的币种，非千元/万元） | 通常为正（成本、费用记正数） | short-term borrowings |
+| balance | `long_debt` | 货币单位（行的币种，非千元/万元） | 通常为正（成本、费用记正数） | long-term borrowings |
+| balance | `total_equity_total` | 货币单位（行的币种，非千元/万元） | 可正可负（亏损为负） | total equity including minority interests |
+| balance | `total_equity` | 货币单位（行的币种，非千元/万元） | 可正可负（亏损为负） | equity attributable to the parent's shareholders |
+| balance | `minority_interest` | 货币单位（行的币种，非千元/万元） | 可正可负（亏损为负） | minority interest |
+| balance | `retained_earnings` | 货币单位（行的币种，非千元/万元） | 可正可负（亏损为负） | retained earnings; accumulated losses are negative |
+| cashflow | `cash_from_operations` | 货币单位（行的币种，非千元/万元） | 可正可负（亏损为负） | net cash from operating activities; inflows positive, outflows negative |
+| cashflow | `cash_from_investing` | 货币单位（行的币种，非千元/万元） | 可正可负（亏损为负） | net cash from investing activities; inflows positive, outflows negative |
+| cashflow | `cash_from_financing` | 货币单位（行的币种，非千元/万元） | 可正可负（亏损为负） | net cash from financing activities; inflows positive, outflows negative |
+| cashflow | `capex` | 货币单位（行的币种，非千元/万元） | 流出，通常为负 | purchase of fixed and intangible assets, an outflow (normally negative) |
+| cashflow | `dividends_paid` | 货币单位（行的币种，非千元/万元） | 流出，通常为负 | dividends paid, an outflow (normally negative) |
+| cashflow | `depreciation_amortization` | 货币单位（行的币种，非千元/万元） | 通常为正（成本、费用记正数） | depreciation and amortization |
+| cashflow | `free_cash_flow` | 货币单位（行的币种，非千元/万元） | 可正可负（亏损为负） | cash from operations plus capex |
+| cashflow | `net_change_in_cash` | 货币单位（行的币种，非千元/万元） | 可正可负（亏损为负） | net change in cash and cash equivalents |
+| valuation | `market_cap` | 货币单位（行的币种，非千元/万元） | 通常为正（成本、费用记正数） | total market value |
+| valuation | `float_market_cap` | 货币单位（行的币种，非千元/万元） | 通常为正（成本、费用记正数） | market value of the free-float (tradable) shares |
+| valuation | `shares_total` | 股 | 通常为正（成本、费用记正数） | total shares outstanding |
+| valuation | `shares_float` | 股 | 通常为正（成本、费用记正数） | tradable (float) shares |
+| valuation | `pe` | 倍数 | 可正可负（亏损为负） | price over earnings of the last fiscal year |
+| valuation | `pe_ttm` | 倍数 | 可正可负（亏损为负） | price over trailing twelve months earnings |
+| valuation | `pe_forward` | 倍数 | 可正可负（亏损为负） | price over forward earnings |
+| valuation | `pb` | 倍数 | 可正可负（亏损为负） | price over book value |
+| valuation | `ps` | 倍数 | 通常为正（成本、费用记正数） | price over sales of the last fiscal year |
+| valuation | `ps_ttm` | 倍数 | 通常为正（成本、费用记正数） | price over trailing twelve months sales |
+| valuation | `dividend_yield` | 小数（0.05 = 5%） | 通常为正（成本、费用记正数） | decimal (0.05 = 5%), trailing twelve months unless the adapter says otherwise |
+| valuation | `turnover_rate` | 小数（0.05 = 5%） | 通常为正（成本、费用记正数） | traded shares over total shares of the day, decimal |
+| valuation | `enterprise_value` | 货币单位（行的币种，非千元/万元） | 可正可负（亏损为负） | enterprise value |
+| valuation | `ev_ebitda` | 倍数 | 可正可负（亏损为负） | enterprise value over EBITDA |
+| valuation | `roe` | 小数（0.05 = 5%） | 可正可负（亏损为负） | return on equity, decimal |
+| valuation | `roa` | 小数（0.05 = 5%） | 可正可负（亏损为负） | return on assets, decimal |
+
 ## 使用常见技术指标
 
 可将以下内容替换或加入 `expressions.outputs`，时序结果还可传给截面排名或组合：

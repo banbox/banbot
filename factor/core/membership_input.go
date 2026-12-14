@@ -31,7 +31,7 @@ func Member(group, timeframe string) *Node {
 }
 
 // IndexMember is Member for the constituents of an index. index is the bare code ("000300.SH") or the canonical
-// group id ("index:000300.SH"); GroupArg validates user input before it gets here.
+// group id ("index:000300.SH"); the expression front end validates user input before it gets here.
 func IndexMember(index, timeframe string) *Node {
 	return Member(refdata.IndexGroup(strings.TrimPrefix(index, refdata.GroupKindIndex+":")), timeframe)
 }
@@ -41,47 +41,20 @@ func FlagMember(flag, timeframe string) *Node {
 	return Member(refdata.FlagGroup(strings.TrimPrefix(flag, refdata.GroupKindFlag+":")), timeframe)
 }
 
-// GroupArg validates the argument of in_index (kind refdata.GroupKindIndex) and has_flag (refdata.GroupKindFlag)
-// and returns the bare code. One rule: the argument is the bare code ("000300.SH") or the canonical group id of that
-// kind ("index:000300.SH"), the form the membership tables, member() and the universe `group` use. Any other
-// "<kind>:" prefix, an empty code or surrounding blanks are errors.
-func GroupArg(kind, arg string) (string, error) {
-	code := arg
-	if head, rest, ok := strings.Cut(arg, ":"); ok {
-		if head != kind {
-			return "", fmt.Errorf("group %q is not a %s group: write the bare code or %q", arg, kind, kind+":<code>")
-		}
-		code = rest
-	}
-	if code == "" || strings.TrimSpace(code) != code || strings.Contains(code, ":") {
-		return "", fmt.Errorf("group %q has no %s code", arg, kind)
-	}
-	return code, nil
-}
-
-// MembershipGroupArg validates the argument of member(): the canonical group id "<kind>:<id>".
-func MembershipGroupArg(arg string) error {
-	kind, id, ok := strings.Cut(arg, ":")
-	if !ok || kind == "" || id == "" || strings.TrimSpace(arg) != arg {
-		return fmt.Errorf("group %q is not a canonical group id such as %q (in_index and has_flag take the bare code)", arg, refdata.IndexGroup("000300.SH"))
-	}
-	return nil
-}
-
-// GroupCatalog is the optional MembershipSource capability to answer whether a group (or any group under a
+// groupCatalog is the optional MembershipSource capability to answer whether a group (or any group under a
 // prefix) is stored at all. *refdata.MembershipIndex implements it.
-type GroupCatalog interface {
+type groupCatalog interface {
 	HasGroup(group string) bool
 	HasGroupPrefix(prefix string) bool
 }
 
-var _ GroupCatalog = (*refdata.MembershipIndex)(nil)
+var _ groupCatalog = (*refdata.MembershipIndex)(nil)
 
-// CheckMembershipGroups fails when the plan reads a group (member, in_index, has_flag) or a sector scheme the
+// checkMembershipGroups fails when the plan reads a group (member, in_index, has_flag) or a sector scheme the
 // source does not store: such a leaf would silently be invalid for every instrument. A source without a catalog
 // is not checked. Built-in sectors read no group.
-func (p *Plan) CheckMembershipGroups(src MembershipSource) error {
-	catalog, ok := src.(GroupCatalog)
+func (p *Plan) checkMembershipGroups(src MembershipSource) error {
+	catalog, ok := src.(groupCatalog)
 	if !ok || p == nil {
 		return nil
 	}

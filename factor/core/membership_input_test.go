@@ -257,17 +257,17 @@ func TestCheckMembershipGroupsRejectsMissingGroups(t *testing.T) {
 	}
 	ok := []*Node{IndexMember("000300.SH", "1h"), IndexMember("index:000300.SH", "1h"), SectorZScoreBy(price, "SW"), SectorZScore(price)}
 	for i, n := range ok {
-		if err := compile("x", n).CheckMembershipGroups(members); err != nil {
+		if err := compile("x", n).checkMembershipGroups(members); err != nil {
 			t.Fatalf("stored group %d: %v", i, err)
 		}
 	}
 	for want, n := range map[string]*Node{"index:399999.SZ": IndexMember("399999.SZ", "1h"), "flag:risk_warning": FlagMember("risk_warning", "1h"), "sector:Nope:*": SectorZScoreBy(price, "Nope")} {
-		err := compile("x", n).CheckMembershipGroups(members)
+		err := compile("x", n).checkMembershipGroups(members)
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Fatalf("missing %s: err = %v", want, err)
 		}
 	}
-	if err := compile("x", IndexMember("399999.SZ", "1h")).CheckMembershipGroups(nil); err != nil {
+	if err := compile("x", IndexMember("399999.SZ", "1h")).checkMembershipGroups(nil); err != nil {
 		t.Fatalf("no membership source is reported by the side-input check, not here: %v", err)
 	}
 }

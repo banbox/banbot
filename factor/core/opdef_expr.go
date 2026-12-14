@@ -107,7 +107,7 @@ func LookupExpr(name string) (OpDef, bool) {
 // RegisterExprForm registers the name of a call form the expression front end lowers itself (mtf/ref/fin/member/
 // sector forms) so help and the name whitelist stay complete. The synthetic operator has no evaluator.
 func RegisterExprForm(name, family, signature, doc string, aliases ...string) {
-	exprForms.MustRegister(name, ExprHelp{Name: name, Aliases: aliases, Family: family, Signature: signature, Doc: doc})
+	exprForms.MustRegister(name, ExprHelp{Name: name, Aliases: aliases, Family: family, Signature: signature, Doc: doc, Inputs: -1})
 }
 
 var exprForms = registry.New[string, ExprHelp]("factor.exprform")
@@ -119,6 +119,14 @@ type ExprHelp struct {
 	Family    string
 	Signature string
 	Doc       string
+	// Inputs, ParamNames and ParamKinds are the structured call shape of an operator-declared function: the number
+	// of series arguments and the numeric parameters (kind: period, non_negative, positive, unit_interval or number)
+	// that follow them. Functions the front end lowers itself (mtf, ref, fin, member, group forms) carry only the
+	// Signature text: Inputs is -1 and the parameter lists are nil. Every function returns a numeric series (a
+	// condition is 1 or 0).
+	Inputs     int
+	ParamNames []string
+	ParamKinds []string
 }
 
 // ExprCatalog returns the help entries of every expression function, sorted by family then name, generated from
@@ -135,7 +143,13 @@ func ExprCatalog() []ExprHelp {
 		if sig == "" {
 			sig = e.generatedSignature()
 		}
-		out = append(out, ExprHelp{Name: e.Names[0], Aliases: slices.Clone(e.Names[1:]), Family: def.Family, Signature: sig, Doc: def.Doc})
+		help := ExprHelp{Name: e.Names[0], Aliases: slices.Clone(e.Names[1:]), Family: def.Family, Signature: sig, Doc: def.Doc,
+			Inputs: e.Inputs, ParamNames: []string{}, ParamKinds: []string{}}
+		for _, p := range e.params {
+			help.ParamNames = append(help.ParamNames, p.Name)
+			help.ParamKinds = append(help.ParamKinds, p.Kind.exprName())
+		}
+		out = append(out, help)
 	}
 	for _, name := range registry.Names(exprForms) {
 		out = append(out, exprForms.Get(name))
@@ -182,4 +196,18 @@ func (d *ExprDef) generatedSignature() string {
 	}
 	args := strings.Join(append(inputs, names...), ", ")
 	return d.Names[0] + "(" + args + ")"
+}
+
+func (k ParamKind) exprName() string {
+	switch k {
+	case ParamPeriod:
+		return "period"
+	case ParamNonNegative:
+		return "non_negative"
+	case ParamPositive:
+		return "positive"
+	case ParamUnitInterval:
+		return "unit_interval"
+	}
+	return "number"
 }

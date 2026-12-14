@@ -77,7 +77,17 @@ func declarationDiagnostic(err error) Diagnostic {
 func KnownFields(source string) []string {
 	switch source {
 	case orm.SeriesSourceKline:
-		return orm.DefaultKlineFields()
+		// the bar families differ in their extra columns (crypto: quote, buy_volume, trade_num; stock: amount,
+		// pre_close, limit_up ...): any family's column is built in
+		var out []string
+		for _, family := range orm.BarFamilies() {
+			for _, name := range family.FieldNames() {
+				if !containsName(out, name) {
+					out = append(out, name)
+				}
+			}
+		}
+		return out
 	case orm.SeriesSourceMarkKline, orm.SeriesSourceIndexKline, orm.SeriesSourcePremiumKline:
 		return seriesFieldNames(orm.PriceKlineSeriesFields())
 	case orm.SeriesSourceOpenInterest:

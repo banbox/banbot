@@ -248,6 +248,19 @@
 | `tool sid export` | `source`（`instrument`/`registry`）、`backend`、`count`、`items[]`（`scope symbol sid`，按 scope、symbol 排序）；带 `--out` 时只返回 `count` 和 `out` |
 | `tool instrument-names import` | `schema_version backend source dry_run applied records written unchanged`，`problems[]`（`index code scope symbol sid lang`，不含名称）；有问题时退出码 1 且不写入（`--file` 必填，`--dry-run` 只读） |
 | `tool sid verify` | `ok matched checked extra`，`conflicts[]`（`scope symbol expected actual`）、`missing[]`、`taken[]`（`scope symbol sid taken_by_scope taken_by_symbol`）；`ok` 为 false 时仍在 `data` 中输出，退出码为 `1` |
+| `tool expr-catalog` | 离线（不连库）的表达式元数据，`data`：`schema_version`（1）、`functions[]{name aliases family signature doc inputs params[]{name kind} returns}`（`inputs`/`params` 为算子声明的调用形状：序列参数个数与其后的数值参数，`kind` 取 `period`、`non_negative`、`positive`、`unit_interval`、`number`；前端自行下降的形式 `mtf/ref/fin/member/group` 只有 `signature`，`inputs`/`params` 为 `null`；`returns` 恒为 `series`，条件为 1/0）、`bar_families[]{family fields[]{name type aggregation}}`（各表族的 K 线字段，类型 `float`/`int`，重采样聚合 `first/max/min/last/sum`；自定义扩展列不在内）、`fundamentals[]{statement name unit sign description}`（标准基本面字段的单位 `currency/currency_per_share/shares/ratio/multiple` 与符号 `positive/signed/outflow_negative`，与[因子指南](./factor.md#基本面字段)的表相同） |
+
+### `bot tool fin-rows` / `constituents` / `yield-curve`
+
+参考数据的行级只读读取，连库、不启动运行时，两种数据库（TimescaleDB、QuestDB）结果相同；`data` 带 `schema_version`（1）与 `backend`，列表永远是数组，`next` 为空串表示末页，错误码同上（另有 `not_found`）。
+
+| 命令 | `data` 字段 |
+| --- | --- |
+| `tool fin-rows --statement income\|balance\|cashflow\|valuation --sid N` | `statement table sid symbol as_of_ms items[]{period_end_ms period currency published_ms values{}} next`。一行是一个财期的一个发布版本；`published_ms` 是知晓时间：`--as-of-ms T` 只返回 `published_ms <= T` 的行，重述是同一 `period_end_ms` 的更晚一行，回测中读取基本面必须用它防止前视。`--pub-from-ms/--pub-to-ms`（`[from,to)`，不能与 `--as-of-ms` 同用）、`--end-from-ms/--end-to-ms`、`--period annual\|quarter\|ttm\|daily`、`--fields a,b`。`values` 按来源词典的单位与符号，未披露的字段不出现 |
+| `tool constituents --group index:000300.SH` | `group at_ms total items[]{sid symbol start_ms end_ms weight} next`。`--group` 必须是规范组 id（`index:`、`sector:体系:代码`、`flag:`），裸代码为 `invalid_arguments`，库里没有的组为 `not_found`。`--at-ms T` 返回 T 时刻的成员（区间 `[start,end)`：T 时纳入即成员，T 时剔除即非成员），缺省返回全部存储区间；`end_ms` 0 为仍是成员，`weight` 无则 `null`（小数，0.05 = 5%） |
+| `tool yield-curve --sid N` | `sid symbol standard_tenors[] items[]{time_ms available_ms tenors{}} next`。`sid` 是曲线品种（符号 `YC:<源>:<曲线>`，用 `tool symbols --q YC:` 查），`--start-ms/--end-ms` 半开窗口；`tenors` 为期限到收益率（小数），含全部披露的期限；`available_ms` 之前不可使用。非曲线品种为 `invalid_arguments`，品种不存在为 `not_found` |
+
+汇率读取不在此列。
 
 ## 进度行
 

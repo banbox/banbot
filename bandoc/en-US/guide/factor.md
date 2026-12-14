@@ -364,6 +364,70 @@ These inputs are supplied by assembly: an embedding Go program sets `runner.Conf
 
 Daily research panels (`fpanel.PanelStore.FinPanel`, `fpanel.AlignBars`, `fpanel.PanelRank` and related) use the same alignment and staleness rules, are cached in chunks of one reference-calendar year, and a new report invalidates only chunks at or after its publication time.
 
+### Fundamentals fields
+
+The standard fields (`fin_<statement>.<field>`) are converted by the adapters to the unit and sign below; other figures a source publishes are kept in `extra` in the source's own unit and are not listed. `bot tool expr-catalog --json` prints the same list, plus the call shape of every expression function and the K-line fields of each table family (type and resampling aggregation).
+
+| Statement | Field | Unit | Sign | Meaning |
+| --- | --- | --- | --- | --- |
+| income | `revenue` | currency units (the row currency, not thousands) | normally positive (costs and expenses are positive amounts) | total operating revenue |
+| income | `cost_of_revenue` | currency units (the row currency, not thousands) | normally positive (costs and expenses are positive amounts) | cost of goods and services sold (a positive amount) |
+| income | `gross_profit` | currency units (the row currency, not thousands) | either sign (a loss is negative) | revenue minus cost of revenue |
+| income | `operating_expense` | currency units (the row currency, not thousands) | normally positive (costs and expenses are positive amounts) | total operating expenses excluding cost of revenue (a positive amount) |
+| income | `rd_expense` | currency units (the row currency, not thousands) | normally positive (costs and expenses are positive amounts) | research and development expense (a positive amount) |
+| income | `sga_expense` | currency units (the row currency, not thousands) | normally positive (costs and expenses are positive amounts) | selling, general and administrative expense (a positive amount) |
+| income | `operating_income` | currency units (the row currency, not thousands) | either sign (a loss is negative) | operating profit; a loss is negative |
+| income | `interest_expense` | currency units (the row currency, not thousands) | normally positive (costs and expenses are positive amounts) | interest expense (a positive amount) |
+| income | `pretax_income` | currency units (the row currency, not thousands) | either sign (a loss is negative) | profit before income tax; a loss is negative |
+| income | `income_tax` | currency units (the row currency, not thousands) | normally positive (costs and expenses are positive amounts) | income tax expense (a positive amount) |
+| income | `net_income_total` | currency units (the row currency, not thousands) | either sign (a loss is negative) | net profit including minority interests; a loss is negative |
+| income | `net_income` | currency units (the row currency, not thousands) | either sign (a loss is negative) | net profit attributable to the parent's (common) shareholders; a loss is negative |
+| income | `ebit` | currency units (the row currency, not thousands) | either sign (a loss is negative) | earnings before interest and tax |
+| income | `ebitda` | currency units (the row currency, not thousands) | either sign (a loss is negative) | earnings before interest, tax, depreciation and amortization |
+| income | `eps_basic` | currency per share | either sign (a loss is negative) | basic earnings per share |
+| income | `eps_diluted` | currency per share | either sign (a loss is negative) | diluted earnings per share |
+| balance | `total_assets` | currency units (the row currency, not thousands) | normally positive (costs and expenses are positive amounts) | total assets |
+| balance | `current_assets` | currency units (the row currency, not thousands) | normally positive (costs and expenses are positive amounts) | current assets |
+| balance | `cash` | currency units (the row currency, not thousands) | normally positive (costs and expenses are positive amounts) | cash and cash equivalents |
+| balance | `receivables` | currency units (the row currency, not thousands) | normally positive (costs and expenses are positive amounts) | accounts (trade) receivable |
+| balance | `inventory` | currency units (the row currency, not thousands) | normally positive (costs and expenses are positive amounts) | inventory |
+| balance | `fixed_assets` | currency units (the row currency, not thousands) | normally positive (costs and expenses are positive amounts) | property, plant and equipment, net |
+| balance | `goodwill` | currency units (the row currency, not thousands) | normally positive (costs and expenses are positive amounts) | goodwill |
+| balance | `intangibles` | currency units (the row currency, not thousands) | normally positive (costs and expenses are positive amounts) | intangible assets excluding goodwill |
+| balance | `total_liabilities` | currency units (the row currency, not thousands) | normally positive (costs and expenses are positive amounts) | total liabilities |
+| balance | `current_liabilities` | currency units (the row currency, not thousands) | normally positive (costs and expenses are positive amounts) | current liabilities |
+| balance | `payables` | currency units (the row currency, not thousands) | normally positive (costs and expenses are positive amounts) | accounts (trade) payable |
+| balance | `short_debt` | currency units (the row currency, not thousands) | normally positive (costs and expenses are positive amounts) | short-term borrowings |
+| balance | `long_debt` | currency units (the row currency, not thousands) | normally positive (costs and expenses are positive amounts) | long-term borrowings |
+| balance | `total_equity_total` | currency units (the row currency, not thousands) | either sign (a loss is negative) | total equity including minority interests |
+| balance | `total_equity` | currency units (the row currency, not thousands) | either sign (a loss is negative) | equity attributable to the parent's shareholders |
+| balance | `minority_interest` | currency units (the row currency, not thousands) | either sign (a loss is negative) | minority interest |
+| balance | `retained_earnings` | currency units (the row currency, not thousands) | either sign (a loss is negative) | retained earnings; accumulated losses are negative |
+| cashflow | `cash_from_operations` | currency units (the row currency, not thousands) | either sign (a loss is negative) | net cash from operating activities; inflows positive, outflows negative |
+| cashflow | `cash_from_investing` | currency units (the row currency, not thousands) | either sign (a loss is negative) | net cash from investing activities; inflows positive, outflows negative |
+| cashflow | `cash_from_financing` | currency units (the row currency, not thousands) | either sign (a loss is negative) | net cash from financing activities; inflows positive, outflows negative |
+| cashflow | `capex` | currency units (the row currency, not thousands) | an outflow, normally negative | purchase of fixed and intangible assets, an outflow (normally negative) |
+| cashflow | `dividends_paid` | currency units (the row currency, not thousands) | an outflow, normally negative | dividends paid, an outflow (normally negative) |
+| cashflow | `depreciation_amortization` | currency units (the row currency, not thousands) | normally positive (costs and expenses are positive amounts) | depreciation and amortization |
+| cashflow | `free_cash_flow` | currency units (the row currency, not thousands) | either sign (a loss is negative) | cash from operations plus capex |
+| cashflow | `net_change_in_cash` | currency units (the row currency, not thousands) | either sign (a loss is negative) | net change in cash and cash equivalents |
+| valuation | `market_cap` | currency units (the row currency, not thousands) | normally positive (costs and expenses are positive amounts) | total market value |
+| valuation | `float_market_cap` | currency units (the row currency, not thousands) | normally positive (costs and expenses are positive amounts) | market value of the free-float (tradable) shares |
+| valuation | `shares_total` | shares | normally positive (costs and expenses are positive amounts) | total shares outstanding |
+| valuation | `shares_float` | shares | normally positive (costs and expenses are positive amounts) | tradable (float) shares |
+| valuation | `pe` | plain multiple | either sign (a loss is negative) | price over earnings of the last fiscal year |
+| valuation | `pe_ttm` | plain multiple | either sign (a loss is negative) | price over trailing twelve months earnings |
+| valuation | `pe_forward` | plain multiple | either sign (a loss is negative) | price over forward earnings |
+| valuation | `pb` | plain multiple | either sign (a loss is negative) | price over book value |
+| valuation | `ps` | plain multiple | normally positive (costs and expenses are positive amounts) | price over sales of the last fiscal year |
+| valuation | `ps_ttm` | plain multiple | normally positive (costs and expenses are positive amounts) | price over trailing twelve months sales |
+| valuation | `dividend_yield` | decimal (0.05 = 5%) | normally positive (costs and expenses are positive amounts) | decimal (0.05 = 5%), trailing twelve months unless the adapter says otherwise |
+| valuation | `turnover_rate` | decimal (0.05 = 5%) | normally positive (costs and expenses are positive amounts) | traded shares over total shares of the day, decimal |
+| valuation | `enterprise_value` | currency units (the row currency, not thousands) | either sign (a loss is negative) | enterprise value |
+| valuation | `ev_ebitda` | plain multiple | either sign (a loss is negative) | enterprise value over EBITDA |
+| valuation | `roe` | decimal (0.05 = 5%) | either sign (a loss is negative) | return on equity, decimal |
+| valuation | `roa` | decimal (0.05 = 5%) | either sign (a loss is negative) | return on assets, decimal |
+
 ## Add common technical indicators
 
 Replace or extend `expressions.outputs` with explicit scalar indicators, then combine or rank their results:

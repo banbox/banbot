@@ -1,6 +1,7 @@
 package expr
 
 import (
+	"fmt"
 	"math"
 	"strconv"
 	"strings"
@@ -237,19 +238,19 @@ func (c *compiler) membershipCall(path string, e *exprlang.Node) (*fcore.Node, e
 	}
 	switch e.Name {
 	case "in_index":
-		code, err := fcore.GroupArg(refdata.GroupKindIndex, name)
+		code, err := groupArg(refdata.GroupKindIndex, name)
 		if err != nil {
 			return nil, c.error(path, e.Args[0], "in_index: %v", err)
 		}
 		return fcore.IndexMember(code, c.currentTF()), nil
 	case "has_flag":
-		code, err := fcore.GroupArg(refdata.GroupKindFlag, name)
+		code, err := groupArg(refdata.GroupKindFlag, name)
 		if err != nil {
 			return nil, c.error(path, e.Args[0], "has_flag: %v", err)
 		}
 		return fcore.FlagMember(code, c.currentTF()), nil
 	}
-	if err := fcore.MembershipGroupArg(name); err != nil {
+	if err := membershipGroupArg(name); err != nil {
 		return nil, c.error(path, e.Args[0], "member: %v", err)
 	}
 	return fcore.Member(name, c.currentTF()), nil
@@ -310,4 +311,31 @@ func (c *compiler) groupCall(path string, e *exprlang.Node) (*fcore.Node, bool, 
 		return fcore.SectorRankBy(x, scheme), true, nil
 	}
 	return fcore.SectorPctRankBy(x, scheme), true, nil
+}
+
+// groupArg validates the argument of in_index (kind refdata.GroupKindIndex) and has_flag (refdata.GroupKindFlag) and
+// returns the bare code. One rule: the argument is the bare code ("000300.SH") or the canonical group id of that
+// kind ("index:000300.SH"), the form the membership tables, member() and the universe `group` use. Any other
+// "<kind>:" prefix, an empty code, a code holding ":" or surrounding blanks are errors.
+func groupArg(kind, arg string) (string, error) {
+	code := arg
+	if head, rest, ok := strings.Cut(arg, ":"); ok {
+		if head != kind {
+			return "", fmt.Errorf("group %q is not a %s group: write the bare code or %q", arg, kind, kind+":<code>")
+		}
+		code = rest
+	}
+	if code == "" || strings.TrimSpace(code) != code || strings.Contains(code, ":") {
+		return "", fmt.Errorf("group %q has no %s code", arg, kind)
+	}
+	return code, nil
+}
+
+// membershipGroupArg validates the argument of member(): the canonical group id "<kind>:<id>".
+func membershipGroupArg(arg string) error {
+	kind, id, ok := strings.Cut(arg, ":")
+	if !ok || kind == "" || id == "" || strings.TrimSpace(arg) != arg {
+		return fmt.Errorf("group %q is not a canonical group id such as %q (in_index and has_flag take the bare code)", arg, refdata.IndexGroup("000300.SH"))
+	}
+	return nil
 }
