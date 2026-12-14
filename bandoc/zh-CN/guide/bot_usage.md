@@ -134,3 +134,32 @@ bot tool bt-result --datadir /path/to/data --config report-config.yml --in /path
 打开 **数据 → 派生序列**，可用表达式或 JSON 声明预览来源腿、对齐和预热。通过 Go 策略回调声明的派生序列，使用已编译策略程序的 `internal inspect-data-plan --help` 查询。
 
 将 `tool data-audit refresh-review` 或 `tool data-audit funding` 输出的 JSON 保存为 `<数据目录>/audit-reports/<ID>.json`，即可在 **数据 → 审计报告** 打开。报告 ID 以字母或数字开始，可包含字母、数字、下划线和连字符。可按时间区间或暂存归档文件名筛选。报告对有权访问该开发端实例的用户可见。
+
+## 补充命令与参数
+
+下表列出上文未涉及的命令与参数，完整参数以 `bot <命令> --help` 为准。
+
+| 命令 | 参数与说明 |
+| --- | --- |
+| `backtest` | `--order-lifecycle`：在时序回测报告旁写出 `order-lifecycle.jsonl` |
+| `trade` / `hub` | `--no-lifecycle`：不记录 robot 生命周期日志 |
+| `kline down` | `--medium db\|file`：数据落地介质 |
+| `instrument import-rules` | `--format yaml\|csv`（默认按文件扩展名）；`--from-venue <场所>`：向该场所适配器索取市场历史 |
+| `series ref-sync` | `--group-kinds`：同步场所列出的这些类型的全部分组（如 `sector`）；`--group-param key=value`：传给场所分组列表的参数；`--swap`：保存发布隔夜融资利率的场所的当日利率 |
+| `tool ranges` | `--source`：序列来源（`kline` 选择全部 K 线表）；`--has-data true\|false`：有数据的区间 / 已检查为空的区间 |
+| `tool bt-factor` | `--down`：下载缺失 K 线；`--interval`（默认 `4M`）：刷新间隔；`--min-back`（`1y`）/ `--max-back`（`2y`）：回看区间 |
+| `tool calc-perfs` / `tool corr` | `--in-type` 输入数据类型；`corr` 另有 `--out-type` 输出类型与 `--run-every` 运行间隔 |
+| `tool merge-assets FILE FILE...` | `--lines`：要提取的曲线名（默认 `Real,Available`）；`--out`（默认 `merged_assets.html`） |
+| `tool data-audit refresh-review` | `--min-fraction`：同时持平标的占比下限 (0,1]；`--min-symbols`：同时持平标的数下限（至少 2） |
+| `internal inspect-data-plan` | `--request` 请求 JSON、`--output` 输出 JSON（需在已编译策略程序中运行） |
+| `mcp token create` / `list` / `revoke <id>` | 管理本机研究 API 令牌，仅限本人操作；`create` 只打印一次令牌，`--ttl`（读权限默认 7 天，操作权限 24 小时） |
+| `mcp doctor` | 检查策略程序、研究路径、MCP 握手与权限；`--timeout`（默认 `20s`）、`--token-file` |
+| `mcp install` | 预览、安装或移除受管 MCP 条目；远程 HTTP 条目用 `--token-file` 提供令牌 |
+| `mcp connect <code\|URL>` | 用一次性配对码连接本机 Agent 客户端；`--no-doctor` 跳过连接检查，`--skills` 同时安装 Banbot 技能 |
+| `mcp gateway pair` | 为 fleet 客户端创建一次性配对码；`--lang zh\|en`、`--ttl-hours`（0 为默认） |
+| `mcp gateway node-token issue` / `revoke` | 签发绑定节点 ID 与账户的节点令牌（令牌只显示一次，`--dashboard-url` 指定审批链接使用的 Dashboard 源）/ 撤销节点的全部令牌，已连接节点数秒内断开 |
+| `research status` / `protocol` / `advance` / `revalidate` | 读取阶段状态与历史 / 读取协议、偏差与修订历史 / 用工作区二进制跑完一次矩阵试验 / 保存冻结计划或运行一次冻结试验（`RUN_DIR [PLAN.json]`） |
+| `research set-protocol RUN_DIR PRESET_OR_FILE` | 替换协议；`--reason` 记录修订原因 |
+| `research stage RUN_DIR STAGE ACTION` | 记录阶段转换或保存叙述；`--note` 记录 failed、blocked、reopen 的原因 |
+| `research audit RUN_DIR PRIMARY` | 写审计、报告证据、评级与指标；`--fidelity faithful\|adapted`（默认 `faithful`）、`--offline`（只校验本地证据，不查询 K 线） |
+| `research register-metrics` / `prune` | 校验并登记试验指标与评级 / 预览或执行已校验的清理（`RUN_DIR`） |
