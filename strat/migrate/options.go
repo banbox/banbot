@@ -97,6 +97,7 @@ func (p *pass) enterOpts(lit *ast.CompositeLit) (opts []string, side string, ok 
 	}
 	side = p.sel("Long")
 	logOn := false
+	var infosVar ast.Expr // Infos given as a map value rather than a literal: spread through a hoisted option list
 	var activation, callback string
 	for _, group := range enterGroups {
 		n := 0
@@ -150,7 +151,8 @@ func (p *pass) enterOpts(lit *ast.CompositeLit) (opts []string, side string, ok 
 		case name == "Infos":
 			m, isMap := v.(*ast.CompositeLit)
 			if !isMap {
-				return nil, "", false, "Infos is not a literal map"
+				infosVar = v
+				continue
 			}
 			for _, e := range m.Elts {
 				ekv, isKV := e.(*ast.KeyValueExpr)
@@ -181,7 +183,29 @@ func (p *pass) enterOpts(lit *ast.CompositeLit) (opts []string, side string, ok 
 	if !logOn {
 		opts = append(opts, p.sel("Quiet")+"()")
 	}
+	if infosVar != nil {
+		return p.spreadInfos(opts, side, infosVar)
+	}
 	return opts, side, true, ""
+}
+
+// spreadInfos handles `Infos: m` with a map value: the options become a list built before the statement holding
+// the call (`opts := []strat.Opt{...}; for k, v := range m { opts = append(opts, strat.Info(k, v)) }`) and the call
+// passes `opts...`. The map must be a map[string]string like the old field.
+func (p *pass) spreadInfos(opts []string, side string, infos ast.Expr) ([]string, string, bool, string) {
+	stmt := p.hoistStmt()
+	if stmt == nil {
+		return nil, "", false, "Infos is not a literal map and the call is not a plain statement: build a []strat.Opt list before the call"
+	}
+	name := p.freshName("enterOpts")
+	text := name + " := []" + p.sel("Opt") + "{" + strings.Join(opts, ", ") + "}\nfor k, v := range " + p.text(infos) + " {\n" +
+		name + " = append(" + name + ", " + p.sel("Info") + "(k, v))\n}\n"
+	if p.hoist != nil && p.hoist.stmt == stmt {
+		p.hoist.text += text
+	} else {
+		p.hoist = &hoist{stmt: stmt, name: name, text: text}
+	}
+	return []string{name + "..."}, side, true, ""
 }
 
 // exitOpts builds the option list of an ExitReq literal. For a call site (quiet) Quiet() is added when Log is
