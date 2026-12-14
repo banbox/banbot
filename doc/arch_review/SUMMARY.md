@@ -172,6 +172,9 @@
 | 配置解析 API | `config.ParseRaw/ParseSpec/ParseSpecFiles/ParseStored/UpgradeConfig` 末位须传 `config.EnvPolicy`（零值为禁用展开）；已存快照与托管部署按禁用解析；web 请求携带的配置默认不展开；写出的配置把 `${` 转义为 `$${` | 嵌入方按信任级别传 `EnvExpandAll()`/`EnvAllow(...)`；托管配置不再使用 `${VAR}`；需要时以 `web --env-expand` 启动 |
 | 策略 SDK 边界 | 稳定 import 集合细化到符号级（`strat`、`orm*`、`factor/runner`、`banexg*`、`zap`）；`RuntimeConfigFor` 不再导出；`RegisterStrategy` 重名时 panic 而不覆盖；引擎构造函数（`NewJob`、`InvokeFactory` 等）移出稳定集合；`factor/runner` 的文件读写限定在数据目录 | 用 `tool sdk-imports --json` 同步白名单；测试中替换策略改用 `engine.ReplaceStrategy` |
 | 实盘执行 | 对账周期进行中到达的指令等待该周期结束再判定，不再以“账户未对账”拒绝；挂单 tick 内报价过期时跳过该 tick，不再冻结账户；合约换月先读取已提交的订单再判断持仓；`--progress-fd` 使用私有副本描述符 | 无需操作 |
+| 配置校验 | 一个市场声明多个 `quote`、或 `type: inverse` 市场未写 `base_currency` 时报 `base_currency_ambiguous`（此前静默取第一个） | 在配置里写明 `base_currency` |
+| 回测选品 | 固定品种池且只有一个候选周期时不再按 `min_tf_score` 剔除；权重回放下未配过滤器时显式 `pairs` 直接作为品种集合；全部被剔除时报错 | 需要旧行为时设 `bt_legacy_tf_score`（`bt_compat: v0.9` 已包含） |
+| 订单消息 | `SignalOrderMsg` 升到 `signal_version` 3，新增 `is_exit`、`position_side`；`RedactConfigText` 只掩取值、保留键名 | 消费方按版本解析 |
 
 ## 6. 遗留限制
 

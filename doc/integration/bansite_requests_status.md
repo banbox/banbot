@@ -75,3 +75,45 @@
 | 能力矩阵 | 按市场的只读声明 | `tool capabilities --json`（无需数据库）给出时区、说明、验证状态与各能力；`--coverage` 查询基本面、成分、汇率的已存覆盖。 |
 
 稳定集合现为符号级：`strat`、`orm`、`orm/ormo`、`orm/fin`、`orm/catalog`、`factor/runner`、`banexg`、`banexg/errs`、`banexg/log`、`zap` 均只放行所列符号；`internal/archtest` 的可达面守卫保证这些符号到不了交易所句柄、完整配置、凭据、数据库句柄与执行写入方。编译进引擎的 Go 策略与引擎同进程，`os`、`net`、`reflect`、`unsafe` 等只能由宿主的 import 检查禁止，进程隔离才是真正的边界。
+
+## 对第五封反馈及其补充的答复
+
+编号沿用来信的分组（甲/乙/丙）。
+
+| 条目 | 结论 |
+|---|---|
+| 丙24 `RedactConfigText` 掩掉键名 | 已修：只掩标量取值，保留键名与结构；非 YAML 或校验失败的文本走逐行处理并失败即关闭。 |
+| 丙25 占位符保留原文 | 新增 `config.EnvKeepLiteral()`：保留 `${...}` 原文；这样解析出的配置不可运行（`env_literal_not_runnable`）。`env_*` 问题均带字段路径与变量名，不带取值。 |
+| 丙26 读模型 | 新增 `ReadCloses`（闭区间）、`BarStats`、`InstrumentQuery.Venues`、`MarketFilter.Venues()`；`MarketFilter` 原已公开。 |
+| 丙27 gonum 与 `PortfolioDefinition` | `gonum` 的 `floats`、`floats/scalar`、`mat`、`mathext`、`optimize`、`stat`、`stat/distuv` 纳入稳定集合；`factor/research.PortfolioDefinition` 及收窄后的组合构建接口已开放；策略工厂路径仍不开放。 |
+| 丙28 `tool symbols --exchange` | 与 `--scope` 等价：上市品种为上市交易所 MIC，加密与场外为场所 id。新增 `--venue` 按承载该品种的场所过滤。 |
+| 甲21 无 `market_snapshot` 的非加密回测 | 离线且场所无法自行给出市场表时，从库内主表构建（规则按时点取）；事实缺失时报 `ErrFactsMissing` 并逐项列出。`tool market-snapshot` 导出快照与 sha256。 |
+| 甲22 固定池被周期得分清空 | WARN 给出阈值与各周期得分，`detail.json` 增 `tfScoreMisses`，全部被剔除时报错并列出得分。固定池且只有一个周期时不再按得分剔除（`bt_compat: v0.9` 与 `bt_legacy_tf_score` 保留旧行为）。 |
+| 甲23 日历回退 | `detail.json` 增 `annualDaysSource`；日历 id 解析不到时 WARN 一次。 |
+| 乙21 账户体检 | `tool check-account --json [--account NAME] [--env prod\|test]`：只读、不占租约、不下单；退出码 0 全部通过、2 有失败。 |
+| 乙22 场所目录 | `tool venues --json`（事实来自 banexg）。`default_markets` 只是适配器默认值，不是支持范围的保证。 |
+| 乙23 实盘静态校验 | `tool validate-config --for live`：不要求时间范围、不联网；需联网的检查由 `check-account` 覆盖。 |
+| 乙24 只平不开 | `GET/POST /api/bot/open_gate`，启动键 `entry_gate.allow_open`；关闭后新开仓以 `entries_closed` 拒绝，平仓与止损止盈照常；状态见 `exec_status.entry_gate`；重启后保持。 |
+| 乙25 平仓判定 | `bot_orders` 与 `SignalOrderMsg`（`signal_version` 3）给出 `is_exit` 与 `position_side`。不提供 `reduce_only`：引擎不记录是否带场所的只减仓标志。 |
+| 8 发版 | 仍待用户决定。 |
+| 17 品种显示名 | 新增 `tool instrument-names import`（CSV/JSON，`--dry-run`）。 |
+| 20 纸面交易 | A 股已有端到端纸面测试（集合竞价、午休、停牌、涨跌停、整手、T+1、费用）。未核实：真实券商下 A 股/港股单、真实行情驱动的纸面交易、港股端到端。 |
+| F1 结构化校验错误 | `validate`/`explain` 返回 `{severity,code,path,line,column,message}`，进程内函数 `expr.Diagnose`。无 PIT 警告。 |
+| F2 元数据 | `tool expr-catalog`：函数调用形式、各类 K 线字段、标准基本面字段的单位/符号/说明。`extra` 长尾字段无元数据。 |
+| F3 行级读取 | `tool fin-rows`、`tool constituents`、`tool yield-curve`（两个后端；基本面按公布时间）。汇率见 P1。 |
+| F4 分析输出 | `factor-analysis` 增多空序列、组合毛/净收益与单边换手、相关矩阵。 |
+| F5 多 horizon | 每个 horizon 只丢弃自身未成熟的截面并计数，按 horizon 输出 IC。 |
+| F9 显式品种池 | 权重回放下未配过滤器时显式 `pairs` 即品种集合，不再依赖 `bt_strict`。 |
+| F10 `in_index` 入参 | 参数在编译期校验，组不存在时报错。 |
+| P1 汇率 | `tool fx-rates [--engine]`；口径：取查询时刻及之前最新一行，先直接币对、再反向、再经账户本位币，缺失不视为 1 或 0。 |
+| P2 年化 | 引擎一直按 `annualDays` 年化；`detail.json` 增 `dailyReturns`，新增 `metrics.MeasuresByReturns(returns, annualDays)`。前端 `return-stats.ts` 仍用 365。 |
+| P4 分项费用 | `detail.json` 增 `feeBreakdown`（含按交易日）。 |
+| A2 记账币种 | 多个 `quote` 或币本位市场未写 `base_currency` 时报 `base_currency_ambiguous`。 |
+| A3 风险摘要 | 已有：`GET /api/bot/risk_summary`，`exec_status` 含开仓闸门、冻结与熔断状态。 |
+| W1 拒单原因 | `rule.RejectCodes()` 为唯一来源，文档表与代码由测试对齐。 |
+| A1 多账户 `api_server` | 未做：Web 层一套处理器绑定单账户，需前置分发，约 5–8 人日。 |
+| P3 分策略日净值 | 未做：现有分组曲线逐组读 K 线盯市，成本不可控；可改给“按策略的每日已实现盈亏”，但口径不同。 |
+| F6 `research --out`、F7 选股漏斗、F8 因子值预览 | 未做（新功能）。评估：各约 1–2 天。 |
+| W2 markets 块生成、W4 建议值 | 未做（新功能）。评估：各约 1–2 天，可做。 |
+| W3 策略 lint | 未做，不建议做静态检查；运行期的前视对照更可靠。 |
+| W5 非加密 PIT 宇宙 | 未做：成分已按时点、`top_by` 只读历史 K 线，建议先用 A 股端到端验证缺口。 |
