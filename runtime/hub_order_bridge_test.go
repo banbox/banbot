@@ -77,6 +77,12 @@ func newHubTSFixtureWithLogger(t *testing.T, callback ords.FnOdCb, logger *zap.L
 	if err != nil {
 		t.Fatal(err)
 	}
+	manager.EnableJournalAudit() // every skipped journal save is checked against the in-memory journal
+	t.Cleanup(func() {
+		if err := manager.AuditJournal(); err != nil {
+			t.Error(err)
+		}
+	})
 	t.Cleanup(func() { manager.CleanUp() })
 	rt.Trading.SetOrderManager("default", manager)
 	return &hubTSFixture{owner: owner, rt: rt, client: client, bridge: bridge, manager: manager, hub: hub, server: server}

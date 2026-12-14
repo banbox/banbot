@@ -82,7 +82,7 @@ func (m *TSOrderMgr) sendPending() {
 		return
 	}
 	for m.Ctx.Err() == nil {
-		m.Mu.Lock()
+		m.Mu.LockClean() // choosing the next command reads the journal; the idle tick must not mark it changed
 		if m.lastError != nil || !m.sendReady {
 			m.Mu.Unlock()
 			return
@@ -142,7 +142,7 @@ func (m *TSOrderMgr) sendPending() {
 func (m *TSOrderMgr) FlushSends(timeout time.Duration) bool {
 	deadline := time.Now().Add(timeout)
 	for {
-		m.Mu.Lock()
+		m.Mu.LockClean()
 		idle := true
 		for _, command := range m.Journal.Commands {
 			if !command.Done {
@@ -167,7 +167,7 @@ func (m *TSOrderMgr) FlushSends(timeout time.Duration) bool {
 // orders is unknown (reconciled by client order id, never resent), "" otherwise. Order objects are shared with
 // strategy code and are never mutated by the sender, so the state is read here, under the manager's lock.
 func (m *TSOrderMgr) SubmitState(orderID int64) string {
-	m.Mu.Lock()
+	m.Mu.LockClean()
 	defer m.Mu.Unlock()
 	return m.submitStateLocked(orderID)
 }

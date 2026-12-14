@@ -106,6 +106,12 @@ func newEmbeddedHubFixture(t testing.TB, mutate func(*biz.SharedOrderBridgeConfi
 	if !ok {
 		t.Fatalf("local-account bridge must install TSOrderMgr, got %T", biz.GetOdMgr(f.rt.Trading, "default"))
 	}
+	manager.EnableJournalAudit() // every skipped journal save is checked against the in-memory journal
+	t.Cleanup(func() {
+		if err := manager.AuditJournal(); err != nil {
+			t.Error(err)
+		}
+	})
 	f.manager = manager
 	t.Cleanup(func() { manager.CleanUp() })
 	return f
