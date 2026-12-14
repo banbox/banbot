@@ -388,7 +388,7 @@ func (s *Storage) requireMigrateOptIn(ctx context.Context, migrate bool) *errs.E
 // that is not visible yet makes this refuse, never act.
 func (s *Storage) requireSchemaPresent(ctx context.Context) *errs.Error {
 	if s == nil || s.pool == nil {
-		return errs.NewMsg(core.ErrDbConnFail, "storage pool is not configured")
+		return nil // no connection to inspect (a storage built around migration hooks)
 	}
 	var probe tableProbe = pgProbe{s}
 	if s.QuestDB {
