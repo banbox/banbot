@@ -17,7 +17,7 @@
 
 ## 查询信封
 
-带 `--json` 的命令输出一个对象：成功为 `{"version":1,"data":...}`，查询本身失败为 `{"version":1,"error":{"code":"…","message":"…"}}`。退出码 `0` 成功，`2` 为参数、查询或输出失败。参见[使用 bot 命令](./bot_usage.md)。
+带 `--json` 的命令输出一个对象：成功为 `{"version":1,"data":...}`，查询本身失败为 `{"version":1,"error":{"code":"…","message":"…"}}`。退出码 `0` 成功，`2` 为参数、查询或输出失败。stdout 只有这一份 JSON 文档：日志和其他提示写入 stderr，整个 stdout 可直接按 JSON 解析（所有带 `--json` 的命令都如此）。参见[使用 bot 命令](./bot_usage.md)。
 
 ## `bot tool validate-config --json`
 
@@ -97,7 +97,7 @@
 
 ## `bot tool db-migrate --json`
 
-列出一次启动会执行的 schema 步骤，不执行、不写入（`--plan`，默认）。`--apply` 执行这些步骤（含破坏性步骤），返回同一结构，`mode` 为 `"apply"`。见 [Schema 保护](./database.md#schema-protection)。
+列出一次启动会执行的 schema 步骤，不执行、不写入（`--plan`，默认）。`--apply` 执行这些步骤（含破坏性步骤），返回同一结构，`mode` 为 `"apply"`；迁移完成后，把旧 `exsymbol` 带入的品种（只有身份与上下市时间）按其代码补上基础币、计价币和结算币，数量见 `instruments_completed`。见 [Schema 保护](./database.md#schema-protection)。
 
 ```json
 {"version":1,"data":{
@@ -112,6 +112,7 @@
 | 字段 | 含义 |
 | --- | --- |
 | `mode`、`applied`、`resulting_version` | `plan` 或 `apply`；是否执行了迁移；命令之后的 schema 版本（plan 为当前版本） |
+| `instruments_completed` | `--apply` 补上币种的品种数（plan 为 0）；规则字段（tick、lot、日历等）要等第一次行情同步，见 [`tool symbols`](#目录与覆盖查询) 的 `facts_pending` |
 | `plan.backend` | `timescaledb` 或 `questdb` |
 | `plan.requires_migrate` | 为 `true` 时有步骤需要 `database.migrate: true`（或 `--apply`） |
 | `steps[].version` | 迁移版本；`0` 表示每次启动都执行的缺失即创建环节 |
@@ -174,7 +175,7 @@
 
 | 命令 | `data` 字段 |
 | --- | --- |
-| `tool symbols` | `items[]`：`sid scope symbol asset kind inverse product base quote settle multiplier tick lot min_qty list_ms delist_ms expiry strike opt_type underlying_sid calendar_id tz status combined ver names`，按 sid 排序；`names[]` 为 `{lang name source}`（每个语言一条，按 lang 排序，无名称为 `[]`），`--q` 也匹配名称；`total`（命中总数）、`next` |
+| `tool symbols` | `items[]`：`sid scope symbol asset kind inverse product base quote settle multiplier tick lot min_qty list_ms delist_ms expiry strike opt_type underlying_sid calendar_id tz status combined facts_pending ver names`，按 sid 排序；`names[]` 为 `{lang name source}`（每个语言一条，按 lang 排序，无名称为 `[]`），`--q` 也匹配名称；`total`（命中总数）、`next`；`facts_pending` 为 `true` 表示该行只有身份、上下市时间和（至多）由代码补出的币种，尚无场所品种表描述它：`tick`、`lot`、`min_qty`、`multiplier`、`calendar_id`、`tz` 未知（0 或空），等第一次行情同步补齐 |
 | `tool symbols --sid N` | `instrument`：上列字段加 `margin_rate max_leverage maker taker fractional` 与 `aliases[]`（`source raw_id start_ms end_ms`）；不存在为 `not_found` |
 | `tool markets` | `markets[]`（`label profile data_venue trade_venue type assets kinds quotes settles instruments`）、`scopes[]`（`scope instruments assets{资产类别:数量}`）；`--tables` 时 `tables[]`（`name description timescale questdb columns[]{name type key} versioned notes`） |
 | `tool calendar` | 无 `--id/--sid`：`calendars[]`（`id tz from_day to_day source updated_ms`）；否则 `calendar`、`days[]`（`date half_day sessions[]{kind start_ms end_ms}`）、`truncated` |
@@ -198,7 +199,7 @@
 | `pct` | `done / total`，范围 `[0, 1]`；最后一行 `pct` 为 1 |
 | `message` | 简短说明 |
 
-每秒最多输出五行，最后一行必定输出。`--progress-fd N` 选择描述符（默认 `1`，即 stdout；`2` 为 stderr；其他值必须是已打开的继承描述符，否则命令以 `invalid_arguments` 失败）。日志同样写入 stdout，需要干净通道的调用方应额外传一个管道（如 `3>progress.pipe` 配合 `--progress-fd 3`）。目前只有时序回测输出进度。
+每秒最多输出五行；成功时最后一行（`pct` 为 1）必定输出，所以耗时很短的回测也至少有 `init` 与最后一行两行，`pct` 不递减。`--separate` 逐策略回测时，各策略的进度按顺序映射到整个运行的 `[0, 1]`。`--progress-fd N` 选择描述符（默认 `1`，即 stdout；`2` 为 stderr；其他值必须是已打开的继承描述符，否则命令以 `invalid_arguments` 失败）。日志同样写入 stdout，需要干净通道的调用方应额外传一个管道（如 `3>progress.pipe` 配合 `--progress-fd 3`）。目前只有时序回测输出进度。
 
 ## 致命错误行
 

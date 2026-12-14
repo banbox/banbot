@@ -356,3 +356,9 @@
 | 任务 | 内容 | 请求编号 | 状态 | 备注 |
 |---|---|---|---|---|
 | W18-MIGRATE | `tool migrate-strategy` 逐文件容错（解析失败的文件进报告 `failed` 并跳过，退出码 1）；迁移表新增第 4 步（`btime`→`calendar`、`biz.ProcessJobOrders`→`orders`、已拆散 `utils`、`StratMake`、`DataSub.ExSymbol`、`s.Symbol`→`s.Ins`、`Short: expr` 提升方向变量、`Dirt: d` 变量）与逐处报告的 `manual` 行（已移除全局量、`s.Entrys` 等）；77 个 bansite 真实旧策略语料回归：可编译 22→36（第二轮：`Orders().PendingEntries/PendingExits`）（`corpusCompileFloor`），其余为 `manual` 站点或夹具自身缺陷；`bt-opt` 无 `--out` 是 932ec935 之前就有的有意设计（输出目录由数据目录与参数哈希推导），已在 roll_btopt 写明替代做法 | 7、19 | 完成 | 分支 refactor/w18-migrate；`len(s.Entrys/Exits)` 机械改写为新增的 `Orders().PendingEntries/PendingExits` |
+
+## 第 19 波（bansite 探测 f4f66a1b 的问题）
+
+| 任务 | 内容 | 请求编号 | 状态 | 备注 |
+|---|---|---|---|---|
+| W19-OUTPUT | `--progress-format json` 只有首行；`--json` 命令 stdout 混入日志；`detail.json` 缺 `fxUnavailable`/`rejectCounts`；`db-migrate` 后品种 quote/settle 为空 | probe f4f66a1b run/db | 完成（分支 refactor/w19-output） | (1) 短回测整段落在 `StagedPrg` 的 100ms 节流内，最后一阶段完成也被丢弃：末阶段完成总进度置 1 且必通知；`--separate` 逐策略回测补上进度映射；`entry/progress_json_e2e_test.go`。(2) banexg 默认日志写 stdout：`cmdkit.ReserveJSONStdout` 在进程入口把 `os.Stdout` 与全局日志改指 stderr，命令树仍写原 stdout；`cli/json_stdout_test.go` 遍历全部 `--json` 命令。(3) `fxUnavailable`/`rejectCounts`/各分组/行内 `fxUnavailable` 等始终输出（`[]`/`{}`），`todayStats`/`accountStatistics` 同；黄金与文档更新。(4) `db-migrate --apply` 末尾 `catalog.CompleteCarriedCurrencies` 按代码补 base/quote/settle（两后端，经 `SaveInstruments` 等待可见）；读模型新增 `facts_pending` 标明规则字段待首次同步 |
