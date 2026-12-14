@@ -93,6 +93,9 @@ func (b *SharedAccountBorrow) ApplyTimeSeriesExit(caller context.Context, comman
 		return nil, err
 	}
 	var results []TimeSeriesExitResult
+	if err = b.service.awaitReconcileCycle(b.Ctx, caller); err != nil {
+		return nil, err
+	}
 	err = b.Use(func(s *SharedAccount) error {
 		ctx, done := JoinedOperationContext(b.Ctx, caller)
 		defer done()

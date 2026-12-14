@@ -113,6 +113,8 @@ func (r *reconciler) settleAndReconcile(id string) (bool, error) {
 
 // reconcile reports whether the worker keeps running (false: a failure froze the account).
 func (r *reconciler) reconcile(reason string) bool {
+	endCycle := r.service.beginReconcileCycle()
+	defer endCycle()
 	if err := r.borrow.RefreshWorkingOrders(r.ctx, r.timing.Clock.NowMS()); err != nil {
 		if r.outage.transient(reason+"-recovery", err) {
 			return true
@@ -160,6 +162,7 @@ func (r *reconciler) reconcile(reason string) bool {
 	// Keeps the loss-stop equity history current while no robot asks.
 	// It is advisory sampling: a failure must not freeze the account.
 	_, _ = r.borrow.LossStopStatus(r.ctx, r.timing.Clock.NowMS())
+	endCycle() // listeners run outside the cycle: they may send commands
 	r.service.NotifyCommitted()
 	return true
 }
@@ -291,14 +294,7 @@ func (w *reportWorker) onReport(report BanexgStreamReport) bool {
 	now := w.timing.Clock.NowMS()
 	switch {
 	case report.ExternalOrder != nil:
-		id := report.UnassignedExchangeID
-		if err := w.borrow.RecoverExternalReport(w.ctx, report); err != nil {
-			w.freeze.fail("private-external/"+id, err, now)
-		} else if err := w.borrow.Reconcile(fmt.Sprintf("private-external-reconcile/%s/%d", id, now), now); err != nil {
-			w.freeze.fail("private-external-reconcile/"+id, err, now)
-		} else if err := w.borrow.AdvancePendingExecution(w.ctx, w.timing.Clock.NowMS()); err != nil && !w.outage.transient("private-external-pending/"+id, err) {
-			w.freeze.fail("private-external-pending/"+id, err, w.timing.Clock.NowMS())
-		}
+		w.onExternalReport(report, now)
 	case report.AccountChanged && report.Err == nil && report.UnassignedExchangeID == "" && report.OrderID == "":
 		// A wake-up only: the first periodic tick after a rate-limit
 		// pause reconciles the same change.
@@ -312,12 +308,32 @@ func (w *reportWorker) onReport(report BanexgStreamReport) bool {
 	case report.Err != nil || report.UnassignedExchangeID != "" || report.OrderID == "":
 		w.freeze.fail("private-report/"+report.UnassignedExchangeID, errors.Join(report.Err, errors.New("execution: unassigned private account report")), now)
 	default:
-		if err := w.borrow.Recover(report.OrderID); err != nil {
-			w.freeze.fail("private-recovery/"+report.OrderID, err, now)
-		} else {
-			w.recon.afterOrderReport(report.OrderID, now)
-		}
+		w.onOrderReport(report, now)
 	}
 	w.service.NotifyCommitted()
 	return true
+}
+
+// onExternalReport recovers an order placed outside the robot and reconciles, as one reconciliation cycle.
+func (w *reportWorker) onExternalReport(report BanexgStreamReport, now int64) {
+	defer w.service.beginReconcileCycle()()
+	id := report.UnassignedExchangeID
+	if err := w.borrow.RecoverExternalReport(w.ctx, report); err != nil {
+		w.freeze.fail("private-external/"+id, err, now)
+	} else if err := w.borrow.Reconcile(fmt.Sprintf("private-external-reconcile/%s/%d", id, now), now); err != nil {
+		w.freeze.fail("private-external-reconcile/"+id, err, now)
+	} else if err := w.borrow.AdvancePendingExecution(w.ctx, w.timing.Clock.NowMS()); err != nil && !w.outage.transient("private-external-pending/"+id, err) {
+		w.freeze.fail("private-external-pending/"+id, err, w.timing.Clock.NowMS())
+	}
+}
+
+// onOrderReport recovers a reported order and reconciles, as one reconciliation cycle: the recovery leaves the
+// account unready until the reconciliation that follows it.
+func (w *reportWorker) onOrderReport(report BanexgStreamReport, now int64) {
+	defer w.service.beginReconcileCycle()()
+	if err := w.borrow.Recover(report.OrderID); err != nil {
+		w.freeze.fail("private-recovery/"+report.OrderID, err, now)
+		return
+	}
+	w.recon.afterOrderReport(report.OrderID, now)
 }

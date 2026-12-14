@@ -490,3 +490,49 @@ func waitUntil(t *testing.T, what string, limit time.Duration, cond func() bool)
 		time.Sleep(time.Millisecond)
 	}
 }
+
+// A reconciliation cycle (working-order refresh, funding fetch, venue snapshot) marks the account unready for its
+// whole length, across several critical sections. A new entry arriving inside the cycle must not be refused as
+// "not reconciled": the cycle is routine and ends ready, so the command waits for it and is then admitted.
+func TestReportWorkerCycleDoesNotRefuseAnEntryArrivingInsideIt(t *testing.T) {
+	rig := newReportRig(t)
+	inside, release := make(chan struct{}), make(chan struct{})
+	var releaseOnce sync.Once
+	unblock := func() { releaseOnce.Do(func() { close(release) }) }
+	t.Cleanup(unblock) // a failing run must not leave the worker parked in the fetch
+	rig.fake.Set(func() {
+		rig.fake.onRecover = func(context.Context, *account.SharedAccountBorrow) error {
+			close(inside)
+			<-release
+			return nil
+		}
+	})
+	rig.fake.reports <- account.BanexgStreamReport{AccountChanged: true}
+	select {
+	case <-inside:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the reconcile cycle did not start")
+	}
+	if rig.ready() {
+		t.Fatal("the cycle must have the account unready while it runs")
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := rig.b.ApplyPendingCommand(context.Background(), rig.createCommand(), 12)
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		t.Fatalf("an entry was decided inside the cycle: %v", err)
+	case <-time.After(150 * time.Millisecond):
+	}
+	unblock()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("an entry waiting for a routine cycle was refused: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the entry never resumed after the cycle")
+	}
+}
