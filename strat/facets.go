@@ -23,7 +23,7 @@ type JobFacts struct{ j *StratJob }
 // JobWallet is the account facet of a job (see StratJob.Wallet).
 type JobWallet struct{ j *StratJob }
 
-// Orders returns the order facet: CanOpen, List/Count/Lists/On order queries, AvgPrice/AvgCost,
+// Orders returns the order facet: CanOpen, List/Count/Lists/On order queries, PendingEntries/PendingExits, AvgPrice/AvgCost,
 // SetStopLoss/SetTakeProfit and RollEntry.
 func (s *StratJob) Orders() JobOrders { return JobOrders{s} }
 

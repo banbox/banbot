@@ -945,6 +945,8 @@ strat method JobOrders.Count
 strat method JobOrders.List
 strat method JobOrders.Lists
 strat method JobOrders.On
+strat method JobOrders.PendingEntries
+strat method JobOrders.PendingExits
 strat method JobOrders.RollEntry
 strat method JobOrders.SetStopLoss
 strat method JobOrders.SetTakeProfit

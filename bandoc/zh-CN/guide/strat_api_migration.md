@@ -128,7 +128,8 @@
 | `s.Symbol.Exchange` / `ExgReal` / `Market` / `Combined` | manual: 对应 `Instrument.Scope`（交易所）、`Asset` / `Kind` / `Inverse`（市场）、`Kind`（组合）；已改名为 `s.Ins` |
 | `s.MaxOpenLong` / `s.MaxOpenShort`（读取） | manual: 用于判断方向是否被禁用时改为 `s.Orders().CanOpen(false)` / `s.Orders().CanOpen(true)`；其他用途 manual |
 | `s.MaxOpenLong = n` / `s.MaxOpenShort = n`（写入） | manual: 在策略声明里设置 `Spec.EachMaxLong` / `Spec.EachMaxShort`（`-1` 禁用该方向，`0` 不限） |
-| `s.Entrys` / `s.Exits` / `s.TPMaxs` | manual: 引擎自有的请求队列与回撤记录，作者看不到。`len(s.Entrys) > 0` 守卫问的是本根 K 线内更早的回调是否已排入开仓：在 `s.More` 里自行记一个标志，只有一个回调开仓时可直接删掉该判断 |
+| `len(s.Entrys)` / `len(s.Exits)` | `s.Orders().PendingEntries()` / `s.Orders().PendingExits()`（`Enter` / `Exit` 已排队、尚未提交的请求数；只读计数） |
+| `s.Entrys` / `s.Exits` / `s.TPMaxs` | manual: 队列归引擎所有：要查看或修改已排队的请求，请自行在 `s.More` 里记录提交过的内容；`s.TPMaxs` 是回撤记录，作者没有对应物 |
 | `s.ExgStopLoss = false`（或 job 字面量里的 `ExgStopLoss: false`） | manual: 策略声明里 `Spec.LocalStopLoss: true` |
 | `s.ExgTakeProfit = false`（或 `ExgTakeProfit: false`） | manual: 策略声明里 `Spec.LocalTakeProfit: true` |
 | `s.ExgStopLoss = true` / `s.ExgTakeProfit = true` / `s.CloseLong = true` / `s.CloseShort = true`（或 job 字面量里的同名项） | 删除（本来就是默认值） |

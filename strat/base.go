@@ -1010,6 +1010,28 @@ func (v JobOrders) List(side Side) []*ormo.InOutOrder {
 	}
 }
 
+// PendingEntries is the number of entry requests this job has queued (Enter calls) that the engine has not
+// submitted yet; it is 0 at the start of a callback unless an earlier callback of the same bar queued one.
+func (v JobOrders) PendingEntries() int {
+	s := v.j
+	state := s.executionState()
+	state.Mu.Lock()
+	n := len(s.entrys)
+	state.Mu.Unlock()
+	return n
+}
+
+// PendingExits is the number of exit requests this job has queued (Exit calls) that the engine has not
+// submitted yet.
+func (v JobOrders) PendingExits() int {
+	s := v.j
+	state := s.executionState()
+	state.Mu.Lock()
+	n := len(s.exits)
+	state.Mu.Unlock()
+	return n
+}
+
 // Count returns the number of open orders of a side (Both: long and short).
 func (v JobOrders) Count(side Side) int {
 	s := v.j
