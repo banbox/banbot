@@ -215,7 +215,7 @@ K 线与通用序列：
 | kline_physical.go | TimescaleDB 物理 K 线覆盖清单与校验（只检查不修复） |
 | kline_visibility.go | QuestDB K 线窗口/覆盖/写后行的可见性轮询（经 `qdbx.Visibility`），超时返回 `ErrTimeout` |
 | bar_enrich.go | 按能力补齐表族列：`BarEnricher`（涨跌停价、结算价/持仓量，按补齐类别 `BarEnrichLimit`/`BarEnrichSettle` 尽力而为），`BarFamily.EnrichKinds()/LimitBandFields()`（定义在 orm 根包 `bar_enrich.go`），见“行情表族” |
-| bar_enrich_gap.go | 补齐缺口：记录（`sranges` 伪表 `bar_enrich:<kind>`）、查询（`BarEnrichGaps`/`BarEnrichGapsOf`/`HasBarEnrichGap`）、下次下载时重试（`RetryBarEnrichGaps`）、向已有 bar 行回写表族列（`updateBarColumns`）与 QuestDB 可见性确认 |
+| bar_enrich_gap.go | 补齐缺口：记录（`sranges` 伪表 `bar_enrich:<kind>`）、查询（`BarEnrichGaps`/`BarEnrichGapsOf`/`HasBarEnrichGap`）、下次下载时重试（`RetryBarEnrichGaps`）、向已有 bar 行只填空地回写表族列（`updateBarColumns`，`IS NULL` 守卫）与 QuestDB 可见性确认 |
 | ohlcv_series.go | K 线 DataSeries 的查询/写入（PG COPY、QuestDB INSERT）、聚合合并、保留字段与 NULL 语义；列集合一律取自表族 |
 | kline.go | 旧 `banexg.Kline` 接口的查询与写入，K 线区间与 holes 更新，插入所有权 |
 | srange.go | sranges 进程内缓存、合并、`UpdateSRanges`（QuestDB 分支） |
@@ -502,7 +502,7 @@ K 线按资产模式分表，全部存原始价（不复权）。表名 `bar_<fa
 - 补齐是尽力而为（`orm/series/bar_enrich_gap.go`）：bar 总是入库。某一类别（`limit` = 涨跌停价与昨收，`settle` = 结算价/持仓量）的请求出错时，该类别的列留空（NULL），其余列照常写入；本次下载不再重试该类别，只记一条警告（每品种每次下载一条）。
   - 缺口记录：复用 `sranges`（TimescaleDB）/`sranges_q`（QuestDB），`tbl = bar_enrich:<kind>`、`timeframe` = 存储周期、`[start_ms, stop_ms)` = 未补齐的 bar 区间，`has_data = true` 表示待补，`false` 表示已补。没有 bar 表叫这个名字，按 bar 表读 sranges 的逻辑都不受影响；区间合并、QuestDB 版本/墓碑、进程内覆盖层、压缩全部沿用。由下载周期聚合出来的存储周期（时段日历 1m→5m→15m→1h，全天候另有 1h→1d）会继承 NULL，同一批 bar 也按其 bar 边界向外对齐记为这些周期的缺口。
   - 写入顺序：缺口先于该批 bar 写入（崩溃不会留下没有标记的 bar；缺口写不进去则该批失败）。QuestDB 上下载结束时等待缺口记录在库内可见，超时只告警、记录保留。
-  - 重试：该品种的下一次下载（即使请求的 bar 区间已全部覆盖）对每个有缺口的存储周期执行 `RetryBarEnrichGaps`：只处理落在 bar 覆盖（`sranges` 的 bar 表记录）内的部分——重新请求参考数据，按与下载相同的规则算出各 bar 的列值（`DayEnd` 列只在日线上），对取值相同的连续 bar（通常是一个交易日）发一条 `UPDATE` 回写表族列（不写 NULL；语句没有 `IS NULL` 条件，取到的非空值会覆盖该区间已存的值），再把这些列读回比对，全部可见后才清除缺口（QuestDB 上轮询等待 WAL 应用；超时返回错误、缺口保留）。bar 覆盖记为无数据（`has_data = false`）的部分直接清除；没有覆盖记录的部分、有覆盖但读不到 bar 的部分保留（一次读空不构成清除依据），因此聚合周期里尚未闭合的桶对应的缺口会留到该桶入库之后。请求再次失败时缺口保留并告警一次。按页处理（`BarEnrichRetryPage` 根 bar 一页），逐页清除，可中断续做。场所没有对应能力时不请求、缺口不动。
+  - 重试：该品种的下一次下载（即使请求的 bar 区间已全部覆盖）对每个有缺口的存储周期执行 `RetryBarEnrichGaps`：只处理落在 bar 覆盖（`sranges` 的 bar 表记录）内的部分——重新请求参考数据，按与下载相同的规则算出各 bar 的列值（`DayEnd` 列只在日线上），对取值相同的连续 bar（通常是一个交易日）按列各发一条 `UPDATE` 回写表族列（只填空：语句带 `<列> IS NULL`，不写 NULL，已存的值——用户修正的、其他写入方在缺口记录之后写入的——不会被覆盖；缺口的含义就是“列为 NULL = 尚未取到”），再读回确认这些 bar 的每个列都有值（自己写入的或原有的），全部可见后才清除缺口（QuestDB 上轮询等待 WAL 应用；超时返回错误、缺口保留）。bar 覆盖记为无数据（`has_data = false`）的部分直接清除；没有覆盖记录的部分、有覆盖但读不到 bar 的部分保留（一次读空不构成清除依据），因此聚合周期里尚未闭合的桶对应的缺口会留到该桶入库之后。请求再次失败时缺口保留并告警一次。按页处理（`BarEnrichRetryPage` 根 bar 一页），逐页清除，可中断续做。场所没有对应能力时不请求、缺口不动。
   - 读取：`series.Store` 的 `BarEnrichGapsOf(ctx, sid, tf, kind)`、`BarEnrichGaps(ctx, sid, tf)`（该品种表族全部类别合并；非存储周期取其读取来源的存储周期）、`HasBarEnrichGap(ctx, ins, kind)`（每个补齐类别一次查询，表族没有补齐列的品种不查询）。缺口内的 NULL 表示“尚未取得”，不是“没有涨跌停”。`DelKData` 删除某周期 bar 时一并清除其缺口。
   - 回放侧：`TfSeriesLoader` 对存有价带列（`BarFamily.LimitBandFields()`，即由 `limit.upper`/`limit.lower` 供给的列）的表族总是读取这些列；feeder 在预热之外的每根已闭合 bar 上检查，首次遇到价带为 NULL/缺失时把品种记入 `RuntimeDeps.MissingLimitSids()`（`LimitMissing(sid)`、`Feeder.LimitMissing()`），非实盘模式下每品种每次运行告警一次（`data/limit_gap.go`）。行情只读的参考品种与没有价带列的表族不检查。
 - 分区（`BarFamily.Parts`，理由见 `bar_family.go` 注释：单分区/块行数控制在千万级以内，使乱序写入与压缩代价可控）：
