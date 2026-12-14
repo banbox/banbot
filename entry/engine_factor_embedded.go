@@ -115,6 +115,9 @@ func (s *explicitEntrySession) planFactorLive(ctx context.Context, snapshot *con
 		if err != nil {
 			return nil, err
 		}
+		if err := bindFactorLiveGrid(&prepared, binding.Symbols); err != nil {
+			return nil, err
+		}
 		plan.configs[index] = prepared
 	}
 	var err error

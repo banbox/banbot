@@ -432,6 +432,10 @@ type e2eSetup struct {
 	Options func(o *RunOptions)
 	// Checks asserts the result of ONE backend (called once per backend).
 	Checks func(t *testing.T, res *e2eResult)
+	// RawOut replaces the detail.json/orders.gob loading for runs that write other artifacts (a factor run): it
+	// reads the output directory of ONE backend, asserts, and returns the normalized text the backends are compared
+	// by.
+	RawOut func(t *testing.T, outDir string) string
 }
 
 const e2eScriptName = "e2e:script"
@@ -550,6 +554,9 @@ func e2eRunOne(t *testing.T, name, tag string, b e2eBackend, scenario func(env *
 	}
 	if runErr := runExplicitBackTest(args); runErr != nil {
 		t.Fatalf("runExplicitBackTest on %s: %v\nconfig:\n%s", b.Name, runErr, cfgText)
+	}
+	if setup.RawOut != nil {
+		return &e2eResult{Backend: b.Name, OutDir: out, Tag: tag, Dump: setup.RawOut(t, out)}
 	}
 	res := e2eLoadResult(t, b.Name, tag, out)
 	if setup.Checks != nil {

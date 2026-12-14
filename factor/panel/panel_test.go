@@ -804,3 +804,29 @@ func TestPanelRankMatchesSortedBruteForce(t *testing.T) {
 		}
 	}
 }
+
+// The research (panel) grid and the engines' decision grid are one rule: the dates of a panel close exactly at the
+// grid times of fcore.GridClock for the same calendar and daily timeframe, around the clock and on a session
+// calendar with a DST change (New York, 2024-03-10).
+func TestPanelGridIsTheDecisionGridClock(t *testing.T) {
+	cases := map[string]*calendar.Calendar{
+		"cn":   cnCalendar(t, 20240101, 20241231, 20240101),
+		"us":   usCalendar(t, 20240101, 20241231, 20240101),
+		"24x7": nil,
+	}
+	from, to := utc(2024, 2, 26, 0, 0), utc(2024, 3, 20, 0, 0)
+	for name, cal := range cases {
+		grid, err := NewPanelGrid(name, cal, from, to)
+		if err != nil {
+			t.Fatal(err)
+		}
+		clock := fcore.CalendarClock(86_400_000, cal)
+		want := []int64{}
+		for at := clock.Next(from); at <= to; at = clock.Next(at) {
+			want = append(want, at)
+		}
+		if !slices.Equal(grid.Times, want) || len(want) < 10 {
+			t.Fatalf("%s: panel times %v, decision grid %v", name, grid.Times, want)
+		}
+	}
+}

@@ -2,6 +2,7 @@ package engine
 
 import (
 	"fmt"
+	"os"
 	"strings"
 	"testing"
 
@@ -87,5 +88,24 @@ func TestScoreStillRemovesPairsOutsideAFixedSingleTimeframePool(t *testing.T) {
 	jobs, rep := tfScoreRun(t, "tfscore_zero", func(_ *config.Config, p *config.RunPolicyConfig) { p.MinTfScore = &zero })
 	if len(jobs) != 2 || len(rep.Misses) != 0 {
 		t.Fatalf("min_tf_score 0: jobs %v report %+v", jobs, rep)
+	}
+}
+
+// The standalone configs under testdata/bt_legacy_tf_score differ in exactly the one switch.
+func TestBtLegacyTfScoreStandaloneConfigs(t *testing.T) {
+	load := func(name string) *config.Config {
+		raw, err := os.ReadFile("testdata/bt_legacy_tf_score/" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		spec, _, perr := config.ParseStored(raw, name, config.EnvExpandAll())
+		if perr != nil {
+			t.Fatalf("%s: %v", name, perr)
+		}
+		return spec.View()
+	}
+	def, legacy := load("default.yml"), load("legacy.yml")
+	if def.BTLegacyTfScore || !legacy.BTLegacyTfScore || len(def.Policies) != 1 || len(def.Policies[0].Pairs) != 2 {
+		t.Fatalf("default=%v legacy=%v policies=%+v", def.BTLegacyTfScore, legacy.BTLegacyTfScore, def.Policies)
 	}
 }

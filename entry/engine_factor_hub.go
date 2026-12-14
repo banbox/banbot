@@ -112,6 +112,9 @@ func newHubFactorEngines(ctx context.Context, rt *runtimepkg.Runtime, configs []
 		if err != nil {
 			return f, err
 		}
+		if err := bindFactorLiveGrid(&prepared, binding.Symbols); err != nil {
+			return f, err
+		}
 		f.configs[i] = prepared
 		writer, err := client.WriterLease(ctx, binding.Account, ledger.StrategyID(c.StrategyID))
 		if err != nil {

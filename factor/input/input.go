@@ -65,6 +65,9 @@ type Rules struct {
 	TerminalSettlementSource string
 	DecisionInterval         int64
 	DecisionDelayMS          int64
+	// Grid is the decision grid of the run (where bars of the decision timeframe close). The zero value means the
+	// epoch grid anchored at each chunk's start.
+	Grid fcore.GridClock
 	// IsOption and IsSpot classify an instrument SID for the funding-stream checks; nil means false.
 	IsOption, IsSpot func(sid int32) bool
 }
@@ -340,33 +343,44 @@ func (a *ArchiveInput) Close() error {
 // replayInput merges source batches and decision grids without materializing
 // the historical timeline. Its only lookahead is one bounded source batch.
 type replayInput struct {
-	input                     HistoricalInput
-	next                      HistoricalBatch
-	loaded, ended             bool
-	decision, last, end, step int64
-	sourceEvents              bool
+	input               HistoricalInput
+	next                HistoricalBatch
+	loaded, ended       bool
+	decision, last, end int64
+	sourceEvents        bool
+	clock               fcore.GridClock // the decision grid
+	delay               int64
 }
 
 func NewReplayInput(input HistoricalInput, c Rules, chunk Chunk) *replayInput {
 	from := chunk.From
+	clock := c.Grid
+	if clock.Interval() <= 0 {
+		clock = fcore.EpochClock(c.DecisionInterval, chunk.From)
+	}
 	if warmup, ok := input.(HistoricalWarmupInput); ok && warmup.WarmupFrom() < from {
 		lookback := from - warmup.WarmupFrom()
 		steps := lookback / c.DecisionInterval
 		if lookback%c.DecisionInterval != 0 {
 			steps++
 		}
-		if steps <= from/c.DecisionInterval {
+		if clock.Session() {
+			if back, ok := clock.Back(from, int(steps)); ok {
+				from = back
+			}
+		} else if steps <= from/c.DecisionInterval {
 			from -= steps * c.DecisionInterval
 		}
 	}
+	// decisions fall on the grid: the first grid time at or after the start, then one bar after another
 	next := int64(math.MaxInt64)
-	if from <= math.MaxInt64-c.DecisionDelayMS {
-		next = from + c.DecisionDelayMS
+	if first := clock.Next(from - 1); first <= math.MaxInt64-c.DecisionDelayMS {
+		next = first + c.DecisionDelayMS
 	}
 	if c.SourceEventDecisions {
 		next = math.MaxInt64
 	}
-	return &replayInput{input: input, decision: next, end: chunk.To, step: c.DecisionInterval, last: -1, sourceEvents: c.SourceEventDecisions}
+	return &replayInput{input: input, decision: next, end: chunk.To, last: -1, sourceEvents: c.SourceEventDecisions, clock: clock, delay: c.DecisionDelayMS}
 }
 func (r *replayInput) Next(ctx context.Context) (HistoricalBatch, error) {
 	if !r.loaded && !r.ended {
@@ -400,10 +414,10 @@ func (r *replayInput) Next(ctx context.Context) (HistoricalBatch, error) {
 		r.last = at
 	}
 	if !r.sourceEvents && r.decision == at {
-		if at > math.MaxInt64-r.step {
+		if grid := r.clock.Next(at - r.delay); grid > math.MaxInt64-r.delay {
 			r.decision = math.MaxInt64
 		} else {
-			r.decision += r.step
+			r.decision = grid + r.delay
 		}
 	}
 	return result, nil

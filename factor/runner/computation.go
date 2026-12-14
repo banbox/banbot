@@ -85,7 +85,8 @@ func computationKey(c Config, plan *fcore.Plan) (string, error) {
 		DecisionSource, DecisionTimeFrame string
 		RollingUniverse                   *finputs.RollingUniverseConfig `json:",omitempty"`
 		SideInputs                        string                         `json:",omitempty"`
-	}{c.ComputationContext, chunks, inputIdentity, plan.Hash(), spec, c.DecisionInterval, c.DecisionDelayMS, c.SourceEventDecisions, c.Factor.Source, c.Factor.TimeFrame, c.EffectiveRollingUniverse(), c.sideInputs().Identity()})
+		GridCalendar                      string                         `json:",omitempty"`
+	}{c.ComputationContext, chunks, inputIdentity, plan.Hash(), spec, c.DecisionInterval, c.DecisionDelayMS, c.SourceEventDecisions, c.Factor.Source, c.Factor.TimeFrame, c.EffectiveRollingUniverse(), c.sideInputs().Identity(), c.GridCalendarID})
 	return string(raw), err
 }
 func (g *ComputationGroup) acquire(c Config, plan *fcore.Plan) (*sharedComputation, error) {

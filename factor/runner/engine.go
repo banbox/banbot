@@ -72,6 +72,8 @@ type replayRun struct {
 	sequence        uint64
 	lastTime        int64
 	lastSourceGrid  int64
+	grid            fcore.GridClock // the decision grid of the current chunk
+	align           alignmentTally
 
 	closers []func(*error) // run in reverse registration order, like deferred calls
 }
@@ -494,7 +496,14 @@ func (rt *replayRun) replayChunk(ctx context.Context, chunk finput.Chunk) (err e
 			sharer.ShareBatchRecords()
 		}
 	}
-	driver := finput.NewReplayInput(input, rt.c.InputRules(), chunk)
+	anchor := chunk.From
+	if rt.policy != nil {
+		anchor = 0
+	}
+	rt.grid = rt.c.gridClock(anchor)
+	rules := rt.c.InputRules()
+	rules.Grid = rt.grid
+	driver := finput.NewReplayInput(input, rules, chunk)
 	for {
 		batch, nextErr := driver.Next(ctx)
 		if errors.Is(nextErr, io.EOF) {
@@ -846,17 +855,9 @@ func (rt *replayRun) settleTargets(ctx context.Context, now int64) (err error) {
 
 // decisionGrid decides whether this batch closes a decision grid.
 func (rt *replayRun) decisionGrid(rd *round) error {
-	now, chunk, sourceGrid := rd.now, rd.chunk, rd.sourceGrid
+	now, sourceGrid := rd.now, rd.sourceGrid
 	grid := now - rt.c.DecisionDelayMS
-	gridOffset := chunk.From
-	if rt.policy != nil {
-		gridOffset = 0
-	}
-	if origin := barGridOrigin(rt.c.DecisionInterval); origin != 0 {
-		// multi-day bars (3d, 1w ...) close on the engine's own origin (1970-01-02 / 01-05), not on epoch multiples
-		gridOffset = origin
-	}
-	decisionBatch := grid > 0 && (grid-gridOffset)%rt.c.DecisionInterval == 0
+	decisionBatch := rt.grid.IsGrid(grid)
 	if rt.c.SourceEventDecisions {
 		grid = sourceGrid
 		decisionBatch = grid > 0
@@ -888,9 +889,15 @@ func (rt *replayRun) snapshotStage(ctx context.Context, rd *round) error {
 	if err != nil || rd.skip {
 		return err
 	}
-	snapshot, freezeErr, err := rt.freezeSnapshot(ctx, spec, grid, now, visible)
+	snapshot, freezeErr, err := rt.freezeSnapshot(ctx, spec, grid, now, visible, rd.decisionWarming)
 	if err != nil {
 		return err
+	}
+	if !rd.decisionWarming {
+		var incomplete *fcore.SnapshotIncompleteError
+		if errors.As(freezeErr, &incomplete) {
+			rt.align.note(rt, incomplete.Status, grid)
+		}
 	}
 	at := &snapshotAttempt{spec: spec, snapshot: snapshot, err: freezeErr}
 	if err = rt.reducePIT(ctx, rd, at, visible); err != nil {
@@ -1009,7 +1016,7 @@ func (rt *replayRun) rollingUniverse(ctx context.Context, rd *round, spec *fcore
 // freezeSnapshot opens a barrier round for spec, feeds the visible records and
 // freezes it. freezeErr is the soft freeze outcome (for example an incomplete
 // snapshot); err reports hard failures.
-func (rt *replayRun) freezeSnapshot(ctx context.Context, spec fcore.SnapshotSpec, grid, now int64, visible []fstore.VersionRecord) (snapshot *fcore.Snapshot, freezeErr, err error) {
+func (rt *replayRun) freezeSnapshot(ctx context.Context, spec fcore.SnapshotSpec, grid, now int64, visible []fstore.VersionRecord, warming bool) (snapshot *fcore.Snapshot, freezeErr, err error) {
 	req, reqErr := requirements(rt.plan, spec, grid)
 	if reqErr != nil {
 		return nil, nil, reqErr
@@ -1017,6 +1024,9 @@ func (rt *replayRun) freezeSnapshot(ctx context.Context, spec fcore.SnapshotSpec
 	requested := map[fcore.StreamKey]bool{}
 	for _, r := range req {
 		requested[fcore.StreamKey{SID: r.SID, Source: r.Source, TimeFrame: r.TimeFrame}] = true
+	}
+	if !warming {
+		rt.align.required += len(req)
 	}
 	token, err := rt.barrier.Begin(ctx, rt.plan.Hash(), spec, req, now+rt.c.ExpiryMS)
 	if err != nil {
@@ -1453,6 +1463,7 @@ func (rt *replayRun) finalizeResult(ctx context.Context) (err error) {
 			rt.result.PairsResidual = fin(rt.result.PairsNAVReturn - rt.result.PairsGrossPnL)
 		}
 	}
+	rt.result.Issues = rt.alignmentIssues()
 	rt.result.NodeCount = rt.plan.NodeCount()
 	rt.result.NodeUpdates = rt.engine.session.Updates()
 	return nil

@@ -20,6 +20,7 @@ import (
 	finputs "github.com/banbox/banbot/factor/inputs"
 	fportfolio "github.com/banbox/banbot/factor/portfolio"
 	"github.com/banbox/banbot/factor/research"
+	"github.com/banbox/banbot/market/calendar"
 	"github.com/banbox/banexg/utils"
 )
 
@@ -103,7 +104,12 @@ type DecisionConfig struct {
 	DecisionInterval    int64
 	DecisionDelayMS     int64
 	LatencyMS, ExpiryMS int64
-	LabelWaitMS         int64
+	// GridCalendar is the reference calendar of the decision grid (see fcore.GridClock): decisions fall on the
+	// ends of the bars of DecisionInterval on this calendar. nil or an around-the-clock calendar selects the
+	// epoch grid (UTC-aligned buckets). GridCalendarID names it for run identity and diagnostics.
+	GridCalendar   *calendar.Calendar `json:"-"`
+	GridCalendarID string             `json:",omitempty"`
+	LabelWaitMS    int64
 	// PITMinUniverseRatio (067): weights-mode decisions drop instruments without input at the grid and go on, as
 	// long as >= this share (default 0.5, min 2 names) of the Investable universe remains; < 0 disables the PIT
 	// reduction (old behaviour: skip the whole decision).
@@ -192,6 +198,9 @@ type Result struct {
 	UniverseDrops         int `json:",omitempty"`
 	UniverseDropDecisions int `json:",omitempty"`
 	DelistExits           int `json:",omitempty"`
+	// Issues are structured findings about the run (severity, code, path): a decision grid the data does not follow
+	// (factor_grid_misaligned, error: the run is then reported incomplete) or follows only partly.
+	Issues []research.Issue `json:",omitempty"`
 	// 070: pairs mode periods in which every pair was paused (a leg missing); not counted in Incomplete.
 	PausedPeriods int `json:",omitempty"`
 	// 071: cumulative adverse cost of PIT exits (recovered gaps: adjustment to the worse price; delist: penalty).
@@ -308,7 +317,8 @@ func runAssumptions(c Config) (string, error) {
 		ReceptionReplay                                             bool
 		Ranges                                                      [][2]int64
 		Execution                                                   faccount.ExecutionConfig
-	}{c.Prices, c.FundingSource, c.OptionExpirySource, c.TerminalSettlementSource, c.SourceEventDecisions, c.Factor.Source, c.Factor.TimeFrame, c.InitialNAV, c.ExpiryMS, c.LabelWaitMS, c.Snapshot.ReplayTime != 0, ranges, e})
+		GridCalendar                                                string `json:",omitempty"`
+	}{c.Prices, c.FundingSource, c.OptionExpirySource, c.TerminalSettlementSource, c.SourceEventDecisions, c.Factor.Source, c.Factor.TimeFrame, c.InitialNAV, c.ExpiryMS, c.LabelWaitMS, c.Snapshot.ReplayTime != 0, ranges, e, c.GridCalendarID})
 	if err != nil {
 		return "", err
 	}
@@ -372,6 +382,21 @@ func barGridOrigin(intervalMS int64) int64 {
 	_, offsetSecs := utils.GetTfAlignOrigin(int(intervalMS / 1000))
 	return int64(offsetSecs) * 1000
 }
+
+// gridClock is the decision grid of the run. anchor is where an epoch grid starts (a chunk's start, or the
+// origin of multi-day buckets); a session calendar ignores it: the grid is where the calendar's bars end.
+func (c Config) gridClock(anchor int64) fcore.GridClock {
+	if !c.GridCalendar.Full() {
+		return fcore.CalendarClock(c.DecisionInterval, c.GridCalendar)
+	}
+	if origin := barGridOrigin(c.DecisionInterval); origin != 0 {
+		anchor = origin // multi-day bars (3d, 1w ...) close on the engine's own origin, not on epoch multiples
+	}
+	return fcore.EpochClock(c.DecisionInterval, anchor)
+}
+
+// GridClock is the decision grid of a live run: the epoch grid has no run-start anchor there.
+func (c Config) GridClock() fcore.GridClock { return c.gridClock(0) }
 
 // InputRules derives what an input needs from the run configuration.
 func (c Config) InputRules() finput.Rules {

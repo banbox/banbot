@@ -15,6 +15,7 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/factor/research"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/orm/download"
 	"github.com/banbox/banbot/script/stratjs"
@@ -274,7 +275,7 @@ func finishUnifiedFactorBacktestSkipped(path string, file eventsFile, cleanup fu
 		status, reasons = "incomplete", []string{resultErr.Error()}
 	}
 	for _, result := range results {
-		if result.Unresolved > 0 {
+		if result.Unresolved > 0 || research.HasError(result.Issues) {
 			status = "incomplete"
 		}
 	}
