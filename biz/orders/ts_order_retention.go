@@ -141,3 +141,54 @@ func (m *TSOrderMgr) retireLotsLocked(keys []string, now int64) {
 	m.markDirtyLocked()
 	m.Deps.Logger().Debug("hub journal: settled lots retired", zap.Int("lots", len(keys)), zap.Int("kept", len(m.Journal.Lots)))
 }
+
+// settleSweep carries the page-end settle's view of settled lots: which views may stand, and when retention is
+// checked. It is created per page under m.Mu.
+type settleSweep struct {
+	m          *TSOrderMgr
+	now        int64 // the committer's clock, read at first use
+	anySettled bool
+	staged     bool // strategy SetInfo writes wait for their lot's next view
+}
+
+func (m *TSOrderMgr) newSettleSweep() *settleSweep {
+	return &settleSweep{m: m, staged: m.anyStagedInfo()}
+}
+
+func (w *settleSweep) clock() int64 {
+	if w.now == 0 {
+		w.now = w.m.committer().now().UnixMilli()
+	}
+	return w.now
+}
+
+// viewStands reports a settled lot whose latest view is still valid: nothing touched it since it was built.
+func (w *settleSweep) viewStands(key string, lot *HubProjectedLot) bool {
+	if !lot.viewSettled || !lot.settled() || w.m.Journal.Plans[key] != nil || (w.staged && w.m.hasStagedInfo(lot.Record.Metadata.OrderID)) {
+		return false
+	}
+	w.anySettled = true
+	return true
+}
+
+// viewBuilt records whether the view just built is of a settled lot, and since when.
+func (w *settleSweep) viewBuilt(key string, lot *HubProjectedLot) {
+	if settled := lot.settled() && w.m.Journal.Plans[key] == nil; settled != lot.viewSettled {
+		lot.viewSettled, lot.settledAtMS = settled, w.clock()
+		w.anySettled = w.anySettled || settled
+	}
+}
+
+// retire applies the retention rules at the end of a complete page (live committers only).
+func (w *settleSweep) retire(pageComplete bool) {
+	m := w.m
+	if !pageComplete || m.committer().capabilities().KeepSettledLots {
+		return
+	}
+	if w.anySettled {
+		m.retireSettledLotsLocked(w.clock())
+	}
+	if len(m.Journal.Retired) > 0 {
+		m.forgetRetiredLocked(w.clock())
+	}
+}

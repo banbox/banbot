@@ -618,15 +618,7 @@ func (m *TSOrderMgr) settlePageLocked(page exacct.TimeSeriesProjectionPage, reco
 	complete := m.Journal.Cursor >= page.Snapshot.Checkpoint
 	var endDeliveries []hubOrderDelivery
 	frozen := m.committer().capabilities().SettledLotsFrozen
-	var now int64 // the committer's clock, read when a lot is first settled or retention is checked
-	clock := func() int64 {
-		if now == 0 {
-			now = m.committer().now().UnixMilli()
-		}
-		return now
-	}
-	anySettled := false
-	staged := m.anyStagedInfo() // strategy SetInfo writes wait for their lot's next view
+	sweep := m.newSettleSweep()
 	for key, lot := range m.Journal.Lots {
 		if frozen && lot.Archived && lot.Terminal {
 			continue
@@ -637,8 +629,7 @@ func (m *TSOrderMgr) settlePageLocked(page exacct.TimeSeriesProjectionPage, reco
 			lot.viewSettled = false
 			m.markDirtyLocked()
 		}
-		if lot.viewSettled && lot.settled() && m.Journal.Plans[key] == nil && !(staged && m.hasStagedInfo(lot.Record.Metadata.OrderID)) {
-			anySettled = true
+		if sweep.viewStands(key, lot) {
 			continue // settled and untouched since its view was built: that view stands
 		}
 		newEnd := complete && m.MarkEntryEndLocked(key, lot, held[key]) // marks the journal when it returns true
@@ -665,10 +656,7 @@ func (m *TSOrderMgr) settlePageLocked(page exacct.TimeSeriesProjectionPage, reco
 		lock.Lock()
 		ods[od.ID] = od
 		lock.Unlock()
-		if settled := lot.settled() && m.Journal.Plans[key] == nil; settled != lot.viewSettled {
-			lot.viewSettled, lot.settledAtMS = settled, clock()
-			anySettled = anySettled || settled
-		}
+		sweep.viewBuilt(key, lot)
 		// Journals written before entry-end callbacks existed hold ended lots
 		// that were announced differently: they are marked, not announced.
 		if newEnd && !restore && m.Journal.EndNotifyInit {
@@ -684,14 +672,7 @@ func (m *TSOrderMgr) settlePageLocked(page exacct.TimeSeriesProjectionPage, reco
 		m.Journal.EndNotifyInit = true
 		m.markDirtyLocked()
 	}
-	if complete && !restore && !m.committer().capabilities().KeepSettledLots {
-		if anySettled {
-			m.retireSettledLotsLocked(clock())
-		}
-		if len(m.Journal.Retired) > 0 {
-			m.forgetRetiredLocked(clock())
-		}
-	}
+	sweep.retire(complete && !restore)
 	if len(endDeliveries) > 0 {
 		sort.Slice(endDeliveries, func(i, j int) bool { return endDeliveries[i].ID < endDeliveries[j].ID })
 		// (the page's save is a persist point whenever deliveries are returned: settleAndSavePage)
