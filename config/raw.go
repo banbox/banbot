@@ -40,7 +40,8 @@ type Raw struct {
 	parseOnly            bool // ParseRaw: no command line, so no time range is required or resolved
 	lenient              bool // stored snapshot: removed and unknown keys become warnings
 	warnings             []string
-	issues               []Issue // non-fatal findings of the layers (secret_in_user_config)
+	issues               []Issue  // non-fatal findings of the layers (secret_in_user_config)
+	scrub                envScrub // values ${VAR} expansion substituted: never echoed by a message
 }
 
 // LoadRaw reads and merges the configuration sources named by args (default files, --config files, inline
@@ -95,7 +96,7 @@ func loadRaw(args *LoadOptions, showLog, lenient bool) (*Raw, *errs.Error) {
 			userLevel[i] = true
 		}
 	}
-	raw, err := readRaw(paths, inline, names, userLevel, showLog, lenient)
+	raw, err := readRaw(paths, inline, names, userLevel, showLog, lenient, input.Env)
 	if err != nil {
 		return nil, err
 	}
@@ -103,9 +104,11 @@ func loadRaw(args *LoadOptions, showLog, lenient bool) (*Raw, *errs.Error) {
 	return raw, nil
 }
 
-// ParseRaw parses in-memory YAML documents (paths name them for messages and path resolution).
-func ParseRaw(raws [][]byte, paths []string) (*Raw, *errs.Error) {
-	raw, err := parseRawLayers(raws, paths, nil, false)
+// ParseRaw parses in-memory YAML documents (paths name them for messages and path resolution). env decides
+// what their ${VAR} references may read; a host parsing configuration it did not write passes EnvDisabled()
+// or an EnvAllow / EnvLookup policy.
+func ParseRaw(raws [][]byte, paths []string, env EnvPolicy) (*Raw, *errs.Error) {
+	raw, err := parseRawLayers(raws, paths, nil, false, env)
 	if raw != nil {
 		raw.parseOnly = true
 	}
@@ -113,7 +116,7 @@ func ParseRaw(raws [][]byte, paths []string) (*Raw, *errs.Error) {
 }
 
 // readRaw reads the files (resolving symlinks) and parses them with the inline documents appended.
-func readRaw(paths []string, inline [][]byte, inlineNames []string, userLevel []bool, showLog, lenient bool) (*Raw, *errs.Error) {
+func readRaw(paths []string, inline [][]byte, inlineNames []string, userLevel []bool, showLog, lenient bool, env EnvPolicy) (*Raw, *errs.Error) {
 	raws := make([][]byte, len(paths))
 	names := make([]string, len(paths))
 	for i, path := range paths {
@@ -130,7 +133,7 @@ func readRaw(paths []string, inline [][]byte, inlineNames []string, userLevel []
 			log.Info("Using " + resolved)
 		}
 	}
-	return parseRawLayers(append(raws, inline...), append(names, inlineNames...), userLevel, lenient)
+	return parseRawLayers(append(raws, inline...), append(names, inlineNames...), userLevel, lenient, env)
 }
 
 // configDocument checks the document shape: one YAML document, a mapping root, no duplicate keys and no
@@ -160,7 +163,7 @@ func configDocument(raw []byte) error {
 	if err := root.Decode(&values); err != nil {
 		return err
 	}
-	for key := range values {
+	for _, key := range slices.Sorted(maps.Keys(values)) {
 		if key == "execution" {
 			continue
 		}
@@ -206,7 +209,13 @@ func configVersionIsV2(raw []byte) bool {
 }
 
 // userLevel[i] marks layer i as a user-level file, which must not carry literal credentials.
-func parseRawLayers(raws [][]byte, paths []string, userLevel []bool, lenient bool) (*Raw, *errs.Error) {
+func parseRawLayers(raws [][]byte, paths []string, userLevel []bool, lenient bool, env EnvPolicy) (res *Raw, rerr *errs.Error) {
+	var scrub envScrub
+	defer func() {
+		if rerr != nil {
+			rerr = scrub.err(rerr)
+		}
+	}()
 	var warnings []string
 	var issues []Issue
 	var pendingEnv []pendingEnvIssue
@@ -224,7 +233,8 @@ func parseRawLayers(raws [][]byte, paths []string, userLevel []bool, lenient boo
 			}
 			return nil, errs.New(core.ErrBadConfig, yamlIssue(err, paths[i]))
 		}
-		layer, envPaths, envIssues, err := expandLayerEnv(raw)
+		layer, envPaths, envValues, envIssues, err := expandLayerEnv(raw, env)
+		scrub.add(envValues, envPaths)
 		if err != nil {
 			return nil, errs.New(core.ErrBadConfig, yamlIssue(err, paths[i]))
 		}
@@ -266,12 +276,12 @@ func parseRawLayers(raws [][]byte, paths []string, userLevel []bool, lenient boo
 	if err := fatalEnvIssues(pendingEnv, origins); err != nil {
 		return nil, errs.New(core.ErrBadConfig, err)
 	}
-	for name := range aliasedAccounts {
+	for _, name := range slices.Sorted(maps.Keys(aliasedAccounts)) {
 		if !declaredAccounts[name] {
 			return nil, errs.New(core.ErrBadConfig, NewIssue(CodeAccountUnknown, "execution.accounts."+name, "execution.accounts.%s refers to an unknown account", name))
 		}
 	}
-	return &Raw{fields: cloneStringMap(merged), origins: origins, llm: llmMerged, lenient: lenient, warnings: warnings, issues: issues}, nil
+	return &Raw{fields: cloneStringMap(merged), origins: origins, llm: llmMerged, lenient: lenient, warnings: scrub.texts(warnings), issues: issues, scrub: scrub}, nil
 }
 
 func joinPath(parent, key string) string {
@@ -313,8 +323,8 @@ func validateLayerSections(layer map[string]any) error {
 		}
 	}
 	if accounts, ok := layer["accounts"].(map[string]any); ok {
-		for name, raw := range accounts {
-			fields, _ := raw.(map[string]any)
+		for _, name := range slices.Sorted(maps.Keys(accounts)) {
+			fields, _ := accounts[name].(map[string]any)
 			overrides := make(map[string]any)
 			for _, key := range accountExecutionKeys {
 				if value, exists := fields[key]; exists {
@@ -441,6 +451,10 @@ func (r *Raw) decode() (*Config, *errs.Error) {
 		}
 	}
 	cfg := &Config{AccountExecution: make(map[string]map[string]any)}
+	if !r.scrub.empty() {
+		scrub := r.scrub
+		cfg.scrub = &scrub
+	}
 	if accounts, ok := root["accounts"].(map[string]any); ok {
 		for name, raw := range accounts {
 			fields, _ := raw.(map[string]any)

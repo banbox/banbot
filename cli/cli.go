@@ -145,16 +145,36 @@ func (a *App) ExecuteContext(ctx context.Context, args []string) (execErr error)
 	}()
 	ctx = entry.WithRoot(ctx, a.root)
 	command := a.NewRootCommand()
-	if isImplicitWebInvocation(args) {
+	if rest := stripRootFlags(args); isImplicitWebInvocation(rest) {
+		// `banbot --port 8000`: the web command has no root flags, so a leading --error-format is consumed
+		// here (the failure format is read from the raw arguments, see cmdkit.ErrorFormatJSON)
 		command = a.newWebCommand()
 		command.SilenceErrors = true
 		command.SilenceUsage = true
+		args = rest
 	}
 	if cmdkit.SetJSONQueryInvocation(command, args) {
 		cmdkit.ReserveJSONStdout(ctx, command)
 	}
 	command.SetArgs(args)
 	return command.ExecuteContext(ctx)
+}
+
+// stripRootFlags returns args without the root persistent flags (`--error-format`) that lead the command
+// line, so the first remaining word is the subcommand (or a flag of the implicit `web` command).
+func stripRootFlags(args []string) []string {
+	rest := args
+	for len(rest) > 0 {
+		switch {
+		case rest[0] == "--error-format" && len(rest) > 1:
+			rest = rest[2:]
+		case strings.HasPrefix(rest[0], "--error-format="):
+			rest = rest[1:]
+		default:
+			return rest
+		}
+	}
+	return rest
 }
 
 func isImplicitWebInvocation(args []string) bool {

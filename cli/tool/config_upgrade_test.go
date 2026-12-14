@@ -30,7 +30,7 @@ func TestUpgradedConfigsPassValidateConfig(t *testing.T) {
 			for _, m := range regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)\}`).FindAllStringSubmatch(res.YAML, -1) {
 				t.Setenv(m[1], "x")
 			}
-			got := ValidateConfig(&config.LoadOptions{ConfigData: res.YAML, NoDefault: true}, true)
+			got := ValidateConfig(&config.LoadOptions{ConfigData: res.YAML, NoDefault: true, Env: config.EnvExpandAll()}, true)
 			// a live configuration has no backtest time range; that is the only problem allowed
 			for _, problem := range got.Problems {
 				if problem.Code == "time_range_required" {
@@ -86,7 +86,7 @@ func TestConfigUpgradeJSONGolden(t *testing.T) {
 	if err != nil || !bytes.Equal(report, want) {
 		t.Fatalf("config-upgrade report JSON changed (UPDATE_GOLDEN=1 regenerates): %v\n%s", err, report)
 	}
-	if !ValidateConfig(&config.LoadOptions{ConfigData: env.Data.YAML, NoDefault: true}, true).OK {
+	if !ValidateConfig(&config.LoadOptions{ConfigData: env.Data.YAML, NoDefault: true, Env: config.EnvExpandAll()}, true).OK {
 		t.Fatalf("upgraded YAML is invalid:\n%s", env.Data.YAML)
 	}
 }

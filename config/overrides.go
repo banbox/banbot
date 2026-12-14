@@ -65,6 +65,8 @@ func (c *Config) applyTimeRange(args *LoadOptions) error {
 		if err != nil {
 			return NewIssue(CodeTimeInvalid, "timerange", "timerange: %s", err.Error())
 		}
+	} else if args.TimeRangeOptional {
+		return nil
 	} else {
 		return NewIssue(CodeTimeRangeRequired, "time_start", "`time_start` in yml is required")
 	}

@@ -75,7 +75,8 @@ func normalizeConfigLayer(layer map[string]any, marked bool) ([]string, error) {
 				if account == nil {
 					account = make(map[string]any)
 				}
-				for key, value := range fields {
+				for _, key := range slices.Sorted(maps.Keys(fields)) {
+					value := fields[key]
 					if _, exists := account[key]; exists {
 						return nil, fmt.Errorf("accounts.%s.%s is also set in execution.accounts", name, key)
 					}
@@ -114,7 +115,8 @@ func normalizeConfigLayer(layer map[string]any, marked bool) ([]string, error) {
 				if err := validateAdvanced(fmt.Sprintf("run_policy[%d]", i), fields); err != nil {
 					return nil, err
 				}
-				for key, value := range fields {
+				for _, key := range slices.Sorted(maps.Keys(fields)) {
+					value := fields[key]
 					if _, exists := policy[key]; exists {
 						return nil, fmt.Errorf("run_policy[%d].%s is also set in factor", i, key)
 					}
@@ -162,7 +164,8 @@ func normalizeMarketLayer(layer map[string]any) error {
 		if !ok {
 			return fmt.Errorf("markets must be a mapping of label to market")
 		}
-		for label, value := range markets {
+		for _, label := range slices.Sorted(maps.Keys(markets)) {
+			value := markets[label]
 			if value == nil {
 				continue
 			}
@@ -180,9 +183,11 @@ func normalizeMarketLayer(layer map[string]any) error {
 		}
 	}
 	if accounts, ok := layer["accounts"].(map[string]any); ok {
-		for name, raw := range accounts {
-			account, _ := raw.(map[string]any)
-			for key, value := range account {
+		// sorted, so the same problem is reported on every run
+		for _, name := range slices.Sorted(maps.Keys(accounts)) {
+			account, _ := accounts[name].(map[string]any)
+			for _, key := range slices.Sorted(maps.Keys(account)) {
+				value := account[key]
 				if key == "prod" || key == "test" {
 					if err := normalizeCredentialLayer("accounts."+name+"."+key, value); err != nil {
 						return err
@@ -229,15 +234,16 @@ func sanitizeStoredLayer(layer map[string]any, source string, warnings *[]string
 		}
 	}
 	accounts, _ := layer["accounts"].(map[string]any)
-	for name, raw := range accounts {
-		account, _ := raw.(map[string]any)
-		for key, value := range account {
+	for _, name := range slices.Sorted(maps.Keys(accounts)) {
+		account, _ := accounts[name].(map[string]any)
+		for _, key := range slices.Sorted(maps.Keys(account)) {
+			value := account[key]
 			if key == "prod" || key == "test" {
 				block, ok := value.(map[string]any)
 				if !ok {
 					continue
 				}
-				for item := range block {
+				for _, item := range slices.Sorted(maps.Keys(block)) {
 					if !slices.Contains(credentialKeys, item) {
 						warn("accounts.%s.%s.%s is not a credential key", name, key, item)
 						delete(block, item)

@@ -16,7 +16,7 @@ func TestUnknownKeysAreRejectedWithTheClosestKey(t *testing.T) {
 		{"accounts: {a: {prod: {api_ky: x}}}\n", `accounts.a.prod.api_ky is not a credential key`},
 		{"api_server: {users: [{usr: a}]}\n", `api_server.users[0].usr is not a configuration key`},
 	} {
-		_, err := ParseSpec([]byte(tc.yaml), "bad.yml")
+		_, err := ParseSpec([]byte(tc.yaml), "bad.yml", EnvExpandAll())
 		if err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), "bad.yml") {
 			t.Errorf("%q: error = %v, want %q naming bad.yml", tc.yaml, err, tc.want)
 		}
@@ -28,7 +28,7 @@ func TestUnknownKeysAreRejectedWithTheClosestKey(t *testing.T) {
 		"venues: {binance: {anything: 1}}\n",
 		"config_version: 2\n",
 	} {
-		if _, err := ParseSpec([]byte(ok), "ok.yml"); err != nil {
+		if _, err := ParseSpec([]byte(ok), "ok.yml", EnvExpandAll()); err != nil {
 			t.Errorf("%q rejected: %v", ok, err)
 		}
 	}
@@ -40,17 +40,17 @@ func TestEnumAndRangeDeclarationsAreEnforced(t *testing.T) {
 		"run_policy: [{name: A, dirt: sideways}]\n", "bt_rules_before_first: later\n",
 		"database: {qdb_mem_pct: 2}\n",
 	} {
-		if _, err := ParseSpec([]byte(bad), "bad.yml"); err == nil {
+		if _, err := ParseSpec([]byte(bad), "bad.yml", EnvExpandAll()); err == nil {
 			t.Errorf("accepted %q", bad)
 		}
 	}
-	if _, err := ParseSpec([]byte("env: dry_run\nrun_policy: [{name: A, dirt: long}]\n"), "ok.yml"); err != nil {
+	if _, err := ParseSpec([]byte("env: dry_run\nrun_policy: [{name: A, dirt: long}]\n"), "ok.yml", EnvExpandAll()); err != nil {
 		t.Fatal(err)
 	}
 }
 
 func TestDefaultsApplyForRuntimeAndAreRecordedAsOrigins(t *testing.T) {
-	spec, err := ParseSpec([]byte("limit_vol_secs: 7\nbase_currency: USDT\nmarkets: {crypto: {venue: binance, type: linear}}\n"), "d.yml")
+	spec, err := ParseSpec([]byte("limit_vol_secs: 7\nbase_currency: USDT\nmarkets: {crypto: {venue: binance, type: linear}}\n"), "d.yml", EnvExpandAll())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,7 +81,7 @@ func TestDefaultsApplyForRuntimeAndAreRecordedAsOrigins(t *testing.T) {
 
 func TestEnvExpansionIsRecordedInOrigins(t *testing.T) {
 	t.Setenv("BANBOT_TEST_URL", "postgres://x")
-	spec, err := ParseSpec([]byte("database: {url: '${BANBOT_TEST_URL}', max_pool_size: 3}\n"), "e.yml")
+	spec, err := ParseSpec([]byte("database: {url: '${BANBOT_TEST_URL}', max_pool_size: 3}\n"), "e.yml", EnvExpandAll())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,7 +94,7 @@ func TestEnvExpansionIsRecordedInOrigins(t *testing.T) {
 }
 
 func TestSpecDerivationDoesNotAlias(t *testing.T) {
-	spec, err := ParseSpec([]byte("stake_amount: 5\nrun_policy: [{name: A, params: {x: 1}}]\nmarkets: {crypto: {venue: binance}}\n"), "s.yml")
+	spec, err := ParseSpec([]byte("stake_amount: 5\nrun_policy: [{name: A, params: {x: 1}}]\nmarkets: {crypto: {venue: binance}}\n"), "s.yml", EnvExpandAll())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -197,7 +197,7 @@ func TestExtensionKeyAnchorsSurviveLayers(t *testing.T) {
 	if err := os.WriteFile(path, []byte("x-defaults: &d {stake_rate: 2}\nrun_policy:\n  - {name: A, <<: *d}\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	spec, err := ParseSpecFiles([]string{path}, false)
+	spec, err := ParseSpecFiles([]string{path}, false, EnvExpandAll())
 	if err != nil || spec.View().Policies[0].StakeRate != 2 {
 		t.Fatalf("anchor merge: %v", err)
 	}

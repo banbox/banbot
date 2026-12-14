@@ -37,6 +37,9 @@ type DevDeps struct {
 	ConfigPaths []string
 	SetupOnly   bool
 	SetupArgs   *config.LoadOptions
+	// RequestEnv is what ${VAR} in configuration supplied by a request may read; the zero value rejects
+	// references, so request text cannot read the server environment unless the operator opted in.
+	RequestEnv  config.EnvPolicy
 	Maintenance ddata.DataToolsRunner
 	// BacktestPreflight validates engine configuration without opening services.
 	BacktestPreflight func(*config.Spec) error
@@ -60,6 +63,7 @@ func NewDevServer(deps DevDeps) (*DevServer, *errs.Error) {
 func newDevServer(deps DevDeps) *DevServer {
 	core := common.NewCore(deps.Data, deps.ConfigPaths, deps.SetupOnly, devapi.CloneSetupArgs(deps.SetupArgs), deps.BacktestExecutor)
 	core.Scripts = deps.Scripts
+	core.RequestEnv = deps.RequestEnv
 	s := &DevServer{Core: core}
 	s.data = ddata.New(core, deps.Maintenance)
 	s.backtest = backtest.New(core, deps.BacktestPreflight, deps.InspectBacktest)

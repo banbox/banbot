@@ -22,6 +22,9 @@ type Process struct {
 	// Root is the process owner the run belongs to (kill switch, process registry, script wiring). nil makes the
 	// run create a Root of its own: it then shares nothing with other runs.
 	Root *Root
+	// RequestEnv is the ${VAR} policy of configuration a Web request supplies (web server only); the zero
+	// value rejects references so request text cannot read the server environment.
+	RequestEnv config.EnvPolicy
 }
 
 // RunOptions are the inputs of the back-test / trade / research family: the process plus the output and

@@ -42,6 +42,7 @@ type Common struct {
 	CPUProfile  bool
 	MemProfile  bool
 	NetOff      bool
+	NoEnvExpand bool
 
 	explicit map[string]bool
 	btStrict bool
@@ -65,6 +66,7 @@ func (c *Common) Bind(fs *pflag.FlagSet) {
 	fs.BoolVar(&c.CPUProfile, "cpu-profile", false, "enable CPU profiling")
 	fs.BoolVar(&c.MemProfile, "mem-profile", false, "enable memory profiling")
 	fs.BoolVar(&c.NetOff, "net-off", false, "disable network requests")
+	fs.BoolVar(&c.NoEnvExpand, "no-env-expand", false, "reject ${VAR} references in the configuration (env_expand_disabled) instead of reading the process environment")
 }
 
 // Capture records which flags the caller supplied; only those override explicit zero values of the YAML.
@@ -72,6 +74,15 @@ func (c *Common) Capture(fs *pflag.FlagSet) {
 	c.explicit = make(map[string]bool)
 	fs.Visit(func(flag *pflag.Flag) { c.explicit[flag.Name] = true })
 	c.btStrict = fs.Changed("bt-strict")
+}
+
+// env is the ${VAR} policy of the command: every reference reads the process environment unless
+// --no-env-expand is given.
+func (c *Common) env() config.EnvPolicy {
+	if c.NoEnvExpand {
+		return config.EnvDisabled()
+	}
+	return config.EnvExpandAll()
 }
 
 // Process is the typed process input the flags describe. Flag groups add their overrides to Process.Load.
@@ -83,6 +94,7 @@ func (c *Common) Process() entry.Process {
 			ConfigData:    c.ConfigData,
 			DataDir:       c.DataDir,
 			NoDefault:     c.NoDefault,
+			Env:           c.env(), // by default the operator owns the command line, files and environment
 			TimeZone:      c.TimeZone,
 			MaxPoolSize:   c.MaxPoolSize,
 			BTStrictSet:   c.btStrict,

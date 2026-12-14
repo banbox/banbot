@@ -41,7 +41,7 @@ bot backtest --datadir /path/to/data --no-default --config experiment.yml
 
 ## 凭据与环境变量
 
-**环境变量引用。** 任一配置层（文件、`--config-data`、stdin）的每个字符串值都可引用进程环境，这是对外承诺的语法：
+**环境变量引用。** 命令行下，任一配置层（文件、`--config-data`、stdin）的每个字符串值都可引用进程环境，这是对外承诺的语法（解析配置的库调用方须自行选择展开策略，见下文「展开策略」）：
 
 | 写法 | 含义 |
 | --- | --- |
@@ -50,6 +50,18 @@ bot backtest --datadir /path/to/data --no-default --config experiment.yml
 | `$${` | 字面量 `${`（转义）；单独的 `$` 与 `$VAR` 不展开 |
 
 展开发生在 YAML 解码之后，只作用于值：映射键、注释与 YAML 结构不展开，展开出来的文本也不能改变文档结构。未加引号的标量按展开后的文本定型（`port: ${PORT}` 得整数），加引号的保持字符串；含 `$` 的 bcrypt 哈希请写成 `"${HASH_VAR}"`。合并后的字段若被后面的层覆盖，被覆盖层里的占位符不需要变量（`config.yml` 写 `${VAR}`、`config.local.yml` 写字面值是合法的）。引用语法不合法（如 `${A-B}`、缺少 `}`）报 `env_var_invalid`。两个错误码都是类型化问题，`tool validate-config` 会在 `problems` 中给出。`venues.<id>`、`accounts.<name>.prod/test`、`database.url`、通知渠道与 `llm_models` 的凭据都用同一语法；`tool config-upgrade` 保留 `${VAR}` 原文，不写入展开后的值。
+
+**展开策略。** 谁能让 `${VAR}` 读到进程环境，由解析方决定，而不是由配置文本决定：
+
+| 策略 | 谁用 | `${VAR}` 的行为 |
+| --- | --- | --- |
+| 全部展开（`config.EnvExpandAll()`） | 命令行（默认）、Web 服务自己的 `--config` 文件 | 读整个进程环境 |
+| 禁用（`config.EnvDisabled()`，零值） | 解析不是自己写的配置的宿主；Web 请求提交的配置（默认）；已存快照 | 每个引用都是错误 `env_expand_disabled`（字段仍被生效层提供时才致命；`$${` 转义仍可用，已存快照解析时降为警告） |
+| 允许名单 / 查询函数（`config.EnvAllow(names...)`、`config.EnvLookup(fn)`） | 只想让用户引用少数变量的宿主 | 只读名单内（或 `fn` 返回）的变量，其余按未设置处理（`env_var_missing` 或取默认值） |
+
+命令行：`--no-env-expand`（所有命令的公共参数，`tool validate-config` 也有）改用「禁用」。Web：`web --env-expand` 让请求提交的配置（编辑器内联文件、草稿、优化请求）也读服务环境，默认关闭；服务自己的 `--config` 与数据目录文件始终展开。写出的有效配置（`EffectiveYAML`、`MarshalYAML`、托管部署的配置）会把字面 `${` 转义为 `$${`，因此在另一个进程中重新加载时不会被再次展开。
+
+**展开出来的值不会进入任何消息。** 校验错误会引用出错的值（`env must be one of prod, test, dry_run, got "…"`）；值来自 `${VAR}` 时，问题、错误、警告、`tool validate-config` 与 `tool config-upgrade` 的输出里一律替换为 `***`（本字段及其父子字段全部替换，其他字段只替换 4 个字符及以上的值）。
 
 **两级配置。** 站点或平台把配置分成两层，凭据不进用户编辑的文件：
 

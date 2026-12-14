@@ -19,11 +19,11 @@ func timeSeriesConfig(spec *Spec, err *errs.Error) (*Config, *errs.Error) {
 }
 
 func ParseYmlConfig(data []byte, path string) (*Config, *errs.Error) {
-	return timeSeriesConfig(ParseSpec(data, path))
+	return timeSeriesConfig(ParseSpec(data, path, EnvExpandAll()))
 }
 
 func ParseConfigs(paths []string, showLog bool) (*Config, *errs.Error) {
-	return timeSeriesConfig(ParseSpecFiles(paths, showLog))
+	return timeSeriesConfig(ParseSpecFiles(paths, showLog, EnvExpandAll()))
 }
 
 func GetConfig(args *LoadOptions, showLog bool) (*Config, *errs.Error) {

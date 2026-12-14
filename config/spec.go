@@ -43,6 +43,7 @@ type Spec struct {
 
 	warnings []string // stored snapshots: what the lenient parse tolerated
 	issues   []Issue  // non-fatal findings of the source layers, see LayerIssues
+	scrub    envScrub // values ${VAR} expansion substituted: SecretValues lists them
 }
 
 // Warnings lists the removed or unknown keys and out-of-range values a lenient parse of a stored snapshot
@@ -197,7 +198,7 @@ func (s *Spec) WithStrategyDir(strategyDir string) *Spec {
 func (s *Spec) with(cfg *Config) *Spec {
 	return &Spec{
 		cfg: cfg, effective: cloneStringMap(s.effective), origins: maps.Clone(s.origins), args: s.args,
-		dataDir: s.dataDir, strategyDir: s.strategyDir, location: s.location, runtime: s.runtime, issues: s.issues,
+		dataDir: s.dataDir, strategyDir: s.strategyDir, location: s.location, runtime: s.runtime, issues: s.issues, scrub: s.scrub,
 	}
 }
 
@@ -322,7 +323,7 @@ func (s *Spec) EffectiveYAML(redact bool) ([]byte, error) {
 		redactAccountCredentials(fields["accounts"])
 		redactConfigFields(fields)
 	}
-	return yaml.Marshal(fields)
+	return yaml.Marshal(escapeEnvValues(fields))
 }
 
 // Hash is the SHA-256 of the redacted effective configuration, computed once.
@@ -488,6 +489,16 @@ func effectiveField(root map[string]any, path string) (any, bool) {
 // normalized for a Runtime (ForRuntime): an unset key keeps meaning "unset" for the planners that read a spec
 // before any runtime exists.
 func (r *Raw) Spec() (*Spec, *errs.Error) {
+	spec, err := r.spec()
+	if err != nil {
+		return nil, r.scrub.err(err)
+	}
+	spec.scrub = r.scrub
+	spec.warnings = r.scrub.texts(spec.warnings)
+	return spec, nil
+}
+
+func (r *Raw) spec() (*Spec, *errs.Error) {
 	cfg, err := r.decode()
 	if err != nil {
 		return nil, err
@@ -526,7 +537,7 @@ func (r *Raw) Spec() (*Spec, *errs.Error) {
 		}
 		r.warnings = append(r.warnings, verr.Error())
 	}
-	return &Spec{cfg: cfg, effective: effective, origins: origins, args: input, dataDir: r.dataDir, strategyDir: r.strategyDir, location: location, warnings: slices.Clone(r.warnings), issues: slices.Clone(r.issues)}, nil
+	return &Spec{cfg: cfg, effective: effective, origins: origins, args: input, dataDir: r.dataDir, strategyDir: r.strategyDir, location: location, warnings: slices.Clone(r.warnings), issues: slices.Clone(r.issues), scrub: r.scrub}, nil
 }
 
 // LoadSpec loads, merges, validates and freezes the configuration named by args: the read-only entry boundary
@@ -541,8 +552,12 @@ func LoadSpec(args *LoadOptions, showLog bool) (*Spec, *errs.Error) {
 
 // ParseSpec parses one in-memory document (path names it for messages and relative paths) without command-line
 // arguments. It never installs globals, opens services or rewrites the source.
-func ParseSpec(data []byte, path string) (*Spec, *errs.Error) {
-	raw, err := ParseRaw([][]byte{data}, []string{path})
+//
+// env decides what ${VAR} references in data may read. A host that parses configuration it did not write
+// (a web service validating user submissions) must not pass EnvExpandAll(): the references would read the
+// host's environment. EnvDisabled() rejects them; EnvAllow / EnvLookup expand only what the caller names.
+func ParseSpec(data []byte, path string, env EnvPolicy) (*Spec, *errs.Error) {
+	raw, err := ParseRaw([][]byte{data}, []string{path}, env)
 	if err != nil {
 		return nil, err
 	}
@@ -551,7 +566,7 @@ func ParseSpec(data []byte, path string) (*Spec, *errs.Error) {
 
 // ParseSpecFiles loads a chain of configuration files with the usual layer rules; `$`/`@` paths resolve
 // against the data directory.
-func ParseSpecFiles(paths []string, showLog bool) (*Spec, *errs.Error) {
+func ParseSpecFiles(paths []string, showLog bool, env EnvPolicy) (*Spec, *errs.Error) {
 	resolved := make([]string, len(paths))
 	for i, path := range paths {
 		if strings.HasPrefix(path, "$") || strings.HasPrefix(path, "@") {
@@ -563,7 +578,7 @@ func ParseSpecFiles(paths []string, showLog bool) (*Spec, *errs.Error) {
 		}
 		resolved[i] = path
 	}
-	raw, err := readRaw(resolved, nil, nil, nil, showLog, false)
+	raw, err := readRaw(resolved, nil, nil, nil, showLog, false, env)
 	if err != nil {
 		return nil, err
 	}
@@ -659,7 +674,7 @@ func (s *Spec) MarshalYAML() (any, error) {
 		}
 		fields["accounts"] = accounts
 	}
-	return fields, nil
+	return escapeEnvValues(fields), nil
 }
 
 // SpecLenient is Spec for a stored snapshot that is only read (reports, research pages, comparisons): removed and
@@ -676,9 +691,12 @@ func (r *Raw) SpecLenient() (*Spec, []string, *errs.Error) {
 }
 
 // ParseStored parses one stored snapshot document leniently (see Raw.SpecLenient).
-func ParseStored(data []byte, path string) (*Spec, []string, *errs.Error) {
+//
+// Stored snapshots hold resolved values, so a host passes EnvDisabled() (a leftover reference then comes back
+// as a warning) unless the snapshot is known to carry references it wants resolved.
+func ParseStored(data []byte, path string, env EnvPolicy) (*Spec, []string, *errs.Error) {
 	raws, names := [][]byte{data}, []string{path}
-	raw, err := parseRawLayers(raws, names, nil, true)
+	raw, err := parseRawLayers(raws, names, nil, true, env)
 	if err != nil {
 		return nil, nil, err
 	}

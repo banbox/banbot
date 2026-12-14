@@ -20,17 +20,30 @@ if yamlErr != nil {
 _ = effective
 ```
 
-`LoadSpec(args *LoadOptions, showLog bool) (*Spec, *errs.Error)` reads default files, explicit files, inline YAML, and explicit CLI overrides. `LoadRaw` returns the merged YAML tree and per-key origins before validation (`Raw.Spec()` validates and freezes it); `ParseSpec(data, path)` and `ParseSpecFiles(paths, showLog)` parse documents without CLI arguments. Ordinary loading does not migrate, back up, or rewrite user files. Unknown configuration keys are errors that name the closest known key; root keys starting with `x-` are ignored (YAML anchors).
+`LoadSpec(args *LoadOptions, showLog bool) (*Spec, *errs.Error)` reads default files, explicit files, inline YAML, and explicit CLI overrides. `LoadRaw` returns the merged YAML tree and per-key origins before validation (`Raw.Spec()` validates and freezes it); `ParseSpec(data, path, env)` and `ParseSpecFiles(paths, showLog, env)` parse documents without CLI arguments. Ordinary loading does not migrate, back up, or rewrite user files. Unknown configuration keys are errors that name the closest known key; root keys starting with `x-` are ignored (YAML anchors).
 
 | Type | Contract |
 | --- | --- |
-| `LoadOptions` | CLI overrides for the loader: `Configs`, `ConfigData`, `DataDir`, `NoDefault`, time/symbol/timeframe/stake overrides. Command-specific parameters live in each `cli/<group>` `Options`, not here. `LogOptions` holds log file/level/timezone and `Install`s the logger |
+| `LoadOptions` | CLI overrides for the loader: `Configs`, `ConfigData`, `DataDir`, `NoDefault`, `Env` (the `${VAR}` expansion policy; the zero value disables it), `TimeRangeOptional`, time/symbol/timeframe/stake overrides. Command-specific parameters live in each `cli/<group>` `Options`, not here. `LogOptions` holds log file/level/timezone and `Install`s the logger |
 | `Raw` | Parsed YAML layers merged into one tree with the origin (file / inline / CLI / env / default) of every key; `Spec()` validates it |
 | `Config` | The typed configuration body. `Policies []*RunPolicyConfig` is the single policy list; `Policies[i].Engine` selects the engine, and `TimeSeriesPolicies()` / `PoliciesOf(engine)` filter it. Keys, enums, ranges, defaults and docs are declared by struct tags (`yaml`, `schema`, `doc`) |
 | `RunPolicyConfig` | Strategy name, `Engine` (`time_series` default / `factor`), `StrategyID`, `Account`, `CapitalWeight`, `Factor` (factor engine keys), `Markets` (market labels it runs on, empty for every market), timeframes, `refine_tf`, direction, pairs, `Universe`, `Roll`, `Params map[string]float64`, `PairParams`, sizing/filter options; `Def` / `DefInt` declare search parameters, and `PairDup(market, symbol)` returns the policy with one instrument's parameters (`pair_params` keyed `market@symbol` or by the symbol) |
 | `Spec` | The validated, frozen configuration of one run: `View() *Config` (shared, read-only), origins, content hash, directories and display location. Engines and runtimes all hold a `*Spec`; changes derive a new one |
 
 `LoadOptions.ExplicitFlags` records flags actually supplied. Go callers overriding YAML with zero/empty values must also set the relevant marker. `Pairs` and `TimeFrames` are comma-separated string lists split by `Init()`.
+
+## Embedding: parsing untrusted configuration
+
+Every in-process entry that parses configuration text **takes an explicit expansion policy**, `config.EnvPolicy`: the last argument of `ParseRaw`, `ParseSpec`, `ParseSpecFiles`, `ParseStored` and `UpgradeConfig`, and `LoadOptions.Env` (`LoadSpec`, `LoadRaw`, `LoadStored`). The zero value is "disabled", so forgetting to set it never reads the environment.
+
+| Constructor | Meaning |
+| --- | --- |
+| `config.EnvDisabled()` | Rejects every `${VAR}` with the typed issue `env_expand_disabled` |
+| `config.EnvExpandAll()` | Reads the whole process environment (command-line behaviour; only for the operator's own files) |
+| `config.EnvAllow("A", "B")` | Reads only the listed variables; any other name is unset |
+| `config.EnvLookup(func(name string) (string, bool))` | The caller decides the value of every name |
+
+A host that embeds banbot and parses user-submitted configuration (a site, a validation service) must pass `EnvDisabled()` or `EnvAllow`/`EnvLookup` for user text and never `EnvExpandAll()`. The validity check of `UpgradeConfig(raw, env)` reads variables as `env` allows too, and every reference takes its placeholder default under `EnvDisabled()`. The returned `[]config.Issue`, `*errs.Error` and `Spec.Warnings()` are safe to show to the user (expanded values are replaced by `***`), but `EffectiveYAML(false)` contains every value: show only `EffectiveYAML(true)`. A configuration that a worker must expand at run time is handed to the worker as written, not expanded by the host first.
 
 ## Spec API
 

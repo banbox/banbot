@@ -14,7 +14,7 @@ func TestParseStoredV097Snapshot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	spec, warnings, perr := ParseStored(data, "config.as_run.yml")
+	spec, warnings, perr := ParseStored(data, "config.as_run.yml", EnvExpandAll())
 	if perr != nil {
 		t.Fatal(perr)
 	}
@@ -43,7 +43,7 @@ func TestParseStoredV057Template(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	spec, warnings, perr := ParseStored(data, "v0.5.7.yml")
+	spec, warnings, perr := ParseStored(data, "v0.5.7.yml", EnvExpandAll())
 	if perr != nil {
 		t.Fatal(perr)
 	}

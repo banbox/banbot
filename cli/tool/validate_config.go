@@ -29,6 +29,28 @@ type ValidateConfigResult struct {
 // ValidateConfig statically validates one configuration the way a backtest submission does and returns every
 // problem found. It never fails: a bad configuration is a result with OK false.
 func ValidateConfig(load *config.LoadOptions, skipStrategyNames bool) *ValidateConfigResult {
+	return ValidateConfigFor(load, ValidateForBacktest, skipStrategyNames)
+}
+
+// What a configuration is validated for.
+const (
+	// ValidateForBacktest applies the rules of a backtest submission: a time range is required for time-series
+	// policies and the backtest preflight runs.
+	ValidateForBacktest = "backtest"
+	// ValidateForConfig applies the configuration rules only (keys, types, markets, policies, budgets): no time
+	// range is required and no backtest preflight runs. For a configuration that is deployed or stored, not
+	// back-tested.
+	ValidateForConfig = "config"
+)
+
+// ValidateConfigFor is ValidateConfig for an explicit purpose (ValidateForBacktest or ValidateForConfig).
+func ValidateConfigFor(load *config.LoadOptions, purpose string, skipStrategyNames bool) *ValidateConfigResult {
+	staticOnly := purpose == ValidateForConfig
+	if staticOnly {
+		opts := *load
+		opts.TimeRangeOptional = true
+		load = &opts
+	}
 	res := &ValidateConfigResult{SchemaVersion: ValidateConfigSchemaVersion, Engines: []string{}, Problems: []config.Issue{}}
 	spec, err := config.LoadSpec(load, false)
 	if err != nil {
@@ -45,6 +67,12 @@ func ValidateConfig(load *config.LoadOptions, skipStrategyNames bool) *ValidateC
 			res.Problems = config.IssueOf(normErr, codeInvalidConfig, spec.SecretValues())
 			return res
 		}
+	}
+	if staticOnly {
+		res.OK = true
+		res.Engines = spec.Engines()
+		res.StrategyCount = len(spec.View().Policies)
+		return res
 	}
 	report, inspectErr := entry.InspectBacktestRunSpecWith(spec, entry.InspectOptions{SkipStrategyNames: skipStrategyNames})
 	if inspectErr != nil {
@@ -85,14 +113,24 @@ func NewValidateConfig() *cobra.Command {
 	cmd := &cobra.Command{Use: "validate-config", Short: "statically validate a backtest configuration", Args: cobra.NoArgs}
 	var load config.LoadOptions
 	var source cmdkit.ConfigSourceFlags
-	var skipNames bool
+	var skipNames, noEnv bool
+	purpose := ValidateForBacktest
 	source.Bind(cmd.Flags())
 	cmd.Flags().StringVar(&load.ConfigData, "config-data", "", "inline YAML config")
 	cmd.Flags().BoolVar(&load.UserLevel, "user-level", false, "treat the --config files and --config-data as user-level: warn (secret_in_user_config) about literal credentials in them")
 	cmd.Flags().BoolVar(&skipNames, "skip-strategy-names", false, "do not require the strategies to be compiled into this binary")
+	cmd.Flags().BoolVar(&noEnv, "no-env-expand", false, "reject ${VAR} references (env_expand_disabled) instead of reading them from the process environment; for configuration text that did not come from this machine's operator")
+	cmd.Flags().StringVar(&purpose, "for", ValidateForBacktest, "what the configuration is validated for: backtest (a time range is required, the backtest preflight runs) or config (configuration rules only: no time range, no preflight)")
 	cmdkit.AddJSONQuery(cmd, func(*cobra.Command, []string) (any, error) {
+		if purpose != ValidateForBacktest && purpose != ValidateForConfig {
+			return nil, cmdkit.Fail("invalid_arguments", "--for must be backtest or config.")
+		}
 		load.DataDir, load.Configs, load.NoDefault = source.DataDir, config.ArrString(source.Configs), source.NoDefault
-		res := ValidateConfig(&load, skipNames)
+		load.Env = config.EnvExpandAll()
+		if noEnv {
+			load.Env = config.EnvDisabled()
+		}
+		res := ValidateConfigFor(&load, purpose, skipNames)
 		if !res.OK {
 			return res, cmdkit.QueryExit{Code: 2}
 		}

@@ -21,16 +21,22 @@ type LoadOptions struct {
 	ConfigData    string
 	DataDir       string
 	NoDefault     bool
-	UserLevel     bool // the --config files and ConfigData are user-level: literal credentials in them are reported (secret_in_user_config)
-	TimeZone      string
-	MaxPoolSize   int
-	TimeRange     string
-	TimeStart     string
-	TimeEnd       string
-	TimeFrames    []string
-	Pairs         []string
-	StakeAmount   float64
-	StakePct      float64
-	BTStrict      bool
-	BTStrictSet   bool
+	// Env decides what ${VAR} references in the loaded layers may read. The zero value rejects them
+	// (env_expand_disabled); a command line sets EnvExpandAll().
+	Env       EnvPolicy
+	UserLevel bool // the --config files and ConfigData are user-level: literal credentials in them are reported (secret_in_user_config)
+	// TimeRangeOptional lets a configuration without time_start/timerange load (no TimeRange is resolved); a
+	// range that is present is still validated. For static validation of a configuration not run as a backtest.
+	TimeRangeOptional bool
+	TimeZone          string
+	MaxPoolSize       int
+	TimeRange         string
+	TimeStart         string
+	TimeEnd           string
+	TimeFrames        []string
+	Pairs             []string
+	StakeAmount       float64
+	StakePct          float64
+	BTStrict          bool
+	BTStrictSet       bool
 }

@@ -63,6 +63,7 @@ const (
 	CodeTimeRangeRequired    = "time_range_required"
 	CodeEnvVarMissing        = "env_var_missing"
 	CodeEnvVarInvalid        = "env_var_invalid"
+	CodeEnvExpandDisabled    = "env_expand_disabled"
 	CodeSecretInUserConfig   = "secret_in_user_config"
 )
 
@@ -166,6 +167,11 @@ func (s *Spec) SecretValues() []string {
 		}
 	}
 	walk("", s.effective)
+	for _, v := range s.scrub.values { // whatever ${VAR} expansion put into any field
+		if len(v) >= envShortValue {
+			seen[v] = true
+		}
+	}
 	out := make([]string, 0, len(seen))
 	for v := range seen {
 		out = append(out, v)

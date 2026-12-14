@@ -11,7 +11,7 @@ import (
 
 func parseLayer(t *testing.T, yml string) (*Spec, *errs.Error) {
 	t.Helper()
-	return ParseSpec([]byte(yml), "e.yml")
+	return ParseSpec([]byte(yml), "e.yml", EnvExpandAll())
 }
 
 func TestEnvExpansionContract(t *testing.T) {
@@ -99,7 +99,7 @@ func TestEnvExpansionLLMModelsAndStoredSnapshots(t *testing.T) {
 		t.Fatalf("%v", err)
 	}
 	// a stored snapshot is read leniently: a missing variable is a warning and expands empty
-	stored, warnings, err := ParseStored([]byte("base_currency: '${BB_STORED_GONE}'\n"), "stored.yml")
+	stored, warnings, err := ParseStored([]byte("base_currency: '${BB_STORED_GONE}'\n"), "stored.yml", EnvExpandAll())
 	if err != nil || stored == nil || len(warnings) == 0 || !strings.Contains(warnings[0], "BB_STORED_GONE") {
 		t.Fatalf("stored: %v %v", warnings, err)
 	}
@@ -160,7 +160,7 @@ mail: {host: h, username: u, password: `+s+`}
 signal_push: {secret: `+s+`}
 api_server: {jwt_secret_key: `+s+`, users: [{user: u, pwd: `+s+`, pwd_hash: `+s+`}]}
 llm_models: {m: {api_type: openai, api_key: `+s+`}}
-`), "d.yml")
+`), "d.yml", EnvExpandAll())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -184,7 +184,7 @@ func TestEnvPlaceholderOverriddenByLaterLayerIsNotAnError(t *testing.T) {
 	local := filepath.Join(dir, "config.local.yml")
 	os.WriteFile(base, []byte("base_currency: '${BB_OVR_A}'\nleverage: '${BB_OVR_B}'\n"), 0o600)
 	os.WriteFile(local, []byte("base_currency: USDT\n"), 0o600)
-	_, err := ParseSpecFiles([]string{base, local}, false)
+	_, err := ParseSpecFiles([]string{base, local}, false, EnvExpandAll())
 	issues := IssuesOf(err)
 	if len(issues) != 1 || issues[0].Field != "leverage" || issues[0].Code != CodeEnvVarMissing {
 		t.Fatalf("want only the un-overridden leverage: %v", err)

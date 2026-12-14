@@ -32,7 +32,7 @@ func TestDeployWizardAuthenticationAndReview(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("BANBOT_DEPLOY_TEST_HASH", string(hash))
-	baseSpec, configErr := config.LoadSpec(&config.LoadOptions{NoDefault: true, DataDir: dir, ConfigData: `
+	baseSpec, configErr := config.LoadSpec(&config.LoadOptions{NoDefault: true, Env: config.EnvExpandAll(), DataDir: dir, ConfigData: `
 config_version: 2
 time_start: "2024-01-01T00:00:00Z"
 markets:

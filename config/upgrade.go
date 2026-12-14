@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
-	"os"
 	"regexp"
 	"slices"
 	"strconv"
@@ -150,7 +149,12 @@ var upgradeRules = []upgradeRule{
 // UpgradeConfig rewrites an old configuration YAML (v0.9.x and earlier shapes) to the current shape. The input
 // is never modified. The report lists what was applied, removed and left for review; a configuration that is
 // already current comes back byte-identical with Changed=false, so the call is idempotent.
-func UpgradeConfig(legacy []byte) ([]byte, *UpgradeReport, error) {
+//
+// env is the policy of the validity check that fills the report ("still invalid after the upgrade"): the
+// rewritten document keeps every ${VAR} as written, and the check reads variables only as env allows (a
+// variable it cannot read counts as set to a placeholder). A host upgrading a user's configuration passes
+// EnvDisabled() so the check never reads the host's environment.
+func UpgradeConfig(legacy []byte, env EnvPolicy) ([]byte, *UpgradeReport, error) {
 	report := &UpgradeReport{SchemaVersion: UpgradeSchemaVersion,
 		Applied: []UpgradeApplied{}, Removed: []UpgradeRemoved{}, Review: []UpgradeReview{}}
 	var doc yaml.Node
@@ -158,7 +162,7 @@ func UpgradeConfig(legacy []byte) ([]byte, *UpgradeReport, error) {
 		return nil, nil, fmt.Errorf("parse yaml: %w", err)
 	}
 	if doc.Kind != yaml.DocumentNode || len(doc.Content) == 0 {
-		report.Valid = len(upgradeIssues(legacy)) == 0
+		report.Valid = len(upgradeIssues(legacy, env)) == 0
 		return legacy, report, nil
 	}
 	root := doc.Content[0]
@@ -176,11 +180,11 @@ func UpgradeConfig(legacy []byte) ([]byte, *UpgradeReport, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	out, err = r.sweepUnknown(&doc, out)
+	out, err = r.sweepUnknown(&doc, out, env)
 	if err != nil {
 		return nil, nil, err
 	}
-	issues := upgradeIssues(out)
+	issues := upgradeIssues(out, env)
 	report.Valid = len(issues) == 0
 	for _, issue := range issues {
 		r.review(issue.Field, "still invalid after the upgrade ("+issue.Code+"): "+issue.Message)
@@ -211,8 +215,8 @@ func encodeYamlNode(doc *yaml.Node) ([]byte, error) {
 // The upgrade is an offline rewrite: a ${VAR} reference stays in the output as written, and a variable the
 // machine running the upgrade does not define is no problem of the configuration, so the check substitutes a
 // placeholder default for it.
-func upgradeIssues(raw []byte) []Issue {
-	spec, err := ParseSpec(defaultMissingEnvRefs(raw), "upgrade.yml")
+func upgradeIssues(raw []byte, env EnvPolicy) []Issue {
+	spec, err := ParseSpec(defaultMissingEnvRefs(raw), "upgrade.yml", validationEnv(env))
 	if err != nil {
 		if issues := IssuesOf(err); len(issues) > 0 {
 			return issues
@@ -237,15 +241,22 @@ func upgradeIssues(raw []byte) []Issue {
 
 var envRefPattern = regexp.MustCompile(`(^|[^$])\$\{([A-Za-z_][A-Za-z0-9_]*)\}`)
 
-// defaultMissingEnvRefs rewrites every ${NAME} whose variable is unset or empty to ${NAME:-x}, for validation only.
+// defaultMissingEnvRefs rewrites every ${NAME} to ${NAME:-x}, for validation only: a variable the policy
+// cannot read takes the placeholder.
 func defaultMissingEnvRefs(raw []byte) []byte {
 	return envRefPattern.ReplaceAllFunc(raw, func(m []byte) []byte {
 		sub := envRefPattern.FindSubmatch(m)
-		if os.Getenv(string(sub[2])) != "" {
-			return m
-		}
 		return []byte(string(sub[1]) + "${" + string(sub[2]) + ":-x}")
 	})
+}
+
+// validationEnv is the policy of the validity check: env itself when it expands, else a policy that reads
+// nothing (every reference takes its placeholder).
+func validationEnv(env EnvPolicy) EnvPolicy {
+	if env.Enabled() {
+		return env
+	}
+	return EnvLookup(func(string) (string, bool) { return "", false })
 }
 
 func (r *upgradeRun) scanLegacy() {
@@ -488,9 +499,9 @@ var unknownKeyWarning = regexp.MustCompile(`(\S+) is not a configuration key`)
 
 // sweepUnknown drops every key the current schema does not declare, found by the lenient parse the stored
 // snapshots use, so removals stay in step with the schema without a second key list.
-func (r *upgradeRun) sweepUnknown(doc *yaml.Node, out []byte) ([]byte, error) {
+func (r *upgradeRun) sweepUnknown(doc *yaml.Node, out []byte, env EnvPolicy) ([]byte, error) {
 	for range upgradeSweepMaxRound {
-		_, warnings, perr := ParseStored(out, "upgrade.yml")
+		_, warnings, perr := ParseStored(defaultMissingEnvRefs(out), "upgrade.yml", validationEnv(env))
 		if perr != nil {
 			return out, nil
 		}

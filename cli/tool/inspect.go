@@ -110,7 +110,7 @@ func loadInspectServices(path string) (*config.Config, error) {
 	}
 	cfg.RPCChannels, cfg.Mail, cfg.LLMModels = services.RPCChannels, services.Mail, services.LLMModels
 	for _, channel := range cfg.RPCChannels {
-		config.SubstituteEnvValue(channel)
+		config.SubstituteEnvValue(channel, config.EnvExpandAll())
 		kind, _ := channel["type"].(string)
 		switch kind {
 		case "wework":
@@ -129,8 +129,8 @@ func loadInspectServices(path string) (*config.Config, error) {
 		channel["msg_types"] = []string{inspectMsgType}
 	}
 	if cfg.Mail != nil {
-		cfg.Mail.Username = config.SubstituteEnvVars(cfg.Mail.Username)
-		cfg.Mail.Password = config.SubstituteEnvVars(cfg.Mail.Password)
+		cfg.Mail.Username = config.SubstituteEnvVars(cfg.Mail.Username, config.EnvExpandAll())
+		cfg.Mail.Password = config.SubstituteEnvVars(cfg.Mail.Password, config.EnvExpandAll())
 	}
 	cfg.Webhook = map[string]map[string]string{inspectMsgType: {
 		"content": "Banbot inspection: {node} / {account}\nSnapshot: {snapshot_at}\n{finding}: {count}\n{link}",
@@ -177,7 +177,7 @@ func inspectSummarizer(cfg *config.Config, name string) (func(context.Context, [
 	if selected == nil || !selected.AgentShareTradingData {
 		return nil, errors.New("inspector summary requires agent_share_trading_data on the selected model")
 	}
-	selected.APIKey = config.SubstituteEnvVars(selected.APIKey)
+	selected.APIKey = config.SubstituteEnvVars(selected.APIKey, config.EnvExpandAll())
 	model, err := agentmodel.NewToolCallingChatModel(selected)
 	if err != nil {
 		return nil, errors.New("cannot initialize inspector summary model")

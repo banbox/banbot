@@ -227,7 +227,7 @@ func TestPackageConfigLoadsWithSecretsFile(t *testing.T) {
 	if err := os.WriteFile(local, res.Local, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	spec, loadErr := config.LoadSpec(&config.LoadOptions{NoDefault: true, DataDir: dir, Configs: []string{main, local}}, false)
+	spec, loadErr := config.LoadSpec(&config.LoadOptions{NoDefault: true, Env: config.EnvExpandAll(), DataDir: dir, Configs: []string{main, local}}, false)
 	if loadErr != nil {
 		t.Fatal(loadErr)
 	}
@@ -262,7 +262,7 @@ func TestPackageConfigEnvPlaceholdersResolve(t *testing.T) {
 	if err := os.WriteFile(main, res.Config, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	spec, loadErr := config.LoadSpec(&config.LoadOptions{NoDefault: true, DataDir: dir, Configs: []string{main}}, false)
+	spec, loadErr := config.LoadSpec(&config.LoadOptions{NoDefault: true, Env: config.EnvExpandAll(), DataDir: dir, Configs: []string{main}}, false)
 	if loadErr != nil {
 		t.Fatal(loadErr)
 	}

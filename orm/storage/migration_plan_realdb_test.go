@@ -29,9 +29,19 @@ func TestRealDBTimescalePlanMatchesRunAndGatesDestructiveSteps(t *testing.T) {
 	if plan.CurrentVersion != 0 || plan.RequiresMigrate || len(plan.Pending) == 0 {
 		t.Fatalf("fresh plan = %+v", plan)
 	}
+	// auto_create off creates nothing: an empty database is refused as migration-required, and stays empty
+	if err := st.EnsureSchema(ctx, &config.DatabaseConfig{}, NoRefSchema()); !errors.Is(err, orm.ErrMigrationRequired) {
+		t.Fatalf("empty database without auto_create: %v, want ErrMigrationRequired", err)
+	}
+	if ok := ormtest.PgScalar[bool](t, pool, `SELECT to_regclass('public.schema_migrations') IS NOT NULL`); ok {
+		t.Fatal("the refusal created the schema")
+	}
 	cfg := &config.DatabaseConfig{AutoCreate: true}
 	if err := st.EnsureSchema(ctx, cfg, NoRefSchema()); err != nil {
 		t.Fatalf("a fresh database must migrate without the opt-in: %v", err)
+	}
+	if err := NewStorage(pool, false, ormtest.StorageIdentity(t)).EnsureSchema(ctx, &config.DatabaseConfig{}, NoRefSchema()); err != nil {
+		t.Fatalf("a database with the schema needs no auto_create: %v", err)
 	}
 	if got := plannedUnits(plan); !reflect.DeepEqual(got, ran) {
 		t.Fatalf("plan units %v != executed units %v", got, ran)
@@ -84,6 +94,10 @@ func TestRealDBQuestPlanOfCurrentSchemaIsEmpty(t *testing.T) {
 		t.Fatalf("plan = %+v", plan)
 	}
 	cfg, _ := ormtest.RealDBConfig(t, ormtest.RealDBQuestEnv, "questdb")
+	// an initialised QuestDB passes the auto_create-off check; the empty case is TestRequireSchemaPresent
+	if err := st.EnsureSchema(context.Background(), &config.DatabaseConfig{}, NoRefSchema()); err != nil {
+		t.Fatalf("initialised QuestDB without auto_create: %v", err)
+	}
 	cfg.Migrate = false
 	if err := st.requireMigrateOptIn(context.Background(), cfg.Migrate); err != nil {
 		t.Fatalf("an up-to-date database needs no opt-in: %v", err)

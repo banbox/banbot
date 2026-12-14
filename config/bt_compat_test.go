@@ -50,7 +50,7 @@ bt_bar_order_seed: 3
 bt_compat: v0.9
 bt_bar_order: symbol
 `
-	spec, _, err := ParseStored([]byte(doc), "old.yml")
+	spec, _, err := ParseStored([]byte(doc), "old.yml", EnvExpandAll())
 	if err != nil {
 		t.Fatal(err)
 	}
