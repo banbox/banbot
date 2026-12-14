@@ -920,7 +920,9 @@ func EmbeddedRuleResolver() (*rule.Resolver, error) { return embeddedRuleResolve
 
 // SetRuleProfiles sets how RuleSet resolves rules: the resolver holding the profiles and the function that
 // names the profile of an instrument. nil keeps the default of either (profile.NewResolver with the embedded
-// profiles, DefaultRuleProfile). Cached rule sets are dropped.
+// profiles, DefaultRuleProfile). Cached rule sets are dropped, and so are the compiled rule sets of a loaded rule
+// history; the history's stored versions stay, so binding markets or profiles after LoadRuleHistory can never turn
+// a backtest's dated rules back into today's.
 func (s *Catalog) SetRuleProfiles(resolver *rule.Resolver, profileOf func(*orm.Instrument) string) {
 	if s == nil {
 		return
@@ -937,7 +939,9 @@ func (s *Catalog) SetRuleProfiles(resolver *rule.Resolver, profileOf func(*orm.I
 	clear(s.ruleSets)
 	s.ruleExtra = nil
 	s.mu.Unlock()
-	s.ruleHist.Store(nil)
+	if hist := s.ruleHist.Load(); hist != nil {
+		s.ruleHist.Store(hist.recompiled())
+	}
 }
 
 // RuleSet returns the resolved rules of an instrument. The first call per instrument version compiles them

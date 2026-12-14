@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/market/rule"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormtest"
@@ -481,6 +482,40 @@ func TestImportRuleVersionsQuestWaitsForVisibility(t *testing.T) {
 		report, err = cq.ImportRuleVersions(context.Background(), importSpecs(t), false)
 		if err != nil || report.Written != 0 || db.InsWrites != writes {
 			t.Fatalf("retry = %+v, %v (writes %d -> %d)", report, err, writes, db.InsWrites)
+		}
+	})
+}
+
+// Binding markets or rule profiles after the history was loaded must not turn a backtest's dated rules into
+// today's: the stored versions survive and are recompiled under the new profiles.
+func TestRuleHistorySurvivesRebinding(t *testing.T) {
+	ormtest.EachBackend(t, func(t *testing.T, quest bool) {
+		c, _ := histCatalog(t, quest)
+		if _, err := c.LoadRuleHistory(context.Background(), RuleHistoryPolicy{BeforeFirst: RulesBeforeFirstEarliest}); err != nil {
+			t.Fatal(err)
+		}
+		at := ormtest.UtcMS(2023, 5, 1) // the 2023 version has a 10 USDT minimum notional, 2025 has 100
+		before, err := c.RuleSetAt(1, at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := before.CheckNotional(20000, 0.001); got != rule.OK {
+			t.Fatalf("2023 version: a 20 USDT order = %v, want ok", got)
+		}
+		c.BindMarkets(&exgmarket.Markets{})
+		c.SetRuleProfiles(nil, nil)
+		if !c.HasRuleHistory() {
+			t.Fatal("rebinding dropped the rule history")
+		}
+		after, err := c.RuleSetAt(1, at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := after.CheckNotional(20000, 0.001); got != rule.OK {
+			t.Fatalf("after rebinding a 2023 order is judged by today's rules: %v", got)
+		}
+		if cur, _ := c.RuleSet(1); cur.CheckNotional(20000, 0.001) == rule.OK {
+			t.Fatal("test premise: the current rules reject a 20 USDT order")
 		}
 	})
 }
