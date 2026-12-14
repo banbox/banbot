@@ -21,6 +21,8 @@ const (
 	ErrInvalidBars   = -114
 	ErrInvalidAddr   = -115
 	ErrInvalidCost   = -116
+	// ErrFactsMissing: the stored instrument master lacks facts a run needs (rows still `facts_pending`).
+	ErrFactsMissing = -117
 
 	// database
 
@@ -72,6 +74,7 @@ func init() {
 		ErrLowFunds:          "LowFunds",
 		ErrLowSrcAmount:      "LowSrcAmount",
 		ErrInvalidCost:       "InvalidCost",
+		ErrFactsMissing:      "FactsMissing",
 		ErrExgNotInit:        "ExgNotInit",
 		ErrCacheErr:          "CacheErr",
 		ErrInvalidTF:         "InvalidTF",

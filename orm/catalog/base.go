@@ -1,6 +1,7 @@
 package catalog
 
 import (
+	"context"
 	_ "embed"
 
 	exgvenue "github.com/banbox/banbot/exg/venue"
@@ -20,6 +21,9 @@ type MarketLoad struct {
 	DataDir string
 	// Core is the runtime state of the loading run (nil outside a runtime, e.g. maintenance commands).
 	Core *core.State
+	// Ctx reads the stored master of a run that resolves instruments from it (UsesStoredMaster); nil = what the
+	// catalog already holds.
+	Ctx context.Context
 }
 
 // MarketLoadOf is the MarketLoad of a runtime: the configuration snapshot it runs on and its core state.
@@ -27,8 +31,8 @@ func MarketLoadOf(snapshot *config.Spec, runtimeCore *core.State) MarketLoad {
 	return MarketLoad{Config: snapshot.View(), DataDir: snapshot.DataDir(), Core: runtimeCore}
 }
 
-// LoadMarkets loads the markets of exchange: from the configured market snapshot when the venue has one, else
-// from the exchange. Contract venues that return no markets are reloaded for the symbols the catalog already
+// LoadMarkets loads the markets of exchange: from the configured market snapshot when the venue has one, from the
+// stored instrument master in an offline back-test or data run without one (UsesStoredMaster), else from the exchange. Contract venues that return no markets are reloaded for the symbols the catalog already
 // knows. state may be nil when no catalog is involved.
 func LoadMarkets(state *Catalog, exchange banexg.Venue, reload bool, load MarketLoad) (banexg.MarketMap, *errs.Error) {
 	if exchange == nil {
@@ -45,6 +49,9 @@ func LoadMarkets(state *Catalog, exchange banexg.Venue, reload bool, load Market
 	exInfo := exchange.Info()
 	if exInfo == nil {
 		return nil, errs.NewMsg(core.ErrBadConfig, "exchange info is required")
+	}
+	if UsesStoredMaster(state, exchange, load) {
+		return loadStoredMasterMarkets(state, exchange, load)
 	}
 	markets, err := exchange.LoadMarkets(reload, nil)
 	if err != nil || len(markets) > 0 || !exchange.IsContract(exInfo.MarketType) {

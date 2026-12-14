@@ -12,3 +12,29 @@ func (s *Instrument) Factless() bool {
 		UnderlyingSid: s.UnderlyingSid, RuleOverrides: s.RuleOverrides, Combined: s.Combined, AggRules: s.AggRules}
 	return s.SameFacts(bare)
 }
+
+// MissingFacts names the facts a factless version lacks for a run that resolves instruments from the stored
+// master alone: the currencies, the tick, the trading calendar and its time zone. nil for a version that has
+// facts (Factless is false): its other gaps are the rule profile's to fill.
+func (s *Instrument) MissingFacts() []string {
+	if !s.Factless() {
+		return nil
+	}
+	var out []string
+	if s.Quote == "" {
+		out = append(out, "quote")
+	}
+	if s.Settle == "" {
+		out = append(out, "settle")
+	}
+	if s.Tick <= 0 && len(s.TickLadder) == 0 {
+		out = append(out, "tick")
+	}
+	if s.CalendarID == "" {
+		out = append(out, "calendar_id")
+	}
+	if s.TZ == "" {
+		out = append(out, "tz")
+	}
+	return out
+}
