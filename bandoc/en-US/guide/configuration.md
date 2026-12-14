@@ -268,7 +268,6 @@ accounts:
       pwd: abc
       role: admin  # admin/guest
 database:  # Database configuration, supports QuestDB and TimescaleDB
-  retention: all
   max_pool_size: 50
   auto_create: true  # Whether to initialize/upgrade the banbot schema after connecting
   migrate: false  # true allows upgrade steps that delete or rename data; see `banbot tool db-migrate --plan`
@@ -942,7 +941,6 @@ The tables below are generated from the configuration struct tags (`config/types
 | Key | Type | Default | Constraint | Description |
 | --- | --- | --- | --- | --- |
 | `url` | string |  |  | Connection URL (postgres://... for QuestDB PGWire or TimescaleDB). |
-| `retention` | string |  |  | Data retention period. |
 | `max_pool_size` | integer |  | >= 0 | Maximum pooled connections. |
 | `auto_create` | bool |  |  | Create the database/schema when missing. |
 | `migrate` | bool |  |  | Allow schema upgrade steps that delete, drop or rename existing data; without it such a step stops the start-up (see tool db-migrate --plan). |

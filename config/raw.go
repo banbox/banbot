@@ -258,6 +258,7 @@ func parseRawLayers(raws [][]byte, paths []string, userLevel []bool, lenient boo
 		if lenient {
 			sanitizeStoredLayer(layer, paths[i], &warnings)
 		}
+		dropIgnoredKeys(layer, paths[i], &warnings)
 		aliases, err := normalizeConfigLayer(layer, configVersionIsV2(raw))
 		if err != nil {
 			return nil, errs.New(core.ErrBadConfig, layerIssue(err, paths[i]))
@@ -435,6 +436,27 @@ func recordLayerOrigins(origins map[string]FieldOrigin, merged, layer map[string
 			previous = nil
 		}
 		walk(key, value, previous)
+	}
+}
+
+// ignoredKeys are keys of earlier configuration templates that nothing reads any more. A layer that still carries
+// one loads (the old templates stay valid) and gets a warning; the key is dropped before the strict key check,
+// and `tool config-upgrade` removes it from the file (UpgradeRemovedKeys).
+var ignoredKeys = map[string]string{
+	"database.retention": "nothing reads it: the database keeps all data",
+}
+
+func dropIgnoredKeys(layer map[string]any, source string, warnings *[]string) {
+	for _, path := range slices.Sorted(maps.Keys(ignoredKeys)) {
+		section, key, _ := strings.Cut(path, ".")
+		fields, ok := layer[section].(map[string]any)
+		if !ok {
+			continue
+		}
+		if _, exists := fields[key]; exists {
+			delete(fields, key)
+			*warnings = append(*warnings, fmt.Sprintf("%s: %s is ignored: %s", source, path, ignoredKeys[path]))
+		}
 	}
 }
 

@@ -1219,13 +1219,6 @@
           "minimum": 0,
           "maximum": 1
         },
-        "retention": {
-          "type": [
-            "string",
-            "null"
-          ],
-          "description": "Data retention period."
-        },
         "sid_registry_url": {
           "type": [
             "string",

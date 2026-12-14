@@ -88,6 +88,7 @@ var upgradeAccountKeys = map[string]bool{
 var UpgradeRemovedKeys = map[string]string{
 	"low_cost_action":                       "the minimum order size comes from the instrument rule set",
 	"api_server.enforce_legacy_write_roles": "write roles are always enforced",
+	"database.retention":                    "nothing read it; the database keeps all data (delete data with the db tools)",
 }
 
 type upgradeRun struct {

@@ -222,7 +222,6 @@ type StratPerfConfig struct {
 
 type DatabaseConfig struct {
 	Url            string  `yaml:"url,omitempty" mapstructure:"url" doc:"Connection URL (postgres://... for QuestDB PGWire or TimescaleDB)." doc_zh:"数据库连接 URL"`
-	Retention      string  `yaml:"retention,omitempty" mapstructure:"retention" doc:"Data retention period." doc_zh:"数据保留期"`
 	MaxPoolSize    int     `yaml:"max_pool_size,omitempty" mapstructure:"max_pool_size" schema:"min=0" doc:"Maximum pooled connections." doc_zh:"最大连接池大小"`
 	AutoCreate     bool    `yaml:"auto_create" mapstructure:"auto_create" doc:"Create the database/schema when missing." doc_zh:"不存在时自动创建数据库"`
 	Migrate        bool    `yaml:"migrate,omitempty" mapstructure:"migrate" doc:"Allow schema upgrade steps that delete, drop or rename existing data; without it such a step stops the start-up (see tool db-migrate --plan)." doc_zh:"允许删除/丢弃/重命名既有数据的升级步骤；未开启时遇到此类步骤会中止启动（先用 tool db-migrate --plan 查看）"`

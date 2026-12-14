@@ -277,7 +277,7 @@ func TestDesensitizeDoesNotMutateOrShareSensitiveConfig(t *testing.T) {
 			},
 		},
 		Database: &DatabaseConfig{
-			Url: "postgresql://db-user:db-password@localhost/banbot", Retention: "all", DbType: "questdb",
+			Url: "postgresql://db-user:db-password@localhost/banbot", DbType: "questdb",
 		},
 		RPCChannels: map[string]map[string]interface{}{
 			"alerts": {

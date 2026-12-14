@@ -266,7 +266,6 @@ accounts:
       pwd: abc
       role: admin  # 可选admin/guest
 database:  # 数据库配置，支持 QuestDB 和 TimescaleDB
-  retention: all
   max_pool_size: 50  # 连接池最大大小
   auto_create: true  # 连接成功后是否初始化/升级 banbot schema
   migrate: false  # true 才允许删除/重命名数据的升级步骤，先看 `banbot tool db-migrate --plan`
@@ -938,7 +937,6 @@ accounts:
 | 键 | 类型 | 默认值 | 约束 | 说明 |
 | --- | --- | --- | --- | --- |
 | `url` | string |  |  | 数据库连接 URL |
-| `retention` | string |  |  | 数据保留期 |
 | `max_pool_size` | integer |  | >= 0 | 最大连接池大小 |
 | `auto_create` | bool |  |  | 不存在时自动创建数据库 |
 | `migrate` | bool |  |  | 允许删除/丢弃/重命名既有数据的升级步骤；未开启时遇到此类步骤会中止启动（先用 tool db-migrate --plan 查看） |
