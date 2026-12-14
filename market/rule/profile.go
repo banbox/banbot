@@ -36,6 +36,55 @@ type ProfileDoc struct {
 	Timezone string
 	Default  Tree
 	Rules    []RuleDoc
+	// Capabilities declares what the engine supports for the profile's markets; nil on a profile that does not
+	// declare it (an extending profile then inherits the base's).
+	Capabilities *Capabilities
+}
+
+// Capabilities is the static declaration of what is supported for the markets of a profile. It lives with the
+// profile so a new profile has to say it. The flags state that the engine has a path for the capability (the
+// data of a particular database is reported by the read model's coverage queries); Evidence names the tests that
+// exercise the market, and the maturity is derived from it.
+type Capabilities struct {
+	AdjFactors   bool // price adjustment factors and corporate actions
+	Continuous   bool // continuous (rolled) contract series
+	Options      bool // option chains
+	Fundamentals bool // fundamentals statements (point-in-time)
+	Evidence     Evidence
+}
+
+// Evidence lists tests as "<package dir>:<TestName>", for example "entry:TestE2EAShares".
+type Evidence struct {
+	E2E   []string // end-to-end or equivalence runs of the market on a real database
+	Rules []string // tests that pin the rule values of the profile against their sources
+}
+
+// Maturity levels derived from the evidence of a profile.
+const (
+	MaturityVerified      = "verified"       // an end-to-end or equivalence test runs the market
+	MaturityRulesVerified = "rules_verified" // only the rule values are pinned by tests
+	MaturityDeclared      = "declared"       // declared, without tests
+)
+
+// Maturity derives the verification status from the evidence.
+func (c *Capabilities) Maturity() string {
+	switch {
+	case c == nil || len(c.Evidence.E2E) == 0 && len(c.Evidence.Rules) == 0:
+		return MaturityDeclared
+	case len(c.Evidence.E2E) == 0:
+		return MaturityRulesVerified
+	}
+	return MaturityVerified
+}
+
+func (c *Capabilities) clone() *Capabilities {
+	if c == nil {
+		return nil
+	}
+	out := *c
+	out.Evidence.E2E = append([]string(nil), c.Evidence.E2E...)
+	out.Evidence.Rules = append([]string(nil), c.Evidence.Rules...)
+	return &out
 }
 
 // RuleDoc is one rule of a profile: the instruments it matches and the rule body it sets.
@@ -108,6 +157,7 @@ type layer struct {
 type profile struct {
 	name   string
 	desc   string
+	caps   *Capabilities
 	loc    *time.Location
 	def    Tree
 	layers []layer // in declaration order
@@ -237,8 +287,11 @@ func validateDoc(f *ProfileDoc) error {
 // expandDoc turns a validated document into a profile, on top of base (nil for a new profile): the base layers
 // first, then the document's own, with the time zone and default body merged over the base's.
 func expandDoc(f *ProfileDoc, base *profile) (*profile, error) {
-	p := &profile{name: f.Name, loc: time.UTC, desc: f.Desc}
+	p := &profile{name: f.Name, loc: time.UTC, desc: f.Desc, caps: f.Capabilities.clone()}
 	if base != nil {
+		if p.caps == nil {
+			p.caps = base.caps
+		}
 		p.loc, p.def = base.loc, base.def
 		if f.Desc == "" {
 			p.desc = base.desc

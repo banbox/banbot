@@ -180,6 +180,10 @@ profile 只是兜底：交易所的公开规则（各板块的买入最小量与
 
 各文件注释标明数值来源；属于券商默认值而非交易所规则的（佣金率），以及未核实的数值（`UNVERIFIED`），均在注释中注明。逐值的来源、生效日期与核实状态见下“来源表”。
 
+## 能力声明（`capabilities`）
+
+每个内置 profile（`market/rule/profile/profiles/*.yml`）必须带 `capabilities` 块：`adj_factors`、`continuous`、`options`、`fundamentals` 四个布尔值（引擎对该市场是否有对应路径，不代表某个库里有数据）与 `evidence`（`e2e`：真库端到端/等价测试；`rules`：规则取值测试，写成 `<包目录>:<TestName>`）。`rule.Capabilities.Maturity()` 由证据推出验证状态：有 `e2e` 为 `verified`，只有 `rules` 为 `rules_verified`，都没有为 `declared`；没有另一张手写表。`Resolver.Profile` 的 `ProfileInfo.Capabilities` 返回副本，扩展（`extends`）的 profile 未声明时继承基础 profile 的。守卫：`TestEveryProfileDeclaresCapabilities`（每个内置 profile 都声明，证据必须是仓库内真实存在的测试函数）、`TestMaturityIsDerivedFromEvidence`、`TestDocsCapabilityTableMatchesDeclarations`（bandoc `guide/multi_market.md` 两种语言的能力表与声明逐行相等）。读侧：`readmodel.ListProfiles`/`ProfileView.Capabilities`、`tool capabilities --json`。
+
 ## 来源表（已核实的规则值）
 
 来源均为交易所、监管机构或券商的公开页面/文件。**强制**：交易所/监管规定，必须精确且带生效日期；**默认**：券商或场所协商值，profile 只给出带标注的起点，用 `markets.<label>.rules`（见 `config/market_rules.go`）或场所费用表（`venues.<id>.fees`）覆盖。`market/rule/verified_values_test.go` 以表驱动断言下表中进入 profile 的数值。

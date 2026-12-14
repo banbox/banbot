@@ -758,6 +758,11 @@ K 线只存原始价；复权全部由因子线在读取后计算。
 - *结构*：行情表物理结构（`bar_<族>_<周期>`、`kline_un*`、`adj_factors*`）是内部实现、可能变化；读契约是 `readmodel` 与 `tool bars`。
 - *测试*：`bars_test.go`（覆盖算术、游标、JSON）、`bars_realdb_test.go`（两个后端：升降序分页遍历、自定义列与 NULL、`*`、聚合周期、前/后复权与锚、未完成 K 线、覆盖缺口、参数错误）、`cli/tool/bars_cli_test.go` 与 `testdata/bars_payloads.golden.json`（`ExactWindow` 由上述真库分页遍历覆盖）。
 
+**参考数据覆盖与能力（`refcoverage.go`、`tool capabilities --coverage`）。** 基本面、指数成分与汇率的“库里有什么”，全部由数据库聚合，不读全表，两个后端同一路径。
+- `FinCoverage`：每个 `fin_<报表>` 表一次 `count/min/max` 聚合加一次 `DISTINCT sid` 计数；`FinInstrumentCoverage` 与 `FXCoverage`（`fx_rate_1d`，键为自定义品种 `BASE/QUOTE`）按 `sid > 游标 GROUP BY sid ORDER BY sid LIMIT n+1` 翻页，再用一次键读取（`ListInstrumentsByIDs`）取符号。`ts` 列在两个后端类型不同（TimescaleDB 毫秒整数、QuestDB 时间戳），经 `Backend().TimeScan()` 读成毫秒。
+- `MembershipCoverage`：`refdata.Store.MembershipCoverages` 经 `Backend.SelectCurrent` 对当前版本做 `GROUP BY grp`（区间数、`end_ms = 0` 的开放数、最小起点、最大终点），另对 `membership_sync` 聚合最新 `through_ms`/`snapshot_ms`。QuestDB 的“最新版本且未删除”由 `SelectCurrent` 保证。
+- 表不存在（`orm.ErrSchema`）按空处理。静态能力声明见 `10_rule.md`。测试：`orm/readmodel/refcoverage_realdb_test.go`（两个后端，唯一 sid/组/货币对，经存储句柄与只读直连）、`cli/tool/capabilities_cli_test.go` 与 `testdata/capabilities_payloads.golden.json`。
+
 **键查询与读模型细节。**
 - `catalog.Store.ListInstrumentsByIDs` 与 `QueryInstruments(InstrumentFilter{Scopes, Assets, Kinds, Sids})` 由后端 SQL 完成：TimescaleDB 为 `WHERE sid IN (...)`，QuestDB 把 `sid IN (...)` 放进 `LATEST BY sid` 子查询（计划为 `LatestByAllFiltered`），外层再滤 `is_deleted`；sid 去重排序，每批至多 `maxKeyedSids = 1000`。`ScopeAssetCounts`（`ListScopes`）与 `ListAliasesBySids`（`Venues`）同理，不再读全表。回归：`orm/catalog/instrument_keyed_test.go` 用 `MemInstrumentDB.RowsRead` 证明读 3 个 sid 时 50 行表与 3000 行表读到的行数都是 3（两个后端）；SQL 形状测试固定过滤位置。
 - 迁移版本：`storage.MigrationVersions(questDB)`/`ExpectedSchemaVersion` 解析内嵌脚本（`version --json` 与读模型共用），`Storage.ReadSchemaVersions` 以一行只读探针得到 `SchemaVersions{Current, Target, Pending}`，`Reader.SchemaStatus` 输出；`tool db-migrate --plan --json` 的 `plan.current_version/target_version/pending_versions` 是同一信息。
