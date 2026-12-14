@@ -773,7 +773,7 @@ func (b *BackTest) thirdPartyRuntime() *datasource.SeriesRuntime {
 		if b.dp != nil {
 			catalog = b.dp.DataSourceCatalog()
 		}
-		b.seriesRuntime = datasource.NewSeriesRuntimeWithCatalog(catalog, nil)
+		b.seriesRuntime = datasource.NewSeriesRuntimeWithCatalog(catalog)
 		if deps := b.RuntimeDependencies(); deps != nil {
 			b.seriesRuntime.Repo = ormSeries.NewSeriesRepo(deps.Storage)
 		}

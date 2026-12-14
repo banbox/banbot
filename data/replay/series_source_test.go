@@ -234,8 +234,8 @@ func TestDataSourceCatalogIsolatesRuntimeLookupActivationAndHistory(t *testing.T
 		}
 	}
 
-	runtimeA := source.NewSeriesRuntimeWithCatalog(catalogA, stubDataSink{})
-	runtimeB := source.NewSeriesRuntimeWithCatalog(catalogB, stubDataSink{})
+	runtimeA := source.NewSeriesRuntimeWithCatalog(catalogA)
+	runtimeB := source.NewSeriesRuntimeWithCatalog(catalogB)
 	runtimeA.Repo = &stubSeriesRepo{}
 	runtimeB.Repo = &stubSeriesRepo{}
 	planA, err := runtimeA.Plan(context.Background(), engine.DataJobs([]*strat.StratJob{job("runtime_a")}), 100, 200)
@@ -261,10 +261,10 @@ func TestDataSourceCatalogIsolatesRuntimeLookupActivationAndHistory(t *testing.T
 	if sourceA.fetchCount != 1 || sourceB.fetchCount != 1 || global.fetchCount != 0 {
 		t.Fatalf("history lookup crossed catalogs: fetch A=%d B=%d global=%d", sourceA.fetchCount, sourceB.fetchCount, global.fetchCount)
 	}
-	if err := runtimeA.ActivateNew(context.Background(), planA.Subs); err != nil {
+	if _, err := catalogA.ActivateDataSources(context.Background(), planA.Subs, stubDataSink{}); err != nil {
 		t.Fatalf("activate catalog A: %v", err)
 	}
-	if err := runtimeB.ActivateNew(context.Background(), planB.Subs); err != nil {
+	if _, err := catalogB.ActivateDataSources(context.Background(), planB.Subs, stubDataSink{}); err != nil {
 		t.Fatalf("activate catalog B: %v", err)
 	}
 	if sourceA.subscribeCount != 1 || sourceB.subscribeCount != 1 || global.subscribeCount != 0 {
@@ -298,8 +298,8 @@ func TestDataSourceCatalogIsolatesRuntimeLookupActivationAndHistory(t *testing.T
 		t.Fatalf("provider A projected fields=%v", projectedFields)
 	}
 
-	noCatalogRuntime := source.NewSeriesRuntimeWithCatalog(nil, stubDataSink{})
-	if err := noCatalogRuntime.ActivateNew(context.Background(), planA.Subs); err == nil {
+	noCatalogRuntime := source.NewSeriesRuntimeWithCatalog(nil)
+	if err := noCatalogRuntime.Ensure(context.Background(), planA); err == nil {
 		t.Fatalf("explicit runtime without catalog unexpectedly used legacy source")
 	}
 	if global.subscribeCount != 0 {

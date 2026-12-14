@@ -307,7 +307,7 @@ data/feaserver gRPC 特征服务（FeaFeeder）       只依赖根包；监听�
 | 文件 | 作用 |
 |---|---|
 | env.go | `Env`：内置源需要的运行时窗口（`NowMS`、`HistoryDownloadAllowed`、`DataVenue(s)`、`SourceCatalog`、`Store`、`HasClock`、`ReadSession`），所有方法对 nil 接收者安全 |
-| series_source.go | `DataSource` 接口、`TimeFrameSeriesSource` / `SubTimeFrameResampleSource` 多周期数据源契约、`SeriesRuntime` / `SeriesPlan`、覆盖范围补齐（`EnsureSeriesRange`）、数据源激活 |
+| series_source.go | `DataSource` 接口、`TimeFrameSeriesSource` / `SubTimeFrameResampleSource` 多周期数据源契约、`SeriesRuntime` / `SeriesPlan`、覆盖范围补齐（`EnsureSeriesRange`）、`DataSourceCatalog.ActivateDataSources` |
 | source_catalog.go | `DataSourceCatalog`：数据源注册、工厂、状态；按 Runtime 生成独立实例并经 `BindEnv(Env)` 绑定运行时（`EnvBinder`、`HistoryDownloadController`）；`IsolateDefinitions`（测试隔离静态定义表） |
 | funding_rate_source.go | 内置永续合约资金费率数据源 `FundingRateDataSource`（`funding_rate`，默认 `8h`，表 `funding_rate_8h`，字段 `rate`）：优先通过 `venue.FetchFundingRateArchive` 拉取月度归档、近月回退 `FetchFundingRateHistory`，以 `EndMS=结算时刻` 落库避免前视，遵循 `NetDisable` 与 `bt_no_kline_download` |
 | refseries_sources.go | 内置数据源 `yield_curve`/`swap_rate`/`fx_rate`（`RefSeriesSource`）：按能力在运行时的数据场所中选源，走通用补齐 |
@@ -443,7 +443,7 @@ data 与策略运行时之间的契约：订阅词汇，以及 data 反向调用
 | `DataSource` | data/source/series_source.go | `Info()`、`FetchHistory(ctx, sub, startMS, endMS)`、`SubscribeLive(ctx, subs, sink)` |
 | `PagedHistorySource` | data/source/history_page.go | 分页历史接口 `FetchHistoryPage` |
 | `ObservationWarmupSource` | data/source/series_source.go | event 流按真实观测计数预热 |
-| `SeriesRuntime` / `SeriesPlan` | data/source/series_source.go | 回测补齐与实盘激活的统一入口（`ThirdPartySeriesBootstrap` 为兼容别名） |
+| `SeriesRuntime` / `SeriesPlan` | data/source/series_source.go | 回测第三方序列补齐入口：`Plan` 规划订阅与区间，`Ensure` 载入基本面并补齐覆盖（`ThirdPartySeriesBootstrap` 为兼容别名）；实盘订阅激活不经过它，由 `data/live/install_plan.go` 直接对数据源调用 `SubscribeLive` |
 | `DataSourceCatalog` / `DataSourceFactory` | data/source/source_catalog.go | 数据源注册表；工厂为每个 Runtime 生成独立实例 |
 | `RuntimeDeps` | data/runtime_deps.go | Runtime 依赖集合（内嵌共享的 `*rtenv.Env`：Symbols、Storage、Config、Clock、`Markets`；另有 Catalog、Market、Strategies 等）。行情按品种从其市场的行情场所读取：`For(ins)`/`ForSymbol(symbol)`/`ForMarket(m)` 返回限定到该市场的视图（`Exchange` = 行情场所；根依赖调用过 `EnableScopes()` 时按市场缓存）；`Exchange`/`ExchangeName`/`MarketType` 字段是“一个市场”的作用域，供直接针对单个场所的调用方设置；`IsReference(ins)` 判断品种是否在所有市场之外（参考数据） |
 | `FuncDataSource` | data/source/func_source.go | 用函数回调实现 DataSource |

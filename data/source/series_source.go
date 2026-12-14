@@ -143,48 +143,22 @@ type DataSourceStatus struct {
 type SeriesRuntime struct {
 	Catalog    *DataSourceCatalog
 	Repo       ormSeries.SeriesRepo
-	Sink       DataSink
 	EnsureFunc func(ctx context.Context, plan *SeriesPlan) *errs.Error
-	ActivateFn func(ctx context.Context, subs []*orm.Subscription, sink DataSink) ([]*orm.Subscription, error)
-
-	active map[string][]string
 }
 
-func NewSeriesRuntimeWithCatalog(catalog *DataSourceCatalog, sink DataSink) *SeriesRuntime {
-	return &SeriesRuntime{Catalog: catalog, Sink: sink}
+func NewSeriesRuntimeWithCatalog(catalog *DataSourceCatalog) *SeriesRuntime {
+	return &SeriesRuntime{Catalog: catalog}
 }
 
-func NewSeriesRuntime(env Env, sink DataSink) *SeriesRuntime {
+func NewSeriesRuntime(env Env) *SeriesRuntime {
 	if env == nil {
-		return NewSeriesRuntimeWithCatalog(nil, sink)
+		return NewSeriesRuntimeWithCatalog(nil)
 	}
-	return NewSeriesRuntimeWithCatalog(env.SourceCatalog(), sink)
+	return NewSeriesRuntimeWithCatalog(env.SourceCatalog())
 }
 
 func (r *SeriesRuntime) Plan(ctx context.Context, jobs []series.DataJob, warmupAnchorMS, endMS int64) (*SeriesPlan, error) {
 	return newSeriesPlan(ctx, r.catalog(), jobs, warmupAnchorMS, endMS)
-}
-
-func (r *SeriesRuntime) Sync(ctx context.Context, jobs []series.DataJob, warmupAnchorMS, endMS int64) (*SeriesPlan, error) {
-	plan, err := r.Plan(ctx, jobs, warmupAnchorMS, endMS)
-	if err != nil {
-		return nil, err
-	}
-	return plan, r.Apply(ctx, plan)
-}
-
-func (r *SeriesRuntime) SyncLive(ctx context.Context, jobs []series.DataJob, nowMS int64) (*SeriesPlan, error) {
-	return r.Sync(ctx, jobs, nowMS, nowMS)
-}
-
-func (r *SeriesRuntime) Apply(ctx context.Context, plan *SeriesPlan) error {
-	if plan == nil || !plan.HasSubs() {
-		return nil
-	}
-	if err := r.Ensure(ctx, plan); err != nil {
-		return err
-	}
-	return r.ActivateNew(ctx, plan.Subs)
 }
 
 func (r *SeriesRuntime) Ensure(ctx context.Context, plan *SeriesPlan) error {
@@ -209,25 +183,6 @@ func (r *SeriesRuntime) Ensure(ctx context.Context, plan *SeriesPlan) error {
 	return nil
 }
 
-func (r *SeriesRuntime) ActivateNew(ctx context.Context, subs []*orm.Subscription) error {
-	newSubs := r.newSubs(subs)
-	if len(newSubs) == 0 {
-		return nil
-	}
-	activateFn := r.ActivateFn
-	if activateFn == nil {
-		activateFn = func(ctx context.Context, subs []*orm.Subscription, sink DataSink) ([]*orm.Subscription, error) {
-			return r.catalog().ActivateDataSources(ctx, subs, sink)
-		}
-	}
-	activated, err := activateFn(ctx, newSubs, r.Sink)
-	r.markActive(activated)
-	if err != nil {
-		return wrapBootstrapActivateErr(newSubs, err)
-	}
-	return nil
-}
-
 func (r *SeriesRuntime) catalog() *DataSourceCatalog {
 	if r == nil {
 		return nil
@@ -235,80 +190,11 @@ func (r *SeriesRuntime) catalog() *DataSourceCatalog {
 	return r.Catalog
 }
 
-func (r *SeriesRuntime) Active(key string) bool {
-	if r == nil || len(r.active) == 0 {
-		return false
-	}
-	_, ok := r.active[key]
-	return ok
-}
-
 func (r *SeriesRuntime) repo() ormSeries.SeriesRepo {
 	if r != nil && r.Repo != nil {
 		return r.Repo
 	}
 	return nil
-}
-
-func (r *SeriesRuntime) newSubs(subs []*orm.Subscription) []*orm.Subscription {
-	if len(subs) == 0 {
-		return nil
-	}
-	if r.active == nil {
-		r.active = make(map[string][]string)
-	}
-	items := make([]*orm.Subscription, 0, len(subs))
-	for _, sub := range subs {
-		key, ok := runtimeSubKey(sub)
-		have, active := r.active[key]
-		if !ok || active && fieldsContain(have, sub.Fields) {
-			continue
-		}
-		items = append(items, sub)
-	}
-	return items
-}
-
-func (r *SeriesRuntime) markActive(subs []*orm.Subscription) {
-	if len(subs) == 0 {
-		return
-	}
-	if r.active == nil {
-		r.active = make(map[string][]string)
-	}
-	for _, sub := range subs {
-		key, ok := runtimeSubKey(sub)
-		if ok {
-			r.active[key] = orm.MergeSeriesFields(r.active[key], sub.Fields)
-		}
-	}
-}
-
-func fieldsContain(have, want []string) bool {
-	if len(want) == 0 {
-		return true
-	}
-	seen := make(map[string]bool, len(have))
-	for _, field := range have {
-		seen[field] = true
-	}
-	for _, field := range want {
-		if !seen[field] {
-			return false
-		}
-	}
-	return true
-}
-
-func runtimeSubKey(sub *orm.Subscription) (string, bool) {
-	if sub == nil || sub.Ins == nil || sub.Ins.ID <= 0 {
-		return "", false
-	}
-	source := orm.NormalizeSeriesSource(sub.Source)
-	if source == orm.SeriesSourceKline {
-		return "", false
-	}
-	return sub.Key().String(), true
 }
 
 type SeriesPlan struct {
@@ -632,31 +518,6 @@ func wrapBootstrapEnsureErr(sub *orm.Subscription, err *errs.Error) *errs.Error 
 	return errs.NewMsg(err.Code,
 		"bootstrap ensure source=%s sid=%d tf=%s phase=ensure: %s",
 		sub.Source, sub.Ins.ID, sub.TimeFrame, err.Short())
-}
-
-func wrapBootstrapActivateErr(subs []*orm.Subscription, err error) error {
-	if err == nil || len(subs) == 0 {
-		return err
-	}
-	bySource := make(map[string]*orm.Subscription)
-	for _, sub := range subs {
-		if sub == nil {
-			continue
-		}
-		name := orm.NormalizeSeriesSource(sub.Source)
-		if _, ok := bySource[name]; !ok {
-			bySource[name] = sub
-		}
-	}
-	for _, name := range sortedSubSources(bySource) {
-		if strings.Contains(err.Error(), name) {
-			sub := bySource[name]
-			return fmt.Errorf("bootstrap activate source=%s sid=%d tf=%s phase=activate: %w", name, bootstrapSubSID(sub), sub.TimeFrame, err)
-		}
-	}
-	first := subs[0]
-	return fmt.Errorf("bootstrap activate source=%s sid=%d tf=%s phase=activate: %w",
-		orm.NormalizeSeriesSource(first.Source), bootstrapSubSID(first), first.TimeFrame, err)
 }
 
 func sortedSubSources(items map[string]*orm.Subscription) []string {
