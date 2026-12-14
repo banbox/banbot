@@ -228,6 +228,9 @@ type Catalog struct {
 	// attachments are per-catalog memos of packages above orm (Attachment); they live as long as the catalog.
 	attachments sync.Map
 
+	// masterVenues memoize UsesStoredMaster per venue and market type (key "<id>|<type>", value bool).
+	masterVenues sync.Map
+
 	TryListMu  sync.Mutex
 	TryListIDs map[int32]bool
 

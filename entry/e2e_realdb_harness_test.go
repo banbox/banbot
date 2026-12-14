@@ -422,8 +422,10 @@ type e2eSetup struct {
 	Venues []string
 	// VenueOptions are extra options per venue id (fees ...), merged next to the snapshot options.
 	VenueOptions map[string]map[string]any
-	TimeStart    string // "YYYYMMDD" or "YYYYMMDDHHMM"
-	TimeEnd      string
+	// NoSnapshot leaves `market_snapshot` out of `venues:`: the run resolves its instruments from the stored master.
+	NoSnapshot bool
+	TimeStart  string // "YYYYMMDD" or "YYYYMMDDHHMM"
+	TimeEnd    string
 	// Script is installed under the strategy name e2eScriptName for this run (run_policy name "e2e:script").
 	Script *strat.TradeStrat
 	// Options adjusts the run options (progress output, ...) before the run starts.
@@ -584,8 +586,10 @@ func (e *e2eEnv) configText(s *e2eSetup) string {
 				opts[k] = v
 			}
 		}
-		for k, v := range snap {
-			opts[k] = v
+		if !s.NoSnapshot {
+			for k, v := range snap {
+				opts[k] = v
+			}
 		}
 		for k, v := range s.VenueOptions[id] {
 			opts[k] = v

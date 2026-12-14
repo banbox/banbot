@@ -225,3 +225,5 @@ SDK 拆分过程中搬走或消失的包级标识符。`tool migrate-strategy` �
 并发约定：同一个 `StratJob` 的回调串行执行，不同品种的任务可并行；策略对象及其闭包由所有任务共享，逐品种状态放 `StratJob.More`。
 
 完整可运行的模式示例见 `strat/examples`：`ma_cross`、`multi_tf`、`session_breakout`、`rank_pick`、`ws_flow`、`derived_spread`、`quality_stock`，JS 版见 `script/stratjs/examples/ma_cross.js`。
+
+`strat` 与 `orm` 的 SDK 面新增的只读方法（没有移除或改名）：`TradeStrat.CandidateTimeFrames`（策略可运行的周期，来自策略/`run_timeframes`）、`TradeStrat.SoleTimeFrame`（只有一个候选周期且没有 `PickTimeFrame` 时返回它）、`Instrument.MissingFacts`（只有身份的品种缺哪些事实）、`Instrument.CalendarUnresolved`（日历 ID 为空或未装载）。

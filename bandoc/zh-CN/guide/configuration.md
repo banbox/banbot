@@ -57,6 +57,7 @@ bot backtest --datadir /path/to/data --no-default --config experiment.yml
 | --- | --- | --- |
 | 全部展开（`config.EnvExpandAll()`） | 命令行（默认）、Web 服务自己的 `--config` 文件 | 读整个进程环境 |
 | 禁用（`config.EnvDisabled()`，零值） | 解析不是自己写的配置的宿主；Web 请求提交的配置（默认）；已存快照 | 每个引用都是错误 `env_expand_disabled`（字段仍被生效层提供时才致命；`$${` 转义仍可用，已存快照解析时降为警告） |
+| 保留原文（`config.EnvKeepLiteral()`） | 只存储、重新展示配置而从不运行它的宿主 | `${VAR}` 作为普通文本原样保留，无问题；得到的 `Spec` 标记为不可运行（`env_literal_not_runnable`），写出时不转义 |
 | 允许名单 / 查询函数（`config.EnvAllow(names...)`、`config.EnvLookup(fn)`） | 只想让用户引用少数变量的宿主 | 只读名单内（或 `fn` 返回）的变量，其余按未设置处理（`env_var_missing` 或取默认值） |
 
 命令行：`--no-env-expand`（所有命令的公共参数，`tool validate-config` 也有）改用「禁用」。Web：`web --env-expand` 让请求提交的配置（编辑器内联文件、草稿、优化请求）也读服务环境，默认关闭；服务自己的 `--config` 与数据目录文件始终展开。写出的有效配置（`EffectiveYAML`、`MarshalYAML`、托管部署的配置）会把字面 `${` 转义为 `$${`，因此在另一个进程中重新加载时不会被再次展开。
@@ -609,7 +610,7 @@ database:
 #### 品种过滤和定期刷新
 您除了通过`pairs`配置固定品种外，还可以配置`universe`（`markets.<label>.universe` 或 `run_policy[].universe`）或`pairlists`来动态确定交易品种。选品来源的优先级、各产出器、排名、`pairmgr` 刷新与回测时点语义详见[品种池](./universe.md)，过滤器参数见[品种过滤器](./pair_filters.md)。`pairmgr.cron` 与 `pairlists` 只在回测中生效；默认的实盘/模拟盘路径在启动时固定品种，见上文“默认 Hub 实时路径上不生效的配置”。
 
-策略按 K 线质量分数（默认阈值 0.75）决定品种能否开启任务，低于阈值的品种会被剔除并打印警告。需要完整保留固定品种池时，在对应 `run_policy` 中设置 `min_tf_score: 0`。
+策略按 K 线质量分数（默认阈值 0.75）决定品种能否开启任务，低于阈值的品种会被剔除并打印警告（含阈值和各周期评分）。固定品种池（`pairs` 且没有 `pairlists`、`force_filters`、策略 `filters`）只有一个候选周期时，评分无周期可选：低于阈值的品种仍用该周期开启任务，评分记在 `detail.json` 的 `tfScoreMisses`（`action: kept_fixed_pool`）；没有 K 线可评分的品种仍被剔除。多个候选周期、动态品种池，以及 `bt_compat: v0.9` / `bt_legacy_tf_score: true`，仍按阈值剔除；回测中所有品种都被剔除时报 `ErrBadConfig`，逐个品种列出评分。要无条件保留品种，在对应 `run_policy` 中设置 `min_tf_score: 0`。
 
 在回测中启用`pairmgr`和`pairlists`时会使用历史数据进行过滤，结果仍取决于历史数据覆盖、品种元数据和配置，不能保证与后来实盘筛选完全一致。
 
@@ -808,7 +809,7 @@ accounts:
 | `open_vol_rate` | number | 1 | >= 0 | 未指定数量开单时，最大允许开单数量/平均蜡烛成交量的比值 |
 | `min_open_rate` | number | 0.5 | >= 0 | 余额不足单笔金额时，余额/单笔金额高于此比率允许开单 |
 | `bt_net_cost` | number | 15 | >= 0 | 回测时下单延迟，可用于模拟滑点，单位：秒 |
-| `bt_compat` | string |  | `v0.9` | 旧引擎等价预设：v0.9 复现 v0.9.7 的回测，打开 bt_legacy_exit_price（v0.9.x 的出场价从不取整到 tick）、bt_legacy_open_equity（v0.9.x 的权益曲线重复扣除未平订单的入场费）与 bt_legacy_stability（v0.9.x 稳定性分数的系数笔误）；显式设置的单项优先 |
+| `bt_compat` | string |  | `v0.9` | 旧引擎等价预设：v0.9 复现 v0.9.7 的回测，打开 bt_legacy_exit_price（v0.9.x 的出场价从不取整到 tick）、bt_legacy_open_equity（v0.9.x 的权益曲线重复扣除未平订单的入场费）、bt_legacy_stability（v0.9.x 稳定性分数的系数笔误）与 bt_legacy_tf_score（v0.9.x 单一周期的固定品种池也按 K 线质量分数剔除品种）；显式设置的单项优先 |
 | `bt_bar_order` | string |  | `hash` / `symbol` | 同一根 bar 多品种的处理顺序：hash（默认，配合 bt_bar_order_seed 的中性哈希）/symbol（品种升序，6 级之前的旧顺序） |
 | `bt_legacy_intrabar` | bool |  |  | 使用 v0.4.2 之前的 bar 内价格路径（比 v0.9.x 默认路径更早，不属于 bt_compat） |
 | `bt_legacy_order_metrics` | bool |  |  | 对比历史结果时保留旧版订单回撤统计 |
@@ -821,6 +822,7 @@ accounts:
 | `bt_legacy_exit_price` | bool |  |  | 回测：出场按未取整的模拟价成交，与 v0.9.x 一致（入场价始终按价格 tick 取整） |
 | `bt_legacy_open_equity` | bool |  |  | 回测权益曲线按 v0.9.x 计值未平订单：钱包余额（已扣入场费）加各未平订单利润（再次扣除同一笔入场费），曲线因而低估未平订单的入场费；破产检查不变 |
 | `bt_legacy_stability` | bool |  |  | 报告：稳定性分数沿用 v0.9.x 的归一化系数（笔误，1e5 应为 1e-5，使回撤部分失去意义），以与 v0.9.x 结果一致 |
+| `bt_legacy_tf_score` | bool |  |  | 单一 run_timeframes 时固定品种池也按 K 线质量分数剔除品种，同 v0.9.x（已包含在 bt_compat 中） |
 | `bt_legacy_approx_funding` | bool |  |  | 恢复旧版仅多头单边计费的 bt_funding_apr |
 | `bt_bar_order_seed` | integer |  |  | 同一根 bar 多品种处理顺序 hash(bar时间, 品种, 盐) 的盐 |
 | `bt_gap_bars` | integer |  | >= 0 | 回测数据缺口保护：同一品种两根 bar 间缺失超过 N 根时按最后已知价强平，0 关闭 |

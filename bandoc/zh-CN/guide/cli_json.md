@@ -27,7 +27,7 @@
 
 ```json
 {"version":1,"data":{
-  "schema_version":1, "ok":false, "engines":[], "strategy_count":0,
+  "schema_version":1, "env":"prod", "ok":false, "engines":[], "strategy_count":0,
   "problems":[
     {"code":"venue_unknown","field":"markets.crypto.venue","message":"markets.crypto.venue: unknown venue \"x\", registered venues: …","severity":"error"}
   ]}}
@@ -56,7 +56,7 @@
 
 | 层 | 规则码 |
 | --- | --- |
-| 加载 | `config_not_yaml`、`yaml_syntax`、`datadir_required`、`unknown_key`、`invalid_value`、`time_invalid`、`time_range_required`、`env_var_missing`、`env_var_invalid`、`env_expand_disabled`、`secret_in_user_config`（警告）、`config_invalid`（尚无专属码的规则） |
+| 加载 | `config_not_yaml`、`yaml_syntax`、`datadir_required`、`unknown_key`、`invalid_value`、`time_invalid`、`time_range_required`、`env_var_missing`、`env_var_invalid`、`env_expand_disabled`、`env_literal_not_runnable`、`secret_in_user_config`（警告）、`config_invalid`（尚无专属码的规则） |
 | Schema | `required`、`enum_invalid`、`below_min`、`above_max`、`not_a_number`、`advanced_unknown_field`、`advanced_invalid` |
 | 策略 | `policy_name_required`、`policy_engine_unsupported`、`policy_factor_override`、`policy_key_conflict`、`strategy_id_duplicate`、`capital_weight_invalid`、`capital_weight_missing`、`capital_weight_sum`、`policy_roll_unknown`、`account_unknown`、`account_not_tradable` |
 | 市场 | `markets_required`、`market_label_invalid`、`market_venue_required`、`market_venue_conflict`、`venue_unknown`、`venue_no_klines`、`venue_no_trading`、`profile_required`、`profile_unknown`、`market_type_unknown`、`market_adjust_unknown`、`market_filter_unknown`、`market_unknown`、`base_currency_required`、`account_venue_invalid` |
@@ -65,13 +65,13 @@
 
 ## `bot tool check-account --json`
 
-按 `trade` 启动时的账户检查（凭据、交易权限、持仓/保证金模式、余额，复用 `preflight.CheckAccount`），用 **`prod` 凭据**对配置中的可交易账户做只读体检；不下单、不撤单，不打开数据库，不取账户租约，因此可以与同一账户正在运行的机器人并行执行（只创建场所会话，读取市场表、余额与账户权限）。`--account NAME` 只查一个账户（不是可交易账户时为 `invalid_arguments`）。不需要时间范围；配置来源与 `validate-config` 相同（`--config`、`--config-data`、`--no-default`、`--datadir`、`--no-env-expand`）。
+按 `trade` 启动时的账户检查（凭据、交易权限、持仓/保证金模式、余额，复用 `preflight.CheckAccount`），用配置 `env` 对应的凭据（`env: test` 用 `test` 凭据并连接测试网，`env: prod` 用 `prod` 凭据）对配置中的可交易账户做只读体检；`--env prod|test` 显式覆盖。`dry_run` 环境的账户没有凭据，全部以 `dry_run_env` 跳过（需要体检时加 `--env prod|test`）；不下单、不撤单，不打开数据库，不取账户租约，因此可以与同一账户正在运行的机器人并行执行（只创建场所会话，读取市场表、余额与账户权限）。`--account NAME` 只查一个账户（不是可交易账户时为 `invalid_arguments`）。不需要时间范围；配置来源与 `validate-config` 相同（`--config`、`--config-data`、`--no-default`、`--datadir`、`--no-env-expand`）。
 
 退出码与 `validate-config` 一致：`0` 全部通过（被跳过的账户不算失败），`2` 有账户失败（结果仍在 `data` 中）或参数/配置错误（此时是 `error` 信封）。
 
 ```json
 {"version":1,"data":{
-  "schema_version":1, "ok":false, "checked":2, "failed":1, "skipped":1,
+  "schema_version":1, "env":"prod", "ok":false, "checked":2, "failed":1, "skipped":1,
   "accounts":[
     {"account":"bad","venue":"binance","status":"failed","position_mode":"oneway","margin_mode":"cross","trade_allowed":true,
      "summary":"bad Trade:Yes …","errors":["Balance fetch failed: [Unauthorized] invalid key ***"],"warnings":[]},
@@ -81,10 +81,11 @@
 
 | 字段 | 含义 |
 | --- | --- |
+| `env` | 实际体检的环境：`prod`、`test` 或 `dry_run`（无可检查内容） |
 | `ok` | 没有账户失败时为 `true` |
 | `checked`、`failed`、`skipped` | 已检查、失败、跳过的账户数（`checked` 不含跳过的） |
 | `accounts[].status` | `passed`、`failed` 或 `skipped` |
-| `accounts[].reason` | 跳过原因：`no_credentials`（账户没有 `prod` 凭据，如纸面账户）或 `no_trading_venue`（没有带券商的市场绑定该账户） |
+| `accounts[].reason` | 跳过原因：`no_credentials`（账户在该环境没有凭据，如纸面账户）、`dry_run_env`（环境为 `dry_run`）或 `no_trading_venue`（没有带券商的市场绑定该账户） |
 | `accounts[].venue` | 账户的交易场所 |
 | `position_mode`、`account_mode`、`margin_mode` | 场所报告的模式（`oneway`/`hedge`；`margin_mode` 为 `cross`/`isolated`/`mixed`）；场所未报告则省略 |
 | `trade_allowed`、`withdraw_allowed`、`ip_any` | 场所报告的权限；未报告则省略（未知不是 false） |
@@ -237,13 +238,15 @@
 | --- | --- |
 | `tool symbols` | `items[]`：`sid scope symbol asset kind inverse product base quote settle multiplier tick lot min_qty list_ms delist_ms expiry strike opt_type underlying_sid calendar_id tz status combined facts_pending ver names venues`，按 sid 排序；`venues[]` 是别名来源（场所原名，字母序，无则 `[]`），`scope` 的取值规则见[数据库](./database.md)；`names[]` 为 `{lang name source}`（每个语言一条，按 lang 排序，无名称为 `[]`），`--q` 也匹配名称；`total`（命中总数）、`next`；`facts_pending` 为 `true` 表示该行只有身份、上下市时间和（至多）由代码补出的币种，尚无场所品种表描述它：`tick`、`lot`、`min_qty`、`multiplier`、`calendar_id`、`tz` 未知（0 或空），等第一次行情同步补齐 |
 | `tool symbols --sid N` | `instrument`：上列字段加 `margin_rate max_leverage maker taker fractional` 与 `aliases[]`（`source raw_id start_ms end_ms`）；不存在为 `not_found` |
+| `tool market-snapshot` | `venue market_type path sha256 markets pending[]`：`path` 是 BanDataDir 内的 `@` 相对路径，`sha256` 与 `markets` 描述写出的快照文件，`pending[]`（`sid key missing[]`）是主表缺事实、未写入快照的品种，永不为 `null` |
 | `tool markets` | `markets[]`（`label profile data_venue trade_venue type assets kinds quotes settles instruments rules`；`rules` 是 profile 默认层 `{name description timezone sessions[]{kind mode}}`，未知 profile 为 `null`；`mode` 是 `continuous`/`auction`/`closed`，`kind` 的 `default` 覆盖未列出的时段；profile 只给时段模式，时钟时间见 `tool calendar`）、`scopes[]`（`scope instruments assets{资产类别:数量}`）；`--tables` 时 `tables[]`（`name description timescale questdb columns[]{name type key} versioned notes`） |
 | `tool calendar` | 无 `--id/--sid`：`calendars[]`（`id tz from_day to_day source updated_ms schedule`）；否则 `calendar`、`days[]`（`date half_day sessions[]{kind start_ms end_ms} breaks[]{kind start_ms end_ms}`，`breaks` 是相邻时段之间的空档，kind 为 `break`，始终为数组）；`schedule` 是模板日历的周模板 `{tz sessions[]{kind weekdays[] start end start_min end_min next_day} breaks[]{kind weekdays[] start end start_min end_min next_day}}`（`weekdays` 0 = 周日；`start`/`end` 为 `HH:MM`；break 为同 kind、同星期集合的相邻时段空档），数据商日历为 `null`、`truncated` |
 | `tool ranges` | `items[]`（`sid table source timeframe has_data start_ms stop_ms segments`）、`total`、`next`；`--segments` 时 `segments[]`（`sid table timeframe start_ms stop_ms has_data`） |
 | `tool bars` | 必须 `--sid`，另需 `--timeframe`（`--factors` 除外）。默认：`sid symbol timeframe adjust anchor_ms columns[] items[]{time_ms end_ms values{}} next`（已收盘 K 线，`--start-ms/--end-ms` 半开窗口、`--limit` 1–5000、`--cursor`、`--order asc\|desc`、`--fields` 列名或 `*`、`--adjust none\|pre\|post`、`--anchor-ms`）；`--unfinished`：`unfinished{bar, stop_ms, expire_ms, fresh}` 或 `null`（只读缓存行，不重新计算）；`--coverage`：`covered[] empty[] gaps[]`（各为 `{start_ms, stop_ms}`）；`--factors`：`points[]{start_ms factor share}`。`values` 保留自定义列与 NULL（`null`），不同周期按引擎规则聚合 |
-| `tool capabilities` | 无数据库：`profiles[]`（每个内置规则 profile 的 `name description timezone sessions[] capabilities{adj_factors continuous options fundamentals maturity evidence{e2e rules}}`），`backend` 为空串、`coverage` 为 `null`。`maturity` 由证据推出：`verified`（有真库端到端/等价测试）、`rules_verified`（只有规则取值测试）、`declared`。`--coverage` 连接数据库后 `coverage`：`fundamentals[]`（每个报表 `statement table instruments rows first_period_end_ms last_period_end_ms last_published_ms`）、`membership{total items[]{group intervals current min_start_ms max_end_ms through_ms snapshot_ms} next}`、`fx_pairs`；`--statement income\|balance\|cashflow\|valuation` 加 `instruments{table total items[]{sid symbol rows first_ms last_ms last_published_ms} next}`，`--fx-pairs` 加同形的 `pairs`（`--cursor`、`--limit` 翻页）。聚合都在数据库内完成，表不存在按空处理 |
+| `tool capabilities` | 无数据库：`profiles[]`（每个内置规则 profile 的 `name description timezone sessions[] capabilities{adj_factors continuous options fundamentals maturity evidence{e2e rules paper}}`），`backend` 为空串、`coverage` 为 `null`。`maturity` 由证据推出：`verified`（有真库端到端/等价测试）、`rules_verified`（只有规则取值测试）、`declared`；`evidence.paper` 是走纸面账户路径（准入、守卫、费用、账本）的测试，不改变 `maturity`，也不代表真实券商下单。`--coverage` 连接数据库后 `coverage`：`fundamentals[]`（每个报表 `statement table instruments rows first_period_end_ms last_period_end_ms last_published_ms`）、`membership{total items[]{group intervals current min_start_ms max_end_ms through_ms snapshot_ms} next}`、`fx_pairs`；`--statement income\|balance\|cashflow\|valuation` 加 `instruments{table total items[]{sid symbol rows first_ms last_ms last_published_ms} next}`，`--fx-pairs` 加同形的 `pairs`（`--cursor`、`--limit` 翻页）。聚合都在数据库内完成，表不存在按空处理 |
 | `tool venues` | `venues[]`（按名称排序，列表永远是数组）：`name display_name asset_classes default_markets role modes{dry_run testnet prod} credentials host_variants capabilities verification verification_scope`。事实全部来自 banexg 注册表（`bex.Describe`、`bex.Find`）：`role` 为 `tradable`（有 `OrderTrader`）或 `data_only`；`modes.dry_run` 为有 `OHLCVFetcher`，`modes.prod` 为 `tradable`，`modes.testnet` 为 `tradable` 且构造器接受 `env: test`；`credentials` 是账户密钥块的 YAML 键（`a\|b` 表示二选一）；`default_markets` 是适配器默认加载的市场类型，不是支持保证；`host_variants` 是 `site`/`env` 可选的命名主机集；`verification` 取 `testnet_verified`、`partly_verified`、`not_verified`、`not_applicable`，`verification_scope` 说明覆盖范围。`--venue NAME`（可重复）只列指定场所，未注册为 `invalid_arguments`。不读配置、数据库和网络。bandoc「多市场」的场所目录表与它逐行相等 |
 | `tool sid export` | `source`（`instrument`/`registry`）、`backend`、`count`、`items[]`（`scope symbol sid`，按 scope、symbol 排序）；带 `--out` 时只返回 `count` 和 `out` |
+| `tool instrument-names import` | `schema_version backend source dry_run applied records written unchanged`，`problems[]`（`index code scope symbol sid lang`，不含名称）；有问题时退出码 1 且不写入（`--file` 必填，`--dry-run` 只读） |
 | `tool sid verify` | `ok matched checked extra`，`conflicts[]`（`scope symbol expected actual`）、`missing[]`、`taken[]`（`scope symbol sid taken_by_scope taken_by_symbol`）；`ok` 为 false 时仍在 `data` 中输出，退出码为 `1` |
 
 ## 进度行

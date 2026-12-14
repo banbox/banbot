@@ -118,6 +118,25 @@
     "backend": "timescale",
     "calendars": []
   },
+  "market_snapshot": {
+    "schema_version": 1,
+    "backend": "timescale",
+    "venue": "tushare",
+    "market_type": "spot",
+    "path": "@market_snapshot/tushare_spot.json",
+    "sha256": "00ff",
+    "markets": 2,
+    "pending": [
+      {
+        "sid": 9,
+        "key": "XSHG:000001.SZ",
+        "missing": [
+          "tick",
+          "calendar_id"
+        ]
+      }
+    ]
+  },
   "markets": {
     "schema_version": 1,
     "backend": "questdb",
@@ -159,7 +178,8 @@
               "e2e": [
                 "entry:TestE2EAShares"
               ],
-              "rules": []
+              "rules": [],
+              "paper": []
             }
           }
         }

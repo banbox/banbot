@@ -14,6 +14,9 @@ type PreparedRebalance struct {
 	OrderIDs         []string
 	InternalMatchIDs []string
 	Coordinations    []ledger.Coordination
+	// Gated lists the targets the closed entry gate held back (entry_gate.go); each was reported to its strategy
+	// as an entries_closed rejection.
+	Gated []GatedTarget
 }
 
 // PrepareRebalance is local owner work. It validates complete account targets,
@@ -78,7 +81,11 @@ func (e *OwnerExecutor) prepareRebalance(request ledger.CombinedRebalance, check
 				return err
 			} else if closed {
 				// reduce-only: no target opens or adds while the entry gate is closed
-				if planRequest, _, err = clampEntries(request, facts.Snapshot); err != nil {
+				var gated []GatedTarget
+				if planRequest, gated, err = clampEntries(request, facts.Snapshot); err != nil {
+					return err
+				}
+				if result.Gated, err = e.reportGated(ctx, request.PlanID, request.DecisionMS, gated); err != nil {
 					return err
 				}
 			}

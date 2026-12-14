@@ -174,9 +174,18 @@ func ensureCurSymbolsWithRuntimeConfig(ctx context.Context, state *catalog.Catal
 	if cfg == nil {
 		cfg = &config.Config{}
 	}
-	marMap, err := catalog.LoadMarkets(state, exchange, false, catalog.MarketLoad{Config: cfg, DataDir: dataDir, Core: runtimeCore})
+	load := catalog.MarketLoad{Config: cfg, DataDir: dataDir, Core: runtimeCore, Ctx: ctx}
+	marMap, err := catalog.LoadMarkets(state, exchange, false, load)
 	if err != nil {
 		return err
+	}
+	if catalog.UsesStoredMaster(state, exchange, load) {
+		// the master is the source: its rows are registered as they are, never rebuilt from the derived table
+		stored, resErr := catalog.ResolveStoredMaster(state, exchangeName, symbols)
+		if resErr != nil {
+			return resErr
+		}
+		return state.EnsureVenueInstruments(ctx, exchangeName, stored)
 	}
 	exsList, resErr := resolveEnsureList(ctx, state, exchange.Info(), marMap, exchangeName, symbols, cfg, allowRetired, skipped)
 	if resErr != nil {

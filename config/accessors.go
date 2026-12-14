@@ -175,6 +175,26 @@ func (c *Config) LegacyStability() bool {
 	return c != nil && (c.BTLegacyStability || c.compatV09())
 }
 
+// LegacyTfScore reports bt_legacy_tf_score or the bt_compat preset: the pairs of a fixed pool are removed by the
+// K-line score (min_tf_score) even when the policy has a single run timeframe, as in v0.9.x. Off, a fixed pool
+// with one candidate timeframe keeps every pair (see FixedPool).
+func (c *Config) LegacyTfScore() bool {
+	return c != nil && (c.BTLegacyTfScore || c.compatV09())
+}
+
+// FixedPool reports whether the pairs of a policy are the ones the user named and no filter selects them: the
+// policy lists `pairs` itself, or it inherits the top-level `pairs` and neither `pairlists` nor
+// `pairmgr.force_filters` narrows or extends them, and the policy has no `filters`.
+func (c *Config) FixedPool(pol *RunPolicyConfig) bool {
+	if c == nil || pol == nil || len(pol.Filters) > 0 {
+		return false
+	}
+	if len(pol.Pairs) > 0 {
+		return true
+	}
+	return len(c.Pairs) > 0 && len(c.PairFilters) == 0 && (c.PairMgr == nil || !c.PairMgr.ForceFilters)
+}
+
 // LegacyOrderMetrics reports bt_legacy_order_metrics (old order drawdown statistics; effective only under strict
 // historical replay). Not part of the bt_compat preset: it is off by default in v0.9.x.
 func (c *Config) LegacyOrderMetrics() bool {

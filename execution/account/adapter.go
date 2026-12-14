@@ -21,6 +21,8 @@ type OwnerExecutor struct {
 	// Guard bounds the retry of throttled submits and the order rate of the account (submit_policy.go); nil
 	// applies neither.
 	Guard *SubmitGuard
+	// Gate is the in-memory entry-gate state of the account (entry_gate.go); nil reads the store.
+	Gate *gateCache
 }
 
 func (e *OwnerExecutor) local(call func(context.Context) error) error {

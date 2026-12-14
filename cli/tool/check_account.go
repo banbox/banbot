@@ -14,18 +14,19 @@ import (
 const CheckAccountSchemaVersion = preflight.AccountCheckSchemaVersion
 
 // NewCheckAccount is `tool check-account`: it checks the tradable accounts of a configuration against their venues
-// with the production credentials (credentials valid, trade permission, position and margin mode, balances: the
+// with the credentials of the configuration env, or of --env prod|test (credentials valid, trade permission, position and margin mode, balances: the
 // check a live start runs) without placing or cancelling anything. It opens no database and takes no account lease,
 // so it can run beside the live bot of the same account.
 func NewCheckAccount() *cobra.Command {
 	cmd := &cobra.Command{Use: "check-account", Short: "check the tradable accounts of a configuration against their venues, read-only", Args: cobra.NoArgs}
 	var load config.LoadOptions
 	var source cmdkit.ConfigSourceFlags
-	var account string
+	var account, env string
 	var noEnv bool
 	source.Bind(cmd.Flags())
 	cmd.Flags().StringVar(&load.ConfigData, "config-data", "", "inline YAML config")
 	cmd.Flags().StringVar(&account, "account", "", "check only this account (default: every tradable account)")
+	cmd.Flags().StringVar(&env, "env", "", "environment whose credentials are checked: prod or test (testnet); default follows the configuration env (dry_run accounts have no credentials and are skipped)")
 	cmd.Flags().BoolVar(&noEnv, "no-env-expand", false, "reject ${VAR} references instead of reading them from the process environment")
 	cmdkit.AddJSONQuery(cmd, func(cmd *cobra.Command, _ []string) (any, error) {
 		load.DataDir, load.Configs, load.NoDefault = source.DataDir, config.ArrString(source.Configs), source.NoDefault
@@ -33,8 +34,11 @@ func NewCheckAccount() *cobra.Command {
 		if noEnv {
 			load.Env = config.EnvDisabled()
 		}
+		if env != "" && env != "prod" && env != "test" {
+			return nil, cmdkit.Fail("invalid_arguments", "--env must be prod or test.")
+		}
 		load.TimeRangeOptional = true
-		report, err := entry.CheckAccounts(cmd.Context(), &load, preflight.AccountsOptions{Account: account})
+		report, err := entry.CheckAccounts(cmd.Context(), &load, preflight.AccountsOptions{Account: account, Env: env})
 		if err != nil {
 			return nil, checkAccountFailure(err)
 		}

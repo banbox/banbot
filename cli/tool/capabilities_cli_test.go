@@ -21,7 +21,7 @@ func TestCapabilitiesPayloadGolden(t *testing.T) {
 	view := &readmodel.ProfileView{Name: "cn_stock", Description: "China A-shares", Timezone: "Asia/Shanghai",
 		Sessions: []readmodel.SessionPolicy{{Kind: "default", Mode: "continuous"}},
 		Capabilities: &readmodel.Capabilities{AdjFactors: true, Fundamentals: true, Maturity: "verified",
-			Evidence: readmodel.Evidence{E2E: []string{"entry:TestE2EAShares"}, Rules: []string{}}}}
+			Evidence: readmodel.Evidence{E2E: []string{"entry:TestE2EAShares"}, Rules: []string{}, Paper: []string{}}}}
 	cov := &readmodel.ReferenceCoverage{
 		Fundamentals: []readmodel.FinStatementCoverage{{Statement: "income", Table: "fin_income", Instruments: 2, Rows: 9, FirstPeriodEnd: 1, LastPeriodEnd: 2, LastPublishedMs: 3},
 			{Statement: "valuation", Table: "fin_valuation"}},

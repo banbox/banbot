@@ -10,6 +10,9 @@ capabilities: # static declaration, read by the read model (tool capabilities); 
   evidence:
     e2e: [entry:TestE2EAShares]
     rules: [market/rule:TestVerifiedSettlementAndLots]
+    # the paper account path (lots, T+1, auction / lunch / suspension / price-limit guards, fees, ledger) on the in-process
+    # simulated venue; a real A-share broker (tiger) is not exercised
+    paper: [execution/venue:TestPaperAShareEndToEndGuards, execution/venue:TestStoreAShareThroughSharedAccount, execution/sim:TestPaperAndBacktestAgreeOnMarketGuards]
 default:
   tradability:
     sell_lock_days: 1 # T+1: shares bought today can be sold from the next trading day

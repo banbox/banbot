@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"context"
+	"maps"
 	"slices"
 	"time"
 
@@ -67,15 +68,30 @@ func (r *Runtime) SyncMarkets(ctx context.Context) ([]*ormCatalog.MarketSyncRepo
 	if err := r.publishPairs(r.initialPairs); err != nil {
 		return reports, err
 	}
+	var gaps map[string][]ormCatalog.MasterFactGap
 	for _, sid := range r.Core.AdmissionPairs() {
 		ins := r.Symbols.BySID(sid)
 		exchange := r.Symbols.SIDExchange(sid)
 		if ins == nil || exchange == nil {
 			return reports, errs.NewMsg(core.ErrInvalidSymbol, "instrument %d is not an instrument of markets %v", sid, r.Markets.Labels())
 		}
+		if ormCatalog.UsesStoredMaster(r.Symbols, exchange, ormCatalog.MarketLoadOf(r.Config, r.Core)) {
+			// a run on the stored master replays nothing it holds no facts for
+			if missing := ins.MissingFacts(); len(missing) > 0 {
+				venue := exgvenue.VenueID(exchange)
+				if gaps == nil {
+					gaps = map[string][]ormCatalog.MasterFactGap{}
+				}
+				gaps[venue] = append(gaps[venue], ormCatalog.MasterFactGap{Sid: ins.ID, Key: ins.Key(), Missing: missing})
+			}
+		}
 		if _, err := exgvenue.ResolveRuntimePriceSymbol(exchange, ins.Symbol); err != nil {
 			return reports, errs.NewMsg(err.Code, "validate configured symbols: %s", err.Short())
 		}
+	}
+	if len(gaps) > 0 {
+		venue := slices.Sorted(maps.Keys(gaps))[0]
+		return reports, ormCatalog.MasterFactsError(venue, gaps[venue])
 	}
 	return reports, nil
 }

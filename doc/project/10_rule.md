@@ -182,7 +182,7 @@ profile 只是兜底：交易所的公开规则（各板块的买入最小量与
 
 ## 能力声明（`capabilities`）
 
-每个内置 profile（`market/rule/profile/profiles/*.yml`）必须带 `capabilities` 块：`adj_factors`、`continuous`、`options`、`fundamentals` 四个布尔值（引擎对该市场是否有对应路径，不代表某个库里有数据）与 `evidence`（`e2e`：真库端到端/等价测试；`rules`：规则取值测试，写成 `<包目录>:<TestName>`）。`rule.Capabilities.Maturity()` 由证据推出验证状态：有 `e2e` 为 `verified`，只有 `rules` 为 `rules_verified`，都没有为 `declared`；没有另一张手写表。`Resolver.Profile` 的 `ProfileInfo.Capabilities` 返回副本，扩展（`extends`）的 profile 未声明时继承基础 profile 的。守卫：`TestEveryProfileDeclaresCapabilities`（每个内置 profile 都声明，证据必须是仓库内真实存在的测试函数）、`TestMaturityIsDerivedFromEvidence`、`TestDocsCapabilityTableMatchesDeclarations`（bandoc `guide/multi_market.md` 两种语言的能力表与声明逐行相等）。读侧：`readmodel.ListProfiles`/`ProfileView.Capabilities`、`tool capabilities --json`。
+每个内置 profile（`market/rule/profile/profiles/*.yml`）必须带 `capabilities` 块：`adj_factors`、`continuous`、`options`、`fundamentals` 四个布尔值（引擎对该市场是否有对应路径，不代表某个库里有数据）与 `evidence`（`e2e`：真库端到端/等价测试；`rules`：规则取值测试；`paper`：走纸面账户路径（准入、成交守卫、费用、账本，模拟场所）的测试，不参与 `maturity`，不代表真实券商下单；均写成 `<包目录>:<TestName>`）。`rule.Capabilities.Maturity()` 由证据推出验证状态：有 `e2e` 为 `verified`，只有 `rules` 为 `rules_verified`，都没有为 `declared`；没有另一张手写表。`Resolver.Profile` 的 `ProfileInfo.Capabilities` 返回副本，扩展（`extends`）的 profile 未声明时继承基础 profile 的。守卫：`TestEveryProfileDeclaresCapabilities`（每个内置 profile 都声明，证据必须是仓库内真实存在的测试函数）、`TestMaturityIsDerivedFromEvidence`、`TestDocsCapabilityTableMatchesDeclarations`（bandoc `guide/multi_market.md` 两种语言的能力表与声明逐行相等）。读侧：`readmodel.ListProfiles`/`ProfileView.Capabilities`、`tool capabilities --json`。
 
 ## 来源表（已核实的规则值）
 
@@ -238,7 +238,7 @@ profile 只是兜底：交易所的公开规则（各板块的买入最小量与
 
 ## 已知限制与设计取舍
 
-- 费用自带生效日期。手数、步长、最小数量/成交额、tick、杠杆与费率等落库事实随品种版本变化：回测按 bar 时间用 `Catalog.RuleSetAt` 取当时的版本编译出的规则集（见 02 §10）；T+N、结算周期、tick 阶梯以外的 profile 层不分历史时期，需由 `Spec` 或覆盖规则给出当时的值。
+- 费用自带生效日期。手数、步长、最小数量/成交额、tick、杠杆与费率等落库事实随品种版本变化：回测按 bar 时间用 `Catalog.RuleSetAt` 取当时的版本编译出的规则集（见 02 §10）；没有配置 `market_snapshot` 的离线回测由存储的品种主表合成市场表（`orm/catalog/master_markets.go`），规则仍按此时点取，主表缺事实的品种以 `ErrFactsMissing` 拒绝；T+N、结算周期、tick 阶梯以外的 profile 层不分历史时期，需由 `Spec` 或覆盖规则给出当时的值。
 - 同一订单的成交若跨越费率生效日，各笔按各自时间取费率，订单累计最低/封顶按最新一笔的参数判定。
 - `Spec` 中普通数值（最小数量、最小金额、乘数、tick 等）的 0 仍表示未知；需要显式为 0 时用品种规则或 `Spec.Override`。T+N、结算周期、可否做空、涨跌停、费率的"已知的 0/否"由 `Count`/`Tri`/`Rate`/`RatesKnown` 表达。
 - 保证金金额与场所费用的币种不做折算：每张保证金金额按结算币理解（`SpecMargin.Currency` 只是带出），`SpecMargin.Source` 为交易所标准时不含券商加收，需要时用覆盖规则调高。

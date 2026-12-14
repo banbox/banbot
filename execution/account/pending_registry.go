@@ -247,7 +247,14 @@ func (t *pendingTick) prepare(requests []ledger.InstrumentRebalance, records []s
 // isolateRejections); the rest stay errors (fail -> freeze).
 func (t *pendingTick) Commit(requests []ledger.InstrumentRebalance) error {
 	autonomous := t.commandPlanID == ""
-	prepared, err := t.prepare(requests, nil)
+	var prepared PreparedRebalance
+	var err error
+	if open, ok := t.s.Executor.EntriesOpen(t.now); autonomous && ok && !open {
+		// the entry gate is closed: entries still waiting to be sent end with the typed rejection
+		prepared, err = IsolateEntries(t.snapshot, t.defs, requests, t.now, RejectEntriesClosed, t.prepare)
+	} else {
+		prepared, err = t.prepare(requests, nil)
+	}
 	if code, ok := RejectionCode(err); ok && code == ledger.RejectSelfCross {
 		held, outcome := SequenceOpposite(t.snapshot, requests, autonomous, func(ref LotRef) int { return t.holds[ref] })
 		if len(outcome.Held) > 0 {

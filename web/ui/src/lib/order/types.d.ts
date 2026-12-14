@@ -54,7 +54,6 @@ export interface InOutOrder extends IOrder {
 
 export interface LegIntent {
 	is_exit: boolean;
-	reduce_only: boolean;
 	position_side: 'long' | 'short';
 }
 
