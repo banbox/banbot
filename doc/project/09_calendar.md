@@ -1,18 +1,18 @@
 # 09 交易日历与分桶（market/calendar/）模块介绍
 
 > 读者：要修改 `market/calendar/` 或在上层接入日历分桶的开发者或 AI。
-> 依据：当前工作区源码。日历的取数、`calendar_id` 推导与装载见 [03](03_exchange_goods.md) §6a，持久化与运行时日历服务见 [02](02_data_storage.md)「运行时日历服务」。
+> 依据：当前工作区源码。日历的取数、`calendar_id` 推导与装载见 [03](03_exchange_goods.md) §6a，持久化与运行时日历服务见 [02](02_data_storage.md)「运行时日历服务」，只读读模型（`orm/readmodel`）对日历时段的解码见 [02](02_data_storage.md) §15「只读读模型」。
 
 ## 定位与职责
 
-`market/calendar/` 是纯包（只依赖标准库，不依赖 banbot 其它包与 banexg），回答两类问题：
+`market/calendar/` 是纯包：只依赖标准库，不依赖 banbot 其它包与 banexg。该性质由 `internal/archtest` 的 `TestPurePackagesImportStdlibOnly` 守卫（`pureAllowed["market/calendar"]` 为空，编译器依赖图验证）；同一测试允许子包 `market/calendar/ohlcv` 依赖 `market/calendar`、banexg 与 `banexg/utils`，`layerOf` 中 `market/calendar` 位于 L1（`TestLayerRules`）。回答两类问题：
 
 - 某个时刻属于哪个交易日、哪个时段，是否在交易中，下一次开盘/上一次收盘是何时；
 - 某个时刻属于某周期的哪根 bar（桶），两个时刻之间有多少根 bar，从某时刻回推 N 根 bar 的起点。
 
 `Calendar` 构建后不可变，可并发读；查询走预计算索引，不分配内存。所有“按周期”的查询只有一套 API：`Calendar.Bind(tfMS) Grid`，周期统一用毫秒（`int64`）。24x7 市场使用内置的 `FullDay`，所有操作是纯 epoch 取整。包内不出现任何交易所名或市场名，差异全部由传入的交易日数据表达。
 
-不负责：日历的持久化、从 banexg 拉取与类型转换（由上层把 `banexg.TradingDay` 转成 `calendar.Day`）、时区数据库的嵌入（`New` 用 `time.LoadLocation`，可执行文件需带 tzdata；`btime` 与 `market/rule/profile` 已 `import _ "time/tzdata"`）。
+不负责：日历的持久化、从 banexg 拉取与类型转换（由上层把 `banexg.TradingDay` 转成 `calendar.Day`）、时区数据库的嵌入（`New` 用 `time.LoadLocation`，可执行文件需带 tzdata；`btime` 与 `market/rule`（`profile.go`）已 `import _ "time/tzdata"`）。
 
 ## 文件地图
 
@@ -27,7 +27,7 @@
 | `registry.go` | `Registry`（id → `*Calendar`；`Get`/`Set`/`Delete`/`IDs`） |
 | `session.go` `utc_date.go` | UTC 虚拟交易日切与会话窗口原语（`UTCSessionWindow`、数据表 `NamedSession`、`InUTCWindow`、`BarInUTCWindow`、`SessionDayIndex`…）与 UTC 日历/月度交割/季节性/跨周期触发纯函数 |
 | `tf.go` | `RoundSecsTF`、`SecsToTfNum` |
-| `ohlcv/` | 子包（依赖 banexg，不属于纯包）：`BuildOHLCV`（按 `Calendar` 分桶合成粗周期，支持额外列求和）、`FillOHLCVLacks`；`RegisterTimeframes()` 向 banexg 注册 `ws` 周期（显式调用，无 `init()`） |
+| `ohlcv/` | 子包（依赖 banexg，不属于纯包）：`BuildOHLCV`（按 `Calendar` 分桶，把细周期 K 线合成粗周期：开高低收、`Volume`、`Quote`、`BuyVolume`、`TradeNum`；`cal` 为 nil 时按 epoch 定长分桶）、`FillOHLCVLacks`（`fill.go`，补齐缺失 bar）；`RegisterTimeframes()` 向 banexg 注册 `ws`（5 秒）周期（由入口显式调用，幂等，无 `init()`） |
 | `date.go` | YYYYMMDD ↔ epoch 日、星期、周序号等整数日期运算 |
 | `annual.go` | 报表年化：`DaysPerYear(endMS, cals...)`（窗口常量 `AnnualWindowDays=365`；组合交易日并集的年化因子）、`PeriodsPerYear(endMS, intervalMS, cals...)`（任意 bar 周期的每年周期数）、`UnionTradingDay(date, cals...)`（日期是否为任一日历的交易日） |
 
@@ -38,6 +38,7 @@
 - `Options{BarKinds []string; From, To int32}`：
   - `BarKinds`：成 bar 的时段类型，默认 `regular` + `night`。只有这些时段内的时间算交易时间，`Bucket`/`IsOpen`/`NextOpen`/`PrevClose`/计数都只看它们；`SessionAt`/`TradingDay` 看全部时段。
   - `From`/`To`：声明"交易日列表在该日期区间内是完整的"（区间内未列出的日期即非交易日），默认取首尾交易日。
+  - `HolidaysUnknown`：交易日列表由循环模板展开、节假日与半日市未知（`HolidaysKnown()` 为 false）；`NewFromTemplates` 在 `TemplateSpec.Holidays` 为空时自动置位。
 - `New(days []Day, tz string, opt *Options) (*Calendar, error)`：`days` 按日期升序。以下输入直接报错而不是猜：未知类型、空时段、任意两个时段重叠或跨日乱序、某日没有成 bar 时段、某日零点早于上一交易日最后一个成 bar 时段的结束（即按起始日标注且跨过下一交易日零点的时段，必须改列到它结算的交易日下）。同一交易日内首尾相接的成 bar 时段合并为一段。
 - `Registry`：`NewRegistry()` 自带 `FullDayID`（`"24x7"`）→ `FullDay`，且不可覆盖/删除；`Get` 无锁，`Set`/`Delete` 写时复制。实例级，包内除不可变的 `FullDay` 外没有全局状态。
 
@@ -132,16 +133,16 @@
 - `EarlyClose[date] = 分钟`：该日日盘在此分钟截断，之后开始的时段丢弃，并置 `HalfDay`。
 - 时刻按当地墙上时间换算，夏令时切换前后 UTC 偏移自动变化。
 
-## 只读视图（orm/readmodel）
+## 只读视图
 
-`orm/readmodel.ParseSchedule` 把存储的 `calendar_cov.template`（`CalendarTemplateJSON`，只含出 K 线的 regular/night）解码为 `Schedule{TZ, Sessions, Breaks}`：`Days` 掩码展开为显式 `weekdays`（0 = 周日…6 = 周六；掩码 0 展开为周一至周五）、`start`/`end` 为 `HH:MM` 与分钟数（`end_min >= 1440` 时 `next_day`），`Breaks` 是同一 kind、同一星期集合的相邻时段之间的空档（kind `break`）。模板日历的 `CalendarInfo.Schedule` 有值，数据商日历为 `null`。`CalendarDays` 的每一天另带 `breaks`（相邻时段之间的空档，始终为数组）。profile 只给时段的模式，时钟时间来自日历；break 是时段之间的空档。
+存储的日历模板（`CalendarTemplateJSON`，只含出 K 线的 regular/night 时段）经 `orm/readmodel` 解码为按星期展开的时段与时段间空档后对外只读输出，语义与字段见 [02](02_data_storage.md) §15「只读读模型」；本包不依赖它。
 
 ## 实现要点与不变量
 
 - 成 bar 时段展开为 `segs`（每段带"当日此前累计交易毫秒"和"当日总交易毫秒"），按 1 天网格的 `hint` 表定位"第一个在 `ts` 之后结束的段"，再在同日的少数几段内线性扫描，日内 `Bucket` 不依赖任何按周期的状态。
 - 计数与遍历使用按周期的桶编号 `tfIndex`（日内：各交易日之前的桶数前缀和；日线及以上：交易日 → 桶、桶 → 首个交易日、完整桶区间）。`1d`/`1w`/`1M` 在 `New` 时建好，其它周期首次使用时构建一次并以写时复制方式缓存，之后无分配。
 - 同一周期的桶按 `start` 与 `end` 同序且互不重叠；`NextBucket` 从任一桶起点出发可无遗漏遍历；`Between`、`Expected`、`StartOf` 与逐桶枚举结果一致（`TestBucketInvariants` 对多种日历与周期做了穷举对照）。
-- 基准（Apple M 系列，`go test -bench . -benchmem ./calendar/`）：`FullDay` 的 `Grid.Bucket` 约 1.3 ns（裸取整约 0.8 ns），`Grid.Align` 约 1.0 ns；时段日历日内 `Bucket` 约 3–5 ns，日线约 2.5–3.5 ns，周/月线约 4–5 ns，`Between`/`StartOf` 约 5–13 ns，`Align` 约 3–5 ns，`Slot` 约 5–6 ns，全部 0 分配；`Bind` 约 4 ns（构造时做一次，`BenchmarkGrid`/`BenchmarkBind`）。
+- 基准：`go test -run XXX -bench . -benchmem ./market/calendar/`（`bench_test.go`：`BenchmarkGrid`、`BenchmarkBind`、`BenchmarkBucketFullDay/Session`、`BenchmarkBarsBetween`、`BenchmarkStartOfBars`、`BenchmarkRawEpochAlign`）；热路径方法全部 0 分配，由 `TestNoAllocs` 守卫；`FullDay` 的 `Grid` 是几 ns 的内联取整，时段日历的点查询是几十 ns 内的索引查找（具体数值随硬件变化，不在此固化）。
 
 ## 报表年化与交易日并集
 
@@ -154,10 +155,10 @@
 
 `PeriodsPerYear(endMS, intervalMS, cals...)` 是任意周期 bar 收益序列的年化周期数：无日历/含 `nil` 或 24x7 恒为 365.25 天按周期折算的墙钟值；否则整日且不足 7 天的周期取 `DaysPerYear × 1 天/周期`，≥7 天的周期按日历时间（周、月是自然周期），日内周期取 `DaysPerYear × 每个交易日的 bar 数`（最活跃日历在窗口已覆盖部分上每个交易日 bar 数的均值，由 `Grid.Expected` 计算）；窗口未被日历覆盖时返回墙钟值与 `ok=false`。因子研究标签的 `PeriodsPerYear`（`entry` 的 `calendarLabelPeriods`）用它按所交易品种的日历重算。
 
-`UnionTradingDay(date, cals...)` 是日频观测序列的成员判定（用于 Ulcer 的逐日观测与 `ormo.NewDayGrid`）。报表侧用法见 `08_entry_opt_web_rpc.md` 的“报表的交易日与基础货币”。
+`UnionTradingDay(date, cals...)` 是日频观测序列的成员判定（用于 Ulcer 的逐日观测与 `ormo.NewDayGrid`）。报表侧用法见 [08](08_entry_opt_web_rpc.md)「报表的交易日与基础货币」。
 
 ## 修改注意事项
 
-- 不得引入 banbot 其它包或 banexg 依赖；不得出现交易所名、市场名分支（测试夹具名除外）。
-- `FullDay` 的取整原点必须与 banexg `utils.GetTfAlignOrigin` 保持一致，`TestFullDayMatchesEpochAlignment` 是回归基准。
+- 不得引入 banbot 其它包或 banexg 依赖（`TestPurePackagesImportStdlibOnly` 失败）；不得出现交易所名、市场名分支（测试夹具名除外；无专门守卫，靠评审）。
+- `FullDay` 的取整原点必须与 banexg 的 `AlignTfMSecs`/`utils.GetTfAlignOrigin` 保持一致，`TestFullDayMatchesEpochAlignment` 是回归基准。
 - 新增查询必须对范围外与未覆盖周期返回显式的 `ok=false`，并保持零分配（`TestNoAllocs`）。

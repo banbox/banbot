@@ -1,6 +1,6 @@
 # rule 模块：数据驱动的市场规则
 
-> 基准：当前工作区源码（`market/rule/`、`market/rule/profile/`）。核心包 `rule` 是纯包：只依赖标准库，只处理 Go 结构体（`ProfileDoc`、`Tree`、`Patch`），不依赖任何 banbot 包、banexg 与 YAML 解析器（`internal/archtest` 的 `TestPurePackagesImportStdlibOnly` 由编译器依赖图验证）。YAML 解码与内嵌 profile 在子包 `market/rule/profile`（只依赖 `rule` 与 `gopkg.in/yaml.v3`）。可独立编译与测试（`go test ./rule/...`）。
+> 基准：当前工作区源码（`market/rule/`、`market/rule/profile/`）。核心包 `rule` 是纯包：只依赖标准库，只处理 Go 结构体（`ProfileDoc`、`Tree`、`Patch`），不依赖任何 banbot 包、banexg 与 YAML 解析器。YAML 解码与内嵌 profile 在子包 `market/rule/profile`（只依赖 `rule` 与 `gopkg.in/yaml.v3`，它是唯一依赖 YAML 解析器的地方）。两者都由 `internal/archtest` 的 `TestPurePackagesImportStdlibOnly` 守卫（`pureAllowed` 中 `market/rule` 为空、`market/rule/profile` 只允许 `market/rule` 与 `yaml.v3`；以 `go list` 的依赖图为准），`layerOf` 把二者放在 L0（`config` 直接用它们校验 `markets`，所以不能高于 `config`；`TestLayerRules`）。可独立编译与测试（`go test ./market/rule/...`）。
 
 ## 定位与职责
 
@@ -79,15 +79,15 @@
 - 没有对应类型的场所组件时，`StampDuty`（`TransferFee`）为 `No` 禁用、为 `Yes` 启用 profile 中 `tax`（`transfer`）类型的组件；未知则保持 profile（如 ETF 的类别规则）。
 - 场所组件的币种取 `SpecFee.Currency`，否则 `Spec.FeeCurrency`，否则结算币；与同方向其余组件币种不一致时编译报错。
 
-`Resolver.Profile` 描述 profile 的默认层：`desc`（叠加/`extends` 时文档的非空 `desc` 覆盖基础的）、时区与 `tradability.sessions` 的各时段模式（continuous/auction/closed）；不含时钟时间（时段起止来自交易日历）。profile 的规则层可按品种细化，品种级结果仍以 `Resolve` 为准。`orm/readmodel` 把它暴露为 `ProfileOf`。
+`Resolver.Profile` 描述 profile 的默认层：`desc`（叠加/`extends` 时文档的非空 `desc` 覆盖基础的）、时区与 `tradability.sessions` 的各时段模式（continuous/auction/closed）；不含时钟时间（时段起止来自交易日历）。profile 的规则层可按品种细化，品种级结果仍以 `Resolve` 为准。只读输出（`readmodel.ProfileOf`/`ListProfiles`）见 [02](02_data_storage.md) §15「只读读模型」。
 
 `Resolver` 是实例级对象，无包级可变状态，读写并发安全。编译结果按 `Key{Profile, Scope, Symbol}` 缓存；同一键的 `Spec` 变化（品种新版本）会重新编译并替换缓存。`Resolver.Load` 会清空缓存，已发出的 `*RuleSet` 不受影响。调用方应把 `*RuleSet` 存进自己的 `sid` 索引表，热路径只做指针读取。
 
 ### 配置覆盖：`markets.<label>.rules`
 
-- `config.MarketRules{Class map, Symbols map[symbol]map}`（`config/market_rules.go`）：补丁写法同 `set`，`Raw()` 取出的补丁经 `profile.ParseMarketPatches`（`market/rule/profile/catalog.go`）校验（未知键/非法值/空的品种补丁/`class`、`symbols` 之外的键均在配置加载时报错，`config/shallow.go`、`NormalizeMarkets` 经 `profile.ValidatePatches`）。`symbols` 的键是 `Instrument.Symbol`（区分大小写）。
+- `config.MarketRules{Class map, Symbols map[symbol]map}`（`config/market_rules.go`）：补丁写法同 `set`，`Raw()` 取出的补丁经 `profile.ParseMarketPatches`（`market/rule/profile/catalog.go`）校验（未知键/非法值/空的品种补丁/`class`、`symbols` 之外的键均在配置加载时报错：`NormalizeMarkets`（`config/markets.go`）经 `profile.ValidatePatches`）。`symbols` 的键是 `Instrument.Symbol`（区分大小写）。
 - `market.NewMarkets` 把补丁解析进 `MarketCtx`（`SetRulePatches`/`RulePatches(symbol)`，`Rebind` 保留）。
-- 生效路径一致：`catalog.Catalog.RuleSet`（回测、`s.Facts().Rules()`）在 `item.Spec()` 之后令 `Spec.Override = MergePatches(class, 存储 rule_overrides, symbol)`；Hub/执行路径 `entry.marketRuleOverride`（`marketRules`/`profileRules`）按同一顺序合成并传给 `BanexgRules.Override`，机器人经 `HubInstrumentMarket.Override`（`Patch.String()` 的单行 YAML 流式文档，键有序）把补丁发给宿主，宿主按它重新推导并比对规则版本。Hub 路径没有目录，读不到存储的 `rule_overrides`，只应用配置补丁。
+- 生效路径一致：`catalog.Catalog.RuleSet`（回测、`s.Facts().Rules()`）在 `item.Spec()` 之后令 `Spec.Override = MergePatches(class, 存储 rule_overrides, symbol)`；执行路径 `entry.marketRuleOverride`（`entry/execution_rules.go`，`marketRules`/`profileRules` 使用）按同一顺序合成（存储的补丁取自品种的 `RuleOverrides`）并传给 `BanexgRules.Override`。Hub 机器人侧（`entry/hub_robot_config.go`）把它经 `HubInstrumentMarket.Override`（`Patch.String()` 的单行 YAML 流式文档，键有序）发给宿主，宿主（`entry/hub_account.go`）用它重新推导并比对规则版本，不一致即拒绝。
 - 不提供自定义 profile 文件的配置键；叠加 profile 仍只能在 Go 侧用 `profile.Load`。
 
 用户 YAML 通过 `profile.Load(resolver, yaml)`（解码为 `ProfileDoc` 后 `Resolver.Load`）加载：与已有 profile 同名即叠加（`default` 合并、`rules` 追加）；带 `extends: <基础 profile>` 则以基础 profile 的副本为起点定义新的 profile。
@@ -182,7 +182,7 @@ profile 只是兜底：交易所的公开规则（各板块的买入最小量与
 
 ## 能力声明（`capabilities`）
 
-每个内置 profile（`market/rule/profile/profiles/*.yml`）必须带 `capabilities` 块：`adj_factors`、`continuous`、`options`、`fundamentals` 四个布尔值（引擎对该市场是否有对应路径，不代表某个库里有数据）与 `evidence`（`e2e`：真库端到端/等价测试；`rules`：规则取值测试；`paper`：走纸面账户路径（准入、成交守卫、费用、账本，模拟场所）的测试，不参与 `maturity`，不代表真实券商下单；均写成 `<包目录>:<TestName>`）。`rule.Capabilities.Maturity()` 由证据推出验证状态：有 `e2e` 为 `verified`，只有 `rules` 为 `rules_verified`，都没有为 `declared`；没有另一张手写表。`Resolver.Profile` 的 `ProfileInfo.Capabilities` 返回副本，扩展（`extends`）的 profile 未声明时继承基础 profile 的。守卫：`TestEveryProfileDeclaresCapabilities`（每个内置 profile 都声明，证据必须是仓库内真实存在的测试函数）、`TestMaturityIsDerivedFromEvidence`、`TestDocsCapabilityTableMatchesDeclarations`（bandoc `guide/multi_market.md` 两种语言的能力表与声明逐行相等）。读侧：`readmodel.ListProfiles`/`ProfileView.Capabilities`、`tool capabilities --json`。
+每个内置 profile（`market/rule/profile/profiles/*.yml`）必须带 `capabilities` 块：`adj_factors`、`continuous`、`options`、`fundamentals` 四个布尔值（引擎对该市场是否有对应路径，不代表某个库里有数据）与 `evidence`（`e2e`：真库端到端/等价测试；`rules`：规则取值测试；`paper`：走纸面账户路径（准入、成交守卫、费用、账本，模拟场所）的测试，不参与 `maturity`，不代表真实券商下单；均写成 `<包目录>:<TestName>`）。`rule.Capabilities.Maturity()` 由证据推出验证状态：有 `e2e` 为 `verified`，只有 `rules` 为 `rules_verified`，都没有为 `declared`；没有另一张手写表。`Resolver.Profile` 的 `ProfileInfo.Capabilities` 返回副本，扩展（`extends`）的 profile 未声明时继承基础 profile 的。守卫：`TestEveryProfileDeclaresCapabilities`（每个内置 profile 都声明，证据必须是仓库内真实存在的测试函数）、`TestMaturityIsDerivedFromEvidence`、`TestDocsCapabilityTableMatchesDeclarations`（bandoc `guide/multi_market.md` 两种语言的能力表与声明逐行相等）。读侧（`readmodel.ListProfiles`、`tool capabilities --json`）见 [02](02_data_storage.md) §15「只读读模型」。
 
 ## 来源表（已核实的规则值）
 

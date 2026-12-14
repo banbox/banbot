@@ -1,6 +1,6 @@
 # 架构重构记录（最终）
 
-本文是 v1.0.0-beta.2 之后架构重构的最终记录：每个领域改了什么、有意保留什么（附实测证据）、破坏性变更、遗留限制。当前架构的静态描述见 [../architecture.md](../architecture.md)，模块实现见 [../project/README.md](../project/README.md)，每个任务的执行过程见 [progress.md](progress.md)。评审时的逐条取证（行数、符号名）已随重构过期，历史见 git 日志。
+本文是 v1.0.0-beta.2 之后架构重构（第 1–22 波）的最终记录：每个领域改了什么、有意保留什么（附实测证据）、破坏性变更、遗留限制与未决事项、累计性能。当前架构的静态描述见 [../architecture.md](../architecture.md)，模块实现见 [../project/README.md](../project/README.md)，每个任务的执行过程见 [progress.md](progress.md)。评审时的逐条取证（行数、符号名）已随重构过期，历史见 git 日志。
 
 ## 1. 评审口径与结果
 
@@ -72,7 +72,7 @@
 ### web（WEB）
 
 - `web/op` 的 `Operation` 生成 Fiber 路由、MCP 工具、OpenAPI 3.1 与 `api.gen.ts`（`web/opgen`）；统一 `APIError`、游标分页、认证→同源→权限适配；高于 Read 的操作缺 Principal 解析器时挂载即 panic，live/dev 全路由遍历测试断言未登录、无授权账户与低权限被拒。
-- 业务进入 `web/workspace/*`，`web/dev` 非测试代码 8141→约 4050 行（`TestWebAdapterPackagesStaySmall`：单包 ≤3000，`web/dev` 整树 ≤5000、单包 ≤1000）；`wshub.Hub[K]` 每客户端有界队列与写协程（并修复 `FiberConn.WriteText` 与连接回收的数据竞争）。仍手写的仅 WebSocket 升级、multipart 上传、`strat_call` 自由 JSON 体与 Agent SSE，`web/mcp/gateway` 另有 3 处直接 `mcp.RegisterExposed`。
+- 业务进入 `web/workspace/*`，`web/dev` 非测试代码 8141→约 4050 行（`TestWebAdapterPackagesStaySmall`：单包 ≤3000，`web/dev` 整树 ≤5000、单包 ≤1000）；`wshub.Hub[K]` 每客户端有界队列与写协程（并修复 `FiberConn.WriteText` 与连接回收的数据竞争）。仍手写的仅 WebSocket 升级、multipart 上传、`strat_call` 自由 JSON 体与 Agent SSE，`web/mcp/gateway` 另有 7 处直接 `mcp.RegisterExposed`。
 - Dashboard 与统计载荷：登录与 9 个账户/统计接口为带 `schema_version` 的类型化结构体（常量在 `web/live/common/schema.go`，golden 固定）。
 
 ### 横切（XC）
@@ -86,9 +86,21 @@
 - CI：`.github/workflows/test.yml`（quality + 真库 test）、`mcp-smoke.yml`、`release-binaries.yml`（打 tag 构建 6 个平台包）、`node.js.yml`（前端）。
 - 测试提速：`ExecutionTiming` 增 `ReportJoinTimeout`/`OperationTimeout`，周期 tick 与限流窗口测试改注入时钟。
 
-### 目录重组（尚未执行）
+### 对接契约与信任边界（第 14–22 波）
 
-顶层 52 个目录归并为 34 个，由一次性迁移工具 `scripts/dirmove` 完成（迁移后已删除）：通用库（`colls fsx textx sysx cliui banio sched stats`、`pkg/stats/risk`）入 `pkg/`，纯市场模型（`calendar rule pricing`）入 `market/`，`control biz/dataio audit` 入 `biz/`，`preflight` 入 `entry/`，`rpc→notify/channel`，`runtimeplan→runtime/plan`，`tools→cli/tool/offline`，`derive→orm/derive`；`go build/vet` 与全量测试通过。有意不动：公开 SDK 路径（`core config btime strat orm exg data execution factor biz entry opt goods kb script`，被 banstrats/banstagy 与 bandoc 引用）、`series`（并入 `rtenv` 会让 Env 句柄包依赖 `orm/fin`，并入 `data` 会让 `strat` 反向依赖 `data`）、`rtenv`、`marketstate`、`research`/`lab`、`tmp`（嵌套模块边界，由 `scripts/module_isolation_test.go` 守卫）。
+bansite 对接请求与实测反馈推动的改动，逐条状态见 [../integration/bansite_requests_status.md](../integration/bansite_requests_status.md)：
+
+- 机器可读的 CLI：`--json` 命令统一信封 `{"version":1,"data"|"error"}`，stdout 只有一份 JSON、日志走 stderr；`--error-format json` 的单行致命错误与分类退出码；`backtest --progress-format json`。每个 `data` 带 `schema_version`，形状由 golden 固定（契约见 bandoc `guide/cli_json.md`）。
+- 只读读模型 `orm/readmodel`（经 `storage.ReadOnly()`，两个后端）：品种/市场/日历/覆盖目录、K 线（已收盘、未完成、复权、覆盖缺口、收盘价、统计）、基本面行、成分、收益率曲线、汇率（原始行与引擎口径）、能力声明与 schema 状态；对应 `tool symbols/markets/calendar/ranges/bars/capabilities/fin-rows/constituents/yield-curve/fx-rates/market-snapshot/venues/sid`。
+- 配置安全：`${VAR}` 展开由 `config.EnvPolicy` 控制（零值禁用），展开得到的值在消息中遮蔽；`RedactConfigText` 对任意配置文本只掩取值；`validate-config --for backtest|live|config`、`--user-level`；`tool check-account` 只读账户体检。
+- 策略 SDK 信任边界：稳定 import 集合为符号级，唯一定义在 `internal/sdkset`（`tool sdk-imports --json` 导出）；引擎内核经不可伪造的 `internal/strathooks.Token` 门控；可达面守卫（`sdk_reach_test.go`）保证稳定符号到不了交易所句柄、完整配置、存储句柄与执行写入方；`factor/runner` 的文件访问经 `internal/fsroot`（`os.Root`）限定目录。
+- 实盘：owner 执行的账户开仓闸门（`GET/POST /api/bot/open_gate`、`entry_gate.allow_open`、拒绝码 `entries_closed`）；对账周期内到达的指令等待周期结束再裁决（`execution/account/reconcile_cycle.go`）；过期报价跳过当前 tick 而不冻结账户；Hub 账户读取器的缓存戳读原子镜像，不受后台轮询落盘影响。
+- 回测：`bt_compat: v0.9` 逐单复现 v0.9.7；无 `market_snapshot` 的离线回测由库内主表合成市场表；`detail.json` 增 `tfScoreMisses`、`annualDaysSource`、`dailyReturns`、`feeBreakdown`；`factor-analysis` 支持多 horizon、多空与组合输出；表达式诊断带位置（`expr.Diagnose`）。
+- 迁移工具：`tool config-upgrade`（保留注释与键序）、`tool migrate-strategy`（77 个真实旧策略语料，可编译下限 38）、`tool db-migrate --plan/--apply`。
+
+### 目录重组
+
+顶层 52 个目录归并为 34 个（第 18 波执行），由一次性迁移工具 `scripts/dirmove` 完成（迁移后已删除）：通用库（`colls fsx textx sysx cliui banio sched stats`、`pkg/stats/risk`）入 `pkg/`，纯市场模型（`calendar rule pricing`）入 `market/`，`control biz/dataio audit` 入 `biz/`，`preflight` 入 `entry/`，`rpc→notify/channel`，`runtimeplan→runtime/plan`，`tools→cli/tool/offline`，`derive→orm/derive`；`go build/vet` 与全量测试通过。有意不动：公开 SDK 路径（`core config btime strat orm exg data execution factor biz entry opt goods kb script`，被 banstrats/banstagy 与 bandoc 引用）、`series`（并入 `rtenv` 会让 Env 句柄包依赖 `orm/fin`，并入 `data` 会让 `strat` 反向依赖 `data`）、`rtenv`、`marketstate`、`research`/`lab`、`tmp`（嵌套模块边界，由 `scripts/module_isolation_test.go` 守卫）。
 
 ## 3. 有意保留的设计与实测证据
 
@@ -153,7 +165,7 @@
 | 范围 | 变更 | 处理方式 |
 |---|---|---|
 | 策略 SDK | `OnData` 单一数据入口（`OnBar` 为主周期语法糖），`OnWs*`/`OnInfoBar` 删除；`TradeStrat` = `Spec` + `Handlers`；选项式 `Enter/Exit`；`btime` 会话常量删除，改用 `calendar.NamedSession`；`StratJob` 导出方法收敛为 13 个（其余移入 `Orders()/Feeds()/Facts()/Wallet()` facet），`job.Eng()` 删除，检查/规划改用 `strat.PlanJob` | 按 `strat_api_migration.md` 的新旧对照迁移 |
-| Go 导入路径 | `utils` 解散为 `pkg/banio/stats/fsx/textx/colls/sysx/cliui/notify/calendar`；`orm`、`execution`、`factor`、`data`、`biz`、`exg` 拆为子包；`factor/statistics` 拆为 `factor/stat` 与 `lab/*`；`com` 拆为 `marketstate`/`sched`；`llm` → `web/agent/model`；`live` 包删除（外壳/cron/脚本信号 → `runtime`，信号内核 → `script/signal`）；`core.ExitCalls/AddExitCall/RunExitCalls/StopAll` 删除，改用 `State.OnExit`/`Runtime.OnClose`（LIFO）；`init()` 副作用改为显式 `entry.SetupProcess()`/`testenv.Setup()`；orm 公开方法 ctx 在前，`InOutOrder.Save(ctx)`；`runner.Config` 拆为嵌入子结构；`exg/venue.PutOrderRes`、`orm.DumpSink` 删除 | 按编译错误迁移；包职责见 `project/README.md` §3；目录重组执行后路径再变一次（见 §2） |
+| Go 导入路径 | `utils` 解散为 `pkg/{banio,stats,fsx,textx,colls,sysx,cliui}`、`notify` 与 `market/calendar`；`orm`、`execution`、`factor`、`data`、`biz`、`exg` 拆为子包；`factor/statistics` 拆为 `factor/stat` 与 `lab/*`；`com` 拆为 `marketstate`/`sched`；`llm` → `web/agent/model`；`live` 包删除（外壳/cron/脚本信号 → `runtime`，信号内核 → `script/signal`）；`core.ExitCalls/AddExitCall/RunExitCalls/StopAll` 删除，改用 `State.OnExit`/`Runtime.OnClose`（LIFO）；`init()` 副作用改为显式 `entry.SetupProcess()`/`testenv.Setup()`；orm 公开方法 ctx 在前，`InOutOrder.Save(ctx)`；`runner.Config` 拆为嵌入子结构；`exg/venue.PutOrderRes`、`orm.DumpSink` 删除 | 按编译错误迁移；包职责见 `project/README.md` §3；这些包在目录重组后的最终路径见本表「包路径」行 |
 | 命令行与嵌入 | 命令迁入 `cli/<group>`，`config.CmdArgs` 删除；`normalizeLegacyFlags` 删除（旧单横线参数不再被改写，统一 `--flag`）；嵌入方由 `entry.AddCommand/RunCmd/RunBackTest(args)` 改为 `cli.*` 与 `entry.RunBackTest(entry.RunOptions)`；子进程用显式参数（`--workbench-spec @file`、隐藏 `--no-lifecycle`），不再读 `BANBOT_OPT_WORKBENCH`/`BANBOT_LIFECYCLE`/`BANBOT_BT_ORDER_LIFECYCLE`；`tool test-live-bars` 删除，实盘不再支持 `--out` 转储 | 命令行用法不变（golden 测试锁定）；嵌入代码按编译错误迁移 |
 | 配置 | 未知配置键报错；已存的历史快照宽松只读解析（未知键为警告），重跑仍严格；`UnifiedConfig/RunSpec/Snapshot/PolicyV2/GetConfig` 删除；新增键 `ingress_workers`；`api_server.enforce_legacy_write_roles` 删除（配置中仍写会被拒绝） | 以 `doc/config.schema.json` 与键参考校验配置；旧引擎等价行为用 `bt_compat` 预设 |
 | Hub 与机器人 | 泛型类型化 RPC 的线协议变更，Hub 与机器人必须同一构建；spider↔bot 改为带类型标记的二进制帧（int64/float64 位精确/NULL）+ 整数 topic，不再是 JSON | 两端同时升级 |
@@ -167,24 +179,61 @@
 | 配置变量 | 字符串值内只展开 `${VAR}` 与 `${VAR:-默认}`，`$${` 为字面量；裸 `$VAR` 不再展开；未设置的变量报 `env_var_missing` | 把 `$VAR` 改成 `${VAR}` |
 | CLI | `version --json` 的 `banbot` 键改为 `version`；`tool symbols` 删除 `--symbol`/`--after-id` 与旧输出形状（改用 `--q`/`--cursor`）；`tool test-live-bars` 删除；破坏性数据库迁移须 `database.migrate: true` 或 `tool db-migrate --apply` | 调整脚本与部署配置 |
 | 模拟盘 | dry_run 永续默认按场所真实资金费率记账（`funding_policy: venue-rate`）；纸面成交执行与回测相同的时段、竞价、涨跌停、停牌守卫；写接口一律校验角色（无 `acc_roles` 的用户只读） | 需要旧行为时设 `funding_policy: explicit-zero`；给用户配置 `acc_roles` |
-| 回测结果 | 纯 Stop 入场单的 `StopBars` 在回测中生效（此前只在实盘生效）；数量按十进制相乘（只影响末位）；`bt_compat: v0.9` 预设只含 `bt_legacy_exit_price`、`bt_legacy_open_equity`、`bt_legacy_stability`，不再打开 `bt_legacy_intrabar` | 使用该组合的策略重跑回测；需要 v0.4.2 之前的 bar 内路径时单独设 `bt_legacy_intrabar` |
+| 回测结果 | 纯 Stop 入场单的 `StopBars` 在回测中生效（此前只在实盘生效）；数量按十进制相乘（只影响末位）；`bt_compat: v0.9` 预设只含 `bt_legacy_exit_price`、`bt_legacy_open_equity`、`bt_legacy_stability`、`bt_legacy_tf_score`，不再打开 `bt_legacy_intrabar` | 使用该组合的策略重跑回测；需要 v0.4.2 之前的 bar 内路径时单独设 `bt_legacy_intrabar` |
 | 输出契约 | `--json` 命令的日志改走 stderr；`detail.json` 的 `fxUnavailable`、`rejectCounts` 与各列表字段恒输出；`strat/engine` 的 `RebalanceBatchWeights`、`InverseVolWeights` 等移入 `strat` | 解析 stdout 的脚本无需再过滤日志；策略改 import |
 | 配置解析 API | `config.ParseRaw/ParseSpec/ParseSpecFiles/ParseStored/UpgradeConfig` 末位须传 `config.EnvPolicy`（零值为禁用展开）；已存快照与托管部署按禁用解析；web 请求携带的配置默认不展开；写出的配置把 `${` 转义为 `$${` | 嵌入方按信任级别传 `EnvExpandAll()`/`EnvAllow(...)`；托管配置不再使用 `${VAR}`；需要时以 `web --env-expand` 启动 |
-| 策略 SDK 边界 | 稳定 import 集合细化到符号级（`strat`、`orm*`、`factor/runner`、`banexg*`、`zap`）；`RuntimeConfigFor` 不再导出；`RegisterStrategy` 重名时 panic 而不覆盖；引擎构造函数（`NewJob`、`InvokeFactory` 等）移出稳定集合；`factor/runner` 的文件读写限定在数据目录 | 用 `tool sdk-imports --json` 同步白名单；测试中替换策略改用 `engine.ReplaceStrategy` |
-| 实盘执行 | 对账周期进行中到达的指令等待该周期结束再判定，不再以“账户未对账”拒绝；挂单 tick 内报价过期时跳过该 tick，不再冻结账户；合约换月先读取已提交的订单再判断持仓；`--progress-fd` 使用私有副本描述符 | 无需操作 |
+| 策略 SDK 边界 | 稳定 import 集合细化到符号级（`strat`、`orm*`、`factor/runner`、`banexg*`、`zap`）；`RuntimeConfigFor` 不再导出；`RegisterStrategy` 重名时 panic 而不覆盖；引擎构造函数（`NewJob`、`InvokeFactory` 等）移出稳定集合；`strat.Kernel`、`UnregisterStrategy`、`ReplaceStrategy`、`RegisterStrategyResolver` 须持 `internal/strathooks.Token`（模块外无法取得）；`factor/runner` 的文件读写经 `internal/fsroot` 限定在数据目录与配置文件所在目录 | 用 `tool sdk-imports --json` 同步白名单；测试中替换策略改用 `engine.ReplaceStrategy` |
+| 实盘执行 | 对账周期进行中到达的指令等待该周期结束再判定，不再以“账户未对账”拒绝；挂单 tick 内报价过期时跳过该 tick，不再冻结账户；合约换月先读取已提交的订单再判断持仓；`--progress-fd` 使用私有副本描述符；账户级暂停开仓的原因（操作员关闭、止损暂停、维持保证金不足、下单限速停机）合并为 owner 执行的开仓闸门，期间新入场以类型化 `entries_closed` 拒绝；操作员关闭与止损/保证金暂停时计划收敛为只减仓，被压回的因子/策略目标同样以 `entries_closed` 报告 | 按 `entries_closed` 识别被闸门拒绝的入场；Hub 与机器人同一构建 |
 | 配置校验 | 一个市场声明多个 `quote`、或 `type: inverse` 市场未写 `base_currency` 时报 `base_currency_ambiguous`（此前静默取第一个） | 在配置里写明 `base_currency` |
 | 回测选品 | 固定品种池且只有一个候选周期时不再按 `min_tf_score` 剔除；权重回放下未配过滤器时显式 `pairs` 直接作为品种集合；全部被剔除时报错 | 需要旧行为时设 `bt_legacy_tf_score`（`bt_compat: v0.9` 已包含） |
-| 订单消息 | `SignalOrderMsg` 升到 `signal_version` 3，新增 `is_exit`、`position_side`；`RedactConfigText` 只掩取值、保留键名 | 消费方按版本解析 |
+| 订单消息 | `SignalOrderMsg` 升到 `signal_version` 3，新增 `is_exit`、`position_side`（`bot_orders` 同步给出 `enter_intent`/`exit_intent`）；`RedactConfigText` 只掩取值、保留键名 | 消费方按版本解析 |
+| banexg | `BanExchange` 全接口删除：`Venue` 为核心接口，其余能力为按需实现的小接口（`banexg.As[T]`）；查不到订单统一返回 `CodeOrderNotFound`（grvt、longbridge、okx）；`Market.Active` 由 `Status` 推出（suspended 即非 Active） | banbot 与 banexg 同时升级；直接使用 banexg 的代码按编译错误迁移，按错误码判断“订单不存在” |
+| 后台任务 panic | 实盘/模拟盘的后台 goroutine panic 取消所属运行，经有序停止后进程非零退出；回测返回 `ErrRunTime` | 由进程监管方重启（先持久化后发送，重启安全） |
+| 数据库启动 | 库里没有 banbot schema 且 `database.auto_create: false` 时启动失败并报 `db_migration_required` | 开启 `auto_create` 或先运行 `tool db-migrate --apply` |
+| 因子表达式 | `in_index`/`has_flag`/`member` 的组参数在编译期校验（只接受裸代码或同类规范 id）；回放与实盘在成分库不存在该组时报错 | 修正表达式中的组 id，先同步成分数据 |
+| 离线回测 | 无 `market_snapshot`、离线且场所无法给出市场表时，市场表由库内品种主表合成；品种事实缺失时以 `ErrFactsMissing` 失败并逐项列出 | 先联网同步一次市场，或用 `tool market-snapshot` 固定输入 |
 
-## 6. 遗留限制
+## 6. 遗留限制与未决事项
 
 没有未排期的重构条目。下列是已知且有意接受的限制：
 
 - 执行库两个仓库实现带来逐方法对拍的维护成本（§3）；回测撮合与 dry_run 撮合的语义差异靠文档说明，不靠统一消除。
 - `Book.Trade`、`OHLCProfile.MatchPending`、`CorrelationFilter.filter` 三个函数超过圈复杂度 40；没有函数行数门禁，包大小软门禁仅对 web 适配包生效。
-- XC-7 白名单（ctxbg 53 个文件/72 处、timenow 86 个文件/144 处）只许减少；剩余项均为真实墙钟、组合根或进程边界，需随调用方改造逐步下降。
+- XC-7 白名单（ctxbg 53 个文件/72 处、timenow 87 个文件/145 处）只许减少；剩余项均为真实墙钟、组合根或进程边界，需随调用方改造逐步下降。
 - 全局白名单 5 项（`execution/account.nextGeneration`、`factor/inputs.finStoreSeq`，以及 `factor/store` 的两个对象池与类型头记忆）不可再归实例，否则会改变身份唯一性或性能。
-- Web 仍有手写 handler（WebSocket 升级、multipart 上传、`strat_call` 自由 JSON、Agent SSE）与 3 处直接 `mcp.RegisterExposed`。
+- SDK 可达面白名单 1 项（`strat.JobWallet.MarginMode` 读取运行时配置，只返回解析后的字符串）。
+- Web 仍有手写 handler（WebSocket 升级、multipart 上传、`strat_call` 自由 JSON、Agent SSE）与 `web/mcp/gateway` 的 7 处直接 `mcp.RegisterExposed`。
 - 因子函数目录与 `derive` 函数目录因 NaN 语义不兼容保持两份，重叠区靠属性测试对拍。
-- 回放中 TP/入场 `StopBars` 的触发边界与旧共享路径不同（§2 biz）。
+- 回放中 TP/入场 `StopBars` 的触发边界与旧共享路径不同（§2 biz）；`bt_compat: v0.9` 下 `maxFundOccup`/`maxOccupForPair` 比 v0.9.7 高约 0.865%（新账本口径，无法复现）。
 - 自动化覆盖的限制：默认 `go test ./...` 无库可跑，需真库的测试均为后端契约、WAL、迁移与端到端；QuestDB e2e 在多进程并发下被真库争用放大。
+
+未决事项（不属于重构条目）：
+
+- 发版：banbot 与 banexg 的 tag、`go.mod` 去本地 `replace` 待用户决定。
+- bansite 请求中评估后未做的条目（多账户 `api_server`、分策略日净值、`research --out`、选股漏斗、因子值预览、markets 块生成与建议值、非加密 PIT 宇宙）及其工作量见 [../integration/bansite_requests_status.md](../integration/bansite_requests_status.md) §3。
+- 未经真实环境核实：真实券商下 A 股/港股单、真实行情驱动的纸面交易、港股端到端。
+- 跨场所/多市场混合回放、测试网实盘接线、多市场受管模拟盘无排期。
+
+## 7. 累计性能
+
+口径：串行交替 A/B、`-benchmem`、6 轮中位数；基线为重构前提交 `18c8f67`，候选为目录重组后的 `bridge`（`643322a7`）。完整表格与各波次的中间测量见 [progress.md](progress.md)「最终验证」。第 19–22 波的任务各自在 progress.md 对应行说明性能影响（多数未触碰逐 bar/逐笔路径），未重测整表。
+
+| benchmark | Δ time | allocs（基线 → 候选） |
+|---|---:|---:|
+| `BacktestBaseline` | −8.8% | 1,397,090 → 1,021,895 |
+| `CoreSignalsReplay` | −1.3% | 1,368,158 → 1,007,584 |
+| `SessionMarket1m` | −10.9% | 2,202,490 → 1,596,079 |
+| `SessionMarketDaily` | +1.4% | 612,324 → 449,620 |
+| `ArchitectureHotPath/CS/columns-32/consumers-1` | −16.9% | 247,567 → 216,326 |
+| `ArchitectureHotPath/mixed/columns-32/consumers-1` | −14.0% | 254,741 → 223,340 |
+| `ArchitectureHotPath/TS/columns-32/consumers-1` | +2.8% | 57,974 → 57,982 |
+| `MomentumVolatility500Assets/consumers-1` | −34.2% | 17,274 → 12,716 |
+| `StoreFill/MemoryStore` | −11.8% | 550 → 321 |
+| `StoreFill/SQLite` | −14.6% | 1,061 → 896 |
+| `BookTrade` | −1.1% | 0 → 0 |
+| `Eval` | +0.5% | 0 → 0 |
+
+- 全部 17 个基准、43 个子项中没有超过 10% 的回退；测量时机器有其他负载，±5% 以内视为噪声，出现过 +5%～+9% 的两个子项单独交替复测后两侧相差 1% 以内。
+- allocs 只有 `Aligner` 为 2→3（基准输出恒为 0，基线的零值装箱不分配而少算一次；非零数据下持平或更少）。
+- 专项收益：JS 策略 DualMA 9.2→2.3µs/bar（JS/原生约 15×→4×）；超参并行 4 约 3.5×、峰值堆 361→195MB；spider 帧编码约 12×、解码约 8×；同进程 Hub 调用 2–6×；derive 编译 −30%、allocs 199→82。
+- 全量测试的最终快照记录在 [progress.md](progress.md)「最终验证 › 全量测试快照」。

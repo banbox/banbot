@@ -1,6 +1,6 @@
 # pricing 模块：债券与期权定价的纯函数
 
-> 基准：当前工作区源码（`market/pricing/`）。纯包：只依赖标准库，不依赖任何 banbot 包与第三方库，可独立编译与测试（`go test ./pricing/`）。所有函数无状态、无全局可变数据，并发安全。
+> 基准：当前工作区源码（`market/pricing/`）。纯包：只依赖标准库，不依赖任何 banbot 包与第三方库（`internal/archtest` 的 `TestPurePackagesImportStdlibOnly`，`pureAllowed["market/pricing"]` 为空），位于 L1（`layerOf`，`TestLayerRules`）；可独立编译与测试（`go test ./market/pricing/`）。所有函数无状态、无全局可变数据，并发安全。
 
 ## 定位与职责
 
@@ -10,8 +10,8 @@
 
 ## 调用方
 
-- `strat/job_option_bond.go`：策略的期权/债券接口（`job.Facts().Option()`/`Bond()`/`YieldCurve`，见 04 §6c）用 `BSM`/`BSMGreeks`/`ImpliedVolBSM`/`Intrinsic`、`Bond`、`Curve`。
-- `execution/ledger/bond.go`：债券账本用 `Bond` 与 `ParseDayCount` 计算应计利息。
+- `strat/job_option_bond.go`：策略的期权/债券接口（`job.Facts().Option()`/`Bond()`/`YieldCurve`，见 [04](04_strategy_runtime.md) §6c）用 `BSM`/`BSMGreeks`/`ImpliedVolBSM`/`Intrinsic`、`Bond`、`ParseDayCount`、`DateOf`、`Curve`。
+- `execution/ledger/bond.go`：债券账本用 `Bond`、`ParseDayCount` 与 `DateOf` 计算应计利息。
 - `orm/refdata/yield_curve_at.go`：按时点从收益率曲线序列构造 `Curve`（`NewCurve`）。
 
 ## 文件地图
@@ -23,7 +23,7 @@
 | `bond.go` | `Bond`、票息日程、应计利息、收益率/价格互算、久期凸性、贴现债券（`Bill*`） |
 | `curve.go` | `ParseTenor`、`Curve`、`BondSpread` |
 | `option.go` | `BSM`、`Black76`、`Greeks`、隐含波动率 |
-| `*_test.go` | 表驱动测试：公开参考值与自洽性测试分组（见"参考来源"） |
+| `*_test.go` | 表驱动测试：公开参考值与自洽性测试分组（见"参考来源"）；`curve_test.go`、`daycount_test.go`、`date_test.go`、`bond_test.go`、`option_test.go` |
 
 ## 日期与计息基础
 
@@ -95,7 +95,7 @@
 - `ParseTenor(s) (years, ok)`：数字（正，可带小数）加后缀 `D`/`W`/`M`/`Y`，不区分大小写；换算 `天/365`、`周/52`、`月/12`、`年`。
 - `NewCurve(map[tenor]yield)`：忽略无法解析的期限与非有限收益率；可用点少于 1 个报错；多个标签折算为同一年限（如 `12M` 与 `1Y`）时取字符串序靠后的一个，结果确定。`Tenors()` 返回升序期限副本。
 - `At(years)`：相邻期限间对收益率**线性插值**；超出 `[最小期限, 最大期限]` 返回 `ok=false`。`AtClamped` 对外延做水平外推。`AtTenor(label)` 先解析再 `At`。
-- `BondSpread(yield, curve, years) = yield − curve.At(years)`（小数，`0.002` = 20bp）；曲线为空或期限在曲线之外返回 `ok=false`。
+- `BondSpread(yield, curve, years) = yield − curve.At(years)`（小数，`0.002` = 20bp）；曲线为 `nil` 或期限在曲线之外返回 `ok=false`。
 
 ## 期权
 
