@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"github.com/banbox/banbot/internal/fsroot"
 	"sort"
 
 	"github.com/banbox/banbot/execution/ledger"
@@ -57,7 +58,11 @@ type Config struct {
 // historical storage input, the price/funding/option/terminal sources, the
 // snapshot spec and the point-in-time universe, fundamentals and membership.
 type InputConfig struct {
-	Chunks                   []finput.Chunk
+	Chunks []finput.Chunk
+	// Files is the data directory root the file paths of the run (Chunks and OutputConfig.ArtifactPath) are
+	// confined to. Only the host sets it (the type is internal to the engine); a configuration that names a path
+	// without one is rejected by Run, RunMany and WriteRunArtifact.
+	Files                    *fsroot.Root                                        `json:"-" mapstructure:"-"`
 	HistoricalInput          finput.HistoricalInputFactory                       `json:"-"`
 	ObserveBatch             func(context.Context, finput.HistoricalBatch) error `json:"-"`
 	Snapshot                 fcore.SnapshotSpec

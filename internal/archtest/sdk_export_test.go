@@ -22,9 +22,6 @@ func TestSDKExportMatchesGuard(t *testing.T) {
 	for rel := range sdkPackages {
 		want[modulePrefix+rel] = true
 	}
-	for _, rel := range sdkDataTypePackages {
-		want[modulePrefix+rel] = true
-	}
 	for _, p := range sdkExternalModules {
 		want[p] = true
 	}
@@ -57,10 +54,6 @@ func TestSDKExportMatchesGuard(t *testing.T) {
 			slices.Sort(have)
 			if !slices.Equal(have, live) {
 				t.Errorf("%s: exported symbols differ from the live surface (export %d, source %d)", p.ImportPath, len(have), len(live))
-			}
-		case sdkset.ModeTypes:
-			if !slices.Contains(sdkDataTypePackages, rel) || len(p.Symbols) > 0 {
-				t.Errorf("%s: bad types entry", p.ImportPath)
 			}
 		case sdkset.ModeModule:
 			if !slices.Contains(sdkExternalModules, p.ImportPath) || len(p.Symbols) > 0 {

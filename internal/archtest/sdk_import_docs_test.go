@@ -118,11 +118,5 @@ func TestSDKImportTableMatchesGuard(t *testing.T) {
 				t.Errorf("%s: the stable import set table does not list %s", rel, p)
 			}
 		}
-		// the type-only packages share one row, the later ones by their path below orm
-		for _, p := range sdkDataTypePackages {
-			if !strings.Contains(doc, "`"+modulePrefix+p+"`") && !strings.Contains(doc, "`"+p+"`") {
-				t.Errorf("%s: the stable import set table does not list %s", rel, p)
-			}
-		}
 	}
 }

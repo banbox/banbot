@@ -50,8 +50,8 @@ func TestEntryPropagatesStrategyBadConfigAndPreservesRuntimePanics(t *testing.T)
 		}
 	})
 	t.Cleanup(func() {
-		strat.UnregisterStrategy(requireStrat)
-		strat.UnregisterStrategy(runtimeStrat)
+		engine.UnregisterStrategy(requireStrat)
+		engine.UnregisterStrategy(runtimeStrat)
 	})
 
 	app := NewApp()

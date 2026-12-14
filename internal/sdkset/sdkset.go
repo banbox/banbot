@@ -31,9 +31,6 @@ const (
 	ModePackage = "package"
 	// ModeSymbols: only the listed top-level names (and the methods of listed types) are stable.
 	ModeSymbols = "symbols"
-	// ModeTypes: the package is the data model of the engine; strategy code names its types and reads their fields
-	// and methods but does not call its functions. It has no symbol snapshot and changes with the engine's notes.
-	ModeTypes = "types"
 	// ModeModule: another module versioned by go.mod, not by the surface snapshot.
 	ModeModule = "module"
 )
@@ -46,15 +43,81 @@ var snapshot string
 // module and is not part of this list.
 func Packages() map[string][]string {
 	return map[string][]string{
-		"strat":                     nil,                    // TradeStrat, Spec, Handlers, StratJob, DataEvent, order options, AddStratGroup
-		"strat/kit":                 nil,                    // job / session helpers of time-series strategies
-		"factor/core":               nil,                    // fcore: Plan, Session, Batch, indicator graph
-		"factor/runner":             nil,                    // Registry, Default, Config, Params, Run
+		"strat":       nil, // TradeStrat, Spec, Handlers, StratJob, DataEvent, order options, AddStratGroup
+		"strat/kit":   nil, // job / session helpers of time-series strategies
+		"factor/core": nil, // fcore: Plan, Session, Batch, indicator graph
+		// the factor definition and run API; the engine assembly (live runs, paper sinks and account sinks, storage-backed
+		// fundamentals, membership loading) is not part of it
+		"factor/runner": {
+			"Config", "InputConfig", "DecisionConfig", "AccountConfig", "OutputConfig", "Mode", "PriceStream",
+			"Research", "Weights", "Events", "Trade", "Params", "Registry", "Registration", "Default", "NewRegistry",
+			"NewDefaultRegistry", "Run", "RunMany", "WriteRunArtifact", "RunArtifact", "RunArtifactOutput", "Result",
+			"Output", "NavOutput", "TargetAcceptedOutput", "JSONOutput", "Sink", "PolicySink", "FactorContext",
+			"FactorSpec", "PortfolioBuilder", "PortfolioFactory", "PortfolioPolicyFactory", "PortfolioValidator",
+			"DefinitionBuilder", "DefinitionInput", "DefinitionMetadata", "DefinitionParameter", "ComputationContext",
+			"ComputationGroup", "NewComputationGroup", "ScriptCall", "ScriptCaller", "ScriptHookAudit", "ScriptHookEvent",
+			"ScriptHookOptions", "ScriptHookStats", "ScriptRef", "ScriptSlotEntryFilter", "ScriptSlotPortfolio",
+			"ScriptOnErrorAllow", "ScriptOnErrorDeny", "PairResult", "PairEpisode", "DashboardPair",
+			"DashboardStrategyPairs", "ParamPoint", "ParamPointResult", "PortfolioTrial", "PortfolioTrialResult",
+			"Attribution", "SymbolContribution", "UniverseDropItem", "IncompleteStream", "AllocationOutput",
+			"RunObservers", "Builtins", "ModelBuilderConfig", "RiskBuilderConfig", "CallPure", "CloneConfig",
+			"CompileDefinition", "DeclaredSchema", "DefaultBuiltins", "DefinitionCatalog", "DescribeDefinition",
+			"FiniteOrNil", "MarkScriptParamsUsed", "NewPortfolioPolicy", "NewScriptAudit", "PreparePortfolioConfig",
+			"RegisterDefinition", "RegisterFactor", "RegisterModelPortfolioBuilder", "RegisterPortfolioBuilder",
+			"RegisterPortfolioBuilderIdentity", "RegisterPortfolioFactory", "RegisterPortfolioPolicy",
+			"RegisterRiskPortfolioBuilder", "RegisterScriptPortfolio", "ResolveDecisionPortfolio", "ScanParameters",
+			"ScanPortfolioTrials", "ScriptHookIdentity", "ScriptPortfolioName", "ValidateLiveConfig",
+			"ValidateReplayConfig", "ValidateStaticConfig",
+		},
 		"factor/stat":               nil,                    // BandConfig and spread statistics used by specs
 		"factor/strategies/statarb": nil,                    // fstatarb: RegisterPairs / RegisterRollingPairs / RegisterBaskets...
 		"factor/research":           {"ComboSpec", "Equal"}, // the return type of a custom factor definition
 		"config":                    {"RunPolicyConfig"},
 		"cli":                       {"RunCmd"},
+		// the data model of the engine: the types strategy code names and reads (an instrument, an order, a data
+		// series, fundamentals rows, option contracts) with their constants and the few functions authors call. The
+		// storage, catalog and session types of these packages are engine-side and not listed.
+		"orm": {
+			"AdjEvent", "AdjInfo", "CorpAction", "DBError", "DataRecord", "DataSeries", "ErrKind", "FrequencyKind",
+			"InsFees", "InsRules", "Instrument", "RollRule", "SeriesBinding", "SeriesField", "SeriesInfo", "SeriesOHLCV",
+			"StreamKey", "Subscription", "BarFamily", "BarField", "NewSeriesInfo", "RegisterAggRule",
+			"RegisterFieldAdjRule", "AdjEventCorpAction", "AdjEventRoll", "AdjModeNone", "AdjModePost", "AdjModePre",
+			"AdjScaleNone", "AdjScalePrice", "AdjScaleVolume", "BarAggFirst", "BarAggLast", "BarAggMax", "BarAggMin",
+			"BarAggSum", "BarFamilyBond", "BarFamilyCrypto", "BarFamilyFX", "BarFamilyFuture", "BarFamilyStock",
+			"BarFeedLimitLower", "BarFeedLimitRef", "BarFeedLimitUpper", "BarFeedPrevSettle", "BarFeedSettle",
+			"BarFeedSettleOI", "CorpDividend", "CorpRights", "CorpSplit", "DayMS", "DefaultFundingRateTF",
+			"DefaultOpenInterestTF", "DefaultPriceKlineTF", "ErrBackend", "ErrCanceled", "ErrConflict", "ErrNotFound",
+			"ErrNotVisible", "ErrReadOnly", "ErrSchema", "FieldAccrued", "FieldAmount", "FieldFactor",
+			"FieldGlobalLSRatio", "FieldLimitDown", "FieldLimitUp", "FieldOpenInterest", "FieldOpenInterestValue",
+			"FieldPreClose", "FieldPreSettle", "FieldSettle", "FieldTakerLSVolRatio", "FieldTopLSAccRatio",
+			"FieldTopLSPosRatio", "FieldYield", "FrequencyBar", "FrequencyEvent", "KindFuture", "KindOption", "KindPerp",
+			"KindSpot", "KlineBuyVolume", "KlineClose", "KlineVolume", "ProjectionAll", "ProjectionDefault",
+			"ProjectionSelected", "RollKindCalendar", "RollKindLead", "RollKindVenue", "RollReasonExpired",
+			"RollReasonExpiry", "RollReasonInitial", "RollReasonLead", "ScopeCustom", "SeriesSourceDerived",
+			"SeriesSourceFundingRate", "SeriesSourceIndexKline", "SeriesSourceKline", "SeriesSourceMarkKline",
+			"SeriesSourceOpenInterest", "SeriesSourcePremiumKline",
+		},
+		"orm/ormo": {
+			"InOutOrder", "ExOrder", "IOrder", "ExitTrigger", "TriggerState", "TPLadderRung", "TPLadderState",
+			"FeeItems", "LedgerLeg", "OrderLedger", "InOutStatusMap", "InOutStatusDelete", "InOutStatusFullEnter",
+			"InOutStatusFullExit", "InOutStatusInit", "InOutStatusPartEnter", "InOutStatusPartExit", "KeyStatusMsg",
+			"OdActionEnter", "OdActionExit", "OdActionLimitEnter", "OdActionLimitExit", "OdActionStopLoss",
+			"OdActionTakeProfit", "OdActionTrailing", "OdInfoActivePrice", "OdInfoArchiveKey", "OdInfoCallbackPct",
+			"OdInfoClientID", "OdInfoLedger", "OdInfoLegalCost", "OdInfoLocalStopLoss", "OdInfoLocalTakeProfit",
+			"OdInfoLocalTrailing", "OdInfoOCOGroup", "OdInfoReject", "OdInfoRetry", "OdInfoSLTP", "OdInfoSignalSid",
+			"OdInfoSignalSymbol", "OdInfoStopAfter", "OdInfoStopBars", "OdInfoStopLoss", "OdInfoTakeProfit",
+			"OdInfoTakeProfits", "OdInfoTrailingBest", "OdInfoTrailingID", "OdStatusClosed", "OdStatusInit",
+			"OdStatusPartOK",
+		},
+		"orm/fin": {
+			"FinCoverage", "FinCursor", "FinFieldRef", "FinKey", "FinMatrix", "FinRow", "FinTimeline", "FinView",
+			"FinBalance", "FinCashflow", "FinIncome", "FinValuation", "FinColCurrency", "FinColExtra", "FinColPeriod",
+			"FinColPeriodEnd", "FinColPubMS", "FinPeriodAnnual", "FinPeriodDaily", "FinPeriodQuarter", "FinPeriodReport",
+			"FinPeriodTTM", "FinTimeFrame", "FinViewCur", "FinViewGrowth", "FinViewPrev", "FinViewYoY",
+			"FinViewYoYGrowth", "SeriesSourceFinBalance", "SeriesSourceFinCashflow", "SeriesSourceFinIncome",
+			"SeriesSourceFinValuation",
+		},
+		"orm/catalog": {"OptionChainQuery", "OptionContract"},
 		// core: the hyperparameter distributions of RunPolicyConfig.Def/DefInt
 		"core": {"PNorm", "PNormF", "PUniform", "Param"},
 		// market/calendar: the session and calendar helpers (the btime helpers moved here, strat/migrate rewrites to them)
@@ -68,11 +131,6 @@ func Packages() map[string][]string {
 		},
 	}
 }
-
-// DataTypePackages are packages whose data types appear in the signatures of the SDK (orm.Instrument of
-// StratJob.Ins, ormo.InOutOrder of the order callbacks, errs.Error of Enter/Exit, ...). Strategy code names these
-// types and reads their fields and methods; it does not call the engine functions of those packages.
-func DataTypePackages() []string { return []string{"orm", "orm/ormo", "orm/fin", "orm/catalog"} }
 
 // ExternalModules are imports of other modules a strategy may use next to the SDK: the indicator library, the
 // logging pair of every banbot component (banexg/log writes through zap fields) and the shared error and venue
@@ -91,8 +149,7 @@ func Snapshot() string { return snapshot }
 // SnapshotFile is the file name of the surface snapshot inside this package directory.
 const SnapshotFile = "sdk_import_set.txt"
 
-// Allowed reports whether a strategy source may import path: the standard library, the stable set, the data-type
-// packages, the external modules, and the author's own packages (anything outside banbot and its sibling modules).
+// Allowed reports whether a strategy source may import path: the standard library, the stable set, the external modules, and the author's own packages (anything outside banbot and its sibling modules).
 func Allowed(path string) bool {
 	first, _, _ := strings.Cut(path, "/")
 	if !strings.Contains(first, ".") {
@@ -109,10 +166,8 @@ func Allowed(path string) bool {
 			path != Module
 	}
 	rel := strings.TrimPrefix(path, prefix)
-	if _, ok := Packages()[rel]; ok {
-		return true
-	}
-	return slices.Contains(DataTypePackages(), rel)
+	_, ok := Packages()[rel]
+	return ok
 }
 
 // Symbol is one exported name of a stable package. Kind is func, type, const, var or method (Name is then
@@ -167,9 +222,6 @@ func Build() Export {
 			return a.Kind < b.Kind || a.Kind == b.Kind && a.Name < b.Name
 		})
 		exp.Packages = append(exp.Packages, p)
-	}
-	for _, rel := range DataTypePackages() {
-		exp.Packages = append(exp.Packages, Package{ImportPath: Module + "/" + rel, Mode: ModeTypes})
 	}
 	for _, path := range ExternalModules() {
 		exp.Packages = append(exp.Packages, Package{ImportPath: path, Mode: ModeModule})

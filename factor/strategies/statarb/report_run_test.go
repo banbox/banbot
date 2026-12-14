@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"github.com/banbox/banbot/internal/fsroot"
 	"math"
 	"math/rand"
 	"path/filepath"
@@ -70,6 +71,7 @@ func pairsRunConfig(t *testing.T, name string, bars int64) runner.Config {
 		t.Fatal(err)
 	}
 	c.Chunks = []finput.Chunk{{Path: path, From: hour, To: bars*hour + 2}}
+	c.Files = fsroot.Unconfined()
 	return c
 }
 

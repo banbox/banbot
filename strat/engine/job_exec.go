@@ -22,7 +22,7 @@ type Job struct{ *strat.StratJob }
 func Of(job *strat.StratJob) Job { return Job{job} }
 
 // Eng returns the kernel of the job (the unexported per-bar state read by the data hub, events and fundamentals).
-func (e Job) Eng() strat.JobEngine { return strat.Kernel(e.StratJob, strathooks.Token{}) }
+func (e Job) Eng() strat.JobEngine { return strat.Kernel(e.StratJob, strathooks.Mint()) }
 
 // IsWarmUpState reports whether the job is in its warm-up state.
 func (e Job) IsWarmUpState() bool { return e.Eng().IsWarmUp() }

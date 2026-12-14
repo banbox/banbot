@@ -154,3 +154,45 @@ func TestFactorArchiveFundingIdentityAndAccountOverrides(t *testing.T) {
 func factorEventsYAMLFixture(t *testing.T) (string, string) {
 	return factorfx.FactorEventsYAMLFixture(t)
 }
+
+// A hosted configuration cannot point the archive outside the data directory and its own config directory: the
+// path is refused before anything opens it, by the config build as well as by Run.
+func TestFactorArchiveIsConfinedToDataAndConfigDirectories(t *testing.T) {
+	dir, path := factorYAMLFixture(t)
+	outside := realTempDir(t)
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	load := func(text string) (*config.Spec, error) {
+		cfg := filepath.Join(dir, "escape.yml")
+		if err := os.WriteFile(cfg, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		spec, loadErr := config.LoadSpec(&config.LoadOptions{Configs: config.ArrString{cfg}, NoDefault: true, DataDir: dir}, false)
+		if loadErr != nil {
+			return nil, loadErr
+		}
+		return spec, nil
+	}
+	spec, err := load(string(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := buildFactorConfigs(spec, runner.Research); err != nil {
+		t.Fatalf("an archive next to the config file must stay allowed: %v", err)
+	}
+	for _, archive := range []string{filepath.Join(outside, "x.gob"), "../../../../../../etc/passwd"} {
+		bad := strings.Replace(string(raw), "archive: data.gob", "archive: "+archive, 1)
+		if bad == string(raw) {
+			t.Skip("fixture has no `archive: data.gob` line to rewrite")
+		}
+		spec, err := load(bad)
+		if err != nil {
+			continue // rejected earlier still counts
+		}
+		if _, err := buildFactorConfigs(spec, runner.Research); err == nil || !strings.Contains(err.Error(), "data directory") {
+			t.Errorf("archive %q must be refused by the config build, got %v", archive, err)
+		}
+	}
+}

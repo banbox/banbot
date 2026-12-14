@@ -1,6 +1,7 @@
 package entry
 
 import (
+	"github.com/banbox/banbot/strat/engine"
 	"os"
 	"path/filepath"
 	"strings"
@@ -30,7 +31,7 @@ func TestBacktestPreflightChecksRegisteredTimeSeriesStrategy(t *testing.T) {
 		t.Fatal("preflight ran the strategy constructor")
 		return nil
 	})
-	t.Cleanup(func() { strat.UnregisterStrategy(name) })
+	t.Cleanup(func() { engine.UnregisterStrategy(name) })
 	if _, err := InspectBacktestRunSpec(spec); err != nil {
 		t.Fatal(err)
 	}

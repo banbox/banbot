@@ -2,6 +2,7 @@ package plan
 
 import (
 	"github.com/banbox/banbot/series"
+	"github.com/banbox/banbot/strat/engine"
 	"slices"
 	"strings"
 	"testing"
@@ -28,7 +29,7 @@ func TestInspectResolvesRefKlineSubOutsideInitialTradingPairs(t *testing.T) {
 			},
 		}
 	})
-	t.Cleanup(func() { strat.UnregisterStrategy(strategyName) })
+	t.Cleanup(func() { engine.UnregisterStrategy(strategyName) })
 
 	req := validRequest(t, strategyName)
 	req.InitialSymbols = []string{"ETH/USDT:USDT"}
@@ -76,7 +77,7 @@ func TestInspectReportsRefKlineSubOutsideMarketUniverse(t *testing.T) {
 			},
 		}
 	})
-	t.Cleanup(func() { strat.UnregisterStrategy(strategyName) })
+	t.Cleanup(func() { engine.UnregisterStrategy(strategyName) })
 
 	req := validRequest(t, strategyName)
 	req.InitialSymbols = []string{"ETH/USDT:USDT"}

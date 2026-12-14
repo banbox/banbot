@@ -3,6 +3,7 @@ package runner
 import (
 	"context"
 	"errors"
+	"github.com/banbox/banbot/internal/fsroot"
 	"path/filepath"
 	"reflect"
 	"testing"
@@ -235,6 +236,7 @@ func TestLifecycleReplayLiveParity(t *testing.T) {
 		t.Fatal(err)
 	}
 	c.Chunks = []finput.Chunk{{Path: path, From: hour, To: 8*hour + 1}}
+	c.Files = fsroot.Unconfined()
 	replay := &allocationCapture{}
 	if _, err := Run(context.Background(), c, nil, replay); err != nil {
 		t.Fatal(err)

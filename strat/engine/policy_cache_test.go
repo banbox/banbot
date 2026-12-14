@@ -17,7 +17,7 @@ import (
 
 func TestNewCacheUsesCompletePolicyIdentity(t *testing.T) {
 	name := "cache_policy_identity_probe"
-	t.Cleanup(func() { strat.UnregisterStrategy(name) })
+	t.Cleanup(func() { UnregisterStrategy(name) })
 
 	makeCalls := 0
 	strat.RegisterStrategy(name, func(*config.RunPolicyConfig) *strat.TradeStrat {
@@ -50,7 +50,7 @@ func TestNewCacheUsesCompletePolicyIdentity(t *testing.T) {
 
 func TestNewCacheIsConcurrentSafe(t *testing.T) {
 	name := "cache_concurrent_probe"
-	t.Cleanup(func() { strat.UnregisterStrategy(name) })
+	t.Cleanup(func() { UnregisterStrategy(name) })
 
 	makeCalls := 0
 	strat.RegisterStrategy(name, func(*config.RunPolicyConfig) *strat.TradeStrat {
@@ -128,7 +128,7 @@ func TestStatePolicyFiltersAreConcurrentSafe(t *testing.T) {
 // on the caller's policy.
 func TestCheckPolicyKeepsHyperParams(t *testing.T) {
 	name := "cache_hit_hyper_probe"
-	t.Cleanup(func() { strat.UnregisterStrategy(name) })
+	t.Cleanup(func() { UnregisterStrategy(name) })
 	makeCalls := 0
 	strat.RegisterStrategy(name, func(pol *config.RunPolicyConfig) *strat.TradeStrat {
 		makeCalls++

@@ -1,0 +1,4 @@
+# Deliberate author capabilities that the reachability guard (sdk_reach_test.go) would otherwise report.
+# Format: `<finding> # <reason>`; a finding is "<member> -> <denied type>" or "ambient <function> -> <denied package>".
+# Entries that no longer match fail the test, so the file only shrinks. Prefer fixing the finding.
+ambient strat.JobWallet.MarginMode -> rtenv # reads the margin mode from the runtime config and returns only the resolved string; no config, account book or credential leaves the method

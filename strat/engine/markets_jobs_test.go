@@ -148,7 +148,7 @@ func TestLoadStratJobsPerPolicyMarketAndAccount(t *testing.T) {
 				},
 			}
 		})
-		t.Cleanup(func() { strat.UnregisterStrategy(name) })
+		t.Cleanup(func() { UnregisterStrategy(name) })
 	}
 	f := newMarketsJobsFixture(t)
 	cfg := f.config(
@@ -287,7 +287,7 @@ func TestSameSymbolInTwoMarketsKeepsSeparateState(t *testing.T) {
 			},
 		}
 	})
-	t.Cleanup(func() { strat.UnregisterStrategy(name) })
+	t.Cleanup(func() { UnregisterStrategy(name) })
 
 	alpha := marketsJobsVenue("alpha", banexg.MarketSpot, symbol)
 	beta := marketsJobsVenue("beta", banexg.MarketSpot, symbol)

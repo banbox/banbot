@@ -2,6 +2,7 @@ package runner
 
 import (
 	"context"
+	"github.com/banbox/banbot/internal/fsroot"
 	"path/filepath"
 	"testing"
 
@@ -77,6 +78,7 @@ func TestArchivePatchReadinessOnlyRequiresExplicitTargets(t *testing.T) {
 				t.Fatal(err)
 			}
 			c.Chunks = []finput.Chunk{{Path: path, From: hour, To: 2*hour + 3}}
+			c.Files = fsroot.Unconfined()
 			c.MaxRecords = 30
 			result, err := Run(context.Background(), c, nil, nil)
 			if err != nil {

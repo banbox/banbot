@@ -265,7 +265,7 @@ func TestCoarse1hBarWith5mRefineTFKlineGridAndReplenishment(t *testing.T) {
 			},
 		}
 	})
-	t.Cleanup(func() { strat.UnregisterStrategy(stratKey) })
+	t.Cleanup(func() { engine.UnregisterStrategy(stratKey) })
 
 	coreState, err := core.NewState(nil)
 	if err != nil {
@@ -522,7 +522,7 @@ func TestTradeStratRefineTFGracefulDegradationAndYAMLOverride(t *testing.T) {
 			},
 		}
 	})
-	t.Cleanup(func() { strat.UnregisterStrategy(stratKey) })
+	t.Cleanup(func() { engine.UnregisterStrategy(stratKey) })
 
 	t.Run("YAML refine_tf overrides TradeStrat.RefineTF", func(t *testing.T) {
 		coreState, _ := core.NewState(nil)

@@ -57,7 +57,7 @@ func TestInspectDerivesBaseCurrencyFromTheMarketQuote(t *testing.T) {
 			},
 		}
 	})
-	t.Cleanup(func() { strat.UnregisterStrategy(strategyName) })
+	t.Cleanup(func() { engine.UnregisterStrategy(strategyName) })
 	req := validRequest(t, strategyName)
 	req.ConfigYAML = strings.Replace(req.ConfigYAML, "base_currency: USDT\n", "", 1)
 	req.ConfigSHA256 = rawHash([]byte(req.ConfigYAML))
@@ -254,7 +254,7 @@ func TestInspectCollectsCanonicalRuntimePlanWithoutDataAccess(t *testing.T) {
 			},
 		}
 	})
-	t.Cleanup(func() { strat.UnregisterStrategy(strategyName) })
+	t.Cleanup(func() { engine.UnregisterStrategy(strategyName) })
 
 	req := validRequest(t, strategyName)
 	first, err := Inspect(req, t.TempDir())
@@ -313,7 +313,7 @@ func TestInspectIncludesFrameworkPairListAndScoreKlines(t *testing.T) {
 			},
 		}
 	})
-	t.Cleanup(func() { strat.UnregisterStrategy(strategyName) })
+	t.Cleanup(func() { engine.UnregisterStrategy(strategyName) })
 	req := validRequest(t, strategyName)
 	req.ConfigYAML = strings.Replace(req.ConfigYAML, "markets:\n", "run_timeframes: [15m]\nmarkets:\n", 1)
 	req.ConfigSHA256 = rawHash([]byte(req.ConfigYAML))
@@ -349,7 +349,7 @@ func TestInspectIncludesFrameworkScoresForStrictFrozenPairs(t *testing.T) {
 			},
 		}
 	})
-	t.Cleanup(func() { strat.UnregisterStrategy(strategyName) })
+	t.Cleanup(func() { engine.UnregisterStrategy(strategyName) })
 	req := validRequest(t, strategyName)
 	req.ConfigYAML = strings.Replace(req.ConfigYAML, "base_currency: USDT\n",
 		"base_currency: USDT\n"+
@@ -391,7 +391,7 @@ func TestInspectAllowsForcedPairFiltersWithoutConfiguredFilters(t *testing.T) {
 			},
 		}
 	})
-	t.Cleanup(func() { strat.UnregisterStrategy(strategyName) })
+	t.Cleanup(func() { engine.UnregisterStrategy(strategyName) })
 	req := validRequest(t, strategyName)
 	req.ConfigYAML = strings.Replace(req.ConfigYAML, "markets:\n", "pairmgr:\n  force_filters: true\nmarkets:\n", 1)
 	req.ConfigSHA256 = rawHash([]byte(req.ConfigYAML))
@@ -410,7 +410,7 @@ func TestInspectRejectsConfiguredForcedPairFiltersWithoutRuntimeData(t *testing.
 			},
 		}
 	})
-	t.Cleanup(func() { strat.UnregisterStrategy(strategyName) })
+	t.Cleanup(func() { engine.UnregisterStrategy(strategyName) })
 	req := validRequest(t, strategyName)
 	req.ConfigYAML = strings.Replace(req.ConfigYAML, "markets:\n",
 		"pairmgr:\n  force_filters: true\npairlists:\n  - name: producer\n  - name: filter\nmarkets:\n", 1)
@@ -435,7 +435,7 @@ func TestInspectFrameworkRequirementsCoverPolicyAndPreMaxPairSymbols(t *testing.
 			},
 		}
 	})
-	t.Cleanup(func() { strat.UnregisterStrategy(strategyName) })
+	t.Cleanup(func() { engine.UnregisterStrategy(strategyName) })
 	req := validRequest(t, strategyName)
 	req.MarketUniverse = append(req.MarketUniverse, MarketSymbolV1{
 		SID: 3, Venue: "binance", Market: "crypto", Asset: "crypto", Kind: "perp", Symbol: "SOL/USDT:USDT", ListMS: 1_600_000_000_000,
@@ -485,7 +485,7 @@ func TestInspectFrameworkPairScoresMirrorSubMinuteShortCircuit(t *testing.T) {
 			},
 		}
 	})
-	t.Cleanup(func() { strat.UnregisterStrategy(strategyName) })
+	t.Cleanup(func() { engine.UnregisterStrategy(strategyName) })
 	output, err := Inspect(validRequest(t, strategyName), t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -544,7 +544,7 @@ func TestInspectFailsClosedAndPersistsCanonicalUnsupportedItems(t *testing.T) {
 			},
 		}
 	})
-	t.Cleanup(func() { strat.UnregisterStrategy(strategyName) })
+	t.Cleanup(func() { engine.UnregisterStrategy(strategyName) })
 
 	output, err := Inspect(validRequest(t, strategyName), t.TempDir())
 	if err == nil || output == nil {
@@ -580,7 +580,7 @@ func TestInspectCanonicalizesNondeterministicCallbackOrder(t *testing.T) {
 			},
 		}
 	})
-	t.Cleanup(func() { strat.UnregisterStrategy(strategyName) })
+	t.Cleanup(func() { engine.UnregisterStrategy(strategyName) })
 
 	req := validRequest(t, strategyName)
 	var expected string
@@ -639,7 +639,7 @@ func TestInspectFailsClosedWithoutTimeframeScoresOrPolicyFilterData(t *testing.T
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			strat.RegisterStrategy(test.strategy, test.make)
-			t.Cleanup(func() { strat.UnregisterStrategy(test.strategy) })
+			t.Cleanup(func() { engine.UnregisterStrategy(test.strategy) })
 			req := validRequest(t, test.strategy)
 			if test.configTail != "" {
 				req.ConfigYAML += test.configTail
@@ -668,7 +668,7 @@ func TestInspectPreservesSelectionOrderAndAppliesMaxPairBeforeCoverage(t *testin
 			},
 		}
 	})
-	t.Cleanup(func() { strat.UnregisterStrategy(strategyName) })
+	t.Cleanup(func() { engine.UnregisterStrategy(strategyName) })
 	req := validRequest(t, strategyName)
 	req.ConfigYAML = strings.Replace(req.ConfigYAML, "  - name: "+strategyName+"\n", "  - name: "+strategyName+"\n    max_pair: 1\n", 1)
 	req.ConfigSHA256 = rawHash([]byte(req.ConfigYAML))
@@ -712,7 +712,7 @@ func TestInspectPreservesInitialSymbolOrderBeforeMaxPair(t *testing.T) {
 			},
 		}
 	})
-	t.Cleanup(func() { strat.UnregisterStrategy(strategyName) })
+	t.Cleanup(func() { engine.UnregisterStrategy(strategyName) })
 	req := validRequest(t, strategyName)
 	req.InitialSymbols = []string{"ETH/USDT:USDT", "BTC/USDT:USDT"}
 	req.InputPairsSHA256, _ = InputPairsSHA256(req.InitialSymbols)
@@ -747,7 +747,7 @@ func TestInspectRecordsOrderAPICallsWithRealStartupState(t *testing.T) {
 			},
 		}
 	})
-	t.Cleanup(func() { strat.UnregisterStrategy(strategyName) })
+	t.Cleanup(func() { engine.UnregisterStrategy(strategyName) })
 	output, err := Inspect(validRequest(t, strategyName), t.TempDir())
 	if err == nil || output == nil || !hasUnsupportedCode(output.Unsupported, "startup_order_effect") {
 		t.Fatalf("order API effect was not rejected: output=%+v err=%v", output, err)

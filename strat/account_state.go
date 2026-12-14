@@ -106,7 +106,7 @@ func (s *StratJob) runtimeConfigAndAccounts() (*config.Config, *rtenv.AccountBoo
 		return nil, nil
 	}
 	if s.Strat != nil {
-		return s.Strat.RuntimeConfigFor(s), s.Strat.runtimeAccountsFor(s)
+		return s.Strat.runtimeConfigFor(s), s.Strat.runtimeAccountsFor(s)
 	}
 	if h := s.host(); h != nil {
 		return h.ConfigView(), h.AccountBook()

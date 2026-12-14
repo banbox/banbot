@@ -27,6 +27,9 @@ import (
 // decide) -> finalize. Errors of closers and of the run artifact are joined
 // into the returned error in the same order the original deferred calls ran.
 func Run(ctx context.Context, c Config, sink Sink, out Output) (result Result, runErr error) {
+	if err := c.confineFiles(); err != nil {
+		return Result{Engine: "factor", StrategyID: c.StrategyID, AccountID: c.AccountID}, err
+	}
 	rt := newReplayRun(c, sink, out)
 	defer func() { result = rt.result }()
 	defer func() { runErr = rt.finalize(runErr) }()
@@ -174,13 +177,13 @@ func (rt *replayRun) finalize(runErr error) error {
 	}
 	artifact := makeRunArtifact(rt.result, runErr)
 	if rt.c.ArtifactPath != "" {
-		runErr = errors.Join(runErr, WriteRunArtifact(rt.c.ArtifactPath, artifact))
+		runErr = errors.Join(runErr, WriteRunArtifact(rt.c.Files, rt.c.ArtifactPath, artifact))
 	}
 	if writer, ok := rt.out.(RunArtifactOutput); ok {
 		outputErr := writer.RunFinished(makeRunArtifact(rt.result, runErr))
 		runErr = errors.Join(runErr, outputErr)
 		if outputErr != nil && rt.c.ArtifactPath != "" {
-			runErr = errors.Join(runErr, WriteRunArtifact(rt.c.ArtifactPath, makeRunArtifact(rt.result, runErr)))
+			runErr = errors.Join(runErr, WriteRunArtifact(rt.c.Files, rt.c.ArtifactPath, makeRunArtifact(rt.result, runErr)))
 		}
 	}
 	return runErr

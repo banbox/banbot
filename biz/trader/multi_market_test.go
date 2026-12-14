@@ -76,7 +76,7 @@ func TestStratJobsArePerMarketAndAccount(t *testing.T) {
 			},
 		}
 	})
-	t.Cleanup(func() { strat.UnregisterStrategy(stratKey) })
+	t.Cleanup(func() { engine.UnregisterStrategy(stratKey) })
 	pairs := []string{"AAA/USDT", "BBB/USDT"}
 	scores := map[int32]map[string]float64{1: {"1h": 1}, 2: {"1h": 1}}
 	sids := map[string]int32{"AAA/USDT": 1, "BBB/USDT": 2}
@@ -248,7 +248,7 @@ func TestSameSymbolInTwoMarketsKeepsStateApart(t *testing.T) {
 			},
 		}
 	})
-	t.Cleanup(func() { strat.UnregisterStrategy(stratKey) })
+	t.Cleanup(func() { engine.UnregisterStrategy(stratKey) })
 
 	venueA, venueB := venueForTest("venue-a", symbol), venueForTest("venue-b", symbol)
 	markets := &exgmarket.Markets{}

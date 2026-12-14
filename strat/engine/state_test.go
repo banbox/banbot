@@ -341,7 +341,7 @@ func TestExplicitStrategyStatesUseIndependentCacheAndCleanup(t *testing.T) {
 		if hadFactory {
 			strat.RegisterStrategy(name, oldFactory)
 		} else {
-			strat.UnregisterStrategy(name)
+			UnregisterStrategy(name)
 		}
 	})
 

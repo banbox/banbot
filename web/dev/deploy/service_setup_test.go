@@ -2,6 +2,7 @@ package deploy
 
 import (
 	"encoding/json"
+	"github.com/banbox/banbot/strat/engine"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -258,7 +259,7 @@ func TestSetupProbeRetriesCorrectedDatabaseDraft(t *testing.T) {
 func TestSetupCreatesFirstBacktestPolicyWithoutReplacingExistingPolicy(t *testing.T) {
 	const name = "onboarding:example"
 	strat.RegisterStrategy(name, func(*config.RunPolicyConfig) *strat.TradeStrat { return nil })
-	t.Cleanup(func() { strat.UnregisterStrategy(name) })
+	t.Cleanup(func() { engine.UnregisterStrategy(name) })
 	app, dir := setupTestApp(t)
 	read := setupRequest(t, app, http.MethodGet, "/config", nil, 200)
 	payload := map[string]any{"digest": read["digest"], "changes": map[string]any{

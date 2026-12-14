@@ -2,6 +2,7 @@ package runner
 
 import (
 	"context"
+	"github.com/banbox/banbot/internal/fsroot"
 	"math"
 	"path/filepath"
 	"testing"
@@ -51,6 +52,7 @@ func ritaHoleConfig(t *testing.T, sids []int32, holes map[int32][2]int64, last m
 		t.Fatal(err)
 	}
 	c.Chunks = []finput.Chunk{{Path: path, From: hour, To: bars*hour + 2}}
+	c.Files = fsroot.Unconfined()
 	_ = research.ComboSpec{}
 	return c
 }

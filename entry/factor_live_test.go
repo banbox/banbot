@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/banbox/banbot/internal/fsroot"
 	"io"
 	"net"
 	"os"
@@ -46,6 +47,7 @@ func TestFactorLiveUnsupportedBindingFailsClosedBeforeRuntimeIO(t *testing.T) {
 	err = validateFactorLiveConfig(runner.Config{
 		InputConfig: runner.InputConfig{
 			Chunks: []finput.Chunk{{Path: "archive.gob"}},
+			Files:  fsroot.Unconfined(),
 		},
 	})
 	if err == nil || !strings.Contains(err.Error(), "refuses archive") {

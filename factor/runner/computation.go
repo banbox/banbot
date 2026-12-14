@@ -176,6 +176,11 @@ func RunMany(ctx context.Context, configs []Config, sinks []Sink, outputs []Outp
 		return nil, errors.New("runner: mismatched replay consumers")
 	}
 	configs = append([]Config(nil), configs...)
+	for i := range configs {
+		if err := configs[i].confineFiles(); err != nil {
+			return nil, err
+		}
+	}
 	accounts := map[*account.SharedAccount][]int{}
 	for i, sink := range sinks {
 		if account, ok := sink.(*faccount.AccountSink); ok {

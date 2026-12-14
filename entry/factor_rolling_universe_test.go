@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"github.com/banbox/banbot/internal/fsroot"
 	"io"
 	"math"
 	"path/filepath"
@@ -174,6 +175,7 @@ func TestRollingUniverseListingEntryAndGracefulDropoutExit(t *testing.T) {
 			},
 			InputConfig: runner.InputConfig{
 				Chunks: []finput.Chunk{{Path: archivePath, From: fromMS, To: toMS}},
+				Files:  fsroot.Unconfined(),
 				Prices: runner.PriceStream{Source: "tick", TimeFrame: "event", Field: "price"},
 				RollingUniverse: &finputs.RollingUniverseConfig{
 					Mode:             "rolling_liquid_top",
@@ -307,6 +309,7 @@ func TestRollingUniverseStrictPITNoLookaheadReplay(t *testing.T) {
 			},
 			InputConfig: runner.InputConfig{
 				Chunks: []finput.Chunk{{Path: path, From: fromMS, To: midToMS}},
+				Files:  fsroot.Unconfined(),
 				Prices: runner.PriceStream{Source: "tick", TimeFrame: "event", Field: "price"},
 				RollingUniverse: &finputs.RollingUniverseConfig{
 					Mode:             "rolling_liquid_top",

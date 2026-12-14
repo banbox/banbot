@@ -2,6 +2,8 @@ package runner
 
 import (
 	"encoding/json"
+	"errors"
+	"github.com/banbox/banbot/internal/fsroot"
 	"os"
 	"path/filepath"
 
@@ -47,8 +49,15 @@ func (o *JSONOutput) RunFinished(artifact RunArtifact) error {
 	}{"run-completed", artifact})
 }
 
-// WriteRunArtifact publishes only a fully written/synced versioned JSON file.
-func WriteRunArtifact(path string, artifact RunArtifact) (err error) {
+// WriteRunArtifact publishes only a fully written/synced versioned JSON file. The path is confined to files (see
+// Config.Files): a nil root, `..`, an absolute path or a symbolic link leading outside it is rejected.
+func WriteRunArtifact(files *fsroot.Root, path string, artifact RunArtifact) (err error) {
+	if files == nil {
+		return errors.New("runner: writing a run artifact needs the data directory root of the host")
+	}
+	if path, err = files.Resolve(path); err != nil {
+		return err
+	}
 	if err = os.MkdirAll(filepath.Dir(path), 0755); err != nil {
 		return err
 	}

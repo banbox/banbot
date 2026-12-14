@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/banbox/banbot/internal/fsroot"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -126,6 +127,7 @@ func TestRunManySharesActualComputationAndIsolatesConsumers(t *testing.T) {
 
 func TestCanceledRunArtifactPreservesFailure(t *testing.T) {
 	c := Config{
+		InputConfig: InputConfig{Files: fsroot.Unconfined()},
 		OutputConfig: OutputConfig{
 			ArtifactPath: filepath.Join(t.TempDir(), "run.json"),
 		},
@@ -147,7 +149,7 @@ func TestCanceledRunArtifactPreservesFailure(t *testing.T) {
 	if artifact.Version != 1 || artifact.Status != "incomplete" || len(artifact.Errors) != 1 {
 		t.Fatalf("failure artifact: %+v", artifact)
 	}
-	if err = WriteRunArtifact(c.ArtifactPath, RunArtifact{Version: 1, Status: "complete"}); err != nil {
+	if err = WriteRunArtifact(c.Files, c.ArtifactPath, RunArtifact{Version: 1, Status: "complete"}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -419,7 +421,7 @@ func TestEventsDefaultMemoryMatchesExplicitLedger(t *testing.T) {
 	}
 	c.Execution.StorePath = ""
 	c.Execution.SenderLeaseDir = ""
-	c.ArtifactPath = filepath.Join(t.TempDir(), "run.json")
+	c.ArtifactPath, c.Files = filepath.Join(t.TempDir(), "run.json"), fsroot.Unconfined()
 	memory, err := Run(context.Background(), c, nil, nil)
 	if err != nil {
 		t.Fatal(err)

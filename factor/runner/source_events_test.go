@@ -2,6 +2,7 @@ package runner
 
 import (
 	"context"
+	"github.com/banbox/banbot/internal/fsroot"
 	"io"
 	"path/filepath"
 	"reflect"
@@ -57,6 +58,7 @@ func eventClockConfig(t *testing.T, rows []fstore.VersionRecord) Config {
 		t.Fatal(err)
 	}
 	c.Chunks = []finput.Chunk{{Path: path, From: 90, To: 330}}
+	c.Files = fsroot.Unconfined()
 	return c
 }
 

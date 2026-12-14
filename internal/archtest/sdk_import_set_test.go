@@ -23,7 +23,6 @@ import (
 // Commit the regenerated file together with the migration note (bandoc strat_api_migration) of the change.
 var (
 	sdkPackages          = sdkset.Packages()
-	sdkDataTypePackages  = sdkset.DataTypePackages()
 	sdkExternalModules   = sdkset.ExternalModules()
 	sdkSnapshotPath      = filepath.Join("..", "sdkset", sdkset.SnapshotFile)
 	modulePrefix         = sdkset.Module + "/"

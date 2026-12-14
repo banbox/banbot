@@ -56,7 +56,7 @@ orm/{storage,qdbx,calendarstore,catalog,roll,adjust,series,download,refdata,fin,
 exg/{venue,market,calendarsync,rulemap}, market/{calendar,rule,pricing}
 opt/{search,metrics,report,tools,repro}, notify/（channel/ 为通知渠道实现）, script/{hosts,signal,stratjs}, entry/preflight/
 web/{op,opgen,dev,live,workspace,approval,mcp,wshub,connect,agent,...}
-pkg/{colls,fsx,textx,sysx,cliui,banio,sched,stats,exprlang}（通用库）, cli/tool/offline（离线工具）, internal/{archtest,goroutine,lock,registry,defs,trial,lifecycle,shutdown,strathooks,testenv,testutil}
+pkg/{colls,fsx,textx,sysx,cliui,banio,sched,stats,exprlang}（通用库）, cli/tool/offline（离线工具）, internal/{archtest,fsroot,goroutine,lock,registry,defs,trial,lifecycle,shutdown,strathooks,testenv,testutil}
 ```
 
 ---
@@ -72,7 +72,7 @@ pkg/{colls,fsx,textx,sysx,cliui,banio,sched,stats,exprlang}（通用库）, cli/
 - **订单与账户**：单写者 `AccountOwner`；Prepared→Sending 状态机先落库后发送；业务层经 `execution/account` 能力接口使用执行层；回测与实盘共用 `TSOrderMgr` 的规则，提交语义由 `tsCommitter`（实盘 journal / 混合回放内存同步）区分。
 - **回测与模拟盘**：dry_run 与受管模拟盘经 `paperMarketSink` 把已收盘 bar 的市场状态送给模拟场，与回测共用 `Instrument.GuardFill`（时段、涨跌停、停牌）与成本模型；永续资金费由 `funding_policy`（`venue-rate` 缺省 / `explicit-zero`）决定。
 - **Web**：`web/op` 的 `Operation` 一次声明生成 HTTP 路由、MCP 工具、OpenAPI 与 TS 客户端；业务在 `web/workspace/*`（不依赖 Fiber）；写接口始终校验账户角色。
-- **策略 SDK**：`StratJob` 导出方法 13 个，其余经 `Orders()/Feeds()/Facts()/Wallet()` facet 访问，导出字段 7 个；引擎内核经 `internal/strathooks` 令牌门控。
+- **策略 SDK**：`StratJob` 导出方法 13 个，其余经 `Orders()/Feeds()/Facts()/Wallet()` facet 访问，导出字段 7 个；引擎内核与注册表管理经 `internal/strathooks` 不可伪造令牌门控；稳定集合的可达面由 `sdk_reach_test.go` 守卫（交易所句柄、完整配置、存储句柄、执行写入者不可达）。
 - **性能**：热路径改动用串行交替 A/B 对比，回退 ≤5%，allocs 不得增加；JS 策略开销有倍数门禁。
 
 ---
