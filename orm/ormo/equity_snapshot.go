@@ -3,6 +3,7 @@ package ormo
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"math"
 	"strings"
 
@@ -31,6 +32,39 @@ type EquitySnapshot struct {
 	AccountEquity *float64
 	Currency      string
 	OpenOrders    int
+	// OpenAttr splits the open profit inside BotPnL by strategy and by market. nil: the row carries no split (a
+	// row written before the split existed, or one read from a database without the column).
+	OpenAttr *OpenAttr
+}
+
+// OpenAttr is the Profit of the open orders of one snapshot, summed per strategy and per market (the unit of
+// BotPnL). Only the groups that have open orders appear, so a flat account stores the empty object "{}" (the split is known and empty); NULL marks a row without a split. Each map sums to the
+// open part of BotPnL. Stored as the JSON text {"s":{strategy:profit},"m":{market:profit}} (keys sorted).
+type OpenAttr struct {
+	Strategies map[string]float64 `json:"s,omitempty"`
+	Markets    map[string]float64 `json:"m,omitempty"`
+}
+
+func (a *OpenAttr) encode() any {
+	if a == nil {
+		return nil
+	}
+	buf, err := json.Marshal(a)
+	if err != nil { // NaN / Inf profits: nothing is recorded rather than a wrong split
+		return nil
+	}
+	return string(buf)
+}
+
+func decodeOpenAttr(raw sql.NullString) *OpenAttr {
+	if !raw.Valid || raw.String == "" {
+		return nil
+	}
+	a := &OpenAttr{}
+	if json.Unmarshal([]byte(raw.String), a) != nil {
+		return nil
+	}
+	return a
 }
 
 const ensureEquitySnapshotSQL = `CREATE TABLE IF NOT EXISTS equity_snapshot (
@@ -41,15 +75,26 @@ const ensureEquitySnapshotSQL = `CREATE TABLE IF NOT EXISTS equity_snapshot (
 	account_equity REAL,
 	currency       TEXT    NOT NULL DEFAULT '',
 	open_orders    INTEGER NOT NULL DEFAULT 0,
+	open_attr      TEXT,
 	PRIMARY KEY (task_id, ts_ms)
 ) WITHOUT ROWID`
 
-// EnsureEquitySnapshotTable creates the table on a writable connection. It is
-// idempotent, which is also how databases created before the table existed are
+// EnsureEquitySnapshotTable creates the table on a writable connection and adds the open_attr column to a table
+// created before it existed. It is idempotent, which is also how databases created before the table existed are
 // upgraded.
 func EnsureEquitySnapshotTable(ctx context.Context, db DBTX) *errs.Error {
 	if _, err := db.ExecContext(ctx, ensureEquitySnapshotSQL); err != nil {
 		return errs.New(core.ErrDbExecFail, err)
+	}
+	var has int
+	if e := db.QueryRowContext(ctx, `select count(*) from pragma_table_info('equity_snapshot') where name='open_attr'`).Scan(&has); e != nil {
+		return errs.New(core.ErrDbReadFail, e)
+	}
+	if has == 0 {
+		if _, e := db.ExecContext(ctx, `ALTER TABLE equity_snapshot ADD COLUMN open_attr TEXT`); e != nil &&
+			!strings.Contains(e.Error(), "duplicate column") {
+			return errs.New(core.ErrDbExecFail, e)
+		}
 	}
 	return nil
 }
@@ -79,13 +124,13 @@ func InsertEquitySnapshot(ctx context.Context, db DBTX, snap *EquitySnapshot) *e
 		acc = *snap.AccountEquity
 	}
 	_, err := db.ExecContext(ctx, `insert into equity_snapshot
-		(task_id, ts_ms, bot_pnl, bot_equity, account_equity, currency, open_orders)
-		values (?, ?, ?, ?, ?, ?, ?)
+		(task_id, ts_ms, bot_pnl, bot_equity, account_equity, currency, open_orders, open_attr)
+		values (?, ?, ?, ?, ?, ?, ?, ?)
 		on conflict(task_id, ts_ms) do update set
 			bot_pnl=excluded.bot_pnl, bot_equity=excluded.bot_equity,
 			account_equity=excluded.account_equity, currency=excluded.currency,
-			open_orders=excluded.open_orders`,
-		snap.TaskID, snap.TsMS, snap.BotPnL, snap.BotEquity, acc, snap.Currency, snap.OpenOrders)
+			open_orders=excluded.open_orders, open_attr=excluded.open_attr`,
+		snap.TaskID, snap.TsMS, snap.BotPnL, snap.BotEquity, acc, snap.Currency, snap.OpenOrders, snap.OpenAttr.encode())
 	if err != nil {
 		return errs.New(core.ErrDbExecFail, err)
 	}
@@ -110,19 +155,24 @@ func LoadEquityBase(ctx context.Context, db DBTX, taskID int64) (base float64, c
 // by time. Zero or negative bounds mean unbounded. A database without the
 // table yields no rows.
 func ListEquitySnapshots(ctx context.Context, db DBTX, taskID, startMS, stopMS int64) ([]*EquitySnapshot, *errs.Error) {
-	query := `select task_id, ts_ms, bot_pnl, bot_equity, account_equity, currency, open_orders
-		from equity_snapshot where task_id=?`
 	args := []any{taskID}
+	where := "where task_id=?"
 	if startMS > 0 {
-		query += " and ts_ms>=?"
+		where += " and ts_ms>=?"
 		args = append(args, startMS)
 	}
 	if stopMS > 0 {
-		query += " and ts_ms<=?"
+		where += " and ts_ms<=?"
 		args = append(args, stopMS)
 	}
-	query += " order by ts_ms"
-	rows, e := db.QueryContext(ctx, query, args...)
+	where += " order by ts_ms"
+	const cols = `select task_id, ts_ms, bot_pnl, bot_equity, account_equity, currency, open_orders`
+	withAttr := true
+	rows, e := db.QueryContext(ctx, cols+`, open_attr from equity_snapshot `+where, args...)
+	if e != nil && strings.Contains(e.Error(), "no such column") { // a database not yet upgraded by a writer
+		withAttr = false
+		rows, e = db.QueryContext(ctx, cols+` from equity_snapshot `+where, args...)
+	}
 	if e != nil {
 		if isMissingTable(e) {
 			return nil, nil
@@ -134,9 +184,15 @@ func ListEquitySnapshots(ctx context.Context, db DBTX, taskID, startMS, stopMS i
 	for rows.Next() {
 		s := &EquitySnapshot{}
 		var acc sql.NullFloat64
-		if e := rows.Scan(&s.TaskID, &s.TsMS, &s.BotPnL, &s.BotEquity, &acc, &s.Currency, &s.OpenOrders); e != nil {
+		var attr sql.NullString
+		dest := []any{&s.TaskID, &s.TsMS, &s.BotPnL, &s.BotEquity, &acc, &s.Currency, &s.OpenOrders}
+		if withAttr {
+			dest = append(dest, &attr)
+		}
+		if e := rows.Scan(dest...); e != nil {
 			return nil, errs.New(core.ErrDbReadFail, e)
 		}
+		s.OpenAttr = decodeOpenAttr(attr)
 		if acc.Valid && !math.IsNaN(acc.Float64) && !math.IsInf(acc.Float64, 0) {
 			v := acc.Float64
 			s.AccountEquity = &v

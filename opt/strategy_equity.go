@@ -18,7 +18,9 @@ import (
 // last snapshot and the open orders. Amounts are held per (strategy, market, currency) in the order's own
 // currency and converted to the base currency at the snapshot time, like the account values them.
 //
-// What the account holds beyond the orders' profit (initial capital aside) is metrics.StrategyEquity.Unattributed.
+// The open orders' Profit is each order's own mark at that instant, so the open lots of every day are attributed to
+// their strategy and market in the same pass. What the account holds beyond the orders' profit (initial capital
+// aside) is metrics.StrategyEquity.Unattributed; its exact content is documented there.
 
 type attrKey struct{ strategy, market, currency string }
 

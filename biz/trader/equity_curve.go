@@ -9,6 +9,7 @@ import (
 	"github.com/banbox/banbot/biz"
 	accountpkg "github.com/banbox/banbot/biz/account"
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/opt/metrics"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg/errs"
@@ -31,6 +32,8 @@ type EquityInputs struct {
 	// unrealized Profit of open ones.
 	BotPnL     float64
 	OpenOrders int
+	// OpenAttr is the open part of BotPnL per strategy and per market (nil when TaskID <= 0).
+	OpenAttr *ormo.OpenAttr
 	// Equity is the account equity (exchange wallet or execution ledger),
 	// valid only when EquityValid is true.
 	Equity      float64
@@ -50,22 +53,46 @@ func validEquity(m strat.AccountMetrics) bool {
 	return m.Valid && m.Equity > 0 && !math.IsNaN(m.Equity) && !math.IsInf(m.Equity, 0)
 }
 
-func sumOpenProfit(open map[int64]*ormo.InOutOrder, lock *deadlock.Mutex) (float64, int) {
+// sumOpenProfit sums the Profit of the open orders and splits it per strategy and per market in the same pass.
+// Orders are summed in ID order, so the totals do not depend on map iteration. market names the market of a symbol
+// ("" or nil: the unknown dimension).
+func sumOpenProfit(open map[int64]*ormo.InOutOrder, lock *deadlock.Mutex, market func(symbol string) string) (float64, int, *ormo.OpenAttr) {
+	attr := &ormo.OpenAttr{}
 	if lock == nil {
-		return 0, 0
+		return 0, 0, attr
 	}
 	lock.Lock()
 	defer lock.Unlock()
-	var pnl float64
-	num := 0
+	ods := make([]*ormo.InOutOrder, 0, len(open))
 	for _, od := range open {
-		if od == nil || od.Status >= ormo.InOutStatusFullExit {
+		if od != nil && od.Status < ormo.InOutStatusFullExit {
+			ods = append(ods, od)
+		}
+	}
+	sort.Slice(ods, func(i, j int) bool { return ods[i].ID < ods[j].ID })
+	var pnl float64
+	for _, od := range ods {
+		pnl += od.Profit
+		if math.IsNaN(od.Profit) || math.IsInf(od.Profit, 0) {
 			continue
 		}
-		pnl += od.Profit
-		num++
+		if attr.Strategies == nil {
+			attr.Strategies, attr.Markets = map[string]float64{}, map[string]float64{}
+		}
+		s, m := od.Strategy, ""
+		if market != nil {
+			m = market(od.Symbol)
+		}
+		if s == "" {
+			s = metrics.UnknownDim
+		}
+		if m == "" {
+			m = metrics.UnknownDim
+		}
+		attr.Strategies[s] += od.Profit
+		attr.Markets[m] += od.Profit
 	}
-	return pnl, num
+	return pnl, len(ods), attr
 }
 
 // CollectEquityInputs reads the bot pnl and the account equity of one account
@@ -91,8 +118,13 @@ func CollectEquityInputs(ctx context.Context, deps *biz.RuntimeDeps, account str
 		return in, err
 	}
 	openOds, lock := deps.Orders.GetOpenODs(account)
-	openPnl, openNum := sumOpenProfit(openOds, lock)
-	in.BotPnL, in.OpenOrders = closed+openPnl, openNum
+	openPnl, openNum, openAttr := sumOpenProfit(openOds, lock, func(symbol string) string {
+		if m := deps.MarketForSymbol(symbol); m != nil {
+			return m.Label
+		}
+		return ""
+	})
+	in.BotPnL, in.OpenOrders, in.OpenAttr = closed+openPnl, openNum, openAttr
 
 	currency, metrics, backed, _ := ExecutionAccountBalance(deps, account)
 	if !backed {
@@ -207,7 +239,7 @@ func (r *EquityRecorder) recordAccount(account string, now int64, refresh bool) 
 	}
 	snap := &ormo.EquitySnapshot{
 		TaskID: in.TaskID, TsMS: now, BotPnL: in.BotPnL, BotEquity: base + in.BotPnL,
-		Currency: in.Currency, OpenOrders: in.OpenOrders,
+		Currency: in.Currency, OpenOrders: in.OpenOrders, OpenAttr: in.OpenAttr,
 	}
 	if eq, ok := in.ExchangeEquity(); ok {
 		snap.AccountEquity = &eq

@@ -159,3 +159,84 @@ func TestClosedProfitSumCountsOnlyFinishedOrders(t *testing.T) {
 		t.Fatalf("sum=%v err=%v", sum, err)
 	}
 }
+
+// The open-profit split survives the round trip; NULL (no split) and "{}" (known flat) stay distinct.
+func TestEquitySnapshotOpenAttrRoundTrip(t *testing.T) {
+	state := newEquityState(t)
+	task := state.GetTaskID("acc")
+	ctx := context.Background()
+	attr := &OpenAttr{Strategies: map[string]float64{"trend": 1.25, "revert": -0.5}, Markets: map[string]float64{"crypto": 0.75}}
+	for _, s := range []*EquitySnapshot{
+		{TaskID: task, TsMS: 1000, BotEquity: 1, OpenOrders: 2, OpenAttr: attr},
+		{TaskID: task, TsMS: 2000, BotEquity: 1, OpenAttr: &OpenAttr{}},
+		{TaskID: task, TsMS: 3000, BotEquity: 1},
+	} {
+		if err := SaveEquitySnapshot(ctx, state, s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, conn, err := state.ReadConn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	rows, err := ListEquitySnapshots(ctx, conn, task, 0, 0)
+	if err != nil || len(rows) != 3 {
+		t.Fatalf("rows=%v err=%v", rows, err)
+	}
+	if got := rows[0].OpenAttr; got == nil || got.Strategies["trend"] != 1.25 || got.Strategies["revert"] != -0.5 || got.Markets["crypto"] != 0.75 {
+		t.Fatalf("split lost: %+v", got)
+	}
+	if rows[1].OpenAttr == nil || len(rows[1].OpenAttr.Strategies) != 0 || rows[2].OpenAttr != nil {
+		t.Fatalf("flat / absent split confused: %+v %+v", rows[1].OpenAttr, rows[2].OpenAttr)
+	}
+	var raw string
+	if e := conn.QueryRowContext(ctx, `select open_attr from equity_snapshot where ts_ms=1000`).Scan(&raw); e != nil ||
+		raw != `{"s":{"revert":-0.5,"trend":1.25},"m":{"crypto":0.75}}` {
+		t.Fatalf("stored text %q %v", raw, e)
+	}
+}
+
+// A table created before the open_attr column existed is upgraded in place by the writer; its rows stay readable
+// (no split), and a reader that meets the old table first still lists them.
+func TestEquitySnapshotUpgradesOldTable(t *testing.T) {
+	state := newEquityState(t)
+	task := state.GetTaskID("acc")
+	ctx := context.Background()
+	_, conn, err := state.Conn(ctx, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{`CREATE TABLE equity_snapshot (
+		task_id INTEGER NOT NULL, ts_ms INTEGER NOT NULL, bot_pnl REAL NOT NULL, bot_equity REAL NOT NULL,
+		account_equity REAL, currency TEXT NOT NULL DEFAULT '', open_orders INTEGER NOT NULL DEFAULT 0,
+		PRIMARY KEY (task_id, ts_ms)) WITHOUT ROWID`,
+		`insert into equity_snapshot values (?, 1000, 5, 1005, null, 'USDT', 1)`} {
+		if _, e := conn.ExecContext(ctx, q, task); e != nil {
+			t.Fatal(e)
+		}
+	}
+	rows, lerr := ListEquitySnapshots(ctx, conn, task, 0, 0) // before the upgrade: no such column -> fallback
+	if lerr != nil || len(rows) != 1 || rows[0].OpenAttr != nil || rows[0].BotPnL != 5 {
+		t.Fatalf("old table read: %v %v", rows, lerr)
+	}
+	for i := 0; i < 2; i++ { // idempotent
+		if err := EnsureEquitySnapshotTable(ctx, conn); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := InsertEquitySnapshot(ctx, conn, &EquitySnapshot{TaskID: task, TsMS: 2000, BotEquity: 1,
+		OpenAttr: &OpenAttr{Strategies: map[string]float64{"a": 1}, Markets: map[string]float64{"m": 1}}}); err != nil {
+		t.Fatal(err)
+	}
+	conn.Close()
+	_, rconn, err := state.ReadConn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rconn.Close()
+	rows, lerr = ListEquitySnapshots(ctx, rconn, task, 0, 0)
+	if lerr != nil || len(rows) != 2 || rows[0].OpenAttr != nil || rows[1].OpenAttr == nil || rows[1].OpenAttr.Strategies["a"] != 1 {
+		t.Fatalf("after upgrade: %v %v", rows, lerr)
+	}
+}
