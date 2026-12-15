@@ -56,15 +56,38 @@ accounts:
 
 | 项 | 推导 |
 |---|---|
-| 品种 | 根级 `pairs` 与该账户时序策略 `pairs` 的并集，按名字解析为场所单位；与显式 `execution.instruments` 合并（`instruments` 来源为 `config`、`derived` 或 `config+derived`）。一个账户驱动一个场所会话（`accounts.<名>.market_type`），所以共用的品种列表里只取其市场类型的品种（现货对：无结算部分；线性：以计价币结算；反向：以基础币结算）。没有任何品种报 `execution_instruments_empty` |
-| 结算币种 | 品种的结算币（无则计价币）；多个币种时用 `base_currency`，否则报 `execution_settlement_ambiguous` |
-| 资本 | `wallet_amounts[结算币种]`，必须为正，否则 `execution_capital_missing` |
+| 品种 | 只取该账户场所会话（`BindAccount`：`accounts.<名>.venue` 与 `market_type`）的市场里的品种，别的场所的品种不是它的。名字取自该账户时序策略：策略自己的 `pairs`；策略没写 `pairs` 也没写 `universe` 时取根级 `pairs`。`标签@名称` 只属于该市场；不带标签的名字归属会话里**可能**持有它的市场，按市场的 `type`、`kind`、`quote`、`settle`、`asset`（缺省为 profile 的资产类别）与名字的形态静态判断（`BTC/USDT`、`BTC/USDT:USDT`、`AAPL.US`；`BTC` 这类简写不被排除），策略的 `markets` 再限定范围；会话里没有任何市场能持有的名字不属于该账户（需要强行指定时写 `标签@名称`）。最后与显式 `execution.instruments` 合并（来源 `config`、`derived` 或 `config+derived`）：根级 `execution.instruments` 是所有账户共用的清单，每个账户只保留属于自己会话的项，`accounts.<名>.instruments` 原样采用。没有任何品种报 `execution_instruments_empty`。实盘启动取同一份品种，并且每个品种仍向场所核实，场所不列出的被拒绝（只拒这一个品种） |
+| 结算币种 | 该账户品种的结算币：品种名里的结算部分（无则计价部分）；名字不带币种（股票代码、简写）时取能持有它的市场的唯一 `settle`（否则唯一 `quote`，反向合约市场除外）；仍没有则为 `base_currency`。多个币种时用 `base_currency`，否则报 `execution_settlement_ambiguous`。两个场所的币种不同，两个账户各有各的结算币 |
+| 资本 | `accounts.<名>.wallet_amounts[结算币种]`，没写则取根级 `wallet_amounts[结算币种]`；必须为正，否则 `execution_capital_missing`（`field` 指出该写哪一处）。含义见下节 |
 | `margin_rate` | `1 / L`（向上取 8 位），`L` 为账户或根级 `leverage`，未设为 1；显式值须在 (0, 1]，并满足 `margin_rate × L ≥ 1`（与 Hub 的检查一致） |
 | `max_account_margin` | 资本 |
 | `max_virtual_gross`、`strategy_gross_limit` | 资本 × `L` |
 | `funding_policy` | 无永续：`explicit-zero`；`dry_run` 有永续：`venue-rate`；`prod`/`test` 有永续：`required-stream`（由启动时的资金费校验兑现，不会静默为零） |
 | `store` | `<数据目录>/execution/ledgers/<env>/<场所>-<类型>/<账户>/ledger.db`（只用于内嵌拓扑；两个账户指向同一文件报 `execution_store_duplicate`） |
 | `sender_lease_dir` | `<数据目录>/execution/sender-leases` |
+
+### `wallet_amounts` 的含义（`prod` / `test`）
+
+`wallet_amounts[结算币种]` 是**分配给这个账户上机器人的额度**，不是账户余额，也不从交易所读取。它决定：
+
+- 策略本金 = 资本 × `capital_weight`（只有一个策略时为全部资本）；`stake_amount` / `stake_pct` 的单笔金额相对策略本金（`StakeNAVFraction`），盈亏百分比以它为基数。
+- 风控上限的默认值：`max_account_margin` = 资本，`max_virtual_gross` = `strategy_gross_limit` = 资本 × 杠杆；账户保证金的上限是 `min(max_account_margin, 账户权益)`。
+- `dry_run`：模拟账户的现金就是这个金额，不涉及交易所余额。
+
+交易所的真实余额在账户账本首次建立时一次性导入：账户现金 = 真实结算币余额（含超出资本的部分），各策略本金 = 声明的份额，余下是未分配现金，机器人不动用。之后账本现金随成交、费用、资金费变化，与交易所对账不留容差，不符时冻结账户；声明的金额不再改写账本。策略看到的钱包和权益是账本（真实现金加持仓盯市），不是 `wallet_amounts`。
+
+真实余额与声明不一致时：
+
+| 情况 | 结果 |
+|---|---|
+| 余额少于资本（账本首次建立） | 启动被拒：`execution: declared account capital exceeds actual settled cash: declared <资本>, settled cash <余额>: fund the account or lower wallet_amounts`（命令行错误码 `low_funds`，`detail` 为 `capital_exceeds_balance`；`tool check-account` 事先以 `capital_exceeds_balance` 问题报告同一情况）（策略本金之和超出余额时为 `execution: strategy capital exceeds actual settled cash`）。不会按余额缩小下单量，也不会“照声明下单、被交易所拒绝” |
+| 余额少于资本的 1/3 | 每次启动的账户检查与 `tool check-account` 报 `Balance below 1/3 of wallet_amounts`（只比较该账户自己的结算币种和资本） |
+| 余额大于资本 | 接受：这是大账户的子额度。多出的现金保持未分配，下单量只由策略本金决定，保证金不会超过 `max_account_margin`；同一交易所账户上别的程序用掉的部分机器人不知道，同一物理账户只应有一个写入者，多个机器人共用一个账户请用 Hub |
+| 运行中余额因亏损低于资本 | 照常运行；保证金受 `min(max_account_margin, 账户权益)` 约束，账本与交易所现金不符时冻结 |
+
+账本建立后资本不能再改：Hub 记下首次注册的基线，改 `wallet_amounts` 会被拒绝（见下）。要换额度，停机后重新注册账户。
+
+**多个账户的资本。**根级 `wallet_amounts` 是机器人的一份预算，**不会在账户之间拆分**。币种不同的账户各取自己结算币种的金额（`{USDT: 5000, USD: 20000}`：加密货币账户用 5000 USDT，美股账户用 20000 USD）。两个账户结算币种相同（例如同一场所的现货账户和合约账户）时，两个账户都读到同一个金额会使风险预算翻倍：`prod`/`test` 报 `execution_capital_shared`，要求每个账户写 `accounts.<名>.wallet_amounts: {USDT: 3000}`；`dry_run` 的纸面账户各有各的账本，不涉及真实资金，每个账户都以该金额起步。
 
 推导值是账户注册基线的一部分：Hub 已注册后改 `wallet_amounts`、`leverage` 或增加品种会被拒绝（与显式值相同），需要改动时停 Hub 与机器人后重新注册。
 

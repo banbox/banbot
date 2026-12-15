@@ -82,7 +82,7 @@
 | 策略 | `policy_name_required`、`policy_engine_unsupported`、`policy_factor_override`、`policy_key_conflict`、`strategy_id_duplicate`、`capital_weight_invalid`、`capital_weight_missing`、`capital_weight_sum`、`policy_roll_unknown`、`account_unknown`、`account_not_tradable` |
 | 市场 | `markets_required`、`market_label_invalid`、`market_venue_required`、`market_venue_conflict`、`venue_unknown`、`venue_no_klines`、`venue_no_trading`、`venue_no_testnet`、`profile_required`、`profile_unknown`、`market_type_unknown`、`market_adjust_unknown`、`market_filter_unknown`、`market_unknown`、`base_currency_required`、`base_currency_ambiguous`、`account_venue_invalid` |
 | 预检 | `run_policy_required`、`strategy_not_found`、`definition_not_found`、`preflight_failed`（尚无专属码的规则）、`invalid_config`（文本可能引用输入值而被隐去的加载失败） |
-| 实盘（`--for live`） | `live_env`、`embedded_forbidden`、`hub_funding_policy`、`live_plan_invalid`、`execution_invalid`、`execution_instruments_empty`、`execution_instrument_invalid`、`execution_settlement_ambiguous`、`execution_capital_missing`、`execution_margin_rate_invalid`、`execution_leverage_invalid`、`execution_limit_invalid`、`execution_funding_policy_invalid`、`execution_key_unsupported`、`execution_store_invalid`、`execution_store_duplicate`、`account_credentials_missing`、`account_venue_invalid`、`account_market_type_invalid`、`account_session_ambiguous`、`market_without_account`（警告）、`api_server_invalid`、`role_unknown`（警告）、`rpc_channel_type_unknown`、`rpc_channel_unknown`、`rpc_channel_name_required` |
+| 实盘（`--for live`） | `live_env`、`embedded_forbidden`、`hub_funding_policy`、`live_plan_invalid`、`execution_invalid`、`execution_instruments_empty`、`execution_instrument_invalid`、`execution_settlement_ambiguous`、`execution_capital_missing`、`execution_capital_shared`、`execution_margin_rate_invalid`、`execution_leverage_invalid`、`execution_limit_invalid`、`execution_funding_policy_invalid`、`execution_key_unsupported`、`execution_store_invalid`、`execution_store_duplicate`、`account_credentials_missing`、`account_venue_invalid`、`account_market_type_invalid`、`account_session_ambiguous`、`market_without_account`（警告）、`api_server_invalid`、`role_unknown`（警告）、`rpc_channel_type_unknown`、`rpc_channel_unknown`、`rpc_channel_name_required` |
 
 ## `bot tool check-account --json`
 
@@ -96,7 +96,7 @@
 | `spot`、`margin`、`linear`、`inverse`、`option`（可重复或逗号分隔） | 指定的类型，配置未声明的也可以 |
 | `all` | 场所适配器单独读取账户状态的全部市场类型（banexg `Describe(venue).AccountMarkets`，如 binance 为 `spot`、`margin`、`linear`、`inverse`） |
 
-指定的类型既未在配置中声明、场所适配器也不单独读取其账户时，该类型以 `market_type_not_offered` 跳过，不会用别的类型的账户代答。`wallet_amounts` 的余额下限只作用于配置声明的类型：账户恰好交易一个市场类型时，该类型钱包的余额须不低于金额的 1/3；声明了多个类型时，取这些类型中余额最大的钱包比较（金额不在钱包之间拆分，统一账户在每个类型上报告同一余额），不达标则各声明类型均为 `failed`。该检查与 `trade` 启动时的账户检查是同一实现。取值非法（或 `all` 与其他值同时出现）为 `invalid_arguments`。
+指定的类型既未在配置中声明、场所适配器也不单独读取其账户时，该类型以 `market_type_not_offered` 跳过，不会用别的类型的账户代答。`wallet_amounts` 的余额下限只作用于配置声明的类型，且每个账户只与自己结算币种的资本比较（`accounts.<名>.wallet_amounts` 优先，否则根级 `wallet_amounts`）：账户恰好交易一个市场类型时，该类型钱包的余额须不低于资本的 1/3；声明了多个类型时，取这些类型中余额最大的钱包比较（金额不在钱包之间拆分，统一账户在每个类型上报告同一余额），不达标则各声明类型均为 `failed`。该检查与 `trade` 启动时的账户检查是同一实现。取值非法（或 `all` 与其他值同时出现）为 `invalid_arguments`。
 
 退出码与 `validate-config` 一致：`0` 全部通过（被跳过的账户或类型不算失败），`2` 有任一账户的任一市场类型失败（结果仍在 `data` 中）或参数/配置错误（此时是 `error` 信封）。
 
@@ -130,6 +130,7 @@
 | `position_mode`、`account_mode`、`margin_mode` | 场所报告的模式（`oneway`/`hedge`；`margin_mode` 为 `cross`/`isolated`/`mixed`）；场所未报告则省略 |
 | `trade_allowed`、`withdraw_allowed`、`ip_any` | 场所报告的权限；未报告则省略（未知不是 false） |
 | `clock_offset_ms` | 场所时钟减主机时钟（毫秒），在对场所时间端点的一次请求前后测得；场所没有时间端点则省略。超过 1000 毫秒会增加一条警告（新增字段，`schema_version` 仍为 3） |
+| `capital_issue` | 账户在其结算币种里声明的资本（`wallet_amounts`，`accounts.<名>.wallet_amounts` 优先）大于场所报告的余额（各声明类型中最大的）时出现：`{code, message, currency, capital, balance, floor, below_floor, ledger_exists}`，`code` 为 `capital_exceeds_balance`，`floor` 是资本的 1/3。命令像启动一样判断：它对账户推导出的账本存储文件只做存在性检查（不打开、不加锁；内嵌账户是其 `store`，Hub 账户是 `<数据目录>/execution/<账户键哈希>/ledger.db`），`ledger_exists` 给出采用的是哪种情况。余额在 `floor` 与资本之间（`below_floor` 为 `false`）：账本不存在（`ledger_exists` 为 `false`）时该类型失败，`errors` 里有 `[capital_exceeds_balance] message`，表示创建账本的首次启动会被拒绝（Go 错误值 `account.ErrCapitalExceedsBalance`，命令行错误码 `low_funds`、`detail` 为 `capital_exceeds_balance`）；账本已存在（`ledger_exists` 为 `true`）时只是 `warnings` 里的同一条文本，类型仍通过、退出码不受影响（引擎会照常启动，一直到余额降到 `floor`）。余额低于 `floor`（`below_floor` 为 `true`）：无论账本是否存在每次启动都被拒绝，文本是 “Balance below 1/3 of wallet_amounts” 一条，不重复。要得到准确结果，必须用机器人的数据目录运行（`--datadir` 或同一份配置）：在另一台机器或另一个数据目录上检查时看不到账本，按“账本不存在”处理。实盘启动里它只是警告，由账本创建时的检查决定（`ledger_exists` 恒为 `false`）（新增字段，`schema_version` 仍为 3） |
 | `summary` | 与启动日志相同的一行摘要 |
 | `errors[]`、`warnings[]` | 已脱敏的单行文本：配置里所有凭据值与连接串被遮蔽，不含调用栈 |
 

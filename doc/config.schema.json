@@ -245,6 +245,19 @@
               "null"
             ],
             "description": "Trading venue of the account (a broker of some market); may be omitted when the markets use one trading venue (or market_type picks one). One account drives one venue session: with several trading venues a live or dry_run bot needs one account per venue."
+          },
+          "wallet_amounts": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Capital of this account per currency (the amount of the bot's budget allocated to it), overriding the top-level wallet_amounts for the currencies it lists. Required in prod and test when several accounts settle in one currency: the top-level amount is then not split between them.",
+            "additionalProperties": {
+              "type": [
+                "number",
+                "null"
+              ]
+            }
           }
         },
         "additionalProperties": false
@@ -5209,7 +5222,7 @@
         "object",
         "null"
       ],
-      "description": "Backtest wallet balances keyed by currency code.",
+      "description": "Wallet balances keyed by currency code: the initial funds of a backtest or dry_run; in prod and test the capital allocated to the bot in each settlement currency (not the account balance; an account takes the amount of its own settlement currency, accounts.\u003cname\u003e.wallet_amounts overrides it per account).",
       "additionalProperties": {
         "type": [
           "number",

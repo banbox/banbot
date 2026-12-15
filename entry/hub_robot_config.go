@@ -120,6 +120,10 @@ func registerRobotHubAccount(ctx context.Context, client *hub.HubClient, snapsho
 	first := configs[0]
 	e := first.Execution
 	request := HubAccountConfig{Exchange: broker, PositionMode: cfg.PositionModeOf(key.Account), Capital: map[ledger.StrategyID]dnum.Dec{}, Risk: ledger.PortfolioRisk{MarginRate: e.MarginRate, MaxAccountMargin: e.MaxAccountMargin, MaxVirtualGross: e.MaxVirtualGross, StrategyGrossLimits: map[ledger.StrategyID]dnum.Dec{}}}
+	if first.StrategyID == "" {
+		// a time-series account declares its own capital (the policies' weights split it): the account must hold it
+		request.AccountCapital = dnum.NewFromFloat(mixedPolicyNAV(first))
+	}
 	units, err := collectHubUnits(&request, configs, key, binding)
 	if err != nil {
 		return key, err

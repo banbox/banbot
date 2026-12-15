@@ -827,7 +827,7 @@ accounts:
 | `max_open_orders` | integer |  | >= 0 | 全局最大未平仓订单数，0 不限制 |
 | `max_simul_open` | integer |  | >= 0 | 在一个bar上最大同时打开订单数量 |
 | `order_guard` | map |  |  | 实盘下单安全策略；零值取默认 |
-| `wallet_amounts` | map |  |  | 回测钱包余额，按币种代码 |
+| `wallet_amounts` | map |  |  | 钱包余额，按币种代码：回测与 dry_run 的初始资金；prod/test 下是分配给机器人的资本（按结算币种，不是账户余额；账户取其结算币种的金额，accounts.&lt;名>.wallet_amounts 可按账户覆盖） |
 | `fx_rates` | map |  |  | 固定汇率 "FROM/TO": 数值，用于没有行情序列覆盖的币对 |
 | `draw_balance_over` | number |  | >= 0 | 回测余额超过此值时超出部分自动提现，不再用于交易 |
 | `fatal_stop` | map |  |  | 全局止损：某周期内损失达到限制时禁止下单（键：分钟数，值：损失比例） |
@@ -901,6 +901,7 @@ accounts:
 | `leverage` | number |  | >= 0 | 该账户的杠杆倍数，覆盖顶层 leverage；0 即沿用顶层值；仅合约市场有效，固定杠杆的场所以其规定为准 |
 | `margin_mode` | string |  |  | 覆盖根 margin_mode |
 | `position_mode` | string |  |  | 交易所账户的持仓模式：oneway（默认，对冲账户会启动失败）、hedge（账户必须为双向持仓，多空 lot 对应两侧）、auto（账户是什么模式就用什么）。切换账户模式只能手动执行（Dashboard，或停机后用 tool position-mode），不会自动切换；交易所要求账户没有持仓和挂单 |
+| `wallet_amounts` | map |  |  | 该账户的资金，按币种（分配给该账户的机器人额度），对其列出的币种覆盖顶层 wallet_amounts。prod/test 下多个账户以同一币种结算时必须写：顶层金额不会在它们之间拆分 |
 | `max_pair` | integer |  | >= 0 | 最多同时交易的品种数 |
 | `max_open_orders` | integer |  | >= 0 | 账户最大未平仓订单数 |
 | `rpc_channels` | list |  |  | 绑定到账户的通知渠道 |

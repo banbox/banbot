@@ -238,7 +238,7 @@ run_policy:
   - {name: MyStrategy, run_timeframes: [1h]}
 ```
 
-多个场所的 `prod`，每个场所一个带凭据的账户（`env: test` 同理，凭据写在 `test` 下）：
+多个场所的 `prod`，每个场所一个带凭据的账户（`env: test` 同理，凭据写在 `test` 下）。结算币种相同的账户各写自己的 `wallet_amounts`（根级金额不会在账户间拆分，否则报 `execution_capital_shared`）：
 
 ```yaml
 # bind-example: multi-venue-prod
@@ -248,8 +248,8 @@ markets:
   bn: {venue: binance, type: linear, profile: crypto}
   by: {venue: bybit, type: linear, profile: crypto}
 accounts:
-  bn: {venue: binance, prod: {api_key: "${BINANCE_KEY}", api_secret: "${BINANCE_SECRET}"}}
-  by: {venue: bybit, prod: {api_key: "${BYBIT_KEY}", api_secret: "${BYBIT_SECRET}"}}
+  bn: {venue: binance, wallet_amounts: {USDT: 3000}, prod: {api_key: "${BINANCE_KEY}", api_secret: "${BINANCE_SECRET}"}}
+  by: {venue: bybit, wallet_amounts: {USDT: 3000}, prod: {api_key: "${BYBIT_KEY}", api_secret: "${BYBIT_SECRET}"}}
 run_policy:
   - {name: MyStrategy, run_timeframes: [1h]}
 ```
@@ -264,8 +264,8 @@ markets:
   spot: {venue: binance, type: spot, profile: crypto}
   perp: {venue: binance, type: linear, profile: crypto}
 accounts:
-  spot: {market_type: spot, prod: {api_key: "${BINANCE_KEY}", api_secret: "${BINANCE_SECRET}"}}
-  perp: {market_type: linear, prod: {api_key: "${BINANCE_KEY}", api_secret: "${BINANCE_SECRET}"}}
+  spot: {market_type: spot, wallet_amounts: {USDT: 3000}, prod: {api_key: "${BINANCE_KEY}", api_secret: "${BINANCE_SECRET}"}}
+  perp: {market_type: linear, wallet_amounts: {USDT: 3000}, prod: {api_key: "${BINANCE_KEY}", api_secret: "${BINANCE_SECRET}"}}
 run_policy:
   - {name: MyStrategy, run_timeframes: [1h]}
 ```

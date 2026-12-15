@@ -2,9 +2,12 @@ package entry
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/entry/preflight"
+	"github.com/banbox/banbot/execution/ledger"
 )
 
 // CheckAccounts is `tool check-account`: it loads the configuration the way a live start does (no time range
@@ -22,7 +25,41 @@ func CheckAccounts(ctx context.Context, load *config.LoadOptions, opts preflight
 	if normErr := cfg.NormalizeRuntime(); normErr != nil {
 		return nil, &config.IssueList{Issues: config.IssueOf(normErr, config.CodeConfigInvalid, spec.SecretValues())}
 	}
+	if opts.LedgerExists == nil {
+		opts.LedgerExists = func(account string) bool { return ledgerStoreExists(spec, account) }
+	}
 	return preflight.CheckAccounts(ctx, cfg, spec.SecretValues(), opts)
+}
+
+// ledgerStoreExists tells whether the execution ledger of an account exists under the data directory of spec: the
+// store file a start of the account would open, found by os.Stat only (nothing is opened or locked). The path is the
+// one the start uses: the account's Hub keeps it at <data dir>/execution/<hash of the account key>/ledger.db
+// (hubAccountDirectory; the key is the venue session identity, the account and the settlement currency of the static
+// derivation), an embedded account at its derived (or written) `store`.
+func ledgerStoreExists(spec *config.Spec, account string) bool {
+	path := ledgerStorePath(spec, account)
+	if path == "" {
+		return false
+	}
+	info, err := os.Stat(path)
+	return err == nil && info.Mode().IsRegular()
+}
+
+func ledgerStorePath(spec *config.Spec, account string) string {
+	u := spec.View()
+	decl, _ := resolveTSExecution(spec, u, account)
+	if decl == nil {
+		return ""
+	}
+	if !timeSeriesUsesHub(spec, []string{account}) {
+		return decl.Execution.StorePath
+	}
+	binding, issue := u.BindAccount(account)
+	if issue != nil || decl.Settlement == "" {
+		return ""
+	}
+	key := ledger.AccountKey{VenueSessionIdentity: venueSessionIdentity(binding.Venue, binding.Type, u.Env), Account: account, SettlementDomain: decl.Settlement}
+	return filepath.Join(hubAccountDirectory(filepath.Join(spec.DataDir(), "execution"), key), "ledger.db")
 }
 
 // SwitchPositionMode is `tool position-mode`: it loads the configuration the way CheckAccounts does and switches

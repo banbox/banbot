@@ -3,6 +3,7 @@ package account
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sort"
 	"time"
 
@@ -13,6 +14,21 @@ import (
 // BootstrapCapital imports settled cash and explicit strategy allocations in
 // one transaction. Restart never repeats allocations or adopts manual exposure.
 func (b *SharedAccountBorrow) BootstrapCapital(caller context.Context, capital map[ledger.StrategyID]dnum.Dec, now int64) error {
+	return b.BootstrapDeclaredCapital(caller, capital, dnum.Zero, now)
+}
+
+// ErrCapitalExceedsBalance: the account capital the configuration declares is larger than the settled cash the venue
+// holds, at the moment the account's ledger would be created. The CLI reports it as low_funds with the detail
+// capital_exceeds_balance; `tool check-account` reports the same condition as the capital_exceeds_balance issue.
+var ErrCapitalExceedsBalance = errors.New("execution: declared account capital exceeds actual settled cash")
+
+// BootstrapDeclaredCapital is BootstrapCapital for an account whose robot declares its capital.
+//
+// declared is the capital the robot declares for the whole account (wallet_amounts of its settlement currency; zero =
+// none declared, as for a factor account). The real settled cash must cover it in full: the declaration is the
+// budget the risk limits and the strategy sizing are derived from, and a budget the account cannot fund is refused
+// before anything is posted. A larger cash is accepted: the surplus stays unassigned and is never traded.
+func (b *SharedAccountBorrow) BootstrapDeclaredCapital(caller context.Context, capital map[ledger.StrategyID]dnum.Dec, declared dnum.Dec, now int64) error {
 	return b.Use(func(s *SharedAccount) error {
 		return s.Owner.DoLocal(s.Owner.Token(), func(ownerCtx context.Context) error {
 			ctx, done := JoinedOperationContext(ownerCtx, caller)
@@ -53,6 +69,9 @@ func (b *SharedAccountBorrow) BootstrapCapital(caller context.Context, capital m
 			}
 			if total.GreaterThan(cash) {
 				return errors.New("execution: strategy capital exceeds actual settled cash")
+			}
+			if declared.IsPositive() && declared.GreaterThan(cash) {
+				return fmt.Errorf("%w: declared %s, settled cash %s: fund the account or lower wallet_amounts", ErrCapitalExceedsBalance, declared, cash)
 			}
 			sort.Strings(ids)
 			postings := []ledger.CashPosting{{Amount: cash.Sub(total)}}

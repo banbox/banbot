@@ -6,6 +6,7 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/hub"
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banexg"
@@ -136,5 +137,42 @@ func TestVerifyHubProductionAccountAppliesThePositionPolicy(t *testing.T) {
 		if c.want == "" && err != nil || c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)) {
 			t.Fatalf("reported %s policy %q: want %q, got %v", c.reported, c.policy, c.want, err)
 		}
+	}
+}
+
+func mustDec(t *testing.T, text string) dnum.Dec {
+	t.Helper()
+	d, err := dnum.NewFromString(text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return d
+}
+
+type balanceCheckFake struct {
+	accountCheckFake
+	total float64
+}
+
+func (f *balanceCheckFake) FetchBalance(map[string]interface{}) (*banexg.Balances, *errs.Error) {
+	return &banexg.Balances{Assets: map[string]*banexg.Asset{"USDT": {Code: "USDT", Free: f.total, Total: f.total}}}, nil
+}
+
+// A Hub registration holds the account to the capital the robot declares for it, in the account's settlement
+// currency: a third of it, the same floor the embedded start and `tool check-account` apply.
+func TestVerifyHubProductionAccountHoldsTheDeclaredCapital(t *testing.T) {
+	access := &banexg.AccountAccess{TradeKnown: true, TradeAllowed: true, PosMode: banexg.PosModeOneWay}
+	check := func(total float64, capital string) error {
+		f := &balanceCheckFake{accountCheckFake: accountCheckFake{access: access}, total: total}
+		return verifyHubProductionAccountFor(f, accountCheckRequest(core.RunEnvProd), accountCheckCredential(), "binance", "", mustDec(t, capital))
+	}
+	if err := check(800, "2700"); err == nil || !strings.Contains(err.Error(), "Balance below 1/3 of wallet_amounts: USDT 800") {
+		t.Fatalf("a balance under a third of the capital must refuse the registration: %v", err)
+	}
+	if err := check(1000, "2700"); err != nil {
+		t.Fatalf("a balance above the floor registers: %v", err)
+	}
+	if err := check(1, "0"); err != nil {
+		t.Fatalf("without a declared capital nothing is compared: %v", err)
 	}
 }

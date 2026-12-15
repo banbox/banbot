@@ -2,7 +2,9 @@ package venue
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/banbox/banbot/execution/account"
@@ -126,4 +128,47 @@ func TestBootstrapCapitalRejectsExistingExposure(t *testing.T) {
 	if snap.Checkpoint != 0 {
 		t.Fatalf("rejected exposure advanced checkpoint: %d", snap.Checkpoint)
 	}
+}
+
+// The capital a robot declares for its account is a budget the account must be able to fund: a venue cash below it is
+// refused before anything is posted, a larger cash (a sub-allocation of a bigger account) is accepted and the
+// surplus stays unassigned.
+func TestBootstrapDeclaredCapitalAgainstRealCash(t *testing.T) {
+	snapshotOf := func(borrow *account.SharedAccountBorrow) ledger.AccountSnapshot {
+		var snapshot ledger.AccountSnapshot
+		if err := borrow.WithState(func(s *account.SharedAccount) error {
+			var err error
+			snapshot, err = s.Store().Snapshot(context.Background())
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return snapshot
+	}
+	t.Run("declared above the real cash", func(t *testing.T) {
+		borrow, _ := bootstrapService(t) // the account holds 1000
+		err := borrow.BootstrapDeclaredCapital(context.Background(), map[ledger.StrategyID]dnum.Dec{"s1": dnum.NewFromInt(500)}, dnum.NewFromInt(1500), 1)
+		if !errors.Is(err, account.ErrCapitalExceedsBalance) || !strings.Contains(err.Error(), "declared 1500, settled cash 1000") {
+			t.Fatalf("want the declared-capital refusal, got %v", err)
+		}
+		if snapshot := snapshotOf(borrow); snapshot.Checkpoint != 0 {
+			t.Fatalf("a refused bootstrap advanced the checkpoint: %d", snapshot.Checkpoint)
+		}
+	})
+	t.Run("declared below the real cash", func(t *testing.T) {
+		borrow, _ := bootstrapService(t)
+		if err := borrow.BootstrapDeclaredCapital(context.Background(), map[ledger.StrategyID]dnum.Dec{"s1": dnum.NewFromInt(400)}, dnum.NewFromInt(400), 1); err != nil {
+			t.Fatal(err)
+		}
+		snapshot := snapshotOf(borrow)
+		if !snapshot.AccountSettledCash.Equal(dnum.NewFromInt(1000)) || !snapshot.SyntheticStrategyCash["s1"].Equal(dnum.NewFromInt(400)) {
+			t.Fatalf("the account keeps the real cash, the strategy its declared share: %+v", snapshot)
+		}
+	})
+	t.Run("nothing declared", func(t *testing.T) {
+		borrow, _ := bootstrapService(t)
+		if err := borrow.BootstrapDeclaredCapital(context.Background(), map[ledger.StrategyID]dnum.Dec{"s1": dnum.NewFromInt(400)}, dnum.Zero, 1); err != nil {
+			t.Fatal(err)
+		}
+	})
 }

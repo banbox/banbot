@@ -8,6 +8,7 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/entry/preflight"
+	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/hub"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/log"
@@ -26,9 +27,16 @@ import (
 // treats it: the unknown capability does not block registration (the adapter
 // still rejects a venue position of the wrong shape). Settled cash versus
 // declared strategy capital is enforced by BootstrapCapital on first
-// registration, so it is not repeated. Dry-run accounts have no credentials and
+// registration; every registration additionally holds the account to the sanity floor of the capital the robot
+// declares for it (a third of it in the settlement currency, as the embedded start and `tool check-account` do). Dry-run accounts have no credentials and
 // are never checked.
 func verifyHubProductionAccount(exchange banexg.Venue, request hub.HubAccountRegistration, credential *config.AccountConfig, exchangeName, positionPolicy string) error {
+	return verifyHubProductionAccountFor(exchange, request, credential, exchangeName, positionPolicy, dnum.Zero)
+}
+
+// verifyHubProductionAccountFor is verifyHubProductionAccount for an account whose robot declares capital (zero =
+// none declared).
+func verifyHubProductionAccountFor(exchange banexg.Venue, request hub.HubAccountRegistration, credential *config.AccountConfig, exchangeName, positionPolicy string, capital dnum.Dec) error {
 	if !core.RealEnv(request.Env) {
 		return nil
 	}
@@ -36,7 +44,12 @@ func verifyHubProductionAccount(exchange banexg.Venue, request hub.HubAccountReg
 		return errors.New("hub: account check requires an exchange session")
 	}
 	account := request.Account.Account
-	report := preflight.CheckAccount(exchange, account, nil, []string{request.Account.SettlementDomain}, false, positionPolicy)
+	var expected map[string]float64
+	if capital.IsPositive() {
+		amount, _ := capital.Float64()
+		expected = map[string]float64{request.Account.SettlementDomain: amount}
+	}
+	report := preflight.CheckAccount(exchange, account, expected, []string{request.Account.SettlementDomain}, false, positionPolicy)
 	secrets := hubSecretStrings(credential, exchangeName, request.Env)
 	errorsOut := make([]string, 0, len(report.Errors)+1)
 	for _, msg := range report.Errors {

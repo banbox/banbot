@@ -29,7 +29,7 @@ import (
 // multiAccountYAML is the live time-series run of two accounts with the dashboard enabled on one port.
 func multiAccountYAML(port int) string {
 	body := strings.ReplaceAll(timeSeriesExecutionYAML(), "USDT", "USD")
-	body = strings.Replace(body, "accounts: {default: {}}", "accounts: {alpha: {}, beta: {}}", 1)
+	body = strings.Replace(body, "accounts: {default: {}}", "accounts: {alpha: {wallet_amounts: {USD: 500}}, beta: {wallet_amounts: {USD: 500}}}", 1)
 	// every account keeps its own ledger (the default path is keyed by account)
 	body = strings.Replace(body, "  store: ledger.db\n  sender_lease_dir: leases\n", "", 1)
 	return body + fmt.Sprintf(`api_server:
