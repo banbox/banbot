@@ -1,0 +1,77 @@
+{
+  "columns": [
+    "momentum",
+    "score"
+  ],
+  "from_ms": 10800000,
+  "missing_sids": [],
+  "policy": "Screened",
+  "rows": [
+    {
+      "column": "momentum",
+      "sid": 1,
+      "time_ms": 10800000,
+      "validity": "valid",
+      "value": -1.3738120519198902
+    },
+    {
+      "column": "score",
+      "sid": 1,
+      "time_ms": 10800000,
+      "validity": "valid",
+      "value": -1.3738120519198902
+    },
+    {
+      "column": "momentum",
+      "sid": 2,
+      "time_ms": 10800000,
+      "validity": "valid",
+      "value": -0.4133855464020683
+    },
+    {
+      "column": "score",
+      "sid": 2,
+      "time_ms": 10800000,
+      "validity": "valid",
+      "value": -0.4133855464020683
+    },
+    {
+      "column": "momentum",
+      "sid": 1,
+      "time_ms": 14400000,
+      "validity": "valid",
+      "value": -1.405911309391109
+    },
+    {
+      "column": "score",
+      "sid": 1,
+      "time_ms": 14400000,
+      "validity": "valid",
+      "value": -1.405911309391109
+    },
+    {
+      "column": "momentum",
+      "sid": 2,
+      "time_ms": 14400000,
+      "validity": "valid",
+      "value": -0.3761676486484421
+    },
+    {
+      "column": "score",
+      "sid": 2,
+      "time_ms": 14400000,
+      "validity": "valid",
+      "value": -0.3761676486484421
+    }
+  ],
+  "schema_version": 1,
+  "sids": [
+    1,
+    2
+  ],
+  "symbols": {
+    "1": "sid:1",
+    "2": "sid:2"
+  },
+  "to_ms": 14400000
+}

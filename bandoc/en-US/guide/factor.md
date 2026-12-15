@@ -58,6 +58,7 @@ These keys sit directly under a `run_policy[]` entry, next to `name`, `engine`, 
 | `decision` | Decision and fill timing: `latency_ms` (default 1), `expiry_ms` (default 60000, must exceed `latency_ms`), `max_pending` (default 64), `interval_ms`, `delay_ms`, `source_event_decisions`/`source`/`timeframe` |
 | `universe` (alias `rolling_universe`) | Point-in-time rolling liquidity universe; see below |
 | `research` | `labels`, `label_wait_ms`, `panel` |
+| `screen` | Stock-selection funnel: conditions, ranking, top N; see [Stock-selection funnel](#stock-selection-funnel) |
 | `manifest.costs` | `fee_rate`, `slippage_rate`, `funding_policy`, `funding_apr` |
 | `funding_source`, `initial_nav`, `max_records`, `archive` | Funding stream, initial NAV, record cap, immutable archive input |
 | `option_expiry_source`, `terminal_settlement_source` | Events replay only: source names that drive option expiry and terminal settlement; live rejects them |
@@ -366,6 +367,32 @@ These inputs are supplied by assembly: an embedding Go program sets `runner.Conf
 
 Daily research panels (`fpanel.PanelStore.FinPanel`, `fpanel.AlignBars`, `fpanel.PanelRank` and related) use the same alignment and staleness rules, are cached in chunks of one reference-calendar year, and a new report invalidates only chunks at or after its publication time.
 
+### Stock-selection funnel
+
+`screen` narrows the investable and tradable sets of every decision step by step: conditions, then a ranking, then the top N. It uses the same expression language as `expressions` (`kline.close`, `fin_*`, `member("index:000300.SH")`, `in_index(...)`, `has_flag(...)`, `ts.*`, `cs.*`); there is no second language. Steps compile into the factor plan as columns `screen_<name>` and `screen_rank`, so they read exactly the point-in-time data the policy itself reads.
+
+```yaml
+run_policy:
+  - name: Selected
+    engine: factor
+    factor:
+      expressions: {...}
+      screen:
+        detail: true             # also report the names after every step
+        steps:                   # a condition keeps a name whose value is valid and > 0
+          - {name: index, expr: 'in_index("000300.SH")'}
+          - {name: not_st, expr: '1 - has_flag("risk_warning")'}
+          - {name: liquid, expr: 'ts.sma(kline.volume, 20) > 1e6'}
+        rank: {expr: 'cs.zscore(ts.return(kline.close, 20))', order: desc}
+        top: 20                  # rank and top come together
+```
+
+Names are `[a-z][a-z0-9_]*` (at most 32 characters, at most 32 steps, `rank` is reserved) and must not collide with an output of the expressions. A name without a valid value (not yet listed, delisted, without data at that time) fails every condition that reads it and is counted as `invalid` in the step that dropped it. Each decision narrows `Investable` and `Tradable` to the selection and adds the `screen-funnel` diagnostic (`{schema_version, decision_time, steps[]{name kind expr remaining dropped invalid sids?}, selected}`; `sids` only with `detail: true`) to the decision event; `screen_*` columns also appear in panel and evaluation output. This funnel belongs to a factor policy; it is not a `markets.<label>.universe` producer.
+
+`bot screen --policy NAME --asof T [--from T] --json` previews it without a run: a read-only replay that ends at the last decision at or before `T`, so nothing after `T` is read, and prints the steps with `remaining`, `dropped`, `invalid` and the names after each step (fields in the [CLI JSON contract](./cli_json.md#factor-session-queries)). A run of the same policy selects the same names at the same decision. A recursive indicator such as `ema` depends on where the replay starts, so pass `--from` equal to the run start to reproduce a selection exactly.
+
+`bot factor-values --policy NAME --spec formula.yml --sid 12 --sid 15 --from T --to T --json` previews the values of an expression document for chosen instruments in a bounded window, computed through the same session as a run; the limits (instruments, days, rows) and the `bounds_exceeded` error are in the same section.
+
 ### Fundamentals fields
 
 The standard fields (`fin_<statement>.<field>`) are converted by the adapters to the unit and sign below; other figures a source publishes are kept in `extra` in the source's own unit and are not listed. `bot tool expr-catalog --json` prints the same list, plus the call shape of every expression function and the K-line fields of each table family (type and resampling aggregation).
@@ -546,7 +573,7 @@ Required live funding records contain exact decimal strings `mark`, `rate`, `acc
 
 The factor engine writes JSON lines to stdout and to `events.jsonl` in the run directory: panel rows (no `Kind`; one per symbol and column; absent with `research.panel: none`), `decision`, `allocation-decision`, `target-accepted`, `allocation-accepted`, `nav`, one `evaluation` per matured label horizon, and a final `run-completed` (carrying the `Result`).
 
-The run directory of an ordinary backtest is chosen with `--out` (default `<datadir>/backtest/factor`; an existing one gets a `_1`, `_2` suffix) and holds:
+The factor run directory is chosen with `backtest --out` or `research --out` (`backtest` defaults to `<datadir>/backtest/factor`, an existing one gets a `_1`, `_2` suffix; `research` without `--out` only prints to stdout and writes no directory). Both commands write the same layout:
 
 | File | Content |
 | --- | --- |
@@ -554,6 +581,7 @@ The run directory of an ordinary backtest is chosen with `--out` (default `<data
 | `resolved.json` | Final defaults and their origins |
 | `events.jsonl` | The event stream above |
 | `strategy-N.json` | Run artifact `{version, status, errors, result}` of the N-th factor strategy |
+| `run-manifest.json` | Directory index `{schema_version, kind: "factor_run", command, status, strategies, artifacts[{role, path}]}`; written last and listing only artifacts that exist. `role` is `config`, `resolved_config`, `events`, `result`, `strategy` (one per strategy) or `account` (the account directories of events mode). Adding a field or role keeps `schema_version`; renaming, removing or re-defining one bumps it. A reader refuses a version it does not know |
 | `run.json` | Summary `{Version, Status, Errors, Results[]}`, plus `skipped_pairs` and `all_pairs_unavailable` (present only when they occur); `Status` is `incomplete` while any label is `Unresolved` |
 | `account-<account>/` | Events mode only: `manifest.json` and versioned event/posting Gob chunks (`chunk-NNNNNN.gob`) |
 
@@ -561,7 +589,7 @@ Completion follows output sync/close and resource cleanup; primary and cleanup e
 
 ### Single-factor analysis
 
-`bot tool factor-analysis RUN_DIR --json` reads the `evaluation` events in the run directory's `events.jsonl` and prints IC, rank IC, quantile returns, the long-short series and top-quantile turnover per factor column and label horizon, plus the portfolio-level gross/net return and one-way turnover and the factor correlation matrix. With several label horizons each matures independently: the `labels[]` of a factor column are ordered by `horizon_ms`, so the `mean_ic` values in turn are the IC decay curve; a decision whose horizon has not matured is excluded for that horizon only and counted in `unmatured_sections`; `portfolio[]` gives the gross/net return of the target weights per horizon and `correlations` the pairwise factor correlation. It does not connect to a database or recompute factors. Fields are in the [CLI JSON contract](./cli_json.md#bot-tool-factor-analysis-json).
+`bot tool factor-analysis RUN_DIR --json` takes that run directory directly (`research --out` or a factor `backtest --out`; the `events` artifact is found through `run-manifest.json`, and a directory without a manifest is searched for `events.jsonl` and `run/events.jsonl`). It reads the `evaluation` events in the run directory's `events.jsonl` and prints IC, rank IC, quantile returns, the long-short series and top-quantile turnover per factor column and label horizon, plus the portfolio-level gross/net return and one-way turnover and the factor correlation matrix. With several label horizons each matures independently: the `labels[]` of a factor column are ordered by `horizon_ms`, so the `mean_ic` values in turn are the IC decay curve; a decision whose horizon has not matured is excluded for that horizon only and counted in `unmatured_sections`; `portfolio[]` gives the gross/net return of the target weights per horizon and `correlations` the pairwise factor correlation. It does not connect to a database or recompute factors. Fields are in the [CLI JSON contract](./cli_json.md#bot-tool-factor-analysis-json).
 
 ### Long/short attribution and large-pool output
 

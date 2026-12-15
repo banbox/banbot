@@ -77,6 +77,8 @@ type BacktestEnv struct {
 	Factory FactorSinkFactory
 	// Mode is the CLI execution.mode override ("" = none).
 	Mode string
+	// Command names the command in the run directory manifest ("" = CommandBacktest).
+	Command string
 	// guests are the engines replaying on the shared account and clock of this engine (set by Composite).
 	guests []ReplayGuest
 }

@@ -4636,6 +4636,47 @@
             },
             "description": "Timeframes this policy may run."
           },
+          "screen": {
+            "type": "object",
+            "properties": {
+              "detail": {
+                "type": "boolean",
+                "description": "true also writes the instrument list remaining after each step into the screen-funnel diagnostic of every decision; false (default) writes only the counts."
+              },
+              "rank": {
+                "type": "object",
+                "properties": {
+                  "expr": {
+                    "type": "string",
+                    "description": "Expression whose value ranks the instruments that passed all steps; compiled as the column screen_rank.",
+                    "minLength": 1
+                  },
+                  "order": {
+                    "type": "string",
+                    "description": "Ranking direction: desc (default when empty) keeps the largest values, asc the smallest.",
+                    "enum": [
+                      "asc",
+                      "desc"
+                    ]
+                  }
+                },
+                "description": "Ranking applied after the steps; must be set together with top.",
+                "additionalProperties": false
+              },
+              "steps": {
+                "type": "array",
+                "description": "Ordered filter steps (at most 32). Each step keeps the instruments whose expression value is valid and greater than 0; instruments without a valid value are dropped and counted as invalid."
+              },
+              "top": {
+                "type": "integer",
+                "description": "Number of instruments kept after ranking; must be set together with rank.",
+                "minimum": 1,
+                "maximum": 10000
+              }
+            },
+            "description": "Stock-selection funnel applied at every decision: steps filter the candidates one after another, then rank and top keep the best N. Written in the same expression language as expressions; narrows the investable and tradable set to the selected instruments.",
+            "additionalProperties": false
+          },
           "snapshot": {
             "type": "object",
             "properties": {

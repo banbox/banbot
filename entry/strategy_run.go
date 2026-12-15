@@ -82,8 +82,18 @@ func Research(ctx context.Context, opts RunOptions, out io.Writer) error {
 	if err := validateAccountHistoryPaths(spec, configs); err != nil {
 		return err
 	}
+	if opts.Out != "" {
+		// --out: the same run directory a factor backtest writes (config, events, run.json, run-manifest.json)
+		if err := unifiedFactorBacktestOutputContext(ctx, &BacktestEnv{Options: opts, Spec: spec, Out: out, Command: researchCommand}, configs); err != nil {
+			return err
+		}
+		return nil
+	}
 	return runFactorReplayCommand(ctx, opts, spec, configs, nil, out)
 }
+
+// researchCommand is the run manifest's command name of `research --out`.
+const researchCommand = "research"
 
 func runFactorReplayCommand(ctx context.Context, opts RunOptions, spec *config.Spec, configs []runner.Config, factory FactorSinkFactory, out io.Writer) (resultErr error) {
 	stopProfiles, profileErr := startProfilesFor(opts.CPUProfile, opts.MemProfile)

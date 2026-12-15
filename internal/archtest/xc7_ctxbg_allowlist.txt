@@ -17,10 +17,12 @@ execution/hub/hub.go 1  # hub owner lifecycle root
 execution/hub/hub_policy_cancel.go 1  # bounded freeze write that must run after the request ctx is canceled
 execution/store/archive.go 1  # WithoutCancel: the archive checkpoint read must complete once the history archive is committed, even when the request ctx is canceled
 execution/store/repository_sql.go 2  # WithoutCancel: prepared statements are cached per connection and the repo bg ctx finishes in-flight persist steps after the request ctx is canceled (persist-before-send must not be cut mid-transaction)
+execution/store/store_space.go 1  # lifetime root of the account database's space maintenance: OpenStoreWithLeaseDir has no caller ctx; cancelled by Store.Close
 execution/store/storage_history.go 4  # WithoutCancel: history lookups/stats run inside a transaction that must finish consistently after the request ctx is canceled
 execution/store/store.go 1  # OpenStoreWithLeaseDir is a synchronous constructor with no caller ctx (72 call sites incl. tests); its schema migration is a bounded local SQLite transaction at open
 execution/venue/paper_persistence.go 2  # BindStore has no caller ctx (bind runs once at account startup); the commit-outcome recheck is WithoutCancel(ctx)+1s timeout because a commit error is not proof of absence and the head must be re-read before rolling back volatile state
 factor/runner/script_hooks.go 1  # pure script call inside the ctx-less PortfolioBuilder/EntryFilter frame callbacks: deterministic, no I/O to cancel
+internal/sqlreclaim/sqlreclaim.go 1  # WithoutCancel: the pooled connection gets its busy_timeout back even when the slice's ctx was canceled, otherwise it would keep the short wait
 opt/backtest.go 1  # backtestSeriesContext fallback of a BackTest without a bound runtime (Core ctx), library/test use only
 opt/report_deps.go 1  # WithoutCancel: some runtime paths cancel the feeder ctx before the final report queries run; the report reacquires its connection detached so a completed replay can still persist detail and order evidence
 orm/calendars.go 1  # lazy calendar load runs from the synchronous CalRef accessors (per-bar hot path, no ctx at the call sites) of a Calendars the catalog builds lazily and the catalog owns no lifecycle ctx; one bounded read per id
@@ -30,6 +32,7 @@ orm/qdbx/swap.go 1  # recoveryContext: WithoutCancel (bounded by recoveryTimeout
 orm/series/bar_enrich_gap.go 1  # WithoutCancel: the enrich-gap marker of bars about to be stored must not be lost to a download cancel
 orm/series/kline.go 1  # WithoutCancel: the pending-insert (ins_kline) row is removed after the coverage wait even when ctx was canceled meanwhile, so no stale marker remains
 orm/series/ohlcv_series.go 2  # WithoutCancel: bounded (5s) transaction rollback/cleanup after a canceled OHLCV write
+orm/sqlitex/sqlitex.go 1  # Registry lifetime root of the write pools' space maintenance (NewRegistry has no caller ctx); cancelled by Close
 orm/storage/ilp.go 1  # WithoutCancel: the ILP sender is closed (flushing its buffer) even when the write ctx is canceled
 orm/storage/schema_lock.go 2  # WithoutCancel: the advisory schema lock is released with a bounded ctx even when the holder ctx is canceled, otherwise the lock would leak until the connection dies
 notify/channel/channel.go 2  # channel lifecycle root

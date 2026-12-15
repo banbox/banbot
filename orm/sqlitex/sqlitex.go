@@ -8,13 +8,14 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/internal/goroutine"
+	"github.com/banbox/banbot/internal/sqlreclaim"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
 	"go.uber.org/zap"
@@ -69,15 +70,22 @@ type Registry struct {
 	mu     sync.Mutex
 	pools  map[string]*sql.DB
 	inited map[string]bool
+	// maint stops the space maintenance of the write pools (sqlreclaim.Maintain) and waits for it.
+	maintCtx    context.Context
+	maintCancel context.CancelFunc
+	maintWG     sync.WaitGroup
 }
 
 // NewRegistry returns an empty registry.
 func NewRegistry() *Registry {
-	return &Registry{pools: make(map[string]*sql.DB), inited: make(map[string]bool)}
+	ctx, cancel := context.WithCancel(context.Background()) // lifetime root of the pool maintenance, cancelled by Close
+	return &Registry{pools: make(map[string]*sql.DB), inited: make(map[string]bool), maintCtx: ctx, maintCancel: cancel}
 }
 
 // Close closes every pool of the registry. Handles opened before must not be used afterwards.
 func (r *Registry) Close() error {
+	r.maintCancel() // a slice in progress finishes before its pool closes
+	r.maintWG.Wait()
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	var first error
@@ -113,6 +121,9 @@ func (r *Registry) Open(ctx context.Context, src *Source, path string, write boo
 			return nil, err
 		}
 		r.pools[key] = db
+		if write {
+			r.startMaintenance(db, path)
+		}
 	}
 	r.mu.Unlock()
 
@@ -129,6 +140,15 @@ func (r *Registry) Open(ctx context.Context, src *Source, path string, write boo
 	return tracked, nil
 }
 
+// startMaintenance runs the periodic space check of a write pool (r.mu held).
+func (r *Registry) startMaintenance(db *sql.DB, path string) {
+	r.maintWG.Add(1)
+	goroutine.Go(r.maintCtx, "sqlitex.Registry.reclaim", func() {
+		defer r.maintWG.Done()
+		sqlreclaim.Maintain(r.maintCtx, func() *sql.DB { return db }, sqlreclaim.Options{Path: path, Name: filepath.Base(path)})
+	})
+}
+
 // openPool opens one pool and initializes the schema once per (source, path). The caller holds r.mu, which also
 // serializes the initialization of fresh files.
 func (r *Registry) openPool(ctx context.Context, src *Source, path string, write bool, timeoutMs int64) (*sql.DB, *errs.Error) {
@@ -140,6 +160,10 @@ func (r *Registry) openPool(ctx context.Context, src *Source, path string, write
 	openFlag += "&_pragma=synchronous(NORMAL)&_pragma=cache_size(-64000)"
 	openFlag += "&_pragma=mmap_size(300000000)"
 	if write {
+		// Born incremental, WAL bounded (the space policy of every SQLite file, sqlreclaim package).
+		for _, p := range sqlreclaim.OpenPragmas() {
+			openFlag += "&_pragma=" + p
+		}
 		openFlag += "&cache=shared&mode=rwc"
 	} else {
 		openFlag += "&mode=ro"
@@ -194,6 +218,10 @@ func (r *Registry) openPool(ctx context.Context, src *Source, path string, write
 		return nil, errs.NewMsg(core.ErrDbExecFail, "db is empty: %v", path)
 	}
 	r.inited[initKey] = true
+	if write {
+		// the schema exists: convert a file of an older build and give back what it already holds free
+		sqlreclaim.Prepare(ctx, db, sqlreclaim.Options{Path: path, Name: src.Name})
+	}
 	return db, nil
 }
 

@@ -1,0 +1,31 @@
+{
+  "block": {
+    "asset": [
+      "stock",
+      "etf"
+    ],
+    "broker": "longbridge",
+    "data": "eodhd",
+    "quote": [
+      "USD"
+    ]
+  },
+  "item": {
+    "assets": [
+      "stock",
+      "etf"
+    ],
+    "data_venue": "eodhd",
+    "kinds": [],
+    "label": "us_stock",
+    "profile": "us_stock",
+    "quotes": [
+      "USD"
+    ],
+    "settles": [],
+    "trade_venue": "longbridge",
+    "type": ""
+  },
+  "schema_version": 1,
+  "yaml": "markets:\n  us_stock:\n    data: eodhd\n    broker: longbridge\n    asset: [stock, etf]\n    quote: [USD]\n"
+}

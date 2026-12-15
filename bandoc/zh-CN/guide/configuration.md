@@ -957,7 +957,7 @@ accounts:
 | `id` | string |  |  | 策略唯一标识（需显式 engine） |
 | `account` | string |  |  | 策略交易的账户（需显式 engine） |
 | `capital_weight` | number |  | >= 0, <= 1 | 账户资金占比 [0,1]（需显式 engine） |
-| `<因子键>` | 映射 | | | `engine: factor` 的因子引擎键，直接写在策略下：`archive`, `chunks`, `snapshot`, `combo`, `portfolio`, `decision`, `research`, `manifest`, `prices`, `funding_source`, `initial_nav`, `max_records`, `definition`, `expressions`, `option_expiry_source`, `terminal_settlement_source`, `pit_min_universe_ratio`, `pit_delist_penalty_bps`, `universe`, `rolling_universe` |
+| `<因子键>` | 映射 | | | `engine: factor` 的因子引擎键，直接写在策略下：`archive`, `chunks`, `snapshot`, `combo`, `portfolio`, `decision`, `research`, `manifest`, `prices`, `funding_source`, `initial_nav`, `max_records`, `definition`, `expressions`, `option_expiry_source`, `terminal_settlement_source`, `pit_min_universe_ratio`, `pit_delist_penalty_bps`, `universe`, `rolling_universe`, `screen` |
 
 #### `pairmgr`
 
@@ -1134,6 +1134,7 @@ accounts:
 | `factor` | `pit_delist_penalty_bps` | 持仓标的退出时点宇宙并按最后标价平仓时额外扣除的不利成本，单位为名义额的基点；若其数据之后恢复则退回。0 表示 100，负数关闭。 |
 | `factor` | `universe` | 滚动流动性宇宙：在每次重选时按可见成交额对 pairs 候选重新排名，只交易靠前的品种。不能与 rolling_universe 同时设置，也可写在 portfolio 下。 |
 | `factor` | `rolling_universe` | universe 的别名，键和行为完全相同。同时设置 universe 与 rolling_universe 会报错。 |
+| `factor` | `screen` | 每次决策时执行的选股漏斗：steps 逐步过滤候选，再由 rank 与 top 保留排名靠前的 N 个。使用与 expressions 相同的表达式语言，并把可投资与可交易集合收窄为选出的品种。 |
 | `expressions` | `schema_version` | 表达式规格的格式版本。必须为 1，其他值会导致编译失败。 |
 | `expressions` | `timeframe` | 公式的决策周期（如 1h）。必须与策略的 run_timeframes 一致；省略时取自它。 |
 | `expressions` | `bindings` | 别名到数据绑定的映射。公式用 field(别名, 字段名) 读取原始字段，因此每个别名都要指明数据源、周期和采样规则。 |
@@ -1267,6 +1268,14 @@ accounts:
 | `snapshot_universe` | `evaluation` | 参与研究标签与 IC 评估并写入面板的 SID。生产装配中与 investable 相同。 |
 | `snapshot_universe` | `tracked` | 即使不可投资也要跟踪报价以监控持仓的 SID。每个都需要 sid_map 映射。 |
 | `snapshot_universe` | `static` | true 表示成员固定，manifest 会据此标注幸存者偏差风险；启用滚动宇宙后忽略。 |
+| `screen` | `steps` | 按顺序执行的过滤步骤（至多 32 步）。每步保留表达式取值有效且大于 0 的品种；没有有效取值的品种被剔除并计入 invalid。 |
+| `screen` | `rank` | 过滤步骤之后的排名规则，必须与 top 同时设置。 |
+| `screen` | `top` | 排名后保留的品种数，必须与 rank 同时设置。 |
+| `screen` | `detail` | 为 true 时在每次决策的 screen-funnel 诊断中同时输出各步之后剩余的品种名单；默认 false 只输出数量。 |
+| `screen_step` | `name` | 步骤名称，格式 [a-z][a-z0-9_]*，至多 32 个字符；rank 为保留名，且不能与 expressions 的输出重名。该步编译为 screen_&lt;名称> 列。 |
+| `screen_step` | `expr` | 该步的条件表达式；取值有效且大于 0 的品种通过。 |
+| `screen_rank` | `expr` | 对通过全部步骤的品种进行排名的表达式，编译为 screen_rank 列。 |
+| `screen_rank` | `order` | 排名方向：desc（留空时的默认）保留取值最大的，asc 保留取值最小的。 |
 | `universe` | `mode` | rolling_liquid_top（别名 liquid_top）按回看窗口内的成交额对候选排名并保留前 top_n；members（别名 index_members）按 group 成分取全部合格品种、不排名；static 关闭滚动宇宙。留空时写了 top_n 按 rolling_liquid_top 处理，只写 group 或 exclude_groups 按 members 处理。 |
 | `universe` | `top_n` | 每次重选保留的品种数，1 到 10000。rolling_liquid_top 必填；static 下不能设置。 |
 | `universe` | `lookback_days` | 累计成交额的回看窗口，单位天（取 quote 字段，缺失时回退为 close 乘 volume）。默认 30；与 lookback_bars 互斥。 |

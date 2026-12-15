@@ -99,6 +99,12 @@ func (m *TSOrderMgr) validateEntryLocked(e *hubEntry) (id int64, replayed bool, 
 		return 0, true, err
 	}
 	e.key = string(e.binding.ID) + "/entry/" + e.req.CommandID
+	return m.replayedEntryLocked(e)
+}
+
+// replayedEntryLocked answers a command ID the journal already knows: frozen (its recorded answer) or retired
+// (refused, never executed twice). replayed is false for a new command.
+func (m *TSOrderMgr) replayedEntryLocked(e *hubEntry) (id int64, replayed bool, err error) {
 	if e.req.CommandID != "" {
 		if cmd := m.Journal.Commands[e.key]; cmd != nil {
 			if cmd.Hash != e.hash {
@@ -111,6 +117,9 @@ func (m *TSOrderMgr) validateEntryLocked(e *hubEntry) (id int64, replayed bool, 
 				return 0, true, errTSEntryRejected
 			}
 			return cmd.OrderID, true, err
+		}
+		if m.commandRetiredLocked(e.key) {
+			return 0, true, ErrCommandRetired // executed before and dropped from the table: never executed again
 		}
 	}
 	return 0, false, nil

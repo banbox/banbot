@@ -16,6 +16,7 @@ import (
 
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
+	"github.com/banbox/banbot/internal/sqlreclaim"
 	_ "modernc.org/sqlite"
 )
 
@@ -38,7 +39,8 @@ type Store struct {
 	Work         sync.WaitGroup `json:"-"`
 	closeOnce    sync.Once
 	closeErr     error
-	ReleaseLease func() error `json:"-"`
+	space        spaceMaintenance // the periodic give-back of freed pages (store_space.go)
+	ReleaseLease func() error     `json:"-"`
 
 	boundMu sync.RWMutex
 	bound   map[string]ledger.Instrument // rule-derived descriptors by identity (BindInstruments)
@@ -119,7 +121,8 @@ func OpenStoreWithLeaseDir(path string, key ledger.AccountKey, leaseDir string) 
 	}
 	// Execution owns its pool and durability policy. Legacy trade pools use
 	// NORMAL and create unrelated tables; neither belongs in the sender ledger.
-	options := url.Values{"mode": {"rwc"}, "_pragma": {"busy_timeout(10000)", "journal_mode(WAL)", "synchronous(FULL)", "foreign_keys(ON)"}}
+	// auto_vacuum and journal_size_limit come first: a file created here is born incremental (sqlreclaim.OpenPragmas).
+	options := url.Values{"mode": {"rwc"}, "_pragma": append(sqlreclaim.OpenPragmas(), "busy_timeout(10000)", "journal_mode(WAL)", "synchronous(FULL)", "foreign_keys(ON)")}
 	dbPath := filepath.ToSlash(filepath.Clean(path))
 	if len(dbPath) > 0 && dbPath[0] != '/' {
 		dbPath = "/" + dbPath
@@ -144,10 +147,14 @@ func OpenStoreWithLeaseDir(path string, key ledger.AccountKey, leaseDir string) 
 		release()
 		return nil, err
 	}
+	// A file of an older build is converted to incremental auto-vacuum here, while this process owns it and nothing is
+	// in flight; later prunes give their pages back in bounded slices (store_space.go).
+	s.startSpace(path)
 	// Reads leave the write connection: the read pool is read-only WAL snapshots opened once the schema exists.
 	readOptions := url.Values{"mode": {"ro"}, "_pragma": {"busy_timeout(10000)"}}
 	readDb, err := sql.Open("sqlite", (&url.URL{Scheme: "file", Path: dbPath, RawQuery: readOptions.Encode()}).String())
 	if err != nil {
+		s.stopSpace()
 		db.Close()
 		release()
 		return nil, err
@@ -180,6 +187,7 @@ func (s *Store) LatestPlanSequence(ctx context.Context) (int64, error) {
 
 func (s *Store) Close() error {
 	s.closeOnce.Do(func() {
+		s.stopSpace() // before the connections go: a slice in progress finishes first
 		s.mu.Lock()
 		s.closing = true
 		s.mu.Unlock()

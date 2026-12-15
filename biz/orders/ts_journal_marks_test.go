@@ -25,7 +25,7 @@ import (
 const rigLot = ledger.VirtualLotID("L1")
 
 type markRig struct {
-	t       *testing.T
+	t       testing.TB
 	m       *TSOrderMgr
 	page    exacct.TimeSeriesProjectionPage
 	records map[string]exacct.TimeSeriesProjectionRecord
@@ -46,7 +46,7 @@ func rigRecord(lot ledger.VirtualLotID) exacct.TimeSeriesProjectionRecord {
 
 // newMarkRig builds a manager holding one open lot L1 (10 steps entered, 10 held at the owner), already settled
 // and persisted. tune adjusts the journal before the baseline save.
-func newMarkRig(t *testing.T, tune func(r *markRig, lot *HubProjectedLot)) *markRig {
+func newMarkRig(t testing.TB, tune func(r *markRig, lot *HubProjectedLot)) *markRig {
 	t.Helper()
 	m := hubProjectionTestManager(t)
 	m.commit = noArchiveCommitter{&journalCommitter{path: m.Config.StatePath}}
