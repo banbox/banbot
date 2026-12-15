@@ -21,7 +21,8 @@ const pruneBatch = 2000
 // it), every plan an order or intent refers to (order recovery reads the plan of an order, the foreign keys
 // forbid dropping it), the identity records of those plans, and everything that is not a tick plan. A deleted
 // plan was never replayed: tick identities contain the decision time, so no later request repeats them.
-// Memory stores hold nothing across a restart and need no pruning.
+// Memory stores hold nothing across a restart and need no pruning. The pages the prune frees are given back to
+// the file system before it returns (store_space.go).
 func (s *Store) PruneIdleTickPlans(ctx context.Context) (int, error) {
 	if s.Db == nil {
 		return 0, nil
@@ -68,6 +69,9 @@ SELECT c.rowid FROM exec_checkpoint c WHERE c.account=?1 AND c.kind='strategy' A
 		if deleted < pruneBatch {
 			break
 		}
+	}
+	if total > 0 {
+		s.drainSpace(ctx) // the freed pages go back to the file system, in bounded slices
 	}
 	return total, nil
 }
