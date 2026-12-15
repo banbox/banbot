@@ -350,16 +350,9 @@ func (s *apiServer) start(first *member, cfg *config.APIServerConfig, deps *biz.
 	if deps.Core != nil {
 		sysLang = sysx.GetSystemLanguage()
 	}
-	if err := ui.ServeStaticAt(app, deps.Config.DataDir(), sysLang); err != nil {
-		first.closeApprovals()
-		if hub != nil {
-			hub.Close()
-			hub.Join()
-		}
-		s.fleet.Remove(first.account)
-		delete(s.members, first.account)
-		s.primary, s.front, s.hub, s.app = nil, nil, nil, nil
-		return errs.New(errs.CodeRunTime, err)
+	// a trading process never downloads the dashboard assets: without them it serves the API only
+	if err := ui.ServeStaticAt(app, deps.Config.DataDir(), sysLang, ui.Options{}); err != nil {
+		log.Warn("dashboard assets are not installed; serving the API without the Web UI", zap.Error(err))
 	}
 	addr := fmt.Sprintf("%s:%v", cfg.BindIPAddr, cfg.Port)
 	log.Info("serve bot api at", zap.String("addr", addr))

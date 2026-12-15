@@ -6,7 +6,7 @@ banbot 的行情、时序数据和相关元数据可使用 QuestDB 或 Timescale
 
 | 后端 | 适用场景 | 部署方式 |
 | --- | --- | --- |
-| QuestDB | 本地快速开始、以行情写入和读取为主 | banbot 在本地默认端口连接失败时可自动下载安装并启动 |
+| QuestDB | 本地快速开始、以行情写入和读取为主 | 先用 `bot tool install-questdb` 显式安装（或自行安装）；本机未运行时 banbot 会启动已安装的版本 |
 | TimescaleDB | 已有 PostgreSQL 基础设施、希望由运维统一管理数据库 | 请先自行部署 PostgreSQL 和 TimescaleDB 扩展 |
 
 不要让同一个 `BanDataDir` 下的不同机器人以不同后端交替运行。两种后端的表结构和数据文件不能直接互换；迁移前请单独规划数据导出、转换和导入流程。
@@ -26,7 +26,7 @@ database:
   # ilp_addr: 127.0.0.1:9000  # 批量写入使用的 ILP(HTTP) 端点（默认取 url 的主机，端口 9000；off 关闭）
 ```
 
-连接失败且后端被判定为 QuestDB 时，banbot 会尝试在运行机器上安装并启动 QuestDB；它不会替您部署远程服务器。自动安装支持 macOS、Linux、Windows，首次安装需要网络；离线使用请预先安装数据库。自动启动的数据目录为 `<BanDataDir>/qdbdata`。远程连接失败时应先检查目标服务、地址、端口和认证，不要把本机自动启动当作远端恢复。
+banbot 任何命令都不会隐式下载或安装软件（`trade`、`hub`、`backtest`、`spider`、`web`、MCP 与各 `tool` 子命令皆然，`--net-off` 与否都一样）。QuestDB 的安装只有一个入口：`bot tool install-questdb`（macOS 优先 Homebrew，否则下载发布包到 `/opt/questdb` 或 `~/.local/share/questdb`；已安装则不动；`--net-off` 下在发出任何请求前拒绝，退出码 5 / `net_error`）。连接失败且后端为 QuestDB、数据库主机是本机（`127.0.0.1`、`localhost`、`::1`、unix socket）时，读写打开会启动**已安装**的 QuestDB（数据目录 `<BanDataDir>/qdbdata`，需要 `--datadir` 或 `BanDataDir`）；未安装则以 `storage_backend_missing`（退出码 4）失败，消息写明缺什么与要执行的命令。只读打开（`tool db-migrate --plan`、读模型）与远程主机从不启动任何东西，连接失败即 `db_conn_failed`。离线机器请预先安装数据库，或改用 TimescaleDB（banbot 对 TimescaleDB 没有任何安装或启动动作）。
 
 `qdb_mem_pct` 默认 0.3，`qdb_max_mem_mb` 默认 16384，仅在 banbot 启动本机 QuestDB 时用于内存调优，不是已有远程服务或整个进程的硬内存限制。比例基于系统总内存，0 或无效值采用默认值。
 
@@ -153,7 +153,7 @@ bot tool sid export --from registry --out registry.json # 导出 SID 注册库�
 
 ## 自动识别
 
-未设置 `db_type` 时，banbot 会根据连接端口识别：`8812` 视为 QuestDB，`5432` 视为 PostgreSQL/TimescaleDB；其他端口会继续探测。新配置建议始终设置 `db_type`，使行为可读且稳定。
+未设置 `db_type` 时，banbot 会根据连接端口识别：`8812` 视为 QuestDB，`5432` 视为 PostgreSQL/TimescaleDB；其他端口时先假定为 QuestDB，连接后再探测。新配置请始终设置 `db_type`：`tool validate-config --for live`（及 `--for backtest`）的结果含 `storage`（`backend`、`source` 为 `db_type`/`port`/`assumed_probe`、`local`、`questdb_installed`、`questdb_listening`、`needs_install`），并对未设置的 `db_type` 给出 `db_type_unset`/`db_type_ambiguous` 警告；本机 QuestDB 既未运行也未安装时给出 `storage_backend_missing` 警告（不连库、不下载，只检查文件与本机端口），让部署方在启动前发现问题。
 
 ## 时序数据语义
 

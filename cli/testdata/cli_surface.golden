@@ -1179,6 +1179,16 @@ args=ok,no,no,no
   --start-ms short="" type=int64 default="0" hidden=false noopt="" usage="first day start, UTC milliseconds (inclusive); with --engine the first time of the grid"
   --step-ms short="" type=int64 default="0" hidden=false noopt="" usage="with --engine: grid step in milliseconds (default one day)"
   --via short="" type=string default="" hidden=false noopt="" usage="with --engine: currency to convert through when the pair is not stored (default the configuration's base_currency)"
+## banbot tool install-questdb
+use="install-questdb" short="download and install QuestDB on this machine (explicit; never done implicitly)" aliases=[] hidden=false runnable=true
+long="Installs the pinned QuestDB release (Homebrew on macOS when available, otherwise the release tarball under /opt/questdb or ~/.local/share/questdb). Nothing else in banbot installs software. With --net-off it fails before any network request. An existing installation is left untouched." example=""
+args=ok,no,no,no
+  --net-off short="" type=bool default="false" hidden=false noopt="true" usage="refuse to install: nothing is downloaded"
+## banbot tool install-ui
+use="install-ui" short="download the Web UI assets into the data directory (explicit; trade never does it)" aliases=[] hidden=false runnable=true
+args=ok,no,no,no
+  --datadir short="" type=string default="" hidden=false noopt="" usage="path to the data directory"
+  --net-off short="" type=bool default="false" hidden=false noopt="true" usage="refuse to install: nothing is downloaded"
 ## banbot tool instrument-names
 use="instrument-names" short="maintain user-supplied instrument display names" aliases=[] hidden=false runnable=false
 ## banbot tool instrument-names import

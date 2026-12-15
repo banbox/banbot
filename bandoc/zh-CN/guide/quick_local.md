@@ -10,7 +10,7 @@
 如果希望本地安装启动，您可按照下面步骤快速在本地配置并运行banbot：
 
 ## Step 1. 本地安装
-当前源码的 `go.mod` 要求 Go 1.26.0，并声明 Go 1.26.8 工具链；请安装匹配的工具链，或允许 Go 自动下载项目声明的版本。banbot 支持 QuestDB 和 TimescaleDB 存储 K 线及其他时序数据：`bot init` 生成的默认配置使用 QuestDB，本机连接失败时 banbot 会自动下载安装并启动它；使用 TimescaleDB 时请先自行部署 PostgreSQL 和 TimescaleDB 扩展，并在配置中切换数据库。详细配置请参阅[数据库](./database.md)。
+当前源码的 `go.mod` 要求 Go 1.26.0，并声明 Go 1.26.8 工具链；请安装匹配的工具链，或允许 Go 自动下载项目声明的版本。banbot 支持 QuestDB 和 TimescaleDB 存储 K 线及其他时序数据：`bot init` 生成的默认配置使用 QuestDB，banbot 从不自行下载或安装软件：首次使用先执行一次 `bot tool install-questdb`（需要网络；也可自行安装 QuestDB），之后本机未运行时 banbot 会启动已安装的 QuestDB，未安装时以 `storage_backend_missing` 报错并给出该命令；使用 TimescaleDB 时请先自行部署 PostgreSQL 和 TimescaleDB 扩展，并在配置中切换数据库。详细配置请参阅[数据库](./database.md)。
 
 您也可以查看B站的[安装教程视频](https://www.bilibili.com/video/BV1QuLozqEzg/)
 

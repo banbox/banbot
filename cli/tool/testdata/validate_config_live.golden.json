@@ -4,6 +4,12 @@
     "ok": false,
     "engines": [],
     "strategy_count": 0,
+    "storage": {
+      "backend": "timescale",
+      "source": "db_type",
+      "local": true,
+      "needs_install": false
+    },
     "problems": [
       {
         "code": "account_market_type_invalid",
@@ -82,6 +88,12 @@
         }
       }
     ],
+    "storage": {
+      "backend": "timescale",
+      "source": "db_type",
+      "local": true,
+      "needs_install": false
+    },
     "problems": []
   },
   "bind_multi_venue_dry_run_explicit_policy_accounts": {
@@ -153,6 +165,12 @@
         }
       }
     ],
+    "storage": {
+      "backend": "timescale",
+      "source": "db_type",
+      "local": true,
+      "needs_install": false
+    },
     "problems": []
   },
   "bind_multi_venue_dry_run_market_without_account": {
@@ -194,6 +212,12 @@
         }
       }
     ],
+    "storage": {
+      "backend": "timescale",
+      "source": "db_type",
+      "local": true,
+      "needs_install": false
+    },
     "problems": [
       {
         "code": "market_without_account",
@@ -242,6 +266,12 @@
         }
       }
     ],
+    "storage": {
+      "backend": "timescale",
+      "source": "db_type",
+      "local": true,
+      "needs_install": false
+    },
     "problems": [
       {
         "code": "account_venue_invalid",
@@ -320,6 +350,12 @@
         }
       }
     ],
+    "storage": {
+      "backend": "timescale",
+      "source": "db_type",
+      "local": true,
+      "needs_install": false
+    },
     "problems": []
   },
   "bind_multi_venue_prod_unbound_account": {
@@ -327,6 +363,12 @@
     "ok": false,
     "engines": [],
     "strategy_count": 0,
+    "storage": {
+      "backend": "timescale",
+      "source": "db_type",
+      "local": true,
+      "needs_install": false
+    },
     "problems": [
       {
         "code": "account_venue_invalid",
@@ -405,6 +447,12 @@
         }
       }
     ],
+    "storage": {
+      "backend": "timescale",
+      "source": "db_type",
+      "local": true,
+      "needs_install": false
+    },
     "problems": []
   },
   "bind_same_venue_dry_run_account_per_market_type": {
@@ -476,6 +524,12 @@
         }
       }
     ],
+    "storage": {
+      "backend": "timescale",
+      "source": "db_type",
+      "local": true,
+      "needs_install": false
+    },
     "problems": []
   },
   "bind_same_venue_market_type_data_only": {
@@ -517,6 +571,12 @@
         }
       }
     ],
+    "storage": {
+      "backend": "timescale",
+      "source": "db_type",
+      "local": true,
+      "needs_install": false
+    },
     "problems": [
       {
         "code": "market_without_account",
@@ -565,6 +625,12 @@
         }
       }
     ],
+    "storage": {
+      "backend": "timescale",
+      "source": "db_type",
+      "local": true,
+      "needs_install": false
+    },
     "problems": [
       {
         "code": "market_without_account",
@@ -651,6 +717,12 @@
         }
       }
     ],
+    "storage": {
+      "backend": "timescale",
+      "source": "db_type",
+      "local": true,
+      "needs_install": false
+    },
     "problems": [
       {
         "code": "account_market_type_invalid",
@@ -705,6 +777,12 @@
         }
       }
     ],
+    "storage": {
+      "backend": "timescale",
+      "source": "db_type",
+      "local": true,
+      "needs_install": false
+    },
     "problems": []
   },
   "execution_invalid_values": {
@@ -714,6 +792,12 @@
       "time_series"
     ],
     "strategy_count": 1,
+    "storage": {
+      "backend": "timescale",
+      "source": "db_type",
+      "local": true,
+      "needs_install": false
+    },
     "problems": [
       {
         "code": "execution_margin_rate_invalid",
@@ -742,6 +826,12 @@
       "time_series"
     ],
     "strategy_count": 1,
+    "storage": {
+      "backend": "timescale",
+      "source": "db_type",
+      "local": true,
+      "needs_install": false
+    },
     "problems": [
       {
         "code": "execution_instruments_empty",
@@ -758,6 +848,12 @@
       "time_series"
     ],
     "strategy_count": 1,
+    "storage": {
+      "backend": "timescale",
+      "source": "db_type",
+      "local": true,
+      "needs_install": false
+    },
     "problems": [
       {
         "code": "execution_capital_missing",
@@ -806,6 +902,12 @@
         }
       }
     ],
+    "storage": {
+      "backend": "timescale",
+      "source": "db_type",
+      "local": true,
+      "needs_install": false
+    },
     "problems": []
   },
   "plain_bot_dry_run_leverage": {
@@ -847,6 +949,12 @@
         }
       }
     ],
+    "storage": {
+      "backend": "timescale",
+      "source": "db_type",
+      "local": true,
+      "needs_install": false
+    },
     "problems": []
   },
   "plain_bot_prod_derives_execution": {
@@ -888,6 +996,12 @@
         }
       }
     ],
+    "storage": {
+      "backend": "timescale",
+      "source": "db_type",
+      "local": true,
+      "needs_install": false
+    },
     "problems": []
   },
   "plain_bot_spot_pair": {
@@ -897,6 +1011,12 @@
       "time_series"
     ],
     "strategy_count": 1,
+    "storage": {
+      "backend": "timescale",
+      "source": "db_type",
+      "local": true,
+      "needs_install": false
+    },
     "problems": [
       {
         "code": "execution_instruments_empty",
@@ -911,6 +1031,12 @@
     "ok": false,
     "engines": [],
     "strategy_count": 0,
+    "storage": {
+      "backend": "timescale",
+      "source": "db_type",
+      "local": true,
+      "needs_install": false
+    },
     "problems": [
       {
         "code": "config_invalid",
@@ -959,6 +1085,12 @@
         }
       }
     ],
+    "storage": {
+      "backend": "timescale",
+      "source": "db_type",
+      "local": true,
+      "needs_install": false
+    },
     "problems": [
       {
         "code": "account_credentials_missing",
@@ -1007,6 +1139,12 @@
         }
       }
     ],
+    "storage": {
+      "backend": "timescale",
+      "source": "db_type",
+      "local": true,
+      "needs_install": false
+    },
     "problems": [
       {
         "code": "strategy_not_found",
@@ -1023,6 +1161,12 @@
       "time_series"
     ],
     "strategy_count": 1,
+    "storage": {
+      "backend": "timescale",
+      "source": "db_type",
+      "local": true,
+      "needs_install": false
+    },
     "problems": [
       {
         "code": "venue_no_testnet",
@@ -1071,6 +1215,12 @@
         }
       }
     ],
+    "storage": {
+      "backend": "timescale",
+      "source": "db_type",
+      "local": true,
+      "needs_install": false
+    },
     "problems": []
   },
   "testnet_without_test_credentials": {
@@ -1112,6 +1262,12 @@
         }
       }
     ],
+    "storage": {
+      "backend": "timescale",
+      "source": "db_type",
+      "local": true,
+      "needs_install": false
+    },
     "problems": [
       {
         "code": "account_credentials_missing",
@@ -1160,6 +1316,12 @@
         }
       }
     ],
+    "storage": {
+      "backend": "timescale",
+      "source": "db_type",
+      "local": true,
+      "needs_install": false
+    },
     "problems": [
       {
         "code": "role_unknown",

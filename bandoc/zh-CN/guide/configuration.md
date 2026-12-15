@@ -926,7 +926,7 @@ accounts:
 | `max_pool_size` | integer |  | >= 0 | 数据库连接池最大连接数；0 即 max(40, 4 倍 CPU 核数)；低于 30 会告警，批量下载时可能耗尽连接 |
 | `auto_create` | bool |  |  | 不存在时自动创建数据库 |
 | `migrate` | bool |  |  | 允许删除/丢弃/重命名既有数据的升级步骤；未开启时遇到此类步骤会中止启动（先用 tool db-migrate --plan 查看） |
-| `db_type` | string |  | `questdb` / `timescale` | questdb 或 timescale，省略时自动探测 |
+| `db_type` | string |  | `questdb` / `timescale` | questdb 或 timescale；省略时按端口判定（8812 为 questdb、5432 为 timescale，其他端口先假定 questdb）。请始终设置，未设置时 tool validate-config 会告警。无论取值，banbot 都不会自行安装任何软件 |
 | `sid_registry_url` | string |  |  | QuestDB 多写入方 SID 分配用的 PostgreSQL 注册库 |
 | `qdb_mem_pct` | number |  | >= 0, <= 1 | QuestDB 内存占比，默认 0.3 |
 | `qdb_max_mem_mb` | integer |  | >= 0 | QuestDB 最大内存 MB，默认 16384 |

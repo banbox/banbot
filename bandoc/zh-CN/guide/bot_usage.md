@@ -57,7 +57,7 @@ bot backtest --datadir /path/to/data --config experiment.yml
 bot backtest --datadir /path/to/data --no-default --config experiment.yml
 ```
 
-常见参数为 `--logfile`、`--level`、`--max-pool-size`；诊断参数包括 `--cpu-profile`、`--mem-profile`、`--net-off`。支持的命令还提供 `--dlock`。`--net-off` 不等于数据覆盖校验，也不补齐缺失历史数据。
+常见参数为 `--logfile`、`--level`、`--max-pool-size`；诊断参数包括 `--cpu-profile`、`--mem-profile`、`--net-off`。支持的命令还提供 `--dlock`。`--net-off` 不等于数据覆盖校验，也不补齐缺失历史数据。它保证不下载、不安装任何软件（QuestDB、Web UI 资源）：缺少存储后端时以 `storage_backend_missing` 报错，不发出请求。任何命令（不论有无 `--net-off`）都不会隐式安装软件，安装只经显式命令 `bot tool install-questdb` 与 `bot tool install-ui`（均接受 `--net-off`，此时在请求前拒绝）。`trade` 缺少 Web UI 资源时只提供 API，不下载；`bot web` 联网时会自行取得 UI 资源。
 
 ## 开发 WebUI 与 Hub
 

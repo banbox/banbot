@@ -28,7 +28,7 @@ const (
 	ExitInternal = 1 // unclassified failure, runtime failure, panic
 	ExitUsage    = 2 // invalid command line, or a JSON query command that failed
 	ExitConfig   = 3 // invalid configuration or input value
-	ExitDatabase = 4 // database failure (orm.DBError kinds, core.ErrDb*) or stored data a run needs is missing (facts_missing)
+	ExitDatabase = 4 // database failure (orm.DBError kinds, core.ErrDb*) or stored data a run needs is missing (facts_missing), or the local storage backend is not installed (storage_backend_missing)
 	ExitNetwork  = 5 // network or remote exchange failure
 	ExitIO       = 6 // file system failure
 	ExitCanceled = 7 // canceled or timed out
@@ -53,8 +53,8 @@ var FatalCodes = map[string]int{
 	"bad_config": ExitConfig, "invalid_path": ExitConfig, "invalid_timeframe": ExitConfig, "invalid_symbol": ExitConfig,
 	"invalid_bars": ExitConfig, "invalid_addr": ExitConfig, "invalid_cost": ExitConfig,
 	"invalid_param": ExitConfig, "invalid_data": ExitConfig, "not_supported": ExitConfig, "data_not_found": ExitConfig,
-	"facts_missing": ExitDatabase,
-	"db_backend":    ExitDatabase, "db_not_found": ExitDatabase, "db_conflict": ExitDatabase, "db_not_visible": ExitDatabase,
+	"facts_missing": ExitDatabase, "storage_backend_missing": ExitDatabase,
+	"db_backend": ExitDatabase, "db_not_found": ExitDatabase, "db_conflict": ExitDatabase, "db_not_visible": ExitDatabase,
 	"db_schema": ExitDatabase, "db_canceled": ExitCanceled, "db_read_only": ExitDatabase, "db_migration_required": ExitDatabase,
 	"db_conn_failed": ExitDatabase, "db_read_failed": ExitDatabase, "db_exec_failed": ExitDatabase, "db_unique_violation": ExitDatabase,
 	"net_error": ExitNetwork, "net_timeout": ExitNetwork, "remote_error": ExitNetwork, "rate_limited": ExitNetwork,
@@ -82,7 +82,7 @@ var coreCodes = map[int]string{
 	core.ErrDecryptFail: "codec_error", core.ErrEncryptFail: "codec_error",
 	core.ErrBadConfig: "bad_config", core.ErrInvalidPath: "invalid_path", core.ErrInvalidTF: "invalid_timeframe",
 	core.ErrInvalidSymbol: "invalid_symbol", core.ErrInvalidBars: "invalid_bars", core.ErrInvalidAddr: "invalid_addr",
-	core.ErrInvalidCost: "invalid_cost", core.ErrFactsMissing: "facts_missing",
+	core.ErrInvalidCost: "invalid_cost", core.ErrFactsMissing: "facts_missing", core.ErrStorageBackendMissing: "storage_backend_missing",
 	core.ErrDbConnFail: "db_conn_failed", core.ErrDbReadFail: "db_read_failed", core.ErrDbExecFail: "db_exec_failed",
 	core.ErrDbUniqueViolation: "db_unique_violation",
 	core.ErrLiquidation:       "liquidation", core.ErrLowFunds: "low_funds", core.ErrLowSrcAmount: "low_amount",

@@ -3,7 +3,7 @@
 banbot支持下载、导入、导出、删除、纠正等丰富的K线处理工具。
 
 ## K线存储核心
-banbot 支持使用 QuestDB 或 TimescaleDB 存储 K 线等时序数据。使用 QuestDB 时，banbot 可在本地自动下载安装；TimescaleDB 由用户自行部署。两种后端都支持本页的下载、导入、导出、删除和纠正工具，配置方法请参阅[数据库](../guide/database.md)。
+banbot 支持使用 QuestDB 或 TimescaleDB 存储 K 线等时序数据。使用 QuestDB 时，用 `bot tool install-questdb` 显式安装（banbot 不会自行下载安装）；TimescaleDB 由用户自行部署。两种后端都支持本页的下载、导入、导出、删除和纠正工具，配置方法请参阅[数据库](../guide/database.md)。
 
 为在存储空间和读取效率间取得良好的平衡，只存储`1m,5m,15m,1h,1d`这些时间周期，策略可使用 `3m`、`4h` 等能由已有基础周期聚合的周期；未存储的周期由更小周期动态聚合，不能由分钟数据生成真实秒级数据。
 

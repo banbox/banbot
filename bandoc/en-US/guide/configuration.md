@@ -930,7 +930,7 @@ The tables below are generated from the configuration struct tags (`config/types
 | `max_pool_size` | integer |  | >= 0 | Maximum pooled database connections; 0 = max(40, 4 x CPU cores). Values below 30 log a warning because batch downloads can exhaust the pool. |
 | `auto_create` | bool |  |  | Create the database/schema when missing. |
 | `migrate` | bool |  |  | Allow schema upgrade steps that delete, drop or rename existing data; without it such a step stops the start-up (see tool db-migrate --plan). |
-| `db_type` | string |  | `questdb` / `timescale` | questdb or timescale; auto-detected when empty. |
+| `db_type` | string |  | `questdb` / `timescale` | questdb or timescale; when empty it is taken from the port (8812 questdb, 5432 timescale, otherwise QuestDB is assumed). Always set it: tool validate-config warns when it is unset. Neither value makes banbot install anything. |
 | `sid_registry_url` | string |  |  | PostgreSQL registry for QuestDB multi-writer SID allocation. |
 | `qdb_mem_pct` | number |  | >= 0, <= 1 | QuestDB memory usage ratio (0..1), default 0.3. |
 | `qdb_max_mem_mb` | integer |  | >= 0 | QuestDB maximum memory in MB, default 16384. |

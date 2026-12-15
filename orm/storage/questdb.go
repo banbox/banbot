@@ -1,13 +1,9 @@
 package storage
 
 import (
-	"archive/tar"
 	"bufio"
-	"compress/gzip"
 	"fmt"
-	"io"
 	"net"
-	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -18,10 +14,8 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
-	"github.com/schollz/progressbar/v3"
 	"go.uber.org/zap"
 )
 
@@ -50,41 +44,26 @@ func qdbInstallPath() string {
 	return qdbUserDir()
 }
 
-// ensureQuestDB tries to start QuestDB if it is installed, or download and
-// install it natively (no Docker) when it is missing.  Supports Linux, macOS
-// and Windows.
-func ensureQuestDB(dbCfg *config.DatabaseConfig, port uint16, runDataDir string) *errs.Error {
+// startLocalQuestDB starts the QuestDB that is already installed on this machine and waits for its PGWire port.
+// It never downloads or installs anything: a missing install is core.ErrStorageBackendMissing, which names the
+// explicit step (`bot tool install-questdb`) that provides it. Only a loopback database host reaches this code.
+func startLocalQuestDB(dbCfg *config.DatabaseConfig, port uint16, runDataDir string) *errs.Error {
 	if runDataDir == "" {
-		return errs.NewMsg(core.ErrBadConfig, "a data directory (--datadir or BanDataDir) is required to auto-start QuestDB")
+		return errs.NewMsg(core.ErrBadConfig, "a data directory (--datadir or BanDataDir) is required to start the local QuestDB")
 	}
-	// 1. Try to start if already installed.
 	bin, dataDir := qdbPaths(runDataDir)
-	if bin != "" {
-		return startAndWait(bin, dataDir, port, dbCfg)
-	}
-
-	// 2. Not installed – install per platform.
-	log.Info("QuestDB not found, installing ...")
-	var err *errs.Error
-	switch runtime.GOOS {
-	case "darwin":
-		err = installQdbDarwin()
-	case "linux":
-		err = installQdbBinary("linux")
-	case "windows":
-		err = installQdbBinary("windows")
-	default:
-		return errs.NewMsg(core.ErrDbConnFail, "unsupported OS for auto-install QuestDB: %s", runtime.GOOS)
-	}
-	if err != nil {
-		return err
-	}
-
-	bin, dataDir = qdbPaths(runDataDir)
 	if bin == "" {
-		return errs.NewMsg(core.ErrDbConnFail, "QuestDB installed but binary not found")
+		return BackendMissingError(port)
 	}
 	return startAndWait(bin, dataDir, port, dbCfg)
+}
+
+// BackendMissingError is the typed error of a local QuestDB that is neither running on port nor installed.
+func BackendMissingError(port uint16) *errs.Error {
+	return errs.NewMsg(core.ErrStorageBackendMissing,
+		"QuestDB is not running on 127.0.0.1:%d and is not installed on this machine; banbot never installs software by itself. "+
+			"Install it explicitly with `bot tool install-questdb` (needs network access), or install QuestDB yourself, "+
+			"or point database.url at a running server, or set database.db_type: timescale and run TimescaleDB", port)
 }
 
 // qdbPaths returns the QuestDB binary path and data directory if QuestDB is
@@ -331,133 +310,4 @@ func waitForPortReady(port uint16, timeout time.Duration) *errs.Error {
 		time.Sleep(500 * time.Millisecond)
 	}
 	return errs.NewMsg(core.ErrDbConnFail, "QuestDB did not become ready within %s on %s", timeout, addr)
-}
-
-// installQdbDarwin installs QuestDB on macOS via Homebrew.
-func installQdbDarwin() *errs.Error {
-	if _, err := exec.LookPath("brew"); err != nil {
-		// Homebrew not available, fall back to binary download.
-		return installQdbBinary("darwin")
-	}
-	log.Info("installing QuestDB via Homebrew ...")
-	cmd := exec.Command("brew", "install", "questdb")
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
-	if err := cmd.Run(); err != nil {
-		return errs.NewMsg(core.ErrDbConnFail, "brew install questdb failed: %v", err)
-	}
-	return nil
-}
-
-// installQdbBinary downloads and extracts the QuestDB binary tarball for the
-// given platform (linux/windows/darwin).
-func installQdbBinary(platform string) *errs.Error {
-	arch := runtime.GOARCH
-	var assetName string
-	switch {
-	case platform == "linux" && arch == "amd64":
-		assetName = fmt.Sprintf("questdb-%s-rt-linux-x86-64.tar.gz", qdbVersion)
-	case platform == "windows" && arch == "amd64":
-		assetName = fmt.Sprintf("questdb-%s-rt-windows-x86-64.tar.gz", qdbVersion)
-	case platform == "darwin":
-		// No official macOS binary with embedded JRE; use no-jre variant.
-		assetName = fmt.Sprintf("questdb-%s-no-jre-bin.tar.gz", qdbVersion)
-	default:
-		// ARM Linux or other – use no-jre variant (requires local Java 17).
-		assetName = fmt.Sprintf("questdb-%s-no-jre-bin.tar.gz", qdbVersion)
-	}
-
-	downUrl := fmt.Sprintf("https://github.com/questdb/questdb/releases/download/%s/%s", qdbVersion, assetName)
-
-	// Use banexg global proxy (set during config init via banexg.SetProxy).
-	proxyUrl := banexg.GetProxy()
-	client := banexg.NewHttpClient()
-	client.Timeout = 300 * time.Second
-	if proxyUrl != "" {
-		log.Info("downloading QuestDB via proxy ...", zap.String("url", downUrl), zap.String("proxy", proxyUrl))
-	} else {
-		log.Info("downloading QuestDB ...", zap.String("url", downUrl))
-	}
-
-	resp, err_ := client.Get(downUrl)
-	if err_ != nil {
-		if proxyUrl == "" {
-			return errs.NewMsg(core.ErrDbConnFail,
-				"failed to download QuestDB: %v\nPlease set the HTTPS_PROXY environment variable or download it manually",
-				err_)
-		}
-		return errs.NewMsg(core.ErrDbConnFail, "failed to download QuestDB (proxy=%s): %v", proxyUrl, err_)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return errs.NewMsg(core.ErrDbConnFail, "failed to download QuestDB: HTTP %d", resp.StatusCode)
-	}
-
-	installDir := qdbInstallPath()
-
-	bar := progressbar.DefaultBytes(resp.ContentLength, "downloading QuestDB")
-	reader := io.TeeReader(resp.Body, bar)
-
-	if err2 := extractTarGz(reader, installDir); err2 != nil {
-		return err2
-	}
-	_ = bar.Close()
-	log.Info("QuestDB installed", zap.String("dir", installDir))
-	return nil
-}
-
-// extractTarGz extracts a .tar.gz stream into destDir, stripping the
-// top-level directory from the archive (e.g. questdb-9.3.2-rt-linux-x86-64/).
-func extractTarGz(r io.Reader, destDir string) *errs.Error {
-	gz, err := gzip.NewReader(r)
-	if err != nil {
-		return errs.NewMsg(core.ErrDbConnFail, "gzip open: %v", err)
-	}
-	defer gz.Close()
-
-	tr := tar.NewReader(gz)
-	prefix := "" // will be set from the first entry
-	for {
-		hdr, err := tr.Next()
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			return errs.NewMsg(core.ErrDbConnFail, "tar read: %v", err)
-		}
-
-		// Determine and strip the top-level directory prefix.
-		if prefix == "" {
-			parts := strings.SplitN(hdr.Name, "/", 2)
-			if len(parts) > 1 {
-				prefix = parts[0] + "/"
-			}
-		}
-		relPath := strings.TrimPrefix(hdr.Name, prefix)
-		if relPath == "" || relPath == "." {
-			continue
-		}
-		target := filepath.Join(destDir, filepath.FromSlash(relPath))
-
-		switch hdr.Typeflag {
-		case tar.TypeDir:
-			if err := os.MkdirAll(target, 0755); err != nil {
-				return errs.NewMsg(core.ErrDbConnFail, "mkdir %s: %v", target, err)
-			}
-		case tar.TypeReg:
-			if err := os.MkdirAll(filepath.Dir(target), 0755); err != nil {
-				return errs.NewMsg(core.ErrDbConnFail, "mkdir %s: %v", filepath.Dir(target), err)
-			}
-			f, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, os.FileMode(hdr.Mode))
-			if err != nil {
-				return errs.NewMsg(core.ErrDbConnFail, "create %s: %v", target, err)
-			}
-			if _, err := io.Copy(f, tr); err != nil {
-				f.Close()
-				return errs.NewMsg(core.ErrDbConnFail, "write %s: %v", target, err)
-			}
-			f.Close()
-		}
-	}
-	return nil
 }

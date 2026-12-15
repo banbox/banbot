@@ -24,6 +24,12 @@
     "ok": false,
     "engines": [],
     "strategy_count": 0,
+    "storage": {
+      "backend": "timescale",
+      "source": "db_type",
+      "local": true,
+      "needs_install": false
+    },
     "problems": [
       {
         "code": "definition_not_found",
@@ -40,6 +46,12 @@
       "factor"
     ],
     "strategy_count": 1,
+    "storage": {
+      "backend": "timescale",
+      "source": "db_type",
+      "local": true,
+      "needs_install": false
+    },
     "problems": [
       {
         "code": "data_not_checked",
@@ -60,6 +72,12 @@
     "ok": false,
     "engines": [],
     "strategy_count": 0,
+    "storage": {
+      "backend": "timescale",
+      "source": "db_type",
+      "local": true,
+      "needs_install": false
+    },
     "problems": [
       {
         "code": "market_type_unknown",
@@ -76,6 +94,12 @@
       "time_series"
     ],
     "strategy_count": 1,
+    "storage": {
+      "backend": "timescale",
+      "source": "db_type",
+      "local": true,
+      "needs_install": false
+    },
     "problems": [
       {
         "code": "data_not_checked",
@@ -90,6 +114,12 @@
     "ok": false,
     "engines": [],
     "strategy_count": 0,
+    "storage": {
+      "backend": "timescale",
+      "source": "db_type",
+      "local": true,
+      "needs_install": false
+    },
     "problems": [
       {
         "code": "strategy_not_found",

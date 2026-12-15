@@ -122,5 +122,7 @@ func (server *DevServer) serveStatic(app *fiber.App) error {
 	if server.Data.Core != nil {
 		sysLang = sysx.GetSystemLanguage()
 	}
-	return ui.ServeStaticAt(app, server.DataDir(), sysLang)
+	// `bot web` is the interactive command whose purpose is the UI: it may fetch the assets, unless the network is off
+	download := server.Data.Core == nil || !server.Data.Core.NetDisabled()
+	return ui.ServeStaticAt(app, server.DataDir(), sysLang, ui.Options{Download: download})
 }

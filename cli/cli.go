@@ -309,6 +309,8 @@ func (a *App) registerBuiltInCommands(root *cobra.Command, groups map[string]*co
 	add("tool", clitool.NewSid())
 	add("tool", clitool.NewInstrumentNames())
 	add("tool", clitool.NewDBMigrate())
+	add("tool", clitool.NewInstallQuestDB())
+	add("tool", clitool.NewInstallUI())
 	add("", cliresearch.NewResearch())
 	cliresearch.AddExpressionCommands(root)
 	cliresearch.AddFactorSessionCommands(root)

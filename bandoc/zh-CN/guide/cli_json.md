@@ -410,7 +410,7 @@
 | 1 | 内部或未分类失败 | `internal_error`、`command_failed`、`out_of_resource`、`cache_error`、`codec_error` |
 | 2 | 命令行无效，或 `--json` 查询失败 | `invalid_arguments`、`query_failed` 及各命令自己的查询码 |
 | 3 | 配置或输入值无效 | `bad_config`、`invalid_path`、`invalid_timeframe`、`invalid_symbol`、`invalid_bars`、`invalid_addr`、`invalid_cost`、`invalid_param`、`invalid_data`、`not_supported`、`data_not_found` |
-| 4 | 数据库失败，或运行所需的库内数据缺失 | `db_backend`、`db_not_found`、`db_conflict`、`db_not_visible`、`db_schema`、`db_read_only`、`db_migration_required`、`db_conn_failed`、`db_read_failed`、`db_exec_failed`、`db_unique_violation`、`facts_missing` |
+| 4 | 数据库失败，或运行所需的库内数据缺失 | `db_backend`、`db_not_found`、`db_conflict`、`db_not_visible`、`db_schema`、`db_read_only`、`db_migration_required`、`db_conn_failed`、`db_read_failed`、`db_exec_failed`、`db_unique_violation`、`facts_missing`、`storage_backend_missing` |
 | 5 | 网络或交易所远端失败 | `net_error`、`net_timeout`、`remote_error`、`rate_limited` |
 | 6 | 文件系统失败 | `io_read_failed`、`io_write_failed`、`eof` |
 | 7 | 已取消或超时 | `canceled`、`timeout`、`db_canceled` |
@@ -424,6 +424,7 @@
 | 错误码 | 何时出现 |
 | --- | --- |
 | `facts_missing` | 库内品种主表缺少运行需要的事实（行仍为 `facts_pending`），消息逐项列出缺口；补齐主表或提供 `market_snapshot` 后重试 |
+| `storage_backend_missing` | 本机 QuestDB 既未运行也未安装；消息写明缺什么与要执行的命令（`bot tool install-questdb`）。banbot 不会自行安装软件 |
 | `invalid_param` | 参数缺失或取值无效（含只读查询的游标、范围等参数） |
 | `invalid_data` | 输入数据内容无效 |
 | `not_supported` | 请求的功能、市场类型或沙盒环境不被支持 |
