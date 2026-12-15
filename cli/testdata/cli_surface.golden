@@ -758,7 +758,7 @@ args=ok,no,no,no
   --config-data short="" type=string default="" hidden=false noopt="" usage="inline YAML config"
   --cpu-profile short="" type=bool default="false" hidden=false noopt="true" usage="enable CPU profiling"
   --datadir short="" type=string default="" hidden=false noopt="" usage="path to the data directory"
-  --from short="" type=string default="" hidden=false noopt="" usage="start of the preview replay (default 90 days before --asof); pass the start of the run to reproduce its selection exactly"
+  --from short="" type=string default="" hidden=false noopt="" usage="start of the preview replay (default the warm-up of the plan plus 30 days before --asof); pass the start of the run to reproduce its selection exactly"
   --json short="" type=bool default="false" hidden=false noopt="true" usage="emit a versioned JSON result on stdout"
   --level short="" type=string default="info" hidden=false noopt="" usage="logging level"
   --logfile short="" type=string default="" hidden=false noopt="" usage="log file path"
@@ -1190,6 +1190,20 @@ use="list-strats" short="list registered strategies" aliases=[list_strats] hidde
 args=ok,no,no,no
   --json short="" type=bool default="false" hidden=false noopt="true" usage="emit a versioned JSON result on stdout"
   --prefix short="" type=string default="" hidden=false noopt="" usage="strategy name prefix"
+## banbot tool market-block
+use="market-block" short="generate the minimal valid markets.<label> block of a market catalogue item" aliases=[] hidden=false runnable=true
+args=ok,no,no,no
+  --asset short="" type=stringSlice default="[]" hidden=false noopt="" usage="asset class filter"
+  --broker short="" type=string default="" hidden=false noopt="" usage="venue orders go to (empty: research and backtest only; the same venue as --data writes the `venue` shorthand)"
+  --data short="" type=string default="" hidden=false noopt="" usage="venue the klines and reference data come from"
+  --item short="" type=string default="" hidden=false noopt="" usage="catalogue item as JSON (a `tool markets --json` item), a file or - for stdin; replaces the flags below"
+  --json short="" type=bool default="false" hidden=false noopt="true" usage="emit a versioned JSON result on stdout"
+  --kind short="" type=stringSlice default="[]" hidden=false noopt="" usage="contract form filter: spot perp future option"
+  --label short="" type=string default="" hidden=false noopt="" usage="market label (lower-case letters, digits, _)"
+  --profile short="" type=string default="" hidden=false noopt="" usage="rule profile (default: the label when it is an embedded profile)"
+  --quote short="" type=stringSlice default="[]" hidden=false noopt="" usage="quote currency filter"
+  --settle short="" type=stringSlice default="[]" hidden=false noopt="" usage="settlement currency filter"
+  --type short="" type=string default="" hidden=false noopt="" usage="venue market type: spot margin linear inverse option (empty: the venue default)"
 ## banbot tool market-snapshot
 use="market-snapshot" short="export a market_snapshot file and its sha256 from the stored instrument master" aliases=[] hidden=false runnable=true
 args=ok,no,no,no
@@ -1281,6 +1295,20 @@ args=ok,no,no,no
   --no-default short="" type=bool default="false" hidden=false noopt="true" usage="ignore config.yml and config.local.yml"
   --no-env-expand short="" type=bool default="false" hidden=false noopt="true" usage="reject ${VAR} references in the configuration (env_expand_disabled) instead of reading the process environment"
   --tz short="" type=string default="" hidden=false noopt="" usage="IANA display and CLI input timezone; defaults to the host timezone"
+## banbot tool suggest-values
+use="suggest-values" short="suggest one-lot notional, minimum order value, stake, margin and wallet of a stored instrument" aliases=[] hidden=false runnable=true
+args=ok,no,no,no
+  --asof-ms short="" type=int64 default="0" hidden=false noopt="" usage="price with the newest bar that ended at or before this UTC millisecond time (default the newest stored bar)"
+  --config short="" type=stringArray default="[]" hidden=false noopt="" usage="config path; may be repeated"
+  --datadir short="" type=string default="" hidden=false noopt="" usage="path to the data directory"
+  --json short="" type=bool default="false" hidden=false noopt="true" usage="emit a versioned JSON result on stdout"
+  --lots short="" type=int default="10" hidden=false noopt="" usage="number of lots the suggested wallet covers (1 to 100000)"
+  --market short="" type=string default="" hidden=false noopt="" usage="configured market label, whose profile is used (instead of --profile)"
+  --no-default short="" type=bool default="false" hidden=false noopt="true" usage="ignore config.yml and config.local.yml"
+  --no-env-expand short="" type=bool default="false" hidden=false noopt="true" usage="reject ${VAR} references in the configuration (env_expand_disabled) instead of reading the process environment"
+  --profile short="" type=string default="" hidden=false noopt="" usage="rule profile of the market the instrument trades in (for example cn_future)"
+  --sid short="" type=int32 default="0" hidden=false noopt="" usage="instrument sid (required)"
+  --timeframe short="" type=string default="1d" hidden=false noopt="" usage="stored timeframe whose latest closed bar prices the instrument (1m, 5m, 15m, 1h, 1d)"
 ## banbot tool symbols
 use="symbols" short="search persisted instruments or show one by sid" aliases=[] hidden=false runnable=true
 args=ok,no,no,no

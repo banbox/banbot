@@ -979,7 +979,7 @@ The tables below are generated from the configuration struct tags (`config/types
 | `id` | string |  |  | Unique strategy identity (explicit engine only). |
 | `account` | string |  |  | Account the policy trades on (explicit engine only). |
 | `capital_weight` | number |  | >= 0, <= 1 | Share of the account capital in [0,1] (explicit engine only), not an alias of stake_rate. |
-| `<factor keys>` | map | | | factor engine keys of an `engine: factor` policy, written flat beside the strategy fields: `archive`, `chunks`, `snapshot`, `combo`, `portfolio`, `decision`, `research`, `manifest`, `prices`, `funding_source`, `initial_nav`, `max_records`, `definition`, `expressions`, `option_expiry_source`, `terminal_settlement_source`, `pit_min_universe_ratio`, `pit_delist_penalty_bps`, `universe`, `rolling_universe` |
+| `<factor keys>` | map | | | factor engine keys of an `engine: factor` policy, written flat beside the strategy fields: `archive`, `chunks`, `snapshot`, `combo`, `portfolio`, `decision`, `research`, `manifest`, `prices`, `funding_source`, `initial_nav`, `max_records`, `definition`, `expressions`, `option_expiry_source`, `terminal_settlement_source`, `pit_min_universe_ratio`, `pit_delist_penalty_bps`, `universe`, `rolling_universe`, `screen` |
 
 #### `pairmgr`
 
@@ -1084,7 +1084,7 @@ The tables below are generated from the configuration struct tags (`config/types
 | `execution` | `ts_facade`, `mode`, `store`, `history`, `sender_lease_dir`, `hub_socket`, `live_provider`, `funding_policy`, `protection_mode`, `order_mode`, `near_limit_bps`, `paper_fill_model`, `instruments`, `margin_rate`, `max_account_margin`, `max_virtual_gross`, `strategy_gross_limit`, `accounts` |
 | `account` | `ts_facade`, `mode`, `store`, `history`, `sender_lease_dir`, `hub_socket`, `live_provider`, `funding_policy`, `protection_mode`, `order_mode`, `near_limit_bps`, `paper_fill_model`, `instruments`, `margin_rate`, `max_account_margin`, `max_virtual_gross`, `strategy_gross_limit` |
 | `instrument` | `id`, `version`, `valuation`, `option`, `bond`, `settlement_currency`, `quantity_step`, `contract_size`, `price_tick`, `money_scale`, `min_steps`, `min_notional`, `expiry_ms`, `calendar` |
-| `factor` | `archive`, `chunks`, `snapshot`, `combo`, `portfolio`, `decision`, `research`, `manifest`, `prices`, `funding_source`, `initial_nav`, `max_records`, `definition`, `expressions`, `option_expiry_source`, `terminal_settlement_source`, `pit_min_universe_ratio`, `pit_delist_penalty_bps`, `universe`, `rolling_universe` |
+| `factor` | `archive`, `chunks`, `snapshot`, `combo`, `portfolio`, `decision`, `research`, `manifest`, `prices`, `funding_source`, `initial_nav`, `max_records`, `definition`, `expressions`, `option_expiry_source`, `terminal_settlement_source`, `pit_min_universe_ratio`, `pit_delist_penalty_bps`, `universe`, `rolling_universe`, `screen` |
 | `expressions` | `schema_version`, `timeframe`, `bindings`, `params`, `lets`, `outputs`, `combine` |
 | `binding` | `source`, `timeframe`, `sampling`, `max_age_ms` |
 | `decision` | `interval_ms`, `delay_ms`, `latency_ms`, `expiry_ms`, `max_pending`, `source_event_decisions`, `source`, `timeframe` |
@@ -1101,6 +1101,9 @@ The tables below are generated from the configuration struct tags (`config/types
 | `research` | `labels`, `label_wait_ms`, `panel` |
 | `snapshot` | `grid_time`, `decision_time`, `replay_time`, `universe`, `sid_map`, `schemas`, `source_versions`, `adjustment_version`, `visibility_policy` |
 | `snapshot_universe` | `version`, `investable`, `reference`, `tradable`, `evaluation`, `tracked`, `static` |
+| `screen` | `steps`, `rank`, `top`, `detail` |
+| `screen_step` | `name`, `expr` |
+| `screen_rank` | `expr`, `order` |
 | `universe` | `mode`, `top_n`, `lookback_days`, `lookback_bars`, `min_listing_days`, `min_age_bars`, `reconstitute_days`, `reconstitute_bars`, `schedule`, `always_include` |
 | `manifest` | `currency`, `code_revision`, `factor_plan_hash`, `universe_version`, `visibility_policy`, `execution_mode`, `latency_assumption`, `static_universe`, `combo`, `portfolio`, `labels`, `parameters`, `costs`, `snapshots` |
 | `costs` | `fee_rate`, `slippage_rate`, `funding_policy`, `funding_apr` |
