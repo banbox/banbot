@@ -1267,7 +1267,11 @@
 				<span class="font-medium">{$acc.account}</span>
 				{#if $acc.env}
 					<span class="badge badge-soft badge-sm ml-1 {$acc.env === 'dry_run' ? '' : 'badge-error'}"
-						>{$acc.env === 'dry_run' ? m.env_dry_run() : $acc.env === 'test' ? m.env_test() : m.env_prod()}</span
+						>{$acc.env === 'dry_run'
+							? m.env_dry_run()
+							: $acc.env === 'test'
+								? m.env_test()
+								: m.env_prod()}</span
 					>
 				{/if}
 			</dd>
@@ -1495,7 +1499,11 @@
 							class="badge badge-soft badge-sm ml-1 {closeReview.account.env === 'dry_run'
 								? ''
 								: 'badge-error'}"
-							>{closeReview.account.env === 'dry_run' ? m.env_dry_run() : closeReview.account.env === 'test' ? m.env_test() : m.env_prod()}</span
+							>{closeReview.account.env === 'dry_run'
+								? m.env_dry_run()
+								: closeReview.account.env === 'test'
+									? m.env_test()
+									: m.env_prod()}</span
 						>
 					{/if}
 				</dd>
