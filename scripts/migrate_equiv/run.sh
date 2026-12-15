@@ -17,6 +17,9 @@
 #   data     bbeq_old (old schema + klines), then bbeq_new as a template copy upgraded by `tool db-migrate --apply`
 #   run      per case: the old configuration on the old engine, the converted configuration on the new engine
 #   compare  `tool compare-orders` per case, known differences from strat/migrate/testdata/equiv/explained.json
+#   nocompat the converted configuration WITHOUT the bt_compat preset on the new engine against the same old results,
+#            for NOCOMPAT_CASES (default: demo trail_stop sl_tp); no explained differences, the numbers go to
+#            report_nocompat.txt and show what dropping the preset changes (needs the run stage's old results)
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 REPO="$(cd "$HERE/../.." && pwd)"
@@ -25,7 +28,8 @@ WORK="${WORK:?set WORK to a scratch directory}"
 PG="${PG:?set PG}"; SRC_DB="${SRC_DB:?set SRC_DB}"; EXINFO="${EXINFO:?set EXINFO}"
 START="${START:-2024-02-05}"; END="${END:-2024-03-15}"
 CASES="${CASES:-$(cd "$EQ/old" && ls cases/*.yml cases_real/*.yml | xargs -n1 basename | sed 's/\.yml$//' | tr '\n' ' ')}"
-STAGES="${*:-build data run compare}"
+NOCOMPAT_CASES="${NOCOMPAT_CASES:-demo trail_stop sl_tp}"
+STAGES="${*:-build data run compare nocompat}"
 SYMS="BTC/USDT:USDT,ETH/USDT:USDT,SOL/USDT:USDT"
 mkdir -p "$WORK"
 has() { [[ " $STAGES " == *" $1 "* ]]; }
@@ -98,4 +102,17 @@ if has compare; then
   done
   cat "$WORK/report.txt"
   [ "$bad" = 0 ] || { echo "$bad case(s) differ"; exit 1; }
+fi
+
+if has nocompat; then
+  : > "$WORK/report_nocompat.txt"
+  mkdir -p "$WORK/nc_cfg"
+  for c in $NOCOMPAT_CASES; do
+    grep -v '^bt_compat:' "$WORK/new_cfg/$c.yml" > "$WORK/nc_cfg/$c.yml"
+    "$WORK/banbot_new" backtest "${common[@]}" --config "$WORK/nc_cfg/$c.yml" --config "$WORK/db_new.yml" --net-off --out "$WORK/nc_$c" >/dev/null 2>"$WORK/nc_$c.err" || echo "no-compat $c failed, see $WORK/nc_$c.err"
+    echo "== $c (old engine v0.9.7 vs the new engine without bt_compat)" >> "$WORK/report_nocompat.txt"
+    "$WORK/banbot_tool" tool compare-orders --json "$WORK/o_$c" "$WORK/nc_$c" > "$WORK/nc_cmp_$c.json" 2>/dev/null || true
+    python3 -I "$HERE/nocompat_summary.py" "$WORK/nc_cmp_$c.json" "$WORK/o_$c/detail.json" "$WORK/nc_$c/detail.json" >> "$WORK/report_nocompat.txt"
+  done
+  cat "$WORK/report_nocompat.txt"
 fi

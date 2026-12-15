@@ -86,6 +86,14 @@ Every order of every case has a counterpart: entry and exit times, exit tags and
 
 **When the wallet binds**: the wallets of the table are never exhausted. When the available funds run out, the two engines differ in how much can still be opened (the old wallet's `Available` and the new ledger's `FreeFunds` are defined differently, see [Backtest](./backtest.md)), so the number of orders reduced for lack of funds and their reduced sizes differ: on a 10,000 USDT wallet that `stoploss`/`takeprofit` exhaust, the order counts differ by about 1%-3% (3307 against 3288, 2586 against 2498).
 
-**Without `bt_compat`** (after removing the preset): exit prices are rounded to the tick, so exit prices, profits and the orders that depend on them differ from the old engine in explainable ways; drawdown, the stability score and so on follow the current definitions (no order-by-order comparison was made in this mode).
+**Without `bt_compat`** (after removing the preset): exit prices are rounded to the tick, so exit price, exit fee and profit differ order by order from the old engine, but the orders themselves (entry time, side, amount, tag) are unchanged. `scripts/migrate_equiv/run.sh nocompat` compares three cases order by order (same klines, same old results, the new engine only lacks `bt_compat`):
+
+| Case | Orders (old/new) | Orders on one side only | Orders identical in every field | Total profit (old -> new) | Max drawdown % (old -> new) | Differing fields (orders) |
+| --- | --- | --- | --- | --- | --- | --- |
+| demo | 745/745 | 0 | 2 | -167.3381 -> -167.3992 | 0.20447 -> 0.20453 | exitPrice 743, profit 740, exitGot 625, exitFee 137 |
+| trail_stop | 21/21 | 0 | 2 | 268.0759 -> 268.0837 | 0.07130 -> 0.07130 | exitPrice 19, profit 19, exitGot 15, exitFee 5 |
+| sl_tp | 600/600 | 0 | 126 | -89.1258 -> -89.1022 | 0.13097 -> 0.13078 | exitPrice 473, profit 474, exitGot 403, exitFee 101 |
+
+Total profit moves by 0.061 USDT (demo) and 0.024 USDT (sl_tp); the differences sit in the orders whose exit price is rounded.
 
 Regression and reproduction: CI needs no old binary. `strat/migrate/testdata/equiv` pins the old strategies, their conversion, the fixture bars and the `orders.csv`/`detail.json` the old engine wrote, `TestMigrateEquivalence` in package `strat/migrate/equiv` runs the converted strategies and compares order by order (TimescaleDB runs all 9 cases, QuestDB a 2-case smoke of the storage read path, about 25 s in total), and `TestMigrateEquivalenceProjectGolden` in `cli/tool` keeps the conversion from drifting. The full comparison with the real old binary is `scripts/migrate_equiv/run.sh` (it produced the table above); `scripts/migrate_equiv/golden.sh` regenerates the old engine's golden results.

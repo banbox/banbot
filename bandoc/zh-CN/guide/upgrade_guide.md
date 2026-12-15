@@ -86,6 +86,14 @@ bot tool compare-orders old_report_dir new_report_dir [--explained explained.jso
 
 **钱包吃紧时的差异**：上表的钱包都不会被占满。钱包可用资金被耗尽时，新旧引擎对“还能开多大”的判断不同（旧钱包的 `Available` 与新账本的 `FreeFunds` 口径不同，见 [回测](./backtest.md)），因资金缩量的订单数与缩量后的数量会不同：在 10,000 USDT 钱包上让资金耗尽的 `stoploss`/`takeprofit` 订单数相差约 1%–3%（3307 对 3288、2586 对 2498）。
 
-**不带 `bt_compat`**（删除预设后）：出场价取整到 tick，出场价、利润及依赖它们的后续订单会与旧引擎出现可解释的差异；回撤、稳定性评分等也按当前口径计算（此口径下未做逐单对照）。
+**不带 `bt_compat`**（删除预设后）：出场价取整到 tick，出场价、出场手续费和利润与旧引擎逐单不同，但订单本身（入场时间、方向、数量、标签）不变。`scripts/migrate_equiv/run.sh nocompat` 对三个用例做了逐单对照（同一份行情与旧结果，新引擎只是少了 `bt_compat`）：
+
+| 用例 | 订单数（旧/新） | 订单只在一侧 | 全部字段一致的订单 | 总利润（旧 → 新） | 最大回撤 %（旧 → 新） | 不一致的字段（订单数） |
+| --- | --- | --- | --- | --- | --- | --- |
+| demo | 745/745 | 0 | 2 | -167.3381 → -167.3992 | 0.20447 → 0.20453 | exitPrice 743、profit 740、exitGot 625、exitFee 137 |
+| trail_stop | 21/21 | 0 | 2 | 268.0759 → 268.0837 | 0.07130 → 0.07130 | exitPrice 19、profit 19、exitGot 15、exitFee 5 |
+| sl_tp | 600/600 | 0 | 126 | -89.1258 → -89.1022 | 0.13097 → 0.13078 | exitPrice 473、profit 474、exitGot 403、exitFee 101 |
+
+总利润相差 0.061 USDT（demo）和 0.024 USDT（sl_tp）；不一致集中在出场价被取整的订单上。
 
 回归与复现：CI 里不需要旧二进制——`strat/migrate/testdata/equiv` 固定了旧策略、转换结果、夹具行情和旧引擎写出的 `orders.csv`/`detail.json`，`strat/migrate/equiv` 包的 `TestMigrateEquivalence` 把转换后的策略跑一遍并逐单比较（TimescaleDB 跑全部 9 个用例，QuestDB 跑 2 个用例覆盖存储读取路径，约 25 秒），`cli/tool` 的 `TestMigrateEquivalenceProjectGolden` 保证转换结果不漂移。含真实旧二进制的全量对照见 `scripts/migrate_equiv/run.sh`（上表由它生成），用 `scripts/migrate_equiv/golden.sh` 可重新生成旧引擎的黄金结果。
