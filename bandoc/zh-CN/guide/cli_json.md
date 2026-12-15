@@ -179,10 +179,10 @@
 
 ```json
 {"version":1,"data":{
-  "schema_version":3, "dry_run":true,
+  "schema_version":4, "dry_run":true,
   "files":[
     {"path":"strats/demo.go","kind":"strategy","status":"converted_manual","applied":8,
-     "sites":[{"line":29,"severity":"manual","rule":"manual","reason":"OnWsTrades: merge into OnData (ev.Role) by hand","suggest":"..."}],"notes":[]},
+     "sites":[{"line":29,"new_line":41,"severity":"manual","rule":"manual","reason":"OnWsTrades: merge into OnData (ev.Role) by hand","suggest":"..."}],"notes":[]},
     {"path":"bt.yml","kind":"config","status":"converted","applied":7,
      "sites":[{"key":"kline_source","severity":"review","rule":"key-removed","reason":"reserved key that no entry read"}],
      "notes":[{"key":"bt_compat","message":"bt_compat: v0.9 switches on ... remove the key to get the current defaults ..."}]}],
@@ -195,9 +195,11 @@
 | `files[]` | 每个处理的文件一项，按 `path` 排序（多个参数时带参数目录名前缀）；目录里不是 banbot 配置的 `.yml` 不出现 |
 | `kind`、`status` | `strategy`/`config`；`converted`（已改写，无需人工）、`converted_manual`（含 `manual` 位置）、`unchanged`、`failed`（`error` 说明，其余文件照常转换） |
 | `applied` | 该文件应用的改写条数 |
-| `sites[]` | 需要注意的位置：策略为 `line`（转换后文件的行号），配置为 `key`（键路径）；`severity` 为 `manual`（阻塞退出码）或 `review`（只需复核）；`rule`、`reason`，以及可直接替换的 `suggest`（可省略）。稳定 import 集合之外的 `pkg.Name` 以规则 `outside-stable-set` 报告；配置里被删除的键以规则 `key-removed` 报告，未知键一律出现在这里，不会静默丢弃 |
+| `sites[]` | 需要注意的位置：策略为 `line`（**原文件**即转换前的行号）与 `new_line`（**转换后文件**里同一处的行号；转换会增删、移动行，两者通常不同，没有任何改写使行数变化时相等；只在转换删除了该处代码时省略，始终输出的前提是该处在转换后仍存在），配置为 `key`（键路径）；`severity` 为 `manual`（阻塞退出码）或 `review`（只需复核）；`rule`、`reason`，以及可直接替换的 `suggest`（可省略）。稳定 import 集合之外的 `pkg.Name` 以规则 `outside-stable-set` 报告；配置里被删除的键以规则 `key-removed` 报告，未知键一律出现在这里，不会静默丢弃 |
 | `notes[]` | 不需要决定的说明（`key`、`message`） |
 | `summary`、`needs_manual` | 按状态与严重程度的计数；任一文件失败或有 `manual` 位置时 `needs_manual` 为 `true`，此时退出码为 `1`，结果仍在 `data` 中 |
+
+`schema_version` 4：`sites[].line` 在 3 及以前对 `manual` 位置是转换后文件的行号、对 `review` 位置是发现它的那一轮改写所面对的中间源码的行号，现统一为原文件行号，新增 `new_line`。
 
 输出只含路径、规则 id、行号、键路径和固定说明，不含源码文本或配置值。路径不存在、`--diff` 与 `--json` 同用或 `--bt-compat` 取值非法时为 `invalid_arguments`（退出码 `2`）。
 

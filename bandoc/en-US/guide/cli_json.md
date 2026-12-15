@@ -179,10 +179,10 @@ The batch conversion command (see the [upgrade guide](./upgrade_guide.md)): the 
 
 ```json
 {"version":1,"data":{
-  "schema_version":3, "dry_run":true,
+  "schema_version":4, "dry_run":true,
   "files":[
     {"path":"strats/demo.go","kind":"strategy","status":"converted_manual","applied":8,
-     "sites":[{"line":29,"severity":"manual","rule":"manual","reason":"OnWsTrades: merge into OnData (ev.Role) by hand","suggest":"..."}],"notes":[]},
+     "sites":[{"line":29,"new_line":41,"severity":"manual","rule":"manual","reason":"OnWsTrades: merge into OnData (ev.Role) by hand","suggest":"..."}],"notes":[]},
     {"path":"bt.yml","kind":"config","status":"converted","applied":7,
      "sites":[{"key":"kline_source","severity":"review","rule":"key-removed","reason":"reserved key that no entry read"}],
      "notes":[{"key":"bt_compat","message":"bt_compat: v0.9 switches on ... remove the key to get the current defaults ..."}]}],
@@ -195,9 +195,11 @@ The batch conversion command (see the [upgrade guide](./upgrade_guide.md)): the 
 | `files[]` | One entry per processed file, sorted by `path` (prefixed with the argument directory's name when there are several arguments); a `.yml` in a directory that is not a banbot configuration does not appear |
 | `kind`, `status` | `strategy`/`config`; `converted` (rewritten, nothing left to do), `converted_manual` (has `manual` sites), `unchanged`, `failed` (`error` says why; the other files are still converted) |
 | `applied` | Number of rewrites applied to the file |
-| `sites[]` | Places that need attention: a `line` (of the converted file) for a strategy, a `key` path for a configuration; `severity` is `manual` (blocks the exit status) or `review` (only asks for a look); `rule`, `reason`, and a `suggest` replacement that can be used as it is (optional). A `pkg.Name` outside the stable import set is reported with rule `outside-stable-set`; a key removed from a configuration with rule `key-removed`, so an unknown key always appears here and is never dropped silently |
+| `sites[]` | Places that need attention: a `line` (of the **original** file, before the conversion) and a `new_line` (of the same site in the **converted** file: the conversion adds, removes and moves lines, so they usually differ, and they are equal when nothing above the site changed the line count; always present while the site survives the conversion, omitted only when the conversion removed the code of the site) for a strategy, a `key` path for a configuration; `severity` is `manual` (blocks the exit status) or `review` (only asks for a look); `rule`, `reason`, and a `suggest` replacement that can be used as it is (optional). A `pkg.Name` outside the stable import set is reported with rule `outside-stable-set`; a key removed from a configuration with rule `key-removed`, so an unknown key always appears here and is never dropped silently |
 | `notes[]` | Statements that ask for no decision (`key`, `message`) |
 | `summary`, `needs_manual` | Counts per status and severity; `needs_manual` is `true` when any file failed or has a `manual` site, and the exit status is then `1` with the result still in `data` |
+
+`schema_version` 4: until version 3 `sites[].line` was the line in the converted file for a `manual` site and the line in the intermediate source of the rewrite pass that found it for a `review` site; it is now always the line in the original file, and `new_line` is new.
 
 The output carries paths, rule ids, line numbers, key paths and fixed texts only, never source text or configuration values. A missing path, `--diff` together with `--json` or an invalid `--bt-compat` value is `invalid_arguments` (exit status `2`).
 

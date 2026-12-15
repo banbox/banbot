@@ -56,6 +56,7 @@ func StableName(pkgPath, name string) bool {
 // OutsideRef is one reference of a source to a name outside the stable set.
 type OutsideRef struct {
 	Line   int
+	off    int
 	Qual   string // the qualifier as written (the import name)
 	Path   string // the import path
 	Name   string
@@ -86,7 +87,7 @@ func OutsideStableSet(name string, src []byte) ([]OutsideRef, error) {
 			return true
 		}
 		if imp := imps[id.Name]; imp != "" && !StableName(imp, sel.Sel.Name) {
-			out = append(out, OutsideRef{Line: fset.Position(sel.Pos()).Line, Qual: id.Name, Path: imp, Name: sel.Sel.Name,
+			out = append(out, OutsideRef{Line: fset.Position(sel.Pos()).Line, off: fset.Position(sel.Pos()).Offset, Qual: id.Name, Path: imp, Name: sel.Sel.Name,
 				Symbol: imp + "." + sel.Sel.Name})
 		}
 		return true
@@ -121,7 +122,7 @@ func outsideItems(name string, src []byte, skipped []Item) []Item {
 		if why := outsideWhy[path.Base(ref.Path)+"."+ref.Name]; why != "" {
 			reason += ": " + why
 		}
-		items = append(items, Item{Rule: RuleOutsideSet, Line: ref.Line, Reason: reason})
+		items = append(items, Item{Rule: RuleOutsideSet, Line: ref.Line, off: ref.off, Reason: reason})
 	}
 	return items
 }

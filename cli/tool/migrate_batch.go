@@ -14,8 +14,10 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// MigrationSchemaVersion is the version of the MigrationReport JSON shape.
-const MigrationSchemaVersion = 3
+// MigrationSchemaVersion is the version of the MigrationReport JSON shape. Version 4: a site's line is the line of
+// the original file and new_line the line in the converted file (until version 3 a manual site carried the line of the
+// converted file and a review site the line of the source of the rewrite pass that found it).
+const MigrationSchemaVersion = 4
 
 // File kinds and statuses of MigrationFile.
 const (
@@ -40,7 +42,13 @@ const (
 
 // MigrationSite is one place that needs attention: a source line of a strategy or a key path of a configuration.
 type MigrationSite struct {
-	Line     int    `json:"line,omitempty"`
+	// Line is the line of the site in the original file, before the conversion (1-based).
+	Line int `json:"line,omitempty"`
+	// NewLine is the line of the same site in the converted file (--out target or the rewritten file; with --dry-run
+	// the file that would be written). The converter rewrites lines, so it usually differs from Line. It is omitted
+	// when the converted file has no counterpart (the conversion removed the code of the site) and for configuration
+	// sites, which have a Key instead.
+	NewLine  int    `json:"new_line,omitempty"`
 	Key      string `json:"key,omitempty"`
 	Severity string `json:"severity"`
 	Rule     string `json:"rule"`
@@ -255,12 +263,17 @@ func convertStrategy(file *MigrationFile, in migrationInput, raw []byte) []byte 
 	}
 	file.Applied = len(res.Applied)
 	for _, item := range res.Skipped {
-		file.Sites = append(file.Sites, MigrationSite{Line: item.Line, Severity: SeverityManual, Rule: item.Rule, Reason: item.Reason, Suggest: item.Suggest})
+		file.Sites = append(file.Sites, MigrationSite{Line: item.Line, NewLine: item.NewLine, Severity: SeverityManual, Rule: item.Rule, Reason: item.Reason, Suggest: item.Suggest})
 	}
 	for _, item := range res.Review {
-		file.Sites = append(file.Sites, MigrationSite{Line: item.Line, Severity: SeverityReview, Rule: item.Rule, Reason: item.Reason, Suggest: item.Suggest})
+		file.Sites = append(file.Sites, MigrationSite{Line: item.Line, NewLine: item.NewLine, Severity: SeverityReview, Rule: item.Rule, Reason: item.Reason, Suggest: item.Suggest})
 	}
-	sort.SliceStable(file.Sites, func(i, j int) bool { return file.Sites[i].Line < file.Sites[j].Line })
+	sort.SliceStable(file.Sites, func(i, j int) bool {
+		if file.Sites[i].Line != file.Sites[j].Line {
+			return file.Sites[i].Line < file.Sites[j].Line
+		}
+		return file.Sites[i].NewLine < file.Sites[j].NewLine
+	})
 	file.finish(!bytes.Equal(out, raw))
 	return out
 }

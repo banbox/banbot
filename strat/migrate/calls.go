@@ -412,11 +412,11 @@ func (p *pass) assign(x *ast.AssignStmt) {
 }
 
 // fixImports adds the imports the rewrites need and drops `core` when nothing uses it any more.
-func fixImports(name string, src []byte, needs, drops map[string]bool) ([]byte, error) {
+func fixImports(name string, src []byte, needs, drops map[string]bool) ([]byte, *stage, error) {
 	fset := token.NewFileSet()
 	file, err := parser.ParseFile(fset, name, src, parser.ParseComments)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	have := map[string]*ast.ImportSpec{}
 	for _, spec := range file.Imports {
@@ -494,7 +494,11 @@ func fixImports(name string, src []byte, needs, drops map[string]bool) ([]byte, 
 	for _, e := range edits {
 		out = append(out[:e.start], append([]byte(e.text), out[e.end:]...)...)
 	}
-	return format.Source(out)
+	formatted, err := format.Source(out)
+	if err != nil {
+		return nil, nil, err
+	}
+	return formatted, newStage(src, edits, out, formatted), nil
 }
 
 // isLen reports whether n is a call of the builtin len.
