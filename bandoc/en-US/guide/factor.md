@@ -58,6 +58,7 @@ These keys sit directly under a `run_policy[]` entry, next to `name`, `engine`, 
 | `decision` | Decision and fill timing: `latency_ms` (default 1), `expiry_ms` (default 60000, must exceed `latency_ms`), `max_pending` (default 64), `interval_ms`, `delay_ms`, `source_event_decisions`/`source`/`timeframe` |
 | `universe` (alias `rolling_universe`) | Point-in-time rolling liquidity universe; see below |
 | `research` | `labels`, `label_wait_ms`, `panel` |
+| `screen` | Stock-selection funnel: conditions, ranking, top N; see [Stock-selection funnel](#stock-selection-funnel) |
 | `manifest.costs` | `fee_rate`, `slippage_rate`, `funding_policy`, `funding_apr` |
 | `funding_source`, `initial_nav`, `max_records`, `archive` | Funding stream, initial NAV, record cap, immutable archive input |
 | `option_expiry_source`, `terminal_settlement_source` | Events replay only: source names that drive option expiry and terminal settlement; live rejects them |
@@ -365,6 +366,32 @@ A replay universe can also come from membership: `universe: {mode: members, grou
 These inputs are supplied by assembly: an embedding Go program sets `runner.Config.FinLoader = runner.NewOrmFin(q)` and `runner.Config.Membership` (from `refdata.LoadMembershipIndex`), and calls `Live.RefreshFundamentals` after new reports are stored in live runs. The config-driven `factor` commands inject them automatically when storage is available: fundamentals are read from storage (`runner.NewStorageFin`) and the membership history is loaded once (`runner.LoadStorageMembership`); the data must already be synced, see [Point-in-time fundamentals](./fundamentals.md). These references work on the decision timeframe only and cannot be used inside `mtf.asof`; a formula set must reference at least one data-stream field.
 
 Daily research panels (`fpanel.PanelStore.FinPanel`, `fpanel.AlignBars`, `fpanel.PanelRank` and related) use the same alignment and staleness rules, are cached in chunks of one reference-calendar year, and a new report invalidates only chunks at or after its publication time.
+
+### Stock-selection funnel
+
+`screen` narrows the investable and tradable sets of every decision step by step: conditions, then a ranking, then the top N. It uses the same expression language as `expressions` (`kline.close`, `fin_*`, `member("index:000300.SH")`, `in_index(...)`, `has_flag(...)`, `ts.*`, `cs.*`); there is no second language. Steps compile into the factor plan as columns `screen_<name>` and `screen_rank`, so they read exactly the point-in-time data the policy itself reads.
+
+```yaml
+run_policy:
+  - name: Selected
+    engine: factor
+    factor:
+      expressions: {...}
+      screen:
+        detail: true             # also report the names after every step
+        steps:                   # a condition keeps a name whose value is valid and > 0
+          - {name: index, expr: 'in_index("000300.SH")'}
+          - {name: not_st, expr: '1 - has_flag("risk_warning")'}
+          - {name: liquid, expr: 'ts.sma(kline.volume, 20) > 1e6'}
+        rank: {expr: 'cs.zscore(ts.return(kline.close, 20))', order: desc}
+        top: 20                  # rank and top come together
+```
+
+Names are `[a-z][a-z0-9_]*` (at most 32 characters, at most 32 steps, `rank` is reserved) and must not collide with an output of the expressions. A name without a valid value (not yet listed, delisted, without data at that time) fails every condition that reads it and is counted as `invalid` in the step that dropped it. Each decision narrows `Investable` and `Tradable` to the selection and adds the `screen-funnel` diagnostic (`{schema_version, decision_time, steps[]{name kind expr remaining dropped invalid sids?}, selected}`; `sids` only with `detail: true`) to the decision event; `screen_*` columns also appear in panel and evaluation output. This funnel belongs to a factor policy; it is not a `markets.<label>.universe` producer.
+
+`bot screen --policy NAME --asof T [--from T] --json` previews it without a run: a read-only replay that ends at the last decision at or before `T`, so nothing after `T` is read, and prints the steps with `remaining`, `dropped`, `invalid` and the names after each step (fields in the [CLI JSON contract](./cli_json.md#factor-session-queries)). A run of the same policy selects the same names at the same decision. A recursive indicator such as `ema` depends on where the replay starts, so pass `--from` equal to the run start to reproduce a selection exactly.
+
+`bot factor-values --policy NAME --spec formula.yml --sid 12 --sid 15 --from T --to T --json` previews the values of an expression document for chosen instruments in a bounded window, computed through the same session as a run; the limits (instruments, days, rows) and the `bounds_exceeded` error are in the same section.
 
 ### Fundamentals fields
 

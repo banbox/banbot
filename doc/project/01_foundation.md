@@ -57,6 +57,7 @@
 | `config/raw.go` | `Raw`、`FieldOrigin`（`Source/Kind/Env`）、`LoadRaw`/`ParseRaw(raws, paths, env)`、分层读取与合并（`parseRawLayers`、`configDocument`、`mergeConfigLayer`、`recordLayerOrigins`、`${VAR}` 展开的 env 来源、`parseRawLayers` 的用户级层标记）、`Raw.decode`（拆出账户执行键、按 tag 拒绝未知键、解码策略） |
 | `config/spec.go` | `Spec`：`View/DataDir/StrategyDir/Location/ParsePath/DefaultAccount`、派生（`Derive/DeriveForRun/WithDirs/Clone/WithExecutionMode`）、`ForRuntime`、`EffectiveYAML`、`Hash`、`ResolvePath`、`Origin(s)`、`Resolve`（运行时解析品种名的唯一就地写入点）、`MarshalYAML`；`Raw.Spec`、`LoadSpec`、`ParseSpec`、`ParseSpecFiles`、`LoadRuntimeSpec` |
 | `config/market_rules.go` | `MarketRules`（`markets.<label>.rules`：`class`/`symbols` 原始补丁，`Raw()` 取出后由 `rule.ParseMarketPatches` 解析为 `rule.Patch`，语义见 `10_rule.md`） |
+| `config/market_block.go` | `MarketCatalogItem`（`tool markets` 条目的配置侧形状，`(*MarketConfig).CatalogItem`）、`MarketBlock`/`MarketBlockYAML`：由目录条目生成最小合法 `markets.<标签>` 块并经 `normalizeMarket` 校验（`MarketCatalogItemSchemaVersion` = 1） |
 | `config/shallow.go` | `normalizeConfigLayer`（处理 `engine`、`factor` 块展开、`execution.accounts` 别名、密码规范化）；`normalizeMarketLayer`（拒绝已移除的根键 `removedRootKeys` 与嵌套在场所名下的账户凭据、把标量写法的 `asset/kind/quote/settle` 与策略 `markets` 规范为列表）；市场、账户、规则的未知键由 tag 驱动的已知键检查报告 |
 | `config/advanced.go` | 因子引擎高级区块（data/execution/accounts/run_policy 因子键）的声明式表：`advancedSections`（各嵌套层级允许的键，按顺序首个匹配）与 `advancedRules`（值的类型/枚举/范围），`validateAdvanced` 据此校验；`ParseDurationOverride` |
 | `config/migration.go` | 配置路径规范化与原子写回（`WriteConfigAtomic`，带路径锁、过期字节校验、临时文件 + rename） |

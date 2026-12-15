@@ -126,6 +126,14 @@
 | `policy.go` | 绝对数量分配执行（`ExecuteAllocation`）、`PolicyEvidence`、`RestorePolicy`、`AcceptProposal` |
 | `terminal.go` | 终止结算与终止标的报价豁免（`ApplyTerminalSettlement`） |
 
+### factor/screen（选股漏斗）
+
+| 文件 | 作用 |
+|---|---|
+| `screen.go` | 纯函数包，不依赖运行时：`Definition{Steps[]{Name,Expr}, Rank{Expr,Order}, Top, Detail}`（`run_policy[].factor.screen`）、`Validate`（名称 `^[a-z][a-z0-9_]{0,31}$`、`rank` 保留、至多 `MaxSteps` = 32 步、`rank` 与 `top` 同现、`order` 为 asc/desc）、`Outputs`/`Columns`（计划列 `screen_<名称>` 与 `screen_rank`）、`Apply(def, frame, candidates) Report`。条件步保留“取值有效且 > 0”的品种，取值无效的计入 `invalid`；排名步按取值排序（并列按 sid）后取前 `Top`。`Report{schema_version,decision_time,steps[]{name,kind,expr,remaining,dropped,invalid,sids?},selected}`，`kind` 为 `candidates`/`filter`/`rank`，`sids` 仅 `Detail` 时输出；`DiagnosticCode` = `screen-funnel`。 |
+
+接入：`runner.DecisionConfig.Screen`（`decision.go` 的 `screenedExpressions` 把漏斗各步并入克隆的 `expr.Spec` 输出，与用户输出重名为错误；默认合成列不含 `screen_*`）；`decisionEngine.buildPortfolio` 是回放与实盘共用的唯一入口，`screen == nil` 时只多一次空指针判断，否则 `applyScreen` 把 `Investable`/`Tradable` 收窄为选中的品种（宇宙版本不变）并追加 `screen-funnel` 诊断（Detail 为 JSON 的 `Report`）。配置键 `screen`/`steps`/`rank`/`top`/`detail`/`expr`/`order` 在 `config/advanced.go` 校验。漏斗只服务因子策略，不是 goods 的 `markets.<标签>.universe` 生成器。预览（`entry/factor_screen.go`）与运行共用同一编译与评估，所以逐决策选出同一批品种（`TestScreenPreviewEqualsTheRun`）。
+
 ### factor/research（研究）
 
 | 文件 | 作用 |

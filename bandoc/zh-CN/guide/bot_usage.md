@@ -25,6 +25,8 @@ bot --version
 | `bot tool fin-rows` / `constituents` / `yield-curve --json` | 基本面行（`--as-of-ms` 防前视）、指数成分（按组与时刻）、收益率曲线的只读读取，见[CLI JSON 契约](./cli_json.md#行情与参考数据读取) |
 | `bot tool bars --sid 42 --timeframe 1d --json` | 已存 K 线的只读读取（`--start-ms/--end-ms`、`--adjust`、`--fields`、`--cursor`）；`--unfinished` 读未完成 bar，`--coverage` 读覆盖与缺口，`--factors` 读复权因子 |
 | `bot tool fx-rates --base USD --quote CNY --json` | 已存的日汇率；`--engine` 给出引擎在指定时刻换算所用的汇率及其来源，口径见[多市场配置](./multi_market.md) |
+| `bot tool market-block --item item.json --json`、`bot tool suggest-values --sid 42 --market cn_future --json` | 由市场目录条目生成最小合法的 `markets.<标签>` 块（离线）；已存品种的一手名义、最小下单金额、下单金额、保证金与钱包建议值，标明为建议，输入缺失时给类型化原因而不是数字，见[多市场配置](./multi_market.md) |
+| `bot factor-values --spec f.yml --sid 12 --from T --to T --json`、`bot screen --policy P --asof T --json` | 经运行自己的会话有界只读预览因子值；预览某时刻的选股漏斗，见 [CLI JSON 契约](./cli_json.md#因子会话查询) |
 | `bot tool capabilities --json`、`bot tool venues --json` | 各规则 profile 声明的能力（`--coverage` 另读库内基本面、成分与汇率的覆盖）、交易所注册表的场所清单；不带 `--coverage` 时离线 |
 | `bot tool expr-catalog --json`、`bot tool sdk-imports --json` | 表达式函数、K 线字段与基本面字段目录；策略项目的稳定 import 集合。均离线 |
 | `bot tool instrument-names import --file names.csv --json` | 导入用户提供的品种显示名（`--dry-run` 只检查不写入）；幂等，有记录问题时整批不写（TimescaleDB 写入是单个事务；QuestDB 中途失败时重跑补齐，见[数据库](./database.md)） |

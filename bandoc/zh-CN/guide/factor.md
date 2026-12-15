@@ -58,6 +58,7 @@ run_policy:
 | `decision` | 决策与成交时点：`latency_ms`（默认 1）、`expiry_ms`（默认 60000，须大于 `latency_ms`）、`max_pending`（默认 64）、`interval_ms`、`delay_ms`、`source_event_decisions`/`source`/`timeframe` |
 | `universe`（别名 `rolling_universe`） | 时点滚动流动性宇宙，见下文 |
 | `research` | `labels`、`label_wait_ms`、`panel` |
+| `screen` | 选股漏斗：条件、排名、前 N，见[选股漏斗](#选股漏斗) |
 | `manifest.costs` | `fee_rate`、`slippage_rate`、`funding_policy`、`funding_apr` |
 | `funding_source`、`initial_nav`、`max_records`、`archive` | 资金费流、初始净值、记录上限、不可变归档输入 |
 | `option_expiry_source`、`terminal_settlement_source` | 仅 events 回放：驱动期权到期与终止结算的数据源名，live 不接受 |
@@ -365,6 +366,32 @@ expressions:
 这些输入由装配提供：嵌入式 Go 程序设置 `runner.Config.FinLoader = runner.NewOrmFin(q)` 与 `runner.Config.Membership`（取 `refdata.LoadMembershipIndex` 的结果），实盘在新报告入库后调用 `Live.RefreshFundamentals`。配置文件启动的 `factor` 命令在存储可用时自动注入：基本面从存储读取（`runner.NewStorageFin`），成分关系载入一次（`runner.LoadStorageMembership`），数据需要已经同步，见[时点基本面数据](./fundamentals.md)。这些引用只能用于决策周期，不能放进 `mtf.asof`；公式至少要引用一个数据流字段。
 
 研究用的日频面板（`fpanel.PanelStore.FinPanel`、`fpanel.AlignBars`、`fpanel.PanelRank` 等）使用相同的对齐与陈旧规则，按参考日历的自然年分块缓存，新报告只使其发布时间之后的块失效。
+
+### 选股漏斗
+
+`screen` 在每次决策时逐步收窄可投资与可交易集合：条件、排名、前 N。它用与 `expressions` 相同的表达式语言（`kline.close`、`fin_*`、`member("index:000300.SH")`、`in_index(...)`、`has_flag(...)`、`ts.*`、`cs.*`），没有第二种语言。各步作为 `screen_<名称>` 和 `screen_rank` 列编进因子计划，因此读到的就是策略本身读到的时点数据。
+
+```yaml
+run_policy:
+  - name: Selected
+    engine: factor
+    factor:
+      expressions: {...}
+      screen:
+        detail: true             # 同时输出每步之后的名单
+        steps:                   # 条件：取值有效且 > 0 的品种保留
+          - {name: index, expr: 'in_index("000300.SH")'}
+          - {name: not_st, expr: '1 - has_flag("risk_warning")'}
+          - {name: liquid, expr: 'ts.sma(kline.volume, 20) > 1e6'}
+        rank: {expr: 'cs.zscore(ts.return(kline.close, 20))', order: desc}
+        top: 20                  # rank 与 top 必须同时出现
+```
+
+名称为 `[a-z][a-z0-9_]*`（至多 32 个字符、至多 32 步，`rank` 保留），且不能与 expressions 的输出重名。没有有效取值的品种（未上市、已退市、当时无数据）读到它的每个条件都通不过，并在剔除它的那一步计入 `invalid`。每次决策把 `Investable` 与 `Tradable` 收窄为选出的品种，并在决策事件上加 `screen-funnel` 诊断（`{schema_version, decision_time, steps[]{name kind expr remaining dropped invalid sids?}, selected}`，`sids` 仅 `detail: true` 时输出）；`screen_*` 列也会出现在 panel 与评估输出中。漏斗属于因子策略，不是 `markets.<标签>.universe` 的生成器。
+
+`bot screen --policy 名称 --asof T [--from T] --json` 无需运行即可预览：只读回放，止于不晚于 `T` 的最后一次决策，所以不读 `T` 之后的任何数据；输出每步的 `remaining`、`dropped`、`invalid` 与各步之后的名单（字段见 [CLI JSON 契约](./cli_json.md#因子会话查询)）。同一策略的运行在同一决策选出同一批品种。`ema` 这类递归指标取决于回放起点，要逐位复现请让 `--from` 等于运行起点。
+
+`bot factor-values --policy 名称 --spec formula.yml --sid 12 --sid 15 --from T --to T --json` 预览表达式文档在指定品种、有界窗口内的取值，经与运行相同的会话计算；品种数、天数、行数的上限与 `bounds_exceeded` 错误见同一节。
 
 ### 基本面字段
 
