@@ -389,6 +389,12 @@
 | W24-LIVECHK | 两项安全发现。(1) 实盘启动账户检查：`checkLiveAccounts` 在 `Markets.AccountExchange` 报错（账户跨多个会话）时记 WARN 后继续，函数级可复现；实际启动路径上多会话账户先被 `resolveAccountVenue` 拒绝，未发现能带着未检查账户上线的路径。改为与 `tool check-account` 共用 `checkAccountTypes`：市场集合绑定的每个账户的每个市场类型都检查，任一失败即账户失败，无法检查即阻止启动，文本遮蔽凭据；多类型账户的 `wallet_amounts` 下限取最大钱包比较；新增 `verifyGate`，同一次运行的账户全部通过之前没有机器人越过 verify。(2) `OnPostApi` 把 `core.ApiClient`（含 API 令牌，即用户口令，以及全部账户角色、IP、UA）交给策略：改为 `strat.ApiCaller{User, Roles}`，`core.ApiClient` 删除，迁移器与迁移表、`sdk-imports` golden、稳定面快照同步；可达面守卫新增凭据规则（548 个可达类型零发现） | 完成 | 启动路径排查结论与未改的三点（内嵌不拒对冲模式、权限未知放行、杠杆分档回退）记入 integration 状态文档 §4 |
 | W24-IDLE | 空闲成本两项。(A) 空闲挂单节拍每次写一个无操作计划和 `target-revision:` 校验点（约 21 KB、6000 次分配/节拍，100 单 28 KB/28 ms）：自主节拍经 `PrepareUnlessUnchanged` 在决策无变化时不写不发，校验点条件 upsert，账户打开时清理历史 `pending-tick-*`；节拍写入降为 0 字节，100 单 28.3→12.0 ms。(B) `settlePageLocked` 每页重建全部 lot 视图且 `Journal.Lots` 永不裁剪：已结算 lot 跳过重建，1 小时后移出 journal 并留墓碑；2000 个历史 lot 每页 13.9 ms/114094 次分配降到 0.24 ms/80 次分配。 | 完成 | 嵌入式 hub 的 1 秒节拍是完整节拍而非“只上报”，与 worker 节拍经 `WithState` 串行，保留；`Journal.Commands` 仍不裁剪；空闲读取（约 25 次快照读/节拍）未处理；SQLite 文件裁剪后不收缩（需离线 VACUUM）。 |
 
+## 第 25 波
+
+| 任务 | 内容 | 状态 | 备注 |
+|---|---|---|---|
+| W25-HEDGE | 实盘双向（对冲）持仓模式统一。此前：内嵌启动不拒绝双向账户，Hub 注册与 Binance `VerifyExecution` 拒绝，`BanexgExecutionProof.TwoSidedPositions` 只在测试替身里为真（`banexgTransport.Verify` 不带出）。现在：一个策略键 `accounts.<名>.position_mode`（`oneway` 默认 / `hedge` / `auto`）与一个判定函数 `preflight.EvaluatePositionMode`（类型化问题 `position_mode_mismatch/unsupported/unknown`，场所无能力声明则不检查），内嵌 gate、Hub 注册（`HubAccountConfig.PositionMode`）、`tool check-account`（`schema_version` 3）与 Dashboard 一致；生效模式为双向时合约品种追加规则层 `position: {mode: hedge}`（同层经 `HubInstrumentMarket.Override` 发往 Hub），会话证明由 banexg 带出，品种形状与证明不符适配器构造即拒绝。不做场所侧“单向模拟”：双向品种的账本本就先平相反一侧再开仓。切换：Dashboard 面板 + `POST /position_mode`（`admin`，`RemoteActionSetPositionMode` 审计，账户 owner 单写者内执行，要求无持仓无在途单，回读并重判，返回 `restart_required`）、停机后 `tool position-mode`；gate 失败文案指向两者（gate 先于 Dashboard 运行，故需要 CLI）。banexg：`PositionModeCaps`/`PositionModeFetcher`/`PositionModeSetter`、`ExecutionProof.TwoSidedPositions`，Binance/Aster/OKX/BingX 实现，`banexgtest.PositionModeAccount` 模拟双向语义。决策：实盘杠杆分档加载失败改为启动失败；交易权限未知放行并记 `trade_permission_unknown` 告警。测试：fake venue 增账户级单向/双向规则，覆盖入场/部分平仓/全平/空头/重启恢复/切换（允许、有持仓拒绝、无权限）两种模式，Hub 注册与检查矩阵 | 完成 | 未验证：真实账户的切换与错误码（-4059/-4067/-4068/OKX 59000）；OKX、BingX 的设置接口仅依据文档；交易所原生条件单（止损）未在假场所模拟 |
+
 ## 运维记录
 
 - 2026-12-12：并行 agent 构建使 `/Volumes/Ti600/Caches/go-build` 增至 134G，卷写满（剩 32M）。清理 3 小时内未使用的缓存条目并移除已合并 worktree 后恢复到 112G 可用。后续并行波次需监控磁盘，必要时用 `-p` 限制并发。

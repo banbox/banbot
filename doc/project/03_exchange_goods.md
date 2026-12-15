@@ -5,7 +5,7 @@
 ## 定位与职责
 
 - **exg/**：banbot 与 banexg 之间的薄适配层，按职责拆成四个子包（根目录 `exg/` 无 Go 代码）：
-  - `exg/venue`（能力访问）：诚实的能力检查 `Capability[T]`/`Supports[T]`/`Require[T]` 询问包装层之下的适配器，缺失时给出 `errs.CodeNotSupport` 类型错误（`NotSupported`、`IsNotSupported`）；会话只持有 `banexg.Venue` 核心接口，其余能力（下单、查询、订阅、资金费率 ...）都是 banexg 的可选小接口，调用点按需 `Require[T]`；通过**可选能力接口**获取交易所专有语义（符号解析、client order id、订单事件、归档 URL、账户导出、K 线日对齐），未实现时给出确定的降级或错误；价格与数量精度换算由调用方直接用 banexg `Venue` 的 `Prec*` 系列；
+  - `exg/venue`（能力访问）：诚实的能力检查 `Capability[T]`/`Supports[T]`/`Require[T]` 询问包装层之下的适配器，缺失时给出 `errs.CodeNotSupport` 类型错误（`NotSupported`、`IsNotSupported`）；`PositionModeCaps(exchange)` 读取场所声明的持仓模式能力（`banexg.PositionModeCaps`：是否支持双向、切换是否要求无持仓/无挂单），持仓模式的读取与切换是 banexg 的 `PositionModeFetcher`/`PositionModeSetter` 可选能力（Binance、Aster、OKX、BingX 实现），banbot 不为场所写特例；会话只持有 `banexg.Venue` 核心接口，其余能力（下单、查询、订阅、资金费率 ...）都是 banexg 的可选小接口，调用点按需 `Require[T]`；通过**可选能力接口**获取交易所专有语义（符号解析、client order id、订单事件、归档 URL、账户导出、K 线日对齐），未实现时给出确定的降级或错误；价格与数量精度换算由调用方直接用 banexg `Venue` 的 `Prec*` 系列；
   - `exg/market`（装配）：为每个 Runtime 按配置 `markets` 创建 `MarketCtx` 与场所会话（`NewMarkets`，无进程级默认交易所与实例缓存），把 `venues.<id>` 参数、市场类型、账户凭证翻译为 banexg options，并携带账户到场所的映射与 `markets.<label>.rules` 规则补丁；
   - `exg/calendarsync`：banexg 日历到 `calendar.Calendar` 的转换（`calendar_id` 推导）、持久化接口与同步/装载；
   - `exg/rulemap`：`banexg.Market` 到 `rule.Spec` 的映射。
