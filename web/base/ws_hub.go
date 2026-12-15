@@ -3,6 +3,7 @@ package base
 import (
 	"reflect"
 	"strconv"
+	"sync"
 
 	"github.com/banbox/banbot/data"
 	dataspider "github.com/banbox/banbot/data/spider"
@@ -37,13 +38,42 @@ func seriesRowSchema() *jsonschema.Schema {
 
 // WsHub serves the series WebSocket of one API server: a wshub.Hub keyed by instrument sid.
 // Publish never blocks (see wshub), so monitoring cannot hold up the trading event loop.
+//
+// A server that runs several account runtimes feeds one hub from all of them: each instrument is streamed by the
+// first source that publishes it (PublishFrom), so a market shared by two accounts is not pushed twice, and a
+// subscription resolves its symbol against every attached runtime in turn.
 type WsHub struct {
-	deps *data.RuntimeDeps
-	hub  *wshub.Hub[int32]
+	deps   *data.RuntimeDeps
+	hub    *wshub.Hub[int32]
+	mu     sync.RWMutex
+	others []*data.RuntimeDeps
+	owner  sync.Map // sid -> source name of the runtime streaming it
 }
 
 func NewWsHub(deps *data.RuntimeDeps) *WsHub {
 	return &WsHub{deps: deps, hub: wshub.New[int32](wshub.Options{})}
+}
+
+// AddDeps lets subscriptions also resolve instruments of another account runtime.
+func (h *WsHub) AddDeps(deps *data.RuntimeDeps) {
+	if deps == nil {
+		return
+	}
+	h.mu.Lock()
+	h.others = append(h.others, deps)
+	h.mu.Unlock()
+}
+
+// PublishFrom is Publish for one of several sources: the instrument is streamed by the first source that
+// publishes it and later publications of the same instrument from other sources are dropped.
+func (h *WsHub) PublishFrom(source string, msg *dataspider.SeriesMsg) {
+	if msg == nil || len(msg.Rows) == 0 || !h.hub.Subscribed(msg.Rows[0].Sid) {
+		return
+	}
+	if owner, _ := h.owner.LoadOrStore(msg.Rows[0].Sid, source); owner != source {
+		return
+	}
+	h.Publish(msg)
 }
 
 func (h *WsHub) Close() { h.hub.Close() }
@@ -79,7 +109,22 @@ func (h *WsHub) parseSymbol(ref InstrumentRef) (*orm.Instrument, *errs.Error) {
 	if h.deps == nil || h.deps.Symbols == nil {
 		return nil, errs.NewMsg(errs.CodeParamRequired, "runtime symbol state is required")
 	}
-	return ResolveInstrument(h.deps.Symbols, ref)
+	ins, err := ResolveInstrument(h.deps.Symbols, ref)
+	if err == nil {
+		return ins, nil
+	}
+	h.mu.RLock()
+	others := h.others
+	h.mu.RUnlock()
+	for _, deps := range others {
+		if deps.Symbols == nil {
+			continue
+		}
+		if ins, otherErr := ResolveInstrument(deps.Symbols, ref); otherErr == nil {
+			return ins, nil
+		}
+	}
+	return nil, err
 }
 
 // WsTopics describes the series socket topics for the generated TypeScript types.

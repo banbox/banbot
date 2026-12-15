@@ -29,6 +29,10 @@ func (h *Access) connectService() *connect.Service {
 	return h.ConnectSvc
 }
 
+// ConnectService is the pairing-token service of this handler set, opened on first use. A server with several
+// account runtimes hands the front's service to every account set so tokens are issued and redeemed in one place.
+func (h *Access) ConnectService() *connect.Service { return h.connectService() }
+
 func (h *Access) connectStore() (*pairing.Store, error) { return h.connectService().Store() }
 
 func (h *Access) apiUser(name string) *config.UserConfig {
@@ -124,10 +128,19 @@ func levelName(l mcp.Level) string {
 }
 
 func (h *Access) RegConnectAPI(app *fiber.App, auth fiber.Handler, cfg config.LiveMCPConfig) {
-	ops := h.ConnectOps(cfg)
-	// The pairing code is the credential of the exchange, so no login is required.
-	op.Fiber(app.Group("/api"), op.FiberOptions{Principal: h.RequestPrincipal}, ops[0])
-	op.Fiber(app.Group("/api/bot", auth), op.FiberOptions{Principal: h.RequestPrincipal}, ops[1:]...)
+	h.RegConnectExchange(app, cfg)
+	h.RegConnectBot(app, auth, cfg)
+}
+
+// RegConnectExchange mounts the public pairing-code exchange. The pairing code is the credential of the exchange,
+// so no login is required.
+func (h *Access) RegConnectExchange(app *fiber.App, cfg config.LiveMCPConfig) {
+	op.Fiber(app.Group("/api"), op.FiberOptions{Principal: h.RequestPrincipal}, h.ConnectOps(cfg)[0])
+}
+
+// RegConnectBot mounts the logged-in pairing routes of the dashboard.
+func (h *Access) RegConnectBot(app *fiber.App, auth fiber.Handler, cfg config.LiveMCPConfig) {
+	op.Fiber(app.Group("/api/bot", auth), op.FiberOptions{Principal: h.RequestPrincipal}, h.ConnectOps(cfg)[1:]...)
 }
 
 type connectTokensOut struct {

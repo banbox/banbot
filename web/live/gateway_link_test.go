@@ -74,12 +74,17 @@ type linkGateway struct {
 }
 
 func startLinkGateway(t *testing.T, writes []string) *linkGateway {
+	return startLinkGatewayFor(t, writes, "acc")
+}
+
+// startLinkGatewayFor is a gateway whose node "robot" and the client grant cover the given accounts.
+func startLinkGatewayFor(t *testing.T, writes []string, accounts ...string) *linkGateway {
 	t.Helper()
 	dir := t.TempDir()
 	clients, nodes, conf := filepath.Join(dir, "clients.json"), filepath.Join(dir, "nodes.json"), filepath.Join(dir, "gw.json")
 	now := time.Now().UTC()
 	grant := map[string]any{"sha256": fmt.Sprintf("%x", sha256.Sum256([]byte(linkClientToken))), "subject": "agent", "audience": "link-test",
-		"issued_at": now.Add(-time.Minute), "expires_at": now.Add(time.Hour), "grants": map[string][]string{"robot": {"acc"}}}
+		"issued_at": now.Add(-time.Minute), "expires_at": now.Add(time.Hour), "grants": map[string][]string{"robot": accounts}}
 	if len(writes) > 0 {
 		grant["write_actions"] = map[string][]string{"robot": writes}
 	}
@@ -90,7 +95,7 @@ func startLinkGateway(t *testing.T, writes []string) *linkGateway {
 			t.Fatal(err)
 		}
 	}
-	token, err := gateway.IssueNodeToken(nodes, "robot", "Robot One", "", []string{"acc"}, time.Hour)
+	token, err := gateway.IssueNodeToken(nodes, "robot", "Robot One", "", accounts, time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}

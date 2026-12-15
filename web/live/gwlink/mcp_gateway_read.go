@@ -8,8 +8,10 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/banbox/banbot/biz"
@@ -54,19 +56,51 @@ func RegisterGatewayReadAPI(router fiber.Router, deps *biz.RuntimeDeps, cfg conf
 
 // RegisterGatewayRead is RegisterGatewayReadAPI with the dashboard market feed of the API server.
 func RegisterGatewayRead(router fiber.Router, deps *biz.RuntimeDeps, cfg config.GatewayReadConfig, market *common.DashboardMarket, opts ...GatewayReadOption) error {
-	options := newGatewayReadOptions(opts)
 	if deps == nil || !gateway.ValidIdentity(deps.DefaultAccount) {
 		return errors.New("gateway reads require a bound runtime account")
 	}
-	secret, err := gateway.ReadSecret(cfg.TokenEnv, cfg.TokenFile)
+	jwtSecret := ""
+	if view := deps.ConfigView(); view != nil && view.APIServer != nil {
+		jwtSecret = view.APIServer.JWTSecretKey
+	}
+	mux, err := NewGatewayReadMux(router, cfg, jwtSecret, opts...)
 	if err != nil {
 		return err
 	}
-	if view := deps.ConfigView(); view != nil && view.APIServer != nil && secret == view.APIServer.JWTSecretKey {
-		return errors.New("gateway reads require a separate credential")
+	return mux.Add(deps, market)
+}
+
+// GatewayReadMux is the one gateway read endpoint of a process: it authenticates the gateway and hands each request
+// to the reader of the account named in the request, one per bound account runtime.
+type GatewayReadMux struct {
+	cfg     config.GatewayReadConfig
+	options gatewayReadOptions
+	secret  string
+	mu      sync.RWMutex
+	readers map[string]*gatewayReader
+}
+
+// NewGatewayReadMux validates the credential and mounts the read route on router. Add binds the accounts.
+func NewGatewayReadMux(router fiber.Router, cfg config.GatewayReadConfig, jwtSecret string, opts ...GatewayReadOption) (*GatewayReadMux, error) {
+	secret, err := gateway.ReadSecret(cfg.TokenEnv, cfg.TokenFile)
+	if err != nil {
+		return nil, err
+	}
+	if secret == jwtSecret && jwtSecret != "" {
+		return nil, errors.New("gateway reads require a separate credential")
+	}
+	m := &GatewayReadMux{cfg: cfg, options: newGatewayReadOptions(opts), secret: secret, readers: map[string]*gatewayReader{}}
+	router.Post(gateway.NodeReadPath, m.handle)
+	return m, nil
+}
+
+// Add binds the runtime of one account to the endpoint.
+func (m *GatewayReadMux) Add(deps *biz.RuntimeDeps, market *common.DashboardMarket) error {
+	if deps == nil || !gateway.ValidIdentity(deps.DefaultAccount) {
+		return errors.New("gateway reads require a bound runtime account")
 	}
 	boundAccount := deps.DefaultAccount
-	subjects, err := gatewayGrantSubjects(cfg.Grants, boundAccount)
+	subjects, err := gatewayGrantSubjects(m.cfg.Grants, boundAccount)
 	if err != nil {
 		return err
 	}
@@ -75,15 +109,44 @@ func RegisterGatewayRead(router fiber.Router, deps *biz.RuntimeDeps, cfg config.
 	g := &gatewayReader{
 		link:         h,
 		registry:     h.LiveMCPRegistry(market),
-		options:      options,
-		secret:       secret,
-		expected:     sha256.Sum256([]byte(secret)),
+		options:      m.options,
+		secret:       m.secret,
+		expected:     sha256.Sum256([]byte(m.secret)),
 		boundAccount: boundAccount,
 		subjects:     subjects,
 		slots:        make(chan struct{}, 4),
 	}
-	router.Post(gateway.NodeReadPath, g.handle)
+	m.mu.Lock()
+	m.readers[boundAccount] = g
+	m.mu.Unlock()
 	return nil
+}
+
+// Remove unbinds an account when its runtime shuts down.
+func (m *GatewayReadMux) Remove(account string) {
+	m.mu.Lock()
+	delete(m.readers, account)
+	m.mu.Unlock()
+}
+
+// handle picks the reader of the requested account. A request for an account without a reader goes to any reader,
+// whose own checks answer it exactly like a request for a foreign account (401 for a bad credential before 403).
+func (m *GatewayReadMux) handle(c *fiber.Ctx) error {
+	account := c.Get(gateway.AccountHeader)
+	m.mu.RLock()
+	g := m.readers[account]
+	if g == nil {
+		for _, name := range slices.Sorted(maps.Keys(m.readers)) {
+			g = m.readers[name]
+			break
+		}
+	}
+	m.mu.RUnlock()
+	if g == nil {
+		c.Set(fiber.HeaderCacheControl, "no-store")
+		return gatewayReadError(c, fiber.StatusForbidden, "authorization", "account unavailable")
+	}
+	return g.handle(c)
 }
 
 // gatewayGrantSubjects validates the grant table and reports, per subject, whether it may read the bound account.

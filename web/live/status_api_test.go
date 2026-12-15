@@ -131,8 +131,8 @@ func TestDashboardStatusRuntimeForms(t *testing.T) {
 
 			app := fiber.New()
 			market := dashboard.RegisterDashboardMarket(app, deps)
-			server := &apiServer{marketFeed: market}
-			server.PublishSeries(&dataspider.SeriesMsg{Sid: 1, NotifySeries: dataspider.NotifySeries{
+			attachment := &Attachment{server: &apiServer{}, member: &member{market: market}}
+			attachment.PublishSeries(&dataspider.SeriesMsg{Sid: 1, NotifySeries: dataspider.NotifySeries{
 				TFSecs: 5, Rows: []*orm.DataSeries{{EndMS: now}},
 			}})
 			RegisterBotAPI(app.Group("/api/bot"), deps)

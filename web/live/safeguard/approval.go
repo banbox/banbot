@@ -1,7 +1,10 @@
 package safeguard
 
 import (
+	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"sync"
 	"time"
@@ -29,7 +32,12 @@ func (h *Safeguard) InitApprovals(cfg config.LiveMCPConfig) {
 			return
 		}
 	}
-	svc, err := approval.New(approval.Options{Policy: policy, Level: common.LiveMCPLevel(cfg.Level), DataDir: h.Deps.Config.DataDir(),
+	dir, dirErr := h.approvalDir()
+	if dirErr != nil {
+		log.Warn("live approval journal unavailable")
+		return
+	}
+	svc, err := approval.New(approval.Options{Policy: policy, Level: common.LiveMCPLevel(cfg.Level), DataDir: dir,
 		Real: real, RealAccount: realAccount, Notifier: h.Deps.Notifications}, approvalPorts{h})
 	if err != nil {
 		log.Warn("live approval journal unavailable")
@@ -43,8 +51,28 @@ func (h *Safeguard) InitApprovals(cfg config.LiveMCPConfig) {
 	}
 }
 
-// tradableAccounts lists the accounts that can trade in this runtime.
+// approvalDir is the directory of this account's approval journal, block marker and dispatch records: the data
+// directory itself for a process with one account, and `approvals/<account>` below it when several accounts run in
+// one process, so every account keeps its own journal and no two services share a file.
+func (h *Safeguard) approvalDir() (string, error) {
+	dir := h.Deps.Config.DataDir()
+	if len(h.Fleet.Tradable()) <= 1 {
+		return dir, nil
+	}
+	account := h.Deps.DefaultAccount
+	if account == "" {
+		return "", errors.New("a multi-account approval journal needs the runtime's account")
+	}
+	dir = filepath.Join(dir, "approvals", account)
+	return dir, os.MkdirAll(dir, 0o700)
+}
+
+// tradableAccounts lists the accounts that can trade: every tradable account of the process when the server
+// runs several account runtimes, else the accounts of this runtime.
 func (h *Safeguard) tradableAccounts() []string {
+	if names := h.Fleet.Tradable(); len(names) > 0 {
+		return names
+	}
 	var names []string
 	for name, acc := range h.Deps.AccountConfigs() {
 		if acc != nil && !acc.NoTrade {

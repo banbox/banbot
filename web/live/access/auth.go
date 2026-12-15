@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg/log"
@@ -90,8 +91,14 @@ func (h *Access) PublicOps() []op.Op {
 	}
 }
 
+// ApiUsers are the users who may log in: the per-account api_server credentials and api_server.users. A server
+// that runs several account runtimes reads them from the configuration of the whole process, so a login is valid
+// for every account it is granted on, whichever runtime answers.
 func (h *Access) ApiUsers() []*config.UserConfig {
 	cfg := h.ConfigView()
+	if root := h.Fleet.Root(); root != nil {
+		cfg = root
+	}
 	if cfg == nil || cfg.APIServer == nil {
 		return nil
 	}
@@ -205,7 +212,7 @@ func (h *Access) stratJobsByAccount(accRoles map[string]string, strategy string)
 	jobs := make(map[string]map[string]*strat.StratJob)
 	var stg *strat.TradeStrat
 	for acc := range accRoles {
-		jobMap := h.Jobs(acc)
+		jobMap := (&common.Core{Deps: h.depsFor(acc)}).Jobs(acc)
 		items := make(map[string]*strat.StratJob)
 		for pairTf, m := range jobMap {
 			if job, ok := m[strategy]; ok {
@@ -222,28 +229,41 @@ func (h *Access) stratJobsByAccount(accRoles map[string]string, strategy string)
 	return jobs, stg
 }
 
+// depsFor is the runtime that owns an account: its own when the server runs one runtime per account, else this
+// handler set's.
+func (h *Access) depsFor(account string) *biz.RuntimeDeps {
+	if deps := h.Fleet.Deps(account); deps != nil {
+		return deps
+	}
+	return h.Deps
+}
+
 // refreshStratLatestPrices refreshes the latest price once per instrument of the warmed-up jobs.
 func (h *Access) refreshStratLatestPrices(jobs map[string]map[string]*strat.StratJob) {
-	seen := make(map[int32]bool)
-	for _, jobMap := range jobs {
+	seen := make(map[*biz.RuntimeDeps]map[int32]bool)
+	for acc, jobMap := range jobs {
+		deps := h.depsFor(acc)
+		if seen[deps] == nil {
+			seen[deps] = make(map[int32]bool)
+		}
 		for _, job := range jobMap {
 			if job == nil || engine.Of(job).IsWarmUpState() {
 				continue
 			}
 			symbol := job.Ins.Symbol
-			if seen[job.Ins.ID] {
+			if seen[deps][job.Ins.ID] {
 				continue
 			}
-			seen[job.Ins.ID] = true
-			if h.Deps.Market == nil || h.Deps.Market.Prices == nil {
+			seen[deps][job.Ins.ID] = true
+			if deps.Market == nil || deps.Market.Prices == nil {
 				continue
 			}
-			market := h.Deps.Symbols.MarketFor(job.Ins)
+			market := deps.Symbols.MarketFor(job.Ins)
 			if market == nil {
 				log.Warn("refresh latest price skipped: instrument belongs to no market", zap.String("pair", symbol))
 				continue
 			}
-			err := h.Deps.Market.Prices.RefreshLatestPriceAt(h.NowMS(), market.DataExchange(), h.Deps.Symbols, job.Ins)
+			err := deps.Market.Prices.RefreshLatestPriceAt(h.NowMS(), market.DataExchange(), deps.Symbols, job.Ins)
 			if err != nil {
 				log.Warn("refresh latest price fail", zap.String("pair", symbol), zap.Error(err))
 			}
@@ -265,10 +285,11 @@ func (h *Access) runOnPostApi(stg *strat.TradeStrat, caller *strat.ApiCaller, re
 		return err_
 	}
 	for acc, jobMap := range jobs {
-		if h.Deps.Trading == nil {
+		deps := h.depsFor(acc)
+		if deps.Trading == nil {
 			return errs.NewMsg(core.ErrBadConfig, "runtime trading state is required")
 		}
-		odMgr := h.Deps.Trading.OrderManager(acc)
+		odMgr := deps.Trading.OrderManager(acc)
 		if odMgr == nil {
 			return errs.NewMsg(core.ErrBadConfig, "runtime order manager is required")
 		}
@@ -397,7 +418,7 @@ func (h *Access) login(ctx context.Context, req loginIn) (loginOut, error) {
 		}
 		guard.Success(clientIP, req.Username)
 		log.Info("login ok", zap.String("ip", clientIP), zap.String("user", u.Username))
-		return loginOut{SchemaVersion: common.SchemaLogin, Name: cfg.Name, Token: token, Env: h.RunEnv(), Markets: h.MarketRefs(), Accounts: accRoles}, nil
+		return loginOut{SchemaVersion: common.SchemaLogin, Name: cfg.Name, Token: token, Env: h.RunEnv(), Markets: h.loginMarkets(), Accounts: accRoles}, nil
 	}
 	if !matched {
 		h.dummyBcrypt(users, req.Password)
@@ -407,12 +428,20 @@ func (h *Access) login(ctx context.Context, req loginIn) (loginOut, error) {
 	return loginOut{}, fiber.NewError(fiber.StatusUnauthorized, "invalid username or password")
 }
 
+// loginMarkets are the markets the login reports: the union over every attached account runtime.
+func (h *Access) loginMarkets() []core.MarketRef {
+	if h.Fleet != nil && len(h.Fleet.Accounts()) > 1 {
+		return h.Fleet.MarketRefs()
+	}
+	return h.MarketRefs()
+}
+
 func (h *Access) accountToShow(ctx context.Context, sess *ormo.Queries, account string) (bool, error) {
 	cfg := h.ConfigView()
 	if cfg == nil {
 		return false, errs.NewMsg(core.ErrBadConfig, "runtime configuration is required")
 	}
-	if _, ok := cfg.Accounts[account]; ok {
+	if _, ok := cfg.Accounts[account]; ok || h.Fleet.Active(account) {
 		// 活跃账户，直接显示
 		return true, nil
 	}

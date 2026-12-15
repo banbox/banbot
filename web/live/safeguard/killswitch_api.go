@@ -25,6 +25,10 @@ func (h *Safeguard) InitKillSwitch() {
 	if h.Deps.Config == nil || h.Deps.Config.DataDir() == "" {
 		return
 	}
+	if h.Fleet != nil && !h.Fleet.First(h.Deps.Kill) {
+		// the kill switch is shared by every account runtime of the process: its state file is bound once
+		return
+	}
 	stop, err := control.EnableKillSwitchPersistence(h.Deps.Kill, h.Deps.Config.DataDir(), h.Deps.Notifications)
 	if err != nil {
 		log.Warn("kill switch state file problem; the switch is tripped until an admin resets it", zap.Error(err))

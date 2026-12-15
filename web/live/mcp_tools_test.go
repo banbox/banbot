@@ -95,6 +95,7 @@ func liveMCPTestAppWith(t *testing.T, cfg config.LiveMCPConfig, dataDir string, 
 	auth := h.AuthMiddleware(liveMCPSecret)
 	h.RegApiBiz(app.Group("/api/bot", auth))
 	h.regMCP(app, auth, cfg, nil)
+	h.regMCPShared(app, cfg)
 	return app, h
 }
 

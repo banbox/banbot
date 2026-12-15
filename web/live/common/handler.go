@@ -14,7 +14,9 @@ import (
 )
 
 type Core struct {
-	Deps           *biz.RuntimeDeps
+	Deps *biz.RuntimeDeps
+	// Fleet is the process-level view of the API server this handler set belongs to (nil for a bare handler set).
+	Fleet          *Fleet
 	GatewayRead    bool
 	Remote         *control.RemoteCommandService
 	StrategyStatus strategyStatusTracker
