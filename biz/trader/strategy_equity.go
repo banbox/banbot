@@ -18,9 +18,10 @@ type StrategyEquityArgs struct {
 	StartMS, StopMS int64
 	// MarketOf names the market of a symbol (nil or "": the series "unknown").
 	MarketOf func(symbol string) string
-	// OpenValue values an order that was open at a past day end (nil: unknown). The bot curve stores no per-order
-	// marks, so without it a past day's open profit is only known in total (BotPnL minus closed profit): it goes to
-	// the strategy / market when all open orders of that day belong to one, otherwise to unattributed.
+	// OpenValue values an order that was open at a past day end (nil: unknown); it is consulted only for snapshots
+	// without a stored open-profit split (EquitySnapshot.OpenAttr == nil, rows written before the split existed).
+	// Without it such a day's open profit is only known in total (BotPnL minus closed profit): it goes to the
+	// strategy / market when all open orders of that day belong to one, otherwise to unattributed.
 	OpenValue metrics.OpenValuer
 	// NowMS > 0 appends the live end of the curve: BotPnL is the live bot profit (CollectEquityInputs.BotPnL) and the
 	// open orders count with their current Profit, exactly like the bot curve does.
@@ -56,8 +57,10 @@ func ReadStrategyEquity(ctx context.Context, conn ormo.DBTX, taskID int64, args 
 // partial day with its last snapshot (EndMS = that snapshot's time), plus the live point when args.NowMS > 0.
 // Equity is the bot equity (BotEquity of the snapshot, base + BotPnL live); Initial is the curve base.
 //
-// Per day: closed orders (exit <= day end) are exact; the open orders' profit is valued by args.OpenValue, else
-// deduced / left to unattributed as StrategyEquityArgs describes. unattributed is by construction the difference
+// Per day: when the day's snapshot carries its open-profit split, closed orders (exit <= the snapshot instant) are
+// exact and the open profit of each strategy / market is the stored split; otherwise (old rows) closed orders are
+// exact (exit <= day end) and the open orders' profit is valued by args.OpenValue, else deduced / left to
+// unattributed as StrategyEquityArgs describes. unattributed is by construction the difference
 // to the bot equity, so the sum rule is exact in every case.
 func BuildStrategyEquity(rows []*ormo.EquitySnapshot, base float64, currency string, orders []*ormo.InOutOrder, args StrategyEquityArgs) *metrics.StrategyEquity {
 	rows = slices.Clone(rows)
@@ -94,7 +97,12 @@ func BuildStrategyEquity(rows []*ormo.EquitySnapshot, base float64, currency str
 				next++
 			}
 			if cur != nil && (args.StopMS <= 0 || stop <= args.StopMS) {
-				marks = append(marks, metrics.DayMark{EndMS: stop, Equity: cur.BotEquity})
+				m := metrics.DayMark{EndMS: stop, Equity: cur.BotEquity}
+				if cur.OpenAttr != nil { // the snapshot carries the split of its open profit
+					m.OpenKnown, m.AsOfMS = true, cur.TsMS
+					m.OpenByStrategy, m.OpenByMarket = cur.OpenAttr.Strategies, cur.OpenAttr.Markets
+				}
+				marks = append(marks, m)
 			}
 			if end >= last {
 				break

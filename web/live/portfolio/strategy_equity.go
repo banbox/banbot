@@ -27,7 +27,7 @@ func (h *Portfolio) ReadStrategyEquity(ctx context.Context, account string, args
 	targs := trader.StrategyEquityArgs{
 		StartMS: args.Start, StopMS: args.Stop,
 		MarketOf: func(symbol string) string {
-			if m := h.SymbolMarket(symbol); m != nil {
+			if m := h.Deps.MarketForSymbol(symbol); m != nil { // the recorder's own lookup
 				return m.Label
 			}
 			return ""

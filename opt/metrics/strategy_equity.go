@@ -25,11 +25,16 @@ const UnknownDim = "unknown"
 //
 //	equity[i] = initial + sum(series[k][i]) + unattributed[i]
 //
-// holds exactly by construction, Unattributed being the remainder. Everything the account holds or pays that is
-// not an order's profit lands there: deposits, withdrawals, transfers, interest on idle cash, FX revaluation,
-// fees or funding that no order carries, open orders whose profit is not known for the day, a currency without an
-// FX rate. A clean order-driven account has an unattributed series of 0 (up to float rounding and the mark timing
-// of open orders).
+// holds exactly by construction, Unattributed being the remainder. The open lots' profit of a day is attributed to
+// the strategy and market of each order (backtest: the order books at the day close; live/paper: the split stored
+// with the equity snapshot), so Unattributed holds only what no order owns:
+//
+//   - backtest (account equity): deposits, withdrawals, transfers; interest on idle cash; fees or funding that no
+//     order carries; FX revaluation of non-base cash; a currency without an FX rate; equity zeroed by a liquidation;
+//     float rounding;
+//   - live/paper (the bot curve, deposits are not in it): float rounding; orders missing from or rewritten in the
+//     order store after the snapshot; the open profit of days with several open groups in snapshots written before
+//     the split existed (EquitySnapshot.OpenAttr == nil).
 type StrategyEquity struct {
 	SchemaVersion int     `json:"schema_version"`
 	Currency      string  `json:"currency"`
@@ -149,13 +154,20 @@ type OpenValuer func(o AttrOrder, atMS int64) (profit float64, ok bool)
 type DayMark struct {
 	EndMS  int64
 	Equity float64
+	// OpenKnown reports that the mark carries the split of its open profit (a stored snapshot with the split, or a
+	// flat one): OpenByStrategy / OpenByMarket (nil = nothing open) are then the open profit of each group at the
+	// instant AsOfMS, and no per-order valuation, deduction or leftover is needed for the day. Closed orders count
+	// when they exited by AsOfMS (0: EndMS), the instant the equity was read.
+	OpenKnown                    bool
+	AsOfMS                       int64
+	OpenByStrategy, OpenByMarket map[string]float64
 }
 
 // AttributeOrders builds the block of an account whose equity is initial + order profits (the live bot curve:
 // BotPnL = closed profit + open profit) from its orders, without any price lookup.
 //
 // Closed orders count from their ExitMS; exact. The open profit of a day is the profit of orders entered by the day
-// end and not yet exited: open(o, dayEnd) values them. Without a valuer (or where it answers ok=false) the open
+// end and not yet exited: open(o, dayEnd) values them. A mark with OpenKnown takes its open profit from its own split (per strategy and per market). Without a valuer (or where it answers ok=false) the open
 // profit of the day is known only in total, deduced as equity - initial - closed profit when DeduceOpen is set
 // (the bot curve satisfies it by definition); it is then assigned to the strategy (market) when all open orders
 // of the day belong to one, otherwise it stays unattributed. Orders still open at the last mark are valued at their Profit
@@ -170,6 +182,9 @@ func AttributeOrders(orders []AttrOrder, marks []DayMark, initial float64, curre
 	b := NewStrategyEquityBuilder(currency, initial)
 	for mi, m := range marks {
 		T := m.EndMS
+		if m.OpenKnown && m.AsOfMS > 0 && m.AsOfMS < T {
+			T = m.AsOfMS
+		}
 		byS, byM := map[string]float64{}, map[string]float64{}
 		booked := 0.0
 		type openOd struct {
@@ -188,6 +203,9 @@ func AttributeOrders(orders []AttrOrder, marks []DayMark, initial float64, curre
 				booked += o.Profit
 				continue
 			}
+			if m.OpenKnown {
+				continue // its profit is in the mark's split
+			}
 			od := openOd{o: o}
 			if liveNow && mi == len(marks)-1 && o.ExitMS <= 0 {
 				od.val, od.ok = o.Profit, true
@@ -195,6 +213,10 @@ func AttributeOrders(orders []AttrOrder, marks []DayMark, initial float64, curre
 				od.val, od.ok = open(o, T)
 			}
 			opens = append(opens, od)
+		}
+		if m.OpenKnown {
+			booked += addSorted(byS, m.OpenByStrategy)
+			addSorted(byM, m.OpenByMarket)
 		}
 		unknown := map[string]bool{}
 		unknownM := map[string]bool{}
@@ -224,6 +246,26 @@ func AttributeOrders(orders []AttrOrder, marks []DayMark, initial float64, curre
 		b.AddDay(T, m.Equity, byS, byM)
 	}
 	return b.Build()
+}
+
+// addSorted adds src into dst in sorted key order (the unknown dimension title for an empty key) and returns the
+// sum added.
+func addSorted(dst, src map[string]float64) float64 {
+	keys := make([]string, 0, len(src))
+	for k := range src {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	sum := 0.0
+	for _, k := range keys {
+		v := src[k]
+		if math.IsNaN(v) || math.IsInf(v, 0) {
+			continue
+		}
+		dst[orUnknown(k)] += v
+		sum += v
+	}
+	return sum
 }
 
 func orUnknown(s string) string {

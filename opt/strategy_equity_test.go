@@ -27,6 +27,9 @@ type strategyEquityRig struct {
 	initial float64
 	deposit float64
 	done    []*ormo.InOutOrder
+	// openProfit, when set, gives the Profit an order shows at hour h while it is open (native currency); an
+	// order's Profit is its final value from the hour it exits.
+	openProfit func(h int64, od *ormo.InOutOrder) float64
 }
 
 func newStrategyEquityRig(t testing.TB) *strategyEquityRig {
@@ -70,12 +73,17 @@ func (g *strategyEquityRig) run(hours int64, orders []*ormo.InOutOrder) {
 	g.t.Helper()
 	openMap, lock := g.deps.Orders.GetOpenODs(g.deps.account())
 	var histPft float64
+	finals := map[int64]float64{}
+	for _, od := range orders {
+		finals[od.ID] = od.Profit
+	}
 	for h := int64(1); h <= hours; h++ {
 		now := g.start + h*3600000
 		g.deps.Clock.SetTimeMS(now)
 		lock.Lock()
 		for _, od := range orders {
 			if od.ExitAt == now {
+				od.Profit = finals[od.ID]
 				od.Status = ormo.InOutStatusFullExit
 				delete(openMap, od.ID)
 				g.deps.Orders.AddHistoricalOrder(od)
@@ -87,6 +95,9 @@ func (g *strategyEquityRig) run(hours int64, orders []*ormo.InOutOrder) {
 		}
 		var openPft float64
 		for _, od := range openMap {
+			if g.openProfit != nil {
+				od.Profit = g.openProfit(h, od)
+			}
 			openPft += od.Profit * rateOf(od)
 		}
 		lock.Unlock()
@@ -278,4 +289,37 @@ func TestStrategyEquityGoldenShape(t *testing.T) {
 		t.Fatal(err)
 	}
 	compareGolden(t, "strategy_equity.json", append(raw, '\n'))
+}
+
+// Four orders of three strategies in two markets and two currencies overlap across four days and mark to market
+// every hour: each day's series carries the open lots' profit of its own strategy and market (marked at the
+// instant the account equity is read), so nothing is left unattributed.
+func TestStrategyEquityOpenLotsAttributedPerDay(t *testing.T) {
+	g := newStrategyEquityRig(t)
+	slope := map[int64]struct{ enter, per float64 }{1: {0, 0.1}, 2: {10, 0.2}, 3: {30, -0.05}, 4: {40, 0.1}}
+	g.openProfit = func(h int64, od *ormo.InOutOrder) float64 {
+		s := slope[od.ID]
+		return s.per * (float64(h) - s.enter)
+	}
+	// A (trend, BTC) h2-h60 shows 0.1*h, final 6; B (revert, CNY) h10-h80 final 14 CNY = 7; C (carry, BTC) h30-h90 final -3;
+	// D (trend, CNY) h40- never closes.
+	orders := []*ormo.InOutOrder{
+		g.order(1, 1, "trend", 2, 60, 6), g.order(2, 2, "revert", 10, 80, 14),
+		g.order(3, 1, "carry", 30, 90, -3), g.order(4, 2, "trend", 40, 1000, 0),
+	}
+	g.run(96, orders)
+	se := g.finish()
+	checkSumRule(t, g.r, se)
+	if len(se.Dates) != 5 {
+		t.Fatalf("dates %v", se.Dates)
+	}
+	// d1 (h24): A 2.4, B 0.2*14=2.8 CNY=1.4. d2 (h48): A 4.8, B 7.6 CNY=3.8, C -0.9, D 0.8 CNY=0.4.
+	// d3 (h72): A closed 6, B 12.4 CNY=6.2, C -2.1, D 3.2 CNY=1.6. d4 (h96): A 6, B closed 7, C closed -3, D 5.6 CNY=2.8.
+	closeTo(t, "trend", se.Strategies.Series["trend"], []float64{0, 2.4, 5.2, 7.6, 8.8})
+	closeTo(t, "revert", se.Strategies.Series["revert"], []float64{0, 1.4, 3.8, 6.2, 7})
+	closeTo(t, "carry", se.Strategies.Series["carry"], []float64{0, 0, -0.9, -2.1, -3})
+	closeTo(t, "crypto_main", se.Markets.Series["crypto_main"], []float64{0, 2.4, 3.9, 3.9, 3})
+	closeTo(t, "cn_stock", se.Markets.Series["cn_stock"], []float64{0, 1.4, 4.2, 7.8, 9.8})
+	closeTo(t, "strategy unattributed", se.Strategies.Unattributed, []float64{0, 0, 0, 0, 0})
+	closeTo(t, "market unattributed", se.Markets.Unattributed, []float64{0, 0, 0, 0, 0})
 }
