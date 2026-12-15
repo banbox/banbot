@@ -2,6 +2,7 @@ package account
 
 import (
 	"context"
+	"errors"
 
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
@@ -26,6 +27,10 @@ type SimulatedVenue interface {
 	ApplyTerminalSettlementWith(ctx context.Context, event store.TerminalSettlement, prepare func(cash dnum.Dec, steps int64) error, commit func(context.Context) (bool, error)) (bool, error)
 	// ApplyFundingWith journals a cash change: commit fills delta and reports whether it applied.
 	ApplyFundingWith(ctx context.Context, commit func(ctx context.Context, delta *dnum.Dec) (bool, error)) (bool, error)
+	// AmendWith journals an account registration amendment of the venue (cash deposited or withdrawn, new costs)
+	// under the venue lock; commit runs in the same transaction with the venue cash after the change and posts the
+	// ledger side. A cost change needs a venue without positions and open orders (ErrPaperNotFlat).
+	AmendWith(ctx context.Context, change PaperAmendment, commit func(ctx context.Context, venueCash dnum.Dec) error) error
 	// SetMarketState tells the venue the price band, status and session its fills of an instrument are guarded by.
 	SetMarketState(ctx context.Context, instrument string, state ledger.MarketState) error
 }
@@ -46,3 +51,14 @@ func AsSimulated(a ledger.ExecutionAdapter) (SimulatedVenue, bool) {
 
 // boundAdapter is implemented by the adapters of this module to report a nil receiver.
 type boundAdapter interface{ Bound() bool }
+
+// PaperAmendment is what a registration amendment changes in the simulated venue: cash it gains or loses (the
+// declared paper cash moved) and its new fee and slippage rates (nil = unchanged).
+type PaperAmendment struct {
+	CashDelta dnum.Dec  `json:",omitempty"`
+	Fee       *dnum.Dec `json:",omitempty"`
+	Slippage  *dnum.Dec `json:",omitempty"`
+}
+
+// ErrPaperNotFlat: the simulated venue holds a position or an open order, so its costs cannot change.
+var ErrPaperNotFlat = errors.New("execution: the simulated venue is not flat")

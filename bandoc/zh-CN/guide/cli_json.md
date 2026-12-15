@@ -409,7 +409,7 @@
 | 0 | 成功 | |
 | 1 | 内部或未分类失败 | `internal_error`、`command_failed`、`out_of_resource`、`cache_error`、`codec_error` |
 | 2 | 命令行无效，或 `--json` 查询失败 | `invalid_arguments`、`query_failed` 及各命令自己的查询码 |
-| 3 | 配置或输入值无效 | `bad_config`、`invalid_path`、`invalid_timeframe`、`invalid_symbol`、`invalid_bars`、`invalid_addr`、`invalid_cost`、`invalid_param`、`invalid_data`、`not_supported`、`data_not_found` |
+| 3 | 配置或输入值无效 | `bad_config`、`invalid_path`、`invalid_timeframe`、`invalid_symbol`、`invalid_bars`、`invalid_addr`、`invalid_cost`、`invalid_param`、`invalid_data`、`not_supported`、`data_not_found`、`registration_change_refused` |
 | 4 | 数据库失败，或运行所需的库内数据缺失 | `db_backend`、`db_not_found`、`db_conflict`、`db_not_visible`、`db_schema`、`db_read_only`、`db_migration_required`、`db_conn_failed`、`db_read_failed`、`db_exec_failed`、`db_unique_violation`、`facts_missing`、`storage_backend_missing` |
 | 5 | 网络或交易所远端失败 | `net_error`、`net_timeout`、`remote_error`、`rate_limited` |
 | 6 | 文件系统失败 | `io_read_failed`、`io_write_failed`、`eof` |

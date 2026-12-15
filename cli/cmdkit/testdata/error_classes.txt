@@ -23,6 +23,7 @@ type entry.BoundsError internal
 type entry.NoDecisionError internal
 type entry.PlanError internal
 type entry.UnknownPolicyError internal
+type execution/account.RegistrationRefusedError registration_change_refused
 type execution/account.SettleDeliveryError internal
 type execution/account.SettleProtocolError internal
 type execution/account.SettleWarning internal
@@ -81,6 +82,7 @@ var entry/preflight.ErrUnknownAccount internal
 var entry/preflight.ErrUnknownMarketType internal
 var execution/account.ErrAccountQuoteNotVisible internal
 var execution/account.ErrCapitalExceedsBalance low_funds
+var execution/account.ErrPaperNotFlat internal
 var execution/account.ErrHubOperationFailed internal
 var execution/account.ErrHubRequestFailed internal
 var execution/account.ErrOrderLifecycleLimit internal

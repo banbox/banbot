@@ -65,3 +65,39 @@ func (s *Store) RegisterAccountPolicy(ctx context.Context, p AccountPolicy) erro
 		})
 	})
 }
+
+// AmendAccountPolicy replaces the registered policy by an explicit amendment (account.AmendRegistration, in the
+// same transaction as the cash events and the registration record it belongs to). The version and the currency are
+// the identity of the policy and never change; a registered strategy is never dropped; every limit stays positive.
+// Run it inside Atomically; RegisterAccountPolicy remains the immutable registration for everything else.
+func (s *Store) AmendAccountPolicy(ctx context.Context, p AccountPolicy) error {
+	if p.Version == "" || p.Currency != s.Key.SettlementDomain || !p.MarginRate.IsPositive() || p.MarginRate.GreaterThan(dnum.NewFromInt(1)) || !p.MaxAccountMargin.IsPositive() || !p.MaxVirtualGross.IsPositive() || len(p.StrategyGrossLimits) == 0 {
+		return errors.New("execution: explicit account policy required")
+	}
+	for id, cap := range p.StrategyGrossLimits {
+		if !ledger.CanonicalID(string(id)) || !cap.IsPositive() {
+			return errors.New("execution: invalid strategy policy")
+		}
+	}
+	return s.Atomically(ctx, func(ctx context.Context) error {
+		old, err := s.AccountPolicy(ctx)
+		if err != nil {
+			return err
+		}
+		if old.Version != p.Version || old.Currency != p.Currency {
+			return errors.New("execution: an account policy amendment cannot change its version or currency")
+		}
+		for id := range old.StrategyGrossLimits {
+			if _, ok := p.StrategyGrossLimits[id]; !ok {
+				return errors.New("execution: an account policy amendment cannot drop a registered strategy")
+			}
+		}
+		body, err := json.Marshal(p)
+		if err != nil {
+			return err
+		}
+		return s.Commit(ctx, func(tx *StoreTxn) error {
+			return tx.Repo.PutStrategyCheckpoint("account-risk", "policy-v1", string(body))
+		})
+	})
+}

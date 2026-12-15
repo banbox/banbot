@@ -54,7 +54,9 @@ func (f *hubFeedHost) factory(base hub.HubAccountFactory, roots ...string) hub.H
 		}
 		binding, err := base(ctx, request)
 		if err == nil && len(roots) != 0 {
-			cfg, err = readHubHostDeclaration(roots[0], request)
+			var declaration hubHostDeclaration
+			declaration, err = readHubHostDeclaration(roots[0], request)
+			cfg = declaration.config()
 			if err != nil {
 				if binding.Shutdown != nil {
 					err = errors.Join(err, binding.Shutdown())
