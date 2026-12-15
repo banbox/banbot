@@ -92,6 +92,42 @@ func advDocsFactorPolicy() map[string]advDoc {
 			En: `Rolling liquidity universe: re-ranks the pairs candidate list by visible trading value at each reconstitution and trades only the top names. Cannot be combined with rolling_universe; can also be set under portfolio.`,
 			Zh: `滚动流动性宇宙：在每次重选时按可见成交额对 pairs 候选重新排名，只交易靠前的品种。不能与 rolling_universe 同时设置，也可写在 portfolio 下。`,
 		},
+		"factor.screen": {
+			En: `Stock-selection funnel applied at every decision: steps filter the candidates one after another, then rank and top keep the best N. Written in the same expression language as expressions; narrows the investable and tradable set to the selected instruments.`,
+			Zh: `每次决策时执行的选股漏斗：steps 逐步过滤候选，再由 rank 与 top 保留排名靠前的 N 个。使用与 expressions 相同的表达式语言，并把可投资与可交易集合收窄为选出的品种。`,
+		},
+		"screen.steps": {
+			En: `Ordered filter steps (at most 32). Each step keeps the instruments whose expression value is valid and greater than 0; instruments without a valid value are dropped and counted as invalid.`,
+			Zh: `按顺序执行的过滤步骤（至多 32 步）。每步保留表达式取值有效且大于 0 的品种；没有有效取值的品种被剔除并计入 invalid。`,
+		},
+		"screen.rank": {
+			En: `Ranking applied after the steps; must be set together with top.`,
+			Zh: `过滤步骤之后的排名规则，必须与 top 同时设置。`,
+		},
+		"screen.top": {
+			En: `Number of instruments kept after ranking; must be set together with rank.`,
+			Zh: `排名后保留的品种数，必须与 rank 同时设置。`,
+		},
+		"screen.detail": {
+			En: `true also writes the instrument list remaining after each step into the screen-funnel diagnostic of every decision; false (default) writes only the counts.`,
+			Zh: `为 true 时在每次决策的 screen-funnel 诊断中同时输出各步之后剩余的品种名单；默认 false 只输出数量。`,
+		},
+		"screen_step.name": {
+			En: `Step name, [a-z][a-z0-9_]* with at most 32 characters; rank is reserved and the name must not collide with an expressions output. The step is compiled as the column screen_<name>.`,
+			Zh: `步骤名称，格式 [a-z][a-z0-9_]*，至多 32 个字符；rank 为保留名，且不能与 expressions 的输出重名。该步编译为 screen_<名称> 列。`,
+		},
+		"screen_step.expr": {
+			En: `Condition expression of the step; an instrument passes when the value is valid and greater than 0.`,
+			Zh: `该步的条件表达式；取值有效且大于 0 的品种通过。`,
+		},
+		"screen_rank.expr": {
+			En: `Expression whose value ranks the instruments that passed all steps; compiled as the column screen_rank.`,
+			Zh: `对通过全部步骤的品种进行排名的表达式，编译为 screen_rank 列。`,
+		},
+		"screen_rank.order": {
+			En: `Ranking direction: desc (default when empty) keeps the largest values, asc the smallest.`,
+			Zh: `排名方向：desc（留空时的默认）保留取值最大的，asc 保留取值最小的。`,
+		},
 		"factor.rolling_universe": {
 			En: `Alias of universe, with identical keys and behavior. Setting both universe and rolling_universe is an error.`,
 			Zh: `universe 的别名，键和行为完全相同。同时设置 universe 与 rolling_universe 会报错。`,
