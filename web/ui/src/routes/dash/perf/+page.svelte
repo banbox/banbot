@@ -6,12 +6,13 @@
 	import * as m from '$lib/paraglide/messages';
 	import { getAccApi } from '$lib/netio';
 	import { alerts } from '$lib/stores/alerts';
-	import { fmtDuration, parseInputTime } from '$lib/dateutil';
+	import { parseInputTime } from '$lib/dateutil';
 	import { fmtAmount } from '$lib/common';
-	import { fmtWinRate, perfTotals } from '$lib/dash/perf';
+	import { fmtHold, fmtWinRate, perfDurations, perfTotals } from '$lib/dash/perf';
 	import type { OdGroup } from '$lib/order/types';
 	import { localizeHref } from '$lib/paraglide/runtime';
 	import Icon from '$lib/Icon.svelte';
+	import LiveStrategyEquity from '$lib/results/LiveStrategyEquity.svelte';
 	import { EmptyState, Kpi, PageHeader, Panel } from '$lib/ui';
 
 	let tabName = $state('day');
@@ -21,11 +22,7 @@
 	let allPairs = $state<string[]>([]);
 	let selectedPairs = $state<string[]>([]);
 
-	let durations = $state({
-		wins: 0,
-		draws: 0,
-		losses: 0
-	});
+	let durations = $state(perfDurations(null));
 
 	let search = $state({
 		startTime: '',
@@ -53,6 +50,8 @@
 	// 仅用于呈现：区分首次加载、刷新中与空结果
 	let loading = $state(false);
 	let loaded = $state(false);
+	// the applied time range of the last request, shared with the equity contribution chart
+	let appliedRange = $state<{ start?: number; end?: number }>({});
 
 	// 请求范围内全部已平仓订单的合计与胜率，均取自后端
 	let totals = $state(perfTotals(null));
@@ -86,6 +85,7 @@
 		};
 
 		loading = true;
+		appliedRange = { start: times.start_ms, end: times.end_ms };
 		const rsp = await getAccApi('/performance', data);
 		if (request !== performanceRequest) return;
 		loading = false;
@@ -93,7 +93,7 @@
 		totals = perfTotals(rsp.total);
 		dataList.splice(0, dataList.length, ...(rsp.items ?? []));
 		exitTags.splice(0, exitTags.length, ...(rsp.exits ?? []));
-		durations = rsp.durations ?? { wins: 0, draws: 0, losses: 0 };
+		durations = perfDurations(rsp.durations);
 		enterTags.splice(0, enterTags.length, ...(rsp.enters ?? []));
 	}
 
@@ -284,9 +284,9 @@
 			value={`${totals.winNum}/${totals.closeNum}`}
 			sub={totals.closeNum ? `${m.win_rate()} ${fmtWinRate(totals, 1)}` : undefined}
 		/>
-		<Kpi compact label={m.win_duration()} value={fmtDuration(durations.wins)} />
-		<Kpi compact label={m.draw_duration()} value={fmtDuration(durations.draws)} />
-		<Kpi compact label={m.loss_duration()} value={fmtDuration(durations.losses)} />
+		<Kpi compact label={m.win_duration()} value={fmtHold(durations.wins)} />
+		<Kpi compact label={m.draw_duration()} value={fmtHold(durations.draws)} />
+		<Kpi compact label={m.loss_duration()} value={fmtHold(durations.losses)} />
 	</div>
 
 	{#if bars.rows.length > 1 && bars.peak > 0}
@@ -313,6 +313,10 @@
 			</div>
 		</Panel>
 	{/if}
+
+	<Panel title={m.se_title()}>
+		<LiveStrategyEquity startMS={appliedRange.start} endMS={appliedRange.end} />
+	</Panel>
 
 	{@render PerfTable(
 		tabName === 'symbol'

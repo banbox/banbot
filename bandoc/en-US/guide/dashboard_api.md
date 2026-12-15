@@ -139,7 +139,7 @@ The endpoint the site reads. Profits are in the base currency; "today" is the tr
 
 ## Performance groups
 
-`GET /api/bot/performance?group_by=symbol|month|week|day`: `{schema_version, items[], enters[], exits[], total}`; the elements are as above (without `nums`, `minTime`, `maxTime`); `enters`/`exits` group by entry/exit tag. `total` sums every closed order of the request (the same fields, empty `key`, zero values when there are no orders); the page shows its totals and win rate from the backend. All three arrays are empty when no task is running.
+`GET /api/bot/performance?group_by=symbol|month|week|day`: `{schema_version, items[], enters[], exits[], total, durations}`; the elements are as above (without `nums`, `minTime`, `maxTime`); `enters`/`exits` group by entry/exit tag. `total` sums every closed order of the request (the same fields, empty `key`, zero values when there are no orders); the page shows its totals and win rate from the backend. `durations` is `{wins, draws, losses}`: the mean holding time in seconds of the winning, draw and losing closed orders of the request (0 for a class without orders). All three arrays are empty when no task is running.
 
 ## Bot orders
 
@@ -154,7 +154,7 @@ Each order returned by `GET /api/bot/orders` (`list_orders`), `GET /api/bot/orde
 
 ## Daily equity by strategy and market
 
-`GET /api/bot/strategy_equity?start_ms=&end_ms=` (MCP `get_strategy_equity`, `read` level) splits the account equity curve by strategy and by market. `start_ms` and `end_ms` bound the days (milliseconds, unbounded by default; a start after the end is 400). The backtest `detail.json` key `strategyEquity` has the same structure.
+`GET /api/bot/strategy_equity?start_ms=&end_ms=` (MCP `get_strategy_equity`, `read` level) splits the account equity curve by strategy and by market. `start_ms` and `end_ms` bound the days (milliseconds, unbounded by default; a start after the end is 400). The backtest `detail.json` key `strategyEquity` has the same structure. The Dashboard Performance page and the backtest report Returns tab draw the cumulative contribution of each strategy (or market) from it, with the account equity change and `unattributed` shown as their own lines; an older backtest report without the key shows a short note instead.
 
 | Field | Meaning |
 | --- | --- |

@@ -110,7 +110,7 @@ export async function loadBotAccounts(bot: BotTicket, request: boolean = false):
 	let authFailed = false;
 
 	let allowApi = true;
-	for (const account in bot.accounts) {
+	for (const account of Object.keys(bot.accounts).sort()) {
 		if (!Object.prototype.hasOwnProperty.call(bot.accounts, account)) {
 			continue;
 		}

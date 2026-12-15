@@ -3,6 +3,8 @@
 	import * as m from '$lib/paraglide/messages';
 	import { getAccApi, postAccApi } from '$lib/netio';
 	import { parseInputTime } from '$lib/dateutil';
+	import { acc } from '$lib/dash/store';
+	import { holdsRole } from '$lib/dash/roles';
 	import PrivateExchangeData from '$lib/dash/PrivateExchangeData.svelte';
 	import { PageHeader, Panel } from '$lib/ui';
 
@@ -15,6 +17,8 @@
 	});
 	let response = $state('');
 	let busy = $state(false);
+	// starting a download needs the operate role; reading a result does not
+	const canStart = $derived(holdsRole($acc.role, 'operate'));
 	let fieldError = $state<'time' | 'id'>();
 
 	const menuItems = [
@@ -153,7 +157,7 @@
 						{/if}
 					</div>
 					<div class="flex justify-end">
-						<button type="submit" class="btn btn-sm btn-primary" disabled={busy}>
+						<button type="submit" class="btn btn-sm btn-primary" disabled={busy || !canStart}>
 							{#if busy}<span class="loading loading-spinner loading-xs" aria-hidden="true"
 								></span>{/if}
 							{m.download()}
