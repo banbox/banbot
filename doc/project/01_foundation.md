@@ -667,7 +667,7 @@ Runtime 路径不读取下列状态；它们服务于无 Runtime 的命令行维
 ### 版本与镜像
 
 - 发版：修改 `core/data.go` 的 `Version`，并使用 `git tag`。
-- 若 `web/ui` 有变化，需要重新编译前端，并更新 `UIVersion`。程序从 `UIVersion` 对应的 Release 下载 `dist.zip`。
+- 若 `web/ui` 有变化，需要重新编译前端，并更新 `UIVersion`。程序从 `UIVersion` 对应的 Release 下载 `dist.zip`。重建、冒烟与打包步骤见 [08](08_entry_opt_web_rpc.md)「前端重建与打包」。
 - Docker：`docker/base/*.Dockerfile` 的 `go get -u` 与 `git pull` 会拉取最新依赖，修改时注意可复现性。
 
 ### 常见易踩坑

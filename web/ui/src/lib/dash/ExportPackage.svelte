@@ -220,8 +220,7 @@
 			!(await modals.confirm(need === 'building' ? m.lb_close_building() : m.lb_close_key()))
 		)
 			return;
-		if (phase === 'building' && taskId)
-			void postApi('/dev/deploy_package_cancel', { id: taskId });
+		if (phase === 'building' && taskId) void postApi('/dev/deploy_package_cancel', { id: taskId });
 		resetAll();
 		show = false;
 	}
