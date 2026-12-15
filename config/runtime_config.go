@@ -48,9 +48,6 @@ func (c *Config) NormalizeRunPolicies() (err *errs.Error) {
 		policy.Engine = EngineTimeSeries
 		policy.Index = counts[policy.Name]
 		counts[policy.Name]++
-		if policy.TimeFrames != "" && len(policy.RunTimeframes) == 0 {
-			policy.RunTimeframes = SplitTimeFrames(policy.TimeFrames)
-		}
 		policy.Roll = strings.ToLower(strings.TrimSpace(policy.Roll))
 		if policy.Roll != "" && !slices.Contains(RollPolicies, policy.Roll) {
 			return errs.New(core.ErrBadConfig, NewIssue(CodePolicyRollUnknown, "run_policy."+policy.Name+".roll", "run_policy %s: roll %q is unknown, expected one of: %s", policy.Name, policy.Roll, strings.Join(RollPolicies, ", ")))

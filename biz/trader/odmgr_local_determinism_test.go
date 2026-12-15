@@ -52,7 +52,6 @@ func TestFrozenReplayFillPendingOrdersPreservesSuppliedBusinessOrder(t *testing.
 	testBackTest = true
 	testEnvReal = false
 	testLive = false
-	testCfg.BTLegacyWallet = true
 	testCfg.BTStrict = true
 	testCfg.BTNoKlineDownload = true
 	testCfg.Pairs = []string{"DETERMINISTIC/USDT"}
@@ -133,11 +132,7 @@ func testFillPendingOrdersUsesStableBusinessOrder(t *testing.T, legacy, determin
 	testBackTest = true
 	testEnvReal = false
 	testLive = false
-	testCfg.BTLegacyWallet = legacy
 	testCfg.BTStrict = deterministic
-	if legacy {
-		testCfg.BTLegacyWallet = true
-	}
 	t.Cleanup(func() {
 		testBackTest = oldBackTest
 		testEnvReal = oldEnvReal
@@ -193,7 +188,7 @@ func TestDeterministicExitAndFillUsesStableBusinessOrder(t *testing.T) {
 	oldEnvReal, oldLiveMode := testEnvReal, testLive
 	oldData := testCfg
 	testBackTest, testEnvReal, testLive = true, false, false
-	testCfg.BTLegacyWallet, testCfg.BTStrict = false, true
+	testCfg.BTStrict = true
 	exchange, prices, clock, orderState := deterministicOrderRuntime()
 	prices.SetBarPriceAt(clock.TimeMS(), deterministicInstrument(), 100)
 	t.Cleanup(func() {

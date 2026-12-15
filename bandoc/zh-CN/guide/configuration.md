@@ -812,7 +812,6 @@ accounts:
 | `bt_bar_order` | string |  | `hash` / `symbol` | 同一根 bar 多品种的处理顺序：hash（默认，配合 bt_bar_order_seed 的中性哈希）/symbol（品种升序，6 级之前的旧顺序） |
 | `bt_legacy_intrabar` | bool |  |  | 使用 v0.4.2 之前的 bar 内价格路径（比 v0.9.x 默认路径更早，不属于 bt_compat） |
 | `bt_legacy_order_metrics` | bool |  |  | 对比历史结果时保留旧版订单回撤统计 |
-| `bt_legacy_wallet_price` | bool |  |  | 仅为兼容已存配置而接受；已无效果（钱包估值不再受其影响） |
 | `bt_no_kline_download` | bool |  |  | 回测是否禁止隐式 K 线下载；严格历史回放还需要 historical_coverage |
 | `bt_strict` | bool |  |  | 严格回测模式（重放覆盖/兼容钱包语义） |
 | `bt_record_signals` | bool |  |  | 回测时记录全部策略信号 |
@@ -850,9 +849,7 @@ accounts:
 | `timerange` | string |  |  | time_start/time_end 的替代写法，不能同时声明 |
 | `time_start` | string |  |  | 数据起始时间，支持时间戳、日期、日期时间 |
 | `time_end` | string |  |  | 数据结束时间，省略为当前时间 |
-| `timeframes` | string |  |  | 旧版逗号分隔周期写法，优先使用 run_timeframes |
 | `run_timeframes` | list |  |  | 机器人允许运行的时间周期；策略选取其中适合的最小周期，优先级低于 run_policy |
-| `kline_source` | string |  |  | 旧版保留字段，当前入口不使用 |
 | `watch_jobs` | map |  |  | 保留的额外观察任务映射 |
 | `run_policy` | list |  |  | 运行的策略，可同时运行多个；engine 选择 time_series（默认）或 factor |
 | `data` | map |  |  | 因子引擎数据源覆盖 |
@@ -955,7 +952,6 @@ accounts:
 | `markets` | list |  |  | 策略运行的市场标签；为空 = 全部市场 |
 | `filters` | list |  |  | 应用于策略所选品种的过滤器 |
 | `universe` | map |  |  | 覆盖所属市场的品种池 |
-| `timeframes` | string |  |  | 旧版逗号分隔周期，优先使用 run_timeframes |
 | `run_timeframes` | list |  |  | 策略允许运行的周期 |
 | `refine_tf` | any |  |  | 精细化周期 |
 | `max_pair` | integer |  | >= 0 | 策略最多交易的品种数 |

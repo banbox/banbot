@@ -1019,13 +1019,6 @@
       ],
       "description": "Remove pairs of a fixed pool by the K-line score even when the policy has a single run timeframe, like v0.9.x (included in bt_compat)."
     },
-    "bt_legacy_wallet_price": {
-      "type": [
-        "boolean",
-        "null"
-      ],
-      "description": "Accepted for stored configs; it has no effect (wallet valuation no longer depends on it)."
-    },
     "bt_net_cost": {
       "type": [
         "number",
@@ -1809,13 +1802,6 @@
         "null"
       ],
       "description": "Workers of the live data ingress; every instrument is processed by one of them, in arrival order (default: number of CPUs, at most 64)."
-    },
-    "kline_source": {
-      "type": [
-        "string",
-        "null"
-      ],
-      "description": "Legacy reserved field; the current entries do not select a data source with it."
     },
     "leverage": {
       "type": [
@@ -4276,13 +4262,6 @@
             "type": "string",
             "minLength": 1
           },
-          "timeframes": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Legacy comma separated timeframes; prefer run_timeframes."
-          },
           "universe": {
             "type": [
               "object",
@@ -4611,13 +4590,6 @@
         "null"
       ],
       "description": "Start of the data range; timestamp, date or datetime."
-    },
-    "timeframes": {
-      "type": [
-        "string",
-        "null"
-      ],
-      "description": "Legacy comma separated timeframes; prefer run_timeframes."
     },
     "timerange": {
       "type": [

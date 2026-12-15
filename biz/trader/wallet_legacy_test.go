@@ -82,7 +82,6 @@ func enableLegacyWalletReplay(t *testing.T) {
 		testBackTest = originalBacktest
 	})
 	testBackTest = true
-	testCfg.BTLegacyWallet = true
 }
 
 // A position of the simulated account is valued at the last price its instrument traded at, however old: a
@@ -92,7 +91,7 @@ func TestLedgerMarkKeepsLastBarPriceAndReportsMissingMark(t *testing.T) {
 	for _, legacy := range []bool{false, true} {
 		ins := ledgerInsForTest(1, "HELD-VALUATION/USDT", orm.KindSpot)
 		// bt_legacy_wallet_price no longer changes the valuation
-		rig := newLedgerRigForTest(t, &config.Config{BTLegacyWallet: legacy, WalletAmounts: map[string]float64{"USDT": 1000}}, ins)
+		rig := newLedgerRigForTest(t, &config.Config{WalletAmounts: map[string]float64{"USDT": 1000}}, ins)
 		wallets := rig.wallets
 		ledger := wallets.Ledger()
 		li, err := ledger.Instrument(ins.ID)

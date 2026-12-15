@@ -90,7 +90,6 @@ func TestRunPolicyClonePreservesFieldsWithoutSharingMutableState(t *testing.T) {
 		Index:         2,
 		Name:          "clone_probe",
 		Filters:       []*CommonPairFilter{{Name: "VolumePairFilter", Items: map[string]interface{}{"limit": 12}}},
-		TimeFrames:    "1h,4h",
 		RunTimeframes: []string{"1h", "4h"},
 		RefineTF:      "15m",
 		MaxPair:       8,
@@ -144,7 +143,6 @@ func TestRunPolicyToYamlRoundTrip(t *testing.T) {
 	want := &RunPolicyConfig{
 		Name:          "yaml_probe",
 		Filters:       []*CommonPairFilter{{Name: "VolumePairFilter", Items: map[string]interface{}{"limit": 12}}},
-		TimeFrames:    "1h,4h",
 		RunTimeframes: []string{"1h", "4h"},
 		RefineTF:      "15m",
 		MaxPair:       8,
@@ -192,7 +190,6 @@ func TestConfigClonePreservesOmittedFieldsAndDesensitizesLLMKeys(t *testing.T) {
 		CloseOnStuck:         7,
 		BTLegacyIntrabar:     true,
 		BTLegacyOrderMetrics: true,
-		BTLegacyWallet:       true,
 		BTNoKlineDownload:    true,
 		HistoricalCoverage: &HistoricalCoverageConfig{
 			BaselineEndMS: 200,
@@ -205,7 +202,6 @@ func TestConfigClonePreservesOmittedFieldsAndDesensitizesLLMKeys(t *testing.T) {
 		BTInLive: &BtInLiveConfig{
 			Cron: "0 3 * * *", Acount: "primary", MailTo: []string{"ops@example.com"},
 		},
-		TimeFrames: "1h,4h",
 		LLMModels: map[string]*LLMModelConfig{
 			"primary": {
 				Name: "gpt-probe", APIType: "openai", APIKey: "llm-secret", BaseURL: "https://llm.example",
@@ -217,10 +213,10 @@ func TestConfigClonePreservesOmittedFieldsAndDesensitizesLLMKeys(t *testing.T) {
 
 	clone := orig.Clone()
 	if clone.CloseOnStuck != orig.CloseOnStuck || !clone.BTLegacyIntrabar || !clone.BTLegacyOrderMetrics ||
-		!clone.BTLegacyWallet || !clone.BTNoKlineDownload ||
+		!clone.BTNoKlineDownload ||
 		clone.HistoricalCoverage == nil ||
 		clone.NTPLangCode != orig.NTPLangCode ||
-		clone.ShowLangCode != orig.ShowLangCode || clone.TimeFrames != orig.TimeFrames ||
+		clone.ShowLangCode != orig.ShowLangCode ||
 		!reflect.DeepEqual(clone.BTInLive, orig.BTInLive) || !reflect.DeepEqual(clone.LLMModels, orig.LLMModels) {
 		t.Fatalf("config clone lost fields:\n got: %#v\nwant: %#v", clone, orig)
 	}

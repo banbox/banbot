@@ -1,6 +1,9 @@
 package config
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 // bt_compat: v0.9 reproduces the v0.9.7 backtest: v0.9.7 already ran the neutral hash bar order, the fresh equity
 // curve, symmetric approximate funding and its default intra-bar path (all verified against a v0.9.7 rerun), so the
@@ -35,7 +38,8 @@ func TestBtCompatPresetAccessors(t *testing.T) {
 	}
 }
 
-// Stored snapshots of every era keep parsing: flat bt_legacy_* keys (including the no-op wallet key), bt_compat.
+// Stored snapshots of every era keep parsing: flat bt_legacy_* keys, bt_compat. The no-op wallet key of old
+// templates is no configuration key any more: the lenient stored parse warns about it and keeps going.
 func TestBtCompatKeysParseFromSnapshot(t *testing.T) {
 	doc := `
 time_start: "2024-01-01"
@@ -50,12 +54,15 @@ bt_bar_order_seed: 3
 bt_compat: v0.9
 bt_bar_order: symbol
 `
-	spec, _, err := ParseStored([]byte(doc), "old.yml", EnvExpandAll())
+	spec, warnings, err := ParseStored([]byte(doc), "old.yml", EnvExpandAll())
 	if err != nil {
 		t.Fatal(err)
 	}
+	if len(warnings) != 1 || !strings.Contains(warnings[0], "bt_legacy_wallet_price") {
+		t.Fatalf("want one unknown-key warning for bt_legacy_wallet_price, got %v", warnings)
+	}
 	cfg := spec.View()
-	if !cfg.BTLegacyIntrabar || !cfg.BTLegacyExitPrice || !cfg.BTLegacyWallet || cfg.BTBarOrderSeed != 3 || cfg.BTCompat != BtCompatV09 || !cfg.BarOrderSymbol() || cfg.FreshEquity() {
+	if !cfg.BTLegacyIntrabar || !cfg.BTLegacyExitPrice || cfg.BTBarOrderSeed != 3 || cfg.BTCompat != BtCompatV09 || !cfg.BarOrderSymbol() || cfg.FreshEquity() {
 		t.Fatalf("snapshot keys lost: %+v", cfg)
 	}
 }

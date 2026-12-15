@@ -1,5 +1,5 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "changed": true,
   "valid": true,
   "applied": [
@@ -35,6 +35,10 @@
       "reason": "only linear/inverse markets take kind from contract_type; spot has no equivalent"
     },
     {
+      "key": "bt_legacy_wallet_price",
+      "reason": "no effect: wallet valuation never depended on it"
+    },
+    {
       "key": "database.retention",
       "reason": "nothing read it; the database keeps all data (delete data with the db tools)"
     },
@@ -48,5 +52,6 @@
       "key": "stake_currency",
       "reason": "stake_currency has 2 currencies: only the first (USDT) became base_currency and all became quote; add the others to pegged_currencies when they trade 1:1 with the base currency, otherwise they need FX rates; stake_amount/stake_pct are now base_currency amounts"
     }
-  ]
+  ],
+  "notes": []
 }

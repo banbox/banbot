@@ -1,5 +1,5 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "changed": true,
   "valid": true,
   "applied": [
@@ -10,5 +10,6 @@
     }
   ],
   "removed": [],
-  "review": []
+  "review": [],
+  "notes": []
 }

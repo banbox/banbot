@@ -13,7 +13,7 @@ import (
 )
 
 // UpgradeSchemaVersion is the version of the UpgradeReport JSON shape.
-const UpgradeSchemaVersion = 1
+const UpgradeSchemaVersion = 2
 
 // UpgradeApplied is one rewrite the upgrader performed: From is the old key path, To the new path or value.
 type UpgradeApplied struct {
@@ -35,6 +35,13 @@ type UpgradeReview struct {
 	Reason string `json:"reason"`
 }
 
+// UpgradeNote is a statement about the output the caller should know (what a rule added and how to undo it); it
+// asks for no decision.
+type UpgradeNote struct {
+	Key     string `json:"key"`
+	Message string `json:"message"`
+}
+
 // UpgradeReport is the stable JSON contract of `tool config-upgrade --json`. It never carries values of the
 // configuration (credentials included): only key paths, venue ids, currency codes and reasons.
 type UpgradeReport struct {
@@ -44,6 +51,7 @@ type UpgradeReport struct {
 	Applied       []UpgradeApplied `json:"applied"`
 	Removed       []UpgradeRemoved `json:"removed"`
 	Review        []UpgradeReview  `json:"review"`
+	Notes         []UpgradeNote    `json:"notes"`
 }
 
 // Rule ids of the upgrader, in execution order.
@@ -57,6 +65,8 @@ const (
 	RuleStakeCurrency    = "stake-currency-to-base-quote"
 	RuleAccountVenue     = "account-credentials-to-venue"
 	RulePairParams       = "pair-params-colon-shorthand"
+	RuleTimeframes       = "timeframes-to-run-timeframes"
+	RuleBtCompat         = "bt-compat-preset"
 	upgradeCryptoLabel   = "crypto"
 	upgradeSweepMaxRound = 8
 )
@@ -89,6 +99,8 @@ var UpgradeRemovedKeys = map[string]string{
 	"low_cost_action":                       "the minimum order size comes from the instrument rule set",
 	"api_server.enforce_legacy_write_roles": "write roles are always enforced",
 	"database.retention":                    "nothing read it; the database keeps all data (delete data with the db tools)",
+	"kline_source":                          "reserved key that no entry read",
+	"bt_legacy_wallet_price":                "no effect: wallet valuation never depended on it",
 }
 
 type upgradeRun struct {
@@ -109,6 +121,7 @@ type upgradeRun struct {
 	quoteNode       *yaml.Node
 	venues          *yaml.Node
 	headComments    []string
+	opts            UpgradeOptions
 }
 
 func (r *upgradeRun) applied(rule, from, to string) {
@@ -119,6 +132,9 @@ func (r *upgradeRun) removed(key, reason string) {
 }
 func (r *upgradeRun) review(key, reason string) {
 	r.report.Review = append(r.report.Review, UpgradeReview{Key: key, Reason: reason})
+}
+func (r *upgradeRun) note(key, message string) {
+	r.report.Notes = append(r.report.Notes, UpgradeNote{Key: key, Message: message})
 }
 
 type upgradeRule struct {
@@ -145,6 +161,7 @@ var upgradeRules = []upgradeRule{
 	{RuleStakeCurrency, ruleUpgradeStakeCurrency},
 	{RuleAccountVenue, ruleUpgradeAccountVenue},
 	{RulePairParams, ruleUpgradePairParams},
+	{RuleTimeframes, ruleUpgradeTimeframes},
 }
 
 // UpgradeConfig rewrites an old configuration YAML (v0.9.x and earlier shapes) to the current shape. The input
@@ -156,8 +173,34 @@ var upgradeRules = []upgradeRule{
 // variable it cannot read counts as set to a placeholder). A host upgrading a user's configuration passes
 // EnvDisabled() so the check never reads the host's environment.
 func UpgradeConfig(legacy []byte, env EnvPolicy) ([]byte, *UpgradeReport, error) {
+	return UpgradeConfigWith(legacy, env, UpgradeOptions{BtCompat: UpgradeCompatNever})
+}
+
+// Values of UpgradeOptions.BtCompat.
+const (
+	// UpgradeCompatAuto adds `bt_compat: v0.9` to an old configuration that carries backtest settings (the default).
+	UpgradeCompatAuto = "auto"
+	// UpgradeCompatNever never adds it: the converted backtest runs with the current defaults.
+	UpgradeCompatNever = "never"
+	// UpgradeCompatAlways adds it to every configuration that does not set it, old or not.
+	UpgradeCompatAlways = "always"
+)
+
+// UpgradeOptions tunes UpgradeConfigWith. The zero value is UpgradeCompatAuto.
+type UpgradeOptions struct {
+	BtCompat string
+}
+
+// backtestRootKeys are the root keys that make a configuration a backtest configuration.
+var backtestRootKeys = []string{"timerange", "time_start", "time_end", "wallet_amounts"}
+
+// UpgradeConfigWith is UpgradeConfig with options. With UpgradeCompatAuto an old configuration that carries
+// backtest settings gets `bt_compat: v0.9`, the old-engine equivalence preset, so that a converted backtest
+// reproduces the results of the old configuration; the report lists the rule and a note says how to drop it for
+// the current defaults. A configuration that sets bt_compat or any bt_legacy_* key itself is left alone.
+func UpgradeConfigWith(legacy []byte, env EnvPolicy, opts UpgradeOptions) ([]byte, *UpgradeReport, error) {
 	report := &UpgradeReport{SchemaVersion: UpgradeSchemaVersion,
-		Applied: []UpgradeApplied{}, Removed: []UpgradeRemoved{}, Review: []UpgradeReview{}}
+		Applied: []UpgradeApplied{}, Removed: []UpgradeRemoved{}, Review: []UpgradeReview{}, Notes: []UpgradeNote{}}
 	var doc yaml.Node
 	if err := yaml.Unmarshal(legacy, &doc); err != nil {
 		return nil, nil, fmt.Errorf("parse yaml: %w", err)
@@ -170,13 +213,14 @@ func UpgradeConfig(legacy []byte, env EnvPolicy) ([]byte, *UpgradeReport, error)
 	if !isYamlMap(root) {
 		return nil, nil, errors.New("config root must be a mapping")
 	}
-	r := &upgradeRun{root: root, report: report, anchor: -1}
+	r := &upgradeRun{root: root, report: report, anchor: -1, opts: opts}
 	r.scanLegacy()
 	for _, rule := range upgradeRules {
 		rule.apply(r)
 	}
 	r.assemble()
 	r.dropRemovedKeys()
+	r.addBtCompat()
 	out, err := encodeYamlNode(&doc)
 	if err != nil {
 		return nil, nil, err
@@ -446,6 +490,40 @@ func ruleUpgradeStakeCurrency(r *upgradeRun) {
 			"add the others to pegged_currencies when they trade 1:1 with the base currency, otherwise they need FX rates; "+
 			"stake_amount/stake_pct are now base_currency amounts", len(list), list[0]))
 	}
+}
+
+// addBtCompat appends `bt_compat: v0.9` to an old backtest configuration (see UpgradeConfigWith).
+func (r *upgradeRun) addBtCompat() {
+	mode := r.opts.BtCompat
+	if mode == UpgradeCompatNever {
+		return
+	}
+	if yamlIndex(r.root, "bt_compat") >= 0 {
+		return
+	}
+	for _, key := range yamlKeys(r.root) {
+		if strings.HasPrefix(key, "bt_legacy_") {
+			return
+		}
+	}
+	if mode != UpgradeCompatAlways {
+		old := r.hasLegacyMarket || len(r.report.Applied) > 0 || len(r.report.Removed) > 0
+		backtest := false
+		for _, key := range backtestRootKeys {
+			backtest = backtest || yamlIndex(r.root, key) >= 0
+		}
+		if !old || !backtest {
+			return
+		}
+	}
+	k, v := newYamlStr("bt_compat"), newYamlStr("v0.9")
+	k.HeadComment = "old-engine equivalence preset: the backtest reproduces v0.9.7; delete this key for the current defaults"
+	r.root.Content = append(r.root.Content, k, v)
+	r.applied(RuleBtCompat, "(old backtest behaviour)", "bt_compat: v0.9")
+	r.note("bt_compat", "bt_compat: v0.9 switches on bt_legacy_exit_price, bt_legacy_open_equity, bt_legacy_stability, bt_legacy_tf_score and "+
+		"bt_legacy_date_groups so the converted backtest reproduces the results of the old configuration; remove the key to get the "+
+		"current defaults (exit prices rounded to the tick, ledger equity curve, corrected stability score, fixed pools keep all pairs, "+
+		"dateGrps by exit time)")
 }
 
 // dropRemovedKeys deletes the keys listed in UpgradeRemovedKeys.
@@ -754,6 +832,40 @@ func ruleUpgradePairParams(r *upgradeRun) {
 				r.applied(RulePairParams, "run_policy["+strconv.Itoa(i)+"].pair_params."+pairs.Content[j].Value+"."+key.Value+":"+m[2],
 					"run_policy["+strconv.Itoa(i)+"].pair_params."+pairs.Content[j].Value+"."+m[1]+": "+m[2])
 			}
+		}
+	}
+}
+
+// ruleUpgradeTimeframes turns the comma separated `timeframes` string of the root and of every run_policy entry
+// into the `run_timeframes` list. When run_timeframes is set too the old key never applied and is dropped.
+func ruleUpgradeTimeframes(r *upgradeRun) {
+	convert := func(m *yaml.Node, path string) {
+		i := yamlIndex(m, "timeframes")
+		if i < 0 {
+			return
+		}
+		text, ok := yamlScalar(m.Content[i+1])
+		if !ok {
+			r.review(path+"timeframes", "timeframes is not a comma separated string; use run_timeframes")
+			return
+		}
+		list := SplitTimeFrames(text)
+		if yamlIndex(m, "run_timeframes") >= 0 {
+			yamlRemove(m, "timeframes")
+			r.removed(path+"timeframes", "run_timeframes is set, so the legacy comma separated timeframes never applied")
+			return
+		}
+		keyNode := m.Content[i]
+		keyNode.Value = "run_timeframes"
+		seq := newYamlFlowSeq(list)
+		seq.LineComment = m.Content[i+1].LineComment
+		m.Content[i+1] = seq
+		r.applied(RuleTimeframes, path+"timeframes", path+"run_timeframes: ["+strings.Join(list, ", ")+"]")
+	}
+	convert(r.root, "")
+	if policies := yamlGet(r.root, "run_policy"); policies != nil && policies.Kind == yaml.SequenceNode {
+		for i, policy := range policies.Content {
+			convert(policy, "run_policy["+strconv.Itoa(i)+"].")
 		}
 	}
 }

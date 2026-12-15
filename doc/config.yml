@@ -127,7 +127,6 @@ bt_legacy_tf_score: false # 策略只有一个 run_timeframes 时，固定品种
 bt_legacy_approx_funding: false # bt_funding_apr 恢复为仅多头单边计费（不属于 bt_compat）
 bt_legacy_intrabar: false # 使用 v0.4.2 之前的 bar 内价格路径（比 v0.9.x 的默认路径更早，不属于 bt_compat）
 bt_legacy_order_metrics: false # 对比历史结果时保留旧版订单回撤统计（不属于 bt_compat）
-bt_legacy_wallet_price: false # 仅为兼容已存配置而接受，已无效果
 bt_strict: false # 严格回测模式（重放覆盖/兼容钱包语义）；执行顺序的确定性（回测结果逐位可复现）对所有回测默认生效，与此项无关
 bt_rules_before_first: relaxed # 回测中早于品种最早已存规则版本的时点：relaxed(默认，保留价位/数量步长，去掉最小数量与最小成交额)/earliest(沿用最早版本)
 bt_rules_floor_notional: 0 # relaxed 时最小成交额的下限，0=去掉；>0 取 min(现值, 下限)
@@ -159,8 +158,6 @@ fatal_stop_hours: 8  # 触发全局止损时，禁止开单的小时；默认8
 time_start: "20240701"  # 数据起始时间，支持多种格式，时间戳、日期、日期时间等
 time_end: "20250808"
 # timerange: '20240701-20250808' # time_start/time_end 的替代写法，不同时声明
-# timeframes: '5m,1h' # 旧版逗号分隔周期写法，优先使用 run_timeframes
-# kline_source: kline # 旧版保留字段；当前执行入口未使用它选择数据源
 # watch_jobs: {BTC/USDT: [1m, 5m]} # 保留的额外观察任务映射
 run_timeframes: [5m]  # 机器人允许运行的所有时间周期。策略会从中选择适合的最小周期，此处优先级低于run_policy
 run_policy:  # 运行的策略，可以多个策略同时运行；也可以一个策略配置不同参数同时运行多个版本
@@ -184,7 +181,6 @@ run_policy:  # 运行的策略，可以多个策略同时运行；也可以一�
     dirt: any # any/long/short
     pairs: [BTC/USDT]
     # universe: {top_by: quote, max: 20}  # 策略自己的品种池，覆盖市场的 universe；没有 pairs 也没有 universe 时用根 pairs
-    # timeframes: '5m' # 旧周期写法，可替代此策略的 run_timeframes
     params: {atr: 15}
     pair_params:
       BTC/USDT: {atr: 14}

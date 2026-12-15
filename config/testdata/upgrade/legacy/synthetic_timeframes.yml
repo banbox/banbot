@@ -1,0 +1,15 @@
+# the comma separated timeframes string of v0.9.x, at the root and in a run_policy entry, and two keys no code reads
+markets:
+  crypto: {venue: binance, type: linear, kind: perp, quote: USDT}
+base_currency: USDT
+stake_amount: 100
+timeframes: "15m, 1h"
+kline_source: kline
+bt_legacy_wallet_price: false
+run_policy:
+  - name: Demo
+    timeframes: "5m"
+  - name: Both
+    timeframes: "1m,3m"
+    run_timeframes: [15m]
+pairs: ['BTC/USDT:USDT']

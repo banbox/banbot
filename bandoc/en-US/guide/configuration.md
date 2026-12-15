@@ -816,7 +816,6 @@ The tables below are generated from the configuration struct tags (`config/types
 | `bt_bar_order` | string |  | `hash` / `symbol` | Order of symbols due on the same bar: hash (default, neutral priority hash with bt_bar_order_seed) or symbol (ascending, the pre-level-6 order). |
 | `bt_legacy_intrabar` | bool |  |  | Use the pre-v0.4.2 intra-bar price path (older than the v0.9.x default; not part of bt_compat). |
 | `bt_legacy_order_metrics` | bool |  |  | Keep the legacy order drawdown statistics when comparing with historical results. |
-| `bt_legacy_wallet_price` | bool |  |  | Accepted for stored configs; it has no effect (wallet valuation no longer depends on it). |
 | `bt_no_kline_download` | bool |  |  | Backtest: forbid implicit kline downloads; strict historical replay additionally needs historical_coverage. |
 | `bt_strict` | bool |  |  | Strict backtest mode (replay coverage / compatible wallet semantics). |
 | `bt_record_signals` | bool |  |  | Backtest: record every strategy signal in the report. |
@@ -854,9 +853,7 @@ The tables below are generated from the configuration struct tags (`config/types
 | `timerange` | string |  |  | Alternative to time_start/time_end: START-END; never together with them. |
 | `time_start` | string |  |  | Start of the data range; timestamp, date or datetime. |
 | `time_end` | string |  |  | End of the data range; defaults to now. |
-| `timeframes` | string |  |  | Legacy comma separated timeframes; prefer run_timeframes. |
 | `run_timeframes` | list |  |  | Timeframes the robot may run; a strategy picks the smallest fitting one. Lower priority than run_policy. |
-| `kline_source` | string |  |  | Legacy reserved field; the current entries do not select a data source with it. |
 | `watch_jobs` | map |  |  | Reserved map of extra watched jobs. |
 | `run_policy` | list |  |  | The strategies to run; several strategies, or several parameter versions of one, can run together. engine selects time_series (default) or factor. |
 | `data` | map |  |  | Factor engine data-source overrides. |
@@ -959,7 +956,6 @@ The tables below are generated from the configuration struct tags (`config/types
 | `markets` | list |  |  | Market labels the policy runs on; empty = every market. |
 | `filters` | list |  |  | Pair filters applied to the instruments the policy selects. |
 | `universe` | map |  |  | Universe overriding the one of the policy markets. |
-| `timeframes` | string |  |  | Legacy comma separated timeframes; prefer run_timeframes. |
 | `run_timeframes` | list |  |  | Timeframes this policy may run. |
 | `refine_tf` | any |  |  | Refinement timeframe (string or list) used to refine entries and exits. |
 | `max_pair` | integer |  | >= 0 | Maximum pairs traded by the policy. |

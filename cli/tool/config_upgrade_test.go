@@ -22,7 +22,7 @@ func TestUpgradedConfigsPassValidateConfig(t *testing.T) {
 	}
 	for _, file := range files {
 		t.Run(filepath.Base(file), func(t *testing.T) {
-			res, err := UpgradeConfigFile(file, nil, config.EnvExpandAll())
+			res, err := UpgradeConfigFile(file, nil, config.EnvExpandAll(), config.UpgradeOptions{})
 			if err != nil {
 				t.Fatal(err)
 			}
