@@ -382,7 +382,7 @@ banbot tool compare-backtests /path/to/left-run /path/to/right-run
 | `Telegram` | `notify/channel/telegram.go` | Telegram 渠道（通知、命令、仪表盘模式）。`notify.OrderManagerInterface` 与 `notify.WalletInfoProvider` 由 `runtime` 装配时绑定到 `Session`。 |
 | `ExcNotify` | `notify/channel/exc_notify.go` | zap core，把异常日志转为通知。 |
 | `CheckChannels` | `notify/channel/channel_check.go` | 函数：实盘静态预检（`validate-config --for live`），不调用渠道工厂，只检查 `rpc_channels` 类型已注册、账户渠道覆盖有 `name` 且引用存在的渠道，返回 `config.Issue`。 |
-| `LLMModelConfig` | `config/llm_models.go` | 模型配置：`Name`、`Extend`、`APIType`（如 `glm-plan`）、`APIKey`、`BaseURL`、`Timeout`、`TimeoutRate`、`Temperature`、`Concurrency`、`PromptPrice`/`CompletionPrice`/`CachePrice`、`Payload`、`AgentShareTradingData`。 |
+| `LLMModelConfig` | `config/llm_models.go` | 模型配置：`Name`、`Extend`、`APIType`（如 `glm-plan`）、`APIKey`、`BaseURL`、`Timeout`、`Temperature`、`Concurrency`、`Payload`、`AgentShareTradingData`。 |
 
 **实盘 API 包布局**。`web/live` 只保留组合根与服务生命周期：`main.go`（`ApiServer`、`StartApi`、`RegisterBotAPI`）、`handlers.go`（`apiHandlers` 内嵌共享核心与各领域处理器；`newAPIHandlers` 组合）、`api.go`（对外导出的转发：`CreateAuthToken`、`RegisterGatewayLink`、`RegisterGatewayReadAPI` 等）、`ops_read.go`（`OpMounts`）、`mcp_auth.go`（MCP 入口装配）以及驱动整套路由的端到端测试。领域逻辑拆在子包，每包非测试代码不超过 3000 行，每个包的处理器结构内嵌同一个 `*common.Core`（共享状态与跨领域辅助；行数上限由 `TestWebAdapterPackagesStaySmall` 守卫）。包间依赖（`go list` 实测）：`common` 无同级依赖；`access`、`portfolio` 依赖 `common`；`safeguard` 依赖 `access`、`common`；`orders` 依赖 `common`、`portfolio`；`dashboard` 依赖 `access`、`common`、`orders`、`portfolio`、`safeguard`；`gwlink` 依赖其余全部领域包。各包内容：
 

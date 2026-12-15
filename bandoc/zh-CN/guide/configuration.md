@@ -585,12 +585,12 @@ database:
 - `pairlists`：仅当没有静态 `pairs`（根级或任一 `run_policy`）或开启 `pairmgr.force_filters` 时才报告；品种在启动时固定，须写在配置里。
 - `pairmgr.cron`（定期选币刷新与轮动不会运行）、`min_open_rate`（非 0.5 时）与 `charge_on_bomb`。
 
-相关：实盘 `env: test`（测试网）在启动时被拒绝；该路径拒绝 `--out` 并报错；策略动态调用 `UpdatePairs` 会返回 `pair updates are not available in this runtime`。
+相关：该路径拒绝 `--out` 并报错；策略动态调用 `UpdatePairs` 会返回 `pair updates are not available in this runtime`。
 
 #### 运行环境
 `env`的可选值：
 - `prod`：生产网络
-- `test`：旧适配器测试网络语义，默认 Hub 实时入口不支持
+- `test`：场所的测试网/沙盒/模拟盘，实盘与 `prod` 同一条下单路径；凭据取 `accounts.<名>.test`，场所没有测试环境时启动报 `venue_no_testnet`；行情读生产公共数据（见[实盘能力支持矩阵](./live_trading.md#实盘能力支持矩阵)）。非实盘运行里按 `dry_run` 处理
 - `dry_run`：`trade` 的 Hub paper 实时模拟，不向交易所发单；仍需启动 Hub 并提供完整执行声明。
 
 不要把切换 `env` 当作历史数据隔离；切换网络前核对数据库及市场标识，保留已有数据并使用独立配置/数据库进行验证。

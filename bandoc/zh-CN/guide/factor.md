@@ -573,7 +573,7 @@ provider 选择顺序为 `--live-provider`、`accounts.<账户名>.live_provider
 
 因子引擎把 JSON lines 同时写到 stdout 和运行目录的 `events.jsonl`：panel 行（无 `Kind`，逐品种逐列；`research.panel: none` 时没有）、`decision`、`allocation-decision`、`target-accepted`、`allocation-accepted`、`nav`、每个已成熟标签期限的 `evaluation`，以及结尾的 `run-completed`（含 `Result`）。
 
-因子运行目录由 `backtest --out` 或 `research --out` 指定（`backtest` 缺省 `<datadir>/backtest/factor`，已存在则加 `_1`、`_2` 后缀；`research` 不带 `--out` 时只输出 stdout，不写目录）。两个命令写同一种布局，包含：
+因子运行目录由 `backtest --out` 或 `research --out` 指定（`backtest` 缺省 `<datadir>/backtest/factor`，已存在则加 `_1`、`_2` 后缀；`research` 不带 `--out` 时只输出 stdout，不写目录；`research init/status/advance` 等工作流子命令使用自己的 `RUN_DIR` 工作区，没有 `--out`）。两个命令写同一种布局，包含：
 
 | 文件 | 内容 |
 | --- | --- |

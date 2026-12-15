@@ -18,6 +18,7 @@ The pair filters run once at startup and can be refreshed regularly with `pairmg
 * ShuffleFilter
 * MembershipFilter
 * FundamentalFilter
+* TradedFilter
 * ScriptFilter (script filter: `script`, `params`, `top_n`, `on_error`; the script comes from a filter-slot script; on failure the candidates pass through unless `on_error: empty` is set and empty results are allowed)
 
 The first entry of the yaml filter list must be a filter that produces symbols. The built-in producers are `VolumePairList` (all instruments of the market ranked by turnover) and `MembershipFilter` (the constituents of an index or another group); a custom producer must implement `IProducer`. Any filter can be switched off temporarily with `disable: true` without deleting its configuration.

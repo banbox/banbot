@@ -573,7 +573,7 @@ Required live funding records contain exact decimal strings `mark`, `rate`, `acc
 
 The factor engine writes JSON lines to stdout and to `events.jsonl` in the run directory: panel rows (no `Kind`; one per symbol and column; absent with `research.panel: none`), `decision`, `allocation-decision`, `target-accepted`, `allocation-accepted`, `nav`, one `evaluation` per matured label horizon, and a final `run-completed` (carrying the `Result`).
 
-The factor run directory is chosen with `backtest --out` or `research --out` (`backtest` defaults to `<datadir>/backtest/factor`, an existing one gets a `_1`, `_2` suffix; `research` without `--out` only prints to stdout and writes no directory). Both commands write the same layout:
+The factor run directory is chosen with `backtest --out` or `research --out` (`backtest` defaults to `<datadir>/backtest/factor`, an existing one gets a `_1`, `_2` suffix; `research` without `--out` only prints to stdout and writes no directory; the workflow subcommands `research init/status/advance` and the like use their own `RUN_DIR` workspace and take no `--out`). Both commands write the same layout:
 
 | File | Content |
 | --- | --- |
