@@ -58,6 +58,7 @@
 	import RunProvenance from '$lib/backtest/RunProvenance.svelte';
 	import ReportDownload from '$lib/results/ReportDownload.svelte';
 	import ReturnAnalytics from '$lib/results/ReturnAnalytics.svelte';
+	import StrategyEquity from '$lib/results/StrategyEquity.svelte';
 	import SeriesOverlay from '$lib/results/SeriesOverlay.svelte';
 	import {
 		fillSummaryRows,
@@ -1634,6 +1635,9 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
 						{m.research_curve_missing()}
 					</p>
 				{/if}
+				<Panel title={m.se_title()}>
+					<StrategyEquity block={detail?.strategyEquity} />
+				</Panel>
 				<div class="bb-panel p-4">
 					<ReturnAnalytics report={detail} />
 				</div>

@@ -1167,7 +1167,7 @@ export interface LiveGetPerformanceInput {
 	timezone?: string;
 }
 
-export type LiveGetPerformanceOutput = null | { enters: null | Array<null | { closeNum: number; holdHours: number; key: string; profitPct: number; profitSum: number; totalCost: number; winNum: number; winRate: number; }>; exits: null | Array<null | { closeNum: number; holdHours: number; key: string; profitPct: number; profitSum: number; totalCost: number; winNum: number; winRate: number; }>; items: null | Array<null | { closeNum: number; holdHours: number; key: string; profitPct: number; profitSum: number; totalCost: number; winNum: number; winRate: number; }>; schema_version: number; total: null | { closeNum: number; holdHours: number; key: string; profitPct: number; profitSum: number; totalCost: number; winNum: number; winRate: number; }; };
+export type LiveGetPerformanceOutput = null | { durations: null | { draws: number; losses: number; wins: number; }; enters: null | Array<null | { closeNum: number; holdHours: number; key: string; profitPct: number; profitSum: number; totalCost: number; winNum: number; winRate: number; }>; exits: null | Array<null | { closeNum: number; holdHours: number; key: string; profitPct: number; profitSum: number; totalCost: number; winNum: number; winRate: number; }>; items: null | Array<null | { closeNum: number; holdHours: number; key: string; profitPct: number; profitSum: number; totalCost: number; winNum: number; winRate: number; }>; schema_version: number; total: null | { closeNum: number; holdHours: number; key: string; profitPct: number; profitSum: number; totalCost: number; winNum: number; winRate: number; }; };
 
 export interface LiveListOrdersInput {
 	cursor?: string;

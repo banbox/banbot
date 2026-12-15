@@ -157,7 +157,8 @@
 		keepHistory = result !== slice;
 		logs = result.text;
 		logStart = result.start;
-		if (result === slice || mode === 'older') logCursor = (rsp.next_cursor as string | undefined) ?? '';
+		if (result === slice || mode === 'older')
+			logCursor = (rsp.next_cursor as string | undefined) ?? '';
 	}
 
 	onMount(() => {

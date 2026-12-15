@@ -127,6 +127,7 @@ accounts:
     max_stake_amt: 0  # ${m.cfg_acc_max_stake()}
     max_pair: 0  # ${m.cfg_acc_max_pair()}
     max_open_orders: 0  # ${m.cfg_acc_max_open_orders()}
+    position_mode: oneway  # ${m.cfg_acc_position_mode()}
     venue: binance
     prod:  # ${m.cfg_acc_prod()}
       api_key: vvv

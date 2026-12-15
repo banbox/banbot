@@ -245,6 +245,8 @@
 								}}
 							>
 								<span class="wrap-anywhere text-left">{item.name}/{item.account}</span>
+								{#if item.role}<span class="bb-subtle ml-auto text-xs font-normal">{item.role}</span
+									>{/if}
 								{#if item.id === $save.current}<Icon name="check" class="size-4 shrink-0" />{/if}
 							</button>
 						</li>
@@ -311,7 +313,10 @@
 						</EmptyState>
 					</div>
 				{:else if scopeReady}
-					{@render children()}
+					<!-- a page remounts on an account switch, so it never shows the previous account's data -->
+					{#key JSON.stringify([$acc.id, $acc.url, $acc.account, $acc.token])}
+						{@render children()}
+					{/key}
 				{:else if accountsLoaded}
 					<p class="p-4 text-error" role="alert">{m.diag_scope_unavailable()}</p>
 				{:else}

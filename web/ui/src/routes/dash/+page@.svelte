@@ -70,7 +70,7 @@
 		ticket: BotTicket,
 		accounts: BotAccount[]
 	): (BotAccount | { account: string; role: string; pending: true })[] {
-		const names = Object.entries(ticket.accounts ?? {});
+		const names = Object.entries(ticket.accounts ?? {}).sort(([a], [b]) => a.localeCompare(b));
 		return names.map(
 			([account, role]) =>
 				accounts.find((item) => item.url === ticket.url && item.account === account) ?? {
@@ -97,6 +97,8 @@
 				return m.stopped();
 			case 'disconnected':
 				return m.disconnected();
+			case 'starting':
+				return m.acc_starting();
 			default:
 				return m.live_unknown();
 		}
@@ -110,6 +112,8 @@
 				return 'badge-warning';
 			case 'disconnected':
 				return 'badge-error';
+			case 'starting':
+				return 'badge-info';
 			default:
 				return '';
 		}
