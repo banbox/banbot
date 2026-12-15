@@ -1,0 +1,39 @@
+{
+  "schema_version": 3,
+  "env": "prod",
+  "selection": "declared",
+  "ok": false,
+  "checked": 1,
+  "failed": 1,
+  "skipped": 0,
+  "accounts": [
+    {
+      "account": "main",
+      "venue": "binance",
+      "status": "failed",
+      "market_types": [
+        {
+          "market_type": "linear",
+          "markets": [
+            "crypto"
+          ],
+          "status": "failed",
+          "position_policy": "oneway",
+          "position_issue": {
+            "code": "position_mode_unknown",
+            "message": "the position mode of the account is not reported by binance: it cannot be checked against position_mode oneway",
+            "policy": "oneway",
+            "switchable": false
+          },
+          "margin_mode": "cross",
+          "trade_allowed": true,
+          "summary": "main Trade:Yes Withdraw:unknown IP:unknown Position:unknown Account:unknown/Margin:Cross Balance: unknown",
+          "errors": [
+            "[position_mode_unknown] the position mode of the account is not reported by binance: it cannot be checked against position_mode oneway"
+          ],
+          "warnings": []
+        }
+      ]
+    }
+  ]
+}

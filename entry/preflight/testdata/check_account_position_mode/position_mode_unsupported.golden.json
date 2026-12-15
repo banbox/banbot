@@ -1,0 +1,42 @@
+{
+  "schema_version": 3,
+  "env": "prod",
+  "selection": "declared",
+  "ok": false,
+  "checked": 1,
+  "failed": 1,
+  "skipped": 0,
+  "accounts": [
+    {
+      "account": "main",
+      "venue": "binance",
+      "status": "failed",
+      "market_types": [
+        {
+          "market_type": "linear",
+          "markets": [
+            "crypto"
+          ],
+          "status": "failed",
+          "position_mode": "hedge",
+          "position_policy": "auto",
+          "position_issue": {
+            "code": "position_mode_unsupported",
+            "message": "the account is in hedge (dual-side) position mode and binance is not traded in it: switch the account to one-way mode in the exchange's own settings (this adapter cannot switch it)",
+            "policy": "auto",
+            "reported": "hedge",
+            "switch_to": "oneway",
+            "switchable": false
+          },
+          "margin_mode": "cross",
+          "trade_allowed": true,
+          "summary": "main Trade:Yes Withdraw:unknown IP:unknown Position:Hedge Account:unknown/Margin:Cross Balance: unknown",
+          "errors": [
+            "[position_mode_unsupported] the account is in hedge (dual-side) position mode and binance is not traded in it: switch the account to one-way mode in the exchange's own settings (this adapter cannot switch it)"
+          ],
+          "warnings": []
+        }
+      ]
+    }
+  ]
+}

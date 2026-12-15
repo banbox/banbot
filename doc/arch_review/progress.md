@@ -450,6 +450,12 @@
 - allocs 只有 `BenchmarkAligner` 为 2→3：该基准的输出值恒为 0，Go 对零值装箱不分配，所以基线少算一次；现实现一行输出只做一次整块装箱分配，非零数据下单输出持平、多输出更少。`StorageReplay1m` 的 +75（万分之一）为运行间抖动。
 - 回测主路径 allocs：`BacktestBaseline` 1,397,090 → 1,021,895（-27%），`CoreSignalsReplay` 1,368,158 → 1,007,584（-26%），`SessionMarket1m` 2,202,490 → 1,596,079（-28%）。
 
+## 第 26 波
+
+| 任务 | 内容 | 状态 | 备注 |
+|---|---|---|---|
+| W26-SMALL | bansite 请求 41/42/43/46。(41) `screen` 默认回放起点向下对齐到策略决策网格周期边界（`factorSession.timing` + `GridClock.Floor`），`no_decision` 为 `*NoDecisionError`（`error.details`：`reason`、`earliest_from(_ms)`、`decision_interval_ms`）；真库（两后端）先复现、修复后通过。(43) 无因子策略的配置在回放前返回 `ErrNoFactorPolicy`，`screen`/`factor-values` 得 `no_factor_policy`。(46) `migrate-strategy --json` schema 4：`line` 恒为原文件行号，新增 `new_line`；`strat/migrate/linemap.go` 把多轮改写的站点位置经编辑列表与 gofmt token 对齐映射回原文件/最终文件，旧的 `manual` 站点行号是转换后坐标、`review` 是中间源码坐标。(42) 持仓模式字段样例：`entry/preflight/testdata/check_account_position_mode/*.golden.json`，由检查路径对离线场所替身生成 | 完成（本分支） | 破坏性：`sites[].line` 语义与 `schema_version`（SUMMARY §5）。热路径未触碰；未做 `-benchmem` |
+
 ### 全量测试快照
 
 <!-- FULL-SUITE-SNAPSHOT：收尾时只更新下面这一行（快照提交、包数、结果） -->

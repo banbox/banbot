@@ -133,6 +133,8 @@
 
 合约会话的每个市场类型：`position_policy` 是账户的 `position_mode` 设置（`oneway`、`hedge` 或 `auto`），上报的 `position_mode` 不满足它时给出 `position_issue`：`{code, message, policy, reported, switch_to, switchable}`，`code` 为 `position_mode_mismatch`、`position_mode_unsupported` 或 `position_mode_unknown`；同一文本也以 `[code] message` 出现在 `errors` 中。`switchable` 表示场所适配器可以切换该账户。
 
+持仓模式字段的真实样例（`data` 的内容，不含 `{"version":1,"data":…}` 信封）是引擎自己的检查路径（`preflight.CheckAccounts`，与实盘启动同一实现）对离线场所替身产出的，放在源码仓库的 `entry/preflight/testdata/check_account_position_mode/`：`oneway_account.golden.json`、`hedge_account.golden.json`，以及三种问题 `position_mode_mismatch.golden.json`、`position_mode_unsupported.golden.json`、`position_mode_unknown.golden.json`。这些文件由测试 `TestCheckAccountPositionModeSamples` 逐字节比对，字段变化时测试失败，`UPDATE_GOLDEN=1 go test ./entry/preflight -run TestCheckAccountPositionModeSamples` 重新生成。命令本身没有离线模式：`bot tool check-account` 总是连场所读取账户，所以不连场所拿样例只能用这些文件，它们就是该契约的样例。
+
 ## `bot tool position-mode --json`
 
 显式切换交易所账户的持仓模式，只在被要求时执行：`bot tool position-mode --account <名> --set oneway|hedge [--env prod|test]`。命令取账户的发送租约（与生产机器人的围栏发送器同一把，租约目录为 `execution.sender_lease_dir`，缺省 `<数据目录>/execution/leases`）：账户的机器人运行中时失败并给出 `account_in_use`，此时从机器人的 Dashboard（看板「持仓模式」）切换，由账户 owner 执行；请在机器人停止后使用。测试网（`env: test`）机器人持有的是测试网身份的租约，要互斥须带 `--env test`（或配置 `env: test`）；Hub 机器人没有场所会话与该租约，命令不能替它互斥。账户有持仓或挂单时交易所拒绝（错误 `open_positions_or_orders`），Key 无权修改给出 `no_permission`，场所不具备该能力给出 `unsupported`。切换后按账户的 `position_mode` 设置重新判定。
