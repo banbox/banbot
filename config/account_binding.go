@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/banbox/banbot/core"
 	"github.com/banbox/banexg"
 )
 
@@ -230,4 +231,20 @@ func (c *Config) policyUsesMarket(label string) bool {
 		}
 	}
 	return false
+}
+
+// SymbolFitsMarketType reports whether a unified symbol can belong to a session of the market type: a spot pair has
+// no settle part, a linear contract settles in its quote, an inverse contract in its base. The other types
+// (including the venue default "") take every symbol.
+func SymbolFitsMarketType(symbol, marketType string) bool {
+	base, quote, settle, _ := core.SplitSymbol(symbol)
+	switch marketType {
+	case banexg.MarketSpot:
+		return settle == ""
+	case banexg.MarketLinear:
+		return settle != "" && settle == quote
+	case banexg.MarketInverse:
+		return settle != "" && settle == base
+	}
+	return true
 }

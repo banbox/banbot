@@ -1495,12 +1495,12 @@
               },
               "sender_lease_dir": {
                 "type": "string",
-                "description": "Directory of the sender lease that fences order submission across processes; required for production accounts and must be the exact absolute directory any previous sender used.",
+                "description": "Directory of the sender lease that fences order submission across processes; must be the exact absolute directory any previous sender used. Unset: \u003cdatadir\u003e/execution/sender-leases (leases are keyed by account inside it).",
                 "minLength": 1
               },
               "store": {
                 "type": "string",
-                "description": "Path of the SQLite file holding the account ledger (relative to the declaring config file; production requires an absolute path). Leave both store and sender_lease_dir empty for an in-memory simulation.",
+                "description": "Path of the SQLite file holding the account ledger of an embedded account (relative to the declaring config file). Unset: \u003cdatadir\u003e/execution/ledgers/\u003cenv\u003e/\u003cvenue\u003e-\u003ctype\u003e/\u003caccount\u003e/ledger.db; a Hub chooses its own store.",
                 "minLength": 1
               },
               "strategy_gross_limit": {
@@ -1685,12 +1685,12 @@
         },
         "sender_lease_dir": {
           "type": "string",
-          "description": "Directory of the sender lease that fences order submission across processes; required for production accounts and must be the exact absolute directory any previous sender used.",
+          "description": "Directory of the sender lease that fences order submission across processes; must be the exact absolute directory any previous sender used. Unset: \u003cdatadir\u003e/execution/sender-leases (leases are keyed by account inside it).",
           "minLength": 1
         },
         "store": {
           "type": "string",
-          "description": "Path of the SQLite file holding the account ledger (relative to the declaring config file; production requires an absolute path). Leave both store and sender_lease_dir empty for an in-memory simulation.",
+          "description": "Path of the SQLite file holding the account ledger of an embedded account (relative to the declaring config file). Unset: \u003cdatadir\u003e/execution/ledgers/\u003cenv\u003e/\u003cvenue\u003e-\u003ctype\u003e/\u003caccount\u003e/ledger.db; a Hub chooses its own store.",
           "minLength": 1
         },
         "strategy_gross_limit": {

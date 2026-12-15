@@ -200,9 +200,12 @@ func rejectEmbeddedProvider(spec *config.Spec, account, message string) error {
 
 // newRobotHubClient opens the Hub socket client of the account; the run closes it.
 func newRobotHubClient(env *LiveEnv, account string) (*hub.HubClient, error) {
-	socket, err := robotHubSocket(env.Spec, account, env.Snapshot.DataDir())
-	if err != nil {
-		return nil, err
+	socket := env.hostedSocket
+	if socket == "" {
+		var err error
+		if socket, err = robotHubSocket(env.Spec, account, env.Snapshot.DataDir()); err != nil {
+			return nil, err
+		}
 	}
 	client := hub.NewHubClient(socket)
 	env.addClient(client)

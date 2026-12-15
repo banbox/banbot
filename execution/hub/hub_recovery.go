@@ -52,24 +52,12 @@ func NewHubWithRecovery(factory HubAccountFactory, path string) (*Hub, error) {
 			_ = h.Close()
 			return nil, errors.New("execution: recovery registry must be a private regular file")
 		}
-		data, readErr := os.ReadFile(path)
-		var records []HubRecoveryStatus
+		records, readErr := readHubRecoveryFile(path)
 		if readErr != nil {
 			_ = h.Close()
 			return nil, readErr
 		}
-		decoder := json.NewDecoder(bytes.NewReader(data))
-		decoder.DisallowUnknownFields()
-		if decoder.Decode(&records) != nil || records == nil || decoder.Decode(new(any)) != io.EOF {
-			_ = h.Close()
-			return nil, errors.New("execution: invalid recovery registry")
-		}
 		for _, record := range records {
-			if record.Account.Validate() != nil || !ValidEnv(record.Env) || r.records[record.Account].Env != "" {
-				_ = h.Close()
-				return nil, errors.New("execution: invalid recovery account identity")
-			}
-			record.State = HubWaitingAuthentication
 			r.records[record.Account] = record
 		}
 	} else if !os.IsNotExist(statErr) {
@@ -80,7 +68,34 @@ func NewHubWithRecovery(factory HubAccountFactory, path string) (*Hub, error) {
 	return h, nil
 }
 
+// readHubRecoveryFile decodes and validates the registry file: every record is waiting for authentication.
+func readHubRecoveryFile(path string) ([]HubRecoveryStatus, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var records []HubRecoveryStatus
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if decoder.Decode(&records) != nil || records == nil || decoder.Decode(new(any)) != io.EOF {
+		return nil, errors.New("execution: invalid recovery registry")
+	}
+	seen := make(map[ledger.AccountKey]bool, len(records))
+	for i, record := range records {
+		if record.Account.Validate() != nil || !ValidEnv(record.Env) || seen[record.Account] {
+			return nil, errors.New("execution: invalid recovery account identity")
+		}
+		seen[record.Account] = true
+		records[i].State = HubWaitingAuthentication
+	}
+	return records, nil
+}
+
 // rememberAccountLocked runs before account initialization while h.mu is held.
+//
+// The registry file is shared by every process of one data directory (several `bot trade` processes each host
+// a Hub in it), so the update is a read-merge-write under an exclusive file lock: the records another process
+// added since this one loaded the file are kept, never overwritten by this process's own view.
 func (h *Hub) rememberAccountLocked(request HubAccountRegistration) error {
 	r := h.recovery
 	if r == nil {
@@ -94,12 +109,40 @@ func (h *Hub) rememberAccountLocked(request HubAccountRegistration) error {
 		// failed. Recheck durability before allowing a retry to start trading.
 		return syncHubRecoveryDirectory(r.path)
 	}
+	unlock, err := lockHubRecoveryRegistry(r.path)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	merged := make(map[ledger.AccountKey]HubRecoveryStatus, len(r.records)+1)
+	for key, row := range r.records {
+		merged[key] = row
+	}
+	if info, statErr := os.Lstat(r.path); statErr == nil {
+		if !info.Mode().IsRegular() {
+			return errors.New("execution: recovery registry must be a private regular file")
+		}
+		onDisk, readErr := readHubRecoveryFile(r.path)
+		if readErr != nil {
+			return readErr
+		}
+		for _, row := range onDisk {
+			if row.Account == request.Account && row.Env != request.Env {
+				return errors.New("execution: recovery account environment cannot change")
+			}
+			if _, held := merged[row.Account]; !held {
+				merged[row.Account] = row
+			}
+		}
+	} else if !os.IsNotExist(statErr) {
+		return statErr
+	}
 	record := HubRecoveryStatus{Account: request.Account, Env: request.Env, State: HubWaitingAuthentication}
-	rows := make([]HubRecoveryStatus, 0, len(r.records)+1)
-	for _, row := range r.records {
+	merged[request.Account] = record
+	rows := make([]HubRecoveryStatus, 0, len(merged))
+	for _, row := range merged {
 		rows = append(rows, row)
 	}
-	rows = append(rows, record)
 	data, err := json.Marshal(rows)
 	if err != nil {
 		return err
@@ -121,8 +164,27 @@ func (h *Hub) rememberAccountLocked(request HubAccountRegistration) error {
 		return err
 	}
 	// Keep the in-memory obligation even if directory fsync fails after rename.
-	r.records[request.Account] = record
+	for key, row := range merged {
+		r.records[key] = row
+	}
 	return syncHubRecoveryDirectory(r.path)
+}
+
+// lockHubRecoveryRegistry takes the exclusive lock of the registry (a sibling `.lock` file, created private),
+// waiting for another process that is updating it. The returned function releases it.
+func lockHubRecoveryRegistry(path string) (func(), error) {
+	file, err := os.OpenFile(path+".lock", os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	if err := lockHubRecoveryFile(file); err != nil {
+		_ = file.Close()
+		return nil, err
+	}
+	return func() {
+		_ = unlockHubRecoveryFile(file)
+		_ = file.Close()
+	}, nil
 }
 
 func syncHubRecoveryDirectory(path string) error {

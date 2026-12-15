@@ -30,6 +30,8 @@ import (
 func multiAccountYAML(port int) string {
 	body := strings.ReplaceAll(timeSeriesExecutionYAML(), "USDT", "USD")
 	body = strings.Replace(body, "accounts: {default: {}}", "accounts: {alpha: {}, beta: {}}", 1)
+	// every account keeps its own ledger (the default path is keyed by account)
+	body = strings.Replace(body, "  store: ledger.db\n  sender_lease_dir: leases\n", "", 1)
 	return body + fmt.Sprintf(`api_server:
   enable: true
   bind_ip: 127.0.0.1

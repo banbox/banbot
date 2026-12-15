@@ -84,8 +84,9 @@ func (a *BanexgAdapter) DefaultLimitPrice(ctx context.Context, id string, side l
 	if book == nil || book.Symbol != entry.Symbol {
 		return 0, errors.New("execution: missing or stale banexg limit-price book")
 	}
-	if _, fresh := observedBookMS(book.TimeStamp, received, a.config.QuoteTTL); !fresh {
-		return 0, errors.New("execution: missing or stale banexg limit-price book")
+	hostBook, offset, measured := bookOnHostClock(ctx, a.exchange, &a.clock, book)
+	if _, fresh := observedBookMS(hostBook.TimeStamp, received, a.config.QuoteTTL); !fresh {
+		return 0, staleBookError(hostBook, received, offset, measured, "execution: missing or stale banexg limit-price book")
 	}
 	bids, err := normalizeLimitPriceSide(book.Bids)
 	if err != nil {

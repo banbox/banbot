@@ -21,11 +21,13 @@ const (
 // ValidateConfigResult is the `data` of `tool validate-config --json`. Problems are redacted: they name a rule
 // and a configuration field, never a credential or connection string.
 type ValidateConfigResult struct {
-	SchemaVersion int            `json:"schema_version"`
-	OK            bool           `json:"ok"`
-	Engines       []string       `json:"engines"`
-	StrategyCount int            `json:"strategy_count"`
-	Problems      []config.Issue `json:"problems"`
+	SchemaVersion int      `json:"schema_version"`
+	OK            bool     `json:"ok"`
+	Engines       []string `json:"engines"`
+	StrategyCount int      `json:"strategy_count"`
+	// Execution is the effective execution declaration per traded account, `--for live` of a time-series run only.
+	Execution []entry.LiveExecution `json:"execution,omitempty"`
+	Problems  []config.Issue        `json:"problems"`
 }
 
 // ValidateConfig statically validates one configuration the way a backtest submission does and returns every
@@ -96,7 +98,7 @@ func ValidateConfigFor(load *config.LoadOptions, purpose string, skipStrategyNam
 	if purpose == ValidateForLive {
 		live := entry.InspectLiveRunSpec(spec, entry.InspectOptions{SkipStrategyNames: skipStrategyNames})
 		res.OK = !live.Failed()
-		res.Engines, res.StrategyCount = live.Engines, live.Strategies
+		res.Engines, res.StrategyCount, res.Execution = live.Engines, live.Strategies, live.Execution
 		for _, problem := range live.Problems {
 			problem.Message = config.Scrub(problem.Message, spec.SecretValues())
 			res.Problems = append(res.Problems, problem)

@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
@@ -18,7 +19,6 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	datalive "github.com/banbox/banbot/data/live"
-	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/hub"
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/execution/venue"
@@ -28,46 +28,101 @@ import (
 	runtimepkg "github.com/banbox/banbot/runtime"
 )
 
-// These declarations describe an account, not a synthetic factor strategy.
-// All risk, capital and unit choices remain explicit configuration inputs.
+// buildTimeSeriesLiveConfigs resolves the execution declaration of every account of a time-series live run (see
+// resolveTSExecution) into runner configurations. These declarations describe an account, not a synthetic factor
+// strategy; nothing a plain bot configuration can tell is asked of the user, and every explicit key wins.
 func buildTimeSeriesLiveConfigs(spec *config.Spec) (map[string]runner.Config, error) {
 	u := spec.View()
 	if (!core.RealEnv(u.Env) && u.Env != core.RunEnvDryRun) || len(u.Markets) == 0 {
 		return nil, errors.New("time-series execution: Hub execution requires a prod, test or dry_run account and configured markets")
 	}
-	result := map[string]runner.Config{}
+	decls, byAccount, err := resolveTimeSeriesAccounts(spec)
+	if err != nil {
+		return nil, err
+	}
+	if failed := issueError(flattenIssues(byAccount)); failed != nil {
+		return nil, failed
+	}
+	if len(decls) == 0 {
+		return nil, errors.New("time-series execution: no configured trading strategy")
+	}
+	result := make(map[string]runner.Config, len(decls))
+	for account, decl := range decls {
+		result[account] = decl.runnerConfig(u)
+	}
+	return result, nil
+}
+
+// resolveTimeSeriesAccounts resolves the declaration of every account the time-series policies trade on, with the
+// problems found per account (including what two accounts must not share).
+func resolveTimeSeriesAccounts(spec *config.Spec) (map[string]*tsExecutionDecl, map[string][]config.Issue, error) {
+	u := spec.View()
+	decls := map[string]*tsExecutionDecl{}
+	byAccount := map[string][]config.Issue{}
 	for _, policy := range u.Policies {
 		if policy.Engine != config.EngineTimeSeries {
 			continue
 		}
 		accounts, err := u.PolicyAccounts(policy)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		for _, account := range accounts {
-			if _, exists := result[account]; exists {
+			if _, exists := decls[account]; exists {
 				continue
 			}
-			c, err := timeSeriesAccountConfig(spec, u, account)
-			if err != nil {
-				return nil, err
+			decl, found := resolveTSExecution(spec, u, account)
+			decls[account] = decl
+			if len(found) > 0 {
+				byAccount[account] = found
 			}
-			result[account] = c
 		}
 	}
-	if len(result) == 0 {
-		return nil, errors.New("time-series execution: no configured trading strategy")
-	}
-	return result, nil
+	duplicateStoreIssues(spec, u, decls, byAccount)
+	return decls, byAccount, nil
 }
 
-// timeSeriesAccountConfig builds the runner configuration of one account: execution declaration, settlement
-// capital, funding policy, the durable-ledger requirements, and the SID map of the declared units.
-func timeSeriesAccountConfig(spec *config.Spec, u *config.Config, account string) (runner.Config, error) {
+// flattenIssues lists the per-account problems in account order.
+func flattenIssues(byAccount map[string][]config.Issue) []config.Issue {
+	var all []config.Issue
+	for _, account := range slices.Sorted(maps.Keys(byAccount)) {
+		all = append(all, byAccount[account]...)
+	}
+	return all
+}
+
+// duplicateStoreIssues refuses two accounts that would write one ledger file: one account, one ledger (the sender
+// lease directory is shared by design, its leases are keyed by the account). The later account of the pair gets the
+// issue. An account that trades through the Hub has no robot-side store (the host chooses the Hub's paths), so it is
+// not checked.
+func duplicateStoreIssues(spec *config.Spec, u *config.Config, decls map[string]*tsExecutionDecl, byAccount map[string][]config.Issue) {
+	owner := map[string]string{}
+	for _, account := range slices.Sorted(maps.Keys(decls)) {
+		if timeSeriesUsesHub(spec, []string{account}) {
+			continue
+		}
+		path := decls[account].Execution.StorePath
+		if path == "" {
+			continue
+		}
+		path = filepath.Clean(path)
+		if first, taken := owner[path]; taken {
+			field := "execution.store"
+			if _, ok := u.AccountExecution[account]["store"]; ok {
+				field = "accounts." + account + ".store"
+			}
+			byAccount[account] = append(byAccount[account], *config.NewIssue(CodeExecutionStoreDuplicate, field, "time-series execution: accounts %s and %s would write the same ledger store; give every account its own store (or leave it unset)", first, account))
+			continue
+		}
+		owner[path] = account
+	}
+}
+
+// runnerConfig is the account declaration the run binds: the capital, the effective execution keys and the SID map
+// of the declared and derived instruments.
+func (d *tsExecutionDecl) runnerConfig(u *config.Config) runner.Config {
 	c := runner.Config{
-		AccountConfig: runner.AccountConfig{
-			AccountID: account,
-		},
+		AccountConfig: runner.AccountConfig{AccountID: d.Account},
 		DecisionConfig: runner.DecisionConfig{
 			ExpiryMS: 60_000,
 		},
@@ -75,94 +130,12 @@ func timeSeriesAccountConfig(spec *config.Spec, u *config.Config, account string
 			FundingSource: "execution_funding",
 		},
 	}
-	c.Manifest.Costs.FundingPolicy, _ = accountExecutionFields(u, account)["funding_policy"].(string)
-	if err := applyAccountExecutionConfig(spec, account, &c.Execution); err != nil {
-		return c, fmt.Errorf("time-series execution: account %s: %w", account, err)
-	}
-	e := c.Execution
-	// The account settles in one currency: the one its declared units share. A declaration that only
-	// names instruments (units derived from the venue) or mixes currencies is settled once the venue
-	// metadata is known (completeTimeSeriesAccount).
-	c.Manifest.Currency = declaredSettlement(e.Instruments, u.BaseCurrency)
-	if c.Manifest.Currency != "" {
-		nav := u.WalletAmounts[c.Manifest.Currency]
-		if nav <= 0 || math.IsNaN(nav) || math.IsInf(nav, 0) {
-			return c, fmt.Errorf("time-series execution: explicit positive wallet_amounts capital is required (wallet_amounts.%s)", c.Manifest.Currency)
-		}
-		c.InitialNAV, c.AccountInitialNAV = nav, nav
-	}
-	if policy := c.Manifest.Costs.FundingPolicy; policy != "" || declaresFunding(e.Instruments) {
-		if u.Env == core.RunEnvDryRun && !paperFundingPolicy(policy, true) {
-			return c, errors.New(errDryRunFundingPolicy)
-		}
-		if core.RealEnv(u.Env) && policy != "required-stream" {
-			return c, fmt.Errorf("time-series execution: account %s requires a durable live ledger, explicit units, funding and positive risk limits", account)
-		}
-	}
-	if e.HistoryPath != "" || e.PaperFillModel != "" || e.StorePath == "" || e.SenderLeaseDir == "" || !e.MarginRate.IsPositive() || e.MarginRate.GreaterThan(dnum.NewFromInt(1)) || !e.MaxAccountMargin.IsPositive() || !e.MaxVirtualGross.IsPositive() || !e.StrategyGrossLimit.IsPositive() || len(e.Instruments) == 0 {
-		return c, fmt.Errorf("time-series execution: account %s requires a durable live ledger, explicit units, funding and positive risk limits", account)
-	}
-	if err := bindTimeSeriesSIDMap(u, &c, account); err != nil {
-		return c, err
-	}
-	return c, nil
-}
-
-// bindTimeSeriesSIDMap maps every declared unit's SID to its canonical venue symbol and requires that every
-// pair of the account's policies is covered by a unit.
-func bindTimeSeriesSIDMap(u *config.Config, c *runner.Config, account string) error {
-	e := c.Execution
-	c.Snapshot.SIDMap = map[int32]string{}
-	pairs := slices.Clone(u.Pairs)
-	for _, configured := range u.Policies {
-		if configured.Engine == config.EngineTimeSeries && mixedLivePolicyAccount(u, configured, account) {
-			pairs = append(pairs, configured.Pairs...)
-		}
-	}
-	for sid, unit := range e.Instruments {
-		if sid <= 0 || unit.ID == "" {
-			return errors.New("time-series execution: explicit SID/symbol units required")
-		}
-		// A declaration is either complete (explicit units of any valuation the ledger knows) or names
-		// the instrument only (`{id: ...}`): its units then come from the broker's metadata and the
-		// market's rule profile.
-		if !derivedUnit(unit) {
-			if err := unit.Validate(); err != nil {
-				return fmt.Errorf("time-series execution: %w", err)
-			}
-		}
-		// The TS declaration uses canonical venue symbols as instrument IDs.
-		c.Snapshot.SIDMap[sid] = unit.ID
-	}
-	for _, pair := range pairs {
-		found := false
-		for _, symbol := range c.Snapshot.SIDMap {
-			found = found || symbol == pair
-		}
-		if !found {
-			return fmt.Errorf("time-series execution: pair %s requires explicit SID/instrument units", pair)
-		}
-	}
-	return nil
-}
-
-// declaredSettlement is the settlement currency a declaration fixes before any venue is asked: the one currency
-// its explicit units share, the base currency when nothing is declared, else "" (derived units, mixed currencies).
-func declaredSettlement(units map[int32]ledger.Instrument, base string) string {
-	if len(units) == 0 {
-		return base
-	}
-	currency := ""
-	for _, unit := range units {
-		if derivedUnit(unit) {
-			return ""
-		}
-		if currency != "" && unit.SettlementCurrency != currency {
-			return ""
-		}
-		currency = unit.SettlementCurrency
-	}
-	return currency
+	c.Execution = d.Execution
+	c.Manifest.Costs.FundingPolicy = d.FundingPolicy
+	c.Manifest.Currency = d.Settlement
+	c.InitialNAV, c.AccountInitialNAV = d.Capital, d.Capital
+	c.Snapshot.SIDMap = d.SIDMap()
+	return c
 }
 
 const errDryRunFundingPolicy = "time-series execution: dry_run funding_policy must be venue-rate (funding from the venue's funding-rate feed, zero with a warning when the venue has none) or explicit-zero (no funding)"
@@ -172,20 +145,11 @@ func paperFundingPolicy(policy string, allowEmpty bool) bool {
 	return policy == config.FundingVenueRate || policy == config.FundingExplicitZero || allowEmpty && policy == ""
 }
 
-// declaresFunding reports whether an explicit unit is a perpetual: such an account must state how funding is
-// settled.
-func declaresFunding(units map[int32]ledger.Instrument) bool {
-	for _, unit := range units {
-		if !derivedUnit(unit) && unit.HasPerpetualFunding() {
-			return true
-		}
-	}
-	return false
-}
-
 // completeTimeSeriesAccount finishes a time-series account declaration once its instruments are resolved
-// (bindingUnits): the capital is the wallet amount in the account's settlement currency, and an account that
-// holds perpetuals must have declared its funding policy.
+// (bindingUnits): the capital is the wallet amount in the account's settlement currency, and the funding policy is
+// decided from the account's own units when it is not written: required-stream for a real account holding
+// perpetuals, venue-rate for a paper one, explicit-zero when nothing is funded. Only a written policy that
+// contradicts the units is an error; there is never a silent zero for a funded account.
 func completeTimeSeriesAccount(root *config.Config, c *runner.Config) error {
 	if c.StrategyID != "" {
 		return nil
@@ -211,6 +175,10 @@ func completeTimeSeriesAccount(root *config.Config, c *runner.Config) error {
 		c.Manifest.Costs.FundingPolicy = config.FundingVenueRate
 	case funding && root.Env == core.RunEnvDryRun && !paperFundingPolicy(policy, false):
 		return errors.New(errDryRunFundingPolicy)
+	case funding && core.RealEnv(root.Env) && policy == "":
+		// a real account settles perpetual funding from the venue stream; the verified binding (VerifyFunding) still
+		// has to prove it before the account trades
+		c.Manifest.Costs.FundingPolicy = "required-stream"
 	case funding && core.RealEnv(root.Env) && policy != "required-stream":
 		return fmt.Errorf("time-series execution: account %s holds perpetual contracts: funding_policy: required-stream is required", c.AccountID)
 	}

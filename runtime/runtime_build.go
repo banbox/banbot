@@ -352,6 +352,10 @@ func resolveRuntimeAccounts(opts Options, snapshotConfig *config.Config) (string
 	defaultAccount := runtimeDefaultAccount(prod, configuredAccounts)
 	if opts.AccountOwnerKey != nil {
 		defaultAccount = opts.AccountOwnerKey.Account
+	} else if opts.HubOrderBridge != nil && opts.HubOrderBridge.Account.Account != "" {
+		// a Hub robot runs for one named Hub account, also on paper (dry_run): the runtime keeps the account's name
+		// instead of the shared paper account name, so its markets (bound to that account) and its jobs agree
+		defaultAccount = opts.HubOrderBridge.Account.Account
 	}
 	return defaultAccount, runtimeExecutionAccounts(prod, configuredAccounts, defaultAccount)
 }

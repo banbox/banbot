@@ -92,6 +92,7 @@ func (a *BanexgAdapter) nowMS() int64 {
 }
 
 type BanexgAdapter struct {
+	clock    venueClock // the venue clock offset of the adapter's exchange (clock.go)
 	exchange banexg.Venue
 	config   BanexgAdapterConfig
 	proof    BanexgExecutionProof
@@ -964,13 +965,14 @@ func (a *BanexgAdapter) Observe(ctx context.Context, instrumentID string) (ledge
 		return ledger.VisibleQuote{}, err
 	}
 	received := a.nowMS()
-	var observed int64
-	fresh := false
+	var observed, offset int64
+	fresh, measured := false, false
 	if book != nil {
+		book, offset, measured = bookOnHostClock(ctx, a.exchange, &a.clock, book)
 		observed, fresh = observedBookMS(book.TimeStamp, received, a.config.QuoteTTL)
 	}
 	if book == nil || book.Symbol != entry.Symbol || book.Bids == nil || book.Asks == nil || len(book.Bids.Price) == 0 || len(book.Asks.Price) == 0 || !fresh {
-		return ledger.VisibleQuote{}, errors.New("execution: incomplete banexg bid/ask quote")
+		return ledger.VisibleQuote{}, staleBookError(book, received, offset, measured, "execution: incomplete banexg bid/ask quote")
 	}
 	bid, err := ledger.DecimalBoundary(book.Bids.Price[0])
 	if err != nil {

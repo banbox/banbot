@@ -12,6 +12,7 @@ import (
 	"github.com/banbox/banbot/data"
 	dataspider "github.com/banbox/banbot/data/spider"
 	"github.com/banbox/banbot/execution/hub"
+	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
 	"go.uber.org/zap"
@@ -53,6 +54,29 @@ func runHubWith(p Process, socket string, startup dataspider.SpiderStartupFunc) 
 		return err
 	}
 	defer session.close()
+	return serveHub(session, original, hubServe{Socket: socket, Startup: startup})
+}
+
+// hubServe are the inputs of one Hub host besides its session.
+type hubServe struct {
+	// Socket is the private execution socket ("" = <datadir>/execution/hub.sock).
+	Socket string
+	// SpiderAddr overrides the public market data listener (spider_addr); port 0 picks a free port.
+	SpiderAddr string
+	Startup    dataspider.SpiderStartupFunc
+	// Ready is called once with the bound socket and spider address when the Hub accepts robots.
+	Ready func(socket, spiderAddr string)
+	// NewVenue replaces the broker registry of the account venues (tests).
+	NewVenue func(string, map[string]interface{}) (banexg.Venue, *errs.Error)
+	// OnFailure receives the reason of every refused robot operation (besides the private log).
+	OnFailure func(operation string, err error)
+}
+
+// serveHub is the Hub host: public market data (the spider), the request-owned execution accounts behind the
+// private socket and the market feeds of their paper/live venues, until the session's context ends. `bot hub` runs
+// it as a process; a plain `bot trade` runs the same function in-process (hub_inprocess.go).
+func serveHub(session *explicitEntrySession, original *config.Spec, opts hubServe) (result *errs.Error) {
+	socket, startup := opts.Socket, opts.Startup
 	snapshot, publicErr := publicHubSnapshot(original)
 	if publicErr != nil {
 		return errs.New(core.ErrBadConfig, publicErr)
@@ -73,7 +97,12 @@ func runHubWith(p Process, socket string, startup dataspider.SpiderStartupFunc) 
 	if socket == "" {
 		socket = filepath.Join(root, "hub.sock")
 	}
-	var leaseDir string
+	// Without execution.sender_lease_dir the leases live under the Hub's own execution directory, the default of an
+	// embedded account owner of the same data directory too (DefaultSenderLeaseDirName).
+	leaseDir := filepath.Join(root, DefaultSenderLeaseDirName)
+	if abs, absErr := filepath.Abs(leaseDir); absErr == nil {
+		leaseDir = abs
+	}
 	if configured, _ := session.runSpec.View().Execution["sender_lease_dir"].(string); configured != "" {
 		var pathErr error
 		leaseDir, pathErr = session.runSpec.ResolvePath("execution.sender_lease_dir")
@@ -82,7 +111,7 @@ func runHubWith(p Process, socket string, startup dataspider.SpiderStartupFunc) 
 		}
 	}
 	feeds := newHubFeedHost()
-	private, hubErr := hub.NewHubWithRecovery(feeds.factory(newHubAccountFactory(root, leaseDir, session.netDisable, session.noLifecycle), root), filepath.Join(root, "accounts.json"))
+	private, hubErr := hub.NewHubWithRecovery(feeds.factory(newHubAccountFactoryWith(root, leaseDir, session.netDisable, session.noLifecycle, opts.NewVenue), root), filepath.Join(root, "accounts.json"))
 	if hubErr != nil {
 		return errs.New(core.ErrRunTime, hubErr)
 	}
@@ -113,6 +142,9 @@ func runHubWith(p Process, socket string, startup dataspider.SpiderStartupFunc) 
 	// host's private log.
 	server.SetErrorObserver(func(path string, err error) {
 		log.Warn("hub operation failed", zap.String("operation", path), zap.Error(err))
+		if opts.OnFailure != nil {
+			opts.OnFailure(path, err)
+		}
 	})
 	defer func() {
 		if closeErr := server.Close(); closeErr != nil {
@@ -122,7 +154,10 @@ func runHubWith(p Process, socket string, startup dataspider.SpiderStartupFunc) 
 			result = errs.New(core.ErrRunTime, closeErr)
 		}
 	}()
-	addr := snapshot.View().SpiderAddr
+	addr := opts.SpiderAddr
+	if addr == "" {
+		addr = snapshot.View().SpiderAddr
+	}
 	if addr == "" {
 		addr = "127.0.0.1:6789"
 	}
@@ -134,5 +169,9 @@ func runHubWith(p Process, socket string, startup dataspider.SpiderStartupFunc) 
 		}
 		return feeds.start(ctx, spider, private)
 	}
-	return dataspider.RunLiveSpider(rt.Context(), addr, rt.DataDeps(), runtimeFactory, hubStartup)
+	var listening func(string)
+	if opts.Ready != nil {
+		listening = func(bound string) { opts.Ready(socket, bound) }
+	}
+	return dataspider.RunLiveSpiderListening(rt.Context(), addr, rt.DataDeps(), runtimeFactory, hubStartup, listening)
 }

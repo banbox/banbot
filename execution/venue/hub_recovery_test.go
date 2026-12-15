@@ -3,9 +3,11 @@ package venue
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -192,5 +194,63 @@ func TestHubRecoveryStatusOverRPC(t *testing.T) {
 	rows, err := client.RecoveryStatuses(context.Background())
 	if err != nil || len(rows) != 1 || rows[0].State != hub.HubWaitingAuthentication {
 		t.Fatalf("RPC hid offline protection gap: %+v %v", rows, err)
+	}
+}
+
+// Several processes of one data directory each host a Hub over one registry file: an obligation one of them
+// remembers is never lost to another's later write, whatever view of the file that one loaded at start.
+func TestHubRecoveryRegistrySharedByConcurrentHostsLosesNothing(t *testing.T) {
+	root := t.TempDir()
+	_ = os.Chmod(root, 0700)
+	path := filepath.Join(root, "accounts.json")
+	refuse := func(context.Context, hub.HubAccountRegistration) (hub.HubAccountBinding, error) {
+		return hub.HubAccountBinding{}, errors.New("stop after the obligation is durable")
+	}
+	registration := func(i int) hub.HubAccountRegistration {
+		request := hubTestRegistration()
+		request.Account.Account = fmt.Sprintf("account-%d", i)
+		return request
+	}
+	// every host opens the (still empty) registry first: each holds a stale view when it writes
+	const hosts = 16
+	var opened []*hub.Hub
+	for i := 0; i < hosts; i++ {
+		h, err := hub.NewHubWithRecovery(refuse, path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		opened = append(opened, h)
+	}
+	var wg sync.WaitGroup
+	for i, h := range opened {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			// the refused start is expected: the obligation is what is under test
+			_ = h.Register(context.Background(), registration(i))
+		}()
+	}
+	wg.Wait()
+	for _, h := range opened {
+		_ = h.Close()
+	}
+	late, err := hub.NewHubWithRecovery(refuse, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer late.Close()
+	rows, err := late.RecoveryStatuses(context.Background())
+	if err != nil || len(rows) != hosts {
+		t.Fatalf("%d obligations survived of %d: %v", len(rows), hosts, err)
+	}
+	// a host that opened before the others wrote still sees what they wrote once it writes
+	for i := range hosts {
+		found := false
+		for _, row := range rows {
+			found = found || row.Account.Account == fmt.Sprintf("account-%d", i)
+		}
+		if !found {
+			t.Fatalf("account-%d was lost", i)
+		}
 	}
 }
