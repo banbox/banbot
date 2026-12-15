@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strings"
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
@@ -96,9 +97,8 @@ type tsExecutionDecl struct {
 	// Leverage is the leverage the derived caps assume: the declared account/root leverage, else 1; always 1 for a
 	// fully paid account.
 	Leverage int
-	// FullyPaid reports an account that trades fully paid instruments only (a spot session, or an unspecified
-	// market type whose instruments are not contracts): leverage does not apply, so margin_rate is 1 and the gross
-	// limits equal the capital. Sources["leverage"] is then SourceNotApplicable when a leverage was declared.
+	// FullyPaid reports an account whose venue session is a spot market (paid in full, no borrowing): leverage does
+	// not apply, so margin_rate is 1 and the gross limits equal the capital. Sources["leverage"] is then SourceNotApplicable when a leverage was declared.
 	FullyPaid bool
 	// Execution is the effective execution configuration (store, lease dir, margin rate, caps, instruments).
 	Execution faccount.ExecutionConfig
@@ -341,7 +341,7 @@ func (d *tsExecutionDecl) resolveRisk(u *config.Config, account string, at func(
 	one := dnum.NewFromInt(1)
 	if explicit("margin_rate") {
 		switch {
-		case d.FullyPaid && e.MarginRate.IsPositive() && e.MarginRate.LessThan(one):
+		case d.FullyPaid && ownKey(at("margin_rate")) && e.MarginRate.IsPositive() && e.MarginRate.LessThan(one):
 			add(CodeExecutionLeverageUnsupported, at("margin_rate"), "time-series execution: account %s trades fully paid instruments (spot): margin_rate must be 1, not %s", account, e.MarginRate.String())
 		case !e.MarginRate.IsPositive() || e.MarginRate.GreaterThan(one):
 			add(CodeExecutionMarginRateInvalid, at("margin_rate"), "time-series execution: account %s: margin_rate must be in (0, 1]", account)
@@ -373,28 +373,23 @@ func (d *tsExecutionDecl) resolveRisk(u *config.Config, account string, at func(
 			key   string
 			value dnum.Dec
 		}{{"max_virtual_gross", e.MaxVirtualGross}, {"strategy_gross_limit", e.StrategyGrossLimit}} {
-			if explicit(limit.key) && limit.value.GreaterThan(nav) {
+			if explicit(limit.key) && ownKey(at(limit.key)) && limit.value.GreaterThan(nav) {
 				add(CodeExecutionLeverageUnsupported, at(limit.key), "time-series execution: account %s trades fully paid instruments (spot): %s %s exceeds the capital %s (no leverage)", account, limit.key, limit.value.String(), nav.String())
 			}
 		}
 	}
 }
 
-// fullyPaidAccount reports whether the account trades fully paid instruments only: its venue session is a spot
-// market, or names no market type and none of its instruments is a contract (a settle part). A margin session
-// borrows, a contract is margined and an option has its own premium and margin rules: all three keep the leverage.
+// ownKey reports whether a configuration path written for the account itself (accounts.<name>.*): the top-level
+// `execution` keys are one shared declaration for every account, so a value there that suits the contract account
+// is not a contradiction on a spot one.
+func ownKey(field string) bool { return strings.HasPrefix(field, "accounts.") }
+
+// fullyPaidAccount reports whether the account trades a fully paid market: its venue session is a spot market. A
+// margin session borrows, a contract is margined, an option has its own premium and margin rules, and a session
+// without a market type (stocks) may carry margin rules of its own: all keep the leverage.
 func (d *tsExecutionDecl) fullyPaidAccount(u *config.Config, account string) bool {
-	binding, issue := u.BindAccount(account)
-	if issue != nil {
-		return false
-	}
-	switch binding.Type {
-	case banexg.MarketSpot:
-		return true
-	case "":
-		return len(d.Instruments) > 0 && !slices.ContainsFunc(d.Instruments, func(i tsInstrument) bool { return derivativeSymbol(i.ID) })
-	}
-	return false
+	return spotSession(u, account)
 }
 
 // spotSession reports whether the venue session the account trades is a spot market.

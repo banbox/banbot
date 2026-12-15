@@ -1,7 +1,6 @@
 package entry
 
 import (
-	"strings"
 	"testing"
 
 	"github.com/banbox/banbot/config"
@@ -48,22 +47,21 @@ func TestRootLeverageDoesNotApplyToSpotAccount(t *testing.T) {
 	}
 }
 
-// What the account itself writes above 1 on a fully paid account is a contradiction and a typed error.
+// What the account itself writes above 1 on a fully paid account is a contradiction and a typed error; the shared
+// top-level `execution` keys are not (they suit the contract account).
 func TestExplicitLeverageOnSpotAccountIsAnError(t *testing.T) {
-	for _, tc := range []struct{ name, extra, field string }{
-		{"account leverage", "leverage: 2\n", "accounts.cash.leverage"},
-		{"margin_rate", "execution: {margin_rate: '0.5'}\n", "execution.margin_rate"},
-		{"max_virtual_gross", "execution: {max_virtual_gross: '800'}\n", "execution.max_virtual_gross"},
-		{"strategy_gross_limit", "execution: {strategy_gross_limit: '401'}\n", "execution.strategy_gross_limit"},
+	for _, tc := range []struct{ name, key, value, field string }{
+		{"account leverage", "", "", "accounts.cash.leverage"},
+		{"margin_rate", "margin_rate", "0.5", "accounts.cash.margin_rate"},
+		{"max_virtual_gross", "max_virtual_gross", "800", "accounts.cash.max_virtual_gross"},
+		{"strategy_gross_limit", "strategy_gross_limit", "401", "accounts.cash.strategy_gross_limit"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			extra := tc.extra
-			if tc.name == "account leverage" {
-				extra = ""
-			}
-			spec := fullyPaidSpec(t, "spot", extra)
-			if tc.name == "account leverage" {
+			spec := fullyPaidSpec(t, "spot", "")
+			if tc.key == "" {
 				spec.View().Accounts["cash"].Leverage = 3
+			} else {
+				spec.View().AccountExecution = map[string]map[string]any{"cash": {tc.key: tc.value}}
 			}
 			_, issues := resolveTSExecution(spec, spec.View(), "cash")
 			var found bool
@@ -75,33 +73,32 @@ func TestExplicitLeverageOnSpotAccountIsAnError(t *testing.T) {
 			}
 		})
 	}
-	// at most the capital, and margin_rate 1, are fine
-	spec := fullyPaidSpec(t, "spot", "execution: {margin_rate: '1', max_virtual_gross: '300'}\n")
+	// own values within the fully paid limits are fine, and so are shared top-level values meant for the contract account
+	spec := fullyPaidSpec(t, "spot", "")
+	spec.View().AccountExecution = map[string]map[string]any{"cash": {"margin_rate": "1", "max_virtual_gross": "300"}}
 	if _, issues := resolveTSExecution(spec, spec.View(), "cash"); len(issues) != 0 {
-		t.Fatalf("explicit values within the fully paid limits: %+v", issues)
+		t.Fatalf("own values within the fully paid limits: %+v", issues)
+	}
+	shared := fullyPaidSpec(t, "spot", "execution: {margin_rate: '0.1', max_virtual_gross: '5000'}\n")
+	if _, issues := resolveTSExecution(shared, shared.View(), "cash"); len(issues) != 0 {
+		t.Fatalf("shared execution keys: %+v", issues)
 	}
 }
 
-// A margin session borrows and keeps the leverage; an unspecified market type is fully paid only while no
-// instrument is a contract.
-func TestFullyPaidFollowsTheSessionAndInstruments(t *testing.T) {
+// A margin session borrows and keeps the leverage; a session without a market type is never taken as fully paid
+// (stock accounts may carry margin of their own).
+func TestFullyPaidIsTheSpotSessionOnly(t *testing.T) {
 	spec := fullyPaidSpec(t, "margin", "leverage: 2\n")
 	d, issues := resolveTSExecution(spec, spec.View(), "cash")
 	if len(issues) != 0 || d.FullyPaid || d.Leverage != 2 {
 		t.Fatalf("margin session: %+v %+v", d, issues)
 	}
-	body := "env: dry_run\nbase_currency: USDT\nmarkets: {crypto: {venue: binance, profile: crypto}}\naccounts: {a: {}}\nwallet_amounts: {USDT: 1000}\nleverage: 3\n"
-	for pair, want := range map[string]bool{"BTC/USDT": true, "BTC/USDT:USDT": false} {
-		s, err := config.LoadSpec(liveLoad(&config.LoadOptions{NoDefault: true, DataDir: t.TempDir(), ConfigData: body + "pairs: ['" + pair + "']\n"}), false)
-		if err != nil {
-			t.Fatal(err)
-		}
-		d, _ := resolveTSExecution(s, s.View(), "a")
-		if d.FullyPaid != want || (want && d.Leverage != 1) || (!want && d.Leverage != 3) {
-			t.Fatalf("%s without a market type: fully paid %v leverage %d", pair, d.FullyPaid, d.Leverage)
-		}
-		if strings.Contains(pair, ":") == d.FullyPaid {
-			t.Fatalf("%s: contract-ness must decide", pair)
-		}
+	body := "env: dry_run\nbase_currency: USDT\nmarkets: {crypto: {venue: binance, profile: crypto}}\naccounts: {a: {}}\nwallet_amounts: {USDT: 1000}\nleverage: 3\npairs: ['BTC/USDT']\n"
+	s, err := config.LoadSpec(liveLoad(&config.LoadOptions{NoDefault: true, DataDir: t.TempDir(), ConfigData: body}), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d, _ := resolveTSExecution(s, s.View(), "a"); d.FullyPaid || d.Leverage != 3 {
+		t.Fatalf("no market type: fully paid %v leverage %d", d.FullyPaid, d.Leverage)
 	}
 }
