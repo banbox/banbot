@@ -147,7 +147,8 @@ func newInprocRunOf(t *testing.T, env, extra string, layout inprocLayout) *inpro
 							}
 						}
 					}
-					if _, _, err := ords.ProcessJobOrders(job); err != nil {
+					// once every entry has filled the run is being stopped: the Hub closing under a late bar is not a failure
+					if _, _, err := ords.ProcessJobOrders(job); err != nil && !r.filled.Load() {
 						t.Error(err)
 					}
 				},
