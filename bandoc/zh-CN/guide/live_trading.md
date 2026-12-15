@@ -201,7 +201,7 @@ Stop-Limit 入场、OCO 组、多级止盈和追踪止损在回测与实盘（�
 ## 4. 消息通知、DashBoard和监控
 ### 消息通知与远程控制
 
-通过 `rpc_channels` 配置企业微信、邮件或 Telegram，消息模板、筛选和 SMTP 示例集中见[消息通知](./notifications.md)。`min_intv_secs` 与 `retry_delay` 的单位均为秒。共享账户机器人有多个账户时，Telegram 只在第一个可交易账户上运行（见[消息通知](./notifications.md)）。通知异步排队，收到消息不代表刚刚成交，部署时仍需检查账户和日志。
+通过 `rpc_channels` 配置企业微信、邮件或 Telegram，消息模板、筛选和 SMTP 示例集中见[消息通知](./notifications.md)。`min_intv_secs` 与 `retry_delay` 的单位均为秒。共享账户机器人有多个账户时，Telegram 命令监听只在第一个可交易账户上运行，但命令按所选账户转到该账户自己的运行时（见[消息通知](./notifications.md)）。通知异步排队，收到消息不代表刚刚成交，部署时仍需检查账户和日志。
 
 Telegram 自建模式配置 `token` 与 `chat_id`；未配置 token 的仪表盘中转模式可从启动日志中的绑定链接接入，`secret` 留空会生成，手动设置须为 UUID v4。中转模式需放通 `www.banbot.site` 的 HTTPS 和 TCP 6788；自建模式需可访问 Telegram API，可配置渠道 `proxy`。
 
@@ -230,7 +230,7 @@ api_server:
       acc_roles: 
         user1: admin  # user1对应accounts中的用户key
 ```
-共享账户实盘中，时序、因子、混合机器人只在恰有一个账户时启动 `api_server`（多个账户时不启动并记录告警）；请求须带 `X-Authorization: Bearer <token>` 和 `X-Account`，详见[共享账户与 Hub](./execution.md#运行与排障)。`/api/bot` 使用 JWT，账户操作还需角色授权；`/api/kline`、`/api/ws` 默认同样要求登录，`/api/kline/csv/upload` 还要求某个账户上有 operate、trade 或 admin 角色；只有 `api_server.allow_unauthenticated_chart_api: true` 才让 `/api/kline` 与 `/api/ws` 免登录（上传仍需登录和写角色）。该开关默认关闭，公网部署应保持关闭并在反向代理处限制这些路径的来源。
+共享账户实盘中，时序、因子、混合机器人的所有账户共用一个 `api_server`（一个端口，按 `X-Account` 分发，见 [Dashboard API](./dashboard_api.md#多账户)）；请求须带 `X-Authorization: Bearer <token>` 和 `X-Account`，详见[共享账户与 Hub](./execution.md#运行与排障)。`/api/bot` 使用 JWT，账户操作还需角色授权；`/api/kline`、`/api/ws` 默认同样要求登录，`/api/kline/csv/upload` 还要求某个账户上有 operate、trade 或 admin 角色；只有 `api_server.allow_unauthenticated_chart_api: true` 才让 `/api/kline` 与 `/api/ws` 免登录（上传仍需登录和写角色）。该开关默认关闭，公网部署应保持关闭并在反向代理处限制这些路径的来源。
 
 概览页（`/dash/board`）按账户账本显示：
 - **分币种资金**：每个币种的总额、可用、冻结、未结算（T+N 卖出回款）、待收，以及折合基准币的金额；没有汇率的币种显示“汇率不可用”，基准币合计随之显示“合计不可用”并列出缺汇率的币种，不会按 0 计入。
@@ -269,7 +269,7 @@ ssh -L 8001:127.0.0.1:8001 your_username@remote_server_address
 **开启步骤**
 
 1. **先在模拟盘（`env: dry_run`）完整演练**：配置审批规则、让 AI 提申请、你批准、确认能成交、再试熔断与复位。没有演练过不要上实盘。
-2. 实盘配置里只保留**一个**可交易账户（多账户的机器人不会生效；`dry_run` 下每个账户都可使用审批）。
+2. 多账户机器人里每个账户各自有审批服务：规则按账户（`rules[].account`）加载，批准一个账户的申请不会放行另一个账户的。每个账户的每条规则都须满足下面的硬限额。
 3. 在配置文件 `api_server` 下开启：`mcp.enable: true`、`mcp.approvals.enable: true`，然后设置 `mcp.allow_real_account: true`。
 4. 规则示例（金额请按你的资金自行缩小）：
 

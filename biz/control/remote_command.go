@@ -112,7 +112,8 @@ type RemoteCommandService struct {
 func (s *RemoteCommandService) SetRealAccountApprovals(on bool) { s.realApprovals.Store(on) }
 
 // approvalEnvOK reports whether approved MCP commands may be dispatched here: always on dry_run, and on a
-// real account only when explicitly enabled and the runtime has exactly one tradable account.
+// real account only when explicitly enabled and this runtime trades exactly one account (a process with
+// several accounts runs one runtime per account).
 func (s *RemoteCommandService) approvalEnvOK() bool {
 	if s.Deps.Core == nil {
 		return false

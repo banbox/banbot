@@ -167,7 +167,9 @@ func (c LiveMCPApprovalConfig) FailureTripLimit(real bool) int {
 }
 
 // RealAccountProblems lists every unmet prerequisite for operating a real account through approvals.
-// An empty result means the switch may take effect. tradable is the number of accounts without no_trade.
+// An empty result means the switch may take effect. tradable is the number of accounts without no_trade that
+// the approval service's runtime trades: one per account runtime, so a process with several accounts passes 1 for
+// each of them and every account decides for itself.
 func (c *APIServerConfig) RealAccountProblems(tradable int) []string {
 	if c == nil {
 		return []string{"api_server is not configured"}
@@ -183,7 +185,7 @@ func (c *APIServerConfig) RealAccountProblems(tradable int) []string {
 		problems = append(problems, "api_server.mcp.approvals.enable must be true")
 	}
 	if tradable != 1 {
-		problems = append(problems, fmt.Sprintf("exactly one tradable account is required, found %d", tradable))
+		problems = append(problems, fmt.Sprintf("exactly one tradable account per approval runtime is required, found %d", tradable))
 	}
 	return problems
 }

@@ -32,8 +32,10 @@ import (
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banbot/strat/engine"
 	"github.com/banbox/banbot/web/live/dashboard"
+	"github.com/banbox/banbot/web/mcp"
 	"github.com/banbox/banbot/web/mcp/gateway"
 	"github.com/gorilla/websocket"
+	protocol "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 // accountRuntime is one account of a multi-account run: a real runtime whose orders go through the shared-account
@@ -400,8 +402,7 @@ func TestMultiAccountGatewayLinkAnnouncesEveryAccount(t *testing.T) {
 	}
 }
 
-// Every account keeps an approval journal of its own below the shared data directory; on a real (prod) run several
-// tradable accounts keep approvals off, because the real-account switch requires exactly one tradable account.
+// Every account keeps an approval journal of its own below the shared data directory.
 func TestMultiAccountApprovalsAreIsolatedPerAccount(t *testing.T) {
 	approvals := func(cfg *config.APIServerConfig) { cfg.MCP = liveApprovalTestConfig(); cfg.MCP.AllowRealAccount = true }
 	t.Run("paper", func(t *testing.T) {
@@ -420,14 +421,94 @@ func TestMultiAccountApprovalsAreIsolatedPerAccount(t *testing.T) {
 			t.Fatal("a journal was opened in the shared data directory")
 		}
 	})
-	t.Run("real", func(t *testing.T) {
-		m, alpha, beta, _ := multiAccountServer(t, "prod", approvals, false)
-		for _, a := range []*accountRuntime{alpha, beta} {
-			if m.server.members[a.name].handlers.Approvals != nil {
-				t.Fatalf("%s: approvals started on a real run with two tradable accounts", a.name)
-			}
+}
+
+// A real (prod) run with two tradable accounts keeps approvals on for each account: every account's runtime holds
+// its own service and journal and loads only its own rules; a pending approval of one account is invisible to the
+// other, and approving it dispatches on that account only.
+func TestMultiAccountRealApprovalsArePerAccount(t *testing.T) {
+	cfg := realApprovalConfig()
+	rule := func(account string) config.LiveMCPApprovalRule {
+		r := cfg.Approvals.Rules[0]
+		r.Account = account
+		return r
+	}
+	cfg.Approvals.Rules = []config.LiveMCPApprovalRule{rule("alpha"), rule("beta")}
+	m, alpha, beta, _ := multiAccountServer(t, "prod", func(c *config.APIServerConfig) {
+		c.MCP = cfg
+		c.Users = append(c.Users,
+			&config.UserConfig{Username: "trader", Password: "trader-pwd", MCPLevel: "trade", AccRoles: map[string]string{"alpha": "guest", "beta": "guest"}},
+			&config.UserConfig{Username: "approver", Password: "approver-pwd", AccRoles: map[string]string{"alpha": "admin", "beta": "admin"}})
+	}, false)
+	for _, a := range []*accountRuntime{alpha, beta} {
+		svc := m.server.members[a.name].handlers.Approvals
+		if svc == nil || !svc.Real || svc.RealAccount != a.name || !m.server.members[a.name].handlers.ApprovalEnvOK() {
+			t.Fatalf("%s: real approvals are not on for the account: %+v", a.name, svc)
 		}
-	})
+		if _, err := os.Stat(filepath.Join(a.deps.Config.DataDir(), "approvals", a.name, "live-approvals.sqlite")); err != nil {
+			t.Fatalf("%s: no journal of its own: %v", a.name, err)
+		}
+	}
+	request := func(account string) string {
+		t.Helper()
+		client := protocol.NewClient(&protocol.Implementation{Name: "multi-approvals"}, nil)
+		session, err := client.Connect(t.Context(), &protocol.StreamableClientTransport{Endpoint: "http://localhost" + mcp.HTTPPath,
+			HTTPClient: &http.Client{Transport: liveMCPTestTransport{app: m.server.app, token: m.token("trader"), account: account, client: "multi"}}}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = session.Close() })
+		_, failed, raw := callLiveMCP(t, t.Context(), session, "set_trading_switch", map[string]any{"idempotency_key": "pause-" + account, "enabled": false, "disable_hours": 2})
+		if failed {
+			t.Fatalf("%s: %s", account, raw)
+		}
+		result := liveApprovalJSON(t, []byte(raw))
+		data, _ := result["data"].(map[string]any)
+		id, _ := data["approval_id"].(string)
+		if id == "" || data["account"] != account {
+			t.Fatalf("%s: receipt = %s", account, raw)
+		}
+		return id
+	}
+	status := func(account, id string) string {
+		code, out := m.call(http.MethodGet, "/api/bot/approval?id="+id, "approver", account, nil)
+		if code != http.StatusOK {
+			return strconv.Itoa(code)
+		}
+		s, _ := out["status"].(string)
+		return s
+	}
+	alphaID, betaID := request("alpha"), request("beta")
+	if status("alpha", alphaID) != "pending" || status("beta", betaID) != "pending" {
+		t.Fatal("both approvals must be pending")
+	}
+	// each account's service knows only its own approval
+	if got := status("beta", alphaID); got == "pending" {
+		t.Fatalf("beta sees alpha's approval: %s", got)
+	}
+	if got := status("alpha", betaID); got == "pending" {
+		t.Fatalf("alpha sees beta's approval: %s", got)
+	}
+	// approving alpha's approval on beta's route cannot release it; on its own route it dispatches on alpha only
+	if code, _ := m.call(http.MethodPost, "/api/bot/approval/approve", "approver", "beta", map[string]any{"id": alphaID, "password": "approver-pwd"}); code == http.StatusOK || code == http.StatusAccepted {
+		t.Fatalf("beta's route approved alpha's approval: %d", code)
+	}
+	if code, out := m.call(http.MethodPost, "/api/bot/approval/approve", "approver", "alpha", map[string]any{"id": alphaID, "password": "approver-pwd"}); code != http.StatusOK && code != http.StatusAccepted {
+		t.Fatalf("approve alpha = %d %v", code, out)
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for status("alpha", alphaID) != "succeeded" {
+		if time.Now().After(deadline) {
+			t.Fatalf("alpha approval never completed: %s", status("alpha", alphaID))
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if got := status("beta", betaID); got != "pending" {
+		t.Fatalf("approving alpha released beta's approval: %s", got)
+	}
+	if a, b := m.server.members["alpha"].handlers.Remote.EntryPauseUntil("alpha"), m.server.members["beta"].handlers.Remote.EntryPauseUntil("beta"); a <= 0 || b != 0 {
+		t.Fatalf("entry pause after approving alpha: alpha=%d beta=%d", a, b)
+	}
 }
 
 // The gateway read endpoint is one route for the process: the account header picks the reader, a subject is
@@ -500,5 +581,32 @@ func TestMultiAccountStratCallGathersJobsPerRuntime(t *testing.T) {
 		if seen != a.job {
 			t.Fatalf("account %s was handed the job of another runtime", a.name)
 		}
+	}
+}
+
+// The position-mode routes go through the per-account dispatcher: the read answers for the account named, and the
+// switch keeps its admin role check on that account.
+func TestMultiAccountPositionModeRoutesFollowTheAccount(t *testing.T) {
+	m, _, _, _ := multiAccountFixture(t, "prod")
+	for _, account := range []string{"alpha", "beta"} {
+		code, out := m.call(http.MethodGet, "/api/bot/position_mode", "alice", account, nil)
+		if code == http.StatusNotFound || code == http.StatusForbidden || code == http.StatusUnauthorized {
+			t.Fatalf("read on %s = %d %v", account, code, out)
+		}
+		if got, _ := out["account"].(string); code == http.StatusOK && got != account {
+			t.Fatalf("read on %s answered for %q", account, got)
+		}
+	}
+	body := map[string]any{"mode": "hedge"}
+	// alice is a reader on beta and bob has no grant on alpha: the switch is refused before it reaches the exchange
+	if code, _ := m.call(http.MethodPost, "/api/bot/position_mode", "alice", "beta", body); code != http.StatusForbidden {
+		t.Fatalf("read role switching beta = %d", code)
+	}
+	if code, _ := m.call(http.MethodPost, "/api/bot/position_mode", "bob", "alpha", body); code != http.StatusForbidden {
+		t.Fatalf("bob switching alpha = %d", code)
+	}
+	// the admin of the account passes the role check (the stub exchange then answers, never 403 for the role)
+	if code, out := m.call(http.MethodPost, "/api/bot/position_mode", "bob", "beta", body); code == http.StatusForbidden || code == http.StatusNotFound || code == http.StatusUnauthorized {
+		t.Fatalf("admin switching its own account = %d %v", code, out)
 	}
 }

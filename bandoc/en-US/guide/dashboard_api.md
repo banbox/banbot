@@ -34,7 +34,7 @@ When one robot runs several accounts (live; in paper mode a policy must name `ru
 - The login `accounts` map holds the accounts the user is granted in `api_server.users[].acc_roles` that are configured; switch account by changing `X-Account`, with no new login.
 - A missing `X-Account` is 400; a user without a grant on the account and an unknown account are both 403 (the answer does not reveal whether the account exists); an account whose runtime has not started yet is 403 as well, retry shortly.
 - `/api/bot/ws` takes the account from the WebSocket sub-protocol `account.<base64url account name>`; `/api/ws/ohlcv` and `/api/kline/*` are process-wide market-data endpoints that resolve symbols through the runtimes of all accounts in turn.
-- With more than one tradable account the approval journal lives per account (`<data dir>/approvals/<account>`); MCP approvals on a real account stay available only with exactly one tradable account.
+- With more than one tradable account the approval journal lives per account (`<data dir>/approvals/<account>`); every account has its own approval service, rules load per `rules[].account`, and approving one account's request never releases another account's; MCP approvals on a real account need `allow_real_account` and hard-limit rules for each account separately.
 - The reverse node link (`gateway_link`) announces every account over one connection, so the node token and `grants` must cover them; `gateway_read` picks the account's reader by `X-Account`.
 
 ## Login

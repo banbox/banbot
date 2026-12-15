@@ -565,6 +565,9 @@ func (t *Telegram) closeOrders(orderID string) string {
 		return fmt.Sprintf("%s: %s", errorLabel, invalidOrderID)
 	}
 
+	if refusal := t.chosenAccountNeeded(); refusal != "" {
+		return refusal
+	}
 	// 使用当前激活账户平仓
 	account := t.activeAccountSnapshot()
 	err = t.orders().CloseOrder(account, id)
@@ -590,6 +593,9 @@ func (t *Telegram) closeOrders(orderID string) string {
 
 // closeAllOrders 平仓所有订单
 func (t *Telegram) closeAllOrders() string {
+	if refusal := t.chosenAccountNeeded(); refusal != "" {
+		return refusal
+	}
 	account := t.activeAccountSnapshot()
 	var response strings.Builder
 	batchCloseResultTitle := t.langMsg("batch_close_result_title", "🔄 批量平仓结果")
@@ -688,6 +694,9 @@ func (t *Telegram) disableTrading(hours int) string {
 		notInitialized := t.langMsg("order_manager_not_initialized", "订单管理器未初始化")
 		return fmt.Sprintf("%s: %s", errorLabel, notInitialized)
 	}
+	if refusal := t.chosenAccountNeeded(); refusal != "" {
+		return refusal
+	}
 	account := t.activeAccountSnapshot()
 	untilMS, err := t.orders().DisableTrading(account, hours)
 	if err != nil {
@@ -706,6 +715,9 @@ func (t *Telegram) enableTrading() string {
 		errorLabel := t.langMsg("error_label", "❌ 错误")
 		notInitialized := t.langMsg("order_manager_not_initialized", "订单管理器未初始化")
 		return fmt.Sprintf("%s: %s", errorLabel, notInitialized)
+	}
+	if refusal := t.chosenAccountNeeded(); refusal != "" {
+		return refusal
 	}
 	account := t.activeAccountSnapshot()
 	if err := t.orders().EnableTrading(account); err != nil {
@@ -874,6 +886,7 @@ func (t *Telegram) switchAccount(account string) {
 
 	if _, exists := t.accountConfigs()[account]; exists {
 		t.activeAccount = account
+		t.accountChosen = true
 		log.Info("Telegram bot switched account", zap.String("account", account))
 	}
 }

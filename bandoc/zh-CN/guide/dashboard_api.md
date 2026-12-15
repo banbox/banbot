@@ -34,7 +34,7 @@
 - 登录返回的 `accounts` 是该用户在 `api_server.users[].acc_roles` 里被授予且已配置的账户；切换账户只需换 `X-Account`，无需重新登录。
 - `X-Account` 缺失为 400；用户无该账户授权或账户不存在均为 403（不泄露账户是否存在）；账户的运行时尚未启动时同为 403，稍后重试。
 - `/api/bot/ws` 的账户由 WebSocket 子协议 `account.<base64url 账户名>` 指定；`/api/ws/ohlcv` 与 `/api/kline/*` 是全进程共用的行情接口，品种在各账户的运行时间依次解析。
-- 审批日志在多个可交易账户时按账户分目录（`<数据目录>/approvals/<账户>`）；真实账户的 MCP 审批只在恰有一个可交易账户时生效。
+- 审批日志在多个可交易账户时按账户分目录（`<数据目录>/approvals/<账户>`）；每个账户各有审批服务，规则按 `rules[].account` 加载，批准一个账户的申请不会放行另一个账户的；真实账户的 MCP 审批对每个账户各自要求 `allow_real_account` 与硬限额规则。
 - 反向注册节点（`gateway_link`）一次连接上报全部账户，节点令牌与 `grants` 须覆盖这些账户；`gateway_read` 按 `X-Account` 选择账户的读取器。
 
 ## 登录

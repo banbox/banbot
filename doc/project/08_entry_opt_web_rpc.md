@@ -753,7 +753,7 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 
 **多账户**
 
-每个账户有自己的 runtime 配置。`mixedLiveAccountConfig` 经 `config.CopyNotifications` 带入通知段：`type: telegram` 渠道（一个 bot token 在一个进程内只能有一个命令监听）只保留给第一个可交易账户（排除 `NoTrade` 后按账户名排序最小者；只有一个账户时即该账户），其他账户去掉并告警；wework、mail 等仅出站渠道对每个账户都启用。守卫：`TestMixedLiveAccountConfigCarriesNotificationsSingleAccount`、`TestMixedLiveAccountConfigTelegramOnlyOnFirstOfSeveralAccounts`。
+每个账户有自己的 runtime 配置。`mixedLiveAccountConfig` 经 `config.CopyNotifications` 带入通知段：`type: telegram` 渠道（一个 bot token 在一个进程内只能有一个命令监听）只保留给第一个可交易账户（排除 `NoTrade` 后按账户名排序最小者；只有一个账户时即该账户），其他账户去掉并告警（它们的消息不经 Telegram）；监听服务进程内全部账户：`runtime.Process` 持有 `channel.Directory`（账户名到该运行时的订单/钱包/脚本/`Core` 的登记，运行时关闭即撤销），每个运行时的通知会话把自己的账户登记进去，Telegram 的 `orders()`/`wallets()`/脚本/暂停状态均按所选账户路由到对应运行时，`/account` 列出目录中的账户、`/switch` 选择；有多个账户且未选择时 `closeOrders`/`closeAllOrders`/`disableTrading`/`enableTrading`/`/script_off` 被 `chosenAccountNeeded` 拒绝（`TestTelegramCommandsRouteToTheNamedAccount`）；wework、mail 等仅出站渠道对每个账户都启用。守卫：`TestMixedLiveAccountConfigCarriesNotificationsSingleAccount`、`TestMixedLiveAccountConfigTelegramOnlyOnFirstOfSeveralAccounts`。
 
 **维护任务**
 
@@ -1448,7 +1448,7 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 脚本工具实现在 `web/scriptmcp`，开发端与实盘端共用同一套处理器，各自注册到自己的 `mcp.Registry`；实盘只读网关不含任何脚本工具（`gateway.IsAccountRead` 白名单不包含）。存储、版本注册表、Providers、审批与审计经 `scriptmcp.Env` 注入：
 
 - 开发端：`scriptrun.NewEnv`（`web/workspace/scriptrun/fromscript.go`）建立 `<data_dir>/scripts` 文件库（`Backend` 适配 `script.Store` 与 `script.Registry`），`web/dev/editor/script_task.go` 注册工具；没有数据目录时无 Env，工具返回 `unavailable`。
-- 实盘端：`entry/script_host.go` 在运行时装配时经 `scriptmcp.BindLiveEnv` 绑定宿主接线模板（`scriptmcp.LiveEnvOf` 读取），`web/live/safeguard/mcp_script.go` 的 `ScriptEnv()` 从模板派生出带账户身份、`Approver` 与 `PreAuth` 的 Env；未绑定模板则不注册脚本工具。
+- 实盘端：`entry/script_host.go` 在运行时装配时经 `scriptmcp.BindLiveEnv` 绑定宿主接线模板（`scriptmcp.LiveEnvOf` 读取），`web/live/safeguard/mcp_script.go` 的 `ScriptEnv()` 从模板派生出带账户身份、`Approver` 与 `PreAuth` 的 Env；未绑定模板则不注册脚本工具。`scriptShared` 按账户登记各运行时（`bind`/`depsFor`）：脚本通知（`stratNotifier`）按任务的账户、预授权守卫的消息（`scriptShared` 作为守卫的 `Notifier`，按消息的账户）经该账户自己的通知会话发出，MCP 读取提供者绑定在各自运行时上；不带账户且存在多个运行时的消息被丢弃而不是走最后启动的运行时；`allow_real_account` 要求全部运行时都允许（`TestScriptHostRoutesByAccount`、`TestScriptHostAllowRealNeedsEveryRuntime`）。
 
 `get_kb` 的 `script` 主题由 `script.Specs()` 生成槽位契约，样例经 `script.Compile` 验证（`script/kb_ref_test.go` 的 `TestScriptKBGeneratedFromSpecs`）。
 
@@ -1808,7 +1808,7 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 
 #### 真实账户审批与熔断
 
-默认关闭。`api_server.mcp.allow_real_account: true` 且 `api_server.mcp.enable`、`approvals.enable`、恰有一个可交易账户同时满足时，`web/live/safeguard` 才对真实账户放行（`ApprovalEnvOK`；`ApprovalDryRun` 只表示模拟盘，脚本环境依赖这一含义）。放行的闸门：审批服务初始化、`Service.ReconcileAll`、`GET approvals` 的 `enabled`/`can_approve`、`verify`、批准与派发的 `authorize`、`Service.Request`、`DispatchApprovedMCP` 与 `checkMCPBoundary`。前置条件缺失时启动日志逐条给出原因并保持关闭；缺少硬限额的规则逐条拒绝加载，一条不剩时同样保持关闭。两种情况都不阻止 API 启动（`TestRealApprovalsDefaultOff`、`TestRealApprovalsPrerequisites`、`TestRealApprovalRulesAreRejectedWithoutHardLimits`）。配置键与限额见 [配置项](01_foundation.md#配置项与外部依赖)。
+默认关闭。`api_server.mcp.allow_real_account: true` 且 `api_server.mcp.enable`、`approvals.enable`、该运行时恰有一个可交易账户同时满足时（多账户进程里每个账户的运行时各自判定，各有审批服务、日志与熔断），`web/live/safeguard` 才对真实账户放行（`ApprovalEnvOK`；`ApprovalDryRun` 只表示模拟盘，脚本环境依赖这一含义）。放行的闸门：审批服务初始化、`Service.ReconcileAll`、`GET approvals` 的 `enabled`/`can_approve`、`verify`、批准与派发的 `authorize`、`Service.Request`、`DispatchApprovedMCP` 与 `checkMCPBoundary`。前置条件缺失时启动日志逐条给出原因并保持关闭；缺少硬限额的规则逐条拒绝加载，一条不剩时同样保持关闭。两种情况都不阻止 API 启动（`TestRealApprovalsDefaultOff`、`TestRealApprovalsPrerequisites`、`TestRealApprovalRulesAreRejectedWithoutHardLimits`）。配置键与限额见 [配置项](01_foundation.md#配置项与外部依赖)。
 
 - **额度**：申请与批准时 `approval.Violation` 校验单目标 `max_order`、单次预览合计 `max_cumulative` 与 `daily_max_notional`；`max_in_flight`、滚动一小时的 `max_calls` 与 `max_cumulative`、UTC 日的 `daily_max_calls` 与 `daily_max_notional` 在 `approval.Store.Transition` 的派发认领事务内检查，并发批准不会超额。`failed`、`stale`、`expired`、`rejected` 释放日额度，`dispatching`、`unknown` 继续占用至对账。申请另受限流：每个申请人滚动一小时内至多 `max_calls` 次申请、至多 10 条未过期待审批。
 - **重算**：名义金额含滑点缓冲，批准前与每笔写入前用最新价重算。超出已批准预览即 `stale`（`preview_changed`）；违反规则则 `failed`，`reason` 为 `rule_` 加违规名（如 `rule_order_limit`、`rule_reduce_only`、`rule_param_range`），`reason_code` 给出归一后的代码。

@@ -12,24 +12,33 @@ import (
 // empty state.
 
 func (t *Telegram) orders() OrderManagerInterface {
-	if t.session != nil {
-		return t.session.Orders
+	if t.session == nil {
+		return nil
 	}
-	return nil
+	if t.session.Directory.Len() > 0 {
+		return routedOrders{t.session.Directory}
+	}
+	return t.session.Orders
 }
 
 func (t *Telegram) wallets() WalletInfoProvider {
-	if t.session != nil {
-		return t.session.Wallets
+	if t.session == nil {
+		return nil
 	}
-	return nil
+	if t.session.Directory.Len() > 0 {
+		return routedWallets{t.session.Directory}
+	}
+	return t.session.Wallets
 }
 
 func (t *Telegram) accountConfigs() map[string]*config.AccountConfig {
-	if t.session != nil {
-		return t.session.accounts
+	if t.session == nil {
+		return nil
 	}
-	return nil
+	if t.session.Directory.Len() > 0 {
+		return t.session.Directory.Configs()
+	}
+	return t.session.accounts
 }
 
 func (t *Telegram) configView() *config.Config {
@@ -64,6 +73,14 @@ func (t *Telegram) nowMS() int64 {
 }
 
 func (t *Telegram) noEnterUntilFor(account string) (int64, bool) {
+	if t.session != nil {
+		if svc, ok := t.session.Directory.Lookup(account); ok {
+			if svc.Core == nil {
+				return 0, false
+			}
+			return svc.Core.NoEnterUntilFor(account)
+		}
+	}
 	if t.session != nil && t.session.Core != nil {
 		return t.session.Core.NoEnterUntilFor(account)
 	}

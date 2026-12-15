@@ -21,10 +21,16 @@ type (
 )
 
 func (t *Telegram) scripts() ScriptCommandProvider {
-	if t.session != nil {
-		return t.session.scriptProvider()
+	if t.session == nil {
+		return nil
 	}
-	return nil
+	if svc, ok := t.session.Directory.Lookup(t.activeAccountSnapshot()); ok {
+		if svc.Scripts == nil {
+			return nil
+		}
+		return svc.Scripts()
+	}
+	return t.session.scriptProvider()
 }
 
 func (t *Telegram) handleScriptsCommand(ctx context.Context, b *bot.Bot, update *models.Update) {
@@ -41,6 +47,10 @@ func (t *Telegram) handleScriptOffCommand(ctx context.Context, b *bot.Bot, updat
 	parts := strings.Fields(update.Message.Text)
 	if len(parts) < 2 {
 		t.sendResponse(update, "用法 / Usage: <code>/script_off &lt;id&gt;</code>，用 <code>/scripts</code> 查看 id")
+		return
+	}
+	if refusal := t.chosenAccountNeeded(); refusal != "" {
+		t.sendResponse(update, refusal)
 		return
 	}
 	provider := t.scripts()

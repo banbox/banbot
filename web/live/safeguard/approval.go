@@ -67,12 +67,10 @@ func (h *Safeguard) approvalDir() (string, error) {
 	return dir, os.MkdirAll(dir, 0o700)
 }
 
-// tradableAccounts lists the accounts that can trade: every tradable account of the process when the server
-// runs several account runtimes, else the accounts of this runtime.
-func (h *Safeguard) tradableAccounts() []string {
-	if names := h.Fleet.Tradable(); len(names) > 0 {
-		return names
-	}
+// ownTradableAccounts lists the accounts this runtime trades (its own account configs without no_trade). A robot
+// runtime holds exactly one; a process with several accounts runs one runtime, and so one approval service, per
+// account.
+func (h *Safeguard) ownTradableAccounts() []string {
 	var names []string
 	for name, acc := range h.Deps.AccountConfigs() {
 		if acc != nil && !acc.NoTrade {
@@ -83,16 +81,18 @@ func (h *Safeguard) tradableAccounts() []string {
 	return names
 }
 
-// realApprovalPolicy applies the real-account switch: every prerequisite must hold and every rule must carry the
-// hard limits, otherwise approvals stay off (prerequisites) or the rule is not loaded (limits). It returns the
-// accepted rules and the single account, or "" when approvals must stay closed.
+// realApprovalPolicy applies the real-account switch for this runtime's account: every prerequisite must hold and
+// every rule of the account must carry the hard limits, otherwise approvals stay off (prerequisites) or the rule is
+// not loaded (limits). In a process that runs several accounts each account's runtime applies it for itself: the
+// rules of the other accounts belong to their runtimes and are skipped here. It returns the accepted rules and the
+// account, or "" when approvals must stay closed.
 func (h *Safeguard) realApprovalPolicy(cfg config.LiveMCPConfig) ([]config.LiveMCPApprovalRule, string) {
 	view := h.ConfigView()
 	if !cfg.AllowRealAccount {
 		log.Warn("agent approvals stay off on this real account: set api_server.mcp.allow_real_account to opt in")
 		return nil, ""
 	}
-	accounts := h.tradableAccounts()
+	accounts := h.ownTradableAccounts()
 	api := &config.APIServerConfig{}
 	if view != nil && view.APIServer != nil {
 		copied := *view.APIServer
@@ -105,12 +105,17 @@ func (h *Safeguard) realApprovalPolicy(cfg config.LiveMCPConfig) ([]config.LiveM
 		}
 		return nil, ""
 	}
+	account := accounts[0]
+	others := h.Fleet.Tradable()
 	now := time.Now()
 	var rules []config.LiveMCPApprovalRule
 	for i, rule := range cfg.Approvals.Rules {
+		if rule.Account != account && slices.Contains(others, rule.Account) {
+			continue // another account of the process: that account's runtime loads it
+		}
 		err := rule.ValidateReal(now)
-		if err == nil && rule.Account != accounts[0] {
-			err = fmt.Errorf("account must be the only tradable account %q", accounts[0])
+		if err == nil && rule.Account != account {
+			err = fmt.Errorf("account must be the tradable account %q", account)
 		}
 		if err != nil {
 			log.Warn("real-account approval rule rejected", zap.Int("rule", i), zap.String("principal", rule.Principal), zap.Error(err))
@@ -119,10 +124,10 @@ func (h *Safeguard) realApprovalPolicy(cfg config.LiveMCPConfig) ([]config.LiveM
 		rules = append(rules, rule)
 	}
 	if len(rules) == 0 {
-		log.Warn("agent approvals stay off on this real account: no rule satisfies the real-account requirements")
+		log.Warn("agent approvals stay off on this real account: no rule satisfies the real-account requirements", zap.String("account", account))
 		return nil, ""
 	}
-	return rules, accounts[0]
+	return rules, account
 }
 
 // approvalDryRun reports a paper (dry_run) runtime. Scripts and other callers rely on this exact meaning.

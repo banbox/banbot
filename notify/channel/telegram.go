@@ -40,6 +40,9 @@ type Telegram struct {
 	handlers      []updateHandler
 	mu            sync.RWMutex
 	activeAccount string // 当前激活的账户
+	// accountChosen is set once the operator named an account with /switch; until then, with several accounts
+	// served, commands that change trading are refused.
+	accountChosen bool
 }
 
 func (t *Telegram) activeAccountSnapshot() string {

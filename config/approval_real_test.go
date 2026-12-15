@@ -81,7 +81,7 @@ func TestRealAccountProblems(t *testing.T) {
 	if p := (&APIServerConfig{}).RealAccountProblems(1); len(p) < 3 {
 		t.Fatalf("default config must list every unmet prerequisite, got %v", p)
 	}
-	if p := ok.RealAccountProblems(2); len(p) != 1 || !strings.Contains(p[0], "one tradable") {
+	if p := ok.RealAccountProblems(2); len(p) != 1 || !strings.Contains(p[0], "tradable account") {
 		t.Fatalf("multi account problems = %v", p)
 	}
 	off := *ok
