@@ -1,0 +1,145 @@
+package main
+
+// 规则清单：
+// 1. ema_sma_seed / simulate.on：每个标的独立计算 EMA，使用前 emaPeriod 根收盘价
+//    的 SMA 初始化，之后采用 2/(emaPeriod+1) 递推；收盘价严格高于 EMA 时趋势开启
+//    -> 已实现
+// 2. simulate / run_combo：共用账户权益、仅做多；每个标的的目标名义权重为
+//    1/组合标的数，趋势关闭时目标权重为 0；空余资金保留现金 -> 已实现
+// 3. simulate：趋势开启且当前无仓时建仓；趋势结束时平仓；趋势持续时，只有当前
+//    权重与目标权重之差严格大于 exposureAdjustThreshold × 标的权重才调整曝险
+//    -> 已实现
+// 4. simulate：收盘决策、下一根开盘成交；默认 delay=0；压力测试的 delay=1
+//    -> 未实现：下一可成交时刻及网络延迟由回测撮合配置接管；原版额外延迟一根
+//       的压力测试需在外部工作流中实现
+// 5. FEE / SLIP / INIT：默认每边手续费 0.10%、滑点 0.05%、初始权益 10000；
+//    压力测试滑点 0.20% -> 未实现：由账户及回测费用、滑点配置接管
+// 6. simulate：原版按标的顺序在开盘逐笔重新计算权益，并允许现金为负；
+//    本实现使用批量目标权重调仓，实际成交顺序、可用资金、最小订单金额和
+//    成交价由 Banbot 执行与撮合规则决定 -> 未实现：由执行配置及撮合层接管
+// 7. timeframe：默认 1d；运行周期由工作流配置，指标按所选主周期计算
+//    -> 已实现
+// 8. COMBOS / common / WINDOWS：组合、共同起算日、样本内外区间由回测配置
+//    和外部工作流分别运行；不把研究日期写成交易过滤 -> 未实现：配置层接管
+// 9. hold / summ / gate / paired_t / yearly / main：买入持有基准、月度再平衡
+//    基准、统计检验、JSON 对比和研究报告不是交易规则
+//    -> 未实现：由独立研究与回测分析工作流接管
+// 10. 原策略没有止损、止盈、追踪止损、持仓限时或大盘过滤
+//     -> 已实现：不额外添加这些规则
+//
+// 使用说明：每次回测应配置一个固定品种组合、同一主周期，并使用现货账户。
+// BatchInOut 的每批 jobs 应完整覆盖该组合；权重以当前批次的品种数计算。
+// 若交易数据缺失或动态轮换导致批次不完整，权重会改变，与原版取共同日期
+// 交集的模拟不同；应在数据准备和回测配置中保证完整对齐。
+
+import (
+	"math"
+
+	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/strat"
+)
+
+type emaState struct {
+	count  int
+	sum    float64
+	value  float64
+	ready  bool
+	signal bool
+}
+
+func init() {
+	strat.RegisterStrategy("demo", Demo)
+}
+
+func Demo(pol *config.RunPolicyConfig) *strat.TradeStrat {
+	emaPeriod := pol.DefInt("emaPeriod", 50, core.PNorm(5, 200))
+	threshold := pol.Def("exposureAdjustThreshold", 0.15, core.PNorm(0, 1))
+
+	pol.Require(emaPeriod >= 1, "require emaPeriod >= 1")
+	pol.Require(threshold >= 0 && threshold <= 1,
+		"require 0 <= exposureAdjustThreshold <= 1")
+
+	return &strat.TradeStrat{
+		Spec: strat.Spec{
+			WarmupNum:    emaPeriod,
+			EachMaxLong:  0, // 允许同向分批补仓
+			EachMaxShort: -1,
+		},
+		Handlers: strat.Handlers{ // 原策略只做多
+
+			OnStartUp: func(s *strat.StratJob) {
+				s.More = &emaState{}
+			},
+
+			OnData: strat.RouteData(strat.DataHandlers{
+				Main: func(s *strat.StratJob, _ *strat.DataEvent) {
+					st := s.More.(*emaState)
+					closePrice := s.Env.Close.Get(0)
+					if math.IsNaN(closePrice) || math.IsInf(closePrice, 0) {
+						st.signal = false
+						return
+					}
+
+					// 与源码一致：第 emaPeriod 根以 SMA 为种子，而非首价种子。
+					// 预热期间也必须推进状态。
+					if !st.ready {
+						st.count++
+						st.sum += closePrice
+						if st.count == emaPeriod {
+							st.value = st.sum / float64(emaPeriod)
+							st.ready = true
+						}
+					} else {
+						alpha := 2.0 / float64(emaPeriod+1)
+						st.value = alpha*closePrice + (1-alpha)*st.value
+					}
+					st.signal = st.ready && closePrice > st.value
+				},
+			}),
+
+			OnBatchJobs: func(jobs []*strat.StratJob) {
+				if len(jobs) == 0 {
+					return
+				}
+
+				// 一次运行只配置一个固定品种组合。
+				weight := 1.0 / float64(len(jobs))
+				targets := make(map[int32]float64, len(jobs))
+				activeJobs := make([]*strat.StratJob, 0, len(jobs))
+
+				for _, job := range jobs {
+					// 预热事件只推进 EMA，不产生交易。
+					if job.IsWarmUp() {
+						continue
+					}
+					activeJobs = append(activeJobs, job)
+					st := job.More.(*emaState)
+					if st.signal {
+						targets[job.Ins.ID] = weight
+					} else {
+						targets[job.Ins.ID] = 0
+					}
+				}
+				if len(activeJobs) == 0 {
+					return
+				}
+
+				// helper 的 DriftThreshold 是相对账户权益的绝对权重偏差；
+				// 源码阈值是标的目标权重的相对比例，因此乘以 weight。
+				// 源码使用严格 >；helper 在恰好等于阈值时可能执行调整。
+				drift := threshold * weight
+				if drift == 0 {
+					// helper 的零值会启用默认 0.02，负值才表示禁用缓冲带。
+					drift = -1
+				}
+
+				strat.RebalanceBatchWeights(activeJobs, targets, strat.BatchRebalanceOpts{
+					Tag:              "ema_trend_rebalance",
+					DriftThreshold:   drift,
+					MaxGrossExposure: 1.0,
+				})
+			},
+		},
+	}
+}

@@ -163,7 +163,9 @@ import (
 	"github.com/banbox/banbot/strat"
 )
 
-func f(s *strat.StratJob) { _, _ = orm.GetExSymbolCur("BTC/USDT"); _ = s.MaxOpenLong }
+func f(s *strat.StratJob) { _ = s.MaxOpenLong }
+
+func g() { _, _ = orm.GetExSymbolCur("BTC/USDT") }
 `)
 	got := map[string]string{}
 	for _, it := range res.Skipped {
@@ -184,7 +186,7 @@ func f(s *strat.StratJob, sub *strat.DataSub) bool {
 	if sub.ExSymbol != nil {
 		ins = sub.ExSymbol
 	}
-	return ins.Market == "spot" || s.Symbol.Combined
+	return ins.Market == "spot" || s.Symbol.Exchange == "binance"
 }
 `)
 	n := 0
@@ -194,7 +196,7 @@ func f(s *strat.StratJob, sub *strat.DataSub) bool {
 		}
 	}
 	if n != 2 {
-		t.Errorf("want ExSymbol.Market and ExSymbol.Combined reported, got %+v", res.Skipped)
+		t.Errorf("want ExSymbol.Market and ExSymbol.Exchange reported, got %+v", res.Skipped)
 	}
 }
 
@@ -225,5 +227,65 @@ func f(s *strat.StratJob, infos map[string]string) bool {
 	wantAll(t, out, "enterOpts := []strat.Opt{", "strat.Info(k, v)", "s.Enter(strat.Long, enterOpts...)")
 	if len(res.Skipped) != 0 {
 		t.Errorf("skipped: %+v", res.Skipped)
+	}
+}
+
+func TestBatchWeightsKeyedBySid(t *testing.T) {
+	out, res := migrateOnce(t, `package p
+
+import "github.com/banbox/banbot/strat"
+
+func f(jobs []*strat.StratJob) {
+	targets := make(map[string]float64, len(jobs))
+	for _, job := range jobs {
+		targets[job.Symbol.Symbol] = 0.5
+	}
+	strat.RebalanceBatchWeights(jobs, targets, strat.BatchRebalanceOpts{})
+}
+
+func g(jobs []*strat.StratJob, w map[string]float64) {
+	for _, job := range jobs {
+		w[job.Symbol.Symbol] = 1
+	}
+	strat.RebalanceBatchWeights(jobs, w, strat.BatchRebalanceOpts{})
+	other := map[string]float64{}
+	other["a"] = 1
+	strat.InverseVolWeights(jobs, other, 14, 1)
+}
+`)
+	wantAll(t, out, "targets := make(map[int32]float64, len(jobs))", "targets[job.Ins.ID] = 0.5")
+	if len(res.Skipped) != 2 {
+		t.Fatalf("a map that is a parameter and a map with a constant key are manual sites: %+v", res.Skipped)
+	}
+	for _, it := range res.Skipped {
+		if it.Suggest == "" {
+			t.Errorf("site %+v has no suggestion", it)
+		}
+	}
+}
+
+func TestExSymbolLookup(t *testing.T) {
+	out, res := migrateOnce(t, `package p
+
+import (
+	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/strat"
+)
+
+var cache *orm.ExSymbol
+
+func f(s *strat.StratJob) []*strat.DataSub {
+	btc, err := orm.GetExSymbolCur("BTC/USDT")
+	if err != nil {
+		return nil
+	}
+	return []*strat.DataSub{{ExSymbol: btc, TimeFrame: "1h"}}
+}
+
+func g() { _, _ = orm.GetExSymbolCur("ETH/USDT") }
+`)
+	wantAll(t, out, "var cache *orm.Instrument", `s.Feeds().Ref("BTC/USDT", "").Ins`, "return nil, errors.New(", "{Ins: btc, TimeFrame:", `"errors"`)
+	if len(res.Skipped) != 1 || !strings.HasPrefix(res.Skipped[0].Reason, "orm.GetExSymbolCur") {
+		t.Errorf("a lookup outside a function with a job stays a manual site: %+v", res.Skipped)
 	}
 }

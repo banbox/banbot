@@ -1,6 +1,7 @@
 package migrate
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"os/exec"
@@ -19,10 +20,10 @@ const (
 	// manual site, no review note). Those are fixture defects (files that never compiled against any SDK) or
 	// missing rules; the number only goes down.
 	corpusSilentCeiling = 13
-	corpusCompileFloor  = 47
+	corpusCompileFloor  = 51
 	// corpusStableFloor is the number of corpus files that compile after migration AND name nothing outside the
 	// stable import set: what a host that checks imports by symbol accepts without a manual edit. It only goes up.
-	corpusStableFloor = 40
+	corpusStableFloor = 44
 )
 
 type corpusFile struct {
@@ -302,5 +303,42 @@ func TestCorpusShowOne(t *testing.T) {
 	}
 	if os.Getenv("CORPUS_SRC") == "1" {
 		t.Logf("\n%s", out)
+	}
+}
+
+// corpusGolden are the corpus files whose migration is checked against a golden output under
+// testdata/new/corpus (the files the rules of this list were written for); the corpus compile test proves that
+// they build.
+var corpusGolden = []string{"repo/repo17.go", "tl/tl04.go", "tl/tl12.go", "tl/tl16.go", "tl/tl17.go", "tl/tl35.go", "tl/tl37.go"}
+
+func TestCorpusGolden(t *testing.T) {
+	for _, name := range corpusGolden {
+		src, err := os.ReadFile(filepath.Join("testdata/corpus/old", name+".txt"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, _, err := MigrateSource(name, src)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		checkGolden(t, filepath.Join("testdata/new/corpus", name+".txt"), out)
+		again, res, err := MigrateSource(name, out)
+		if err != nil || res.Changed || !bytes.Equal(again, out) {
+			t.Errorf("%s is not a fixed point", name)
+		}
+	}
+}
+
+// Migrating the migrated corpus changes nothing.
+func TestCorpusIsIdempotent(t *testing.T) {
+	for _, f := range loadCorpus(t) {
+		out, _, err := MigrateSource(f.Name, f.Src)
+		if err != nil {
+			continue // the fixture does not parse
+		}
+		again, res, err := MigrateSource(f.Name, out)
+		if err != nil || res.Changed || !bytes.Equal(again, out) {
+			t.Errorf("%s: a second run changed the file (err %v, applied %+v)", f.Name, err, res.Applied)
+		}
 	}
 }

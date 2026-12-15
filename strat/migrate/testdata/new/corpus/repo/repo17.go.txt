@@ -1,0 +1,15 @@
+package main
+
+import (
+	"github.com/banbox/banbot/strat"
+	ta "github.com/banbox/banta"
+)
+
+type other struct{ Env *ta.BarEnv }
+
+func Demo(s *strat.StratJob, value *other) {
+	e := value.Env
+	if item, ok := e.Data.Load("key"); ok {
+		_ = item
+	}
+}

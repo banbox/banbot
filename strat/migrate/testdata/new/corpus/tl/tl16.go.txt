@@ -1,0 +1,154 @@
+package main
+
+import (
+	"math"
+	"sync"
+
+	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/strat"
+	ta "github.com/banbox/banta"
+)
+
+func init() {
+	strat.RegisterStrategy("demo", Demo)
+}
+
+const eps = 1e-6
+
+// 源码 trade_unit：每次信号对应的下单倍数
+var tradeUnit = []float64{1.0, 2.0, 4.0, 8.0, 5.0, 3.0, 2.0, 1.0, 1.0, 0.0}
+
+// 每个品种独立的状态：已发出信号的下单次数及最新成交价
+type maState struct {
+	tradeCount int
+
+	mu        sync.RWMutex
+	lastPrice float64
+}
+
+func (st *maState) setLastPrice(price float64) {
+	if price <= 0 || math.IsNaN(price) || math.IsInf(price, 0) {
+		return
+	}
+	st.mu.Lock()
+	st.lastPrice = price
+	st.mu.Unlock()
+}
+
+func (st *maState) getLastPrice() float64 {
+	st.mu.RLock()
+	price := st.lastPrice
+	st.mu.RUnlock()
+	return price
+}
+
+func Demo(pol *config.RunPolicyConfig) *strat.TradeStrat {
+	timeperiod := pol.DefInt("timeperiod", 20, core.PNorm(5, 60))
+	threshold := pol.Def("threshold", 0.235, core.PNorm(0.05, 0.5))
+	sigDiff := pol.Def("significant_diff", 0.52, core.PNorm(0.2, 1.0))
+	windowSize := pol.DefInt("window_size", 60, core.PNorm(20, 250))
+	pol.Require(windowSize >= timeperiod, "require window_size >= timeperiod")
+
+	tradeLimit := len(tradeUnit)
+
+	unitAt := func(cnt int) float64 {
+		if cnt < tradeLimit {
+			return tradeUnit[cnt]
+		}
+		return 0
+	}
+
+	// handle 处理一个信号方向：dir=1 多信号，dir=-1 空信号
+	handle := func(s *strat.StratJob, st *maState, dir int) {
+		oppNum := s.Orders().Count(strat.Side(float64(-dir)))
+		openDir := func(d int, vol float64, tag string) {
+			enterSide := strat.Long
+			if d < 0 {
+				enterSide = strat.Short
+			}
+			s.Enter(enterSide, strat.Tag(tag), strat.Cost(vol), strat.Quiet())
+		}
+		tagOf := func(d int, pre string) string {
+			if d > 0 {
+				return pre + "_long"
+			}
+			return pre + "_short"
+		}
+
+		if oppNum == 0 && st.tradeCount < tradeLimit {
+			// 无反向持仓且未达次数上限：顺信号方向开仓/加仓
+			if vol := unitAt(st.tradeCount); vol > eps {
+				openDir(dir, vol, tagOf(dir, "ma_cross"))
+			}
+			st.tradeCount++
+		} else if oppNum > 0 && st.tradeCount == tradeLimit {
+			// 有反向持仓且达到次数上限：平掉所有反向持仓
+			odDirt := core.OdDirtShort
+			if dir < 0 {
+				odDirt = core.OdDirtLong
+			}
+			s.Exit(strat.Tag("limit_close"), strat.OnSide(strat.Side(odDirt)), strat.Quiet())
+			st.tradeCount = 0
+		} else {
+			// 有反向持仓且未达上限：沿反向继续加仓（源码此分支不增加计数）
+			if vol := unitAt(st.tradeCount); vol > eps {
+				openDir(-dir, vol, tagOf(-dir, "ma_add"))
+			}
+		}
+	}
+
+	return &strat.TradeStrat{
+		Spec: strat.Spec{
+			WarmupNum:    windowSize + timeperiod,
+			EachMaxLong:  0,
+			EachMaxShort: 0,
+		},
+		Handlers: strat.Handlers{
+			OnStartUp: func(s *strat.StratJob) {
+				s.More = &maState{}
+			},
+
+			OnData: strat.RouteData(strat.DataHandlers{
+				Main: func(s *strat.StratJob, _ *strat.DataEvent) {
+					e := s.Env
+					st := s.More.(*maState)
+
+					// 指标每根 bar 无条件计算
+					ma := ta.SMA(e.Close, timeperiod).Get(0)
+					if s.IsWarmUp() || math.IsNaN(ma) || ma == 0 {
+						return
+					}
+
+					lastPrice := st.getLastPrice()
+					// 没有收到最新成交价时不以 bar 收盘价代替 tick 过滤。
+					if lastPrice <= 0 || math.IsNaN(lastPrice) || math.IsInf(lastPrice, 0) {
+						return
+					}
+
+					closeP := e.Close.Get(0)
+					delta := closeP - ma
+					momentum := lastPrice - ma
+
+					if delta > threshold && momentum >= sigDiff {
+						handle(s, st, 1)
+					} else if delta < -threshold && momentum <= -sigDiff {
+						handle(s, st, -1)
+					}
+				},
+
+				Trades: func(s *strat.StratJob, ev *strat.DataEvent) {
+					trades := ev.Trades
+
+					st := s.More.(*maState)
+					for _, trade := range trades {
+						if trade != nil {
+							st.setLastPrice(trade.Price)
+						}
+					}
+
+				},
+			}),
+		},
+	}
+}

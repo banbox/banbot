@@ -62,7 +62,6 @@ var removedAPIs = map[string]string{
 	"orm.GetExSymbol":       exSymbolGone,
 	"orm.GetExSymbolCur":    exSymbolGone,
 	"orm.GetSymbolByID":     "orm.ExSymbol is gone: a strategy reads its own instrument from s.Ins; the runtime catalog (Catalog.BySID) is engine-side",
-	"orm.ExSymbol":          "orm.ExSymbol is gone: the instrument type is *orm.Instrument",
 	"config.GetStakeAmount": "the stake config is not a global: size orders with strat.Cost / strat.Notional / strat.Risk",
 	"config.GetAccLeverage": "the account config is not a global: pass strat.Leverage to Enter",
 	"strat.GetJobs":         "the job registry belongs to the runtime (strat/engine.State)",
@@ -83,7 +82,6 @@ var removedSuggest = map[string]string{
 	"biz.GetWallets":        "s.Wallet().Equity()",
 	"orm.GetExSymbol":       "s.Feeds().Ref(symbol, timeframe, warmup)",
 	"orm.GetExSymbolCur":    "s.Feeds().Ref(symbol, timeframe, warmup)",
-	"orm.ExSymbol":          "*orm.Instrument",
 	"strat.GetEnv":          "s.Feeds().Env(symbol, tf)",
 	"config.GetStakeAmount": "strat.Cost(rate) / strat.Notional(quote) / strat.Risk(rate) on Enter",
 	"config.GetAccLeverage": "strat.Leverage(x) on Enter",
@@ -176,6 +174,19 @@ func (p *pass) packageSelector(x *ast.SelectorExpr, parent ast.Node, stack []ast
 	case bizPath:
 		if name == "ProcessJobOrders" {
 			p.moveTo(x, "orders", ordersPath, bizPath)
+			return true
+		}
+	case ormPath:
+		switch name {
+		case "GetExSymbolCur":
+			if call, isCall := parent.(*ast.CallExpr); isCall && call.Fun == ast.Expr(x) && len(call.Args) == 1 && p.enclosingJob() != "" {
+				return true // rewritten with its call
+			}
+		case "ExSymbol":
+			// the type was renamed; its fields Exchange, ExgReal and Market are gone and reported where read
+			if p.replace(RulePackageMoves, x.Sel.Pos(), x.Sel.End(), "Instrument") {
+				p.note(RulePackageMoves, x.Pos(), "orm.ExSymbol -> orm.Instrument: the fields Exchange, ExgReal and Market are gone from it (Scope, Asset, Kind)")
+			}
 			return true
 		}
 	case stratPath:
@@ -309,6 +320,21 @@ func (p *pass) isStratMakeAssign(parent ast.Node, stack []ast.Node) bool {
 func (p *pass) packageCall(x *ast.CallExpr) {
 	sel, ok := x.Fun.(*ast.SelectorExpr)
 	if !ok {
+		return
+	}
+	if p.pkgOf(sel.X) == ormPath && sel.Sel.Name == "GetExSymbolCur" && len(x.Args) == 1 {
+		if job := p.enclosingJob(); job != "" {
+			text := "func() (*" + p.text(sel.X) + ".Instrument, error) {\nins := " + job + ".Feeds().Ref(" + p.text(x.Args[0]) + `, "").Ins
+if ins == nil || ins.ID == 0 {
+return nil, errors.New("symbol is not in the catalog")
+}
+return ins, nil
+}()`
+			if p.replace(RulePackageMoves, x.Pos(), x.End(), text) {
+				p.need("errors")
+				p.note(RulePackageMoves, x.Pos(), "orm.GetExSymbolCur -> the job's reference lookup (Feeds().Ref(...).Ins): a symbol the job cannot resolve (no catalog entry) is an error as before; to subscribe a symbol directly use s.Feeds().Ref(symbol, tf, warmup) in OnDataSubs")
+			}
+		}
 		return
 	}
 	if p.pkgOf(sel.X) == btimePath && sel.Sel.Name == "MinutesOfDayUTC" && len(x.Args) == 1 {

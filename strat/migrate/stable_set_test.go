@@ -166,6 +166,9 @@ func f(s *strat.StratJob, cost float64) {
 	if cost < core.MinStakeAmount {
 		return
 	}
+}
+
+func h() {
 	if _, err := orm.GetExSymbolCur("BTC/USDT"); err != nil {
 		return
 	}

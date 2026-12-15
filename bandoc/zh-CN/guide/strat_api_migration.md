@@ -24,7 +24,7 @@
 | `s.MinutesSinceOpen()` / `s.MinutesToClose()` | `kit.MinutesSinceOpen(s)` / `kit.MinutesToClose(s)` |
 | `s.SetData`、`s.InitBar`、`s.BeginOrderProcessing` 等引擎方法 | `engine.Of(s).…`（`SetData`、`InitBar` 在内核上：`engine.Of(s).Eng().SetData(evt)`）（只给 biz/runtime/opt；`engine.Of(s).Eng()` 背后的内核只有本模块可达，策略不应调用） |
 | `strat.State`、`strat.NewState`、`strat.NewBatchState`、`strat.FinalizePairRotation`、`strat.CheckPolicy`、`strat.DataJobs`、`(*TradeStrat).UpdatePairs` | `engine.State`、`engine.NewState`、`engine.NewBatchState`、`engine.FinalizePairRotation`、`engine.CheckPolicy`、`engine.DataJobs`、`engine.UpdatePairs(stgy, req)`（`github.com/banbox/banbot/strat/engine`） |
-| `strat.RebalanceBatchWeights(jobs, targets, opts)` / `strat.InverseVolWeights(...)`（键为品种名的 `map[string]float64`） | manual: 两个辅助函数仍在 `strat`（同名，`strat.BatchRebalanceOpts`、`strat.BatchRebalanceResult`）；权重与信号的键改为 sid（`job.Ins.ID`，`map[int32]float64`），碎单阈值为 `BatchRebalanceOpts.MinCost` |
+| `strat.RebalanceBatchWeights(jobs, targets, opts)` / `strat.InverseVolWeights(...)`（键为品种名的 `map[string]float64`） | 两个辅助函数仍在 `strat`（同名，`strat.BatchRebalanceOpts`、`strat.BatchRebalanceResult`）；权重与信号的键改为 sid（`job.Ins.ID`，`map[int32]float64`），碎单阈值为 `BatchRebalanceOpts.MinCost`。迁移器会改写局部的 `make(map[string]float64)` 映射（用 `m[job.Symbol.Symbol] = w` 填充并传给该调用）的声明类型和键；映射的其他用法为 manual |
 | `s.BarHistory()`、`s.Local(key, mk)`、`s.JobKey()`、`s.LastBarEndMS()`、`s.OrderCounts()` | `strat.Bars(s)`、`strat.Local(s, key, mk)`（供 `strat/kit` 等 SDK 扩展包使用）；`engine.Of(s).JobKey()/LastBarEndMS()/OrderCounts()` |
 | `strat.ScriptHost`、`strat.NewScriptRegistrySource`、`state.SetScriptSource` | manual: `stratjs.Host`、`stratjs.NewRegistrySource`、`stratjs.SetSource(state, src)`（`github.com/banbox/banbot/script/stratjs`，先调用 `stratjs.Register()`） |
 | `strat.ListStrats` / `NewListStratsCommand` | manual: 命令行 `tool list-strats` 在 `cli/tool`；程序内用 `strat.SnapshotStrategyFactories()` |
@@ -127,7 +127,7 @@
 | `s.CheckMS`（读取） | `s.NowMS()` |
 | `s.LastBarMS`（读取） | `s.Env.TimeStop` |
 | `s.Symbol`（字段读取） | `s.Ins`（`*orm.Instrument`，`ID` 与 `Symbol` 名称不变） |
-| `s.Symbol.Exchange` / `ExgReal` / `Market` / `Combined` | manual: 对应 `Instrument.Scope`（交易所）、`Asset` / `Kind` / `Inverse`（市场）、`Kind`（组合）；已改名为 `s.Ins` |
+| `s.Symbol.Exchange` / `ExgReal` / `Market` | manual: 对应 `Instrument.Scope`（交易所）、`Asset` / `Kind` / `Inverse`（市场）；`Combined` 不变；已改名为 `s.Ins` |
 | `s.MaxOpenLong` / `s.MaxOpenShort`（读取） | manual: 用于判断方向是否被禁用时改为 `s.Orders().CanOpen(false)` / `s.Orders().CanOpen(true)`；其他用途 manual |
 | `s.MaxOpenLong = n` / `s.MaxOpenShort = n`（写入） | manual: 在策略声明里设置 `Spec.EachMaxLong` / `Spec.EachMaxShort`（`-1` 禁用该方向，`0` 不限） |
 | `len(s.Entrys)` / `len(s.Exits)` | `s.Orders().PendingEntries()` / `s.Orders().PendingExits()`（`Enter` / `Exit` 已排队、尚未提交的请求数；只读计数） |
@@ -192,7 +192,8 @@ SDK 拆分过程中搬走或消失的包级标识符。`tool migrate-strategy` �
 | `core.LiveMode`（在持有 Job 的函数内） | 该 Job 的 `s.IsLive()`（指实盘账户时用 `s.IsRealLive()`；迁移器给出复核提示）；其他位置为 manual: 把 Job 或标志传进来 |
 | `core.ExgName` / `core.Market` / `core.IsContract` / `core.ContractType` | manual: 用 `s.Ins`（`Asset`、`Kind`）与 `s.Facts().Rules()` |
 | `biz.GetWallets(account)` | manual: 用 `s.Wallet()`（`Equity`、`Available`、`Drawdown`、`MarginMode`） |
-| `orm.GetExSymbol` / `orm.GetExSymbolCur` / `orm.GetSymbolByID` / `orm.ExSymbol` | manual: 订阅其他品种时，把查找及由它构造的 `strat.DataSub{Ins: x, ...}` 字面量换成 `OnDataSubs` 里的 `s.Feeds().Ref(symbol, tf, warmup)`；Job 自身的品种是 `s.Ins`；运行时品种目录（`Catalog.Lookup`、`Catalog.BySID`）属引擎侧，从稳定集合取不到；品种类型为 `*orm.Instrument` |
+| `orm.GetExSymbolCur(sym)`（在持有 Job 的函数内）和类型 `orm.ExSymbol` | 调用改为经 Job 的引用解析内联查找（`s.Feeds().Ref(sym, "").Ins`，品种不在目录时返回 error，所以 `x, err :=` 仍可用）；类型改为 `orm.Instrument`（字段 `Exchange`、`ExgReal`、`Market` 已删除，在读取处报告）；迁移器给出复核提示 |
+| `orm.GetExSymbol` / `orm.GetSymbolByID` / `orm.GetExSymbolCur`（不在持有 Job 的函数内） | manual: 订阅其他品种时，把查找及由它构造的 `strat.DataSub{Ins: x, ...}` 字面量换成 `OnDataSubs` 里的 `s.Feeds().Ref(symbol, tf, warmup)`；Job 自身的品种是 `s.Ins`；运行时品种目录（`Catalog.Lookup`、`Catalog.BySID`）属引擎侧，从稳定集合取不到；品种类型为 `*orm.Instrument` |
 | `strat.DataSub{ExSymbol: x}`（也包括 <code v-pre>[]*strat.DataSub{{ExSymbol: x}}</code> 的元素） | `strat.DataSub{Ins: x}`（`x` 为 `*orm.Instrument`） |
 | `config.GetStakeAmount` / `config.GetAccLeverage` | manual: 用 `strat.Cost` / `strat.Notional` / `strat.Risk` 确定下单量，用 `strat.Leverage` 传杠杆 |
 | `s.GetStakeAmount()` / `s.Strat.GetStakeAmount(s)` | manual: 用 `strat.Cost` / `strat.Notional` / `strat.Risk` 确定下单量 |

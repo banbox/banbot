@@ -77,7 +77,7 @@ var manualFieldSuggest = map[string]string{
 // ExSymbol fields that Instrument does not have under the same name (ID and Symbol are unchanged).
 var exSymbolMoved = map[string]string{
 	"Exchange": "use Instrument.Scope", "ExgReal": "use Instrument.Scope",
-	"Market": "use Instrument.Asset, Kind, Inverse (and Quote, Settle)", "Combined": "use Instrument.Kind",
+	"Market": "use Instrument.Asset, Kind, Inverse (and Quote, Settle)",
 }
 
 func (p *pass) need(path string) { p.imports[path] = true }
@@ -261,7 +261,11 @@ func (p *pass) selectorExpr(x *ast.SelectorExpr, parent ast.Node, stack []ast.No
 				p.need(enginePath)
 			}
 		case x.Sel.Name == "RebalanceBatchWeights" || x.Sel.Name == "InverseVolWeights":
-			p.skip(RuleManualSite, x.Pos(), "strat."+x.Sel.Name+": the weights are keyed by sid (int32, job.Ins.ID), not by symbol; the dust threshold is BatchRebalanceOpts.MinCost")
+			if call, isCall := parent.(*ast.CallExpr); isCall && call.Fun == ast.Expr(x) {
+				p.batchWeightsCall(call, x.Sel.Name)
+			} else {
+				p.skip(RuleManualSite, x.Pos(), "strat."+x.Sel.Name+": the weights are keyed by sid (int32, job.Ins.ID), not by symbol; the dust threshold is BatchRebalanceOpts.MinCost")
+			}
 		case x.Sel.Name == "ScriptHost" || x.Sel.Name == "NewScriptRegistrySource" || x.Sel.Name == "ListStrats" || x.Sel.Name == "NewListStratsCommand":
 			p.skip(RuleManualSite, x.Pos(), "strat."+x.Sel.Name+" moved: see the migration table")
 		}
@@ -320,7 +324,7 @@ func (p *pass) selectorExpr(x *ast.SelectorExpr, parent ast.Node, stack []ast.No
 func (p *pass) exSymbolField(x *ast.SelectorExpr) {
 	if x.Sel.Name == "ExSymbol" && p.pkgOf(x.X) == "" {
 		if p.replace(RuleDataSubFields, x.Sel.Pos(), x.Sel.End(), "Ins") {
-			p.note(RuleDataSubFields, x.Pos(), "DataSub.ExSymbol -> Ins (*orm.Instrument): the fields Exchange, ExgReal, Market and Combined are gone from it")
+			p.note(RuleDataSubFields, x.Pos(), "DataSub.ExSymbol -> Ins (*orm.Instrument): the fields Exchange, ExgReal and Market are gone from it")
 		}
 		return
 	}
