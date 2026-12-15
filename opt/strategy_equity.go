@@ -108,12 +108,20 @@ func (r *BTResult) snapshotStrategyEquity(t *strategyEquityTracker, timeMS int64
 	for k, v := range t.realized {
 		native[k] = v
 	}
+	slices.SortFunc(open, func(a, b *ormo.InOutOrder) int { return cmp.Compare(a.ID, b.ID) }) // float sums must not depend on map order
 	for _, od := range open {
 		native[t.keyOf(deps, od)] += od.Profit
 	}
+	keys := make([]attrKey, 0, len(native))
+	for k := range native {
+		keys = append(keys, k)
+	}
+	slices.SortFunc(keys, func(a, b attrKey) int {
+		return cmp.Or(cmp.Compare(a.strategy, b.strategy), cmp.Compare(a.market, b.market), cmp.Compare(a.currency, b.currency))
+	})
 	snap := &daySnapshot{byStrategy: map[string]float64{}, byMarket: map[string]float64{}}
-	for k, v := range native {
-		base, ok := t.conv.Convert(v, k.currency, timeMS)
+	for _, k := range keys {
+		base, ok := t.conv.Convert(native[k], k.currency, timeMS)
 		if !ok {
 			continue // no FX rate: the amount stays unattributed rather than being counted at a guessed rate
 		}
