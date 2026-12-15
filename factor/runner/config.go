@@ -50,6 +50,15 @@ func (d DecisionConfig) clone() DecisionConfig {
 		d.Expressions = &spec
 	}
 	d.Combo = research.CloneComboSpec(d.Combo)
+	if d.Screen != nil {
+		s := *d.Screen
+		s.Steps = slices.Clone(s.Steps)
+		if s.Rank != nil {
+			rank := *s.Rank
+			s.Rank = &rank
+		}
+		d.Screen = &s
+	}
 	return d
 }
 
