@@ -132,7 +132,7 @@
 
 ## `bot tool position-mode --json`
 
-显式切换交易所账户的持仓模式，只在被要求时执行：`bot tool position-mode --account <名> --set oneway|hedge [--env prod|test]`。请在账户的机器人停止后使用（不取账户租约）；运行中的机器人从其 Dashboard（看板「持仓模式」）切换，由账户 owner 执行。账户有持仓或挂单时交易所拒绝（错误 `open_positions_or_orders`），Key 无权修改给出 `no_permission`，场所不具备该能力给出 `unsupported`。切换后按账户的 `position_mode` 设置重新判定。
+显式切换交易所账户的持仓模式，只在被要求时执行：`bot tool position-mode --account <名> --set oneway|hedge [--env prod|test]`。命令取账户的发送租约（与生产机器人的围栏发送器同一把，租约目录为 `execution.sender_lease_dir`，缺省 `<数据目录>/execution/leases`）：账户的机器人运行中时失败并给出 `account_in_use`，此时从机器人的 Dashboard（看板「持仓模式」）切换，由账户 owner 执行；请在机器人停止后使用。Hub 机器人与测试网（`env: test`）机器人不持有该租约，命令不能替它们互斥。账户有持仓或挂单时交易所拒绝（错误 `open_positions_or_orders`），Key 无权修改给出 `no_permission`，场所不具备该能力给出 `unsupported`。切换后按账户的 `position_mode` 设置重新判定。
 
 ```json
 {"version":1,"data":{"schema_version":1,"switched":[

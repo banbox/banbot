@@ -21,8 +21,9 @@ type positionModeData struct {
 
 // NewPositionMode is `tool position-mode`: it switches the exchange account's position mode (one-way or hedge)
 // when no robot runs to host the Dashboard action, typically after the start gate refused the account's mode.
-// It is an explicit command, never run by the bot itself. The venue refuses while the account has positions or
-// open orders; stop the bot of the account first (a running bot is switched from its Dashboard).
+// It is an explicit command, never run by the bot itself, and takes the account lease a running bot holds: while
+// one runs it fails with account_in_use (a running bot is switched from its Dashboard). The venue refuses while
+// the account has positions or open orders.
 func NewPositionMode() *cobra.Command {
 	cmd := &cobra.Command{Use: "position-mode", Short: "switch the exchange account to one-way or hedge position mode (explicit, bot stopped)", Args: cobra.NoArgs}
 	var load config.LoadOptions
@@ -63,6 +64,8 @@ func NewPositionMode() *cobra.Command {
 func positionModeFailure(err error) error {
 	var banErr *errs.Error
 	switch {
+	case errors.Is(err, preflight.ErrAccountBusy):
+		return cmdkit.Fail("account_in_use", "A running bot holds this account (its order-sender lease); switch the position mode from that bot's Dashboard, or stop the bot first.")
 	case errors.Is(err, preflight.ErrUnknownAccount):
 		return cmdkit.Fail("invalid_arguments", "--account names no tradable account of the configuration.")
 	case errors.Is(err, preflight.ErrPositionModeNoSession):
