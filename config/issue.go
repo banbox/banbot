@@ -24,6 +24,7 @@ const (
 	CodeYAMLSyntax           = "yaml_syntax"
 	CodeConfigInvalid        = "config_invalid"
 	CodeDataDirRequired      = "datadir_required"
+	CodeDatabaseRequired     = "database_required" // the command needs stored data and the configuration has no database section
 	CodeUnknownKey           = "unknown_key"
 	CodeInvalidValue         = "invalid_value"
 	CodeRequired             = "required"

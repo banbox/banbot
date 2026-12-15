@@ -146,9 +146,7 @@ func writeJSONQuery(cmd *cobra.Command, data any, err error) error {
 	default:
 		code = 2
 		body.Data = nil
-		if !errors.As(err, &body.Error) {
-			body.Error = &QueryError{Code: "query_failed", Message: "The query could not be completed."}
-		}
+		body.Error = queryErrorOf(err)
 		_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "Error:", body.Error.Message)
 	}
 	raw, encodeErr := json.Marshal(body)
