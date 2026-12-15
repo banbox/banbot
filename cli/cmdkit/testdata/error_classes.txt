@@ -20,6 +20,7 @@ type config.IssueList =config_rule
 type config.RunPlanError bad_config
 type entry.AmbiguousPolicyError internal
 type entry.BoundsError internal
+type entry.NoDecisionError internal
 type entry.PlanError internal
 type entry.UnknownPolicyError internal
 type execution/account.SettleDeliveryError internal

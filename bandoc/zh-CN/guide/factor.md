@@ -389,7 +389,7 @@ run_policy:
 
 名称为 `[a-z][a-z0-9_]*`（至多 32 个字符、至多 32 步，`rank` 保留），且不能与 expressions 的输出重名。没有有效取值的品种（未上市、已退市、当时无数据）读到它的每个条件都通不过，并在剔除它的那一步计入 `invalid`。每次决策把 `Investable` 与 `Tradable` 收窄为选出的品种，并在决策事件上加 `screen-funnel` 诊断（`{schema_version, decision_time, steps[]{name kind expr remaining dropped invalid sids?}, selected}`，`sids` 仅 `detail: true` 时输出）；`screen_*` 列也会出现在 panel 与评估输出中。漏斗属于因子策略，不是 `markets.<标签>.universe` 的生成器。
 
-`bot screen --policy 名称 --asof T [--from T] --json` 无需运行即可预览：只读回放，止于不晚于 `T` 的最后一次决策，所以不读 `T` 之后的任何数据；输出每步的 `remaining`、`dropped`、`invalid` 与各步之后的名单（字段见 [CLI JSON 契约](./cli_json.md#因子会话查询)）。同一策略的运行在同一决策选出同一批品种。`ema` 这类递归指标取决于回放起点，要逐位复现请让 `--from` 等于运行起点。
+`bot screen --policy 名称 --asof T [--from T] --json` 无需运行即可预览：只读回放，止于不晚于 `T` 的最后一次决策，所以不读 `T` 之后的任何数据；输出每步的 `remaining`、`dropped`、`invalid` 与各步之后的名单（字段见 [CLI JSON 契约](./cli_json.md#因子会话查询)）。同一策略的运行在同一决策选出同一批品种。`ema` 这类递归指标取决于回放起点，要逐位复现请让 `--from` 等于运行起点。不给 `--from` 时，起点取 as-of 减预热段再减 30 天，并向下对齐到该策略决策周期的边界（日频为 UTC 零点，小时频为整点），所以 as-of 可以是任意时刻；自己给的 `--from` 应落在决策周期边界上，否则回放可能没有任何决策（`no_decision`）。
 
 `bot factor-values --policy 名称 --spec formula.yml --sid 12 --sid 15 --from T --to T --json` 预览表达式文档在指定品种、有界窗口内的取值，经与运行相同的会话计算；品种数、天数、行数的上限与 `bounds_exceeded` 错误见同一节。
 

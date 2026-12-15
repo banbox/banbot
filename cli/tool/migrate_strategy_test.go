@@ -303,3 +303,53 @@ func rootPair(first, value string) string {
 	inner := strings.TrimSuffix(strings.TrimPrefix(value, "{"+first+": "), "}")
 	return first + ": " + inner + "\n"
 }
+
+// A site's line is a line of the original file and new_line the line of the same site in the converted file: both
+// lines name the referenced symbol, and the rewrite above the site makes them differ.
+func TestMigrateStrategySiteLinesPointIntoBothFiles(t *testing.T) {
+	dir := writeMigrateProject(t)
+	outDir := filepath.Join(t.TempDir(), "converted")
+	raw, _, exit := runMigrate(t, "--json", "--out", outDir, dir)
+	if exit != 1 {
+		t.Fatalf("exit %d, want 1 (manual sites)", exit)
+	}
+	rep, _ := decodeReport(t, raw)
+	if rep.SchemaVersion != 4 {
+		t.Fatalf("schema_version = %d", rep.SchemaVersion)
+	}
+	lineOf := func(path string, line int) string {
+		body, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lines := strings.Split(string(body), "\n")
+		if line < 1 || line > len(lines) {
+			t.Fatalf("%s has no line %d", path, line)
+		}
+		return lines[line-1]
+	}
+	checked := 0
+	for _, f := range rep.Files {
+		if f.Kind != KindStrategy {
+			continue
+		}
+		for _, site := range f.Sites {
+			symbol, _, _ := strings.Cut(site.Reason, " ")
+			symbol = symbol[strings.LastIndex(symbol, "."):]
+			if site.Rule != "outside-stable-set" {
+				continue
+			}
+			before, after := lineOf(filepath.Join(dir, f.Path), site.Line), lineOf(filepath.Join(outDir, f.Path), site.NewLine)
+			if site.NewLine == 0 || !strings.Contains(before, symbol) || !strings.Contains(after, symbol) {
+				t.Fatalf("%s site %+v: original line %q, converted line %q", f.Path, site, before, after)
+			}
+			if site.Line == site.NewLine {
+				t.Fatalf("%s: the rewrite above the site did not move it (line %d)", f.Path, site.Line)
+			}
+			checked++
+		}
+	}
+	if checked == 0 {
+		t.Fatal("no outside-stable-set site to check")
+	}
+}

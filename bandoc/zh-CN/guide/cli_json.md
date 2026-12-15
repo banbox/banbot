@@ -133,6 +133,8 @@
 
 合约会话的每个市场类型：`position_policy` 是账户的 `position_mode` 设置（`oneway`、`hedge` 或 `auto`），上报的 `position_mode` 不满足它时给出 `position_issue`：`{code, message, policy, reported, switch_to, switchable}`，`code` 为 `position_mode_mismatch`、`position_mode_unsupported` 或 `position_mode_unknown`；同一文本也以 `[code] message` 出现在 `errors` 中。`switchable` 表示场所适配器可以切换该账户。
 
+持仓模式字段的真实样例（`data` 的内容，不含 `{"version":1,"data":…}` 信封）是引擎自己的检查路径（`preflight.CheckAccounts`，与实盘启动同一实现）对离线场所替身产出的，放在源码仓库的 `entry/preflight/testdata/check_account_position_mode/`：`oneway_account.golden.json`、`hedge_account.golden.json`，以及三种问题 `position_mode_mismatch.golden.json`、`position_mode_unsupported.golden.json`、`position_mode_unknown.golden.json`。这些文件由测试 `TestCheckAccountPositionModeSamples` 逐字节比对，字段变化时测试失败，`UPDATE_GOLDEN=1 go test ./entry/preflight -run TestCheckAccountPositionModeSamples` 重新生成。命令本身没有离线模式：`bot tool check-account` 总是连场所读取账户，所以不连场所拿样例只能用这些文件，它们就是该契约的样例。
+
 ## `bot tool position-mode --json`
 
 显式切换交易所账户的持仓模式，只在被要求时执行：`bot tool position-mode --account <名> --set oneway|hedge [--env prod|test]`。命令取账户的发送租约（与生产机器人的围栏发送器同一把，租约目录为 `execution.sender_lease_dir`，缺省 `<数据目录>/execution/leases`）：账户的机器人运行中时失败并给出 `account_in_use`，此时从机器人的 Dashboard（看板「持仓模式」）切换，由账户 owner 执行；请在机器人停止后使用。测试网（`env: test`）机器人持有的是测试网身份的租约，要互斥须带 `--env test`（或配置 `env: test`）；Hub 机器人没有场所会话与该租约，命令不能替它互斥。账户有持仓或挂单时交易所拒绝（错误 `open_positions_or_orders`），Key 无权修改给出 `no_permission`，场所不具备该能力给出 `unsupported`。切换后按账户的 `position_mode` 设置重新判定。
@@ -179,10 +181,10 @@
 
 ```json
 {"version":1,"data":{
-  "schema_version":3, "dry_run":true,
+  "schema_version":4, "dry_run":true,
   "files":[
     {"path":"strats/demo.go","kind":"strategy","status":"converted_manual","applied":8,
-     "sites":[{"line":29,"severity":"manual","rule":"manual","reason":"OnWsTrades: merge into OnData (ev.Role) by hand","suggest":"..."}],"notes":[]},
+     "sites":[{"line":29,"new_line":41,"severity":"manual","rule":"manual","reason":"OnWsTrades: merge into OnData (ev.Role) by hand","suggest":"..."}],"notes":[]},
     {"path":"bt.yml","kind":"config","status":"converted","applied":7,
      "sites":[{"key":"kline_source","severity":"review","rule":"key-removed","reason":"reserved key that no entry read"}],
      "notes":[{"key":"bt_compat","message":"bt_compat: v0.9 switches on ... remove the key to get the current defaults ..."}]}],
@@ -195,9 +197,11 @@
 | `files[]` | 每个处理的文件一项，按 `path` 排序（多个参数时带参数目录名前缀）；目录里不是 banbot 配置的 `.yml` 不出现 |
 | `kind`、`status` | `strategy`/`config`；`converted`（已改写，无需人工）、`converted_manual`（含 `manual` 位置）、`unchanged`、`failed`（`error` 说明，其余文件照常转换） |
 | `applied` | 该文件应用的改写条数 |
-| `sites[]` | 需要注意的位置：策略为 `line`（转换后文件的行号），配置为 `key`（键路径）；`severity` 为 `manual`（阻塞退出码）或 `review`（只需复核）；`rule`、`reason`，以及可直接替换的 `suggest`（可省略）。稳定 import 集合之外的 `pkg.Name` 以规则 `outside-stable-set` 报告；配置里被删除的键以规则 `key-removed` 报告，未知键一律出现在这里，不会静默丢弃 |
+| `sites[]` | 需要注意的位置：策略为 `line`（**原文件**即转换前的行号）与 `new_line`（**转换后文件**里同一处的行号；转换会增删、移动行，两者通常不同，没有任何改写使行数变化时相等；只在转换删除了该处代码时省略，始终输出的前提是该处在转换后仍存在），配置为 `key`（键路径）；`severity` 为 `manual`（阻塞退出码）或 `review`（只需复核）；`rule`、`reason`，以及可直接替换的 `suggest`（可省略）。稳定 import 集合之外的 `pkg.Name` 以规则 `outside-stable-set` 报告；配置里被删除的键以规则 `key-removed` 报告，未知键一律出现在这里，不会静默丢弃 |
 | `notes[]` | 不需要决定的说明（`key`、`message`） |
 | `summary`、`needs_manual` | 按状态与严重程度的计数；任一文件失败或有 `manual` 位置时 `needs_manual` 为 `true`，此时退出码为 `1`，结果仍在 `data` 中 |
+
+`schema_version` 4：`sites[].line` 在 3 及以前对 `manual` 位置是转换后文件的行号、对 `review` 位置是发现它的那一轮改写所面对的中间源码的行号，现统一为原文件行号，新增 `new_line`。
 
 输出只含路径、规则 id、行号、键路径和固定说明，不含源码文本或配置值。路径不存在、`--diff` 与 `--json` 同用或 `--bt-compat` 取值非法时为 `invalid_arguments`（退出码 `2`）。
 
@@ -343,12 +347,12 @@
 
 ## 因子会话查询
 
-`bot factor-values` 与 `bot screen` 经与 `bot research` 相同的因子会话（权重模式、配置的存储宇宙）只读回放因子策略，不写运行目录。共用运行参数（`--config`、`--no-default`、`--datadir` 等）和 `--policy 名称`（配置里只有一个因子策略时可省略）。`--json` 输出下表的信封；错误码：`invalid_arguments`（缺参数、策略有歧义或不存在）、`invalid_expression`（`--spec` 有误）、`bounds_exceeded`（`details{bound limit got}`，`bound` 为 `sids`、`time_span` 或 `rows`）、`no_factor_policy`、`no_screen`、`no_decision`，以及常见的配置与数据库错误码。
+`bot factor-values` 与 `bot screen` 经与 `bot research` 相同的因子会话（权重模式、配置的存储宇宙）只读回放因子策略，不写运行目录。共用运行参数（`--config`、`--no-default`、`--datadir` 等）和 `--policy 名称`（配置里只有一个因子策略时可省略）。`--json` 输出下表的信封；错误码：`invalid_arguments`（缺参数、策略有歧义或不存在）、`invalid_expression`（`--spec` 有误）、`bounds_exceeded`（`details{bound limit got}`，`bound` 为 `sids`、`time_span` 或 `rows`）、`no_factor_policy`（配置里没有因子策略，在回放之前判定，`factor-values` 与 `screen` 一致）、`no_screen`、`no_decision`（`error.details`：`reason` 为 `from_after_asof`、`from_not_aligned`、`incomplete_inputs`（窗口内每一步的输入 K 线都不完整，换更晚的起点没有用）或 `window_no_decision`，另有 `from_ms`、`decision_interval_ms`、`earliest_from_ms` 与 RFC 3339 的 `earliest_from`，即对齐到决策周期边界、可重试的最早起点），以及常见的配置与数据库错误码。
 
 | 命令 | `data` 字段 |
 | --- | --- |
 | `factor-values --spec FILE --sid N... --from T --to T` | `schema_version`（1）、`policy`、`from_ms`、`to_ms`、`sids[]`、`symbols{sid: 符号}`、`missing_sids[]`（不在策略池内）、`columns[]`、`rows[]{time_ms sid column value validity}`（决策时刻、因子列及其有效性；无效时 `value` 为 `null`）。上限：100 个 sid、区间 3660 天（默认 400，`--max-days`）、20 万行（默认 2 万，`--max-rows`），超出为 `bounds_exceeded`。回放从 `--from` 往前留一个预热段，所以值与完整运行在该决策时写出的值（回放 panel）一致；截面列仍看整个池 |
-| `screen --asof T [--from T]` | `schema_version`（1）、`policy`、`as_of_ms`、`decision_time_ms`（不晚于 `--asof` 的最后一次决策，不看未来）、`steps[]{name kind expr remaining dropped invalid names[]{sid symbol}}`（`kind` 为 `candidates`、`filter`、`rank`；`invalid` 统计取值无效的品种，如未上市或已退市，过滤步会剔除它们）、`selected[]{sid symbol}`。不带 `--json` 时输出文本表。同一策略的运行在同一决策选出同一批品种（`events.jsonl` 里的 `screen-funnel` 诊断）。递归指标（`ema`）依赖回放起点：要逐位复现选股，用 `--from` 等于运行起点 |
+| `screen --asof T [--from T]` | `schema_version`（1）、`policy`、`as_of_ms`、`decision_time_ms`（不晚于 `--asof` 的最后一次决策，不看未来）、`steps[]{name kind expr remaining dropped invalid names[]{sid symbol}}`（`kind` 为 `candidates`、`filter`、`rank`；`invalid` 统计取值无效的品种，如未上市或已退市，过滤步会剔除它们）、`selected[]{sid symbol}`。不带 `--json` 时输出文本表。同一策略的运行在同一决策选出同一批品种（`events.jsonl` 里的 `screen-funnel` 诊断）。递归指标（`ema`）依赖回放起点：要逐位复现选股，用 `--from` 等于运行起点；缺省起点向下对齐到决策周期边界（日频为 UTC 零点） |
 
 ## 离线目录
 

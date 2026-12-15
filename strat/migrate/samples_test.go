@@ -48,7 +48,7 @@ func TestMigrationIsIdempotent(t *testing.T) {
 }
 
 // The migrated samples match the golden files, and everything the migrator did not handle is listed with
-// file:line in the golden skip report.
+// file:line (the line of the original file) in the golden skip report.
 func TestMigratedSamplesGolden(t *testing.T) {
 	for _, dir := range sampleDirs {
 		var report strings.Builder

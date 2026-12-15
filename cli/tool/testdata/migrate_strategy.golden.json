@@ -1,5 +1,5 @@
 {
-  "schema_version": 3,
+  "schema_version": 4,
   "dry_run": true,
   "files": [
     {
@@ -43,7 +43,8 @@
       "applied": 11,
       "sites": [
         {
-          "line": 39,
+          "line": 28,
+          "new_line": 39,
           "severity": "manual",
           "rule": "outside-stable-set",
           "reason": "orders.ProcessJobOrders (github.com/banbox/banbot/biz/orders) is outside the stable import set: engine API: the stable set has no call that processes the requests queued in an auxiliary callback"

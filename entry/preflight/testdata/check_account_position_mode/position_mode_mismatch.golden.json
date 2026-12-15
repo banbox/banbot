@@ -1,0 +1,42 @@
+{
+  "schema_version": 3,
+  "env": "prod",
+  "selection": "declared",
+  "ok": false,
+  "checked": 1,
+  "failed": 1,
+  "skipped": 0,
+  "accounts": [
+    {
+      "account": "main",
+      "venue": "binance",
+      "status": "failed",
+      "market_types": [
+        {
+          "market_type": "linear",
+          "markets": [
+            "crypto"
+          ],
+          "status": "failed",
+          "position_mode": "hedge",
+          "position_policy": "oneway",
+          "position_issue": {
+            "code": "position_mode_mismatch",
+            "message": "the account is in hedge (dual-side) position mode but position_mode is oneway: switch the account to one-way mode with `bot tool position-mode --account \u003cname\u003e --set oneway` or the Dashboard (Account \u003e Position mode); the venue needs no open positions and no open orders, or set position_mode to hedge or auto",
+            "policy": "oneway",
+            "reported": "hedge",
+            "switch_to": "oneway",
+            "switchable": true
+          },
+          "margin_mode": "cross",
+          "trade_allowed": true,
+          "summary": "main Trade:Yes Withdraw:unknown IP:unknown Position:Hedge Account:unknown/Margin:Cross Balance: unknown",
+          "errors": [
+            "[position_mode_mismatch] the account is in hedge (dual-side) position mode but position_mode is oneway: switch the account to one-way mode with `bot tool position-mode --account \u003cname\u003e --set oneway` or the Dashboard (Account \u003e Position mode); the venue needs no open positions and no open orders, or set position_mode to hedge or auto"
+          ],
+          "warnings": []
+        }
+      ]
+    }
+  ]
+}

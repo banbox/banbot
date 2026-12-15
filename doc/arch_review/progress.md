@@ -409,6 +409,7 @@
 | 任务 | 内容 | 状态 | 备注 |
 |---|---|---|---|
 | W26-LOOKUP | bansite 请求 40：banexg 按 client id 查单的声明改为可区分“明确不能”与“未声明”。`ClientOrderTraits` 的 `LookupByClientID`/`LookupClosed`（两个 bool）换成 `Lookup`（`any`/`unspecified`/`open`/`none`/空=未知）、`LookupWindow`（有成交的已结订单的最短官方保留期）、`LookupEvidence`/`LookupSource`/`LookupRetrieved`/`LookupNote`；新增 `CanLookupByClientID()`、`NotFoundProvesAbsent(age)`（仅 `any` 且证据为 `documented` 且保留期有文档并在其内为真，目前只有 bybit 7 天）。35 个场所逐一按适配器端点与官方文档重新声明：`any` 13、`unspecified` 4、`open` 5、`none` 6、未知 7，证据 `documented` 17、`inferred` 11、`unknown` 7。binance/aster 的 `FetchOrder` 只带客户端 id 时不再发送空 `orderId`（只发 `origClientOrderId`，期权 `clientOrderId`；两者都没有直接返回 `CodeParamRequired`），现按 `any` 声明；其余适配器已是“二选一”写法，无同类问题。banbot 无代码改动（不读这些字段）。全部依据官方文档，未做任何带凭据的真实请求 | 完成（banexg） | 站点锁定的声明黄金表需重新生成；`LookupWindow` 为 0 表示文档未写保留期而非“无限”（明确无限期用 `LookupWindowUnlimited`） |
+| W26-SMALL | bansite 请求 41/42/43/46。(41) `screen` 默认回放起点向下对齐到策略决策网格周期边界（`factorSession.timing` + `GridClock.Floor`），`no_decision` 为 `*NoDecisionError`（`error.details`：`reason`、`earliest_from(_ms)`、`decision_interval_ms`）；真库（两后端）先复现、修复后通过。(43) 无因子策略的配置在回放前返回 `ErrNoFactorPolicy`，`screen`/`factor-values` 得 `no_factor_policy`。(46) `migrate-strategy --json` schema 4：`line` 恒为原文件行号，新增 `new_line`；`strat/migrate/linemap.go` 把多轮改写的站点位置经编辑列表与 gofmt token 对齐映射回原文件/最终文件，旧的 `manual` 站点行号是转换后坐标、`review` 是中间源码坐标。(42) 持仓模式字段样例：`entry/preflight/testdata/check_account_position_mode/*.golden.json`，由检查路径对离线场所替身生成 | 完成（本分支） | 破坏性：`sites[].line` 语义与 `schema_version`（SUMMARY §5）。热路径未触碰；未做 `-benchmem` |
 
 ## 运维记录
 
@@ -455,6 +456,7 @@
 - 全部 43 个子项中没有超过 10% 的回退。两次运行中出现过 +5%～+9% 的子项（`ArchitectureHotPath/TS/columns-8/consumers-1`、`ClosedBarOpenOrders/sort/16`）单独交替复测后两侧中位数相差 1% 以内，属负载噪声。
 - allocs 只有 `BenchmarkAligner` 为 2→3：该基准的输出值恒为 0，Go 对零值装箱不分配，所以基线少算一次；现实现一行输出只做一次整块装箱分配，非零数据下单输出持平、多输出更少。`StorageReplay1m` 的 +75（万分之一）为运行间抖动。
 - 回测主路径 allocs：`BacktestBaseline` 1,397,090 → 1,021,895（-27%），`CoreSignalsReplay` 1,368,158 → 1,007,584（-26%），`SessionMarket1m` 2,202,490 → 1,596,079（-28%）。
+
 
 ### 全量测试快照
 

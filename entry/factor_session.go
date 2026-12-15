@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 
+	fcore "github.com/banbox/banbot/factor/core"
 	"github.com/banbox/banbot/factor/expr"
 	"github.com/banbox/banbot/factor/runner"
 )
@@ -14,8 +15,9 @@ import (
 // ErrStopReplay ends a ReplayFactorLines early without failing: a line handler returns it once it has what it needs.
 var ErrStopReplay = errors.New("stop factor replay")
 
-// ErrNoFactorPolicy reports a run configuration without a factor policy.
-var ErrNoFactorPolicy = errors.New("the configuration has no factor policy")
+// ErrNoFactorPolicy reports a run configuration without a factor policy. buildFactorConfigs returns it before any
+// other stage, so every factor command (research, factor-values, screen) can tell it from a query failure.
+var ErrNoFactorPolicy = errors.New("factor: run_policy contains no factor strategy")
 
 // AmbiguousPolicyError reports several factor policies where one has to be chosen.
 type AmbiguousPolicyError struct{ Policies []string }
@@ -115,26 +117,42 @@ func (w *lineWriter) Write(p []byte) (int, error) {
 // sessionLeadMargin pads the warm-up of a session replay with calendar slack (holidays, weekends, session gaps).
 const sessionLeadMargin = 14 * 86_400_000
 
-// leadMS is how long before a window the replay of the session has to start for the window's values to be
-// computed from a warmed-up state: three times the warm-up of the plan in decision intervals, plus a calendar margin.
-// Windowed operators are then exact; a recursive one (ema) carries the state of a replay that started there.
-func (s factorSession) leadMS(opts RunOptions) (lead int64, err error) {
+// sessionTiming is the replay timing of the selected policy: how long before a window the replay has to start, and
+// the decision grid the policy's decisions fall on.
+type sessionTiming struct {
+	// LeadMS is three times the warm-up of the plan in decision intervals, plus a calendar margin. Windowed operators
+	// are then exact; a recursive one (ema) carries the state of a replay that started there.
+	LeadMS int64
+	// Grid is the decision grid of the run (epoch multiples of the decision interval, the origin of multi-day bars
+	// or the bars of a session calendar).
+	Grid fcore.GridClock
+}
+
+// timing resolves the replay timing of the selected policy of the configuration.
+func (s factorSession) timing(opts RunOptions) (sessionTiming, error) {
 	spec, loadErr := opts.loadSpec()
 	if loadErr != nil {
-		return 0, loadErr
+		return sessionTiming{}, loadErr
 	}
 	configs, err := buildFactorConfigs(spec, runner.Weights)
 	if err != nil {
-		return 0, err
+		return sessionTiming{}, err
 	}
 	if configs, err = s.selectFactorConfig(configs); err != nil {
-		return 0, err
+		return sessionTiming{}, err
 	}
 	plan, _, err := runner.CompileDefinition(configs[0])
 	if err != nil {
-		return 0, err
+		return sessionTiming{}, err
 	}
-	return 3*int64(plan.WarmupLength())*configs[0].DecisionInterval + sessionLeadMargin, nil
+	return sessionTiming{LeadMS: 3*int64(plan.WarmupLength())*configs[0].DecisionInterval + sessionLeadMargin, Grid: configs[0].GridClock()}, nil
+}
+
+// leadMS is how long before a window the replay of the session has to start for the window's values to be
+// computed from a warmed-up state (sessionTiming.LeadMS).
+func (s factorSession) leadMS(opts RunOptions) (int64, error) {
+	t, err := s.timing(opts)
+	return t.LeadMS, err
 }
 
 // replayFactorLines replays the selected factor policy like a weights-mode `backtest` (same configuration build,

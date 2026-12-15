@@ -15,13 +15,23 @@ import (
 // strategy source and every old YAML configuration under the given directories and files is converted to the
 // current strategy API and configuration schema in one run: in place, or into --out. Sites that need a human
 // are listed as file:line (sources) or key path (configurations) with a suggested replacement; the exit status is
-// 1 when any remains or a file failed. A second run over converted files changes nothing.
+// 1 when any remains or a file failed. A second run over converted files changes nothing. A source line is a line
+// of the original file; the converted file has the site at new_line (see the Long text).
 func NewMigrateStrategy() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:     "migrate-strategy PATH...",
 		Aliases: []string{"migrate"},
 		Short:   "convert old strategy sources and configuration files to the current API and schema",
-		Args:    cobra.MinimumNArgs(1),
+		Long: `Convert old strategy sources and configuration files to the current API and schema.
+
+Sites that need a human or a look are listed per file. For a strategy source a site has "line", the line in the ORIGINAL
+file (before the conversion), and "new_line", the line of the same site in the CONVERTED file (the --out target, the
+rewritten file, or with --dry-run the file that would be written). The conversion adds, removes and moves lines, so
+the two usually differ. "new_line" is always present for a site that survives the conversion (equal to "line" when no
+rewrite above it changed the line count) and is omitted only when the conversion removed the code of the site. A
+configuration site has a "key" path instead of lines. The text output prints path:line and, when it differs, the line
+in the converted file.`,
+		Args: cobra.MinimumNArgs(1),
 	}
 	var dryRun, diff bool
 	var out, btCompat string
@@ -80,6 +90,9 @@ func NewMigrateStrategy() *cobra.Command {
 			}
 			for _, s := range f.Sites {
 				at := fmt.Sprintf("%s:%d", f.Path, s.Line)
+				if s.NewLine != 0 && s.NewLine != s.Line {
+					at += fmt.Sprintf(" (converted file line %d)", s.NewLine)
+				}
 				if s.Key != "" {
 					at = f.Path + ": " + s.Key
 				}
