@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/banbox/banbot/config"
 	"os"
 	"path/filepath"
 	"slices"
@@ -377,7 +378,7 @@ func TestHubRegistrationAmendmentRules(t *testing.T) {
 				t.Fatal(s)
 			}
 		}},
-		{name: "account capital above the venue cash", initial: func(c *HubAccountConfig) { c.AccountCapital = dec("1000") }, mutate: func(c *HubAccountConfig) { c.AccountCapital = dec("1500") }, refused: "account_capital/" + RuleAccountCapitalRaised},
+		{name: "paper account capital is a declaration, not compared with a venue balance", initial: func(c *HubAccountConfig) { c.AccountCapital = dec("1000") }, mutate: func(c *HubAccountConfig) { c.AccountCapital = dec("1500") }},
 		{name: "account capital lowered", initial: func(c *HubAccountConfig) { c.AccountCapital = dec("1000") }, mutate: func(c *HubAccountConfig) { c.AccountCapital = dec("500") }},
 		{name: "paper cash withdrawn from the unassigned cash", mutate: func(c *HubAccountConfig) { c.PaperCash = dec("700") }, check: func(t *testing.T, f *hubRegFixture, b hub.HubAccountBinding) {
 			s := f.snapshot(b)
@@ -920,5 +921,68 @@ func TestHubRegistrationIdentityIsRefusedByTheRules(t *testing.T) {
 	}
 	if len(diffRegistration(initial, cloneRegistration(initial), registrationBind).Changes) != 0 {
 		t.Fatal("an identical declaration differs from itself")
+	}
+}
+
+// End to end through the in-process Hub (dry_run): the robot starts and trades, stops, restarts with more capital
+// (applied and audited), and a restart with less capital while it holds a position is refused with the typed error.
+func TestInProcessHubAmendsCapitalAcrossRestarts(t *testing.T) {
+	r := newInprocRun(t, "dry_run", "")
+	if err := r.runUntilFilled(r.env()); err != nil {
+		t.Fatal(err)
+	}
+	directory := filepath.Dir(ledgerStorePath(r.spec, "default"))
+	read := func() hubHostDeclaration {
+		var d hubHostDeclaration
+		body, err := os.ReadFile(filepath.Join(directory, hubHostManifestName))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(body, &d); err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}
+	if d := read(); d.Revision != 1 {
+		t.Fatal(d.Revision)
+	}
+	restart := func(wallet float64) error {
+		r.spec = r.specWith(func(c *config.Config) { c.WalletAmounts = map[string]float64{"USD": wallet} })
+		r.filled.Store(false)
+		r.fills.Store(0)
+		r.jobs.Clear()
+		return r.runUntilFilled(r.env())
+	}
+	// the same declaration again changes nothing
+	if err := restart(1000); err != nil {
+		t.Fatal(err)
+	}
+	if d := read(); d.Revision != 1 {
+		t.Fatal("an unchanged declaration was amended", d.Revision)
+	}
+	// more capital: applied at the next start, audited
+	if err := restart(1500); err != nil {
+		t.Fatal("raised capital was not applied:", err)
+	}
+	d := read()
+	if d.Revision != 2 || !d.AccountCapital.Equal(dec("1500")) {
+		t.Fatal(d.Revision, d.AccountCapital)
+	}
+	lines, err := os.ReadFile(filepath.Join(directory, hubRegistrationAuditName))
+	if err != nil || strings.Count(strings.TrimSpace(string(lines)), "\n") != 0 || !strings.Contains(string(lines), RuleAccountCapitalRaised) {
+		t.Fatalf("audit: %s %v", lines, err)
+	}
+	// less capital while the robot holds a position: refused, typed, nothing changed
+	err = restart(100)
+	var refused *account.RegistrationRefusedError
+	if !errors.As(err, &refused) {
+		t.Fatal("lowered capital with a position was not refused with the typed error:", err)
+	}
+	if d := read(); d.Revision != 2 || !d.AccountCapital.Equal(dec("1500")) {
+		t.Fatal("a refused change changed the declaration", d.Revision)
+	}
+	// and the account still starts with its registered declaration
+	if err := restart(1500); err != nil {
+		t.Fatal(err)
 	}
 }

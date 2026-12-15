@@ -55,6 +55,21 @@
           "sender_lease_dir": "derived",
           "store": "derived",
           "strategy_gross_limit": "derived"
+        },
+        "registration": {
+          "schema_version": 1,
+          "status": "no_registration",
+          "reason": "this account is not registered yet: the first start registers the configuration as it is",
+          "not_compared": [
+            "capital[strategy]",
+            "paper_fee",
+            "paper_slippage",
+            "paper_cash",
+            "leverage",
+            "instrument_descriptors",
+            "position_mode",
+            "paper_funding"
+          ]
         }
       },
       {
@@ -85,6 +100,21 @@
           "sender_lease_dir": "derived",
           "store": "derived",
           "strategy_gross_limit": "derived"
+        },
+        "registration": {
+          "schema_version": 1,
+          "status": "no_registration",
+          "reason": "this account is not registered yet: the first start registers the configuration as it is",
+          "not_compared": [
+            "capital[strategy]",
+            "paper_fee",
+            "paper_slippage",
+            "paper_cash",
+            "leverage",
+            "instrument_descriptors",
+            "position_mode",
+            "paper_funding"
+          ]
         }
       }
     ],
@@ -132,6 +162,21 @@
           "sender_lease_dir": "derived",
           "store": "derived",
           "strategy_gross_limit": "derived"
+        },
+        "registration": {
+          "schema_version": 1,
+          "status": "no_registration",
+          "reason": "this account is not registered yet: the first start registers the configuration as it is",
+          "not_compared": [
+            "capital[strategy]",
+            "paper_fee",
+            "paper_slippage",
+            "paper_cash",
+            "leverage",
+            "instrument_descriptors",
+            "position_mode",
+            "paper_funding"
+          ]
         }
       },
       {
@@ -162,6 +207,21 @@
           "sender_lease_dir": "derived",
           "store": "derived",
           "strategy_gross_limit": "derived"
+        },
+        "registration": {
+          "schema_version": 1,
+          "status": "no_registration",
+          "reason": "this account is not registered yet: the first start registers the configuration as it is",
+          "not_compared": [
+            "capital[strategy]",
+            "paper_fee",
+            "paper_slippage",
+            "paper_cash",
+            "leverage",
+            "instrument_descriptors",
+            "position_mode",
+            "paper_funding"
+          ]
         }
       }
     ],
@@ -209,6 +269,21 @@
           "sender_lease_dir": "derived",
           "store": "derived",
           "strategy_gross_limit": "derived"
+        },
+        "registration": {
+          "schema_version": 1,
+          "status": "no_registration",
+          "reason": "this account is not registered yet: the first start registers the configuration as it is",
+          "not_compared": [
+            "capital[strategy]",
+            "paper_fee",
+            "paper_slippage",
+            "paper_cash",
+            "leverage",
+            "instrument_descriptors",
+            "position_mode",
+            "paper_funding"
+          ]
         }
       }
     ],
@@ -263,6 +338,21 @@
           "sender_lease_dir": "derived",
           "store": "derived",
           "strategy_gross_limit": "derived"
+        },
+        "registration": {
+          "schema_version": 1,
+          "status": "no_data_dir",
+          "reason": "no data directory: nothing registered can be read",
+          "not_compared": [
+            "capital[strategy]",
+            "paper_fee",
+            "paper_slippage",
+            "paper_cash",
+            "leverage",
+            "instrument_descriptors",
+            "position_mode",
+            "paper_funding"
+          ]
         }
       }
     ],
@@ -317,6 +407,21 @@
           "sender_lease_dir": "derived",
           "store": "derived",
           "strategy_gross_limit": "derived"
+        },
+        "registration": {
+          "schema_version": 1,
+          "status": "no_registration",
+          "reason": "this account is not registered yet: the first start registers the configuration as it is",
+          "not_compared": [
+            "capital[strategy]",
+            "paper_fee",
+            "paper_slippage",
+            "paper_cash",
+            "leverage",
+            "instrument_descriptors",
+            "position_mode",
+            "paper_funding"
+          ]
         }
       },
       {
@@ -347,6 +452,21 @@
           "sender_lease_dir": "derived",
           "store": "derived",
           "strategy_gross_limit": "derived"
+        },
+        "registration": {
+          "schema_version": 1,
+          "status": "no_registration",
+          "reason": "this account is not registered yet: the first start registers the configuration as it is",
+          "not_compared": [
+            "capital[strategy]",
+            "paper_fee",
+            "paper_slippage",
+            "paper_cash",
+            "leverage",
+            "instrument_descriptors",
+            "position_mode",
+            "paper_funding"
+          ]
         }
       }
     ],
@@ -414,6 +534,21 @@
           "sender_lease_dir": "derived",
           "store": "derived",
           "strategy_gross_limit": "derived"
+        },
+        "registration": {
+          "schema_version": 1,
+          "status": "no_registration",
+          "reason": "this account is not registered yet: the first start registers the configuration as it is",
+          "not_compared": [
+            "capital[strategy]",
+            "paper_fee",
+            "paper_slippage",
+            "paper_cash",
+            "leverage",
+            "instrument_descriptors",
+            "position_mode",
+            "paper_funding"
+          ]
         }
       },
       {
@@ -444,6 +579,21 @@
           "sender_lease_dir": "derived",
           "store": "derived",
           "strategy_gross_limit": "derived"
+        },
+        "registration": {
+          "schema_version": 1,
+          "status": "no_registration",
+          "reason": "this account is not registered yet: the first start registers the configuration as it is",
+          "not_compared": [
+            "capital[strategy]",
+            "paper_fee",
+            "paper_slippage",
+            "paper_cash",
+            "leverage",
+            "instrument_descriptors",
+            "position_mode",
+            "paper_funding"
+          ]
         }
       }
     ],
@@ -491,6 +641,21 @@
           "sender_lease_dir": "derived",
           "store": "derived",
           "strategy_gross_limit": "derived"
+        },
+        "registration": {
+          "schema_version": 1,
+          "status": "no_registration",
+          "reason": "this account is not registered yet: the first start registers the configuration as it is",
+          "not_compared": [
+            "capital[strategy]",
+            "paper_fee",
+            "paper_slippage",
+            "paper_cash",
+            "leverage",
+            "instrument_descriptors",
+            "position_mode",
+            "paper_funding"
+          ]
         }
       },
       {
@@ -521,6 +686,21 @@
           "sender_lease_dir": "derived",
           "store": "derived",
           "strategy_gross_limit": "derived"
+        },
+        "registration": {
+          "schema_version": 1,
+          "status": "no_registration",
+          "reason": "this account is not registered yet: the first start registers the configuration as it is",
+          "not_compared": [
+            "capital[strategy]",
+            "paper_fee",
+            "paper_slippage",
+            "paper_cash",
+            "leverage",
+            "instrument_descriptors",
+            "position_mode",
+            "paper_funding"
+          ]
         }
       }
     ],
@@ -568,6 +748,21 @@
           "sender_lease_dir": "derived",
           "store": "derived",
           "strategy_gross_limit": "derived"
+        },
+        "registration": {
+          "schema_version": 1,
+          "status": "no_registration",
+          "reason": "this account is not registered yet: the first start registers the configuration as it is",
+          "not_compared": [
+            "capital[strategy]",
+            "paper_fee",
+            "paper_slippage",
+            "paper_cash",
+            "leverage",
+            "instrument_descriptors",
+            "position_mode",
+            "paper_funding"
+          ]
         }
       }
     ],
@@ -622,6 +817,21 @@
           "sender_lease_dir": "derived",
           "store": "derived",
           "strategy_gross_limit": "derived"
+        },
+        "registration": {
+          "schema_version": 1,
+          "status": "no_registration",
+          "reason": "this account is not registered yet: the first start registers the configuration as it is",
+          "not_compared": [
+            "capital[strategy]",
+            "paper_fee",
+            "paper_slippage",
+            "paper_cash",
+            "leverage",
+            "instrument_descriptors",
+            "position_mode",
+            "paper_funding"
+          ]
         }
       }
     ],
@@ -680,6 +890,21 @@
           "sender_lease_dir": "derived",
           "store": "derived",
           "strategy_gross_limit": "derived"
+        },
+        "registration": {
+          "schema_version": 1,
+          "status": "no_data_dir",
+          "reason": "no data directory: nothing registered can be read",
+          "not_compared": [
+            "capital[strategy]",
+            "paper_fee",
+            "paper_slippage",
+            "paper_cash",
+            "leverage",
+            "instrument_descriptors",
+            "position_mode",
+            "paper_funding"
+          ]
         }
       },
       {
@@ -714,6 +939,21 @@
           "sender_lease_dir": "derived",
           "store": "derived",
           "strategy_gross_limit": "derived"
+        },
+        "registration": {
+          "schema_version": 1,
+          "status": "no_data_dir",
+          "reason": "no data directory: nothing registered can be read",
+          "not_compared": [
+            "capital[strategy]",
+            "paper_fee",
+            "paper_slippage",
+            "paper_cash",
+            "leverage",
+            "instrument_descriptors",
+            "position_mode",
+            "paper_funding"
+          ]
         }
       }
     ],
@@ -774,6 +1014,21 @@
           "sender_lease_dir": "derived",
           "store": "derived",
           "strategy_gross_limit": "derived"
+        },
+        "registration": {
+          "schema_version": 1,
+          "status": "no_registration",
+          "reason": "this account is not registered yet: the first start registers the configuration as it is",
+          "not_compared": [
+            "capital[strategy]",
+            "paper_fee",
+            "paper_slippage",
+            "paper_cash",
+            "leverage",
+            "instrument_descriptors",
+            "position_mode",
+            "paper_funding"
+          ]
         }
       }
     ],
@@ -899,6 +1154,21 @@
           "sender_lease_dir": "derived",
           "store": "derived",
           "strategy_gross_limit": "derived"
+        },
+        "registration": {
+          "schema_version": 1,
+          "status": "no_registration",
+          "reason": "this account is not registered yet: the first start registers the configuration as it is",
+          "not_compared": [
+            "capital[strategy]",
+            "paper_fee",
+            "paper_slippage",
+            "paper_cash",
+            "leverage",
+            "instrument_descriptors",
+            "position_mode",
+            "paper_funding"
+          ]
         }
       }
     ],
@@ -946,6 +1216,21 @@
           "sender_lease_dir": "derived",
           "store": "derived",
           "strategy_gross_limit": "derived"
+        },
+        "registration": {
+          "schema_version": 1,
+          "status": "no_registration",
+          "reason": "this account is not registered yet: the first start registers the configuration as it is",
+          "not_compared": [
+            "capital[strategy]",
+            "paper_fee",
+            "paper_slippage",
+            "paper_cash",
+            "leverage",
+            "instrument_descriptors",
+            "position_mode",
+            "paper_funding"
+          ]
         }
       }
     ],
@@ -993,6 +1278,21 @@
           "sender_lease_dir": "derived",
           "store": "derived",
           "strategy_gross_limit": "derived"
+        },
+        "registration": {
+          "schema_version": 1,
+          "status": "no_registration",
+          "reason": "this account is not registered yet: the first start registers the configuration as it is",
+          "not_compared": [
+            "capital[strategy]",
+            "paper_fee",
+            "paper_slippage",
+            "paper_cash",
+            "leverage",
+            "instrument_descriptors",
+            "position_mode",
+            "paper_funding"
+          ]
         }
       }
     ],
@@ -1082,6 +1382,21 @@
           "sender_lease_dir": "derived",
           "store": "derived",
           "strategy_gross_limit": "derived"
+        },
+        "registration": {
+          "schema_version": 1,
+          "status": "no_registration",
+          "reason": "this account is not registered yet: the first start registers the configuration as it is",
+          "not_compared": [
+            "capital[strategy]",
+            "paper_fee",
+            "paper_slippage",
+            "paper_cash",
+            "leverage",
+            "instrument_descriptors",
+            "position_mode",
+            "paper_funding"
+          ]
         }
       }
     ],
@@ -1136,6 +1451,21 @@
           "sender_lease_dir": "derived",
           "store": "derived",
           "strategy_gross_limit": "derived"
+        },
+        "registration": {
+          "schema_version": 1,
+          "status": "no_registration",
+          "reason": "this account is not registered yet: the first start registers the configuration as it is",
+          "not_compared": [
+            "capital[strategy]",
+            "paper_fee",
+            "paper_slippage",
+            "paper_cash",
+            "leverage",
+            "instrument_descriptors",
+            "position_mode",
+            "paper_funding"
+          ]
         }
       }
     ],
@@ -1212,6 +1542,21 @@
           "sender_lease_dir": "derived",
           "store": "derived",
           "strategy_gross_limit": "derived"
+        },
+        "registration": {
+          "schema_version": 1,
+          "status": "no_registration",
+          "reason": "this account is not registered yet: the first start registers the configuration as it is",
+          "not_compared": [
+            "capital[strategy]",
+            "paper_fee",
+            "paper_slippage",
+            "paper_cash",
+            "leverage",
+            "instrument_descriptors",
+            "position_mode",
+            "paper_funding"
+          ]
         }
       }
     ],
@@ -1259,6 +1604,21 @@
           "sender_lease_dir": "derived",
           "store": "derived",
           "strategy_gross_limit": "derived"
+        },
+        "registration": {
+          "schema_version": 1,
+          "status": "no_registration",
+          "reason": "this account is not registered yet: the first start registers the configuration as it is",
+          "not_compared": [
+            "capital[strategy]",
+            "paper_fee",
+            "paper_slippage",
+            "paper_cash",
+            "leverage",
+            "instrument_descriptors",
+            "position_mode",
+            "paper_funding"
+          ]
         }
       }
     ],
@@ -1313,6 +1673,21 @@
           "sender_lease_dir": "derived",
           "store": "derived",
           "strategy_gross_limit": "derived"
+        },
+        "registration": {
+          "schema_version": 1,
+          "status": "no_registration",
+          "reason": "this account is not registered yet: the first start registers the configuration as it is",
+          "not_compared": [
+            "capital[strategy]",
+            "paper_fee",
+            "paper_slippage",
+            "paper_cash",
+            "leverage",
+            "instrument_descriptors",
+            "position_mode",
+            "paper_funding"
+          ]
         }
       }
     ],

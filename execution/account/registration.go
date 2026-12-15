@@ -430,7 +430,9 @@ func (s *SharedAccount) amendLedger(ctx context.Context, a RegistrationAmendment
 			refused = append(refused, a.blame(a.cashChange(), fmt.Sprintf("the capital raise needs %s more unassigned cash than the account holds (venue settled cash %s, ledger settled cash %s, unassigned %s): fund the venue account first or lower the declared capital", moved.Sub(unassigned), venueCash, snapshot.AccountSettledCash, snapshot.UnassignedCash)))
 		}
 	}
-	if a.DeclaredCapital.IsPositive() && a.DeclaredCapital.GreaterThan(venueCash) {
+	// a simulated venue's cash is declared (paper_cash) and moves with its fills: the capital is covered by the
+	// unassigned cash above, and only a real venue's balance is compared with the declaration
+	if _, simulated := AsSimulated(s.Opts.Adapter); !simulated && a.DeclaredCapital.IsPositive() && a.DeclaredCapital.GreaterThan(venueCash) {
 		refused = append(refused, a.blame(a.CashChange, fmt.Sprintf("the declared account capital %s exceeds the settled cash %s the venue holds: fund the account or lower wallet_amounts", a.DeclaredCapital, venueCash)))
 	}
 	if len(refused) > 0 {
