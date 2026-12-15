@@ -4,8 +4,6 @@ name: local # 机器人名称，用于在消息通知中区分不同机器人
 env: prod # 运行环境，prod表示生产网络，test表示测试网络，dry_run表示模拟实盘交易
 leverage: 2 # 杠杆倍数，仅期货合约市场有效
 limit_vol_secs: 5 # 按成交量取订单簿价格的过期时间，单位：秒，默认10
-put_limit_secs: 120 # 在此预期时间内能成交的限价单，才提交到交易所，单位：秒，默认120（execution 实盘路径忽略）
-account_pull_secs: 60 # 定期更新账户余额和持仓的间隔秒数，默认60秒
 markets:
   crypto:
     venue: binance
@@ -19,12 +17,10 @@ venues:
         taker: 0.0005
         maker: 0.0002
 base_currency: USDT # 限定只交易定价币为这些的交易对
-odbook_ttl: 1000 # 订单簿过期时间，单位毫秒，默认500（execution 实盘路径忽略）
 concur_num: 2 # 标的K线并发下载数，默认2个标的
 order_type: market # 下单类型：market市价单  limit限价单
 stop_enter_bars: 20 # 限价入场单超过多少个蜡烛未成交则取消入场，默认0不启用
 prefire: 0 # 是否在bar即将完成时，提前10%时间触发
-margin_add_rate: 0.66 # 交易合约时，如出现亏损，亏损达到初始保证金比率的此值时，进行追加保证金，避免强平，默认0.66
 stake_amount: 15 # 单笔订单默认本金，优先级低于stake_pct
 stake_pct: 50 # 单笔开单金额百分比，名义价值
 max_stake_amt: 5000 # 单笔上限5k，仅stake_pct有值时有效
@@ -46,11 +42,6 @@ relay_sim_unfinish: false # 交易新品种时(回测/实盘)，是否从开始�
 order_bar_max: 500 # 查找开始时间未平仓订单向前模拟最大bar数量
 ntp_lang_code: none # ntp真实时间同步，默认none不启用，支持的代码：zh-CN, zh-HK, zh-TW, ja-JP, ko-KR, zh-SG, global(表示全球ntp服务器：google、apple、facebook...)
 show_lang_code: zh-CN # 显示语言代码，支持zh-CN、en-US
-# display_timezone: Asia/Shanghai  # 展示时区，省略时使用服务端本地时区
-bt_in_live: # 已删除：配置后仅告警
-  cron: '' # 回测的cron表达式间隔
-  account: '' # 回测基于的账户
-  mail_to: [] # 回测结果邮件通知
 wallet_amounts: # 钱包余额，用于回测
   USDT: 10000
 fatal_stop: # 全局止损，当全局损失达到限制时，禁止下单
@@ -221,7 +212,6 @@ api_server: # 供外部通过api控制机器人
   enable: true
   bind_ip: 127.0.0.1
   port: 8001
-  verbosity: info # 保留的 API 详细程度字段
   CORS_origins: [] # 外部 Dashboard 的允许来源，例如 http://localhost:3000
   jwt_secret_key: nj234hujivhguih2rj3y4234nkjoghfy9088weurt
   users:
@@ -234,7 +224,6 @@ llm_models:
   base:
     api_type: openai
     timeout: 180
-    timeout_rate: 1.0
   gpt4:
     name: gpt-4
     extend: base
@@ -242,12 +231,8 @@ llm_models:
     api_key: ${OPENAI_API_KEY}
     base_url: https://api.openai.com/v1
     timeout: 300
-    timeout_rate: 1
     temperature: 0.7
     concurrency: 10
-    prompt_price: 30.0
-    completion_price: 60.0
-    cache_price: 10
     payload: {}
 
 # === 可选场景 A：普通存储上的因子 weights 研究 ===

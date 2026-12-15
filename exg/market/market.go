@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"maps"
 	"reflect"
 	"slices"
@@ -33,6 +34,20 @@ type Venue struct {
 	// Type is the market type the session is set to ("" = the adapter's default).
 	Type     string
 	exchange banexg.Venue
+}
+
+// SessionIdentity is the stable, non-secret identity of the session as an account owner: "<venue id>:<env>", or
+// "<venue id>/<type>:<env>" when the runtime trades on several sessions (sessions > 1) and the market type is set.
+// Every writer of an account (the fenced order sender of a runtime, `tool position-mode`) derives the lease key
+// of the physical account from it, so they all collide on the same lease.
+func (v *Venue) SessionIdentity(env string, sessions int) (string, error) {
+	if v == nil || v.ID == "" || env == "" {
+		return "", errors.New("session identity requires a venue id and an environment")
+	}
+	if sessions > 1 && v.Type != "" {
+		return v.ID + "/" + v.Type + ":" + env, nil
+	}
+	return v.ID + ":" + env, nil
 }
 
 // Exchange is the session's venue: the core Venue interface. Anything beyond it (orders, balances, streams ...) is a

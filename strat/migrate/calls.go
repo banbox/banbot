@@ -316,17 +316,7 @@ func (p *pass) selectorExpr(x *ast.SelectorExpr, parent ast.Node, stack []ast.No
 					return // the default value: the statement is deleted by assign()
 				}
 			}
-			suggest := manualFieldSuggest[name]
-			switch {
-			case (name == "MaxOpenLong" || name == "MaxOpenShort") && p.isAssignTarget(x, parent):
-				side := map[string]string{"MaxOpenLong": "false", "MaxOpenShort": "true"}[name]
-				suggest = "there is no run-time write: keep a flag in s.More (type it with your own struct) and test `!flag && s.Orders().CanOpen(" + side +
-					")` before s.Enter; Spec.EachMax" + strings.TrimPrefix(name, "MaxOpen") + ": -1 forbids the direction for the whole run"
-			case name == "Entrys" || name == "Exits":
-				if _, isRange := parent.(*ast.RangeStmt); isRange {
-					suggest = "the queue is not readable: record what you submitted (for example a map[string]bool of the Tags in s.More, set where you call s.Enter) and range over that"
-				}
-			}
+			suggest := p.fieldSuggestion(name, x, parent)
 			p.skip(RuleManualSite, x.Pos(), name+": "+why, suggest)
 		}
 	}
@@ -533,4 +523,20 @@ func unconvert(e ast.Expr) ast.Expr {
 		}
 		return e
 	}
+}
+
+// fieldSuggestion is the replacement offered with a removed job field; a write or a loop over the queue gets
+// its own text because the read replacement does not apply.
+func (p *pass) fieldSuggestion(name string, x *ast.SelectorExpr, parent ast.Node) string {
+	switch {
+	case (name == "MaxOpenLong" || name == "MaxOpenShort") && p.isAssignTarget(x, parent):
+		side := map[string]string{"MaxOpenLong": "false", "MaxOpenShort": "true"}[name]
+		return "there is no run-time write: keep a flag in s.More (type it with your own struct) and test `!flag && s.Orders().CanOpen(" + side +
+			")` before s.Enter; Spec.EachMax" + strings.TrimPrefix(name, "MaxOpen") + ": -1 forbids the direction for the whole run"
+	case name == "Entrys" || name == "Exits":
+		if _, isRange := parent.(*ast.RangeStmt); isRange {
+			return "the queue is not readable: record what you submitted (for example a map[string]bool of the Tags in s.More, set where you call s.Enter) and range over that"
+		}
+	}
+	return manualFieldSuggest[name]
 }

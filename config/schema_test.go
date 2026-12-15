@@ -54,24 +54,24 @@ func TestDefaultsApplyForRuntimeAndAreRecordedAsOrigins(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := spec.View().PutLimitSecs; got != 0 {
-		t.Fatalf("a loaded spec keeps unset keys unset, put_limit_secs = %d", got)
+	if got := spec.View().ConcurNum; got != 0 {
+		t.Fatalf("a loaded spec keeps unset keys unset, concur_num = %d", got)
 	}
 	rt, rtErr := spec.ForRuntime()
 	if rtErr != nil {
 		t.Fatal(rtErr)
 	}
 	cfg := rt.View()
-	if cfg.LimitVolSecs != 7 || cfg.PutLimitSecs != 180 || cfg.Env != "dry_run" || cfg.ConcurNum != 2 || cfg.SpiderAddr != "127.0.0.1:6789" {
+	if cfg.LimitVolSecs != 7 || cfg.Env != "dry_run" || cfg.ConcurNum != 2 || cfg.SpiderAddr != "127.0.0.1:6789" {
 		t.Fatalf("defaults: %+v", cfg)
 	}
-	if origin, ok := rt.Origin("put_limit_secs"); !ok || origin.Kind != "default" {
+	if origin, ok := rt.Origin("concur_num"); !ok || origin.Kind != "default" {
 		t.Fatalf("default origin = %+v, %v", origin, ok)
 	}
 	if origin, ok := rt.Origin("limit_vol_secs"); !ok || origin.Kind != "file" {
 		t.Fatalf("explicit key origin = %+v, %v", origin, ok)
 	}
-	if spec.View().PutLimitSecs != 0 || spec.Runtime() || !rt.Runtime() {
+	if spec.View().ConcurNum != 0 || spec.Runtime() || !rt.Runtime() {
 		t.Fatal("ForRuntime must not change the source spec")
 	}
 	if again, _ := rt.ForRuntime(); again != rt {

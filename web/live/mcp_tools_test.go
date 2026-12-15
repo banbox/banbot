@@ -95,6 +95,7 @@ func liveMCPTestAppWith(t *testing.T, cfg config.LiveMCPConfig, dataDir string, 
 	auth := h.AuthMiddleware(liveMCPSecret)
 	h.RegApiBiz(app.Group("/api/bot", auth))
 	h.regMCP(app, auth, cfg, nil)
+	h.regMCPShared(app, cfg)
 	return app, h
 }
 
@@ -175,7 +176,7 @@ func TestLiveMCPToolLevels(t *testing.T) {
 		"get_risk_summary", "list_orders", "list_strat_jobs", "query_series", "tail_log", "get_order_lifecycle",
 		"get_shutdown_progress", "get_factor_state", "get_order_detail", "get_trade_diagnostics", "query_audit",
 		"get_inspect_result", "list_operations", "get_kill_switch", "list_approval_rules",
-		"get_equity_curve", "get_today_stats", "get_statistics", "get_group_stats", "get_task_pairs", "list_incomes",
+		"get_equity_curve", "get_strategy_equity", "get_today_stats", "get_statistics", "get_group_stats", "get_task_pairs", "list_incomes",
 		"list_exchange_orders", "get_exchange_symbols", "get_hub_diagnostics", "get_private_exchange_data", "get_exchange_positions", "get_close_preview", "get_trade_download", "get_notification_status", "get_kline"}
 	operate := append(slices.Clone(read), "close_order", "set_trading_switch", "trip_kill_switch", "refresh_wallet", "start_trade_download")
 	trade := append(slices.Clone(operate), "close_all_orders", "force_enter", "set_job_enabled", "set_job_params")

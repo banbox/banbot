@@ -85,7 +85,7 @@ Hub 配置提供数据库、公共市场及发送租约。账户凭据来自机�
 - **注册报 `[position_mode_mismatch]`**：交易所账户的持仓模式不被该账户的 `position_mode` 接受。切换账户模式（Dashboard「持仓模式」，或 `bot tool position-mode`；交易所要求没有持仓和挂单），或修改 `position_mode`。
 - **`execution.instruments` 的键必须是品种在数据库中的真实 SID**：键写错时机器人以 `kline ingress emitted foreign source/SID` 停止；请用数据库证券主表中该品种的 `sid`（TimescaleDB 为 `instrument` 表，QuestDB 为 `instrument_q` 表）。
 - **Dashboard**：时序、因子、混合机器人只在配置了 `api_server.enable: true` 且机器人恰有一个账户时启动 Dashboard；多个账户时不启动并在日志中告警。访问需带 `X-Authorization: Bearer <token>` 和 `X-Account`。余额取自执行账本，只显示结算币种一行；Hub 机器人没有账户凭据，交易所原始订单/持仓/收入及下载成交记录接口会被拒绝，`/close_exg_pos` 也被拒绝，请用策略订单的平仓。
-- **不生效的配置**：`pairlists`（在旧路径下本会选品时）、`pairmgr.cron`、`min_open_rate`、`charge_on_bomb`、`margin_add_rate`、`put_limit_secs`、`odbook_ttl`、`account_pull_secs`、`bt_in_live` 被忽略，启动时各记一条告警；`--out` 被拒绝；品种在启动时固定，策略动态 `UpdatePairs` 及 `pairlists`/`pairmgr` 轮动不可用。详见[配置](./configuration.md)与[实盘能力支持矩阵](./live_trading.md#实盘能力支持矩阵)。
+- **不生效的配置**：`pairlists`（在旧路径下本会选品时）、`pairmgr.cron`、`min_open_rate`、`charge_on_bomb` 被忽略，启动时各记一条告警；`--out` 被拒绝；品种在启动时固定，策略动态 `UpdatePairs` 及 `pairlists`/`pairmgr` 轮动不可用。详见[配置](./configuration.md)与[实盘能力支持矩阵](./live_trading.md#实盘能力支持矩阵)。
 - **通知**：见[消息通知](./notifications.md)；消息异步排队，依赖旧钱包的维护任务（选币轮动、余额轮询、触发单校验、钱包快照）不运行。
 - **停止**：`hub` 与 `trade` 都响应 SIGINT/SIGTERM（Ctrl-C 或 `kill`）；Hub 退出时会删除自己的 socket。机器人退出原因记录在日志 `time-series robot stopping: ...` 中。
 
@@ -103,3 +103,8 @@ Hub 配置提供数据库、公共市场及发送租约。账户凭据来自机�
 若 `Rejected` 后出现迟到成交，当前没有支持的重开操作命令，反复重启也不能修复：停止该账户的新策略提交和所有发送进程，等待退出后备份数据库及 WAL、脱敏日志与订单/成交证据，交由维护者审计修复。保持冻结，不能重复下单或把同一成交重复记为外部仓位与策略成交。已接受但中断的 policy 入场撤销也没有通用人工完成工具，应报告并保留证据。
 
 停止 Hub 会停止并等待账户工作；停止前核实真实持仓、挂单和保护安排。模拟盘与单元测试只证明软件合同，不能证明真实交易所、收益、容量或滑点已经验收。
+
+## 文件增长与自动维护
+
+- **机器人 journal**：已完成的命令保留 24 小时（超过 5000 条时从最旧的开始提前清理）后从 journal 移除；仍未完成的命令、所属订单仍开放或有未交付回调的命令永不移除。移除后同一 `CommandID` 再到达会被拒绝（`ErrCommandRetired`），不会再执行一次；此时审批证据显示为 `hub_expired`（结果已无法从 journal 得知，审批保持原状态）。若命令表被未完成命令占满，不会驱逐，日志出现 `code=journal_commands_over_cap` 的告警，应检查为何命令长期未被 owner 接收。
+- **SQLite 文件**（执行账户库、订单库 `trades.db`、发布库 `banpub.db`）：新建的库使用增量 auto-vacuum，清理（如旧版本遗留的空闲节拍计划、权益快照保留策略、删除任务）释放的页会分片还给文件系统，`-wal` 文件随之缩小，不需要离线 `VACUUM`，也不影响下单延迟。旧版本创建的库在升级后第一次打开时自动转换一次（一次完整重写：大约需要库大小 2.5 倍的空闲磁盘，超过 4 GiB 的库不自动转换）；磁盘空闲不足、库太大或文件正被别的进程写入时会在日志里记 `sqlite space reclaim skipped` 与原因并保持原样，交易照常。转换在打开时完成，期间机器人尚未开始交易；崩溃或断电不会留下损坏的库（SQLite 的 VACUUM 是单个事务）。

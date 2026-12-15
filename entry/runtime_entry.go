@@ -29,6 +29,7 @@ import (
 	"github.com/banbox/banbot/pkg/cliui"
 	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/runtime"
+	"github.com/banbox/banbot/web"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	"go.uber.org/zap"
@@ -71,7 +72,12 @@ type explicitEntrySession struct {
 	hooks LaunchHooks
 	// verifyGate holds the robots of a live run after their account check until every account passed (nil: a
 	// robot launched on its own).
-	verifyGate     *verifyGate
+	verifyGate *verifyGate
+	// dash is the dashboard API server shared by the robots of the live run (dashboardServer); dashAccounts are
+	// the accounts the run serves.
+	dashMu         sync.Mutex
+	dash           *web.Server
+	dashAccounts   []string
 	profileStarted bool
 	profileStop    func()
 }
@@ -357,6 +363,10 @@ func (s *explicitEntrySession) close() {
 	if s == nil {
 		return
 	}
+	s.dashMu.Lock()
+	dash := s.dash
+	s.dashMu.Unlock()
+	dash.Stop()
 	if s.process != nil {
 		s.process.Close()
 	}
@@ -467,6 +477,22 @@ func (s *explicitEntrySession) newStorageRuntimeContext(ctx context.Context, sna
 	return s.composeRuntime(ctx, snapshot, mode, startAt, nil)
 }
 
+// senderLeaseDir is the directory of the account leases a production runtime's fenced order sender holds:
+// execution.sender_lease_dir when configured, else <data dir>/execution/leases. Every writer of an account (the
+// runtime, `tool position-mode`) uses it so that they exclude each other.
+func senderLeaseDir(spec *config.Spec, dataDir string) (string, error) {
+	leaseDir := filepath.Join(dataDir, "execution", "leases")
+	if spec != nil {
+		if configured, _ := spec.View().Execution["sender_lease_dir"].(string); configured != "" {
+			var err error
+			if leaseDir, err = spec.ResolvePath("execution.sender_lease_dir"); err != nil {
+				return "", err
+			}
+		}
+	}
+	return filepath.Abs(leaseDir)
+}
+
 func (s *explicitEntrySession) composeRuntime(ctx context.Context, snapshot *config.Spec, mode string, startAt int64, markets *exgmarket.Markets, adjust ...func(*runtime.Options)) (*runtime.Runtime, *errs.Error) {
 	if ctx == nil {
 		return nil, errs.NewMsg(core.ErrBadConfig, "runtime context is required")
@@ -485,18 +511,7 @@ func (s *explicitEntrySession) composeRuntime(ctx context.Context, snapshot *con
 	var fenced *runtime.FencedExecutionOptions
 	if cfg.Env == core.RunEnvProd && (mode == core.RunModeLive || mode == core.RunModeOther) && markets.Len() > 0 {
 		// The fenced order sender fences every trading venue session of the markets (runtime.bindFencedVenues).
-		leaseDir := filepath.Join(snapshot.DataDir(), "execution", "leases")
-		if s.runSpec != nil {
-			if path, ok := s.runSpec.View().Execution["sender_lease_dir"].(string); ok && path != "" {
-				var pathErr error
-				leaseDir, pathErr = s.runSpec.ResolvePath("execution.sender_lease_dir")
-				if pathErr != nil {
-					return nil, errs.New(core.ErrBadConfig, pathErr)
-				}
-			}
-		}
-		var pathErr error
-		leaseDir, pathErr = filepath.Abs(leaseDir)
+		leaseDir, pathErr := senderLeaseDir(s.runSpec, snapshot.DataDir())
 		if pathErr != nil {
 			return nil, errs.New(core.ErrBadConfig, pathErr)
 		}

@@ -9,18 +9,14 @@
 env: prod  # ${m.cfg_env()}
 leverage: 2  # ${m.cfg_leverage()}
 limit_vol_secs: 5  # ${m.cfg_limit_vol_secs()}
-put_limit_secs: 180  # ${m.cfg_put_limit_secs()}
-account_pull_secs: 60  # ${m.cfg_account_pull_secs()}
 markets:
   crypto:
     venue: binance  # ${m.cfg_exg_name()}
     type: spot  # ${m.cfg_market_type()}
-odbook_ttl: 1000  # ${m.cfg_odbook_ttl()}
 concur_num: 2  # ${m.cfg_concur_num()}
 order_type: market  # ${m.cfg_order_type()}
 stop_enter_bars: 20  # ${m.cfg_stop_enter_bars()}
 prefire: 0  # ${m.cfg_prefire()}
-margin_add_rate: 0.66  # ${m.cfg_margin_add_rate()}
 stake_amount: 15  # ${m.cfg_stake_amount()}
 stake_pct: 50  # ${m.cfg_stake_pct()}
 max_stake_amt: 5000  # ${m.cfg_max_stake_amount()}
@@ -131,6 +127,7 @@ accounts:
     max_stake_amt: 0  # ${m.cfg_acc_max_stake()}
     max_pair: 0  # ${m.cfg_acc_max_pair()}
     max_open_orders: 0  # ${m.cfg_acc_max_open_orders()}
+    position_mode: oneway  # ${m.cfg_acc_position_mode()}
     venue: binance
     prod:  # ${m.cfg_acc_prod()}
       api_key: vvv

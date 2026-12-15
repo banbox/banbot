@@ -34,6 +34,12 @@ run_policy:
       outputs:
         momentum: 'cs.zscore(ts.return(positive(kline.close), param.window))'
       combine: {method: equal}
+    # optional stock-selection funnel (conditions, then rank and top N):
+    # screen:
+    #   steps:
+    #     - {name: liquid, expr: 'ts.sma(kline.volume, 20) > 1e6'}
+    #   rank: {expr: 'cs.zscore(ts.return(kline.close, 20))', order: desc}
+    #   top: 20
 `;
 
 export function changedFields(original: Fields, edited: Fields): Record<string, string | null> {

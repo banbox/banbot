@@ -20,12 +20,14 @@ The following commands accept `--json`. Stdout contains one JSON object and stde
 | `bot version --json`, `bot tool doctor --json` | Versions and schema levels compiled into the binary, platform, and local directory status |
 | `bot tool validate-config --no-default --config config.yml --json [--for backtest\|live\|config] [--skip-strategy-names]` | Static configuration checks (backtest submission, `trade` start or configuration rules only) as a list of problems with stable codes and field paths |
 | `bot tool check-account --no-default --config config.yml --json [--account NAME] [--env prod\|test] [--type TYPE\|all]` | Read-only account check (credentials, permissions, position/margin mode, balances), reported per market type (default: the types the configuration declares); places no order and takes no account lease; exit 0 all passed, 2 a failure |
-| `bot tool position-mode --no-default --config config.yml --json --account NAME --set oneway\|hedge [--env prod\|test]` | Explicitly switch the position mode of the exchange account (use it with the bot stopped; the venue refuses while the account has positions or open orders); the account is judged against its `position_mode` setting afterwards |
+| `bot tool position-mode --no-default --config config.yml --json --account NAME --set oneway\|hedge [--env prod\|test]` | Explicitly switch the position mode of the exchange account (use it with the bot stopped, it fails with `account_in_use` while the bot runs; the venue refuses while the account has positions or open orders); the account is judged against its `position_mode` setting afterwards |
 | `bot validate --spec formula.yml --json`, `bot explain --spec formula.yml --json` | Standalone expression compilation |
 | `bot tool db-migrate --plan --json` (`--apply` executes) | The schema steps a start would run and their row counts; writes nothing, see [Database](./database.md#schema-protection) |
 | `bot tool fin-rows` / `constituents` / `yield-curve --json` | Read-only reads of fundamentals rows (`--as-of-ms` prevents look-ahead), index constituents (by group and time) and yield curves; see the [CLI JSON contract](./cli_json.md#market-and-reference-data-reads) |
 | `bot tool bars --sid 42 --timeframe 1d --json` | Read-only read of stored K-lines (`--start-ms/--end-ms`, `--adjust`, `--fields`, `--cursor`); `--unfinished` reads the unfinished bar, `--coverage` the coverage and gaps, `--factors` the adjustment factors |
 | `bot tool fx-rates --base USD --quote CNY --json` | Stored daily FX rates; `--engine` shows the rate the engine converts with at given times and where it came from, see [Multi-market configuration](./multi_market.md) for the convention |
+| `bot tool market-block --item item.json --json`, `bot tool suggest-values --sid 42 --market cn_future --json` | Generates the minimal valid `markets.<label>` block of a market catalogue item (offline); suggested one-lot notional, minimum order value, stake, margin and wallet of a stored instrument, labelled as suggestions with a typed reason instead of a number when inputs are missing; see [Multi-market configuration](./multi_market.md) |
+| `bot factor-values --spec f.yml --sid 12 --from T --to T --json`, `bot screen --policy P --asof T --json` | Bounded read-only preview of factor values through the run's own session; preview of the stock-selection funnel as of a time, see [CLI JSON contract](./cli_json.md#factor-session-queries) |
 | `bot tool capabilities --json`, `bot tool venues --json` | Capabilities declared by each rule profile (`--coverage` also reads the stored coverage of fundamentals, constituents and FX rates) and the venues of the exchange registry; offline without `--coverage` |
 | `bot tool expr-catalog --json`, `bot tool sdk-imports --json` | Catalog of expression functions, K-line fields and fundamentals fields; the stable import set of strategy projects. Both offline |
 | `bot tool instrument-names import --file names.csv --json` | Imports user-supplied instrument display names (`--dry-run` checks without writing); idempotent, nothing is written when any row has a problem (one transaction on TimescaleDB; on QuestDB a failure part-way is completed by rerunning, see [Database](./database.md)) |
@@ -93,6 +95,7 @@ bot trade --datadir /path/to/data
 bot backtest --datadir /path/to/data --out /path/to/report
 bot backtest --datadir /path/to/data --separate
 bot research --datadir /path/to/data --config factor.yml
+bot research --datadir /path/to/data --config factor.yml --out /path/to/run
 ```
 
 `backtest` / `trade` dispatch time-series, factor, or mixed policies using `run_policy[].engine`. Omitting `engine` retains legacy time-series semantics; declare it explicitly in new configurations.

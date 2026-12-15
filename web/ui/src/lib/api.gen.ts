@@ -1155,7 +1155,7 @@ export interface LiveGetGroupStatsInput {
 	timezone?: string;
 }
 
-export type LiveGetGroupStatsOutput = null | { items: null | Array<null | { closeNum: number; holdHours: number; key: string; maxTime: number; minTime: number; nums: null | Array<number>; profitPct: number; profitSum: number; totalCost: number; winNum: number; }>; next_cursor?: string; schema_version: number; };
+export type LiveGetGroupStatsOutput = null | { items: null | Array<null | { closeNum: number; holdHours: number; key: string; maxTime: number; minTime: number; nums: null | Array<number>; profitPct: number; profitSum: number; totalCost: number; winNum: number; winRate: number; }>; next_cursor?: string; schema_version: number; };
 
 export interface LiveGetPerformanceInput {
 	group_by: "symbol" | "month" | "week" | "day";
@@ -1165,7 +1165,7 @@ export interface LiveGetPerformanceInput {
 	timezone?: string;
 }
 
-export type LiveGetPerformanceOutput = null | { enters: null | Array<null | { closeNum: number; holdHours: number; key: string; profitPct: number; profitSum: number; totalCost: number; winNum: number; }>; exits: null | Array<null | { closeNum: number; holdHours: number; key: string; profitPct: number; profitSum: number; totalCost: number; winNum: number; }>; items: null | Array<null | { closeNum: number; holdHours: number; key: string; profitPct: number; profitSum: number; totalCost: number; winNum: number; }>; schema_version: number; };
+export type LiveGetPerformanceOutput = null | { durations: null | { draws: number; losses: number; wins: number; }; enters: null | Array<null | { closeNum: number; holdHours: number; key: string; profitPct: number; profitSum: number; totalCost: number; winNum: number; winRate: number; }>; exits: null | Array<null | { closeNum: number; holdHours: number; key: string; profitPct: number; profitSum: number; totalCost: number; winNum: number; winRate: number; }>; items: null | Array<null | { closeNum: number; holdHours: number; key: string; profitPct: number; profitSum: number; totalCost: number; winNum: number; winRate: number; }>; schema_version: number; total: null | { closeNum: number; holdHours: number; key: string; profitPct: number; profitSum: number; totalCost: number; winNum: number; winRate: number; }; };
 
 export interface LiveListOrdersInput {
 	cursor?: string;
@@ -1266,6 +1266,13 @@ export interface LiveGetEquityCurveInput {
 }
 
 export type LiveGetEquityCurveOutput = null | { available: { bot: boolean; exchange: boolean; }; base?: null | number; currency: string; interval_ms: number; kind: string; points: unknown; };
+
+export interface LiveGetStrategyEquityInput {
+	start_ms?: number;
+	end_ms?: number;
+}
+
+export type LiveGetStrategyEquityOutput = null | { currency: string; dates: null | Array<number>; equity: null | Array<number>; initial: number; markets: { series: Record<string, null | Array<number>>; unattributed: null | Array<number>; }; schema_version: number; strategies: { series: Record<string, null | Array<number>>; unattributed: null | Array<number>; }; sum_rule: string; };
 
 export interface LiveGetOrderDetailInput {
 	order_id: number;
@@ -1687,6 +1694,7 @@ export const liveOperations = {
 	get_series: { method: 'GET', path: '/api/bot/kline/series', level: 'read' },
 	get_shutdown_progress: { method: 'GET', path: '/api/bot/lifecycle', level: 'read' },
 	get_statistics: { method: 'GET', path: '/api/bot/statistics', level: 'read' },
+	get_strategy_equity: { method: 'GET', path: '/api/bot/strategy_equity', level: 'read' },
 	get_task_pairs: { method: 'GET', path: '/api/bot/task_pairs', level: 'read' },
 	get_today_stats: { method: 'GET', path: '/api/bot/today_num', level: 'read' },
 	get_trade_diagnostics: { method: 'GET', path: '/api/bot/trade_summary', level: 'read' },
@@ -1778,6 +1786,7 @@ export interface LiveOperationTypes {
 	get_series: { input: LiveGetSeriesInput; output: LiveGetSeriesOutput };
 	get_shutdown_progress: { input: LiveGetShutdownProgressInput; output: LiveGetShutdownProgressOutput };
 	get_statistics: { input: LiveGetStatisticsInput; output: LiveGetStatisticsOutput };
+	get_strategy_equity: { input: LiveGetStrategyEquityInput; output: LiveGetStrategyEquityOutput };
 	get_task_pairs: { input: LiveGetTaskPairsInput; output: LiveGetTaskPairsOutput };
 	get_today_stats: { input: LiveGetTodayStatsInput; output: LiveGetTodayStatsOutput };
 	get_trade_diagnostics: { input: LiveGetTradeDiagnosticsInput; output: LiveGetTradeDiagnosticsOutput };

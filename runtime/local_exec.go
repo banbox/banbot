@@ -55,13 +55,7 @@ func (o FencedExecutionOptions) sessionIdentity(venue *exgmarket.Venue, env stri
 		}
 		return o.VenueSessionIdentity, nil
 	}
-	if venue == nil || venue.ID == "" || env == "" {
-		return "", errors.New("runtime: fenced sender requires a venue id and an environment")
-	}
-	if sessions > 1 && venue.Type != "" {
-		return venue.ID + "/" + venue.Type + ":" + env, nil
-	}
-	return venue.ID + ":" + env, nil
+	return venue.SessionIdentity(env, sessions)
 }
 
 // bindFencedVenues wraps every trading venue session of the runtime's markets with the senders of the accounts

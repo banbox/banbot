@@ -31,7 +31,7 @@ bot backtest --datadir /path/to/data --config base.yml --config experiment.yml -
 bot backtest --datadir /path/to/data --no-default --config experiment.yml
 ```
 
-映射通常按字段合并；列表由后层替换。`run_policy`、`wallet_amounts`、`fatal_stop`、`watch_jobs`、`historical_coverage` 整块替换，因此覆盖 `run_policy` 时要提供完整策略列表。后层声明 `timerange` 会取代前层 `time_start/time_end`，反之亦然。
+映射通常按字段合并；列表由后层替换。`run_policy`、`wallet_amounts`、`fatal_stop`、`historical_coverage` 整块替换，因此覆盖 `run_policy` 时要提供完整策略列表。后层声明 `timerange` 会取代前层 `time_start/time_end`，反之亦然。
 
 配置只接受单文档、根为 mapping、无重复键的 YAML，不支持 JSON 配置。字符串值里的 `${VAR}` 在 YAML 解码后展开，未设置的变量报错（见[凭据与环境变量](#凭据与环境变量)）。普通加载不会迁移、备份或改写文件。
 
@@ -94,8 +94,6 @@ env: dry_run  # 字段参考；默认实时入口的环境/市场限制见模板
 leverage: 2  # 杠杆倍数，仅期货合约市场有效
 margin_mode: cross  # 合约保证金模式 cross(全仓,默认)/isolated(逐仓)；可被 accounts.<名>.margin_mode、markets.<标签>.margin_mode 覆盖；现货忽略
 limit_vol_secs: 5  # 按成交量取订单簿价格的过期时间，单位：秒，默认10
-put_limit_secs: 180  # 在此预期时间内能成交的限价单，才提交到交易所，单位：秒，默认180（execution 实盘路径忽略）
-account_pull_secs: 60  # 定期更新账户余额和持仓的间隔秒数，默认60秒
 markets:  # 市场，必填；键是自取的市场标签，详见下文「市场、场所与账户」
   crypto:
     venue: binance  # 行情与下单同一场所；也可分别写 data 与 broker
@@ -109,12 +107,10 @@ venues:  # 场所参数，键是场所 id
         taker: 0.0005
         maker: 0.0002
 base_currency: USDT  # 基准货币：单笔金额、钱包与账户权益以它表示
-odbook_ttl: 1000  # 订单簿过期时间，单位毫秒，默认500（execution 实盘路径忽略）
 concur_num: 2  # 标的K线并发下载数，默认2个标的
 order_type: market  # 下单类型：market市价单  limit限价单
 stop_enter_bars: 20  # 限价入场单超过多少个蜡烛未成交则取消入场，默认0不启用
 prefire: 0  # 是否在bar即将完成时，提前10%时间触发
-margin_add_rate: 0.66  # 已废弃（v1 忽略，回测与实盘均不追加保证金；设为非默认值会告警）。全仓按账户权益强平，逐仓按预留保证金强平
 stake_amount: 15  # 单笔订单默认本金，优先级低于stake_pct
 stake_pct: 50 # 单笔开单金额百分比，名义价值
 max_stake_amt: 5000 # 单笔上限5k，仅stake_pct有值时有效
@@ -321,12 +317,6 @@ mail:  # 邮件通知配置
   port: 465  # SMTP端口（通常为465或587）
   username: user1@example.com  # 邮箱用户名
   password: your_password  # 邮箱密码或应用密码
-bt_in_live:  # 实盘定时回测对比功能（已删除，配置后仅告警）
-  cron: "0 0 0 * * *"  # Cron表达式，每天0点执行
-  account: "account1"  # 指定执行回测的账户
-  mail_to:  # 邮件通知收件人列表
-    - "trader1@example.com"
-    - "manager@example.com"
 show_lang_code: "zh-CN"  # 显示语言代码，支持 zh-CN, en-US 等
 api_server:  # 供外部通过api控制机器人
   enable: true
@@ -350,7 +340,6 @@ api_server:  # 供外部通过api控制机器人
     site_key: ""  # 公开站点密钥；测试用 1x00000000000000000000AA（永远通过）、2x00000000000000000000AB（永远失败）
     secret_env: BANBOT_TURNSTILE_SECRET  # 优先从该环境变量读取服务端密钥
     secret_key: ""  # 或直接填写；测试用 1x0000000000000000000000000000000AA
-  verbosity: ""  # 保留字段，服务端不读取
   CORS_origins: []  # 通过 banweb 访问时，需在此加入其来源地址
   users:
     - user: ban
@@ -594,7 +583,7 @@ database:
 默认的 prod/dry-run 路径（共享账户与 Hub）不运行钱包轮询与选币轮动机制。下列键可以保留但不起作用；启动时对值被改动过的键各记一条告警（零值和默认值不报告）：
 
 - `pairlists`：仅当没有静态 `pairs`（根级或任一 `run_policy`）或开启 `pairmgr.force_filters` 时才报告；品种在启动时固定，须写在配置里。
-- `pairmgr.cron`（定期选币刷新与轮动不会运行）、`min_open_rate`（非 0.5 时）、`charge_on_bomb`、`margin_add_rate`（非 0.66 时）、`put_limit_secs`（非 180 时）、`odbook_ttl`（非 500 时）、`account_pull_secs`（非 60 时），以及 `bt_in_live`（设置了 `cron` 时）。
+- `pairmgr.cron`（定期选币刷新与轮动不会运行）、`min_open_rate`（非 0.5 时）与 `charge_on_bomb`。
 
 相关：实盘 `env: test`（测试网）在启动时被拒绝；该路径拒绝 `--out` 并报错；策略动态调用 `UpdatePairs` 会返回 `pair updates are not available in this runtime`。
 
@@ -642,6 +631,8 @@ banbot提供了`ntp_lang_code`配置项，可用于自动检测本地时间误�
 
 旧时序模拟配置的默认账户选择不能推广到所有引擎；显式引擎配置通过 `run_policy[].account` 绑定账户。因子和混合策略按账户执行，同账户多策略需明确 `capital_weight`，合计不能超过 1。
 
+`prod` 下没有写 `account` 的策略在每个可交易账户上运行；`dry_run` 下没有写 `account` 的策略只在默认（`default`，否则按名称排序的第一个）账户上运行，启动时记一条警告。要在模拟盘同时跑多个账户，给每个策略写明 `run_policy[].account`。所有账户共用一个 `api_server`（一个端口，按 `X-Account` 分发，见 [Dashboard API](./dashboard_api.md#多账户)），用户在 `api_server.users[].acc_roles` 里按账户授权。
+
 #### 订单接力入场
 对于大周期持仓时间较长的策略，可能一个订单持仓一两个月，您启动机器人时可能按交易信号应该已经有一些持仓了，要完全按信号交易您应该立即入场并持有对应的持仓而不是等待下一个信号发出才入场。
 
@@ -651,7 +642,7 @@ banbot提供了`ntp_lang_code`配置项，可用于自动检测本地时间误�
 
 ## LLM 模型配置
 
-根 `llm_models` 是以模型名为键的映射，每项支持：`name`、`extend`（字符串或列表，继承其它模型配置）、`api_type`、`api_key`、`base_url`、`timeout`（秒）、`timeout_rate`、`temperature`、`concurrency`（Web 助手并发请求上限，实际不超过 4）、`prompt_price`、`completion_price`、`cache_price`、`payload`（附加请求字段）。仅添加配置不会让普通回测或实盘自动调用 LLM，用法见 [AI 与外部模型](../advanced/ai.md)。
+根 `llm_models` 是以模型名为键的映射，每项支持：`name`、`extend`（字符串或列表，继承其它模型配置）、`api_type`、`api_key`、`base_url`、`timeout`（秒）、`temperature`、`concurrency`（Web 助手并发请求上限，实际不超过 4）、`payload`（附加请求字段）。仅添加配置不会让普通回测或实盘自动调用 LLM，用法见 [AI 与外部模型](../advanced/ai.md)。
 
 ## 邮件通知配置
 
@@ -787,18 +778,14 @@ accounts:
 | `leverage` | number |  | >= 0 | 杠杆倍数，仅合约市场有效 |
 | `margin_mode` | string |  |  | 合约保证金模式 cross(全仓,默认)/isolated(逐仓)；可被 accounts.&lt;名>.margin_mode、markets.&lt;标签>.margin_mode 覆盖；现货忽略 |
 | `limit_vol_secs` | integer | 10 | >= 0 | 按成交量取订单簿价格的过期时间，单位：秒 |
-| `put_limit_secs` | integer | 180 | >= 0 | 在此预期时间内能成交的限价单才提交到交易所，单位：秒（execution 实盘路径忽略） |
-| `account_pull_secs` | integer | 60 | >= 0 | 定期更新账户余额和持仓的间隔秒数 |
 | `markets` | map |  |  | 运行实例的市场，键为标签（^[a-z][a-z0-9_]*$）：行情来源、下单场所、规则 profile |
 | `venues` | map |  |  | 按场所 id 的 banexg 参数（代理、费用、超时等）；markets.&lt;标签>.options 叠加其上 |
 | `base_currency` | string |  |  | 账户计价币；所有市场 quote 一致时可省略 |
 | `pegged_currencies` | list |  |  | 与 base_currency 1:1 的币种（如稳定币）；省略时只有 base_currency 视为平价 |
-| `odbook_ttl` | integer | 500 | >= 0 | 订单簿过期时间，单位毫秒（execution 实盘路径忽略） |
 | `stop_enter_bars` | integer |  | >= 0 | 限价入场单超过多少个蜡烛未成交则取消入场，0 不启用 |
 | `concur_num` | integer | 2 | >= 0 | 标的K线并发下载数 |
 | `order_type` | string |  |  | 下单类型：market 市价单，limit 限价单 |
 | `prefire` | number |  | >= 0 | 在 bar 即将完成时提前触发的比例，0 表示收盘触发 |
-| `margin_add_rate` | number | 0.66 |  | 已废弃，不追加保证金；非默认值会告警 |
 | `charge_on_bomb` | bool |  |  | 回测爆仓时自动充值继续回测 |
 | `take_over_strat` | string |  |  | 实盘时接管用户开单的策略，默认为空 |
 | `close_on_stuck` | integer | 20 | >= 0 | 超时多少分钟未收到K线时自动全部平仓（仅实盘） |
@@ -836,7 +823,6 @@ accounts:
 | `ntp_lang_code` | string | none |  | ntp 真实时间同步，默认 none 不启用 |
 | `show_lang_code` | string | zh-CN | `zh-CN` / `en-US` | 显示语言代码：zh-CN 或 en-US |
 | `display_timezone` | string |  |  | 展示时区；省略使用服务端本地时区 |
-| `bt_in_live` | map |  |  | 已删除：配置后仅告警 |
 | `order_bar_max` | integer | 500 | >= 0 | 查找开始时间未平仓订单向前模拟的最大 bar 数量 |
 | `max_open_orders` | integer |  | >= 0 | 全局最大未平仓订单数，0 不限制 |
 | `max_simul_open` | integer |  | >= 0 | 在一个bar上最大同时打开订单数量 |
@@ -850,7 +836,6 @@ accounts:
 | `time_start` | string |  |  | 数据起始时间，支持时间戳、日期、日期时间 |
 | `time_end` | string |  |  | 数据结束时间，省略为当前时间 |
 | `run_timeframes` | list |  |  | 机器人允许运行的时间周期；策略选取其中适合的最小周期，优先级低于 run_policy |
-| `watch_jobs` | map |  |  | 保留的额外观察任务映射 |
 | `run_policy` | list |  |  | 运行的策略，可同时运行多个；engine 选择 time_series（默认）或 factor |
 | `data` | map |  |  | 因子引擎数据源覆盖 |
 | `execution` | map |  |  | 因子引擎执行覆盖 |
@@ -972,7 +957,7 @@ accounts:
 | `id` | string |  |  | 策略唯一标识（需显式 engine） |
 | `account` | string |  |  | 策略交易的账户（需显式 engine） |
 | `capital_weight` | number |  | >= 0, <= 1 | 账户资金占比 [0,1]（需显式 engine） |
-| `<因子键>` | 映射 | | | `engine: factor` 的因子引擎键，直接写在策略下：`archive`, `chunks`, `snapshot`, `combo`, `portfolio`, `decision`, `research`, `manifest`, `prices`, `funding_source`, `initial_nav`, `max_records`, `definition`, `expressions`, `option_expiry_source`, `terminal_settlement_source`, `pit_min_universe_ratio`, `pit_delist_penalty_bps`, `universe`, `rolling_universe` |
+| `<因子键>` | 映射 | | | `engine: factor` 的因子引擎键，直接写在策略下：`archive`, `chunks`, `snapshot`, `combo`, `portfolio`, `decision`, `research`, `manifest`, `prices`, `funding_source`, `initial_nav`, `max_records`, `definition`, `expressions`, `option_expiry_source`, `terminal_settlement_source`, `pit_min_universe_ratio`, `pit_delist_penalty_bps`, `universe`, `rolling_universe`, `screen` |
 
 #### `pairmgr`
 
@@ -1044,7 +1029,6 @@ accounts:
 | `enable` | bool |  |  | 启用 API 服务 |
 | `bind_ip` | string |  |  | 绑定地址，0.0.0.0 表示暴露到公网 |
 | `port` | integer |  | >= 0, <= 65535 | API 服务监听的 TCP 端口，与 bind_ip 组成监听地址 bind_ip:port |
-| `verbosity` | string |  |  | 保留字段：服务端不读取该值 |
 | `jwt_secret_key` | string |  |  | 用于签名 token 的密钥 |
 | `CORS_origins` | list |  |  | 允许访问的来源（banweb 地址） |
 | `users` | list |  |  | Dashboard / API 登录用户；配置了 api_server 口令的账户会自动作为用户加入；每个用户需 pwd_hash（bcrypt，推荐）或 pwd（明文，会告警），两者都没有则无法登录 |
@@ -1150,6 +1134,7 @@ accounts:
 | `factor` | `pit_delist_penalty_bps` | 持仓标的退出时点宇宙并按最后标价平仓时额外扣除的不利成本，单位为名义额的基点；若其数据之后恢复则退回。0 表示 100，负数关闭。 |
 | `factor` | `universe` | 滚动流动性宇宙：在每次重选时按可见成交额对 pairs 候选重新排名，只交易靠前的品种。不能与 rolling_universe 同时设置，也可写在 portfolio 下。 |
 | `factor` | `rolling_universe` | universe 的别名，键和行为完全相同。同时设置 universe 与 rolling_universe 会报错。 |
+| `factor` | `screen` | 每次决策时执行的选股漏斗：steps 逐步过滤候选，再由 rank 与 top 保留排名靠前的 N 个。使用与 expressions 相同的表达式语言，并把可投资与可交易集合收窄为选出的品种。 |
 | `expressions` | `schema_version` | 表达式规格的格式版本。必须为 1，其他值会导致编译失败。 |
 | `expressions` | `timeframe` | 公式的决策周期（如 1h）。必须与策略的 run_timeframes 一致；省略时取自它。 |
 | `expressions` | `bindings` | 别名到数据绑定的映射。公式用 field(别名, 字段名) 读取原始字段，因此每个别名都要指明数据源、周期和采样规则。 |
@@ -1283,6 +1268,14 @@ accounts:
 | `snapshot_universe` | `evaluation` | 参与研究标签与 IC 评估并写入面板的 SID。生产装配中与 investable 相同。 |
 | `snapshot_universe` | `tracked` | 即使不可投资也要跟踪报价以监控持仓的 SID。每个都需要 sid_map 映射。 |
 | `snapshot_universe` | `static` | true 表示成员固定，manifest 会据此标注幸存者偏差风险；启用滚动宇宙后忽略。 |
+| `screen` | `steps` | 按顺序执行的过滤步骤（至多 32 步）。每步保留表达式取值有效且大于 0 的品种；没有有效取值的品种被剔除并计入 invalid。 |
+| `screen` | `rank` | 过滤步骤之后的排名规则，必须与 top 同时设置。 |
+| `screen` | `top` | 排名后保留的品种数，必须与 rank 同时设置。 |
+| `screen` | `detail` | 为 true 时在每次决策的 screen-funnel 诊断中同时输出各步之后剩余的品种名单；默认 false 只输出数量。 |
+| `screen_step` | `name` | 步骤名称，格式 [a-z][a-z0-9_]*，至多 32 个字符；rank 为保留名，且不能与 expressions 的输出重名。该步编译为 screen_&lt;名称> 列。 |
+| `screen_step` | `expr` | 该步的条件表达式；取值有效且大于 0 的品种通过。 |
+| `screen_rank` | `expr` | 对通过全部步骤的品种进行排名的表达式，编译为 screen_rank 列。 |
+| `screen_rank` | `order` | 排名方向：desc（留空时的默认）保留取值最大的，asc 保留取值最小的。 |
 | `universe` | `mode` | rolling_liquid_top（别名 liquid_top）按回看窗口内的成交额对候选排名并保留前 top_n；members（别名 index_members）按 group 成分取全部合格品种、不排名；static 关闭滚动宇宙。留空时写了 top_n 按 rolling_liquid_top 处理，只写 group 或 exclude_groups 按 members 处理。 |
 | `universe` | `top_n` | 每次重选保留的品种数，1 到 10000。rolling_liquid_top 必填；static 下不能设置。 |
 | `universe` | `lookback_days` | 累计成交额的回看窗口，单位天（取 quote 字段，缺失时回退为 close 乘 volume）。默认 30；与 lookback_bars 互斥。 |

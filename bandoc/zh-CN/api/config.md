@@ -76,7 +76,7 @@ _ = effective
 
 规范 YAML 把因子字段直接放在 `run_policy[]`，公共执行默认值放 `execution`，账户覆盖放 `accounts.<name>`。`config_version` 非必需（可写 1 或 2）；`factor` 包装和 `execution.accounts` 写法同样可读，但同层同字段双路径冲突会被拒绝。高级字段按允许键和类型校验。
 
-配置必须是无重复键的单文档 YAML mapping。`run_policy`、`wallet_amounts`、`fatal_stop`、`watch_jobs`、`historical_coverage` 后层整块替换，其他映射通常深合并。时间表示切换及环境变量展开见[配置指南](../guide/configuration.md)。
+配置必须是无重复键的单文档 YAML mapping。`run_policy`、`wallet_amounts`、`fatal_stop`、`historical_coverage` 后层整块替换，其他映射通常深合并。时间表示切换及环境变量展开见[配置指南](../guide/configuration.md)。
 
 ## 市场、场所与账户
 

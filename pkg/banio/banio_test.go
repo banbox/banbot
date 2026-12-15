@@ -370,18 +370,18 @@ func TestBanConnConcurrentLargeData(t *testing.T) {
 	_ = cancel
 	log.Setup("info", "")
 
-	// 启动服务器（使用基于时间的端口避免冲突）
-	port := 6791 + int(time.Now().UnixNano()%1000) // 基于时间的端口围6791-7790
-	addr := fmt.Sprintf("127.0.0.1:%d", port)
-	server := NewServerIO(addr, "")
+	// 启动服务器：由系统分配空闲端口。曾用 UnixNano()%1000 取端口，macOS 的时钟精度为微秒，结果恒为 0，
+	// 所有并行运行的副本共用 6791，客户端会连到别的进程的服务器，消息收不到。
+	server := NewServerIO("127.0.0.1:0", "")
 	var wg sync.WaitGroup
 
 	// 用于统计接收到的消息（每次测试重新初始化）
 	var receivedCount int64 = 0 // 显式重置为0
 	var receivedMutex sync.Mutex
 	receivedMessages := make(chan string, 100)
-	// 存储消息ID和MD5的映射（每次测试重新初始化）
-	messageMD5s := make(map[string]string)
+	// 发送方与接收方各自记录消息ID到MD5的映射，对比二者才有意义
+	sentMD5s := make(map[string]string)
+	recvMD5s := make(map[string]string)
 	var md5Mutex sync.Mutex
 
 	server.InitConn = func(conn *BanConn) {
@@ -408,7 +408,7 @@ func TestBanConnConcurrentLargeData(t *testing.T) {
 
 				// 存储消息的MD5
 				md5Mutex.Lock()
-				messageMD5s[msgID] = receivedMD5
+				recvMD5s[msgID] = receivedMD5
 				md5Mutex.Unlock()
 
 				receivedMessages <- msgID
@@ -426,13 +426,31 @@ func TestBanConnConcurrentLargeData(t *testing.T) {
 	}
 
 	wg.Add(1)
+	serverDone := make(chan *errs.Error, 1)
 	go func() {
 		defer wg.Done()
-		_ = server.RunForever(0, 0)
+		serverDone <- server.RunForever(0, 0)
+	}()
+	defer func() {
+		server.Stop()
+		server.Join()
 	}()
 
-	// 等待服务器启动
-	time.Sleep(100 * time.Millisecond)
+	// 等待服务器监听成功（启动失败时立即报错，而不是让客户端连到别的服务器）
+	var addr string
+	for deadline := time.Now().Add(10 * time.Second); addr == ""; {
+		select {
+		case err := <-serverDone:
+			t.Fatalf("server did not start: %v", err)
+		default:
+		}
+		if addr = server.ListenAddr(); addr == "" {
+			if time.Now().After(deadline) {
+				t.Fatal("server did not listen in time")
+			}
+			time.Sleep(time.Millisecond)
+		}
+	}
 
 	// 创建客户端连接
 	client, err := NewClientIOWithContext(core.Ctx, addr, "")
@@ -507,7 +525,7 @@ func TestBanConnConcurrentLargeData(t *testing.T) {
 
 			// 存储消息ID和MD5的映射，用于后续验证
 			md5Mutex.Lock()
-			messageMD5s[msgID] = sendMD5 // 使用完整的16字节ID作为key
+			sentMD5s[msgID] = sendMD5 // 使用完整的16字节ID作为key
 			md5Mutex.Unlock()
 
 			log.Info("sending concurrent large data",
@@ -544,11 +562,13 @@ func TestBanConnConcurrentLargeData(t *testing.T) {
 
 			// 检查MD5是否匹配
 			md5Mutex.Lock()
-			sendMD5, hasSendMD5 := messageMD5s[msgID]
-			receiveMD5, hasReceiveMD5 := messageMD5s[msgID]
+			sendMD5, hasSendMD5 := sentMD5s[msgID]
+			receiveMD5, hasReceiveMD5 := recvMD5s[msgID]
 			md5Mutex.Unlock()
 
-			if hasSendMD5 && hasReceiveMD5 {
+			if !hasSendMD5 || !hasReceiveMD5 {
+				t.Errorf("missing MD5 for message %s: sent=%v received=%v", msgID, hasSendMD5, hasReceiveMD5)
+			} else {
 				log.Info("MD5 verification for message",
 					zap.String("msgID", msgID),
 					zap.String("sendMD5", sendMD5),
@@ -592,12 +612,15 @@ func TestBanConnConcurrentLargeData(t *testing.T) {
 		}
 	}
 
+	receivedMutex.Lock()
+	finalCount := receivedCount
+	receivedMutex.Unlock()
 	log.Info("concurrent large data test completed",
-		zap.Int64("total_received", receivedCount),
+		zap.Int64("total_received", finalCount),
 		zap.Int("expected", concurrentCount))
 
-	if receivedCount != int64(concurrentCount) {
-		t.Errorf("message count mismatch: expected %d, received %d", concurrentCount, receivedCount)
+	if finalCount != int64(concurrentCount) {
+		t.Errorf("message count mismatch: expected %d, received %d", concurrentCount, finalCount)
 	}
 }
 

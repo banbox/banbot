@@ -74,6 +74,8 @@ export interface BacktestDetail {
 	rejectCounts?: Record<string, number>;
 	/** Settlement currencies without a rate to the base currency: their orders are excluded from the money totals. */
 	fxUnavailable?: string[];
+	/** Per-strategy / per-market daily contribution (schema_version 1); absent from reports that predate it. */
+	strategyEquity?: unknown;
 }
 
 export interface BackTestTask {

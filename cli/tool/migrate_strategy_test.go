@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/banbox/banbot/config"
 	"testing"
 
 	"github.com/banbox/banbot/cli/cmdkit"
@@ -245,4 +247,59 @@ func TestMigrateStrategyDiffAndArguments(t *testing.T) {
 	if _, _, exit := runMigrate(t, "--json", "--diff", dir); exit != 2 {
 		t.Fatalf("--diff with --json: exit %d, want 2", exit)
 	}
+}
+
+// Every key of the single removed-key table (config.UpgradeRemovedKeys, the table `tool config-upgrade` uses too) is
+// removed from a configuration given to migrate-strategy and reported as a `key-removed` site; the table cannot grow
+// a key this command does not convert.
+func TestMigrateStrategyConvertsEveryRemovedKey(t *testing.T) {
+	for path, reason := range config.UpgradeRemovedKeys {
+		t.Run(path, func(t *testing.T) {
+			segs := strings.Split(path, ".")
+			concrete := make([]string, len(segs))
+			for i, seg := range segs {
+				concrete[i] = strings.ReplaceAll(strings.TrimSuffix(seg, "[]"), "*", "m")
+			}
+			// nested mapping: a: {b: {c: 1}}; a `[]` segment becomes a one-element list
+			value := "1"
+			for i := len(segs) - 1; i >= 0; i-- {
+				if strings.HasSuffix(segs[i], "[]") {
+					value = "{" + concrete[i] + ": [" + value + "]}"
+				} else {
+					value = "{" + concrete[i] + ": " + value + "}"
+				}
+			}
+			dir := t.TempDir()
+			file := filepath.Join(dir, "c.yml")
+			// a top-level flow mapping line is a valid document body: key: value pairs only
+			text := "time_start: '20240101'\ntime_end: '20240201'\n" + rootPair(concrete[0], value)
+			if err := os.WriteFile(file, []byte(text), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			raw, _, _ := runMigrate(t, "--json", dir)
+			rep, _ := decodeReport(t, raw)
+			var found bool
+			for _, f := range rep.Files {
+				for _, site := range f.Sites {
+					if site.Rule == "key-removed" && site.Reason == reason && strings.HasPrefix(site.Key, concrete[0]) {
+						found = true
+					}
+				}
+			}
+			if !found {
+				t.Fatalf("%s: no key-removed site with the table's reason in %s", path, raw)
+			}
+			out, _ := os.ReadFile(file)
+			if strings.Contains(string(out), concrete[len(concrete)-1]+":") {
+				t.Fatalf("%s: still in the converted file:\n%s", path, out)
+			}
+		})
+	}
+}
+
+// rootPair renders `key: <value>` for the flow value built by the test above (the value's outermost mapping holds
+// the first path segment).
+func rootPair(first, value string) string {
+	inner := strings.TrimSuffix(strings.TrimPrefix(value, "{"+first+": "), "}")
+	return first + ": " + inner + "\n"
 }

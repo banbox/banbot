@@ -4,15 +4,6 @@
     "null"
   ],
   "properties": {
-    "account_pull_secs": {
-      "type": [
-        "integer",
-        "null"
-      ],
-      "description": "Interval in seconds of the periodic account balance and position refresh.",
-      "default": 60,
-      "minimum": 0
-    },
     "accounts": {
       "type": [
         "object",
@@ -909,13 +900,6 @@
             "additionalProperties": false
           },
           "description": "Dashboard / API login users; accounts with api_server credentials are added as users automatically. Each needs pwd_hash (bcrypt, preferred) or pwd (plaintext, logged as a warning); a user without either cannot log in."
-        },
-        "verbosity": {
-          "type": [
-            "string",
-            "null"
-          ],
-          "description": "Reserved: the server does not read it."
         }
       },
       "description": "API server through which the robot is controlled externally.",
@@ -993,43 +977,6 @@
       ],
       "description": "The data hole must also exceed this many hours (default 48).",
       "minimum": 0
-    },
-    "bt_in_live": {
-      "type": [
-        "object",
-        "null"
-      ],
-      "properties": {
-        "account": {
-          "type": [
-            "string",
-            "null"
-          ],
-          "description": "Removed feature: ignored."
-        },
-        "cron": {
-          "type": [
-            "string",
-            "null"
-          ],
-          "description": "Removed feature: only a warning is logged when set."
-        },
-        "mail_to": {
-          "type": [
-            "array",
-            "null"
-          ],
-          "items": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "description": "Removed feature: ignored."
-        }
-      },
-      "description": "Removed: setting it only logs a warning.",
-      "additionalProperties": false
     },
     "bt_legacy_approx_funding": {
       "type": [
@@ -1996,20 +1943,6 @@
             ],
             "description": "Base URL of the provider API (e.g. https://api.openai.com/v1)."
           },
-          "cache_price": {
-            "type": [
-              "number",
-              "null"
-            ],
-            "description": "Declared but not read by any code (unused)."
-          },
-          "completion_price": {
-            "type": [
-              "number",
-              "null"
-            ],
-            "description": "Declared but not read by any code (unused)."
-          },
           "concurrency": {
             "type": [
               "integer",
@@ -2034,13 +1967,6 @@
             ],
             "description": "Extra fields merged into every request body (OpenAI extra fields, or the GLM payload)."
           },
-          "prompt_price": {
-            "type": [
-              "number",
-              "null"
-            ],
-            "description": "Declared but not read by any code (unused)."
-          },
           "temperature": {
             "type": [
               "number",
@@ -2054,13 +1980,6 @@
               "null"
             ],
             "description": "Web assistant request timeout in seconds; it can only shorten the built-in 90 s, 0 keeps 90 s."
-          },
-          "timeout_rate": {
-            "type": [
-              "number",
-              "null"
-            ],
-            "description": "Declared but not read by any code (unused)."
           }
         },
         "additionalProperties": false
@@ -2111,14 +2030,6 @@
       },
       "description": "SMTP account used to send notification mail to mail-type rpc_channels; ignored unless mail.enable is true.",
       "additionalProperties": false
-    },
-    "margin_add_rate": {
-      "type": [
-        "number",
-        "null"
-      ],
-      "description": "Deprecated and ignored (no margin is added); a non-default value logs a warning.",
-      "default": 0.66
     },
     "margin_mode": {
       "type": [
@@ -2551,15 +2462,6 @@
       "description": "NTP real-time sync: none (default) or zh-CN, zh-HK, zh-TW, ja-JP, ko-KR, zh-SG, global.",
       "default": "none"
     },
-    "odbook_ttl": {
-      "type": [
-        "integer",
-        "null"
-      ],
-      "description": "Order-book expiry in milliseconds (ignored by the execution live path).",
-      "default": 500,
-      "minimum": 0
-    },
     "open_vol_rate": {
       "type": [
         "number",
@@ -2766,15 +2668,6 @@
         "null"
       ],
       "description": "Fire the bar early, when this fraction of the bar time is left (0 = at bar close).",
-      "minimum": 0
-    },
-    "put_limit_secs": {
-      "type": [
-        "integer",
-        "null"
-      ],
-      "description": "Only limit orders expected to fill within this many seconds are sent to the venue (ignored by the execution live path).",
-      "default": 180,
       "minimum": 0
     },
     "relay_sim_unfinish": {
@@ -4743,6 +4636,47 @@
             },
             "description": "Timeframes this policy may run."
           },
+          "screen": {
+            "type": "object",
+            "properties": {
+              "detail": {
+                "type": "boolean",
+                "description": "true also writes the instrument list remaining after each step into the screen-funnel diagnostic of every decision; false (default) writes only the counts."
+              },
+              "rank": {
+                "type": "object",
+                "properties": {
+                  "expr": {
+                    "type": "string",
+                    "description": "Expression whose value ranks the instruments that passed all steps; compiled as the column screen_rank.",
+                    "minLength": 1
+                  },
+                  "order": {
+                    "type": "string",
+                    "description": "Ranking direction: desc (default when empty) keeps the largest values, asc the smallest.",
+                    "enum": [
+                      "asc",
+                      "desc"
+                    ]
+                  }
+                },
+                "description": "Ranking applied after the steps; must be set together with top.",
+                "additionalProperties": false
+              },
+              "steps": {
+                "type": "array",
+                "description": "Ordered filter steps (at most 32). Each step keeps the instruments whose expression value is valid and greater than 0; instruments without a valid value are dropped and counted as invalid."
+              },
+              "top": {
+                "type": "integer",
+                "description": "Number of instruments kept after ranking; must be set together with rank.",
+                "minimum": 1,
+                "maximum": 10000
+              }
+            },
+            "description": "Stock-selection funnel applied at every decision: steps filter the candidates one after another, then rank and top keep the best N. Written in the same expression language as expressions; narrows the investable and tradable set to the selected instruments.",
+            "additionalProperties": false
+          },
           "snapshot": {
             "type": "object",
             "properties": {
@@ -5267,25 +5201,6 @@
           "number",
           "null"
         ]
-      }
-    },
-    "watch_jobs": {
-      "type": [
-        "object",
-        "null"
-      ],
-      "description": "Reserved map of extra watched jobs.",
-      "additionalProperties": {
-        "type": [
-          "array",
-          "null"
-        ],
-        "items": {
-          "type": [
-            "string",
-            "null"
-          ]
-        }
       }
     },
     "webhook": {

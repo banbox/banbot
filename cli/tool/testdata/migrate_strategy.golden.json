@@ -12,13 +12,13 @@
           "key": "bt_legacy_wallet_price",
           "severity": "review",
           "rule": "key-removed",
-          "reason": "no effect: wallet valuation never depended on it"
+          "reason": "wallet valuation no longer depends on it"
         },
         {
           "key": "kline_source",
           "severity": "review",
           "rule": "key-removed",
-          "reason": "reserved key that no entry read"
+          "reason": "nothing read it; data sources come from the markets"
         }
       ],
       "notes": [

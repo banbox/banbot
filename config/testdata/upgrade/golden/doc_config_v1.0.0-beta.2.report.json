@@ -5,16 +5,60 @@
   "applied": [],
   "removed": [
     {
+      "key": "account_pull_secs",
+      "reason": "balances and equity come from the account owner; nothing read it"
+    },
+    {
       "key": "api_server.enforce_legacy_write_roles",
       "reason": "write roles are always enforced"
     },
     {
+      "key": "api_server.verbosity",
+      "reason": "the API server never read it"
+    },
+    {
+      "key": "bt_in_live",
+      "reason": "the live backtest comparison does not exist"
+    },
+    {
       "key": "bt_legacy_wallet_price",
-      "reason": "no effect: wallet valuation never depended on it"
+      "reason": "wallet valuation no longer depends on it"
     },
     {
       "key": "database.retention",
       "reason": "nothing read it; the database keeps all data (delete data with the db tools)"
+    },
+    {
+      "key": "llm_models.gpt4.cache_price",
+      "reason": "nothing read it"
+    },
+    {
+      "key": "llm_models.gpt4.completion_price",
+      "reason": "nothing read it"
+    },
+    {
+      "key": "llm_models.gpt4.prompt_price",
+      "reason": "nothing read it"
+    },
+    {
+      "key": "llm_models.base.timeout_rate",
+      "reason": "nothing read it"
+    },
+    {
+      "key": "llm_models.gpt4.timeout_rate",
+      "reason": "nothing read it"
+    },
+    {
+      "key": "margin_add_rate",
+      "reason": "v1 never tops up margin; nothing read it"
+    },
+    {
+      "key": "odbook_ttl",
+      "reason": "nothing read it; limit prices come from order_mode, limit_vol_secs and near_limit_bps"
+    },
+    {
+      "key": "put_limit_secs",
+      "reason": "nothing read it; limit prices come from order_mode, limit_vol_secs and near_limit_bps"
     }
   ],
   "review": [],

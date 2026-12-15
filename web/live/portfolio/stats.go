@@ -397,14 +397,16 @@ func (h *Portfolio) taskPairsCore(ctx context.Context, acc string, data taskPair
 }
 
 type GroupItem struct {
-	Key       string             `json:"key"`
-	HoldHours float64            `json:"holdHours"`
-	TotalCost float64            `json:"totalCost"`
-	ProfitSum float64            `json:"profitSum"`
-	ProfitPct float64            `json:"profitPct"`
-	CloseNum  int                `json:"closeNum"`
-	WinNum    int                `json:"winNum"`
-	Orders    []*ormo.InOutOrder `json:"-"`
+	Key       string  `json:"key"`
+	HoldHours float64 `json:"holdHours"`
+	TotalCost float64 `json:"totalCost"`
+	ProfitSum float64 `json:"profitSum"`
+	ProfitPct float64 `json:"profitPct"`
+	CloseNum  int     `json:"closeNum"`
+	WinNum    int     `json:"winNum"`
+	// WinRate is WinNum/CloseNum (0..1) of the group; the UI shows it instead of recomputing it.
+	WinRate float64            `json:"winRate"`
+	Orders  []*ormo.InOutOrder `json:"-"`
 }
 
 func PerformanceDate(timestamp int64, period string, location *time.Location) string {
@@ -445,6 +447,7 @@ func groupOrders(orders []*ormo.InOutOrder, odKey func(od *ormo.InOutOrder) stri
 			gp.ProfitPct = gp.ProfitSum / gp.TotalCost
 		}
 		gp.HoldHours /= float64(gp.CloseNum)
+		gp.WinRate = float64(gp.WinNum) / float64(gp.CloseNum)
 	}
 	var res = make([]*GroupItem, 0, len(itemMap))
 	for _, v := range itemMap {
@@ -457,6 +460,44 @@ func groupOrders(orders []*ormo.InOutOrder, odKey func(od *ormo.InOutOrder) stri
 		return 1
 	})
 	return res
+}
+
+// HoldDurations is the mean holding time in seconds of the closed orders with a positive (Wins), zero (Draws)
+// and negative (Losses) profit; a class without orders is 0.
+type HoldDurations struct {
+	Wins   float64 `json:"wins"`
+	Draws  float64 `json:"draws"`
+	Losses float64 `json:"losses"`
+}
+
+func holdDurations(orders []*ormo.InOutOrder) *HoldDurations {
+	var sums [3]float64
+	var nums [3]int
+	for _, od := range orders {
+		idx := 1
+		if od.Profit > 0 {
+			idx = 0
+		} else if od.Profit < 0 {
+			idx = 2
+		}
+		sums[idx] += float64(od.RealExitMS()-od.RealEnterMS()) / 1000
+		nums[idx]++
+	}
+	mean := func(i int) float64 {
+		if nums[i] == 0 {
+			return 0
+		}
+		return sums[i] / float64(nums[i])
+	}
+	return &HoldDurations{Wins: mean(0), Draws: mean(1), Losses: mean(2)}
+}
+
+// groupTotal aggregates all orders into one unkeyed group; no orders gives a zero group.
+func groupTotal(orders []*ormo.InOutOrder) *GroupItem {
+	if all := groupOrders(orders, func(*ormo.InOutOrder) string { return "" }); len(all) > 0 {
+		return all[0]
+	}
+	return &GroupItem{}
 }
 
 type GroupSta struct {

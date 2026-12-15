@@ -12,12 +12,8 @@ type LLMModelConfig struct {
 	APIKey                string                 `yaml:"api_key,omitempty" mapstructure:"api_key" doc:"API key of the provider; ${ENV} references are expanded." doc_zh:"提供方 API key；支持 ${ENV} 环境变量引用"`
 	BaseURL               string                 `yaml:"base_url,omitempty" mapstructure:"base_url" doc:"Base URL of the provider API (e.g. https://api.openai.com/v1)." doc_zh:"提供方 API 基础地址（如 https://api.openai.com/v1）"`
 	Timeout               int                    `yaml:"timeout,omitempty" mapstructure:"timeout" doc:"Web assistant request timeout in seconds; it can only shorten the built-in 90 s, 0 keeps 90 s." doc_zh:"Web 助手请求超时（秒）；只能缩短内置的 90 秒，0 保持 90 秒"`
-	TimeoutRate           float64                `yaml:"timeout_rate,omitempty" mapstructure:"timeout_rate" doc:"Declared but not read by any code (unused)." doc_zh:"已声明但没有任何代码读取（未使用）"`
 	Temperature           *float64               `yaml:"temperature,omitempty" mapstructure:"temperature" doc:"Sampling temperature sent to the model; unset = provider default." doc_zh:"发给模型的采样温度；不设置=提供方默认值"`
 	Concurrency           int                    `yaml:"concurrency,omitempty" mapstructure:"concurrency" doc:"Web assistant concurrent request limit; it can only lower the built-in 4, 0 keeps 4." doc_zh:"Web 助手并发请求上限；只能调低内置的 4，0 保持 4"`
-	PromptPrice           float64                `yaml:"prompt_price,omitempty" mapstructure:"prompt_price" doc:"Declared but not read by any code (unused)." doc_zh:"已声明但没有任何代码读取（未使用）"`
-	CompletionPrice       float64                `yaml:"completion_price,omitempty" mapstructure:"completion_price" doc:"Declared but not read by any code (unused)." doc_zh:"已声明但没有任何代码读取（未使用）"`
-	CachePrice            float64                `yaml:"cache_price,omitempty" mapstructure:"cache_price" doc:"Declared but not read by any code (unused)." doc_zh:"已声明但没有任何代码读取（未使用）"`
 	Payload               map[string]interface{} `yaml:"payload,omitempty" mapstructure:"payload" doc:"Extra fields merged into every request body (OpenAI extra fields, or the GLM payload)." doc_zh:"合并进每个请求体的额外字段（OpenAI 的 extra fields，或 GLM 的 payload）"`
 	AgentShareTradingData bool                   `yaml:"agent_share_trading_data,omitempty" mapstructure:"agent_share_trading_data" doc:"true lets the browser assistant send order/balance/position tool results to the model; default false keeps them local. Not inherited via extend." doc_zh:"true 时浏览器助手可把订单/余额/持仓等工具结果发给模型；默认 false 仅本地显示。不经 extend 继承"`
 }
@@ -141,23 +137,11 @@ func mergeModelConfig(target, source *LLMModelConfig) {
 	if source.Timeout != 0 {
 		target.Timeout = source.Timeout
 	}
-	if source.TimeoutRate != 0 {
-		target.TimeoutRate = source.TimeoutRate
-	}
 	if source.Temperature != nil {
 		target.Temperature = source.Temperature
 	}
 	if source.Concurrency != 0 {
 		target.Concurrency = source.Concurrency
-	}
-	if source.PromptPrice != 0 {
-		target.PromptPrice = source.PromptPrice
-	}
-	if source.CompletionPrice != 0 {
-		target.CompletionPrice = source.CompletionPrice
-	}
-	if source.CachePrice != 0 {
-		target.CachePrice = source.CachePrice
 	}
 	if source.Payload != nil {
 		if target.Payload == nil {

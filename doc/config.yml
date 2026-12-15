@@ -78,14 +78,10 @@ base_currency: USDT
 leverage: 2  # 杠杆倍数，仅期货合约市场有效
 margin_mode: cross  # 合约保证金模式 cross(全仓,默认)/isolated(逐仓)；可被 accounts.<名>.margin_mode、markets.<标签>.margin_mode 覆盖；现货忽略
 limit_vol_secs: 5  # 按成交量取订单簿价格的过期时间，单位：秒，默认10
-put_limit_secs: 180  # 在此预期时间内能成交的限价单，才提交到交易所，单位：秒，默认180（execution 实盘路径忽略）
-account_pull_secs: 60  # 定期更新账户余额和持仓的间隔秒数，默认60秒
-odbook_ttl: 1000  # 订单簿过期时间，单位毫秒，默认500（execution 实盘路径忽略）
 concur_num: 2  # 标的K线并发下载数，默认2个标的
 order_type: market  # 下单类型：market市价单  limit限价单
 stop_enter_bars: 20  # 限价入场单超过多少个蜡烛未成交则取消入场，默认0不启用
 prefire: 0  # 是否在bar即将完成时，提前10%时间触发
-margin_add_rate: 0.66  # 已废弃（v1 忽略，不追加保证金；非默认值会告警）。全仓按账户权益强平，逐仓按预留保证金强平
 stake_amount: 15  # 单笔订单默认本金，优先级低于stake_pct
 stake_pct: 50 # 单笔开单金额百分比，名义价值
 max_stake_amt: 5000 # 单笔上限5k，仅stake_pct有值时有效
@@ -137,10 +133,6 @@ order_bar_max: 500  # 查找开始时间未平仓订单向前模拟最大bar数�
 ntp_lang_code: none  # ntp真实时间同步，默认none不启用，支持的代码：zh-CN, zh-HK, zh-TW, ja-JP, ko-KR, zh-SG, global(表示全球ntp服务器：google、apple、facebook...)
 show_lang_code: zh-CN  # 显示语言代码，支持zh-CN、en-US
 # display_timezone: Asia/Shanghai  # 展示时区，省略时使用服务端本地时区
-bt_in_live:  # 已删除：配置后仅告警
-  cron: ''  # 回测的cron表达式间隔
-  account: ''  # 回测基于的账户
-  mail_to: [] # 回测结果邮件通知
 wallet_amounts:  # 钱包余额，用于回测
   USDT: 10000
 # 固定汇率（可选）："FROM/TO": 1 FROM 折合多少 TO。仅用于没有行情可换算的货币对（如挂钩货币）；
@@ -158,7 +150,6 @@ fatal_stop_hours: 8  # 触发全局止损时，禁止开单的小时；默认8
 time_start: "20240701"  # 数据起始时间，支持多种格式，时间戳、日期、日期时间等
 time_end: "20250808"
 # timerange: '20240701-20250808' # time_start/time_end 的替代写法，不同时声明
-# watch_jobs: {BTC/USDT: [1m, 5m]} # 保留的额外观察任务映射
 run_timeframes: [5m]  # 机器人允许运行的所有时间周期。策略会从中选择适合的最小周期，此处优先级低于run_policy
 run_policy:  # 运行的策略，可以多个策略同时运行；也可以一个策略配置不同参数同时运行多个版本
   - engine: time_series
@@ -357,7 +348,6 @@ api_server:  # 供外部通过api控制机器人
   enable: true
   bind_ip: 127.0.0.1
   port: 8001
-  verbosity: info # 保留的 API 详细程度字段
   CORS_origins: [] # 外部 Dashboard 的允许来源，例如 http://localhost:3000
   allow_unauthenticated_chart_api: false # 旧客户端兼容。true 会开放 K 线、OHLCV WebSocket 及 CSV（含上传）
   jwt_secret_key: nj234hujivhguih2rj3y4234nkjoghfy9088weurt  # 至少32位随机串，如 openssl rand -base64 48
@@ -431,7 +421,6 @@ llm_models:  # 浏览器助手使用的模型，按键排序选用首个；仅�
   base:
     api_type: openai  # openai（默认，任意 OpenAI 兼容端点）或 glm-plan
     timeout: 180  # 请求超时秒数；只能缩短内置的 90 秒，0 保持 90 秒
-    timeout_rate: 1.0  # 已声明但代码未读取（未使用）
   gpt4:
     name: gpt-4  # 发给提供方的模型 id；映射键只是本地条目名
     agent_share_trading_data: false # 浏览器助手默认仅在本地显示交易类工具结果。仅在助手使用的模型上显式设 true 才可外发。
@@ -440,12 +429,8 @@ llm_models:  # 浏览器助手使用的模型，按键排序选用首个；仅�
     api_key: ${OPENAI_API_KEY}  # 提供方 API key
     base_url: https://api.openai.com/v1  # 提供方 API 基础地址
     timeout: 300
-    timeout_rate: 1
     temperature: 0.7  # 采样温度；不设置用提供方默认值
     concurrency: 10  # 并发请求上限；只能调低内置的 4，0 保持 4
-    prompt_price: 30.0  # 已声明但代码未读取（未使用）
-    completion_price: 60.0  # 同上
-    cache_price: 10  # 同上
     payload: {}  # 合并进每个请求体的额外字段
 
 # === 可选场景 A：普通存储上的因子 weights 研究 ===

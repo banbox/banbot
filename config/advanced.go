@@ -94,6 +94,9 @@ func advancedRules() map[string]advRule {
 		"margin_rate": {Kind: advDecimal}, "max_account_margin": {Kind: advDecimal}, "max_virtual_gross": {Kind: advDecimal}, "strategy_gross_limit": {Kind: advDecimal},
 		"static": {Kind: advBool}, "static_universe": {Kind: advBool}, "overlapping": {Kind: advBool}, "source_event_decisions": {Kind: advBool},
 		"columns": {Kind: advStrList},
+		// the stock-selection funnel (factor/screen)
+		"steps": {Kind: advList}, "rank": {Kind: advMap}, "top": {Kind: advIntRange, Lo: f64(1), Hi: f64(10000)}, "detail": {Kind: advBool},
+		"expr": {Kind: advString}, "order": {Kind: advEnum, Enum: []string{"asc", "desc"}, Msg: "%s must be asc or desc"},
 		// one execution.instruments entry (execution/ledger.Instrument)
 		"quantity_step": {Kind: advDecimal}, "contract_size": {Kind: advDecimal}, "price_tick": {Kind: advDecimal}, "min_notional": {Kind: advDecimal},
 		"money_scale": {Kind: advNonNeg}, "min_steps": {Kind: advNonNeg},
@@ -108,7 +111,7 @@ func advancedRules() map[string]advRule {
 	for _, key := range strings.Fields("chunks labels snapshots investable reference tradable evaluation tracked") {
 		rules[key] = advRule{Kind: advList}
 	}
-	for _, key := range strings.Fields("snapshot combo portfolio decision research manifest prices universe rolling_universe costs accounts weights " +
+	for _, key := range strings.Fields("snapshot combo portfolio decision research manifest prices universe rolling_universe screen costs accounts weights " +
 		"parameters schemas source_versions sid_map instruments expressions bindings params lets outputs combine policy_params " +
 		"rebalance selection holding transition allocation by_asset option bond") {
 		rules[key] = advRule{Kind: advMap}
@@ -129,7 +132,7 @@ type advSection struct {
 
 var (
 	accountExecutionKeys = strings.Fields("ts_facade mode store history sender_lease_dir hub_socket live_provider funding_policy protection_mode order_mode near_limit_bps paper_fill_model instruments margin_rate max_account_margin max_virtual_gross strategy_gross_limit")
-	factorPolicyKeys     = strings.Fields("archive chunks snapshot combo portfolio decision research manifest prices funding_source initial_nav max_records definition expressions option_expiry_source terminal_settlement_source pit_min_universe_ratio pit_delist_penalty_bps universe rolling_universe")
+	factorPolicyKeys     = strings.Fields("archive chunks snapshot combo portfolio decision research manifest prices funding_source initial_nav max_records definition expressions option_expiry_source terminal_settlement_source pit_min_universe_ratio pit_delist_penalty_bps universe rolling_universe screen")
 
 	// instrumentKeys are the keys of one `instruments.<sid>` entry: the fields of execution/ledger.Instrument
 	// (entry.TestInstrumentConfigKeysMatchLedger keeps the two in step).
@@ -198,6 +201,9 @@ func advancedSections() []advSection {
 		{Name: "research", Match: has(".research"), Keys: strings.Fields("labels label_wait_ms panel")},
 		{Name: "snapshot", Match: has(".snapshot"), Keys: strings.Fields("grid_time decision_time replay_time universe sid_map schemas source_versions adjustment_version visibility_policy")},
 		{Name: "snapshot_universe", Match: has(".snapshot.universe"), Keys: strings.Fields("version investable reference tradable evaluation tracked static")},
+		{Name: "screen", Match: has(".screen"), Keys: strings.Fields("steps rank top detail")},
+		{Name: "screen_step", Match: contains(".screen.steps["), Keys: strings.Fields("name expr")},
+		{Name: "screen_rank", Match: has(".screen.rank"), Keys: strings.Fields("expr order")},
 		{Name: "universe", Match: func(p string) bool {
 			return strings.HasSuffix(p, ".universe") || strings.HasSuffix(p, ".rolling_universe")
 		},
@@ -269,7 +275,7 @@ func validateAdvanced(path string, fields map[string]any) error {
 				return err
 			}
 		}
-		if list, ok := value.([]any); ok && (key == "chunks" || key == "labels") {
+		if list, ok := value.([]any); ok && (key == "chunks" || key == "labels" || key == "steps") {
 			for i, item := range list {
 				nested, ok := item.(map[string]any)
 				if !ok {

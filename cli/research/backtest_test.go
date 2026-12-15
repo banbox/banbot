@@ -22,3 +22,15 @@ func TestParseBacktestTask(t *testing.T) {
 		t.Fatal("unknown flag must fail")
 	}
 }
+
+func TestResearchOutFlag(t *testing.T) {
+	flag := NewResearch().Flags().Lookup("out")
+	if flag == nil {
+		t.Fatal("research has no --out")
+	}
+	opts := &Options{}
+	opts.Out = "$research/a"
+	if opts.Run().Out != "$research/a" {
+		t.Fatalf("--out is not passed to the run: %+v", opts.Run())
+	}
+}

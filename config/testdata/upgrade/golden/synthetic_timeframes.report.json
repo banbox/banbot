@@ -21,11 +21,11 @@
     },
     {
       "key": "bt_legacy_wallet_price",
-      "reason": "no effect: wallet valuation never depended on it"
+      "reason": "wallet valuation no longer depends on it"
     },
     {
       "key": "kline_source",
-      "reason": "reserved key that no entry read"
+      "reason": "nothing read it; data sources come from the markets"
     }
   ],
   "review": [],

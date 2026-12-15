@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"encoding/json"
 	"fmt"
 	"github.com/banbox/banbot/internal/defs"
 	"slices"
@@ -11,6 +12,7 @@ import (
 	"github.com/banbox/banbot/factor/expr"
 	fportfolio "github.com/banbox/banbot/factor/portfolio"
 	"github.com/banbox/banbot/factor/research"
+	"github.com/banbox/banbot/factor/screen"
 	"github.com/banbox/banexg/utils"
 )
 
@@ -27,6 +29,7 @@ type decisionEngine struct {
 	portfolio             research.PortfolioDefinition
 	builder               PortfolioBuilder
 	shared                *sharedComputation
+	screen                *screen.Definition
 }
 
 func defaultComboColumns(outputs []string, extraReserved ...string) []string {
@@ -62,7 +65,11 @@ func compileDecision(c Config) (*fcore.Plan, research.ComboSpec, error) {
 		if c.Plan != nil || c.Definition != "" {
 			return nil, combo, fmt.Errorf("runner: expressions, plan and explicit definition are mutually exclusive")
 		}
-		plan, err = expr.Compile(*c.Expressions)
+		spec, screenColumns, serr := screenedExpressions(c)
+		if serr != nil {
+			return nil, combo, serr
+		}
+		plan, err = expr.Compile(spec)
 		if err != nil {
 			return nil, combo, err
 		}
@@ -71,7 +78,7 @@ func compileDecision(c Config) (*fcore.Plan, research.ComboSpec, error) {
 			combo.Method = research.Equal
 		}
 		if len(combo.Columns) == 0 {
-			combo.Columns = defaultComboColumns(plan.Outputs(), allocationReservedColumns(c)...)
+			combo.Columns = defaultComboColumns(plan.Outputs(), append(allocationReservedColumns(c), screenColumns...)...)
 		}
 	} else if c.Plan != nil {
 		plan = c.Plan
@@ -84,6 +91,9 @@ func compileDecision(c Config) (*fcore.Plan, research.ComboSpec, error) {
 		if err != nil {
 			return nil, combo, err
 		}
+	}
+	if c.Screen != nil && c.Expressions == nil {
+		return nil, combo, fmt.Errorf("runner: screen requires expressions")
 	}
 	if c.Combo.Method != "" {
 		combo = c.Combo
@@ -128,6 +138,28 @@ func compileDecision(c Config) (*fcore.Plan, research.ComboSpec, error) {
 		return nil, combo, err
 	}
 	return plan, combo, nil
+}
+
+// screenedExpressions is the expression spec of the policy plus the output columns of its screen funnel (the
+// original spec when there is none), with the names of the added columns.
+func screenedExpressions(c Config) (expr.Spec, []string, error) {
+	if c.Screen == nil {
+		return *c.Expressions, nil, nil
+	}
+	if err := c.Screen.Validate(); err != nil {
+		return expr.Spec{}, nil, err
+	}
+	spec := expr.CloneSpec(*c.Expressions)
+	if spec.Outputs == nil {
+		spec.Outputs = map[string]string{}
+	}
+	for column, source := range c.Screen.Outputs() {
+		if _, taken := spec.Outputs[column]; taken {
+			return expr.Spec{}, nil, fmt.Errorf("runner: expressions output %q is reserved for the screen funnel", column)
+		}
+		spec.Outputs[column] = source
+	}
+	return spec, c.Screen.Columns(), nil
 }
 
 func validateExpressionCombo(plan *fcore.Plan, combo research.ComboSpec) error {
@@ -184,7 +216,7 @@ func newDecisionEngine(c Config, plan *fcore.Plan, combo research.ComboSpec) (*d
 		return nil, err
 	}
 	definition := manifest.Spec()
-	engine := &decisionEngine{plan: plan, combo: definition.Combo, manifest: manifest, strategyID: c.StrategyID, accountID: c.AccountID, currency: definition.Currency, portfolio: definition.Portfolio, builder: c.PortfolioBuilder}
+	engine := &decisionEngine{screen: c.Screen, plan: plan, combo: definition.Combo, manifest: manifest, strategyID: c.StrategyID, accountID: c.AccountID, currency: definition.Currency, portfolio: definition.Portfolio, builder: c.PortfolioBuilder}
 	if c.ComputationGroup != nil {
 		engine.shared, err = c.ComputationGroup.acquire(c, plan)
 		if err != nil {
@@ -221,7 +253,57 @@ func (e *decisionEngine) portfolioSpec(frame fcore.Frame, universe fcore.Univers
 		Budget: fportfolio.FrozenBudget{Version: fmt.Sprint(sequence), Currency: e.currency, NAV: nav}, Mode: e.portfolio.Mode,
 	}
 }
+
+// buildPortfolio builds the ideal portfolio of one decision. With a screen funnel the Investable and Tradable pools
+// are first narrowed to the instruments the funnel keeps, and the funnel report rides on the diagnostics.
 func (e *decisionEngine) buildPortfolio(frame fcore.Frame, universe fcore.Universe, sequence uint64, nav float64, executableAt, expireAt int64) (*fportfolio.TargetPortfolio, []fportfolio.Diagnostic, error) {
+	if e.screen == nil {
+		return e.buildPortfolioOn(frame, universe, sequence, nav, executableAt, expireAt)
+	}
+	universe, diag, err := e.applyScreen(frame, universe)
+	if err != nil {
+		return nil, nil, err
+	}
+	p, diags, err := e.buildPortfolioOn(frame, universe, sequence, nav, executableAt, expireAt)
+	return p, append(diags, diag), err
+}
+
+// applyScreen runs the funnel over the instruments that are both Investable and Tradable.
+func (e *decisionEngine) applyScreen(frame fcore.Frame, universe fcore.Universe) (fcore.Universe, fportfolio.Diagnostic, error) {
+	candidates := make([]int32, 0, len(universe.Investable))
+	tradable := make(map[int32]bool, len(universe.Tradable))
+	for _, sid := range universe.Tradable {
+		tradable[sid] = true
+	}
+	for _, sid := range universe.Investable {
+		if tradable[sid] {
+			candidates = append(candidates, sid)
+		}
+	}
+	report := screen.Apply(*e.screen, frame, candidates)
+	kept := make(map[int32]bool, len(report.Selected))
+	for _, sid := range report.Selected {
+		kept[sid] = true
+	}
+	narrow := func(pool []int32) []int32 {
+		out := make([]int32, 0, len(pool))
+		for _, sid := range pool {
+			if kept[sid] {
+				out = append(out, sid)
+			}
+		}
+		return out
+	}
+	universe = fcore.CloneUniverse(universe)
+	universe.Investable, universe.Tradable = narrow(universe.Investable), narrow(universe.Tradable)
+	detail, err := json.Marshal(report)
+	if err != nil {
+		return universe, fportfolio.Diagnostic{}, err
+	}
+	return universe, fportfolio.Diagnostic{Code: screen.DiagnosticCode, Detail: string(detail)}, nil
+}
+
+func (e *decisionEngine) buildPortfolioOn(frame fcore.Frame, universe fcore.Universe, sequence uint64, nav float64, executableAt, expireAt int64) (*fportfolio.TargetPortfolio, []fportfolio.Diagnostic, error) {
 	spec := e.portfolioSpec(frame, universe, sequence, nav, executableAt, expireAt)
 	longScale, shortScale, scaled := fportfolio.ExposureScales(frame, universe)
 	if e.builder != nil {

@@ -57,6 +57,10 @@ func AcquireSenderLeases(key ledger.AccountKey, domains []string, dir string) (f
 	return release, nil
 }
 
+// ErrLeaseHeld is returned (wrapped) by AcquireStoreLease and AcquireSenderLeases while another process or
+// handle holds the lease: the account has a running writer.
+var ErrLeaseHeld = errors.New("execution: account lease is held by another writer")
+
 // A kernel-held account lease has no TTL or stealing path. Store.Close joins
 // gated operations before releasing it; process exit releases its OS handle.
 func AcquireStoreLease(accountID, dir string) (func() error, error) {
@@ -72,7 +76,7 @@ func AcquireStoreLease(accountID, dir string) (func() error, error) {
 	}
 	if err := lockStoreFile(file); err != nil {
 		file.Close()
-		return nil, err
+		return nil, errors.Join(ErrLeaseHeld, err)
 	}
 	return func() error { return errors.Join(unlockStoreFile(file), file.Close()) }, nil
 }

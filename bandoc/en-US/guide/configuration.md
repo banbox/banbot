@@ -33,7 +33,7 @@ bot backtest --datadir /path/to/data --config base.yml --config experiment.yml -
 bot backtest --datadir /path/to/data --no-default --config experiment.yml
 ```
 
-Mappings normally merge by field; later lists replace earlier lists. `run_policy`, `wallet_amounts`, `fatal_stop`, `watch_jobs`, and `historical_coverage` are replaced as whole blocks. Supply the complete policy list when overriding `run_policy`. A later `timerange` replaces earlier `time_start/time_end`, and vice versa.
+Mappings normally merge by field; later lists replace earlier lists. `run_policy`, `wallet_amounts`, `fatal_stop`, and `historical_coverage` are replaced as whole blocks. Supply the complete policy list when overriding `run_policy`. A later `timerange` replaces earlier `time_start/time_end`, and vice versa.
 
 Configuration accepts single-document YAML with a mapping root and no duplicate keys; JSON configuration is unsupported. `${VAR}` in string values expands after YAML decoding and an unset variable is an error (see [Credentials and environment variables](#credentials-and-environment-variables)). Normal loading does not migrate, back up, or rewrite files.
 
@@ -96,8 +96,6 @@ env: dry_run  # Field reference; see live environment/market restrictions below 
 leverage: 2  # Leverage ratio, only valid in the futures market
 margin_mode: cross  # Contract margin mode: cross (default) / isolated; overridden by accounts.<name>.margin_mode and markets.<label>.margin_mode; spot ignores it
 limit_vol_secs: 5  # The expiration time for the order book price based on trading volume, in seconds, default is 10
-put_limit_secs: 180  # Expected fill horizon for submitting limit orders, seconds; runtime default is 180 (ignored on the execution live path)
-account_pull_secs: 60  # The interval in seconds for regularly updating account balance and positions, default is 60 seconds.
 markets:  # Markets, required; each key is a market label of your choice, see "Markets, Venues and Accounts" below
   crypto:
     venue: binance  # One venue for market data and orders; data and broker can also be set separately
@@ -111,12 +109,10 @@ venues:  # Venue parameters, keyed by venue id
         taker: 0.0005
         maker: 0.0002
 base_currency: USDT  # Base currency: stake amounts, wallets and account equity are expressed in it
-odbook_ttl: 1000  # Order book expiration time, in milliseconds, default is 500 (ignored on the execution live path)
 concur_num: 2  # Concurrent number of symbol candle downloads, default is 2 symbols
 order_type: market  # Order type: market for market orders, limit for limit orders
 stop_enter_bars: 20  # Cancel the limit entry order if it is not filled within this many candles, default is 0 (disabled)
 prefire: 0  # Whether to trigger 10% ahead of the bar’s completion time
-margin_add_rate: 0.66  # Deprecated: v1 ignores it in backtest and live (no margin top-up; a non-default value logs a warning). Cross liquidates on account equity, isolated on the reserved margin
 stake_amount: 15  # Default amount per order, lower priority than stake_pct
 stake_pct: 50  # Percentage of account to use for each order, based on the nominal value
 max_stake_amt: 5000  # Max order amount of 5k, valid only if stake_pct is specified
@@ -323,12 +319,6 @@ mail:  # Email notification configuration
   port: 465  # SMTP port (usually 465 or 587)
   username: user1@example.com  # Email username
   password: your_password  # Email password or app password
-bt_in_live:  # Live trading scheduled backtest comparison feature (removed; only a warning is logged when set)
-  cron: "0 0 0 * * *"  # Cron expression, execute at 0:00 daily
-  account: "account1"  # Specify the account to execute backtest
-  mail_to:  # Email notification recipient list
-    - "trader1@example.com"
-    - "manager@example.com"
 show_lang_code: "en-US"  # Display language code, supports zh-CN, en-US, etc.
 api_server:  # For external control of the bot or access to dashboard via API
   enable: true
@@ -352,7 +342,6 @@ api_server:  # For external control of the bot or access to dashboard via API
     site_key: ""  # Public site key; test keys: 1x00000000000000000000AA (always passes), 2x00000000000000000000AB (always fails)
     secret_env: BANBOT_TURNSTILE_SECRET  # Server secret is read from this environment variable first
     secret_key: ""  # Or set it here; test secret 1x0000000000000000000000000000000AA
-  verbosity: ""  # Reserved; the server does not read it
   CORS_origins: []  # When accessed through banweb, add banweb's origin here
   users:
     - user: ban
@@ -598,7 +587,7 @@ Changed `max_open_orders`, `max_simul_open` and policy `max_open` / `max_simul_o
 The default prod / dry-run path (shared account and Hub) does not run the legacy wallet and pair-rotation machinery. These keys are accepted but ignored; startup logs one warning per key whose value you changed (zero values and defaults are not reported):
 
 - `pairlists`: reported only when no static `pairs` is set (root or any `run_policy`) or `pairmgr.force_filters` is on; pairs are fixed at startup and must be listed in the configuration.
-- `pairmgr.cron` (periodic pair refresh and rotation does not run), `min_open_rate` (other than 0.5), `charge_on_bomb`, `margin_add_rate` (other than 0.66), `put_limit_secs` (other than 180), `odbook_ttl` (other than 500), `account_pull_secs` (other than 60), and `bt_in_live` (with a `cron`).
+- `pairmgr.cron` (periodic pair refresh and rotation does not run), `min_open_rate` (other than 0.5) and `charge_on_bomb`.
 
 Related: live `env: test` (testnet) is refused at startup; `--out` is rejected on this path with an error, and a strategy's dynamic `UpdatePairs` returns `pair updates are not available in this runtime`.
 
@@ -646,6 +635,8 @@ The parameters that can be configured for each account are:
 
 Legacy time-series simulation defaults must not be generalized to all engines. Explicit-engine policies bind accounts through `run_policy[].account`. Factor/mixed execution groups by account; multiple policies sharing an account need explicit `capital_weight` values totaling at most 1.
 
+In `prod` a policy without `account` runs on every tradable account; in `dry_run` it runs only on the default account (`default`, else the first by name) and a warning is logged at start. To paper-trade several accounts at once, give every policy an explicit `run_policy[].account`. All accounts share one `api_server` (one port, dispatched by `X-Account`, see [Dashboard API](./dashboard_api.md#multiple-accounts)); grant users per account in `api_server.users[].acc_roles`.
+
 #### Relay Unfinished Order
 For strategies with long holding periods in large cycles, where an order may hold for one or two months, you may already have some positions according to the trading signals when you start the robot. To fully follow the signals, you should enter the positions immediately and hold the corresponding positions instead of waiting for the next signal to be issued.
 
@@ -655,7 +646,7 @@ This configuration item is effective in both backtesting and live trading.
 
 ## LLM Model Configuration
 
-Root `llm_models` is a map keyed by model name. Each entry supports `name`, `extend` (a string or list inheriting other model configs), `api_type`, `api_key`, `base_url`, `timeout` (seconds), `timeout_rate`, `temperature`, `concurrency` (Web assistant concurrent request limit, never above 4), `prompt_price`, `completion_price`, `cache_price` and `payload` (extra request fields). Adding the configuration does not make ordinary backtests or live trading call an LLM; see [AI and external models](../advanced/ai.md).
+Root `llm_models` is a map keyed by model name. Each entry supports `name`, `extend` (a string or list inheriting other model configs), `api_type`, `api_key`, `base_url`, `timeout` (seconds), `temperature`, `concurrency` (Web assistant concurrent request limit, never above 4) and `payload` (extra request fields). Adding the configuration does not make ordinary backtests or live trading call an LLM; see [AI and external models](../advanced/ai.md).
 
 ## Email Notification Configuration
 
@@ -791,18 +782,14 @@ The tables below are generated from the configuration struct tags (`config/types
 | `leverage` | number |  | >= 0 | Leverage multiple; only margined (contract) markets use it. |
 | `margin_mode` | string |  |  | Contract margin mode: cross (default) or isolated; accounts.&lt;name>.margin_mode and markets.&lt;label>.margin_mode override it; spot ignores it. |
 | `limit_vol_secs` | integer | 10 | >= 0 | Expiry in seconds of the order-book price taken by volume. |
-| `put_limit_secs` | integer | 180 | >= 0 | Only limit orders expected to fill within this many seconds are sent to the venue (ignored by the execution live path). |
-| `account_pull_secs` | integer | 60 | >= 0 | Interval in seconds of the periodic account balance and position refresh. |
 | `markets` | map |  |  | Markets of the run, keyed by label (^[a-z][a-z0-9_]*$): where data comes from, where orders go, which rule profile applies. |
 | `venues` | map |  |  | Per-venue banexg options keyed by venue id (proxy, fees, timeouts ...); markets.&lt;label>.options overlays them. |
 | `base_currency` | string |  |  | Currency the account is denominated in; derived from the markets quote when all agree. |
 | `pegged_currencies` | list |  |  | Tokens priced 1:1 with base_currency (for example a stablecoin); only base_currency is par otherwise. |
-| `odbook_ttl` | integer | 500 | >= 0 | Order-book expiry in milliseconds (ignored by the execution live path). |
 | `stop_enter_bars` | integer |  | >= 0 | Cancel a limit entry that is still unfilled after this many bars; 0 disables. |
 | `concur_num` | integer | 2 | >= 0 | Concurrent kline downloads (symbols at once). |
 | `order_type` | string |  |  | Entry order type: market or limit. |
 | `prefire` | number |  | >= 0 | Fire the bar early, when this fraction of the bar time is left (0 = at bar close). |
-| `margin_add_rate` | number | 0.66 |  | Deprecated and ignored (no margin is added); a non-default value logs a warning. |
 | `charge_on_bomb` | bool |  |  | Backtest: top the wallet up automatically after a liquidation and keep running. |
 | `take_over_strat` | string |  |  | Live: the strategy that takes over orders the user opened by hand; empty = none. |
 | `close_on_stuck` | integer | 20 | >= 0 | Live: close every position when no kline arrived for this many minutes. |
@@ -840,7 +827,6 @@ The tables below are generated from the configuration struct tags (`config/types
 | `ntp_lang_code` | string | none |  | NTP real-time sync: none (default) or zh-CN, zh-HK, zh-TW, ja-JP, ko-KR, zh-SG, global. |
 | `show_lang_code` | string | zh-CN | `zh-CN` / `en-US` | Display language: zh-CN or en-US. |
 | `display_timezone` | string |  |  | Timezone name used to display and parse calendar times; empty = the host timezone. |
-| `bt_in_live` | map |  |  | Removed: setting it only logs a warning. |
 | `order_bar_max` | integer | 500 | >= 0 | Maximum number of bars simulated backward when looking for orders open at the start time. |
 | `max_open_orders` | integer |  | >= 0 | Global maximum number of open orders; 0 = unlimited. |
 | `max_simul_open` | integer |  | >= 0 | Maximum number of orders opened on one bar at the same time. |
@@ -854,7 +840,6 @@ The tables below are generated from the configuration struct tags (`config/types
 | `time_start` | string |  |  | Start of the data range; timestamp, date or datetime. |
 | `time_end` | string |  |  | End of the data range; defaults to now. |
 | `run_timeframes` | list |  |  | Timeframes the robot may run; a strategy picks the smallest fitting one. Lower priority than run_policy. |
-| `watch_jobs` | map |  |  | Reserved map of extra watched jobs. |
 | `run_policy` | list |  |  | The strategies to run; several strategies, or several parameter versions of one, can run together. engine selects time_series (default) or factor. |
 | `data` | map |  |  | Factor engine data-source overrides. |
 | `execution` | map |  |  | Factor engine execution overrides. |
@@ -976,7 +961,7 @@ The tables below are generated from the configuration struct tags (`config/types
 | `id` | string |  |  | Unique strategy identity (explicit engine only). |
 | `account` | string |  |  | Account the policy trades on (explicit engine only). |
 | `capital_weight` | number |  | >= 0, <= 1 | Share of the account capital in [0,1] (explicit engine only), not an alias of stake_rate. |
-| `<factor keys>` | map | | | factor engine keys of an `engine: factor` policy, written flat beside the strategy fields: `archive`, `chunks`, `snapshot`, `combo`, `portfolio`, `decision`, `research`, `manifest`, `prices`, `funding_source`, `initial_nav`, `max_records`, `definition`, `expressions`, `option_expiry_source`, `terminal_settlement_source`, `pit_min_universe_ratio`, `pit_delist_penalty_bps`, `universe`, `rolling_universe` |
+| `<factor keys>` | map | | | factor engine keys of an `engine: factor` policy, written flat beside the strategy fields: `archive`, `chunks`, `snapshot`, `combo`, `portfolio`, `decision`, `research`, `manifest`, `prices`, `funding_source`, `initial_nav`, `max_records`, `definition`, `expressions`, `option_expiry_source`, `terminal_settlement_source`, `pit_min_universe_ratio`, `pit_delist_penalty_bps`, `universe`, `rolling_universe`, `screen` |
 
 #### `pairmgr`
 
@@ -1048,7 +1033,6 @@ The tables below are generated from the configuration struct tags (`config/types
 | `enable` | bool |  |  | Enable the API server. |
 | `bind_ip` | string |  |  | Bind address; 0.0.0.0 exposes it to the public network. |
 | `port` | integer |  | >= 0, <= 65535 | TCP port the API server listens on, joined with bind_ip (bind_ip:port). |
-| `verbosity` | string |  |  | Reserved: the server does not read it. |
 | `jwt_secret_key` | string |  |  | Key used to sign tokens. |
 | `CORS_origins` | list |  |  | Origins allowed to access the API (banweb address). |
 | `users` | list |  |  | Dashboard / API login users; accounts with api_server credentials are added as users automatically. Each needs pwd_hash (bcrypt, preferred) or pwd (plaintext, logged as a warning); a user without either cannot log in. |
@@ -1154,6 +1138,7 @@ The tables below are generated from the configuration struct tags (`config/types
 | `factor` | `pit_delist_penalty_bps` | Extra adverse cost in basis points of notional charged when a held instrument drops out of the point-in-time universe and is closed at its last mark; refunded if its data later resumes. 0 means 100, a negative value turns it off. |
 | `factor` | `universe` | Rolling liquidity universe: re-ranks the pairs candidate list by visible trading value at each reconstitution and trades only the top names. Cannot be combined with rolling_universe; can also be set under portfolio. |
 | `factor` | `rolling_universe` | Alias of universe, with identical keys and behavior. Setting both universe and rolling_universe is an error. |
+| `factor` | `screen` | Stock-selection funnel applied at every decision: steps filter the candidates one after another, then rank and top keep the best N. Written in the same expression language as expressions; narrows the investable and tradable set to the selected instruments. |
 | `expressions` | `schema_version` | Version of the expression spec format. Must be 1; any other value fails compilation. |
 | `expressions` | `timeframe` | Decision timeframe of the formulas (for example 1h). Must equal the strategy's run_timeframes; filled from it when omitted. |
 | `expressions` | `bindings` | Map of alias to data binding. Formulas read a raw field as field(alias, name), so each alias names a source, timeframe and sampling rule. |
@@ -1287,6 +1272,14 @@ The tables below are generated from the configuration struct tags (`config/types
 | `snapshot_universe` | `evaluation` | SIDs scored by research labels and IC evaluation, and written to the panel. The production assembly sets it equal to investable. |
 | `snapshot_universe` | `tracked` | SIDs whose quotes are followed for position monitoring even when not investable. Each needs a sid_map entry. |
 | `snapshot_universe` | `static` | true marks the membership as fixed, which the manifest flags as a survivorship-bias risk; it is ignored once a rolling universe is enabled. |
+| `screen` | `steps` | Ordered filter steps (at most 32). Each step keeps the instruments whose expression value is valid and greater than 0; instruments without a valid value are dropped and counted as invalid. |
+| `screen` | `rank` | Ranking applied after the steps; must be set together with top. |
+| `screen` | `top` | Number of instruments kept after ranking; must be set together with rank. |
+| `screen` | `detail` | true also writes the instrument list remaining after each step into the screen-funnel diagnostic of every decision; false (default) writes only the counts. |
+| `screen_step` | `name` | Step name, [a-z][a-z0-9_]* with at most 32 characters; rank is reserved and the name must not collide with an expressions output. The step is compiled as the column screen_&lt;name>. |
+| `screen_step` | `expr` | Condition expression of the step; an instrument passes when the value is valid and greater than 0. |
+| `screen_rank` | `expr` | Expression whose value ranks the instruments that passed all steps; compiled as the column screen_rank. |
+| `screen_rank` | `order` | Ranking direction: desc (default when empty) keeps the largest values, asc the smallest. |
 | `universe` | `mode` | rolling_liquid_top (alias liquid_top) ranks candidates by trailing quote volume and keeps the top_n; members (alias index_members) takes every eligible member of group without ranking; static turns the rolling universe off. Left empty, a config with top_n counts as rolling_liquid_top and one with only group or exclude_groups as members. |
 | `universe` | `top_n` | Number of names kept at each reconstitution, 1 to 10000. Required for rolling_liquid_top; must not be set with static. |
 | `universe` | `lookback_days` | Trailing window in days over which trading value is summed (the quote field, falling back to close times volume). Default 30; mutually exclusive with lookback_bars. |

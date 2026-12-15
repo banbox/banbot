@@ -199,9 +199,6 @@ func TestConfigClonePreservesOmittedFieldsAndDesensitizesLLMKeys(t *testing.T) {
 		},
 		NTPLangCode:  "en-US",
 		ShowLangCode: "zh-CN",
-		BTInLive: &BtInLiveConfig{
-			Cron: "0 3 * * *", Acount: "primary", MailTo: []string{"ops@example.com"},
-		},
 		LLMModels: map[string]*LLMModelConfig{
 			"primary": {
 				Name: "gpt-probe", APIType: "openai", APIKey: "llm-secret", BaseURL: "https://llm.example",
@@ -217,16 +214,14 @@ func TestConfigClonePreservesOmittedFieldsAndDesensitizesLLMKeys(t *testing.T) {
 		clone.HistoricalCoverage == nil ||
 		clone.NTPLangCode != orig.NTPLangCode ||
 		clone.ShowLangCode != orig.ShowLangCode ||
-		!reflect.DeepEqual(clone.BTInLive, orig.BTInLive) || !reflect.DeepEqual(clone.LLMModels, orig.LLMModels) {
+		!reflect.DeepEqual(clone.LLMModels, orig.LLMModels) {
 		t.Fatalf("config clone lost fields:\n got: %#v\nwant: %#v", clone, orig)
 	}
-	clone.BTInLive.MailTo[0] = "changed@example.com"
 	clone.HistoricalCoverage.Bars["BTC/USDT:USDT"]["1h"][0].StartMS = 150
 	clone.LLMModels["primary"].BaseURL = "https://changed.example"
 	*clone.LLMModels["primary"].Temperature = 1
 	clone.LLMModels["primary"].Payload["response_format"].(map[string]interface{})["type"] = "text"
-	if orig.BTInLive.MailTo[0] != "ops@example.com" ||
-		orig.HistoricalCoverage.Bars["BTC/USDT:USDT"]["1h"][0].StartMS != 100 ||
+	if orig.HistoricalCoverage.Bars["BTC/USDT:USDT"]["1h"][0].StartMS != 100 ||
 		orig.LLMModels["primary"].BaseURL != "https://llm.example" ||
 		*orig.LLMModels["primary"].Temperature != 0.25 ||
 		orig.LLMModels["primary"].Payload["response_format"].(map[string]interface{})["type"] != "json_object" {

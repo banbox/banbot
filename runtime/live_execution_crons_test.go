@@ -85,7 +85,6 @@ func TestExecutionRobotCronsSkipLegacyWalletJobs(t *testing.T) {
 	deps.Config = config.NewSpecWithDirs(&config.Config{
 		Name:      "t",
 		PairMgr:   &config.PairMgrConfig{Cron: "0 */5 * * * *"},
-		BTInLive:  &config.BtInLiveConfig{Cron: "0 0 * * * *"},
 		FatalStop: map[string]float64{"1": 0.5},
 	}, execCronTestDir, execCronTestDir)
 	deps.Accounts = rtenv.NewAccountBook(map[string]*config.AccountConfig{"a": {}})

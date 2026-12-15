@@ -237,7 +237,9 @@
 		groupStatus = 'loading';
 		const version = ++groupRequest;
 		const rsp = await getAccApi('/group_sta', {
-			group_by: { enterTag: 'enter_tag', exitTag: 'exit_tag' }[search.groupBy] ?? (search.groupBy || undefined),
+			group_by:
+				{ enterTag: 'enter_tag', exitTag: 'exit_tag' }[search.groupBy] ??
+				(search.groupBy || undefined),
 			symbol: search.symbol || undefined,
 			strategy: search.strategy || undefined,
 			enter_tag: search.enterTag || undefined,

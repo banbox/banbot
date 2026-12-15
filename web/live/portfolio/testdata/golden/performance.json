@@ -8,9 +8,25 @@
       "profitSum": 5,
       "profitPct": 0.05,
       "closeNum": 2,
-      "winNum": 1
+      "winNum": 1,
+      "winRate": 0
     }
   ],
   "enters": [],
-  "exits": []
+  "exits": [],
+  "total": {
+    "key": "2026-12",
+    "holdHours": 2.5,
+    "totalCost": 100,
+    "profitSum": 5,
+    "profitPct": 0.05,
+    "closeNum": 2,
+    "winNum": 1,
+    "winRate": 0
+  },
+  "durations": {
+    "wins": 3600,
+    "draws": 0,
+    "losses": 120.5
+  }
 }

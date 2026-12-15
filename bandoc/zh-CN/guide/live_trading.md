@@ -188,10 +188,7 @@ Stop-Limit 入场、OCO 组、多级止盈和追踪止损在回测与实盘（�
 | 测试网（`env: test`） | 拒绝 | 启动报 `testnet live trading is not supported by the execution path; use env: dry_run or prod`；执行路径（Hub 账户注册、纸面与实盘适配）尚未接入测试网，暂无排期；想在不动资金的情况下验证，用 `env: dry_run`（实时行情加 Hub 纸面账户），需要真实下单链路时用 `env: prod` 小额验证。`accounts.<name>.test` 凭据块可以声明，但运行计划检查在注册任何账户之前就拒绝 `env: test` |
 | 单笔订单杠杆、分档杠杆自动缩量 | 拒绝 | 杠杆只能按账户声明，由 Hub 账户 owner 设置；逐单杠杆被拒绝，超出交易所档位的下单由交易所拒绝 |
 | 动态 `UpdatePairs`、选币轮动（`pairlists`、`pairmgr.cron`） | 拒绝 / 忽略 | 品种在启动时固定；`UpdatePairs` 返回错误，选币键告警后忽略 |
-| 追加保证金 `margin_add_rate`、`charge_on_bomb`，最小开单比率 `min_open_rate`（非 0.5 时） | 忽略 | 告警；风险由 owner 的准入与亏损熔断承担 |
-| 限价摆放 `put_limit_secs`、`odbook_ttl` | 忽略 | 告警；限价由 `order_mode`、`limit_vol_secs`、`near_limit_bps` 决定 |
-| 账户轮询 `account_pull_secs` | 忽略 | 告警；余额与权益来自账户 owner |
-| 实盘回测对比 `bt_in_live` | 忽略 | 告警；该功能不存在 |
+| 回测爆仓充值 `charge_on_bomb`，最小开单比率 `min_open_rate`（非 0.5 时） | 忽略 | 告警；风险由 owner 的准入与亏损熔断承担 |
 | 钱包快照落库 | 拒绝（不写入） | 没有钱包快照表；权益曲线记录在 `equity_snapshot` |
 | 止损/止盈/追踪止损、多级止盈、OCO、改单 | 支持 | 见上节；`execution.protection_mode` 选择引擎监控或优先原生条件单 |
 | `fatal_stop` | 支持（语义变化） | 由账户 owner 按权益回落执行并持久化暂停 |
@@ -201,7 +198,7 @@ Stop-Limit 入场、OCO 组、多级止盈和追踪止损在回测与实盘（�
 ## 4. 消息通知、DashBoard和监控
 ### 消息通知与远程控制
 
-通过 `rpc_channels` 配置企业微信、邮件或 Telegram，消息模板、筛选和 SMTP 示例集中见[消息通知](./notifications.md)。`min_intv_secs` 与 `retry_delay` 的单位均为秒。共享账户机器人有多个账户时，Telegram 只在第一个可交易账户上运行（见[消息通知](./notifications.md)）。通知异步排队，收到消息不代表刚刚成交，部署时仍需检查账户和日志。
+通过 `rpc_channels` 配置企业微信、邮件或 Telegram，消息模板、筛选和 SMTP 示例集中见[消息通知](./notifications.md)。`min_intv_secs` 与 `retry_delay` 的单位均为秒。共享账户机器人有多个账户时，Telegram 命令监听只在第一个可交易账户上运行，但命令按所选账户转到该账户自己的运行时（见[消息通知](./notifications.md)）。通知异步排队，收到消息不代表刚刚成交，部署时仍需检查账户和日志。
 
 Telegram 自建模式配置 `token` 与 `chat_id`；未配置 token 的仪表盘中转模式可从启动日志中的绑定链接接入，`secret` 留空会生成，手动设置须为 UUID v4。中转模式需放通 `www.banbot.site` 的 HTTPS 和 TCP 6788；自建模式需可访问 Telegram API，可配置渠道 `proxy`。
 
@@ -230,7 +227,7 @@ api_server:
       acc_roles: 
         user1: admin  # user1对应accounts中的用户key
 ```
-共享账户实盘中，时序、因子、混合机器人只在恰有一个账户时启动 `api_server`（多个账户时不启动并记录告警）；请求须带 `X-Authorization: Bearer <token>` 和 `X-Account`，详见[共享账户与 Hub](./execution.md#运行与排障)。`/api/bot` 使用 JWT，账户操作还需角色授权；`/api/kline`、`/api/ws` 默认同样要求登录，`/api/kline/csv/upload` 还要求某个账户上有 operate、trade 或 admin 角色；只有 `api_server.allow_unauthenticated_chart_api: true` 才让 `/api/kline` 与 `/api/ws` 免登录（上传仍需登录和写角色）。该开关默认关闭，公网部署应保持关闭并在反向代理处限制这些路径的来源。
+共享账户实盘中，时序、因子、混合机器人的所有账户共用一个 `api_server`（一个端口，按 `X-Account` 分发，见 [Dashboard API](./dashboard_api.md#多账户)）；请求须带 `X-Authorization: Bearer <token>` 和 `X-Account`，详见[共享账户与 Hub](./execution.md#运行与排障)。`/api/bot` 使用 JWT，账户操作还需角色授权；`/api/kline`、`/api/ws` 默认同样要求登录，`/api/kline/csv/upload` 还要求某个账户上有 operate、trade 或 admin 角色；只有 `api_server.allow_unauthenticated_chart_api: true` 才让 `/api/kline` 与 `/api/ws` 免登录（上传仍需登录和写角色）。该开关默认关闭，公网部署应保持关闭并在反向代理处限制这些路径的来源。
 
 概览页（`/dash/board`）按账户账本显示：
 - **分币种资金**：每个币种的总额、可用、冻结、未结算（T+N 卖出回款）、待收，以及折合基准币的金额；没有汇率的币种显示“汇率不可用”，基准币合计随之显示“合计不可用”并列出缺汇率的币种，不会按 0 计入。
@@ -269,7 +266,7 @@ ssh -L 8001:127.0.0.1:8001 your_username@remote_server_address
 **开启步骤**
 
 1. **先在模拟盘（`env: dry_run`）完整演练**：配置审批规则、让 AI 提申请、你批准、确认能成交、再试熔断与复位。没有演练过不要上实盘。
-2. 实盘配置里只保留**一个**可交易账户（多账户的机器人不会生效）。
+2. 多账户机器人里每个账户各自有审批服务：规则按账户（`rules[].account`）加载，批准一个账户的申请不会放行另一个账户的。每个账户的每条规则都须满足下面的硬限额。
 3. 在配置文件 `api_server` 下开启：`mcp.enable: true`、`mcp.approvals.enable: true`，然后设置 `mcp.allow_real_account: true`。
 4. 规则示例（金额请按你的资金自行缩小）：
 

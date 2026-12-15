@@ -84,6 +84,7 @@ func ParseBacktestTask(argv []string) (entry.BacktestTask, error) {
 type Options struct {
 	cmdkit.Common
 	cmdkit.Deadlock
+	cmdkit.OutputFlag
 	cmdkit.TimeRangeFlags
 	cmdkit.StakeFlags
 	cmdkit.PairFlags
@@ -92,6 +93,7 @@ type Options struct {
 func (o *Options) Bind(fs *pflag.FlagSet) {
 	o.Common.Bind(fs)
 	o.Deadlock.Bind(fs)
+	o.OutputFlag.Bind(fs)
 	o.TimeRangeFlags.Bind(fs)
 	o.StakeFlags.Bind(fs)
 	o.PairFlags.Bind(fs)
@@ -101,7 +103,7 @@ func (o *Options) Validate() error { return nil }
 
 // Run is the typed run the flags describe.
 func (o *Options) Run() entry.RunOptions {
-	return entry.RunOptions{Process: cmdkit.Build(&o.Common, &o.TimeRangeFlags, &o.StakeFlags, &o.PairFlags)}
+	return entry.RunOptions{Process: cmdkit.Build(&o.Common, &o.TimeRangeFlags, &o.StakeFlags, &o.PairFlags), Out: o.Out}
 }
 
 // NewResearch is `research`: factor policies replay with immutable historical input.

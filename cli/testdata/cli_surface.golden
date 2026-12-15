@@ -6,27 +6,29 @@ Usage:
   banbot [command]
 
 Available Commands:
-  backtest    backtest time-series and factor strategies from run_policy
-  bt-opt      run rolling backtests with hyperparameter optimization
-  data        export, import and archive data
-  explain     compile a standalone YAML expression spec
-  help        Help about any command
-  hub         host public market data and request-owned execution accounts
-  init        initialize config.yml/config.local.yml in the data directory
-  inspect     poll read-only live dashboard diagnostics
-  instrument  manage the instrument master
-  kline       manage kline data
-  live        manage live orders
-  mcp         serve developer research tools over MCP stdio
-  optimize    run hyperparameter optimization
-  research    research factor policies with immutable historical input
-  series      manage custom series data
-  tick        manage tick data
-  tool        run maintenance and analysis tools
-  trade       trade time-series and factor strategies from run_policy
-  validate    compile a standalone YAML expression spec
-  version     show the application version and the compiled-in schema versions
-  web         run the Web UI
+  backtest      backtest time-series and factor strategies from run_policy
+  bt-opt        run rolling backtests with hyperparameter optimization
+  data          export, import and archive data
+  explain       compile a standalone YAML expression spec
+  factor-values preview the factor values of instruments in a window (bounded, read-only)
+  help          Help about any command
+  hub           host public market data and request-owned execution accounts
+  init          initialize config.yml/config.local.yml in the data directory
+  inspect       poll read-only live dashboard diagnostics
+  instrument    manage the instrument master
+  kline         manage kline data
+  live          manage live orders
+  mcp           serve developer research tools over MCP stdio
+  optimize      run hyperparameter optimization
+  research      research factor policies with immutable historical input
+  screen        preview the stock-selection funnel of a factor policy as of a time
+  series        manage custom series data
+  tick          manage tick data
+  tool          run maintenance and analysis tools
+  trade         trade time-series and factor strategies from run_policy
+  validate      compile a standalone YAML expression spec
+  version       show the application version and the compiled-in schema versions
+  web           run the Web UI
 
 Flags:
       --error-format string   failure output: text, or json (one {schema_version, code, message} line on stderr and a classified exit status) (default "text")
@@ -150,6 +152,29 @@ use="explain" short="compile a standalone YAML expression spec" aliases=[] hidde
 args=ok,no,no,no
   --json short="" type=bool default="false" hidden=false noopt="true" usage="emit a versioned JSON result on stdout"
   --spec short="" type=string default="" hidden=false noopt="" usage="standalone YAML expressions mapping"
+## banbot factor-values
+use="factor-values" short="preview the factor values of instruments in a window (bounded, read-only)" aliases=[] hidden=false runnable=true
+args=ok,no,no,no
+  --config short="" type=stringArray default="[]" hidden=false noopt="" usage="config path; may be repeated"
+  --config-data short="" type=string default="" hidden=false noopt="" usage="inline YAML config"
+  --cpu-profile short="" type=bool default="false" hidden=false noopt="true" usage="enable CPU profiling"
+  --datadir short="" type=string default="" hidden=false noopt="" usage="path to the data directory"
+  --from short="" type=string default="" hidden=false noopt="" usage="first decision time (inclusive), read like --timestart; required"
+  --json short="" type=bool default="false" hidden=false noopt="true" usage="emit a versioned JSON result on stdout"
+  --level short="" type=string default="info" hidden=false noopt="" usage="logging level"
+  --logfile short="" type=string default="" hidden=false noopt="" usage="log file path"
+  --max-days short="" type=int default="0" hidden=false noopt="" usage="window bound in days (default 400, hard limit 3660)"
+  --max-pool-size short="" type=int default="0" hidden=false noopt="" usage="maximum database pool size"
+  --max-rows short="" type=int default="0" hidden=false noopt="" usage="row bound (default 20000, hard limit 200000)"
+  --mem-profile short="" type=bool default="false" hidden=false noopt="true" usage="enable memory profiling"
+  --net-off short="" type=bool default="false" hidden=false noopt="true" usage="disable network requests"
+  --no-default short="" type=bool default="false" hidden=false noopt="true" usage="ignore config.yml and config.local.yml"
+  --no-env-expand short="" type=bool default="false" hidden=false noopt="true" usage="reject ${VAR} references in the configuration (env_expand_disabled) instead of reading the process environment"
+  --policy short="" type=string default="" hidden=false noopt="" usage="factor policy (strategy id); required when the configuration has several"
+  --sid short="" type=int32Slice default="[]" hidden=false noopt="" usage="instrument id to report; repeat or comma-separate (1 to 100)"
+  --spec short="" type=string default="" hidden=false noopt="" usage="standalone YAML expression spec that replaces the expressions of the policy (default: the configured ones)"
+  --to short="" type=string default="" hidden=false noopt="" usage="last decision time (inclusive); required"
+  --tz short="" type=string default="" hidden=false noopt="" usage="IANA display and CLI input timezone; defaults to the host timezone"
 ## banbot help
 use="help [command]" short="Help about any command" aliases=[] hidden=false runnable=true
 long="Help provides help for any command in the application.\nSimply type banbot help [path to command] for full details." example=""
@@ -664,6 +689,7 @@ args=ok,no,no,no
   --net-off short="" type=bool default="false" hidden=false noopt="true" usage="disable network requests"
   --no-default short="" type=bool default="false" hidden=false noopt="true" usage="ignore config.yml and config.local.yml"
   --no-env-expand short="" type=bool default="false" hidden=false noopt="true" usage="reject ${VAR} references in the configuration (env_expand_disabled) instead of reading the process environment"
+  --out short="" type=string default="" hidden=false noopt="" usage="output file or directory"
   --pairs short="" type=string default="" hidden=false noopt="" usage="comma-separated pairs"
   --stake-amount short="" type=float64 default="0" hidden=false noopt="" usage="override stake_amount in config"
   --timeend short="" type=string default="" hidden=false noopt="" usage="end time; requires --timestart"
@@ -724,6 +750,25 @@ args=no,ok,no,no
 use="summary RUN_DIR [RUN_DIR...]" short="compare default-timeframe trials or aggregate registered runs" aliases=[] hidden=false runnable=true
 args=no,ok,ok,ok
   --registered short="" type=bool default="false" hidden=false noopt="true" usage="aggregate run registrations by run ID"
+## banbot screen
+use="screen" short="preview the stock-selection funnel of a factor policy as of a time" aliases=[] hidden=false runnable=true
+args=ok,no,no,no
+  --asof short="" type=string default="" hidden=false noopt="" usage="as-of time, read like --timestart; the funnel of the last decision at or before it (required)"
+  --config short="" type=stringArray default="[]" hidden=false noopt="" usage="config path; may be repeated"
+  --config-data short="" type=string default="" hidden=false noopt="" usage="inline YAML config"
+  --cpu-profile short="" type=bool default="false" hidden=false noopt="true" usage="enable CPU profiling"
+  --datadir short="" type=string default="" hidden=false noopt="" usage="path to the data directory"
+  --from short="" type=string default="" hidden=false noopt="" usage="start of the preview replay (default the warm-up of the plan plus 30 days before --asof); pass the start of the run to reproduce its selection exactly"
+  --json short="" type=bool default="false" hidden=false noopt="true" usage="emit a versioned JSON result on stdout"
+  --level short="" type=string default="info" hidden=false noopt="" usage="logging level"
+  --logfile short="" type=string default="" hidden=false noopt="" usage="log file path"
+  --max-pool-size short="" type=int default="0" hidden=false noopt="" usage="maximum database pool size"
+  --mem-profile short="" type=bool default="false" hidden=false noopt="true" usage="enable memory profiling"
+  --net-off short="" type=bool default="false" hidden=false noopt="true" usage="disable network requests"
+  --no-default short="" type=bool default="false" hidden=false noopt="true" usage="ignore config.yml and config.local.yml"
+  --no-env-expand short="" type=bool default="false" hidden=false noopt="true" usage="reject ${VAR} references in the configuration (env_expand_disabled) instead of reading the process environment"
+  --policy short="" type=string default="" hidden=false noopt="" usage="factor policy (strategy id); required when the configuration has several"
+  --tz short="" type=string default="" hidden=false noopt="" usage="IANA display and CLI input timezone; defaults to the host timezone"
 ## banbot series
 use="series" short="manage custom series data" aliases=[] hidden=false runnable=true
 args=ok,no,no,no
@@ -1094,7 +1139,7 @@ use="expr-catalog" short="list the expression functions, K-line fields and funda
 args=ok,no,no,no
   --json short="" type=bool default="false" hidden=false noopt="true" usage="emit a versioned JSON result on stdout"
 ## banbot tool factor-analysis
-use="factor-analysis DIR" short="single-factor analysis (IC, RankIC, quantile returns, turnover) of a factor run directory" aliases=[] hidden=false runnable=true
+use="factor-analysis DIR" short="single-factor analysis (IC, RankIC, quantile returns, turnover) of a factor run directory (research --out / backtest --out)" aliases=[] hidden=false runnable=true
 args=no,ok,no,no
   --json short="" type=bool default="false" hidden=false noopt="true" usage="emit a versioned JSON result on stdout"
 ## banbot tool fin-rows
@@ -1152,6 +1197,20 @@ use="list-strats" short="list registered strategies" aliases=[list_strats] hidde
 args=ok,no,no,no
   --json short="" type=bool default="false" hidden=false noopt="true" usage="emit a versioned JSON result on stdout"
   --prefix short="" type=string default="" hidden=false noopt="" usage="strategy name prefix"
+## banbot tool market-block
+use="market-block" short="generate the minimal valid markets.<label> block of a market catalogue item" aliases=[] hidden=false runnable=true
+args=ok,no,no,no
+  --asset short="" type=stringSlice default="[]" hidden=false noopt="" usage="asset class filter"
+  --broker short="" type=string default="" hidden=false noopt="" usage="venue orders go to (empty: research and backtest only; the same venue as --data writes the venue shorthand)"
+  --data short="" type=string default="" hidden=false noopt="" usage="venue the klines and reference data come from"
+  --item short="" type=string default="" hidden=false noopt="" usage="catalogue item as JSON (an item of tool markets --json), a file or - for stdin; replaces the flags below"
+  --json short="" type=bool default="false" hidden=false noopt="true" usage="emit a versioned JSON result on stdout"
+  --kind short="" type=stringSlice default="[]" hidden=false noopt="" usage="contract form filter: spot perp future option"
+  --label short="" type=string default="" hidden=false noopt="" usage="market label (lower-case letters, digits, _)"
+  --profile short="" type=string default="" hidden=false noopt="" usage="rule profile (default: the label when it is an embedded profile)"
+  --quote short="" type=stringSlice default="[]" hidden=false noopt="" usage="quote currency filter"
+  --settle short="" type=stringSlice default="[]" hidden=false noopt="" usage="settlement currency filter"
+  --type short="" type=string default="" hidden=false noopt="" usage="venue market type: spot margin linear inverse option (empty: the venue default)"
 ## banbot tool market-snapshot
 use="market-snapshot" short="export a market_snapshot file and its sha256 from the stored instrument master" aliases=[] hidden=false runnable=true
 args=ok,no,no,no
@@ -1259,6 +1318,20 @@ args=ok,no,no,no
   --no-default short="" type=bool default="false" hidden=false noopt="true" usage="ignore config.yml and config.local.yml"
   --no-env-expand short="" type=bool default="false" hidden=false noopt="true" usage="reject ${VAR} references in the configuration (env_expand_disabled) instead of reading the process environment"
   --tz short="" type=string default="" hidden=false noopt="" usage="IANA display and CLI input timezone; defaults to the host timezone"
+## banbot tool suggest-values
+use="suggest-values" short="suggest one-lot notional, minimum order value, stake, margin and wallet of a stored instrument" aliases=[] hidden=false runnable=true
+args=ok,no,no,no
+  --asof-ms short="" type=int64 default="0" hidden=false noopt="" usage="price with the newest bar that ended at or before this UTC millisecond time (default the newest stored bar)"
+  --config short="" type=stringArray default="[]" hidden=false noopt="" usage="config path; may be repeated"
+  --datadir short="" type=string default="" hidden=false noopt="" usage="path to the data directory"
+  --json short="" type=bool default="false" hidden=false noopt="true" usage="emit a versioned JSON result on stdout"
+  --lots short="" type=int default="10" hidden=false noopt="" usage="number of lots the suggested wallet covers (1 to 100000)"
+  --market short="" type=string default="" hidden=false noopt="" usage="configured market label, whose profile is used (instead of --profile)"
+  --no-default short="" type=bool default="false" hidden=false noopt="true" usage="ignore config.yml and config.local.yml"
+  --no-env-expand short="" type=bool default="false" hidden=false noopt="true" usage="reject ${VAR} references in the configuration (env_expand_disabled) instead of reading the process environment"
+  --profile short="" type=string default="" hidden=false noopt="" usage="rule profile of the market the instrument trades in (for example cn_future)"
+  --sid short="" type=int32 default="0" hidden=false noopt="" usage="instrument sid (required)"
+  --timeframe short="" type=string default="1d" hidden=false noopt="" usage="stored timeframe whose latest closed bar prices the instrument (1m, 5m, 15m, 1h, 1d)"
 ## banbot tool symbols
 use="symbols" short="search persisted instruments or show one by sid" aliases=[] hidden=false runnable=true
 args=ok,no,no,no

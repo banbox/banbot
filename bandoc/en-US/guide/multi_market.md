@@ -129,6 +129,12 @@ markets:
 
 `type`, `asset`, `kind`, `quote` and `settle` select which of the venue's instruments belong to the market; empty means no restriction.
 
+### Generating a block and suggested values
+
+`bot tool markets --json` lists the configured markets as catalogue items. `bot tool market-block --item item.json --json` (or `--label us --profile us_stock --data eodhd --asset stock,etf`) turns one item into the minimal valid `markets.<label>` block: `venue` when data and orders use the same venue, otherwise `data` and `broker`; `profile` only when it differs from the label; empty filters are left out. The block is checked by the same rules as the configuration loader (registered venues, klines and trading capabilities, profile, type, filters), so what it prints loads; a rejected item is `invalid_market` with the failing field. The result fields are in the [CLI JSON contract](./cli_json.md#market-and-reference-data-reads).
+
+`bot tool suggest-values --sid N --market LABEL --json` suggests, for a stored instrument and the rule profile of that market, the notional of one lot (lot quantity x contract multiplier x the latest stored closed bar; an inverse contract: face value / price), the minimum order value, a stake amount, the initial margin of one lot (the rule set's own margin model) and a wallet of `--lots` lots. Every figure carries its formula and currency; the output lists the inputs (stored multiplier, lot, minimums, margin rate, the price and the end time of the bar that priced it, `as_of_ms`). They are suggestions, not venue limits and not advice. When an input is missing the value is `null` with a typed reason (`no_price`, `missing_multiplier`, `missing_lot`, `missing_margin`, `missing_input`) instead of a guess. Amounts are in the quote currency and are not converted to `base_currency`; use `tool fx-rates --engine` for that.
+
 ## Base currency, FX rates and wallets
 
 - `base_currency` is the base currency: `stake_amount`, `strat.Notional` and other per-order amounts, wallets and account equity are expressed in it, whatever currency an instrument is priced in. The framework converts an amount into an order quantity through the FX rate, the contract multiplier, the margin and the lot.

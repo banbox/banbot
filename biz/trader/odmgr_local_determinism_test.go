@@ -34,11 +34,11 @@ func (e *deterministicFillExchange) Info() *banexg.ExgInfo {
 }
 
 func TestLegacyFillPendingOrdersUsesStableBusinessOrder(t *testing.T) {
-	testFillPendingOrdersUsesStableBusinessOrder(t, true, false)
+	testFillPendingOrdersUsesStableBusinessOrder(t, false)
 }
 
 func TestDeterministicFillPendingOrdersUsesStableBusinessOrder(t *testing.T) {
-	testFillPendingOrdersUsesStableBusinessOrder(t, false, true)
+	testFillPendingOrdersUsesStableBusinessOrder(t, true)
 }
 
 func TestFrozenReplayFillPendingOrdersPreservesSuppliedBusinessOrder(t *testing.T) {
@@ -124,7 +124,7 @@ func TestFrozenReplayMapRescanCanonicalizesOrder(t *testing.T) {
 	}
 }
 
-func testFillPendingOrdersUsesStableBusinessOrder(t *testing.T, legacy, deterministic bool) {
+func testFillPendingOrdersUsesStableBusinessOrder(t *testing.T, deterministic bool) {
 	oldBackTest := testBackTest
 	oldEnvReal := testEnvReal
 	oldLiveMode := testLive

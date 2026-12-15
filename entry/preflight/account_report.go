@@ -123,6 +123,10 @@ type AccountsOptions struct {
 	// VenueTypes replaces the lookup of the market types whose account a venue's adapter reads; nil =
 	// exgmarket.AccountMarketTypes (banexg).
 	VenueTypes func(venue string) []string
+	// LeaseDir is the directory of the account leases a production runtime's fenced order sender holds. When set,
+	// SwitchAccountPositionMode takes the lease of every session it switches first (ErrAccountBusy while a
+	// running bot holds it); CheckAccounts only reads and ignores it. Empty = no lease is taken.
+	LeaseDir string
 }
 
 // ErrUnknownAccount is returned for an AccountsOptions.Account the configuration does not declare as tradable.

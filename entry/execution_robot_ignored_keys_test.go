@@ -7,8 +7,7 @@ import (
 	"github.com/banbox/banbot/config"
 )
 
-// The config loader fills min_open_rate/margin_add_rate/account_pull_secs with
-// their defaults, so a non-zero value alone must not be reported as ignored.
+// The config loader fills min_open_rate with its default, so a non-zero value alone must not be reported as ignored.
 func TestIgnoredExecutionConfigKeysLoaderDefaults(t *testing.T) {
 	loaded := func(mutate func(*config.Config)) *config.Config {
 		cfg := &config.Config{Markets: config.SingleMarket("crypto", "binance", "spot"), BaseCurrency: "USDT"}
@@ -21,11 +20,8 @@ func TestIgnoredExecutionConfigKeysLoaderDefaults(t *testing.T) {
 		return cfg
 	}
 	base := loaded(nil)
-	if base.MinOpenRate != 0.5 || base.MarginAddRate != 0.66 || base.AccountPullSecs != 60 {
-		t.Fatalf("loader defaults changed (%v %v %v): update ignoredExecutionConfigKeys", base.MinOpenRate, base.MarginAddRate, base.AccountPullSecs)
-	}
-	if base.PutLimitSecs != 180 || base.OdBookTtl != 500 {
-		t.Fatalf("loader defaults changed (%v %v): update ignoredExecutionConfigKeys", base.PutLimitSecs, base.OdBookTtl)
+	if base.MinOpenRate != 0.5 {
+		t.Fatalf("loader default changed (%v): update ignoredExecutionConfigKeys", base.MinOpenRate)
 	}
 	if got := ignoredExecutionConfigKeys(base); len(got) != 0 {
 		t.Fatalf("loader defaults reported as ignored: %v", got)
@@ -36,12 +32,7 @@ func TestIgnoredExecutionConfigKeysLoaderDefaults(t *testing.T) {
 		want   []string
 	}{
 		{"user min_open_rate", func(c *config.Config) { c.MinOpenRate = 0.8 }, []string{"min_open_rate"}},
-		{"user margin_add_rate", func(c *config.Config) { c.MarginAddRate = 0.3 }, []string{"margin_add_rate"}},
-		{"user account_pull_secs", func(c *config.Config) { c.AccountPullSecs = 30 }, []string{"account_pull_secs"}},
-		{"user put_limit_secs", func(c *config.Config) { c.PutLimitSecs = 60 }, []string{"put_limit_secs"}},
-		{"user odbook_ttl", func(c *config.Config) { c.OdBookTtl = 1000 }, []string{"odbook_ttl"}},
-		{"explicit default values", func(c *config.Config) { c.MinOpenRate, c.MarginAddRate, c.AccountPullSecs = 0.5, 0.66, 60 }, nil},
-		{"all three changed", func(c *config.Config) { c.MinOpenRate, c.MarginAddRate, c.AccountPullSecs = 0.1, 0.2, 5 }, []string{"min_open_rate", "margin_add_rate", "account_pull_secs"}},
+		{"explicit default value", func(c *config.Config) { c.MinOpenRate = 0.5 }, nil},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

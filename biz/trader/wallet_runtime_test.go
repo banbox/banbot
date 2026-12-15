@@ -105,7 +105,7 @@ func TestRuntimeWalletMarginUsesBoundPriceAndRuleSet(t *testing.T) {
 	prices := marketstate.NewPriceState()
 	exchange := &walletRuntimeExchangeStub{}
 	ins := ledgerInsForTest(1, symbol, orm.KindPerp)
-	wallets := runtimeLedgerWallet(t, prices, &config.Config{BaseCurrency: "USDT", MarginAddRate: 0.5}, exchange,
+	wallets := runtimeLedgerWallet(t, prices, &config.Config{BaseCurrency: "USDT"}, exchange,
 		map[string]float64{"USDT": 1000}, ins)
 	ledger := wallets.Ledger()
 	li, err := ledger.Instrument(ins.ID)

@@ -6,11 +6,13 @@
 	import * as m from '$lib/paraglide/messages';
 	import { getAccApi } from '$lib/netio';
 	import { alerts } from '$lib/stores/alerts';
-	import { fmtDuration, parseInputTime } from '$lib/dateutil';
+	import { parseInputTime } from '$lib/dateutil';
 	import { fmtAmount } from '$lib/common';
+	import { fmtHold, fmtWinRate, perfDurations, perfTotals } from '$lib/dash/perf';
 	import type { OdGroup } from '$lib/order/types';
 	import { localizeHref } from '$lib/paraglide/runtime';
 	import Icon from '$lib/Icon.svelte';
+	import LiveStrategyEquity from '$lib/results/LiveStrategyEquity.svelte';
 	import { EmptyState, Kpi, PageHeader, Panel } from '$lib/ui';
 
 	let tabName = $state('day');
@@ -20,11 +22,7 @@
 	let allPairs = $state<string[]>([]);
 	let selectedPairs = $state<string[]>([]);
 
-	let durations = $state({
-		wins: 0,
-		draws: 0,
-		losses: 0
-	});
+	let durations = $state(perfDurations(null));
 
 	let search = $state({
 		startTime: '',
@@ -52,19 +50,11 @@
 	// 仅用于呈现：区分首次加载、刷新中与空结果
 	let loading = $state(false);
 	let loaded = $state(false);
+	// the applied time range of the last request, shared with the equity contribution chart
+	let appliedRange = $state<{ start?: number; end?: number }>({});
 
-	// 当前列表各分组的合计（接口最多返回 30 个分组）
-	const totals = $derived.by(() => {
-		let profit = 0,
-			wins = 0,
-			closed = 0;
-		for (const row of dataList) {
-			profit += row.profitSum ?? 0;
-			wins += row.winNum ?? 0;
-			closed += row.closeNum ?? 0;
-		}
-		return { profit, wins, closed };
-	});
+	// 请求范围内全部已平仓订单的合计与胜率，均取自后端
+	let totals = $state(perfTotals(null));
 	// 柱状图：时间分组按时间先后排列，品种分组沿用接口顺序
 	const bars = $derived.by(() => {
 		const rows =
@@ -95,13 +85,15 @@
 		};
 
 		loading = true;
+		appliedRange = { start: times.start_ms, end: times.end_ms };
 		const rsp = await getAccApi('/performance', data);
 		if (request !== performanceRequest) return;
 		loading = false;
 		loaded = true;
+		totals = perfTotals(rsp.total);
 		dataList.splice(0, dataList.length, ...(rsp.items ?? []));
 		exitTags.splice(0, exitTags.length, ...(rsp.exits ?? []));
-		durations = rsp.durations ?? { wins: 0, draws: 0, losses: 0 };
+		durations = perfDurations(rsp.durations);
 		enterTags.splice(0, enterTags.length, ...(rsp.enters ?? []));
 	}
 
@@ -153,9 +145,7 @@
 						<tr>
 							<td class="font-medium wrap-anywhere">{row.key}</td>
 							<td class="num">{row.winNum}/{row.closeNum}</td>
-							<td class="num"
-								>{row.closeNum ? ((row.winNum / row.closeNum) * 100).toFixed(0) + '%' : '-'}</td
-							>
+							<td class="num">{fmtWinRate(row)}</td>
 							<td class="num {trend(row.profitSum)}">{fmtAmount(row.profitSum, 4, 2)}</td>
 							<td class="num {trend(row.profitPct)}">{(row.profitPct * 100).toFixed(1)}%</td>
 							{#if pairLinks}
@@ -285,20 +275,18 @@
 	<div class="bb-kpis">
 		<Kpi
 			label={m.total_profit()}
-			value={fmtAmount(totals.profit, 2, 2)}
-			trend={totals.profit}
+			value={fmtAmount(totals.profitSum, 2, 2)}
+			trend={totals.profitSum}
 			sub={m.dashm_perf_groups({ num: dataList.length })}
 		/>
 		<Kpi
 			label={m.win_total_num()}
-			value={`${totals.wins}/${totals.closed}`}
-			sub={totals.closed
-				? `${m.win_rate()} ${((totals.wins / totals.closed) * 100).toFixed(1)}%`
-				: undefined}
+			value={`${totals.winNum}/${totals.closeNum}`}
+			sub={totals.closeNum ? `${m.win_rate()} ${fmtWinRate(totals, 1)}` : undefined}
 		/>
-		<Kpi compact label={m.win_duration()} value={fmtDuration(durations.wins)} />
-		<Kpi compact label={m.draw_duration()} value={fmtDuration(durations.draws)} />
-		<Kpi compact label={m.loss_duration()} value={fmtDuration(durations.losses)} />
+		<Kpi compact label={m.win_duration()} value={fmtHold(durations.wins)} />
+		<Kpi compact label={m.draw_duration()} value={fmtHold(durations.draws)} />
+		<Kpi compact label={m.loss_duration()} value={fmtHold(durations.losses)} />
 	</div>
 
 	{#if bars.rows.length > 1 && bars.peak > 0}
@@ -325,6 +313,10 @@
 			</div>
 		</Panel>
 	{/if}
+
+	<Panel title={m.se_title()}>
+		<LiveStrategyEquity startMS={appliedRange.start} endMS={appliedRange.end} />
+	</Panel>
 
 	{@render PerfTable(
 		tabName === 'symbol'

@@ -89,6 +89,10 @@ export async function updateAcc(accInfo: BotAccount) {
 		accInfo.fxUnavailable = rsp.fxUnavailable;
 	} else if (rsp.code === 401) {
 		accInfo.role = 'del';
+	} else if (rsp.code === 403) {
+		// The login grants the account but the server does not serve it (yet): in a multi-account run the account
+		// robots attach one after another. Mark it and go on with the bot's other accounts.
+		accInfo.status = 'starting';
 	} else if (rsp.msg && rsp.msg.indexOf('FetchError') >= 0) {
 		accInfo.status = 'disconnected';
 	} else {
@@ -106,7 +110,7 @@ export async function loadBotAccounts(bot: BotTicket, request: boolean = false):
 	let authFailed = false;
 
 	let allowApi = true;
-	for (const account in bot.accounts) {
+	for (const account of Object.keys(bot.accounts).sort()) {
 		if (!Object.prototype.hasOwnProperty.call(bot.accounts, account)) {
 			continue;
 		}

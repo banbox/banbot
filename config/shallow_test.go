@@ -51,6 +51,15 @@ func TestV05ConfigTemplateNeedsOnlyTheMarketsRewrite(t *testing.T) {
 	for key := range removedRootKeys {
 		delete(fields, key)
 	}
+	// keys no code reads any more (UpgradeRemovedKeys): the strict load rejects them
+	for _, key := range []string{"account_pull_secs", "odbook_ttl", "put_limit_secs", "margin_add_rate", "bt_in_live"} {
+		delete(fields, key)
+	}
+	for _, item := range fields["llm_models"].(map[string]any) {
+		for _, key := range []string{"timeout_rate", "prompt_price", "completion_price", "cache_price"} {
+			delete(item.(map[string]any), key)
+		}
+	}
 	for _, item := range fields["accounts"].(map[string]any) {
 		account := item.(map[string]any)
 		for env, secret := range account[venue].(map[string]any) {
