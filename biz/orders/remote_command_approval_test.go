@@ -97,7 +97,7 @@ func TestApprovedMCPRejectsExpiredJobMutation(t *testing.T) {
 			cmd.Entry = control.RemoteEntry{Side: "long", Cost: 50}
 			cmd.Params = map[string]float64{"period": 6}
 			callbacks := 0
-			job.Strat.OnPostApi = func(*core.ApiClient, map[string]any, map[string]map[string]*strat.StratJob) error {
+			job.Strat.OnPostApi = func(*strat.ApiCaller, map[string]any, map[string]map[string]*strat.StratJob) error {
 				callbacks++
 				return nil
 			}
@@ -175,7 +175,7 @@ func TestApprovedMCPMarkerReadAllowsTradingLock(t *testing.T) {
 				}
 			}
 			callbacks := 0
-			job.Strat.OnPostApi = func(*core.ApiClient, map[string]any, map[string]map[string]*strat.StratJob) error {
+			job.Strat.OnPostApi = func(*strat.ApiCaller, map[string]any, map[string]map[string]*strat.StratJob) error {
 				callbacks++
 				return nil
 			}

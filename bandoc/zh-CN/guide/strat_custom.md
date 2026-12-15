@@ -204,7 +204,7 @@ type Handlers struct {
 	OnData              func(s *StratJob, ev *DataEvent) // 单一数据入口：主/辅周期K线、自定义/派生序列、逐笔、盘口、实时K线，ev.Role区分
 	OnBar               func(s *StratJob)                // 主周期K线的语法糖；设置后主周期事件交给它，其余事件仍进OnData
 	OnSymbols           func(items []string) []string
-	OnPostApi           FnOnPostApi
+	OnPostApi           FnOnPostApi // func(caller *ApiCaller, msg, jobs) error：caller 只有 User 与 Roles，不含 API 令牌
 	OnStartUp           func(s *StratJob)            // 启动时回调。初次执行前调用
 	OnBatchJobs         func(jobs []*StratJob)                              // 当前时间所有标的job，用于批量开单/平仓
 	OnBatchInfos        func(tf string, jobs map[int32]*JobEnv)             // 当前时间所有info标的job，用于批量处理（其中的开平仓不会自动提交）

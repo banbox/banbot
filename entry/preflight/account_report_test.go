@@ -265,15 +265,15 @@ func TestCheckAccountsBalanceFloorOnlyOnDeclaredTypes(t *testing.T) {
 	if err != nil || typeStatuses(report.Results[0]) != "spot=passed[] linear=failed[crypto]" {
 		t.Fatalf("%+v %v", report, err)
 	}
-	// an account the configuration trades on several market types: the one amount cannot be attributed to one
-	// wallet, so no type fails on it and each says so
+	// an account the configuration trades on several market types: the one amount is held against the largest of
+	// their wallets, and a floor no wallet reaches fails every declared type (the fake venue holds nothing)
 	text = strings.Replace(multiTypeConfig, "base_currency: USDT", "base_currency: USDT\nwallet_amounts: {USDT: 1000}", 1)
 	report, _, err = runReportTypes(t, text, "", "", nil)
-	if err != nil || len(report.Results) == 0 {
+	if err != nil || len(report.Results) == 0 || report.OK {
 		t.Fatalf("%+v %v", report, err)
 	}
 	for _, one := range report.Results[0].MarketTypes {
-		if one.Status != AccountPassed || len(one.Warnings) != 1 || !strings.Contains(one.Warnings[0], "wallet_amounts floor not checked") {
+		if one.Status != AccountFailed || len(one.Errors) != 1 || !strings.Contains(one.Errors[0], "on every market type") || len(one.Warnings) != 0 {
 			t.Fatalf("%s: %+v", one.MarketType, one)
 		}
 	}

@@ -164,7 +164,7 @@
 | `data/feaserver/server.go` | gRPC FeaFeeder 服务 `DataServer`：监听地址与收发消息上限由 `Options{Address, MaxMsgBytes}` 配置（默认 `:6789`、100MB；CLI `data-server --listen --max-msg-mb`）；特征任务实现登记在 `DataServer` 实例上（`RegisterFeaGenerator`/`GetFeaGenerator`/`SnapshotFeaGenerators`） |
 | `data/feaserver/aifea.pb.go` / `aifea_grpc.pb.go` | 生成代码（`doc/aifea.proto`，不纳入人工维护） |
 | `entry/datadir/datadir.go` | `InitDataDirAt(dir)`：写入嵌入的默认配置与文案；`config.yml`、`config.local.yml`、`zh-CN/`、`en-US/`（两份 `messages.json` key 集合一致，各 154 个）嵌入该包；`config.local.yml` 的 `accounts` 凭据块（`${BNB_API_KEY}`/`${BNB_API_SECRET}`）以注释提供，全新安装无需环境变量即可回测，实盘取消注释并导出变量（`TestFreshInitNeedsNoEnvironmentForBacktest`） |
-| `entry/preflight/account_check.go` | 启动前账户体检：`VerifyLiveAccounts` 返回错误（内嵌 provider 机器人失败即终止启动）；`CheckAccount` 对显式交易所返回无副作用的 `AccountCheckReport`（Hub 生产账户注册用）。检查项：交易/提币/IP 权限、余额与 `wallet_amounts` 对比、持仓/账户/保证金模式；`AccountCheckReport` 另给结构化的 `AccountMode`/`MarginMode`/`TradeAllowed`/`WithdrawAllowed`/`IPAny`。`account_report.go`：`CheckAccounts` 为 `tool check-account` 的只读体检，按市场类型逐个探测与报告（见 08 文档） |
+| `entry/preflight/account_check.go` | 启动前账户体检：`VerifyLiveAccounts` 对运行时市场集合绑定到券商的每个账户、在其交易的每个场所会话（每个市场类型一个）上运行 `checkAccountTypes`，返回错误（内嵌 provider 机器人失败即终止启动）；`CheckAccount` 对显式交易所返回无副作用的 `AccountCheckReport`（Hub 生产账户注册用）。检查项：交易/提币/IP 权限、余额与 `wallet_amounts` 对比、持仓/账户/保证金模式；`AccountCheckReport` 另给结构化的 `AccountMode`/`MarginMode`/`TradeAllowed`/`WithdrawAllowed`/`IPAny`。`account_report.go`：`checkAccountTypes` 是实盘启动与 `tool check-account` 共用的唯一实现（按市场类型逐个检查，含 `wallet_amounts` 下限规则）；`CheckAccounts` 为 `tool check-account` 的只读体检（见 08 文档） |
 
 ### runtime 中的 live 外壳 / 定时任务 / 脚本信号（非测试文件）
 
@@ -203,7 +203,7 @@
 - **`RuntimeLifecycle`**（`runtime/live_shell.go`）：`Context()`、`OnClose(fn)`（取消阶段执行）、`OnCloseWait(fn)`（等待阶段执行）。实现方为 `runtime.Runtime`，经 `runtimeShutdownLifecycle` 以 `ShellLifecycle` 交给 entry 注入的 `WebAPIStarter`（默认 `web.StartApi`）。
 - **关停两段式**：`OnClose` 注册的停止钩子在取消阶段运行；`runShutdownPhases`（由 `OnCloseWait` 注册）调用 `stopAndJoinRegisteredResources`，逆序先 stop 后 join。关停开始后再注册的钩子立即执行。
 - **`runtimeRunGate`**（`runtime/live_crons.go`）：包装 `sync.Mutex`，`run` 用 `TryLock`（重入则跳过本次 cron）。
-- **`accCheckResult`**（`entry/preflight/account_check.go`）：权限三元组（`*Allowed`/`*Known`）、IP、持仓/账户/保证金模式、余额摘要、`errors`（触发禁用）与 `warns`（仅告警）。
+- **`accCheckResult`**（`entry/preflight/account_check.go`）：权限三元组（`*Allowed`/`*Known`）、IP、持仓/账户/保证金模式、余额摘要与读到的余额（`balances`，供多市场类型的资金下限使用）、`errors`（触发禁用）与 `warns`（仅告警）。
 - **`TradeCloseRequest` / `TradeCloseResult`**（`biz/control/trade_close.go`）：CLI 平仓请求（Accounts/Pairs/Strategies 过滤、Exchange、Confirmed）与结果计数。
 
 ## 关键流程
@@ -511,7 +511,16 @@ K 线延迟监控只在交易时段内告警：时段日历品种的收数进度
 
 1. 组合根（`runtime`）创建 `Runtime`，经 `NewShell` 绑定：`trader.NewTrader` → 校验 `deps.Markets` → `bindShellRuntime` 注册 `OnCloseWait(runShutdownPhases)`，scheduler 取自 lifecycle（若实现 `Scheduler()`）或 `deps.Scheduler`。
 2. 入口调用 `StartWebAPI`（`api_server` 启用时启动仪表盘；停止/等待钩子经 `runtimeShutdownLifecycle` 注册），再按需 `startup` 钩子、`StartExecutionRobotCrons`；`PublishSeries` 把行情行推给仪表盘订阅者。
-3. 账户检查：内嵌 provider 的机器人由 `entry/launcher.go` 的 `Launcher.verify` 调 `preflight.VerifyLiveAccounts`（`Hooks.Verify` 可替换），任一账户出错即返回 `live account check failed: …` 并终止启动（execution 管理器不识别 `NoTrade`，故不用置位方式）；Hub 生产账户注册时由 `entry/hub_account_check.go:verifyHubProductionAccount` 调 `preflight.CheckAccount`（无副作用），在构造适配器、账本之前执行。Hub 检查的硬错误：无交易权限（交易所报告时）、余额/账户权限拉取失败、对冲（双向）持仓模式；仅告警：允许提币、IP 不受限；交易所不报告持仓模式时告警并依赖适配器对对冲持仓的拒绝。不重复的项：余额相对 `wallet_amounts` 的 1/3 规则（传入空预期；首次注册的 `BootstrapCapital` 已核对已结算现金与声明资金）；保证金模式（`marginAware=false`）。干跑（dry_run）账户无凭据，不检查。
+3. 账户检查：内嵌 provider 的机器人由 `entry/launcher.go` 的 `Launcher.verify` 调 `preflight.VerifyLiveAccounts`（`Hooks.Verify` 可替换，仅测试使用），任一账户出错即返回 `live account check failed: …` 并终止启动（execution 管理器不识别 `NoTrade`，故不用置位方式）。规则：
+   - 检查对象由市场集合决定：运行时市场把账户绑定到某个券商会话即检查，与账户簿中有无该账户的配置、是否标 `no_trade` 无关；账户交易的每个会话（每个市场类型一个）都检查，与 `tool check-account` 同一实现（`checkAccountTypes`）。
+   - 以账户为单位：任一市场类型失败则整个账户失败，不存在“通过的市场照常交易、失败的被忽略”。
+   - 检查无法执行即失败（fail closed）：场所不可达、凭据被拒、市场表加载失败、余额或权限读取失败、运行时状态缺失（`deps`/`Core` 为空）。日志与错误文本去掉调用栈并遮蔽账户凭据。
+   - 只有无可交易之物才不检查：非真实运行（`dry_run`，`Core.IsReal()` 为假；`test` 环境按真实检查）；没有任何带券商的市场绑定该账户（记 Info 日志）。
+   - `wallet_amounts` 资金下限：账户只声明一个市场类型时该类型钱包须达到金额的 1/3；声明多个时取各类型钱包中最大的一个比较（统一账户在每个类型上报告同一余额，相加会重复计数；配置不在钱包间拆分金额），不达标则各声明类型均失败。
+   - 同一次运行的各账户机器人并发启动，`verifyGate`（`entry/launcher.go`，`LiveEnv.start` 为内嵌拓扑创建）使任何机器人在全部账户通过检查之前不越过 verify 阶段；一个失败或运行取消即放行其余机器人并使其报错退出。
+   - 实际启动路径上，一个执行账户只驱动一个场所会话：绑定多个市场类型的账户在 `resolveAccountVenue` 即被拒绝（`one execution account drives one venue session`），到不了 verify；多类型检查因此主要服务于 `tool check-account` 与直接调用 `VerifyLiveAccounts` 的装配。
+
+   Hub 生产账户注册时由 `entry/hub_account_check.go:verifyHubProductionAccount` 调 `preflight.CheckAccount`（无副作用），在构造适配器、账本之前执行。Hub 检查的硬错误：无交易权限（交易所报告时）、余额/账户权限拉取失败、对冲（双向）持仓模式；仅告警：允许提币、IP 不受限；交易所不报告持仓模式时告警并依赖适配器对对冲持仓的拒绝。Hub 账户只接受 `prod` 与 `dry_run`（`decodeHubAccountConfig`），故 `Env != prod` 的提前返回只对应无凭据的 `dry_run`。不重复的项：余额相对 `wallet_amounts` 的 1/3 规则（传入空预期；首次注册的 `BootstrapCapital` 已核对已结算现金与声明资金）；保证金模式（`marginAware=false`）。干跑（dry_run）账户无凭据，不检查。
 4. 停止：`Runtime.Close` 取消 → `OnClose` 停止钩子；`runShutdownPhases` 逆序执行 stop 与 join 钩子。外壳不做清理收尾（订单管理器、策略、通知由 `Runtime` 自己关闭）。
 
 仪表盘从 `PublishSeries` 记录非预热行情到达时间，沿用对应运行时的进程状态。执行状态从内嵌账户或 Hub 账本快照读取。仅绑定 `HubAccountReader` 的因子机器人通过 `DashboardLedger` 的只读传输查询虚拟持仓、在途单与 Hub 支持的执行状态。状态和风险查询沿用账户鉴权。

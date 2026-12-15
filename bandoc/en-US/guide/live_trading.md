@@ -78,6 +78,15 @@ The spider and the bot talk through a versioned binary frame protocol: upgrade b
 
 Two read-only checks can run before the start (see [CLI JSON contract](./cli_json.md)): `bot tool validate-config --for live --config live.yml --json` checks statically everything a `trade` start decides without the network (run plan, strategies, `prod` credential fields, API access and roles, notification channels), needs no time range (neither do `trade` and `hub` when they start: both load the configuration with the same options, `entry.LiveLoadOptions`) and touches neither the network nor a database; `bot tool check-account --config live.yml --json` checks the accounts against their venues with the credentials of the configured `env` (`prod`), skips `dry_run` accounts because they have no credentials, places no order, takes no account lease and can run beside a running bot (credential validity, trade permission, position/margin mode, balances; one check per market type the configuration declares for the account, `--type` names types or `all`).
 
+A `trade` start (embedded accounts; a Hub account is checked by the Hub when it registers) runs the same account check for every account, with these rules:
+
+- Every market type the account trades is checked; one failing type fails the whole account and the robot does not start.
+- A check that cannot be performed (the venue is unreachable, the credentials are rejected, the market table or the balance cannot be read) is a failure: the start is never continued without it.
+- Nothing is checked only where nothing can be traded: `dry_run`, and an account no market with a broker is bound to.
+- `wallet_amounts` is one amount for the whole account: when the account trades one market type, the balance of that type's wallet must be at least a third of the amount; when it trades several, the wallet with the largest balance is compared (the amount is not split between wallets).
+- When the robots of several accounts start together, none continues before every account passed its check; one failing account stops them all.
+- One execution account drives one venue session: an account bound to several market types of one venue (spot plus contracts, say) is refused at the start; configure one account per market type.
+
 Prepare complete `hub.yml` and `live.yml` files using the shared-account guide. Check Hub listening, account registration, recovery/reconciliation and strategy warmup in the foreground first. After verification, use a process manager or background execution while retaining stdout/stderr:
 
 ```sh

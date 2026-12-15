@@ -19,7 +19,6 @@ const RuleOutsideSet = "outside-stable-set"
 // outsideWhy are the hints of the symbols real strategies still name after migration, by package name and symbol.
 var outsideWhy = map[string]string{
 	"orders.ProcessJobOrders": "engine API: the stable set has no call that processes the requests queued in an auxiliary callback",
-	"core.ApiClient":          "the caller record of the OnPostApi callback is not part of the stable set",
 	"core.DefaultDateFmt":     "write the layout string itself (\"2006-01-02 15:04:05\")",
 	"btime.UTCStamp":          "the engine clock is not part of the stable set: use the time of the current bar (s.Env.TimeStop)",
 	"btime.ToDateStr":         "use time.UnixMilli(ms).UTC().Format(layout)",

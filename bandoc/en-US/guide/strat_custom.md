@@ -204,7 +204,7 @@ type Handlers struct {
 	OnData              func(s *StratJob, ev *DataEvent) // the single data entry: main/auxiliary K-lines, custom/derived series, trades, order books, live K-lines; ev.Role tells them apart
 	OnBar               func(s *StratJob)                // sugar for the main K-line; when set, main events go to it and the rest still reach OnData
 	OnSymbols           func(items []string) []string
-	OnPostApi           FnOnPostApi
+	OnPostApi           FnOnPostApi // func(caller *ApiCaller, msg, jobs) error: caller holds User and Roles only, no API token
 	OnStartUp           func(s *StratJob)            // called before the first run
 	OnBatchJobs         func(jobs []*StratJob)                              // all jobs at this time, for batch entries/exits
 	OnBatchInfos        func(tf string, jobs map[int32]*JobEnv)             // all info jobs at this time, for batch processing (orders in it are not submitted automatically)

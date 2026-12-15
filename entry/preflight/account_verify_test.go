@@ -20,6 +20,10 @@ type accessExchange struct {
 	access *banexg.AccountAccess
 }
 
+func (e accessExchange) LoadMarkets(bool, map[string]interface{}) (banexg.MarketMap, *errs.Error) {
+	return nil, nil
+}
+
 func (e accessExchange) FetchBalance(map[string]interface{}) (*banexg.Balances, *errs.Error) {
 	return &banexg.Balances{}, nil
 }
@@ -81,6 +85,10 @@ func TestVerifyLiveAccountsSkipsNonRealEnv(t *testing.T) {
 type positionlessExchange struct {
 	banexg.Venue
 	access *banexg.AccountAccess
+}
+
+func (e *positionlessExchange) LoadMarkets(bool, map[string]interface{}) (banexg.MarketMap, *errs.Error) {
+	return nil, nil
 }
 
 func (e *positionlessExchange) FetchBalance(map[string]interface{}) (*banexg.Balances, *errs.Error) {

@@ -70,6 +70,8 @@ type MarketTypeResult struct {
 	Summary         string   `json:"summary,omitempty"`
 	Errors          []string `json:"errors"`
 	Warnings        []string `json:"warnings"`
+	// balances is the balance read on the type, for the floor over several types.
+	balances *banexg.Balances
 }
 
 // AccountResult is the check of one account: one MarketTypeResult per selected market type of its venue.
@@ -209,38 +211,20 @@ func CheckAccounts(ctx context.Context, cfg *config.Config, secrets []string, op
 		case check.Accounts[plan.name].Secret(plan.venue, env).Empty():
 			result.Status, result.Reason = AccountSkipped, SkipNoCredentials
 		default:
-			// the balance floor of wallet_amounts is one amount for the account: it is checked where the configuration
-			// trades the account on a single market type. With several declared types the funds may sit in any of
-			// their wallets, so no single wallet is held to the floor.
-			declared := map[string]bool{}
+			sessions := make([]typeSession, 0, len(plan.probes))
 			for _, probe := range plan.probes {
-				if len(probe.labels) > 0 && !probe.notOffered {
-					declared[sessionMarketType(markets.Get(probe.label).Trade.Exchange())] = true
-				}
-			}
-			for _, probe := range plan.probes {
-				one := MarketTypeResult{Markets: append([]string{}, probe.labels...), Errors: []string{}, Warnings: []string{}}
+				session := typeSession{labels: probe.labels}
 				if probe.notOffered {
-					one.MarketType, one.Status, one.Reason = probe.label, AccountSkipped, SkipTypeNotOffered
-					result.MarketTypes = append(result.MarketTypes, one)
-					continue
+					session.notOffered = probe.label
+				} else {
+					session.exchange = markets.Get(probe.label).Trade.Exchange()
 				}
-				exchange := markets.Get(probe.label).Trade.Exchange()
-				one.MarketType = sessionMarketType(exchange)
-				if at := slices.IndexFunc(result.MarketTypes, func(r MarketTypeResult) bool { return r.MarketType == one.MarketType }); at >= 0 {
-					// a market without a type and one that names the venue's default are the same account
-					result.MarketTypes[at].Markets = append(result.MarketTypes[at].Markets, one.Markets...)
-					continue
-				}
-				var expected map[string]float64
-				if len(probe.labels) > 0 && len(declared) == 1 {
-					expected = check.WalletAmounts
-				} else if len(probe.labels) > 0 && len(check.WalletAmounts) > 0 {
-					one.Warnings = append(one.Warnings, fmt.Sprintf("wallet_amounts floor not checked: the account trades %d market types and the amount is not split between their wallets", len(declared)))
-				}
-				checkOne(ctx, &one, exchange, plan.name, expected, check.QuoteCurrencies(), loaded)
+				sessions = append(sessions, session)
+			}
+			result.MarketTypes = checkAccountTypes(ctx, "", plan.name, sessions, check.WalletAmounts, check.QuoteCurrencies(), loaded)
+			for i := range result.MarketTypes {
+				one := &result.MarketTypes[i]
 				one.Errors, one.Warnings, one.Summary = scrub(one.Errors), scrub(one.Warnings), scrub([]string{one.Summary})[0]
-				result.MarketTypes = append(result.MarketTypes, one)
 			}
 			result.Status = accountStatus(result.MarketTypes)
 		}
@@ -255,6 +239,104 @@ func CheckAccounts(ctx context.Context, cfg *config.Config, secrets []string, op
 	report.Checked = len(report.Results) - report.Skipped
 	report.OK = report.Failed == 0
 	return report, nil
+}
+
+// typeSession is one venue session an account is checked on: one market type of its venue.
+type typeSession struct {
+	exchange banexg.Venue
+	// marketType is the declared type of the session's markets, used when the session does not report its own.
+	marketType string
+	// labels are the markets of the account on the session; empty when the type was only selected by the caller.
+	labels []string
+	// notOffered names a market type the venue's adapter reads no account for: it is reported as skipped.
+	notOffered string
+}
+
+// checkAccountTypes is THE account check: a live start (VerifyLiveAccounts) and `tool check-account`
+// (CheckAccounts) both run it over the venue sessions of an account, one per market type, and get one result per
+// type. Sessions of the same type fold into one result. Each session's market table is loaded once (a public
+// read; cached when the session already holds it), then balance, permissions, position, account and margin mode
+// are read with CheckAccount's rules. The texts are not scrubbed: the caller knows the secrets.
+//
+// The balance floor of wallet (`wallet_amounts`, one amount per coin for the whole account) applies to the
+// declared market types (sessions with labels) only. With one declared type its wallet must hold a third of the
+// amount. With several, the largest of their wallets must: a unified account reports the same balance on every
+// type, so adding the wallets up would count it several times, and the amount is not split between wallets by
+// the configuration. A floor that is missed fails every declared type.
+func checkAccountTypes(ctx context.Context, lang, account string, sessions []typeSession, wallet map[string]float64, settleCoins []string, loaded map[banexg.Venue]error) []MarketTypeResult {
+	results := make([]MarketTypeResult, 0, len(sessions))
+	types := make([]string, len(sessions))
+	declared := map[string]bool{}
+	for i, session := range sessions {
+		if session.notOffered != "" {
+			continue
+		}
+		if types[i] = sessionMarketType(session.exchange); types[i] == "" {
+			types[i] = session.marketType
+		}
+		if len(session.labels) > 0 {
+			declared[types[i]] = true
+		}
+	}
+	for i, session := range sessions {
+		one := MarketTypeResult{MarketType: types[i], Markets: append([]string{}, session.labels...), Errors: []string{}, Warnings: []string{}}
+		if session.notOffered != "" {
+			one.MarketType, one.Status, one.Reason = session.notOffered, AccountSkipped, SkipTypeNotOffered
+			results = append(results, one)
+			continue
+		}
+		if at := slices.IndexFunc(results, func(r MarketTypeResult) bool { return r.MarketType == one.MarketType && r.Status != AccountSkipped }); at >= 0 {
+			// a market without a type and one that names the venue's default are the same account
+			results[at].Markets = append(results[at].Markets, one.Markets...)
+			continue
+		}
+		var expected map[string]float64
+		if len(session.labels) > 0 && len(declared) == 1 {
+			expected = wallet
+		}
+		checkOne(ctx, lang, &one, session.exchange, account, expected, settleCoins, loaded)
+		results = append(results, one)
+	}
+	if len(declared) > 1 {
+		jointBalanceFloor(lang, results, wallet)
+	}
+	return results
+}
+
+// jointBalanceFloor holds an account that trades several market types to wallet_amounts: per coin, the largest
+// wallet of the declared types must reach a third of the amount. A type whose balance could not be read has
+// already failed and takes no part.
+func jointBalanceFloor(lang string, results []MarketTypeResult, wallet map[string]float64) {
+	coins := make([]string, 0, len(wallet))
+	for coin, amount := range wallet {
+		if amount > 0 {
+			coins = append(coins, coin)
+		}
+	}
+	sort.Strings(coins)
+	for _, coin := range coins {
+		best, bestType, read := 0.0, "", false
+		for _, one := range results {
+			if len(one.Markets) == 0 || one.balances == nil {
+				continue
+			}
+			if total := balanceTotal(one.balances, coin); !read || total > best {
+				best, bestType = total, one.MarketType
+			}
+			read = true
+		}
+		if !read || best >= wallet[coin]/3 {
+			continue
+		}
+		text := fmt.Sprintf(accMsg(lang, "balance_below_wallet_amounts_third_all", "Balance below 1/3 of wallet_amounts on every market type: %s largest %.8g (%s) < %.8g"),
+			coin, best, bestType, wallet[coin]/3)
+		for i := range results {
+			if len(results[i].Markets) > 0 && results[i].Status != AccountSkipped {
+				results[i].Errors = append(results[i].Errors, text)
+				results[i].Status = AccountFailed
+			}
+		}
+	}
 }
 
 // marketTypeSelection validates the requested market types and names the selection.
@@ -370,8 +452,13 @@ func accountStatus(results []MarketTypeResult) string {
 }
 
 // checkOne loads the market table of the session once (a public read, as at a live start) and runs the account
-// check on it.
-func checkOne(ctx context.Context, result *MarketTypeResult, exchange banexg.Venue, name string, expected map[string]float64, settleCoins []string, loaded map[banexg.Venue]error) {
+// check on it. A table that cannot be loaded fails the type: the venue could not be asked.
+func checkOne(ctx context.Context, lang string, result *MarketTypeResult, exchange banexg.Venue, name string, expected map[string]float64, settleCoins []string, loaded map[banexg.Venue]error) {
+	if exchange == nil {
+		result.Status = AccountFailed
+		result.Errors = append(result.Errors, "exchange is not configured")
+		return
+	}
 	loadErr, seen := loaded[exchange]
 	if !seen {
 		if _, err := exchange.LoadMarkets(false, map[string]any{banexg.ParamContext: ctx}); err != nil {
@@ -385,7 +472,9 @@ func checkOne(ctx context.Context, result *MarketTypeResult, exchange banexg.Ven
 		return
 	}
 	marginAware := banexg.IsContract(result.MarketType) || result.MarketType == banexg.MarketMargin
-	report := CheckAccount(exchange, name, expected, settleCoins, marginAware)
+	res := runAccountCheck(lang, exchange, name, expected, settleCoins, marginAware)
+	report := accountReport(lang, name, res)
+	result.balances = res.balances
 	result.PositionMode, result.AccountMode, result.MarginMode = report.PosMode, report.AccountMode, report.MarginMode
 	result.TradeAllowed, result.WithdrawAllowed, result.IPAny = report.TradeAllowed, report.WithdrawAllowed, report.IPAny
 	result.Summary = report.Summary

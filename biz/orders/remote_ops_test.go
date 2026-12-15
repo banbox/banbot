@@ -93,7 +93,7 @@ func TestRemoteOpsIdempotencyRateLimitAndReadOnly(t *testing.T) {
 			service, job, manager, command := remoteOpsFixture(t)
 			command.Action = action
 			var callbacks atomic.Int32
-			job.Strat.OnPostApi = func(client *core.ApiClient, msg map[string]any, jobs map[string]map[string]*strat.StratJob) error {
+			job.Strat.OnPostApi = func(client *strat.ApiCaller, msg map[string]any, jobs map[string]map[string]*strat.StratJob) error {
 				callbacks.Add(1)
 				if client.User != "admin" || jobs["acc"][command.Job.Pair+"_"+command.Job.TF] != job ||
 					msg["action"] != control.RemoteActionSetJobParams || msg["params"].(map[string]float64)["period"] != 6 {
@@ -179,7 +179,7 @@ func TestRemoteOpsForceEnterUnknownDispatchResultIsNotResubmitted(t *testing.T) 
 func TestRemoteOpsParameterValidationAndDurableAudit(t *testing.T) {
 	service, job, _, command := remoteOpsFixture(t)
 	command.Action = control.RemoteActionSetJobParams
-	job.Strat.OnPostApi = func(*core.ApiClient, map[string]any, map[string]map[string]*strat.StratJob) error { return nil }
+	job.Strat.OnPostApi = func(*strat.ApiCaller, map[string]any, map[string]map[string]*strat.StratJob) error { return nil }
 	for actor, value := range map[string]float64{"fraction": 5.5, "out-of-range": 21, "unacknowledged": 9} {
 		command.Actor = actor
 		command.Params = map[string]float64{"period": value}
