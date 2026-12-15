@@ -1211,7 +1211,7 @@
             "string",
             "null"
           ],
-          "description": "questdb or timescale; auto-detected when empty.",
+          "description": "questdb or timescale; when empty it is taken from the port (8812 questdb, 5432 timescale, otherwise QuestDB is assumed). Always set it: tool validate-config warns when it is unset. Neither value makes banbot install anything.",
           "enum": [
             "questdb",
             "timescale"

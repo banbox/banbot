@@ -6,6 +6,7 @@ import (
 	"github.com/banbox/banbot/cli/cmdkit"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/entry"
+	"github.com/banbox/banbot/orm/storage"
 	"github.com/spf13/cobra"
 )
 
@@ -27,7 +28,10 @@ type ValidateConfigResult struct {
 	StrategyCount int      `json:"strategy_count"`
 	// Execution is the effective execution declaration per traded account, `--for live` of a time-series run only.
 	Execution []entry.LiveExecution `json:"execution,omitempty"`
-	Problems  []config.Issue        `json:"problems"`
+	// Storage is the backend the database section resolves to, `--for live` and `--for backtest` only: db_type or
+	// port, whether it is a local QuestDB that is installed or running, and whether a start would need an install.
+	Storage  *storage.BackendReport `json:"storage,omitempty"`
+	Problems []config.Issue         `json:"problems"`
 }
 
 // ValidateConfig statically validates one configuration the way a backtest submission does and returns every
@@ -78,6 +82,9 @@ func ValidateConfigFor(load *config.LoadOptions, purpose string, skipStrategyNam
 		res.Problems = loadProblems(err)
 		return res
 	}
+	if purpose != ValidateForConfig {
+		defer attachStorage(res, spec)
+	}
 	// Layer findings (secret_in_user_config) are warnings: they ride along with whatever else is found.
 	defer func() { res.Problems = append(res.Problems, spec.LayerIssues()...) }()
 	// The configuration rules run first, on a copy: they need no strategy and report every field they reject.
@@ -117,6 +124,19 @@ func ValidateConfigFor(load *config.LoadOptions, purpose string, skipStrategyNam
 		res.Problems = append(res.Problems, config.Issue{Code: warning.Code, Message: warning.Message, Severity: config.SeverityWarning})
 	}
 	return res
+}
+
+// attachStorage adds the static storage report and its warnings: an unset db_type, and a local QuestDB that is
+// neither running nor installed (a start then fails with storage_backend_missing; banbot installs nothing itself).
+func attachStorage(res *ValidateConfigResult, spec *config.Spec) {
+	report := storage.InspectBackend(spec.View().Database, spec.DataDir())
+	if report == nil {
+		return
+	}
+	res.Storage = report
+	for _, p := range report.Problems {
+		res.Problems = append(res.Problems, config.Issue{Code: p.Code, Field: p.Field, Message: p.Message, Severity: config.SeverityWarning})
+	}
 }
 
 func usesMarkets(cfg *config.Config) bool {

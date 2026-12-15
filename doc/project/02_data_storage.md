@@ -148,7 +148,9 @@
 | bulk_insert.go / ilp.go | 批量写入：`RowSource`（`Next/Fill/Err`，复用行缓冲，不物化 `[]any`）与 `BulkInsert`。PG 走 `CopyFrom`；QuestDB 优先走 ILP（官方 `go-questdb-client` HTTP 发送器，`database.ilp_addr`，默认取 url 主机 + 9000；`BarFamily` 声明列类型，数值按列类型转换，NULL 省略列，每 5 万行一次请求），遇到 ILP 无法表示的值，或请求失败且 `Idempotent`（K 线表按 `(sid, ts)` 去重）时回落为参数化多行 INSERT（占位符串按 `(列数, 行数)` 缓存于 `Storage`）。ILP 失败后 30 秒内跳过 ILP。写入异步，依赖读取前由调用方经 qdbx 等待可见 |
 | metadata_migration.go / metadata_version.go | QuestDB 增量迁移；微秒级元数据版本预留（进程锁 + highwater 文件） |
 | questdb_bool.go | QuestDB 连接的布尔参数编码（`questBoolCodec`，由连接池 `AfterConnect` 安装） |
-| questdb.go | 本机 QuestDB 安装、启动、端口等待、server.conf |
+| questdb.go | 启动本机**已安装**的 QuestDB（`startLocalQuestDB`，只在数据库主机为回环地址时由 `pgConnPoolForConfig` 调用）、端口等待、server.conf、`BackendMissingError`（`core.ErrStorageBackendMissing`）。不下载、不安装 |
+| questdb_install.go | 唯一的安装入口 `InstallQuestDB(ctx, InstallOptions{NetOff, Client, URL, Dir})`：已装则 `existing`；`NetOff` 在任何请求前返回 `errs.CodeNetDisable`；macOS 有 Homebrew 时 `brew install questdb`，否则下载发布包解压（`/opt/questdb` 或 `~/.local/share/questdb`）。只由 `bot tool install-questdb` 调用，`OpenStorage` 不可达 |
+| backend_report.go | `InspectBackend(dbCfg, dataDir)`：不登录数据库、不下载，静态判定后端（`db_type`/端口/假定）、是否本机、本机 QuestDB 是否已安装/在监听、`NeedsInstall`，并给出 `db_type_unset`/`db_type_ambiguous`/`storage_backend_missing` 警告；`tool validate-config --for live|backtest` 的 `storage` 字段与警告来源 |
 | quest_rewrite.go | 把 `qdbx.Swapper` 接到 `*Queries`：重写快照校验、`replaceVerifiedQuestTable`、`SwapError` 到 `ErrDb*` 的映射 |
 | compact.go | 压缩 worker（`Storage.StartCompactWorker/StopCompactWorker`）、LATEST BY 去重重写、CTAS 与经 `qdbx.Swapper` 的替换；压缩状态属于 `Storage` |
 | lock_root.go | `CompactProcessLockRootForIdentity`：identity 到租约目录的映射 |
@@ -1048,7 +1050,7 @@ K 线只存原始价；复权全部由因子线在读取后计算。
 - **强制删除分区**：`storage.ParseQuestDBMissingPartitionRepair` 命中错误时修复语句为 `ALTER TABLE ... FORCE DROP PARTITION LIST ...`，不做快照校验。
 - **PG K 线写入**：`CopyFrom` 失败后回滚到保存点、DELETE 窗口再重试 COPY（同一事务内），假定输入按时间升序。旧 `banexg.Kline` 写入接口走同一路径。
 - **TimescaleDB 库内聚合不携带扩展列**：`refreshAggPg`/`refreshAggSessionPg` 只聚合表族列；QuestDB 的 Go 聚合会把源表的扩展列带到目标表（`ensureQuestKlineExtraColumns`）。
-- **后端判定**：空 `db_type` 且端口既非 8812 也非 5432 时先按 QuestDB 试探：能连上则以 `tables()` 探针判定，探针失败改用 TimescaleDB；连不上时读写打开会按 QuestDB 走本机自启动（`ensureQuestDB`），只读打开直接报错。存储 identity（`orm/storage/storage_identity.go`）对空 `db_type` 且非 8812 端口一律视为非 QuestDB。建议显式配置 `db_type`。
+- **后端判定**：空 `db_type` 且端口既非 8812 也非 5432 时先按 QuestDB 试探：能连上则以 `tables()` 探针判定，探针失败改用 TimescaleDB；连不上时：读写打开且数据库主机是本机（`isLoopbackHost`）才按 QuestDB 启动已安装的版本（`startLocalQuestDB`），未安装返回 `core.ErrStorageBackendMissing`（CLI 码 `storage_backend_missing`，退出码 4，消息写明 `bot tool install-questdb`）；只读打开与远程主机直接报 `ErrDbConnFail`。**任何路径都不下载或安装软件**（见 `questdb_install.go`，`--net-off` 与否一样）；TimescaleDB 没有任何安装/启动动作。存储 identity（`orm/storage/storage_identity.go`）对空 `db_type` 且非 8812 端口一律视为非 QuestDB。建议显式配置 `db_type`：`InspectBackend` 对未设置给出警告（`validate-config` 的 `storage.source` 为 `port`/`assumed_probe`）。
 - **显示名按场所报告**：名称来自各场所自己的 API，没有的语言就没有（不翻译、不回退）；用户名称经 `tool instrument-names import` 导入。见 §15。
 - **部分查询把数据库错误当作“无数据”**（如 `GetKlineRange` 一类），调用方需自行区分。
 - **SID 与订阅去重键**：`Key()` 与 `StreamKey.String` 作为 map key 使用（`strat/data_subs.go`、`data/source/subscription_plan.go`），修改格式需两侧同步检查。

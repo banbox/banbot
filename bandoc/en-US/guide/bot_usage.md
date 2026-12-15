@@ -57,7 +57,7 @@ bot backtest --datadir /path/to/data --config experiment.yml
 bot backtest --datadir /path/to/data --no-default --config experiment.yml
 ```
 
-Common flags include `--logfile`, `--level`, and `--max-pool-size`; diagnostic flags include `--cpu-profile`, `--mem-profile`, and `--net-off`. Supporting commands also expose `--dlock`. `--net-off` neither validates data coverage nor supplies missing history.
+Common flags include `--logfile`, `--level`, and `--max-pool-size`; diagnostic flags include `--cpu-profile`, `--mem-profile`, and `--net-off`. Supporting commands also expose `--dlock`. `--net-off` neither validates data coverage nor supplies missing history. It guarantees that nothing is downloaded or installed (QuestDB, Web UI assets): a missing storage backend fails with `storage_backend_missing` and no request is made. No command installs software implicitly, with or without `--net-off`; installation happens only through the explicit commands `bot tool install-questdb` and `bot tool install-ui` (both accept `--net-off` and then refuse before any request). `trade` serves the API only when the Web UI assets are missing and never downloads them; `bot web` fetches them itself when the network is on.
 
 ## Development WebUI and Hub
 

@@ -3,7 +3,7 @@
 banbot supports rich candlestick processing tools including downloading, importing, exporting, deleting, and correcting.
 
 ## Candlestick Storage Core
-banbot supports QuestDB and TimescaleDB for storing candlestick and other time-series data. When using QuestDB, banbot can download and install it locally; TimescaleDB must be deployed by the user. Both backends support the download, import, export, deletion, and correction tools on this page. See [Database](../guide/database.md) for configuration.
+banbot supports QuestDB and TimescaleDB for storing candlestick and other time-series data. When using QuestDB, install it explicitly with `bot tool install-questdb` (banbot never downloads or installs by itself); TimescaleDB must be deployed by the user. Both backends support the download, import, export, deletion, and correction tools on this page. See [Database](../guide/database.md) for configuration.
 
 To achieve a good balance between storage space and reading efficiency, only `1m,5m,15m,1h,1d` time periods are stored. Strategies can use periods such as `3m` or `4h` that can be aggregated from available base periods. Unstored periods are aggregated dynamically from smaller periods; minute bars cannot produce real second-level data.
 

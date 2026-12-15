@@ -6,7 +6,7 @@ banbot stores market data, time-series data, and related metadata in QuestDB or 
 
 | Backend | Suitable for | Deployment |
 | --- | --- | --- |
-| QuestDB | Quick local setup focused on market-data writes and reads | When the default local port is unavailable, banbot can automatically download and start QuestDB |
+| QuestDB | Quick local setup focused on market-data writes and reads | Install it explicitly with `bot tool install-questdb` (or yourself); when it is not running locally, banbot starts the installed one |
 | TimescaleDB | Existing PostgreSQL infrastructure managed by operations teams | Deploy PostgreSQL and the TimescaleDB extension yourself first |
 
 Do not alternate between backends for different bots using the same `BanDataDir`. The table structures and data files are not directly interchangeable; plan export, conversion, and import separately before migrating.
@@ -26,7 +26,7 @@ database:
   # ilp_addr: 127.0.0.1:9000  # HTTP endpoint for ILP bulk writes (default: url host, port 9000; "off" disables)
 ```
 
-When a connection fails and the backend is identified as QuestDB, banbot attempts to install and start QuestDB on the machine running the bot; it does not deploy a remote server. Automatic installation supports macOS, Linux, and Windows and requires network access on first use. Preinstall the database for offline use. The automatically started database uses `<BanDataDir>/qdbdata`. For remote failures, check the target service, address, port, and credentials first; local startup cannot recover a remote service.
+No banbot command downloads or installs software implicitly (`trade`, `hub`, `backtest`, `spider`, `web`, MCP and every `tool` subcommand alike, with or without `--net-off`). QuestDB has exactly one installation entry point: `bot tool install-questdb` (Homebrew first on macOS, otherwise the release tarball under `/opt/questdb` or `~/.local/share/questdb`; an existing installation is left alone; with `--net-off` it refuses before any request, exit code 5 / `net_error`). When a connection fails, the backend is QuestDB and the database host is this machine (`127.0.0.1`, `localhost`, `::1`, a unix socket), a read-write open starts the **installed** QuestDB (data directory `<BanDataDir>/qdbdata`, which needs `--datadir` or `BanDataDir`); when none is installed it fails with `storage_backend_missing` (exit code 4) whose message names what is missing and the command to run. A read-only open (`tool db-migrate --plan`, the read model) and a remote host never start anything: the failure is `db_conn_failed`. For offline machines install the database beforehand or use TimescaleDB (banbot never installs or starts TimescaleDB).
 
 `qdb_mem_pct` defaults to 0.3 and `qdb_max_mem_mb` to 16384. They tune locally started QuestDB, rather than imposing a hard limit on an existing remote service or the whole process. The ratio uses total system memory; zero or invalid ratios fall back to the default.
 
@@ -153,7 +153,7 @@ Using `database.sid_registry_url`: QuestDB has neither a sequence nor a unique c
 
 ## Automatic Detection
 
-When `db_type` is not set, banbot detects the backend from the connection port: `8812` is treated as QuestDB, and `5432` as PostgreSQL/TimescaleDB; other ports are probed further. New configurations should always set `db_type` for readable and stable behavior.
+When `db_type` is not set, banbot detects the backend from the connection port: `8812` is treated as QuestDB, and `5432` as PostgreSQL/TimescaleDB; on other ports QuestDB is assumed and probed after connecting. Always set `db_type` in new configurations: the `tool validate-config --for live` result (and `--for backtest`) carries `storage` (`backend`, `source` = `db_type`/`port`/`assumed_probe`, `local`, `questdb_installed`, `questdb_listening`, `needs_install`) and warns `db_type_unset`/`db_type_ambiguous` for an unset `db_type`; a local QuestDB that is neither running nor installed gets a `storage_backend_missing` warning (no database login, no download: only files and a local port are checked), so the deployer sees it before the start.
 
 ## Time-Series Semantics
 

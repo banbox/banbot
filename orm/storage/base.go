@@ -162,12 +162,13 @@ func pgConnPoolForConfig(ctx context.Context, dbCfg *config.DatabaseConfig, data
 	defer pingCancel()
 	if err_ = dbPool.Ping(pingCtx); err_ != nil {
 		dbPool.Close()
-		if questDB && !readOnly {
-			if ensureErr := ensureQuestDB(dbCfg, port, dataDir); ensureErr != nil {
+		if questDB && !readOnly && isLoopbackHost(poolCfg.ConnConfig.Host) {
+			// only a QuestDB that already is on this machine is started; nothing is downloaded or installed here
+			if ensureErr := startLocalQuestDB(dbCfg, port, dataDir); ensureErr != nil {
 				return nil, false, ensureErr
 			}
 		} else {
-			return nil, false, errs.New(core.ErrDbConnFail, err_) // a read-only open never starts a server
+			return nil, false, errs.New(core.ErrDbConnFail, err_) // a read-only or remote open never starts a server
 		}
 		// Retry after QuestDB is started.
 		retryCtx, retryCancel := context.WithTimeout(ctx, 10*time.Second)

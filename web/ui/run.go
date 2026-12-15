@@ -11,6 +11,7 @@ import (
 
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/pkg/fsx"
+	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
 	"github.com/gofiber/fiber/v2"
 	"go.uber.org/zap"
@@ -18,25 +19,56 @@ import (
 
 const downUrlTpl = "https://github.com/banbox/banbot/releases/download/{tag}/dist.zip"
 
-// ServeStaticAt serves UI assets from a runtime-owned data directory. Each
-// caller passes the data directory of its own run.
-func ServeStaticAt(app *fiber.App, dataDir, sysLang string) error {
+// Options decide what ServeStaticAt may do when the UI assets are missing or stale.
+type Options struct {
+	// Download lets ServeStaticAt fetch the assets from the release page. Only the interactive `bot web` sets it;
+	// `trade` and every unattended command leave it false and serve what is installed (`tool install-ui` installs).
+	Download bool
+	// Client downloads the archive; nil uses http.DefaultClient (tests inject a recorder).
+	Client *http.Client
+	// URL replaces the release URL (tests and mirrors).
+	URL string
+}
+
+func (o Options) client() *http.Client {
+	if o.Client != nil {
+		return o.Client
+	}
+	return http.DefaultClient
+}
+
+// assetState reports what the data directory holds: reDown 0 = current, 1 = missing, 2 = stale.
+func assetState(uiDistDir string) (reDown int, errMsg string) {
+	indexPath := filepath.Join(uiDistDir, "index.html")
+	oldVer, err2 := fsx.ReadTextFile(filepath.Join(uiDistDir, "version.txt"))
+	if !fsx.Exists(indexPath) {
+		return 1, "$uidist/index.html not exists"
+	}
+	if err2 != nil || oldVer != core.UIVersion {
+		return 2, "uidist is too old"
+	}
+	return 0, ""
+}
+
+// missingAssetsError builds the typed error of an absent UI distribution that nothing may download.
+func missingAssetsError(uiDistDir string) error {
+	return errs.NewMsg(core.ErrIOReadFail, "Web UI assets are not installed in %s and this command never downloads them: run `bot tool install-ui` once (needs network), or start `bot web`", uiDistDir)
+}
+
+// ServeStaticAt serves UI assets from a runtime-owned data directory. Each caller passes the data directory of
+// its own run. Without opts.Download nothing is fetched: stale assets are served with a warning, and missing
+// assets are an error the caller may treat as "no UI".
+func ServeStaticAt(app *fiber.App, dataDir, sysLang string, opts Options) error {
 	uiDistDir := filepath.Join(dataDir, "uidist")
 	indexPath := filepath.Join(uiDistDir, "index.html")
 	verPath := filepath.Join(uiDistDir, "version.txt")
-	oldVer, err2 := fsx.ReadTextFile(verPath)
-	reDown := 0
-	errMsg := ""
-	if !fsx.Exists(indexPath) {
-		reDown = 1
-		errMsg = "$uidist/index.html not exists"
-	} else if err2 != nil || oldVer != core.UIVersion {
-		reDown = 2
-		errMsg = "uidist is too old"
-	}
-	if reDown > 0 {
-		err := downNewUI(errMsg, uiDistDir, verPath, dataDir, sysLang)
-		if err != nil {
+	if reDown, errMsg := assetState(uiDistDir); reDown > 0 {
+		if !opts.Download {
+			if reDown == 1 {
+				return missingAssetsError(uiDistDir)
+			}
+			log.Warn("uidist is too old and is not updated by this command; run `bot tool install-ui` to update it")
+		} else if err := downNewUI(errMsg, uiDistDir, verPath, dataDir, sysLang, opts); err != nil {
 			if fsx.Exists(indexPath) {
 				// 有旧的UI，继续使用不中断
 				log.Warn("update to new uidist fail", zap.Error(err))
@@ -49,9 +81,28 @@ func ServeStaticAt(app *fiber.App, dataDir, sysLang string) error {
 	return nil
 }
 
-func downNewUI(errMsg, uiDistDir, verPath, dataDir, sysLang string) error {
+// InstallAt is the explicit installation of the UI assets (`tool install-ui`): it downloads them when they are
+// missing or stale and does nothing when they are current. netOff refuses before any request.
+func InstallAt(dataDir, sysLang string, netOff bool, opts Options) (installed bool, err error) {
+	uiDistDir := filepath.Join(dataDir, "uidist")
+	reDown, errMsg := assetState(uiDistDir)
+	if reDown == 0 {
+		return false, nil
+	}
+	if netOff {
+		return false, errs.NewMsg(errs.CodeNetDisable, "installing the Web UI assets needs the network, but --net-off is set")
+	}
+	if err = downNewUI(errMsg, uiDistDir, filepath.Join(uiDistDir, "version.txt"), dataDir, sysLang, opts); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+func downNewUI(errMsg, uiDistDir, verPath, dataDir, sysLang string, opts Options) error {
 	downUrl := strings.Replace(downUrlTpl, "{tag}", core.UIVersion, 1)
-	if sysLang == "zh-CN" {
+	if opts.URL != "" {
+		downUrl = opts.URL
+	} else if sysLang == "zh-CN" {
 		// 对简体中文的环境，使用gitee下载，避免访问外网可能失败
 		downUrl = strings.Replace(downUrl, "github", "gitee", 1)
 	}
@@ -66,7 +117,7 @@ func downNewUI(errMsg, uiDistDir, verPath, dataDir, sysLang string) error {
 
 	// 下载zip文件
 	zipPath := filepath.Join(tmpDir, "dist.zip")
-	resp, err := http.Get(downUrl)
+	resp, err := opts.client().Get(downUrl)
 	if err != nil {
 		return err
 	}
@@ -77,7 +128,7 @@ func downNewUI(errMsg, uiDistDir, verPath, dataDir, sysLang string) error {
 			// 非github下载404，尝试从github下载
 			downUrl = strings.Replace(downUrl, "gitee", "github", 1)
 			log.Warn("download 404, retry from github")
-			resp, err = http.Get(downUrl)
+			resp, err = opts.client().Get(downUrl)
 			if err != nil {
 				return err
 			}

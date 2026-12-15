@@ -53,7 +53,7 @@
 | | `catalog_commands.go`、`symbols.go`、`venues.go`、`market_snapshot.go`、`instrument_names.go`、`capabilities.go` | 目录与场所查询：`tool markets/calendar/ranges/sid`（`sid export`/`verify`）、`symbols`、`venues`、`market-snapshot`、`instrument-names import`、`capabilities`。 |
 | | `market_block.go`、`suggest_values.go` | `tool market-block`（`config.MarketBlockYAML`，离线）与 `tool suggest-values`（`readmodel.SuggestValues`，只读已存数据）。 |
 | | `bars_commands.go`、`fx_commands.go`、`reference_rows.go`、`expr_catalog.go` | 存储数据的只读查询：`tool bars`、`fx-rates`、`fin-rows`/`constituents`/`yield-curve`、`expr-catalog`。 |
-| | `db_migrate.go`、`query_commands.go`、`validate_config.go`、`check_account.go`、`position_mode.go`、`config_upgrade.go`、`migrate_strategy.go`、`sdk_imports.go`、`list_strats.go` | 环境、配置与策略工程：`tool db-migrate`、`doctor`、`task-status`、`validate-config`、`check-account`、`config-upgrade`、`migrate-strategy`、`sdk-imports`、`list-strats`。 |
+| | `db_migrate.go`、`query_commands.go`、`validate_config.go`、`check_account.go`、`position_mode.go`、`config_upgrade.go`、`migrate_strategy.go`、`sdk_imports.go`、`list_strats.go` | 环境、配置与策略工程：`tool db-migrate`、`install-questdb`/`install-ui`（`install_questdb.go`、`install_ui.go`：仅有的下载安装入口，见 02「后端判定」与 ServeStaticAt）、`doctor`、`task-status`、`validate-config`、`check-account`、`config-upgrade`、`migrate-strategy`、`sdk-imports`、`list-strats`。 |
 | | `query_report.go`、`backtest_compare.go`、`factor_analysis.go`、`audit.go` | 结果与审计：`tool backtest-summary`、`compare-backtests`（见「确定性结果比对」）、`factor-analysis`、`data-audit`（子命令 `refresh-review`、`funding`）。 |
 | `cli/tool/offline` | `perf.go`、`tick.go`、`xlsx.go` | 不依赖运行时的离线工具（`internal/archtest` 的 L0 包）：`CalcFilePerfs`（`tool calc-perfs`）、Tick 格式转换与 Tick 合成 1m K 线（`tick convert/to-kline`）。说明见 [02](02_data_storage.md)。 |
 | `cli/mcp` | `mcp.go`、`mcp_{config,install,connect,doctor,gateway,skills}.go`（及 `mcp_doctor_http.go`、`mcp_install_{unix,other}.go`） | `mcp` stdio 服务；`mcp config/scaffold/install/connect/token/doctor/gateway/skills`：客户端配置与受管条目安装、诊断、脚手架、远程配对与令牌、只读网关、技能安装。不依赖 `entry`。 |
@@ -239,7 +239,7 @@ banbot tool compare-backtests /path/to/left-run /path/to/right-run
 | `live/access/auth.go` | 公开接口（`/login`、`/auth_options`、`/captcha_challenge`、`/ping`、`/strat_call`）、JWT 签发与中间件、策略回调鉴权。`login_guard.go` 限流锁定与客户端 IP，`turnstile.go` Turnstile 校验与 `auth_options`，`pow_captcha.go` 内置 PoW 验证码。 |
 | `live/gwlink/regapi.go`、`live/common/runtime.go` | `/api/bot` 路由登记（`Link.RegApiBiz`；余额、订单、统计、收益、平仓、延迟开仓、配置、日志、下载交易记录各在领域包）。`common.WrapAccount` 做账户角色校验，默认拒绝：请求未携带账户授权（`accounts` 本地值缺失，即未经鉴权中间件）返回 403；仅经 `RegisterBotAPI` 挂载的路由视为鉴权委托给调用方而放行。 |
 | `live/ops_read.go`、`live/gwlink/mounts.go`、`live/dashboard/ops_read.go` | `OpMounts`（供 opgen）；`gwlink.Link.ApiMounts` 汇总 `/api/bot` 全部操作并构建 OpenAPI 文档；`get_bot_version`、`get_risk_summary` 等在 `dashboard/ops_read.go`，`get_agent_order` 在 `orders/agent_api.go`；`common.Core.RequestPrincipal`/`AccountPrincipal` 把请求解析为 `op.Principal`。 |
-| `ui/run.go` | `ServeStaticAt`：检查 `uidist/version.txt` 与 `core.UIVersion` 是否一致，不一致则下载 `dist.zip`（GitHub，简体中文环境用 Gitee）并解压。 |
+| `ui/run.go` | `ServeStaticAt(app, dataDir, lang, Options)`：检查 `uidist/version.txt` 与 `core.UIVersion` 是否一致；仅 `Options.Download`（`bot web` 且未 `--net-off`）时下载 `dist.zip`（GitHub，简体中文环境用 Gitee）并解压；`InstallAt` 是 `tool install-ui` 的显式安装。 |
 
 `web/*` 子包在本章的归属：`base`、`wshub`、`op`、`connect`、`credential`、`opgen`、`ui`、`main.go` 见上表；`dev/*` 与 `live/*` 的包布局见「开发 Web 包布局」「实盘 API 包布局」；`approval` 见「实盘审批包」；`mcp`、`mcp/pairing`、`mcp/gateway`、`scriptmcp` 见开发端 MCP 与「独立只读 MCP 网关」；`agent` 与 `agent/model` 见「浏览器助手」与 2.5；`inspect` 见 4.7「只读定时巡检」；`workspace/*` 见 4.7 的工作区包说明。
 
@@ -456,6 +456,7 @@ banbot tool compare-backtests /path/to/left-run /path/to/right-run
 | `tool position-mode --account NAME --set oneway\|hedge [--env prod\|test]` | `{schema_version, switched:[{account, venue, market_type, policy, before, after, changed, issue}]}`（`schema_version` 1）。显式切换交易所账户的持仓模式（取账户发送租约：机器人运行中时失败，类型化错误 `account_in_use`；租约键、目录与生产机器人的围栏发送器相同，见 `entry.senderLeaseDir`、`exgmarket.Venue.SessionIdentity`、`preflight.holdAccount`；场所在有持仓或挂单时拒绝，类型化错误 `open_positions_or_orders`、`no_permission`、`unsupported`）；切换后按账户策略重新判定，仍不符合时 `issue` 非空且退出码 2。运行中的机器人从 Dashboard 切换。 |
 | `tool check-account [--account NAME] [--env prod\|test] [--type TYPE,…\|all] [--no-env-expand]` | `{schema_version, env, selection, ok, checked, failed, skipped, accounts:[{account, venue, status, reason, market_types:[…]}]}`（`schema_version` 3：市场类型项新增 `position_policy`、`position_issue`）。任一账户的任一市场类型失败时退出码 2，结果仍在 `data`。见下「`check-account` 的只读账户检查」。 |
 | `tool config-upgrade FILE\|- [--out F] [--bt-compat auto\|never\|always]` | 把旧形态（v0.9.x 及更早）的配置 YAML 升级为当前形态：`{schema_version, changed, valid, applied[{rule,from,to}], removed[{key,reason}], review[{key,reason}], notes[{key,message}], yaml}`（`config.UpgradeReport` + `yaml`，`config_upgrade.go`）。`yaml` 原样携带输入中的值（含凭据），报告部分只有键路径与原因。`-` 读 stdin；`--out` 把 YAML 写入文件（0600，不得等于输入文件）。`valid:false` 时退出码 2 且仍返回 `data`。错误码 `config_unreadable`、`config_not_yaml`、`output_failed`。升级器 `config.UpgradeConfig`（`config/upgrade.go`）见 [01](01_foundation.md)，形状由 `testdata/config_upgrade.golden.json` 固定。 |
+| `tool validate-config --for live\|backtest` 的 `storage` | `storage.InspectBackend` 的结果 `{backend, source(db_type\|port\|assumed_probe), local, questdb_installed, questdb_listening, needs_install}`；警告 `db_type_unset`、`db_type_ambiguous`、`storage_backend_missing`（`validate_config.go` 的 `attachStorage`，不放进 `InspectLiveRunSpec`）。 |
 | `tool db-migrate [--plan\|--apply]` | `{schema_version, mode("plan"\|"apply"), applied, resulting_version, plan, instruments_completed}`（`db_migrate.go`）。`plan` 为命令开始时的待执行计划：`current_version`/`target_version`/`pending_versions`/`requires_migrate` 与每步的 `version`/`seq`/`kind`/`tables`/`destructive`/`description`/`affected_rows`。默认（`--plan`）以只读存储打开，不执行、不写入。`--apply` 以 `auto_create=true, migrate=true` 执行（含破坏性步骤），随后调用 `catalog.CompleteCarriedCurrencies`：从旧 `exsymbol` 带入的“无事实”品种（`Instrument.Factless()`）按代码补上 base/quote/settle（`symbolCurrencies`，通用符号解析、无场所特例），经 `SaveInstruments` 写新版本（QuestDB 等写入可见，超时即错误且不回退，可重复执行），`instruments_completed` 为写入数；tick/lot/日历等规则字段需场所品种表，留待第一次行情同步，读模型以 `facts_pending` 标明。错误码 `database_unavailable`、`plan_failed`、`read_only`、`migration_failed`、`instrument_completion_failed`（结构已迁移、补全失败，重跑 `--apply`）。迁移机制见 [02「配置项与外部依赖」](02_data_storage.md#配置项与外部依赖)，形状由 `testdata/db_migrate.golden.json` 固定。 |
 
 *`validate-config` 的检查层次*（`validate_config.go` `ValidateConfigFor`；前一层有错误则不运行后一层）：
@@ -578,7 +579,7 @@ banbot tool compare-backtests /path/to/left-run /path/to/right-run
   2. `UsageError` → `invalid_arguments`（根命令的 flag 错误、`cmdkit.Command` 的 `Validate` 错误）。
   3. `orm.DBError.Kind` → `db_backend`、`db_not_found`、`db_conflict`、`db_not_visible`、`db_schema`、`db_canceled`、`db_read_only`、`db_migration_required`（待执行步骤含破坏性迁移而未显式允许，或 `auto_create` 关闭时库里没有 banbot 结构；处理方式是 `tool db-migrate --apply`，见 [02](02_data_storage.md)）。
   4. 类型化 `config.Issue` → `bad_config`，`detail` 为第一条问题的规则码，`field` 为其字段路径。
-  5. `*errs.Error` 的数值码：`core.Err*`（`coreCodes` 表，含 `ErrFactsMissing` → `facts_missing`）与 banexg 的 `errs.Code*`（`exgCodes` 表），`cmdkit.CodeOf(code)` 合并查询。映射到 `internal_error` 的码（`ErrRunTime`/`CodeRunTime`）不在此返回，继续向下判定，故以运行期码包裹的取消报 `canceled`。
+  5. `*errs.Error` 的数值码：`core.Err*`（`coreCodes` 表，含 `ErrFactsMissing` → `facts_missing`、`ErrStorageBackendMissing` → `storage_backend_missing`）与 banexg 的 `errs.Code*`（`exgCodes` 表），`cmdkit.CodeOf(code)` 合并查询。映射到 `internal_error` 的码（`ErrRunTime`/`CodeRunTime`）不在此返回，继续向下判定，故以运行期码包裹的取消报 `canceled`。
   6. 不带数值码的类型化错误（`typedCode`）：`config.RunPlanError` → `bad_config`（`detail` 为规则名）、`qdbx.TimeoutError` → `db_not_visible`、`qdbx.SwapError` → `db_backend`、`orm.SeriesByteLimitError` → `out_of_resource`、`readmodel.ConnectError` → `bad_config`/`db_conn_failed`、`ledger.ErrUnsupported`（含 `UnsupportedError`）→ `not_supported`、`fsroot.ErrEscape` → `invalid_path`、`readmodel.ErrArgument` → `invalid_param`。
   7. `context` 取消/超时 → `canceled`/`timeout`。
   8. cobra 参数错误的文本前缀（`usagePrefixes`）→ `invalid_arguments`。
@@ -591,7 +592,7 @@ banbot tool compare-backtests /path/to/left-run /path/to/right-run
   | 1 | 内部/未分类 | `internal_error`、`command_failed`、`out_of_resource`、`cache_error`、`codec_error` |
   | 2 | 用法或查询失败 | `invalid_arguments`、`query_failed` |
   | 3 | 配置或输入值 | `bad_config`、`invalid_path`、`invalid_timeframe`、`invalid_symbol`、`invalid_bars`、`invalid_addr`、`invalid_cost`、`invalid_param`、`invalid_data`、`not_supported`、`data_not_found` |
-  | 4 | 数据库（含库内数据缺失） | `db_backend`、`db_not_found`、`db_conflict`、`db_not_visible`、`db_schema`、`db_read_only`、`db_migration_required`、`db_conn_failed`、`db_read_failed`、`db_exec_failed`、`db_unique_violation`、`facts_missing` |
+  | 4 | 数据库（含库内数据缺失） | `db_backend`、`db_not_found`、`db_conflict`、`db_not_visible`、`db_schema`、`db_read_only`、`db_migration_required`、`db_conn_failed`、`db_read_failed`、`db_exec_failed`、`db_unique_violation`、`facts_missing`、`storage_backend_missing` |
   | 5 | 网络/远端 | `net_error`、`net_timeout`、`remote_error`、`rate_limited` |
   | 6 | 文件 IO | `io_read_failed`、`io_write_failed`、`eof` |
   | 7 | 取消或超时 | `canceled`、`timeout`、`db_canceled` |
@@ -1257,7 +1258,7 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 审批与熔断事件的 `approval_notify` 取值见 [真实账户审批与熔断](05_biz_orders_live.md#真实账户审批与熔断)。
 
 ### 4.9 前端静态资源
-`ServeStaticAt`（`web/ui/run.go`）从数据目录的 `uidist` 提供前端：`uidist/index.html` 不存在或 `version.txt` 与 `core.UIVersion`（`core/data.go`）不一致时，调用 `downNewUI` 下载 `releases/download/{UIVersion}/dist.zip` 并解压到 `uidist`，再写入 `version.txt`。简体中文环境（`zh-CN`）优先 Gitee，Gitee 返回 404 时回退 GitHub。下载失败而旧 `uidist` 仍在时记警告并继续使用旧版，否则启动返回错误。构建与发布步骤见 [7.8 修改前端 web/ui](#78-修改前端-webui)。
+`ServeStaticAt`（`web/ui/run.go`）从数据目录的 `uidist` 提供前端：`uidist/index.html` 不存在或 `version.txt` 与 `core.UIVersion`（`core/data.go`）不一致时，仅在 `Options.Download` 为真时调用 `downNewUI` 下载 `releases/download/{UIVersion}/dist.zip` 并解压到 `uidist`，再写入 `version.txt`；`Download` 只有 `bot web`（`web/dev`，核心未 `NetDisabled`）设置。`trade`（`web/live`）传零值 `Options{}`：不下载，`uidist` 缺失时 `ServeStaticAt` 返回 `core.ErrIOReadFail` 类型化错误（名为 `bot tool install-ui`），live 服务只记警告并仅提供 API，过期的 `uidist` 照常使用并告警。`InstallAt` 供 `bot tool install-ui [--datadir] [--net-off]`，`--net-off` 在请求前返回 `errs.CodeNetDisable`。简体中文环境（`zh-CN`）优先 Gitee，Gitee 返回 404 时回退 GitHub。`bot web` 下载失败而旧 `uidist` 仍在时记警告并继续使用旧版，否则启动返回错误。构建与发布步骤见 [7.8 修改前端 web/ui](#78-修改前端-webui)。
 
 前端页面结构、主题与外壳、导航分组、数值与时间格式、命令面板、K 线图与各页行为约定见 [web/ui/README.md](../../web/ui/README.md)。与后端契约相关的约束：
 
@@ -1658,7 +1659,7 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 完整的命令与 flag 清单以 `cli/testdata/cli_surface.golden` 为准（`TestCLISurfaceGolden`），JSON 查询命令的参数见 §4.1「CLI 查询的 JSON 契约」。
 
 - 根级：`--error-format text|json`（持久 flag，可写在子命令前或后）、`--version`。
-- 通用（`cmdkit.Common`，运行类命令共有）：`--datadir`、`--config`（可多次）、`--config-data`、`--no-default`、`--no-env-expand`（`${VAR}` 报 `env_expand_disabled`，不读进程环境）、`--tz`、`--logfile`、`--level`、`--max-pool-size`、`--cpu-profile`、`--mem-profile`（pprof 服务监听 `:6060`）、`--net-off`；`--dlock`（`cmdkit.Deadlock`）只在嵌入该组的命令上。
+- 通用（`cmdkit.Common`，运行类命令共有）：`--datadir`、`--config`（可多次）、`--config-data`、`--no-default`、`--no-env-expand`（`${VAR}` 报 `env_expand_disabled`，不读进程环境）、`--tz`、`--logfile`、`--level`、`--max-pool-size`、`--cpu-profile`、`--mem-profile`（pprof 服务监听 `:6060`）、`--net-off`（不发网络请求，并保证不下载、不安装任何软件：缺存储后端报 `storage_backend_missing`；没有命令会隐式安装，安装只经 `tool install-questdb`/`tool install-ui`）；`--dlock`（`cmdkit.Deadlock`）只在嵌入该组的命令上。
 - `backtest`：`--mode weights|events`（覆盖因子 `execution.mode`）、`--separate`、`--out`、`--order-lifecycle`（在时序回测报告旁写 `order-lifecycle.jsonl`）、进度参数 `--prg`、`--progress-format text|json`、`--progress-fd`（见 §4.1「机器可读的进度与错误」）。
 - `trade`：`--dry-run`（用历史输入与模拟执行回放因子与混合策略）、`--live-provider`（覆盖注册的因子实盘绑定）。
 - `hub`（别名 `spider`）：`--execution-socket`（默认 `<datadir>/execution/hub.sock`；必须是绝对路径，受 Unix socket 路径长度限制，见 [06](06_execution.md)）。

@@ -276,7 +276,7 @@ INSERT/CTAS 完成后数据仍可能不可读。依赖新数据的流程必须�
 ## 数据库连接相关
 
 ### OpenStorage
-`storage.OpenStorage` 按数据库配置打开一个由调用方持有的连接池（`*Storage`），不修改包级全局状态。QuestDB 本机不可达时会尝试自动安装启动。
+`storage.OpenStorage` 按数据库配置打开一个由调用方持有的连接池（`*Storage`），不修改包级全局状态。QuestDB 本机不可达时只会启动已安装的版本，未安装返回 `core.ErrStorageBackendMissing`（`storage_backend_missing`）；安装只经 `storage.InstallQuestDB`（`bot tool install-questdb`）。
 
 参数：
 - `ctx context.Context` - 上下文对象

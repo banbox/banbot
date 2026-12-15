@@ -276,7 +276,7 @@ See [Custom Time-Series Data](../guide/custom_data.md) and [Database](../guide/d
 ## Database Connection Related
 
 ### OpenStorage
-`storage.OpenStorage` opens a caller-owned connection pool (`*Storage`) from a database config without modifying package-level globals. When a local QuestDB is unreachable, it tries to install and start it automatically.
+`storage.OpenStorage` opens a caller-owned connection pool (`*Storage`) from a database config without modifying package-level globals. When a local QuestDB is unreachable it only starts an installed one and otherwise returns `core.ErrStorageBackendMissing` (`storage_backend_missing`); installation is only `storage.InstallQuestDB` (`bot tool install-questdb`).
 
 Parameters:
 - `ctx context.Context` - Context object
