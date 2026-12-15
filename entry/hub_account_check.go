@@ -29,7 +29,7 @@ import (
 // registration, so it is not repeated. Dry-run accounts have no credentials and
 // are never checked.
 func verifyHubProductionAccount(exchange banexg.Venue, request hub.HubAccountRegistration, credential *config.AccountConfig, exchangeName, positionPolicy string) error {
-	if request.Env != core.RunEnvProd {
+	if !core.RealEnv(request.Env) {
 		return nil
 	}
 	if exchange == nil {
@@ -37,7 +37,7 @@ func verifyHubProductionAccount(exchange banexg.Venue, request hub.HubAccountReg
 	}
 	account := request.Account.Account
 	report := preflight.CheckAccount(exchange, account, nil, []string{request.Account.SettlementDomain}, false, positionPolicy)
-	secrets := hubSecretStrings(credential, exchangeName)
+	secrets := hubSecretStrings(credential, exchangeName, request.Env)
 	errorsOut := make([]string, 0, len(report.Errors)+1)
 	for _, msg := range report.Errors {
 		errorsOut = append(errorsOut, redactSecrets(msg, secrets))
@@ -51,11 +51,11 @@ func verifyHubProductionAccount(exchange banexg.Venue, request hub.HubAccountReg
 	return nil
 }
 
-func hubSecretStrings(credential *config.AccountConfig, exchangeName string) []string {
+func hubSecretStrings(credential *config.AccountConfig, exchangeName, env string) []string {
 	if credential == nil {
 		return nil
 	}
-	secret := credential.Secret(exchangeName, core.RunEnvProd)
+	secret := credential.Secret(exchangeName, env)
 	// every secret of the block: key, secret, password, token and the venue-specific extras
 	return append([]string{secret.APIKey, secret.APISecret}, secret.SecretValues()...)
 }

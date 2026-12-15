@@ -774,7 +774,7 @@ accounts:
 | 键 | 类型 | 默认值 | 约束 | 说明 |
 | --- | --- | --- | --- | --- |
 | `name` | string |  |  | 机器人名称，用于在消息通知中区分不同机器人 |
-| `env` | string | dry_run | `prod` / `test` / `dry_run` | 运行环境：prod 生产网络，test 测试网络，dry_run 模拟实盘交易 |
+| `env` | string | dry_run | `prod` / `test` / `dry_run` | 运行环境：prod 生产网络，test 交易场所的测试网/沙盒/模拟交易（订单真实发往测试环境，使用 accounts.&lt;name>.test 凭据；K 线仍取自生产），dry_run 模拟实盘交易 |
 | `leverage` | number |  | >= 0 | 杠杆倍数，仅合约市场有效 |
 | `margin_mode` | string |  |  | 合约保证金模式 cross(全仓,默认)/isolated(逐仓)；可被 accounts.&lt;名>.margin_mode、markets.&lt;标签>.margin_mode 覆盖；现货忽略 |
 | `limit_vol_secs` | integer | 10 | >= 0 | 按成交量取订单簿价格的过期时间，单位：秒 |

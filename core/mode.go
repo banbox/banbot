@@ -64,6 +64,14 @@ func (e EnvKind) String() string {
 	return RunEnvDryRun
 }
 
+// Real reports whether the environment sends orders to a venue session: production, or the venue's own test
+// environment (testnet, sandbox or demo trading). dry_run trades on paper.
+func (e EnvKind) Real() bool { return e == EnvProd || e == EnvTest }
+
+// RealEnv is EnvKind.Real for a wire name: "prod" and "test" send orders to a venue session, "dry_run" and an
+// unset or unknown name do not.
+func RealEnv(env string) bool { return ParseEnv(env).Real() }
+
 // ParseEnv maps a wire name to an EnvKind; an unknown or empty name is EnvDryRun.
 func ParseEnv(name string) EnvKind {
 	switch name {

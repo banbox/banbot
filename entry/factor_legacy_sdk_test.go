@@ -43,7 +43,7 @@ func TestFactorLegacySDKDelayedQuotesAllowFreshEntryAndExplicitExit(t *testing.T
 		t.Fatal(err)
 	}
 	defer borrow.Release()
-	embedded, err := hub.NewEmbeddedHub(ctx, borrow.Service(), 20*time.Millisecond)
+	embedded, err := hub.NewEmbeddedHub(ctx, "prod", borrow.Service(), 20*time.Millisecond)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -70,8 +70,37 @@ func TestNewMarketsPassesAllCredentialFieldsToTheVenue(t *testing.T) {
 	}
 }
 
+// A test run opens two sessions of the venue: the trading session on the test environment with the test
+// credentials only, and the public data session on production without any credential, so a prod key never reaches
+// a test host nor a test key a production host.
 func TestNewMarketsSelectsCredentialsOfTheEnvironment(t *testing.T) {
-	got := newCredsTestMarkets(t, credsTestConfig(), MarketOptions{Env: core.RunEnvTest, RealAccounts: true})
+	factory := &venueFactory{build: map[string]func(string) banexg.Venue{"fakex": brokerBuilder}}
+	markets, err := NewMarkets(credsTestConfig(), MarketOptions{Env: core.RunEnvTest, RealAccounts: true, New: factory.New})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(markets.Close)
+	if len(factory.calls) != 2 {
+		t.Fatalf("factory calls = %d, want the trading and the data session", len(factory.calls))
+	}
+	var trade, data map[string]interface{}
+	for _, call := range factory.calls {
+		if call.options[banexg.OptEnv] == core.RunEnvTest {
+			trade = call.options
+		} else {
+			data = call.options
+		}
+	}
+	if trade == nil || data == nil {
+		t.Fatalf("want one test session and one production session, got %#v", factory.calls)
+	}
+	if _, has := data[banexg.OptAccCreds]; has || data[banexg.OptEnv] != nil {
+		t.Fatalf("the data session of a test run must be public production: %#v", data)
+	}
+	if markets.First().Data.Key == markets.First().Trade.Key {
+		t.Fatal("the data and the trading session of a test run must be distinct sessions")
+	}
+	got := trade[banexg.OptAccCreds].(map[string]map[string]interface{})
 	want := map[string]interface{}{banexg.OptApiKey: "tk", banexg.OptApiSecret: "ts", banexg.OptPassword: "",
 		banexg.OptRefreshToken: "tr"}
 	if !reflect.DeepEqual(got["main"], want) {
@@ -80,6 +109,32 @@ func TestNewMarketsSelectsCredentialsOfTheEnvironment(t *testing.T) {
 	blank := map[string]interface{}{banexg.OptApiKey: "", banexg.OptApiSecret: "", banexg.OptPassword: "", banexg.OptNoTrade: true}
 	if !reflect.DeepEqual(got["watch"], blank) {
 		t.Fatalf("an account without test credentials got %#v, want %#v", got["watch"], blank)
+	}
+	for _, creds := range got {
+		for _, field := range []string{banexg.OptApiKey, banexg.OptApiSecret, banexg.OptToken} {
+			if v, _ := creds[field].(string); v == "pk" || v == "ps" || v == "pt" || v == "wt" {
+				t.Fatalf("a production credential reached the test session: %s=%v", field, v)
+			}
+		}
+	}
+}
+
+// The production run opens one session for data and orders, never the test environment.
+func TestNewMarketsProductionSharesOneSessionWithoutTestOptions(t *testing.T) {
+	factory := &venueFactory{build: map[string]func(string) banexg.Venue{"fakex": brokerBuilder}}
+	markets, err := NewMarkets(credsTestConfig(), MarketOptions{Env: core.RunEnvProd, RealAccounts: true, New: factory.New})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(markets.Close)
+	if len(factory.calls) != 1 || factory.calls[0].options[banexg.OptEnv] != nil || markets.First().Data.Key != markets.First().Trade.Key {
+		t.Fatalf("prod calls = %#v", factory.calls)
+	}
+	creds := factory.calls[0].options[banexg.OptAccCreds].(map[string]map[string]interface{})
+	for name, c := range creds {
+		if v, _ := c[banexg.OptApiKey].(string); v == "tk" {
+			t.Fatalf("account %s carries the test key in production", name)
+		}
 	}
 }
 

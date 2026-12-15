@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/core"
 	datasource "github.com/banbox/banbot/data/source"
 	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/ledger"
@@ -36,8 +37,8 @@ func newBanexgFactorLiveBinding(ctx context.Context, exchange banexg.Venue, snap
 		return binding, errors.New("factor: live exchange configuration required")
 	}
 	cfg := snapshot.View()
-	if cfg.Env != "prod" {
-		return binding, errors.New("factor: banexg live binding requires env: prod")
+	if !core.RealEnv(cfg.Env) {
+		return binding, errors.New("factor: banexg live binding requires env: prod or test")
 	}
 	// exchange is the session of the account's broker (accountVenue): the identity of the execution account is
 	// that session, whatever other markets the runtime reads.

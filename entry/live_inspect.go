@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/internal/defs"
 	rpc "github.com/banbox/banbot/notify/channel"
@@ -34,7 +35,7 @@ func (r *LiveInspection) Failed() bool {
 //  1. The run plan (NewRunPlan): live env, engine routes, accounts of the policies, topology.
 //  2. The strategies the binary must hold: registered time-series names, factor definitions and the
 //     resource-free factor live plan (planFactorLiveRun). InspectOptions.SkipStrategyNames leaves this out.
-//  3. In prod every traded account carries the credential fields its broker requires (config.CheckCredentials).
+//  3. In prod and test every traded account carries the credential fields its broker requires (config.CheckCredentials).
 //  4. The API access settings and roles (Config.LiveAccessIssues) and the notification channels
 //     (rpc.CheckChannels).
 //
@@ -91,15 +92,16 @@ func inspectFactorLive(spec *config.Spec, plan RunPlan, opts InspectOptions) []c
 	return nil
 }
 
-// liveCredentialIssues requires, in prod, the credential fields of the broker of every traded account. A dry_run
-// account trades on the paper ledger and holds none.
+// liveCredentialIssues requires, in prod and test, the credential fields of the broker of every traded account,
+// from the block of the run's environment (`accounts.<name>.prod` or `.test`: a prod key is never read for a test
+// run, nor the reverse). A dry_run account trades on the paper ledger and holds none.
 func liveCredentialIssues(u *config.Config, accounts []string) []config.Issue {
-	if u.Env != "prod" {
+	if !core.RealEnv(u.Env) {
 		return nil
 	}
 	var issues []config.Issue
 	for _, name := range accounts {
-		field := "accounts." + name + ".prod"
+		field := "accounts." + name + "." + u.Env
 		broker, err := accountBroker(u, name)
 		if err != nil {
 			issues = append(issues, *config.NewIssue(config.CodeAccountVenue, "accounts."+name+".venue", "%s", err.Error()))
@@ -107,12 +109,20 @@ func liveCredentialIssues(u *config.Config, accounts []string) []config.Issue {
 		}
 		secret := u.Accounts[name].Secret(broker, u.Env)
 		if secret.Empty() {
-			issues = append(issues, *config.NewIssue(config.CodeAccountCredentials, field, "account %s has no production credentials for venue %s", name, broker))
+			issues = append(issues, *config.NewIssue(config.CodeAccountCredentials, field, "account %s has no %s credentials for venue %s", name, envNoun(u.Env), broker))
 		} else if err := config.CheckCredentials(broker, secret); err != nil {
 			issues = append(issues, *config.NewIssue(config.CodeAccountCredentials, field, "%s", err.Error()))
 		}
 	}
 	return issues
+}
+
+// envNoun names a real environment in a credential message: "production" or "TESTNET".
+func envNoun(env string) string {
+	if env == core.RunEnvTest {
+		return config.TestnetMarker
+	}
+	return "production"
 }
 
 // livePlanIssues types a refusal of the run plan: a typed issue as it is, a run-plan rule under its rule name,

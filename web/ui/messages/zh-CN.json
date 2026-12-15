@@ -1844,6 +1844,7 @@
 	"nav_switch_account": "切换账户",
 	"nav_main": "主导航",
 	"env_prod": "实盘",
+	"env_test": "测试网（TESTNET）",
 	"env_dry_run": "模拟盘",
 	"nav_dev_workbench": "研究工作台",
 	"dr_download_data": "下载数据",

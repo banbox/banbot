@@ -65,7 +65,7 @@ func NewHubWithRecovery(factory HubAccountFactory, path string) (*Hub, error) {
 			return nil, errors.New("execution: invalid recovery registry")
 		}
 		for _, record := range records {
-			if record.Account.Validate() != nil || (record.Env != "prod" && record.Env != "dry_run") || r.records[record.Account].Env != "" {
+			if record.Account.Validate() != nil || !ValidEnv(record.Env) || r.records[record.Account].Env != "" {
 				_ = h.Close()
 				return nil, errors.New("execution: invalid recovery account identity")
 			}

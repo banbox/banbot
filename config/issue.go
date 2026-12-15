@@ -72,6 +72,7 @@ const (
 	// Live-run rules (`tool validate-config --for live`).
 	CodeLivePlanInvalid       = "live_plan_invalid"
 	CodeAccountCredentials    = "account_credentials_missing"
+	CodeVenueNoTestnet        = "venue_no_testnet"
 	CodeAPIServerInvalid      = "api_server_invalid"
 	CodeRoleUnknown           = "role_unknown"
 	CodeRPCChannelTypeUnknown = "rpc_channel_type_unknown"

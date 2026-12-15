@@ -1845,6 +1845,7 @@
 	"nav_main": "Main navigation",
 	"env_prod": "Live",
 	"env_dry_run": "Dry run",
+	"env_test": "TESTNET",
 	"nav_dev_workbench": "Research workbench",
 	"dr_download_data": "Download data",
 	"dr_tab_coverage": "Coverage",

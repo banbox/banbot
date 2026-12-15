@@ -136,14 +136,14 @@ func validateHubBridgeOptions(opts *Options) error {
 		// production robot whose Hub is an in-process port onto the very account
 		// this runtime borrows (ords.TSOrderMgr over hub.EmbeddedHub). Nothing else may differ.
 		bridge := opts.HubOrderBridge
-		if opts.SharedExecution == nil || opts.AccountOwnerKey == nil || *opts.AccountOwnerKey != bridge.Account || opts.SharedOrderBridge != nil || opts.FencedExecution != nil || opts.HubMarketData || !opts.SharedMarketData || opts.Env != core.RunEnvProd || opts.Mode != core.RunModeLive {
+		if opts.SharedExecution == nil || opts.AccountOwnerKey == nil || *opts.AccountOwnerKey != bridge.Account || opts.SharedOrderBridge != nil || opts.FencedExecution != nil || opts.HubMarketData || !opts.SharedMarketData || !core.RealEnv(opts.Env) || opts.Mode != core.RunModeLive {
 			return fmt.Errorf("runtime: local-account Hub bridge requires one production runtime borrowing the bridged account")
 		}
 		if err := bridge.Validate(); err != nil {
 			return err
 		}
 	} else if opts.HubOrderBridge != nil {
-		if opts.SharedExecution != nil || opts.SharedOrderBridge != nil || opts.FencedExecution != nil || opts.AccountOwnerKey != nil || opts.SharedMarketData || (opts.Env != core.RunEnvProd && opts.Env != core.RunEnvDryRun) || opts.Mode != core.RunModeLive && opts.Mode != core.RunModeData {
+		if opts.SharedExecution != nil || opts.SharedOrderBridge != nil || opts.FencedExecution != nil || opts.AccountOwnerKey != nil || opts.SharedMarketData || (!core.RealEnv(opts.Env) && opts.Env != core.RunEnvDryRun) || opts.Mode != core.RunModeLive && opts.Mode != core.RunModeData {
 			return fmt.Errorf("runtime: Hub bridge requires live/dry-run remote execution without local owner")
 		}
 		if err := opts.HubOrderBridge.Validate(); err != nil {
@@ -154,7 +154,7 @@ func validateHubBridgeOptions(opts *Options) error {
 }
 
 func validateHubMarketDataOptions(opts *Options, hasMarkets bool) error {
-	if opts.HubMarketData && (!hasMarkets || opts.SharedExecution != nil || opts.SharedOrderBridge != nil || opts.FencedExecution != nil || opts.AccountOwnerKey != nil || opts.SharedMarketData || (opts.Env != core.RunEnvProd && opts.Env != core.RunEnvDryRun) || (opts.Mode != core.RunModeLive && opts.Mode != core.RunModeData)) {
+	if opts.HubMarketData && (!hasMarkets || opts.SharedExecution != nil || opts.SharedOrderBridge != nil || opts.FencedExecution != nil || opts.AccountOwnerKey != nil || opts.SharedMarketData || (!core.RealEnv(opts.Env) && opts.Env != core.RunEnvDryRun) || (opts.Mode != core.RunModeLive && opts.Mode != core.RunModeData)) {
 		return fmt.Errorf("runtime: Hub public market data requires remote live/dry-run composition without local execution")
 	}
 	return nil
@@ -162,7 +162,7 @@ func validateHubMarketDataOptions(opts *Options, hasMarkets bool) error {
 
 func validateFencedExecOptions(opts *Options, hasMarkets bool) error {
 	if opts.FencedExecution != nil {
-		if opts.SharedExecution != nil || opts.AccountOwnerKey != nil || !hasMarkets || opts.Env != core.RunEnvProd || opts.Mode != core.RunModeLive && opts.Mode != core.RunModeOther {
+		if opts.SharedExecution != nil || opts.AccountOwnerKey != nil || !hasMarkets || !core.RealEnv(opts.Env) || opts.Mode != core.RunModeLive && opts.Mode != core.RunModeOther {
 			return fmt.Errorf("runtime: fenced execution requires one production TS exchange and no shared ledger")
 		}
 		if err := opts.FencedExecution.Validate(); err != nil {
@@ -194,7 +194,7 @@ func validateOwnerFoundationOptions(opts *Options, hasMarkets bool) error {
 		if err := opts.AccountOwnerKey.Validate(); err != nil {
 			return err
 		}
-		if (hasMarkets && !opts.SharedMarketData && opts.SharedOrderBridge == nil) || (opts.Mode != "" && opts.Mode != core.RunModeOther && !(opts.SharedMarketData && opts.Mode == core.RunModeLive) && opts.SharedOrderBridge == nil) || (opts.Env == core.RunEnvProd && (opts.SharedExecution == nil || !opts.SharedExecution.AuthoritativeSnapshot || (!opts.SharedMarketData && opts.SharedOrderBridge == nil))) {
+		if (hasMarkets && !opts.SharedMarketData && opts.SharedOrderBridge == nil) || (opts.Mode != "" && opts.Mode != core.RunModeOther && !(opts.SharedMarketData && opts.Mode == core.RunModeLive) && opts.SharedOrderBridge == nil) || (core.RealEnv(opts.Env) && (opts.SharedExecution == nil || !opts.SharedExecution.AuthoritativeSnapshot || (!opts.SharedMarketData && opts.SharedOrderBridge == nil))) {
 			return fmt.Errorf("runtime: account owner foundation supports non-trading composition only; shared trading bridge is not installed")
 		}
 	}

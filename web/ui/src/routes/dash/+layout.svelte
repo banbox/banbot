@@ -223,7 +223,7 @@
 					>
 					{#if $acc.env}
 						<span class="bb-env" class:is-prod={!dryRun}
-							>{dryRun ? m.env_dry_run() : m.env_prod()}</span
+							>{dryRun ? m.env_dry_run() : $acc.env === 'test' ? m.env_test() : m.env_prod()}</span
 						>
 					{/if}
 					<Icon name="chevron-updown" class="size-3.5 shrink-0" />

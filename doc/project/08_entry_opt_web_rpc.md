@@ -694,7 +694,7 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 5. 纯时序账户：
    - `prod`/`dry_run` 且声明了 `execution`（根级或账户级）时运行，缺少声明时报错（`timeSeriesLiveRoute`）。内嵌 `dry_run` 报 `dry_run requires Hub paper execution`。
    - 持有永续的账户必须有确定的资金费策略（`completeTimeSeriesAccount`）：`dry_run` 取 `venue-rate`（未写时的默认值；Hub 的 `paperFundingFeed` 按场所公布的资金费率结算，场所无费率源时记警告并按零）或 `explicit-zero`；`prod` 必须是 `required-stream`。不持有永续且未写时按 `explicit-zero`。
-6. 环境与市场类型：`runExplicitTradeSpecContext` 与 `planFactorLiveRun` 都拒绝 `prod`/`dry_run` 之外的环境，`env: test` 报 `testnet live trading is not supported by the execution path; use env: dry_run or prod`（`config.UnsupportedLiveEnvMessage`）。市场类型不在启动时拒绝，品种在账户注册时逐个接受或拒绝（`entry/account_venue.go` 的 `accountUnits`）。
+6. 环境与市场类型：`runExplicitTradeSpecContext` 与 `planFactorLiveRun` 接受 `prod`、`test`、`dry_run`（`config.ValidateLiveEnv`），`env: test` 额外要求每个交易场所有测试环境（`TestnetIssues`，否则 `venue_no_testnet`）与 `accounts.<name>.test` 凭据（`liveCredentialIssues`，字段 `accounts.<name>.test`，消息带 `TESTNET`）。市场类型不在启动时拒绝，品种在账户注册时逐个接受或拒绝（`entry/account_venue.go` 的 `accountUnits`）。
 
 ### 4.3.1 策略引擎（Engine / Composite）
 

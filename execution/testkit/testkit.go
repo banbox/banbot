@@ -59,7 +59,12 @@ func NewReplayHub(parent context.Context, service *account.SharedAccount, clock 
 }
 
 func NewEmbeddedHub(parent context.Context, service *account.SharedAccount, tick time.Duration) (*EmbeddedHub, error) {
-	return hub.NewEmbeddedHub(parent, service, tick)
+	return hub.NewEmbeddedHub(parent, "prod", service, tick)
+}
+
+// NewEmbeddedHubEnv is NewEmbeddedHub for a Hub account of env ("prod" or "test").
+func NewEmbeddedHubEnv(parent context.Context, env string, service *account.SharedAccount, tick time.Duration) (*EmbeddedHub, error) {
+	return hub.NewEmbeddedHub(parent, env, service, tick)
 }
 
 func NewLocalHubPort(h *Hub) *LocalHubPort { return hub.NewLocalHubPort(h) }

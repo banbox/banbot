@@ -143,7 +143,7 @@ func (s *Spec) ParsePath(path string) string {
 // DefaultAccount is the account of runs that name none: "default" outside prod, else the first tradable
 // account by name ("" without one).
 func (s *Spec) DefaultAccount() string {
-	if s == nil || s.cfg == nil || s.cfg.Env != core.RunEnvProd {
+	if s == nil || s.cfg == nil || !core.RealEnv(s.cfg.Env) {
 		return DefAcc
 	}
 	for _, name := range slices.Sorted(maps.Keys(s.cfg.Accounts)) {

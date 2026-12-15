@@ -331,7 +331,7 @@ A declaration says the engine has a path for the capability, not that a particul
 | --- | --- | --- | --- | --- | --- | --- |
 | `alpaca` | stock, etf | `tradable` | yes | yes | yes | `testnet_verified` |
 | `aster` | crypto | `tradable` | yes | yes | yes | `not_verified` |
-| `backpack` | crypto | `tradable` | yes | yes | yes | `not_verified` |
+| `backpack` | crypto | `tradable` | yes | no | yes | `not_verified` |
 | `binance` | crypto | `tradable` | yes | yes | yes | `testnet_verified` |
 | `bingx` | crypto | `tradable` | yes | yes | yes | `not_verified` |
 | `bitget` | crypto | `tradable` | yes | yes | yes | `not_verified` |
@@ -343,7 +343,7 @@ A declaration says the engine has a path for the capability, not that a particul
 | `databento` | future | `data_only` | yes | no | no | `not_applicable` |
 | `deribit` | crypto | `tradable` | yes | yes | yes | `testnet_verified` |
 | `dydx` | crypto | `tradable` | yes | yes | yes | `partly_verified` |
-| `edgex` | crypto | `tradable` | yes | yes | yes | `not_verified` |
+| `edgex` | crypto | `tradable` | yes | no | yes | `not_verified` |
 | `eodhd` | stock, etf, index | `data_only` | yes | no | no | `not_applicable` |
 | `extended` | crypto | `tradable` | yes | yes | yes | `not_verified` |
 | `gate` | crypto | `tradable` | yes | yes | yes | `testnet_verified` |
@@ -363,13 +363,13 @@ A declaration says the engine has a path for the capability, not that a particul
 | `pacifica` | crypto | `tradable` | yes | yes | yes | `not_verified` |
 | `paradex` | crypto | `tradable` | yes | yes | yes | `partly_verified` |
 | `saxo` | stock, etf, forex | `tradable` | yes | yes | yes | `testnet_verified` |
-| `tiger` | stock, etf | `tradable` | yes | yes | yes | `not_verified` |
+| `tiger` | stock, etf | `tradable` | yes | no | yes | `not_verified` |
 | `tqsdk` | future | `tradable` | yes | yes | yes | `not_verified` |
 | `tradovate` | future | `tradable` | yes | yes | yes | `not_verified` |
 | `tushare` | stock, etf, index | `data_only` | yes | no | no | `not_applicable` |
 | `ustreasury` | bond | `data_only` | yes | no | no | `not_applicable` |
 | `webull` | stock, etf | `tradable` | yes | yes | yes | `not_verified` |
-| `zerodha` | stock, etf, future | `tradable` | yes | yes | yes | `not_verified` |
+| `zerodha` | stock, etf, future | `tradable` | yes | no | yes | `not_verified` |
 
 Credential fields, default market types, host variants, the capability list and the verification scope are in `tool venues --json`, not in this table.
 

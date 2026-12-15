@@ -135,7 +135,7 @@ func (s *explicitEntrySession) prepareMixedLiveBinding(snapshot *config.Spec, c 
 		return capital, nil
 	}
 	u := s.runSpec.View()
-	if u.Env == core.RunEnvProd {
+	if core.RealEnv(u.Env) {
 		account := u.Accounts[c.AccountID]
 		if binding.Transport != nil && (u.Leverage > 0 || account != nil && account.Leverage > 0) {
 			return nil, fmt.Errorf("mixed live: account %s declared leverage is applied by the Hub account owner; embedded execution providers do not support it", c.AccountID)

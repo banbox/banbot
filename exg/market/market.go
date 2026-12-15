@@ -240,7 +240,9 @@ type Markets struct {
 
 // MarketOptions controls how NewMarkets creates venue sessions.
 type MarketOptions struct {
-	// Env is the run environment (core.RunEnv*): it selects credentials and the venue's test network.
+	// Env is the run environment (core.RunEnv*): it selects credentials and the venue's test network. Under
+	// core.RunEnvTest only the trading sessions use the test network; the data sessions read production, public
+	// and without credentials.
 	Env string
 	// RealAccounts binds every tradable account under its own name (live trading). Otherwise the accounts of a
 	// venue collapse into one paper account named config.DefAcc.
@@ -267,12 +269,19 @@ func NewMarkets(cfg *config.Config, opts MarketOptions) (*Markets, *errs.Error) 
 	set := &Markets{byLabel: make(map[string]*MarketCtx), owned: true}
 	brokers := cfg.TradeVenues()
 	sessions := make(map[string]*Venue)
-	open := func(label, id string, market *config.MarketConfig) (*Venue, *errs.Error) {
-		options, err := venueOptions(cfg, id, market, opts.Env, opts.RealAccounts, slices.Contains(brokers, id))
+	open := func(label, id string, market *config.MarketConfig, data bool) (*Venue, *errs.Error) {
+		env, isBroker := opts.Env, slices.Contains(brokers, id)
+		if data && env == core.RunEnvTest {
+			// The test environment is the trading side: klines and the instrument master are shared with every
+			// other run of the store, so a test run reads them from production, through a public session that
+			// holds no credentials (a separate session even when the venue also trades).
+			env, isBroker = "", false
+		}
+		options, err := venueOptions(cfg, id, market, env, opts.RealAccounts, isBroker)
 		if err != nil {
 			return nil, err
 		}
-		key := venueKey(id, opts.Env, options)
+		key := venueKey(id, env, options)
 		if venue := sessions[key]; venue != nil {
 			return venue, nil
 		}
@@ -319,7 +328,7 @@ func NewMarkets(cfg *config.Config, opts MarketOptions) (*Markets, *errs.Error) 
 		var err *errs.Error
 		tradeID := market.TradeVenue()
 		if !opts.TradeOnly {
-			if ctx.Data, err = open(label, market.DataVenue(), market); err != nil {
+			if ctx.Data, err = open(label, market.DataVenue(), market, true); err != nil {
 				set.Close()
 				return nil, err
 			}
@@ -329,7 +338,7 @@ func NewMarkets(cfg *config.Config, opts MarketOptions) (*Markets, *errs.Error) 
 			}
 		}
 		if tradeID != "" {
-			if ctx.Trade, err = open(label, tradeID, market); err != nil {
+			if ctx.Trade, err = open(label, tradeID, market, false); err != nil {
 				set.Close()
 				return nil, err
 			}

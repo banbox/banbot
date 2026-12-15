@@ -100,8 +100,8 @@ func decodeHubAccountConfig(request hub.HubAccountRegistration) (HubAccountConfi
 	if err := d.Decode(new(any)); err != io.EOF {
 		return c, errors.New("hub: account configuration must contain one object")
 	}
-	if request.Env != core.RunEnvProd && request.Env != core.RunEnvDryRun {
-		return c, errors.New("hub: only prod and dry_run accounts are supported")
+	if !hub.ValidEnv(request.Env) {
+		return c, errors.New("hub: only prod, test and dry_run accounts are supported")
 	}
 	if err := request.Account.Validate(); err != nil {
 		return c, err
@@ -129,21 +129,22 @@ func decodeHubAccountConfig(request hub.HubAccountRegistration) (HubAccountConfi
 	return c, nil
 }
 
-// checkHubAccountCredentials requires trading credentials without paper settings in prod, and simulated cash
-// without credentials or takeover in dry_run.
+// checkHubAccountCredentials requires the trading credentials of the environment (prod or test: each environment
+// reads only its own block) without paper settings in a real account, and simulated cash without credentials or
+// takeover in dry_run.
 func checkHubAccountCredentials(c HubAccountConfig, env string) error {
-	if env == core.RunEnvProd {
+	if core.RealEnv(env) {
 		if c.Credential == nil || c.Credential.NoTrade || !c.PaperCash.IsZero() || !c.PaperFee.IsZero() || !c.PaperSlippage.IsZero() {
-			return errors.New("hub: production requires trading credentials and no paper settings")
+			return fmt.Errorf("hub: %s requires trading credentials and no paper settings", envLabel(env))
 		}
-		secret := c.Credential.Secret(c.Exchange, core.RunEnvProd)
+		secret := c.Credential.Secret(c.Exchange, env)
 		if secret.Empty() {
-			return errors.New("hub: missing production credentials")
+			return fmt.Errorf("hub: missing %s credentials", envLabel(env))
 		}
 	} else if c.Credential != nil || c.Takeover != "" || !c.PaperCash.IsPositive() {
 		return errors.New("hub: dry_run requires positive simulated cash and forbids credentials or external takeover")
 	}
-	if c.PaperFunding != "" && (env == core.RunEnvProd || c.PaperFunding != config.FundingVenueRate && c.PaperFunding != config.FundingExplicitZero) {
+	if c.PaperFunding != "" && (core.RealEnv(env) || c.PaperFunding != config.FundingVenueRate && c.PaperFunding != config.FundingExplicitZero) {
 		return fmt.Errorf("hub: paper funding policy %q is not %s or %s (dry_run only)", c.PaperFunding, config.FundingVenueRate, config.FundingExplicitZero)
 	}
 	return nil
@@ -160,7 +161,7 @@ func checkHubAccountInstruments(c HubAccountConfig, request hub.HubAccountRegist
 			return errors.New("hub: unique instruments required")
 		}
 		// every valuation the ledger knows is accepted; what it cannot carry live is refused by type
-		if err := ledgerSupports(unit.Instrument, nil, request.Account.SettlementDomain, request.Env != core.RunEnvProd); err != nil {
+		if err := ledgerSupports(unit.Instrument, nil, request.Account.SettlementDomain, !core.RealEnv(request.Env)); err != nil {
 			return err
 		}
 		symbols[unit.Symbol], ids[unit.Instrument.ID] = true, true
@@ -232,14 +233,14 @@ func planHubAccount(ctx context.Context, root, leaseDir string, customVenue bool
 	if err != nil {
 		return c, err
 	}
-	if request.Env == core.RunEnvProd && !filepath.IsAbs(leaseDir) {
-		return c, errors.New("hub: production requires an explicit absolute sender lease directory shared with the stopped robot owner")
+	if core.RealEnv(request.Env) && !filepath.IsAbs(leaseDir) {
+		return c, fmt.Errorf("hub: %s requires an explicit absolute sender lease directory shared with the stopped robot owner", envLabel(request.Env))
 	}
-	if request.Env == core.RunEnvProd && !customVenue {
+	if core.RealEnv(request.Env) && !customVenue {
 		// the credential fields a venue needs are the venue's own declaration (banexg descriptor); the
 		// message names fields only, never values
-		if credErr := config.CheckCredentials(c.Exchange, c.Credential.Secret(c.Exchange, core.RunEnvProd)); credErr != nil {
-			return c, fmt.Errorf("hub: production credentials: %w", credErr)
+		if credErr := config.CheckCredentials(c.Exchange, c.Credential.Secret(c.Exchange, request.Env)); credErr != nil {
+			return c, fmt.Errorf("hub: %s credentials: %w", envLabel(request.Env), credErr)
 		}
 	}
 	return loadOrCreateHubHostConfig(ctx, root, request, c)
@@ -258,7 +259,7 @@ func openHubVenue(request hub.HubAccountRegistration, c HubAccountConfig, netDis
 		credential.Venue = c.Exchange
 		cfg.Accounts = map[string]*config.AccountConfig{request.Account.Account: &credential}
 	}
-	markets, exErr := exgmarket.NewMarkets(cfg, exgmarket.MarketOptions{Env: request.Env, RealAccounts: request.Env == core.RunEnvProd, NetDisable: netDisabled, TradeOnly: true, New: newVenue})
+	markets, exErr := exgmarket.NewMarkets(cfg, exgmarket.MarketOptions{Env: request.Env, RealAccounts: core.RealEnv(request.Env), NetDisable: netDisabled, TradeOnly: true, New: newVenue})
 	if exErr != nil {
 		return nil, nil, exErr
 	}
@@ -343,7 +344,7 @@ func verifyHubInstruments(ctx context.Context, exchange banexg.Venue, request hu
 			c.Instruments[index].Instrument = expected
 			ruleBound = append(ruleBound, expected)
 		}
-		if err := ledgerSupports(c.Instruments[index].Instrument, m, request.Account.SettlementDomain, request.Env != core.RunEnvProd); err != nil {
+		if err := ledgerSupports(c.Instruments[index].Instrument, m, request.Account.SettlementDomain, !core.RealEnv(request.Env)); err != nil {
 			return nil, err
 		}
 	}
@@ -473,4 +474,12 @@ func (s *hubSession) runHubAccount(ctx context.Context, request hub.HubAccountRe
 
 func hubInstrumentMatches(declared, expected ledger.Instrument) bool {
 	return declared.ID == expected.ID && declared.Valuation == expected.Valuation && declared.SettlementCurrency == expected.SettlementCurrency && declared.QuantityStep.Equal(expected.QuantityStep) && declared.PriceTick.Equal(expected.PriceTick) && declared.ContractSize.Equal(expected.ContractSize) && declared.MoneyScale == expected.MoneyScale && declared.MinSteps >= expected.MinSteps && !declared.MinNotional.LessThan(expected.MinNotional)
+}
+
+// envLabel names a real environment in refusals: "production" or "TESTNET".
+func envLabel(env string) string {
+	if env == core.RunEnvTest {
+		return "TESTNET"
+	}
+	return "production"
 }

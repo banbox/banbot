@@ -67,7 +67,7 @@ Based on the unified interface provided by [banexg](https://github.com/banbox/ba
 | Market data and trading | `alpaca` `aster` `backpack` `binance` `bingx` `bitget` `bybit` `coinbase` `cryptocom` `ctrader` `deribit` `dydx` `edgex` `extended` `gate` `grvt` `htx` `hyperliquid` `ig` `kis` `kraken` `kucoin` `lighter` `longbridge` `mexc` `oanda` `okx` `pacifica` `paradex` `saxo` `tiger` `tqsdk` `tradovate` `webull` `zerodha` |
 | Market data and reference data only | `china` `databento` `eodhd` `massive` `tushare` `ustreasury` |
 
-Market-data and historical replay capabilities depend on the banexg adapter. Default Hub live execution accepts `prod`/`dry_run` accounts, with spot, stock, linear and inverse contracts registered per instrument; testnet, live options and physically delivered contracts are not supported. See [Shared accounts and Hub](./execution.md). Symbol naming examples do not imply support on every exchange. The data, instruments and trading abilities each venue provides follow the documentation of its banexg adapter.
+Market-data and historical replay capabilities depend on the banexg adapter. Default Hub live execution accepts `prod`/`test`/`dry_run` accounts, with spot, stock, linear and inverse contracts registered per instrument; live options and physically delivered contracts are not supported. See [Shared accounts and Hub](./execution.md). Symbol naming examples do not imply support on every exchange. The data, instruments and trading abilities each venue provides follow the documentation of its banexg adapter.
 
 ## Skill Requirements
 * Basic Linux/Windows operations (environment variables, command line, editing configuration files)

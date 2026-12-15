@@ -146,6 +146,10 @@ func planTrade(spec *config.Spec, plan RunPlan) (RunPlan, error) {
 	if err := config.ValidateLiveEnv(u.Env); err != nil {
 		return RunPlan{}, err
 	}
+	if issues := u.TestnetIssues(); len(issues) > 0 {
+		// env: test never falls back to production hosts: a trading venue without a test environment refuses the run
+		return RunPlan{}, &config.IssueList{Issues: issues}
+	}
 	engine, err := engineForSpec(spec)
 	if err != nil {
 		return RunPlan{}, err
@@ -184,7 +188,7 @@ func planAccounts(u *config.Config) ([]string, error) {
 		if err != nil {
 			return nil, err
 		}
-		if policy.Account == "" && u.Env != core.RunEnvProd {
+		if policy.Account == "" && !core.RealEnv(u.Env) {
 			// outside prod an account-less policy trades on one account; name `account:` to paper-trade on several
 			if tradable := tradableAccountNames(u); len(tradable) > 1 {
 				log.Warn("policy without account trades only on one account outside prod; set run_policy[].account to run on the others",

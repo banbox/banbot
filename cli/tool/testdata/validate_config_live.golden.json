@@ -19,7 +19,7 @@
       {
         "code": "live_plan_invalid",
         "field": "",
-        "message": "time-series execution: prod/dry_run requires explicit execution ledger, risk, funding and protection declarations; the former live sender is disabled",
+        "message": "time-series execution: prod/test/dry_run requires explicit execution ledger, risk, funding and protection declarations; the former live sender is disabled",
         "severity": "error"
       }
     ]
@@ -79,6 +79,47 @@
       }
     ]
   },
+  "testnet_venue_without_test_environment": {
+    "schema_version": 1,
+    "ok": false,
+    "engines": [
+      "time_series"
+    ],
+    "strategy_count": 1,
+    "problems": [
+      {
+        "code": "venue_no_testnet",
+        "field": "markets.crypto.venue",
+        "message": "markets.crypto.venue: venue \"mexc\" has no test environment (env: test needs a venue with a testnet, sandbox or demo trading; use env: dry_run to rehearse on paper, or env: prod)",
+        "severity": "error"
+      }
+    ]
+  },
+  "testnet_with_test_credentials": {
+    "schema_version": 1,
+    "ok": true,
+    "engines": [
+      "time_series"
+    ],
+    "strategy_count": 1,
+    "problems": []
+  },
+  "testnet_without_test_credentials": {
+    "schema_version": 1,
+    "ok": false,
+    "engines": [
+      "time_series"
+    ],
+    "strategy_count": 1,
+    "problems": [
+      {
+        "code": "account_credentials_missing",
+        "field": "accounts.main.test",
+        "message": "account main has no TESTNET credentials for venue binance",
+        "severity": "error"
+      }
+    ]
+  },
   "unknown_role_and_channel": {
     "schema_version": 1,
     "ok": false,
@@ -97,22 +138,6 @@
         "code": "rpc_channel_type_unknown",
         "field": "rpc_channels.c.type",
         "message": "RPCChannel not support: the type is not registered",
-        "severity": "error"
-      }
-    ]
-  },
-  "unsupported_env": {
-    "schema_version": 1,
-    "ok": false,
-    "engines": [
-      "time_series"
-    ],
-    "strategy_count": 1,
-    "problems": [
-      {
-        "code": "live_env",
-        "field": "",
-        "message": "testnet live trading is not supported by the execution path; use env: dry_run or prod",
         "severity": "error"
       }
     ]

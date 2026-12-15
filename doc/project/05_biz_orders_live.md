@@ -216,7 +216,7 @@
 
 1. 组合根在 `entry`：`openExplicitEntrySession`（`entry/runtime_entry.go`）由 `Spec`（`ForRuntime()` 归一化后）创建 `runtime.Process`，用 `market.NewMarkets` 创建该运行的市场与场所会话，再由 `Process.NewRuntime` 构造 `Runtime` 并执行 `Runtime.SyncMarkets`（`Core`/`Clock`/`Market`/`Symbols`/`Strategies`/`Orders`/`Trading`…）。biz 没有进程级装配函数；`datadir.InitDataDirAt(dir)` 只初始化数据目录。
 2. `runtime/runtime_build.go` 在 `composeExec` 之后调 `trader.BindRuntimeDeps`，绑定后设置订单 trades 路径 `orders_<name>.db`。
-3. 实盘与 dry_run：由 `entry` 构造 execution 机器人（`TSOrderMgr` / 内嵌 `LocalAccount` 桥），`runtime.NewShell` 只提供外壳；订单对账与恢复属于 execution 账户 owner（见 `06_execution.md`）。`env: test` 与非 linear 市场在启动时被拒绝（见「支持矩阵」）。
+3. 实盘与 dry_run：由 `entry` 构造 execution 机器人（`TSOrderMgr` / 内嵌 `LocalAccount` 桥），`runtime.NewShell` 只提供外壳；订单对账与恢复属于 execution 账户 owner（见 `06_execution.md`）。交易场所没有测试环境时 `env: test` 在启动时被拒绝（见「支持矩阵」）。
 4. 选币与任务（回测）：`biz/trader/jobs.go:RefreshPairs` → `goods.RefreshPairList` → `Strategies.CalcPairTfScores`；`RefreshJobs` → `Strategies.LoadJobs`。轮出的 pair 经 `odMgr.ExitAndFill` 平仓。execution 实盘路径的 pair 在启动时固定，不做轮动。
 
 ### 实盘停机记录
@@ -309,7 +309,7 @@
 | 交易所原生止损/止盈/追踪 | 支持 | 入场请求的 `StopLoss/TakeProfit/TakeProfits/CallbackPct/ActivationPrice` 转为 execution 保护单；`protection_mode` 缺省随 `order_mode`：`local` 为 `software`（引擎监控），`exchange_first` 为 `native_preferred`；`native_preferred` 在单一经济 lot 独占品种且适配器证明条件单能力时挂交易所条件单，banexg 适配器目前声明无原生条件单能力（`NativeConditionalCapabilities`），故回退本地监控，请求与实际落点分别记在 `PendingOrder.ProtectionPlacement`（`Requested/Effective/Reason`）；追踪止损总是本地 | 已在 execution 内（`protection.go`、`pending_native.go`）；下单落点见 `06_execution.md`「下单策略」 |
 | 单笔订单杠杆不同于账户 | 拒绝（live 与 dry_run 一致） | `TSOrderMgr` 报 `Hub leverage changes are unsupported`（与生效的账户杠杆比较，未配置时为 1）；杠杆只能在账户声明（owner 经 `SetLeverage` 应用，内嵌 provider 不支持） | 把杠杆纳入保护/准入的逐 lot 属性，并让 owner 按 lot 切换或限制 |
 | 分档杠杆（按名义价值自动截断并缩量） | 拒绝 | 不自动适配；超出档位的下单由交易所拒绝并作为错误返回 | owner 读取分档表，下单前截断杠杆并按比例缩量，保证金预算同步 |
-| 测试网（`env: test`） | 拒绝 | 启动报 `testnet live trading is not supported by the execution path; use env: dry_run or prod` | execution 的 Hub/账户 owner 增加 testnet 会话标识与凭据域，并在适配器切换端点 |
+| 测试网（`env: test`） | 支持（场所有测试环境时） | 与 `prod` 同一条执行路径，账户身份、发送者租约、凭据（`accounts.<name>.test`）与通知标注都与生产分开；交易场所没有测试环境时启动报 `venue_no_testnet`，从不回落到生产主机。详见 `06_execution.md` 已知限制 |
 | 保证金模式（`margin_mode`） | prod：支持（按品种经 banexg `MarginModeSetter.SetMarginMode` 设置）；dry_run：`isolated` 拒绝，`cross` 支持 | `entry/hub_robot_config.go` 仅在显式配置时把模式写入每个保证金品种的 `BanexgInstrument.MarginMode`，`BanexgAdapter.ApplyLeverage` 在杠杆之前调用 `SetMarginMode`；交易所无该能力时 `isolated` 启动报错（`cross` 视为交易所默认，忽略）；dry_run 的 `Store` 模拟账户只有全仓记账，配置 `isolated` 启动报错；现货忽略；未配置不触碰交易所 | `Store` 账户的逐仓记账（预留保证金、单仓强平） |
 | 爆仓扣费（`charge_on_bomb`） | 忽略 | 告警；仅回测/模拟钱包使用 | 账本在强平事件上扣除残余保证金 |
 | 资金不足时的最小开仓比例（`min_open_rate`） | 忽略 | 非默认值（0.5）时告警；仅回测账本的入场缩量使用（见「9. 账本与钱包视图」），execution 路径的数量由 `BridgeEntryReq` 与 owner 的风险预算决定 | owner 准入在预算不足时按比例缩量而不是拒绝 |

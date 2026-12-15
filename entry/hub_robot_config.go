@@ -75,8 +75,8 @@ func robotPublicBinding(ctx context.Context, venue *accountVenue, markets *exgma
 		return binding, errors.New("hub robot: public exchange required")
 	}
 	cfg := snapshot.View()
-	if cfg.Env != core.RunEnvProd && cfg.Env != core.RunEnvDryRun {
-		return binding, errors.New("hub robot: prod/dry_run environment required")
+	if !core.RealEnv(cfg.Env) && cfg.Env != core.RunEnvDryRun {
+		return binding, errors.New("hub robot: prod, test or dry_run environment required")
 	}
 	symbols, units, refused, err := bindingUnits(venue, markets, c, cfg.BaseCurrency)
 	if err != nil {
@@ -203,7 +203,7 @@ func applyHubInstruments(request *HubAccountConfig, units map[string]venue.Banex
 		}
 		if marginSet && !unit.Instrument.IsSpot() && unit.MarginMode == "" {
 			// the venue's margin mode of a contract is the configured one; fully paid instruments ignore it
-			if marginMode == config.MarginIsolated && cfg.Env != core.RunEnvProd {
+			if marginMode == config.MarginIsolated && !core.RealEnv(cfg.Env) {
 				return fmt.Errorf("hub robot: margin_mode isolated is not supported in %s: the paper account of the execution path models cross margin only (use cross here, or run the backtest with isolated)", cfg.Env)
 			}
 			unit.MarginMode = marginMode
@@ -220,7 +220,7 @@ func applyHubInstruments(request *HubAccountConfig, units map[string]venue.Banex
 // and costs for non-production environments.
 func applyHubExecutionMode(request *HubAccountConfig, cfg *config.Config, configs []runner.Config, binding FactorLiveBinding, key ledger.AccountKey, broker, marketType, label string) error {
 	first := configs[0]
-	if cfg.Env == core.RunEnvProd {
+	if core.RealEnv(cfg.Env) {
 		request.Credential = cfg.Accounts[key.Account]
 		var err error
 		var bridge = binding.TS

@@ -321,7 +321,7 @@ func (c *Config) PolicyAccounts(policy *RunPolicyConfig) ([]string, error) {
 		}
 	}
 	slices.Sort(accounts)
-	if c.Env != core.RunEnvProd && len(accounts) > 0 {
+	if !core.RealEnv(c.Env) && len(accounts) > 0 {
 		if slices.Contains(accounts, DefAcc) {
 			return []string{DefAcc}, nil
 		}
