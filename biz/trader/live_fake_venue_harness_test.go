@@ -29,6 +29,8 @@ import (
 	"github.com/banbox/banbot/execution/dnum"
 	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/market/calendar"
+	"github.com/banbox/banbot/market/rule"
+	"github.com/banbox/banbot/market/rule/profile"
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
 	ormCatalog "github.com/banbox/banbot/orm/catalog"
@@ -64,8 +66,9 @@ type fvCreate struct {
 	Amount float64
 	Offset string
 	// PosSide is the position side (banexg.PosSideLong/Short) the order carried, "" when none
-	PosSide string
-	Mode    fvMode
+	PosSide    string
+	ReduceOnly bool
+	Mode       fvMode
 }
 
 // fvVenue is a broker session. It keeps its own books (cash, net positions, orders) like a real venue does: they
@@ -83,9 +86,15 @@ type fvVenue struct {
 	byClient map[string]*banexg.Order
 	creates  []fvCreate
 	cashSet  map[string]bool
-	hedged   map[string]bool    // two-sided instruments: long and short are kept apart
-	long     map[string]float64 // two-sided books
-	short    map[string]float64
+	hedged   map[string]bool // two-sided instruments: long and short are kept apart
+	// acctMode is the position mode of the margined account (banexg.PosModeHedge / PosModeOneWay, "" = not
+	// simulated): see checkAccountModeLocked. In hedge mode the long and short maps hold the two sides.
+	acctMode string
+	// denyModeSwitch makes SetPositionMode answer as a key without the permission.
+	denyModeSwitch bool
+	posSides       map[string]string  // position side of each order, by exchange id
+	long           map[string]float64 // two-sided books
+	short          map[string]float64
 	// opened today per two-sided symbol and side, rolled to yesterday when the trading day changes
 	today    map[string]map[string]float64
 	todayDay map[string]int64
@@ -108,7 +117,7 @@ type fvVenue struct {
 func newFVVenue(id, currency string, cash float64, now func() int64) *fvVenue {
 	return &fvVenue{id: id, currency: currency, cash: cash, pos: map[string]float64{}, prices: map[string]float64{},
 		orders: map[string]*banexg.Order{}, byClient: map[string]*banexg.Order{}, nowMS: now,
-		trades: make(chan *banexg.MyTrade, 256), offsets: map[string]string{}, hedged: map[string]bool{}, long: map[string]float64{}, short: map[string]float64{},
+		trades: make(chan *banexg.MyTrade, 256), offsets: map[string]string{}, posSides: map[string]string{}, hedged: map[string]bool{}, long: map[string]float64{}, short: map[string]float64{},
 		today: map[string]map[string]float64{}, todayDay: map[string]int64{}}
 }
 
@@ -164,7 +173,8 @@ func (v *fvVenue) CreateOrder(symbol, kind, side string, amount, price float64, 
 	client, _ := params[banexg.ParamClientOrderId].(string)
 	offset, _ := params[banexg.ParamOffset].(string)
 	posSide, _ := params[banexg.ParamPositionSide].(string)
-	call := fvCreate{Client: client, Symbol: symbol, Side: side, Amount: amount, Offset: offset, PosSide: posSide, Mode: fvFill}
+	reduceOnly, _ := params[banexg.ParamReduceOnly].(bool)
+	call := fvCreate{Client: client, Symbol: symbol, Side: side, Amount: amount, Offset: offset, PosSide: posSide, ReduceOnly: reduceOnly, Mode: fvFill}
 	if v.mode != nil {
 		call.Mode = v.mode(call)
 	}
@@ -174,6 +184,12 @@ func (v *fvVenue) CreateOrder(symbol, kind, side string, amount, price float64, 
 		if msg := v.checkHedgedLocked(symbol, side, amount, offset, posSide); msg != "" {
 			v.refusals = append(v.refusals, fmt.Sprintf("%s [now=%d day=%d todayDay=%d today=%v long=%v]", msg, v.nowMS(), fvTradingDay(v.nowMS()), v.todayDay[symbol], v.today[symbol], v.long[symbol]))
 			return nil, errs.NewMsg(errs.CodeOrderRejected, "%s", msg)
+		}
+	}
+	if v.acctMode != "" && !v.hedged[symbol] && !v.cashSet[symbol] {
+		if code, msg := v.checkAccountModeLocked(symbol, side, amount, posSide, reduceOnly); msg != "" {
+			v.refusals = append(v.refusals, msg)
+			return nil, errs.NewMsg(code, "%s", msg)
 		}
 	}
 	switch call.Mode {
@@ -190,6 +206,7 @@ func (v *fvVenue) CreateOrder(symbol, kind, side string, amount, price float64, 
 	od := &banexg.Order{ID: fmt.Sprintf("%s-%d", v.id, v.seq), ClientOrderID: client, Symbol: symbol, Type: kind, Side: side,
 		Amount: amount, Status: banexg.OdStatusOpen, Timestamp: v.nowMS(), LastUpdateTimestamp: v.nowMS()}
 	v.orders[od.ID], v.byClient[client] = od, od
+	v.posSides[od.ID] = posSide
 	if call.Mode == fvRest {
 		return od, nil
 	}
@@ -234,6 +251,19 @@ func (v *fvVenue) fillLocked(od *banexg.Order) {
 				v.today[sym][reducedToday] -= fromToday
 			}
 			reduced[sym] -= od.Amount
+		}
+	}
+	if v.acctMode == banexg.PosModeHedge && !v.hedged[od.Symbol] && !v.cashSet[od.Symbol] {
+		sym := od.Symbol
+		switch {
+		case v.posSides[od.ID] == banexg.PosSideLong && delta > 0:
+			v.long[sym] += od.Amount
+		case v.posSides[od.ID] == banexg.PosSideLong:
+			v.long[sym] -= od.Amount
+		case delta > 0:
+			v.short[sym] -= od.Amount
+		default:
+			v.short[sym] += od.Amount
 		}
 	}
 	v.pos[od.Symbol] += delta
@@ -353,6 +383,89 @@ func (v *fvVenue) checkHedgedLocked(symbol, side string, amount float64, offset,
 	return ""
 }
 
+// setAccountMode puts the margined (non cash-settled, not offset-flagged) instruments of the account into a
+// position mode with the rules Binance documents: in one-way mode a position side is refused and reduce-only needs
+// a position to reduce; in hedge mode every order names its position side, reduce-only is not accepted and a
+// close cannot exceed the side it closes. "" switches the simulation off.
+func (v *fvVenue) setAccountMode(mode string) {
+	v.mu.Lock()
+	v.acctMode = mode
+	v.mu.Unlock()
+}
+
+// seedSides puts a position on both sides of a margined symbol without an order (an external position), in
+// hedge mode; in one-way mode they net.
+func (v *fvVenue) seedSides(symbol string, long, short float64) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if v.acctMode == banexg.PosModeHedge {
+		v.long[symbol], v.short[symbol] = long, short
+	}
+	v.pos[symbol] = long - short
+}
+
+// FetchPositionMode reports the simulated account mode (banexg.PositionModeFetcher).
+func (v *fvVenue) FetchPositionMode(map[string]any) (string, *errs.Error) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if v.acctMode == "" {
+		return "", errs.NewMsg(errs.CodeNotSupport, "position mode is not simulated")
+	}
+	return v.acctMode, nil
+}
+
+// SetPositionMode switches the simulated account mode with the venue's rules (banexg.PositionModeSetter): refused
+// while a position is open (errs.CodePositionModeConflict) or when the key has no permission (denyModeSwitch).
+func (v *fvVenue) SetPositionMode(mode string, _ map[string]any) *errs.Error {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if v.denyModeSwitch {
+		return errs.NewMsg(errs.CodeForbidden, "the API key may not change the position mode")
+	}
+	for _, amount := range v.pos {
+		if amount != 0 {
+			return errs.NewMsg(errs.CodePositionModeConflict, "position mode cannot change while a position is open")
+		}
+	}
+	for _, od := range v.orders {
+		if od.Status == banexg.OdStatusOpen || od.Status == banexg.OdStatusPartFilled {
+			return errs.NewMsg(errs.CodePositionModeConflict, "position mode cannot change while an order is open")
+		}
+	}
+	v.acctMode = mode
+	return nil
+}
+
+func (v *fvVenue) checkAccountModeLocked(symbol, side string, amount float64, posSide string, reduceOnly bool) (int, string) {
+	buy := side == banexg.OdSideBuy
+	if v.acctMode == banexg.PosModeOneWay {
+		if posSide == banexg.PosSideLong || posSide == banexg.PosSideShort {
+			return errs.CodePositionModeConflict, "position side " + posSide + " on a one-way account"
+		}
+		net := v.pos[symbol]
+		if reduceOnly && (buy && net >= 0 || !buy && net <= 0 || amount > math.Abs(net)+1e-9) {
+			return errs.CodeReduceOnlyRejected, "reduce-only order has nothing to reduce"
+		}
+		return 0, ""
+	}
+	if posSide != banexg.PosSideLong && posSide != banexg.PosSideShort {
+		return errs.CodePositionModeConflict, "an order on a hedge account needs its position side"
+	}
+	if reduceOnly {
+		return errs.CodeParamInvalid, "reduceOnly is not accepted on a hedge account"
+	}
+	if closing := posSide == banexg.PosSideLong && !buy || posSide == banexg.PosSideShort && buy; closing {
+		held := v.long[symbol]
+		if posSide == banexg.PosSideShort {
+			held = v.short[symbol]
+		}
+		if amount > held+1e-9 {
+			return errs.CodeReduceOnlyRejected, fmt.Sprintf("close %v exceeds the %s position (%v)", amount, posSide, held)
+		}
+	}
+	return 0, ""
+}
+
 // markHedged declares a two-sided instrument (long and short held apart, orders carry an offset).
 func (v *fvVenue) markHedged(symbol string) {
 	v.mu.Lock()
@@ -441,7 +554,7 @@ func (v *fvVenue) FetchPositions([]string, map[string]any) ([]*banexg.Position, 
 		}
 	}
 	for symbol, amount := range v.pos {
-		if amount == 0 || v.hedged[symbol] {
+		if amount == 0 || v.hedged[symbol] || v.acctMode == banexg.PosModeHedge && !v.cashSet[symbol] && v.ext[symbol] == nil {
 			continue
 		}
 		side := banexg.PosSideLong
@@ -527,12 +640,14 @@ func (v *fvVenue) queryLog() []string {
 type fvTransport struct {
 	key        ledger.AccountKey
 	absentIsAs bool // a missing order is an authoritative absence
+	// twoSided is what the venue session proves about its position mode: hedge mode / two-sided positions
+	twoSided bool
 }
 
 func (p *fvTransport) Verify(context.Context, banexg.Venue, ledger.AccountKey) (testkit.BanexgExecutionProof, error) {
 	return testkit.BanexgExecutionProof{Account: p.key, EvidenceID: "fake-venue-verified", ContextBound: true, StableClientID: true,
 		QueryClientID: true, AuthoritativeNotFound: p.absentIsAs, CompleteCumulativeReports: true, CompleteAccountSnapshot: true,
-		SettledCash: true, NetLinearPositions: true, TwoSidedPositions: true}, nil
+		SettledCash: true, NetLinearPositions: true, TwoSidedPositions: p.twoSided}, nil
 }
 
 func (*fvTransport) Invoke(ctx context.Context, call func() error) error {
@@ -564,6 +679,10 @@ type fvAccountSpec struct {
 	Cash     float64
 	Symbols  []string // instruments the account declares (catalog symbols)
 	Absence  bool     // the broker answers authoritatively that an order does not exist
+	// PositionMode simulates the margined account's position mode (banexg.PosModeOneWay / PosModeHedge) with the
+	// rules of Binance; hedge also builds the crypto perp as a two-sided instrument, as the account's
+	// position_mode policy does. "" = the legacy fake (no position-mode rules).
+	PositionMode string
 }
 
 // fvWorld is what survives a restart: the venues (their books), the store directories and the journals.
@@ -770,6 +889,30 @@ func fvInstruments(t *testing.T) []*orm.Instrument {
 	}
 }
 
+// fvBTCHedged is the crypto perp of an account in hedge mode: the crypto rule profile with the two-sided position
+// patch the account's position_mode layer adds (entry.positionModeLayer).
+func fvBTCHedged(t *testing.T, symbol string) ledger.Instrument {
+	t.Helper()
+	resolver, err := ormCatalog.EmbeddedRuleResolver()
+	if err != nil {
+		t.Fatal(err)
+	}
+	patch, err := profile.ParsePatch([]byte("position: {mode: hedge}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rs, err := resolver.Resolve("crypto", &rule.Spec{Symbol: symbol, Scope: "fv-crypto", Asset: banexg.AssetCrypto, Kind: orm.KindPerp,
+		Quote: "USDT", Settle: "USDT", Multiplier: 1, QtyStep: 0.1, Lot: 0.1, Tick: 1, Override: patch})
+	if err != nil {
+		t.Fatal(err)
+	}
+	inst, err := ledger.NewInstrument(ledger.InstrumentSpec{ID: symbol, Rules: rs, MoneyScale: 3, Calendar: accountpkg.LedgerFullDayCalendar})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return inst
+}
+
 func fvBTC() ledger.Instrument {
 	return ledger.Instrument{ID: "BTC/USDT:USDT", Version: "v1", Valuation: "linear_perpetual", SettlementCurrency: "USDT",
 		QuantityStep: dnum.RequireFromString("0.1"), ContractSize: dnum.NewFromInt(1), PriceTick: dnum.NewFromInt(1), MoneyScale: 3}
@@ -944,7 +1087,11 @@ func (rt *fvRuntime) fvUnits(spec fvAccountSpec) []testkit.BanexgInstrument {
 	for _, symbol := range spec.Symbols {
 		ins := rt.byIns[symbol]
 		if ins.Kind == orm.KindPerp {
-			units = append(units, testkit.BanexgInstrument{Symbol: symbol, Instrument: fvBTC()})
+			unit := fvBTC()
+			if spec.PositionMode == banexg.PosModeHedge {
+				unit = fvBTCHedged(t, symbol)
+			}
+			units = append(units, testkit.BanexgInstrument{Symbol: symbol, Instrument: unit})
 			continue
 		}
 		rs, err := rt.symbols.RuleSet(ins.ID)
@@ -968,6 +1115,17 @@ func (rt *fvRuntime) fvUnits(spec fvAccountSpec) []testkit.BanexgInstrument {
 	return units
 }
 
+// twoSided reports whether the account's venue session is two-sided: it holds an offset-flagged (hedged)
+// instrument, or a hedged margined instrument of a hedge-mode account.
+func (a *fvAccountRT) twoSided() bool {
+	for _, u := range a.units {
+		if u.Instrument.Hedged() {
+			return true
+		}
+	}
+	return false
+}
+
 func (rt *fvRuntime) startAccount(spec fvAccountSpec, base *biz.RuntimeDeps) *fvAccountRT {
 	w, t := rt.w, rt.w.t
 	t.Helper()
@@ -987,12 +1145,15 @@ func (rt *fvRuntime) startAccount(spec fvAccountSpec, base *biz.RuntimeDeps) *fv
 		if u.Instrument.IsCashSettled() {
 			venue.markCashSettled(u.Symbol)
 		}
-		if u.Instrument.Hedged() {
+		if u.Instrument.Hedged() && spec.PositionMode == "" {
 			venue.markHedged(u.Symbol)
 		}
 	}
+	if spec.PositionMode != "" {
+		venue.setAccountMode(spec.PositionMode)
+	}
 	inner, err := testkit.NewBanexgAdapter(context.Background(), venue, testkit.BanexgAdapterConfig{Account: a.key, Instruments: a.units,
-		Transport: &fvTransport{key: a.key, absentIsAs: spec.Absence}, Absence: fvAbsent})
+		Transport: &fvTransport{key: a.key, absentIsAs: spec.Absence, twoSided: a.twoSided()}, Absence: fvAbsent})
 	if err != nil {
 		t.Fatalf("%s adapter: %v", spec.Name, err)
 	}

@@ -3010,5 +3010,22 @@
 	"mm_reject_below_min_qty": "Below the minimum order quantity",
 	"mm_reject_below_min_notional": "Below the minimum order value",
 	"mm_reject_limit_up": "Buy blocked at the upper price limit or above the price band",
-	"mm_reject_limit_down": "Sell blocked at the lower price limit or below the price band"
+	"mm_reject_limit_down": "Sell blocked at the lower price limit or below the price band",
+	"pm_title": "Position mode",
+	"pm_policy": "Policy (position_mode)",
+	"pm_reported": "Exchange account",
+	"pm_effective": "Trading in",
+	"pm_mode_oneway": "One-way",
+	"pm_mode_hedge": "Hedge (dual-side)",
+	"pm_mode_unknown": "Not reported",
+	"pm_ok": "The exchange account matches the policy.",
+	"pm_issue": "Mismatch: {message}",
+	"pm_switch_to": "Switch to {mode}",
+	"pm_confirm": "I understand the account must have no positions and no open orders, and the robot must restart afterwards.",
+	"pm_switched": "Position mode switched. Restart the robot so its instruments follow the new mode.",
+	"pm_unchanged": "The account was already in that mode.",
+	"pm_not_switchable": "This venue cannot switch the mode through the bot; change it in the exchange settings.",
+	"pm_hub_robot": "This robot holds no exchange session; switch the mode on the Hub host.",
+	"pm_load_failed": "Position mode could not be read: {message}",
+	"pm_switch_failed": "Switch refused: {message}"
 }

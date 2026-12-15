@@ -286,6 +286,7 @@ func (a *App) registerBuiltInCommands(root *cobra.Command, groups map[string]*co
 	add("tool", clitool.NewTaskStatus())
 	add("tool", clitool.NewValidateConfig())
 	add("tool", clitool.NewCheckAccount())
+	add("tool", clitool.NewPositionMode())
 	add("tool", clitool.NewConfigUpgrade())
 	add("tool", clitool.NewMigrateStrategy())
 	add("tool", clitool.NewSDKImports())

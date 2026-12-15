@@ -43,6 +43,8 @@ type RemoteAuditRecord struct {
 	Cost                float64      `json:"cost,omitempty"`
 	Params              []string     `json:"parameters,omitempty"`
 	Enabled             *bool        `json:"enabled,omitempty"`
+	PositionMode        string       `json:"position_mode,omitempty"`
+	PositionModeBefore  string       `json:"position_mode_before,omitempty"`
 	Script              string       `json:"script,omitempty"`
 	ScriptHash          string       `json:"script_hash,omitempty"`
 	ScriptSymbol        string       `json:"script_symbol,omitempty"`
@@ -182,6 +184,8 @@ func (s *RemoteCommandService) AppendRemoteAudit(cmd RemoteCommand, status strin
 		item.Job = &job
 	}
 	switch cmd.Action {
+	case RemoteActionSetPositionMode:
+		item.PositionMode = cmd.PositionMode
 	case RemoteActionForceEnter:
 		item.Side = cmd.Entry.Side
 		if remoteFinite(cmd.Entry.Cost) {
@@ -204,6 +208,7 @@ func (s *RemoteCommandService) AppendRemoteAudit(cmd RemoteCommand, status strin
 	}
 	if res != nil {
 		item.UntilMS = res.UntilMS
+		item.PositionModeBefore = res.PositionModeBefore
 		item.Submitted = res.Submitted
 		item.CloseNum = res.CloseNum
 		item.FailNum = res.FailNum

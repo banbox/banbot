@@ -16,7 +16,7 @@ import (
 )
 
 // AccountCheckSchemaVersion is the schema_version of AccountsReport (`tool check-account --json`).
-const AccountCheckSchemaVersion = 2
+const AccountCheckSchemaVersion = 3
 
 // Statuses of one checked account or market type.
 const (
@@ -60,16 +60,21 @@ type MarketTypeResult struct {
 	Markets []string `json:"markets"`
 	Status  string   `json:"status"`
 	// Reason says why the market type was skipped.
-	Reason          string   `json:"reason,omitempty"`
-	PositionMode    string   `json:"position_mode,omitempty"`
-	AccountMode     string   `json:"account_mode,omitempty"`
-	MarginMode      string   `json:"margin_mode,omitempty"`
-	TradeAllowed    *bool    `json:"trade_allowed,omitempty"`
-	WithdrawAllowed *bool    `json:"withdraw_allowed,omitempty"`
-	IPAny           *bool    `json:"ip_any,omitempty"`
-	Summary         string   `json:"summary,omitempty"`
-	Errors          []string `json:"errors"`
-	Warnings        []string `json:"warnings"`
+	Reason       string `json:"reason,omitempty"`
+	PositionMode string `json:"position_mode,omitempty"`
+	// PositionPolicy is accounts.<name>.position_mode (oneway, hedge or auto) the type was checked against;
+	// PositionIssue is why the reported position mode fails it (also among Errors), absent when it passes or no
+	// position mode applies to the session.
+	PositionPolicy  string             `json:"position_policy,omitempty"`
+	PositionIssue   *PositionModeIssue `json:"position_issue,omitempty"`
+	AccountMode     string             `json:"account_mode,omitempty"`
+	MarginMode      string             `json:"margin_mode,omitempty"`
+	TradeAllowed    *bool              `json:"trade_allowed,omitempty"`
+	WithdrawAllowed *bool              `json:"withdraw_allowed,omitempty"`
+	IPAny           *bool              `json:"ip_any,omitempty"`
+	Summary         string             `json:"summary,omitempty"`
+	Errors          []string           `json:"errors"`
+	Warnings        []string           `json:"warnings"`
 	// balances is the balance read on the type, for the floor over several types.
 	balances *banexg.Balances
 }
@@ -221,7 +226,7 @@ func CheckAccounts(ctx context.Context, cfg *config.Config, secrets []string, op
 				}
 				sessions = append(sessions, session)
 			}
-			result.MarketTypes = checkAccountTypes(ctx, "", plan.name, sessions, check.WalletAmounts, check.QuoteCurrencies(), loaded)
+			result.MarketTypes = checkAccountTypes(ctx, "", plan.name, sessions, check.WalletAmounts, check.QuoteCurrencies(), loaded, check.PositionModeOf(plan.name))
 			for i := range result.MarketTypes {
 				one := &result.MarketTypes[i]
 				one.Errors, one.Warnings, one.Summary = scrub(one.Errors), scrub(one.Warnings), scrub([]string{one.Summary})[0]
@@ -263,7 +268,7 @@ type typeSession struct {
 // amount. With several, the largest of their wallets must: a unified account reports the same balance on every
 // type, so adding the wallets up would count it several times, and the amount is not split between wallets by
 // the configuration. A floor that is missed fails every declared type.
-func checkAccountTypes(ctx context.Context, lang, account string, sessions []typeSession, wallet map[string]float64, settleCoins []string, loaded map[banexg.Venue]error) []MarketTypeResult {
+func checkAccountTypes(ctx context.Context, lang, account string, sessions []typeSession, wallet map[string]float64, settleCoins []string, loaded map[banexg.Venue]error, positionPolicy string) []MarketTypeResult {
 	results := make([]MarketTypeResult, 0, len(sessions))
 	types := make([]string, len(sessions))
 	declared := map[string]bool{}
@@ -294,7 +299,7 @@ func checkAccountTypes(ctx context.Context, lang, account string, sessions []typ
 		if len(session.labels) > 0 && len(declared) == 1 {
 			expected = wallet
 		}
-		checkOne(ctx, lang, &one, session.exchange, account, expected, settleCoins, loaded)
+		checkOne(ctx, lang, &one, session.exchange, account, expected, settleCoins, loaded, positionPolicy)
 		results = append(results, one)
 	}
 	if len(declared) > 1 {
@@ -453,7 +458,7 @@ func accountStatus(results []MarketTypeResult) string {
 
 // checkOne loads the market table of the session once (a public read, as at a live start) and runs the account
 // check on it. A table that cannot be loaded fails the type: the venue could not be asked.
-func checkOne(ctx context.Context, lang string, result *MarketTypeResult, exchange banexg.Venue, name string, expected map[string]float64, settleCoins []string, loaded map[banexg.Venue]error) {
+func checkOne(ctx context.Context, lang string, result *MarketTypeResult, exchange banexg.Venue, name string, expected map[string]float64, settleCoins []string, loaded map[banexg.Venue]error, positionPolicy string) {
 	if exchange == nil {
 		result.Status = AccountFailed
 		result.Errors = append(result.Errors, "exchange is not configured")
@@ -472,10 +477,13 @@ func checkOne(ctx context.Context, lang string, result *MarketTypeResult, exchan
 		return
 	}
 	marginAware := banexg.IsContract(result.MarketType) || result.MarketType == banexg.MarketMargin
-	res := runAccountCheck(lang, exchange, name, expected, settleCoins, marginAware)
+	res := runAccountCheck(lang, exchange, name, expected, settleCoins, marginAware, positionPolicy)
 	report := accountReport(lang, name, res)
 	result.balances = res.balances
 	result.PositionMode, result.AccountMode, result.MarginMode = report.PosMode, report.AccountMode, report.MarginMode
+	if res.posCheck.Applies {
+		result.PositionPolicy, result.PositionIssue = report.PositionPolicy, report.PositionIssue
+	}
 	result.TradeAllowed, result.WithdrawAllowed, result.IPAny = report.TradeAllowed, report.WithdrawAllowed, report.IPAny
 	result.Summary = report.Summary
 	result.Errors = append(result.Errors, report.Errors...)

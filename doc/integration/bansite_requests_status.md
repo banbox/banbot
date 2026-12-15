@@ -155,5 +155,5 @@
 - **#8 发版**：待用户决定（tag、go.mod 去 `replace`、`compile_version` 语义）。
 - **#20 纸面交易未核实的部分**：真实券商下 A 股/港股单、真实行情驱动的纸面交易、港股端到端。
 - **`bt_compat: v0.9` 残差**：`maxFundOccup`/`maxOccupForPair` 比 v0.9.7 高约 0.865%，无法复现，对照时豁免。
-- **实盘账户检查未覆盖的两点**：内嵌账户的启动检查不拒绝对冲（双向）持仓模式（Hub 注册检查拒绝；执行层按品种支持双向持仓，规则是否应统一待定）；场所不报告交易权限时（无 `AccountAccessFetcher`）权限按未知放行，只有余额读取验证了凭据。合约杠杆分档加载失败时启动只记 Error 并用默认分档继续。
+- **实盘账户检查的两项决策**：持仓模式已统一（`accounts.<名>.position_mode`，默认 `oneway`；内嵌启动、Hub 注册与 `tool check-account` 同一判定，输出 `position_policy`/`position_issue`，`schema_version` 3；Dashboard 面板与 `tool position-mode` 提供显式切换）。场所不报告交易权限时（无 `AccountAccessFetcher`）仍放行，记 `trade_permission_unknown` 告警，只有余额读取验证了凭据；实盘有账户时合约杠杆分档加载失败不再回退默认分档，启动失败（回测、数据命令、无凭据不变）。
 - **banexg `ClientOrderTraits`**：约 17 个场所的重复 clientOrderId 语义为 `unknown`（未经证实）。

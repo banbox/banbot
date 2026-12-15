@@ -228,7 +228,7 @@ func TestAccountUnitsApplyMarketRuleOverrides(t *testing.T) {
 		t.Fatalf("symbol override: %v %v", units, err)
 	}
 	// the host receives the merged patch and re-derives the same rule version
-	override := marketRuleOverride(market, units[0].Symbol)
+	override := marketRuleOverride(market, units[0].Symbol, nil)
 	if override == nil || !strings.Contains(override.String(), "lot: 5") {
 		t.Fatalf("override = %q", override.String())
 	}

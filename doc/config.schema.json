@@ -102,6 +102,13 @@
             ],
             "description": "The account never takes part in bars or sends orders; it only carries credentials for reading data, and is skipped by trading, notifications and API login."
           },
+          "position_mode": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Position mode of the exchange account the bot trades in: oneway (default; a hedge account fails the start), hedge (the account must be in hedge mode; long and short lots map to the two sides) or auto (whatever mode the account is in). Switching the account is an explicit action (Dashboard, or tool position-mode with the bot stopped), never automatic; the venue needs no positions and no open orders."
+          },
           "prod": {
             "type": [
               "object",

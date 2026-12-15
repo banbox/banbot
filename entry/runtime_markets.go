@@ -225,7 +225,14 @@ func (s *explicitEntrySession) accountVenue(cfg *config.Config, account string) 
 	if markets == nil {
 		return nil, errs.NewMsg(core.ErrRunTime, "account %s: the venue sessions are not created", account)
 	}
-	return resolveAccountVenue(cfg, markets, account)
+	venue, err := resolveAccountVenue(cfg, markets, account)
+	if err != nil {
+		return nil, err
+	}
+	if bindErr := venue.bindPositionMode(s.ctx, cfg); bindErr != nil {
+		return nil, errs.New(core.ErrBadConfig, bindErr)
+	}
+	return venue, nil
 }
 
 // accountMarkets is the market set of the runtime of ONE execution account (accountMarketsView).

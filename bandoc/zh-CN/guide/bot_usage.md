@@ -20,6 +20,7 @@ bot --version
 | `bot version --json`、`bot tool doctor --json` | 编译进二进制的版本与 schema 级别、平台、目录状态 |
 | `bot tool validate-config --no-default --config config.yml --json [--for backtest\|live\|config] [--skip-strategy-names]` | 配置静态预检（回测提交、`trade` 启动或仅配置规则），返回带稳定规则码和字段路径的问题列表 |
 | `bot tool check-account --no-default --config config.yml --json [--account NAME] [--env prod\|test] [--type TYPE\|all]` | 只读账户体检（凭据、权限、持仓/保证金模式、余额），按市场类型逐个报告（缺省为配置声明的类型），不下单、不取账户租约；退出码 0 全部通过、2 有失败 |
+| `bot tool position-mode --no-default --config config.yml --json --account NAME --set oneway\|hedge [--env prod\|test]` | 显式切换交易所账户的持仓模式（停机后使用；账户有持仓或挂单时交易所拒绝），切换后按 `position_mode` 设置重新判定 |
 | `bot validate --spec formula.yml --json`、`bot explain --spec formula.yml --json` | 独立表达式编译 |
 | `bot tool db-migrate --plan --json`（`--apply` 执行） | 一次启动会执行的 schema 步骤及其行数，不写入，见[数据库](./database.md#schema-protection) |
 | `bot tool fin-rows` / `constituents` / `yield-curve --json` | 基本面行（`--as-of-ms` 防前视）、指数成分（按组与时刻）、收益率曲线的只读读取，见[CLI JSON 契约](./cli_json.md#行情与参考数据读取) |

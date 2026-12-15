@@ -14,6 +14,7 @@
 	import { getExecutionStatus, watchDashboard, type ExecutionStatus } from '$lib/dash/events';
 	import Lifecycle from '../../../lib/dash/Lifecycle.svelte';
 	import AccountSnapshotView from '$lib/dash/AccountSnapshot.svelte';
+	import PositionMode from '$lib/dash/PositionMode.svelte';
 	import {
 		baseTotal,
 		liveAlerts,
@@ -855,6 +856,10 @@
 					</div>
 				{/if}
 			</Panel>
+
+			{#if data.env !== 'dry_run'}
+				<PositionMode />
+			{/if}
 
 			<Panel title={m.system_info()}>
 				<dl class="bb-dl">

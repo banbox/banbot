@@ -31,6 +31,9 @@ func (c *Config) normalizeRuntime(record func(path string)) (err *errs.Error) {
 	if err := c.normalizeMarginModes(); err != nil {
 		return errs.New(core.ErrBadConfig, err)
 	}
+	if err := c.normalizePositionModes(); err != nil {
+		return errs.New(core.ErrBadConfig, err)
+	}
 	c.StratPerf.Validate()
 	c.SpiderAddr = strings.ReplaceAll(c.SpiderAddr, "host.docker.internal", "127.0.0.1")
 	return c.NormalizeRunPolicies()
