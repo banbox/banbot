@@ -236,7 +236,9 @@ func (s *explicitEntrySession) syncRuntime(ctx context.Context, rt *runtime.Runt
 // initLeverageBrackets prepares the contract margin rules of every market's rule venue (its trading venue, else
 // its data venue) once per venue session. A venue whose adapter has no leverage brackets, or whose session is
 // not a contract session, is skipped. Offline replays and runs on a configured market snapshot use the adapter's
-// deterministic defaults; networked runs first load the rules of the account bound to the venue.
+// deterministic defaults; networked runs first load the rules of the account bound to the venue. A live run with
+// an account does not fall back to the defaults when that load fails (any error but missing credentials): the
+// start fails, because the maintenance margin and liquidation distance of the account's own tiers decide the risk.
 func initLeverageBrackets(markets *exgmarket.Markets, snapshot *config.Spec, mode string, netDisabled bool, logger *zap.Logger, done map[banexg.Venue]bool) *errs.Error {
 	for _, market := range markets.List() {
 		exchange := market.PaperExchange()
@@ -267,6 +269,12 @@ func initLeverageBrackets(markets *exgmarket.Markets, snapshot *config.Spec, mod
 		err := capability.LoadLeverageBrackets(false, map[string]interface{}{banexg.ParamAccount: account})
 		if err == nil {
 			continue
+		}
+		if mode == core.RunModeLive && account != "" && err.Code != errs.CodeCredsRequired {
+			// A live account trades under its own margin tiers: default tiers would size the maintenance margin
+			// and the liquidation distance of a leveraged position wrongly, so the start stops here instead of
+			// carrying on with a warning. Without credentials (dry_run, a Hub host) the defaults are expected.
+			return errs.NewMsg(core.ErrBadConfig, "account %s: the leverage brackets of %s could not be loaded, a live start does not fall back to default tiers: %s", account, exgvenue.VenueID(exchange), err.Short())
 		}
 		if logger != nil {
 			if err.Code == errs.CodeCredsRequired {

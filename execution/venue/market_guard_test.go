@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/banbox/banbot/execution/dnum"
@@ -226,5 +227,29 @@ func TestBanexgOffsetsAndTwoSidedPositions(t *testing.T) {
 		return nil
 	}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A net perpetual on a session proven two-sided (the exchange account is in hedge mode) is refused at construction:
+// the venue would refuse every one of its orders, and its venue positions could not be read as one net position.
+func TestBanexgNetPerpetualOnHedgeSessionIsRefused(t *testing.T) {
+	perp := ledger.Instrument{ID: "BTC/USDT:USDT", Version: "v1", Valuation: ledger.ValuationLinearPerpetual, SettlementCurrency: "USDT",
+		QuantityStep: dnum.RequireFromString("0.1"), ContractSize: dnum.NewFromInt(1), PriceTick: dnum.NewFromInt(1), MoneyScale: 3}
+	key := ledger.AccountKey{VenueSessionIdentity: "binance", Account: "acc", SettlementDomain: "USDT"}
+	store, err := storepkg.OpenStore(filepath.Join(t.TempDir(), "execution.db"), key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	exchange := &fakeBanexgSession{balances: &banexg.Balances{Total: map[string]float64{"USDT": 1000}}}
+	proof := BanexgExecutionProof{Account: key, EvidenceID: "verified-test-session", ContextBound: true, StableClientID: true, QueryClientID: true, CompleteCumulativeReports: true, CompleteAccountSnapshot: true, SettledCash: true, NetLinearPositions: true}
+	config := BanexgAdapterConfig{Account: key, Store: store, Transport: &verifiedTestTransport{proof: proof}, Instruments: []BanexgInstrument{{Symbol: "BTC/USDT:USDT", Instrument: perp}}}
+	if _, err := NewBanexgAdapter(context.Background(), exchange, config); err != nil {
+		t.Fatalf("a net perpetual on a one-way session: %v", err)
+	}
+	proof.TwoSidedPositions = true
+	config.Transport = &verifiedTestTransport{proof: proof}
+	if _, err := NewBanexgAdapter(context.Background(), exchange, config); !errors.Is(err, ledger.ErrUnsupported) || !strings.Contains(err.Error(), "hedge mode") {
+		t.Fatalf("a net perpetual on a hedge-mode session: %v", err)
 	}
 }

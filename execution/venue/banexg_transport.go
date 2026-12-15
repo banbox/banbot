@@ -40,7 +40,7 @@ func (banexgTransport) Verify(ctx context.Context, exchange banexg.Venue, accoun
 		QueryClientID: proof.QueryClientID, AuthoritativeNotFound: proof.AuthoritativeNotFound,
 		CompleteCumulativeReports: proof.CompleteCumulativeReports,
 		CompleteAccountSnapshot:   proof.CompleteAccountSnapshot, SettledCash: proof.SettledCash,
-		NetLinearPositions: proof.NetLinearPositions, PostOnly: proof.PostOnly}, nil
+		NetLinearPositions: proof.NetLinearPositions, TwoSidedPositions: proof.TwoSidedPositions, PostOnly: proof.PostOnly}, nil
 }
 
 func (banexgTransport) Invoke(ctx context.Context, call func() error) error {

@@ -917,6 +917,7 @@ accounts:
 | `max_stake_amt` | number |  | >= 0 | 允许的单笔最大金额 |
 | `leverage` | number |  | >= 0 | 账户杠杆覆盖 |
 | `margin_mode` | string |  |  | 覆盖根 margin_mode |
+| `position_mode` | string |  |  | 交易所账户的持仓模式：oneway（默认，对冲账户会启动失败）、hedge（账户必须为双向持仓，多空 lot 对应两侧）、auto（账户是什么模式就用什么）。切换账户模式只能手动执行（Dashboard，或停机后用 tool position-mode），不会自动切换；交易所要求账户没有持仓和挂单 |
 | `max_pair` | integer |  | >= 0 | 最多同时交易的品种数 |
 | `max_open_orders` | integer |  | >= 0 | 账户最大未平仓订单数 |
 | `rpc_channels` | list |  |  | 绑定到账户的通知渠道 |

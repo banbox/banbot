@@ -172,3 +172,18 @@ func FetchAccountAccess(exchange banexg.Venue, params map[string]interface{}) (*
 	}
 	return res, nil
 }
+
+// PositionModeCaps is what the adapter behind exchange declares about its position modes (banexg.PositionModeCaps);
+// the zero value for a venue that declares none.
+func PositionModeCaps(exchange banexg.Venue) (caps banexg.PositionModeCaps) {
+	// a stand-in venue that embeds a nil banexg.Venue declares nothing
+	defer func() {
+		if recover() != nil {
+			caps = banexg.PositionModeCaps{}
+		}
+	}()
+	if inner, ok := Underlying(exchange).(banexg.Venue); ok {
+		return banexg.PositionModeCapsOf(inner)
+	}
+	return banexg.PositionModeCaps{}
+}

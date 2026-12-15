@@ -921,6 +921,7 @@ The tables below are generated from the configuration struct tags (`config/types
 | `max_stake_amt` | number |  | >= 0 | Maximum amount of a single order. |
 | `leverage` | number |  | >= 0 | Leverage override of this account. |
 | `margin_mode` | string |  |  | Overrides the root margin_mode for this account. |
+| `position_mode` | string |  |  | Position mode of the exchange account the bot trades in: oneway (default; a hedge account fails the start), hedge (the account must be in hedge mode; long and short lots map to the two sides) or auto (whatever mode the account is in). Switching the account is an explicit action (Dashboard, or tool position-mode with the bot stopped), never automatic; the venue needs no positions and no open orders. |
 | `max_pair` | integer |  | >= 0 | Maximum number of pairs traded at the same time. |
 | `max_open_orders` | integer |  | >= 0 | Maximum number of open orders of the account. |
 | `rpc_channels` | list |  |  | Notification channels bound to the account. |
