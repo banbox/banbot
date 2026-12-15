@@ -15,7 +15,8 @@
 | `WsSubs: map[string]string{core.WsSubTrade: "_cur_"}`（Kind 也可写成字符串 `"trade"`、`"depth"`、`"uohlcv"`） | <code v-pre>WsSubs: []strat.WsSub{{Kind: strat.WsTrade}}</code>（空 `Pairs` 为当前品种，`Kind` 为 `WsTrade/WsDepth/WsKline`） |
 | `OnData func(s, data strat.DataEvent)` | `OnData func(s, ev *strat.DataEvent)`；事件由 Job 复用，仅在回调内有效；第一个参数是 `*strat.StratJob`、最后一个参数是 `strat.DataEvent` 的具名辅助函数同样改为指针 |
 | `OnInfoBar(s, e, pair, tf)` | manual: `OnData` 里 `ev.Role == strat.DataRoleInfo`：`ev.Env`、`ev.Symbol.Symbol`、`ev.TimeFrame` |
-| `OnWsTrades` / `OnWsDepth` / `OnWsKline` / `OnWsData` | manual: `OnData` 里 `DataRoleTrades`（`ev.Trades`）、`DataRoleDepth`（`ev.Depth`）、`DataRoleLive`（`ev.Row`、`ev.LiveBar()`） |
+| `OnWsTrades` / `OnWsDepth` / `OnWsKline`（函数字面量） | 函数体并入 `OnData`，按角色守卫 `ev.Role == strat.DataRoleTrades` / `DataRoleDepth` / `DataRoleLive`（已有 `OnData` 函数时守卫插在函数体开头，`strat.RouteData` 时增加 `Trades` / `Depth` / `Live` 项，否则新建 `OnData`）；参数改为 `pair := ev.Symbol.Symbol`、`trades := ev.Trades`、`dep := ev.Depth`、`k := ev.LiveBar()` |
+| `OnWsData` | manual: 在 `OnData` 里用角色 `DataRoleLive` 的 `ev.Row`（`*orm.DataSeries`） |
 | `OnData` 与 `OnBar` 互斥 | info: 可同时设置：主周期交给 `OnBar`，其余进 `OnData` |
 | `s.Orders().Open(&strat.EnterReq{Tag: "x", CostRate: 1.5, StopLoss: p})` | `s.Enter(strat.Long, strat.Tag("x"), strat.Cost(1.5), strat.StopLoss(p))`（`Orders().Open` 在第 3 步删除） |
 | `s.Orders().Close(&strat.ExitReq{Tag: "y", Dirt: core.OdDirtLong})` | `s.Exit(strat.Tag("y"), strat.OnSide(strat.Long))` |
@@ -183,7 +184,7 @@ SDK 拆分过程中搬走或消失的包级标识符。`tool migrate-strategy` �
 | `utils.<Name>`，该符号属于已拆散的 `utils` 包且只有一个新归属 | `colls`、`stats`、`corr`、`fsx`、`textx`、`sysx`、`banio`、`cliui`、`mail`、`sched` 中的 `<pkg>.<Name>`（位于 `pkg/` 与 `notify/` 下；同名同签名；这些包不在稳定 import 集合内，每处使用同时以 `outside-stable-set` 报告） |
 | `utils.<Name>`，其他符号 | manual: 没有一一对应的替代（`ReadXlsx`、邮件与网络锁辅助、`Dec*Ratio*` 等已删除或重写） |
 | `exg.<Name>`（进程级交易所 `exg.Default`） | manual: 用 `s.Ins` 与 `s.Facts().Rules()` 取市场信息（最小价位、手数、精度）；策略无法访问交易所 |
-| `core.MinStakeAmount` | manual: 全局最小下单额已取消，由品种规则集决定（`s.Facts().Rules().MinNotional` / `MinQty` / `Lot`），过小的订单以 `EvtOrderRejected` 在 `OnEvent` 中送达 |
+| `core.MinStakeAmount`（在持有 Job 的函数内） | `s.Facts().Rules().MinNotional`（旧常量在所有市场固定为 5.5；迁移器给出复核提示）；其他位置为 manual: 由品种规则集决定（`MinNotional` / `MinQty` / `Lot`），过小的订单以 `EvtOrderRejected` 在 `OnEvent` 中送达 |
 | `core.OdDirtLong` / `OdDirtShort` / `OdDirtBoth`、`core.OrderTypeEmpty` / `OrderTypeMarket` / `OrderTypeLimit` / `OrderTypeLimitMaker`、`core.IsLimitOrder`、`core.AmtDust`、`core.SplitSymbol` 作为普通值使用 | info: 不变，且在稳定 import 集合内（方向常量与 `strat.Short` / `strat.Both` / `strat.Long` 同值；需要 `strat.Side` 的位置按 3.6 的行处理） |
 | 迁移后文件里仍留有的、稳定 import 集合之外的其他 `pkg.Name`（`btime.UTCStamp`、`btime.ToDateStr`、`core.DefaultDateFmt`、`colls.KeysOfMap`、`corr.CalcCorrMat`、banexg 的 `utils.*`、`strat` 的引擎侧名字等） | manual: 逐处以规则 `outside-stable-set` 报告，带 import 路径，常见名字给出替代（当前 K 线时间 `s.Env.TimeStop`、`time.UnixMilli(ms).UTC().Format(layout)`、直接写布局字符串、`slices.Collect(maps.Keys(m))`、`gonum.org/v1/gonum/stat.CorrelationMatrix`）；文件可能仍能编译，但只放行稳定集合的宿主会拒绝 |
 | `*core.ApiClient`（`OnPostApi` 回调的参数类型） | `*strat.ApiCaller`：只有 `User` 与 `Roles`；`client.AccRoles` 改写为 `client.Roles`（只列回调所收 job 的账户上的角色，迁移器给出复核提示） |
@@ -196,7 +197,8 @@ SDK 拆分过程中搬走或消失的包级标识符。`tool migrate-strategy` �
 | `config.GetStakeAmount` / `config.GetAccLeverage` | manual: 用 `strat.Cost` / `strat.Notional` / `strat.Risk` 确定下单量，用 `strat.Leverage` 传杠杆 |
 | `s.GetStakeAmount()` / `s.Strat.GetStakeAmount(s)` | manual: 用 `strat.Cost` / `strat.Notional` / `strat.Risk` 确定下单量 |
 | `strat.GetJobs` / `strat.GetInfoJobs` / `strat.GetEnv` | manual: Job 注册表归运行时所有（`strat/engine.State`）；取其他品种的 K 线用 `s.Feeds().Env(symbol, tf)` |
-| `map[string]*strat.JobEnv`（`OnBatchInfos` 的 `jobs`） | manual: 该 map 的键是 sid（`map[int32]*strat.JobEnv`）；改键类型，并通过 `JobEnv` 取得品种 |
+| `map[string]*strat.JobEnv`（`OnBatchInfos` 的 `jobs`） | 函数体只遍历值或取长度时改为 `map[int32]*strat.JobEnv`（给出复核提示）；读取了键时为 manual: 键是 sid，通过 `JobEnv` 取得品种 |
+| 行情环境（`*ta.BarEnv`）上的 `env.Data[k]`（`v, ok := env.Data[k]`、`env.Data[k] = v`、`delete(env.Data, k)`、单值读取） | `env.Data.Load(k)` / `env.Data.Store(k, v)` / `env.Data.Delete(k)`（`Data` 现为 `sync.Map`；单值读取变为 `func() any { v, _ := env.Data.Load(k); return v }()`） |
 
 ## 从 v0.9.6 到现在（端到端）
 

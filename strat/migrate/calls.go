@@ -64,6 +64,16 @@ var manualJobFields = map[string]string{
 	"ExgTakeProfit": "set Spec.LocalTakeProfit: true in the strategy declaration",
 }
 
+// manualFieldSuggest is the replacement offered with a removed StratJob field (`s` is the job).
+var manualFieldSuggest = map[string]string{
+	"MaxOpenLong": "s.Orders().CanOpen(false)", "MaxOpenShort": "s.Orders().CanOpen(true)",
+	"EnteredNum": "s.Orders().List(strat.Both) filtered by od.Enter != nil && od.Enter.Filled > 0",
+	"Entrys":     "s.Orders().PendingEntries()", "Exits": "s.Orders().PendingExits()",
+	"LongSLPrice": "strat.StopLoss(p) on Enter", "ShortSLPrice": "strat.StopLoss(p) on Enter",
+	"LongTPPrice": "strat.TakeProfit(p) on Enter", "ShortTPPrice": "strat.TakeProfit(p) on Enter",
+	"ExgStopLoss": "Spec.LocalStopLoss: true", "ExgTakeProfit": "Spec.LocalTakeProfit: true",
+}
+
 // ExSymbol fields that Instrument does not have under the same name (ID and Symbol are unchanged).
 var exSymbolMoved = map[string]string{
 	"Exchange": "use Instrument.Scope", "ExgReal": "use Instrument.Scope",
@@ -257,6 +267,7 @@ func (p *pass) selectorExpr(x *ast.SelectorExpr, parent ast.Node, stack []ast.No
 		}
 		return
 	}
+	p.exSymbolField(x)
 	if !p.isJob(x.X) {
 		return
 	}
@@ -285,9 +296,6 @@ func (p *pass) selectorExpr(x *ast.SelectorExpr, parent ast.Node, stack []ast.No
 		p.replace(RuleJobFields, x.Pos(), x.End(), job+".Orders().List("+p.sel(side)+")")
 	case "Symbol":
 		p.replace(RuleJobFields, x.Sel.Pos(), x.Sel.End(), "Ins")
-		if f, ok := parent.(*ast.SelectorExpr); ok && f.X == ast.Expr(x) && exSymbolMoved[f.Sel.Name] != "" {
-			p.skip(RuleManualSite, f.Sel.Pos(), "ExSymbol."+f.Sel.Name+": "+exSymbolMoved[f.Sel.Name])
-		}
 	case "OrderNum":
 		p.replace(RuleJobFields, x.Pos(), x.End(), job+".Orders().Count("+p.sel("Both")+")")
 	case "CheckMS":
@@ -301,8 +309,34 @@ func (p *pass) selectorExpr(x *ast.SelectorExpr, parent ast.Node, stack []ast.No
 					return // the default value: the statement is deleted by assign()
 				}
 			}
-			p.skip(RuleManualSite, x.Pos(), name+": "+why)
+			p.skip(RuleManualSite, x.Pos(), name+": "+why, manualFieldSuggest[name])
 		}
+	}
+}
+
+// exSymbolField handles the fields of a value that was an *orm.ExSymbol: DataSub.ExSymbol is Ins now, and
+// the fields Instrument does not have under the same name are reported (the check runs on the migrated text too,
+// where `s.Symbol` already reads `s.Ins`).
+func (p *pass) exSymbolField(x *ast.SelectorExpr) {
+	if x.Sel.Name == "ExSymbol" && p.pkgOf(x.X) == "" {
+		if p.replace(RuleDataSubFields, x.Sel.Pos(), x.Sel.End(), "Ins") {
+			p.note(RuleDataSubFields, x.Pos(), "DataSub.ExSymbol -> Ins (*orm.Instrument): the fields Exchange, ExgReal, Market and Combined are gone from it")
+		}
+		return
+	}
+	why := exSymbolMoved[x.Sel.Name]
+	if why == "" {
+		return
+	}
+	isIns := false
+	switch r := x.X.(type) {
+	case *ast.Ident:
+		isIns = p.insVars[r.Name]
+	case *ast.SelectorExpr:
+		isIns = r.Sel.Name == "Ins" && p.isJob(r.X)
+	}
+	if isIns {
+		p.skip(RuleManualSite, x.Sel.Pos(), "ExSymbol."+x.Sel.Name+": "+why)
 	}
 }
 

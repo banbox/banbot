@@ -75,7 +75,7 @@ func BatchDemo(pol *config.RunPolicyConfig) *strat.TradeStrat {
 				}
 				calcCorrs(jobs, false)
 			},
-			OnBatchInfos: func(tf string, jobs map[string]*strat.JobEnv) {
+			OnBatchInfos: func(tf string, jobs map[int32]*strat.JobEnv) {
 				jobList := make([]*strat.StratJob, 0, len(jobs))
 				for _, job := range jobs {
 					jobList = append(jobList, job.Job)

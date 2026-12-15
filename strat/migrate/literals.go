@@ -217,7 +217,8 @@ func (p *pass) splitLiteral(lit *ast.CompositeLit) {
 	p.onStratExit(handlers)
 	p.onPairInfos(handlers)
 	p.wsSubs(lit, spec, handlers)
-	for _, name := range []string{"OnInfoBar", "OnWsTrades", "OnWsDepth", "OnWsKline", "OnWsData"} {
+	p.wsHandlerMerge(handlers)
+	for _, name := range []string{"OnInfoBar", "OnWsData"} {
 		if kv := findKV(handlers, name); kv != nil {
 			p.skip(RuleManualSite, kv.Pos(), name+": merge into OnData (ev.Role) by hand")
 		}

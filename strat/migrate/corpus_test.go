@@ -18,11 +18,11 @@ const (
 	// corpusSilentCeiling is the number of non-compiling files for which the migrator reported nothing (no
 	// manual site, no review note). Those are fixture defects (files that never compiled against any SDK) or
 	// missing rules; the number only goes down.
-	corpusSilentCeiling = 16
-	corpusCompileFloor  = 38
+	corpusSilentCeiling = 13
+	corpusCompileFloor  = 47
 	// corpusStableFloor is the number of corpus files that compile after migration AND name nothing outside the
 	// stable import set: what a host that checks imports by symbol accepts without a manual edit. It only goes up.
-	corpusStableFloor = 35
+	corpusStableFloor = 40
 )
 
 type corpusFile struct {
@@ -53,27 +53,45 @@ var (
 	errLine   = regexp.MustCompile(`^(?:\./)?(\S+?\.go):(\d+):(\d+): (.*)$`)
 )
 
-// compileEach builds every source as its own package (so files do not influence each other) and returns the
-// compiler messages per name; a name without messages compiled.
+// corpusUnit is the compile unit a corpus file belongs to: the files of the multi-file packages (ma, grid) are
+// compiled together, every other file is a package of its own.
+func corpusUnit(name string) string {
+	if group, _, ok := strings.Cut(name, "/"); ok && (group == "ma" || group == "grid") {
+		return group
+	}
+	return name
+}
+
+// compileEach builds the sources unit by unit (see corpusUnit) and returns the compiler messages per file name;
+// a name without messages compiled.
 func compileEach(t *testing.T, srcs map[string][]byte) map[string][]string {
 	t.Helper()
 	tmp := scratchModule(t)
-	dirs := map[string]string{} // dir -> name
+	type unit struct{ files map[string]string } // file base name -> corpus name
+	units := map[string]*unit{}                 // dir -> unit
+	byUnit := map[string]string{}               // unit key -> dir
 	var names []string
 	for n := range srcs {
 		names = append(names, n)
 	}
 	sort.Strings(names)
-	for i, n := range names {
-		d := fmt.Sprintf("p%03d", i)
-		if err := os.MkdirAll(filepath.Join(tmp, d), 0o755); err != nil {
-			t.Fatal(err)
+	for _, n := range names {
+		key := corpusUnit(n)
+		d, ok := byUnit[key]
+		if !ok {
+			d = fmt.Sprintf("p%03d", len(byUnit))
+			byUnit[key] = d
+			units[d] = &unit{files: map[string]string{}}
+			if err := os.MkdirAll(filepath.Join(tmp, d), 0o755); err != nil {
+				t.Fatal(err)
+			}
 		}
+		base := strings.ReplaceAll(filepath.Base(n), ".", "_") + ".go"
+		units[d].files[base] = n
 		body := pkgClause.ReplaceAll(srcs[n], []byte("package pk"))
-		if err := os.WriteFile(filepath.Join(tmp, d, "x.go"), body, 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(tmp, d, base), body, 0o644); err != nil {
 			t.Fatal(err)
 		}
-		dirs[d] = n
 	}
 	run := func(args ...string) string {
 		cmd := exec.Command("go", args...)
@@ -84,11 +102,13 @@ func compileEach(t *testing.T, srcs map[string][]byte) map[string][]string {
 	}
 	res := map[string][]string{}
 	var pkgs []string
-	for d, n := range dirs {
+	for d, u := range units {
 		// go list reports load errors (unknown import path, syntax errors) per package without stopping.
 		out := run("list", "-e", "-f", "{{if or .Error .DepsErrors}}{{.Error}}{{range .DepsErrors}} {{.Err}}{{end}}{{end}}", "./"+d)
 		if msg := strings.TrimSpace(out); msg != "" {
-			res[n] = append(res[n], "load: "+firstLine(msg))
+			for _, n := range u.files {
+				res[n] = append(res[n], "load: "+firstLine(msg))
+			}
 			continue
 		}
 		pkgs = append(pkgs, "./"+d)
@@ -104,8 +124,10 @@ func compileEach(t *testing.T, srcs map[string][]byte) map[string][]string {
 		if len(parts) < 2 {
 			continue
 		}
-		if n, ok := dirs[parts[len(parts)-2]]; ok {
-			res[n] = append(res[n], fmt.Sprintf("%s: %s", m[2], m[4]))
+		if u := units[parts[len(parts)-2]]; u != nil {
+			if n, ok := u.files[parts[len(parts)-1]]; ok {
+				res[n] = append(res[n], fmt.Sprintf("%s: %s", m[2], m[4]))
+			}
 		}
 	}
 	return res
@@ -254,5 +276,31 @@ func TestCorpusCompiles(t *testing.T) {
 	}
 	if ok < corpusCompileFloor {
 		t.Errorf("only %d of %d corpus files compile after migration, the floor is %d", ok, corpusSize, corpusCompileFloor)
+	}
+}
+
+// TestCorpusShowOne prints the migrated source and the reported sites of the corpus file named by CORPUS_ONE
+// (for example `tl/tl23.go`); it is the way to see why one file still fails.
+func TestCorpusShowOne(t *testing.T) {
+	name := os.Getenv("CORPUS_ONE")
+	if name == "" {
+		t.Skip("set CORPUS_ONE=group/file.go")
+	}
+	src, err := os.ReadFile(filepath.Join("testdata/corpus/old", name+".txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, res, err := MigrateSource(name, src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, it := range res.Skipped {
+		t.Logf("MANUAL %d %s: %s", it.Line, it.Rule, it.Reason)
+	}
+	for _, it := range res.Review {
+		t.Logf("REVIEW %d %s: %s", it.Line, it.Rule, it.Reason)
+	}
+	if os.Getenv("CORPUS_SRC") == "1" {
+		t.Logf("\n%s", out)
 	}
 }

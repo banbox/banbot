@@ -1,5 +1,5 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "dry_run": true,
   "files": [
     {
@@ -59,37 +59,42 @@
           "line": 16
         },
         {
+          "rule": "ws-handlers",
+          "line": 24
+        },
+        {
+          "rule": "ws-handlers",
+          "line": 24
+        },
+        {
+          "rule": "ws-handlers",
+          "line": 36
+        },
+        {
+          "rule": "ws-handlers",
+          "line": 40
+        },
+        {
+          "rule": "ws-handlers",
+          "line": 28
+        },
+        {
           "rule": "ondata-event-pointer",
           "line": 24
         },
         {
           "rule": "enter-req-to-options",
-          "line": 30
+          "line": 40
         },
         {
           "rule": "package-moves",
-          "line": 31
+          "line": 41
         }
       ],
       "skipped": [
         {
-          "rule": "manual",
-          "line": 29,
-          "reason": "OnWsTrades: merge into OnData (ev.Role) by hand"
-        },
-        {
-          "rule": "manual",
-          "line": 33,
-          "reason": "OnWsDepth: merge into OnData (ev.Role) by hand"
-        },
-        {
-          "rule": "manual",
-          "line": 21,
-          "reason": "OnWsKline: merge into OnData (ev.Role) by hand"
-        },
-        {
           "rule": "outside-stable-set",
-          "line": 24,
+          "line": 39,
           "reason": "orders.ProcessJobOrders (github.com/banbox/banbot/biz/orders) is outside the stable import set: engine API: the stable set has no call that processes the requests queued in an auxiliary callback"
         }
       ],
@@ -97,7 +102,7 @@
     }
   ],
   "changed_files": 2,
-  "applied": 14,
-  "skipped": 4,
+  "applied": 19,
+  "skipped": 1,
   "failed": []
 }

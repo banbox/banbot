@@ -18,6 +18,7 @@ const (
 	exgPath      = "github.com/banbox/banbot/exg"
 	entryPath    = "github.com/banbox/banbot/entry"
 	cliPath      = "github.com/banbox/banbot/cli"
+	banexgPath   = "github.com/banbox/banexg"
 
 	// RulePackageMoves rewrites package-level identifiers that moved to another package or became a call.
 	RulePackageMoves = "package-moves"
@@ -71,6 +72,21 @@ var removedAPIs = map[string]string{
 	"btime.SessionNewYork": sessionWindowWhy, "btime.SessionUSCash": sessionWindowWhy, "btime.SessionCME": sessionWindowWhy,
 	"btime.KillzoneAsia": sessionWindowWhy, "btime.KillzoneLondon": sessionWindowWhy, "btime.KillzoneNewYork": sessionWindowWhy,
 	"btime.KillzoneLondonExit": sessionWindowWhy,
+}
+
+// removedSuggest is the replacement expression offered with a removed package-level identifier (the report's
+// `suggest`); `s` stands for the job.
+var removedSuggest = map[string]string{
+	"core.LiveMode":         "s.IsLive()",
+	"core.ExgName":          "s.Ins.Scope",
+	"core.MinStakeAmount":   "s.Facts().Rules().MinNotional",
+	"biz.GetWallets":        "s.Wallet().Equity()",
+	"orm.GetExSymbol":       "s.Feeds().Ref(symbol, timeframe, warmup)",
+	"orm.GetExSymbolCur":    "s.Feeds().Ref(symbol, timeframe, warmup)",
+	"orm.ExSymbol":          "*orm.Instrument",
+	"strat.GetEnv":          "s.Feeds().Env(symbol, tf)",
+	"config.GetStakeAmount": "strat.Cost(rate) / strat.Notional(quote) / strat.Risk(rate) on Enter",
+	"config.GetAccLeverage": "strat.Leverage(x) on Enter",
 }
 
 const exSymbolGone = "orm.ExSymbol is gone: to subscribe another symbol replace the lookup and the strat.DataSub{Ins: x, ...} literal built from it with s.Feeds().Ref(symbol, tf, warmup) in OnDataSubs; the runtime catalog (Catalog.Lookup) is engine-side"
@@ -136,6 +152,14 @@ func (p *pass) packageSelector(x *ast.SelectorExpr, parent ast.Node, stack []ast
 			p.replace(RulePackageMoves, x.Pos(), x.End(), p.sel("ApiCaller"))
 			return true
 		}
+		if name == "MinStakeAmount" {
+			if job := p.enclosingJob(); job != "" {
+				if p.replace(RulePackageMoves, x.Pos(), x.End(), job+".Facts().Rules().MinNotional") {
+					p.note(RulePackageMoves, x.Pos(), "core.MinStakeAmount (a fixed 5.5 in every market) -> the instrument's minimum notional (0 when the rule set has none): check the threshold still fits the strategy")
+				}
+				return true
+			}
+		}
 		if name == "LiveMode" {
 			if job := p.enclosingJob(); job != "" {
 				if p.replace(RulePackageMoves, x.Pos(), x.End(), job+".IsLive()") {
@@ -163,7 +187,7 @@ func (p *pass) packageSelector(x *ast.SelectorExpr, parent ast.Node, stack []ast
 		}
 	}
 	if why := removedAPIs[path.Base(pkg)+"."+name]; why != "" {
-		p.skip(RuleManualSite, x.Pos(), id(x.X)+"."+name+": "+why)
+		p.skip(RuleManualSite, x.Pos(), id(x.X)+"."+name+": "+why, removedSuggest[path.Base(pkg)+"."+name])
 		return true
 	}
 	return false
@@ -327,11 +351,106 @@ func (p *pass) dataSubLit(lit *ast.CompositeLit) {
 	}
 }
 
-// jobEnvMap reports `map[string]*strat.JobEnv`: the jobs of OnBatchInfos are keyed by sid (int32) now.
+// jobEnvMap handles `map[string]*strat.JobEnv`: the jobs of OnBatchInfos are keyed by sid (int32) now. The key type
+// is changed when the map is a function parameter whose body never reads a key (it ranges over the values or
+// takes the length); any other use is a manual site.
 func (p *pass) jobEnvMap(t *ast.MapType) {
 	key, ok := t.Key.(*ast.Ident)
 	star, isStar := t.Value.(*ast.StarExpr)
-	if ok && key.Name == "string" && isStar && p.isStrat(star.X, "JobEnv") {
-		p.skip(RuleManualSite, t.Pos(), "jobs are keyed by sid (int32), not by symbol: change the key type and look symbols up through JobEnv")
+	if !ok || key.Name != "string" || !isStar || !p.isStrat(star.X, "JobEnv") {
+		return
 	}
+	const why = "jobs are keyed by sid (int32), not by symbol: change the key type and look symbols up through JobEnv"
+	names := p.paramNamesOf(t)
+	if len(names) == 0 {
+		p.skip(RuleManualSite, t.Pos(), why, "map[int32]*"+p.sel("JobEnv"))
+		return
+	}
+	body := p.bodyOfParam(t)
+	for _, name := range names {
+		if body == nil || p.readsMapKeys(body, name) {
+			p.skip(RuleManualSite, t.Pos(), why, "map[int32]*"+p.sel("JobEnv"))
+			return
+		}
+	}
+	if p.replace(RulePackageMoves, key.Pos(), key.End(), "int32") {
+		p.note(RulePackageMoves, t.Pos(), "OnBatchInfos jobs are keyed by sid (int32); the body only uses the values, so only the key type changed")
+	}
+}
+
+// paramNamesOf returns the names of the function parameter field whose type is t ("_" excluded).
+func (p *pass) paramNamesOf(t ast.Expr) []string {
+	n := len(p.stack)
+	if n < 4 {
+		return nil
+	}
+	field, ok := p.stack[n-2].(*ast.Field)
+	if !ok || field.Type != t {
+		return nil
+	}
+	if _, ok := p.stack[n-3].(*ast.FieldList); !ok {
+		return nil
+	}
+	if _, ok := p.stack[n-4].(*ast.FuncType); !ok {
+		return nil
+	}
+	var names []string
+	for _, id := range field.Names {
+		if id.Name != "_" {
+			names = append(names, id.Name)
+		}
+	}
+	return names
+}
+
+// bodyOfParam is the body of the function whose parameter list holds the type at the top of the stack.
+func (p *pass) bodyOfParam(t ast.Expr) *ast.BlockStmt {
+	n := len(p.stack)
+	if n < 5 {
+		return nil
+	}
+	switch f := p.stack[n-5].(type) {
+	case *ast.FuncLit:
+		return f.Body
+	case *ast.FuncDecl:
+		return f.Body
+	}
+	return nil
+}
+
+// readsMapKeys reports whether body uses the map `name` in any way other than ranging over its values
+// (`for _, v := range m` / `for range m`) or len(m).
+func (p *pass) readsMapKeys(body *ast.BlockStmt, name string) bool {
+	reads := false
+	var stack []ast.Node
+	ast.Inspect(body, func(n ast.Node) bool {
+		if n == nil {
+			stack = stack[:len(stack)-1]
+			return true
+		}
+		var parent ast.Node
+		if len(stack) > 0 {
+			parent = stack[len(stack)-1]
+		}
+		stack = append(stack, n)
+		id, ok := n.(*ast.Ident)
+		if !ok || id.Name != name {
+			return true
+		}
+		switch par := parent.(type) {
+		case *ast.RangeStmt:
+			if par.X == ast.Expr(id) {
+				if k, isID := par.Key.(*ast.Ident); par.Key == nil || isID && k.Name == "_" {
+					return true
+				}
+			}
+		case *ast.CallExpr:
+			if f, isID := par.Fun.(*ast.Ident); isID && f.Name == "len" {
+				return true
+			}
+		}
+		reads = true
+		return true
+	})
+	return reads
 }

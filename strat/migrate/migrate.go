@@ -18,8 +18,8 @@ import (
 	"strings"
 )
 
-// SchemaVersion is the version of the Report JSON shape.
-const SchemaVersion = 1
+// SchemaVersion is the version of the Report JSON shape (2: items carry `suggest`).
+const SchemaVersion = 2
 
 const (
 	stratPath   = "github.com/banbox/banbot/strat"
@@ -35,6 +35,9 @@ type Item struct {
 	Rule   string `json:"rule"`
 	Line   int    `json:"line"`
 	Reason string `json:"reason,omitempty"`
+	// Suggest is the replacement to put at the site (a code fragment or an instruction), empty when the reason
+	// already says what to do.
+	Suggest string `json:"suggest,omitempty"`
 }
 
 // FileResult is the outcome for one source file.
@@ -75,6 +78,9 @@ type pass struct {
 	file  *ast.File
 	names struct{ strat, core string }
 	jobs  map[string]bool // identifiers known to hold a *strat.StratJob
+	envs  map[string]bool // identifiers known to hold a *ta.BarEnv
+	// insVars hold a value that was an *orm.ExSymbol (now *orm.Instrument)
+	insVars map[string]bool
 	// colls are the identifiers (and selector names) holding slices/maps of jobs, with their nesting depth: an
 	// index of a depth-1 collection (`jobs[0]`) is a job
 	colls map[string]int
@@ -116,12 +122,12 @@ func (p *pass) replace(rule string, from, to token.Pos, text string) bool {
 	return true
 }
 
-func (p *pass) skip(rule string, pos token.Pos, reason string) {
-	p.skipped = append(p.skipped, Item{Rule: rule, Line: p.line(pos), Reason: reason})
+func (p *pass) skip(rule string, pos token.Pos, reason string, suggest ...string) {
+	p.skipped = append(p.skipped, Item{Rule: rule, Line: p.line(pos), Reason: reason, Suggest: strings.Join(suggest, " ")})
 }
 
-func (p *pass) note(rule string, pos token.Pos, reason string) {
-	p.review = append(p.review, Item{Rule: rule, Line: p.line(pos), Reason: reason})
+func (p *pass) note(rule string, pos token.Pos, reason string, suggest ...string) {
+	p.review = append(p.review, Item{Rule: rule, Line: p.line(pos), Reason: reason, Suggest: strings.Join(suggest, " ")})
 }
 
 // remove deletes a list element with its trailing comma.
@@ -172,6 +178,7 @@ func (p *pass) scan() bool {
 		return false
 	}
 	p.scanJobs()
+	p.scanEnvs()
 	return true
 }
 
@@ -238,6 +245,16 @@ func (p *pass) scanJobs() {
 					case *ast.CallExpr:
 						if fn, isID := rhs.Fun.(*ast.Ident); isID && (fn.Name == "make" || fn.Name == "new") && len(rhs.Args) > 0 {
 							typ = rhs.Args[0]
+						} else if isID && fn.Name == "append" && len(rhs.Args) > 0 {
+							// `append([]*strat.StratJob(nil), jobs...)`: a copy of a collection of jobs
+							switch first := rhs.Args[0].(type) {
+							case *ast.CallExpr:
+								typ = first.Fun
+							case *ast.Ident:
+								if colls[first.Name] > 0 {
+									colls[id.Name] = colls[first.Name]
+								}
+							}
 						}
 					}
 					if typ != nil && collDepth(typ) > 0 {
@@ -338,10 +355,16 @@ func (p *pass) run() {
 			p.eventParam(x.Type)
 		case *ast.CallExpr:
 			p.callExpr(x)
+			p.envDataDelete(x)
 		case *ast.SelectorExpr:
 			p.selectorExpr(x, parent, stack)
 		case *ast.AssignStmt:
 			p.assign(x)
+			p.envDataAssign(x)
+		case *ast.IndexExpr:
+			if _, isAddr := parent.(*ast.UnaryExpr); !p.isAssignTarget(x, parent) && !isAddr {
+				p.envDataRead(x)
+			}
 		case *ast.KeyValueExpr:
 			p.keyValue(x, parent)
 		}

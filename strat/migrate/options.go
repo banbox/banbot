@@ -144,8 +144,16 @@ func (p *pass) enterOpts(lit *ast.CompositeLit) (opts []string, side string, ok 
 				return nil, "", false, "TakeProfits is not a literal list"
 			}
 			var rungs []string
+			elem := ""
+			if arr, isArr := lst.Type.(*ast.ArrayType); isArr {
+				elem = p.text(arr.Elt)
+			}
 			for _, e := range lst.Elts {
-				rungs = append(rungs, p.text(e))
+				text := p.text(e)
+				if c, isLit := e.(*ast.CompositeLit); isLit && c.Type == nil && elem != "" {
+					text = elem + text // the element type of `[]strat.TakeProfitTarget{{...}}` is elided in the list only
+				}
+				rungs = append(rungs, text)
 			}
 			opts = append(opts, p.sel("TakeProfitLadder")+"("+strings.Join(rungs, ", ")+")")
 		case name == "Infos":
@@ -290,7 +298,8 @@ type hoist struct {
 }
 
 // hoistStmt is the statement a hoisted declaration can precede: the nearest enclosing statement of the visited
-// call when it is an expression, assignment, declaration or return statement listed directly in a block.
+// call when it is an expression, assignment, declaration, return or if statement (the call in its init or
+// condition) listed directly in a block.
 func (p *pass) hoistStmt() ast.Stmt {
 	for i := len(p.stack) - 2; i >= 0; i-- {
 		stmt, ok := p.stack[i].(ast.Stmt)
@@ -298,7 +307,7 @@ func (p *pass) hoistStmt() ast.Stmt {
 			continue
 		}
 		switch stmt.(type) {
-		case *ast.ExprStmt, *ast.AssignStmt, *ast.DeclStmt, *ast.ReturnStmt:
+		case *ast.ExprStmt, *ast.AssignStmt, *ast.DeclStmt, *ast.ReturnStmt, *ast.IfStmt:
 		default:
 			return nil
 		}
