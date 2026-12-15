@@ -44,6 +44,18 @@ func (s *Store) RegisterAccountPolicy(ctx context.Context, p AccountPolicy) erro
 			return err
 		}
 		if err == nil {
+			// A ledger that never booked anything (its first start failed before the capital was imported) is bound by
+			// no policy: the first registration of this open replaces the leftover. Later registrations of the same
+			// open (other robots of the start) and every registration once capital is booked are immutable.
+			snapshot, serr := s.Snapshot(ctx)
+			if serr != nil {
+				return serr
+			}
+			if snapshot.Checkpoint == 0 && !s.policyOpened.Load() {
+				old, err = AccountPolicy{}, sql.ErrNoRows
+			}
+		}
+		if err == nil {
 			if old.Version != p.Version || old.Currency != p.Currency || !old.MarginRate.Equal(p.MarginRate) || !old.MaxAccountMargin.Equal(p.MaxAccountMargin) || !old.MaxVirtualGross.Equal(p.MaxVirtualGross) {
 				return errors.New("execution: immutable account policy mismatch")
 			}
@@ -59,6 +71,7 @@ func (s *Store) RegisterAccountPolicy(ctx context.Context, p AccountPolicy) erro
 		if err != nil {
 			return err
 		}
+		s.policyOpened.Store(true)
 		return s.Commit(ctx, func(tx *StoreTxn) error {
 			err := tx.Repo.PutStrategyCheckpoint("account-risk", "policy-v1", string(body))
 			return err

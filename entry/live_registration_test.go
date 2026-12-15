@@ -90,6 +90,26 @@ func TestLiveRegistrationReportVerdicts(t *testing.T) {
 			t.Errorf("%s: %+v, want %v", key, f, w)
 		}
 	}
+	// read-only: nothing is created or written, so it is safe while the robot runs (the account directory may even be read-only)
+	list := func() string {
+		var names []string
+		_ = filepath.WalkDir(spec.DataDir(), func(path string, d os.DirEntry, err error) error {
+			if err == nil {
+				info, _ := d.Info()
+				names = append(names, path+"|"+info.ModTime().String()+"|"+itoa(int(info.Size())))
+			}
+			return nil
+		})
+		return strings.Join(names, "\n")
+	}
+	before := list()
+	if err := os.Chmod(filepath.Dir(path), 0o500); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(filepath.Dir(path), 0o700)
+	if again := inspectRegistration(spec, decl, HubModeInProcess); again.Status != RegistrationStatusCompared || list() != before {
+		t.Fatal("the report touched the data directory", again.Status)
+	}
 	// a Hub holding the account (external) defers the account-level changes to the start
 	external := inspectRegistration(spec, decl, HubModeExternal)
 	for _, f := range external.Fields {

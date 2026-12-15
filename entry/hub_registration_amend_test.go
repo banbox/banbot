@@ -30,6 +30,28 @@ type hubRegFixture struct {
 	// of the ordering tests
 	hook  func(step string) error
 	paper *venue.PaperAdapter
+	// extra, when set, makes the venue a real one as far as the ledger can tell (it is not a simulated venue) whose
+	// settled cash is the paper cash plus *extra: an external deposit (positive) or withdrawal (negative)
+	extra *dnum.Dec
+}
+
+// offsetVenue is a paper venue seen as a real one: AsSimulated does not accept it, its cash carries an external transfer.
+type offsetVenue struct {
+	*venue.PaperAdapter
+	extra *dnum.Dec
+}
+
+func (o offsetVenue) Snapshot(ctx context.Context) (ledger.VenueSnapshot, error) {
+	snapshot, err := o.PaperAdapter.Snapshot(ctx)
+	if err != nil {
+		return snapshot, err
+	}
+	cash, err := dnum.NewFromString(snapshot.Cash)
+	if err != nil {
+		return snapshot, err
+	}
+	snapshot.Cash = cash.Add(*o.extra).String()
+	return snapshot, nil
 }
 
 func newHubRegFixture(t *testing.T) *hubRegFixture {
@@ -91,7 +113,11 @@ func (f *hubRegFixture) factory() hub.HubAccountFactory {
 			return hub.HubAccountBinding{}, err
 		}
 		paper.Amendable()
-		service, err := account.NewSharedAccount(owner, account.SharedExecutionOptions{StorePath: filepath.Join(hubAccountDirectory(f.root, request.Account), "ledger.db"), SenderLeaseDir: filepath.Join(f.root, "leases"), Adapter: paper, AuthoritativeSnapshot: true})
+		var adapter ledger.ExecutionAdapter = paper
+		if f.extra != nil {
+			adapter = offsetVenue{paper, f.extra}
+		}
+		service, err := account.NewSharedAccount(owner, account.SharedExecutionOptions{StorePath: filepath.Join(hubAccountDirectory(f.root, request.Account), "ledger.db"), SenderLeaseDir: filepath.Join(f.root, "leases"), Adapter: adapter, AuthoritativeSnapshot: true})
 		if err != nil {
 			registry.Close()
 			return hub.HubAccountBinding{}, err
@@ -984,5 +1010,102 @@ func TestInProcessHubAmendsCapitalAcrossRestarts(t *testing.T) {
 	// and the account still starts with its registered declaration
 	if err := restart(1500); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A difference between the venue's cash and the ledger's is booked as a deposit or withdrawal only where nothing
+// else can explain it: the account holds no position and no order. Otherwise the capital change is refused and nothing
+// is written (the ledger has no tolerance: an unbooked fill, fee or funding payment must stay a mismatch).
+func TestHubRegistrationCashGapIsImportedOnlyWhenNothingElseExplainsIt(t *testing.T) {
+	ctx := context.Background()
+	cases := []struct {
+		name     string
+		extra    string
+		holds    bool
+		refused  bool
+		settled  string // ledger settled cash after the start
+		assigned string // unassigned cash after the start
+	}{
+		{name: "deposit with a position open is refused", extra: "200", holds: true, refused: true},
+		{name: "withdrawal with a position open is refused", extra: "-200", holds: true, refused: true},
+		{name: "deposit while flat is imported", extra: "200", settled: "1200", assigned: "900"},
+		{name: "withdrawal while flat is imported", extra: "-200", settled: "800", assigned: "500"},
+		{name: "no gap with a position open is applied", extra: "0", holds: true, settled: "1000", assigned: "700"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newHubRegFixture(t)
+			request, initial := hubConfigFixture()
+			f.extra = new(dnum.Dec)
+			*f.extra = dnum.Zero
+			bound, err := f.start(ctx, initial)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.holds {
+				f.hold(bound, "s", "BTC")
+			}
+			before := f.snapshot(bound)
+			*f.extra = dec(tc.extra)
+			changed := cloneRegistration(initial)
+			changed.Capital["s"] = dec("300")
+			restarted, err := f.restart(ctx, bound, changed)
+			if tc.refused {
+				refused := refusalOf(t, err)
+				if len(refused.Changes) != 1 || refused.Changes[0].Rule != RuleCapitalRaised || !strings.Contains(refused.Changes[0].Reason, "unbooked fill") {
+					t.Fatal(refused)
+				}
+				*f.extra = dnum.Zero
+				back, err := f.start(ctx, initial)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer back.Shutdown()
+				after := f.snapshot(back)
+				if !after.AccountSettledCash.Equal(before.AccountSettledCash) || !after.UnassignedCash.Equal(before.UnassignedCash) || f.record(back).Revision != 1 || len(f.auditLines(request)) != 0 {
+					t.Fatal("a refused change wrote something", after, before)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer restarted.Shutdown()
+			s := f.snapshot(restarted)
+			if !s.AccountSettledCash.Equal(dec(tc.settled)) || !s.UnassignedCash.Equal(dec(tc.assigned)) || !s.SyntheticStrategyCash["s"].Equal(dec("300")) {
+				t.Fatal(s)
+			}
+		})
+	}
+}
+
+// The embedded/managed runtime registers its risk policy before it imports the capital (runtime/exec.go, then
+// bringUp). A first start that fails on the capital must not bind the next one to the limits of the failed attempt.
+func TestEmbeddedFirstStartFailureLeavesNoPolicyBehind(t *testing.T) {
+	ctx := context.Background()
+	f := newHubRegFixture(t)
+	request, c := hubConfigFixture()
+	attempt := func(capital, declared string, margin string) error {
+		service, closeAll := f.openLedger(request, c)
+		defer closeAll()
+		borrow := service.Borrow()
+		defer borrow.Release()
+		risk := c.Risk
+		risk.MaxAccountMargin = dec(margin)
+		risk.StrategyGrossLimits = map[ledger.StrategyID]dnum.Dec{"s": dec("500")}
+		if err := borrow.RegisterRiskPolicy("shared-risk-v1", risk); err != nil {
+			return err
+		}
+		return borrow.BootstrapDeclaredCapital(ctx, map[ledger.StrategyID]dnum.Dec{"s": dec(capital)}, dec(declared), 1)
+	}
+	if err := attempt("100", "5000", "100"); !errors.Is(err, account.ErrCapitalExceedsBalance) {
+		t.Fatal(err)
+	}
+	if err := attempt("40", "400", "40"); err != nil {
+		t.Fatal("lowering the capital after a failed first start was refused:", err)
+	}
+	// the capital is booked now: the policy of this start is the registered one
+	if err := attempt("40", "400", "90"); err == nil {
+		t.Fatal("a booked ledger took other limits")
 	}
 }

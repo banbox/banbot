@@ -402,6 +402,24 @@ func (s *SharedAccount) amendLedger(ctx context.Context, a RegistrationAmendment
 	if a.ImportCash {
 		gap = venueCash.Sub(snapshot.AccountSettledCash)
 	}
+	if !gap.IsZero() {
+		// The ledger and the venue cash differ. The ledger has no tolerance (reconcile freezes the account on any
+		// difference), so the difference is booked as a deposit or withdrawal only where nothing else can explain it.
+		if _, simulated := AsSimulated(s.Opts.Adapter); simulated {
+			// a simulated venue is always in step with its ledger: the only difference is the paper cash change the
+			// declaration itself makes
+			expected := dnum.Zero
+			if a.Paper != nil {
+				expected = a.Paper.CashDelta
+			}
+			if !gap.Equal(expected) {
+				refused = append(refused, a.blame(a.cashChange(), fmt.Sprintf("the simulated venue cash differs from the ledger by %s, not by the declared paper cash change %s", gap, expected)))
+			}
+		} else if held.any || len(venue.OpenOrders) > 0 {
+			// with positions or orders open the difference may be an unbooked fill, fee or funding payment
+			refused = append(refused, a.blame(a.cashChange(), fmt.Sprintf("the venue's settled cash (%s) differs from the ledger's (%s) while the account holds positions or open orders, so the difference cannot be told from an unbooked fill, fee or funding payment: close them (or let the account reconcile) first", venueCash, snapshot.AccountSettledCash)))
+		}
+	}
 	unassigned := snapshot.UnassignedCash.Add(gap)
 	var moves []ledger.CashPosting
 	moved := dnum.Zero
