@@ -143,6 +143,9 @@ func (p *pass) callExpr(x *ast.CallExpr) {
 			p.hoist = nil
 			return
 		}
+		if p.enterVarCall(x, job) {
+			return
+		}
 		p.skip(RuleEnterLiteral, x.Pos(), "the request is built dynamically: rebuild it as a []strat.Opt list")
 	}
 	if job, ok := p.orderCall(sel, "CloseOrders", "Close"); ok && len(x.Args) == 1 {
@@ -271,7 +274,7 @@ func (p *pass) selectorExpr(x *ast.SelectorExpr, parent ast.Node, stack []ast.No
 		}
 		return
 	}
-	p.exSymbolField(x)
+	p.exSymbolField(x, parent)
 	if !p.isJob(x.X) {
 		return
 	}
@@ -313,7 +316,18 @@ func (p *pass) selectorExpr(x *ast.SelectorExpr, parent ast.Node, stack []ast.No
 					return // the default value: the statement is deleted by assign()
 				}
 			}
-			p.skip(RuleManualSite, x.Pos(), name+": "+why, manualFieldSuggest[name])
+			suggest := manualFieldSuggest[name]
+			switch {
+			case (name == "MaxOpenLong" || name == "MaxOpenShort") && p.isAssignTarget(x, parent):
+				side := map[string]string{"MaxOpenLong": "false", "MaxOpenShort": "true"}[name]
+				suggest = "there is no run-time write: keep a flag in s.More (type it with your own struct) and test `!flag && s.Orders().CanOpen(" + side +
+					")` before s.Enter; Spec.EachMax" + strings.TrimPrefix(name, "MaxOpen") + ": -1 forbids the direction for the whole run"
+			case name == "Entrys" || name == "Exits":
+				if _, isRange := parent.(*ast.RangeStmt); isRange {
+					suggest = "the queue is not readable: record what you submitted (for example a map[string]bool of the Tags in s.More, set where you call s.Enter) and range over that"
+				}
+			}
+			p.skip(RuleManualSite, x.Pos(), name+": "+why, suggest)
 		}
 	}
 }
@@ -321,7 +335,7 @@ func (p *pass) selectorExpr(x *ast.SelectorExpr, parent ast.Node, stack []ast.No
 // exSymbolField handles the fields of a value that was an *orm.ExSymbol: DataSub.ExSymbol is Ins now, and
 // the fields Instrument does not have under the same name are reported (the check runs on the migrated text too,
 // where `s.Symbol` already reads `s.Ins`).
-func (p *pass) exSymbolField(x *ast.SelectorExpr) {
+func (p *pass) exSymbolField(x *ast.SelectorExpr, parent ast.Node) {
 	if x.Sel.Name == "ExSymbol" && p.pkgOf(x.X) == "" {
 		if p.replace(RuleDataSubFields, x.Sel.Pos(), x.Sel.End(), "Ins") {
 			p.note(RuleDataSubFields, x.Pos(), "DataSub.ExSymbol -> Ins (*orm.Instrument): the fields Exchange, ExgReal and Market are gone from it")
@@ -339,9 +353,40 @@ func (p *pass) exSymbolField(x *ast.SelectorExpr) {
 	case *ast.SelectorExpr:
 		isIns = r.Sel.Name == "Ins" && p.isJob(r.X)
 	}
-	if isIns {
-		p.skip(RuleManualSite, x.Sel.Pos(), "ExSymbol."+x.Sel.Name+": "+why)
+	if !isIns {
+		return
 	}
+	if x.Sel.Name == "Market" && marketIsSpotTest(x, parent) {
+		// the old Market was "spot", "linear", "inverse", "future" or "option": the test for spot is the Kind
+		p.replace(RuleExSymbolMarket, x.Sel.Pos(), x.Sel.End(), "Kind")
+		return
+	}
+	p.skip(RuleManualSite, x.Sel.Pos(), "ExSymbol."+x.Sel.Name+": "+why, exSymbolSuggest[x.Sel.Name])
+}
+
+// RuleExSymbolMarket is the rewrite of `ins.Market == "spot"` to `ins.Kind == "spot"` (Instrument.Kind is
+// "spot", "perp", "future" or "option"; the linear/inverse split is Instrument.Inverse).
+const RuleExSymbolMarket = "ex-symbol-market"
+
+// exSymbolSuggest is the replacement offered with an ExSymbol field that has no name-for-name successor.
+var exSymbolSuggest = map[string]string{
+	"Market":   `ins.Kind == "spot" (spot) / ins.Kind != "spot" && !ins.Inverse (linear) / ins.Inverse (inverse); Kind is spot, perp, future or option`,
+	"Exchange": "ins.Scope",
+	"ExgReal":  "ins.Scope",
+}
+
+// marketIsSpotTest reports whether x is one side of `x == "spot"` or `x != "spot"`.
+func marketIsSpotTest(x *ast.SelectorExpr, parent ast.Node) bool {
+	b, ok := parent.(*ast.BinaryExpr)
+	if !ok || (b.Op != token.EQL && b.Op != token.NEQ) {
+		return false
+	}
+	other := b.Y
+	if b.Y == ast.Expr(x) {
+		other = b.X
+	}
+	lit, isLit := other.(*ast.BasicLit)
+	return isLit && lit.Kind == token.STRING && lit.Value == `"spot"`
 }
 
 func (p *pass) isAssignTarget(x ast.Expr, parent ast.Node) bool {

@@ -20,10 +20,10 @@ const (
 	// manual site, no review note). Those are fixture defects (files that never compiled against any SDK) or
 	// missing rules; the number only goes down.
 	corpusSilentCeiling = 13
-	corpusCompileFloor  = 51
+	corpusCompileFloor  = 53
 	// corpusStableFloor is the number of corpus files that compile after migration AND name nothing outside the
 	// stable import set: what a host that checks imports by symbol accepts without a manual edit. It only goes up.
-	corpusStableFloor = 44
+	corpusStableFloor = 46
 )
 
 type corpusFile struct {

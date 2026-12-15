@@ -94,6 +94,11 @@ var manualJobMethods = map[string]string{
 	"GetStakeAmount": "the stake config is not a global: size orders with strat.Cost / strat.Notional / strat.Risk",
 }
 
+// manualJobMethodSuggest is the replacement offered with a removed StratJob method (`s` is the job).
+var manualJobMethodSuggest = map[string]string{
+	"GetStakeAmount": "s.Wallet().Equity() (it already falls back to the configured capital before a wallet exists), or strat.Cost(rate) on Enter for a share of equity",
+}
+
 // pkgOf resolves an identifier to the import path it names, or "".
 func (p *pass) pkgOf(e ast.Expr) string {
 	id, ok := e.(*ast.Ident)
@@ -142,7 +147,8 @@ func (p *pass) packageSelector(x *ast.SelectorExpr, parent ast.Node, stack []ast
 		}
 		return true
 	case exgPath:
-		p.skip(RuleManualSite, x.Pos(), "exg."+name+": the process-wide exchange is gone: use s.Ins and s.Facts().Rules() for market facts")
+		p.skip(RuleManualSite, x.Pos(), "exg."+name+": the process-wide exchange is gone: use s.Ins and s.Facts().Rules() for market facts",
+			"s.Facts().Rules() has Tick (price step), Lot, QtyStep, MinQty, MinNotional, Multiplier, Inverse, ShortAllowed, MaxLeverage; s.Ins has Symbol, Quote, Base, Kind, Tick, Lot")
 		return true
 	case corePath:
 		if name == "ApiClient" {
@@ -172,6 +178,15 @@ func (p *pass) packageSelector(x *ast.SelectorExpr, parent ast.Node, stack []ast
 			return true
 		}
 	case bizPath:
+		if name == "GetWallets" {
+			for i := len(p.stack) - 1; i >= 0; i-- {
+				if ifs, isIf := p.stack[i].(*ast.IfStmt); isIf {
+					if _, _, match := p.walletIfParts(ifs); match && walletCall(ifs) == ast.Node(x) {
+						return true // rewritten with its statement
+					}
+				}
+			}
+		}
 		if name == "ProcessJobOrders" {
 			p.moveTo(x, "orders", ordersPath, bizPath)
 			return true
@@ -346,14 +361,14 @@ return ins, nil
 	}
 	if p.isJob(sel.X) {
 		if why := manualJobMethods[sel.Sel.Name]; why != "" {
-			p.skip(RuleManualSite, x.Pos(), sel.Sel.Name+": "+why)
+			p.skip(RuleManualSite, x.Pos(), sel.Sel.Name+": "+why, manualJobMethodSuggest[sel.Sel.Name])
 		}
 		return
 	}
 	// s.Strat.GetStakeAmount(s)
 	if inner, ok := sel.X.(*ast.SelectorExpr); ok && inner.Sel.Name == "Strat" && p.isJob(inner.X) {
 		if why := manualJobMethods[sel.Sel.Name]; why != "" {
-			p.skip(RuleManualSite, x.Pos(), sel.Sel.Name+": "+why)
+			p.skip(RuleManualSite, x.Pos(), sel.Sel.Name+": "+why, manualJobMethodSuggest[sel.Sel.Name])
 		}
 	}
 }
@@ -479,4 +494,80 @@ func (p *pass) readsMapKeys(body *ast.BlockStmt, name string) bool {
 		return true
 	})
 	return reads
+}
+
+// walletCall is the `biz.GetWallets` selector of an if statement's init, or nil.
+func walletCall(x *ast.IfStmt) ast.Node {
+	init, ok := x.Init.(*ast.AssignStmt)
+	if !ok || len(init.Rhs) != 1 {
+		return nil
+	}
+	call, ok := init.Rhs[0].(*ast.CallExpr)
+	if !ok {
+		return nil
+	}
+	return call.Fun
+}
+
+// walletIfParts matches
+//
+//	if w := biz.GetWallets(acct); w != nil { lhs = w.TotalLegal(nil, true) }
+//
+// and returns the job name and the assigned expression text.
+func (p *pass) walletIfParts(x *ast.IfStmt) (job, lhs string, ok bool) {
+	init, isAssign := x.Init.(*ast.AssignStmt)
+	if !isAssign || init.Tok != token.DEFINE || len(init.Lhs) != 1 || len(init.Rhs) != 1 || x.Else != nil {
+		return "", "", false
+	}
+	w, isID := init.Lhs[0].(*ast.Ident)
+	call, isCall := init.Rhs[0].(*ast.CallExpr)
+	if !isID || !isCall || len(call.Args) != 1 {
+		return "", "", false
+	}
+	if sel, isSel := call.Fun.(*ast.SelectorExpr); !isSel || sel.Sel.Name != "GetWallets" || p.pkgOf(sel.X) != bizPath {
+		return "", "", false
+	}
+	cond, isBin := x.Cond.(*ast.BinaryExpr)
+	if !isBin || cond.Op != token.NEQ {
+		return "", "", false
+	}
+	if l, isL := cond.X.(*ast.Ident); !isL || l.Name != w.Name || !isNilIdent(cond.Y) {
+		return "", "", false
+	}
+	if len(x.Body.List) != 1 {
+		return "", "", false
+	}
+	set, isSet := x.Body.List[0].(*ast.AssignStmt)
+	if !isSet || set.Tok != token.ASSIGN || len(set.Lhs) != 1 || len(set.Rhs) != 1 {
+		return "", "", false
+	}
+	tl, isTL := set.Rhs[0].(*ast.CallExpr)
+	if !isTL || len(tl.Args) != 2 || !isNilIdent(tl.Args[0]) {
+		return "", "", false
+	}
+	if b, isBool := boolIdent(tl.Args[1]); !isBool || !b {
+		return "", "", false
+	}
+	tsel, isTSel := tl.Fun.(*ast.SelectorExpr)
+	if !isTSel || tsel.Sel.Name != "TotalLegal" {
+		return "", "", false
+	}
+	if recv, isR := tsel.X.(*ast.Ident); !isR || recv.Name != w.Name {
+		return "", "", false
+	}
+	job = p.enclosingJob()
+	if job == "" {
+		return "", "", false
+	}
+	return job, p.text(set.Lhs[0]), true
+}
+
+// walletIf rewrites the wallet-equity lookup to the job's wallet view: Wallet().Equity() is the account equity
+// including unrealized profit, which is what TotalLegal(nil, true) was.
+func (p *pass) walletIf(x *ast.IfStmt) {
+	if job, lhs, ok := p.walletIfParts(x); ok {
+		if p.replace(RulePackageMoves, x.Pos(), x.End(), lhs+" = "+job+".Wallet().Equity()") {
+			p.drops[bizPath] = true
+		}
+	}
 }

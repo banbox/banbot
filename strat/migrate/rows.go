@@ -31,6 +31,7 @@ func Rules() []RuleInfo {
 		{RuleWsHandlers, "OnWsTrades/OnWsDepth/OnWsKline -> OnData roles (Trades/Depth/Live)"},
 		{RuleCheckExit, "OnCheckExit returns []strat.Opt"},
 		{RulePackageMoves, "btime session helpers -> calendar, biz.ProcessJobOrders -> orders, entry.RunCmd -> cli.RunCmd, dissolved utils symbols, StratMake -> RegisterStrategy, core.LiveMode -> job.IsLive(), core.ApiClient -> strat.ApiCaller"},
+		{RuleExSymbolMarket, `ins.Market == "spot" -> ins.Kind == "spot"`},
 		{RuleDataSubFields, "strat.DataSub{ExSymbol: x} -> Ins"},
 		{RuleManualSite, "sites a human must change; reported with file:line"},
 		{RuleOutsideSet, "names outside the stable import set that remain after migration; reported with file:line"},

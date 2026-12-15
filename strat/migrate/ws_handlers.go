@@ -19,6 +19,10 @@ var wsHandlers = []wsHandler{
 	{"OnWsTrades", "DataRoleTrades", []string{"%s.Symbol.Symbol", "%s.Trades"}},
 	{"OnWsDepth", "DataRoleDepth", []string{"%s.Depth"}},
 	{"OnWsKline", "DataRoleLive", []string{"%s.Symbol.Symbol", "%s.LiveBar()"}},
+	// OnWsData got the pushed *orm.DataSeries row, which is ev.Row of a live event
+	{"OnWsData", "DataRoleLive", []string{"%s.Row"}},
+	// OnInfoBar ran for auxiliary bars only when OnData was not set (see the check in wsHandlerMerge)
+	{"OnInfoBar", "DataRoleInfo", []string{"%s.Env", "%s.Symbol.Symbol", "%s.TimeFrame"}},
 }
 
 // pushBody is a push callback ready to be placed in OnData: the job name it uses, the declarations of its
@@ -62,8 +66,31 @@ func (p *pass) wsHandlerMerge(handlers *ast.CompositeLit) {
 	if len(found) == 0 {
 		return
 	}
-	p.drops[banexgPath] = true // the parameter types (banexg.Trade, ...) are gone
 	onData := findKV(handlers, "OnData")
+	// two callbacks of one role (OnWsKline and OnWsData are both live events) cannot become two guards: the first
+	// would return before the second; OnInfoBar never ran next to an OnData
+	roles := map[string]int{}
+	for _, pb := range found {
+		roles[pb.h.role]++
+	}
+	var kept []*pushBody
+	for _, pb := range found {
+		switch {
+		case roles[pb.h.role] > 1:
+			p.skip(RuleWsHandlers, pb.kv.Pos(), pb.h.field+": shares the event role "+pb.h.role+" with another push callback: merge both into one OnData branch by hand")
+		case pb.h.field == "OnInfoBar" && onData != nil:
+			p.skip(RuleWsHandlers, pb.kv.Pos(), "OnInfoBar never ran while OnData was set (the old engine called one of them): delete it, or move its body into the OnData branch of ev.Role == strat.DataRoleInfo")
+		default:
+			kept = append(kept, pb)
+		}
+	}
+	found = kept
+	if len(found) == 0 {
+		return
+	}
+	p.drops[banexgPath] = true                // the parameter types (banexg.Trade, ...) are gone
+	p.drops[ormPath] = true                   // *orm.DataSeries of OnWsData
+	p.drops["github.com/banbox/banta"] = true // *ta.BarEnv of OnInfoBar
 	ev := p.freshName("ev")
 	switch {
 	case onData == nil:

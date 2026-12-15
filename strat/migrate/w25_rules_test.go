@@ -186,7 +186,7 @@ func f(s *strat.StratJob, sub *strat.DataSub) bool {
 	if sub.ExSymbol != nil {
 		ins = sub.ExSymbol
 	}
-	return ins.Market == "spot" || s.Symbol.Exchange == "binance"
+	return ins.Market == "linear" || s.Symbol.Exchange == "binance"
 }
 `)
 	n := 0
@@ -197,6 +197,15 @@ func f(s *strat.StratJob, sub *strat.DataSub) bool {
 	}
 	if n != 2 {
 		t.Errorf("want ExSymbol.Market and ExSymbol.Exchange reported, got %+v", res.Skipped)
+	}
+	out, _ := migrateOnce(t, `package p
+
+import "github.com/banbox/banbot/strat"
+
+func f(s *strat.StratJob) bool { return s.Symbol.Market == "spot" || s.Symbol.Market != "spot" }
+`)
+	if !strings.Contains(string(out), `s.Ins.Kind == "spot" || s.Ins.Kind != "spot"`) {
+		t.Errorf("the spot test becomes a Kind test:\n%s", out)
 	}
 }
 
@@ -287,5 +296,94 @@ func g() { _, _ = orm.GetExSymbolCur("ETH/USDT") }
 	wantAll(t, out, "var cache *orm.Instrument", `s.Feeds().Ref("BTC/USDT", "").Ins`, "return nil, errors.New(", "{Ins: btc, TimeFrame:", `"errors"`)
 	if len(res.Skipped) != 1 || !strings.HasPrefix(res.Skipped[0].Reason, "orm.GetExSymbolCur") {
 		t.Errorf("a lookup outside a function with a job stays a manual site: %+v", res.Skipped)
+	}
+}
+
+func TestWalletEquityLookup(t *testing.T) {
+	out, res := migrateOnce(t, `package p
+
+import (
+	"github.com/banbox/banbot/biz"
+	"github.com/banbox/banbot/strat"
+)
+
+func f(s *strat.StratJob) float64 {
+	equity := 0.0
+	if wallets := biz.GetWallets(s.Account); wallets != nil {
+		equity = wallets.TotalLegal(nil, true)
+	}
+	return equity
+}
+`)
+	if !strings.Contains(string(out), "equity = s.Wallet().Equity()") || strings.Contains(string(out), "banbot/biz") || len(res.Skipped) != 0 {
+		t.Errorf("wallet lookup:\n%s\n%+v", out, res.Skipped)
+	}
+}
+
+func TestEnterRequestVariable(t *testing.T) {
+	out, res := migrateOnce(t, `package p
+
+import "github.com/banbox/banbot/strat"
+
+func f(s *strat.StratJob, sl, tp float64) {
+	req := &strat.EnterReq{Tag: "x"}
+	if sl > 0 {
+		req.StopLossVal = sl
+	}
+	if tp > 0 {
+		req.TakeProfitVal = tp
+	}
+	_ = s.OpenOrder(req)
+}
+
+func g(s *strat.StratJob, sl float64) {
+	req := &strat.EnterReq{Tag: "x"}
+	req.StopLossVal = sl
+	req.StopLossVal = sl * 2
+	_ = s.OpenOrder(req)
+}
+`)
+	text := string(out)
+	for _, want := range []string{"enterOpts := []strat.Opt{strat.Tag(\"x\"), strat.Quiet()}", "enterOpts = append(enterOpts, strat.StopLossDist(sl))",
+		"enterOpts = append(enterOpts, strat.TakeProfitDist(tp))", "_ = s.Enter(strat.Long, enterOpts...)"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("missing %q in\n%s", want, text)
+		}
+	}
+	// g assigns one field twice: left alone and reported
+	if !strings.Contains(text, "req.StopLossVal = sl * 2") || len(res.Skipped) != 1 {
+		t.Errorf("a field assigned twice stays manual:\n%s\n%+v", text, res.Skipped)
+	}
+}
+
+func TestOnInfoBarAndOnWsData(t *testing.T) {
+	out, res := migrateOnce(t, `package p
+
+import (
+	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/strat"
+	ta "github.com/banbox/banta"
+)
+
+func New() *strat.TradeStrat {
+	return &strat.TradeStrat{
+		OnInfoBar: func(s *strat.StratJob, e *ta.BarEnv, pair, tf string) {
+			_ = e.Close.Get(0) + float64(len(pair+tf))
+		},
+		OnWsData: func(s *strat.StratJob, evt *orm.DataSeries) {
+			_ = evt
+		},
+	}
+}
+`)
+	text := string(out)
+	for _, want := range []string{"ev.Role == strat.DataRoleInfo", "e := ev.Env", "pair := ev.Symbol.Symbol", "tf := ev.TimeFrame",
+		"ev.Role == strat.DataRoleLive", "evt := ev.Row"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("missing %q in\n%s", want, text)
+		}
+	}
+	if len(res.Skipped) != 0 {
+		t.Errorf("both callbacks merge: %+v\n%s", res.Skipped, text)
 	}
 }

@@ -344,6 +344,8 @@ func (p *pass) run() {
 			}
 		case *ast.KeyValueExpr:
 			p.keyValue(x, parent)
+		case *ast.IfStmt:
+			p.walletIf(x)
 		}
 		return true
 	})
