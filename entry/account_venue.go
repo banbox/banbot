@@ -20,9 +20,9 @@ import (
 	"go.uber.org/zap"
 )
 
-// accountVenue is the trading side of ONE execution account: the account is bound to one broker
-// (`accounts.<name>.venue`), reaches it through one venue session, and trades the markets of the runtime whose
-// broker is that session. Every other market of the runtime is data only for this account: an order on one of
+// accountVenue is the trading side of ONE execution account: the account is bound to one broker session
+// (`accounts.<name>.venue` and `market_type`, config.BindAccount), reaches it through one venue session, and
+// trades the markets of the runtime that trade through that session. Every other market of the runtime is data only for this account: an order on one of
 // their instruments is refused when it is placed (TSOrderMgr), never at start-up.
 type accountVenue struct {
 	Account string
@@ -69,53 +69,61 @@ func (v *accountVenue) Trades(market *exgmarket.MarketCtx) bool {
 	return false
 }
 
-// accountBroker names the broker of an account: `accounts.<name>.venue`, else the only broker of the markets. An
-// account that is not bound while the markets trade on several venues has none.
-func accountBroker(cfg *config.Config, account string) (string, *errs.Error) {
+// bindAccount is config.BindAccount as the typed error of a start: a refusal is a config.Issue (code and field
+// intact for errors.As) under core.ErrBadConfig, and errs.CodeNotSupport when no market has a broker at all.
+func bindAccount(cfg *config.Config, account string) (config.AccountBinding, *errs.Error) {
 	if cfg == nil {
-		return "", errs.NewMsg(core.ErrBadConfig, "account %s: configuration is required", account)
+		return config.AccountBinding{}, errs.NewMsg(core.ErrBadConfig, "account %s: configuration is required", account)
 	}
-	if declared := cfg.Accounts[account]; declared != nil && declared.Venue != "" {
-		return declared.Venue, nil
+	binding, issue := cfg.BindAccount(account)
+	if issue == nil {
+		return binding, nil
 	}
-	brokers := cfg.TradeVenues()
-	switch len(brokers) {
-	case 0:
-		return "", errs.NewMsg(errs.CodeNotSupport, "account %s has no trading venue: no market has a broker", account)
-	case 1:
-		return brokers[0], nil
+	if len(cfg.TradeSessions()) == 0 {
+		return binding, errs.New(errs.CodeNotSupport, issue)
 	}
-	return "", errs.NewMsg(core.ErrBadConfig, "accounts.%s.venue is required: the markets trade on several venues (%s)", account, strings.Join(brokers, ", "))
+	return binding, errs.New(core.ErrBadConfig, issue)
 }
 
-// resolveAccountVenue binds an account to its broker session among the runtime's markets. cfg is the configuration
-// that declares the account (a robot's public session carries no accounts); markets are the venue sessions.
+// resolveAccountVenue binds an account to its broker session among the runtime's markets: the markets of the
+// account's config.AccountBinding (the one resolution `validate-config --for live` also runs) that the runtime
+// trades. cfg is the configuration that declares the account (a robot's public session carries no accounts);
+// markets are the venue sessions.
 func resolveAccountVenue(cfg *config.Config, markets *exgmarket.Markets, account string) (*accountVenue, *errs.Error) {
-	broker, err := accountBroker(cfg, account)
 	sessions := markets.TradeVenues()
-	if err != nil && len(sessions) == 1 {
-		// an account that names no broker trades the runtime's only trading session
-		broker, err = sessions[0].ID, nil
+	var binding config.AccountBinding
+	var traded []*exgmarket.MarketCtx
+	var err *errs.Error
+	if cfg != nil && len(cfg.TradeSessions()) == 0 && cfg.Accounts[account] != nil && cfg.Accounts[account].Venue != "" {
+		// a configuration without markets (an application that builds the runtime itself) names the venue only
+		binding.Venue = cfg.Accounts[account].Venue
+		traded = markets.TradeMarkets(binding.Venue)
+	} else if binding, err = bindAccount(cfg, account); err == nil {
+		for _, label := range binding.Labels {
+			if market := markets.Get(label); market != nil && market.CanTrade() {
+				traded = append(traded, market)
+			}
+		}
+	}
+	if (err != nil || len(traded) == 0) && len(sessions) == 1 {
+		// a runtime with one trading session has one broker: the account keeps the name its configuration
+		// gives the venue (the identity of its ledger) and trades through that session
+		binding.Venue, err = sessions[0].ID, nil
+		traded = markets.TradeMarkets(binding.Venue)
 	}
 	if err != nil {
 		return nil, err
 	}
-	traded := markets.TradeMarkets(broker)
-	if len(traded) == 0 && len(sessions) == 1 {
-		// a runtime with one trading session has one broker: the account keeps the name its configuration
-		// gives the venue (the identity of its ledger) and trades through that session
-		traded = markets.TradeMarkets(sessions[0].ID)
-	}
 	if len(traded) == 0 {
-		return nil, errs.NewMsg(errs.CodeNotSupport, "account %s has no trading venue: no market of this runtime trades on %s", account, broker)
+		return nil, errs.NewMsg(errs.CodeNotSupport, "account %s has no trading venue: no market of this runtime trades on %s", account, binding.Venue)
 	}
-	venue := &accountVenue{Account: account, VenueID: broker, Markets: traded, Paper: cfg != nil && cfg.Env == core.RunEnvDryRun}
+	venue := &accountVenue{Account: account, VenueID: binding.Venue, Markets: traded, Paper: cfg != nil && cfg.Env == core.RunEnvDryRun}
 	session := traded[0].Trade
 	for _, market := range traded[1:] {
 		if market.Trade != session {
-			// one execution account owns one ledger, one cash balance and one order stream: a venue reached
-			// through several sessions (several market types) keeps separate wallets
-			return nil, errs.NewMsg(errs.CodeNotSupport, "account %s trades venue %s through several sessions (markets %s and %s): one execution account drives one venue session", account, broker, traded[0].Label, market.Label)
+			// the binding names markets of one session (config.TradeSessions mirrors exg/market); a runtime that
+			// opened them differently cannot be driven by one execution account
+			return nil, errs.NewMsg(errs.CodeNotSupport, "account %s trades venue %s through several sessions (markets %s and %s): one execution account drives one venue session", account, binding.Venue, traded[0].Label, market.Label)
 		}
 	}
 	venue.Exchange, venue.Type = session.Exchange(), session.Type

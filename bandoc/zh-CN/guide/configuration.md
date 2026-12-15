@@ -631,7 +631,7 @@ banbot提供了`ntp_lang_code`配置项，可用于自动检测本地时间误�
 
 旧时序模拟配置的默认账户选择不能推广到所有引擎；显式引擎配置通过 `run_policy[].account` 绑定账户。因子和混合策略按账户执行，同账户多策略需明确 `capital_weight`，合计不能超过 1。
 
-`prod` 下没有写 `account` 的策略在每个可交易账户上运行；`dry_run` 下没有写 `account` 的策略只在默认（`default`，否则按名称排序的第一个）账户上运行，启动时记一条警告。要在模拟盘同时跑多个账户，给每个策略写明 `run_policy[].account`。所有账户共用一个 `api_server`（一个端口，按 `X-Account` 分发，见 [Dashboard API](./dashboard_api.md#多账户)），用户在 `api_server.users[].acc_roles` 里按账户授权。
+没有写 `account` 的策略在每个可交易账户上运行，`prod`、`test`、`dry_run` 一样；多场所模拟盘每个场所一个账户即可。只想让策略跑在某个账户上时写 `run_policy[].account`（需显式 `engine: time_series`）。所有账户共用一个 `api_server`（一个端口，按 `X-Account` 分发，见 [Dashboard API](./dashboard_api.md#多账户)），用户在 `api_server.users[].acc_roles` 里按账户授权。
 
 #### 订单接力入场
 对于大周期持仓时间较长的策略，可能一个订单持仓一两个月，您启动机器人时可能按交易信号应该已经有一些持仓了，要完全按信号交易您应该立即入场并持有对应的持仓而不是等待下一个信号发出才入场。
@@ -891,7 +891,8 @@ accounts:
 
 | 键 | 类型 | 默认值 | 约束 | 说明 |
 | --- | --- | --- | --- | --- |
-| `venue` | string |  |  | 账户绑定的交易场所；只有一个交易场所时可省略 |
+| `venue` | string |  |  | 账户绑定的交易场所；只有一个交易场所（或 market_type 能唯一确定）时可省略。一个账户只对应一个场所会话：多个交易场所时，实盘和模拟盘需要每个场所各配一个账户 |
+| `market_type` | string |  | `spot` / `margin` / `linear` / `inverse` / `option` | 账户交易的场所会话的市场类型（spot、margin、linear、inverse、option，对应 markets.&lt;label>.type）。场所有多个市场类型时必填：一个账户只对应一个场所会话，同一场所的现货和合约要各配一个账户；只有一个类型时可省略 |
 | `prod` | map |  |  | prod 环境（env: prod）使用的凭据；缺省时该账户在 prod 下没有凭据 |
 | `test` | map |  |  | test 环境（env: test，交易所测试网）使用的凭据；不会用于 prod，也不会回退到 prod 凭据 |
 | `no_trade` | bool |  |  | 账户不参与 bar 处理、不下单，仅用于携带读取数据的凭据；交易、通知与 API 登录都会跳过它 |

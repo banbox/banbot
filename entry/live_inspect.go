@@ -68,6 +68,7 @@ func InspectLiveRunSpec(spec *config.Spec, opts InspectOptions) *LiveInspection 
 	res.Problems = append(res.Problems, liveCredentialIssues(u, plan.Accounts)...)
 	res.Problems = append(res.Problems, u.LiveAccessIssues()...)
 	res.Problems = append(res.Problems, rpc.CheckChannels(u)...)
+	res.Problems = append(res.Problems, inspectVenueBinding(u, plan)...)
 	return res
 }
 
@@ -102,11 +103,12 @@ func liveCredentialIssues(u *config.Config, accounts []string) []config.Issue {
 	var issues []config.Issue
 	for _, name := range accounts {
 		field := "accounts." + name + "." + u.Env
-		broker, err := accountBroker(u, name)
-		if err != nil {
-			issues = append(issues, *config.NewIssue(config.CodeAccountVenue, "accounts."+name+".venue", "%s", err.Error()))
+		binding, issue := u.BindAccount(name)
+		if issue != nil {
+			// the binding problem is reported once, by inspectVenueBinding
 			continue
 		}
+		broker := binding.Venue
 		secret := u.Accounts[name].Secret(broker, u.Env)
 		if secret.Empty() {
 			issues = append(issues, *config.NewIssue(config.CodeAccountCredentials, field, "account %s has no %s credentials for venue %s", name, envNoun(u.Env), broker))

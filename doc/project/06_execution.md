@@ -317,7 +317,7 @@ dnum ← ledger ← store ← account ← {hub, venue}        sim、testkit（�
 | 加密现货 | 可选择（不要求 `type: linear`），能否运行由预检决定；未经端到端验证（`UNVERIFIED`） | 可 | |
 | 加密永续（linear） | 可：已端到端验证的受管形态；另需 `env: dry_run`、仅 `time-series` 引擎、每个场所一个无凭据的纸面账户（`entry/ui_deploy.go`、`web/workspace/deploy/paper.go`） | 可：`funding_policy` 为 `venue-rate`（默认，真实资金费）或 `explicit-zero`（见“资金费、换月、到期”） | 杠杆与保证金率声明必填（`entry/hub_account.go`） |
 
-全局约束：`env` 接受 `prod`/`test`/`dry_run`（`test` 要求场所有测试环境，见「已知限制」测试网；受管模拟盘只含 `dry_run`）（`config/run_plan.go`、`entry/hub_account.go`）；`dry_run` 只走 Hub（`entry/engine_ts.go`）；一个账户只能绑定一个下单场所会话（`entry/account_venue.go`）；`CrossVenuePaper` 是仅现货的研究 API，未接入 `entry`/`config`（`execution/venue/CROSSVENUE.md`）。
+全局约束：`env` 接受 `prod`/`test`/`dry_run`（`test` 要求场所有测试环境，见「已知限制」测试网；受管模拟盘只含 `dry_run`）（`config/run_plan.go`、`entry/hub_account.go`）；`dry_run` 只走 Hub（`entry/engine_ts.go`）；一个账户只能绑定一个下单场所会话（一个场所的一个市场类型，`config.BindAccount`，`entry/account_venue.go`；`dry_run` 多场所要每个场所一个账户，同一场所现货加合约要每个市场类型一个账户并写 `market_type`，受管模拟盘仍只支持每个场所一个市场类型，`web/workspace/deploy/plan.go`）；`CrossVenuePaper` 是仅现货的研究 API，未接入 `entry`/`config`（`execution/venue/CROSSVENUE.md`）。
 
 **订单类型**（所有市场相同，不按市场拒绝）：
 

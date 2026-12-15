@@ -197,10 +197,78 @@ stake_amount: 2000  # 单笔本金，USD 金额
 
 ## 账户与下单场所
 
+一个账户只驱动一个**场所会话**（下单场所 + 市场类型）：一个账本、一份现金、一条订单流、一把发送者租约。账户交易哪个会话由 `venue` 与 `market_type` 决定，规则是同一份函数（`config.Config.BindAccount`），`bot trade` 启动和 `bot tool validate-config --for live` 用的就是它，所以静态检查与启动结果一致：
+
 - `accounts.<账户名>.venue` 是该账户下单的场所，须是某个市场的下单场所，否则报 `accounts.<名>.venue: "x" is not the broker of any market`。
-- 全部市场只有一个下单场所时 `venue` 可省略，账户自动绑定到它。
-- 有多个下单场所时，带凭据的账户必须写 `venue`，否则报 `accounts.<名>.venue is required: the markets trade on several venues (...)`。
+- `accounts.<账户名>.market_type`（`spot`、`margin`、`linear`、`inverse`、`option`，即 `markets.<标签>.type`）是账户交易的市场类型。同一场所有多个市场类型时必须写；只有一个类型时可省略。写了但没有任何该场所的市场是这个类型，加载时报 `account_market_type_invalid`（没写 `type` 的市场用场所默认类型，不匹配任何 `market_type`，请给市场写明 `type`）。
+- 全部市场只有一个下单场所时 `venue` 可省略，账户自动绑定到它；有多个场所时，只写 `market_type` 且只有一个场所有该类型的市场，也能确定场所。
+- 其余情况都需要写明：多个下单场所时账户须写 `venue`（`account_venue_invalid`，字段 `accounts.<名>.venue`，带凭据的账户加载时就报，没有凭据的模拟账户在 `trade` 与 `validate-config --for live` 时报）；同一场所多个市场类型时须写 `market_type`（`account_market_type_invalid`）；同一场所与类型的市场因 `options` 或 `kind: perp/future` 不同而成为多个会话时报 `account_session_ambiguous`，让它们的 `options` 一致或拆开账户。
+- 运行里没有账户交易的下单市场：有策略（`run_policy`）运行在它上面时，该策略永远下不了单，`validate-config --for live` 报错 `market_without_account`（字段 `markets.<标签>`）；没有策略用它（策略的 `markets` 不含它）时只是只读数据，给出同一代码的警告。
 - 凭据写在与 `venue` 并列的 `prod`（`env: prod`）和 `test`（`env: test`）下，字段为 `api_key`、`api_secret`、`password`、`uid`、`token`、`extra`。哪些必填由场所声明，非空的凭据块在加载配置时校验，例如 `accounts.main.prod: venue longbridge requires credential token`。
+
+**一个账户不跨会话**，所以：多场所要每个场所一个账户；同一场所的现货和合约要每个市场类型一个账户，账户各有账本、资本与发送者租约。统一账户的场所（现货与合约共用一份交易所钱包）没有被 banbot 拆分：两个账户读到的是同一份交易所余额，请用各账户的 `execution` 资本与风险上限（见[共享账户与 Hub](./execution.md)）自行划分额度。`prod` 与 `test` 里没有 `account` 的策略会在所有可交易账户上运行；`dry_run` 同样：没有 `account` 的策略在所有可交易账户上运行（每个场所一个纸面账户，各自一份账本），所以多场所纸面盘只需每个场所一个账户，不必按账户各写一份 `run_policy`；只想让策略跑在某些账户上时才写 `account`（需显式 `engine: time_series`）。
+
+最小写法（`bot tool validate-config --for live` 通过；账户下的 `execution` 声明见[共享账户与 Hub](./execution.md)）。单一场所，一个纸面账户：
+
+```yaml
+# bind-example: single-venue
+base_currency: USDT
+env: dry_run
+markets:
+  crypto: {venue: binance, type: linear}
+accounts:
+  default: {}
+run_policy:
+  - {name: MyStrategy, run_timeframes: [1h]}
+```
+
+多个场所的 `dry_run`，每个场所一个无凭据的纸面账户（只写 `accounts.default: {}` 会被 `account_venue_invalid` 拒绝）：
+
+```yaml
+# bind-example: multi-venue-dry-run
+base_currency: USDT
+env: dry_run
+markets:
+  bn: {venue: binance, type: linear, profile: crypto}
+  by: {venue: bybit, type: linear, profile: crypto}
+accounts:
+  bn: {venue: binance}
+  by: {venue: bybit}
+run_policy:
+  - {name: MyStrategy, run_timeframes: [1h]}
+```
+
+多个场所的 `prod`，每个场所一个带凭据的账户（`env: test` 同理，凭据写在 `test` 下）：
+
+```yaml
+# bind-example: multi-venue-prod
+base_currency: USDT
+env: prod
+markets:
+  bn: {venue: binance, type: linear, profile: crypto}
+  by: {venue: bybit, type: linear, profile: crypto}
+accounts:
+  bn: {venue: binance, prod: {api_key: "${BINANCE_KEY}", api_secret: "${BINANCE_SECRET}"}}
+  by: {venue: bybit, prod: {api_key: "${BYBIT_KEY}", api_secret: "${BYBIT_SECRET}"}}
+run_policy:
+  - {name: MyStrategy, run_timeframes: [1h]}
+```
+
+同一场所的现货加合约，每个市场类型一个账户（两个账户可以用同一组 API 凭据；`dry_run` 同样每个类型一个账户，去掉凭据即可）：
+
+```yaml
+# bind-example: same-venue-spot-futures
+base_currency: USDT
+env: prod
+markets:
+  spot: {venue: binance, type: spot, profile: crypto}
+  perp: {venue: binance, type: linear, profile: crypto}
+accounts:
+  spot: {market_type: spot, prod: {api_key: "${BINANCE_KEY}", api_secret: "${BINANCE_SECRET}"}}
+  perp: {market_type: linear, prod: {api_key: "${BINANCE_KEY}", api_secret: "${BINANCE_SECRET}"}}
+run_policy:
+  - {name: MyStrategy, run_timeframes: [1h]}
+```
 
 多个下单场所、每个场所一个账户：
 
@@ -240,7 +308,7 @@ database:
 
 ### 纸面账户
 
-既没有凭据也没有 `venue` 的账户是纸面账户：它不绑定任何下单场所，可在回测与 `dry_run` 中交易所有市场。整块留空即可：
+既没有凭据也没有 `venue` 的账户是纸面账户：回测里这一个账户交易所有市场（回测不开场所会话）；`dry_run` 与实盘一样一个账户只对应一个场所会话，只有一个会话时整块留空即可，多个会话时按上面的规则写 `venue`/`market_type`：
 
 ```yaml
 accounts:

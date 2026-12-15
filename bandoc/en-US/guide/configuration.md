@@ -635,7 +635,7 @@ The parameters that can be configured for each account are:
 
 Legacy time-series simulation defaults must not be generalized to all engines. Explicit-engine policies bind accounts through `run_policy[].account`. Factor/mixed execution groups by account; multiple policies sharing an account need explicit `capital_weight` values totaling at most 1.
 
-In `prod` a policy without `account` runs on every tradable account; in `dry_run` it runs only on the default account (`default`, else the first by name) and a warning is logged at start. To paper-trade several accounts at once, give every policy an explicit `run_policy[].account`. All accounts share one `api_server` (one port, dispatched by `X-Account`, see [Dashboard API](./dashboard_api.md#multiple-accounts)); grant users per account in `api_server.users[].acc_roles`.
+A policy without `account` runs on every tradable account, the same in `prod`, `test` and `dry_run`; a multi-venue paper bot needs one account per venue. To run a policy on one account only, set `run_policy[].account` (it needs an explicit `engine: time_series`). All accounts share one `api_server` (one port, dispatched by `X-Account`, see [Dashboard API](./dashboard_api.md#multiple-accounts)); grant users per account in `api_server.users[].acc_roles`.
 
 #### Relay Unfinished Order
 For strategies with long holding periods in large cycles, where an order may hold for one or two months, you may already have some positions according to the trading signals when you start the robot. To fully follow the signals, you should enter the positions immediately and hold the corresponding positions instead of waiting for the next signal to be issued.
@@ -895,7 +895,8 @@ The tables below are generated from the configuration struct tags (`config/types
 
 | Key | Type | Default | Constraint | Description |
 | --- | --- | --- | --- | --- |
-| `venue` | string |  |  | Trading venue of the account (a broker of some market); may be omitted when the markets use one trading venue. |
+| `venue` | string |  |  | Trading venue of the account (a broker of some market); may be omitted when the markets use one trading venue (or market_type picks one). One account drives one venue session: with several trading venues a live or dry_run bot needs one account per venue. |
+| `market_type` | string |  | `spot` / `margin` / `linear` / `inverse` / `option` | Market type of the venue session the account trades (spot, margin, linear, inverse, option; the type of markets.&lt;label>.type). Required when the venue trades several market types: one account drives one venue session, so spot and futures of one venue need one account each. Omit it when the venue trades one type. |
 | `prod` | map |  |  | Credentials used in the prod environment (env: prod); the account has none in prod when this block is absent. |
 | `test` | map |  |  | Credentials used in the test environment (env: test, the exchange testnet); not used in prod and never falls back to prod. |
 | `no_trade` | bool |  |  | The account never takes part in bars or sends orders; it only carries credentials for reading data, and is skipped by trading, notifications and API login. |

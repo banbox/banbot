@@ -72,6 +72,11 @@ func TestPlanMarketsAssignsOnePaperAccountPerVenue(t *testing.T) {
 			t.Errorf("%s: %v, want the market-account refusal", name, err)
 		}
 	}
+	// spot and linear markets of one venue are two venue sessions: one account cannot drive both
+	mixed := &config.Config{Markets: map[string]*config.MarketConfig{"spot": {Type: "spot", Venue: "binance"}, "perp": {Type: "linear", Venue: "binance"}}}
+	if _, err := PlanMarkets(mixed, Request{Account: "pa"}); !errors.Is(err, errMarketAccounts) {
+		t.Errorf("one venue, two market types, one account: %v, want the market-account refusal", err)
+	}
 	single := &config.Config{Markets: map[string]*config.MarketConfig{"m": {Type: "spot", Venue: "x"}}}
 	if plan, err := PlanMarkets(single, Request{Account: "p"}); err != nil || len(plan.Accounts) != 1 || plan.Markets[0].Account != "p" {
 		t.Fatalf("single market plan = %+v, %v", plan, err)
