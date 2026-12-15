@@ -51,6 +51,10 @@ type HubFrozenCommand struct {
 	Rejected bool `json:",omitempty"`
 	// Attempts counts the failed sends of an edit command (see sendLocked).
 	Attempts int `json:",omitempty"`
+	// DoneMS is when the command finished, on the committer's clock; the retention of finished commands counts
+	// from it (ts_command_retention.go). Additive: 0 in journals written before it, which start counting at
+	// their first sweep.
+	DoneMS int64 `json:",omitempty"`
 
 	// Memory only: the asynchronous sender (hub_order_send.go) is applying the command, how often the owner
 	// could not take it, when it is offered again, and the admission state to give back if the entry is refused.
@@ -82,6 +86,9 @@ type HubOrderJournal struct {
 	// Retired are the tombstones of the settled lots dropped from Lots (ts_order_retention.go): lot key to the
 	// time it was dropped. Additive: journals without it load unchanged.
 	Retired map[string]int64 `json:",omitempty"`
+	// RetiredCommands are the tombstones of the finished commands dropped from Commands: command key to the time
+	// it was dropped (ts_command_retention.go). Additive.
+	RetiredCommands map[string]int64 `json:",omitempty"`
 	// Plans/Followups hold the robot-side take-profit ladder and OCO state
 	// (hub_order_ladder.go). Additive: journals without them load unchanged.
 	Plans     map[string]*HubLotPlan  `json:",omitempty"`
@@ -108,6 +115,10 @@ type TSOrderMgr struct {
 	takeoverWarned map[string]bool
 	// tombstoneSweepAt is when Journal.Retired is next swept for tombstones past their memory (memory only).
 	tombstoneSweepAt int64
+	// commandSweepAt/commandCapWarnAt pace the retention scan of finished commands and its over-cap warning;
+	// commandCapHits counts the sweeps that found the table over the cap with nothing droppable (memory only).
+	commandSweepAt, commandCapWarnAt int64
+	commandCapHits                   atomic.Int64
 	// marks: last price per symbol seen by UpdateByDataSeries (mark for the
 	// profit fields of open views). infoMu guards infoStage/infoWarned, the
 	// staging area of strategy SetInfo writes (see hub_order_view_state.go); it is
@@ -589,7 +600,7 @@ func (m *TSOrderMgr) finishSendLocked(command *HubFrozenCommand, results []exacc
 		command.Results = results
 	}
 	if errors.Is(err, ledger.ErrVenueMinimum) {
-		command.Done, command.Rejected = true, true
+		m.finishCommandLocked(command, true)
 		m.Deps.Logger().Warn("hub rejected a command below the venue minimum; it is dropped, not retried", zap.Int64("order_id", command.OrderID), zap.Bool("exit", command.Exit != nil))
 		m.queueCommandDropLocked(command, "venue_minimum")
 		if saveErr := m.saveLocked(); saveErr != nil {
@@ -602,7 +613,7 @@ func (m *TSOrderMgr) finishSendLocked(command *HubFrozenCommand, results []exacc
 	// anything and would refuse the same frozen command every time. An exit stays
 	// fail-closed; an edit is dropped below (refusal, or hubEditAttempts failed sends).
 	if code, ok := exacct.RejectionCode(err); ok && command.Pending != nil && command.Pending.Action == exacct.PendingCreate {
-		command.Done, command.Rejected = true, true
+		m.finishCommandLocked(command, true)
 		m.Deps.Logger().Warn("hub rejected an entry; it is dropped, not retried", zap.String("reason", code), zap.Int64("order_id", command.OrderID), zap.String("lot", string(command.Pending.Lot)))
 		m.queueCommandDropLocked(command, code)
 		if saveErr := m.saveLocked(); saveErr != nil {
@@ -618,7 +629,7 @@ func (m *TSOrderMgr) finishSendLocked(command *HubFrozenCommand, results []exacc
 		code, refused := exacct.RejectionCode(err)
 		command.Attempts++
 		if refused || command.Attempts >= hubEditAttempts {
-			command.Done, command.Rejected = true, true
+			m.finishCommandLocked(command, true)
 			m.Deps.Logger().Warn("hub edit dropped", zap.String("action", string(command.Pending.Action)), zap.String("reason", code), zap.Int("attempts", command.Attempts), zap.Int64("order_id", command.OrderID), zap.String("lot", string(command.Pending.Lot)), zap.Error(err))
 			if saveErr := m.saveLocked(); saveErr != nil {
 				return saveErr
@@ -633,7 +644,7 @@ func (m *TSOrderMgr) finishSendLocked(command *HubFrozenCommand, results []exacc
 	if err != nil {
 		return err
 	}
-	command.Done = true
+	m.finishCommandLocked(command, false)
 	return m.saveLocked()
 }
 
@@ -908,6 +919,9 @@ func (m *TSOrderMgr) exitLockedMode(pairs, tf string, req *strat.ExitReq, send b
 				err = deferred
 			}
 			return cmd.Results, err
+		}
+		if m.commandRetiredLocked(key) {
+			return nil, ErrCommandRetired
 		}
 	}
 	if send && !m.sendReady {

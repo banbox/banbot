@@ -8,6 +8,10 @@ import (
 	"github.com/banbox/banbot/biz/account"
 )
 
+// ApprovalEvidenceExpired is the evidence status of a command that was executed but whose record left the journal
+// (ts_command_retention.go). It carries no verdict: the approval keeps its recorded state.
+const ApprovalEvidenceExpired = "hub_expired"
+
 func (hub *TSOrderMgr) McpApprovalEvidence(strategy, commandID string, orderID int64) (account.RemoteApprovalEvidence, bool) {
 	if !hub.Mu.TryLockClean() { // reads the command table only
 		return account.RemoteApprovalEvidence{}, false
@@ -21,8 +25,13 @@ func (hub *TSOrderMgr) McpApprovalEvidence(strategy, commandID string, orderID i
 	if orderID > 0 {
 		kind = "exit"
 	}
-	command := hub.Journal.Commands[string(binding.ID)+"/"+kind+"/"+commandID]
+	key := string(binding.ID) + "/" + kind + "/" + commandID
+	command := hub.Journal.Commands[key]
 	if command == nil {
+		if hub.commandRetiredLocked(key) {
+			// executed, and its record was dropped after the retention: the outcome can no longer be told
+			return account.RemoteApprovalEvidence{CommandID: commandID, OrderID: orderID, Status: ApprovalEvidenceExpired}, true
+		}
 		return account.RemoteApprovalEvidence{}, false
 	}
 	switch {
