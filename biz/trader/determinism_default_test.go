@@ -17,7 +17,6 @@ func enableDefaultBacktest(t *testing.T) {
 	oldMode, oldData := testBackTest, testCfg
 	testBackTest = true
 	testCfg.BTStrict = false
-	testCfg.BTLegacyWallet = false
 	t.Cleanup(func() {
 		testBackTest = oldMode
 		testCfg = oldData

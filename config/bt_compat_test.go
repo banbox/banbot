@@ -55,7 +55,7 @@ bt_bar_order: symbol
 		t.Fatal(err)
 	}
 	cfg := spec.View()
-	if !cfg.BTLegacyIntrabar || !cfg.BTLegacyExitPrice || !cfg.BTLegacyWallet || cfg.BTBarOrderSeed != 3 || cfg.BTCompat != BtCompatV09 || !cfg.BarOrderSymbol() || cfg.FreshEquity() {
+	if !cfg.BTLegacyIntrabar || !cfg.BTLegacyExitPrice || cfg.BTBarOrderSeed != 3 || cfg.BTCompat != BtCompatV09 || !cfg.BarOrderSymbol() || cfg.FreshEquity() {
 		t.Fatalf("snapshot keys lost: %+v", cfg)
 	}
 }

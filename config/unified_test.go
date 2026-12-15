@@ -120,9 +120,9 @@ func TestUnifiedBudgetsUseActualAccountBindings(t *testing.T) {
 func TestUnifiedOverlayWholeReplacementAndNoSourceWrites(t *testing.T) {
 	dir := t.TempDir()
 	first, last := filepath.Join(dir, "base.yml"), filepath.Join(dir, "overlay.yml")
-	base := []byte("time_start: '20240101'\ntime_end: '20240201'\nrun_policy: [{name: Old}]\nwallet_amounts: {USDT: 100}\nwatch_jobs: {BTC: [1h]}\n")
+	base := []byte("time_start: '20240101'\ntime_end: '20240201'\nrun_policy: [{name: Old}]\nwallet_amounts: {USDT: 100}\nfatal_stop: {a: 0.5}\n")
 	for _, empty := range []string{"[]", "null"} {
-		overlay := []byte("config_version: 2\ntimerange: 20240301-20240401\nrun_policy: " + empty + "\nwallet_amounts: {}\nwatch_jobs: {}\n")
+		overlay := []byte("config_version: 2\ntimerange: 20240301-20240401\nrun_policy: " + empty + "\nwallet_amounts: {}\nfatal_stop: {}\n")
 		if err := os.WriteFile(first, base, 0600); err != nil {
 			t.Fatal(err)
 		}
@@ -133,7 +133,7 @@ func TestUnifiedOverlayWholeReplacementAndNoSourceWrites(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(u.View().Policies) != 0 || len(u.View().WalletAmounts) != 0 || len(u.View().WatchJobs) != 0 || u.View().TimeStart != "" || u.View().TimeEnd != "" {
+		if len(u.View().Policies) != 0 || len(u.View().WalletAmounts) != 0 || len(u.View().FatalStop) != 0 || u.View().TimeStart != "" || u.View().TimeEnd != "" {
 			t.Fatalf("replacement semantics changed: %#v", u)
 		}
 		if (u.View().Policies == nil) != (empty == "null") {

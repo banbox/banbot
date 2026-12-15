@@ -2,19 +2,15 @@ name: ban
 env: prod
 leverage: 2
 limit_vol_secs: 5
-put_limit_secs: 180
-account_pull_secs: 60
 markets:
   crypto:
     venue: binance
     type: spot
     quote: USDT
-odbook_ttl: 1000
 concur_num: 2
 order_type: market
 stop_enter_bars: 20
 prefire: 0
-margin_add_rate: 0.66
 stake_amount: 200
 # stake_pct: 10
 max_stake_amt: 500

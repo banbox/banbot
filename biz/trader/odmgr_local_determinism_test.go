@@ -34,11 +34,11 @@ func (e *deterministicFillExchange) Info() *banexg.ExgInfo {
 }
 
 func TestLegacyFillPendingOrdersUsesStableBusinessOrder(t *testing.T) {
-	testFillPendingOrdersUsesStableBusinessOrder(t, true, false)
+	testFillPendingOrdersUsesStableBusinessOrder(t, false)
 }
 
 func TestDeterministicFillPendingOrdersUsesStableBusinessOrder(t *testing.T) {
-	testFillPendingOrdersUsesStableBusinessOrder(t, false, true)
+	testFillPendingOrdersUsesStableBusinessOrder(t, true)
 }
 
 func TestFrozenReplayFillPendingOrdersPreservesSuppliedBusinessOrder(t *testing.T) {
@@ -52,7 +52,6 @@ func TestFrozenReplayFillPendingOrdersPreservesSuppliedBusinessOrder(t *testing.
 	testBackTest = true
 	testEnvReal = false
 	testLive = false
-	testCfg.BTLegacyWallet = true
 	testCfg.BTStrict = true
 	testCfg.BTNoKlineDownload = true
 	testCfg.Pairs = []string{"DETERMINISTIC/USDT"}
@@ -125,7 +124,7 @@ func TestFrozenReplayMapRescanCanonicalizesOrder(t *testing.T) {
 	}
 }
 
-func testFillPendingOrdersUsesStableBusinessOrder(t *testing.T, legacy, deterministic bool) {
+func testFillPendingOrdersUsesStableBusinessOrder(t *testing.T, deterministic bool) {
 	oldBackTest := testBackTest
 	oldEnvReal := testEnvReal
 	oldLiveMode := testLive
@@ -133,11 +132,7 @@ func testFillPendingOrdersUsesStableBusinessOrder(t *testing.T, legacy, determin
 	testBackTest = true
 	testEnvReal = false
 	testLive = false
-	testCfg.BTLegacyWallet = legacy
 	testCfg.BTStrict = deterministic
-	if legacy {
-		testCfg.BTLegacyWallet = true
-	}
 	t.Cleanup(func() {
 		testBackTest = oldBackTest
 		testEnvReal = oldEnvReal
@@ -193,7 +188,7 @@ func TestDeterministicExitAndFillUsesStableBusinessOrder(t *testing.T) {
 	oldEnvReal, oldLiveMode := testEnvReal, testLive
 	oldData := testCfg
 	testBackTest, testEnvReal, testLive = true, false, false
-	testCfg.BTLegacyWallet, testCfg.BTStrict = false, true
+	testCfg.BTStrict = true
 	exchange, prices, clock, orderState := deterministicOrderRuntime()
 	prices.SetBarPriceAt(clock.TimeMS(), deterministicInstrument(), 100)
 	t.Cleanup(func() {

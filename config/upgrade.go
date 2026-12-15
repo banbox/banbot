@@ -89,6 +89,19 @@ var UpgradeRemovedKeys = map[string]string{
 	"low_cost_action":                       "the minimum order size comes from the instrument rule set",
 	"api_server.enforce_legacy_write_roles": "write roles are always enforced",
 	"database.retention":                    "nothing read it; the database keeps all data (delete data with the db tools)",
+	"api_server.verbosity":                  "the API server never read it",
+	"bt_in_live":                            "the live backtest comparison does not exist",
+	"kline_source":                          "nothing read it; data sources come from the markets",
+	"watch_jobs":                            "nothing read it",
+	"account_pull_secs":                     "balances and equity come from the account owner; nothing read it",
+	"odbook_ttl":                            "nothing read it; limit prices come from order_mode, limit_vol_secs and near_limit_bps",
+	"put_limit_secs":                        "nothing read it; limit prices come from order_mode, limit_vol_secs and near_limit_bps",
+	"margin_add_rate":                       "v1 never tops up margin; nothing read it",
+	"bt_legacy_wallet_price":                "wallet valuation no longer depends on it",
+	"llm_models.*.timeout_rate":             "nothing read it",
+	"llm_models.*.prompt_price":             "nothing read it",
+	"llm_models.*.completion_price":         "nothing read it",
+	"llm_models.*.cache_price":              "nothing read it",
 }
 
 type upgradeRun struct {
@@ -462,8 +475,8 @@ func (r *upgradeRun) dropRemovedKeys() {
 	}
 }
 
-// removeYamlPath deletes every node matching the path (a segment ending in `[]` walks all list elements) and
-// returns the concrete paths removed.
+// removeYamlPath deletes every node matching the path (a segment ending in `[]` walks all list elements, a `*`
+// segment all entries of a map) and returns the concrete paths removed.
 func removeYamlPath(node *yaml.Node, segs []string) []string {
 	if len(segs) == 0 || !isYamlMap(node) {
 		return nil
@@ -477,8 +490,17 @@ func removeYamlPath(node *yaml.Node, segs []string) []string {
 		}
 		return nil
 	}
-	child := yamlGet(node, key)
 	var out []string
+	if seg == "*" {
+		for i := 0; i+1 < len(node.Content); i += 2 {
+			name := node.Content[i].Value
+			for _, hit := range removeYamlPath(node.Content[i+1], segs[1:]) {
+				out = append(out, name+"."+hit)
+			}
+		}
+		return out
+	}
+	child := yamlGet(node, key)
 	if isList {
 		if child == nil || child.Kind != yaml.SequenceNode {
 			return nil

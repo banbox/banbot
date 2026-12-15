@@ -76,7 +76,7 @@ A policy that omits `engine` runs on the time-series engine and keeps its open `
 
 Canonical YAML puts factor fields directly in `run_policy[]`, shared execution defaults in `execution`, and account overrides in `accounts.<name>`. `config_version` is optional (1 or 2); the `factor` wrapper and the `execution.accounts` spelling are readable too. Duplicate spellings for the same field within one layer conflict. Advanced fields validate allowed keys and types.
 
-Configuration must be single-document YAML with a mapping root and no duplicate keys. Later layers wholly replace `run_policy`, `wallet_amounts`, `fatal_stop`, `watch_jobs`, and `historical_coverage`; other mappings normally deep-merge. See [configuration](../guide/configuration.md) for time representation changes and environment expansion.
+Configuration must be single-document YAML with a mapping root and no duplicate keys. Later layers wholly replace `run_policy`, `wallet_amounts`, `fatal_stop`, and `historical_coverage`; other mappings normally deep-merge. See [configuration](../guide/configuration.md) for time representation changes and environment expansion.
 
 ## Markets, venues and accounts
 

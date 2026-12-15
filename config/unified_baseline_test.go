@@ -44,17 +44,17 @@ func TestLegacyOverlayReplacesPoliciesAndExplicitEmptyValues(t *testing.T) {
 			dir := t.TempDir()
 			first := filepath.Join(dir, "base.yml")
 			last := filepath.Join(dir, "overlay.yml")
-			if err := os.WriteFile(first, []byte("run_policy: [{name: First}]\nwallet_amounts: {USDT: 100}\nwatch_jobs: {BTC: [1h]}\n"), 0600); err != nil {
+			if err := os.WriteFile(first, []byte("run_policy: [{name: First}]\nwallet_amounts: {USDT: 100}\nfatal_stop: {a: 0.5}\n"), 0600); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.WriteFile(last, []byte("run_policy: "+empty+"\nwallet_amounts: {}\nwatch_jobs: {}\n"), 0600); err != nil {
+			if err := os.WriteFile(last, []byte("run_policy: "+empty+"\nwallet_amounts: {}\nfatal_stop: {}\n"), 0600); err != nil {
 				t.Fatal(err)
 			}
 			cfg, err := ParseConfigs([]string{first, last}, false)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if len(cfg.Policies) != 0 || len(cfg.WalletAmounts) != 0 || len(cfg.WatchJobs) != 0 {
+			if len(cfg.Policies) != 0 || len(cfg.WalletAmounts) != 0 || len(cfg.FatalStop) != 0 {
 				t.Fatalf("explicit empty override inherited values: %#v", cfg)
 			}
 		})

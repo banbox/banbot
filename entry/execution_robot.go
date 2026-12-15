@@ -133,21 +133,6 @@ func ignoredExecutionConfigKeys(cfg *config.Config) []string {
 	if cfg.ChargeOnBomb {
 		keys = append(keys, "charge_on_bomb")
 	}
-	if cfg.MarginAddRate != 0 && cfg.MarginAddRate != 0.66 {
-		keys = append(keys, "margin_add_rate")
-	}
-	if cfg.PutLimitSecs != 0 && cfg.PutLimitSecs != 180 {
-		keys = append(keys, "put_limit_secs")
-	}
-	if cfg.OdBookTtl != 0 && cfg.OdBookTtl != 500 {
-		keys = append(keys, "odbook_ttl")
-	}
-	if cfg.AccountPullSecs != 0 && cfg.AccountPullSecs != 60 {
-		keys = append(keys, "account_pull_secs")
-	}
-	if cfg.BTInLive != nil && cfg.BTInLive.Cron != "" {
-		keys = append(keys, "bt_in_live")
-	}
 	return keys
 }
 

@@ -31,7 +31,7 @@ bot backtest --datadir /path/to/data --config base.yml --config experiment.yml -
 bot backtest --datadir /path/to/data --no-default --config experiment.yml
 ```
 
-映射通常按字段合并；列表由后层替换。`run_policy`、`wallet_amounts`、`fatal_stop`、`watch_jobs`、`historical_coverage` 整块替换，因此覆盖 `run_policy` 时要提供完整策略列表。后层声明 `timerange` 会取代前层 `time_start/time_end`，反之亦然。
+映射通常按字段合并；列表由后层替换。`run_policy`、`wallet_amounts`、`fatal_stop`、`historical_coverage` 整块替换，因此覆盖 `run_policy` 时要提供完整策略列表。后层声明 `timerange` 会取代前层 `time_start/time_end`，反之亦然。
 
 配置只接受单文档、根为 mapping、无重复键的 YAML，不支持 JSON 配置。字符串值里的 `${VAR}` 在 YAML 解码后展开，未设置的变量报错（见[凭据与环境变量](#凭据与环境变量)）。普通加载不会迁移、备份或改写文件。
 
@@ -94,8 +94,6 @@ env: dry_run  # 字段参考；默认实时入口的环境/市场限制见模板
 leverage: 2  # 杠杆倍数，仅期货合约市场有效
 margin_mode: cross  # 合约保证金模式 cross(全仓,默认)/isolated(逐仓)；可被 accounts.<名>.margin_mode、markets.<标签>.margin_mode 覆盖；现货忽略
 limit_vol_secs: 5  # 按成交量取订单簿价格的过期时间，单位：秒，默认10
-put_limit_secs: 180  # 在此预期时间内能成交的限价单，才提交到交易所，单位：秒，默认180（execution 实盘路径忽略）
-account_pull_secs: 60  # 定期更新账户余额和持仓的间隔秒数，默认60秒
 markets:  # 市场，必填；键是自取的市场标签，详见下文「市场、场所与账户」
   crypto:
     venue: binance  # 行情与下单同一场所；也可分别写 data 与 broker
@@ -109,12 +107,10 @@ venues:  # 场所参数，键是场所 id
         taker: 0.0005
         maker: 0.0002
 base_currency: USDT  # 基准货币：单笔金额、钱包与账户权益以它表示
-odbook_ttl: 1000  # 订单簿过期时间，单位毫秒，默认500（execution 实盘路径忽略）
 concur_num: 2  # 标的K线并发下载数，默认2个标的
 order_type: market  # 下单类型：market市价单  limit限价单
 stop_enter_bars: 20  # 限价入场单超过多少个蜡烛未成交则取消入场，默认0不启用
 prefire: 0  # 是否在bar即将完成时，提前10%时间触发
-margin_add_rate: 0.66  # 已废弃（v1 忽略，回测与实盘均不追加保证金；设为非默认值会告警）。全仓按账户权益强平，逐仓按预留保证金强平
 stake_amount: 15  # 单笔订单默认本金，优先级低于stake_pct
 stake_pct: 50 # 单笔开单金额百分比，名义价值
 max_stake_amt: 5000 # 单笔上限5k，仅stake_pct有值时有效
@@ -321,12 +317,6 @@ mail:  # 邮件通知配置
   port: 465  # SMTP端口（通常为465或587）
   username: user1@example.com  # 邮箱用户名
   password: your_password  # 邮箱密码或应用密码
-bt_in_live:  # 实盘定时回测对比功能（已删除，配置后仅告警）
-  cron: "0 0 0 * * *"  # Cron表达式，每天0点执行
-  account: "account1"  # 指定执行回测的账户
-  mail_to:  # 邮件通知收件人列表
-    - "trader1@example.com"
-    - "manager@example.com"
 show_lang_code: "zh-CN"  # 显示语言代码，支持 zh-CN, en-US 等
 api_server:  # 供外部通过api控制机器人
   enable: true
@@ -350,7 +340,6 @@ api_server:  # 供外部通过api控制机器人
     site_key: ""  # 公开站点密钥；测试用 1x00000000000000000000AA（永远通过）、2x00000000000000000000AB（永远失败）
     secret_env: BANBOT_TURNSTILE_SECRET  # 优先从该环境变量读取服务端密钥
     secret_key: ""  # 或直接填写；测试用 1x0000000000000000000000000000000AA
-  verbosity: ""  # 保留字段，服务端不读取
   CORS_origins: []  # 通过 banweb 访问时，需在此加入其来源地址
   users:
     - user: ban
@@ -594,7 +583,7 @@ database:
 默认的 prod/dry-run 路径（共享账户与 Hub）不运行钱包轮询与选币轮动机制。下列键可以保留但不起作用；启动时对值被改动过的键各记一条告警（零值和默认值不报告）：
 
 - `pairlists`：仅当没有静态 `pairs`（根级或任一 `run_policy`）或开启 `pairmgr.force_filters` 时才报告；品种在启动时固定，须写在配置里。
-- `pairmgr.cron`（定期选币刷新与轮动不会运行）、`min_open_rate`（非 0.5 时）、`charge_on_bomb`、`margin_add_rate`（非 0.66 时）、`put_limit_secs`（非 180 时）、`odbook_ttl`（非 500 时）、`account_pull_secs`（非 60 时），以及 `bt_in_live`（设置了 `cron` 时）。
+- `pairmgr.cron`（定期选币刷新与轮动不会运行）、`min_open_rate`（非 0.5 时）与 `charge_on_bomb`。
 
 相关：实盘 `env: test`（测试网）在启动时被拒绝；该路径拒绝 `--out` 并报错；策略动态调用 `UpdatePairs` 会返回 `pair updates are not available in this runtime`。
 
@@ -651,7 +640,7 @@ banbot提供了`ntp_lang_code`配置项，可用于自动检测本地时间误�
 
 ## LLM 模型配置
 
-根 `llm_models` 是以模型名为键的映射，每项支持：`name`、`extend`（字符串或列表，继承其它模型配置）、`api_type`、`api_key`、`base_url`、`timeout`（秒）、`timeout_rate`、`temperature`、`concurrency`（Web 助手并发请求上限，实际不超过 4）、`prompt_price`、`completion_price`、`cache_price`、`payload`（附加请求字段）。仅添加配置不会让普通回测或实盘自动调用 LLM，用法见 [AI 与外部模型](../advanced/ai.md)。
+根 `llm_models` 是以模型名为键的映射，每项支持：`name`、`extend`（字符串或列表，继承其它模型配置）、`api_type`、`api_key`、`base_url`、`timeout`（秒）、`temperature`、`concurrency`（Web 助手并发请求上限，实际不超过 4）、`payload`（附加请求字段）。仅添加配置不会让普通回测或实盘自动调用 LLM，用法见 [AI 与外部模型](../advanced/ai.md)。
 
 ## 邮件通知配置
 
@@ -760,7 +749,7 @@ accounts:
 | `bt_rules_before_first` / `bt_rules_floor_notional` / `bt_rules_floor_qty` | 回测使用品种的历史规则版本（见 [交易规则](trading_rules.md)）；早于最早版本的时点：`relaxed`（默认）保留步长与价位取整并去掉最小数量与最小成交额，`bt_rules_floor_*` 大于0时改为取现值与下限的较小者；`earliest` 沿用最早版本 |
 | `bt_delist_penalty_bps` | 退市出场在 `bt_slippage_bps` 之外额外的不利bp，默认0不启用 |
 | `bt_fresh_equity` | 默认开启：权益曲线、日权益、回撤与爆仓检查按当前未平仓订单盈亏计算；仅显式 `false` 使用钱包缓存的未实现盈亏（用于与旧结果对比） |
-| `bt_legacy_intrabar` / `bt_legacy_order_metrics` / `bt_legacy_exit_price` / `bt_legacy_open_equity` / `bt_legacy_stability` / `bt_legacy_tf_score` / `bt_legacy_date_groups` | `true` 时恢复对应的旧版回测行为，仅用于与旧结果对比。`bt_legacy_exit_price`（出场价不取整到价格 tick）、`bt_legacy_open_equity`（权益曲线按余额加未平订单利润）、`bt_legacy_stability`（稳定性分数的旧系数）、`bt_legacy_tf_score`（单一周期的固定品种池也按 K 线质量分数剔除）与 `bt_legacy_date_groups`（`dateGrps` 按入场时间）属于 `bt_compat: v0.9` 预设；`bt_legacy_intrabar`（v0.4.2 之前的价格路径）与 `bt_legacy_order_metrics` 不属于预设。`bt_legacy_wallet_price` 仅为兼容已存配置而接受，无效果 |
+| `bt_legacy_intrabar` / `bt_legacy_order_metrics` / `bt_legacy_exit_price` / `bt_legacy_open_equity` / `bt_legacy_stability` / `bt_legacy_tf_score` / `bt_legacy_date_groups` | `true` 时恢复对应的旧版回测行为，仅用于与旧结果对比。`bt_legacy_exit_price`（出场价不取整到价格 tick）、`bt_legacy_open_equity`（权益曲线按余额加未平订单利润）、`bt_legacy_stability`（稳定性分数的旧系数）、`bt_legacy_tf_score`（单一周期的固定品种池也按 K 线质量分数剔除）与 `bt_legacy_date_groups`（`dateGrps` 按入场时间）属于 `bt_compat: v0.9` 预设；`bt_legacy_intrabar`（v0.4.2 之前的价格路径）与 `bt_legacy_order_metrics` 不属于预设 |
 | `bt_bar_order` | 同一 bar 多品种的处理顺序：`hash`（默认，配合 `bt_bar_order_seed`）或 `symbol`（品种升序） |
 | `bt_bar_order_seed` | 同一 bar 上多个品种的确定性排序盐值，默认0 |
 
@@ -787,18 +776,14 @@ accounts:
 | `leverage` | number |  | >= 0 | 杠杆倍数，仅合约市场有效 |
 | `margin_mode` | string |  |  | 合约保证金模式 cross(全仓,默认)/isolated(逐仓)；可被 accounts.&lt;名>.margin_mode、markets.&lt;标签>.margin_mode 覆盖；现货忽略 |
 | `limit_vol_secs` | integer | 10 | >= 0 | 按成交量取订单簿价格的过期时间，单位：秒 |
-| `put_limit_secs` | integer | 180 | >= 0 | 在此预期时间内能成交的限价单才提交到交易所，单位：秒（execution 实盘路径忽略） |
-| `account_pull_secs` | integer | 60 | >= 0 | 定期更新账户余额和持仓的间隔秒数 |
 | `markets` | map |  |  | 运行实例的市场，键为标签（^[a-z][a-z0-9_]*$）：行情来源、下单场所、规则 profile |
 | `venues` | map |  |  | 按场所 id 的 banexg 参数（代理、费用、超时等）；markets.&lt;标签>.options 叠加其上 |
 | `base_currency` | string |  |  | 账户计价币；所有市场 quote 一致时可省略 |
 | `pegged_currencies` | list |  |  | 与 base_currency 1:1 的币种（如稳定币）；省略时只有 base_currency 视为平价 |
-| `odbook_ttl` | integer | 500 | >= 0 | 订单簿过期时间，单位毫秒（execution 实盘路径忽略） |
 | `stop_enter_bars` | integer |  | >= 0 | 限价入场单超过多少个蜡烛未成交则取消入场，0 不启用 |
 | `concur_num` | integer | 2 | >= 0 | 标的K线并发下载数 |
 | `order_type` | string |  |  | 下单类型：market 市价单，limit 限价单 |
 | `prefire` | number |  | >= 0 | 在 bar 即将完成时提前触发的比例，0 表示收盘触发 |
-| `margin_add_rate` | number | 0.66 |  | 已废弃，不追加保证金；非默认值会告警 |
 | `charge_on_bomb` | bool |  |  | 回测爆仓时自动充值继续回测 |
 | `take_over_strat` | string |  |  | 实盘时接管用户开单的策略，默认为空 |
 | `close_on_stuck` | integer | 20 | >= 0 | 超时多少分钟未收到K线时自动全部平仓（仅实盘） |
@@ -812,7 +797,6 @@ accounts:
 | `bt_bar_order` | string |  | `hash` / `symbol` | 同一根 bar 多品种的处理顺序：hash（默认，配合 bt_bar_order_seed 的中性哈希）/symbol（品种升序，6 级之前的旧顺序） |
 | `bt_legacy_intrabar` | bool |  |  | 使用 v0.4.2 之前的 bar 内价格路径（比 v0.9.x 默认路径更早，不属于 bt_compat） |
 | `bt_legacy_order_metrics` | bool |  |  | 对比历史结果时保留旧版订单回撤统计 |
-| `bt_legacy_wallet_price` | bool |  |  | 仅为兼容已存配置而接受；已无效果（钱包估值不再受其影响） |
 | `bt_no_kline_download` | bool |  |  | 回测是否禁止隐式 K 线下载；严格历史回放还需要 historical_coverage |
 | `bt_strict` | bool |  |  | 严格回测模式（重放覆盖/兼容钱包语义） |
 | `bt_record_signals` | bool |  |  | 回测时记录全部策略信号 |
@@ -837,7 +821,6 @@ accounts:
 | `ntp_lang_code` | string | none |  | ntp 真实时间同步，默认 none 不启用 |
 | `show_lang_code` | string | zh-CN | `zh-CN` / `en-US` | 显示语言代码：zh-CN 或 en-US |
 | `display_timezone` | string |  |  | 展示时区；省略使用服务端本地时区 |
-| `bt_in_live` | map |  |  | 已删除：配置后仅告警 |
 | `order_bar_max` | integer | 500 | >= 0 | 查找开始时间未平仓订单向前模拟的最大 bar 数量 |
 | `max_open_orders` | integer |  | >= 0 | 全局最大未平仓订单数，0 不限制 |
 | `max_simul_open` | integer |  | >= 0 | 在一个bar上最大同时打开订单数量 |
@@ -852,8 +835,6 @@ accounts:
 | `time_end` | string |  |  | 数据结束时间，省略为当前时间 |
 | `timeframes` | string |  |  | 旧版逗号分隔周期写法，优先使用 run_timeframes |
 | `run_timeframes` | list |  |  | 机器人允许运行的时间周期；策略选取其中适合的最小周期，优先级低于 run_policy |
-| `kline_source` | string |  |  | 旧版保留字段，当前入口不使用 |
-| `watch_jobs` | map |  |  | 保留的额外观察任务映射 |
 | `run_policy` | list |  |  | 运行的策略，可同时运行多个；engine 选择 time_series（默认）或 factor |
 | `data` | map |  |  | 因子引擎数据源覆盖 |
 | `execution` | map |  |  | 因子引擎执行覆盖 |
@@ -1048,7 +1029,6 @@ accounts:
 | `enable` | bool |  |  | 启用 API 服务 |
 | `bind_ip` | string |  |  | 绑定地址，0.0.0.0 表示暴露到公网 |
 | `port` | integer |  | >= 0, <= 65535 | API 服务监听的 TCP 端口，与 bind_ip 组成监听地址 bind_ip:port |
-| `verbosity` | string |  |  | 保留字段：服务端不读取该值 |
 | `jwt_secret_key` | string |  |  | 用于签名 token 的密钥 |
 | `CORS_origins` | list |  |  | 允许访问的来源（banweb 地址） |
 | `users` | list |  |  | Dashboard / API 登录用户；配置了 api_server 口令的账户会自动作为用户加入；每个用户需 pwd_hash（bcrypt，推荐）或 pwd（明文，会告警），两者都没有则无法登录 |

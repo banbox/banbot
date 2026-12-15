@@ -14,7 +14,6 @@ func dashboardTestRoot(enable bool, accounts ...string) *config.Config {
 			Enable:       enable,
 			BindIPAddr:   "127.0.0.1",
 			Port:         8001,
-			Verbosity:    "info",
 			JWTSecretKey: "secret",
 			CORSOrigins:  []string{"http://a", "http://b"},
 			Users:        []*config.UserConfig{{Username: "u1"}, {Username: "u2"}},
@@ -48,7 +47,7 @@ func TestAccountDashboardConfigSingleAccountReturnsIndependentCopy(t *testing.T)
 		t.Fatal("must return a distinct copy")
 	}
 	if got.Enable != true || got.BindIPAddr != "127.0.0.1" || got.Port != 8001 ||
-		got.Verbosity != "info" || got.JWTSecretKey != "secret" ||
+		got.JWTSecretKey != "secret" ||
 		!slices.Equal(got.CORSOrigins, root.APIServer.CORSOrigins) ||
 		len(got.Users) != 2 || got.Users[0].Username != "u1" || got.Users[1].Username != "u2" {
 		t.Fatalf("copy fields differ: %+v", got)

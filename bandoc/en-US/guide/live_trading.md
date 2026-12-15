@@ -188,10 +188,7 @@ Live trading and live simulation always go through the execution module (Hub or 
 | Testnet (`env: test`) | Refused | Startup fails with `testnet live trading is not supported by the execution path; use env: dry_run or prod`; the execution path (Hub account registration, paper and live adapters) has no testnet wiring and none is scheduled. To validate without funds use `env: dry_run` (live quotes plus a Hub paper account); to exercise the real order path use `env: prod` with a small amount. an `accounts.<name>.test` credential block can be declared, but the run-plan check refuses `env: test` before any account is registered |
 | Per-order leverage, automatic tiered-leverage downsizing | Refused | Leverage is declared per account and applied by the Hub account owner; per-order leverage is rejected and orders beyond the venue tier are rejected by the venue |
 | Dynamic `UpdatePairs`, pair rotation (`pairlists`, `pairmgr.cron`) | Refused / ignored | Pairs are fixed at startup; `UpdatePairs` returns an error, rotation keys are ignored with a warning |
-| Margin top-up `margin_add_rate`, `charge_on_bomb`, minimum open rate `min_open_rate` (when not 0.5) | Ignored | Warning; risk is handled by owner admission and the loss breaker |
-| Limit placement `put_limit_secs`, `odbook_ttl` | Ignored | Warning; limit prices follow `order_mode`, `limit_vol_secs`, `near_limit_bps` |
-| Account polling `account_pull_secs` | Ignored | Warning; balances and equity come from the account owner |
-| Live-vs-backtest comparison `bt_in_live` | Ignored | Warning; the feature does not exist |
+| Back-test liquidation top-up `charge_on_bomb`, minimum open rate `min_open_rate` (when not 0.5) | Ignored | Warning; risk is handled by owner admission and the loss breaker |
 | Wallet snapshot persistence | Refused (not written) | There is no wallet snapshot table; the equity curve is recorded in `equity_snapshot` |
 | Stop-loss/take-profit/trailing stop, multi-level take-profit, OCO, order editing | Supported | See the previous section; `execution.protection_mode` selects engine monitoring or preferring native conditional orders |
 | `fatal_stop` | Supported (semantics changed) | Enforced by the account owner on equity drawdown with a persisted pause |

@@ -310,14 +310,10 @@
 | 分档杠杆（按名义价值自动截断并缩量） | 拒绝 | 不自动适配；超出档位的下单由交易所拒绝并作为错误返回 | owner 读取分档表，下单前截断杠杆并按比例缩量，保证金预算同步 |
 | 测试网（`env: test`） | 拒绝 | 启动报 `testnet live trading is not supported by the execution path; use env: dry_run or prod` | execution 的 Hub/账户 owner 增加 testnet 会话标识与凭据域，并在适配器切换端点 |
 | 保证金模式（`margin_mode`） | prod：支持（按品种经 banexg `MarginModeSetter.SetMarginMode` 设置）；dry_run：`isolated` 拒绝，`cross` 支持 | `entry/hub_robot_config.go` 仅在显式配置时把模式写入每个保证金品种的 `BanexgInstrument.MarginMode`，`BanexgAdapter.ApplyLeverage` 在杠杆之前调用 `SetMarginMode`；交易所无该能力时 `isolated` 启动报错（`cross` 视为交易所默认，忽略）；dry_run 的 `Store` 模拟账户只有全仓记账，配置 `isolated` 启动报错；现货忽略；未配置不触碰交易所 | `Store` 账户的逐仓记账（预留保证金、单仓强平） |
-| 追加保证金（`margin_add_rate`） | 忽略（回测同样忽略，非默认值时 `BackTest.Init` 告警；全仓按账户权益、逐仓按预留保证金强平，无需追加） | 告警；风险由 owner 的 `risk_limit` 准入与亏损熔断承担 | owner 周期检查维持保证金率并调用追加保证金接口 |
 | 爆仓扣费（`charge_on_bomb`） | 忽略 | 告警；仅回测/模拟钱包使用 | 账本在强平事件上扣除残余保证金 |
 | 资金不足时的最小开仓比例（`min_open_rate`） | 忽略 | 非默认值（0.5）时告警；仅回测账本的入场缩量使用（见「9. 账本与钱包视图」），execution 路径的数量由 `BridgeEntryReq` 与 owner 的风险预算决定 | owner 准入在预算不足时按比例缩量而不是拒绝 |
-| 限价摆放（`put_limit_secs`、`odbook_ttl`） | 忽略 | 告警；限价摆放由 `execution.order_mode`（`local`/`exchange_first`）、`near_limit_bps`（缺省 0 视为 10，范围 0..10000）与 `limit_vol_secs`（`DefaultLimitPrice`）决定：`local` 下远离成交的限价留在本地，距现价不超过 `near_limit_bps` 且单一经济 lot 独占品种时才挂到场所；`exchange_first` 对独占限价不要求靠近；场所挂单从不允许在原限价之外的内部成交（`execution/ledger/order_policy.go`，账户级可覆盖同名键） | owner 读取订单簿估算成交时间，远离成交的限价保持本地待发 |
-| 账户轮询间隔（`account_pull_secs`） | 忽略 | 告警；余额与权益来自账户 owner 的账本和场所快照 | owner 增加可配置的快照拉取周期 |
 | 选币轮动（`pairlists`、`pairmgr.cron`） | 忽略 | 告警（`pairlists` 仅在没有静态 `pairs`（根级或时序策略级）或 `pairmgr.force_filters` 为真时告警）；execution 路径的 pair 在启动时固定 | 订阅计划与账本支持运行中增删品种，被移出品种的持仓平仓 |
 | 动态 `UpdatePairs` | 拒绝 | 请求时返回 `pair updates are not available in this runtime…`（`strat/engine/pair_update.go`） | 同上，并把 `PairUpdateHooks` 接到 execution 订阅 |
-| 实盘内回测对比（`bt_in_live`） | 忽略 | 告警；该键无实现 | 需要重新实现并读取 execution 账本的订单视图 |
 | 致命亏损熔断（`fatal_stop`） | 支持（语义变化） | 由账户 owner 按权益回落度量并持久化暂停（`ts_loss_stop.go`），不按已平仓订单亏损求和 | 已在 execution 内；窗口与口径见 `06_execution.md` |
 | 接管策略（`take_over_strat`） | 支持 | owner 对有完整证据的外部开仓/加仓自动接管（见 §10），经 `ts_order_takeover.go` 呈现为策略订单；证据不全的外部持仓保持隔离，不生成跟踪单 | 已在 execution 内 |
 | 改单 | 支持 | `ts_order_edit.go` 支持限价入场/出场、止损、止盈、追踪的改单；不直接修改交易所条件单 | 已在 execution 内 |
@@ -341,7 +337,7 @@
 
 **检查输出。** `tool check-account`（`schema_version` 3）每个合约市场类型多出 `position_policy` 与 `position_issue`（`code`、`message`、`policy`、`reported`、`switch_to`、`switchable`）；同一问题以 `[code] message` 并入 `errors`。问题码：`position_mode_mismatch`、`position_mode_unsupported`、`position_mode_unknown`。启动 gate（内嵌）与 Hub 注册返回同一问题与文案。
 
-**切换。** 必须是显式操作，从不自动：Dashboard 看板「持仓模式」面板（`GET/POST /position_mode`，写入要求 `admin` 角色；经 `biz/control.RemoteActionSetPositionMode`，进入审计、幂等、限速与熔断检查）。执行执行账户时经 `SharedAccountBorrow.SwitchPositionMode` 在账户 owner 的单写者内运行：账本有持仓（含外部持仓与任一侧）或在途单时直接返回 `ErrPositionModeBusy`，否则调适配器切换并回读，再重算检查。拒绝带类型化原因（`details.reason`）：`open_positions_or_orders`、`no_permission`、`unsupported`、`hub_robot`（远端 Hub 机器人没有场所会话，需在 Hub 主机上切换）、`venue_refused`。切换成功返回 `restart_required`：运行中机器人的品种按旧模式构造，需重启。启动 gate 在 Dashboard 之前运行，被 gate 拒绝的进程没有 Dashboard，因此 gate 的失败文案同时指向 `tool position-mode --account <名> --set oneway|hedge`（停机后使用，不取账户租约，场所在有持仓或挂单时拒绝）。
+**切换。** 必须是显式操作，从不自动：Dashboard 看板「持仓模式」面板（`GET/POST /position_mode`，写入要求 `admin` 角色；经 `biz/control.RemoteActionSetPositionMode`，进入审计、幂等、限速与熔断检查）。执行执行账户时经 `SharedAccountBorrow.SwitchPositionMode` 在账户 owner 的单写者内运行：账本有持仓（含外部持仓与任一侧）或在途单时直接返回 `ErrPositionModeBusy`，否则调适配器切换并回读，再重算检查。拒绝带类型化原因（`details.reason`）：`open_positions_or_orders`、`no_permission`、`unsupported`、`hub_robot`（远端 Hub 机器人没有场所会话，需在 Hub 主机上切换）、`venue_refused`。切换成功返回 `restart_required`：运行中机器人的品种按旧模式构造，需重启。启动 gate 在 Dashboard 之前运行，被 gate 拒绝的进程没有 Dashboard，因此 gate 的失败文案同时指向 `tool position-mode --account <名> --set oneway|hedge`（取账户发送租约，机器人运行中时以 `account_in_use` 失败，应改用 Dashboard；场所在有持仓或挂单时拒绝；租约键 = `store.SenderIdentity({Venue.SessionIdentity(env, 会话数), 账户})`，与生产机器人的围栏发送器相同）。
 
 **取舍。** 原生双向可交付但仅限 Binance 实盘（唯一实现 `VerifyExecution` 的场所族）；不做场所侧“单向模拟”，因为 hedge 品种的账本已经做同样的事（先平后开）。未验证：真实账户上的切换、-4059/-4067/-4068 与 OKX 59000 的真实返回均只用离线测试替身与文档验证；OKX、BingX 的设置接口依据文档。
 
@@ -548,7 +544,7 @@ K 线延迟监控只在交易时段内告警：时段日历品种的收数进度
 
 ## 配置项与外部依赖
 
-- **配置键**（`config/types.go`，默认值见 `config/runtime_config.go`）：`base_currency`、`take_over_strat`、`order_type`、`limit_vol_secs`（默认 10）、`stop_enter_bars`、`max_open_orders`、`max_simul_open`、`bt_net_cost`（秒，`odmgr_local.go` 乘 1000）、`bt_legacy_intrabar`、`bt_legacy_approx_funding`、`bt_slippage_bps`、`bt_funding_apr`、`bt_gap_bars`、`bt_gap_min_hours`、`bt_delist_penalty_bps`、`fatal_stop_hours`（默认 8）、`leverage`、`wallet_amounts`、`accounts[*].leverage/margin_mode/max_open_orders/no_trade`、`markets.<标签>.margin_mode`、`margin_mode`、`close_on_stuck`。`put_limit_secs`、`odbook_ttl`、`account_pull_secs`、`margin_add_rate`、`charge_on_bomb`、`min_open_rate`、`pairlists`、`pairmgr.cron`、`bt_in_live` 在 execution 路径被忽略并告警，见「支持矩阵」。
+- **配置键**（`config/types.go`，默认值见 `config/runtime_config.go`）：`base_currency`、`take_over_strat`、`order_type`、`limit_vol_secs`（默认 10）、`stop_enter_bars`、`max_open_orders`、`max_simul_open`、`bt_net_cost`（秒，`odmgr_local.go` 乘 1000）、`bt_legacy_intrabar`、`bt_legacy_approx_funding`、`bt_slippage_bps`、`bt_funding_apr`、`bt_gap_bars`、`bt_gap_min_hours`、`bt_delist_penalty_bps`、`fatal_stop_hours`（默认 8）、`leverage`、`wallet_amounts`、`accounts[*].leverage/margin_mode/max_open_orders/no_trade`、`markets.<标签>.margin_mode`、`margin_mode`、`close_on_stuck`。`charge_on_bomb`、`min_open_rate`、`pairlists`、`pairmgr.cron`、`bt_in_live` 在 execution 路径被忽略并告警，见「支持矩阵」。
 - **运行时快照**：`runtimeOrderConfig`（含 `SlippageBps/gapBars/gapMinHours/fundingApr/legacyApproxFunding/delistPenaltyBps`） 与 `RuntimeDeps.Config.View()`；biz 不读 `config` 包级变量。
 - **策略级**：`RunPolicyConfig.MaxOpen` / `MaxSimulOpen`（`strat.TradeStrat.Policy`）。
 - **环境变量**：数据目录 `BanDataDir`（由 `config.ResolveDataDir` 解析后传给 `datadir.InitDataDirAt(dir)`）。`biz/*`、`biz/control`、`biz/dataio` 中其余文件无 Getenv。
