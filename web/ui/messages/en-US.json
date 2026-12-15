@@ -3098,5 +3098,22 @@
 	"mm_reject_venue_account_restricted": "Venue: account restricted",
 	"mm_reject_venue_position_mode": "Venue: position mode",
 	"mm_reject_venue_throttled": "Venue: throttled",
-	"mm_reject_venue_unknown_outcome": "Venue: outcome unknown (timed out)"
+	"mm_reject_venue_unknown_outcome": "Venue: outcome unknown (timed out)",
+	"pm_title": "Position mode",
+	"pm_policy": "Policy (position_mode)",
+	"pm_reported": "Exchange account",
+	"pm_effective": "Trading in",
+	"pm_mode_oneway": "One-way",
+	"pm_mode_hedge": "Hedge (dual-side)",
+	"pm_mode_unknown": "Not reported",
+	"pm_ok": "The exchange account matches the policy.",
+	"pm_issue": "Mismatch: {message}",
+	"pm_switch_to": "Switch to {mode}",
+	"pm_confirm": "I understand the account must have no positions and no open orders, and the robot must restart afterwards.",
+	"pm_switched": "Position mode switched. Restart the robot so its instruments follow the new mode.",
+	"pm_unchanged": "The account was already in that mode.",
+	"pm_not_switchable": "This venue cannot switch the mode through the bot; change it in the exchange settings.",
+	"pm_hub_robot": "This robot holds no exchange session; switch the mode on the Hub host.",
+	"pm_load_failed": "Position mode could not be read: {message}",
+	"pm_switch_failed": "Switch refused: {message}"
 }

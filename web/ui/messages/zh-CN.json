@@ -3098,5 +3098,22 @@
 	"mm_reject_venue_account_restricted": "场所：账户受限",
 	"mm_reject_venue_position_mode": "场所：持仓模式不符",
 	"mm_reject_venue_throttled": "场所：限流",
-	"mm_reject_venue_unknown_outcome": "场所：结果未知超时"
+	"mm_reject_venue_unknown_outcome": "场所：结果未知超时",
+	"pm_title": "持仓模式",
+	"pm_policy": "策略 (position_mode)",
+	"pm_reported": "交易所账户",
+	"pm_effective": "当前交易模式",
+	"pm_mode_oneway": "单向",
+	"pm_mode_hedge": "双向（对冲）",
+	"pm_mode_unknown": "交易所未报告",
+	"pm_ok": "交易所账户与策略一致。",
+	"pm_issue": "不一致：{message}",
+	"pm_switch_to": "切换为{mode}",
+	"pm_confirm": "我已了解：账户必须没有持仓和未成交订单，切换后需重启机器人。",
+	"pm_switched": "持仓模式已切换。请重启机器人，使其品种按新模式运行。",
+	"pm_unchanged": "账户已经处于该模式。",
+	"pm_not_switchable": "该交易所无法通过机器人切换，请到交易所设置中修改。",
+	"pm_hub_robot": "此机器人没有交易所会话，请在 Hub 主机上切换。",
+	"pm_load_failed": "无法读取持仓模式：{message}",
+	"pm_switch_failed": "切换被拒绝：{message}"
 }
