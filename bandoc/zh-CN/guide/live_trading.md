@@ -188,10 +188,7 @@ Stop-Limit 入场、OCO 组、多级止盈和追踪止损在回测与实盘（�
 | 测试网（`env: test`） | 拒绝 | 启动报 `testnet live trading is not supported by the execution path; use env: dry_run or prod`；执行路径（Hub 账户注册、纸面与实盘适配）尚未接入测试网，暂无排期；想在不动资金的情况下验证，用 `env: dry_run`（实时行情加 Hub 纸面账户），需要真实下单链路时用 `env: prod` 小额验证。`accounts.<name>.test` 凭据块可以声明，但运行计划检查在注册任何账户之前就拒绝 `env: test` |
 | 单笔订单杠杆、分档杠杆自动缩量 | 拒绝 | 杠杆只能按账户声明，由 Hub 账户 owner 设置；逐单杠杆被拒绝，超出交易所档位的下单由交易所拒绝 |
 | 动态 `UpdatePairs`、选币轮动（`pairlists`、`pairmgr.cron`） | 拒绝 / 忽略 | 品种在启动时固定；`UpdatePairs` 返回错误，选币键告警后忽略 |
-| 追加保证金 `margin_add_rate`、`charge_on_bomb`，最小开单比率 `min_open_rate`（非 0.5 时） | 忽略 | 告警；风险由 owner 的准入与亏损熔断承担 |
-| 限价摆放 `put_limit_secs`、`odbook_ttl` | 忽略 | 告警；限价由 `order_mode`、`limit_vol_secs`、`near_limit_bps` 决定 |
-| 账户轮询 `account_pull_secs` | 忽略 | 告警；余额与权益来自账户 owner |
-| 实盘回测对比 `bt_in_live` | 忽略 | 告警；该功能不存在 |
+| 回测爆仓充值 `charge_on_bomb`，最小开单比率 `min_open_rate`（非 0.5 时） | 忽略 | 告警；风险由 owner 的准入与亏损熔断承担 |
 | 钱包快照落库 | 拒绝（不写入） | 没有钱包快照表；权益曲线记录在 `equity_snapshot` |
 | 止损/止盈/追踪止损、多级止盈、OCO、改单 | 支持 | 见上节；`execution.protection_mode` 选择引擎监控或优先原生条件单 |
 | `fatal_stop` | 支持（语义变化） | 由账户 owner 按权益回落执行并持久化暂停 |

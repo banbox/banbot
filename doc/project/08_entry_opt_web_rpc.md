@@ -451,7 +451,7 @@ banbot tool compare-backtests /path/to/left-run /path/to/right-run
 | 命令（加 `--json`） | `data` 与行为 |
 | --- | --- |
 | `tool validate-config --config FILE [--config-data YAML] [--for backtest\|live\|config] [--no-env-expand] [--user-level] [--skip-strategy-names]` | `{schema_version, ok, engines, strategy_count, problems:[{code, field, message, severity}]}`。有错误级问题时 `ok:false`、退出码 2，结果仍在 `data`。各 `--for` 的检查范围见下「`validate-config` 的检查层次」。 |
-| `tool position-mode --account NAME --set oneway\|hedge [--env prod\|test]` | `{schema_version, switched:[{account, venue, market_type, policy, before, after, changed, issue}]}`（`schema_version` 1）。显式切换交易所账户的持仓模式（停机后使用，不取账户租约；场所在有持仓或挂单时拒绝，类型化错误 `open_positions_or_orders`、`no_permission`、`unsupported`）；切换后按账户策略重新判定，仍不符合时 `issue` 非空且退出码 2。运行中的机器人从 Dashboard 切换。 |
+| `tool position-mode --account NAME --set oneway\|hedge [--env prod\|test]` | `{schema_version, switched:[{account, venue, market_type, policy, before, after, changed, issue}]}`（`schema_version` 1）。显式切换交易所账户的持仓模式（取账户发送租约：机器人运行中时失败，类型化错误 `account_in_use`；租约键、目录与生产机器人的围栏发送器相同，见 `entry.senderLeaseDir`、`exgmarket.Venue.SessionIdentity`、`preflight.holdAccount`；场所在有持仓或挂单时拒绝，类型化错误 `open_positions_or_orders`、`no_permission`、`unsupported`）；切换后按账户策略重新判定，仍不符合时 `issue` 非空且退出码 2。运行中的机器人从 Dashboard 切换。 |
 | `tool check-account [--account NAME] [--env prod\|test] [--type TYPE,…\|all] [--no-env-expand]` | `{schema_version, env, selection, ok, checked, failed, skipped, accounts:[{account, venue, status, reason, market_types:[…]}]}`（`schema_version` 3：市场类型项新增 `position_policy`、`position_issue`）。任一账户的任一市场类型失败时退出码 2，结果仍在 `data`。见下「`check-account` 的只读账户检查」。 |
 | `tool config-upgrade FILE\|- [--out F]` | 把旧形态（v0.9.x 及更早）的配置 YAML 升级为当前形态：`{schema_version, changed, valid, applied[{rule,from,to}], removed[{key,reason}], review[{key,reason}], yaml}`（`config.UpgradeReport` + `yaml`，`config_upgrade.go`）。`yaml` 原样携带输入中的值（含凭据），报告部分只有键路径与原因。`-` 读 stdin；`--out` 把 YAML 写入文件（0600，不得等于输入文件）。`valid:false` 时退出码 2 且仍返回 `data`。错误码 `config_unreadable`、`config_not_yaml`、`output_failed`。升级器 `config.UpgradeConfig`（`config/upgrade.go`）见 [01](01_foundation.md)，形状由 `testdata/config_upgrade.golden.json` 固定。 |
 | `tool db-migrate [--plan\|--apply]` | `{schema_version, mode("plan"\|"apply"), applied, resulting_version, plan, instruments_completed}`（`db_migrate.go`）。`plan` 为命令开始时的待执行计划：`current_version`/`target_version`/`pending_versions`/`requires_migrate` 与每步的 `version`/`seq`/`kind`/`tables`/`destructive`/`description`/`affected_rows`。默认（`--plan`）以只读存储打开，不执行、不写入。`--apply` 以 `auto_create=true, migrate=true` 执行（含破坏性步骤），随后调用 `catalog.CompleteCarriedCurrencies`：从旧 `exsymbol` 带入的“无事实”品种（`Instrument.Factless()`）按代码补上 base/quote/settle（`symbolCurrencies`，通用符号解析、无场所特例），经 `SaveInstruments` 写新版本（QuestDB 等写入可见，超时即错误且不回退，可重复执行），`instruments_completed` 为写入数；tick/lot/日历等规则字段需场所品种表，留待第一次行情同步，读模型以 `facts_pending` 标明。错误码 `database_unavailable`、`plan_failed`、`read_only`、`migration_failed`、`instrument_completion_failed`（结构已迁移、补全失败，重跑 `--apply`）。迁移机制见 [02「配置项与外部依赖」](02_data_storage.md#配置项与外部依赖)，形状由 `testdata/db_migrate.golden.json` 固定。 |
@@ -720,11 +720,6 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 | `pairmgr.cron` | 非空 |
 | `min_open_rate` | 非 0 且 ≠ 0.5 |
 | `charge_on_bomb` | 为真 |
-| `margin_add_rate` | 非 0 且 ≠ 0.66 |
-| `put_limit_secs` | 非 0 且 ≠ 180 |
-| `odbook_ttl` | 非 0 且 ≠ 500 |
-| `account_pull_secs` | 非 0 且 ≠ 60 |
-| `bt_in_live` | `cron` 非空 |
 
   守卫：`TestIgnoredExecutionConfigKeys`、`TestIgnoredExecutionConfigKeysLoaderDefaults`。
 
@@ -1645,7 +1640,7 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 - `api_server` 包含 `bind_ip`、`port`、`jwt_secret_key`、`trusted_proxy_header`、`login_guard.{max_failures,window_seconds,lock_seconds,max_lock_seconds,global_per_minute}`、`turnstile.{enable,site_key,secret_key,secret_env}`、`pow_captcha.{enable,max_number,ttl_seconds,challenge_per_minute}`、`CORS_origins`、`allow_unauthenticated_chart_api` 和 `users[].{user,pwd,pwd_hash,allow_ips,acc_roles,exp_hours}`。账户下的 `api_server` 支持 `{pwd,pwd_hash,role}`。
 - 实盘 MCP 配置为 `api_server.mcp.{enable,level}` 与 `api_server.users[].mcp_level`。端点默认关闭，启用后权限按全局和当前用户的最低上限计算。默认级别为 `read`，`acc_roles` 验证账户归属，MCP 动作用 `mcp_level` 分级。写审批另需配置 `api_server.mcp.approvals`，见 [配置项](01_foundation.md#配置项与外部依赖)。
 - `rpc_channels.*`：`type`、`msg_types`、`accounts`、`keywords`、`retry_delay`、`min_intv_secs`、`disable`、`proxy`；Telegram 另有 `token`、`chat_id`。
-- `llm_models.*`：`api_type`（`glm-plan` 或 OpenAI 兼容）、`name`、`base_url`、`api_key`、`timeout`、`timeout_rate`、`concurrency`、`temperature`、`payload`。
+- `llm_models.*`：`api_type`（`glm-plan` 或 OpenAI 兼容）、`name`、`base_url`、`api_key`、`timeout`、`concurrency`、`temperature`、`payload`。
 
 ### 5.2 CLI 参数（节选）
 

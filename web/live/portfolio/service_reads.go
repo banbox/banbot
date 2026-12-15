@@ -458,12 +458,15 @@ type performance struct {
 	Items         []*GroupItem `json:"items"`
 	Enters        []*GroupItem `json:"enters"`
 	Exits         []*GroupItem `json:"exits"`
+	// Total aggregates every closed order of the request (not only the returned groups); Key is empty and an
+	// empty window gives zero counts.
+	Total *GroupItem `json:"total"`
 }
 
 func (h *Portfolio) readPerformance(ctx context.Context, acc string, data performanceArgs, location *time.Location, requireTask bool) (*performance, error) {
 	taskID := h.TaskID(acc)
 	if requireTask && taskID <= 0 {
-		return &performance{SchemaVersion: common.SchemaPerformance, Items: []*GroupItem{}, Enters: []*GroupItem{}, Exits: []*GroupItem{}}, nil
+		return &performance{SchemaVersion: common.SchemaPerformance, Items: []*GroupItem{}, Enters: []*GroupItem{}, Exits: []*GroupItem{}, Total: &GroupItem{}}, nil
 	}
 	sess, conn, err := h.OrderReadConn(ctx)
 	if err != nil {
@@ -507,7 +510,7 @@ func (h *Portfolio) readPerformance(ctx context.Context, acc string, data perfor
 	exitTags := groupOrders(orders, func(od *ormo.InOutOrder) string {
 		return od.ExitTag
 	})
-	return &performance{Items: res, Enters: enterTags, Exits: exitTags}, nil
+	return &performance{SchemaVersion: common.SchemaPerformance, Items: res, Enters: enterTags, Exits: exitTags, Total: groupTotal(orders)}, nil
 }
 
 type performanceArgs struct {

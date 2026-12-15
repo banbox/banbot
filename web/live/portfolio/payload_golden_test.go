@@ -106,5 +106,5 @@ func TestPayloadGoldenGroupStats(t *testing.T) {
 func TestPayloadGoldenPerformance(t *testing.T) {
 	item := &GroupItem{Key: "2026-12", HoldHours: 2.5, TotalCost: 100, ProfitSum: 5, ProfitPct: 0.05, CloseNum: 2, WinNum: 1}
 	assertGolden(t, "performance", &performance{SchemaVersion: common.SchemaPerformance, Items: []*GroupItem{item},
-		Enters: []*GroupItem{}, Exits: []*GroupItem{}})
+		Enters: []*GroupItem{}, Exits: []*GroupItem{}, Total: item})
 }

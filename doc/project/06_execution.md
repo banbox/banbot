@@ -212,7 +212,7 @@ dnum ← ledger ← store ← account ← {hub, venue}        sim、testkit（�
 
 - `live_provider`：机器人执行来源。空、`banexg`、`hub` 都走 Hub；经 `RegisterFactorLiveBinding` 注册的自定义名走内嵌执行路径（`env: prod`）。Hub 缺失则 fail-closed，不回退到本地发送。`execution` 与 `accounts.<name>` 可写同一组执行键（`config/advanced.go:accountExecutionKeys`），账户级覆盖全局；已删除的 `ts_facade` 在配置加载时被拒绝。
 - `execution.hub_socket`：Hub Unix socket 路径，默认 `<datadir>/execution/hub.sock`；socket 目录不得 group/world 可写（`hub/hub_rpc.go:ListenHubUnix`）。
-- `execution.sender_lease_dir`：生产账户必填，且必须与旧发送方使用的绝对目录完全一致（`HUB.md`，`store/store_lock.go`）。
+- `execution.sender_lease_dir`：生产账户必填，且必须与旧发送方使用的绝对目录完全一致（`HUB.md`，`store/store_lock.go`）。租约被占用时 `AcquireStoreLease`/`AcquireSenderLeases` 返回包装 `store.ErrLeaseHeld` 的错误；`tool position-mode` 用同一把物理账户租约（`store.SenderIdentity` + `exgmarket.Venue.SessionIdentity`）排斥运行中的生产机器人。
 - `env`：Hub 账户仅接受 `prod` 或 `dry_run`（`hub/hub.go:hubRegistrationHash`）。`dry_run` 须声明 `funding_policy: venue-rate|explicit-zero`（见“资金费、换月、到期”）。
 - `banbot hub --datadir <abs> [--execution-socket <abs>]`：启动 Hub（`spider` 为别名）。Hub 不从 YAML 读取账户凭据，凭据随机器人的 `Register` 请求提供（不得回显/记录）。
 - 存储路径：生产为绝对路径 SQLite 文件（`SharedExecutionOptions.StorePath`）；内存模式仅限模拟场，且 `HistoryPath` 只能用于回测输出。

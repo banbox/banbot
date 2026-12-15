@@ -640,13 +640,6 @@ func newBackTest(trader trd.Trader, symbols *ormCatalog.Catalog, mode BacktestMo
 	return b, nil
 }
 
-// marginAddRateIgnored reports a user-set margin_add_rate: the v0.9.7 wallet
-// folded a position's loss into its frozen margin, v1 has no such step. The
-// loader default 0.66 (and 0) is not reported.
-func marginAddRateIgnored(cfg *config.Config) bool {
-	return cfg != nil && cfg.MarginAddRate != 0 && cfg.MarginAddRate != 0.66
-}
-
 func (b *BackTest) Init() *errs.Error {
 	if b != nil && b.BackTestLite != nil && b.BackTestLite.runErr != nil {
 		// Runtime dependency binding errors are recorded by the lite runner so
@@ -663,10 +656,6 @@ func (b *BackTest) Init() *errs.Error {
 		return err
 	}
 	b.SetTimeMS(runRange.StartMS)
-	if marginAddRateIgnored(cfg) {
-		b.Logger().Warn("config key margin_add_rate is ignored: v1 books margin per position leverage and liquidates on maintenance margin, it never tops up margin",
-			zap.Float64("margin_add_rate", cfg.MarginAddRate))
-	}
 	b.historicalCloseMS = historicalCloseBoundaries(cfg.HistoricalCoverage, runRange)
 	b.historicalCloseIndex = 0
 	b.hasMarketReferences = false

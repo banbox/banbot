@@ -144,6 +144,7 @@ export interface OdGroup {
 	totalCost: number;
 	closeNum: number;
 	winNum: number;
+	winRate: number;
 	profitSum: number;
 	profitPct: number;
 	nums: number[];

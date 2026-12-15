@@ -51,10 +51,8 @@ func TestIgnoredExecutionConfigKeys(t *testing.T) {
 		{"pairlists forced over static pairs", &config.Config{Pairs: []string{"BTC/USDT"}, PairFilters: filters, PairMgr: &config.PairMgrConfig{ForceFilters: true}}, []string{"pairlists"}},
 		{"empty pairmgr", &config.Config{PairMgr: &config.PairMgrConfig{}}, nil},
 		{"pairmgr cron", &config.Config{PairMgr: &config.PairMgrConfig{Cron: "0 0 * * * *"}}, []string{"pairmgr.cron"}},
-		{"wallet knobs", &config.Config{MinOpenRate: 0.4, ChargeOnBomb: true, MarginAddRate: 0.5, AccountPullSecs: 30}, []string{"min_open_rate", "charge_on_bomb", "margin_add_rate", "account_pull_secs"}},
+		{"wallet knobs", &config.Config{MinOpenRate: 0.4, ChargeOnBomb: true}, []string{"min_open_rate", "charge_on_bomb"}},
 		{"close_on_stuck is honoured", &config.Config{CloseOnStuck: 5}, nil},
-		{"bt_in_live without cron", &config.Config{BTInLive: &config.BtInLiveConfig{}}, nil},
-		{"bt_in_live", &config.Config{BTInLive: &config.BtInLiveConfig{Cron: "0 0 * * * *"}}, []string{"bt_in_live"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

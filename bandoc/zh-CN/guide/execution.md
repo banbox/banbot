@@ -85,7 +85,7 @@ Hub 配置提供数据库、公共市场及发送租约。账户凭据来自机�
 - **注册报 `[position_mode_mismatch]`**：交易所账户的持仓模式不被该账户的 `position_mode` 接受。切换账户模式（Dashboard「持仓模式」，或 `bot tool position-mode`；交易所要求没有持仓和挂单），或修改 `position_mode`。
 - **`execution.instruments` 的键必须是品种在数据库中的真实 SID**：键写错时机器人以 `kline ingress emitted foreign source/SID` 停止；请用数据库证券主表中该品种的 `sid`（TimescaleDB 为 `instrument` 表，QuestDB 为 `instrument_q` 表）。
 - **Dashboard**：时序、因子、混合机器人只在配置了 `api_server.enable: true` 且机器人恰有一个账户时启动 Dashboard；多个账户时不启动并在日志中告警。访问需带 `X-Authorization: Bearer <token>` 和 `X-Account`。余额取自执行账本，只显示结算币种一行；Hub 机器人没有账户凭据，交易所原始订单/持仓/收入及下载成交记录接口会被拒绝，`/close_exg_pos` 也被拒绝，请用策略订单的平仓。
-- **不生效的配置**：`pairlists`（在旧路径下本会选品时）、`pairmgr.cron`、`min_open_rate`、`charge_on_bomb`、`margin_add_rate`、`put_limit_secs`、`odbook_ttl`、`account_pull_secs`、`bt_in_live` 被忽略，启动时各记一条告警；`--out` 被拒绝；品种在启动时固定，策略动态 `UpdatePairs` 及 `pairlists`/`pairmgr` 轮动不可用。详见[配置](./configuration.md)与[实盘能力支持矩阵](./live_trading.md#实盘能力支持矩阵)。
+- **不生效的配置**：`pairlists`（在旧路径下本会选品时）、`pairmgr.cron`、`min_open_rate`、`charge_on_bomb` 被忽略，启动时各记一条告警；`--out` 被拒绝；品种在启动时固定，策略动态 `UpdatePairs` 及 `pairlists`/`pairmgr` 轮动不可用。详见[配置](./configuration.md)与[实盘能力支持矩阵](./live_trading.md#实盘能力支持矩阵)。
 - **通知**：见[消息通知](./notifications.md)；消息异步排队，依赖旧钱包的维护任务（选币轮动、余额轮询、触发单校验、钱包快照）不运行。
 - **停止**：`hub` 与 `trade` 都响应 SIGINT/SIGTERM（Ctrl-C 或 `kill`）；Hub 退出时会删除自己的 socket。机器人退出原因记录在日志 `time-series robot stopping: ...` 中。
 
