@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -121,6 +122,31 @@ func TestScreenCommandTypedErrors(t *testing.T) {
 	}
 }
 
+// no_decision carries the reason, the decision interval and the earliest usable start in the error details.
+func TestScreenNoDecisionDetails(t *testing.T) {
+	path := sessionFixture(t, screenYAML)
+	out, err := runQuery(t, NewScreen(), "--no-default", "--config", path, "--asof", "1970-01-01T00:20:00Z", "--from", "1970-01-01T00:10:00Z", "--json")
+	if err == nil {
+		t.Fatal(out)
+	}
+	var env struct {
+		Error struct {
+			Code    string
+			Details map[string]any
+		}
+	}
+	if jsonErr := json.Unmarshal([]byte(out), &env); jsonErr != nil || env.Error.Code != "no_decision" {
+		t.Fatalf("%s %v", out, jsonErr)
+	}
+	d := env.Error.Details
+	if d["reason"] != "from_not_aligned" || d["decision_interval_ms"] != float64(3_600_000) || d["from_ms"] != float64(600_000) {
+		t.Fatalf("details = %v", d)
+	}
+	if ms, ok := d["earliest_from_ms"].(float64); !ok || int64(ms)%3_600_000 != 0 || d["earliest_from"] == "" {
+		t.Fatalf("details = %v", d)
+	}
+}
+
 func TestFactorValuesCommandJSONGoldenAndBounds(t *testing.T) {
 	path := sessionFixture(t, "")
 	base := []string{"--no-default", "--config", path, "--sid", "2,1", "--from", "1970-01-01T03:00:00Z", "--to", "1970-01-01T04:00:00Z"}
@@ -156,5 +182,36 @@ func TestFactorValuesCommandJSONGoldenAndBounds(t *testing.T) {
 	out, err = runQuery(t, NewFactorValues(), "--no-default", "--config", path, "--json")
 	if err == nil || queryErrorCode(t, out) != "invalid_arguments" {
 		t.Fatalf("missing arguments: err=%v out=%s", err, out)
+	}
+}
+
+// tsOnlyConfig is a configuration with a time-series policy only.
+func tsOnlyConfig(t *testing.T) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "ts.yml")
+	body := "config_version: 2\nwallet_amounts: {USD: 10000}\nrun_policy:\n  - name: Plain\n    engine: time_series\n    run_timeframes: [1h]\n"
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// A configuration without a factor policy is reported as no_factor_policy by every factor-session command,
+// before any query stage runs.
+func TestSessionCommandsReportNoFactorPolicy(t *testing.T) {
+	path := tsOnlyConfig(t)
+	for name, tc := range map[string]struct {
+		cmd  *cobra.Command
+		args []string
+	}{
+		"screen":        {NewScreen(), []string{"--asof", "1970-01-01T05:00:00Z"}},
+		"screen from":   {NewScreen(), []string{"--asof", "1970-01-01T05:00:00Z", "--from", "1970-01-01T01:00:00Z"}},
+		"factor-values": {NewFactorValues(), []string{"--sid", "1", "--from", "1970-01-01T03:00:00Z", "--to", "1970-01-01T04:00:00Z"}},
+	} {
+		args := append([]string{"--no-default", "--config", path, "--json"}, tc.args...)
+		out, err := runQuery(t, tc.cmd, args...)
+		if err == nil || queryErrorCode(t, out) != "no_factor_policy" {
+			t.Fatalf("%s: err=%v out=%s", name, err, out)
+		}
 	}
 }

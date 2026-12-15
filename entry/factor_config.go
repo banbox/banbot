@@ -122,7 +122,7 @@ func buildFactorConfigsWithArchiveInspection(spec *config.Spec, mode runner.Mode
 		result = append(result, c)
 	}
 	if len(result) == 0 {
-		return nil, errors.New("factor: run_policy contains no factor strategy")
+		return nil, ErrNoFactorPolicy
 	}
 	return result, nil
 }

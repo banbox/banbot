@@ -343,12 +343,12 @@
 
 ## 因子会话查询
 
-`bot factor-values` 与 `bot screen` 经与 `bot research` 相同的因子会话（权重模式、配置的存储宇宙）只读回放因子策略，不写运行目录。共用运行参数（`--config`、`--no-default`、`--datadir` 等）和 `--policy 名称`（配置里只有一个因子策略时可省略）。`--json` 输出下表的信封；错误码：`invalid_arguments`（缺参数、策略有歧义或不存在）、`invalid_expression`（`--spec` 有误）、`bounds_exceeded`（`details{bound limit got}`，`bound` 为 `sids`、`time_span` 或 `rows`）、`no_factor_policy`、`no_screen`、`no_decision`，以及常见的配置与数据库错误码。
+`bot factor-values` 与 `bot screen` 经与 `bot research` 相同的因子会话（权重模式、配置的存储宇宙）只读回放因子策略，不写运行目录。共用运行参数（`--config`、`--no-default`、`--datadir` 等）和 `--policy 名称`（配置里只有一个因子策略时可省略）。`--json` 输出下表的信封；错误码：`invalid_arguments`（缺参数、策略有歧义或不存在）、`invalid_expression`（`--spec` 有误）、`bounds_exceeded`（`details{bound limit got}`，`bound` 为 `sids`、`time_span` 或 `rows`）、`no_factor_policy`（配置里没有因子策略，在回放之前判定，`factor-values` 与 `screen` 一致）、`no_screen`、`no_decision`（`error.details`：`reason` 为 `from_after_asof`、`from_not_aligned` 或 `window_no_decision`，另有 `from_ms`、`decision_interval_ms`、`earliest_from_ms` 与 RFC 3339 的 `earliest_from`，即对齐到决策周期边界、可重试的最早起点），以及常见的配置与数据库错误码。
 
 | 命令 | `data` 字段 |
 | --- | --- |
 | `factor-values --spec FILE --sid N... --from T --to T` | `schema_version`（1）、`policy`、`from_ms`、`to_ms`、`sids[]`、`symbols{sid: 符号}`、`missing_sids[]`（不在策略池内）、`columns[]`、`rows[]{time_ms sid column value validity}`（决策时刻、因子列及其有效性；无效时 `value` 为 `null`）。上限：100 个 sid、区间 3660 天（默认 400，`--max-days`）、20 万行（默认 2 万，`--max-rows`），超出为 `bounds_exceeded`。回放从 `--from` 往前留一个预热段，所以值与完整运行在该决策时写出的值（回放 panel）一致；截面列仍看整个池 |
-| `screen --asof T [--from T]` | `schema_version`（1）、`policy`、`as_of_ms`、`decision_time_ms`（不晚于 `--asof` 的最后一次决策，不看未来）、`steps[]{name kind expr remaining dropped invalid names[]{sid symbol}}`（`kind` 为 `candidates`、`filter`、`rank`；`invalid` 统计取值无效的品种，如未上市或已退市，过滤步会剔除它们）、`selected[]{sid symbol}`。不带 `--json` 时输出文本表。同一策略的运行在同一决策选出同一批品种（`events.jsonl` 里的 `screen-funnel` 诊断）。递归指标（`ema`）依赖回放起点：要逐位复现选股，用 `--from` 等于运行起点 |
+| `screen --asof T [--from T]` | `schema_version`（1）、`policy`、`as_of_ms`、`decision_time_ms`（不晚于 `--asof` 的最后一次决策，不看未来）、`steps[]{name kind expr remaining dropped invalid names[]{sid symbol}}`（`kind` 为 `candidates`、`filter`、`rank`；`invalid` 统计取值无效的品种，如未上市或已退市，过滤步会剔除它们）、`selected[]{sid symbol}`。不带 `--json` 时输出文本表。同一策略的运行在同一决策选出同一批品种（`events.jsonl` 里的 `screen-funnel` 诊断）。递归指标（`ema`）依赖回放起点：要逐位复现选股，用 `--from` 等于运行起点；缺省起点向下对齐到决策周期边界（日频为 UTC 零点） |
 
 ## 离线目录
 
