@@ -28,6 +28,8 @@
 
 带 `--json` 的命令输出一个对象：成功为 `{"version":1,"data":...}`，查询本身失败为 `{"version":1,"error":{"code":"…","message":"…"}}`。退出码 `0` 成功，`2` 为参数、查询或输出失败。stdout 只有这一份 JSON 文档：日志和其他提示写入 stderr，整个 stdout 可直接按 JSON 解析（所有带 `--json` 的命令都如此）。文档中声明为列表或映射的字段永远输出为 `[]`/`{}`，不会是 `null`（个别字段在契约中明确可为 `null`，如表达式目录里前端形式的 `params`）。参见[使用 bot 命令](./bot_usage.md)。
 
+查询失败的 `error.code`：命令自己的查询码（`invalid_artifact`、`no_decision`、`bounds_exceeded` 等）原样给出；其余失败取与 `--error-format json` 相同的分类码（见[致命错误行](#致命错误行)），没有分类的失败才是 `query_failed`。分类码的 `message` 是固定的安全文案，不引用底层错误文本（不含主机、用户、库名、路径、连接串）；失败带规则码或字段时附 `error.details{reason, field}`，即致命错误行的 `detail` 与 `field`。常见的有：配置没有 `database` 段为 `bad_config`（`reason` 为 `database_required`，`field` 为 `database`）；没有数据目录且未给配置为 `bad_config`（`reason` 为 `datadir_required`）；数据库连不上为 `db_conn_failed`；本机 QuestDB 未运行且未安装为 `storage_backend_missing`；指定的配置文件读不了为 `io_read_failed`。退出码恒为 `2`，与分类无关，按 `error.code` 分支。目录与行情读取命令（`orm/readmodel`）沿用各自的 `invalid_config`、`database_unavailable`、`database_read_failed`。
+
 ## `bot validate --json` / `bot explain --json`
 
 `bot validate --spec formula.yml --json` 编译独立因子表达式并输出编译结果；`bot explain --spec formula.yml --json` 输出同一份结果，供查看节点、预热与输入。两个命令同样接受 `--error-format json`。
@@ -62,6 +64,7 @@
 | `problems[].message` | 已脱敏的说明：连接串与凭据值被遮蔽或不出现 |
 | `problems[].severity` | `error` 或 `warning`；警告（`data_not_checked`、`factor_definition_not_checked`、`secret_in_user_config`）不使 `ok` 为 false |
 | `execution[]` | 只在 `--for live` 且为纯时序实盘时出现（省略表示不适用）。每个通过的交易账户一项，是 `bot trade` 实际使用的有效执行声明：`account`、`topology`（`hub`/`embedded`）、`hub`（`in_process`：`bot trade` 自己承载 Hub；`external`：设了 `hub_socket`，使用运行中的 `bot hub`；仅 topology 为 `hub` 时有）、`hub_socket`（仅 external）、`settlement_currency`、`capital`、`leverage`、`margin_rate`、`max_account_margin`、`max_virtual_gross`、`strategy_gross_limit`、`funding_policy`、`store`（仅内嵌拓扑：Hub 把账本放在 `<数据目录>/execution/<哈希>/`）、`sender_lease_dir`（路径相对数据目录）、`instruments[]{id,sid,source}` 与 `sources`（每个值来自 `config` 还是 `derived`；`leverage` 还可为 `not_applicable`，被全额支付账户收紧的值为 `clamped`）与 `fully_paid`（仅为真时出现）。账户交易全额支付的市场（场所会话为 `spot`）时，杠杆不适用：`leverage` 为 1、`margin_rate` 为 1、`max_virtual_gross`/`strategy_gross_limit` 等于资本，不论根级 `leverage` 写多少（此时 `sources.leverage` 为 `not_applicable`，没写杠杆则为 `derived`）；`margin` 会话、合约、期权与未写市场类型的会话保持杠杆。该账户自己写的 `accounts.<名>.leverage` 大于 1、`accounts.<名>` 下的 `margin_rate` 小于 1 或总额上限大于资本（根级 `execution` 共用，不报错，但对该账户收紧为 `margin_rate` 1、上限不超过资本，`sources` 对应键为 `clamped`）是错误 `execution_leverage_unsupported`。不含凭据。同一版本内只增补，`schema_version` 仍为 1 |
+| `execution[].registration` | Hub 账户的登记对比（`schema_version` 1）：`status`（`compared`/`no_data_dir`/`no_registration`/`unreadable`/`embedded`）、`reason`、`revision`、`fields[]`（`{field, subject, registered, config, verdict, code, reason}`，`verdict` 为 `unchanged`/`will_apply`/`will_refuse`/`decided_at_start`，`code` 是启动时的规则码 `registration_*`）、`not_compared[]`（`{field, reason}`，只有需要场所市场元数据的项，现为 `instrument_descriptors`）。对比的字段与启动相同：`account_capital`、`capital` 与 `strategy_gross_limit`（按策略）、`margin_rate`、`max_account_margin`、`max_virtual_gross`、`leverage`/`margin_mode`（按品种）、`position_mode`、`paper_cash`/`paper_fee`/`paper_slippage`/`paper_funding`（非 prod）、`exchange`/`takeover`（身份）、`instruments`（按符号）。启动时被拒绝的修改以致命错误码 `registration_change_refused`（退出码 3）报告，`detail` 为规则码、`field` 为首个字段（新增字段） |
 | `storage` | 只在 `--for live` 与 `--for backtest` 出现，**总是**出现：数据库配置解析出的后端 `{backend, source, local, questdb_installed, questdb_listening, needs_install}`。`source` 为 `db_type`、`port`、`assumed_probe`，或 `local_default`：配置没有 `database.url` 时报告**运行本命令的这台机器**的本机默认后端（QuestDB 在 127.0.0.1:8812；`db_type: timescale` 时为 TimescaleDB 在 127.0.0.1:5432），即工作机自己的默认层补全连接串后会用到的那个。本机 QuestDB 既未运行也未安装时，有 url 的配置给警告 `storage_backend_missing`，没有 url 的给警告 `storage_local_default_missing`；都不是错误，因为启动机器可能不是校验机器（站点生成的配置不带连接串，连接串在工作机的本机层）。不连库、不下载 |
 
 问题来自依次运行的几层：加载（YAML、未知键、类型、时间范围）、schema（枚举、范围、必填）、策略与市场（在副本上执行 `NormalizeRuntime`）、回测预检（策略名、因子定义）。前一层通过后才运行后一层；每层会一并报告它能发现的全部问题。
@@ -78,7 +81,7 @@
 
 | 层 | 规则码 |
 | --- | --- |
-| 加载 | `config_not_yaml`、`yaml_syntax`、`datadir_required`、`unknown_key`、`invalid_value`、`time_invalid`、`time_range_required`、`env_var_missing`、`env_var_invalid`、`env_expand_disabled`、`env_literal_not_runnable`、`secret_in_user_config`（警告）、`config_invalid`（尚无专属码的规则） |
+| 加载 | `config_not_yaml`、`yaml_syntax`、`datadir_required`、`database_required`（命令需要库而配置没有 `database` 段）、`unknown_key`、`invalid_value`、`time_invalid`、`time_range_required`、`env_var_missing`、`env_var_invalid`、`env_expand_disabled`、`env_literal_not_runnable`、`secret_in_user_config`（警告）、`config_invalid`（尚无专属码的规则） |
 | Schema | `required`、`enum_invalid`、`below_min`、`above_max`、`not_a_number`、`advanced_unknown_field`、`advanced_invalid` |
 | 策略 | `policy_name_required`、`policy_engine_unsupported`、`policy_factor_override`、`policy_key_conflict`、`strategy_id_duplicate`、`capital_weight_invalid`、`capital_weight_missing`、`capital_weight_sum`、`policy_roll_unknown`、`account_unknown`、`account_not_tradable` |
 | 市场 | `markets_required`、`market_label_invalid`、`market_venue_required`、`market_venue_conflict`、`venue_unknown`、`venue_no_klines`、`venue_no_trading`、`venue_no_testnet`、`profile_required`、`profile_unknown`、`market_type_unknown`、`market_adjust_unknown`、`market_filter_unknown`、`market_unknown`、`base_currency_required`、`base_currency_ambiguous`、`account_venue_invalid` |
@@ -353,7 +356,7 @@
 
 ## 因子会话查询
 
-`bot factor-values` 与 `bot screen` 经与 `bot research` 相同的因子会话（权重模式、配置的存储宇宙）只读回放因子策略，不写运行目录。共用运行参数（`--config`、`--no-default`、`--datadir` 等）和 `--policy 名称`（配置里只有一个因子策略时可省略）。`--json` 输出下表的信封；错误码：`invalid_arguments`（缺参数、策略有歧义或不存在）、`invalid_expression`（`--spec` 有误）、`bounds_exceeded`（`details{bound limit got}`，`bound` 为 `sids`、`time_span` 或 `rows`）、`no_factor_policy`（配置里没有因子策略，在回放之前判定，`factor-values` 与 `screen` 一致）、`no_screen`、`no_decision`（`error.details`：`reason` 为 `from_after_asof`、`from_not_aligned`、`incomplete_inputs`（窗口内每一步的输入 K 线都不完整，换更晚的起点没有用）或 `window_no_decision`，另有 `from_ms`、`decision_interval_ms`、`earliest_from_ms` 与 RFC 3339 的 `earliest_from`，即对齐到决策周期边界、可重试的最早起点），以及常见的配置与数据库错误码。
+`bot factor-values` 与 `bot screen` 经与 `bot research` 相同的因子会话（权重模式、配置的存储宇宙）只读回放因子策略，不写运行目录。共用运行参数（`--config`、`--no-default`、`--datadir` 等）和 `--policy 名称`（配置里只有一个因子策略时可省略）。`--json` 输出下表的信封；错误码：`invalid_arguments`（缺参数、策略有歧义或不存在）、`invalid_expression`（`--spec` 有误）、`bounds_exceeded`（`details{bound limit got}`，`bound` 为 `sids`、`time_span` 或 `rows`）、`no_factor_policy`（配置里没有因子策略，在回放之前判定，`factor-values` 与 `screen` 一致）、`no_screen`、`no_decision`（`error.details`：`reason` 为 `from_after_asof`（`--from` 晚于 `--asof`，不进回放直接回答）、`from_not_aligned`、`incomplete_inputs`（窗口内每一步的输入 K 线都不完整，换更晚的起点没有用）或 `window_no_decision`，另有 `from_ms`、`decision_interval_ms`、`earliest_from_ms` 与 RFC 3339 的 `earliest_from`，即对齐到决策周期边界、可重试的最早起点），以及配置与数据库的分类码（`bad_config` 带 `details.reason`，如没有 `database` 段时为 `database_required`；`db_conn_failed`；`storage_backend_missing`；`io_read_failed`，见[查询信封](#查询信封)）。`--asof` 晚于已存数据（含晚于当前时间）时为 `no_decision`，不是无效时间范围。
 
 | 命令 | `data` 字段 |
 | --- | --- |
@@ -412,7 +415,7 @@
 | 0 | 成功 | |
 | 1 | 内部或未分类失败 | `internal_error`、`command_failed`、`out_of_resource`、`cache_error`、`codec_error` |
 | 2 | 命令行无效，或 `--json` 查询失败 | `invalid_arguments`、`query_failed` 及各命令自己的查询码 |
-| 3 | 配置或输入值无效 | `bad_config`、`invalid_path`、`invalid_timeframe`、`invalid_symbol`、`invalid_bars`、`invalid_addr`、`invalid_cost`、`invalid_param`、`invalid_data`、`not_supported`、`data_not_found` |
+| 3 | 配置或输入值无效 | `bad_config`、`invalid_path`、`invalid_timeframe`、`invalid_symbol`、`invalid_bars`、`invalid_addr`、`invalid_cost`、`invalid_param`、`invalid_data`、`not_supported`、`data_not_found`、`registration_change_refused` |
 | 4 | 数据库失败，或运行所需的库内数据缺失 | `db_backend`、`db_not_found`、`db_conflict`、`db_not_visible`、`db_schema`、`db_read_only`、`db_migration_required`、`db_conn_failed`、`db_read_failed`、`db_exec_failed`、`db_unique_violation`、`facts_missing` |
 | 5 | 网络或交易所远端失败 | `net_error`、`net_timeout`、`remote_error`、`rate_limited` |
 | 6 | 文件系统失败 | `io_read_failed`、`io_write_failed`、`eof` |
@@ -420,6 +423,8 @@
 | 8 | 凭据被拒绝 | `auth_failed` |
 | 9 | 交易或风控条件 | `liquidation`、`low_funds`、`low_amount`、`exchange_not_ready`、`order_rejected` |
 | 10 | 本机存储后端未安装（运维动作，重试无效；与可重试的数据库失败分开） | `storage_backend_missing` |
+
+`--json` 查询失败时，上表“退出码 4/3/6…”的分类码仍以退出码 2 结束（见[查询信封](#查询信封)）。
 
 数据库码先按 `orm.DBError` 的 kind 判定（`db_migration_required` 也用于库里完全没有 banbot schema 且 `database.auto_create` 关闭（需要 `tool db-migrate --apply` 或开启 `auto_create`）；`db_not_visible` 指 QuestDB 写入后在截止前读不到：写入仍可能落地，不要据此做破坏性重试），再按失败的数值错误码判定。`command_failed` 保留命令自己选择的退出码。
 

@@ -29,6 +29,7 @@ type Store struct {
 	readStmts    *stmtCache   // statements of the read pool
 	life         sync.RWMutex // held shared by every read-pool use; Close takes it exclusively
 	readClosed   atomic.Bool
+	policyOpened atomic.Bool       // this open of the store registered a policy already (RegisterAccountPolicy)
 	commits      atomic.Uint64     // durable write transactions committed (one WAL fsync each)
 	Memory       *memoryState      `json:"-"`
 	Key          ledger.AccountKey `json:"-"`

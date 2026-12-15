@@ -48,6 +48,9 @@ type LiveExecution struct {
 	// Sources says per key whether the value is written in the configuration ("config") or derived by the engine
 	// ("derived"); instruments may be "config+derived"; leverage may be "not_applicable" (see FullyPaid).
 	Sources map[string]string `json:"sources"`
+	// Registration compares the registered declaration of the account with this configuration (Hub accounts); see
+	// LiveRegistration.
+	Registration *LiveRegistration `json:"registration,omitempty"`
 }
 
 // LiveInstrument is one instrument of a LiveExecution. SID is the declared catalog SID; a derived instrument has
@@ -101,8 +104,10 @@ func liveExecution(spec *config.Spec, u *config.Config, plan RunPlan, d *tsExecu
 				out.HubSocket = relativeToDataDir(spec.DataDir(), socket)
 			}
 		}
+		out.Registration = inspectRegistration(spec, d, out.Hub)
 	} else {
 		out.Store = relativeToDataDir(spec.DataDir(), e.StorePath)
+		out.Registration = &LiveRegistration{SchemaVersion: LiveRegistrationSchemaVersion, Status: RegistrationStatusEmbedded, Reason: "an embedded account keeps the baseline of its ledger: a changed declaration needs a new ledger store"}
 	}
 	for _, unit := range d.Instruments {
 		item := LiveInstrument{ID: unit.ID, SID: unit.SID, Source: SourceConfig}

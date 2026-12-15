@@ -65,8 +65,11 @@ var FatalCodes = map[string]int{
 	"canceled": ExitCanceled, "timeout": ExitCanceled,
 	"auth_failed": ExitAuth,
 	"liquidation": ExitTrading, "low_funds": ExitTrading, "low_amount": ExitTrading, "exchange_not_ready": ExitTrading,
-	"order_rejected":  ExitTrading,
-	"out_of_resource": ExitInternal, "cache_error": ExitInternal, "codec_error": ExitInternal,
+	"order_rejected": ExitTrading,
+	// a declaration that differs from what the account is registered with and that the rules refuse (detail = the
+	// rule code, field = the registration field of the first refused change)
+	"registration_change_refused": ExitConfig,
+	"out_of_resource":             ExitInternal, "cache_error": ExitInternal, "codec_error": ExitInternal,
 }
 
 // ExitStatusOf is the process exit status of a fatal error code: the FatalCodes entry, or ExitUsage for a code
@@ -218,6 +221,11 @@ func ClassifyError(err error) (FatalError, int) {
 		if code := CodeOf(be.Code); code != "" && code != "internal_error" {
 			return set(code)
 		}
+	}
+	var refused *account.RegistrationRefusedError
+	if errors.As(err, &refused) && len(refused.Changes) > 0 {
+		res.Detail, res.Field = refused.Changes[0].Rule, refused.Changes[0].Field
+		return set("registration_change_refused")
 	}
 	if code, detail := typedCode(err); code != "" {
 		res.Detail = detail
