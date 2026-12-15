@@ -35,7 +35,28 @@ func JSONSchemaBytes() ([]byte, error) {
 
 func regexpQuote(text string) string { return strings.NewReplacer("-", `\-`).Replace(text) }
 
-type schemaBuilder struct{}
+type schemaBuilder struct {
+	docs map[string]advDoc // advancedDocs, loaded on first use
+}
+
+// advancedDoc is the English reference text of an advanced key ("" when undocumented).
+func (b *schemaBuilder) advancedDoc(section, key string) string {
+	if b.docs == nil {
+		b.docs = advancedDocs()
+	}
+	return b.docs[section+"."+key].En
+}
+
+// describe puts the reference text of an advanced key before the type note its rule already gave.
+func describe(prop *jsonschema.Schema, text string) {
+	if text == "" {
+		return
+	}
+	if prop.Description != "" {
+		text += " " + prop.Description
+	}
+	prop.Description = text
+}
 
 func (b *schemaBuilder) structSchema(t reflect.Type, path string) *jsonschema.Schema {
 	info := infoOf(t)
@@ -55,7 +76,9 @@ func (b *schemaBuilder) structSchema(t reflect.Type, path string) *jsonschema.Sc
 		// the factor engine keys sit flat beside the strategy fields
 		for _, key := range factorPolicyKeys {
 			if _, exists := res.Properties[key]; !exists {
-				res.Properties[key] = b.advancedSchema("run_policy[0]."+key, advancedRules()[key])
+				prop := b.advancedSchema("run_policy[0]."+key, advancedRules()[key])
+				describe(prop, b.advancedDoc("factor", key))
+				res.Properties[key] = prop
 			}
 		}
 	}
@@ -166,6 +189,7 @@ func (b *schemaBuilder) advancedSchema(path string, rule advRule) *jsonschema.Sc
 			default:
 				res.Properties[name] = b.advancedSchema(childPath, child)
 			}
+			describe(res.Properties[name], b.advancedDoc(section.Name, name))
 		}
 		return res
 	}

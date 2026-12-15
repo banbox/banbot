@@ -14,9 +14,9 @@ package config
 // The instrument's own stored `rule_overrides` (profile.ParsePatch) sits between the two: class < stored < symbol.
 type MarketRules struct {
 	// Class is the patch of every instrument of the market.
-	Class map[string]interface{} `yaml:"class,omitempty" mapstructure:"class"`
+	Class map[string]interface{} `yaml:"class,omitempty" mapstructure:"class" doc:"Rule patch applied to every instrument of the market, written like a profile rule body (e.g. sizing: {lot: 200})." doc_zh:"对本市场所有品种生效的规则补丁，写法同 profile 规则体（如 sizing: {lot: 200}）"`
 	// Symbols maps an instrument symbol (as listed by the venue, the key of `match.symbol`) to its patch.
-	Symbols map[string]map[string]interface{} `yaml:"symbols,omitempty" mapstructure:"symbols"`
+	Symbols map[string]map[string]interface{} `yaml:"symbols,omitempty" mapstructure:"symbols" doc:"Rule patches per instrument symbol (case-sensitive, as listed by the venue); wins over class and the stored rule_overrides." doc_zh:"按品种代码（区分大小写）的规则补丁，优先级高于 class 与证券主表 rule_overrides"`
 }
 
 // Clone returns an independent copy.

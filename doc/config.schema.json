@@ -35,19 +35,22 @@
                 "type": [
                   "string",
                   "null"
-                ]
+                ],
+                "description": "Plaintext dashboard password of this account (legacy; prefer pwd_hash)."
               },
               "pwd_hash": {
                 "type": [
                   "string",
                   "null"
-                ]
+                ],
+                "description": "bcrypt hash of the dashboard password; use it instead of pwd."
               },
               "role": {
                 "type": [
                   "string",
                   "null"
-                ]
+                ],
+                "description": "Role of this login on the account: read / operate / trade / admin (unknown values only warn)."
               }
             },
             "description": "Per-account API server credentials: pwd / pwd_hash and role.",
@@ -58,7 +61,7 @@
               "number",
               "null"
             ],
-            "description": "Leverage override of this account.",
+            "description": "Leverage of this account, overriding the top-level leverage; 0 = use the top-level value. Only margined (contract) markets use it, and venues with fixed leverage impose their own.",
             "minimum": 0
           },
           "margin_mode": {
@@ -97,7 +100,7 @@
               "boolean",
               "null"
             ],
-            "description": "The account never trades; it only carries credentials or reads."
+            "description": "The account never takes part in bars or sends orders; it only carries credentials for reading data, and is skipped by trading, notifications and API login."
           },
           "prod": {
             "type": [
@@ -110,7 +113,7 @@
                   "string",
                   "null"
                 ],
-                "description": "API key."
+                "description": "API key of the exchange account; sent to the venue as ApiKey. Most venues require it together with api_secret."
               },
               "api_secret": {
                 "type": [
@@ -138,7 +141,7 @@
                   "string",
                   "null"
                 ],
-                "description": "Access token."
+                "description": "Access token for venues that authenticate with a token instead of key and secret; sent to the venue as Token only when set."
               },
               "uid": {
                 "type": [
@@ -148,7 +151,7 @@
                 "description": "Account or user id some venues need besides the key (an identifier, not a secret)."
               }
             },
-            "description": "Production credentials.",
+            "description": "Credentials used in the prod environment (env: prod); the account has none in prod when this block is absent.",
             "additionalProperties": false
           },
           "rpc_channels": {
@@ -183,7 +186,7 @@
                   "string",
                   "null"
                 ],
-                "description": "API key."
+                "description": "API key of the exchange account; sent to the venue as ApiKey. Most venues require it together with api_secret."
               },
               "api_secret": {
                 "type": [
@@ -211,7 +214,7 @@
                   "string",
                   "null"
                 ],
-                "description": "Access token."
+                "description": "Access token for venues that authenticate with a token instead of key and secret; sent to the venue as Token only when set."
               },
               "uid": {
                 "type": [
@@ -221,7 +224,7 @@
                 "description": "Account or user id some venues need besides the key (an identifier, not a secret)."
               }
             },
-            "description": "Testnet credentials.",
+            "description": "Credentials used in the test environment (env: test, the exchange testnet); not used in prod and never falls back to prod.",
             "additionalProperties": false
           },
           "venue": {
@@ -292,31 +295,36 @@
               "type": [
                 "integer",
                 "null"
-              ]
+              ],
+              "description": "Site-wide login attempts allowed per minute; 0 = 120."
             },
             "lock_seconds": {
               "type": [
                 "integer",
                 "null"
-              ]
+              ],
+              "description": "First lock duration in seconds, doubled with each further lockout; 0 = 30."
             },
             "max_failures": {
               "type": [
                 "integer",
                 "null"
-              ]
+              ],
+              "description": "Failures within the window before an IP or user is locked out; 0 = 5."
             },
             "max_lock_seconds": {
               "type": [
                 "integer",
                 "null"
-              ]
+              ],
+              "description": "Cap of the lock duration in seconds (raised to lock_seconds if smaller); 0 = 3600."
             },
             "window_seconds": {
               "type": [
                 "integer",
                 "null"
-              ]
+              ],
+              "description": "Failure counting window in seconds; 0 = 900."
             }
           },
           "description": "Login brute-force protection parameters.",
@@ -332,7 +340,8 @@
               "type": [
                 "boolean",
                 "null"
-              ]
+              ],
+              "description": "Allow approvals to operate a real (non dry_run) account; needs mcp.enable, approvals.enable and exactly one tradable account, and every rule must carry the real-account hard limits."
             },
             "approvals": {
               "type": [
@@ -344,25 +353,29 @@
                   "type": [
                     "boolean",
                     "null"
-                  ]
+                  ],
+                  "description": "Block new requests and approvals; creating mcp-approvals.block in the data dir does the same at runtime."
                 },
                 "enable": {
                   "type": [
                     "boolean",
                     "null"
-                  ]
+                  ],
+                  "description": "Open approval requests for MCP write tools; needs node and rules."
                 },
                 "max_consecutive_failures": {
                   "type": [
                     "integer",
                     "null"
-                  ]
+                  ],
+                  "description": "Trip the kill switch after N failed or unknown dispatches in a row; 0 = 3 on real accounts and off on dry_run."
                 },
                 "node": {
                   "type": [
                     "string",
                     "null"
-                  ]
+                  ],
+                  "description": "Stable node id, 1-64 ASCII letters, digits, underscore or hyphen; required when approvals are enabled."
                 },
                 "rules": {
                   "type": [
@@ -379,7 +392,8 @@
                         "type": [
                           "string",
                           "null"
-                        ]
+                        ],
+                        "description": "Account the rule applies to."
                       },
                       "actions": {
                         "type": [
@@ -391,13 +405,15 @@
                             "string",
                             "null"
                           ]
-                        }
+                        },
+                        "description": "Allowed actions: pause_entries, resume_entries, close_order, close_all_orders, force_enter, set_job_params, enable_job, disable_job."
                       },
                       "allow_params": {
                         "type": [
                           "object",
                           "null"
                         ],
+                        "description": "Optional narrowing of set_job_params: only the listed parameter names, within [min, max] (and the strategy declared range).",
                         "additionalProperties": {
                           "type": [
                             "object",
@@ -408,13 +424,15 @@
                               "type": [
                                 "number",
                                 "null"
-                              ]
+                              ],
+                              "description": "Inclusive upper bound; must be at least min."
                             },
                             "min": {
                               "type": [
                                 "number",
                                 "null"
-                              ]
+                              ],
+                              "description": "Inclusive lower bound."
                             }
                           },
                           "additionalProperties": false
@@ -430,19 +448,22 @@
                             "string",
                             "null"
                           ]
-                        }
+                        },
+                        "description": "Optional extra pair whitelist on top of pairs; when set, a target pair must also be listed here."
                       },
                       "daily_max_calls": {
                         "type": [
                           "integer",
                           "null"
-                        ]
+                        ],
+                        "description": "Cap on dispatches per UTC day, checked together with the dispatch claim; required positive on real accounts."
                       },
                       "daily_max_notional": {
                         "type": [
                           "object",
                           "null"
                         ],
+                        "description": "Cap on notional per UTC day by currency; required positive on real accounts.",
                         "additionalProperties": {
                           "type": [
                             "number",
@@ -454,13 +475,15 @@
                         "type": [
                           "integer",
                           "null"
-                        ]
+                        ],
+                        "description": "Cap on requests and on dispatches in the past hour (1-600)."
                       },
                       "max_cumulative": {
                         "type": [
                           "object",
                           "null"
                         ],
+                        "description": "Cap by currency on the summed preview notional of dispatches in the past hour.",
                         "additionalProperties": {
                           "type": [
                             "number",
@@ -472,13 +495,15 @@
                         "type": [
                           "integer",
                           "null"
-                        ]
+                        ],
+                        "description": "Cap on dispatches without a recorded result yet (1-8)."
                       },
                       "max_order": {
                         "type": [
                           "object",
                           "null"
                         ],
+                        "description": "Per-target notional cap by currency (quote currency for closes, legal for manual entries); required positive for notional actions.",
                         "additionalProperties": {
                           "type": [
                             "number",
@@ -496,19 +521,22 @@
                             "string",
                             "null"
                           ]
-                        }
+                        },
+                        "description": "Exact pairs the requester may act on."
                       },
                       "principal": {
                         "type": [
                           "string",
                           "null"
-                        ]
+                        ],
+                        "description": "API login user name of the requester the rule applies to."
                       },
                       "reduce_only": {
                         "type": [
                           "boolean",
                           "null"
-                        ]
+                        ],
+                        "description": "Restrict the rule to position-reducing actions (pause_entries, close_order, close_all_orders, disable_job)."
                       },
                       "strategies": {
                         "type": [
@@ -520,38 +548,45 @@
                             "string",
                             "null"
                           ]
-                        }
+                        },
+                        "description": "Exact strategy names the requester may act on."
                       },
                       "valid_from": {
                         "type": [
                           "string",
                           "null"
-                        ]
+                        ],
+                        "description": "RFC3339 time the rule starts to apply; empty = already active."
                       },
                       "valid_until": {
                         "type": [
                           "string",
                           "null"
-                        ]
+                        ],
+                        "description": "RFC3339 time the rule expires; required on real accounts and at most 30 days after loading."
                       }
                     },
                     "additionalProperties": false
-                  }
+                  },
+                  "description": "Approval rules; exactly one per (account, principal) pair."
                 },
                 "slippage_buffer": {
                   "type": [
                     "number",
                     "null"
-                  ]
+                  ],
+                  "description": "Price buffer added to estimated notionals (price * (1+buffer)), range [0, 0.1]; 0 = none on dry_run and 0.005 on real accounts."
                 }
               },
+              "description": "Write-operation approval settings (rules, kill switch, slippage buffer).",
               "additionalProperties": false
             },
             "enable": {
               "type": [
                 "boolean",
                 "null"
-              ]
+              ],
+              "description": "Enable the live MCP endpoint and dashboard assistant tools; off by default."
             },
             "gateway_link": {
               "type": [
@@ -563,19 +598,22 @@
                   "type": [
                     "string",
                     "null"
-                  ]
+                  ],
+                  "description": "Public dashboard origin used in approval links: bare https:// origin (http:// only for loopback), at most 256 characters."
                 },
                 "enable": {
                   "type": [
                     "boolean",
                     "null"
-                  ]
+                  ],
+                  "description": "Enable the outbound gateway link."
                 },
                 "grants": {
                   "type": [
                     "object",
                     "null"
                   ],
+                  "description": "Optional subject -\u003e accounts allowlist; empty accepts any subject the gateway authorizes.",
                   "additionalProperties": {
                     "type": [
                       "array",
@@ -593,31 +631,36 @@
                   "type": [
                     "string",
                     "null"
-                  ]
+                  ],
+                  "description": "Display name shown by list_nodes; may be empty."
                 },
                 "node_id": {
                   "type": [
                     "string",
                     "null"
-                  ]
+                  ],
+                  "description": "Node id bound to the node token issued by the gateway."
                 },
                 "token_env": {
                   "type": [
                     "string",
                     "null"
-                  ]
+                  ],
+                  "description": "Environment variable holding the node token; token_env or token_file is required."
                 },
                 "token_file": {
                   "type": [
                     "string",
                     "null"
-                  ]
+                  ],
+                  "description": "File holding the node token, alternative to token_env."
                 },
                 "url": {
                   "type": [
                     "string",
                     "null"
-                  ]
+                  ],
+                  "description": "Gateway origin, wss:// (ws:// only for loopback)."
                 },
                 "write_actions": {
                   "type": [
@@ -629,9 +672,11 @@
                       "string",
                       "null"
                     ]
-                  }
+                  },
+                  "description": "Write tools accepted as approval requests from the gateway; empty rejects all write requests."
                 }
               },
+              "description": "Make the robot dial out to a fleet gateway over WebSocket; one node serves one runtime-bound account.",
               "additionalProperties": false
             },
             "gateway_read": {
@@ -645,6 +690,7 @@
                     "object",
                     "null"
                   ],
+                  "description": "Gateway subject -\u003e accounts it may read; a subject can read the bot only when the bound account is listed.",
                   "additionalProperties": {
                     "type": [
                       "array",
@@ -662,25 +708,29 @@
                   "type": [
                     "string",
                     "null"
-                  ]
+                  ],
+                  "description": "Environment variable holding the gateway read credential; token_env or token_file is required."
                 },
                 "token_file": {
                   "type": [
                     "string",
                     "null"
-                  ]
+                  ],
+                  "description": "File holding the gateway read credential, alternative to token_env."
                 }
               },
+              "description": "Dedicated read-only entry for a fleet gateway; needs a credential separate from jwt_secret_key and a bound account.",
               "additionalProperties": false
             },
             "level": {
               "type": [
                 "string",
                 "null"
-              ]
+              ],
+              "description": "Global ceiling of MCP tool level: read / operate / trade; empty or unknown = read. The effective level is the lower of this and the user mcp_level."
             }
           },
-          "description": "MCP settings of the API server.",
+          "description": "MCP endpoint and approval settings of the API server; MCP is off unless mcp.enable is true.",
           "additionalProperties": false
         },
         "port": {
@@ -688,7 +738,7 @@
             "integer",
             "null"
           ],
-          "description": "Local listening port.",
+          "description": "TCP port the API server listens on, joined with bind_ip (bind_ip:port).",
           "minimum": 0,
           "maximum": 65535
         },
@@ -702,25 +752,29 @@
               "type": [
                 "integer",
                 "null"
-              ]
+              ],
+              "description": "Challenges issued per client IP per minute; 0 = 30."
             },
             "enable": {
               "type": [
                 "boolean",
                 "null"
-              ]
+              ],
+              "description": "Enable the built-in proof-of-work login captcha; exclusive with turnstile."
             },
             "max_number": {
               "type": [
                 "integer",
                 "null"
-              ]
+              ],
+              "description": "Base difficulty: the client tries numbers 0..max_number, range [1000, 5000000]; 0 = 300000. Repeatedly failing IPs get it doubled, up to 8x."
             },
             "ttl_seconds": {
               "type": [
                 "integer",
                 "null"
-              ]
+              ],
+              "description": "Challenge validity in seconds, range [30, 600]; 0 = 120."
             }
           },
           "description": "Built-in proof-of-work login captcha; exclusive with turnstile.",
@@ -743,25 +797,29 @@
               "type": [
                 "boolean",
                 "null"
-              ]
+              ],
+              "description": "Enable Cloudflare Turnstile on login; exclusive with pow_captcha and needs site_key plus a secret."
             },
             "secret_env": {
               "type": [
                 "string",
                 "null"
-              ]
+              ],
+              "description": "Environment variable holding the secret, preferred over secret_key."
             },
             "secret_key": {
               "type": [
                 "string",
                 "null"
-              ]
+              ],
+              "description": "Server-side secret used to verify tokens; secret_env wins when that variable is set."
             },
             "site_key": {
               "type": [
                 "string",
                 "null"
-              ]
+              ],
+              "description": "Public site key rendered on the login page; required when enabled."
             }
           },
           "description": "Cloudflare Turnstile on the login endpoint.",
@@ -824,7 +882,7 @@
                   "string",
                   "null"
                 ],
-                "description": "Password."
+                "description": "Plaintext login password, compared in constant time; ignored when pwd_hash is set. Prefer pwd_hash."
               },
               "pwd_hash": {
                 "type": [
@@ -838,19 +896,19 @@
                   "string",
                   "null"
                 ],
-                "description": "User name."
+                "description": "Login name; also the key that api_server.users entries are matched by."
               }
             },
             "additionalProperties": false
           },
-          "description": "Login users."
+          "description": "Dashboard / API login users; accounts with api_server credentials are added as users automatically. Each needs pwd_hash (bcrypt, preferred) or pwd (plaintext, logged as a warning); a user without either cannot log in."
         },
         "verbosity": {
           "type": [
             "string",
             "null"
           ],
-          "description": "Detail level of API responses."
+          "description": "Reserved: the server does not read it."
         }
       },
       "description": "API server through which the robot is controlled externally.",
@@ -939,13 +997,15 @@
           "type": [
             "string",
             "null"
-          ]
+          ],
+          "description": "Removed feature: ignored."
         },
         "cron": {
           "type": [
             "string",
             "null"
-          ]
+          ],
+          "description": "Removed feature: only a warning is logged when set."
         },
         "mail_to": {
           "type": [
@@ -957,7 +1017,8 @@
               "string",
               "null"
             ]
-          }
+          },
+          "description": "Removed feature: ignored."
         }
       },
       "description": "Removed: setting it only logs a warning.",
@@ -1129,34 +1190,42 @@
       "properties": {
         "archive": {
           "type": "string",
+          "description": "Path of a historical archive replayed instead of database storage; relative paths resolve against the file that declares it. Takes effect only when the strategy has no own chunks, and then only max_records, archive and pit_policy may remain in data.",
           "minLength": 1
         },
         "max_records": {
           "type": "integer",
+          "description": "Maximum number of input records a factor replay may retain at once (positive integer); overrides the strategy default of 500000 and also bounds the default prefetch.",
           "minimum": 1
         },
         "namespace": {
           "type": "string",
+          "description": "Free-form label appended to the storage identity of the historical input (\u003cidentity\u003e/namespace/\u003clabel\u003e), so runs that share a database can keep separate input and cache identities.",
           "minLength": 1
         },
         "page_bytes": {
           "type": "integer",
+          "description": "Byte limit for one decoded input page (0 = no limit). It bounds logical page payload only, not process heap or RSS.",
           "minimum": 0
         },
         "page_rows": {
           "type": "integer",
+          "description": "Rows per logical input page read from storage; defaults to 20000. Not applicable when data.archive drives the run.",
           "minimum": 1
         },
         "pit_policy": {
           "type": "string",
+          "description": "Point-in-time visibility policy of historical input. Database storage requires static-approximation (latest values, not revision-exact) and rejects strict; an archive accepts available-at or strict.",
           "minLength": 1
         },
         "prefetch_concurrency": {
           "type": "integer",
+          "description": "Maximum number of background page reads running at once across all streams; defaults to 4, must stay within 1..32.",
           "minimum": 1
         },
         "prefetch_rows": {
           "type": "integer",
+          "description": "Total rows the background prefetcher may hold ahead of the replay. Omitted: half of max_records (the smallest across storage-driven factors), or page_rows times the stream count when that is 0.",
           "minimum": 1
         }
       },
@@ -1199,7 +1268,7 @@
             "integer",
             "null"
           ],
-          "description": "Maximum pooled connections.",
+          "description": "Maximum pooled database connections; 0 = max(40, 4 x CPU cores). Values below 30 log a warning because batch downloads can exhaust the pool.",
           "minimum": 0
         },
         "migrate": {
@@ -1241,7 +1310,7 @@
           "description": "Connection URL (postgres://... for QuestDB PGWire or TimescaleDB)."
         }
       },
-      "description": "Database connection and tuning.",
+      "description": "Database connection settings (url, pool size, backend type and QuestDB tuning) used by the data and order storage.",
       "additionalProperties": false
     },
     "display_timezone": {
@@ -1294,43 +1363,53 @@
       "properties": {
         "accounts": {
           "type": "object",
+          "description": "Legacy per-account overrides, keyed by account name: each value may set the same execution keys and wins over the global execution value; the root accounts section is the preferred place, and writing the same field in both is a conflict.",
           "additionalProperties": {
             "type": "object",
             "properties": {
               "funding_policy": {
                 "type": "string",
+                "description": "How perpetual funding is charged in simulation: explicit-zero charges none by choice, venue-rate settles the venue's published rate (dry_run time-series accounts), required-stream and storage take funding from a data stream for factor backtests. A dry_run Hub with the factor engine requires explicit-zero.",
                 "minLength": 1
               },
               "history": {
                 "type": "string",
+                "description": "Output path for the cold history of a backtest ledger (relative to the declaring config file); only for backtest output, and two accounts may not share one path.",
                 "minLength": 1
               },
               "hub_socket": {
                 "type": "string",
+                "description": "Unix socket path of the execution Hub; defaults to \u003cdatadir\u003e/execution/hub.sock. The parent directory must not be group or world writable, and the path is limited to about 104 bytes on macOS.",
                 "minLength": 1
               },
               "instruments": {
                 "type": "object",
+                "description": "Ledger instrument declarations of the account, keyed by positive SID (a number or numeric string); each value is a mapping with the instrument keys. Required for embedded and replay accounts that cannot derive units from market rules.",
                 "additionalProperties": {
                   "type": "object",
                   "properties": {
                     "bond": {
-                      "type": "object"
+                      "type": "object",
+                      "description": "Bond terms (face value, annual coupon rate, coupon frequency, issue and maturity time, day count, quantity unit, quote mode); only valid with valuation spot."
                     },
-                    "calendar": true,
+                    "calendar": {
+                      "description": "Name of the trading calendar whose day rolls age this instrument's positions (today to yesterday) and release sell locks and unsettled cash; empty uses the account's default calendar."
+                    },
                     "contract_size": {
                       "type": [
                         "string",
                         "number"
                       ],
-                      "description": "Nonnegative decimal; a string keeps full precision."
+                      "description": "Underlying units per contract (positive decimal; 1 for spot), the multiplier in notional and profit calculation. Nonnegative decimal; a string keeps full precision."
                     },
                     "expiry_ms": {
                       "type": "integer",
+                      "description": "Last trading time of a dated contract as a Unix timestamp in milliseconds; 0 or omitted means no expiry or unknown.",
                       "minimum": 1
                     },
                     "id": {
                       "type": "string",
+                      "description": "Canonical instrument identity (nonempty, no surrounding spaces) used by lots, orders and plans; must be unique among the account's instruments and must not equal an option's underlying.",
                       "minLength": 1
                     },
                     "min_notional": {
@@ -1338,43 +1417,49 @@
                         "string",
                         "number"
                       ],
-                      "description": "Nonnegative decimal; a string keeps full precision."
+                      "description": "Minimum order notional in the settlement currency (nonnegative decimal); smaller orders are rejected as below minimum notional. Ignored when a rule set is attached. Nonnegative decimal; a string keeps full precision."
                     },
                     "min_steps": {
                       "type": "integer",
+                      "description": "Minimum order size in quantity steps (nonnegative integer); smaller orders are rejected. Ignored when dated rule versions are attached, then the rule set of that time applies.",
                       "minimum": 0
                     },
                     "money_scale": {
                       "type": "integer",
+                      "description": "Decimal places (0..18) that money amounts are rounded to; it matters where results are not finite decimals, such as inverse contract notional (rounded half-up).",
                       "minimum": 0
                     },
                     "option": {
-                      "type": "object"
+                      "type": "object",
+                      "description": "Option terms (underlying id, call or put, strike, expiry, stress bound, exercise style, delivery); required for valuation cash_european_option and rejected for any other valuation."
                     },
                     "price_tick": {
                       "type": [
                         "string",
                         "number"
                       ],
-                      "description": "Nonnegative decimal; a string keeps full precision."
+                      "description": "Minimum price increment (positive decimal) the instrument's prices are quoted in. Nonnegative decimal; a string keeps full precision."
                     },
                     "quantity_step": {
                       "type": [
                         "string",
                         "number"
                       ],
-                      "description": "Nonnegative decimal; a string keeps full precision."
+                      "description": "Smallest tradable quantity increment (positive decimal); the ledger counts quantity in whole steps, so notional = steps x quantity_step x contract_size x price. Nonnegative decimal; a string keeps full precision."
                     },
                     "settlement_currency": {
                       "type": "string",
+                      "description": "Currency in which this instrument's profit, fees and margin are settled (nonempty, no surrounding spaces).",
                       "minLength": 1
                     },
                     "valuation": {
                       "type": "string",
+                      "description": "Valuation model: linear_perpetual and linear_future settle price difference times contract size, inverse_perpetual and inverse_future settle in the base currency (1/entry - 1/exit), spot exchanges full value for cash, cash_european_option pays an option payoff at expiry (needs option).",
                       "minLength": 1
                     },
                     "version": {
                       "type": "string",
+                      "description": "Canonical version label of the descriptor (nonempty, no surrounding spaces); a change of rules is a new version, and stored lots keep the version they were opened with.",
                       "minLength": 1
                     }
                   },
@@ -1386,6 +1471,7 @@
               },
               "live_provider": {
                 "type": "string",
+                "description": "Where live orders are executed: empty, banexg or hub go through the Hub (fail-closed when the Hub is missing); a name registered via RegisterFactorLiveBinding selects the embedded execution path.",
                 "minLength": 1
               },
               "margin_rate": {
@@ -1393,24 +1479,25 @@
                   "string",
                   "number"
                 ],
-                "description": "Nonnegative decimal; a string keeps full precision."
+                "description": "Collateral rate applied to position notional by risk admission, a decimal fraction in (0, 1] (0.1 = 10%). Required for production and paper accounts; with leverage set, margin_rate must be at least 1/leverage. Nonnegative decimal; a string keeps full precision."
               },
               "max_account_margin": {
                 "type": [
                   "string",
                   "number"
                 ],
-                "description": "Nonnegative decimal; a string keeps full precision."
+                "description": "Absolute cap on total account margin, in the settlement currency (decimal). An order that raises margin is rejected once it would exceed this cap or the account equity; reducing orders are not blocked. Nonnegative decimal; a string keeps full precision."
               },
               "max_virtual_gross": {
                 "type": [
                   "string",
                   "number"
                 ],
-                "description": "Nonnegative decimal; a string keeps full precision."
+                "description": "Absolute cap on the summed gross notional of all strategies' virtual positions, in the settlement currency (decimal). Orders that raise total gross above it are rejected; reducing orders are not blocked. Nonnegative decimal; a string keeps full precision."
               },
               "mode": {
                 "type": "string",
+                "description": "Replay mode of a factor backtest: events (default) replays order events through the ledger, weights evaluates target weights only; a mixed backtest with a time-series engine requires events. Other listed values are accepted by the schema but not read by the backtest.",
                 "enum": [
                   "research",
                   "weights",
@@ -1421,9 +1508,12 @@
                   "backtest"
                 ]
               },
-              "near_limit_bps": true,
+              "near_limit_bps": {
+                "description": "Distance in basis points (0..10000) between a limit price and the market within which a limit order is placed on the venue under order_mode local; 0 or omitted means 10 bps. A relative distance, never permission to fill internally outside the limit."
+              },
               "order_mode": {
                 "type": "string",
+                "description": "Order placement policy: local keeps far-from-market limits and dormant special orders internal and only sends marketable remainders to the venue; exchange_first sends exclusive limit orders to the venue without the distance condition. Stops, trailing activation and expiry are never relaxed.",
                 "enum": [
                   "local",
                   "exchange_first"
@@ -1431,10 +1521,12 @@
               },
               "paper_fill_model": {
                 "type": "string",
+                "description": "Fill assumption of simulated orders: midpoint (default when empty) fills at the mid price, bid-ask crosses the spread, mid-entry-market-exit assumes midpoint limit entries fill and exits cross as market orders. The embedded production time-series robot rejects it.",
                 "minLength": 1
               },
               "protection_mode": {
                 "type": "string",
+                "description": "Where stop and protection orders live: software keeps them in local monitoring, native_preferred places venue-native conditional orders when the adapter declares support. Omitted: follows order_mode (local gives software, exchange_first gives native_preferred).",
                 "enum": [
                   "software",
                   "native_preferred"
@@ -1442,10 +1534,12 @@
               },
               "sender_lease_dir": {
                 "type": "string",
+                "description": "Directory of the sender lease that fences order submission across processes; required for production accounts and must be the exact absolute directory any previous sender used.",
                 "minLength": 1
               },
               "store": {
                 "type": "string",
+                "description": "Path of the SQLite file holding the account ledger (relative to the declaring config file; production requires an absolute path). Leave both store and sender_lease_dir empty for an in-memory simulation.",
                 "minLength": 1
               },
               "strategy_gross_limit": {
@@ -1453,10 +1547,10 @@
                   "string",
                   "number"
                 ],
-                "description": "Nonnegative decimal; a string keeps full precision."
+                "description": "Per-strategy gross notional limit in the settlement currency (decimal), also used as the strategy's maximum notional. Omitted or zero in a storage backtest: initial NAV times leverage. Nonnegative decimal; a string keeps full precision."
               },
               "ts_facade": {
-                "description": "Removed key.",
+                "description": "Removed key: the shared order facade no longer exists and the embedded time-series robot always uses the Hub order manager. Setting it is a config error; delete it. Removed key.",
                 "not": true
               }
             },
@@ -1465,38 +1559,47 @@
         },
         "funding_policy": {
           "type": "string",
+          "description": "How perpetual funding is charged in simulation: explicit-zero charges none by choice, venue-rate settles the venue's published rate (dry_run time-series accounts), required-stream and storage take funding from a data stream for factor backtests. A dry_run Hub with the factor engine requires explicit-zero.",
           "minLength": 1
         },
         "history": {
           "type": "string",
+          "description": "Output path for the cold history of a backtest ledger (relative to the declaring config file); only for backtest output, and two accounts may not share one path.",
           "minLength": 1
         },
         "hub_socket": {
           "type": "string",
+          "description": "Unix socket path of the execution Hub; defaults to \u003cdatadir\u003e/execution/hub.sock. The parent directory must not be group or world writable, and the path is limited to about 104 bytes on macOS.",
           "minLength": 1
         },
         "instruments": {
           "type": "object",
+          "description": "Ledger instrument declarations of the account, keyed by positive SID (a number or numeric string); each value is a mapping with the instrument keys. Required for embedded and replay accounts that cannot derive units from market rules.",
           "additionalProperties": {
             "type": "object",
             "properties": {
               "bond": {
-                "type": "object"
+                "type": "object",
+                "description": "Bond terms (face value, annual coupon rate, coupon frequency, issue and maturity time, day count, quantity unit, quote mode); only valid with valuation spot."
               },
-              "calendar": true,
+              "calendar": {
+                "description": "Name of the trading calendar whose day rolls age this instrument's positions (today to yesterday) and release sell locks and unsettled cash; empty uses the account's default calendar."
+              },
               "contract_size": {
                 "type": [
                   "string",
                   "number"
                 ],
-                "description": "Nonnegative decimal; a string keeps full precision."
+                "description": "Underlying units per contract (positive decimal; 1 for spot), the multiplier in notional and profit calculation. Nonnegative decimal; a string keeps full precision."
               },
               "expiry_ms": {
                 "type": "integer",
+                "description": "Last trading time of a dated contract as a Unix timestamp in milliseconds; 0 or omitted means no expiry or unknown.",
                 "minimum": 1
               },
               "id": {
                 "type": "string",
+                "description": "Canonical instrument identity (nonempty, no surrounding spaces) used by lots, orders and plans; must be unique among the account's instruments and must not equal an option's underlying.",
                 "minLength": 1
               },
               "min_notional": {
@@ -1504,43 +1607,49 @@
                   "string",
                   "number"
                 ],
-                "description": "Nonnegative decimal; a string keeps full precision."
+                "description": "Minimum order notional in the settlement currency (nonnegative decimal); smaller orders are rejected as below minimum notional. Ignored when a rule set is attached. Nonnegative decimal; a string keeps full precision."
               },
               "min_steps": {
                 "type": "integer",
+                "description": "Minimum order size in quantity steps (nonnegative integer); smaller orders are rejected. Ignored when dated rule versions are attached, then the rule set of that time applies.",
                 "minimum": 0
               },
               "money_scale": {
                 "type": "integer",
+                "description": "Decimal places (0..18) that money amounts are rounded to; it matters where results are not finite decimals, such as inverse contract notional (rounded half-up).",
                 "minimum": 0
               },
               "option": {
-                "type": "object"
+                "type": "object",
+                "description": "Option terms (underlying id, call or put, strike, expiry, stress bound, exercise style, delivery); required for valuation cash_european_option and rejected for any other valuation."
               },
               "price_tick": {
                 "type": [
                   "string",
                   "number"
                 ],
-                "description": "Nonnegative decimal; a string keeps full precision."
+                "description": "Minimum price increment (positive decimal) the instrument's prices are quoted in. Nonnegative decimal; a string keeps full precision."
               },
               "quantity_step": {
                 "type": [
                   "string",
                   "number"
                 ],
-                "description": "Nonnegative decimal; a string keeps full precision."
+                "description": "Smallest tradable quantity increment (positive decimal); the ledger counts quantity in whole steps, so notional = steps x quantity_step x contract_size x price. Nonnegative decimal; a string keeps full precision."
               },
               "settlement_currency": {
                 "type": "string",
+                "description": "Currency in which this instrument's profit, fees and margin are settled (nonempty, no surrounding spaces).",
                 "minLength": 1
               },
               "valuation": {
                 "type": "string",
+                "description": "Valuation model: linear_perpetual and linear_future settle price difference times contract size, inverse_perpetual and inverse_future settle in the base currency (1/entry - 1/exit), spot exchanges full value for cash, cash_european_option pays an option payoff at expiry (needs option).",
                 "minLength": 1
               },
               "version": {
                 "type": "string",
+                "description": "Canonical version label of the descriptor (nonempty, no surrounding spaces); a change of rules is a new version, and stored lots keep the version they were opened with.",
                 "minLength": 1
               }
             },
@@ -1552,6 +1661,7 @@
         },
         "live_provider": {
           "type": "string",
+          "description": "Where live orders are executed: empty, banexg or hub go through the Hub (fail-closed when the Hub is missing); a name registered via RegisterFactorLiveBinding selects the embedded execution path.",
           "minLength": 1
         },
         "margin_rate": {
@@ -1559,24 +1669,25 @@
             "string",
             "number"
           ],
-          "description": "Nonnegative decimal; a string keeps full precision."
+          "description": "Collateral rate applied to position notional by risk admission, a decimal fraction in (0, 1] (0.1 = 10%). Required for production and paper accounts; with leverage set, margin_rate must be at least 1/leverage. Nonnegative decimal; a string keeps full precision."
         },
         "max_account_margin": {
           "type": [
             "string",
             "number"
           ],
-          "description": "Nonnegative decimal; a string keeps full precision."
+          "description": "Absolute cap on total account margin, in the settlement currency (decimal). An order that raises margin is rejected once it would exceed this cap or the account equity; reducing orders are not blocked. Nonnegative decimal; a string keeps full precision."
         },
         "max_virtual_gross": {
           "type": [
             "string",
             "number"
           ],
-          "description": "Nonnegative decimal; a string keeps full precision."
+          "description": "Absolute cap on the summed gross notional of all strategies' virtual positions, in the settlement currency (decimal). Orders that raise total gross above it are rejected; reducing orders are not blocked. Nonnegative decimal; a string keeps full precision."
         },
         "mode": {
           "type": "string",
+          "description": "Replay mode of a factor backtest: events (default) replays order events through the ledger, weights evaluates target weights only; a mixed backtest with a time-series engine requires events. Other listed values are accepted by the schema but not read by the backtest.",
           "enum": [
             "research",
             "weights",
@@ -1587,9 +1698,12 @@
             "backtest"
           ]
         },
-        "near_limit_bps": true,
+        "near_limit_bps": {
+          "description": "Distance in basis points (0..10000) between a limit price and the market within which a limit order is placed on the venue under order_mode local; 0 or omitted means 10 bps. A relative distance, never permission to fill internally outside the limit."
+        },
         "order_mode": {
           "type": "string",
+          "description": "Order placement policy: local keeps far-from-market limits and dormant special orders internal and only sends marketable remainders to the venue; exchange_first sends exclusive limit orders to the venue without the distance condition. Stops, trailing activation and expiry are never relaxed.",
           "enum": [
             "local",
             "exchange_first"
@@ -1597,10 +1711,12 @@
         },
         "paper_fill_model": {
           "type": "string",
+          "description": "Fill assumption of simulated orders: midpoint (default when empty) fills at the mid price, bid-ask crosses the spread, mid-entry-market-exit assumes midpoint limit entries fill and exits cross as market orders. The embedded production time-series robot rejects it.",
           "minLength": 1
         },
         "protection_mode": {
           "type": "string",
+          "description": "Where stop and protection orders live: software keeps them in local monitoring, native_preferred places venue-native conditional orders when the adapter declares support. Omitted: follows order_mode (local gives software, exchange_first gives native_preferred).",
           "enum": [
             "software",
             "native_preferred"
@@ -1608,10 +1724,12 @@
         },
         "sender_lease_dir": {
           "type": "string",
+          "description": "Directory of the sender lease that fences order submission across processes; required for production accounts and must be the exact absolute directory any previous sender used.",
           "minLength": 1
         },
         "store": {
           "type": "string",
+          "description": "Path of the SQLite file holding the account ledger (relative to the declaring config file; production requires an absolute path). Leave both store and sender_lease_dir empty for an in-memory simulation.",
           "minLength": 1
         },
         "strategy_gross_limit": {
@@ -1619,10 +1737,10 @@
             "string",
             "number"
           ],
-          "description": "Nonnegative decimal; a string keeps full precision."
+          "description": "Per-strategy gross notional limit in the settlement currency (decimal), also used as the strategy's maximum notional. Omitted or zero in a storage backtest: initial NAV times leverage. Nonnegative decimal; a string keeps full precision."
         },
         "ts_facade": {
-          "description": "Removed key.",
+          "description": "Removed key: the shared order facade no longer exists and the embedded time-series robot always uses the Hub order manager. Setting it is a config error; delete it. Removed key.",
           "not": true
         }
       },
@@ -1675,6 +1793,7 @@
             "object",
             "null"
           ],
+          "description": "Authorized logical bars as symbol -\u003e timeframe -\u003e [start_ms, stop_ms) ranges; required, overlapping ranges are merged and must end by baseline_end_ms.",
           "additionalProperties": {
             "type": [
               "object",
@@ -1695,13 +1814,15 @@
                     "type": [
                       "integer",
                       "null"
-                    ]
+                    ],
+                    "description": "Range start in Unix ms (inclusive, not negative)."
                   },
                   "stop_ms": {
                     "type": [
                       "integer",
                       "null"
-                    ]
+                    ],
+                    "description": "Range end in Unix ms (exclusive); must be after start_ms and not after baseline_end_ms."
                   }
                 },
                 "additionalProperties": false
@@ -1713,19 +1834,22 @@
           "type": [
             "integer",
             "null"
-          ]
+          ],
+          "description": "Unix ms end of the archived history baseline (exclusive); must be after the backtest start and not after its end. Bars at or after it are allowed for symbols/timeframes listed in bars."
         },
         "historical_result_end_ms": {
           "type": [
             "integer",
             "null"
-          ]
+          ],
+          "description": "Optional Unix ms end of the historical result; 0 = unset, otherwise between baseline_end_ms and the backtest end."
         },
         "listing_prefixes": {
           "type": [
             "object",
             "null"
           ],
+          "description": "Evidence of the listing prefix of new symbols, same shape as bars; validated and carried per symbol, not used by the bar allow check.",
           "additionalProperties": {
             "type": [
               "object",
@@ -1746,13 +1870,15 @@
                     "type": [
                       "integer",
                       "null"
-                    ]
+                    ],
+                    "description": "Range start in Unix ms (inclusive, not negative)."
                   },
                   "stop_ms": {
                     "type": [
                       "integer",
                       "null"
-                    ]
+                    ],
+                    "description": "Range end in Unix ms (exclusive); must be after start_ms and not after baseline_end_ms."
                   }
                 },
                 "additionalProperties": false
@@ -1765,6 +1891,7 @@
             "object",
             "null"
           ],
+          "description": "Evidence of the physical bars stored, same shape as bars; validated and carried per symbol, not used by the bar allow check.",
           "additionalProperties": {
             "type": [
               "object",
@@ -1785,13 +1912,15 @@
                     "type": [
                       "integer",
                       "null"
-                    ]
+                    ],
+                    "description": "Range start in Unix ms (inclusive, not negative)."
                   },
                   "stop_ms": {
                     "type": [
                       "integer",
                       "null"
-                    ]
+                    ],
+                    "description": "Range end in Unix ms (exclusive); must be after start_ms and not after baseline_end_ms."
                   }
                 },
                 "additionalProperties": false
@@ -1850,80 +1979,95 @@
             "type": [
               "boolean",
               "null"
-            ]
+            ],
+            "description": "true lets the browser assistant send order/balance/position tool results to the model; default false keeps them local. Not inherited via extend."
           },
           "api_key": {
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "description": "API key of the provider; ${ENV} references are expanded."
           },
           "api_type": {
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "description": "openai (default, any OpenAI-compatible endpoint) or glm-plan (GLM coding plan client)."
           },
           "base_url": {
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "description": "Base URL of the provider API (e.g. https://api.openai.com/v1)."
           },
           "cache_price": {
             "type": [
               "number",
               "null"
-            ]
+            ],
+            "description": "Declared but not read by any code (unused)."
           },
           "completion_price": {
             "type": [
               "number",
               "null"
-            ]
+            ],
+            "description": "Declared but not read by any code (unused)."
           },
           "concurrency": {
             "type": [
               "integer",
               "null"
-            ]
+            ],
+            "description": "Web assistant concurrent request limit; it can only lower the built-in 4, 0 keeps 4."
           },
-          "extend": true,
+          "extend": {
+            "description": "Entry name or list of entry names to inherit from; non-zero fields of this entry override the parents, payload maps are merged."
+          },
           "name": {
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "description": "Model id sent to the provider (e.g. gpt-4); the map key is only the local entry name."
           },
           "payload": {
             "type": [
               "object",
               "null"
-            ]
+            ],
+            "description": "Extra fields merged into every request body (OpenAI extra fields, or the GLM payload)."
           },
           "prompt_price": {
             "type": [
               "number",
               "null"
-            ]
+            ],
+            "description": "Declared but not read by any code (unused)."
           },
           "temperature": {
             "type": [
               "number",
               "null"
-            ]
+            ],
+            "description": "Sampling temperature sent to the model; unset = provider default."
           },
           "timeout": {
             "type": [
               "integer",
               "null"
-            ]
+            ],
+            "description": "Web assistant request timeout in seconds; it can only shorten the built-in 90 s, 0 keeps 90 s."
           },
           "timeout_rate": {
             "type": [
               "number",
               "null"
-            ]
+            ],
+            "description": "Declared but not read by any code (unused)."
           }
         },
         "additionalProperties": false
@@ -1940,28 +2084,28 @@
             "boolean",
             "null"
           ],
-          "description": "Enable mail."
+          "description": "Turn the SMTP mail sender on; when false mail-type notification channels cannot send."
         },
         "host": {
           "type": [
             "string",
             "null"
           ],
-          "description": "SMTP host."
+          "description": "SMTP server host; connects over implicit TLS (not STARTTLS) and verifies the certificate against this name."
         },
         "password": {
           "type": [
             "string",
             "null"
           ],
-          "description": "SMTP password."
+          "description": "SMTP password or authorization code for username (PLAIN auth); the username is also the From address."
         },
         "port": {
           "type": [
             "integer",
             "null"
           ],
-          "description": "SMTP port.",
+          "description": "SMTP server port of the implicit TLS endpoint, typically 465.",
           "minimum": 0
         },
         "username": {
@@ -1972,7 +2116,7 @@
           "description": "SMTP user name."
         }
       },
-      "description": "Mail sender settings.",
+      "description": "SMTP account used to send notification mail to mail-type rpc_channels; ignored unless mail.enable is true.",
       "additionalProperties": false
     },
     "margin_add_rate": {
@@ -2114,7 +2258,7 @@
                   "integer",
                   "null"
                 ],
-                "description": "Guard window in days."
+                "description": "Expiry safety net in trading days: a position still open in a contract this many trading days before its expiry or later is closed instead of going to delivery (0 = the default, negative = off)."
               },
               "lead_days": {
                 "type": [
@@ -2136,7 +2280,7 @@
                   "integer",
                   "null"
                 ],
-                "description": "Contract rank to follow.",
+                "description": "Which contract to follow: 1 = dominant / front contract, 2 = second dominant / second nearest expiry, and so on (0 = 1).",
                 "minimum": 0
               },
               "rule": {
@@ -2144,7 +2288,7 @@
                   "string",
                   "null"
                 ],
-                "description": "How the roll table is derived: lead, calendar or venue.",
+                "description": "How the roll table is derived: lead (default) trades the contract that leads in volume and open interest, calendar the rank-th nearest unexpired contract, venue the main contract the venue names; empty = lead.",
                 "enum": [
                   "lead",
                   "calendar",
@@ -2165,13 +2309,15 @@
                 "type": [
                   "object",
                   "null"
-                ]
+                ],
+                "description": "Rule patch applied to every instrument of the market, written like a profile rule body (e.g. sizing: {lot: 200})."
               },
               "symbols": {
                 "type": [
                   "object",
                   "null"
                 ],
+                "description": "Rule patches per instrument symbol (case-sensitive, as listed by the venue); wins over class and the stored rule_overrides.",
                 "additionalProperties": {
                   "type": [
                     "object",
@@ -2220,13 +2366,15 @@
                 "type": [
                   "object",
                   "null"
-                ]
+                ],
+                "description": "Settings passed to the producer; only valid together with producer."
               },
               "back_period": {
                 "type": [
                   "string",
                   "null"
-                ]
+                ],
+                "description": "Look-back window of the ranking as a number plus unit (e.g. 20d, 4h), counted in the market trading days; needs top_by."
               },
               "filters": {
                 "type": [
@@ -2243,10 +2391,12 @@
                       "type": [
                         "string",
                         "null"
-                      ]
+                      ],
+                      "description": "Registered name of the pair filter (e.g. AgeFilter, VolumePairFilter); the other keys of the item are its settings."
                     }
                   }
-                }
+                },
+                "description": "Pair filters applied in order after the producer and the ranking (each needs name; other keys are the filter settings)."
               },
               "future": {
                 "type": [
@@ -2258,25 +2408,29 @@
                     "type": [
                       "integer",
                       "null"
-                    ]
+                    ],
+                    "description": "Keep only the N nearest contracts in chain mode; 0 = all. Not allowed in main mode."
                   },
                   "min_days": {
                     "type": [
                       "integer",
                       "null"
-                    ]
+                    ],
+                    "description": "Drop contracts expiring within N days in chain mode; 0 = keep all. Not allowed in main mode."
                   },
                   "mode": {
                     "type": [
                       "string",
                       "null"
-                    ]
+                    ],
+                    "description": "main = dominant contract of each product (default; continuous contract when the market has one); chain = listed contracts ascending by expiry."
                   },
                   "product": {
                     "type": [
                       "string",
                       "null"
-                    ]
+                    ],
+                    "description": "Single product code (e.g. rb, ES); at least one of product/products is required."
                   },
                   "products": {
                     "type": [
@@ -2288,33 +2442,39 @@
                         "string",
                         "null"
                       ]
-                    }
+                    },
+                    "description": "Several product codes; merged with product, de-duplicated in written order."
                   }
-                }
+                },
+                "description": "Futures product producer (contract chain of the data venue); see the future sub-keys."
               },
               "index": {
                 "type": [
                   "string",
                   "null"
-                ]
+                ],
+                "description": "Index id whose members at the refresh time are the candidates (e.g. 000300.SH); members change over time in backtests."
               },
               "max": {
                 "type": [
                   "integer",
                   "null"
-                ]
+                ],
+                "description": "Keep the first N after ranking; 0 = no limit. Needs top_by to rank."
               },
               "min_value": {
                 "type": [
                   "number",
                   "null"
-                ]
+                ],
+                "description": "Drop candidates whose average turnover is below this, in the account base currency (units for top_by volume); needs top_by."
               },
               "producer": {
                 "type": [
                   "string",
                   "null"
-                ]
+                ],
+                "description": "Name of a producer registered with goods.RegisterProducer (or a pair filter that can produce, e.g. MembershipFilter)."
               },
               "symbols": {
                 "type": [
@@ -2326,13 +2486,15 @@
                     "string",
                     "null"
                   ]
-                }
+                },
+                "description": "Explicit instrument list producer; an unknown name is an error. At most one of symbols/index/future/producer."
               },
               "top_by": {
                 "type": [
                   "string",
                   "null"
-                ]
+                ],
+                "description": "Rank candidates by average turnover over back_period from stored bars: amount / quote (quote-currency turnover) / volume; empty = no ranking."
               }
             },
             "description": "Instruments of this market for every policy that names no pairs or universe of its own."
@@ -2518,7 +2680,8 @@
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "description": "Registered name of the pair filter (e.g. AgeFilter, VolumePairFilter); the other keys of the item are its settings."
           }
         }
       },
@@ -2549,7 +2712,7 @@
             "integer",
             "null"
           ],
-          "description": "Maximum number of pairs.",
+          "description": "Keep at most this many pairs after offset has been applied to the selected pairs; 0 = no limit.",
           "minimum": 0
         },
         "offset": {
@@ -2661,6 +2824,7 @@
           },
           "archive": {
             "type": "string",
+            "description": "Path of one immutable archive file replayed as the only input chunk (relative to the declaring config file, confined to the data directory). Shorthand for a single entry of chunks; when set, data.archive is ignored for this policy.",
             "minLength": 1
           },
           "capital_weight": {
@@ -2673,7 +2837,8 @@
             "maximum": 1
           },
           "chunks": {
-            "type": "array"
+            "type": "array",
+            "description": "List of archive replay ranges, each {path, from, to}. Ranges must be strictly ordered and must not overlap; omit the key to read from the database instead."
           },
           "combo": {
             "type": "object",
@@ -2683,14 +2848,24 @@
                 "items": {
                   "type": "string",
                   "minLength": 1
-                }
+                },
+                "description": "Output columns to combine. For expressions, defaults to every output that is not a reserved portfolio column; each name must be an existing output with no repeats."
               },
-              "decay": true,
-              "direction": true,
-              "fallback": true,
-              "label": true,
+              "decay": {
+                "description": "Smoothing factor alpha in [0, 1] of history-ewma, applied to each new IC sample. 0 means 0.2; ignored by other methods."
+              },
+              "direction": {
+                "description": "History methods: signed (default) lets negatively predictive columns carry negative weight; positive clamps negative weights to 0."
+              },
+              "fallback": {
+                "description": "What a history method does when no column has enough qualified history: equal (default) uses equal weights, fixed uses weights, error aborts. A diagnostic is emitted when a fallback applies."
+              },
+              "label": {
+                "description": "Name of the declared research label whose matured returns feed the IC history. Omitted with several labels, the shortest horizon is used (ties by name); it must be a declared label."
+              },
               "method": {
                 "type": "string",
+                "description": "Weighting scheme across columns. equal averages them, fixed uses weights as given, history-* weight by matured historical IC / rank IC / ICIR / EWMA from the label. Live trading accepts only equal and fixed.",
                 "enum": [
                   "equal",
                   "fixed",
@@ -2701,19 +2876,25 @@
                   "history-ewma"
                 ]
               },
-              "min_confidence": true,
+              "min_confidence": {
+                "description": "History methods: minimum |mean IC| / standard error (a t-like statistic, non-negative) a column must reach to keep its weight. 0 disables the check."
+              },
               "min_pairs": {
                 "type": "integer",
+                "description": "History methods: minimum number of valid assets a cross section needs to count as an IC sample (effective minimum is 2). Smaller cross sections are ignored.",
                 "minimum": 0
               },
               "min_samples": {
                 "type": "integer",
+                "description": "History methods: minimum number of matured IC cross sections a column needs before it gets a weight (0 or 1 both mean 1). Columns below it are skipped.",
                 "minimum": 0
               },
               "weights": {
-                "type": "object"
+                "type": "object",
+                "description": "Column name to weight map. Required for every column with method fixed and for the fixed fallback; fixed weights are used as written and are not normalized."
               }
             },
+            "description": "How the expression output columns are merged into one score per asset. A non-empty method here replaces expressions.combine entirely; omitted, the expressions.combine setting (default equal weights) applies.",
             "additionalProperties": false
           },
           "decision": {
@@ -2721,40 +2902,50 @@
             "properties": {
               "delay_ms": {
                 "type": "integer",
+                "description": "Milliseconds between the grid time and the moment the decision is made; data stays visible only up to that cutoff. 0 (default) decides at the grid; must be 0 with source_event_decisions.",
                 "minimum": 0
               },
               "expiry_ms": {
                 "type": "integer",
+                "description": "Milliseconds after the decision during which a target can still fill; fills use quotes between latency_ms and expiry_ms. Must exceed latency_ms, default 60000.",
                 "minimum": 1
               },
               "interval_ms": {
                 "type": "integer",
+                "description": "Length of one decision grid step in milliseconds. Defaults to the run_timeframes bar length and must stay positive; with expressions it must equal the expressions timeframe.",
                 "minimum": 1
               },
               "latency_ms": {
                 "type": "integer",
+                "description": "Delay in milliseconds between a decision and the first quote it can fill at. Must be positive, default 1.",
                 "minimum": 0
               },
               "max_pending": {
                 "type": "integer",
+                "description": "Maximum number of label evaluations awaiting their ending quote at once (positive, default 64). Exceeding it aborts the replay.",
                 "minimum": 1
               },
               "source": {
                 "type": "string",
+                "description": "Data source whose closed bars clock the decisions. Allowed and required only when source_event_decisions is true.",
                 "minLength": 1
               },
               "source_event_decisions": {
-                "type": "boolean"
+                "type": "boolean",
+                "description": "true makes decisions fire when a closed bar of decision.source/timeframe is published instead of on a fixed clock grid. Needs both decision.source and timeframe, zero delay_ms, and is rejected for live trading."
               },
               "timeframe": {
                 "type": "string",
+                "description": "Timeframe of the clock source whose closed bars trigger decisions. Allowed and required only when source_event_decisions is true.",
                 "minLength": 1
               }
             },
+            "description": "Decision cadence and fill window: grid interval and delay, order latency and expiry, pending bound, and source-event decisions. Defaults come from run_timeframes.",
             "additionalProperties": false
           },
           "definition": {
             "type": "string",
+            "description": "Name of a registered Go factor definition to run. Mutually exclusive with expressions; defaults to the policy name when neither is given, and is ignored for expression strategies.",
             "minLength": 1
           },
           "dirt": {
@@ -2784,7 +2975,8 @@
             "type": "object",
             "properties": {
               "bindings": {
-                "type": "object"
+                "type": "object",
+                "description": "Map of alias to data binding. Formulas read a raw field as field(alias, name), so each alias names a source, timeframe and sampling rule."
               },
               "combine": {
                 "type": "object",
@@ -2794,14 +2986,24 @@
                     "items": {
                       "type": "string",
                       "minLength": 1
-                    }
+                    },
+                    "description": "Output columns to combine. For expressions, defaults to every output that is not a reserved portfolio column; each name must be an existing output with no repeats."
                   },
-                  "decay": true,
-                  "direction": true,
-                  "fallback": true,
-                  "label": true,
+                  "decay": {
+                    "description": "Smoothing factor alpha in [0, 1] of history-ewma, applied to each new IC sample. 0 means 0.2; ignored by other methods."
+                  },
+                  "direction": {
+                    "description": "History methods: signed (default) lets negatively predictive columns carry negative weight; positive clamps negative weights to 0."
+                  },
+                  "fallback": {
+                    "description": "What a history method does when no column has enough qualified history: equal (default) uses equal weights, fixed uses weights, error aborts. A diagnostic is emitted when a fallback applies."
+                  },
+                  "label": {
+                    "description": "Name of the declared research label whose matured returns feed the IC history. Omitted with several labels, the shortest horizon is used (ties by name); it must be a declared label."
+                  },
                   "method": {
                     "type": "string",
+                    "description": "Weighting scheme across columns. equal averages them, fixed uses weights as given, history-* weight by matured historical IC / rank IC / ICIR / EWMA from the label. Live trading accepts only equal and fixed.",
                     "enum": [
                       "equal",
                       "fixed",
@@ -2812,39 +3014,51 @@
                       "history-ewma"
                     ]
                   },
-                  "min_confidence": true,
+                  "min_confidence": {
+                    "description": "History methods: minimum |mean IC| / standard error (a t-like statistic, non-negative) a column must reach to keep its weight. 0 disables the check."
+                  },
                   "min_pairs": {
                     "type": "integer",
+                    "description": "History methods: minimum number of valid assets a cross section needs to count as an IC sample (effective minimum is 2). Smaller cross sections are ignored.",
                     "minimum": 0
                   },
                   "min_samples": {
                     "type": "integer",
+                    "description": "History methods: minimum number of matured IC cross sections a column needs before it gets a weight (0 or 1 both mean 1). Columns below it are skipped.",
                     "minimum": 0
                   },
                   "weights": {
-                    "type": "object"
+                    "type": "object",
+                    "description": "Column name to weight map. Required for every column with method fixed and for the fixed fallback; fixed weights are used as written and are not normalized."
                   }
                 },
+                "description": "Merges the output columns into one score. Same keys as combo; when columns is omitted every non-reserved output is used, and when method is omitted equal weights apply.",
                 "additionalProperties": false
               },
               "lets": {
-                "type": "object"
+                "type": "object",
+                "description": "Named intermediate formulas that outputs and other lets can reference. Every let is validated even if unused, but only those reachable from outputs are computed."
               },
               "outputs": {
-                "type": "object"
+                "type": "object",
+                "description": "Map of output column name to formula text; at least one is required. Each output is a score column that combine merges into the final per-asset score."
               },
               "params": {
-                "type": "object"
+                "type": "object",
+                "description": "Named finite numbers that formulas reference as param.name, so a tunable constant lives in one place."
               },
               "schema_version": {
                 "type": "integer",
+                "description": "Version of the expression spec format. Must be 1; any other value fails compilation.",
                 "minimum": 1
               },
               "timeframe": {
                 "type": "string",
+                "description": "Decision timeframe of the formulas (for example 1h). Must equal the strategy's run_timeframes; filled from it when omitted.",
                 "minLength": 1
               }
             },
+            "description": "Inline factor formulas: timeframe, data bindings, parameters, intermediate lets, named outputs and the combine rule. Mutually exclusive with a Go definition; its timeframe must equal run_timeframes.",
             "additionalProperties": false
           },
           "filters": {
@@ -2862,13 +3076,16 @@
                   "type": [
                     "string",
                     "null"
-                  ]
+                  ],
+                  "description": "Registered name of the pair filter (e.g. AgeFilter, VolumePairFilter); the other keys of the item are its settings."
                 }
               }
             },
             "description": "Pair filters applied to the instruments the policy selects."
           },
-          "funding_source": true,
+          "funding_source": {
+            "description": "Name of the data source that carries funding-rate records. Required when the funding policy is required-stream or storage; defaults to the built-in funding_rate source for database runs and to a source named funding in an archive."
+          },
           "id": {
             "type": [
               "string",
@@ -2878,6 +3095,7 @@
           },
           "initial_nav": {
             "type": "number",
+            "description": "Starting net asset value of the strategy, in the manifest currency. Defaults to wallet_amounts of that currency, else 10000; scaled by capital_weight when one is set.",
             "minimum": 0
           },
           "manifest": {
@@ -2885,6 +3103,7 @@
             "properties": {
               "code_revision": {
                 "type": "string",
+                "description": "Code revision recorded in the manifest identity. Defaults to the running program version; must not be empty.",
                 "minLength": 1
               },
               "combo": {
@@ -2895,14 +3114,24 @@
                     "items": {
                       "type": "string",
                       "minLength": 1
-                    }
+                    },
+                    "description": "Output columns to combine. For expressions, defaults to every output that is not a reserved portfolio column; each name must be an existing output with no repeats."
                   },
-                  "decay": true,
-                  "direction": true,
-                  "fallback": true,
-                  "label": true,
+                  "decay": {
+                    "description": "Smoothing factor alpha in [0, 1] of history-ewma, applied to each new IC sample. 0 means 0.2; ignored by other methods."
+                  },
+                  "direction": {
+                    "description": "History methods: signed (default) lets negatively predictive columns carry negative weight; positive clamps negative weights to 0."
+                  },
+                  "fallback": {
+                    "description": "What a history method does when no column has enough qualified history: equal (default) uses equal weights, fixed uses weights, error aborts. A diagnostic is emitted when a fallback applies."
+                  },
+                  "label": {
+                    "description": "Name of the declared research label whose matured returns feed the IC history. Omitted with several labels, the shortest horizon is used (ties by name); it must be a declared label."
+                  },
                   "method": {
                     "type": "string",
+                    "description": "Weighting scheme across columns. equal averages them, fixed uses weights as given, history-* weight by matured historical IC / rank IC / ICIR / EWMA from the label. Live trading accepts only equal and fixed.",
                     "enum": [
                       "equal",
                       "fixed",
@@ -2913,19 +3142,25 @@
                       "history-ewma"
                     ]
                   },
-                  "min_confidence": true,
+                  "min_confidence": {
+                    "description": "History methods: minimum |mean IC| / standard error (a t-like statistic, non-negative) a column must reach to keep its weight. 0 disables the check."
+                  },
                   "min_pairs": {
                     "type": "integer",
+                    "description": "History methods: minimum number of valid assets a cross section needs to count as an IC sample (effective minimum is 2). Smaller cross sections are ignored.",
                     "minimum": 0
                   },
                   "min_samples": {
                     "type": "integer",
+                    "description": "History methods: minimum number of matured IC cross sections a column needs before it gets a weight (0 or 1 both mean 1). Columns below it are skipped.",
                     "minimum": 0
                   },
                   "weights": {
-                    "type": "object"
+                    "type": "object",
+                    "description": "Column name to weight map. Required for every column with method fixed and for the fixed fallback; fixed weights are used as written and are not normalized."
                   }
                 },
+                "description": "Combination settings recorded in the manifest. Replaced at run time by the effective combo, so set combo or expressions.combine instead.",
                 "additionalProperties": false
               },
               "costs": {
@@ -2933,33 +3168,41 @@
                 "properties": {
                   "fee_rate": {
                     "type": "number",
+                    "description": "Trading fee as a fraction of traded notional (0.001 is 0.1%), charged on every fill in replay. Non-negative, default 0; also used to price turnover in label evaluation.",
                     "minimum": 0
                   },
                   "funding_apr": {
                     "type": "number",
+                    "description": "Approximate annual funding for weights-mode books, in percent per year (10 means 10%), accrued on the net long notional between marks; 0 is off. Ignored when funding_policy uses a real stream.",
                     "minimum": 0
                   },
                   "funding_policy": {
                     "type": "string",
+                    "description": "How funding is handled: explicit-zero declares none, required-stream needs a funding stream (funding_source), storage reads the built-in funding_rate source from the database. Must be stated for database replay.",
                     "minLength": 1
                   },
                   "slippage_rate": {
                     "type": "number",
+                    "description": "Adverse price slippage as a fraction of the quote on every fill. Must be at least 0 and below 1, default 0; also counted in label evaluation costs.",
                     "minimum": 0
                   }
                 },
+                "description": "Trading costs and funding policy of the run: fee_rate, slippage_rate, funding_policy and funding_apr. The account execution funding_policy overrides the funding policy here.",
                 "additionalProperties": false
               },
               "currency": {
                 "type": "string",
+                "description": "Settlement currency of the run; every execution instrument must settle in it. Defaults to the root base_currency, else USD.",
                 "minLength": 1
               },
               "execution_mode": {
                 "type": "string",
+                "description": "Execution mode in the manifest. Overwritten with the actual run mode (research, weights, events or trade), so a configured value has no effect.",
                 "minLength": 1
               },
               "factor_plan_hash": {
                 "type": "string",
+                "description": "Hash of the compiled factor plan. Overwritten by the engine from the plan at run time, so a configured value has no effect.",
                 "minLength": 1
               },
               "labels": {
@@ -2969,33 +3212,41 @@
                   "properties": {
                     "horizon": {
                       "type": "integer",
+                      "description": "Forward-return span in milliseconds; the label matures that long after its start quote. Required and positive.",
                       "minimum": 1
                     },
                     "kind": {
                       "type": "string",
+                      "description": "executable-return measures the return from the first fillable quote after the decision, close-to-close from the decision time itself. The archival pipeline currently accepts only executable-return.",
                       "minLength": 1
                     },
                     "name": {
                       "type": "string",
+                      "description": "Unique name of the label, referenced by combo.label. Required and must not repeat; the default label is named after the decision timeframe.",
                       "minLength": 1
                     },
                     "overlapping": {
-                      "type": "boolean"
+                      "type": "boolean",
+                      "description": "true declares that horizons overlap consecutive decisions; the manifest then warns that ICIR is descriptive and not an independent-sample significance claim."
                     },
                     "periods_per_year": {
                       "type": "number",
+                      "description": "Number of horizon-length periods in a year, used to annualize the label's statistics. Required and positive; the default label derives it from the instruments' trading calendar.",
                       "minimum": 0
                     }
                   },
                   "additionalProperties": false
-                }
+                },
+                "description": "Label specs of the run; the same list as research.labels, and either spelling sets it. Defaults to one executable-return label per decision interval."
               },
               "latency_assumption": {
                 "type": "string",
+                "description": "Text describing the latency assumptions in the manifest. Regenerated from delay_ms, latency_ms and the replay settings at run time, so a configured value has no effect.",
                 "minLength": 1
               },
               "parameters": {
-                "type": "object"
+                "type": "object",
+                "description": "Named numeric parameters recorded in the manifest identity. The policy params are merged into it and win on a name clash."
               },
               "portfolio": {
                 "type": "object",
@@ -3005,22 +3256,32 @@
                     "properties": {
                       "asset_cap": {
                         "type": "number",
+                        "description": "Maximum absolute weight of one asset as a NAV fraction (0 = off); enforced when sizing and again as a portfolio constraint by scaling the asset down.",
                         "minimum": 0
                       },
-                      "beta_cap": true,
+                      "beta_cap": {
+                        "description": "Maximum absolute portfolio beta (sum of weight * beta, 0 = off); needs a finite beta for every held asset and scales all weights down proportionally when exceeded."
+                      },
                       "beta_column": {
                         "type": "string",
+                        "description": "Name of the factor output column holding per-asset beta used by beta_cap (default beta); required to be finite for held assets when beta_cap is set.",
                         "minLength": 1
                       },
                       "drift_threshold": {
                         "type": "number",
+                        "description": "Drift buffer in [0,1) as a NAV fraction: held positions within this distance of the target keep their exact quantity. 0 = off; takes precedence over rebalance.drift_threshold and must equal it when both are set.",
                         "minimum": 0,
                         "exclusiveMaximum": 1
                       },
-                      "fixed_notional": true,
-                      "group_caps": true,
+                      "fixed_notional": {
+                        "description": "Per-asset notional in the strategy budget currency, required (\u003e 0) and only allowed with method fixed-notional; the weight is fixed_notional / NAV, capped by the equal split of the side budget."
+                      },
+                      "group_caps": {
+                        "description": "Map from group name to the maximum total absolute weight (NAV fraction) of that group; every held asset must have a visible group, and over-limit groups are scaled down."
+                      },
                       "method": {
                         "type": "string",
+                        "description": "How a side budget is split among chosen assets (default equal): equal; score weights by |score|; fixed-notional gives each asset fixed_notional capped by an equal split; inverse-volatility weights by 1/volatility; vol-target caps each asset's risk contribution at vol_target; erc (alias risk-parity), hrp, min-variance, mean-variance use the covariance of recent returns.",
                         "enum": [
                           "equal",
                           "score",
@@ -3034,76 +3295,99 @@
                           "mean-variance"
                         ]
                       },
-                      "net_cap": true,
-                      "reserve_ratio": true,
+                      "net_cap": {
+                        "description": "Maximum absolute net exposure (long minus short weights) as a NAV fraction, 0 = off; all weights are scaled down proportionally when exceeded."
+                      },
+                      "reserve_ratio": {
+                        "description": "Share of every side budget kept in cash, in [0,1) (default 0): the effective budget is long/short_notional * (1 - reserve_ratio)."
+                      },
                       "risk_aversion": {
                         "type": "number",
+                        "description": "Risk-aversion coefficient of mean-variance (\u003e 0, default 1); only allowed with method mean-variance.",
                         "exclusiveMinimum": 0
                       },
                       "risk_window": {
                         "type": "integer",
+                        "description": "Number of decision-bar return observations used to estimate the covariance for erc/hrp/min-variance/mean-variance (default 20, integer 2..10000); with fewer observations the method falls back to inverse-volatility or equal weights.",
                         "minimum": 2,
                         "maximum": 10000
                       },
                       "shrinkage": {
                         "type": "number",
+                        "description": "Covariance shrinkage intensity in [0,1] (default 0): 0 uses the sample covariance, larger values shrink off-diagonal terms toward zero.",
                         "minimum": 0,
                         "maximum": 1
                       },
-                      "turnover_limit": true,
-                      "vol_target": true,
+                      "turnover_limit": {
+                        "description": "Maximum one-way turnover per rebalance as a NAV fraction (half of the L1 weight change, 0 = off); ordinary moves are interpolated toward the previous weights, forced exits are exempt and risk caps still win."
+                      },
+                      "vol_target": {
+                        "description": "Risk target required (\u003e 0) and only allowed with method vol-target, in the same unit as the volatility column: each asset's weight is capped at vol_target / (volatility * number of assets)."
+                      },
                       "volatility_column": {
                         "type": "string",
+                        "description": "Name of the factor output column holding per-asset volatility for inverse-volatility/vol-target (default volatility); must be positive and finite to be used.",
                         "minLength": 1
                       }
                     },
+                    "description": "Allocation block: how each side's budget is split among chosen assets, plus portfolio constraints (see allocation keys); omitted means equal weight.",
                     "additionalProperties": false
                   },
                   "asset_cap": {
                     "type": "number",
+                    "description": "Maximum absolute weight of a single asset as a NAV fraction; 0 disables. Copied to allocation.asset_cap when that is unset.",
                     "minimum": 0
                   },
                   "builder": {
                     "type": "string",
+                    "description": "Name of a registered portfolio builder that produces the ideal weights; omitted means the built-in top-bottom-k-v1 (top/bottom K by score) or, when sub-blocks/policy are set, the lifecycle policy.",
                     "minLength": 1
                   },
                   "drift_threshold": {
                     "type": "number",
+                    "description": "Drift buffer in [0,1) as a NAV fraction: a held position whose weight is within this distance of the new target keeps its exact quantity instead of trading. 0 disables; rebalance/allocation drift_threshold take precedence.",
                     "minimum": 0,
                     "exclusiveMaximum": 1
                   },
                   "holding": {
                     "type": "object",
                     "properties": {
-                      "adopt": true,
+                      "adopt": {
+                        "description": "How to treat positions found at start whose fill time is unknown: adopt counts them as opened now; reject (default) fails when min/max holding rules need an age for them."
+                      },
                       "by_asset": {
                         "type": "object",
+                        "description": "Per-asset overrides of the holding rules, keyed by asset name; each entry accepts min_bars, max_bars, min_duration, max_duration, stop_loss_pct, trailing_stop_pct, and an explicit 0 overrides the base value.",
                         "additionalProperties": {
                           "type": "object",
                           "properties": {
                             "max_bars": {
                               "type": "integer",
+                              "description": "Per-asset maximum holding in bars; overrides the base value (and clears the base max_duration for this asset); explicit 0 turns it off. Not combinable with max_duration in the same entry.",
                               "minimum": 0
                             },
                             "max_duration": {
                               "type": "string",
-                              "description": "Go duration such as 4h or 90m."
+                              "description": "Per-asset maximum holding as a Go duration string; overrides the base value (and clears the base max_bars for this asset). Go duration such as 4h or 90m."
                             },
                             "min_bars": {
                               "type": "integer",
+                              "description": "Per-asset minimum holding in bars; overrides the base value (and clears the base min_duration for this asset); explicit 0 turns it off. Not combinable with min_duration in the same entry.",
                               "minimum": 0
                             },
                             "min_duration": {
                               "type": "string",
-                              "description": "Go duration such as 4h or 90m."
+                              "description": "Per-asset minimum holding as a Go duration string; overrides the base value (and clears the base min_bars for this asset). Go duration such as 4h or 90m."
                             },
                             "stop_loss_pct": {
                               "type": "number",
+                              "description": "Per-asset stop loss as a price fraction in [0,1) from entry; overrides the base value, explicit 0 turns it off for this asset.",
                               "minimum": 0,
                               "exclusiveMaximum": 1
                             },
                             "trailing_stop_pct": {
                               "type": "number",
+                              "description": "Per-asset trailing stop as a price fraction in [0,1) from the best price since entry; overrides the base value, explicit 0 turns it off for this asset.",
                               "minimum": 0,
                               "exclusiveMaximum": 1
                             }
@@ -3113,87 +3397,111 @@
                       },
                       "cooldown_bars": {
                         "type": "integer",
+                        "description": "Bars an asset is barred from re-entry after a forced exit (stop, risk, maximum holding), as an integer \u003e= 0 (default 0 = may re-enter on the next round).",
                         "minimum": 0
                       },
                       "max_bars": {
                         "type": "integer",
+                        "description": "Maximum holding in decision bars: an asset held this long is force-exited (and enters cooldown). Not combinable with max_duration; must be \u003e= min_bars.",
                         "minimum": 0
                       },
                       "max_duration": {
                         "type": "string",
-                        "description": "Go duration such as 4h or 90m."
+                        "description": "Maximum holding as a positive Go duration string (such as 72h); same role as max_bars in wall-clock time. Not combinable with max_bars; must be \u003e= min_duration. Go duration such as 4h or 90m."
                       },
                       "min_bars": {
                         "type": "integer",
+                        "description": "Minimum holding in decision bars: a deselected asset is kept until it has been held this long (stops and forced exits still apply). Not combinable with min_duration; with cohort transition it must not exceed period_bars.",
                         "minimum": 0
                       },
                       "min_duration": {
                         "type": "string",
-                        "description": "Go duration such as 4h or 90m."
+                        "description": "Minimum holding as a positive Go duration string (such as 24h); same role as min_bars in wall-clock time. Not combinable with min_bars or cohort transition. Go duration such as 4h or 90m."
                       },
                       "stop_loss_pct": {
                         "type": "number",
+                        "description": "Stop loss as a price fraction in [0,1) from the entry price (0.05 = 5%, default 0 = off); triggers a forced exit and cooldown.",
                         "minimum": 0,
                         "exclusiveMaximum": 1
                       },
                       "trailing_stop_pct": {
                         "type": "number",
+                        "description": "Trailing stop as a price fraction in [0,1) from the most favorable price since entry (0.05 = 5%, default 0 = off); triggers a forced exit and cooldown.",
                         "minimum": 0,
                         "exclusiveMaximum": 1
                       }
                     },
+                    "description": "Holding rules block: minimum/maximum holding period, stops, adoption of existing positions and cooldown (see holding keys).",
                     "additionalProperties": false
                   },
                   "k": {
                     "type": "integer",
+                    "description": "Positions per side (an integer count, default 10 in the entry config). Used by top-bottom-k-v1, and as long_k/short_k of the lifecycle policy when no selection block is given; must be positive for those paths.",
                     "minimum": 1
                   },
                   "long_min_score": {
-                    "type": "number"
+                    "type": "number",
+                    "description": "Absolute score gate for longs: only assets with score \u003e= this value qualify. Omitted means no gate; an explicit 0 is a real gate. Overridden by selection.long_min_score."
                   },
                   "long_notional": {
                     "type": "number",
+                    "description": "Long side budget as a fraction of the strategy NAV (default 0.5). The sum of long and short budgets must be positive; 0 disables the long side.",
                     "minimum": 0
                   },
                   "mode": {
                     "type": "string",
+                    "description": "How a target replaces the previous one: full (default) treats assets absent from the new target as zero weight; patch only changes the assets it lists and leaves the others as they are.",
                     "enum": [
                       "full",
                       "patch"
                     ]
                   },
-                  "policy": true,
+                  "policy": {
+                    "description": "Portfolio policy name. lifecycle-v1 is the built-in policy (selection, allocation, holding, transition, constraints); it is implied when rebalance/selection/holding/transition/allocation blocks are set and no policy_params. Any other name is a custom registered policy."
+                  },
                   "policy_params": {
-                    "type": "object"
+                    "type": "object",
+                    "description": "Free-form parameters passed verbatim to a custom policy; requires an explicit policy name and must be valid JSON-compatible values with finite numbers. Not used by lifecycle-v1."
                   },
                   "rebalance": {
                     "type": "object",
                     "properties": {
                       "anchor": {
                         "type": "integer",
+                        "description": "Epoch anchor of the bar/duration schedule in Unix milliseconds (default 0). Rounds are counted from it, so the same anchor reproduces the same rebalance grid regardless of data start; not allowed with calendar.",
                         "minimum": 0
                       },
-                      "calendar": true,
-                      "calendar_version": true,
+                      "calendar": {
+                        "description": "Civil-calendar schedule: daily, weekly (ISO week) or monthly; rebalances on the first bar of each new day/week/month in timezone. Requires calendar_version; mutually exclusive with every_bars and duration."
+                      },
+                      "calendar_version": {
+                        "description": "Required version label of the calendar definition when calendar is set. It is only recorded in the policy identity (no effect on timing): change it to mark a new calendar rule set."
+                      },
                       "drift_threshold": {
                         "type": "number",
+                        "description": "Drift buffer in [0,1) as a NAV fraction: a same-direction held position within this distance of its target keeps its exact quantity. 0 disables; must equal allocation.drift_threshold when both are set.",
                         "minimum": 0,
                         "exclusiveMaximum": 1
                       },
                       "duration": {
                         "type": "string",
-                        "description": "Go duration such as 4h or 90m."
+                        "description": "Rebalance interval as a positive Go duration string such as 4h or 90m, measured on the anchor grid. Mutually exclusive with every_bars and calendar. Go duration such as 4h or 90m."
                       },
                       "every_bars": {
                         "type": "integer",
+                        "description": "Rebalance every N base decision bars (N \u003e= 1). Mutually exclusive with duration and calendar; when none of the three is set it defaults to 1.",
                         "minimum": 1
                       },
                       "phase": {
                         "type": "integer",
+                        "description": "Offset of the schedule in bars (0 \u003c= phase \u003c every_bars, default 0), shifting which bar of each interval is the rebalance bar; not allowed with calendar.",
                         "minimum": 0
                       },
-                      "timezone": true
+                      "timezone": {
+                        "description": "IANA timezone used to cut days/weeks/months for calendar schedules (default UTC); only meaningful with calendar."
+                      }
                     },
+                    "description": "Rebalance schedule block of the lifecycle policy (see rebalance keys); omitted means every bar.",
                     "additionalProperties": false
                   },
                   "rolling_universe": {
@@ -3204,48 +3512,72 @@
                         "items": {
                           "type": "string",
                           "minLength": 1
-                        }
+                        },
+                        "description": "Symbols that stay in the universe regardless of rank, written as full symbols or bare bases such as BTC. Blank entries are rejected, duplicates are dropped."
+                      },
+                      "exclude_groups": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "description": "Membership groups whose members are removed from the universe (for example flag:risk_warning), read point-in-time at every decision grid. Blank entries are ignored, duplicates dropped; not allowed with static."
+                      },
+                      "group": {
+                        "type": "string",
+                        "description": "Membership group id (for example index:000300.SH) the universe is restricted to, read point-in-time at every decision grid. Required (or exclude_groups) for members; with rolling_liquid_top it ranks only inside the group; not allowed with static.",
+                        "minLength": 1
                       },
                       "lookback_bars": {
                         "type": "integer",
+                        "description": "Same trailing window counted in decision-timeframe bars instead of days. Mutually exclusive with lookback_days.",
                         "minimum": 1,
                         "maximum": 10000
                       },
                       "lookback_days": {
                         "type": "integer",
+                        "description": "Trailing window in days over which trading value is summed (the quote field, falling back to close times volume). Default 30; mutually exclusive with lookback_bars.",
                         "minimum": 1,
                         "maximum": 10000
                       },
                       "min_age_bars": {
                         "type": "integer",
+                        "description": "Same minimum listing span counted in decision-timeframe bars. -1 disables; mutually exclusive with min_listing_days.",
                         "minimum": -1,
                         "maximum": 10000
                       },
                       "min_listing_days": {
                         "type": "integer",
+                        "description": "Minimum visible listing span in days before a candidate may enter. Default 14, -1 disables; mutually exclusive with min_age_bars.",
                         "minimum": -1,
                         "maximum": 10000
                       },
                       "mode": {
                         "type": "string",
+                        "description": "rolling_liquid_top (alias liquid_top) ranks candidates by trailing quote volume and keeps the top_n; members (alias index_members) takes every eligible member of group without ranking; static turns the rolling universe off. Left empty, a config with top_n counts as rolling_liquid_top and one with only group or exclude_groups as members.",
                         "enum": [
                           "rolling_liquid_top",
                           "liquid_top",
+                          "members",
+                          "index_members",
                           "static"
                         ]
                       },
                       "reconstitute_bars": {
                         "type": "integer",
+                        "description": "Re-ranking interval counted in decision-timeframe bars. Exclusive with reconstitute_days and schedule.",
                         "minimum": 1,
                         "maximum": 10000
                       },
                       "reconstitute_days": {
                         "type": "integer",
+                        "description": "Days between universe re-rankings. Default 30 when no reconstitution key is set; exactly one of reconstitute_days, reconstitute_bars and schedule may be given.",
                         "minimum": 1,
                         "maximum": 10000
                       },
                       "schedule": {
                         "type": "string",
+                        "description": "Re-rank on calendar boundaries instead of a fixed interval: daily, weekly (ISO week) or monthly, all in UTC. Exclusive with reconstitute_days and reconstitute_bars.",
                         "enum": [
                           "daily",
                           "weekly",
@@ -3254,10 +3586,12 @@
                       },
                       "top_n": {
                         "type": "integer",
+                        "description": "Number of names kept at each reconstitution, 1 to 10000. Required for rolling_liquid_top; must not be set with static.",
                         "minimum": 1,
                         "maximum": 10000
                       }
                     },
+                    "description": "Alias of universe in this block; setting both is an error.",
                     "additionalProperties": false
                   },
                   "selection": {
@@ -3265,77 +3599,108 @@
                     "properties": {
                       "dropout": {
                         "type": "integer",
+                        "description": "Limits turnover (integer, 0 = off): of the held assets that fell out of the selection, only the dropout weakest are actually dropped per round; the rest keep their last weight.",
                         "minimum": 0
                       },
-                      "group_quota": true,
+                      "group_quota": {
+                        "description": "Map from group name to the maximum number of chosen assets of that group per side; needs visible group labels for the assets."
+                      },
                       "long_k": {
                         "type": "integer",
+                        "description": "Number of long positions (integer \u003e= 0). Mutually exclusive with long_quantile; falls back to portfolio.k when the whole selection block is absent.",
                         "minimum": 0
                       },
                       "long_min_score": {
-                        "type": "number"
+                        "type": "number",
+                        "description": "Absolute score gate for longs: candidates with score below it are not chosen. Omitted means no gate; an explicit 0 is a real gate. Retained incumbents must also pass it."
                       },
-                      "long_quantile": true,
-                      "missing_scores": true,
+                      "long_quantile": {
+                        "description": "Long side as a fraction in (0,1] of the valid scored assets (rounded up); replaces long_k and cannot be combined with it."
+                      },
+                      "missing_scores": {
+                        "description": "Behavior when fewer valid scores exist than slots: skip (default) skips this selection and keeps existing positions; shrink selects fewer assets; cash targets all cash."
+                      },
                       "retain_rank": {
                         "type": "integer",
+                        "description": "Hysteresis in ranks (integer, 0 = off): a held asset still ranked within the top retain_rank of its side stays selected even if it fell out of the top K; retained incumbents take slots from the weakest new picks.",
                         "minimum": 0
                       },
                       "short_k": {
                         "type": "integer",
+                        "description": "Number of short positions (integer \u003e= 0). Mutually exclusive with short_quantile.",
                         "minimum": 0
                       },
                       "short_max_score": {
-                        "type": "number"
+                        "type": "number",
+                        "description": "Absolute score gate for shorts: candidates with score above it are not chosen. Omitted means no gate; an explicit 0 is a real gate. Retained incumbents must also pass it."
                       },
-                      "short_quantile": true,
+                      "short_quantile": {
+                        "description": "Short side as a fraction in (0,1] of the valid scored assets (rounded up); replaces short_k and cannot be combined with it."
+                      },
                       "unfilled_slot_policy": {
                         "type": "string",
+                        "description": "Sizing when fewer assets than slots are chosen: cash divides the side budget by the requested count and keeps the unused part in cash; rescale divides by the chosen count so the side is fully invested. Omitted means cash if a score gate is set, otherwise rescale.",
                         "enum": [
                           "cash",
                           "rescale"
                         ]
                       }
                     },
+                    "description": "Selection block of the lifecycle policy: how many assets per side, score gates, retention and grouping (see selection keys).",
                     "additionalProperties": false
                   },
                   "short_max_score": {
-                    "type": "number"
+                    "type": "number",
+                    "description": "Absolute score gate for shorts: only assets with score \u003c= this value qualify. Omitted means no gate; an explicit 0 is a real gate. Overridden by selection.short_max_score."
                   },
                   "short_notional": {
                     "type": "number",
+                    "description": "Short side budget as a fraction of the strategy NAV (default 0.5). 0 disables the short side.",
                     "minimum": 0
                   },
                   "transition": {
                     "type": "object",
                     "properties": {
-                      "alpha": true,
-                      "basis": true,
+                      "alpha": {
+                        "description": "Target-step mode only (required, in (0,1]): each rebalance moves a weight this fraction of the way from its previous value to the target; 1 equals direct."
+                      },
+                      "basis": {
+                        "description": "What the exit schedule scales (required for linear-exit and geometric): quantity scales the held units from the exit anchor; weight scales the NAV-fraction weight. Not allowed in other modes."
+                      },
                       "by_asset": {
                         "type": "object",
+                        "description": "Per-asset overrides of exit_steps (linear-exit) or ratio (geometric), keyed by asset name; not allowed in other modes.",
                         "additionalProperties": {
                           "type": "object",
                           "properties": {
                             "exit_steps": {
                               "type": "integer",
+                              "description": "Per-asset exit_steps for linear-exit mode (integer \u003e 0 overrides the base; 0 keeps it); invalid in other modes.",
                               "minimum": 1
                             },
-                            "ratio": true
+                            "ratio": {
+                              "description": "Per-asset ratio for geometric mode, in (0,1) (0 keeps the base value); invalid in other modes."
+                            }
                           },
                           "additionalProperties": false
                         }
                       },
                       "entry_window_bars": {
                         "type": "integer",
+                        "description": "Cohort mode only: bars after a batch is created during which its entry may keep filling toward the planned quantity (default every_bars); afterwards the batch holds what filled.",
                         "minimum": 1
                       },
                       "exit_steps": {
                         "type": "integer",
+                        "description": "Number of rounds a deselected asset takes to reach zero (integer \u003e 0, required) in linear-exit mode, shrinking by 1/steps of the anchor each round; other modes reject it.",
                         "minimum": 1
                       },
-                      "final_threshold": true,
+                      "final_threshold": {
+                        "description": "Geometric mode only (required, in (0,1)): once the remaining fraction of the anchor falls to this value or below, the position is closed completely."
+                      },
                       "mode": {
                         "type": "string",
+                        "description": "How selections change: direct (default) flattens a deselected asset at once; linear-exit and geometric scale it out over several rounds; target-step moves every weight a fraction alpha toward the target each round; cohort splits the book into staggered batches that each live period_bars.",
                         "enum": [
                           "direct",
                           "linear-exit",
@@ -3344,19 +3709,30 @@
                           "target-step"
                         ]
                       },
-                      "on_reselect": true,
+                      "on_reselect": {
+                        "description": "What happens when an asset that is exiting is selected again (exit modes only, default restore): restore cancels the exit; resume pauses the exit at the current size; finish and new-cohort keep exiting it and ignore the reselection this round."
+                      },
                       "period_bars": {
                         "type": "integer",
+                        "description": "Cohort lifetime in decision bars, required in cohort mode and an integer multiple of rebalance.every_bars; the book is split into period_bars/every_bars batches (at most 1024).",
                         "minimum": 1
                       },
-                      "ratio": true,
-                      "sizing": true,
-                      "startup": true
+                      "ratio": {
+                        "description": "Geometric mode only (required, in (0,1)): the asset keeps ratio^step of its anchor each round, e.g. 0.5 halves it every round."
+                      },
+                      "sizing": {
+                        "description": "Cohort sizing: entry-nav (default) fixes each batch's quantity from the NAV at entry; current-nav resizes live batches to their weight times the current NAV on each valid rebalance. Cohort mode only."
+                      },
+                      "startup": {
+                        "description": "Cohort start: gradual (default) opens one batch per rebalance until the book is full; seed-all opens all batches at once from the current ranking, staggering their expiry. Cohort mode only."
+                      }
                     },
+                    "description": "Transition block: how deselected assets exit and how weights move toward a new target (see transition keys); omitted means direct.",
                     "additionalProperties": false
                   },
                   "unfilled_slot_policy": {
                     "type": "string",
+                    "description": "What happens when gates leave slots unfilled: cash gives each chosen asset budget/K and keeps the rest in cash; rescale spreads the side budget over the chosen assets (still limited by asset_cap). Overridden by selection.unfilled_slot_policy.",
                     "enum": [
                       "cash",
                       "rescale"
@@ -3370,48 +3746,72 @@
                         "items": {
                           "type": "string",
                           "minLength": 1
-                        }
+                        },
+                        "description": "Symbols that stay in the universe regardless of rank, written as full symbols or bare bases such as BTC. Blank entries are rejected, duplicates are dropped."
+                      },
+                      "exclude_groups": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "description": "Membership groups whose members are removed from the universe (for example flag:risk_warning), read point-in-time at every decision grid. Blank entries are ignored, duplicates dropped; not allowed with static."
+                      },
+                      "group": {
+                        "type": "string",
+                        "description": "Membership group id (for example index:000300.SH) the universe is restricted to, read point-in-time at every decision grid. Required (or exclude_groups) for members; with rolling_liquid_top it ranks only inside the group; not allowed with static.",
+                        "minLength": 1
                       },
                       "lookback_bars": {
                         "type": "integer",
+                        "description": "Same trailing window counted in decision-timeframe bars instead of days. Mutually exclusive with lookback_days.",
                         "minimum": 1,
                         "maximum": 10000
                       },
                       "lookback_days": {
                         "type": "integer",
+                        "description": "Trailing window in days over which trading value is summed (the quote field, falling back to close times volume). Default 30; mutually exclusive with lookback_bars.",
                         "minimum": 1,
                         "maximum": 10000
                       },
                       "min_age_bars": {
                         "type": "integer",
+                        "description": "Same minimum listing span counted in decision-timeframe bars. -1 disables; mutually exclusive with min_listing_days.",
                         "minimum": -1,
                         "maximum": 10000
                       },
                       "min_listing_days": {
                         "type": "integer",
+                        "description": "Minimum visible listing span in days before a candidate may enter. Default 14, -1 disables; mutually exclusive with min_age_bars.",
                         "minimum": -1,
                         "maximum": 10000
                       },
                       "mode": {
                         "type": "string",
+                        "description": "rolling_liquid_top (alias liquid_top) ranks candidates by trailing quote volume and keeps the top_n; members (alias index_members) takes every eligible member of group without ranking; static turns the rolling universe off. Left empty, a config with top_n counts as rolling_liquid_top and one with only group or exclude_groups as members.",
                         "enum": [
                           "rolling_liquid_top",
                           "liquid_top",
+                          "members",
+                          "index_members",
                           "static"
                         ]
                       },
                       "reconstitute_bars": {
                         "type": "integer",
+                        "description": "Re-ranking interval counted in decision-timeframe bars. Exclusive with reconstitute_days and schedule.",
                         "minimum": 1,
                         "maximum": 10000
                       },
                       "reconstitute_days": {
                         "type": "integer",
+                        "description": "Days between universe re-rankings. Default 30 when no reconstitution key is set; exactly one of reconstitute_days, reconstitute_bars and schedule may be given.",
                         "minimum": 1,
                         "maximum": 10000
                       },
                       "schedule": {
                         "type": "string",
+                        "description": "Re-rank on calendar boundaries instead of a fixed interval: daily, weekly (ISO week) or monthly, all in UTC. Exclusive with reconstitute_days and reconstitute_bars.",
                         "enum": [
                           "daily",
                           "weekly",
@@ -3420,30 +3820,38 @@
                       },
                       "top_n": {
                         "type": "integer",
+                        "description": "Number of names kept at each reconstitution, 1 to 10000. Required for rolling_liquid_top; must not be set with static.",
                         "minimum": 1,
                         "maximum": 10000
                       }
                     },
+                    "description": "Rolling liquidity universe reconstitution (mode, top_n, lookback, schedule, always_include); cannot be combined with rolling_universe.",
                     "additionalProperties": false
                   }
                 },
+                "description": "Portfolio definition recorded in the manifest (same keys as the portfolio section). The strategy-level portfolio key is applied after it and takes precedence; prefer setting portfolio directly.",
                 "additionalProperties": false
               },
               "snapshots": {
-                "type": "array"
+                "type": "array",
+                "description": "Snapshot lineage references recorded in the manifest. For archive runs the engine appends one per chunk (content digest, schemas, source versions); each reference needs an id, digest, schemas and source versions."
               },
               "static_universe": {
-                "type": "boolean"
+                "type": "boolean",
+                "description": "Whether the universe is fixed. Recomputed at run time from the snapshot universe and the rolling universe, so a configured value has no effect."
               },
               "universe_version": {
                 "type": "string",
+                "description": "Universe version label in the manifest. Overwritten from snapshot.universe.version at run time, so a configured value has no effect.",
                 "minLength": 1
               },
               "visibility_policy": {
                 "type": "string",
+                "description": "Visibility policy in the manifest. Overwritten from snapshot.visibility_policy at run time, so a configured value has no effect.",
                 "minLength": 1
               }
             },
+            "description": "Reproducibility manifest that identifies the run: currency, code revision, parameters and costs. Plan hash, universe version, visibility policy and latency assumption are overwritten by the engine at run time.",
             "additionalProperties": false
           },
           "markets": {
@@ -3477,6 +3885,7 @@
           },
           "max_records": {
             "type": "integer",
+            "description": "Upper bound on input records a replay keeps in memory (positive integer, default 500000). data.max_records, when set, overrides it.",
             "minimum": 1
           },
           "max_simul_open": {
@@ -3499,10 +3908,11 @@
               "string",
               "null"
             ],
-            "description": "Strategy name (a registered strategy, or the factor definition name)."
+            "description": "Strategy name, required: a registered strategy, or the factor definition name; several policies may share a name and are then told apart as name, name_2, name_3 in order."
           },
           "option_expiry_source": {
             "type": "string",
+            "description": "Name of the data source whose records settle option expiries. Only valid for events-mode replay with paper accounting; the source must differ from the price and funding sources, and live trading rejects it.",
             "minLength": 1
           },
           "order_bar_max": {
@@ -3518,7 +3928,7 @@
               "object",
               "null"
             ],
-            "description": "Per-pair parameter overrides keyed market@symbol or symbol.",
+            "description": "Parameters for one instrument, keyed market@symbol (market is the market label, e.g. spot@BTC/USDT) or the bare symbol; market@symbol wins. A matching entry replaces params entirely for that instrument, it is not merged.",
             "additionalProperties": {
               "type": [
                 "object",
@@ -3543,14 +3953,14 @@
                 "null"
               ]
             },
-            "description": "Pairs the policy trades."
+            "description": "Pairs this policy trades, such as BTC/USDT; when set the policy ignores the market universe and pairlists and the top-level pairs; empty = fall back to the top-level pairs or the universe."
           },
           "params": {
             "type": [
               "object",
               "null"
             ],
-            "description": "Strategy parameters (name -\u003e number).",
+            "description": "Strategy parameters, name -\u003e number, read by the strategy through its params accessors; names the strategy does not declare are still passed through.",
             "additionalProperties": {
               "type": [
                 "number",
@@ -3559,10 +3969,12 @@
             }
           },
           "pit_delist_penalty_bps": {
-            "type": "number"
+            "type": "number",
+            "description": "Extra adverse cost in basis points of notional charged when a held instrument drops out of the point-in-time universe and is closed at its last mark; refunded if its data later resumes. 0 means 100, a negative value turns it off."
           },
           "pit_min_universe_ratio": {
             "type": "number",
+            "description": "Weights-mode point-in-time guard: instruments without input at a decision are dropped and the decision goes on while at least this share of the last accepted universe survives. 0 means 0.5 (and at least 2 names), a negative value disables the reduction, values above 1 are rejected.",
             "maximum": 1
           },
           "portfolio": {
@@ -3573,22 +3985,32 @@
                 "properties": {
                   "asset_cap": {
                     "type": "number",
+                    "description": "Maximum absolute weight of one asset as a NAV fraction (0 = off); enforced when sizing and again as a portfolio constraint by scaling the asset down.",
                     "minimum": 0
                   },
-                  "beta_cap": true,
+                  "beta_cap": {
+                    "description": "Maximum absolute portfolio beta (sum of weight * beta, 0 = off); needs a finite beta for every held asset and scales all weights down proportionally when exceeded."
+                  },
                   "beta_column": {
                     "type": "string",
+                    "description": "Name of the factor output column holding per-asset beta used by beta_cap (default beta); required to be finite for held assets when beta_cap is set.",
                     "minLength": 1
                   },
                   "drift_threshold": {
                     "type": "number",
+                    "description": "Drift buffer in [0,1) as a NAV fraction: held positions within this distance of the target keep their exact quantity. 0 = off; takes precedence over rebalance.drift_threshold and must equal it when both are set.",
                     "minimum": 0,
                     "exclusiveMaximum": 1
                   },
-                  "fixed_notional": true,
-                  "group_caps": true,
+                  "fixed_notional": {
+                    "description": "Per-asset notional in the strategy budget currency, required (\u003e 0) and only allowed with method fixed-notional; the weight is fixed_notional / NAV, capped by the equal split of the side budget."
+                  },
+                  "group_caps": {
+                    "description": "Map from group name to the maximum total absolute weight (NAV fraction) of that group; every held asset must have a visible group, and over-limit groups are scaled down."
+                  },
                   "method": {
                     "type": "string",
+                    "description": "How a side budget is split among chosen assets (default equal): equal; score weights by |score|; fixed-notional gives each asset fixed_notional capped by an equal split; inverse-volatility weights by 1/volatility; vol-target caps each asset's risk contribution at vol_target; erc (alias risk-parity), hrp, min-variance, mean-variance use the covariance of recent returns.",
                     "enum": [
                       "equal",
                       "score",
@@ -3602,76 +4024,99 @@
                       "mean-variance"
                     ]
                   },
-                  "net_cap": true,
-                  "reserve_ratio": true,
+                  "net_cap": {
+                    "description": "Maximum absolute net exposure (long minus short weights) as a NAV fraction, 0 = off; all weights are scaled down proportionally when exceeded."
+                  },
+                  "reserve_ratio": {
+                    "description": "Share of every side budget kept in cash, in [0,1) (default 0): the effective budget is long/short_notional * (1 - reserve_ratio)."
+                  },
                   "risk_aversion": {
                     "type": "number",
+                    "description": "Risk-aversion coefficient of mean-variance (\u003e 0, default 1); only allowed with method mean-variance.",
                     "exclusiveMinimum": 0
                   },
                   "risk_window": {
                     "type": "integer",
+                    "description": "Number of decision-bar return observations used to estimate the covariance for erc/hrp/min-variance/mean-variance (default 20, integer 2..10000); with fewer observations the method falls back to inverse-volatility or equal weights.",
                     "minimum": 2,
                     "maximum": 10000
                   },
                   "shrinkage": {
                     "type": "number",
+                    "description": "Covariance shrinkage intensity in [0,1] (default 0): 0 uses the sample covariance, larger values shrink off-diagonal terms toward zero.",
                     "minimum": 0,
                     "maximum": 1
                   },
-                  "turnover_limit": true,
-                  "vol_target": true,
+                  "turnover_limit": {
+                    "description": "Maximum one-way turnover per rebalance as a NAV fraction (half of the L1 weight change, 0 = off); ordinary moves are interpolated toward the previous weights, forced exits are exempt and risk caps still win."
+                  },
+                  "vol_target": {
+                    "description": "Risk target required (\u003e 0) and only allowed with method vol-target, in the same unit as the volatility column: each asset's weight is capped at vol_target / (volatility * number of assets)."
+                  },
                   "volatility_column": {
                     "type": "string",
+                    "description": "Name of the factor output column holding per-asset volatility for inverse-volatility/vol-target (default volatility); must be positive and finite to be used.",
                     "minLength": 1
                   }
                 },
+                "description": "Allocation block: how each side's budget is split among chosen assets, plus portfolio constraints (see allocation keys); omitted means equal weight.",
                 "additionalProperties": false
               },
               "asset_cap": {
                 "type": "number",
+                "description": "Maximum absolute weight of a single asset as a NAV fraction; 0 disables. Copied to allocation.asset_cap when that is unset.",
                 "minimum": 0
               },
               "builder": {
                 "type": "string",
+                "description": "Name of a registered portfolio builder that produces the ideal weights; omitted means the built-in top-bottom-k-v1 (top/bottom K by score) or, when sub-blocks/policy are set, the lifecycle policy.",
                 "minLength": 1
               },
               "drift_threshold": {
                 "type": "number",
+                "description": "Drift buffer in [0,1) as a NAV fraction: a held position whose weight is within this distance of the new target keeps its exact quantity instead of trading. 0 disables; rebalance/allocation drift_threshold take precedence.",
                 "minimum": 0,
                 "exclusiveMaximum": 1
               },
               "holding": {
                 "type": "object",
                 "properties": {
-                  "adopt": true,
+                  "adopt": {
+                    "description": "How to treat positions found at start whose fill time is unknown: adopt counts them as opened now; reject (default) fails when min/max holding rules need an age for them."
+                  },
                   "by_asset": {
                     "type": "object",
+                    "description": "Per-asset overrides of the holding rules, keyed by asset name; each entry accepts min_bars, max_bars, min_duration, max_duration, stop_loss_pct, trailing_stop_pct, and an explicit 0 overrides the base value.",
                     "additionalProperties": {
                       "type": "object",
                       "properties": {
                         "max_bars": {
                           "type": "integer",
+                          "description": "Per-asset maximum holding in bars; overrides the base value (and clears the base max_duration for this asset); explicit 0 turns it off. Not combinable with max_duration in the same entry.",
                           "minimum": 0
                         },
                         "max_duration": {
                           "type": "string",
-                          "description": "Go duration such as 4h or 90m."
+                          "description": "Per-asset maximum holding as a Go duration string; overrides the base value (and clears the base max_bars for this asset). Go duration such as 4h or 90m."
                         },
                         "min_bars": {
                           "type": "integer",
+                          "description": "Per-asset minimum holding in bars; overrides the base value (and clears the base min_duration for this asset); explicit 0 turns it off. Not combinable with min_duration in the same entry.",
                           "minimum": 0
                         },
                         "min_duration": {
                           "type": "string",
-                          "description": "Go duration such as 4h or 90m."
+                          "description": "Per-asset minimum holding as a Go duration string; overrides the base value (and clears the base min_bars for this asset). Go duration such as 4h or 90m."
                         },
                         "stop_loss_pct": {
                           "type": "number",
+                          "description": "Per-asset stop loss as a price fraction in [0,1) from entry; overrides the base value, explicit 0 turns it off for this asset.",
                           "minimum": 0,
                           "exclusiveMaximum": 1
                         },
                         "trailing_stop_pct": {
                           "type": "number",
+                          "description": "Per-asset trailing stop as a price fraction in [0,1) from the best price since entry; overrides the base value, explicit 0 turns it off for this asset.",
                           "minimum": 0,
                           "exclusiveMaximum": 1
                         }
@@ -3681,87 +4126,111 @@
                   },
                   "cooldown_bars": {
                     "type": "integer",
+                    "description": "Bars an asset is barred from re-entry after a forced exit (stop, risk, maximum holding), as an integer \u003e= 0 (default 0 = may re-enter on the next round).",
                     "minimum": 0
                   },
                   "max_bars": {
                     "type": "integer",
+                    "description": "Maximum holding in decision bars: an asset held this long is force-exited (and enters cooldown). Not combinable with max_duration; must be \u003e= min_bars.",
                     "minimum": 0
                   },
                   "max_duration": {
                     "type": "string",
-                    "description": "Go duration such as 4h or 90m."
+                    "description": "Maximum holding as a positive Go duration string (such as 72h); same role as max_bars in wall-clock time. Not combinable with max_bars; must be \u003e= min_duration. Go duration such as 4h or 90m."
                   },
                   "min_bars": {
                     "type": "integer",
+                    "description": "Minimum holding in decision bars: a deselected asset is kept until it has been held this long (stops and forced exits still apply). Not combinable with min_duration; with cohort transition it must not exceed period_bars.",
                     "minimum": 0
                   },
                   "min_duration": {
                     "type": "string",
-                    "description": "Go duration such as 4h or 90m."
+                    "description": "Minimum holding as a positive Go duration string (such as 24h); same role as min_bars in wall-clock time. Not combinable with min_bars or cohort transition. Go duration such as 4h or 90m."
                   },
                   "stop_loss_pct": {
                     "type": "number",
+                    "description": "Stop loss as a price fraction in [0,1) from the entry price (0.05 = 5%, default 0 = off); triggers a forced exit and cooldown.",
                     "minimum": 0,
                     "exclusiveMaximum": 1
                   },
                   "trailing_stop_pct": {
                     "type": "number",
+                    "description": "Trailing stop as a price fraction in [0,1) from the most favorable price since entry (0.05 = 5%, default 0 = off); triggers a forced exit and cooldown.",
                     "minimum": 0,
                     "exclusiveMaximum": 1
                   }
                 },
+                "description": "Holding rules block: minimum/maximum holding period, stops, adoption of existing positions and cooldown (see holding keys).",
                 "additionalProperties": false
               },
               "k": {
                 "type": "integer",
+                "description": "Positions per side (an integer count, default 10 in the entry config). Used by top-bottom-k-v1, and as long_k/short_k of the lifecycle policy when no selection block is given; must be positive for those paths.",
                 "minimum": 1
               },
               "long_min_score": {
-                "type": "number"
+                "type": "number",
+                "description": "Absolute score gate for longs: only assets with score \u003e= this value qualify. Omitted means no gate; an explicit 0 is a real gate. Overridden by selection.long_min_score."
               },
               "long_notional": {
                 "type": "number",
+                "description": "Long side budget as a fraction of the strategy NAV (default 0.5). The sum of long and short budgets must be positive; 0 disables the long side.",
                 "minimum": 0
               },
               "mode": {
                 "type": "string",
+                "description": "How a target replaces the previous one: full (default) treats assets absent from the new target as zero weight; patch only changes the assets it lists and leaves the others as they are.",
                 "enum": [
                   "full",
                   "patch"
                 ]
               },
-              "policy": true,
+              "policy": {
+                "description": "Portfolio policy name. lifecycle-v1 is the built-in policy (selection, allocation, holding, transition, constraints); it is implied when rebalance/selection/holding/transition/allocation blocks are set and no policy_params. Any other name is a custom registered policy."
+              },
               "policy_params": {
-                "type": "object"
+                "type": "object",
+                "description": "Free-form parameters passed verbatim to a custom policy; requires an explicit policy name and must be valid JSON-compatible values with finite numbers. Not used by lifecycle-v1."
               },
               "rebalance": {
                 "type": "object",
                 "properties": {
                   "anchor": {
                     "type": "integer",
+                    "description": "Epoch anchor of the bar/duration schedule in Unix milliseconds (default 0). Rounds are counted from it, so the same anchor reproduces the same rebalance grid regardless of data start; not allowed with calendar.",
                     "minimum": 0
                   },
-                  "calendar": true,
-                  "calendar_version": true,
+                  "calendar": {
+                    "description": "Civil-calendar schedule: daily, weekly (ISO week) or monthly; rebalances on the first bar of each new day/week/month in timezone. Requires calendar_version; mutually exclusive with every_bars and duration."
+                  },
+                  "calendar_version": {
+                    "description": "Required version label of the calendar definition when calendar is set. It is only recorded in the policy identity (no effect on timing): change it to mark a new calendar rule set."
+                  },
                   "drift_threshold": {
                     "type": "number",
+                    "description": "Drift buffer in [0,1) as a NAV fraction: a same-direction held position within this distance of its target keeps its exact quantity. 0 disables; must equal allocation.drift_threshold when both are set.",
                     "minimum": 0,
                     "exclusiveMaximum": 1
                   },
                   "duration": {
                     "type": "string",
-                    "description": "Go duration such as 4h or 90m."
+                    "description": "Rebalance interval as a positive Go duration string such as 4h or 90m, measured on the anchor grid. Mutually exclusive with every_bars and calendar. Go duration such as 4h or 90m."
                   },
                   "every_bars": {
                     "type": "integer",
+                    "description": "Rebalance every N base decision bars (N \u003e= 1). Mutually exclusive with duration and calendar; when none of the three is set it defaults to 1.",
                     "minimum": 1
                   },
                   "phase": {
                     "type": "integer",
+                    "description": "Offset of the schedule in bars (0 \u003c= phase \u003c every_bars, default 0), shifting which bar of each interval is the rebalance bar; not allowed with calendar.",
                     "minimum": 0
                   },
-                  "timezone": true
+                  "timezone": {
+                    "description": "IANA timezone used to cut days/weeks/months for calendar schedules (default UTC); only meaningful with calendar."
+                  }
                 },
+                "description": "Rebalance schedule block of the lifecycle policy (see rebalance keys); omitted means every bar.",
                 "additionalProperties": false
               },
               "rolling_universe": {
@@ -3772,48 +4241,72 @@
                     "items": {
                       "type": "string",
                       "minLength": 1
-                    }
+                    },
+                    "description": "Symbols that stay in the universe regardless of rank, written as full symbols or bare bases such as BTC. Blank entries are rejected, duplicates are dropped."
+                  },
+                  "exclude_groups": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "description": "Membership groups whose members are removed from the universe (for example flag:risk_warning), read point-in-time at every decision grid. Blank entries are ignored, duplicates dropped; not allowed with static."
+                  },
+                  "group": {
+                    "type": "string",
+                    "description": "Membership group id (for example index:000300.SH) the universe is restricted to, read point-in-time at every decision grid. Required (or exclude_groups) for members; with rolling_liquid_top it ranks only inside the group; not allowed with static.",
+                    "minLength": 1
                   },
                   "lookback_bars": {
                     "type": "integer",
+                    "description": "Same trailing window counted in decision-timeframe bars instead of days. Mutually exclusive with lookback_days.",
                     "minimum": 1,
                     "maximum": 10000
                   },
                   "lookback_days": {
                     "type": "integer",
+                    "description": "Trailing window in days over which trading value is summed (the quote field, falling back to close times volume). Default 30; mutually exclusive with lookback_bars.",
                     "minimum": 1,
                     "maximum": 10000
                   },
                   "min_age_bars": {
                     "type": "integer",
+                    "description": "Same minimum listing span counted in decision-timeframe bars. -1 disables; mutually exclusive with min_listing_days.",
                     "minimum": -1,
                     "maximum": 10000
                   },
                   "min_listing_days": {
                     "type": "integer",
+                    "description": "Minimum visible listing span in days before a candidate may enter. Default 14, -1 disables; mutually exclusive with min_age_bars.",
                     "minimum": -1,
                     "maximum": 10000
                   },
                   "mode": {
                     "type": "string",
+                    "description": "rolling_liquid_top (alias liquid_top) ranks candidates by trailing quote volume and keeps the top_n; members (alias index_members) takes every eligible member of group without ranking; static turns the rolling universe off. Left empty, a config with top_n counts as rolling_liquid_top and one with only group or exclude_groups as members.",
                     "enum": [
                       "rolling_liquid_top",
                       "liquid_top",
+                      "members",
+                      "index_members",
                       "static"
                     ]
                   },
                   "reconstitute_bars": {
                     "type": "integer",
+                    "description": "Re-ranking interval counted in decision-timeframe bars. Exclusive with reconstitute_days and schedule.",
                     "minimum": 1,
                     "maximum": 10000
                   },
                   "reconstitute_days": {
                     "type": "integer",
+                    "description": "Days between universe re-rankings. Default 30 when no reconstitution key is set; exactly one of reconstitute_days, reconstitute_bars and schedule may be given.",
                     "minimum": 1,
                     "maximum": 10000
                   },
                   "schedule": {
                     "type": "string",
+                    "description": "Re-rank on calendar boundaries instead of a fixed interval: daily, weekly (ISO week) or monthly, all in UTC. Exclusive with reconstitute_days and reconstitute_bars.",
                     "enum": [
                       "daily",
                       "weekly",
@@ -3822,10 +4315,12 @@
                   },
                   "top_n": {
                     "type": "integer",
+                    "description": "Number of names kept at each reconstitution, 1 to 10000. Required for rolling_liquid_top; must not be set with static.",
                     "minimum": 1,
                     "maximum": 10000
                   }
                 },
+                "description": "Alias of universe in this block; setting both is an error.",
                 "additionalProperties": false
               },
               "selection": {
@@ -3833,77 +4328,108 @@
                 "properties": {
                   "dropout": {
                     "type": "integer",
+                    "description": "Limits turnover (integer, 0 = off): of the held assets that fell out of the selection, only the dropout weakest are actually dropped per round; the rest keep their last weight.",
                     "minimum": 0
                   },
-                  "group_quota": true,
+                  "group_quota": {
+                    "description": "Map from group name to the maximum number of chosen assets of that group per side; needs visible group labels for the assets."
+                  },
                   "long_k": {
                     "type": "integer",
+                    "description": "Number of long positions (integer \u003e= 0). Mutually exclusive with long_quantile; falls back to portfolio.k when the whole selection block is absent.",
                     "minimum": 0
                   },
                   "long_min_score": {
-                    "type": "number"
+                    "type": "number",
+                    "description": "Absolute score gate for longs: candidates with score below it are not chosen. Omitted means no gate; an explicit 0 is a real gate. Retained incumbents must also pass it."
                   },
-                  "long_quantile": true,
-                  "missing_scores": true,
+                  "long_quantile": {
+                    "description": "Long side as a fraction in (0,1] of the valid scored assets (rounded up); replaces long_k and cannot be combined with it."
+                  },
+                  "missing_scores": {
+                    "description": "Behavior when fewer valid scores exist than slots: skip (default) skips this selection and keeps existing positions; shrink selects fewer assets; cash targets all cash."
+                  },
                   "retain_rank": {
                     "type": "integer",
+                    "description": "Hysteresis in ranks (integer, 0 = off): a held asset still ranked within the top retain_rank of its side stays selected even if it fell out of the top K; retained incumbents take slots from the weakest new picks.",
                     "minimum": 0
                   },
                   "short_k": {
                     "type": "integer",
+                    "description": "Number of short positions (integer \u003e= 0). Mutually exclusive with short_quantile.",
                     "minimum": 0
                   },
                   "short_max_score": {
-                    "type": "number"
+                    "type": "number",
+                    "description": "Absolute score gate for shorts: candidates with score above it are not chosen. Omitted means no gate; an explicit 0 is a real gate. Retained incumbents must also pass it."
                   },
-                  "short_quantile": true,
+                  "short_quantile": {
+                    "description": "Short side as a fraction in (0,1] of the valid scored assets (rounded up); replaces short_k and cannot be combined with it."
+                  },
                   "unfilled_slot_policy": {
                     "type": "string",
+                    "description": "Sizing when fewer assets than slots are chosen: cash divides the side budget by the requested count and keeps the unused part in cash; rescale divides by the chosen count so the side is fully invested. Omitted means cash if a score gate is set, otherwise rescale.",
                     "enum": [
                       "cash",
                       "rescale"
                     ]
                   }
                 },
+                "description": "Selection block of the lifecycle policy: how many assets per side, score gates, retention and grouping (see selection keys).",
                 "additionalProperties": false
               },
               "short_max_score": {
-                "type": "number"
+                "type": "number",
+                "description": "Absolute score gate for shorts: only assets with score \u003c= this value qualify. Omitted means no gate; an explicit 0 is a real gate. Overridden by selection.short_max_score."
               },
               "short_notional": {
                 "type": "number",
+                "description": "Short side budget as a fraction of the strategy NAV (default 0.5). 0 disables the short side.",
                 "minimum": 0
               },
               "transition": {
                 "type": "object",
                 "properties": {
-                  "alpha": true,
-                  "basis": true,
+                  "alpha": {
+                    "description": "Target-step mode only (required, in (0,1]): each rebalance moves a weight this fraction of the way from its previous value to the target; 1 equals direct."
+                  },
+                  "basis": {
+                    "description": "What the exit schedule scales (required for linear-exit and geometric): quantity scales the held units from the exit anchor; weight scales the NAV-fraction weight. Not allowed in other modes."
+                  },
                   "by_asset": {
                     "type": "object",
+                    "description": "Per-asset overrides of exit_steps (linear-exit) or ratio (geometric), keyed by asset name; not allowed in other modes.",
                     "additionalProperties": {
                       "type": "object",
                       "properties": {
                         "exit_steps": {
                           "type": "integer",
+                          "description": "Per-asset exit_steps for linear-exit mode (integer \u003e 0 overrides the base; 0 keeps it); invalid in other modes.",
                           "minimum": 1
                         },
-                        "ratio": true
+                        "ratio": {
+                          "description": "Per-asset ratio for geometric mode, in (0,1) (0 keeps the base value); invalid in other modes."
+                        }
                       },
                       "additionalProperties": false
                     }
                   },
                   "entry_window_bars": {
                     "type": "integer",
+                    "description": "Cohort mode only: bars after a batch is created during which its entry may keep filling toward the planned quantity (default every_bars); afterwards the batch holds what filled.",
                     "minimum": 1
                   },
                   "exit_steps": {
                     "type": "integer",
+                    "description": "Number of rounds a deselected asset takes to reach zero (integer \u003e 0, required) in linear-exit mode, shrinking by 1/steps of the anchor each round; other modes reject it.",
                     "minimum": 1
                   },
-                  "final_threshold": true,
+                  "final_threshold": {
+                    "description": "Geometric mode only (required, in (0,1)): once the remaining fraction of the anchor falls to this value or below, the position is closed completely."
+                  },
                   "mode": {
                     "type": "string",
+                    "description": "How selections change: direct (default) flattens a deselected asset at once; linear-exit and geometric scale it out over several rounds; target-step moves every weight a fraction alpha toward the target each round; cohort splits the book into staggered batches that each live period_bars.",
                     "enum": [
                       "direct",
                       "linear-exit",
@@ -3912,19 +4438,30 @@
                       "target-step"
                     ]
                   },
-                  "on_reselect": true,
+                  "on_reselect": {
+                    "description": "What happens when an asset that is exiting is selected again (exit modes only, default restore): restore cancels the exit; resume pauses the exit at the current size; finish and new-cohort keep exiting it and ignore the reselection this round."
+                  },
                   "period_bars": {
                     "type": "integer",
+                    "description": "Cohort lifetime in decision bars, required in cohort mode and an integer multiple of rebalance.every_bars; the book is split into period_bars/every_bars batches (at most 1024).",
                     "minimum": 1
                   },
-                  "ratio": true,
-                  "sizing": true,
-                  "startup": true
+                  "ratio": {
+                    "description": "Geometric mode only (required, in (0,1)): the asset keeps ratio^step of its anchor each round, e.g. 0.5 halves it every round."
+                  },
+                  "sizing": {
+                    "description": "Cohort sizing: entry-nav (default) fixes each batch's quantity from the NAV at entry; current-nav resizes live batches to their weight times the current NAV on each valid rebalance. Cohort mode only."
+                  },
+                  "startup": {
+                    "description": "Cohort start: gradual (default) opens one batch per rebalance until the book is full; seed-all opens all batches at once from the current ranking, staggering their expiry. Cohort mode only."
+                  }
                 },
+                "description": "Transition block: how deselected assets exit and how weights move toward a new target (see transition keys); omitted means direct.",
                 "additionalProperties": false
               },
               "unfilled_slot_policy": {
                 "type": "string",
+                "description": "What happens when gates leave slots unfilled: cash gives each chosen asset budget/K and keeps the rest in cash; rescale spreads the side budget over the chosen assets (still limited by asset_cap). Overridden by selection.unfilled_slot_policy.",
                 "enum": [
                   "cash",
                   "rescale"
@@ -3938,48 +4475,72 @@
                     "items": {
                       "type": "string",
                       "minLength": 1
-                    }
+                    },
+                    "description": "Symbols that stay in the universe regardless of rank, written as full symbols or bare bases such as BTC. Blank entries are rejected, duplicates are dropped."
+                  },
+                  "exclude_groups": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "description": "Membership groups whose members are removed from the universe (for example flag:risk_warning), read point-in-time at every decision grid. Blank entries are ignored, duplicates dropped; not allowed with static."
+                  },
+                  "group": {
+                    "type": "string",
+                    "description": "Membership group id (for example index:000300.SH) the universe is restricted to, read point-in-time at every decision grid. Required (or exclude_groups) for members; with rolling_liquid_top it ranks only inside the group; not allowed with static.",
+                    "minLength": 1
                   },
                   "lookback_bars": {
                     "type": "integer",
+                    "description": "Same trailing window counted in decision-timeframe bars instead of days. Mutually exclusive with lookback_days.",
                     "minimum": 1,
                     "maximum": 10000
                   },
                   "lookback_days": {
                     "type": "integer",
+                    "description": "Trailing window in days over which trading value is summed (the quote field, falling back to close times volume). Default 30; mutually exclusive with lookback_bars.",
                     "minimum": 1,
                     "maximum": 10000
                   },
                   "min_age_bars": {
                     "type": "integer",
+                    "description": "Same minimum listing span counted in decision-timeframe bars. -1 disables; mutually exclusive with min_listing_days.",
                     "minimum": -1,
                     "maximum": 10000
                   },
                   "min_listing_days": {
                     "type": "integer",
+                    "description": "Minimum visible listing span in days before a candidate may enter. Default 14, -1 disables; mutually exclusive with min_age_bars.",
                     "minimum": -1,
                     "maximum": 10000
                   },
                   "mode": {
                     "type": "string",
+                    "description": "rolling_liquid_top (alias liquid_top) ranks candidates by trailing quote volume and keeps the top_n; members (alias index_members) takes every eligible member of group without ranking; static turns the rolling universe off. Left empty, a config with top_n counts as rolling_liquid_top and one with only group or exclude_groups as members.",
                     "enum": [
                       "rolling_liquid_top",
                       "liquid_top",
+                      "members",
+                      "index_members",
                       "static"
                     ]
                   },
                   "reconstitute_bars": {
                     "type": "integer",
+                    "description": "Re-ranking interval counted in decision-timeframe bars. Exclusive with reconstitute_days and schedule.",
                     "minimum": 1,
                     "maximum": 10000
                   },
                   "reconstitute_days": {
                     "type": "integer",
+                    "description": "Days between universe re-rankings. Default 30 when no reconstitution key is set; exactly one of reconstitute_days, reconstitute_bars and schedule may be given.",
                     "minimum": 1,
                     "maximum": 10000
                   },
                   "schedule": {
                     "type": "string",
+                    "description": "Re-rank on calendar boundaries instead of a fixed interval: daily, weekly (ISO week) or monthly, all in UTC. Exclusive with reconstitute_days and reconstitute_bars.",
                     "enum": [
                       "daily",
                       "weekly",
@@ -3988,13 +4549,16 @@
                   },
                   "top_n": {
                     "type": "integer",
+                    "description": "Number of names kept at each reconstitution, 1 to 10000. Required for rolling_liquid_top; must not be set with static.",
                     "minimum": 1,
                     "maximum": 10000
                   }
                 },
+                "description": "Rolling liquidity universe reconstitution (mode, top_n, lookback, schedule, always_include); cannot be combined with rolling_universe.",
                 "additionalProperties": false
               }
             },
+            "description": "Turns scores into target positions: builder, long/short size, notional, rebalance, selection, holding, transition and allocation rules. Its keys are listed under the portfolio section.",
             "additionalProperties": false
           },
           "prices": {
@@ -4002,27 +4566,32 @@
             "properties": {
               "field": {
                 "type": "string",
+                "description": "Field read from each price row as the quote value, for example close for klines or price for ticks. Required in the final price stream.",
                 "minLength": 1
               },
               "source": {
                 "type": "string",
+                "description": "Data source that provides prices, for example kline or tick. Required in the final price stream; filled from the run when omitted.",
                 "minLength": 1
               },
               "timeframe": {
                 "type": "string",
+                "description": "Timeframe of the price stream (for example 1m, or event for tick). Events mode and live trading accept only event or 1m. A coarse stream makes fills land on the next bar, usually past the expiry window.",
                 "minLength": 1
               }
             },
+            "description": "Price stream {source, timeframe, field} that supplies mark and fill quotes. Omitted, a database run uses 1m close for events mode and the decision-timeframe close otherwise; an archive run uses the tick stream when present.",
             "additionalProperties": false
           },
           "refine_tf": {
-            "description": "Refinement timeframe (string or list) used to refine entries and exits."
+            "description": "Refinement timeframe used to trade a bar on a finer timeframe: a unit-suffixed timeframe such as 5m is used as is; a number or range of ratios such as 3 or 2-4 splits the run timeframe into that many sub-bars; empty = no refinement (1m runs are never refined)."
           },
           "research": {
             "type": "object",
             "properties": {
               "label_wait_ms": {
                 "type": "integer",
+                "description": "Extra milliseconds to wait past a label's horizon for its ending quote before the label is given up as unresolved. Non-negative, default 0.",
                 "minimum": 0
               },
               "labels": {
@@ -4032,29 +4601,38 @@
                   "properties": {
                     "horizon": {
                       "type": "integer",
+                      "description": "Forward-return span in milliseconds; the label matures that long after its start quote. Required and positive.",
                       "minimum": 1
                     },
                     "kind": {
                       "type": "string",
+                      "description": "executable-return measures the return from the first fillable quote after the decision, close-to-close from the decision time itself. The archival pipeline currently accepts only executable-return.",
                       "minLength": 1
                     },
                     "name": {
                       "type": "string",
+                      "description": "Unique name of the label, referenced by combo.label. Required and must not repeat; the default label is named after the decision timeframe.",
                       "minLength": 1
                     },
                     "overlapping": {
-                      "type": "boolean"
+                      "type": "boolean",
+                      "description": "true declares that horizons overlap consecutive decisions; the manifest then warns that ICIR is descriptive and not an independent-sample significance claim."
                     },
                     "periods_per_year": {
                       "type": "number",
+                      "description": "Number of horizon-length periods in a year, used to annualize the label's statistics. Required and positive; the default label derives it from the instruments' trading calendar.",
                       "minimum": 0
                     }
                   },
                   "additionalProperties": false
-                }
+                },
+                "description": "List of forward-return label specs {name, kind, horizon, overlapping, periods_per_year}. Omitted, one executable-return label per decision interval is used; an empty list is allowed only without research mode or history combos."
               },
-              "panel": true
+              "panel": {
+                "description": "all (default) writes one panel row per instrument and column at every decision; none writes no panel rows. Events, summary and ledger numbers are unaffected."
+              }
             },
+            "description": "Research output settings: forward-return labels, how long to wait for a label to mature, and whether per-decision panel rows are written.",
             "additionalProperties": false
           },
           "roll": {
@@ -4077,48 +4655,72 @@
                 "items": {
                   "type": "string",
                   "minLength": 1
-                }
+                },
+                "description": "Symbols that stay in the universe regardless of rank, written as full symbols or bare bases such as BTC. Blank entries are rejected, duplicates are dropped."
+              },
+              "exclude_groups": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "description": "Membership groups whose members are removed from the universe (for example flag:risk_warning), read point-in-time at every decision grid. Blank entries are ignored, duplicates dropped; not allowed with static."
+              },
+              "group": {
+                "type": "string",
+                "description": "Membership group id (for example index:000300.SH) the universe is restricted to, read point-in-time at every decision grid. Required (or exclude_groups) for members; with rolling_liquid_top it ranks only inside the group; not allowed with static.",
+                "minLength": 1
               },
               "lookback_bars": {
                 "type": "integer",
+                "description": "Same trailing window counted in decision-timeframe bars instead of days. Mutually exclusive with lookback_days.",
                 "minimum": 1,
                 "maximum": 10000
               },
               "lookback_days": {
                 "type": "integer",
+                "description": "Trailing window in days over which trading value is summed (the quote field, falling back to close times volume). Default 30; mutually exclusive with lookback_bars.",
                 "minimum": 1,
                 "maximum": 10000
               },
               "min_age_bars": {
                 "type": "integer",
+                "description": "Same minimum listing span counted in decision-timeframe bars. -1 disables; mutually exclusive with min_listing_days.",
                 "minimum": -1,
                 "maximum": 10000
               },
               "min_listing_days": {
                 "type": "integer",
+                "description": "Minimum visible listing span in days before a candidate may enter. Default 14, -1 disables; mutually exclusive with min_age_bars.",
                 "minimum": -1,
                 "maximum": 10000
               },
               "mode": {
                 "type": "string",
+                "description": "rolling_liquid_top (alias liquid_top) ranks candidates by trailing quote volume and keeps the top_n; members (alias index_members) takes every eligible member of group without ranking; static turns the rolling universe off. Left empty, a config with top_n counts as rolling_liquid_top and one with only group or exclude_groups as members.",
                 "enum": [
                   "rolling_liquid_top",
                   "liquid_top",
+                  "members",
+                  "index_members",
                   "static"
                 ]
               },
               "reconstitute_bars": {
                 "type": "integer",
+                "description": "Re-ranking interval counted in decision-timeframe bars. Exclusive with reconstitute_days and schedule.",
                 "minimum": 1,
                 "maximum": 10000
               },
               "reconstitute_days": {
                 "type": "integer",
+                "description": "Days between universe re-rankings. Default 30 when no reconstitution key is set; exactly one of reconstitute_days, reconstitute_bars and schedule may be given.",
                 "minimum": 1,
                 "maximum": 10000
               },
               "schedule": {
                 "type": "string",
+                "description": "Re-rank on calendar boundaries instead of a fixed interval: daily, weekly (ISO week) or monthly, all in UTC. Exclusive with reconstitute_days and reconstitute_bars.",
                 "enum": [
                   "daily",
                   "weekly",
@@ -4127,10 +4729,12 @@
               },
               "top_n": {
                 "type": "integer",
+                "description": "Number of names kept at each reconstitution, 1 to 10000. Required for rolling_liquid_top; must not be set with static.",
                 "minimum": 1,
                 "maximum": 10000
               }
             },
+            "description": "Alias of universe, with identical keys and behavior. Setting both universe and rolling_universe is an error.",
             "additionalProperties": false
           },
           "run_timeframes": {
@@ -4151,62 +4755,79 @@
             "properties": {
               "adjustment_version": {
                 "type": "string",
+                "description": "Label of the price adjustment applied to the data, recorded in the manifest lineage. Defaults to raw (unadjusted).",
                 "minLength": 1
               },
               "decision_time": {
                 "type": "integer",
+                "description": "Visibility cutoff of a snapshot in epoch milliseconds. Overwritten by the engine at every decision, so a configured value has no effect on a run.",
                 "minimum": 0
               },
               "grid_time": {
                 "type": "integer",
+                "description": "Logical decision grid time in epoch milliseconds. Overwritten by the engine at every decision, so a configured value has no effect on a run.",
                 "minimum": 0
               },
               "replay_time": {
                 "type": "integer",
+                "description": "Any non-zero value makes visibility also require the local ingest time of each row to be within the cutoff (replay what the system actually knew); the value itself is replaced by the decision time. 0 (default) ignores ingest time.",
                 "minimum": 0
               },
               "schemas": {
-                "type": "object"
+                "type": "object",
+                "description": "Map of source name to schema hash; rows of a source without a declared schema are rejected. Derived from archive field types when omitted."
               },
               "sid_map": {
-                "type": "object"
+                "type": "object",
+                "description": "Map of SID to stable symbol name; every SID in the pools needs an entry. Missing entries of an archive are derived from its records."
               },
               "source_versions": {
-                "type": "object"
+                "type": "object",
+                "description": "Map of source name to expected data version; a row carrying a different version is rejected. Derived from the archive when omitted."
               },
               "universe": {
                 "type": "object",
                 "properties": {
                   "evaluation": {
-                    "type": "array"
+                    "type": "array",
+                    "description": "SIDs scored by research labels and IC evaluation, and written to the panel. The production assembly sets it equal to investable."
                   },
                   "investable": {
-                    "type": "array"
+                    "type": "array",
+                    "description": "SIDs the strategy may hold; the pool targets are built from and the one reduced when data goes missing. Each must exist in sid_map."
                   },
                   "reference": {
-                    "type": "array"
+                    "type": "array",
+                    "description": "SIDs used as the population for cross-sectional statistics (ranks, z-scores). May include assets that are not investable, such as a benchmark."
                   },
                   "static": {
-                    "type": "boolean"
+                    "type": "boolean",
+                    "description": "true marks the membership as fixed, which the manifest flags as a survivorship-bias risk; it is ignored once a rolling universe is enabled."
                   },
                   "tracked": {
-                    "type": "array"
+                    "type": "array",
+                    "description": "SIDs whose quotes are followed for position monitoring even when not investable. Each needs a sid_map entry."
                   },
                   "tradable": {
-                    "type": "array"
+                    "type": "array",
+                    "description": "SIDs that can be traded on the execution side. The production assembly sets it equal to investable."
                   },
                   "version": {
                     "type": "string",
+                    "description": "Identifier of this universe, required for a snapshot and recorded in the manifest. An archive run without one gets archive-static.",
                     "minLength": 1
                   }
                 },
+                "description": "Asset pools of the run (investable, reference, tradable, evaluation, tracked) with a version label. For an archive run omitted pools default to every SID found in the file.",
                 "additionalProperties": false
               },
               "visibility_policy": {
                 "type": "string",
+                "description": "Point-in-time rule deciding which row revisions are visible. Defaults to available-at for an archive; database storage takes it from data.pit_policy.",
                 "minLength": 1
               }
             },
+            "description": "Declares the lineage of the input data (universe, SID map, schemas, source versions, visibility). For an archive run missing parts are derived by scanning the file; for database storage the engine fills them.",
             "additionalProperties": false
           },
           "stake_rate": {
@@ -4218,7 +4839,7 @@
             "minimum": 0
           },
           "stop_loss": {
-            "description": "Stop loss (number as a fraction, or a map)."
+            "description": "Default stop loss as a fraction of the entry price, without leverage: a number such as 0.05 or a string such as 5%; must be \u003e 0, and a stop given on an individual order wins. A map is not accepted."
           },
           "strat_perf": {
             "type": [
@@ -4238,7 +4859,7 @@
                   "boolean",
                   "null"
                 ],
-                "description": "Enable performance based sizing."
+                "description": "Scale the order size of each strategy job by its recent performance score; the policy-level strat_perf wins over the top-level one, and nothing is scaled while either is absent or disabled."
               },
               "max_od_num": {
                 "type": [
@@ -4269,11 +4890,12 @@
                 "description": "Minimum orders before the performance counts (min 5)."
               }
             },
-            "description": "Performance based sizing for this policy.",
+            "description": "Performance based sizing for this policy only; takes precedence over the top-level strat_perf. See strat_perf.",
             "additionalProperties": false
           },
           "terminal_settlement_source": {
             "type": "string",
+            "description": "Name of the data source whose records settle instruments at final delivery. Only valid for events or weights replay; must differ from the price, funding and option-expiry sources, and live trading rejects it.",
             "minLength": 1
           },
           "timeframes": {
@@ -4293,13 +4915,15 @@
                 "type": [
                   "object",
                   "null"
-                ]
+                ],
+                "description": "Settings passed to the producer; only valid together with producer."
               },
               "back_period": {
                 "type": [
                   "string",
                   "null"
-                ]
+                ],
+                "description": "Look-back window of the ranking as a number plus unit (e.g. 20d, 4h), counted in the market trading days; needs top_by."
               },
               "filters": {
                 "type": [
@@ -4316,10 +4940,12 @@
                       "type": [
                         "string",
                         "null"
-                      ]
+                      ],
+                      "description": "Registered name of the pair filter (e.g. AgeFilter, VolumePairFilter); the other keys of the item are its settings."
                     }
                   }
-                }
+                },
+                "description": "Pair filters applied in order after the producer and the ranking (each needs name; other keys are the filter settings)."
               },
               "future": {
                 "type": [
@@ -4331,25 +4957,29 @@
                     "type": [
                       "integer",
                       "null"
-                    ]
+                    ],
+                    "description": "Keep only the N nearest contracts in chain mode; 0 = all. Not allowed in main mode."
                   },
                   "min_days": {
                     "type": [
                       "integer",
                       "null"
-                    ]
+                    ],
+                    "description": "Drop contracts expiring within N days in chain mode; 0 = keep all. Not allowed in main mode."
                   },
                   "mode": {
                     "type": [
                       "string",
                       "null"
-                    ]
+                    ],
+                    "description": "main = dominant contract of each product (default; continuous contract when the market has one); chain = listed contracts ascending by expiry."
                   },
                   "product": {
                     "type": [
                       "string",
                       "null"
-                    ]
+                    ],
+                    "description": "Single product code (e.g. rb, ES); at least one of product/products is required."
                   },
                   "products": {
                     "type": [
@@ -4361,33 +4991,39 @@
                         "string",
                         "null"
                       ]
-                    }
+                    },
+                    "description": "Several product codes; merged with product, de-duplicated in written order."
                   }
-                }
+                },
+                "description": "Futures product producer (contract chain of the data venue); see the future sub-keys."
               },
               "index": {
                 "type": [
                   "string",
                   "null"
-                ]
+                ],
+                "description": "Index id whose members at the refresh time are the candidates (e.g. 000300.SH); members change over time in backtests."
               },
               "max": {
                 "type": [
                   "integer",
                   "null"
-                ]
+                ],
+                "description": "Keep the first N after ranking; 0 = no limit. Needs top_by to rank."
               },
               "min_value": {
                 "type": [
                   "number",
                   "null"
-                ]
+                ],
+                "description": "Drop candidates whose average turnover is below this, in the account base currency (units for top_by volume); needs top_by."
               },
               "producer": {
                 "type": [
                   "string",
                   "null"
-                ]
+                ],
+                "description": "Name of a producer registered with goods.RegisterProducer (or a pair filter that can produce, e.g. MembershipFilter)."
               },
               "symbols": {
                 "type": [
@@ -4399,13 +5035,15 @@
                     "string",
                     "null"
                   ]
-                }
+                },
+                "description": "Explicit instrument list producer; an unknown name is an error. At most one of symbols/index/future/producer."
               },
               "top_by": {
                 "type": [
                   "string",
                   "null"
-                ]
+                ],
+                "description": "Rank candidates by average turnover over back_period from stored bars: amount / quote (quote-currency turnover) / volume; empty = no ranking."
               }
             },
             "description": "Universe overriding the one of the policy markets."
@@ -4473,7 +5111,7 @@
             "boolean",
             "null"
           ],
-          "description": "Enable signal push."
+          "description": "Push filled order legs of a real-money live run to bansite signals for copy trading; needs secret, and is never active in backtests or dry_run."
         },
         "max_delay_secs": {
           "type": [
@@ -4557,7 +5195,7 @@
             "boolean",
             "null"
           ],
-          "description": "Enable performance based sizing."
+          "description": "Scale the order size of each strategy job by its recent performance score; the policy-level strat_perf wins over the top-level one, and nothing is scaled while either is absent or disabled."
         },
         "max_od_num": {
           "type": [

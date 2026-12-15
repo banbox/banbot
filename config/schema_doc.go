@@ -75,9 +75,20 @@ func ReferenceMarkdown(lang string) string {
 	} else {
 		b.WriteString("#### Factor engine advanced sections\n\n`data`, `execution`, the execution keys of `accounts.<name>` and the factor keys of a policy are validated against built-in tables (unknown keys, null values, wrong types and out-of-range values are rejected at load time).\n\n")
 	}
-	b.WriteString("| Section | Keys |\n| --- | --- |\n")
+	docs := advancedDocs()
+	if zh {
+		b.WriteString("| 区块 | 键 | 说明 |\n| --- | --- | --- |\n")
+	} else {
+		b.WriteString("| Section | Key | Description |\n| --- | --- | --- |\n")
+	}
 	for _, section := range advancedSections() {
-		fmt.Fprintf(&b, "| `%s` | `%s` |\n", section.Name, strings.Join(section.Keys, "`, `"))
+		for _, key := range section.Keys {
+			doc := docs[section.Name+"."+key].En
+			if zh {
+				doc = docs[section.Name+"."+key].Zh
+			}
+			fmt.Fprintf(&b, "| `%s` | `%s` | %s |\n", section.Name, key, cell(doc))
+		}
 	}
 	b.WriteString("\n")
 	return b.String()

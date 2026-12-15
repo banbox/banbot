@@ -46,9 +46,9 @@ var OnCloseFails = []string{OnCloseFailHold, OnCloseFailRetryNextSession}
 // RollConfig is `markets.<label>.roll`.
 type RollConfig struct {
 	// Rule: lead (default), calendar or venue, see orm.RollRule.
-	Rule string `yaml:"rule,omitempty" mapstructure:"rule" schema:"enum=lead|calendar|venue hint" doc:"How the roll table is derived: lead, calendar or venue." doc_zh:"换月表推导规则"`
+	Rule string `yaml:"rule,omitempty" mapstructure:"rule" schema:"enum=lead|calendar|venue hint" doc:"How the roll table is derived: lead (default) trades the contract that leads in volume and open interest, calendar the rank-th nearest unexpired contract, venue the main contract the venue names; empty = lead." doc_zh:"换月表推导规则：lead（默认）交易成交量与持仓量领先的合约，calendar 交易第 rank 近的未到期合约，venue 使用场所给出的主力合约；为空即 lead"`
 	// Rank: 1 = dominant / front contract (default), 2 = second dominant / second nearest, ...
-	Rank int `yaml:"rank,omitempty" mapstructure:"rank" schema:"min=0" doc:"Contract rank to follow." doc_zh:"跟踪的合约序号"`
+	Rank int `yaml:"rank,omitempty" mapstructure:"rank" schema:"min=0" doc:"Which contract to follow: 1 = dominant / front contract, 2 = second dominant / second nearest expiry, and so on (0 = 1)." doc_zh:"跟踪第几个合约：1 为主力/最近月合约，2 为次主力/次近月，依此类推（0 即 1）"`
 	// LeadDays: trading days another contract must lead in both volume and open interest before the switch
 	// (default 1).
 	LeadDays int `yaml:"lead_days,omitempty" mapstructure:"lead_days" schema:"min=0" doc:"Lead rule: trading days another contract must lead in both volume and open interest before the roll switches to it (0 = 1)." doc_zh:"lead 规则：其他合约的成交量和持仓量都需连续领先多少个交易日才换月（0 即 1）"`
@@ -56,7 +56,7 @@ type RollConfig struct {
 	ExpiryDays int `yaml:"expiry_days,omitempty" mapstructure:"expiry_days" schema:"min=0" doc:"0 = off. N > 0 also rolls to a later contract once the held contract is within N trading days of its expiry." doc_zh:"0 为关闭；N > 0 时，持有合约距到期不足 N 个交易日也换到更晚到期的合约"`
 	// GuardDays is the expiry safety net: a position still open in a contract GuardDays trading days before its
 	// expiry or later is closed (never left to physical delivery). 0 = DefaultGuardDays, negative = off.
-	GuardDays int `yaml:"guard_days,omitempty" mapstructure:"guard_days" doc:"Guard window in days." doc_zh:"保护窗口天数"`
+	GuardDays int `yaml:"guard_days,omitempty" mapstructure:"guard_days" doc:"Expiry safety net in trading days: a position still open in a contract this many trading days before its expiry or later is closed instead of going to delivery (0 = the default, negative = off)." doc_zh:"到期保护的交易日数：持仓合约距到期不足该交易日数（含到期后）仍未平仓时强制平仓，避免进入交割（0 即默认值，负数为关闭）"`
 	// CloseRetryBars: the close of the old contract at a roll is attempted on the roll bar and, while the old
 	// contract cannot take it (locked against the closing side at a price limit, suspended, outside a tradable
 	// session, or refused by the venue for a reason that can pass), on each following bar of the series' timeframe,

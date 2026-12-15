@@ -6,16 +6,16 @@ import (
 )
 
 type HistoricalCoverageRange struct {
-	StartMS int64 `yaml:"start_ms" mapstructure:"start_ms"`
-	StopMS  int64 `yaml:"stop_ms" mapstructure:"stop_ms"`
+	StartMS int64 `yaml:"start_ms" mapstructure:"start_ms" doc:"Range start in Unix ms (inclusive, not negative)." doc_zh:"区间起点毫秒时间戳（含，非负）"`
+	StopMS  int64 `yaml:"stop_ms" mapstructure:"stop_ms" doc:"Range end in Unix ms (exclusive); must be after start_ms and not after baseline_end_ms." doc_zh:"区间终点毫秒时间戳（不含）；须晚于 start_ms 且不晚于 baseline_end_ms"`
 }
 
 type HistoricalCoverageConfig struct {
-	BaselineEndMS         int64                                           `yaml:"baseline_end_ms" mapstructure:"baseline_end_ms"`
-	HistoricalResultEndMS int64                                           `yaml:"historical_result_end_ms,omitempty" mapstructure:"historical_result_end_ms"`
-	Bars                  map[string]map[string][]HistoricalCoverageRange `yaml:"bars" mapstructure:"bars"`
-	PhysicalBars          map[string]map[string][]HistoricalCoverageRange `yaml:"physical_bars,omitempty" mapstructure:"physical_bars"`
-	ListingPrefixes       map[string]map[string][]HistoricalCoverageRange `yaml:"listing_prefixes" mapstructure:"listing_prefixes"`
+	BaselineEndMS         int64                                           `yaml:"baseline_end_ms" mapstructure:"baseline_end_ms" doc:"Unix ms end of the archived history baseline (exclusive); must be after the backtest start and not after its end. Bars at or after it are allowed for symbols/timeframes listed in bars." doc_zh:"历史基线结束的毫秒时间戳（不含）；须晚于回测起点且不晚于终点。bars 中已列出的品种/周期在此之后的 bar 视为允许"`
+	HistoricalResultEndMS int64                                           `yaml:"historical_result_end_ms,omitempty" mapstructure:"historical_result_end_ms" doc:"Optional Unix ms end of the historical result; 0 = unset, otherwise between baseline_end_ms and the backtest end." doc_zh:"可选的历史结果结束毫秒时间戳，0=未设置，否则须在 baseline_end_ms 与回测终点之间"`
+	Bars                  map[string]map[string][]HistoricalCoverageRange `yaml:"bars" mapstructure:"bars" doc:"Authorized logical bars as symbol -> timeframe -> [start_ms, stop_ms) ranges; required, overlapping ranges are merged and must end by baseline_end_ms." doc_zh:"已授权的逻辑 K 线区间：品种 -> 周期 -> [start_ms, stop_ms)；必填，重叠区间会合并且须不晚于 baseline_end_ms"`
+	PhysicalBars          map[string]map[string][]HistoricalCoverageRange `yaml:"physical_bars,omitempty" mapstructure:"physical_bars" doc:"Evidence of the physical bars stored, same shape as bars; validated and carried per symbol, not used by the bar allow check." doc_zh:"实际物理表 K 线的证据，结构同 bars；仅校验并按品种携带，不参与 K 线放行判断"`
+	ListingPrefixes       map[string]map[string][]HistoricalCoverageRange `yaml:"listing_prefixes" mapstructure:"listing_prefixes" doc:"Evidence of the listing prefix of new symbols, same shape as bars; validated and carried per symbol, not used by the bar allow check." doc_zh:"新上市品种的上市前缀证据，结构同 bars；仅校验并按品种携带，不参与 K 线放行判断"`
 }
 
 func (c *HistoricalCoverageConfig) Normalize(runRange *TimeTuple) error {
