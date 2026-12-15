@@ -408,7 +408,7 @@
 
 | 任务 | 内容 | 状态 | 备注 |
 |---|---|---|---|
-| W26-LOOKUP | bansite 请求 40：banexg 按 client id 查单的声明改为可区分“明确不能”与“未声明”。`ClientOrderTraits` 的 `LookupByClientID`/`LookupClosed`（两个 bool）换成 `Lookup`（`any`/`unspecified`/`open`/`none`/空=未知）、`LookupWindow`（有成交的已结订单的最短官方保留期）、`LookupEvidence`/`LookupSource`/`LookupRetrieved`/`LookupNote`；新增 `CanLookupByClientID()`、`NotFoundProvesAbsent(age)`（仅 `any` 且证据为 `documented` 且在保留期内为真）。35 个场所逐一按适配器端点与官方文档重新声明：`any` 13、`unspecified` 4、`open` 5、`none` 6、未知 7，证据 `documented` 17、`inferred` 11、`unknown` 7。binance/aster 的 `FetchOrder` 只带客户端 id 时不再发送空 `orderId`（只发 `origClientOrderId`，期权 `clientOrderId`；两者都没有直接返回 `CodeParamRequired`），现按 `any` 声明；其余适配器已是“二选一”写法，无同类问题。banbot 无代码改动（不读这些字段）。全部依据官方文档，未做任何带凭据的真实请求 | 完成（banexg） | 站点锁定的声明黄金表需重新生成；`LookupWindow` 为 0 表示文档未写保留期而非“无限” |
+| W26-LOOKUP | bansite 请求 40：banexg 按 client id 查单的声明改为可区分“明确不能”与“未声明”。`ClientOrderTraits` 的 `LookupByClientID`/`LookupClosed`（两个 bool）换成 `Lookup`（`any`/`unspecified`/`open`/`none`/空=未知）、`LookupWindow`（有成交的已结订单的最短官方保留期）、`LookupEvidence`/`LookupSource`/`LookupRetrieved`/`LookupNote`；新增 `CanLookupByClientID()`、`NotFoundProvesAbsent(age)`（仅 `any` 且证据为 `documented` 且保留期有文档并在其内为真，目前只有 bybit 7 天）。35 个场所逐一按适配器端点与官方文档重新声明：`any` 13、`unspecified` 4、`open` 5、`none` 6、未知 7，证据 `documented` 17、`inferred` 11、`unknown` 7。binance/aster 的 `FetchOrder` 只带客户端 id 时不再发送空 `orderId`（只发 `origClientOrderId`，期权 `clientOrderId`；两者都没有直接返回 `CodeParamRequired`），现按 `any` 声明；其余适配器已是“二选一”写法，无同类问题。banbot 无代码改动（不读这些字段）。全部依据官方文档，未做任何带凭据的真实请求 | 完成（banexg） | 站点锁定的声明黄金表需重新生成；`LookupWindow` 为 0 表示文档未写保留期而非“无限”（明确无限期用 `LookupWindowUnlimited`） |
 
 ## 运维记录
 
