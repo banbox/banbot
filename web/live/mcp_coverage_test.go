@@ -22,7 +22,7 @@ func TestLiveCoverageToolsAreLabelled(t *testing.T) {
 			t.Fatalf("%s description lacks the [live] marker: %q", tool.Name, tool.Description)
 		}
 	}
-	for _, name := range []string{"get_equity_curve", "get_today_stats", "get_statistics", "get_group_stats", "get_task_pairs",
+	for _, name := range []string{"get_equity_curve", "get_strategy_equity", "get_today_stats", "get_statistics", "get_group_stats", "get_task_pairs",
 		"list_incomes", "get_exchange_positions", "get_close_preview", "refresh_wallet", "start_trade_download",
 		"get_trade_download", "get_notification_status", "get_kline"} {
 		if !seen[name] {

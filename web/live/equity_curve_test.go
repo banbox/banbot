@@ -175,3 +175,106 @@ func TestDownsampleIndexesKeepsEndsAndExtremes(t *testing.T) {
 		t.Fatal("empty input")
 	}
 }
+
+type strategyEquityResp struct {
+	SchemaVersion int       `json:"schema_version"`
+	Currency      string    `json:"currency"`
+	Initial       float64   `json:"initial"`
+	Dates         []int64   `json:"dates"`
+	Equity        []float64 `json:"equity"`
+	Strategies    struct {
+		Series       map[string][]float64 `json:"series"`
+		Unattributed []float64            `json:"unattributed"`
+	} `json:"strategies"`
+	Markets struct {
+		Series       map[string][]float64 `json:"series"`
+		Unattributed []float64            `json:"unattributed"`
+	} `json:"markets"`
+	SumRule string `json:"sum_rule"`
+}
+
+func getStrategyEquity(t *testing.T, app *fiber.App, account, query string) (int, strategyEquityResp) {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodGet, "/strategy_equity"+query, nil)
+	req.Header.Set("X-Account", account)
+	resp, err := app.Test(req, 120000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var out strategyEquityResp
+	_ = json.NewDecoder(resp.Body).Decode(&out)
+	return resp.StatusCode, out
+}
+
+// GET /strategy_equity splits the bot curve of the account by strategy and market: each dimension's series plus its
+// unattributed remainder add up to the equity of every day, the live end point included.
+func TestStrategyEquitySumsToTheBotCurve(t *testing.T) {
+	app, deps, task := equityTestApp(t, false)
+	day := int64(86400000)
+	seedEquity(t, deps,
+		&ormo.EquitySnapshot{TaskID: task, TsMS: day / 2, BotPnL: 30, BotEquity: 1030, Currency: "USDT"},
+		&ormo.EquitySnapshot{TaskID: task, TsMS: day + day/2, BotPnL: 20, BotEquity: 1020, Currency: "USDT"},
+	)
+	_, conn, err := deps.Orders.Conn(context.Background(), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, o := range []struct {
+		strat  string
+		exitAt int64
+		profit float64
+	}{{"alpha", day - 10, 50}, {"beta", day - 5, -20}, {"alpha", day + day/5, -10}} {
+		res, err := conn.ExecContext(context.Background(), `insert into iorder (task_id, symbol, sid, timeframe, short, status, enter_tag, stop, init_price, quote_cost, exit_tag, leverage, enter_at, exit_at, strategy, stg_ver, max_pft_rate, max_draw_down, profit_rate, profit, info)
+			values (?, 'A/USDT', 1, '1h', 0, ?, '', 0, 0, 0, '', 1, 1, ?, ?, 1, 0, 0, 0, ?, '{}')`, task, ormo.InOutStatusFullExit, o.exitAt, o.strat, o.profit)
+		if err == nil {
+			var id int64
+			if id, err = res.LastInsertId(); err == nil {
+				// GetOrders only returns orders that have their entry leg
+				_, err = conn.ExecContext(context.Background(), `insert into exorder (task_id, inout_id, symbol, enter, order_type, order_id, side, create_at, price, average, amount, filled, status, fee, fee_quote, fee_type, update_at)
+					values (?, ?, 'A/USDT', 1, 'market', 'x', 'buy', 1, 1, 1, 1, 1, ?, 0, 0, '', 1)`, task, id, ormo.OdStatusClosed)
+			}
+		}
+		if err != nil {
+			conn.Close()
+			t.Fatal(err)
+		}
+	}
+	conn.Close()
+	code, se := getStrategyEquity(t, app, "acc", "")
+	if code != 200 || se.SchemaVersion != 1 || se.Currency != "USDT" || se.Initial != 1000 || len(se.Dates) < 2 || se.SumRule == "" {
+		t.Fatalf("resp: %d %+v", code, se)
+	}
+	if a, b := se.Strategies.Series["alpha"], se.Strategies.Series["beta"]; len(se.Dates) != 2 || a[0] != 50 || a[1] != 40 || b[1] != -20 {
+		t.Fatalf("series = %+v", se.Strategies.Series)
+	}
+	for i := range se.Dates {
+		for name, dim := range map[string]struct {
+			series map[string][]float64
+			rest   []float64
+		}{"strategies": {se.Strategies.Series, se.Strategies.Unattributed}, "markets": {se.Markets.Series, se.Markets.Unattributed}} {
+			sum := se.Initial + dim.rest[i]
+			for _, s := range dim.series {
+				sum += s[i]
+			}
+			if d := sum - se.Equity[i]; d > 1e-9 || d < -1e-9 {
+				t.Fatalf("%s[%d]: %v != equity %v", name, i, sum, se.Equity[i])
+			}
+		}
+	}
+	if code, _ := getStrategyEquity(t, app, "acc", "?start_ms=9&end_ms=3"); code != http.StatusBadRequest {
+		t.Fatalf("inverted range = %d", code)
+	}
+}
+
+// An account without a task has no history: an empty block, not an error.
+func TestStrategyEquityWithoutTaskIsEmpty(t *testing.T) {
+	deps := testHandlerDeps(t)
+	deps.Core.SetEnv(core.EnvProd)
+	app := fiber.New(fiber.Config{ErrorHandler: base.ErrHandler})
+	RegisterBotAPI(app, deps)
+	code, se := getStrategyEquity(t, app, "acc", "")
+	if code != 200 || se.SchemaVersion != 1 || len(se.Dates) != 0 {
+		t.Fatalf("no task: %d %+v", code, se)
+	}
+}

@@ -12,6 +12,7 @@ import (
 	"github.com/banbox/banbot/core"
 	accountpkg "github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/factor/runner"
+	"github.com/banbox/banbot/opt/metrics"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/web/base"
 	"github.com/banbox/banbot/web/live/common"
@@ -70,6 +71,14 @@ func (h *Dashboard) statusOps() []op.Op {
 				return h.ReadEquityCurve(ctx, account, portfolio.EquityCurveArgs{Kind: in.Kind, Start: in.StartMS, Stop: in.EndMS,
 					MaxPoints: cmpDefault(in.MaxPoints, portfolio.EquityDefaultPoints)})
 			}),
+		common.AccountOp(h.Core, op.Meta{Name: "get_strategy_equity", Path: "/strategy_equity", Level: op.Read, Idempotent: true,
+			Summary: "Read the daily contribution of each strategy and each market to the account equity curve (schema_version 1: dates, equity, strategies and markets as series plus unattributed, which sum to equity minus initial). Use it to see which strategy or market made or lost the account's money"},
+			func(ctx context.Context, account string, in strategyEquityIn) (*metrics.StrategyEquity, error) {
+				if h.UnboundAccount(account) {
+					return nil, errs.NewMsg(core.ErrBadConfig, common.ErrNoAccountBinding)
+				}
+				return h.ReadStrategyEquity(ctx, account, portfolio.StrategyEquityArgs{Start: in.StartMS, Stop: in.EndMS})
+			}),
 		common.AccountOp(h.Core, op.Meta{Name: "get_order_detail", Path: "/order_detail", Level: op.Read, Idempotent: true,
 			Summary: "Read one bot order for the selected account"}, h.orderDetail),
 		common.AccountOp(h.Core, op.Meta{Name: "get_order_lifecycle", Path: "/order_lifecycle", Level: op.Read, Idempotent: true,
@@ -119,6 +128,13 @@ func (in *equityCurveIn) Validate() error {
 	}
 	return common.LiveRange(in.StartMS, in.EndMS)
 }
+
+type strategyEquityIn struct {
+	StartMS int64 `json:"start_ms,omitempty" query:"start_ms" validate:"gte=0"`
+	EndMS   int64 `json:"end_ms,omitempty" query:"end_ms" validate:"gte=0"`
+}
+
+func (in *strategyEquityIn) Validate() error { return common.LiveRange(in.StartMS, in.EndMS) }
 
 func (h *Dashboard) hubDiagnostics(ctx context.Context, in execStatusIn) (ExecutionStatus, error) {
 	p, err := op.RequireAccount(ctx)
