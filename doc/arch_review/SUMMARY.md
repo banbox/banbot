@@ -96,7 +96,7 @@ bansite 对接请求与实测反馈推动的改动，逐条状态见 [../integra
 - 策略 SDK 信任边界：稳定 import 集合为符号级，唯一定义在 `internal/sdkset`（`tool sdk-imports --json` 导出）；引擎内核经不可伪造的 `internal/strathooks.Token` 门控；可达面守卫（`sdk_reach_test.go`）保证稳定符号到不了交易所句柄、完整配置、存储句柄与执行写入方；`factor/runner` 的文件访问经 `internal/fsroot`（`os.Root`）限定目录。
 - 实盘：owner 执行的账户开仓闸门（`GET/POST /api/bot/open_gate`、`entry_gate.allow_open`、拒绝码 `entries_closed`）；对账周期内到达的指令等待周期结束再裁决（`execution/account/reconcile_cycle.go`）；过期报价跳过当前 tick 而不冻结账户；Hub 账户读取器的缓存戳读原子镜像，不受后台轮询落盘影响。
 - 回测：`bt_compat: v0.9` 逐单复现 v0.9.7；无 `market_snapshot` 的离线回测由库内主表合成市场表；`detail.json` 增 `tfScoreMisses`、`annualDaysSource`、`dailyReturns`、`feeBreakdown`；`factor-analysis` 支持多 horizon、多空与组合输出；表达式诊断带位置（`expr.Diagnose`）。
-- 迁移工具：`tool config-upgrade`（保留注释与键序）、`tool migrate-strategy`（77 个真实旧策略语料，可编译下限 38）、`tool db-migrate --plan/--apply`。
+- 迁移工具：`tool config-upgrade`（保留注释与键序）、`tool migrate-strategy`（77 个真实旧策略语料，可编译下限 53；17 个样本在每个可构建版本上都不能编译，可转换的 60 个中 53 个）、`tool db-migrate --plan/--apply`。
 
 ### 目录重组
 
