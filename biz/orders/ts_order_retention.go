@@ -80,6 +80,7 @@ func (m *TSOrderMgr) forgetRetiredLocked(now int64) {
 			m.markDirtyLocked()
 		}
 	}
+	m.forgetRetiredCommandsLocked(now)
 }
 
 // unsettledOrdersLocked lists the order IDs that something outside the lot still refers to: a callback not yet
@@ -188,7 +189,8 @@ func (w *settleSweep) retire(pageComplete bool) {
 	if w.anySettled {
 		m.retireSettledLotsLocked(w.clock())
 	}
-	if len(m.Journal.Retired) > 0 {
+	m.retireCommandsLocked(w.clock())
+	if len(m.Journal.Retired) > 0 || len(m.Journal.RetiredCommands) > 0 {
 		m.forgetRetiredLocked(w.clock())
 	}
 }
