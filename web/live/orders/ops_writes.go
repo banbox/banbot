@@ -48,7 +48,7 @@ func (h *Orders) AccountWriteOps() []op.Op {
 
 // dashboardOnlyOps are the dashboard's trading routes; they are not MCP tools.
 func (h *Orders) DashboardOnlyOps() []op.Op {
-	return []op.Op{
+	return append(h.PositionModeOps(), []op.Op{
 		common.AccountWriteOp(h.Core, "trade", op.Meta{Name: "calc_profits", Path: "/calc_profits", Method: "POST", Level: op.Trade,
 			Summary: "Reprice the open bot orders at the latest exchange prices"},
 			func(ctx context.Context, account string, _ struct{}) (op.Ack, error) {
@@ -60,7 +60,7 @@ func (h *Orders) DashboardOnlyOps() []op.Op {
 			Summary: "Close an exchange position, or every position, with a market or limit order"}, h.closeExchangePosition),
 		common.AccountWriteOp(h.Core, "trade", op.Meta{Name: "delay_entry", Path: "/delay_entry", Method: "POST", Level: op.Trade,
 			Summary: "Pause new entries for a number of seconds"}, h.delayEntry),
-	}
+	}...)
 }
 
 func (h *Orders) calcProfits(acc string) error {

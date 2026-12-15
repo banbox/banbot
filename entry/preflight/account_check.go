@@ -3,6 +3,7 @@
 package preflight
 
 import (
+	"context"
 	"fmt"
 	"slices"
 	"sort"
@@ -27,6 +28,7 @@ type accCheckResult struct {
 	ipAny           bool
 	ipKnown         bool
 	posMode         string
+	posCheck        PositionModeCheck
 	acctMode        string
 	acctLv          string
 	marginMode      string
@@ -120,7 +122,7 @@ func checkLiveAccounts(deps *biz.RuntimeDeps) map[string]string {
 			logger.Info("live account check: no trading venue, nothing to check", zap.String("account", account))
 			continue
 		}
-		results := checkAccountTypes(deps.Context(), lang, account, sessions, wallet, settleCoins, loaded)
+		results := checkAccountTypes(deps.Context(), lang, account, sessions, wallet, settleCoins, loaded, cfg.PositionModeOf(account))
 		var errors []string
 		for _, one := range results {
 			logger.Info("live account check", zap.String("account", account), zap.String("market_type", one.MarketType),
@@ -193,6 +195,12 @@ type AccountCheckReport struct {
 	AccountMode string
 	// MarginMode is banexg.MarginCross, banexg.MarginIsolated or "mixed", empty when unknown.
 	MarginMode string
+	// PositionPolicy is accounts.<name>.position_mode of the check (oneway, hedge or auto); PositionEffective the
+	// mode the account trades in, "" when the policy does not accept the reported mode or no position mode applies.
+	PositionPolicy    string
+	PositionEffective string
+	// PositionIssue is why the position mode fails the check (typed, also in Errors); nil when it passes.
+	PositionIssue *PositionModeIssue
 	// TradeAllowed, WithdrawAllowed and IPAny are the key permissions the venue reports.
 	TradeAllowed    *bool
 	WithdrawAllowed *bool
@@ -201,11 +209,12 @@ type AccountCheckReport struct {
 
 // CheckAccount runs the startup checks (trade permission, withdraw/IP warnings, balance against expected wallet
 // amounts, account access capability) for one account on one venue session and reports the result without side
-// effects such as notifications or NoTrade flags.
-func CheckAccount(exchange banexg.Venue, account string, expected map[string]float64, settleCoins []string, marginAware bool) AccountCheckReport {
+// effects such as notifications or NoTrade flags. positionPolicy is accounts.<name>.position_mode ("" = oneway):
+// a position mode the policy does not accept is an error of the report.
+func CheckAccount(exchange banexg.Venue, account string, expected map[string]float64, settleCoins []string, marginAware bool, positionPolicy string) AccountCheckReport {
 	// texts in the default language: the caller has no runtime configuration
 	const lang = ""
-	return accountReport(lang, account, runAccountCheck(lang, exchange, account, expected, settleCoins, marginAware))
+	return accountReport(lang, account, runAccountCheck(lang, exchange, account, expected, settleCoins, marginAware, positionPolicy))
 }
 
 func accountReport(lang, account string, res *accCheckResult) AccountCheckReport {
@@ -216,11 +225,12 @@ func accountReport(lang, account string, res *accCheckResult) AccountCheckReport
 		return &value
 	}
 	return AccountCheckReport{Errors: res.errors, Warns: res.warns, PosMode: res.posMode, Summary: buildAccSummary(lang, account, res),
-		AccountMode: res.acctMode, MarginMode: res.marginMode, TradeAllowed: known(res.tradeKnown, res.tradeAllowed),
+		AccountMode: res.acctMode, MarginMode: res.marginMode, PositionPolicy: res.posCheck.Policy, PositionEffective: res.posCheck.Effective,
+		PositionIssue: res.posCheck.Issue, TradeAllowed: known(res.tradeKnown, res.tradeAllowed),
 		WithdrawAllowed: known(res.withdrawKnown, res.withdrawAllowed), IPAny: known(res.ipKnown, res.ipAny)}
 }
 
-func runAccountCheck(lang string, exchange banexg.Venue, account string, expected map[string]float64, settleCoins []string, marginAware bool) *accCheckResult {
+func runAccountCheck(lang string, exchange banexg.Venue, account string, expected map[string]float64, settleCoins []string, marginAware bool, positionPolicy string) *accCheckResult {
 	res := &accCheckResult{balanceSummary: balanceUnknownSummary(lang)}
 	balances := fetchAccountBalance(lang, exchange, account, res)
 	if balances != nil {
@@ -239,8 +249,16 @@ func runAccountCheck(lang string, exchange banexg.Venue, account string, expecte
 	if res.marginMode == "" && marginAware {
 		res.marginMode = fetchMarginModeFromPositions(exchange, account, settleCoins)
 	}
+	checkPositionMode(res, exchange, account, positionPolicy)
 	if res.tradeKnown && !res.tradeAllowed {
 		res.errors = append(res.errors, accMsg(lang, "no_trade_permission", "No trading permission"))
+	}
+	if err == nil && !res.tradeKnown {
+		// Decision: an unknown trading permission does not stop a start. The venue reports no permission (or the
+		// report is incomplete), and a key without it only makes orders fail, loudly and typed, at the venue; a
+		// start that required the answer would block every venue that has no permission endpoint. It is a typed
+		// warning, so check-account and the start log show it.
+		res.warns = append(res.warns, accMsg(lang, "trade_permission_unknown", "[trade_permission_unknown] The venue did not report the trading permission of the key; orders are refused by the venue if it lacks it"))
 	}
 	if res.withdrawKnown && res.withdrawAllowed {
 		res.warns = append(res.warns, accMsg(lang, "withdraw_permission_enabled", "Withdrawals enabled"))
@@ -249,6 +267,26 @@ func runAccountCheck(lang string, exchange banexg.Venue, account string, expecte
 		res.warns = append(res.warns, accMsg(lang, "ip_any_warning", "IP restriction: any"))
 	}
 	return res
+}
+
+// checkPositionMode applies the account's position-mode policy to the position mode the venue reports (the
+// access report, else the venue's own position-mode call): the single place every live path and `tool
+// check-account` get their verdict from. Sessions without a position mode (spot, margin, options) are not
+// checked.
+func checkPositionMode(res *accCheckResult, exchange banexg.Venue, account, policy string) {
+	if marketType := sessionMarketType(exchange); exchange == nil || marketType != "" && !contractSession(marketType) {
+		res.posCheck = PositionModeCheck{Policy: normalizedPolicy(policy)}
+		return
+	}
+	if res.posMode == "" {
+		if mode, err := ReadPositionMode(context.Background(), exchange, account); err == nil {
+			res.posMode = mode
+		}
+	}
+	res.posCheck = EvaluatePositionMode(policy, res.posMode, exchange)
+	if issue := res.posCheck.Issue; issue != nil {
+		res.errors = append(res.errors, "["+issue.Code+"] "+issue.Message)
+	}
 }
 
 func fetchAccountBalance(lang string, exchange banexg.Venue, account string, res *accCheckResult) *banexg.Balances {

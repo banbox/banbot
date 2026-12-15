@@ -33,6 +33,7 @@
 | `universe`（别名 `rolling_universe`，也可写在 `portfolio.universe`） | 成分宇宙 `{mode: members（别名 index_members）, group: "index:000300.SH", exclude_groups: ["flag:risk_warning"]}`：逐网格取 `group` 当时的全部成分、排除属于任一 `exclude_groups` 的标的（只写 `group` 不写 `mode`/`top_n` 即此模式；`rolling_liquid_top` 也接受这两个键，只在合格成分内排名）。时点滚动流动性宇宙重组：`{mode: rolling_liquid_top, top_n, lookback_days|lookback_bars, min_listing_days|min_age_bars, reconstitute_days|reconstitute_bars|schedule, always_include}`；默认 `lookback_days: 30`（优先 `quote`，回退 `close*volume`）、`min_listing_days: 14`（`<0` 关闭）、`reconstitute_days: 30`（或 `schedule: daily|weekly|monthly` UTC），在候选超集 `pairs` 上严格按 `≤ t` 可见 K 线定时重选前 `top_n` 进入 `Investable`，未入选但已上市候选后台预热时序指标，退池持仓在下一步自动平仓至 0 |
 | `initial_nav` | 策略初始 NAV（正数）；缺省 `wallet_amounts[manifest.currency]`，无则 10000；再乘 `capital_weight` |
 | `max_records` | 每批最大记录数，缺省 100000；被 `data.max_records` 覆盖 |
+| `screen` | 选股漏斗 `{steps: [{name, expr}], rank: {expr, order: asc\|desc（默认 desc）}, top, detail}`；步骤名 `[a-z][a-z0-9_]*`（至多 32 步），`rank` 与 `top` 同现；见 7.1 `screen` |
 | `expressions` `combo` `decision` `research` `portfolio` `manifest` `snapshot` | 见第 2 节、1.4–1.6、4.2、1.9 |
 | `pairs` `time_range` `base_currency` | 同通用配置；存储回放中策略级 `pairs` 决定静态标的池 |
 
@@ -142,6 +143,8 @@ expressions:
 - `banbot validate|explain --spec f.yml` 输出相同，JSON 键 `schema_version diagnostics hash timeframe outputs nodes warmup retention inputs combine`；不验数据/账户。文件须单 YAML 文档、≤1 MiB、未知顶层键报错。
 - 诊断 `{severity, code, path, line, column, message}`：`path` 如 `outputs.alpha`/`lets.z`/`bindings.kline`/`params.k`，`line`/`column` 为公式文本内从 1 起的位置（属于声明本身时为 0）；`code`：`syntax`、`arity`、`unknown_function`、`unknown_binding`、`unknown_factor`、`unknown_param`、`invalid`（错误，编译在首个错误停止，至多一条）与 `unknown_field`（警告：字段不在该源内置列中，自定义列属正常，编译仍成功并出现在成功输出的 `diagnostics`）。失败时默认 stderr 输出 `Error: path:行:列: message`、退出码 1；加 `--json` 时成功为 `{"version":1,"data":{...}}`，失败为 `error.code = invalid_expression`、`error.details.diagnostics`，退出码 2。Go 进程内用 `expr.Diagnose(spec)`（返回 `[]expr.Diagnostic`，不读库）。
 - `banbot tool expr-catalog --json` 离线输出函数目录（调用形状的权威清单）：`functions[]{name aliases family signature doc inputs params[]{name kind} returns}`、`bar_families[]`（各表族 K 线字段、类型、重采样聚合）、`fundamentals[]`（标准基本面字段的报表、单位、符号、说明）。
+- `banbot factor-values --policy P --spec f.yml --sid N... --from T --to T [--max-rows N --max-days N] --json`：有界只读预览指定品种的因子值，经与运行相同的会话计算（回放比 `--from` 早一个预热段开始，所以值与运行的 panel 一致）；超出上限（100 个 sid、3660 天、20 万行）返回 `bounds_exceeded`。
+- `banbot screen --policy P --asof T [--from T] --json`：预览策略下的选股漏斗 `screen: {steps: [{name, expr}], rank: {expr, order}, top, detail}`（条件保留“表达式有效且 > 0”的品种；`rank`+`top` 取前 N；可用 `in_index`/`has_flag`/`member`）：按不晚于 `T` 的最后一次决策给出每步剩余数、剔除数、无效数与名单，不看未来；运行选出同一批品种（`screen-funnel` 诊断）。递归指标要逐位复现时让 `--from` 等于运行起点。
 - 标识符 `[A-Za-z_][A-Za-z0-9_]*`；binding 名不得用 `factor param label ts cs group mtf ref`。名字可前向引用，不允许环；未使用的声明也校验；禁用 `label.*`。
 - 限制：单表达式 ≤16 KiB，总 ≤256 KiB，AST ≤8192 节点，深度 ≤64，声明 ≤512，窗口 ≤10000。含 `"` 的表达式用 YAML 单引号：`'group.demean(x, "info", "sector")'`。
 - binding：`sampling` 缺省或 `source-events` 时 `timeframe` 须等于决策周期且 `max_age_ms=0`；`asof`/`asof-latest` 须 `max_age_ms>0`，慢频/event 源用它在字段叶节点采样到决策网格（叶节点 `asof` 后的窗口按**决策观察次数**计）；若需在慢频 K 线（如 `1d`、`4h`）上按原生源周期闭合 bar 推进指标再因果对齐到决策网格，用 `mtf.asof("1d", expr[, max_stale_ms])`（无需额外声明 `1d` binding）。跨周期未走 `asof` 或 `mtf.asof` 报 `cross-timeframe data requires asof sampling and positive max_age_ms`。
@@ -421,7 +424,7 @@ func (p *Plan) Hash/TimeFrame/Outputs/Inputs/ScopedInputs/ReferenceSymbols/Warmu
 - `banbot validate|explain --spec f.yml`：独立表达式编译（无数据、无账户）。
 - `banbot data archive --input records.jsonl --out chunk.gob [--schema s.yml] [--max-records N]`：冻结 VersionRecord JSON 行为归档。
 - `banbot research --config cfg.yml`：因子研究，输出面板行、`decision`、`evaluation`（成熟诊断）、摘要 JSON 行；不创建账户。
-- `banbot tool factor-analysis RUN_DIR --json`：读运行目录 `events.jsonl` 的 `evaluation` 事件（每决策每标签期限成熟后一条），输出 `strategies[]{strategy_id, evaluations, decisions, columns[], portfolio[], correlations}`；`columns[].labels[]` 含 `label horizon_ms sections matured_sections unmatured_sections mean_ic mean_rank_ic ic_ir rank_ic_ir mean_long_short long_short_ir quantile_means series[]`，按期限排序即 IC 衰减曲线；不可得的数值为 null。不连库、不重算因子；`research: {labels: []}` 时 `strategies` 为空。
+- `banbot tool factor-analysis RUN_DIR --json`：`RUN_DIR` 是 `research --out DIR` 或因子 `backtest --out DIR` 写出的运行目录（`run-manifest.json` 索引 `config.yml resolved.json events.jsonl run.json strategy-N.json`，`schema_version` 1；无清单的旧目录读 `events.jsonl`）；读运行目录 `events.jsonl` 的 `evaluation` 事件（每决策每标签期限成熟后一条），输出 `strategies[]{strategy_id, evaluations, decisions, columns[], portfolio[], correlations}`；`columns[].labels[]` 含 `label horizon_ms sections matured_sections unmatured_sections mean_ic mean_rank_ic ic_ir rank_ic_ir mean_long_short long_short_ir quantile_means series[]`，按期限排序即 IC 衰减曲线；不可得的数值为 null。不连库、不重算因子；`research: {labels: []}` 时 `strategies` 为空。
 - `banbot tool expr-catalog --json`：函数、K 线字段与基本面字段目录（见 2.1）。
 - `banbot backtest [--mode weights|events] --config cfg.yml [--out DIR]`：因子回测；`--separate` 不支持因子；`--mode weights` 要求有因子策略。
 - `banbot trade --dry-run --config cfg.yml`：因子/混合 Events 历史回放（强制 events；纯时序模拟仍用 `env: dry_run`）。

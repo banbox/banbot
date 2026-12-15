@@ -58,6 +58,7 @@ run_policy:
 | `decision` | 决策与成交时点：`latency_ms`（默认 1）、`expiry_ms`（默认 60000，须大于 `latency_ms`）、`max_pending`（默认 64）、`interval_ms`、`delay_ms`、`source_event_decisions`/`source`/`timeframe` |
 | `universe`（别名 `rolling_universe`） | 时点滚动流动性宇宙，见下文 |
 | `research` | `labels`、`label_wait_ms`、`panel` |
+| `screen` | 选股漏斗：条件、排名、前 N，见[选股漏斗](#选股漏斗) |
 | `manifest.costs` | `fee_rate`、`slippage_rate`、`funding_policy`、`funding_apr` |
 | `funding_source`、`initial_nav`、`max_records`、`archive` | 资金费流、初始净值、记录上限、不可变归档输入 |
 | `option_expiry_source`、`terminal_settlement_source` | 仅 events 回放：驱动期权到期与终止结算的数据源名，live 不接受 |
@@ -366,6 +367,32 @@ expressions:
 
 研究用的日频面板（`fpanel.PanelStore.FinPanel`、`fpanel.AlignBars`、`fpanel.PanelRank` 等）使用相同的对齐与陈旧规则，按参考日历的自然年分块缓存，新报告只使其发布时间之后的块失效。
 
+### 选股漏斗
+
+`screen` 在每次决策时逐步收窄可投资与可交易集合：条件、排名、前 N。它用与 `expressions` 相同的表达式语言（`kline.close`、`fin_*`、`member("index:000300.SH")`、`in_index(...)`、`has_flag(...)`、`ts.*`、`cs.*`），没有第二种语言。各步作为 `screen_<名称>` 和 `screen_rank` 列编进因子计划，因此读到的就是策略本身读到的时点数据。
+
+```yaml
+run_policy:
+  - name: Selected
+    engine: factor
+    factor:
+      expressions: {...}
+      screen:
+        detail: true             # 同时输出每步之后的名单
+        steps:                   # 条件：取值有效且 > 0 的品种保留
+          - {name: index, expr: 'in_index("000300.SH")'}
+          - {name: not_st, expr: '1 - has_flag("risk_warning")'}
+          - {name: liquid, expr: 'ts.sma(kline.volume, 20) > 1e6'}
+        rank: {expr: 'cs.zscore(ts.return(kline.close, 20))', order: desc}
+        top: 20                  # rank 与 top 必须同时出现
+```
+
+名称为 `[a-z][a-z0-9_]*`（至多 32 个字符、至多 32 步，`rank` 保留），且不能与 expressions 的输出重名。没有有效取值的品种（未上市、已退市、当时无数据）读到它的每个条件都通不过，并在剔除它的那一步计入 `invalid`。每次决策把 `Investable` 与 `Tradable` 收窄为选出的品种，并在决策事件上加 `screen-funnel` 诊断（`{schema_version, decision_time, steps[]{name kind expr remaining dropped invalid sids?}, selected}`，`sids` 仅 `detail: true` 时输出）；`screen_*` 列也会出现在 panel 与评估输出中。漏斗属于因子策略，不是 `markets.<标签>.universe` 的生成器。
+
+`bot screen --policy 名称 --asof T [--from T] --json` 无需运行即可预览：只读回放，止于不晚于 `T` 的最后一次决策，所以不读 `T` 之后的任何数据；输出每步的 `remaining`、`dropped`、`invalid` 与各步之后的名单（字段见 [CLI JSON 契约](./cli_json.md#因子会话查询)）。同一策略的运行在同一决策选出同一批品种。`ema` 这类递归指标取决于回放起点，要逐位复现请让 `--from` 等于运行起点。
+
+`bot factor-values --policy 名称 --spec formula.yml --sid 12 --sid 15 --from T --to T --json` 预览表达式文档在指定品种、有界窗口内的取值，经与运行相同的会话计算；品种数、天数、行数的上限与 `bounds_exceeded` 错误见同一节。
+
 ### 基本面字段
 
 标准字段（`fin_<报表>.<字段>`）由适配器统一到下表的单位与符号；来源发布的其他数值保存在 `extra` 中，按来源自己的单位，不在表内。`bot tool expr-catalog --json` 输出同一份清单，另含表达式函数的调用形状与各表族的 K 线字段（类型与重采样聚合规则）。
@@ -546,7 +573,7 @@ provider 选择顺序为 `--live-provider`、`accounts.<账户名>.live_provider
 
 因子引擎把 JSON lines 同时写到 stdout 和运行目录的 `events.jsonl`：panel 行（无 `Kind`，逐品种逐列；`research.panel: none` 时没有）、`decision`、`allocation-decision`、`target-accepted`、`allocation-accepted`、`nav`、每个已成熟标签期限的 `evaluation`，以及结尾的 `run-completed`（含 `Result`）。
 
-普通回测的运行目录由 `--out` 指定（缺省 `<datadir>/backtest/factor`，已存在则加 `_1`、`_2` 后缀），包含：
+因子运行目录由 `backtest --out` 或 `research --out` 指定（`backtest` 缺省 `<datadir>/backtest/factor`，已存在则加 `_1`、`_2` 后缀；`research` 不带 `--out` 时只输出 stdout，不写目录）。两个命令写同一种布局，包含：
 
 | 文件 | 内容 |
 | --- | --- |
@@ -554,6 +581,7 @@ provider 选择顺序为 `--live-provider`、`accounts.<账户名>.live_provider
 | `resolved.json` | 最终默认值及其来源 |
 | `events.jsonl` | 上述事件流 |
 | `strategy-N.json` | 第 N 个因子策略的运行产物 `{version, status, errors, result}` |
+| `run-manifest.json` | 目录索引 `{schema_version, kind: "factor_run", command, status, strategies, artifacts[{role, path}]}`；最后写入，只列出实际存在的产物。`role` 取 `config`、`resolved_config`、`events`、`result`、`strategy`（每个策略一项）、`account`（events 模式的账户目录）；新增字段或 role 不升 `schema_version`，重命名、删除或改义才升。读取方遇到不认识的版本拒绝读取 |
 | `run.json` | 汇总 `{Version, Status, Errors, Results[]}`，另有 `skipped_pairs`、`all_pairs_unavailable`（仅在出现时存在）；有 `Unresolved` 标签时 `Status` 为 `incomplete` |
 | `account-<account>/` | 仅 events 模式：`manifest.json` 与版本化 event/posting Gob 块（`chunk-NNNNNN.gob`） |
 
@@ -561,7 +589,7 @@ provider 选择顺序为 `--live-provider`、`accounts.<账户名>.live_provider
 
 ### 单因子分析
 
-`bot tool factor-analysis RUN_DIR --json` 读取运行目录 `events.jsonl` 里的 `evaluation` 事件，输出每个因子列、每个标签期限的 IC、Rank IC、五分位收益、多空序列和最高分位换手，以及组合层的毛/净收益、单边换手和因子相关矩阵。配置多个标签期限时各期限独立成熟：每个因子列的 `labels[]` 按 `horizon_ms` 排列，逐项 `mean_ic` 即 IC 衰减曲线；未成熟的决策只对该期限排除并计入 `unmatured_sections`；`portfolio[]` 给出各期限上目标权重的毛/净收益，`correlations` 给出因子列两两相关。不连数据库、不重算因子。字段见 [CLI JSON 契约](./cli_json.md#bot-tool-factor-analysis-json)。
+`bot tool factor-analysis RUN_DIR --json` 直接接受上述运行目录（`research --out` 或因子 `backtest --out`），按 `run-manifest.json` 找到 `events` 产物；没有清单的旧目录按 `events.jsonl`、`run/events.jsonl` 查找。它读取运行目录 `events.jsonl` 里的 `evaluation` 事件，输出每个因子列、每个标签期限的 IC、Rank IC、五分位收益、多空序列和最高分位换手，以及组合层的毛/净收益、单边换手和因子相关矩阵。配置多个标签期限时各期限独立成熟：每个因子列的 `labels[]` 按 `horizon_ms` 排列，逐项 `mean_ic` 即 IC 衰减曲线；未成熟的决策只对该期限排除并计入 `unmatured_sections`；`portfolio[]` 给出各期限上目标权重的毛/净收益，`correlations` 给出因子列两两相关。不连数据库、不重算因子。字段见 [CLI JSON 契约](./cli_json.md#bot-tool-factor-analysis-json)。
 
 ### 多空归因与大池输出
 

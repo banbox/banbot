@@ -182,7 +182,7 @@ Stop-Limit 入场、OCO 组、多级止盈和追踪止损在回测与实盘（�
 
 | 能力 | 状态 | 当前行为 |
 |---|---|---|
-| 对冲（双向）持仓模式 | 拒绝 | Hub 账户注册体检报错；持仓需为单向模式 |
+| 对冲（双向）持仓模式 | Binance（含 Aster）支持，由 `accounts.<名>.position_mode` 控制 | `oneway`（默认）只接受单向账户，`hedge` 只接受双向账户，`auto` 随账户。内嵌启动、Hub 注册与 `tool check-account` 使用同一规则并报告类型化问题（`position_mode_mismatch`、`position_mode_unsupported`、`position_mode_unknown`）。显式切换账户模式：Dashboard 看板「持仓模式」（需 `admin` 角色），或停机后 `bot tool position-mode --account <名> --set oneway\|hedge`；交易所要求没有持仓和挂单，切换后需重启机器人 |
 | 现货、股票、线性与反向合约（永续与现金交割合约） | 支持（按品种） | 账户按 `execution.instruments` 与场所元数据逐品种注册；一个账户一种结算币 |
 | 多腿期权、反向期权、结算币与账户不同的品种、无法解析标的的期权 | 拒绝（按品种） | 账户注册该品种时返回 unsupported 错误，期权见[期权与债券](./options_bonds.md) |
 | 测试网（`env: test`） | 拒绝 | 启动报 `testnet live trading is not supported by the execution path; use env: dry_run or prod`；执行路径（Hub 账户注册、纸面与实盘适配）尚未接入测试网，暂无排期；想在不动资金的情况下验证，用 `env: dry_run`（实时行情加 Hub 纸面账户），需要真实下单链路时用 `env: prod` 小额验证。`accounts.<name>.test` 凭据块可以声明，但运行计划检查在注册任何账户之前就拒绝 `env: test` |

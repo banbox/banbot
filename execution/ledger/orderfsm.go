@@ -98,6 +98,9 @@ func isTerminalState(s RealOrderState) bool {
 	return s == OrderFilled || s == OrderCanceled || s == OrderRejected
 }
 
+// Terminal reports whether the order has ended (filled, canceled or rejected): nothing of it rests at the venue.
+func (s RealOrderState) Terminal() bool { return isTerminalState(s) }
+
 // OrderStep is the transition function: (state, event, facts) -> (next state, effects). Each event has a
 // guard helper that returns the transition or the reason it is illegal in the order's state.
 func OrderStep(from RealOrderState, ev OrderEvent, f OrderFacts) (RealOrderState, OrderEffects, error) {

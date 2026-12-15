@@ -2,16 +2,24 @@ package tool
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
+	"io"
+	"io/fs"
 	"math"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"testing/fstest"
 
+	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/entry"
 	fcore "github.com/banbox/banbot/factor/core"
 	"github.com/banbox/banbot/factor/research"
 	"github.com/banbox/banbot/factor/runner"
+	"github.com/banbox/banbot/internal/testenv/factorfx"
 )
 
 func num(v float64) fcore.Numeric { return fcore.Numeric{Value: v, Validity: fcore.Valid} }
@@ -268,4 +276,90 @@ func TestFactorAnalysisReportsRunIssues(t *testing.T) {
 	if clean.Issues == nil || len(clean.Issues) != 0 {
 		t.Fatalf("a clean run reports an empty list, got %#v", clean.Issues)
 	}
+}
+
+// runDirFS is a factor run directory with a run-manifest.json indexing the given files.
+func runDirFS(t *testing.T, files map[string][]byte, manifest research.RunManifest) fstest.MapFS {
+	t.Helper()
+	dir := fstest.MapFS{}
+	for name, body := range files {
+		dir[name] = &fstest.MapFile{Data: body}
+	}
+	raw, err := json.Marshal(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir[research.RunManifestFile] = &fstest.MapFile{Data: raw}
+	return dir
+}
+
+// A run directory is read through its manifest and gives the same analysis as the legacy file lookup.
+func TestFactorAnalysisReadsRunManifest(t *testing.T) {
+	events := factorEvents(t, "s1", false)
+	want, err := analyzeFactorRun(fstest.MapFS{"events.jsonl": {Data: events}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// the manifest names the events artifact; a decoy events.jsonl at the root is not read
+	dir := runDirFS(t, map[string][]byte{"events.jsonl": []byte(`{"Kind":"decision"}` + "\n"), "stream/e.jsonl": events},
+		research.RunManifest{SchemaVersion: research.RunDirSchemaVersion, Kind: research.RunDirKind, Command: "research", Status: "complete",
+			Artifacts: []research.RunArtifact{{Role: research.RoleEvents, Path: "stream/e.jsonl"}}})
+	got, err := analyzeFactorRun(dir)
+	if err != nil || mustIndentJSONString(t, got) != mustIndentJSONString(t, want) {
+		t.Fatalf("manifest analysis differs (err=%v)", err)
+	}
+}
+
+func mustIndentJSONString(t *testing.T, v any) string { return string(mustIndentJSON(t, v)) }
+
+func TestFactorAnalysisRefusesBadRunManifest(t *testing.T) {
+	events := map[string][]byte{"events.jsonl": factorEvents(t, "s1", false)}
+	cases := map[string]research.RunManifest{
+		"version": {SchemaVersion: 99, Kind: research.RunDirKind},
+		"kind":    {SchemaVersion: 1, Kind: "other"},
+		"path":    {SchemaVersion: 1, Kind: research.RunDirKind, Artifacts: []research.RunArtifact{{Role: research.RoleEvents, Path: "../events.jsonl"}}},
+	}
+	for name, manifest := range cases {
+		_, err := analyzeFactorRun(runDirFS(t, events, manifest))
+		if !errors.Is(err, research.ErrBadRunManifest) {
+			t.Fatalf("%s: err = %v, want ErrBadRunManifest", name, err)
+		}
+	}
+	// a manifest without an events artifact is a missing file, not a silent fallback to events.jsonl
+	_, err := analyzeFactorRun(runDirFS(t, events, research.RunManifest{SchemaVersion: 1, Kind: research.RunDirKind}))
+	if !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("no events artifact: err = %v", err)
+	}
+}
+
+// `research --out` end to end: the directory it writes is read by factor-analysis directly, through its manifest.
+func TestFactorAnalysisReadsResearchOutDirectory(t *testing.T) {
+	dir, path := factorfx.FactorYAMLFixture(t)
+	out := filepath.Join(dir, "research-out")
+	process := entry.Process{Load: config.LoadOptions{NoDefault: true, Configs: config.ArrString{path}}}
+	if err := entry.Research(context.Background(), entry.RunOptions{Process: process, Out: out}, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	manifest, err := research.ReadRunManifest(os.DirFS(out))
+	if err != nil || manifest.Command != "research" || manifest.Status != runStatus(t, out) || manifest.Strategies != 1 || manifest.Find(research.RoleEvents) != "events.jsonl" {
+		t.Fatalf("manifest = %+v err = %v", manifest, err)
+	}
+	result, err := analyzeFactorRun(os.DirFS(out))
+	if err != nil || result.SchemaVersion != research.AnalysisSchemaVersion || result.Strategies == nil {
+		t.Fatalf("analysis = %+v err = %v", result, err)
+	}
+}
+
+// runStatus is the Status field of the run.json of a run directory.
+func runStatus(t *testing.T, dir string) string {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(dir, "run.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var run struct{ Status string }
+	if err := json.Unmarshal(raw, &run); err != nil || run.Status == "" {
+		t.Fatalf("run.json status: %v %s", err, raw)
+	}
+	return run.Status
 }

@@ -379,6 +379,16 @@ type Curve struct {
 		Real   []float64 `json:"real"`
 	} `json:"plots"`
 	DailyEquity [][2]float64 `json:"dailyEquity"`
+	// DailyReturns, AnnualDays and the AnnualReturn fields are detail.json's of the same name (opt.DetailExtras and
+	// opt.BTResult): the observation-day returns [UTC day end ms, fraction] and the annualisation the backend
+	// computed, so the UI shows them instead of recomputing. A report written before them leaves them null / zero.
+	DailyReturns       [][2]float64 `json:"dailyReturns"`
+	AnnualDays         float64      `json:"annualDays"`
+	AnnualDaysSource   string       `json:"annualDaysSource"`
+	AnnualReturnPct    *float64     `json:"annualReturnPct"`
+	AnnualReturnDays   int          `json:"annualReturnDays"`
+	AnnualReturnMethod string       `json:"annualReturnMethod"`
+	AnnualReturnReason string       `json:"annualReturnReason"`
 }
 
 // Curve reads the equity curve of a finished, non-separate backtest; (nil, nil) means it has none.

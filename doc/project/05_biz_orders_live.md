@@ -69,6 +69,7 @@
 
 | 文件 | 作用 |
 |---|---|
+| `biz/control/remote_position_mode.go` | `RemoteActionSetPositionMode`：交易所账户持仓模式的显式切换（执行体由调用方给出，经 `SharedAccountBorrow.SwitchPositionMode` 在账户 owner 内运行；审计字段 `position_mode`/`position_mode_before`），见「持仓模式」 |
 | `biz/control/remote_command.go` | `RemoteCommandService`：`run` = 校验 `validateCommand` → 准入 `admit`（幂等/限频）→ 审批 → 执行 → 记录 `record`；动作表 `newRemoteActionTable`（`internal/registry`，动作名 → `remoteAction{run, digest}`）；平仓与交易开关 |
 | `biz/control/remote_command_script.go` | 脚本动作：`script_activate/disable/rollback`（控制信号运行器）与 `script_enter/exit`（脚本交易意图）；`RemoteScriptController` 接口、`BindScriptController`、账户模式与交易闸门 |
 | `biz/control/remote_command_approval.go` | MCP 写入审批的派发：`DispatchApprovedMCP`、`checkMCPBoundary`、审批平仓与审批入场暂停（见「MCP 写入审批」） |
@@ -302,7 +303,7 @@
 
 | 能力 | 状态 | 当前行为 | 迁入 execution 需要做什么 |
 |---|---|---|---|
-| 对冲（双向）持仓模式 | 拒绝 | Hub 账户注册时体检报硬错误；适配器遇到 `Hedged` 持仓报错（`execution/venue/banexg_adapter.go`） | 账本 lot 与场所快照按多/空腿分开，净额与对账模型改为每品种两条腿 |
+| 对冲（双向）持仓模式 | 支持（`accounts.<名>.position_mode`，默认 `oneway`） | 一套策略：`preflight.EvaluatePositionMode`（启动 gate、Hub 注册、`tool check-account`、Dashboard 共用）。`oneway` 只接受单向账户，`hedge` 只接受双向账户，`auto` 随账户；场所不声明 `PositionModeCaps.Hedge` 而账户为双向时报 `position_mode_unsupported`，模式未报告报 `position_mode_unknown`（失败即关闭）。生效模式为 `hedge` 时合约品种追加规则层 `position: {mode: hedge}`（`entry/position_mode.go:positionModeLayer`，Hub 机器人经 `HubInstrumentMarket.Override` 发送同一层），按多/空两腿记账，下单带 `positionSide`，banexg 在 Binance 双向模式下不发 `reduceOnly`；会话证明与品种形状不符（净仓永续配双向证明）适配器构造时拒绝。切换：Dashboard 看板「持仓模式」（POST `/position_mode`，admin 角色，经 `RemoteCommandService` 审计、账户 owner 串行执行，要求账本无持仓与在途单，切换后回读并重跑检查，返回 `restart_required`），或停机后 `tool position-mode --account <名> --set oneway\|hedge` | 持仓互相对冲时（同品种多空同时持有）账户保证金与敞口仍按净仓计；仅 Binance（含 Aster）实盘声明 `VerifyExecution`，OKX/BingX 只有检查与切换能力，无执行适配 |
 | 现货与现金类品种（加密现货、股票、ETF、债券） | 支持（按品种） | 账户注册品种时由下单场所元数据与市场的规则 profile 派生账本描述（`entry/account_venue.go:accountUnits`）；`valuation: spot`，不带杠杆，做空与 T+N 可卖量由规则集裁决（`*ledger.OrderRejection`） | 借贷（保证金现货）未建模 |
 | 反向与带到期日的合约 | 支持（按品种） | `inverse_perpetual`/`inverse_future`/`linear_future` 由 `InstrumentFromBanexgMarket` 派生并注册；实物交割合约在 `env: prod` 注册时按品种以 `*ledger.UnsupportedError` 拒绝（`ledgerSupports`）；单腿期权与债券实盘/dry_run 均支持（标的由场所市场 `underlying` 解析，解析不到则类型化拒绝），不影响同账户其他品种 | 多腿/反向期权、组合保证金、提前行权/被指派（场所快照解释不了，对账冻结）；实物交割期权到期的入标的交割由场所快照解释（实盘设 `exercise_policy: exercise`），见 `06_execution.md` |
 | 交易所原生止损/止盈/追踪 | 支持 | 入场请求的 `StopLoss/TakeProfit/TakeProfits/CallbackPct/ActivationPrice` 转为 execution 保护单；`protection_mode` 缺省随 `order_mode`：`local` 为 `software`（引擎监控），`exchange_first` 为 `native_preferred`；`native_preferred` 在单一经济 lot 独占品种且适配器证明条件单能力时挂交易所条件单，banexg 适配器目前声明无原生条件单能力（`NativeConditionalCapabilities`），故回退本地监控，请求与实际落点分别记在 `PendingOrder.ProtectionPlacement`（`Requested/Effective/Reason`）；追踪止损总是本地 | 已在 execution 内（`protection.go`、`pending_native.go`）；下单落点见 `06_execution.md`「下单策略」 |
@@ -326,6 +327,26 @@
 | `close_on_stuck` | 支持 | 延迟监控经 `CloseAccOrders` 调用账户管理器 `ExitOrder`，只覆盖 runtime 已注册管理器的账户 | 多账户 runtime 需为每个账户注册管理器 |
 | 钱包快照落库 | 拒绝（不写入） | 无钱包快照表；权益曲线由 `equity_snapshot` 记录 | 由账户 owner 周期写入余额快照 |
 | `--out`（实盘结果目录） | 拒绝 | `rejectLiveOut` 报错 | 实盘不写结果目录，无对应产物 |
+
+
+### 持仓模式（单向 / 双向）
+
+**映射。** banbot 的 `ledger.Instrument.Hedged()` 来自规则集：`net` 品种一条净持仓，订单不带 `positionSide`；`hedge` 品种两条独立腿（`SidePosition`），下单带 `positionSide`，owner 自己对冲：账户持有相反一侧时，增仓单先以平仓标志平掉相反一侧再开仓（等价于“平一边、开另一边”，由账本完成，不需要在场所侧另做单向模拟）。场所账户模式必须与品种形状一致：
+
+| 品种 \ 场所账户 | 单向 | 双向 |
+|---|---|---|
+| net（`position_mode: oneway`） | 正常；平仓单带 `reduceOnly` | 订单缺 `positionSide` 被拒（Binance -4061），快照出现 `Hedged` 持仓；检查在启动前报 `position_mode_mismatch`，适配器也拒绝 |
+| hedge（`position_mode: hedge`） | 带 `positionSide` 的订单被拒；检查报 `position_mode_mismatch` | 正常；每单带 `positionSide`，不带 `reduceOnly` |
+
+**策略。** `accounts.<名>.position_mode`：`oneway`（默认，安全）/ `hedge` / `auto`（账户是什么就用什么；dry_run 为 `oneway`）。`auto` 在启动时读取一次交易所模式并据此塑形品种，之后账户被改成另一种模式不会让运行中的品种改形，需重启。banexg 以 `PositionModeCaps`（`Hedge`、`SwitchNeedsFlat`、`SwitchNeedsNoOrders`）与 `PositionModeFetcher/Setter` 能力暴露场所差异，banbot 不写场所特例：Binance（含 Aster）fapi/dapi `positionSide/dual`（-4059 视为已在该模式、-4067/-4068 为 `CodePositionModeConflict`），OKX `posMode`（59000 为冲突），BingX `positionSide/dual`；其余场所不声明，不做检查。
+
+**检查输出。** `tool check-account`（`schema_version` 3）每个合约市场类型多出 `position_policy` 与 `position_issue`（`code`、`message`、`policy`、`reported`、`switch_to`、`switchable`）；同一问题以 `[code] message` 并入 `errors`。问题码：`position_mode_mismatch`、`position_mode_unsupported`、`position_mode_unknown`。启动 gate（内嵌）与 Hub 注册返回同一问题与文案。
+
+**切换。** 必须是显式操作，从不自动：Dashboard 看板「持仓模式」面板（`GET/POST /position_mode`，写入要求 `admin` 角色；经 `biz/control.RemoteActionSetPositionMode`，进入审计、幂等、限速与熔断检查）。执行执行账户时经 `SharedAccountBorrow.SwitchPositionMode` 在账户 owner 的单写者内运行：账本有持仓（含外部持仓与任一侧）或在途单时直接返回 `ErrPositionModeBusy`，否则调适配器切换并回读，再重算检查。拒绝带类型化原因（`details.reason`）：`open_positions_or_orders`、`no_permission`、`unsupported`、`hub_robot`（远端 Hub 机器人没有场所会话，需在 Hub 主机上切换）、`venue_refused`。切换成功返回 `restart_required`：运行中机器人的品种按旧模式构造，需重启。启动 gate 在 Dashboard 之前运行，被 gate 拒绝的进程没有 Dashboard，因此 gate 的失败文案同时指向 `tool position-mode --account <名> --set oneway|hedge`（停机后使用，不取账户租约，场所在有持仓或挂单时拒绝）。
+
+**取舍。** 原生双向可交付但仅限 Binance 实盘（唯一实现 `VerifyExecution` 的场所族）；不做场所侧“单向模拟”，因为 hedge 品种的账本已经做同样的事（先平后开）。未验证：真实账户上的切换、-4059/-4067/-4068 与 OKX 59000 的真实返回均只用离线测试替身与文档验证；OKX、BingX 的设置接口依据文档。
+
+**杠杆分档与权限未知（决策）。** 实盘（`live`）有账户时，账户的杠杆分档加载失败（凭据缺失除外）不再回退默认分档，启动失败（`entry/runtime_entry.go:initLeverageBrackets`）；回测、数据命令与无凭据场景仍用默认分档。场所不报告交易权限时放行并记 `trade_permission_unknown` 告警。
 
 ### 7. 熔断
 
@@ -522,7 +543,7 @@ K 线延迟监控只在交易时段内告警：时段日历品种的收数进度
    - 同一次运行的各账户机器人并发启动，`verifyGate`（`entry/launcher.go`，`LiveEnv.start` 为内嵌拓扑创建）使任何机器人在全部账户通过检查之前不越过 verify 阶段；一个失败或运行取消即放行其余机器人并使其报错退出。
    - 实际启动路径上，一个执行账户只驱动一个场所会话：绑定多个市场类型的账户在 `resolveAccountVenue` 即被拒绝（`one execution account drives one venue session`），到不了 verify；多类型检查因此主要服务于 `tool check-account` 与直接调用 `VerifyLiveAccounts` 的装配。
 
-   Hub 生产账户注册时由 `entry/hub_account_check.go:verifyHubProductionAccount` 调 `preflight.CheckAccount`（无副作用），在构造适配器、账本之前执行。Hub 检查的硬错误：无交易权限（交易所报告时）、余额/账户权限拉取失败、对冲（双向）持仓模式；仅告警：允许提币、IP 不受限；交易所不报告持仓模式时告警并依赖适配器对对冲持仓的拒绝。Hub 账户只接受 `prod` 与 `dry_run`（`decodeHubAccountConfig`），故 `Env != prod` 的提前返回只对应无凭据的 `dry_run`。不重复的项：余额相对 `wallet_amounts` 的 1/3 规则（传入空预期；首次注册的 `BootstrapCapital` 已核对已结算现金与声明资金）；保证金模式（`marginAware=false`）。干跑（dry_run）账户无凭据，不检查。
+   Hub 生产账户注册时由 `entry/hub_account_check.go:verifyHubProductionAccount` 调 `preflight.CheckAccount`（无副作用），在构造适配器、账本之前执行。Hub 检查的硬错误：无交易权限（交易所报告时）、余额/账户权限拉取失败、持仓模式不符合 `HubAccountConfig.PositionMode`（即该账户的 `position_mode`，机器人注册时随配置发送；判定与内嵌启动相同，见「持仓模式」）；仅告警：允许提币、IP 不受限、交易所未报告交易权限（`trade_permission_unknown`：权限未知时放行，无权限的 Key 只会让订单被交易所明确拒绝，不拦启动）。Hub 账户只接受 `prod` 与 `dry_run`（`decodeHubAccountConfig`），故 `Env != prod` 的提前返回只对应无凭据的 `dry_run`。不重复的项：余额相对 `wallet_amounts` 的 1/3 规则（传入空预期；首次注册的 `BootstrapCapital` 已核对已结算现金与声明资金）；保证金模式（`marginAware=false`）。干跑（dry_run）账户无凭据，不检查。
 4. 停止：`Runtime.Close` 取消 → `OnClose` 停止钩子；`runShutdownPhases` 逆序执行 stop 与 join 钩子。外壳不做清理收尾（订单管理器、策略、通知由 `Runtime` 自己关闭）。
 
 仪表盘从 `PublishSeries` 记录非预热行情到达时间，沿用对应运行时的进程状态。执行状态从内嵌账户或 Hub 账本快照读取。仅绑定 `HubAccountReader` 的因子机器人通过 `DashboardLedger` 的只读传输查询虚拟持仓、在途单与 Hub 支持的执行状态。状态和风险查询沿用账户鉴权。

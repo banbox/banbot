@@ -7,7 +7,7 @@ Machine-readable CLI output is a versioned contract: every document carries a `s
 | [Query envelope](#query-envelope) | `--json` | stdout | envelope `version` 1 |
 | [`validate`, `explain`](#bot-validate-explain-json) | `--json` | stdout (`data`) | 1 |
 | [`tool validate-config`](#bot-tool-validate-config-json) | `--json` | stdout (`data`) | 1 |
-| [`tool check-account`](#bot-tool-check-account-json) | `--json` | stdout (`data`) | 2 |
+| [`tool check-account`](#bot-tool-check-account-json) | `--json` | stdout (`data`) | 3 |
 | [`tool config-upgrade`](#bot-tool-config-upgrade-json) | `--json` | stdout (`data`) | 1 |
 | [`tool migrate-strategy`](#bot-tool-migrate-strategy-json) | `--json` | stdout (`data`) | 1 |
 | [`tool sdk-imports`](#bot-tool-sdk-imports-json) | `--json` | stdout (`data`) | 1 |
@@ -98,12 +98,12 @@ Exit status as `validate-config`: `0` all passed (skipped accounts or types do n
 
 ```json
 {"version":1,"data":{
-  "schema_version":2, "env":"prod", "selection":"all", "ok":false, "checked":1, "failed":1, "skipped":1,
+  "schema_version":3, "env":"prod", "selection":"all", "ok":false, "checked":1, "failed":1, "skipped":1,
   "accounts":[
     {"account":"main","venue":"binance","status":"failed","market_types":[
       {"market_type":"spot","markets":[],"status":"passed","trade_allowed":true,
        "summary":"main Trade:Yes …","errors":[],"warnings":[]},
-      {"market_type":"linear","markets":["crypto"],"status":"failed","position_mode":"oneway","margin_mode":"cross","trade_allowed":true,
+      {"market_type":"linear","markets":["crypto"],"status":"failed","position_mode":"oneway","position_policy":"oneway","margin_mode":"cross","trade_allowed":true,
        "summary":"main Trade:Yes …","errors":["Balance fetch failed: [Unauthorized] invalid key ***"],"warnings":[]}
     ]},
     {"account":"paper","venue":"binance","status":"skipped","reason":"no_credentials","market_types":[]}
@@ -127,6 +127,20 @@ Exit status as `validate-config`: `0` all passed (skipped accounts or types do n
 | `trade_allowed`, `withdraw_allowed`, `ip_any` | Permissions the venue reports; omitted when not reported (unknown is not false) |
 | `summary` | The one-line summary of the start-up log |
 | `errors[]`, `warnings[]` | Redacted single-line texts: every credential value of the configuration and connection strings are masked, no call stacks |
+
+Per market type of a contract session, `position_policy` is the `position_mode` setting of the account (`oneway`, `hedge` or `auto`) and `position_issue` is present when the reported `position_mode` does not satisfy it: `{code, message, policy, reported, switch_to, switchable}`, with `code` one of `position_mode_mismatch`, `position_mode_unsupported` or `position_mode_unknown`; the same text is also in `errors` as `[code] message`. `switchable` says the venue adapter can switch the account.
+
+## `bot tool position-mode --json`
+
+Switches the position mode of the exchange account, explicitly and only on request: `bot tool position-mode --account <name> --set oneway|hedge [--env prod|test]`. Use it with the bot of the account stopped (it takes no account lease); a running bot is switched from its Dashboard (board > Position mode), where the account owner runs the switch. The venue refuses while the account has open positions or open orders (error `open_positions_or_orders`), a key that may not change the mode gives `no_permission`, and a venue without the capability `unsupported`. After the switch the account is judged against its `position_mode` setting again.
+
+```json
+{"version":1,"data":{"schema_version":1,"switched":[
+  {"account":"main","venue":"binance","market_type":"linear","policy":"oneway","before":"hedge","after":"oneway","changed":true}
+]}}
+```
+
+Exit status: `0` the account now satisfies its setting, `2` it still does not (`issue` is set, as in `check-account`) or an argument error.
 
 ## `bot tool config-upgrade --json`
 
@@ -226,7 +240,7 @@ Compiled-in constants only; no database, file or network is touched.
 
 ## `bot tool factor-analysis --json`
 
-`bot tool factor-analysis RUN_DIR --json` prints the single-factor analysis: per strategy, factor column and label horizon the IC, rank IC and quintile returns, plus the turnover of the top quantile. It reads the `evaluation` events of the `events.jsonl` in a factor backtest run directory (`RUN_DIR` or `RUN_DIR/run`), the per-decision cross sections `research.Evaluate` computed during the run, and aggregates them with the same accumulator as `Summary` in `run.json`, so the means and IR equal `run.json`. It does not connect to a database or recompute factors. Every factor strategy has a default label named after its decision timeframe (such as `1h`, horizon equal to the decision interval); with `research: {labels: []}` there are no evaluation events and `strategies` is an empty array. An older `events.jsonl` without `StrategyID` is grouped under one empty `strategy_id`.
+`bot tool factor-analysis RUN_DIR --json` prints the single-factor analysis: per strategy, factor column and label horizon the IC, rank IC and quintile returns, plus the turnover of the top quantile. It reads the `evaluation` events of the `events.jsonl` in a factor run directory (the output of `research --out` or a factor `backtest --out`, located through `run-manifest.json`; a directory without a manifest is read as `RUN_DIR` or `RUN_DIR/run` `events.jsonl`), the per-decision cross sections `research.Evaluate` computed during the run, and aggregates them with the same accumulator as `Summary` in `run.json`, so the means and IR equal `run.json`. It does not connect to a database or recompute factors. Every factor strategy has a default label named after its decision timeframe (such as `1h`, horizon equal to the decision interval); with `research: {labels: []}` there are no evaluation events and `strategies` is an empty array. An older `events.jsonl` without `StrategyID` is grouped under one empty `strategy_id`.
 
 ```json
 {"version":1,"data":{
@@ -291,6 +305,17 @@ The `--json` output of `bot tool bars`, `fx-rates`, `fin-rows`, `constituents` a
 | `tool fin-rows --statement income\|balance\|cashflow\|valuation --sid N` | `statement table sid symbol as_of_ms items[]{period_end_ms period currency published_ms values{}} next`. A row is one published version of one fiscal period; `published_ms` is the knowledge time: `--as-of-ms T` returns only rows with `published_ms <= T`, a restatement is a later row with the same `period_end_ms`, and a back-test reading fundamentals must use it to avoid look-ahead. `--pub-from-ms/--pub-to-ms` (`[from,to)`, not with `--as-of-ms`), `--end-from-ms/--end-to-ms`, `--period annual\|quarter\|ttm\|daily`, `--fields a,b`. `values` are in the units and signs of the source dictionary; an unpublished figure is absent |
 | `tool constituents --group index:000300.SH` | `group at_ms total items[]{sid symbol start_ms end_ms weight} next`. `--group` must be the canonical group id (`index:`, `sector:scheme:code`, `flag:`); a bare code is `invalid_arguments` and a group the database does not hold is `not_found`. `--at-ms T` returns the members at T (intervals are `[start,end)`: added at T is a member, removed at T is not), by default every stored interval; `end_ms` 0 means still a member, `weight` is `null` when the source has none (decimal, 0.05 = 5%) |
 | `tool yield-curve --sid N` | `sid symbol standard_tenors[] items[]{time_ms available_ms tenors{}} next`. `sid` is the curve instrument (symbol `YC:<source>:<curve>`, find it with `tool symbols --q YC:`), `--start-ms/--end-ms` a half-open window; `tenors` maps tenor to yield (decimal) with every published tenor; do not use a curve before `available_ms`. A non-curve instrument is `invalid_arguments`, an unknown sid `not_found` |
+| `tool suggest-values --sid N --profile P` (or `--market LABEL`) | Suggested figures of one stored instrument, derived from its stored metadata, the rules of the profile and its latest stored closed bar (`--timeframe` default `1d`, `--asof-ms` prices with the newest bar that ended by then, `--lots` default 10 for the wallet). `note`, `sid symbol profile kind quote settle lots`, `inputs{multiplier inverse lot_qty min_qty min_notional margin_rate price price_bar_ms price_timeframe as_of_ms facts_pending}` and `items[]{name value currency formula reason}` for `lot_notional` (lot quantity x multiplier x price; an inverse contract: face value / price), `min_order_notional` (the larger of the minimum order value and one lot), `stake_amount` (the same value: the smallest order that is one lot and above the minimum), `lot_margin` (the rule set's initial margin of one lot) and `wallet` (`lots` x `lot_margin`). They are suggestions, not venue limits and not advice. An item that cannot be derived has `value` `null` and a `reason`: `no_price` (no stored bar at or before the as-of time), `missing_multiplier` (a future or option row stores none), `missing_lot`, `missing_margin`, `missing_input` (derived from an item that has none); a number is never guessed. An unknown instrument is `not_found`, an unknown profile or market `invalid_arguments`. Amounts are in the quote currency (the settle currency for inverse contracts), not converted to `base_currency` |
+| `tool market-block` | Offline, no database. The minimal valid `markets.<label>` block of a market catalogue item: `--item FILE` (an item of `tool markets --json`, `-` reads stdin) or `--label --profile --data --broker --type --asset --kind --quote --settle`. `data{schema_version item block yaml}`: `item` the normalized item, `block` the block as a tree, `yaml` a `markets:` document to merge into a configuration. The block uses `venue` when data and broker are the same venue and `data`/`broker` otherwise, names `profile` only when it differs from the label, and leaves empty filters out. It goes through the same checks as the configuration loader; a rejected item is `invalid_market` with `details.issues[]{code field message severity}`. Without `--json` the YAML is printed |
+
+## Factor session queries
+
+`bot factor-values` and `bot screen` replay a factor policy read-only through the same factor session as `bot research` (weights mode, the storage universe of the configuration), without writing a run directory. They take the common run flags (`--config`, `--no-default`, `--datadir` ...) and `--policy NAME` (optional when the configuration has one factor policy). `--json` gives the envelope below; error codes: `invalid_arguments` (a missing flag, an ambiguous or unknown policy), `invalid_expression` (a bad `--spec`), `bounds_exceeded` with `details{bound limit got}` (`bound` is `sids`, `time_span` or `rows`), `no_factor_policy`, `no_screen`, `no_decision`, plus the usual config and database codes.
+
+| Command | `data` fields |
+| --- | --- |
+| `factor-values --spec FILE --sid N... --from T --to T` | `schema_version` (1), `policy`, `from_ms`, `to_ms`, `sids[]`, `symbols{sid: symbol}`, `missing_sids[]` (not in the policy's pool), `columns[]`, `rows[]{time_ms sid column value validity}` (decision time, the factor column and its validity; `value` is `null` when not valid). At most 100 sids, a window of at most 3660 days (default cap 400, `--max-days`) and at most 200000 rows (default 20000, `--max-rows`); beyond that `bounds_exceeded`. The replay starts one warm-up lead before `--from`, so a value equals the one a full run writes (the replay panel) at that decision; cross-sectional columns still see the whole pool |
+| `screen --asof T [--from T]` | `schema_version` (1), `policy`, `as_of_ms`, `decision_time_ms` (the last decision at or before `--asof`, no look-ahead), `steps[]{name kind expr remaining dropped invalid names[]{sid symbol}}` (`kind` is `candidates`, `filter` or `rank`; `invalid` counts names whose value is not valid, such as not yet listed or delisted names, which a filter drops), `selected[]{sid symbol}`. Without `--json` a text table is printed. A run of the same policy selects the same names at the same decision (`screen-funnel` diagnostic in `events.jsonl`). Recursive indicators (`ema`) depend on where the replay starts: use `--from` equal to the run start to reproduce a selection exactly |
 
 ## Offline catalogs
 

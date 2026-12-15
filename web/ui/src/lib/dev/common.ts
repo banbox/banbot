@@ -57,6 +57,19 @@ export interface BacktestDetail {
 	showDrawDownVal: number;
 	finBalance: number;
 	finWithdraw: number;
+	/** Observation-day returns, rows of [UTC day end ms, simple return as a fraction]; absent from old reports. */
+	dailyReturns?: [number, number][] | null;
+	/** Observation days per year Sharpe / Sortino / annualReturnPct are scaled to (365 for 24x7 markets). */
+	annualDays?: number;
+	/** calendar, calendar_unresolved, calendar_uncovered, no_orders or no_bars. */
+	annualDaysSource?: string;
+	/** Annualised return in percent over the observation days (method annualReturnMethod); null with annualReturnReason. */
+	annualReturnPct?: number | null;
+	annualReturnDays?: number;
+	annualReturnMethod?: string;
+	/** no_observations, too_short (< 30 observation days), total_loss, no_annual_days or overflow; "" with a value. */
+	annualReturnReason?: string;
+	dailyEquity?: [number, number][];
 	/** Orders the ledger refused, by typed reason code. */
 	rejectCounts?: Record<string, number>;
 	/** Settlement currencies without a rate to the base currency: their orders are excluded from the money totals. */

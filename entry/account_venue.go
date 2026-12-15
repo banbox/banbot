@@ -35,6 +35,11 @@ type accountVenue struct {
 	// Paper is true when the account is simulated (dry_run): the ledger fills orders itself and never reaches
 	// the venue, so what only a real venue session cannot carry (options) is admitted.
 	Paper bool
+	// PositionPolicy is accounts.<name>.position_mode (oneway, hedge or auto) and PositionMode the mode the
+	// account trades in (banexg.PosModeOneWay / PosModeHedge): the policy, or for auto the exchange account's own
+	// mode. Both are set by bindPositionMode; the instruments of the account are shaped by PositionMode.
+	PositionPolicy string
+	PositionMode   string
 }
 
 // venueSessionIdentity is the stable, non-secret identity of a trading venue session in an environment: the first
@@ -201,7 +206,7 @@ func accountUnits(venue *accountVenue, all *exgmarket.Markets, declared map[int3
 			units = append(units, accountUnit{SID: sid, Market: owner, Symbol: ins})
 			continue
 		}
-		expected, deriveErr := venuepkg.InstrumentFromBanexgMarket(unit.ID, market, settleCurrency(exchange, market), withUnderlying(exchange, market, marketRules(venue.VenueID, owner, ins)))
+		expected, deriveErr := venuepkg.InstrumentFromBanexgMarket(unit.ID, market, settleCurrency(exchange, market), withUnderlying(exchange, market, marketRules(venue.VenueID, owner, ins, venue.positionLayer(ins))))
 		if deriveErr != nil {
 			if errors.Is(deriveErr, ledger.ErrUnsupported) {
 				refused[symbol] = deriveErr
