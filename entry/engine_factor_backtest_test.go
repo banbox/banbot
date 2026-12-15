@@ -115,7 +115,7 @@ func TestRunJSONSkippedPairsOnlyWhenSkipped(t *testing.T) {
 		if ferr != nil {
 			t.Fatal(ferr)
 		}
-		if got := finishUnifiedFactorBacktestSkipped(dir, file, func() error { return nil }, nil, nil, skipped); got != nil {
+		if got := finishUnifiedFactorBacktestSkipped(dir, "backtest", file, func() error { return nil }, nil, nil, skipped); got != nil {
 			t.Fatal(got)
 		}
 		b, err := os.ReadFile(filepath.Join(dir, "run.json"))
@@ -141,7 +141,7 @@ func TestRunJSONPairsUnavailable(t *testing.T) {
 		if ferr != nil {
 			t.Fatal(ferr)
 		}
-		if got := finishUnifiedFactorBacktestSkipped(dir, file, func() error { return nil }, results, nil, skipped); got != nil {
+		if got := finishUnifiedFactorBacktestSkipped(dir, "backtest", file, func() error { return nil }, results, nil, skipped); got != nil {
 			t.Fatal(got)
 		}
 		b, err := os.ReadFile(filepath.Join(dir, "run.json"))
