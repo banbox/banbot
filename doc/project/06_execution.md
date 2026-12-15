@@ -229,6 +229,18 @@ dnum ← ledger ← store ← account ← {hub, venue}        sim、testkit（�
 - 超时（硬编码）：`OwnerExecutor` 默认 15s；`HubClient` 30s（`hub/hub_rpc.go:NewHubClient`）；`HubServer` 读 15s、写 30s（`hub/hub_rpc.go`）；报告 drain 15s（`account/account_service_reports.go:privateReportJoinTimeout`）；报告节拍 5s，全量场所快照 30s（`ExecutionTiming.ReconcileInterval`）。
 - 外部依赖：`github.com/banbox/banexg`（`go.mod` 固定版本）、`github.com/shopspring/decimal`（仅作 `dnum` 的溢出回退与任意精度边界）、`modernc.org/sqlite`、`golang.org/x/sys/unix`（flock）、`golang.org/x/sys/windows`（LockFileEx）。
 
+### Hub 账户注册与声明修订（`entry/hub_registration.go`、`hub_registration_diff.go`、`hub_host_manifest.go`、`execution/account/registration.go`）
+
+- **权威与镜像**：账本里的检查点 `("hub-registration","current-v1")`（`RegistrationRecord{Revision, Declaration}`）是账户注册声明的唯一权威；`<账户目录>/host-declaration-v1.json` 是镜像，**先于账本写**、失败时还原，账本有记录时以账本为准并重写文件。每次修订在同一事务里写检查点 `amendment-<修订号>` 审计项，`registration-audit.jsonl` 按修订号幂等同步（尾部残行截断）。
+- **何时绑定**：账本尚未建账（`Checkpoint==0`）时声明不绑定任何东西，每次启动用传入声明原子替换声明文件；首次建账（`BootstrapRegistered`）在导入资本的同一事务里写修订 1，建账失败（如 `ErrCapitalExceedsBalance`）时清掉声明文件；风险策略在建账**之后**登记，失败的启动不留下限额。账本已有资金而没有记录时：有声明文件则采纳为修订 1，否则拒绝（不推断归属）。
+- **启动顺序**：`registerHubAccount`（打开、建账、登记风险）→ `RecoverStartupOrders` → 实盘 `RecoverCash` → `amendHubRegistration`（`registrationBind`）→ 审计同步 → 实盘 `ApplyLeverage` → `ReconcileStartup`。声明与已登记声明不同时，`diffRegistration`（纯函数）给出逐字段的 `RegistrationChange{field, config_key, subject, registered, declared, rule, verdict, reason}`；全部可应用才调用 `AmendRegistration`，否则返回 `*account.RegistrationRefusedError`（命令行 `registration_change_refused`，`detail` 为首条规则码，`field` 为首个字段）。
+- **规则**（规则码均为 `registration_*`）：增加品种恒可（`instrument_added`）；删除品种要求无持仓无挂单、且声明点名了账户的全部策略（`instrument_removed`，部分声明永不缩小品种集合）；品种描述、市场、交易所、接管人变更一律拒绝（`instrument_changed`、`identity_changed`）；杠杆与保证金模式变更要求该品种空闲（`leverage_changed`）；策略本金提高从未分配现金划入（`capital_raised`），降低要求策略空仓且合成现金够（`capital_lowered`）；新策略从未分配现金出资（`strategy_added`）；账户资本提高要求真实场所已结算现金覆盖声明值，并把场所现金与账本已结算现金的差额以精确 `Reconciliation` 事件导入，降低要求被移除部分是未占用现金（`account_capital_raised/lowered`，模拟场所的现金是声明值，不与余额比较）；提高限额（`max_account_margin`、`max_virtual_gross`、策略 gross、更低 `margin_rate`）恒可，降低要求策略或账户空仓（`limit_raised/lowered`）；纸面 `paper_fee`、`paper_slippage`、`position_mode`、`paper_funding` 要求账户空仓无挂单（`account_setting_changed`，纸面成本经 `PaperAdapter.AmendWith` 作为 "amend" 操作与账本部分同事务落日志，重放可复现）；`paper_cash` 变更导入现金差额并由未分配现金承担。**空仓判定**不需要行情：读取账本 lot、实际/外部持仓、订单、最新目标与场所持仓/挂单（`exposureOf`）。
+- **门控**：完整声明（点名已登记的全部策略）可改账户级字段；部分声明（只含部分策略）只能改自己策略的本金/限额并增加品种，账户级改动被拒绝为 `partial_declaration`；已有 Hub 连着账户时（`RegisterAdditional`，`registrationLive`）账户级与品种改动被拒绝为 `hub_busy`，策略级本金/新策略照常。未在声明里的已登记策略永不被移除。
+- **幂等与崩溃安全**：事件 ID `registration-amend-<修订>-cash/-capital`；账本已有该修订则为空操作，修订号不连续为错误；文件先于账本写、失败还原，崩溃后若文件领先而账本未提交，下一次启动按同一声明应用恰好一次，或在声明不同时以账本为准丢弃文件内容；审计文件缺失/残行由账本重建。
+- **验证报告**：`tool validate-config --for live` 在 Hub 账户的 `execution[].registration`（`entry/live_registration.go`，`LiveRegistration`，`schema_version` 1）逐字段给出已登记值、配置值、判定（`unchanged`/`will_apply`/`will_refuse`/`decided_at_start`）与规则码；无数据目录、无登记、文件不可读、内嵌账户分别为状态 `no_data_dir`/`no_registration`/`unreadable`/`embedded`；无法静态推导的项列在 `not_compared`。
+- **限制**：内嵌（非 Hub）账户与受管模拟盘仍使用不可变基线（需新账本）；因子/混合账户经 `registerRobotHubAccount` 走同一套规则。
+- 测试：`entry/hub_host_manifest_test.go`、`hub_registration_amend_test.go`（首次启动失败后降低资本可启动、每条规则的应用与拒绝、崩溃顺序、幂等、进程内 Hub 端到端 `TestInProcessHubAmendsCapitalAcrossRestarts`）、`live_registration_test.go`。
+
 ## 与其他模块的交互边界
 
 - **biz/orders/**：订单管理与桥接层（`odmgr*.go`、`ts_*.go`、`intent_bridge.go`、`time_series_*_bridge.go`）通过 `SharedAccountBorrow` 与 `HubClient` 调用本包；这是策略侧的主要入口。

@@ -62,6 +62,7 @@
 | `problems[].message` | 已脱敏的说明：连接串与凭据值被遮蔽或不出现 |
 | `problems[].severity` | `error` 或 `warning`；警告（`data_not_checked`、`factor_definition_not_checked`、`secret_in_user_config`）不使 `ok` 为 false |
 | `execution[]` | 只在 `--for live` 且为纯时序实盘时出现（省略表示不适用）。每个通过的交易账户一项，是 `bot trade` 实际使用的有效执行声明：`account`、`topology`（`hub`/`embedded`）、`hub`（`in_process`：`bot trade` 自己承载 Hub；`external`：设了 `hub_socket`，使用运行中的 `bot hub`；仅 topology 为 `hub` 时有）、`hub_socket`（仅 external）、`settlement_currency`、`capital`、`leverage`、`margin_rate`、`max_account_margin`、`max_virtual_gross`、`strategy_gross_limit`、`funding_policy`、`store`（仅内嵌拓扑：Hub 把账本放在 `<数据目录>/execution/<哈希>/`）、`sender_lease_dir`（路径相对数据目录）、`instruments[]{id,sid,source}` 与 `sources`（每个值来自 `config` 还是 `derived`）。不含凭据。同一版本内只增补，`schema_version` 仍为 1 |
+| `execution[].registration` | Hub 账户的登记对比（`schema_version` 1）：`status`（`compared`/`no_data_dir`/`no_registration`/`unreadable`/`embedded`）、`reason`、`revision`、`fields[]`（`{field, subject, registered, config, verdict, code, reason}`，`verdict` 为 `unchanged`/`will_apply`/`will_refuse`/`decided_at_start`，`code` 是启动时的规则码 `registration_*`）、`not_compared[]`（需要场所才能推导、由启动判定的项）。对比的字段：`account_capital`、`margin_rate`、`max_account_margin`、`max_virtual_gross`、`strategy_gross_limit`（按已登记策略）、`instruments`（按品种 ID）。启动时被拒绝的修改以致命错误码 `registration_change_refused`（退出码 3）报告，`detail` 为规则码、`field` 为首个字段（新增字段） |
 
 问题来自依次运行的几层：加载（YAML、未知键、类型、时间范围）、schema（枚举、范围、必填）、策略与市场（在副本上执行 `NormalizeRuntime`）、回测预检（策略名、因子定义）。前一层通过后才运行后一层；每层会一并报告它能发现的全部问题。
 

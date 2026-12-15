@@ -85,11 +85,11 @@ When the real balance differs from the declaration:
 | balance above the capital | accepted: a sub-allocation of a bigger account. The surplus stays unassigned cash, order sizes follow the strategy capital only and the margin never exceeds `max_account_margin`; what other programs use of the same venue account is unknown to the robot: one physical account has one writer, several robots on one account go through a Hub |
 | balance falls below the capital by losses while running | runs on; the margin is bounded by `min(max_account_margin, account equity)` and a ledger/venue cash mismatch freezes the account |
 
-The capital cannot change once the ledger exists: the Hub keeps the first registration as a baseline and a changed `wallet_amounts` is refused (see below). To change the allocation, stop and register the account again.
+The capital can be changed once the ledger exists: the next start compares the configuration with the registered declaration and applies or refuses the change by the rules (see "Changing a robot that has run" below). A first start that fails (a balance too low, for example) leaves nothing registered: lower the capital and start again.
 
 **Capital of several accounts.** The root `wallet_amounts` is one budget of the robot and is **never split between accounts**. Accounts that settle in different currencies each take the amount of their own currency (`{USDT: 5000, USD: 20000}`: the crypto account runs on 5000 USDT, the stock account on 20000 USD). When two accounts settle in the same currency (for example a spot and a contract account of one venue) both would read the same amount and the risk budget would double: `prod`/`test` refuse it with `execution_capital_shared` and ask for `accounts.<name>.wallet_amounts: {USDT: 3000}` on each account; the paper accounts of `dry_run` have their own ledgers and no real money behind them, each starts with the amount.
 
-Derived values are part of the account's registration baseline: after the Hub has registered the account, changing `wallet_amounts` or `leverage`, or adding a pair, is refused exactly as for explicit values; stop the Hub and the robots and register again.
+Derived values are part of the account's registered declaration like explicit ones: a changed `wallet_amounts` or `leverage`, or an added pair, is handled at the next start by the rules of the next section.
 
 **No external Hub is needed for a standalone time-series run.** With the default `live_provider` (empty, `banexg` or `hub`) and no `execution.hub_socket`, `bot trade` hosts the Hub inside its own process, through the same code as `bot hub` (`serveHub`): the same registration and baseline checks, the same journal and ledger (under `<datadir>/execution/<hash of the account key>/`), the same sender leases (`<datadir>/execution/sender-leases`), the same paper matching and market stream for `dry_run`, and the same venue senders for `prod`/`test`. The robot talks to it over a private unix socket in a temporary 0700 directory, and a loopback market-data server on an ephemeral port (`spider_addr` is used when it is set to something other than the default). It is not the custom `live_provider` route. The host starts before the robots and stops after them (SIGINT/SIGTERM ends both). A second process on the same account is refused with the sender-lease error (`ErrLeaseHeld`), and a registration the Hub refuses (a baseline mismatch) is part of the start error. `validate-config --for live` reports `hub: in_process`.
 
@@ -127,11 +127,33 @@ With an external Hub (`hub_socket` set), check startup logs in the foreground fi
 
 The private socket is a Unix domain socket whose path length is limited by the OS (about 104 bytes on macOS, 108 on Linux). When the data directory path is long, set `execution.hub_socket` / `--execution-socket` to a short absolute path such as `/ban/hub.sock`. The socket is mode 0600 and its directory must not be group/world writable. All clients under the same OS user are trusted to operate every registered account. There is no private TCP transport or strategy-level multi-user authorization; do not expose it as a remote account service.
 
+## Changing a robot that has run
+
+The configuration stays the only source of the declaration: edit it, stop and start the robot. At start the engine compares the configuration with the declaration registered for the account, applies the changes that are safe under a controlled procedure with an audit record, and refuses the others with `registration_change_refused` (CLI exit status 3, `detail` is the rule code, `field` the first field) naming each field and the reason. A refusal leaves the ledger and the registration untouched.
+
+| To do | Change | Rule |
+|---|---|---|
+| add an instrument | add it to `pairs` / the strategy `pairs` | always allowed |
+| remove an instrument | delete it from the configuration | no position and no open order in it, and the declaration names every strategy of the account |
+| add capital | raise `wallet_amounts` (or the account's own) | real account: the venue's settled cash must cover the new value (deposit first); paper: the difference is booked as a deposit. The difference is booked with exact cash events, no tolerance |
+| lower capital | lower `wallet_amounts` | the strategy is flat and the removed part is unencumbered cash |
+| change leverage / margin mode | `leverage`, `margin_mode` | the instrument is idle (no position, no open order) |
+| raise a risk limit | `max_account_margin`, `max_virtual_gross`, strategy limit, a lower `margin_rate` | always allowed |
+| lower a risk limit | the opposite | the strategy or the account is flat |
+| paper fee, slippage, `position_mode`, `paper_funding` | the matching keys | the account is flat with no open order |
+| change the exchange or an instrument descriptor | | not supported, use a new account |
+
+Two more limits. A declaration that names only some strategies (several robots on one Hub, each writing its own) can change the capital and limits of its own strategies and add instruments only; an account-level change (capital, account limits, paper settings) is refused as `registration_partial_declaration`. While another robot is connected to the account (an external Hub is running) account-level and instrument changes are refused as `registration_hub_busy`: stop the Hub first. Embedded accounts (the ledger of a `live_provider`) and managed paper keep an immutable baseline; a change needs a new ledger.
+
+Each applied change is a revision. The registration record in the ledger and `<data dir>/execution/<account dir>/registration-audit.jsonl` record the revision, time, operator (OS user@host), old and new value of every field and the rule code. A crash midway is safe: the next start converges to the same result and nothing is booked twice.
+
+Preview with `bot tool validate-config --for live --json`: `execution[].registration` of each Hub account lists, per field, the registered value, the configured value and the verdict: `will_apply`, `will_refuse` (refused whatever the state), `decided_at_start` (depends on the account's state at start, such as being flat) or `unchanged`. Without a data directory or before the account is registered the status says so (`no_data_dir`, `no_registration`). Items that need the venue (strategy capital, paper fee) are listed in `not_compared` and decided at start.
+
 ## Multiple strategies and pending orders
 
 One physical account should have one sending owner. TS/factor strategies retain separate budgets and virtual positions. Account execution nets opposing contributions and sends only the remainder. Exchange balances remain shared; use separate physical accounts for independent capital and risk boundaries. When one strategy closes a long lot and a short lot of the same instrument in one plan (for example "exit all", or a long take-profit and a short stop firing in the same tick), the two lots are closed internally at the same price and no exchange order is sent; other opposite intents of the same strategy (opening both directions, flips) are not crossed internally.
 
-First registration establishes account capital, risk and instrument baselines. Later robots can add strategies only from unassigned cash, without replacing the baseline or dynamically adding instruments not installed by the host. Preserve account/strategy IDs, declarations and local journals across restart. Renaming cannot bypass recovery; two writers using the same journal encounter file-lock/epoch conflicts.
+First registration establishes the registered declaration of account capital, risk and instruments. Later robots can add strategies only from unassigned cash, without replacing the declarations of others or dynamically adding instruments not installed by the host. Preserve account/strategy IDs, declarations and local journals across restart. Renaming cannot bypass recovery; two writers using the same journal encounter file-lock/epoch conflicts.
 
 Account-owned pending orders and protection continue when the originating robot disconnects. Software protection needs a running Hub and visible quotes. Execution uses independent REST book snapshots and cannot guarantee detection of transient crossings between snapshots. Native protection also requires explicit adapter capability evidence. `cancel_entry` cancels remaining entry without closing filled inventory; closing is a separate exit request. Command acceptance, a cancellation response or a robot display update cannot replace final fill/cancellation evidence. Callbacks may also be delivered more than once.
 
