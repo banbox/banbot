@@ -2,6 +2,7 @@ package entry
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -106,6 +107,7 @@ func validateFactorReplayConfigs(configs []runner.Config) error {
 // plan (nil = validated here).
 func unifiedFactorBacktestOutputContext(ctx context.Context, env *BacktestEnv, configs []runner.Config) (resultErr *errs.Error) {
 	opts, spec, out := env.Options, env.Spec, env.Out
+	command := cmp.Or(env.Command, string(CommandBacktest))
 	if err := ctx.Err(); err != nil {
 		return errs.New(core.ErrRunTime, err)
 	}
@@ -194,7 +196,7 @@ func unifiedFactorBacktestOutputContext(ctx context.Context, env *BacktestEnv, c
 	events := newBufferedEventFile(file)
 	var results []runner.Result
 	defer func() {
-		resultErr = finishUnifiedFactorBacktestSkipped(path, events, closeStorage, results, resultErr, skippedPairs)
+		resultErr = finishUnifiedFactorBacktestSkipped(path, command, events, closeStorage, results, resultErr, skippedPairs)
 	}()
 	for i := range configs {
 		configs[i].ArtifactPath = filepath.Join(path, fmt.Sprintf("strategy-%d.json", i+1))
@@ -252,12 +254,12 @@ func (f *bufferedEventFile) Sync() error {
 // Completion includes closing the output and storage runtime. Publish the
 // aggregate status only after both have joined, preserving every failure.
 func finishUnifiedFactorBacktest(path string, file eventsFile, cleanup func() error, results []runner.Result, resultErr *errs.Error) *errs.Error {
-	return finishUnifiedFactorBacktestSkipped(path, file, cleanup, results, resultErr, nil)
+	return finishUnifiedFactorBacktestSkipped(path, string(CommandBacktest), file, cleanup, results, resultErr, nil)
 }
 
 // finishUnifiedFactorBacktestSkipped writes run.json; skipped (pool members without stored data inside the window, BtFeatureLevel 9)
 // becomes the `skipped_pairs` field, present only when something was skipped so every other run.json stays byte-identical.
-func finishUnifiedFactorBacktestSkipped(path string, file eventsFile, cleanup func() error, results []runner.Result, resultErr *errs.Error, skipped []download.SkippedPair) *errs.Error {
+func finishUnifiedFactorBacktestSkipped(path, command string, file eventsFile, cleanup func() error, results []runner.Result, resultErr *errs.Error, skipped []download.SkippedPair) *errs.Error {
 	joinError := func(cause error, code int) {
 		if cause != nil {
 			var primary error
@@ -308,5 +310,23 @@ func finishUnifiedFactorBacktestSkipped(path string, file eventsFile, cleanup fu
 		}
 	}
 	joinError(err, core.ErrIOWriteFail)
+	// the manifest indexes the directory last, once every artifact is complete (research.RunManifest)
+	joinError(writeRunManifest(path, command, status, len(results)), core.ErrIOWriteFail)
 	return resultErr
+}
+
+// writeRunManifest writes run-manifest.json, the versioned index of the run directory.
+func writeRunManifest(path, command, status string, strategies int) error {
+	manifest, err := research.BuildRunManifest(os.DirFS(path), command, status, strategies)
+	if err != nil {
+		return err
+	}
+	body, err := json.MarshalIndent(manifest, "", "  ")
+	if err != nil {
+		return err
+	}
+	if writeErr := config.WriteConfigAtomic(filepath.Join(path, research.RunManifestFile), nil, append(body, '\n')); writeErr != nil {
+		return writeErr
+	}
+	return nil
 }

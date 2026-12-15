@@ -119,7 +119,7 @@ func registerRobotHubAccount(ctx context.Context, client *hub.HubClient, snapsho
 	}
 	first := configs[0]
 	e := first.Execution
-	request := HubAccountConfig{Exchange: broker, Capital: map[ledger.StrategyID]dnum.Dec{}, Risk: ledger.PortfolioRisk{MarginRate: e.MarginRate, MaxAccountMargin: e.MaxAccountMargin, MaxVirtualGross: e.MaxVirtualGross, StrategyGrossLimits: map[ledger.StrategyID]dnum.Dec{}}}
+	request := HubAccountConfig{Exchange: broker, PositionMode: cfg.PositionModeOf(key.Account), Capital: map[ledger.StrategyID]dnum.Dec{}, Risk: ledger.PortfolioRisk{MarginRate: e.MarginRate, MaxAccountMargin: e.MaxAccountMargin, MaxVirtualGross: e.MaxVirtualGross, StrategyGrossLimits: map[ledger.StrategyID]dnum.Dec{}}}
 	units, err := collectHubUnits(&request, configs, key, binding)
 	if err != nil {
 		return key, err
@@ -177,7 +177,7 @@ func collectHubUnits(request *HubAccountConfig, configs []runner.Config, key led
 		if request.Markets == nil {
 			request.Markets = map[string]HubInstrumentMarket{}
 		}
-		request.Markets[resolved.Symbol.Symbol] = HubInstrumentMarket{Profile: resolved.Market.Profile, DataVenue: resolved.Market.DataVenueID(), DataType: marketTypeOf(resolved.Market), Override: marketRuleOverride(resolved.Market, resolved.Symbol).String()}
+		request.Markets[resolved.Symbol.Symbol] = HubInstrumentMarket{Profile: resolved.Market.Profile, DataVenue: resolved.Market.DataVenueID(), DataType: marketTypeOf(resolved.Market), Override: marketRuleOverride(resolved.Market, resolved.Symbol, binding.venue.positionLayer(resolved.Symbol)).String()}
 	}
 	if binding.TS != nil {
 		for id, capital := range binding.TS.capital {

@@ -47,6 +47,10 @@ type HubAccountConfig struct {
 	PaperCash     dnum.Dec
 	PaperFee      dnum.Dec
 	PaperSlippage dnum.Dec
+	// PositionMode is the account's position-mode policy (accounts.<name>.position_mode: oneway, hedge or auto; ""
+	// = oneway). The Hub holds the venue session: it checks the exchange account against it before it registers
+	// the account, with the same preflight.EvaluatePositionMode as an embedded start.
+	PositionMode string `json:",omitempty"`
 	// PaperFunding is the dry_run funding policy (config.FundingVenueRate / config.FundingExplicitZero); ""
 	// is venue-rate. Only a dry_run account with perpetual instruments has funding.
 	PaperFunding string `json:",omitempty"`
@@ -343,7 +347,7 @@ func verifyHubInstruments(ctx context.Context, exchange banexg.Venue, request hu
 			return nil, err
 		}
 	}
-	if err := verifyHubProductionAccount(exchange, request, c.Credential, c.Exchange); err != nil {
+	if err := verifyHubProductionAccount(exchange, request, c.Credential, c.Exchange, c.PositionMode); err != nil {
 		return nil, err
 	}
 	return ruleBound, nil

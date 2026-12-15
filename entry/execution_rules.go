@@ -53,7 +53,7 @@ func profileRules(venue, profile, calendar string, override *rule.Patch) venuepk
 
 // marketRules derives an instrument's rules from the market it is traded in: the market's rule profile and the
 // instrument's own trading calendar (a round-the-clock instrument keeps the account default "").
-func marketRules(venue string, market *exgmarket.MarketCtx, ins *orm.Instrument) venuepkg.BanexgRules {
+func marketRules(venue string, market *exgmarket.MarketCtx, ins *orm.Instrument, account *rule.Patch) venuepkg.BanexgRules {
 	profile, calendarID := "", ""
 	if market != nil {
 		profile = market.Profile
@@ -61,14 +61,15 @@ func marketRules(venue string, market *exgmarket.MarketCtx, ins *orm.Instrument)
 	if ins != nil && ins.CalendarID != calendar.FullDayID {
 		calendarID = ins.CalendarID
 	}
-	return profileRules(venue, profile, calendarID, marketRuleOverride(market, ins))
+	return profileRules(venue, profile, calendarID, marketRuleOverride(market, ins, account))
 }
 
 // marketRuleOverride is the rule patch an instrument gets on top of its profile and the venue facts, in the
 // precedence of the catalog (ormCatalog.Catalog.RuleSet): the market's class patch, the instrument's stored
-// rule_overrides, then the market's patch for the symbol. nil = none. A stored patch that does not parse is
-// ignored here: the catalog reports it when it resolves the instrument.
-func marketRuleOverride(market *exgmarket.MarketCtx, ins *orm.Instrument) *rule.Patch {
+// rule_overrides, then the market's patch for the symbol, then the account's layer (positionModeLayer: the
+// position mode is a fact of the exchange account, not a choice of the instrument). nil = none. A stored patch
+// that does not parse is ignored here: the catalog reports it when it resolves the instrument.
+func marketRuleOverride(market *exgmarket.MarketCtx, ins *orm.Instrument, account *rule.Patch) *rule.Patch {
 	if ins == nil {
 		return nil
 	}
@@ -77,7 +78,7 @@ func marketRuleOverride(market *exgmarket.MarketCtx, ins *orm.Instrument) *rule.
 		stored, _ = profile.ParsePatch([]byte(ins.RuleOverrides))
 	}
 	class, own := market.RulePatches(ins.Symbol)
-	return rule.MergePatches(class, stored, own)
+	return rule.MergePatches(class, stored, own, account)
 }
 
 // withUnderlying names the ledger instrument an option is written on: the market the venue's raw underlying

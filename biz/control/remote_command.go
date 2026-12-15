@@ -50,6 +50,9 @@ type RemoteCommand struct {
 	UntilMS      int64
 	ExitTag      string
 	ExecClose    func() (int, int, *errs.Error)
+	// PositionMode is the mode RemoteActionSetPositionMode switches to; ExecPositionMode runs the switch.
+	PositionMode     string
+	ExecPositionMode func(mode string) (PositionModeSwitchResult, *errs.Error)
 	// Principal is the authenticated identity for rate limits and idempotency.
 	// Actor can additionally include a client label for audit.
 	Principal           string
@@ -62,12 +65,14 @@ type RemoteCommand struct {
 }
 
 type RemoteCommandResult struct {
-	Idempotent    bool
-	CloseNum      int
-	FailNum       int
-	UntilMS       int64
-	Submitted     bool
-	Notifications []notify.NotificationTestResult
+	Idempotent bool
+	CloseNum   int
+	FailNum    int
+	UntilMS    int64
+	Submitted  bool
+	// PositionMode is the exchange account's mode after RemoteActionSetPositionMode, PositionModeBefore the mode before.
+	PositionMode, PositionModeBefore string
+	Notifications                    []notify.NotificationTestResult
 }
 
 // NewRemoteCommandKey is the idempotency/rate-limit key of a command by the given identity.
@@ -203,6 +208,7 @@ func newRemoteActionTable() *registry.Registry[string, remoteAction] {
 	t.MustRegister(RemoteActionSetJobParams, remoteAction{run: plain((*RemoteCommandService).runJobControl), digest: jobPayloadDigest})
 	t.MustRegister(RemoteActionSetJobEnabled, remoteAction{run: plain((*RemoteCommandService).runJobControl), digest: jobPayloadDigest})
 	t.MustRegister(RemoteActionSetEntryPause, remoteAction{run: plain((*RemoteCommandService).runEntryPause), digest: jobPayloadDigest})
+	t.MustRegister(RemoteActionSetPositionMode, remoteAction{run: plain((*RemoteCommandService).runPositionMode), digest: positionModeDigest})
 	t.MustRegister(RemoteActionTestNotifications, remoteAction{run: plain((*RemoteCommandService).runNotificationTest)})
 	for _, name := range []string{RemoteActionScriptActivate, RemoteActionScriptDisable, RemoteActionScriptRollback} {
 		t.MustRegister(name, remoteAction{run: plain((*RemoteCommandService).runScriptControl), digest: scriptDigest})
@@ -436,6 +442,12 @@ func (s *RemoteCommandService) auditLocked(cmd RemoteCommand, status string, res
 			zap.String("idempotency", cmd.Idempotency),
 			zap.String("status", status),
 		)
+		if cmd.PositionMode != "" {
+			fields = append(fields, zap.String("position_mode", cmd.PositionMode))
+		}
+		if res != nil && res.PositionModeBefore != "" {
+			fields = append(fields, zap.String("position_mode_before", res.PositionModeBefore), zap.String("position_mode_after", res.PositionMode))
+		}
 		if cmd.OrderID > 0 {
 			fields = append(fields, zap.Int64("order_id", cmd.OrderID))
 		}

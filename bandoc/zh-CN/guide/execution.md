@@ -33,7 +33,7 @@
 4. 在主机和所有可能发送同一物理账户的进程中使用相同绝对 `execution.sender_lease_dir`。生产 Hub 必须显式配置；不同目录的锁不能防止重复发送。切换前先停止并迁移旧发送方，不可并行启动新 owner。
 5. 生产机器人提供账户凭据及 `funding_policy: required-stream`，并通过能力与启动对账检查。实时模拟提供正模拟现金，持有永续时使用 `funding_policy: venue-rate`（缺省，真实资金费率）或显式 `explicit-zero`；不接受以 `required-stream` 替代。
 
-6. 生产账户必须处于单向（净额）持仓模式，且 API Key 须允许交易。Hub 在注册生产账户时、任何下单路径建立之前检查：不允许交易、余额或权限拉取失败、账户为对冲（双向）持仓模式时拒绝注册；Key 允许提币、Key 没有 IP 限制只记告警。交易所不报告持仓模式时记告警，对冲持仓之后由适配器拒绝。dry_run 账户没有凭据，不做检查。内嵌凭据的机器人（不经 Hub）启动时执行同一检查，失败则拒绝启动。
+6. 生产账户的持仓模式必须符合其 `position_mode` 设置（默认 `oneway`，也可为 `hedge` 或 `auto`，见实盘交易指南），且 API Key 须允许交易。Hub 在注册生产账户时、任何下单路径建立之前检查：不允许交易、余额或权限拉取失败、持仓模式不满足策略时拒绝注册（类型化问题 `position_mode_mismatch`、`position_mode_unsupported`、`position_mode_unknown`）；Key 允许提币、Key 没有 IP 限制、场所不报告交易权限（`trade_permission_unknown`）只记告警。dry_run 账户没有凭据，不做检查。内嵌凭据的机器人（不经 Hub）启动时执行同一检查，失败则拒绝启动。
 
 以下仅是已有完整配置的路径覆盖片段，不含策略、instrument 或风险声明：
 
@@ -82,7 +82,7 @@ Hub 配置提供数据库、公共市场及发送租约。账户凭据来自机�
 - **账户未就绪与瞬时故障**：私有报告 worker 遇到网络失败、超时、限流、临时封禁、交易所过载、结果不确定或账户盘口尚不可见/过期等瞬时读失败时，不冻结账户也不停止：本轮跳过，账户在恢复前未就绪，新入场以 `account_not_ready` 丢弃（机器人继续运行）。Hub 日志在开始时记 WARN，持续超过 1 分钟记 ERROR，恢复时记 INFO；限流按交易所 Retry-After（缺省 30 秒）暂停定时对账和账户变动触发的对账。其他错误仍会冻结账户，并记 ERROR `account frozen by the private report worker`（含原因与错误）。真实的资金差异（如外部划转）同样冻结。
 - **入场信号过期**：时序入场的信号时间早于 max(2 × 周期, 2 分钟) 时，账户 owner 以 `stale_entry` 拒绝该入场（机器人丢弃并继续）；已被接受的命令重放仍幂等。机器人重启时对每条重发的冻结命令记 INFO `hub resends a frozen command`。
 - **对账与请求权重**：账户全量快照（余额、持仓、全部普通与条件挂单）每 30 秒一次，账户变动推送、订单回报和瞬时故障时会提前；其间每 5 秒只推进挂单。资金费不每 5 秒拉取：对账发现已结算的现金差异时按需拉取并重试一次，否则至多每 5 分钟一次。账户行情的 REST 快照与 websocket 订阅均请求 5 档深度，同一品种的 REST 快照间隔不小于 min(TTL/4, 1 秒)；交易所报告该档位无效时退回 SDK 默认深度。请求权重由同一主机上的所有进程共用，同机还有其他进程时请为交易所限额预留余量。
-- **注册报 `position mode is hedge (dual-side); switch the account to one-way mode`**：账户确实处于对冲（双向）持仓模式，请改为单向模式。
+- **注册报 `[position_mode_mismatch]`**：交易所账户的持仓模式不被该账户的 `position_mode` 接受。切换账户模式（Dashboard「持仓模式」，或 `bot tool position-mode`；交易所要求没有持仓和挂单），或修改 `position_mode`。
 - **`execution.instruments` 的键必须是品种在数据库中的真实 SID**：键写错时机器人以 `kline ingress emitted foreign source/SID` 停止；请用数据库证券主表中该品种的 `sid`（TimescaleDB 为 `instrument` 表，QuestDB 为 `instrument_q` 表）。
 - **Dashboard**：时序、因子、混合机器人只在配置了 `api_server.enable: true` 且机器人恰有一个账户时启动 Dashboard；多个账户时不启动并在日志中告警。访问需带 `X-Authorization: Bearer <token>` 和 `X-Account`。余额取自执行账本，只显示结算币种一行；Hub 机器人没有账户凭据，交易所原始订单/持仓/收入及下载成交记录接口会被拒绝，`/close_exg_pos` 也被拒绝，请用策略订单的平仓。
 - **不生效的配置**：`pairlists`（在旧路径下本会选品时）、`pairmgr.cron`、`min_open_rate`、`charge_on_bomb`、`margin_add_rate`、`put_limit_secs`、`odbook_ttl`、`account_pull_secs`、`bt_in_live` 被忽略，启动时各记一条告警；`--out` 被拒绝；品种在启动时固定，策略动态 `UpdatePairs` 及 `pairlists`/`pairmgr` 轮动不可用。详见[配置](./configuration.md)与[实盘能力支持矩阵](./live_trading.md#实盘能力支持矩阵)。

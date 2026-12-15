@@ -20,6 +20,7 @@ import (
 	finputs "github.com/banbox/banbot/factor/inputs"
 	fportfolio "github.com/banbox/banbot/factor/portfolio"
 	"github.com/banbox/banbot/factor/research"
+	"github.com/banbox/banbot/factor/screen"
 	"github.com/banbox/banbot/market/calendar"
 	"github.com/banbox/banexg/utils"
 )
@@ -92,9 +93,13 @@ type InputConfig struct {
 // definition name, expressions, combination, portfolio builder, decision
 // interval, latency/expiry windows and the PIT universe-reduction rules.
 type DecisionConfig struct {
-	Definition          string
-	Expressions         *expr.Spec        `json:"expressions,omitempty"`
-	ComputationGroup    *ComputationGroup `json:"-"`
+	Definition  string
+	Expressions *expr.Spec `json:"expressions,omitempty"`
+	// Screen is the stock-selection funnel (factor/screen) of an expressions policy: its conditions and ranking
+	// compile into the plan as extra output columns, and every decision narrows the Investable and Tradable pools
+	// to the instruments the funnel keeps before the portfolio is built.
+	Screen              *screen.Definition `json:"screen,omitempty"`
+	ComputationGroup    *ComputationGroup  `json:"-"`
 	ComputationContext  ComputationContext
 	Plan                *fcore.Plan                                               `json:"-"`
 	PortfolioBuilder    PortfolioBuilder                                          `json:"-"`

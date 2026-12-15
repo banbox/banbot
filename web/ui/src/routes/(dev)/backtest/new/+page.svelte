@@ -233,9 +233,7 @@
 			const rsp = await postApi('/dev/factor_params_draft', request);
 			if (!active || !factorsOpen || revision !== configRevision) return;
 			const draft =
-				rsp.code === 200
-					? currentFactorDraft(rsp, revision, configRevision, request.paths)
-					: null;
+				rsp.code === 200 ? currentFactorDraft(rsp, revision, configRevision, request.paths) : null;
 			factorResult = {
 				revision,
 				policies: draft?.policies ?? null,

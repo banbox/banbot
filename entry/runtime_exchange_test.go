@@ -180,15 +180,26 @@ func TestInitializeExplicitExchangeUsesSnapshotBracketsAndLogsFallback(t *testin
 		t.Fatalf("live snapshot calls brackets=%d init=%d", liveConfigured.bracketLoads, liveConfigured.initCalls)
 	}
 
-	var output bytes.Buffer
-	logger := zap.New(zapcore.NewCore(zapcore.NewConsoleEncoder(zap.NewProductionEncoderConfig()), zapcore.AddSync(&output), zap.ErrorLevel))
+	// a live account whose own brackets cannot be loaded does not start on default tiers
 	fallback := &explicitExchangeStub{info: &banexg.ExgInfo{MarketType: banexg.MarketLinear}, contract: true}
 	fallback.loadBracketErr = errs.NewMsg(errs.CodeRunTime, "unavailable")
-	if err := initializeExplicitExchange(t, fallback, nil, false, core.RunModeLive, logger); err != nil {
+	err := initializeExplicitExchange(t, fallback, nil, false, core.RunModeLive, nil)
+	if err == nil || !strings.Contains(err.Error(), "does not fall back to default tiers") {
+		t.Fatalf("a live start with unloadable brackets: %v", err)
+	}
+	if fallback.bracketLoads != 1 || fallback.initCalls != 0 {
+		t.Fatalf("fail-closed calls brackets=%d init=%d", fallback.bracketLoads, fallback.initCalls)
+	}
+	// a replay keeps the documented fallback: the defaults, with the deviation logged
+	var output bytes.Buffer
+	logger := zap.New(zapcore.NewCore(zapcore.NewConsoleEncoder(zap.NewProductionEncoderConfig()), zapcore.AddSync(&output), zap.ErrorLevel))
+	replay := &explicitExchangeStub{info: &banexg.ExgInfo{MarketType: banexg.MarketLinear}, contract: true}
+	replay.loadBracketErr = errs.NewMsg(errs.CodeRunTime, "unavailable")
+	if err := initializeExplicitExchange(t, replay, nil, false, core.RunModeBackTest, logger); err != nil {
 		t.Fatal(err)
 	}
-	if fallback.bracketLoads != 1 || fallback.initCalls != 1 {
-		t.Fatalf("fallback calls brackets=%d init=%d", fallback.bracketLoads, fallback.initCalls)
+	if replay.bracketLoads != 1 || replay.initCalls != 1 {
+		t.Fatalf("fallback calls brackets=%d init=%d", replay.bracketLoads, replay.initCalls)
 	}
 	if !bytes.Contains(output.Bytes(), []byte("maint margin calculation may have large deviation")) {
 		t.Fatalf("missing fallback warning: %s", output.String())

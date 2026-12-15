@@ -1,5 +1,5 @@
 {
-  "schema_version": 2,
+  "schema_version": 3,
   "env": "prod",
   "selection": "declared",
   "ok": false,
@@ -19,6 +19,7 @@
           ],
           "status": "failed",
           "position_mode": "oneway",
+          "position_policy": "oneway",
           "margin_mode": "cross",
           "trade_allowed": true,
           "summary": "bad Trade:Yes Withdraw:unknown IP:unknown Position:One-way Account:unknown/Margin:Cross Balance: unknown",
@@ -41,6 +42,7 @@
           ],
           "status": "passed",
           "position_mode": "oneway",
+          "position_policy": "oneway",
           "margin_mode": "cross",
           "trade_allowed": true,
           "summary": "good Trade:Yes Withdraw:unknown IP:unknown Position:One-way Account:unknown/Margin:Cross Balance: unknown",

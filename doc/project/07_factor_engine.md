@@ -126,12 +126,21 @@
 | `policy.go` | 绝对数量分配执行（`ExecuteAllocation`）、`PolicyEvidence`、`RestorePolicy`、`AcceptProposal` |
 | `terminal.go` | 终止结算与终止标的报价豁免（`ApplyTerminalSettlement`） |
 
+### factor/screen（选股漏斗）
+
+| 文件 | 作用 |
+|---|---|
+| `screen.go` | 纯函数包，不依赖运行时：`Definition{Steps[]{Name,Expr}, Rank{Expr,Order}, Top, Detail}`（`run_policy[].factor.screen`）、`Validate`（名称 `^[a-z][a-z0-9_]{0,31}$`、`rank` 保留、至多 `MaxSteps` = 32 步、`rank` 与 `top` 同现、`order` 为 asc/desc）、`Outputs`/`Columns`（计划列 `screen_<名称>` 与 `screen_rank`）、`Apply(def, frame, candidates) Report`。条件步保留“取值有效且 > 0”的品种，取值无效的计入 `invalid`；排名步按取值排序（并列按 sid）后取前 `Top`。`Report{schema_version,decision_time,steps[]{name,kind,expr,remaining,dropped,invalid,sids?},selected}`，`kind` 为 `candidates`/`filter`/`rank`，`sids` 仅 `Detail` 时输出；`DiagnosticCode` = `screen-funnel`。 |
+
+接入：`runner.DecisionConfig.Screen`（`decision.go` 的 `screenedExpressions` 把漏斗各步并入克隆的 `expr.Spec` 输出，与用户输出重名为错误；默认合成列不含 `screen_*`）；`decisionEngine.buildPortfolio` 是回放与实盘共用的唯一入口，`screen == nil` 时只多一次空指针判断，否则 `applyScreen` 把 `Investable`/`Tradable` 收窄为选中的品种（宇宙版本不变）并追加 `screen-funnel` 诊断（Detail 为 JSON 的 `Report`）。配置键 `screen`/`steps`/`rank`/`top`/`detail`/`expr`/`order` 在 `config/advanced.go` 校验。漏斗只服务因子策略，不是 goods 的 `markets.<标签>.universe` 生成器。预览（`entry/factor_screen.go`）与运行共用同一编译与评估，所以逐决策选出同一批品种（`TestScreenPreviewEqualsTheRun`）。
+
 ### factor/research（研究）
 
 | 文件 | 作用 |
 |---|---|
 | `analysis.go` | 单因子分析结果 `Analysis`/`StrategyAnalysis`（`BuildStrategyAnalysis`、`AnalysisSchemaVersion`，见「核心类型与接口」；`Analysis.Issues` 为运行问题列表） |
 | `experiment.go` | `Trial`/`TrialLedger`（经 `internal/trial` 的 JSONL 追加 + fsync，打开时严格拒绝未结尾的记录；`Records()`/`Trial.Record()` 转成与 opt `trials.jsonl` 相同的 `trial.Record`：窗口→`start_ms/end_ms`、`Parameters`→`params`、`Metrics`→`metrics.extra`、`OutOfSample`→`out_of_sample`，试验视图可统一读取）、`CompareTrials`、`SelectParameters`/`ResolveParameters`（按 AvailableAt 做 PIT 选择）、`ResearchCache`、`FactorRegistry`（`NewFactorRegistry`，`internal/registry` 值，重复名报错）、随机基线 |
+| `rundir.go` | 因子运行目录清单 `RunManifest`（`run-manifest.json`，`RunDirSchemaVersion` = 1，`kind` = `factor_run`，`command`/`status`/`strategies`/`artifacts[{role,path}]`，role 见 `Role*`）：`BuildRunManifest` 按目录根的文件名索引已存在的产物，`ReadRunManifest` 拒绝未知版本、其他 kind 与越出目录的路径（`ErrBadRunManifest`；缺文件为 `ErrNoRunManifest`），`OpenRunEvents` 按清单（无清单则回退 `events.jsonl`、`run/events.jsonl`）打开事件流。`entry` 在 `run.json` 之后最后写入；`research --out` 与因子 `backtest --out` 写同一布局 |
 | `manifest.go` | `ManifestSpec`/`Manifest`（身份哈希，`BuildManifest`）、`WritePanel`（面板输出到任意 `io.Writer`） |
 | `model.go` | `TrainingSample`/`TrainingWindow`、`RollingWindows`、`Trainer`/`Predictor` 接口、显式模型注册表值 `Models`（`NewModels`/`DefaultModels`＝内置 `linear-ridge-v1` 与随机森林，`Register`/`Factory`）、`LinearModel`、`Models.Fit`/`Restore`/`Publish`/`Load`（无包级可变注册表） |
 | `forest.go` | 随机森林 trainer，调用 `factor/stat` 的 `TrainRandomForest` |
@@ -241,7 +250,7 @@
 | `Book` | `backtest/book.go` | 回测账本；`Mark`、`ApplyFunding`、`Execute`、`ExecuteAllocation`、`ApplyTerminalSettlement`；`SetSpotSIDs` 登记现货 SID（拒绝负权重/负数量做空，且在 `ApplyFunding` 与常值 `SetFundingApr` 下资金费恒为 0） |
 | `expr.Spec` / `expr.Binding` | `expr/compile.go` | 表达式规格与绑定别名（`kline.close` 中 `kline` 为绑定别名） |
 | `ComboSpec` / `ICHistory` | `factor/research/combine.go` | 合成方法（等权、IC 加权、质量加权等）与滚动 IC 窗口 |
-| `Analysis` / `StrategyAnalysis` / `ColumnAnalysis` / `LabelAnalysis` | `factor/research/analysis.go` | 单因子分析的稳定 JSON 结果（`AnalysisSchemaVersion` = 1）：`BuildStrategyAnalysis` 把一个策略按决策时点排序的 `Report`（`Evaluate` 的逐决策截面结果；运行时每个决策、每个标签期限成熟后各写一条 `evaluation` 事件，所以同一决策时点会有多条，按决策时点分组，同一标签重复才报错）经同一个 `Accumulator` 汇总，得到每因子列×标签的 IC/RankIC 均值与 IR（与 `run.json` 的 `Summary` 一致）、五分位（`AnalysisQuantiles`）均值、逐决策 `SectionResult`（`Pairs`、IC、RankIC、分位收益、`Monotonicity`）序列，及最高分位换手序列（`RankAutocorrelation` 有效性非空才表示存在前一决策）。`LabelMetrics.HorizonMS`（`EndAt-BeginAt`）使标签按期限排序成 IC 衰减曲线；某期限在某决策上尚未成熟则该决策不进该标签的统计，只计入 `LabelAnalysis.UnmaturedSections`（`MaturedSections` + `UnmaturedSections` = `StrategyAnalysis.Decisions`），不会拒绝整份产物。另有 `SectionResult.LongShort`/`MeanLongShort`/`LongShortIR`（最高减最低分位）、`StrategyAnalysis.Portfolio`（`Report.Performance` 逐标签的毛/净收益、单边换手、成本序列，从未有仓位的标签省略）与 `Correlations`（`Report.Correlations` 的因子列相关矩阵，逐决策取均值）。新增字段不提升 `AnalysisSchemaVersion`。不可得的数值为 `null`。入口 `banbot tool factor-analysis DIR --json`（`cli/tool/factor_analysis.go`，读 `DIR` 或 `DIR/run` 下 `events.jsonl` 的 `evaluation` 事件，按 `StrategyID` 分组；无标签的运行得到空 `strategies`；`--json` 契约与错误码见 08） |
+| `Analysis` / `StrategyAnalysis` / `ColumnAnalysis` / `LabelAnalysis` | `factor/research/analysis.go` | 单因子分析的稳定 JSON 结果（`AnalysisSchemaVersion` = 1）：`BuildStrategyAnalysis` 把一个策略按决策时点排序的 `Report`（`Evaluate` 的逐决策截面结果；运行时每个决策、每个标签期限成熟后各写一条 `evaluation` 事件，所以同一决策时点会有多条，按决策时点分组，同一标签重复才报错）经同一个 `Accumulator` 汇总，得到每因子列×标签的 IC/RankIC 均值与 IR（与 `run.json` 的 `Summary` 一致）、五分位（`AnalysisQuantiles`）均值、逐决策 `SectionResult`（`Pairs`、IC、RankIC、分位收益、`Monotonicity`）序列，及最高分位换手序列（`RankAutocorrelation` 有效性非空才表示存在前一决策）。`LabelMetrics.HorizonMS`（`EndAt-BeginAt`）使标签按期限排序成 IC 衰减曲线；某期限在某决策上尚未成熟则该决策不进该标签的统计，只计入 `LabelAnalysis.UnmaturedSections`（`MaturedSections` + `UnmaturedSections` = `StrategyAnalysis.Decisions`），不会拒绝整份产物。另有 `SectionResult.LongShort`/`MeanLongShort`/`LongShortIR`（最高减最低分位）、`StrategyAnalysis.Portfolio`（`Report.Performance` 逐标签的毛/净收益、单边换手、成本序列，从未有仓位的标签省略）与 `Correlations`（`Report.Correlations` 的因子列相关矩阵，逐决策取均值）。新增字段不提升 `AnalysisSchemaVersion`。不可得的数值为 `null`。入口 `banbot tool factor-analysis DIR --json`（`cli/tool/factor_analysis.go`，经运行目录清单读 `DIR` 的 `events` 产物，旧目录读 `DIR` 或 `DIR/run` 下 `events.jsonl`，读其中的 `evaluation` 事件，按 `StrategyID` 分组；无标签的运行得到空 `strategies`；`--json` 契约与错误码见 08） |
 | `Manifest` / `ManifestSpec` | `factor/research/manifest.go` | 研究产物身份；strategy hash 排除部分字段 |
 | `Trial` / `TrialLedger` | `research/experiment.go` | 实验试验记录与追加式台账 |
 | `Trainer` / `Predictor` / `ModelArtifact` | `factor/research/model.go` | 模型训练接口与内容寻址产物 |

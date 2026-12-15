@@ -121,9 +121,12 @@ test('login errors read the shared JSON error envelope', () => {
 		classifyLoginError(403, envelope('forbidden', 'captcha_required: complete the verification')),
 		{ kind: 'captcha_required' }
 	);
-	assert.deepEqual(classifyLoginError(401, envelope('unauthorized', 'invalid username or password')), {
-		kind: 'invalid_credentials'
-	});
+	assert.deepEqual(
+		classifyLoginError(401, envelope('unauthorized', 'invalid username or password')),
+		{
+			kind: 'invalid_credentials'
+		}
+	);
 });
 
 test('login errors map status and plain text bodies to a kind', () => {

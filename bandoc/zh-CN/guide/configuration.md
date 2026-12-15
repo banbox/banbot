@@ -350,7 +350,7 @@ api_server:  # 供外部通过api控制机器人
     site_key: ""  # 公开站点密钥；测试用 1x00000000000000000000AA（永远通过）、2x00000000000000000000AB（永远失败）
     secret_env: BANBOT_TURNSTILE_SECRET  # 优先从该环境变量读取服务端密钥
     secret_key: ""  # 或直接填写；测试用 1x0000000000000000000000000000000AA
-  verbosity: ""  # 详细程度
+  verbosity: ""  # 保留字段，服务端不读取
   CORS_origins: []  # 通过 banweb 访问时，需在此加入其来源地址
   users:
     - user: ban
@@ -862,12 +862,12 @@ accounts:
 | `pairmgr` | map |  |  | 交易对管理：刷新计划与轮换行为 |
 | `pairlists` | list |  |  | 交易对过滤器，从上到下逐个应用 |
 | `accounts` | map |  |  | 交易账户，按名称；一个账户绑定一个交易场所 |
-| `database` | map |  |  | 数据库配置 |
+| `database` | map |  |  | 数据库连接配置（url、连接池大小、后端类型及 QuestDB 调优），行情与订单存储通过它连接 |
 | `spider_addr` | string | 127.0.0.1:6789 |  | 爬虫监听的端口和地址 |
 | `ingress_workers` | integer |  |  | 实盘数据接入的 worker 数；每个品种固定由其中一个按到达顺序处理（默认 CPU 核数，最多 64） |
 | `api_server` | map |  |  | 供外部通过 api 控制机器人的服务 |
 | `rpc_channels` | map |  |  | 消息通知渠道，按名称 |
-| `mail` | map |  |  | 发送邮件配置 |
+| `mail` | map |  |  | 发送通知邮件的 SMTP 账号，供 mail 类型的 rpc_channels 使用；mail.enable 为 true 才生效 |
 | `webhook` | map |  |  | 发送消息的 webhook 配置 |
 | `entry_gate` | map |  |  | 每个执行账户的开仓闸门启动状态（见 POST /api/bot/open_gate） |
 | `signal_push` | map |  |  | 实盘订单成交后推送到 bansite 信号，供跟单使用 |
@@ -897,11 +897,11 @@ accounts:
 
 | 键 | 类型 | 默认值 | 约束 | 说明 |
 | --- | --- | --- | --- | --- |
-| `rule` | string |  | `lead` / `calendar` / `venue` | 换月表推导规则 |
-| `rank` | integer |  | >= 0 | 跟踪的合约序号 |
+| `rule` | string |  | `lead` / `calendar` / `venue` | 换月表推导规则：lead（默认）交易成交量与持仓量领先的合约，calendar 交易第 rank 近的未到期合约，venue 使用场所给出的主力合约；为空即 lead |
+| `rank` | integer |  | >= 0 | 跟踪第几个合约：1 为主力/最近月合约，2 为次主力/次近月，依此类推（0 即 1） |
 | `lead_days` | integer |  | >= 0 | lead 规则：其他合约的成交量和持仓量都需连续领先多少个交易日才换月（0 即 1） |
 | `expiry_days` | integer |  | >= 0 | 0 为关闭；N > 0 时，持有合约距到期不足 N 个交易日也换到更晚到期的合约 |
-| `guard_days` | integer |  |  | 保护窗口天数 |
+| `guard_days` | integer |  |  | 到期保护的交易日数：持仓合约距到期不足该交易日数（含到期后）仍未平仓时强制平仓，避免进入交割（0 即默认值，负数为关闭） |
 | `close_retry_bars` | integer |  |  | 换月时旧合约平仓失败后，在换月 bar 之后最多再重试多少根 bar（0 即 5，负数不重试） |
 | `on_close_fail` | string |  |  | 平仓失败时的处理 |
 
@@ -910,13 +910,14 @@ accounts:
 | 键 | 类型 | 默认值 | 约束 | 说明 |
 | --- | --- | --- | --- | --- |
 | `venue` | string |  |  | 账户绑定的交易场所；只有一个交易场所时可省略 |
-| `prod` | map |  |  | 生产环境凭据 |
-| `test` | map |  |  | 测试网凭据 |
-| `no_trade` | bool |  |  | 账户不下单 |
+| `prod` | map |  |  | prod 环境（env: prod）使用的凭据；缺省时该账户在 prod 下没有凭据 |
+| `test` | map |  |  | test 环境（env: test，交易所测试网）使用的凭据；不会用于 prod，也不会回退到 prod 凭据 |
+| `no_trade` | bool |  |  | 账户不参与 bar 处理、不下单，仅用于携带读取数据的凭据；交易、通知与 API 登录都会跳过它 |
 | `stake_rate` | number |  | >= 0 | 相对基准的开单金额倍数 |
 | `max_stake_amt` | number |  | >= 0 | 允许的单笔最大金额 |
-| `leverage` | number |  | >= 0 | 账户杠杆覆盖 |
+| `leverage` | number |  | >= 0 | 该账户的杠杆倍数，覆盖顶层 leverage；0 即沿用顶层值；仅合约市场有效，固定杠杆的场所以其规定为准 |
 | `margin_mode` | string |  |  | 覆盖根 margin_mode |
+| `position_mode` | string |  |  | 交易所账户的持仓模式：oneway（默认，对冲账户会启动失败）、hedge（账户必须为双向持仓，多空 lot 对应两侧）、auto（账户是什么模式就用什么）。切换账户模式只能手动执行（Dashboard，或停机后用 tool position-mode），不会自动切换；交易所要求账户没有持仓和挂单 |
 | `max_pair` | integer |  | >= 0 | 最多同时交易的品种数 |
 | `max_open_orders` | integer |  | >= 0 | 账户最大未平仓订单数 |
 | `rpc_channels` | list |  |  | 绑定到账户的通知渠道 |
@@ -926,11 +927,11 @@ accounts:
 
 | 键 | 类型 | 默认值 | 约束 | 说明 |
 | --- | --- | --- | --- | --- |
-| `api_key` | string |  |  | API key |
+| `api_key` | string |  |  | 交易所账户的 API key，作为 ApiKey 传给场所；多数场所需与 api_secret 一起提供 |
 | `api_secret` | string |  |  | API secret |
 | `password` | string |  |  | 部分场所需要的口令 |
 | `uid` | string |  |  | 部分场所需要的账户/用户 id（标识，非密钥） |
-| `token` | string |  |  | 访问令牌 |
+| `token` | string |  |  | 用令牌而非 key/secret 认证的场所所用的访问令牌；仅在设置时作为 Token 传给场所 |
 | `extra` | map |  |  | 场所专有的账户选项，全部视为密钥 |
 
 #### `database`
@@ -938,7 +939,7 @@ accounts:
 | 键 | 类型 | 默认值 | 约束 | 说明 |
 | --- | --- | --- | --- | --- |
 | `url` | string |  |  | 数据库连接 URL |
-| `max_pool_size` | integer |  | >= 0 | 最大连接池大小 |
+| `max_pool_size` | integer |  | >= 0 | 数据库连接池最大连接数；0 即 max(40, 4 倍 CPU 核数)；低于 30 会告警，批量下载时可能耗尽连接 |
 | `auto_create` | bool |  |  | 不存在时自动创建数据库 |
 | `migrate` | bool |  |  | 允许删除/丢弃/重命名既有数据的升级步骤；未开启时遇到此类步骤会中止启动（先用 tool db-migrate --plan 查看） |
 | `db_type` | string |  | `questdb` / `timescale` | questdb 或 timescale，省略时自动探测 |
@@ -951,13 +952,13 @@ accounts:
 
 | 键 | 类型 | 默认值 | 约束 | 说明 |
 | --- | --- | --- | --- | --- |
-| `name` | string |  | required | 策略名 |
+| `name` | string |  | required | 策略名，必填：已注册的策略名或 factor 定义名；多个策略项可同名，按顺序区分为 name、name_2、name_3 |
 | `markets` | list |  |  | 策略运行的市场标签；为空 = 全部市场 |
 | `filters` | list |  |  | 应用于策略所选品种的过滤器 |
 | `universe` | map |  |  | 覆盖所属市场的品种池 |
 | `timeframes` | string |  |  | 旧版逗号分隔周期，优先使用 run_timeframes |
 | `run_timeframes` | list |  |  | 策略允许运行的周期 |
-| `refine_tf` | any |  |  | 精细化周期 |
+| `refine_tf` | any |  |  | 精细化周期：带单位的周期（如 5m）原样使用；数字或区间比例（如 3、2-4）表示把运行周期拆成相应份数的子周期；为空不精细化（1m 周期不会被精细化） |
 | `max_pair` | integer |  | >= 0 | 策略最多交易的品种数 |
 | `max_open` | integer |  | >= 0 | 策略最大未平仓订单数 |
 | `max_simul_open` | integer |  | >= 0 | 单根 bar 最大同时开单数 |
@@ -965,17 +966,17 @@ accounts:
 | `min_tf_score` | number |  |  | 覆盖 TradeStrat.MinTfScore，0 保留所有评分的品种 |
 | `stake_rate` | number |  | >= 0 | 本策略开单金额倍数 |
 | `dirt` | string |  | `long` / `short` / `any` | 方向限制：long、short、any（默认） |
-| `stop_loss` | any |  |  | 止损 |
-| `strat_perf` | map |  |  | 按表现调整仓位 |
-| `pairs` | list |  |  | 策略交易的品种 |
+| `stop_loss` | any |  |  | 默认止损比例（相对入场价、不含杠杆）：数字如 0.05 或字符串如 5%，须大于 0，单笔订单自带的止损优先；不支持 map |
+| `strat_perf` | map |  |  | 仅对本策略生效的按表现调整仓位，优先于顶层 strat_perf，参数含义见 strat_perf |
+| `pairs` | list |  |  | 本策略交易的品种，如 BTC/USDT；设置后不再使用市场 universe、pairlists 与顶层 pairs；为空则回退到顶层 pairs 或 universe |
 | `roll` | string |  | `auto` / `manual` / `close_only` | 合约换月时的持仓策略 |
-| `params` | map |  |  | 策略参数 |
-| `pair_params` | map |  |  | 按品种覆盖参数 |
+| `params` | map |  |  | 策略参数，名称 -> 数值，策略通过参数接口读取；策略未声明的名称也会原样传入 |
+| `pair_params` | map |  |  | 按品种覆盖参数，键为 market@symbol（market 为市场标签，如 spot@BTC/USDT）或纯 symbol，前者优先；命中的条目整体替换该品种的 params，不与 params 合并 |
 | `engine` | string |  | `time_series` / `factor` | 运行引擎：time_series（默认）、factor，或运行的二进制注册的引擎名；其他值会被拒绝（该键保留，策略参数写在 params 下） |
 | `id` | string |  |  | 策略唯一标识（需显式 engine） |
 | `account` | string |  |  | 策略交易的账户（需显式 engine） |
 | `capital_weight` | number |  | >= 0, <= 1 | 账户资金占比 [0,1]（需显式 engine） |
-| `<因子键>` | 映射 | | | `engine: factor` 的因子引擎键，直接写在策略下：`archive`, `chunks`, `snapshot`, `combo`, `portfolio`, `decision`, `research`, `manifest`, `prices`, `funding_source`, `initial_nav`, `max_records`, `definition`, `expressions`, `option_expiry_source`, `terminal_settlement_source`, `pit_min_universe_ratio`, `pit_delist_penalty_bps`, `universe`, `rolling_universe` |
+| `<因子键>` | 映射 | | | `engine: factor` 的因子引擎键，直接写在策略下：`archive`, `chunks`, `snapshot`, `combo`, `portfolio`, `decision`, `research`, `manifest`, `prices`, `funding_source`, `initial_nav`, `max_records`, `definition`, `expressions`, `option_expiry_source`, `terminal_settlement_source`, `pit_min_universe_ratio`, `pit_delist_penalty_bps`, `universe`, `rolling_universe`, `screen` |
 
 #### `pairmgr`
 
@@ -983,7 +984,7 @@ accounts:
 | --- | --- | --- | --- | --- |
 | `cron` | string |  |  | 交易对刷新的 cron 表达式 |
 | `offset` | integer |  | >= 0 | 偏移限定数量选择 |
-| `limit` | integer |  | >= 0 | 限制币种数量 |
+| `limit` | integer |  | >= 0 | 在应用 offset 之后，最多保留这么多个品种；0 表示不限制 |
 | `force_filters` | bool |  |  | 对静态品种也强制应用过滤器 |
 | `pos_on_rotation` | string |  |  | 品种切换时保留(hold)还是退出(close)仓位 |
 | `use_latest` | bool |  |  | 刷新时使用最新数据 |
@@ -992,7 +993,7 @@ accounts:
 
 | 键 | 类型 | 默认值 | 约束 | 说明 |
 | --- | --- | --- | --- | --- |
-| `enable` | bool |  |  | 启用 |
+| `enable` | bool |  |  | 按每个策略任务的近期表现评分缩放开单金额；策略级 strat_perf 优先于顶层，缺省或未启用时不缩放 |
 | `min_od_num` | integer |  |  | 参与评估的最少订单数（最小 5） |
 | `max_od_num` | integer |  |  | 评估使用的最大订单数（默认30，最小8） |
 | `min_job_num` | integer |  |  | 最少 job 数（默认10，最小7） |
@@ -1023,7 +1024,7 @@ accounts:
 
 | 键 | 类型 | 默认值 | 约束 | 说明 |
 | --- | --- | --- | --- | --- |
-| `enable` | bool |  |  | 启用信号推送 |
+| `enable` | bool |  |  | 把实盘（非回测、非 dry_run）订单成交腿推送到 bansite 信号用于跟单；需配置 secret |
 | `addr` | string |  |  | BanConn 地址 |
 | `secret` | string |  |  | bansite 签发的信号密钥 |
 | `accounts` | list |  |  | 只推送这些账户；为空 = 全部 |
@@ -1034,11 +1035,11 @@ accounts:
 
 | 键 | 类型 | 默认值 | 约束 | 说明 |
 | --- | --- | --- | --- | --- |
-| `enable` | bool |  |  | 启用邮件 |
-| `host` | string |  |  | SMTP 主机 |
-| `port` | integer |  | >= 0 | SMTP 端口 |
+| `enable` | bool |  |  | 启用 SMTP 邮件发送；为 false 时 mail 类型的通知渠道无法发送 |
+| `host` | string |  |  | SMTP 服务器主机；使用隐式 TLS 直连（非 STARTTLS），并按该主机名校验证书 |
+| `port` | integer |  | >= 0 | SMTP 隐式 TLS 端口，通常为 465 |
 | `username` | string |  |  | SMTP 用户名 |
-| `password` | string |  |  | SMTP 密码 |
+| `password` | string |  |  | username 对应的 SMTP 密码或授权码（PLAIN 认证）；username 同时用作发件人地址 |
 
 #### `api_server`
 
@@ -1046,12 +1047,12 @@ accounts:
 | --- | --- | --- | --- | --- |
 | `enable` | bool |  |  | 启用 API 服务 |
 | `bind_ip` | string |  |  | 绑定地址，0.0.0.0 表示暴露到公网 |
-| `port` | integer |  | >= 0, <= 65535 | 本地监听端口 |
-| `verbosity` | string |  |  | 详细程度 |
+| `port` | integer |  | >= 0, <= 65535 | API 服务监听的 TCP 端口，与 bind_ip 组成监听地址 bind_ip:port |
+| `verbosity` | string |  |  | 保留字段：服务端不读取该值 |
 | `jwt_secret_key` | string |  |  | 用于签名 token 的密钥 |
 | `CORS_origins` | list |  |  | 允许访问的来源（banweb 地址） |
-| `users` | list |  |  | 登录用户 |
-| `mcp` | map |  |  | MCP 设置 |
+| `users` | list |  |  | Dashboard / API 登录用户；配置了 api_server 口令的账户会自动作为用户加入；每个用户需 pwd_hash（bcrypt，推荐）或 pwd（明文，会告警），两者都没有则无法登录 |
+| `mcp` | map |  |  | API 服务的 MCP 入口与审批设置；mcp.enable 为 true 才开启 |
 | `allow_unauthenticated_chart_api` | bool |  |  | 允许未登录访问图表接口 |
 | `turnstile` | map |  |  | 登录接口的 Cloudflare Turnstile |
 | `pow_captcha` | map |  |  | 内置工作量证明登录验证码，与 turnstile 互斥 |
@@ -1062,8 +1063,8 @@ accounts:
 
 | 键 | 类型 | 默认值 | 约束 | 说明 |
 | --- | --- | --- | --- | --- |
-| `user` | string |  |  | 用户名 |
-| `pwd` | string |  |  | 密码 |
+| `user` | string |  |  | 登录用户名，登录时按该名称匹配用户 |
+| `pwd` | string |  |  | 明文登录口令（常量时间比较）；设置了 pwd_hash 时忽略；建议改用 pwd_hash |
 | `pwd_hash` | string |  |  | bcrypt 口令哈希 |
 | `allow_ips` | list |  |  | 允许的客户端 IP |
 | `acc_roles` | map |  |  | 对不同账户的角色 |
@@ -1074,33 +1075,264 @@ accounts:
 
 `data`、`execution`、`accounts.<名>` 的执行覆盖键与策略下的因子键由内置表校验（未知键、空值与类型/范围错误在加载时报错）。
 
-| Section | Keys |
-| --- | --- |
-| `data` | `namespace`, `page_rows`, `prefetch_rows`, `prefetch_concurrency`, `page_bytes`, `archive`, `max_records`, `pit_policy` |
-| `execution` | `ts_facade`, `mode`, `store`, `history`, `sender_lease_dir`, `hub_socket`, `live_provider`, `funding_policy`, `protection_mode`, `order_mode`, `near_limit_bps`, `paper_fill_model`, `instruments`, `margin_rate`, `max_account_margin`, `max_virtual_gross`, `strategy_gross_limit`, `accounts` |
-| `account` | `ts_facade`, `mode`, `store`, `history`, `sender_lease_dir`, `hub_socket`, `live_provider`, `funding_policy`, `protection_mode`, `order_mode`, `near_limit_bps`, `paper_fill_model`, `instruments`, `margin_rate`, `max_account_margin`, `max_virtual_gross`, `strategy_gross_limit` |
-| `instrument` | `id`, `version`, `valuation`, `option`, `bond`, `settlement_currency`, `quantity_step`, `contract_size`, `price_tick`, `money_scale`, `min_steps`, `min_notional`, `expiry_ms`, `calendar` |
-| `factor` | `archive`, `chunks`, `snapshot`, `combo`, `portfolio`, `decision`, `research`, `manifest`, `prices`, `funding_source`, `initial_nav`, `max_records`, `definition`, `expressions`, `option_expiry_source`, `terminal_settlement_source`, `pit_min_universe_ratio`, `pit_delist_penalty_bps`, `universe`, `rolling_universe` |
-| `expressions` | `schema_version`, `timeframe`, `bindings`, `params`, `lets`, `outputs`, `combine` |
-| `binding` | `source`, `timeframe`, `sampling`, `max_age_ms` |
-| `decision` | `interval_ms`, `delay_ms`, `latency_ms`, `expiry_ms`, `max_pending`, `source_event_decisions`, `source`, `timeframe` |
-| `prices` | `source`, `timeframe`, `field` |
-| `combo` | `method`, `columns`, `weights`, `min_samples`, `min_pairs`, `min_confidence`, `decay`, `direction`, `fallback`, `label` |
-| `portfolio` | `builder`, `k`, `long_notional`, `short_notional`, `long_min_score`, `short_max_score`, `unfilled_slot_policy`, `asset_cap`, `drift_threshold`, `mode`, `policy`, `policy_params`, `rebalance`, `selection`, `holding`, `transition`, `allocation`, `universe`, `rolling_universe` |
-| `rebalance` | `every_bars`, `anchor`, `phase`, `duration`, `calendar`, `calendar_version`, `timezone`, `drift_threshold` |
-| `selection` | `long_k`, `short_k`, `long_quantile`, `short_quantile`, `long_min_score`, `short_max_score`, `unfilled_slot_policy`, `retain_rank`, `dropout`, `group_quota`, `missing_scores` |
-| `holding` | `min_bars`, `max_bars`, `min_duration`, `max_duration`, `stop_loss_pct`, `trailing_stop_pct`, `by_asset`, `adopt`, `cooldown_bars` |
-| `holding_asset` | `min_bars`, `max_bars`, `min_duration`, `max_duration`, `stop_loss_pct`, `trailing_stop_pct` |
-| `transition` | `mode`, `exit_steps`, `basis`, `period_bars`, `startup`, `sizing`, `on_reselect`, `ratio`, `final_threshold`, `alpha`, `entry_window_bars`, `by_asset` |
-| `transition_asset` | `exit_steps`, `ratio` |
-| `allocation` | `method`, `volatility_column`, `beta_column`, `risk_window`, `shrinkage`, `risk_aversion`, `reserve_ratio`, `fixed_notional`, `vol_target`, `asset_cap`, `group_caps`, `turnover_limit`, `drift_threshold`, `net_cap`, `beta_cap` |
-| `research` | `labels`, `label_wait_ms`, `panel` |
-| `snapshot` | `grid_time`, `decision_time`, `replay_time`, `universe`, `sid_map`, `schemas`, `source_versions`, `adjustment_version`, `visibility_policy` |
-| `snapshot_universe` | `version`, `investable`, `reference`, `tradable`, `evaluation`, `tracked`, `static` |
-| `universe` | `mode`, `top_n`, `lookback_days`, `lookback_bars`, `min_listing_days`, `min_age_bars`, `reconstitute_days`, `reconstitute_bars`, `schedule`, `always_include` |
-| `manifest` | `currency`, `code_revision`, `factor_plan_hash`, `universe_version`, `visibility_policy`, `execution_mode`, `latency_assumption`, `static_universe`, `combo`, `portfolio`, `labels`, `parameters`, `costs`, `snapshots` |
-| `costs` | `fee_rate`, `slippage_rate`, `funding_policy`, `funding_apr` |
-| `chunk` | `path`, `from`, `to` |
-| `label` | `name`, `kind`, `horizon`, `overlapping`, `periods_per_year` |
+| 区块 | 键 | 说明 |
+| --- | --- | --- |
+| `data` | `namespace` | 自由标签，追加到历史输入的存储标识后（&lt;标识>/namespace/&lt;标签>），使共用同一数据库的多次运行拥有互不混淆的输入与缓存身份。 |
+| `data` | `page_rows` | 从存储读取历史输入时每个逻辑页的行数，默认 20000；由 data.archive 驱动时不能设置。 |
+| `data` | `prefetch_rows` | 后台预取最多可领先回放缓存的总行数。省略时取 max_records 的一半（多个存储驱动因子取最小值），结果为 0 时回退为 page_rows 乘以流数量。 |
+| `data` | `prefetch_concurrency` | 所有数据流并发进行的后台分页读取上限，默认 4，取值须在 1 到 32 之间。 |
+| `data` | `page_bytes` | 单个已解码输入页的字节上限（0 表示不限制）。它只约束逻辑页载荷，不等于进程堆内存或 RSS。 |
+| `data` | `archive` | 改为回放历史归档文件而非数据库存储，相对路径以声明它的配置文件为基准。仅当策略自身没有 chunks 时生效，此时 data 下只能保留 max_records、archive、pit_policy。 |
+| `data` | `max_records` | 因子回放可同时保留的输入记录数上限（正整数），覆盖策略默认的 500000，同时影响默认预取行数。 |
+| `data` | `pit_policy` | 历史输入的时点可见性策略。数据库存储必须显式写 static-approximation（使用最新值，不保证修订精确）且拒绝 strict；归档输入接受 available-at 或 strict。 |
+| `execution` | `ts_facade` | 已移除的键：共享订单门面已不存在，内嵌时序机器人固定使用 Hub 订单管理器。写入会直接报配置错误，请删除。 |
+| `execution` | `mode` | 因子回测的回放方式：events（默认）经账本回放订单事件，weights 只按目标权重评估；含时序引擎的混合回测必须用 events。枚举中的其他值可通过校验，但回测不读取。 |
+| `execution` | `store` | 保存账户账本的 SQLite 文件路径（相对声明它的配置文件；生产环境必须为绝对路径）。store 与 sender_lease_dir 都留空时使用内存模拟。 |
+| `execution` | `history` | 回测账本冷历史的输出路径（相对声明它的配置文件），仅用于回测输出；不同账户不能共用同一路径。 |
+| `execution` | `sender_lease_dir` | 用于跨进程围栏下单的发送方租约目录；生产账户必填，且必须与此前发送方使用的绝对目录完全一致。 |
+| `execution` | `hub_socket` | 执行 Hub 的 Unix socket 路径，默认 &lt;数据目录>/execution/hub.sock。父目录不得对组或其他用户可写，macOS 下路径约限 104 字节。 |
+| `execution` | `live_provider` | 实盘订单的执行来源：留空、banexg 或 hub 都走 Hub（Hub 缺失时拒绝运行，不回退本地发送）；经 RegisterFactorLiveBinding 注册的自定义名称走内嵌执行路径。 |
+| `execution` | `funding_policy` | 模拟中永续合约资金费的计法：explicit-zero 明确选择不计费，venue-rate 按交易所公布费率结算（dry_run 时序账户），required-stream 与 storage 在因子回测中从数据流取资金费。dry_run Hub 上的因子引擎必须写 explicit-zero。 |
+| `execution` | `protection_mode` | 止损等保护单的存放位置：software 由本地监控，native_preferred 在适配器声明支持时下交易所原生条件单。省略时随 order_mode（local 对应 software，exchange_first 对应 native_preferred）。 |
+| `execution` | `order_mode` | 下单摆放策略：local 把远离市价的限价单和休眠的特殊单留在本地，只把可成交部分发往交易所；exchange_first 对独占的限价单取消距离条件直接挂到交易所。止损、追踪激活和到期从不放宽。 |
+| `execution` | `near_limit_bps` | local 模式下限价单离现价多近（基点，0 到 10000）才会挂到交易所，0 或省略取 10 基点。它只是相对距离，并不允许在限价之外内部成交。 |
+| `execution` | `paper_fill_model` | 模拟订单的成交假设：midpoint（留空时的默认）按中间价成交，bid-ask 穿越买卖价差，mid-entry-market-exit 假设入场限价按中间价成交、离场按市价穿越。内嵌生产时序机器人不接受该键。 |
+| `execution` | `instruments` | 账户的账本品种声明，键为正整数 SID（数字或数字字符串），值为含品种字段的映射。无法从市场规则推导单位的内嵌与回放账户必须声明。 |
+| `execution` | `margin_rate` | 风控准入对持仓名义金额计提的保证金率，取 (0, 1] 的小数比例（0.1 即 10%）。生产与纸面账户必填；设置了 leverage 时 margin_rate 不得低于 1/leverage。 |
+| `execution` | `max_account_margin` | 账户总保证金的绝对上限，单位为结算币种（十进制数）。增加保证金的订单一旦超过该上限或账户权益就会被拒绝，减仓不受限。 |
+| `execution` | `max_virtual_gross` | 所有策略虚拟持仓名义总额（gross）的绝对上限，单位为结算币种（十进制数）。使总额超过该值的订单会被拒绝，减仓不受限。 |
+| `execution` | `strategy_gross_limit` | 单个策略的名义总额上限，单位为结算币种（十进制数），同时作为该策略的最大名义金额。存储回测中省略或为 0 时取初始净值乘以杠杆。 |
+| `execution` | `accounts` | 按账户名组织的旧式账户级覆盖：每个账户可写同一组执行键并覆盖全局 execution 的值；推荐改用根级 accounts，同一字段两处都写会报冲突。 |
+| `account` | `ts_facade` | 已移除的键：共享订单门面已不存在，内嵌时序机器人固定使用 Hub 订单管理器。写入会直接报配置错误，请删除。 |
+| `account` | `mode` | 因子回测的回放方式：events（默认）经账本回放订单事件，weights 只按目标权重评估；含时序引擎的混合回测必须用 events。枚举中的其他值可通过校验，但回测不读取。 |
+| `account` | `store` | 保存账户账本的 SQLite 文件路径（相对声明它的配置文件；生产环境必须为绝对路径）。store 与 sender_lease_dir 都留空时使用内存模拟。 |
+| `account` | `history` | 回测账本冷历史的输出路径（相对声明它的配置文件），仅用于回测输出；不同账户不能共用同一路径。 |
+| `account` | `sender_lease_dir` | 用于跨进程围栏下单的发送方租约目录；生产账户必填，且必须与此前发送方使用的绝对目录完全一致。 |
+| `account` | `hub_socket` | 执行 Hub 的 Unix socket 路径，默认 &lt;数据目录>/execution/hub.sock。父目录不得对组或其他用户可写，macOS 下路径约限 104 字节。 |
+| `account` | `live_provider` | 实盘订单的执行来源：留空、banexg 或 hub 都走 Hub（Hub 缺失时拒绝运行，不回退本地发送）；经 RegisterFactorLiveBinding 注册的自定义名称走内嵌执行路径。 |
+| `account` | `funding_policy` | 模拟中永续合约资金费的计法：explicit-zero 明确选择不计费，venue-rate 按交易所公布费率结算（dry_run 时序账户），required-stream 与 storage 在因子回测中从数据流取资金费。dry_run Hub 上的因子引擎必须写 explicit-zero。 |
+| `account` | `protection_mode` | 止损等保护单的存放位置：software 由本地监控，native_preferred 在适配器声明支持时下交易所原生条件单。省略时随 order_mode（local 对应 software，exchange_first 对应 native_preferred）。 |
+| `account` | `order_mode` | 下单摆放策略：local 把远离市价的限价单和休眠的特殊单留在本地，只把可成交部分发往交易所；exchange_first 对独占的限价单取消距离条件直接挂到交易所。止损、追踪激活和到期从不放宽。 |
+| `account` | `near_limit_bps` | local 模式下限价单离现价多近（基点，0 到 10000）才会挂到交易所，0 或省略取 10 基点。它只是相对距离，并不允许在限价之外内部成交。 |
+| `account` | `paper_fill_model` | 模拟订单的成交假设：midpoint（留空时的默认）按中间价成交，bid-ask 穿越买卖价差，mid-entry-market-exit 假设入场限价按中间价成交、离场按市价穿越。内嵌生产时序机器人不接受该键。 |
+| `account` | `instruments` | 账户的账本品种声明，键为正整数 SID（数字或数字字符串），值为含品种字段的映射。无法从市场规则推导单位的内嵌与回放账户必须声明。 |
+| `account` | `margin_rate` | 风控准入对持仓名义金额计提的保证金率，取 (0, 1] 的小数比例（0.1 即 10%）。生产与纸面账户必填；设置了 leverage 时 margin_rate 不得低于 1/leverage。 |
+| `account` | `max_account_margin` | 账户总保证金的绝对上限，单位为结算币种（十进制数）。增加保证金的订单一旦超过该上限或账户权益就会被拒绝，减仓不受限。 |
+| `account` | `max_virtual_gross` | 所有策略虚拟持仓名义总额（gross）的绝对上限，单位为结算币种（十进制数）。使总额超过该值的订单会被拒绝，减仓不受限。 |
+| `account` | `strategy_gross_limit` | 单个策略的名义总额上限，单位为结算币种（十进制数），同时作为该策略的最大名义金额。存储回测中省略或为 0 时取初始净值乘以杠杆。 |
+| `instrument` | `id` | 品种的规范标识（非空、首尾无空白），账本的批次、订单和计划都用它引用；在账户内必须唯一，且不得等于期权的标的标识。 |
+| `instrument` | `version` | 品种描述的规范版本号（非空、首尾无空白）。规则变化即为新版本，已持久化的批次保留开仓时的版本。 |
+| `instrument` | `valuation` | 估值模型：linear_perpetual、linear_future 按价差乘合约乘数结算盈亏；inverse_perpetual、inverse_future 以基础币种结算（1/开仓价 - 1/平仓价）；spot 以全额现金换入换出；cash_european_option 到期按期权收益结算（需配 option）。 |
+| `instrument` | `option` | 期权条款（标的标识、call 或 put、行权价、到期时间、压力上限、行权方式、交割方式）。valuation 为 cash_european_option 时必填，其他估值模型下会被拒绝。 |
+| `instrument` | `bond` | 债券条款（面值、年票息率、付息频率、发行与到期时间、计息规则、数量单位、报价方式），只能与 spot 估值一起使用。 |
+| `instrument` | `settlement_currency` | 该品种的盈亏、手续费和保证金的结算币种（非空、首尾无空白）。 |
+| `instrument` | `quantity_step` | 最小可交易数量步长（正十进制数）。账本按整数步长记数量，名义金额 = 步数 × quantity_step × contract_size × 价格。 |
+| `instrument` | `contract_size` | 每张合约对应的标的数量（正十进制数，现货为 1），是名义金额和盈亏计算中的乘数。 |
+| `instrument` | `price_tick` | 品种报价的最小价格变动单位（正十进制数）。 |
+| `instrument` | `money_scale` | 金额取整的小数位数（0 到 18），用于结果不是有限小数的场景，例如反向合约名义金额（四舍五入）。 |
+| `instrument` | `min_steps` | 最小下单量，以数量步长数计（非负整数），小于它的订单会被拒绝。绑定了带日期的规则版本时不再使用，改按当时的规则集。 |
+| `instrument` | `min_notional` | 最小下单名义金额，单位为结算币种（非负十进制数），低于它的订单按低于最小名义金额拒绝。已绑定规则集时不再使用。 |
+| `instrument` | `expiry_ms` | 有到期日合约的最后交易时间，Unix 毫秒时间戳；0 或省略表示无到期日或未知。 |
+| `instrument` | `calendar` | 交易日历名称：该日历的日切会老化此品种持仓（今仓转昨仓）并释放卖出锁定与未交收现金；留空使用账户默认日历。 |
+| `factor` | `archive` | 作为唯一输入分块回放的不可变归档文件路径（相对声明它的配置文件，且限制在数据目录内）。是 chunks 只有一项时的简写；设置后该策略不再使用 data.archive。 |
+| `factor` | `chunks` | 归档回放区间列表，每项为 {path, from, to}。区间必须严格按时间递增且互不重叠；省略则改为从数据库读取。 |
+| `factor` | `snapshot` | 声明输入数据的谱系（宇宙、SID 映射、schema、数据源版本、可见性）。归档回放缺失的部分由扫描文件推导，数据库存储则由引擎自动填充。 |
+| `factor` | `combo` | 把各表达式输出列合成为每个标的一个分数的方式。这里设置了 method 就会整体覆盖 expressions.combine；省略则使用 expressions.combine（默认等权）。 |
+| `factor` | `portfolio` | 把分数转成目标持仓：构建器、多空数量与名义额、调仓、选股、持仓、过渡与资金分配规则。具体键见 portfolio 分区。 |
+| `factor` | `decision` | 决策节奏与成交窗口：网格间隔与延迟、下单延迟与有效期、在途上限，以及源事件决策。默认值来自 run_timeframes。 |
+| `factor` | `research` | 研究输出设置：未来收益标签、等待标签成熟的时长，以及是否输出每次决策的面板行。 |
+| `factor` | `manifest` | 标识本次运行的可复现清单：币种、代码版本、参数与成本。因子计划哈希、宇宙版本、可见性策略和延迟假设由引擎在运行时覆盖，写了也无效。 |
+| `factor` | `prices` | 提供标价与成交报价的价格流 {source, timeframe, field}。省略时：数据库回放在 events 模式用 1m 收盘价，其他模式用决策周期收盘价；归档回放有 tick 流时用 tick。 |
+| `factor` | `funding_source` | 承载资金费率记录的数据源名。资金费政策为 required-stream 或 storage 时必须有；数据库回放默认取内置 funding_rate 源，归档回放默认取名为 funding 的源。 |
+| `factor` | `initial_nav` | 策略的初始净值，单位为 manifest 币种。默认取 wallet_amounts 中该币种的金额，没有则为 10000；设置了 capital_weight 时按其比例缩放。 |
+| `factor` | `max_records` | 回放在内存中保留的输入记录数上限（正整数，默认 500000）。设置了 data.max_records 时以后者为准。 |
+| `factor` | `definition` | 要运行的已注册 Go 因子定义名。与 expressions 互斥；两者都不写时默认取策略名，表达式策略不使用它。 |
+| `factor` | `expressions` | 内联因子公式：周期、数据绑定、参数、中间量 lets、命名输出和合成规则。与 Go 定义互斥；其 timeframe 必须与 run_timeframes 一致。 |
+| `factor` | `option_expiry_source` | 驱动期权到期结算的数据源名。仅 events 模式的纸面账户回放可用，且必须不同于价格源和资金费源；实盘不接受。 |
+| `factor` | `terminal_settlement_source` | 驱动标的终局交割结算的数据源名。仅 events 或 weights 回放可用，且必须不同于价格源、资金费源和期权到期源；实盘不接受。 |
+| `factor` | `pit_min_universe_ratio` | Weights 模式的时点保护：决策网格上缺输入的标的被剔除，只要存活比例不低于上次被接受决策的该比例，决策就继续。0 表示 0.5（且至少 2 个标的），负数关闭剔除，大于 1 会报错。 |
+| `factor` | `pit_delist_penalty_bps` | 持仓标的退出时点宇宙并按最后标价平仓时额外扣除的不利成本，单位为名义额的基点；若其数据之后恢复则退回。0 表示 100，负数关闭。 |
+| `factor` | `universe` | 滚动流动性宇宙：在每次重选时按可见成交额对 pairs 候选重新排名，只交易靠前的品种。不能与 rolling_universe 同时设置，也可写在 portfolio 下。 |
+| `factor` | `rolling_universe` | universe 的别名，键和行为完全相同。同时设置 universe 与 rolling_universe 会报错。 |
+| `factor` | `screen` | 每次决策时执行的选股漏斗：steps 逐步过滤候选，再由 rank 与 top 保留排名靠前的 N 个。使用与 expressions 相同的表达式语言，并把可投资与可交易集合收窄为选出的品种。 |
+| `expressions` | `schema_version` | 表达式规格的格式版本。必须为 1，其他值会导致编译失败。 |
+| `expressions` | `timeframe` | 公式的决策周期（如 1h）。必须与策略的 run_timeframes 一致；省略时取自它。 |
+| `expressions` | `bindings` | 别名到数据绑定的映射。公式用 field(别名, 字段名) 读取原始字段，因此每个别名都要指明数据源、周期和采样规则。 |
+| `expressions` | `params` | 公式中以 param.名称 引用的具名有限数值，使可调常量集中在一处。 |
+| `expressions` | `lets` | 具名的中间公式，可被 outputs 和其他 lets 引用。每个 let 即使未被使用也会校验，但只有 outputs 能触达的部分才会计算。 |
+| `expressions` | `outputs` | 输出列名到公式文本的映射，至少要有一个。每个输出是一列分数，由 combine 合成为每个标的的最终分数。 |
+| `expressions` | `combine` | 把各输出列合成为一个分数。键与 combo 相同；省略 columns 时使用全部非保留输出，省略 method 时等权。 |
+| `binding` | `source` | 该别名读取的数据源，如 kline 或 funding_rate。必填且不能为空。 |
+| `binding` | `timeframe` | 数据源行的原生周期（如 1h、1d，非周期源用 event）。必填；与决策周期不同时必须使用 asof 采样。 |
+| `binding` | `sampling` | 源数据行与决策网格的对齐方式。省略或 source-events 读取当前事件的行，且要求与决策周期相同；asof 与 asof-latest 等效，取当时可见且不超过 max_age_ms 的最新一行。 |
+| `binding` | `max_age_ms` | as-of 观测允许的最大陈旧时间，单位毫秒，超过后该数据流无效。asof 采样必须为正，source-events 必须为 0。 |
+| `decision` | `interval_ms` | 一个决策网格步长，单位毫秒。默认等于 run_timeframes 的 K 线时长且必须为正；使用表达式时须与表达式 timeframe 一致。 |
+| `decision` | `delay_ms` | 从网格时刻到实际做出决策的毫秒数，数据只在该截止时间之前可见。默认 0 表示在网格时刻决策；启用 source_event_decisions 时必须为 0。 |
+| `decision` | `latency_ms` | 从决策到可成交的第一个报价之间的延迟，单位毫秒。必须为正，默认 1。 |
+| `decision` | `expiry_ms` | 决策之后目标仍可成交的毫秒数，成交只使用 latency_ms 到 expiry_ms 之间的报价。必须大于 latency_ms，默认 60000。 |
+| `decision` | `max_pending` | 同时等待结束报价的标签评估个数上限（正数，默认 64）。超过会中止回放。 |
+| `decision` | `source_event_decisions` | true 表示决策在 decision.source/timeframe 的已闭合 K 线发布时触发，而不是按固定时钟网格。需要同时写 decision.source 与 timeframe、delay_ms 为 0，实盘不接受。 |
+| `decision` | `source` | 其已闭合 K 线驱动决策的数据源。仅在 source_event_decisions 为 true 时允许且必填。 |
+| `decision` | `timeframe` | 驱动决策的时钟源的周期。仅在 source_event_decisions 为 true 时允许且必填。 |
+| `prices` | `source` | 提供价格的数据源，如 kline 或 tick。最终价格流必须有它；省略时由运行推导。 |
+| `prices` | `timeframe` | 价格流的周期（如 1m，tick 用 event）。events 模式和实盘只接受 event 或 1m。周期过粗会让成交落在下一根 K 线，通常已超过有效期。 |
+| `prices` | `field` | 从每条价格记录读取作为报价的字段，如 K 线用 close、tick 用 price。最终价格流必须有它。 |
+| `combo` | `method` | 各列之间的加权方式。equal 为等权，fixed 直接使用 weights，history-* 按标签上已成熟的历史 IC / 秩 IC / ICIR / EWMA 加权。实盘只接受 equal 和 fixed。 |
+| `combo` | `columns` | 参与合成的输出列。表达式策略默认取所有非保留的组合列输出；每个名称必须是已有输出且不能重复。 |
+| `combo` | `weights` | 列名到权重的映射。method 为 fixed 或 fallback 为 fixed 时，每一列都必须提供；固定权重按原值使用，不会归一化。 |
+| `combo` | `min_samples` | 历史方法：某列获得权重前所需的已成熟 IC 截面数下限（0 与 1 都表示 1）。不足的列被跳过。 |
+| `combo` | `min_pairs` | 历史方法：一个截面要计入 IC 样本所需的有效标的数下限（实际下限为 2）。更小的截面被忽略。 |
+| `combo` | `min_confidence` | 历史方法：某列保留权重所需的 \|平均 IC\| / 标准误（类 t 统计量，非负）下限。0 表示不检查。 |
+| `combo` | `decay` | history-ewma 的平滑系数 alpha，取值 0 到 1，作用于每个新的 IC 样本。0 表示 0.2；其他方法忽略。 |
+| `combo` | `direction` | 历史方法：signed（默认）允许预测方向为负的列带负权重；positive 把负权重截为 0。 |
+| `combo` | `fallback` | 历史方法在没有任何列拥有足够合格历史时的处理：equal（默认）用等权，fixed 用 weights，error 直接报错。使用回退时会产生诊断。 |
+| `combo` | `label` | 为 IC 历史提供已成熟收益的研究标签名。声明了多个标签而省略时取最短期限（同期限按名称排序）；必须是已声明的标签。 |
+| `portfolio` | `builder` | 已注册的组合构造器名称，由它产出理想权重；省略时使用内置 top-bottom-k-v1（按分数取头尾 K 个），配置了 policy 或子块时则走生命周期策略。 |
+| `portfolio` | `k` | 每侧持仓数量（整数，入口默认 10）。top-bottom-k-v1 使用它；生命周期策略在未配置 selection 块时把它作为 long_k/short_k，这些路径下必须为正。 |
+| `portfolio` | `long_notional` | 多头侧预算，占策略净值的比例（默认 0.5）。多空预算之和必须为正；0 表示不做多。 |
+| `portfolio` | `short_notional` | 空头侧预算，占策略净值的比例（默认 0.5）。0 表示不做空。 |
+| `portfolio` | `long_min_score` | 多头绝对分数门槛：仅分数 >= 该值的标的可入选。省略表示不设门槛，显式 0 是有效门槛；selection.long_min_score 优先。 |
+| `portfolio` | `short_max_score` | 空头绝对分数门槛：仅分数 &lt;= 该值的标的可入选。省略表示不设门槛，显式 0 是有效门槛；selection.short_max_score 优先。 |
+| `portfolio` | `unfilled_slot_policy` | 门槛导致名额未满时的处理：cash 每个入选标的各得预算/K，余额留作现金；rescale 把该侧预算平摊给实际入选标的（仍受 asset_cap 限制）。selection.unfilled_slot_policy 优先。 |
+| `portfolio` | `asset_cap` | 单个标的的最大绝对权重（占净值比例），0 表示不限制。allocation.asset_cap 未设时以此为准。 |
+| `portfolio` | `drift_threshold` | 漂移缓冲，范围 [0,1)，按净值比例：持仓权重与新目标差距小于该值时保持原数量不调仓。0 表示关闭；rebalance/allocation 中的 drift_threshold 优先。 |
+| `portfolio` | `mode` | 新目标如何替换旧目标：full（默认）把新目标中缺席的标的视为权重 0 并平仓；patch 只更新列出的标的，其余保持不变。 |
+| `portfolio` | `policy` | 组合策略名称。lifecycle-v1 为内置策略（选股、分配、持有、过渡、约束）；配置了 rebalance/selection/holding/transition/allocation 子块且无 policy_params 时默认即为它。其它名称对应自定义已注册策略。 |
+| `portfolio` | `policy_params` | 原样传给自定义策略的参数映射；必须显式指定 policy，数值须有限。内置 lifecycle-v1 不使用。 |
+| `portfolio` | `rebalance` | 生命周期策略的调仓节奏子块（见 rebalance 各键）；省略时每根 K 线都调仓。 |
+| `portfolio` | `selection` | 生命周期策略的选股子块：每侧数量、分数门槛、保留与分组限制（见 selection 各键）。 |
+| `portfolio` | `holding` | 持有规则子块：最短/最长持有期、止损、既有持仓接管与冷却（见 holding 各键）。 |
+| `portfolio` | `transition` | 过渡子块：被淘汰标的如何退出、权重如何向新目标移动（见 transition 各键）；省略时为 direct。 |
+| `portfolio` | `allocation` | 分配子块：每侧预算如何分给入选标的，以及组合约束（见 allocation 各键）；省略时等权。 |
+| `portfolio` | `universe` | 滚动流动性宇宙重组配置（mode、top_n、回看窗口、调整节奏、always_include）；不能与 rolling_universe 同时设置。 |
+| `portfolio` | `rolling_universe` | 本块内 universe 的别名；与 universe 同时设置会报错。 |
+| `rebalance` | `every_bars` | 每 N 根基础决策 K 线调仓一次（N >= 1）。与 duration、calendar 互斥；三者都未设置时默认为 1。 |
+| `rebalance` | `anchor` | 按 K 线数/时长调仓的绝对锚点，Unix 毫秒（默认 0）。轮次从该时间起算，相同锚点下调仓网格与数据起点无关；不能与 calendar 同用。 |
+| `rebalance` | `phase` | 调仓节奏的偏移，单位为 K 线数（0 &lt;= phase &lt; every_bars，默认 0），决定每个周期内哪一根触发调仓；不能与 calendar 同用。 |
+| `rebalance` | `duration` | 调仓间隔，正的 Go 时长字符串（如 4h、90m），在 anchor 网格上计量。与 every_bars、calendar 互斥。 |
+| `rebalance` | `calendar` | 按日历调仓：daily、weekly（ISO 周）或 monthly，在 timezone 内每个新的日/周/月的第一根 K 线调仓。必须同时给出 calendar_version；与 every_bars、duration 互斥。 |
+| `rebalance` | `calendar_version` | 设置 calendar 时必填的日历规则版本标签。它只计入策略身份，不影响调仓时点；规则变更时改变它以区分版本。 |
+| `rebalance` | `timezone` | calendar 调仓切分日/周/月所用的 IANA 时区（默认 UTC）；仅在设置 calendar 时有意义。 |
+| `rebalance` | `drift_threshold` | 漂移缓冲，范围 [0,1)，按净值比例：同向持仓与目标差距小于该值时保持原数量。0 表示关闭；与 allocation.drift_threshold 同时设置时必须相等。 |
+| `selection` | `long_k` | 多头持仓数量（整数 >= 0）。与 long_quantile 互斥；整个 selection 块缺省时取 portfolio.k。 |
+| `selection` | `short_k` | 空头持仓数量（整数 >= 0）。与 short_quantile 互斥。 |
+| `selection` | `long_quantile` | 多头数量按有效打分标的的比例 (0,1] 计算（向上取整）；取代 long_k，二者不能同时设置。 |
+| `selection` | `short_quantile` | 空头数量按有效打分标的的比例 (0,1] 计算（向上取整）；取代 short_k，二者不能同时设置。 |
+| `selection` | `long_min_score` | 多头绝对分数门槛：分数低于它的候选不入选。省略表示不设门槛，显式 0 是有效门槛；被保留的旧持仓同样需要通过。 |
+| `selection` | `short_max_score` | 空头绝对分数门槛：分数高于它的候选不入选。省略表示不设门槛，显式 0 是有效门槛；被保留的旧持仓同样需要通过。 |
+| `selection` | `unfilled_slot_policy` | 入选数量少于名额时的权重：cash 按名额数均分预算，未用部分留作现金；rescale 按实际入选数均分，使该侧满仓。省略时设了分数门槛则为 cash，否则为 rescale。 |
+| `selection` | `retain_rank` | 名次滞后保留（整数，0 表示关闭）：已持有标的只要仍在本侧前 retain_rank 名内，即使跌出前 K 也继续保留，并挤掉最弱的新入选标的。 |
+| `selection` | `dropout` | 限制换手（整数，0 表示关闭）：被选股淘汰的持仓中，每轮只真正剔除最弱的 dropout 个，其余保持上次权重。 |
+| `selection` | `group_quota` | 分组名到每侧最多入选数量的映射；要求标的有可见的分组标签。 |
+| `selection` | `missing_scores` | 有效分数少于名额时的行为：skip（默认）跳过本次选股并保持现有持仓；shrink 少选几个；cash 目标全部转为现金。 |
+| `holding` | `min_bars` | 最短持有的决策 K 线数：被淘汰的标的须持有满该时长才会退出（止损与强制退出不受限）。不能与 min_duration 同用；cohort 过渡下不得超过 period_bars。 |
+| `holding` | `max_bars` | 最长持有的决策 K 线数：持有满该时长后强制退出（并进入冷却）。不能与 max_duration 同用；须 >= min_bars。 |
+| `holding` | `min_duration` | 最短持有时长，正的 Go 时长字符串（如 24h），含义同 min_bars 但按时间计。不能与 min_bars 或 cohort 过渡同用。 |
+| `holding` | `max_duration` | 最长持有时长，正的 Go 时长字符串（如 72h），含义同 max_bars 但按时间计。不能与 max_bars 同用；须 >= min_duration。 |
+| `holding` | `stop_loss_pct` | 相对入场价的止损比例，价格比例，范围 [0,1)（0.05 表示 5%，默认 0 关闭）；触发后强制退出并进入冷却。 |
+| `holding` | `trailing_stop_pct` | 相对入场后最有利价格的移动止损比例，价格比例，范围 [0,1)（0.05 表示 5%，默认 0 关闭）；触发后强制退出并进入冷却。 |
+| `holding` | `by_asset` | 按标的名称覆盖持有规则的映射；每项可含 min_bars、max_bars、min_duration、max_duration、stop_loss_pct、trailing_stop_pct，显式 0 同样会覆盖基础值。 |
+| `holding` | `adopt` | 对启动时已存在但成交时间未知的持仓的处理：adopt 视为此刻开仓；reject（默认）在配置了最短/最长持有规则而无法确定持仓年龄时报错。 |
+| `holding` | `cooldown_bars` | 标的被强制退出（止损、风控、最长持有）后禁止再次入场的 K 线数，整数 >= 0（默认 0，下一轮即可再入选）。 |
+| `holding_asset` | `min_bars` | 该标的的最短持有 K 线数；覆盖基础值（并清除基础 min_duration），显式 0 表示关闭。同一项内不能与 min_duration 同用。 |
+| `holding_asset` | `max_bars` | 该标的的最长持有 K 线数；覆盖基础值（并清除基础 max_duration），显式 0 表示关闭。同一项内不能与 max_duration 同用。 |
+| `holding_asset` | `min_duration` | 该标的的最短持有时长（Go 时长字符串）；覆盖基础值（并清除基础 min_bars）。 |
+| `holding_asset` | `max_duration` | 该标的的最长持有时长（Go 时长字符串）；覆盖基础值（并清除基础 max_bars）。 |
+| `holding_asset` | `stop_loss_pct` | 该标的的止损比例，相对入场价的价格比例，范围 [0,1)；覆盖基础值，显式 0 表示对该标的关闭。 |
+| `holding_asset` | `trailing_stop_pct` | 该标的的移动止损比例，相对入场后最有利价格的价格比例，范围 [0,1)；覆盖基础值，显式 0 表示对该标的关闭。 |
+| `transition` | `mode` | 持仓如何变化：direct（默认）被淘汰即一次性平仓；linear-exit、geometric 分多轮缩减；target-step 每轮把各权重向目标移动 alpha 比例；cohort 把仓位拆成错开的多批，每批存活 period_bars。 |
+| `transition` | `exit_steps` | linear-exit 模式下被淘汰标的降到 0 所需的轮数（整数 > 0，必填），每轮缩减锚定仓位的 1/steps；其它模式不允许设置。 |
+| `transition` | `basis` | 退出节奏缩放的对象（linear-exit、geometric 必填）：quantity 按退出锚点的持仓数量缩放；weight 按净值权重缩放。其它模式不允许设置。 |
+| `transition` | `period_bars` | cohort 模式下每批的存活时长，决策 K 线数，必填且须为 rebalance.every_bars 的整数倍；仓位被拆成 period_bars/every_bars 批（最多 1024）。 |
+| `transition` | `startup` | cohort 启动方式：gradual（默认）每次调仓开一批直到建满；seed-all 首次按当前排名一次开满所有批次并错开到期。仅 cohort 模式可用。 |
+| `transition` | `sizing` | cohort 仓位口径：entry-nav（默认）按入场时净值固定各批数量；current-nav 在每次有效调仓时按当前净值重新计算各批数量。仅 cohort 模式可用。 |
+| `transition` | `on_reselect` | 正在退出的标的被重新选中时的处理（仅退出类模式，默认 restore）：restore 取消退出；resume 在当前仓位暂停退出；finish、new-cohort 继续完成退出并忽略本轮重选。 |
+| `transition` | `ratio` | 仅 geometric 模式（必填，范围 (0,1)）：每轮保留锚定仓位的 ratio^step，例如 0.5 表示每轮减半。 |
+| `transition` | `final_threshold` | 仅 geometric 模式（必填，范围 (0,1)）：剩余比例降到该值及以下时一次性清仓。 |
+| `transition` | `alpha` | 仅 target-step 模式（必填，范围 (0,1]）：每次调仓把权重从上次值向目标移动的比例；1 等同于 direct。 |
+| `transition` | `entry_window_bars` | 仅 cohort 模式：每批创建后允许继续向计划数量建仓的 K 线数（默认 every_bars）；之后只保留已成交部分。 |
+| `transition` | `by_asset` | 按标的名称覆盖 exit_steps（linear-exit）或 ratio（geometric）的映射；其它模式不允许设置。 |
+| `transition_asset` | `exit_steps` | linear-exit 模式下该标的的退出轮数（整数 > 0 覆盖基础值，0 沿用基础值）；其它模式无效。 |
+| `transition_asset` | `ratio` | geometric 模式下该标的的衰减比例，范围 (0,1)（0 沿用基础值）；其它模式无效。 |
+| `allocation` | `method` | 每侧预算在入选标的间的分配方式（默认 equal）：equal 等权；score 按分数绝对值加权；fixed-notional 每个标的固定 fixed_notional（不超过等分额）；inverse-volatility 按 1/波动率加权；vol-target 把每个标的风险贡献封顶在 vol_target；erc（别名 risk-parity）、hrp、min-variance、mean-variance 基于近期收益协方差。 |
+| `allocation` | `volatility_column` | inverse-volatility、vol-target 使用的因子输出列名，存放各标的波动率（默认 volatility）；仅正的有限值有效。 |
+| `allocation` | `beta_column` | beta_cap 使用的因子输出列名，存放各标的 beta（默认 beta）；设置 beta_cap 时持仓标的必须有有限的 beta。 |
+| `allocation` | `risk_window` | erc/hrp/min-variance/mean-variance 估计协方差所用的决策 K 线收益观测数（默认 20，整数 2..10000）；观测不足时退化为按波动率倒数或等权。 |
+| `allocation` | `shrinkage` | 协方差收缩强度，范围 [0,1]（默认 0）：0 用样本协方差，越大则把非对角项向 0 收缩得越多。 |
+| `allocation` | `risk_aversion` | mean-variance 的风险厌恶系数（> 0，默认 1）；仅 method 为 mean-variance 时允许设置。 |
+| `allocation` | `reserve_ratio` | 每侧预算中保留为现金的比例，范围 [0,1)（默认 0）：实际预算为 long/short_notional * (1 - reserve_ratio)。 |
+| `allocation` | `fixed_notional` | 每个标的的名义金额，策略预算币种，method 为 fixed-notional 时必填（> 0），其它方法不允许；权重为 fixed_notional / 净值，并不超过该侧预算的等分额。 |
+| `allocation` | `vol_target` | 风险目标，method 为 vol-target 时必填（> 0），其它方法不允许，单位与波动率列一致：每个标的权重不超过 vol_target / (波动率 * 标的数)。 |
+| `allocation` | `asset_cap` | 单个标的的最大绝对权重，占净值比例（0 表示不限）；分配时截断，并作为组合约束再次按比例缩减。 |
+| `allocation` | `group_caps` | 分组名到该组绝对权重上限（占净值比例）的映射；每个持仓标的必须有可见分组，超限的组整体按比例缩减。 |
+| `allocation` | `turnover_limit` | 单次调仓的最大单边换手，占净值比例（权重变化 L1 的一半，0 表示不限）；普通调整向上次权重插值，强制退出不受限，风险上限仍然优先。 |
+| `allocation` | `drift_threshold` | 漂移缓冲，范围 [0,1)，按净值比例：与目标差距小于该值的持仓保持原数量。0 表示关闭；优先于 rebalance.drift_threshold，二者同时设置时必须相等。 |
+| `allocation` | `net_cap` | 净敞口（多头权重减空头权重）绝对值上限，占净值比例，0 表示不限；超限时所有权重按比例缩减。 |
+| `allocation` | `beta_cap` | 组合 beta（权重 * beta 之和）绝对值上限，0 表示不限；要求每个持仓标的有有限的 beta，超限时所有权重按比例缩减。 |
+| `research` | `labels` | 未来收益标签列表，每项含 name、kind、horizon、overlapping、periods_per_year。省略时每个决策周期默认一个 executable-return 标签；空列表仅在没有 research 模式和历史合成时允许。 |
+| `research` | `label_wait_ms` | 在标签期限之后额外等待其结束报价的毫秒数，超过则该标签记为未完成。非负，默认 0。 |
+| `research` | `panel` | all（默认）在每次决策为每个标的和列输出一行面板；none 不输出面板行。事件、汇总和账本数字不受影响。 |
+| `snapshot` | `grid_time` | 逻辑决策网格时刻（毫秒时间戳）。引擎在每次决策时覆盖它，写入的值对运行没有影响。 |
+| `snapshot` | `decision_time` | 快照的可见性截止时间（毫秒时间戳）。引擎在每次决策时覆盖它，写入的值对运行没有影响。 |
+| `snapshot` | `replay_time` | 任何非零值都会让可见性额外要求每行的本地接收时间不晚于截止时间（复现系统当时实际知道的内容），值本身会被替换为决策时间。默认 0 不考虑接收时间。 |
+| `snapshot` | `universe` | 运行使用的标的池（可投资、参照、可交易、评估、跟踪）及版本标签。归档回放省略时默认取文件中出现的所有 SID。 |
+| `snapshot` | `sid_map` | SID 到稳定品种名的映射，池中每个 SID 都必须有对应项。归档缺失的映射由其记录推导。 |
+| `snapshot` | `schemas` | 数据源名到 schema 哈希的映射；未声明 schema 的数据源其行会被拒绝。省略时由归档字段类型推导。 |
+| `snapshot` | `source_versions` | 数据源名到期望数据版本的映射；版本不同的行会被拒绝。省略时由归档推导。 |
+| `snapshot` | `adjustment_version` | 数据所用价格复权方式的标签，记录在 manifest 谱系中。默认 raw（未复权）。 |
+| `snapshot` | `visibility_policy` | 决定哪些行的修订可见的时点规则。归档默认 available-at；数据库存储取自 data.pit_policy。 |
+| `snapshot_universe` | `version` | 该宇宙的标识，快照必需并记录在 manifest 中。归档回放未写时取 archive-static。 |
+| `snapshot_universe` | `investable` | 策略可以持有的 SID，即目标持仓所基于的池，也是数据缺失时被缩减的池。每个都必须出现在 sid_map 中。 |
+| `snapshot_universe` | `reference` | 作为截面统计（排名、标准化）总体的 SID，可包含不可投资的标的，例如基准。 |
+| `snapshot_universe` | `tradable` | 执行侧可以交易的 SID。生产装配中与 investable 相同。 |
+| `snapshot_universe` | `evaluation` | 参与研究标签与 IC 评估并写入面板的 SID。生产装配中与 investable 相同。 |
+| `snapshot_universe` | `tracked` | 即使不可投资也要跟踪报价以监控持仓的 SID。每个都需要 sid_map 映射。 |
+| `snapshot_universe` | `static` | true 表示成员固定，manifest 会据此标注幸存者偏差风险；启用滚动宇宙后忽略。 |
+| `screen` | `steps` | 按顺序执行的过滤步骤（至多 32 步）。每步保留表达式取值有效且大于 0 的品种；没有有效取值的品种被剔除并计入 invalid。 |
+| `screen` | `rank` | 过滤步骤之后的排名规则，必须与 top 同时设置。 |
+| `screen` | `top` | 排名后保留的品种数，必须与 rank 同时设置。 |
+| `screen` | `detail` | 为 true 时在每次决策的 screen-funnel 诊断中同时输出各步之后剩余的品种名单；默认 false 只输出数量。 |
+| `screen_step` | `name` | 步骤名称，格式 [a-z][a-z0-9_]*，至多 32 个字符；rank 为保留名，且不能与 expressions 的输出重名。该步编译为 screen_&lt;名称> 列。 |
+| `screen_step` | `expr` | 该步的条件表达式；取值有效且大于 0 的品种通过。 |
+| `screen_rank` | `expr` | 对通过全部步骤的品种进行排名的表达式，编译为 screen_rank 列。 |
+| `screen_rank` | `order` | 排名方向：desc（留空时的默认）保留取值最大的，asc 保留取值最小的。 |
+| `universe` | `mode` | rolling_liquid_top（别名 liquid_top）按回看窗口内的成交额对候选排名并保留前 top_n；members（别名 index_members）按 group 成分取全部合格品种、不排名；static 关闭滚动宇宙。留空时写了 top_n 按 rolling_liquid_top 处理，只写 group 或 exclude_groups 按 members 处理。 |
+| `universe` | `top_n` | 每次重选保留的品种数，1 到 10000。rolling_liquid_top 必填；static 下不能设置。 |
+| `universe` | `lookback_days` | 累计成交额的回看窗口，单位天（取 quote 字段，缺失时回退为 close 乘 volume）。默认 30；与 lookback_bars 互斥。 |
+| `universe` | `lookback_bars` | 以决策周期的 K 线根数代替天数的回看窗口。与 lookback_days 互斥。 |
+| `universe` | `min_listing_days` | 候选入选前所需的最短可见上市天数。默认 14，-1 表示关闭；与 min_age_bars 互斥。 |
+| `universe` | `min_age_bars` | 以决策周期 K 线根数计的最短上市跨度。-1 表示关闭；与 min_listing_days 互斥。 |
+| `universe` | `reconstitute_days` | 两次宇宙重排之间的天数。没有任何重选键时默认 30；reconstitute_days、reconstitute_bars、schedule 三者只能写一个。 |
+| `universe` | `reconstitute_bars` | 以决策周期 K 线根数计的重排间隔。与 reconstitute_days、schedule 互斥。 |
+| `universe` | `schedule` | 按日历边界而非固定间隔重排：daily、weekly（ISO 周）或 monthly，均按 UTC。与 reconstitute_days、reconstitute_bars 互斥。 |
+| `universe` | `always_include` | 无论排名都保留在宇宙中的品种，可写完整符号或 BTC 这样的基础币种。空白项会报错，重复项会去重。 |
+| `universe` | `group` | 把宇宙限定在该成分分组内（如 index:000300.SH），每个决策网格按时点读取。members 模式必须写 group 或 exclude_groups 之一；与 rolling_liquid_top 同用时只在成分内排名；static 模式不能带它。 |
+| `universe` | `exclude_groups` | 要从宇宙中剔除其成分的分组（如 flag:risk_warning），每个决策网格按时点读取。空白项忽略、重复项去重；static 模式不能带它。 |
+| `manifest` | `currency` | 本次运行的结算币种，所有执行标的都必须以它结算。默认取根配置 base_currency，没有则为 USD。 |
+| `manifest` | `code_revision` | 记录在 manifest 标识中的代码版本。默认取当前程序版本，不能为空。 |
+| `manifest` | `factor_plan_hash` | 已编译因子计划的哈希。引擎运行时按计划覆盖，写入的值无效。 |
+| `manifest` | `universe_version` | manifest 中的宇宙版本标签。运行时按 snapshot.universe.version 覆盖，写入的值无效。 |
+| `manifest` | `visibility_policy` | manifest 中的可见性策略。运行时按 snapshot.visibility_policy 覆盖，写入的值无效。 |
+| `manifest` | `execution_mode` | manifest 中的执行模式。运行时被实际模式（research、weights、events 或 trade）覆盖，写入的值无效。 |
+| `manifest` | `latency_assumption` | manifest 中描述延迟假设的文本。运行时由 delay_ms、latency_ms 和回放设置重新生成，写入的值无效。 |
+| `manifest` | `static_universe` | 宇宙是否固定。运行时根据快照宇宙与滚动宇宙重新计算，写入的值无效。 |
+| `manifest` | `combo` | 记录在 manifest 中的合成设置。运行时被实际生效的 combo 替换，请改用 combo 或 expressions.combine 设置。 |
+| `manifest` | `portfolio` | 记录在 manifest 中的组合定义（键与 portfolio 分区相同）。策略层的 portfolio 键在其之后应用并优先生效，建议直接设置 portfolio。 |
+| `manifest` | `labels` | 本次运行的标签规格，与 research.labels 是同一个列表，任一写法都生效。默认每个决策周期一个 executable-return 标签。 |
+| `manifest` | `parameters` | 记录在 manifest 标识中的具名数值参数。策略的 params 会合并进来，重名时以 params 为准。 |
+| `manifest` | `costs` | 本次运行的交易成本与资金费政策：fee_rate、slippage_rate、funding_policy、funding_apr。账户 execution 的 funding_policy 会覆盖这里的资金费政策。 |
+| `manifest` | `snapshots` | 记录在 manifest 中的快照谱系引用。归档回放时引擎为每个分块追加一项（内容摘要、schema、数据源版本）；每项都需要 id、摘要、schemas 与 source versions。 |
+| `costs` | `fee_rate` | 交易手续费，按成交名义额的比例（0.001 即 0.1%），回放中每笔成交都收取。非负，默认 0；评估标签时也用它折算换手成本。 |
+| `costs` | `slippage_rate` | 每笔成交相对报价的不利滑点比例。须大于等于 0 且小于 1，默认 0；评估标签时也计入成本。 |
+| `costs` | `funding_policy` | 资金费处理方式：explicit-zero 显式声明没有，required-stream 需要资金费数据流（funding_source），storage 从数据库读取内置 funding_rate 源。数据库回放必须显式声明。 |
+| `costs` | `funding_apr` | weights 模式账本的近似年化资金费，单位为百分比/年（10 即 10%），按多空净多头名义额在标价之间计提；0 表示关闭。funding_policy 使用真实数据流时忽略。 |
+| `chunk` | `path` | 该分块的归档文件，相对声明它的配置文件，且限制在数据目录内。必填；文件必须存在且非空。 |
+| `chunk` | `from` | 该分块回放的起点（毫秒时间戳）。默认取文件中最早的事件时间；各分块必须严格递增。 |
+| `chunk` | `to` | 该分块回放的终点（毫秒时间戳），不得早于 from。默认取文件中最晚的事件时间。 |
+| `label` | `name` | 标签的唯一名称，由 combo.label 引用。必填且不能重复；默认标签以决策周期命名。 |
+| `label` | `kind` | executable-return 衡量从决策后第一个可成交报价起的收益，close-to-close 从决策时刻本身起算。当前归档流程只接受 executable-return。 |
+| `label` | `horizon` | 未来收益的跨度，单位毫秒；标签在起始报价之后该时长成熟。必填且为正。 |
+| `label` | `overlapping` | true 声明期限与相邻决策重叠；manifest 会据此提示 ICIR 只是描述性统计，不能当作独立样本的显著性结论。 |
+| `label` | `periods_per_year` | 一年中包含多少个该期限长度的周期，用于年化标签统计。必填且为正；默认标签由标的交易日历推导。 |
 
 <!-- config-reference:end -->

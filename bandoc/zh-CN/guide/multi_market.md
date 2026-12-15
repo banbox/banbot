@@ -129,6 +129,12 @@ markets:
 
 `type`、`asset`、`kind`、`quote`、`settle` 用来从场所的品种中筛出属于本市场的部分，为空表示不限制。
 
+### 生成块与建议值
+
+`bot tool markets --json` 把已配置的市场列为目录条目。`bot tool market-block --item item.json --json`（或 `--label us --profile us_stock --data eodhd --asset stock,etf`）把一条条目变成最小合法的 `markets.<标签>` 块：数据与下单同一场所写 `venue`，否则写 `data` 与 `broker`；`profile` 与标签不同才写；空过滤不输出。块经与配置加载器相同的规则检查（已注册场所、K 线与交易能力、profile、type、过滤项），所以打印出来的块能直接加载；被拒绝的条目返回 `invalid_market` 并指明出错字段。结果字段见 [CLI JSON 契约](./cli_json.md#行情与参考数据读取)。
+
+`bot tool suggest-values --sid N --market 标签 --json` 针对一个已存品种和该市场的规则 profile，给出一手的名义金额（手量 × 合约乘数 × 最新已存收盘价；反向合约为面值 / 价）、最小下单金额、下单金额建议、一手的初始保证金（规则集自己的保证金模型）以及 `--lots` 手的钱包。每个数都带公式与币种；输出列出输入（已存乘数、手量、最小量、保证金率、定价所用价格及其 bar 的结束时间 `as_of_ms`）。它们是建议值，不是场所限制，也不是投资建议。输入缺失时 `value` 为 `null` 并给类型化原因（`no_price`、`missing_multiplier`、`missing_lot`、`missing_margin`、`missing_input`），不会猜数。金额以计价币计，不折算为 `base_currency`，折算用 `tool fx-rates --engine`。
+
 ## 基准货币、汇率与钱包
 
 - `base_currency` 是基准货币：`stake_amount`、`strat.Notional` 等单笔金额、钱包与账户权益都以它表示，不论品种用什么货币计价。框架按汇率、合约乘数、保证金和手数把金额换算成下单数量。

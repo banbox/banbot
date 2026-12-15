@@ -1,0 +1,87 @@
+{
+  "as_of_ms": 18000000,
+  "decision_time_ms": 18000000,
+  "policy": "Screened",
+  "schema_version": 1,
+  "selected": [
+    {
+      "sid": 4,
+      "symbol": "sid:4"
+    },
+    {
+      "sid": 3,
+      "symbol": "sid:3"
+    }
+  ],
+  "steps": [
+    {
+      "dropped": 0,
+      "invalid": 0,
+      "kind": "candidates",
+      "name": "candidates",
+      "names": [
+        {
+          "sid": 1,
+          "symbol": "sid:1"
+        },
+        {
+          "sid": 2,
+          "symbol": "sid:2"
+        },
+        {
+          "sid": 3,
+          "symbol": "sid:3"
+        },
+        {
+          "sid": 4,
+          "symbol": "sid:4"
+        }
+      ],
+      "remaining": 4
+    },
+    {
+      "dropped": 0,
+      "expr": "kline.close \u003e 110",
+      "invalid": 0,
+      "kind": "filter",
+      "name": "high",
+      "names": [
+        {
+          "sid": 1,
+          "symbol": "sid:1"
+        },
+        {
+          "sid": 2,
+          "symbol": "sid:2"
+        },
+        {
+          "sid": 3,
+          "symbol": "sid:3"
+        },
+        {
+          "sid": 4,
+          "symbol": "sid:4"
+        }
+      ],
+      "remaining": 4
+    },
+    {
+      "dropped": 2,
+      "expr": "kline.close",
+      "invalid": 0,
+      "kind": "rank",
+      "name": "rank",
+      "names": [
+        {
+          "sid": 4,
+          "symbol": "sid:4"
+        },
+        {
+          "sid": 3,
+          "symbol": "sid:3"
+        }
+      ],
+      "remaining": 2
+    }
+  ]
+}

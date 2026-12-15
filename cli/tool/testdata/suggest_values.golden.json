@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "backend": "timescale",
+  "note": "Suggestions derived from the stored instrument metadata, the rules of the profile and the latest stored closed bar. They are not limits the venue enforces and not advice; an item without a value carries the reason.",
+  "sid": 7,
+  "symbol": "rb2601",
+  "profile": "cn_future",
+  "kind": "future",
+  "quote": "CNY",
+  "settle": "CNY",
+  "lots": 10,
+  "inputs": {
+    "multiplier": 10,
+    "inverse": false,
+    "lot_qty": 1,
+    "min_qty": 1,
+    "min_notional": 0,
+    "margin_rate": 0.13,
+    "price": 3900,
+    "price_bar_ms": 1768003200000,
+    "price_timeframe": "1d",
+    "as_of_ms": 1768089600000,
+    "facts_pending": false
+  },
+  "items": [
+    {
+      "name": "lot_notional",
+      "value": 39000,
+      "currency": "CNY",
+      "formula": "lot_qty x multiplier x price",
+      "reason": ""
+    },
+    {
+      "name": "lot_margin",
+      "value": null,
+      "currency": "CNY",
+      "formula": "InitMargin of one lot",
+      "reason": "missing_margin"
+    }
+  ]
+}

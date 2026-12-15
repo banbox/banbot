@@ -323,7 +323,7 @@ export interface DevGetBtResearchCurveInput {
 	task_id?: number;
 }
 
-export type DevGetBtResearchCurveOutput = null | { dailyEquity: null | Array<Array<number>>; plots: { labels: null | Array<string>; real: null | Array<number>; }; };
+export type DevGetBtResearchCurveOutput = null | { annualDays: number; annualDaysSource: string; annualReturnDays: number; annualReturnMethod: string; annualReturnPct: null | number; annualReturnReason: string; dailyEquity: null | Array<Array<number>>; dailyReturns: null | Array<Array<number>>; plots: { labels: null | Array<string>; real: null | Array<number>; }; };
 
 export interface DevBacktestPreflightUiInput {
 	configs: Record<string, string>;
@@ -1297,7 +1297,7 @@ export interface LiveQueryAuditInput {
 	actor?: string;
 }
 
-export type LiveQueryAuditOutput = { dropped: number; next_cursor?: string; records: null | Array<{ account: string; action: string; actor?: string; all?: boolean; approval_id?: string; close_num?: number; cost?: number; enabled?: null | boolean; error_code?: number; fail_num?: number; job?: null | { pair: string; sid?: number; strategy: string; tf: string; }; notification_failed?: number; notification_sent?: number; notification_skipped?: number; order_id?: number; parameters?: null | Array<string>; script?: string; script_command_id?: string; script_hash?: string; script_symbol?: string; side?: string; source: string; status: string; submitted?: boolean; time_ms: number; until_ms?: number; }>; };
+export type LiveQueryAuditOutput = { dropped: number; next_cursor?: string; records: null | Array<{ account: string; action: string; actor?: string; all?: boolean; approval_id?: string; close_num?: number; cost?: number; enabled?: null | boolean; error_code?: number; fail_num?: number; job?: null | { pair: string; sid?: number; strategy: string; tf: string; }; notification_failed?: number; notification_sent?: number; notification_skipped?: number; order_id?: number; parameters?: null | Array<string>; position_mode?: string; position_mode_before?: string; script?: string; script_command_id?: string; script_hash?: string; script_symbol?: string; side?: string; source: string; status: string; submitted?: boolean; time_ms: number; until_ms?: number; }>; };
 
 export interface LiveTailLogInput {
 	cursor?: string;
@@ -1332,6 +1332,18 @@ export interface LiveGetNotificationStatusInput {
 }
 
 export type LiveGetNotificationStatusOutput = null | { channels: null | Array<{ enabled: boolean; id: number; scope: string; type: string; }>; test_delivery: string; };
+
+export interface LiveGetPositionModeInput {
+}
+
+export type LiveGetPositionModeOutput = { account: string; before?: string; caps: { Hedge: boolean; SwitchNeedsFlat: boolean; SwitchNeedsNoOrders: boolean; }; changed?: boolean; effective?: string; issue?: null | { code: string; message: string; policy: string; reported?: string; switch_to?: string; switchable: boolean; }; policy: string; reported: string; restart_required?: boolean; switchable: boolean; };
+
+export interface LiveSetPositionModeInput {
+	mode?: string;
+	idempotency_key?: string;
+}
+
+export type LiveSetPositionModeOutput = { account: string; before?: string; caps: { Hedge: boolean; SwitchNeedsFlat: boolean; SwitchNeedsNoOrders: boolean; }; changed?: boolean; effective?: string; issue?: null | { code: string; message: string; policy: string; reported?: string; switch_to?: string; switchable: boolean; }; policy: string; reported: string; restart_required?: boolean; switchable: boolean; };
 
 export interface LiveCalcProfitsInput {
 }
@@ -1669,6 +1681,7 @@ export const liveOperations = {
 	get_order_halt: { method: 'GET', path: '/api/bot/order_halt', level: 'read' },
 	get_order_lifecycle: { method: 'GET', path: '/api/bot/order_lifecycle', level: 'read' },
 	get_performance: { method: 'GET', path: '/api/bot/performance', level: 'read' },
+	get_position_mode: { method: 'GET', path: '/api/bot/position_mode', level: 'read' },
 	get_private_exchange_data: { method: 'GET', path: '/api/bot/private_exchange_data', level: 'read' },
 	get_risk_summary: { method: 'GET', path: '/api/bot/risk_summary', level: 'read' },
 	get_series: { method: 'GET', path: '/api/bot/kline/series', level: 'read' },
@@ -1711,6 +1724,7 @@ export const liveOperations = {
 	script_api_runs: { method: 'GET', path: '/api/bot/script/runs', level: 'read' },
 	search_palette: { method: 'GET', path: '/api/bot/palette', level: 'read' },
 	set_open_gate: { method: 'POST', path: '/api/bot/open_gate', level: 'operate' },
+	set_position_mode: { method: 'POST', path: '/api/bot/position_mode', level: 'trade' },
 	start_trade_download: { method: 'POST', path: '/api/bot/start_trade_download', level: 'operate' },
 	tail_log: { method: 'GET', path: '/api/bot/log', level: 'read' },
 	test_notifications: { method: 'POST', path: '/api/bot/settings_notifications_test', level: 'trade' },
@@ -1758,6 +1772,7 @@ export interface LiveOperationTypes {
 	get_order_halt: { input: LiveGetOrderHaltInput; output: LiveGetOrderHaltOutput };
 	get_order_lifecycle: { input: LiveGetOrderLifecycleInput; output: LiveGetOrderLifecycleOutput };
 	get_performance: { input: LiveGetPerformanceInput; output: LiveGetPerformanceOutput };
+	get_position_mode: { input: LiveGetPositionModeInput; output: LiveGetPositionModeOutput };
 	get_private_exchange_data: { input: LiveGetPrivateExchangeDataInput; output: LiveGetPrivateExchangeDataOutput };
 	get_risk_summary: { input: LiveGetRiskSummaryInput; output: LiveGetRiskSummaryOutput };
 	get_series: { input: LiveGetSeriesInput; output: LiveGetSeriesOutput };
@@ -1800,6 +1815,7 @@ export interface LiveOperationTypes {
 	script_api_runs: { input: LiveScriptApiRunsInput; output: LiveScriptApiRunsOutput };
 	search_palette: { input: LiveSearchPaletteInput; output: LiveSearchPaletteOutput };
 	set_open_gate: { input: LiveSetOpenGateInput; output: LiveSetOpenGateOutput };
+	set_position_mode: { input: LiveSetPositionModeInput; output: LiveSetPositionModeOutput };
 	start_trade_download: { input: LiveStartTradeDownloadInput; output: LiveStartTradeDownloadOutput };
 	tail_log: { input: LiveTailLogInput; output: LiveTailLogOutput };
 	test_notifications: { input: LiveTestNotificationsInput; output: LiveTestNotificationsOutput };

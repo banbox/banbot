@@ -151,7 +151,6 @@ venues:
         taker: 0.0005
         maker: 0.0002
 database:
-  retention: all
   max_pool_size: 50
   auto_create: true  # ${m.cfg_db_auto_create()}
   url: postgresql://admin:quest@127.0.0.1:8812/qdb?sslmode=disable

@@ -431,26 +431,26 @@ api_server:  # 供外部通过api控制机器人
       acc_roles: {user1: admin} # 写接口始终按账户角色校验：admin 可执行全部写动作，trade 可平仓、延迟入场、重算盈亏，operate 可刷新钱包及发起交易记录下载。
       mcp_level: read # 用户上限，与全局上限取较低者
 
-llm_models:
+llm_models:  # 浏览器助手使用的模型，按键排序选用首个；仅添加配置不会让回测或实盘调用 LLM
   base:
-    api_type: openai
-    timeout: 180
-    timeout_rate: 1.0
+    api_type: openai  # openai（默认，任意 OpenAI 兼容端点）或 glm-plan
+    timeout: 180  # 请求超时秒数；只能缩短内置的 90 秒，0 保持 90 秒
+    timeout_rate: 1.0  # 已声明但代码未读取（未使用）
   gpt4:
-    name: gpt-4
+    name: gpt-4  # 发给提供方的模型 id；映射键只是本地条目名
     agent_share_trading_data: false # 浏览器助手默认仅在本地显示交易类工具结果。仅在助手使用的模型上显式设 true 才可外发。
-    extend: base
+    extend: base  # 继承的条目名或列表；本条目的非零字段覆盖父条目，payload 按键合并
     api_type: openai
-    api_key: ${OPENAI_API_KEY}
-    base_url: https://api.openai.com/v1
+    api_key: ${OPENAI_API_KEY}  # 提供方 API key
+    base_url: https://api.openai.com/v1  # 提供方 API 基础地址
     timeout: 300
     timeout_rate: 1
-    temperature: 0.7
-    concurrency: 10
-    prompt_price: 30.0
-    completion_price: 60.0
-    cache_price: 10
-    payload: {}
+    temperature: 0.7  # 采样温度；不设置用提供方默认值
+    concurrency: 10  # 并发请求上限；只能调低内置的 4，0 保持 4
+    prompt_price: 30.0  # 已声明但代码未读取（未使用）
+    completion_price: 60.0  # 同上
+    cache_price: 10  # 同上
+    payload: {}  # 合并进每个请求体的额外字段
 
 # === 可选场景 A：普通存储上的因子 weights 研究 ===
 # 这是覆盖示例；替换上方 run_policy，并按实际市场修改 pairs、markets 和时间范围。
