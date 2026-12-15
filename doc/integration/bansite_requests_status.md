@@ -119,6 +119,7 @@
 | A3 风险摘要 | 已有 | `GET /api/bot/risk_summary`（MCP `get_risk_summary`）；`exec_status` 含开仓闸门、冻结与熔断状态 |
 | W1 拒单原因 | 已有 | `rule.RejectCodes()`（`market/rule/reject_codes.go`）为唯一来源，bandoc `reports.md` 的拒单表由测试与代码对齐 |
 | 复8 banexg | 已有 | grvt、longbridge、okx 查不到订单统一返回 `CodeOrderNotFound`；`Status` 为 suspended 时 `Active` 置 false；可选能力 `ClientOrderTraitsCapability`（重复 clientOrderId 的行为与能否按其查询；35 个场所中约 17 个为 `unknown`）；`CodeExecutionUnknown` 的处理规则见 banexg `docs/error_codes.md`。banbot 对该码不重发、按 client order id 对账 |
+| A1 多账户 `api_server` | 已有 | 一个机器人的所有账户（实盘 `prod` 与模拟盘 `dry_run`）共用一个 `api_server`：一个端口、一套登录与 JWT、一个 WebSocket 枢纽、一条网关链路，账户相关接口按请求头 `X-Account`（`/api/inspect_result` 取查询参数 `account`）分发到该账户自己的运行时，路径、参数、载荷与单账户时完全相同。`POST /api/login` 的 `accounts` 是该用户在 `api_server.users[].acc_roles` 的授权映射，切换账户只换 `X-Account`。错误：缺 `X-Account` 为 400；无授权或账户不存在为 403（不泄露账户是否存在）；该账户的运行时尚未启动为 403，稍后重试；无令牌 401；只读角色调用写接口 403。`/api/bot/ws` 的账户走子协议 `account.<base64url 账户名>`。审批日志在多个可交易账户时按账户分目录，真实账户 MCP 审批仍只在恰有一个可交易账户时生效。`gateway_link` 一次 hello 上报全部账户（节点令牌与 `grants` 须覆盖），`gateway_read` 按 `X-Account` 选读取器。`dry_run` 下没有 `account` 的策略仍只用一个账户（默认账户，否则按名称第一个，启动时警告），多账户模拟盘须给每个策略写 `run_policy[].account`。实现：`web/live/main.go` 的 `apiServer.Attach`、`web/live/common/fleet.go`；Dash UI 的账户切换沿用登录的 `accounts`；单账户机器人行为不变。守护：`TestMultiAccountServerEntryReadExit`（dry_run 与 prod）、`TestMultiAccountDashboardWebSocketFollowsAccount`、`TestMultiAccountGatewayLinkAnnouncesEveryAccount`、`TestMultiAccountApprovalsAreIsolatedPerAccount`、`TestLiveRunServesTwoAccountsFromOneDashboard`。未覆盖：同一进程内各账户共用一个策略脚本回调（`scriptShared`）时以最后注册的账户为准；测试网（`env: test`）实盘接线与多市场托管模拟盘另行处理 |
 
 ### 2.7 因子研究与报告
 
@@ -133,13 +134,12 @@
 | P2 年化 | 已有 | 引擎按 `annualDays` 年化；`detail.json` 增 `dailyReturns`，`metrics.MeasuresByReturns(returns, annualDays)`。Web UI 的 `web/ui/src/lib/results/return-stats.ts` 仍按 365 年化（§4） |
 | 补1 年化收益 | 已有 | `detail.json` 增 `annualReturnPct`（百分数，可为 `null`）、`annualReturnDays`、`annualReturnMethod`（`cagr_observation_days`）、`annualReturnReason`，均恒输出，`schema_version` 仍为 1。定义：观测日几何收益按 `annualDays` 折算，`(∏(1+r))^(annualDays/n) − 1`，与夏普/索提诺同一组观测日与年化因子。观测日少于 30（`too_short`）、权益归零（`total_loss`，含爆仓）、没有观测日（`no_observations`）时为 `null` 并给出原因。文本报告恒有 `Annual Return %` 行；`metrics.MeasuresByReturns` 返回 `ReturnMeasures{Sharpe, Sortino, AnnualReturn}`，`metrics.AnnualReturnOf` 单独可用。`card.json` 只有曲线，没有指标；分组行不输出年化收益（分组曲线只覆盖该组订单的时间段）。见 bandoc `reports.md`「年化与风险指标的采样单位」 |
 | P4 分项费用 | 已有 | `detail.json` 增 `feeBreakdown`（六项之和等于 `totFee`，另有逐交易日 `daily[]`） |
+| P3 分策略、分市场日净值 | 已有 | 回测：`detail.json` 增 `strategyEquity`（缺省省略，旧文件没有）；实盘/模拟盘：`GET /api/bot/strategy_equity?start_ms=&end_ms=`（MCP `get_strategy_equity`，`read` 级，按 `X-Account` 取账户；起点晚于终点 400；无历史时返回空数组）。同一形状：`{schema_version:1, currency, initial, dates:[UTC 日结束 ms…], equity:[…], strategies:{series:{名称:[累计贡献…]}, unattributed:[…]}, markets:{同左}, sum_rule}`。口径：序列是累计贡献不是净值，等于该策略（市场）当日结束前已平订单的净盈亏（含手续费、资金费）加当日持仓订单的浮动盈亏；每天、每个维度 `equity[i] = initial + Σseries[*][i] + unattributed[i]` 严格成立，`unattributed` 是余数（充提、转账、闲置利息、汇率重估、缺汇率币种、无法归属的往日持仓）；无策略名/市场的订单归名称 `unknown`。`dates` 与 `dailyEquity` 第一列同一网格。实盘/模拟盘读 `equity_snapshot` 与订单，不读 K 线；往日持仓盈亏只在当日持仓全属一个策略（市场）时归入，否则留在 `unattributed`，当前时刻一点精确，且按订单币种直接求和不换汇。回测每个 bar 只多一次整数判断，日末快照遍历新平订单与持仓。 |
 
 ## 3. 未做的条目
 
 | 条目 | 结论 | 原因 | 工作量评估 |
 |---|---|---|---|
-| A1 多账户 `api_server` | 未做 | Web 层一套处理器绑定单个账户的 `RuntimeDeps`，多账户需前置分发器或每账户一套处理器，并共享鉴权、WebSocket、审批与网关链路 | 约 5–8 人日 |
-| P3 分策略日净值 | 未做 | 现有分组曲线逐组读 K 线盯市，各组网格不对齐，成本与体积不可控；可改给“按策略的每日已实现盈亏”，但口径不同 | 未评估（需先定口径） |
 | F6 `research --out`、F7 选股漏斗、F8 因子值预览 | 未做 | 新功能 | 各约 1–2 天 |
 | W2 markets 块生成、W4 建议值 | 未做 | 新功能，可做 | 各约 1–2 天 |
 | W3 策略 lint | 未做，不建议做 | 静态检查不可靠；运行期的前视对照更可靠 | — |

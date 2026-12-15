@@ -121,7 +121,7 @@ api_server:
       dashboard_url: https://paper-eu.example.net
 ```
 
-机器人只在绑定单账户时启用，多账户机器人每个账户一个节点。机器人断线会自动退避重连，网关 45 秒收不到心跳判离线，撤销节点令牌（`node-token revoke`）后连接在数秒内断开。`list_nodes` 显示每台机器人的 `label`、`online`、`last_seen`。Agent 只需连接一个 `banbot-fleet` 入口：`get_fleet_overview`、`get_fleet_risk`、`list_fleet_orders` 一次汇总所有在线机器人，部分机器人失败时返回 `partial: true` 和各自的错误。
+一个连接上报机器人服务的全部账户，节点令牌与 `grants` 须覆盖这些账户。机器人断线会自动退避重连，网关 45 秒收不到心跳判离线，撤销节点令牌（`node-token revoke`）后连接在数秒内断开。`list_nodes` 显示每台机器人的 `label`、`online`、`last_seen`。Agent 只需连接一个 `banbot-fleet` 入口：`get_fleet_overview`、`get_fleet_risk`、`list_fleet_orders` 一次汇总所有在线机器人，部分机器人失败时返回 `partial: true` 和各自的错误。
 
 #### 写操作只提交申请
 

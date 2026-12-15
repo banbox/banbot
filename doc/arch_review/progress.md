@@ -389,6 +389,12 @@
 | W24-LIVECHK | 两项安全发现。(1) 实盘启动账户检查：`checkLiveAccounts` 在 `Markets.AccountExchange` 报错（账户跨多个会话）时记 WARN 后继续，函数级可复现；实际启动路径上多会话账户先被 `resolveAccountVenue` 拒绝，未发现能带着未检查账户上线的路径。改为与 `tool check-account` 共用 `checkAccountTypes`：市场集合绑定的每个账户的每个市场类型都检查，任一失败即账户失败，无法检查即阻止启动，文本遮蔽凭据；多类型账户的 `wallet_amounts` 下限取最大钱包比较；新增 `verifyGate`，同一次运行的账户全部通过之前没有机器人越过 verify。(2) `OnPostApi` 把 `core.ApiClient`（含 API 令牌，即用户口令，以及全部账户角色、IP、UA）交给策略：改为 `strat.ApiCaller{User, Roles}`，`core.ApiClient` 删除，迁移器与迁移表、`sdk-imports` golden、稳定面快照同步；可达面守卫新增凭据规则（548 个可达类型零发现） | 完成 | 启动路径排查结论与未改的三点（内嵌不拒对冲模式、权限未知放行、杠杆分档回退）记入 integration 状态文档 §4 |
 | W24-IDLE | 空闲成本两项。(A) 空闲挂单节拍每次写一个无操作计划和 `target-revision:` 校验点（约 21 KB、6000 次分配/节拍，100 单 28 KB/28 ms）：自主节拍经 `PrepareUnlessUnchanged` 在决策无变化时不写不发，校验点条件 upsert，账户打开时清理历史 `pending-tick-*`；节拍写入降为 0 字节，100 单 28.3→12.0 ms。(B) `settlePageLocked` 每页重建全部 lot 视图且 `Journal.Lots` 永不裁剪：已结算 lot 跳过重建，1 小时后移出 journal 并留墓碑；2000 个历史 lot 每页 13.9 ms/114094 次分配降到 0.24 ms/80 次分配。 | 完成 | 嵌入式 hub 的 1 秒节拍是完整节拍而非“只上报”，与 worker 节拍经 `WithState` 串行，保留；`Journal.Commands` 仍不裁剪；空闲读取（约 25 次快照读/节拍）未处理；SQLite 文件裁剪后不收缩（需离线 VACUUM）。 |
 
+## 第 25 波
+
+| 任务 | 内容 | 状态 | 备注 |
+|---|---|---|---|
+| W25-MULTI | (A1) 多账户 `api_server`：一个机器人的各账户共用一个进程级服务器（`apiServer.Attach`，一个端口），共享路由（图表/序列 WebSocket、公开接口、连接交换、网关只读与链路、静态 UI）挂一次，账户路由在每个成员的私有 fiber 应用上，`dispatch` 按 `X-Account` 转发；未知或缺失账户落到首个成员，由其鉴权答 400/401/403。`common.Fleet` 给出进程内视图（登录授权读根配置、审批目录与真实账户审批读可交易账户数、熄火开关只绑一次、WsHub 品种解析跨账户回退）；网关链路一次 hello 报全部账户，`GatewayReadMux` 按账户选读取器；会话 `explicitEntrySession.dashboardServer` 让一次运行的各 robot 共用一个服务器，`accountDashboardConfig` 不再拒绝多账户；`dry_run` 无 `account` 的策略仍只用一个账户（启动警告）。Dash UI 源码：403（账户尚未挂接）不再让整个机器人被标为失联。(P3) 分策略、分市场日净值：回测 `detail.json.strategyEquity`，实盘/模拟盘 `GET /api/bot/strategy_equity` 与 MCP `get_strategy_equity`（`schema_version` 1，各维度序列与 `unattributed` 之和严格等于账户净值）。测试：`TestMultiAccount*`（entry→读→平仓的 dry_run 与 prod 两条、WebSocket 按账户、网关链路、审批隔离、网关读取、`strat_call`）、`TestLiveRunServesTwoAccountsFromOneDashboard`、`TestStrategyEquity*`、`fleet`/`WsHub.PublishFrom` 单测。 | 完成 | 基准：`BenchmarkLogStateHourly` 7 对交替中位数 4424→4105 ns/op，allocs 9→9。未验证：真交易所上多账户并发、多账户同时的 `scriptShared` 回调归属（以最后注册为准）；测试网接线、多市场托管模拟盘、对冲模式持仓检查由其他任务处理 |
+
 ## 运维记录
 
 - 2026-12-12：并行 agent 构建使 `/Volumes/Ti600/Caches/go-build` 增至 134G，卷写满（剩 32M）。清理 3 小时内未使用的缓存条目并移除已合并 worktree 后恢复到 112G 可用。后续并行波次需监控磁盘，必要时用 `-p` 限制并发。

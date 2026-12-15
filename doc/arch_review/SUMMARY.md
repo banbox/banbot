@@ -201,6 +201,10 @@ bansite 对接请求与实测反馈推动的改动，逐条状态见 [../integra
 | 实盘启动账户检查 | `preflight.VerifyLiveAccounts` 与 `tool check-account` 共用 `checkAccountTypes`：市场集合绑定到券商的每个账户（不论账户簿有无其配置、是否 `no_trade`）在其每个市场类型的会话上检查，任一类型失败即整个账户失败；无法检查（场所不可达、凭据被拒、市场表加载失败、运行时状态缺失）由“记 WARN 后继续”改为阻止启动；多个账户的机器人在全部账户通过之前不越过检查阶段。`wallet_amounts` 下限在声明多个市场类型的账户上由“只告警”改为取各声明类型中余额最大的钱包比较，不达标则各声明类型失败（`check-account` 的退出码可能由 0 变 2，原警告文本消失）。`preflight.AccountMarginAware` 删除 | 余额不足的多类型账户补足资金或调低 `wallet_amounts`；直接调用 `VerifyLiveAccounts` 的装配须提供运行时状态 |
 | `OnPostApi` 调用方记录 | `strat.FnOnPostApi` 的第一个参数由 `*core.ApiClient` 改为 `*strat.ApiCaller{User, Roles}`，`core.ApiClient` 删除：策略不再得到 API 令牌、客户端 IP、User-Agent 与其他账户的角色；`Roles` 只含回调所收 job 的账户。`tool sdk-imports --json` 的 `strat` 符号增加 `ApiCaller`；可达面守卫新增凭据规则 | `tool migrate-strategy` 改写类型与 `AccRoles`；使用 `Token`/`IP`/`UserAgent` 的策略按 `manual` 提示改用 `caller.User` 与 `allow_ips` |
 | 策略 SDK 边界 | 稳定集合：`gonum.org/v1/gonum/optimize` 由整包改为按符号（`tool sdk-imports --json` 中 `mode` 由 `module` 变为 `symbols`），去掉持有标准输出写句柄的 `Printer`、`NewPrinter`；`core` 增加 `OdDirtShort/OdDirtBoth/OdDirtLong`、`OrderTypeEmpty/Market/Limit/LimitMaker`、`IsLimitOrder`、`AmtDust`、`SplitSymbol`。`tool migrate-strategy --json` 的 `skipped[]` 新增规则 `outside-stable-set`（迁移后仍在稳定集合之外的每个符号一条，追加在末尾，`skipped` 计数上升）；`core.MinStakeAmount`、`orm.GetExSymbol*`、`orm.GetSymbolByID` 的 `manual` 原因文本变化；`float64(core.OdDirtX)` 直接改写为 `strat.X` | 使用 `optimize.Printer` 的策略改为自行记录迭代；按规则 id 而非条数解析 `skipped[]` |
+| 多账户 API 服务 | 一个机器人的多个账户共用同一个 `api_server`（一个端口、按 `X-Account` 分发到各账户自己的运行时），此前多账户时不启动 API；`entry.accountDashboardConfig` 不再拒绝多账户；嵌入方可用 `web.NewServer(root)` + `Attach`，`web.StartApi` 仍是单账户入口；`access.RegConnectAPI` 拆为 `RegConnectExchange`（共享）与 `RegConnectBot`（账户） | 多账户机器人升级后会开始监听配置的端口，核对 `api_server.users[].acc_roles` 对每个账户的授权；原先每账户一个机器人进程各占一个端口的部署不受影响 |
+| 审批日志目录 | 进程内有多个可交易账户时，审批日志目录由 `<数据目录>/approvals` 改为 `<数据目录>/approvals/<账户>`；真实账户 MCP 审批按进程内可交易账户数判定（多于一个即关闭） | 多账户此前没有审批日志可迁移；单账户部署目录不变 |
+| 网关链路 | `gateway_link` 一条链路上报进程内全部账户（此前只在单账户时启用），`gateway_read` 按 `X-Account` 选读取器；`gwlink.NewGatewayLink`/`StartGatewayLink` 仍是单账户封装，新增 `NewGatewayLinkShell` | 节点令牌与 `grants` 须覆盖机器人的全部账户，否则网关拒绝 hello；“每账户一个节点进程”的部署不受影响 |
+| `strategy_equity` | 新增只读接口 `GET /api/bot/strategy_equity` 与 MCP 工具 `get_strategy_equity`（`schema_version` 1），`detail.json` 增 `strategyEquity`（旧文件没有），都是增补 | 无需操作；MCP 级别表的 `read` 级多一个工具 |
 
 ## 6. 遗留限制与未决事项
 
@@ -220,7 +224,7 @@ bansite 对接请求与实测反馈推动的改动，逐条状态见 [../integra
 未决事项（不属于重构条目）：
 
 - 发版：banbot 与 banexg 的 tag、`go.mod` 去本地 `replace` 待用户决定。
-- bansite 请求中评估后未做的条目（多账户 `api_server`、分策略日净值、`research --out`、选股漏斗、因子值预览、markets 块生成与建议值、非加密 PIT 宇宙）及其工作量见 [../integration/bansite_requests_status.md](../integration/bansite_requests_status.md) §3。
+- bansite 请求中评估后未做的条目（`research --out`、选股漏斗、因子值预览、markets 块生成与建议值、非加密 PIT 宇宙）及其工作量见 [../integration/bansite_requests_status.md](../integration/bansite_requests_status.md) §3。
 - 未经真实环境核实：真实券商下 A 股/港股单、真实行情驱动的纸面交易、港股端到端。
 - 跨场所/多市场混合回放、测试网实盘接线、多市场受管模拟盘无排期。
 

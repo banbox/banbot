@@ -23,8 +23,19 @@
 | [交易品种](#交易品种) | `GET /api/bot/task_pairs` | 1 |
 | [分组统计](#分组统计) | `GET /api/bot/group_sta` | 1 |
 | [绩效分组](#绩效分组) | `GET /api/bot/performance` | 1 |
+| [分策略/分市场日净值](#分策略分市场日净值) | `GET /api/bot/strategy_equity` | 1 |
 
 站点实际使用的是 `POST /api/login`（取 `token`）和 `GET /api/bot/today_num`（每 10 分钟更新机器人的当日成交/持仓盈亏）；其余接口供 Dashboard 前端与 AI 工具读取。`/api/bot/*` 请求需带 `X-Authorization: Bearer <token>` 和 `X-Account: <账户名>`。控制类接口（`/api/bot/open_gate`、`/api/bot/order_halt`、`/api/bot/exec_status`）不带 `schema_version`，见[实盘交易](./live_trading.md#开仓闸门-只平不开)与[共享账户与 Hub](./execution.md#运行与排障)。开发端 Web（`web/dev`）的接口属于研究端 UI，不在本页的契约内。
+
+## 多账户
+
+一个机器人运行多个账户（实盘；模拟盘需策略写明 `run_policy[].account`，见[配置](./configuration.md#多账户配置)）时，所有账户共用一个 `api_server` 端口、一套登录、WebSocket 与网关链路。账户相关接口按 `X-Account` 请求头分发到该账户自己的运行时（`/api/inspect_result` 取查询参数 `account`），所以 `/api/bot/*` 在每个账户上的路径、参数与载荷都相同：
+
+- 登录返回的 `accounts` 是该用户在 `api_server.users[].acc_roles` 里被授予且已配置的账户；切换账户只需换 `X-Account`，无需重新登录。
+- `X-Account` 缺失为 400；用户无该账户授权或账户不存在均为 403（不泄露账户是否存在）；账户的运行时尚未启动时同为 403，稍后重试。
+- `/api/bot/ws` 的账户由 WebSocket 子协议 `account.<base64url 账户名>` 指定；`/api/ws/ohlcv` 与 `/api/kline/*` 是全进程共用的行情接口，品种在各账户的运行时间依次解析。
+- 审批日志在多个可交易账户时按账户分目录（`<数据目录>/approvals/<账户>`）；真实账户的 MCP 审批只在恰有一个可交易账户时生效。
+- 反向注册节点（`gateway_link`）一次连接上报全部账户，节点令牌与 `grants` 须覆盖这些账户；`gateway_read` 按 `X-Account` 选择账户的读取器。
 
 ## 登录
 
@@ -140,6 +151,21 @@
 | `exit_intent` | 出场腿（包括部分平仓拆出的腿），订单尚无出场腿时省略：`{is_exit:true, position_side}` |
 
 `position_side` 为 `long` 或 `short`，即订单所属持仓的方向（对冲模式的交易所持仓方向；单向和现货为订单方向）。角色取自创建腿时写入的 `enter` 标记，旧订单同样适用，无需迁移。
+
+## 分策略分市场日净值
+
+`GET /api/bot/strategy_equity?start_ms=&end_ms=`（MCP `get_strategy_equity`，`read` 级）把账户的净值曲线按策略与市场拆分。`start_ms`、`end_ms` 限定日期范围（毫秒，缺省不限，起点晚于终点为 400）。回测 `detail.json` 的 `strategyEquity` 是同一结构。
+
+| 字段 | 含义 |
+| --- | --- |
+| `schema_version` | 1 |
+| `currency`、`initial` | 币种与曲线起点 |
+| `dates` | 每个 UTC 日的结束时间（毫秒），最后一项是当前时刻；与回测的 `dailyEquity` 第一列同一网格 |
+| `equity` | 各日账户净值（机器人曲线，同 `equity_curve?kind=bot`） |
+| `strategies`、`markets` | `{series: {名称: [累计贡献…]}, unattributed: […]}`；订单无策略名或市场时归入名称 `unknown` |
+| `sum_rule` | 恒等式说明 |
+
+`series` 的值是累计贡献而非净值：策略（市场）在当日结束前已平订单的净盈亏（含手续费与资金费）加上当日仍持有订单的浮动盈亏。每一天、每个维度都满足 `equity[i] = initial + Σ series[*][i] + unattributed[i]`，`unattributed` 是余数，容纳充提、转账、闲置资金利息、汇率重估、缺汇率的币种，以及无法归属的往日持仓盈亏。实盘/模拟盘的往日持仓盈亏只在当日全部持仓属于同一策略（市场）时归入该项，否则留在 `unattributed`；当前时刻一项是精确的。该曲线没有账户历史（无任务）时返回空数组而非错误。
 
 ## 兼容性保证与测试
 

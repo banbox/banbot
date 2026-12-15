@@ -270,7 +270,7 @@ If you need to expose the dashboard to the Internet, it is strongly recommended 
 **Steps to enable**
 
 1. **Rehearse fully on paper (`env: dry_run`) first**: configure rules, let the AI request, approve it yourself, confirm it executes, then try the kill switch and a reset. Do not go live without this rehearsal.
-2. Keep exactly **one** tradable account in the live config (multi-account bots will not enable it).
+2. Keep exactly **one** tradable account in the live config (multi-account bots will not enable it; on `dry_run` approvals work for every account).
 3. Under `api_server` set `mcp.enable: true`, `mcp.approvals.enable: true`, then `mcp.allow_real_account: true`.
 4. Example rule (shrink the amounts to fit your capital):
 

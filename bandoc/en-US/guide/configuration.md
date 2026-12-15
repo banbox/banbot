@@ -646,6 +646,8 @@ The parameters that can be configured for each account are:
 
 Legacy time-series simulation defaults must not be generalized to all engines. Explicit-engine policies bind accounts through `run_policy[].account`. Factor/mixed execution groups by account; multiple policies sharing an account need explicit `capital_weight` values totaling at most 1.
 
+In `prod` a policy without `account` runs on every tradable account; in `dry_run` it runs only on the default account (`default`, else the first by name) and a warning is logged at start. To paper-trade several accounts at once, give every policy an explicit `run_policy[].account`. All accounts share one `api_server` (one port, dispatched by `X-Account`, see [Dashboard API](./dashboard_api.md#multiple-accounts)); grant users per account in `api_server.users[].acc_roles`.
+
 #### Relay Unfinished Order
 For strategies with long holding periods in large cycles, where an order may hold for one or two months, you may already have some positions according to the trading signals when you start the robot. To fully follow the signals, you should enter the positions immediately and hold the corresponding positions instead of waiting for the next signal to be issued.
 

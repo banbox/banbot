@@ -269,7 +269,7 @@ ssh -L 8001:127.0.0.1:8001 your_username@remote_server_address
 **开启步骤**
 
 1. **先在模拟盘（`env: dry_run`）完整演练**：配置审批规则、让 AI 提申请、你批准、确认能成交、再试熔断与复位。没有演练过不要上实盘。
-2. 实盘配置里只保留**一个**可交易账户（多账户的机器人不会生效）。
+2. 实盘配置里只保留**一个**可交易账户（多账户的机器人不会生效；`dry_run` 下每个账户都可使用审批）。
 3. 在配置文件 `api_server` 下开启：`mcp.enable: true`、`mcp.approvals.enable: true`，然后设置 `mcp.allow_real_account: true`。
 4. 规则示例（金额请按你的资金自行缩小）：
 

@@ -23,8 +23,19 @@ The account and statistics endpoints of the live Dashboard (`api_server`) are a 
 | [Traded symbols](#traded-symbols) | `GET /api/bot/task_pairs` | 1 |
 | [Group statistics](#group-statistics) | `GET /api/bot/group_sta` | 1 |
 | [Performance groups](#performance-groups) | `GET /api/bot/performance` | 1 |
+| [Daily equity by strategy and market](#daily-equity-by-strategy-and-market) | `GET /api/bot/strategy_equity` | 1 |
 
 The site itself calls `POST /api/login` (to get `token`) and `GET /api/bot/today_num` (every 10 minutes, to refresh a bot's daily closed/open profit); the other endpoints serve the Dashboard front end and AI tools. `/api/bot/*` requests need `X-Authorization: Bearer <token>` and `X-Account: <account name>`. The control endpoints (`/api/bot/open_gate`, `/api/bot/order_halt`, `/api/bot/exec_status`) carry no `schema_version`; see [Live trading](./live_trading.md#entry-gate-close-only-mode) and [Shared accounts and Hub](./execution.md#operation-and-troubleshooting). The endpoints of the development web (`web/dev`) belong to the research UI and are not covered by this contract.
+
+## Multiple accounts
+
+When one robot runs several accounts (live; in paper mode a policy must name `run_policy[].account`, see [Configuration](./configuration.md#multi-account-configuration)), all accounts share one `api_server` port, one login, one WebSocket hub and one gateway link. Account endpoints are dispatched by the `X-Account` header to that account's own runtime (`/api/inspect_result` reads the `account` query parameter), so every `/api/bot/*` path, parameter and payload is the same on each account:
+
+- The login `accounts` map holds the accounts the user is granted in `api_server.users[].acc_roles` that are configured; switch account by changing `X-Account`, with no new login.
+- A missing `X-Account` is 400; a user without a grant on the account and an unknown account are both 403 (the answer does not reveal whether the account exists); an account whose runtime has not started yet is 403 as well, retry shortly.
+- `/api/bot/ws` takes the account from the WebSocket sub-protocol `account.<base64url account name>`; `/api/ws/ohlcv` and `/api/kline/*` are process-wide market-data endpoints that resolve symbols through the runtimes of all accounts in turn.
+- With more than one tradable account the approval journal lives per account (`<data dir>/approvals/<account>`); MCP approvals on a real account stay available only with exactly one tradable account.
+- The reverse node link (`gateway_link`) announces every account over one connection, so the node token and `grants` must cover them; `gateway_read` picks the account's reader by `X-Account`.
 
 ## Login
 
@@ -140,6 +151,21 @@ Each order returned by `GET /api/bot/orders` (`list_orders`), `GET /api/bot/orde
 | `exit_intent` | Exit leg (including legs split off by a partial exit); omitted while the order has no exit leg: `{is_exit:true, position_side}` |
 
 `position_side` is `long` or `short`, the side of the position the order belongs to (the venue position side in hedge mode, the order direction in one-way and spot markets). The role comes from the `enter` flag stored when the leg was created, so it also holds for orders stored earlier; no migration is needed.
+
+## Daily equity by strategy and market
+
+`GET /api/bot/strategy_equity?start_ms=&end_ms=` (MCP `get_strategy_equity`, `read` level) splits the account equity curve by strategy and by market. `start_ms` and `end_ms` bound the days (milliseconds, unbounded by default; a start after the end is 400). The backtest `detail.json` key `strategyEquity` has the same structure.
+
+| Field | Meaning |
+| --- | --- |
+| `schema_version` | 1 |
+| `currency`, `initial` | Currency and the base of the curve |
+| `dates` | End of each UTC day (ms); the last entry is the current moment; the same grid as the first column of the backtest `dailyEquity` |
+| `equity` | Account equity of each date (the bot curve, as in `equity_curve?kind=bot`) |
+| `strategies`, `markets` | `{series: {name: [cumulative contribution...]}, unattributed: [...]}`; orders without a strategy name or market go to the name `unknown` |
+| `sum_rule` | The identity in words |
+
+`series` values are cumulative contributions, not equity levels: the net profit (fees and funding included) of the strategy's (market's) orders closed by the day end plus the floating profit of its orders still open. For every day and dimension `equity[i] = initial + sum(series[*][i]) + unattributed[i]` holds exactly; `unattributed` is the remainder and absorbs deposits, withdrawals, transfers, interest on idle cash, FX revaluation, currencies without a rate, and the past floating profit that cannot be attributed. In live/paper the past floating profit goes to a strategy (market) only when all open orders of that day belong to it, otherwise it stays in `unattributed`; the current-moment entry is exact. An account without history (no task) returns empty arrays, not an error.
 
 ## Compatibility guarantee and tests
 
