@@ -1,6 +1,8 @@
 package entry
 
 import (
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -187,5 +189,30 @@ func TestDerivedExecutionOfAccountFollowsItsVenueSession(t *testing.T) {
 				t.Fatalf("declared accounts %d, want %d", len(decls), len(tc.want))
 			}
 		})
+	}
+}
+
+// `tool check-account` finds the ledger of an embedded account at its derived (or written) store, and an absent file
+// is no ledger.
+func TestLedgerStoreExistsFollowsTheEmbeddedStorePath(t *testing.T) {
+	spec := accountsSpec(t, "env: prod\nmarkets: {crypto: {venue: binance, type: linear}}\nbase_currency: USDT\npairs: ['BTC/USDT:USDT']\nwallet_amounts: {USDT: 1000}\nexecution: {live_provider: test-embedded-private}\naccounts: {acc: {venue: binance}}\n")
+	path := ledgerStorePath(spec, "acc")
+	if !strings.HasSuffix(path, "/ledgers/prod/binance-linear/acc/ledger.db") {
+		t.Fatalf("embedded store path = %q", path)
+	}
+	if ledgerStoreExists(spec, "acc") {
+		t.Fatal("no file, no ledger")
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if ledgerStoreExists(spec, "acc") {
+		t.Fatal("a directory without the file is no ledger")
+	}
+	if err := os.WriteFile(path, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !ledgerStoreExists(spec, "acc") {
+		t.Fatal("the store file is the ledger")
 	}
 }

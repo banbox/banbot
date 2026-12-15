@@ -12,10 +12,14 @@ const CodeCapitalExceedsBalance = "capital_exceeds_balance"
 // because an account that has traded legitimately holds less than it was given. The capital itself is the check of the
 // start that creates the ledger of the account (account.BootstrapDeclaredCapital, refused with
 // account.ErrCapitalExceedsBalance): the ledger takes the real cash as the account's cash and the declared capital is
-// the budget its limits and sizing derive from. `tool check-account` cannot see the ledger (it opens no store), so it
-// reports a balance between the floor and the capital as an error to be read as "the first start would be refused";
-// an account whose ledger exists passes the start down to the floor. Below the floor (BelowFloor true) every start is
-// refused and the floor error carries the text.
+// the budget its limits and sizing derive from. `tool check-account` decides like the start does: it looks at the
+// derived ledger store file of the account (AccountsOptions.LedgerExists; existence only, nothing is opened). Between
+// the floor and the capital, with no ledger (LedgerExists false) the issue is an error (the first start would be
+// refused); with a ledger (LedgerExists true) it is a warning and the type still passes (the engine would start).
+// Below the floor (BelowFloor true) every start is refused and the floor error carries the text.
+//
+// LedgerExists says which case was assumed: the answer is only exact when the check runs with the data directory of
+// the bot (the store path derives from it); a check on another host or data directory sees no ledger.
 type CapitalIssue struct {
 	Code     string  `json:"code"`
 	Message  string  `json:"message"`
@@ -26,4 +30,7 @@ type CapitalIssue struct {
 	// Floor is Capital / 3, the least balance of every start.
 	Floor      float64 `json:"floor"`
 	BelowFloor bool    `json:"below_floor"`
+	// LedgerExists is whether the account's ledger store was found (see above); always false in a live start's own
+	// check, where the creation of the ledger decides.
+	LedgerExists bool `json:"ledger_exists"`
 }

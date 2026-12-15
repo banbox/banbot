@@ -475,8 +475,19 @@ func TestPlainTradeKeepsEachAccountOnItsOwnVenueCurrencyAndCapital(t *testing.T)
 			t.Fatalf("%s declares %q %s %v, want %q %s %v", account, got, d.Settlement, d.Capital, want.ids, want.currency, want.capital)
 		}
 	}
+	for _, account := range []string{"usd_acc", "eur_acc"} {
+		if ledgerStoreExists(r.spec, account) {
+			t.Fatalf("%s: no ledger exists before the first start", account)
+		}
+	}
 	if err := r.runUntilFilled(r.env()); err != nil {
 		t.Fatal(err)
+	}
+	// `tool check-account` finds the ledger the Hub created for each account by the derived path
+	for _, account := range []string{"usd_acc", "eur_acc"} {
+		if !ledgerStoreExists(r.spec, account) {
+			t.Fatalf("%s: the derived ledger path %q is not where the Hub keeps the ledger", account, ledgerStorePath(r.spec, account))
+		}
 	}
 	var traded []string
 	r.jobs.Range(func(key, _ any) bool { traded = append(traded, key.(string)); return true })

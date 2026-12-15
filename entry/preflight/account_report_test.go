@@ -395,6 +395,7 @@ func TestCheckAccountsBalanceFloorIsPerAccountCurrency(t *testing.T) {
 // the 1/3 floor (the start that creates the ledger is refused, a later start is not), the floor error below it, and
 // no issue when the balance covers the capital. The issue is per account, in its own settlement currency.
 func TestCheckAccountsReportsCapitalExceedsBalance(t *testing.T) {
+	ledger := map[string]bool{}
 	run := func(venueBalances map[string]map[string]float64) map[string]AccountResult {
 		cfg, secrets := loadReportConfigText(t, twoCurrencyConfig)
 		var reads []string
@@ -406,7 +407,7 @@ func TestCheckAccountsReportsCapitalExceedsBalance(t *testing.T) {
 			access := &banexg.AccountAccess{TradeKnown: true, TradeAllowed: true}
 			return &balanceVenue{reportVenue: reportVenue{access: access, reads: &reads, marketType: marketType}, id: name, totals: venueBalances[name]}, nil
 		}
-		report, err := CheckAccounts(context.Background(), cfg, secrets, AccountsOptions{NewVenue: newVenue, VenueTypes: func(string) []string { return reportVenueTypes }})
+		report, err := CheckAccounts(context.Background(), cfg, secrets, AccountsOptions{NewVenue: newVenue, VenueTypes: func(string) []string { return reportVenueTypes }, LedgerExists: func(account string) bool { return ledger[account] }})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -439,6 +440,20 @@ func TestCheckAccountsReportsCapitalExceedsBalance(t *testing.T) {
 	if errs := crypto.MarketTypes[0].Errors; len(errs) != 1 || !strings.HasPrefix(errs[0], "[capital_exceeds_balance] ") {
 		t.Fatalf("the issue is also an error text: %v", errs)
 	}
+	// the same balance with the account's ledger in place: the engine would start, so the type passes with a warning
+	ledger["crypto_acc"] = true
+	kept := run(map[string]map[string]float64{"binance": {"USDT": 3000}, "longbridge": {"USD": 20000}})
+	one := kept["crypto_acc"].MarketTypes[0]
+	if kept["crypto_acc"].Status != AccountPassed || len(one.Errors) != 0 || len(one.Warnings) != 1 || !strings.HasPrefix(one.Warnings[0], "[capital_exceeds_balance] ") ||
+		one.CapitalIssue == nil || !one.CapitalIssue.LedgerExists || one.CapitalIssue.BelowFloor {
+		t.Fatalf("a ledger exists: the issue is a warning and the account passes: %+v", one)
+	}
+	// ... and below the floor even a ledger does not start
+	keptLow := run(map[string]map[string]float64{"binance": {"USDT": 1000}, "longbridge": {"USD": 20000}})
+	if keptLow["crypto_acc"].Status != AccountFailed || !issueOf(keptLow["crypto_acc"]).LedgerExists || !issueOf(keptLow["crypto_acc"]).BelowFloor {
+		t.Fatalf("below the floor with a ledger: %+v", keptLow["crypto_acc"])
+	}
+	ledger["crypto_acc"] = false
 	// below the floor: the floor error is the only text, the issue says so
 	below := run(map[string]map[string]float64{"binance": {"USDT": 1000}, "longbridge": {"USD": 20000}})
 	issue = issueOf(below["crypto_acc"])
@@ -452,7 +467,7 @@ func TestCheckAccountsReportsCapitalExceedsBalance(t *testing.T) {
 func TestCapitalIssueIsAWarningAtStart(t *testing.T) {
 	results := []MarketTypeResult{{MarketType: "spot", Markets: []string{"m"}, Status: AccountPassed, Errors: []string{}, Warnings: []string{},
 		balances: &banexg.Balances{Total: map[string]float64{"USDT": 3000}}}}
-	capitalIssues("", results, map[string]float64{"USDT": 5000}, false)
+	capitalIssues("", results, map[string]float64{"USDT": 5000}, false, false)
 	one := results[0]
 	if one.Status != AccountPassed || len(one.Errors) != 0 || len(one.Warnings) != 1 || one.CapitalIssue == nil || one.CapitalIssue.BelowFloor {
 		t.Fatalf("a start warns and keeps the account: %+v", one)

@@ -135,6 +135,11 @@ type AccountsOptions struct {
 	// SwitchAccountPositionMode takes the lease of every session it switches first (ErrAccountBusy while a
 	// running bot holds it); CheckAccounts only reads and ignores it. Empty = no lease is taken.
 	LeaseDir string
+	// LedgerExists tells whether the execution ledger of an account already exists, by looking at its derived store
+	// file only (no open, no lock). It decides what a declared capital above the balance is (CapitalIssue): a
+	// warning for an account whose ledger exists (a start does not bootstrap it again), an error for one without.
+	// nil = unknown, taken as absent. entry.CheckAccounts fills it from the data directory of the configuration.
+	LedgerExists func(account string) bool
 }
 
 // ErrUnknownAccount is returned for an AccountsOptions.Account the configuration does not declare as tradable.
@@ -249,7 +254,7 @@ func CheckAccounts(ctx context.Context, cfg *config.Config, secrets []string, op
 				}
 				sessions = append(sessions, session)
 			}
-			result.MarketTypes = checkAccountTypes(ctx, "", plan.name, sessions, wallets[plan.name], check.QuoteCurrencies(), loaded, check.PositionModeOf(plan.name), true)
+			result.MarketTypes = checkAccountTypes(ctx, "", plan.name, sessions, wallets[plan.name], check.QuoteCurrencies(), loaded, check.PositionModeOf(plan.name), true, opts.LedgerExists != nil && opts.LedgerExists(plan.name))
 			for i := range result.MarketTypes {
 				one := &result.MarketTypes[i]
 				one.Errors, one.Warnings, one.Summary = scrub(one.Errors), scrub(one.Warnings), scrub([]string{one.Summary})[0]
@@ -293,9 +298,9 @@ type typeSession struct {
 // the configuration. A floor that is missed fails every declared type.
 //
 // capitalFails says what a balance between the 1/3 floor and the declared capital is (see CapitalIssue): an error
-// (`tool check-account`, which advises a first start) or a warning (a live start, where the creation of the ledger
-// decides with the typed account.ErrCapitalExceedsBalance).
-func checkAccountTypes(ctx context.Context, lang, account string, sessions []typeSession, wallet map[string]float64, settleCoins []string, loaded map[banexg.Venue]error, positionPolicy string, capitalFails bool) []MarketTypeResult {
+// (`tool check-account` on an account without a ledger: the start would create it) or a warning (the ledger exists,
+// or a live start, where the creation of the ledger decides with the typed account.ErrCapitalExceedsBalance).
+func checkAccountTypes(ctx context.Context, lang, account string, sessions []typeSession, wallet map[string]float64, settleCoins []string, loaded map[banexg.Venue]error, positionPolicy string, capitalFails, ledgerExists bool) []MarketTypeResult {
 	results := make([]MarketTypeResult, 0, len(sessions))
 	types := make([]string, len(sessions))
 	declared := map[string]bool{}
@@ -332,7 +337,7 @@ func checkAccountTypes(ctx context.Context, lang, account string, sessions []typ
 	if len(declared) > 1 {
 		jointBalanceFloor(lang, results, wallet)
 	}
-	capitalIssues(lang, results, wallet, capitalFails)
+	capitalIssues(lang, results, wallet, capitalFails && !ledgerExists, ledgerExists)
 	return results
 }
 
@@ -340,7 +345,7 @@ func checkAccountTypes(ctx context.Context, lang, account string, sessions []typ
 // largest balance of the declared market types, per coin, and attaches the typed CapitalIssue to every declared type
 // that was not skipped when the balance is below the capital. Between the 1/3 floor and the capital the text joins
 // Errors (capitalFails) or Warnings; below the floor the floor error is already there and is not repeated.
-func capitalIssues(lang string, results []MarketTypeResult, wallet map[string]float64, capitalFails bool) {
+func capitalIssues(lang string, results []MarketTypeResult, wallet map[string]float64, capitalFails, ledgerExists bool) {
 	coins := make([]string, 0, len(wallet))
 	for coin, amount := range wallet {
 		if amount > 0 {
@@ -363,7 +368,7 @@ func capitalIssues(lang string, results []MarketTypeResult, wallet map[string]fl
 		if !read || best >= capital {
 			continue
 		}
-		issue := &CapitalIssue{Code: CodeCapitalExceedsBalance, Currency: coin, Capital: capital, Balance: best, Floor: capital / 3, BelowFloor: best < capital/3}
+		issue := &CapitalIssue{Code: CodeCapitalExceedsBalance, Currency: coin, Capital: capital, Balance: best, Floor: capital / 3, BelowFloor: best < capital/3, LedgerExists: ledgerExists}
 		issue.Message = fmt.Sprintf(accMsg(lang, "capital_exceeds_balance", "Declared capital exceeds the balance: %s wallet_amounts %.8g > balance %.8g (a start that creates the account's ledger is refused; a ledger that exists keeps running down to 1/3 of the capital)"),
 			coin, capital, best)
 		for i := range results {
