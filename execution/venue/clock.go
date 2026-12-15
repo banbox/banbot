@@ -52,8 +52,6 @@ type venueClock struct {
 	at       time.Time // the last attempt
 }
 
-var venueClocks sync.Map // banexg.Venue -> *venueClock
-
 // offset returns the venue clock minus the host clock, re-measuring when the held value is older than
 // venueClockTTL (a failed measurement is retried after venueClockRetry and meanwhile leaves the offset unknown).
 func (c *venueClock) offset(ctx context.Context, exchange banexg.Venue) (int64, bool) {
@@ -86,21 +84,13 @@ func (c *venueClock) offset(ctx context.Context, exchange banexg.Venue) (int64, 
 	return c.offsetMS, true
 }
 
-func clockOf(exchange banexg.Venue) *venueClock {
-	if known, ok := venueClocks.Load(exchange); ok {
-		return known.(*venueClock)
-	}
-	known, _ := venueClocks.LoadOrStore(exchange, &venueClock{})
-	return known.(*venueClock)
-}
-
 // bookOnHostClock returns the book with its venue stamp put on the host clock, with the offset that was applied.
 // A book stamped by the SDK on the host clock, or a venue without a measurable clock, is returned as it is.
-func bookOnHostClock(ctx context.Context, exchange banexg.Venue, book *banexg.OrderBook) (*banexg.OrderBook, int64, bool) {
+func bookOnHostClock(ctx context.Context, exchange banexg.Venue, clock *venueClock, book *banexg.OrderBook) (*banexg.OrderBook, int64, bool) {
 	if book == nil || book.LocalStamp || book.TimeStamp <= 0 {
 		return book, 0, false
 	}
-	offset, ok := clockOf(exchange).offset(ctx, exchange)
+	offset, ok := clock.offset(ctx, exchange)
 	if !ok {
 		return book, 0, false
 	}
@@ -134,5 +124,5 @@ const ClockToleranceMS = accountClockSkewMS
 // MeasureClockOffset reads the venue clock through banexg.ServerClockFetcher and returns the venue clock minus the
 // host clock in milliseconds; ok is false when the venue offers no time endpoint or the read failed.
 func MeasureClockOffset(ctx context.Context, exchange banexg.Venue) (offsetMS int64, ok bool) {
-	return clockOf(exchange).offset(ctx, exchange)
+	return new(venueClock).offset(ctx, exchange)
 }

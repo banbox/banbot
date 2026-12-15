@@ -92,6 +92,7 @@ func (a *BanexgAdapter) nowMS() int64 {
 }
 
 type BanexgAdapter struct {
+	clock    venueClock // the venue clock offset of the adapter's exchange (clock.go)
 	exchange banexg.Venue
 	config   BanexgAdapterConfig
 	proof    BanexgExecutionProof
@@ -967,7 +968,7 @@ func (a *BanexgAdapter) Observe(ctx context.Context, instrumentID string) (ledge
 	var observed, offset int64
 	fresh, measured := false, false
 	if book != nil {
-		book, offset, measured = bookOnHostClock(ctx, a.exchange, book)
+		book, offset, measured = bookOnHostClock(ctx, a.exchange, &a.clock, book)
 		observed, fresh = observedBookMS(book.TimeStamp, received, a.config.QuoteTTL)
 	}
 	if book == nil || book.Symbol != entry.Symbol || book.Bids == nil || book.Asks == nil || len(book.Bids.Price) == 0 || len(book.Asks.Price) == 0 || !fresh {

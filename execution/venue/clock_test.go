@@ -41,18 +41,13 @@ func (v clockedVenue) FetchServerTime(map[string]any) (int64, *errs.Error) {
 	return v.venueNow(), nil
 }
 
-func freshClock(t *testing.T) {
-	t.Helper()
-	venueClocks.Range(func(key, _ any) bool { venueClocks.Delete(key); return true })
-}
-
 // A host clock 4 s behind or 4 s ahead of the venue registers and reads quotes when the venue offers its clock.
 func TestAccountDepthQuoteCorrectsAHostClockOffByTheMeasuredVenueOffset(t *testing.T) {
 	for _, skew := range []time.Duration{4 * time.Second, -4 * time.Second} {
-		freshClock(t)
+		var clock venueClock
 		venue := clockedVenue{&skewedVenue{skew: skew}}
 		for i := 0; i < 3; i++ {
-			quote, err := readAccountDepthQuote(context.Background(), venue, "BTC/USDT:USDT", time.Second)
+			quote, err := readAccountDepthQuote(context.Background(), venue, &clock, "BTC/USDT:USDT", time.Second)
 			if err != nil {
 				t.Fatalf("skew %v: %v", skew, err)
 			}
@@ -69,8 +64,8 @@ func TestAccountDepthQuoteCorrectsAHostClockOffByTheMeasuredVenueOffset(t *testi
 // A venue without a time endpoint cannot be corrected: a host clock behind it is a typed clock error that states
 // the tolerance, and a host clock ahead of it makes the book stale.
 func TestAccountDepthQuoteWithoutAVenueClockNamesTheSkew(t *testing.T) {
-	freshClock(t)
-	_, err := readAccountDepthQuote(context.Background(), &skewedVenue{skew: 4 * time.Second}, "BTC/USDT:USDT", time.Second)
+	var clock venueClock
+	_, err := readAccountDepthQuote(context.Background(), &skewedVenue{skew: 4 * time.Second}, &venueClock{}, "BTC/USDT:USDT", time.Second)
 	var skew *ClockSkewError
 	if !errors.Is(err, ErrClockSkew) || !errors.As(err, &skew) || skew.OffsetMeasured || skew.ToleranceMS != accountClockSkewMS || skew.BookMS-skew.ReceivedMS < 3000 {
 		t.Fatalf("err = %v (%+v)", err, skew)
@@ -78,7 +73,7 @@ func TestAccountDepthQuoteWithoutAVenueClockNamesTheSkew(t *testing.T) {
 	if !strings.Contains(err.Error(), "tolerance 1000 ms") || !strings.Contains(err.Error(), "NTP") {
 		t.Fatalf("message %q", err)
 	}
-	if _, err := readAccountDepthQuote(context.Background(), &skewedVenue{skew: -4 * time.Second}, "BTC/USDT:USDT", time.Second); err == nil || errors.Is(err, ErrClockSkew) {
+	if _, err := readAccountDepthQuote(context.Background(), &skewedVenue{skew: -4 * time.Second}, &venueClock{}, "BTC/USDT:USDT", time.Second); err == nil || errors.Is(err, ErrClockSkew) {
 		t.Fatalf("a book from a venue clock behind the host is stale, not a clock error: %v", err)
 	}
 }
@@ -93,8 +88,8 @@ func TestAccountDepthQuoteStillRefusesGenuinelyStaleAndFutureBooks(t *testing.T)
 		"stale":  {&skewedVenue{skew: 4 * time.Second, bookAge: 5 * time.Second}, false, false},
 		"future": {&skewedVenue{skew: 4 * time.Second, bookAge: -5 * time.Second}, true, true},
 	} {
-		freshClock(t)
-		_, err := readAccountDepthQuote(context.Background(), clockedVenue{tc.venue}, "BTC/USDT:USDT", time.Second)
+		var clock venueClock
+		_, err := readAccountDepthQuote(context.Background(), clockedVenue{tc.venue}, &clock, "BTC/USDT:USDT", time.Second)
 		var skew *ClockSkewError
 		if err == nil || errors.Is(err, ErrClockSkew) != tc.skewErr {
 			t.Fatalf("%s: err = %v", name, err)
@@ -108,9 +103,9 @@ func TestAccountDepthQuoteStillRefusesGenuinelyStaleAndFutureBooks(t *testing.T)
 // A book the SDK stamped on the host clock (spot Binance: the answer has no timestamp) is judged as it is: it is
 // never shifted by the venue offset.
 func TestLocallyStampedBookIsNotShifted(t *testing.T) {
-	freshClock(t)
+	var clock venueClock
 	venue := clockedVenue{&skewedVenue{skew: 4 * time.Second, local: true}}
-	if _, err := readAccountDepthQuote(context.Background(), venue, "BTC/USDT:USDT", time.Second); err != nil {
+	if _, err := readAccountDepthQuote(context.Background(), venue, &clock, "BTC/USDT:USDT", time.Second); err != nil {
 		t.Fatal(err)
 	}
 	if venue.timeCall != 0 {

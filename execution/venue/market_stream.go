@@ -63,7 +63,7 @@ func indexMarketUnits(units []BanexgInstrument) (bySymbol map[string]ledger.Inst
 // The SDK reuses websocket book pointers and mutates their timestamp without a snapshot lock. Use them
 // only as identity wake-ups; REST returns an owned normalized snapshot. Never read mutable websocket
 // prices here.
-func readAccountDepthQuote(ctx context.Context, exchange banexg.Venue, symbol string, ttl time.Duration) (ledger.VisibleQuote, error) {
+func readAccountDepthQuote(ctx context.Context, exchange banexg.Venue, clock *venueClock, symbol string, ttl time.Duration) (ledger.VisibleQuote, error) {
 	readCtx, done := context.WithTimeout(ctx, min(ttl, 15*time.Second))
 	defer done()
 	fetcher, err := exgvenue.Require[banexg.OrderBookFetcher](exchange)
@@ -82,7 +82,7 @@ func readAccountDepthQuote(ctx context.Context, exchange banexg.Venue, symbol st
 	if book == nil || book.Symbol != symbol {
 		return ledger.VisibleQuote{}, errors.New("execution: account depth snapshot identity mismatch")
 	}
-	hostBook, offset, measured := bookOnHostClock(readCtx, exchange, book)
+	hostBook, offset, measured := bookOnHostClock(readCtx, exchange, clock, book)
 	quote, quoteErr := accountBookQuote(hostBook, wallNow().UnixMilli(), ttl)
 	return quote, withClockOffset(quoteErr, offset, measured)
 }
@@ -158,13 +158,14 @@ type marketRun struct {
 	quotes       map[string]ledger.VisibleQuote
 	sourceErrors map[string]error
 
+	clock   venueClock // the venue clock offset of this stream's exchange
 	stream  *AccountMarketStream
 	wake    map[string]chan struct{}
 	workers sync.WaitGroup
 }
 
 func (r *marketRun) readQuote(symbol string) (ledger.VisibleQuote, error) {
-	return readAccountDepthQuote(r.ctx, r.exchange, symbol, r.ttl)
+	return readAccountDepthQuote(r.ctx, r.exchange, &r.clock, symbol, r.ttl)
 }
 
 // start seeds one REST quote per unit, registers the quote provider, runs validate, subscribes to depth and
