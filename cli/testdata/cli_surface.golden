@@ -1194,9 +1194,9 @@ args=ok,no,no,no
 use="market-block" short="generate the minimal valid markets.<label> block of a market catalogue item" aliases=[] hidden=false runnable=true
 args=ok,no,no,no
   --asset short="" type=stringSlice default="[]" hidden=false noopt="" usage="asset class filter"
-  --broker short="" type=string default="" hidden=false noopt="" usage="venue orders go to (empty: research and backtest only; the same venue as --data writes the `venue` shorthand)"
+  --broker short="" type=string default="" hidden=false noopt="" usage="venue orders go to (empty: research and backtest only; the same venue as --data writes the venue shorthand)"
   --data short="" type=string default="" hidden=false noopt="" usage="venue the klines and reference data come from"
-  --item short="" type=string default="" hidden=false noopt="" usage="catalogue item as JSON (a `tool markets --json` item), a file or - for stdin; replaces the flags below"
+  --item short="" type=string default="" hidden=false noopt="" usage="catalogue item as JSON (an item of tool markets --json), a file or - for stdin; replaces the flags below"
   --json short="" type=bool default="false" hidden=false noopt="true" usage="emit a versioned JSON result on stdout"
   --kind short="" type=stringSlice default="[]" hidden=false noopt="" usage="contract form filter: spot perp future option"
   --label short="" type=string default="" hidden=false noopt="" usage="market label (lower-case letters, digits, _)"

@@ -32,11 +32,11 @@ func NewMarketBlock() *cobra.Command {
 	var file string
 	cmd := &cobra.Command{Use: "market-block", Short: "generate the minimal valid markets.<label> block of a market catalogue item", Args: cobra.NoArgs}
 	f := cmd.Flags()
-	f.StringVar(&file, "item", "", "catalogue item as JSON (a `tool markets --json` item), a file or - for stdin; replaces the flags below")
+	f.StringVar(&file, "item", "", "catalogue item as JSON (an item of tool markets --json), a file or - for stdin; replaces the flags below")
 	f.StringVar(&item.Label, "label", "", "market label (lower-case letters, digits, _)")
 	f.StringVar(&item.Profile, "profile", "", "rule profile (default: the label when it is an embedded profile)")
 	f.StringVar(&item.DataVenue, "data", "", "venue the klines and reference data come from")
-	f.StringVar(&item.TradeVenue, "broker", "", "venue orders go to (empty: research and backtest only; the same venue as --data writes the `venue` shorthand)")
+	f.StringVar(&item.TradeVenue, "broker", "", "venue orders go to (empty: research and backtest only; the same venue as --data writes the venue shorthand)")
 	f.StringVar(&item.Type, "type", "", "venue market type: spot margin linear inverse option (empty: the venue default)")
 	f.StringSliceVar(&item.Assets, "asset", nil, "asset class filter")
 	f.StringSliceVar(&item.Kinds, "kind", nil, "contract form filter: spot perp future option")
