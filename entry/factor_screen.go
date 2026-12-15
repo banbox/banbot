@@ -121,7 +121,8 @@ func QueryScreen(ctx context.Context, opts RunOptions, req ScreenRequest) (*Scre
 	}
 	// the as-of time resolves with the configuration's timezone: load once with it as the start
 	probe := opts
-	probe.Load.TimeStart, probe.Load.TimeEnd, probe.Load.TimeRange = req.AsOf, "", ""
+	// the end equals the start: an open end would default to now and make an as-of in the future an invalid range
+	probe.Load.TimeStart, probe.Load.TimeEnd, probe.Load.TimeRange = req.AsOf, req.AsOf, ""
 	probeSpec, loadErr := probe.loadSpec()
 	if loadErr != nil {
 		return nil, loadErr
@@ -152,6 +153,10 @@ func QueryScreen(ctx context.Context, opts RunOptions, req ScreenRequest) (*Scre
 		if fromRange := fromSpec.View().TimeRange; fromRange != nil {
 			fromMS = fromRange.StartMS
 		}
+	}
+	if fromMS > asOf {
+		// the replay window [from, as-of] would be an invalid time range: answer with the designed reason instead
+		return nil, noDecision(timing, asOf, fromMS)
 	}
 	opts.Load.TimeStart, opts.Load.TimeEnd, opts.Load.TimeRange = from, rfc3339MS(asOf), ""
 	out := &ScreenPreview{SchemaVersion: ScreenPreviewSchemaVersion, AsOfMS: asOf, Steps: []ScreenStepPreview{}, Selected: []ScreenName{}}

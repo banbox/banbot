@@ -132,6 +132,22 @@ run_policy:
 			if err != nil || got.DecisionTimeMS != wantDecision || len(got.Selected) == 0 {
 				t.Fatalf("default start: %+v %v", got, err)
 			}
+			// a start after the as-of time never reaches the replay: it is a no_decision with its own reason, and the
+			// earliest start it names works
+			_, err = QueryScreen(ctx, opts, ScreenRequest{AsOf: asOf.Format(time.RFC3339), From: "2024-05-12T00:00:00Z"})
+			var late *NoDecisionError
+			if !errors.As(err, &late) || late.Reason != NoDecisionFromAfterAsOf || late.FromMS != time.Date(2024, 5, 12, 0, 0, 0, 0, time.UTC).UnixMilli() || late.EarliestFromMS%dayMS != 0 || late.EarliestFromMS > asOf.UnixMilli() {
+				t.Fatalf("start after as-of: %v", err)
+			}
+			if fixed, err := QueryScreen(ctx, opts, ScreenRequest{AsOf: asOf.Format(time.RFC3339), From: rfc3339(late.EarliestFromMS)}); err != nil || fixed.DecisionTimeMS != wantDecision {
+				t.Fatalf("earliest start of a start after as-of %d: %+v %v", late.EarliestFromMS, fixed, err)
+			}
+			// an as-of time after the stored data (and after now) is a no_decision, not an invalid time range
+			_, err = QueryScreen(ctx, opts, ScreenRequest{AsOf: "2999-01-01T00:00:00Z"})
+			var future *NoDecisionError
+			if !errors.As(err, &future) {
+				t.Fatalf("as-of in the future: %v", err)
+			}
 			// a start that is not a day boundary holds no decision; the error names the reason and a start that works
 			_, err = QueryScreen(ctx, opts, ScreenRequest{AsOf: asOf.Format(time.RFC3339), From: "2024-03-20T03:17:00Z"})
 			var nd *NoDecisionError

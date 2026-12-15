@@ -48,7 +48,7 @@
 | `cli/tick`、`cli/instrument` | `tick.go`、`instrument.go` | `tick convert/to-kline`（实现在 `cli/tool/offline`）；`instrument import-rules`。 |
 | `cli/live` | `live.go` | `trade`、`hub`（别名 `spider`）、`tool cmp-orders`、`live down-order`/`close-order`。 |
 | `cli/opt` | `opt.go` | `optimize`、`bt-opt`、`tool collect-opt/sim-bt/test-pickers/bt-result/bt-factor`；flag 组装配成 `opt.Options`。 |
-| `cli/research` | `research.go`、`expression.go`、`workflow.go`、`session_commands.go` | `factor-values`/`screen`（`session_commands.go`，`AddFactorSessionCommands` 注册；错误码 `bounds_exceeded`/`no_decision`（`error.details`：`reason`、`from_ms`、`earliest_from_ms`、`earliest_from`、`decision_interval_ms`）/`no_screen`/`no_factor_policy`/`invalid_arguments`/`invalid_expression`，`screen` 无 `--json` 时输出文本表）、`backtest`（`ParseBacktestTask` 供 Web 工作台进程内执行器解析持久化的任务参数）、`research`（含研究工作流子命令）、`validate`/`explain`。 |
+| `cli/research` | `research.go`、`expression.go`、`workflow.go`、`session_commands.go` | `factor-values`/`screen`（`session_commands.go`，`AddFactorSessionCommands` 注册；错误码 `bounds_exceeded`/`no_decision`（`error.details`：`reason`（含 `from_after_asof`，`QueryScreen` 在回放前判定 `--from` 晚于 as-of）、`from_ms`、`earliest_from_ms`、`earliest_from`、`decision_interval_ms`）/`no_screen`/`no_factor_policy`/`invalid_arguments`/`invalid_expression`，`screen` 无 `--json` 时输出文本表）、`backtest`（`ParseBacktestTask` 供 Web 工作台进程内执行器解析持久化的任务参数）、`research`（含研究工作流子命令）、`validate`/`explain`。 |
 | `cli/tool` | `runtime.go`、`version.go`、`inspect.go`、`internal.go` | 根命令 `init`、`version`、`inspect`、隐藏的 `internal inspect-data-plan`；`tool data-server/calc-perfs/corr/merge-assets`。 |
 | | `catalog_commands.go`、`symbols.go`、`venues.go`、`market_snapshot.go`、`instrument_names.go`、`capabilities.go` | 目录与场所查询：`tool markets/calendar/ranges/sid`（`sid export`/`verify`）、`symbols`、`venues`、`market-snapshot`、`instrument-names import`、`capabilities`。 |
 | | `market_block.go`、`suggest_values.go` | `tool market-block`（`config.MarketBlockYAML`，离线）与 `tool suggest-values`（`readmodel.SuggestValues`，只读已存数据）。 |
@@ -86,7 +86,7 @@
 | 因子引擎 | `engine_factor.go` | `factorEngine`：计划（回测解析 `[]runner.Config`，实盘取因子账户）、回测、实盘（`PrepareLive` 校验并决定拓扑、`BindLive` 内嵌绑定或 Hub 注册、`Live`）；混合回放的 `ReplayHost`。 |
 | | `factor_config.go` | Spec → `[]runner.Config`（`buildFactorConfigs`），含 archive 身份推导、价格推导、账户权重。 |
 | | `engine_factor_backtest.go` | 因子回测统一入口（`unifiedFactorBacktestOutputContext`，可带 `ReplayGuest`），输出 `config.yml`、`resolved.json`、`events.jsonl`、`strategy-N.json`、`run.json` 与最后写入的 `run-manifest.json`（`research.RunManifest`，`writeRunManifest`；`BacktestEnv.Command` 为 `backtest` 或 `research`）；`ValidateBacktestRunSpec`（`Engine.Plan` + 策略名检查）。 |
-| | `factor_session.go`、`factor_values.go`、`factor_screen.go` | 只读的因子会话查询：`factorSession`（选策略 `selectFactorConfig`、可调 `Config`、`replayFactorLines` 按 Weights 模式回放并按行交给回调，起点比请求早一个预热段 `leadMS`，`ErrStopReplay` 提前结束）；`QueryFactorValues`（`factor-values`：硬上限 sid 100、天数默认 400/上限 3660、行数默认 2 万/上限 20 万，超出为 `BoundsError{bound,limit,got}`，值取自回放 panel，与完整运行逐位相同）；`QueryScreen`（`screen`：回放止于不晚于 as-of 的最后一次决策，强制 `Screen.Detail`，没有漏斗为 `ErrNoScreen`；默认起点 = as-of 减预热段 `leadMS` 再减 30 天，并向下对齐到该策略决策网格（`factorSession.timing` 的 `Grid.Floor`：日频为 UTC 零点、小时频为整点、多日线为引擎原点）的周期边界，因为存储输入的窗口与预热读取都从起点算起，起点不在周期边界时日频回放一次决策也没有；没有决策为 `*NoDecisionError`（`errors.Is(ErrNoDecision)`），带 `Reason`（`from_after_asof`、`from_not_aligned`、`incomplete_inputs`、`window_no_decision`；`incomplete_inputs` = 回放整段无任何决策且全部步骤输入不完整，消息提示决策周期读存储表、需 `kline agg` 刷新）、决策间隔与最早可用起点 `EarliestFromMS`（对齐到周期边界、不晚于所给起点与 as-of 减预热段））。没有因子策略的配置由 `buildFactorConfigs` 在任何回放阶段之前返回 `ErrNoFactorPolicy`，`factor-values`、`screen`（以及 `research`）因此都得到 `no_factor_policy` 而不是 `query_failed`。 |
+| | `factor_session.go`、`factor_values.go`、`factor_screen.go` | 只读的因子会话查询：`factorSession`（选策略 `selectFactorConfig`、可调 `Config`、`replayFactorLines` 按 Weights 模式回放并按行交给回调，起点比请求早一个预热段 `leadMS`，`ErrStopReplay` 提前结束）；`QueryFactorValues`（`factor-values`：硬上限 sid 100、天数默认 400/上限 3660、行数默认 2 万/上限 20 万，超出为 `BoundsError{bound,limit,got}`，值取自回放 panel，与完整运行逐位相同）；`QueryScreen`（`screen`：回放止于不晚于 as-of 的最后一次决策，强制 `Screen.Detail`，没有漏斗为 `ErrNoScreen`；默认起点 = as-of 减预热段 `leadMS` 再减 30 天，并向下对齐到该策略决策网格（`factorSession.timing` 的 `Grid.Floor`：日频为 UTC 零点、小时频为整点、多日线为引擎原点）的周期边界，因为存储输入的窗口与预热读取都从起点算起，起点不在周期边界时日频回放一次决策也没有；没有决策为 `*NoDecisionError`（`errors.Is(ErrNoDecision)`），带 `Reason`（`from_after_asof`（显式起点晚于 as-of：在回放之前判定，否则 `[from, as-of]` 是无效时间范围而得到泛错误；as-of 的探测范围取 `[as-of, as-of]`，晚于当前时间的 as-of 也不是无效范围）、`from_not_aligned`、`incomplete_inputs`、`window_no_decision`（回放跑完仍无决策；对齐的起点在 as-of 之前时只有决策网格有缺口才会出现）；`incomplete_inputs` = 回放整段无任何决策且全部步骤输入不完整，消息提示决策周期读存储表、需 `kline agg` 刷新）、决策间隔与最早可用起点 `EarliestFromMS`（对齐到周期边界、不晚于所给起点与 as-of 减预热段））。没有因子策略的配置由 `buildFactorConfigs` 在任何回放阶段之前返回 `ErrNoFactorPolicy`，`factor-values`、`screen`（以及 `research`）因此都得到 `no_factor_policy` 而不是 `query_failed`。 |
 | | `engine_factor_live.go` | 因子实盘：`FactorLiveBinding`、绑定工厂注册表、`planFactorLiveRun`、账户配置合并。 |
 | | `engine_factor_embedded.go` | 内嵌因子账户机器人 `runFactorsLiveWithStartup`（组装共享账户、`AccountSink`、`runner.Live`）。 |
 | | `engine_factor_banexg.go`、`embedded_banexg_binding.go` | 基于 banexg 的默认因子实盘绑定与 funding 能力探测；因子 funding 数据源每分钟按账户整体轮询一次（一次 `FetchFundingCash` 覆盖全部订阅品种），瞬时场所读错误（`account.TransientVenueReadError`）保留游标、下次轮询重试而不终止数据源。导出 `NewBanexgLiveBinding`（stock banexg 账户绑定）。 |
@@ -430,8 +430,8 @@ banbot tool compare-backtests /path/to/left-run /path/to/right-run
 **信封**（`cli/cmdkit/jsonquery.go`，`AddJSONQuery`）。带 `--json` 时命令在 stdout 输出一个以换行结尾的 JSON 对象，诊断输出到 stderr：
 
 - 成功：`{"version":1,"data":...}`。
-- 查询错误：`{"version":1,"error":{"code":"…","message":"…"[,"details":…]}}`，同时在 stderr 输出 `Error: <message>`。调用方按 `error.code` 分支；未类型化的错误统一为 `query_failed`，信封无法编码为 `output_failed`。flag 或位置参数错误为 `invalid_arguments`（`--json` 出现在出错的 flag 之后也生效：`SetJSONQueryInvocation` 在解析前扫描原始参数）。
-- 退出码：`0` 成功；`2` 查询错误（无 `data`）；命令以 `cmdkit.QueryExit{Code}` 结束时 `data` 照常输出、退出码为 `Code`：“检查对象不合格”用 2（`validate-config`、`check-account`、`config-upgrade`），“结果有差异或部分失败”用 1（`compare-backtests`、`sid verify`、`instrument-names import`、`migrate-strategy`）。
+- 查询错误：`{"version":1,"error":{"code":"…","message":"…"[,"details":…]}}`，同时在 stderr 输出 `Error: <message>`。调用方按 `error.code` 分支：`QueryError` 的码原样给出；其余错误经 `cmdkit.queryErrorOf`（`cli/cmdkit/queryclass.go`）取 `ClassifyError` 的分类码（与 `--error-format json` 同码：`bad_config`、`db_conn_failed`、`storage_backend_missing`、`io_read_failed` 等），`message` 是按码固定的安全文案（不引用底层错误文本），分类带 `Detail`/`Field` 时放进 `error.details{reason, field}`；没有分类（`internal_error`/`command_failed`）的才是 `query_failed`，信封无法编码为 `output_failed`。flag 或位置参数错误为 `invalid_arguments`（`--json` 出现在出错的 flag 之后也生效：`SetJSONQueryInvocation` 在解析前扫描原始参数）。
+- 退出码：`0` 成功；`2` 查询错误（无 `data`，不论 `error.code` 属于哪一类，包括分类码）；命令以 `cmdkit.QueryExit{Code}` 结束时 `data` 照常输出、退出码为 `Code`：“检查对象不合格”用 2（`validate-config`、`check-account`、`config-upgrade`），“结果有差异或部分失败”用 1（`compare-backtests`、`sid verify`、`instrument-names import`、`migrate-strategy`）。
 - 版本：信封的整数 `version`（`cmdkit.SchemaVersion`）为 1；各命令的 `data.schema_version` 独立计数，当前全部为 1（`research` 运行目录的 `run.json` 另有自己的版本）。兼容字段可在同一版本内增补，破坏性变更才提高版本号。
 - 省略 `--json`：有原文本输出的命令保持原样（`version` 输出 `banbot <版本>`，`series list` 输出原始数组，`compare-backtests` 输出顶层 `version/equal/difference` 或 `version/error`，`validate`/`explain` 输出原编译结果，`config-upgrade` 把升级后的 YAML 写到 stdout、报告写到 stderr，`migrate-strategy`、`sdk-imports` 输出文本报告）；其余命令输出带缩进的 `data`（无信封），错误走普通错误路径。`--help` 与根命令的 `--version` 仍是 Cobra 文本。
 - stdout 只含 JSON 文档的保证见下「机器可读的进度与错误」。
@@ -590,7 +590,7 @@ banbot tool compare-backtests /path/to/left-run /path/to/right-run
   | 退出码 | 含义 | 码 |
   | --- | --- | --- |
   | 1 | 内部/未分类 | `internal_error`、`command_failed`、`out_of_resource`、`cache_error`、`codec_error` |
-  | 2 | 用法或查询失败 | `invalid_arguments`、`query_failed` |
+  | 2 | 用法或 `--json` 查询失败 | `invalid_arguments`、`query_failed` |
   | 3 | 配置或输入值 | `bad_config`、`invalid_path`、`invalid_timeframe`、`invalid_symbol`、`invalid_bars`、`invalid_addr`、`invalid_cost`、`invalid_param`、`invalid_data`、`not_supported`、`data_not_found` |
   | 4 | 数据库（含库内数据缺失） | `db_backend`、`db_not_found`、`db_conflict`、`db_not_visible`、`db_schema`、`db_read_only`、`db_migration_required`、`db_conn_failed`、`db_read_failed`、`db_exec_failed`、`db_unique_violation`、`facts_missing`、`storage_backend_missing` |
   | 5 | 网络/远端 | `net_error`、`net_timeout`、`remote_error`、`rate_limited` |
@@ -599,7 +599,7 @@ banbot tool compare-backtests /path/to/left-run /path/to/right-run
   | 8 | 鉴权 | `auth_failed` |
   | 9 | 交易/风控 | `liquidation`、`low_funds`、`low_amount`、`exchange_not_ready`、`order_rejected` |
 
-- 文本模式下失败仍是 `Error: …` 与退出码 1（JSON 查询命令保留自己的退出码）。
+- 文本模式下失败仍是 `Error: …` 与退出码 1（JSON 查询命令保留自己的退出码）；`--json` 查询失败即使带其他行的分类码也退出 2。
 - 守卫：`cli/cmdkit/fatal_test.go`（`TestFatalClassificationTable`、`TestEveryDocumentedCodeHasAnExitStatus`、`TestEveryErrorCodeExitsNonZero`、`TestExitCodeTableMatchesDocs`（本表与 `FatalCodes` 逐码一致）、`TestFatalLineGolden` 对 `testdata/fatal_json.golden`、`TestFatalLineIsOneRedactedLine`、`TestErrorFormatJSONDetection`）；`cli/fatal_process_test.go`（`TestFatalErrorsAreOneJSONLineWithAClassifiedExit`、`TestTextErrorsKeepExitOne`、`TestStripRootFlags`）。黄金文件用 `UPDATE_GOLDEN=1 go test` 重新生成；`cli/tool/testdata/version_shape.golden` 固定 `version --json` 的形状。
 
 #### `instrument import-rules`
