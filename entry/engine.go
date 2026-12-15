@@ -101,12 +101,16 @@ type LiveEnv struct {
 	// Public is the credential-free snapshot of a Hub robot.
 	Public *config.Spec
 
-	engine     Engine
-	configs    []runner.Config
-	hubDecided bool
-	closers    []func() error
-	clients    []*hub.HubClient
-	state      map[string]any
+	engine   Engine
+	hubSeams *inProcessHubSeams
+	// hostedSocket is the private socket of the Hub this run hosts in-process ("" = the configured hub_socket).
+	hostedSocket string
+	openRobot    func(ctx context.Context, spec *config.Spec) (*explicitEntrySession, *config.Spec, *errs.Error)
+	configs      []runner.Config
+	hubDecided   bool
+	closers      []func() error
+	clients      []*hub.HubClient
+	state        map[string]any
 }
 
 // SetState stores the engine's private per-run state.

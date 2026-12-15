@@ -19,9 +19,11 @@ func decimalOf(v float64) string { return dnum.NewFromFloat(v).String() }
 // Paths below the data directory are shown relative to it.
 type LiveExecution struct {
 	Account string `json:"account"`
-	// Topology is "hub" (a `bot hub` process owns the account; Store and SenderLeaseDir are then the Hub's, not the
-	// robot's) or "embedded" (this process owns it).
+	// Topology is "hub" (a Hub owns the account) or "embedded" (this process owns it through a registered
+	// live_provider). Hub is the Hub mode of a "hub" topology: "in_process" (no hub_socket configured: `trade`
+	// hosts the Hub itself) or "external" (HubSocket names the socket of a running `bot hub`).
 	Topology  string `json:"topology"`
+	Hub       string `json:"hub,omitempty"`
 	HubSocket string `json:"hub_socket,omitempty"`
 	// SettlementCurrency is the account's one currency; Capital is wallet_amounts of it.
 	SettlementCurrency string `json:"settlement_currency"`
@@ -34,8 +36,10 @@ type LiveExecution struct {
 	StrategyGrossLimit string `json:"strategy_gross_limit"`
 	// FundingPolicy is the policy the account will run with as far as the pairs tell (settled finally at start from
 	// the venue's instruments); see Sources["funding_policy"].
-	FundingPolicy  string           `json:"funding_policy"`
-	Store          string           `json:"store"`
+	FundingPolicy string `json:"funding_policy"`
+	// Store is the ledger file of an embedded account. A Hub keeps the ledger of each account under
+	// <datadir>/execution/<hash of the account key>/ (chosen by the host), so it is empty for a "hub" topology.
+	Store          string           `json:"store,omitempty"`
 	SenderLeaseDir string           `json:"sender_lease_dir"`
 	Instruments    []LiveInstrument `json:"instruments"`
 	// Sources says per key whether the value is written in the configuration ("config") or derived by the engine
@@ -82,14 +86,20 @@ func liveExecution(spec *config.Spec, u *config.Config, plan RunPlan, d *tsExecu
 		Account: d.Account, Topology: string(plan.Topology),
 		SettlementCurrency: d.Settlement, Capital: decimalOf(d.Capital), Leverage: d.Leverage,
 		MarginRate: e.MarginRate.String(), MaxAccountMargin: e.MaxAccountMargin.String(), MaxVirtualGross: e.MaxVirtualGross.String(), StrategyGrossLimit: e.StrategyGrossLimit.String(),
-		FundingPolicy: funding,
-		Store:         relativeToDataDir(spec.DataDir(), e.StorePath), SenderLeaseDir: relativeToDataDir(spec.DataDir(), e.SenderLeaseDir),
-		Instruments: []LiveInstrument{}, Sources: d.Sources,
+		FundingPolicy:  funding,
+		SenderLeaseDir: relativeToDataDir(spec.DataDir(), e.SenderLeaseDir),
+		Instruments:    []LiveInstrument{}, Sources: d.Sources,
 	}
 	if plan.Topology == TopologyHub {
-		if socket, err := robotHubSocket(spec, d.Account, spec.DataDir()); err == nil {
-			out.HubSocket = relativeToDataDir(spec.DataDir(), socket)
+		out.Hub = HubModeInProcess
+		if hubSocketConfigured(spec, []string{d.Account}) {
+			out.Hub = HubModeExternal
+			if socket, err := robotHubSocket(spec, d.Account, spec.DataDir()); err == nil {
+				out.HubSocket = relativeToDataDir(spec.DataDir(), socket)
+			}
 		}
+	} else {
+		out.Store = relativeToDataDir(spec.DataDir(), e.StorePath)
 	}
 	for _, unit := range d.Instruments {
 		item := LiveInstrument{ID: unit.ID, SID: unit.SID, Source: SourceConfig}

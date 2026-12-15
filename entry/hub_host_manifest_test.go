@@ -355,3 +355,39 @@ func TestHubHostManifestNewContributorFirstRequestAfterRestart(t *testing.T) {
 		t.Fatal("new contributor first-request retry reallocated cash", retry, err)
 	}
 }
+
+// Two robots on one Hub account must agree on the position-mode policy and the paper funding policy: both are part
+// of the immutable baseline stored with the host declaration. The unset value is the documented default
+// (oneway / venue-rate) and equals the spelled-out one, so spelling a default is not a mismatch.
+func TestHubHostManifestPositionModeAndPaperFundingAreBaseline(t *testing.T) {
+	ctx := context.Background()
+	request, c := hubConfigFixture()
+	root := t.TempDir()
+	c.PositionMode, c.PaperFunding = "oneway", "venue-rate"
+	request = hostManifestRequest(request, c)
+	if _, err := loadOrCreateHubHostConfig(ctx, root, request, c); err != nil {
+		t.Fatalf("first registration: %v", err)
+	}
+	for name, mutate := range map[string]func(*HubAccountConfig){
+		"hedge":        func(c *HubAccountConfig) { c.PositionMode = "hedge" },
+		"auto":         func(c *HubAccountConfig) { c.PositionMode = "auto" },
+		"zero-funding": func(c *HubAccountConfig) { c.PaperFunding = "explicit-zero" },
+	} {
+		changed := c
+		mutate(&changed)
+		if _, err := loadOrCreateHubHostConfig(ctx, root, hostManifestRequest(request, changed), changed); err == nil || !strings.Contains(err.Error(), "baseline mismatch") {
+			t.Fatalf("%s: a second registration with another setting was accepted: %v", name, err)
+		}
+	}
+	for name, mutate := range map[string]func(*HubAccountConfig){
+		"unset-position": func(c *HubAccountConfig) { c.PositionMode = "" },
+		"unset-funding":  func(c *HubAccountConfig) { c.PaperFunding = "" },
+		"same":           func(c *HubAccountConfig) {},
+	} {
+		same := c
+		mutate(&same)
+		if _, err := loadOrCreateHubHostConfig(ctx, root, hostManifestRequest(request, same), same); err != nil {
+			t.Fatalf("%s: the default spelled differently must match: %v", name, err)
+		}
+	}
+}

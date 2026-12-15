@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 
+	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/hub"
 	"github.com/banbox/banbot/execution/ledger"
@@ -34,6 +35,10 @@ type hubHostDeclaration struct {
 	Risk                               ledger.PortfolioRisk
 	Takeover                           ledger.StrategyID
 	PaperCash, PaperFee, PaperSlippage dnum.Dec
+	// PositionMode and PaperFunding are part of the account's immutable baseline: a second robot (or a restart)
+	// that registers the account with another position-mode policy or paper funding policy is refused.
+	PositionMode string `json:",omitempty"`
+	PaperFunding string `json:",omitempty"`
 }
 
 func hubAccountDirectory(root string, key ledger.AccountKey) string {
@@ -42,7 +47,7 @@ func hubAccountDirectory(root string, key ledger.AccountKey) string {
 }
 
 func (d hubHostDeclaration) config() HubAccountConfig {
-	return HubAccountConfig{Exchange: d.Exchange, Instruments: d.Instruments, Markets: d.Markets, Capital: d.Capital, Risk: d.Risk, Takeover: d.Takeover, PaperCash: d.PaperCash, PaperFee: d.PaperFee, PaperSlippage: d.PaperSlippage}
+	return HubAccountConfig{Exchange: d.Exchange, Instruments: d.Instruments, Markets: d.Markets, Capital: d.Capital, Risk: d.Risk, Takeover: d.Takeover, PaperCash: d.PaperCash, PaperFee: d.PaperFee, PaperSlippage: d.PaperSlippage, PositionMode: d.PositionMode, PaperFunding: d.PaperFunding}
 }
 
 func readHubHostDeclaration(root string, request hub.HubAccountRegistration) (HubAccountConfig, error) {
@@ -91,6 +96,13 @@ func validateHubHostRegistration(initial, incoming HubAccountConfig) error {
 		c.Capital = nil
 		c.Instruments, c.Markets = nil, nil
 		c.Risk.StrategyGrossLimits = nil
+		// "" is the documented default of both settings: compare the effective values, not the spelling
+		if c.PositionMode == "" {
+			c.PositionMode = config.PositionModeOneWay
+		}
+		if c.PaperFunding == "" {
+			c.PaperFunding = config.FundingVenueRate
+		}
 		return json.Marshal(c)
 	}
 	want, err := baseline(initial)
@@ -138,7 +150,7 @@ func loadOrCreateHubHostConfig(ctx context.Context, root string, request hub.Hub
 		if statErr == nil && (!ledger.Mode().IsRegular() || ledger.Size() != 0) {
 			return HubAccountConfig{}, errors.New("hub: existing ledger has no initial host declaration; refusing inferred ownership")
 		}
-		declaration := hubHostDeclaration{Version: 1, Account: request.Account, Env: request.Env, Exchange: incoming.Exchange, Instruments: incoming.Instruments, Markets: incoming.Markets, Capital: incoming.Capital, Risk: incoming.Risk, Takeover: incoming.Takeover, PaperCash: incoming.PaperCash, PaperFee: incoming.PaperFee, PaperSlippage: incoming.PaperSlippage}
+		declaration := hubHostDeclaration{Version: 1, Account: request.Account, Env: request.Env, Exchange: incoming.Exchange, Instruments: incoming.Instruments, Markets: incoming.Markets, Capital: incoming.Capital, Risk: incoming.Risk, Takeover: incoming.Takeover, PaperCash: incoming.PaperCash, PaperFee: incoming.PaperFee, PaperSlippage: incoming.PaperSlippage, PositionMode: incoming.PositionMode, PaperFunding: incoming.PaperFunding}
 		body, marshalErr := json.Marshal(declaration)
 		if marshalErr != nil {
 			return HubAccountConfig{}, marshalErr
@@ -171,9 +183,6 @@ func loadOrCreateHubHostConfig(ctx context.Context, root string, request hub.Hub
 	// Run normal validation on the full declaration, using only this request's
 	// ephemeral credentials. Corrupt/partial declarations cannot weaken risk.
 	initial.Credential = incoming.Credential
-	// The position mode and the paper funding policy are settings of the run, not of the account's ownership: the
-	// host declaration does not store them and the Hub checks the position mode against the exchange account itself.
-	initial.PositionMode, initial.PaperFunding = incoming.PositionMode, incoming.PaperFunding
 	restored := request
 	restored.Configuration, err = json.Marshal(initial)
 	if err != nil {

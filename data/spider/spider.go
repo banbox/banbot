@@ -930,6 +930,14 @@ func (m *Miner) fetchLoopKlinesAt(curTimeMS, mntMSecs int64, curTF string) bool 
 // factory; no package-global spider state is used.
 func RunLiveSpider(ctx context.Context, addr string, deps *data.RuntimeDeps,
 	factory SpiderRuntimeFactory, startup SpiderStartupFunc) *errs.Error {
+	return RunLiveSpiderListening(ctx, addr, deps, factory, startup, nil)
+}
+
+// RunLiveSpiderListening is RunLiveSpider that reports the bound listener address once the spider accepts
+// connections (addr may use port 0). A host that serves its own robots in-process waits for it before the robots
+// connect.
+func RunLiveSpiderListening(ctx context.Context, addr string, deps *data.RuntimeDeps,
+	factory SpiderRuntimeFactory, startup SpiderStartupFunc, listening func(addr string)) *errs.Error {
 	if deps == nil || deps.Core == nil || deps.Clock == nil || deps.Config == nil || deps.Symbols == nil || deps.Storage == nil || factory == nil {
 		return errs.NewMsg(core.ErrBadConfig, "live spider requires core, clock, config, symbols, storage, and exchange factory")
 	}
@@ -950,7 +958,28 @@ func RunLiveSpider(ctx context.Context, addr string, deps *data.RuntimeDeps,
 	// the spider itself; otherwise the process ignores SIGINT/SIGTERM.
 	stopOnCancel := context.AfterFunc(ctx, spider.Stop)
 	defer stopOnCancel()
-	return spider.RunForever(0, 0)
+	if listening == nil {
+		return spider.RunForever(0, 0)
+	}
+	runDone, announced := make(chan struct{}), make(chan struct{})
+	goroutine.Go(ctx, "spider.RunLiveSpiderListening", func() {
+		defer close(announced)
+		for ctx.Err() == nil {
+			select {
+			case <-runDone:
+				return
+			case <-time.After(2 * time.Millisecond):
+			}
+			if bound := server.ListenAddr(); bound != "" {
+				listening(bound)
+				return
+			}
+		}
+	})
+	runErr := spider.RunForever(0, 0)
+	close(runDone)
+	<-announced
+	return runErr
 }
 
 func prepareLiveSpider(ctx context.Context, server *banio.ServerIO, deps *data.RuntimeDeps,

@@ -76,7 +76,8 @@ func readAccountDepthQuote(ctx context.Context, exchange banexg.Venue, symbol st
 		book, err = fetcher.FetchOrderBook(symbol, 0, map[string]any{banexg.ParamContext: readCtx, banexg.ParamRetry: 0})
 	}
 	if err != nil {
-		return ledger.VisibleQuote{}, errors.New("execution: account depth snapshot unavailable")
+		// the depth endpoint is public: its failure text carries no credential and is what an operator needs
+		return ledger.VisibleQuote{}, fmt.Errorf("execution: account depth snapshot unavailable: %s", err.Short())
 	}
 	if book == nil || book.Symbol != symbol {
 		return ledger.VisibleQuote{}, errors.New("execution: account depth snapshot identity mismatch")

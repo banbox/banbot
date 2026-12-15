@@ -52,11 +52,49 @@ func runLive(ctx context.Context, env *LiveEnv) (result error) {
 	if err := engine.PrepareLive(env); err != nil {
 		return err
 	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	// A standalone time-series run without hub_socket hosts its Hub in this process (hub_inprocess.go). The host
+	// outlives the robots: it is closed after the session (the deferred calls run in reverse order).
+	var hosted *inProcessHub
+	var hostedExit atomic.Pointer[error]
+	if env.hostsHubInProcess() {
+		var hostErr error
+		if hosted, hostErr = env.startInProcessHub(ctx, func(exit error) {
+			hostedExit.CompareAndSwap(nil, &exit)
+			cancel()
+		}); hostErr != nil {
+			return hostErr
+		}
+		defer func() {
+			result = errors.Join(result, hosted.Close())
+			if exit := hostedExit.Load(); exit != nil {
+				result = errors.Join(result, *exit)
+			}
+		}()
+		// a refusal the Hub only logs (a held sender lease, a baseline mismatch) is part of the start error
+		defer func() {
+			if result != nil {
+				if failures := hosted.Failures(); failures != nil {
+					result = errors.Join(result, failures)
+				}
+			}
+		}()
+	}
 	var commands []string
 	if env.Plan.LogName != "" {
 		commands = append(commands, env.Plan.LogName)
 	}
-	session, snapshot, openErr := openExplicitEntrySessionFromSpecContext(ctx, env.Options.Process, env.Spec, commands...)
+	openRobot := env.openRobot
+	if openRobot == nil {
+		openRobot = func(parent context.Context, spec *config.Spec) (*explicitEntrySession, *config.Spec, *errs.Error) {
+			return openExplicitEntrySessionFromSpecContext(parent, env.Options.Process, spec, commands...)
+		}
+	}
+	session, snapshot, openErr := openRobot(ctx, env.Spec)
 	if openErr != nil {
 		return openErr
 	}
@@ -68,8 +106,6 @@ func runLive(ctx context.Context, env *LiveEnv) (result error) {
 	if profileErr := session.liveLauncher(env.topology()).StartProfiles(); profileErr != nil {
 		return profileErr
 	}
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
 	// A panic in a goroutine of the run that no runtime owns (data feeds, Hub, spider) cancels the run, which then
 	// shuts down in order and returns the panic, so the process exits non-zero after state is persisted.
 	ctx, joinFault := bindRunFault(ctx, cancel)
