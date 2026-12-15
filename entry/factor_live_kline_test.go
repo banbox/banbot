@@ -204,6 +204,15 @@ func factorKlineStorageFixture(t *testing.T, minute int64) (*ormStorage.Storage,
 						// knows of the venue: this fixture's master is empty, the test caches its instrument
 						masterReads.Add(1)
 						fields = append(fields, pgproto3.FieldDescription{Name: []byte("sid"), DataTypeOID: 20, DataTypeSize: 8})
+					} else if strings.Contains(sql, "FROM ins_kline") {
+						// the start-up recovery of pending kline inserts (syncRuntime): this fixture has none
+						for i, name := range []string{"sid", "timeframe", "start_ms", "stop_ms"} {
+							oid := uint32(20)
+							if i == 1 {
+								oid = 25
+							}
+							fields = append(fields, pgproto3.FieldDescription{Name: []byte(name), DataTypeOID: oid, DataTypeSize: -1})
+						}
 					} else {
 						t.Errorf("unexpected fixture SQL: %s", sql)
 						return

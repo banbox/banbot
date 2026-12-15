@@ -261,15 +261,19 @@ func (s *explicitEntrySession) recoverPendingInserts(ctx context.Context, rt *ru
 	if s.pendingDone {
 		return
 	}
+	logger := s.logger
+	if logger == nil {
+		logger = zap.NewNop()
+	}
 	q, conn, err := rt.Storage.Conn(ctx)
 	if err != nil {
-		s.logger.Warn("recover pending kline inserts: no connection", zap.Error(err))
+		logger.Warn("recover pending kline inserts: no connection", zap.Error(err))
 		return
 	}
 	defer conn.Release()
 	q = ormCatalog.On(q).WithSeriesCatalog(rt.Symbols)
 	if err = series.On(q).UpdatePendingIns(ctx); err != nil {
-		s.logger.Warn("recover pending kline inserts failed", zap.Error(err))
+		logger.Warn("recover pending kline inserts failed", zap.Error(err))
 		return
 	}
 	s.pendingDone = true
