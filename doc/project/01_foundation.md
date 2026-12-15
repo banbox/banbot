@@ -58,6 +58,7 @@
 | `config/spec.go` | `Spec`：`View/DataDir/StrategyDir/Location/ParsePath/DefaultAccount`、派生（`Derive/DeriveForRun/WithDirs/Clone/WithExecutionMode`）、`ForRuntime`、`EffectiveYAML`、`Hash`、`ResolvePath`、`Origin(s)`、`Resolve`（运行时解析品种名的唯一就地写入点）、`MarshalYAML`；`Raw.Spec`、`LoadSpec`、`ParseSpec`、`ParseSpecFiles`、`LoadRuntimeSpec` |
 | `config/market_rules.go` | `MarketRules`（`markets.<label>.rules`：`class`/`symbols` 原始补丁，`Raw()` 取出后由 `rule.ParseMarketPatches` 解析为 `rule.Patch`，语义见 `10_rule.md`） |
 | `config/shallow.go` | `normalizeConfigLayer`（处理 `engine`、`factor` 块展开、`execution.accounts` 别名、密码规范化）；`normalizeMarketLayer`（拒绝已移除的根键 `removedRootKeys` 与嵌套在场所名下的账户凭据、把标量写法的 `asset/kind/quote/settle` 与策略 `markets` 规范为列表）；市场、账户、规则的未知键由 tag 驱动的已知键检查报告 |
+| `config/advanced_docs*.go` | 高级区块每个键的中英文说明：`advancedDocs()` 汇总 `advDocsRuntime`（data/execution/account/instrument）、`advDocsFactor`、`advDocsPortfolio` 三张表，键为 `<区块名>.<键>`；供 `JSONSchema()` 的 `description` 与 bandoc 高级区块表使用 |
 | `config/advanced.go` | 因子引擎高级区块（data/execution/accounts/run_policy 因子键）的声明式表：`advancedSections`（各嵌套层级允许的键，按顺序首个匹配）与 `advancedRules`（值的类型/枚举/范围），`validateAdvanced` 据此校验；`ParseDurationOverride` |
 | `config/migration.go` | 配置路径规范化与原子写回（`WriteConfigAtomic`，带路径锁、过期字节校验、临时文件 + rename） |
 | `config/migration_unix.go` / `migration_windows.go` | 文件锁（unix 为 `flock`，windows 为 `LockFileEx` 独占锁，锁文件为 `<path>.migration.lock`）、权限保留、目录 fsync 的平台实现 |
@@ -625,7 +626,7 @@ Runtime 路径不读取下列状态；它们服务于无 Runtime 的命令行维
 3. 深拷贝是 `config/clone.go` 的反射遍历，新增字段自动覆盖；只有非导出状态需手写（`RunPolicyConfig.defs`）。
 4. 若是密钥、口令，需更新 `(*Config).Desensitize()`（`config/desensitize.go`）与 `redactConfigFields`（`config/spec.go`）。账户凭据已整体覆盖：`Desensitize` 丢弃整个 `prod`/`test`；`EffectiveYAML(true)` 经 `redactAccountCredentials` 遮蔽除 `uid` 外的全部字段及 `extra` 的每个值；Web 设置 YAML（`web/workspace/setup/yaml.go`）遮蔽敏感键名及 `accounts.<name>.(prod|test).extra` 下的每个值。
 5. 默认值用 `schema:"default=…"`；需要把 nil 子结构分配出来的用 `init`。接受拼写变体的枚举（如 `markets.<label>.type`）加 `hint`，只作文档与 Schema，由各自的 normalizer 强制。市场、场所、账户绑定相关的跨字段校验写在 `NormalizeMarkets`。
-6. 若是高级覆盖（data/execution/accounts/factor），在 `config/advanced.go` 的 `advancedSections`（允许键）与 `advancedRules`（值规则）中登记，并在 `accountExecutionKeys` / `factorPolicyKeys` 中保持一致。
+6. 若是高级覆盖（data/execution/accounts/factor），在 `config/advanced.go` 的 `advancedSections`（允许键）与 `advancedRules`（值规则）中登记，并在 `accountExecutionKeys` / `factorPolicyKeys` 中保持一致，同时在 `config/advanced_docs_*.go` 补 `<区块名>.<键>` 的中英文说明。`config/doc_coverage_test.go` 的 `TestEveryConfigKeyIsDocumented` 与 `TestJSONSchemaDescribesEveryProperty` 要求每个结构体键有 `doc`/`doc_zh`、每个高级键有说明，没有例外；改完运行 `UPDATE_CONFIG_DOCS=1 go test ./config -run TestGeneratedConfig` 重新生成 `doc/config.schema.json` 与 bandoc 键参考表。
 7. 改完运行 `UPDATE_CONFIG_DOCS=1 go test ./config -run TestGeneratedConfig` 重新生成 `doc/config.schema.json` 与 bandoc 配置指南的键参考表（过期测试会在漏掉时失败），并检查 `DumpYaml` / `HashCode` / `EffectiveYAML` 的输出是否仍可回读（`config/shallow_test.go` 有往返测试）。
 8. 删除或改名的键：在 `shallow.go` 的 `removedRootKeys` 写明替代写法，未知键错误会给出最接近的键，用户可见的变化记入 bandoc 升级指南（`bandoc/zh-CN/guide/upgrade_0_4.md`）。
 
@@ -665,7 +666,7 @@ Runtime 路径不读取下列状态；它们服务于无 Runtime 的命令行维
 ### 版本与镜像
 
 - 发版：修改 `core/data.go` 的 `Version`，并使用 `git tag`。
-- 若 `web/ui` 有变化，需要重新编译前端，并更新 `UIVersion`。程序从 `UIVersion` 对应的 Release 下载 `dist.zip`。
+- 若 `web/ui` 有变化，需要重新编译前端，并更新 `UIVersion`。程序从 `UIVersion` 对应的 Release 下载 `dist.zip`。重建、冒烟与打包步骤见 [08](08_entry_opt_web_rpc.md)「前端重建与打包」。
 - Docker：`docker/base/*.Dockerfile` 的 `go get -u` 与 `git pull` 会拉取最新依赖，修改时注意可复现性。
 
 ### 常见易踩坑

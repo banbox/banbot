@@ -67,13 +67,13 @@
 		type ReportOrder
 	} from '$lib/results/report-download';
 	import { PageHeader, Panel, EmptyState, Kpi, DateTimeInput } from '$lib/ui';
+	import { annualReturnView } from '$lib/results/return-stats';
 	import {
 		drawdownPoints,
 		equityPoints,
 		normalizeWindow,
 		returnPoints,
 		type Benchmark,
-		type Point,
 		type TimeWindow
 	} from '$lib/results/research';
 
@@ -109,12 +109,7 @@
 	let orderRequest = 0;
 	const optimization = $derived(browser ? (page.url.searchParams.get('optimization') ?? '') : '');
 	const trial = $derived(browser ? (page.url.searchParams.get('trial') ?? '') : '');
-	const dailyEquity = $derived(
-		(detail as (BacktestDetail & { dailyEquity?: Point[] }) | null)?.dailyEquity
-	);
-	const equity = $derived(
-		equityPoints(detail as (BacktestDetail & { dailyEquity?: Point[] }) | null)
-	);
+	const equity = $derived(equityPoints(detail));
 	const bounds = $derived<TimeWindow>([
 		task?.startAt || detail?.startMS || 0,
 		task?.stopAt || detail?.endMS || 0
@@ -768,13 +763,13 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
 		return num.toFixed(decimals) + '%';
 	}
 
-	function calcAnnualizedReturnPct(startMS: number, endMS: number, totalReturnPct: number) {
-		const durationDays = (endMS - startMS) / (24 * 60 * 60 * 1000);
-		if (durationDays <= 0) return 0;
-		const base = 1 + totalReturnPct / 100;
-		if (base <= 0) return -100;
-		return (Math.pow(base, 365 / durationDays) - 1) * 100;
-	}
+	const annualReasons: Record<string, () => string> = {
+		no_observations: m.research_annual_reason_no_observations,
+		too_short: m.research_annual_reason_too_short,
+		total_loss: m.research_annual_reason_total_loss,
+		no_annual_days: m.research_annual_reason_no_annual_days,
+		overflow: m.research_annual_reason_overflow
+	};
 
 	function formatDuration(ms: number) {
 		const hours = Math.floor(ms / (3600 * 1000));
@@ -1349,22 +1344,15 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
 				{@render runInfoPanel()}
 			{:else if activeTab === 'overview' && detail}
 				{#if task?.status == 3}
-					{@const startMS = detail.startMS || task?.startAt || 0}
-					{@const endMS = detail.endMS || task?.stopAt || 0}
-					{@const durationDays = (endMS - startMS) / (24 * 60 * 60 * 1000)}
-					{@const annualizedReturnPct = calcAnnualizedReturnPct(
-						startMS,
-						endMS,
-						detail.totProfitPct
-					)}
+					{@const annual = annualReturnView(detail)}
 					{@const metricRows = metricExportRows({
 						initial_equity: task?.walletAmount || detail.totalInvest,
 						final_balance: detail.finBalance,
 						total_withdrawn: detail.finWithdraw,
 						total_profit: detail.totProfit,
 						total_return_pct: detail.totProfitPct,
-						annualized_return_pct:
-							durationDays > 0 && Number.isFinite(annualizedReturnPct) ? annualizedReturnPct : null,
+						annualized_return_pct: annual.status === 'ready' ? annual.pct : null,
+						annualized_return_days: annual.status === 'old' ? null : annual.days,
 						win_rate_pct: detail.winRatePct,
 						order_count: detail.orderNum,
 						max_open_orders: detail.maxOpenOrders,
@@ -1388,9 +1376,13 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
 						/>
 						<Kpi
 							label={m.annualized_return()}
-							value={formatPercent(annualizedReturnPct, 1)}
-							trend={annualizedReturnPct}
-							sub={durationDays > 0 ? `${formatNumber(durationDays, 1)}d` : undefined}
+							value={annual.status === 'ready' ? formatPercent(annual.pct, 1) : '-'}
+							trend={annual.status === 'ready' ? annual.pct : undefined}
+							sub={annual.status === 'ready'
+								? m.research_return_annual_obs({ days: annual.days })
+								: annual.status === 'unavailable'
+									? (annualReasons[annual.reason] ?? m.research_annual_reason_unknown)()
+									: undefined}
 						/>
 						<Kpi
 							label={m.max_drawdown()}
@@ -1643,7 +1635,7 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
 					</p>
 				{/if}
 				<div class="bb-panel p-4">
-					<ReturnAnalytics {dailyEquity} />
+					<ReturnAnalytics report={detail} />
 				</div>
 				<Panel title={m.bt_enters()} flush>
 					<FramePanel path={`/dev/bt_html?task_id=${id}&type=enters`} title={m.bt_enters()} />

@@ -7,7 +7,7 @@
 | [查询信封](#查询信封) | `--json` | stdout | 信封 `version` 1 |
 | [`validate`、`explain`](#bot-validate-explain-json) | `--json` | stdout（`data`） | 1 |
 | [`tool validate-config`](#bot-tool-validate-config-json) | `--json` | stdout（`data`） | 1 |
-| [`tool check-account`](#bot-tool-check-account-json) | `--json` | stdout（`data`） | 2 |
+| [`tool check-account`](#bot-tool-check-account-json) | `--json` | stdout（`data`） | 3 |
 | [`tool config-upgrade`](#bot-tool-config-upgrade-json) | `--json` | stdout（`data`） | 1 |
 | [`tool migrate-strategy`](#bot-tool-migrate-strategy-json) | `--json` | stdout（`data`） | 1 |
 | [`tool compare-orders`](#bot-tool-compare-orders-json) | `--json` | stdout (`data`) | 1 |
@@ -99,12 +99,12 @@
 
 ```json
 {"version":1,"data":{
-  "schema_version":2, "env":"prod", "selection":"all", "ok":false, "checked":1, "failed":1, "skipped":1,
+  "schema_version":3, "env":"prod", "selection":"all", "ok":false, "checked":1, "failed":1, "skipped":1,
   "accounts":[
     {"account":"main","venue":"binance","status":"failed","market_types":[
       {"market_type":"spot","markets":[],"status":"passed","trade_allowed":true,
        "summary":"main Trade:Yes …","errors":[],"warnings":[]},
-      {"market_type":"linear","markets":["crypto"],"status":"failed","position_mode":"oneway","margin_mode":"cross","trade_allowed":true,
+      {"market_type":"linear","markets":["crypto"],"status":"failed","position_mode":"oneway","position_policy":"oneway","margin_mode":"cross","trade_allowed":true,
        "summary":"main Trade:Yes …","errors":["Balance fetch failed: [Unauthorized] invalid key ***"],"warnings":[]}
     ]},
     {"account":"paper","venue":"binance","status":"skipped","reason":"no_credentials","market_types":[]}
@@ -128,6 +128,20 @@
 | `trade_allowed`、`withdraw_allowed`、`ip_any` | 场所报告的权限；未报告则省略（未知不是 false） |
 | `summary` | 与启动日志相同的一行摘要 |
 | `errors[]`、`warnings[]` | 已脱敏的单行文本：配置里所有凭据值与连接串被遮蔽，不含调用栈 |
+
+合约会话的每个市场类型：`position_policy` 是账户的 `position_mode` 设置（`oneway`、`hedge` 或 `auto`），上报的 `position_mode` 不满足它时给出 `position_issue`：`{code, message, policy, reported, switch_to, switchable}`，`code` 为 `position_mode_mismatch`、`position_mode_unsupported` 或 `position_mode_unknown`；同一文本也以 `[code] message` 出现在 `errors` 中。`switchable` 表示场所适配器可以切换该账户。
+
+## `bot tool position-mode --json`
+
+显式切换交易所账户的持仓模式，只在被要求时执行：`bot tool position-mode --account <名> --set oneway|hedge [--env prod|test]`。请在账户的机器人停止后使用（不取账户租约）；运行中的机器人从其 Dashboard（看板「持仓模式」）切换，由账户 owner 执行。账户有持仓或挂单时交易所拒绝（错误 `open_positions_or_orders`），Key 无权修改给出 `no_permission`，场所不具备该能力给出 `unsupported`。切换后按账户的 `position_mode` 设置重新判定。
+
+```json
+{"version":1,"data":{"schema_version":1,"switched":[
+  {"account":"main","venue":"binance","market_type":"linear","policy":"oneway","before":"hedge","after":"oneway","changed":true}
+]}}
+```
+
+退出码：`0` 账户现在满足设置；`2` 仍不满足（`issue` 非空，同 `check-account`）或参数错误。
 
 ## `bot tool config-upgrade --json`
 

@@ -65,6 +65,7 @@ var biz/orders.errMissingFeeCorrection internal
 var biz/orders.errTSEntryRejected internal
 var cli/mcp.errNoToken internal
 var entry.errSeparateTimeSeriesOnly internal
+var entry/preflight.ErrPositionModeNoSession internal
 var entry/preflight.ErrUnknownAccount internal
 var entry/preflight.ErrUnknownMarketType internal
 var execution/account.ErrAccountQuoteNotVisible internal
@@ -76,6 +77,8 @@ var execution/account.ErrOrderRateHalted internal
 var execution/account.ErrOwnerStopped internal
 var execution/account.ErrOwnerToken internal
 var execution/account.ErrPolicyEvidenceChanged internal
+var execution/account.ErrPositionModeBusy internal
+var execution/account.ErrPositionModeUnsupported internal
 var execution/account.ErrReconciliationCashMismatch internal
 var execution/account.ErrReconciliationOrderAbsent internal
 var execution/account.ErrReconciliationPositionMismatch internal

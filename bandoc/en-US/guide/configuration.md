@@ -352,7 +352,7 @@ api_server:  # For external control of the bot or access to dashboard via API
     site_key: ""  # Public site key; test keys: 1x00000000000000000000AA (always passes), 2x00000000000000000000AB (always fails)
     secret_env: BANBOT_TURNSTILE_SECRET  # Server secret is read from this environment variable first
     secret_key: ""  # Or set it here; test secret 1x0000000000000000000000000000000AA
-  verbosity: ""  # Detail level
+  verbosity: ""  # Reserved; the server does not read it
   CORS_origins: []  # When accessed through banweb, add banweb's origin here
   users:
     - user: ban
@@ -863,12 +863,12 @@ The tables below are generated from the configuration struct tags (`config/types
 | `pairmgr` | map |  |  | Pair manager: refresh schedule and rotation behavior of the selected pairs. |
 | `pairlists` | list |  |  | Pair filters applied from top to bottom. |
 | `accounts` | map |  |  | Trading accounts keyed by name; one account belongs to one trading venue. |
-| `database` | map |  |  | Database connection and tuning. |
+| `database` | map |  |  | Database connection settings (url, pool size, backend type and QuestDB tuning) used by the data and order storage. |
 | `spider_addr` | string | 127.0.0.1:6789 |  | Address of the spider (data crawler) listener. |
 | `ingress_workers` | integer |  |  | Workers of the live data ingress; every instrument is processed by one of them, in arrival order (default: number of CPUs, at most 64). |
 | `api_server` | map |  |  | API server through which the robot is controlled externally. |
 | `rpc_channels` | map |  |  | Notification channels keyed by name (type: telegram, wework, ...). |
-| `mail` | map |  |  | Mail sender settings. |
+| `mail` | map |  |  | SMTP account used to send notification mail to mail-type rpc_channels; ignored unless mail.enable is true. |
 | `webhook` | map |  |  | Webhook message settings keyed by message type. |
 | `entry_gate` | map |  |  | Startup state of the account entry gate of every execution account (see POST /api/bot/open_gate). |
 | `signal_push` | map |  |  | Push filled live order legs to a bansite signal (copy trading); only for live env prod/test. |
@@ -898,11 +898,11 @@ The tables below are generated from the configuration struct tags (`config/types
 
 | Key | Type | Default | Constraint | Description |
 | --- | --- | --- | --- | --- |
-| `rule` | string |  | `lead` / `calendar` / `venue` | How the roll table is derived: lead, calendar or venue. |
-| `rank` | integer |  | >= 0 | Contract rank to follow. |
+| `rule` | string |  | `lead` / `calendar` / `venue` | How the roll table is derived: lead (default) trades the contract that leads in volume and open interest, calendar the rank-th nearest unexpired contract, venue the main contract the venue names; empty = lead. |
+| `rank` | integer |  | >= 0 | Which contract to follow: 1 = dominant / front contract, 2 = second dominant / second nearest expiry, and so on (0 = 1). |
 | `lead_days` | integer |  | >= 0 | Lead rule: trading days another contract must lead in both volume and open interest before the roll switches to it (0 = 1). |
 | `expiry_days` | integer |  | >= 0 | 0 = off. N > 0 also rolls to a later contract once the held contract is within N trading days of its expiry. |
-| `guard_days` | integer |  |  | Guard window in days. |
+| `guard_days` | integer |  |  | Expiry safety net in trading days: a position still open in a contract this many trading days before its expiry or later is closed instead of going to delivery (0 = the default, negative = off). |
 | `close_retry_bars` | integer |  |  | How many bars after the roll bar the close of the old contract is retried (0 = 5, negative = no retry). |
 | `on_close_fail` | string |  |  | Behavior when closing fails. |
 
@@ -911,13 +911,14 @@ The tables below are generated from the configuration struct tags (`config/types
 | Key | Type | Default | Constraint | Description |
 | --- | --- | --- | --- | --- |
 | `venue` | string |  |  | Trading venue of the account (a broker of some market); may be omitted when the markets use one trading venue. |
-| `prod` | map |  |  | Production credentials. |
-| `test` | map |  |  | Testnet credentials. |
-| `no_trade` | bool |  |  | The account never trades; it only carries credentials or reads. |
+| `prod` | map |  |  | Credentials used in the prod environment (env: prod); the account has none in prod when this block is absent. |
+| `test` | map |  |  | Credentials used in the test environment (env: test, the exchange testnet); not used in prod and never falls back to prod. |
+| `no_trade` | bool |  |  | The account never takes part in bars or sends orders; it only carries credentials for reading data, and is skipped by trading, notifications and API login. |
 | `stake_rate` | number |  | >= 0 | Multiple of the billing amount relative to the benchmark amount. |
 | `max_stake_amt` | number |  | >= 0 | Maximum amount of a single order. |
-| `leverage` | number |  | >= 0 | Leverage override of this account. |
+| `leverage` | number |  | >= 0 | Leverage of this account, overriding the top-level leverage; 0 = use the top-level value. Only margined (contract) markets use it, and venues with fixed leverage impose their own. |
 | `margin_mode` | string |  |  | Overrides the root margin_mode for this account. |
+| `position_mode` | string |  |  | Position mode of the exchange account the bot trades in: oneway (default; a hedge account fails the start), hedge (the account must be in hedge mode; long and short lots map to the two sides) or auto (whatever mode the account is in). Switching the account is an explicit action (Dashboard, or tool position-mode with the bot stopped), never automatic; the venue needs no positions and no open orders. |
 | `max_pair` | integer |  | >= 0 | Maximum number of pairs traded at the same time. |
 | `max_open_orders` | integer |  | >= 0 | Maximum number of open orders of the account. |
 | `rpc_channels` | list |  |  | Notification channels bound to the account. |
@@ -927,11 +928,11 @@ The tables below are generated from the configuration struct tags (`config/types
 
 | Key | Type | Default | Constraint | Description |
 | --- | --- | --- | --- | --- |
-| `api_key` | string |  |  | API key. |
+| `api_key` | string |  |  | API key of the exchange account; sent to the venue as ApiKey. Most venues require it together with api_secret. |
 | `api_secret` | string |  |  | API secret. |
 | `password` | string |  |  | Password / passphrase some venues need. |
 | `uid` | string |  |  | Account or user id some venues need besides the key (an identifier, not a secret). |
-| `token` | string |  |  | Access token. |
+| `token` | string |  |  | Access token for venues that authenticate with a token instead of key and secret; sent to the venue as Token only when set. |
 | `extra` | map |  |  | Venue specific account options, passed in CamelCase; every value is treated as a secret. |
 
 #### `database`
@@ -939,7 +940,7 @@ The tables below are generated from the configuration struct tags (`config/types
 | Key | Type | Default | Constraint | Description |
 | --- | --- | --- | --- | --- |
 | `url` | string |  |  | Connection URL (postgres://... for QuestDB PGWire or TimescaleDB). |
-| `max_pool_size` | integer |  | >= 0 | Maximum pooled connections. |
+| `max_pool_size` | integer |  | >= 0 | Maximum pooled database connections; 0 = max(40, 4 x CPU cores). Values below 30 log a warning because batch downloads can exhaust the pool. |
 | `auto_create` | bool |  |  | Create the database/schema when missing. |
 | `migrate` | bool |  |  | Allow schema upgrade steps that delete, drop or rename existing data; without it such a step stops the start-up (see tool db-migrate --plan). |
 | `db_type` | string |  | `questdb` / `timescale` | questdb or timescale; auto-detected when empty. |
@@ -952,12 +953,12 @@ The tables below are generated from the configuration struct tags (`config/types
 
 | Key | Type | Default | Constraint | Description |
 | --- | --- | --- | --- | --- |
-| `name` | string |  | required | Strategy name (a registered strategy, or the factor definition name). |
+| `name` | string |  | required | Strategy name, required: a registered strategy, or the factor definition name; several policies may share a name and are then told apart as name, name_2, name_3 in order. |
 | `markets` | list |  |  | Market labels the policy runs on; empty = every market. |
 | `filters` | list |  |  | Pair filters applied to the instruments the policy selects. |
 | `universe` | map |  |  | Universe overriding the one of the policy markets. |
 | `run_timeframes` | list |  |  | Timeframes this policy may run. |
-| `refine_tf` | any |  |  | Refinement timeframe (string or list) used to refine entries and exits. |
+| `refine_tf` | any |  |  | Refinement timeframe used to trade a bar on a finer timeframe: a unit-suffixed timeframe such as 5m is used as is; a number or range of ratios such as 3 or 2-4 splits the run timeframe into that many sub-bars; empty = no refinement (1m runs are never refined). |
 | `max_pair` | integer |  | >= 0 | Maximum pairs traded by the policy. |
 | `max_open` | integer |  | >= 0 | Maximum open orders of the policy. |
 | `max_simul_open` | integer |  | >= 0 | Maximum orders opened on one bar. |
@@ -965,12 +966,12 @@ The tables below are generated from the configuration struct tags (`config/types
 | `min_tf_score` | number |  |  | Overrides TradeStrat.MinTfScore; 0 keeps every scored pair. |
 | `stake_rate` | number |  | >= 0 | Multiple of the order amount for this policy. |
 | `dirt` | string |  | `long` / `short` / `any` | Direction restriction: long, short or any (default). |
-| `stop_loss` | any |  |  | Stop loss (number as a fraction, or a map). |
-| `strat_perf` | map |  |  | Performance based sizing for this policy. |
-| `pairs` | list |  |  | Pairs the policy trades. |
+| `stop_loss` | any |  |  | Default stop loss as a fraction of the entry price, without leverage: a number such as 0.05 or a string such as 5%; must be > 0, and a stop given on an individual order wins. A map is not accepted. |
+| `strat_perf` | map |  |  | Performance based sizing for this policy only; takes precedence over the top-level strat_perf. See strat_perf. |
+| `pairs` | list |  |  | Pairs this policy trades, such as BTC/USDT; when set the policy ignores the market universe and pairlists and the top-level pairs; empty = fall back to the top-level pairs or the universe. |
 | `roll` | string |  | `auto` / `manual` / `close_only` | Position policy at a contract roll: auto (default), manual or close_only. |
-| `params` | map |  |  | Strategy parameters (name -> number). |
-| `pair_params` | map |  |  | Per-pair parameter overrides keyed market@symbol or symbol. |
+| `params` | map |  |  | Strategy parameters, name -> number, read by the strategy through its params accessors; names the strategy does not declare are still passed through. |
+| `pair_params` | map |  |  | Parameters for one instrument, keyed market@symbol (market is the market label, e.g. spot@BTC/USDT) or the bare symbol; market@symbol wins. A matching entry replaces params entirely for that instrument, it is not merged. |
 | `engine` | string |  | `time_series` / `factor` | Engine running the policy: time_series (default), factor, or the name of an engine the running binary registered; any other value is rejected (the key is reserved, strategy parameters go under params). An explicit engine enables id/account/capital_weight/factor keys. |
 | `id` | string |  |  | Unique strategy identity (explicit engine only). |
 | `account` | string |  |  | Account the policy trades on (explicit engine only). |
@@ -983,7 +984,7 @@ The tables below are generated from the configuration struct tags (`config/types
 | --- | --- | --- | --- | --- |
 | `cron` | string |  |  | Cron expression of the pair refresh. |
 | `offset` | integer |  | >= 0 | Offset of the limited selection. |
-| `limit` | integer |  | >= 0 | Maximum number of pairs. |
+| `limit` | integer |  | >= 0 | Keep at most this many pairs after offset has been applied to the selected pairs; 0 = no limit. |
 | `force_filters` | bool |  |  | Apply the filters to static pairs too. |
 | `pos_on_rotation` | string |  |  | hold or close the positions of pairs rotated out. |
 | `use_latest` | bool |  |  | Use the latest data when refreshing. |
@@ -992,7 +993,7 @@ The tables below are generated from the configuration struct tags (`config/types
 
 | Key | Type | Default | Constraint | Description |
 | --- | --- | --- | --- | --- |
-| `enable` | bool |  |  | Enable performance based sizing. |
+| `enable` | bool |  |  | Scale the order size of each strategy job by its recent performance score; the policy-level strat_perf wins over the top-level one, and nothing is scaled while either is absent or disabled. |
 | `min_od_num` | integer |  |  | Minimum orders before the performance counts (min 5). |
 | `max_od_num` | integer |  |  | Maximum orders considered (default 30, min 8). |
 | `min_job_num` | integer |  |  | Minimum jobs (default 10, min 7). |
@@ -1023,7 +1024,7 @@ The tables below are generated from the configuration struct tags (`config/types
 
 | Key | Type | Default | Constraint | Description |
 | --- | --- | --- | --- | --- |
-| `enable` | bool |  |  | Enable signal push. |
+| `enable` | bool |  |  | Push filled order legs of a real-money live run to bansite signals for copy trading; needs secret, and is never active in backtests or dry_run. |
 | `addr` | string |  |  | BanConn address, default www.banbot.site:6788. |
 | `secret` | string |  |  | Signal secret issued by bansite. |
 | `accounts` | list |  |  | Only push these accounts; empty = all. |
@@ -1034,11 +1035,11 @@ The tables below are generated from the configuration struct tags (`config/types
 
 | Key | Type | Default | Constraint | Description |
 | --- | --- | --- | --- | --- |
-| `enable` | bool |  |  | Enable mail. |
-| `host` | string |  |  | SMTP host. |
-| `port` | integer |  | >= 0 | SMTP port. |
+| `enable` | bool |  |  | Turn the SMTP mail sender on; when false mail-type notification channels cannot send. |
+| `host` | string |  |  | SMTP server host; connects over implicit TLS (not STARTTLS) and verifies the certificate against this name. |
+| `port` | integer |  | >= 0 | SMTP server port of the implicit TLS endpoint, typically 465. |
 | `username` | string |  |  | SMTP user name. |
-| `password` | string |  |  | SMTP password. |
+| `password` | string |  |  | SMTP password or authorization code for username (PLAIN auth); the username is also the From address. |
 
 #### `api_server`
 
@@ -1046,12 +1047,12 @@ The tables below are generated from the configuration struct tags (`config/types
 | --- | --- | --- | --- | --- |
 | `enable` | bool |  |  | Enable the API server. |
 | `bind_ip` | string |  |  | Bind address; 0.0.0.0 exposes it to the public network. |
-| `port` | integer |  | >= 0, <= 65535 | Local listening port. |
-| `verbosity` | string |  |  | Detail level of API responses. |
+| `port` | integer |  | >= 0, <= 65535 | TCP port the API server listens on, joined with bind_ip (bind_ip:port). |
+| `verbosity` | string |  |  | Reserved: the server does not read it. |
 | `jwt_secret_key` | string |  |  | Key used to sign tokens. |
 | `CORS_origins` | list |  |  | Origins allowed to access the API (banweb address). |
-| `users` | list |  |  | Login users. |
-| `mcp` | map |  |  | MCP settings of the API server. |
+| `users` | list |  |  | Dashboard / API login users; accounts with api_server credentials are added as users automatically. Each needs pwd_hash (bcrypt, preferred) or pwd (plaintext, logged as a warning); a user without either cannot log in. |
+| `mcp` | map |  |  | MCP endpoint and approval settings of the API server; MCP is off unless mcp.enable is true. |
 | `allow_unauthenticated_chart_api` | bool |  |  | Allow the chart API without login. |
 | `turnstile` | map |  |  | Cloudflare Turnstile on the login endpoint. |
 | `pow_captcha` | map |  |  | Built-in proof-of-work login captcha; exclusive with turnstile. |
@@ -1062,8 +1063,8 @@ The tables below are generated from the configuration struct tags (`config/types
 
 | Key | Type | Default | Constraint | Description |
 | --- | --- | --- | --- | --- |
-| `user` | string |  |  | User name. |
-| `pwd` | string |  |  | Password. |
+| `user` | string |  |  | Login name; also the key that api_server.users entries are matched by. |
+| `pwd` | string |  |  | Plaintext login password, compared in constant time; ignored when pwd_hash is set. Prefer pwd_hash. |
 | `pwd_hash` | string |  |  | bcrypt password hash. |
 | `allow_ips` | list |  |  | Allowed client IPs. |
 | `acc_roles` | map |  |  | Role per account. |
@@ -1074,33 +1075,255 @@ The tables below are generated from the configuration struct tags (`config/types
 
 `data`, `execution`, the execution keys of `accounts.<name>` and the factor keys of a policy are validated against built-in tables (unknown keys, null values, wrong types and out-of-range values are rejected at load time).
 
-| Section | Keys |
-| --- | --- |
-| `data` | `namespace`, `page_rows`, `prefetch_rows`, `prefetch_concurrency`, `page_bytes`, `archive`, `max_records`, `pit_policy` |
-| `execution` | `ts_facade`, `mode`, `store`, `history`, `sender_lease_dir`, `hub_socket`, `live_provider`, `funding_policy`, `protection_mode`, `order_mode`, `near_limit_bps`, `paper_fill_model`, `instruments`, `margin_rate`, `max_account_margin`, `max_virtual_gross`, `strategy_gross_limit`, `accounts` |
-| `account` | `ts_facade`, `mode`, `store`, `history`, `sender_lease_dir`, `hub_socket`, `live_provider`, `funding_policy`, `protection_mode`, `order_mode`, `near_limit_bps`, `paper_fill_model`, `instruments`, `margin_rate`, `max_account_margin`, `max_virtual_gross`, `strategy_gross_limit` |
-| `instrument` | `id`, `version`, `valuation`, `option`, `bond`, `settlement_currency`, `quantity_step`, `contract_size`, `price_tick`, `money_scale`, `min_steps`, `min_notional`, `expiry_ms`, `calendar` |
-| `factor` | `archive`, `chunks`, `snapshot`, `combo`, `portfolio`, `decision`, `research`, `manifest`, `prices`, `funding_source`, `initial_nav`, `max_records`, `definition`, `expressions`, `option_expiry_source`, `terminal_settlement_source`, `pit_min_universe_ratio`, `pit_delist_penalty_bps`, `universe`, `rolling_universe` |
-| `expressions` | `schema_version`, `timeframe`, `bindings`, `params`, `lets`, `outputs`, `combine` |
-| `binding` | `source`, `timeframe`, `sampling`, `max_age_ms` |
-| `decision` | `interval_ms`, `delay_ms`, `latency_ms`, `expiry_ms`, `max_pending`, `source_event_decisions`, `source`, `timeframe` |
-| `prices` | `source`, `timeframe`, `field` |
-| `combo` | `method`, `columns`, `weights`, `min_samples`, `min_pairs`, `min_confidence`, `decay`, `direction`, `fallback`, `label` |
-| `portfolio` | `builder`, `k`, `long_notional`, `short_notional`, `long_min_score`, `short_max_score`, `unfilled_slot_policy`, `asset_cap`, `drift_threshold`, `mode`, `policy`, `policy_params`, `rebalance`, `selection`, `holding`, `transition`, `allocation`, `universe`, `rolling_universe` |
-| `rebalance` | `every_bars`, `anchor`, `phase`, `duration`, `calendar`, `calendar_version`, `timezone`, `drift_threshold` |
-| `selection` | `long_k`, `short_k`, `long_quantile`, `short_quantile`, `long_min_score`, `short_max_score`, `unfilled_slot_policy`, `retain_rank`, `dropout`, `group_quota`, `missing_scores` |
-| `holding` | `min_bars`, `max_bars`, `min_duration`, `max_duration`, `stop_loss_pct`, `trailing_stop_pct`, `by_asset`, `adopt`, `cooldown_bars` |
-| `holding_asset` | `min_bars`, `max_bars`, `min_duration`, `max_duration`, `stop_loss_pct`, `trailing_stop_pct` |
-| `transition` | `mode`, `exit_steps`, `basis`, `period_bars`, `startup`, `sizing`, `on_reselect`, `ratio`, `final_threshold`, `alpha`, `entry_window_bars`, `by_asset` |
-| `transition_asset` | `exit_steps`, `ratio` |
-| `allocation` | `method`, `volatility_column`, `beta_column`, `risk_window`, `shrinkage`, `risk_aversion`, `reserve_ratio`, `fixed_notional`, `vol_target`, `asset_cap`, `group_caps`, `turnover_limit`, `drift_threshold`, `net_cap`, `beta_cap` |
-| `research` | `labels`, `label_wait_ms`, `panel` |
-| `snapshot` | `grid_time`, `decision_time`, `replay_time`, `universe`, `sid_map`, `schemas`, `source_versions`, `adjustment_version`, `visibility_policy` |
-| `snapshot_universe` | `version`, `investable`, `reference`, `tradable`, `evaluation`, `tracked`, `static` |
-| `universe` | `mode`, `top_n`, `lookback_days`, `lookback_bars`, `min_listing_days`, `min_age_bars`, `reconstitute_days`, `reconstitute_bars`, `schedule`, `always_include` |
-| `manifest` | `currency`, `code_revision`, `factor_plan_hash`, `universe_version`, `visibility_policy`, `execution_mode`, `latency_assumption`, `static_universe`, `combo`, `portfolio`, `labels`, `parameters`, `costs`, `snapshots` |
-| `costs` | `fee_rate`, `slippage_rate`, `funding_policy`, `funding_apr` |
-| `chunk` | `path`, `from`, `to` |
-| `label` | `name`, `kind`, `horizon`, `overlapping`, `periods_per_year` |
+| Section | Key | Description |
+| --- | --- | --- |
+| `data` | `namespace` | Free-form label appended to the storage identity of the historical input (&lt;identity>/namespace/&lt;label>), so runs that share a database can keep separate input and cache identities. |
+| `data` | `page_rows` | Rows per logical input page read from storage; defaults to 20000. Not applicable when data.archive drives the run. |
+| `data` | `prefetch_rows` | Total rows the background prefetcher may hold ahead of the replay. Omitted: half of max_records (the smallest across storage-driven factors), or page_rows times the stream count when that is 0. |
+| `data` | `prefetch_concurrency` | Maximum number of background page reads running at once across all streams; defaults to 4, must stay within 1..32. |
+| `data` | `page_bytes` | Byte limit for one decoded input page (0 = no limit). It bounds logical page payload only, not process heap or RSS. |
+| `data` | `archive` | Path of a historical archive replayed instead of database storage; relative paths resolve against the file that declares it. Takes effect only when the strategy has no own chunks, and then only max_records, archive and pit_policy may remain in data. |
+| `data` | `max_records` | Maximum number of input records a factor replay may retain at once (positive integer); overrides the strategy default of 500000 and also bounds the default prefetch. |
+| `data` | `pit_policy` | Point-in-time visibility policy of historical input. Database storage requires static-approximation (latest values, not revision-exact) and rejects strict; an archive accepts available-at or strict. |
+| `execution` | `ts_facade` | Removed key: the shared order facade no longer exists and the embedded time-series robot always uses the Hub order manager. Setting it is a config error; delete it. |
+| `execution` | `mode` | Replay mode of a factor backtest: events (default) replays order events through the ledger, weights evaluates target weights only; a mixed backtest with a time-series engine requires events. Other listed values are accepted by the schema but not read by the backtest. |
+| `execution` | `store` | Path of the SQLite file holding the account ledger (relative to the declaring config file; production requires an absolute path). Leave both store and sender_lease_dir empty for an in-memory simulation. |
+| `execution` | `history` | Output path for the cold history of a backtest ledger (relative to the declaring config file); only for backtest output, and two accounts may not share one path. |
+| `execution` | `sender_lease_dir` | Directory of the sender lease that fences order submission across processes; required for production accounts and must be the exact absolute directory any previous sender used. |
+| `execution` | `hub_socket` | Unix socket path of the execution Hub; defaults to &lt;datadir>/execution/hub.sock. The parent directory must not be group or world writable, and the path is limited to about 104 bytes on macOS. |
+| `execution` | `live_provider` | Where live orders are executed: empty, banexg or hub go through the Hub (fail-closed when the Hub is missing); a name registered via RegisterFactorLiveBinding selects the embedded execution path. |
+| `execution` | `funding_policy` | How perpetual funding is charged in simulation: explicit-zero charges none by choice, venue-rate settles the venue's published rate (dry_run time-series accounts), required-stream and storage take funding from a data stream for factor backtests. A dry_run Hub with the factor engine requires explicit-zero. |
+| `execution` | `protection_mode` | Where stop and protection orders live: software keeps them in local monitoring, native_preferred places venue-native conditional orders when the adapter declares support. Omitted: follows order_mode (local gives software, exchange_first gives native_preferred). |
+| `execution` | `order_mode` | Order placement policy: local keeps far-from-market limits and dormant special orders internal and only sends marketable remainders to the venue; exchange_first sends exclusive limit orders to the venue without the distance condition. Stops, trailing activation and expiry are never relaxed. |
+| `execution` | `near_limit_bps` | Distance in basis points (0..10000) between a limit price and the market within which a limit order is placed on the venue under order_mode local; 0 or omitted means 10 bps. A relative distance, never permission to fill internally outside the limit. |
+| `execution` | `paper_fill_model` | Fill assumption of simulated orders: midpoint (default when empty) fills at the mid price, bid-ask crosses the spread, mid-entry-market-exit assumes midpoint limit entries fill and exits cross as market orders. The embedded production time-series robot rejects it. |
+| `execution` | `instruments` | Ledger instrument declarations of the account, keyed by positive SID (a number or numeric string); each value is a mapping with the instrument keys. Required for embedded and replay accounts that cannot derive units from market rules. |
+| `execution` | `margin_rate` | Collateral rate applied to position notional by risk admission, a decimal fraction in (0, 1] (0.1 = 10%). Required for production and paper accounts; with leverage set, margin_rate must be at least 1/leverage. |
+| `execution` | `max_account_margin` | Absolute cap on total account margin, in the settlement currency (decimal). An order that raises margin is rejected once it would exceed this cap or the account equity; reducing orders are not blocked. |
+| `execution` | `max_virtual_gross` | Absolute cap on the summed gross notional of all strategies' virtual positions, in the settlement currency (decimal). Orders that raise total gross above it are rejected; reducing orders are not blocked. |
+| `execution` | `strategy_gross_limit` | Per-strategy gross notional limit in the settlement currency (decimal), also used as the strategy's maximum notional. Omitted or zero in a storage backtest: initial NAV times leverage. |
+| `execution` | `accounts` | Legacy per-account overrides, keyed by account name: each value may set the same execution keys and wins over the global execution value; the root accounts section is the preferred place, and writing the same field in both is a conflict. |
+| `account` | `ts_facade` | Removed key: the shared order facade no longer exists and the embedded time-series robot always uses the Hub order manager. Setting it is a config error; delete it. |
+| `account` | `mode` | Replay mode of a factor backtest: events (default) replays order events through the ledger, weights evaluates target weights only; a mixed backtest with a time-series engine requires events. Other listed values are accepted by the schema but not read by the backtest. |
+| `account` | `store` | Path of the SQLite file holding the account ledger (relative to the declaring config file; production requires an absolute path). Leave both store and sender_lease_dir empty for an in-memory simulation. |
+| `account` | `history` | Output path for the cold history of a backtest ledger (relative to the declaring config file); only for backtest output, and two accounts may not share one path. |
+| `account` | `sender_lease_dir` | Directory of the sender lease that fences order submission across processes; required for production accounts and must be the exact absolute directory any previous sender used. |
+| `account` | `hub_socket` | Unix socket path of the execution Hub; defaults to &lt;datadir>/execution/hub.sock. The parent directory must not be group or world writable, and the path is limited to about 104 bytes on macOS. |
+| `account` | `live_provider` | Where live orders are executed: empty, banexg or hub go through the Hub (fail-closed when the Hub is missing); a name registered via RegisterFactorLiveBinding selects the embedded execution path. |
+| `account` | `funding_policy` | How perpetual funding is charged in simulation: explicit-zero charges none by choice, venue-rate settles the venue's published rate (dry_run time-series accounts), required-stream and storage take funding from a data stream for factor backtests. A dry_run Hub with the factor engine requires explicit-zero. |
+| `account` | `protection_mode` | Where stop and protection orders live: software keeps them in local monitoring, native_preferred places venue-native conditional orders when the adapter declares support. Omitted: follows order_mode (local gives software, exchange_first gives native_preferred). |
+| `account` | `order_mode` | Order placement policy: local keeps far-from-market limits and dormant special orders internal and only sends marketable remainders to the venue; exchange_first sends exclusive limit orders to the venue without the distance condition. Stops, trailing activation and expiry are never relaxed. |
+| `account` | `near_limit_bps` | Distance in basis points (0..10000) between a limit price and the market within which a limit order is placed on the venue under order_mode local; 0 or omitted means 10 bps. A relative distance, never permission to fill internally outside the limit. |
+| `account` | `paper_fill_model` | Fill assumption of simulated orders: midpoint (default when empty) fills at the mid price, bid-ask crosses the spread, mid-entry-market-exit assumes midpoint limit entries fill and exits cross as market orders. The embedded production time-series robot rejects it. |
+| `account` | `instruments` | Ledger instrument declarations of the account, keyed by positive SID (a number or numeric string); each value is a mapping with the instrument keys. Required for embedded and replay accounts that cannot derive units from market rules. |
+| `account` | `margin_rate` | Collateral rate applied to position notional by risk admission, a decimal fraction in (0, 1] (0.1 = 10%). Required for production and paper accounts; with leverage set, margin_rate must be at least 1/leverage. |
+| `account` | `max_account_margin` | Absolute cap on total account margin, in the settlement currency (decimal). An order that raises margin is rejected once it would exceed this cap or the account equity; reducing orders are not blocked. |
+| `account` | `max_virtual_gross` | Absolute cap on the summed gross notional of all strategies' virtual positions, in the settlement currency (decimal). Orders that raise total gross above it are rejected; reducing orders are not blocked. |
+| `account` | `strategy_gross_limit` | Per-strategy gross notional limit in the settlement currency (decimal), also used as the strategy's maximum notional. Omitted or zero in a storage backtest: initial NAV times leverage. |
+| `instrument` | `id` | Canonical instrument identity (nonempty, no surrounding spaces) used by lots, orders and plans; must be unique among the account's instruments and must not equal an option's underlying. |
+| `instrument` | `version` | Canonical version label of the descriptor (nonempty, no surrounding spaces); a change of rules is a new version, and stored lots keep the version they were opened with. |
+| `instrument` | `valuation` | Valuation model: linear_perpetual and linear_future settle price difference times contract size, inverse_perpetual and inverse_future settle in the base currency (1/entry - 1/exit), spot exchanges full value for cash, cash_european_option pays an option payoff at expiry (needs option). |
+| `instrument` | `option` | Option terms (underlying id, call or put, strike, expiry, stress bound, exercise style, delivery); required for valuation cash_european_option and rejected for any other valuation. |
+| `instrument` | `bond` | Bond terms (face value, annual coupon rate, coupon frequency, issue and maturity time, day count, quantity unit, quote mode); only valid with valuation spot. |
+| `instrument` | `settlement_currency` | Currency in which this instrument's profit, fees and margin are settled (nonempty, no surrounding spaces). |
+| `instrument` | `quantity_step` | Smallest tradable quantity increment (positive decimal); the ledger counts quantity in whole steps, so notional = steps x quantity_step x contract_size x price. |
+| `instrument` | `contract_size` | Underlying units per contract (positive decimal; 1 for spot), the multiplier in notional and profit calculation. |
+| `instrument` | `price_tick` | Minimum price increment (positive decimal) the instrument's prices are quoted in. |
+| `instrument` | `money_scale` | Decimal places (0..18) that money amounts are rounded to; it matters where results are not finite decimals, such as inverse contract notional (rounded half-up). |
+| `instrument` | `min_steps` | Minimum order size in quantity steps (nonnegative integer); smaller orders are rejected. Ignored when dated rule versions are attached, then the rule set of that time applies. |
+| `instrument` | `min_notional` | Minimum order notional in the settlement currency (nonnegative decimal); smaller orders are rejected as below minimum notional. Ignored when a rule set is attached. |
+| `instrument` | `expiry_ms` | Last trading time of a dated contract as a Unix timestamp in milliseconds; 0 or omitted means no expiry or unknown. |
+| `instrument` | `calendar` | Name of the trading calendar whose day rolls age this instrument's positions (today to yesterday) and release sell locks and unsettled cash; empty uses the account's default calendar. |
+| `factor` | `archive` | Path of one immutable archive file replayed as the only input chunk (relative to the declaring config file, confined to the data directory). Shorthand for a single entry of chunks; when set, data.archive is ignored for this policy. |
+| `factor` | `chunks` | List of archive replay ranges, each {path, from, to}. Ranges must be strictly ordered and must not overlap; omit the key to read from the database instead. |
+| `factor` | `snapshot` | Declares the lineage of the input data (universe, SID map, schemas, source versions, visibility). For an archive run missing parts are derived by scanning the file; for database storage the engine fills them. |
+| `factor` | `combo` | How the expression output columns are merged into one score per asset. A non-empty method here replaces expressions.combine entirely; omitted, the expressions.combine setting (default equal weights) applies. |
+| `factor` | `portfolio` | Turns scores into target positions: builder, long/short size, notional, rebalance, selection, holding, transition and allocation rules. Its keys are listed under the portfolio section. |
+| `factor` | `decision` | Decision cadence and fill window: grid interval and delay, order latency and expiry, pending bound, and source-event decisions. Defaults come from run_timeframes. |
+| `factor` | `research` | Research output settings: forward-return labels, how long to wait for a label to mature, and whether per-decision panel rows are written. |
+| `factor` | `manifest` | Reproducibility manifest that identifies the run: currency, code revision, parameters and costs. Plan hash, universe version, visibility policy and latency assumption are overwritten by the engine at run time. |
+| `factor` | `prices` | Price stream {source, timeframe, field} that supplies mark and fill quotes. Omitted, a database run uses 1m close for events mode and the decision-timeframe close otherwise; an archive run uses the tick stream when present. |
+| `factor` | `funding_source` | Name of the data source that carries funding-rate records. Required when the funding policy is required-stream or storage; defaults to the built-in funding_rate source for database runs and to a source named funding in an archive. |
+| `factor` | `initial_nav` | Starting net asset value of the strategy, in the manifest currency. Defaults to wallet_amounts of that currency, else 10000; scaled by capital_weight when one is set. |
+| `factor` | `max_records` | Upper bound on input records a replay keeps in memory (positive integer, default 500000). data.max_records, when set, overrides it. |
+| `factor` | `definition` | Name of a registered Go factor definition to run. Mutually exclusive with expressions; defaults to the policy name when neither is given, and is ignored for expression strategies. |
+| `factor` | `expressions` | Inline factor formulas: timeframe, data bindings, parameters, intermediate lets, named outputs and the combine rule. Mutually exclusive with a Go definition; its timeframe must equal run_timeframes. |
+| `factor` | `option_expiry_source` | Name of the data source whose records settle option expiries. Only valid for events-mode replay with paper accounting; the source must differ from the price and funding sources, and live trading rejects it. |
+| `factor` | `terminal_settlement_source` | Name of the data source whose records settle instruments at final delivery. Only valid for events or weights replay; must differ from the price, funding and option-expiry sources, and live trading rejects it. |
+| `factor` | `pit_min_universe_ratio` | Weights-mode point-in-time guard: instruments without input at a decision are dropped and the decision goes on while at least this share of the last accepted universe survives. 0 means 0.5 (and at least 2 names), a negative value disables the reduction, values above 1 are rejected. |
+| `factor` | `pit_delist_penalty_bps` | Extra adverse cost in basis points of notional charged when a held instrument drops out of the point-in-time universe and is closed at its last mark; refunded if its data later resumes. 0 means 100, a negative value turns it off. |
+| `factor` | `universe` | Rolling liquidity universe: re-ranks the pairs candidate list by visible trading value at each reconstitution and trades only the top names. Cannot be combined with rolling_universe; can also be set under portfolio. |
+| `factor` | `rolling_universe` | Alias of universe, with identical keys and behavior. Setting both universe and rolling_universe is an error. |
+| `expressions` | `schema_version` | Version of the expression spec format. Must be 1; any other value fails compilation. |
+| `expressions` | `timeframe` | Decision timeframe of the formulas (for example 1h). Must equal the strategy's run_timeframes; filled from it when omitted. |
+| `expressions` | `bindings` | Map of alias to data binding. Formulas read a raw field as field(alias, name), so each alias names a source, timeframe and sampling rule. |
+| `expressions` | `params` | Named finite numbers that formulas reference as param.name, so a tunable constant lives in one place. |
+| `expressions` | `lets` | Named intermediate formulas that outputs and other lets can reference. Every let is validated even if unused, but only those reachable from outputs are computed. |
+| `expressions` | `outputs` | Map of output column name to formula text; at least one is required. Each output is a score column that combine merges into the final per-asset score. |
+| `expressions` | `combine` | Merges the output columns into one score. Same keys as combo; when columns is omitted every non-reserved output is used, and when method is omitted equal weights apply. |
+| `binding` | `source` | Data source the alias reads, for example kline or funding_rate. Required and non-blank. |
+| `binding` | `timeframe` | Native timeframe of the source rows (for example 1h, 1d, or event for non-periodic sources). Required; if it differs from the decision timeframe, sampling must be asof. |
+| `binding` | `sampling` | How source rows meet the decision grid. Omitted or source-events reads the row of the current event and needs the same timeframe as the decision; asof and asof-latest are equivalent and take the latest visible row no older than max_age_ms. |
+| `binding` | `max_age_ms` | Maximum age in milliseconds of an as-of observation before the stream becomes invalid. Must be positive for asof sampling and 0 for source-events. |
+| `decision` | `interval_ms` | Length of one decision grid step in milliseconds. Defaults to the run_timeframes bar length and must stay positive; with expressions it must equal the expressions timeframe. |
+| `decision` | `delay_ms` | Milliseconds between the grid time and the moment the decision is made; data stays visible only up to that cutoff. 0 (default) decides at the grid; must be 0 with source_event_decisions. |
+| `decision` | `latency_ms` | Delay in milliseconds between a decision and the first quote it can fill at. Must be positive, default 1. |
+| `decision` | `expiry_ms` | Milliseconds after the decision during which a target can still fill; fills use quotes between latency_ms and expiry_ms. Must exceed latency_ms, default 60000. |
+| `decision` | `max_pending` | Maximum number of label evaluations awaiting their ending quote at once (positive, default 64). Exceeding it aborts the replay. |
+| `decision` | `source_event_decisions` | true makes decisions fire when a closed bar of decision.source/timeframe is published instead of on a fixed clock grid. Needs both decision.source and timeframe, zero delay_ms, and is rejected for live trading. |
+| `decision` | `source` | Data source whose closed bars clock the decisions. Allowed and required only when source_event_decisions is true. |
+| `decision` | `timeframe` | Timeframe of the clock source whose closed bars trigger decisions. Allowed and required only when source_event_decisions is true. |
+| `prices` | `source` | Data source that provides prices, for example kline or tick. Required in the final price stream; filled from the run when omitted. |
+| `prices` | `timeframe` | Timeframe of the price stream (for example 1m, or event for tick). Events mode and live trading accept only event or 1m. A coarse stream makes fills land on the next bar, usually past the expiry window. |
+| `prices` | `field` | Field read from each price row as the quote value, for example close for klines or price for ticks. Required in the final price stream. |
+| `combo` | `method` | Weighting scheme across columns. equal averages them, fixed uses weights as given, history-* weight by matured historical IC / rank IC / ICIR / EWMA from the label. Live trading accepts only equal and fixed. |
+| `combo` | `columns` | Output columns to combine. For expressions, defaults to every output that is not a reserved portfolio column; each name must be an existing output with no repeats. |
+| `combo` | `weights` | Column name to weight map. Required for every column with method fixed and for the fixed fallback; fixed weights are used as written and are not normalized. |
+| `combo` | `min_samples` | History methods: minimum number of matured IC cross sections a column needs before it gets a weight (0 or 1 both mean 1). Columns below it are skipped. |
+| `combo` | `min_pairs` | History methods: minimum number of valid assets a cross section needs to count as an IC sample (effective minimum is 2). Smaller cross sections are ignored. |
+| `combo` | `min_confidence` | History methods: minimum \|mean IC\| / standard error (a t-like statistic, non-negative) a column must reach to keep its weight. 0 disables the check. |
+| `combo` | `decay` | Smoothing factor alpha in [0, 1] of history-ewma, applied to each new IC sample. 0 means 0.2; ignored by other methods. |
+| `combo` | `direction` | History methods: signed (default) lets negatively predictive columns carry negative weight; positive clamps negative weights to 0. |
+| `combo` | `fallback` | What a history method does when no column has enough qualified history: equal (default) uses equal weights, fixed uses weights, error aborts. A diagnostic is emitted when a fallback applies. |
+| `combo` | `label` | Name of the declared research label whose matured returns feed the IC history. Omitted with several labels, the shortest horizon is used (ties by name); it must be a declared label. |
+| `portfolio` | `builder` | Name of a registered portfolio builder that produces the ideal weights; omitted means the built-in top-bottom-k-v1 (top/bottom K by score) or, when sub-blocks/policy are set, the lifecycle policy. |
+| `portfolio` | `k` | Positions per side (an integer count, default 10 in the entry config). Used by top-bottom-k-v1, and as long_k/short_k of the lifecycle policy when no selection block is given; must be positive for those paths. |
+| `portfolio` | `long_notional` | Long side budget as a fraction of the strategy NAV (default 0.5). The sum of long and short budgets must be positive; 0 disables the long side. |
+| `portfolio` | `short_notional` | Short side budget as a fraction of the strategy NAV (default 0.5). 0 disables the short side. |
+| `portfolio` | `long_min_score` | Absolute score gate for longs: only assets with score >= this value qualify. Omitted means no gate; an explicit 0 is a real gate. Overridden by selection.long_min_score. |
+| `portfolio` | `short_max_score` | Absolute score gate for shorts: only assets with score &lt;= this value qualify. Omitted means no gate; an explicit 0 is a real gate. Overridden by selection.short_max_score. |
+| `portfolio` | `unfilled_slot_policy` | What happens when gates leave slots unfilled: cash gives each chosen asset budget/K and keeps the rest in cash; rescale spreads the side budget over the chosen assets (still limited by asset_cap). Overridden by selection.unfilled_slot_policy. |
+| `portfolio` | `asset_cap` | Maximum absolute weight of a single asset as a NAV fraction; 0 disables. Copied to allocation.asset_cap when that is unset. |
+| `portfolio` | `drift_threshold` | Drift buffer in [0,1) as a NAV fraction: a held position whose weight is within this distance of the new target keeps its exact quantity instead of trading. 0 disables; rebalance/allocation drift_threshold take precedence. |
+| `portfolio` | `mode` | How a target replaces the previous one: full (default) treats assets absent from the new target as zero weight; patch only changes the assets it lists and leaves the others as they are. |
+| `portfolio` | `policy` | Portfolio policy name. lifecycle-v1 is the built-in policy (selection, allocation, holding, transition, constraints); it is implied when rebalance/selection/holding/transition/allocation blocks are set and no policy_params. Any other name is a custom registered policy. |
+| `portfolio` | `policy_params` | Free-form parameters passed verbatim to a custom policy; requires an explicit policy name and must be valid JSON-compatible values with finite numbers. Not used by lifecycle-v1. |
+| `portfolio` | `rebalance` | Rebalance schedule block of the lifecycle policy (see rebalance keys); omitted means every bar. |
+| `portfolio` | `selection` | Selection block of the lifecycle policy: how many assets per side, score gates, retention and grouping (see selection keys). |
+| `portfolio` | `holding` | Holding rules block: minimum/maximum holding period, stops, adoption of existing positions and cooldown (see holding keys). |
+| `portfolio` | `transition` | Transition block: how deselected assets exit and how weights move toward a new target (see transition keys); omitted means direct. |
+| `portfolio` | `allocation` | Allocation block: how each side's budget is split among chosen assets, plus portfolio constraints (see allocation keys); omitted means equal weight. |
+| `portfolio` | `universe` | Rolling liquidity universe reconstitution (mode, top_n, lookback, schedule, always_include); cannot be combined with rolling_universe. |
+| `portfolio` | `rolling_universe` | Alias of universe in this block; setting both is an error. |
+| `rebalance` | `every_bars` | Rebalance every N base decision bars (N >= 1). Mutually exclusive with duration and calendar; when none of the three is set it defaults to 1. |
+| `rebalance` | `anchor` | Epoch anchor of the bar/duration schedule in Unix milliseconds (default 0). Rounds are counted from it, so the same anchor reproduces the same rebalance grid regardless of data start; not allowed with calendar. |
+| `rebalance` | `phase` | Offset of the schedule in bars (0 &lt;= phase &lt; every_bars, default 0), shifting which bar of each interval is the rebalance bar; not allowed with calendar. |
+| `rebalance` | `duration` | Rebalance interval as a positive Go duration string such as 4h or 90m, measured on the anchor grid. Mutually exclusive with every_bars and calendar. |
+| `rebalance` | `calendar` | Civil-calendar schedule: daily, weekly (ISO week) or monthly; rebalances on the first bar of each new day/week/month in timezone. Requires calendar_version; mutually exclusive with every_bars and duration. |
+| `rebalance` | `calendar_version` | Required version label of the calendar definition when calendar is set. It is only recorded in the policy identity (no effect on timing): change it to mark a new calendar rule set. |
+| `rebalance` | `timezone` | IANA timezone used to cut days/weeks/months for calendar schedules (default UTC); only meaningful with calendar. |
+| `rebalance` | `drift_threshold` | Drift buffer in [0,1) as a NAV fraction: a same-direction held position within this distance of its target keeps its exact quantity. 0 disables; must equal allocation.drift_threshold when both are set. |
+| `selection` | `long_k` | Number of long positions (integer >= 0). Mutually exclusive with long_quantile; falls back to portfolio.k when the whole selection block is absent. |
+| `selection` | `short_k` | Number of short positions (integer >= 0). Mutually exclusive with short_quantile. |
+| `selection` | `long_quantile` | Long side as a fraction in (0,1] of the valid scored assets (rounded up); replaces long_k and cannot be combined with it. |
+| `selection` | `short_quantile` | Short side as a fraction in (0,1] of the valid scored assets (rounded up); replaces short_k and cannot be combined with it. |
+| `selection` | `long_min_score` | Absolute score gate for longs: candidates with score below it are not chosen. Omitted means no gate; an explicit 0 is a real gate. Retained incumbents must also pass it. |
+| `selection` | `short_max_score` | Absolute score gate for shorts: candidates with score above it are not chosen. Omitted means no gate; an explicit 0 is a real gate. Retained incumbents must also pass it. |
+| `selection` | `unfilled_slot_policy` | Sizing when fewer assets than slots are chosen: cash divides the side budget by the requested count and keeps the unused part in cash; rescale divides by the chosen count so the side is fully invested. Omitted means cash if a score gate is set, otherwise rescale. |
+| `selection` | `retain_rank` | Hysteresis in ranks (integer, 0 = off): a held asset still ranked within the top retain_rank of its side stays selected even if it fell out of the top K; retained incumbents take slots from the weakest new picks. |
+| `selection` | `dropout` | Limits turnover (integer, 0 = off): of the held assets that fell out of the selection, only the dropout weakest are actually dropped per round; the rest keep their last weight. |
+| `selection` | `group_quota` | Map from group name to the maximum number of chosen assets of that group per side; needs visible group labels for the assets. |
+| `selection` | `missing_scores` | Behavior when fewer valid scores exist than slots: skip (default) skips this selection and keeps existing positions; shrink selects fewer assets; cash targets all cash. |
+| `holding` | `min_bars` | Minimum holding in decision bars: a deselected asset is kept until it has been held this long (stops and forced exits still apply). Not combinable with min_duration; with cohort transition it must not exceed period_bars. |
+| `holding` | `max_bars` | Maximum holding in decision bars: an asset held this long is force-exited (and enters cooldown). Not combinable with max_duration; must be >= min_bars. |
+| `holding` | `min_duration` | Minimum holding as a positive Go duration string (such as 24h); same role as min_bars in wall-clock time. Not combinable with min_bars or cohort transition. |
+| `holding` | `max_duration` | Maximum holding as a positive Go duration string (such as 72h); same role as max_bars in wall-clock time. Not combinable with max_bars; must be >= min_duration. |
+| `holding` | `stop_loss_pct` | Stop loss as a price fraction in [0,1) from the entry price (0.05 = 5%, default 0 = off); triggers a forced exit and cooldown. |
+| `holding` | `trailing_stop_pct` | Trailing stop as a price fraction in [0,1) from the most favorable price since entry (0.05 = 5%, default 0 = off); triggers a forced exit and cooldown. |
+| `holding` | `by_asset` | Per-asset overrides of the holding rules, keyed by asset name; each entry accepts min_bars, max_bars, min_duration, max_duration, stop_loss_pct, trailing_stop_pct, and an explicit 0 overrides the base value. |
+| `holding` | `adopt` | How to treat positions found at start whose fill time is unknown: adopt counts them as opened now; reject (default) fails when min/max holding rules need an age for them. |
+| `holding` | `cooldown_bars` | Bars an asset is barred from re-entry after a forced exit (stop, risk, maximum holding), as an integer >= 0 (default 0 = may re-enter on the next round). |
+| `holding_asset` | `min_bars` | Per-asset minimum holding in bars; overrides the base value (and clears the base min_duration for this asset); explicit 0 turns it off. Not combinable with min_duration in the same entry. |
+| `holding_asset` | `max_bars` | Per-asset maximum holding in bars; overrides the base value (and clears the base max_duration for this asset); explicit 0 turns it off. Not combinable with max_duration in the same entry. |
+| `holding_asset` | `min_duration` | Per-asset minimum holding as a Go duration string; overrides the base value (and clears the base min_bars for this asset). |
+| `holding_asset` | `max_duration` | Per-asset maximum holding as a Go duration string; overrides the base value (and clears the base max_bars for this asset). |
+| `holding_asset` | `stop_loss_pct` | Per-asset stop loss as a price fraction in [0,1) from entry; overrides the base value, explicit 0 turns it off for this asset. |
+| `holding_asset` | `trailing_stop_pct` | Per-asset trailing stop as a price fraction in [0,1) from the best price since entry; overrides the base value, explicit 0 turns it off for this asset. |
+| `transition` | `mode` | How selections change: direct (default) flattens a deselected asset at once; linear-exit and geometric scale it out over several rounds; target-step moves every weight a fraction alpha toward the target each round; cohort splits the book into staggered batches that each live period_bars. |
+| `transition` | `exit_steps` | Number of rounds a deselected asset takes to reach zero (integer > 0, required) in linear-exit mode, shrinking by 1/steps of the anchor each round; other modes reject it. |
+| `transition` | `basis` | What the exit schedule scales (required for linear-exit and geometric): quantity scales the held units from the exit anchor; weight scales the NAV-fraction weight. Not allowed in other modes. |
+| `transition` | `period_bars` | Cohort lifetime in decision bars, required in cohort mode and an integer multiple of rebalance.every_bars; the book is split into period_bars/every_bars batches (at most 1024). |
+| `transition` | `startup` | Cohort start: gradual (default) opens one batch per rebalance until the book is full; seed-all opens all batches at once from the current ranking, staggering their expiry. Cohort mode only. |
+| `transition` | `sizing` | Cohort sizing: entry-nav (default) fixes each batch's quantity from the NAV at entry; current-nav resizes live batches to their weight times the current NAV on each valid rebalance. Cohort mode only. |
+| `transition` | `on_reselect` | What happens when an asset that is exiting is selected again (exit modes only, default restore): restore cancels the exit; resume pauses the exit at the current size; finish and new-cohort keep exiting it and ignore the reselection this round. |
+| `transition` | `ratio` | Geometric mode only (required, in (0,1)): the asset keeps ratio^step of its anchor each round, e.g. 0.5 halves it every round. |
+| `transition` | `final_threshold` | Geometric mode only (required, in (0,1)): once the remaining fraction of the anchor falls to this value or below, the position is closed completely. |
+| `transition` | `alpha` | Target-step mode only (required, in (0,1]): each rebalance moves a weight this fraction of the way from its previous value to the target; 1 equals direct. |
+| `transition` | `entry_window_bars` | Cohort mode only: bars after a batch is created during which its entry may keep filling toward the planned quantity (default every_bars); afterwards the batch holds what filled. |
+| `transition` | `by_asset` | Per-asset overrides of exit_steps (linear-exit) or ratio (geometric), keyed by asset name; not allowed in other modes. |
+| `transition_asset` | `exit_steps` | Per-asset exit_steps for linear-exit mode (integer > 0 overrides the base; 0 keeps it); invalid in other modes. |
+| `transition_asset` | `ratio` | Per-asset ratio for geometric mode, in (0,1) (0 keeps the base value); invalid in other modes. |
+| `allocation` | `method` | How a side budget is split among chosen assets (default equal): equal; score weights by \|score\|; fixed-notional gives each asset fixed_notional capped by an equal split; inverse-volatility weights by 1/volatility; vol-target caps each asset's risk contribution at vol_target; erc (alias risk-parity), hrp, min-variance, mean-variance use the covariance of recent returns. |
+| `allocation` | `volatility_column` | Name of the factor output column holding per-asset volatility for inverse-volatility/vol-target (default volatility); must be positive and finite to be used. |
+| `allocation` | `beta_column` | Name of the factor output column holding per-asset beta used by beta_cap (default beta); required to be finite for held assets when beta_cap is set. |
+| `allocation` | `risk_window` | Number of decision-bar return observations used to estimate the covariance for erc/hrp/min-variance/mean-variance (default 20, integer 2..10000); with fewer observations the method falls back to inverse-volatility or equal weights. |
+| `allocation` | `shrinkage` | Covariance shrinkage intensity in [0,1] (default 0): 0 uses the sample covariance, larger values shrink off-diagonal terms toward zero. |
+| `allocation` | `risk_aversion` | Risk-aversion coefficient of mean-variance (> 0, default 1); only allowed with method mean-variance. |
+| `allocation` | `reserve_ratio` | Share of every side budget kept in cash, in [0,1) (default 0): the effective budget is long/short_notional * (1 - reserve_ratio). |
+| `allocation` | `fixed_notional` | Per-asset notional in the strategy budget currency, required (> 0) and only allowed with method fixed-notional; the weight is fixed_notional / NAV, capped by the equal split of the side budget. |
+| `allocation` | `vol_target` | Risk target required (> 0) and only allowed with method vol-target, in the same unit as the volatility column: each asset's weight is capped at vol_target / (volatility * number of assets). |
+| `allocation` | `asset_cap` | Maximum absolute weight of one asset as a NAV fraction (0 = off); enforced when sizing and again as a portfolio constraint by scaling the asset down. |
+| `allocation` | `group_caps` | Map from group name to the maximum total absolute weight (NAV fraction) of that group; every held asset must have a visible group, and over-limit groups are scaled down. |
+| `allocation` | `turnover_limit` | Maximum one-way turnover per rebalance as a NAV fraction (half of the L1 weight change, 0 = off); ordinary moves are interpolated toward the previous weights, forced exits are exempt and risk caps still win. |
+| `allocation` | `drift_threshold` | Drift buffer in [0,1) as a NAV fraction: held positions within this distance of the target keep their exact quantity. 0 = off; takes precedence over rebalance.drift_threshold and must equal it when both are set. |
+| `allocation` | `net_cap` | Maximum absolute net exposure (long minus short weights) as a NAV fraction, 0 = off; all weights are scaled down proportionally when exceeded. |
+| `allocation` | `beta_cap` | Maximum absolute portfolio beta (sum of weight * beta, 0 = off); needs a finite beta for every held asset and scales all weights down proportionally when exceeded. |
+| `research` | `labels` | List of forward-return label specs {name, kind, horizon, overlapping, periods_per_year}. Omitted, one executable-return label per decision interval is used; an empty list is allowed only without research mode or history combos. |
+| `research` | `label_wait_ms` | Extra milliseconds to wait past a label's horizon for its ending quote before the label is given up as unresolved. Non-negative, default 0. |
+| `research` | `panel` | all (default) writes one panel row per instrument and column at every decision; none writes no panel rows. Events, summary and ledger numbers are unaffected. |
+| `snapshot` | `grid_time` | Logical decision grid time in epoch milliseconds. Overwritten by the engine at every decision, so a configured value has no effect on a run. |
+| `snapshot` | `decision_time` | Visibility cutoff of a snapshot in epoch milliseconds. Overwritten by the engine at every decision, so a configured value has no effect on a run. |
+| `snapshot` | `replay_time` | Any non-zero value makes visibility also require the local ingest time of each row to be within the cutoff (replay what the system actually knew); the value itself is replaced by the decision time. 0 (default) ignores ingest time. |
+| `snapshot` | `universe` | Asset pools of the run (investable, reference, tradable, evaluation, tracked) with a version label. For an archive run omitted pools default to every SID found in the file. |
+| `snapshot` | `sid_map` | Map of SID to stable symbol name; every SID in the pools needs an entry. Missing entries of an archive are derived from its records. |
+| `snapshot` | `schemas` | Map of source name to schema hash; rows of a source without a declared schema are rejected. Derived from archive field types when omitted. |
+| `snapshot` | `source_versions` | Map of source name to expected data version; a row carrying a different version is rejected. Derived from the archive when omitted. |
+| `snapshot` | `adjustment_version` | Label of the price adjustment applied to the data, recorded in the manifest lineage. Defaults to raw (unadjusted). |
+| `snapshot` | `visibility_policy` | Point-in-time rule deciding which row revisions are visible. Defaults to available-at for an archive; database storage takes it from data.pit_policy. |
+| `snapshot_universe` | `version` | Identifier of this universe, required for a snapshot and recorded in the manifest. An archive run without one gets archive-static. |
+| `snapshot_universe` | `investable` | SIDs the strategy may hold; the pool targets are built from and the one reduced when data goes missing. Each must exist in sid_map. |
+| `snapshot_universe` | `reference` | SIDs used as the population for cross-sectional statistics (ranks, z-scores). May include assets that are not investable, such as a benchmark. |
+| `snapshot_universe` | `tradable` | SIDs that can be traded on the execution side. The production assembly sets it equal to investable. |
+| `snapshot_universe` | `evaluation` | SIDs scored by research labels and IC evaluation, and written to the panel. The production assembly sets it equal to investable. |
+| `snapshot_universe` | `tracked` | SIDs whose quotes are followed for position monitoring even when not investable. Each needs a sid_map entry. |
+| `snapshot_universe` | `static` | true marks the membership as fixed, which the manifest flags as a survivorship-bias risk; it is ignored once a rolling universe is enabled. |
+| `universe` | `mode` | rolling_liquid_top (alias liquid_top) ranks candidates by trailing quote volume and keeps the top_n; members (alias index_members) takes every eligible member of group without ranking; static turns the rolling universe off. Left empty, a config with top_n counts as rolling_liquid_top and one with only group or exclude_groups as members. |
+| `universe` | `top_n` | Number of names kept at each reconstitution, 1 to 10000. Required for rolling_liquid_top; must not be set with static. |
+| `universe` | `lookback_days` | Trailing window in days over which trading value is summed (the quote field, falling back to close times volume). Default 30; mutually exclusive with lookback_bars. |
+| `universe` | `lookback_bars` | Same trailing window counted in decision-timeframe bars instead of days. Mutually exclusive with lookback_days. |
+| `universe` | `min_listing_days` | Minimum visible listing span in days before a candidate may enter. Default 14, -1 disables; mutually exclusive with min_age_bars. |
+| `universe` | `min_age_bars` | Same minimum listing span counted in decision-timeframe bars. -1 disables; mutually exclusive with min_listing_days. |
+| `universe` | `reconstitute_days` | Days between universe re-rankings. Default 30 when no reconstitution key is set; exactly one of reconstitute_days, reconstitute_bars and schedule may be given. |
+| `universe` | `reconstitute_bars` | Re-ranking interval counted in decision-timeframe bars. Exclusive with reconstitute_days and schedule. |
+| `universe` | `schedule` | Re-rank on calendar boundaries instead of a fixed interval: daily, weekly (ISO week) or monthly, all in UTC. Exclusive with reconstitute_days and reconstitute_bars. |
+| `universe` | `always_include` | Symbols that stay in the universe regardless of rank, written as full symbols or bare bases such as BTC. Blank entries are rejected, duplicates are dropped. |
+| `universe` | `group` | Membership group id (for example index:000300.SH) the universe is restricted to, read point-in-time at every decision grid. Required (or exclude_groups) for members; with rolling_liquid_top it ranks only inside the group; not allowed with static. |
+| `universe` | `exclude_groups` | Membership groups whose members are removed from the universe (for example flag:risk_warning), read point-in-time at every decision grid. Blank entries are ignored, duplicates dropped; not allowed with static. |
+| `manifest` | `currency` | Settlement currency of the run; every execution instrument must settle in it. Defaults to the root base_currency, else USD. |
+| `manifest` | `code_revision` | Code revision recorded in the manifest identity. Defaults to the running program version; must not be empty. |
+| `manifest` | `factor_plan_hash` | Hash of the compiled factor plan. Overwritten by the engine from the plan at run time, so a configured value has no effect. |
+| `manifest` | `universe_version` | Universe version label in the manifest. Overwritten from snapshot.universe.version at run time, so a configured value has no effect. |
+| `manifest` | `visibility_policy` | Visibility policy in the manifest. Overwritten from snapshot.visibility_policy at run time, so a configured value has no effect. |
+| `manifest` | `execution_mode` | Execution mode in the manifest. Overwritten with the actual run mode (research, weights, events or trade), so a configured value has no effect. |
+| `manifest` | `latency_assumption` | Text describing the latency assumptions in the manifest. Regenerated from delay_ms, latency_ms and the replay settings at run time, so a configured value has no effect. |
+| `manifest` | `static_universe` | Whether the universe is fixed. Recomputed at run time from the snapshot universe and the rolling universe, so a configured value has no effect. |
+| `manifest` | `combo` | Combination settings recorded in the manifest. Replaced at run time by the effective combo, so set combo or expressions.combine instead. |
+| `manifest` | `portfolio` | Portfolio definition recorded in the manifest (same keys as the portfolio section). The strategy-level portfolio key is applied after it and takes precedence; prefer setting portfolio directly. |
+| `manifest` | `labels` | Label specs of the run; the same list as research.labels, and either spelling sets it. Defaults to one executable-return label per decision interval. |
+| `manifest` | `parameters` | Named numeric parameters recorded in the manifest identity. The policy params are merged into it and win on a name clash. |
+| `manifest` | `costs` | Trading costs and funding policy of the run: fee_rate, slippage_rate, funding_policy and funding_apr. The account execution funding_policy overrides the funding policy here. |
+| `manifest` | `snapshots` | Snapshot lineage references recorded in the manifest. For archive runs the engine appends one per chunk (content digest, schemas, source versions); each reference needs an id, digest, schemas and source versions. |
+| `costs` | `fee_rate` | Trading fee as a fraction of traded notional (0.001 is 0.1%), charged on every fill in replay. Non-negative, default 0; also used to price turnover in label evaluation. |
+| `costs` | `slippage_rate` | Adverse price slippage as a fraction of the quote on every fill. Must be at least 0 and below 1, default 0; also counted in label evaluation costs. |
+| `costs` | `funding_policy` | How funding is handled: explicit-zero declares none, required-stream needs a funding stream (funding_source), storage reads the built-in funding_rate source from the database. Must be stated for database replay. |
+| `costs` | `funding_apr` | Approximate annual funding for weights-mode books, in percent per year (10 means 10%), accrued on the net long notional between marks; 0 is off. Ignored when funding_policy uses a real stream. |
+| `chunk` | `path` | Archive file of this chunk, relative to the declaring config file and confined to the data directory. Required; the file must exist and be non-empty. |
+| `chunk` | `from` | Replay start of the chunk in epoch milliseconds. Defaults to the earliest event time in the file; chunks must be strictly increasing. |
+| `chunk` | `to` | Replay end of the chunk in epoch milliseconds, not before from. Defaults to the latest event time in the file. |
+| `label` | `name` | Unique name of the label, referenced by combo.label. Required and must not repeat; the default label is named after the decision timeframe. |
+| `label` | `kind` | executable-return measures the return from the first fillable quote after the decision, close-to-close from the decision time itself. The archival pipeline currently accepts only executable-return. |
+| `label` | `horizon` | Forward-return span in milliseconds; the label matures that long after its start quote. Required and positive. |
+| `label` | `overlapping` | true declares that horizons overlap consecutive decisions; the manifest then warns that ICIR is descriptive and not an independent-sample significance claim. |
+| `label` | `periods_per_year` | Number of horizon-length periods in a year, used to annualize the label's statistics. Required and positive; the default label derives it from the instruments' trading calendar. |
 
 <!-- config-reference:end -->

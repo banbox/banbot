@@ -32,22 +32,22 @@ npm run preview
 
 ## 源码结构
 
-| 路径 | 内容 |
-|---|---|
-| `src/app.html`、`src/hooks.ts`、`src/hooks.server.ts` | HTML 模板；国际化路由钩子 |
-| `src/routes/+layout.svelte` | 全局布局：消息提醒与模态框 |
-| `src/lib/ui/` | 外壳与页面骨架：`AppShell`、`PageHeader`、`Panel`、`Kpi`、`EmptyState`、`ThemeSwitch`、`DateTimeInput`、`PnlCurve`，以及验证码组件 `PowCaptcha`、`Turnstile` |
-| `src/lib/stores/` | 全站状态（`site`、`alerts`、`modals`、`theme`、`timezone`） |
-| `src/lib/kline/` | K 线图：`Chart.svelte`、菜单与绘图工具栏、`mydatafeed.ts` 数据源、`indicators/`、`overlays/`、`figures/`、各设置模态框 |
-| `src/lib/dev/` | 开发端：`CodeMirror.svelte`（Go/YAML 高亮；`.js`/`.mjs` 无高亮）、配置抽屉、数据工具抽屉、首次配置向导（`Setup*`、`onboarding.ts`）、`websocket.ts` 实时消息、`ban_hints.ts` 代码提示 |
-| `src/lib/dash/` | 实盘监控：机器人列表与接入（`ConnectBot`、`connect*.ts`）、部署包导出（`ExportPackage`）、审批（`approvals.ts`）、诊断跳转、日志、账户快照、生命周期、PoW 验证码求解（`pow.ts`） |
-| `src/lib/agent/`、`src/lib/ai/` | 内置助手面板、结果渲染与页面命令总线；外部 AI 客户端连接与安全说明 |
-| `src/lib/backtest/`、`src/lib/optimize/`、`src/lib/factor/`、`src/lib/results/` | 回测对比与出处、超参数优化报告、因子工作台与研究结果、统一报告与收益分析 |
-| `src/lib/series/`、`src/lib/order/`、`src/lib/script/` | 任意时序数据查看器、订单与持仓详情及生命周期、脚本管理（版本、差异、试跑、启用/回滚/停用） |
-| `src/lib/treeview/` | 文件树（改自 svelte-treeview-dnd） |
-| `src/lib/netio.ts`、`common.ts`、`dateutil.ts`、`cursor.ts` | 请求封装与通用函数 |
-| `messages/`、`project.inlang/` | 语言文件与 inlang 项目 |
-| `scripts/` | `add-msg.mjs` 与导航、分页、审批对账等 node 测试 |
+| 路径                                                                            | 内容                                                                                                                                                                                  |
+| ------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/app.html`、`src/hooks.ts`、`src/hooks.server.ts`                           | HTML 模板；国际化路由钩子                                                                                                                                                             |
+| `src/routes/+layout.svelte`                                                     | 全局布局：消息提醒与模态框                                                                                                                                                            |
+| `src/lib/ui/`                                                                   | 外壳与页面骨架：`AppShell`、`PageHeader`、`Panel`、`Kpi`、`EmptyState`、`ThemeSwitch`、`DateTimeInput`、`PnlCurve`，以及验证码组件 `PowCaptcha`、`Turnstile`                          |
+| `src/lib/stores/`                                                               | 全站状态（`site`、`alerts`、`modals`、`theme`、`timezone`）                                                                                                                           |
+| `src/lib/kline/`                                                                | K 线图：`Chart.svelte`、菜单与绘图工具栏、`mydatafeed.ts` 数据源、`indicators/`、`overlays/`、`figures/`、各设置模态框                                                                |
+| `src/lib/dev/`                                                                  | 开发端：`CodeMirror.svelte`（Go/YAML 高亮；`.js`/`.mjs` 无高亮）、配置抽屉、数据工具抽屉、首次配置向导（`Setup*`、`onboarding.ts`）、`websocket.ts` 实时消息、`ban_hints.ts` 代码提示 |
+| `src/lib/dash/`                                                                 | 实盘监控：机器人列表与接入（`ConnectBot`、`connect*.ts`）、部署包导出（`ExportPackage`）、审批（`approvals.ts`）、诊断跳转、日志、账户快照、生命周期、PoW 验证码求解（`pow.ts`）      |
+| `src/lib/agent/`、`src/lib/ai/`                                                 | 内置助手面板、结果渲染与页面命令总线；外部 AI 客户端连接与安全说明                                                                                                                    |
+| `src/lib/backtest/`、`src/lib/optimize/`、`src/lib/factor/`、`src/lib/results/` | 回测对比与出处、超参数优化报告、因子工作台与研究结果、统一报告与收益分析                                                                                                              |
+| `src/lib/series/`、`src/lib/order/`、`src/lib/script/`                          | 任意时序数据查看器、订单与持仓详情及生命周期、脚本管理（版本、差异、试跑、启用/回滚/停用）                                                                                            |
+| `src/lib/treeview/`                                                             | 文件树（改自 svelte-treeview-dnd）                                                                                                                                                    |
+| `src/lib/netio.ts`、`common.ts`、`dateutil.ts`、`cursor.ts`                     | 请求封装与通用函数                                                                                                                                                                    |
+| `messages/`、`project.inlang/`                                                  | 语言文件与 inlang 项目                                                                                                                                                                |
+| `scripts/`                                                                      | `add-msg.mjs` 与导航、分页、审批对账等 node 测试                                                                                                                                      |
 
 ## 路由
 

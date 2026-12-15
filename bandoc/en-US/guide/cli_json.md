@@ -7,7 +7,7 @@ Machine-readable CLI output is a versioned contract: every document carries a `s
 | [Query envelope](#query-envelope) | `--json` | stdout | envelope `version` 1 |
 | [`validate`, `explain`](#bot-validate-explain-json) | `--json` | stdout (`data`) | 1 |
 | [`tool validate-config`](#bot-tool-validate-config-json) | `--json` | stdout (`data`) | 1 |
-| [`tool check-account`](#bot-tool-check-account-json) | `--json` | stdout (`data`) | 2 |
+| [`tool check-account`](#bot-tool-check-account-json) | `--json` | stdout (`data`) | 3 |
 | [`tool config-upgrade`](#bot-tool-config-upgrade-json) | `--json` | stdout (`data`) | 1 |
 | [`tool migrate-strategy`](#bot-tool-migrate-strategy-json) | `--json` | stdout (`data`) | 1 |
 | [`tool compare-orders`](#bot-tool-compare-orders-json) | `--json` | stdout (`data`) | 1 |
@@ -99,12 +99,12 @@ Exit status as `validate-config`: `0` all passed (skipped accounts or types do n
 
 ```json
 {"version":1,"data":{
-  "schema_version":2, "env":"prod", "selection":"all", "ok":false, "checked":1, "failed":1, "skipped":1,
+  "schema_version":3, "env":"prod", "selection":"all", "ok":false, "checked":1, "failed":1, "skipped":1,
   "accounts":[
     {"account":"main","venue":"binance","status":"failed","market_types":[
       {"market_type":"spot","markets":[],"status":"passed","trade_allowed":true,
        "summary":"main Trade:Yes …","errors":[],"warnings":[]},
-      {"market_type":"linear","markets":["crypto"],"status":"failed","position_mode":"oneway","margin_mode":"cross","trade_allowed":true,
+      {"market_type":"linear","markets":["crypto"],"status":"failed","position_mode":"oneway","position_policy":"oneway","margin_mode":"cross","trade_allowed":true,
        "summary":"main Trade:Yes …","errors":["Balance fetch failed: [Unauthorized] invalid key ***"],"warnings":[]}
     ]},
     {"account":"paper","venue":"binance","status":"skipped","reason":"no_credentials","market_types":[]}
@@ -128,6 +128,20 @@ Exit status as `validate-config`: `0` all passed (skipped accounts or types do n
 | `trade_allowed`, `withdraw_allowed`, `ip_any` | Permissions the venue reports; omitted when not reported (unknown is not false) |
 | `summary` | The one-line summary of the start-up log |
 | `errors[]`, `warnings[]` | Redacted single-line texts: every credential value of the configuration and connection strings are masked, no call stacks |
+
+Per market type of a contract session, `position_policy` is the `position_mode` setting of the account (`oneway`, `hedge` or `auto`) and `position_issue` is present when the reported `position_mode` does not satisfy it: `{code, message, policy, reported, switch_to, switchable}`, with `code` one of `position_mode_mismatch`, `position_mode_unsupported` or `position_mode_unknown`; the same text is also in `errors` as `[code] message`. `switchable` says the venue adapter can switch the account.
+
+## `bot tool position-mode --json`
+
+Switches the position mode of the exchange account, explicitly and only on request: `bot tool position-mode --account <name> --set oneway|hedge [--env prod|test]`. Use it with the bot of the account stopped (it takes no account lease); a running bot is switched from its Dashboard (board > Position mode), where the account owner runs the switch. The venue refuses while the account has open positions or open orders (error `open_positions_or_orders`), a key that may not change the mode gives `no_permission`, and a venue without the capability `unsupported`. After the switch the account is judged against its `position_mode` setting again.
+
+```json
+{"version":1,"data":{"schema_version":1,"switched":[
+  {"account":"main","venue":"binance","market_type":"linear","policy":"oneway","before":"hedge","after":"oneway","changed":true}
+]}}
+```
+
+Exit status: `0` the account now satisfies its setting, `2` it still does not (`issue` is set, as in `check-account`) or an argument error.
 
 ## `bot tool config-upgrade --json`
 

@@ -67,6 +67,7 @@ func advancedRules() map[string]advRule {
 		"min_listing_days":     {Kind: advIntRange, Lo: f64(-1), Hi: f64(10000)},
 		"min_age_bars":         {Kind: advIntRange, Lo: f64(-1), Hi: f64(10000)},
 		"always_include":       {Kind: advStrList},
+		"exclude_groups":       {Kind: advStrList},
 		"risk_window":          {Kind: advIntRange, Lo: f64(2), Hi: f64(10000)},
 		"shrinkage":            {Kind: advNumber, Lo: f64(0), Hi: f64(1)},
 		"risk_aversion":        {Kind: advNumber, Lo: f64(0), LoOpen: true},
@@ -101,7 +102,7 @@ func advancedRules() map[string]advRule {
 	for _, key := range strings.Fields("archive store history sender_lease_dir hub_socket path namespace live_provider funding_policy pit_policy " +
 		"source timeframe field version adjustment_version visibility_policy currency code_revision factor_plan_hash universe_version " +
 		"execution_mode latency_assumption name kind builder definition sampling option_expiry_source terminal_settlement_source " +
-		"paper_fill_model volatility_column beta_column id valuation settlement_currency") {
+		"paper_fill_model group volatility_column beta_column id valuation settlement_currency") {
 		rules[key] = advRule{Kind: advString}
 	}
 	for _, key := range strings.Fields("chunks labels snapshots investable reference tradable evaluation tracked") {
@@ -135,7 +136,7 @@ var (
 	instrumentKeys = strings.Fields("id version valuation option bond settlement_currency quantity_step contract_size price_tick money_scale min_steps min_notional expiry_ms calendar")
 
 	defaultModes     = strings.Fields("research weights events paper live trade backtest")
-	universeModes    = strings.Fields("rolling_liquid_top liquid_top static")
+	universeModes    = strings.Fields("rolling_liquid_top liquid_top members index_members static")
 	comboMethods     = strings.Fields("equal fixed history-ic history-rank-ic history-icir history-rank-icir history-ewma")
 	allocationMethod = strings.Fields("equal score fixed-notional inverse-volatility vol-target erc risk-parity hrp min-variance mean-variance")
 )
@@ -200,7 +201,7 @@ func advancedSections() []advSection {
 		{Name: "universe", Match: func(p string) bool {
 			return strings.HasSuffix(p, ".universe") || strings.HasSuffix(p, ".rolling_universe")
 		},
-			Keys: strings.Fields("mode top_n lookback_days lookback_bars min_listing_days min_age_bars reconstitute_days reconstitute_bars schedule always_include"), Modes: universeModes},
+			Keys: strings.Fields("mode top_n lookback_days lookback_bars min_listing_days min_age_bars reconstitute_days reconstitute_bars schedule always_include group exclude_groups"), Modes: universeModes},
 		{Name: "manifest", Match: has(".manifest"), Keys: strings.Fields("currency code_revision factor_plan_hash universe_version visibility_policy execution_mode latency_assumption static_universe combo portfolio labels parameters costs snapshots")},
 		{Name: "costs", Match: has(".costs"), Keys: strings.Fields("fee_rate slippage_rate funding_policy funding_apr")},
 		{Name: "chunk", Match: contains(".chunks["), Keys: strings.Fields("path from to")},

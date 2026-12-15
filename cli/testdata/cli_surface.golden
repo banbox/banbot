@@ -1187,6 +1187,18 @@ args=no,ok,ok,ok
   --json short="" type=bool default="false" hidden=false noopt="true" usage="emit a versioned JSON result on stdout"
   --no-env-expand short="" type=bool default="false" hidden=false noopt="true" usage="reject ${VAR} references in the configuration (env_expand_disabled) instead of reading the process environment"
   --out short="o" type=string default="" hidden=false noopt="" usage="write the converted tree to this directory and leave the inputs untouched"
+## banbot tool position-mode
+use="position-mode" short="switch the exchange account to one-way or hedge position mode (explicit, bot stopped)" aliases=[] hidden=false runnable=true
+args=ok,no,no,no
+  --account short="" type=string default="" hidden=false noopt="" usage="account to switch (required)"
+  --config short="" type=stringArray default="[]" hidden=false noopt="" usage="config path; may be repeated"
+  --config-data short="" type=string default="" hidden=false noopt="" usage="inline YAML config"
+  --datadir short="" type=string default="" hidden=false noopt="" usage="path to the data directory"
+  --env short="" type=string default="" hidden=false noopt="" usage="environment whose credentials are used: prod or test; default follows the configuration env"
+  --json short="" type=bool default="false" hidden=false noopt="true" usage="emit a versioned JSON result on stdout"
+  --no-default short="" type=bool default="false" hidden=false noopt="true" usage="ignore config.yml and config.local.yml"
+  --no-env-expand short="" type=bool default="false" hidden=false noopt="true" usage="reject ${VAR} references in the configuration (env_expand_disabled) instead of reading the process environment"
+  --set short="" type=string default="" hidden=false noopt="" usage="position mode to switch to: oneway or hedge (required)"
 ## banbot tool ranges
 use="ranges" short="show the stored data coverage of instruments" aliases=[] hidden=false runnable=true
 args=ok,no,no,no

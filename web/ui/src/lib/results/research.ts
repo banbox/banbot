@@ -1,7 +1,22 @@
 export type Point = [number, number];
 export type TimeWindow = [number, number];
 export type Line = { label: string; points: Point[] };
-export type Curve = { plots?: { labels?: string[]; real?: number[] }; dailyEquity?: Point[] };
+/**
+ * The parts of a backtest report (detail.json, /dev/bt_research_curve) the research views read. dailyReturns
+ * (rows of [UTC day end ms, simple return as a fraction]), annualDays and annualReturn* are computed by the
+ * backend (metrics.ObservationReturns, MeasuresByReturns); a report from before them lacks the fields.
+ */
+export type Curve = {
+	plots?: { labels?: string[]; real?: number[] };
+	dailyEquity?: Point[];
+	dailyReturns?: Point[] | null;
+	annualDays?: number;
+	annualDaysSource?: string;
+	annualReturnPct?: number | null;
+	annualReturnDays?: number;
+	annualReturnMethod?: string;
+	annualReturnReason?: string;
+};
 /** market: market label; venue: its data venue. */
 export type Benchmark = { symbol: string; venue: string; market: string; points: Point[] };
 

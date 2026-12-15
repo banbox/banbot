@@ -110,12 +110,12 @@ type Config struct {
 	PairMgr          *PairMgrConfig                    `yaml:"pairmgr,omitempty" mapstructure:"pairmgr" schema:"init" doc:"Pair manager: refresh schedule and rotation behavior of the selected pairs." doc_zh:"交易对管理：刷新计划与轮换行为"`
 	PairFilters      []*CommonPairFilter               `yaml:"pairlists,omitempty" mapstructure:"pairlists" doc:"Pair filters applied from top to bottom." doc_zh:"交易对过滤器，从上到下逐个应用"`
 	Accounts         map[string]*AccountConfig         `yaml:"accounts,omitempty" mapstructure:"accounts,omitempty" doc:"Trading accounts keyed by name; one account belongs to one trading venue." doc_zh:"交易账户，按名称；一个账户绑定一个交易场所"`
-	Database         *DatabaseConfig                   `yaml:"database,omitempty" mapstructure:"database" doc:"Database connection and tuning." doc_zh:"数据库配置"`
+	Database         *DatabaseConfig                   `yaml:"database,omitempty" mapstructure:"database" doc:"Database connection settings (url, pool size, backend type and QuestDB tuning) used by the data and order storage." doc_zh:"数据库连接配置（url、连接池大小、后端类型及 QuestDB 调优），行情与订单存储通过它连接"`
 	SpiderAddr       string                            `yaml:"spider_addr,omitempty" mapstructure:"spider_addr" schema:"default=127.0.0.1:6789" doc:"Address of the spider (data crawler) listener." doc_zh:"爬虫监听的端口和地址"`
 	IngressWorkers   int                               `yaml:"ingress_workers,omitempty" mapstructure:"ingress_workers" doc:"Workers of the live data ingress; every instrument is processed by one of them, in arrival order (default: number of CPUs, at most 64)." doc_zh:"实盘数据接入的 worker 数；每个品种固定由其中一个按到达顺序处理（默认 CPU 核数，最多 64）"`
 	APIServer        *APIServerConfig                  `yaml:"api_server,omitempty" mapstructure:"api_server" doc:"API server through which the robot is controlled externally." doc_zh:"供外部通过 api 控制机器人的服务"`
 	RPCChannels      map[string]map[string]interface{} `yaml:"rpc_channels,omitempty" mapstructure:"rpc_channels" doc:"Notification channels keyed by name (type: telegram, wework, ...)." doc_zh:"消息通知渠道，按名称"`
-	Mail             *MailConfig                       `yaml:"mail,omitempty" mapstructure:"mail" doc:"Mail sender settings." doc_zh:"发送邮件配置"`
+	Mail             *MailConfig                       `yaml:"mail,omitempty" mapstructure:"mail" doc:"SMTP account used to send notification mail to mail-type rpc_channels; ignored unless mail.enable is true." doc_zh:"发送通知邮件的 SMTP 账号，供 mail 类型的 rpc_channels 使用；mail.enable 为 true 才生效"`
 	Webhook          map[string]map[string]string      `yaml:"webhook,omitempty" mapstructure:"webhook" doc:"Webhook message settings keyed by message type." doc_zh:"发送消息的 webhook 配置"`
 	EntryGate        *EntryGateConfig                  `yaml:"entry_gate,omitempty" mapstructure:"entry_gate" doc:"Startup state of the account entry gate of every execution account (see POST /api/bot/open_gate)." doc_zh:"每个执行账户的开仓闸门启动状态（见 POST /api/bot/open_gate）"`
 	SignalPush       *SignalPushConfig                 `yaml:"signal_push,omitempty" mapstructure:"signal_push" doc:"Push filled live order legs to a bansite signal (copy trading); only for live env prod/test." doc_zh:"实盘订单成交后推送到 bansite 信号，供跟单使用"`
@@ -148,12 +148,12 @@ type EntryGateConfig struct {
 
 // The strategy to run, multiple strategies can be run at the same time 运行的策略，可以多个策略同时运行
 type RunPolicyConfig struct {
-	Name          string                        `yaml:"name" mapstructure:"name" schema:"required" doc:"Strategy name (a registered strategy, or the factor definition name)." doc_zh:"策略名"`
+	Name          string                        `yaml:"name" mapstructure:"name" schema:"required" doc:"Strategy name, required: a registered strategy, or the factor definition name; several policies may share a name and are then told apart as name, name_2, name_3 in order." doc_zh:"策略名，必填：已注册的策略名或 factor 定义名；多个策略项可同名，按顺序区分为 name、name_2、name_3"`
 	Markets       []string                      `yaml:"markets,omitempty,flow" mapstructure:"markets" doc:"Market labels the policy runs on; empty = every market." doc_zh:"策略运行的市场标签；为空 = 全部市场"` // market labels this policy runs on; empty = every market
 	Filters       []*CommonPairFilter           `yaml:"filters,omitempty" mapstructure:"filters" doc:"Pair filters applied to the instruments the policy selects." doc_zh:"应用于策略所选品种的过滤器"`
 	Universe      *UniverseConfig               `yaml:"universe,omitempty" mapstructure:"universe" doc:"Universe overriding the one of the policy markets." doc_zh:"覆盖所属市场的品种池"` // overrides the universe of the policy's markets
 	RunTimeframes []string                      `yaml:"run_timeframes,omitempty,flow" mapstructure:"run_timeframes" doc:"Timeframes this policy may run." doc_zh:"策略允许运行的周期"`
-	RefineTF      interface{}                   `yaml:"refine_tf" mapstructure:"refine_tf" doc:"Refinement timeframe (string or list) used to refine entries and exits." doc_zh:"精细化周期"`
+	RefineTF      interface{}                   `yaml:"refine_tf" mapstructure:"refine_tf" doc:"Refinement timeframe used to trade a bar on a finer timeframe: a unit-suffixed timeframe such as 5m is used as is; a number or range of ratios such as 3 or 2-4 splits the run timeframe into that many sub-bars; empty = no refinement (1m runs are never refined)." doc_zh:"精细化周期：带单位的周期（如 5m）原样使用；数字或区间比例（如 3、2-4）表示把运行周期拆成相应份数的子周期；为空不精细化（1m 周期不会被精细化）"`
 	MaxPair       int                           `yaml:"max_pair,omitempty" mapstructure:"max_pair" schema:"min=0" doc:"Maximum pairs traded by the policy." doc_zh:"策略最多交易的品种数"`
 	MaxOpen       int                           `yaml:"max_open,omitempty" mapstructure:"max_open" schema:"min=0" doc:"Maximum open orders of the policy." doc_zh:"策略最大未平仓订单数"`
 	MaxSimulOpen  int                           `yaml:"max_simul_open,omitempty" mapstructure:"max_simul_open" schema:"min=0" doc:"Maximum orders opened on one bar." doc_zh:"单根 bar 最大同时开单数"`
@@ -161,12 +161,12 @@ type RunPolicyConfig struct {
 	MinTfScore    *float64                      `yaml:"min_tf_score,omitempty" mapstructure:"min_tf_score" doc:"Overrides TradeStrat.MinTfScore; 0 keeps every scored pair." doc_zh:"覆盖 TradeStrat.MinTfScore，0 保留所有评分的品种"` // overrides TradeStrat.MinTfScore; 0 keeps every scored pair
 	StakeRate     float64                       `yaml:"stake_rate,omitempty" mapstructure:"stake_rate" schema:"min=0" doc:"Multiple of the order amount for this policy." doc_zh:"本策略开单金额倍数"`
 	Dirt          string                        `yaml:"dirt,omitempty" mapstructure:"dirt" schema:"enum=long|short|any" doc:"Direction restriction: long, short or any (default)." doc_zh:"方向限制：long、short、any（默认）"`
-	StopLoss      interface{}                   `yaml:"stop_loss,omitempty" mapstructure:"stop_loss" doc:"Stop loss (number as a fraction, or a map)." doc_zh:"止损"`
-	StratPerf     *StratPerfConfig              `yaml:"strat_perf,omitempty" mapstructure:"strat_perf" doc:"Performance based sizing for this policy." doc_zh:"按表现调整仓位"`
-	Pairs         []string                      `yaml:"pairs,omitempty,flow" mapstructure:"pairs" doc:"Pairs the policy trades." doc_zh:"策略交易的品种"`
+	StopLoss      interface{}                   `yaml:"stop_loss,omitempty" mapstructure:"stop_loss" doc:"Default stop loss as a fraction of the entry price, without leverage: a number such as 0.05 or a string such as 5%; must be > 0, and a stop given on an individual order wins. A map is not accepted." doc_zh:"默认止损比例（相对入场价、不含杠杆）：数字如 0.05 或字符串如 5%，须大于 0，单笔订单自带的止损优先；不支持 map"`
+	StratPerf     *StratPerfConfig              `yaml:"strat_perf,omitempty" mapstructure:"strat_perf" doc:"Performance based sizing for this policy only; takes precedence over the top-level strat_perf. See strat_perf." doc_zh:"仅对本策略生效的按表现调整仓位，优先于顶层 strat_perf，参数含义见 strat_perf"`
+	Pairs         []string                      `yaml:"pairs,omitempty,flow" mapstructure:"pairs" doc:"Pairs this policy trades, such as BTC/USDT; when set the policy ignores the market universe and pairlists and the top-level pairs; empty = fall back to the top-level pairs or the universe." doc_zh:"本策略交易的品种，如 BTC/USDT；设置后不再使用市场 universe、pairlists 与顶层 pairs；为空则回退到顶层 pairs 或 universe"`
 	Roll          string                        `yaml:"roll,omitempty" mapstructure:"roll" schema:"enum=auto|manual|close_only hint" doc:"Position policy at a contract roll: auto (default), manual or close_only." doc_zh:"合约换月时的持仓策略"` // position policy at a contract roll: auto (default) / manual / close_only
-	Params        map[string]float64            `yaml:"params,omitempty" mapstructure:"params" doc:"Strategy parameters (name -> number)." doc_zh:"策略参数"`
-	PairParams    map[string]map[string]float64 `yaml:"pair_params,omitempty" mapstructure:"pair_params" doc:"Per-pair parameter overrides keyed market@symbol or symbol." doc_zh:"按品种覆盖参数"`
+	Params        map[string]float64            `yaml:"params,omitempty" mapstructure:"params" doc:"Strategy parameters, name -> number, read by the strategy through its params accessors; names the strategy does not declare are still passed through." doc_zh:"策略参数，名称 -> 数值，策略通过参数接口读取；策略未声明的名称也会原样传入"`
+	PairParams    map[string]map[string]float64 `yaml:"pair_params,omitempty" mapstructure:"pair_params" doc:"Parameters for one instrument, keyed market@symbol (market is the market label, e.g. spot@BTC/USDT) or the bare symbol; market@symbol wins. A matching entry replaces params entirely for that instrument, it is not merged." doc_zh:"按品种覆盖参数，键为 market@symbol（market 为市场标签，如 spot@BTC/USDT）或纯 symbol，前者优先；命中的条目整体替换该品种的 params，不与 params 合并"`
 	// Engine selects the engine that runs the policy: time_series (default) or factor. Only an explicit
 	// engine opts into the id/account/capital_weight/factor semantics; a policy without one keeps its open More map.
 	Engine         string   `yaml:"engine,omitempty" mapstructure:"engine" schema:"enum=time_series|factor hint" doc:"Engine running the policy: time_series (default), factor, or the name of an engine the running binary registered; any other value is rejected (the key is reserved, strategy parameters go under params). An explicit engine enables id/account/capital_weight/factor keys." doc_zh:"运行引擎：time_series（默认）、factor，或运行的二进制注册的引擎名；其他值会被拒绝（该键保留，策略参数写在 params 下）"`
@@ -192,15 +192,15 @@ type BadParamError struct {
 }
 
 type BtInLiveConfig struct {
-	Cron   string   `yaml:"cron" mapstructure:"cron"`
-	Acount string   `yaml:"account" mapstructure:"account"`
-	MailTo []string `yaml:"mail_to" mapstructure:"mail_to"`
+	Cron   string   `yaml:"cron" mapstructure:"cron" doc:"Removed feature: only a warning is logged when set." doc_zh:"已删除功能：设置后仅记录告警"`
+	Acount string   `yaml:"account" mapstructure:"account" doc:"Removed feature: ignored." doc_zh:"已删除功能：被忽略"`
+	MailTo []string `yaml:"mail_to" mapstructure:"mail_to" doc:"Removed feature: ignored." doc_zh:"已删除功能：被忽略"`
 }
 
 // SignalPushConfig pushes filled live order legs to a bansite signal (copy trading).
 // SignalPushConfig 把实盘订单成交腿推送到bansite信号（用于跟单）
 type SignalPushConfig struct {
-	Enable       bool     `yaml:"enable" mapstructure:"enable" doc:"Enable signal push." doc_zh:"启用信号推送"`
+	Enable       bool     `yaml:"enable" mapstructure:"enable" doc:"Push filled order legs of a real-money live run to bansite signals for copy trading; needs secret, and is never active in backtests or dry_run." doc_zh:"把实盘（非回测、非 dry_run）订单成交腿推送到 bansite 信号用于跟单；需配置 secret"`
 	Addr         string   `yaml:"addr,omitempty" mapstructure:"addr" doc:"BanConn address, default www.banbot.site:6788." doc_zh:"BanConn 地址"`                                                                   // BanConn address, default www.banbot.site:6788
 	Secret       string   `yaml:"secret,omitempty" mapstructure:"secret" doc:"Signal secret issued by bansite." doc_zh:"bansite 签发的信号密钥"`                                                                        // signal secret issued by bansite
 	Accounts     []string `yaml:"accounts,omitempty,flow" mapstructure:"accounts" doc:"Only push these accounts; empty = all." doc_zh:"只推送这些账户；为空 = 全部"`                                                         // only push these accounts, empty=all
@@ -209,7 +209,7 @@ type SignalPushConfig struct {
 }
 
 type StratPerfConfig struct {
-	Enable    bool    `yaml:"enable" mapstructure:"enable" doc:"Enable performance based sizing." doc_zh:"启用"`
+	Enable    bool    `yaml:"enable" mapstructure:"enable" doc:"Scale the order size of each strategy job by its recent performance score; the policy-level strat_perf wins over the top-level one, and nothing is scaled while either is absent or disabled." doc_zh:"按每个策略任务的近期表现评分缩放开单金额；策略级 strat_perf 优先于顶层，缺省或未启用时不缩放"`
 	MinOdNum  int     `yaml:"min_od_num,omitempty" mapstructure:"min_od_num" doc:"Minimum orders before the performance counts (min 5)." doc_zh:"参与评估的最少订单数（最小 5）"`
 	MaxOdNum  int     `yaml:"max_od_num,omitempty" mapstructure:"max_od_num" doc:"Maximum orders considered (default 30, min 8)." doc_zh:"评估使用的最大订单数（默认30，最小8）"`
 	MinJobNum int     `yaml:"min_job_num,omitempty" mapstructure:"min_job_num" doc:"Minimum jobs (default 10, min 7)." doc_zh:"最少 job 数（默认10，最小7）"`
@@ -219,7 +219,7 @@ type StratPerfConfig struct {
 
 type DatabaseConfig struct {
 	Url            string  `yaml:"url,omitempty" mapstructure:"url" doc:"Connection URL (postgres://... for QuestDB PGWire or TimescaleDB)." doc_zh:"数据库连接 URL"`
-	MaxPoolSize    int     `yaml:"max_pool_size,omitempty" mapstructure:"max_pool_size" schema:"min=0" doc:"Maximum pooled connections." doc_zh:"最大连接池大小"`
+	MaxPoolSize    int     `yaml:"max_pool_size,omitempty" mapstructure:"max_pool_size" schema:"min=0" doc:"Maximum pooled database connections; 0 = max(40, 4 x CPU cores). Values below 30 log a warning because batch downloads can exhaust the pool." doc_zh:"数据库连接池最大连接数；0 即 max(40, 4 倍 CPU 核数)；低于 30 会告警，批量下载时可能耗尽连接"`
 	AutoCreate     bool    `yaml:"auto_create" mapstructure:"auto_create" doc:"Create the database/schema when missing." doc_zh:"不存在时自动创建数据库"`
 	Migrate        bool    `yaml:"migrate,omitempty" mapstructure:"migrate" doc:"Allow schema upgrade steps that delete, drop or rename existing data; without it such a step stops the start-up (see tool db-migrate --plan)." doc_zh:"允许删除/丢弃/重命名既有数据的升级步骤；未开启时遇到此类步骤会中止启动（先用 tool db-migrate --plan 查看）"`
 	DbType         string  `yaml:"db_type,omitempty" mapstructure:"db_type" schema:"enum=questdb|timescale hint" doc:"questdb or timescale; auto-detected when empty." doc_zh:"questdb 或 timescale，省略时自动探测"`                                                                // "questdb" or "timescale"; auto-detected when empty
@@ -230,14 +230,14 @@ type DatabaseConfig struct {
 }
 
 type APIServerConfig struct {
-	Enable                       bool            `yaml:"enable" mapstructure:"enable" doc:"Enable the API server." doc_zh:"启用 API 服务"`                                                        // Whether to enable 是否启用
-	BindIPAddr                   string          `yaml:"bind_ip" mapstructure:"bind_ip" doc:"Bind address; 0.0.0.0 exposes it to the public network." doc_zh:"绑定地址，0.0.0.0 表示暴露到公网"`          // Binding address, 0.0.0.0 means exposed to the public network 绑定地址，0.0.0.0表示暴露到公网
-	Port                         int             `yaml:"port" mapstructure:"port" schema:"min=0 max=65535" doc:"Local listening port." doc_zh:"本地监听端口"`                                       // LOCAL LISTENING PORT 本地监听端口
-	Verbosity                    string          `yaml:"verbosity" mapstructure:"verbosity" doc:"Detail level of API responses." doc_zh:"详细程度"`                                               // Detail level 详细程度
-	JWTSecretKey                 string          `yaml:"jwt_secret_key,omitempty" mapstructure:"jwt_secret_key" doc:"Key used to sign tokens." doc_zh:"用于签名 token 的密钥"`                       // Key used for password encryption 用于密码加密的密钥
-	CORSOrigins                  []string        `yaml:"CORS_origins,flow" mapstructure:"CORS_origins" doc:"Origins allowed to access the API (banweb address)." doc_zh:"允许访问的来源（banweb 地址）"` // When accessing banweb, you need to add the address of banweb here to allow access. banweb访问时，要这里添加banweb的地址放行
-	Users                        []*UserConfig   `yaml:"users" mapstructure:"users" doc:"Login users." doc_zh:"登录用户"`                                                                         // Login user 登录用户
-	MCP                          LiveMCPConfig   `yaml:"mcp,omitempty" mapstructure:"mcp" doc:"MCP settings of the API server." doc_zh:"MCP 设置"`
+	Enable                       bool            `yaml:"enable" mapstructure:"enable" doc:"Enable the API server." doc_zh:"启用 API 服务"`                                                                                                                                                                                                                                                                                             // Whether to enable 是否启用
+	BindIPAddr                   string          `yaml:"bind_ip" mapstructure:"bind_ip" doc:"Bind address; 0.0.0.0 exposes it to the public network." doc_zh:"绑定地址，0.0.0.0 表示暴露到公网"`                                                                                                                                                                                                                                               // Binding address, 0.0.0.0 means exposed to the public network 绑定地址，0.0.0.0表示暴露到公网
+	Port                         int             `yaml:"port" mapstructure:"port" schema:"min=0 max=65535" doc:"TCP port the API server listens on, joined with bind_ip (bind_ip:port)." doc_zh:"API 服务监听的 TCP 端口，与 bind_ip 组成监听地址 bind_ip:port"`                                                                                                                                                                                  // LOCAL LISTENING PORT 本地监听端口
+	Verbosity                    string          `yaml:"verbosity" mapstructure:"verbosity" doc:"Reserved: the server does not read it." doc_zh:"保留字段：服务端不读取该值"`                                                                                                                                                                                                                                                                   // Detail level 详细程度
+	JWTSecretKey                 string          `yaml:"jwt_secret_key,omitempty" mapstructure:"jwt_secret_key" doc:"Key used to sign tokens." doc_zh:"用于签名 token 的密钥"`                                                                                                                                                                                                                                                            // Key used for password encryption 用于密码加密的密钥
+	CORSOrigins                  []string        `yaml:"CORS_origins,flow" mapstructure:"CORS_origins" doc:"Origins allowed to access the API (banweb address)." doc_zh:"允许访问的来源（banweb 地址）"`                                                                                                                                                                                                                                      // When accessing banweb, you need to add the address of banweb here to allow access. banweb访问时，要这里添加banweb的地址放行
+	Users                        []*UserConfig   `yaml:"users" mapstructure:"users" doc:"Dashboard / API login users; accounts with api_server credentials are added as users automatically. Each needs pwd_hash (bcrypt, preferred) or pwd (plaintext, logged as a warning); a user without either cannot log in." doc_zh:"Dashboard / API 登录用户；配置了 api_server 口令的账户会自动作为用户加入；每个用户需 pwd_hash（bcrypt，推荐）或 pwd（明文，会告警），两者都没有则无法登录"` // Login user 登录用户
+	MCP                          LiveMCPConfig   `yaml:"mcp,omitempty" mapstructure:"mcp" doc:"MCP endpoint and approval settings of the API server; MCP is off unless mcp.enable is true." doc_zh:"API 服务的 MCP 入口与审批设置；mcp.enable 为 true 才开启"`
 	AllowUnauthenticatedChartAPI bool            `yaml:"allow_unauthenticated_chart_api,omitempty" mapstructure:"allow_unauthenticated_chart_api" doc:"Allow the chart API without login." doc_zh:"允许未登录访问图表接口"`
 	Turnstile                    TurnstileConfig `yaml:"turnstile,omitempty" mapstructure:"turnstile" doc:"Cloudflare Turnstile on the login endpoint." doc_zh:"登录接口的 Cloudflare Turnstile"`
 	// PowCaptcha is the built-in proof-of-work login captcha (no registration, no third-party service); mutually exclusive with Turnstile.
@@ -254,107 +254,107 @@ type APIServerConfig struct {
 
 // LoginGuardConfig tunes the in-process login rate limiter and exponential lockout.
 type LoginGuardConfig struct {
-	MaxFailures    int `yaml:"max_failures,omitempty" mapstructure:"max_failures"`           // failures within the window before lockout, default 5
-	WindowSeconds  int `yaml:"window_seconds,omitempty" mapstructure:"window_seconds"`       // failure counting window, default 900
-	LockSeconds    int `yaml:"lock_seconds,omitempty" mapstructure:"lock_seconds"`           // first lock duration, doubles each time, default 30
-	MaxLockSeconds int `yaml:"max_lock_seconds,omitempty" mapstructure:"max_lock_seconds"`   // lock duration cap, default 3600
-	GlobalPerMin   int `yaml:"global_per_minute,omitempty" mapstructure:"global_per_minute"` // site-wide login attempts per minute, default 120
+	MaxFailures    int `yaml:"max_failures,omitempty" mapstructure:"max_failures" doc:"Failures within the window before an IP or user is locked out; 0 = 5." doc_zh:"窗口内失败多少次后锁定 IP 或用户；0=5"`                                     // failures within the window before lockout, default 5
+	WindowSeconds  int `yaml:"window_seconds,omitempty" mapstructure:"window_seconds" doc:"Failure counting window in seconds; 0 = 900." doc_zh:"失败计数窗口（秒）；0=900"`                                                                 // failure counting window, default 900
+	LockSeconds    int `yaml:"lock_seconds,omitempty" mapstructure:"lock_seconds" doc:"First lock duration in seconds, doubled with each further lockout; 0 = 30." doc_zh:"首次锁定时长（秒），之后每次锁定翻倍；0=30"`                               // first lock duration, doubles each time, default 30
+	MaxLockSeconds int `yaml:"max_lock_seconds,omitempty" mapstructure:"max_lock_seconds" doc:"Cap of the lock duration in seconds (raised to lock_seconds if smaller); 0 = 3600." doc_zh:"锁定时长上限（秒，小于 lock_seconds 时取后者）；0=3600"` // lock duration cap, default 3600
+	GlobalPerMin   int `yaml:"global_per_minute,omitempty" mapstructure:"global_per_minute" doc:"Site-wide login attempts allowed per minute; 0 = 120." doc_zh:"全站每分钟允许的登录尝试数；0=120"`                                              // site-wide login attempts per minute, default 120
 }
 
 // PowCaptchaConfig tunes the built-in proof-of-work login captcha; zero values use defaults.
 type PowCaptchaConfig struct {
-	Enable             bool `yaml:"enable" mapstructure:"enable"`
-	MaxNumber          int  `yaml:"max_number,omitempty" mapstructure:"max_number"`                     // base difficulty: client tries 0..max_number, default 300000, range [1000, 5000000]
-	TTLSeconds         int  `yaml:"ttl_seconds,omitempty" mapstructure:"ttl_seconds"`                   // challenge validity, default 120, range [30, 600]
-	ChallengePerMinute int  `yaml:"challenge_per_minute,omitempty" mapstructure:"challenge_per_minute"` // challenges issued per client IP per minute, default 30
+	Enable             bool `yaml:"enable" mapstructure:"enable" doc:"Enable the built-in proof-of-work login captcha; exclusive with turnstile." doc_zh:"启用内置工作量证明登录验证码；与 turnstile 互斥"`
+	MaxNumber          int  `yaml:"max_number,omitempty" mapstructure:"max_number" doc:"Base difficulty: the client tries numbers 0..max_number, range [1000, 5000000]; 0 = 300000. Repeatedly failing IPs get it doubled, up to 8x." doc_zh:"基础难度：客户端尝试 0..max_number，范围 [1000, 5000000]；0=300000；持续失败的 IP 自动翻倍，最多 8 倍"` // base difficulty: client tries 0..max_number, default 300000, range [1000, 5000000]
+	TTLSeconds         int  `yaml:"ttl_seconds,omitempty" mapstructure:"ttl_seconds" doc:"Challenge validity in seconds, range [30, 600]; 0 = 120." doc_zh:"题目有效期（秒），范围 [30, 600]；0=120"`                                                                                                                                 // challenge validity, default 120, range [30, 600]
+	ChallengePerMinute int  `yaml:"challenge_per_minute,omitempty" mapstructure:"challenge_per_minute" doc:"Challenges issued per client IP per minute; 0 = 30." doc_zh:"每个客户端 IP 每分钟可领取的题目数；0=30"`                                                                                                                       // challenges issued per client IP per minute, default 30
 }
 
 // TurnstileConfig enables Cloudflare Turnstile (free CAPTCHA) on the login endpoint.
 // 在登录接口启用 Cloudflare Turnstile（免费验证码）。
 type TurnstileConfig struct {
-	Enable    bool   `yaml:"enable" mapstructure:"enable"`
-	SiteKey   string `yaml:"site_key,omitempty" mapstructure:"site_key"`     // public key rendered in the login page 登录页使用的公开站点密钥
-	SecretKey string `yaml:"secret_key,omitempty" mapstructure:"secret_key"` // server-side secret used to verify tokens 服务端校验用的密钥
-	SecretEnv string `yaml:"secret_env,omitempty" mapstructure:"secret_env"` // environment variable holding the secret, preferred over secret_key 存放密钥的环境变量名，优先于 secret_key
+	Enable    bool   `yaml:"enable" mapstructure:"enable" doc:"Enable Cloudflare Turnstile on login; exclusive with pow_captcha and needs site_key plus a secret." doc_zh:"在登录接口启用 Cloudflare Turnstile；与 pow_captcha 互斥，需 site_key 与密钥"`
+	SiteKey   string `yaml:"site_key,omitempty" mapstructure:"site_key" doc:"Public site key rendered on the login page; required when enabled." doc_zh:"登录页使用的公开站点密钥；启用时必填"`                                          // public key rendered in the login page 登录页使用的公开站点密钥
+	SecretKey string `yaml:"secret_key,omitempty" mapstructure:"secret_key" doc:"Server-side secret used to verify tokens; secret_env wins when that variable is set." doc_zh:"服务端校验令牌用的密钥；secret_env 指向的环境变量非空时以其为准"` // server-side secret used to verify tokens 服务端校验用的密钥
+	SecretEnv string `yaml:"secret_env,omitempty" mapstructure:"secret_env" doc:"Environment variable holding the secret, preferred over secret_key." doc_zh:"存放密钥的环境变量名，优先于 secret_key"`                              // environment variable holding the secret, preferred over secret_key 存放密钥的环境变量名，优先于 secret_key
 }
 
 type LiveMCPConfig struct {
-	Enable bool   `yaml:"enable" mapstructure:"enable"`
-	Level  string `yaml:"level,omitempty" mapstructure:"level"`
+	Enable bool   `yaml:"enable" mapstructure:"enable" doc:"Enable the live MCP endpoint and dashboard assistant tools; off by default." doc_zh:"启用实盘 MCP 入口与仪表盘助手工具，默认关闭"`
+	Level  string `yaml:"level,omitempty" mapstructure:"level" doc:"Global ceiling of MCP tool level: read / operate / trade; empty or unknown = read. The effective level is the lower of this and the user mcp_level." doc_zh:"MCP 工具级别全局上限：read / operate / trade，为空或未知值按 read；实际级别取它与用户 mcp_level 的较低者"`
 	// AllowRealAccount lets approvals operate a real (non dry_run) account. Default false. It only takes effect when
 	// approvals.enable and a single tradable account are all satisfied, and every
 	// rule carries the hard limits checked by LiveMCPApprovalRule.ValidateReal.
 	// 允许审批流操作真实账户，默认关闭；还需 approvals.enable 与单账户同时满足。
-	AllowRealAccount bool                  `yaml:"allow_real_account,omitempty" mapstructure:"allow_real_account"`
-	Approvals        LiveMCPApprovalConfig `yaml:"approvals,omitempty" mapstructure:"approvals"`
-	GatewayRead      *GatewayReadConfig    `yaml:"gateway_read,omitempty" mapstructure:"gateway_read"`
-	GatewayLink      *GatewayLinkConfig    `yaml:"gateway_link,omitempty" mapstructure:"gateway_link"`
+	AllowRealAccount bool                  `yaml:"allow_real_account,omitempty" mapstructure:"allow_real_account" doc:"Allow approvals to operate a real (non dry_run) account; needs mcp.enable, approvals.enable and exactly one tradable account, and every rule must carry the real-account hard limits." doc_zh:"允许审批流操作真实（非 dry_run）账户；还需 mcp.enable、approvals.enable、仅一个可交易账户，且每条规则带齐真实账户的硬性限额"`
+	Approvals        LiveMCPApprovalConfig `yaml:"approvals,omitempty" mapstructure:"approvals" doc:"Write-operation approval settings (rules, kill switch, slippage buffer)." doc_zh:"写操作审批配置（规则、阻断开关、滑点缓冲）"`
+	GatewayRead      *GatewayReadConfig    `yaml:"gateway_read,omitempty" mapstructure:"gateway_read" doc:"Dedicated read-only entry for a fleet gateway; needs a credential separate from jwt_secret_key and a bound account." doc_zh:"供多机器人网关只读访问的专用入口；需与 jwt_secret_key 不同的凭据，且机器人绑定单个账户"`
+	GatewayLink      *GatewayLinkConfig    `yaml:"gateway_link,omitempty" mapstructure:"gateway_link" doc:"Make the robot dial out to a fleet gateway over WebSocket; one node serves one runtime-bound account." doc_zh:"让机器人主动通过 WebSocket 连接多机器人网关；一个节点对应一个运行时绑定账户"`
 }
 
 type LiveMCPApprovalConfig struct {
-	Enable  bool                  `yaml:"enable" mapstructure:"enable"`
-	Blocked bool                  `yaml:"blocked,omitempty" mapstructure:"blocked"`
-	Node    string                `yaml:"node" mapstructure:"node"`
-	Rules   []LiveMCPApprovalRule `yaml:"rules" mapstructure:"rules"`
+	Enable  bool                  `yaml:"enable" mapstructure:"enable" doc:"Open approval requests for MCP write tools; needs node and rules." doc_zh:"开放 MCP 写工具的审批申请；需配置 node 与规则"`
+	Blocked bool                  `yaml:"blocked,omitempty" mapstructure:"blocked" doc:"Block new requests and approvals; creating mcp-approvals.block in the data dir does the same at runtime." doc_zh:"阻止新申请和批准；运行期间在数据目录创建 mcp-approvals.block 同样生效"`
+	Node    string                `yaml:"node" mapstructure:"node" doc:"Stable node id, 1-64 ASCII letters, digits, underscore or hyphen; required when approvals are enabled." doc_zh:"稳定的节点标识，1-64 个 ASCII 字母、数字、下划线或连字符；启用审批时必填"`
+	Rules   []LiveMCPApprovalRule `yaml:"rules" mapstructure:"rules" doc:"Approval rules; exactly one per (account, principal) pair." doc_zh:"审批规则列表；每个 (account, principal) 组合恰好一条"`
 	// SlippageBuffer is added to estimated notionals (price * (1+buffer)). 0 means none on dry_run and 0.005 on real accounts.
-	SlippageBuffer float64 `yaml:"slippage_buffer,omitempty" mapstructure:"slippage_buffer"`
+	SlippageBuffer float64 `yaml:"slippage_buffer,omitempty" mapstructure:"slippage_buffer" doc:"Price buffer added to estimated notionals (price * (1+buffer)), range [0, 0.1]; 0 = none on dry_run and 0.005 on real accounts." doc_zh:"估算名义金额时的价格缓冲（价格 × (1+缓冲)），范围 [0, 0.1]；0 表示 dry_run 不加、真实账户取 0.005"`
 	// MaxConsecutiveFailures trips the kill switch after N failed/unknown dispatches in a row. 0 means 3 on real accounts and off on dry_run.
-	MaxConsecutiveFailures int `yaml:"max_consecutive_failures,omitempty" mapstructure:"max_consecutive_failures"`
+	MaxConsecutiveFailures int `yaml:"max_consecutive_failures,omitempty" mapstructure:"max_consecutive_failures" doc:"Trip the kill switch after N failed or unknown dispatches in a row; 0 = 3 on real accounts and off on dry_run." doc_zh:"连续 N 次下发失败/结果未知后触发阻断；0 表示真实账户取 3、dry_run 关闭"`
 }
 
 type LiveMCPApprovalRule struct {
-	Principal     string             `yaml:"principal" mapstructure:"principal"`
-	Account       string             `yaml:"account" mapstructure:"account"`
-	Actions       []string           `yaml:"actions" mapstructure:"actions"`
-	Pairs         []string           `yaml:"pairs" mapstructure:"pairs"`
-	Strategies    []string           `yaml:"strategies" mapstructure:"strategies"`
-	MaxOrder      map[string]float64 `yaml:"max_order" mapstructure:"max_order"`
-	MaxCumulative map[string]float64 `yaml:"max_cumulative" mapstructure:"max_cumulative"`
-	MaxCalls      int                `yaml:"max_calls" mapstructure:"max_calls"`
-	MaxInFlight   int                `yaml:"max_in_flight" mapstructure:"max_in_flight"`
+	Principal     string             `yaml:"principal" mapstructure:"principal" doc:"API login user name of the requester the rule applies to." doc_zh:"规则适用的申请人（API 登录用户名）"`
+	Account       string             `yaml:"account" mapstructure:"account" doc:"Account the rule applies to." doc_zh:"规则适用的账户名（accounts 中的键）"`
+	Actions       []string           `yaml:"actions" mapstructure:"actions" doc:"Allowed actions: pause_entries, resume_entries, close_order, close_all_orders, force_enter, set_job_params, enable_job, disable_job." doc_zh:"允许的动作：pause_entries、resume_entries、close_order、close_all_orders、force_enter、set_job_params、enable_job、disable_job"`
+	Pairs         []string           `yaml:"pairs" mapstructure:"pairs" doc:"Exact pairs the requester may act on." doc_zh:"申请人可操作的确切品种白名单"`
+	Strategies    []string           `yaml:"strategies" mapstructure:"strategies" doc:"Exact strategy names the requester may act on." doc_zh:"申请人可操作的确切策略名白名单"`
+	MaxOrder      map[string]float64 `yaml:"max_order" mapstructure:"max_order" doc:"Per-target notional cap by currency (quote currency for closes, legal for manual entries); required positive for notional actions." doc_zh:"单个目标的名义金额上限，按币种（平仓用品种报价币，手动入场用 legal）；涉及名义金额的动作须设为正数"`
+	MaxCumulative map[string]float64 `yaml:"max_cumulative" mapstructure:"max_cumulative" doc:"Cap by currency on the summed preview notional of dispatches in the past hour." doc_zh:"过去一小时内占用派发额度的预览名义金额之和上限，按币种"`
+	MaxCalls      int                `yaml:"max_calls" mapstructure:"max_calls" doc:"Cap on requests and on dispatches in the past hour (1-600)." doc_zh:"过去一小时内申请数与派发数各自的上限（1-600）"`
+	MaxInFlight   int                `yaml:"max_in_flight" mapstructure:"max_in_flight" doc:"Cap on dispatches without a recorded result yet (1-8)." doc_zh:"尚未记录结果的派发数上限（1-8）"`
 	// ValidFrom/ValidUntil bound the rule in time (RFC3339). ValidUntil is mandatory on real accounts (at most 30 days ahead).
-	ValidFrom  string `yaml:"valid_from,omitempty" mapstructure:"valid_from"`
-	ValidUntil string `yaml:"valid_until,omitempty" mapstructure:"valid_until"`
+	ValidFrom  string `yaml:"valid_from,omitempty" mapstructure:"valid_from" doc:"RFC3339 time the rule starts to apply; empty = already active." doc_zh:"规则生效时间（RFC3339），为空=立即生效"`
+	ValidUntil string `yaml:"valid_until,omitempty" mapstructure:"valid_until" doc:"RFC3339 time the rule expires; required on real accounts and at most 30 days after loading." doc_zh:"规则失效时间（RFC3339）；真实账户必填，且不得超过加载时刻起 30 天"`
 	// ReduceOnly restricts the rule to position-reducing actions (close_*, pause_entries, disable_job).
-	ReduceOnly bool `yaml:"reduce_only,omitempty" mapstructure:"reduce_only"`
+	ReduceOnly bool `yaml:"reduce_only,omitempty" mapstructure:"reduce_only" doc:"Restrict the rule to position-reducing actions (pause_entries, close_order, close_all_orders, disable_job)." doc_zh:"仅允许减仓类动作（pause_entries、close_order、close_all_orders、disable_job）"`
 	// DailyMaxCalls/DailyMaxNotional cap dispatches per UTC day, checked in the same store transaction as the dispatch claim.
-	DailyMaxCalls    int                `yaml:"daily_max_calls,omitempty" mapstructure:"daily_max_calls"`
-	DailyMaxNotional map[string]float64 `yaml:"daily_max_notional,omitempty" mapstructure:"daily_max_notional"`
+	DailyMaxCalls    int                `yaml:"daily_max_calls,omitempty" mapstructure:"daily_max_calls" doc:"Cap on dispatches per UTC day, checked together with the dispatch claim; required positive on real accounts." doc_zh:"每个 UTC 日的派发次数上限，与派发占位在同一事务检查；真实账户须为正数"`
+	DailyMaxNotional map[string]float64 `yaml:"daily_max_notional,omitempty" mapstructure:"daily_max_notional" doc:"Cap on notional per UTC day by currency; required positive on real accounts." doc_zh:"每个 UTC 日的名义金额上限，按币种；真实账户须为正数"`
 	// AllowSymbols is an optional extra whitelist of pairs on top of Pairs.
-	AllowSymbols []string `yaml:"allow_symbols,omitempty" mapstructure:"allow_symbols"`
+	AllowSymbols []string `yaml:"allow_symbols,omitempty" mapstructure:"allow_symbols" doc:"Optional extra pair whitelist on top of pairs; when set, a target pair must also be listed here." doc_zh:"在 pairs 之上的额外品种白名单；设置后目标品种还须在此列出"`
 	// AllowParams optionally narrows set_job_params: only listed names, within [min,max] (and the strategy's declared range).
-	AllowParams map[string]ParamRange `yaml:"allow_params,omitempty" mapstructure:"allow_params"`
+	AllowParams map[string]ParamRange `yaml:"allow_params,omitempty" mapstructure:"allow_params" doc:"Optional narrowing of set_job_params: only the listed parameter names, within [min, max] (and the strategy declared range)." doc_zh:"限定 set_job_params 可改的参数名及闭区间 [min, max]（同时受策略声明范围约束）"`
 }
 
 // ParamRange is an inclusive numeric interval.
 type ParamRange struct {
-	Min float64 `yaml:"min" mapstructure:"min"`
-	Max float64 `yaml:"max" mapstructure:"max"`
+	Min float64 `yaml:"min" mapstructure:"min" doc:"Inclusive lower bound." doc_zh:"参数允许值的闭区间下限"`
+	Max float64 `yaml:"max" mapstructure:"max" doc:"Inclusive upper bound; must be at least min." doc_zh:"参数允许值的闭区间上限，不得小于 min"`
 }
 
 type GatewayReadConfig struct {
-	TokenEnv  string              `yaml:"token_env,omitempty" mapstructure:"token_env"`
-	TokenFile string              `yaml:"token_file,omitempty" mapstructure:"token_file"`
-	Grants    map[string][]string `yaml:"grants" mapstructure:"grants"`
+	TokenEnv  string              `yaml:"token_env,omitempty" mapstructure:"token_env" doc:"Environment variable holding the gateway read credential; token_env or token_file is required." doc_zh:"存放网关只读凭据的环境变量；token_env 与 token_file 须至少设置一个"`
+	TokenFile string              `yaml:"token_file,omitempty" mapstructure:"token_file" doc:"File holding the gateway read credential, alternative to token_env." doc_zh:"存放网关只读凭据的文件，token_env 的替代方式"`
+	Grants    map[string][]string `yaml:"grants" mapstructure:"grants" doc:"Gateway subject -> accounts it may read; a subject can read the bot only when the bound account is listed." doc_zh:"网关主体 -> 可读取的账户；仅当绑定账户在列表中，该主体才能读取本机器人"`
 }
 
 // GatewayLinkConfig makes the robot dial out to a fleet gateway (banbot.node.v1 over WebSocket).
 // One node serves one runtime-bound account. The credential is a node token issued by the gateway.
 type GatewayLinkConfig struct {
-	Enable       bool                `yaml:"enable" mapstructure:"enable"`
-	URL          string              `yaml:"url" mapstructure:"url"`                               // gateway origin, wss:// (ws:// only for loopback) 网关地址
-	NodeID       string              `yaml:"node_id" mapstructure:"node_id"`                       // node ID bound to the node token 节点ID
-	Label        string              `yaml:"label,omitempty" mapstructure:"label"`                 // display name shown by list_nodes 显示名
-	TokenEnv     string              `yaml:"token_env,omitempty" mapstructure:"token_env"`         // environment variable holding the node token 节点令牌环境变量
-	TokenFile    string              `yaml:"token_file,omitempty" mapstructure:"token_file"`       // file holding the node token 节点令牌文件
-	DashboardURL string              `yaml:"dashboard_url,omitempty" mapstructure:"dashboard_url"` // public dashboard origin used in approval links 审批链接使用的dashboard地址
-	Grants       map[string][]string `yaml:"grants,omitempty" mapstructure:"grants"`               // optional subject to account allowlist; empty accepts any subject the gateway authorizes 可选的主体白名单
-	WriteActions []string            `yaml:"write_actions,omitempty" mapstructure:"write_actions"` // approval-request tools accepted from the gateway; empty disables writes 允许经网关提交申请的写工具
+	Enable       bool                `yaml:"enable" mapstructure:"enable" doc:"Enable the outbound gateway link." doc_zh:"启用向网关的主动连接"`
+	URL          string              `yaml:"url" mapstructure:"url" doc:"Gateway origin, wss:// (ws:// only for loopback)." doc_zh:"网关地址，wss://（ws:// 仅限本机回环）"`                                                                                                                                           // gateway origin, wss:// (ws:// only for loopback) 网关地址
+	NodeID       string              `yaml:"node_id" mapstructure:"node_id" doc:"Node id bound to the node token issued by the gateway." doc_zh:"节点令牌绑定的节点 ID"`                                                                                                                                           // node ID bound to the node token 节点ID
+	Label        string              `yaml:"label,omitempty" mapstructure:"label" doc:"Display name shown by list_nodes; may be empty." doc_zh:"list_nodes 中显示的名称，可为空"`                                                                                                                                   // display name shown by list_nodes 显示名
+	TokenEnv     string              `yaml:"token_env,omitempty" mapstructure:"token_env" doc:"Environment variable holding the node token; token_env or token_file is required." doc_zh:"存放节点令牌的环境变量；token_env 与 token_file 须至少设置一个"`                                                                    // environment variable holding the node token 节点令牌环境变量
+	TokenFile    string              `yaml:"token_file,omitempty" mapstructure:"token_file" doc:"File holding the node token, alternative to token_env." doc_zh:"存放节点令牌的文件，token_env 的替代方式"`                                                                                                              // file holding the node token 节点令牌文件
+	DashboardURL string              `yaml:"dashboard_url,omitempty" mapstructure:"dashboard_url" doc:"Public dashboard origin used in approval links: bare https:// origin (http:// only for loopback), at most 256 characters." doc_zh:"审批链接使用的 dashboard 公网地址：裸 https:// 源（http:// 仅限本机回环），最长 256 字符"` // public dashboard origin used in approval links 审批链接使用的dashboard地址
+	Grants       map[string][]string `yaml:"grants,omitempty" mapstructure:"grants" doc:"Optional subject -> accounts allowlist; empty accepts any subject the gateway authorizes." doc_zh:"可选的主体 -> 账户白名单；为空接受网关授权的任何主体"`                                                                                // optional subject to account allowlist; empty accepts any subject the gateway authorizes 可选的主体白名单
+	WriteActions []string            `yaml:"write_actions,omitempty" mapstructure:"write_actions" doc:"Write tools accepted as approval requests from the gateway; empty rejects all write requests." doc_zh:"接受经网关提交申请的写工具；为空则拒绝全部写申请"`                                                                  // approval-request tools accepted from the gateway; empty disables writes 允许经网关提交申请的写工具
 }
 
 type UserConfig struct {
-	Username     string            `yaml:"user,omitempty" mapstructure:"user" doc:"User name." doc_zh:"用户名"` // 用户名
-	Password     string            `yaml:"pwd,omitempty" mapstructure:"pwd" doc:"Password." doc_zh:"密码"`     // 密码
+	Username     string            `yaml:"user,omitempty" mapstructure:"user" doc:"Login name; also the key that api_server.users entries are matched by." doc_zh:"登录用户名，登录时按该名称匹配用户"`                                                        // 用户名
+	Password     string            `yaml:"pwd,omitempty" mapstructure:"pwd" doc:"Plaintext login password, compared in constant time; ignored when pwd_hash is set. Prefer pwd_hash." doc_zh:"明文登录口令（常量时间比较）；设置了 pwd_hash 时忽略；建议改用 pwd_hash"` // 密码
 	PasswordHash string            `yaml:"pwd_hash,omitempty" mapstructure:"pwd_hash" doc:"bcrypt password hash." doc_zh:"bcrypt 口令哈希"`
 	AllowIPs     []string          `yaml:"allow_ips" mapstructure:"allow_ips" doc:"Allowed client IPs." doc_zh:"允许的客户端 IP"`                                              // Allow access from specific IP addresses 允许从特定IP地址访问
 	AccRoles     map[string]string `yaml:"acc_roles,omitempty" mapstructure:"acc_roles" doc:"Role per account." doc_zh:"对不同账户的角色"`                                       // Role permissions for different accounts 对不同账户的角色权限
@@ -365,11 +365,11 @@ type UserConfig struct {
 /** ********************************** RPC Channel Configuration 渠道配置 ******************************** */
 
 type MailConfig struct {
-	Enable   bool   `yaml:"enable" mapstructure:"enable" doc:"Enable mail." doc_zh:"启用邮件"`
-	Host     string `yaml:"host" mapstructure:"host" doc:"SMTP host." doc_zh:"SMTP 主机"`
-	Port     int    `yaml:"port" mapstructure:"port" schema:"min=0" doc:"SMTP port." doc_zh:"SMTP 端口"`
+	Enable   bool   `yaml:"enable" mapstructure:"enable" doc:"Turn the SMTP mail sender on; when false mail-type notification channels cannot send." doc_zh:"启用 SMTP 邮件发送；为 false 时 mail 类型的通知渠道无法发送"`
+	Host     string `yaml:"host" mapstructure:"host" doc:"SMTP server host; connects over implicit TLS (not STARTTLS) and verifies the certificate against this name." doc_zh:"SMTP 服务器主机；使用隐式 TLS 直连（非 STARTTLS），并按该主机名校验证书"`
+	Port     int    `yaml:"port" mapstructure:"port" schema:"min=0" doc:"SMTP server port of the implicit TLS endpoint, typically 465." doc_zh:"SMTP 隐式 TLS 端口，通常为 465"`
 	Username string `yaml:"username" mapstructure:"username" doc:"SMTP user name." doc_zh:"SMTP 用户名"`
-	Password string `yaml:"password" mapstructure:"password" doc:"SMTP password." doc_zh:"SMTP 密码"`
+	Password string `yaml:"password" mapstructure:"password" doc:"SMTP password or authorization code for username (PLAIN auth); the username is also the From address." doc_zh:"username 对应的 SMTP 密码或授权码（PLAIN 认证）；username 同时用作发件人地址"`
 }
 
 /** ********************************** Symbol FILTER标的筛选器  ******************************** */
@@ -379,7 +379,7 @@ type PairMgrConfig struct {
 	// Offset limited quantity selection. 偏移限定数量选择。
 	Offset int `yaml:"offset" mapstructure:"offset,omitempty" schema:"min=0" doc:"Offset of the limited selection." doc_zh:"偏移限定数量选择"`
 	// Limit the number of currencies 限制币种数量
-	Limit int `yaml:"limit" mapstructure:"limit,omitempty" schema:"min=0" doc:"Maximum number of pairs." doc_zh:"限制币种数量"`
+	Limit int `yaml:"limit" mapstructure:"limit,omitempty" schema:"min=0" doc:"Keep at most this many pairs after offset has been applied to the selected pairs; 0 = no limit." doc_zh:"在应用 offset 之后，最多保留这么多个品种；0 表示不限制"`
 	// apply filters to static pairs force
 	ForceFilters bool `yaml:"force_filters" mapstructure:"force_filters,omitempty" doc:"Apply the filters to static pairs too." doc_zh:"对静态品种也强制应用过滤器"`
 	// hold/close 品种切换时保留还是退出仓位
@@ -389,7 +389,7 @@ type PairMgrConfig struct {
 
 // UNIVERSAL FILTER 通用的过滤器
 type CommonPairFilter struct {
-	Name  string                 `yaml:"name" mapstructure:"name"`
+	Name  string                 `yaml:"name" mapstructure:"name" doc:"Registered name of the pair filter (e.g. AgeFilter, VolumePairFilter); the other keys of the item are its settings." doc_zh:"已注册的品种过滤器名（如 AgeFilter、VolumePairFilter），同级其余键为其参数"`
 	Items map[string]interface{} `yaml:",inline" mapstructure:",remain"`
 }
 
@@ -401,13 +401,14 @@ type CommonPairFilter struct {
 // 一个交易账户，绑定一个交易场所（某些市场的 broker）；只有一个交易场所时 venue 可省略。
 type AccountConfig struct {
 	Venue         string                   `yaml:"venue,omitempty" mapstructure:"venue" doc:"Trading venue of the account (a broker of some market); may be omitted when the markets use one trading venue." doc_zh:"账户绑定的交易场所；只有一个交易场所时可省略"`
-	Prod          *ApiSecretConfig         `yaml:"prod,omitempty" mapstructure:"prod" doc:"Production credentials." doc_zh:"生产环境凭据"`
-	Test          *ApiSecretConfig         `yaml:"test,omitempty" mapstructure:"test" doc:"Testnet credentials." doc_zh:"测试网凭据"`
-	NoTrade       bool                     `yaml:"no_trade,omitempty" mapstructure:"no_trade" doc:"The account never trades; it only carries credentials or reads." doc_zh:"账户不下单"`
+	Prod          *ApiSecretConfig         `yaml:"prod,omitempty" mapstructure:"prod" doc:"Credentials used in the prod environment (env: prod); the account has none in prod when this block is absent." doc_zh:"prod 环境（env: prod）使用的凭据；缺省时该账户在 prod 下没有凭据"`
+	Test          *ApiSecretConfig         `yaml:"test,omitempty" mapstructure:"test" doc:"Credentials used in the test environment (env: test, the exchange testnet); not used in prod and never falls back to prod." doc_zh:"test 环境（env: test，交易所测试网）使用的凭据；不会用于 prod，也不会回退到 prod 凭据"`
+	NoTrade       bool                     `yaml:"no_trade,omitempty" mapstructure:"no_trade" doc:"The account never takes part in bars or sends orders; it only carries credentials for reading data, and is skipped by trading, notifications and API login." doc_zh:"账户不参与 bar 处理、不下单，仅用于携带读取数据的凭据；交易、通知与 API 登录都会跳过它"`
 	StakeRate     float64                  `yaml:"stake_rate,omitempty" mapstructure:"stake_rate" schema:"min=0" doc:"Multiple of the billing amount relative to the benchmark amount." doc_zh:"相对基准的开单金额倍数"` // Multiple of billing amount relative to benchmark  相对基准的开单金额倍数
 	MaxStakeAmt   float64                  `yaml:"max_stake_amt,omitempty" mapstructure:"max_stake_amt" schema:"min=0" doc:"Maximum amount of a single order." doc_zh:"允许的单笔最大金额"`                            // Maximum amount allowed for a single transaction 允许的单笔最大金额
-	Leverage      float64                  `yaml:"leverage,omitempty" mapstructure:"leverage" schema:"min=0" doc:"Leverage override of this account." doc_zh:"账户杠杆覆盖"`
+	Leverage      float64                  `yaml:"leverage,omitempty" mapstructure:"leverage" schema:"min=0" doc:"Leverage of this account, overriding the top-level leverage; 0 = use the top-level value. Only margined (contract) markets use it, and venues with fixed leverage impose their own." doc_zh:"该账户的杠杆倍数，覆盖顶层 leverage；0 即沿用顶层值；仅合约市场有效，固定杠杆的场所以其规定为准"`
 	MarginMode    string                   `yaml:"margin_mode,omitempty" mapstructure:"margin_mode" doc:"Overrides the root margin_mode for this account." doc_zh:"覆盖根 margin_mode"` // overrides the root margin_mode for this account
+	PositionMode  string                   `yaml:"position_mode,omitempty" mapstructure:"position_mode" doc:"Position mode of the exchange account the bot trades in: oneway (default; a hedge account fails the start), hedge (the account must be in hedge mode; long and short lots map to the two sides) or auto (whatever mode the account is in). Switching the account is an explicit action (Dashboard, or tool position-mode with the bot stopped), never automatic; the venue needs no positions and no open orders." doc_zh:"交易所账户的持仓模式：oneway（默认，对冲账户会启动失败）、hedge（账户必须为双向持仓，多空 lot 对应两侧）、auto（账户是什么模式就用什么）。切换账户模式只能手动执行（Dashboard，或停机后用 tool position-mode），不会自动切换；交易所要求账户没有持仓和挂单"`
 	MaxPair       int                      `yaml:"max_pair,omitempty" mapstructure:"max_pair" schema:"min=0" doc:"Maximum number of pairs traded at the same time." doc_zh:"最多同时交易的品种数"`
 	MaxOpenOrders int                      `yaml:"max_open_orders,omitempty" mapstructure:"max_open_orders" schema:"min=0" doc:"Maximum number of open orders of the account." doc_zh:"账户最大未平仓订单数"`
 	RPCChannels   []map[string]interface{} `yaml:"rpc_channels,omitempty" mapstructure:"rpc_channels" doc:"Notification channels bound to the account." doc_zh:"绑定到账户的通知渠道"`
@@ -418,22 +419,22 @@ type AccountConfig struct {
 // required is declared by the venue (CheckCredentials); Extra carries the venue-specific account options.
 // 账户在一个环境下的凭据；必填字段由场所声明，extra 为场所专有的账户选项。
 type ApiSecretConfig struct {
-	APIKey    string `yaml:"api_key,omitempty" mapstructure:"api_key" doc:"API key." doc_zh:"API key"`
+	APIKey    string `yaml:"api_key,omitempty" mapstructure:"api_key" doc:"API key of the exchange account; sent to the venue as ApiKey. Most venues require it together with api_secret." doc_zh:"交易所账户的 API key，作为 ApiKey 传给场所；多数场所需与 api_secret 一起提供"`
 	APISecret string `yaml:"api_secret,omitempty" mapstructure:"api_secret" doc:"API secret." doc_zh:"API secret"`
 	Password  string `yaml:"password,omitempty" mapstructure:"password" doc:"Password / passphrase some venues need." doc_zh:"部分场所需要的口令"`
 	// UID is an account / user id some venues need besides the key. It is an identifier, not a secret.
 	UID string `yaml:"uid,omitempty" mapstructure:"uid" doc:"Account or user id some venues need besides the key (an identifier, not a secret)." doc_zh:"部分场所需要的账户/用户 id（标识，非密钥）"`
 	// Token is an access token.
-	Token string `yaml:"token,omitempty" mapstructure:"token" doc:"Access token." doc_zh:"访问令牌"`
+	Token string `yaml:"token,omitempty" mapstructure:"token" doc:"Access token for venues that authenticate with a token instead of key and secret; sent to the venue as Token only when set." doc_zh:"用令牌而非 key/secret 认证的场所所用的访问令牌；仅在设置时作为 Token 传给场所"`
 	// Extra is passed verbatim to the venue's account (keys converted from snake_case to CamelCase, like venue
 	// options), e.g. `refresh_token`. Every value is treated as a secret.
 	Extra map[string]interface{} `yaml:"extra,omitempty" mapstructure:"extra" doc:"Venue specific account options, passed in CamelCase; every value is treated as a secret." doc_zh:"场所专有的账户选项，全部视为密钥"`
 }
 
 type AccPwdRole struct {
-	Pwd          string `yaml:"pwd,omitempty" mapstructure:"pwd"`
-	PasswordHash string `yaml:"pwd_hash,omitempty" mapstructure:"pwd_hash"`
-	Role         string `yaml:"role,omitempty" mapstructure:"role"`
+	Pwd          string `yaml:"pwd,omitempty" mapstructure:"pwd" doc:"Plaintext dashboard password of this account (legacy; prefer pwd_hash)." doc_zh:"该账户 Dashboard 登录口令明文（兼容旧配置，建议改用 pwd_hash）"`
+	PasswordHash string `yaml:"pwd_hash,omitempty" mapstructure:"pwd_hash" doc:"bcrypt hash of the dashboard password; use it instead of pwd." doc_zh:"Dashboard 口令的 bcrypt 哈希，用于替代 pwd"`
+	Role         string `yaml:"role,omitempty" mapstructure:"role" doc:"Role of this login on the account: read / operate / trade / admin (unknown values only warn)." doc_zh:"该登录在本账户的角色：read / operate / trade / admin（未知值仅告警）"`
 }
 
 type TimeTuple struct {

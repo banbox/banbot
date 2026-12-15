@@ -63,6 +63,7 @@ var liveRouteTable = map[string]routeClass{
 
 	"POST /api/bot/calc_profits":                classAccountWrite, // trade
 	"POST /api/bot/close_exg_pos":               classAccountWrite, // trade
+	"POST /api/bot/position_mode":               classAccountWrite, // admin
 	"POST /api/bot/delay_entry":                 classAccountWrite, // trade
 	"POST /api/bot/exit_order":                  classAccountWrite, // trade
 	"POST /api/bot/force_enter":                 classAccountWrite, // trade

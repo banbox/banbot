@@ -44,8 +44,10 @@ type BanexgExecutionProof struct {
 	CompleteAccountSnapshot   bool
 	SettledCash               bool // normalized Asset.Total is settled cash, excluding unrealized PnL
 	NetLinearPositions        bool
-	// TwoSidedPositions proves the session reports long and short positions of one instrument separately
-	// (with today's quantity where the exchange distinguishes it) and accepts banexg.ParamOffset.
+	// TwoSidedPositions proves the session reports long and short positions of one instrument separately (with
+	// today's quantity where the exchange distinguishes it) and takes the position side or banexg.ParamOffset of
+	// every order: the venue account is in hedge mode. Every margined instrument of such a session must be
+	// two-sided (Instrument.Hedged), as the venue refuses an order of a net instrument.
 	TwoSidedPositions bool
 	PostOnly          bool // verified unified limit_maker rejection of marketable orders
 }
@@ -188,6 +190,11 @@ func (a *BanexgAdapter) indexInstruments() error {
 		}
 		if entry.Instrument.Hedged() && !a.proof.TwoSidedPositions {
 			return ledger.Unsupported("two-sided positions on a venue session without the TwoSidedPositions proof", entry.Instrument.ID)
+		}
+		if a.proof.TwoSidedPositions && !entry.Instrument.Hedged() && perpetualValuation(entry.Instrument.Valuation) {
+			// the venue account is in hedge mode and refuses an order without its position side: a net
+			// instrument would be refused on every order (and its venue positions rejected as two-sided)
+			return ledger.Unsupported("a net (one-way) instrument on a venue account in hedge mode: set accounts.<name>.position_mode to hedge or auto, or switch the account to one-way mode", entry.Instrument.ID)
 		}
 		if _, ok := a.byID[entry.Instrument.ID]; ok {
 			return errors.New("execution: duplicate banexg instrument")
@@ -977,4 +984,44 @@ func (a *BanexgAdapter) Observe(ctx context.Context, instrumentID string) (ledge
 		return ledger.VisibleQuote{}, errors.New("execution: invalid banexg bid/ask spread")
 	}
 	return ledger.VisibleQuote{Bid: bid, Ask: ask, AtMS: observed, ReceivedMS: received, ValidUntilMS: observed + a.config.QuoteTTL.Milliseconds()}, nil
+}
+
+// PositionMode reads the position mode of the venue account (banexg.PosModeHedge / PosModeOneWay) through the
+// adapter's transport; errs.CodeNotSupport when the venue cannot report it.
+func (a *BanexgAdapter) PositionMode(ctx context.Context) (string, error) {
+	fetcher, err := exgvenue.Require[banexg.PositionModeFetcher](a.exchange)
+	if err != nil {
+		return "", err
+	}
+	var mode string
+	invokeErr := a.invoke(ctx, func() error {
+		var sdkErr *errs.Error
+		if mode, sdkErr = fetcher.FetchPositionMode(a.params(ctx)); sdkErr != nil {
+			return sdkErr
+		}
+		return nil
+	})
+	return mode, invokeErr
+}
+
+// SetPositionMode switches the position mode of the venue account. The venue refuses it while the account has
+// positions or open orders (errs.CodePositionModeConflict); the account owner checks its own ledger first
+// (SharedAccountBorrow.SwitchPositionMode).
+func (a *BanexgAdapter) SetPositionMode(ctx context.Context, mode string) error {
+	setter, err := exgvenue.Require[banexg.PositionModeSetter](a.exchange)
+	if err != nil {
+		return err
+	}
+	return a.invoke(ctx, func() error {
+		if sdkErr := setter.SetPositionMode(mode, a.params(ctx)); sdkErr != nil {
+			return sdkErr
+		}
+		return nil
+	})
+}
+
+// perpetualValuation reports a perpetual swap, the contract whose venue position mode (one-way or hedge) is an
+// account setting: its orders and positions must match the mode the session proved.
+func perpetualValuation(valuation string) bool {
+	return valuation == ledger.ValuationLinearPerpetual || valuation == ledger.ValuationInversePerpetual
 }
