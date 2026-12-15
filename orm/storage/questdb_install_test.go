@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -224,7 +225,32 @@ func TestInspectBackend(t *testing.T) {
 			t.Fatalf("report = %+v", r)
 		}
 	})
-	if InspectBackend(nil, dataDir) != nil || InspectBackend(&config.DatabaseConfig{}, dataDir) != nil {
-		t.Fatal("an absent database section has no report")
-	}
+	t.Run("no url reports the local default and only warns", func(t *testing.T) {
+		for _, db := range []*config.DatabaseConfig{nil, {}, {Url: "  "}} {
+			r := InspectBackend(db, dataDir)
+			// the test machine has no QuestDB (hideLocalQuestDB) and nothing on 8812 unless a developer runs one
+			if r == nil || r.Backend != "questdb" || r.Source != BackendSourceLocalDefault || !r.Local || r.QuestDBInstalled {
+				t.Fatalf("report = %+v", r)
+			}
+			if !r.QuestDBListening {
+				if !r.NeedsInstall || len(r.Problems) != 1 || r.Problems[0].Code != IssueStorageLocalDefaultMissing || r.Problems[0].Code == IssueStorageBackendMissing {
+					t.Fatalf("report = %+v", r)
+				}
+			}
+			for _, p := range r.Problems {
+				if strings.Contains(p.Message, "quest@") || strings.Contains(p.Message, "postgresql://") {
+					t.Fatalf("problem leaks the default URL: %+v", p)
+				}
+			}
+		}
+	})
+	t.Run("no url with db_type timescale reports the local timescale default", func(t *testing.T) {
+		r := InspectBackend(&config.DatabaseConfig{DbType: "timescale"}, dataDir)
+		if r.Backend != "timescale" || r.Source != BackendSourceLocalDefault || r.NeedsInstall || len(r.Problems) != 0 {
+			t.Fatalf("report = %+v", r)
+		}
+		if r := InspectBackend(&config.DatabaseConfig{DbType: "mysql"}, dataDir); len(r.Problems) != 1 || r.Problems[0].Code != "db_type_invalid" {
+			t.Fatalf("report = %+v", r)
+		}
+	})
 }

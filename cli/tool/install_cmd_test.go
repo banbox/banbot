@@ -86,7 +86,7 @@ func TestInstallUINetOffNeverRequests(t *testing.T) {
 
 func TestStorageBackendMissingIsClassified(t *testing.T) {
 	err := storage.BackendMissingError(8812)
-	if cmdkit.CodeOf(err.Code) != "storage_backend_missing" || cmdkit.ExitStatusOf("storage_backend_missing") != cmdkit.ExitDatabase {
+	if cmdkit.CodeOf(err.Code) != "storage_backend_missing" || cmdkit.ExitStatusOf("storage_backend_missing") != cmdkit.ExitStorageMissing {
 		t.Fatalf("code=%q exit=%d", cmdkit.CodeOf(err.Code), cmdkit.ExitStatusOf("storage_backend_missing"))
 	}
 	if core.ErrStorageBackendMissing != err.Code {

@@ -26,7 +26,7 @@ database:
   # ilp_addr: 127.0.0.1:9000  # 批量写入使用的 ILP(HTTP) 端点（默认取 url 的主机，端口 9000；off 关闭）
 ```
 
-banbot 任何命令都不会隐式下载或安装软件（`trade`、`hub`、`backtest`、`spider`、`web`、MCP 与各 `tool` 子命令皆然，`--net-off` 与否都一样）。QuestDB 的安装只有一个入口：`bot tool install-questdb`（macOS 优先 Homebrew，否则下载发布包到 `/opt/questdb` 或 `~/.local/share/questdb`；已安装则不动；`--net-off` 下在发出任何请求前拒绝，退出码 5 / `net_error`）。连接失败且后端为 QuestDB、数据库主机是本机（`127.0.0.1`、`localhost`、`::1`、unix socket）时，读写打开会启动**已安装**的 QuestDB（数据目录 `<BanDataDir>/qdbdata`，需要 `--datadir` 或 `BanDataDir`）；未安装则以 `storage_backend_missing`（退出码 4）失败，消息写明缺什么与要执行的命令。只读打开（`tool db-migrate --plan`、读模型）与远程主机从不启动任何东西，连接失败即 `db_conn_failed`。离线机器请预先安装数据库，或改用 TimescaleDB（banbot 对 TimescaleDB 没有任何安装或启动动作）。
+banbot 任何命令都不会隐式下载或安装软件（`trade`、`hub`、`backtest`、`spider`、`web`、MCP 与各 `tool` 子命令皆然，`--net-off` 与否都一样）。QuestDB 的安装只有一个入口：`bot tool install-questdb`（macOS 优先 Homebrew，否则下载发布包到 `/opt/questdb` 或 `~/.local/share/questdb`；已安装则不动；`--net-off` 下在发出任何请求前拒绝，退出码 5 / `net_error`）。连接失败且后端为 QuestDB、数据库主机是本机（`127.0.0.1`、`localhost`、`::1`、unix socket）时，读写打开会启动**已安装**的 QuestDB（数据目录 `<BanDataDir>/qdbdata`，需要 `--datadir` 或 `BanDataDir`）；未安装则以 `storage_backend_missing`（退出码 10，与可重试的数据库失败分开）失败，消息写明缺什么与要执行的命令。只读打开（`tool db-migrate --plan`、读模型）与远程主机从不启动任何东西，连接失败即 `db_conn_failed`。离线机器请预先安装数据库，或改用 TimescaleDB（banbot 对 TimescaleDB 没有任何安装或启动动作）。
 
 `qdb_mem_pct` 默认 0.3，`qdb_max_mem_mb` 默认 16384，仅在 banbot 启动本机 QuestDB 时用于内存调优，不是已有远程服务或整个进程的硬内存限制。比例基于系统总内存，0 或无效值采用默认值。
 
@@ -153,7 +153,7 @@ bot tool sid export --from registry --out registry.json # 导出 SID 注册库�
 
 ## 自动识别
 
-未设置 `db_type` 时，banbot 会根据连接端口识别：`8812` 视为 QuestDB，`5432` 视为 PostgreSQL/TimescaleDB；其他端口时先假定为 QuestDB，连接后再探测。新配置请始终设置 `db_type`：`tool validate-config --for live`（及 `--for backtest`）的结果含 `storage`（`backend`、`source` 为 `db_type`/`port`/`assumed_probe`、`local`、`questdb_installed`、`questdb_listening`、`needs_install`），并对未设置的 `db_type` 给出 `db_type_unset`/`db_type_ambiguous` 警告；本机 QuestDB 既未运行也未安装时给出 `storage_backend_missing` 警告（不连库、不下载，只检查文件与本机端口），让部署方在启动前发现问题。
+未设置 `db_type` 时，banbot 会根据连接端口识别：`8812` 视为 QuestDB，`5432` 视为 PostgreSQL/TimescaleDB；其他端口时先假定为 QuestDB，连接后再探测。新配置请始终设置 `db_type`：`tool validate-config --for live`（及 `--for backtest`）的结果**总是**含 `storage`（`backend`、`source` 为 `db_type`/`port`/`assumed_probe`/`local_default`、`local`、`questdb_installed`、`questdb_listening`、`needs_install`），并对未设置的 `db_type` 给出 `db_type_unset`/`db_type_ambiguous` 警告；本机 QuestDB 既未运行也未安装时给出 `storage_backend_missing` 警告（不连库、不下载，只检查文件与本机端口），让部署方在启动前发现问题。配置没有 `database.url`（站点生成的配置把连接串放在工作机的本机层）时 `source` 为 `local_default`，报告的是运行校验的这台机器的本机默认后端（QuestDB 在 127.0.0.1:8812，`db_type: timescale` 时为 TimescaleDB），QuestDB 缺失给警告 `storage_local_default_missing`；两者都只是警告，因为启动机器可能不是校验机器。
 
 ## 时序数据语义
 

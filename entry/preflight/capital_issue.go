@@ -1,5 +1,13 @@
 package preflight
 
+// Sources of CapitalIssue.LedgerExists: how `tool check-account` decided it.
+const (
+	// LedgerSourceFlag: the caller said (`--ledger-exists=true|false`), for a check that runs on another machine than the bot.
+	LedgerSourceFlag = "flag"
+	// LedgerSourceDataDir: a stat of the derived ledger store under the data directory of the check.
+	LedgerSourceDataDir = "datadir"
+)
+
 // CodeCapitalExceedsBalance is the code of a CapitalIssue. It is part of the `tool check-account` JSON
 // (schema_version 3, additive).
 const CodeCapitalExceedsBalance = "capital_exceeds_balance"
@@ -19,7 +27,8 @@ const CodeCapitalExceedsBalance = "capital_exceeds_balance"
 // Below the floor (BelowFloor true) every start is refused and the floor error carries the text.
 //
 // LedgerExists says which case was assumed: the answer is only exact when the check runs with the data directory of
-// the bot (the store path derives from it); a check on another host or data directory sees no ledger.
+// the bot (the store path derives from it); a check on another host or data directory sees no ledger, so such a
+// caller states it (`--ledger-exists`) and LedgerSource says which way was used.
 type CapitalIssue struct {
 	Code     string  `json:"code"`
 	Message  string  `json:"message"`
@@ -33,4 +42,7 @@ type CapitalIssue struct {
 	// LedgerExists is whether the account's ledger store was found (see above); always false in a live start's own
 	// check, where the creation of the ledger decides.
 	LedgerExists bool `json:"ledger_exists"`
+	// LedgerSource is how LedgerExists was decided: LedgerSourceFlag or LedgerSourceDataDir; absent in a live
+	// start's own check.
+	LedgerSource string `json:"ledger_source,omitempty"`
 }

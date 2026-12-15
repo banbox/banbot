@@ -16,6 +16,17 @@ const (
 	BackendSourceExplicit = "db_type"       // database.db_type names the backend
 	BackendSourcePort     = "port"          // db_type is unset; the default port of a backend decided
 	BackendSourceAssumed  = "assumed_probe" // db_type is unset on another port: QuestDB is assumed until a connection probes it
+	// BackendSourceLocalDefault: the configuration has no database.url, so the state shown is that of the local
+	// default backend of THIS machine (QuestDB on 127.0.0.1:8812, or TimescaleDB on 127.0.0.1:5432 with
+	// db_type: timescale), the one a worker's own default layer (config.yml of its data directory) supplies.
+	BackendSourceLocalDefault = "local_default"
+)
+
+// Default local connection URLs (the ones `bot init` writes) that InspectBackend assumes for a configuration
+// without database.url. They carry the default development credentials of the two servers.
+const (
+	defaultQuestDBURL   = "postgresql://admin:quest@127.0.0.1:8812/qdb?sslmode=disable"
+	defaultTimescaleURL = "postgresql://postgres:postgres@127.0.0.1:5432/postgres?sslmode=disable"
 )
 
 // Issue codes of InspectBackend.
@@ -24,6 +35,10 @@ const (
 	IssueStorageBackendMissing = "storage_backend_missing"
 	IssueStorageBackendAssumed = "db_type_ambiguous"
 	IssueStorageURLInvalid     = "database_url_invalid"
+	// IssueStorageLocalDefaultMissing: the config has no database.url and this machine has no running or installed
+	// QuestDB. A warning only: the machine that runs the bot may differ from the one that validates, and its own
+	// layer may name a server.
+	IssueStorageLocalDefaultMissing = "storage_local_default_missing"
 )
 
 // BackendReport is the static answer of "which backend does this database config resolve to". It is computed
@@ -51,11 +66,48 @@ type BackendProblem struct {
 }
 
 // InspectBackend resolves the backend of a database config and checks, without side effects, what a start
-// would need. The only I/O is a stat of the QuestDB launcher paths and one short loopback TCP dial.
+// would need. The only I/O is a stat of the QuestDB launcher paths and one short loopback TCP dial. It always
+// returns a report: a config without database.url reports the local default backend of this machine (Source
+// BackendSourceLocalDefault); the only problem it can raise is then IssueStorageLocalDefaultMissing, a warning,
+// because such a config is completed by the local layer of the machine that runs the bot, which may be another one.
 func InspectBackend(dbCfg *config.DatabaseConfig, dataDir string) *BackendReport {
 	if dbCfg == nil || strings.TrimSpace(dbCfg.Url) == "" {
-		return nil
+		return inspectLocalDefault(dbCfg, dataDir)
 	}
+	return inspectURL(dbCfg, dataDir)
+}
+
+// inspectLocalDefault is the report of a config without database.url: the default local server of the named
+// db_type (QuestDB when none is named).
+func inspectLocalDefault(dbCfg *config.DatabaseConfig, dataDir string) *BackendReport {
+	def := &config.DatabaseConfig{Url: defaultQuestDBURL, DbType: "questdb"}
+	if dbCfg != nil && strings.TrimSpace(dbCfg.DbType) != "" {
+		def.DbType = dbCfg.DbType
+		switch strings.ToLower(strings.TrimSpace(dbCfg.DbType)) {
+		case "timescale", "timescaledb", "postgres", "postgresql", "postgresql+timescale":
+			def.Url = defaultTimescaleURL
+		}
+	}
+	rep := inspectURL(def, dataDir)
+	rep.Source = BackendSourceLocalDefault
+	problems := rep.Problems[:0]
+	for _, p := range rep.Problems {
+		switch p.Code {
+		case IssueStorageBackendMissing:
+			problems = append(problems, BackendProblem{IssueStorageLocalDefaultMissing, "database.url",
+				"the configuration has no database.url: the local default backend is QuestDB on 127.0.0.1:8812, and it is neither running nor installed on this machine. " +
+					"Nothing is wrong if the machine that runs the bot supplies its own database settings; otherwise run `bot tool install-questdb` there or write database.url"})
+		case "db_type_invalid":
+			p.Field = "database.db_type"
+			problems = append(problems, p)
+		}
+	}
+	rep.Problems = problems
+	return rep
+}
+
+// inspectURL resolves a config that has a database.url.
+func inspectURL(dbCfg *config.DatabaseConfig, dataDir string) *BackendReport {
 	rep := &BackendReport{Backend: "unknown"}
 	poolCfg, err := pgxpool.ParseConfig(NormalizeDatabaseURL(dbCfg.Url))
 	if err != nil {

@@ -15,6 +15,7 @@ import (
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
 	faccount "github.com/banbox/banbot/factor/account"
+	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 )
 
@@ -35,6 +36,9 @@ const (
 	CodeExecutionCapitalShared = "execution_capital_shared"
 	// CodeExecutionLeverageInvalid: the declared leverage is not a whole number in [1, 125].
 	CodeExecutionLeverageInvalid = "execution_leverage_invalid"
+	// CodeExecutionLeverageUnsupported: an explicit leverage, margin_rate below 1 or gross limit above the capital on
+	// an account that trades a fully paid market (spot), which cannot borrow.
+	CodeExecutionLeverageUnsupported = "execution_leverage_unsupported"
 	// CodeExecutionMarginRateInvalid: margin_rate is outside (0, 1] or below 1/leverage.
 	CodeExecutionMarginRateInvalid = "execution_margin_rate_invalid"
 	// CodeExecutionLimitInvalid: a risk cap (max_account_margin, max_virtual_gross, strategy_gross_limit) is not positive.
@@ -55,6 +59,9 @@ const (
 	SourceConfig = "config"
 	// SourceDerived: the engine derived the value from the ordinary bot configuration.
 	SourceDerived = "derived"
+	// SourceNotApplicable: a declared value (the root `leverage`) is ignored because the account trades fully paid
+	// instruments; the effective value is the fully paid one (leverage 1).
+	SourceNotApplicable = "not_applicable"
 )
 
 // derivedSIDBase is the first placeholder key of an instrument that is named by a pair and has no declared SID. The
@@ -86,8 +93,13 @@ type tsExecutionDecl struct {
 	Settlement string
 	// Capital is wallet_amounts[Settlement].
 	Capital float64
-	// Leverage is the leverage the derived caps assume: the declared account/root leverage, else 1.
+	// Leverage is the leverage the derived caps assume: the declared account/root leverage, else 1; always 1 for a
+	// fully paid account.
 	Leverage int
+	// FullyPaid reports an account that trades fully paid instruments only (a spot session, or an unspecified
+	// market type whose instruments are not contracts): leverage does not apply, so margin_rate is 1 and the gross
+	// limits equal the capital. Sources["leverage"] is then SourceNotApplicable when a leverage was declared.
+	FullyPaid bool
 	// Execution is the effective execution configuration (store, lease dir, margin rate, caps, instruments).
 	Execution faccount.ExecutionConfig
 	// FundingPolicy is the explicit funding_policy ("" = not written: resolved at start from the instruments, see
@@ -310,12 +322,27 @@ func (d *tsExecutionDecl) resolveRisk(u *config.Config, account string, at func(
 		add(CodeExecutionLeverageInvalid, field, "time-series execution: %s", err.Error())
 		return
 	}
-	if declared > 0 {
+	d.FullyPaid = d.fullyPaidAccount(u, account)
+	d.Sources["leverage"] = SourceDerived
+	switch {
+	case d.FullyPaid:
+		// a spot account cannot borrow: the root leverage does not apply to it, an account's own one above 1 is a contradiction
+		if declared > 0 {
+			d.Sources["leverage"] = SourceNotApplicable
+		}
+		if acc := u.Accounts[account]; acc != nil && acc.Leverage > 1 {
+			add(CodeExecutionLeverageUnsupported, "accounts."+account+".leverage", "time-series execution: account %s trades fully paid instruments (spot): leverage %v is not available, remove it or use 1", account, acc.Leverage)
+		}
+		declared = 0
+	case declared > 0:
 		d.Leverage = declared
+		d.Sources["leverage"] = SourceConfig
 	}
 	one := dnum.NewFromInt(1)
 	if explicit("margin_rate") {
 		switch {
+		case d.FullyPaid && e.MarginRate.IsPositive() && e.MarginRate.LessThan(one):
+			add(CodeExecutionLeverageUnsupported, at("margin_rate"), "time-series execution: account %s trades fully paid instruments (spot): margin_rate must be 1, not %s", account, e.MarginRate.String())
 		case !e.MarginRate.IsPositive() || e.MarginRate.GreaterThan(one):
 			add(CodeExecutionMarginRateInvalid, at("margin_rate"), "time-series execution: account %s: margin_rate must be in (0, 1]", account)
 		case declared > 0 && e.MarginRate.Mul(dnum.NewFromInt(int64(declared))).LessThan(one) && slices.ContainsFunc(d.Instruments, func(i tsInstrument) bool { return derivativeSymbol(i.ID) }):
@@ -341,6 +368,39 @@ func (d *tsExecutionDecl) resolveRisk(u *config.Config, account string, at func(
 		}
 	}
 	d.validateExplicitLimits(account, at, explicit, add)
+	if d.FullyPaid {
+		for _, limit := range []struct {
+			key   string
+			value dnum.Dec
+		}{{"max_virtual_gross", e.MaxVirtualGross}, {"strategy_gross_limit", e.StrategyGrossLimit}} {
+			if explicit(limit.key) && limit.value.GreaterThan(nav) {
+				add(CodeExecutionLeverageUnsupported, at(limit.key), "time-series execution: account %s trades fully paid instruments (spot): %s %s exceeds the capital %s (no leverage)", account, limit.key, limit.value.String(), nav.String())
+			}
+		}
+	}
+}
+
+// fullyPaidAccount reports whether the account trades fully paid instruments only: its venue session is a spot
+// market, or names no market type and none of its instruments is a contract (a settle part). A margin session
+// borrows, a contract is margined and an option has its own premium and margin rules: all three keep the leverage.
+func (d *tsExecutionDecl) fullyPaidAccount(u *config.Config, account string) bool {
+	binding, issue := u.BindAccount(account)
+	if issue != nil {
+		return false
+	}
+	switch binding.Type {
+	case banexg.MarketSpot:
+		return true
+	case "":
+		return len(d.Instruments) > 0 && !slices.ContainsFunc(d.Instruments, func(i tsInstrument) bool { return derivativeSymbol(i.ID) })
+	}
+	return false
+}
+
+// spotSession reports whether the venue session the account trades is a spot market.
+func spotSession(u *config.Config, account string) bool {
+	binding, issue := u.BindAccount(account)
+	return issue == nil && binding.Type == banexg.MarketSpot
 }
 
 // validateExplicitLimits requires every explicitly written cap to be positive.

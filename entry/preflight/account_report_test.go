@@ -407,7 +407,7 @@ func TestCheckAccountsReportsCapitalExceedsBalance(t *testing.T) {
 			access := &banexg.AccountAccess{TradeKnown: true, TradeAllowed: true}
 			return &balanceVenue{reportVenue: reportVenue{access: access, reads: &reads, marketType: marketType}, id: name, totals: venueBalances[name]}, nil
 		}
-		report, err := CheckAccounts(context.Background(), cfg, secrets, AccountsOptions{NewVenue: newVenue, VenueTypes: func(string) []string { return reportVenueTypes }, LedgerExists: func(account string) bool { return ledger[account] }})
+		report, err := CheckAccounts(context.Background(), cfg, secrets, AccountsOptions{NewVenue: newVenue, VenueTypes: func(string) []string { return reportVenueTypes }, LedgerExists: func(account string) bool { return ledger[account] }, LedgerSource: LedgerSourceFlag})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -434,7 +434,7 @@ func TestCheckAccountsReportsCapitalExceedsBalance(t *testing.T) {
 	crypto := between["crypto_acc"]
 	issue := issueOf(crypto)
 	if crypto.Status != AccountFailed || issue == nil || issue.Code != CodeCapitalExceedsBalance || issue.Currency != "USDT" ||
-		issue.Capital != 5000 || issue.Balance != 3000 || issue.BelowFloor || between["stock_acc"].Status != AccountPassed || issueOf(between["stock_acc"]) != nil {
+		issue.Capital != 5000 || issue.Balance != 3000 || issue.BelowFloor || issue.LedgerSource != LedgerSourceFlag || between["stock_acc"].Status != AccountPassed || issueOf(between["stock_acc"]) != nil {
 		t.Fatalf("between the floor and the capital: %+v issue %+v stock %+v", crypto, issue, between["stock_acc"])
 	}
 	if errs := crypto.MarketTypes[0].Errors; len(errs) != 1 || !strings.HasPrefix(errs[0], "[capital_exceeds_balance] ") {

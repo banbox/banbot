@@ -1,0 +1,107 @@
+package entry
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/banbox/banbot/config"
+)
+
+func fullyPaidSpec(t *testing.T, accountType, extra string) *config.Spec {
+	t.Helper()
+	spec, err := config.LoadSpec(liveLoad(&config.LoadOptions{NoDefault: true, DataDir: t.TempDir(), ConfigData: "env: dry_run\nbase_currency: USDT\n" +
+		"markets: {spot: {venue: binance, type: spot, profile: crypto}, perp: {venue: binance, type: linear, profile: crypto}, mrg: {venue: binance, type: margin, profile: crypto}}\n" +
+		"accounts: {cash: {market_type: " + accountType + ", wallet_amounts: {USDT: 400}}, fut: {market_type: linear, wallet_amounts: {USDT: 400}}}\n" +
+		"pairs: ['BTC/USDT', 'BTC/USDT:USDT']\nwallet_amounts: {USDT: 1000}\n" + extra}), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return spec
+}
+
+// The root `leverage` applies to the contract account only: a spot account cannot borrow, so it derives leverage 1,
+// margin_rate 1 and gross limits equal to its capital, and execution[] says the declared leverage does not apply.
+func TestRootLeverageDoesNotApplyToSpotAccount(t *testing.T) {
+	spec := fullyPaidSpec(t, "spot", "leverage: 2\n")
+	cash, issues := resolveTSExecution(spec, spec.View(), "cash")
+	if len(issues) != 0 {
+		t.Fatalf("issues: %+v", issues)
+	}
+	e := cash.Execution
+	if !cash.FullyPaid || cash.Leverage != 1 || e.MarginRate.String() != "1" || e.MaxAccountMargin.String() != "400" || e.MaxVirtualGross.String() != "400" || e.StrategyGrossLimit.String() != "400" ||
+		cash.Sources["leverage"] != SourceNotApplicable {
+		t.Fatalf("spot account: %+v sources %v", cash, cash.Sources)
+	}
+	fut, issues := resolveTSExecution(spec, spec.View(), "fut")
+	if len(issues) != 0 || fut.FullyPaid || fut.Leverage != 2 || fut.Execution.MaxVirtualGross.String() != "800" || fut.Sources["leverage"] != SourceConfig {
+		t.Fatalf("contract account: %+v %+v", fut, issues)
+	}
+	out := liveExecution(spec, spec.View(), RunPlan{Topology: TopologyHub}, cash)
+	if !out.FullyPaid || out.Leverage != 1 || out.Sources["leverage"] != SourceNotApplicable {
+		t.Fatalf("execution[] of the spot account: %+v", out)
+	}
+	// nothing declared: derived 1, still fully paid
+	plain := fullyPaidSpec(t, "spot", "")
+	cash, _ = resolveTSExecution(plain, plain.View(), "cash")
+	if !cash.FullyPaid || cash.Leverage != 1 || cash.Sources["leverage"] != SourceDerived {
+		t.Fatalf("no leverage declared: %+v", cash.Sources)
+	}
+}
+
+// What the account itself writes above 1 on a fully paid account is a contradiction and a typed error.
+func TestExplicitLeverageOnSpotAccountIsAnError(t *testing.T) {
+	for _, tc := range []struct{ name, extra, field string }{
+		{"account leverage", "leverage: 2\n", "accounts.cash.leverage"},
+		{"margin_rate", "execution: {margin_rate: '0.5'}\n", "execution.margin_rate"},
+		{"max_virtual_gross", "execution: {max_virtual_gross: '800'}\n", "execution.max_virtual_gross"},
+		{"strategy_gross_limit", "execution: {strategy_gross_limit: '401'}\n", "execution.strategy_gross_limit"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			extra := tc.extra
+			if tc.name == "account leverage" {
+				extra = ""
+			}
+			spec := fullyPaidSpec(t, "spot", extra)
+			if tc.name == "account leverage" {
+				spec.View().Accounts["cash"].Leverage = 3
+			}
+			_, issues := resolveTSExecution(spec, spec.View(), "cash")
+			var found bool
+			for _, issue := range issues {
+				found = found || issue.Code == CodeExecutionLeverageUnsupported && issue.Field == tc.field && issue.Severity == config.SeverityError
+			}
+			if !found {
+				t.Fatalf("want %s at %s: %+v", CodeExecutionLeverageUnsupported, tc.field, issues)
+			}
+		})
+	}
+	// at most the capital, and margin_rate 1, are fine
+	spec := fullyPaidSpec(t, "spot", "execution: {margin_rate: '1', max_virtual_gross: '300'}\n")
+	if _, issues := resolveTSExecution(spec, spec.View(), "cash"); len(issues) != 0 {
+		t.Fatalf("explicit values within the fully paid limits: %+v", issues)
+	}
+}
+
+// A margin session borrows and keeps the leverage; an unspecified market type is fully paid only while no
+// instrument is a contract.
+func TestFullyPaidFollowsTheSessionAndInstruments(t *testing.T) {
+	spec := fullyPaidSpec(t, "margin", "leverage: 2\n")
+	d, issues := resolveTSExecution(spec, spec.View(), "cash")
+	if len(issues) != 0 || d.FullyPaid || d.Leverage != 2 {
+		t.Fatalf("margin session: %+v %+v", d, issues)
+	}
+	body := "env: dry_run\nbase_currency: USDT\nmarkets: {crypto: {venue: binance, profile: crypto}}\naccounts: {a: {}}\nwallet_amounts: {USDT: 1000}\nleverage: 3\n"
+	for pair, want := range map[string]bool{"BTC/USDT": true, "BTC/USDT:USDT": false} {
+		s, err := config.LoadSpec(liveLoad(&config.LoadOptions{NoDefault: true, DataDir: t.TempDir(), ConfigData: body + "pairs: ['" + pair + "']\n"}), false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		d, _ := resolveTSExecution(s, s.View(), "a")
+		if d.FullyPaid != want || (want && d.Leverage != 1) || (!want && d.Leverage != 3) {
+			t.Fatalf("%s without a market type: fully paid %v leverage %d", pair, d.FullyPaid, d.Leverage)
+		}
+		if strings.Contains(pair, ":") == d.FullyPaid {
+			t.Fatalf("%s: contract-ness must decide", pair)
+		}
+	}
+}

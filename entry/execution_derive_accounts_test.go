@@ -1,6 +1,7 @@
 package entry
 
 import (
+	"github.com/banbox/banbot/entry/preflight"
 	"os"
 	"path/filepath"
 	"slices"
@@ -214,5 +215,18 @@ func TestLedgerStoreExistsFollowsTheEmbeddedStorePath(t *testing.T) {
 	}
 	if !ledgerStoreExists(spec, "acc") {
 		t.Fatal("the store file is the ledger")
+	}
+}
+
+// The existence of a ledger comes from the data directory unless the caller states it; the report says which.
+func TestWithLedgerLookupSource(t *testing.T) {
+	spec := accountsSpec(t, "env: prod\nmarkets: {crypto: {venue: binance, type: linear}}\nbase_currency: USDT\npairs: ['BTC/USDT:USDT']\nwallet_amounts: {USDT: 1000}\nexecution: {live_provider: test-embedded-private}\naccounts: {acc: {venue: binance}}\n")
+	byDir := withLedgerLookup(spec, preflight.AccountsOptions{})
+	if byDir.LedgerSource != preflight.LedgerSourceDataDir || byDir.LedgerExists("acc") {
+		t.Fatalf("data directory lookup: %+v", byDir.LedgerSource)
+	}
+	stated := withLedgerLookup(spec, preflight.AccountsOptions{LedgerExists: func(string) bool { return true }})
+	if stated.LedgerSource != preflight.LedgerSourceFlag || !stated.LedgerExists("acc") {
+		t.Fatalf("stated: %+v", stated.LedgerSource)
 	}
 }

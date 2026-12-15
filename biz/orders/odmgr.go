@@ -549,6 +549,9 @@ func MakeRuntimeOrderConfig(deps *biz.RuntimeDeps, account string) runtimeOrderC
 			result.accountMaxOpenOrders = acc.MaxOpenOrders
 		}
 	}
+	if binding, issue := cfg.BindAccount(account); issue == nil && binding.Type == banexg.MarketSpot {
+		result.accountLeverage = 1 // a spot session is fully paid: no leverage applies whatever `leverage` says
+	}
 	return result
 }
 

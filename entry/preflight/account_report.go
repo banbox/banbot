@@ -140,6 +140,9 @@ type AccountsOptions struct {
 	// warning for an account whose ledger exists (a start does not bootstrap it again), an error for one without.
 	// nil = unknown, taken as absent. entry.CheckAccounts fills it from the data directory of the configuration.
 	LedgerExists func(account string) bool
+	// LedgerSource says how LedgerExists decides (LedgerSourceFlag, LedgerSourceDataDir); reported as
+	// CapitalIssue.LedgerSource. "" with a nil LedgerExists.
+	LedgerSource string
 }
 
 // ErrUnknownAccount is returned for an AccountsOptions.Account the configuration does not declare as tradable.
@@ -255,6 +258,11 @@ func CheckAccounts(ctx context.Context, cfg *config.Config, secrets []string, op
 				sessions = append(sessions, session)
 			}
 			result.MarketTypes = checkAccountTypes(ctx, "", plan.name, sessions, wallets[plan.name], check.QuoteCurrencies(), loaded, check.PositionModeOf(plan.name), true, opts.LedgerExists != nil && opts.LedgerExists(plan.name))
+			for i := range result.MarketTypes {
+				if issue := result.MarketTypes[i].CapitalIssue; issue != nil {
+					issue.LedgerSource = opts.LedgerSource
+				}
+			}
 			for i := range result.MarketTypes {
 				one := &result.MarketTypes[i]
 				one.Errors, one.Warnings, one.Summary = scrub(one.Errors), scrub(one.Warnings), scrub([]string{one.Summary})[0]

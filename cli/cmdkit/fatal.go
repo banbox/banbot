@@ -28,12 +28,15 @@ const (
 	ExitInternal = 1 // unclassified failure, runtime failure, panic
 	ExitUsage    = 2 // invalid command line, or a JSON query command that failed
 	ExitConfig   = 3 // invalid configuration or input value
-	ExitDatabase = 4 // database failure (orm.DBError kinds, core.ErrDb*) or stored data a run needs is missing (facts_missing), or the local storage backend is not installed (storage_backend_missing)
+	ExitDatabase = 4 // database failure (orm.DBError kinds, core.ErrDb*) or stored data a run needs is missing (facts_missing)
 	ExitNetwork  = 5 // network or remote exchange failure
 	ExitIO       = 6 // file system failure
 	ExitCanceled = 7 // canceled or timed out
 	ExitAuth     = 8 // credentials rejected
 	ExitTrading  = 9 // trading or risk condition (liquidation, insufficient funds)
+	// ExitStorageMissing: the local storage backend is not installed (storage_backend_missing): an operator action
+	// (install it), unlike a database failure (ExitDatabase), which a retry may cure.
+	ExitStorageMissing = 10
 )
 
 // FatalError is the single JSON line written to stderr when a command fails in JSON error mode. Code is stable.
@@ -53,7 +56,7 @@ var FatalCodes = map[string]int{
 	"bad_config": ExitConfig, "invalid_path": ExitConfig, "invalid_timeframe": ExitConfig, "invalid_symbol": ExitConfig,
 	"invalid_bars": ExitConfig, "invalid_addr": ExitConfig, "invalid_cost": ExitConfig,
 	"invalid_param": ExitConfig, "invalid_data": ExitConfig, "not_supported": ExitConfig, "data_not_found": ExitConfig,
-	"facts_missing": ExitDatabase, "storage_backend_missing": ExitDatabase,
+	"facts_missing": ExitDatabase, "storage_backend_missing": ExitStorageMissing,
 	"db_backend": ExitDatabase, "db_not_found": ExitDatabase, "db_conflict": ExitDatabase, "db_not_visible": ExitDatabase,
 	"db_schema": ExitDatabase, "db_canceled": ExitCanceled, "db_read_only": ExitDatabase, "db_migration_required": ExitDatabase,
 	"db_conn_failed": ExitDatabase, "db_read_failed": ExitDatabase, "db_exec_failed": ExitDatabase, "db_unique_violation": ExitDatabase,

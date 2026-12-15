@@ -993,6 +993,7 @@ args=ok,no,no,no
   --datadir short="" type=string default="" hidden=false noopt="" usage="path to the data directory"
   --env short="" type=string default="" hidden=false noopt="" usage="environment whose credentials are checked: prod or test (testnet); default follows the configuration env (dry_run accounts have no credentials and are skipped)"
   --json short="" type=bool default="false" hidden=false noopt="true" usage="emit a versioned JSON result on stdout"
+  --ledger-exists short="" type=string default="" hidden=false noopt="" usage="state whether the accounts' execution ledgers already exist (true or false) instead of looking under the data directory: for a check that runs on another machine than the bot (capital_issue.ledger_source reports flag or datadir); default: decide from the data directory"
   --no-default short="" type=bool default="false" hidden=false noopt="true" usage="ignore config.yml and config.local.yml"
   --no-env-expand short="" type=bool default="false" hidden=false noopt="true" usage="reject ${VAR} references in the configuration (env_expand_disabled) instead of reading the process environment"
   --type short="" type=stringSlice default="[]" hidden=false noopt="" usage="venue market types every account is checked on, each reported separately: spot, margin, linear, inverse, option (repeatable or comma separated), or all for every type whose account the venue reads (default: the types of the markets the configuration binds to the account)"

@@ -28,8 +28,11 @@ type LiveExecution struct {
 	// SettlementCurrency is the account's one currency; Capital is wallet_amounts of it.
 	SettlementCurrency string `json:"settlement_currency"`
 	Capital            string `json:"capital"`
-	// Leverage is the leverage the derived caps assume (the declared one, else 1).
+	// Leverage is the leverage the derived caps assume (the declared one, else 1). FullyPaid is set for an account
+	// that trades fully paid instruments (spot): its Leverage is 1 whatever `leverage` says, and
+	// Sources["leverage"] is "not_applicable" when a leverage is declared.
 	Leverage           int    `json:"leverage"`
+	FullyPaid          bool   `json:"fully_paid,omitempty"`
 	MarginRate         string `json:"margin_rate"`
 	MaxAccountMargin   string `json:"max_account_margin"`
 	MaxVirtualGross    string `json:"max_virtual_gross"`
@@ -43,7 +46,7 @@ type LiveExecution struct {
 	SenderLeaseDir string           `json:"sender_lease_dir"`
 	Instruments    []LiveInstrument `json:"instruments"`
 	// Sources says per key whether the value is written in the configuration ("config") or derived by the engine
-	// ("derived"); instruments may be "config+derived".
+	// ("derived"); instruments may be "config+derived"; leverage may be "not_applicable" (see FullyPaid).
 	Sources map[string]string `json:"sources"`
 }
 
@@ -84,7 +87,7 @@ func liveExecution(spec *config.Spec, u *config.Config, plan RunPlan, d *tsExecu
 	e := d.Execution
 	out := LiveExecution{
 		Account: d.Account, Topology: string(plan.Topology),
-		SettlementCurrency: d.Settlement, Capital: decimalOf(d.Capital), Leverage: d.Leverage,
+		SettlementCurrency: d.Settlement, Capital: decimalOf(d.Capital), Leverage: d.Leverage, FullyPaid: d.FullyPaid,
 		MarginRate: e.MarginRate.String(), MaxAccountMargin: e.MaxAccountMargin.String(), MaxVirtualGross: e.MaxVirtualGross.String(), StrategyGrossLimit: e.StrategyGrossLimit.String(),
 		FundingPolicy:  funding,
 		SenderLeaseDir: relativeToDataDir(spec.DataDir(), e.SenderLeaseDir),
