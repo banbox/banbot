@@ -7,7 +7,7 @@ import "maps"
 // manifest, costs, chunks and labels.
 func advDocsFactor() map[string]advDoc {
 	docs := map[string]advDoc{}
-	for _, part := range []map[string]advDoc{advDocsFactorPolicy(), advDocsFactorExpressions(), advDocsFactorDecision(), advDocsFactorSnapshot(), advDocsFactorManifest()} {
+	for _, part := range []map[string]advDoc{advDocsFactorPolicy(), advDocsFactorExpressions(), advDocsFactorDecision(), advDocsFactorManifest()} {
 		maps.Copy(docs, part)
 	}
 	return docs
@@ -213,7 +213,7 @@ func advDocsFactorExpressions() map[string]advDoc {
 	}
 }
 
-// advDocsFactorDecision covers the decision, universe and costs sections.
+// advDocsFactorDecision covers the decision, universe, costs, snapshot and snapshot_universe sections and the chunk and label entries.
 func advDocsFactorDecision() map[string]advDoc {
 	return map[string]advDoc{
 		"decision.interval_ms": {
@@ -312,12 +312,6 @@ func advDocsFactorDecision() map[string]advDoc {
 			En: `Approximate annual funding for weights-mode books, in percent per year (10 means 10%), accrued on the net long notional between marks; 0 is off. Ignored when funding_policy uses a real stream.`,
 			Zh: `weights 模式账本的近似年化资金费，单位为百分比/年（10 即 10%），按多空净多头名义额在标价之间计提；0 表示关闭。funding_policy 使用真实数据流时忽略。`,
 		},
-	}
-}
-
-// advDocsFactorSnapshot covers the snapshot and snapshot_universe sections and the chunk and label entries.
-func advDocsFactorSnapshot() map[string]advDoc {
-	return map[string]advDoc{
 		"snapshot.grid_time": {
 			En: `Logical decision grid time in epoch milliseconds. Overwritten by the engine at every decision, so a configured value has no effect on a run.`,
 			Zh: `逻辑决策网格时刻（毫秒时间戳）。引擎在每次决策时覆盖它，写入的值对运行没有影响。`,
