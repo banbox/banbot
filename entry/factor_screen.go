@@ -27,9 +27,10 @@ var ErrNoDecision = errors.New("no decision at or before the as-of time")
 
 // Reasons of a NoDecisionError.
 const (
-	NoDecisionFromAfterAsOf   = "from_after_asof"    // the replay starts after the as-of time
-	NoDecisionFromNotAligned  = "from_not_aligned"   // the replay start is not on a decision period boundary
-	NoDecisionWindowHasNoData = "window_no_decision" // aligned start, but no decision with a complete warm-up and data
+	NoDecisionFromAfterAsOf    = "from_after_asof"    // the replay starts after the as-of time
+	NoDecisionFromNotAligned   = "from_not_aligned"   // the replay start is not on a decision period boundary
+	NoDecisionIncompleteInputs = "incomplete_inputs"  // every step of the window lacked complete input bars
+	NoDecisionWindowHasNoData  = "window_no_decision" // aligned start, but no decision with a complete warm-up and data
 )
 
 // NoDecisionError is ErrNoDecision with the facts a caller needs to retry: the decision interval of the policy and the
@@ -43,7 +44,12 @@ type NoDecisionError struct {
 }
 
 func (e *NoDecisionError) Error() string {
-	return fmt.Sprintf("%v (%d): %s; the earliest usable start is %s (decision interval %dms)", ErrNoDecision, e.AsOfMS, e.Reason, rfc3339MS(e.EarliestFromMS), e.IntervalMS)
+	msg := fmt.Sprintf("%v (%d): %s; the earliest usable start is %s (decision interval %dms)", ErrNoDecision, e.AsOfMS, e.Reason, rfc3339MS(e.EarliestFromMS), e.IntervalMS)
+	if e.Reason == NoDecisionIncompleteInputs {
+		msg += "; no step of the window had complete input bars, so a later start does not help: the decision timeframe is read " +
+			"from its stored table (not built from smaller bars at read time); refresh it with `kline agg` after writing smaller timeframes, or download more history"
+	}
+	return msg
 }
 
 func (e *NoDecisionError) Unwrap() error { return ErrNoDecision }
@@ -150,6 +156,7 @@ func QueryScreen(ctx context.Context, opts RunOptions, req ScreenRequest) (*Scre
 	opts.Load.TimeStart, opts.Load.TimeEnd, opts.Load.TimeRange = from, rfc3339MS(asOf), ""
 	out := &ScreenPreview{SchemaVersion: ScreenPreviewSchemaVersion, AsOfMS: asOf, Steps: []ScreenStepPreview{}, Selected: []ScreenName{}}
 	var report *screen.Report
+	incomplete := false // every step of the replay lacked complete input bars
 	session := factorSession{Policy: req.Policy, Adjust: func(c *runner.Config) error {
 		out.Policy = c.StrategyID
 		if c.Screen == nil {
@@ -162,6 +169,14 @@ func QueryScreen(ctx context.Context, opts RunOptions, req ScreenRequest) (*Scre
 	}}
 	symbols, err := replayFactorLines(ctx, opts, session, func(line []byte) error {
 		if !bytes.HasPrefix(line, []byte(`{"Kind":"decision"`)) {
+			if bytes.HasPrefix(line, []byte(`{"Kind":"run-completed"`)) {
+				var done struct {
+					Result struct{ Decisions, Incomplete int }
+				}
+				if json.Unmarshal(line, &done) == nil {
+					incomplete = done.Result.Decisions == 0 && done.Result.Incomplete > 0
+				}
+			}
 			return nil
 		}
 		var event struct {
@@ -190,7 +205,11 @@ func QueryScreen(ctx context.Context, opts RunOptions, req ScreenRequest) (*Scre
 		return nil, err
 	}
 	if report == nil {
-		return nil, noDecision(timing, asOf, fromMS)
+		nd := noDecision(timing, asOf, fromMS)
+		if incomplete && nd.Reason == NoDecisionWindowHasNoData {
+			nd.Reason = NoDecisionIncompleteInputs
+		}
+		return nil, nd
 	}
 	name := func(sid int32) ScreenName { return ScreenName{SID: sid, Symbol: symbols[sid]} }
 	names := func(sids []int32) []ScreenName {

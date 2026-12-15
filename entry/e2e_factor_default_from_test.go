@@ -23,7 +23,31 @@ func e2eRoundClock(env *e2eEnv, base string) *banexg.Market {
 	return m
 }
 
+type storedBarsMode int
+
+const (
+	dailyStored      storedBarsMode = iota // daily bars written as daily bars
+	hourlyAggregated                       // hourly bars written with the larger timeframes refreshed (the downloader's write)
+	hourlyOnly                             // hourly bars written without refreshing the daily table
+)
+
 func TestE2EScreenDefaultFromUnalignedAsOf(t *testing.T) {
+	screenDefaultFromScenario(t, dailyStored)
+}
+
+// The site's scenario: hourly bars with a daily-decision policy. The daily timeframe is a stored one (never built
+// at read time), so the daily table is written by the downloader or `kline agg`.
+func TestE2EScreenDefaultFromHourlyStoredBars(t *testing.T) {
+	screenDefaultFromScenario(t, hourlyAggregated)
+}
+
+// Hourly bars whose daily table was never refreshed hold no daily bars: no start yields a decision, and the error
+// says the stored timeframe is what is missing.
+func TestE2EScreenHourlyOnlyNamesTheMissingTimeframe(t *testing.T) {
+	screenDefaultFromScenario(t, hourlyOnly)
+}
+
+func screenDefaultFromScenario(t *testing.T, mode storedBarsMode) {
 	e2eRun(t, "screen_default_from", func(env *e2eEnv) *e2eSetup {
 		var markets []*banexg.Market
 		for _, base := range []string{"FA", "FB", "FC", "FD"} {
@@ -44,7 +68,21 @@ func TestE2EScreenDefaultFromUnalignedAsOf(t *testing.T) {
 				p := 100 + float64(i+1)*d*0.3 + float64(int64(d*7+float64(i*3))%5)
 				days = append(days, e2eBar{MS: ms, O: p, H: p + 1, L: p - 1, C: p})
 			}
-			env.InsertBars(ins, "1d", days)
+			if mode != dailyStored {
+				var hours []e2eBar
+				for _, d := range days {
+					for h := int64(0); h < 24; h++ {
+						hours = append(hours, e2eBar{MS: d.MS + h*hourMS, O: d.O, H: d.H, L: d.L, C: d.C})
+					}
+				}
+				if mode == hourlyAggregated {
+					env.InsertBarsAgg(ins, "1h", hours)
+				} else {
+					env.InsertBars(ins, "1h", hours)
+				}
+			} else {
+				env.InsertBars(ins, "1d", days)
+			}
 		}
 		cfg := fmt.Sprintf(`
 markets:
@@ -81,6 +119,14 @@ run_policy:
 			ctx := context.Background()
 			asOf := time.Date(2024, 5, 10, 7, 13, 0, 0, time.UTC)
 			wantDecision := time.Date(2024, 5, 10, 0, 0, 0, 0, time.UTC).UnixMilli()
+			if mode == hourlyOnly {
+				_, err := QueryScreen(ctx, opts, ScreenRequest{AsOf: asOf.Format(time.RFC3339)})
+				var nd *NoDecisionError
+				if !errors.As(err, &nd) || nd.Reason != NoDecisionIncompleteInputs || !strings.Contains(nd.Error(), "kline agg") {
+					t.Fatalf("hourly bars without a daily table: %v", err)
+				}
+				return "no daily bars"
+			}
 			// the default start is a day boundary: the decisions of the replay are the ones of the stored daily bars
 			got, err := QueryScreen(ctx, opts, ScreenRequest{AsOf: asOf.Format(time.RFC3339)})
 			if err != nil || got.DecisionTimeMS != wantDecision || len(got.Selected) == 0 {

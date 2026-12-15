@@ -347,7 +347,7 @@
 
 ## 因子会话查询
 
-`bot factor-values` 与 `bot screen` 经与 `bot research` 相同的因子会话（权重模式、配置的存储宇宙）只读回放因子策略，不写运行目录。共用运行参数（`--config`、`--no-default`、`--datadir` 等）和 `--policy 名称`（配置里只有一个因子策略时可省略）。`--json` 输出下表的信封；错误码：`invalid_arguments`（缺参数、策略有歧义或不存在）、`invalid_expression`（`--spec` 有误）、`bounds_exceeded`（`details{bound limit got}`，`bound` 为 `sids`、`time_span` 或 `rows`）、`no_factor_policy`（配置里没有因子策略，在回放之前判定，`factor-values` 与 `screen` 一致）、`no_screen`、`no_decision`（`error.details`：`reason` 为 `from_after_asof`、`from_not_aligned` 或 `window_no_decision`，另有 `from_ms`、`decision_interval_ms`、`earliest_from_ms` 与 RFC 3339 的 `earliest_from`，即对齐到决策周期边界、可重试的最早起点），以及常见的配置与数据库错误码。
+`bot factor-values` 与 `bot screen` 经与 `bot research` 相同的因子会话（权重模式、配置的存储宇宙）只读回放因子策略，不写运行目录。共用运行参数（`--config`、`--no-default`、`--datadir` 等）和 `--policy 名称`（配置里只有一个因子策略时可省略）。`--json` 输出下表的信封；错误码：`invalid_arguments`（缺参数、策略有歧义或不存在）、`invalid_expression`（`--spec` 有误）、`bounds_exceeded`（`details{bound limit got}`，`bound` 为 `sids`、`time_span` 或 `rows`）、`no_factor_policy`（配置里没有因子策略，在回放之前判定，`factor-values` 与 `screen` 一致）、`no_screen`、`no_decision`（`error.details`：`reason` 为 `from_after_asof`、`from_not_aligned`、`incomplete_inputs`（窗口内每一步的输入 K 线都不完整，换更晚的起点没有用）或 `window_no_decision`，另有 `from_ms`、`decision_interval_ms`、`earliest_from_ms` 与 RFC 3339 的 `earliest_from`，即对齐到决策周期边界、可重试的最早起点），以及常见的配置与数据库错误码。
 
 | 命令 | `data` 字段 |
 | --- | --- |
