@@ -10,6 +10,7 @@ Machine-readable CLI output is a versioned contract: every document carries a `s
 | [`tool check-account`](#bot-tool-check-account-json) | `--json` | stdout (`data`) | 2 |
 | [`tool config-upgrade`](#bot-tool-config-upgrade-json) | `--json` | stdout (`data`) | 1 |
 | [`tool migrate-strategy`](#bot-tool-migrate-strategy-json) | `--json` | stdout (`data`) | 1 |
+| [`tool compare-orders`](#bot-tool-compare-orders-json) | `--json` | stdout (`data`) | 1 |
 | [`tool sdk-imports`](#bot-tool-sdk-imports-json) | `--json` | stdout (`data`) | 1 |
 | [`tool db-migrate`](#bot-tool-db-migrate-json) | `--json` | stdout (`data`) | 1 |
 | [`version`](#bot-version-json) | `--json` | stdout (`data`) | 1 |
@@ -134,10 +135,11 @@ Rewrites an old configuration YAML (v0.9.x and earlier shapes) to the current sh
 
 ```json
 {"version":1,"data":{
-  "schema_version":1, "changed":true, "valid":true,
+  "schema_version":2, "changed":true, "valid":true,
   "applied":[{"rule":"exchange-name-to-venue","from":"exchange.name","to":"markets.<label>.venue: binance"}],
   "removed":[{"key":"low_cost_action","reason":"the minimum order size comes from the instrument rule set"}],
   "review":[{"key":"stake_currency","reason":"stake_currency has 2 currencies: only the first (USDT) became base_currency ..."}],
+  "notes":[{"key":"bt_compat","message":"bt_compat: v0.9 switches on ... remove the key to get the current defaults ..."}],
   "yaml":"markets:\n  crypto: ..."}}
 ```
 
@@ -148,26 +150,55 @@ Rewrites an old configuration YAML (v0.9.x and earlier shapes) to the current sh
 | `applied[]` | `rule` (stable id), `from` (old key path), `to` (new path, with the new scalar where it is not a secret) |
 | `removed[]` | A key dropped because the current schema has no equivalent: `key`, `reason`. Keys the schema no longer declares are removed with a generic reason |
 | `review[]` | A decision the upgrader could not make mechanically (`key`, `reason`); when `valid` is false it also lists the validation problems left (`key` is the field) |
+| `notes[]` | Statements that ask for no decision (`key`, `message`): what the upgrader added and how to undo it (`bt_compat: v0.9`: remove the key for the current defaults) |
 | `yaml` | The upgraded document. It carries the values of the input (credentials included) exactly as the input did; the report fields never carry values |
 
 The report is deterministic: the same input always yields byte-identical YAML and report (keys are visited in sorted order; when one account nests the credentials of several venues, "still invalid after the upgrade" always names the first venue by account name and venue name). How the validity check reads variables is described under the expansion policy in [Configuration](./configuration.md#credentials-and-environment-variables); the command line expands everything, an embedding host calls `config.UpgradeConfig(raw, config.EnvDisabled())`.
 
-Exit status is `2` when `valid` is false (the result is still printed). Rule ids: `env-backtest-to-dry-run`, `exchange-name-to-venue`, `exchange-items-to-venues`, `market-type-to-type`, `contract-type-to-kind`, `extra-markets-to-markets`, `stake-currency-to-base-quote`, `account-credentials-to-venue`, `pair-params-colon-shorthand`; the list grows.
+Exit status is `2` when `valid` is false (the result is still printed). Rule ids: `env-backtest-to-dry-run`, `exchange-name-to-venue`, `exchange-items-to-venues`, `market-type-to-type`, `contract-type-to-kind`, `extra-markets-to-markets`, `stake-currency-to-base-quote`, `account-credentials-to-venue`, `pair-params-colon-shorthand`, `timeframes-to-run-timeframes`, `bt-compat-preset`; the list grows.
 
 ## `bot tool migrate-strategy --json`
 
-Rewrites the strategy Go sources under a directory from the v0.9.6 strategy API to the current one ([Strategy API migration](./strat_api_migration.md)); `--dry-run` only reports.
+The batch conversion command (see the [upgrade guide](./upgrade_guide.md)): the arguments are one or more directories or files; `.go` strategies are rewritten by the [strategy API migration](./strat_api_migration.md), old configuration `.yml` files by the rules of `config-upgrade` (an old backtest configuration gets `bt_compat: v0.9`, `--bt-compat never` turns that off). `--out DIR` writes into a new directory and leaves the inputs untouched, `--dry-run` only reports; `--diff` (unified diff, text output only) cannot be combined with `--json`.
 
 ```json
 {"version":1,"data":{
-  "schema_version":1, "dry_run":true, "changed_files":1, "applied":8, "skipped":1,
-  "files":[{"path":"demo.go","changed":true,
-    "applied":[{"rule":"enter-req-to-options","line":43}],
-    "skipped":[{"rule":"manual","line":29,"reason":"OnWsTrades: merge into OnData (ev.Role) by hand"}],
-    "review":[{"rule":"on-strat-exit","line":12,"reason":"OnShutDown runs once per job instead of once per strategy: check the body is idempotent"}]}]}}
+  "schema_version":3, "dry_run":true,
+  "files":[
+    {"path":"strats/demo.go","kind":"strategy","status":"converted_manual","applied":8,
+     "sites":[{"line":29,"severity":"manual","rule":"manual","reason":"OnWsTrades: merge into OnData (ev.Role) by hand","suggest":"..."}],"notes":[]},
+    {"path":"bt.yml","kind":"config","status":"converted","applied":7,
+     "sites":[{"key":"kline_source","severity":"review","rule":"key-removed","reason":"reserved key that no entry read"}],
+     "notes":[{"key":"bt_compat","message":"bt_compat: v0.9 switches on ... remove the key to get the current defaults ..."}]}],
+  "summary":{"files":2,"converted":1,"converted_manual":1,"unchanged":0,"failed":0,"manual_sites":1,"review_sites":1},
+  "needs_manual":true}}
 ```
 
-`files` lists only files that changed or have `skipped`/`review` entries; `path` is relative to the directory. A file that cannot be parsed or written is listed in `failed[]` (`path`, `error`) and skipped; the exit status is then `1` and the result is still in `data`. `failed` is an empty array when nothing failed. `skipped[]` are the sites the tool could not rewrite (the `manual:` rows of the tables and non-literal shapes) and, with rule `outside-stable-set`, every `pkg.Name` of the migrated file that is outside the stable import set (the reason names the qualified name and its import path, with the replacement for the common ones; reported on every run, also for a file that needs no rewrite); `line` refers to the migrated file. The output carries paths, rule ids, lines and fixed reasons, never source text.
+| Field | Meaning |
+| --- | --- |
+| `files[]` | One entry per processed file, sorted by `path` (prefixed with the argument directory's name when there are several arguments); a `.yml` in a directory that is not a banbot configuration does not appear |
+| `kind`, `status` | `strategy`/`config`; `converted` (rewritten, nothing left to do), `converted_manual` (has `manual` sites), `unchanged`, `failed` (`error` says why; the other files are still converted) |
+| `applied` | Number of rewrites applied to the file |
+| `sites[]` | Places that need attention: a `line` (of the converted file) for a strategy, a `key` path for a configuration; `severity` is `manual` (blocks the exit status) or `review` (only asks for a look); `rule`, `reason`, and a `suggest` replacement that can be used as it is (optional). A `pkg.Name` outside the stable import set is reported with rule `outside-stable-set`; a key removed from a configuration with rule `key-removed`, so an unknown key always appears here and is never dropped silently |
+| `notes[]` | Statements that ask for no decision (`key`, `message`) |
+| `summary`, `needs_manual` | Counts per status and severity; `needs_manual` is `true` when any file failed or has a `manual` site, and the exit status is then `1` with the result still in `data` |
+
+The output carries paths, rule ids, line numbers, key paths and fixed texts only, never source text or configuration values. A missing path, `--diff` together with `--json` or an invalid `--bt-compat` value is `invalid_arguments` (exit status `2`).
+
+## `bot tool compare-orders --json`
+
+Compares two backtest outputs (directories or `orders.csv` files) order by order, to verify that a converted strategy and configuration reproduce the old engine's result. Orders are keyed `symbol|entry time|direction|entry tag#n`; exit time and tag, timeframe and strategy must be equal, prices and amounts within a relative 1e-9, money within an absolute 2e-6; when both sides have a `detail.json`, the total profit, the maximum drawdown (1e-3 percentage points) and the order count are compared too.
+
+```json
+{"version":1,"data":{
+  "schema_version":1, "equal":true, "old_orders":21, "new_orders":21,
+  "only_old":[], "only_new":[], "mismatches":[], "explained":[], "unused_explanations":[],
+  "old_total_profit":268.0758764, "new_total_profit":268.0758764,
+  "max_diff":{"entPrice":0,"profit":1.0e-8},
+  "detail":{"old_total_profit":268.07587639, "new_total_profit":268.07587639, "old_max_drawdown_pct":0.0713, "new_max_drawdown_pct":0.0713, "old_order_num":21, "new_order_num":21, "equal":true}}}
+```
+
+`mismatches[]` entries are `{key, field, old, new}`; differences recorded in the `--explained` file (`[{"key","field","reason"}]`) are listed under `explained[]` instead, and an entry that matched no difference under `unused_explanations`. The exit status is `1` when the orders differ (the result is still in `data`) and `0` when they are equal.
 
 ## `bot tool sdk-imports --json`
 

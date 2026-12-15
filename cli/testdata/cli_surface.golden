@@ -996,6 +996,7 @@ args=ok,ok,ok,ok
 ## banbot tool compare-orders
 use="compare-orders OLD NEW" short="compare the orders of two backtest reports (exit 0 equal, 1 different)" aliases=[] hidden=false runnable=true
 args=no,no,ok,no
+  --case short="" type=string default="" hidden=false noopt="" usage="apply only the --explained entries without a case and those of this case name (a comparison is named e.g. demo@real)"
   --explained short="" type=string default="" hidden=false noopt="" usage="JSON file with the known, documented differences: [{\"key\",\"field\",\"reason\"}]"
   --json short="" type=bool default="false" hidden=false noopt="true" usage="emit a versioned JSON result on stdout"
 ## banbot tool config-upgrade

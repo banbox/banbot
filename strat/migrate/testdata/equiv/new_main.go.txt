@@ -1,0 +1,8 @@
+package main
+
+import (
+	"github.com/banbox/banbot/cli"
+	_ "github.com/banbox/banbot/zz_strats/eqv"
+)
+
+func main() { cli.RunCmd() }

@@ -1,0 +1,19 @@
+# old (v0.9.7) backtest configuration of the equivalence case "trail_stop"
+exchange:
+  name: binance
+  binance:
+    market_snapshot: "@markets.json"
+    market_snapshot_sha256: aabf31642f81f9693917671aaebc56d208ac61e9581938036c06a22884ee257a
+market_type: linear
+contract_type: swap
+time_start: '2024-02-05'
+time_end: '2024-02-14'
+wallet_amounts: {USDT: 100000}
+stake_currency: [USDT]
+stake_amount: 200
+leverage: 1
+run_timeframes: [15m]
+run_policy: [{name: "eqv:trail_stop"}]
+bt_no_kline_download: true
+bt_strict: true
+pairs: ['BTC/USDT:USDT', 'ETH/USDT:USDT', 'SOL/USDT:USDT']

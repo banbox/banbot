@@ -15,9 +15,10 @@ import (
 // orders.csv files) order by order, to check that a converted strategy and configuration reproduce the results of
 // the old ones. Exit status 0 when equal, 1 when the orders differ.
 func NewCompareOrders() *cobra.Command {
-	var explainedPath string
+	var explainedPath, caseName string
 	cmd := &cobra.Command{Use: "compare-orders OLD NEW", Short: "compare the orders of two backtest reports (exit 0 equal, 1 different)", Args: cobra.ExactArgs(2)}
 	cmd.Flags().StringVar(&explainedPath, "explained", "", "JSON file with the known, documented differences: [{\"key\",\"field\",\"reason\"}]")
+	cmd.Flags().StringVar(&caseName, "case", "", "apply only the --explained entries without a case and those of this case name (a comparison is named e.g. demo@real)")
 	cmdkit.AddJSONQuery(cmd, func(_ *cobra.Command, args []string) (any, error) {
 		var explained []repro.ExplainedDiff
 		if explainedPath != "" {
@@ -26,6 +27,7 @@ func NewCompareOrders() *cobra.Command {
 				return nil, cmdkit.Fail("invalid_arguments", "--explained must be a readable JSON array of {key, field, reason}.")
 			}
 		}
+		explained = repro.ExplainedFor(explained, caseName)
 		oldDir, newDir := args[0], args[1]
 		if info, err := os.Stat(oldDir); err == nil && !info.IsDir() {
 			oldDir = filepath.Dir(oldDir)

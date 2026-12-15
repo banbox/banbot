@@ -1,0 +1,126 @@
+{
+ "exchange": "binance",
+ "market_type": "linear",
+ "markets": {
+  "BTC/USDT:USDT": {
+   "id": "BTCUSDT",
+   "lowercaseId": "btcusdt",
+   "symbol": "BTC/USDT:USDT",
+   "base": "BTC",
+   "quote": "USDT",
+   "settle": "USDT",
+   "baseId": "BTC",
+   "quoteId": "USDT",
+   "settleId": "USDT",
+   "type": "linear",
+   "swap": true,
+   "contract": true,
+   "linear": true,
+   "active": true,
+   "contractSize": 1.0,
+   "taker": 0.0005,
+   "maker": 0.0002,
+   "precision": {
+    "amount": 0.001,
+    "price": 0.1,
+    "base": 0,
+    "quote": 0,
+    "modeAmount": 4,
+    "modePrice": 4,
+    "modeBase": 0,
+    "modeQuote": 0
+   },
+   "limits": {
+    "amount": {
+     "Min": 0.001,
+     "Max": 1000.0
+    },
+    "cost": {
+     "Min": 50.0,
+     "Max": 100000000
+    }
+   },
+   "created": 1567965300000
+  },
+  "ETH/USDT:USDT": {
+   "id": "ETHUSDT",
+   "lowercaseId": "ethusdt",
+   "symbol": "ETH/USDT:USDT",
+   "base": "ETH",
+   "quote": "USDT",
+   "settle": "USDT",
+   "baseId": "ETH",
+   "quoteId": "USDT",
+   "settleId": "USDT",
+   "type": "linear",
+   "swap": true,
+   "contract": true,
+   "linear": true,
+   "active": true,
+   "contractSize": 1.0,
+   "taker": 0.0005,
+   "maker": 0.0002,
+   "precision": {
+    "amount": 0.001,
+    "price": 0.01,
+    "base": 0,
+    "quote": 0,
+    "modeAmount": 4,
+    "modePrice": 4,
+    "modeBase": 0,
+    "modeQuote": 0
+   },
+   "limits": {
+    "amount": {
+     "Min": 0.001,
+     "Max": 10000.0
+    },
+    "cost": {
+     "Min": 20.0,
+     "Max": 100000000
+    }
+   },
+   "created": 1574840700000
+  },
+  "SOL/USDT:USDT": {
+   "id": "SOLUSDT",
+   "lowercaseId": "solusdt",
+   "symbol": "SOL/USDT:USDT",
+   "base": "SOL",
+   "quote": "USDT",
+   "settle": "USDT",
+   "baseId": "SOL",
+   "quoteId": "USDT",
+   "settleId": "USDT",
+   "type": "linear",
+   "swap": true,
+   "contract": true,
+   "linear": true,
+   "active": true,
+   "contractSize": 1.0,
+   "taker": 0.0005,
+   "maker": 0.0002,
+   "precision": {
+    "amount": 0.01,
+    "price": 0.01,
+    "base": 0,
+    "quote": 0,
+    "modeAmount": 4,
+    "modePrice": 4,
+    "modeBase": 0,
+    "modeQuote": 0
+   },
+   "limits": {
+    "amount": {
+     "Min": 0.01,
+     "Max": 1000000.0
+    },
+    "cost": {
+     "Min": 5.0,
+     "Max": 100000000
+    }
+   },
+   "created": 1600066800000
+  }
+ }
+}

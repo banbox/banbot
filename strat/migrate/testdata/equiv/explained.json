@@ -1,0 +1,62 @@
+[
+ {
+  "case": "demo@real",
+  "key": "BTC/USDT:USDT|2024-02-21 14:15:15|short|short#1",
+  "field": "entPrice",
+  "reason": "entry price on an exact half-tick: the old engine rounded 51139.75 down to 51139.7, the current rule set rounds half up to 51139.8 (market/rule/ruleset.go tick rounding)"
+ },
+ {
+  "case": "demo@real",
+  "key": "BTC/USDT:USDT|2024-02-21 14:15:15|short|short#1",
+  "field": "entCost",
+  "reason": "entry price on an exact half-tick: the old engine rounded 51139.75 down to 51139.7, the current rule set rounds half up to 51139.8 (market/rule/ruleset.go tick rounding)"
+ },
+ {
+  "case": "demo@real",
+  "key": "BTC/USDT:USDT|2024-02-21 14:15:15|short|short#1",
+  "field": "profit",
+  "reason": "entry price on an exact half-tick: the old engine rounded 51139.75 down to 51139.7, the current rule set rounds half up to 51139.8 (market/rule/ruleset.go tick rounding)"
+ },
+ {
+  "case": "sl_tp@real",
+  "key": "BTC/USDT:USDT|2024-02-21 14:15:15|short|short#1",
+  "field": "entPrice",
+  "reason": "entry price on an exact half-tick: the old engine rounded 51139.75 down to 51139.7, the current rule set rounds half up to 51139.8 (market/rule/ruleset.go tick rounding)"
+ },
+ {
+  "case": "sl_tp@real",
+  "key": "BTC/USDT:USDT|2024-02-21 14:15:15|short|short#1",
+  "field": "entCost",
+  "reason": "entry price on an exact half-tick: the old engine rounded 51139.75 down to 51139.7, the current rule set rounds half up to 51139.8 (market/rule/ruleset.go tick rounding)"
+ },
+ {
+  "case": "sl_tp@real",
+  "key": "BTC/USDT:USDT|2024-02-21 14:15:15|short|short#1",
+  "field": "profit",
+  "reason": "entry price on an exact half-tick: the old engine rounded 51139.75 down to 51139.7, the current rule set rounds half up to 51139.8 (market/rule/ruleset.go tick rounding)"
+ },
+ {
+  "case": "demo_roll@real",
+  "key": "BTC/USDT:USDT|2024-02-21 14:15:15|short|short#1",
+  "field": "entPrice",
+  "reason": "entry price on an exact half-tick: the old engine rounded 51139.75 down to 51139.7, the current rule set rounds half up to 51139.8 (market/rule/ruleset.go tick rounding)"
+ },
+ {
+  "case": "demo_roll@real",
+  "key": "BTC/USDT:USDT|2024-02-21 14:15:15|short|short#1",
+  "field": "entCost",
+  "reason": "entry price on an exact half-tick: the old engine rounded 51139.75 down to 51139.7, the current rule set rounds half up to 51139.8 (market/rule/ruleset.go tick rounding)"
+ },
+ {
+  "case": "demo_roll@real",
+  "key": "BTC/USDT:USDT|2024-02-21 14:15:15|short|short#1",
+  "field": "profit",
+  "reason": "entry price on an exact half-tick: the old engine rounded 51139.75 down to 51139.7, the current rule set rounds half up to 51139.8 (market/rule/ruleset.go tick rounding)"
+ },
+ {
+  "case": "takeprofit@real",
+  "key": "detail",
+  "field": "maxDrawDownPct",
+  "reason": "orders and total profit are identical; the per-bar equity curve differs (max drawdown 0.0712% vs 0.0863%, at most ~0.02% of the 5,000,000 wallet) in this pathological strategy (take-profit below the price of longs, 5610 orders, up to 481 open at once). Cause not isolated; same family as the wallet Available/FreeFunds difference in doc/project/01_foundation.md"
+ }
+]

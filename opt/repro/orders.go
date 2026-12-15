@@ -30,6 +30,8 @@ const (
 // field, and the documented reason. A difference that matches is listed as explained and does not fail the
 // comparison; an explanation that matches nothing is reported as unused so stale entries are noticed.
 type ExplainedDiff struct {
+	// Case limits the entry to one named comparison (see ExplainedFor); empty applies to every comparison.
+	Case   string `json:"case,omitempty"`
 	Key    string `json:"key"`
 	Field  string `json:"field"`
 	Reason string `json:"reason"`
@@ -136,6 +138,24 @@ func parseOrderNum(s string) float64 {
 // the same exit time and tag, prices and amounts within a relative 1e-9, fees and profits within 2e-6. Equal is
 // true when nothing differs except the listed explained differences.
 func CompareOrders(oldCSV, newCSV io.Reader, explained []ExplainedDiff) (*OrdersComparison, error) {
+	return compareOrders(oldCSV, newCSV, explained, nil)
+}
+
+// ExplainedFor keeps the entries that apply to the comparison named name: those without a Case and those of that Case.
+func ExplainedFor(list []ExplainedDiff, name string) []ExplainedDiff {
+	var out []ExplainedDiff
+	for _, e := range list {
+		if e.Case == "" || e.Case == name {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+// detailKey is the Key of a difference of the detail.json figures (field totProfit, maxDrawDownPct or orderNum).
+const detailKey = "detail"
+
+func compareOrders(oldCSV, newCSV io.Reader, explained []ExplainedDiff, extra func(record func(key, field, o, n string))) (*OrdersComparison, error) {
 	oldRows, oldOrder, err := readOrderRows(oldCSV)
 	if err != nil {
 		return nil, fmt.Errorf("old orders: %w", err)
@@ -205,6 +225,9 @@ func CompareOrders(oldCSV, newCSV io.Reader, explained []ExplainedDiff) (*Orders
 			}
 		}
 	}
+	if extra != nil {
+		extra(record)
+	}
 	for k := range known {
 		if !used[k] {
 			res.Unused = append(res.Unused, strings.Replace(k, "\x00", " ", 1))
@@ -236,6 +259,14 @@ func readDetailFigures(path string) (*detailFile, error) {
 // CompareOrderDirs compares the orders.csv (and, when both have one, the detail.json figures totProfit,
 // maxDrawDownPct and orderNum) of two report directories.
 func CompareOrderDirs(oldDir, newDir string, explained []ExplainedDiff) (*OrdersComparison, error) {
+	return CompareOrderDirsTol(oldDir, newDir, explained, ordersDrawdownAbs)
+}
+
+// CompareOrderDirsTol is CompareOrderDirs with the tolerance of maxDrawDownPct (percentage points) given. A run whose
+// symbol names differ from the reference run's (a test that must tag its symbols) hashes the symbols of one bar into
+// another order, which moves the points of the equity curve sampled between two symbols' updates; orders and total
+// profit stay identical but the drawdown then needs a wider tolerance.
+func CompareOrderDirsTol(oldDir, newDir string, explained []ExplainedDiff, drawdownAbs float64) (*OrdersComparison, error) {
 	open := func(dir string) (*os.File, error) { return os.Open(filepath.Join(dir, "orders.csv")) }
 	of, err := open(oldDir)
 	if err != nil {
@@ -247,21 +278,36 @@ func CompareOrderDirs(oldDir, newDir string, explained []ExplainedDiff) (*Orders
 		return nil, err
 	}
 	defer nf.Close()
-	res, err := CompareOrders(of, nf, explained)
+	od, oerr := readDetailFigures(filepath.Join(oldDir, "detail.json"))
+	nd, nerr := readDetailFigures(filepath.Join(newDir, "detail.json"))
+	var fig *DetailFigures
+	var extra func(record func(key, field, o, n string))
+	if oerr == nil && nerr == nil {
+		fig = &DetailFigures{OldProfit: od.TotProfit, NewProfit: nd.TotProfit, OldDrawdownPct: od.MaxDrawDownPct,
+			NewDrawdownPct: nd.MaxDrawDownPct, OldOrderNum: od.OrderNum, NewOrderNum: nd.OrderNum}
+		extra = func(record func(key, field, o, n string)) {
+			num := func(v float64) string { return strconv.FormatFloat(v, 'g', 12, 64) }
+			if math.Abs(od.TotProfit-nd.TotProfit) > math.Max(0.01, 1e-6*math.Abs(od.TotProfit)) {
+				record(detailKey, "totProfit", num(od.TotProfit), num(nd.TotProfit))
+			}
+			if math.Abs(od.MaxDrawDownPct-nd.MaxDrawDownPct) > drawdownAbs {
+				record(detailKey, "maxDrawDownPct", num(od.MaxDrawDownPct), num(nd.MaxDrawDownPct))
+			}
+			if od.OrderNum != nd.OrderNum {
+				record(detailKey, "orderNum", strconv.Itoa(od.OrderNum), strconv.Itoa(nd.OrderNum))
+			}
+		}
+	}
+	res, err := compareOrders(of, nf, explained, extra)
 	if err != nil {
 		return nil, err
 	}
-	od, oerr := readDetailFigures(filepath.Join(oldDir, "detail.json"))
-	nd, nerr := readDetailFigures(filepath.Join(newDir, "detail.json"))
-	if oerr == nil && nerr == nil {
-		fig := &DetailFigures{OldProfit: od.TotProfit, NewProfit: nd.TotProfit, OldDrawdownPct: od.MaxDrawDownPct,
-			NewDrawdownPct: nd.MaxDrawDownPct, OldOrderNum: od.OrderNum, NewOrderNum: nd.OrderNum}
-		fig.Equal = od.OrderNum == nd.OrderNum && math.Abs(od.MaxDrawDownPct-nd.MaxDrawDownPct) <= ordersDrawdownAbs &&
-			math.Abs(od.TotProfit-nd.TotProfit) <= math.Max(0.01, 1e-6*math.Abs(od.TotProfit))
-		res.Detail = fig
-		if !fig.Equal && len(res.Explained) == 0 {
-			res.Equal = false
+	if fig != nil {
+		fig.Equal = true
+		for _, d := range res.Mismatches {
+			fig.Equal = fig.Equal && d.Key != detailKey
 		}
+		res.Detail = fig
 	}
 	return res, nil
 }

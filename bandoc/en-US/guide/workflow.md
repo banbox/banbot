@@ -57,4 +57,4 @@ Validate fully in paper trading before considering a small live amount.
 
 ## 10. Upgrading from an older version
 
-When upgrading from v0.9.x, start with [Upgrading from v0.9.x](./upgrade_0_4.md) (configuration, database migration and rollback, API payloads, checklist). Configuration and strategy sources each have an upgrade command (`bot tool config-upgrade`, `bot tool migrate-strategy`), described in the [upgrade guide](./upgrade_guide.md); the row-by-row rewrite tables for strategy code are in [Strategy API migration](./strat_api_migration.md).
+When upgrading from v0.9.x, start with [Upgrading from v0.9.x](./upgrade_0_4.md) (configuration, database migration and rollback, API payloads, checklist). Old strategies and configurations are no longer supported at runtime; one batch command, `bot tool migrate-strategy`, converts both together (a single configuration also has `bot tool config-upgrade`), described in the [upgrade guide](./upgrade_guide.md); the row-by-row rewrite tables for strategy code are in [Strategy API migration](./strat_api_migration.md).

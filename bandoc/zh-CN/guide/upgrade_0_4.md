@@ -275,8 +275,8 @@ Web 接口载荷中，品种统一用 `sid`、`symbol`、`scope`、`asset`、`ki
 
 1. 备份数据库与数据目录。迁移只有升级方向，回退靠备份或[回退脚本](#rollback)。
 2. 停止使用同一数据库的全部旧版进程（爬虫、机器人、开发 Web、MCP 实例），再启动新版本；爬虫与机器人使用同一版本。
-3. 改写配置（`bot tool config-upgrade`，见[升级指南](./upgrade_guide.md)，或手动）：删除 `exchange`、`market_type`、`contract_type`、`extra_markets`、`stake_currency`，增加 `markets`、`venues`、`base_currency`；把账户凭据改为 `venue` 加 `prod`/`test`。
-4. 修改策略代码（先运行 `bot tool migrate-strategy`，再处理它列出的 `manual` 位置）：`s.Symbol` 改为 `s.Ins`；`Warms` 与 `OnBatchInfos` 改为 sid 键；移除对已删除的包级全局和函数的引用；需要感知拒单时实现 `OnEvent`。重新编译。
+3. 改写配置（`bot tool migrate-strategy`，同时转换策略与配置，见[升级指南](./upgrade_guide.md)；单个配置也可用 `bot tool config-upgrade`）：删除 `exchange`、`market_type`、`contract_type`、`extra_markets`、`stake_currency`，增加 `markets`、`venues`、`base_currency`；把账户凭据改为 `venue` 加 `prod`/`test`。
+4. 修改策略代码（第 3 步的同一条命令已转换；处理它列出的 `manual` 位置）：`s.Symbol` 改为 `s.Ins`；`Warms` 与 `OnBatchInfos` 改为 sid 键；移除对已删除的包级全局和函数的引用；需要感知拒单时实现 `OnEvent`。重新编译。
 5. 运行 `banbot tool db-migrate --plan --json` 查看破坏性步骤；确认 `database.auto_create: true` 并设置 `database.migrate: true`（或运行 `banbot tool db-migrate --apply`），再用新版本运行一次会连接数据库的命令（如回测）。QuestDB 每改名一张 K 线表输出一条 `bar table migrated` 日志。迁移报错时按错误信息处理后重新启动，未完成的步骤会重试。
 6. 启动行情同步，使迁移过来的品种补全货币与规则信息、复权因子重建；需要基本面或汇率时运行 `series fin-down`、`series ref-sync`。
 7. 调用接口的外部程序按[接口与命令行](#payloads)调整字段：`exchange`/`exg_real` 改为 `venue`/`scope`，`market` 传市场标签，尽量用 `sid` 指定品种。

@@ -1,0 +1,37 @@
+package eqv
+
+import (
+	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/orm/ormo"
+	"github.com/banbox/banbot/strat"
+	ta "github.com/banbox/banta"
+)
+
+// SlTp opens on a 5/20 SMA cross with a stop-loss 2 ATR away and a take-profit 3 ATR away, and moves the stop of
+// an open order to its entry price once it is one ATR in profit.
+func SlTp(pol *config.RunPolicyConfig) *strat.TradeStrat {
+	return &strat.TradeStrat{
+		WarmupNum: 60,
+		OnData: func(s *strat.StratJob, _ strat.DataEvent) {
+			e := s.Env
+			c := e.Close.Get(0)
+			atr := ta.ATR(e.High, e.Low, e.Close, 14).Get(0)
+			cross := ta.Cross(ta.SMA(e.Close, 5), ta.SMA(e.Close, 20))
+			if cross == 1 && len(s.LongOrders) == 0 {
+				s.OpenOrder(&strat.EnterReq{Tag: "long", StopLoss: c - 2*atr, TakeProfit: c + 3*atr})
+			} else if cross == -1 && len(s.ShortOrders) == 0 {
+				s.OpenOrder(&strat.EnterReq{Tag: "short", Short: true, StopLoss: c + 2*atr, TakeProfit: c - 3*atr})
+			}
+			for _, od := range s.LongOrders {
+				if c > od.InitPrice+atr {
+					od.SetStopLoss(&ormo.ExitTrigger{Price: od.InitPrice})
+				}
+			}
+			for _, od := range s.ShortOrders {
+				if c < od.InitPrice-atr {
+					od.SetStopLoss(&ormo.ExitTrigger{Price: od.InitPrice})
+				}
+			}
+		},
+	}
+}
