@@ -82,7 +82,9 @@ func readAccountDepthQuote(ctx context.Context, exchange banexg.Venue, symbol st
 	if book == nil || book.Symbol != symbol {
 		return ledger.VisibleQuote{}, errors.New("execution: account depth snapshot identity mismatch")
 	}
-	return accountBookQuote(book, wallNow().UnixMilli(), ttl)
+	hostBook, offset, measured := bookOnHostClock(readCtx, exchange, book)
+	quote, quoteErr := accountBookQuote(hostBook, wallNow().UnixMilli(), ttl)
+	return quote, withClockOffset(quoteErr, offset, measured)
 }
 
 // accountQuoteProvider serves the latest per-instrument quote under mu, or the instrument's recorded
@@ -403,6 +405,9 @@ func observedBookMS(bookMS, received int64, ttl time.Duration) (int64, bool) {
 func accountBookQuote(book *banexg.OrderBook, received int64, ttl time.Duration) (ledger.VisibleQuote, error) {
 	if book == nil || book.Bids == nil || book.Asks == nil {
 		return ledger.VisibleQuote{}, errors.New("execution: invalid or stale account depth timestamp")
+	}
+	if book.TimeStamp > received+accountClockSkewMS {
+		return ledger.VisibleQuote{}, &ClockSkewError{BookMS: book.TimeStamp, ReceivedMS: received, ToleranceMS: accountClockSkewMS}
 	}
 	observed, fresh := observedBookMS(book.TimeStamp, received, ttl)
 	if !fresh {

@@ -10,6 +10,7 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/execution/venue"
 	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
@@ -62,6 +63,10 @@ type MarketTypeResult struct {
 	// Reason says why the market type was skipped.
 	Reason       string `json:"reason,omitempty"`
 	PositionMode string `json:"position_mode,omitempty"`
+	// ClockOffsetMS is the venue clock minus the host clock, measured around one request to the venue's time
+	// endpoint; absent when the venue offers none. A difference beyond execution/venue.ClockToleranceMS is also a
+	// warning: the venue's books would be judged against a wrong clock without the correction the engine applies.
+	ClockOffsetMS *int64 `json:"clock_offset_ms,omitempty"`
 	// PositionPolicy is accounts.<name>.position_mode (oneway, hedge or auto) the type was checked against;
 	// PositionIssue is why the reported position mode fails it (also among Errors), absent when it passes or no
 	// position mode applies to the session.
@@ -501,6 +506,12 @@ func checkOne(ctx context.Context, lang string, result *MarketTypeResult, exchan
 	result.Status = AccountPassed
 	if len(report.Errors) > 0 {
 		result.Status = AccountFailed
+	}
+	if offset, ok := venue.MeasureClockOffset(ctx, exchange); ok {
+		result.ClockOffsetMS = &offset
+		if max(offset, -offset) > venue.ClockToleranceMS {
+			result.Warnings = append(result.Warnings, fmt.Sprintf("the host clock differs from the venue clock by %d ms (tolerance %d ms): synchronise the host clock (NTP); quotes are corrected by the measured offset", offset, venue.ClockToleranceMS))
+		}
 	}
 }
 

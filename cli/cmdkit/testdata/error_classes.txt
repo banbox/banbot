@@ -35,6 +35,7 @@ type execution/ledger.RejectedError internal
 type execution/ledger.UnsupportedError not_supported
 type execution/ledger.VenueMinimumError internal
 type execution/store.WorkingStateError internal
+type execution/venue.ClockSkewError internal
 type factor/core.ExprError internal
 type factor/core.SnapshotIncompleteError internal
 type factor/expr.Diagnostic internal
@@ -131,6 +132,7 @@ var execution/store.ErrReconciliationCashMismatch internal
 var execution/store.ErrReconciliationPositionMismatch internal
 var execution/store.ErrWorkingState internal
 var execution/store.errPayloadFormat internal
+var execution/venue.ErrClockSkew internal
 var execution/venue.ErrCrossVenueDepth internal
 var factor/core.ErrRoundExpired internal
 var factor/core.ErrRoundFrozen internal
