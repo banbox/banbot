@@ -288,7 +288,7 @@ func (s *explicitEntrySession) planTimeSeriesExecution(ctx context.Context, snap
 			return plan, fmt.Errorf("time-series execution: bridge instrument %s lacks matching account SDK units", symbol)
 		}
 	}
-	if leverage, levErr := declaredAccountLeverage(snapshot.View(), c.AccountID); levErr != nil || leverage > 0 {
+	if leverage, levErr := declaredAccountLeverage(snapshot.View(), c.AccountID); levErr != nil || leverage > 0 && !spotSession(snapshot.View(), c.AccountID) {
 		return plan, errors.Join(errors.New("time-series execution: declared leverage is applied by the Hub account owner; embedded execution providers do not support it"), levErr)
 	}
 	return plan, nil

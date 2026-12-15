@@ -59,6 +59,11 @@ var liveSamples = []struct {
 	{"bind_same_venue_dry_run_account_per_market_type", bindSample("dry_run", bindSameVenue, "  cash: {market_type: spot}\n  fut: {market_type: linear}\n", bindPolicy), true},
 	{"bind_same_venue_market_type_not_traded", bindSample("prod", bindSameVenue, "  cash: {market_type: spot"+bindCreds+"}\n", bindPolicy), true},
 	{"bind_same_venue_market_type_data_only", bindSample("prod", bindSameVenue, "  cash: {market_type: spot"+bindCreds+"}\n", "  - {name: S, run_timeframes: [1h], markets: [spot]}\n"), true},
+	// the root leverage applies to the contract account only; the spot account derives leverage 1 (fully paid)
+	{"leverage_not_applied_to_spot_account", bindSample("dry_run", bindSameVenue, "  cash: {market_type: spot, wallet_amounts: {USDT: 400}}\n  fut: {market_type: linear, wallet_amounts: {USDT: 400}}\n", bindPolicies("cash", "fut")+"leverage: 2\n"), true},
+	{"spot_account_leverage_above_one", bindSample("dry_run", bindSameVenue, "  cash: {market_type: spot, leverage: 3, wallet_amounts: {USDT: 400}}\n", bindPolicies("cash")), true},
+	// no database.url: the report is the local default backend (a timescale one is machine independent)
+	{"no_database_url_local_default", strings.Replace(liveBody, "base_currency", "database: {db_type: timescale}\nbase_currency", 1), true},
 	{"bind_market_type_without_market", bindSample("prod", bindSameVenue, "  cash: {market_type: inverse"+bindCreds+"}\n", bindPolicy), true},
 }
 

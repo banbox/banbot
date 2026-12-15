@@ -235,3 +235,19 @@ func TestLiveRegistrationReportIdentityAndLimits(t *testing.T) {
 }
 
 var dnumTwo = dnum.NewFromInt(2)
+
+// The registration report of a spot account takes the fully paid values of the derivation (margin_rate 1, limits
+// within the capital) whatever the root `leverage` and the shared `execution` caps say, so a start that registers
+// the account that way shows no change in them.
+func TestLiveRegistrationDeclaresFullyPaidRiskForSpotAccount(t *testing.T) {
+	spec := accountsSpec(t, "env: dry_run\nmarkets: {spot: {venue: binance, type: spot}}\nbase_currency: USDT\npairs: ['BTC/USDT']\nwallet_amounts: {USDT: 1000}\nleverage: 3\n"+
+		"accounts: {acc: {venue: binance, market_type: spot}}\nexecution: {margin_rate: '0.1', max_virtual_gross: '9000'}\nrun_policy:\n  - {name: Demo}\n")
+	decl, issues := resolveTSExecution(spec, spec.View(), "acc")
+	if decl == nil || len(issues) != 0 || !decl.FullyPaid {
+		t.Fatal(decl, issues)
+	}
+	declared, _ := staticHubDeclaration(spec, decl, HubAccountConfig{})
+	if declared.Risk.MarginRate.String() != "1" || declared.Risk.MaxVirtualGross.String() != "1000" || declared.Risk.MaxAccountMargin.String() != "1000" {
+		t.Fatalf("declared risk of the spot account: %+v", declared.Risk)
+	}
+}

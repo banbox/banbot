@@ -25,10 +25,19 @@ func CheckAccounts(ctx context.Context, load *config.LoadOptions, opts preflight
 	if normErr := cfg.NormalizeRuntime(); normErr != nil {
 		return nil, &config.IssueList{Issues: config.IssueOf(normErr, config.CodeConfigInvalid, spec.SecretValues())}
 	}
+	return preflight.CheckAccounts(ctx, cfg, spec.SecretValues(), withLedgerLookup(spec, opts))
+}
+
+// withLedgerLookup decides how the existence of an account's ledger is known: as the caller stated it
+// (opts.LedgerExists, source "flag"), else by looking under the data directory of spec (source "datadir").
+func withLedgerLookup(spec *config.Spec, opts preflight.AccountsOptions) preflight.AccountsOptions {
 	if opts.LedgerExists == nil {
 		opts.LedgerExists = func(account string) bool { return ledgerStoreExists(spec, account) }
+		opts.LedgerSource = preflight.LedgerSourceDataDir
+	} else if opts.LedgerSource == "" {
+		opts.LedgerSource = preflight.LedgerSourceFlag
 	}
-	return preflight.CheckAccounts(ctx, cfg, spec.SecretValues(), opts)
+	return opts
 }
 
 // ledgerStoreExists tells whether the execution ledger of an account exists under the data directory of spec: the

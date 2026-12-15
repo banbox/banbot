@@ -49,6 +49,7 @@
         "sources": {
           "funding_policy": "derived",
           "instruments": "derived",
+          "leverage": "derived",
           "margin_rate": "derived",
           "max_account_margin": "derived",
           "max_virtual_gross": "derived",
@@ -90,6 +91,7 @@
         "sources": {
           "funding_policy": "derived",
           "instruments": "derived",
+          "leverage": "derived",
           "margin_rate": "derived",
           "max_account_margin": "derived",
           "max_virtual_gross": "derived",
@@ -148,6 +150,7 @@
         "sources": {
           "funding_policy": "derived",
           "instruments": "derived",
+          "leverage": "derived",
           "margin_rate": "derived",
           "max_account_margin": "derived",
           "max_virtual_gross": "derived",
@@ -189,6 +192,7 @@
         "sources": {
           "funding_policy": "derived",
           "instruments": "derived",
+          "leverage": "derived",
           "margin_rate": "derived",
           "max_account_margin": "derived",
           "max_virtual_gross": "derived",
@@ -247,6 +251,7 @@
         "sources": {
           "funding_policy": "derived",
           "instruments": "derived",
+          "leverage": "derived",
           "margin_rate": "derived",
           "max_account_margin": "derived",
           "max_virtual_gross": "derived",
@@ -312,6 +317,7 @@
         "sources": {
           "funding_policy": "derived",
           "instruments": "derived",
+          "leverage": "derived",
           "margin_rate": "derived",
           "max_account_margin": "derived",
           "max_virtual_gross": "derived",
@@ -377,6 +383,7 @@
         "sources": {
           "funding_policy": "derived",
           "instruments": "derived",
+          "leverage": "derived",
           "margin_rate": "derived",
           "max_account_margin": "derived",
           "max_virtual_gross": "derived",
@@ -418,6 +425,7 @@
         "sources": {
           "funding_policy": "derived",
           "instruments": "derived",
+          "leverage": "derived",
           "margin_rate": "derived",
           "max_account_margin": "derived",
           "max_virtual_gross": "derived",
@@ -481,6 +489,7 @@
         "settlement_currency": "USDT",
         "capital": "400",
         "leverage": 1,
+        "fully_paid": true,
         "margin_rate": "1",
         "max_account_margin": "400",
         "max_virtual_gross": "400",
@@ -496,6 +505,7 @@
         "sources": {
           "funding_policy": "derived",
           "instruments": "derived",
+          "leverage": "derived",
           "margin_rate": "derived",
           "max_account_margin": "derived",
           "max_virtual_gross": "derived",
@@ -537,6 +547,7 @@
         "sources": {
           "funding_policy": "derived",
           "instruments": "derived",
+          "leverage": "derived",
           "margin_rate": "derived",
           "max_account_margin": "derived",
           "max_virtual_gross": "derived",
@@ -580,6 +591,7 @@
         "settlement_currency": "USDT",
         "capital": "1000",
         "leverage": 1,
+        "fully_paid": true,
         "margin_rate": "1",
         "max_account_margin": "1000",
         "max_virtual_gross": "1000",
@@ -595,6 +607,7 @@
         "sources": {
           "funding_policy": "derived",
           "instruments": "derived",
+          "leverage": "derived",
           "margin_rate": "derived",
           "max_account_margin": "derived",
           "max_virtual_gross": "derived",
@@ -636,6 +649,7 @@
         "sources": {
           "funding_policy": "derived",
           "instruments": "derived",
+          "leverage": "derived",
           "margin_rate": "derived",
           "max_account_margin": "derived",
           "max_virtual_gross": "derived",
@@ -679,6 +693,7 @@
         "settlement_currency": "USDT",
         "capital": "400",
         "leverage": 1,
+        "fully_paid": true,
         "margin_rate": "1",
         "max_account_margin": "400",
         "max_virtual_gross": "400",
@@ -694,6 +709,7 @@
         "sources": {
           "funding_policy": "derived",
           "instruments": "derived",
+          "leverage": "derived",
           "margin_rate": "derived",
           "max_account_margin": "derived",
           "max_virtual_gross": "derived",
@@ -744,6 +760,7 @@
         "settlement_currency": "USDT",
         "capital": "400",
         "leverage": 1,
+        "fully_paid": true,
         "margin_rate": "1",
         "max_account_margin": "400",
         "max_virtual_gross": "400",
@@ -759,6 +776,7 @@
         "sources": {
           "funding_policy": "derived",
           "instruments": "derived",
+          "leverage": "derived",
           "margin_rate": "derived",
           "max_account_margin": "derived",
           "max_virtual_gross": "derived",
@@ -828,6 +846,7 @@
         "sources": {
           "funding_policy": "derived",
           "instruments": "derived",
+          "leverage": "derived",
           "margin_rate": "derived",
           "max_account_margin": "derived",
           "max_virtual_gross": "derived",
@@ -873,6 +892,7 @@
         "sources": {
           "funding_policy": "derived",
           "instruments": "derived",
+          "leverage": "derived",
           "margin_rate": "derived",
           "max_account_margin": "derived",
           "max_virtual_gross": "derived",
@@ -944,6 +964,7 @@
         "sources": {
           "funding_policy": "derived",
           "instruments": "derived",
+          "leverage": "derived",
           "margin_rate": "derived",
           "max_account_margin": "derived",
           "max_virtual_gross": "derived",
@@ -1050,6 +1071,167 @@
       }
     ]
   },
+  "leverage_not_applied_to_spot_account": {
+    "schema_version": 1,
+    "ok": true,
+    "engines": [
+      "time_series"
+    ],
+    "strategy_count": 2,
+    "execution": [
+      {
+        "account": "cash",
+        "topology": "hub",
+        "hub": "in_process",
+        "settlement_currency": "USDT",
+        "capital": "400",
+        "leverage": 1,
+        "fully_paid": true,
+        "margin_rate": "1",
+        "max_account_margin": "400",
+        "max_virtual_gross": "400",
+        "strategy_gross_limit": "400",
+        "funding_policy": "explicit-zero",
+        "sender_lease_dir": "execution/sender-leases",
+        "instruments": [
+          {
+            "id": "BTC/USDT",
+            "source": "derived"
+          }
+        ],
+        "sources": {
+          "funding_policy": "derived",
+          "instruments": "derived",
+          "leverage": "not_applicable",
+          "margin_rate": "derived",
+          "max_account_margin": "derived",
+          "max_virtual_gross": "derived",
+          "sender_lease_dir": "derived",
+          "store": "derived",
+          "strategy_gross_limit": "derived"
+        },
+        "registration": {
+          "schema_version": 1,
+          "status": "no_registration",
+          "reason": "this account is not registered yet: the first start registers the configuration as it is",
+          "not_compared": [
+            {
+              "field": "instrument_descriptors",
+              "reason": "tick, step, contract size and rule profile of an instrument come from the venue's market metadata, which is loaded at start; a changed descriptor of a registered instrument is refused then as registration_instrument_changed"
+            }
+          ]
+        }
+      },
+      {
+        "account": "fut",
+        "topology": "hub",
+        "hub": "in_process",
+        "settlement_currency": "USDT",
+        "capital": "400",
+        "leverage": 2,
+        "margin_rate": "0.5",
+        "max_account_margin": "400",
+        "max_virtual_gross": "800",
+        "strategy_gross_limit": "800",
+        "funding_policy": "venue-rate",
+        "sender_lease_dir": "execution/sender-leases",
+        "instruments": [
+          {
+            "id": "BTC/USDT:USDT",
+            "source": "derived"
+          }
+        ],
+        "sources": {
+          "funding_policy": "derived",
+          "instruments": "derived",
+          "leverage": "config",
+          "margin_rate": "derived",
+          "max_account_margin": "derived",
+          "max_virtual_gross": "derived",
+          "sender_lease_dir": "derived",
+          "store": "derived",
+          "strategy_gross_limit": "derived"
+        },
+        "registration": {
+          "schema_version": 1,
+          "status": "no_registration",
+          "reason": "this account is not registered yet: the first start registers the configuration as it is",
+          "not_compared": [
+            {
+              "field": "instrument_descriptors",
+              "reason": "tick, step, contract size and rule profile of an instrument come from the venue's market metadata, which is loaded at start; a changed descriptor of a registered instrument is refused then as registration_instrument_changed"
+            }
+          ]
+        }
+      }
+    ],
+    "storage": {
+      "backend": "timescale",
+      "source": "db_type",
+      "local": true,
+      "needs_install": false
+    },
+    "problems": []
+  },
+  "no_database_url_local_default": {
+    "schema_version": 1,
+    "ok": true,
+    "engines": [
+      "time_series"
+    ],
+    "strategy_count": 1,
+    "execution": [
+      {
+        "account": "main",
+        "topology": "hub",
+        "hub": "in_process",
+        "settlement_currency": "USDT",
+        "capital": "1000",
+        "leverage": 1,
+        "margin_rate": "1",
+        "max_account_margin": "1000",
+        "max_virtual_gross": "1000",
+        "strategy_gross_limit": "1000",
+        "funding_policy": "required-stream",
+        "sender_lease_dir": "execution/sender-leases",
+        "instruments": [
+          {
+            "id": "BTC/USDT:USDT",
+            "source": "derived"
+          }
+        ],
+        "sources": {
+          "funding_policy": "derived",
+          "instruments": "derived",
+          "leverage": "derived",
+          "margin_rate": "derived",
+          "max_account_margin": "derived",
+          "max_virtual_gross": "derived",
+          "sender_lease_dir": "derived",
+          "store": "derived",
+          "strategy_gross_limit": "derived"
+        },
+        "registration": {
+          "schema_version": 1,
+          "status": "no_registration",
+          "reason": "this account is not registered yet: the first start registers the configuration as it is",
+          "not_compared": [
+            {
+              "field": "instrument_descriptors",
+              "reason": "tick, step, contract size and rule profile of an instrument come from the venue's market metadata, which is loaded at start; a changed descriptor of a registered instrument is refused then as registration_instrument_changed"
+            }
+          ]
+        }
+      }
+    ],
+    "storage": {
+      "backend": "timescale",
+      "source": "local_default",
+      "local": true,
+      "needs_install": false
+    },
+    "problems": []
+  },
   "ok_no_time_range": {
     "schema_version": 1,
     "ok": true,
@@ -1080,6 +1262,7 @@
         "sources": {
           "funding_policy": "derived",
           "instruments": "derived",
+          "leverage": "derived",
           "margin_rate": "derived",
           "max_account_margin": "derived",
           "max_virtual_gross": "derived",
@@ -1138,6 +1321,7 @@
         "sources": {
           "funding_policy": "derived",
           "instruments": "derived",
+          "leverage": "config",
           "margin_rate": "derived",
           "max_account_margin": "derived",
           "max_virtual_gross": "derived",
@@ -1196,6 +1380,7 @@
         "sources": {
           "funding_policy": "derived",
           "instruments": "derived",
+          "leverage": "derived",
           "margin_rate": "derived",
           "max_account_margin": "derived",
           "max_virtual_gross": "derived",
@@ -1296,6 +1481,7 @@
         "sources": {
           "funding_policy": "derived",
           "instruments": "derived",
+          "leverage": "derived",
           "margin_rate": "derived",
           "max_account_margin": "derived",
           "max_virtual_gross": "derived",
@@ -1331,6 +1517,34 @@
       }
     ]
   },
+  "spot_account_leverage_above_one": {
+    "schema_version": 1,
+    "ok": false,
+    "engines": [
+      "time_series"
+    ],
+    "strategy_count": 1,
+    "storage": {
+      "backend": "timescale",
+      "source": "db_type",
+      "local": true,
+      "needs_install": false
+    },
+    "problems": [
+      {
+        "code": "execution_leverage_unsupported",
+        "field": "accounts.cash.leverage",
+        "message": "time-series execution: account cash trades fully paid instruments (spot): leverage 3 is not available, remove it or use 1",
+        "severity": "error"
+      },
+      {
+        "code": "market_without_account",
+        "field": "markets.perp",
+        "message": "no account of this run trades market perp (venue binance, market type linear): a run_policy runs on it and could never trade it; bind an account to it (accounts.\u003cname\u003e.venue / market_type), which a run_policy without `account` then trades on",
+        "severity": "error"
+      }
+    ]
+  },
   "strategy_not_found": {
     "schema_version": 1,
     "ok": false,
@@ -1361,6 +1575,7 @@
         "sources": {
           "funding_policy": "derived",
           "instruments": "derived",
+          "leverage": "derived",
           "margin_rate": "derived",
           "max_account_margin": "derived",
           "max_virtual_gross": "derived",
@@ -1448,6 +1663,7 @@
         "sources": {
           "funding_policy": "derived",
           "instruments": "derived",
+          "leverage": "derived",
           "margin_rate": "derived",
           "max_account_margin": "derived",
           "max_virtual_gross": "derived",
@@ -1506,6 +1722,7 @@
         "sources": {
           "funding_policy": "derived",
           "instruments": "derived",
+          "leverage": "derived",
           "margin_rate": "derived",
           "max_account_margin": "derived",
           "max_virtual_gross": "derived",
@@ -1571,6 +1788,7 @@
         "sources": {
           "funding_policy": "derived",
           "instruments": "derived",
+          "leverage": "derived",
           "margin_rate": "derived",
           "max_account_margin": "derived",
           "max_virtual_gross": "derived",

@@ -130,9 +130,6 @@ func ValidateConfigFor(load *config.LoadOptions, purpose string, skipStrategyNam
 // neither running nor installed (a start then fails with storage_backend_missing; banbot installs nothing itself).
 func attachStorage(res *ValidateConfigResult, spec *config.Spec) {
 	report := storage.InspectBackend(spec.View().Database, spec.DataDir())
-	if report == nil {
-		return
-	}
 	res.Storage = report
 	for _, p := range report.Problems {
 		res.Problems = append(res.Problems, config.Issue{Code: p.Code, Field: p.Field, Message: p.Message, Severity: config.SeverityWarning})

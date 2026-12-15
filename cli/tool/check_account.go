@@ -23,13 +23,14 @@ func NewCheckAccount() *cobra.Command {
 	cmd := &cobra.Command{Use: "check-account", Short: "check the tradable accounts of a configuration against their venues, read-only", Args: cobra.NoArgs}
 	var load config.LoadOptions
 	var source cmdkit.ConfigSourceFlags
-	var account, env string
+	var account, env, ledgerExists string
 	var types []string
 	source.Bind(cmd.Flags())
 	cmd.Flags().StringVar(&load.ConfigData, "config-data", "", "inline YAML config")
 	cmd.Flags().StringVar(&account, "account", "", "check only this account (default: every tradable account)")
 	cmd.Flags().StringSliceVar(&types, "type", nil, "venue market types every account is checked on, each reported separately: spot, margin, linear, inverse, option (repeatable or comma separated), or all for every type whose account the venue reads (default: the types of the markets the configuration binds to the account)")
 	cmd.Flags().StringVar(&env, "env", "", "environment whose credentials are checked: prod or test (testnet); default follows the configuration env (dry_run accounts have no credentials and are skipped)")
+	cmd.Flags().StringVar(&ledgerExists, "ledger-exists", "", "state whether the accounts' execution ledgers already exist (true or false) instead of looking under the data directory: for a check that runs on another machine than the bot (capital_issue.ledger_source reports flag or datadir); default: decide from the data directory")
 	cmdkit.AddJSONQuery(cmd, func(cmd *cobra.Command, _ []string) (any, error) {
 		load.DataDir, load.Configs, load.NoDefault = source.DataDir, config.ArrString(source.Configs), source.NoDefault
 		load.Env = source.Env()
@@ -37,7 +38,15 @@ func NewCheckAccount() *cobra.Command {
 			return nil, cmdkit.Fail("invalid_arguments", "--env must be prod or test.")
 		}
 		load.TimeRangeOptional = true
-		report, err := entry.CheckAccounts(cmd.Context(), &load, preflight.AccountsOptions{Account: account, Env: env, MarketTypes: types})
+		opts := preflight.AccountsOptions{Account: account, Env: env, MarketTypes: types}
+		if cmd.Flags().Changed("ledger-exists") {
+			if ledgerExists != "true" && ledgerExists != "false" {
+				return nil, cmdkit.Fail("invalid_arguments", "--ledger-exists must be true or false.")
+			}
+			exists := ledgerExists == "true"
+			opts.LedgerExists, opts.LedgerSource = func(string) bool { return exists }, preflight.LedgerSourceFlag
+		}
+		report, err := entry.CheckAccounts(cmd.Context(), &load, opts)
 		if err != nil {
 			return nil, checkAccountFailure(err)
 		}

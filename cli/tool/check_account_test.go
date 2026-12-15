@@ -90,3 +90,19 @@ func TestCheckAccountTypeFlag(t *testing.T) {
 		}
 	}
 }
+
+// --ledger-exists is a tri-state: unset decides from the data directory, true/false state it, anything else is a usage error.
+func TestCheckAccountLedgerExistsFlag(t *testing.T) {
+	for _, value := range []string{"true", "false"} {
+		out, err := runCheckAccount(t, "--ledger-exists="+value)
+		if err != nil || !strings.Contains(out, `"ok":true`) {
+			t.Fatalf("--ledger-exists=%s: err=%v out=%s", value, err, out)
+		}
+	}
+	for _, bad := range []string{"--ledger-exists=yes", "--ledger-exists="} {
+		out, err := runCheckAccount(t, bad)
+		if err == nil || !strings.Contains(out, `"invalid_arguments"`) || strings.Contains(out, `"data"`) {
+			t.Fatalf("%s: err=%v out=%s", bad, err, out)
+		}
+	}
+}

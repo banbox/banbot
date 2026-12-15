@@ -55,6 +55,7 @@ func TestFatalClassificationTable(t *testing.T) {
 		{"funds", errs.NewMsg(core.ErrLowFunds, "no"), "low_funds", ExitTrading, "", ""},
 		{"capital over balance", fmt.Errorf("start: %w: declared 5, settled cash 3", account.ErrCapitalExceedsBalance), "low_funds", ExitTrading, "", "capital_exceeds_balance"},
 		{"facts missing", errs.NewMsg(core.ErrFactsMissing, "stored instrument master of venue sse lacks facts"), "facts_missing", ExitDatabase, "", ""},
+		{"storage backend missing", errs.NewMsg(core.ErrStorageBackendMissing, "QuestDB is not installed"), "storage_backend_missing", ExitStorageMissing, "", ""},
 		{"exg param", errs.NewMsg(errs.CodeParamInvalid, "bad"), "invalid_param", ExitConfig, "", ""},
 		{"exg not supported", errs.NewMsg(errs.CodeNotSupport, "no"), "not_supported", ExitConfig, "", ""},
 		{"exg io", errs.NewMsg(errs.CodeIOReadFail, "no file"), "io_read_failed", ExitIO, "", ""},
@@ -165,7 +166,7 @@ func TestEveryErrorCodeExitsNonZero(t *testing.T) {
 	}
 	for code := range codes {
 		fatal, exit := ClassifyError(Fail(code, "boom"))
-		if exit < ExitInternal || exit > ExitTrading {
+		if exit < ExitInternal || exit > ExitStorageMissing {
 			t.Errorf("QueryError %q exits %d", code, exit)
 		}
 		if fatal.Code != code {
@@ -180,7 +181,7 @@ func TestEveryErrorCodeExitsNonZero(t *testing.T) {
 		}
 	}
 	for code, status := range FatalCodes {
-		if status < ExitInternal || status > ExitTrading {
+		if status < ExitInternal || status > ExitStorageMissing {
 			t.Errorf("FatalCodes[%q] = %d", code, status)
 		}
 	}

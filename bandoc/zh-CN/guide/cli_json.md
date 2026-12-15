@@ -63,8 +63,9 @@
 | `problems[].field` | 被规则拒绝的配置路径（`markets.crypto.venue`、`run_policy[0].name`、`leverage`）；问题不针对单个字段时为空 |
 | `problems[].message` | 已脱敏的说明：连接串与凭据值被遮蔽或不出现 |
 | `problems[].severity` | `error` 或 `warning`；警告（`data_not_checked`、`factor_definition_not_checked`、`secret_in_user_config`）不使 `ok` 为 false |
-| `execution[]` | 只在 `--for live` 且为纯时序实盘时出现（省略表示不适用）。每个通过的交易账户一项，是 `bot trade` 实际使用的有效执行声明：`account`、`topology`（`hub`/`embedded`）、`hub`（`in_process`：`bot trade` 自己承载 Hub；`external`：设了 `hub_socket`，使用运行中的 `bot hub`；仅 topology 为 `hub` 时有）、`hub_socket`（仅 external）、`settlement_currency`、`capital`、`leverage`、`margin_rate`、`max_account_margin`、`max_virtual_gross`、`strategy_gross_limit`、`funding_policy`、`store`（仅内嵌拓扑：Hub 把账本放在 `<数据目录>/execution/<哈希>/`）、`sender_lease_dir`（路径相对数据目录）、`instruments[]{id,sid,source}` 与 `sources`（每个值来自 `config` 还是 `derived`）。不含凭据。同一版本内只增补，`schema_version` 仍为 1 |
+| `execution[]` | 只在 `--for live` 且为纯时序实盘时出现（省略表示不适用）。每个通过的交易账户一项，是 `bot trade` 实际使用的有效执行声明：`account`、`topology`（`hub`/`embedded`）、`hub`（`in_process`：`bot trade` 自己承载 Hub；`external`：设了 `hub_socket`，使用运行中的 `bot hub`；仅 topology 为 `hub` 时有）、`hub_socket`（仅 external）、`settlement_currency`、`capital`、`leverage`、`margin_rate`、`max_account_margin`、`max_virtual_gross`、`strategy_gross_limit`、`funding_policy`、`store`（仅内嵌拓扑：Hub 把账本放在 `<数据目录>/execution/<哈希>/`）、`sender_lease_dir`（路径相对数据目录）、`instruments[]{id,sid,source}` 与 `sources`（每个值来自 `config` 还是 `derived`；`leverage` 还可为 `not_applicable`，被全额支付账户收紧的值为 `clamped`）与 `fully_paid`（仅为真时出现）。账户交易全额支付的市场（场所会话为 `spot`）时，杠杆不适用：`leverage` 为 1、`margin_rate` 为 1、`max_virtual_gross`/`strategy_gross_limit` 等于资本，不论根级 `leverage` 写多少（此时 `sources.leverage` 为 `not_applicable`，没写杠杆则为 `derived`）；`margin` 会话、合约、期权与未写市场类型的会话保持杠杆。该账户自己写的 `accounts.<名>.leverage` 大于 1、`accounts.<名>` 下的 `margin_rate` 小于 1 或总额上限大于资本（根级 `execution` 共用，不报错，但对该账户收紧为 `margin_rate` 1、上限不超过资本，`sources` 对应键为 `clamped`）是错误 `execution_leverage_unsupported`。不含凭据。同一版本内只增补，`schema_version` 仍为 1 |
 | `execution[].registration` | Hub 账户的登记对比（`schema_version` 1）：`status`（`compared`/`no_data_dir`/`no_registration`/`unreadable`/`embedded`）、`reason`、`revision`、`fields[]`（`{field, subject, registered, config, verdict, code, reason}`，`verdict` 为 `unchanged`/`will_apply`/`will_refuse`/`decided_at_start`，`code` 是启动时的规则码 `registration_*`）、`not_compared[]`（`{field, reason}`，只有需要场所市场元数据的项，现为 `instrument_descriptors`）。对比的字段与启动相同：`account_capital`、`capital` 与 `strategy_gross_limit`（按策略）、`margin_rate`、`max_account_margin`、`max_virtual_gross`、`leverage`/`margin_mode`（按品种）、`position_mode`、`paper_cash`/`paper_fee`/`paper_slippage`/`paper_funding`（非 prod）、`exchange`/`takeover`（身份）、`instruments`（按符号）。启动时被拒绝的修改以致命错误码 `registration_change_refused`（退出码 3）报告，`detail` 为规则码、`field` 为首个字段（新增字段） |
+| `storage` | 只在 `--for live` 与 `--for backtest` 出现，**总是**出现：数据库配置解析出的后端 `{backend, source, local, questdb_installed, questdb_listening, needs_install}`。`source` 为 `db_type`、`port`、`assumed_probe`，或 `local_default`：配置没有 `database.url` 时报告**运行本命令的这台机器**的本机默认后端（QuestDB 在 127.0.0.1:8812；`db_type: timescale` 时为 TimescaleDB 在 127.0.0.1:5432），即工作机自己的默认层补全连接串后会用到的那个。本机 QuestDB 既未运行也未安装时，有 url 的配置给警告 `storage_backend_missing`，没有 url 的给警告 `storage_local_default_missing`；都不是错误，因为启动机器可能不是校验机器（站点生成的配置不带连接串，连接串在工作机的本机层）。不连库、不下载 |
 
 问题来自依次运行的几层：加载（YAML、未知键、类型、时间范围）、schema（枚举、范围、必填）、策略与市场（在副本上执行 `NormalizeRuntime`）、回测预检（策略名、因子定义）。前一层通过后才运行后一层；每层会一并报告它能发现的全部问题。
 
@@ -101,6 +102,8 @@
 
 指定的类型既未在配置中声明、场所适配器也不单独读取其账户时，该类型以 `market_type_not_offered` 跳过，不会用别的类型的账户代答。`wallet_amounts` 的余额下限只作用于配置声明的类型，且每个账户只与自己结算币种的资本比较（`accounts.<名>.wallet_amounts` 优先，否则根级 `wallet_amounts`）：账户恰好交易一个市场类型时，该类型钱包的余额须不低于资本的 1/3；声明了多个类型时，取这些类型中余额最大的钱包比较（金额不在钱包之间拆分，统一账户在每个类型上报告同一余额），不达标则各声明类型均为 `failed`。该检查与 `trade` 启动时的账户检查是同一实现。取值非法（或 `all` 与其他值同时出现）为 `invalid_arguments`。
 
+`--ledger-exists true|false` 说明账户的账本是否已存在，不看数据目录：检查跑在另一台机器上（如站点）而机器人在工作机时使用；省略则按数据目录判断。`capital_issue.ledger_source` 报告采用的是哪种：`flag` 或 `datadir`。
+
 退出码与 `validate-config` 一致：`0` 全部通过（被跳过的账户或类型不算失败），`2` 有任一账户的任一市场类型失败（结果仍在 `data` 中）或参数/配置错误（此时是 `error` 信封）。
 
 ```json
@@ -133,7 +136,7 @@
 | `position_mode`、`account_mode`、`margin_mode` | 场所报告的模式（`oneway`/`hedge`；`margin_mode` 为 `cross`/`isolated`/`mixed`）；场所未报告则省略 |
 | `trade_allowed`、`withdraw_allowed`、`ip_any` | 场所报告的权限；未报告则省略（未知不是 false） |
 | `clock_offset_ms` | 场所时钟减主机时钟（毫秒），在对场所时间端点的一次请求前后测得；场所没有时间端点则省略。超过 1000 毫秒会增加一条警告（新增字段，`schema_version` 仍为 3） |
-| `capital_issue` | 账户在其结算币种里声明的资本（`wallet_amounts`，`accounts.<名>.wallet_amounts` 优先）大于场所报告的余额（各声明类型中最大的）时出现：`{code, message, currency, capital, balance, floor, below_floor, ledger_exists}`，`code` 为 `capital_exceeds_balance`，`floor` 是资本的 1/3。命令像启动一样判断：它对账户推导出的账本存储文件只做存在性检查（不打开、不加锁；内嵌账户是其 `store`，Hub 账户是 `<数据目录>/execution/<账户键哈希>/ledger.db`），`ledger_exists` 给出采用的是哪种情况。余额在 `floor` 与资本之间（`below_floor` 为 `false`）：账本不存在（`ledger_exists` 为 `false`）时该类型失败，`errors` 里有 `[capital_exceeds_balance] message`，表示创建账本的首次启动会被拒绝（Go 错误值 `account.ErrCapitalExceedsBalance`，命令行错误码 `low_funds`、`detail` 为 `capital_exceeds_balance`）；账本已存在（`ledger_exists` 为 `true`）时只是 `warnings` 里的同一条文本，类型仍通过、退出码不受影响（引擎会照常启动，一直到余额降到 `floor`）。余额低于 `floor`（`below_floor` 为 `true`）：无论账本是否存在每次启动都被拒绝，文本是 “Balance below 1/3 of wallet_amounts” 一条，不重复。要得到准确结果，必须用机器人的数据目录运行（`--datadir` 或同一份配置）：在另一台机器或另一个数据目录上检查时看不到账本，按“账本不存在”处理。实盘启动里它只是警告，由账本创建时的检查决定（`ledger_exists` 恒为 `false`）（新增字段，`schema_version` 仍为 3） |
+| `capital_issue` | 账户在其结算币种里声明的资本（`wallet_amounts`，`accounts.<名>.wallet_amounts` 优先）大于场所报告的余额（各声明类型中最大的）时出现：`{code, message, currency, capital, balance, floor, below_floor, ledger_exists, ledger_source}`，`code` 为 `capital_exceeds_balance`，`floor` 是资本的 1/3。命令像启动一样判断：它对账户推导出的账本存储文件只做存在性检查（不打开、不加锁；内嵌账户是其 `store`，Hub 账户是 `<数据目录>/execution/<账户键哈希>/ledger.db`），`ledger_exists` 给出采用的是哪种情况。余额在 `floor` 与资本之间（`below_floor` 为 `false`）：账本不存在（`ledger_exists` 为 `false`）时该类型失败，`errors` 里有 `[capital_exceeds_balance] message`，表示创建账本的首次启动会被拒绝（Go 错误值 `account.ErrCapitalExceedsBalance`，命令行错误码 `low_funds`、`detail` 为 `capital_exceeds_balance`）；账本已存在（`ledger_exists` 为 `true`）时只是 `warnings` 里的同一条文本，类型仍通过、退出码不受影响（引擎会照常启动，一直到余额降到 `floor`）。余额低于 `floor`（`below_floor` 为 `true`）：无论账本是否存在每次启动都被拒绝，文本是 “Balance below 1/3 of wallet_amounts” 一条，不重复。要得到准确结果，必须用机器人的数据目录运行（`--datadir` 或同一份配置），或用 `--ledger-exists` 明说（`ledger_source` 为 `flag`；省略时为 `datadir`）：在另一台机器或另一个数据目录上不带该参数检查时看不到账本，按“账本不存在”处理。实盘启动里它只是警告，由账本创建时的检查决定（`ledger_exists` 恒为 `false`）（新增字段，`schema_version` 仍为 3） |
 | `summary` | 与启动日志相同的一行摘要 |
 | `errors[]`、`warnings[]` | 已脱敏的单行文本：配置里所有凭据值与连接串被遮蔽，不含调用栈 |
 
@@ -413,12 +416,13 @@
 | 1 | 内部或未分类失败 | `internal_error`、`command_failed`、`out_of_resource`、`cache_error`、`codec_error` |
 | 2 | 命令行无效，或 `--json` 查询失败 | `invalid_arguments`、`query_failed` 及各命令自己的查询码 |
 | 3 | 配置或输入值无效 | `bad_config`、`invalid_path`、`invalid_timeframe`、`invalid_symbol`、`invalid_bars`、`invalid_addr`、`invalid_cost`、`invalid_param`、`invalid_data`、`not_supported`、`data_not_found`、`registration_change_refused` |
-| 4 | 数据库失败，或运行所需的库内数据缺失 | `db_backend`、`db_not_found`、`db_conflict`、`db_not_visible`、`db_schema`、`db_read_only`、`db_migration_required`、`db_conn_failed`、`db_read_failed`、`db_exec_failed`、`db_unique_violation`、`facts_missing`、`storage_backend_missing` |
+| 4 | 数据库失败，或运行所需的库内数据缺失 | `db_backend`、`db_not_found`、`db_conflict`、`db_not_visible`、`db_schema`、`db_read_only`、`db_migration_required`、`db_conn_failed`、`db_read_failed`、`db_exec_failed`、`db_unique_violation`、`facts_missing` |
 | 5 | 网络或交易所远端失败 | `net_error`、`net_timeout`、`remote_error`、`rate_limited` |
 | 6 | 文件系统失败 | `io_read_failed`、`io_write_failed`、`eof` |
 | 7 | 已取消或超时 | `canceled`、`timeout`、`db_canceled` |
 | 8 | 凭据被拒绝 | `auth_failed` |
 | 9 | 交易或风控条件 | `liquidation`、`low_funds`、`low_amount`、`exchange_not_ready`、`order_rejected` |
+| 10 | 本机存储后端未安装（运维动作，重试无效；与可重试的数据库失败分开） | `storage_backend_missing` |
 
 `--json` 查询失败时，上表“退出码 4/3/6…”的分类码仍以退出码 2 结束（见[查询信封](#查询信封)）。
 
