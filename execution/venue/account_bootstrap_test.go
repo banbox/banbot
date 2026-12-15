@@ -2,6 +2,7 @@ package venue
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -147,7 +148,7 @@ func TestBootstrapDeclaredCapitalAgainstRealCash(t *testing.T) {
 	t.Run("declared above the real cash", func(t *testing.T) {
 		borrow, _ := bootstrapService(t) // the account holds 1000
 		err := borrow.BootstrapDeclaredCapital(context.Background(), map[ledger.StrategyID]dnum.Dec{"s1": dnum.NewFromInt(500)}, dnum.NewFromInt(1500), 1)
-		if err == nil || !strings.Contains(err.Error(), "declared account capital 1500 exceeds actual settled cash 1000") {
+		if !errors.Is(err, account.ErrCapitalExceedsBalance) || !strings.Contains(err.Error(), "declared 1500, settled cash 1000") {
 			t.Fatalf("want the declared-capital refusal, got %v", err)
 		}
 		if snapshot := snapshotOf(borrow); snapshot.Checkpoint != 0 {

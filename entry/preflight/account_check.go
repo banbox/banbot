@@ -121,7 +121,7 @@ func checkLiveAccounts(deps *biz.RuntimeDeps) map[string]string {
 			continue
 		}
 		// the capital of THIS account in its own settlement currency (config.AccountWallet), never the whole map
-		results := checkAccountTypes(deps.Context(), lang, account, sessions, cfg.AccountWallet(account), settleCoins, loaded, cfg.PositionModeOf(account))
+		results := checkAccountTypes(deps.Context(), lang, account, sessions, cfg.AccountWallet(account), settleCoins, loaded, cfg.PositionModeOf(account), false)
 		var errors []string
 		for _, one := range results {
 			logger.Info("live account check", zap.String("account", account), zap.String("market_type", one.MarketType),

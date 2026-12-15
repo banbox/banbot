@@ -130,6 +130,7 @@
 | `position_mode`、`account_mode`、`margin_mode` | 场所报告的模式（`oneway`/`hedge`；`margin_mode` 为 `cross`/`isolated`/`mixed`）；场所未报告则省略 |
 | `trade_allowed`、`withdraw_allowed`、`ip_any` | 场所报告的权限；未报告则省略（未知不是 false） |
 | `clock_offset_ms` | 场所时钟减主机时钟（毫秒），在对场所时间端点的一次请求前后测得；场所没有时间端点则省略。超过 1000 毫秒会增加一条警告（新增字段，`schema_version` 仍为 3） |
+| `capital_issue` | 账户在其结算币种里声明的资本（`wallet_amounts`，`accounts.<名>.wallet_amounts` 优先）大于场所报告的余额（各声明类型中最大的）时出现：`{code, message, currency, capital, balance, floor, below_floor}`，`code` 为 `capital_exceeds_balance`，`floor` 是资本的 1/3。余额在 `floor` 与资本之间（`below_floor` 为 `false`）：该类型失败，`errors` 里有 `[capital_exceeds_balance] message`——表示“创建账本的首次启动会被拒绝（Go 错误值 `account.ErrCapitalExceedsBalance`，命令行错误码 `low_funds`、`detail` 为 `capital_exceeds_balance`）”；账本已存在的账户可以一直启动到余额降到 `floor`，所以对一个因亏损而余额低于资本的运行中账户，这一项是预期的提示，不要据此停机。余额低于 `floor`（`below_floor` 为 `true`）：每次启动都被拒绝，文本是 “Balance below 1/3 of wallet_amounts” 一条，不重复。实盘启动里它只是警告，由账本创建时的检查决定（新增字段，`schema_version` 仍为 3） |
 | `summary` | 与启动日志相同的一行摘要 |
 | `errors[]`、`warnings[]` | 已脱敏的单行文本：配置里所有凭据值与连接串被遮蔽，不含调用栈 |
 

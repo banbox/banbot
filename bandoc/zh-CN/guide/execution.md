@@ -80,7 +80,7 @@ accounts:
 
 | 情况 | 结果 |
 |---|---|
-| 余额少于资本（账本首次建立） | 启动被拒：`execution: declared account capital <资本> exceeds actual settled cash <余额>: fund the account or lower wallet_amounts`（策略本金之和超出余额时为 `execution: strategy capital exceeds actual settled cash`）。不会按余额缩小下单量，也不会“照声明下单、被交易所拒绝” |
+| 余额少于资本（账本首次建立） | 启动被拒：`execution: declared account capital exceeds actual settled cash: declared <资本>, settled cash <余额>: fund the account or lower wallet_amounts`（命令行错误码 `low_funds`，`detail` 为 `capital_exceeds_balance`；`tool check-account` 事先以 `capital_exceeds_balance` 问题报告同一情况）（策略本金之和超出余额时为 `execution: strategy capital exceeds actual settled cash`）。不会按余额缩小下单量，也不会“照声明下单、被交易所拒绝” |
 | 余额少于资本的 1/3 | 每次启动的账户检查与 `tool check-account` 报 `Balance below 1/3 of wallet_amounts`（只比较该账户自己的结算币种和资本） |
 | 余额大于资本 | 接受：这是大账户的子额度。多出的现金保持未分配，下单量只由策略本金决定，保证金不会超过 `max_account_margin`；同一交易所账户上别的程序用掉的部分机器人不知道，同一物理账户只应有一个写入者，多个机器人共用一个账户请用 Hub |
 | 运行中余额因亏损低于资本 | 照常运行；保证金受 `min(max_account_margin, 账户权益)` 约束，账本与交易所现金不符时冻结 |

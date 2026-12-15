@@ -17,6 +17,11 @@ func (b *SharedAccountBorrow) BootstrapCapital(caller context.Context, capital m
 	return b.BootstrapDeclaredCapital(caller, capital, dnum.Zero, now)
 }
 
+// ErrCapitalExceedsBalance: the account capital the configuration declares is larger than the settled cash the venue
+// holds, at the moment the account's ledger would be created. The CLI reports it as low_funds with the detail
+// capital_exceeds_balance; `tool check-account` reports the same condition as the capital_exceeds_balance issue.
+var ErrCapitalExceedsBalance = errors.New("execution: declared account capital exceeds actual settled cash")
+
 // BootstrapDeclaredCapital is BootstrapCapital for an account whose robot declares its capital.
 //
 // declared is the capital the robot declares for the whole account (wallet_amounts of its settlement currency; zero =
@@ -66,7 +71,7 @@ func (b *SharedAccountBorrow) BootstrapDeclaredCapital(caller context.Context, c
 				return errors.New("execution: strategy capital exceeds actual settled cash")
 			}
 			if declared.IsPositive() && declared.GreaterThan(cash) {
-				return fmt.Errorf("execution: declared account capital %s exceeds actual settled cash %s: fund the account or lower wallet_amounts", declared, cash)
+				return fmt.Errorf("%w: declared %s, settled cash %s: fund the account or lower wallet_amounts", ErrCapitalExceedsBalance, declared, cash)
 			}
 			sort.Strings(ids)
 			postings := []ledger.CashPosting{{Amount: cash.Sub(total)}}

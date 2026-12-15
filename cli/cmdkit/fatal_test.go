@@ -13,6 +13,7 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/internal/fsroot"
 	"github.com/banbox/banbot/orm"
@@ -52,6 +53,7 @@ func TestFatalClassificationTable(t *testing.T) {
 		{"io", errs.NewMsg(core.ErrIOWriteFail, "disk"), "io_write_failed", ExitIO, "", ""},
 		{"auth", errs.NewMsg(core.ErrAuthFail, "no"), "auth_failed", ExitAuth, "", ""},
 		{"funds", errs.NewMsg(core.ErrLowFunds, "no"), "low_funds", ExitTrading, "", ""},
+		{"capital over balance", fmt.Errorf("start: %w: declared 5, settled cash 3", account.ErrCapitalExceedsBalance), "low_funds", ExitTrading, "", "capital_exceeds_balance"},
 		{"facts missing", errs.NewMsg(core.ErrFactsMissing, "stored instrument master of venue sse lacks facts"), "facts_missing", ExitDatabase, "", ""},
 		{"exg param", errs.NewMsg(errs.CodeParamInvalid, "bad"), "invalid_param", ExitConfig, "", ""},
 		{"exg not supported", errs.NewMsg(errs.CodeNotSupport, "no"), "not_supported", ExitConfig, "", ""},

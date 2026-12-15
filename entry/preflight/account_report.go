@@ -70,16 +70,19 @@ type MarketTypeResult struct {
 	// PositionPolicy is accounts.<name>.position_mode (oneway, hedge or auto) the type was checked against;
 	// PositionIssue is why the reported position mode fails it (also among Errors), absent when it passes or no
 	// position mode applies to the session.
-	PositionPolicy  string             `json:"position_policy,omitempty"`
-	PositionIssue   *PositionModeIssue `json:"position_issue,omitempty"`
-	AccountMode     string             `json:"account_mode,omitempty"`
-	MarginMode      string             `json:"margin_mode,omitempty"`
-	TradeAllowed    *bool              `json:"trade_allowed,omitempty"`
-	WithdrawAllowed *bool              `json:"withdraw_allowed,omitempty"`
-	IPAny           *bool              `json:"ip_any,omitempty"`
-	Summary         string             `json:"summary,omitempty"`
-	Errors          []string           `json:"errors"`
-	Warnings        []string           `json:"warnings"`
+	PositionPolicy string             `json:"position_policy,omitempty"`
+	PositionIssue  *PositionModeIssue `json:"position_issue,omitempty"`
+	// CapitalIssue is present when the balance read on the declared market types is below the capital the
+	// configuration declares for the account in its settlement currency (additive, schema_version stays 3).
+	CapitalIssue    *CapitalIssue `json:"capital_issue,omitempty"`
+	AccountMode     string        `json:"account_mode,omitempty"`
+	MarginMode      string        `json:"margin_mode,omitempty"`
+	TradeAllowed    *bool         `json:"trade_allowed,omitempty"`
+	WithdrawAllowed *bool         `json:"withdraw_allowed,omitempty"`
+	IPAny           *bool         `json:"ip_any,omitempty"`
+	Summary         string        `json:"summary,omitempty"`
+	Errors          []string      `json:"errors"`
+	Warnings        []string      `json:"warnings"`
 	// balances is the balance read on the type, for the floor over several types.
 	balances *banexg.Balances
 }
@@ -246,7 +249,7 @@ func CheckAccounts(ctx context.Context, cfg *config.Config, secrets []string, op
 				}
 				sessions = append(sessions, session)
 			}
-			result.MarketTypes = checkAccountTypes(ctx, "", plan.name, sessions, wallets[plan.name], check.QuoteCurrencies(), loaded, check.PositionModeOf(plan.name))
+			result.MarketTypes = checkAccountTypes(ctx, "", plan.name, sessions, wallets[plan.name], check.QuoteCurrencies(), loaded, check.PositionModeOf(plan.name), true)
 			for i := range result.MarketTypes {
 				one := &result.MarketTypes[i]
 				one.Errors, one.Warnings, one.Summary = scrub(one.Errors), scrub(one.Warnings), scrub([]string{one.Summary})[0]
@@ -288,7 +291,11 @@ type typeSession struct {
 // amount. With several, the largest of their wallets must: a unified account reports the same balance on every
 // type, so adding the wallets up would count it several times, and the amount is not split between wallets by
 // the configuration. A floor that is missed fails every declared type.
-func checkAccountTypes(ctx context.Context, lang, account string, sessions []typeSession, wallet map[string]float64, settleCoins []string, loaded map[banexg.Venue]error, positionPolicy string) []MarketTypeResult {
+//
+// capitalFails says what a balance between the 1/3 floor and the declared capital is (see CapitalIssue): an error
+// (`tool check-account`, which advises a first start) or a warning (a live start, where the creation of the ledger
+// decides with the typed account.ErrCapitalExceedsBalance).
+func checkAccountTypes(ctx context.Context, lang, account string, sessions []typeSession, wallet map[string]float64, settleCoins []string, loaded map[banexg.Venue]error, positionPolicy string, capitalFails bool) []MarketTypeResult {
 	results := make([]MarketTypeResult, 0, len(sessions))
 	types := make([]string, len(sessions))
 	declared := map[string]bool{}
@@ -325,7 +332,60 @@ func checkAccountTypes(ctx context.Context, lang, account string, sessions []typ
 	if len(declared) > 1 {
 		jointBalanceFloor(lang, results, wallet)
 	}
+	capitalIssues(lang, results, wallet, capitalFails)
 	return results
+}
+
+// capitalIssues compares the declared capital of the account (wallet, one amount in its settlement currency) with the
+// largest balance of the declared market types, per coin, and attaches the typed CapitalIssue to every declared type
+// that was not skipped when the balance is below the capital. Between the 1/3 floor and the capital the text joins
+// Errors (capitalFails) or Warnings; below the floor the floor error is already there and is not repeated.
+func capitalIssues(lang string, results []MarketTypeResult, wallet map[string]float64, capitalFails bool) {
+	coins := make([]string, 0, len(wallet))
+	for coin, amount := range wallet {
+		if amount > 0 {
+			coins = append(coins, coin)
+		}
+	}
+	sort.Strings(coins)
+	for _, coin := range coins {
+		best, read := 0.0, false
+		for _, one := range results {
+			if len(one.Markets) == 0 || one.balances == nil || one.Status == AccountSkipped {
+				continue
+			}
+			if total := balanceTotal(one.balances, coin); !read || total > best {
+				best = total
+			}
+			read = true
+		}
+		capital := wallet[coin]
+		if !read || best >= capital {
+			continue
+		}
+		issue := &CapitalIssue{Code: CodeCapitalExceedsBalance, Currency: coin, Capital: capital, Balance: best, Floor: capital / 3, BelowFloor: best < capital/3}
+		issue.Message = fmt.Sprintf(accMsg(lang, "capital_exceeds_balance", "Declared capital exceeds the balance: %s wallet_amounts %.8g > balance %.8g (a start that creates the account's ledger is refused; a ledger that exists keeps running down to 1/3 of the capital)"),
+			coin, capital, best)
+		for i := range results {
+			one := &results[i]
+			if len(one.Markets) == 0 || one.Status == AccountSkipped || one.balances == nil {
+				continue
+			}
+			if one.CapitalIssue == nil {
+				one.CapitalIssue = issue
+			}
+			if issue.BelowFloor {
+				continue
+			}
+			text := "[" + issue.Code + "] " + issue.Message
+			if capitalFails {
+				one.Errors = append(one.Errors, text)
+				one.Status = AccountFailed
+			} else {
+				one.Warnings = append(one.Warnings, text)
+			}
+		}
+	}
 }
 
 // jointBalanceFloor holds an account that trades several market types to wallet_amounts: per coin, the largest
