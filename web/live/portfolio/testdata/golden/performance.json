@@ -23,5 +23,10 @@
     "closeNum": 2,
     "winNum": 1,
     "winRate": 0
+  },
+  "durations": {
+    "wins": 3600,
+    "draws": 0,
+    "losses": 120.5
   }
 }

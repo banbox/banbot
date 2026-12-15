@@ -29,3 +29,24 @@ export function perfTotals(total: PerfGroup | null | undefined): PerfTotals {
 export function fmtWinRate(row: PerfGroup, digits = 0): string {
 	return row.closeNum ? `${((row.winRate ?? 0) * 100).toFixed(digits)}%` : '-';
 }
+
+export interface HoldDurations {
+	wins: number;
+	draws: number;
+	losses: number;
+}
+
+/** The mean hold seconds per outcome class of a performance response (`durations`); zero without one. */
+export function perfDurations(d: Partial<HoldDurations> | null | undefined): HoldDurations {
+	return { wins: d?.wins ?? 0, draws: d?.draws ?? 0, losses: d?.losses ?? 0 };
+}
+
+/** Backend hold seconds as `[Nd ]HH:mm`; "-" when the class has no orders. */
+export function fmtHold(secs: number): string {
+	if (!secs || secs <= 0) return '-';
+	const mins = Math.round(secs / 60);
+	const pad = (n: number) => String(n).padStart(2, '0');
+	const days = Math.floor(mins / 1440);
+	const clock = `${pad(Math.floor((mins % 1440) / 60))}:${pad(mins % 60)}`;
+	return days > 0 ? `${days}d ${clock}` : clock;
+}

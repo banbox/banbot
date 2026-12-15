@@ -31,3 +31,19 @@ func TestGroupWinRateAndTotal(t *testing.T) {
 		t.Fatalf("empty total: %+v", empty)
 	}
 }
+
+// Mean hold seconds per outcome class come from the backend; empty classes and empty requests are zero.
+func TestHoldDurations(t *testing.T) {
+	at := func(profit float64, enter, exit int64) *ormo.InOutOrder {
+		od := closedOrder("A", profit)
+		od.EnterAt, od.ExitAt = enter, exit
+		return od
+	}
+	got := holdDurations([]*ormo.InOutOrder{at(1, 0, 10_000), at(2, 0, 20_000), at(-1, 0, 4_000), at(0, 0, 6_000)})
+	if got.Wins != 15 || got.Draws != 6 || got.Losses != 4 {
+		t.Fatalf("durations: %+v", got)
+	}
+	if empty := holdDurations(nil); *empty != (HoldDurations{}) {
+		t.Fatalf("empty durations: %+v", empty)
+	}
+}
