@@ -657,43 +657,60 @@ func (r *downloadRun) awaitPeerInsert(retry int) (peerOutcome, *errs.Error) {
 		active: func() (bool, error) {
 			return storage.KlineInsertFileLockActive(sess.InsertLockRoot(), exs.ID, timeFrame)
 		},
-		ownerExit: func(ctx context.Context) *errs.Error {
-			return r.be.CheckInsertOwnerExit(ctx, sess, exs.ID, timeFrame)
+		takeOver: func(ctx context.Context) (series.OrphanOutcome, *errs.Error) {
+			return series.On(sess).RecoverOrphanIns(ctx, exs.ID, timeFrame, exs)
 		},
 	}, exs.ID, timeFrame, retry)
 }
 
 // peerWait is what waiting for a peer's insert job consults: whether the range is covered, whether the owner's
-// lock is still held, and how the owner's exit is judged (CheckInsertOwnerExit).
+// lock is still held, and how an exited owner's leftover marker is taken over (Store.RecoverOrphanIns).
 type peerWait struct {
 	poll, grace time.Duration
 	covered     func() (bool, error)
 	active      func() (bool, error)
-	ownerExit   func(ctx context.Context) *errs.Error
+	takeOver    func(ctx context.Context) (series.OrphanOutcome, *errs.Error)
 }
 
-// awaitPeer polls w until the range is covered (peerCovered), the owner has been gone for the grace period (the
-// owner's exit is judged: an error, peerRetry, or a failure after KlineInsertMaxRetry restarts) or ctx ends. The
-// peer's pending-insert marker is never touched here: a timeout reports a not-yet-visible insert (code
-// core.ErrTimeout) and leaves the marker to the owner or to recovery.
+// awaitPeer polls w until the range is covered (peerCovered), the owner has been gone for the grace period or
+// ctx ends. An owner that exited leaves its pending-insert marker behind: it is recovered here under the insert
+// ownership (never while the owner is alive: the lock is the liveness proof), then the download starts over
+// (peerRetry, at most KlineInsertMaxRetry times). A marker whose rows are not yet visible stays and reports a
+// not-yet-visible insert (code core.ErrTimeout, retryable); a marker recovered by someone else meanwhile makes
+// this wait go on.
 func awaitPeer(ctx context.Context, w peerWait, sid int32, timeFrame string, retry int) (peerOutcome, *errs.Error) {
-	complete, waitErr := storage.WaitForKlineInsertCompletion(ctx, w.poll, w.grace, w.covered, w.active)
-	if waitErr != nil {
-		if waitErr == context.DeadlineExceeded {
-			return peerCovered, orm.NotVisibleTimeoutErr("wait for kline insert sid=%d tf=%s", sid, timeFrame)
+	for {
+		complete, waitErr := storage.WaitForKlineInsertCompletion(ctx, w.poll, w.grace, w.covered, w.active)
+		if waitErr != nil {
+			if waitErr == context.DeadlineExceeded {
+				return peerCovered, orm.NotVisibleTimeoutErr("wait for kline insert sid=%d tf=%s", sid, timeFrame)
+			}
+			return peerCovered, storage.NewDbErr(core.ErrDbReadFail, waitErr)
 		}
-		return peerCovered, storage.NewDbErr(core.ErrDbReadFail, waitErr)
+		if complete {
+			return peerCovered, nil
+		}
+		outcome, takeErr := w.takeOver(ctx)
+		if takeErr != nil {
+			return peerCovered, takeErr
+		}
+		switch outcome {
+		case series.OrphanKept:
+			return peerCovered, orm.NotVisibleTimeoutErr("kline insert sid=%d tf=%s: pending recovery, rows not yet visible", sid, timeFrame)
+		case series.OrphanBusy:
+			// another process or goroutine holds the ownership (it is recovering or claimed the job): wait on
+			select {
+			case <-ctx.Done():
+				return peerCovered, orm.NotVisibleTimeoutErr("wait for kline insert sid=%d tf=%s", sid, timeFrame)
+			case <-time.After(w.poll):
+			}
+			continue
+		}
+		if retry >= storage.KlineInsertMaxRetry {
+			return peerCovered, errs.NewMsg(core.ErrRunTime, "kline insert owner exited without covering sid=%d tf=%s", sid, timeFrame)
+		}
+		return peerRetry, nil
 	}
-	if complete {
-		return peerCovered, nil
-	}
-	if ownerErr := w.ownerExit(ctx); ownerErr != nil {
-		return peerCovered, ownerErr
-	}
-	if retry >= storage.KlineInsertMaxRetry {
-		return peerCovered, errs.NewMsg(core.ErrRunTime, "kline insert owner exited without covering sid=%d tf=%s", sid, timeFrame)
-	}
-	return peerRetry, nil
 }
 
 // insMarker decides what happens to the insert-job marker (AddInsKline) of a download when it ends: it is deleted

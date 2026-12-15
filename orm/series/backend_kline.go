@@ -156,13 +156,8 @@ type KlineOps interface {
 	// InsKlineVersion is the version stamp a new pending-insert row takes.
 	InsKlineVersion(ctx context.Context, q *storage.Queries) (time.Time, error)
 	AddInsKline(ctx context.Context, q *storage.Queries, arg AddInsKlineParams, ts time.Time) (time.Time, error)
-	// RecoverPendingIns re-derives the range metadata of an interrupted insert; keep reports a job that must
-	// stay for the next recovery pass.
-	RecoverPendingIns(ctx context.Context, q *storage.Queries, job *orm.InsKline) (keep bool, err *errs.Error)
 	// InsertGrace is the extra time a download waits for sranges to publish.
 	InsertGrace(q *storage.Queries) time.Duration
-	// CheckInsertOwnerExit fails when an insert owner exited and left its job behind (PG).
-	CheckInsertOwnerExit(ctx context.Context, q *storage.Queries, sid int32, tf string) *errs.Error
 	// DownloadSession is the handle a historical download runs on; sess is the caller's (nil: take one of the
 	// storage). release is nil when nothing is to be released.
 	DownloadSession(ctx context.Context, sess *storage.Queries) (*storage.Queries, func(), *errs.Error)

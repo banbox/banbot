@@ -251,22 +251,7 @@ func (pgSeries) AddInsKline(ctx context.Context, q *storage.Queries, arg AddInsK
 	return On(q).addInsKlinePg(ctx, arg, ts)
 }
 
-func (pgSeries) RecoverPendingIns(ctx context.Context, q *storage.Queries, job *orm.InsKline) (bool, *errs.Error) {
-	return On(q).recoverPendingInsPg(ctx, job)
-}
-
 func (pgSeries) InsertGrace(*storage.Queries) time.Duration { return 0 }
-
-func (pgSeries) CheckInsertOwnerExit(ctx context.Context, q *storage.Queries, sid int32, tf string) *errs.Error {
-	item, err := On(q).GetInsKline(ctx, sid, tf)
-	if err != nil {
-		return storage.NewDbErr(core.ErrDbReadFail, err)
-	}
-	if item != nil {
-		return errs.NewMsg(core.ErrRunTime, "kline insert owner exited; pending recovery sid=%d tf=%s", sid, tf)
-	}
-	return nil
-}
 
 func (b pgSeries) DownloadSession(ctx context.Context, sess *storage.Queries) (*storage.Queries, func(), *errs.Error) {
 	if sess != nil {

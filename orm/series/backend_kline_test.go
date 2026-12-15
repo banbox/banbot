@@ -409,28 +409,6 @@ func TestBackendHoleDetectionCovered(t *testing.T) {
 	}
 }
 
-// A pending insert whose rows stay invisible is kept for the next recovery pass on QuestDB; TimescaleDB, whose
-// rows are visible at commit, only keeps jobs of unknown instruments.
-func TestBackendRecoverPendingIns(t *testing.T) {
-	ctx := context.Background()
-	empty := &ormtest.VisibilityDBStub{QueryX: func(string, ...interface{}) (pgx.Rows, error) { return ormtest.NewInterfaceRows(nil), nil }}
-	quest := storagetest.TestQueries(t, empty, true, storagetest.QuestScriptedPoll(1))
-	keep, err := On(quest).SeriesBackend().RecoverPendingIns(ctx, quest, &orm.InsKline{Sid: 1, Timeframe: "1m", StartMs: 100, StopMs: 200})
-	if err != nil || !keep {
-		t.Fatalf("invisible QuestDB rows must keep the job: keep=%v err=%v", keep, err)
-	}
-
-	pg := storagetest.TestQueries(t, &ormtest.VisibilityDBStub{}, false)
-	keep, err = On(pg).SeriesBackend().RecoverPendingIns(ctx, pg, &orm.InsKline{Sid: 1, Timeframe: "1m", StartMs: 0, StopMs: 0})
-	if err != nil || keep {
-		t.Fatalf("an empty range has nothing to recover: keep=%v err=%v", keep, err)
-	}
-	keep, err = On(pg).SeriesBackend().RecoverPendingIns(ctx, pg, &orm.InsKline{Sid: 404, Timeframe: "1m", StartMs: 100, StopMs: 200})
-	if err != nil || !keep {
-		t.Fatalf("an unknown instrument must keep the job: keep=%v err=%v", keep, err)
-	}
-}
-
 func TestBackendInsKlineVersion(t *testing.T) {
 	pg := storagetest.TestQueries(t, &ormtest.VisibilityDBStub{}, false)
 	before := time.Now().UTC().Add(-time.Second)

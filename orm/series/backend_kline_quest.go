@@ -265,18 +265,10 @@ func (questSeries) AddInsKline(ctx context.Context, q *storage.Queries, arg AddI
 	return On(q).addInsKlineQuest(ctx, arg, ts)
 }
 
-func (questSeries) RecoverPendingIns(ctx context.Context, q *storage.Queries, job *orm.InsKline) (bool, *errs.Error) {
-	return On(q).recoverPendingInsQuest(ctx, job)
-}
-
 func (questSeries) InsertGrace(q *storage.Queries) time.Duration {
 	// QuestDB may take longer to publish sranges_q while many historical K-line batches are written
 	// concurrently: the grace absorbs that WAL backlog, callers still validate the physical rows.
 	return q.Store.Visibility().Grace().Timeout
-}
-
-func (questSeries) CheckInsertOwnerExit(context.Context, *storage.Queries, int32, string) *errs.Error {
-	return nil
 }
 
 func (b questSeries) DownloadSession(_ context.Context, sess *storage.Queries) (*storage.Queries, func(), *errs.Error) {
