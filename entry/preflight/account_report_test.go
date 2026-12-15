@@ -321,3 +321,71 @@ func TestCheckAccountsFollowsEnv(t *testing.T) {
 		t.Fatalf("dry_run: %+v reads %v %v", report, reads, err)
 	}
 }
+
+// balanceVenue answers FetchBalance with the totals of its broker.
+type balanceVenue struct {
+	reportVenue
+	id     string
+	totals map[string]float64
+}
+
+func (v *balanceVenue) Info() *banexg.ExgInfo {
+	return &banexg.ExgInfo{ID: v.id, MarketType: v.marketType}
+}
+
+func (v *balanceVenue) FetchBalance(map[string]interface{}) (*banexg.Balances, *errs.Error) {
+	return &banexg.Balances{Total: v.totals}, nil
+}
+
+const twoCurrencyConfig = `base_currency: USD
+env: prod
+markets:
+  crypto: {venue: binance, type: spot, profile: crypto, quote: USDT}
+  us_stock: {data: eodhd, broker: longbridge, asset: [stock, etf]}
+venues: {eodhd: {api_key: tok}}
+wallet_amounts: {USDT: 5000, USD: 20000}
+pairs: [BTC/USDT, AAPL.US]
+accounts:
+  crypto_acc: {venue: binance, prod: {api_key: KEYCRYPTO, api_secret: SECCRYPTO}}
+  stock_acc: {venue: longbridge, prod: {api_key: KEYSTOCK, api_secret: SECSTOCK, token: TOKSTOCK}}
+run_policy:
+  - {name: X, run_timeframes: [1h]}
+`
+
+// An account is held to the capital it declares in its OWN settlement currency, not to every currency of
+// wallet_amounts: the crypto account holds no USD and must not fail for it.
+func TestCheckAccountsBalanceFloorIsPerAccountCurrency(t *testing.T) {
+	check := func(venueBalances map[string]map[string]float64) map[string]string {
+		cfg, secrets := loadReportConfigText(t, twoCurrencyConfig)
+		var reads []string
+		newVenue := func(name string, options map[string]interface{}) (banexg.Venue, *errs.Error) {
+			marketType, _ := options[banexg.OptMarketType].(string)
+			if marketType == "" {
+				marketType = banexg.MarketSpot
+			}
+			access := &banexg.AccountAccess{TradeKnown: true, TradeAllowed: true}
+			return &balanceVenue{reportVenue: reportVenue{access: access, reads: &reads, marketType: marketType}, id: name, totals: venueBalances[name]}, nil
+		}
+		report, err := CheckAccounts(context.Background(), cfg, secrets, AccountsOptions{NewVenue: newVenue, VenueTypes: func(string) []string { return reportVenueTypes }})
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]string{}
+		for _, result := range report.Results {
+			var errsOf []string
+			for _, one := range result.MarketTypes {
+				errsOf = append(errsOf, one.Errors...)
+			}
+			out[result.Account] = string(result.Status) + " " + strings.Join(errsOf, ";")
+		}
+		return out
+	}
+	got := check(map[string]map[string]float64{"binance": {"USDT": 5200}, "longbridge": {"USD": 25000}})
+	if got["crypto_acc"] != "passed " || got["stock_acc"] != "passed " {
+		t.Fatalf("each account holds its own currency: %v", got)
+	}
+	got = check(map[string]map[string]float64{"binance": {"USDT": 1000}, "longbridge": {"USD": 25000}})
+	if !strings.HasPrefix(got["crypto_acc"], "failed Balance below 1/3 of wallet_amounts: USDT 1000") || strings.Contains(got["crypto_acc"], "USD ") || got["stock_acc"] != "passed " {
+		t.Fatalf("only the account short of its own capital fails: %v", got)
+	}
+}

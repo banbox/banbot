@@ -189,6 +189,11 @@ func CheckAccounts(ctx context.Context, cfg *config.Config, secrets []string, op
 	check := cfg.Clone()
 	check.Env = env
 	plans := planAccountChecks(check, names, selection, opts)
+	// the capital of an account in its settlement currency; read before the probes clear the market types
+	wallets := make(map[string]map[string]float64, len(names))
+	for _, name := range names {
+		wallets[name] = check.AccountWallet(name)
+	}
 	for _, account := range check.Accounts {
 		if account != nil {
 			// the probes were chosen from the account's market type; every probe session carries its credentials
@@ -241,7 +246,7 @@ func CheckAccounts(ctx context.Context, cfg *config.Config, secrets []string, op
 				}
 				sessions = append(sessions, session)
 			}
-			result.MarketTypes = checkAccountTypes(ctx, "", plan.name, sessions, check.WalletAmounts, check.QuoteCurrencies(), loaded, check.PositionModeOf(plan.name))
+			result.MarketTypes = checkAccountTypes(ctx, "", plan.name, sessions, wallets[plan.name], check.QuoteCurrencies(), loaded, check.PositionModeOf(plan.name))
 			for i := range result.MarketTypes {
 				one := &result.MarketTypes[i]
 				one.Errors, one.Warnings, one.Summary = scrub(one.Errors), scrub(one.Warnings), scrub([]string{one.Summary})[0]

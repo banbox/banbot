@@ -82,7 +82,7 @@
 | 策略 | `policy_name_required`、`policy_engine_unsupported`、`policy_factor_override`、`policy_key_conflict`、`strategy_id_duplicate`、`capital_weight_invalid`、`capital_weight_missing`、`capital_weight_sum`、`policy_roll_unknown`、`account_unknown`、`account_not_tradable` |
 | 市场 | `markets_required`、`market_label_invalid`、`market_venue_required`、`market_venue_conflict`、`venue_unknown`、`venue_no_klines`、`venue_no_trading`、`venue_no_testnet`、`profile_required`、`profile_unknown`、`market_type_unknown`、`market_adjust_unknown`、`market_filter_unknown`、`market_unknown`、`base_currency_required`、`base_currency_ambiguous`、`account_venue_invalid` |
 | 预检 | `run_policy_required`、`strategy_not_found`、`definition_not_found`、`preflight_failed`（尚无专属码的规则）、`invalid_config`（文本可能引用输入值而被隐去的加载失败） |
-| 实盘（`--for live`） | `live_env`、`embedded_forbidden`、`hub_funding_policy`、`live_plan_invalid`、`execution_invalid`、`execution_instruments_empty`、`execution_instrument_invalid`、`execution_settlement_ambiguous`、`execution_capital_missing`、`execution_margin_rate_invalid`、`execution_leverage_invalid`、`execution_limit_invalid`、`execution_funding_policy_invalid`、`execution_key_unsupported`、`execution_store_invalid`、`execution_store_duplicate`、`account_credentials_missing`、`account_venue_invalid`、`account_market_type_invalid`、`account_session_ambiguous`、`market_without_account`（警告）、`api_server_invalid`、`role_unknown`（警告）、`rpc_channel_type_unknown`、`rpc_channel_unknown`、`rpc_channel_name_required` |
+| 实盘（`--for live`） | `live_env`、`embedded_forbidden`、`hub_funding_policy`、`live_plan_invalid`、`execution_invalid`、`execution_instruments_empty`、`execution_instrument_invalid`、`execution_settlement_ambiguous`、`execution_capital_missing`、`execution_capital_shared`、`execution_margin_rate_invalid`、`execution_leverage_invalid`、`execution_limit_invalid`、`execution_funding_policy_invalid`、`execution_key_unsupported`、`execution_store_invalid`、`execution_store_duplicate`、`account_credentials_missing`、`account_venue_invalid`、`account_market_type_invalid`、`account_session_ambiguous`、`market_without_account`（警告）、`api_server_invalid`、`role_unknown`（警告）、`rpc_channel_type_unknown`、`rpc_channel_unknown`、`rpc_channel_name_required` |
 
 ## `bot tool check-account --json`
 
@@ -96,7 +96,7 @@
 | `spot`、`margin`、`linear`、`inverse`、`option`（可重复或逗号分隔） | 指定的类型，配置未声明的也可以 |
 | `all` | 场所适配器单独读取账户状态的全部市场类型（banexg `Describe(venue).AccountMarkets`，如 binance 为 `spot`、`margin`、`linear`、`inverse`） |
 
-指定的类型既未在配置中声明、场所适配器也不单独读取其账户时，该类型以 `market_type_not_offered` 跳过，不会用别的类型的账户代答。`wallet_amounts` 的余额下限只作用于配置声明的类型：账户恰好交易一个市场类型时，该类型钱包的余额须不低于金额的 1/3；声明了多个类型时，取这些类型中余额最大的钱包比较（金额不在钱包之间拆分，统一账户在每个类型上报告同一余额），不达标则各声明类型均为 `failed`。该检查与 `trade` 启动时的账户检查是同一实现。取值非法（或 `all` 与其他值同时出现）为 `invalid_arguments`。
+指定的类型既未在配置中声明、场所适配器也不单独读取其账户时，该类型以 `market_type_not_offered` 跳过，不会用别的类型的账户代答。`wallet_amounts` 的余额下限只作用于配置声明的类型，且每个账户只与自己结算币种的资本比较（`accounts.<名>.wallet_amounts` 优先，否则根级 `wallet_amounts`）：账户恰好交易一个市场类型时，该类型钱包的余额须不低于资本的 1/3；声明了多个类型时，取这些类型中余额最大的钱包比较（金额不在钱包之间拆分，统一账户在每个类型上报告同一余额），不达标则各声明类型均为 `failed`。该检查与 `trade` 启动时的账户检查是同一实现。取值非法（或 `all` 与其他值同时出现）为 `invalid_arguments`。
 
 退出码与 `validate-config` 一致：`0` 全部通过（被跳过的账户或类型不算失败），`2` 有任一账户的任一市场类型失败（结果仍在 `data` 中）或参数/配置错误（此时是 `error` 信封）。
 

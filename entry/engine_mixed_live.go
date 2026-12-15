@@ -107,15 +107,14 @@ func mixedPolicyNAV(c runner.Config) float64 {
 	return c.InitialNAV
 }
 
-// mixedPairList is the sorted, de-duplicated pair set of the configuration and the TS policies; when
-// that is empty the symbols already bound are used.
-func mixedPairList(cfgPairs []string, policies []*config.RunPolicyConfig, bound map[int32]*orm.Instrument) []string {
-	pairs := slices.Clone(cfgPairs)
-	for _, p := range policies {
-		pairs = append(pairs, p.Pairs...)
+// mixedPairList is the sorted symbol set the account's time-series policies trade on the markets of its venue
+// session (config.AccountPairs, the set resolveTSExecution declares); when that is empty the symbols already bound
+// are used.
+func mixedPairList(accountPairs []config.AccountPair, bound map[int32]*orm.Instrument) []string {
+	pairs := make([]string, 0, len(accountPairs))
+	for _, pair := range accountPairs {
+		pairs = append(pairs, pair.Symbol)
 	}
-	sort.Strings(pairs)
-	pairs = slices.Compact(pairs)
 	if len(pairs) == 0 {
 		for _, symbol := range bound {
 			pairs = append(pairs, symbol.Symbol)
@@ -151,7 +150,7 @@ func (s *explicitEntrySession) prepareMixedLiveBinding(snapshot *config.Spec, c 
 		bridge.Instruments[unit.ID] = unit
 	}
 	cfg := snapshot.View()
-	for _, pair := range mixedPairList(cfg.Pairs, policies, binding.Symbols) {
+	for _, pair := range mixedPairList(cfg.AccountPairs(c.AccountID), binding.Symbols) {
 		if err := s.bindMixedPair(snapshot, c, binding, bridge, pair); err != nil {
 			return nil, err
 		}
@@ -270,9 +269,9 @@ func bindMixedStrategies(u, cfg *config.Config, c runner.Config, bridge *biz.Sha
 
 func loadMixedLiveJobs(rt *runtimepkg.Runtime, binding *FactorLiveBinding) error {
 	cfg := rt.BizDeps().Config.View()
-	pairs := slices.Clone(cfg.Pairs)
-	for _, p := range cfg.TimeSeriesPolicies() {
-		pairs = append(pairs, p.Pairs...)
+	var pairs []string
+	for _, pair := range cfg.AccountPairs(binding.Account.Account) {
+		pairs = append(pairs, pair.Names...)
 	}
 	if len(pairs) == 0 {
 		for _, symbol := range binding.Symbols {

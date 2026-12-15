@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/banbox/banbot/biz/orders"
@@ -19,6 +20,7 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	datalive "github.com/banbox/banbot/data/live"
+	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/hub"
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/execution/venue"
@@ -79,6 +81,7 @@ func resolveTimeSeriesAccounts(spec *config.Spec) (map[string]*tsExecutionDecl, 
 		}
 	}
 	duplicateStoreIssues(spec, u, decls, byAccount)
+	sharedCapitalIssues(u, decls, byAccount)
 	return decls, byAccount, nil
 }
 
@@ -115,6 +118,34 @@ func duplicateStoreIssues(spec *config.Spec, u *config.Config, decls map[string]
 			continue
 		}
 		owner[path] = account
+	}
+}
+
+// sharedCapitalIssues refuses, in a real run (prod, test), two accounts that settle in one currency and both inherit
+// the top-level wallet_amounts: the top-level amount is one budget that is never split, so each account would read
+// all of it and the risk budget of the bot would be a multiple of what was allocated. Every account that inherits
+// the shared amount gets the issue; the fix is accounts.<name>.wallet_amounts for each of them. A paper run
+// (dry_run) keeps one ledger per account and puts no real money behind it, so each account starts with the amount.
+func sharedCapitalIssues(u *config.Config, decls map[string]*tsExecutionDecl, byAccount map[string][]config.Issue) {
+	if !core.RealEnv(u.Env) {
+		return
+	}
+	sharing := map[string][]string{}
+	for _, account := range slices.Sorted(maps.Keys(decls)) {
+		if d := decls[account]; d.Capital > 0 && !d.CapitalOwn {
+			sharing[d.Settlement] = append(sharing[d.Settlement], account)
+		}
+	}
+	for _, currency := range slices.Sorted(maps.Keys(sharing)) {
+		accounts := sharing[currency]
+		if len(accounts) < 2 {
+			continue
+		}
+		for _, account := range accounts {
+			byAccount[account] = append(byAccount[account], *config.NewIssue(CodeExecutionCapitalShared, "accounts."+account+".wallet_amounts."+currency,
+				"time-series execution: accounts %s settle in %s and all read the one wallet_amounts.%s, which is not split between accounts: write accounts.<name>.wallet_amounts.%s for each of them (the amount allocated to that account)",
+				strings.Join(accounts, ", "), currency, currency, currency))
+		}
 	}
 }
 
@@ -155,7 +186,7 @@ func completeTimeSeriesAccount(root *config.Config, c *runner.Config) error {
 		return nil
 	}
 	if c.InitialNAV <= 0 {
-		nav := root.WalletAmounts[c.Manifest.Currency]
+		nav, _ := root.AccountCapital(c.AccountID, c.Manifest.Currency)
 		if nav <= 0 || math.IsNaN(nav) || math.IsInf(nav, 0) {
 			return fmt.Errorf("time-series execution: account %s settles in %s: explicit positive wallet_amounts.%s capital is required", c.AccountID, c.Manifest.Currency, c.Manifest.Currency)
 		}
@@ -382,7 +413,7 @@ func (a *timeSeriesExecutionAssembly) bringUp(ctx context.Context, rt *runtimepk
 		return err
 	}
 	if binding.BootstrapCapital {
-		if err := account.BootstrapCapital(ctx, binding.TS.capital, rt.Clock.TimeMS()); err != nil {
+		if err := account.BootstrapDeclaredCapital(ctx, binding.TS.capital, dnum.NewFromFloat(mixedPolicyNAV(c)), rt.Clock.TimeMS()); err != nil {
 			return err
 		}
 	}

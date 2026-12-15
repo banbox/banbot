@@ -56,15 +56,38 @@ Derivation (explicitly written `execution.*` / `accounts.<name>.*` keys always w
 
 | Item | Derivation |
 |---|---|
-| Instruments | the union of the root `pairs` and the `pairs` of the account's time-series policies, resolved by name to venue units; merged with an explicit `execution.instruments` (source `config`, `derived` or `config+derived`). An account drives one venue session (`accounts.<name>.market_type`), so of a shared pair list it takes the pairs of its market type (spot pair: no settle part; linear: settles in the quote; inverse: settles in the base). No instrument at all is `execution_instruments_empty` |
-| Settlement currency | the settle currency of the instruments (else the quote currency); with several currencies `base_currency` decides, otherwise `execution_settlement_ambiguous` |
-| Capital | `wallet_amounts[settlement currency]`, must be positive, else `execution_capital_missing` |
+| Instruments | only the instruments of the markets of the account's venue session (`BindAccount`: `accounts.<name>.venue` and `market_type`); another venue's instruments are not the account's. Names come from the account's time-series policies: the policy's own `pairs`; a policy with neither `pairs` nor `universe` reads the root `pairs`. `label@name` belongs to that market only; a name without a label belongs to the markets of the session that MAY hold it, judged statically by the market's `type`, `kind`, `quote`, `settle`, `asset` (default: the asset class of its profile) and the shape of the name (`BTC/USDT`, `BTC/USDT:USDT`, `AAPL.US`; a short name such as `BTC` is never excluded); the policy's `markets` narrows it further. A name no market of the session can hold is not the account's (write `label@name` to force it). Finally merged with an explicit `execution.instruments` (source `config`, `derived` or `config+derived`): the root `execution.instruments` is one list for every account and each account keeps the entries of its own session, `accounts.<name>.instruments` is taken as written. No instrument at all is `execution_instruments_empty`. The live start takes the same instruments and still asks the venue per instrument: what the venue does not list is refused (that one instrument only) |
+| Settlement currency | the settlement currency of the account's instruments: the settle part of the name (else the quote part); a name that shows none (a stock code, a short name) takes the one `settle` (else the one `quote`, except for inverse markets) of the markets that can hold it; otherwise `base_currency`. With several currencies `base_currency` decides, otherwise `execution_settlement_ambiguous`. Two venues with different currencies give two accounts with their own settlement currency |
+| Capital | `accounts.<name>.wallet_amounts[settlement currency]`, else the root `wallet_amounts[settlement currency]`; must be positive, else `execution_capital_missing` (`field` names where to write it). Meaning: see the next section |
 | `margin_rate` | `1 / L` (rounded up to 8 places), `L` being the account or root `leverage` (1 when unset); an explicit value must be in (0, 1] and satisfy `margin_rate x L >= 1` (the Hub's own check) |
 | `max_account_margin` | the capital |
 | `max_virtual_gross`, `strategy_gross_limit` | capital x `L` |
 | `funding_policy` | no perpetual: `explicit-zero`; `dry_run` with perpetuals: `venue-rate`; `prod`/`test` with perpetuals: `required-stream` (honoured by the funding verification at start, never a silent zero) |
 | `store` | `<datadir>/execution/ledgers/<env>/<venue>-<type>/<account>/ledger.db` (embedded topology only; two accounts on one file are `execution_store_duplicate`) |
 | `sender_lease_dir` | `<datadir>/execution/sender-leases` |
+
+### What `wallet_amounts` means (`prod` / `test`)
+
+`wallet_amounts[settlement currency]` is **the amount allocated to the robot on this account**. It is not the account balance and is never read from the venue. It decides:
+
+- the strategy capital = capital x `capital_weight` (all of it with one strategy); the single-order amount of `stake_amount` / `stake_pct` is relative to the strategy capital (`StakeNAVFraction`), and profit percentages use it as the base.
+- the defaults of the risk limits: `max_account_margin` = the capital, `max_virtual_gross` = `strategy_gross_limit` = capital x leverage; the account margin limit is `min(max_account_margin, account equity)`.
+- `dry_run`: the cash of the simulated account is this amount; no venue balance is involved.
+
+The real venue balance is imported once, when the account ledger is first created: the account cash = the real balance in the settlement currency (including what exceeds the capital), each strategy's capital = its declared share, the rest is unassigned cash the robot never uses. Afterwards the ledger cash moves with fills, fees and funding and is reconciled with the venue without tolerance; a mismatch freezes the account; the declared amount never rewrites the ledger again. The wallet and equity a strategy sees are the ledger's (real cash plus open positions at the market), not `wallet_amounts`.
+
+When the real balance differs from the declaration:
+
+| Case | Result |
+|---|---|
+| balance below the capital (ledger first created) | the start is refused: `execution: declared account capital <capital> exceeds actual settled cash <balance>: fund the account or lower wallet_amounts` (`execution: strategy capital exceeds actual settled cash` when the strategy capitals alone exceed it). Order sizes are not shrunk to the balance, and orders are not sent on the declaration to be rejected by the venue |
+| balance below a third of the capital | the account check of every start and `tool check-account` report `Balance below 1/3 of wallet_amounts` (only the account's own settlement currency and capital are compared) |
+| balance above the capital | accepted: a sub-allocation of a bigger account. The surplus stays unassigned cash, order sizes follow the strategy capital only and the margin never exceeds `max_account_margin`; what other programs use of the same venue account is unknown to the robot: one physical account has one writer, several robots on one account go through a Hub |
+| balance falls below the capital by losses while running | runs on; the margin is bounded by `min(max_account_margin, account equity)` and a ledger/venue cash mismatch freezes the account |
+
+The capital cannot change once the ledger exists: the Hub keeps the first registration as a baseline and a changed `wallet_amounts` is refused (see below). To change the allocation, stop and register the account again.
+
+**Capital of several accounts.** The root `wallet_amounts` is one budget of the robot and is **never split between accounts**. Accounts that settle in different currencies each take the amount of their own currency (`{USDT: 5000, USD: 20000}`: the crypto account runs on 5000 USDT, the stock account on 20000 USD). When two accounts settle in the same currency (for example a spot and a contract account of one venue) both would read the same amount and the risk budget would double: `prod`/`test` refuse it with `execution_capital_shared` and ask for `accounts.<name>.wallet_amounts: {USDT: 3000}` on each account; the paper accounts of `dry_run` have their own ledgers and no real money behind them, each starts with the amount.
 
 Derived values are part of the account's registration baseline: after the Hub has registered the account, changing `wallet_amounts` or `leverage`, or adding a pair, is refused exactly as for explicit values; stop the Hub and the robots and register again.
 

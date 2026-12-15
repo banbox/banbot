@@ -536,11 +536,11 @@ K 线延迟监控只在交易时段内告警：时段日历品种的收数进度
    - 以账户为单位：任一市场类型失败则整个账户失败，不存在“通过的市场照常交易、失败的被忽略”。
    - 检查无法执行即失败（fail closed）：场所不可达、凭据被拒、市场表加载失败、余额或权限读取失败、运行时状态缺失（`deps`/`Core` 为空）。日志与错误文本去掉调用栈并遮蔽账户凭据。
    - 只有无可交易之物才不检查：非真实运行（`dry_run`，`Core.IsReal()` 为假；`test` 环境按真实检查）；没有任何带券商的市场绑定该账户（记 Info 日志）。
-   - `wallet_amounts` 资金下限：账户只声明一个市场类型时该类型钱包须达到金额的 1/3；声明多个时取各类型钱包中最大的一个比较（统一账户在每个类型上报告同一余额，相加会重复计数；配置不在钱包间拆分金额），不达标则各声明类型均失败。
+   - `wallet_amounts` 资金下限：每个账户只与自己结算币种的资本比较（`config.Config.AccountWallet`：`accounts.<名>.wallet_amounts` 优先，否则根级；结算币种由 `AccountSettlement` 从账户的品种和 `base_currency` 静态得出，品种未知时退回根级整张表）。账户只声明一个市场类型时该类型钱包须达到资本的 1/3；声明多个时取各类型钱包中最大的一个比较（统一账户在每个类型上报告同一余额，相加会重复计数；配置不在钱包间拆分金额），不达标则各声明类型均失败。`tool check-account` 与启动用同一函数。
    - 同一次运行的各账户机器人并发启动，`verifyGate`（`entry/launcher.go`，`LiveEnv.start` 为内嵌拓扑创建）使任何机器人在全部账户通过检查之前不越过 verify 阶段；一个失败或运行取消即放行其余机器人并使其报错退出。
    - 实际启动路径上，一个执行账户只驱动一个场所会话：绑定多个市场类型的账户在 `resolveAccountVenue` 即被拒绝（`one execution account drives one venue session`），到不了 verify；多类型检查因此主要服务于 `tool check-account` 与直接调用 `VerifyLiveAccounts` 的装配。
 
-   Hub 生产账户注册时由 `entry/hub_account_check.go:verifyHubProductionAccount` 调 `preflight.CheckAccount`（无副作用），在构造适配器、账本之前执行。Hub 检查的硬错误：无交易权限（交易所报告时）、余额/账户权限拉取失败、持仓模式不符合 `HubAccountConfig.PositionMode`（即该账户的 `position_mode`，机器人注册时随配置发送；判定与内嵌启动相同，见「持仓模式」）；仅告警：允许提币、IP 不受限、交易所未报告交易权限（`trade_permission_unknown`：权限未知时放行，无权限的 Key 只会让订单被交易所明确拒绝，不拦启动）。Hub 账户只接受 `prod` 与 `dry_run`（`decodeHubAccountConfig`），故 `Env != prod` 的提前返回只对应无凭据的 `dry_run`。不重复的项：余额相对 `wallet_amounts` 的 1/3 规则（传入空预期；首次注册的 `BootstrapCapital` 已核对已结算现金与声明资金）；保证金模式（`marginAware=false`）。干跑（dry_run）账户无凭据，不检查。
+   Hub 生产账户注册时由 `entry/hub_account_check.go:verifyHubProductionAccountFor` 调 `preflight.CheckAccount`（无副作用；机器人声明了账户资本 `HubAccountConfig.AccountCapital` 时按同样的 1/3 下限比较结算币余额），在构造适配器、账本之前执行。Hub 检查的硬错误：无交易权限（交易所报告时）、余额/账户权限拉取失败、持仓模式不符合 `HubAccountConfig.PositionMode`（即该账户的 `position_mode`，机器人注册时随配置发送；判定与内嵌启动相同，见「持仓模式」）；仅告警：允许提币、IP 不受限、交易所未报告交易权限（`trade_permission_unknown`：权限未知时放行，无权限的 Key 只会让订单被交易所明确拒绝，不拦启动）。Hub 账户只接受 `prod` 与 `dry_run`（`decodeHubAccountConfig`），故 `Env != prod` 的提前返回只对应无凭据的 `dry_run`。不重复的项：余额相对 `wallet_amounts` 的 1/3 规则（传入空预期；首次注册的 `BootstrapCapital` 已核对已结算现金与声明资金）；保证金模式（`marginAware=false`）。干跑（dry_run）账户无凭据，不检查。
 4. 停止：`Runtime.Close` 取消 → `OnClose` 停止钩子；`runShutdownPhases` 逆序执行 stop 与 join 钩子。外壳不做清理收尾（订单管理器、策略、通知由 `Runtime` 自己关闭）。
 
 仪表盘从 `PublishSeries` 记录非预热行情到达时间，沿用对应运行时的进程状态。执行状态从内嵌账户或 Hub 账本快照读取。仅绑定 `HubAccountReader` 的因子机器人通过 `DashboardLedger` 的只读传输查询虚拟持仓、在途单与 Hub 支持的执行状态。状态和风险查询沿用账户鉴权。

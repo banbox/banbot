@@ -86,11 +86,9 @@ func checkLiveAccounts(deps *biz.RuntimeDeps) map[string]string {
 	logger := deps.Logger()
 	cfg := deps.ConfigView()
 	accounts := deps.AccountConfigs()
-	var wallet map[string]float64
 	var settleCoins []string
 	lang := ""
 	if cfg != nil {
-		wallet = cfg.WalletAmounts
 		settleCoins = cfg.QuoteCurrencies()
 		lang = cfg.ShowLangCode
 	}
@@ -122,7 +120,8 @@ func checkLiveAccounts(deps *biz.RuntimeDeps) map[string]string {
 			logger.Info("live account check: no trading venue, nothing to check", zap.String("account", account))
 			continue
 		}
-		results := checkAccountTypes(deps.Context(), lang, account, sessions, wallet, settleCoins, loaded, cfg.PositionModeOf(account))
+		// the capital of THIS account in its own settlement currency (config.AccountWallet), never the whole map
+		results := checkAccountTypes(deps.Context(), lang, account, sessions, cfg.AccountWallet(account), settleCoins, loaded, cfg.PositionModeOf(account))
 		var errors []string
 		for _, one := range results {
 			logger.Info("live account check", zap.String("account", account), zap.String("market_type", one.MarketType),

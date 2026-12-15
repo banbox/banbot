@@ -33,12 +33,23 @@ import (
 type inprocExchange struct {
 	*automaticMixedLiveExchange
 	spot bool // a spot session (market ASSET2/USD) instead of the linear one (ASSET1/USD:USD)
+	// venueID, symbol and quote make a spot session of another venue whose one market (symbol, `ASSET3/EUR`) is quoted
+	// in another currency; all empty = the binance fakes above
+	venueID, symbol, quote string
+}
+
+// newInprocQuoted is a spot session of venueID that lists the one market symbol, quoted (and settled) in quote.
+func newInprocQuoted(venueID, symbol, quote string) *inprocExchange {
+	e := newInprocExchangeOf(true)
+	e.venueID, e.symbol, e.quote = venueID, symbol, quote
+	e.prices[symbol] = 100
+	return e
 }
 
 func newInprocExchange() *inprocExchange { return newInprocExchangeOf(false) }
 
 func newInprocExchangeOf(spot bool) *inprocExchange {
-	return &inprocExchange{&automaticMixedLiveExchange{legacyEntryExchange: legacyEntryExchange{liveEntryExchange: liveEntryExchange{trades: make(chan *banexg.MyTrade)}, positions: map[string]float64{}, orders: map[string]*banexg.Order{}, prices: map[string]float64{"ASSET1/USD:USD": 100, "ASSET2/USD": 100}, books: map[string]int{}, cash: 1000}}, spot}
+	return &inprocExchange{automaticMixedLiveExchange: &automaticMixedLiveExchange{legacyEntryExchange: legacyEntryExchange{liveEntryExchange: liveEntryExchange{trades: make(chan *banexg.MyTrade)}, positions: map[string]float64{}, orders: map[string]*banexg.Order{}, prices: map[string]float64{"ASSET1/USD:USD": 100, "ASSET2/USD": 100}, books: map[string]int{}, cash: 1000}}, spot: spot}
 }
 
 func (e *inprocExchange) SetNetDisable(bool) {}
@@ -62,6 +73,7 @@ type inprocRun struct {
 	spec     *config.Spec
 	exchange *inprocExchange // the linear session; spot is the spot session of the same venue
 	spot     *inprocExchange
+	byName   map[string]banexg.Venue // a fake per venue id, where a layout names venues the market type cannot tell apart
 	strategy string
 	filled   atomic.Bool
 	bars     atomic.Int32
@@ -80,12 +92,17 @@ type inprocJob struct {
 type inprocLayout struct {
 	markets, accounts, pairs string
 	want                     int
+	// wallet is the wallet_amounts of the run ("" = {USD: 1000}); fx the fx_rates ("" = none)
+	wallet, fx string
 }
 
-var inprocSingle = inprocLayout{"{crypto: {venue: binance, type: linear}}", "{default: {}}", "['ASSET1/USD:USD']", 1}
+var inprocSingle = inprocLayout{markets: "{crypto: {venue: binance, type: linear}}", accounts: "{default: {}}", pairs: "['ASSET1/USD:USD']", want: 1}
 
 // venueFor is the fake broker of a venue session: the market type of the session picks its fake.
-func (r *inprocRun) venueFor(options map[string]interface{}) banexg.Venue {
+func (r *inprocRun) venueFor(name string, options map[string]interface{}) banexg.Venue {
+	if fake := r.byName[name]; fake != nil {
+		return fake
+	}
 	if kind, _ := options[banexg.OptMarketType].(string); kind == banexg.MarketSpot {
 		return r.spot
 	}
@@ -113,7 +130,13 @@ func newInprocRunOf(t *testing.T, env, extra string, layout inprocLayout) *inpro
 	suffix := time.Now().UnixNano()
 	r := &inprocRun{t: t, exchange: newInprocExchange(), spot: newInprocExchangeOf(true), strategy: fmt.Sprintf("inproc-ts-%d", suffix), want: layout.want}
 	source := fmt.Sprintf("inproc_source_%d", suffix)
-	body := "env: " + env + "\nmarkets: " + layout.markets + "\nbase_currency: USD\npairs: " + layout.pairs + "\nwallet_amounts: {USD: 1000}\naccounts: " + layout.accounts + "\ndatabase:\n  url: " + strconv.Quote(backend.URL) + "\n  db_type: timescale\n  auto_create: true\n  migrate: true\n" + extra +
+	if layout.wallet == "" {
+		layout.wallet = "{USD: 1000}"
+	}
+	if layout.fx != "" {
+		extra += "fx_rates: " + layout.fx + "\n"
+	}
+	body := "env: " + env + "\nmarkets: " + layout.markets + "\nbase_currency: USD\npairs: " + layout.pairs + "\nwallet_amounts: " + layout.wallet + "\naccounts: " + layout.accounts + "\ndatabase:\n  url: " + strconv.Quote(backend.URL) + "\n  db_type: timescale\n  auto_create: true\n  migrate: true\n" + extra +
 		"run_policy:\n  - name: " + r.strategy + "\n    run_timeframes: [1m]\n"
 	spec, err := config.LoadSpec(liveLoad(&config.LoadOptions{NoDefault: true, DataDir: dataDir, ConfigData: body}), false)
 	if err != nil {
@@ -189,8 +212,8 @@ func (r *inprocRun) session(parent context.Context, spec *config.Spec) (*explici
 	if err != nil {
 		return nil, nil, err
 	}
-	session.newVenue = func(_ string, options map[string]interface{}) (banexg.Venue, *errs.Error) {
-		return r.venueFor(options), nil
+	session.newVenue = func(name string, options map[string]interface{}) (banexg.Venue, *errs.Error) {
+		return r.venueFor(name, options), nil
 	}
 	session.hooks = LaunchHooks{Verify: skipAccountVerify}
 	return session, snapshot, nil
@@ -205,8 +228,8 @@ func (r *inprocRun) env() *LiveEnv {
 	}
 	return &LiveEnv{Spec: r.spec, Plan: plan, engine: live, openRobot: r.session, hubSeams: &inProcessHubSeams{
 		Session: r.session,
-		Venue: func(_ string, options map[string]interface{}) (banexg.Venue, *errs.Error) {
-			return r.venueFor(options), nil
+		Venue: func(name string, options map[string]interface{}) (banexg.Venue, *errs.Error) {
+			return r.venueFor(name, options), nil
 		},
 	}}
 }
@@ -266,6 +289,9 @@ func (e *inprocExchange) FetchOHLCV(string, string, int64, int, map[string]inter
 }
 
 func (e *inprocExchange) Info() *banexg.ExgInfo {
+	if e.venueID != "" {
+		return &banexg.ExgInfo{ID: e.venueID, MarketType: banexg.MarketSpot}
+	}
 	if e.spot {
 		return &banexg.ExgInfo{ID: "binance", MarketType: banexg.MarketSpot}
 	}
@@ -274,12 +300,24 @@ func (e *inprocExchange) Info() *banexg.ExgInfo {
 func (e *inprocExchange) GetExg() *banexg.Exchange {
 	exg := e.automaticMixedLiveExchange.GetExg()
 	exg.ExgInfo = e.Info()
+	if e.quote != "" {
+		exg.CurrenciesByCode = map[string]*banexg.Currency{e.quote: {Code: e.quote, Precision: 8, PrecMode: banexg.PrecModeDecimalPlace}}
+	}
 	return exg
+}
+func (e *inprocExchange) CurrencyByCode(code string) *banexg.Currency {
+	return e.GetExg().CurrencyByCode(code)
 }
 func (e *inprocExchange) IsContract(string) bool { return !e.spot }
 
 // the one market the broker lists: a linear USD perpetual, or for a spot session the spot pair ASSET2/USD
 func (e *inprocExchange) market() *banexg.Market {
+	if e.symbol != "" {
+		m, _ := (&mixedReplayExchange{}).GetMarket(e.symbol)
+		m.ID, m.Base, m.Quote, m.Settle, m.Type = strings.ReplaceAll(e.symbol, "/", ""), strings.SplitN(e.symbol, "/", 2)[0], e.quote, "", banexg.MarketSpot
+		m.Contract, m.Linear, m.Swap, m.Spot = false, false, false, true
+		return m
+	}
 	if e.spot {
 		m, _ := (&mixedReplayExchange{}).GetMarket("ASSET2/USD")
 		m.ID, m.Base, m.Settle, m.Type = "ASSET2USD", "ASSET2", "", banexg.MarketSpot
@@ -408,5 +446,46 @@ func TestPlainTradeHostsOneHubForSpotAndLinearAccounts(t *testing.T) {
 	ledgers, err := filepath.Glob(filepath.Join(r.spec.DataDir(), "execution", "*", "ledger.db"))
 	if err != nil || len(ledgers) != 2 {
 		t.Fatalf("ledgers = %v (%v), want one per account", ledgers, err)
+	}
+}
+
+// Two venues, two quote currencies, one account-less policy and one shared pair list: each account registers only
+// the instruments of its own venue session, settles in its own currency on its own capital, and fills. The policy
+// runs on both accounts, but account `usd` never sees the EUR pair and account `eur` never sees the USD one.
+func TestPlainTradeKeepsEachAccountOnItsOwnVenueCurrencyAndCapital(t *testing.T) {
+	r := newInprocRunOf(t, "dry_run", "", inprocLayout{
+		markets:  "{usd: {venue: binance, type: linear, profile: crypto}, eur: {venue: bybit, type: spot, profile: crypto, quote: EUR}}",
+		accounts: "{usd_acc: {venue: binance}, eur_acc: {venue: bybit}}",
+		pairs:    "['ASSET1/USD:USD', 'ASSET3/EUR']",
+		want:     2,
+		wallet:   "{USD: 1000, EUR: 700}",
+		fx:       "{EUR/USD: 1}",
+	})
+	r.byName = map[string]banexg.Venue{"binance": r.exchange, "bybit": newInprocQuoted("bybit", "ASSET3/EUR", "EUR")}
+	decls, byAccount, err := resolveTimeSeriesAccounts(r.spec)
+	if err != nil || len(byAccount) != 0 {
+		t.Fatalf("static derivation: %v %+v", err, byAccount)
+	}
+	for account, want := range map[string]struct {
+		ids, currency string
+		capital       float64
+	}{"usd_acc": {"ASSET1/USD:USD", "USD", 1000}, "eur_acc": {"ASSET3/EUR", "EUR", 700}} {
+		d := decls[account]
+		if got := strings.Join(declIDs(d), ","); got != want.ids || d.Settlement != want.currency || d.Capital != want.capital {
+			t.Fatalf("%s declares %q %s %v, want %q %s %v", account, got, d.Settlement, d.Capital, want.ids, want.currency, want.capital)
+		}
+	}
+	if err := r.runUntilFilled(r.env()); err != nil {
+		t.Fatal(err)
+	}
+	var traded []string
+	r.jobs.Range(func(key, _ any) bool { traded = append(traded, key.(string)); return true })
+	slices.Sort(traded)
+	if strings.Join(traded, ",") != "eur_acc ASSET3/EUR,usd_acc ASSET1/USD:USD" {
+		t.Fatalf("(account, instrument) jobs = %v, want each account on the pairs of its own venue only", traded)
+	}
+	ledgers, globErr := filepath.Glob(filepath.Join(r.spec.DataDir(), "execution", "*", "ledger.db"))
+	if globErr != nil || len(ledgers) != 2 {
+		t.Fatalf("ledgers = %v (%v), want one per account", ledgers, globErr)
 	}
 }

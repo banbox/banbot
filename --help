@@ -1,0 +1,46 @@
+doc/arch_review/SUMMARY.md	54	SharedOrderMgr, BanExchange, VenueExchange, PutOrderRes, opt_greeks, SyncOptGreeks, TestKLineConsistency, LocalOrderMgr, MomentumVolatility500Assets, BookTrade, sid_registry, deferOpenBucket
+doc/integration/bansite_requests_status.md	28	RuntimeConfigFor, BarEvent, MarshalBinaryTo, UnmarshalBinaryFrom, ClientOrderTraits, LookupNote, LookupWindow, LookupWindowUnlimited, LookupEvidence, LookupSource, LookupRetrieved, CanLookupByClientID
+kb/kb_ts_en.md	25	NewRangeBarPct, NewDollarBarBuilder, onBrick, renkoEnv, EhlersMAMA, SessionVWAP, SessionVWAPBands, WeeklyVWAP, WilliamsPercent, WilderDX, LINEARREG_ANGLE, squeezeOn
+kb/kb_ts_cn.md	24	NewRangeBarPct, NewDollarBarBuilder, renkoEnv, EhlersMAMA, SessionVWAP, SessionVWAPBands, WeeklyVWAP, WilliamsPercent, WilderDX, LINEARREG_ANGLE, squeezeOn, EnvVolumeDelta
+doc/project/README.md	7	calendar_sessions, trading_rules, corp_actions, continuous_futures, options_bonds, upgrade_0_4, GetDataDir
+bandoc/en-US/guide/strat_custom.md	5	NewOutCapture, DefReqHeaders, Goexit, strategy_name, atrLen
+bandoc/en-US/guide/upgrade_0_4.md	5	StakeCurrency, load_cal, ExitOd, ConfirmOdEnter, ConfirmOdExit
+bandoc/zh-CN/guide/upgrade_0_4.md	5	StakeCurrency, load_cal, ExitOd, ConfirmOdEnter, ConfirmOdExit
+doc/architecture.md	5	xc7_errorf, xc7_logfacade, xc7_ctxbg, xc7_timenow, BookTrade
+doc/project/01_foundation.md	5	ApiSecret, _notional, updateOdsView, setMargin, GetDataDir
+doc/project/03_exchange_goods.md	5	ClientOrderTraits, LookupWindow, CareMarkets, TestVerificationMatchesSupportDoc
+doc/project/06_execution.md	5	ParseOrderOpts, dropRedundantHedgeOpt, account_view, account_credentials, LimitChgPct
+bandoc/zh-CN/guide/strat_custom.md	4	NewOutCapture, DefReqHeaders, Goexit, atrLen
+doc/factor_expression_guide.md	4	future_return, CodeMomentumV1, CodeMultiFactorV1
+kb/kb_factor_cn.md	4	artifact_path, max_long_positions, DIR_1, DIR_2
+kb/kb_factor_en.md	4	artifact_path, max_long_positions, DIR_1, DIR_2
+doc/project/02_data_storage.md	3	recoverPendingInsQuest, swap_rate_1d, NamesOf
+doc/project/08_entry_opt_web_rpc.md	3	startAPIServer, startDashboardAPI, rule_param_range
+bandoc/en-US/guide/custom_data.md	2	my_metric_8h, my_metric
+bandoc/zh-CN/guide/custom_data.md	2	my_metric_8h, my_metric
+doc/cn_markets/ctp.md	2	TraderApi, TradeSpi
+doc/project/07_factor_engine.md	2	bet_sizing, storage_input
+scripts/architecture_performance.md	2	BANBOT_ARCH_BENCH_ASSETS, CHUNK_BARS
+bandoc/en-US/advanced/ai.md	1	rpc_ai
+bandoc/en-US/api/biz.md	1	Legal
+bandoc/en-US/guide/bot_usage.md	1	FactorMap
+bandoc/en-US/guide/dashboard_api.md	1	_base
+bandoc/en-US/guide/database.md	1	shared_preload_libraries
+bandoc/en-US/guide/execution.md	1	paper_funding
+bandoc/en-US/guide/quick_local.md	1	GoLand
+bandoc/en-US/guide/strat_api_migration.md	1	ReadXlsx
+bandoc/zh-CN/advanced/ai.md	1	rpc_ai
+bandoc/zh-CN/api/biz.md	1	Legal
+bandoc/zh-CN/guide/bot_usage.md	1	FactorMap
+bandoc/zh-CN/guide/dashboard_api.md	1	_base
+bandoc/zh-CN/guide/database.md	1	shared_preload_libraries
+bandoc/zh-CN/guide/execution.md	1	paper_funding
+bandoc/zh-CN/guide/factor.md	1	YourRegisteredTS
+bandoc/zh-CN/guide/quick_local.md	1	GoLand
+bandoc/zh-CN/guide/strat_api_migration.md	1	ReadXlsx
+doc/custom_data.md	1	name_tf
+execution/account/RECOVERY.md	1	SharedOrderMgr
+kb/kb_statarb_cn.md	1	maxHold
+kb/kb_statarb_en.md	1	maxHold
+orm/readme.md	1	Xtest
+research/strategy-research/references/conversion.md	1	liq_count

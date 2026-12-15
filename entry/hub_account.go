@@ -40,13 +40,16 @@ type HubAccountConfig struct {
 	Instruments []venue.BanexgInstrument
 	// Markets says, per instrument symbol, which rule profile the instrument's descriptor was derived with and
 	// where its public bars come from (the data venue of its market, which need not be the broker).
-	Markets       map[string]HubInstrumentMarket `json:",omitempty"`
-	Capital       map[ledger.StrategyID]dnum.Dec
-	Risk          ledger.PortfolioRisk
-	Takeover      ledger.StrategyID
-	PaperCash     dnum.Dec
-	PaperFee      dnum.Dec
-	PaperSlippage dnum.Dec
+	Markets map[string]HubInstrumentMarket `json:",omitempty"`
+	Capital map[ledger.StrategyID]dnum.Dec
+	// AccountCapital is the capital the robot declares for the whole account (zero = none): the real settled cash
+	// must cover it when the account's capital is bootstrapped.
+	AccountCapital dnum.Dec `json:",omitempty"`
+	Risk           ledger.PortfolioRisk
+	Takeover       ledger.StrategyID
+	PaperCash      dnum.Dec
+	PaperFee       dnum.Dec
+	PaperSlippage  dnum.Dec
 	// PositionMode is the account's position-mode policy (accounts.<name>.position_mode: oneway, hedge or auto; ""
 	// = oneway). The Hub holds the venue session: it checks the exchange account against it before it registers
 	// the account, with the same preflight.EvaluatePositionMode as an embedded start.
@@ -348,7 +351,7 @@ func verifyHubInstruments(ctx context.Context, exchange banexg.Venue, request hu
 			return nil, err
 		}
 	}
-	if err := verifyHubProductionAccount(exchange, request, c.Credential, c.Exchange, c.PositionMode); err != nil {
+	if err := verifyHubProductionAccountFor(exchange, request, c.Credential, c.Exchange, c.PositionMode, c.AccountCapital); err != nil {
 		return nil, err
 	}
 	return ruleBound, nil
@@ -404,7 +407,7 @@ func (s *hubSession) startupHubAccount(ctx context.Context, borrow *account.Shar
 	}
 	// RegisterAccountQuotes is installed by the market stream below. Startup
 	// inventory recovery does not synthesize prices or adopt raw positions.
-	if err := borrow.BootstrapCapital(ctx, c.Capital, time.Now().UnixMilli()); err != nil {
+	if err := borrow.BootstrapDeclaredCapital(ctx, c.Capital, c.AccountCapital, time.Now().UnixMilli()); err != nil {
 		return err
 	}
 	if err := borrow.RecoverStartupOrders(ctx, s.journal); err != nil {

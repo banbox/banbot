@@ -25,13 +25,15 @@ const hubHostManifestName = "host-declaration-v1.json"
 // supplies credentials; the host retains the original ownership/universe even
 // when that initial robot is offline.
 type hubHostDeclaration struct {
-	Version                            int
-	Account                            ledger.AccountKey
-	Env                                string
-	Exchange                           string
-	Instruments                        []venue.BanexgInstrument
-	Markets                            map[string]HubInstrumentMarket `json:",omitempty"`
-	Capital                            map[ledger.StrategyID]dnum.Dec
+	Version     int
+	Account     ledger.AccountKey
+	Env         string
+	Exchange    string
+	Instruments []venue.BanexgInstrument
+	Markets     map[string]HubInstrumentMarket `json:",omitempty"`
+	Capital     map[ledger.StrategyID]dnum.Dec
+	// AccountCapital is a bootstrap input like Capital (not part of the baseline a second robot is compared with).
+	AccountCapital                     dnum.Dec
 	Risk                               ledger.PortfolioRisk
 	Takeover                           ledger.StrategyID
 	PaperCash, PaperFee, PaperSlippage dnum.Dec
@@ -47,7 +49,7 @@ func hubAccountDirectory(root string, key ledger.AccountKey) string {
 }
 
 func (d hubHostDeclaration) config() HubAccountConfig {
-	return HubAccountConfig{Exchange: d.Exchange, Instruments: d.Instruments, Markets: d.Markets, Capital: d.Capital, Risk: d.Risk, Takeover: d.Takeover, PaperCash: d.PaperCash, PaperFee: d.PaperFee, PaperSlippage: d.PaperSlippage, PositionMode: d.PositionMode, PaperFunding: d.PaperFunding}
+	return HubAccountConfig{Exchange: d.Exchange, Instruments: d.Instruments, Markets: d.Markets, Capital: d.Capital, AccountCapital: d.AccountCapital, Risk: d.Risk, Takeover: d.Takeover, PaperCash: d.PaperCash, PaperFee: d.PaperFee, PaperSlippage: d.PaperSlippage, PositionMode: d.PositionMode, PaperFunding: d.PaperFunding}
 }
 
 func readHubHostDeclaration(root string, request hub.HubAccountRegistration) (HubAccountConfig, error) {
@@ -93,7 +95,7 @@ func validateHubHostRegistration(initial, incoming HubAccountConfig) error {
 	}
 	baseline := func(c HubAccountConfig) ([]byte, error) {
 		c.Credential = nil
-		c.Capital = nil
+		c.Capital, c.AccountCapital = nil, dnum.Zero
 		c.Instruments, c.Markets = nil, nil
 		c.Risk.StrategyGrossLimits = nil
 		// "" is the documented default of both settings: compare the effective values, not the spelling
@@ -150,7 +152,7 @@ func loadOrCreateHubHostConfig(ctx context.Context, root string, request hub.Hub
 		if statErr == nil && (!ledger.Mode().IsRegular() || ledger.Size() != 0) {
 			return HubAccountConfig{}, errors.New("hub: existing ledger has no initial host declaration; refusing inferred ownership")
 		}
-		declaration := hubHostDeclaration{Version: 1, Account: request.Account, Env: request.Env, Exchange: incoming.Exchange, Instruments: incoming.Instruments, Markets: incoming.Markets, Capital: incoming.Capital, Risk: incoming.Risk, Takeover: incoming.Takeover, PaperCash: incoming.PaperCash, PaperFee: incoming.PaperFee, PaperSlippage: incoming.PaperSlippage, PositionMode: incoming.PositionMode, PaperFunding: incoming.PaperFunding}
+		declaration := hubHostDeclaration{Version: 1, Account: request.Account, Env: request.Env, Exchange: incoming.Exchange, Instruments: incoming.Instruments, Markets: incoming.Markets, Capital: incoming.Capital, AccountCapital: incoming.AccountCapital, Risk: incoming.Risk, Takeover: incoming.Takeover, PaperCash: incoming.PaperCash, PaperFee: incoming.PaperFee, PaperSlippage: incoming.PaperSlippage, PositionMode: incoming.PositionMode, PaperFunding: incoming.PaperFunding}
 		body, marshalErr := json.Marshal(declaration)
 		if marshalErr != nil {
 			return HubAccountConfig{}, marshalErr

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	accountpkg "github.com/banbox/banbot/execution/account"
+	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/hub"
 	"github.com/banbox/banbot/execution/venue"
 )
@@ -31,7 +32,7 @@ func hubAdditionalRegistration(account *accountpkg.SharedAccount, initial HubAcc
 			}
 		}
 		baseline := func(c HubAccountConfig) ([]byte, error) {
-			c.Capital, c.Instruments, c.Markets, c.Risk.StrategyGrossLimits = nil, nil, nil, nil
+			c.Capital, c.AccountCapital, c.Instruments, c.Markets, c.Risk.StrategyGrossLimits = nil, dnum.Zero, nil, nil, nil
 			return json.Marshal(c)
 		}
 		want, err := baseline(initial)
