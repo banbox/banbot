@@ -1,7 +1,10 @@
 export type Source = 'strategy' | 'backtest' | 'trial';
 export type Environment = 'prod' | 'test';
 
+export type OptionMarket = { label: string; venue: string; type: string };
+
 export type Options = {
+	markets: OptionMarket[];
 	strategies: string[];
 	revision: string;
 	paper_accounts: string[];
@@ -12,14 +15,36 @@ export type Check = {
 	area: 'config' | 'data' | 'account';
 	code: string;
 	status: 'pass' | 'warn' | 'fail';
+	/** the market or account a check belongs to; absent for deployment-wide checks */
+	market?: string;
+	account?: string;
 };
 
-export type Preview = { id: string; checks: Check[]; config: string; can_start: boolean };
-export type LivePreview = { diff: string; checks: Check[] };
+export type PlanMarket = { label: string; venue: string; type: string; account: string };
+
+export type Preview = {
+	id: string;
+	checks: Check[];
+	config: string;
+	can_start: boolean;
+	markets: PlanMarket[];
+};
+export type LiveMarket = PlanMarket & { ready: boolean; checks: Check[] };
+export type LivePreview = { diff: string; checks: Check[]; markets: LiveMarket[] };
+
+export type RunMarket = {
+	label?: string;
+	venue?: string;
+	type?: string;
+	account: string;
+	lifecycle?: Run['lifecycle'];
+};
 
 export type Run = {
 	id: string;
 	account: string;
+	/** one section per market (records of older runs have one section without label) */
+	markets?: RunMarket[];
 	status: 'starting' | 'running' | 'stopping' | 'stopped' | 'exited' | 'failed';
 	log: string;
 	error?: string;
@@ -27,6 +52,20 @@ export type Run = {
 	dash_url?: string;
 	exit_code?: number;
 };
+
+/**
+ * The account of every market of a multi-market deployment: `account` is the first market's, `accounts` names the
+ * others by label. Undefined while a market has no account (single-market deployments use one account directly).
+ */
+export function marketAccounts(markets: OptionMarket[], selected: Record<string, string>) {
+	if (!markets.length || markets.some((market) => !selected[market.label])) return;
+	const [first, ...rest] = markets;
+	const accounts = Object.fromEntries(rest.map((market) => [market.label, selected[market.label]]));
+	return { account: selected[first.label], accounts: rest.length ? accounts : undefined };
+}
+
+/** Whether every market of a multi-market deployment is ready to be taken live. */
+export const marketsReady = (markets: LiveMarket[]) => markets.every((market) => market.ready);
 
 export function preselection(params: Pick<URLSearchParams, 'get'>) {
 	const strategy = params.get('strategy') ?? '';
@@ -51,11 +90,12 @@ export function previewRequest(
 	source: Source,
 	selection: { strategy: string; revision?: string; taskId?: number; trial: string },
 	account: string,
-	port?: number
+	port?: number,
+	accounts?: Record<string, string>
 ) {
 	if (!account || port === undefined || !Number.isInteger(port) || port < 1024 || port > 65535)
 		return;
-	const target = { account, port };
+	const target = { account, port, ...(accounts ? { accounts } : {}) };
 	if (source === 'strategy') {
 		if (!selection.strategy) return;
 		return {

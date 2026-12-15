@@ -32,6 +32,8 @@ func deployFixture(id string, port int) []byte {
 env: dry_run
 markets:
   crypto: {venue: binance, type: linear}
+accounts:
+  paper: {venue: binance}
 base_currency: USDT
 api_server:
   enable: true
@@ -81,7 +83,7 @@ func TestDeployProcessGracefulStopAndReload(t *testing.T) {
 		}
 		return exec.Command(exe, append([]string{"-test.run=^TestDeployProcessChild$", "--", deployFixtureSecret, strategy, address}, args...)...)
 	}
-	started, err := m.Start("first", "paper", port, deployFixture("first", port), base, strategy)
+	started, err := m.Start("first", port, deployFixture("first", port), base, strategy)
 	if err != nil || started.Status != deployStarting || started.DashURL != "" {
 		t.Fatalf("start = %+v, %v", started, err)
 	}
@@ -99,11 +101,11 @@ func TestDeployProcessGracefulStopAndReload(t *testing.T) {
 		t.Fatalf("unexpected config permissions %v, %v", info, err)
 	}
 
-	if again, err := m.Start("first", "ignored", 0, nil, base, ""); err != nil || again.Account != "paper" {
+	if again, err := m.Start("first", 0, nil, base, ""); err != nil || again.Account != "paper" || len(again.Markets) != 1 || again.Markets[0].Label != "crypto" {
 		t.Fatalf("duplicate = %+v, %v", again, err)
 	}
 	var reloaded Manager
-	if _, err := reloaded.Start("second", "paper", port, deployFixture("second", port), base, strategy); !errors.Is(err, errDeployBusy) {
+	if _, err := reloaded.Start("second", port, deployFixture("second", port), base, strategy); !errors.Is(err, errDeployBusy) {
 		t.Fatalf("second manager start error = %v", err)
 	}
 	interrupted, err := reloaded.Get("first")
@@ -142,7 +144,7 @@ func TestDeployProcessGracefulStopAndReload(t *testing.T) {
 		}
 		return exec.Command(exe, "-test.run=^TestDeployProcessChild$", "--", deployFixtureSecret, "fail")
 	}
-	if _, err := restored.Start("SECOND", "paper", port, deployFixture("SECOND", port), base, strategy); err != nil {
+	if _, err := restored.Start("SECOND", port, deployFixture("SECOND", port), base, strategy); err != nil {
 		t.Fatal(err)
 	}
 	failed := awaitDeployRun(t, &restored, "SECOND", func(run Run) bool { return run.Status == deployStatusFailed })
@@ -164,7 +166,7 @@ func TestDeployProcessGracefulStopAndReload(t *testing.T) {
 func TestDeployProcessRejectsInvalidInputAndSymlinks(t *testing.T) {
 	base := t.TempDir()
 	var m Manager
-	if _, err := m.Start("../outside", "paper", 12781, nil, base, ""); !errors.Is(err, errDeployID) {
+	if _, err := m.Start("../outside", 12781, nil, base, ""); !errors.Is(err, errDeployID) {
 		t.Fatalf("path ID error = %v", err)
 	}
 	if err := os.Symlink(t.TempDir(), filepath.Join(base, "deploy")); err != nil {
@@ -175,7 +177,7 @@ func TestDeployProcessRejectsInvalidInputAndSymlinks(t *testing.T) {
 	}
 	base = t.TempDir()
 	cfg := strings.ReplaceAll(string(deployFixture("first", 12781)), "127.0.0.1", "0.0.0.0")
-	if _, err := m.Start("first", "paper", 12781, []byte(cfg), base, ""); err == nil {
+	if _, err := m.Start("first", 12781, []byte(cfg), base, ""); err == nil {
 		t.Fatal("accepted non-loopback dashboard")
 	}
 }
@@ -191,7 +193,7 @@ func TestDeployProcessDoesNotUseForeignDashboard(t *testing.T) {
 		return exec.Command(exe, "-test.run=^TestDeployProcessChild$", "--", deployFixtureSecret, "occupied", address)
 	}}
 	t.Cleanup(m.Close)
-	if _, err := m.Start("busy", "paper", port, deployFixture("busy", port), t.TempDir(), ""); err != nil {
+	if _, err := m.Start("busy", port, deployFixture("busy", port), t.TempDir(), ""); err != nil {
 		t.Fatal(err)
 	}
 	run := awaitDeployRun(t, m, "busy", func(run Run) bool {
@@ -212,7 +214,7 @@ func TestDeployProcessStopsWhenDashboardStartupTimesOut(t *testing.T) {
 	}
 	t.Cleanup(m.Close)
 	const id = "slow-dashboard"
-	if _, err := m.Start(id, "paper", 12781, deployFixture(id, 12781), base, ""); err != nil {
+	if _, err := m.Start(id, 12781, deployFixture(id, 12781), base, ""); err != nil {
 		t.Fatal(err)
 	}
 	run := awaitDeployRun(t, m, id, func(run Run) bool { return run.Status == deployStatusFailed })
@@ -321,5 +323,70 @@ func TestDeployProcessChild(t *testing.T) {
 		os.Exit(1)
 	case <-time.After(10 * time.Second):
 		os.Exit(10)
+	}
+}
+
+// A multi-market run records one section per market (account, venue, type) and reads each section's own journal:
+// the market whose account's robot wrote a journal shows its lifecycle, the other one shows none. The record
+// survives a reload unchanged.
+func TestDeployProcessRecordsOneSectionPerMarket(t *testing.T) {
+	t.Setenv("LC_MESSAGES", "C")
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	strategy := t.TempDir()
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := listener.Addr().(*net.TCPAddr).Port
+	address := listener.Addr().String()
+	listener.Close()
+	assets := filepath.Join(base, "uidist")
+	if err := os.Mkdir(assets, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for name, contents := range map[string]string{"index.html": "<html></html>", "version.txt": core.UIVersion} {
+		if err := os.WriteFile(filepath.Join(assets, name), []byte(contents), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m := &Manager{}
+	t.Cleanup(m.Close)
+	m.command = func(exe string, args ...string) *exec.Cmd {
+		return exec.Command(exe, append([]string{"-test.run=^TestDeployProcessChild$", "--", deployFixtureSecret, strategy, address}, args...)...)
+	}
+	cfg := strings.Replace(string(deployFixture("first", port)), "  crypto: {venue: binance, type: linear}\naccounts:\n  paper: {venue: binance}\n",
+		"  crypto: {venue: binance, type: linear}\n  us_stock: {data: eodhd, broker: alpaca, type: spot}\naccounts:\n  paper: {venue: binance}\n  paper_stock: {venue: alpaca}\n", 1)
+	if _, err := m.Start("first", port, []byte(cfg), base, strategy); err != nil {
+		t.Fatal(err)
+	}
+	run := awaitDeployRun(t, m, "first", func(run Run) bool {
+		return run.Status == Running && run.Markets[0].Lifecycle != nil && len(run.Markets[0].Lifecycle.Current.Events) > 0
+	})
+	if len(run.Markets) != 2 || run.Markets[0].Label != "crypto" || run.Markets[0].Account != "paper" || run.Markets[0].Venue != "binance" ||
+		run.Markets[1].Label != "us_stock" || run.Markets[1].Account != "paper_stock" || run.Markets[1].Venue != "alpaca" || run.Markets[1].Type != "spot" ||
+		run.Markets[1].Lifecycle != nil || run.Account != "paper" || run.Lifecycle != run.Markets[0].Lifecycle {
+		t.Fatalf("run sections = %+v", run.Markets)
+	}
+	if got := run.Summary(); len(got.Markets) != 2 || got.Markets[1] != "us_stock" {
+		t.Fatalf("summary markets = %+v", got)
+	}
+	if _, err := m.Stop("first"); err != nil {
+		t.Fatal(err)
+	}
+	m.Close()
+	stopped, err := m.Get("first")
+	// the second account wrote no journal, so a clean stop cannot be confirmed for it: the run is failed, not stopped
+	if err != nil || stopped.Status != deployStatusFailed || stopped.Markets[0].Lifecycle == nil || stopped.Markets[0].Lifecycle.Current.StoppedMS == 0 {
+		t.Fatalf("stopped = %+v, %v", stopped, err)
+	}
+	var restored Manager
+	if err := restored.Load(base); err != nil {
+		t.Fatal(err)
+	}
+	if list := restored.List(); len(list) != 1 || len(list[0].Markets) != 2 || list[0].Markets[1].Label != "us_stock" {
+		t.Fatalf("restored = %+v", list)
 	}
 }

@@ -34,8 +34,8 @@ func TestMCPDeploymentsRequireLocalAuthenticatedServer(t *testing.T) {
 	s := newTestDevServer(t.TempDir())
 	t.Cleanup(func() { s.Stop() })
 	s.deploy.Deployment().Base = &config.Spec{}
-	s.deploy.Deployment().Inspect = func(context.Context, *config.Spec, string) []deploy.Check { return nil }
-	s.deploy.Deployment().Runs.Seed(deploy.Record{ID: "paper-1", Account: "paper", Status: deploy.Running, Port: 12345, Failure: "private-error", Journal: "private-journal"})
+	s.deploy.Deployment().Inspect = func(context.Context, *config.Spec, []string) []deploy.Check { return nil }
+	s.deploy.Deployment().Runs.Seed(deploy.Record{ID: "paper-1", Markets: []deploy.RecordMarket{{Account: "paper", Journals: []string{"private-journal"}}}, Status: deploy.Running, Port: 12345, Failure: "private-error"})
 	for _, tc := range []struct {
 		name, password, host string
 		enabled, forwarded   bool

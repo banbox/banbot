@@ -21,6 +21,8 @@
 		canStop,
 		dashboardHref,
 		isActive,
+		marketAccounts,
+		marketsReady,
 		preselection,
 		previewRequest,
 		type Check,
@@ -60,7 +62,8 @@
 		deploy_target_credentials: m.deploy_target_credentials,
 		deploy_live_feed_review: m.deploy_live_feed_review,
 		deploy_live_permission_review: m.deploy_live_permission_review,
-		deploy_live_audit_review: m.deploy_live_audit_review
+		deploy_live_audit_review: m.deploy_live_audit_review,
+		deploy_live_markets_ready: m.deploy_live_markets_ready
 	};
 	const errorMessages: Record<string, () => string> = {
 		deploy_local_auth_required: m.deploy_local_auth_required,
@@ -72,7 +75,8 @@
 		deploy_stop_unavailable: m.deploy_stop_unavailable,
 		deploy_source_unavailable: m.deploy_source_unavailable,
 		deploy_paper_account_required: m.deploy_paper_account_required,
-		deploy_live_account_required: m.deploy_live_account_required
+		deploy_live_account_required: m.deploy_live_account_required,
+		deploy_market_accounts: m.deploy_market_accounts
 	};
 	const runLabels = {
 		starting: m.deploy_starting,
@@ -93,6 +97,8 @@
 	let optimizationId = $state<number>();
 	let trial = $state('');
 	let account = $state('');
+	// one paper account per market of a multi-market deployment (markets of one venue share an account)
+	let marketPaper = $state<Record<string, string>>({});
 	let port = $state<number | undefined>(18081);
 	let backtests = $state<BtTask[]>([]);
 	let backtestCursor = $state<string>();
@@ -105,6 +111,23 @@
 	let loadedBacktests = false;
 	let loadedOptimizations = false;
 
+	const markets = $derived(options?.markets ?? []);
+	const multi = $derived(markets.length > 1);
+	const paperPick = $derived(
+		multi
+			? marketAccounts(
+					markets,
+					Object.fromEntries(
+						markets.map((market) => [
+							market.label,
+							options?.paper_accounts.includes(marketPaper[market.label])
+								? marketPaper[market.label]
+								: ''
+						])
+					)
+				)
+			: undefined
+	);
 	const request = $derived(
 		previewRequest(
 			source,
@@ -114,8 +137,9 @@
 				taskId: source === 'backtest' ? backtestId : optimizationId,
 				trial: trials.some((item) => item.id === trial) ? trial : ''
 			},
-			options?.paper_accounts.includes(account) ? account : '',
-			port
+			multi ? (paperPick?.account ?? '') : options?.paper_accounts.includes(account) ? account : '',
+			port,
+			paperPick?.accounts
 		)
 	);
 	const requestKey = $derived(JSON.stringify(request));
@@ -125,6 +149,22 @@
 	let paperError = $state('');
 
 	let liveAccount = $state('');
+	let marketLive = $state<Record<string, string>>({});
+	const livePick = $derived(
+		multi
+			? marketAccounts(
+					markets,
+					Object.fromEntries(
+						markets.map((market) => [
+							market.label,
+							options?.live_accounts.includes(marketLive[market.label])
+								? marketLive[market.label]
+								: ''
+						])
+					)
+				)
+			: undefined
+	);
 	let env = $state<Environment>('prod');
 	let liveResult = $state<LivePreview>();
 	let workingLive = $state(false);
@@ -235,6 +275,19 @@
 		};
 	});
 
+	/** The accounts of a run: the distinct accounts of its markets (one account for a single-market run). */
+	function runAccounts(item: Run) {
+		const names = [...new Set((item.markets ?? []).map((section) => section.account))];
+		return names.length > 1 ? names.join(' + ') : item.account;
+	}
+
+	/** One lifecycle section per market; older runs have the lifecycle at the top only. */
+	function runSections(item: Run) {
+		return item.markets?.length
+			? item.markets
+			: [{ account: item.account, lifecycle: item.lifecycle }];
+	}
+
 	async function loadOptions() {
 		loadingOptions = true;
 		optionsError = '';
@@ -247,6 +300,11 @@
 		options = result.data;
 		if (options?.paper_accounts.length === 1) account = options.paper_accounts[0];
 		if (options?.live_accounts.length === 1) liveAccount = options.live_accounts[0];
+		for (const market of options?.markets ?? []) {
+			if (options?.paper_accounts.length === 1)
+				marketPaper[market.label] = options.paper_accounts[0];
+			if (options?.live_accounts.length === 1) marketLive[market.label] = options.live_accounts[0];
+		}
 	}
 
 	async function loadSource(older = false) {
@@ -335,11 +393,21 @@
 
 	async function makeLivePreview(event: SubmitEvent) {
 		event.preventDefault();
-		if (!preview || !liveAccount || workingLive) return;
+		const target = multi
+			? livePick
+			: liveAccount
+				? { account: liveAccount, accounts: undefined }
+				: undefined;
+		if (!preview || !target || workingLive) return;
 		const id = preview.id;
 		clearLive();
 		workingLive = true;
-		const result = await postApi(`${api}/live-preview`, { id, account: liveAccount, env });
+		const result = await postApi(`${api}/live-preview`, {
+			id,
+			account: target.account,
+			...(target.accounts ? { accounts: target.accounts } : {}),
+			env
+		});
 		workingLive = false;
 		if (preview?.id !== id) return;
 		if (result.code === 200 && result.data) liveResult = result.data;
@@ -482,6 +550,8 @@
 					{:else}
 						<code class="text-xs">{check.code}</code>
 					{/if}
+					{#if check.market}<span class="ml-1 bb-subtle">· {check.market}</span
+						>{:else if check.account}<span class="ml-1 bb-subtle">· {check.account}</span>{/if}
 				</span>
 				<span class="badge badge-sm badge-soft {checkStyles[check.status]}"
 					>{checkLabels[check.status]()}</span
@@ -744,29 +814,57 @@
 									</div>
 								{/if}
 							{/if}
-							<div class="flex min-w-0 flex-col gap-1 text-sm">
-								<label class="bb-muted" for="deploy-account">{m.account()}</label>
-								<select
-									id="deploy-account"
-									class="select select-sm w-full"
-									bind:value={account}
-									onchange={clearPaper}
-									required
-								>
-									<option value="">{m.deploy_choose()}</option>
-									{#each options.paper_accounts as name (name)}<option value={name}>{name}</option
-										>{/each}
-								</select>
-								{#if !options.paper_accounts.length}
-									<p class="text-xs bb-muted">
-										{m.deploy_no_paper_accounts()}
-										{m.deploy_paper_account_required()}
-										<a class="link link-primary" href={localizeHref('/setting')}
-											>{m.onboarding_setup()}</a
-										>
-									</p>
-								{/if}
-							</div>
+							{#if multi}
+								<div class="flex min-w-0 flex-col gap-2 text-sm sm:col-span-2">
+									<span class="bb-muted">{m.deploy_market_accounts_label()}</span>
+									{#each markets as market (market.label)}
+										<label class="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] items-center gap-3">
+											<span class="min-w-0 wrap-anywhere"
+												>{market.label} · {market.venue} · {market.type}</span
+											>
+											<select
+												class="select select-sm w-full"
+												value={marketPaper[market.label] ?? ''}
+												onchange={(event) => {
+													marketPaper[market.label] = event.currentTarget.value;
+													clearPaper();
+												}}
+												required
+											>
+												<option value="">{m.deploy_choose()}</option>
+												{#each options.paper_accounts as name (name)}<option value={name}
+														>{name}</option
+													>{/each}
+											</select>
+										</label>
+									{/each}
+									<p class="text-xs bb-subtle">{m.deploy_market_accounts_note()}</p>
+								</div>
+							{:else}
+								<div class="flex min-w-0 flex-col gap-1 text-sm">
+									<label class="bb-muted" for="deploy-account">{m.account()}</label>
+									<select
+										id="deploy-account"
+										class="select select-sm w-full"
+										bind:value={account}
+										onchange={clearPaper}
+										required
+									>
+										<option value="">{m.deploy_choose()}</option>
+										{#each options.paper_accounts as name (name)}<option value={name}>{name}</option
+											>{/each}
+									</select>
+									{#if !options.paper_accounts.length}
+										<p class="text-xs bb-muted">
+											{m.deploy_no_paper_accounts()}
+											{m.deploy_paper_account_required()}
+											<a class="link link-primary" href={localizeHref('/setting')}
+												>{m.onboarding_setup()}</a
+											>
+										</p>
+									{/if}
+								</div>
+							{/if}
 							<div class="flex flex-col gap-1 text-sm">
 								<label class="bb-muted" for="deploy-port">{m.deploy_port()}</label>
 								<input
@@ -822,6 +920,18 @@
 					{#if preview}<span class="text-xs bb-muted">{tally(preview.checks)}</span>{/if}
 				</div>
 				{#if preview}
+					{#if preview.markets?.length > 1}
+						<ul class="divide-y divide-base-300 border-b border-base-300">
+							{#each preview.markets as market (market.label)}
+								<li class="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2 text-[0.8125rem]">
+									<span class="min-w-0 font-medium wrap-anywhere"
+										>{market.label} · {market.venue} · {market.type}</span
+									>
+									<span class="ml-auto bb-muted wrap-anywhere">{market.account}</span>
+								</li>
+							{/each}
+						</ul>
+					{/if}
 					{@render checks(preview.checks)}
 					{#if preview.config}
 						<details class="border-t border-base-300 px-4 py-2">
@@ -902,19 +1012,49 @@
 								class="grid min-w-0 items-end gap-x-4 gap-y-3 sm:grid-cols-[1fr_1fr_auto]"
 								disabled={workingLive}
 							>
-								<label class="flex min-w-0 flex-col gap-1 text-sm">
-									<span class="bb-muted">{m.account()}</span>
-									<select
-										class="select select-sm w-full"
-										bind:value={liveAccount}
-										onchange={clearLive}
-										required
-									>
-										<option value="">{m.deploy_choose()}</option>
-										{#each options.live_accounts as name (name)}<option value={name}>{name}</option
-											>{/each}
-									</select>
-								</label>
+								{#if multi}
+									<div class="flex min-w-0 flex-col gap-2 text-sm sm:col-span-3">
+										<span class="bb-muted">{m.deploy_market_live_accounts()}</span>
+										{#each markets as market (market.label)}
+											<label
+												class="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] items-center gap-3"
+											>
+												<span class="min-w-0 wrap-anywhere"
+													>{market.label} · {market.venue} · {market.type}</span
+												>
+												<select
+													class="select select-sm w-full"
+													value={marketLive[market.label] ?? ''}
+													onchange={(event) => {
+														marketLive[market.label] = event.currentTarget.value;
+														clearLive();
+													}}
+													required
+												>
+													<option value="">{m.deploy_choose()}</option>
+													{#each options.live_accounts as name (name)}<option value={name}
+															>{name}</option
+														>{/each}
+												</select>
+											</label>
+										{/each}
+									</div>
+								{:else}
+									<label class="flex min-w-0 flex-col gap-1 text-sm">
+										<span class="bb-muted">{m.account()}</span>
+										<select
+											class="select select-sm w-full"
+											bind:value={liveAccount}
+											onchange={clearLive}
+											required
+										>
+											<option value="">{m.deploy_choose()}</option>
+											{#each options.live_accounts as name (name)}<option value={name}
+													>{name}</option
+												>{/each}
+										</select>
+									</label>
+								{/if}
 								<label class="flex min-w-0 flex-col gap-1 text-sm">
 									<span class="bb-muted">{m.exec_environment()}</span>
 									<select class="select select-sm w-full" bind:value={env} onchange={clearLive}>
@@ -922,7 +1062,11 @@
 										<option value="test">{m.deploy_test()}</option>
 									</select>
 								</label>
-								<button class="btn btn-sm justify-self-start" type="submit" disabled={!liveAccount}>
+								<button
+									class="btn btn-sm justify-self-start"
+									type="submit"
+									disabled={multi ? !livePick : !liveAccount}
+								>
 									{#if workingLive}<span
 											class="loading loading-spinner loading-xs"
 											aria-hidden="true"
@@ -944,10 +1088,35 @@
 							class="badge badge-sm badge-soft {env === 'prod' ? 'badge-warning' : 'badge-info'}"
 							>{env === 'prod' ? m.deploy_prod() : m.deploy_test()}</span
 						>
-						<span class="font-medium wrap-anywhere">{liveAccount}</span>
+						<span class="font-medium wrap-anywhere"
+							>{multi ? (livePick?.account ?? '') : liveAccount}</span
+						>
 						{#if env === 'prod'}<span class="text-warning">{m.dev_deploy_live_env_warn()}</span
 							>{/if}
 					</div>
+					{#if liveResult.markets?.length > 1}
+						<ul class="divide-y divide-base-300 border-t border-base-300">
+							{#each liveResult.markets as market (market.label)}
+								<li class="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2 text-[0.8125rem]">
+									<span class="min-w-0 font-medium wrap-anywhere"
+										>{market.label} · {market.venue} · {market.type}</span
+									>
+									<span class="bb-muted wrap-anywhere">{market.account}</span>
+									<span
+										class="badge badge-sm badge-soft ml-auto {market.ready
+											? 'badge-success'
+											: 'badge-error'}"
+										>{market.ready ? m.deploy_market_ready() : m.deploy_market_not_ready()}</span
+									>
+								</li>
+							{/each}
+						</ul>
+						{#if !marketsReady(liveResult.markets)}
+							<p class="px-4 pb-2 text-[0.8125rem] text-error" role="alert">
+								{m.deploy_markets_refused()}
+							</p>
+						{/if}
+					{/if}
 					<div class="border-t border-base-300">{@render checks(liveResult.checks)}</div>
 					<div class="border-t border-base-300 px-4 py-3">
 						<h3 class="mb-1.5 text-sm font-semibold">{m.deploy_config_diff()}</h3>
@@ -1009,7 +1178,7 @@
 								>{/if}
 							{#each runs as item (item.id)}
 								<option value={item.id}
-									>{item.account} · {runLabels[item.status]()} · {item.id}</option
+									>{runAccounts(item)} · {runLabels[item.status]()} · {item.id}</option
 								>
 							{/each}
 						</select>
@@ -1024,7 +1193,7 @@
 						<span class="badge badge-soft {runStyles[run.status]}" role="status"
 							>{runLabels[run.status]()}</span
 						>
-						<span class="text-[0.8125rem] font-medium wrap-anywhere">{run.account}</span>
+						<span class="text-[0.8125rem] font-medium wrap-anywhere">{runAccounts(run)}</span>
 						{#if run.exit_code != null}<span class="text-[0.8125rem] bb-muted"
 								>{m.deploy_exit_code({ code: run.exit_code })}</span
 							>{/if}
@@ -1056,21 +1225,26 @@
 					{#if run.error}<p class="text-[0.8125rem] text-error wrap-anywhere" role="alert">
 							{run.error}
 						</p>{/if}
-					{#if run.lifecycle?.current?.events?.length}
-						<details class="border-t border-base-300 pt-3" open>
-							<summary class="cursor-pointer text-sm font-semibold">{m.deploy_lifecycle()}</summary>
-							<ul class="mt-2 space-y-1 text-[0.8125rem]">
-								{#each run.lifecycle.current.events as event, _i (_i)}
-									<li class="flex flex-wrap justify-between gap-x-3 wrap-anywhere">
-										<span>{event.kind} · {event.result}</span>
-										{#if event.at_ms}<time class="num bb-subtle"
-												>{fmtTime(event.at_ms, $displayTimezone)}</time
-											>{/if}
-									</li>
-								{/each}
-							</ul>
-						</details>
-					{/if}
+					{#each runSections(run) as section, _s (_s)}
+						{#if section.lifecycle?.current?.events?.length}
+							<details class="border-t border-base-300 pt-3" open>
+								<summary class="cursor-pointer text-sm font-semibold"
+									>{m.deploy_lifecycle()}{#if section.label}
+										· {section.label} · {section.account}{/if}</summary
+								>
+								<ul class="mt-2 space-y-1 text-[0.8125rem]">
+									{#each section.lifecycle.current.events as event, _i (_i)}
+										<li class="flex flex-wrap justify-between gap-x-3 wrap-anywhere">
+											<span>{event.kind} · {event.result}</span>
+											{#if event.at_ms}<time class="num bb-subtle"
+													>{fmtTime(event.at_ms, $displayTimezone)}</time
+												>{/if}
+										</li>
+									{/each}
+								</ul>
+							</details>
+						{/if}
+					{/each}
 					<div class="border-t border-base-300 pt-3">
 						<h3 class="mb-1.5 text-sm font-semibold">{m.logs()}</h3>
 						{#if run.log}

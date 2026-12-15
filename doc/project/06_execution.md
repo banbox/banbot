@@ -311,13 +311,13 @@ dnum ← ledger ← store ← account ← {hub, venue}        sim、testkit（�
 
 | 市场 | 受管模拟盘（开发端部署预览） | `dry_run` 账户（`bot trade`） | 前提与限制 |
 |---|---|---|---|
-| A 股 | 配置满足“唯一市场、有市场类型与下单场所”即通过选择（`SoleMarket`，`web/workspace/deploy/market.go`），否则得到 `research and deployment market must match`（`web/workspace/deploy/paper.go`）；有无下单场所由部署预检决定 | 需要实现 `OrderTrader` 的下单场所（配置校验 `config/markets.go`，市场运行时 `exg/market/market.go`）；banexg 中仅 tiger 列有 A 股（互联互通）交易，该券商下单端到端 `UNVERIFIED`；纸面账户一侧由 `TestPaperAShareEndToEndGuards`（`execution/venue/paper_ashare_e2e_test.go`，模拟场所，覆盖竞价/午休/停牌/涨跌停守卫、手数、T+1、费用、账本，SQLite 与内存两种账本）核实，登记在 `cn_stock.yml` 的 `evidence.paper`；仅 tushare 的市场只能研究与回测（`entry/account_venue.go`） | 不放宽 `OrderTrader` 检查：它不是单纯的检查——Hub 的纸面报价流开在下单场所会话上（`StartBanexgMarketStream`，`entry/hub_account.go`），tushare 只有轮询 K 线、没有盘口（banexg 的 `exchanges/tushare/biz_ticker.go`），放宽后纸面没有可成交的报价；要支持 tushare 数据的 A 股模拟盘，需要“纸面报价取自数据场所/收盘价”的新设计 |
+| A 股 | 配置的每个市场都写明市场类型与下单场所即通过选择（`DeployMarkets`，`web/workspace/deploy/market.go`；多个市场时按场所各配一个模拟账户），否则得到 `research and deployment market must match`（`web/workspace/deploy/paper.go`）；有无下单场所由部署预检决定 | 需要实现 `OrderTrader` 的下单场所（配置校验 `config/markets.go`，市场运行时 `exg/market/market.go`）；banexg 中仅 tiger 列有 A 股（互联互通）交易，该券商下单端到端 `UNVERIFIED`；纸面账户一侧由 `TestPaperAShareEndToEndGuards`（`execution/venue/paper_ashare_e2e_test.go`，模拟场所，覆盖竞价/午休/停牌/涨跌停守卫、手数、T+1、费用、账本，SQLite 与内存两种账本）核实，登记在 `cn_stock.yml` 的 `evidence.paper`；仅 tushare 的市场只能研究与回测（`entry/account_venue.go`） | 不放宽 `OrderTrader` 检查：它不是单纯的检查——Hub 的纸面报价流开在下单场所会话上（`StartBanexgMarketStream`，`entry/hub_account.go`），tushare 只有轮询 K 线、没有盘口（banexg 的 `exchanges/tushare/biz_ticker.go`），放宽后纸面没有可成交的报价；要支持 tushare 数据的 A 股模拟盘，需要“纸面报价取自数据场所/收盘价”的新设计 |
 | 港股 | 同 A 股的选择规则（须有可下单场所） | 可：longbridge 或 tiger；没有代码路径拒绝；手数须由场所给出（`market/rule/profile/profiles/hk_stock.yml`） | 纸面成交按下单场所实时盘口撮合（`execution/venue/market_stream.go`） |
 | 国内/美国期货 | 市场须写明 `type`（读配置值而非场所默认，省略即拒绝）并有下单场所（tqsdk / tradovate） | 可 | 日盯市需要带 K 线的机器人进程发事件（`biz/orders/ts_settle.go`），Hub 自带宿主只覆盖全天候品种（`entry/hub_account.go`）；tqsdk 在 banexg 中标注未经实盘验证 |
 | 加密现货 | 可选择（不要求 `type: linear`），能否运行由预检决定；未经端到端验证（`UNVERIFIED`） | 可 | |
-| 加密永续（linear） | 可：已端到端验证的受管形态；另需 `env: dry_run`、仅 `time-series` 引擎、恰一个账户、无凭据的纸面账户（`entry/ui_deploy.go`、`web/workspace/deploy/paper.go`） | 可：`funding_policy` 为 `venue-rate`（默认，真实资金费）或 `explicit-zero`（见“资金费、换月、到期”） | 杠杆与保证金率声明必填（`entry/hub_account.go`） |
+| 加密永续（linear） | 可：已端到端验证的受管形态；另需 `env: dry_run`、仅 `time-series` 引擎、每个场所一个无凭据的纸面账户（`entry/ui_deploy.go`、`web/workspace/deploy/paper.go`） | 可：`funding_policy` 为 `venue-rate`（默认，真实资金费）或 `explicit-zero`（见“资金费、换月、到期”） | 杠杆与保证金率声明必填（`entry/hub_account.go`） |
 
-全局约束：`env` 只接受 `prod`/`dry_run`，`test` 被拒（`config/run_plan.go`、`entry/hub_account.go`）；`dry_run` 只走 Hub（`entry/engine_ts.go`）；一个账户只能绑定一个下单场所会话（`entry/account_venue.go`）；`CrossVenuePaper` 是仅现货的研究 API，未接入 `entry`/`config`（`execution/venue/CROSSVENUE.md`）。
+全局约束：`env` 接受 `prod`/`test`/`dry_run`（`test` 要求场所有测试环境，见「已知限制」测试网；受管模拟盘只含 `dry_run`）（`config/run_plan.go`、`entry/hub_account.go`）；`dry_run` 只走 Hub（`entry/engine_ts.go`）；一个账户只能绑定一个下单场所会话（`entry/account_venue.go`）；`CrossVenuePaper` 是仅现货的研究 API，未接入 `entry`/`config`（`execution/venue/CROSSVENUE.md`）。
 
 **订单类型**（所有市场相同，不按市场拒绝）：
 

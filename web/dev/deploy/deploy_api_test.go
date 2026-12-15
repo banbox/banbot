@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -65,10 +66,10 @@ run_policy:
 	}
 	strat.RegisterStrategy("deploy-test", func(*config.RunPolicyConfig) *strat.TradeStrat { return &strat.TradeStrat{} })
 	t.Cleanup(func() { engine.UnregisterStrategy("deploy-test") })
-	s := newDevServer(testDeps{DeploymentConfig: baseSpec, InspectPaper: func(_ context.Context, spec *config.Spec, account string) []deploy.Check {
+	s := newDevServer(testDeps{DeploymentConfig: baseSpec, InspectPaper: func(_ context.Context, spec *config.Spec, accounts []string) []deploy.Check {
 		u := spec.View()
 		if u.Env != "dry_run" || u.SpiderAddr != "127.0.0.1:19223" ||
-			account != "paper" || len(u.Accounts) != 1 || u.Accounts["paper"] == nil ||
+			!slices.Equal(accounts, []string{"paper"}) || len(u.Accounts) != 1 || u.Accounts["paper"] == nil ||
 			u.Policies[0].Account != "paper" || u.Policies[0].Params["period"] != 7 ||
 			u.Accounts["paper"].APIServer.Role != "read" || u.Accounts["paper"].APIServer.PasswordHash != string(hash) {
 			t.Errorf("launch spec was not isolated to paper")

@@ -36,9 +36,22 @@ var (
 	errDeployClosed      = errors.New("deployment manager is closed")
 )
 
+// RunMarket is the run's view of one market: its paper account and that account's lifecycle journal.
+type RunMarket struct {
+	Label     string              `json:"label,omitempty"`
+	Venue     string              `json:"venue,omitempty"`
+	Type      string              `json:"type,omitempty"`
+	Account   string              `json:"account"`
+	Lifecycle *lifecycle.Snapshot `json:"lifecycle,omitempty"`
+}
+
+// Run is the view of one managed run. Markets has one section per market; Account and Lifecycle are those of the
+// first section (the only one of a single-market run). Records of runs started before sections existed show one
+// section without label, venue and type.
 type Run struct {
 	ID        string              `json:"id"`
 	Account   string              `json:"account"`
+	Markets   []RunMarket         `json:"markets"`
 	Status    string              `json:"status"`
 	Log       string              `json:"log"`
 	Error     string              `json:"error,omitempty"`
@@ -67,7 +80,7 @@ type deployChild struct {
 	output *deployOutput
 }
 
-func (m *Manager) Start(id, account string, port int, cfg []byte, dataDir, strategyDir string) (Run, error) {
+func (m *Manager) Start(id string, port int, cfg []byte, dataDir, strategyDir string) (Run, error) {
 	if !deployIDPattern.MatchString(id) {
 		return Run{}, errDeployID
 	}
@@ -85,10 +98,10 @@ func (m *Manager) Start(id, account string, port int, cfg []byte, dataDir, strat
 	if m.active != nil {
 		return Run{}, errDeployBusy
 	}
-	if !deployAccountPattern.MatchString(account) || port < 1 || port > 65535 {
-		return Run{}, errors.New("invalid deployment account or dashboard port")
+	if port < 1 || port > 65535 {
+		return Run{}, errors.New("invalid deployment dashboard port")
 	}
-	journal, err := deployJournalName(id, account, port, cfg)
+	sections, err := deploySections(id, port, cfg)
 	if err != nil {
 		return Run{}, err
 	}
@@ -127,7 +140,7 @@ func (m *Manager) Start(id, account string, port int, cfg []byte, dataDir, strat
 		return Run{}, errDeployStorage
 	}
 	cfgPath := filepath.Join(runDir, "config.yml")
-	record := Record{ID: id, Account: account, Status: deployStarting, Journal: journal}
+	record := Record{ID: id, Status: deployStarting, Markets: sections}
 	m.runs[id] = record
 	if err := copyDeployAssets(root, filepath.Dir(m.dir)); err != nil {
 		return m.failStart(root, record, "cannot prepare dashboard assets")
@@ -216,7 +229,7 @@ func (m *Manager) wait(child *deployChild, lease *os.File, stdout, stderr *deplo
 		record.Status = deployStatusFailed
 		record.Failure = deployTimeoutError
 	case record.Status == deployStopping && (err == nil ||
-		(record.ExitCode != nil && *record.ExitCode == 1 && deployCleanShutdown(readDeployJournal(m.dir, record)))):
+		(record.ExitCode != nil && *record.ExitCode == 1 && deployCleanShutdowns(readDeployJournals(m.dir, record)))):
 		record.Status = deployStopped
 	case err != nil:
 		record.Status = deployStatusFailed
@@ -318,7 +331,7 @@ func (m *Manager) Close() {
 }
 
 func (m *Manager) view(record Record) Run {
-	run := Run{ID: record.ID, Account: record.Account, Status: record.Status, Error: record.Failure}
+	run := Run{ID: record.ID, Status: record.Status, Error: record.Failure}
 	switch record.Status {
 	case deployStarting:
 		run.Log = "Waiting for the deployment dashboard."
@@ -355,6 +368,13 @@ func (m *Manager) view(record Record) Run {
 		}
 	}
 	run.Log = diagnostics.String()
-	run.Lifecycle = readDeployJournal(m.dir, record)
+	snapshots := readDeployJournals(m.dir, record)
+	run.Markets = make([]RunMarket, len(record.Markets))
+	for i, market := range record.Markets {
+		run.Markets[i] = RunMarket{Label: market.Label, Venue: market.Venue, Type: market.Type, Account: market.Account, Lifecycle: snapshots[i]}
+	}
+	if len(record.Markets) > 0 {
+		run.Account, run.Lifecycle = record.Markets[0].Account, snapshots[0]
+	}
 	return run
 }

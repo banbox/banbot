@@ -45,7 +45,7 @@ type DevDeps struct {
 	BacktestPreflight func(*config.Spec) error
 	InspectBacktest   func(*config.Spec) (*common.BacktestInspection, error)
 	DeploymentConfig  *config.Spec
-	InspectPaper      func(context.Context, *config.Spec, string) []wdeploy.Check
+	InspectPaper      func(context.Context, *config.Spec, []string) []wdeploy.Check
 	// BacktestExecutor runs queued backtests inside the server process; nil keeps one child process per backtest.
 	BacktestExecutor sched.Executor
 	// Scripts is the script store set the process owner shares with its live and backtest hosts; nil gives the

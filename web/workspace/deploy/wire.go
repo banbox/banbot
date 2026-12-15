@@ -3,6 +3,7 @@ package deploy
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 
 	"github.com/banbox/banbot/config"
@@ -16,19 +17,23 @@ import (
 
 // PreviewIn describes the paper deployment to build and check.
 type PreviewIn struct {
-	Source   string `json:"source" validate:"required,oneof=strategy backtest trial" jsonschema:"strategy, backtest or trial"`
-	Strategy string `json:"strategy,omitempty" validate:"max=128" jsonschema:"For strategy: registered strategy name"`
-	Revision string `json:"revision,omitempty" validate:"max=128" jsonschema:"For strategy: revision from get_deploy_options"`
-	TaskID   int64  `json:"task_id,omitempty" validate:"gte=0" jsonschema:"For backtest or trial: research task ID"`
-	Trial    string `json:"trial,omitempty" jsonschema:"For trial: trial ID of the optimization task"`
-	Account  string `json:"account" validate:"required" jsonschema:"A paper account from get_deploy_options"`
-	Port     int    `json:"port" validate:"gte=1024,lte=65535" jsonschema:"Local port, 1024 to 65535"`
+	Source   string            `json:"source" validate:"required,oneof=strategy backtest trial" jsonschema:"strategy, backtest or trial"`
+	Strategy string            `json:"strategy,omitempty" validate:"max=128" jsonschema:"For strategy: registered strategy name"`
+	Revision string            `json:"revision,omitempty" validate:"max=128" jsonschema:"For strategy: revision from get_deploy_options"`
+	TaskID   int64             `json:"task_id,omitempty" validate:"gte=0" jsonschema:"For backtest or trial: research task ID"`
+	Trial    string            `json:"trial,omitempty" jsonschema:"For trial: trial ID of the optimization task"`
+	Account  string            `json:"account" validate:"required" jsonschema:"A paper account from get_deploy_options"`
+	Accounts map[string]string `json:"accounts,omitempty" jsonschema:"Optional paper account per market label for a multi-market deployment (markets of one venue share one account); markets not named use account"`
+	Port     int               `json:"port" validate:"gte=1024,lte=65535" jsonschema:"Local port, 1024 to 65535"`
 }
 
 func (in *PreviewIn) Validate() error {
 	switch {
 	case !AccountName.MatchString(in.Account):
 		return op.Invalid("account", "expected a paper account name")
+	case slices.ContainsFunc(slices.Collect(maps.Keys(in.Accounts)), func(label string) bool { return label == "" }) ||
+		slices.ContainsFunc(slices.Collect(maps.Values(in.Accounts)), func(name string) bool { return !AccountName.MatchString(name) }):
+		return op.Invalid("accounts", "expected a paper account name per market label")
 	case in.Source != "strategy" && in.TaskID <= 0:
 		return op.Invalid("task_id", "provide the strategy, or a task_id (and trial for source=trial)")
 	}
@@ -47,14 +52,20 @@ type RunsOut struct {
 
 // LiveReviewIn asks for the diff that moves a previewed paper deployment to a live account.
 type LiveReviewIn struct {
-	ID      string `json:"id" validate:"required" jsonschema:"Paper preview ID"`
-	Account string `json:"account" validate:"required"`
-	Env     string `json:"env" validate:"required,oneof=prod test"`
+	ID       string            `json:"id" validate:"required" jsonschema:"Paper preview ID"`
+	Account  string            `json:"account" validate:"required" jsonschema:"Live account of every market not named in accounts"`
+	Accounts map[string]string `json:"accounts,omitempty" jsonschema:"Optional live account per market label"`
+	Env      string            `json:"env" validate:"required,oneof=prod test"`
 }
 
 func (in *LiveReviewIn) Validate() error {
 	if !AccountName.MatchString(in.Account) {
 		return op.Invalid("account", "expected a live account name")
+	}
+	for label, name := range in.Accounts {
+		if label == "" || !AccountName.MatchString(name) {
+			return op.Invalid("accounts", "expected a live account name per market label")
+		}
 	}
 	return nil
 }
@@ -130,7 +141,7 @@ func (d *Paper) Guard(c *fiber.Ctx) error {
 
 // Wire connects the service to the server's data and strategy directories, the paper check of the binary
 // that embeds the server and the research sources of the workspace.
-func (d *Paper) Wire(base *config.Spec, inspect func(context.Context, *config.Spec, string) []Check, dataDir, strategyDir func() string,
+func (d *Paper) Wire(base *config.Spec, inspect func(context.Context, *config.Spec, []string) []Check, dataDir, strategyDir func() string,
 	research func(context.Context, Request) (*config.Config, error)) {
 	d.Base, d.Inspect, d.DataDir, d.StrategyDir, d.Research = base, inspect, dataDir, strategyDir, research
 }

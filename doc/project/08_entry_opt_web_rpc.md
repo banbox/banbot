@@ -764,13 +764,13 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 
 - 配置源三选一：当前二进制注册的时序策略、完成回测的配置快照、成功优化试验的参数与策略。后两者由当前二进制执行，预检以 `deploy_current_binary` 警告项显示该限制。
 - 模拟账户：账户名合法、非 `no_trade`、有 bcrypt 的 `api_server.pwd_hash`（cost 不超过 16）、没有明文 `api_server.pwd`、没有交易所凭据（`paperAccount`）。
-- 工作区须有数据库配置和唯一的 `markets` 条目（写明市场类型与交易场所，见 `deploy.SoleMarket`），研究配置与部署配置的 `markets` 必须一致；须显式声明 `hub_socket`。Hub 能否服务该市场由部署预检判定。
+- 工作区须有数据库配置和至少一个 `markets` 条目（至多 16 个，每个都写明市场类型与交易场所，见 `deploy.DeployMarkets`），研究配置与部署配置的 `markets` 必须一致；须显式声明 `hub_socket`。市场可以属于不同场所、日历和币种：一个账户只绑定一个场所会话，所以同一交易场所的市场共用一个模拟账户、一个账户只交易一个场所（`PlanMarkets`，违反返回 400 `deploy_market_accounts`）。请求的 `account` 是各市场的默认模拟账户，`accounts`（市场标签→账户）按市场覆盖。Hub 能否服务各市场由部署预检判定。
 
-**生成的配置（`managedConfig`）。** 取工作区的数据库、行情服务地址 `spider_addr`、下单与风控的根级键、该市场（去掉 `options`）及其场所手续费，以及所选账户的 Hub 执行声明；把策略绑定到所选账户，设置 `env: dry_run`、`live_provider: hub`、回环地址上的 dash（账户角色为只读，JWT 密钥随机）。凭据、通知渠道和研究期覆盖项不进入配置。配置上限 512 KiB，预览返回的是脱敏文本。
+**生成的配置（`managedConfig`）。** 取工作区的数据库、行情服务地址 `spider_addr`、下单与风控的根级键、全部市场（去掉 `options`）及其场所手续费，以及各所选账户的 Hub 执行声明；设置 `env: dry_run`、`live_provider: hub`、回环地址上的 dash（账户角色为只读，JWT 密钥随机）。每个模拟账户写入 `venue`（其市场的交易场所）；各账户相同的执行键写入根 `execution`，不同的键（如 `instruments`、`store`）写在该账户下（`splitExecution`）。每个策略为每个模拟账户各生成一份策略条目绑定该账户；单账户时 `pairs` 保持研究配置的写法，多账户时根 `pairs` 不写出，每份策略条目只带归属该账户已声明 `instruments` 的品种（Hub 要求账户的每个品种都是它的 instrument），某账户没有任何策略品种时生成失败。凭据、通知渠道和研究期覆盖项不进入配置。配置上限 512 KiB，预览返回的是脱敏文本。预览结果带 `markets`（标签、场所、类型、所用账户）。
 
 **预检与预览。**
 
-- 预检项：配置可加载、dash 端口可监听（端口须在 1024–65535）、时序实盘配置校验（复用 `buildTimeSeriesLiveConfigs`，且必须是 Hub 拓扑）、数据库可达、已加载的公开市场元数据能解析全部品种、所选模拟账户在 Hub 上就绪、一条行情样本有效。
+- 预检项：配置可加载、dash 端口可监听（端口须在 1024–65535）、时序实盘配置校验（复用 `buildTimeSeriesLiveConfigs`，且必须是 Hub 拓扑）、数据库可达、已加载的公开市场元数据能解析全部品种、所选模拟账户在 Hub 上就绪、一条行情样本有效。多账户时数据库与时序实盘配置校验只出一项，市场品种、Hub 就绪和行情样本按账户各出一项，并带 `account` 字段（`entry/ui_deploy.go` `inspectManagedAccount`）；检查项的 `market`/`account` 字段在整体检查中为空。
 - 预览 ID 有效 15 分钟，同时是启动的幂等键；内存中最多保留 32 个预览，预检同一时刻只跑一个（其余返回 429）。
 - 二进制摘要：开发服务启动时记录当前二进制的摘要；部署选项、预检和启动都校验它，创建子进程前再校验一次。重新构建二进制后须重启开发服务并重新预览。
 - 启动前重跑数据与账户检查和端口检查，任何变化都拒绝启动（`deploy_preflight_changed`）。
@@ -784,7 +784,7 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 - 停止：发送 SIGTERM，机器人阶段通过运行时的 lifecycle journal 展示，Hub 保留账户的执行所有权。请求停止后子进程以退出码 0 结束，或以退出码 1 结束且 journal 记录了完整的正常停机，状态为 `stopped`；其余非零退出为 `failed`。运行时与订阅错误使子进程非零退出并照此上报。守卫：`TestDeployProcessGracefulStopAndReload`。
 - 恢复：运行终态、诊断和 lifecycle 可在开发服务重启后按 ID 查询。开发服务意外退出后，恢复出的记录标明子进程状态未知；文件租约由子进程继承，避免重复启动；恢复端不向未知 PID 发信号。
 
-**转实盘预览（`Paper.ReviewLive`）。** 要求另选目标账户和环境，返回账户绑定、Hub 执行和资金费配置的脱敏差异与检查单。目标环境 `test` 的 `deploy_live_environment` 检查项为失败（执行路径不支持）；执行声明须含 `funding_policy: required-stream` 及 `store`、`sender_lease_dir`、`instruments`；目标账户须有该场所的凭据。行情、生产权限和审计三项固定为警告，由操作者单独确认。
+**转实盘预览（`Paper.ReviewLive`）。** 要求另选目标账户和环境（`account` 为各市场默认的目标账户，`accounts` 按市场标签覆盖），返回账户绑定、Hub 执行和资金费配置的脱敏差异与检查单。目标账户必须是实盘账户、不得是该部署的模拟账户，一个目标账户只对应一个场所（否则 400 `deploy_market_accounts`/403 `deploy_live_account_required`）。结果按市场分节（`markets[]`：标签、场所、类型、目标账户、`ready` 与该市场的检查项）：每个市场各自检查 `deploy_live_execution`（执行声明须含 `funding_policy: required-stream` 及 `store`、`sender_lease_dir`、`instruments`）与 `deploy_target_credentials`（目标账户须有该场所在所选环境的凭据），检查项带 `market` 与 `account`。目标环境 `test` 的 `deploy_live_environment` 检查项为失败（受管转实盘只认 `prod`）。多市场时再加整体项 `deploy_live_markets_ready`：任一市场的前置条件不满足即为失败，整个部署不可转实盘，前端同时点出未就绪的市场。行情、生产权限和审计三项固定为警告，由操作者单独确认。
 
 **导出实盘部署包。** 与模拟盘向导独立，不要求回环地址与 Web 密码，沿用开发 Web 自身的鉴权，POST 与下载都经 `base.SameOriginGuard`。构建逻辑在 `web/workspace/pkg`，路由见 §2.3.1「开发 API 路由」。
 
@@ -1955,7 +1955,7 @@ MCP 申请人用 `list_operations` 分页读取同一节点与账户内自己的
 
 ## 8. 已知限制与设计取舍
 
-- 受管模拟盘的市场限制：`deploy.SoleMarket`（`web/workspace/deploy/market.go`）要求配置恰有一个市场且写明 `type` 与下单场所（`TradeVenue()`），任意市场类型都通过，该市场能否纸面交易由部署预检的检查项判定；`managedConfig`（`paper.go`）要求研究与部署的 `markets` 相同，`deploy_process_storage.go` 用它校验进程规格。一个机器人对应一个下单场所会话，运行记录、日志身份与转实盘评审都按这个市场命名，因此多市场不支持、暂无放宽排期；`env: test` 同上被执行路径拒绝（见 06）。
+- 受管模拟盘的市场范围：`deploy.DeployMarkets`（`web/workspace/deploy/market.go`）取配置的全部市场（1–16 个，须各自写明 `type` 与下单场所，任意市场类型都通过，能否纸面交易由部署预检的检查项判定）；`managedConfig`（`paper.go`）要求研究与部署的 `markets` 相同，`deploy_process_storage.go` 的 `deploySections` 用它校验进程规格。运行记录（`Record`）有一份 `markets[]` 分节（标签、场所、类型、账户、该账户 lifecycle journal 的候选名）；journal 名哈希了结算币，只有机器人知道，所以记录保存基础币与 `wallet_amounts` 各币种下的候选名，读取时取第一个存在的。旧记录（顶层 `account` + `journal`）读取时归一为一个无标签分节，写回只写新形态。`Run` 视图带 `markets[]`（各分节的 lifecycle），`account` 与 `lifecycle` 是第一个分节的；停止是否干净要求每个账户的 journal 都记录了正常停机。每个市场的日净值走机器人自己的 `GET /api/bot/strategy_equity`（带 `X-Account` 取账户），运行记录不重复保存。单市场部署的接口形态不变（`markets` 只有一项）。受管模拟盘仍只含 `env: dry_run`；`env: test` 实盘走 `bot trade`（见 06）。
 - 实盘 MCP 在 Fiber 的同端口路由使用无会话 Streamable HTTP 的 JSON 响应。GET 和 DELETE 返回 405，不提供 SSE 推送或 stdio。审批写入默认仅支持 `RuntimeDeps` 的 `dry_run` 运行时，真实账户须按 §7.6「真实账户审批与熔断」显式开启，否则仅可读取。
 - dry_run 的 paper 成本由 `entry/hub_robot_config.go` 的 `applyHubExecutionMode`（`registerRobotHubAccount` 调用）写入账户注册：纯时序账户（全部 `runner.Config.StrategyID` 为空）在 `Manifest.Costs.FeeRate` 为 0 时取 `configuredTakerFee`（账户 broker 会话的 `venues.<场所 id>.fees.<type>.taker`，可被该场所同类型市场的 `options.fees` 覆盖），未配置则为 0 并告警；含因子策略的账户沿用策略的 `fee_rate`/`slippage_rate`，同一账户的各任务成本不一致时拒绝注册。滑点不另设：Hub 的 dry_run 使用 `PaperBidAsk` 按买一/卖一成交。费率属于注册内容，变更后既有 dry_run 账本因注册不一致而拒绝启动。
 - 实盘图表路由 `/api/kline/*` 与 `/api/ws` 默认需要登录；`api_server.allow_unauthenticated_chart_api: true` 时这两组读取免登录（`POST /api/kline/csv/upload` 仍需登录与写角色），此时部署应绑定 `127.0.0.1` 或在反向代理处认证，也不要把需要登录的接口挂到这两个分组下。分级见「路由鉴权审计表」。

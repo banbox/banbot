@@ -193,6 +193,7 @@ var web/workspace/deploy.errDeployClosed internal
 var web/workspace/deploy.errDeployID internal
 var web/workspace/deploy.errDeployNotFound internal
 var web/workspace/deploy.errDeployStorage internal
+var web/workspace/deploy.errMarketAccounts internal
 var web/workspace/editor.ErrBadRoot internal
 var web/workspace/editor.errNoInit internal
 var web/workspace/editor.errOutside internal
