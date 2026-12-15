@@ -197,10 +197,79 @@ Possible resolution errors:
 
 ## Accounts and trading venues
 
+One account drives exactly one **venue session** (a trading venue plus a market type): one ledger, one cash balance, one order stream and one sender lease. Which session an account trades is decided by `venue` and `market_type`. The rule is a single function (`config.Config.BindAccount`) that both the `bot trade` start and `bot tool validate-config --for live` run, so the static check and the start agree:
+
 - `accounts.<name>.venue` is the venue the account trades on. It must be the broker of a market, otherwise loading fails with `accounts.<name>.venue: "x" is not the broker of any market`.
-- When the markets have one trading venue only, `venue` may be omitted and the account is bound to it.
-- With several trading venues, an account that carries credentials must name its `venue`, otherwise loading fails with `accounts.<name>.venue is required: the markets trade on several venues (...)`.
+- `accounts.<name>.market_type` (`spot`, `margin`, `linear`, `inverse`, `option`, the `markets.<label>.type`) is the market type the account trades. It is required when the venue trades several market types and optional when it trades one. If no market of the venue has that type, loading fails with `account_market_type_invalid` (a market without `type` uses the venue default and matches no `market_type`: give the market a `type`).
+- When the markets have one trading venue only, `venue` may be omitted and the account is bound to it. With several venues, a `market_type` that only one venue has markets of also fixes the venue.
+- Everything else has to be written down: with several trading venues the account must name its `venue` (`account_venue_invalid`, field `accounts.<name>.venue`; an account with credentials fails when the configuration loads, a credential-less paper account at `trade` and `validate-config --for live`); with several market types on one venue it must name its `market_type` (`account_market_type_invalid`); markets of one venue and type that open several sessions because their `options` or a `kind: perp/future` filter differ give `account_session_ambiguous`: make the options equal or split the accounts.
+- A market with a broker that no account of the run trades is read for data only; `validate-config --for live` warns with `market_without_account` (field `markets.<label>`).
 - Credentials sit beside `venue` under `prod` (`env: prod`) and `test` (`env: test`), with the fields `api_key`, `api_secret`, `password`, `uid`, `token` and `extra`. The venue declares which are required, and a non-empty block is validated when the configuration loads, e.g. `accounts.main.prod: venue longbridge requires credential token`.
+
+**An account never spans sessions**, so: several venues need one account per venue; spot and futures of one venue need one account per market type, each with its own ledger, capital and sender lease. Venues with a unified account (spot and contracts share one exchange wallet) are not split by banbot: both accounts read the same exchange balance, so divide the allowance yourself with the `execution` capital and risk caps of each account (see [Shared accounts and Hub](./execution.md)). In `prod` and `test` a policy without `account` runs on every tradable account; in `dry_run` a policy without `account` runs on one account only (the one named `default`, else the first by name), so write one `run_policy` entry with `account` per account to run every venue.
+
+Minimal forms (all pass `bot tool validate-config --for live`; the per-account `execution` declaration is in [Shared accounts and Hub](./execution.md)). One venue, one paper account:
+
+```yaml
+# bind-example: single-venue
+base_currency: USDT
+env: dry_run
+markets:
+  crypto: {venue: binance, type: linear}
+accounts:
+  default: {}
+run_policy:
+  - {name: MyStrategy, run_timeframes: [1h]}
+```
+
+`dry_run` on several venues: one credential-less paper account per venue (a lone `accounts.default: {}` is refused with `account_venue_invalid`):
+
+```yaml
+# bind-example: multi-venue-dry-run
+base_currency: USDT
+env: dry_run
+markets:
+  bn: {venue: binance, type: linear, profile: crypto}
+  by: {venue: bybit, type: linear, profile: crypto}
+accounts:
+  bn: {venue: binance}
+  by: {venue: bybit}
+run_policy:
+  - {engine: time_series, name: MyStrategy, run_timeframes: [1h], account: bn}
+  - {engine: time_series, name: MyStrategy, run_timeframes: [1h], account: by}
+```
+
+`prod` on several venues: one account with credentials per venue (`env: test` is the same, with the credentials under `test`):
+
+```yaml
+# bind-example: multi-venue-prod
+base_currency: USDT
+env: prod
+markets:
+  bn: {venue: binance, type: linear, profile: crypto}
+  by: {venue: bybit, type: linear, profile: crypto}
+accounts:
+  bn: {venue: binance, prod: {api_key: "${BINANCE_KEY}", api_secret: "${BINANCE_SECRET}"}}
+  by: {venue: bybit, prod: {api_key: "${BYBIT_KEY}", api_secret: "${BYBIT_SECRET}"}}
+run_policy:
+  - {name: MyStrategy, run_timeframes: [1h]}
+```
+
+Spot plus futures on one venue: one account per market type (both may use the same API credentials; `dry_run` is the same with one account per type, without credentials):
+
+```yaml
+# bind-example: same-venue-spot-futures
+base_currency: USDT
+env: prod
+markets:
+  spot: {venue: binance, type: spot, profile: crypto}
+  perp: {venue: binance, type: linear, profile: crypto}
+accounts:
+  spot: {market_type: spot, prod: {api_key: "${BINANCE_KEY}", api_secret: "${BINANCE_SECRET}"}}
+  perp: {market_type: linear, prod: {api_key: "${BINANCE_KEY}", api_secret: "${BINANCE_SECRET}"}}
+run_policy:
+  - {name: MyStrategy, run_timeframes: [1h]}
+```
 
 Several trading venues, one account per venue:
 
@@ -240,7 +309,7 @@ database:
 
 ### Paper accounts
 
-An account with neither credentials nor `venue` is a paper account: it is bound to no trading venue and can trade every market in backtests and `dry_run`. Leave the block empty:
+An account with neither credentials nor `venue` is a paper account: in a backtest this one account trades every market (a backtest opens no venue session); `dry_run` binds it like a live account, one account to one venue session: with a single session leave the block empty, with several write `venue`/`market_type` by the rules above:
 
 ```yaml
 accounts:

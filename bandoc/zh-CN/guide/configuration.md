@@ -891,7 +891,8 @@ accounts:
 
 | 键 | 类型 | 默认值 | 约束 | 说明 |
 | --- | --- | --- | --- | --- |
-| `venue` | string |  |  | 账户绑定的交易场所；只有一个交易场所时可省略 |
+| `venue` | string |  |  | 账户绑定的交易场所；只有一个交易场所（或 market_type 能唯一确定）时可省略。一个账户只对应一个场所会话：多个交易场所时，实盘和模拟盘需要每个场所各配一个账户 |
+| `market_type` | string |  | `spot` / `margin` / `linear` / `inverse` / `option` | 账户交易的场所会话的市场类型（spot、margin、linear、inverse、option，对应 markets.&lt;label>.type）。场所有多个市场类型时必填：一个账户只对应一个场所会话，同一场所的现货和合约要各配一个账户；只有一个类型时可省略 |
 | `prod` | map |  |  | prod 环境（env: prod）使用的凭据；缺省时该账户在 prod 下没有凭据 |
 | `test` | map |  |  | test 环境（env: test，交易所测试网）使用的凭据；不会用于 prod，也不会回退到 prod 凭据 |
 | `no_trade` | bool |  |  | 账户不参与 bar 处理、不下单，仅用于携带读取数据的凭据；交易、通知与 API 登录都会跳过它 |

@@ -62,6 +62,20 @@
             ],
             "description": "Overrides the root margin_mode for this account."
           },
+          "market_type": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Market type of the venue session the account trades (spot, margin, linear, inverse, option; the type of markets.\u003clabel\u003e.type). Required when the venue trades several market types: one account drives one venue session, so spot and futures of one venue need one account each. Omit it when the venue trades one type.",
+            "enum": [
+              "spot",
+              "margin",
+              "linear",
+              "inverse",
+              "option"
+            ]
+          },
           "max_open_orders": {
             "type": [
               "integer",
@@ -230,7 +244,7 @@
               "string",
               "null"
             ],
-            "description": "Trading venue of the account (a broker of some market); may be omitted when the markets use one trading venue."
+            "description": "Trading venue of the account (a broker of some market); may be omitted when the markets use one trading venue (or market_type picks one). One account drives one venue session: with several trading venues a live or dry_run bot needs one account per venue."
           }
         },
         "additionalProperties": false

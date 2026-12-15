@@ -273,7 +273,7 @@
 
 ### 5a. 多市场与下单场所路由
 
-- **账户 ↔ 下单场所**：一个执行账户 = 账户名 × 一个 broker 的一个场所会话。`accounts.<name>.venue` 指定 broker；未指定时取配置中唯一的 broker，市场有多个 broker 而账户未绑定是配置错误（`entry/account_venue.go:accountBroker`）。账户键的 `VenueSessionIdentity` 为 `<venue>/<type>/<env>`，场所无市场类型时为 `<venue>/<env>`（`venueSessionIdentity`）。同一 broker 经多个会话（多个市场类型）交易的账户以 `errs.CodeNotSupport` 拒绝。
+- **账户 ↔ 下单场所**：一个执行账户 = 账户名 × 一个 broker 的一个场所会话。`accounts.<name>.venue` 指定 broker，`accounts.<name>.market_type` 指定市场类型；两者未指定时取配置中唯一的会话，多个场所或同一场所多个市场类型而账户未绑定是类型化配置错误（`config.Config.BindAccount`，`entry/account_venue.go:resolveAccountVenue` 与 `validate-config --for live` 的 `inspectVenueBinding` 共用）。账户键的 `VenueSessionIdentity` 为 `<venue>/<type>/<env>`，场所无市场类型时为 `<venue>/<env>`（`venueSessionIdentity`）。不同市场类型的会话身份不同（`binance/spot/prod` 与 `binance/linear/prod`），同一场所的现货与合约账户各有账本、journal 与发送者租约（`store.SenderIdentity(AccountKey)` 含场所会话身份与账户名）；一个账户跨会话不被支持（统一账户的钱包不由 banbot 拆分，各账户的资本与风险上限自行划分）。
 - **会话**：`explicitEntrySession.ensureVenues` 为配置的全部市场建立场所会话；每个账户的 Runtime 持有全部市场（读数据），只有其 broker 的市场 `Accounts` 含该账户（`accountMarketsView`）。数据场所可以不同于 broker：品种描述取自 broker 元数据，K 线取自数据场所。
 - **品种注册**（`accountUnits` / `bindingUnits`）：账户按声明逐个解析品种；`execution.instruments` 的条目只写 `id` 时由 broker 元数据 + 市场规则 profile 派生带规则的描述，写全单位时按原样使用并与元数据比对。不属于该账户市场的品种、无 broker 市场的品种（`errs.CodeNotSupport`）与账本不能承载的品种（`*ledger.UnsupportedError`：实物交割的合约（期权除外）、结算币种不同于账户结算币种、无法解析标的的期权）逐个记入 `refused` 并告警，不阻止账户启动。账户结算币种取其品种共同的结算币种，否则取 `base_currency`（`settlementDomain`）；资金费策略只在账户含永续品种时要求。
 - **下单时路由**（`biz/orders/ts_order_mgr.go:RouteLocked`）：入场先查 `HubOrderBridgeConfig.Refused`，再按 `Catalog.MarketOf(品种)` → `MarketCtx.TradeExchange()` 与 `TradedBy(账户)` 判定；被拒的订单返回 `errs.CodeNotSupport`（账本原因附带 `*ledger.UnsupportedError`），记 WARN，不发送、不冻结账户，其他品种照常交易。

@@ -78,6 +78,10 @@ const (
 	CodeRPCChannelTypeUnknown = "rpc_channel_type_unknown"
 	CodeRPCChannelUnknown     = "rpc_channel_unknown"
 	CodeRPCChannelNameMissing = "rpc_channel_name_required"
+	// Account binding (Config.BindAccount): one account drives one trading venue session.
+	CodeAccountMarketType    = "account_market_type_invalid"
+	CodeAccountSession       = "account_session_ambiguous"
+	CodeMarketWithoutAccount = "market_without_account"
 )
 
 // Issue is one machine-readable configuration problem. Message never carries a secret: it names the field and

@@ -295,7 +295,7 @@ func pureTimeSeriesAccount(configs []runner.Config) bool {
 }
 
 // registrationVenue names the broker session a Hub account registration is for: the binding's resolved venue,
-// else (a binding built without a session) the account's broker and the one market type its markets declare.
+// else (a binding built without a session) the account's config.AccountBinding.
 func registrationVenue(cfg *config.Config, binding FactorLiveBinding, account string) (broker, marketType, label string, err error) {
 	if venue := binding.venue; venue != nil {
 		if len(venue.Markets) > 0 {
@@ -303,27 +303,11 @@ func registrationVenue(cfg *config.Config, binding FactorLiveBinding, account st
 		}
 		return venue.VenueID, venue.Type, label, nil
 	}
-	broker, brokerErr := accountBroker(cfg, account)
-	if brokerErr != nil {
-		return "", "", "", brokerErr
+	bound, bindErr := bindAccount(cfg, account)
+	if bindErr != nil {
+		return "", "", "", bindErr
 	}
-	found := false
-	for _, name := range cfg.MarketLabels() {
-		market := cfg.Markets[name]
-		if market == nil || market.TradeVenue() != broker {
-			continue
-		}
-		if found && market.Type != marketType {
-			return "", "", "", errNotTraded("account %s trades venue %s through several sessions (markets %s and %s): one execution account drives one venue session", account, broker, label, name)
-		}
-		if !found {
-			found, marketType, label = true, market.Type, name
-		}
-	}
-	if !found {
-		return "", "", "", errNotTraded("account %s has no trading venue: no market trades on %s", account, broker)
-	}
-	return broker, marketType, label, nil
+	return bound.Venue, bound.Type, bound.Labels[0], nil
 }
 
 // configuredTakerFee reads venues.<venue>.fees.<type>.taker for the broker session of an account (overlaid with

@@ -895,7 +895,8 @@ The tables below are generated from the configuration struct tags (`config/types
 
 | Key | Type | Default | Constraint | Description |
 | --- | --- | --- | --- | --- |
-| `venue` | string |  |  | Trading venue of the account (a broker of some market); may be omitted when the markets use one trading venue. |
+| `venue` | string |  |  | Trading venue of the account (a broker of some market); may be omitted when the markets use one trading venue (or market_type picks one). One account drives one venue session: with several trading venues a live or dry_run bot needs one account per venue. |
+| `market_type` | string |  | `spot` / `margin` / `linear` / `inverse` / `option` | Market type of the venue session the account trades (spot, margin, linear, inverse, option; the type of markets.&lt;label>.type). Required when the venue trades several market types: one account drives one venue session, so spot and futures of one venue need one account each. Omit it when the venue trades one type. |
 | `prod` | map |  |  | Credentials used in the prod environment (env: prod); the account has none in prod when this block is absent. |
 | `test` | map |  |  | Credentials used in the test environment (env: test, the exchange testnet); not used in prod and never falls back to prod. |
 | `no_trade` | bool |  |  | The account never takes part in bars or sends orders; it only carries credentials for reading data, and is skipped by trading, notifications and API login. |

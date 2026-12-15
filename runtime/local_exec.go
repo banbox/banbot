@@ -85,7 +85,7 @@ func (p *Process) bindFencedVenues(runtime *Runtime, markets *exgmarket.Markets,
 			if account == nil || account.NoTrade {
 				continue
 			}
-			if len(sessions) == 1 || account.Venue == session.ID {
+			if len(sessions) == 1 || account.TradesSession(session.ID, session.Type) {
 				accounts[name] = true
 			}
 		}

@@ -22,7 +22,7 @@ type PlanMarket struct {
 }
 
 // Plan maps the markets of a deployment onto its accounts: one account owns one broker session, so the markets
-// of one trade venue share one account and one account trades one venue.
+// of one trade venue share one account, and one account trades one venue and one market type.
 type Plan struct {
 	Markets  []PlanMarket
 	Accounts []string // distinct, sorted
@@ -46,6 +46,7 @@ func PlanMarkets(root *config.Config, request Request) (Plan, error) {
 	}
 	plan := Plan{Markets: make([]PlanMarket, 0, len(refs))}
 	accountVenue := make(map[string]string)
+	accountType := make(map[string]string)
 	venueAccount := make(map[string]string)
 	for _, ref := range refs {
 		account := request.Accounts[ref.Label]
@@ -60,6 +61,12 @@ func PlanMarkets(root *config.Config, request Request) (Plan, error) {
 		if declared := root.Accounts[account]; declared != nil && declared.Venue != "" && declared.Venue != venue {
 			return Plan{}, errMarketAccounts
 		}
+		// one account drives one venue session: the markets of a venue that differ in market type would need an
+		// account each, which a managed deployment does not write (use `bot trade` with accounts.<name>.market_type)
+		if marketType, seen := accountType[account]; seen && marketType != ref.Market.Type {
+			return Plan{}, errMarketAccounts
+		}
+		accountType[account] = ref.Market.Type
 		accountVenue[account], venueAccount[venue] = venue, account
 		plan.Markets = append(plan.Markets, PlanMarket{Label: ref.Label, Venue: venue, Type: ref.Market.Type, Account: account})
 	}

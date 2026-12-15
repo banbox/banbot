@@ -350,16 +350,16 @@ func NewMarkets(cfg *config.Config, opts MarketOptions) (*Markets, *errs.Error) 
 				ctx.Data = ctx.Trade
 			}
 		}
-		ctx.Accounts = marketAccounts(cfg, tradeID, opts.RealAccounts)
+		ctx.Accounts = marketAccounts(cfg, tradeID, market.Type, opts.RealAccounts)
 		set.list = append(set.list, ctx)
 		set.byLabel[label] = ctx
 	}
 	return set, nil
 }
 
-// marketAccounts lists the accounts that trade a market. Live trading: the tradable accounts bound to its broker.
-// Otherwise the single paper account, which trades every market.
-func marketAccounts(cfg *config.Config, broker string, real bool) []string {
+// marketAccounts lists the accounts that trade a market. Live trading: the tradable accounts bound to its broker
+// session (venue and market type). Otherwise the single paper account, which trades every market.
+func marketAccounts(cfg *config.Config, broker, marketType string, real bool) []string {
 	if !real {
 		return []string{config.DefAcc}
 	}
@@ -369,7 +369,7 @@ func marketAccounts(cfg *config.Config, broker string, real bool) []string {
 	var names []string
 	for _, name := range slices.Sorted(maps.Keys(cfg.Accounts)) {
 		account := cfg.Accounts[name]
-		if account != nil && !account.NoTrade && account.Venue == broker {
+		if account != nil && !account.NoTrade && account.TradesSession(broker, marketType) {
 			names = append(names, name)
 		}
 	}
@@ -420,8 +420,9 @@ func venueOptions(cfg *config.Config, id string, market *config.MarketConfig, en
 					continue
 				}
 				key, paper = config.DefAcc, name
-			} else if account.Venue != id {
-				// live trading needs an account that names its venue (NormalizeMarkets binds it)
+			} else if account.Venue != id || (market != nil && !account.TradesSession(id, market.Type)) {
+				// live trading needs an account that names its venue (NormalizeMarkets binds it); a session
+				// holds the credentials of the accounts of its own market type only
 				continue
 			}
 			creds[key] = account.Secret(id, env).Options()
@@ -441,8 +442,8 @@ func venueOptions(cfg *config.Config, id string, market *config.MarketConfig, en
 	if market != nil && market.Type != "" {
 		options[banexg.OptMarketType] = market.Type
 	}
-	if market != nil && len(market.Kind) == 1 {
-		if contract := contractTypes[market.Kind[0]]; contract != "" {
+	if market != nil {
+		if contract := config.ContractType(market.Kind); contract != "" {
 			options[banexg.OptContractType] = contract
 		}
 	}
@@ -454,9 +455,6 @@ func venueOptions(cfg *config.Config, id string, market *config.MarketConfig, en
 	}
 	return options, nil
 }
-
-// contractTypes maps a single-kind instrument filter to the contract type banexg restricts a session to.
-var contractTypes = map[string]string{"perp": banexg.MarketSwap, "future": banexg.MarketFuture}
 
 // venueKey fingerprints a session: same id, environment and options = same session.
 func venueKey(id, env string, options map[string]interface{}) string {
