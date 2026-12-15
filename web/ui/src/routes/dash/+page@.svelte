@@ -82,7 +82,7 @@
 	}
 
 	function envLabel(env: string | undefined): string {
-		return env === 'dry_run' ? m.env_dry_run() : env === 'prod' ? m.env_prod() : (env ?? '');
+		return env === 'dry_run' ? m.env_dry_run() : env === 'prod' ? m.env_prod() : env === 'test' ? m.env_test() : (env ?? '');
 	}
 
 	function fmtPnl(value: number | undefined): string {

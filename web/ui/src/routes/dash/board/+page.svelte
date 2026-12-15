@@ -229,7 +229,7 @@
 
 	const entryAllowed = $derived(data.allowTradeAt <= getUTCStamp());
 	const envText = $derived(
-		data.env === 'dry_run' ? m.env_dry_run() : data.env === 'prod' ? m.env_prod() : data.env
+		data.env === 'dry_run' ? m.env_dry_run() : data.env === 'prod' ? m.env_prod() : data.env === 'test' ? m.env_test() : data.env
 	);
 
 	function marketsText(markets: BotStatus['markets']) {

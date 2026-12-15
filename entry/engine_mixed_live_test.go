@@ -130,7 +130,7 @@ func TestMixedLiveBuildsRealJobsOnSharedAccount(t *testing.T) {
 		t.Fatal(borrowErr)
 	}
 	t.Cleanup(borrow.Release)
-	embedded, embeddedErr := hub.NewEmbeddedHub(context.Background(), borrow.Service(), time.Second)
+	embedded, embeddedErr := hub.NewEmbeddedHub(context.Background(), "prod", borrow.Service(), time.Second)
 	if embeddedErr != nil {
 		t.Fatal(embeddedErr)
 	}

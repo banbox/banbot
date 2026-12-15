@@ -4,7 +4,9 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"io"
+	"maps"
 	"os"
+	"slices"
 
 	"github.com/banbox/banbot/config"
 )
@@ -23,22 +25,37 @@ func FileRevision(path string) (string, error) {
 	return fmt.Sprintf("sha256:%x", digest.Sum(nil)), nil
 }
 
-// SoleMarket returns the one market a managed paper deployment runs on: the configuration's only market,
-// which must have a market type and a trade venue. nil when the configuration does not have that shape. Any
-// market type qualifies: whether the venue can paper-trade it (its instruments, rules and a trading session) is
-// decided by the deployment preflight, which fails the checks of a market the Hub cannot serve instead of
-// refusing it here. One market is the limit: the run record, its journal identity and the live review name
-// one broker session.
-func SoleMarket(root *config.Config) (string, *config.MarketConfig) {
-	if root == nil || len(root.Markets) != 1 {
-		return "", nil
+// maxDeployMarkets bounds the markets of one managed deployment.
+const maxDeployMarkets = 16
+
+// MarketRef is one market of a managed deployment.
+type MarketRef struct {
+	Label  string
+	Market *config.MarketConfig
+}
+
+// Venue is the trade venue (broker) the market's orders go to.
+func (r MarketRef) Venue() string { return r.Market.TradeVenue() }
+
+// DeployMarkets lists the markets a managed paper deployment runs on, by label: every market of the configuration,
+// each with a market type and a trade venue. nil when the configuration does not have that shape (no market, more
+// than maxDeployMarkets, a market without type or trade venue). Any market type qualifies: whether the venue can
+// paper-trade it (its instruments, rules and a trading session) is decided by the deployment preflight, which fails
+// the checks of a market the Hub cannot serve instead of refusing it here. Markets may differ in venue, calendar
+// and currency; one broker session serves the markets of one venue (see PlanMarkets).
+func DeployMarkets(root *config.Config) []MarketRef {
+	if root == nil || len(root.Markets) == 0 || len(root.Markets) > maxDeployMarkets {
+		return nil
 	}
-	for label, market := range root.Markets {
-		if market != nil && market.Type != "" && market.TradeVenue() != "" {
-			return label, market
+	refs := make([]MarketRef, 0, len(root.Markets))
+	for _, label := range slices.Sorted(maps.Keys(root.Markets)) {
+		market := root.Markets[label]
+		if market == nil || market.Type == "" || market.TradeVenue() == "" {
+			return nil
 		}
+		refs = append(refs, MarketRef{Label: label, Market: market})
 	}
-	return "", nil
+	return refs
 }
 
 // Seed adds a run record without starting a process; tests use it to stage history.

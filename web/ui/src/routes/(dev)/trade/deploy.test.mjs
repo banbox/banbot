@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { canStop, dashboardHref, isActive, preselection, previewRequest } from './deploy.ts';
+import {
+	canStop,
+	dashboardHref,
+	isActive,
+	marketAccounts,
+	marketsReady,
+	preselection,
+	previewRequest
+} from './deploy.ts';
 
 test('deployment links preselect strategies, backtests, and existing optimization handoffs', () => {
 	const preset = (query) => preselection(new URLSearchParams(query));
@@ -93,4 +101,32 @@ test('dashboard link uses the server URL and permits HTTP(S) or a local path', (
 	]) {
 		assert.equal(dashboardHref(url), undefined);
 	}
+});
+
+test('a multi-market deployment names one account per market and is ready only when every market is', () => {
+	const markets = [
+		{ label: 'crypto', venue: 'binance', type: 'linear' },
+		{ label: 'us_stock', venue: 'alpaca', type: 'spot' }
+	];
+	assert.equal(marketAccounts(markets, { crypto: 'p1' }), undefined);
+	assert.deepEqual(marketAccounts(markets, { crypto: 'p1', us_stock: 'p2' }), {
+		account: 'p1',
+		accounts: { us_stock: 'p2' }
+	});
+	assert.deepEqual(marketAccounts(markets.slice(0, 1), { crypto: 'p1' }), {
+		account: 'p1',
+		accounts: undefined
+	});
+	const selection = { strategy: 'trend', revision: 'abc', trial: '' };
+	assert.deepEqual(previewRequest('strategy', selection, 'p1', 2000, { us_stock: 'p2' }), {
+		source: 'strategy',
+		strategy: 'trend',
+		revision: 'abc',
+		account: 'p1',
+		port: 2000,
+		accounts: { us_stock: 'p2' }
+	});
+	assert.equal('accounts' in previewRequest('strategy', selection, 'p1', 2000), false);
+	assert.equal(marketsReady([{ ready: true }, { ready: false }]), false);
+	assert.equal(marketsReady([{ ready: true }, { ready: true }]), true);
 });

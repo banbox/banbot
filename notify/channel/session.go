@@ -165,6 +165,10 @@ func (s *Session) render(msg notify.Message) (map[string]string, bool) {
 	if msg.Account != "" {
 		name += "/" + msg.Account
 	}
+	if s.config.Env == core.RunEnvTest {
+		// a testnet robot never reads like a production one in a chat window
+		name += " [" + config.TestnetMarker + "]"
+	}
 	values["name"] = name
 	template := s.config.Webhook[msg.Type]
 	if template == nil {

@@ -55,7 +55,7 @@ type testDeps struct {
 	SetupOnly        bool
 	SetupArgs        *config.LoadOptions
 	DeploymentConfig *config.Spec
-	InspectPaper     func(context.Context, *config.Spec, string) []wdeploy.Check
+	InspectPaper     func(context.Context, *config.Spec, []string) []wdeploy.Check
 }
 
 func newDevServer(deps testDeps) *Handlers {

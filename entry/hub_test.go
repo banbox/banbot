@@ -31,7 +31,7 @@ func TestHubPublicSnapshotDoesNotInheritPrivateAccounts(t *testing.T) {
 	if public.DataDir() != original.DataDir() || public.StrategyDir() != original.StrategyDir() {
 		t.Fatal("lost storage identity")
 	}
-	for _, env := range []string{"backtest", "test", ""} {
+	for _, env := range []string{"backtest", "paper", ""} {
 		cfg.Env = env
 		if _, err := publicHubSnapshot(config.NewSpecWithDirs(cfg, "", "")); err == nil {
 			t.Fatalf("hub accepted non-live environment %q", env)

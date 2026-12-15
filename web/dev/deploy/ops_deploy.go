@@ -54,7 +54,7 @@ func (s *Handlers) DeployOps() []op.Op {
 			}),
 		devapi.WsBind(s, routeMeta("preview_live_deploy", "/deploy/live-preview", "Review the configuration diff that moves a previewed paper deployment to a live account", op.Run, true),
 			func(_ context.Context, s *Handlers, in deploy.LiveReviewIn) (deploy.LiveReview, error) {
-				return s.deployment.ReviewLive(in.ID, in.Account, in.Env)
+				return s.deployment.ReviewLive(in.ID, in.Account, in.Accounts, in.Env)
 			}),
 	}
 }

@@ -37,15 +37,13 @@ func planError(rule RunPlanRule, format string, args ...any) error {
 // UnsupportedLiveEnvMessage is the refusal text of a live environment the
 // execution path does not serve.
 func UnsupportedLiveEnvMessage(env string) string {
-	if env == core.RunEnvTest {
-		return "testnet live trading is not supported by the execution path; use env: dry_run or prod"
-	}
-	return fmt.Sprintf("live trading env %q is not supported by the execution path; use env: dry_run or prod", env)
+	return fmt.Sprintf("live trading env %q is not supported by the execution path; use env: dry_run, test or prod", env)
 }
 
-// ValidateLiveEnv accepts the unset env (normalized to dry_run later), prod and dry_run.
+// ValidateLiveEnv accepts the unset env (normalized to dry_run later), prod, test (the venue's testnet, sandbox
+// or demo trading) and dry_run.
 func ValidateLiveEnv(env string) error {
-	if env != "" && env != core.RunEnvProd && env != core.RunEnvDryRun {
+	if env != "" && env != core.RunEnvProd && env != core.RunEnvTest && env != core.RunEnvDryRun {
 		return planError(RuleLiveEnv, "%s", UnsupportedLiveEnvMessage(env))
 	}
 	return nil

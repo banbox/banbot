@@ -331,7 +331,7 @@ database:
 | --- | --- | --- | --- | --- | --- | --- |
 | `alpaca` | stock, etf | `tradable` | 是 | 是 | 是 | `testnet_verified` |
 | `aster` | crypto | `tradable` | 是 | 是 | 是 | `not_verified` |
-| `backpack` | crypto | `tradable` | 是 | 是 | 是 | `not_verified` |
+| `backpack` | crypto | `tradable` | 是 | 否 | 是 | `not_verified` |
 | `binance` | crypto | `tradable` | 是 | 是 | 是 | `testnet_verified` |
 | `bingx` | crypto | `tradable` | 是 | 是 | 是 | `not_verified` |
 | `bitget` | crypto | `tradable` | 是 | 是 | 是 | `not_verified` |
@@ -343,7 +343,7 @@ database:
 | `databento` | future | `data_only` | 是 | 否 | 否 | `not_applicable` |
 | `deribit` | crypto | `tradable` | 是 | 是 | 是 | `testnet_verified` |
 | `dydx` | crypto | `tradable` | 是 | 是 | 是 | `partly_verified` |
-| `edgex` | crypto | `tradable` | 是 | 是 | 是 | `not_verified` |
+| `edgex` | crypto | `tradable` | 是 | 否 | 是 | `not_verified` |
 | `eodhd` | stock, etf, index | `data_only` | 是 | 否 | 否 | `not_applicable` |
 | `extended` | crypto | `tradable` | 是 | 是 | 是 | `not_verified` |
 | `gate` | crypto | `tradable` | 是 | 是 | 是 | `testnet_verified` |
@@ -363,13 +363,13 @@ database:
 | `pacifica` | crypto | `tradable` | 是 | 是 | 是 | `not_verified` |
 | `paradex` | crypto | `tradable` | 是 | 是 | 是 | `partly_verified` |
 | `saxo` | stock, etf, forex | `tradable` | 是 | 是 | 是 | `testnet_verified` |
-| `tiger` | stock, etf | `tradable` | 是 | 是 | 是 | `not_verified` |
+| `tiger` | stock, etf | `tradable` | 是 | 否 | 是 | `not_verified` |
 | `tqsdk` | future | `tradable` | 是 | 是 | 是 | `not_verified` |
 | `tradovate` | future | `tradable` | 是 | 是 | 是 | `not_verified` |
 | `tushare` | stock, etf, index | `data_only` | 是 | 否 | 否 | `not_applicable` |
 | `ustreasury` | bond | `data_only` | 是 | 否 | 否 | `not_applicable` |
 | `webull` | stock, etf | `tradable` | 是 | 是 | 是 | `not_verified` |
-| `zerodha` | stock, etf, future | `tradable` | 是 | 是 | 是 | `not_verified` |
+| `zerodha` | stock, etf, future | `tradable` | 是 | 否 | 是 | `not_verified` |
 
 凭据字段、默认市场类型、主机变体、能力接口列表与验证范围说明见 `tool venues --json`，不在此表中。
 

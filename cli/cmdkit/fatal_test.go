@@ -63,7 +63,7 @@ func TestFatalClassificationTable(t *testing.T) {
 		{"runtime code", errs.NewMsg(errs.CodeRunTime, "boom"), "internal_error", ExitInternal, "", ""},
 		{"runtime code around a cancellation", errs.New(core.ErrRunTime, context.Canceled), "canceled", ExitCanceled, "", ""},
 		{"bad param", config.NewBadParamError("ma", "length must be positive"), "bad_config", ExitConfig, "", ""},
-		{"run plan rule", fmt.Errorf("plan: %w", config.ValidateLiveEnv("test")), "bad_config", ExitConfig, "", "live_env"},
+		{"run plan rule", fmt.Errorf("plan: %w", config.ValidateLiveEnv("paper")), "bad_config", ExitConfig, "", "live_env"},
 		{"qdb visibility timeout", &qdbx.TimeoutError{What: "rows", Waited: time.Second}, "db_not_visible", ExitDatabase, "", ""},
 		{"qdb swap", &qdbx.SwapError{Err: errors.New("rename failed")}, "db_backend", ExitDatabase, "", ""},
 		{"series byte limit", &orm.SeriesByteLimitError{Limit: 1, Observed: 2}, "out_of_resource", ExitInternal, "", ""},

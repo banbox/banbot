@@ -173,7 +173,7 @@ func openExplicitEntrySessionFromSpecContext(parent context.Context, p Process, 
 // their own names; every other run trades all markets through the one paper account (runtime.NewRuntime applies
 // the same rule to its account state).
 func realAccounts(env, mode string) bool {
-	return env == core.RunEnvProd && mode != core.RunModeBackTest
+	return core.RealEnv(env) && mode != core.RunModeBackTest
 }
 
 // marketsFor returns the markets of a configuration: the venue sessions are created once per (venue id, options,
@@ -190,7 +190,12 @@ func (s *explicitEntrySession) marketsFor(cfg *config.Config, mode string) (*exg
 	if markets := s.markets[key]; markets != nil {
 		return markets, nil
 	}
-	markets, err := exgmarket.NewMarkets(cfg, exgmarket.MarketOptions{Env: cfg.Env, RealAccounts: real, NetDisable: s.netDisable, New: s.newVenue})
+	env := cfg.Env
+	if !real && env == core.RunEnvTest {
+		// a back-test never touches the test network: it trades on paper like any other non-live run
+		env = core.RunEnvDryRun
+	}
+	markets, err := exgmarket.NewMarkets(cfg, exgmarket.MarketOptions{Env: env, RealAccounts: real, NetDisable: s.netDisable, New: s.newVenue})
 	if err != nil {
 		return nil, err
 	}
@@ -509,7 +514,7 @@ func (s *explicitEntrySession) composeRuntime(ctx context.Context, snapshot *con
 		return nil, errs.New(core.ErrRunTime, catalogErr)
 	}
 	var fenced *runtime.FencedExecutionOptions
-	if cfg.Env == core.RunEnvProd && (mode == core.RunModeLive || mode == core.RunModeOther) && markets.Len() > 0 {
+	if core.RealEnv(cfg.Env) && (mode == core.RunModeLive || mode == core.RunModeOther) && markets.Len() > 0 {
 		// The fenced order sender fences every trading venue session of the markets (runtime.bindFencedVenues).
 		leaseDir, pathErr := senderLeaseDir(s.runSpec, snapshot.DataDir())
 		if pathErr != nil {

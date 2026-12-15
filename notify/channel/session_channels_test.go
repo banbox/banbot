@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/notify"
 )
 
@@ -102,5 +103,21 @@ func TestSessionTemplateSelectionAndDefaults(t *testing.T) {
 	}
 	if _, ok := session.render(notify.Message{Type: "unknown"}); ok {
 		t.Fatal("unknown type without template must not render")
+	}
+}
+
+// A testnet robot's notifications name the environment, a production or paper robot's do not.
+func TestSessionNotificationsMarkTheTestnet(t *testing.T) {
+	msg := notify.Message{Type: MsgTypeApprovalNotify, Account: "acc", Fields: map[string]any{"event": "e", "text": "t"}}
+	for env, want := range map[string]string{
+		core.RunEnvTest:   "bot/acc [TESTNET] [approval e]\nt",
+		core.RunEnvProd:   "bot/acc [approval e]\nt",
+		core.RunEnvDryRun: "bot/acc [approval e]\nt",
+	} {
+		session := NewSession(config.NewSpec(&config.Config{Name: "bot", Env: env}), nil)
+		payload, ok := session.render(msg)
+		if !ok || payload["content"] != want {
+			t.Fatalf("env %s: payload %q ok=%v, want %q", env, payload["content"], ok, want)
+		}
 	}
 }

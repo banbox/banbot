@@ -11,15 +11,23 @@ import (
 
 // Summary is the run view an agent gets: no log tail, journal or failure text.
 type Summary struct {
-	ID       string `json:"id"`
-	Account  string `json:"account"`
-	Status   string `json:"status"`
-	ExitCode *int   `json:"exit_code,omitempty"`
+	ID      string `json:"id"`
+	Account string `json:"account"`
+	// Markets are the market labels of a multi-market run (empty for a single-market run).
+	Markets  []string `json:"markets,omitempty"`
+	Status   string   `json:"status"`
+	ExitCode *int     `json:"exit_code,omitempty"`
 }
 
 // Summary reduces the run to what an agent may see.
 func (r Run) Summary() Summary {
-	return Summary{ID: r.ID, Account: r.Account, Status: r.Status, ExitCode: r.ExitCode}
+	summary := Summary{ID: r.ID, Account: r.Account, Status: r.Status, ExitCode: r.ExitCode}
+	if len(r.Markets) > 1 {
+		for _, market := range r.Markets {
+			summary.Markets = append(summary.Markets, market.Label)
+		}
+	}
+	return summary
 }
 
 // Summaries lists the latest runs as agent views.

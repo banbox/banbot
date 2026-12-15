@@ -216,6 +216,8 @@ bansite 对接请求与实测反馈推动的改动，逐条状态见 [../integra
 | 审批日志目录 | 进程内有多个可交易账户时，审批日志目录由 `<数据目录>/approvals` 改为 `<数据目录>/approvals/<账户>`；真实账户 MCP 审批按各账户自己的运行时判定（每个账户各有服务，多账户进程里同样可用） | 多账户此前没有审批日志可迁移；单账户部署目录不变 |
 | 网关链路 | `gateway_link` 一条链路上报进程内全部账户（此前只在单账户时启用），`gateway_read` 按 `X-Account` 选读取器；`gwlink.NewGatewayLink`/`StartGatewayLink` 仍是单账户封装，新增 `NewGatewayLinkShell` | 节点令牌与 `grants` 须覆盖机器人的全部账户，否则网关拒绝 hello；“每账户一个节点进程”的部署不受影响 |
 | `strategy_equity` | 新增只读接口 `GET /api/bot/strategy_equity` 与 MCP 工具 `get_strategy_equity`（`schema_version` 1），`detail.json` 增 `strategyEquity`（旧文件没有），都是增补 | 无需操作；MCP 级别表的 `read` 级多一个工具 |
+| `env: test` 实盘接线 | `config.ValidateLiveEnv` 与 Hub 环境白名单接受 `test`（此前只接受 `prod`/`dry_run`，报 `testnet live trading is not supported ...`）；`core.RealEnv` 统一判定“真实账户环境”。交易场所没有测试环境时启动以 `venue_no_testnet` 拒绝（banexg `Description.TestKind`，`env: test` 不回落到生产主机，`Select` 对无测试主机的场所返回 `CodeSandboxNotSupport`）。`env: test` 下行情会话读生产公共数据（无凭据），只有下单会话连测试网；非实盘运行（回测等）里 `env: test` 的会话按 `dry_run` 处理。`hub.NewEmbeddedHub(parent, env, account, tick)` 增加 `env` 参数（`prod`/`test`） | 此前能启动的 `env: test` 只有回测等非实盘运行，行为不变（仍不连测试网）；实盘 `env: test` 须配 `accounts.<名>.test` 凭据，缺失以 `account_credentials`（字段 `accounts.<名>.test`）拒绝；嵌入方调用 `NewEmbeddedHub` 补 `env`（`execution/testkit.NewEmbeddedHub` 签名不变，固定 `prod`） |
+| 受管模拟盘多市场 | `deploy.SoleMarket` 换成 `deploy.DeployMarkets`/`PlanMarkets`：部署取配置全部市场（1–16 个），每个下单场所一个模拟账户。`POST /api/dev/deploy/preview` 增 `accounts`（市场标签→账户），响应增 `markets[]`；`deploy/options` 增 `markets[]`；`live-preview` 增 `accounts`，响应增 `markets[]`（逐市场 `ready` 与检查项），检查项增可选 `market`/`account`；`Manager.Start(id, port, cfg, dataDir, strategyDir)` 去掉 `account` 参数，`Paper.Inspect` 的账户参数由 `string` 改为 `[]string`；运行记录 `result.json` 改为 `markets[]` 分节，`Run` 视图增 `markets[]`（顶层 `account`、`lifecycle` 仍是第一节的）。多账户时根 `pairs` 不写入部署配置，品种随策略条目归属各账户 | 单市场部署的请求与响应形态不变（只多出 `markets`）；旧运行记录（顶层 `account` + `journal`）读取时归一为一个无标签分节，写回只写新形态；嵌入方调用 `Start`/`Inspect` 需改签名 |
 
 ## 6. 遗留限制与未决事项
 
@@ -237,7 +239,7 @@ bansite 对接请求与实测反馈推动的改动，逐条状态见 [../integra
 - 发版：banbot 与 banexg 的 tag、`go.mod` 去本地 `replace` 待用户决定。
 - bansite 请求中评估后未做的条目（`research --out`、选股漏斗、因子值预览、markets 块生成与建议值、非加密 PIT 宇宙）及其工作量见 [../integration/bansite_requests_status.md](../integration/bansite_requests_status.md) §3。
 - 未经真实环境核实：真实券商下 A 股/港股单、真实行情驱动的纸面交易、港股端到端。
-- 跨场所/多市场混合回放、测试网实盘接线、多市场受管模拟盘无排期。
+- 跨场所/多市场混合回放无排期。
 
 ## 7. 累计性能
 

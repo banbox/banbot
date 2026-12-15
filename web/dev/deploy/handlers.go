@@ -35,7 +35,7 @@ type Handlers struct {
 // New binds the deployment domain: the package builder, and the managed paper deployment over the base
 // configuration and the paper check of the embedding binary.
 func New(c *common.Core, bt *backtest.Handlers, res *research.Handlers, ed *editor.Handlers, base *config.Spec,
-	inspect func(context.Context, *config.Spec, string) []wdeploy.Check) *Handlers {
+	inspect func(context.Context, *config.Spec, []string) []wdeploy.Check) *Handlers {
 	h := &Handlers{Core: c, bt: bt, research: res, editor: ed}
 	h.packages.Deps = h.packageDeps()
 	h.deployment.Wire(base, inspect, h.DataDir, h.StrategyDir, h.deployResearchInput)

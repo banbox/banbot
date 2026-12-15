@@ -185,7 +185,7 @@ Stop-Limit 入场、OCO 组、多级止盈和追踪止损在回测与实盘（�
 | 对冲（双向）持仓模式 | Binance（含 Aster）支持，由 `accounts.<名>.position_mode` 控制 | `oneway`（默认）只接受单向账户，`hedge` 只接受双向账户，`auto` 随账户。内嵌启动、Hub 注册与 `tool check-account` 使用同一规则并报告类型化问题（`position_mode_mismatch`、`position_mode_unsupported`、`position_mode_unknown`）。显式切换账户模式：Dashboard 看板「持仓模式」（需 `admin` 角色），或停机后 `bot tool position-mode --account <名> --set oneway\|hedge`；交易所要求没有持仓和挂单，切换后需重启机器人 |
 | 现货、股票、线性与反向合约（永续与现金交割合约） | 支持（按品种） | 账户按 `execution.instruments` 与场所元数据逐品种注册；一个账户一种结算币 |
 | 多腿期权、反向期权、结算币与账户不同的品种、无法解析标的的期权 | 拒绝（按品种） | 账户注册该品种时返回 unsupported 错误，期权见[期权与债券](./options_bonds.md) |
-| 测试网（`env: test`） | 拒绝 | 启动报 `testnet live trading is not supported by the execution path; use env: dry_run or prod`；执行路径（Hub 账户注册、纸面与实盘适配）尚未接入测试网，暂无排期；想在不动资金的情况下验证，用 `env: dry_run`（实时行情加 Hub 纸面账户），需要真实下单链路时用 `env: prod` 小额验证。`accounts.<name>.test` 凭据块可以声明，但运行计划检查在注册任何账户之前就拒绝 `env: test` |
+| 测试网（`env: test`） | 支持（场所有测试环境时） | 与 `prod` 同一条下单路径（先持久化再发送、对账、启动检查、持仓模式策略、多账户 Dashboard），连场所的测试网/沙盒/模拟盘；凭据取 `accounts.<name>.test`，生产密钥不会发往测试主机，反之亦然。测试网账户是独立的账户身份（账户目录、发送者租约、审批、日志都与生产分开），通知带 `[TESTNET]`，Dashboard 环境徽标显示 TESTNET。交易场所没有测试环境时启动报 `venue_no_testnet`（`tool venues` 的 `modes.testnet` 为 `false`），不会回落到生产主机。`env: test` 下行情读生产公共数据（无凭据），只有下单会话走测试网；回测等非实盘运行中 `env: test` 按 `dry_run` 处理 |
 | 单笔订单杠杆、分档杠杆自动缩量 | 拒绝 | 杠杆只能按账户声明，由 Hub 账户 owner 设置；逐单杠杆被拒绝，超出交易所档位的下单由交易所拒绝 |
 | 动态 `UpdatePairs`、选币轮动（`pairlists`、`pairmgr.cron`） | 拒绝 / 忽略 | 品种在启动时固定；`UpdatePairs` 返回错误，选币键告警后忽略 |
 | 回测爆仓充值 `charge_on_bomb`，最小开单比率 `min_open_rate`（非 0.5 时） | 忽略 | 告警；风险由 owner 的准入与亏损熔断承担 |

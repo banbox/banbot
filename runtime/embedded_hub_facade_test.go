@@ -76,7 +76,7 @@ func newEmbeddedHubFixture(t testing.TB, mutate func(*biz.SharedOrderBridgeConfi
 		t.Fatal(err)
 	}
 	t.Cleanup(borrow.Release)
-	f.hub, err = hub.NewEmbeddedHub(context.Background(), borrow.Service(), 20*time.Millisecond)
+	f.hub, err = hub.NewEmbeddedHub(context.Background(), "prod", borrow.Service(), 20*time.Millisecond)
 	if err != nil {
 		t.Fatal(err)
 	}

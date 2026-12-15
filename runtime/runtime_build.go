@@ -348,7 +348,7 @@ func resolveRuntimeAccounts(opts Options, snapshotConfig *config.Config) (string
 	} else if snapshotConfig != nil {
 		configuredAccounts = snapshotConfig.Accounts
 	}
-	prod := opts.Env == core.RunEnvProd && opts.Mode != core.RunModeBackTest
+	prod := core.RealEnv(opts.Env) && opts.Mode != core.RunModeBackTest
 	defaultAccount := runtimeDefaultAccount(prod, configuredAccounts)
 	if opts.AccountOwnerKey != nil {
 		defaultAccount = opts.AccountOwnerKey.Account

@@ -243,7 +243,7 @@ func (s *explicitEntrySession) assembleFactorLive(ctx context.Context, snapshot 
 	if err != nil {
 		return nil, err
 	}
-	embedded, err := hub.NewEmbeddedHub(ctx, borrow.Service(), time.Second)
+	embedded, err := hub.NewEmbeddedHub(ctx, snapshot.View().Env, borrow.Service(), time.Second)
 	if err != nil {
 		borrow.Release()
 		return nil, err

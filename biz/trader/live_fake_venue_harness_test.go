@@ -705,6 +705,17 @@ type fvWorld struct {
 	guard exacct.SubmitGuardConfig
 	// us switches the world to the US equity profile (underlying, options, bond): see fvUSProfile
 	us *fvUSProfile
+	// env is the run environment of the world: core.RunEnvProd (default) or core.RunEnvTest, the venue's test
+	// environment (the account identity, the runtime state and the Hub account carry it).
+	env string
+}
+
+// runEnv is the environment name of the world.
+func (w *fvWorld) runEnv() string {
+	if w.env == "" {
+		return core.RunEnvProd
+	}
+	return w.env
 }
 
 // nowMS is the simulated engine clock (the Trader sets it to the end of each bar). The world lives in 2030, ahead
@@ -938,7 +949,7 @@ func (w *fvWorld) start(opts ...func(*fvRuntime)) *fvRuntime {
 	t.Cleanup(coreState.Close)
 	coreState.SetMode(core.ModeLive)
 	coreState.SetMode(core.ModeLive)
-	coreState.SetEnv(core.EnvProd)
+	coreState.SetEnv(core.ParseEnv(w.runEnv()))
 	obsCore, logs := observer.New(zap.WarnLevel)
 	coreState.SetLogger(zap.New(zapcore.NewTee(obsCore, zaptest.NewLogger(t, zaptest.Level(zap.WarnLevel)).Core())))
 	rt.logs = logs
@@ -1140,7 +1151,7 @@ func (rt *fvRuntime) startAccount(spec fvAccountSpec, base *biz.RuntimeDeps) *fv
 			t.Fatal(err)
 		}
 	}
-	a.key = ledger.AccountKey{VenueSessionIdentity: spec.Venue + "/fake/prod", Account: spec.Name, SettlementDomain: spec.Currency}
+	a.key = ledger.AccountKey{VenueSessionIdentity: spec.Venue + "/fake/" + w.runEnv(), Account: spec.Name, SettlementDomain: spec.Currency}
 	for _, u := range a.units {
 		if u.Instrument.IsCashSettled() {
 			venue.markCashSettled(u.Symbol)
@@ -1177,7 +1188,7 @@ func (rt *fvRuntime) startAccount(spec fvAccountSpec, base *biz.RuntimeDeps) *fv
 		t.Fatalf("%s account: %v", spec.Name, err)
 	}
 	a.borrow = a.service.Borrow()
-	if a.hub, err = testkit.NewEmbeddedHub(context.Background(), a.service, 20*time.Millisecond); err != nil {
+	if a.hub, err = testkit.NewEmbeddedHubEnv(context.Background(), w.runEnv(), a.service, 20*time.Millisecond); err != nil {
 		t.Fatal(err)
 	}
 	a.hub.Port().SetErrorObserver(func(path string, err error) {

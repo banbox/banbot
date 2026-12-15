@@ -32,8 +32,8 @@ import (
 // All risk, capital and unit choices remain explicit configuration inputs.
 func buildTimeSeriesLiveConfigs(spec *config.Spec) (map[string]runner.Config, error) {
 	u := spec.View()
-	if (u.Env != core.RunEnvProd && u.Env != core.RunEnvDryRun) || len(u.Markets) == 0 {
-		return nil, errors.New("time-series execution: Hub execution requires a prod or dry_run account and configured markets")
+	if (!core.RealEnv(u.Env) && u.Env != core.RunEnvDryRun) || len(u.Markets) == 0 {
+		return nil, errors.New("time-series execution: Hub execution requires a prod, test or dry_run account and configured markets")
 	}
 	result := map[string]runner.Config{}
 	for _, policy := range u.Policies {
@@ -95,7 +95,7 @@ func timeSeriesAccountConfig(spec *config.Spec, u *config.Config, account string
 		if u.Env == core.RunEnvDryRun && !paperFundingPolicy(policy, true) {
 			return c, errors.New(errDryRunFundingPolicy)
 		}
-		if u.Env == core.RunEnvProd && policy != "required-stream" {
+		if core.RealEnv(u.Env) && policy != "required-stream" {
 			return c, fmt.Errorf("time-series execution: account %s requires a durable live ledger, explicit units, funding and positive risk limits", account)
 		}
 	}
@@ -211,7 +211,7 @@ func completeTimeSeriesAccount(root *config.Config, c *runner.Config) error {
 		c.Manifest.Costs.FundingPolicy = config.FundingVenueRate
 	case funding && root.Env == core.RunEnvDryRun && !paperFundingPolicy(policy, false):
 		return errors.New(errDryRunFundingPolicy)
-	case funding && root.Env == core.RunEnvProd && policy != "required-stream":
+	case funding && core.RealEnv(root.Env) && policy != "required-stream":
 		return fmt.Errorf("time-series execution: account %s holds perpetual contracts: funding_policy: required-stream is required", c.AccountID)
 	}
 	return nil
@@ -354,7 +354,7 @@ func (s *explicitEntrySession) assembleTimeSeriesExecution(ctx context.Context, 
 	if err != nil {
 		return nil, err
 	}
-	embedded, err := hub.NewEmbeddedHub(ctx, borrow.Service(), time.Second)
+	embedded, err := hub.NewEmbeddedHub(ctx, snapshot.View().Env, borrow.Service(), time.Second)
 	if err != nil {
 		borrow.Release()
 		return nil, err

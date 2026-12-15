@@ -650,7 +650,7 @@ export type DevRevokeConnectTokenOutput = { ok: boolean; };
 export interface DevGetDeployOptionsInput {
 }
 
-export type DevGetDeployOptionsOutput = { live_accounts: null | Array<string>; paper_accounts: null | Array<string>; revision: string; strategies: null | Array<string>; };
+export type DevGetDeployOptionsOutput = { live_accounts: null | Array<string>; markets: null | Array<{ label: string; type: string; venue: string; }>; paper_accounts: null | Array<string>; revision: string; strategies: null | Array<string>; };
 
 export interface DevPreviewDeployInput {
 	source: "strategy" | "backtest" | "trial";
@@ -659,41 +659,43 @@ export interface DevPreviewDeployInput {
 	task_id?: number;
 	trial?: string;
 	account: string;
+	accounts?: Record<string, string>;
 	port?: number;
 }
 
-export type DevPreviewDeployOutput = { can_start: boolean; checks: null | Array<{ area: string; code: string; status: string; }>; config: string; id: string; };
+export type DevPreviewDeployOutput = { can_start: boolean; checks: null | Array<{ account?: string; area: string; code: string; market?: string; status: string; }>; config: string; id: string; markets: null | Array<{ account: string; label: string; type: string; venue: string; }>; };
 
 export interface DevStartDeployRunInput {
 	id: string;
 }
 
-export type DevStartDeployRunOutput = { account: string; dash_url?: string; error?: string; exit_code?: null | number; id: string; lifecycle?: null | { current: null | { events: null | Array<{ at_ms: number; kind: string; result: string; }>; started_ms: number; stopped_ms?: number; }; previous: null | { events: null | Array<{ at_ms: number; kind: string; result: string; }>; started_ms: number; stopped_ms?: number; }; }; log: string; status: string; };
+export type DevStartDeployRunOutput = { account: string; dash_url?: string; error?: string; exit_code?: null | number; id: string; lifecycle?: null | { current: null | { events: null | Array<{ at_ms: number; kind: string; result: string; }>; started_ms: number; stopped_ms?: number; }; previous: null | { events: null | Array<{ at_ms: number; kind: string; result: string; }>; started_ms: number; stopped_ms?: number; }; }; log: string; markets: null | Array<{ account: string; label?: string; lifecycle?: null | { current: null | { events: null | Array<{ at_ms: number; kind: string; result: string; }>; started_ms: number; stopped_ms?: number; }; previous: null | { events: null | Array<{ at_ms: number; kind: string; result: string; }>; started_ms: number; stopped_ms?: number; }; }; type?: string; venue?: string; }>; status: string; };
 
 export interface DevListDeployRunsInput {
 }
 
-export type DevListDeployRunsOutput = { items: null | Array<{ account: string; dash_url?: string; error?: string; exit_code?: null | number; id: string; lifecycle?: null | { current: null | { events: null | Array<{ at_ms: number; kind: string; result: string; }>; started_ms: number; stopped_ms?: number; }; previous: null | { events: null | Array<{ at_ms: number; kind: string; result: string; }>; started_ms: number; stopped_ms?: number; }; }; log: string; status: string; }>; };
+export type DevListDeployRunsOutput = { items: null | Array<{ account: string; dash_url?: string; error?: string; exit_code?: null | number; id: string; lifecycle?: null | { current: null | { events: null | Array<{ at_ms: number; kind: string; result: string; }>; started_ms: number; stopped_ms?: number; }; previous: null | { events: null | Array<{ at_ms: number; kind: string; result: string; }>; started_ms: number; stopped_ms?: number; }; }; log: string; markets: null | Array<{ account: string; label?: string; lifecycle?: null | { current: null | { events: null | Array<{ at_ms: number; kind: string; result: string; }>; started_ms: number; stopped_ms?: number; }; previous: null | { events: null | Array<{ at_ms: number; kind: string; result: string; }>; started_ms: number; stopped_ms?: number; }; }; type?: string; venue?: string; }>; status: string; }>; };
 
 export interface DevGetDeployRunInput {
 	id: string;
 }
 
-export type DevGetDeployRunOutput = { account: string; dash_url?: string; error?: string; exit_code?: null | number; id: string; lifecycle?: null | { current: null | { events: null | Array<{ at_ms: number; kind: string; result: string; }>; started_ms: number; stopped_ms?: number; }; previous: null | { events: null | Array<{ at_ms: number; kind: string; result: string; }>; started_ms: number; stopped_ms?: number; }; }; log: string; status: string; };
+export type DevGetDeployRunOutput = { account: string; dash_url?: string; error?: string; exit_code?: null | number; id: string; lifecycle?: null | { current: null | { events: null | Array<{ at_ms: number; kind: string; result: string; }>; started_ms: number; stopped_ms?: number; }; previous: null | { events: null | Array<{ at_ms: number; kind: string; result: string; }>; started_ms: number; stopped_ms?: number; }; }; log: string; markets: null | Array<{ account: string; label?: string; lifecycle?: null | { current: null | { events: null | Array<{ at_ms: number; kind: string; result: string; }>; started_ms: number; stopped_ms?: number; }; previous: null | { events: null | Array<{ at_ms: number; kind: string; result: string; }>; started_ms: number; stopped_ms?: number; }; }; type?: string; venue?: string; }>; status: string; };
 
 export interface DevStopDeployRunInput {
 	id: string;
 }
 
-export type DevStopDeployRunOutput = { account: string; dash_url?: string; error?: string; exit_code?: null | number; id: string; lifecycle?: null | { current: null | { events: null | Array<{ at_ms: number; kind: string; result: string; }>; started_ms: number; stopped_ms?: number; }; previous: null | { events: null | Array<{ at_ms: number; kind: string; result: string; }>; started_ms: number; stopped_ms?: number; }; }; log: string; status: string; };
+export type DevStopDeployRunOutput = { account: string; dash_url?: string; error?: string; exit_code?: null | number; id: string; lifecycle?: null | { current: null | { events: null | Array<{ at_ms: number; kind: string; result: string; }>; started_ms: number; stopped_ms?: number; }; previous: null | { events: null | Array<{ at_ms: number; kind: string; result: string; }>; started_ms: number; stopped_ms?: number; }; }; log: string; markets: null | Array<{ account: string; label?: string; lifecycle?: null | { current: null | { events: null | Array<{ at_ms: number; kind: string; result: string; }>; started_ms: number; stopped_ms?: number; }; previous: null | { events: null | Array<{ at_ms: number; kind: string; result: string; }>; started_ms: number; stopped_ms?: number; }; }; type?: string; venue?: string; }>; status: string; };
 
 export interface DevPreviewLiveDeployInput {
 	id: string;
 	account: string;
+	accounts?: Record<string, string>;
 	env: "prod" | "test";
 }
 
-export type DevPreviewLiveDeployOutput = { checks: null | Array<{ area: string; code: string; status: string; }>; diff: string; };
+export type DevPreviewLiveDeployOutput = { checks: null | Array<{ account?: string; area: string; code: string; market?: string; status: string; }>; diff: string; markets: null | Array<{ account: string; checks: null | Array<{ account?: string; area: string; code: string; market?: string; status: string; }>; label: string; ready: boolean; type: string; venue: string; }>; };
 
 export interface DevFactorValidateInput {
 	spec: string;

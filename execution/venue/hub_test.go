@@ -101,7 +101,7 @@ func TestHubRejectsNonLiveEnvironmentsBeforeFactory(t *testing.T) {
 		return hubpkg.HubAccountBinding{}, nil
 	})
 	defer hub.Close()
-	for _, env := range []string{"", "test", "backtest", "back_test", "research"} {
+	for _, env := range []string{"", "paper", "backtest", "back_test", "research"} {
 		request := hubTestRegistration()
 		request.Env = env
 		if err := hub.Register(context.Background(), request); err == nil {

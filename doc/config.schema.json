@@ -1297,7 +1297,7 @@
         "string",
         "null"
       ],
-      "description": "Run environment: prod (production network), test (testnet), dry_run (simulated live trading).",
+      "description": "Run environment: prod (production network), test (the trading venues' testnet, sandbox or demo trading: real orders on the test environment with the accounts.\u003cname\u003e.test credentials; klines still come from production), dry_run (simulated live trading).",
       "default": "dry_run",
       "enum": [
         "prod",

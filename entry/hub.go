@@ -28,8 +28,8 @@ func publicHubSnapshot(snapshot *config.Spec) (*config.Spec, error) {
 		return nil, errors.New("hub: configuration is required")
 	}
 	cfg := snapshot.View()
-	if cfg.Env != core.RunEnvProd && cfg.Env != core.RunEnvDryRun {
-		return nil, errors.New("hub: only prod and dry_run environments are supported; backtests execute in process")
+	if !core.RealEnv(cfg.Env) && cfg.Env != core.RunEnvDryRun {
+		return nil, errors.New("hub: only prod, test and dry_run environments are supported; backtests execute in process")
 	}
 	if len(cfg.Markets) == 0 {
 		return nil, errors.New("hub: `markets` is required")

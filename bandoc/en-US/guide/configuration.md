@@ -778,7 +778,7 @@ The tables below are generated from the configuration struct tags (`config/types
 | Key | Type | Default | Constraint | Description |
 | --- | --- | --- | --- | --- |
 | `name` | string |  |  | Robot name, used to tell robots apart in notifications. |
-| `env` | string | dry_run | `prod` / `test` / `dry_run` | Run environment: prod (production network), test (testnet), dry_run (simulated live trading). |
+| `env` | string | dry_run | `prod` / `test` / `dry_run` | Run environment: prod (production network), test (the trading venues' testnet, sandbox or demo trading: real orders on the test environment with the accounts.&lt;name>.test credentials; klines still come from production), dry_run (simulated live trading). |
 | `leverage` | number |  | >= 0 | Leverage multiple; only margined (contract) markets use it. |
 | `margin_mode` | string |  |  | Contract margin mode: cross (default) or isolated; accounts.&lt;name>.margin_mode and markets.&lt;label>.margin_mode override it; spot ignores it. |
 | `limit_vol_secs` | integer | 10 | >= 0 | Expiry in seconds of the order-book price taken by volume. |

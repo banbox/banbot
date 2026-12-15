@@ -36,7 +36,7 @@ func newEntryRuntime(process *runtime.Process, mode string, startAt int64, id en
 		Config:  cfg,
 		DataDir: id.dataDir,
 		Mode:    mode,
-		Env:     core.RunEnvTest,
+		Env:     core.RunEnvDryRun,
 		StartAt: startAt,
 		Markets: exgmarket.MarketsOf(id.exchange),
 		Pairs:   id.pairs,
@@ -129,7 +129,7 @@ func TestNewEntryRuntimeUsesExplicitOptionsAndLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	refs := rt.Core.MarketRefs()
-	if rt.Core.Mode() != core.ModeLive || rt.Core.EnvKind() != core.EnvTest || len(refs) != 1 ||
+	if rt.Core.Mode() != core.ModeLive || rt.Core.EnvKind() != core.EnvDryRun || len(refs) != 1 ||
 		refs[0].DataVenue != "explicitvenue" || refs[0].TradeVenue != "explicitvenue" ||
 		refs[0].Type != banexg.MarketLinear || len(rt.Core.AdmissionPairs()) != 0 {
 		t.Fatalf("runtime options were not explicit: %#v", rt.Core)

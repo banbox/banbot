@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	"github.com/banbox/banbot/biz"
-	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/execution/store"
@@ -136,8 +135,8 @@ func (p *Process) bindFencedAccounts(runtime *Runtime, exchange banexg.Venue, op
 	if options.VenueSessionIdentity == "" {
 		return nil, nil, errors.New("runtime: fenced sender requires stable session identity and absolute shared lease directory")
 	}
-	if runtime.Core.EnvKind() != core.EnvProd || runtime.Config.View() == nil {
-		return nil, nil, errors.New("runtime: fenced sender requires explicit production account configuration")
+	if !runtime.Core.EnvKind().Real() || runtime.Config.View() == nil {
+		return nil, nil, errors.New("runtime: fenced sender requires explicit production or test account configuration")
 	}
 	domains := map[string]bool{}
 	for _, domain := range runtime.Config.View().QuoteCurrencies() {

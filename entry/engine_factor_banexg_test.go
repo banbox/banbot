@@ -83,9 +83,14 @@ func TestDefaultFactorLiveBindingRejectsIncorrectEconomicUnitsAndRetainsFields(t
 	if row.Series.Values["text"] != "extra" {
 		t.Fatal("live mapper retained mutable caller map")
 	}
-	snapshot = config.NewSpec(&config.Config{Env: "test", Markets: config.SingleMarket("crypto", "venue", "linear")})
+	snapshot = config.NewSpec(&config.Config{Env: "dry_run", Markets: config.SingleMarket("crypto", "venue", "linear")})
 	if _, err := factory(context.Background(), exchange, snapshot, c); err == nil {
-		t.Fatal("test environment admitted")
+		t.Fatal("dry_run admitted by the real-account binding")
+	}
+	snapshot = config.NewSpec(&config.Config{Env: "test", Markets: config.SingleMarket("crypto", "venue", "linear")})
+	binding, err = factory(context.Background(), exchange, snapshot, c)
+	if err != nil || binding.Account.VenueSessionIdentity != "venue/test" {
+		t.Fatalf("the test environment binds its own account identity: %+v %v", binding.Account, err)
 	}
 }
 

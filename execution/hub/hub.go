@@ -85,12 +85,17 @@ func NewHub(factory HubAccountFactory) (*Hub, error) {
 	return &Hub{ctx: ctx, cancel: cancel, factory: factory, accounts: map[ledger.AccountKey]*hubAccount{}}, nil
 }
 
+// ValidEnv reports whether env names an environment a Hub account lives in: prod, test (the venue's test
+// environment) or dry_run (the paper account). The environment is part of the registration, so a test account and
+// a prod account never share a registration.
+func ValidEnv(env string) bool { return env == "prod" || env == "test" || env == "dry_run" }
+
 func hubRegistrationHash(request HubAccountRegistration) ([32]byte, error) {
 	if err := request.Account.Validate(); err != nil {
 		return [32]byte{}, err
 	}
-	if request.Env != "prod" && request.Env != "dry_run" {
-		return [32]byte{}, errors.New("execution: hub only accepts prod and dry_run accounts")
+	if !ValidEnv(request.Env) {
+		return [32]byte{}, errors.New("execution: hub only accepts prod, test and dry_run accounts")
 	}
 	// Normalize object ordering and whitespace without rounding numeric values.
 	var configuration any

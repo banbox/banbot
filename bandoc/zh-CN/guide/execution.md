@@ -27,7 +27,7 @@
 
 ## 配置与启动
 
-1. 准备市场/数据库基础配置和已编译策略。默认 Hub 接受 `prod`/`dry_run` 账户；每个账户交易一个场所会话并以一种币种结算。现货、股票、线性与反向合约按品种注册；不支持 testnet、实盘期权与实物交割合约。
+1. 准备市场/数据库基础配置和已编译策略。默认 Hub 接受 `prod`/`test`/`dry_run` 账户；每个账户交易一个场所会话并以一种币种结算。现货、股票、线性与反向合约按品种注册；不支持实盘期权与实物交割合约。
 2. 在机器人配置中声明稳定策略 `id`、`account` 和同账户策略的 `capital_weight`。配置正的 `wallet_amounts`、`execution.margin_rate`（大于 0 且不超过 1）、`max_account_margin`、`max_virtual_gross` 和 `strategy_gross_limit`。资本分配不是向交易所充值，也不能超过可分配账户资金。
 3. 配置 `execution.instruments`，以 SID 为键，逐项提供 `id`、`version`、`valuation`（`spot`、`linear_perpetual`、`linear_future`、`inverse_perpetual`、`inverse_future`）、`settlement_currency`、`quantity_step`、`price_tick`、`contract_size`、`money_scale`，以及最小下单量 `min_steps`（以 `quantity_step` 为单位的步数）和最小名义额 `min_notional`。纯时序的 instrument ID 为标准 symbol；因子的 SIDMap 必须与 instrument 对应。单位、版本和精度须与 banexg 标准市场元数据一致，不要复制其他品种的数值。注册时会与公开市场元数据比对：单位和精度须一致，`min_steps`、`min_notional` 不得低于交易所要求，否则拒绝启动。
 4. 在主机和所有可能发送同一物理账户的进程中使用相同绝对 `execution.sender_lease_dir`。生产 Hub 必须显式配置；不同目录的锁不能防止重复发送。切换前先停止并迁移旧发送方，不可并行启动新 owner。

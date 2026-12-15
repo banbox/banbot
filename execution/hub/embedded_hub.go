@@ -37,11 +37,11 @@ type EmbeddedHub struct {
 	once   sync.Once
 }
 
-// NewEmbeddedHub registers account as a production Hub account. tick must be
-// positive; the tick does nothing until the account is reconciled.
-func NewEmbeddedHub(parent context.Context, account *accountpkg.SharedAccount, tick time.Duration) (*EmbeddedHub, error) {
-	if parent == nil || account == nil || tick <= 0 {
-		return nil, errors.New("execution: embedded hub needs a context, an account and a positive tick")
+// NewEmbeddedHub registers account as a real Hub account of env ("prod", or "test" for the venue's test
+// environment). tick must be positive; the tick does nothing until the account is reconciled.
+func NewEmbeddedHub(parent context.Context, env string, account *accountpkg.SharedAccount, tick time.Duration) (*EmbeddedHub, error) {
+	if parent == nil || account == nil || tick <= 0 || env != "prod" && env != "test" {
+		return nil, errors.New("execution: embedded hub needs a context, a prod or test environment, an account and a positive tick")
 	}
 	hub, err := NewHub(func(context.Context, HubAccountRegistration) (HubAccountBinding, error) {
 		// Ownership stays with the caller: shutting the hub down closes nothing.
@@ -51,7 +51,7 @@ func NewEmbeddedHub(parent context.Context, account *accountpkg.SharedAccount, t
 		return nil, err
 	}
 	hub.SetPendingFeedAdmission(func(context.Context, HubPendingFeed) error { return nil })
-	if err := hub.Register(parent, HubAccountRegistration{Account: account.AccountKey(), Env: "prod", Configuration: json.RawMessage(`{"embedded":true}`)}); err != nil {
+	if err := hub.Register(parent, HubAccountRegistration{Account: account.AccountKey(), Env: env, Configuration: json.RawMessage(`{"embedded":true}`)}); err != nil {
 		return nil, errors.Join(err, hub.Close())
 	}
 	ctx, cancel := context.WithCancel(parent)
