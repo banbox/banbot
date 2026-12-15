@@ -10,9 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"slices"
 
-	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/hub"
 	"github.com/banbox/banbot/execution/ledger"
@@ -21,26 +19,31 @@ import (
 
 const hubHostManifestName = "host-declaration-v1.json"
 
-// The declaration deliberately has no credential field. A reconnecting robot
-// supplies credentials; the host retains the original ownership/universe even
-// when that initial robot is offline.
+// hubHostDeclaration is the host's public copy of the declaration the account's ledger is registered with. It has
+// no credential field: a reconnecting robot supplies credentials; the host retains the registered ownership and
+// universe even when the robot that declared them is offline.
+//
+// The ledger holds the authoritative record (account.RegistrationRecord, the same JSON); this file is written before
+// the ledger changes, so it is never behind the ledger. It binds nothing until the ledger has been bootstrapped: a
+// start that fails before that (the balance does not cover the declared capital) replaces it at the next start. When
+// the file and the ledger's record differ, the ledger wins and the file is rewritten from it.
 type hubHostDeclaration struct {
-	Version     int
+	Version int
+	// Revision counts the amendments of the registration; 1 is the declaration the account was created with.
+	Revision    int64
 	Account     ledger.AccountKey
 	Env         string
 	Exchange    string
 	Instruments []venue.BanexgInstrument
 	Markets     map[string]HubInstrumentMarket `json:",omitempty"`
 	Capital     map[ledger.StrategyID]dnum.Dec
-	// AccountCapital is a bootstrap input like Capital (not part of the baseline a second robot is compared with).
+	// AccountCapital is the account capital the robot declares (zero = none).
 	AccountCapital                     dnum.Dec
 	Risk                               ledger.PortfolioRisk
 	Takeover                           ledger.StrategyID
 	PaperCash, PaperFee, PaperSlippage dnum.Dec
-	// PositionMode and PaperFunding are part of the account's immutable baseline: a second robot (or a restart)
-	// that registers the account with another position-mode policy or paper funding policy is refused.
-	PositionMode string `json:",omitempty"`
-	PaperFunding string `json:",omitempty"`
+	PositionMode                       string `json:",omitempty"`
+	PaperFunding                       string `json:",omitempty"`
 }
 
 func hubAccountDirectory(root string, key ledger.AccountKey) string {
@@ -52,162 +55,131 @@ func (d hubHostDeclaration) config() HubAccountConfig {
 	return HubAccountConfig{Exchange: d.Exchange, Instruments: d.Instruments, Markets: d.Markets, Capital: d.Capital, AccountCapital: d.AccountCapital, Risk: d.Risk, Takeover: d.Takeover, PaperCash: d.PaperCash, PaperFee: d.PaperFee, PaperSlippage: d.PaperSlippage, PositionMode: d.PositionMode, PaperFunding: d.PaperFunding}
 }
 
-func readHubHostDeclaration(root string, request hub.HubAccountRegistration) (HubAccountConfig, error) {
-	path := filepath.Join(hubAccountDirectory(root, request.Account), hubHostManifestName)
-	info, err := os.Lstat(path)
-	if err != nil {
-		return HubAccountConfig{}, err
-	}
-	if !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 {
-		return HubAccountConfig{}, errors.New("hub: host declaration must be a private regular file")
-	}
-	body, err := os.ReadFile(path)
-	if err != nil {
-		return HubAccountConfig{}, err
-	}
+func newHubHostDeclaration(request hub.HubAccountRegistration, c HubAccountConfig, revision int64) hubHostDeclaration {
+	return hubHostDeclaration{Version: 1, Revision: revision, Account: request.Account, Env: request.Env, Exchange: c.Exchange, Instruments: c.Instruments, Markets: c.Markets, Capital: c.Capital, AccountCapital: c.AccountCapital, Risk: c.Risk, Takeover: c.Takeover, PaperCash: c.PaperCash, PaperFee: c.PaperFee, PaperSlippage: c.PaperSlippage, PositionMode: c.PositionMode, PaperFunding: c.PaperFunding}
+}
+
+// decodeHubHostDeclaration parses a declaration body and checks it belongs to the account.
+func decodeHubHostDeclaration(body []byte, request hub.HubAccountRegistration) (hubHostDeclaration, error) {
 	var declaration hubHostDeclaration
 	decoder := json.NewDecoder(bytes.NewReader(body))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&declaration); err != nil {
-		return HubAccountConfig{}, fmt.Errorf("hub: invalid host declaration: %w", err)
+		return declaration, fmt.Errorf("hub: invalid host declaration: %w", err)
 	}
 	if err := decoder.Decode(new(any)); err != io.EOF {
-		return HubAccountConfig{}, errors.New("hub: trailing host declaration data")
+		return declaration, errors.New("hub: trailing host declaration data")
 	}
 	if declaration.Version != 1 || declaration.Account != request.Account || declaration.Env != request.Env {
-		return HubAccountConfig{}, errors.New("hub: host declaration identity mismatch")
+		return declaration, errors.New("hub: host declaration identity mismatch")
 	}
-	return declaration.config(), nil
+	return declaration, nil
 }
 
-// Validate the immutable account baseline before creating a venue or allocating
-// a contributor. Strategy additions remain an atomic ledger admission afterward.
-func validateHubHostRegistration(initial, incoming HubAccountConfig) error {
-	for _, unit := range incoming.Instruments {
-		if !slices.ContainsFunc(initial.Instruments, func(host venue.BanexgInstrument) bool {
-			return host.Symbol == unit.Symbol && sameFactorInstrument(host.Instrument, unit.Instrument)
-		}) {
-			return errors.New("hub: additional robot requires host instrument expansion")
-		}
-		if initial.Markets[unit.Symbol] != incoming.Markets[unit.Symbol] {
-			return errors.New("hub: additional robot declares another market for a host instrument")
-		}
+// readHubHostDeclaration reads the declaration file of the account; os.ErrNotExist when there is none.
+func readHubHostDeclaration(root string, request hub.HubAccountRegistration) (hubHostDeclaration, error) {
+	path := filepath.Join(hubAccountDirectory(root, request.Account), hubHostManifestName)
+	info, err := os.Lstat(path)
+	if err != nil {
+		return hubHostDeclaration{}, err
 	}
-	baseline := func(c HubAccountConfig) ([]byte, error) {
-		c.Credential = nil
-		c.Capital, c.AccountCapital = nil, dnum.Zero
-		c.Instruments, c.Markets = nil, nil
-		c.Risk.StrategyGrossLimits = nil
-		// "" is the documented default of both settings: compare the effective values, not the spelling
-		if c.PositionMode == "" {
-			c.PositionMode = config.PositionModeOneWay
-		}
-		if c.PaperFunding == "" {
-			c.PaperFunding = config.FundingVenueRate
-		}
-		return json.Marshal(c)
+	if !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 {
+		return hubHostDeclaration{}, errors.New("hub: host declaration must be a private regular file")
 	}
-	want, err := baseline(initial)
+	body, err := os.ReadFile(path)
+	if err != nil {
+		return hubHostDeclaration{}, err
+	}
+	return decodeHubHostDeclaration(body, request)
+}
+
+// writeHubHostDeclaration atomically replaces the declaration file: a fsynced private temporary file is renamed
+// over it and the directory entry is synced, so a crash leaves the old or the new file, never a partial one.
+func writeHubHostDeclaration(root string, request hub.HubAccountRegistration, declaration hubHostDeclaration) error {
+	directory := hubAccountDirectory(root, request.Account)
+	if err := os.MkdirAll(directory, 0700); err != nil {
+		return err
+	}
+	body, err := json.Marshal(declaration)
 	if err != nil {
 		return err
 	}
-	got, err := baseline(incoming)
-	if err != nil || string(want) != string(got) {
-		return errors.New("hub: immutable account registration baseline mismatch")
+	file, err := os.CreateTemp(directory, ".host-declaration-*")
+	if err != nil {
+		return err
 	}
-	for id, capital := range incoming.Capital {
-		if original, exists := initial.Capital[id]; exists && (!original.Equal(capital) || !initial.Risk.StrategyGrossLimits[id].Equal(incoming.Risk.StrategyGrossLimits[id])) {
-			return errors.New("hub: immutable bootstrap strategy registration mismatch")
+	temporary := file.Name()
+	defer os.Remove(temporary)
+	if _, err = file.Write(body); err == nil {
+		err = file.Sync()
+	}
+	if err = errors.Join(err, file.Close()); err != nil {
+		return err
+	}
+	if err := os.Rename(temporary, filepath.Join(directory, hubHostManifestName)); err != nil {
+		return err
+	}
+	return syncHubDirectories(directory)
+}
+
+// syncHubDirectories syncs the account directory and its parent (a newly created account directory's entry).
+func syncHubDirectories(directory string) error {
+	for _, path := range []string{directory, filepath.Dir(directory)} {
+		dir, err := os.Open(path)
+		if err != nil {
+			return err
+		}
+		if err := errors.Join(dir.Sync(), dir.Close()); err != nil {
+			return err
 		}
 	}
 	return nil
 }
 
-// loadOrCreateHubHostConfig commits the initial public declaration before any
-// venue/account creation. Link publishes a fsynced private temp file without
-// replacing a declaration created by a competing host.
-func loadOrCreateHubHostConfig(ctx context.Context, root string, request hub.HubAccountRegistration, incoming HubAccountConfig) (HubAccountConfig, error) {
+// removeHubHostDeclaration drops the declaration of an account whose ledger was never bootstrapped.
+func removeHubHostDeclaration(root string, request hub.HubAccountRegistration) error {
+	err := os.Remove(filepath.Join(hubAccountDirectory(root, request.Account), hubHostManifestName))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return syncHubDirectories(hubAccountDirectory(root, request.Account))
+}
+
+// loadHubHostDeclaration prepares the account directory (private, created on first use) and reads the declaration
+// file when there is one (nil when there is none). It decides nothing about the declaration: whether it binds is the
+// ledger's state (hubSession.openRegistration).
+func loadHubHostDeclaration(ctx context.Context, root string, request hub.HubAccountRegistration, incoming HubAccountConfig) (*hubHostDeclaration, error) {
 	if err := ctx.Err(); err != nil {
-		return HubAccountConfig{}, err
+		return nil, err
 	}
 	directory := hubAccountDirectory(root, request.Account)
 	if err := os.MkdirAll(directory, 0700); err != nil {
-		return HubAccountConfig{}, err
+		return nil, err
 	}
 	info, err := os.Lstat(directory)
 	if err != nil {
-		return HubAccountConfig{}, err
+		return nil, err
 	}
 	if !info.IsDir() || info.Mode().Perm()&0077 != 0 {
-		return HubAccountConfig{}, errors.New("hub: account declaration directory must be private")
+		return nil, errors.New("hub: account declaration directory must be private")
 	}
-	initial, err := readHubHostDeclaration(root, request)
+	declaration, err := readHubHostDeclaration(root, request)
 	if errors.Is(err, os.ErrNotExist) {
-		// Never promote the first reconnecting subset into the initial owner of an
-		// existing ledger. Its omitted strategies may still own active protection.
-		ledger, statErr := os.Lstat(filepath.Join(directory, "ledger.db"))
-		if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
-			return HubAccountConfig{}, statErr
-		}
-		if statErr == nil && (!ledger.Mode().IsRegular() || ledger.Size() != 0) {
-			return HubAccountConfig{}, errors.New("hub: existing ledger has no initial host declaration; refusing inferred ownership")
-		}
-		declaration := hubHostDeclaration{Version: 1, Account: request.Account, Env: request.Env, Exchange: incoming.Exchange, Instruments: incoming.Instruments, Markets: incoming.Markets, Capital: incoming.Capital, AccountCapital: incoming.AccountCapital, Risk: incoming.Risk, Takeover: incoming.Takeover, PaperCash: incoming.PaperCash, PaperFee: incoming.PaperFee, PaperSlippage: incoming.PaperSlippage, PositionMode: incoming.PositionMode, PaperFunding: incoming.PaperFunding}
-		body, marshalErr := json.Marshal(declaration)
-		if marshalErr != nil {
-			return HubAccountConfig{}, marshalErr
-		}
-		file, createErr := os.CreateTemp(directory, ".host-declaration-*")
-		if createErr != nil {
-			return HubAccountConfig{}, createErr
-		}
-		temporary := file.Name()
-		defer os.Remove(temporary)
-		if _, err = file.Write(body); err == nil {
-			err = file.Sync()
-		}
-		err = errors.Join(err, file.Close())
-		if err != nil {
-			return HubAccountConfig{}, err
-		}
-		if err := ctx.Err(); err != nil {
-			return HubAccountConfig{}, err
-		}
-		err = os.Link(temporary, filepath.Join(directory, hubHostManifestName))
-		if err != nil && !errors.Is(err, os.ErrExist) {
-			return HubAccountConfig{}, err
-		}
-		initial, err = readHubHostDeclaration(root, request)
+		return nil, nil
 	}
 	if err != nil {
-		return HubAccountConfig{}, err
+		return nil, err
 	}
-	// Run normal validation on the full declaration, using only this request's
-	// ephemeral credentials. Corrupt/partial declarations cannot weaken risk.
-	initial.Credential = incoming.Credential
+	// Run normal validation on the full declaration, using only this request's ephemeral credentials: a corrupt or
+	// partial declaration cannot weaken risk.
+	checked := declaration.config()
+	checked.Credential = incoming.Credential
 	restored := request
-	restored.Configuration, err = json.Marshal(initial)
-	if err != nil {
-		return HubAccountConfig{}, err
+	if restored.Configuration, err = json.Marshal(checked); err != nil {
+		return nil, err
 	}
-	initial, err = decodeHubAccountConfig(restored)
-	if err != nil {
-		return HubAccountConfig{}, err
+	if _, err = decodeHubAccountConfig(restored); err != nil {
+		return nil, err
 	}
-	if err := validateHubHostRegistration(initial, incoming); err != nil {
-		return HubAccountConfig{}, err
-	}
-	// Include the parent entry for a newly created account directory. Also
-	// retry these durability barriers when an earlier sync failed after link.
-	for _, path := range []string{directory, filepath.Dir(directory)} {
-		dir, err := os.Open(path)
-		if err != nil {
-			return HubAccountConfig{}, err
-		}
-		err = errors.Join(dir.Sync(), dir.Close())
-		if err != nil {
-			return HubAccountConfig{}, err
-		}
-	}
-	return initial, nil
+	return &declaration, nil
 }

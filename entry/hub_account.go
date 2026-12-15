@@ -57,6 +57,8 @@ type HubAccountConfig struct {
 	// PaperFunding is the dry_run funding policy (config.FundingVenueRate / config.FundingExplicitZero); ""
 	// is venue-rate. Only a dry_run account with perpetual instruments has funding.
 	PaperFunding string `json:",omitempty"`
+	// Origin names who registers (OS user and host): the audit entry of an amendment records it.
+	Origin string `json:",omitempty"`
 }
 
 // HubInstrumentMarket is what a robot declares about the market of one registered instrument.
@@ -195,10 +197,11 @@ func newHubAccountFactory(root, leaseDir string, netDisabled, noLifecycle bool) 
 // registry): how tests put fake brokers behind a Hub.
 func newHubAccountFactoryWith(root, leaseDir string, netDisabled, noLifecycle bool, newVenue func(string, map[string]interface{}) (banexg.Venue, *errs.Error)) hub.HubAccountFactory {
 	return func(ctx context.Context, request hub.HubAccountRegistration) (binding hub.HubAccountBinding, result error) {
-		c, err := planHubAccount(ctx, root, leaseDir, newVenue != nil, request)
+		plan, err := planHubAccount(ctx, root, leaseDir, newVenue != nil, request)
 		if err != nil {
 			return binding, err
 		}
+		c := plan.Config
 		markets, exchange, err := openHubVenue(request, c, netDisabled, newVenue)
 		if err != nil {
 			return binding, err
@@ -219,10 +222,10 @@ func newHubAccountFactoryWith(root, leaseDir string, netDisabled, noLifecycle bo
 		}
 		borrow := s.account.Borrow()
 		defer borrow.Release()
-		if err := s.startupHubAccount(ctx, borrow, adapter, c); err != nil {
+		if err := s.startupHubAccount(ctx, borrow, adapter, root, request, plan); err != nil {
 			return binding, err
 		}
-		additional, err := s.runHubAccount(ctx, request, c, exchange, adapter)
+		additional, err := s.runHubAccount(ctx, root, request, c, exchange, adapter)
 		if err != nil {
 			return binding, err
 		}
@@ -231,22 +234,40 @@ func newHubAccountFactoryWith(root, leaseDir string, netDisabled, noLifecycle bo
 }
 
 // planHubAccount validates the registration and host config before any venue is built.
-func planHubAccount(ctx context.Context, root, leaseDir string, customVenue bool, request hub.HubAccountRegistration) (HubAccountConfig, error) {
+func planHubAccount(ctx context.Context, root, leaseDir string, customVenue bool, request hub.HubAccountRegistration) (hubPlan, error) {
 	c, err := decodeHubAccountConfig(request)
+	plan := hubPlan{Config: c, Incoming: c}
 	if err != nil {
-		return c, err
+		return plan, err
 	}
 	if core.RealEnv(request.Env) && !filepath.IsAbs(leaseDir) {
-		return c, fmt.Errorf("hub: %s requires an explicit absolute sender lease directory shared with the stopped robot owner", envLabel(request.Env))
+		return plan, fmt.Errorf("hub: %s requires an explicit absolute sender lease directory shared with the stopped robot owner", envLabel(request.Env))
 	}
 	if core.RealEnv(request.Env) && !customVenue {
 		// the credential fields a venue needs are the venue's own declaration (banexg descriptor); the
 		// message names fields only, never values
 		if credErr := config.CheckCredentials(c.Exchange, c.Credential.Secret(c.Exchange, request.Env)); credErr != nil {
-			return c, fmt.Errorf("hub: %s credentials: %w", envLabel(request.Env), credErr)
+			return plan, fmt.Errorf("hub: %s credentials: %w", envLabel(request.Env), credErr)
 		}
 	}
-	return loadOrCreateHubHostConfig(ctx, root, request, c)
+	return planHubDeclaration(ctx, root, request, c)
+}
+
+// planHubDeclaration reads the declaration file of the account and derives what the host builds from.
+func planHubDeclaration(ctx context.Context, root string, request hub.HubAccountRegistration, c HubAccountConfig) (hubPlan, error) {
+	plan := hubPlan{Config: c, Incoming: c}
+	var err error
+	if plan.File, err = loadHubHostDeclaration(ctx, root, request, c); err != nil {
+		return plan, err
+	}
+	if plan.File != nil {
+		// the host builds from the registered universe as the amendment will leave it (an amendment the rules refuse
+		// fails at start, before anything trades)
+		merged := diffRegistration(plan.File.config(), c, registrationBind).Result
+		merged.Credential, merged.Origin = c.Credential, c.Origin
+		plan.Config = merged
+	}
+	return plan, nil
 }
 
 // openHubVenue builds the markets and the trade exchange. One Hub account owns the session of ONE broker: a
@@ -381,7 +402,10 @@ func (s *hubSession) openHubAccount(ctx context.Context, root, leaseDir string, 
 		return nil, mkdirErr
 	}
 	if request.Env == core.RunEnvDryRun {
-		adapter, err = venue.NewDurablePaperAdapter(c.PaperCash, c.PaperFee, c.PaperSlippage, venue.PaperBidAsk)
+		var paper *venue.PaperAdapter
+		if paper, err = venue.NewDurablePaperAdapter(c.PaperCash, c.PaperFee, c.PaperSlippage, venue.PaperBidAsk); err == nil {
+			adapter = paper.Amendable() // its cash and costs follow the registration's amendments
+		}
 	} else {
 		adapter, err = venue.NewBanexgAdapter(ctx, exchange, venue.BanexgAdapterConfig{Account: request.Account, Instruments: c.Instruments, Transport: venue.NewBanexgTransport()})
 	}
@@ -400,26 +424,36 @@ func (s *hubSession) openHubAccount(ctx context.Context, root, leaseDir string, 
 	return adapter, nil
 }
 
-// startupHubAccount registers risk, bootstraps capital and runs the startup recovery/reconcile sequence.
-func (s *hubSession) startupHubAccount(ctx context.Context, borrow *account.SharedAccountBorrow, adapter ledger.ExecutionAdapter, c HubAccountConfig) error {
-	if err := borrow.RegisterRiskPolicy("hub-v1", c.Risk); err != nil {
+// startupHubAccount settles what the account is registered with, registers its risk policy, bootstraps the capital
+// of a new ledger and runs the startup recovery/reconcile sequence. A declaration that differs from the registered one
+// is amended after the recovery has brought the ledger to the venue's state (the rules decide against it) and before
+// the venue leverage is applied and the ledger is reconciled.
+func (s *hubSession) startupHubAccount(ctx context.Context, borrow *account.SharedAccountBorrow, adapter ledger.ExecutionAdapter, root string, request hub.HubAccountRegistration, plan hubPlan) error {
+	registered, revision, err := registerHubAccount(ctx, borrow, root, request, plan)
+	if err != nil {
 		return err
 	}
 	// RegisterAccountQuotes is installed by the market stream below. Startup
 	// inventory recovery does not synthesize prices or adopt raw positions.
-	if err := borrow.BootstrapDeclaredCapital(ctx, c.Capital, c.AccountCapital, time.Now().UnixMilli()); err != nil {
-		return err
-	}
 	if err := borrow.RecoverStartupOrders(ctx, s.journal); err != nil {
 		return err
 	}
-	if live, ok := adapter.(*venue.BanexgAdapter); ok {
-		if err := live.ApplyLeverage(ctx); err != nil {
+	live, isLive := adapter.(*venue.BanexgAdapter)
+	if isLive {
+		if err := live.RecoverCash(ctx, borrow); err != nil {
 			return err
 		}
 	}
-	if live, ok := adapter.(*venue.BanexgAdapter); ok {
-		if err := live.RecoverCash(ctx, borrow); err != nil {
+	if registered != nil {
+		if _, err := amendHubRegistration(ctx, borrow, root, request, *registered, revision, plan.Incoming, registrationBind); err != nil {
+			return err
+		}
+	}
+	if err := syncHubRegistrationAudit(ctx, borrow, hubAccountDirectory(root, request.Account)); err != nil {
+		return err
+	}
+	if isLive {
+		if err := live.ApplyLeverage(ctx); err != nil {
 			return err
 		}
 	}
@@ -427,7 +461,7 @@ func (s *hubSession) startupHubAccount(ctx context.Context, borrow *account.Shar
 }
 
 // runHubAccount starts the market stream, the additional registration and the settlement host.
-func (s *hubSession) runHubAccount(ctx context.Context, request hub.HubAccountRegistration, c HubAccountConfig, exchange banexg.Venue, adapter ledger.ExecutionAdapter) (func(context.Context, hub.HubAccountRegistration) error, error) {
+func (s *hubSession) runHubAccount(ctx context.Context, root string, request hub.HubAccountRegistration, c HubAccountConfig, exchange banexg.Venue, adapter ledger.ExecutionAdapter) (func(context.Context, hub.HubAccountRegistration) error, error) {
 	strategies := map[ledger.StrategyID]bool{}
 	for id := range c.Capital {
 		strategies[id] = true
@@ -443,10 +477,7 @@ func (s *hubSession) runHubAccount(ctx context.Context, request hub.HubAccountRe
 	if err != nil {
 		return nil, err
 	}
-	additional := hubAdditionalRegistration(s.account, c)
-	if err := additional(ctx, request); err != nil {
-		return nil, err
-	}
+	additional := hubAdditionalRegistration(root, s.account)
 	// The Hub's own settlement host is the wall-clock fallback for the always-open instruments: it applies
 	// through the same path as the events the strategy processes ship (SharedAccountBorrow.ApplySettle,
 	// `/v1/settle-event`), under the same deterministic event identities, so whichever emitter is first

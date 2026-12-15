@@ -39,7 +39,8 @@ func TestHubAdditionalRobotRegistrationPreservesAccountBaseline(t *testing.T) {
 	if err := borrow.RegisterRiskPolicy("hub-v1", initial.Risk); err != nil {
 		t.Fatal(err)
 	}
-	if err := borrow.BootstrapCapital(ctx, initial.Capital, time.Now().UnixMilli()); err != nil {
+	declaration, _ := json.Marshal(newHubHostDeclaration(request, initial, 1))
+	if err := borrow.BootstrapRegistered(ctx, initial.Capital, dnum.Zero, time.Now().UnixMilli(), account.RegistrationRecord{Revision: 1, Declaration: declaration}); err != nil {
 		t.Fatal(err)
 	}
 	if err := borrow.RegisterAccountQuotes([]ledger.Instrument{initial.Instruments[0].Instrument}, func(_ context.Context, _ string, now int64) (ledger.VisibleQuote, error) {
@@ -53,7 +54,7 @@ func TestHubAdditionalRobotRegistrationPreservesAccountBaseline(t *testing.T) {
 	created := 0
 	hub, err := hubpkg.NewHub(func(context.Context, hubpkg.HubAccountRegistration) (hubpkg.HubAccountBinding, error) {
 		created++
-		return hubpkg.HubAccountBinding{Account: service, Shutdown: func() error { return nil }, RegisterAdditional: hubAdditionalRegistration(service, initial)}, nil
+		return hubpkg.HubAccountBinding{Account: service, Shutdown: func() error { return nil }, RegisterAdditional: hubAdditionalRegistration(t.TempDir(), service)}, nil
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -99,9 +100,6 @@ func TestHubAdditionalRobotRegistrationPreservesAccountBaseline(t *testing.T) {
 	for name, mutate := range map[string]func(*HubAccountConfig){
 		"account-risk": func(c *HubAccountConfig) { c.Risk.MaxVirtualGross = dnum.NewFromInt(2000) },
 		"paper-cash":   func(c *HubAccountConfig) { c.PaperCash = dnum.NewFromInt(2000) },
-		"capital": func(c *HubAccountConfig) {
-			c.Capital = map[ledger.StrategyID]dnum.Dec{"second": dnum.NewFromInt(201)}
-		},
 		"universe": func(c *HubAccountConfig) {
 			c.Instruments = slicesCloneHubUnits(c.Instruments)
 			c.Instruments[0].Symbol = "ETH/USDT:USDT"
@@ -112,7 +110,7 @@ func TestHubAdditionalRobotRegistrationPreservesAccountBaseline(t *testing.T) {
 			mutate(&changed)
 			request.Configuration, _ = json.Marshal(changed)
 			if err := second.Register(ctx, request); err == nil {
-				t.Fatal("immutable registration changed")
+				t.Fatal("a Hub that holds the account accepted an account-level change")
 			}
 		})
 	}

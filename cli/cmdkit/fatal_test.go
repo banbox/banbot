@@ -230,3 +230,12 @@ func TestExitCodeTableMatchesDocs(t *testing.T) {
 		}
 	}
 }
+
+// A refused registration change is a configuration problem: the code, the rule and the first field are in the line.
+func TestRegistrationRefusalIsClassified(t *testing.T) {
+	err := fmt.Errorf("hub: %w", &account.RegistrationRefusedError{Changes: []account.RegistrationChange{{Field: "capital[s]", Rule: "registration_capital_lowered", Reason: "holds positions"}}})
+	fatal, status := ClassifyError(err)
+	if fatal.Code != "registration_change_refused" || fatal.Detail != "registration_capital_lowered" || fatal.Field != "capital[s]" || status != ExitConfig {
+		t.Fatal(fatal, status)
+	}
+}

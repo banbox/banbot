@@ -761,3 +761,46 @@ func (a *PaperAdapter) Reports(ctx context.Context) (<-chan account.BanexgStream
 	})
 	return stream, nil
 }
+
+// AmendWith is the simulated venue's side of a registration amendment (account.SimulatedVenue). The cash and cost
+// changes are journaled as one operation; commit posts the ledger side in the same transaction.
+func (a *PaperAdapter) AmendWith(ctx context.Context, change account.PaperAmendment, commit func(ctx context.Context, venueCash dnum.Dec) error) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if change.Fee != nil && change.Fee.IsNegative() || change.Slippage != nil && (change.Slippage.IsNegative() || change.Slippage.GreaterThanOrEqual(dnum.NewFromInt(1))) || !a.cash.Add(change.CashDelta).IsPositive() {
+		return errors.New("execution: invalid paper cash/costs")
+	}
+	if change.Fee != nil || change.Slippage != nil {
+		for _, p := range a.positions {
+			if p.steps != 0 {
+				return account.ErrPaperNotFlat
+			}
+		}
+		for _, order := range a.pending {
+			if order.Open() {
+				return account.ErrPaperNotFlat
+			}
+		}
+	}
+	return a.mutatePaperLocked(ctx, paperOperation{Kind: "amend", Amend: &change}, func(ctx context.Context) error {
+		a.applyAmendLocked(change)
+		return commit(ctx, a.cash)
+	})
+}
+
+func (a *PaperAdapter) applyAmendLocked(change account.PaperAmendment) {
+	a.cash = a.cash.Add(change.CashDelta)
+	if change.Fee != nil {
+		a.fee = *change.Fee
+	}
+	if change.Slippage != nil {
+		a.slip = *change.Slippage
+	}
+}
+
+// Costs are the fee and slippage rates the venue currently charges (they change by an amendment).
+func (a *PaperAdapter) Costs() (fee, slippage dnum.Dec) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.fee, a.slip
+}

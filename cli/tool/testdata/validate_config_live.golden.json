@@ -55,6 +55,17 @@
           "sender_lease_dir": "derived",
           "store": "derived",
           "strategy_gross_limit": "derived"
+        },
+        "registration": {
+          "schema_version": 1,
+          "status": "no_registration",
+          "reason": "this account is not registered yet: the first start registers the configuration as it is",
+          "not_compared": [
+            {
+              "field": "instrument_descriptors",
+              "reason": "tick, step, contract size and rule profile of an instrument come from the venue's market metadata, which is loaded at start; a changed descriptor of a registered instrument is refused then as registration_instrument_changed"
+            }
+          ]
         }
       },
       {
@@ -85,6 +96,17 @@
           "sender_lease_dir": "derived",
           "store": "derived",
           "strategy_gross_limit": "derived"
+        },
+        "registration": {
+          "schema_version": 1,
+          "status": "no_registration",
+          "reason": "this account is not registered yet: the first start registers the configuration as it is",
+          "not_compared": [
+            {
+              "field": "instrument_descriptors",
+              "reason": "tick, step, contract size and rule profile of an instrument come from the venue's market metadata, which is loaded at start; a changed descriptor of a registered instrument is refused then as registration_instrument_changed"
+            }
+          ]
         }
       }
     ],
@@ -132,6 +154,17 @@
           "sender_lease_dir": "derived",
           "store": "derived",
           "strategy_gross_limit": "derived"
+        },
+        "registration": {
+          "schema_version": 1,
+          "status": "no_registration",
+          "reason": "this account is not registered yet: the first start registers the configuration as it is",
+          "not_compared": [
+            {
+              "field": "instrument_descriptors",
+              "reason": "tick, step, contract size and rule profile of an instrument come from the venue's market metadata, which is loaded at start; a changed descriptor of a registered instrument is refused then as registration_instrument_changed"
+            }
+          ]
         }
       },
       {
@@ -162,6 +195,17 @@
           "sender_lease_dir": "derived",
           "store": "derived",
           "strategy_gross_limit": "derived"
+        },
+        "registration": {
+          "schema_version": 1,
+          "status": "no_registration",
+          "reason": "this account is not registered yet: the first start registers the configuration as it is",
+          "not_compared": [
+            {
+              "field": "instrument_descriptors",
+              "reason": "tick, step, contract size and rule profile of an instrument come from the venue's market metadata, which is loaded at start; a changed descriptor of a registered instrument is refused then as registration_instrument_changed"
+            }
+          ]
         }
       }
     ],
@@ -209,6 +253,17 @@
           "sender_lease_dir": "derived",
           "store": "derived",
           "strategy_gross_limit": "derived"
+        },
+        "registration": {
+          "schema_version": 1,
+          "status": "no_registration",
+          "reason": "this account is not registered yet: the first start registers the configuration as it is",
+          "not_compared": [
+            {
+              "field": "instrument_descriptors",
+              "reason": "tick, step, contract size and rule profile of an instrument come from the venue's market metadata, which is loaded at start; a changed descriptor of a registered instrument is refused then as registration_instrument_changed"
+            }
+          ]
         }
       }
     ],
@@ -263,6 +318,17 @@
           "sender_lease_dir": "derived",
           "store": "derived",
           "strategy_gross_limit": "derived"
+        },
+        "registration": {
+          "schema_version": 1,
+          "status": "no_data_dir",
+          "reason": "no data directory: nothing registered can be read",
+          "not_compared": [
+            {
+              "field": "instrument_descriptors",
+              "reason": "tick, step, contract size and rule profile of an instrument come from the venue's market metadata, which is loaded at start; a changed descriptor of a registered instrument is refused then as registration_instrument_changed"
+            }
+          ]
         }
       }
     ],
@@ -317,6 +383,17 @@
           "sender_lease_dir": "derived",
           "store": "derived",
           "strategy_gross_limit": "derived"
+        },
+        "registration": {
+          "schema_version": 1,
+          "status": "no_registration",
+          "reason": "this account is not registered yet: the first start registers the configuration as it is",
+          "not_compared": [
+            {
+              "field": "instrument_descriptors",
+              "reason": "tick, step, contract size and rule profile of an instrument come from the venue's market metadata, which is loaded at start; a changed descriptor of a registered instrument is refused then as registration_instrument_changed"
+            }
+          ]
         }
       },
       {
@@ -347,6 +424,17 @@
           "sender_lease_dir": "derived",
           "store": "derived",
           "strategy_gross_limit": "derived"
+        },
+        "registration": {
+          "schema_version": 1,
+          "status": "no_registration",
+          "reason": "this account is not registered yet: the first start registers the configuration as it is",
+          "not_compared": [
+            {
+              "field": "instrument_descriptors",
+              "reason": "tick, step, contract size and rule profile of an instrument come from the venue's market metadata, which is loaded at start; a changed descriptor of a registered instrument is refused then as registration_instrument_changed"
+            }
+          ]
         }
       }
     ],
@@ -414,6 +502,17 @@
           "sender_lease_dir": "derived",
           "store": "derived",
           "strategy_gross_limit": "derived"
+        },
+        "registration": {
+          "schema_version": 1,
+          "status": "no_registration",
+          "reason": "this account is not registered yet: the first start registers the configuration as it is",
+          "not_compared": [
+            {
+              "field": "instrument_descriptors",
+              "reason": "tick, step, contract size and rule profile of an instrument come from the venue's market metadata, which is loaded at start; a changed descriptor of a registered instrument is refused then as registration_instrument_changed"
+            }
+          ]
         }
       },
       {
@@ -444,6 +543,17 @@
           "sender_lease_dir": "derived",
           "store": "derived",
           "strategy_gross_limit": "derived"
+        },
+        "registration": {
+          "schema_version": 1,
+          "status": "no_registration",
+          "reason": "this account is not registered yet: the first start registers the configuration as it is",
+          "not_compared": [
+            {
+              "field": "instrument_descriptors",
+              "reason": "tick, step, contract size and rule profile of an instrument come from the venue's market metadata, which is loaded at start; a changed descriptor of a registered instrument is refused then as registration_instrument_changed"
+            }
+          ]
         }
       }
     ],
@@ -491,6 +601,17 @@
           "sender_lease_dir": "derived",
           "store": "derived",
           "strategy_gross_limit": "derived"
+        },
+        "registration": {
+          "schema_version": 1,
+          "status": "no_registration",
+          "reason": "this account is not registered yet: the first start registers the configuration as it is",
+          "not_compared": [
+            {
+              "field": "instrument_descriptors",
+              "reason": "tick, step, contract size and rule profile of an instrument come from the venue's market metadata, which is loaded at start; a changed descriptor of a registered instrument is refused then as registration_instrument_changed"
+            }
+          ]
         }
       },
       {
@@ -521,6 +642,17 @@
           "sender_lease_dir": "derived",
           "store": "derived",
           "strategy_gross_limit": "derived"
+        },
+        "registration": {
+          "schema_version": 1,
+          "status": "no_registration",
+          "reason": "this account is not registered yet: the first start registers the configuration as it is",
+          "not_compared": [
+            {
+              "field": "instrument_descriptors",
+              "reason": "tick, step, contract size and rule profile of an instrument come from the venue's market metadata, which is loaded at start; a changed descriptor of a registered instrument is refused then as registration_instrument_changed"
+            }
+          ]
         }
       }
     ],
@@ -568,6 +700,17 @@
           "sender_lease_dir": "derived",
           "store": "derived",
           "strategy_gross_limit": "derived"
+        },
+        "registration": {
+          "schema_version": 1,
+          "status": "no_registration",
+          "reason": "this account is not registered yet: the first start registers the configuration as it is",
+          "not_compared": [
+            {
+              "field": "instrument_descriptors",
+              "reason": "tick, step, contract size and rule profile of an instrument come from the venue's market metadata, which is loaded at start; a changed descriptor of a registered instrument is refused then as registration_instrument_changed"
+            }
+          ]
         }
       }
     ],
@@ -622,6 +765,17 @@
           "sender_lease_dir": "derived",
           "store": "derived",
           "strategy_gross_limit": "derived"
+        },
+        "registration": {
+          "schema_version": 1,
+          "status": "no_registration",
+          "reason": "this account is not registered yet: the first start registers the configuration as it is",
+          "not_compared": [
+            {
+              "field": "instrument_descriptors",
+              "reason": "tick, step, contract size and rule profile of an instrument come from the venue's market metadata, which is loaded at start; a changed descriptor of a registered instrument is refused then as registration_instrument_changed"
+            }
+          ]
         }
       }
     ],
@@ -680,6 +834,17 @@
           "sender_lease_dir": "derived",
           "store": "derived",
           "strategy_gross_limit": "derived"
+        },
+        "registration": {
+          "schema_version": 1,
+          "status": "no_data_dir",
+          "reason": "no data directory: nothing registered can be read",
+          "not_compared": [
+            {
+              "field": "instrument_descriptors",
+              "reason": "tick, step, contract size and rule profile of an instrument come from the venue's market metadata, which is loaded at start; a changed descriptor of a registered instrument is refused then as registration_instrument_changed"
+            }
+          ]
         }
       },
       {
@@ -714,6 +879,17 @@
           "sender_lease_dir": "derived",
           "store": "derived",
           "strategy_gross_limit": "derived"
+        },
+        "registration": {
+          "schema_version": 1,
+          "status": "no_data_dir",
+          "reason": "no data directory: nothing registered can be read",
+          "not_compared": [
+            {
+              "field": "instrument_descriptors",
+              "reason": "tick, step, contract size and rule profile of an instrument come from the venue's market metadata, which is loaded at start; a changed descriptor of a registered instrument is refused then as registration_instrument_changed"
+            }
+          ]
         }
       }
     ],
@@ -774,6 +950,17 @@
           "sender_lease_dir": "derived",
           "store": "derived",
           "strategy_gross_limit": "derived"
+        },
+        "registration": {
+          "schema_version": 1,
+          "status": "no_registration",
+          "reason": "this account is not registered yet: the first start registers the configuration as it is",
+          "not_compared": [
+            {
+              "field": "instrument_descriptors",
+              "reason": "tick, step, contract size and rule profile of an instrument come from the venue's market metadata, which is loaded at start; a changed descriptor of a registered instrument is refused then as registration_instrument_changed"
+            }
+          ]
         }
       }
     ],
@@ -899,6 +1086,17 @@
           "sender_lease_dir": "derived",
           "store": "derived",
           "strategy_gross_limit": "derived"
+        },
+        "registration": {
+          "schema_version": 1,
+          "status": "no_registration",
+          "reason": "this account is not registered yet: the first start registers the configuration as it is",
+          "not_compared": [
+            {
+              "field": "instrument_descriptors",
+              "reason": "tick, step, contract size and rule profile of an instrument come from the venue's market metadata, which is loaded at start; a changed descriptor of a registered instrument is refused then as registration_instrument_changed"
+            }
+          ]
         }
       }
     ],
@@ -946,6 +1144,17 @@
           "sender_lease_dir": "derived",
           "store": "derived",
           "strategy_gross_limit": "derived"
+        },
+        "registration": {
+          "schema_version": 1,
+          "status": "no_registration",
+          "reason": "this account is not registered yet: the first start registers the configuration as it is",
+          "not_compared": [
+            {
+              "field": "instrument_descriptors",
+              "reason": "tick, step, contract size and rule profile of an instrument come from the venue's market metadata, which is loaded at start; a changed descriptor of a registered instrument is refused then as registration_instrument_changed"
+            }
+          ]
         }
       }
     ],
@@ -993,6 +1202,17 @@
           "sender_lease_dir": "derived",
           "store": "derived",
           "strategy_gross_limit": "derived"
+        },
+        "registration": {
+          "schema_version": 1,
+          "status": "no_registration",
+          "reason": "this account is not registered yet: the first start registers the configuration as it is",
+          "not_compared": [
+            {
+              "field": "instrument_descriptors",
+              "reason": "tick, step, contract size and rule profile of an instrument come from the venue's market metadata, which is loaded at start; a changed descriptor of a registered instrument is refused then as registration_instrument_changed"
+            }
+          ]
         }
       }
     ],
@@ -1082,6 +1302,17 @@
           "sender_lease_dir": "derived",
           "store": "derived",
           "strategy_gross_limit": "derived"
+        },
+        "registration": {
+          "schema_version": 1,
+          "status": "no_registration",
+          "reason": "this account is not registered yet: the first start registers the configuration as it is",
+          "not_compared": [
+            {
+              "field": "instrument_descriptors",
+              "reason": "tick, step, contract size and rule profile of an instrument come from the venue's market metadata, which is loaded at start; a changed descriptor of a registered instrument is refused then as registration_instrument_changed"
+            }
+          ]
         }
       }
     ],
@@ -1136,6 +1367,17 @@
           "sender_lease_dir": "derived",
           "store": "derived",
           "strategy_gross_limit": "derived"
+        },
+        "registration": {
+          "schema_version": 1,
+          "status": "no_registration",
+          "reason": "this account is not registered yet: the first start registers the configuration as it is",
+          "not_compared": [
+            {
+              "field": "instrument_descriptors",
+              "reason": "tick, step, contract size and rule profile of an instrument come from the venue's market metadata, which is loaded at start; a changed descriptor of a registered instrument is refused then as registration_instrument_changed"
+            }
+          ]
         }
       }
     ],
@@ -1212,6 +1454,17 @@
           "sender_lease_dir": "derived",
           "store": "derived",
           "strategy_gross_limit": "derived"
+        },
+        "registration": {
+          "schema_version": 1,
+          "status": "no_registration",
+          "reason": "this account is not registered yet: the first start registers the configuration as it is",
+          "not_compared": [
+            {
+              "field": "instrument_descriptors",
+              "reason": "tick, step, contract size and rule profile of an instrument come from the venue's market metadata, which is loaded at start; a changed descriptor of a registered instrument is refused then as registration_instrument_changed"
+            }
+          ]
         }
       }
     ],
@@ -1259,6 +1512,17 @@
           "sender_lease_dir": "derived",
           "store": "derived",
           "strategy_gross_limit": "derived"
+        },
+        "registration": {
+          "schema_version": 1,
+          "status": "no_registration",
+          "reason": "this account is not registered yet: the first start registers the configuration as it is",
+          "not_compared": [
+            {
+              "field": "instrument_descriptors",
+              "reason": "tick, step, contract size and rule profile of an instrument come from the venue's market metadata, which is loaded at start; a changed descriptor of a registered instrument is refused then as registration_instrument_changed"
+            }
+          ]
         }
       }
     ],
@@ -1313,6 +1577,17 @@
           "sender_lease_dir": "derived",
           "store": "derived",
           "strategy_gross_limit": "derived"
+        },
+        "registration": {
+          "schema_version": 1,
+          "status": "no_registration",
+          "reason": "this account is not registered yet: the first start registers the configuration as it is",
+          "not_compared": [
+            {
+              "field": "instrument_descriptors",
+              "reason": "tick, step, contract size and rule profile of an instrument come from the venue's market metadata, which is loaded at start; a changed descriptor of a registered instrument is refused then as registration_instrument_changed"
+            }
+          ]
         }
       }
     ],

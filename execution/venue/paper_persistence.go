@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/execution/store"
@@ -33,9 +34,12 @@ type paperJournalHead struct {
 }
 
 type paperJournal struct {
-	head    paperJournalHead
-	store   *store.Store
-	failure error
+	// amendable: the venue's cash and costs are changed by registration amendments (AmendWith), so a journal made
+	// with other values is not a mismatch: it replays from the configuration it was created with.
+	amendable bool
+	head      paperJournalHead
+	store     *store.Store
+	failure   error
 }
 
 type paperSubmitOperation struct {
@@ -69,9 +73,11 @@ type paperOperation struct {
 	Quote  *paperQuoteOperation  `json:",omitempty"`
 	// Quotes is a batch of non-filling quotes (latest per instrument, sorted by
 	// instrument id) journaled as one operation of kind "quotes".
-	Quotes   []paperQuoteOperation     `json:",omitempty"`
-	Cancel   string                    `json:",omitempty"`
-	Cash     *dnum.Dec                 `json:",omitempty"`
+	Quotes []paperQuoteOperation `json:",omitempty"`
+	Cancel string                `json:",omitempty"`
+	Cash   *dnum.Dec             `json:",omitempty"`
+	// Amend is an account registration amendment of the simulated venue (AmendWith).
+	Amend    *account.PaperAmendment   `json:",omitempty"`
 	Option   *store.OptionExpiry       `json:",omitempty"`
 	Terminal *store.TerminalSettlement `json:",omitempty"`
 	// Liquidity is a fill-size cap (SetLiquidity); Event a ledger event applied to the venue (ApplyBookEvent).
@@ -91,6 +97,16 @@ func NewDurablePaperAdapter(cash, fee, slip dnum.Dec, model PaperFillModel) (*Pa
 	}
 	adapter.journal = &paperJournal{head: paperJournalHead{Version: 1, Config: paperJournalConfig{cash, fee, slip, model}}}
 	return adapter, nil
+}
+
+// Amendable lets the venue's cash and costs follow the account's registration amendments (account.SimulatedVenue
+// AmendWith): an existing journal replays from the configuration it was created with instead of refusing the values
+// this venue was constructed with. Call it before BindStore.
+func (a *PaperAdapter) Amendable() *PaperAdapter {
+	if a.journal != nil {
+		a.journal.amendable = true
+	}
+	return a
 }
 
 func paperJournalOperationName(sequence int64) string {
@@ -153,9 +169,31 @@ func (a *PaperAdapter) bindJournalLocked(store *store.Store) error {
 	}
 	expected, _ := json.Marshal(a.journal.head.Config)
 	actual, _ := json.Marshal(head.Config)
-	if head.Version != 1 || head.Sequence < 0 || string(expected) != string(actual) {
+	if head.Version != 1 || head.Sequence < 0 || head.Config.Model != a.journal.head.Config.Model || !a.journal.amendable && string(expected) != string(actual) {
 		return errors.New("execution: durable paper venue configuration/version mismatch")
 	}
+	if head.Sequence == 0 && a.journal.amendable {
+		// Nothing was ever journaled: while the ledger has no activity either (its first start failed before the
+		// account was bootstrapped) the venue is still being declared, so the head takes the declaration of this
+		// start. Once the ledger has activity the declared cash and costs are changed by an amendment only.
+		snapshot, readErr := store.Snapshot(ctx)
+		if readErr != nil {
+			return readErr
+		}
+		if snapshot.Checkpoint == 0 && len(snapshot.Orders) == 0 && len(snapshot.Lots) == 0 && snapshot.AccountSettledCash.IsZero() {
+			head.Config = a.journal.head.Config
+			body, err = json.Marshal(head)
+			if err == nil {
+				err = store.SaveStrategyCheckpoint(ctx, paperJournalStrategy, paperJournalHeadName, body)
+			}
+			if err != nil {
+				return err
+			}
+		}
+	}
+	// The journal replays from the configuration it was created with; amendments journaled since move the cash
+	// and the costs on from there.
+	a.cash, a.fee, a.slip = head.Config.Cash, head.Config.Fee, head.Config.Slippage
 	// Replay only venue facts committed before acknowledgement. Ledger positions
 	// are deliberately not consulted to synthesize receipts or cost bases.
 	for sequence := int64(1); sequence <= head.Sequence; sequence++ {
@@ -224,6 +262,12 @@ func (a *PaperAdapter) replayPaperOperationLocked(ctx context.Context, operation
 			return errors.New("execution: paper market state journal payload missing")
 		}
 		a.setMarketLocked(operation.Market.Instrument, operation.Market.State)
+		return nil
+	case "amend":
+		if operation.Amend == nil {
+			return errors.New("execution: paper amendment journal payload missing")
+		}
+		a.applyAmendLocked(*operation.Amend)
 		return nil
 	case "cash":
 		if operation.Cash == nil {
@@ -348,7 +392,7 @@ func (a *PaperAdapter) paperProofLocked(ids []string) ([32]byte, error) {
 }
 
 type paperUndo struct {
-	cash                                dnum.Dec
+	cash, fee, slip                     dnum.Dec
 	fills                               int
 	lastFill                            ledger.FillReport
 	lastSource                          int64
@@ -369,7 +413,7 @@ type paperUndo struct {
 }
 
 func (a *PaperAdapter) paperUndoLocked(operation paperOperation) paperUndo {
-	undo := paperUndo{cash: a.cash, fills: a.fills, lastFill: a.lastFill, lastSource: a.lastSourceAt, positions: clonePaperMap(a.positions), totals: clonePaperMap(a.totals), quotes: clonePaperMap(a.quotes), orders: map[string]*paperOrder{}, pending: clonePaperMap(a.pending), optionExpiries: clonePaperMap(a.optionExpiries), terminalSettlements: clonePaperMap(a.terminalSettlements),
+	undo := paperUndo{cash: a.cash, fee: a.fee, slip: a.slip, fills: a.fills, lastFill: a.lastFill, lastSource: a.lastSourceAt, positions: clonePaperMap(a.positions), totals: clonePaperMap(a.totals), quotes: clonePaperMap(a.quotes), orders: map[string]*paperOrder{}, pending: clonePaperMap(a.pending), optionExpiries: clonePaperMap(a.optionExpiries), terminalSettlements: clonePaperMap(a.terminalSettlements),
 		detail: clonePaperMap(a.detail), days: a.days, recv: a.recv, liquidity: a.liquidity, cashFx: clonePaperMap(a.cashFx), events: a.events}
 	for _, id := range operation.Orders {
 		if order := a.orders[id]; order != nil {
@@ -401,7 +445,7 @@ func clonePaperMap[K comparable, V any](input map[K]V) map[K]V {
 }
 
 func (u paperUndo) restore(a *PaperAdapter) {
-	a.cash, a.fills, a.lastFill, a.lastSourceAt = u.cash, u.fills, u.lastFill, u.lastSource
+	a.cash, a.fee, a.slip, a.fills, a.lastFill, a.lastSourceAt = u.cash, u.fee, u.slip, u.fills, u.lastFill, u.lastSource
 	a.positions, a.totals, a.quotes, a.pending = u.positions, u.totals, u.quotes, u.pending
 	a.optionExpiries, a.terminalSettlements = u.optionExpiries, u.terminalSettlements
 	a.detail, a.days, a.recv, a.liquidity, a.cashFx, a.events = u.detail, u.days, u.recv, u.liquidity, u.cashFx, u.events

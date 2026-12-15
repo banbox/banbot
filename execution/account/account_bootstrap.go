@@ -29,6 +29,17 @@ var ErrCapitalExceedsBalance = errors.New("execution: declared account capital e
 // budget the risk limits and the strategy sizing are derived from, and a budget the account cannot fund is refused
 // before anything is posted. A larger cash is accepted: the surplus stays unassigned and is never traded.
 func (b *SharedAccountBorrow) BootstrapDeclaredCapital(caller context.Context, capital map[ledger.StrategyID]dnum.Dec, declared dnum.Dec, now int64) error {
+	return b.bootstrapDeclared(caller, capital, declared, now, nil)
+}
+
+// BootstrapRegistered is BootstrapDeclaredCapital that also writes the registration record (the declaration the
+// ledger is registered with) in the transaction of the capital import: a ledger with capital always has its
+// record.
+func (b *SharedAccountBorrow) BootstrapRegistered(caller context.Context, capital map[ledger.StrategyID]dnum.Dec, declared dnum.Dec, now int64, record RegistrationRecord) error {
+	return b.bootstrapDeclared(caller, capital, declared, now, &record)
+}
+
+func (b *SharedAccountBorrow) bootstrapDeclared(caller context.Context, capital map[ledger.StrategyID]dnum.Dec, declared dnum.Dec, now int64, record *RegistrationRecord) error {
 	return b.Use(func(s *SharedAccount) error {
 		return s.Owner.DoLocal(s.Owner.Token(), func(ownerCtx context.Context) error {
 			ctx, done := JoinedOperationContext(ownerCtx, caller)
@@ -78,8 +89,17 @@ func (b *SharedAccountBorrow) BootstrapDeclaredCapital(caller context.Context, c
 			for _, id := range ids {
 				postings = append(postings, ledger.CashPosting{Strategy: ledger.StrategyID(id), Amount: capital[ledger.StrategyID(id)]})
 			}
-			_, err = s.AccountStore.ApplyCashEvent(ctx, ledger.CashEvent{ID: "live-capital-bootstrap-v1", Kind: ledger.Reconciliation, AccountDelta: cash, Postings: postings, AtMS: now})
-			return err
+			event := ledger.CashEvent{ID: "live-capital-bootstrap-v1", Kind: ledger.Reconciliation, AccountDelta: cash, Postings: postings, AtMS: now}
+			if record == nil {
+				_, err = s.AccountStore.ApplyCashEvent(ctx, event)
+				return err
+			}
+			return s.AccountStore.Atomically(ctx, func(ctx context.Context) error {
+				if _, err := s.AccountStore.ApplyCashEvent(ctx, event); err != nil {
+					return err
+				}
+				return s.saveRegistrationRecord(ctx, *record)
+			})
 		})
 	})
 }
