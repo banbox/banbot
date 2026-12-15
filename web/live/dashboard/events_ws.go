@@ -32,6 +32,10 @@ func RegisterDashboardCredentials(app *fiber.App) {
 	})
 }
 
+// WebSocketCredentials copies the bearer token and account a browser offers as WebSocket sub-protocols into the
+// request headers. A server that dispatches by X-Account runs it before choosing the account runtime.
+func WebSocketCredentials(c *fiber.Ctx) error { return dashboardWebSocketCredentials(c) }
+
 // Browsers cannot set request headers on a WebSocket. Accept the same bearer
 // and account in offered protocols, and only negotiate the fixed protocol.
 func dashboardWebSocketCredentials(c *fiber.Ctx) error {

@@ -2,6 +2,7 @@ package web
 
 import (
 	"github.com/banbox/banbot/biz"
+	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/web/dev"
 	"github.com/banbox/banbot/web/live"
 	"github.com/banbox/banexg/errs"
@@ -27,6 +28,12 @@ func NewDevCommandWithFactory(factory DevServerFactory) *cobra.Command {
 }
 
 type ApiServer = live.ApiServer
+
+// Server is the dashboard API server of a run, shared by the robots of every account: see live.NewServer.
+type Server = live.Server
+
+// NewServer returns the shared dashboard server of a run; the first Attach starts it.
+func NewServer(root *config.Config) *Server { return live.NewServer(root) }
 
 func StartApi(lifecycle live.ServerLifecycle, deps *biz.RuntimeDeps) (*ApiServer, *errs.Error) {
 	return live.StartApi(lifecycle, deps)

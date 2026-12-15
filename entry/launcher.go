@@ -276,7 +276,7 @@ func (l *Launcher) startShell(ctx context.Context, h *LiveHandle, robot LiveRobo
 		}
 		// The dashboard reads this runtime's projected orders and archived history.
 		shell.SetDashboardLifecycle(robot.Account, robot.Journal, robot.LifecycleOwner)
-		if apiErr := shell.StartWebAPI(l.webStarter()); apiErr != nil {
+		if apiErr := shell.StartWebAPI(l.webStarter(robot)); apiErr != nil {
 			return apiErr
 		}
 	}
@@ -289,20 +289,48 @@ func (l *Launcher) startShell(ctx context.Context, h *LiveHandle, robot LiveRobo
 	return nil
 }
 
-func (l *Launcher) webStarter() runtimepkg.WebAPIStarter {
+func (l *Launcher) webStarter(robot LiveRobot) runtimepkg.WebAPIStarter {
 	if l.Hooks.StartWeb != nil {
 		return l.Hooks.StartWeb
 	}
-	return startDashboardAPI
+	server := l.Session.dashboardServer(robot.Snapshot, robot.Account)
+	return func(lifecycle runtimepkg.ShellLifecycle, deps *biz.RuntimeDeps) (runtimepkg.SeriesPublisher, *errs.Error) {
+		attachment, err := server.Attach(lifecycle, deps)
+		if err != nil || attachment == nil {
+			return nil, err
+		}
+		return attachment, nil
+	}
 }
 
-// startDashboardAPI is the entry-owned web server start of a live shell.
-func startDashboardAPI(lifecycle runtimepkg.ShellLifecycle, deps *biz.RuntimeDeps) (runtimepkg.SeriesPublisher, *errs.Error) {
-	server, err := web.StartApi(lifecycle, deps)
-	if err != nil || server == nil {
-		return nil, err
+// dashboardServer is the dashboard API server of the run: one per session, shared by the robots of every account
+// of the run. The process view it authenticates against holds the run's accounts (the plan's, else the robot's
+// own) and the api_server section; the port is bound once by the first robot that attaches.
+func (s *explicitEntrySession) dashboardServer(snapshot *config.Spec, account string) *web.Server {
+	s.dashMu.Lock()
+	defer s.dashMu.Unlock()
+	if s.dash == nil {
+		s.dash = web.NewServer(dashboardProcessView(snapshot.View(), s.dashAccounts, account))
 	}
-	return server, nil
+	return s.dash
+}
+
+// dashboardProcessView is the slice of the root configuration the shared dashboard needs: the accounts the run
+// serves (with their dashboard credentials), the api_server section and the bot name.
+func dashboardProcessView(root *config.Config, accounts []string, fallback string) *config.Config {
+	if root == nil {
+		return nil
+	}
+	if len(accounts) == 0 {
+		accounts = []string{fallback}
+	}
+	view := &config.Config{Name: root.Name, APIServer: accountDashboardConfig(root, ""), Accounts: map[string]*config.AccountConfig{}}
+	for _, name := range accounts {
+		if acc := root.Accounts[name]; acc != nil {
+			view.Accounts[name] = acc
+		}
+	}
+	return view
 }
 
 // StartCrons starts the maintenance jobs of a started robot when the plan asks for them. They are auxiliary: a

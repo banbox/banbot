@@ -140,6 +140,7 @@ func realApprovalApp(t *testing.T, cfg config.LiveMCPConfig, opts realOpts) (*fi
 	auth := h.AuthMiddleware(liveMCPSecret)
 	h.RegApiBiz(app.Group("/api/bot", auth))
 	h.regMCP(app, auth, cfg, nil)
+	h.regMCPShared(app, cfg)
 	return app, h, notes
 }
 

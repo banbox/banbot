@@ -11,6 +11,8 @@ import (
 	"github.com/gofiber/fiber/v2/middleware/adaptor"
 )
 
+// regMCP mounts the account-scoped MCP routes: the MCP transport and the logged-in pairing routes. The public
+// pairing-code exchange belongs to the shared routes (regMCPShared).
 func (h *apiHandlers) regMCP(app *fiber.App, auth fiber.Handler, cfg config.LiveMCPConfig, market *common.DashboardMarket) {
 	if !cfg.Enable {
 		return
@@ -21,7 +23,7 @@ func (h *apiHandlers) regMCP(app *fiber.App, auth fiber.Handler, cfg config.Live
 	for level := mcp.Read; level <= maxLevel; level++ {
 		transports[level] = adaptor.HTTPHandler(registry.StatelessHTTP(level))
 	}
-	h.RegConnectAPI(app, auth, cfg)
+	h.RegConnectBot(app, auth, cfg)
 	app.All(mcp.HTTPPath, h.McpTokenAuth(auth), func(c *fiber.Ctx) error {
 		if c.Get("Origin") != "" {
 			return fiber.NewError(fiber.StatusForbidden, "Origin is not allowed")
@@ -38,4 +40,11 @@ func (h *apiHandlers) regMCP(app *fiber.App, auth fiber.Handler, cfg config.Live
 			return transports[level](c)
 		})
 	})
+}
+
+// regMCPShared mounts the routes of the MCP feature that name no account.
+func (h *apiHandlers) regMCPShared(app *fiber.App, cfg config.LiveMCPConfig) {
+	if cfg.Enable {
+		h.RegConnectExchange(app, cfg)
+	}
 }

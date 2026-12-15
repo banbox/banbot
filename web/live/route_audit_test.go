@@ -119,7 +119,9 @@ func newRouteAuditApp(t *testing.T) *fiber.App {
 		}}
 	deps.Config = config.NewSpec(&config.Config{APIServer: cfg, Accounts: map[string]*config.AccountConfig{"acc": {}}})
 	app := fiber.New(fiber.Config{ErrorHandler: base.ErrHandler})
-	newAPIHandlers(deps).mountRoutes(app, cfg, deps)
+	h := newAPIHandlers(deps)
+	h.mountShared(app, cfg)
+	h.mountAccount(app, cfg, deps)
 	return app
 }
 

@@ -117,7 +117,9 @@ func TestMixedLiveAccountConfigNeedsExplicitAPIServer(t *testing.T) {
 	}
 	multi := dashboardTestRoot(true, "a", "b")
 	multi.Accounts["a"], multi.Accounts["b"] = &config.AccountConfig{}, &config.AccountConfig{}
-	if accountDashboardConfig(multi, "a") != nil {
-		t.Fatal("multi-account robots must not bind the dashboard")
+	// every account of a multi-account run gets its own copy of the section; the session's one server binds the port
+	first, second := accountDashboardConfig(multi, "a"), accountDashboardConfig(multi, "b")
+	if first == nil || second == nil || first == second || first.Port != second.Port {
+		t.Fatalf("multi-account robots must each get a copy of the api_server section: %+v %+v", first, second)
 	}
 }

@@ -29,6 +29,7 @@ import (
 	"github.com/banbox/banbot/pkg/cliui"
 	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/runtime"
+	"github.com/banbox/banbot/web"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	"go.uber.org/zap"
@@ -71,7 +72,12 @@ type explicitEntrySession struct {
 	hooks LaunchHooks
 	// verifyGate holds the robots of a live run after their account check until every account passed (nil: a
 	// robot launched on its own).
-	verifyGate     *verifyGate
+	verifyGate *verifyGate
+	// dash is the dashboard API server shared by the robots of the live run (dashboardServer); dashAccounts are
+	// the accounts the run serves.
+	dashMu         sync.Mutex
+	dash           *web.Server
+	dashAccounts   []string
 	profileStarted bool
 	profileStop    func()
 }
@@ -357,6 +363,10 @@ func (s *explicitEntrySession) close() {
 	if s == nil {
 		return
 	}
+	s.dashMu.Lock()
+	dash := s.dash
+	s.dashMu.Unlock()
+	dash.Stop()
 	if s.process != nil {
 		s.process.Close()
 	}

@@ -92,6 +92,8 @@ type Process struct {
 	sidRegistries     map[string]*ormCatalog.SymbolSIDRegistry
 	schedulerMu       sync.Mutex
 	schedulerClaims   []*schedulerClaim
+	// notifyDir lists the accounts of the process for the bot commands of the notification sessions.
+	notifyDir *rpc.Directory
 }
 
 // schedulerClaim records one Process binding to an externally supplied
@@ -225,6 +227,7 @@ func NewProcess(opts ...ProcessOption) *Process {
 		set:              NewProcessSet(),
 		symbolAllocators: make(map[string]*ormCatalog.SIDAllocator),
 		sidRegistries:    make(map[string]*ormCatalog.SymbolSIDRegistry),
+		notifyDir:        rpc.NewDirectory(),
 	}
 	for _, opt := range opts {
 		opt(process)

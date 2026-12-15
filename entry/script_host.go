@@ -5,7 +5,6 @@ import (
 	"errors"
 	"path/filepath"
 	"sync"
-	"sync/atomic"
 
 	"github.com/banbox/banbot/biz/control"
 	"github.com/banbox/banbot/core"
@@ -37,12 +36,63 @@ type scriptShared struct {
 	// to every runtime's TradingState (nil until then). Guarded by preauthMu.
 	preauth   *control.ScriptPreAuthGuard
 	preauthMu sync.Mutex
-	// deps is the runtime bound into read-only providers (MCP script_run, ScriptFilter). Live processes run one
-	// runtime per account, the latest started one serves research reads.
-	deps atomic.Pointer[biz.RuntimeDeps]
-	// allowReal mirrors api_server.mcp.allow_real_account of the latest started runtime (default false:
-	// real-account script trade stays off).
-	allowReal atomic.Pointer[func() bool]
+	// Live processes run one runtime per account. runtimes holds each by account name, so everything a script does
+	// for an account (notices, pre-authorization messages, MCP reads) goes through that account's own runtime and
+	// notification channels, never through the one that started last. latest only serves reads that name no account
+	// (ScriptFilter data, which is account independent).
+	runtimesMu sync.RWMutex
+	runtimes   map[string]*biz.RuntimeDeps
+	latest     *biz.RuntimeDeps
+}
+
+// bind registers a live runtime under its account.
+func (sh *scriptShared) bind(deps *biz.RuntimeDeps) {
+	sh.runtimesMu.Lock()
+	defer sh.runtimesMu.Unlock()
+	if sh.runtimes == nil {
+		sh.runtimes = map[string]*biz.RuntimeDeps{}
+	}
+	sh.runtimes[deps.DefaultAccount] = deps
+	sh.latest = deps
+}
+
+// depsFor is the runtime of an account. An empty account names no one: it resolves only when exactly one runtime
+// is bound, otherwise nil (an ambiguous call is dropped, never delivered through another account).
+func (sh *scriptShared) depsFor(account string) *biz.RuntimeDeps {
+	sh.runtimesMu.RLock()
+	defer sh.runtimesMu.RUnlock()
+	if account != "" {
+		return sh.runtimes[account]
+	}
+	if len(sh.runtimes) == 1 {
+		return sh.latest
+	}
+	return nil
+}
+
+// allowRealAccount reports api_server.mcp.allow_real_account; with several runtimes it holds only when every one of
+// them allows it (default false: real-account script trade stays off).
+func (sh *scriptShared) allowRealAccount() bool {
+	sh.runtimesMu.RLock()
+	defer sh.runtimesMu.RUnlock()
+	if len(sh.runtimes) == 0 {
+		return false
+	}
+	for _, deps := range sh.runtimes {
+		v := deps.ConfigView()
+		if v == nil || v.APIServer == nil || !v.APIServer.MCP.AllowRealAccount {
+			return false
+		}
+	}
+	return true
+}
+
+// Notify routes a pre-authorization message to the notification channels of the account it names.
+func (sh *scriptShared) Notify(ctx context.Context, msg notify.Message) error {
+	if deps := sh.depsFor(msg.Account); deps != nil {
+		notify.Send(ctx, deps.Notifications, msg)
+	}
+	return nil
 }
 
 // attach hands the script wiring to a runtime Process: the strategy adapter host and the ScriptFilter host that
@@ -87,8 +137,7 @@ func (r *Root) installScriptHost(dataDir string) (*scriptShared, error) {
 
 // readProviders returns read-only providers over the installed runtime
 // (empty providers when none is installed yet).
-func (sh *scriptShared) readProviders(asOfMS int64) script.Providers {
-	deps := sh.deps.Load()
+func (sh *scriptShared) readProviders(deps *biz.RuntimeDeps, asOfMS int64) script.Providers {
 	if deps == nil {
 		return script.Providers{}
 	}
@@ -108,14 +157,14 @@ func (r *Root) startScriptHost(trader *runtimepkg.LiveShell) error {
 	if err != nil || sh == nil {
 		return err
 	}
+	sh.bind(deps)
 	if err := installScriptPreAuth(r.kill, sh, deps, sh.host); err != nil {
 		return err
 	}
 	scriptmcp.BindLiveEnv(deps.Trading, &scriptmcp.Env{
 		Kind: "live", Store: sh.backend, Registry: sh.backend,
-		Providers: func(context.Context) script.Providers { return sh.readProviders(0) },
+		Providers: func(context.Context) script.Providers { return sh.readProviders(deps, 0) },
 	})
-	sh.deps.Store(deps)
 	if _, sErr := runtimepkg.StartScriptSignal(trader, runtimepkg.ScriptSignalOptions{Registry: sh.reg, Store: sh.store}); sErr != nil {
 		return sErr
 	}
@@ -125,9 +174,13 @@ func (r *Root) startScriptHost(trader *runtimepkg.LiveShell) error {
 // stratNotifier delivers ctx.notify of strategy-slot scripts through the
 // runtime notification channels.
 func (sh *scriptShared) stratNotifier(ctx context.Context, name string, job *strat.StratJob, n script.Notice) error {
-	deps := sh.deps.Load()
+	account := ""
+	if job != nil {
+		account = job.Account
+	}
+	deps := sh.depsFor(account)
 	if deps == nil {
-		return nil // no live runtime: nothing to deliver through
+		return nil // no runtime of that account: nothing to deliver through
 	}
 	msg := notify.Message{Type: notify.MsgTypeScriptNotify, Fields: map[string]any{
 		"script": name, "level": n.Level, "text": n.Message,
@@ -152,7 +205,12 @@ func (h scriptFilterHost) Program(name string) (*script.Program, bool) {
 }
 
 func (h scriptFilterHost) Providers(deps *goods.FilterContext, timeMS int64) script.Providers {
-	return h.sh.readProviders(timeMS)
+	// ScriptFilter reads market data, which every account of the process shares
+	sh := h.sh
+	sh.runtimesMu.RLock()
+	latest := sh.latest
+	sh.runtimesMu.RUnlock()
+	return sh.readProviders(latest, timeMS)
 }
 
 // installScriptPreAuth opens the pre-authorization store under the data dir
@@ -162,11 +220,6 @@ func (h scriptFilterHost) Providers(deps *goods.FilterContext, timeMS int64) scr
 // command service.
 func installScriptPreAuth(kill *core.KillSwitch, sh *scriptShared, deps *biz.RuntimeDeps, host *stratjs.Host) error {
 	cfg := deps.Config
-	allow := func() bool {
-		v := deps.ConfigView()
-		return v != nil && v.APIServer != nil && v.APIServer.MCP.AllowRealAccount
-	}
-	sh.allowReal.Store(&allow)
 	sh.preauthMu.Lock()
 	defer sh.preauthMu.Unlock()
 	g := sh.preauth
@@ -178,15 +231,11 @@ func installScriptPreAuth(kill *core.KillSwitch, sh *scriptShared, deps *biz.Run
 		if g, err = control.OpenScriptPreAuthGuard(kill, dir); err != nil {
 			return err
 		}
-		g.AllowRealAccount = func() bool {
-			if fn := sh.allowReal.Load(); fn != nil {
-				return (*fn)()
-			}
-			return false
-		}
+		g.AllowRealAccount = sh.allowRealAccount
+		// one guard serves every account of the process; its messages go to the account they name
+		g.SetNotifier(sh)
 		sh.preauth = g
 	}
-	g.SetNotifier(deps.Notifications)
 	control.BindScriptPreAuth(deps.Trading, g)
 	host.SetTradeAuthorizer(scriptTradeAuthorizer(g))
 	return nil

@@ -211,6 +211,10 @@ bansite 对接请求与实测反馈推动的改动，逐条状态见 [../integra
 | `tool position-mode` 取账户租约 | 命令在切换前取生产机器人围栏发送器的同一把物理账户租约（键 `SenderIdentity({Venue.SessionIdentity, 账户})`，目录 `execution.sender_lease_dir`）；该账户的生产机器人运行中时以 `account_in_use` 失败（此前不取租约，可绕过单写者）。Hub 机器人与测试网机器人不持有该租约 | 运行中的机器人从 Dashboard「持仓模式」切换；脚本在停机后调用 |
 | `/performance` 响应 | `items[]`/`enters[]`/`exits[]`/`group_sta` 元素新增 `winRate`（`winNum/closeNum`），响应新增 `total`（请求范围内全部已平仓订单的合计）；成功响应此前缺 `schema_version`（为 0），现为 1；页面不再自算胜率与合计 | 只增字段，无需处理 |
 | 因子运行目录与 `factor-analysis` | 因子 `backtest --out` 与新增的 `research --out` 在运行目录写 `run-manifest.json`（`schema_version` 1，`kind: factor_run`）；`factor-analysis` 先读清单定位事件流，清单存在但损坏、版本或 `kind` 不识别、路径越出目录时以 `invalid_artifact` 失败（此前不读清单，忽略它）；没有清单的旧目录仍回退到 `events.jsonl` / `run/events.jsonl`。因子策略条目新增键 `screen`（选股漏斗），含 `screen` 的配置在旧版本上因未知键被拒绝；`doc/config.schema.json` 与配置参考随之更新。新增命令 `factor-values`、`screen`、`tool market-block`、`tool suggest-values`，不改变既有命令的输出 | 脚本读运行目录时用 `run-manifest.json` 的 `artifacts[]` 找文件；旧目录无需处理 |
+| 多账户 API 服务 | 一个机器人的多个账户共用同一个 `api_server`（一个端口、按 `X-Account` 分发到各账户自己的运行时），此前多账户时不启动 API；`entry.accountDashboardConfig` 不再拒绝多账户；嵌入方可用 `web.NewServer(root)` + `Attach`，`web.StartApi` 仍是单账户入口；`access.RegConnectAPI` 拆为 `RegConnectExchange`（共享）与 `RegConnectBot`（账户） | 多账户机器人升级后会开始监听配置的端口，核对 `api_server.users[].acc_roles` 对每个账户的授权；原先每账户一个机器人进程各占一个端口的部署不受影响 |
+| 审批日志目录 | 进程内有多个可交易账户时，审批日志目录由 `<数据目录>/approvals` 改为 `<数据目录>/approvals/<账户>`；真实账户 MCP 审批按各账户自己的运行时判定（每个账户各有服务，多账户进程里同样可用） | 多账户此前没有审批日志可迁移；单账户部署目录不变 |
+| 网关链路 | `gateway_link` 一条链路上报进程内全部账户（此前只在单账户时启用），`gateway_read` 按 `X-Account` 选读取器；`gwlink.NewGatewayLink`/`StartGatewayLink` 仍是单账户封装，新增 `NewGatewayLinkShell` | 节点令牌与 `grants` 须覆盖机器人的全部账户，否则网关拒绝 hello；“每账户一个节点进程”的部署不受影响 |
+| `strategy_equity` | 新增只读接口 `GET /api/bot/strategy_equity` 与 MCP 工具 `get_strategy_equity`（`schema_version` 1），`detail.json` 增 `strategyEquity`（旧文件没有），都是增补 | 无需操作；MCP 级别表的 `read` 级多一个工具 |
 
 ## 6. 遗留限制与未决事项
 
@@ -230,7 +234,7 @@ bansite 对接请求与实测反馈推动的改动，逐条状态见 [../integra
 未决事项（不属于重构条目）：
 
 - 发版：banbot 与 banexg 的 tag、`go.mod` 去本地 `replace` 待用户决定。
-- bansite 请求中评估后未做的条目（多账户 `api_server`、分策略日净值、`research --out`、选股漏斗、因子值预览、markets 块生成与建议值、非加密 PIT 宇宙）及其工作量见 [../integration/bansite_requests_status.md](../integration/bansite_requests_status.md) §3。
+- bansite 请求中评估后未做的条目（`research --out`、选股漏斗、因子值预览、markets 块生成与建议值、非加密 PIT 宇宙）及其工作量见 [../integration/bansite_requests_status.md](../integration/bansite_requests_status.md) §3。
 - 未经真实环境核实：真实券商下 A 股/港股单、真实行情驱动的纸面交易、港股端到端。
 - 跨场所/多市场混合回放、测试网实盘接线、多市场受管模拟盘无排期。
 

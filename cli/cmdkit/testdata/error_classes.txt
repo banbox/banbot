@@ -148,6 +148,7 @@ var market/pricing.ErrPriceOutOfBounds internal
 var notify.ErrClosed internal
 var notify/channel.errNoSession internal
 var notify/channel.errNotificationTestSMTPReadLimit internal
+var notify/channel.errUnknownAccount internal
 var orm/ormo.ErrOrderReadLimit internal
 var orm/ormtest.ErrTestPlan internal
 var orm/readmodel.ErrArgument invalid_param

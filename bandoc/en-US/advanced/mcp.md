@@ -121,7 +121,7 @@ api_server:
       dashboard_url: https://paper-eu.example.net
 ```
 
-The link starts only when the robot is bound to one account, so run one node per account on a multi-account robot. The robot reconnects with exponential backoff. The gateway marks a node offline after 45 seconds without a heartbeat, and revoking its token (`node-token revoke`) disconnects it within seconds. `list_nodes` reports each robot's `label`, `online` and `last_seen`. An Agent needs only the `banbot-fleet` entry: `get_fleet_overview`, `get_fleet_risk` and `list_fleet_orders` summarize every online robot and return `partial: true` with per-node errors when some fail.
+One link announces every account the robot serves, so the node token and `grants` must cover all of them. The robot reconnects with exponential backoff. The gateway marks a node offline after 45 seconds without a heartbeat, and revoking its token (`node-token revoke`) disconnects it within seconds. `list_nodes` reports each robot's `label`, `online` and `last_seen`. An Agent needs only the `banbot-fleet` entry: `get_fleet_overview`, `get_fleet_risk` and `list_fleet_orders` summarize every online robot and return `partial: true` with per-node errors when some fail.
 
 #### Writes only file requests
 

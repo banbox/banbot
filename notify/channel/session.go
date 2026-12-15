@@ -40,7 +40,10 @@ type Session struct {
 	stopDone chan struct{}
 	Orders   OrderManagerInterface
 	Wallets  WalletInfoProvider
-	scripts  ScriptCommandProvider
+	// Directory is the process-wide account directory shared by the sessions of one process (nil for a session
+	// that serves only its own account). Bot commands of the inbound owner act through it.
+	Directory *Directory
+	scripts   ScriptCommandProvider
 }
 
 var (
@@ -117,6 +120,9 @@ func (s *Session) SetScripts(p ScriptCommandProvider) {
 	s.scripts = p
 	s.mu.Unlock()
 }
+
+// ScriptProvider is the script provider currently bound on the session (nil when none is).
+func (s *Session) ScriptProvider() ScriptCommandProvider { return s.scriptProvider() }
 
 func (s *Session) scriptProvider() ScriptCommandProvider {
 	s.mu.RLock()

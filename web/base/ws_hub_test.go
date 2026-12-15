@@ -114,3 +114,47 @@ func TestWsHubSlowClientDoesNotAffectOthers(t *testing.T) {
 	h.Close()
 	h.Join()
 }
+
+// An instrument streamed by two account runtimes is pushed once: the first source to publish it owns it.
+func TestWsHubPublishFromStreamsEachInstrumentFromOneSource(t *testing.T) {
+	h := NewWsHub(nil)
+	var mu sync.Mutex
+	var got []int64
+	addTestClient(h, func(raw []byte) error {
+		var f struct {
+			Data struct {
+				Series []struct {
+					TimeMS int64 `json:"TimeMS"`
+				} `json:"series"`
+			} `json:"data"`
+		}
+		_ = json.Unmarshal(raw, &f)
+		mu.Lock()
+		got = append(got, f.Data.Series[0].TimeMS)
+		mu.Unlock()
+		return nil
+	}, 5, 6)
+	h.PublishFrom("alpha", testSeriesMsg(5, 1))
+	h.PublishFrom("beta", testSeriesMsg(5, 2)) // the same instrument from another account: dropped
+	h.PublishFrom("beta", testSeriesMsg(6, 3)) // an instrument only beta streams
+	h.PublishFrom("alpha", testSeriesMsg(5, 4))
+	h.PublishFrom("alpha", nil)
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		mu.Lock()
+		n := len(got)
+		mu.Unlock()
+		if n >= 3 {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	time.Sleep(50 * time.Millisecond) // a wrongly delivered duplicate would arrive by now
+	h.Close()
+	h.Join()
+	mu.Lock()
+	defer mu.Unlock()
+	if len(got) != 3 || got[0] != 1 || got[1] != 3 || got[2] != 4 {
+		t.Fatalf("delivered %v, want [1 3 4]", got)
+	}
+}

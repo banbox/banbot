@@ -58,6 +58,7 @@ func RunSimBT(args *Options, snapshot *config.Spec, runner *TrialRunner) *errs.E
 | `DailyReturns` / `dailyReturns` | `[UTC 日末毫秒, 收益]`，观测日（`annualDays` 所计的日期）上相邻收盘的收益；`metrics.MeasuresByReturns(returns, annualDays) (metrics.ReturnMeasures, error)`（`opt/metrics`）按给定年化因子算 `Sharpe`、`Sortino` 与 `AnnualReturn` |
 | `AnnualReturnPct` / `annualReturnPct`、`AnnualReturnDays`、`AnnualReturnMethod`、`AnnualReturnReason` | 年化收益率（百分数，指针，无可靠数值时为 null 并给出原因）、所用观测日数、定义名 `cagr_observation_days`、为空原因；由 `metrics.AnnualReturnOf(returns, annualDays) metrics.AnnualReturn`（字段 `Rate`、`Days`、`AnnualDays`、`Method`、`Reason`，方法 `Pct()`）计算，口径见[回测报告](../guide/reports.md#sampling) |
 | `FeeBreakdown` / `feeBreakdown` | 手续费按 `commission/tax/transfer/exchange/other/unitemised` 的基础货币合计及逐交易日 `daily[]`，之和等于 `totFee` |
+| `StrategyEquity` / `strategyEquity` | `*metrics.StrategyEquity`（`opt/metrics`）：每个策略与市场在 `dailyEquity` 日网格上的累计贡献与 `unattributed` 余项，`equity = initial + Σseries + unattributed`；旧文件缺省。形状见[报告说明](../guide/reports.md#strategy_equity)。实盘/模拟账户用 `trader.ReadStrategyEquity(ctx, conn, taskID, trader.StrategyEquityArgs) (*metrics.StrategyEquity, *errs.Error)`（`biz/trader`；纯函数 `BuildStrategyEquity`）读取同形结果 |
 | `GapExits`、`DelistExits` | 数据空洞/退市强平单数 |
 | `GapExitPnlShare`、`DelistExitPnlShare` | 对应退出的绝对利润和占全部订单绝对利润和的比例 |
 | `FXUnavailable` / `fxUnavailable` | 缺少到基础货币汇率的结算货币；它们的订单不计入金额合计（`TotProfit`、`TotFee`、`TotCost`），非空表示报告不完整 |

@@ -134,3 +134,16 @@ func TestEquityRecorderStampsSimulatedRuntimeTime(t *testing.T) {
 	}()
 	NewEquityRecorder(&biz.RuntimeDeps{Env: &rtenv.Env{}}, nil)
 }
+
+// The recorder stores the open-profit split of the reading with its snapshot.
+func TestEquityRecorderStoresOpenSplit(t *testing.T) {
+	rec, state, task, in, now := equityRecorderFixture(t)
+	in.Equity, in.EquityValid, in.BotPnL, in.OpenOrders = 1000, true, 3, 2
+	in.OpenAttr = &ormo.OpenAttr{Strategies: map[string]float64{"a": 3}, Markets: map[string]float64{"m": 3}}
+	*now = 1000
+	rec.RecordAll(true)
+	rows := readEquityRows(t, state, task)
+	if len(rows) != 1 || rows[0].OpenAttr == nil || rows[0].OpenAttr.Strategies["a"] != 3 || rows[0].OpenAttr.Markets["m"] != 3 {
+		t.Fatalf("split not stored: %+v", rows)
+	}
+}

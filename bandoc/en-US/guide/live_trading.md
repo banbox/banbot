@@ -198,7 +198,7 @@ Live trading and live simulation always go through the execution module (Hub or 
 ## 4. Notifications, DashBoard, and Monitoring
 ### Notifications and remote control
 
-Configure WeCom, email or Telegram through `rpc_channels`. See [Notifications](./notifications.md) for templates, filtering and SMTP examples. Both `min_intv_secs` and `retry_delay` use seconds. On shared-account robots with several accounts, Telegram runs only on the first tradable account (see [Notifications](./notifications.md#shared-account-hub-robots)). Delivery is asynchronous: receiving a message does not establish a new fill; check account state and logs during deployment.
+Configure WeCom, email or Telegram through `rpc_channels`. See [Notifications](./notifications.md) for templates, filtering and SMTP examples. Both `min_intv_secs` and `retry_delay` use seconds. On shared-account robots with several accounts, the Telegram command listener runs only on the first tradable account, but commands go to the runtime of the selected account (see [Notifications](./notifications.md#shared-account-hub-robots)). Delivery is asynchronous: receiving a message does not establish a new fill; check account state and logs during deployment.
 
 Custom Telegram mode uses `token` and `chat_id`. Dashboard relay mode without a token provides a binding link in startup logs. An empty `secret` is generated; a manually supplied secret must be UUID v4. Relay mode needs outbound HTTPS and TCP 6788 to `www.banbot.site`; custom mode needs Telegram API access and can use a channel `proxy`.
 
@@ -227,7 +227,7 @@ api_server:
       acc_roles:
         user1: admin  # user1 corresponds to the user key in accounts
 ```
-In shared-account live trading, time-series, factor and mixed robots start `api_server` only when they have exactly one account (with several accounts it is not started and a warning is logged); requests need `X-Authorization: Bearer <token>` and `X-Account`, see [Shared accounts and Hub](./execution.md#operation-and-troubleshooting). `/api/bot` uses JWT and account operations require roles. `/api/kline` and `/api/ws` require a login by default as well, and `/api/kline/csv/upload` also needs an operate, trade or admin role on some account; only `api_server.allow_unauthenticated_chart_api: true` opens `/api/kline` and `/api/ws` without a login (the upload still needs the login and a write role). The switch is off by default; keep it off for public deployments and restrict these paths at the reverse proxy.
+In shared-account live trading, all accounts of time-series, factor and mixed robots share one `api_server` (one port, dispatched by `X-Account`, see [Dashboard API](./dashboard_api.md#multiple-accounts)); requests need `X-Authorization: Bearer <token>` and `X-Account`, see [Shared accounts and Hub](./execution.md#operation-and-troubleshooting). `/api/bot` uses JWT and account operations require roles. `/api/kline` and `/api/ws` require a login by default as well, and `/api/kline/csv/upload` also needs an operate, trade or admin role on some account; only `api_server.allow_unauthenticated_chart_api: true` opens `/api/kline` and `/api/ws` without a login (the upload still needs the login and a write role). The switch is off by default; keep it off for public deployments and restrict these paths at the reverse proxy.
 
 The overview page (`/dash/board`) shows the account's ledger:
 - **Cash by currency**: total, available, frozen, unsettled (T+N sale proceeds) and receivable per currency, plus the value in the base currency. A currency without a rate shows "Rate unavailable" and the base-currency total then reads "Total unavailable" with the currencies that lack a rate; it is never counted as 0.
@@ -267,7 +267,7 @@ If you need to expose the dashboard to the Internet, it is strongly recommended 
 **Steps to enable**
 
 1. **Rehearse fully on paper (`env: dry_run`) first**: configure rules, let the AI request, approve it yourself, confirm it executes, then try the kill switch and a reset. Do not go live without this rehearsal.
-2. Keep exactly **one** tradable account in the live config (multi-account bots will not enable it).
+2. On a multi-account robot every account has its own approval service: rules load per account (`rules[].account`), and approving one account's request never releases another account's. Every rule of every account must meet the hard limits below.
 3. Under `api_server` set `mcp.enable: true`, `mcp.approvals.enable: true`, then `mcp.allow_real_account: true`.
 4. Example rule (shrink the amounts to fit your capital):
 

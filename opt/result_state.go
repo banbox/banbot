@@ -192,6 +192,7 @@ func (r *BTResult) logState(startMS, timeMS int64, odNum int) {
 	}
 	totalLegal := r.equityNow(wallets)
 	r.recordUlcer(timeMS, totalLegal)
+	r.logStrategyEquity(timeMS)
 	r.MinReal = min(r.MinReal, totalLegal)
 	if totalLegal > r.MaxReal {
 		r.MaxReal = totalLegal

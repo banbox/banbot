@@ -57,14 +57,68 @@ func (h *Link) StartGatewayLink(ctx context.Context, cfg config.GatewayLinkConfi
 	if err != nil {
 		return err
 	}
-	goroutine.Go(ctx, "gwlink.Link.StartGatewayLink", func() { l.run(ctx) })
+	l.Start(ctx)
 	return nil
 }
 
-func (h *Link) NewGatewayLink(cfg config.GatewayLinkConfig, market *common.DashboardMarket) (*gatewayLink, error) {
-	if !gateway.ValidIdentity(h.Deps.DefaultAccount) {
-		return nil, errors.New("gateway link requires a bound runtime account")
+// AccountLink is a started gateway link whose accounts are bound as their runtimes come up.
+type AccountLink interface {
+	AddAccount(h *Link, market *common.DashboardMarket) error
+	RemoveAccount(account string)
+}
+
+// StartGatewayLinkShell validates the link settings and starts a link that connects once its first account is
+// bound (AddAccount); it stops when ctx ends.
+func StartGatewayLinkShell(ctx context.Context, cfg config.GatewayLinkConfig, jwtSecret string) (AccountLink, error) {
+	l, err := NewGatewayLinkShell(cfg, jwtSecret)
+	if err != nil {
+		return nil, err
 	}
+	l.Start(ctx)
+	return l, nil
+}
+
+// Start runs the reconnect loop in the background until ctx ends. The loop begins when the link has an account to
+// announce: a hello without accounts is rejected by the gateway for good.
+func (l *gatewayLink) Start(ctx context.Context) {
+	l.mu.Lock()
+	l.ctx = ctx
+	l.mu.Unlock()
+	l.maybeRun()
+}
+
+func (l *gatewayLink) maybeRun() {
+	l.mu.Lock()
+	ctx := l.ctx
+	ready := ctx != nil && len(l.members) > 0 && !l.running
+	if ready {
+		l.running = true
+	}
+	l.mu.Unlock()
+	if ready {
+		goroutine.Go(ctx, "gwlink.Link.StartGatewayLink", func() { l.run(ctx) })
+	}
+}
+
+func (h *Link) NewGatewayLink(cfg config.GatewayLinkConfig, market *common.DashboardMarket) (*gatewayLink, error) {
+	secret := ""
+	if view := h.Deps.ConfigView(); view != nil && view.APIServer != nil {
+		secret = view.APIServer.JWTSecretKey
+	}
+	l, err := NewGatewayLinkShell(cfg, secret)
+	if err != nil {
+		return nil, err
+	}
+	if err := l.AddAccount(h, market); err != nil {
+		return nil, err
+	}
+	return l, nil
+}
+
+// NewGatewayLinkShell validates the link settings and returns a link that serves no account yet: AddAccount binds
+// the account runtimes of the process, one per account, before or after the link runs. jwtSecret is the
+// dashboard's signing key, which must not double as the node token.
+func NewGatewayLinkShell(cfg config.GatewayLinkConfig, jwtSecret string) (*gatewayLink, error) {
 	if !gateway.ValidIdentity(cfg.NodeID) {
 		return nil, errors.New("gateway link requires a valid node_id")
 	}
@@ -76,14 +130,13 @@ func (h *Link) NewGatewayLink(cfg config.GatewayLinkConfig, market *common.Dashb
 	if err != nil || !strings.HasPrefix(secret, gateway.NodeTokenPrefix) {
 		return nil, errors.New("gateway link requires a node token with the " + gateway.NodeTokenPrefix + " prefix")
 	}
-	if view := h.Deps.ConfigView(); view != nil && view.APIServer != nil && secret == view.APIServer.JWTSecretKey {
+	if secret == jwtSecret && jwtSecret != "" {
 		return nil, errors.New("gateway link requires a separate credential")
 	}
 	if cfg.DashboardURL != "" && !config.ValidDashboardURL(cfg.HelloDashboardURL()) {
 		// the gateway rejects the hello of an origin that fails this rule, and the robot would reconnect forever
 		return nil, errors.New("invalid gateway link dashboard_url: a bare https:// origin (http:// only for loopback) is required")
 	}
-	grants := make(map[string]bool)
 	for subject, accounts := range cfg.Grants {
 		if !gateway.ValidIdentity(subject) {
 			return nil, errors.New("invalid gateway link grant subject")
@@ -93,7 +146,6 @@ func (h *Link) NewGatewayLink(cfg config.GatewayLinkConfig, market *common.Dashb
 				return nil, errors.New("invalid gateway link grant account")
 			}
 		}
-		grants[subject] = slices.Contains(accounts, h.Deps.DefaultAccount)
 	}
 	var writes []string
 	contract := gateway.NewContract()
@@ -105,14 +157,70 @@ func (h *Link) NewGatewayLink(cfg config.GatewayLinkConfig, market *common.Dashb
 			writes = append(writes, action)
 		}
 	}
+	return &gatewayLink{cfg: cfg, endpoint: endpoint, writes: writes, members: map[string]*linkMember{},
+		slots: make(chan struct{}, linkSlots), seen: make(map[string]time.Time)}, nil
+}
+
+// AddAccount binds the runtime of one account to the link: the node announces the account in its hello and the
+// gateway's reads and filed write requests for it are answered from this runtime. When the link is already online
+// it reconnects so the gateway learns the new account.
+func (l *gatewayLink) AddAccount(h *Link, market *common.DashboardMarket) error {
+	account := h.Deps.DefaultAccount
+	if !gateway.ValidIdentity(account) {
+		return errors.New("gateway link requires a bound runtime account")
+	}
 	// A dedicated handler set keeps the gateway-specific read behavior of the shared tools
 	// while sharing the approval store of the main API server.
 	lh := NewLink(h.Deps)
 	lh.GatewayRead = true
 	lh.Approvals = h.Approvals
-	l := &gatewayLink{h: lh, cfg: cfg, endpoint: endpoint, account: h.Deps.DefaultAccount, grants: grants, writes: writes,
-		registry: lh.LiveMCPRegistry(market), slots: make(chan struct{}, linkSlots), seen: make(map[string]time.Time)}
-	return l, nil
+	lh.Fleet = h.Fleet
+	l.mu.Lock()
+	l.members[account] = &linkMember{h: lh, registry: lh.LiveMCPRegistry(market)}
+	l.mu.Unlock()
+	l.maybeRun()
+	if kick := l.kick.Load(); kick != nil {
+		(*kick)()
+	}
+	return nil
+}
+
+// RemoveAccount unbinds an account when its runtime shuts down.
+func (l *gatewayLink) RemoveAccount(account string) {
+	l.mu.Lock()
+	delete(l.members, account)
+	l.mu.Unlock()
+}
+
+// linkMember is the handler set and tool registry of one bound account.
+type linkMember struct {
+	h        *Link
+	registry *mcp.Registry
+}
+
+func (l *gatewayLink) member(account string) *linkMember {
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	return l.members[account]
+}
+
+func (l *gatewayLink) accounts() []string {
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	names := make([]string, 0, len(l.members))
+	for name := range l.members {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	return names
+}
+
+// granted reports whether the subject may read the account: every subject may when the link lists no grants.
+func (l *gatewayLink) granted(subject, account string) bool {
+	if len(l.cfg.Grants) == 0 {
+		return true
+	}
+	return slices.Contains(l.cfg.Grants[subject], account)
 }
 
 func gatewayLinkURL(raw string) (string, error) {
@@ -135,14 +243,17 @@ func gatewayLinkURL(raw string) (string, error) {
 }
 
 type gatewayLink struct {
-	h        *Link
 	cfg      config.GatewayLinkConfig
 	endpoint string
-	account  string
-	grants   map[string]bool
 	writes   []string
-	registry *mcp.Registry
 	slots    chan struct{}
+
+	mu      sync.RWMutex
+	members map[string]*linkMember
+	ctx     context.Context
+	running bool
+	// kick closes the connection of the current session (nil offline) so that the link reconnects.
+	kick atomic.Pointer[func()]
 
 	seenMu sync.Mutex
 	seen   map[string]time.Time
@@ -239,8 +350,15 @@ func (l *gatewayLink) session(ctx context.Context) error {
 	})
 	defer stop()
 	defer conn.Close()
+	reconnect := func() { _ = conn.Close() }
+	l.kick.Store(&reconnect)
+	defer l.kick.CompareAndSwap(&reconnect, nil)
 
-	hello := gateway.Frame{Type: gateway.FrameHello, Version: 1, NodeID: l.cfg.NodeID, Label: l.cfg.Label, Accounts: []string{l.account},
+	accounts := l.accounts()
+	if len(accounts) == 0 {
+		return errors.New("no account is bound to the link")
+	}
+	hello := gateway.Frame{Type: gateway.FrameHello, Version: 1, NodeID: l.cfg.NodeID, Label: l.cfg.Label, Accounts: accounts,
 		DashboardURL: l.cfg.HelloDashboardURL(), BotVersion: core.Version, WriteActions: l.writes, MaxInflight: linkSlots}
 	if err := send(hello); err != nil {
 		return err
@@ -257,7 +375,7 @@ func (l *gatewayLink) session(ctx context.Context) error {
 		return errors.New("unexpected hello")
 	}
 	l.skewMS.Store(reply.ServerTimeMS - time.Now().UnixMilli())
-	log.Info("gateway link online", zap.String("node", l.cfg.NodeID), zap.String("account", l.account))
+	log.Info("gateway link online", zap.String("node", l.cfg.NodeID), zap.Strings("accounts", l.accounts()))
 	for {
 		// The gateway pings every 15 seconds; silence for 45 seconds means the link is dead.
 		_ = conn.SetReadDeadline(time.Now().Add(gateway.OfflineAfter))
@@ -366,19 +484,20 @@ func (l *gatewayLink) Handle(ctx context.Context, f gateway.Frame) (out gateway.
 			return linkError(f.ID, http.StatusConflict, mcp.CodeForbidden, "replay", "request was already processed")
 		}
 	}
-	if !gateway.ValidIdentity(f.Subject) || f.Account != l.account || len(l.grants) > 0 && !l.grants[f.Subject] {
+	member := l.member(f.Account)
+	if !gateway.ValidIdentity(f.Subject) || member == nil || !l.granted(f.Subject, f.Account) {
 		return linkError(f.ID, http.StatusForbidden, mcp.CodeForbidden, "authorization", "account unavailable")
 	}
-	if ledger := l.h.DashboardLedgerBinding(true); ledger.Mode != "" && ledger.Account.Account != l.account {
+	if ledger := member.h.DashboardLedgerBinding(true); ledger.Mode != "" && ledger.Account.Account != f.Account {
 		return linkError(f.ID, http.StatusForbidden, mcp.CodeForbidden, "authorization", "account unavailable")
 	}
 	if len(f.Arguments) == 0 || f.Arguments[0] != '{' || len(f.Arguments) > 64<<10 {
 		return linkError(f.ID, http.StatusBadRequest, mcp.CodeInvalidArgument, "validation", "invalid request")
 	}
 	if f.Write {
-		return l.handleWrite(ctx, f, now)
+		return l.handleWrite(ctx, f, member, now)
 	}
-	return l.handleRead(ctx, f, now)
+	return l.handleRead(ctx, f, member, now)
 }
 
 func (l *gatewayLink) deadline(f gateway.Frame, now time.Time, limit time.Duration) (time.Time, bool) {
@@ -395,8 +514,8 @@ func (l *gatewayLink) deadline(f gateway.Frame, now time.Time, limit time.Durati
 	return deadline, true
 }
 
-func (l *gatewayLink) handleRead(ctx context.Context, f gateway.Frame, now time.Time) gateway.Frame {
-	if !l.registry.IsExposed(f.Name, mcp.ExposeGateway) {
+func (l *gatewayLink) handleRead(ctx context.Context, f gateway.Frame, m *linkMember, now time.Time) gateway.Frame {
+	if !m.registry.IsExposed(f.Name, mcp.ExposeGateway) {
 		return linkError(f.ID, http.StatusForbidden, mcp.CodeForbidden, "authorization", "tool is unavailable")
 	}
 	if f.AuthorizeOnly {
@@ -408,11 +527,11 @@ func (l *gatewayLink) handleRead(ctx context.Context, f gateway.Frame, now time.
 	}
 	ctx, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
-	identity := op.Principal{Account: l.account, Actor: f.Subject, User: f.Subject, Level: mcp.Read}
+	identity := op.Principal{Account: f.Account, Actor: f.Subject, User: f.Subject, Level: mcp.Read}
 	ctx = context.WithValue(ctx, op.PrincipalKey{}, identity)
 	var result mcp.Result
 	if ctx.Err() == nil {
-		result = l.registry.Call(ctx, mcp.Read, f.Name, f.Arguments)
+		result = m.registry.Call(ctx, mcp.Read, f.Name, f.Arguments)
 	}
 	if ctx.Err() != nil {
 		result.Data = nil
@@ -440,9 +559,9 @@ func (l *gatewayLink) handleRead(ctx context.Context, f gateway.Frame, now time.
 	return gateway.Frame{Type: gateway.FrameRes, ID: f.ID, Status: http.StatusOK, Body: body}
 }
 
-func (l *gatewayLink) handleWrite(ctx context.Context, f gateway.Frame, now time.Time) gateway.Frame {
+func (l *gatewayLink) handleWrite(ctx context.Context, f gateway.Frame, m *linkMember, now time.Time) gateway.Frame {
 	allowed := slices.Contains(l.writes, f.Name) || len(l.writes) > 0 && (f.Name == "get_operation" || f.Name == "list_operations")
-	if !allowed || !l.registry.IsExposed(f.Name, mcp.ExposeGatewayWrite) {
+	if !allowed || !m.registry.IsExposed(f.Name, mcp.ExposeGatewayWrite) {
 		return linkError(f.ID, http.StatusForbidden, mcp.CodeForbidden, "authorization", "action is not accepted from the gateway")
 	}
 	var probe map[string]json.RawMessage
@@ -461,8 +580,8 @@ func (l *gatewayLink) handleWrite(ctx context.Context, f gateway.Frame, now time
 	// The applicant is a local principal derived from the gateway subject; local users and
 	// approvals.rules decide whether it may file the request. Nothing here approves it.
 	user := "gateway:" + f.Subject
-	ctx = context.WithValue(ctx, op.PrincipalKey{}, op.Principal{Account: l.account, Actor: user + "/" + l.cfg.NodeID, User: user, Level: mcp.Trade})
-	result := l.registry.Call(ctx, mcp.Trade, f.Name, f.Arguments)
+	ctx = context.WithValue(ctx, op.PrincipalKey{}, op.Principal{Account: f.Account, Actor: user + "/" + l.cfg.NodeID, User: user, Level: mcp.Trade})
+	result := m.registry.Call(ctx, mcp.Trade, f.Name, f.Arguments)
 	return l.reply(f.ID, http.StatusOK, result)
 }
 

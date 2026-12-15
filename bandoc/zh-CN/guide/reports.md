@@ -117,7 +117,35 @@ pairs: [BTC/USDT, AAPL.US, 600519.SH]
 
 ### detail.json 的 schema_version {#detail_schema}
 
-`detail.json` 顶层的 `schema_version` 是文件结构的版本：当前为 `1`；没有此字段的文件是版本 0（早于版本化的旧文件，字段是版本 1 的子集）。版本 1 只在旧字段之上追加：`schema_version`、`marketGrps`、`assetGrps`、`settleGrps`、`policyGrps`、`dailyReturns`、`feeBreakdown`、`annualReturnPct`、`annualReturnDays`、`annualReturnMethod`、`annualReturnReason`，以及分组行的 `market`、`asset`、`settle`、`profitShare`。已有字段的名称与含义不变；新版读取旧文件时缺失的字段取零值。写出的文件形状固定：列表与对象字段（各分组、`drawDowns`、`entLabels`、`entDatasets`、`tfHits`、`fxUnavailable`、`rejectCounts`、`dailyReturns`、`feeBreakdown.daily`）始终存在，为空时是 `[]` 或 `{}`，不是 `null`；只有说明为“出现时才有”的字段（如 `liquidated*`、`fundShortage`、`ulcerSource`、分组行的 `market`/`asset`/`settle`/`profitShare`）才可能缺省。
+`detail.json` 顶层的 `schema_version` 是文件结构的版本：当前为 `1`；没有此字段的文件是版本 0（早于版本化的旧文件，字段是版本 1 的子集）。版本 1 只在旧字段之上追加：`schema_version`、`marketGrps`、`assetGrps`、`settleGrps`、`policyGrps`、`dailyReturns`、`feeBreakdown`、`strategyEquity`、`annualReturnPct`、`annualReturnDays`、`annualReturnMethod`、`annualReturnReason`，以及分组行的 `market`、`asset`、`settle`、`profitShare`。已有字段的名称与含义不变；新版读取旧文件时缺失的字段取零值。写出的文件形状固定：列表与对象字段（各分组、`drawDowns`、`entLabels`、`entDatasets`、`tfHits`、`fxUnavailable`、`rejectCounts`、`dailyReturns`、`feeBreakdown.daily`）始终存在，为空时是 `[]` 或 `{}`，不是 `null`；只有说明为“出现时才有”的字段（如 `liquidated*`、`fundShortage`、`ulcerSource`、分组行的 `market`/`asset`/`settle`/`profitShare`）才可能缺省。
+
+## 分策略与分市场日净值 {#strategy_equity}
+
+`detail.json` 的 `strategyEquity`（版本 1，追加字段，旧文件没有）给出每个策略、每个市场在 `dailyEquity` 同一日网格上的累计贡献，用来画组合里各策略的贡献曲线。它不读 K 线、不对每个分组重放，成本接近 0。
+
+```json
+{
+  "schema_version": 1,
+  "currency": "USDT",
+  "initial": 1000,
+  "dates": [1700006400000, 1700092800000],
+  "equity": [1000, 1017],
+  "strategies": {"series": {"trend": [0, 10], "revert": [0, 2]}, "unattributed": [0, 5]},
+  "markets": {"series": {"crypto_main": [0, 10], "cn_stock": [0, 2]}, "unattributed": [0, 5]},
+  "sum_rule": "equity[i] = initial + sum(strategies.series[*][i]) + strategies.unattributed[i] = initial + sum(markets.series[*][i]) + markets.unattributed[i]"
+}
+```
+
+- `dates`、`equity` 与 `dailyEquity` 的两列逐行相同（含起始行与末尾的临时行）。
+- `series` 是累计贡献而非净值水平，要净值水平请加 `initial`。策略名取订单的策略，市场取品种所属市场的标签，没有名字时为 `unknown`。
+- 贡献 = 该组订单到当日末已平仓的净利润（含手续费、资金费，订单自身币种）+ 当日末仍持仓订单的未平仓盈亏；在当日末用当时汇率折基础货币，缺汇率的币种不计入。
+- 和不变式：对 `strategies` 与 `markets` 各自，`equity[i] = initial + Σ series[k][i] + unattributed[i]` 逐日精确成立。
+- 日末仍持仓订单的浮动盈亏在与账户日净值同一次读取里，按每笔订单自己的策略与市场归属，不进 `unattributed`。`unattributed` 是余项，只装没有订单归属的部分，穷举如下：
+  - 回测（账户权益）：入金、出金、转账；闲置现金利息；不在任何订单上的费用或资金费；汇兑重估（非基础货币现金随汇率变动）；缺汇率的币种（该币种订单金额不折算）；强平后权益清零；浮点舍入。
+  - 实盘/模拟（bot 曲线，充提不在曲线里）：浮点舍入；订单库里已不存在或事后被改写的订单；改动前写入、没有持仓拆分的快照里，多个策略（市场）同时持仓的那些日子的持仓盈亏。
+  由订单驱动的账户其 `unattributed` 近似 0。
+- 手续费与资金费随订单计入它所属的策略与市场，不单列；没有订单承载的部分进入 `unattributed`。
+- 实盘/模拟账户的同形读取见 [Go API 的 `trader.ReadStrategyEquity`](../api/opt.md)：日网格取权益快照的 UTC 日，已平仓订单精确；每个权益快照（每 5 分钟一行）带有持仓盈亏按策略、按市场的拆分，往日持仓据此归属。改动前写入的快照没有拆分，其持仓盈亏只在该日持仓都属同一策略（市场）时归它，其余留在 `unattributed`。
 
 ## 拒单统计 {#rejects}
 

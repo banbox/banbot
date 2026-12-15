@@ -117,7 +117,35 @@ The last four (`marketGrps`, `assetGrps`, `settleGrps`, `policyGrps`) are contri
 
 ### schema_version of detail.json {#detail_schema}
 
-The top-level `schema_version` of `detail.json` is the version of the file structure: currently `1`; a file without it is version 0 (written before versioning, its fields are a subset of version 1). Version 1 only appends to the old fields: `schema_version`, `marketGrps`, `assetGrps`, `settleGrps`, `policyGrps`, `dailyReturns`, `feeBreakdown`, `annualReturnPct`, `annualReturnDays`, `annualReturnMethod`, `annualReturnReason`, and `market`, `asset`, `settle`, `profitShare` on group rows. Existing fields keep their names and meaning; a newer reader gives fields missing from an old file their zero value. A written file has a fixed shape: list and object fields (the group lists, `drawDowns`, `entLabels`, `entDatasets`, `tfHits`, `fxUnavailable`, `rejectCounts`, `dailyReturns`, `feeBreakdown.daily`) are always present and are `[]` or `{}` when empty, never `null`; only fields documented as appearing conditionally (such as `liquidated*`, `fundShortage`, `ulcerSource`, and `market`/`asset`/`settle`/`profitShare` on group rows) can be absent.
+The top-level `schema_version` of `detail.json` is the version of the file structure: currently `1`; a file without it is version 0 (written before versioning, its fields are a subset of version 1). Version 1 only appends to the old fields: `schema_version`, `marketGrps`, `assetGrps`, `settleGrps`, `policyGrps`, `dailyReturns`, `feeBreakdown`, `strategyEquity`, `annualReturnPct`, `annualReturnDays`, `annualReturnMethod`, `annualReturnReason`, and `market`, `asset`, `settle`, `profitShare` on group rows. Existing fields keep their names and meaning; a newer reader gives fields missing from an old file their zero value. A written file has a fixed shape: list and object fields (the group lists, `drawDowns`, `entLabels`, `entDatasets`, `tfHits`, `fxUnavailable`, `rejectCounts`, `dailyReturns`, `feeBreakdown.daily`) are always present and are `[]` or `{}` when empty, never `null`; only fields documented as appearing conditionally (such as `liquidated*`, `fundShortage`, `ulcerSource`, and `market`/`asset`/`settle`/`profitShare` on group rows) can be absent.
+
+## Daily equity per strategy and per market {#strategy_equity}
+
+`strategyEquity` in `detail.json` (version 1, an appended field, absent from old files) gives the cumulative contribution of every strategy and every market on the same day grid as `dailyEquity`, to draw the contribution curve of each strategy in a portfolio. It reads no K-lines and replays no group, so it costs almost nothing.
+
+```json
+{
+  "schema_version": 1,
+  "currency": "USDT",
+  "initial": 1000,
+  "dates": [1700006400000, 1700092800000],
+  "equity": [1000, 1017],
+  "strategies": {"series": {"trend": [0, 10], "revert": [0, 2]}, "unattributed": [0, 5]},
+  "markets": {"series": {"crypto_main": [0, 10], "cn_stock": [0, 2]}, "unattributed": [0, 5]},
+  "sum_rule": "equity[i] = initial + sum(strategies.series[*][i]) + strategies.unattributed[i] = initial + sum(markets.series[*][i]) + markets.unattributed[i]"
+}
+```
+
+- `dates` and `equity` equal the two columns of `dailyEquity` row by row (the start row and the provisional last row included).
+- `series` are cumulative contributions, not equity levels: add `initial` for a level. The strategy is the order's strategy, the market is the label of the instrument's market, `unknown` when there is no name.
+- The contribution is the net profit (fees and funding included, in the order's own currency) of the group's orders closed by the day end plus the open profit of its orders still held then; it is converted to the base currency at the day-end rate, a currency without a rate is left out.
+- Sum rule: for `strategies` and for `markets` alike, `equity[i] = initial + sum(series[k][i]) + unattributed[i]` holds exactly on every day.
+- The floating profit of the orders still open at a day end is read in the same pass as the account's daily equity and attributed to the strategy and market of each order; it never lands in `unattributed`. `unattributed` is the remainder and holds only what no order owns, exactly:
+  - Backtest (account equity): deposits, withdrawals, transfers; interest on idle cash; fees or funding that no order carries; FX revaluation (cash in a non-base currency moving with the rate); a currency without a rate (the amounts of its orders are not converted); the equity zeroed by a liquidation; float rounding.
+  - Live/paper (the bot curve; deposits are not in it): float rounding; orders that no longer exist in the order database or were rewritten afterwards; the floating profit of days on which several strategies (markets) held open orders, in snapshots written before the split existed.
+  For an order-driven account it is about 0.
+- Fees and funding stay with the order, so they are charged to its strategy and market and are not listed separately; what no order carries goes to `unattributed`.
+- The same shape for a live or paper account is read by [`trader.ReadStrategyEquity` in the Go API](../api/opt.md): the day grid is the UTC days of the equity snapshots, closed orders are exact; every equity snapshot (one row per 5 minutes) carries its open profit split per strategy and per market, which attributes the open orders of a past day. A snapshot written before the split existed has none: its open profit goes to the strategy (market) only when all open orders of that day belong to one, and stays in `unattributed` otherwise.
 
 ## Rejection counts {#rejects}
 
