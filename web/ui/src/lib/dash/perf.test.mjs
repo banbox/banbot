@@ -1,0 +1,32 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+import { fmtWinRate, perfTotals } from './perf.ts';
+
+test('totals are the backend total, zero without one', () => {
+	assert.deepEqual(perfTotals({ profitSum: 12.5, winNum: 3, closeNum: 5, winRate: 0.6 }), {
+		profitSum: 12.5,
+		winNum: 3,
+		closeNum: 5,
+		winRate: 0.6
+	});
+	assert.deepEqual(perfTotals(null), { profitSum: 0, winNum: 0, closeNum: 0, winRate: 0 });
+	assert.deepEqual(perfTotals(undefined), { profitSum: 0, winNum: 0, closeNum: 0, winRate: 0 });
+});
+
+test('the win rate shown is the backend value, not winNum / closeNum', () => {
+	// deliberately inconsistent inputs: a recomputation would give 20%
+	assert.equal(fmtWinRate({ winNum: 1, closeNum: 5, winRate: 0.5 }), '50%');
+	assert.equal(fmtWinRate({ winNum: 3, closeNum: 5, winRate: 0.6 }, 1), '60.0%');
+	assert.equal(fmtWinRate({ winNum: 0, closeNum: 0, winRate: 0 }), '-');
+});
+
+test('the performance page does not recompute statistics', () => {
+	const page = readFileSync(
+		new URL('../../routes/dash/perf/+page.svelte', import.meta.url),
+		'utf8'
+	);
+	assert.doesNotMatch(page, /winNum\s*\/\s*\w+\.?closeNum/);
+	assert.doesNotMatch(page, /totals\.wins|totals\.closed/);
+	assert.match(page, /rsp\.total/);
+});

@@ -124,11 +124,11 @@ The endpoint the site reads. Profits are in the base currency; "today" is the tr
 
 ## Group statistics
 
-`GET /api/bot/group_sta`: `{schema_version, items[], next_cursor?}`; the list is not paged (`next_cursor` is always omitted). `items[]` has `key`, `holdHours`, `totalCost`, `profitSum`, `profitPct`, `closeNum`, `winNum`, plus `nums` (a sample of the order series, at most 300), `minTime`, `maxTime`.
+`GET /api/bot/group_sta`: `{schema_version, items[], next_cursor?}`; the list is not paged (`next_cursor` is always omitted). `items[]` has `key`, `holdHours`, `totalCost`, `profitSum`, `profitPct`, `closeNum`, `winNum`, `winRate` (`winNum/closeNum`, 0 to 1), plus `nums` (a sample of the order series, at most 300), `minTime`, `maxTime`.
 
 ## Performance groups
 
-`GET /api/bot/performance?group_by=symbol|month|week|day`: `{schema_version, items[], enters[], exits[]}`; the elements are as above (without `nums`, `minTime`, `maxTime`); `enters`/`exits` group by entry/exit tag. All three arrays are empty when no task is running.
+`GET /api/bot/performance?group_by=symbol|month|week|day`: `{schema_version, items[], enters[], exits[], total}`; the elements are as above (without `nums`, `minTime`, `maxTime`); `enters`/`exits` group by entry/exit tag. `total` sums every closed order of the request (the same fields, empty `key`, zero values when there are no orders); the page shows its totals and win rate from the backend. All three arrays are empty when no task is running.
 
 ## Bot orders
 

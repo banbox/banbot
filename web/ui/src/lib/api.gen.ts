@@ -1155,7 +1155,7 @@ export interface LiveGetGroupStatsInput {
 	timezone?: string;
 }
 
-export type LiveGetGroupStatsOutput = null | { items: null | Array<null | { closeNum: number; holdHours: number; key: string; maxTime: number; minTime: number; nums: null | Array<number>; profitPct: number; profitSum: number; totalCost: number; winNum: number; }>; next_cursor?: string; schema_version: number; };
+export type LiveGetGroupStatsOutput = null | { items: null | Array<null | { closeNum: number; holdHours: number; key: string; maxTime: number; minTime: number; nums: null | Array<number>; profitPct: number; profitSum: number; totalCost: number; winNum: number; winRate: number; }>; next_cursor?: string; schema_version: number; };
 
 export interface LiveGetPerformanceInput {
 	group_by: "symbol" | "month" | "week" | "day";
@@ -1165,7 +1165,7 @@ export interface LiveGetPerformanceInput {
 	timezone?: string;
 }
 
-export type LiveGetPerformanceOutput = null | { enters: null | Array<null | { closeNum: number; holdHours: number; key: string; profitPct: number; profitSum: number; totalCost: number; winNum: number; }>; exits: null | Array<null | { closeNum: number; holdHours: number; key: string; profitPct: number; profitSum: number; totalCost: number; winNum: number; }>; items: null | Array<null | { closeNum: number; holdHours: number; key: string; profitPct: number; profitSum: number; totalCost: number; winNum: number; }>; schema_version: number; };
+export type LiveGetPerformanceOutput = null | { enters: null | Array<null | { closeNum: number; holdHours: number; key: string; profitPct: number; profitSum: number; totalCost: number; winNum: number; winRate: number; }>; exits: null | Array<null | { closeNum: number; holdHours: number; key: string; profitPct: number; profitSum: number; totalCost: number; winNum: number; winRate: number; }>; items: null | Array<null | { closeNum: number; holdHours: number; key: string; profitPct: number; profitSum: number; totalCost: number; winNum: number; winRate: number; }>; schema_version: number; total: null | { closeNum: number; holdHours: number; key: string; profitPct: number; profitSum: number; totalCost: number; winNum: number; winRate: number; }; };
 
 export interface LiveListOrdersInput {
 	cursor?: string;

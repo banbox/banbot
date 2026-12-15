@@ -9,6 +9,7 @@
       "profitPct": 0.05,
       "closeNum": 2,
       "winNum": 1,
+      "winRate": 0,
       "nums": [
         1,
         2

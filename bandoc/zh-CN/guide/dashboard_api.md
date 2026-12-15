@@ -124,11 +124,11 @@
 
 ## 分组统计
 
-`GET /api/bot/group_sta`：`{schema_version, items[], next_cursor?}`，列表不分页（`next_cursor` 恒省略）。`items[]` 为 `key`、`holdHours`、`totalCost`、`profitSum`、`profitPct`、`closeNum`、`winNum`，另有 `nums`（订单序列抽样，至多 300）、`minTime`、`maxTime`。
+`GET /api/bot/group_sta`：`{schema_version, items[], next_cursor?}`，列表不分页（`next_cursor` 恒省略）。`items[]` 为 `key`、`holdHours`、`totalCost`、`profitSum`、`profitPct`、`closeNum`、`winNum`、`winRate`（`winNum/closeNum`，0 到 1），另有 `nums`（订单序列抽样，至多 300）、`minTime`、`maxTime`。
 
 ## 绩效分组
 
-`GET /api/bot/performance?group_by=symbol|month|week|day`：`{schema_version, items[], enters[], exits[]}`，三个数组的元素同上（无 `nums`、`minTime`、`maxTime`），`enters`/`exits` 按入场/出场标签分组。没有运行任务时三个数组为空。
+`GET /api/bot/performance?group_by=symbol|month|week|day`：`{schema_version, items[], enters[], exits[], total}`，三个数组的元素同上（无 `nums`、`minTime`、`maxTime`），`enters`/`exits` 按入场/出场标签分组。`total` 是请求范围内全部已平仓订单的合计（同样的字段，`key` 为空，没有订单时为零值），页面的合计与胜率都取自后端。没有运行任务时三个数组为空。
 
 ## 机器人订单
 
