@@ -67,16 +67,11 @@ func notificationInboundOwner(root *config.Config, account string) bool {
 	return notificationInboundAccount(root) == account
 }
 
-// accountDashboardConfig returns the api_server section for one account's
-// runtime. Config.Clone leaves it out, and each account of an execution robot
-// has a runtime of its own: with several accounts they would all bind the same
-// port, so the dashboard is only served by single-account robots.
+// accountDashboardConfig returns the api_server section for one account's runtime. Config.Clone leaves it out. The
+// robots of a run share one dashboard server (dashboardServer): each account runtime attaches to it with a copy of
+// the section, and the server binds the port once.
 func accountDashboardConfig(root *config.Config, account string) *config.APIServerConfig {
 	if root == nil || root.APIServer == nil || !root.APIServer.Enable {
-		return nil
-	}
-	if len(root.Accounts) != 1 {
-		log.Warn("api_server is not started: an execution robot serves the dashboard for a single account only", zap.String("account", account), zap.Int("accounts", len(root.Accounts)))
 		return nil
 	}
 	server := *root.APIServer

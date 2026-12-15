@@ -65,12 +65,32 @@ func TestAccountDashboardConfigSingleAccountReturnsIndependentCopy(t *testing.T)
 	}
 }
 
-func TestAccountDashboardConfigMultipleAccountsReturnsNil(t *testing.T) {
-	if accountDashboardConfig(dashboardTestRoot(true, "a", "b"), "a") != nil {
-		t.Fatal("multiple accounts must return nil")
+// Several accounts each get their own copy of the section: the robots attach to one shared server.
+func TestAccountDashboardConfigMultipleAccountsEachGetACopy(t *testing.T) {
+	root := dashboardTestRoot(true, "a", "b")
+	a, b := accountDashboardConfig(root, "a"), accountDashboardConfig(root, "b")
+	if a == nil || b == nil || a == b || a.Port != 8001 || b.Port != 8001 {
+		t.Fatalf("copies = %v, %v", a, b)
 	}
-	if accountDashboardConfig(dashboardTestRoot(true), "a") != nil {
-		t.Fatal("zero accounts must return nil")
+	a.Users[0] = &config.UserConfig{Username: "changed"}
+	if b.Users[0].Username != "u1" || root.APIServer.Users[0].Username != "u1" {
+		t.Fatal("a copy aliases another account's users")
+	}
+}
+
+func TestDashboardProcessViewHoldsTheRunsAccounts(t *testing.T) {
+	root := dashboardTestRoot(true, "a", "b", "c")
+	root.Name = "bot"
+	view := dashboardProcessView(root, []string{"a", "c"}, "a")
+	if view.Name != "bot" || len(view.Accounts) != 2 || view.Accounts["a"] == nil || view.Accounts["c"] == nil ||
+		view.APIServer == nil || view.APIServer == root.APIServer || len(view.APIServer.Users) != 2 {
+		t.Fatalf("view = %+v", view)
+	}
+	if solo := dashboardProcessView(root, nil, "b"); len(solo.Accounts) != 1 || solo.Accounts["b"] == nil {
+		t.Fatalf("a run without a plan serves the robot's account: %+v", solo.Accounts)
+	}
+	if dashboardProcessView(nil, nil, "a") != nil {
+		t.Fatal("nil root must give a nil view")
 	}
 }
 
@@ -83,4 +103,20 @@ func TestConfigCloneDoesNotCarryAPIServerPinsCurrentBehavior(t *testing.T) {
 	if cfg.CloneForRun().APIServer != nil {
 		t.Fatal("Config.CloneForRun now carries APIServer; revisit accountDashboardConfig")
 	}
+}
+
+// The robots of one run share one dashboard server: the first account to ask creates it, the others get the same.
+func TestDashboardServerIsSharedAcrossAccountsOfASession(t *testing.T) {
+	root := dashboardTestRoot(true, "a", "b")
+	spec := config.NewSpec(root)
+	session := &explicitEntrySession{dashAccounts: []string{"a", "b"}}
+	first, second := session.dashboardServer(spec, "a"), session.dashboardServer(spec, "b")
+	if first == nil || first != second {
+		t.Fatalf("servers = %p, %p; want one shared server", first, second)
+	}
+	other := (&explicitEntrySession{}).dashboardServer(spec, "a")
+	if other == first {
+		t.Fatal("two sessions share a server")
+	}
+	session.close() // stops the server; a never-attached server stops cleanly
 }

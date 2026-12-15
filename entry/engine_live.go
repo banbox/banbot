@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"io"
 	"os"
@@ -166,6 +167,9 @@ func bindRunFault(ctx context.Context, cancel context.CancelFunc) (context.Conte
 // start runs one robot per account and joins their results; the first account to end cancels the others.
 func (e *LiveEnv) start(ctx context.Context, cancel context.CancelFunc, engine LiveEngine) (result error) {
 	results := make(chan error, len(e.Plan.Accounts))
+	e.Session.dashMu.Lock()
+	e.Session.dashAccounts = slices.Clone(e.Plan.Accounts)
+	e.Session.dashMu.Unlock()
 	if !e.Hub {
 		// embedded robots hold the credentials and check their accounts: no robot goes past its check before
 		// every account of the run passed (a Hub robot checks nothing, the Hub account owner does)
