@@ -21,7 +21,10 @@ type LiveInspection struct {
 	Topology Topology
 	// Strategies is the number of run policies.
 	Strategies int
-	Problems   []config.Issue
+	// Execution is the effective execution declaration of every account of a standalone time-series run, derived
+	// from the bot configuration (inspectTimeSeriesExecution).
+	Execution []LiveExecution
+	Problems  []config.Issue
 }
 
 // Failed reports whether a problem of error severity was found.
@@ -35,6 +38,8 @@ func (r *LiveInspection) Failed() bool {
 //  1. The run plan (NewRunPlan): live env, engine routes, accounts of the policies, topology.
 //  2. The strategies the binary must hold: registered time-series names, factor definitions and the
 //     resource-free factor live plan (planFactorLiveRun). InspectOptions.SkipStrategyNames leaves this out.
+//     A standalone time-series run also resolves the execution declaration of every account from the bot
+//     configuration (inspectTimeSeriesExecution) and reports each problem as its own issue.
 //  3. In prod and test every traded account carries the credential fields its broker requires (config.CheckCredentials).
 //  4. The API access settings and roles (Config.LiveAccessIssues) and the notification channels
 //     (rpc.CheckChannels).
@@ -64,6 +69,9 @@ func InspectLiveRunSpec(spec *config.Spec, opts InspectOptions) *LiveInspection 
 			res.Problems = append(res.Problems, livePlanIssues(err)...)
 		}
 	}
+	var execIssues []config.Issue
+	res.Execution, execIssues = inspectTimeSeriesExecution(spec, plan)
+	res.Problems = append(res.Problems, execIssues...)
 	res.Problems = append(res.Problems, inspectFactorLive(spec, plan, opts)...)
 	res.Problems = append(res.Problems, liveCredentialIssues(u, plan.Accounts)...)
 	res.Problems = append(res.Problems, u.LiveAccessIssues()...)

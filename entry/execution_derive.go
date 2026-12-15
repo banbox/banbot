@@ -1,0 +1,497 @@
+package entry
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"math"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"sort"
+	"strings"
+
+	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/execution/ledger"
+	faccount "github.com/banbox/banbot/factor/account"
+	"github.com/banbox/banexg/errs"
+)
+
+// Rule codes of the execution declaration of a time-series live account (`tool validate-config --for live`). Each
+// names one statically checkable condition; Issue.Field is the configuration path that has to change.
+const (
+	// CodeExecutionInvalid: the execution keys of the account do not decode or violate an order policy rule.
+	CodeExecutionInvalid = "execution_invalid"
+	// CodeExecutionInstrumentsEmpty: no instrument is declared and no pair names one.
+	CodeExecutionInstrumentsEmpty = "execution_instruments_empty"
+	// CodeExecutionInstrumentInvalid: an `execution.instruments` entry is malformed.
+	CodeExecutionInstrumentInvalid = "execution_instrument_invalid"
+	// CodeExecutionSettlementAmbiguous: the instruments settle in several currencies and none is base_currency.
+	CodeExecutionSettlementAmbiguous = "execution_settlement_ambiguous"
+	// CodeExecutionCapitalMissing: wallet_amounts has no positive amount in the settlement currency.
+	CodeExecutionCapitalMissing = "execution_capital_missing"
+	// CodeExecutionLeverageInvalid: the declared leverage is not a whole number in [1, 125].
+	CodeExecutionLeverageInvalid = "execution_leverage_invalid"
+	// CodeExecutionMarginRateInvalid: margin_rate is outside (0, 1] or below 1/leverage.
+	CodeExecutionMarginRateInvalid = "execution_margin_rate_invalid"
+	// CodeExecutionLimitInvalid: a risk cap (max_account_margin, max_virtual_gross, strategy_gross_limit) is not positive.
+	CodeExecutionLimitInvalid = "execution_limit_invalid"
+	// CodeExecutionFundingPolicy: funding_policy is not allowed in the run's environment.
+	CodeExecutionFundingPolicy = "execution_funding_policy_invalid"
+	// CodeExecutionKeyUnsupported: a key that only belongs to replays (`history`, `paper_fill_model`) is set.
+	CodeExecutionKeyUnsupported = "execution_key_unsupported"
+	// CodeExecutionStoreInvalid: the store or the sender lease directory cannot be created where it is declared.
+	CodeExecutionStoreInvalid = "execution_store_invalid"
+	// CodeExecutionStoreDuplicate: two accounts of the run would write one ledger.
+	CodeExecutionStoreDuplicate = "execution_store_duplicate"
+)
+
+// Sources of an effective value (tsExecutionDecl.Sources).
+const (
+	// SourceConfig: the value is written in the configuration (execution or accounts.<name>).
+	SourceConfig = "config"
+	// SourceDerived: the engine derived the value from the ordinary bot configuration.
+	SourceDerived = "derived"
+)
+
+// derivedSIDBase is the first placeholder key of an instrument that is named by a pair and has no declared SID. The
+// keys are negative so that they never meet a catalog SID: they exist only inside the account declaration
+// (runner.Config.Execution.Instruments and Snapshot.SIDMap), are never cached in a runtime catalog and never leave
+// the process (the Hub registration carries symbols).
+const derivedSIDBase int32 = -1
+
+// derivedSID is the placeholder key of the i-th derived instrument (0-based).
+func derivedSID(i int) int32 { return derivedSIDBase - int32(i) }
+
+// isDerivedSID reports whether sid is a placeholder key (an instrument without a catalog SID).
+func isDerivedSID(sid int32) bool { return sid < 0 }
+
+// tsInstrument is one instrument of the effective declaration: an explicit `execution.instruments` entry (SID > 0)
+// or a pair the engine names (SID < 0, Derived).
+type tsInstrument struct {
+	SID     int32
+	ID      string
+	Derived bool
+}
+
+// tsExecutionDecl is the effective execution declaration of ONE time-series account: what the engine registers
+// and enforces, computed from the ordinary bot configuration and overridden by explicit `execution` /
+// `accounts.<name>` keys. Live start and static inspection share it (resolveTSExecution), so they never disagree.
+type tsExecutionDecl struct {
+	Account string
+	// Settlement is the one currency the account's capital, risk caps and cash are expressed in.
+	Settlement string
+	// Capital is wallet_amounts[Settlement].
+	Capital float64
+	// Leverage is the leverage the derived caps assume: the declared account/root leverage, else 1.
+	Leverage int
+	// Execution is the effective execution configuration (store, lease dir, margin rate, caps, instruments).
+	Execution faccount.ExecutionConfig
+	// FundingPolicy is the explicit funding_policy ("" = not written: resolved at start from the instruments, see
+	// PredictedFunding for the static view).
+	FundingPolicy string
+	// Instruments lists the instruments in SID order (explicit first, then the derived ones by symbol).
+	Instruments []tsInstrument
+	// Sources maps every effective key (store, sender_lease_dir, margin_rate, max_account_margin, max_virtual_gross,
+	// strategy_gross_limit, instruments, funding_policy) to SourceConfig or SourceDerived.
+	Sources map[string]string
+	// Pairs are the symbols that name derived instruments' scope: the account's pairs, sorted.
+	Pairs []string
+}
+
+// resolveTSExecution computes the effective execution declaration of one time-series account. It is pure: no
+// network, database, venue or file is touched. Every problem is reported as its own typed issue; the declaration is
+// usable only when no issue has error severity.
+func resolveTSExecution(spec *config.Spec, u *config.Config, account string) (*tsExecutionDecl, []config.Issue) {
+	d := &tsExecutionDecl{Account: account, Sources: map[string]string{}, Leverage: 1}
+	var issues []config.Issue
+	add := func(code, field, format string, args ...any) {
+		issues = append(issues, *config.NewIssue(code, field, format, args...))
+	}
+	fields := accountExecutionFields(u, account)
+	// where an explicit key is written, for the issue's field path
+	at := func(key string) string {
+		if _, overridden := u.AccountExecution[account][key]; overridden {
+			return "accounts." + account + "." + key
+		}
+		return "execution." + key
+	}
+	explicit := func(key string) bool { _, ok := fields[key]; return ok }
+	source := func(key string) string {
+		if explicit(key) {
+			return SourceConfig
+		}
+		return SourceDerived
+	}
+
+	if err := applyAccountExecutionConfig(spec, account, &d.Execution); err != nil {
+		add(CodeExecutionInvalid, "execution", "time-series execution: account %s: %s", account, err.Error())
+		return d, issues
+	}
+	e := &d.Execution
+	d.FundingPolicy, _ = fields["funding_policy"].(string)
+	if e.HistoryPath != "" {
+		add(CodeExecutionKeyUnsupported, at("history"), "time-series execution: account %s: history is a replay setting and not used by a live account", account)
+	}
+	if e.PaperFillModel != "" {
+		add(CodeExecutionKeyUnsupported, at("paper_fill_model"), "time-series execution: account %s: paper_fill_model is a replay setting and not used by a live account", account)
+	}
+
+	d.resolveInstruments(u, account, at, add)
+	d.resolveCapital(u, account, add)
+	d.resolveRisk(u, account, at, explicit, add)
+	d.resolvePaths(spec, u, account, at, explicit, add)
+	d.resolveFunding(u, at, add)
+	for _, key := range []string{"store", "sender_lease_dir", "margin_rate", "max_account_margin", "max_virtual_gross", "strategy_gross_limit"} {
+		d.Sources[key] = source(key)
+	}
+	return d, issues
+}
+
+// accountPairs are the pairs the account's time-series policies trade: the top-level pairs and the pairs of its
+// policies (the same set the account's bridge binds), sorted and unique.
+func accountPairs(u *config.Config, account string) []string {
+	pairs := slices.Clone(u.Pairs)
+	for _, policy := range u.Policies {
+		if policy.Engine == config.EngineTimeSeries && mixedLivePolicyAccount(u, policy, account) {
+			pairs = append(pairs, policy.Pairs...)
+		}
+	}
+	for i := range pairs {
+		pairs[i] = strings.TrimSpace(pairs[i])
+	}
+	pairs = slices.DeleteFunc(pairs, func(p string) bool { return p == "" })
+	sort.Strings(pairs)
+	return slices.Compact(pairs)
+}
+
+// resolveInstruments merges the explicit `execution.instruments` with the pairs: a pair no explicit entry names
+// becomes a name-only declaration (units from the venue metadata at start, like `{id: <symbol>}`).
+func (d *tsExecutionDecl) resolveInstruments(u *config.Config, account string, at func(string) string, add func(code, field, format string, args ...any)) {
+	e := &d.Execution
+	d.Pairs = accountPairs(u, account)
+	named := map[string]bool{}
+	sids := make([]int32, 0, len(e.Instruments))
+	for sid := range e.Instruments {
+		sids = append(sids, sid)
+	}
+	slices.Sort(sids)
+	explicitUnits := map[int32]ledger.Instrument{}
+	for _, sid := range sids {
+		unit := e.Instruments[sid]
+		if sid <= 0 || unit.ID == "" {
+			add(CodeExecutionInstrumentInvalid, at("instruments"), "time-series execution: account %s: execution.instruments needs a positive SID and an id for every entry", account)
+			continue
+		}
+		if !derivedUnit(unit) {
+			if err := unit.Validate(); err != nil {
+				add(CodeExecutionInstrumentInvalid, fmt.Sprintf("%s.%d", at("instruments"), sid), "time-series execution: account %s: %s", account, err.Error())
+				continue
+			}
+		}
+		explicitUnits[sid] = unit
+		named[unit.ID] = true
+		d.Instruments = append(d.Instruments, tsInstrument{SID: sid, ID: unit.ID})
+	}
+	units := explicitUnits
+	next := 0
+	for _, pair := range d.Pairs {
+		if named[pair] {
+			continue
+		}
+		sid := derivedSID(next)
+		next++
+		units[sid] = ledger.Instrument{ID: pair}
+		d.Instruments = append(d.Instruments, tsInstrument{SID: sid, ID: pair, Derived: true})
+	}
+	e.Instruments = units
+	d.Sources["instruments"] = SourceDerived
+	switch {
+	case next == 0 && len(explicitUnits) > 0:
+		d.Sources["instruments"] = SourceConfig
+	case next > 0 && next < len(units):
+		d.Sources["instruments"] = "config+derived"
+	}
+	if len(units) == 0 {
+		hint := "write the pairs to trade under `pairs` or `run_policy[].pairs` (a universe or pairlists select instruments only in research and cannot be registered with a live account at start), or declare `execution.instruments`"
+		add(CodeExecutionInstrumentsEmpty, "pairs", "time-series execution: account %s has no instrument: %s", account, hint)
+	}
+}
+
+// resolveCapital fixes the settlement currency and the capital in it.
+func (d *tsExecutionDecl) resolveCapital(u *config.Config, account string, add func(code, field, format string, args ...any)) {
+	if len(d.Instruments) == 0 {
+		return
+	}
+	currencies := map[string]bool{}
+	for _, unit := range d.Instruments {
+		declared := d.Execution.Instruments[unit.SID]
+		if !derivedUnit(declared) {
+			currencies[declared.SettlementCurrency] = true
+			continue
+		}
+		if currency := staticSettlement(unit.ID); currency != "" {
+			currencies[currency] = true
+		}
+	}
+	settle, err := settlementOf(currencies, u.BaseCurrency)
+	if err != nil {
+		add(CodeExecutionSettlementAmbiguous, "base_currency", "time-series execution: account %s: %s", account, err.Error())
+		return
+	}
+	d.Settlement = settle
+	nav := u.WalletAmounts[settle]
+	if nav <= 0 || math.IsNaN(nav) || math.IsInf(nav, 0) {
+		add(CodeExecutionCapitalMissing, "wallet_amounts."+settle, "time-series execution: explicit positive wallet_amounts capital is required (wallet_amounts.%s): account %s settles in %s", settle, account, settle)
+		return
+	}
+	d.Capital = nav
+}
+
+// staticSettlement is the settlement currency a unified symbol names without any venue metadata: the settle part
+// of a contract (`BTC/USDT:USDT` -> USDT), else the quote of a spot pair (`BTC/USDT` -> USDT); "" when the symbol
+// carries none (stocks, futures codes): the account's base currency then applies.
+func staticSettlement(symbol string) string {
+	_, quote, settle, _ := core.SplitSymbol(symbol)
+	if settle != "" {
+		return settle
+	}
+	return quote
+}
+
+// derivativeSymbol reports whether a unified symbol names a contract (it has a settle part).
+func derivativeSymbol(symbol string) bool {
+	_, _, settle, _ := core.SplitSymbol(symbol)
+	return settle != ""
+}
+
+// perpetualSymbol reports whether a unified symbol names a perpetual contract (a settle part and no expiry).
+func perpetualSymbol(symbol string) bool {
+	_, _, settle, ident := core.SplitSymbol(symbol)
+	return settle != "" && ident == ""
+}
+
+// settlementOf is the one currency an account settles in: the only currency its instruments name, else the base
+// currency when the instruments name it (the others are refused per instrument at bind), else an error. An
+// instrument set that names no currency settles in the base currency.
+func settlementOf(currencies map[string]bool, base string) (string, error) {
+	switch {
+	case len(currencies) == 0:
+		if base == "" {
+			return "", errors.New("no instrument names a settlement currency and no base_currency is set")
+		}
+		return base, nil
+	case len(currencies) == 1:
+		for currency := range currencies {
+			return currency, nil
+		}
+	case currencies[base]:
+		return base, nil
+	}
+	names := make([]string, 0, len(currencies))
+	for currency := range currencies {
+		names = append(names, currency)
+	}
+	sort.Strings(names)
+	return "", fmt.Errorf("the instruments settle in %s and none of them in base_currency %q: one execution account settles in one currency", strings.Join(names, ", "), base)
+}
+
+// resolveRisk validates the explicit risk keys and derives the absent ones from the capital and the leverage:
+//
+//	leverage L           = declared accounts.<n>.leverage, else root leverage, else 1
+//	margin_rate          = 1/L rounded up to 8 decimals (the venue's initial margin at L; 1 without leverage)
+//	max_account_margin   = capital (the margin may use the whole account)
+//	max_virtual_gross    = capital x L
+//	strategy_gross_limit = capital x L (per strategy; the strategy's own capital share bounds its margin)
+func (d *tsExecutionDecl) resolveRisk(u *config.Config, account string, at func(string) string, explicit func(string) bool, add func(code, field, format string, args ...any)) {
+	e := &d.Execution
+	declared, err := declaredAccountLeverage(u, account)
+	if err != nil {
+		field := "leverage"
+		if acc := u.Accounts[account]; acc != nil && acc.Leverage > 0 {
+			field = "accounts." + account + ".leverage"
+		}
+		add(CodeExecutionLeverageInvalid, field, "time-series execution: %s", err.Error())
+		return
+	}
+	if declared > 0 {
+		d.Leverage = declared
+	}
+	one := dnum.NewFromInt(1)
+	if explicit("margin_rate") {
+		switch {
+		case !e.MarginRate.IsPositive() || e.MarginRate.GreaterThan(one):
+			add(CodeExecutionMarginRateInvalid, at("margin_rate"), "time-series execution: account %s: margin_rate must be in (0, 1]", account)
+		case declared > 0 && e.MarginRate.Mul(dnum.NewFromInt(int64(declared))).LessThan(one) && slices.ContainsFunc(d.Instruments, func(i tsInstrument) bool { return derivativeSymbol(i.ID) }):
+			add(CodeExecutionMarginRateInvalid, at("margin_rate"), "time-series execution: account %s: leverage %d requires margin_rate >= 1/%d", account, declared, declared)
+		}
+	} else {
+		e.MarginRate = one.DivRound(dnum.NewFromInt(int64(d.Leverage)), 16).RoundCeil(8)
+	}
+	if d.Capital <= 0 {
+		// without a capital nothing can be derived; an explicit cap is still validated
+		d.validateExplicitLimits(account, at, explicit, add)
+		return
+	}
+	nav := dnum.NewFromFloat(d.Capital)
+	gross := nav.Mul(dnum.NewFromInt(int64(d.Leverage)))
+	for _, limit := range []struct {
+		key   string
+		field *dnum.Dec
+		value dnum.Dec
+	}{{"max_account_margin", &e.MaxAccountMargin, nav}, {"max_virtual_gross", &e.MaxVirtualGross, gross}, {"strategy_gross_limit", &e.StrategyGrossLimit, gross}} {
+		if !explicit(limit.key) {
+			*limit.field = limit.value
+		}
+	}
+	d.validateExplicitLimits(account, at, explicit, add)
+}
+
+// validateExplicitLimits requires every explicitly written cap to be positive.
+func (d *tsExecutionDecl) validateExplicitLimits(account string, at func(string) string, explicit func(string) bool, add func(code, field, format string, args ...any)) {
+	e := &d.Execution
+	for _, limit := range []struct {
+		key   string
+		value dnum.Dec
+	}{{"max_account_margin", e.MaxAccountMargin}, {"max_virtual_gross", e.MaxVirtualGross}, {"strategy_gross_limit", e.StrategyGrossLimit}} {
+		if explicit(limit.key) && !limit.value.IsPositive() {
+			add(CodeExecutionLimitInvalid, at(limit.key), "time-series execution: account %s: %s must be positive", account, limit.key)
+		}
+	}
+}
+
+// resolvePaths fixes the ledger store and the sender lease directory. Absent keys default under the data
+// directory, keyed by environment and account, so that two accounts or two environments never share a ledger:
+//
+//	store            <data dir>/execution/ledgers/<env>/<account>/ledger.db
+//	sender_lease_dir <data dir>/execution/sender-leases   (leases are keyed by the account key inside it)
+//
+// The lease directory is the one the Hub uses by default, so an embedded owner and a Hub of one data directory
+// contend for the same lease of an account.
+func (d *tsExecutionDecl) resolvePaths(spec *config.Spec, u *config.Config, account string, at func(string) string, explicit func(string) bool, add func(code, field, format string, args ...any)) {
+	e := &d.Execution
+	root := filepath.Join(spec.DataDir(), "execution")
+	if !filepath.IsAbs(root) {
+		if abs, err := filepath.Abs(root); err == nil {
+			root = abs
+		}
+	}
+	if !explicit("store") {
+		e.StorePath = filepath.Join(root, "ledgers", u.Env, pathSegment(account), "ledger.db")
+	}
+	if !explicit("sender_lease_dir") {
+		e.SenderLeaseDir = filepath.Join(root, DefaultSenderLeaseDirName)
+	}
+	for _, p := range []struct{ key, path string }{{"store", filepath.Dir(e.StorePath)}, {"sender_lease_dir", e.SenderLeaseDir}} {
+		if blocker := unwritableAncestor(p.path); blocker != "" {
+			add(CodeExecutionStoreInvalid, at(p.key), "time-series execution: account %s: %s cannot be created: %s is not a directory", account, p.key, blocker)
+		}
+	}
+}
+
+// DefaultSenderLeaseDirName is the directory (under <data dir>/execution) of the sender leases when
+// execution.sender_lease_dir is not written; the Hub and an embedded account owner default to the same one.
+const DefaultSenderLeaseDirName = "sender-leases"
+
+var pathSafe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
+
+// pathSegment is a name as one directory segment: names made of letters, digits and `._-` as they are, anything
+// else as a short hash (two different names never share a segment).
+func pathSegment(name string) string {
+	if pathSafe.MatchString(name) && name != "." && name != ".." {
+		return name
+	}
+	sum := sha256.Sum256([]byte(name))
+	return "x" + hex.EncodeToString(sum[:6])
+}
+
+// unwritableAncestor returns the nearest existing ancestor of path when it is not a directory (so path can never be
+// created), else "". It only reads metadata.
+func unwritableAncestor(path string) string {
+	for current := filepath.Clean(path); ; {
+		info, err := os.Stat(current)
+		if err == nil {
+			if info.IsDir() {
+				return ""
+			}
+			return current
+		}
+		parent := filepath.Dir(current)
+		if parent == current {
+			return ""
+		}
+		current = parent
+	}
+}
+
+// resolveFunding validates an explicit funding_policy against the environment. An absent policy is not an error and
+// not derived here: it is settled at bind time from the instruments the venue lists (completeTimeSeriesAccount).
+func (d *tsExecutionDecl) resolveFunding(u *config.Config, at func(string) string, add func(code, field, format string, args ...any)) {
+	policy := d.FundingPolicy
+	switch {
+	case policy == "":
+	case u.Env == core.RunEnvDryRun && !paperFundingPolicy(policy, false):
+		add(CodeExecutionFundingPolicy, at("funding_policy"), "%s", errDryRunFundingPolicy)
+	case core.RealEnv(u.Env) && policy == config.FundingExplicitZero && d.holdsFunding():
+		add(CodeExecutionFundingPolicy, at("funding_policy"), "time-series execution: account %s holds perpetual contracts: funding_policy: required-stream is required (explicit-zero would drop the funding cash flows of a real account)", d.Account)
+	case core.RealEnv(u.Env) && policy != "required-stream" && policy != config.FundingExplicitZero:
+		add(CodeExecutionFundingPolicy, at("funding_policy"), "time-series execution: account %s: funding_policy %q is not allowed in env %s: use required-stream (explicit-zero only without perpetual contracts)", d.Account, policy, u.Env)
+	}
+}
+
+// holdsFunding reports whether any instrument of the account is a perpetual contract, as far as the declaration
+// tells: an explicit unit by its descriptor, a derived one by its unified symbol.
+func (d *tsExecutionDecl) holdsFunding() bool {
+	for _, unit := range d.Instruments {
+		declared := d.Execution.Instruments[unit.SID]
+		if derivedUnit(declared) && perpetualSymbol(unit.ID) || !derivedUnit(declared) && declared.HasPerpetualFunding() {
+			return true
+		}
+	}
+	return false
+}
+
+// PredictedFunding is the funding policy the account will run with, as far as the pairs tell: an explicit value;
+// else for an account that holds perpetuals required-stream (prod, test) or venue-rate (dry_run); else
+// explicit-zero. The authoritative decision is made at bind time from the venue's instruments
+// (completeTimeSeriesAccount); this is its static preview.
+func (d *tsExecutionDecl) PredictedFunding(env string) (policy, source string) {
+	if d.FundingPolicy != "" {
+		return d.FundingPolicy, SourceConfig
+	}
+	if d.holdsFunding() {
+		if env == core.RunEnvDryRun {
+			return config.FundingVenueRate, SourceDerived
+		}
+		return "required-stream", SourceDerived
+	}
+	return config.FundingExplicitZero, SourceDerived
+}
+
+// SIDMap is the SID -> symbol map of the declaration (explicit and derived placeholder keys).
+func (d *tsExecutionDecl) SIDMap() map[int32]string {
+	m := make(map[int32]string, len(d.Instruments))
+	for _, unit := range d.Instruments {
+		m[unit.SID] = unit.ID
+	}
+	return m
+}
+
+// issueError wraps the error-severity issues as one bad-config error (nil when there is none), the typed form a
+// start refuses with.
+func issueError(issues []config.Issue) error {
+	var failed []config.Issue
+	for _, issue := range issues {
+		if issue.Severity == config.SeverityError {
+			failed = append(failed, issue)
+		}
+	}
+	if len(failed) == 0 {
+		return nil
+	}
+	return errs.New(core.ErrBadConfig, &config.IssueList{Issues: failed})
+}

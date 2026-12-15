@@ -372,7 +372,7 @@ func (s *hubSession) openHubAccount(ctx context.Context, root, leaseDir string, 
 	options.Instruments = ruleBound
 	options.SenderLeaseDir = leaseDir
 	if request.Env == core.RunEnvDryRun && options.SenderLeaseDir == "" {
-		options.SenderLeaseDir = filepath.Join(root, "sender-leases")
+		options.SenderLeaseDir = filepath.Join(root, DefaultSenderLeaseDirName)
 	}
 	if mkdirErr := os.MkdirAll(options.SenderLeaseDir, 0700); mkdirErr != nil {
 		return nil, mkdirErr

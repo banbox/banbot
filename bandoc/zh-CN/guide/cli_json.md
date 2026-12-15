@@ -61,6 +61,7 @@
 | `problems[].field` | 被规则拒绝的配置路径（`markets.crypto.venue`、`run_policy[0].name`、`leverage`）；问题不针对单个字段时为空 |
 | `problems[].message` | 已脱敏的说明：连接串与凭据值被遮蔽或不出现 |
 | `problems[].severity` | `error` 或 `warning`；警告（`data_not_checked`、`factor_definition_not_checked`、`secret_in_user_config`）不使 `ok` 为 false |
+| `execution[]` | 只在 `--for live` 且为纯时序实盘时出现（省略表示不适用）。每个通过的交易账户一项，是 `bot trade` 实际使用的有效执行声明：`account`、`topology`（`hub`/`embedded`）、`hub_socket`、`settlement_currency`、`capital`、`leverage`、`margin_rate`、`max_account_margin`、`max_virtual_gross`、`strategy_gross_limit`、`funding_policy`、`store`、`sender_lease_dir`（路径相对数据目录）、`instruments[]{id,sid,source}` 与 `sources`（每个值来自 `config` 还是 `derived`）。不含凭据。同一版本内只增补，`schema_version` 仍为 1 |
 
 问题来自依次运行的几层：加载（YAML、未知键、类型、时间范围）、schema（枚举、范围、必填）、策略与市场（在副本上执行 `NormalizeRuntime`）、回测预检（策略名、因子定义）。前一层通过后才运行后一层；每层会一并报告它能发现的全部问题。
 
@@ -81,7 +82,7 @@
 | 策略 | `policy_name_required`、`policy_engine_unsupported`、`policy_factor_override`、`policy_key_conflict`、`strategy_id_duplicate`、`capital_weight_invalid`、`capital_weight_missing`、`capital_weight_sum`、`policy_roll_unknown`、`account_unknown`、`account_not_tradable` |
 | 市场 | `markets_required`、`market_label_invalid`、`market_venue_required`、`market_venue_conflict`、`venue_unknown`、`venue_no_klines`、`venue_no_trading`、`venue_no_testnet`、`profile_required`、`profile_unknown`、`market_type_unknown`、`market_adjust_unknown`、`market_filter_unknown`、`market_unknown`、`base_currency_required`、`base_currency_ambiguous`、`account_venue_invalid` |
 | 预检 | `run_policy_required`、`strategy_not_found`、`definition_not_found`、`preflight_failed`（尚无专属码的规则）、`invalid_config`（文本可能引用输入值而被隐去的加载失败） |
-| 实盘（`--for live`） | `live_env`、`embedded_forbidden`、`hub_funding_policy`、`live_plan_invalid`、`account_credentials_missing`、`api_server_invalid`、`role_unknown`（警告）、`rpc_channel_type_unknown`、`rpc_channel_unknown`、`rpc_channel_name_required` |
+| 实盘（`--for live`） | `live_env`、`embedded_forbidden`、`hub_funding_policy`、`live_plan_invalid`、`execution_invalid`、`execution_instruments_empty`、`execution_instrument_invalid`、`execution_settlement_ambiguous`、`execution_capital_missing`、`execution_margin_rate_invalid`、`execution_leverage_invalid`、`execution_limit_invalid`、`execution_funding_policy_invalid`、`execution_key_unsupported`、`execution_store_invalid`、`execution_store_duplicate`、`account_credentials_missing`、`api_server_invalid`、`role_unknown`（警告）、`rpc_channel_type_unknown`、`rpc_channel_unknown`、`rpc_channel_name_required` |
 
 ## `bot tool check-account --json`
 

@@ -73,7 +73,12 @@ func runHubWith(p Process, socket string, startup dataspider.SpiderStartupFunc) 
 	if socket == "" {
 		socket = filepath.Join(root, "hub.sock")
 	}
-	var leaseDir string
+	// Without execution.sender_lease_dir the leases live under the Hub's own execution directory, the default of an
+	// embedded account owner of the same data directory too (DefaultSenderLeaseDirName).
+	leaseDir := filepath.Join(root, DefaultSenderLeaseDirName)
+	if abs, absErr := filepath.Abs(leaseDir); absErr == nil {
+		leaseDir = abs
+	}
 	if configured, _ := session.runSpec.View().Execution["sender_lease_dir"].(string); configured != "" {
 		var pathErr error
 		leaseDir, pathErr = session.runSpec.ResolvePath("execution.sender_lease_dir")

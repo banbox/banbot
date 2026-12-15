@@ -28,12 +28,49 @@
 ## 配置与启动
 
 1. 准备市场/数据库基础配置和已编译策略。默认 Hub 接受 `prod`/`test`/`dry_run` 账户；每个账户交易一个场所会话并以一种币种结算。现货、股票、线性与反向合约按品种注册；不支持实盘期权与实物交割合约。
-2. 在机器人配置中声明稳定策略 `id`、`account` 和同账户策略的 `capital_weight`。配置正的 `wallet_amounts`、`execution.margin_rate`（大于 0 且不超过 1）、`max_account_margin`、`max_virtual_gross` 和 `strategy_gross_limit`。资本分配不是向交易所充值，也不能超过可分配账户资金。
-3. 配置 `execution.instruments`，以 SID 为键，逐项提供 `id`、`version`、`valuation`（`spot`、`linear_perpetual`、`linear_future`、`inverse_perpetual`、`inverse_future`）、`settlement_currency`、`quantity_step`、`price_tick`、`contract_size`、`money_scale`，以及最小下单量 `min_steps`（以 `quantity_step` 为单位的步数）和最小名义额 `min_notional`。纯时序的 instrument ID 为标准 symbol；因子的 SIDMap 必须与 instrument 对应。单位、版本和精度须与 banexg 标准市场元数据一致，不要复制其他品种的数值。注册时会与公开市场元数据比对：单位和精度须一致，`min_steps`、`min_notional` 不得低于交易所要求，否则拒绝启动。
-4. 在主机和所有可能发送同一物理账户的进程中使用相同绝对 `execution.sender_lease_dir`。生产 Hub 必须显式配置；不同目录的锁不能防止重复发送。切换前先停止并迁移旧发送方，不可并行启动新 owner。
+2. 在机器人配置中声明稳定策略 `id`、`account` 和同账户策略的 `capital_weight`，配置正的 `wallet_amounts`。纯时序机器人不必再写 `execution` 声明：引擎从普通配置推导每个账户的有效声明（见下节“最小配置”），显式写的键覆盖推导值。资本分配不是向交易所充值，也不能超过可分配账户资金。
+3. 需要精确控制品种单位时才配置 `execution.instruments`（可省略，由 `pairs` 推导），以 SID 为键，逐项提供 `id`、`version`、`valuation`（`spot`、`linear_perpetual`、`linear_future`、`inverse_perpetual`、`inverse_future`）、`settlement_currency`、`quantity_step`、`price_tick`、`contract_size`、`money_scale`，以及最小下单量 `min_steps`（以 `quantity_step` 为单位的步数）和最小名义额 `min_notional`。纯时序的 instrument ID 为标准 symbol；因子的 SIDMap 必须与 instrument 对应。单位、版本和精度须与 banexg 标准市场元数据一致，不要复制其他品种的数值。注册时会与公开市场元数据比对：单位和精度须一致，`min_steps`、`min_notional` 不得低于交易所要求，否则拒绝启动。
+4. 在主机和所有可能发送同一物理账户的进程中使用相同的发送租约目录。Hub 缺省为 `<数据目录>/execution/sender-leases`（租约按账户键在目录内区分，同目录共享是正确的）；显式配置 `execution.sender_lease_dir` 时必须是各进程相同的绝对路径，不同目录的锁不能防止重复发送。切换前先停止并迁移旧发送方，不可并行启动新 owner。
 5. 生产机器人提供账户凭据及 `funding_policy: required-stream`，并通过能力与启动对账检查。实时模拟提供正模拟现金，持有永续时使用 `funding_policy: venue-rate`（缺省，真实资金费率）或显式 `explicit-zero`；不接受以 `required-stream` 替代。
 
 6. 生产账户的持仓模式必须符合其 `position_mode` 设置（默认 `oneway`，也可为 `hedge` 或 `auto`，见实盘交易指南），且 API Key 须允许交易。Hub 在注册生产账户时、任何下单路径建立之前检查：不允许交易、余额或权限拉取失败、持仓模式不满足策略时拒绝注册（类型化问题 `position_mode_mismatch`、`position_mode_unsupported`、`position_mode_unknown`）；Key 允许提币、Key 没有 IP 限制、场所不报告交易权限（`trade_permission_unknown`）只记告警。dry_run 账户没有凭据，不做检查。内嵌凭据的机器人（不经 Hub）启动时执行同一检查，失败则拒绝启动。
+
+### 最小配置：由引擎推导执行声明
+
+纯时序机器人（策略、市场、`pairs`、`wallet_amounts`、`leverage`、账户凭据）无需手写 `execution`。`bot trade` 与 `bot tool validate-config --for live` 用同一个函数计算每个交易账户的有效声明；`validate-config --json` 的 `execution[]` 给出结果与每个值的来源（`config` 或 `derived`），不含凭据。
+
+```yaml
+env: dry_run
+markets:
+  crypto: {venue: binance, type: linear}
+pairs: ['BTC/USDT:USDT', 'ETH/USDT:USDT']
+wallet_amounts: {USDT: 1000}
+leverage: 3
+run_policy:
+  - {name: my_strategy, run_timeframes: [1m]}
+accounts:
+  default: {}
+```
+
+推导规则（显式写的 `execution.*` / `accounts.<名>.*` 键总是优先）：
+
+| 项 | 推导 |
+|---|---|
+| 品种 | 根级 `pairs` 与该账户时序策略 `pairs` 的并集，按名字解析为场所单位；与显式 `execution.instruments` 合并（`instruments` 来源为 `config`、`derived` 或 `config+derived`）。没有任何品种报 `execution_instruments_empty` |
+| 结算币种 | 品种的结算币（无则计价币）；多个币种时用 `base_currency`，否则报 `execution_settlement_ambiguous` |
+| 资本 | `wallet_amounts[结算币种]`，必须为正，否则 `execution_capital_missing` |
+| `margin_rate` | `1 / L`（向上取 8 位），`L` 为账户或根级 `leverage`，未设为 1；显式值须在 (0, 1]，并满足 `margin_rate × L ≥ 1`（与 Hub 的检查一致） |
+| `max_account_margin` | 资本 |
+| `max_virtual_gross`、`strategy_gross_limit` | 资本 × `L` |
+| `funding_policy` | 无永续：`explicit-zero`；`dry_run` 有永续：`venue-rate`；`prod`/`test` 有永续：`required-stream`（由启动时的资金费校验兑现，不会静默为零） |
+| `store` | `<数据目录>/execution/ledgers/<env>/<账户>/ledger.db`（只用于内嵌拓扑；两个账户指向同一文件报 `execution_store_duplicate`） |
+| `sender_lease_dir` | `<数据目录>/execution/sender-leases` |
+
+推导值是账户注册基线的一部分：Hub 已注册后改 `wallet_amounts`、`leverage` 或增加品种会被拒绝（与显式值相同），需要改动时停 Hub 与机器人后重新注册。
+
+**需要外部 Hub。** 缺省 `live_provider`（空、`banexg`、`hub`）下，机器人经 unix socket 连接独立运行的 `bot hub`（`dry_run` 永远如此），账本与租约都在 Hub 里；机器人侧的 `store`、`sender_lease_dir` 不起作用。只有注册自定义 `live_provider` 的 prod/test 才在进程内建立账户。
+
+**多个机器人共用一个 Hub。** Hub 账户的身份是（场所/类型/环境、账户名、结算币种）。两个机器人这三项都相同，就注册同一个 Hub 账户，后者作为附加机器人：要求不可变基线（`margin_rate`、风险上限、模拟现金）完全一致、品种是首个注册的子集、策略 ID 不同（或预算完全一致）。要相互隔离，给每个机器人一个不同的 `accounts.<名>`（`default`、`user` 只是普通名字，没有特殊含义，也不会互相冲突）或不同的策略 ID。受管模拟盘（开发端部署）与 `bot trade` 的 `dry_run` 走同一 Hub 路径，但受管模拟盘从运维基础配置复制执行键并要求显式 `hub_socket`，每个下单场所一个无凭据账户。
 
 以下仅是已有完整配置的路径覆盖片段，不含策略、instrument 或风险声明：
 
@@ -47,7 +84,7 @@ execution:
   funding_policy: explicit-zero
 ```
 
-纯时序实时入口的预检仍要求 `execution.store` 与发送租约声明，`env: dry_run` 同样要求，缺失会以 `requires a durable live ledger` 拒绝启动；`hub` 和 `trade`（不带 `--dry-run`）实盘启动不要求 `time_start`（回放要求）；Hub 实际账户数据库由主机在 `<datadir>/execution` 下按账户身份选择，机器人不能用 `store` 重定向远端账本。账户覆盖直接写在 `accounts.<账户名>`，例如 `accounts.default.hub_socket`，不要新建嵌套 execution 块。
+`hub` 和 `trade`（不带 `--dry-run`）实盘启动不要求 `time_start`（回放要求）；Hub 实际账户数据库由主机在 `<datadir>/execution` 下按账户身份选择，机器人不能用 `store` 重定向远端账本。账户覆盖直接写在 `accounts.<账户名>`，例如 `accounts.default.hub_socket`，不要新建嵌套 execution 块。
 
 Hub 配置提供数据库、公共市场及发送租约。账户凭据来自机器人的私有注册请求，Hub 不从自己的 YAML 初始化私有账户，也不把凭据传给公共行情采集器。任意 exchange SDK options 不会继承，依赖其中自定义端点/代理时须单独核查。
 

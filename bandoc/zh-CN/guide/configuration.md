@@ -1067,9 +1067,9 @@ accounts:
 | `data` | `pit_policy` | 历史输入的时点可见性策略。数据库存储必须显式写 static-approximation（使用最新值，不保证修订精确）且拒绝 strict；归档输入接受 available-at 或 strict。 |
 | `execution` | `ts_facade` | 已移除的键：共享订单门面已不存在，内嵌时序机器人固定使用 Hub 订单管理器。写入会直接报配置错误，请删除。 |
 | `execution` | `mode` | 因子回测的回放方式：events（默认）经账本回放订单事件，weights 只按目标权重评估；含时序引擎的混合回测必须用 events。枚举中的其他值可通过校验，但回测不读取。 |
-| `execution` | `store` | 保存账户账本的 SQLite 文件路径（相对声明它的配置文件；生产环境必须为绝对路径）。store 与 sender_lease_dir 都留空时使用内存模拟。 |
+| `execution` | `store` | 内嵌账户的账本 SQLite 文件路径（相对声明它的配置文件）。未设时为 &lt;数据目录>/execution/ledgers/&lt;env>/&lt;账户>/ledger.db；Hub 自行选择账本位置。 |
 | `execution` | `history` | 回测账本冷历史的输出路径（相对声明它的配置文件），仅用于回测输出；不同账户不能共用同一路径。 |
-| `execution` | `sender_lease_dir` | 用于跨进程围栏下单的发送方租约目录；生产账户必填，且必须与此前发送方使用的绝对目录完全一致。 |
+| `execution` | `sender_lease_dir` | 用于跨进程围栏下单的发送方租约目录，必须与此前发送方使用的绝对目录完全一致。未设时为 &lt;数据目录>/execution/sender-leases（租约在目录内按账户区分）。 |
 | `execution` | `hub_socket` | 执行 Hub 的 Unix socket 路径，默认 &lt;数据目录>/execution/hub.sock。父目录不得对组或其他用户可写，macOS 下路径约限 104 字节。 |
 | `execution` | `live_provider` | 实盘订单的执行来源：留空、banexg 或 hub 都走 Hub（Hub 缺失时拒绝运行，不回退本地发送）；经 RegisterFactorLiveBinding 注册的自定义名称走内嵌执行路径。 |
 | `execution` | `funding_policy` | 模拟中永续合约资金费的计法：explicit-zero 明确选择不计费，venue-rate 按交易所公布费率结算（dry_run 时序账户），required-stream 与 storage 在因子回测中从数据流取资金费。dry_run Hub 上的因子引擎必须写 explicit-zero。 |
@@ -1085,9 +1085,9 @@ accounts:
 | `execution` | `accounts` | 按账户名组织的旧式账户级覆盖：每个账户可写同一组执行键并覆盖全局 execution 的值；推荐改用根级 accounts，同一字段两处都写会报冲突。 |
 | `account` | `ts_facade` | 已移除的键：共享订单门面已不存在，内嵌时序机器人固定使用 Hub 订单管理器。写入会直接报配置错误，请删除。 |
 | `account` | `mode` | 因子回测的回放方式：events（默认）经账本回放订单事件，weights 只按目标权重评估；含时序引擎的混合回测必须用 events。枚举中的其他值可通过校验，但回测不读取。 |
-| `account` | `store` | 保存账户账本的 SQLite 文件路径（相对声明它的配置文件；生产环境必须为绝对路径）。store 与 sender_lease_dir 都留空时使用内存模拟。 |
+| `account` | `store` | 内嵌账户的账本 SQLite 文件路径（相对声明它的配置文件）。未设时为 &lt;数据目录>/execution/ledgers/&lt;env>/&lt;账户>/ledger.db；Hub 自行选择账本位置。 |
 | `account` | `history` | 回测账本冷历史的输出路径（相对声明它的配置文件），仅用于回测输出；不同账户不能共用同一路径。 |
-| `account` | `sender_lease_dir` | 用于跨进程围栏下单的发送方租约目录；生产账户必填，且必须与此前发送方使用的绝对目录完全一致。 |
+| `account` | `sender_lease_dir` | 用于跨进程围栏下单的发送方租约目录，必须与此前发送方使用的绝对目录完全一致。未设时为 &lt;数据目录>/execution/sender-leases（租约在目录内按账户区分）。 |
 | `account` | `hub_socket` | 执行 Hub 的 Unix socket 路径，默认 &lt;数据目录>/execution/hub.sock。父目录不得对组或其他用户可写，macOS 下路径约限 104 字节。 |
 | `account` | `live_provider` | 实盘订单的执行来源：留空、banexg 或 hub 都走 Hub（Hub 缺失时拒绝运行，不回退本地发送）；经 RegisterFactorLiveBinding 注册的自定义名称走内嵌执行路径。 |
 | `account` | `funding_policy` | 模拟中永续合约资金费的计法：explicit-zero 明确选择不计费，venue-rate 按交易所公布费率结算（dry_run 时序账户），required-stream 与 storage 在因子回测中从数据流取资金费。dry_run Hub 上的因子引擎必须写 explicit-zero。 |

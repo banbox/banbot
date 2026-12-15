@@ -22,7 +22,8 @@ markets:
   crypto: {venue: binance, type: linear}
 accounts:
   main: {venue: binance, prod: {api_key: ` + secretSentinel + `, api_secret: ` + secretSentinel + `}}
-execution: {funding_policy: explicit-zero}
+pairs: ['BTC/USDT:USDT']
+wallet_amounts: {USDT: 1000}
 run_policy:
   - {name: NoSuchStrategy, run_timeframes: [1h]}
 `
@@ -38,7 +39,13 @@ var liveSamples = []struct {
 	{"testnet_without_test_credentials", liveHeader + strings.Replace(liveBody, "env: prod", "env: test", 1), true},
 	{"testnet_with_test_credentials", liveHeader + strings.Replace(strings.Replace(liveBody, "env: prod", "env: test", 1), "{venue: binance, prod:", "{venue: binance, test:", 1), true},
 	{"testnet_venue_without_test_environment", liveHeader + strings.NewReplacer("env: prod", "env: test", "binance", "mexc", "{venue: mexc, prod:", "{venue: mexc, test:").Replace(liveBody), true},
-	{"no_execution_declaration", liveHeader + strings.Replace(liveBody, "execution: {funding_policy: explicit-zero}\n", "", 1), true},
+	// a plain bot configuration needs no execution block: the engine derives the declaration (shown in execution[])
+	{"plain_bot_prod_derives_execution", liveHeader + liveBody, true},
+	{"plain_bot_dry_run_leverage", liveHeader + strings.Replace(strings.Replace(liveBody, "env: prod", "env: dry_run\nleverage: 3\nstake_amount: 100", 1), "prod: {api_key: "+secretSentinel+", api_secret: "+secretSentinel+"}", "prod: {}", 1), true},
+	{"plain_bot_spot_pair", liveHeader + strings.Replace(liveBody, "BTC/USDT:USDT", "BTC/USDT", 1), true},
+	{"execution_wallet_missing_currency", liveHeader + strings.Replace(liveBody, "wallet_amounts: {USDT: 1000}", "wallet_amounts: {BUSD: 1000}", 1), true},
+	{"execution_no_instruments", liveHeader + strings.Replace(liveBody, "pairs: ['BTC/USDT:USDT']\n", "", 1), true},
+	{"execution_invalid_values", liveHeader + liveBody + "execution: {margin_rate: '2', max_virtual_gross: '0', funding_policy: explicit-zero}\n", true},
 	{"unknown_role_and_channel", liveHeader + liveBody + "api_server: {users: [{user: u, acc_roles: {main: boss}}]}\nrpc_channels: {c: {type: nope}}\n", true},
 	{"dry_run_needs_no_credentials", liveHeader + strings.Replace(strings.Replace(liveBody, "env: prod", "env: dry_run", 1), "prod: {api_key: "+secretSentinel+", api_secret: "+secretSentinel+"}", "prod: {}", 1), true},
 }

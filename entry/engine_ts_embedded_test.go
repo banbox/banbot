@@ -96,7 +96,8 @@ func TestTimeSeriesExecutionBuildsExplicitAccountWithoutFactor(t *testing.T) {
 func TestTimeSeriesExecutionRejectsUnmigratedChoices(t *testing.T) {
 	for _, change := range []struct{ name, from, to, reason string }{
 		{"native", "protection_mode: software", "protection_mode: native", "protection_mode"},
-		{"missing-unit", "pairs: ['BTC/USDT:USDT']", "pairs: ['ETH/USDT:USDT']", "explicit SID"},
+		{"zero-limit", "max_virtual_gross: '1000'", "max_virtual_gross: '0'", "max_virtual_gross must be positive"},
+		{"high-margin-rate", "margin_rate: '0.1'", "margin_rate: '2'", "margin_rate must be in (0, 1]"},
 	} {
 		t.Run(change.name, func(t *testing.T) {
 			body := strings.Replace(timeSeriesExecutionYAML(), change.from, change.to, 1)
@@ -115,7 +116,7 @@ func TestTimeSeriesExecutionRejectsUnmigratedChoices(t *testing.T) {
 }
 
 func TestTimeSeriesExecutionDoesNotGuessCapital(t *testing.T) {
-	body := "time_start: '20240101'\ntime_end: '20240102'\nenv: prod\nmarkets: {crypto: {venue: binance, type: linear}}\nbase_currency: USDT\naccounts: {default: {}}\nrun_policy:\n  - name: ts-fixture\n    run_timeframes: [1m]\nexecution: {store: ledger.db, sender_lease_dir: leases, margin_rate: '0.1', max_account_margin: '100', max_virtual_gross: '1000', strategy_gross_limit: '100', funding_policy: required-stream}\n"
+	body := "time_start: '20240101'\ntime_end: '20240102'\nenv: prod\nmarkets: {crypto: {venue: binance, type: linear}}\nbase_currency: USDT\npairs: ['BTC/USDT:USDT']\naccounts: {default: {}}\nrun_policy:\n  - name: ts-fixture\n    run_timeframes: [1m]\nexecution: {store: ledger.db, sender_lease_dir: leases, margin_rate: '0.1', max_account_margin: '100', max_virtual_gross: '1000', strategy_gross_limit: '100', funding_policy: required-stream}\n"
 	spec, err := config.LoadSpec(&config.LoadOptions{NoDefault: true, DataDir: t.TempDir(), ConfigData: body}, false)
 	if err != nil {
 		t.Fatal(err)
@@ -175,15 +176,29 @@ func TestTimeSeriesExecutionOrderModeAndDefaultProtection(t *testing.T) {
 	}
 }
 
-func TestTimeSeriesProductionHasNoLegacyFallback(t *testing.T) {
+// A plain bot configuration (no execution block) needs no explicit declaration: it passes the route and resolves to
+// a complete account declaration. An explicit declaration that is wrong still fails before any session I/O.
+func TestTimeSeriesProductionDerivesDeclarationWithoutLegacyFallback(t *testing.T) {
 	body := strings.Split(timeSeriesExecutionYAML(), "execution:")[0]
 	spec, err := config.LoadSpec(&config.LoadOptions{NoDefault: true, DataDir: t.TempDir(), ConfigData: body}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = runExplicitTradeSpecContext(context.Background(), RunOptions{}, spec, nil)
-	if err == nil || !strings.Contains(err.Error(), "former live sender is disabled") {
-		t.Fatalf("missing shared policy reached old sender or session I/O: %v", err)
+	if err := timeSeriesLiveRoute(spec.View()); err != nil {
+		t.Fatal(err)
+	}
+	configs, buildErr := buildTimeSeriesLiveConfigs(spec)
+	if buildErr != nil || len(configs) != 1 {
+		t.Fatalf("plain configuration was not derived: %v %v", configs, buildErr)
+	}
+	bad := strings.Replace(timeSeriesExecutionYAML(), "margin_rate: '0.1'", "margin_rate: '2'", 1)
+	spec, err = config.LoadSpec(&config.LoadOptions{NoDefault: true, DataDir: t.TempDir(), ConfigData: bad}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runErr := runExplicitTradeSpecContext(context.Background(), RunOptions{}, spec, nil)
+	if runErr == nil || !strings.Contains(runErr.Error(), "margin_rate must be in (0, 1]") {
+		t.Fatalf("invalid declaration reached session I/O: %v", runErr)
 	}
 }
 
@@ -219,8 +234,9 @@ func TestTimeSeriesDryRunRequiresHubDeclarationsWithoutLegacyFallback(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := runExplicitTradeSpecContext(context.Background(), RunOptions{}, spec, nil); err == nil || !strings.Contains(err.Error(), "former live sender is disabled") {
-		t.Fatalf("dry_run reached legacy runtime: %v", err)
+	configs, buildErr := buildTimeSeriesLiveConfigs(spec)
+	if buildErr != nil || len(configs) != 1 || !timeSeriesUsesHub(spec, []string{"default"}) {
+		t.Fatalf("a plain dry_run configuration did not resolve to a Hub account: %v %v", configs, buildErr)
 	}
 }
 
@@ -550,7 +566,9 @@ func TestTimeSeriesExecutionAcceptsFatalStop(t *testing.T) {
 // Declared leverage is part of the Hub account registration, so the entry
 // accepts it and the robot declares it on every account instrument.
 func TestTimeSeriesExecutionDeclaresAccountLeverage(t *testing.T) {
-	body := strings.Replace(timeSeriesExecutionYAML(), "env: prod", "env: prod\nleverage: 5", 1)
+	// leverage 5 needs margin_rate >= 1/5 (the Hub checks the same)
+	timeSeriesYAML := strings.Replace(timeSeriesExecutionYAML(), "margin_rate: '0.1'", "margin_rate: '0.2'", 1)
+	body := strings.Replace(timeSeriesYAML, "env: prod", "env: prod\nleverage: 5", 1)
 	spec, err := config.LoadSpec(&config.LoadOptions{NoDefault: true, DataDir: t.TempDir(), ConfigData: body}, false)
 	if err != nil {
 		t.Fatal(err)
@@ -558,7 +576,7 @@ func TestTimeSeriesExecutionDeclaresAccountLeverage(t *testing.T) {
 	if _, err := buildTimeSeriesLiveConfigs(spec); err != nil {
 		t.Fatalf("declared leverage must be accepted: %v", err)
 	}
-	body = strings.Replace(timeSeriesExecutionYAML(), "accounts: {default: {}}", "accounts: {default: {leverage: 5}}", 1)
+	body = strings.Replace(timeSeriesYAML, "accounts: {default: {}}", "accounts: {default: {leverage: 5}}", 1)
 	if spec, err = config.LoadSpec(&config.LoadOptions{NoDefault: true, DataDir: t.TempDir(), ConfigData: body}, false); err != nil {
 		t.Fatal(err)
 	}

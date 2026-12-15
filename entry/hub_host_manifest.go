@@ -171,6 +171,9 @@ func loadOrCreateHubHostConfig(ctx context.Context, root string, request hub.Hub
 	// Run normal validation on the full declaration, using only this request's
 	// ephemeral credentials. Corrupt/partial declarations cannot weaken risk.
 	initial.Credential = incoming.Credential
+	// The position mode and the paper funding policy are settings of the run, not of the account's ownership: the
+	// host declaration does not store them and the Hub checks the position mode against the exchange account itself.
+	initial.PositionMode, initial.PaperFunding = incoming.PositionMode, incoming.PaperFunding
 	restored := request
 	restored.Configuration, err = json.Marshal(initial)
 	if err != nil {
@@ -195,7 +198,5 @@ func loadOrCreateHubHostConfig(ctx context.Context, root string, request hub.Hub
 			return HubAccountConfig{}, err
 		}
 	}
-	// the paper funding policy is a run setting, not part of the account's ownership: a restart may change it
-	initial.PaperFunding = incoming.PaperFunding
 	return initial, nil
 }

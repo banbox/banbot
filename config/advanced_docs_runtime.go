@@ -46,16 +46,16 @@ func advDocsRuntime() map[string]advDoc {
 			Zh: `因子回测的回放方式：events（默认）经账本回放订单事件，weights 只按目标权重评估；含时序引擎的混合回测必须用 events。枚举中的其他值可通过校验，但回测不读取。`,
 		},
 		"store": {
-			En: `Path of the SQLite file holding the account ledger (relative to the declaring config file; production requires an absolute path). Leave both store and sender_lease_dir empty for an in-memory simulation.`,
-			Zh: `保存账户账本的 SQLite 文件路径（相对声明它的配置文件；生产环境必须为绝对路径）。store 与 sender_lease_dir 都留空时使用内存模拟。`,
+			En: `Path of the SQLite file holding the account ledger of an embedded account (relative to the declaring config file). Unset: <datadir>/execution/ledgers/<env>/<account>/ledger.db; a Hub chooses its own store.`,
+			Zh: `内嵌账户的账本 SQLite 文件路径（相对声明它的配置文件）。未设时为 <数据目录>/execution/ledgers/<env>/<账户>/ledger.db；Hub 自行选择账本位置。`,
 		},
 		"history": {
 			En: `Output path for the cold history of a backtest ledger (relative to the declaring config file); only for backtest output, and two accounts may not share one path.`,
 			Zh: `回测账本冷历史的输出路径（相对声明它的配置文件），仅用于回测输出；不同账户不能共用同一路径。`,
 		},
 		"sender_lease_dir": {
-			En: `Directory of the sender lease that fences order submission across processes; required for production accounts and must be the exact absolute directory any previous sender used.`,
-			Zh: `用于跨进程围栏下单的发送方租约目录；生产账户必填，且必须与此前发送方使用的绝对目录完全一致。`,
+			En: `Directory of the sender lease that fences order submission across processes; must be the exact absolute directory any previous sender used. Unset: <datadir>/execution/sender-leases (leases are keyed by account inside it).`,
+			Zh: `用于跨进程围栏下单的发送方租约目录，必须与此前发送方使用的绝对目录完全一致。未设时为 <数据目录>/execution/sender-leases（租约在目录内按账户区分）。`,
 		},
 		"hub_socket": {
 			En: `Unix socket path of the execution Hub; defaults to <datadir>/execution/hub.sock. The parent directory must not be group or world writable, and the path is limited to about 104 bytes on macOS.`,

@@ -90,10 +90,8 @@ func TestRunPlanEmbeddedTopology(t *testing.T) {
 
 func TestRunPlanRefusals(t *testing.T) {
 	prod := timeSeriesExecutionYAML()
-	noExecution := prod[:strings.Index(prod, "execution:\n")]
 	for _, tc := range []struct{ name, body, want string }{
 		{"testnet on a venue without one", strings.NewReplacer("env: prod", "env: test", "venue: binance", "venue: mexc").Replace(prod), "has no test environment"},
-		{"prod without execution", noExecution, "requires explicit execution ledger"},
 	} {
 		spec, err := config.LoadSpec(&config.LoadOptions{NoDefault: true, DataDir: t.TempDir(), ConfigData: tc.body}, false)
 		if err != nil {

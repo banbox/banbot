@@ -6,9 +6,42 @@
       "time_series"
     ],
     "strategy_count": 1,
+    "execution": [
+      {
+        "account": "main",
+        "topology": "hub",
+        "hub_socket": "execution/hub.sock",
+        "settlement_currency": "USDT",
+        "capital": "1000",
+        "leverage": 1,
+        "margin_rate": "1",
+        "max_account_margin": "1000",
+        "max_virtual_gross": "1000",
+        "strategy_gross_limit": "1000",
+        "funding_policy": "venue-rate",
+        "store": "execution/ledgers/dry_run/main/ledger.db",
+        "sender_lease_dir": "execution/sender-leases",
+        "instruments": [
+          {
+            "id": "BTC/USDT:USDT",
+            "source": "derived"
+          }
+        ],
+        "sources": {
+          "funding_policy": "derived",
+          "instruments": "derived",
+          "margin_rate": "derived",
+          "max_account_margin": "derived",
+          "max_virtual_gross": "derived",
+          "sender_lease_dir": "derived",
+          "store": "derived",
+          "strategy_gross_limit": "derived"
+        }
+      }
+    ],
     "problems": []
   },
-  "no_execution_declaration": {
+  "execution_invalid_values": {
     "schema_version": 1,
     "ok": false,
     "engines": [
@@ -17,9 +50,53 @@
     "strategy_count": 1,
     "problems": [
       {
-        "code": "live_plan_invalid",
-        "field": "",
-        "message": "time-series execution: prod/test/dry_run requires explicit execution ledger, risk, funding and protection declarations; the former live sender is disabled",
+        "code": "execution_margin_rate_invalid",
+        "field": "execution.margin_rate",
+        "message": "time-series execution: account main: margin_rate must be in (0, 1]",
+        "severity": "error"
+      },
+      {
+        "code": "execution_limit_invalid",
+        "field": "execution.max_virtual_gross",
+        "message": "time-series execution: account main: max_virtual_gross must be positive",
+        "severity": "error"
+      },
+      {
+        "code": "execution_funding_policy_invalid",
+        "field": "execution.funding_policy",
+        "message": "time-series execution: account main holds perpetual contracts: funding_policy: required-stream is required (explicit-zero would drop the funding cash flows of a real account)",
+        "severity": "error"
+      }
+    ]
+  },
+  "execution_no_instruments": {
+    "schema_version": 1,
+    "ok": false,
+    "engines": [
+      "time_series"
+    ],
+    "strategy_count": 1,
+    "problems": [
+      {
+        "code": "execution_instruments_empty",
+        "field": "pairs",
+        "message": "time-series execution: account main has no instrument: write the pairs to trade under `pairs` or `run_policy[].pairs` (a universe or pairlists select instruments only in research and cannot be registered with a live account at start), or declare `execution.instruments`",
+        "severity": "error"
+      }
+    ]
+  },
+  "execution_wallet_missing_currency": {
+    "schema_version": 1,
+    "ok": false,
+    "engines": [
+      "time_series"
+    ],
+    "strategy_count": 1,
+    "problems": [
+      {
+        "code": "execution_capital_missing",
+        "field": "wallet_amounts.USDT",
+        "message": "time-series execution: explicit positive wallet_amounts capital is required (wallet_amounts.USDT): account main settles in USDT",
         "severity": "error"
       }
     ]
@@ -31,6 +108,165 @@
       "time_series"
     ],
     "strategy_count": 1,
+    "execution": [
+      {
+        "account": "main",
+        "topology": "hub",
+        "hub_socket": "execution/hub.sock",
+        "settlement_currency": "USDT",
+        "capital": "1000",
+        "leverage": 1,
+        "margin_rate": "1",
+        "max_account_margin": "1000",
+        "max_virtual_gross": "1000",
+        "strategy_gross_limit": "1000",
+        "funding_policy": "required-stream",
+        "store": "execution/ledgers/prod/main/ledger.db",
+        "sender_lease_dir": "execution/sender-leases",
+        "instruments": [
+          {
+            "id": "BTC/USDT:USDT",
+            "source": "derived"
+          }
+        ],
+        "sources": {
+          "funding_policy": "derived",
+          "instruments": "derived",
+          "margin_rate": "derived",
+          "max_account_margin": "derived",
+          "max_virtual_gross": "derived",
+          "sender_lease_dir": "derived",
+          "store": "derived",
+          "strategy_gross_limit": "derived"
+        }
+      }
+    ],
+    "problems": []
+  },
+  "plain_bot_dry_run_leverage": {
+    "schema_version": 1,
+    "ok": true,
+    "engines": [
+      "time_series"
+    ],
+    "strategy_count": 1,
+    "execution": [
+      {
+        "account": "main",
+        "topology": "hub",
+        "hub_socket": "execution/hub.sock",
+        "settlement_currency": "USDT",
+        "capital": "1000",
+        "leverage": 3,
+        "margin_rate": "0.33333334",
+        "max_account_margin": "1000",
+        "max_virtual_gross": "3000",
+        "strategy_gross_limit": "3000",
+        "funding_policy": "venue-rate",
+        "store": "execution/ledgers/dry_run/main/ledger.db",
+        "sender_lease_dir": "execution/sender-leases",
+        "instruments": [
+          {
+            "id": "BTC/USDT:USDT",
+            "source": "derived"
+          }
+        ],
+        "sources": {
+          "funding_policy": "derived",
+          "instruments": "derived",
+          "margin_rate": "derived",
+          "max_account_margin": "derived",
+          "max_virtual_gross": "derived",
+          "sender_lease_dir": "derived",
+          "store": "derived",
+          "strategy_gross_limit": "derived"
+        }
+      }
+    ],
+    "problems": []
+  },
+  "plain_bot_prod_derives_execution": {
+    "schema_version": 1,
+    "ok": true,
+    "engines": [
+      "time_series"
+    ],
+    "strategy_count": 1,
+    "execution": [
+      {
+        "account": "main",
+        "topology": "hub",
+        "hub_socket": "execution/hub.sock",
+        "settlement_currency": "USDT",
+        "capital": "1000",
+        "leverage": 1,
+        "margin_rate": "1",
+        "max_account_margin": "1000",
+        "max_virtual_gross": "1000",
+        "strategy_gross_limit": "1000",
+        "funding_policy": "required-stream",
+        "store": "execution/ledgers/prod/main/ledger.db",
+        "sender_lease_dir": "execution/sender-leases",
+        "instruments": [
+          {
+            "id": "BTC/USDT:USDT",
+            "source": "derived"
+          }
+        ],
+        "sources": {
+          "funding_policy": "derived",
+          "instruments": "derived",
+          "margin_rate": "derived",
+          "max_account_margin": "derived",
+          "max_virtual_gross": "derived",
+          "sender_lease_dir": "derived",
+          "store": "derived",
+          "strategy_gross_limit": "derived"
+        }
+      }
+    ],
+    "problems": []
+  },
+  "plain_bot_spot_pair": {
+    "schema_version": 1,
+    "ok": true,
+    "engines": [
+      "time_series"
+    ],
+    "strategy_count": 1,
+    "execution": [
+      {
+        "account": "main",
+        "topology": "hub",
+        "hub_socket": "execution/hub.sock",
+        "settlement_currency": "USDT",
+        "capital": "1000",
+        "leverage": 1,
+        "margin_rate": "1",
+        "max_account_margin": "1000",
+        "max_virtual_gross": "1000",
+        "strategy_gross_limit": "1000",
+        "funding_policy": "explicit-zero",
+        "store": "execution/ledgers/prod/main/ledger.db",
+        "sender_lease_dir": "execution/sender-leases",
+        "instruments": [
+          {
+            "id": "BTC/USDT",
+            "source": "derived"
+          }
+        ],
+        "sources": {
+          "funding_policy": "derived",
+          "instruments": "derived",
+          "margin_rate": "derived",
+          "max_account_margin": "derived",
+          "max_virtual_gross": "derived",
+          "sender_lease_dir": "derived",
+          "store": "derived",
+          "strategy_gross_limit": "derived"
+        }
+      }
+    ],
     "problems": []
   },
   "prod_partial_credentials": {
@@ -54,6 +290,39 @@
       "time_series"
     ],
     "strategy_count": 1,
+    "execution": [
+      {
+        "account": "main",
+        "topology": "hub",
+        "hub_socket": "execution/hub.sock",
+        "settlement_currency": "USDT",
+        "capital": "1000",
+        "leverage": 1,
+        "margin_rate": "1",
+        "max_account_margin": "1000",
+        "max_virtual_gross": "1000",
+        "strategy_gross_limit": "1000",
+        "funding_policy": "required-stream",
+        "store": "execution/ledgers/prod/main/ledger.db",
+        "sender_lease_dir": "execution/sender-leases",
+        "instruments": [
+          {
+            "id": "BTC/USDT:USDT",
+            "source": "derived"
+          }
+        ],
+        "sources": {
+          "funding_policy": "derived",
+          "instruments": "derived",
+          "margin_rate": "derived",
+          "max_account_margin": "derived",
+          "max_virtual_gross": "derived",
+          "sender_lease_dir": "derived",
+          "store": "derived",
+          "strategy_gross_limit": "derived"
+        }
+      }
+    ],
     "problems": [
       {
         "code": "account_credentials_missing",
@@ -70,6 +339,39 @@
       "time_series"
     ],
     "strategy_count": 1,
+    "execution": [
+      {
+        "account": "main",
+        "topology": "hub",
+        "hub_socket": "execution/hub.sock",
+        "settlement_currency": "USDT",
+        "capital": "1000",
+        "leverage": 1,
+        "margin_rate": "1",
+        "max_account_margin": "1000",
+        "max_virtual_gross": "1000",
+        "strategy_gross_limit": "1000",
+        "funding_policy": "required-stream",
+        "store": "execution/ledgers/prod/main/ledger.db",
+        "sender_lease_dir": "execution/sender-leases",
+        "instruments": [
+          {
+            "id": "BTC/USDT:USDT",
+            "source": "derived"
+          }
+        ],
+        "sources": {
+          "funding_policy": "derived",
+          "instruments": "derived",
+          "margin_rate": "derived",
+          "max_account_margin": "derived",
+          "max_virtual_gross": "derived",
+          "sender_lease_dir": "derived",
+          "store": "derived",
+          "strategy_gross_limit": "derived"
+        }
+      }
+    ],
     "problems": [
       {
         "code": "strategy_not_found",
@@ -102,6 +404,39 @@
       "time_series"
     ],
     "strategy_count": 1,
+    "execution": [
+      {
+        "account": "main",
+        "topology": "hub",
+        "hub_socket": "execution/hub.sock",
+        "settlement_currency": "USDT",
+        "capital": "1000",
+        "leverage": 1,
+        "margin_rate": "1",
+        "max_account_margin": "1000",
+        "max_virtual_gross": "1000",
+        "strategy_gross_limit": "1000",
+        "funding_policy": "required-stream",
+        "store": "execution/ledgers/test/main/ledger.db",
+        "sender_lease_dir": "execution/sender-leases",
+        "instruments": [
+          {
+            "id": "BTC/USDT:USDT",
+            "source": "derived"
+          }
+        ],
+        "sources": {
+          "funding_policy": "derived",
+          "instruments": "derived",
+          "margin_rate": "derived",
+          "max_account_margin": "derived",
+          "max_virtual_gross": "derived",
+          "sender_lease_dir": "derived",
+          "store": "derived",
+          "strategy_gross_limit": "derived"
+        }
+      }
+    ],
     "problems": []
   },
   "testnet_without_test_credentials": {
@@ -111,6 +446,39 @@
       "time_series"
     ],
     "strategy_count": 1,
+    "execution": [
+      {
+        "account": "main",
+        "topology": "hub",
+        "hub_socket": "execution/hub.sock",
+        "settlement_currency": "USDT",
+        "capital": "1000",
+        "leverage": 1,
+        "margin_rate": "1",
+        "max_account_margin": "1000",
+        "max_virtual_gross": "1000",
+        "strategy_gross_limit": "1000",
+        "funding_policy": "required-stream",
+        "store": "execution/ledgers/test/main/ledger.db",
+        "sender_lease_dir": "execution/sender-leases",
+        "instruments": [
+          {
+            "id": "BTC/USDT:USDT",
+            "source": "derived"
+          }
+        ],
+        "sources": {
+          "funding_policy": "derived",
+          "instruments": "derived",
+          "margin_rate": "derived",
+          "max_account_margin": "derived",
+          "max_virtual_gross": "derived",
+          "sender_lease_dir": "derived",
+          "store": "derived",
+          "strategy_gross_limit": "derived"
+        }
+      }
+    ],
     "problems": [
       {
         "code": "account_credentials_missing",
@@ -127,6 +495,39 @@
       "time_series"
     ],
     "strategy_count": 1,
+    "execution": [
+      {
+        "account": "main",
+        "topology": "hub",
+        "hub_socket": "execution/hub.sock",
+        "settlement_currency": "USDT",
+        "capital": "1000",
+        "leverage": 1,
+        "margin_rate": "1",
+        "max_account_margin": "1000",
+        "max_virtual_gross": "1000",
+        "strategy_gross_limit": "1000",
+        "funding_policy": "required-stream",
+        "store": "execution/ledgers/prod/main/ledger.db",
+        "sender_lease_dir": "execution/sender-leases",
+        "instruments": [
+          {
+            "id": "BTC/USDT:USDT",
+            "source": "derived"
+          }
+        ],
+        "sources": {
+          "funding_policy": "derived",
+          "instruments": "derived",
+          "margin_rate": "derived",
+          "max_account_margin": "derived",
+          "max_virtual_gross": "derived",
+          "sender_lease_dir": "derived",
+          "store": "derived",
+          "strategy_gross_limit": "derived"
+        }
+      }
+    ],
     "problems": [
       {
         "code": "role_unknown",

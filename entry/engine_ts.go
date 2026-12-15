@@ -65,18 +65,14 @@ func (timeSeriesEngine) Plan(spec *config.Spec, cmd Command) (EnginePlan, error)
 	return plan, nil
 }
 
-// timeSeriesLiveRoute is the rule of a time-series-only live run: prod and dry_run with explicit execution
-// declarations (the former live sender is gone).
+// timeSeriesLiveRoute is the rule of a time-series-only live run: the live environments prod, test and dry_run. The
+// account declarations (ledger, risk, funding, instruments) need no explicit keys: the engine derives them from the
+// bot configuration (resolveTSExecution) and reports what it cannot as typed issues at start-up.
 func timeSeriesLiveRoute(u *config.Config) error {
-	live := core.RealEnv(u.Env) || u.Env == core.RunEnvDryRun
-	switch {
-	case live && (len(u.Execution) > 0 || len(u.AccountExecution) > 0):
+	if core.RealEnv(u.Env) || u.Env == core.RunEnvDryRun {
 		return nil
-	case live:
-		return errors.New("time-series execution: prod/test/dry_run requires explicit execution ledger, risk, funding and protection declarations; the former live sender is disabled")
-	default:
-		return errors.New(config.UnsupportedLiveEnvMessage(u.Env))
 	}
+	return errors.New(config.UnsupportedLiveEnvMessage(u.Env))
 }
 
 // Backtest replays the time-series policies with opt.BackTest.

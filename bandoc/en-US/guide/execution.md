@@ -28,12 +28,49 @@ To run an account through the embedded path with the stock banexg capabilities, 
 ## Configure and start
 
 1. Prepare base market/database configuration and compiled strategies. The default Hub accepts `prod`/`test`/`dry_run` accounts; each account trades one venue session and settles in one currency. Spot, shares, linear and inverse contracts are registered per instrument. Live options and physically delivered contracts are unsupported.
-2. Declare stable strategy `id`, `account` and same-account `capital_weight` values in robot configuration. Supply positive `wallet_amounts`, `execution.margin_rate` (greater than 0 and at most 1), `max_account_margin`, `max_virtual_gross` and `strategy_gross_limit`. Capital declarations do not deposit exchange funds or permit allocation beyond available account cash.
-3. Configure `execution.instruments`, keyed by SID, with `id`, `version`, `valuation` (`spot`, `linear_perpetual`, `linear_future`, `inverse_perpetual`, `inverse_future`), `settlement_currency`, `quantity_step`, `price_tick`, `contract_size`, `money_scale`, plus the minimum order size `min_steps` (a count of `quantity_step` units) and minimum notional `min_notional`. Time-series instrument IDs are canonical symbols; factor SIDMap entries must match their instruments. Units, versions and precision must match normalized banexg market metadata. Do not copy another instrument's values. Registration compares them with public market metadata: units and precision must match, and `min_steps` / `min_notional` must not be lower than the exchange requirement, otherwise startup is rejected.
-4. Use the same absolute `execution.sender_lease_dir` on the host and every process capable of sending for the physical account. Production Hub requires explicit configuration. Locks in different directories do not prevent duplicate senders. Stop and migrate the old sender before cutover; do not run another owner alongside it.
+2. Declare stable strategy `id`, `account` and same-account `capital_weight` values in robot configuration, with positive `wallet_amounts`. A time-series robot does not have to write an `execution` declaration: the engine derives the effective declaration of each account from the ordinary configuration (see "Minimal configuration" below), and explicit keys override the derived values. Capital declarations do not deposit exchange funds or permit allocation beyond available account cash.
+3. Configure `execution.instruments` only when you need exact control of the instrument units (it may be omitted and is derived from `pairs`), keyed by SID, with `id`, `version`, `valuation` (`spot`, `linear_perpetual`, `linear_future`, `inverse_perpetual`, `inverse_future`), `settlement_currency`, `quantity_step`, `price_tick`, `contract_size`, `money_scale`, plus the minimum order size `min_steps` (a count of `quantity_step` units) and minimum notional `min_notional`. Time-series instrument IDs are canonical symbols; factor SIDMap entries must match their instruments. Units, versions and precision must match normalized banexg market metadata. Do not copy another instrument's values. Registration compares them with public market metadata: units and precision must match, and `min_steps` / `min_notional` must not be lower than the exchange requirement, otherwise startup is rejected.
+4. Use the same sender-lease directory on the host and every process capable of sending for the physical account. The Hub defaults to `<datadir>/execution/sender-leases` (leases are keyed by account inside the directory, so one shared directory is correct); an explicit `execution.sender_lease_dir` must be the same absolute path in every process. Locks in different directories do not prevent duplicate senders. Stop and migrate the old sender before cutover; do not run another owner alongside it.
 5. Production robots supply account credentials and `funding_policy: required-stream`, passing capability and startup reconciliation checks. Live simulation supplies positive paper cash and, when it holds perpetuals, `funding_policy: venue-rate` (the default, real funding rates) or an explicit `explicit-zero`; `required-stream` cannot substitute for these. The default route does not establish complete parity with historical configurations.
 
 6. The production account's position mode must match its `position_mode` setting (`oneway` by default, `hedge` or `auto`; see the live trading guide), and its API key must allow trading. Hub checks this when it registers a production account, before any order path exists: it refuses registration when trading is not permitted, when the balance or key-permission calls fail, or when the position mode does not satisfy the policy (typed issue `position_mode_mismatch`, `position_mode_unsupported` or `position_mode_unknown`). Withdrawals enabled on the key, a key without an IP restriction and a venue that does not report the trading permission (`trade_permission_unknown`) are only logged as warnings. Dry-run accounts have no credentials and are not checked. A robot with embedded credentials (no Hub) runs the same startup check and refuses to start when it fails.
+
+### Minimal configuration: the engine derives the execution declaration
+
+A time-series robot (strategy, markets, `pairs`, `wallet_amounts`, `leverage`, account credentials) does not write `execution`. `bot trade` and `bot tool validate-config --for live` compute the effective declaration of every traded account with the same function; the `execution[]` array of `validate-config --json` shows the result and where each value came from (`config` or `derived`), without credentials.
+
+```yaml
+env: dry_run
+markets:
+  crypto: {venue: binance, type: linear}
+pairs: ['BTC/USDT:USDT', 'ETH/USDT:USDT']
+wallet_amounts: {USDT: 1000}
+leverage: 3
+run_policy:
+  - {name: my_strategy, run_timeframes: [1m]}
+accounts:
+  default: {}
+```
+
+Derivation (explicitly written `execution.*` / `accounts.<name>.*` keys always win):
+
+| Item | Derivation |
+|---|---|
+| Instruments | the union of the root `pairs` and the `pairs` of the account's time-series policies, resolved by name to venue units; merged with an explicit `execution.instruments` (source `config`, `derived` or `config+derived`). No instrument at all is `execution_instruments_empty` |
+| Settlement currency | the settle currency of the instruments (else the quote currency); with several currencies `base_currency` decides, otherwise `execution_settlement_ambiguous` |
+| Capital | `wallet_amounts[settlement currency]`, must be positive, else `execution_capital_missing` |
+| `margin_rate` | `1 / L` (rounded up to 8 places), `L` being the account or root `leverage` (1 when unset); an explicit value must be in (0, 1] and satisfy `margin_rate x L >= 1` (the Hub's own check) |
+| `max_account_margin` | the capital |
+| `max_virtual_gross`, `strategy_gross_limit` | capital x `L` |
+| `funding_policy` | no perpetual: `explicit-zero`; `dry_run` with perpetuals: `venue-rate`; `prod`/`test` with perpetuals: `required-stream` (honoured by the funding verification at start, never a silent zero) |
+| `store` | `<datadir>/execution/ledgers/<env>/<account>/ledger.db` (embedded topology only; two accounts on one file are `execution_store_duplicate`) |
+| `sender_lease_dir` | `<datadir>/execution/sender-leases` |
+
+Derived values are part of the account's registration baseline: after the Hub has registered the account, changing `wallet_amounts` or `leverage`, or adding a pair, is refused exactly as for explicit values; stop the Hub and the robots and register again.
+
+**An external Hub is required.** With the default `live_provider` (empty, `banexg` or `hub`) the robot connects over a unix socket to a separately running `bot hub` (always for `dry_run`); the ledger and the leases live in the Hub, and the robot-side `store` and `sender_lease_dir` have no effect. Only a prod/test run with a registered custom `live_provider` builds the account in-process.
+
+**Several robots on one Hub.** A Hub account is identified by (venue/type/environment, account name, settlement currency). Two robots with all three equal register the same Hub account, the later one as an additional robot: the immutable baseline (`margin_rate`, risk caps, paper cash) must be identical, the instruments a subset of the first registration, the strategy IDs different (or the budgets exactly equal). To isolate robots give each its own `accounts.<name>` (`default` and `user` are ordinary names without special meaning and do not conflict) or its own strategy IDs. The managed paper run of the developer deployment goes through the same Hub path as `dry_run` of `bot trade`, but copies the execution keys from the operator base configuration, requires an explicit `hub_socket` and creates one credential-free account per order venue.
 
 This is only a path overlay for an existing complete configuration. It omits strategies, instruments and risk declarations:
 
@@ -47,7 +84,7 @@ execution:
   funding_policy: explicit-zero
 ```
 
-Time-series live preflight still requires `execution.store` and sender-lease declarations, also for `env: dry_run` (a missing one fails with `requires a durable live ledger`). `hub` and `trade` (without `--dry-run`) need no `time_start` to start live (a replay does). Hub chooses the actual account database under `<datadir>/execution` by account identity; a robot cannot redirect the remote ledger with `store`. Put account overrides directly in `accounts.<name>`, for example `accounts.default.hub_socket`, without a nested execution block.
+`hub` and `trade` (without `--dry-run`) need no `time_start` to start live (a replay does). Hub chooses the actual account database under `<datadir>/execution` by account identity; a robot cannot redirect the remote ledger with `store`. Put account overrides directly in `accounts.<name>`, for example `accounts.default.hub_socket`, without a nested execution block.
 
 Hub configuration supplies database/public-market settings and the sender lease. Private account credentials arrive in robot registration requests. Hub does not initialize private accounts from its own YAML or give credentials to public miners. Arbitrary exchange SDK options are not inherited; old configurations relying on custom endpoints/proxies in those options require separate checking.
 

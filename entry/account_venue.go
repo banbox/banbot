@@ -188,7 +188,10 @@ func accountUnits(venue *accountVenue, all *exgmarket.Markets, declared map[int3
 		if insErr != nil {
 			return nil, nil, insErr
 		}
-		ins.ID = sid
+		if !isDerivedSID(sid) {
+			// a derived instrument has no catalog SID: the runtime catalog assigns it when it syncs the markets
+			ins.ID = sid
+		}
 		var owner *exgmarket.MarketCtx
 		for _, candidate := range venue.Markets {
 			if candidate.Accepts(ins.Asset, ins.Kind, ins.Quote, ins.Settle) {
@@ -354,7 +357,9 @@ func bindingUnits(venue *accountVenue, all *exgmarket.Markets, c *runner.Config,
 			}
 			kept[unit.SID] = unit.Unit.Instrument
 		}
-		symbols[unit.SID] = unit.Symbol
+		if !isDerivedSID(unit.SID) {
+			symbols[unit.SID] = unit.Symbol
+		}
 		accepted = append(accepted, unit)
 	}
 	c.Execution.Instruments = kept
