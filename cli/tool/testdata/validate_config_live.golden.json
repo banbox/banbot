@@ -61,14 +61,10 @@
           "status": "no_registration",
           "reason": "this account is not registered yet: the first start registers the configuration as it is",
           "not_compared": [
-            "capital[strategy]",
-            "paper_fee",
-            "paper_slippage",
-            "paper_cash",
-            "leverage",
-            "instrument_descriptors",
-            "position_mode",
-            "paper_funding"
+            {
+              "field": "instrument_descriptors",
+              "reason": "tick, step, contract size and rule profile of an instrument come from the venue's market metadata, which is loaded at start; a changed descriptor of a registered instrument is refused then as registration_instrument_changed"
+            }
           ]
         }
       },
@@ -106,14 +102,10 @@
           "status": "no_registration",
           "reason": "this account is not registered yet: the first start registers the configuration as it is",
           "not_compared": [
-            "capital[strategy]",
-            "paper_fee",
-            "paper_slippage",
-            "paper_cash",
-            "leverage",
-            "instrument_descriptors",
-            "position_mode",
-            "paper_funding"
+            {
+              "field": "instrument_descriptors",
+              "reason": "tick, step, contract size and rule profile of an instrument come from the venue's market metadata, which is loaded at start; a changed descriptor of a registered instrument is refused then as registration_instrument_changed"
+            }
           ]
         }
       }
@@ -168,14 +160,10 @@
           "status": "no_registration",
           "reason": "this account is not registered yet: the first start registers the configuration as it is",
           "not_compared": [
-            "capital[strategy]",
-            "paper_fee",
-            "paper_slippage",
-            "paper_cash",
-            "leverage",
-            "instrument_descriptors",
-            "position_mode",
-            "paper_funding"
+            {
+              "field": "instrument_descriptors",
+              "reason": "tick, step, contract size and rule profile of an instrument come from the venue's market metadata, which is loaded at start; a changed descriptor of a registered instrument is refused then as registration_instrument_changed"
+            }
           ]
         }
       },
@@ -213,14 +201,10 @@
           "status": "no_registration",
           "reason": "this account is not registered yet: the first start registers the configuration as it is",
           "not_compared": [
-            "capital[strategy]",
-            "paper_fee",
-            "paper_slippage",
-            "paper_cash",
-            "leverage",
-            "instrument_descriptors",
-            "position_mode",
-            "paper_funding"
+            {
+              "field": "instrument_descriptors",
+              "reason": "tick, step, contract size and rule profile of an instrument come from the venue's market metadata, which is loaded at start; a changed descriptor of a registered instrument is refused then as registration_instrument_changed"
+            }
           ]
         }
       }
@@ -275,14 +259,10 @@
           "status": "no_registration",
           "reason": "this account is not registered yet: the first start registers the configuration as it is",
           "not_compared": [
-            "capital[strategy]",
-            "paper_fee",
-            "paper_slippage",
-            "paper_cash",
-            "leverage",
-            "instrument_descriptors",
-            "position_mode",
-            "paper_funding"
+            {
+              "field": "instrument_descriptors",
+              "reason": "tick, step, contract size and rule profile of an instrument come from the venue's market metadata, which is loaded at start; a changed descriptor of a registered instrument is refused then as registration_instrument_changed"
+            }
           ]
         }
       }
@@ -344,14 +324,10 @@
           "status": "no_data_dir",
           "reason": "no data directory: nothing registered can be read",
           "not_compared": [
-            "capital[strategy]",
-            "paper_fee",
-            "paper_slippage",
-            "paper_cash",
-            "leverage",
-            "instrument_descriptors",
-            "position_mode",
-            "paper_funding"
+            {
+              "field": "instrument_descriptors",
+              "reason": "tick, step, contract size and rule profile of an instrument come from the venue's market metadata, which is loaded at start; a changed descriptor of a registered instrument is refused then as registration_instrument_changed"
+            }
           ]
         }
       }
@@ -413,14 +389,10 @@
           "status": "no_registration",
           "reason": "this account is not registered yet: the first start registers the configuration as it is",
           "not_compared": [
-            "capital[strategy]",
-            "paper_fee",
-            "paper_slippage",
-            "paper_cash",
-            "leverage",
-            "instrument_descriptors",
-            "position_mode",
-            "paper_funding"
+            {
+              "field": "instrument_descriptors",
+              "reason": "tick, step, contract size and rule profile of an instrument come from the venue's market metadata, which is loaded at start; a changed descriptor of a registered instrument is refused then as registration_instrument_changed"
+            }
           ]
         }
       },
@@ -458,14 +430,10 @@
           "status": "no_registration",
           "reason": "this account is not registered yet: the first start registers the configuration as it is",
           "not_compared": [
-            "capital[strategy]",
-            "paper_fee",
-            "paper_slippage",
-            "paper_cash",
-            "leverage",
-            "instrument_descriptors",
-            "position_mode",
-            "paper_funding"
+            {
+              "field": "instrument_descriptors",
+              "reason": "tick, step, contract size and rule profile of an instrument come from the venue's market metadata, which is loaded at start; a changed descriptor of a registered instrument is refused then as registration_instrument_changed"
+            }
           ]
         }
       }
@@ -540,14 +508,10 @@
           "status": "no_registration",
           "reason": "this account is not registered yet: the first start registers the configuration as it is",
           "not_compared": [
-            "capital[strategy]",
-            "paper_fee",
-            "paper_slippage",
-            "paper_cash",
-            "leverage",
-            "instrument_descriptors",
-            "position_mode",
-            "paper_funding"
+            {
+              "field": "instrument_descriptors",
+              "reason": "tick, step, contract size and rule profile of an instrument come from the venue's market metadata, which is loaded at start; a changed descriptor of a registered instrument is refused then as registration_instrument_changed"
+            }
           ]
         }
       },
@@ -585,14 +549,10 @@
           "status": "no_registration",
           "reason": "this account is not registered yet: the first start registers the configuration as it is",
           "not_compared": [
-            "capital[strategy]",
-            "paper_fee",
-            "paper_slippage",
-            "paper_cash",
-            "leverage",
-            "instrument_descriptors",
-            "position_mode",
-            "paper_funding"
+            {
+              "field": "instrument_descriptors",
+              "reason": "tick, step, contract size and rule profile of an instrument come from the venue's market metadata, which is loaded at start; a changed descriptor of a registered instrument is refused then as registration_instrument_changed"
+            }
           ]
         }
       }
@@ -647,14 +607,10 @@
           "status": "no_registration",
           "reason": "this account is not registered yet: the first start registers the configuration as it is",
           "not_compared": [
-            "capital[strategy]",
-            "paper_fee",
-            "paper_slippage",
-            "paper_cash",
-            "leverage",
-            "instrument_descriptors",
-            "position_mode",
-            "paper_funding"
+            {
+              "field": "instrument_descriptors",
+              "reason": "tick, step, contract size and rule profile of an instrument come from the venue's market metadata, which is loaded at start; a changed descriptor of a registered instrument is refused then as registration_instrument_changed"
+            }
           ]
         }
       },
@@ -692,14 +648,10 @@
           "status": "no_registration",
           "reason": "this account is not registered yet: the first start registers the configuration as it is",
           "not_compared": [
-            "capital[strategy]",
-            "paper_fee",
-            "paper_slippage",
-            "paper_cash",
-            "leverage",
-            "instrument_descriptors",
-            "position_mode",
-            "paper_funding"
+            {
+              "field": "instrument_descriptors",
+              "reason": "tick, step, contract size and rule profile of an instrument come from the venue's market metadata, which is loaded at start; a changed descriptor of a registered instrument is refused then as registration_instrument_changed"
+            }
           ]
         }
       }
@@ -754,14 +706,10 @@
           "status": "no_registration",
           "reason": "this account is not registered yet: the first start registers the configuration as it is",
           "not_compared": [
-            "capital[strategy]",
-            "paper_fee",
-            "paper_slippage",
-            "paper_cash",
-            "leverage",
-            "instrument_descriptors",
-            "position_mode",
-            "paper_funding"
+            {
+              "field": "instrument_descriptors",
+              "reason": "tick, step, contract size and rule profile of an instrument come from the venue's market metadata, which is loaded at start; a changed descriptor of a registered instrument is refused then as registration_instrument_changed"
+            }
           ]
         }
       }
@@ -823,14 +771,10 @@
           "status": "no_registration",
           "reason": "this account is not registered yet: the first start registers the configuration as it is",
           "not_compared": [
-            "capital[strategy]",
-            "paper_fee",
-            "paper_slippage",
-            "paper_cash",
-            "leverage",
-            "instrument_descriptors",
-            "position_mode",
-            "paper_funding"
+            {
+              "field": "instrument_descriptors",
+              "reason": "tick, step, contract size and rule profile of an instrument come from the venue's market metadata, which is loaded at start; a changed descriptor of a registered instrument is refused then as registration_instrument_changed"
+            }
           ]
         }
       }
@@ -896,14 +840,10 @@
           "status": "no_data_dir",
           "reason": "no data directory: nothing registered can be read",
           "not_compared": [
-            "capital[strategy]",
-            "paper_fee",
-            "paper_slippage",
-            "paper_cash",
-            "leverage",
-            "instrument_descriptors",
-            "position_mode",
-            "paper_funding"
+            {
+              "field": "instrument_descriptors",
+              "reason": "tick, step, contract size and rule profile of an instrument come from the venue's market metadata, which is loaded at start; a changed descriptor of a registered instrument is refused then as registration_instrument_changed"
+            }
           ]
         }
       },
@@ -945,14 +885,10 @@
           "status": "no_data_dir",
           "reason": "no data directory: nothing registered can be read",
           "not_compared": [
-            "capital[strategy]",
-            "paper_fee",
-            "paper_slippage",
-            "paper_cash",
-            "leverage",
-            "instrument_descriptors",
-            "position_mode",
-            "paper_funding"
+            {
+              "field": "instrument_descriptors",
+              "reason": "tick, step, contract size and rule profile of an instrument come from the venue's market metadata, which is loaded at start; a changed descriptor of a registered instrument is refused then as registration_instrument_changed"
+            }
           ]
         }
       }
@@ -1020,14 +956,10 @@
           "status": "no_registration",
           "reason": "this account is not registered yet: the first start registers the configuration as it is",
           "not_compared": [
-            "capital[strategy]",
-            "paper_fee",
-            "paper_slippage",
-            "paper_cash",
-            "leverage",
-            "instrument_descriptors",
-            "position_mode",
-            "paper_funding"
+            {
+              "field": "instrument_descriptors",
+              "reason": "tick, step, contract size and rule profile of an instrument come from the venue's market metadata, which is loaded at start; a changed descriptor of a registered instrument is refused then as registration_instrument_changed"
+            }
           ]
         }
       }
@@ -1160,14 +1092,10 @@
           "status": "no_registration",
           "reason": "this account is not registered yet: the first start registers the configuration as it is",
           "not_compared": [
-            "capital[strategy]",
-            "paper_fee",
-            "paper_slippage",
-            "paper_cash",
-            "leverage",
-            "instrument_descriptors",
-            "position_mode",
-            "paper_funding"
+            {
+              "field": "instrument_descriptors",
+              "reason": "tick, step, contract size and rule profile of an instrument come from the venue's market metadata, which is loaded at start; a changed descriptor of a registered instrument is refused then as registration_instrument_changed"
+            }
           ]
         }
       }
@@ -1222,14 +1150,10 @@
           "status": "no_registration",
           "reason": "this account is not registered yet: the first start registers the configuration as it is",
           "not_compared": [
-            "capital[strategy]",
-            "paper_fee",
-            "paper_slippage",
-            "paper_cash",
-            "leverage",
-            "instrument_descriptors",
-            "position_mode",
-            "paper_funding"
+            {
+              "field": "instrument_descriptors",
+              "reason": "tick, step, contract size and rule profile of an instrument come from the venue's market metadata, which is loaded at start; a changed descriptor of a registered instrument is refused then as registration_instrument_changed"
+            }
           ]
         }
       }
@@ -1284,14 +1208,10 @@
           "status": "no_registration",
           "reason": "this account is not registered yet: the first start registers the configuration as it is",
           "not_compared": [
-            "capital[strategy]",
-            "paper_fee",
-            "paper_slippage",
-            "paper_cash",
-            "leverage",
-            "instrument_descriptors",
-            "position_mode",
-            "paper_funding"
+            {
+              "field": "instrument_descriptors",
+              "reason": "tick, step, contract size and rule profile of an instrument come from the venue's market metadata, which is loaded at start; a changed descriptor of a registered instrument is refused then as registration_instrument_changed"
+            }
           ]
         }
       }
@@ -1388,14 +1308,10 @@
           "status": "no_registration",
           "reason": "this account is not registered yet: the first start registers the configuration as it is",
           "not_compared": [
-            "capital[strategy]",
-            "paper_fee",
-            "paper_slippage",
-            "paper_cash",
-            "leverage",
-            "instrument_descriptors",
-            "position_mode",
-            "paper_funding"
+            {
+              "field": "instrument_descriptors",
+              "reason": "tick, step, contract size and rule profile of an instrument come from the venue's market metadata, which is loaded at start; a changed descriptor of a registered instrument is refused then as registration_instrument_changed"
+            }
           ]
         }
       }
@@ -1457,14 +1373,10 @@
           "status": "no_registration",
           "reason": "this account is not registered yet: the first start registers the configuration as it is",
           "not_compared": [
-            "capital[strategy]",
-            "paper_fee",
-            "paper_slippage",
-            "paper_cash",
-            "leverage",
-            "instrument_descriptors",
-            "position_mode",
-            "paper_funding"
+            {
+              "field": "instrument_descriptors",
+              "reason": "tick, step, contract size and rule profile of an instrument come from the venue's market metadata, which is loaded at start; a changed descriptor of a registered instrument is refused then as registration_instrument_changed"
+            }
           ]
         }
       }
@@ -1548,14 +1460,10 @@
           "status": "no_registration",
           "reason": "this account is not registered yet: the first start registers the configuration as it is",
           "not_compared": [
-            "capital[strategy]",
-            "paper_fee",
-            "paper_slippage",
-            "paper_cash",
-            "leverage",
-            "instrument_descriptors",
-            "position_mode",
-            "paper_funding"
+            {
+              "field": "instrument_descriptors",
+              "reason": "tick, step, contract size and rule profile of an instrument come from the venue's market metadata, which is loaded at start; a changed descriptor of a registered instrument is refused then as registration_instrument_changed"
+            }
           ]
         }
       }
@@ -1610,14 +1518,10 @@
           "status": "no_registration",
           "reason": "this account is not registered yet: the first start registers the configuration as it is",
           "not_compared": [
-            "capital[strategy]",
-            "paper_fee",
-            "paper_slippage",
-            "paper_cash",
-            "leverage",
-            "instrument_descriptors",
-            "position_mode",
-            "paper_funding"
+            {
+              "field": "instrument_descriptors",
+              "reason": "tick, step, contract size and rule profile of an instrument come from the venue's market metadata, which is loaded at start; a changed descriptor of a registered instrument is refused then as registration_instrument_changed"
+            }
           ]
         }
       }
@@ -1679,14 +1583,10 @@
           "status": "no_registration",
           "reason": "this account is not registered yet: the first start registers the configuration as it is",
           "not_compared": [
-            "capital[strategy]",
-            "paper_fee",
-            "paper_slippage",
-            "paper_cash",
-            "leverage",
-            "instrument_descriptors",
-            "position_mode",
-            "paper_funding"
+            {
+              "field": "instrument_descriptors",
+              "reason": "tick, step, contract size and rule profile of an instrument come from the venue's market metadata, which is loaded at start; a changed descriptor of a registered instrument is refused then as registration_instrument_changed"
+            }
           ]
         }
       }

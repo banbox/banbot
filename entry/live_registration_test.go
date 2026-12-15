@@ -2,14 +2,14 @@ package entry
 
 import (
 	"encoding/json"
+	"github.com/banbox/banbot/execution/dnum"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
-	"github.com/banbox/banbot/execution/dnum"
-	"github.com/banbox/banbot/execution/ledger"
-	"github.com/banbox/banbot/execution/venue"
+	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/execution/hub"
 )
 
 const registrationSpecBody = "env: prod\nmarkets: {crypto: {venue: binance, type: linear}}\nbase_currency: USDT\npairs: ['BTC/USDT:USDT', 'ETH/USDT:USDT']\nwallet_amounts: {USDT: 1000}\naccounts: {acc: {venue: binance}}\n"
@@ -49,48 +49,127 @@ func TestLiveRegistrationReportWithoutDataDirOrRegistration(t *testing.T) {
 	}
 }
 
-// Every compared field carries the registered value, the configured value and the verdict the start will reach.
-func TestLiveRegistrationReportVerdicts(t *testing.T) {
-	spec := accountsSpec(t, registrationSpecBody)
-	decl, _ := resolveTSExecution(spec, spec.View(), "acc")
-	e := decl.Execution
-	registered := hubHostDeclaration{Version: 1, Revision: 3, AccountCapital: dnum.NewFromInt(500),
-		Risk:        ledger.PortfolioRisk{MarginRate: e.MarginRate, MaxAccountMargin: e.MaxAccountMargin.Mul(dnum.NewFromInt(2)), MaxVirtualGross: e.MaxVirtualGross.Div(dnum.NewFromInt(2)), StrategyGrossLimits: map[ledger.StrategyID]dnum.Dec{"s": e.StrategyGrossLimit}},
-		Instruments: []venue.BanexgInstrument{{Instrument: ledger.Instrument{ID: decl.Instruments[0].ID}}, {Instrument: ledger.Instrument{ID: "GONE"}}}}
+const paperRegistrationSpecBody = "env: dry_run\nmarkets: {crypto: {venue: binance, type: linear}}\nbase_currency: USDT\npairs: ['BTC/USDT:USDT', 'ETH/USDT:USDT']\nwallet_amounts: {USDT: 1000}\nleverage: 3\naccounts: {acc: {venue: binance, position_mode: oneway}}\nvenues: {binance: {fees: {linear: {taker: 0.001}}}}\nrun_policy:\n  - {name: Demo}\n"
+
+// registeredFrom writes the declaration file an earlier start of spec would have registered (its static declaration
+// over a perpetual-instrument skeleton) and returns it.
+func registeredFrom(t *testing.T, spec *config.Spec) hubHostDeclaration {
+	t.Helper()
+	decl, issues := resolveTSExecution(spec, spec.View(), "acc")
+	if decl == nil || len(issues) != 0 {
+		t.Fatal(decl, issues)
+	}
+	_, base := hubConfigFixture()
+	skeleton := cloneRegistration(base)
+	skeleton.Instruments = nil
+	for _, unit := range decl.Instruments {
+		perp := base.Instruments[0]
+		perp.Symbol, perp.Instrument.ID = unit.ID, unit.ID
+		skeleton.Instruments = append(skeleton.Instruments, perp)
+	}
+	registered, _ := staticHubDeclaration(spec, decl, skeleton)
+	file := newHubHostDeclaration(hub.HubAccountRegistration{}, registered, 2)
 	path := ledgerStorePath(spec, "acc")
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	body, _ := json.Marshal(registered)
+	body, _ := json.Marshal(file)
 	if err := os.WriteFile(filepath.Join(filepath.Dir(path), hubHostManifestName), body, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	got := inspectRegistration(spec, decl, HubModeInProcess)
-	if got.Status != RegistrationStatusCompared || got.Revision != 3 || len(got.NotCompared) == 0 {
-		t.Fatal(got)
+	return file
+}
+
+func fieldsOf(r *LiveRegistration) map[string]LiveRegistrationField {
+	out := map[string]LiveRegistrationField{}
+	for _, f := range r.Fields {
+		out[f.Field+"/"+f.Subject] = f
 	}
-	verdict := map[string]LiveRegistrationField{}
-	for _, f := range got.Fields {
-		verdict[f.Field+"/"+f.Subject] = f
+	return out
+}
+
+// The report of an unchanged configuration has no change; each edit a user makes shows up with the rule code and the
+// verdict the start reaches.
+func TestLiveRegistrationReportDerivesEveryConfigurableField(t *testing.T) {
+	spec := accountsSpec(t, paperRegistrationSpecBody)
+	registeredFrom(t, spec)
+	report := func(s *config.Spec, mode string) *LiveRegistration {
+		decl, issues := resolveTSExecution(s, s.View(), "acc")
+		if decl == nil || len(issues) != 0 {
+			t.Fatal(issues)
+		}
+		return inspectRegistration(s, decl, mode)
 	}
-	want := map[string][2]string{
-		"account_capital/":       {FieldDecidedAtStart, RuleAccountCapitalRaised},
-		"margin_rate/":           {FieldUnchanged, ""},
-		"max_account_margin/":    {FieldDecidedAtStart, RuleLimitLowered},
-		"max_virtual_gross/":     {FieldWillApply, RuleLimitRaised},
-		"strategy_gross_limit/s": {FieldUnchanged, ""},
-		"instruments/GONE":       {FieldDecidedAtStart, RuleInstrumentRemoved},
+	base := report(spec, HubModeInProcess)
+	if base.Status != RegistrationStatusCompared || base.Revision != 2 {
+		t.Fatal(base)
 	}
-	if len(decl.Instruments) > 1 {
-		want["instruments/"+decl.Instruments[1].ID] = [2]string{FieldWillApply, RuleInstrumentAdded}
-	}
-	for key, w := range want {
-		f, ok := verdict[key]
-		if !ok || f.Verdict != w[0] || f.Code != w[1] || f.Registered == "" || f.Config == "" {
-			t.Errorf("%s: %+v, want %v", key, f, w)
+	for _, f := range base.Fields {
+		if f.Verdict != FieldUnchanged {
+			t.Fatalf("the configuration the account was registered with differs from itself: %+v", f)
 		}
 	}
-	// read-only: nothing is created or written, so it is safe while the robot runs (the account directory may even be read-only)
+	cases := []struct {
+		name    string
+		edit    func(*config.Config)
+		field   string // "field/subject" that must show
+		rule    string
+		verdict string
+	}{
+		{"capital raised", func(c *config.Config) { c.WalletAmounts = map[string]float64{"USDT": 1500} }, "account_capital/", RuleAccountCapitalRaised, FieldDecidedAtStart},
+		{"strategy capital raised", func(c *config.Config) { c.WalletAmounts = map[string]float64{"USDT": 1500} }, "capital/Demo", RuleCapitalRaised, FieldDecidedAtStart},
+		{"strategy capital lowered", func(c *config.Config) { c.WalletAmounts = map[string]float64{"USDT": 600} }, "capital/Demo", RuleCapitalLowered, FieldDecidedAtStart},
+		{"leverage", func(c *config.Config) { c.Leverage = 5 }, "leverage/BTC/USDT:USDT", RuleLeverageChanged, FieldDecidedAtStart},
+		{"position mode", func(c *config.Config) { c.Accounts["acc"].PositionMode = "hedge" }, "position_mode/", RuleAccountSettingChanged, FieldDecidedAtStart},
+		{"instrument added", func(c *config.Config) { c.Pairs = append(c.Pairs, "SOL/USDT:USDT") }, "instruments/SOL/USDT:USDT", RuleInstrumentAdded, FieldWillApply},
+		{"instrument removed", func(c *config.Config) { c.Pairs = c.Pairs[:1] }, "instruments/ETH/USDT:USDT", RuleInstrumentRemoved, FieldDecidedAtStart},
+		{"paper fee", func(c *config.Config) {
+			c.Venues["binance"] = map[string]interface{}{"fees": map[string]interface{}{"linear": map[string]interface{}{"taker": 0.002}}}
+		}, "paper_fee/", RuleAccountSettingChanged, FieldDecidedAtStart},
+		{"paper funding", func(c *config.Config) {
+			if c.Execution == nil {
+				c.Execution = map[string]any{}
+			}
+			c.Execution["funding_policy"] = "explicit-zero"
+		}, "paper_funding/", RuleAccountSettingChanged, FieldDecidedAtStart},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			edited := spec.Derive(tc.edit)
+			got := fieldsOf(report(edited, HubModeInProcess))
+			f, ok := got[tc.field]
+			if !ok || f.Code != tc.rule || f.Verdict != tc.verdict || f.Registered == "" || f.Config == "" {
+				t.Fatalf("%s: %+v (all: %+v)", tc.field, f, got)
+			}
+			// the start's own diff of the same pair reaches the same rule and class
+			decl, _ := resolveTSExecution(edited, edited.View(), "acc")
+			var registered hubHostDeclaration
+			body, _ := os.ReadFile(filepath.Join(filepath.Dir(ledgerStorePath(edited, "acc")), hubHostManifestName))
+			_ = json.Unmarshal(body, &registered)
+			declared, _ := staticHubDeclaration(edited, decl, registered.config())
+			found := false
+			for _, c := range diffRegistration(registered.config(), declared, registrationBind).Changes {
+				if c.Field+"/"+c.Subject == tc.field {
+					found = c.Rule == f.Code && c.Verdict == f.Verdict
+				}
+			}
+			if !found {
+				t.Fatal("the report and the start's diff disagree on", tc.field)
+			}
+		})
+	}
+	// an external Hub may hold the account: what would apply is decided at start
+	external := fieldsOf(report(spec.Derive(func(c *config.Config) { c.Pairs = append(c.Pairs, "SOL/USDT:USDT") }), HubModeExternal))
+	if f := external["instruments/SOL/USDT:USDT"]; f.Verdict != FieldDecidedAtStart || !strings.Contains(f.Reason, "registration_hub_busy") {
+		t.Fatal(f)
+	}
+	// only what the venue knows stays out, each with its reason
+	for _, n := range base.NotCompared {
+		if n.Field == "" || n.Reason == "" {
+			t.Fatal(n)
+		}
+	}
+	// read-only: nothing is created or written (safe while the robot runs, even in a read-only account directory)
 	list := func() string {
 		var names []string
 		_ = filepath.WalkDir(spec.DataDir(), func(path string, d os.DirEntry, err error) error {
@@ -103,22 +182,15 @@ func TestLiveRegistrationReportVerdicts(t *testing.T) {
 		return strings.Join(names, "\n")
 	}
 	before := list()
-	if err := os.Chmod(filepath.Dir(path), 0o500); err != nil {
+	dir := filepath.Dir(ledgerStorePath(spec, "acc"))
+	if err := os.Chmod(dir, 0o500); err != nil {
 		t.Fatal(err)
 	}
-	defer os.Chmod(filepath.Dir(path), 0o700)
-	if again := inspectRegistration(spec, decl, HubModeInProcess); again.Status != RegistrationStatusCompared || list() != before {
-		t.Fatal("the report touched the data directory", again.Status)
+	defer os.Chmod(dir, 0o700)
+	if again := report(spec, HubModeInProcess); again.Status != RegistrationStatusCompared || list() != before {
+		t.Fatal("the report touched the data directory")
 	}
-	// a Hub holding the account (external) defers the account-level changes to the start
-	external := inspectRegistration(spec, decl, HubModeExternal)
-	for _, f := range external.Fields {
-		if f.Field == "max_virtual_gross" && (f.Verdict != FieldDecidedAtStart || !strings.Contains(f.Reason, "Hub")) {
-			t.Fatal(f)
-		}
-	}
-	// JSON shape
-	raw, _ := json.Marshal(got.Fields[0])
+	raw, _ := json.Marshal(base.Fields[0])
 	for _, key := range []string{`"field"`, `"registered"`, `"config"`, `"verdict"`} {
 		if !strings.Contains(string(raw), key) {
 			t.Fatalf("%s missing in %s", key, raw)
@@ -126,6 +198,7 @@ func TestLiveRegistrationReportVerdicts(t *testing.T) {
 	}
 }
 
+// The report states plainly when there is nothing to compare with.
 // An embedded account reports the limit instead of a comparison.
 func TestLiveRegistrationReportEmbeddedKeepsItsBaseline(t *testing.T) {
 	spec := accountsSpec(t, "env: prod\nmarkets: {crypto: {venue: binance, type: linear}}\nbase_currency: USDT\npairs: ['BTC/USDT:USDT']\nwallet_amounts: {USDT: 1000}\nexecution: {live_provider: test-embedded-private}\naccounts: {acc: {venue: binance}}\n")
@@ -135,3 +208,30 @@ func TestLiveRegistrationReportEmbeddedKeepsItsBaseline(t *testing.T) {
 		t.Fatal(out.Registration)
 	}
 }
+
+// Identity and limits: a registered broker that differs from the configured one and a registered limit that the
+// configuration changes are reported with the start's rule codes (refused / raised / lowered).
+func TestLiveRegistrationReportIdentityAndLimits(t *testing.T) {
+	spec := accountsSpec(t, paperRegistrationSpecBody)
+	file := registeredFrom(t, spec)
+	file.Exchange = "other"
+	file.Risk.MaxAccountMargin = file.Risk.MaxAccountMargin.Div(dnumTwo)
+	file.Risk.MaxVirtualGross = file.Risk.MaxVirtualGross.Mul(dnumTwo)
+	body, _ := json.Marshal(file)
+	if err := os.WriteFile(filepath.Join(filepath.Dir(ledgerStorePath(spec, "acc")), hubHostManifestName), body, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	decl, _ := resolveTSExecution(spec, spec.View(), "acc")
+	got := fieldsOf(inspectRegistration(spec, decl, HubModeInProcess))
+	for key, want := range map[string][2]string{
+		"exchange/":           {RuleIdentityChanged, FieldWillRefuse},
+		"max_account_margin/": {RuleLimitRaised, FieldWillApply},
+		"max_virtual_gross/":  {RuleLimitLowered, FieldDecidedAtStart},
+	} {
+		if f := got[key]; f.Code != want[0] || f.Verdict != want[1] {
+			t.Errorf("%s: %+v, want %v", key, f, want)
+		}
+	}
+}
+
+var dnumTwo = dnum.NewFromInt(2)

@@ -149,7 +149,7 @@ Hub 配置提供数据库、公共市场及发送租约。账户凭据来自机�
 
 每次应用都是一个修订：账本里的登记记录与 `<数据目录>/execution/<账户目录>/registration-audit.jsonl` 逐行记录修订号、时间、操作者（系统用户@主机）、每个字段的旧值与新值和规则码。进程在中途崩溃也安全：下次启动收敛到同一结果，不会重复入账。
 
-启动前用 `bot tool validate-config --for live --json` 预览：每个 Hub 账户的 `execution[].registration` 给出逐字段的已登记值、配置值和判定——`will_apply`（会应用）、`will_refuse`（一定拒绝）、`decided_at_start`（取决于启动时账户状态，如是否空仓）、`unchanged`；没有数据目录、账户尚未登记时分别以 `status: no_data_dir` / `no_registration` 明确说明。本策略本金、模拟盘手续费等需要场所才能推导的项列在 `not_compared`，由启动判定。
+启动前用 `bot tool validate-config --for live --json` 预览：每个 Hub 账户的 `execution[].registration` 给出逐字段的已登记值、配置值和判定——`will_apply`（会应用）、`will_refuse`（一定拒绝）、`decided_at_start`（取决于启动时账户状态，如是否空仓）、`unchanged`；没有数据目录、账户尚未登记时分别以 `status: no_data_dir` / `no_registration` 明确说明。报告用与启动相同的比较（同一条规则、同一判定类别）：账户资本、每个策略的本金与上限、杠杆、持仓模式、模拟盘现金/手续费/滑点/资金费、风险上限、品种的增删都会逐项给出。只有品种描述（tick、step、合约面值，启动时才从场所加载）列在 `not_compared` 并附原因。
 
 ## 多策略与挂单
 
