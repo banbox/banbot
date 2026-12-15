@@ -730,7 +730,7 @@ accounts:
 
 同一配置文件中的每个字段只使用一种路径：同时写 `run_policy[].factor.archive` 与 `run_policy[].archive`，或在根 `accounts` 与旧 `execution.accounts` 重复写同一账户执行字段，会报冲突。跨文件先规范别名，再按后层覆盖规则合并；相对路径跟随最终字段的来源文件。规范导出不输出 `config_version` 或旧包装层。
 
-周期字段为 `timeframes`、`run_timeframes`；因子相关配置统一使用 `timeframe`，没有 `frequency` 别名。未显式声明引擎的策略保留 More，包括 `id`、`account`、`archive`、`factor` 等同名自定义参数；`engine` 本身是保留键：写了就必须是 `time_series`、`factor` 或二进制注册的引擎名，拼错会报 `policy_engine_unsupported` 并提示最接近的名字，策略参数不能叫 `engine`。若自定义参数与 `engine: factor`、`engine: time_series` 的字段同名，需核对冲突。
+周期字段为 `run_timeframes`（旧键 `timeframes` 已删除，`tool migrate-strategy`/`config-upgrade` 改写为 `run_timeframes`）；因子相关配置统一使用 `timeframe`，没有 `frequency` 别名。未显式声明引擎的策略保留 More，包括 `id`、`account`、`archive`、`factor` 等同名自定义参数；`engine` 本身是保留键：写了就必须是 `time_series`、`factor` 或二进制注册的引擎名，拼错会报 `policy_engine_unsupported` 并提示最接近的名字，策略参数不能叫 `engine`。若自定义参数与 `engine: factor`、`engine: time_series` 的字段同名，需核对冲突。
 
 ## 网络代理
 

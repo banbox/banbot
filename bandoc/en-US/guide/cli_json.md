@@ -8,8 +8,9 @@ Machine-readable CLI output is a versioned contract: every document carries a `s
 | [`validate`, `explain`](#bot-validate-explain-json) | `--json` | stdout (`data`) | 1 |
 | [`tool validate-config`](#bot-tool-validate-config-json) | `--json` | stdout (`data`) | 1 |
 | [`tool check-account`](#bot-tool-check-account-json) | `--json` | stdout (`data`) | 3 |
-| [`tool config-upgrade`](#bot-tool-config-upgrade-json) | `--json` | stdout (`data`) | 1 |
-| [`tool migrate-strategy`](#bot-tool-migrate-strategy-json) | `--json` | stdout (`data`) | 1 |
+| [`tool position-mode`](#bot-tool-position-mode-json) | `--json` | stdout (`data`) | 1 |
+| [`tool config-upgrade`](#bot-tool-config-upgrade-json) | `--json` | stdout (`data`) | 2 |
+| [`tool migrate-strategy`](#bot-tool-migrate-strategy-json) | `--json` | stdout (`data`) | 3 |
 | [`tool compare-orders`](#bot-tool-compare-orders-json) | `--json` | stdout (`data`) | 1 |
 | [`tool sdk-imports`](#bot-tool-sdk-imports-json) | `--json` | stdout (`data`) | 1 |
 | [`tool db-migrate`](#bot-tool-db-migrate-json) | `--json` | stdout (`data`) | 1 |
@@ -17,6 +18,7 @@ Machine-readable CLI output is a versioned contract: every document carries a `s
 | [`tool factor-analysis`](#bot-tool-factor-analysis-json) | `--json` | stdout (`data`) | 1 |
 | [Catalog and coverage queries](#catalog-and-coverage-queries) | `--json` | stdout (`data`) | 1 |
 | [Market and reference data reads](#market-and-reference-data-reads) | `--json` | stdout (`data`) | 1 |
+| [Factor session queries](#factor-session-queries) | `--json` | stdout (`data`) | 1 |
 | [Offline catalogs](#offline-catalogs) | `--json` | stdout (`data`) | 1 |
 | [Export and import tools](#export-and-import-tools) | `--json` | stdout (`data`) | 1 |
 | [Progress lines](#progress-lines) | `--progress-format json` | stdout or `--progress-fd` | 1 |
@@ -133,7 +135,7 @@ Per market type of a contract session, `position_policy` is the `position_mode` 
 
 ## `bot tool position-mode --json`
 
-Switches the position mode of the exchange account, explicitly and only on request: `bot tool position-mode --account <name> --set oneway|hedge [--env prod|test]`. The command takes the account send lease (the same one a production bot's fenced sender holds; the lease directory is `execution.sender_lease_dir`, default `<data dir>/execution/leases`): while the bot of the account runs it fails with `account_in_use`, and the account is switched from the bot's Dashboard (board > Position mode) instead, where the account owner runs the switch; use the command with the bot stopped. Hub robots and testnet (`env: test`) robots hold no such lease, so the command cannot exclude them. The venue refuses while the account has open positions or open orders (error `open_positions_or_orders`), a key that may not change the mode gives `no_permission`, and a venue without the capability `unsupported`. After the switch the account is judged against its `position_mode` setting again.
+Switches the position mode of the exchange account, explicitly and only on request: `bot tool position-mode --account <name> --set oneway|hedge [--env prod|test]`. The command takes the account send lease (the same one a production bot's fenced sender holds; the lease directory is `execution.sender_lease_dir`, default `<data dir>/execution/leases`): while the bot of the account runs it fails with `account_in_use`, and the account is switched from the bot's Dashboard (board > Position mode) instead, where the account owner runs the switch; use the command with the bot stopped. A testnet (`env: test`) robot holds the lease of the testnet identity, so exclude it with `--env test` (or `env: test` in the configuration); Hub robots have no venue session and no such lease, so the command cannot exclude them. The venue refuses while the account has open positions or open orders (error `open_positions_or_orders`), a key that may not change the mode gives `no_permission`, and a venue without the capability `unsupported`. After the switch the account is judged against its `position_mode` setting again.
 
 ```json
 {"version":1,"data":{"schema_version":1,"switched":[

@@ -449,7 +449,7 @@ func (p *Plan) Hash/TimeFrame/Outputs/Inputs/ScopedInputs/ReferenceSymbols/Warmu
 
 - 实盘 YAML **不做归档/存储推导**，须显式：`prices`(event|1m)、`snapshot`（`universe`、`sid_map`、`source_versions`、非空 `visibility_policy`；`universe.version` 非空）、`instruments`（`id` 须等于 `sid_map` 名）、四项风险限额、`funding_policy`（`explicit-zero`（需已验证无资金费义务）|`required-stream`（需 `funding_source`））。`archive/chunks`、`history`、`paper_fill_model`、`source_event_decisions`、期权、终局结算流、历史 IC 方法校验时拒绝。
 - `live_provider`（优先级 `--live-provider` > `accounts.<name>` > `execution` > 缺省）：缺省/`banexg`/`hub` = **Hub 模式**：独立 `banbot hub` 进程持有凭据，机器人经 Unix socket 连接（`execution.hub_socket`，缺省 `<datadir>/execution/hub.sock`）只做公共行情与计算；要求 `env` 为 `prod` 或 `dry_run` 且市场为线性永续（`markets.<标签>.type: linear`），`dry_run` 要求 `funding_policy: explicit-zero`；Hub 与嵌入式提供者不可混用，嵌入式不允许 `dry_run`。其它名称须调用 `entry.RegisterFactorLiveBinding(name, factory)` 注册（否则 `unsupported live capability`），factory 提供 Banexg 传输、符号元数据、发布/修订映射与资金费验证器，且 `store`/`sender_lease_dir` 须绝对路径。
-- 内置 banexg 嵌入式绑定（非 Hub 路径）：`env: prod`；仅线性永续（`Linear && Swap`，单位 step/tick/合约规模/精度须与交易所元数据一致，`min_steps`/`min_notional` 不低于交易所）；仅单向净持仓（hedge 持仓拒绝）；`funding_policy` 必须 `required-stream` 且交易所有权威资金费现金能力。缺失能力直接失败，不降级、不回退 paper。
+- 内置 banexg 嵌入式绑定（非 Hub 路径）：`env: prod`；仅线性永续（`Linear && Swap`，单位 step/tick/合约规模/精度须与交易所元数据一致，`min_steps`/`min_notional` 不低于交易所）；单向净持仓（默认 `accounts.<名>.position_mode: oneway`；双向账户在该设置下启动被拒，设 `hedge`/`auto` 才以双向持仓交易，仅 Binance 实盘）；`funding_policy` 必须 `required-stream` 且交易所有权威资金费现金能力。缺失能力直接失败，不降级、不回退 paper。
 - 已有仓位须先有账本归属与启动对账；`InitialNAV` 不向真实账户入金；账户/策略/币种身份与已提交 checkpoint 被校验。
 
 ## 8. 研究侧要点与统计工具
