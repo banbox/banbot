@@ -64,7 +64,6 @@ func TestAccountDepthQuoteCorrectsAHostClockOffByTheMeasuredVenueOffset(t *testi
 // A venue without a time endpoint cannot be corrected: a host clock behind it is a typed clock error that states
 // the tolerance, and a host clock ahead of it makes the book stale.
 func TestAccountDepthQuoteWithoutAVenueClockNamesTheSkew(t *testing.T) {
-	var clock venueClock
 	_, err := readAccountDepthQuote(context.Background(), &skewedVenue{skew: 4 * time.Second}, &venueClock{}, "BTC/USDT:USDT", time.Second)
 	var skew *ClockSkewError
 	if !errors.Is(err, ErrClockSkew) || !errors.As(err, &skew) || skew.OffsetMeasured || skew.ToleranceMS != accountClockSkewMS || skew.BookMS-skew.ReceivedMS < 3000 {
