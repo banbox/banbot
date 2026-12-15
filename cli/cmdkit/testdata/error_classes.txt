@@ -57,6 +57,7 @@ type web/workspace/report.detailError internal
 type web/workspace/report.notFound internal
 type web/workspace/task.RemovedError internal
 type web/workspace/task/sched.Fault internal
+var biz/orders.ErrCommandRetired internal
 var biz/orders.errAmbiguousFeeCorrection internal
 var biz/orders.errEntrySizeRejected internal
 var biz/orders.errHubEditUnconfirmed internal
