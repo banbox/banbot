@@ -404,6 +404,13 @@
 | W25-ENV | (#15(2)) 测试网 `env: test` 实盘接线：banexg 声明每个场所的测试环境形态（`TestKind`：`hosts`/`header`/`account`/无）并让 `Select` 对无测试主机的场所返回 `CodeSandboxNotSupport`，每个场所的主机选择与“测试会话不触达生产主机、密钥不串用”由 `bex/test_env_test.go` 的 HTTP 传输断言覆盖；banbot 的 `ValidateLiveEnv`、Hub 环境白名单、围栏发送者租约、嵌入式 Hub、预检与 `tool check-account` 接受 `test`，测试网账户是独立身份（会话身份 `venue/type/test`、租约、journal、审批、通知 `[TESTNET]`、Dashboard 徽标），交易场所无测试环境以 `venue_no_testnet` 拒绝，`env: test` 下行情读生产公共数据；假场所 e2e（入场→成交→止损保护→出场→重启恢复）、身份/租约隔离测试，以及 Binance 合约测试网的联网测试（缺凭据时跳过）。(#15(3)) 多市场受管模拟盘：部署取全部市场、每个场所一个模拟账户，预览/运行记录/转实盘评审按市场分节，旧记录仍可读，前端 `/trade` 随之按市场选账户。破坏性变更见 SUMMARY §5。 |
 | W25-UI2 | 前端追平后端：(1) 绩效页 `rsp.durations` 后端从不返回（旧引擎也没有，页面恒显示 00:00）：`GET /performance` 新增 `durations: {wins, draws, losses}`（盈利/持平/亏损已平仓订单的平均持仓秒数，Go 里算一次，`holdDurations` + `TestHoldDurations` + golden），页面只格式化（`fmtHold`，超过一天显示 `Nd HH:mm`，无订单显示 `-`）。(2) `npm run lint` 全过（kline/log 页 prettier；生成的 `project.inlang/.meta.json`、`README.md` 加入 `.prettierignore`）。(3) 分策略/分市场贡献图：新组件 `StrategyEquity`（复用 `ResearchChart`，按策略/按市场切换，账户净值变化线与单独的「未归属余额」线，旧报告与空序列各有说明），接入回测报告「收益」页与 Dash 绩效页（`LiveStrategyEquity`，实盘/模拟盘共用）。(4) 多账户 Dash：账户菜单按名称排序并显示角色；`starting`（403 未挂接）状态在机器人列表显示「启动中」；页面内容按账户键重新挂载；看板入场控制、钱包刷新、工具页下载按角色隐藏/禁用（`holdsRole`）。(5) 持仓模式面板：类型化拒绝经 `netio` 带出 `reason`，面板显示本地化文案（此前显示服务端英文消息，`pm_hub_robot` 文案无人使用），非 admin 不显示切换；去掉重复加载。(6) 配置示例加 `accounts.<名>.position_mode`，因子工作台示例加注释形式的 `screen`；新增 `scripts/messages.test.mjs`（语言键、占位符、空文案完整性）。测试：`TestHoldDurations`、performance golden、`strategy-equity`/`roles`/`perf`/`position-mode` 单测，`npm run check`/`lint`/`test`/`build` | 完成 | 浏览器核对见该任务报告；构建物与 `UIVersion` 未动 |
 
+## 第 26 波
+
+| 任务 | 内容 | 状态 | 备注 |
+|---|---|---|---|
+| W26-LOOKUP | bansite 请求 40：banexg 按 client id 查单的声明改为可区分“明确不能”与“未声明”。`ClientOrderTraits` 的 `LookupByClientID`/`LookupClosed`（两个 bool）换成 `Lookup`（`any`/`unspecified`/`open`/`none`/空=未知）、`LookupWindow`（有成交的已结订单的最短官方保留期）、`LookupEvidence`/`LookupSource`/`LookupRetrieved`/`LookupNote`；新增 `CanLookupByClientID()`、`NotFoundProvesAbsent(age)`（仅 `any` 且证据为 `documented` 且保留期有文档并在其内为真，目前只有 bybit 7 天）。35 个场所逐一按适配器端点与官方文档重新声明：`any` 13、`unspecified` 4、`open` 5、`none` 6、未知 7，证据 `documented` 17、`inferred` 11、`unknown` 7。binance/aster 的 `FetchOrder` 只带客户端 id 时不再发送空 `orderId`（只发 `origClientOrderId`，期权 `clientOrderId`；两者都没有直接返回 `CodeParamRequired`），现按 `any` 声明；其余适配器已是“二选一”写法，无同类问题。banbot 无代码改动（不读这些字段）。全部依据官方文档，未做任何带凭据的真实请求 | 完成（banexg） | 站点锁定的声明黄金表需重新生成；`LookupWindow` 为 0 表示文档未写保留期而非“无限”（明确无限期用 `LookupWindowUnlimited`） |
+| W26-SMALL | bansite 请求 41/42/43/46。(41) `screen` 默认回放起点向下对齐到策略决策网格周期边界（`factorSession.timing` + `GridClock.Floor`），`no_decision` 为 `*NoDecisionError`（`error.details`：`reason`、`earliest_from(_ms)`、`decision_interval_ms`）；真库（两后端）先复现、修复后通过。(43) 无因子策略的配置在回放前返回 `ErrNoFactorPolicy`，`screen`/`factor-values` 得 `no_factor_policy`。(46) `migrate-strategy --json` schema 4：`line` 恒为原文件行号，新增 `new_line`；`strat/migrate/linemap.go` 把多轮改写的站点位置经编辑列表与 gofmt token 对齐映射回原文件/最终文件，旧的 `manual` 站点行号是转换后坐标、`review` 是中间源码坐标。(42) 持仓模式字段样例：`entry/preflight/testdata/check_account_position_mode/*.golden.json`，由检查路径对离线场所替身生成 | 完成（本分支） | 破坏性：`sites[].line` 语义与 `schema_version`（SUMMARY §5）。热路径未触碰；未做 `-benchmem` |
+
 ## 运维记录
 
 - 2026-12-12：并行 agent 构建使 `/Volumes/Ti600/Caches/go-build` 增至 134G，卷写满（剩 32M）。清理 3 小时内未使用的缓存条目并移除已合并 worktree 后恢复到 112G 可用。后续并行波次需监控磁盘，必要时用 `-p` 限制并发。
@@ -450,11 +457,6 @@
 - allocs 只有 `BenchmarkAligner` 为 2→3：该基准的输出值恒为 0，Go 对零值装箱不分配，所以基线少算一次；现实现一行输出只做一次整块装箱分配，非零数据下单输出持平、多输出更少。`StorageReplay1m` 的 +75（万分之一）为运行间抖动。
 - 回测主路径 allocs：`BacktestBaseline` 1,397,090 → 1,021,895（-27%），`CoreSignalsReplay` 1,368,158 → 1,007,584（-26%），`SessionMarket1m` 2,202,490 → 1,596,079（-28%）。
 
-## 第 26 波
-
-| 任务 | 内容 | 状态 | 备注 |
-|---|---|---|---|
-| W26-SMALL | bansite 请求 41/42/43/46。(41) `screen` 默认回放起点向下对齐到策略决策网格周期边界（`factorSession.timing` + `GridClock.Floor`），`no_decision` 为 `*NoDecisionError`（`error.details`：`reason`、`earliest_from(_ms)`、`decision_interval_ms`）；真库（两后端）先复现、修复后通过。(43) 无因子策略的配置在回放前返回 `ErrNoFactorPolicy`，`screen`/`factor-values` 得 `no_factor_policy`。(46) `migrate-strategy --json` schema 4：`line` 恒为原文件行号，新增 `new_line`；`strat/migrate/linemap.go` 把多轮改写的站点位置经编辑列表与 gofmt token 对齐映射回原文件/最终文件，旧的 `manual` 站点行号是转换后坐标、`review` 是中间源码坐标。(42) 持仓模式字段样例：`entry/preflight/testdata/check_account_position_mode/*.golden.json`，由检查路径对离线场所替身生成 | 完成（本分支） | 破坏性：`sites[].line` 语义与 `schema_version`（SUMMARY §5）。热路径未触碰；未做 `-benchmem` |
 
 ### 全量测试快照
 
