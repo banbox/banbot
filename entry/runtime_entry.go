@@ -25,6 +25,7 @@ import (
 	ormCatalog "github.com/banbox/banbot/orm/catalog"
 	ormDownload "github.com/banbox/banbot/orm/download"
 	"github.com/banbox/banbot/orm/schemas"
+	"github.com/banbox/banbot/orm/series"
 	ormStorage "github.com/banbox/banbot/orm/storage"
 	"github.com/banbox/banbot/pkg/cliui"
 	"github.com/banbox/banbot/rtenv"
@@ -59,6 +60,9 @@ type explicitEntrySession struct {
 	// configuration and closed with the session.
 	marketsMu sync.Mutex
 	markets   map[string]*exgmarket.Markets
+	// pendingDone: the pending kline inserts of exited processes were recovered (once per session), under pendingMu.
+	pendingMu   sync.Mutex
+	pendingDone bool
 	// symbols caches the synced instrument catalog of back-test and data runtimes by symbolsKey, so the runtimes
 	// of one session after the first (trials, report and tool runs) do not sync the same markets again.
 	symbols map[string]*ormCatalog.Catalog
@@ -236,12 +240,39 @@ func (s *explicitEntrySession) syncRuntime(ctx context.Context, rt *runtime.Runt
 	if _, err := rt.SyncMarkets(ctx); err != nil {
 		return err
 	}
+	s.recoverPendingInserts(ctx, rt)
 	s.marketsMu.Lock()
 	defer s.marketsMu.Unlock()
 	if s.brackets == nil {
 		s.brackets = make(map[banexg.Venue]bool)
 	}
 	return initLeverageBrackets(rt.Markets, rt.Config, rt.Core.Mode().String(), s.netDisable, s.logger, s.brackets)
+}
+
+// recoverPendingInserts recovers the pending-insert markers that exited processes left in the kline storage
+// (series.Store.UpdatePendingIns), once per session and only for a writable storage. A marker of a live process
+// stays; a failure is logged and not fatal: the next download that meets the marker takes it over.
+func (s *explicitEntrySession) recoverPendingInserts(ctx context.Context, rt *runtime.Runtime) {
+	if s.storage.ReadOnly() || rt.Storage == nil {
+		return
+	}
+	s.pendingMu.Lock()
+	defer s.pendingMu.Unlock()
+	if s.pendingDone {
+		return
+	}
+	q, conn, err := rt.Storage.Conn(ctx)
+	if err != nil {
+		s.logger.Warn("recover pending kline inserts: no connection", zap.Error(err))
+		return
+	}
+	defer conn.Release()
+	q = ormCatalog.On(q).WithSeriesCatalog(rt.Symbols)
+	if err = series.On(q).UpdatePendingIns(ctx); err != nil {
+		s.logger.Warn("recover pending kline inserts failed", zap.Error(err))
+		return
+	}
+	s.pendingDone = true
 }
 
 // initLeverageBrackets prepares the contract margin rules of every market's rule venue (its trading venue, else

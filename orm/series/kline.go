@@ -1695,63 +1695,131 @@ func (q Store) syncKlineSid(ctx context.Context, sid int32, calcs map[string]map
 	return nil
 }
 
-// recoverPendingInsPg re-derives the range metadata of a pending insert job of TimescaleDB, whose rows are
-// visible at commit. keep reports a job that must stay for the next recovery pass.
-func (q Store) recoverPendingInsPg(ctx context.Context, i *orm.InsKline) (keep bool, err *errs.Error) {
+// recoverPendingIns re-derives the range metadata of an interrupted insert job of instrument exs (nil: looked up
+// in the catalog of q) from the rows that were stored. Only the runs of consecutive stored bars are recorded as
+// covered; a part the interrupted insert never stored stays unrecorded, so a later download fetches it (nothing is
+// recorded when no row was stored). On QuestDB the rows are first awaited: every earlier write of the bar table
+// must be applied (AwaitTableWal) before the stored rows are read as the whole truth. keep reports a job that must
+// stay for the next recovery pass (rows not yet visible, unknown instrument). The caller holds the insert
+// ownership of the job (RecoverOrphanIns).
+func (q Store) recoverPendingIns(ctx context.Context, i *orm.InsKline, exs *orm.Instrument) (keep bool, err *errs.Error) {
 	if i.StartMs <= 0 || i.StopMs <= i.StartMs {
 		return false, nil
 	}
-	exs := q.SymbolByID(i.Sid)
+	if exs == nil {
+		exs = q.SymbolByID(i.Sid)
+	}
 	if exs == nil {
 		log.Warn("pending insert symbol is unavailable; keep job", zap.Int32("sid", i.Sid))
 		return true, nil
 	}
-	if err := q.RepairKlineRangeFromPhysical(ctx, i.Sid, i.Timeframe, i.StartMs, i.StopMs); err != nil {
-		return false, err
+	table := exs.BarTable(i.Timeframe)
+	if waitErr := q.SeriesBackend().AwaitTableWal(ctx, q.Queries, table,
+		fmt.Sprintf("pending insert sid=%d tf=%s", i.Sid, i.Timeframe)); waitErr != nil {
+		if !storage.IsNotVisible(waitErr) {
+			return false, storage.NewDbErr(core.ErrDbReadFail, waitErr)
+		}
+		// QuestDB WAL visibility can lag without indicating a database failure: keep the marker for the
+		// next recovery pass instead of concluding from a partial read.
+		log.Warn("pending insert rows still not visible; keep job for next recovery",
+			zap.Int32("sid", i.Sid), zap.String("tf", i.Timeframe),
+			zap.Int64("job_start", i.StartMs), zap.Int64("job_stop", i.StopMs), zap.Error(waitErr))
+		return true, nil
 	}
-	if err := q.UpdateBigHyper(ctx, exs, i.Timeframe, i.StartMs, i.StopMs); err != nil {
+	times, readErr := q.GetKLineTimes(ctx, i.Sid, i.Timeframe, i.StartMs, i.StopMs)
+	if readErr != nil {
+		return false, readErr
+	}
+	if len(times) == 0 {
+		return false, nil
+	}
+	tfMS := int64(utils2.TFToSecs(i.Timeframe) * 1000)
+	cal := ormCatalog.On(q.Queries).CalendarOf(exs)
+	lo, hi := times[0], cal.Bind(tfMS).Next(times[len(times)-1])
+	for _, run := range orm.SubtractMSRanges(orm.MSRange{Start: lo, Stop: hi}, orm.BarHoles(cal, times, tfMS, lo, hi)) {
+		if err := q.updateKLineRange(ctx, i.Sid, i.Timeframe, run.Start, run.Stop); err != nil {
+			return false, err
+		}
+	}
+	if err := q.UpdateBigHyper(ctx, exs, i.Timeframe, lo, hi); err != nil {
 		return false, err
 	}
 	return false, nil
 }
 
-// recoverPendingInsQuest waits until the rows of a pending insert job are visible in the WAL tables, then
-// re-derives their range metadata. A visibility timeout keeps the job for the next recovery pass.
-func (q Store) recoverPendingInsQuest(ctx context.Context, i *orm.InsKline) (keep bool, err *errs.Error) {
-	start, end, waitErr := waitForQuestKlineRangeVisible(ctx, q.Queries, i.Sid, i.Timeframe, i.StartMs, i.StopMs)
-	if waitErr != nil {
-		if !storage.IsNotVisible(waitErr) {
-			return false, waitErr
-		}
-		// QuestDB WAL visibility can lag without indicating a
-		// database failure. Keep the pending marker and let the
-		// next recovery pass retry it.
-		log.Warn("pending insert rows still not visible; keep job for next recovery",
-			zap.Int32("sid", i.Sid), zap.String("tf", i.Timeframe),
-			zap.Int64("job_start", i.StartMs), zap.Int64("job_stop", i.StopMs),
-			zap.Error(waitErr))
-		return true, nil
+// OrphanOutcome is the result of RecoverOrphanIns.
+type OrphanOutcome int
+
+const (
+	// OrphanNone: no pending-insert marker of the series exists.
+	OrphanNone OrphanOutcome = iota
+	// OrphanBusy: the insert ownership is held (by this or another process), so the marker is not orphaned or is
+	// being recovered by someone else; it is left untouched.
+	OrphanBusy
+	// OrphanRecovered: the marker was orphaned; its range metadata was re-derived from the stored rows and the
+	// marker deleted.
+	OrphanRecovered
+	// OrphanKept: the marker was orphaned but its rows are not yet visible (QuestDB WAL) or its instrument is
+	// unknown; it stays for the next recovery pass.
+	OrphanKept
+)
+
+// RecoverOrphanIns recovers the pending-insert marker of (sid, tf) whose owner exited. It first takes the insert
+// ownership of the series (the in-process claim and the cross-process file lock that a live owner holds for the
+// whole job), so a marker of a live owner is never touched and of several concurrent recoverers exactly one
+// proceeds (the others see OrphanBusy). exs is the instrument of sid, nil to look it up in the catalog of the
+// handle. The marker is deleted only after the backend re-derived the range metadata (RecoverPendingIns, which
+// on QuestDB waits for the rows to be visible); a visibility timeout returns OrphanKept and keeps the marker.
+func (q Store) RecoverOrphanIns(ctx context.Context, sid int32, tf string, exs *orm.Instrument) (OrphanOutcome, *errs.Error) {
+	key := q.insertLockKey(sid, tf)
+	ts, held, claimErr := q.insLocks().claim(key, func() (time.Time, error) {
+		return q.SeriesBackend().InsKlineVersion(ctx, q.Queries)
+	})
+	if claimErr != nil {
+		return OrphanNone, storage.NewDbErr(core.ErrDbExecFail, claimErr)
 	}
-	if start > 0 && end > start {
-		exs := q.SymbolByID(i.Sid)
-		if exs == nil {
-			log.Warn("pending insert symbol is unavailable; keep job", zap.Int32("sid", i.Sid))
-			return true, nil
-		}
-		return false, q.UpdateKRange(ctx, exs, i.Timeframe, start, end, true)
+	if !held {
+		return OrphanBusy, nil
 	}
-	log.Warn("pending insert rows still not visible; keep job for next recovery",
-		zap.Int32("sid", i.Sid),
-		zap.String("tf", i.Timeframe),
-		zap.Int64("job_start", i.StartMs),
-		zap.Int64("job_stop", i.StopMs))
-	return true, nil
+	acquired, lockErr := q.AcquireInsertFileLock(q.InsertLockRoot(), sid, tf, ts)
+	if lockErr != nil || !acquired {
+		q.insLocks().release(key)
+		if lockErr != nil {
+			return OrphanNone, storage.NewDbErr(core.ErrDbExecFail, lockErr)
+		}
+		return OrphanBusy, nil
+	}
+	// the ownership is ours from here: it ends with the marker's deletion (DelInsKline) or release
+	job, getErr := q.GetInsKline(ctx, sid, tf)
+	if getErr != nil || job == nil {
+		_ = q.ReleaseInsertOwnership(sid, tf, ts)
+		if getErr != nil {
+			return OrphanNone, storage.NewDbErr(core.ErrDbReadFail, getErr)
+		}
+		return OrphanNone, nil
+	}
+	if job.StartMs > 0 && job.StopMs > 0 {
+		keep, recoverErr := q.recoverPendingIns(ctx, job, exs)
+		if recoverErr != nil {
+			_ = q.ReleaseInsertOwnership(sid, tf, ts)
+			return OrphanNone, recoverErr
+		}
+		if keep {
+			_ = q.ReleaseInsertOwnership(sid, tf, ts)
+			return OrphanKept, nil
+		}
+	}
+	if delErr := q.DelInsKline(ctx, sid, tf, ts); delErr != nil {
+		return OrphanNone, storage.NewDbErr(core.ErrDbExecFail, delErr)
+	}
+	return OrphanRecovered, nil
 }
 
 /*
 UpdatePendingIns
-Update unfinished insertion tasks and call them when the robot starts,
-更新未完成的插入任务，在机器人启动时调用，
+Recovers the unfinished insertion tasks whose owner exited (RecoverOrphanIns), called when the robot starts.
+Jobs of a live owner stay; a job whose rows are not yet visible stays for the next pass.
+恢复所有者已退出的未完成插入任务，在机器人启动时调用。
 */
 func (q Store) UpdatePendingIns(ctx context.Context) *errs.Error {
 	items, err_ := q.GetAllInsKlines(ctx)
@@ -1763,29 +1831,17 @@ func (q Store) UpdatePendingIns(ctx context.Context) *errs.Error {
 	}
 	log.Info("Updating pending insert jobs", zap.Int("num", len(items)))
 	for _, i := range items {
-		active, lockErr := storage.KlineInsertFileLockActive(q.InsertLockRoot(), i.Sid, i.Timeframe)
-		if lockErr != nil {
-			log.Warn("check pending insert owner fail; keep job", zap.Int32("sid", i.Sid),
-				zap.String("tf", i.Timeframe), zap.Error(lockErr))
-			continue
+		outcome, err := q.RecoverOrphanIns(ctx, i.Sid, i.Timeframe, nil)
+		if err != nil {
+			return err
 		}
-		if active {
+		switch outcome {
+		case OrphanBusy:
 			log.Debug("pending insert still owned by active process", zap.Int32("sid", i.Sid),
 				zap.String("tf", i.Timeframe))
-			continue
-		}
-		if i.StartMs > 0 && i.StopMs > 0 {
-			keep, recoverErr := q.SeriesBackend().RecoverPendingIns(ctx, q.Queries, i)
-			if recoverErr != nil {
-				return recoverErr
-			}
-			if keep {
-				continue
-			}
-		}
-		err_ = q.DelInsKline(ctx, i.Sid, i.Timeframe, i.Ts)
-		if err_ != nil {
-			return storage.NewDbErr(core.ErrDbExecFail, err_)
+		case OrphanKept:
+			log.Warn("pending insert kept for the next recovery pass", zap.Int32("sid", i.Sid),
+				zap.String("tf", i.Timeframe))
 		}
 	}
 	return nil

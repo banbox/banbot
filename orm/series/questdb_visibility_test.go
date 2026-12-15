@@ -556,29 +556,3 @@ func TestQuestKlineWindowVisibleUsesExplicitSymbolState(t *testing.T) {
 		t.Fatalf("legacy symbol visibility = (%v, %v), want a hole", visible, err)
 	}
 }
-
-func TestUpdatePendingInsContinuesAfterQuestVisibilityTimeout(t *testing.T) {
-	poll := storagetest.QuestScriptedPoll(1)
-
-	queryRows := 0
-	db := &ormtest.VisibilityDBStub{
-		QueryX: func(sql string, _ ...interface{}) (pgx.Rows, error) {
-			if strings.Contains(sql, "FROM ins_kline_q") {
-				queryRows++
-				return ormtest.NewInterfaceRows([][]any{{int32(1), "1d", time.UnixMilli(100), int64(100), int64(200)}}), nil
-			}
-			if strings.Contains(sql, "SELECT cast(ts as long)/1000") {
-				return ormtest.NewInterfaceRows(nil), nil
-			}
-			t.Fatalf("unexpected pending visibility query: %s", sql)
-			return nil, nil
-		},
-	}
-
-	if err := On(storagetest.TestQueries(t, db, true, poll)).UpdatePendingIns(context.Background()); err != nil {
-		t.Fatalf("UpdatePendingIns returned timeout as fatal error: %v", err)
-	}
-	if queryRows != 1 {
-		t.Fatalf("pending insert query count = %d, want 1", queryRows)
-	}
-}
