@@ -73,6 +73,7 @@ var entry.ErrNoFactorPolicy internal
 var entry.ErrNoScreen internal
 var entry.ErrStopReplay internal
 var entry.errSeparateTimeSeriesOnly internal
+var entry/preflight.ErrAccountBusy internal
 var entry/preflight.ErrPositionModeNoSession internal
 var entry/preflight.ErrUnknownAccount internal
 var entry/preflight.ErrUnknownMarketType internal
@@ -123,6 +124,7 @@ var execution/ledger.ErrUnknownInstrument internal
 var execution/ledger.ErrUnsupported not_supported
 var execution/ledger.ErrValueUnavailable internal
 var execution/ledger.ErrVenueMinimum internal
+var execution/store.ErrLeaseHeld internal
 var execution/store.ErrPolicyCancellationRecoveryRequired internal
 var execution/store.ErrReconciliationCashMismatch internal
 var execution/store.ErrReconciliationPositionMismatch internal
