@@ -203,10 +203,10 @@ One account drives exactly one **venue session** (a trading venue plus a market 
 - `accounts.<name>.market_type` (`spot`, `margin`, `linear`, `inverse`, `option`, the `markets.<label>.type`) is the market type the account trades. It is required when the venue trades several market types and optional when it trades one. If no market of the venue has that type, loading fails with `account_market_type_invalid` (a market without `type` uses the venue default and matches no `market_type`: give the market a `type`).
 - When the markets have one trading venue only, `venue` may be omitted and the account is bound to it. With several venues, a `market_type` that only one venue has markets of also fixes the venue.
 - Everything else has to be written down: with several trading venues the account must name its `venue` (`account_venue_invalid`, field `accounts.<name>.venue`; an account with credentials fails when the configuration loads, a credential-less paper account at `trade` and `validate-config --for live`); with several market types on one venue it must name its `market_type` (`account_market_type_invalid`); markets of one venue and type that open several sessions because their `options` or a `kind: perp/future` filter differ give `account_session_ambiguous`: make the options equal or split the accounts.
-- A market with a broker that no account of the run trades is read for data only; `validate-config --for live` warns with `market_without_account` (field `markets.<label>`).
+- A market with a broker that no account of the run trades: when a `run_policy` runs on it, that policy could never trade it and `validate-config --for live` reports the error `market_without_account` (field `markets.<label>`); when no policy uses it (the policy `markets` leave it out) it is read for data only and the same code is a warning.
 - Credentials sit beside `venue` under `prod` (`env: prod`) and `test` (`env: test`), with the fields `api_key`, `api_secret`, `password`, `uid`, `token` and `extra`. The venue declares which are required, and a non-empty block is validated when the configuration loads, e.g. `accounts.main.prod: venue longbridge requires credential token`.
 
-**An account never spans sessions**, so: several venues need one account per venue; spot and futures of one venue need one account per market type, each with its own ledger, capital and sender lease. Venues with a unified account (spot and contracts share one exchange wallet) are not split by banbot: both accounts read the same exchange balance, so divide the allowance yourself with the `execution` capital and risk caps of each account (see [Shared accounts and Hub](./execution.md)). In `prod` and `test` a policy without `account` runs on every tradable account; in `dry_run` a policy without `account` runs on one account only (the one named `default`, else the first by name), so write one `run_policy` entry with `account` per account to run every venue.
+**An account never spans sessions**, so: several venues need one account per venue; spot and futures of one venue need one account per market type, each with its own ledger, capital and sender lease. Venues with a unified account (spot and contracts share one exchange wallet) are not split by banbot: both accounts read the same exchange balance, so divide the allowance yourself with the `execution` capital and risk caps of each account (see [Shared accounts and Hub](./execution.md)). In `prod` and `test` a policy without `account` runs on every tradable account; `dry_run` is the same: a policy without `account` runs on every tradable account (one paper account per venue, each with its own ledger), so a multi-venue paper bot needs one account per venue and no `run_policy` copy per account; write `account` only to run a policy on some accounts (it needs an explicit `engine: time_series`).
 
 Minimal forms (all pass `bot tool validate-config --for live`; the per-account `execution` declaration is in [Shared accounts and Hub](./execution.md)). One venue, one paper account:
 
@@ -235,8 +235,7 @@ accounts:
   bn: {venue: binance}
   by: {venue: bybit}
 run_policy:
-  - {engine: time_series, name: MyStrategy, run_timeframes: [1h], account: bn}
-  - {engine: time_series, name: MyStrategy, run_timeframes: [1h], account: by}
+  - {name: MyStrategy, run_timeframes: [1h]}
 ```
 
 `prod` on several venues: one account with credentials per venue (`env: test` is the same, with the credentials under `test`):

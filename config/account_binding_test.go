@@ -111,8 +111,9 @@ func TestAccountMarketTypeBindsTheVenueAtLoad(t *testing.T) {
 	}
 }
 
-// Markets that no account of the run trades are data only: a warning per market, none when an account failed to
-// bind (the refusal is the problem), and the sessions of one venue are told apart.
+// Markets that no account of the run trades are data only, a warning per market, unless a run_policy runs on the
+// market: then the policy could never trade and it is an error. None is reported when an account failed to bind
+// (the refusal is the problem), and the sessions of one venue are told apart.
 func TestBindAccountsReportsUntradedMarkets(t *testing.T) {
 	spec, err := loadBindYAML(t, bindMarketsSameVenue+"accounts: {s: {market_type: spot}, p: {market_type: linear}}")
 	if err != nil {
@@ -127,6 +128,17 @@ func TestBindAccountsReportsUntradedMarkets(t *testing.T) {
 	if len(bindings) != 1 || len(issues) != 1 || issues[0].Code != CodeMarketWithoutAccount || issues[0].Field != "markets.spot" || issues[0].Severity != SeverityWarning {
 		t.Fatalf("bindings %v issues %v", bindings, issues)
 	}
+	cfg.Policies = []*RunPolicyConfig{{Name: "S", Markets: []string{"perp"}}}
+	_, issues = cfg.BindAccounts([]string{"p"})
+	if len(issues) != 1 || issues[0].Severity != SeverityWarning {
+		t.Fatalf("a policy on another market leaves the untraded one data only: %v", issues)
+	}
+	cfg.Policies = []*RunPolicyConfig{{Name: "S"}}
+	_, issues = cfg.BindAccounts([]string{"p"})
+	if len(issues) != 1 || issues[0].Code != CodeMarketWithoutAccount || issues[0].Severity != SeverityError {
+		t.Fatalf("a policy on an untraded market is a config error: %v", issues)
+	}
+	cfg.Policies = nil
 	cfg.Accounts["bare"] = &AccountConfig{}
 	_, issues = cfg.BindAccounts([]string{"p", "bare"})
 	if len(issues) != 1 || issues[0].Code != CodeAccountMarketType || issues[0].Field != "accounts.bare.market_type" {

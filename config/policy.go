@@ -305,7 +305,7 @@ func (c *Config) validatePolicies() error {
 }
 
 // PolicyAccounts resolves the accounts a policy trades on: its own `account`, else every tradable account
-// (prod) or the single default/first one (other envs). Without accounts it is the default account.
+// (the same in every environment). Without accounts it is the default account.
 func (c *Config) PolicyAccounts(policy *RunPolicyConfig) ([]string, error) {
 	if policy.Account != "" {
 		account := c.Accounts[policy.Account]
@@ -321,12 +321,6 @@ func (c *Config) PolicyAccounts(policy *RunPolicyConfig) ([]string, error) {
 		}
 	}
 	slices.Sort(accounts)
-	if !core.RealEnv(c.Env) && len(accounts) > 0 {
-		if slices.Contains(accounts, DefAcc) {
-			return []string{DefAcc}, nil
-		}
-		return accounts[:1], nil
-	}
 	if len(accounts) == 0 {
 		return []string{DefAcc}, nil
 	} // Credential validation is outside the pure configuration.

@@ -19,12 +19,21 @@
     "engines": [
       "time_series"
     ],
+    "strategy_count": 1,
+    "problems": []
+  },
+  "bind_multi_venue_dry_run_explicit_policy_accounts": {
+    "schema_version": 1,
+    "ok": true,
+    "engines": [
+      "time_series"
+    ],
     "strategy_count": 2,
     "problems": []
   },
-  "bind_multi_venue_dry_run_one_account_runs": {
+  "bind_multi_venue_dry_run_market_without_account": {
     "schema_version": 1,
-    "ok": true,
+    "ok": false,
     "engines": [
       "time_series"
     ],
@@ -33,8 +42,8 @@
       {
         "code": "market_without_account",
         "field": "markets.by",
-        "message": "no account of this run trades market by (venue bybit, market type linear): its instruments are data only and orders on them are refused; bind an account to it (accounts.\u003cname\u003e.venue / market_type) and run a policy on that account (run_policy[].account; outside prod a policy without `account` trades on one account only)",
-        "severity": "warning"
+        "message": "no account of this run trades market by (venue bybit, market type linear): a run_policy runs on it and could never trade it; bind an account to it (accounts.\u003cname\u003e.venue / market_type), which a run_policy without `account` then trades on",
+        "severity": "error"
       }
     ]
   },
@@ -92,10 +101,10 @@
     "engines": [
       "time_series"
     ],
-    "strategy_count": 2,
+    "strategy_count": 1,
     "problems": []
   },
-  "bind_same_venue_market_type_not_traded": {
+  "bind_same_venue_market_type_data_only": {
     "schema_version": 1,
     "ok": true,
     "engines": [
@@ -106,8 +115,24 @@
       {
         "code": "market_without_account",
         "field": "markets.perp",
-        "message": "no account of this run trades market perp (venue binance, market type linear): its instruments are data only and orders on them are refused; bind an account to it (accounts.\u003cname\u003e.venue / market_type) and run a policy on that account (run_policy[].account; outside prod a policy without `account` trades on one account only)",
+        "message": "no account of this run trades market perp (venue binance, market type linear): its instruments are data only and orders on them are refused; bind an account to it (accounts.\u003cname\u003e.venue / market_type), which a run_policy without `account` then trades on",
         "severity": "warning"
+      }
+    ]
+  },
+  "bind_same_venue_market_type_not_traded": {
+    "schema_version": 1,
+    "ok": false,
+    "engines": [
+      "time_series"
+    ],
+    "strategy_count": 1,
+    "problems": [
+      {
+        "code": "market_without_account",
+        "field": "markets.perp",
+        "message": "no account of this run trades market perp (venue binance, market type linear): a run_policy runs on it and could never trade it; bind an account to it (accounts.\u003cname\u003e.venue / market_type), which a run_policy without `account` then trades on",
+        "severity": "error"
       }
     ]
   },

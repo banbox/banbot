@@ -203,10 +203,10 @@ stake_amount: 2000  # 单笔本金，USD 金额
 - `accounts.<账户名>.market_type`（`spot`、`margin`、`linear`、`inverse`、`option`，即 `markets.<标签>.type`）是账户交易的市场类型。同一场所有多个市场类型时必须写；只有一个类型时可省略。写了但没有任何该场所的市场是这个类型，加载时报 `account_market_type_invalid`（没写 `type` 的市场用场所默认类型，不匹配任何 `market_type`，请给市场写明 `type`）。
 - 全部市场只有一个下单场所时 `venue` 可省略，账户自动绑定到它；有多个场所时，只写 `market_type` 且只有一个场所有该类型的市场，也能确定场所。
 - 其余情况都需要写明：多个下单场所时账户须写 `venue`（`account_venue_invalid`，字段 `accounts.<名>.venue`，带凭据的账户加载时就报，没有凭据的模拟账户在 `trade` 与 `validate-config --for live` 时报）；同一场所多个市场类型时须写 `market_type`（`account_market_type_invalid`）；同一场所与类型的市场因 `options` 或 `kind: perp/future` 不同而成为多个会话时报 `account_session_ambiguous`，让它们的 `options` 一致或拆开账户。
-- 运行里没有账户交易的下单市场只能读数据，`validate-config --for live` 给出警告 `market_without_account`（字段 `markets.<标签>`）。
+- 运行里没有账户交易的下单市场：有策略（`run_policy`）运行在它上面时，该策略永远下不了单，`validate-config --for live` 报错 `market_without_account`（字段 `markets.<标签>`）；没有策略用它（策略的 `markets` 不含它）时只是只读数据，给出同一代码的警告。
 - 凭据写在与 `venue` 并列的 `prod`（`env: prod`）和 `test`（`env: test`）下，字段为 `api_key`、`api_secret`、`password`、`uid`、`token`、`extra`。哪些必填由场所声明，非空的凭据块在加载配置时校验，例如 `accounts.main.prod: venue longbridge requires credential token`。
 
-**一个账户不跨会话**，所以：多场所要每个场所一个账户；同一场所的现货和合约要每个市场类型一个账户，账户各有账本、资本与发送者租约。统一账户的场所（现货与合约共用一份交易所钱包）没有被 banbot 拆分：两个账户读到的是同一份交易所余额，请用各账户的 `execution` 资本与风险上限（见[共享账户与 Hub](./execution.md)）自行划分额度。`prod` 与 `test` 里没有 `account` 的策略会在所有可交易账户上运行；`dry_run` 里没有 `account` 的策略只在一个账户（名为 `default` 的账户，否则排序第一个）上运行，要让每个场所的账户都运行，按账户各写一份 `run_policy`（带 `account`）。
+**一个账户不跨会话**，所以：多场所要每个场所一个账户；同一场所的现货和合约要每个市场类型一个账户，账户各有账本、资本与发送者租约。统一账户的场所（现货与合约共用一份交易所钱包）没有被 banbot 拆分：两个账户读到的是同一份交易所余额，请用各账户的 `execution` 资本与风险上限（见[共享账户与 Hub](./execution.md)）自行划分额度。`prod` 与 `test` 里没有 `account` 的策略会在所有可交易账户上运行；`dry_run` 同样：没有 `account` 的策略在所有可交易账户上运行（每个场所一个纸面账户，各自一份账本），所以多场所纸面盘只需每个场所一个账户，不必按账户各写一份 `run_policy`；只想让策略跑在某些账户上时才写 `account`（需显式 `engine: time_series`）。
 
 最小写法（`bot tool validate-config --for live` 通过；账户下的 `execution` 声明见[共享账户与 Hub](./execution.md)）。单一场所，一个纸面账户：
 
@@ -235,8 +235,7 @@ accounts:
   bn: {venue: binance}
   by: {venue: bybit}
 run_policy:
-  - {engine: time_series, name: MyStrategy, run_timeframes: [1h], account: bn}
-  - {engine: time_series, name: MyStrategy, run_timeframes: [1h], account: by}
+  - {name: MyStrategy, run_timeframes: [1h]}
 ```
 
 多个场所的 `prod`，每个场所一个带凭据的账户（`env: test` 同理，凭据写在 `test` 下）：

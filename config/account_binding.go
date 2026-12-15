@@ -185,8 +185,8 @@ func joinLabels(sessions []TradeSession) string {
 }
 
 // BindAccounts binds every named account (BindAccount) and, when all of them resolved, reports what they leave
-// out: a market with a broker that none of them trades is data only, which is a warning
-// (CodeMarketWithoutAccount), not a refusal.
+// out: a market with a broker that none of them trades (CodeMarketWithoutAccount) is an error when a run_policy
+// runs on it, since that policy could never trade it, and a warning (data only) otherwise.
 // The result lists the bindings of the accounts that resolved, in the order of accounts.
 func (c *Config) BindAccounts(accounts []string) ([]AccountBinding, []Issue) {
 	var bindings []AccountBinding
@@ -209,9 +209,25 @@ func (c *Config) BindAccounts(accounts []string) ([]AccountBinding, []Issue) {
 			continue
 		}
 		for _, label := range session.Labels {
-			issues = append(issues, Issue{Code: CodeMarketWithoutAccount, Field: "markets." + label, Severity: SeverityWarning,
-				Message: fmt.Sprintf("no account of this run trades market %s (venue %s, market type %s): its instruments are data only and orders on them are refused; bind an account to it (accounts.<name>.venue / market_type) and run a policy on that account (run_policy[].account; outside prod a policy without `account` trades on one account only)", label, session.Venue, session.TypeName())})
+			severity := SeverityWarning
+			use := "its instruments are data only and orders on them are refused"
+			if c.policyUsesMarket(label) {
+				severity = SeverityError
+				use = "a run_policy runs on it and could never trade it"
+			}
+			issues = append(issues, Issue{Code: CodeMarketWithoutAccount, Field: "markets." + label, Severity: severity,
+				Message: fmt.Sprintf("no account of this run trades market %s (venue %s, market type %s): %s; bind an account to it (accounts.<name>.venue / market_type), which a run_policy without `account` then trades on", label, session.Venue, session.TypeName(), use)})
 		}
 	}
 	return bindings, issues
+}
+
+// policyUsesMarket reports whether a run policy runs on the market label: its own `markets`, else every market.
+func (c *Config) policyUsesMarket(label string) bool {
+	for _, policy := range c.Policies {
+		if policy != nil && slices.Contains(c.PolicyMarkets(policy), label) {
+			return true
+		}
+	}
+	return false
 }
