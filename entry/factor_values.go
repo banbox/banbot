@@ -7,8 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"time"
 
-	"github.com/banbox/banbot/config"
 	fcore "github.com/banbox/banbot/factor/core"
 	"github.com/banbox/banbot/factor/expr"
 	"github.com/banbox/banbot/factor/runner"
@@ -104,7 +104,28 @@ func QueryFactorValues(ctx context.Context, opts RunOptions, req FactorValuesReq
 		return nil, errors.New("factor-values: --from and --to are required")
 	}
 	opts.Load.TimeStart, opts.Load.TimeEnd, opts.Load.TimeRange = req.From, req.To, ""
-	out := &FactorValues{SchemaVersion: FactorValuesSchemaVersion, SIDs: sids, MissingSIDs: []int32{}, Columns: []string{}, Rows: []FactorValueRow{}}
+	// resolve the window with the configuration's timezone, then start the replay one warm-up lead earlier
+	spec, loadErr := opts.loadSpec()
+	if loadErr != nil {
+		return nil, loadErr
+	}
+	tr := spec.View().TimeRange
+	if tr == nil {
+		return nil, errors.New("factor-values: the time window did not resolve")
+	}
+	fromMS, toMS := tr.StartMS, tr.EndMS
+	if toMS < fromMS {
+		return nil, errors.New("factor-values: --to is before --from")
+	}
+	if span := toMS - fromMS; span > maxSpan {
+		return nil, &BoundsError{Bound: "time_span", Limit: maxSpan, Got: span}
+	}
+	lead, err := (factorSession{Policy: req.Policy, Spec: req.Spec}).leadMS(opts)
+	if err != nil {
+		return nil, err
+	}
+	opts.Load.TimeStart, opts.Load.TimeEnd = rfc3339MS(fromMS-lead), rfc3339MS(toMS)
+	out := &FactorValues{SchemaVersion: FactorValuesSchemaVersion, FromMS: fromMS, ToMS: toMS, SIDs: sids, MissingSIDs: []int32{}, Columns: []string{}, Rows: []FactorValueRow{}}
 	wanted := make(map[int32]bool, len(sids))
 	for _, sid := range sids {
 		wanted[sid] = true
@@ -117,22 +138,7 @@ func QueryFactorValues(ctx context.Context, opts RunOptions, req FactorValuesReq
 		out.Policy = c.StrategyID
 		return nil
 	}}
-	load := func(spec *config.Spec) error {
-		tr := spec.View().TimeRange
-		if tr == nil {
-			return errors.New("factor-values: the time window did not resolve")
-		}
-		out.FromMS, out.ToMS = tr.StartMS, tr.EndMS
-		if out.ToMS < out.FromMS {
-			return errors.New("factor-values: --to is before --from")
-		}
-		if span := out.ToMS - out.FromMS; span > maxSpan {
-			bounds = &BoundsError{Bound: "time_span", Limit: maxSpan, Got: span}
-			return bounds
-		}
-		return nil
-	}
-	symbols, err := replayFactorLines(ctx, opts, session, load, func(line []byte) error {
+	symbols, err := replayFactorLines(ctx, opts, session, func(line []byte) error {
 		if !bytes.HasPrefix(line, []byte(`{"SnapshotID"`)) {
 			return nil
 		}
@@ -181,3 +187,5 @@ func QueryFactorValues(ctx context.Context, opts RunOptions, req FactorValuesReq
 	}
 	return out, nil
 }
+
+func rfc3339MS(ms int64) string { return time.UnixMilli(ms).UTC().Format(time.RFC3339) }

@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"time"
 
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/factor/screen"
@@ -15,8 +14,9 @@ import (
 // ScreenPreviewSchemaVersion is the schema_version of ScreenPreview (`screen --json`). Adding a field does not bump it.
 const ScreenPreviewSchemaVersion = 1
 
-// DefaultScreenLookbackDays is how far before the as-of time a preview replay starts when the request names no start.
-const DefaultScreenLookbackDays = 90
+// DefaultScreenLookbackDays is how many days of decisions a preview replay holds before the as-of time (after the
+// warm-up lead of the plan) when the request names no start.
+const DefaultScreenLookbackDays = 30
 
 // ErrNoScreen reports a factor policy without a `screen` section.
 var ErrNoScreen = errors.New("the factor policy has no screen section")
@@ -80,11 +80,15 @@ func QueryScreen(ctx context.Context, opts RunOptions, req ScreenRequest) (*Scre
 		return nil, errors.New("screen: the as-of time did not resolve")
 	}
 	asOf := tr.StartMS
-	from := time.UnixMilli(asOf).Add(-DefaultScreenLookbackDays * 24 * time.Hour).UTC().Format(time.RFC3339)
-	if req.From != "" {
-		from = req.From
+	from := req.From
+	if from == "" {
+		lead, err := (factorSession{Policy: req.Policy}).leadMS(probe)
+		if err != nil {
+			return nil, err
+		}
+		from = rfc3339MS(asOf - lead - DefaultScreenLookbackDays*86_400_000)
 	}
-	opts.Load.TimeStart, opts.Load.TimeEnd, opts.Load.TimeRange = from, time.UnixMilli(asOf).UTC().Format(time.RFC3339), ""
+	opts.Load.TimeStart, opts.Load.TimeEnd, opts.Load.TimeRange = from, rfc3339MS(asOf), ""
 	out := &ScreenPreview{SchemaVersion: ScreenPreviewSchemaVersion, AsOfMS: asOf, Steps: []ScreenStepPreview{}, Selected: []ScreenName{}}
 	var report *screen.Report
 	session := factorSession{Policy: req.Policy, Adjust: func(c *runner.Config) error {
@@ -97,7 +101,7 @@ func QueryScreen(ctx context.Context, opts RunOptions, req ScreenRequest) (*Scre
 		c.Screen = &detail
 		return nil
 	}}
-	symbols, err := replayFactorLines(ctx, opts, session, nil, func(line []byte) error {
+	symbols, err := replayFactorLines(ctx, opts, session, func(line []byte) error {
 		if !bytes.HasPrefix(line, []byte(`{"Kind":"decision"`)) {
 			return nil
 		}

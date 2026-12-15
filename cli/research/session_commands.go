@@ -99,7 +99,7 @@ func NewScreen() *cobra.Command {
 	cmd := &cobra.Command{Use: "screen", Short: "preview the stock-selection funnel of a factor policy as of a time", Args: cobra.NoArgs}
 	q.bind(cmd)
 	cmd.Flags().StringVar(&asof, "asof", "", "as-of time, read like --timestart; the funnel of the last decision at or before it (required)")
-	cmd.Flags().StringVar(&from, "from", "", fmt.Sprintf("start of the preview replay (default %d days before --asof); pass the start of the run to reproduce its selection exactly", entry.DefaultScreenLookbackDays))
+	cmd.Flags().StringVar(&from, "from", "", fmt.Sprintf("start of the preview replay (default the warm-up of the plan plus %d days before --asof); pass the start of the run to reproduce its selection exactly", entry.DefaultScreenLookbackDays))
 	query := func(cmd *cobra.Command) (*entry.ScreenPreview, error) {
 		if asof == "" {
 			return nil, cmdkit.Fail("invalid_arguments", "Specify --asof.")

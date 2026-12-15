@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"maps"
 
-	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/factor/expr"
 	"github.com/banbox/banbot/factor/runner"
 )
@@ -113,21 +112,41 @@ func (w *lineWriter) Write(p []byte) (int, error) {
 	}
 }
 
-// replayFactorLines replays the selected factor policy like `research` (same configuration build, validation,
-// storage inputs and runner) and hands every output line to handle. It returns the instrument names of the run
+// sessionLeadMargin pads the warm-up of a session replay with calendar slack (holidays, weekends, session gaps).
+const sessionLeadMargin = 14 * 86_400_000
+
+// leadMS is how long before a window the replay of the session has to start for the window's values to be
+// computed from a warmed-up state: three times the warm-up of the plan in decision intervals, plus a calendar margin.
+// Windowed operators are then exact; a recursive one (ema) carries the state of a replay that started there.
+func (s factorSession) leadMS(opts RunOptions) (lead int64, err error) {
+	spec, loadErr := opts.loadSpec()
+	if loadErr != nil {
+		return 0, loadErr
+	}
+	configs, err := buildFactorConfigs(spec, runner.Weights)
+	if err != nil {
+		return 0, err
+	}
+	if configs, err = s.selectFactorConfig(configs); err != nil {
+		return 0, err
+	}
+	plan, _, err := runner.CompileDefinition(configs[0])
+	if err != nil {
+		return 0, err
+	}
+	return 3*int64(plan.WarmupLength())*configs[0].DecisionInterval + sessionLeadMargin, nil
+}
+
+// replayFactorLines replays the selected factor policy like a weights-mode `backtest` (same configuration build,
+// validation, storage inputs and runner; the factor values and the funnel do not depend on the execution mode,
+// and weights needs no paper accounts) and hands every output line to handle. It returns the instrument names of the run
 // (sid -> symbol) and the load of the configuration; ErrStopReplay from handle ends the replay without an error.
-func replayFactorLines(ctx context.Context, opts RunOptions, session factorSession, load func(*config.Spec) error, handle func(line []byte) error) (symbols map[int32]string, resultErr error) {
+func replayFactorLines(ctx context.Context, opts RunOptions, session factorSession, handle func(line []byte) error) (symbols map[int32]string, resultErr error) {
 	spec, loadErr := opts.loadSpec()
 	if loadErr != nil {
 		return nil, loadErr
 	}
-	var err error
-	if load != nil {
-		if err = load(spec); err != nil {
-			return nil, err
-		}
-	}
-	configs, err := buildFactorConfigs(spec, runner.Research)
+	configs, err := buildFactorConfigs(spec, runner.Weights)
 	if err != nil {
 		return nil, err
 	}
