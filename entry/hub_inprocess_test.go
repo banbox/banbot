@@ -4,8 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -26,10 +30,15 @@ import (
 // inprocExchange is the fake broker behind both the robot's public session and the Hub's account venue: a book
 // that never moves (bid = ask = 100), market orders that fill at once, and the depth/verification capabilities the
 // Hub's market stream and the production transport ask for.
-type inprocExchange struct{ *automaticMixedLiveExchange }
+type inprocExchange struct {
+	*automaticMixedLiveExchange
+	spot bool // a spot session (market ASSET2/USD) instead of the linear one (ASSET1/USD:USD)
+}
 
-func newInprocExchange() *inprocExchange {
-	return &inprocExchange{&automaticMixedLiveExchange{legacyEntryExchange: legacyEntryExchange{liveEntryExchange: liveEntryExchange{trades: make(chan *banexg.MyTrade)}, positions: map[string]float64{}, orders: map[string]*banexg.Order{}, prices: map[string]float64{"ASSET1/USD:USD": 100}, books: map[string]int{}, cash: 1000}}}
+func newInprocExchange() *inprocExchange { return newInprocExchangeOf(false) }
+
+func newInprocExchangeOf(spot bool) *inprocExchange {
+	return &inprocExchange{&automaticMixedLiveExchange{legacyEntryExchange: legacyEntryExchange{liveEntryExchange: liveEntryExchange{trades: make(chan *banexg.MyTrade)}, positions: map[string]float64{}, orders: map[string]*banexg.Order{}, prices: map[string]float64{"ASSET1/USD:USD": 100, "ASSET2/USD": 100}, books: map[string]int{}, cash: 1000}}, spot}
 }
 
 func (e *inprocExchange) SetNetDisable(bool) {}
@@ -51,13 +60,43 @@ func (e *inprocExchange) UnWatchOrderBooks([]string, map[string]interface{}) *er
 type inprocRun struct {
 	t        *testing.T
 	spec     *config.Spec
-	exchange *inprocExchange
+	exchange *inprocExchange // the linear session; spot is the spot session of the same venue
+	spot     *inprocExchange
 	strategy string
 	filled   atomic.Bool
 	bars     atomic.Int32
+	// want is the number of (account, instrument) jobs whose entry must fill before the run counts as done
+	want  int
+	jobs  sync.Map // "<account> <symbol>" -> *inprocJob
+	fills atomic.Int32
+}
+
+type inprocJob struct {
+	bars   atomic.Int32
+	filled atomic.Bool
+}
+
+// inprocLayout is the market and account part of the run's configuration.
+type inprocLayout struct {
+	markets, accounts, pairs string
+	want                     int
+}
+
+var inprocSingle = inprocLayout{"{crypto: {venue: binance, type: linear}}", "{default: {}}", "['ASSET1/USD:USD']", 1}
+
+// venueFor is the fake broker of a venue session: the market type of the session picks its fake.
+func (r *inprocRun) venueFor(options map[string]interface{}) banexg.Venue {
+	if kind, _ := options[banexg.OptMarketType].(string); kind == banexg.MarketSpot {
+		return r.spot
+	}
+	return r.exchange
 }
 
 func newInprocRun(t *testing.T, env, extra string) *inprocRun {
+	return newInprocRunOf(t, env, extra, inprocSingle)
+}
+
+func newInprocRunOf(t *testing.T, env, extra string, layout inprocLayout) *inprocRun {
 	t.Helper()
 	// the instrument master, the symbol catalog and the market data session are the production ones over a
 	// private TimescaleDB database (BANBOT_TEST_PG_URL); only the broker SDK and the bar source are fixtures
@@ -72,9 +111,9 @@ func newInprocRun(t *testing.T, env, extra string) *inprocRun {
 	}
 	backend, dataDir := e2eIsolate(t, backend, fmt.Sprintf("inproc%d", time.Now().UnixNano()%1_000_000_000))
 	suffix := time.Now().UnixNano()
-	r := &inprocRun{t: t, exchange: newInprocExchange(), strategy: fmt.Sprintf("inproc-ts-%d", suffix)}
+	r := &inprocRun{t: t, exchange: newInprocExchange(), spot: newInprocExchangeOf(true), strategy: fmt.Sprintf("inproc-ts-%d", suffix), want: layout.want}
 	source := fmt.Sprintf("inproc_source_%d", suffix)
-	body := "env: " + env + "\nmarkets: {crypto: {venue: binance, type: linear}}\nbase_currency: USD\npairs: ['ASSET1/USD:USD']\nwallet_amounts: {USD: 1000}\naccounts: {default: {}}\ndatabase:\n  url: " + strconv.Quote(backend.URL) + "\n  db_type: timescale\n  auto_create: true\n  migrate: true\n" + extra +
+	body := "env: " + env + "\nmarkets: " + layout.markets + "\nbase_currency: USD\npairs: " + layout.pairs + "\nwallet_amounts: {USD: 1000}\naccounts: " + layout.accounts + "\ndatabase:\n  url: " + strconv.Quote(backend.URL) + "\n  db_type: timescale\n  auto_create: true\n  migrate: true\n" + extra +
 		"run_policy:\n  - name: " + r.strategy + "\n    run_timeframes: [1m]\n"
 	spec, err := config.LoadSpec(liveLoad(&config.LoadOptions{NoDefault: true, DataDir: dataDir, ConfigData: body}), false)
 	if err != nil {
@@ -92,14 +131,19 @@ func newInprocRun(t *testing.T, env, extra string) *inprocRun {
 					if event.IsWarmUp {
 						return
 					}
-					if r.bars.Add(1) == 1 {
+					r.bars.Add(1)
+					known, _ := r.jobs.LoadOrStore(job.Account+" "+job.Ins.Symbol, &inprocJob{})
+					one := known.(*inprocJob)
+					if one.bars.Add(1) == 1 {
 						if err := engine.Of(job).SubmitEnter(&strat.EnterReq{Tag: "inproc", Amount: 1}); err != nil {
 							t.Error(err)
 						}
 					} else {
 						for _, od := range job.Orders().List(strat.Long) {
-							if od.Enter != nil && od.Enter.Filled >= 1 && od.Enter.Status >= ormo.OdStatusClosed {
-								r.filled.Store(true)
+							if od.Enter != nil && od.Enter.Filled >= 1 && od.Enter.Status >= ormo.OdStatusClosed && one.filled.CompareAndSwap(false, true) {
+								if int(r.fills.Add(1)) >= r.want {
+									r.filled.Store(true)
+								}
 							}
 						}
 					}
@@ -114,13 +158,15 @@ func newInprocRun(t *testing.T, env, extra string) *inprocRun {
 	// a bar every 30ms until the run ends: the strategy enters on the first and watches its order on the next
 	if err := datasource.RegisterDataSourceFactory(source, func() datasource.DataSource {
 		return &legacyEntrySource{liveEntrySource: liveEntrySource{name: source}, run: func(ctx context.Context, subs []*series.DataSub, sink datasource.DataSink) error {
-			if len(subs) != 1 {
-				return fmt.Errorf("unexpected subscriptions: %+v", subs)
+			if len(subs) == 0 {
+				return errors.New("no subscriptions")
 			}
 			at := (time.Now().UnixMilli()/100 - 2) * 100
 			for i := 0; ; i++ {
-				if err := sink.Emit(subs[0], []*orm.DataRecord{{Sid: subs[0].Ins.ID, TimeMS: at, EndMS: at, Closed: true, Values: map[string]any{"close": 100.0}}}); err != nil {
-					return err
+				for _, sub := range subs {
+					if err := sink.Emit(sub, []*orm.DataRecord{{Sid: sub.Ins.ID, TimeMS: at, EndMS: at, Closed: true, Values: map[string]any{"close": 100.0}}}); err != nil {
+						return err
+					}
 				}
 				at += 100
 				select {
@@ -142,7 +188,9 @@ func (r *inprocRun) session(parent context.Context, spec *config.Spec) (*explici
 	if err != nil {
 		return nil, nil, err
 	}
-	session.newVenue = func(string, map[string]interface{}) (banexg.Venue, *errs.Error) { return r.exchange, nil }
+	session.newVenue = func(_ string, options map[string]interface{}) (banexg.Venue, *errs.Error) {
+		return r.venueFor(options), nil
+	}
 	session.hooks = LaunchHooks{Verify: skipAccountVerify}
 	return session, snapshot, nil
 }
@@ -156,7 +204,9 @@ func (r *inprocRun) env() *LiveEnv {
 	}
 	return &LiveEnv{Spec: r.spec, Plan: plan, engine: live, openRobot: r.session, hubSeams: &inProcessHubSeams{
 		Session: r.session,
-		Venue:   func(string, map[string]interface{}) (banexg.Venue, *errs.Error) { return r.exchange, nil },
+		Venue: func(_ string, options map[string]interface{}) (banexg.Venue, *errs.Error) {
+			return r.venueFor(options), nil
+		},
 	}}
 }
 
@@ -214,7 +264,10 @@ func (e *inprocExchange) FetchOHLCV(string, string, int64, int, map[string]inter
 	return nil, nil
 }
 
-func (*inprocExchange) Info() *banexg.ExgInfo {
+func (e *inprocExchange) Info() *banexg.ExgInfo {
+	if e.spot {
+		return &banexg.ExgInfo{ID: "binance", MarketType: banexg.MarketSpot}
+	}
 	return &banexg.ExgInfo{ID: "binance", MarketType: banexg.MarketLinear}
 }
 func (e *inprocExchange) GetExg() *banexg.Exchange {
@@ -222,19 +275,36 @@ func (e *inprocExchange) GetExg() *banexg.Exchange {
 	exg.ExgInfo = e.Info()
 	return exg
 }
+func (e *inprocExchange) IsContract(string) bool { return !e.spot }
 
-// the one market the broker lists: a linear USD perpetual
-func inprocMarket() *banexg.Market {
+// the one market the broker lists: a linear USD perpetual, or for a spot session the spot pair ASSET2/USD
+func (e *inprocExchange) market() *banexg.Market {
+	if e.spot {
+		m, _ := (&mixedReplayExchange{}).GetMarket("ASSET2/USD")
+		m.ID, m.Base, m.Settle, m.Type = "ASSET2USD", "ASSET2", "", banexg.MarketSpot
+		m.Contract, m.Linear, m.Swap, m.Spot = false, false, false, true
+		return m
+	}
 	m, _ := (&mixedReplayExchange{}).GetMarket("ASSET1/USD:USD")
 	m.ID = "ASSET1USD"
 	return m
 }
 
+func (e *inprocExchange) GetMarket(symbol string) (*banexg.Market, *errs.Error) {
+	m := e.market()
+	if m.Symbol != symbol {
+		return nil, errs.NewMsg(errs.CodeParamInvalid, "no market %s", symbol)
+	}
+	return m, nil
+}
+
 func (e *inprocExchange) LoadMarkets(bool, map[string]any) (banexg.MarketMap, *errs.Error) {
-	return banexg.MarketMap{"ASSET1/USD:USD": inprocMarket()}, nil
+	m := e.market()
+	return banexg.MarketMap{m.Symbol: m}, nil
 }
 func (e *inprocExchange) GetCurMarkets() banexg.MarketMap {
-	return banexg.MarketMap{"ASSET1/USD:USD": inprocMarket()}
+	m := e.market()
+	return banexg.MarketMap{m.Symbol: m}
 }
 
 // Single writer per account: while one run owns the account, a second `trade` of the same account identity (same data
@@ -301,4 +371,41 @@ func TestPlainProdTradeHostsTheHubInProcessAndFills(t *testing.T) {
 
 func (r *inprocRun) specWith(change func(*config.Config)) *config.Spec {
 	return r.spec.Derive(change)
+}
+
+// One in-process Hub serves two accounts of one venue, spot and linear (`accounts.<name>.market_type`), under one
+// account-less policy: the policy runs on both, each account trades only the pairs of its market type, the
+// ledgers are separate, and both entries fill against the paper venue of their own session.
+func TestPlainTradeHostsOneHubForSpotAndLinearAccounts(t *testing.T) {
+	r := newInprocRunOf(t, "dry_run", "", inprocLayout{
+		markets:  "{spot: {venue: binance, type: spot, profile: crypto}, perp: {venue: binance, type: linear, profile: crypto}}",
+		accounts: "{cash: {market_type: spot}, fut: {market_type: linear}}",
+		pairs:    "['ASSET1/USD:USD', 'ASSET2/USD']",
+		want:     2,
+	})
+	env := r.env()
+	if err := r.runUntilFilled(env); err != nil {
+		t.Fatal(err)
+	}
+	var traded []string
+	r.jobs.Range(func(key, _ any) bool { traded = append(traded, key.(string)); return true })
+	slices.Sort(traded)
+	if strings.Join(traded, ",") != "cash ASSET2/USD,fut ASSET1/USD:USD" {
+		t.Fatalf("(account, instrument) jobs = %v, want each account on the pairs of its market type only", traded)
+	}
+	// each session read only its own market's book
+	r.spot.mu.Lock()
+	spotBooks := maps.Clone(r.spot.books)
+	r.spot.mu.Unlock()
+	r.exchange.mu.Lock()
+	linearBooks := maps.Clone(r.exchange.books)
+	r.exchange.mu.Unlock()
+	if spotBooks["ASSET2/USD"] == 0 || spotBooks["ASSET1/USD:USD"] != 0 || linearBooks["ASSET1/USD:USD"] == 0 || linearBooks["ASSET2/USD"] != 0 {
+		t.Fatalf("books read: spot %v linear %v", spotBooks, linearBooks)
+	}
+	// two accounts, two ledgers under the data directory
+	ledgers, err := filepath.Glob(filepath.Join(r.spec.DataDir(), "execution", "*", "ledger.db"))
+	if err != nil || len(ledgers) != 2 {
+		t.Fatalf("ledgers = %v (%v), want one per account", ledgers, err)
+	}
 }
