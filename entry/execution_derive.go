@@ -60,6 +60,9 @@ const (
 	SourceConfig = "config"
 	// SourceDerived: the engine derived the value from the ordinary bot configuration.
 	SourceDerived = "derived"
+	// SourceClamped: the value is written in the configuration but looser than a fully paid account can use, so the
+	// effective one is the fully paid value (margin_rate 1, a limit at most the capital).
+	SourceClamped = "clamped"
 	// SourceNotApplicable: a declared value (the root `leverage`) is ignored because the account trades fully paid
 	// instruments; the effective value is the fully paid one (leverage 1).
 	SourceNotApplicable = "not_applicable"
@@ -171,7 +174,33 @@ func resolveTSExecution(spec *config.Spec, u *config.Config, account string) (*t
 	for _, key := range []string{"store", "sender_lease_dir", "margin_rate", "max_account_margin", "max_virtual_gross", "strategy_gross_limit"} {
 		d.Sources[key] = source(key)
 	}
+	d.clampFullyPaid()
 	return d, issues
+}
+
+// clampFullyPaid brings the effective values of a fully paid (spot) account to what it can use: margin_rate 1 and
+// gross limits not above the capital. A value that came from the shared top-level `execution` (or the derivation)
+// and is looser is clamped and its source says so (SourceClamped); a value the account wrote itself is an error
+// already (CodeExecutionLeverageUnsupported) and is clamped the same way.
+func (d *tsExecutionDecl) clampFullyPaid() {
+	if !d.FullyPaid || d.Capital <= 0 {
+		return
+	}
+	e := &d.Execution
+	one, nav := dnum.NewFromInt(1), dnum.NewFromFloat(d.Capital)
+	if e.MarginRate.LessThan(one) {
+		e.MarginRate = one
+		d.Sources["margin_rate"] = SourceClamped
+	}
+	for _, limit := range []struct {
+		key   string
+		field *dnum.Dec
+	}{{"max_account_margin", &e.MaxAccountMargin}, {"max_virtual_gross", &e.MaxVirtualGross}, {"strategy_gross_limit", &e.StrategyGrossLimit}} {
+		if limit.field.GreaterThan(nav) {
+			*limit.field = nav
+			d.Sources[limit.key] = SourceClamped
+		}
+	}
 }
 
 // resolveInstruments merges the explicit `execution.instruments` with the pairs: a pair no explicit entry names

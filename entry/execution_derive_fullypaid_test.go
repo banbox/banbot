@@ -79,9 +79,22 @@ func TestExplicitLeverageOnSpotAccountIsAnError(t *testing.T) {
 	if _, issues := resolveTSExecution(spec, spec.View(), "cash"); len(issues) != 0 {
 		t.Fatalf("own values within the fully paid limits: %+v", issues)
 	}
-	shared := fullyPaidSpec(t, "spot", "execution: {margin_rate: '0.1', max_virtual_gross: '5000'}\n")
-	if _, issues := resolveTSExecution(shared, shared.View(), "cash"); len(issues) != 0 {
-		t.Fatalf("shared execution keys: %+v", issues)
+	// shared top-level values meant for the contract account are no error on the spot account, but are clamped to the
+	// fully paid values and shown as such (the contract account keeps them)
+	shared := fullyPaidSpec(t, "spot", "execution: {margin_rate: '0.1', max_virtual_gross: '5000', strategy_gross_limit: '300', max_account_margin: '900'}\n")
+	cash, issues := resolveTSExecution(shared, shared.View(), "cash")
+	e := cash.Execution
+	if len(issues) != 0 || e.MarginRate.String() != "1" || e.MaxVirtualGross.String() != "400" || e.StrategyGrossLimit.String() != "300" || e.MaxAccountMargin.String() != "400" ||
+		cash.Sources["margin_rate"] != SourceClamped || cash.Sources["max_virtual_gross"] != SourceClamped || cash.Sources["max_account_margin"] != SourceClamped || cash.Sources["strategy_gross_limit"] != SourceConfig {
+		t.Fatalf("shared execution keys on a spot account: %+v %v %+v", e, cash.Sources, issues)
+	}
+	out := liveExecution(shared, shared.View(), RunPlan{Topology: TopologyHub}, cash)
+	if out.MarginRate != "1" || out.MaxVirtualGross != "400" || out.Sources["margin_rate"] != SourceClamped {
+		t.Fatalf("execution[] of the clamped account: %+v", out)
+	}
+	fut, issues := resolveTSExecution(shared, shared.View(), "fut")
+	if len(issues) != 0 || fut.Execution.MarginRate.String() != "0.1" || fut.Execution.MaxVirtualGross.String() != "5000" || fut.Sources["margin_rate"] != SourceConfig {
+		t.Fatalf("the contract account keeps the shared values: %+v %v %+v", fut.Execution, fut.Sources, issues)
 	}
 }
 
