@@ -590,7 +590,7 @@ banbot tool compare-backtests /path/to/left-run /path/to/right-run
   | 退出码 | 含义 | 码 |
   | --- | --- | --- |
   | 1 | 内部/未分类 | `internal_error`、`command_failed`、`out_of_resource`、`cache_error`、`codec_error` |
-  | 2 | 用法或 `--json` 查询失败 | `invalid_arguments`、`query_failed`（`--json` 查询失败时分类码也退出 2） |
+  | 2 | 用法或 `--json` 查询失败 | `invalid_arguments`、`query_failed` |
   | 3 | 配置或输入值 | `bad_config`、`invalid_path`、`invalid_timeframe`、`invalid_symbol`、`invalid_bars`、`invalid_addr`、`invalid_cost`、`invalid_param`、`invalid_data`、`not_supported`、`data_not_found` |
   | 4 | 数据库（含库内数据缺失） | `db_backend`、`db_not_found`、`db_conflict`、`db_not_visible`、`db_schema`、`db_read_only`、`db_migration_required`、`db_conn_failed`、`db_read_failed`、`db_exec_failed`、`db_unique_violation`、`facts_missing`、`storage_backend_missing` |
   | 5 | 网络/远端 | `net_error`、`net_timeout`、`remote_error`、`rate_limited` |
@@ -599,7 +599,7 @@ banbot tool compare-backtests /path/to/left-run /path/to/right-run
   | 8 | 鉴权 | `auth_failed` |
   | 9 | 交易/风控 | `liquidation`、`low_funds`、`low_amount`、`exchange_not_ready`、`order_rejected` |
 
-- 文本模式下失败仍是 `Error: …` 与退出码 1（JSON 查询命令保留自己的退出码）。
+- 文本模式下失败仍是 `Error: …` 与退出码 1（JSON 查询命令保留自己的退出码）；`--json` 查询失败即使带其他行的分类码也退出 2。
 - 守卫：`cli/cmdkit/fatal_test.go`（`TestFatalClassificationTable`、`TestEveryDocumentedCodeHasAnExitStatus`、`TestEveryErrorCodeExitsNonZero`、`TestExitCodeTableMatchesDocs`（本表与 `FatalCodes` 逐码一致）、`TestFatalLineGolden` 对 `testdata/fatal_json.golden`、`TestFatalLineIsOneRedactedLine`、`TestErrorFormatJSONDetection`）；`cli/fatal_process_test.go`（`TestFatalErrorsAreOneJSONLineWithAClassifiedExit`、`TestTextErrorsKeepExitOne`、`TestStripRootFlags`）。黄金文件用 `UPDATE_GOLDEN=1 go test` 重新生成；`cli/tool/testdata/version_shape.golden` 固定 `version --json` 的形状。
 
 #### `instrument import-rules`

@@ -410,7 +410,7 @@ With `--error-format json` (a persistent root flag that may precede or follow th
 | --- | --- | --- |
 | 0 | Success | |
 | 1 | Internal or unclassified failure | `internal_error`, `command_failed`, `out_of_resource`, `cache_error`, `codec_error` |
-| 2 | Invalid command line, or a failed `--json` query | `invalid_arguments`, `query_failed` and the query codes of the command; a failed `--json` query exits 2 with a class code too (`bad_config`, `db_conn_failed`, `storage_backend_missing` ...) |
+| 2 | Invalid command line, or a failed `--json` query | `invalid_arguments`, `query_failed` and the query codes of the command |
 | 3 | Invalid configuration or input value | `bad_config`, `invalid_path`, `invalid_timeframe`, `invalid_symbol`, `invalid_bars`, `invalid_addr`, `invalid_cost`, `invalid_param`, `invalid_data`, `not_supported`, `data_not_found` |
 | 4 | Database failure, or stored data the run needs is missing | `db_backend`, `db_not_found`, `db_conflict`, `db_not_visible`, `db_schema`, `db_read_only`, `db_migration_required`, `db_conn_failed`, `db_read_failed`, `db_exec_failed`, `db_unique_violation`, `facts_missing`, `storage_backend_missing` |
 | 5 | Network or remote exchange failure | `net_error`, `net_timeout`, `remote_error`, `rate_limited` |
@@ -418,6 +418,8 @@ With `--error-format json` (a persistent root flag that may precede or follow th
 | 7 | Canceled or timed out | `canceled`, `timeout`, `db_canceled` |
 | 8 | Credentials rejected | `auth_failed` |
 | 9 | Trading or risk condition | `liquidation`, `low_funds`, `low_amount`, `exchange_not_ready`, `order_rejected` |
+
+A failed `--json` query exits 2 even with a class code from the other rows (see [Query envelope](#query-envelope)).
 
 The database codes follow the `orm.DBError` kind first (`db_migration_required` is also reported for a database with no banbot schema at all while `database.auto_create` is off: run `tool db-migrate --apply` or enable `auto_create`; `db_not_visible` is a QuestDB write whose rows were not readable before the deadline: the write may still land, so do not retry destructively), then the numeric error code of the failure. `command_failed` keeps the status the command chose.
 
