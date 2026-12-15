@@ -33,7 +33,7 @@
 		type TimeWindow
 	} from '$lib/results/research';
 	import type { ExportRow } from '$lib/results/report-download';
-	import { benchmarkExcess, savedReturnStats } from '$lib/results/return-stats';
+	import { annualReturnView, benchmarkExcess, savedReturnStats } from '$lib/results/return-stats';
 	import Icon from '$lib/Icon.svelte';
 	import { PageHeader, Panel, EmptyState } from '$lib/ui';
 
@@ -203,9 +203,8 @@
 	}
 
 	async function loadCurve(id: number, request: number) {
-		const response = await withData(
-			getApi('/dev/bt_research_curve', { task_id: id }),
-			(rsp) => (rsp.plots ? rsp : null)
+		const response = await withData(getApi('/dev/bt_research_curve', { task_id: id }), (rsp) =>
+			rsp.plots ? rsp : null
 		);
 		if (request !== curveRequest) return;
 		curves[id] =
@@ -227,12 +226,16 @@
 	async function loadReturnExport(): Promise<ExportRow[]> {
 		const rows: ExportRow[] = [];
 		for (const task of tasks) {
-			const equity = curves[task.id]?.data?.dailyEquity;
-			const stats = savedReturnStats(equity);
+			const report = curves[task.id]?.data;
+			const equity = report?.dailyEquity;
+			const stats = savedReturnStats(report?.dailyReturns, report?.annualDays);
 			if (stats.status !== 'ready' || !equity) continue;
 			const task_id = task.id;
+			const annual = annualReturnView(report);
 			const summary = {
 				total_return_pct: stats.total,
+				annual_return_pct: annual.status === 'ready' ? annual.pct : null,
+				annual_return_days: annual.status === 'old' ? null : annual.days,
 				daily_return_count: stats.count,
 				mean_daily_return_pct: stats.mean,
 				daily_volatility_pct: stats.volatility,
@@ -241,7 +244,7 @@
 			for (const [metric, value] of Object.entries(summary)) rows.push({ task_id, metric, value });
 			for (const { month, value } of stats.monthly)
 				rows.push({ task_id, metric: 'monthly_return_pct', month_utc: month, value });
-			for (const [time, value] of stats.rolling.flat()) {
+			for (const [time, value] of stats.rolling) {
 				rows.push({
 					task_id,
 					metric: 'rolling_30_day_sharpe',
@@ -258,7 +261,9 @@
 					value: count
 				});
 			}
-			const excess = benchmark && benchmarkExcess(equity, benchmark.points, timeWindow(task));
+			const excess =
+				benchmark &&
+				benchmarkExcess(equity, benchmark.points, report?.annualDays, timeWindow(task));
 			if (benchmark && excess) {
 				const identity = {
 					task_id,
@@ -618,7 +623,7 @@
 						<div class="min-w-0 p-4">
 							<ReturnAnalytics
 								title={`#${task.id}`}
-								dailyEquity={curves[task.id]?.data?.dailyEquity}
+								report={curves[task.id]?.data}
 								{benchmark}
 								bounds={timeWindow(task)}
 								loading={task.status === 3 && !curves[task.id]}

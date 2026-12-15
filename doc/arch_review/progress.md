@@ -389,6 +389,12 @@
 | W24-LIVECHK | 两项安全发现。(1) 实盘启动账户检查：`checkLiveAccounts` 在 `Markets.AccountExchange` 报错（账户跨多个会话）时记 WARN 后继续，函数级可复现；实际启动路径上多会话账户先被 `resolveAccountVenue` 拒绝，未发现能带着未检查账户上线的路径。改为与 `tool check-account` 共用 `checkAccountTypes`：市场集合绑定的每个账户的每个市场类型都检查，任一失败即账户失败，无法检查即阻止启动，文本遮蔽凭据；多类型账户的 `wallet_amounts` 下限取最大钱包比较；新增 `verifyGate`，同一次运行的账户全部通过之前没有机器人越过 verify。(2) `OnPostApi` 把 `core.ApiClient`（含 API 令牌，即用户口令，以及全部账户角色、IP、UA）交给策略：改为 `strat.ApiCaller{User, Roles}`，`core.ApiClient` 删除，迁移器与迁移表、`sdk-imports` golden、稳定面快照同步；可达面守卫新增凭据规则（548 个可达类型零发现） | 完成 | 启动路径排查结论与未改的三点（内嵌不拒对冲模式、权限未知放行、杠杆分档回退）记入 integration 状态文档 §4 |
 | W24-IDLE | 空闲成本两项。(A) 空闲挂单节拍每次写一个无操作计划和 `target-revision:` 校验点（约 21 KB、6000 次分配/节拍，100 单 28 KB/28 ms）：自主节拍经 `PrepareUnlessUnchanged` 在决策无变化时不写不发，校验点条件 upsert，账户打开时清理历史 `pending-tick-*`；节拍写入降为 0 字节，100 单 28.3→12.0 ms。(B) `settlePageLocked` 每页重建全部 lot 视图且 `Journal.Lots` 永不裁剪：已结算 lot 跳过重建，1 小时后移出 journal 并留墓碑；2000 个历史 lot 每页 13.9 ms/114094 次分配降到 0.24 ms/80 次分配。 | 完成 | 嵌入式 hub 的 1 秒节拍是完整节拍而非“只上报”，与 worker 节拍经 `WithState` 串行，保留；`Journal.Commands` 仍不裁剪；空闲读取（约 25 次快照读/节拍）未处理；SQLite 文件裁剪后不收缩（需离线 VACUUM）。 |
 
+## 第 25 波
+
+| 任务 | 内容 | 状态 | 备注 |
+|---|---|---|---|
+| W25-UI | (1) 前端年化与后端同口径：`return-stats.ts` 的 Sharpe、滚动 Sharpe、跟踪误差、信息比率用后端公式（总体标准差、`max(1,round(annualDays))`），取 `dailyReturns`/`annualDays`，年化收益直接显示 `annualReturn*`，页面不再有 365 常数与自算年化；`bt_research_curve` 带回这些字段；共享夹具 `opt/metrics/testdata/return_measures.json`（11 例）由 Go `TestReturnMeasuresFixture` 与前端 `return-stats.test.mjs` 同时断言。(2) 配置键文档：约 100 个无说明的键和 246 个高级区块键全部补齐中英文说明，守护 `TestEveryConfigKeyIsDocumented`/`TestJSONSchemaDescribesEveryProperty`，同时修复 `universe` 校验拒绝 `members`/`group`/`exclude_groups`。(3) 前端审计：策略编辑器补全表过期（改为由 SDK 符号集生成）、`retention: all` 示例、`dateGrps` 标签、`entries_closed` 等拒单码标签；新增 `api-routes`、`sdk-symbols`、`ta_hints`、`config_examples`、`reject_codes` 守护。(4) 重建与打包流程写入 08；不改 `UIVersion`、不提交构建物。 | 完成 | `npm run check` 0 错误，`npm run lint`、`npm test` 通过，`npm run build` 输出 `dist/`；用本地 `banbot web` 冒烟 17 个页面控制台无 error |
+
 ## 运维记录
 
 - 2026-12-12：并行 agent 构建使 `/Volumes/Ti600/Caches/go-build` 增至 134G，卷写满（剩 32M）。清理 3 小时内未使用的缓存条目并移除已合并 worktree 后恢复到 112G 可用。后续并行波次需监控磁盘，必要时用 `-p` 限制并发。

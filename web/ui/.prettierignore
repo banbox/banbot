@@ -7,3 +7,5 @@ yarn.lock
 project.inlang/cache
 src/lib/paraglide
 src/lib/api.gen.ts
+src/lib/ws.gen.ts
+src/lib/dev/sdk_symbols.gen.ts

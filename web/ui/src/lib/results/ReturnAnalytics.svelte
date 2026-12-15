@@ -2,18 +2,19 @@
 	import * as m from '$lib/paraglide/messages.js';
 	import { getLocale } from '$lib/paraglide/runtime';
 	import ResearchChart from './ResearchChart.svelte';
-	import { benchmarkExcess, savedReturnStats } from './return-stats';
-	import type { Benchmark, Point, TimeWindow } from './research';
+	import { annualReturnView, benchmarkExcess, savedReturnStats } from './return-stats';
+	import type { Benchmark, Curve, TimeWindow } from './research';
 
 	let {
-		dailyEquity,
+		report,
 		benchmark = null,
 		bounds = null,
 		loading = false,
 		error = '',
 		title
 	}: {
-		dailyEquity?: Point[] | null;
+		/** A backtest report (detail.json) or its research curve: dailyReturns, annualDays, annualReturn*. */
+		report?: Curve | null;
 		benchmark?: Benchmark | null;
 		bounds?: TimeWindow | null;
 		loading?: boolean;
@@ -21,10 +22,20 @@
 		title?: string;
 	} = $props();
 
-	const stats = $derived(savedReturnStats(dailyEquity));
+	const stats = $derived(savedReturnStats(report?.dailyReturns, report?.annualDays));
+	const annual = $derived(annualReturnView(report));
 	const excess = $derived(
-		dailyEquity && benchmark ? benchmarkExcess(dailyEquity, benchmark.points, bounds) : null
+		report?.dailyEquity && benchmark
+			? benchmarkExcess(report.dailyEquity, benchmark.points, report.annualDays, bounds)
+			: null
 	);
+	const annualReasons: Record<string, () => string> = {
+		no_observations: m.research_annual_reason_no_observations,
+		too_short: m.research_annual_reason_too_short,
+		total_loss: m.research_annual_reason_total_loss,
+		no_annual_days: m.research_annual_reason_no_annual_days,
+		overflow: m.research_annual_reason_overflow
+	};
 	const number = new Intl.NumberFormat(getLocale(), { maximumFractionDigits: 4 });
 	const chartNumber = new Intl.NumberFormat(getLocale(), { maximumFractionDigits: 2 });
 	const monthFormat = new Intl.DateTimeFormat(getLocale(), { month: 'short', timeZone: 'UTC' });
@@ -36,7 +47,7 @@
 	const heatmapScale = $derived(
 		Math.max(0, ...[...monthly.values()].map((value) => Math.abs(value)))
 	);
-	const rolling = $derived(stats.status === 'ready' ? stats.rolling.flat() : []);
+	const rolling = $derived(stats.status === 'ready' ? stats.rolling : []);
 	const maxBin = $derived(
 		stats.status === 'ready' ? Math.max(0, ...stats.histogram.map((bin) => bin.count)) : 0
 	);
@@ -75,6 +86,22 @@
 			<div>
 				<dt>{m.research_return_total()}</dt>
 				<dd class:up={stats.total > 0} class:down={stats.total < 0}>{percent(stats.total)}</dd>
+			</div>
+			<div>
+				<dt>{m.research_return_annual()}</dt>
+				{#if annual.status === 'ready'}
+					<dd class:up={annual.pct > 0} class:down={annual.pct < 0}>{percent(annual.pct)}</dd>
+					<dd class="bb-subtle text-xs font-normal">
+						{m.research_return_annual_obs({ days: annual.days })}
+					</dd>
+				{:else}
+					<dd>-</dd>
+					<dd class="bb-subtle text-xs font-normal">
+						{annual.status === 'old'
+							? m.research_return_missing()
+							: (annualReasons[annual.reason] ?? m.research_annual_reason_unknown)()}
+					</dd>
+				{/if}
 			</div>
 			<div>
 				<dt>{m.research_return_samples()}</dt>
@@ -132,6 +159,15 @@
 		<details>
 			<summary class="bb-muted cursor-pointer">{m.research_return_methodology()}</summary>
 			<p class="bb-subtle mt-1 max-w-[80ch] text-xs">{m.research_return_basis()}</p>
+			<p class="bb-subtle mt-1 max-w-[80ch] text-xs">
+				{m.research_return_annual_basis()}
+				{#if report?.annualDays}
+					{m.research_annual_basis_days({
+						days: report.annualDays,
+						source: report.annualDaysSource ?? '-'
+					})}
+				{/if}
+			</p>
 			{#if benchmark}<p class="bb-subtle mt-1 max-w-[80ch] text-xs">
 					{m.research_benchmark_excess_basis()}
 				</p>{/if}
@@ -187,7 +223,7 @@
 				{#if rolling.length > 1}
 					<ResearchChart
 						label={m.research_return_rolling_sharpe()}
-						lines={stats.rolling.map((points) => ({ label: utcDay(points[0][0]), points }))}
+						lines={[{ label: m.research_return_rolling_sharpe(), points: rolling }]}
 						bounds={[rolling[0][0], rolling[rolling.length - 1][0]]}
 					/>
 				{/if}

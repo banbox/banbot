@@ -80,3 +80,22 @@ func TestSchemaInstrumentsBySID(t *testing.T) {
 		t.Fatalf("account instruments entry = %+v", got)
 	}
 }
+
+// The membership universe documented in the factor guide (mode members, group, exclude_groups) is reachable from
+// YAML: the advanced section accepts what factor/inputs NormalizeRollingUniverseConfig accepts.
+func TestAdvancedUniverseMembersKeysAreAccepted(t *testing.T) {
+	for _, path := range []string{"run_policy[0].universe", "run_policy[0].portfolio.rolling_universe"} {
+		for name, fields := range map[string]map[string]any{
+			"members":           {"mode": "members", "group": "index:000300.SH", "exclude_groups": []any{"flag:risk_warning"}},
+			"index_members":     {"mode": "index_members", "group": "index:000300.SH"},
+			"ranked in a group": {"mode": "rolling_liquid_top", "top_n": 50, "lookback_days": 20, "group": "index:000300.SH"},
+		} {
+			if err := validateAdvanced(path, fields); err != nil {
+				t.Errorf("%s %s: %v", path, name, err)
+			}
+		}
+		if err := validateAdvanced(path, map[string]any{"mode": "members", "exclude_groups": "flag:x"}); err == nil {
+			t.Errorf("%s: exclude_groups must be a list of strings", path)
+		}
+	}
+}

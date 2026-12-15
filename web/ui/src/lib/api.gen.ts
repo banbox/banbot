@@ -323,7 +323,7 @@ export interface DevGetBtResearchCurveInput {
 	task_id?: number;
 }
 
-export type DevGetBtResearchCurveOutput = null | { dailyEquity: null | Array<Array<number>>; plots: { labels: null | Array<string>; real: null | Array<number>; }; };
+export type DevGetBtResearchCurveOutput = null | { annualDays: number; annualDaysSource: string; annualReturnDays: number; annualReturnMethod: string; annualReturnPct: null | number; annualReturnReason: string; dailyEquity: null | Array<Array<number>>; dailyReturns: null | Array<Array<number>>; plots: { labels: null | Array<string>; real: null | Array<number>; }; };
 
 export interface DevBacktestPreflightUiInput {
 	configs: Record<string, string>;

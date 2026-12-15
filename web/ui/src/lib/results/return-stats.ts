@@ -1,8 +1,21 @@
 import type { Point, TimeWindow } from './research';
 
-const dayMS = 86_400_000;
-const yearScale = Math.sqrt(365);
-const sharpeDays = 30;
+/** Observations of the rolling Sharpe window (a window is that many consecutive observation-day returns). */
+export const rollingWindow = 30;
+
+/** detail.json annualReturnMethod of the one definition the backend uses (metrics.AnnualReturnMethod). */
+export const annualReturnMethod = 'cagr_observation_days';
+
+/**
+ * Observation days per year Sharpe annualises with: metrics.FactorPeriods(annualDays), the report's annualDays
+ * rounded to a whole number (at least 1). null when annualDays is not a positive finite number: the UI then
+ * shows no annualised figure instead of assuming 365.
+ */
+export function periodsPerYear(annualDays: number | null | undefined): number | null {
+	return typeof annualDays === 'number' && Number.isFinite(annualDays) && annualDays > 0
+		? Math.max(1, Math.round(annualDays))
+		: null;
+}
 
 function summarize(values: number[]) {
 	let mean = 0;
@@ -18,8 +31,54 @@ function summarize(values: number[]) {
 		mean: values.length ? mean : null,
 		deviation:
 			values.length > 1 ? Math.sqrt(Math.max(0, squaredDeviations) / (values.length - 1)) : null,
+		// the deviation Sharpe uses (metrics.CalcMeasures): divided by n, not n-1
+		populationDeviation:
+			values.length > 1 ? Math.sqrt(Math.max(0, squaredDeviations) / values.length) : 0,
 		positive: values.length ? (100 * positive) / values.length : null
 	};
+}
+
+/**
+ * The Sharpe ratio of metrics.MeasuresByReturns: risk-free rate 0, mean over the population standard deviation
+ * of the observation-day returns, times sqrt(periodsPerYear) when that is above 1. 0 for a flat or single return,
+ * null without returns or without a usable annualDays. Scale free: returns may be fractions or percent.
+ */
+export function sharpeByReturns(
+	returns: number[],
+	annualDays: number | null | undefined
+): number | null {
+	const periods = periodsPerYear(annualDays);
+	if (periods === null || !returns.length) return null;
+	const { mean, populationDeviation } = summarize(returns);
+	if (mean === null || populationDeviation === 0) return 0;
+	const ratio = mean / populationDeviation;
+	return periods > 1 ? ratio * Math.sqrt(periods) : ratio;
+}
+
+export type AnnualReturnView =
+	| { status: 'ready'; pct: number; days: number }
+	| { status: 'unavailable'; reason: string; days: number }
+	| { status: 'old' };
+
+/**
+ * The annualised return of a report as the backend computed it (detail.json annualReturnPct / annualReturnDays /
+ * annualReturnReason): never recomputed here. 'old' is a report that predates the fields.
+ */
+export function annualReturnView(
+	detail:
+		| {
+				annualReturnPct?: number | null;
+				annualReturnDays?: number | null;
+				annualReturnReason?: string | null;
+		  }
+		| null
+		| undefined
+): AnnualReturnView {
+	if (!detail || detail.annualReturnPct === undefined) return { status: 'old' };
+	const days = detail.annualReturnDays ?? 0;
+	if (typeof detail.annualReturnPct === 'number' && Number.isFinite(detail.annualReturnPct))
+		return { status: 'ready', pct: detail.annualReturnPct, days };
+	return { status: 'unavailable', reason: detail.annualReturnReason || 'unknown', days };
 }
 
 function validPoints(rows: Point[], minimum: number, inclusive: boolean): boolean {
@@ -38,21 +97,22 @@ function validPoints(rows: Point[], minimum: number, inclusive: boolean): boolea
 	);
 }
 
-export function savedReturnStats(equity: Point[] | null | undefined) {
-	if (equity == null) return { status: 'old' } as const;
-	if (!validPoints(equity, 0, true)) return { status: 'invalid' } as const;
-	if (equity.length < 2 || equity[0][1] === 0) return { status: 'empty' } as const;
+/**
+ * Statistics of the observation-day returns a report carries (detail.json dailyReturns: rows of [UTC day end ms,
+ * simple return as a fraction]). The backend picks the observation days, so a market with a calendar has no
+ * weekend rows and consecutive rows are consecutive observations. Outputs are percent except the rolling
+ * Sharpe, which is annualised with the report's annualDays (see sharpeByReturns).
+ */
+export function savedReturnStats(
+	returns: Point[] | null | undefined,
+	annualDays: number | null | undefined
+) {
+	if (returns == null) return { status: 'old' } as const;
+	if (!validPoints(returns, -1, true)) return { status: 'invalid' } as const;
+	if (returns.length < 1) return { status: 'empty' } as const;
 
-	const total = (equity[equity.length - 1][1] / equity[0][1] - 1) * 100;
-	const daily: Point[] = [];
-	for (let i = 1; i < equity.length; i++) {
-		const [previousTime, previous] = equity[i - 1];
-		const [time, current] = equity[i];
-		if (time - previousTime !== dayMS || previous === 0) continue;
-		const change = (current / previous - 1) * 100;
-		if (!Number.isFinite(change)) return { status: 'invalid' } as const;
-		daily.push([time, change]);
-	}
+	const daily: Point[] = returns.map(([time, value]) => [time, value * 100]);
+	const total = (returns.reduce((growth, [, value]) => growth * (1 + value), 1) - 1) * 100;
 	const values = daily.map(([, value]) => value);
 	const { mean, deviation, positive } = summarize(values);
 	if (
@@ -69,44 +129,32 @@ export function savedReturnStats(equity: Point[] | null | undefined) {
 		volatility: deviation,
 		positive,
 		monthly: monthlyReturns(daily),
-		rolling: rollingSharpe(daily),
+		rolling: rollingSharpe(returns, annualDays),
 		histogram: histogram(values)
 	} as const;
 }
 
 function monthlyReturns(daily: Point[]) {
-	const months = new Map<string, { end: number; growth: number; valid: boolean }>();
+	const months = new Map<string, number>();
 	for (const [time, change] of daily) {
 		// Midnight timestamps label the end of the preceding UTC day.
 		const month = new Date(time - 1).toISOString().split('T')[0].slice(0, -3);
-		const existing = months.get(month);
-		months.set(month, {
-			end: time,
-			growth: (existing?.growth ?? 1) * (1 + change / 100),
-			valid: !existing || (existing.valid && time - existing.end === dayMS)
-		});
+		months.set(month, (months.get(month) ?? 1) * (1 + change / 100));
 	}
-	return [...months].flatMap(([month, { growth, valid }]) =>
-		valid && Number.isFinite((growth - 1) * 100) ? [{ month, value: (growth - 1) * 100 }] : []
+	return [...months].flatMap(([month, growth]) =>
+		Number.isFinite((growth - 1) * 100) ? [{ month, value: (growth - 1) * 100 }] : []
 	);
 }
 
-function rollingSharpe(daily: Point[]): Point[][] {
-	const segments: Point[][] = [];
-	for (let i = sharpeDays - 1; i < daily.length; i++) {
-		const time = daily[i][0];
-		const start = i + 1 - sharpeDays;
-		if (time - daily[start][0] !== (sharpeDays - 1) * dayMS) continue;
-		const window = daily.slice(start, i + 1).map(([, value]) => value);
-		const { mean, deviation } = summarize(window);
-		if (mean === null || deviation === null || deviation === 0) continue;
-		const ratio = (mean / deviation) * yearScale;
-		if (!Number.isFinite(ratio)) continue;
-		const previous = segments.at(-1);
-		if (previous && time - previous.at(-1)![0] === dayMS) previous.push([time, ratio]);
-		else segments.push([[time, ratio]]);
+/** Sharpe of every window of rollingWindow consecutive observation-day returns, stamped with the window's last day. */
+function rollingSharpe(returns: Point[], annualDays: number | null | undefined): Point[] {
+	const series: Point[] = [];
+	const values = returns.map(([, value]) => value);
+	for (let i = rollingWindow - 1; i < returns.length; i++) {
+		const ratio = sharpeByReturns(values.slice(i + 1 - rollingWindow, i + 1), annualDays);
+		if (ratio !== null && Number.isFinite(ratio)) series.push([returns[i][0], ratio]);
 	}
-	return segments;
+	return series;
 }
 
 function histogram(values: number[]) {
@@ -129,15 +177,26 @@ function histogram(values: number[]) {
 	return bins;
 }
 
-export function benchmarkExcess(equity: Point[], benchmark: Point[], bounds?: TimeWindow | null) {
+/**
+ * Strategy against buy-and-hold over the days both series have. The active return of an observation is the
+ * strategy's return minus the benchmark's over two adjacent observations of the equity series that both match a
+ * benchmark day. Tracking error and information ratio annualise with the report's annualDays like the Sharpe
+ * ratio (population deviation, sqrt(periodsPerYear)); both are null without a usable annualDays.
+ */
+export function benchmarkExcess(
+	equity: Point[],
+	benchmark: Point[],
+	annualDays: number | null | undefined,
+	bounds?: TimeWindow | null
+) {
 	if (!validPoints(equity, 0, true) || !validPoints(benchmark, -100, false)) return null;
 
-	type Match = { time: number; equity: number; benchmark: number };
+	type Match = { time: number; index: number; equity: number; benchmark: number };
 	let first: Match | undefined;
 	let last: Match | undefined;
 	let benchmarkIndex = 0;
 	const active: number[] = [];
-	for (const [time, value] of equity) {
+	for (const [index, [time, value]] of equity.entries()) {
 		if (bounds && time < bounds[0]) continue;
 		if (bounds && time > bounds[1]) break;
 		while (benchmarkIndex < benchmark.length && benchmark[benchmarkIndex][0] < time)
@@ -145,9 +204,9 @@ export function benchmarkExcess(equity: Point[], benchmark: Point[], bounds?: Ti
 		const point = benchmark[benchmarkIndex];
 		if (!point) break;
 		if (point[0] !== time) continue;
-		const match = { time, equity: value, benchmark: 1 + point[1] / 100 };
+		const match = { time, index, equity: value, benchmark: 1 + point[1] / 100 };
 		first ??= match;
-		if (last && time - last.time === dayMS && last.equity > 0) {
+		if (last && index - last.index === 1 && last.equity > 0) {
 			active.push((value / last.equity - match.benchmark / last.benchmark) * 100);
 		}
 		last = match;
@@ -157,9 +216,11 @@ export function benchmarkExcess(equity: Point[], benchmark: Point[], bounds?: Ti
 	const benchmarkReturn = (last.benchmark / first.benchmark - 1) * 100;
 	const excess = strategyReturn - benchmarkReturn;
 	if (![strategyReturn, benchmarkReturn, excess].every(Number.isFinite)) return null;
-	const { mean, deviation } = summarize(active);
-	const annualizedDeviation = deviation === null ? null : deviation * yearScale;
-	const ratio = mean !== null && deviation ? (mean / deviation) * yearScale : null;
+	const periods = periodsPerYear(annualDays);
+	const { populationDeviation } = summarize(active);
+	const trackingError =
+		periods !== null && active.length ? populationDeviation * Math.sqrt(periods) : null;
+	const ratio = sharpeByReturns(active, annualDays);
 	return {
 		start: first.time,
 		end: last.time,
@@ -167,10 +228,7 @@ export function benchmarkExcess(equity: Point[], benchmark: Point[], bounds?: Ti
 		benchmarkReturn,
 		excess,
 		activeCount: active.length,
-		trackingError:
-			annualizedDeviation !== null && Number.isFinite(annualizedDeviation)
-				? annualizedDeviation
-				: null,
+		trackingError: trackingError !== null && Number.isFinite(trackingError) ? trackingError : null,
 		informationRatio: ratio !== null && Number.isFinite(ratio) ? ratio : null
 	};
 }
