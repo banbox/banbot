@@ -59,9 +59,6 @@ func Inspect(req *RequestV1, dataDir string) (*OutputV1, error) {
 	if cfg.PairMgr == nil {
 		cfg.PairMgr = &config.PairMgrConfig{}
 	}
-	if len(cfg.RunTimeframes) == 0 {
-		cfg.RunTimeframes = canonicalizedStrings(config.SplitTimeFrames(cfg.TimeFrames))
-	}
 	cfg.Pairs = slices.Clone(req.InitialSymbols)
 	cfg.TimeRange = &config.TimeTuple{StartMS: req.TimeStartMS, EndMS: req.TimeEndMS}
 	snapshot := config.NewSpecWithDirs(cfg, dataDir, "")

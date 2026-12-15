@@ -1,0 +1,39 @@
+package eqv
+
+import (
+	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/orm/ormo"
+	"github.com/banbox/banbot/strat"
+	ta "github.com/banbox/banta"
+)
+
+// ExitCheck opens long on RSI oversold and short on overbought; positions leave through OnCheckExit (profit target
+// or a held-bars timeout) instead of an explicit close from OnData.
+func ExitCheck(pol *config.RunPolicyConfig) *strat.TradeStrat {
+	rsiLen := int(pol.Def("rsiLen", 14, core.PNorm(7, 28)))
+	return &strat.TradeStrat{
+		WarmupNum: 60,
+		OnData: func(s *strat.StratJob, _ strat.DataEvent) {
+			e := s.Env
+			rsi := ta.RSI(e.Close, rsiLen).Get(0)
+			if len(s.LongOrders)+len(s.ShortOrders) > 0 {
+				return
+			}
+			if rsi < 30 {
+				s.OpenOrder(&strat.EnterReq{Tag: "rsi_low"})
+			} else if rsi > 70 {
+				s.OpenOrder(&strat.EnterReq{Tag: "rsi_high", Short: true})
+			}
+		},
+		OnCheckExit: func(s *strat.StratJob, od *ormo.InOutOrder) *strat.ExitReq {
+			if od.ProfitRate > 0.01 {
+				return &strat.ExitReq{Tag: "target"}
+			}
+			if s.Env.TimeStop-od.EnterAt > 16*3600*1000 {
+				return &strat.ExitReq{Tag: "timeout"}
+			}
+			return nil
+		},
+	}
+}

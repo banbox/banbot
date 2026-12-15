@@ -1,0 +1,33 @@
+{
+  "schema_version": 2,
+  "changed": true,
+  "valid": true,
+  "applied": [
+    {
+      "rule": "timeframes-to-run-timeframes",
+      "from": "timeframes",
+      "to": "run_timeframes: [15m, 1h]"
+    },
+    {
+      "rule": "timeframes-to-run-timeframes",
+      "from": "run_policy[0].timeframes",
+      "to": "run_policy[0].run_timeframes: [5m]"
+    }
+  ],
+  "removed": [
+    {
+      "key": "run_policy[1].timeframes",
+      "reason": "run_timeframes is set, so the legacy comma separated timeframes never applied"
+    },
+    {
+      "key": "bt_legacy_wallet_price",
+      "reason": "wallet valuation no longer depends on it"
+    },
+    {
+      "key": "kline_source",
+      "reason": "nothing read it; data sources come from the markets"
+    }
+  ],
+  "review": [],
+  "notes": []
+}

@@ -90,7 +90,6 @@ func TestRunPolicyClonePreservesFieldsWithoutSharingMutableState(t *testing.T) {
 		Index:         2,
 		Name:          "clone_probe",
 		Filters:       []*CommonPairFilter{{Name: "VolumePairFilter", Items: map[string]interface{}{"limit": 12}}},
-		TimeFrames:    "1h,4h",
 		RunTimeframes: []string{"1h", "4h"},
 		RefineTF:      "15m",
 		MaxPair:       8,
@@ -144,7 +143,6 @@ func TestRunPolicyToYamlRoundTrip(t *testing.T) {
 	want := &RunPolicyConfig{
 		Name:          "yaml_probe",
 		Filters:       []*CommonPairFilter{{Name: "VolumePairFilter", Items: map[string]interface{}{"limit": 12}}},
-		TimeFrames:    "1h,4h",
 		RunTimeframes: []string{"1h", "4h"},
 		RefineTF:      "15m",
 		MaxPair:       8,
@@ -201,7 +199,6 @@ func TestConfigClonePreservesOmittedFieldsAndDesensitizesLLMKeys(t *testing.T) {
 		},
 		NTPLangCode:  "en-US",
 		ShowLangCode: "zh-CN",
-		TimeFrames:   "1h,4h",
 		LLMModels: map[string]*LLMModelConfig{
 			"primary": {
 				Name: "gpt-probe", APIType: "openai", APIKey: "llm-secret", BaseURL: "https://llm.example",
@@ -216,7 +213,7 @@ func TestConfigClonePreservesOmittedFieldsAndDesensitizesLLMKeys(t *testing.T) {
 		!clone.BTNoKlineDownload ||
 		clone.HistoricalCoverage == nil ||
 		clone.NTPLangCode != orig.NTPLangCode ||
-		clone.ShowLangCode != orig.ShowLangCode || clone.TimeFrames != orig.TimeFrames ||
+		clone.ShowLangCode != orig.ShowLangCode ||
 		!reflect.DeepEqual(clone.LLMModels, orig.LLMModels) {
 		t.Fatalf("config clone lost fields:\n got: %#v\nwant: %#v", clone, orig)
 	}

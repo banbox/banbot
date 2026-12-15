@@ -10,6 +10,7 @@
 | [`tool check-account`](#bot-tool-check-account-json) | `--json` | stdout（`data`） | 3 |
 | [`tool config-upgrade`](#bot-tool-config-upgrade-json) | `--json` | stdout（`data`） | 1 |
 | [`tool migrate-strategy`](#bot-tool-migrate-strategy-json) | `--json` | stdout（`data`） | 1 |
+| [`tool compare-orders`](#bot-tool-compare-orders-json) | `--json` | stdout (`data`) | 1 |
 | [`tool sdk-imports`](#bot-tool-sdk-imports-json) | `--json` | stdout（`data`） | 1 |
 | [`tool db-migrate`](#bot-tool-db-migrate-json) | `--json` | stdout（`data`） | 1 |
 | [`version`](#bot-version-json) | `--json` | stdout（`data`） | 1 |
@@ -148,10 +149,11 @@
 
 ```json
 {"version":1,"data":{
-  "schema_version":1, "changed":true, "valid":true,
+  "schema_version":2, "changed":true, "valid":true,
   "applied":[{"rule":"exchange-name-to-venue","from":"exchange.name","to":"markets.<label>.venue: binance"}],
   "removed":[{"key":"low_cost_action","reason":"the minimum order size comes from the instrument rule set"}],
   "review":[{"key":"stake_currency","reason":"stake_currency has 2 currencies: only the first (USDT) became base_currency ..."}],
+  "notes":[{"key":"bt_compat","message":"bt_compat: v0.9 switches on ... remove the key to get the current defaults ..."}],
   "yaml":"markets:\n  crypto: ..."}}
 ```
 
@@ -162,26 +164,55 @@
 | `applied[]` | `rule`（稳定 id）、`from`（旧键路径）、`to`（新路径，非敏感标量带新值） |
 | `removed[]` | 当前 schema 无对应物而被删除的键：`key`、`reason`；schema 不再声明的键以通用原因删除 |
 | `review[]` | 升级器无法机械决定的事项（`key`、`reason`）；`valid` 为 false 时还列出剩余的校验问题（`key` 为字段） |
+| `notes[]` | 不需要决定的说明（`key`、`message`）：升级器追加了什么、怎样撤销（`bt_compat: v0.9`：删除该键即得当前默认） |
 | `yaml` | 升级后的文档。其中的取值（含凭据）与输入一致；报告字段本身不含任何取值 |
 
 报告是确定的：同一输入每次得到逐字节相同的 YAML 与报告（键按字典序遍历；一个账户嵌套多个场所凭据时，「升级后仍无效」固定指向按账户名、场所名字典序的第一个）。有效性检查读取变量的方式见[配置](./configuration.md#凭据与环境变量)的展开策略；命令行按全部展开，嵌入宿主调用 `config.UpgradeConfig(raw, config.EnvDisabled())`。
 
-`valid` 为 false 时退出码为 `2`（结果仍会输出）。规则 id：`env-backtest-to-dry-run`、`exchange-name-to-venue`、`exchange-items-to-venues`、`market-type-to-type`、`contract-type-to-kind`、`extra-markets-to-markets`、`stake-currency-to-base-quote`、`account-credentials-to-venue`、`pair-params-colon-shorthand`；列表会增长。
+`valid` 为 false 时退出码为 `2`（结果仍会输出）。规则 id：`env-backtest-to-dry-run`、`exchange-name-to-venue`、`exchange-items-to-venues`、`market-type-to-type`、`contract-type-to-kind`、`extra-markets-to-markets`、`stake-currency-to-base-quote`、`account-credentials-to-venue`、`pair-params-colon-shorthand`、`timeframes-to-run-timeframes`、`bt-compat-preset`；列表会增长。
 
 ## `bot tool migrate-strategy --json`
 
-把目录下策略 Go 源码从 v0.9.6 策略 API 改写为当前 API（见[策略 API 迁移](./strat_api_migration.md)）；`--dry-run` 只报告。
+批量转换命令（见[升级指南](./upgrade_guide.md)）：参数为一个或多个目录或文件，`.go` 策略按[策略 API 迁移](./strat_api_migration.md)改写，旧配置 `.yml` 按 `config-upgrade` 的规则转换（旧回测配置追加 `bt_compat: v0.9`，`--bt-compat never` 关闭）。`--out DIR` 写到新目录并保持输入不动，`--dry-run` 只报告；`--diff`（统一 diff，仅文本输出）不能与 `--json` 同用。
 
 ```json
 {"version":1,"data":{
-  "schema_version":1, "dry_run":true, "changed_files":1, "applied":8, "skipped":1,
-  "files":[{"path":"demo.go","changed":true,
-    "applied":[{"rule":"enter-req-to-options","line":43}],
-    "skipped":[{"rule":"manual","line":29,"reason":"OnWsTrades: merge into OnData (ev.Role) by hand"}],
-    "review":[{"rule":"on-strat-exit","line":12,"reason":"OnShutDown runs once per job instead of once per strategy: check the body is idempotent"}]}]}}
+  "schema_version":3, "dry_run":true,
+  "files":[
+    {"path":"strats/demo.go","kind":"strategy","status":"converted_manual","applied":8,
+     "sites":[{"line":29,"severity":"manual","rule":"manual","reason":"OnWsTrades: merge into OnData (ev.Role) by hand","suggest":"..."}],"notes":[]},
+    {"path":"bt.yml","kind":"config","status":"converted","applied":7,
+     "sites":[{"key":"kline_source","severity":"review","rule":"key-removed","reason":"reserved key that no entry read"}],
+     "notes":[{"key":"bt_compat","message":"bt_compat: v0.9 switches on ... remove the key to get the current defaults ..."}]}],
+  "summary":{"files":2,"converted":1,"converted_manual":1,"unchanged":0,"failed":0,"manual_sites":1,"review_sites":1},
+  "needs_manual":true}}
 ```
 
-`files` 只列出有改动或有 `skipped`/`review` 的文件，`path` 相对于目录。无法解析或写入的文件列入 `failed[]`（`path`、`error`）并跳过，此时退出码为 `1`，结果仍在 `data` 中；没有失败时 `failed` 为空数组。`skipped[]` 是工具无法改写的位置（表中 `manual:` 行及非字面量形态），以及以规则 `outside-stable-set` 报告的、迁移后文件里每一处稳定 import 集合之外的 `pkg.Name`（原因写明限定名与 import 路径，常见名字给出替代；每次运行都报告，无需改写的文件也一样）；`line` 指迁移后文件的行号。输出只含路径、规则 id、行号和固定原因，不含源码文本。
+| 字段 | 含义 |
+| --- | --- |
+| `files[]` | 每个处理的文件一项，按 `path` 排序（多个参数时带参数目录名前缀）；目录里不是 banbot 配置的 `.yml` 不出现 |
+| `kind`、`status` | `strategy`/`config`；`converted`（已改写，无需人工）、`converted_manual`（含 `manual` 位置）、`unchanged`、`failed`（`error` 说明，其余文件照常转换） |
+| `applied` | 该文件应用的改写条数 |
+| `sites[]` | 需要注意的位置：策略为 `line`（转换后文件的行号），配置为 `key`（键路径）；`severity` 为 `manual`（阻塞退出码）或 `review`（只需复核）；`rule`、`reason`，以及可直接替换的 `suggest`（可省略）。稳定 import 集合之外的 `pkg.Name` 以规则 `outside-stable-set` 报告；配置里被删除的键以规则 `key-removed` 报告，未知键一律出现在这里，不会静默丢弃 |
+| `notes[]` | 不需要决定的说明（`key`、`message`） |
+| `summary`、`needs_manual` | 按状态与严重程度的计数；任一文件失败或有 `manual` 位置时 `needs_manual` 为 `true`，此时退出码为 `1`，结果仍在 `data` 中 |
+
+输出只含路径、规则 id、行号、键路径和固定说明，不含源码文本或配置值。路径不存在、`--diff` 与 `--json` 同用或 `--bt-compat` 取值非法时为 `invalid_arguments`（退出码 `2`）。
+
+## `bot tool compare-orders --json`
+
+逐单比较两个回测输出（目录或 `orders.csv`），验证转换后的策略与配置复现旧引擎的结果。订单以 `品种|入场时间|方向|入场标签#序号` 为键；出场时间/标签、周期、策略精确相等，价格与数量相对误差 1e-9，金额绝对误差 2e-6；两边都有 `detail.json` 时再比较总利润、最大回撤（1e-3 个百分点）与订单数。
+
+```json
+{"version":1,"data":{
+  "schema_version":1, "equal":true, "old_orders":21, "new_orders":21,
+  "only_old":[], "only_new":[], "mismatches":[], "explained":[], "unused_explanations":[],
+  "old_total_profit":268.0758764, "new_total_profit":268.0758764,
+  "max_diff":{"entPrice":0,"profit":1.0e-8},
+  "detail":{"old_total_profit":268.07587639, "new_total_profit":268.07587639, "old_max_drawdown_pct":0.0713, "new_max_drawdown_pct":0.0713, "old_order_num":21, "new_order_num":21, "equal":true}}}
+```
+
+`mismatches[]` 为 `{key, field, old, new}`；`--explained 文件`（`[{"key","field","reason"}]`）里已记录的已知差异改列入 `explained[]`，没有匹配到任何差异的条目列入 `unused_explanations`。有差异时退出码为 `1`（结果仍在 `data` 中），相同为 `0`。
 
 ## `bot tool sdk-imports --json`
 

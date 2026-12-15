@@ -57,4 +57,4 @@
 
 ## 10. 从旧版本升级
 
-从 v0.9.x 升级先读[从 v0.9.x 升级](./upgrade_0_4.md)（配置、数据库迁移与回退、接口载荷、检查清单）。配置和策略源码各有一条升级命令（`bot tool config-upgrade`、`bot tool migrate-strategy`），用法见[升级指南](./upgrade_guide.md)；策略代码的逐行改写表见[策略 API 迁移](./strat_api_migration.md)。
+从 v0.9.x 升级先读[从 v0.9.x 升级](./upgrade_0_4.md)（配置、数据库迁移与回退、接口载荷、检查清单）。旧策略与旧配置不再在运行时兼容，由一条批量命令 `bot tool migrate-strategy` 一起转换（单个配置也可用 `bot tool config-upgrade`），用法见[升级指南](./upgrade_guide.md)；策略代码的逐行改写表见[策略 API 迁移](./strat_api_migration.md)。

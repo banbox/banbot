@@ -217,11 +217,7 @@ func (p *pass) splitLiteral(lit *ast.CompositeLit) {
 	p.onStratExit(handlers)
 	p.onPairInfos(handlers)
 	p.wsSubs(lit, spec, handlers)
-	for _, name := range []string{"OnInfoBar", "OnWsTrades", "OnWsDepth", "OnWsKline", "OnWsData"} {
-		if kv := findKV(handlers, name); kv != nil {
-			p.skip(RuleManualSite, kv.Pos(), name+": merge into OnData (ev.Role) by hand")
-		}
-	}
+	p.wsHandlerMerge(handlers)
 }
 
 // batchFlags handles a Spec literal that still carries the removed flag: the flag is deleted, and a callback

@@ -150,7 +150,6 @@ fatal_stop_hours: 8  # 触发全局止损时，禁止开单的小时；默认8
 time_start: "20240701"  # 数据起始时间，支持多种格式，时间戳、日期、日期时间等
 time_end: "20250808"
 # timerange: '20240701-20250808' # time_start/time_end 的替代写法，不同时声明
-# timeframes: '5m,1h' # 旧版逗号分隔周期写法，优先使用 run_timeframes
 run_timeframes: [5m]  # 机器人允许运行的所有时间周期。策略会从中选择适合的最小周期，此处优先级低于run_policy
 run_policy:  # 运行的策略，可以多个策略同时运行；也可以一个策略配置不同参数同时运行多个版本
   - engine: time_series
@@ -173,7 +172,6 @@ run_policy:  # 运行的策略，可以多个策略同时运行；也可以一�
     dirt: any # any/long/short
     pairs: [BTC/USDT]
     # universe: {top_by: quote, max: 20}  # 策略自己的品种池，覆盖市场的 universe；没有 pairs 也没有 universe 时用根 pairs
-    # timeframes: '5m' # 旧周期写法，可替代此策略的 run_timeframes
     params: {atr: 15}
     pair_params:
       BTC/USDT: {atr: 14}

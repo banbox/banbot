@@ -160,18 +160,26 @@ import (
 	"github.com/banbox/banbot/strat"
 )
 
+func g(cost float64) bool { return cost < core.MinStakeAmount }
+
 func f(s *strat.StratJob, cost float64) {
 	if cost < core.MinStakeAmount {
 		return
 	}
+}
+
+func h() {
 	if _, err := orm.GetExSymbolCur("BTC/USDT"); err != nil {
 		return
 	}
 }
 `
-	_, res, err := MigrateSource("x.go", []byte(src))
+	out, res, err := MigrateSource("x.go", []byte(src))
 	if err != nil {
 		t.Fatal(err)
+	}
+	if !strings.Contains(string(out), "cost < s.Facts().Rules().MinNotional") || !strings.Contains(string(out), "return cost < core.MinStakeAmount") {
+		t.Errorf("core.MinStakeAmount is rewritten inside the function with a job only:\n%s", out)
 	}
 	if len(res.Skipped) != 2 {
 		t.Fatalf("skipped: %+v", res.Skipped)

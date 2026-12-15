@@ -1,5 +1,5 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "changed": true,
   "valid": false,
   "applied": [
@@ -29,5 +29,6 @@
       "key": "base_currency",
       "reason": "still invalid after the upgrade (base_currency_required): `base_currency` is required: the currency stake amounts, wallets and account equity are expressed in (e.g. USD, USDT, CNY)"
     }
-  ]
+  ],
+  "notes": []
 }

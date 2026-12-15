@@ -64,10 +64,20 @@ var manualJobFields = map[string]string{
 	"ExgTakeProfit": "set Spec.LocalTakeProfit: true in the strategy declaration",
 }
 
+// manualFieldSuggest is the replacement offered with a removed StratJob field (`s` is the job).
+var manualFieldSuggest = map[string]string{
+	"MaxOpenLong": "s.Orders().CanOpen(false)", "MaxOpenShort": "s.Orders().CanOpen(true)",
+	"EnteredNum": "s.Orders().List(strat.Both) filtered by od.Enter != nil && od.Enter.Filled > 0",
+	"Entrys":     "s.Orders().PendingEntries()", "Exits": "s.Orders().PendingExits()",
+	"LongSLPrice": "strat.StopLoss(p) on Enter", "ShortSLPrice": "strat.StopLoss(p) on Enter",
+	"LongTPPrice": "strat.TakeProfit(p) on Enter", "ShortTPPrice": "strat.TakeProfit(p) on Enter",
+	"ExgStopLoss": "Spec.LocalStopLoss: true", "ExgTakeProfit": "Spec.LocalTakeProfit: true",
+}
+
 // ExSymbol fields that Instrument does not have under the same name (ID and Symbol are unchanged).
 var exSymbolMoved = map[string]string{
 	"Exchange": "use Instrument.Scope", "ExgReal": "use Instrument.Scope",
-	"Market": "use Instrument.Asset, Kind, Inverse (and Quote, Settle)", "Combined": "use Instrument.Kind",
+	"Market": "use Instrument.Asset, Kind, Inverse (and Quote, Settle)",
 }
 
 func (p *pass) need(path string) { p.imports[path] = true }
@@ -131,6 +141,9 @@ func (p *pass) callExpr(x *ast.CallExpr) {
 				p.edits = append(p.edits, edit{p.off(p.hoist.stmt.Pos()), p.off(p.hoist.stmt.Pos()), p.hoist.text})
 			}
 			p.hoist = nil
+			return
+		}
+		if p.enterVarCall(x, job) {
 			return
 		}
 		p.skip(RuleEnterLiteral, x.Pos(), "the request is built dynamically: rebuild it as a []strat.Opt list")
@@ -251,12 +264,17 @@ func (p *pass) selectorExpr(x *ast.SelectorExpr, parent ast.Node, stack []ast.No
 				p.need(enginePath)
 			}
 		case x.Sel.Name == "RebalanceBatchWeights" || x.Sel.Name == "InverseVolWeights":
-			p.skip(RuleManualSite, x.Pos(), "strat."+x.Sel.Name+": the weights are keyed by sid (int32, job.Ins.ID), not by symbol; the dust threshold is BatchRebalanceOpts.MinCost")
+			if call, isCall := parent.(*ast.CallExpr); isCall && call.Fun == ast.Expr(x) {
+				p.batchWeightsCall(call, x.Sel.Name)
+			} else {
+				p.skip(RuleManualSite, x.Pos(), "strat."+x.Sel.Name+": the weights are keyed by sid (int32, job.Ins.ID), not by symbol; the dust threshold is BatchRebalanceOpts.MinCost")
+			}
 		case x.Sel.Name == "ScriptHost" || x.Sel.Name == "NewScriptRegistrySource" || x.Sel.Name == "ListStrats" || x.Sel.Name == "NewListStratsCommand":
 			p.skip(RuleManualSite, x.Pos(), "strat."+x.Sel.Name+" moved: see the migration table")
 		}
 		return
 	}
+	p.exSymbolField(x, parent)
 	if !p.isJob(x.X) {
 		return
 	}
@@ -285,9 +303,6 @@ func (p *pass) selectorExpr(x *ast.SelectorExpr, parent ast.Node, stack []ast.No
 		p.replace(RuleJobFields, x.Pos(), x.End(), job+".Orders().List("+p.sel(side)+")")
 	case "Symbol":
 		p.replace(RuleJobFields, x.Sel.Pos(), x.Sel.End(), "Ins")
-		if f, ok := parent.(*ast.SelectorExpr); ok && f.X == ast.Expr(x) && exSymbolMoved[f.Sel.Name] != "" {
-			p.skip(RuleManualSite, f.Sel.Pos(), "ExSymbol."+f.Sel.Name+": "+exSymbolMoved[f.Sel.Name])
-		}
 	case "OrderNum":
 		p.replace(RuleJobFields, x.Pos(), x.End(), job+".Orders().Count("+p.sel("Both")+")")
 	case "CheckMS":
@@ -301,9 +316,67 @@ func (p *pass) selectorExpr(x *ast.SelectorExpr, parent ast.Node, stack []ast.No
 					return // the default value: the statement is deleted by assign()
 				}
 			}
-			p.skip(RuleManualSite, x.Pos(), name+": "+why)
+			suggest := p.fieldSuggestion(name, x, parent)
+			p.skip(RuleManualSite, x.Pos(), name+": "+why, suggest)
 		}
 	}
+}
+
+// exSymbolField handles the fields of a value that was an *orm.ExSymbol: DataSub.ExSymbol is Ins now, and
+// the fields Instrument does not have under the same name are reported (the check runs on the migrated text too,
+// where `s.Symbol` already reads `s.Ins`).
+func (p *pass) exSymbolField(x *ast.SelectorExpr, parent ast.Node) {
+	if x.Sel.Name == "ExSymbol" && p.pkgOf(x.X) == "" {
+		if p.replace(RuleDataSubFields, x.Sel.Pos(), x.Sel.End(), "Ins") {
+			p.note(RuleDataSubFields, x.Pos(), "DataSub.ExSymbol -> Ins (*orm.Instrument): the fields Exchange, ExgReal and Market are gone from it")
+		}
+		return
+	}
+	why := exSymbolMoved[x.Sel.Name]
+	if why == "" {
+		return
+	}
+	isIns := false
+	switch r := x.X.(type) {
+	case *ast.Ident:
+		isIns = p.insVars[r.Name]
+	case *ast.SelectorExpr:
+		isIns = r.Sel.Name == "Ins" && p.isJob(r.X)
+	}
+	if !isIns {
+		return
+	}
+	if x.Sel.Name == "Market" && marketIsSpotTest(x, parent) {
+		// the old Market was "spot", "linear", "inverse", "future" or "option": the test for spot is the Kind
+		p.replace(RuleExSymbolMarket, x.Sel.Pos(), x.Sel.End(), "Kind")
+		return
+	}
+	p.skip(RuleManualSite, x.Sel.Pos(), "ExSymbol."+x.Sel.Name+": "+why, exSymbolSuggest[x.Sel.Name])
+}
+
+// RuleExSymbolMarket is the rewrite of `ins.Market == "spot"` to `ins.Kind == "spot"` (Instrument.Kind is
+// "spot", "perp", "future" or "option"; the linear/inverse split is Instrument.Inverse).
+const RuleExSymbolMarket = "ex-symbol-market"
+
+// exSymbolSuggest is the replacement offered with an ExSymbol field that has no name-for-name successor.
+var exSymbolSuggest = map[string]string{
+	"Market":   `ins.Kind == "spot" (spot) / ins.Kind != "spot" && !ins.Inverse (linear) / ins.Inverse (inverse); Kind is spot, perp, future or option`,
+	"Exchange": "ins.Scope",
+	"ExgReal":  "ins.Scope",
+}
+
+// marketIsSpotTest reports whether x is one side of `x == "spot"` or `x != "spot"`.
+func marketIsSpotTest(x *ast.SelectorExpr, parent ast.Node) bool {
+	b, ok := parent.(*ast.BinaryExpr)
+	if !ok || (b.Op != token.EQL && b.Op != token.NEQ) {
+		return false
+	}
+	other := b.Y
+	if b.Y == ast.Expr(x) {
+		other = b.X
+	}
+	lit, isLit := other.(*ast.BasicLit)
+	return isLit && lit.Kind == token.STRING && lit.Value == `"spot"`
 }
 
 func (p *pass) isAssignTarget(x ast.Expr, parent ast.Node) bool {
@@ -450,4 +523,20 @@ func unconvert(e ast.Expr) ast.Expr {
 		}
 		return e
 	}
+}
+
+// fieldSuggestion is the replacement offered with a removed job field; a write or a loop over the queue gets
+// its own text because the read replacement does not apply.
+func (p *pass) fieldSuggestion(name string, x *ast.SelectorExpr, parent ast.Node) string {
+	switch {
+	case (name == "MaxOpenLong" || name == "MaxOpenShort") && p.isAssignTarget(x, parent):
+		side := map[string]string{"MaxOpenLong": "false", "MaxOpenShort": "true"}[name]
+		return "there is no run-time write: keep a flag in s.More (type it with your own struct) and test `!flag && s.Orders().CanOpen(" + side +
+			")` before s.Enter; Spec.EachMax" + strings.TrimPrefix(name, "MaxOpen") + ": -1 forbids the direction for the whole run"
+	case name == "Entrys" || name == "Exits":
+		if _, isRange := parent.(*ast.RangeStmt); isRange {
+			return "the queue is not readable: record what you submitted (for example a map[string]bool of the Tags in s.More, set where you call s.Enter) and range over that"
+		}
+	}
+	return manualFieldSuggest[name]
 }

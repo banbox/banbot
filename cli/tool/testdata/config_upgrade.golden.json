@@ -1,5 +1,5 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "changed": true,
   "valid": true,
   "applied": [
@@ -32,6 +32,11 @@
       "rule": "account-credentials-to-venue",
       "from": "accounts.main.binance",
       "to": "accounts.main.venue: binance"
+    },
+    {
+      "rule": "bt-compat-preset",
+      "from": "(old backtest behaviour)",
+      "to": "bt_compat: v0.9"
     }
   ],
   "removed": [
@@ -40,5 +45,11 @@
       "reason": "the minimum order size comes from the instrument rule set"
     }
   ],
-  "review": []
+  "review": [],
+  "notes": [
+    {
+      "key": "bt_compat",
+      "message": "bt_compat: v0.9 switches on bt_legacy_exit_price, bt_legacy_open_equity, bt_legacy_stability, bt_legacy_tf_score and bt_legacy_date_groups so the converted backtest reproduces the results of the old configuration; remove the key to get the current defaults (exit prices rounded to the tick, ledger equity curve, corrected stability score, fixed pools keep all pairs, dateGrps by exit time)"
+    }
+  ]
 }

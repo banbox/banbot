@@ -209,3 +209,77 @@ unknown_b: 1
 		})
 	}
 }
+
+const oldBacktestConfig = `exchange: {name: binance}
+market_type: linear
+contract_type: swap
+stake_currency: [USDT]
+time_start: '2024-02-01'
+time_end: '2024-03-15'
+wallet_amounts: {USDT: 10000}
+run_policy: [{name: "ma:demo"}]
+pairs: ['BTC/USDT:USDT']
+`
+
+// An old backtest configuration gets the old-engine equivalence preset, once; the note says how to drop it.
+func TestUpgradeAddsBtCompatToOldBacktestConfig(t *testing.T) {
+	out, report, err := UpgradeConfigWith([]byte(oldBacktestConfig), EnvExpandAll(), UpgradeOptions{})
+	if err != nil || !report.Valid {
+		t.Fatalf("%v %+v", err, report)
+	}
+	if !strings.Contains(string(out), "bt_compat: v0.9") {
+		t.Fatalf("no preset in\n%s", out)
+	}
+	var rule, note bool
+	for _, a := range report.Applied {
+		rule = rule || a.Rule == RuleBtCompat
+	}
+	for _, n := range report.Notes {
+		note = note || (n.Key == "bt_compat" && strings.Contains(n.Message, "remove the key"))
+	}
+	if !rule || !note {
+		t.Fatalf("report lacks the rule (%v) or the note (%v): %+v", rule, note, report)
+	}
+	again, report2, err := UpgradeConfigWith(out, EnvExpandAll(), UpgradeOptions{})
+	if err != nil || report2.Changed || !bytes.Equal(again, out) {
+		t.Fatalf("not idempotent: %v %+v", err, report2)
+	}
+}
+
+func TestUpgradeBtCompatModes(t *testing.T) {
+	// never: the library default and the explicit mode leave the current defaults in force
+	for _, opts := range []UpgradeOptions{{BtCompat: UpgradeCompatNever}} {
+		out, _, err := UpgradeConfigWith([]byte(oldBacktestConfig), EnvExpandAll(), opts)
+		if err != nil || strings.Contains(string(out), "bt_compat") {
+			t.Fatalf("never added the preset: %v\n%s", err, out)
+		}
+	}
+	out, _, _ := UpgradeConfig([]byte(oldBacktestConfig), EnvExpandAll())
+	if strings.Contains(string(out), "bt_compat") {
+		t.Fatalf("UpgradeConfig must not add the preset:\n%s", out)
+	}
+	// a configuration without backtest settings (a live one) is no backtest configuration
+	live := "exchange: {name: binance}\nmarket_type: linear\nstake_currency: [USDT]\nrun_policy: [{name: A}]\n"
+	out, _, _ = UpgradeConfigWith([]byte(live), EnvExpandAll(), UpgradeOptions{})
+	if strings.Contains(string(out), "bt_compat") {
+		t.Fatalf("a live configuration got the preset:\n%s", out)
+	}
+	// the user's own choice wins: a bt_legacy_* key or an existing bt_compat
+	for _, extra := range []string{"bt_legacy_exit_price: false\n", "bt_compat: v0.9\n"} {
+		out, _, err := UpgradeConfigWith([]byte(oldBacktestConfig+extra), EnvExpandAll(), UpgradeOptions{})
+		if err != nil || strings.Count(string(out), "bt_compat") > 1 || (extra[:9] == "bt_legacy" && strings.Contains(string(out), "bt_compat")) {
+			t.Fatalf("%q: %v\n%s", extra, err, out)
+		}
+	}
+	// an already current configuration is untouched under auto
+	cur := "markets:\n  crypto: {venue: binance, type: linear, kind: perp, quote: [USDT]}\nbase_currency: USDT\ntime_start: '2024-02-01'\n"
+	out, report, err := UpgradeConfigWith([]byte(cur), EnvExpandAll(), UpgradeOptions{})
+	if err != nil || report.Changed || string(out) != cur {
+		t.Fatalf("current configuration changed: %v %+v\n%s", err, report, out)
+	}
+	// always: also a current one
+	out, _, _ = UpgradeConfigWith([]byte(cur), EnvExpandAll(), UpgradeOptions{BtCompat: UpgradeCompatAlways})
+	if !strings.Contains(string(out), "bt_compat: v0.9") {
+		t.Fatalf("always did not add the preset:\n%s", out)
+	}
+}

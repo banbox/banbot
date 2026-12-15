@@ -1038,9 +1038,16 @@ args=ok,no,no,no
 use="compare-backtests LEFT_DIR RIGHT_DIR" short="Compare completed backtest artifacts (exit 0 equal, 1 different, 2 invalid)" aliases=[] hidden=false runnable=true
 args=ok,ok,ok,ok
   --json short="" type=bool default="false" hidden=false noopt="true" usage="emit a versioned JSON result on stdout"
+## banbot tool compare-orders
+use="compare-orders OLD NEW" short="compare the orders of two backtest reports (exit 0 equal, 1 different)" aliases=[] hidden=false runnable=true
+args=no,no,ok,no
+  --case short="" type=string default="" hidden=false noopt="" usage="apply only the --explained entries without a case and those of this case name (a comparison is named e.g. demo@real)"
+  --explained short="" type=string default="" hidden=false noopt="" usage="JSON file with the known, documented differences: [{\"key\",\"field\",\"reason\"}]"
+  --json short="" type=bool default="false" hidden=false noopt="true" usage="emit a versioned JSON result on stdout"
 ## banbot tool config-upgrade
 use="config-upgrade FILE|-" short="upgrade an old configuration YAML to the current shape" aliases=[] hidden=false runnable=true
 args=no,ok,no,no
+  --bt-compat short="" type=string default="auto" hidden=false noopt="" usage="bt_compat: v0.9 on an old backtest configuration: auto, never or always (never = the current backtest defaults)"
   --json short="" type=bool default="false" hidden=false noopt="true" usage="emit a versioned JSON result on stdout"
   --no-env-expand short="" type=bool default="false" hidden=false noopt="true" usage="reject ${VAR} references in the configuration (env_expand_disabled) instead of reading the process environment"
   --out short="o" type=string default="" hidden=false noopt="" usage="write the upgraded YAML to this file instead of stdout (never the input file)"
@@ -1231,10 +1238,14 @@ args=no,no,ok,ok
   --lines short="" type=string default="Real,Available" hidden=false noopt="" usage="comma-separated line names to extract"
   --out short="" type=string default="merged_assets.html" hidden=false noopt="" usage="output HTML file"
 ## banbot tool migrate-strategy
-use="migrate-strategy DIR" short="migrate strategy Go sources to the current strategy API" aliases=[] hidden=false runnable=true
-args=no,ok,no,no
+use="migrate-strategy PATH..." short="convert old strategy sources and configuration files to the current API and schema" aliases=[migrate] hidden=false runnable=true
+args=no,ok,ok,ok
+  --bt-compat short="" type=string default="auto" hidden=false noopt="" usage="bt_compat: v0.9 on old backtest configurations: auto, never or always (never = the current backtest defaults)"
+  --diff short="" type=bool default="false" hidden=false noopt="true" usage="print a unified diff of every file that changes (text output only; implies --dry-run unless --out is set)"
   --dry-run short="" type=bool default="false" hidden=false noopt="true" usage="report what would change without writing any file"
   --json short="" type=bool default="false" hidden=false noopt="true" usage="emit a versioned JSON result on stdout"
+  --no-env-expand short="" type=bool default="false" hidden=false noopt="true" usage="reject ${VAR} references in the configuration (env_expand_disabled) instead of reading the process environment"
+  --out short="o" type=string default="" hidden=false noopt="" usage="write the converted tree to this directory and leave the inputs untouched"
 ## banbot tool position-mode
 use="position-mode" short="switch the exchange account to one-way or hedge position mode (explicit, bot stopped)" aliases=[] hidden=false runnable=true
 args=ok,no,no,no

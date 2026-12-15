@@ -1,103 +1,65 @@
 {
-  "schema_version": 1,
+  "schema_version": 3,
   "dry_run": true,
   "files": [
     {
-      "path": "demo.go",
-      "changed": true,
-      "applied": [
+      "path": "backtest.yml",
+      "kind": "config",
+      "status": "converted",
+      "applied": 7,
+      "sites": [
         {
-          "rule": "tradestrat-literal-split",
-          "line": 31
+          "key": "bt_legacy_wallet_price",
+          "severity": "review",
+          "rule": "key-removed",
+          "reason": "wallet valuation no longer depends on it"
         },
         {
-          "rule": "ondata-event-pointer",
-          "line": 36
-        },
-        {
-          "rule": "enter-req-to-options",
-          "line": 43
-        },
-        {
-          "rule": "job-fields",
-          "line": 44
-        },
-        {
-          "rule": "exit-req-to-options",
-          "line": 45
-        },
-        {
-          "rule": "enter-req-to-options",
-          "line": 48
-        },
-        {
-          "rule": "job-fields",
-          "line": 49
-        },
-        {
-          "rule": "exit-req-to-options",
-          "line": 50
+          "key": "kline_source",
+          "severity": "review",
+          "rule": "key-removed",
+          "reason": "nothing read it; data sources come from the markets"
         }
       ],
-      "skipped": [],
-      "review": []
+      "notes": [
+        {
+          "key": "bt_compat",
+          "message": "bt_compat: v0.9 switches on bt_legacy_exit_price, bt_legacy_open_equity, bt_legacy_stability, bt_legacy_tf_score and bt_legacy_date_groups so the converted backtest reproduces the results of the old configuration; remove the key to get the current defaults (exit prices rounded to the tick, ledger equity curve, corrected stability score, fixed pools keep all pairs, dateGrps by exit time)"
+        }
+      ]
     },
     {
-      "path": "websocket.go",
-      "changed": true,
-      "applied": [
+      "path": "strats/demo.go",
+      "kind": "strategy",
+      "status": "converted",
+      "applied": 8,
+      "sites": [],
+      "notes": []
+    },
+    {
+      "path": "strats/websocket.go",
+      "kind": "strategy",
+      "status": "converted_manual",
+      "applied": 11,
+      "sites": [
         {
-          "rule": "tradestrat-literal-split",
-          "line": 15
-        },
-        {
-          "rule": "ws-subs",
-          "line": 45
-        },
-        {
-          "rule": "ws-subs",
-          "line": 16
-        },
-        {
-          "rule": "ondata-event-pointer",
-          "line": 24
-        },
-        {
-          "rule": "enter-req-to-options",
-          "line": 30
-        },
-        {
-          "rule": "package-moves",
-          "line": 31
-        }
-      ],
-      "skipped": [
-        {
-          "rule": "manual",
-          "line": 29,
-          "reason": "OnWsTrades: merge into OnData (ev.Role) by hand"
-        },
-        {
-          "rule": "manual",
-          "line": 33,
-          "reason": "OnWsDepth: merge into OnData (ev.Role) by hand"
-        },
-        {
-          "rule": "manual",
-          "line": 21,
-          "reason": "OnWsKline: merge into OnData (ev.Role) by hand"
-        },
-        {
+          "line": 39,
+          "severity": "manual",
           "rule": "outside-stable-set",
-          "line": 24,
           "reason": "orders.ProcessJobOrders (github.com/banbox/banbot/biz/orders) is outside the stable import set: engine API: the stable set has no call that processes the requests queued in an auxiliary callback"
         }
       ],
-      "review": []
+      "notes": []
     }
   ],
-  "changed_files": 2,
-  "applied": 14,
-  "skipped": 4,
-  "failed": []
+  "summary": {
+    "files": 3,
+    "converted": 2,
+    "converted_manual": 1,
+    "unchanged": 0,
+    "failed": 0,
+    "manual_sites": 1,
+    "review_sites": 2
+  },
+  "needs_manual": true
 }

@@ -1,0 +1,228 @@
+package main
+
+import (
+	"fmt"
+	"math"
+
+	"errors"
+	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/ormo"
+	"github.com/banbox/banbot/strat"
+	ta "github.com/banbox/banta"
+)
+
+func init() {
+	strat.RegisterStrategy("demo", Demo)
+}
+
+const btcSymbol = "BTC/USDT:USDT"
+
+// demoState 每个 job 独立的可变状态
+type demoState struct {
+	// 4h 确认值（最近一根已收盘 4h K线）
+	adx4h, pdi4h, mdi4h float64
+	// BTC EMA50 > EMA200；无 BTC 数据时为 true
+	btcBullish bool
+	// 主周期每根K线指标快照，供 OnCheckExit 读取
+	adx, plusDI, minusDI float64
+	cross                int // +DI 与 -DI 交叉：1=本根上穿，-1=本根下穿
+	atr                  *ta.Series
+}
+
+// Demo 基于 DMI/ADX 的趋势跟随策略（只做多，can_short=False）
+// 入场：ADX 趋势 + +DI 上穿 -DI + 放量 + ADX 上升 + 4h 确认 + RSI 过滤 + BTC 大盘过滤
+// 出场：DMI/ADX 出场信号、基于入场K线 ATR 的自定义止损、DMI 反转、ATR 止盈
+// 未转换：VDB 置信度（不参与逻辑）、minimal_roi、追踪止损、杠杆上限（原片段未转换）
+func Demo(pol *config.RunPolicyConfig) *strat.TradeStrat {
+	adxPeriod := pol.DefInt("adxPeriod", 14, core.PNorm(10, 20))
+	adxThreshold := float64(pol.DefInt("adxThreshold", 25, core.PNorm(20, 35)))
+	diThreshold := float64(pol.DefInt("diThreshold", 20, core.PNorm(15, 30)))
+	adxSlopePeriod := pol.DefInt("adxSlopePeriod", 5, core.PNorm(3, 8))
+	// 布尔超参：>=0.5 视为 true
+	rsiFilter := pol.Def("rsiFilter", 1, core.PNorm(0, 1)) >= 0.5
+	atrMultiplier := pol.Def("atrMultiplier", 2.0, core.PNorm(1.5, 3.0))
+	riskReward := pol.Def("riskReward", 2.0, core.PNorm(1.5, 3.0))
+	// 固定止损比例（负数）
+	stoploss := pol.Def("stoploss", -0.05, core.PNorm(-0.10, -0.03))
+	exitAdxThreshold := float64(pol.DefInt("exitAdxThreshold", 20, core.PNorm(15, 25)))
+	const atrPeriod = 14
+
+	return &strat.TradeStrat{
+		Spec: strat.Spec{
+			WarmupNum:    100,
+			StopLoss:     math.Abs(stoploss), // banbot 的 StopLoss 为正数
+			EachMaxLong:  1,
+			EachMaxShort: -1,
+		},
+		Handlers: strat.Handlers{ // can_short = False
+
+			OnStartUp: func(s *strat.StratJob) {
+				s.More = &demoState{
+					adx4h:      math.NaN(),
+					pdi4h:      math.NaN(),
+					mdi4h:      math.NaN(),
+					btcBullish: true,
+				}
+			},
+
+			// 辅助数据：当前品种 4h K线 + BTC 1h K线
+			OnDataSubs: func(s *strat.StratJob) []*strat.DataSub {
+				subs := []*strat.DataSub{
+					{Source: orm.SeriesSourceKline, TimeFrame: "4h", WarmupNum: 100},
+				}
+				if s.Ins.Symbol != btcSymbol {
+					if btc, err := func() (*orm.Instrument, error) {
+						ins := s.Feeds().Ref(btcSymbol, "").Ins
+						if ins == nil || ins.ID == 0 {
+							return nil, errors.New("symbol is not in the catalog")
+						}
+						return ins, nil
+					}(); err == nil {
+						subs = append(subs, &strat.DataSub{
+							Source:    orm.SeriesSourceKline,
+							Ins:       btc,
+							TimeFrame: "1h",
+							WarmupNum: 300, // EMA200 需要足够历史
+						})
+					}
+				}
+				return subs
+			},
+
+			OnData: strat.RouteData(strat.DataHandlers{
+				// 辅助K线：更新 4h 确认列 / BTC 大盘过滤
+				Info: func(s *strat.StratJob, data *strat.DataEvent) {
+					if !data.Closed {
+						return
+					}
+					st := s.More.(*demoState)
+					high, low, closeS := data.Series("high"), data.Series("low"), data.Series("close")
+					if high == nil || low == nil || closeS == nil {
+						return
+					}
+					isBtc := data.Symbol != nil && data.Symbol.Symbol == btcSymbol && s.Ins.Symbol != btcSymbol
+					if isBtc {
+						ema50 := ta.EMA(closeS, 50).Get(0)
+						ema200 := ta.EMA(closeS, 200).Get(0)
+						st.btcBullish = ema50 > ema200 // NaN 时为 false
+						return
+					}
+					adx := ta.ADX(high, low, closeS, adxPeriod)
+					pdi, mdi := ta.PluMinDI(high, low, closeS, adxPeriod)
+					st.adx4h = adx.Get(0)
+					st.pdi4h = pdi.Get(0)
+					st.mdi4h = mdi.Get(0)
+				},
+
+				// 主周期K线：计算指标、保存快照并判断入场
+				Main: func(s *strat.StratJob, _ *strat.DataEvent) {
+					e := s.Env
+					st := s.More.(*demoState)
+
+					// ---- 指标（每根K线无条件计算）----
+					adx := ta.ADX(e.High, e.Low, e.Close, adxPeriod)
+					pdi, mdi := ta.PluMinDI(e.High, e.Low, e.Close, adxPeriod)
+					rsi := ta.RSI(e.Close, 14).Get(0)
+					atrS := ta.ATR(e.High, e.Low, e.Close, atrPeriod)
+					volMA := ta.SMA(e.Volume, 20).Get(0)
+					diCross := pdi.Cross(mdi) // ==1 本根 +DI 上穿 -DI
+
+					adxV := adx.Get(0)
+					pdiV := pdi.Get(0)
+					mdiV := mdi.Get(0)
+					atr := atrS.Get(0)
+					adxSlope := adxV - adx.Back(adxSlopePeriod).Get(0)
+
+					// 快照供 OnCheckExit 使用
+					st.adx = adxV
+					st.plusDI = pdiV
+					st.minusDI = mdiV
+					st.cross = diCross
+					st.atr = atrS
+
+					trending := adxV > adxThreshold
+					plusDiStrong := pdiV > diThreshold
+					adxRising := adxSlope > 0
+					volumeOk := e.Volume.Get(0) > volMA
+
+					// 4h 确认列；4h 数据缺失时回退为 1h 值
+					adx4h, pdi4h, mdi4h := st.adx4h, st.pdi4h, st.mdi4h
+					if math.IsNaN(adx4h) || math.IsNaN(pdi4h) || math.IsNaN(mdi4h) {
+						adx4h, pdi4h, mdi4h = adxV, pdiV, mdiV
+					}
+					mtfUptrend := pdi4h > mdi4h && adx4h > adxThreshold
+
+					rsiOk := true
+					if rsiFilter {
+						rsiOk = rsi < 50
+					}
+
+					// ---- 多头入场 ----
+					if trending && plusDiStrong && diCross == 1 && volumeOk &&
+						adxRising && mtfUptrend && rsiOk && st.btcBullish {
+						if math.IsNaN(atr) || s.Orders().Count(strat.Both) > 0 || s.Orders().PendingEntries() > 0 {
+							return
+						}
+						// 止损/止盈由 OnCheckExit 按入场K线 ATR 管理；默认止损为固定比例
+						s.Enter(strat.Long, strat.Tag("dmi_adx_long"), strat.Quiet())
+					}
+					// 空头条件：can_short=False，不执行
+				},
+			}),
+
+			// 每根主K线对已入场订单调用：custom_stoploss / populate_exit_trend / custom_exit
+			OnCheckExit: func(s *strat.StratJob, od *ormo.InOutOrder) []strat.Opt {
+				st, ok := s.More.(*demoState)
+				if !ok || st.atr == nil || od.Enter == nil {
+					return nil
+				}
+				entryPrice := od.Enter.Average
+				if entryPrice <= 0 {
+					return nil
+				}
+				cur := s.Env.Close.Get(0)
+
+				// 入场K线的 ATR：按时间戳换算为相对当前K线的偏移
+				tfMs := s.Env.TFMSecs
+				entryBarEnd := (od.EnterAt/tfMs + 1) * tfMs
+				off := int((s.Env.TimeStop - entryBarEnd) / tfMs)
+				if off < 0 {
+					off = 0
+				}
+				atrValue := st.atr.Get(off)
+				atrOk := !math.IsNaN(atrValue) && atrValue > 0
+
+				// ===== custom_stoploss（仅多头）=====
+				// max(入场价-ATR距离, cur*(1+stoploss))，更紧者生效
+				slPrice := cur * (1 + stoploss)
+				if atrOk {
+					slPrice = math.Max(entryPrice-atrValue*atrMultiplier, slPrice)
+				}
+				if slPrice >= cur {
+					return []strat.Opt{strat.Tag("custom_stoploss")}
+				}
+				_ = od.SetStopLoss(&ormo.ExitTrigger{Price: slPrice, Tag: "custom_stoploss"})
+
+				// ===== populate_exit_trend：DMI/ADX 出场信号 =====
+				if st.adx < exitAdxThreshold || st.cross == -1 {
+					return []strat.Opt{strat.Tag("dmi_exit_long")}
+				}
+
+				// ===== custom_exit：DMI 反转与 ATR 止盈 =====
+				if !atrOk {
+					return nil
+				}
+				if st.minusDI > st.plusDI {
+					return []strat.Opt{strat.Tag("dmi_reversal_long")}
+				}
+				tpPrice := entryPrice + atrValue*atrMultiplier*riskReward
+				if cur >= tpPrice {
+					return []strat.Opt{strat.Tag(fmt.Sprintf("long_tp_%.1fr", riskReward))}
+				}
+				return nil
+			},
+		},
+	}
+}

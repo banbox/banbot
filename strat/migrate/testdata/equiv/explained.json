@@ -1,0 +1,68 @@
+[
+ {
+  "case": "demo@real",
+  "key": "BTC/USDT:USDT|2024-02-21 14:15:15|short|short#1",
+  "field": "entPrice",
+  "reason": "entry price on an exact half-tick: the old engine rounded 51139.75 down to 51139.7, the current rule set rounds half up to 51139.8 (market/rule/ruleset.go tick rounding)"
+ },
+ {
+  "case": "demo@real",
+  "key": "BTC/USDT:USDT|2024-02-21 14:15:15|short|short#1",
+  "field": "entCost",
+  "reason": "entry price on an exact half-tick: the old engine rounded 51139.75 down to 51139.7, the current rule set rounds half up to 51139.8 (market/rule/ruleset.go tick rounding)"
+ },
+ {
+  "case": "demo@real",
+  "key": "BTC/USDT:USDT|2024-02-21 14:15:15|short|short#1",
+  "field": "profit",
+  "reason": "entry price on an exact half-tick: the old engine rounded 51139.75 down to 51139.7, the current rule set rounds half up to 51139.8 (market/rule/ruleset.go tick rounding)"
+ },
+ {
+  "case": "sl_tp@real",
+  "key": "BTC/USDT:USDT|2024-02-21 14:15:15|short|short#1",
+  "field": "entPrice",
+  "reason": "entry price on an exact half-tick: the old engine rounded 51139.75 down to 51139.7, the current rule set rounds half up to 51139.8 (market/rule/ruleset.go tick rounding)"
+ },
+ {
+  "case": "sl_tp@real",
+  "key": "BTC/USDT:USDT|2024-02-21 14:15:15|short|short#1",
+  "field": "entCost",
+  "reason": "entry price on an exact half-tick: the old engine rounded 51139.75 down to 51139.7, the current rule set rounds half up to 51139.8 (market/rule/ruleset.go tick rounding)"
+ },
+ {
+  "case": "sl_tp@real",
+  "key": "BTC/USDT:USDT|2024-02-21 14:15:15|short|short#1",
+  "field": "profit",
+  "reason": "entry price on an exact half-tick: the old engine rounded 51139.75 down to 51139.7, the current rule set rounds half up to 51139.8 (market/rule/ruleset.go tick rounding)"
+ },
+ {
+  "case": "demo_roll@real",
+  "key": "BTC/USDT:USDT|2024-02-21 14:15:15|short|short#1",
+  "field": "entPrice",
+  "reason": "entry price on an exact half-tick: the old engine rounded 51139.75 down to 51139.7, the current rule set rounds half up to 51139.8 (market/rule/ruleset.go tick rounding)"
+ },
+ {
+  "case": "demo_roll@real",
+  "key": "BTC/USDT:USDT|2024-02-21 14:15:15|short|short#1",
+  "field": "entCost",
+  "reason": "entry price on an exact half-tick: the old engine rounded 51139.75 down to 51139.7, the current rule set rounds half up to 51139.8 (market/rule/ruleset.go tick rounding)"
+ },
+ {
+  "case": "demo_roll@real",
+  "key": "BTC/USDT:USDT|2024-02-21 14:15:15|short|short#1",
+  "field": "profit",
+  "reason": "entry price on an exact half-tick: the old engine rounded 51139.75 down to 51139.7, the current rule set rounds half up to 51139.8 (market/rule/ruleset.go tick rounding)"
+ },
+ {
+  "case": "takeprofit@real",
+  "key": "detail",
+  "field": "maxDrawDownPct",
+  "reason": "orders and per-order profits are identical; the equity curve differs through the wallet-balance term only (equity = balance without unrealized profit + the open orders' profit). In the old wallet that balance depends on mutable state: margin funded by the cached unrealized profit (ItemWallet.UsedUPol, refreshed only by UpdateOds) and margin recomputed per bar at the mark price; the new AccountLedger values margin exactly at the mark. It only shows when open orders carry unrealized profit and others fill (stoploss, with the same 5610 orders, has the same drawdown). First divergence for takeprofit: the 05:00 sample of 2024-02-05, balance -0.7125 with 24 open orders; disabling the UsedUPol branch in the old engine moves its curve up to 9.8 away from the new one, so the branch is active there. See doc/project/01_foundation.md residual differences"
+ },
+ {
+  "case": "sl_tp@fixture-timescale",
+  "key": "detail",
+  "field": "maxDrawDownPct",
+  "reason": "orders identical, drawdown 0.0513 vs 0.0524: orders and per-order profits are identical; the equity curve differs through the wallet-balance term only (equity = balance without unrealized profit + the open orders' profit). In the old wallet that balance depends on mutable state: margin funded by the cached unrealized profit (ItemWallet.UsedUPol, refreshed only by UpdateOds) and margin recomputed per bar at the mark price; the new AccountLedger values margin exactly at the mark. It only shows when open orders carry unrealized profit and others fill (stoploss, with the same 5610 orders, has the same drawdown). First divergence for takeprofit: the 05:00 sample of 2024-02-05, balance -0.7125 with 24 open orders; disabling the UsedUPol branch in the old engine moves its curve up to 9.8 away from the new one, so the branch is active there. See doc/project/01_foundation.md residual differences"
+ }
+]

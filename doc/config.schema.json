@@ -4825,13 +4825,6 @@
             "description": "Name of the data source whose records settle instruments at final delivery. Only valid for events or weights replay; must differ from the price, funding and option-expiry sources, and live trading rejects it.",
             "minLength": 1
           },
-          "timeframes": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Legacy comma separated timeframes; prefer run_timeframes."
-          },
           "universe": {
             "type": [
               "object",
@@ -5176,13 +5169,6 @@
         "null"
       ],
       "description": "Start of the data range; timestamp, date or datetime."
-    },
-    "timeframes": {
-      "type": [
-        "string",
-        "null"
-      ],
-      "description": "Legacy comma separated timeframes; prefer run_timeframes."
     },
     "timerange": {
       "type": [

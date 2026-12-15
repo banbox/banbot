@@ -1,0 +1,20 @@
+# an old (v0.9.x) backtest configuration
+exchange:
+  name: binance
+  binance:
+    market_snapshot: "@markets.json"
+    market_snapshot_sha256: 93abc767508ecea6cc1061731f1410263b10499cd3dd3a08427d4bdb4da22912
+market_type: linear
+contract_type: swap
+time_start: '2024-02-01'
+time_end: '2024-03-15'
+wallet_amounts: {USDT: 10000}
+stake_currency: [USDT]
+stake_amount: 200
+leverage: 1
+timeframes: "15m"
+kline_source: kline
+bt_legacy_wallet_price: false
+run_policy: [{name: "ma:demo"}]
+pairs: ['BTC/USDT:USDT', 'ETH/USDT:USDT']
+bt_no_kline_download: true

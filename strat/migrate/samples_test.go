@@ -92,25 +92,8 @@ func checkGolden(t *testing.T, path string, got []byte) {
 // (github.com/banbox/banbot/utils was dissolved long before); they are migrated and checked against the golden
 // files, but cannot be compiled.
 var compileExcluded = map[string]string{
-	"ma/batch.go":     "OnBatchInfos: map[string]*strat.JobEnv is a skipped (manual) site (keyed by sid now)",
-	"ma/ta_undo.go":   "OnWsKline: a skipped (manual) site",
-	"ma/websocket.go": "OnWsKline/OnWsTrades/OnWsDepth: skipped (manual) sites",
-	"grid/common.go":  "imports the dissolved package utils",
-	"grid/inv.go":     "depends on grid/common.go",
-}
-
-// compileStubs stand in for the symbols of excluded files that the compiled files reference.
-var compileStubs = map[string]string{
-	"ma": `package ma
-
-import (
-	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/strat"
-)
-
-func BatchDemo(*config.RunPolicyConfig) *strat.TradeStrat { return nil }
-func ws(*config.RunPolicyConfig) *strat.TradeStrat        { return nil }
-`,
+	"grid/common.go": "imports the dissolved package utils",
+	"grid/inv.go":    "depends on grid/common.go",
 }
 
 // The migrated samples compile against the current banbot. Samples that still hold a skipped (manual) site are
@@ -127,11 +110,6 @@ func TestMigratedSamplesCompile(t *testing.T) {
 					continue
 				}
 				if err := os.WriteFile(filepath.Join(tmp, name), src, 0o644); err != nil {
-					t.Fatal(err)
-				}
-			}
-			if stub := compileStubs[dir]; stub != "" {
-				if err := os.WriteFile(filepath.Join(tmp, "stub.go"), []byte(stub), 0o644); err != nil {
 					t.Fatal(err)
 				}
 			}

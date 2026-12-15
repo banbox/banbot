@@ -1,5 +1,5 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "changed": true,
   "valid": true,
   "applied": [],
@@ -61,5 +61,6 @@
       "reason": "nothing read it; limit prices come from order_mode, limit_vol_secs and near_limit_bps"
     }
   ],
-  "review": []
+  "review": [],
+  "notes": []
 }

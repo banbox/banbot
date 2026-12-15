@@ -755,7 +755,7 @@ The venue proxy is read from `venues.<venue id>.proxy` (or the market's `options
 | `bt_rules_before_first` / `bt_rules_floor_notional` / `bt_rules_floor_qty` | A backtest uses the historical rule versions of an instrument (see [Trading Rules](trading_rules.md)). Before the earliest version: `relaxed` (default) keeps step and price rounding and drops minimum quantity and notional, or uses the smaller of today's value and `bt_rules_floor_*` when that is above 0; `earliest` uses the earliest version |
 | `bt_delist_penalty_bps` | Extra adverse bp on a delist exit, on top of `bt_slippage_bps`, default 0 (off) |
 | `bt_fresh_equity` | On by default: the equity curve, daily equity, drawdown and the bankruptcy check use the current profit of open orders; only an explicit `false` uses the wallet's cached unrealized PnL (for comparison with old results) |
-| `bt_legacy_intrabar` / `bt_legacy_order_metrics` / `bt_legacy_exit_price` / `bt_legacy_open_equity` / `bt_legacy_stability` / `bt_legacy_tf_score` / `bt_legacy_date_groups` | When `true`, restore the corresponding old backtest behaviour; for comparison with old results only. `bt_legacy_exit_price` (exits not rounded to the price tick), `bt_legacy_open_equity` (equity curve = balance + open orders' profit), `bt_legacy_stability` (the old stability scale) `bt_legacy_tf_score` (a fixed pool with a single timeframe also drops pairs by the K-line quality score) and `bt_legacy_date_groups` (`dateGrps` by entry time) are part of the `bt_compat: v0.9` preset; `bt_legacy_intrabar` (the pre-v0.4.2 price path) and `bt_legacy_order_metrics` are not |
+| `bt_legacy_intrabar` / `bt_legacy_order_metrics` / `bt_legacy_exit_price` / `bt_legacy_open_equity` / `bt_legacy_stability` / `bt_legacy_tf_score` / `bt_legacy_date_groups` | When `true`, restore the corresponding old backtest behaviour; for comparison with old results only. `bt_legacy_exit_price` (exits not rounded to the price tick), `bt_legacy_open_equity` (equity curve = balance + open orders' profit), `bt_legacy_stability` (the old stability scale) `bt_legacy_tf_score` (a fixed pool with a single timeframe also drops pairs by the K-line quality score) and `bt_legacy_date_groups` (`dateGrps` by entry time) are part of the `bt_compat: v0.9` preset; `bt_legacy_intrabar` (the pre-v0.4.2 price path) and `bt_legacy_order_metrics` are not. The old `bt_legacy_wallet_price` is gone (the conversion tool removes it) |
 | `bt_bar_order` | Order of symbols due on the same bar: `hash` (default, with `bt_bar_order_seed`) or `symbol` (ascending) |
 | `bt_bar_order_seed` | Salt of the deterministic ordering of symbols due on the same bar, default 0 |
 
@@ -839,7 +839,6 @@ The tables below are generated from the configuration struct tags (`config/types
 | `timerange` | string |  |  | Alternative to time_start/time_end: START-END; never together with them. |
 | `time_start` | string |  |  | Start of the data range; timestamp, date or datetime. |
 | `time_end` | string |  |  | End of the data range; defaults to now. |
-| `timeframes` | string |  |  | Legacy comma separated timeframes; prefer run_timeframes. |
 | `run_timeframes` | list |  |  | Timeframes the robot may run; a strategy picks the smallest fitting one. Lower priority than run_policy. |
 | `run_policy` | list |  |  | The strategies to run; several strategies, or several parameter versions of one, can run together. engine selects time_series (default) or factor. |
 | `data` | map |  |  | Factor engine data-source overrides. |
@@ -943,7 +942,6 @@ The tables below are generated from the configuration struct tags (`config/types
 | `markets` | list |  |  | Market labels the policy runs on; empty = every market. |
 | `filters` | list |  |  | Pair filters applied to the instruments the policy selects. |
 | `universe` | map |  |  | Universe overriding the one of the policy markets. |
-| `timeframes` | string |  |  | Legacy comma separated timeframes; prefer run_timeframes. |
 | `run_timeframes` | list |  |  | Timeframes this policy may run. |
 | `refine_tf` | any |  |  | Refinement timeframe used to trade a bar on a finer timeframe: a unit-suffixed timeframe such as 5m is used as is; a number or range of ratios such as 3 or 2-4 splits the run timeframe into that many sub-bars; empty = no refinement (1m runs are never refined). |
 | `max_pair` | integer |  | >= 0 | Maximum pairs traded by the policy. |

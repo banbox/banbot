@@ -2,7 +2,7 @@
 // strategy sources written for the v0.9.6 strategy API to the current API by the mechanical rows of the
 // migration tables in bandoc/*/guide/strat_api_migration.md. It works on syntax only (go/parser), applies
 // text edits at AST positions so comments and layout survive, runs until nothing changes (idempotent), and
-// reports every site that needs a human decision with file:line.
+// reports every site that needs a human decision with file:line (MigrateSource); the batch command in cli/tool walks the files.
 package migrate
 
 import (
@@ -12,14 +12,9 @@ import (
 	"go/format"
 	"go/parser"
 	"go/token"
-	"os"
-	"path/filepath"
 	"sort"
 	"strings"
 )
-
-// SchemaVersion is the version of the Report JSON shape.
-const SchemaVersion = 1
 
 const (
 	stratPath   = "github.com/banbox/banbot/strat"
@@ -35,6 +30,9 @@ type Item struct {
 	Rule   string `json:"rule"`
 	Line   int    `json:"line"`
 	Reason string `json:"reason,omitempty"`
+	// Suggest is the replacement to put at the site (a code fragment or an instruction), empty when the reason
+	// already says what to do.
+	Suggest string `json:"suggest,omitempty"`
 }
 
 // FileResult is the outcome for one source file.
@@ -44,24 +42,6 @@ type FileResult struct {
 	Applied []Item `json:"applied"`
 	Skipped []Item `json:"skipped"`
 	Review  []Item `json:"review"`
-}
-
-// Failure is one file that could not be parsed, rewritten or written; the run goes on without it.
-type Failure struct {
-	Path  string `json:"path"`
-	Error string `json:"error"`
-}
-
-// Report is the stable JSON contract of `tool migrate-strategy --json`. It lists paths, rule ids, lines and
-// fixed reasons only, never source text.
-type Report struct {
-	SchemaVersion int           `json:"schema_version"`
-	DryRun        bool          `json:"dry_run"`
-	Files         []*FileResult `json:"files"`
-	Changed       int           `json:"changed_files"`
-	Applied       int           `json:"applied"`
-	Skipped       int           `json:"skipped"`
-	Failed        []Failure     `json:"failed"`
 }
 
 type edit struct {
@@ -75,6 +55,9 @@ type pass struct {
 	file  *ast.File
 	names struct{ strat, core string }
 	jobs  map[string]bool // identifiers known to hold a *strat.StratJob
+	envs  map[string]bool // identifiers known to hold a *ta.BarEnv
+	// insVars hold a value that was an *orm.ExSymbol (now *orm.Instrument)
+	insVars map[string]bool
 	// colls are the identifiers (and selector names) holding slices/maps of jobs, with their nesting depth: an
 	// index of a depth-1 collection (`jobs[0]`) is a job
 	colls map[string]int
@@ -116,12 +99,12 @@ func (p *pass) replace(rule string, from, to token.Pos, text string) bool {
 	return true
 }
 
-func (p *pass) skip(rule string, pos token.Pos, reason string) {
-	p.skipped = append(p.skipped, Item{Rule: rule, Line: p.line(pos), Reason: reason})
+func (p *pass) skip(rule string, pos token.Pos, reason string, suggest ...string) {
+	p.skipped = append(p.skipped, Item{Rule: rule, Line: p.line(pos), Reason: reason, Suggest: strings.Join(suggest, " ")})
 }
 
-func (p *pass) note(rule string, pos token.Pos, reason string) {
-	p.review = append(p.review, Item{Rule: rule, Line: p.line(pos), Reason: reason})
+func (p *pass) note(rule string, pos token.Pos, reason string, suggest ...string) {
+	p.review = append(p.review, Item{Rule: rule, Line: p.line(pos), Reason: reason, Suggest: strings.Join(suggest, " ")})
 }
 
 // remove deletes a list element with its trailing comma.
@@ -172,6 +155,7 @@ func (p *pass) scan() bool {
 		return false
 	}
 	p.scanJobs()
+	p.scanEnvs()
 	return true
 }
 
@@ -238,6 +222,16 @@ func (p *pass) scanJobs() {
 					case *ast.CallExpr:
 						if fn, isID := rhs.Fun.(*ast.Ident); isID && (fn.Name == "make" || fn.Name == "new") && len(rhs.Args) > 0 {
 							typ = rhs.Args[0]
+						} else if isID && fn.Name == "append" && len(rhs.Args) > 0 {
+							// `append([]*strat.StratJob(nil), jobs...)`: a copy of a collection of jobs
+							switch first := rhs.Args[0].(type) {
+							case *ast.CallExpr:
+								typ = first.Fun
+							case *ast.Ident:
+								if colls[first.Name] > 0 {
+									colls[id.Name] = colls[first.Name]
+								}
+							}
 						}
 					}
 					if typ != nil && collDepth(typ) > 0 {
@@ -338,12 +332,20 @@ func (p *pass) run() {
 			p.eventParam(x.Type)
 		case *ast.CallExpr:
 			p.callExpr(x)
+			p.envDataDelete(x)
 		case *ast.SelectorExpr:
 			p.selectorExpr(x, parent, stack)
 		case *ast.AssignStmt:
 			p.assign(x)
+			p.envDataAssign(x)
+		case *ast.IndexExpr:
+			if _, isAddr := parent.(*ast.UnaryExpr); !p.isAssignTarget(x, parent) && !isAddr {
+				p.envDataRead(x)
+			}
 		case *ast.KeyValueExpr:
 			p.keyValue(x, parent)
+		case *ast.IfStmt:
+			p.walletIf(x)
 		}
 		return true
 	})
@@ -424,66 +426,4 @@ func MigrateSource(name string, src []byte) ([]byte, *FileResult, error) {
 	}
 	res.Skipped = withOutside(name, out, res.Skipped)
 	return out, res, nil
-}
-
-// MigrateDir migrates every .go file under dir (testdata and hidden directories excluded unless dir itself is one).
-// Nothing is written when dryRun is set. A file that cannot be read, parsed or written is listed in
-// Report.Failed and skipped; the other files are still migrated.
-func MigrateDir(dir string, dryRun bool) (*Report, error) {
-	rep := &Report{SchemaVersion: SchemaVersion, DryRun: dryRun, Files: []*FileResult{}, Failed: []Failure{}}
-	fail := func(path string, err error) {
-		rel := path
-		if r, rerr := filepath.Rel(dir, path); rerr == nil {
-			rel = filepath.ToSlash(r)
-		}
-		rep.Failed = append(rep.Failed, Failure{Path: rel, Error: strings.TrimPrefix(err.Error(), path+":")})
-	}
-	err := filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.IsDir() {
-			if path != dir && (strings.HasPrefix(d.Name(), ".") || d.Name() == "vendor") {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if !strings.HasSuffix(path, ".go") {
-			return nil
-		}
-		src, err := os.ReadFile(path)
-		if err != nil {
-			fail(path, err)
-			return nil
-		}
-		out, res, err := MigrateSource(path, src)
-		if err != nil {
-			fail(path, err)
-			return nil
-		}
-		if rel, rerr := filepath.Rel(dir, path); rerr == nil {
-			res.Path = filepath.ToSlash(rel)
-		}
-		if res.Changed && !dryRun {
-			if err := os.WriteFile(path, out, 0o644); err != nil {
-				fail(path, err)
-				return nil
-			}
-		}
-		for _, list := range []*[]Item{&res.Applied, &res.Skipped, &res.Review} {
-			if *list == nil {
-				*list = []Item{} // JSON arrays, never null
-			}
-		}
-		if res.Changed || len(res.Skipped) > 0 || len(res.Review) > 0 {
-			rep.Files = append(rep.Files, res)
-			if res.Changed {
-				rep.Changed++
-			}
-			rep.Applied += len(res.Applied)
-			rep.Skipped += len(res.Skipped)
-		}
-		return nil
-	})
-	return rep, err
 }

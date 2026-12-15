@@ -4,7 +4,7 @@
 
 策略 SDK 与引擎拆开：策略作者只面对 `TradeStrat`（`Spec` + `Handlers`）、单一数据入口 `OnData`、选项式 `Enter/Exit` 和 `strat/kit` 会话函数；引擎内部方法与 `State`/注册表/批量池移到 `strat/engine`（`engine.Of(job)`、`engine.State`），逐 bar 少数入口在 `engine.Of(job).Eng()`。旧策略需要按下表修改，行为不变（行内另有说明的除外）。
 
-**应用顺序**：各表串联，v0.9.6 的策略依次应用第 1 步、第 2 步、第 3 步，最终落在最后一张表的 API 上。除非“新写法”列以 `manual:` 开头（需要人工判断，后面写明原因）或以 `info:` 开头（行为说明，无需改写），每一行都是机械改写；`banbot tool migrate-strategy <目录>` 应用全部机械改写，并列出能检测到的 `manual:` 位置（`文件:行号`），见[升级指南](./upgrade_guide.md)；行内给出改写前后的调用或字段形式，`…` 表示不变的参数。最后一节按常见的 v0.9.6 写法给出端到端对照。
+**应用顺序**：各表串联，v0.9.6 的策略依次应用第 1 步、第 2 步、第 3 步，最终落在最后一张表的 API 上。除非“新写法”列以 `manual:` 开头（需要人工判断，后面写明原因）或以 `info:` 开头（行为说明，无需改写），每一行都是机械改写；`banbot tool migrate-strategy <目录或文件>...` 应用全部机械改写（同时转换旧配置），并列出能检测到的 `manual:` 位置（`文件:行号`、规则与建议的替换），见[升级指南](./upgrade_guide.md)；行内给出改写前后的调用或字段形式，`…` 表示不变的参数。最后一节按常见的 v0.9.6 写法给出端到端对照。
 
 ## 第 1 步：SDK 与引擎拆分
 
@@ -15,7 +15,8 @@
 | `WsSubs: map[string]string{core.WsSubTrade: "_cur_"}`（Kind 也可写成字符串 `"trade"`、`"depth"`、`"uohlcv"`） | <code v-pre>WsSubs: []strat.WsSub{{Kind: strat.WsTrade}}</code>（空 `Pairs` 为当前品种，`Kind` 为 `WsTrade/WsDepth/WsKline`） |
 | `OnData func(s, data strat.DataEvent)` | `OnData func(s, ev *strat.DataEvent)`；事件由 Job 复用，仅在回调内有效；第一个参数是 `*strat.StratJob`、最后一个参数是 `strat.DataEvent` 的具名辅助函数同样改为指针 |
 | `OnInfoBar(s, e, pair, tf)` | manual: `OnData` 里 `ev.Role == strat.DataRoleInfo`：`ev.Env`、`ev.Symbol.Symbol`、`ev.TimeFrame` |
-| `OnWsTrades` / `OnWsDepth` / `OnWsKline` / `OnWsData` | manual: `OnData` 里 `DataRoleTrades`（`ev.Trades`）、`DataRoleDepth`（`ev.Depth`）、`DataRoleLive`（`ev.Row`、`ev.LiveBar()`） |
+| `OnWsTrades` / `OnWsDepth` / `OnWsKline`（函数字面量） | 函数体并入 `OnData`，按角色守卫 `ev.Role == strat.DataRoleTrades` / `DataRoleDepth` / `DataRoleLive`（已有 `OnData` 函数时守卫插在函数体开头，`strat.RouteData` 时增加 `Trades` / `Depth` / `Live` 项，否则新建 `OnData`）；参数改为 `pair := ev.Symbol.Symbol`、`trades := ev.Trades`、`dep := ev.Depth`、`k := ev.LiveBar()` |
+| `OnWsData` | manual: 在 `OnData` 里用角色 `DataRoleLive` 的 `ev.Row`（`*orm.DataSeries`） |
 | `OnData` 与 `OnBar` 互斥 | info: 可同时设置：主周期交给 `OnBar`，其余进 `OnData` |
 | `s.Orders().Open(&strat.EnterReq{Tag: "x", CostRate: 1.5, StopLoss: p})` | `s.Enter(strat.Long, strat.Tag("x"), strat.Cost(1.5), strat.StopLoss(p))`（`Orders().Open` 在第 3 步删除） |
 | `s.Orders().Close(&strat.ExitReq{Tag: "y", Dirt: core.OdDirtLong})` | `s.Exit(strat.Tag("y"), strat.OnSide(strat.Long))` |
@@ -23,7 +24,7 @@
 | `s.MinutesSinceOpen()` / `s.MinutesToClose()` | `kit.MinutesSinceOpen(s)` / `kit.MinutesToClose(s)` |
 | `s.SetData`、`s.InitBar`、`s.BeginOrderProcessing` 等引擎方法 | `engine.Of(s).…`（`SetData`、`InitBar` 在内核上：`engine.Of(s).Eng().SetData(evt)`）（只给 biz/runtime/opt；`engine.Of(s).Eng()` 背后的内核只有本模块可达，策略不应调用） |
 | `strat.State`、`strat.NewState`、`strat.NewBatchState`、`strat.FinalizePairRotation`、`strat.CheckPolicy`、`strat.DataJobs`、`(*TradeStrat).UpdatePairs` | `engine.State`、`engine.NewState`、`engine.NewBatchState`、`engine.FinalizePairRotation`、`engine.CheckPolicy`、`engine.DataJobs`、`engine.UpdatePairs(stgy, req)`（`github.com/banbox/banbot/strat/engine`） |
-| `strat.RebalanceBatchWeights(jobs, targets, opts)` / `strat.InverseVolWeights(...)`（键为品种名的 `map[string]float64`） | manual: 两个辅助函数仍在 `strat`（同名，`strat.BatchRebalanceOpts`、`strat.BatchRebalanceResult`）；权重与信号的键改为 sid（`job.Ins.ID`，`map[int32]float64`），碎单阈值为 `BatchRebalanceOpts.MinCost` |
+| `strat.RebalanceBatchWeights(jobs, targets, opts)` / `strat.InverseVolWeights(...)`（键为品种名的 `map[string]float64`） | 两个辅助函数仍在 `strat`（同名，`strat.BatchRebalanceOpts`、`strat.BatchRebalanceResult`）；权重与信号的键改为 sid（`job.Ins.ID`，`map[int32]float64`），碎单阈值为 `BatchRebalanceOpts.MinCost`。迁移器会改写局部的 `make(map[string]float64)` 映射（用 `m[job.Symbol.Symbol] = w` 填充并传给该调用）的声明类型和键；映射的其他用法为 manual |
 | `s.BarHistory()`、`s.Local(key, mk)`、`s.JobKey()`、`s.LastBarEndMS()`、`s.OrderCounts()` | `strat.Bars(s)`、`strat.Local(s, key, mk)`（供 `strat/kit` 等 SDK 扩展包使用）；`engine.Of(s).JobKey()/LastBarEndMS()/OrderCounts()` |
 | `strat.ScriptHost`、`strat.NewScriptRegistrySource`、`state.SetScriptSource` | manual: `stratjs.Host`、`stratjs.NewRegistrySource`、`stratjs.SetSource(state, src)`（`github.com/banbox/banbot/script/stratjs`，先调用 `stratjs.Register()`） |
 | `strat.ListStrats` / `NewListStratsCommand` | manual: 命令行 `tool list-strats` 在 `cli/tool`；程序内用 `strat.SnapshotStrategyFactories()` |
@@ -126,7 +127,7 @@
 | `s.CheckMS`（读取） | `s.NowMS()` |
 | `s.LastBarMS`（读取） | `s.Env.TimeStop` |
 | `s.Symbol`（字段读取） | `s.Ins`（`*orm.Instrument`，`ID` 与 `Symbol` 名称不变） |
-| `s.Symbol.Exchange` / `ExgReal` / `Market` / `Combined` | manual: 对应 `Instrument.Scope`（交易所）、`Asset` / `Kind` / `Inverse`（市场）、`Kind`（组合）；已改名为 `s.Ins` |
+| `s.Symbol.Exchange` / `ExgReal` / `Market` | manual: 对应 `Instrument.Scope`（交易所）、`Asset` / `Kind` / `Inverse`（市场）；`Combined` 不变；已改名为 `s.Ins` |
 | `s.MaxOpenLong` / `s.MaxOpenShort`（读取） | manual: 用于判断方向是否被禁用时改为 `s.Orders().CanOpen(false)` / `s.Orders().CanOpen(true)`；其他用途 manual |
 | `s.MaxOpenLong = n` / `s.MaxOpenShort = n`（写入） | manual: 在策略声明里设置 `Spec.EachMaxLong` / `Spec.EachMaxShort`（`-1` 禁用该方向，`0` 不限） |
 | `len(s.Entrys)` / `len(s.Exits)` | `s.Orders().PendingEntries()` / `s.Orders().PendingExits()`（`Enter` / `Exit` 已排队、尚未提交的请求数；只读计数） |
@@ -183,7 +184,7 @@ SDK 拆分过程中搬走或消失的包级标识符。`tool migrate-strategy` �
 | `utils.<Name>`，该符号属于已拆散的 `utils` 包且只有一个新归属 | `colls`、`stats`、`corr`、`fsx`、`textx`、`sysx`、`banio`、`cliui`、`mail`、`sched` 中的 `<pkg>.<Name>`（位于 `pkg/` 与 `notify/` 下；同名同签名；这些包不在稳定 import 集合内，每处使用同时以 `outside-stable-set` 报告） |
 | `utils.<Name>`，其他符号 | manual: 没有一一对应的替代（`ReadXlsx`、邮件与网络锁辅助、`Dec*Ratio*` 等已删除或重写） |
 | `exg.<Name>`（进程级交易所 `exg.Default`） | manual: 用 `s.Ins` 与 `s.Facts().Rules()` 取市场信息（最小价位、手数、精度）；策略无法访问交易所 |
-| `core.MinStakeAmount` | manual: 全局最小下单额已取消，由品种规则集决定（`s.Facts().Rules().MinNotional` / `MinQty` / `Lot`），过小的订单以 `EvtOrderRejected` 在 `OnEvent` 中送达 |
+| `core.MinStakeAmount`（在持有 Job 的函数内） | `s.Facts().Rules().MinNotional`（旧常量在所有市场固定为 5.5；迁移器给出复核提示）；其他位置为 manual: 由品种规则集决定（`MinNotional` / `MinQty` / `Lot`），过小的订单以 `EvtOrderRejected` 在 `OnEvent` 中送达 |
 | `core.OdDirtLong` / `OdDirtShort` / `OdDirtBoth`、`core.OrderTypeEmpty` / `OrderTypeMarket` / `OrderTypeLimit` / `OrderTypeLimitMaker`、`core.IsLimitOrder`、`core.AmtDust`、`core.SplitSymbol` 作为普通值使用 | info: 不变，且在稳定 import 集合内（方向常量与 `strat.Short` / `strat.Both` / `strat.Long` 同值；需要 `strat.Side` 的位置按 3.6 的行处理） |
 | 迁移后文件里仍留有的、稳定 import 集合之外的其他 `pkg.Name`（`btime.UTCStamp`、`btime.ToDateStr`、`core.DefaultDateFmt`、`colls.KeysOfMap`、`corr.CalcCorrMat`、banexg 的 `utils.*`、`strat` 的引擎侧名字等） | manual: 逐处以规则 `outside-stable-set` 报告，带 import 路径，常见名字给出替代（当前 K 线时间 `s.Env.TimeStop`、`time.UnixMilli(ms).UTC().Format(layout)`、直接写布局字符串、`slices.Collect(maps.Keys(m))`、`gonum.org/v1/gonum/stat.CorrelationMatrix`）；文件可能仍能编译，但只放行稳定集合的宿主会拒绝 |
 | `*core.ApiClient`（`OnPostApi` 回调的参数类型） | `*strat.ApiCaller`：只有 `User` 与 `Roles`；`client.AccRoles` 改写为 `client.Roles`（只列回调所收 job 的账户上的角色，迁移器给出复核提示） |
@@ -191,12 +192,14 @@ SDK 拆分过程中搬走或消失的包级标识符。`tool migrate-strategy` �
 | `core.LiveMode`（在持有 Job 的函数内） | 该 Job 的 `s.IsLive()`（指实盘账户时用 `s.IsRealLive()`；迁移器给出复核提示）；其他位置为 manual: 把 Job 或标志传进来 |
 | `core.ExgName` / `core.Market` / `core.IsContract` / `core.ContractType` | manual: 用 `s.Ins`（`Asset`、`Kind`）与 `s.Facts().Rules()` |
 | `biz.GetWallets(account)` | manual: 用 `s.Wallet()`（`Equity`、`Available`、`Drawdown`、`MarginMode`） |
-| `orm.GetExSymbol` / `orm.GetExSymbolCur` / `orm.GetSymbolByID` / `orm.ExSymbol` | manual: 订阅其他品种时，把查找及由它构造的 `strat.DataSub{Ins: x, ...}` 字面量换成 `OnDataSubs` 里的 `s.Feeds().Ref(symbol, tf, warmup)`；Job 自身的品种是 `s.Ins`；运行时品种目录（`Catalog.Lookup`、`Catalog.BySID`）属引擎侧，从稳定集合取不到；品种类型为 `*orm.Instrument` |
+| `orm.GetExSymbolCur(sym)`（在持有 Job 的函数内）和类型 `orm.ExSymbol` | 调用改为经 Job 的引用解析内联查找（`s.Feeds().Ref(sym, "").Ins`，品种不在目录时返回 error，所以 `x, err :=` 仍可用）；类型改为 `orm.Instrument`（字段 `Exchange`、`ExgReal`、`Market` 已删除，在读取处报告）；迁移器给出复核提示 |
+| `orm.GetExSymbol` / `orm.GetSymbolByID` / `orm.GetExSymbolCur`（不在持有 Job 的函数内） | manual: 订阅其他品种时，把查找及由它构造的 `strat.DataSub{Ins: x, ...}` 字面量换成 `OnDataSubs` 里的 `s.Feeds().Ref(symbol, tf, warmup)`；Job 自身的品种是 `s.Ins`；运行时品种目录（`Catalog.Lookup`、`Catalog.BySID`）属引擎侧，从稳定集合取不到；品种类型为 `*orm.Instrument` |
 | `strat.DataSub{ExSymbol: x}`（也包括 <code v-pre>[]*strat.DataSub{{ExSymbol: x}}</code> 的元素） | `strat.DataSub{Ins: x}`（`x` 为 `*orm.Instrument`） |
 | `config.GetStakeAmount` / `config.GetAccLeverage` | manual: 用 `strat.Cost` / `strat.Notional` / `strat.Risk` 确定下单量，用 `strat.Leverage` 传杠杆 |
 | `s.GetStakeAmount()` / `s.Strat.GetStakeAmount(s)` | manual: 用 `strat.Cost` / `strat.Notional` / `strat.Risk` 确定下单量 |
 | `strat.GetJobs` / `strat.GetInfoJobs` / `strat.GetEnv` | manual: Job 注册表归运行时所有（`strat/engine.State`）；取其他品种的 K 线用 `s.Feeds().Env(symbol, tf)` |
-| `map[string]*strat.JobEnv`（`OnBatchInfos` 的 `jobs`） | manual: 该 map 的键是 sid（`map[int32]*strat.JobEnv`）；改键类型，并通过 `JobEnv` 取得品种 |
+| `map[string]*strat.JobEnv`（`OnBatchInfos` 的 `jobs`） | 函数体只遍历值或取长度时改为 `map[int32]*strat.JobEnv`（给出复核提示）；读取了键时为 manual: 键是 sid，通过 `JobEnv` 取得品种 |
+| 行情环境（`*ta.BarEnv`）上的 `env.Data[k]`（`v, ok := env.Data[k]`、`env.Data[k] = v`、`delete(env.Data, k)`、单值读取） | `env.Data.Load(k)` / `env.Data.Store(k, v)` / `env.Data.Delete(k)`（`Data` 现为 `sync.Map`；单值读取变为 `func() any { v, _ := env.Data.Load(k); return v }()`） |
 
 ## 从 v0.9.6 到现在（端到端）
 

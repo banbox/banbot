@@ -4,51 +4,106 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
-	"github.com/banbox/banbot/cli/cmdkit"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/banbox/banbot/config"
 	"testing"
+
+	"github.com/banbox/banbot/cli/cmdkit"
 )
 
-func TestMigrateStrategyJSONGolden(t *testing.T) {
+// writeMigrateProject lays out an old project: two strategy sources (one with a site that needs a human), an old
+// backtest configuration and an unrelated YAML file that must be left alone.
+func writeMigrateProject(t *testing.T) string {
+	t.Helper()
 	dir := t.TempDir()
-	src, err := os.ReadFile("../../strat/migrate/testdata/old/ma/demo.go.txt")
-	if err != nil {
-		t.Fatal(err)
+	read := func(path string) []byte {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return raw
 	}
-	ws, err := os.ReadFile("../../strat/migrate/testdata/old/ma/websocket.go.txt")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for name, body := range map[string][]byte{"demo.go": src, "websocket.go": ws} {
-		if err := os.WriteFile(filepath.Join(dir, name), body, 0o644); err != nil {
+	put := func(name string, body []byte) {
+		path := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, body, 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
-	run := func(args ...string) []byte {
-		cmd := NewMigrateStrategy()
-		var stdout bytes.Buffer
-		cmd.SetOut(&stdout)
-		cmd.SetArgs(append(args, dir))
-		if err := cmd.Execute(); err != nil {
-			t.Fatal(err)
-		}
-		return stdout.Bytes()
+	put("strats/demo.go", read("../../strat/migrate/testdata/old/ma/demo.go.txt"))
+	put("strats/websocket.go", read("../../strat/migrate/testdata/old/ma/websocket.go.txt"))
+	put("backtest.yml", read("testdata/migrate_project/backtest.yml"))
+	put("docker-compose.yml", read("testdata/migrate_project/docker-compose.yml"))
+	return dir
+}
+
+func runMigrate(t *testing.T, args ...string) (stdout, stderr []byte, exit int) {
+	t.Helper()
+	cmd := NewMigrateStrategy()
+	cmd.SilenceUsage, cmd.SilenceErrors = true, true
+	var so, se bytes.Buffer
+	cmd.SetOut(&so)
+	cmd.SetErr(&se)
+	cmd.SetArgs(args)
+	err := cmd.Execute()
+	var q cmdkit.QueryExit
+	var e cmdkit.ExitError
+	switch {
+	case err == nil:
+	case errors.As(err, &q):
+		exit = q.Code
+	case errors.As(err, &e):
+		exit = e.Code
+	default:
+		t.Fatalf("%v: %v", args, err)
 	}
-	raw := run("--json", "--dry-run")
-	if after, _ := os.ReadFile(filepath.Join(dir, "demo.go")); !bytes.Equal(after, src) {
-		t.Fatal("--dry-run wrote the file")
-	}
-	var env struct {
-		Version int             `json:"version"`
-		Data    json.RawMessage `json:"data"`
-	}
+	return so.Bytes(), se.Bytes(), exit
+}
+
+type migrateEnvelope struct {
+	Version int             `json:"version"`
+	Data    json.RawMessage `json:"data"`
+}
+
+func decodeReport(t *testing.T, raw []byte) (*MigrationReport, json.RawMessage) {
+	t.Helper()
+	var env migrateEnvelope
 	if err := json.Unmarshal(raw, &env); err != nil || env.Version != 1 {
 		t.Fatalf("bad envelope: %v %s", err, raw)
 	}
+	var rep MigrationReport
+	if err := json.Unmarshal(env.Data, &rep); err != nil {
+		t.Fatal(err)
+	}
+	return &rep, env.Data
+}
+
+// The JSON report of one run over a project (sources and a configuration): the shape is a contract, the
+// converted files are the real outputs, and a second run over them changes nothing.
+func TestMigrateStrategyBatchJSONGolden(t *testing.T) {
+	dir := writeMigrateProject(t)
+	before := map[string][]byte{}
+	for _, name := range []string{"strats/demo.go", "backtest.yml", "docker-compose.yml"} {
+		before[name], _ = os.ReadFile(filepath.Join(dir, name))
+	}
+	// --dry-run writes nothing and exits 1 (the websocket handlers need a human)
+	raw, _, exit := runMigrate(t, "--json", "--dry-run", dir)
+	if exit != 1 {
+		t.Fatalf("exit %d, want 1 (manual sites)", exit)
+	}
+	for name, want := range before {
+		if got, _ := os.ReadFile(filepath.Join(dir, name)); !bytes.Equal(got, want) {
+			t.Fatalf("--dry-run wrote %s", name)
+		}
+	}
+	rep, data := decodeReport(t, raw)
 	var pretty bytes.Buffer
-	if err := json.Indent(&pretty, env.Data, "", "  "); err != nil {
+	if err := json.Indent(&pretty, data, "", "  "); err != nil {
 		t.Fatal(err)
 	}
 	pretty.WriteByte('\n')
@@ -60,25 +115,90 @@ func TestMigrateStrategyJSONGolden(t *testing.T) {
 	}
 	want, err := os.ReadFile(golden)
 	if err != nil || !bytes.Equal(pretty.Bytes(), want) {
-		t.Fatalf("migrate-strategy JSON changed (UPDATE_GOLDEN=1 regenerates): %v\n%s", err, pretty.Bytes())
+		t.Fatalf("migrate-strategy JSON changed (UPDATE_GOLDEN=1 regenerates; bump MigrationSchemaVersion for a breaking change): %v\n%s", err, pretty.Bytes())
 	}
-	// a real run rewrites, a second run finds nothing to do
-	run("--json")
-	if after, _ := os.ReadFile(filepath.Join(dir, "demo.go")); bytes.Equal(after, src) {
-		t.Fatal("the run did not rewrite demo.go")
+	if rep.Summary.Files != 3 || !rep.NeedsManual {
+		t.Fatalf("summary: %+v", rep.Summary)
 	}
-	var again struct {
-		Data struct {
-			Changed int `json:"changed_files"`
-		} `json:"data"`
+	statuses := map[string]string{}
+	for _, f := range rep.Files {
+		statuses[f.Path] = f.Status
 	}
-	if err := json.Unmarshal(run("--json"), &again); err != nil || again.Data.Changed != 0 {
-		t.Fatalf("second run changed files: %v %+v", err, again)
+	if statuses["backtest.yml"] != StatusConverted || statuses["strats/demo.go"] != StatusConverted || statuses["strats/websocket.go"] != StatusConvertedManual || statuses["docker-compose.yml"] != "" {
+		t.Fatalf("statuses: %v", statuses)
+	}
+	// a real run converts in place
+	_, _, exit = runMigrate(t, "--json", dir)
+	if exit != 1 {
+		t.Fatalf("exit %d, want 1", exit)
+	}
+	cfg, _ := os.ReadFile(filepath.Join(dir, "backtest.yml"))
+	for _, want := range []string{"markets:", "base_currency: USDT", "run_timeframes: [15m]", "bt_compat: v0.9"} {
+		if !strings.Contains(string(cfg), want) {
+			t.Fatalf("converted configuration lacks %q:\n%s", want, cfg)
+		}
+	}
+	for _, gone := range []string{"exchange:", "stake_currency", "kline_source", "bt_legacy_wallet_price"} {
+		if strings.Contains(string(cfg), gone) {
+			t.Fatalf("converted configuration still has %q:\n%s", gone, cfg)
+		}
+	}
+	if got, _ := os.ReadFile(filepath.Join(dir, "docker-compose.yml")); !bytes.Equal(got, before["docker-compose.yml"]) {
+		t.Fatal("an unrelated YAML file was rewritten")
+	}
+	// idempotent: a second run rewrites nothing
+	snapshot := map[string][]byte{}
+	for _, name := range []string{"strats/demo.go", "strats/websocket.go", "backtest.yml"} {
+		snapshot[name], _ = os.ReadFile(filepath.Join(dir, name))
+	}
+	raw, _, _ = runMigrate(t, "--json", dir)
+	rep2, _ := decodeReport(t, raw)
+	for _, f := range rep2.Files {
+		if f.Status == StatusConverted {
+			t.Fatalf("second run converted %s again", f.Path)
+		}
+	}
+	for name, want := range snapshot {
+		if got, _ := os.ReadFile(filepath.Join(dir, name)); !bytes.Equal(got, want) {
+			t.Fatalf("second run changed %s", name)
+		}
 	}
 }
 
-// A file that does not parse is listed under `failed`, the others are still migrated, and the exit status
-// reports the partial failure after the result was written.
+// --out leaves the inputs untouched and writes the converted tree; the exit status is 0 when nothing needs a human.
+func TestMigrateStrategyOutDir(t *testing.T) {
+	dir := writeMigrateProject(t)
+	if err := os.Remove(filepath.Join(dir, "strats/websocket.go")); err != nil {
+		t.Fatal(err)
+	}
+	orig, _ := os.ReadFile(filepath.Join(dir, "backtest.yml"))
+	out := filepath.Join(t.TempDir(), "new")
+	_, _, exit := runMigrate(t, "--json", "--out", out, dir)
+	if exit != 0 {
+		t.Fatalf("exit %d, want 0", exit)
+	}
+	if got, _ := os.ReadFile(filepath.Join(dir, "backtest.yml")); !bytes.Equal(got, orig) {
+		t.Fatal("--out modified the input")
+	}
+	for _, name := range []string{"strats/demo.go", "backtest.yml"} {
+		if _, err := os.Stat(filepath.Join(out, name)); err != nil {
+			t.Fatalf("missing %s in the output tree: %v", name, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(out, "docker-compose.yml")); err == nil {
+		t.Fatal("an unrelated YAML file was copied")
+	}
+	// --bt-compat never keeps the current defaults
+	out2 := filepath.Join(t.TempDir(), "never")
+	if _, _, exit = runMigrate(t, "--json", "--bt-compat", "never", "--out", out2, dir); exit != 0 {
+		t.Fatalf("exit %d", exit)
+	}
+	if cfg, _ := os.ReadFile(filepath.Join(out2, "backtest.yml")); strings.Contains(string(cfg), "bt_compat") {
+		t.Fatalf("--bt-compat never still added the preset:\n%s", cfg)
+	}
+}
+
+// A file that does not parse is listed as failed, the others are still converted, and the exit status is 1.
 func TestMigrateStrategyPartialFailure(t *testing.T) {
 	dir := t.TempDir()
 	good := "package p\n\nimport \"github.com/banbox/banbot/strat\"\n\nfunc f(s *strat.StratJob) { _ = s.Symbol }\n"
@@ -87,33 +207,99 @@ func TestMigrateStrategyPartialFailure(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, args := range [][]string{{"--json", dir}, {dir}} {
-		cmd := NewMigrateStrategy()
-		cmd.SilenceUsage = true
-		var stdout, stderr bytes.Buffer
-		cmd.SetOut(&stdout)
-		cmd.SetErr(&stderr)
-		cmd.SetArgs(args)
-		err := cmd.Execute()
-		var exit cmdkit.QueryExit
-		if !errors.As(err, &exit) || exit.Code != 1 {
-			t.Fatalf("%v: want exit status 1, got %v", args, err)
-		}
-		if args[0] == "--json" {
-			var env struct {
-				Data struct {
-					Failed []struct{ Path, Error string } `json:"failed"`
-					Files  []struct{ Path string }        `json:"files"`
-				} `json:"data"`
-			}
-			if jerr := json.Unmarshal(stdout.Bytes(), &env); jerr != nil || len(env.Data.Failed) != 1 || env.Data.Failed[0].Path != "bad.go" || len(env.Data.Files) != 1 {
-				t.Fatalf("bad report: %v %s", jerr, stdout.String())
-			}
-		} else if !strings.Contains(stderr.String(), "bad.go") {
-			t.Fatalf("failure not printed: %s", stderr.String())
-		}
+	raw, _, exit := runMigrate(t, "--json", dir)
+	if exit != 1 {
+		t.Fatalf("exit %d, want 1", exit)
+	}
+	rep, _ := decodeReport(t, raw)
+	if rep.Summary.Failed != 1 || rep.Summary.Converted != 1 || rep.Files[0].Path != "bad.go" || rep.Files[0].Status != StatusFailed {
+		t.Fatalf("report: %+v", rep.Summary)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "good.go"), []byte(good), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	stdout, stderr, exit := runMigrate(t, dir)
+	if exit != 1 || !strings.Contains(string(stderr), "bad.go") || !strings.Contains(string(stdout), "good.go") {
+		t.Fatalf("text output: exit %d\nstdout: %s\nstderr: %s", exit, stdout, stderr)
 	}
 	if b, _ := os.ReadFile(filepath.Join(dir, "good.go")); !strings.Contains(string(b), "s.Ins") {
 		t.Fatalf("good.go was not migrated:\n%s", b)
 	}
+}
+
+// --diff prints a unified diff and writes nothing; a nonexistent path is an invalid argument.
+func TestMigrateStrategyDiffAndArguments(t *testing.T) {
+	dir := writeMigrateProject(t)
+	orig, _ := os.ReadFile(filepath.Join(dir, "backtest.yml"))
+	stdout, _, _ := runMigrate(t, "--diff", filepath.Join(dir, "backtest.yml"))
+	text := string(stdout)
+	for _, want := range []string{"--- a/backtest.yml", "+++ b/backtest.yml", "-exchange:", "+markets:", "+bt_compat: v0.9"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("diff lacks %q:\n%s", want, text)
+		}
+	}
+	if got, _ := os.ReadFile(filepath.Join(dir, "backtest.yml")); !bytes.Equal(got, orig) {
+		t.Fatal("--diff wrote the file")
+	}
+	if _, _, exit := runMigrate(t, "--json", filepath.Join(dir, "missing")); exit != 2 {
+		t.Fatalf("missing path: exit %d, want 2", exit)
+	}
+	if _, _, exit := runMigrate(t, "--json", "--diff", dir); exit != 2 {
+		t.Fatalf("--diff with --json: exit %d, want 2", exit)
+	}
+}
+
+// Every key of the single removed-key table (config.UpgradeRemovedKeys, the table `tool config-upgrade` uses too) is
+// removed from a configuration given to migrate-strategy and reported as a `key-removed` site; the table cannot grow
+// a key this command does not convert.
+func TestMigrateStrategyConvertsEveryRemovedKey(t *testing.T) {
+	for path, reason := range config.UpgradeRemovedKeys {
+		t.Run(path, func(t *testing.T) {
+			segs := strings.Split(path, ".")
+			concrete := make([]string, len(segs))
+			for i, seg := range segs {
+				concrete[i] = strings.ReplaceAll(strings.TrimSuffix(seg, "[]"), "*", "m")
+			}
+			// nested mapping: a: {b: {c: 1}}; a `[]` segment becomes a one-element list
+			value := "1"
+			for i := len(segs) - 1; i >= 0; i-- {
+				if strings.HasSuffix(segs[i], "[]") {
+					value = "{" + concrete[i] + ": [" + value + "]}"
+				} else {
+					value = "{" + concrete[i] + ": " + value + "}"
+				}
+			}
+			dir := t.TempDir()
+			file := filepath.Join(dir, "c.yml")
+			// a top-level flow mapping line is a valid document body: key: value pairs only
+			text := "time_start: '20240101'\ntime_end: '20240201'\n" + rootPair(concrete[0], value)
+			if err := os.WriteFile(file, []byte(text), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			raw, _, _ := runMigrate(t, "--json", dir)
+			rep, _ := decodeReport(t, raw)
+			var found bool
+			for _, f := range rep.Files {
+				for _, site := range f.Sites {
+					if site.Rule == "key-removed" && site.Reason == reason && strings.HasPrefix(site.Key, concrete[0]) {
+						found = true
+					}
+				}
+			}
+			if !found {
+				t.Fatalf("%s: no key-removed site with the table's reason in %s", path, raw)
+			}
+			out, _ := os.ReadFile(file)
+			if strings.Contains(string(out), concrete[len(concrete)-1]+":") {
+				t.Fatalf("%s: still in the converted file:\n%s", path, out)
+			}
+		})
+	}
+}
+
+// rootPair renders `key: <value>` for the flow value built by the test above (the value's outermost mapping holds
+// the first path segment).
+func rootPair(first, value string) string {
+	inner := strings.TrimSuffix(strings.TrimPrefix(value, "{"+first+": "), "}")
+	return first + ": " + inner + "\n"
 }

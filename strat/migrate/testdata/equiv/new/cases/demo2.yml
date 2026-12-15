@@ -1,0 +1,24 @@
+# old (v0.9.7) backtest configuration of the equivalence case "demo2"
+markets:
+  crypto:
+    venue: binance
+    type: linear
+    kind: perp
+    quote: [USDT]
+venues:
+  binance:
+    market_snapshot: "@markets.json"
+    market_snapshot_sha256: aabf31642f81f9693917671aaebc56d208ac61e9581938036c06a22884ee257a
+base_currency: USDT
+time_start: '2024-02-05'
+time_end: '2024-02-14'
+wallet_amounts: {USDT: 100000}
+stake_amount: 200
+leverage: 1
+run_timeframes: [15m]
+run_policy: [{name: "eqv:demo2"}]
+bt_no_kline_download: true
+bt_strict: true
+pairs: ['BTC/USDT:USDT', 'ETH/USDT:USDT', 'SOL/USDT:USDT']
+# old-engine equivalence preset: the backtest reproduces v0.9.7; delete this key for the current defaults
+bt_compat: v0.9

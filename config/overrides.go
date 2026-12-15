@@ -103,10 +103,6 @@ func (c *Config) applyArguments(args *LoadOptions) {
 	if args.StakePct > 0 || args.ExplicitFlags["stake-pct"] {
 		c.StakePct = args.StakePct
 	}
-	// Parse TimeFrames field and populate RunTimeframes
-	if c.TimeFrames != "" && len(c.RunTimeframes) == 0 {
-		c.RunTimeframes = SplitTimeFrames(c.TimeFrames)
-	}
 	if len(args.TimeFrames) > 0 || args.ExplicitFlags["timeframes"] {
 		c.RunTimeframes = args.TimeFrames
 	}
