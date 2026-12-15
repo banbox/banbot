@@ -259,7 +259,6 @@ func TestOptInfoToPolPreservesSourcePolicy(t *testing.T) {
 	source := &config.RunPolicyConfig{
 		Name:          "Demo",
 		Filters:       []*config.CommonPairFilter{{Name: "VolumePairFilter", Items: map[string]interface{}{"limit": 12}}},
-		TimeFrames:    "1h,4h",
 		RunTimeframes: []string{"1h", "4h"},
 		RefineTF:      "15m",
 		MaxPair:       8,
