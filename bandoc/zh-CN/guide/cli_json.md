@@ -240,7 +240,7 @@
 
 ## `bot tool factor-analysis --json`
 
-`bot tool factor-analysis RUN_DIR --json` 输出单因子分析：每个策略、每个因子列、每个标签期限的 IC、Rank IC、五分位收益，以及最高分位的换手。它读取因子回测运行目录（`RUN_DIR` 或 `RUN_DIR/run`）里 `events.jsonl` 的 `evaluation` 事件，即运行时 `research.Evaluate` 对每个决策时点算出的截面结果，并用与 `run.json` 的 `Summary` 相同的累加器汇总，所以均值与 IR 与 `run.json` 一致。不连数据库、不重算因子。每个因子策略默认有一个以决策周期命名的标签（如 `1h`，收益期限等于决策间隔）；用 `research: {labels: []}` 关闭标签后没有评估事件，`strategies` 为空数组。不带 `StrategyID` 的旧 `events.jsonl` 按一个空 `strategy_id` 归组。
+`bot tool factor-analysis RUN_DIR --json` 输出单因子分析：每个策略、每个因子列、每个标签期限的 IC、Rank IC、五分位收益，以及最高分位的换手。它读取因子运行目录（`research --out` 或因子 `backtest --out` 的输出，按 `run-manifest.json` 定位 `events` 产物；没有清单的旧目录读 `RUN_DIR` 或 `RUN_DIR/run` 的 `events.jsonl`）里 `events.jsonl` 的 `evaluation` 事件，即运行时 `research.Evaluate` 对每个决策时点算出的截面结果，并用与 `run.json` 的 `Summary` 相同的累加器汇总，所以均值与 IR 与 `run.json` 一致。不连数据库、不重算因子。每个因子策略默认有一个以决策周期命名的标签（如 `1h`，收益期限等于决策间隔）；用 `research: {labels: []}` 关闭标签后没有评估事件，`strategies` 为空数组。不带 `StrategyID` 的旧 `events.jsonl` 按一个空 `strategy_id` 归组。
 
 ```json
 {"version":1,"data":{
@@ -305,6 +305,17 @@
 | `tool fin-rows --statement income\|balance\|cashflow\|valuation --sid N` | `statement table sid symbol as_of_ms items[]{period_end_ms period currency published_ms values{}} next`。一行是一个财期的一个发布版本；`published_ms` 是知晓时间：`--as-of-ms T` 只返回 `published_ms <= T` 的行，重述是同一 `period_end_ms` 的更晚一行，回测中读取基本面必须用它防止前视。`--pub-from-ms/--pub-to-ms`（`[from,to)`，不能与 `--as-of-ms` 同用）、`--end-from-ms/--end-to-ms`、`--period annual\|quarter\|ttm\|daily`、`--fields a,b`。`values` 按来源词典的单位与符号，未披露的字段不出现 |
 | `tool constituents --group index:000300.SH` | `group at_ms total items[]{sid symbol start_ms end_ms weight} next`。`--group` 必须是规范组 id（`index:`、`sector:体系:代码`、`flag:`），裸代码为 `invalid_arguments`，库里没有的组为 `not_found`。`--at-ms T` 返回 T 时刻的成员（区间 `[start,end)`：T 时纳入即成员，T 时剔除即非成员），缺省返回全部存储区间；`end_ms` 0 为仍是成员，`weight` 无则 `null`（小数，0.05 = 5%） |
 | `tool yield-curve --sid N` | `sid symbol standard_tenors[] items[]{time_ms available_ms tenors{}} next`。`sid` 是曲线品种（符号 `YC:<源>:<曲线>`，用 `tool symbols --q YC:` 查），`--start-ms/--end-ms` 半开窗口；`tenors` 为期限到收益率（小数），含全部披露的期限；`available_ms` 之前不可使用。非曲线品种为 `invalid_arguments`，品种不存在为 `not_found` |
+| `tool suggest-values --sid N --profile P`（或 `--market 标签`） | 一个已存品种的建议值，由其已存元数据、profile 的规则与最新已存收盘价推出（`--timeframe` 默认 `1d`，`--asof-ms` 用该时刻前已结束的最新 bar 定价，`--lots` 默认 10，用于钱包）。`note`、`sid symbol profile kind quote settle lots`、`inputs{multiplier inverse lot_qty min_qty min_notional margin_rate price price_bar_ms price_timeframe as_of_ms facts_pending}`、`items[]{name value currency formula reason}`：`lot_notional`（一手名义 = 手量 × 乘数 × 价；反向合约为面值 / 价）、`min_order_notional`（最小下单金额与一手中较大者）、`stake_amount`（同值：既是一手又不低于最小金额的最小单）、`lot_margin`（规则集给出的一手初始保证金）、`wallet`（`lots` × `lot_margin`）。这些是建议值，不是场所限制，也不是投资建议。推不出的项 `value` 为 `null` 并给 `reason`：`no_price`（as-of 及之前没有已存 bar）、`missing_multiplier`（期货/期权行未存乘数）、`missing_lot`、`missing_margin`、`missing_input`（依赖的项没有数值），绝不猜数。品种不存在为 `not_found`，profile 或市场未知为 `invalid_arguments`。金额以计价币计（反向合约为结算币），不折算成 `base_currency` |
+| `tool market-block` | 离线，不连库。由市场目录条目生成最小合法的 `markets.<标签>` 块：`--item FILE`（`tool markets --json` 的一条，`-` 读标准输入）或 `--label --profile --data --broker --type --asset --kind --quote --settle`。`data{schema_version item block yaml}`：`item` 为规范化后的条目，`block` 为块的树形，`yaml` 是可并入配置的 `markets:` 文档。数据与下单同一场所写 `venue`，否则写 `data`/`broker`；`profile` 与标签相同时省略；空过滤不输出。校验与配置加载器相同，被拒绝的条目返回 `invalid_market`，`details.issues[]{code field message severity}`。不带 `--json` 时直接输出 YAML |
+
+## 因子会话查询
+
+`bot factor-values` 与 `bot screen` 经与 `bot research` 相同的因子会话（权重模式、配置的存储宇宙）只读回放因子策略，不写运行目录。共用运行参数（`--config`、`--no-default`、`--datadir` 等）和 `--policy 名称`（配置里只有一个因子策略时可省略）。`--json` 输出下表的信封；错误码：`invalid_arguments`（缺参数、策略有歧义或不存在）、`invalid_expression`（`--spec` 有误）、`bounds_exceeded`（`details{bound limit got}`，`bound` 为 `sids`、`time_span` 或 `rows`）、`no_factor_policy`、`no_screen`、`no_decision`，以及常见的配置与数据库错误码。
+
+| 命令 | `data` 字段 |
+| --- | --- |
+| `factor-values --spec FILE --sid N... --from T --to T` | `schema_version`（1）、`policy`、`from_ms`、`to_ms`、`sids[]`、`symbols{sid: 符号}`、`missing_sids[]`（不在策略池内）、`columns[]`、`rows[]{time_ms sid column value validity}`（决策时刻、因子列及其有效性；无效时 `value` 为 `null`）。上限：100 个 sid、区间 3660 天（默认 400，`--max-days`）、20 万行（默认 2 万，`--max-rows`），超出为 `bounds_exceeded`。回放从 `--from` 往前留一个预热段，所以值与完整运行在该决策时写出的值（回放 panel）一致；截面列仍看整个池 |
+| `screen --asof T [--from T]` | `schema_version`（1）、`policy`、`as_of_ms`、`decision_time_ms`（不晚于 `--asof` 的最后一次决策，不看未来）、`steps[]{name kind expr remaining dropped invalid names[]{sid symbol}}`（`kind` 为 `candidates`、`filter`、`rank`；`invalid` 统计取值无效的品种，如未上市或已退市，过滤步会剔除它们）、`selected[]{sid symbol}`。不带 `--json` 时输出文本表。同一策略的运行在同一决策选出同一批品种（`events.jsonl` 里的 `screen-funnel` 诊断）。递归指标（`ema`）依赖回放起点：要逐位复现选股，用 `--from` 等于运行起点 |
 
 ## 离线目录
 

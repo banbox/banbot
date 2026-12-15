@@ -980,7 +980,7 @@ The tables below are generated from the configuration struct tags (`config/types
 | `id` | string |  |  | Unique strategy identity (explicit engine only). |
 | `account` | string |  |  | Account the policy trades on (explicit engine only). |
 | `capital_weight` | number |  | >= 0, <= 1 | Share of the account capital in [0,1] (explicit engine only), not an alias of stake_rate. |
-| `<factor keys>` | map | | | factor engine keys of an `engine: factor` policy, written flat beside the strategy fields: `archive`, `chunks`, `snapshot`, `combo`, `portfolio`, `decision`, `research`, `manifest`, `prices`, `funding_source`, `initial_nav`, `max_records`, `definition`, `expressions`, `option_expiry_source`, `terminal_settlement_source`, `pit_min_universe_ratio`, `pit_delist_penalty_bps`, `universe`, `rolling_universe` |
+| `<factor keys>` | map | | | factor engine keys of an `engine: factor` policy, written flat beside the strategy fields: `archive`, `chunks`, `snapshot`, `combo`, `portfolio`, `decision`, `research`, `manifest`, `prices`, `funding_source`, `initial_nav`, `max_records`, `definition`, `expressions`, `option_expiry_source`, `terminal_settlement_source`, `pit_min_universe_ratio`, `pit_delist_penalty_bps`, `universe`, `rolling_universe`, `screen` |
 
 #### `pairmgr`
 
@@ -1158,6 +1158,7 @@ The tables below are generated from the configuration struct tags (`config/types
 | `factor` | `pit_delist_penalty_bps` | Extra adverse cost in basis points of notional charged when a held instrument drops out of the point-in-time universe and is closed at its last mark; refunded if its data later resumes. 0 means 100, a negative value turns it off. |
 | `factor` | `universe` | Rolling liquidity universe: re-ranks the pairs candidate list by visible trading value at each reconstitution and trades only the top names. Cannot be combined with rolling_universe; can also be set under portfolio. |
 | `factor` | `rolling_universe` | Alias of universe, with identical keys and behavior. Setting both universe and rolling_universe is an error. |
+| `factor` | `screen` |  |
 | `expressions` | `schema_version` | Version of the expression spec format. Must be 1; any other value fails compilation. |
 | `expressions` | `timeframe` | Decision timeframe of the formulas (for example 1h). Must equal the strategy's run_timeframes; filled from it when omitted. |
 | `expressions` | `bindings` | Map of alias to data binding. Formulas read a raw field as field(alias, name), so each alias names a source, timeframe and sampling rule. |
@@ -1291,6 +1292,14 @@ The tables below are generated from the configuration struct tags (`config/types
 | `snapshot_universe` | `evaluation` | SIDs scored by research labels and IC evaluation, and written to the panel. The production assembly sets it equal to investable. |
 | `snapshot_universe` | `tracked` | SIDs whose quotes are followed for position monitoring even when not investable. Each needs a sid_map entry. |
 | `snapshot_universe` | `static` | true marks the membership as fixed, which the manifest flags as a survivorship-bias risk; it is ignored once a rolling universe is enabled. |
+| `screen` | `steps` |  |
+| `screen` | `rank` |  |
+| `screen` | `top` |  |
+| `screen` | `detail` |  |
+| `screen_step` | `name` |  |
+| `screen_step` | `expr` |  |
+| `screen_rank` | `expr` |  |
+| `screen_rank` | `order` |  |
 | `universe` | `mode` | rolling_liquid_top (alias liquid_top) ranks candidates by trailing quote volume and keeps the top_n; members (alias index_members) takes every eligible member of group without ranking; static turns the rolling universe off. Left empty, a config with top_n counts as rolling_liquid_top and one with only group or exclude_groups as members. |
 | `universe` | `top_n` | Number of names kept at each reconstitution, 1 to 10000. Required for rolling_liquid_top; must not be set with static. |
 | `universe` | `lookback_days` | Trailing window in days over which trading value is summed (the quote field, falling back to close times volume). Default 30; mutually exclusive with lookback_bars. |

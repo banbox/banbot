@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/factor/research"
 	"github.com/banbox/banbot/factor/runner"
 	fstore "github.com/banbox/banbot/factor/store"
 	"github.com/banbox/banbot/orm"
@@ -72,6 +73,10 @@ func TestUnifiedFactorYAMLCommandsAndOrdinaryBacktest(t *testing.T) {
 	}
 	if databases, _ := filepath.Glob(filepath.Join(dir, "*.db")); len(databases) > 0 {
 		t.Fatalf("ordinary factor replay created SQL: %v", databases)
+	}
+	manifest, err := research.ReadRunManifest(os.DirFS(outPath))
+	if err != nil || manifest.Command != "backtest" || manifest.Status != artifact.Status || manifest.Find(research.RoleResult) != "run.json" || manifest.Find(research.RoleStrategy) != "strategy-1.json" {
+		t.Fatalf("backtest run manifest = %+v err = %v", manifest, err)
 	}
 }
 

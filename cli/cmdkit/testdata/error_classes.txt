@@ -18,7 +18,10 @@ type config.BadParamError bad_config
 type config.Issue =config_rule
 type config.IssueList =config_rule
 type config.RunPlanError bad_config
+type entry.AmbiguousPolicyError internal
+type entry.BoundsError internal
 type entry.PlanError internal
+type entry.UnknownPolicyError internal
 type execution/account.SettleDeliveryError internal
 type execution/account.SettleProtocolError internal
 type execution/account.SettleWarning internal
@@ -64,6 +67,10 @@ var biz/orders.errInvalidFeeCorrection internal
 var biz/orders.errMissingFeeCorrection internal
 var biz/orders.errTSEntryRejected internal
 var cli/mcp.errNoToken internal
+var entry.ErrNoDecision internal
+var entry.ErrNoFactorPolicy internal
+var entry.ErrNoScreen internal
+var entry.ErrStopReplay internal
 var entry.errSeparateTimeSeriesOnly internal
 var entry/preflight.ErrPositionModeNoSession internal
 var entry/preflight.ErrUnknownAccount internal
@@ -125,6 +132,8 @@ var factor/core.ErrRoundExpired internal
 var factor/core.ErrRoundFrozen internal
 var factor/core.ErrRoundStale internal
 var factor/core.ErrSnapshotIncomplete internal
+var factor/research.ErrBadRunManifest internal
+var factor/research.ErrNoRunManifest internal
 var factor/runner.errLiveHistoryIC internal
 var internal/defs.ErrUnregisteredDefinition internal
 var internal/fsroot.ErrEscape invalid_path

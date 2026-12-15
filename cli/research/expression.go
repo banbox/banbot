@@ -42,6 +42,33 @@ func warningsOf(all []expr.Diagnostic) []expr.Diagnostic {
 	return out
 }
 
+// readExpressionSpec reads one standalone YAML expression spec (at most 1 MiB, one document, no unknown keys).
+func readExpressionSpec(path string) (expr.Spec, error) {
+	var spec expr.Spec
+	file, err := os.Open(path)
+	if err != nil {
+		return spec, err
+	}
+	defer file.Close()
+	raw, err := io.ReadAll(io.LimitReader(file, (1<<20)+1))
+	if err != nil {
+		return spec, err
+	}
+	if len(raw) > 1<<20 {
+		return spec, fmt.Errorf("expression spec exceeds 1 MiB")
+	}
+	decoder := yaml.NewDecoder(bytes.NewReader(raw))
+	decoder.KnownFields(true)
+	if err := decoder.Decode(&spec); err != nil {
+		return spec, err
+	}
+	var trailing any
+	if err := decoder.Decode(&trailing); err != io.EOF {
+		return spec, fmt.Errorf("expression spec must contain one YAML document")
+	}
+	return spec, nil
+}
+
 // These commands compile a standalone expression spec without opening market
 // data, execution accounts or a database. Research uses the normal factor command.
 func AddExpressionCommands(root *cobra.Command) {
@@ -71,27 +98,9 @@ func AddExpressionCommands(root *cobra.Command) {
 			if path == "" {
 				return nil, cmdkit.Fail("invalid_arguments", "--spec is required.")
 			}
-			file, err := os.Open(path)
+			spec, err := readExpressionSpec(path)
 			if err != nil {
 				return nil, err
-			}
-			defer file.Close()
-			raw, err := io.ReadAll(io.LimitReader(file, (1<<20)+1))
-			if err != nil {
-				return nil, err
-			}
-			if len(raw) > 1<<20 {
-				return nil, fmt.Errorf("expression spec exceeds 1 MiB")
-			}
-			decoder := yaml.NewDecoder(bytes.NewReader(raw))
-			decoder.KnownFields(true)
-			var spec expr.Spec
-			if err := decoder.Decode(&spec); err != nil {
-				return nil, err
-			}
-			var trailing any
-			if err := decoder.Decode(&trailing); err != io.EOF {
-				return nil, fmt.Errorf("expression spec must contain one YAML document")
 			}
 			plan, combo, err := runner.CompileDefinition(runner.Config{
 				DecisionConfig: runner.DecisionConfig{
