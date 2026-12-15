@@ -72,7 +72,7 @@ accounts:
 
 设了 `execution.hub_socket` 则改为连接独立运行的 `bot hub`（`hub: external`），账本与租约都在那个 Hub 里，机器人侧的 `store`、`sender_lease_dir` 不起作用。因子和混合运行始终需要外部 Hub。只有注册自定义 `live_provider` 的 prod/test 才在机器人进程内不经 Hub 建立账户。
 
-进程内承载的限制：账户只归该进程所有（同一账户上的另一个机器人必须使用外部 Hub），随机器人一起停止；恢复登记 `<数据目录>/execution/accounts.json` 由同一数据目录的所有进程共用、后写者覆盖，同一数据目录里并发的承载方可能丢失一条恢复记录（它只影响启动时“账户需要重新认证”的警告）。过去未写 `hub_socket`、靠默认 socket 连到 `bot hub` 的机器人，现在会承载自己的 Hub，在该 Hub 持有账户时以租约错误失败：要继续用它请写 `execution.hub_socket`。
+进程内承载的限制：账户只归该进程所有（同一账户上的另一个机器人必须使用外部 Hub），随机器人一起停止；恢复登记 `<数据目录>/execution/accounts.json` 由同一数据目录的所有进程共用：每次更新是在独占文件锁（`accounts.json.lock`）下读取、合并、原子改名写回，同一台机器上的多个 bot 不会互相丢失记录（它驱动启动时“账户需要重新认证”的警告）。`<数据目录>/execution/` 下的其余内容都按账户划分（账户键哈希命名的账本目录及其只创建一次的主机声明、发送租约、机器人日志），不同账户的进程互不共享；固定的 `spider_addr` 同一主机只能由一个进程承载。过去未写 `hub_socket`、靠默认 socket 连到 `bot hub` 的机器人，现在会承载自己的 Hub，在该 Hub 持有账户时以租约错误失败：要继续用它请写 `execution.hub_socket`。
 
 **多个机器人共用一个 Hub。**（指外部 Hub。）账户的宿主声明还记录 `position_mode` 与 `paper_funding`：与首次注册不同的机器人以基线不一致被拒绝（没有这两项的旧声明按 `oneway` 与 `venue-rate` 处理）。 Hub 账户的身份是（场所/类型/环境、账户名、结算币种）。两个机器人这三项都相同，就注册同一个 Hub 账户，后者作为附加机器人：要求不可变基线（`margin_rate`、风险上限、模拟现金）完全一致、品种是首个注册的子集、策略 ID 不同（或预算完全一致）。要相互隔离，给每个机器人一个不同的 `accounts.<名>`（`default`、`user` 只是普通名字，没有特殊含义，也不会互相冲突）或不同的策略 ID。受管模拟盘（开发端部署）与 `bot trade` 的 `dry_run` 走同一 Hub 路径，但受管模拟盘只复制运维基础配置写出的执行键（都不是必需的：声明与普通机器人一样推导，每个模拟账户交易其市场类型的品种，未写 `hub_socket` 时机器人在进程内承载 Hub），每个下单场所一个无凭据账户。
 
@@ -116,7 +116,7 @@ Hub 配置提供数据库、公共市场及发送租约。账户凭据来自机�
 
 **dry_run 的模拟成本。** 纯时序账户的模拟手续费取账户下单场所会话对应的 `venues.<场所 id>.fees.<市场 type>.taker`（可被该市场的 `options` 覆盖；同一账户经多个不同会话交易同一场所时启动报错），所有成交按该费率计；未配置时按 0 计并在启动时告警。成交价取实时盘口的买一/卖一（买入按卖一、卖出按买一），不再额外叠加滑点。含因子策略的账户使用策略自身的 `fee_rate` / `slippage_rate`。模拟成本是 dry_run 账户注册内容的一部分：修改费率后，已有的 dry_run 账本会因注册内容不一致而拒绝启动，需要清空该账户的 dry_run 账本（数据目录下 `execution/` 中对应账户的目录）后重新开始。
 
-- **时钟**：所有账户报价读取（行情流、内嵌报价、默认限价盘口）都容忍主机时钟比交易所慢 1 秒以内，此类盘口按接收时间观测；慢得更多时会拒绝盘口，账户注册失败，Hub 日志出现 `invalid or stale account depth timestamp`。请在 Hub 与机器人所在主机启用 NTP 等时间同步。
+- **时钟**：盘口带的是场所自己的时钟读数。场所提供时间端点时（Binance、Aster：banexg `ServerClockFetcher`），在一次请求前后测出主机与场所的偏差（每 5 分钟重测），先把盘口时间换算到主机时钟再判断，所以主机时钟比场所快或慢几秒都不影响；换算后仍比接收时间晚超过 1 秒、或比报价 TTL 更旧的盘口会被拒绝。SDK 因应答没有时间戳而自己盖章的盘口（Binance 现货）按主机时钟原样判断。没有时间端点的场所，主机时钟比它慢超过 1 秒时返回带类型的时钟错误，写明盘口领先的毫秒数与容忍值（`execution: venue book is N ms ahead of the host clock (tolerance 1000 ms) ...`），不再是笼统的过期时间戳文本；`tool check-account` 报告测得的 `clock_offset_ms`，超过 1 秒给出警告。请在主机启用 NTP 等时间同步。
 - **机器人只看到笼统错误**：机器人报 `hub operation failed; inspect account recovery state before retrying` 时，具体原因（可能含凭据信息，因此不回传）只写在 Hub 进程日志里，形如 `hub operation failed operation=... error=...`，请到 Hub 日志查看，而不是机器人输出。
 - **入场数量与最小下单量**：机器人把策略入场请求换算为下单步数。若请求给出下单数量（`Amount`），按数量计；否则按金额 `LegalCost`；两者都没有时，金额 = 策略资金 × 单笔比例 × `CostRate`（未设置按 1）。其中单笔比例为 `stake_pct / 100`；`stake_pct` 为 0 时取 `stake_amount ÷ 策略资金`，策略资金为账户初始净值乘该策略的 `capital_weight`。金额再按“数量步长 × 合约面值 × 参考价”折成步数（向下取整）。步数小于 `min_steps`、名义额小于 `min_notional`，或超过该策略的 `strategy_gross_limit` 时，该入场被丢弃，机器人记录告警 `entry rejected: size below the tradable minimum or above the strategy allowance` 并继续运行。出现此告警时请调大 `stake_pct`/`stake_amount`、策略资本或请求金额。Hub 净额后实际要下的差额低于交易所最小值时同样被拒绝并丢弃，不会重发。
 - **入场被拒绝时**：默认 Hub 路径下，账户 owner 拒绝的新入场（限价不在价格 tick 上、超出策略或账户的敞口/保证金预算、现货品种做空、同一策略同一计划内方向相反的开仓或翻转、账户未就绪 `account_not_ready`、入场信号已过期 `stale_entry`）会被丢弃并记告警 `hub rejected an entry; it is dropped, not retried`，机器人继续运行，账户不会因被拒的入场而冻结，该入场也不占用当根 bar 的开单名额。网格或多 lot 策略中，同一策略的反向入场可能在止损（减仓）之后晚一个 tick 才下，减仓总是先执行。已被接受、仍在挂单中的入场若之后在账户自主推进时被拒，会被 owner 终止（审计中记录拒绝原因）而不是冻结账户。退出、改单和保护变更被拒不会被丢弃，仍使机器人报错停止，以免持仓无人管理。

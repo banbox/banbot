@@ -129,6 +129,7 @@
 | `status`、`reason` | 该类型的 `passed`、`failed` 或 `skipped`；跳过原因为 `market_type_not_offered` |
 | `position_mode`、`account_mode`、`margin_mode` | 场所报告的模式（`oneway`/`hedge`；`margin_mode` 为 `cross`/`isolated`/`mixed`）；场所未报告则省略 |
 | `trade_allowed`、`withdraw_allowed`、`ip_any` | 场所报告的权限；未报告则省略（未知不是 false） |
+| `clock_offset_ms` | 场所时钟减主机时钟（毫秒），在对场所时间端点的一次请求前后测得；场所没有时间端点则省略。超过 1000 毫秒会增加一条警告（新增字段，`schema_version` 仍为 3） |
 | `summary` | 与启动日志相同的一行摘要 |
 | `errors[]`、`warnings[]` | 已脱敏的单行文本：配置里所有凭据值与连接串被遮蔽，不含调用栈 |
 

@@ -828,7 +828,7 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 ### 4.4 Hub 守护进程 `hub`（别名 `spider`）
 1. `runHubWith`（`entry/hub.go`）→ `openExplicitEntrySession` → `publicHubSnapshot`：仅允许 `prod`/`dry_run`，要求配置了 `markets`，清空 `accounts`、`venues`、各市场的 `options` 与 `run_policy`。守卫：`TestHubPublicSnapshotDoesNotInheritPrivateAccounts`（`entry/hub_test.go`）。
 2. 以 Data 模式创建公共 Runtime，`identityRuntime` 把“场所 id + 市场类型”映射到该 Runtime 的市场视图或派生的子数据 Runtime。
-3. `hub.NewHubWithRecovery` 恢复账户状态（`<datadir>/execution/accounts.json`），`ListenHubUnix` 监听私有 socket（`--execution-socket`，默认 `<datadir>/execution/hub.sock`），`feeds.start` 接入 spider 的闭合 K 线事件。
+3. `hub.NewHubWithRecovery` 恢复账户状态（`<datadir>/execution/accounts.json`；同一数据目录的多个进程共用该文件，更新在 `accounts.json.lock` 的独占文件锁下读取、合并、原子改名写回，不丢别的进程的记录），`ListenHubUnix` 监听私有 socket（`--execution-socket`，默认 `<datadir>/execution/hub.sock`），`feeds.start` 接入 spider 的闭合 K 线事件。
 4. `spider.RunLiveSpider` 对外提供行情（`spider_addr`，默认 `127.0.0.1:6789`）。`RunForever` 阻塞在 Accept；运行时 context 取消（`cli/cli.go` 的 `installSignalHandler` 捕获 SIGINT/SIGTERM）时由 `context.AfterFunc` 调用 `spider.Stop`，进程才会退出；退出时 `HubServer.Close` 删除私有 socket。`trade` 经同一信号处理器取消 context。
 
 ### 4.5 超参优化 `optimize` / `bt-opt`

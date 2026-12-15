@@ -129,6 +129,7 @@ Exit status as `validate-config`: `0` all passed (skipped accounts or types do n
 | `status`, `reason` | `passed`, `failed` or `skipped` for the type; the skip reason is `market_type_not_offered` |
 | `position_mode`, `account_mode`, `margin_mode` | Modes the venue reports (`oneway`/`hedge`; `margin_mode` is `cross`/`isolated`/`mixed`); omitted when the venue does not report them |
 | `trade_allowed`, `withdraw_allowed`, `ip_any` | Permissions the venue reports; omitted when not reported (unknown is not false) |
+| `clock_offset_ms` | Venue clock minus host clock in milliseconds, measured around one request to the venue's time endpoint; omitted when the venue offers none. Beyond 1000 ms a warning is added (additive field, `schema_version` stays 3) |
 | `summary` | The one-line summary of the start-up log |
 | `errors[]`, `warnings[]` | Redacted single-line texts: every credential value of the configuration and connection strings are masked, no call stacks |
 
