@@ -3,6 +3,7 @@ package entry
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
@@ -111,7 +112,7 @@ func (e *LiveEnv) startInProcessHub(ctx context.Context, onExit func(error)) (*i
 		session.close()
 		h.mu.Lock()
 		if serveErr != nil {
-			h.result = serveErr
+			h.result = fmt.Errorf("%w", serveErr)
 		}
 		stopping := h.stopping
 		result := h.result

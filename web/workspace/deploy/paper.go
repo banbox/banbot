@@ -466,17 +466,7 @@ func managedConfig(spec *config.Spec, base, source *config.Config, draft *Draft)
 	factories := strat.SnapshotStrategyFactories()
 	owned := make(map[string]map[string]bool, len(plan.Accounts))
 	for _, name := range plan.Accounts {
-		owned[name] = instrumentIDs(perAccount[name]["instruments"])
-		if len(owned[name]) == 0 {
-			// no declared instruments: the robot derives them from the pairs of the account's market type
-			for _, pair := range append(slices.Clone(source.Pairs), policyPairs(source)...) {
-				for _, market := range plan.Markets {
-					if market.Account == name && config.SymbolFitsMarketType(pair, market.Type) {
-						owned[name][pair] = true
-					}
-				}
-			}
-		}
+		owned[name] = ownedPairs(perAccount[name], name, source, plan)
 	}
 	for _, policy := range source.Policies {
 		if !policy.IsEngine(config.EngineTimeSeries) || factories[policy.Name] == nil {
@@ -844,4 +834,21 @@ func policyPairs(source *config.Config) []string {
 		pairs = append(pairs, policy.Pairs...)
 	}
 	return pairs
+}
+
+// ownedPairs are the pairs of one paper account: the declared `execution.instruments`, else (they are derived at
+// start) the pairs of the source that fit the market type of the account.
+func ownedPairs(declared map[string]any, account string, source *config.Config, plan Plan) map[string]bool {
+	owned := instrumentIDs(declared["instruments"])
+	if len(owned) > 0 {
+		return owned
+	}
+	for _, pair := range append(slices.Clone(source.Pairs), policyPairs(source)...) {
+		for _, market := range plan.Markets {
+			if market.Account == account && config.SymbolFitsMarketType(pair, market.Type) {
+				owned[pair] = true
+			}
+		}
+	}
+	return owned
 }
