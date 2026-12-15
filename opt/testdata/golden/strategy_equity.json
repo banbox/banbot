@@ -1,0 +1,68 @@
+{
+  "schema_version": 1,
+  "currency": "USDT",
+  "initial": 1000,
+  "dates": [
+    1700006400000,
+    1700092800000,
+    1700179200000,
+    1700265600000
+  ],
+  "equity": [
+    1000,
+    1017,
+    1011,
+    1011
+  ],
+  "strategies": {
+    "series": {
+      "carry": [
+        0,
+        0,
+        -6,
+        -6
+      ],
+      "revert": [
+        0,
+        2,
+        2,
+        2
+      ],
+      "trend": [
+        0,
+        10,
+        10,
+        10
+      ]
+    },
+    "unattributed": [
+      0,
+      5,
+      5,
+      5
+    ]
+  },
+  "markets": {
+    "series": {
+      "cn_stock": [
+        0,
+        2,
+        2,
+        2
+      ],
+      "crypto_main": [
+        0,
+        10,
+        4,
+        4
+      ]
+    },
+    "unattributed": [
+      0,
+      5,
+      5,
+      5
+    ]
+  },
+  "sum_rule": "equity[i] = initial + sum(strategies.series[*][i]) + strategies.unattributed[i] = initial + sum(markets.series[*][i]) + markets.unattributed[i]"
+}

@@ -150,6 +150,7 @@
 | `biz/trader/account_run.go` | 每 bar 的账户快照 `accountRunSet`：按名称排序的 `[]accountRun`（账户键、实际账户名、配置、`*Account`、订单管理器、`BarObserver`、未平订单 map 与锁）加全部已登记管理器 `[]managerRun`；`runtimeAccountRuns` 只比较版本（`TradingState.Version`、`OrderState.OpenGeneration`、账户数、`AccountsRenamed`、默认账户，且快照属于同一 Runtime 的任一 `RuntimeDeps` 视图）并在变化时重建，经 `TradingState.SetSnapshot` 缓存；账户名取自 `AccountBook` |
 | `biz/trader/account_metrics.go` | 账户实时权益、可用余额与峰值回撤读取：唯一入口 `Account.Metrics()`——`runtimeValuation` 在构造 `Account` 时按执行组合选出估值来源（`sharedValuation`：借用账户账本；`hubValuation`：`HubAccountReader`；无则 `VenueBalances`/`AccountLedger` 钱包），注入 `engine.State` 并在非预热 K 线推进时更新账户 HWM；`runtimeAccountFor` 解出账户 |
 | `biz/trader/determinism.go`、`bar_gap.go`、`job_orders.go`、`backtest_lifecycle.go` | Trader 侧：收盘 bar 的有序未平订单、K 线空洞守卫与退市清扫的账户遍历、订单处理器绑定、纯时序回测的订单生命周期采集 `ObserveLocalBacktestOrders` |
+| `biz/trader/strategy_equity.go` | 实盘/模拟账户的分策略、分市场日净值读取：`ReadStrategyEquity`（库读取）与纯函数 `BuildStrategyEquity`，见「实盘权益曲线」 |
 | `biz/trader/equity_curve.go` | 实盘权益曲线：`CollectEquityInputs`（本 bot 订单净盈亏 + 账户权益读数）与 `EquityRecorder`（逐账户定时写 `equity_snapshot`），见「实盘权益曲线」 |
 | `biz/trader/bt_baseline_test.go` | 回测引擎基准：合成行情下走完整 Trader→策略→订单管理→钱包路径；`TestBacktestBaselineGolden` 对比 `testdata/bt_baseline` 的订单明细与权益曲线（数值相对容差 1e-7，`BANBOT_UPDATE_BASELINE=1` 重建），`BenchmarkBacktestBaseline` 度量同一负载。改动回测撮合或记账必须保持其通过 |
 | `biz/trader/session_market_bench_test.go` | 会话市场每根 bar 成本基准：50 个 A 股式品种（上海双时段、手数 100、T+1、`limit_up/limit_down` 列、首个品种一次 2 拆 1）每品种一个 `data.SeriesFeeder`，`examples:ma_cross`；`BenchmarkSessionMarketDaily`（250 日×50）、`BenchmarkSessionMarket1m`（4 日×240 分×50），自带 `ns/bar`，与加密基线（`BenchmarkBacktestBaseline`，6 个永续）对照；`TestSessionMarketWorkload` 保证负载有成交 |
@@ -506,6 +507,7 @@ K 线延迟监控只在交易时段内告警：时段日历品种的收数进度
 - 记录：`runtime.StartExecutionRobotCrons` 创建 `trader.EquityRecorder`，启动后立即异步记一次，之后 cron `20 */5 * * * *` 每 5 分钟一次，停机时（`registerShutdownStop`）再记一次（不触发钱包同步）。记录器时间戳只用传入时钟或运行时时钟（二者皆无则构造 panic），读写使用运行时 ctx 的 `WithoutCancel`（停机终态记录不被取消）。记录器对多账户逐个记录，相互独立，失败只记日志。
 - 保留：每个任务至少每小时（记录时顺带）清理一次，14 天内保留全部，更早的每小时只留第一条，超过 2 年的删除；清理幂等。
 - 读取见 [08](08_entry_opt_web_rpc.md)「实盘 API」的 `GET /api/bot/equity_curve`。
+- 分策略/分市场日净值：`trader.ReadStrategyEquity(ctx, conn, taskID, StrategyEquityArgs)` 返回与回测 `detail.json.strategyEquity` 同形的 `metrics.StrategyEquity`（形状见 [08](08_entry_opt_web_rpc.md)）。日网格取 `equity_snapshot` 的 UTC 日（每天取不晚于日末的最后一行，当前未完日取其最后一行，`NowMS>0` 再追加实时点：权益 = 曲线基数 + `NowBotPnL`），权益是 bot 曲线的 `bot_equity`，`initial` 是曲线基数；贡献由 `orm` 里该任务的全部订单算：已平仓订单自平仓时刻起计入其 `Profit`（精确），日末仍持仓的订单取 `StrategyEquityArgs.OpenValue(order, 日末)`，实时点取订单当前 `Profit`（与 bot 曲线同口径）。快照不存逐单估值，没有 `OpenValue` 时过去某日的持仓盈亏只知总额（`bot_equity - initial - 已平仓利润`）：该日所有持仓订单属同一策略（或同一市场）则整额归它，否则留在 `unattributed`。故该读取对已平仓部分精确，持仓部分是否近似取决于 `OpenValue`；和不变式始终精确。序列是订单 `Profit` 之和（与 bot 曲线一样不做汇率换算，一个账户一种币）。读取不重读 K 线。
 
 ### 12. live 外壳生命周期（runtime/live_shell.go）
 

@@ -108,10 +108,14 @@ type BTResult struct {
 	// DailyUlcer holds DailyEquity (052: [UTC day end ms, equity], every day, never decimated) and the Ulcer state.
 	metrics.DailyUlcer
 	DetailExtras
-	stateMu   sync.Mutex // serialises the feed goroutine (logState/applyLiquidation) with Collect (status-dump timer)
-	CalcDiff  float64    `json:"calcDiff"`
-	Stability float64    `json:"stability"`
-	HitSlTp   int        `json:"hitSlTp"`
+	// StrategyEquity is the daily contribution of each strategy and market to dailyEquity (metrics.StrategyEquity):
+	// absent in a file written before it existed.
+	StrategyEquity *metrics.StrategyEquity `json:"strategyEquity,omitempty"`
+	stratEq        *strategyEquityTracker
+	stateMu        sync.Mutex // serialises the feed goroutine (logState/applyLiquidation) with Collect (status-dump timer)
+	CalcDiff       float64    `json:"calcDiff"`
+	Stability      float64    `json:"stability"`
+	HitSlTp        int        `json:"hitSlTp"`
 	// Liquidation contract (BtFeatureLevel 10): present only when the account was liquidated (wallet BOMB with
 	// charge_on_bomb off). Equity is 0 from LiquidatedAtMS to the end of the run window.
 	Liquidated       bool   `json:"liquidated,omitempty"`
@@ -394,6 +398,7 @@ func (r *BTResult) collect() *errs.Error {
 		r.SharpeRatio, r.SortinoRatio = sharpe, sortino
 	}
 	r.collectUlcer()
+	r.collectStrategyEquity()
 	r.CalcDiff = math.Abs((r.FinBalance-r.TotProfit)/r.TotalInvest - 1)
 	if deps := r.reportRuntimeDeps(); deps != nil && deps.Config != nil && deps.Config.View().LegacyStability() {
 		r.Stability = stats.CalcAssetStabilityScoreV09(r.Plots.Real, 0)
