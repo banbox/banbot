@@ -831,7 +831,7 @@ The tables below are generated from the configuration struct tags (`config/types
 | `max_open_orders` | integer |  | >= 0 | Global maximum number of open orders; 0 = unlimited. |
 | `max_simul_open` | integer |  | >= 0 | Maximum number of orders opened on one bar at the same time. |
 | `order_guard` | map |  |  | Live order-submission safety policy of every execution account; zero fields take the defaults. |
-| `wallet_amounts` | map |  |  | Backtest wallet balances keyed by currency code. |
+| `wallet_amounts` | map |  |  | Wallet balances keyed by currency code: the initial funds of a backtest or dry_run; in prod and test the capital allocated to the bot in each settlement currency (not the account balance; an account takes the amount of its own settlement currency, accounts.&lt;name>.wallet_amounts overrides it per account). |
 | `fx_rates` | map |  |  | Fixed conversion rates "FROM/TO": rate (1 FROM = rate TO) for pairs no stored price series covers. |
 | `draw_balance_over` | number |  | >= 0 | Backtest: the part of the balance above this value is withdrawn and no longer traded; 0 = off. |
 | `fatal_stop` | map |  |  | Global stop-loss: when the loss over a period reaches the limit, entering is forbidden (key: minutes, value: loss rate). |
@@ -905,6 +905,7 @@ The tables below are generated from the configuration struct tags (`config/types
 | `leverage` | number |  | >= 0 | Leverage of this account, overriding the top-level leverage; 0 = use the top-level value. Only margined (contract) markets use it, and venues with fixed leverage impose their own. |
 | `margin_mode` | string |  |  | Overrides the root margin_mode for this account. |
 | `position_mode` | string |  |  | Position mode of the exchange account the bot trades in: oneway (default; a hedge account fails the start), hedge (the account must be in hedge mode; long and short lots map to the two sides) or auto (whatever mode the account is in). Switching the account is an explicit action (Dashboard, or tool position-mode with the bot stopped), never automatic; the venue needs no positions and no open orders. |
+| `wallet_amounts` | map |  |  | Capital of this account per currency (the amount of the bot's budget allocated to it), overriding the top-level wallet_amounts for the currencies it lists. Required in prod and test when several accounts settle in one currency: the top-level amount is then not split between them. |
 | `max_pair` | integer |  | >= 0 | Maximum number of pairs traded at the same time. |
 | `max_open_orders` | integer |  | >= 0 | Maximum number of open orders of the account. |
 | `rpc_channels` | list |  |  | Notification channels bound to the account. |

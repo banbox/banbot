@@ -80,6 +80,7 @@ var entry/preflight.ErrPositionModeNoSession internal
 var entry/preflight.ErrUnknownAccount internal
 var entry/preflight.ErrUnknownMarketType internal
 var execution/account.ErrAccountQuoteNotVisible internal
+var execution/account.ErrCapitalExceedsBalance low_funds
 var execution/account.ErrHubOperationFailed internal
 var execution/account.ErrHubRequestFailed internal
 var execution/account.ErrOrderLifecycleLimit internal

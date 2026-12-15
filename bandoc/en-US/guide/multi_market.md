@@ -142,7 +142,7 @@ markets:
 - Coin-margined markets (`type: inverse`): positions are margined and settled in the settle coin (for example `BTC`) and the ledger books cash in it (the key of `wallet_amounts` is `BTC`), while `quote` (for example `USD`) is only the pricing currency and does not say which currency equity is expressed in, so `base_currency` must be written. With the settle coin (`BTC`) stake amounts, wallets and equity are in coins; with `USD`/`USDT` they are converted at the pair price, taken from an instrument that quotes the pair (the contract's own `BTC/USD` price) or from `fx_rates`; a missing rate is `fx_unavailable` (see the FX convention).
 - `fx_rates` are fixed conversion rates, written `"FROM/TO": rate`: 1 FROM is worth that many TO; the opposite direction is the reciprocal. They are meant for pairs no price series covers (e.g. treating `USDT` as 1 `USD`); other pairs use the latest price of an instrument quoting the pair.
 - A missing rate is never counted as 0: the affected orders are rejected (`EvtOrderRejected`, reason `fx_unavailable`; `value_unavailable` when the account cannot be valued) and the account value is reported as unavailable.
-- `wallet_amounts` is the starting capital of backtests and `dry_run`: keys are currency codes, values the starting balance in that currency.
+- `wallet_amounts` is the starting capital of backtests and `dry_run`: keys are currency codes, values the starting balance in that currency. In `prod`/`test` it is the capital allocated to the robot and every account takes the amount of its own settlement currency; how the venue session of an account decides its instruments, settlement currency and capital is described in [Shared accounts and Hub](./execution.md).
 
 ```yaml
 base_currency: USD
@@ -238,7 +238,7 @@ run_policy:
   - {name: MyStrategy, run_timeframes: [1h]}
 ```
 
-`prod` on several venues: one account with credentials per venue (`env: test` is the same, with the credentials under `test`):
+`prod` on several venues: one account with credentials per venue (`env: test` is the same, with the credentials under `test`). Accounts that settle in the same currency each write their own `wallet_amounts` (the root amount is not split between accounts; sharing it is `execution_capital_shared`):
 
 ```yaml
 # bind-example: multi-venue-prod
@@ -248,8 +248,8 @@ markets:
   bn: {venue: binance, type: linear, profile: crypto}
   by: {venue: bybit, type: linear, profile: crypto}
 accounts:
-  bn: {venue: binance, prod: {api_key: "${BINANCE_KEY}", api_secret: "${BINANCE_SECRET}"}}
-  by: {venue: bybit, prod: {api_key: "${BYBIT_KEY}", api_secret: "${BYBIT_SECRET}"}}
+  bn: {venue: binance, wallet_amounts: {USDT: 3000}, prod: {api_key: "${BINANCE_KEY}", api_secret: "${BINANCE_SECRET}"}}
+  by: {venue: bybit, wallet_amounts: {USDT: 3000}, prod: {api_key: "${BYBIT_KEY}", api_secret: "${BYBIT_SECRET}"}}
 run_policy:
   - {name: MyStrategy, run_timeframes: [1h]}
 ```
@@ -264,8 +264,8 @@ markets:
   spot: {venue: binance, type: spot, profile: crypto}
   perp: {venue: binance, type: linear, profile: crypto}
 accounts:
-  spot: {market_type: spot, prod: {api_key: "${BINANCE_KEY}", api_secret: "${BINANCE_SECRET}"}}
-  perp: {market_type: linear, prod: {api_key: "${BINANCE_KEY}", api_secret: "${BINANCE_SECRET}"}}
+  spot: {market_type: spot, wallet_amounts: {USDT: 3000}, prod: {api_key: "${BINANCE_KEY}", api_secret: "${BINANCE_SECRET}"}}
+  perp: {market_type: linear, wallet_amounts: {USDT: 3000}, prod: {api_key: "${BINANCE_KEY}", api_secret: "${BINANCE_SECRET}"}}
 run_policy:
   - {name: MyStrategy, run_timeframes: [1h]}
 ```

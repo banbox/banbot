@@ -71,8 +71,9 @@ func bindSample(env, markets, accounts, policies string) string {
 const (
 	bindTwoVenues = "  bn: {venue: binance, type: linear, profile: crypto}\n  by: {venue: bybit, type: linear, profile: crypto}\n"
 	bindSameVenue = "  spot: {venue: binance, type: spot, profile: crypto}\n  perp: {venue: binance, type: linear, profile: crypto}\n"
-	bindCreds     = ", prod: {api_key: " + secretSentinel + ", api_secret: " + secretSentinel + "}"
-	bindPolicy    = "  - {name: S, run_timeframes: [1h]}\n"
+	// the capital of every prod account is its own: the top-level amount is one budget that is never split
+	bindCreds  = ", wallet_amounts: {USDT: 400}, prod: {api_key: " + secretSentinel + ", api_secret: " + secretSentinel + "}"
+	bindPolicy = "  - {name: S, run_timeframes: [1h]}\n"
 )
 
 func bindPolicies(accounts ...string) string {

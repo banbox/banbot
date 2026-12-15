@@ -10,6 +10,7 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/internal/fsroot"
 	"github.com/banbox/banbot/orm"
@@ -167,6 +168,8 @@ func typedCode(err error) (code, detail string) {
 			return "bad_config", ""
 		}
 		return "db_conn_failed", ""
+	case errors.Is(err, account.ErrCapitalExceedsBalance):
+		return "low_funds", "capital_exceeds_balance"
 	case errors.Is(err, ledger.ErrUnsupported): // also *ledger.UnsupportedError
 		return "not_supported", ""
 	case errors.Is(err, fsroot.ErrEscape):

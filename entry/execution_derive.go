@@ -3,15 +3,12 @@ package entry
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"math"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
-	"sort"
-	"strings"
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
@@ -34,6 +31,8 @@ const (
 	CodeExecutionSettlementAmbiguous = "execution_settlement_ambiguous"
 	// CodeExecutionCapitalMissing: wallet_amounts has no positive amount in the settlement currency.
 	CodeExecutionCapitalMissing = "execution_capital_missing"
+	// CodeExecutionCapitalShared: two real accounts settle in one currency and both inherit the top-level wallet_amounts.
+	CodeExecutionCapitalShared = "execution_capital_shared"
 	// CodeExecutionLeverageInvalid: the declared leverage is not a whole number in [1, 125].
 	CodeExecutionLeverageInvalid = "execution_leverage_invalid"
 	// CodeExecutionMarginRateInvalid: margin_rate is outside (0, 1] or below 1/leverage.
@@ -99,8 +98,16 @@ type tsExecutionDecl struct {
 	// Sources maps every effective key (store, sender_lease_dir, margin_rate, max_account_margin, max_virtual_gross,
 	// strategy_gross_limit, instruments, funding_policy) to SourceConfig or SourceDerived.
 	Sources map[string]string
-	// Pairs are the symbols that name derived instruments' scope: the account's pairs, sorted.
+	// Pairs are the symbols that name derived instruments' scope: the pairs of the account's policies that belong to
+	// the markets of its venue session (config.AccountPairs), sorted.
 	Pairs []string
+	// Markets are the labels of the markets of the account's venue session (config.BindAccount); nil when the
+	// binding does not resolve (reported by the account binding check itself).
+	Markets []string
+	// CapitalOwn reports whether the capital is written under accounts.<name>.wallet_amounts.
+	CapitalOwn bool
+	// pairLabels maps a derived symbol to the markets of the session that can hold it.
+	pairLabels map[string][]string
 }
 
 // resolveTSExecution computes the effective execution declaration of one time-series account. It is pure: no
@@ -141,6 +148,9 @@ func resolveTSExecution(spec *config.Spec, u *config.Config, account string) (*t
 		add(CodeExecutionKeyUnsupported, at("paper_fill_model"), "time-series execution: account %s: paper_fill_model is a replay setting and not used by a live account", account)
 	}
 
+	if binding, issue := u.BindAccount(account); issue == nil {
+		d.Markets = binding.Labels
+	}
 	d.resolveInstruments(u, account, at, add)
 	d.resolveCapital(u, account, add)
 	d.resolveRisk(u, account, at, explicit, add)
@@ -152,33 +162,17 @@ func resolveTSExecution(spec *config.Spec, u *config.Config, account string) (*t
 	return d, issues
 }
 
-// accountPairs are the pairs the account's time-series policies trade: the top-level pairs and the pairs of its
-// policies (the same set the account's bridge binds), sorted and unique.
-func accountPairs(u *config.Config, account string) []string {
-	pairs := slices.Clone(u.Pairs)
-	for _, policy := range u.Policies {
-		if policy.Engine == config.EngineTimeSeries && mixedLivePolicyAccount(u, policy, account) {
-			pairs = append(pairs, policy.Pairs...)
-		}
-	}
-	for i := range pairs {
-		pairs[i] = strings.TrimSpace(pairs[i])
-	}
-	pairs = slices.DeleteFunc(pairs, func(p string) bool { return p == "" })
-	sort.Strings(pairs)
-	pairs = slices.Compact(pairs)
-	// an account drives one venue session (BindAccount): of the shared pair list it trades the pairs of its market type
-	if binding, issue := u.BindAccount(account); issue == nil {
-		pairs = slices.DeleteFunc(pairs, func(p string) bool { return !config.SymbolFitsMarketType(p, binding.Type) })
-	}
-	return pairs
-}
-
 // resolveInstruments merges the explicit `execution.instruments` with the pairs: a pair no explicit entry names
 // becomes a name-only declaration (units from the venue metadata at start, like `{id: <symbol>}`).
 func (d *tsExecutionDecl) resolveInstruments(u *config.Config, account string, at func(string) string, add func(code, field, format string, args ...any)) {
 	e := &d.Execution
-	d.Pairs = accountPairs(u, account)
+	pairs := u.AccountPairs(account)
+	d.Pairs = make([]string, len(pairs))
+	d.pairLabels = make(map[string][]string, len(pairs))
+	for i, pair := range pairs {
+		d.Pairs[i] = pair.Symbol
+		d.pairLabels[pair.Symbol] = pair.Labels
+	}
 	named := map[string]bool{}
 	sids := make([]int32, 0, len(e.Instruments))
 	for sid := range e.Instruments {
@@ -186,6 +180,7 @@ func (d *tsExecutionDecl) resolveInstruments(u *config.Config, account string, a
 	}
 	slices.Sort(sids)
 	explicitUnits := map[int32]ledger.Instrument{}
+	_, perAccount := u.AccountExecution[account]["instruments"]
 	for _, sid := range sids {
 		unit := e.Instruments[sid]
 		if sid <= 0 || unit.ID == "" {
@@ -197,6 +192,11 @@ func (d *tsExecutionDecl) resolveInstruments(u *config.Config, account string, a
 				add(CodeExecutionInstrumentInvalid, fmt.Sprintf("%s.%d", at("instruments"), sid), "time-series execution: account %s: %s", account, err.Error())
 				continue
 			}
+		}
+		if !perAccount && !d.mayHold(u, unit.ID) {
+			// the top-level execution.instruments is one list for every account: of it an account keeps the instruments
+			// of its own venue session (write accounts.<name>.instruments to name its own without that test)
+			continue
 		}
 		explicitUnits[sid] = unit
 		named[unit.ID] = true
@@ -227,7 +227,21 @@ func (d *tsExecutionDecl) resolveInstruments(u *config.Config, account string, a
 	}
 }
 
-// resolveCapital fixes the settlement currency and the capital in it.
+// mayHold reports whether a market of the account's venue session can list the symbol (an account whose binding does
+// not resolve keeps every symbol; the binding check reports it).
+func (d *tsExecutionDecl) mayHold(u *config.Config, symbol string) bool {
+	if len(d.Markets) == 0 {
+		return true
+	}
+	_, symbol = u.SplitPairName(symbol)
+	return slices.ContainsFunc(d.Markets, func(label string) bool { return u.Markets[label].MayHold(label, symbol) })
+}
+
+// resolveCapital fixes the settlement currency and the capital in it. The currency comes from the account's own
+// instruments: an explicit unit by its descriptor, a derived one by the settle/quote part of its name, and a name
+// that shows none (a stock code, a short name) by the declaration of the markets of the account's venue session that
+// can hold it (a single `settle` or `quote`); an account whose instruments name no currency settles in base_currency.
+// The capital is the account's own wallet_amounts of that currency, else the top-level one (config.AccountCapital).
 func (d *tsExecutionDecl) resolveCapital(u *config.Config, account string, add func(code, field, format string, args ...any)) {
 	if len(d.Instruments) == 0 {
 		return
@@ -239,33 +253,31 @@ func (d *tsExecutionDecl) resolveCapital(u *config.Config, account string, add f
 			currencies[declared.SettlementCurrency] = true
 			continue
 		}
-		if currency := staticSettlement(unit.ID); currency != "" {
+		if currency := config.StaticSettlement(unit.ID); currency != "" {
+			currencies[currency] = true
+			continue
+		}
+		if currency := u.PairSettlement(config.AccountPair{Symbol: unit.ID, Labels: d.pairLabels[unit.ID]}); currency != "" {
 			currencies[currency] = true
 		}
 	}
-	settle, err := settlementOf(currencies, u.BaseCurrency)
+	settle, err := config.SettlementOf(currencies, u.BaseCurrency)
 	if err != nil {
 		add(CodeExecutionSettlementAmbiguous, "base_currency", "time-series execution: account %s: %s", account, err.Error())
 		return
 	}
 	d.Settlement = settle
-	nav := u.WalletAmounts[settle]
+	nav, own := u.AccountCapital(account, settle)
+	d.CapitalOwn = own
 	if nav <= 0 || math.IsNaN(nav) || math.IsInf(nav, 0) {
-		add(CodeExecutionCapitalMissing, "wallet_amounts."+settle, "time-series execution: explicit positive wallet_amounts capital is required (wallet_amounts.%s): account %s settles in %s", settle, account, settle)
+		field := "wallet_amounts." + settle
+		if own {
+			field = "accounts." + account + ".wallet_amounts." + settle
+		}
+		add(CodeExecutionCapitalMissing, field, "time-series execution: explicit positive wallet_amounts capital is required (%s): account %s settles in %s", field, account, settle)
 		return
 	}
 	d.Capital = nav
-}
-
-// staticSettlement is the settlement currency a unified symbol names without any venue metadata: the settle part
-// of a contract (`BTC/USDT:USDT` -> USDT), else the quote of a spot pair (`BTC/USDT` -> USDT); "" when the symbol
-// carries none (stocks, futures codes): the account's base currency then applies.
-func staticSettlement(symbol string) string {
-	_, quote, settle, _ := core.SplitSymbol(symbol)
-	if settle != "" {
-		return settle
-	}
-	return quote
 }
 
 // derivativeSymbol reports whether a unified symbol names a contract (it has a settle part).
@@ -278,31 +290,6 @@ func derivativeSymbol(symbol string) bool {
 func perpetualSymbol(symbol string) bool {
 	_, _, settle, ident := core.SplitSymbol(symbol)
 	return settle != "" && ident == ""
-}
-
-// settlementOf is the one currency an account settles in: the only currency its instruments name, else the base
-// currency when the instruments name it (the others are refused per instrument at bind), else an error. An
-// instrument set that names no currency settles in the base currency.
-func settlementOf(currencies map[string]bool, base string) (string, error) {
-	switch {
-	case len(currencies) == 0:
-		if base == "" {
-			return "", errors.New("no instrument names a settlement currency and no base_currency is set")
-		}
-		return base, nil
-	case len(currencies) == 1:
-		for currency := range currencies {
-			return currency, nil
-		}
-	case currencies[base]:
-		return base, nil
-	}
-	names := make([]string, 0, len(currencies))
-	for currency := range currencies {
-		names = append(names, currency)
-	}
-	sort.Strings(names)
-	return "", fmt.Errorf("the instruments settle in %s and none of them in base_currency %q: one execution account settles in one currency", strings.Join(names, ", "), base)
 }
 
 // resolveRisk validates the explicit risk keys and derives the absent ones from the capital and the leverage:

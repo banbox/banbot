@@ -433,6 +433,7 @@ func managedConfig(spec *config.Spec, base, source *config.Config, draft *Draft)
 	common, overrides := splitExecution(perAccount)
 	fields["execution"] = common
 	accounts := make(map[string]any, len(plan.Accounts))
+	probeAccounts := make(map[string]*config.AccountConfig, len(plan.Accounts))
 	for _, name := range plan.Accounts {
 		account := *root.Accounts[name]
 		account.APIServer = &config.AccPwdRole{PasswordHash: account.APIServer.PasswordHash, Role: "read"}
@@ -440,6 +441,8 @@ func managedConfig(spec *config.Spec, base, source *config.Config, draft *Draft)
 		if account.Venue == "" {
 			account.Venue = plan.venueOf(name)
 		}
+		probe := account
+		probeAccounts[name] = &probe
 		raw, err := yaml.Marshal(&account)
 		if err != nil {
 			return nil, err
@@ -465,8 +468,14 @@ func managedConfig(spec *config.Spec, base, source *config.Config, draft *Draft)
 	policies := make([]*config.RunPolicyConfig, 0, len(source.Policies)*len(plan.Accounts))
 	factories := strat.SnapshotStrategyFactories()
 	owned := make(map[string]map[string]bool, len(plan.Accounts))
+	probe := &config.Config{Markets: markets, Accounts: probeAccounts, Pairs: source.Pairs}
+	for _, policy := range source.Policies {
+		own := *policy
+		own.Account = ""
+		probe.Policies = append(probe.Policies, &own)
+	}
 	for _, name := range plan.Accounts {
-		owned[name] = ownedPairs(perAccount[name], name, source, plan)
+		owned[name] = ownedPairs(perAccount[name], name, probe)
 	}
 	for _, policy := range source.Policies {
 		if !policy.IsEngine(config.EngineTimeSeries) || factories[policy.Name] == nil {
@@ -827,27 +836,18 @@ func (d *Paper) Pending(id string) (Preview, bool) {
 	return draft.Preview, true
 }
 
-// policyPairs are the pairs the policies of the source configuration write.
-func policyPairs(source *config.Config) []string {
-	var pairs []string
-	for _, policy := range source.Policies {
-		pairs = append(pairs, policy.Pairs...)
-	}
-	return pairs
-}
-
 // ownedPairs are the pairs of one paper account: the declared `execution.instruments`, else (they are derived at
-// start) the pairs of the source that fit the market type of the account.
-func ownedPairs(declared map[string]any, account string, source *config.Config, plan Plan) map[string]bool {
+// start) what config.AccountPairs attributes to the account on the generated configuration (probe), the very rule
+// the robot applies when it derives the declaration, so the policy copies carry what the account will register.
+func ownedPairs(declared map[string]any, account string, probe *config.Config) map[string]bool {
 	owned := instrumentIDs(declared["instruments"])
 	if len(owned) > 0 {
 		return owned
 	}
-	for _, pair := range append(slices.Clone(source.Pairs), policyPairs(source)...) {
-		for _, market := range plan.Markets {
-			if market.Account == account && config.SymbolFitsMarketType(pair, market.Type) {
-				owned[pair] = true
-			}
+	for _, pair := range probe.AccountPairs(account) {
+		owned[pair.Symbol] = true
+		for _, name := range pair.Names {
+			owned[name] = true
 		}
 	}
 	return owned
