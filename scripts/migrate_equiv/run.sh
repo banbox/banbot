@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Full comparison of the old engine (v0.9.7) with the converted configuration and strategies on the new engine, on a
-# database of real klines. The CI test (entry/migrate_equiv_test.go) does the same on the small bundled fixture.
+# database of real klines. The CI test (strat/migrate/equiv) does the same on the small bundled fixture.
 #
 #   WORK=DIR PG=postgres://user@127.0.0.1:5432 SRC_DB=URL EXINFO=exchangeInfo.json scripts/migrate_equiv/run.sh [stage...]
 #

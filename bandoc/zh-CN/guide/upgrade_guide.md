@@ -88,4 +88,4 @@ bot tool compare-orders old_report_dir new_report_dir [--explained explained.jso
 
 **不带 `bt_compat`**（删除预设后）：出场价取整到 tick，出场价、利润及依赖它们的后续订单会与旧引擎出现可解释的差异；回撤、稳定性评分等也按当前口径计算（此口径下未做逐单对照）。
 
-回归与复现：CI 里不需要旧二进制——`strat/migrate/testdata/equiv` 固定了旧策略、转换结果、夹具行情和旧引擎写出的 `orders.csv`/`detail.json`，`entry` 包的 `TestMigrateEquivalence` 在两种数据库上把转换后的策略跑一遍并逐单比较，`cli/tool` 的 `TestMigrateEquivalenceProjectGolden` 保证转换结果不漂移。含真实旧二进制的全量对照见 `scripts/migrate_equiv/run.sh`（上表由它生成），用 `scripts/migrate_equiv/golden.sh` 可重新生成旧引擎的黄金结果。
+回归与复现：CI 里不需要旧二进制——`strat/migrate/testdata/equiv` 固定了旧策略、转换结果、夹具行情和旧引擎写出的 `orders.csv`/`detail.json`，`strat/migrate/equiv` 包的 `TestMigrateEquivalence` 把转换后的策略跑一遍并逐单比较（TimescaleDB 跑全部 9 个用例，QuestDB 跑 2 个用例覆盖存储读取路径，约 25 秒），`cli/tool` 的 `TestMigrateEquivalenceProjectGolden` 保证转换结果不漂移。含真实旧二进制的全量对照见 `scripts/migrate_equiv/run.sh`（上表由它生成），用 `scripts/migrate_equiv/golden.sh` 可重新生成旧引擎的黄金结果。
