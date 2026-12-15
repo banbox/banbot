@@ -87,7 +87,7 @@ Layering: data-dir `config.yml` + `config.local.yml`, then overlaid by `--config
 `run_policy[]` keys:
 - `name`: registered name `group:strategy`; `engine` defaults to `time_series`
 - `markets`: market labels this strategy runs on (one value or a list); omitted = every market, and `pairs` are resolved only inside these markets
-- `run_timeframes`: timeframes allowed for this strategy (overrides root level); legacy key `timeframes` is a comma-separated string
+- `run_timeframes`: timeframes allowed for this strategy (overrides root level); the legacy key `timeframes` is removed (strict loading rejects it as an unknown key; `tool migrate-strategy` converts it to `run_timeframes`)
 - `refine_tf`: matching timeframe: string (`1m`) or integer (multiple relative to the main timeframe, `5` = 1/5)
 - `filters` / `pairs`: symbol filter chain (same format as `pairlists` elements) / fixed symbol list
 - `max_pair`, `max_open`, `max_simul_open`, `order_bar_max`: limits on symbol count and order count (`order_bar_max` overrides `TradeStrat.OdBarMax`)

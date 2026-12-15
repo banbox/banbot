@@ -8,8 +8,9 @@
 | [`validate`、`explain`](#bot-validate-explain-json) | `--json` | stdout（`data`） | 1 |
 | [`tool validate-config`](#bot-tool-validate-config-json) | `--json` | stdout（`data`） | 1 |
 | [`tool check-account`](#bot-tool-check-account-json) | `--json` | stdout（`data`） | 3 |
-| [`tool config-upgrade`](#bot-tool-config-upgrade-json) | `--json` | stdout（`data`） | 1 |
-| [`tool migrate-strategy`](#bot-tool-migrate-strategy-json) | `--json` | stdout（`data`） | 1 |
+| [`tool position-mode`](#bot-tool-position-mode-json) | `--json` | stdout（`data`） | 1 |
+| [`tool config-upgrade`](#bot-tool-config-upgrade-json) | `--json` | stdout（`data`） | 2 |
+| [`tool migrate-strategy`](#bot-tool-migrate-strategy-json) | `--json` | stdout（`data`） | 3 |
 | [`tool compare-orders`](#bot-tool-compare-orders-json) | `--json` | stdout (`data`) | 1 |
 | [`tool sdk-imports`](#bot-tool-sdk-imports-json) | `--json` | stdout（`data`） | 1 |
 | [`tool db-migrate`](#bot-tool-db-migrate-json) | `--json` | stdout（`data`） | 1 |
@@ -17,6 +18,7 @@
 | [`tool factor-analysis`](#bot-tool-factor-analysis-json) | `--json` | stdout（`data`） | 1 |
 | [目录与覆盖查询](#目录与覆盖查询) | `--json` | stdout（`data`） | 1 |
 | [行情与参考数据读取](#行情与参考数据读取) | `--json` | stdout（`data`） | 1 |
+| [因子会话查询](#因子会话查询) | `--json` | stdout（`data`） | 1 |
 | [离线目录](#离线目录) | `--json` | stdout（`data`） | 1 |
 | [导出与导入工具](#导出与导入工具) | `--json` | stdout（`data`） | 1 |
 | [进度行](#进度行) | `--progress-format json` | stdout 或 `--progress-fd` | 1 |
@@ -133,7 +135,7 @@
 
 ## `bot tool position-mode --json`
 
-显式切换交易所账户的持仓模式，只在被要求时执行：`bot tool position-mode --account <名> --set oneway|hedge [--env prod|test]`。命令取账户的发送租约（与生产机器人的围栏发送器同一把，租约目录为 `execution.sender_lease_dir`，缺省 `<数据目录>/execution/leases`）：账户的机器人运行中时失败并给出 `account_in_use`，此时从机器人的 Dashboard（看板「持仓模式」）切换，由账户 owner 执行；请在机器人停止后使用。Hub 机器人与测试网（`env: test`）机器人不持有该租约，命令不能替它们互斥。账户有持仓或挂单时交易所拒绝（错误 `open_positions_or_orders`），Key 无权修改给出 `no_permission`，场所不具备该能力给出 `unsupported`。切换后按账户的 `position_mode` 设置重新判定。
+显式切换交易所账户的持仓模式，只在被要求时执行：`bot tool position-mode --account <名> --set oneway|hedge [--env prod|test]`。命令取账户的发送租约（与生产机器人的围栏发送器同一把，租约目录为 `execution.sender_lease_dir`，缺省 `<数据目录>/execution/leases`）：账户的机器人运行中时失败并给出 `account_in_use`，此时从机器人的 Dashboard（看板「持仓模式」）切换，由账户 owner 执行；请在机器人停止后使用。测试网（`env: test`）机器人持有的是测试网身份的租约，要互斥须带 `--env test`（或配置 `env: test`）；Hub 机器人没有场所会话与该租约，命令不能替它互斥。账户有持仓或挂单时交易所拒绝（错误 `open_positions_or_orders`），Key 无权修改给出 `no_permission`，场所不具备该能力给出 `unsupported`。切换后按账户的 `position_mode` 设置重新判定。
 
 ```json
 {"version":1,"data":{"schema_version":1,"switched":[

@@ -87,7 +87,7 @@ func init() { strat.AddStratGroup("demo", map[string]strat.FuncMakeStrat{"ma": M
 `run_policy[]` 键：
 - `name`：注册名 `组:策略名`；`engine` 默认 `time_series`
 - `markets`：此策略运行的市场标签（单值或列表）；省略=全部市场，`pairs` 只在这些市场内解析
-- `run_timeframes`：此策略允许的周期（覆盖根级）；旧键 `timeframes` 为逗号分隔字符串
+- `run_timeframes`：此策略允许的周期（覆盖根级）；旧键 `timeframes` 已删除（严格加载报未知键，`tool migrate-strategy` 转换为 `run_timeframes`）
 - `refine_tf`：撮合周期：字符串（`1m`）或整数（相对主周期的倍数，`5`=1/5）
 - `filters` / `pairs`：品种过滤器链（格式同 `pairlists` 元素）/ 固定品种列表
 - `max_pair`、`max_open`、`max_simul_open`、`order_bar_max`：品种数、开单数上限（`order_bar_max` 覆盖 `TradeStrat.OdBarMax`）

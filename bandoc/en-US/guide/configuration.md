@@ -589,12 +589,12 @@ The default prod / dry-run path (shared account and Hub) does not run the legacy
 - `pairlists`: reported only when no static `pairs` is set (root or any `run_policy`) or `pairmgr.force_filters` is on; pairs are fixed at startup and must be listed in the configuration.
 - `pairmgr.cron` (periodic pair refresh and rotation does not run), `min_open_rate` (other than 0.5) and `charge_on_bomb`.
 
-Related: live `env: test` (testnet) is refused at startup; `--out` is rejected on this path with an error, and a strategy's dynamic `UpdatePairs` returns `pair updates are not available in this runtime`.
+Related: `--out` is rejected on this path with an error, and a strategy's dynamic `UpdatePairs` returns `pair updates are not available in this runtime`.
 
 #### Environment
 The optional values for `env` are:
 - `prod`: Production network
-- `test`: Legacy adapter test-network semantics; unsupported by default Hub live entry
+- `test`: the venue's testnet, sandbox or paper environment; live trading uses the same order path as `prod`, credentials come from `accounts.<name>.test`, and a venue without a test environment fails at start with `venue_no_testnet`; market data is read from production public endpoints (see the [live capability matrix](./live_trading.md#live-capability-support-matrix)). Runs that are not live treat it as `dry_run`
 - `dry_run`: Hub paper live simulation without venue orders when running `trade`; start Hub and provide its required execution declarations.
 
 Changing `env` is not historical-data isolation. Check database and market identities before switching networks; retain existing data and verify using separate configuration/databases.
@@ -734,7 +734,7 @@ This is an account overlay fragment; retain credentials. `history` is cold histo
 
 Use one spelling per field in each configuration file: declaring both `run_policy[].factor.archive` and `run_policy[].archive`, or the same account execution field in both root `accounts` and legacy `execution.accounts`, is a conflict. Across files, later layers still override earlier ones after aliases are normalized. Relative paths follow the file that supplied the final field. Canonical exports omit `config_version` and legacy wrappers.
 
-The period fields are `timeframes` and `run_timeframes`; factor configuration uses `timeframe` throughout and has no `frequency` alias. Policies without explicit engine retain `More`, including names such as `id`, `account`, `archive` and `factor`. `engine` itself is a reserved key: when written it must be `time_series`, `factor` or an engine name the binary registered; a typo is rejected with `policy_engine_unsupported` and the nearest name, and a strategy parameter cannot be called `engine`. If a custom parameter collides with a field of `engine: factor` or `engine: time_series`, review that collision.
+The period field is `run_timeframes` (the old `timeframes` key is removed; `tool migrate-strategy`/`config-upgrade` rewrite it to `run_timeframes`); factor configuration uses `timeframe` throughout and has no `frequency` alias. Policies without explicit engine retain `More`, including names such as `id`, `account`, `archive` and `factor`. `engine` itself is a reserved key: when written it must be `time_series`, `factor` or an engine name the binary registered; a typo is rejected with `policy_engine_unsupported` and the nearest name, and a strategy parameter cannot be called `engine`. If a custom parameter collides with a field of `engine: factor` or `engine: time_series`, review that collision.
 
 ## Network Proxy
 
