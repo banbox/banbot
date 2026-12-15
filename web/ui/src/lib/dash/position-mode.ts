@@ -34,3 +34,21 @@ export function switchTarget(state: PositionModeState): PositionModeName | undef
 	if (state.reported === 'oneway') return 'hedge';
 	return undefined;
 }
+
+// Reasons of a refused or failed switch (error.details.reason of POST /position_mode, GET /position_mode).
+export const positionModeReasons = [
+	'open_positions_or_orders',
+	'no_permission',
+	'unsupported',
+	'hub_robot',
+	'invalid_mode',
+	'mode_unreadable',
+	'venue_refused'
+] as const;
+export type PositionModeReason = (typeof positionModeReasons)[number];
+
+// The typed reason of a failed result; undefined when the server named none or one this UI does not know
+// (the server's message is shown then).
+export function refusalReason(rsp: Record<string, unknown>): PositionModeReason | undefined {
+	return positionModeReasons.find((reason) => reason === rsp.reason);
+}

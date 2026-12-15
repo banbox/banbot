@@ -139,7 +139,7 @@
 
 ## 绩效分组
 
-`GET /api/bot/performance?group_by=symbol|month|week|day`：`{schema_version, items[], enters[], exits[], total}`，三个数组的元素同上（无 `nums`、`minTime`、`maxTime`），`enters`/`exits` 按入场/出场标签分组。`total` 是请求范围内全部已平仓订单的合计（同样的字段，`key` 为空，没有订单时为零值），页面的合计与胜率都取自后端。没有运行任务时三个数组为空。
+`GET /api/bot/performance?group_by=symbol|month|week|day`：`{schema_version, items[], enters[], exits[], total, durations}`，三个数组的元素同上（无 `nums`、`minTime`、`maxTime`），`enters`/`exits` 按入场/出场标签分组。`total` 是请求范围内全部已平仓订单的合计（同样的字段，`key` 为空，没有订单时为零值），页面的合计与胜率都取自后端。`durations` 是 `{wins, draws, losses}`：请求范围内盈利、持平、亏损已平仓订单的平均持仓时间（秒），没有订单的一类为 0。没有运行任务时三个数组为空。
 
 ## 机器人订单
 
@@ -154,7 +154,7 @@
 
 ## 分策略分市场日净值
 
-`GET /api/bot/strategy_equity?start_ms=&end_ms=`（MCP `get_strategy_equity`，`read` 级）把账户的净值曲线按策略与市场拆分。`start_ms`、`end_ms` 限定日期范围（毫秒，缺省不限，起点晚于终点为 400）。回测 `detail.json` 的 `strategyEquity` 是同一结构。
+`GET /api/bot/strategy_equity?start_ms=&end_ms=`（MCP `get_strategy_equity`，`read` 级）把账户的净值曲线按策略与市场拆分。`start_ms`、`end_ms` 限定日期范围（毫秒，缺省不限，起点晚于终点为 400）。回测 `detail.json` 的 `strategyEquity` 是同一结构。Dashboard「绩效」页和回测报告「收益」页都据此画出各策略（或各市场）的累计贡献线，并单独画出账户净值变化与 `unattributed`；没有该字段的旧回测报告只显示一行说明。
 
 | 字段 | 含义 |
 | --- | --- |

@@ -1,13 +1,15 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
 	import * as m from '$lib/paraglide/messages.js';
 	import { getAccApi, postAccApi } from '$lib/netio';
 	import { acc } from '$lib/dash/store';
+	import { holdsRole } from '$lib/dash/roles';
 	import { Panel } from '$lib/ui';
 	import {
 		positionModeState,
+		refusalReason,
 		switchTarget,
 		type PositionModeName,
+		type PositionModeReason,
 		type PositionModeState
 	} from '$lib/dash/position-mode';
 
@@ -24,11 +26,32 @@
 				? m.pm_mode_oneway()
 				: m.pm_mode_unknown();
 
+	const reasonText: Record<PositionModeReason, () => string> = {
+		open_positions_or_orders: m.pm_reason_open_positions_or_orders,
+		no_permission: m.pm_reason_no_permission,
+		unsupported: m.pm_reason_unsupported,
+		hub_robot: m.pm_reason_hub_robot,
+		invalid_mode: m.pm_reason_invalid_mode,
+		mode_unreadable: m.pm_reason_mode_unreadable,
+		venue_refused: m.pm_reason_venue_refused
+	};
+	// a typed refusal shows its localized text, anything else the server's message
+	function failureText(rsp: Record<string, unknown>): string {
+		const reason = refusalReason(rsp);
+		return reason ? reasonText[reason]() : String(rsp.msg ?? rsp.code);
+	}
+
+	// only an admin of the account switches; the server refuses everyone else
+	const isAdmin = $derived(holdsRole($acc.role));
+
+	let request = 0;
 	async function load() {
+		const mine = ++request;
 		loadError = '';
 		const rsp = await getAccApi('/position_mode');
+		if (mine !== request) return;
 		info = positionModeState(rsp);
-		if (!info) loadError = String(rsp.msg ?? rsp.code);
+		if (!info) loadError = failureText(rsp);
 	}
 
 	async function switchTo(mode: PositionModeName) {
@@ -48,16 +71,18 @@
 		} else {
 			notice = {
 				kind: 'error',
-				text: m.pm_switch_failed({ message: String(rsp.msg ?? rsp.code) })
+				text: m.pm_switch_failed({ message: failureText(rsp) })
 			};
 		}
 	}
 
-	onMount(load);
-	// another account selected: read its info
+	// the selected account (re)loads its own info
 	$effect(() => {
 		void [$acc.url, $acc.account];
-		load();
+		info = undefined;
+		notice = undefined;
+		confirmed = false;
+		void load();
 	});
 
 	let target = $derived(info ? switchTarget(info) : undefined);
@@ -82,7 +107,7 @@
 		{:else}
 			<p class="mt-2 text-sm bb-muted">{m.pm_ok()}</p>
 		{/if}
-		{#if target}
+		{#if target && isAdmin}
 			<label class="mt-3 flex items-start gap-2 text-sm">
 				<input type="checkbox" class="checkbox checkbox-sm" bind:checked={confirmed} />
 				<span>{m.pm_confirm()}</span>
@@ -95,6 +120,8 @@
 			>
 				{m.pm_switch_to({ mode: modeName(target) })}
 			</button>
+		{:else if target}
+			<p class="mt-2 text-sm bb-muted">{m.pm_read_only()}</p>
 		{:else if !info.switchable}
 			<p class="mt-2 text-sm bb-muted">{m.pm_not_switchable()}</p>
 		{/if}

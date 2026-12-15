@@ -91,7 +91,9 @@ const requestApi = async function (
 		} else if (err.data && err.data.msg) {
 			msg = `${err.status}: ${err.data.msg}`;
 		}
-		return { code: err.status ?? 400, msg };
+		// a typed refusal names its reason (error.details.reason); callers localize it
+		const reason = err.data?.error?.details?.reason;
+		return { code: err.status ?? 400, msg, ...(typeof reason === 'string' ? { reason } : {}) };
 	}
 };
 

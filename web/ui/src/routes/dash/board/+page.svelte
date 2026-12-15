@@ -4,6 +4,7 @@
 	import * as m from '$lib/paraglide/messages.js';
 	import { getAccApi, postAccApi } from '$lib/netio';
 	import { acc } from '$lib/dash/store';
+	import { holdsRole } from '$lib/dash/roles';
 	import OperationReceiptView from '$lib/dash/OperationReceipt.svelte';
 	import {
 		createReceiptSession,
@@ -150,6 +151,10 @@
 			? m.allow_entry()
 			: m.no_entry_until({ date: fmtTime(data.allowTradeAt, $displayTimezone, true) })
 	);
+
+	// the server refuses these writes to other roles; the controls are not offered to them
+	const canDelayEntry = $derived(holdsRole($acc.role, 'trade'));
+	const canRefreshWallet = $derived(holdsRole($acc.role, 'operate'));
 
 	async function saveAllowEntry() {
 		const secs = delayHours * 3600;
@@ -650,7 +655,7 @@
 				{/if}
 				<AccountSnapshotView
 					{snapshot}
-					refresh={data.env !== 'dry_run' ? refreshWallet : undefined}
+					refresh={data.env !== 'dry_run' && canRefreshWallet ? refreshWallet : undefined}
 				/>
 			{:else}
 				<Panel title={m.wallet_balance()} flush>
@@ -662,7 +667,7 @@
 								></span
 							>
 						{/if}
-						{#if data.env !== 'dry_run'}
+						{#if data.env !== 'dry_run' && canRefreshWallet}
 							<button type="button" class="btn btn-ghost btn-xs" onclick={refreshWallet}>
 								<Icon name="refresh" class="size-3.5" />{m.refresh()}
 							</button>
@@ -825,27 +830,29 @@
 					<dt>{m.entry_status()}</dt>
 					<dd class={entryAllowed ? '' : 'font-medium text-warning'}>{entryStatus}</dd>
 				</dl>
-				<form
-					class="mt-3 flex items-end gap-2"
-					novalidate
-					onsubmit={(event) => {
-						event.preventDefault();
-						saveAllowEntry();
-					}}
-				>
-					<label class="flex min-w-0 flex-1 flex-col gap-1 text-sm">
-						<span class="bb-muted">{m.delay_hours()}</span>
-						<input
-							type="number"
-							class="input input-sm w-full"
-							bind:value={delayHours}
-							min="0"
-							max="9999"
-							step="0.1"
-						/>
-					</label>
-					<button type="submit" class="btn btn-sm">{m.save()}</button>
-				</form>
+				{#if canDelayEntry}
+					<form
+						class="mt-3 flex items-end gap-2"
+						novalidate
+						onsubmit={(event) => {
+							event.preventDefault();
+							saveAllowEntry();
+						}}
+					>
+						<label class="flex min-w-0 flex-1 flex-col gap-1 text-sm">
+							<span class="bb-muted">{m.delay_hours()}</span>
+							<input
+								type="number"
+								class="input input-sm w-full"
+								bind:value={delayHours}
+								min="0"
+								max="9999"
+								step="0.1"
+							/>
+						</label>
+						<button type="submit" class="btn btn-sm">{m.save()}</button>
+					</form>
+				{/if}
 				{#if timingReceipt}
 					<div class="mt-2">
 						<OperationReceiptView

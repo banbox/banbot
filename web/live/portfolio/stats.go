@@ -462,6 +462,36 @@ func groupOrders(orders []*ormo.InOutOrder, odKey func(od *ormo.InOutOrder) stri
 	return res
 }
 
+// HoldDurations is the mean holding time in seconds of the closed orders with a positive (Wins), zero (Draws)
+// and negative (Losses) profit; a class without orders is 0.
+type HoldDurations struct {
+	Wins   float64 `json:"wins"`
+	Draws  float64 `json:"draws"`
+	Losses float64 `json:"losses"`
+}
+
+func holdDurations(orders []*ormo.InOutOrder) *HoldDurations {
+	var sums [3]float64
+	var nums [3]int
+	for _, od := range orders {
+		idx := 1
+		if od.Profit > 0 {
+			idx = 0
+		} else if od.Profit < 0 {
+			idx = 2
+		}
+		sums[idx] += float64(od.RealExitMS()-od.RealEnterMS()) / 1000
+		nums[idx]++
+	}
+	mean := func(i int) float64 {
+		if nums[i] == 0 {
+			return 0
+		}
+		return sums[i] / float64(nums[i])
+	}
+	return &HoldDurations{Wins: mean(0), Draws: mean(1), Losses: mean(2)}
+}
+
 // groupTotal aggregates all orders into one unkeyed group; no orders gives a zero group.
 func groupTotal(orders []*ormo.InOutOrder) *GroupItem {
 	if all := groupOrders(orders, func(*ormo.InOutOrder) string { return "" }); len(all) > 0 {
