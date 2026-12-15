@@ -226,7 +226,7 @@
 
 ## `bot tool factor-analysis --json`
 
-`bot tool factor-analysis RUN_DIR --json` 输出单因子分析：每个策略、每个因子列、每个标签期限的 IC、Rank IC、五分位收益，以及最高分位的换手。它读取因子回测运行目录（`RUN_DIR` 或 `RUN_DIR/run`）里 `events.jsonl` 的 `evaluation` 事件，即运行时 `research.Evaluate` 对每个决策时点算出的截面结果，并用与 `run.json` 的 `Summary` 相同的累加器汇总，所以均值与 IR 与 `run.json` 一致。不连数据库、不重算因子。每个因子策略默认有一个以决策周期命名的标签（如 `1h`，收益期限等于决策间隔）；用 `research: {labels: []}` 关闭标签后没有评估事件，`strategies` 为空数组。不带 `StrategyID` 的旧 `events.jsonl` 按一个空 `strategy_id` 归组。
+`bot tool factor-analysis RUN_DIR --json` 输出单因子分析：每个策略、每个因子列、每个标签期限的 IC、Rank IC、五分位收益，以及最高分位的换手。它读取因子运行目录（`research --out` 或因子 `backtest --out` 的输出，按 `run-manifest.json` 定位 `events` 产物；没有清单的旧目录读 `RUN_DIR` 或 `RUN_DIR/run` 的 `events.jsonl`）里 `events.jsonl` 的 `evaluation` 事件，即运行时 `research.Evaluate` 对每个决策时点算出的截面结果，并用与 `run.json` 的 `Summary` 相同的累加器汇总，所以均值与 IR 与 `run.json` 一致。不连数据库、不重算因子。每个因子策略默认有一个以决策周期命名的标签（如 `1h`，收益期限等于决策间隔）；用 `research: {labels: []}` 关闭标签后没有评估事件，`strategies` 为空数组。不带 `StrategyID` 的旧 `events.jsonl` 按一个空 `strategy_id` 归组。
 
 ```json
 {"version":1,"data":{

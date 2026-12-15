@@ -546,7 +546,7 @@ provider 选择顺序为 `--live-provider`、`accounts.<账户名>.live_provider
 
 因子引擎把 JSON lines 同时写到 stdout 和运行目录的 `events.jsonl`：panel 行（无 `Kind`，逐品种逐列；`research.panel: none` 时没有）、`decision`、`allocation-decision`、`target-accepted`、`allocation-accepted`、`nav`、每个已成熟标签期限的 `evaluation`，以及结尾的 `run-completed`（含 `Result`）。
 
-普通回测的运行目录由 `--out` 指定（缺省 `<datadir>/backtest/factor`，已存在则加 `_1`、`_2` 后缀），包含：
+因子运行目录由 `backtest --out` 或 `research --out` 指定（`backtest` 缺省 `<datadir>/backtest/factor`，已存在则加 `_1`、`_2` 后缀；`research` 不带 `--out` 时只输出 stdout，不写目录）。两个命令写同一种布局，包含：
 
 | 文件 | 内容 |
 | --- | --- |
@@ -554,6 +554,7 @@ provider 选择顺序为 `--live-provider`、`accounts.<账户名>.live_provider
 | `resolved.json` | 最终默认值及其来源 |
 | `events.jsonl` | 上述事件流 |
 | `strategy-N.json` | 第 N 个因子策略的运行产物 `{version, status, errors, result}` |
+| `run-manifest.json` | 目录索引 `{schema_version, kind: "factor_run", command, status, strategies, artifacts[{role, path}]}`；最后写入，只列出实际存在的产物。`role` 取 `config`、`resolved_config`、`events`、`result`、`strategy`（每个策略一项）、`account`（events 模式的账户目录）；新增字段或 role 不升 `schema_version`，重命名、删除或改义才升。读取方遇到不认识的版本拒绝读取 |
 | `run.json` | 汇总 `{Version, Status, Errors, Results[]}`，另有 `skipped_pairs`、`all_pairs_unavailable`（仅在出现时存在）；有 `Unresolved` 标签时 `Status` 为 `incomplete` |
 | `account-<account>/` | 仅 events 模式：`manifest.json` 与版本化 event/posting Gob 块（`chunk-NNNNNN.gob`） |
 
@@ -561,7 +562,7 @@ provider 选择顺序为 `--live-provider`、`accounts.<账户名>.live_provider
 
 ### 单因子分析
 
-`bot tool factor-analysis RUN_DIR --json` 读取运行目录 `events.jsonl` 里的 `evaluation` 事件，输出每个因子列、每个标签期限的 IC、Rank IC、五分位收益、多空序列和最高分位换手，以及组合层的毛/净收益、单边换手和因子相关矩阵。配置多个标签期限时各期限独立成熟：每个因子列的 `labels[]` 按 `horizon_ms` 排列，逐项 `mean_ic` 即 IC 衰减曲线；未成熟的决策只对该期限排除并计入 `unmatured_sections`；`portfolio[]` 给出各期限上目标权重的毛/净收益，`correlations` 给出因子列两两相关。不连数据库、不重算因子。字段见 [CLI JSON 契约](./cli_json.md#bot-tool-factor-analysis-json)。
+`bot tool factor-analysis RUN_DIR --json` 直接接受上述运行目录（`research --out` 或因子 `backtest --out`），按 `run-manifest.json` 找到 `events` 产物；没有清单的旧目录按 `events.jsonl`、`run/events.jsonl` 查找。它读取运行目录 `events.jsonl` 里的 `evaluation` 事件，输出每个因子列、每个标签期限的 IC、Rank IC、五分位收益、多空序列和最高分位换手，以及组合层的毛/净收益、单边换手和因子相关矩阵。配置多个标签期限时各期限独立成熟：每个因子列的 `labels[]` 按 `horizon_ms` 排列，逐项 `mean_ic` 即 IC 衰减曲线；未成熟的决策只对该期限排除并计入 `unmatured_sections`；`portfolio[]` 给出各期限上目标权重的毛/净收益，`correlations` 给出因子列两两相关。不连数据库、不重算因子。字段见 [CLI JSON 契约](./cli_json.md#bot-tool-factor-analysis-json)。
 
 ### 多空归因与大池输出
 

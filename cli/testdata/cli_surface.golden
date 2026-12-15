@@ -664,6 +664,7 @@ args=ok,no,no,no
   --net-off short="" type=bool default="false" hidden=false noopt="true" usage="disable network requests"
   --no-default short="" type=bool default="false" hidden=false noopt="true" usage="ignore config.yml and config.local.yml"
   --no-env-expand short="" type=bool default="false" hidden=false noopt="true" usage="reject ${VAR} references in the configuration (env_expand_disabled) instead of reading the process environment"
+  --out short="" type=string default="" hidden=false noopt="" usage="output file or directory"
   --pairs short="" type=string default="" hidden=false noopt="" usage="comma-separated pairs"
   --stake-amount short="" type=float64 default="0" hidden=false noopt="" usage="override stake_amount in config"
   --timeend short="" type=string default="" hidden=false noopt="" usage="end time; requires --timestart"
@@ -1087,7 +1088,7 @@ use="expr-catalog" short="list the expression functions, K-line fields and funda
 args=ok,no,no,no
   --json short="" type=bool default="false" hidden=false noopt="true" usage="emit a versioned JSON result on stdout"
 ## banbot tool factor-analysis
-use="factor-analysis DIR" short="single-factor analysis (IC, RankIC, quantile returns, turnover) of a factor run directory" aliases=[] hidden=false runnable=true
+use="factor-analysis DIR" short="single-factor analysis (IC, RankIC, quantile returns, turnover) of a factor run directory (research --out / backtest --out)" aliases=[] hidden=false runnable=true
 args=no,ok,no,no
   --json short="" type=bool default="false" hidden=false noopt="true" usage="emit a versioned JSON result on stdout"
 ## banbot tool fin-rows

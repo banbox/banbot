@@ -92,6 +92,7 @@ bot trade --datadir /path/to/data
 bot backtest --datadir /path/to/data --out /path/to/report
 bot backtest --datadir /path/to/data --separate
 bot research --datadir /path/to/data --config factor.yml
+bot research --datadir /path/to/data --config factor.yml --out /path/to/run
 ```
 
 `backtest` / `trade` 按 `run_policy[].engine` 分派时序、因子或混合策略。省略 `engine` 为旧时序语义；新配置建议明确声明。

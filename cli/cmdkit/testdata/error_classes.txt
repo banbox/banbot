@@ -122,6 +122,8 @@ var factor/core.ErrRoundExpired internal
 var factor/core.ErrRoundFrozen internal
 var factor/core.ErrRoundStale internal
 var factor/core.ErrSnapshotIncomplete internal
+var factor/research.ErrBadRunManifest internal
+var factor/research.ErrNoRunManifest internal
 var factor/runner.errLiveHistoryIC internal
 var internal/defs.ErrUnregisteredDefinition internal
 var internal/fsroot.ErrEscape invalid_path

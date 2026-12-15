@@ -546,7 +546,7 @@ Required live funding records contain exact decimal strings `mark`, `rate`, `acc
 
 The factor engine writes JSON lines to stdout and to `events.jsonl` in the run directory: panel rows (no `Kind`; one per symbol and column; absent with `research.panel: none`), `decision`, `allocation-decision`, `target-accepted`, `allocation-accepted`, `nav`, one `evaluation` per matured label horizon, and a final `run-completed` (carrying the `Result`).
 
-The run directory of an ordinary backtest is chosen with `--out` (default `<datadir>/backtest/factor`; an existing one gets a `_1`, `_2` suffix) and holds:
+The factor run directory is chosen with `backtest --out` or `research --out` (`backtest` defaults to `<datadir>/backtest/factor`, an existing one gets a `_1`, `_2` suffix; `research` without `--out` only prints to stdout and writes no directory). Both commands write the same layout:
 
 | File | Content |
 | --- | --- |
@@ -554,6 +554,7 @@ The run directory of an ordinary backtest is chosen with `--out` (default `<data
 | `resolved.json` | Final defaults and their origins |
 | `events.jsonl` | The event stream above |
 | `strategy-N.json` | Run artifact `{version, status, errors, result}` of the N-th factor strategy |
+| `run-manifest.json` | Directory index `{schema_version, kind: "factor_run", command, status, strategies, artifacts[{role, path}]}`; written last and listing only artifacts that exist. `role` is `config`, `resolved_config`, `events`, `result`, `strategy` (one per strategy) or `account` (the account directories of events mode). Adding a field or role keeps `schema_version`; renaming, removing or re-defining one bumps it. A reader refuses a version it does not know |
 | `run.json` | Summary `{Version, Status, Errors, Results[]}`, plus `skipped_pairs` and `all_pairs_unavailable` (present only when they occur); `Status` is `incomplete` while any label is `Unresolved` |
 | `account-<account>/` | Events mode only: `manifest.json` and versioned event/posting Gob chunks (`chunk-NNNNNN.gob`) |
 
@@ -561,7 +562,7 @@ Completion follows output sync/close and resource cleanup; primary and cleanup e
 
 ### Single-factor analysis
 
-`bot tool factor-analysis RUN_DIR --json` reads the `evaluation` events in the run directory's `events.jsonl` and prints IC, rank IC, quantile returns, the long-short series and top-quantile turnover per factor column and label horizon, plus the portfolio-level gross/net return and one-way turnover and the factor correlation matrix. With several label horizons each matures independently: the `labels[]` of a factor column are ordered by `horizon_ms`, so the `mean_ic` values in turn are the IC decay curve; a decision whose horizon has not matured is excluded for that horizon only and counted in `unmatured_sections`; `portfolio[]` gives the gross/net return of the target weights per horizon and `correlations` the pairwise factor correlation. It does not connect to a database or recompute factors. Fields are in the [CLI JSON contract](./cli_json.md#bot-tool-factor-analysis-json).
+`bot tool factor-analysis RUN_DIR --json` takes that run directory directly (`research --out` or a factor `backtest --out`; the `events` artifact is found through `run-manifest.json`, and a directory without a manifest is searched for `events.jsonl` and `run/events.jsonl`). It reads the `evaluation` events in the run directory's `events.jsonl` and prints IC, rank IC, quantile returns, the long-short series and top-quantile turnover per factor column and label horizon, plus the portfolio-level gross/net return and one-way turnover and the factor correlation matrix. With several label horizons each matures independently: the `labels[]` of a factor column are ordered by `horizon_ms`, so the `mean_ic` values in turn are the IC decay curve; a decision whose horizon has not matured is excluded for that horizon only and counted in `unmatured_sections`; `portfolio[]` gives the gross/net return of the target weights per horizon and `correlations` the pairwise factor correlation. It does not connect to a database or recompute factors. Fields are in the [CLI JSON contract](./cli_json.md#bot-tool-factor-analysis-json).
 
 ### Long/short attribution and large-pool output
 

@@ -421,7 +421,7 @@ func (p *Plan) Hash/TimeFrame/Outputs/Inputs/ScopedInputs/ReferenceSymbols/Warmu
 - `banbot validate|explain --spec f.yml`：独立表达式编译（无数据、无账户）。
 - `banbot data archive --input records.jsonl --out chunk.gob [--schema s.yml] [--max-records N]`：冻结 VersionRecord JSON 行为归档。
 - `banbot research --config cfg.yml`：因子研究，输出面板行、`decision`、`evaluation`（成熟诊断）、摘要 JSON 行；不创建账户。
-- `banbot tool factor-analysis RUN_DIR --json`：读运行目录 `events.jsonl` 的 `evaluation` 事件（每决策每标签期限成熟后一条），输出 `strategies[]{strategy_id, evaluations, decisions, columns[], portfolio[], correlations}`；`columns[].labels[]` 含 `label horizon_ms sections matured_sections unmatured_sections mean_ic mean_rank_ic ic_ir rank_ic_ir mean_long_short long_short_ir quantile_means series[]`，按期限排序即 IC 衰减曲线；不可得的数值为 null。不连库、不重算因子；`research: {labels: []}` 时 `strategies` 为空。
+- `banbot tool factor-analysis RUN_DIR --json`：`RUN_DIR` 是 `research --out DIR` 或因子 `backtest --out DIR` 写出的运行目录（`run-manifest.json` 索引 `config.yml resolved.json events.jsonl run.json strategy-N.json`，`schema_version` 1；无清单的旧目录读 `events.jsonl`）；读运行目录 `events.jsonl` 的 `evaluation` 事件（每决策每标签期限成熟后一条），输出 `strategies[]{strategy_id, evaluations, decisions, columns[], portfolio[], correlations}`；`columns[].labels[]` 含 `label horizon_ms sections matured_sections unmatured_sections mean_ic mean_rank_ic ic_ir rank_ic_ir mean_long_short long_short_ir quantile_means series[]`，按期限排序即 IC 衰减曲线；不可得的数值为 null。不连库、不重算因子；`research: {labels: []}` 时 `strategies` 为空。
 - `banbot tool expr-catalog --json`：函数、K 线字段与基本面字段目录（见 2.1）。
 - `banbot backtest [--mode weights|events] --config cfg.yml [--out DIR]`：因子回测；`--separate` 不支持因子；`--mode weights` 要求有因子策略。
 - `banbot trade --dry-run --config cfg.yml`：因子/混合 Events 历史回放（强制 events；纯时序模拟仍用 `env: dry_run`）。

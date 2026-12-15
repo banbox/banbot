@@ -92,6 +92,7 @@ bot trade --datadir /path/to/data
 bot backtest --datadir /path/to/data --out /path/to/report
 bot backtest --datadir /path/to/data --separate
 bot research --datadir /path/to/data --config factor.yml
+bot research --datadir /path/to/data --config factor.yml --out /path/to/run
 ```
 
 `backtest` / `trade` dispatch time-series, factor, or mixed policies using `run_policy[].engine`. Omitting `engine` retains legacy time-series semantics; declare it explicitly in new configurations.
