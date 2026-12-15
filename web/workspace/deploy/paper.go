@@ -467,6 +467,16 @@ func managedConfig(spec *config.Spec, base, source *config.Config, draft *Draft)
 	owned := make(map[string]map[string]bool, len(plan.Accounts))
 	for _, name := range plan.Accounts {
 		owned[name] = instrumentIDs(perAccount[name]["instruments"])
+		if len(owned[name]) == 0 {
+			// no declared instruments: the robot derives them from the pairs of the account's market type
+			for _, pair := range append(slices.Clone(source.Pairs), policyPairs(source)...) {
+				for _, market := range plan.Markets {
+					if market.Account == name && config.SymbolFitsMarketType(pair, market.Type) {
+						owned[name][pair] = true
+					}
+				}
+			}
+		}
 	}
 	for _, policy := range source.Policies {
 		if !policy.IsEngine(config.EngineTimeSeries) || factories[policy.Name] == nil {
@@ -531,6 +541,10 @@ func instrumentIDs(declared any) map[string]bool {
 	return ids
 }
 
+// execution copies the execution keys the operator wrote for the account (its own override, else the shared block).
+// Nothing is required: the robot derives what is absent (instruments from the pairs, capital from the wallet, caps
+// from the leverage, store and lease directory under the data directory) at start, and hosts its own Hub in-process
+// unless `hub_socket` is written (entry.resolveTSExecution).
 func execution(spec *config.Spec, base *config.Config, account string) (map[string]any, error) {
 	result := make(map[string]any)
 	for _, key := range strings.Fields("funding_policy margin_rate max_account_margin max_virtual_gross strategy_gross_limit instruments order_mode near_limit_bps protection_mode store sender_lease_dir hub_socket") {
@@ -552,10 +566,6 @@ func execution(spec *config.Spec, base *config.Config, account string) (map[stri
 		}
 		result[key] = value
 	}
-	if _, ok := result["hub_socket"]; !ok {
-		return nil, fmt.Errorf("explicit Hub socket required")
-	}
-	result["live_provider"] = "hub"
 	return result, nil
 }
 
@@ -620,10 +630,10 @@ func (d *Paper) ReviewLive(previewID, account string, accounts map[string]string
 	for _, t := range targets {
 		live := base.Accounts[t.account]
 		hasCredentials := credentialsReady(live, t.market.Venue, env)
-		configured := t.execution["funding_policy"] == "required-stream"
-		for _, path := range []string{"store", "sender_lease_dir", "instruments"} {
-			configured = configured && t.execution[path] != nil
-		}
+		// store, lease directory and instruments are derived for a live account; a funding policy that is written
+		// must be the one a live account needs
+		funding, _ := t.execution["funding_policy"].(string)
+		configured := funding == "" || funding == "required-stream"
 		checks := []Check{
 			marketCheck(newCheck("config", "deploy_live_execution", configured), t),
 			marketCheck(newCheck("account", "deploy_target_credentials", hasCredentials), t),
@@ -710,7 +720,6 @@ func liveDiff(draft *Draft, markets []LiveReviewMarket, env string, executions m
 		}
 		if live {
 			execution["funding_policy"] = "required-stream"
-			execution["live_provider"] = "hub"
 		}
 		policies := make([]any, 0, len(paperConfig.Policies))
 		seen := make(map[string]bool)
@@ -826,4 +835,13 @@ func (d *Paper) Pending(id string) (Preview, bool) {
 		return Preview{}, false
 	}
 	return draft.Preview, true
+}
+
+// policyPairs are the pairs the policies of the source configuration write.
+func policyPairs(source *config.Config) []string {
+	var pairs []string
+	for _, policy := range source.Policies {
+		pairs = append(pairs, policy.Pairs...)
+	}
+	return pairs
 }

@@ -184,6 +184,12 @@ func CheckAccounts(ctx context.Context, cfg *config.Config, secrets []string, op
 	check := cfg.Clone()
 	check.Env = env
 	plans := planAccountChecks(check, names, selection, opts)
+	for _, account := range check.Accounts {
+		if account != nil {
+			// the probes were chosen from the account's market type; every probe session carries its credentials
+			account.MarketType = ""
+		}
+	}
 	var markets *exgmarket.Markets
 	if len(check.Markets) > 0 {
 		var mErr *errs.Error
@@ -388,7 +394,7 @@ func planAccountChecks(check *config.Config, names []string, selection string, o
 		byType := make(map[string][]string)
 		for _, label := range labels {
 			market := check.Markets[label]
-			if plan.venue == "" || market.TradeVenue() != plan.venue {
+			if plan.venue == "" || market.TradeVenue() != plan.venue || !check.Accounts[name].TradesSession(plan.venue, market.Type) {
 				continue
 			}
 			if _, ok := byType[market.Type]; !ok {

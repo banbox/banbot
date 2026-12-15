@@ -311,6 +311,17 @@ type e2eBar struct {
 // readable (QuestDB WAL).
 func (e *e2eEnv) InsertBars(ins *orm.Instrument, tf string, bars []e2eBar) {
 	e.T.Helper()
+	e.insertBars(ins, tf, bars, false)
+}
+
+// InsertBarsAgg is InsertBars with the larger stored timeframes refreshed from the rows (the downloader's write).
+func (e *e2eEnv) InsertBarsAgg(ins *orm.Instrument, tf string, bars []e2eBar) {
+	e.T.Helper()
+	e.insertBars(ins, tf, bars, true)
+}
+
+func (e *e2eEnv) insertBars(ins *orm.Instrument, tf string, bars []e2eBar, aggBig bool) {
+	e.T.Helper()
 	if len(bars) == 0 {
 		return
 	}
@@ -341,7 +352,7 @@ func (e *e2eEnv) InsertBars(ins *orm.Instrument, tf string, bars []e2eBar) {
 	if v := e.venueOf(ins); v != nil {
 		sess = sess.WithExchange(v.Exchange)
 	}
-	n, ierr := series.On(sess).Insert(context.Background(), series.InsertRequest{TimeFrame: tf, Ins: ins, Rows: rows, AggBig: false})
+	n, ierr := series.On(sess).Insert(context.Background(), series.InsertRequest{TimeFrame: tf, Ins: ins, Rows: rows, AggBig: aggBig})
 	if ierr != nil || n != int64(len(rows)) {
 		e.T.Fatalf("insert %s %s bars: n=%d err=%v", ins.Symbol, tf, n, ierr)
 	}

@@ -27,8 +27,15 @@ const (
 
 // Item is one applied rewrite or one skipped site.
 type Item struct {
-	Rule   string `json:"rule"`
-	Line   int    `json:"line"`
+	Rule string `json:"rule"`
+	// Line is the line of the site in the original file, before the migration. MigrateSource converts it from the
+	// coordinates of the pass that found the site (an intermediate source after the earlier rewrites).
+	Line int `json:"line"`
+	// NewLine is the line of the same site in the migrated file as MigrateSource returns it (an applied rewrite: the
+	// line of its replacement); 0 when a rewrite removed the site, so the migrated file has no counterpart.
+	NewLine int `json:"new_line,omitempty"`
+	// off is the byte offset of the site in the source of the pass that found it.
+	off    int
 	Reason string `json:"reason,omitempty"`
 	// Suggest is the replacement to put at the site (a code fragment or an instruction), empty when the reason
 	// already says what to do.
@@ -42,6 +49,9 @@ type FileResult struct {
 	Applied []Item `json:"applied"`
 	Skipped []Item `json:"skipped"`
 	Review  []Item `json:"review"`
+	// approx is set when a rewrite step could not be mapped token by token (the lines are then approximate); the
+	// tests require it to stay false.
+	approx bool
 }
 
 type edit struct {
@@ -95,16 +105,16 @@ func (p *pass) replace(rule string, from, to token.Pos, text string) bool {
 		}
 	}
 	p.edits = append(p.edits, e)
-	p.applied = append(p.applied, Item{Rule: rule, Line: p.line(from)})
+	p.applied = append(p.applied, Item{Rule: rule, Line: p.line(from), off: p.off(from)})
 	return true
 }
 
 func (p *pass) skip(rule string, pos token.Pos, reason string, suggest ...string) {
-	p.skipped = append(p.skipped, Item{Rule: rule, Line: p.line(pos), Reason: reason, Suggest: strings.Join(suggest, " ")})
+	p.skipped = append(p.skipped, Item{Rule: rule, Line: p.line(pos), off: p.off(pos), Reason: reason, Suggest: strings.Join(suggest, " ")})
 }
 
 func (p *pass) note(rule string, pos token.Pos, reason string, suggest ...string) {
-	p.review = append(p.review, Item{Rule: rule, Line: p.line(pos), Reason: reason, Suggest: strings.Join(suggest, " ")})
+	p.review = append(p.review, Item{Rule: rule, Line: p.line(pos), off: p.off(pos), Reason: reason, Suggest: strings.Join(suggest, " ")})
 }
 
 // remove deletes a list element with its trailing comma.
@@ -379,10 +389,25 @@ func migratePass(name string, src []byte) (out []byte, p *pass, err error) {
 	return out, p, nil
 }
 
+// sites are the items of one list with the source (an index into tracker.sources) each was found in.
+type sites struct {
+	items   []Item
+	sources []int
+}
+
+func (l *sites) add(items []Item, source int) {
+	l.items = append(l.items, items...)
+	for range items {
+		l.sources = append(l.sources, source)
+	}
+}
+
 // MigrateSource migrates one file. The result is gofmt-formatted when it changed; unchanged sources come back
-// byte for byte.
+// byte for byte. The lines of the items are those of the original file (Line) and of the returned source (NewLine).
 func MigrateSource(name string, src []byte) ([]byte, *FileResult, error) {
 	res := &FileResult{Path: name, Applied: []Item{}, Skipped: []Item{}, Review: []Item{}}
+	trace := &tracker{sources: [][]byte{src}}
+	var applied, skipped, review sites
 	cur := src
 	needs, drops := map[string]bool{}, map[string]bool{}
 	for range maxPasses {
@@ -396,34 +421,41 @@ func MigrateSource(name string, src []byte) ([]byte, *FileResult, error) {
 		for path := range p.drops {
 			drops[path] = true
 		}
+		k := len(trace.stages)
 		if len(p.edits) == 0 {
-			res.Skipped = append(res.Skipped, p.skipped...)
+			skipped.add(p.skipped, k)
 			break
 		}
-		res.Applied = append(res.Applied, p.applied...)
-		res.Review = append(res.Review, p.review...)
-		cur = next
-		if formatted, ferr := format.Source(cur); ferr == nil {
-			cur = formatted
-		} else {
+		applied.add(p.applied, k)
+		review.add(p.review, k)
+		formatted, ferr := format.Source(next)
+		if ferr != nil {
 			return nil, nil, fmt.Errorf("%s: rewrite produced invalid Go: %w", name, ferr)
 		}
+		trace.stages = append(trace.stages, newStage(cur, p.edits, next, formatted))
+		trace.sources = append(trace.sources, formatted)
+		cur = formatted
 	}
-	if len(res.Applied) == 0 {
-		res.Skipped = withOutside(name, src, res.Skipped)
-		return src, res, nil
-	}
-	out, err := fixImports(name, cur, needs, drops)
-	if err != nil {
-		return nil, nil, err
-	}
-	res.Changed = !bytes.Equal(out, src)
-	// Review/skip lines of the last pass refer to the migrated file; re-run once to be exact.
-	if res.Changed {
-		if _, p, perr := migratePass(name, out); perr == nil {
-			res.Skipped = p.skipped
+	out := src
+	if len(applied.items) > 0 {
+		var importStage *stage
+		var err error
+		if out, importStage, err = fixImports(name, cur, needs, drops); err != nil {
+			return nil, nil, err
+		}
+		trace.stages = append(trace.stages, importStage)
+		trace.sources = append(trace.sources, out)
+		res.Changed = !bytes.Equal(out, src)
+		// Skipped sites of the last pass refer to the source before the imports were fixed; re-run once on the
+		// migrated file to be exact.
+		if res.Changed {
+			if _, p, perr := migratePass(name, out); perr == nil {
+				skipped = sites{}
+				skipped.add(p.skipped, len(trace.stages))
+			}
 		}
 	}
-	res.Skipped = withOutside(name, out, res.Skipped)
+	skipped.add(outsideItems(name, out, skipped.items), len(trace.sources)-1)
+	trace.convert(res, applied, skipped, review)
 	return out, res, nil
 }

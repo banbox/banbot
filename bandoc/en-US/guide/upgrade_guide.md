@@ -23,7 +23,7 @@ bot tool migrate-strategy --json ./myproject             # machine-readable repo
 
 ## Report
 
-One entry per file: `status` is `converted` (rewritten, nothing left to do), `converted_manual` (has sites that need a human), `unchanged` (already current) or `failed` (could not be read, parsed or written; `error` says why; the other files are still converted). `sites` lists every place that needs attention: a `line` for a strategy, a `key` path for a configuration, plus `severity` (`manual` blocks the exit status, `review` only asks for a look), `rule`, `reason` and a `suggest` replacement that can be used as it is. The report carries paths, rule ids, line numbers, key paths and fixed texts only, never source text or configuration values (secrets never appear in it).
+One entry per file: `status` is `converted` (rewritten, nothing left to do), `converted_manual` (has sites that need a human), `unchanged` (already current) or `failed` (could not be read, parsed or written; `error` says why; the other files are still converted). `sites` lists every place that needs attention: a `line` (in the original file, before the conversion) and a `new_line` (the same site in the converted file; omitted only when the conversion removed the code of the site) for a strategy, a `key` path for a configuration, plus `severity` (`manual` blocks the exit status, `review` only asks for a look), `rule`, `reason` and a `suggest` replacement that can be used as it is. The report carries paths, rule ids, line numbers, key paths and fixed texts only, never source text or configuration values (secrets never appear in it).
 
 ## Configuration conversion
 

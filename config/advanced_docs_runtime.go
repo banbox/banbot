@@ -46,8 +46,8 @@ func advDocsRuntime() map[string]advDoc {
 			Zh: `因子回测的回放方式：events（默认）经账本回放订单事件，weights 只按目标权重评估；含时序引擎的混合回测必须用 events。枚举中的其他值可通过校验，但回测不读取。`,
 		},
 		"store": {
-			En: `Path of the SQLite file holding the account ledger of an embedded account (relative to the declaring config file). Unset: <datadir>/execution/ledgers/<env>/<account>/ledger.db; a Hub chooses its own store.`,
-			Zh: `内嵌账户的账本 SQLite 文件路径（相对声明它的配置文件）。未设时为 <数据目录>/execution/ledgers/<env>/<账户>/ledger.db；Hub 自行选择账本位置。`,
+			En: `Path of the SQLite file holding the account ledger of an embedded account (relative to the declaring config file). Unset: <datadir>/execution/ledgers/<env>/<venue>-<type>/<account>/ledger.db; a Hub chooses its own store.`,
+			Zh: `内嵌账户的账本 SQLite 文件路径（相对声明它的配置文件）。未设时为 <数据目录>/execution/ledgers/<env>/<场所>-<类型>/<账户>/ledger.db；Hub 自行选择账本位置。`,
 		},
 		"history": {
 			En: `Output path for the cold history of a backtest ledger (relative to the declaring config file); only for backtest output, and two accounts may not share one path.`,

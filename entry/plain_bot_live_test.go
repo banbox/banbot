@@ -167,7 +167,7 @@ func TestPlainBotConfigStartsAndFillsThroughEmbeddedHub(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := <-declared
-	if got[0] != "1000" || got[2] != "1" || !strings.HasSuffix(got[1], "execution/ledgers/prod/default/ledger.db") {
+	if got[0] != "1000" || got[2] != "1" || !strings.HasSuffix(got[1], "execution/ledgers/prod/binance-linear/default/ledger.db") {
 		t.Fatalf("effective declaration reached the account owner as %v", got)
 	}
 	runErr := live.Live(sourceCtx, env, "default")

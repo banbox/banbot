@@ -8,8 +8,6 @@ import (
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banexg/log"
-	"go.uber.org/zap"
 )
 
 // Command is the entry command a run plan is derived for.
@@ -188,28 +186,10 @@ func planAccounts(u *config.Config) ([]string, error) {
 		if err != nil {
 			return nil, err
 		}
-		if policy.Account == "" && !core.RealEnv(u.Env) {
-			// outside prod an account-less policy trades on one account; name `account:` to paper-trade on several
-			if tradable := tradableAccountNames(u); len(tradable) > 1 {
-				log.Warn("policy without account trades only on one account outside prod; set run_policy[].account to run on the others",
-					zap.String("env", u.Env), zap.Strings("account", names), zap.Strings("tradable", tradable))
-			}
-		}
 		accounts = append(accounts, names...)
 	}
 	slices.Sort(accounts)
 	return slices.Compact(accounts), nil
-}
-
-func tradableAccountNames(u *config.Config) []string {
-	var names []string
-	for name, account := range u.Accounts {
-		if account != nil && !account.NoTrade {
-			names = append(names, name)
-		}
-	}
-	slices.Sort(names)
-	return names
 }
 
 // planVenues lists, sorted, the broker venues the plan's accounts declare.

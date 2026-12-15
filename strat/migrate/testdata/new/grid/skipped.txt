@@ -1,4 +1,4 @@
 common.go:86 manual: GetStakeAmount: the stake config is not a global: size orders with strat.Cost / strat.Notional / strat.Risk
-common.go:272 outside-stable-set: btime.ToDateStr (github.com/banbox/banbot/btime) is outside the stable import set: use time.UnixMilli(ms).UTC().Format(layout)
-common.go:272 outside-stable-set: core.DefaultDateFmt (github.com/banbox/banbot/core) is outside the stable import set: write the layout string itself ("2006-01-02 15:04:05")
-common.go:284 outside-stable-set: colls.KeysOfMap (github.com/banbox/banbot/pkg/colls) is outside the stable import set: use slices.Collect(maps.Keys(m))
+common.go:281 outside-stable-set: btime.ToDateStr (github.com/banbox/banbot/btime) is outside the stable import set: use time.UnixMilli(ms).UTC().Format(layout)
+common.go:281 outside-stable-set: core.DefaultDateFmt (github.com/banbox/banbot/core) is outside the stable import set: write the layout string itself ("2006-01-02 15:04:05")
+common.go:293 outside-stable-set: colls.KeysOfMap (github.com/banbox/banbot/pkg/colls) is outside the stable import set: use slices.Collect(maps.Keys(m))

@@ -451,17 +451,23 @@ func (c *Config) normalizePolicyMarkets(path string, policy *RunPolicyConfig) er
 }
 
 // normalizeAccountVenues binds every account to its trading venue. An account without `venue` takes the only
-// trading venue of the markets; an account without credentials and without `venue` stays unbound (a paper
-// account that can trade every market in a dry run or backtest). Every credential block of a bound account that
-// is not empty must carry what its venue requires (CheckCredentials).
+// trading venue of the markets, or the only venue that has a market of its `market_type`; an account without
+// credentials and without `venue` otherwise stays unbound (a paper account that can trade every market in a
+// backtest; a live start binds it with BindAccount). Every credential block of a bound account that is not empty
+// must carry what its venue requires (CheckCredentials).
 func (c *Config) normalizeAccountVenues() error {
 	brokers := c.TradeVenues()
+	sessions := c.TradeSessions()
 	for _, name := range slices.Sorted(maps.Keys(c.Accounts)) {
 		account := c.Accounts[name]
 		if account == nil {
 			continue
 		}
 		account.Venue = strings.TrimSpace(account.Venue)
+		account.MarketType = strings.ToLower(strings.TrimSpace(account.MarketType))
+		if account.MarketType != "" && !slices.Contains(MarketTypes, account.MarketType) {
+			return NewIssue(CodeMarketTypeUnknown, "accounts."+name+".market_type", "accounts.%s.market_type: unknown market type %q, expected one of: %s", name, account.MarketType, strings.Join(MarketTypes, ", "))
+		}
 		if account.Venue != "" {
 			if !slices.Contains(brokers, account.Venue) {
 				if len(brokers) == 0 {
@@ -470,12 +476,18 @@ func (c *Config) normalizeAccountVenues() error {
 				return NewIssue(CodeAccountVenue, "accounts."+name+".venue", "accounts.%s.venue: %q is not the broker of any market, trading venues of `markets`: %s", name, account.Venue, strings.Join(brokers, ", "))
 			}
 		} else {
+			typed := distinct(slices.DeleteFunc(slices.Clone(sessions), func(s TradeSession) bool { return account.MarketType == "" || s.Type != account.MarketType }), func(s TradeSession) string { return s.Venue })
 			switch {
 			case len(brokers) == 1:
 				account.Venue = brokers[0]
+			case len(typed) == 1:
+				account.Venue = typed[0]
 			case len(brokers) > 1 && account.HasCredentials():
 				return NewIssue(CodeAccountVenue, "accounts."+name+".venue", "accounts.%s.venue is required: the markets trade on several venues (%s)", name, strings.Join(brokers, ", "))
 			}
+		}
+		if account.Venue != "" && account.MarketType != "" && !slices.ContainsFunc(sessions, func(s TradeSession) bool { return s.Venue == account.Venue && s.Type == account.MarketType }) {
+			return NewIssue(CodeAccountMarketType, "accounts."+name+".market_type", "accounts.%s.market_type: no market that trades on %s has market type %q (a market that names no `type` uses the venue default and matches no account market_type)", name, account.Venue, account.MarketType)
 		}
 		if err := account.checkCredentials("accounts." + name); err != nil {
 			return err
@@ -492,7 +504,8 @@ func (a *AccountConfig) HasCredentials() bool {
 	return !a.Prod.Empty() || !a.Test.Empty()
 }
 
-// TradesOn reports whether the account may send orders to venue: it is bound to it, or it is unbound (paper).
+// TradesOn reports whether the account may send orders to venue (any of its market types): it is bound to it, or
+// it is unbound (paper).
 func (a *AccountConfig) TradesOn(venue string) bool {
 	return a != nil && (a.Venue == "" || a.Venue == venue)
 }

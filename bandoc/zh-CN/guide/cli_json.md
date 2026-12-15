@@ -61,7 +61,7 @@
 | `problems[].field` | 被规则拒绝的配置路径（`markets.crypto.venue`、`run_policy[0].name`、`leverage`）；问题不针对单个字段时为空 |
 | `problems[].message` | 已脱敏的说明：连接串与凭据值被遮蔽或不出现 |
 | `problems[].severity` | `error` 或 `warning`；警告（`data_not_checked`、`factor_definition_not_checked`、`secret_in_user_config`）不使 `ok` 为 false |
-| `execution[]` | 只在 `--for live` 且为纯时序实盘时出现（省略表示不适用）。每个通过的交易账户一项，是 `bot trade` 实际使用的有效执行声明：`account`、`topology`（`hub`/`embedded`）、`hub_socket`、`settlement_currency`、`capital`、`leverage`、`margin_rate`、`max_account_margin`、`max_virtual_gross`、`strategy_gross_limit`、`funding_policy`、`store`、`sender_lease_dir`（路径相对数据目录）、`instruments[]{id,sid,source}` 与 `sources`（每个值来自 `config` 还是 `derived`）。不含凭据。同一版本内只增补，`schema_version` 仍为 1 |
+| `execution[]` | 只在 `--for live` 且为纯时序实盘时出现（省略表示不适用）。每个通过的交易账户一项，是 `bot trade` 实际使用的有效执行声明：`account`、`topology`（`hub`/`embedded`）、`hub`（`in_process`：`bot trade` 自己承载 Hub；`external`：设了 `hub_socket`，使用运行中的 `bot hub`；仅 topology 为 `hub` 时有）、`hub_socket`（仅 external）、`settlement_currency`、`capital`、`leverage`、`margin_rate`、`max_account_margin`、`max_virtual_gross`、`strategy_gross_limit`、`funding_policy`、`store`（仅内嵌拓扑：Hub 把账本放在 `<数据目录>/execution/<哈希>/`）、`sender_lease_dir`（路径相对数据目录）、`instruments[]{id,sid,source}` 与 `sources`（每个值来自 `config` 还是 `derived`）。不含凭据。同一版本内只增补，`schema_version` 仍为 1 |
 
 问题来自依次运行的几层：加载（YAML、未知键、类型、时间范围）、schema（枚举、范围、必填）、策略与市场（在副本上执行 `NormalizeRuntime`）、回测预检（策略名、因子定义）。前一层通过后才运行后一层；每层会一并报告它能发现的全部问题。
 
@@ -82,7 +82,7 @@
 | 策略 | `policy_name_required`、`policy_engine_unsupported`、`policy_factor_override`、`policy_key_conflict`、`strategy_id_duplicate`、`capital_weight_invalid`、`capital_weight_missing`、`capital_weight_sum`、`policy_roll_unknown`、`account_unknown`、`account_not_tradable` |
 | 市场 | `markets_required`、`market_label_invalid`、`market_venue_required`、`market_venue_conflict`、`venue_unknown`、`venue_no_klines`、`venue_no_trading`、`venue_no_testnet`、`profile_required`、`profile_unknown`、`market_type_unknown`、`market_adjust_unknown`、`market_filter_unknown`、`market_unknown`、`base_currency_required`、`base_currency_ambiguous`、`account_venue_invalid` |
 | 预检 | `run_policy_required`、`strategy_not_found`、`definition_not_found`、`preflight_failed`（尚无专属码的规则）、`invalid_config`（文本可能引用输入值而被隐去的加载失败） |
-| 实盘（`--for live`） | `live_env`、`embedded_forbidden`、`hub_funding_policy`、`live_plan_invalid`、`execution_invalid`、`execution_instruments_empty`、`execution_instrument_invalid`、`execution_settlement_ambiguous`、`execution_capital_missing`、`execution_margin_rate_invalid`、`execution_leverage_invalid`、`execution_limit_invalid`、`execution_funding_policy_invalid`、`execution_key_unsupported`、`execution_store_invalid`、`execution_store_duplicate`、`account_credentials_missing`、`api_server_invalid`、`role_unknown`（警告）、`rpc_channel_type_unknown`、`rpc_channel_unknown`、`rpc_channel_name_required` |
+| 实盘（`--for live`） | `live_env`、`embedded_forbidden`、`hub_funding_policy`、`live_plan_invalid`、`execution_invalid`、`execution_instruments_empty`、`execution_instrument_invalid`、`execution_settlement_ambiguous`、`execution_capital_missing`、`execution_margin_rate_invalid`、`execution_leverage_invalid`、`execution_limit_invalid`、`execution_funding_policy_invalid`、`execution_key_unsupported`、`execution_store_invalid`、`execution_store_duplicate`、`account_credentials_missing`、`account_venue_invalid`、`account_market_type_invalid`、`account_session_ambiguous`、`market_without_account`（警告）、`api_server_invalid`、`role_unknown`（警告）、`rpc_channel_type_unknown`、`rpc_channel_unknown`、`rpc_channel_name_required` |
 
 ## `bot tool check-account --json`
 
@@ -134,6 +134,8 @@
 
 合约会话的每个市场类型：`position_policy` 是账户的 `position_mode` 设置（`oneway`、`hedge` 或 `auto`），上报的 `position_mode` 不满足它时给出 `position_issue`：`{code, message, policy, reported, switch_to, switchable}`，`code` 为 `position_mode_mismatch`、`position_mode_unsupported` 或 `position_mode_unknown`；同一文本也以 `[code] message` 出现在 `errors` 中。`switchable` 表示场所适配器可以切换该账户。
 
+持仓模式字段的真实样例（`data` 的内容，不含 `{"version":1,"data":…}` 信封）是引擎自己的检查路径（`preflight.CheckAccounts`，与实盘启动同一实现）对离线场所替身产出的，放在源码仓库的 `entry/preflight/testdata/check_account_position_mode/`：`oneway_account.golden.json`、`hedge_account.golden.json`，以及三种问题 `position_mode_mismatch.golden.json`、`position_mode_unsupported.golden.json`、`position_mode_unknown.golden.json`。这些文件由测试 `TestCheckAccountPositionModeSamples` 逐字节比对，字段变化时测试失败，`UPDATE_GOLDEN=1 go test ./entry/preflight -run TestCheckAccountPositionModeSamples` 重新生成。命令本身没有离线模式：`bot tool check-account` 总是连场所读取账户，所以不连场所拿样例只能用这些文件，它们就是该契约的样例。
+
 ## `bot tool position-mode --json`
 
 显式切换交易所账户的持仓模式，只在被要求时执行：`bot tool position-mode --account <名> --set oneway|hedge [--env prod|test]`。命令取账户的发送租约（与生产机器人的围栏发送器同一把，租约目录为 `execution.sender_lease_dir`，缺省 `<数据目录>/execution/leases`）：账户的机器人运行中时失败并给出 `account_in_use`，此时从机器人的 Dashboard（看板「持仓模式」）切换，由账户 owner 执行；请在机器人停止后使用。测试网（`env: test`）机器人持有的是测试网身份的租约，要互斥须带 `--env test`（或配置 `env: test`）；Hub 机器人没有场所会话与该租约，命令不能替它互斥。账户有持仓或挂单时交易所拒绝（错误 `open_positions_or_orders`），Key 无权修改给出 `no_permission`，场所不具备该能力给出 `unsupported`。切换后按账户的 `position_mode` 设置重新判定。
@@ -180,10 +182,10 @@
 
 ```json
 {"version":1,"data":{
-  "schema_version":3, "dry_run":true,
+  "schema_version":4, "dry_run":true,
   "files":[
     {"path":"strats/demo.go","kind":"strategy","status":"converted_manual","applied":8,
-     "sites":[{"line":29,"severity":"manual","rule":"manual","reason":"OnWsTrades: merge into OnData (ev.Role) by hand","suggest":"..."}],"notes":[]},
+     "sites":[{"line":29,"new_line":41,"severity":"manual","rule":"manual","reason":"OnWsTrades: merge into OnData (ev.Role) by hand","suggest":"..."}],"notes":[]},
     {"path":"bt.yml","kind":"config","status":"converted","applied":7,
      "sites":[{"key":"kline_source","severity":"review","rule":"key-removed","reason":"reserved key that no entry read"}],
      "notes":[{"key":"bt_compat","message":"bt_compat: v0.9 switches on ... remove the key to get the current defaults ..."}]}],
@@ -196,9 +198,11 @@
 | `files[]` | 每个处理的文件一项，按 `path` 排序（多个参数时带参数目录名前缀）；目录里不是 banbot 配置的 `.yml` 不出现 |
 | `kind`、`status` | `strategy`/`config`；`converted`（已改写，无需人工）、`converted_manual`（含 `manual` 位置）、`unchanged`、`failed`（`error` 说明，其余文件照常转换） |
 | `applied` | 该文件应用的改写条数 |
-| `sites[]` | 需要注意的位置：策略为 `line`（转换后文件的行号），配置为 `key`（键路径）；`severity` 为 `manual`（阻塞退出码）或 `review`（只需复核）；`rule`、`reason`，以及可直接替换的 `suggest`（可省略）。稳定 import 集合之外的 `pkg.Name` 以规则 `outside-stable-set` 报告；配置里被删除的键以规则 `key-removed` 报告，未知键一律出现在这里，不会静默丢弃 |
+| `sites[]` | 需要注意的位置：策略为 `line`（**原文件**即转换前的行号）与 `new_line`（**转换后文件**里同一处的行号；转换会增删、移动行，两者通常不同，没有任何改写使行数变化时相等；只在转换删除了该处代码时省略，始终输出的前提是该处在转换后仍存在），配置为 `key`（键路径）；`severity` 为 `manual`（阻塞退出码）或 `review`（只需复核）；`rule`、`reason`，以及可直接替换的 `suggest`（可省略）。稳定 import 集合之外的 `pkg.Name` 以规则 `outside-stable-set` 报告；配置里被删除的键以规则 `key-removed` 报告，未知键一律出现在这里，不会静默丢弃 |
 | `notes[]` | 不需要决定的说明（`key`、`message`） |
 | `summary`、`needs_manual` | 按状态与严重程度的计数；任一文件失败或有 `manual` 位置时 `needs_manual` 为 `true`，此时退出码为 `1`，结果仍在 `data` 中 |
+
+`schema_version` 4：`sites[].line` 在 3 及以前对 `manual` 位置是转换后文件的行号、对 `review` 位置是发现它的那一轮改写所面对的中间源码的行号，现统一为原文件行号，新增 `new_line`。
 
 输出只含路径、规则 id、行号、键路径和固定说明，不含源码文本或配置值。路径不存在、`--diff` 与 `--json` 同用或 `--bt-compat` 取值非法时为 `invalid_arguments`（退出码 `2`）。
 
@@ -344,12 +348,12 @@
 
 ## 因子会话查询
 
-`bot factor-values` 与 `bot screen` 经与 `bot research` 相同的因子会话（权重模式、配置的存储宇宙）只读回放因子策略，不写运行目录。共用运行参数（`--config`、`--no-default`、`--datadir` 等）和 `--policy 名称`（配置里只有一个因子策略时可省略）。`--json` 输出下表的信封；错误码：`invalid_arguments`（缺参数、策略有歧义或不存在）、`invalid_expression`（`--spec` 有误）、`bounds_exceeded`（`details{bound limit got}`，`bound` 为 `sids`、`time_span` 或 `rows`）、`no_factor_policy`、`no_screen`、`no_decision`，以及常见的配置与数据库错误码。
+`bot factor-values` 与 `bot screen` 经与 `bot research` 相同的因子会话（权重模式、配置的存储宇宙）只读回放因子策略，不写运行目录。共用运行参数（`--config`、`--no-default`、`--datadir` 等）和 `--policy 名称`（配置里只有一个因子策略时可省略）。`--json` 输出下表的信封；错误码：`invalid_arguments`（缺参数、策略有歧义或不存在）、`invalid_expression`（`--spec` 有误）、`bounds_exceeded`（`details{bound limit got}`，`bound` 为 `sids`、`time_span` 或 `rows`）、`no_factor_policy`（配置里没有因子策略，在回放之前判定，`factor-values` 与 `screen` 一致）、`no_screen`、`no_decision`（`error.details`：`reason` 为 `from_after_asof`、`from_not_aligned`、`incomplete_inputs`（窗口内每一步的输入 K 线都不完整，换更晚的起点没有用）或 `window_no_decision`，另有 `from_ms`、`decision_interval_ms`、`earliest_from_ms` 与 RFC 3339 的 `earliest_from`，即对齐到决策周期边界、可重试的最早起点），以及常见的配置与数据库错误码。
 
 | 命令 | `data` 字段 |
 | --- | --- |
 | `factor-values --spec FILE --sid N... --from T --to T` | `schema_version`（1）、`policy`、`from_ms`、`to_ms`、`sids[]`、`symbols{sid: 符号}`、`missing_sids[]`（不在策略池内）、`columns[]`、`rows[]{time_ms sid column value validity}`（决策时刻、因子列及其有效性；无效时 `value` 为 `null`）。上限：100 个 sid、区间 3660 天（默认 400，`--max-days`）、20 万行（默认 2 万，`--max-rows`），超出为 `bounds_exceeded`。回放从 `--from` 往前留一个预热段，所以值与完整运行在该决策时写出的值（回放 panel）一致；截面列仍看整个池 |
-| `screen --asof T [--from T]` | `schema_version`（1）、`policy`、`as_of_ms`、`decision_time_ms`（不晚于 `--asof` 的最后一次决策，不看未来）、`steps[]{name kind expr remaining dropped invalid names[]{sid symbol}}`（`kind` 为 `candidates`、`filter`、`rank`；`invalid` 统计取值无效的品种，如未上市或已退市，过滤步会剔除它们）、`selected[]{sid symbol}`。不带 `--json` 时输出文本表。同一策略的运行在同一决策选出同一批品种（`events.jsonl` 里的 `screen-funnel` 诊断）。递归指标（`ema`）依赖回放起点：要逐位复现选股，用 `--from` 等于运行起点 |
+| `screen --asof T [--from T]` | `schema_version`（1）、`policy`、`as_of_ms`、`decision_time_ms`（不晚于 `--asof` 的最后一次决策，不看未来）、`steps[]{name kind expr remaining dropped invalid names[]{sid symbol}}`（`kind` 为 `candidates`、`filter`、`rank`；`invalid` 统计取值无效的品种，如未上市或已退市，过滤步会剔除它们）、`selected[]{sid symbol}`。不带 `--json` 时输出文本表。同一策略的运行在同一决策选出同一批品种（`events.jsonl` 里的 `screen-funnel` 诊断）。递归指标（`ema`）依赖回放起点：要逐位复现选股，用 `--from` 等于运行起点；缺省起点向下对齐到决策周期边界（日频为 UTC 零点） |
 
 ## 离线目录
 

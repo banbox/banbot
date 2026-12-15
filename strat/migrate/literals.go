@@ -163,7 +163,7 @@ func (p *pass) tradeStrat(lit *ast.CompositeLit) {
 				return
 			}
 			flags[name] = on // the field is gone: batch mode follows the callback
-			p.applied = append(p.applied, Item{Rule: RuleBatchFlags, Line: p.line(kv.Pos())})
+			p.applied = append(p.applied, Item{Rule: RuleBatchFlags, Line: p.line(kv.Pos()), off: p.off(kv.Pos())})
 		case specFields[name]:
 			specEls = append(specEls, seg)
 		case handlerFields[name]:
@@ -177,7 +177,7 @@ func (p *pass) tradeStrat(lit *ast.CompositeLit) {
 	kept := handlerEls[:0]
 	for _, h := range handlerEls {
 		if flag, isBatch := dropHandler[h.name]; isBatch && !flags[flag] {
-			p.applied = append(p.applied, Item{Rule: RuleBatchFlags, Line: p.line(lit.Pos())})
+			p.applied = append(p.applied, Item{Rule: RuleBatchFlags, Line: p.line(lit.Pos()), off: p.off(lit.Pos())})
 			continue
 		}
 		kept = append(kept, h)

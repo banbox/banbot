@@ -1,0 +1,32 @@
+{
+  "schema_version": 3,
+  "env": "prod",
+  "selection": "declared",
+  "ok": true,
+  "checked": 1,
+  "failed": 0,
+  "skipped": 0,
+  "accounts": [
+    {
+      "account": "main",
+      "venue": "binance",
+      "status": "passed",
+      "market_types": [
+        {
+          "market_type": "linear",
+          "markets": [
+            "crypto"
+          ],
+          "status": "passed",
+          "position_mode": "hedge",
+          "position_policy": "hedge",
+          "margin_mode": "cross",
+          "trade_allowed": true,
+          "summary": "main Trade:Yes Withdraw:unknown IP:unknown Position:Hedge Account:unknown/Margin:Cross Balance: unknown",
+          "errors": [],
+          "warnings": []
+        }
+      ]
+    }
+  ]
+}

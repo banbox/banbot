@@ -8,10 +8,10 @@
 | --- | --- | --- |
 | 历史回测 | `backtest`，因子选 weights/events，混合选 events | 进程内模拟账户 |
 | 因子/混合历史 paper 回放 | `trade --dry-run` | 历史 events 回放，不连接实时 Hub 账户 |
-| 实时模拟 | `env: dry_run`，先 `hub` 后 `trade` | Hub 持久化 paper 账户 |
-| 生产交易 | `env: prod`，先 `hub` 后 `trade` | Hub 持久化账户，须验证真实会话能力 |
+| 实时模拟 | `env: dry_run`；`trade` 在进程内承载 Hub，设了 `hub_socket` 则连接 `bot hub` | Hub 持久化 paper 账户 |
+| 生产交易 | `env: prod`；`trade` 在进程内承载 Hub，设了 `hub_socket` 则连接 `bot hub` | Hub 持久化账户，须验证真实会话能力 |
 
-`execution.live_provider` 省略、`hub`、`banexg` 均选择 Hub。Hub 缺失即启动失败，不回退本地发送。自定义注册 provider 只适用于显式生产嵌入，同一机器人不能与 Hub 混用。不存在绕过账户执行服务的本地发送入口。
+`execution.live_provider` 省略、`hub`、`banexg` 均选择 Hub。Hub 无法启动（设了 `hub_socket` 时为未运行）即启动失败，不回退本地发送。自定义注册 provider 只适用于显式生产嵌入，同一机器人不能与 Hub 混用。不存在绕过账户执行服务的本地发送入口。
 
 ### 内嵌生产时序账户恒用 Hub 订单管理器
 
@@ -56,21 +56,25 @@ accounts:
 
 | 项 | 推导 |
 |---|---|
-| 品种 | 根级 `pairs` 与该账户时序策略 `pairs` 的并集，按名字解析为场所单位；与显式 `execution.instruments` 合并（`instruments` 来源为 `config`、`derived` 或 `config+derived`）。没有任何品种报 `execution_instruments_empty` |
+| 品种 | 根级 `pairs` 与该账户时序策略 `pairs` 的并集，按名字解析为场所单位；与显式 `execution.instruments` 合并（`instruments` 来源为 `config`、`derived` 或 `config+derived`）。一个账户驱动一个场所会话（`accounts.<名>.market_type`），所以共用的品种列表里只取其市场类型的品种（现货对：无结算部分；线性：以计价币结算；反向：以基础币结算）。没有任何品种报 `execution_instruments_empty` |
 | 结算币种 | 品种的结算币（无则计价币）；多个币种时用 `base_currency`，否则报 `execution_settlement_ambiguous` |
 | 资本 | `wallet_amounts[结算币种]`，必须为正，否则 `execution_capital_missing` |
 | `margin_rate` | `1 / L`（向上取 8 位），`L` 为账户或根级 `leverage`，未设为 1；显式值须在 (0, 1]，并满足 `margin_rate × L ≥ 1`（与 Hub 的检查一致） |
 | `max_account_margin` | 资本 |
 | `max_virtual_gross`、`strategy_gross_limit` | 资本 × `L` |
 | `funding_policy` | 无永续：`explicit-zero`；`dry_run` 有永续：`venue-rate`；`prod`/`test` 有永续：`required-stream`（由启动时的资金费校验兑现，不会静默为零） |
-| `store` | `<数据目录>/execution/ledgers/<env>/<账户>/ledger.db`（只用于内嵌拓扑；两个账户指向同一文件报 `execution_store_duplicate`） |
+| `store` | `<数据目录>/execution/ledgers/<env>/<场所>-<类型>/<账户>/ledger.db`（只用于内嵌拓扑；两个账户指向同一文件报 `execution_store_duplicate`） |
 | `sender_lease_dir` | `<数据目录>/execution/sender-leases` |
 
 推导值是账户注册基线的一部分：Hub 已注册后改 `wallet_amounts`、`leverage` 或增加品种会被拒绝（与显式值相同），需要改动时停 Hub 与机器人后重新注册。
 
-**需要外部 Hub。** 缺省 `live_provider`（空、`banexg`、`hub`）下，机器人经 unix socket 连接独立运行的 `bot hub`（`dry_run` 永远如此），账本与租约都在 Hub 里；机器人侧的 `store`、`sender_lease_dir` 不起作用。只有注册自定义 `live_provider` 的 prod/test 才在进程内建立账户。
+**单独运行的时序策略不需要外部 Hub。** 缺省 `live_provider`（空、`banexg`、`hub`）且未设 `execution.hub_socket` 时，`bot trade` 在自己的进程内承载 Hub，与 `bot hub` 走同一份代码（`serveHub`）：同样的注册与基线校验、同样的日志与账本（在 `<数据目录>/execution/<账户键哈希>/`）、同样的发送租约（`<数据目录>/execution/sender-leases`）、`dry_run` 同样的模拟撮合与行情流、`prod`/`test` 同样的场所发送器。机器人经临时 0700 目录里的私有 unix socket 和绑定在临时端口的回环行情服务连接它（`spider_addr` 设为非默认值时使用它）。这不是自定义 `live_provider` 路径。承载方先于机器人启动、后于机器人停止（SIGINT/SIGTERM 同时结束二者）。同一账户的第二个进程被发送租约拒绝（`ErrLeaseHeld`），Hub 拒绝的注册（基线不一致）计入启动错误。`validate-config --for live` 输出 `hub: in_process`。
 
-**多个机器人共用一个 Hub。** Hub 账户的身份是（场所/类型/环境、账户名、结算币种）。两个机器人这三项都相同，就注册同一个 Hub 账户，后者作为附加机器人：要求不可变基线（`margin_rate`、风险上限、模拟现金）完全一致、品种是首个注册的子集、策略 ID 不同（或预算完全一致）。要相互隔离，给每个机器人一个不同的 `accounts.<名>`（`default`、`user` 只是普通名字，没有特殊含义，也不会互相冲突）或不同的策略 ID。受管模拟盘（开发端部署）与 `bot trade` 的 `dry_run` 走同一 Hub 路径，但受管模拟盘从运维基础配置复制执行键并要求显式 `hub_socket`，每个下单场所一个无凭据账户。
+设了 `execution.hub_socket` 则改为连接独立运行的 `bot hub`（`hub: external`），账本与租约都在那个 Hub 里，机器人侧的 `store`、`sender_lease_dir` 不起作用。因子和混合运行始终需要外部 Hub。只有注册自定义 `live_provider` 的 prod/test 才在机器人进程内不经 Hub 建立账户。
+
+进程内承载的限制：账户只归该进程所有（同一账户上的另一个机器人必须使用外部 Hub），随机器人一起停止；恢复登记 `<数据目录>/execution/accounts.json` 由同一数据目录的所有进程共用、后写者覆盖，同一数据目录里并发的承载方可能丢失一条恢复记录（它只影响启动时“账户需要重新认证”的警告）。过去未写 `hub_socket`、靠默认 socket 连到 `bot hub` 的机器人，现在会承载自己的 Hub，在该 Hub 持有账户时以租约错误失败：要继续用它请写 `execution.hub_socket`。
+
+**多个机器人共用一个 Hub。**（指外部 Hub。）账户的宿主声明还记录 `position_mode` 与 `paper_funding`：与首次注册不同的机器人以基线不一致被拒绝（没有这两项的旧声明按 `oneway` 与 `venue-rate` 处理）。 Hub 账户的身份是（场所/类型/环境、账户名、结算币种）。两个机器人这三项都相同，就注册同一个 Hub 账户，后者作为附加机器人：要求不可变基线（`margin_rate`、风险上限、模拟现金）完全一致、品种是首个注册的子集、策略 ID 不同（或预算完全一致）。要相互隔离，给每个机器人一个不同的 `accounts.<名>`（`default`、`user` 只是普通名字，没有特殊含义，也不会互相冲突）或不同的策略 ID。受管模拟盘（开发端部署）与 `bot trade` 的 `dry_run` 走同一 Hub 路径，但受管模拟盘只复制运维基础配置写出的执行键（都不是必需的：声明与普通机器人一样推导，每个模拟账户交易其市场类型的品种，未写 `hub_socket` 时机器人在进程内承载 Hub），每个下单场所一个无凭据账户。
 
 以下仅是已有完整配置的路径覆盖片段，不含策略、instrument 或风险声明：
 
@@ -88,7 +92,7 @@ execution:
 
 Hub 配置提供数据库、公共市场及发送租约。账户凭据来自机器人的私有注册请求，Hub 不从自己的 YAML 初始化私有账户，也不把凭据传给公共行情采集器。任意 exchange SDK options 不会继承，依赖其中自定义端点/代理时须单独核查。
 
-先在前台检查启动日志，确认 Hub 监听成功后启动机器人：
+使用外部 Hub（设了 `hub_socket`）时，先在前台检查启动日志，确认 Hub 监听成功后启动机器人：
 
 ```sh
 /ban/bot hub --datadir /ban/data --config /ban/hub.yml

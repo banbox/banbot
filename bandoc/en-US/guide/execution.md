@@ -8,10 +8,10 @@ Default live entries for time-series, factor and mixed strategies use a local Hu
 | --- | --- | --- |
 | Historical backtest | `backtest`; weights/events for factors, events for mixed runs | In-process simulation |
 | Factor/mixed historical paper replay | `trade --dry-run` | Historical events replay, without a live Hub account |
-| Live simulation | `env: dry_run`; start `hub` before `trade` | Durable Hub paper account |
-| Production trading | `env: prod`; start `hub` before `trade` | Durable Hub account, requiring verified real-session capabilities |
+| Live simulation | `env: dry_run`; `trade` hosts the Hub in-process, or uses a `bot hub` when `hub_socket` is set | Durable Hub paper account |
+| Production trading | `env: prod`; `trade` hosts the Hub in-process, or uses a `bot hub` when `hub_socket` is set | Durable Hub account, requiring verified real-session capabilities |
 
-An omitted `execution.live_provider`, `hub` or `banexg` selects Hub. A missing Hub fails startup without local-sender fallback. Custom registered providers are explicit production embedding options and cannot mix with Hub in one robot. There is no local sender route around account execution.
+An omitted `execution.live_provider`, `hub` or `banexg` selects Hub. A Hub that cannot start (or, with `hub_socket`, is not running) fails startup without local-sender fallback. Custom registered providers are explicit production embedding options and cannot mix with Hub in one robot. There is no local sender route around account execution.
 
 ### Embedded production time-series accounts always use the Hub order manager
 
@@ -56,21 +56,25 @@ Derivation (explicitly written `execution.*` / `accounts.<name>.*` keys always w
 
 | Item | Derivation |
 |---|---|
-| Instruments | the union of the root `pairs` and the `pairs` of the account's time-series policies, resolved by name to venue units; merged with an explicit `execution.instruments` (source `config`, `derived` or `config+derived`). No instrument at all is `execution_instruments_empty` |
+| Instruments | the union of the root `pairs` and the `pairs` of the account's time-series policies, resolved by name to venue units; merged with an explicit `execution.instruments` (source `config`, `derived` or `config+derived`). An account drives one venue session (`accounts.<name>.market_type`), so of a shared pair list it takes the pairs of its market type (spot pair: no settle part; linear: settles in the quote; inverse: settles in the base). No instrument at all is `execution_instruments_empty` |
 | Settlement currency | the settle currency of the instruments (else the quote currency); with several currencies `base_currency` decides, otherwise `execution_settlement_ambiguous` |
 | Capital | `wallet_amounts[settlement currency]`, must be positive, else `execution_capital_missing` |
 | `margin_rate` | `1 / L` (rounded up to 8 places), `L` being the account or root `leverage` (1 when unset); an explicit value must be in (0, 1] and satisfy `margin_rate x L >= 1` (the Hub's own check) |
 | `max_account_margin` | the capital |
 | `max_virtual_gross`, `strategy_gross_limit` | capital x `L` |
 | `funding_policy` | no perpetual: `explicit-zero`; `dry_run` with perpetuals: `venue-rate`; `prod`/`test` with perpetuals: `required-stream` (honoured by the funding verification at start, never a silent zero) |
-| `store` | `<datadir>/execution/ledgers/<env>/<account>/ledger.db` (embedded topology only; two accounts on one file are `execution_store_duplicate`) |
+| `store` | `<datadir>/execution/ledgers/<env>/<venue>-<type>/<account>/ledger.db` (embedded topology only; two accounts on one file are `execution_store_duplicate`) |
 | `sender_lease_dir` | `<datadir>/execution/sender-leases` |
 
 Derived values are part of the account's registration baseline: after the Hub has registered the account, changing `wallet_amounts` or `leverage`, or adding a pair, is refused exactly as for explicit values; stop the Hub and the robots and register again.
 
-**An external Hub is required.** With the default `live_provider` (empty, `banexg` or `hub`) the robot connects over a unix socket to a separately running `bot hub` (always for `dry_run`); the ledger and the leases live in the Hub, and the robot-side `store` and `sender_lease_dir` have no effect. Only a prod/test run with a registered custom `live_provider` builds the account in-process.
+**No external Hub is needed for a standalone time-series run.** With the default `live_provider` (empty, `banexg` or `hub`) and no `execution.hub_socket`, `bot trade` hosts the Hub inside its own process, through the same code as `bot hub` (`serveHub`): the same registration and baseline checks, the same journal and ledger (under `<datadir>/execution/<hash of the account key>/`), the same sender leases (`<datadir>/execution/sender-leases`), the same paper matching and market stream for `dry_run`, and the same venue senders for `prod`/`test`. The robot talks to it over a private unix socket in a temporary 0700 directory, and a loopback market-data server on an ephemeral port (`spider_addr` is used when it is set to something other than the default). It is not the custom `live_provider` route. The host starts before the robots and stops after them (SIGINT/SIGTERM ends both). A second process on the same account is refused with the sender-lease error (`ErrLeaseHeld`), and a registration the Hub refuses (a baseline mismatch) is part of the start error. `validate-config --for live` reports `hub: in_process`.
 
-**Several robots on one Hub.** A Hub account is identified by (venue/type/environment, account name, settlement currency). Two robots with all three equal register the same Hub account, the later one as an additional robot: the immutable baseline (`margin_rate`, risk caps, paper cash) must be identical, the instruments a subset of the first registration, the strategy IDs different (or the budgets exactly equal). To isolate robots give each its own `accounts.<name>` (`default` and `user` are ordinary names without special meaning and do not conflict) or its own strategy IDs. The managed paper run of the developer deployment goes through the same Hub path as `dry_run` of `bot trade`, but copies the execution keys from the operator base configuration, requires an explicit `hub_socket` and creates one credential-free account per order venue.
+With `execution.hub_socket` set the robot connects to a separately running `bot hub` instead (`hub: external`); the ledger and the leases then live in that Hub and the robot-side `store` and `sender_lease_dir` have no effect. Factor and mixed runs always need an external Hub. Only a prod/test run with a registered custom `live_provider` builds the account in the robot process without a Hub.
+
+Limits of the in-process host: its account is owned by that process only (another robot on the same account must use an external Hub), it stops with the robot, and the recovery registry `<datadir>/execution/accounts.json` is shared by every process of one data directory with last-writer-wins, so concurrent hosts in one data directory can lose a recovery entry (it only drives the startup warning that an account requires reauthentication). A robot that used to reach a `bot hub` through the default socket without writing `hub_socket` now hosts its own Hub and fails with the lease error while that Hub holds the account: write `execution.hub_socket` to keep using it.
+
+**Several robots on one Hub.** (For an external Hub.) The host declaration of an account also records its `position_mode` and `paper_funding`: a robot that differs in either from the first registration is refused with a baseline mismatch (an old declaration without them counts as `oneway` and `venue-rate`). A Hub account is identified by (venue/type/environment, account name, settlement currency). Two robots with all three equal register the same Hub account, the later one as an additional robot: the immutable baseline (`margin_rate`, risk caps, paper cash) must be identical, the instruments a subset of the first registration, the strategy IDs different (or the budgets exactly equal). To isolate robots give each its own `accounts.<name>` (`default` and `user` are ordinary names without special meaning and do not conflict) or its own strategy IDs. The managed paper run of the developer deployment goes through the same Hub path as `dry_run` of `bot trade`, but copies only the execution keys the operator base configuration writes (none are required: the declaration is derived like for any bot, each paper account trading the pairs of its market type, and the robot hosts its Hub in-process unless `hub_socket` is written) and creates one credential-free account per order venue.
 
 This is only a path overlay for an existing complete configuration. It omits strategies, instruments and risk declarations:
 
@@ -88,7 +92,7 @@ execution:
 
 Hub configuration supplies database/public-market settings and the sender lease. Private account credentials arrive in robot registration requests. Hub does not initialize private accounts from its own YAML or give credentials to public miners. Arbitrary exchange SDK options are not inherited; old configurations relying on custom endpoints/proxies in those options require separate checking.
 
-Check startup logs in the foreground first. Start the robot after Hub has successfully begun listening:
+With an external Hub (`hub_socket` set), check startup logs in the foreground first. Start the robot after Hub has successfully begun listening:
 
 ```sh
 /ban/bot hub --datadir /ban/data --config /ban/hub.yml

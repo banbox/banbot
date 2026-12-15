@@ -71,6 +71,7 @@ func TestAccountHistoryPreflightRejectsCrossAccountFile(t *testing.T) {
 	_, path := factorYAMLFixture(t)
 	body, _ := os.ReadFile(path)
 	body = []byte(strings.Replace(string(body), "funding_policy: explicit-zero", "funding_policy: explicit-zero, history: same.sqlite", 1))
+	body = []byte(strings.Replace(string(body), "    engine: factor", "    engine: factor\n    account: default", 1))
 	body = append([]byte("time_start: '19700101'\ntime_end: '19700102'\nmarkets: {crypto: {venue: binance, type: linear}}\nbase_currency: USD\naccounts: {default: {}, other: {}}\n"), body...)
 	body = append(body, []byte("  - name: unused-ts\n    account: other\n    run_timeframes: [1h]\n")...)
 	if err := os.WriteFile(path, body, 0o600); err != nil {

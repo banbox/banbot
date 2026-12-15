@@ -635,7 +635,7 @@ The parameters that can be configured for each account are:
 
 Legacy time-series simulation defaults must not be generalized to all engines. Explicit-engine policies bind accounts through `run_policy[].account`. Factor/mixed execution groups by account; multiple policies sharing an account need explicit `capital_weight` values totaling at most 1.
 
-In `prod` a policy without `account` runs on every tradable account; in `dry_run` it runs only on the default account (`default`, else the first by name) and a warning is logged at start. To paper-trade several accounts at once, give every policy an explicit `run_policy[].account`. All accounts share one `api_server` (one port, dispatched by `X-Account`, see [Dashboard API](./dashboard_api.md#multiple-accounts)); grant users per account in `api_server.users[].acc_roles`.
+A policy without `account` runs on every tradable account, the same in `prod`, `test` and `dry_run`; a multi-venue paper bot needs one account per venue. To run a policy on one account only, set `run_policy[].account` (it needs an explicit `engine: time_series`). All accounts share one `api_server` (one port, dispatched by `X-Account`, see [Dashboard API](./dashboard_api.md#multiple-accounts)); grant users per account in `api_server.users[].acc_roles`.
 
 #### Relay Unfinished Order
 For strategies with long holding periods in large cycles, where an order may hold for one or two months, you may already have some positions according to the trading signals when you start the robot. To fully follow the signals, you should enter the positions immediately and hold the corresponding positions instead of waiting for the next signal to be issued.
@@ -895,7 +895,8 @@ The tables below are generated from the configuration struct tags (`config/types
 
 | Key | Type | Default | Constraint | Description |
 | --- | --- | --- | --- | --- |
-| `venue` | string |  |  | Trading venue of the account (a broker of some market); may be omitted when the markets use one trading venue. |
+| `venue` | string |  |  | Trading venue of the account (a broker of some market); may be omitted when the markets use one trading venue (or market_type picks one). One account drives one venue session: with several trading venues a live or dry_run bot needs one account per venue. |
+| `market_type` | string |  | `spot` / `margin` / `linear` / `inverse` / `option` | Market type of the venue session the account trades (spot, margin, linear, inverse, option; the type of markets.&lt;label>.type). Required when the venue trades several market types: one account drives one venue session, so spot and futures of one venue need one account each. Omit it when the venue trades one type. |
 | `prod` | map |  |  | Credentials used in the prod environment (env: prod); the account has none in prod when this block is absent. |
 | `test` | map |  |  | Credentials used in the test environment (env: test, the exchange testnet); not used in prod and never falls back to prod. |
 | `no_trade` | bool |  |  | The account never takes part in bars or sends orders; it only carries credentials for reading data, and is skipped by trading, notifications and API login. |
@@ -1071,7 +1072,7 @@ The tables below are generated from the configuration struct tags (`config/types
 | `data` | `pit_policy` | Point-in-time visibility policy of historical input. Database storage requires static-approximation (latest values, not revision-exact) and rejects strict; an archive accepts available-at or strict. |
 | `execution` | `ts_facade` | Removed key: the shared order facade no longer exists and the embedded time-series robot always uses the Hub order manager. Setting it is a config error; delete it. |
 | `execution` | `mode` | Replay mode of a factor backtest: events (default) replays order events through the ledger, weights evaluates target weights only; a mixed backtest with a time-series engine requires events. Other listed values are accepted by the schema but not read by the backtest. |
-| `execution` | `store` | Path of the SQLite file holding the account ledger of an embedded account (relative to the declaring config file). Unset: &lt;datadir>/execution/ledgers/&lt;env>/&lt;account>/ledger.db; a Hub chooses its own store. |
+| `execution` | `store` | Path of the SQLite file holding the account ledger of an embedded account (relative to the declaring config file). Unset: &lt;datadir>/execution/ledgers/&lt;env>/&lt;venue>-&lt;type>/&lt;account>/ledger.db; a Hub chooses its own store. |
 | `execution` | `history` | Output path for the cold history of a backtest ledger (relative to the declaring config file); only for backtest output, and two accounts may not share one path. |
 | `execution` | `sender_lease_dir` | Directory of the sender lease that fences order submission across processes; must be the exact absolute directory any previous sender used. Unset: &lt;datadir>/execution/sender-leases (leases are keyed by account inside it). |
 | `execution` | `hub_socket` | Unix socket path of the execution Hub; defaults to &lt;datadir>/execution/hub.sock. The parent directory must not be group or world writable, and the path is limited to about 104 bytes on macOS. |
@@ -1089,7 +1090,7 @@ The tables below are generated from the configuration struct tags (`config/types
 | `execution` | `accounts` | Legacy per-account overrides, keyed by account name: each value may set the same execution keys and wins over the global execution value; the root accounts section is the preferred place, and writing the same field in both is a conflict. |
 | `account` | `ts_facade` | Removed key: the shared order facade no longer exists and the embedded time-series robot always uses the Hub order manager. Setting it is a config error; delete it. |
 | `account` | `mode` | Replay mode of a factor backtest: events (default) replays order events through the ledger, weights evaluates target weights only; a mixed backtest with a time-series engine requires events. Other listed values are accepted by the schema but not read by the backtest. |
-| `account` | `store` | Path of the SQLite file holding the account ledger of an embedded account (relative to the declaring config file). Unset: &lt;datadir>/execution/ledgers/&lt;env>/&lt;account>/ledger.db; a Hub chooses its own store. |
+| `account` | `store` | Path of the SQLite file holding the account ledger of an embedded account (relative to the declaring config file). Unset: &lt;datadir>/execution/ledgers/&lt;env>/&lt;venue>-&lt;type>/&lt;account>/ledger.db; a Hub chooses its own store. |
 | `account` | `history` | Output path for the cold history of a backtest ledger (relative to the declaring config file); only for backtest output, and two accounts may not share one path. |
 | `account` | `sender_lease_dir` | Directory of the sender lease that fences order submission across processes; must be the exact absolute directory any previous sender used. Unset: &lt;datadir>/execution/sender-leases (leases are keyed by account inside it). |
 | `account` | `hub_socket` | Unix socket path of the execution Hub; defaults to &lt;datadir>/execution/hub.sock. The parent directory must not be group or world writable, and the path is limited to about 104 bytes on macOS. |

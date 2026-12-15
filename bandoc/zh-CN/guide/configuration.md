@@ -631,7 +631,7 @@ banbot提供了`ntp_lang_code`配置项，可用于自动检测本地时间误�
 
 旧时序模拟配置的默认账户选择不能推广到所有引擎；显式引擎配置通过 `run_policy[].account` 绑定账户。因子和混合策略按账户执行，同账户多策略需明确 `capital_weight`，合计不能超过 1。
 
-`prod` 下没有写 `account` 的策略在每个可交易账户上运行；`dry_run` 下没有写 `account` 的策略只在默认（`default`，否则按名称排序的第一个）账户上运行，启动时记一条警告。要在模拟盘同时跑多个账户，给每个策略写明 `run_policy[].account`。所有账户共用一个 `api_server`（一个端口，按 `X-Account` 分发，见 [Dashboard API](./dashboard_api.md#多账户)），用户在 `api_server.users[].acc_roles` 里按账户授权。
+没有写 `account` 的策略在每个可交易账户上运行，`prod`、`test`、`dry_run` 一样；多场所模拟盘每个场所一个账户即可。只想让策略跑在某个账户上时写 `run_policy[].account`（需显式 `engine: time_series`）。所有账户共用一个 `api_server`（一个端口，按 `X-Account` 分发，见 [Dashboard API](./dashboard_api.md#多账户)），用户在 `api_server.users[].acc_roles` 里按账户授权。
 
 #### 订单接力入场
 对于大周期持仓时间较长的策略，可能一个订单持仓一两个月，您启动机器人时可能按交易信号应该已经有一些持仓了，要完全按信号交易您应该立即入场并持有对应的持仓而不是等待下一个信号发出才入场。
@@ -891,7 +891,8 @@ accounts:
 
 | 键 | 类型 | 默认值 | 约束 | 说明 |
 | --- | --- | --- | --- | --- |
-| `venue` | string |  |  | 账户绑定的交易场所；只有一个交易场所时可省略 |
+| `venue` | string |  |  | 账户绑定的交易场所；只有一个交易场所（或 market_type 能唯一确定）时可省略。一个账户只对应一个场所会话：多个交易场所时，实盘和模拟盘需要每个场所各配一个账户 |
+| `market_type` | string |  | `spot` / `margin` / `linear` / `inverse` / `option` | 账户交易的场所会话的市场类型（spot、margin、linear、inverse、option，对应 markets.&lt;label>.type）。场所有多个市场类型时必填：一个账户只对应一个场所会话，同一场所的现货和合约要各配一个账户；只有一个类型时可省略 |
 | `prod` | map |  |  | prod 环境（env: prod）使用的凭据；缺省时该账户在 prod 下没有凭据 |
 | `test` | map |  |  | test 环境（env: test，交易所测试网）使用的凭据；不会用于 prod，也不会回退到 prod 凭据 |
 | `no_trade` | bool |  |  | 账户不参与 bar 处理、不下单，仅用于携带读取数据的凭据；交易、通知与 API 登录都会跳过它 |
@@ -1067,7 +1068,7 @@ accounts:
 | `data` | `pit_policy` | 历史输入的时点可见性策略。数据库存储必须显式写 static-approximation（使用最新值，不保证修订精确）且拒绝 strict；归档输入接受 available-at 或 strict。 |
 | `execution` | `ts_facade` | 已移除的键：共享订单门面已不存在，内嵌时序机器人固定使用 Hub 订单管理器。写入会直接报配置错误，请删除。 |
 | `execution` | `mode` | 因子回测的回放方式：events（默认）经账本回放订单事件，weights 只按目标权重评估；含时序引擎的混合回测必须用 events。枚举中的其他值可通过校验，但回测不读取。 |
-| `execution` | `store` | 内嵌账户的账本 SQLite 文件路径（相对声明它的配置文件）。未设时为 &lt;数据目录>/execution/ledgers/&lt;env>/&lt;账户>/ledger.db；Hub 自行选择账本位置。 |
+| `execution` | `store` | 内嵌账户的账本 SQLite 文件路径（相对声明它的配置文件）。未设时为 &lt;数据目录>/execution/ledgers/&lt;env>/&lt;场所>-&lt;类型>/&lt;账户>/ledger.db；Hub 自行选择账本位置。 |
 | `execution` | `history` | 回测账本冷历史的输出路径（相对声明它的配置文件），仅用于回测输出；不同账户不能共用同一路径。 |
 | `execution` | `sender_lease_dir` | 用于跨进程围栏下单的发送方租约目录，必须与此前发送方使用的绝对目录完全一致。未设时为 &lt;数据目录>/execution/sender-leases（租约在目录内按账户区分）。 |
 | `execution` | `hub_socket` | 执行 Hub 的 Unix socket 路径，默认 &lt;数据目录>/execution/hub.sock。父目录不得对组或其他用户可写，macOS 下路径约限 104 字节。 |
@@ -1085,7 +1086,7 @@ accounts:
 | `execution` | `accounts` | 按账户名组织的旧式账户级覆盖：每个账户可写同一组执行键并覆盖全局 execution 的值；推荐改用根级 accounts，同一字段两处都写会报冲突。 |
 | `account` | `ts_facade` | 已移除的键：共享订单门面已不存在，内嵌时序机器人固定使用 Hub 订单管理器。写入会直接报配置错误，请删除。 |
 | `account` | `mode` | 因子回测的回放方式：events（默认）经账本回放订单事件，weights 只按目标权重评估；含时序引擎的混合回测必须用 events。枚举中的其他值可通过校验，但回测不读取。 |
-| `account` | `store` | 内嵌账户的账本 SQLite 文件路径（相对声明它的配置文件）。未设时为 &lt;数据目录>/execution/ledgers/&lt;env>/&lt;账户>/ledger.db；Hub 自行选择账本位置。 |
+| `account` | `store` | 内嵌账户的账本 SQLite 文件路径（相对声明它的配置文件）。未设时为 &lt;数据目录>/execution/ledgers/&lt;env>/&lt;场所>-&lt;类型>/&lt;账户>/ledger.db；Hub 自行选择账本位置。 |
 | `account` | `history` | 回测账本冷历史的输出路径（相对声明它的配置文件），仅用于回测输出；不同账户不能共用同一路径。 |
 | `account` | `sender_lease_dir` | 用于跨进程围栏下单的发送方租约目录，必须与此前发送方使用的绝对目录完全一致。未设时为 &lt;数据目录>/execution/sender-leases（租约在目录内按账户区分）。 |
 | `account` | `hub_socket` | 执行 Hub 的 Unix socket 路径，默认 &lt;数据目录>/execution/hub.sock。父目录不得对组或其他用户可写，macOS 下路径约限 104 字节。 |

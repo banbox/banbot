@@ -557,6 +557,56 @@ func TestFencedSenderFencesEveryTradingVenue(t *testing.T) {
 	}
 }
 
+// Spot and linear markets of one venue are two trading sessions, and the accounts bound to them by `market_type`
+// each own a sender on the session of their own type only (two senders, not four).
+func TestFencedSenderSeparatesMarketTypesOfOneVenue(t *testing.T) {
+	spot := newFakeVenue("fxc", banexg.MarketSpot, fakeStock("AAPL", "AAPL", "USD", "XNAS", 0.01))
+	linear := newFakeVenue("fxc", banexg.MarketLinear, fakePerp("BTC/USDT:USDT", "BTC", "USDT"))
+	byType := map[string]*fakeVenue{banexg.MarketSpot: spot, banexg.MarketLinear: linear}
+	factory := func(name string, options map[string]interface{}) (banexg.Venue, *errs.Error) {
+		marketType, _ := options[banexg.OptMarketType].(string)
+		return byType[marketType], nil
+	}
+	cfg := &config.Config{Env: core.RunEnvProd, BaseCurrency: "USDT",
+		Markets: map[string]*config.MarketConfig{
+			"cash": {Venue: "fxc", Type: banexg.MarketSpot, Profile: "crypto"},
+			"perp": {Venue: "fxc", Type: banexg.MarketLinear, Profile: "crypto"},
+		},
+		Accounts: map[string]*config.AccountConfig{"cash": {Venue: "fxc", MarketType: banexg.MarketSpot}, "fut": {Venue: "fxc", MarketType: banexg.MarketLinear}},
+	}
+	markets, mErr := exgmarket.NewMarkets(cfg, exgmarket.MarketOptions{New: factory, Env: core.RunEnvProd, RealAccounts: true})
+	if mErr != nil {
+		t.Fatal(mErr)
+	}
+	if len(markets.TradeVenues()) != 2 {
+		t.Fatalf("trading sessions = %d, want 2", len(markets.TradeVenues()))
+	}
+	opts := Options{Config: cfg, Markets: markets, Mode: core.RunModeLive,
+		FencedExecution: &FencedExecutionOptions{SenderLeaseDir: filepath.Join(t.TempDir(), "leases")}}
+	process := NewProcess()
+	t.Cleanup(func() { process.Close(); markets.Close() })
+	rt, err := process.NewRuntime(opts)
+	if err != nil {
+		t.Fatalf("two sessions of one venue were refused: %v", err)
+	}
+	defer func() { rt.Close(); rt.Join() }()
+	process.sharedAccountMu.Lock()
+	senders := len(process.fencedSenders)
+	process.sharedAccountMu.Unlock()
+	if senders != 2 {
+		t.Fatalf("senders = %d, want one per account on the session of its own market type", senders)
+	}
+	for label, other := range map[string]string{"cash": "fut", "perp": "cash"} {
+		fenced, tradeErr := rt.Markets.Get(label).TradeExchange()
+		if tradeErr != nil || !venue.IsFencedExchange(fenced) {
+			t.Fatalf("market %s trades through an unfenced session: %v", label, tradeErr)
+		}
+		if _, writeErr := fenced.(banexg.OrderTrader).CreateOrder("X", "market", "buy", 1, 0, map[string]any{banexg.ParamAccount: other}); writeErr == nil || writeErr.Code != errs.CodeParamInvalid {
+			t.Fatalf("account %s wrote on the session of market %s: %v", other, label, writeErr)
+		}
+	}
+}
+
 // A market without a broker cannot send orders: the legacy sender fails with the typed not-supported error.
 func TestFencedSenderRejectsDataOnlyMarket(t *testing.T) {
 	cfg := multiMarketConfig()

@@ -23,7 +23,7 @@ bot tool migrate-strategy --json ./myproject             # 机器可读报告
 
 ## 报告
 
-每个文件一项：`status` 为 `converted`（已改写，无需人工）、`converted_manual`（含需要人工处理的位置）、`unchanged`（已是当前形式）或 `failed`（无法读取、解析或写入，`error` 说明原因，其余文件照常转换）。`sites` 列出每一处需要注意的位置：策略为 `line`，配置为 `key`（键路径），另有 `severity`（`manual` 阻塞退出码，`review` 只需复核）、`rule`、`reason` 与可直接替换的 `suggest`。报告只含路径、规则 id、行号、键路径与固定说明，不含源码文本与配置值（密钥也不会出现）。
+每个文件一项：`status` 为 `converted`（已改写，无需人工）、`converted_manual`（含需要人工处理的位置）、`unchanged`（已是当前形式）或 `failed`（无法读取、解析或写入，`error` 说明原因，其余文件照常转换）。`sites` 列出每一处需要注意的位置：策略为 `line`（原文件的行号，即转换前）与 `new_line`（转换后文件里同一处的行号，只在转换删除了该处代码时省略），配置为 `key`（键路径），另有 `severity`（`manual` 阻塞退出码，`review` 只需复核）、`rule`、`reason` 与可直接替换的 `suggest`。报告只含路径、规则 id、行号、键路径与固定说明，不含源码文本与配置值（密钥也不会出现）。
 
 ## 配置转换
 

@@ -711,3 +711,98 @@ func TestMarketsPickSelectsByLabelOrSoleMarket(t *testing.T) {
 		t.Fatalf("Pick on an empty set = %v, want ErrBadConfig", err)
 	}
 }
+
+// config.TradeSessions (the static account binding) must partition the markets exactly as NewMarkets opens the
+// sessions: markets are in one TradeSession iff they share one venue session.
+func TestTradeSessionsMirrorTheOpenedSessions(t *testing.T) {
+	factory := &venueFactory{build: map[string]func(string) banexg.Venue{"fakex": brokerBuilder, "feed": feedBuilder, "other": brokerBuilder}}
+	cfg := &config.Config{Markets: map[string]*config.MarketConfig{
+		"a_linear":   {Venue: "fakex", Type: banexg.MarketLinear, Quote: []string{"USDT"}},
+		"b_linear":   {Venue: "fakex", Type: banexg.MarketLinear, Quote: []string{"USDC"}},
+		"c_spot":     {Venue: "fakex", Type: banexg.MarketSpot},
+		"d_options":  {Venue: "fakex", Type: banexg.MarketLinear, Options: map[string]interface{}{"timeout": 5}},
+		"e_perp":     {Venue: "fakex", Type: banexg.MarketLinear, Kind: []string{"perp"}},
+		"f_future":   {Venue: "fakex", Type: banexg.MarketLinear, Kind: []string{"future"}},
+		"g_spotkind": {Venue: "fakex", Type: banexg.MarketLinear, Kind: []string{"spot"}},
+		"h_default":  {Venue: "fakex"},
+		"i_feed":     {Data: "feed"},
+		"j_brk":      {Data: "feed", Broker: "other"},
+	}}
+	markets, err := NewMarkets(cfg, MarketOptions{New: factory.New, NetDisable: true, RealAccounts: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(markets.Close)
+	var want [][]string
+	for _, venue := range markets.TradeVenues() {
+		var labels []string
+		for _, market := range markets.TradeMarkets(venue.ID) {
+			if market.Trade == venue {
+				labels = append(labels, market.Label)
+			}
+		}
+		want = append(want, labels)
+	}
+	var got [][]string
+	for _, session := range cfg.TradeSessions() {
+		got = append(got, session.Labels)
+	}
+	key := func(groups [][]string) string {
+		parts := make([]string, len(groups))
+		for i, g := range groups {
+			parts[i] = strings.Join(g, ",")
+		}
+		slices.Sort(parts)
+		return strings.Join(parts, "|")
+	}
+	if key(got) != key(want) {
+		t.Fatalf("config.TradeSessions = %s, NewMarkets opened %s", key(got), key(want))
+	}
+}
+
+// Spot and linear markets of one venue are two sessions; an account bound by market_type trades one of them, holds
+// the credentials of its own session only, and resolves its own exchange.
+func TestAccountsOfOneVenueTradeTheirOwnMarketType(t *testing.T) {
+	factory := &venueFactory{build: map[string]func(string) banexg.Venue{"fakex": brokerBuilder}}
+	cfg := &config.Config{
+		Markets: map[string]*config.MarketConfig{
+			"spot": {Venue: "fakex", Type: banexg.MarketSpot},
+			"perp": {Venue: "fakex", Type: banexg.MarketLinear},
+		},
+		Accounts: map[string]*config.AccountConfig{
+			"cash":    {Venue: "fakex", MarketType: banexg.MarketSpot, Prod: &config.ApiSecretConfig{APIKey: "k1"}},
+			"futures": {Venue: "fakex", MarketType: banexg.MarketLinear, Prod: &config.ApiSecretConfig{APIKey: "k2"}},
+		},
+	}
+	live, err := NewMarkets(cfg, MarketOptions{New: factory.New, RealAccounts: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(live.Close)
+	if got := live.Get("spot").Accounts; !slices.Equal(got, []string{"cash"}) {
+		t.Fatalf("spot accounts = %v", got)
+	}
+	if got := live.Get("perp").Accounts; !slices.Equal(got, []string{"futures"}) {
+		t.Fatalf("perp accounts = %v", got)
+	}
+	for account, label := range map[string]string{"cash": "spot", "futures": "perp"} {
+		exchange, exErr := live.AccountExchange(account)
+		if exErr != nil {
+			t.Fatalf("%s: %v", account, exErr)
+		}
+		if want, _ := live.Get(label).TradeExchange(); exchange != want {
+			t.Fatalf("%s trades through the wrong session", account)
+		}
+	}
+	// each session holds the credentials of its own account only
+	for _, call := range factory.calls {
+		creds, _ := call.options[banexg.OptAccCreds].(map[string]map[string]interface{})
+		if len(creds) != 1 {
+			t.Fatalf("session %v holds accounts %v, want one", call.options[banexg.OptMarketType], creds)
+		}
+		_, hasCash := creds["cash"]
+		if (call.options[banexg.OptMarketType] == banexg.MarketSpot) != hasCash {
+			t.Fatalf("session %v holds the wrong account: %v", call.options[banexg.OptMarketType], creds)
+		}
+	}
+}

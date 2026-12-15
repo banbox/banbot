@@ -758,7 +758,7 @@ args=ok,no,no,no
   --config-data short="" type=string default="" hidden=false noopt="" usage="inline YAML config"
   --cpu-profile short="" type=bool default="false" hidden=false noopt="true" usage="enable CPU profiling"
   --datadir short="" type=string default="" hidden=false noopt="" usage="path to the data directory"
-  --from short="" type=string default="" hidden=false noopt="" usage="start of the preview replay (default the warm-up of the plan plus 30 days before --asof); pass the start of the run to reproduce its selection exactly"
+  --from short="" type=string default="" hidden=false noopt="" usage="start of the preview replay (default the warm-up of the plan plus 30 days before --asof, aligned down to a decision period boundary of the policy); pass the start of the run to reproduce its selection exactly"
   --json short="" type=bool default="false" hidden=false noopt="true" usage="emit a versioned JSON result on stdout"
   --level short="" type=string default="info" hidden=false noopt="" usage="logging level"
   --logfile short="" type=string default="" hidden=false noopt="" usage="log file path"
@@ -1239,6 +1239,7 @@ args=no,no,ok,ok
   --out short="" type=string default="merged_assets.html" hidden=false noopt="" usage="output HTML file"
 ## banbot tool migrate-strategy
 use="migrate-strategy PATH..." short="convert old strategy sources and configuration files to the current API and schema" aliases=[migrate] hidden=false runnable=true
+long="Convert old strategy sources and configuration files to the current API and schema.\n\nSites that need a human or a look are listed per file. For a strategy source a site has \"line\", the line in the ORIGINAL\nfile (before the conversion), and \"new_line\", the line of the same site in the CONVERTED file (the --out target, the\nrewritten file, or with --dry-run the file that would be written). The conversion adds, removes and moves lines, so\nthe two usually differ. \"new_line\" is always present for a site that survives the conversion (equal to \"line\" when no\nrewrite above it changed the line count) and is omitted only when the conversion removed the code of the site. A\nconfiguration site has a \"key\" path instead of lines. The text output prints path:line and, when it differs, the line\nin the converted file." example=""
 args=no,ok,ok,ok
   --bt-compat short="" type=string default="auto" hidden=false noopt="" usage="bt_compat: v0.9 on old backtest configurations: auto, never or always (never = the current backtest defaults)"
   --diff short="" type=bool default="false" hidden=false noopt="true" usage="print a unified diff of every file that changes (text output only; implies --dry-run unless --out is set)"

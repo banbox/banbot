@@ -48,6 +48,39 @@ var liveSamples = []struct {
 	{"execution_invalid_values", liveHeader + liveBody + "execution: {margin_rate: '2', max_virtual_gross: '0', funding_policy: explicit-zero}\n", true},
 	{"unknown_role_and_channel", liveHeader + liveBody + "api_server: {users: [{user: u, acc_roles: {main: boss}}]}\nrpc_channels: {c: {type: nope}}\n", true},
 	{"dry_run_needs_no_credentials", liveHeader + strings.Replace(strings.Replace(liveBody, "env: prod", "env: dry_run", 1), "prod: {api_key: "+secretSentinel+", api_secret: "+secretSentinel+"}", "prod: {}", 1), true},
+	{"bind_multi_venue_dry_run_unbound_account", bindSample("dry_run", bindTwoVenues, "  default: {}\n", bindPolicy), true},
+	{"bind_multi_venue_dry_run_account_per_venue", bindSample("dry_run", bindTwoVenues, "  bn: {venue: binance}\n  by: {venue: bybit}\n", bindPolicy), true},
+	{"bind_multi_venue_dry_run_explicit_policy_accounts", bindSample("dry_run", bindTwoVenues, "  bn: {venue: binance}\n  by: {venue: bybit}\n", bindPolicies("bn", "by")), true},
+	{"bind_multi_venue_dry_run_market_without_account", bindSample("dry_run", bindTwoVenues, "  bn: {venue: binance}\n", bindPolicy), true},
+	{"bind_multi_venue_prod_account_per_venue", bindSample("prod", bindTwoVenues, "  bn: {venue: binance"+bindCreds+"}\n  by: {venue: bybit"+bindCreds+"}\n", bindPolicy), true},
+	{"bind_multi_venue_prod_unbound_account", bindSample("prod", bindTwoVenues, "  main: {"+bindCreds[2:]+"}\n", bindPolicy), true},
+	{"bind_same_venue_unbound_accounts", bindSample("prod", bindSameVenue, "  cash: {venue: binance"+bindCreds+"}\n  fut: {venue: binance"+bindCreds+"}\n", bindPolicy), true},
+	{"bind_same_venue_account_per_market_type", bindSample("prod", bindSameVenue, "  cash: {market_type: spot"+bindCreds+"}\n  fut: {market_type: linear"+bindCreds+"}\n", bindPolicy), true},
+	{"bind_same_venue_dry_run_account_per_market_type", bindSample("dry_run", bindSameVenue, "  cash: {market_type: spot}\n  fut: {market_type: linear}\n", bindPolicy), true},
+	{"bind_same_venue_market_type_not_traded", bindSample("prod", bindSameVenue, "  cash: {market_type: spot"+bindCreds+"}\n", bindPolicy), true},
+	{"bind_same_venue_market_type_data_only", bindSample("prod", bindSameVenue, "  cash: {market_type: spot"+bindCreds+"}\n", "  - {name: S, run_timeframes: [1h], markets: [spot]}\n"), true},
+	{"bind_market_type_without_market", bindSample("prod", bindSameVenue, "  cash: {market_type: inverse"+bindCreds+"}\n", bindPolicy), true},
+}
+
+// bindHeader is the common part of the account binding samples: a time-series policy per account listed in policies.
+func bindSample(env, markets, accounts, policies string) string {
+	return liveHeader + "base_currency: USDT\nenv: " + env + "\nmarkets:\n" + markets + "accounts:\n" + accounts +
+		"pairs: ['BTC/USDT', 'BTC/USDT:USDT']\nwallet_amounts: {USDT: 1000}\nrun_policy:\n" + policies
+}
+
+const (
+	bindTwoVenues = "  bn: {venue: binance, type: linear, profile: crypto}\n  by: {venue: bybit, type: linear, profile: crypto}\n"
+	bindSameVenue = "  spot: {venue: binance, type: spot, profile: crypto}\n  perp: {venue: binance, type: linear, profile: crypto}\n"
+	bindCreds     = ", prod: {api_key: " + secretSentinel + ", api_secret: " + secretSentinel + "}"
+	bindPolicy    = "  - {name: S, run_timeframes: [1h]}\n"
+)
+
+func bindPolicies(accounts ...string) string {
+	var out string
+	for _, account := range accounts {
+		out += "  - {engine: time_series, name: S, run_timeframes: [1h], account: " + account + "}\n"
+	}
+	return out
 }
 
 func runValidateLive(t *testing.T, yaml string, skip bool) *ValidateConfigResult {

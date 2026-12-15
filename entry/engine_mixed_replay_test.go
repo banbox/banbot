@@ -238,7 +238,11 @@ func testMixedReplayAccounts(t *testing.T, separate, secondCS, funding bool, col
 		settings += "}"
 		body = []byte(strings.Replace(string(body), "funding_policy: explicit-zero", "funding_policy: explicit-zero, "+settings, 1))
 	}
-	body = []byte(strings.Replace(string(body), "    engine: factor", "    engine: factor\n    capital_weight: 0.5", 1))
+	factorAccount := ""
+	if separate {
+		factorAccount = "\n    account: default" // an account-less policy runs on every account
+	}
+	body = []byte(strings.Replace(string(body), "    engine: factor", "    engine: factor\n    capital_weight: 0.5"+factorAccount, 1))
 	body = append([]byte("time_start: '19700101'\ntime_end: '19700102'\nmarkets: {crypto: {venue: binance, type: linear}}\nbase_currency: USD\n"), body...)
 	if secondCS {
 		body = append(body, []byte("  - name: MomentumVol\n    engine: factor\n    id: second-factor\n    account: ts-only\n    capital_weight: 0.5\n    run_timeframes: [1h]\n    params: {window: 2, k: 1}\n    factor: {archive: data.gob}\n")...)

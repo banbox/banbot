@@ -212,6 +212,7 @@ dnum ← ledger ← store ← account ← {hub, venue}        sim、testkit（�
 
 - `live_provider`：机器人执行来源。空、`banexg`、`hub` 都走 Hub；经 `RegisterFactorLiveBinding` 注册的自定义名走内嵌执行路径（`env: prod`）。Hub 缺失则 fail-closed，不回退到本地发送。`execution` 与 `accounts.<name>` 可写同一组执行键（`config/advanced.go:accountExecutionKeys`），账户级覆盖全局；已删除的 `ts_facade` 在配置加载时被拒绝。
 - `execution.hub_socket`：Hub Unix socket 路径，默认 `<datadir>/execution/hub.sock`；socket 目录不得 group/world 可写（`hub/hub_rpc.go:ListenHubUnix`）。
+  未设 `hub_socket` 的纯时序 `bot trade` 不连接这个路径，而在自己进程内承载 Hub（`entry/hub_inprocess.go`，与 `bot hub` 同一个 `serveHub`；私有临时 socket、回环行情端口、同一租约目录与账本布局）；设了才连接外部 `bot hub`。宿主声明基线含 `PositionMode`/`PaperFunding`（空值归一为 `oneway`/`venue-rate`），两个机器人在同一账户上不一致即基线不一致被拒。
 - `execution.sender_lease_dir`：未设时为 `<数据目录>/execution/sender-leases`（Hub 与内嵌相同，租约按账户键在目录内区分）；显式设置时必须与旧发送方使用的绝对目录完全一致（`HUB.md`，`store/store_lock.go`）。租约被占用时 `AcquireStoreLease`/`AcquireSenderLeases` 返回包装 `store.ErrLeaseHeld` 的错误；`tool position-mode` 用同一把物理账户租约（`store.SenderIdentity` + `exgmarket.Venue.SessionIdentity`）排斥运行中的生产机器人。
 - `env`：Hub 账户仅接受 `prod` 或 `dry_run`（`hub/hub.go:hubRegistrationHash`）。`dry_run` 须声明 `funding_policy: venue-rate|explicit-zero`（见“资金费、换月、到期”）。
 - `banbot hub --datadir <abs> [--execution-socket <abs>]`：启动 Hub（`spider` 为别名）。Hub 不从 YAML 读取账户凭据，凭据随机器人的 `Register` 请求提供（不得回显/记录）。
@@ -317,7 +318,7 @@ dnum ← ledger ← store ← account ← {hub, venue}        sim、testkit（�
 | 加密现货 | 可选择（不要求 `type: linear`），能否运行由预检决定；未经端到端验证（`UNVERIFIED`） | 可 | |
 | 加密永续（linear） | 可：已端到端验证的受管形态；另需 `env: dry_run`、仅 `time-series` 引擎、每个场所一个无凭据的纸面账户（`entry/ui_deploy.go`、`web/workspace/deploy/paper.go`） | 可：`funding_policy` 为 `venue-rate`（默认，真实资金费）或 `explicit-zero`（见“资金费、换月、到期”） | 杠杆与保证金率声明必填（`entry/hub_account.go`） |
 
-全局约束：`env` 接受 `prod`/`test`/`dry_run`（`test` 要求场所有测试环境，见「已知限制」测试网；受管模拟盘只含 `dry_run`）（`config/run_plan.go`、`entry/hub_account.go`）；`dry_run` 只走 Hub（`entry/engine_ts.go`）；一个账户只能绑定一个下单场所会话（`entry/account_venue.go`）；`CrossVenuePaper` 是仅现货的研究 API，未接入 `entry`/`config`（`execution/venue/CROSSVENUE.md`）。
+全局约束：`env` 接受 `prod`/`test`/`dry_run`（`test` 要求场所有测试环境，见「已知限制」测试网；受管模拟盘只含 `dry_run`）（`config/run_plan.go`、`entry/hub_account.go`）；`dry_run` 只走 Hub（`entry/engine_ts.go`）；一个账户只能绑定一个下单场所会话（一个场所的一个市场类型，`config.BindAccount`，`entry/account_venue.go`；`dry_run` 多场所要每个场所一个账户，同一场所现货加合约要每个市场类型一个账户并写 `market_type`，受管模拟盘仍只支持每个场所一个市场类型，`web/workspace/deploy/plan.go`）；`CrossVenuePaper` 是仅现货的研究 API，未接入 `entry`/`config`（`execution/venue/CROSSVENUE.md`）。
 
 **订单类型**（所有市场相同，不按市场拒绝）：
 

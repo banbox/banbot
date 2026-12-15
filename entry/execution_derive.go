@@ -166,7 +166,12 @@ func accountPairs(u *config.Config, account string) []string {
 	}
 	pairs = slices.DeleteFunc(pairs, func(p string) bool { return p == "" })
 	sort.Strings(pairs)
-	return slices.Compact(pairs)
+	pairs = slices.Compact(pairs)
+	// an account drives one venue session (BindAccount): of the shared pair list it trades the pairs of its market type
+	if binding, issue := u.BindAccount(account); issue == nil {
+		pairs = slices.DeleteFunc(pairs, func(p string) bool { return !config.SymbolFitsMarketType(p, binding.Type) })
+	}
+	return pairs
 }
 
 // resolveInstruments merges the explicit `execution.instruments` with the pairs: a pair no explicit entry names
@@ -365,9 +370,10 @@ func (d *tsExecutionDecl) validateExplicitLimits(account string, at func(string)
 }
 
 // resolvePaths fixes the ledger store and the sender lease directory. Absent keys default under the data
-// directory, keyed by environment and account, so that two accounts or two environments never share a ledger:
+// directory, keyed by environment, venue session and account, so that two accounts, two venue sessions or two environments
+// never share a ledger (the Hub keys its stores by the whole AccountKey instead):
 //
-//	store            <data dir>/execution/ledgers/<env>/<account>/ledger.db
+//	store            <data dir>/execution/ledgers/<env>/<venue>-<market type>/<account>/ledger.db
 //	sender_lease_dir <data dir>/execution/sender-leases   (leases are keyed by the account key inside it)
 //
 // The lease directory is the one the Hub uses by default, so an embedded owner and a Hub of one data directory
@@ -381,7 +387,11 @@ func (d *tsExecutionDecl) resolvePaths(spec *config.Spec, u *config.Config, acco
 		}
 	}
 	if !explicit("store") {
-		e.StorePath = filepath.Join(root, "ledgers", u.Env, pathSegment(account), "ledger.db")
+		session := "default"
+		if binding, issue := u.BindAccount(account); issue == nil {
+			session = binding.Venue + "-" + cmpDefault(binding.Type)
+		}
+		e.StorePath = filepath.Join(root, "ledgers", u.Env, pathSegment(session), pathSegment(account), "ledger.db")
 	}
 	if !explicit("sender_lease_dir") {
 		e.SenderLeaseDir = filepath.Join(root, DefaultSenderLeaseDirName)
@@ -494,4 +504,12 @@ func issueError(issues []config.Issue) error {
 		return nil
 	}
 	return errs.New(core.ErrBadConfig, &config.IssueList{Issues: failed})
+}
+
+// cmpDefault names the venue default market type ("") in a path.
+func cmpDefault(marketType string) string {
+	if marketType == "" {
+		return "default"
+	}
+	return marketType
 }

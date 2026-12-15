@@ -48,7 +48,7 @@ func TestDerivedExecutionFormulas(t *testing.T) {
 	if d.Settlement != "USDT" || d.Capital != 1000 || d.Sources["instruments"] != SourceDerived {
 		t.Fatalf("settlement/capital/sources: %s %v %v", d.Settlement, d.Capital, d.Sources)
 	}
-	if !strings.HasSuffix(filepath.ToSlash(d.Execution.StorePath), "execution/ledgers/dry_run/default/ledger.db") {
+	if !strings.HasSuffix(filepath.ToSlash(d.Execution.StorePath), "execution/ledgers/dry_run/binance-linear/default/ledger.db") {
 		t.Fatalf("store path %q", d.Execution.StorePath)
 	}
 	if policy, _ := d.PredictedFunding("dry_run"); policy != "venue-rate" {
@@ -147,5 +147,71 @@ func TestDocumentedMinimalBotConfigIsValid(t *testing.T) {
 		if p.Severity == "error" {
 			t.Fatalf("documented configuration has a problem: %+v", p)
 		}
+	}
+}
+
+// One account drives one venue session (accounts.<name>.market_type): of a shared pair list each account trades
+// the pairs of its market type, and the ledgers of the accounts never share a file, whatever the venue, the market
+// type and the environment.
+func TestDerivedExecutionOfSpotAndLinearAccountsOfOneVenue(t *testing.T) {
+	spec, err := config.LoadSpec(liveLoad(&config.LoadOptions{NoDefault: true, DataDir: t.TempDir(), ConfigData: "env: dry_run\nbase_currency: USDT\n" +
+		"markets: {spot: {venue: binance, type: spot, profile: crypto}, perp: {venue: binance, type: linear, profile: crypto}}\n" +
+		"accounts: {cash: {market_type: spot}, fut: {market_type: linear}}\n" +
+		"pairs: ['BTC/USDT', 'ETH/USDT', 'BTC/USDT:USDT']\nwallet_amounts: {USDT: 1000}\n"}), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cash, issues := resolveTSExecution(spec, spec.View(), "cash")
+	if len(issues) != 0 {
+		t.Fatal(issues)
+	}
+	fut, issues := resolveTSExecution(spec, spec.View(), "fut")
+	if len(issues) != 0 {
+		t.Fatal(issues)
+	}
+	ids := func(d *tsExecutionDecl) string {
+		var out []string
+		for _, i := range d.Instruments {
+			out = append(out, i.ID)
+		}
+		return strings.Join(out, ",")
+	}
+	if ids(cash) != "BTC/USDT,ETH/USDT" || ids(fut) != "BTC/USDT:USDT" {
+		t.Fatalf("instruments by market type: cash=%s fut=%s", ids(cash), ids(fut))
+	}
+	if cash.Execution.StorePath == fut.Execution.StorePath || !strings.Contains(filepath.ToSlash(cash.Execution.StorePath), "binance-spot/cash/") || !strings.Contains(filepath.ToSlash(fut.Execution.StorePath), "binance-linear/fut/") {
+		t.Fatalf("stores: %s %s", cash.Execution.StorePath, fut.Execution.StorePath)
+	}
+	// the same account name on another venue, or in another environment, is another ledger
+	other := func(env, venue, typ string) string {
+		s, err := config.LoadSpec(liveLoad(&config.LoadOptions{NoDefault: true, DataDir: filepath.Dir(filepath.Dir(filepath.Dir(filepath.Dir(filepath.Dir(cash.Execution.StorePath))))), ConfigData: "env: " + env + "\nbase_currency: USDT\n" +
+			"markets: {m: {venue: " + venue + ", type: " + typ + "}}\naccounts: {cash: {}}\npairs: ['BTC/USDT']\nwallet_amounts: {USDT: 1000}\n"}), false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		d, _ := resolveTSExecution(s, s.View(), "cash")
+		return d.Execution.StorePath
+	}
+	seen := map[string]string{cash.Execution.StorePath: "dry_run binance spot"}
+	for _, c := range [][3]string{{"dry_run", "bybit", "spot"}, {"test", "binance", "spot"}} {
+		p := other(c[0], c[1], c[2])
+		if prev, ok := seen[p]; ok {
+			t.Fatalf("%v shares the ledger of %s: %s", c, prev, p)
+		}
+		seen[p] = strings.Join(c[:], " ")
+	}
+}
+
+func TestDerivedExecutionOfTwoVenuesKeepsOneLedgerEach(t *testing.T) {
+	spec, err := config.LoadSpec(liveLoad(&config.LoadOptions{NoDefault: true, DataDir: t.TempDir(), ConfigData: "env: dry_run\nbase_currency: USDT\n" +
+		"markets: {bn: {venue: binance, type: linear, profile: crypto}, by: {venue: bybit, type: linear, profile: crypto}}\n" +
+		"accounts: {bn: {venue: binance}, by: {venue: bybit}}\npairs: ['BTC/USDT:USDT']\nwallet_amounts: {USDT: 1000}\n"}), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, ia := resolveTSExecution(spec, spec.View(), "bn")
+	b, ib := resolveTSExecution(spec, spec.View(), "by")
+	if len(ia)+len(ib) != 0 || a.Execution.StorePath == b.Execution.StorePath {
+		t.Fatalf("issues %v %v, stores %s %s", ia, ib, a.Execution.StorePath, b.Execution.StorePath)
 	}
 }

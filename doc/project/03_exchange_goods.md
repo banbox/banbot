@@ -165,7 +165,7 @@ banexg 日历到 `calendar.Calendar` 的转换、持久化接口与同步/装载
 
 - 基础参数：`cfg.VenueOptions(id, market)`（`venues.<id>` 叠加 `markets.<label>.options`），key 经 `SnakeToCamel` 转换；`fees` 用 mapstructure 解为 `map[string]map[string]float64`。
 - 市场的 `type` 写入 `OptMarketType`；`kind` 恰为单个 `perp`/`future` 时写入 `OptContractType`（swap/future）；`env == test` 时写 `OptEnv`；参数中没有 `proxy` 时写入 `config.ExchangeProxyOption` 的结果。
-- 凭据只装配给下单场所（某个市场的 broker）：`no_trade` 账户以 `OptNoTrade` 凭据加入；可交易账户在实盘（`RealAccounts`）下只取 `venue` 等于该场所的账户并以各自名字登记，非实盘下所有可交易账户折叠为一个纸面账户 `default`（名为 `default` 的账户优先，否则取排序后的第一个，没有账户时注入空凭据）。凭据按环境经 `AccountConfig.Secret(venue, env)` 取，每个账户的凭据表由 `ApiSecretConfig.Options()` 生成（`APIKey`/`APISecret`/`Password`，以及非空的 `UID`/`Token` 和 `extra` 中的场所专有账户选项）。
+- 凭据只装配给下单场所（某个市场的 broker）：`no_trade` 账户以 `OptNoTrade` 凭据加入；可交易账户在实盘（`RealAccounts`）下只取 `AccountConfig.TradesSession(场所, 市场 type)` 为真的账户（同一场所的现货与合约会话各自只持有自己账户的凭据，`marketAccounts` 同理）并以各自名字登记，非实盘下所有可交易账户折叠为一个纸面账户 `default`（名为 `default` 的账户优先，否则取排序后的第一个，没有账户时注入空凭据）。凭据按环境经 `AccountConfig.Secret(venue, env)` 取，每个账户的凭据表由 `ApiSecretConfig.Options()` 生成（`APIKey`/`APISecret`/`Password`，以及非空的 `UID`/`Token` 和 `extra` 中的场所专有账户选项）。
 - `MarketCtx.Accounts`：实盘为绑定到该市场 broker 的可交易账户；非实盘为 `["default"]`，纸面账户交易所有市场；实盘下无 broker 的市场没有账户。
 
 ### 2a. 场所目录（`cli/tool/venues.go`、`tool venues --json`）
