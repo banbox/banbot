@@ -475,4 +475,4 @@
 ### 全量测试快照
 
 <!-- FULL-SUITE-SNAPSHOT：收尾时只更新下面这一行（快照提交、包数、结果） -->
-- 全量测试：冻结快照 `1c3c689b`（第 26 波合并后）真库（TimescaleDB + QuestDB）全量 170 包连续两次全部通过（`-p 4 -timeout 40m`），无 FAIL、无 panic。
+- 全量测试：冻结快照 `95eda0f6`（第 27 波合并后）真库（TimescaleDB + QuestDB）全量 170 包连续两次全部通过（`-p 4 -timeout 40m`），无 FAIL、无 panic。
