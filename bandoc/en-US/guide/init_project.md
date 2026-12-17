@@ -1,4 +1,4 @@
-If you have already configured and started banbot through [runbanbot](https://gitee.com/banbox/runbanbot), you do not need to view this page for project initialization.
+If you have already configured and started banbot through [runbanbot](https://github.com/banbox/runbanbot), you do not need to view this page for project initialization.
 
 If you have already completed the installation and startup of banbot through the [Quick Start](quick_local.md), you also do not need to view this page.
 

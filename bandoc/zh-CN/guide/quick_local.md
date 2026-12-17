@@ -1,5 +1,5 @@
 ## docker一键启动
-推荐使用[runbanbot(docker)](https://gitee.com/banbox/runbanbot/)启动示例环境；请按项目说明检查数据目录、数据库和访问密码。
+推荐使用 Docker 版 [runbanbot](https://github.com/banbox/runbanbot)，并交给 AI 智能体操作：让智能体克隆它并按其中的 `AGENTS.md` 执行。智能体会生成随机 Web 密码，把宿主机的 `./strats` 与 `./data` 挂载进容器（重建容器不会丢失策略和数据），以独立服务运行 QuestDB，并通过 `docker exec` 的 MCP 自行连接（容器内 MCP 端口仅监听回环地址，不适用“连接 AI”配对语句）。
 
 启动成功后，浏览器访问[127.0.0.1:8000/zh-CN](http://127.0.0.1:8000/zh-CN)即可打开Web UI；
 

@@ -1,4 +1,4 @@
-如果您已通过[runbanbot](https://gitee.com/banbox/runbanbot)配置并启动了banbot，无需再查看此页面进行项目初始化。
+如果您已通过[runbanbot](https://github.com/banbox/runbanbot)配置并启动了banbot，无需再查看此页面进行项目初始化。
 
 如果您已通过[快速开始](quick_local.md)完成安装并启动banbot，也无需再查看此页面。
 

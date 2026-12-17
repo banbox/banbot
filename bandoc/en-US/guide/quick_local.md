@@ -1,5 +1,5 @@
 ## One-click Start with Docker
-It is recommended to use [runbanbot (docker)](https://gitee.com/banbox/runbanbot/) to start an example environment. Check its data directory, database and access password as described by that project.
+The recommended route is [runbanbot](https://github.com/banbox/runbanbot) with Docker, driven by your AI agent: tell the agent to clone it and follow its `AGENTS.md`. The agent creates a random Web password, mounts `./strats` and `./data` from the host (re-creating the container never loses strategies or data), runs QuestDB as a separate service and connects itself over MCP (`docker exec`; the in-container MCP port is loopback-only, so the pairing sentence does not apply there).
 
 After a successful startup, open your browser and visit [127.0.0.1:8000/en-US](http://127.0.0.1:8000/en-US) to access the Web UI.
 

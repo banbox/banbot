@@ -33,7 +33,7 @@ Data and trading venues are provided by [banexg](https://github.com/banbox/banex
 
 ### Quick start
 
-Fastest: use Docker via [runbanbot](https://github.com/banbox/runbanbot). To build from source (Go 1.26+):
+Fastest: use Docker via [runbanbot](https://github.com/banbox/runbanbot), which is written to be driven by your AI agent (point the agent at its `AGENTS.md`). To build from source (Go 1.26+):
 
 ```shell
 git clone https://github.com/banbox/banstrats && cd banstrats   # example strategy project
