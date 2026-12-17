@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"strconv"
+	"strings"
 
 	"github.com/banbox/banbot/execution/ledger"
 
@@ -581,6 +582,52 @@ func (l *AccountLedger) FreeFunds() (float64, bool) {
 	}
 	l.freeVer, l.free, l.freeOK, l.freePriced = l.Ver, free, ok, l.fx.priced
 	return free, ok
+}
+
+// pendingEntry reports whether od is an entry still waiting for its fill: created, not filled, not ended.
+func pendingEntry(od *ormo.InOutOrder) bool {
+	return od != nil && od.IOrder != nil && od.Enter != nil && od.Status == ormo.InOutStatusInit &&
+		od.ExitTag == "" && od.Enter.Filled == 0
+}
+
+// PendingEntryNeed is the funds the entries in orders still waiting for their fill would commit, in the base
+// currency: each one's initial margin (full value of a fully paid instrument) plus its entry fee, sized and
+// priced as the fill will (explicit Amount, or LegalCost at the limit / creation price). It is derived from
+// the order list, so a fill, rejection or cancellation releases the reservation by itself. An order the ledger
+// cannot price or size reserves nothing.
+func (l *AccountLedger) PendingEntryNeed(orders []*ormo.InOutOrder) float64 {
+	var total float64
+	for _, od := range orders {
+		if !pendingEntry(od) {
+			continue
+		}
+		li, err := l.Instrument(int32(od.Sid))
+		if err != nil {
+			continue
+		}
+		price := od.Enter.Price
+		if !(price > 0) {
+			price = od.InitPrice
+		}
+		price = li.RawPrice(price)
+		if !(price > 0) {
+			continue
+		}
+		buy := !od.Short
+		qty := od.Enter.Amount
+		if qty == 0 {
+			var rej *ledger.OrderRejection
+			if qty, rej = l.QtyFromCost(li, buy, od.GetInfoFloat64(ormo.OdInfoLegalCost), price, od.Leverage); rej != nil {
+				continue
+			}
+		}
+		maker := strings.Contains(od.Enter.OrderType, banexg.OdTypeLimit)
+		need := l.entryNeed(li, buy, qty, price, od.Leverage, maker)
+		if rate, ok := l.Rate(li.Settle, l.base); ok && need > 0 {
+			total += need * rate
+		}
+	}
+	return total
 }
 
 // Balances is the cash of every currency of the account.

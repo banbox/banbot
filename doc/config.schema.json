@@ -2689,6 +2689,13 @@
       },
       "description": "Tokens priced 1:1 with base_currency (for example a stablecoin); only base_currency is par otherwise."
     },
+    "pending_entry_reserve": {
+      "type": [
+        "boolean",
+        "null"
+      ],
+      "description": "Entries that are created but not yet filled hold their initial margin and entry fee out of the available balance a strategy sees (default off: only filled positions reduce it)."
+    },
     "prefire": {
       "type": [
         "number",

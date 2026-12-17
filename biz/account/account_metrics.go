@@ -353,6 +353,16 @@ func (w *VenueBalances) AccountMetrics(open []*ormo.InOutOrder, ordersSynced boo
 	return w.MetricsWith(open, ordersSynced, true)
 }
 
+// reservesPendingEntries reports the pending_entry_reserve switch: entries created but not yet filled hold their
+// funds in the strategy-visible available balance.
+func (w *VenueBalances) reservesPendingEntries() bool {
+	if w == nil || w.runtimeConfig == nil {
+		return false
+	}
+	cfg := w.runtimeConfig.View()
+	return cfg != nil && cfg.PendingEntryReserve
+}
+
 // accountMetrics is AccountMetrics; wantAvailable false leaves Available at 0 for callers that read only the
 // equity (the per-bar high-water-mark observation), which spares a second pass over the ledger's positions.
 func (w *VenueBalances) MetricsWith(open []*ormo.InOutOrder, ordersSynced, wantAvailable bool) strat.AccountMetrics {
@@ -368,6 +378,10 @@ func (w *VenueBalances) MetricsWith(open []*ormo.InOutOrder, ordersSynced, wantA
 		equity = v.Equity.InexactFloat64() + w.ledger.withdrawnBase()
 		if wantAvailable {
 			available, _ = w.ledger.FreeFunds()
+			if w.reservesPendingEntries() {
+				// entries created but not yet filled hold their funds, so a second signal of the same bar sees what is left
+				available -= w.ledger.PendingEntryNeed(open)
+			}
 		}
 		if equity == 0 && len(open) == 0 {
 			w.peakMu.Lock()

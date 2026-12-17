@@ -80,6 +80,43 @@ func TestPendingEntriesDoNotReserveAvailableBalance(t *testing.T) {
 	}
 }
 
+// With pending_entry_reserve on, entries created but not yet filled hold their initial margin and entry fee
+// out of the available balance, in cross and isolated; a fill converts the hold into the position's margin
+// and a cancellation releases it.
+func TestPendingEntryReserveHoldsAvailableBalance(t *testing.T) {
+	for _, mode := range []string{config.MarginCross, config.MarginIsolated} {
+		t.Run(mode, func(t *testing.T) {
+			a := feeInsForTest(1, "PA/USDT:USDT")
+			b := feeInsForTest(2, "PB/USDT:USDT")
+			cfg := &config.Config{Leverage: 10, MarginMode: mode, PendingEntryReserve: true,
+				WalletAmounts: map[string]float64{"USDT": 1000}}
+			rig := newLedgerRigForTest(t, cfg, a, b)
+			rig.deps.Core.SetCheckWallets(true)
+			for _, ins := range []*orm.Instrument{a, b} {
+				rig.at(rig.deps.Clock.TimeMS(), ins, 100)
+			}
+			odA := rig.enter(t, a, 100, &strat.EnterReq{Tag: "a", Amount: 5, Leverage: 10})      // margin 50 + fee 0.5
+			odB := rig.enter(t, b, 100, &strat.EnterReq{Tag: "b", LegalCost: 400, Leverage: 10}) // margin 40 + fee 0.4
+			if got := rig.availableOf(t); !near(got, 1000-50.5-40.4) {
+				t.Fatalf("two pending entries: available = %v, want 909.1", got)
+			}
+			now := rig.deps.Clock.TimeMS()
+			if err := rig.mgr.FillPendingEnter(odA, 100, now); err != nil {
+				t.Fatal(err)
+			}
+			if got := rig.availableOf(t); !near(got, 1000-50.5-40.4) {
+				t.Fatalf("after A filled: available = %v, want 909.1", got)
+			}
+			if err := rig.mgr.LocalExit(odB, now, core.ExitTagCancel, odB.InitPrice, "cancel", ""); err != nil {
+				t.Fatal(err)
+			}
+			if got := rig.availableOf(t); !near(got, 1000-50.5) {
+				t.Fatalf("after B was cancelled: available = %v, want 949.5", got)
+			}
+		})
+	}
+}
+
 // The fill-time check sees all the funds, so pending entries do not refuse one another.
 func TestPendingEntriesDoNotBlockFills(t *testing.T) {
 	a := feeInsForTest(1, "PA/USDT:USDT")

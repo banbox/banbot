@@ -91,6 +91,7 @@ take_over_strat: ma:demo # 实盘时接管用户开单的策略，默认为空
 close_on_stuck: 20  # 超时20分钟未收到K线时自动全部平仓，默认20。（仅实盘生效）
 open_vol_rate: 1 # 未指定数量开单时，最大允许开单数量/平均蜡烛成交量的比值，默认1
 min_open_rate: 0.5 # 最小开单比率，余额不足单笔金额时，余额/单笔金额高于此比率允许开单，默认0.5即50%
+pending_entry_reserve: false # 已创建但未成交的入场单是否占用策略可见的可用余额，默认 false 不占用
 max_open_orders: 0 # 全局最大未平仓订单数，0 不限制
 max_simul_open: 0 # 在一个bar上最大同时打开订单数量
 order_guard: # 实盘下单安全策略（可省略，均为默认值）；详见 live_trading 的“订单提交失败策略”
