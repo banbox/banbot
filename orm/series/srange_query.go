@@ -167,10 +167,9 @@ FROM (
 )
 WHERE coalesce(is_deleted, false) = false AND %s
 ORDER BY start_ms DESC`, keyWhereClause, whereClause)
-	if args.Offset > 0 {
-		dataSQL += fmt.Sprintf(" OFFSET %d", args.Offset)
-	}
-	dataSQL += fmt.Sprintf(" LIMIT %d", limit)
+	// QuestDB has no OFFSET keyword: PageSQL emits "LIMIT offset, offset+limit".
+	page, _ := q.SeriesBackend().PageSQL(0, args.Offset, limit)
+	dataSQL += " " + page
 
 	rows, err := q.DB.Query(ctx, dataSQL)
 	if err != nil {

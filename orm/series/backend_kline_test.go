@@ -417,3 +417,14 @@ func TestBackendInsKlineVersion(t *testing.T) {
 		t.Fatalf("TimescaleDB stamps the wall clock: %v %v", ts, err)
 	}
 }
+
+func TestQuestPageSQLHasNoOffsetKeyword(t *testing.T) {
+	page, args := (questSeries{}).PageSQL(0, 10, 50)
+	if page != "LIMIT 10, 60" || len(args) != 0 {
+		t.Fatalf("unexpected quest page clause %q %v", page, args)
+	}
+	page, _ = (questSeries{}).PageSQL(0, 0, 100)
+	if strings.Contains(page, "OFFSET") {
+		t.Fatalf("quest paging must not use OFFSET: %q", page)
+	}
+}
