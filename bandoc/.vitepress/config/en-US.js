@@ -68,7 +68,8 @@ export default defineConfig({
                     items: [
                         { text: 'Upgrading from v0.9.x to v1.0', link: '/en-US/guide/upgrade_0_4' },
                         { text: 'Upgrade guide: configuration and strategies', link: '/en-US/guide/upgrade_guide' },
-                        { text: 'Strategy API migration', link: '/en-US/guide/strat_api_migration' }
+                        { text: 'Strategy API migration', link: '/en-US/guide/strat_api_migration' },
+                        { text: 'Walkthrough: upgrading a strategy project', link: '/en-US/guide/strat_project_upgrade' }
                     ]
                 }
             ],

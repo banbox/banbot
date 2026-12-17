@@ -1,5 +1,7 @@
 # Upgrade guide: batch conversion of old strategies and configurations
 
+For a step-by-step upgrade of a whole strategy project (dependencies, manual rewrites, tests, backtest comparison) see [Walkthrough: upgrading a strategy project](./strat_project_upgrade.md).
+
 Strategies and configurations written for v0.9.x (or an earlier bridge shape) are **no longer supported at runtime**: old configuration keys fail strict loading and the old strategy API is gone. One batch command replaces that support. It converts a whole old project (Go strategy packages and yml configurations) into the form the current version runs, and the backtest results match the old engine (last section). The command is deterministic and idempotent, prints what it did, and leaves anything that needs a human decision to a list instead of guessing.
 
 ```bash

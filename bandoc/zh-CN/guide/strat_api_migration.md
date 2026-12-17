@@ -1,6 +1,6 @@
 # 策略 API 迁移（v0.9.6 及以后）
 
-配置、数据库与接口载荷的升级步骤见[从 v0.9.x 升级](./upgrade_0_4.md)；本页只列策略代码的改写。
+配置、数据库与接口载荷的升级步骤见[从 v0.9.x 升级](./upgrade_0_4.md)；本页只列策略代码的改写；按步骤升级整个项目见[实战：升级策略项目](./strat_project_upgrade.md)。
 
 策略 SDK 与引擎拆开：策略作者只面对 `TradeStrat`（`Spec` + `Handlers`）、单一数据入口 `OnData`、选项式 `Enter/Exit` 和 `strat/kit` 会话函数；引擎内部方法与 `State`/注册表/批量池移到 `strat/engine`（`engine.Of(job)`、`engine.State`），逐 bar 少数入口在 `engine.Of(job).Eng()`。旧策略需要按下表修改，行为不变（行内另有说明的除外）。
 

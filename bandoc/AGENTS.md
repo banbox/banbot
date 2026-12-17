@@ -51,6 +51,7 @@ BanBot文档项目旨在为BanBot量化交易机器人的用户和开发者提�
 - upgrade_guide.md: 升级指南：`tool config-upgrade` 升级配置、`tool migrate-strategy` 迁移策略源码，及需要人工决定的条目。
 - upgrade_0_4.md: 从 v0.9.x 升级到 v1.0：配置、策略 API、数据库迁移与回退、接口载荷、命令行的变化与升级检查清单。
 - strat_api_migration.md: 策略 API 迁移对照表（TradeStrat 拆为 Spec/Handlers、单一 OnData 入口、选项式 Enter/Exit、strat/kit 会话函数、引擎方法移到 engine.Of(job)，作者方法按分面 Orders/Feeds/Facts/Wallet 分组、JS 适配器移到 script/stratjs）。
+- strat_project_upgrade.md: 实战升级一个 v0.9.x 策略项目：预览与应用迁移、升级依赖、手工改写对照（品种、工具函数、数据源、因子拆包、入口命令、测试）、配置校验、与旧引擎的回测对照和预期差异、常见问题、检查清单。
 - workflow.md: 典型使用流程：从安装、初始化、回测、优化到实盘、AI 协作与版本升级的完整路径，每步给出入口页面。
 - basic.md: 介绍BanBot的基本概念、术语、核心组件和执行逻辑。
 - bot_usage.md: 指导如何使用编译后的`bot`可执行文件，涵盖了WebUI、回测、实盘交易和各种子命令的用法。
