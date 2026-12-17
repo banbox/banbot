@@ -25,3 +25,14 @@ func TestBuildSeriesRangeSummaryWhere(t *testing.T) {
 		t.Fatalf("unexpected custom source filter where=%q params=%#v", where, params)
 	}
 }
+
+func TestSrangePageClause(t *testing.T) {
+	sql, args := srangePageClause(true, 2, 10, 5)
+	if sql != "LIMIT $3, $4" || args[0] != 10 || args[1] != 15 {
+		t.Fatalf("questdb: %q %v", sql, args)
+	}
+	sql, args = srangePageClause(false, 0, 10, 5)
+	if sql != "OFFSET $1 LIMIT $2" || args[0] != 10 || args[1] != 5 {
+		t.Fatalf("pg: %q %v", sql, args)
+	}
+}

@@ -61,7 +61,10 @@ func (q *Queries) ListSeriesRangeSummaries(args ListSeriesRangeSummariesArgs) ([
 	if limit <= 0 || limit > 500 {
 		limit = 100
 	}
-	params = append(params, args.Offset, limit)
+	// PostgreSQL uses "LIMIT n OFFSET m"; QuestDB has no OFFSET keyword and
+	// takes "LIMIT lo, hi" (rows lo..hi-1), so the two dialects differ here.
+	pageSQL, pageArgs := srangePageClause(q.isQuestDB(), len(params), args.Offset, limit)
+	params = append(params, pageArgs...)
 	dataSQL := fmt.Sprintf(`SELECT sid, tbl, CASE WHEN tbl LIKE 'kline_%%' THEN 'kline' ELSE tbl END AS source, timeframe, start_ms, stop_ms, has_data, segments
 FROM (
   SELECT sid, tbl, timeframe, has_data, min(start_ms) AS start_ms, max(stop_ms) AS stop_ms, count(*) AS segments
@@ -69,7 +72,7 @@ FROM (
   GROUP BY sid, tbl, timeframe, has_data
 )
 ORDER BY stop_ms DESC
-OFFSET $%d LIMIT $%d`, fromSQL, len(params)-1, len(params))
+%s`, fromSQL, pageSQL)
 	rows, err := q.db.Query(ctx, dataSQL, params...)
 	if err != nil {
 		return nil, 0, NewDbErr(core.ErrDbReadFail, err)
@@ -88,6 +91,16 @@ OFFSET $%d LIMIT $%d`, fromSQL, len(params)-1, len(params))
 		return nil, 0, NewDbErr(core.ErrDbReadFail, err)
 	}
 	return out, total, nil
+}
+
+// srangePageClause builds the paging clause with two placeholders after
+// nParams existing ones. QuestDB has no OFFSET keyword and uses LIMIT lo, hi.
+func srangePageClause(questdb bool, nParams, offset, limit int) (string, []any) {
+	offset = max(offset, 0)
+	if questdb {
+		return fmt.Sprintf("LIMIT $%d, $%d", nParams+1, nParams+2), []any{offset, offset + limit}
+	}
+	return fmt.Sprintf("OFFSET $%d LIMIT $%d", nParams+1, nParams+2), []any{offset, limit}
 }
 
 func buildSeriesRangeSummaryWhere(args ListSeriesRangeSummariesArgs) (string, []any) {
@@ -172,10 +185,8 @@ FROM (
 )
 WHERE coalesce(is_deleted, false) = false AND %s
 ORDER BY start_ms DESC`, keyWhereClause, whereClause)
-	if args.Offset > 0 {
-		dataSQL += fmt.Sprintf(" OFFSET %d", args.Offset)
-	}
-	dataSQL += fmt.Sprintf(" LIMIT %d", limit)
+	// QuestDB has no OFFSET keyword: page with "LIMIT lo, hi".
+	dataSQL += fmt.Sprintf(" LIMIT %d, %d", max(args.Offset, 0), max(args.Offset, 0)+limit)
 
 	rows, err := q.db.Query(ctx, dataSQL)
 	if err != nil {
