@@ -1,0 +1,45 @@
+/* 与 banbot Web UI 一致的 TradingView 式蓝白风格（主色 #2962ff）。 */
+:root {
+    --sl-color-accent-low: #dbe6ff;
+    --sl-color-accent: #2962ff;
+    --sl-color-accent-high: #1a3fa8;
+    --sl-content-width: 52rem;
+    --sl-font-system: system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif;
+    --sl-font-system-mono: ui-monospace, 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace;
+}
+:root[data-theme='light'] {
+    --sl-color-bg: #ffffff;
+    --sl-color-bg-nav: #ffffff;
+    --sl-color-bg-sidebar: #f4f6fa;
+    --sl-color-hairline-shade: #dfe3eb;
+    --sl-color-hairline: #dfe3eb;
+    --sl-color-text: #131722;
+}
+:root[data-theme='dark'] {
+    --sl-color-accent-low: #0e2260;
+    --sl-color-accent: #5b8cff;
+    --sl-color-accent-high: #bcd0ff;
+    --sl-color-bg: #131722;
+    --sl-color-bg-nav: #131722;
+    --sl-color-bg-sidebar: #1a1f2e;
+    --sl-color-hairline-shade: #262c3d;
+    --sl-color-hairline: #2a3042;
+}
+.site-title img { height: 1.6rem; width: auto; }
+.sidebar-content a[aria-current='page'] { font-weight: 600; }
+.sl-markdown-content :not(pre) > code { border-radius: 0.3rem; }
+.sl-markdown-content table { display: table; width: 100%; }
+
+/* 页面操作条（复制 Markdown / 在 AI 中打开） */
+.page-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.75rem; }
+.page-actions a, .page-actions button {
+    display: inline-flex; align-items: center; gap: 0.3rem;
+    font: inherit; font-size: var(--sl-text-xs); line-height: 1.2;
+    padding: 0.3rem 0.65rem; border: 1px solid var(--sl-color-hairline);
+    border-radius: 999px; background: var(--sl-color-bg); color: var(--sl-color-gray-2);
+    text-decoration: none; cursor: pointer;
+}
+.page-actions a:hover, .page-actions button:hover { border-color: var(--sl-color-accent); color: var(--sl-color-accent-high); }
+
+/* 站点 logo 为深色字标，暗色主题下反色 */
+:root[data-theme='dark'] .site-title img { filter: brightness(0) invert(1); }

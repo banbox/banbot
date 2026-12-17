@@ -1,0 +1,49 @@
+---
+title: "Banbot Trading Robot"
+description: "a high-performance, easy-to-use event-driven trading robot"
+template: splash
+hero:
+  title: "Banbot"
+  tagline: "a high-performance, easy-to-use event-driven trading robot · multi-symbol, multi-strategy, multi-period, multi-account"
+  actions:
+    - text: "Document"
+      link: /en-US/guide/start
+      icon: right-arrow
+      variant: primary
+    - text: "Multi-factor strategies"
+      link: /en-US/guide/factor
+      icon: right-arrow
+      variant: secondary
+---
+
+import { Card, CardGrid } from '@astrojs/starlight/components';
+
+<CardGrid>
+  <Card title="High Performance" icon="approve-check">
+    Go and banta cache indicator state; runtime depends on strategies, data and universe size
+  </Card>
+  <Card title="Easy to use" icon="approve-check">
+    one version of the strategy, supporting backtesting, simulated real-time trading and real trading at the same time
+  </Card>
+  <Card title="Two strategy engines" icon="approve-check">
+    Time-series strategies, factor portfolios, statistical pairs and mixed events replay
+  </Card>
+  <Card title="Scalability" icon="approve-check">
+    A batch of strategies can be applied to multiple exchange accounts at the same time
+  </Card>
+  <Card title="Multi-market" icon="approve-check">
+    Crypto, US/HK/A-share stocks and futures are selected by configuration; rules, calendars, adjustment and base currency are handled uniformly
+  </Card>
+  <Card title="Arbitrary time-series data" icon="approve-check">
+    Read K-lines, extension fields and external series while preserving types and NULL
+  </Card>
+  <Card title="Hyperparameter tuning" icon="approve-check">
+    Support bayes/tpe/random/cmaes/ipop-cmaes/bipop-cmaes
+  </Card>
+  <Card title="AI and MCP" icon="approve-check">
+    bot web serves the developer MCP by default; pair Claude Code, Codex or Cursor in one sentence with three permission tiers
+  </Card>
+  <Card title="Web UI and scripts" icon="approve-check">
+    Strategies, data, backtests, task center, optimization and paper deployment; sandboxed JS scripts
+  </Card>
+</CardGrid>

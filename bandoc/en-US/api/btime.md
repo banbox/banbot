@@ -1,4 +1,6 @@
-# btime Package
+---
+title: "btime Package"
+---
 
 The btime package provides time processing functionality.
 

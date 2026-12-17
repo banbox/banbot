@@ -1,4 +1,6 @@
-# config 包
+---
+title: "config 包"
+---
 
 配置文件的用户操作见[配置指南](../guide/configuration.md)。嵌入程序推荐通过 `LoadSpec` 加载统一配置，再按引擎装配；运行中的任务只读取自己的 `config.Spec`（依赖中为 `deps.Config`），不读取 config 包级变量。
 

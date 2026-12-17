@@ -1,4 +1,6 @@
-# Dashboard and statistics API payloads
+---
+title: "Dashboard and statistics API payloads"
+---
 
 The account and statistics endpoints of the live Dashboard (`api_server`) are a versioned contract: the site (bansite) and other external programs read the login token, balances, positions and daily/historical statistics from them. This page lists the path, fields and version of each endpoint. The fields are generated from Go structs and pinned by golden tests. The command-line output contracts are in [CLI JSON contracts](./cli_json.md).
 

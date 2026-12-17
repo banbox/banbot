@@ -1,3 +1,7 @@
+---
+title: "配置"
+---
+
 banbot有非常丰富的配置选项，默认情况下，这些都是通过`yaml`配置文件配置的。
 
 完整字段参考及可选的因子、账户、历史回放示例统一维护在 [doc/config.yml](https://github.com/banbox/banbot/blob/main/doc/config.yml)。各 key 的变化见[升级指南](./upgrade_0_4.md)。可选示例需按运行模式选择，并填入实际资源。
@@ -120,6 +124,7 @@ take_over_strat: ma:demo # 实盘时接管用户开单的策略，默认为空
 close_on_stuck: 20  # 超时20分钟未收到K线时自动全部平仓，默认20。（仅实盘生效）
 open_vol_rate: 1 # 未指定数量开单时，最大允许开单数量/平均蜡烛成交量的比值，默认1
 min_open_rate: 0.5 # 最小开单比率，余额不足单笔金额时，余额/单笔金额高于此比率允许开单，默认0.5即50%
+pending_entry_reserve: false # 已创建但未成交的入场单是否占用策略可见的可用余额（初始保证金与入场手续费），默认 false 不占用
 max_simul_open: 0 # 在一个bar上最大同时打开订单数量
 order_guard: # 实盘下单安全策略（可省略，均为默认值）；详见 live_trading 的“订单提交失败策略”
   max_orders: 300 # 窗口内每账户最大下单数，超过后账户进入 halted 状态停止下单；负数关闭
@@ -794,6 +799,7 @@ accounts:
 | `max_stake_amt` | number |  | >= 0 | 单笔上限，仅 stake_pct 有值时有效 |
 | `open_vol_rate` | number | 1 | >= 0 | 未指定数量开单时，最大允许开单数量/平均蜡烛成交量的比值 |
 | `min_open_rate` | number | 0.5 | >= 0 | 余额不足单笔金额时，余额/单笔金额高于此比率允许开单 |
+| `pending_entry_reserve` | bool |  |  | 已创建但未成交的入场单是否占用策略可见的可用余额（初始保证金与入场手续费），默认 false 不占用，仅已成交持仓扣减 |
 | `bt_net_cost` | number | 15 | >= 0 | 回测时下单延迟，可用于模拟滑点，单位：秒 |
 | `bt_compat` | string |  | `v0.9` | 旧引擎等价预设：v0.9 复现 v0.9.7 的回测，打开 bt_legacy_exit_price（v0.9.x 的出场价从不取整到 tick）、bt_legacy_open_equity（v0.9.x 的权益曲线重复扣除未平订单的入场费）、bt_legacy_stability（v0.9.x 稳定性分数的系数笔误）、bt_legacy_tf_score（v0.9.x 单一周期的固定品种池也按 K 线质量分数剔除品种）与 bt_legacy_date_groups（v0.9.x 报告的日期分组按入场时间）；显式设置的单项优先 |
 | `bt_bar_order` | string |  | `hash` / `symbol` | 同一根 bar 多品种的处理顺序：hash（默认，配合 bt_bar_order_seed 的中性哈希）/symbol（品种升序，6 级之前的旧顺序） |

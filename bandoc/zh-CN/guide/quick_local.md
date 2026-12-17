@@ -1,3 +1,7 @@
+---
+title: "快速开始"
+---
+
 ## docker一键启动
 推荐使用 Docker 版 [runbanbot](https://github.com/banbox/runbanbot)，并交给 AI 智能体操作：让智能体克隆它并按其中的 `AGENTS.md` 执行。智能体会生成随机 Web 密码，把宿主机的 `./strats` 与 `./data` 挂载进容器（重建容器不会丢失策略和数据），以独立服务运行 QuestDB，并通过 `docker exec` 的 MCP 自行连接（容器内 MCP 端口仅监听回环地址，不适用“连接 AI”配对语句）。
 
@@ -14,14 +18,14 @@
 
 您也可以查看B站的[安装教程视频](https://www.bilibili.com/video/BV1QuLozqEzg/)
 
-::: tip 通用二进制与策略二进制
+:::tip[通用二进制与策略二进制]
 每个 Release 会附带通用预编译二进制（`banbot_<tag>_<os>_<arch>.tar.gz`，Windows 为 `.zip`，另有 `checksums.txt`），可用 `scripts/install/install.sh`（Windows 用 `install.ps1`）安装，足以运行 `bot mcp connect`、`bot mcp doctor`、`bot mcp skills`，让 AI 助手接入已有服务。策略研究（编辑、回测自己的策略）仍需在策略项目中自行编译包含策略的 `bot`，即下面 Step 2。详见 [MCP 接入指南](../advanced/mcp.md)。
 :::
 
 ### 安装golang
 请从golang的官网下载[安装](https://go.dev/doc/install)
 
-::: tip TIP
+:::tip[TIP]
 如果您的网络环境不能直接访问golang.org，请配置[国内源](https://learnku.com/go/wikis/38122)
 :::
 
@@ -31,22 +35,20 @@
 
 准备好示例策略项目后，进入项目根目录（有`go.mod`的文件夹），在终端（命令行）执行下面命令：
 
-::: code-group
-```shell [Linux/MacOS]
+```shell title="Linux/MacOS"
 # 初始化依赖
 go mod tidy
 
 # 将策略和banbot编译为单个可执行文件
 go build -o bot
 ```
-```shell [Windows]
+```shell title="Windows"
 # 初始化依赖
 go mod tidy
 
 # 将策略和banbot编译为单个可执行文件
 go build -o bot.exe
 ```
-:::
 <img style="width:480px;margin-top:10px" src="/img/compile.jpg"/>
 
 当您在策略项目下执行`go build`时，您的策略将和banbot源码一起打包为单个可执行文件，您可使用此文件回测、实盘、或启动WebUI等。
@@ -60,8 +62,7 @@ go build -o bot.exe
 
 比如设置环境变量如下：
 
-::: code-group
-```shell [MacOS]
+```shell title="MacOS"
 nano ~/.zshrc
 # 如果您使用的Catalina以前的版本，请使用nano ~/.bash_profile
 # 在文件末尾追加：
@@ -71,7 +72,7 @@ export BanStratDir=/Users/YourName/banstrats
 # 执行下面命令使修改生效
 source ~/.zshrc
 ```
-```shell [Linux]
+```shell title="Linux"
 nano ~/.bashrc
 # 在文件末尾追加：
 export BanDataDir=/home/YourName/bandata
@@ -80,11 +81,10 @@ export BanStratDir=/home/YourName/banstrats
 # 执行下面命令使修改生效
 source ~/.bashrc
 ```
-```text [Windows]
+```text title="Windows"
 BanDataDir=E:\quant\bandata
 BanStratDir=E:\quant\banstrats
 ```
-:::
 注意一般修改后需要打开新的终端窗口才会生效。
 
 ## Step 4. 修改配置文件
@@ -109,7 +109,7 @@ run_policy:
 
 ```
 
-::: tip TIP
+:::tip[TIP]
 回测和下载 K 线不需要 API 密钥；未配置时只会输出一条警告，并使用默认的杠杆分层计算维持保证金。实盘交易才必须配置密钥。
 :::
 

@@ -1,4 +1,6 @@
-# data Package
+---
+title: "data Package"
+---
 
 `data` manages historical replay, live ingestion, subscription requirements, and source lifecycles, split into sub-packages by responsibility: `data/source` (`DataSource`, the catalog and built-in sources: the extension point for custom data), the root `data` (`RuntimeDeps`, the feeder core `SeriesFeeder`/`DBSeriesFeeder`/`TfSeriesLoader`/`FeederSet`, `BarWindowCache`, `QuerySeries`), `data/replay` (`HistProvider`, `HistSeriesFeeder`, trade replay), `data/live` (`LiveProvider`, `SeriesWatcher`, subscription installation), `data/spider` (`LiveSpider`, `SeriesMsg`/`NotifySeries`), `data/fundamentals` (fundamentals sync) and `data/pipeline` (bar assembly). Type names below carry no package prefix. Providers, feeders, and watchers carry `orm.DataSeries`; both standard K-line fields and extension fields use `Values map[string]any`. `FnDataSeries` and `FuncEnvEnd` are `func(*orm.DataSeries)`.
 

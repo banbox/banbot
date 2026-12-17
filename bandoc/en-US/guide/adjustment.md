@@ -1,4 +1,6 @@
-# Price Adjustment
+---
+title: "Price Adjustment"
+---
 
 Stock dividends and splits, and the rolls of a continuous futures contract, make a price series jump for reasons that are not market moves. banbot always stores bars at raw prices and adjusts them at read time by `markets.<label>.adjust`: the strategy sees comparable prices, orders are always filled at raw prices.
 

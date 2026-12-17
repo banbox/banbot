@@ -1,4 +1,6 @@
-# opt 包
+---
+title: "opt 包"
+---
 
 `opt` 提供时序回测、超参优化、滚动优化和报告工具。因子/混合 `backtest` 由统一入口另行装配，不能直接复用此处的时序优化 API 搜索因子参数。使用命令行时参见[回测](../guide/backtest.md)、[优化](../guide/hyperopt.md)及[滚动回测](../guide/roll_btopt.md)。
 

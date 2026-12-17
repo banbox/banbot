@@ -1,4 +1,6 @@
-# Strategy API migration (v0.9.6 and later)
+---
+title: "Strategy API migration (v0.9.6 and later)"
+---
 
 Configuration, database and payload upgrade steps are in [Upgrading from v0.9.x](./upgrade_0_4.md); this page covers only strategy code. A step-by-step project upgrade is in [Walkthrough: upgrading a strategy project](./strat_project_upgrade.md).
 

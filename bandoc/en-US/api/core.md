@@ -1,4 +1,6 @@
-# core Package
+---
+title: "core Package"
+---
 
 The core package provides system core data structures, constants, and error definitions.
 

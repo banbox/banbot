@@ -1,4 +1,6 @@
-# Go API reference
+---
+title: "Go API reference"
+---
 
 Start with [strat](strat.md) to write strategies, [orm](orm.md) and [data](data.md) to add data, and [factor](factor.md) for portfolios and statistical pairs. Ordinary users configure YAML and CLI commands without assembling Runtimes themselves.
 

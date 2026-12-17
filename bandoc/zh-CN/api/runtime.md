@@ -1,4 +1,6 @@
-# runtime 包
+---
+title: "runtime 包"
+---
 
 runtime 负责组装任务状态和资源借用。Context 只传播取消、deadline 与 I/O；具体状态经字段、receiver 和 RuntimeDeps 传递，不通过 Context.Value 查服务。
 

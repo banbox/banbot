@@ -1,4 +1,6 @@
-# Hyperparameter optimization
+---
+title: "Hyperparameter optimization"
+---
 
 `bot optimize` searches parameter ranges declared with `pol.Def` / `pol.DefInt` by time-series `TradeStrat` strategies. Factor and mixed hyperparameter search is not implemented here; run separate explicit parameter configurations for [factor research/backtests](./factor.md).
 

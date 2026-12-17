@@ -1,4 +1,6 @@
-# Shared accounts and Hub
+---
+title: "Shared accounts and Hub"
+---
 
 Default live entries for time-series, factor and mixed strategies use a local Hub account service. Robots own public inputs, strategy computation and order presentation. Hub owns account ledgers, private reports, net execution and pending/protection advancement. Stopping a robot does not close positions or stop its Hub account.
 

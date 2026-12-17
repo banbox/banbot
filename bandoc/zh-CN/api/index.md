@@ -1,4 +1,6 @@
-# Go API 参考
+---
+title: "Go API 参考"
+---
 
 编写策略先读 [strat](strat.md)；扩展数据读 [orm](orm.md) 和 [data](data.md)；截面组合与配对策略读 [factor](factor.md)。一般用户通过 YAML 和命令行使用系统，无需自行组装 Runtime。
 

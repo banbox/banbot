@@ -1,4 +1,6 @@
-# Custom terminal commands
+---
+title: "Custom terminal commands"
+---
 
 Besides [built-in commands](../guide/bot_usage.md), strategy applications can register Cobra commands. Keep command flags in local closure variables; no changes to a global argument struct in `config` or a central flag registry are needed.
 

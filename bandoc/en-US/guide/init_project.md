@@ -1,3 +1,7 @@
+---
+title: "Initialize new project"
+---
+
 If you have already configured and started banbot through [runbanbot](https://github.com/banbox/runbanbot), you do not need to view this page for project initialization.
 
 If you have already completed the installation and startup of banbot through the [Quick Start](quick_local.md), you also do not need to view this page.
@@ -74,7 +78,8 @@ func main() {
 	cli.RunCmd()
 }
 ```
-::: tip Style Tips
+
+:::tip[Style Tips]
 To maintain the maintainability of various strategies, we recommend placing similar strategies in the same `go package` package, and do not recommend implementing strategies directly in `main.go`. For the specific directory structure, please refer to [Sample Strategy Project](https://github.com/banbox/banstrats)
 
 When backtesting, banbot will automatically back up the strategy source code for this backtest, making it easier to trace the effects of different versions of strategies.

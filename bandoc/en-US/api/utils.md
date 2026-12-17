@@ -1,4 +1,6 @@
-# Utility packages
+---
+title: "Utility packages"
+---
 
 The former `utils` package no longer exists; its functions live in the focused packages below (the generic libraries sit under `pkg/` and keep their bare package names; `notify` is in `notify/`, calendars in `market/calendar/`). Call sites qualify with the package name, for example `fsx.Exists(path)`. This page lists the main exported items only; the source is authoritative for full signatures. Most error returns are `*errs.Error` (`github.com/banbox/banexg/errs`).
 

@@ -1,3 +1,7 @@
+---
+title: "初始化新项目"
+---
+
 如果您已通过[runbanbot](https://github.com/banbox/runbanbot)配置并启动了banbot，无需再查看此页面进行项目初始化。
 
 如果您已通过[快速开始](quick_local.md)完成安装并启动banbot，也无需再查看此页面。
@@ -72,7 +76,8 @@ func main() {
 	cli.RunCmd()
 }
 ```
-::: tip 风格提示
+
+:::tip[风格提示]
 为保持各类策略的可维护性，我们建议将相似策略放在同一个`go package`包中，不建议在`main.go`中直接实现策略。具体目录结构请参考[示例策略项目](https://github.com/banbox/banstrats)
 
 在进行回测时，banbot会自动备份此次回测的策略源代码，方便追溯不同版本策略的效果。

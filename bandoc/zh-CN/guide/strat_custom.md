@@ -1,3 +1,7 @@
+---
+title: "自定义策略"
+---
+
 您可通过我们的[示例策略项目](https://github.com/banbox/banstrats)快速熟悉和使用，当然您可能有自己的交易策略需要测试，此页面帮助您理解如何实现自定义策略。
 
 ## 概述
@@ -9,12 +13,12 @@
 
 下面我们看看在策略函数中应该如何实现我们的自定义逻辑。
 
-::: tip
+:::tip
 强烈推荐您使用我们的在线AI助手辅助开发：[链接](https://www.banbot.site/zh-CN/backtest/new){target="_self"}。  
 AI助手虽然很方便，但依然会犯错，您必须检查并理解AI输出的策略代码，确保符合您的逻辑，否则后续回测和实盘没有意义。
 :::
 
-::: tip 统计套利与截面策略
+:::tip[统计套利与截面策略]
 时序策略也可复用引擎无关的原语：`github.com/banbox/banbot/factor/stat` 中的 `NewRollingSpread`/`NewBandTrader`（配对价差 z-score 与入场/离场/止损滞回）。全市场截面和配对策略的最短入口见[多因子与截面策略](./factor.md)。
 :::
 
@@ -138,7 +142,8 @@ run_policy:
     other2: 123
     other3: 1.23
 ```
-::: warning 提示
+
+:::caution[提示]
 yaml配置`run_policy`中的每一项对应一次对策略函数的调用，生成一个特定参数的策略。  
 同一个策略可以在多个`run_policy`项中出现，即同一个策略函数可能会执行多次。
 策略函数返回的`*strat.TradeStrat`会应用到多个品种上，对应多个`*strat.StratJob`。
@@ -216,11 +221,12 @@ type Handlers struct {
 	OnShutDown          func(s *StratJob)                                   // 每个策略任务停止时回调
 }
 ```
-:::tip 并发约定
+
+:::tip[并发约定]
 同一个`StratJob`的所有回调在同一goroutine内串行执行；不同品种的任务可并行（`ParallelOnBar`）。`TradeStrat`及其闭包由所有任务共享，只读；逐品种状态放在`StratJob.More`。`OnData`收到的K线类`*DataEvent`归任务所有并被复用，仅在回调内有效。实盘WS推送（逐笔/盘口/实时K线）在数据goroutine上投递，与该任务的bar回调并发，推送与bar回调共同访问的状态须自行加锁（见`examples/ws_flow.go`）。
 :::
 
-:::tip tip
+:::tip[tip]
 `MinTfScore`是针对每个品种在指定周期k线通过价格变动、bar实体占比等计算的分数，用于淘汰变动太小，波动不足的交易对；或计算交易对的最佳周期。阈值默认取0.75，小于此阈值的品种将会被过滤，如需禁用，可设为非零较小值0.0001
 :::
 
@@ -332,7 +338,8 @@ banbot使用高性能指标库[banta](https://github.com/banbox/banta)，它会�
     upper, mid, lower := ta.BBANDS(e.Close, 10, 2, 2)
 ```
 然后您可对`upper/mid/lower`分别执行`Get(i)`来获取值。
-::: tip 指标运行提示
+
+:::tip[指标运行提示]
 `banta`是事件驱动的技术指标库。`OnBar`函数会对每一个K线执行一次，也就是说每次调用技术指标只会更新一个最新的值到`Series`中。
 而非`ta-lib`那样向量化计算，一次性计算历史所有序列。
 
@@ -343,7 +350,7 @@ banbot使用高性能指标库[banta](https://github.com/banbox/banta)，它会�
 ## 自定义指标
 
 您可以简单快速地实现您的自定义指标逻辑，以`Highest`为例：
-```go:line-numbers {1}
+```go showLineNumbers {1}
 func Highest(obj *ta.Series, period int) *ta.Series {
 	res := obj.To("_hh", period)
 	if res.Cached() {
@@ -370,7 +377,7 @@ Subs  map[string]map[int]*ta.Series
 ## 更复杂的自定义指标
 
 您的自定义指标可能有时候需要缓存更多的中间状态信息，这时候您可以自定义结构体，然后将其保存在`Series.More`中。
-```go:line-numbers {1}
+```go showLineNumbers {1}
 type sumState struct {
 	sumVal float64
 	addLen int
@@ -496,7 +503,7 @@ func Demo2(pol *config.RunPolicyConfig) *strat.TradeStrat {
 
 此策略可在yml配置中指定运行在`5m`小周期，同时策略内部指定了订阅`1h`大周期的数据。`Ref`中`_cur_`（或空字符串）表示当前品种，如需要其他品种，可硬编码替换此处的值。品种可写成 `label@symbol` 指定市场；不指定时先在当前品种所属市场中解析，再在运行实例的其他市场中查找（同名歧义会报错并要求写标签）。找不到的品种，该订阅会被静默跳过。
 
-::: tip 注意
+:::tip[注意]
 辅助K线事件仅用于消费额外K线，请勿在`DataRoleInfo`分支中执行开平仓或更新止损等逻辑。
 :::
 

@@ -1,11 +1,13 @@
-# CLI JSON 契约
+---
+title: "CLI JSON 契约"
+---
 
 机器可读的命令行输出是带版本的契约：每份文档都带 `schema_version`，同一版本内只增补字段，破坏性变更提高整数版本。输出中不含凭据、DSN 或 API 密钥；消息写出前已脱敏。
 
 | 输出 | 开关 | 通道 | `schema_version` |
 | --- | --- | --- | --- |
 | [查询信封](#查询信封) | `--json` | stdout | 信封 `version` 1 |
-| [`validate`、`explain`](#bot-validate-explain-json) | `--json` | stdout（`data`） | 1 |
+| [`validate`、`explain`](#bot-validate-json-bot-explain-json) | `--json` | stdout（`data`） | 1 |
 | [`tool validate-config`](#bot-tool-validate-config-json) | `--json` | stdout（`data`） | 1 |
 | [`tool check-account`](#bot-tool-check-account-json) | `--json` | stdout（`data`） | 3 |
 | [`tool position-mode`](#bot-tool-position-mode-json) | `--json` | stdout（`data`） | 1 |

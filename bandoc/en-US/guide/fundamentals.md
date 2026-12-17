@@ -1,4 +1,6 @@
-# Point-in-Time Fundamentals
+---
+title: "Point-in-Time Fundamentals"
+---
 
 banbot stores financial statements and valuation snapshots by **publication time**. Strategies, pair filters and factor expressions all read them through a point-in-time (PIT) view: at any moment only the reports that were already public are visible, back-tests and live trading share the same logic, and no future data is used. This page covers how the data is stored, how it is downloaded and synced, and how to use it in strategies, pair selection and factors.
 

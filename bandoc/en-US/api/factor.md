@@ -1,4 +1,6 @@
-# Factor and cross-sectional API
+---
+title: "Factor and cross-sectional API"
+---
 
 This page covers `factor/core` (alias `fcore`), `factor/portfolio` (alias `fportfolio`), `factor/expr`, `factor/research` and `factor/runner`. See [Multi-factor strategies](../guide/factor.md) for configuration and workflows.
 

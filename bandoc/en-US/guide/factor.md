@@ -1,4 +1,6 @@
-# Multi-factor and cross-sectional strategies
+---
+title: "Multi-factor and cross-sectional strategies"
+---
 
 Banbot has two engines: `time_series` drives per-symbol `TradeStrat` callbacks; `factor` freezes a Universe each decision round, evaluates factor nodes and cross-sectional transforms, combines scores and builds a target portfolio. Both use the same YAML and the ordinary backtest/trade entries. Omitting engine retains time-series behavior.
 
@@ -17,7 +19,7 @@ All input travels through `orm.DataSeries.Values map[string]any`, retaining cust
 
 `banbot backtest` and `banbot trade` load one `run_policy` and select the time-series, factor or mixed engine path. There is no separate factor startup command to select. Backtest mode comes from `--mode weights|events`, then `execution.mode`, then `events`; mixed replay requires `events`. A time-series-only run keeps its existing backtest behavior.
 
-Use root `research --config strategy.yml` for factor diagnostics, `data archive --input records.jsonl --out chunk.gob` for version archives, and root `validate --spec formula.yml` / `explain --spec formula.yml` for standalone expressions (the `--json` output and the `invalid_expression` failure code are in the [CLI JSON contract](./cli_json.md#bot-validate-explain-json)). Strategy configuration uses unified YAML only.
+Use root `research --config strategy.yml` for factor diagnostics, `data archive --input records.jsonl --out chunk.gob` for version archives, and root `validate --spec formula.yml` / `explain --spec formula.yml` for standalone expressions (the `--json` output and the `invalid_expression` failure code are in the [CLI JSON contract](./cli_json.md#bot-validate-json-bot-explain-json)). Strategy configuration uses unified YAML only.
 
 For factor or mixed configurations, `trade --dry-run` selects historical `events` replay, not live paper trading. Live simulation for all engines uses YAML `env: dry_run`, a durable Hub paper account and `funding_policy: explicit-zero`. `--live-provider` overrides execution only for `trade` configurations containing factors; time-series-only configurations select it through YAML. See [Shared accounts and Hub](./execution.md).
 

@@ -1,4 +1,6 @@
-# BanBot 回测指南
+---
+title: "BanBot 回测指南"
+---
 
 回测（Backtesting）是在历史数据上模拟运行交易策略，是进行策略优化和评估的重要步骤。BanBot回测引擎有下面特点：
 
@@ -215,7 +217,7 @@ charge_on_bomb: false
 - 全仓：自由资金 = 权益 − 各持仓初始保证金，浮盈可用，爆仓按整个账户判定。
 - 逐仓（回测与本地账本）：每个持仓在开仓时从现金预留自己的保证金（成本 / 杠杆；入场手续费计入准入所需资金，成交时从现金扣除）；自由资金 = 现金 − 各持仓预留保证金，**不计浮动盈亏**；单个持仓亏损以其保证金为限，其保证金加浮动盈亏低于其维持保证金（沿用规则集的维持保证金/杠杆分档）时只强平该持仓（`exitTag: liquidation`），账户继续运行；超出保证金的亏损被记回订单盈亏（`info.margin_cap`）。手续费与资金费都从账户现金结算，不占用也不消耗持仓保证金。显式 `Amount` 的入场在两种模式下都受自由资金约束，不足时按 `min_open_rate` 缩量或拒绝。
 - 实盘：`prod` 经 banexg 的 `SetMarginMode` 在账户上线时（杠杆之前）设到交易所；交易所不支持切换则启动报错（`cross` 例外，视为交易所默认）。未配置 `margin_mode` 时不触碰交易所设置。`dry_run` 的模拟账户（execution 路径）只模拟全仓，配置 `isolated` 会在启动时报错；要看逐仓结果请用回测。
-- 策略里 `Wallet().Available()` 在逐仓下是现金扣预留保证金，在全仓下是权益扣初始保证金；`Wallet().Equity()` 两种模式都是现金加全部浮动盈亏。`s.Wallet().MarginMode()` 返回 `"cross"`、`"isolated"`，全额支付品种返回空串。以 `Wallet().Available()`/`Wallet().Equity()` 定仓或满仓的策略在两种模式下结果会不同。
+- 策略里 `Wallet().Available()` 在逐仓下是现金扣预留保证金，在全仓下是权益扣初始保证金；`Wallet().Equity()` 两种模式都是现金加全部浮动盈亏。`s.Wallet().MarginMode()` 返回 `"cross"`、`"isolated"`，全额支付品种返回空串。以 `Wallet().Available()`/`Wallet().Equity()` 定仓或满仓的策略在两种模式下结果会不同。`Wallet().Available()` 默认不计已创建但未成交的入场单（资金在成交时检查并占用，与 v0.9.7 一致）；配置 `pending_entry_reserve: true` 后，这些入场单的初始保证金与入场手续费会从中扣除，同一根 bar 上先后发出的入场不再按同一笔资金定仓。
 
 ### 记账模型
 

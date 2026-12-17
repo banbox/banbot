@@ -1,3 +1,7 @@
+---
+title: "Symbol Manager"
+---
+
 You can specify the list of trading instruments directly in the yaml configuration file through `pairs`, or you can automatically filter the trading list through the instrument manager.
 
 When you use `pairs` to specify the instrument list, the instrument filter is not enabled by default. But you can set `pairmgr.force_filters` to true to enable it and filter the given instrument list.

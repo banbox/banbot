@@ -1,4 +1,6 @@
-# Continuous Futures and Auto-Roll
+---
+title: "Continuous Futures and Auto-Roll"
+---
 
 Dated futures contracts expire, and the history of a single contract is too short for indicators. banbot lets a strategy run on a **continuous contract**: bars, indicators and signals come from a price series stitched through the roll table and adjusted, orders and positions live on the actual contract in effect, and at a roll the framework handles the positions by the roll policy of the strategy.
 

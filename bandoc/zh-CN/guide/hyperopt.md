@@ -1,4 +1,6 @@
-# 超参数优化
+---
+title: "超参数优化"
+---
 
 `bot optimize` 搜索时序 `TradeStrat` 策略通过 `pol.Def` / `pol.DefInt` 声明的参数范围。它不提供 factor 或混合策略的超参搜索；因子实验请使用不同显式参数配置分别运行[研究/回测](./factor.md)。
 

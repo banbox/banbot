@@ -1,3 +1,7 @@
+---
+title: "Custom Strategy"
+---
+
 You can quickly get familiar with and use our [sample strategy project](https://github.com/banbox/banstrats). Of course, you may have your own trading strategy to test. This page helps you understand how to implement a custom strategy.
 
 ## Overview
@@ -9,12 +13,12 @@ Second, you only need to register this strategy in the current go package's `ini
 
 Let's see how to implement our custom logic in the strategy function.
 
-::: tip
+:::tip
 We strongly recommend that you use our online AI assistant to aid in development: [Link](https://www.banbot.site/en-US/backtest/new){target="_self"}.  
 While the AI assistant is very convenient, it can still make mistakes. You must check and understand the strategy code output by the AI to ensure it aligns with your logic; otherwise, the subsequent backtesting and live trading will be meaningless.
 :::
 
-::: tip Statistical arbitrage and cross-sectional strategies
+:::tip[Statistical arbitrage and cross-sectional strategies]
 Time-series strategies can also reuse engine-independent primitives: `NewRollingSpread`/`NewBandTrader` in `github.com/banbox/banbot/factor/stat` (pair-spread z-score with entry/exit/stop hysteresis). For the shortest path to cross-sectional and pairs strategies, see [Multi-factor strategies](./factor.md).
 :::
 
@@ -138,7 +142,8 @@ run_policy:
     other2: 123
     other3: 1.23
 ```
-::: warning Tips
+
+:::caution[Tips]
 Each item in the yaml configuration `run_policy` corresponds to a call to the strategy function, generating a strategy with specific parameters.
 The same strategy can appear in multiple `run_policy` items, that is, the same strategy function may be executed multiple times.
 The `*strat.TradeStrat` returned by the strategy function will be applied to multiple varieties, corresponding to multiple `*strat.StratJob`.
@@ -216,11 +221,12 @@ type Handlers struct {
 	OnShutDown          func(s *StratJob)                                   // called once per job when it stops (pair rotated out or the runtime closes)
 }
 ```
-:::tip Concurrency contract
+
+:::tip[Concurrency contract]
 All callbacks of one `StratJob` run serially on one goroutine; jobs of different symbols may run in parallel (`ParallelOnBar`). `TradeStrat` and its closures are shared by every job and are read-only; keep per-symbol state in `StratJob.More`. The K-line `*DataEvent` passed to `OnData` belongs to the job and is reused: valid only during the callback. Live websocket pushes (trades, order books, live K-lines) are delivered on the feed goroutines, concurrently with the job's bar callbacks: state touched by both must be locked by the strategy (see `examples/ws_flow.go`).
 :::
 
-:::tip tip
+:::tip[tip]
 `MinTfScore` is a score calculated for each trading pair over a specified period of k-line data, based on factors such as price movement and the proportion of the bar's real body. It is used to filter out trading pairs with insufficient movement or volatility, or to determine the optimal trading period for a pair. The default threshold is set to 0.75, and trading pairs with scores below this threshold will be filtered out. To disable this filter, set the threshold to a very small non-zero value such as 0.0001.
 :::
 
@@ -332,7 +338,8 @@ For the Bollinger Bands indicator `banta.BBANDS`, which returns three parts `upp
     upper, mid, lower := ta.BBANDS(e.Close, 10, 2, 2)
 ```
 Then you can execute `Get(i)` for `upper/mid/lower` to get the value.
-::: tip Indicator operation tips
+
+:::tip[Indicator operation tips]
 `banta` is an event-driven technical indicator library. The `OnBar` function will be executed once for each candle, which means that each time the technical indicator is called, only the latest value will be updated to `Series`.
 Instead of vectorized calculation like `ta-lib`, all historical series are calculated at once.
 
@@ -343,7 +350,7 @@ For example, `banta.EMA` requires the previous moving average value when calcula
 ## Custom indicators
 
 You can implement your custom indicator logic quickly and easily, taking `Highest` as an example:
-```go:line-numbers {1}
+```go showLineNumbers {1}
 func Highest(obj *ta.Series, period int) *ta.Series {
 	res := obj.To("_hh", period)
 	if res.Cached() {
@@ -370,7 +377,7 @@ Since the indicator function only updates one value each time it is called, when
 ## More complex custom indicators
 
 Your custom indicator may sometimes need to cache more intermediate state information. In this case, you can customize the structure and save it in `Series.More`.
-```go:line-numbers {1}
+```go showLineNumbers {1}
 type sumState struct {
 	sumVal float64
 	addLen int
@@ -497,7 +504,7 @@ The above is a moving average crossover strategy that combines both large and sm
 
 This strategy can be configured in the YML file to run on a `5m` small timeframe, while internally it specifies the subscription to `1h` large timeframe data. In `Ref`, `_cur_` (or an empty symbol) represents the current trading pair. If other trading pairs are needed, you can hardcode the value in this section. The symbol may be written as `label@symbol` to name a market; without a label the symbol is resolved in the market of the current instrument first and then in the other markets of the runtime (an ambiguous name is an error that asks for the label). A symbol that cannot be found is skipped silently.
 
-::: tip Tip
+:::tip[Tip]
 The auxiliary K-line event is solely intended for consuming additional candlestick data. Please refrain from opening/closing positions or updating stop-loss orders in the `DataRoleInfo` branch.
 :::
 

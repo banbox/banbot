@@ -1,4 +1,6 @@
-# goods 包
+---
+title: "goods 包"
+---
 
 goods 包为每个（策略, 市场）选出交易品种：品种池（universe）、产出器与过滤器。
 

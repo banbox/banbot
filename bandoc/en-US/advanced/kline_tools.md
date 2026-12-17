@@ -1,4 +1,6 @@
-# K-Line and Series Tools
+---
+title: "K-Line and Series Tools"
+---
 
 banbot supports rich candlestick processing tools including downloading, importing, exporting, deleting, and correcting.
 

@@ -1,8 +1,10 @@
-# Live simulation and production deployment
+---
+title: "Live simulation and production deployment"
+---
 
 `bot trade` starts time-series, factor or mixed strategies from one `run_policy`. Default production and live simulation use a Hub for shared-account execution: a standalone time-series run without `execution.hub_socket` needs no separate process (`bot trade` hosts the Hub in-process); factor and mixed runs, and any run with `hub_socket`, need `bot hub` started before the robot. One run may hold several markets: each account is bound to one venue session (one market type of one trading venue) through `accounts.<name>.venue` and `market_type` and trades only the markets of that session, while the other markets are read for data (the account forms for several venues and for spot plus futures of one venue are in [Multi-market](./multi_market.md#accounts-and-trading-venues)). An order on an instrument outside the account's markets, or of a market without a trading venue, is refused when it is placed and logged as a warning; the other instruments keep trading. Single-leg options and bonds are supported live (see [Options and bonds](./options_bonds.md)). This path does not establish completed end-to-end real-venue acceptance. See [Shared accounts and Hub](./execution.md) for account declarations and recovery.
 
-::: warning Before running
+:::caution[Before running]
 Verify strategy, data, instrument units, funding and risk limits, then validate operation in live simulation. Production requires real-session capability checks and startup reconciliation. Software protection depends on Hub and market-data availability. Changing an environment name or API key cannot replace acceptance testing.
 :::
 
@@ -14,20 +16,19 @@ You can execute `bot` to start the WebUI directly, then navigate to [/en-US/sett
 Possible values for `GOOS`: linux, darwin, windows, ...  
 Possible values for `GOARCH`: amd64, arm64, ...
 
-::: code-group
-```shell [Linux]
+```shell title="Linux"
 export GOARCH="amd64"
 export GOOS="linux"
 go build -o bot
 ```
 
-```shell [MacOS]
+```shell title="MacOS"
 export GOARCH="amd64"
 export GOOS="darwin"
 go build -o bot
 ```
 
-```shell [Windows Power Shell]
+```shell title="Windows Power Shell"
 # build for windows
 $env:GOARCH="amd64"
 $env:GOOS="windows"
@@ -39,7 +40,7 @@ $env:GOOS="linux"
 go build -o bot
 ```
 
-```shell [Windows CMD]
+```shell title="Windows CMD"
 # build for windows
 set GOARCH=amd64
 set GOOS=windows
@@ -50,7 +51,6 @@ set GOARCH=amd64
 set GOOS=linux
 go build -o bot
 ```
-:::
 
 ## 2. Editing configuration
 
@@ -246,7 +246,7 @@ ssh -L [local_port]:[server_bind_ip]:[server_port] [username]@server_public_addr
 ssh -L 8001:127.0.0.1:8001 your_username@remote_server_address
 ```
 
-::: tip Tip
+:::tip[Tip]
 If you need to expose the dashboard to the Internet, it is strongly recommended that you configure https through nginx and set a strong account and password.
 :::
 

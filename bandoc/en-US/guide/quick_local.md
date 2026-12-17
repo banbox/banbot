@@ -1,3 +1,7 @@
+---
+title: "Quick Start"
+---
+
 ## One-click Start with Docker
 The recommended route is [runbanbot](https://github.com/banbox/runbanbot) with Docker, driven by your AI agent: tell the agent to clone it and follow its `AGENTS.md`. The agent creates a random Web password, mounts `./strats` and `./data` from the host (re-creating the container never loses strategies or data), runs QuestDB as a separate service and connects itself over MCP (`docker exec`; the in-container MCP port is loopback-only, so the pairing sentence does not apply there).
 
@@ -16,7 +20,7 @@ The current source requires Go 1.26.0 in `go.mod` and declares toolchain Go 1.26
 You may also refer to the installation tutorial video on Bilibili:  
 https://www.bilibili.com/video/BV1QuLozqEzg/
 
-::: tip Generic binary vs. strategy binary
+:::tip[Generic binary vs. strategy binary]
 Each release ships generic prebuilt binaries (`banbot_<tag>_<os>_<arch>.tar.gz`, `.zip` on Windows, plus `checksums.txt`), installed with `scripts/install/install.sh` (`install.ps1` on Windows). They are enough for `bot mcp connect`, `bot mcp doctor` and `bot mcp skills`, which connect an AI assistant to an existing service. Strategy work (editing and backtesting your own strategies) still needs a `bot` you compile inside your strategy project, as in Step 2 below. See the [MCP guide](../advanced/mcp.md).
 :::
 
@@ -25,7 +29,7 @@ Each release ships generic prebuilt binaries (`banbot_<tag>_<os>_<arch>.tar.gz`,
 Download and install Golang from the official website:
 [https://go.dev/doc/install](https://go.dev/doc/install)
 
-::: tip TIP
+:::tip[TIP]
 If your network environment cannot directly access golang.org, please configure a [domestic mirror](https://learnku.com/go/wikis/38122).
 :::
 
@@ -36,22 +40,20 @@ If you don’t have the git tool installed, you can also open the [banstrats](ht
 
 After preparing the example strategy project, navigate to the project root directory (the folder with `go.mod`), and execute the following commands in the terminal (command line):
 
-::: code-group
-```shell [Linux/MacOS]
+```shell title="Linux/MacOS"
 # Initialize dependencies
 go mod tidy
 
 # Compile the strategy and banbot into a single executable file
 go build -o bot
 ```
-```shell [Windows]
+```shell title="Windows"
 # Initialize dependencies
 go mod tidy
 
 # Compile the strategy and banbot into a single executable file
 go build -o bot.exe
 ```
-:::
 <img style="width:480px;margin-top:10px" src="/img/compile.jpg"/>
 
 When you execute `go build` in your policy project, your policy will be packaged together with the banbot source code into a single executable file, which you can use for backtesting, live testing, or launching the WebUI, etc.
@@ -64,9 +66,8 @@ Set `BanDataDir` and `BanStratDir` for convenience. You can also pass `--datadir
 `BanStratDir` is the path to your trading strategy project (banstrats). Each time you run a backtest, banbot will automatically save the corresponding strategy code version for that backtest, making it easy for you to revert to a previous version.
 
 For example, set the environment variables as follows:
-::: code-group
 
-```shell [MacOS]
+```shell title="MacOS"
 nano ~/.zshrc
 # If you are using a version earlier than Catalina, please use nano ~/.bash_profile
 # Append the following lines to the end of the file:
@@ -77,7 +78,7 @@ export BanStratDir=/Users/YourName/banstrats
 source ~/.zshrc
 ```
 
-```shell [Linux]
+```shell title="Linux"
 nano ~/.bashrc
 # Append the following lines to the end of the file:
 export BanDataDir=/home/YourName/bandata
@@ -87,11 +88,10 @@ export BanStratDir=/home/YourName/banstrats
 source ~/.bashrc
 ```
 
-```text [Windows]
+```text title="Windows"
 BanDataDir=E:\quant\bandata
 BanStratDir=E:\quant\banstrats
 ```
-:::
 Note that generally, you need to open a new terminal window for the changes to take effect.
 
 ## Step 4. Modify the configuration file
@@ -116,7 +116,7 @@ run_policy:
 
 ```
 
-::: tip TIP
+:::tip[TIP]
 Backtesting and downloading K-lines do not require API keys; without them banbot only logs a warning and uses default leverage brackets for maintenance margin. Keys are required only for live trading.
 :::
 

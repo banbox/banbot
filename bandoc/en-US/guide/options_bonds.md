@@ -1,4 +1,6 @@
-# Options and Bonds
+---
+title: "Options and Bonds"
+---
 
 banbot can simulate listed options and cash bonds in **back-tests**: premium and short margin, expiry settlement, accrued interest and coupons are handled by the account ledger from the instrument's rules. **Live trading and real-time dry-run (`env: prod`, `env: dry_run`) support single-leg options and bonds** with the same accounting; multi-leg orders, portfolio margin and inverse options are not supported. This page states what works, what is refused, and how to configure it. See [Trading Rules](./trading_rules.md) for instrument rules in general and [Multi-Market Configuration](./multi_market.md) for how markets are written.
 
@@ -53,7 +55,7 @@ Option rules live in the `kind: option` entry of a profile. The built-in profile
 
 The contract multiplier, tick size, exercise style (European / American), delivery, strike, expiry and underlying come from the venue's instrument data, not from the profile.
 
-::: warning These numbers are approximations
+:::caution[These numbers are approximations]
 The 20% / 10% of `margin.option` come from the uncovered margin formula of US equity options and approximate what a broker really requires; for crypto options they are only a conservative placeholder, since exchanges margin options by portfolio or by their own schedules. The `us_stock` option commission is one broker's default rate and the `crypto` option commission is marked UNVERIFIED in the profile; neither is an exchange rule. Margin amounts and fee rates the venue itself reports win over these defaults. Back-test results obtained with these numbers must not be read as real margin usage and cost.
 :::
 
@@ -191,7 +193,7 @@ OnBar: func(s *strat.StratJob) {
 | Margin | Fully paid (`margin.mode: cash`) | Profile default |
 | Commission | 0.00002 of trade value, minimum 5 per order | 0.00005 of trade value, no minimum; no stamp duty or transfer fee |
 
-::: warning These numbers are approximations
+:::caution[These numbers are approximations]
 The commission of the `bond` profile is one broker's default rate for US Treasuries (applied to trade value), and corporate bonds cost more; "the quantity counts face value, multiplier 0.01" is an unverified convention, and a venue that counts bonds has to report its own multiplier in the instrument data. The bond commission, lot size and tick of `cn_stock` are marked UNVERIFIED in the profile as well. Check them against your own broker and market before use.
 :::
 

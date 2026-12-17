@@ -1,4 +1,6 @@
-# biz 包
+---
+title: "biz 包"
+---
 
 biz 包族提供业务逻辑层，依赖只向下（由 `internal/archtest` 强制）：
 

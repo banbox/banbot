@@ -1,3 +1,7 @@
+---
+title: "Banbot Basics"
+---
+
 This page introduces some basic principles and concepts of banbot.
 
 ## Related Terminology

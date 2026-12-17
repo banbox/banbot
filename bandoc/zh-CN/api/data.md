@@ -1,4 +1,6 @@
-# data 包
+---
+title: "data 包"
+---
 
 `data` 负责历史回放、实时采集、订阅需求与数据源生命周期，按职责拆成子包：`data/source`（`DataSource`、目录与内置源，自定义数据的扩展点）、根包 `data`（`RuntimeDeps`、feeder 核心 `SeriesFeeder`/`DBSeriesFeeder`/`TfSeriesLoader`/`FeederSet`、`BarWindowCache`、`QuerySeries`）、`data/replay`（`HistProvider`、`HistSeriesFeeder`、逐笔回放）、`data/live`（`LiveProvider`、`SeriesWatcher`、订阅安装）、`data/spider`（`LiveSpider`、`SeriesMsg`/`NotifySeries`）、`data/fundamentals`（基本面同步）、`data/pipeline`（bar 装配）。下文类型名不带包前缀。Provider、Feeder 和 Watcher 统一传递 `orm.DataSeries`；默认 K 线和扩展字段都在 `Values map[string]any` 中。`FnDataSeries` 与 `FuncEnvEnd` 均为 `func(*orm.DataSeries)`。
 

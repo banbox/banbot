@@ -1,4 +1,6 @@
-# Operating Banbot with AI (beginner guide)
+---
+title: "Operating Banbot with AI (beginner guide)"
+---
 
 ## What is this
 

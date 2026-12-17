@@ -1,4 +1,6 @@
-# Frequently asked questions
+---
+title: "Frequently asked questions"
+---
 
 ## How do I upgrade Banbot?
 

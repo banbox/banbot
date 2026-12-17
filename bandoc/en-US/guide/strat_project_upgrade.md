@@ -1,4 +1,6 @@
-# Walkthrough: upgrading a v0.9.x strategy project to v1.0
+---
+title: "Walkthrough: upgrading a v0.9.x strategy project to v1.0"
+---
 
 This page walks through the upgrade of a real old strategy project, from `go.mod` to backtest comparison. The rule tables are in [Strategy API migration](./strat_api_migration.md), command options in the [upgrade guide](./upgrade_guide.md), and the configuration and database changes in [Upgrading from v0.9.x](./upgrade_0_4.md).
 

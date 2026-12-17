@@ -1,8 +1,11 @@
-# Banbot user guide
+---
+title: "Banbot user guide"
+---
 
 Banbot is a high-performance, easy-to-use, multi-variety, multi-strategy, multi-period, multi-account event-driven trading robot. It supports backtesting, hyperparameter tuning, and real-time trading.
 Supports crypto, stock, futures and forex markets, and the robot can be viewed through the WebUI.
-::: danger Disclaimer
+
+:::danger[Disclaimer]
 This software is for research and educational purposes only. Do not invest more money than you can afford. Use this software at your own risk. The author and all related parties are not responsible for your trading results.
 
 Please conduct sufficient backtesting, rolling testing, and simulated real-time trading before considering running the trading robot with a small amount. Do not invest money before understanding how it works and the expected profit/loss.
@@ -74,7 +77,7 @@ Market-data and historical replay capabilities depend on the banexg adapter. Def
 * Fundamentals of the Go language ([Quick Start](https://go.dev/tour/welcome/2))
 * Basic knowledge of quantitative trading
 
-::: tip tip
+:::tip[tip]
 It is recommended that you quickly learn the relevant basics through DeepSeek
 :::
 
@@ -88,7 +91,7 @@ It is recommended that you quickly learn the relevant basics through DeepSeek
 
 **Live Deployment** is recommended to directly use the Linux cloud server with the configuration mentioned above.
 
-::: tip tip
+:::tip[tip]
 Use this as a starting point for small trials. Multiple symbols/accounts, factor panels and long replays have memory and storage requirements that depend on the actual workload.
 :::
 

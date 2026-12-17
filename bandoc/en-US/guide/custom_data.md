@@ -1,4 +1,6 @@
-# Custom Time-Series Data
+---
+title: "Custom Time-Series Data"
+---
 
 banbot supports more than K-lines. Funding rates, open interest, on-chain indicators, macro data, and calculated indicators can all be stored as time series and consumed consistently by strategies in backtests and live trading.
 
@@ -105,7 +107,7 @@ When a backtest order closes, if the database holds `funding_rate` records for t
 
 ## Registering a Data Source
 
-::: tip Outside the stable import set
+:::tip[Outside the stable import set]
 The samples on this page that register a data source, write a series or add K-line extension columns import the engine packages `data/source`, `orm/series`, `orm/storage` and `orm/catalog` (the `Catalog` part), which are not in the [stable import set](./strat_custom.md#sdk_imports): they carry no compatibility promise, and hosts that whitelist imports reject them.
 :::
 

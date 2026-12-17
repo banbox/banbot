@@ -1,4 +1,6 @@
-# Reports: Trading Days and Base Currency
+---
+title: "Reports: Trading Days and Base Currency"
+---
 
 Backtest reports and live statistics are built for multi-market accounts: money is converted to the account's `base_currency`, a "day" follows the trading calendar of each instrument, and the annualization factor comes from the markets actually traded. This page explains how these numbers are computed, which fields a report carries, and how a report flags a missing FX rate.
 

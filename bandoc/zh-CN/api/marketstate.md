@@ -1,4 +1,6 @@
-# marketstate 包
+---
+title: "marketstate 包"
+---
 
 marketstate 提供归属 Runtime 的市场状态；调度器在 `pkg/sched` 包。价格与采集进度只通过 `*PriceState`、`*PairCopiedState`、`*MarketState` 的方法读写，包内没有包级价格函数。
 

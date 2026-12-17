@@ -1,4 +1,6 @@
-# Corporate Actions
+---
+title: "Corporate Actions"
+---
 
 Corporate actions are cash dividends, splits / reverse splits / bonus issues, and rights issues. On one side they produce the [adjustment factors](./adjustment.md) that give the strategy comparable prices; on the other side they restate the positions and cash of the account at the ex-date. This page covers where the data comes from, how the ledger applies it, what the strategy receives, and the current limits.
 

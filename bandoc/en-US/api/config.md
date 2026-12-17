@@ -1,4 +1,6 @@
-# config package
+---
+title: "config package"
+---
 
 See [configuration](../guide/configuration.md) for user workflows. Embedded programs should load unified configuration with `LoadSpec` and then assemble the selected engines. A running task reads only its own `config.Spec` (`deps.Config` in dependencies), never config package variables.
 

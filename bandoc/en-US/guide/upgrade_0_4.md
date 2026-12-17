@@ -1,4 +1,6 @@
-# Upgrading from v0.9.x to v1.0
+---
+title: "Upgrading from v0.9.x to v1.0"
+---
 
 v1.0 turns banbot from "one exchange, one market type" into a runtime that trades several markets at once (crypto, stocks, futures, forex and more). Configuration, the strategy API, database tables and API payloads all change incompatibly. This page lists the changes in the order you meet them during an upgrade and ends with a checklist.
 

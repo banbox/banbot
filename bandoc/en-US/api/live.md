@@ -1,4 +1,6 @@
-# live Package
+---
+title: "live Package"
+---
 
 The shell of a live robot lives in the `runtime` package (`runtime/live_*.go`, `runtime/script_signal.go`); there is no separate `live` import path, and the names below such as `LiveShell` belong to `runtime`. It provides the Dashboard API, maintenance cron jobs and script signals; account checks are in `entry/preflight` and the close-order tool in `biz/control`. Order semantics belong to execution and the biz order managers, HTTP request/response handling to web/live and cross-sectional drivers to factor/runner.
 

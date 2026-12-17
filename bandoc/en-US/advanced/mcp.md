@@ -1,4 +1,6 @@
-# MCP research tools
+---
+title: "MCP research tools"
+---
 
 Start from the strategy project directory with the Banbot binary that contains its strategies. MCP uses the developer Web data directory and database configuration.
 

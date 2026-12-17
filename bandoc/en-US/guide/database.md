@@ -1,4 +1,6 @@
-# Database
+---
+title: "Database"
+---
 
 banbot stores market data, time-series data, and related metadata in QuestDB or TimescaleDB. Both use the PostgreSQL protocol; strategies, backtests, K-line tools, and custom time-series data work the same way with either backend. Select the backend in the configuration. Table changes when upgrading from v0.9.x are in [Upgrading from v0.9.x · database](./upgrade_0_4.md#database).
 

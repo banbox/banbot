@@ -1,4 +1,6 @@
-# Typical workflow
+---
+title: "Typical workflow"
+---
 
 This page walks the full path from installation to live trading and AI collaboration. Each step links to the detailed page. Stages are independent; you do not have to complete all of them.
 

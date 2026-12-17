@@ -74,3 +74,9 @@ BanBot文档项目旨在为BanBot量化交易机器人的用户和开发者提�
 - start.md: 介绍了banbot：主要特性、UI支持、支持交易所、Q&A等。
 - statarb.md: 统计套利与期现：配对、滚动配对、协整篮子、残差 s-score、现货永续 carry 的注册接口、配置与结果解读。
 - strat_custom.md: 自定义策略：创建、实现、技术指标、自定义指标、K线预热、订阅其他时间周期K线、入场和离场、批量任务、止盈止损、高频数据订阅、http接口回调；
+
+## 站点构建（Astro Starlight）
+
+- `astro.config.mjs`、`sidebar.mjs`：站点配置与中英共用的侧栏（新增页面须同时加入两种语言目录与 `sidebar.mjs`）。
+- `src/`：内容集合（原地读取 `zh-CN/`、`en-US/`）、remark 插件、页面标题组件、`.md` 原文端点与主题样式。
+- `public/`：静态资源（`/img/...`）。页面格式约定见 `README.md`。

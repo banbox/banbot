@@ -33,21 +33,17 @@ def main():
             else:target=target.split()[0] if target else ""
             target=unquote(target.split("#")[0].split("?")[0])
             if not target or re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*:",target) or "$" in target or "{" in target:continue
-            # Onsite routes are resolved against VitePress src/public, not the repository root.
+            # Onsite routes are resolved against the bandoc folder (language roots) and bandoc/public.
             checked+=1
             if not any(p.exists() for p in candidates(source,target)):errors.append(f"{name}: {target}")
-    # Resolve static routes and the shared menu's ${prefix}/... API template.
-    for cfg in (ROOT/"bandoc/.vitepress/config").glob("*"):
-        if cfg.suffix not in (".js",".mts"):continue
-        config_text=cfg.read_text(encoding="utf-8")
-        targets=re.findall(r"link:\s*['\"](/[^'\"]+)['\"]",config_text)
-        for suffix in re.findall(r"link:\s*\x60\$\{prefix\}(/[^\x60]+)\x60",config_text):
-            targets.extend(f"/{language}/api{suffix}" for language in ("en-US","zh-CN"))
-        for target in targets:
+    # Sidebar slugs in bandoc/sidebar.mjs are relative to each language folder.
+    sidebar=ROOT/"bandoc/sidebar.mjs"
+    for slug in re.findall(r'"slug":\s*"([^"]+)"',sidebar.read_text(encoding="utf-8")):
+        for language in ("en-US","zh-CN"):
             checked+=1
-            if not any(p.exists() for p in candidates(cfg,target)):errors.append(f"{cfg.relative_to(ROOT)}: {target}")
+            if not any(p.exists() for p in candidates(sidebar,f"/{language}/{slug}")):errors.append(f"bandoc/sidebar.mjs: /{language}/{slug}")
     print(f"Checked {len(sources)} Markdown paths and {checked} local file/site references; fragment anchors and external URLs are outside this check.")
     if errors:
         print("\n".join(errors)); return 1
-    print("PASS: local Markdown and VitePress routes/assets exist");return 0
+    print("PASS: local Markdown, sidebar slugs and public assets exist");return 0
 if __name__=="__main__":sys.exit(main())

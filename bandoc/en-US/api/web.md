@@ -1,4 +1,6 @@
-# web and its subpackages
+---
+title: "web and its subpackages"
+---
 
 web assembles HTTP services; it does not implement a second engine/account model. Development replay and live monitoring use distinct typed dependencies/lifecycles.
 

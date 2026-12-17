@@ -1,0 +1,36 @@
+---
+import Default from '@astrojs/starlight/components/PageTitle.astro'
+
+const { entry, lang } = Astro.locals.starlightRoute
+const zh = lang.startsWith('zh')
+const mdPath = '/' + entry.id.replace(/\/index$/, '') + '.md'
+const mdUrl = new URL(mdPath, Astro.site ?? Astro.url).href
+const prompt = encodeURIComponent((zh ? '阅读 ' : 'Read ') + mdUrl + (zh ? '，我想就它提问。' : ' and answer my questions about it.'))
+const t = zh
+    ? { copy: '复制 Markdown', done: '已复制', view: '查看 .md', gpt: '在 ChatGPT 打开', claude: '在 Claude 打开' }
+    : { copy: 'Copy Markdown', done: 'Copied', view: 'View .md', gpt: 'Open in ChatGPT', claude: 'Open in Claude' }
+---
+
+<Default><slot /></Default>
+<div class="page-actions">
+    <button type="button" data-copy-md={mdPath} data-done={t.done}>{t.copy}</button>
+    <a href={mdPath} target="_blank" rel="noopener">{t.view}</a>
+    <a href={`https://chatgpt.com/?q=${prompt}`} target="_blank" rel="noopener">{t.gpt}</a>
+    <a href={`https://claude.ai/new?q=${prompt}`} target="_blank" rel="noopener">{t.claude}</a>
+</div>
+
+<script>
+    document.querySelectorAll<HTMLButtonElement>('button[data-copy-md]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+            const label = btn.textContent
+            try {
+                const res = await fetch(btn.dataset.copyMd!)
+                await navigator.clipboard.writeText(await res.text())
+                btn.textContent = btn.dataset.done ?? 'OK'
+            } catch {
+                btn.textContent = '×'
+            }
+            setTimeout(() => (btn.textContent = label), 1500)
+        })
+    })
+</script>

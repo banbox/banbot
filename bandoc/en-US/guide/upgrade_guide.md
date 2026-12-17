@@ -1,4 +1,6 @@
-# Upgrade guide: batch conversion of old strategies and configurations
+---
+title: "Upgrade guide: batch conversion of old strategies and configurations"
+---
 
 For a step-by-step upgrade of a whole strategy project (dependencies, manual rewrites, tests, backtest comparison) see [Walkthrough: upgrading a strategy project](./strat_project_upgrade.md).
 

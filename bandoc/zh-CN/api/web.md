@@ -1,4 +1,6 @@
-# web 包与子包
+---
+title: "web 包与子包"
+---
 
 web 是 HTTP 装配入口，不拥有另一套策略引擎或账户模型。开发回测和实时监控使用不同 typed dependencies 与生命周期。
 

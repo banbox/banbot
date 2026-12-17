@@ -1,4 +1,6 @@
-# entry package
+---
+title: "entry package"
+---
 
 Strategy applications use `entry` to build their CLI. See the [command guide](../guide/bot_usage.md) for ordinary use and [custom commands](../advanced/custom_cmd.md) for extensions.
 

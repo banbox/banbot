@@ -1,11 +1,13 @@
-# CLI JSON contracts
+---
+title: "CLI JSON contracts"
+---
 
 Machine-readable CLI output is a versioned contract: every document carries a `schema_version`, fields are only added within a version, and a breaking change raises the integer. Nothing printed here contains credentials, DSNs or API keys; messages are redacted before they are written.
 
 | Output | Switch | Channel | `schema_version` |
 | --- | --- | --- | --- |
 | [Query envelope](#query-envelope) | `--json` | stdout | envelope `version` 1 |
-| [`validate`, `explain`](#bot-validate-explain-json) | `--json` | stdout (`data`) | 1 |
+| [`validate`, `explain`](#bot-validate-json-bot-explain-json) | `--json` | stdout (`data`) | 1 |
 | [`tool validate-config`](#bot-tool-validate-config-json) | `--json` | stdout (`data`) | 1 |
 | [`tool check-account`](#bot-tool-check-account-json) | `--json` | stdout (`data`) | 3 |
 | [`tool position-mode`](#bot-tool-position-mode-json) | `--json` | stdout (`data`) | 1 |

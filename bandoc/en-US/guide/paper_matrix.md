@@ -1,4 +1,6 @@
-# Paper trading and backtest capability matrix
+---
+title: "Paper trading and backtest capability matrix"
+---
 
 This page answers which of A-shares, HK stocks, futures and crypto can use managed paper trading, and where paper fills differ from backtest fills. "Paper" means `env: dry_run` (a Hub account with a simulated venue, see [Live trading](./live_trading.md) and [Shared accounts and Hub](./execution.md)); the "managed paper robot" is the bot the development web's "paper deployment preview" starts. Every cell was checked against the code; the file and line of each cell are in `doc/project/06_execution.md` ("Paper trading and backtest capability matrix") in the repository. Cells that could not be proven say "not verified".
 

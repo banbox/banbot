@@ -17,7 +17,7 @@ banbot 是一个 Go 编写的量化交易系统，覆盖：策略配置、品种
 - **任意时序数据**：`orm.DataSeries`（`Values map[string]any`）是统一运行时数据模型，K 线与自定义字段走同一条路径，不得移除或收窄为固定 OHLCV 字段。
 - **交易所对接**由外部库 `banexg` 负责，banbot 内禁止写交易所专属分支（见 `AGENTS.md`）。
 - **存储**：QuestDB / TimescaleDB 双后端存时序数据（按品种族分表的 K 线 `bar_{family}_{tf}`、证券主表、复权与公司行为、基本面、分组成员、参考序列、换月表、期权链、日历）；SQLite 存订单、权益快照、UI 任务、执行账本。
-- **站点构建**：Web UI 使用 SvelteKit 3 和 Vite 8，编译为静态资源。`bandoc/` 使用 VitePress 和 Vite 6 构建中英文用户文档，多市场相关页在 `bandoc/*/guide/` 的 `multi_market`、`calendar_sessions`、`trading_rules`、`adjustment`、`corp_actions`、`fundamentals`、`universe`、`continuous_futures`、`options_bonds`、`reports`、`upgrade_0_4`。
+- **站点构建**：Web UI 使用 SvelteKit 3 和 Vite 8，编译为静态资源。`bandoc/` 使用 Astro Starlight 构建中英文用户文档，多市场相关页在 `bandoc/*/guide/` 的 `multi_market`、`calendar_sessions`、`trading_rules`、`adjustment`、`corp_actions`、`fundamentals`、`universe`、`continuous_futures`、`options_bonds`、`reports`、`upgrade_0_4`。
 - **时序回测分析**：回测详情可在 K 线图独立显示策略信号与模拟成交，并在事件表查看拒绝、未成交、成交延迟及无关联订单的信号。
 - **开发任务中心**：按工作区查看下载、归档导入、构建、回测和优化，重开任务详情并从研究结果准备后续运行草稿。
 - **实盘通知测试**：账户管理员在仪表盘配置页向已配置渠道发送固定测试消息，查看各渠道的接收结果。测试入口使用远程命令幂等、限频和审计。
@@ -81,7 +81,7 @@ banbot 是一个 Go 编写的量化交易系统，覆盖：策略配置、品种
 
 非 Go 目录与独立文档：
 
-- 用户文档：`bandoc/`（VitePress，中英文各一套，见 `bandoc/AGENTS.md`；API 参考在 `bandoc/*/api/`）。开发文档：`doc/`（入口 [../README.md](../README.md)），其中运行时上下文与数据库约定已并入 [01](01_foundation.md)「进程与运行时」和 [02](02_data_storage.md)。
+- 用户文档：`bandoc/`（Astro Starlight，中英文各一套，见 `bandoc/AGENTS.md`；API 参考在 `bandoc/*/api/`）。开发文档：`doc/`（入口 [../README.md](../README.md)），其中运行时上下文与数据库约定已并入 [01](01_foundation.md)「进程与运行时」和 [02](02_data_storage.md)。
 - 部署：`docker/`（`README.md`、`gateway.md`）；`tmp/` 只含 `go.mod`（独立模块，隔离本地实验，不参与 `./...`）。
 - 时序数据开发指南：[../custom_data.md](../custom_data.md)；用户流程见 `bandoc/*/guide/custom_data.md`。
 - 因子与统计套利：用户指南在 `bandoc/*/guide/factor.md`、`statarb.md`；表达式与指标参考 [../factor_expression_guide.md](../factor_expression_guide.md)、[../factor_indicators.md](../factor_indicators.md)、[../factor_research_extensions.md](../factor_research_extensions.md)；引擎实现见 [07](07_factor_engine.md)。

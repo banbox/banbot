@@ -1,4 +1,6 @@
-# Using the bot CLI
+---
+title: "Using the bot CLI"
+---
 
 Run `go build -o bot` in your strategy project root (`go build -o bot.exe` on Windows) to compile registered strategies and BanBot into one executable. Here `bot` denotes that binary; use `./bot` when running from the current directory.
 

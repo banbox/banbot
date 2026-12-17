@@ -1,4 +1,6 @@
-# 自定义时序数据
+---
+title: "自定义时序数据"
+---
 
 banbot 不只支持 K 线。资金费率、持仓量、链上指标、宏观数据或您的计算指标，都可以按时间序列存储，并在回测和实盘中由策略统一消费。
 
@@ -105,7 +107,7 @@ bot series down --tables funding_rate,open_interest --pairs BTC --timerange 2024
 
 ## 注册数据源
 
-::: tip 不在稳定 import 集合内
+:::tip[不在稳定 import 集合内]
 本页注册数据源、写入序列和 K 线扩展列的示例导入引擎包 `data/source`、`orm/series`、`orm/storage`、`orm/catalog`（`Catalog` 部分），它们不在[稳定的 import 集合](./strat_custom.md#sdk_imports)内：没有兼容承诺，按白名单检查导入的宿主会拒绝它们。
 :::
 

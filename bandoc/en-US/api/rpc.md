@@ -1,4 +1,6 @@
-# notify/channel Package
+---
+title: "notify/channel Package"
+---
 
 Notifications and remote commands bind to a per-Runtime channel.Session, preventing channels, order managers, wallets and language settings from crossing task boundaries.
 

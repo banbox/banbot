@@ -1,4 +1,6 @@
-# Trading Calendars and Sessions
+---
+title: "Trading Calendars and Sessions"
+---
 
 Stocks, futures and similar markets trade only in certain sessions of a trading day, with lunch breaks, night sessions, holidays and half days. banbot binds every instrument to a trading calendar; bar bucketing, warm-up, instrument selection, strategy events and report annualisation all follow it. Crypto, which trades around the clock, uses the built-in 24x7 calendar and behaves exactly like fixed-length alignment. Calendars need no configuration: this page explains where they come from, how bars are bucketed by them, and what a strategy can use.
 

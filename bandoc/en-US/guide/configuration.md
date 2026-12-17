@@ -1,3 +1,7 @@
+---
+title: "Configuration"
+---
+
 banbot has a wide range of configuration options. By default, these are configured through the `yaml` configuration file.
 
 The maintained field reference, including optional factor, account and historical replay examples, is [doc/config.yml](https://github.com/banbox/banbot/blob/main/doc/config.yml). See the [upgrade guide](./upgrade_0_4.md) for exact key changes. Optional example blocks must be selected for the intended mode and filled with actual resources.
@@ -122,6 +126,7 @@ take_over_strat: ma:demo # The strategy for taking over user orders during real 
 close_on_stuck: 20 # If no K-line is received within 20 minutes, all positions will be closed. The default value is 20. (Only valid for live trading)
 open_vol_rate: 1  # Maximum allowed open order quantity / average candle volume ratio when not specifying order quantity, default is 1
 min_open_rate: 0.5  # Minimum open order ratio, allows order if balance / per order amount exceeds this ratio when balance is insufficient, default is 0.5 (50%)
+pending_entry_reserve: false  # Whether created-but-unfilled entries hold their initial margin and entry fee out of the available balance a strategy sees; default false
 max_simul_open: 0 # Maximum number of simultaneously open orders on one candlestick
 order_guard: # Live order-submission safety policy (optional, defaults shown); see "Order submission failure policy" in live_trading
   max_orders: 300 # Orders per account within the window before the account halts and stops sending; negative disables
@@ -798,6 +803,7 @@ The tables below are generated from the configuration struct tags (`config/types
 | `max_stake_amt` | number |  | >= 0 | Upper bound of one order amount; effective only when stake_pct is set. |
 | `open_vol_rate` | number | 1 | >= 0 | Maximum order quantity as a multiple of the average candle volume when no quantity is given. |
 | `min_open_rate` | number | 0.5 | >= 0 | An order is allowed when balance / stake amount is at least this ratio. |
+| `pending_entry_reserve` | bool |  |  | Entries that are created but not yet filled hold their initial margin and entry fee out of the available balance a strategy sees (default off: only filled positions reduce it). |
 | `bt_net_cost` | number | 15 | >= 0 | Backtest order latency in seconds, usable to simulate slippage. |
 | `bt_compat` | string |  | `v0.9` | Old-engine equivalence preset: v0.9 reproduces v0.9.7 backtests; it switches on bt_legacy_exit_price, bt_legacy_open_equity, bt_legacy_stability, bt_legacy_tf_score and bt_legacy_date_groups (v0.9.x never rounded exit prices to the tick, counted open entry fees twice in the equity curve, scored stability with a typo, removed the pairs of a fixed pool with a single timeframe by the K-line score and grouped the report Date table by entry time) unless set explicitly. |
 | `bt_bar_order` | string |  | `hash` / `symbol` | Order of symbols due on the same bar: hash (default, neutral priority hash with bt_bar_order_seed) or symbol (ascending, the pre-level-6 order). |

@@ -1,4 +1,6 @@
-# Rolling optimization backtests
+---
+title: "Rolling optimization backtests"
+---
 
 Rolling optimization searches parameters on a past window, backtests the next out-of-sample window, then advances and repeats. It checks a parameter-update procedure historically and cannot guarantee future returns. `bt-opt` and `tool test-pickers` currently support time-series `TradeStrat` only, not factor/mixed optimization.
 

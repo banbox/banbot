@@ -1,4 +1,6 @@
-# runtime Package
+---
+title: "runtime Package"
+---
 
 runtime assembles task state and resource borrowing. Context carries cancellation, deadlines and I/O lifecycles; concrete state travels through fields, receivers and RuntimeDeps, not Context.Value service lookup.
 

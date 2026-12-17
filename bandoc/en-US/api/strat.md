@@ -1,4 +1,6 @@
-# strat Package
+---
+title: "strat Package"
+---
 
 The strat package provides trading strategy-related functionality definitions and implementations.
 

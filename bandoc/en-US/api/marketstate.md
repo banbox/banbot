@@ -1,4 +1,6 @@
-# marketstate Package
+---
+title: "marketstate Package"
+---
 
 marketstate provides Runtime-owned market state; the scheduler lives in the `pkg/sched` package. Prices and copy progress are read and written only through `*PriceState`, `*PairCopiedState` and `*MarketState` methods; the package has no package-level price functions.
 

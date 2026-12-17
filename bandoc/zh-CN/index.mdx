@@ -1,0 +1,49 @@
+---
+title: "Banbot 量化交易机器人"
+description: "一个高性能、易用的事件驱动交易机器人"
+template: splash
+hero:
+  title: "Banbot"
+  tagline: "一个高性能、易用的事件驱动交易机器人 · 多品种、多策略、多周期、多账户"
+  actions:
+    - text: "文档"
+      link: /zh-CN/guide/start
+      icon: right-arrow
+      variant: primary
+    - text: "多因子与截面"
+      link: /zh-CN/guide/factor
+      icon: right-arrow
+      variant: secondary
+---
+
+import { Card, CardGrid } from '@astrojs/starlight/components';
+
+<CardGrid>
+  <Card title="高性能" icon="approve-check">
+    Go 与 banta 状态缓存指标库；耗时取决于策略、数据和品种规模
+  </Card>
+  <Card title="更易用" icon="approve-check">
+    一个版本的策略，同时支持回测、模拟实时交易和实盘
+  </Card>
+  <Card title="双策略引擎" icon="approve-check">
+    时序策略、多因子截面、配对统计套利与混合 events 回放
+  </Card>
+  <Card title="规模化" icon="approve-check">
+    可将一批策略同时应用到多个交易所账户
+  </Card>
+  <Card title="多市场" icon="approve-check">
+    加密货币、美股、港股、A 股、期货等按配置切换，规则、日历、复权与基准币统一处理
+  </Card>
+  <Card title="任意时序数据" icon="approve-check">
+    统一读取 K 线、自定义字段与第三方序列，保留字段类型和 NULL
+  </Card>
+  <Card title="超参数调优" icon="approve-check">
+    支持bayes/tpe/random/cmaes/ipop-cmaes/bipop-cmaes
+  </Card>
+  <Card title="AI 与 MCP" icon="approve-check">
+    bot web 默认提供开发端 MCP，一句话连接 Claude Code、Codex、Cursor，分三档权限
+  </Card>
+  <Card title="Web UI 与脚本" icon="approve-check">
+    策略编辑、数据、回测、任务中心、优化与模拟盘部署；沙箱 JS 脚本
+  </Card>
+</CardGrid>

@@ -1,0 +1,42 @@
+name: Docs Build
+
+on:
+  push:
+    branches: [ "main" ]
+    paths:
+      - 'bandoc/**'
+      - 'scripts/check_documentation_links.py'
+  pull_request:
+    branches: [ "main" ]
+    paths:
+      - 'bandoc/**'
+      - 'scripts/check_documentation_links.py'
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Setup Node.js
+      uses: actions/setup-node@v4
+      with:
+        node-version: 22.x
+        cache: 'npm'
+        cache-dependency-path: bandoc/package-lock.json
+
+    - name: Install dependencies
+      run: npm ci --no-audit --no-fund
+      working-directory: bandoc
+
+    - name: Build docs
+      run: npm run build
+      working-directory: bandoc
+
+    - name: Upload site
+      uses: actions/upload-artifact@v4
+      with:
+        name: bandoc-site
+        path: bandoc/dist/
+        retention-days: 7
+        if-no-files-found: error

@@ -1,4 +1,6 @@
-# exg packages
+---
+title: "exg packages"
+---
 
 The `exg` directory itself has no Go files. It consists of four sub-packages that create banexg venue sessions at task construction and organize them into markets, provide capability lookup, and turn banexg calendar and instrument facts into neutral inputs for `calendar` / `rule`. Venue-specific behavior belongs in banexg, not venue-name branches in banbot.
 

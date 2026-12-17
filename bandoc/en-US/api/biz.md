@@ -1,4 +1,6 @@
-# biz Package
+---
+title: "biz Package"
+---
 
 The biz package family provides the business logic layer. Dependencies point downward only (enforced by `internal/archtest`):
 

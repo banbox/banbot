@@ -1,4 +1,6 @@
-# Universe
+---
+title: "Universe"
+---
 
 A universe decides which instruments a strategy trades on a market: a producer names the candidates, an optional turnover ranking keeps the first N, and filters run after that in order. This page covers the precedence of instrument sources, the producers, the ranking parameters, when the universe is refreshed, and the point-in-time semantics in back-tests. See [Pair Filters](./pair_filters.md) for the parameters of each filter and [Multi-Market Configuration](./multi_market.md) for how markets are written.
 
@@ -160,7 +162,7 @@ markets:
 
 The built-in `option_chain` produces the option chain of an underlying at the refresh time, see [Options and Bonds](./options_bonds.md).
 
-::: tip Outside the stable import set
+:::tip[Outside the stable import set]
 Registering a producer imports the engine package `goods`, which is not in the [stable import set](./strat_custom.md#sdk_imports): it carries no compatibility promise, and hosts that whitelist imports reject it.
 :::
 

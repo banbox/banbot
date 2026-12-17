@@ -1,4 +1,6 @@
-# 使用 bot 命令
+---
+title: "使用 bot 命令"
+---
 
 在策略项目根目录执行 `go build -o bot`（Windows 使用 `go build -o bot.exe`），将已注册策略与 BanBot 编译为同一可执行文件。下文 `bot` 表示该文件；当前目录运行时使用 `./bot`。
 

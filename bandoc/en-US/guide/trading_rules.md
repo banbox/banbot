@@ -1,4 +1,6 @@
-# Trading Rules
+---
+title: "Trading Rules"
+---
 
 Order rules differ widely between markets: A-shares are T+1, trade in lots of 100 shares and have price limits and stamp duty; US stocks can be bought one share at a time; futures trade in contracts and tell positions opened today from older ones. banbot turns these differences into data: every instrument resolves to a rule set that answers quantity rounding, short selling, sellable quantity, fees and margin, so strategy code needs no market branches. This page describes the embedded rule profiles, how rules are layered, how rejected orders are reported, and what can be adjusted.
 

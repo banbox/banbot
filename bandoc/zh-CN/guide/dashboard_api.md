@@ -1,4 +1,6 @@
-# Dashboard 与统计 API 载荷
+---
+title: "Dashboard 与统计 API 载荷"
+---
 
 实盘 Dashboard（`api_server`）的账户与统计接口是带版本的契约：站点（bansite）和其他外部程序据此读取登录令牌、余额、持仓与当日/历史统计。本页逐接口列出路径、字段和版本；字段由 Go 结构体生成，并由 golden 测试固定。命令行输出的契约见 [CLI JSON 契约](./cli_json.md)。
 

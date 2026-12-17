@@ -1,4 +1,6 @@
-# goods Package
+---
+title: "goods Package"
+---
 
 The goods package chooses the instruments of every (policy, market): universes, producers and filters.
 

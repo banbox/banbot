@@ -1,4 +1,6 @@
-# Multi-Market Configuration
+---
+title: "Multi-Market Configuration"
+---
 
 One banbot runtime can research and trade several markets at once: crypto, US stocks, Hong Kong stocks, A-shares, futures, forex and bonds. Markets are declared entirely in the configuration and strategy code carries no market branches. This page is a task-oriented guide: how to declare markets, data and trading venues, accounts and the base currency, and how to move the same strategy to another market by changing configuration only.
 

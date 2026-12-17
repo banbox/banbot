@@ -1,4 +1,6 @@
-# AI and external models
+---
+title: "AI and external models"
+---
 
 ## ML/DL through gRPC
 

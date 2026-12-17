@@ -1,4 +1,6 @@
-# opt package
+---
+title: "opt package"
+---
 
 `opt` provides time-series backtesting, hyperparameter/rolling optimization, and report tools. Unified entry separately assembles factor/mixed `backtest`; these time-series optimization APIs do not search factor parameters. See [backtesting](../guide/backtest.md), [optimization](../guide/hyperopt.md), and [rolling backtests](../guide/roll_btopt.md) for CLI use.
 

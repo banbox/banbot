@@ -1,4 +1,6 @@
-# Notifications
+---
+title: "Notifications"
+---
 
 Live tasks use `rpc_channels` for WeCom, Telegram and email, with message-type/account filtering. Each task's notification session binds to its own orders, wallets and language settings.
 

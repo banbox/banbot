@@ -1,4 +1,6 @@
-# entry 包
+---
+title: "entry 包"
+---
 
 策略应用通过 `entry` 构建命令行入口。常规使用请看[命令指南](../guide/bot_usage.md)；扩展示例见[自定义命令](../advanced/custom_cmd.md)。
 

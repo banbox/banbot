@@ -1,4 +1,6 @@
-# 工具包
+---
+title: "工具包"
+---
 
 原 `utils` 包已不存在，其函数按职责拆入下列专职包（通用库位于 `pkg/`，包名不带前缀；`notify` 在 `notify/`，日历在 `market/calendar/`）。调用处使用包名限定，例如 `fsx.Exists(path)`。本页只列主要导出项，完整签名以源码为准；错误返回大多是 `*errs.Error`（`github.com/banbox/banexg/errs`）。
 
