@@ -138,7 +138,7 @@ api_server:
 3. 将 YAML 以内联 `configs` 传给 `backtest_preflight`。用 `submit_backtest` 提交，随后按任务 ID 调 `get_task`。下载用 `submit_data_download`。重试同一次提交时保留同一个 `idempotency_key` 和原参数。
 4. 用 `compare_backtests` 比较 2 至 8 个回测。用 `submit_optimize` 提交优化并通过 `get_optimize_trials` 查看试验和滚动窗口。读取下一页时，将 `source.next_cursor` 作为 `cursor` 传回工具。用 `cancel_task` 取消排队或本实例运行的回测和优化。 `list_backtests`、`list_tasks`、`search_backtest_logs` 等列表工具把结果中的 `source.next_cursor` 作为 `cursor` 传回即可翻页。
 
-使用 stdio 提交任务时，在任务结束前保持客户端的 Banbot 进程开启。`banbot web` 默认允许回环客户端编辑策略源码和触发构建（`--mcp-write` 默认开启，传 `--mcp-write=false` 改为只读/运行）；stdio 命令 `bot mcp` 默认不开启，需要时显式加 `--mcp-write`。保存源码时传 `get_strategy_source` 返回的 `digest`。
+使用 stdio 提交任务时，在任务结束前保持客户端的 Banbot 进程开启。`banbot web` 默认允许回环客户端编辑策略源码和触发构建（`--mcp-write` 默认开启，传 `--mcp-write=false` 改为只读/运行）；stdio 命令 `bot mcp` 默认不开启，需要时显式加 `--mcp-write`。保存源码时传 `get_strategy_source` 返回的 `digest`。旧版本策略可先用只读的 `migrate_strategy_source` 预览自动迁移到当前 API（返回迁移后的 `source`、原文件 `digest` 和 `applied`/`skipped`/`review` 清单，不写盘），确认后用该 `digest` 调 `save_strategy_source`；流程见 `banbot-migrate-strategy` skill。
 
 本机 stdio 和直连回环 HTTP 具有 `run` 权限，可使用全部 `read` 工具，并提交、重跑或取消任务。`edit` 由 `--mcp-write` 控制：`web` 默认开启，`bot mcp` stdio 默认关闭。经转发的 HTTP 请求须通过 Basic Auth，仅获得 `read` 权限。反向代理须保留 `Forwarded` 或 `X-Forwarded-For` 等转发头。
 

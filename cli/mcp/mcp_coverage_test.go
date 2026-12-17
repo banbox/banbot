@@ -55,6 +55,7 @@ func TestReadOnlyToolsFollowDeclaredLevels(t *testing.T) {
 		"get_backtest_factor_timeline": "page of recorded factor decisions",
 		"get_backtest_order_lifecycle": "page of recorded order events",
 		"get_backtest_report_snapshot": "sanitized report metrics",
+		"migrate_strategy_source":      "preview of the automatic API migration of a source file; writes nothing",
 	}
 	for name := range readOnly {
 		if !slices.Contains(legacyReadOnlyTools, name) && extra[name] == "" {

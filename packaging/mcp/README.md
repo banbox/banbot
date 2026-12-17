@@ -21,14 +21,14 @@ arguments.
 <binary> mcp --read-only --project-dir <project_dir> --datadir <data_dir>
 ```
 
-The plugin ships 15 workflow skills, available as `/banbot:<name>`:
+The plugin ships 16 workflow skills, available as `/banbot:<name>`:
 `banbot-onboarding` (first connection), `banbot-connect` (clients, doctor,
 update, uninstall), `banbot-router` (research, live or fleet server choice),
 `banbot-risk-confirm` (restate, impact, confirm for every write),
 `banbot-daily-check`, `banbot-review`, `banbot-troubleshoot`,
 `banbot-deploy-check`, `banbot-research`, `banbot-optimize`,
 `banbot-factor-research`, `banbot-data-maintenance`, `banbot-live-ops`,
-`banbot-script-write` and `banbot-script-ops`. They are written for users with
+`banbot-script-write`, `banbot-script-ops` and `banbot-migrate-strategy` (old strategy source to the current API). They are written for users with
 no technical background. Live diagnostics and the fleet gateway are separate
 connections (`banbot-live-<name>`, `banbot-fleet`) set up with `banbot-connect`.
 See the Claude Code [plugin manifest] and [MCP configuration]

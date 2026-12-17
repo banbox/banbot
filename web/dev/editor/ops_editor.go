@@ -2,6 +2,7 @@ package editor
 
 import (
 	"context"
+	"github.com/banbox/banbot/strat/migrate"
 	"github.com/banbox/banbot/web/workspace/devapi"
 	"net/http"
 
@@ -67,6 +68,14 @@ func (s *Handlers) strategyToolOps() []op.Op {
 				text, err := s.Project().ReadSource(in.Path)
 				return text, devapi.WorkspaceError(err)
 			}),
+		devapi.Bind(s, meta("migrate_strategy_source", "Preview the automatic migration of an old-API Go strategy source to the current API; nothing is written", op.Read),
+			func(_ context.Context, in devapi.McpPathArgs) (MigratePreview, error) {
+				text, err := s.Project().ReadSource(in.Path)
+				if err != nil {
+					return MigratePreview{}, devapi.WorkspaceError(err)
+				}
+				return previewMigration(in.Path, text)
+			}),
 		devapi.Bind(s, meta("get_strategy_params", "Inspect declared strategy parameters and factor definition metadata", op.Read),
 			func(_ context.Context, in devapi.McpStrategyArgs) (any, error) {
 				out, err := strategy.Describe(in.Name, in.Engine)
@@ -98,4 +107,28 @@ func (s *Handlers) strategyToolOps() []op.Op {
 				return map[string]any{"code": 200, "task_id": taskID}, err
 			}),
 	}
+}
+
+// MigratePreview is the result of migrate_strategy_source: the migrated source and the sites the migrator
+// rewrote, could not rewrite (skipped: fix by hand) or wants reviewed. Line is that of the original file,
+// NewLine that of Source. Digest is the revision of the file that was read; send it with save_strategy_source.
+type MigratePreview struct {
+	Changed bool           `json:"changed"`
+	Source  string         `json:"source,omitempty" jsonschema:"Migrated source; empty when nothing changed"`
+	Digest  string         `json:"digest" jsonschema:"Digest of the file as read, for save_strategy_source"`
+	Applied []migrate.Item `json:"applied"`
+	Skipped []migrate.Item `json:"skipped"`
+	Review  []migrate.Item `json:"review"`
+}
+
+func previewMigration(path string, text editor.Text) (MigratePreview, error) {
+	out, res, err := migrate.MigrateSource(path, []byte(text.Data))
+	if err != nil {
+		return MigratePreview{}, &mcp.ToolError{Stage: "migrate", Field: "path", Reason: err.Error(), Code: mcp.CodeInvalidArgument}
+	}
+	prev := MigratePreview{Changed: res.Changed, Digest: text.Digest, Applied: res.Applied, Skipped: res.Skipped, Review: res.Review}
+	if res.Changed {
+		prev.Source = string(out)
+	}
+	return prev, nil
 }

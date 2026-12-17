@@ -36,6 +36,7 @@ var skillDescriptions = map[string]string{
 	"banbot-optimize":         "Plan and review Banbot parameter searches, optimization trials, rolling windows, and out-of-sample robustness.",
 	"banbot-script-ops":       "Activate, roll back, disable and monitor Banbot scripts, following confirmation, approval and blocked-operation responses.",
 	"banbot-script-write":     "Write, validate and trial-run Banbot JavaScript scripts for research, filters and signals, then save a version.",
+	"banbot-migrate-strategy": "Migrate old-version Banbot strategy Go source to the current API with the official migrator, then build, test and backtest the result.",
 	"banbot-research":         "Review Banbot strategy parameters and data coverage, plan backtests, and compare research results and assumptions.",
 }
 

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 
@@ -175,5 +176,56 @@ func TestMCPResearchPermissionAndBuildInput(t *testing.T) {
 		if result.Error == nil || result.Error.Code != mcp.CodeInvalidArgument {
 			t.Errorf("unsafe build input returned %+v", result)
 		}
+	}
+}
+
+// migrate_strategy_source previews the automatic API migration of a project source without writing it, and its
+// digest is the one save_strategy_source accepts.
+func TestMCPMigrateStrategySourcePreview(t *testing.T) {
+	root := t.TempDir()
+	server := newTestDevServer(root)
+	defer server.Stop()
+	server.Data.Config = config.NewSpecWithDirs(nil, root, root)
+	const old = `package demo
+
+import (
+	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/strat"
+)
+
+func Demo() *strat.TradeStrat {
+	return &strat.TradeStrat{
+		OnBar: func(s *strat.StratJob) {
+			s.OpenOrder(&strat.EnterReq{Tag: "long"})
+			s.CloseOrders(&strat.ExitReq{Tag: "x", Dirt: core.OdDirtLong})
+		},
+	}
+}
+`
+	if err := os.WriteFile(filepath.Join(root, "old.go"), []byte(old), 0600); err != nil {
+		t.Fatal(err)
+	}
+	r := server.MCPRegistry()
+	prev := callMCP(t, r, mcp.Read, "migrate_strategy_source", map[string]any{"path": "old.go"})
+	if prev.Error != nil {
+		t.Fatalf("preview: %+v", prev.Error)
+	}
+	data := prev.Data.(map[string]any)
+	src, _ := data["source"].(string)
+	if data["changed"] != true || src == "" || strings.Contains(src, "EnterReq") || !strings.Contains(src, "s.Enter(") {
+		t.Fatalf("source not migrated: %+v", data)
+	}
+	if applied, _ := data["applied"].([]any); len(applied) == 0 {
+		t.Fatalf("no applied rewrites reported: %+v", data)
+	}
+	if got, _ := os.ReadFile(filepath.Join(root, "old.go")); string(got) != old {
+		t.Fatal("preview wrote the file")
+	}
+	save := callMCP(t, r, mcp.Edit, "save_strategy_source", map[string]any{"path": "old.go", "content": src, "digest": data["digest"]})
+	if save.Error != nil {
+		t.Fatalf("saving the migrated source with the preview digest: %+v", save.Error)
+	}
+	if bad := callMCP(t, r, mcp.Read, "migrate_strategy_source", map[string]any{"path": "../x.go"}); bad.Error == nil || bad.Error.Field != "path" {
+		t.Fatalf("escaping path accepted: %+v", bad)
 	}
 }

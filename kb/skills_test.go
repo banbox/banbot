@@ -10,7 +10,7 @@ import (
 func TestEmbeddedSkills(t *testing.T) {
 	want := []string{
 		"banbot-connect", "banbot-daily-check", "banbot-data-maintenance", "banbot-deploy-check", "banbot-factor-research",
-		"banbot-live-ops", "banbot-onboarding", "banbot-optimize", "banbot-research", "banbot-review",
+		"banbot-live-ops", "banbot-migrate-strategy", "banbot-onboarding", "banbot-optimize", "banbot-research", "banbot-review",
 		"banbot-risk-confirm", "banbot-router", "banbot-script-ops", "banbot-script-write", "banbot-troubleshoot",
 	}
 	if got := ListSkills(); !reflect.DeepEqual(got, want) {
