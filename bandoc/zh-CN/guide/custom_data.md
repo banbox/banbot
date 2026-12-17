@@ -270,4 +270,4 @@ QuestDB WAL 写入异步可见：写后需要读取时等待目标行/范围可�
 
 自定义列可经 DataHub 进入时序，也可经 factor.expr bindings/field 进入因子图。源/schema/source version、事件与可见/接收时间必须一致，K线时间戳本身不能证明 PIT。跨引擎保留具体类型、NULL 和缺失键；不要把字符串/NULL 隐式当作零。
 
-参见[多因子与截面指南](./factor.md)和[因子 API](../api/factor.md)。
+参见[多因子与截面指南](./factor.md)和因子 API。

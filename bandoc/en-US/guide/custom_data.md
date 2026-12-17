@@ -270,4 +270,4 @@ Financial statements (`income`, `balance`, `cashflow`) and valuation snapshots (
 
 Custom columns feed time-series DataHub and factor expression bindings/field nodes. Source/schema/version, event and visibility/reception times must agree; candle timestamps alone do not prove PIT. Preserve concrete types, NULL and missing-key distinctions; do not cast text/NULL silently to zero.
 
-See [Multi-factor strategies](./factor.md) and [Factor API](../api/factor.md).
+See [Multi-factor strategies](./factor.md) and Factor API.

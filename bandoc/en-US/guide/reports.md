@@ -147,7 +147,7 @@ The top-level `schema_version` of `detail.json` is the version of the file struc
   - Live/paper (the bot curve; deposits are not in it): float rounding; orders that no longer exist in the order database or were rewritten afterwards; the floating profit of days on which several strategies (markets) held open orders, in snapshots written before the split existed.
   For an order-driven account it is about 0.
 - Fees and funding stay with the order, so they are charged to its strategy and market and are not listed separately; what no order carries goes to `unattributed`.
-- The same shape for a live or paper account is read by [`trader.ReadStrategyEquity` in the Go API](../api/opt.md): the day grid is the UTC days of the equity snapshots, closed orders are exact; every equity snapshot (one row per 5 minutes) carries its open profit split per strategy and per market, which attributes the open orders of a past day. A snapshot written before the split existed has none: its open profit goes to the strategy (market) only when all open orders of that day belong to one, and stays in `unattributed` otherwise.
+- The same shape for a live or paper account is read by `trader.ReadStrategyEquity` in the Go API: the day grid is the UTC days of the equity snapshots, closed orders are exact; every equity snapshot (one row per 5 minutes) carries its open profit split per strategy and per market, which attributes the open orders of a past day. A snapshot written before the split existed has none: its open profit goes to the strategy (market) only when all open orders of that day belong to one, and stays in `unattributed` otherwise.
 
 ## Rejection counts {#rejects}
 

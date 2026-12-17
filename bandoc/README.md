@@ -14,7 +14,6 @@ You can open the repository in an AI coding tool and ask questions about all pag
 | --- | --- |
 | `zh-CN/`, `en-US/` | The two language trees. Same files, same headings in the same order, same code identifiers; `zh-CN` is the source and `en-US` its translation. A change on one side is made on the other side in the same commit. |
 | `<lang>/guide/` | User guides: configuration, backtest, live and paper trading, data, CLI and JSON contracts, upgrade |
-| `<lang>/api/` | Go API reference per package |
 | `<lang>/advanced/` | AI/MCP operation, custom commands, K-line tools |
 | `astro.config.mjs`, `sidebar.mjs` | Starlight site configuration. `sidebar.mjs` holds the single sidebar shared by both languages (Chinese labels plus English `translations`); each `slug` is relative to the language folder, so both language trees must contain the page |
 | `src/` | Content collection definition (`content.config.ts`, reads `zh-CN/` and `en-US/` in place), the remark plugin (`plugins/remark-bandoc.mjs`: VitePress-compatible heading ids, `{#id}` anchors, relative `.md` links), page-title override with copy-Markdown / open-in-AI buttons, per-page raw `.md` endpoint and theme CSS |

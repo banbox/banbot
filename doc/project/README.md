@@ -81,7 +81,7 @@ banbot 是一个 Go 编写的量化交易系统，覆盖：策略配置、品种
 
 非 Go 目录与独立文档：
 
-- 用户文档：`bandoc/`（Astro Starlight，中英文各一套，见 `bandoc/AGENTS.md`；API 参考在 `bandoc/*/api/`）。开发文档：`doc/`（入口 [../README.md](../README.md)），其中运行时上下文与数据库约定已并入 [01](01_foundation.md)「进程与运行时」和 [02](02_data_storage.md)。
+- 用户文档：`bandoc/`（Astro Starlight，中英文各一套，见 `bandoc/AGENTS.md`）。开发文档：`doc/`（入口 [../README.md](../README.md)），其中运行时上下文与数据库约定已并入 [01](01_foundation.md)「进程与运行时」和 [02](02_data_storage.md)。
 - 部署：`docker/`（`README.md`、`gateway.md`）；`tmp/` 只含 `go.mod`（独立模块，隔离本地实验，不参与 `./...`）。
 - 时序数据开发指南：[../custom_data.md](../custom_data.md)；用户流程见 `bandoc/*/guide/custom_data.md`。
 - 因子与统计套利：用户指南在 `bandoc/*/guide/factor.md`、`statarb.md`；表达式与指标参考 [../factor_expression_guide.md](../factor_expression_guide.md)、[../factor_indicators.md](../factor_indicators.md)、[../factor_research_extensions.md](../factor_research_extensions.md)；引擎实现见 [07](07_factor_engine.md)。

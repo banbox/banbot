@@ -200,4 +200,4 @@ PriceFilter 使用最近 1h bar 收盘价；`max_unit_value` 检查最小买入�
 
 CorrelationFilter 要求 back_num≥10；少于四个可用序列时返回原列表。未设置 sort: asc/desc 时保留原始顺序，top_n 不会自动选择最低相关性。sort 使用贪心相关性排序，不是聚类优化。仅设 min 不能启用过滤，还须设置 max、top_n 或 top_rate。
 
-ShuffleFilter 使用 seed；固定 seed 可复现。OffsetFilter 在 `reverse: true` 时先倒序，再 offset，再 rate/limit；offset 从 0 起，超出列表返回空。自定义过滤器注册方式见 [goods API](../api/goods.md)。
+ShuffleFilter 使用 seed；固定 seed 可复现。OffsetFilter 在 `reverse: true` 时先倒序，再 offset，再 rate/limit；offset 从 0 起，超出列表返回空。自定义过滤器注册方式见 goods API。

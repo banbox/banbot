@@ -305,7 +305,7 @@ run_policy:
 
 `params.k` 是组合选股数量，`expressions.params.window` 是公式窗口，不会自动互相复制。表达式策略不需要注册同名 Go definition，不要同时指定 `definition`。组合可选 equal、fixed、history-ic、history-rank-ic、history-icir、history-rank-icir、history-ewma；历史方法只使用决策时已成熟可见的样本，当前实盘驱动拒绝全部 history 方法。
 
-自定义 Go 策略通过 `runner.RegisterDefinition(name, builder)` 注册，builder 签名为 `func(runner.Config) (*fcore.Plan, research.ComboSpec, error)`。自定义组合通过 `runner.RegisterPortfolioBuilder` 注册唯一版本名。字段节点、缺失策略和算子版本都应显式声明。详细接口见 [因子 API](../api/factor.md)。
+自定义 Go 策略通过 `runner.RegisterDefinition(name, builder)` 注册，builder 签名为 `func(runner.Config) (*fcore.Plan, research.ComboSpec, error)`。自定义组合通过 `runner.RegisterPortfolioBuilder` 注册唯一版本名。字段节点、缺失策略和算子版本都应显式声明。详细接口见 因子 API。
 
 ### 表达式算子速查
 
@@ -472,7 +472,7 @@ outputs:
   band_width: 'ts.bbands_upper(kline.close,20,2,2)-ts.bbands_lower(kline.close,20,2,2)'
 ```
 
-技术指标、订单流和波动率估计函数（见上文算子速查）全部支持 Batch 与 Session。完整列表、参数、公式及预热长度见[常见技术指标](https://github.com/banbox/banbot/blob/main/doc/factor_indicators.md)和[API](../api/factor.md#常见技术指标)。周期按完整有效元组计数，缺字段或 NULL 保留原始无效原因并暂停本指标状态。`ts.roc` 使用百分比单位，`ts.return` 使用比例；历史分块保持同一个 Session，混合源周期使用显式 asof binding。
+技术指标、订单流和波动率估计函数（见上文算子速查）全部支持 Batch 与 Session。完整列表、参数、公式及预热长度见[常见技术指标](https://github.com/banbox/banbot/blob/main/doc/factor_indicators.md)和API。周期按完整有效元组计数，缺字段或 NULL 保留原始无效原因并暂停本指标状态。`ts.roc` 使用百分比单位，`ts.return` 使用比例；历史分块保持同一个 Session，混合源周期使用显式 asof binding。
 
 ## 稳健表达式与研究扩展
 
@@ -493,7 +493,7 @@ group.zscore(factor.signal, "style", "industry")
 
 高级研究通过原生 Go API 使用，无需普通用户配置 ML 依赖。ScanPortfolioTrials 在 weights 模式隔离各试验账本并限制扫描数；SelectParameters/ResolveParameters 提供组/全局收缩与 PIT 参数产物。模型接口支持 ridge/OLS、滚动训练、purge/embargo、hash/PIT 发布恢复，风险接口支持对角/收缩协方差与投影优化。注册模型/风险 builder 后可在 portfolio.builder 选择版本名；无可见模型时跳过新目标，不可行风险结果不能当普通目标。
 
-FactorRegistry、JSONL TrialLedger、样本外比较、随机基线和有界 LRU 帮助保留实验证据。生命周期、资本、capacity/funding 与归因报告消费调用者提供的可核验事件，当前 CLI 不自动生成完整逐批成交归因。没有自动线上训练平台或全局最优保证。完整合同见[研究 API](../api/factor.md#原生-go-研究扩展)，仓库详细示例位于 `doc/factor_research_extensions.md`。
+FactorRegistry、JSONL TrialLedger、样本外比较、随机基线和有界 LRU 帮助保留实验证据。生命周期、资本、capacity/funding 与归因报告消费调用者提供的可核验事件，当前 CLI 不自动生成完整逐批成交归因。没有自动线上训练平台或全局最优保证。完整合同见研究 API，仓库详细示例位于 `doc/factor_research_extensions.md`。
 
 ## 历史回测与研究
 

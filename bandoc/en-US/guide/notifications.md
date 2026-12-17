@@ -132,4 +132,4 @@ WeCom uses `type: wework` with `corp_id`, `agent_id`, `corp_secret` and `touser`
 
 Telegram also exposes remote commands such as `/orders`, `/close`, `/status`, `/disable` and `/enable`, which can affect trading. Authorization depends on the selected Telegram channel; it is separate from Dashboard `api_server.users` roles. Verify channel access before deployment.
 
-Notification changes normally require a restart. Check delivery and logs with a controlled test account first. See [Configuration](./configuration.md) and [notify/channel API](../api/rpc.md).
+Notification changes normally require a restart. Check delivery and logs with a controlled test account first. See [Configuration](./configuration.md) and notify/channel API.

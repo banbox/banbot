@@ -59,4 +59,4 @@ bot tool bt-result --datadir /path/to/data --config report-config.yml --in /path
 
 `bt-result` 使用 `--in`，不接受位置文件参数。提供与原订单一致的配置、市场、钱包及所需历史数据，可生成 `assets.html`、`enters.html`、`detail.json`、`orders.csv` 等报告。它不是保证无需数据库/行情的离线工具，也不用于重建因子 `events.jsonl` / 账户账本报告。
 
-其他扩展接口和取消上下文见 [entry API](../api/entry.md)，回测依赖见 [opt API](../api/opt.md)。
+其他扩展接口和取消上下文见 entry API，回测依赖见 opt API。

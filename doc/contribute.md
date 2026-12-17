@@ -1,6 +1,6 @@
 # 贡献指南
 
-包依赖层级、各包职责与公开方法：层级见 [architecture.md](architecture.md)（由 `go test ./internal/archtest/` 守护），目录职责见 [project/README.md](project/README.md) §3，公开 API 见[文档站](https://docs.banbot.site/en-US/api/)。
+包依赖层级、各包职责与公开方法：层级见 [architecture.md](architecture.md)（由 `go test ./internal/archtest/` 守护），目录职责见 [project/README.md](project/README.md) §3，公开方法见各包的 Go 源码与 `go doc`。
 
 # 代码规范
 * 可使用AI辅助开发并贡献代码，但提pr前必须逐行审查代码，删除不必要、未使用、不规范的文档或代码。

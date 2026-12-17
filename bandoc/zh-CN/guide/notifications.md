@@ -132,4 +132,4 @@ Telegram 增加 `/scripts`（列出当前账户已启用脚本与最近运行状
 
 Telegram 除通知外还有 `/orders`、`/close`、`/status`、`/disable`、`/enable` 等远程命令，可能影响交易。它的身份授权依赖所选 Telegram 通道，不等同于 Dashboard 的 `api_server.users` 账户角色；部署前确认通道访问范围。
 
-通知配置变更通常需要重启。先使用可控的测试账户核查发送结果和日志。更多字段见[配置](./configuration.md)，编程接口见 [notify/channel API](../api/rpc.md)。
+通知配置变更通常需要重启。先使用可控的测试账户核查发送结果和日志。更多字段见[配置](./configuration.md)，编程接口见 notify/channel API。

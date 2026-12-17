@@ -159,7 +159,7 @@ Rolling Backtesting is a more rigorous backtesting method that divides the data 
 
 Ordinary factor backtests write `config.yml`, `resolved.json`, `events.jsonl`, `run.json`, and account-directory manifests plus event/posting Gob files. The default base is `<datadir>/backtest/factor`; collisions add numbered suffixes, and `--out` selects the base. Check the actual path printed in logs. `events.jsonl` contains panel/decision/diagnostics/summary records; `run.json` summarizes completion. Labels that have not matured at the data tail count as `Unresolved`; check status and unresolved counts even without an execution error. Time-series `orders.gob` alone cannot establish factor success.
 
-See [Multi-factor strategies](./factor.md) and [Factor API](../api/factor.md).
+See [Multi-factor strategies](./factor.md) and Factor API.
 
 ## Strict replay and historical coverage
 
@@ -242,4 +242,4 @@ The live dashboard supplies daily `dayProfits`, so its expectancy is per daily s
 
 ### Backtest Runtime
 
-Ordinary entry points create a Runtime, clock, strategy jobs and account execution state for each task; Snapshot configuration is read-only. Development WebUI creates tasks through factories rather than switching package-level config/core/btime state between concurrent backtests. Embedded owners must request `Close` before `Join`; see [Runtime API](../api/runtime.md).
+Ordinary entry points create a Runtime, clock, strategy jobs and account execution state for each task; Snapshot configuration is read-only. Development WebUI creates tasks through factories rather than switching package-level config/core/btime state between concurrent backtests. Embedded owners must request `Close` before `Join`; see Runtime API.

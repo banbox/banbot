@@ -204,7 +204,7 @@ Configure WeCom, email or Telegram through `rpc_channels`. See [Notifications](.
 
 Custom Telegram mode uses `token` and `chat_id`. Dashboard relay mode without a token provides a binding link in startup logs. An empty `secret` is generated; a manually supplied secret must be UUID v4. Relay mode needs outbound HTTPS and TCP 6788 to `www.banbot.site`; custom mode needs Telegram API access and can use a channel `proxy`.
 
-Commands including `/orders`, `/close`, `/status`, `/disable` and `/enable` can affect trading. Confirm the selected account in multi-account operation. Channel authorization differs from Dashboard account roles; test delivery and control scope with a test account first. See [Notifications](./notifications.md) and [RPC API](../api/rpc.md) for configuration.
+Commands including `/orders`, `/close`, `/status`, `/disable` and `/enable` can affect trading. Confirm the selected account in multi-account operation. Channel authorization differs from Dashboard account roles; test delivery and control scope with a test account first. See [Notifications](./notifications.md) and RPC API for configuration.
 
 ### Signal scripts
 
@@ -384,10 +384,10 @@ Keep `results_dir` across restarts and use one scheduled inspector per target. A
 
 Factor/mixed live strategies also default to Hub. They do not require a factory named `verified-session`; that name is a custom production embedding example. Missing real execution, normalized metadata, data visibility/funding or reconciliation evidence fails startup. Provider registration and YAML validation do not establish real-venue acceptance.
 
-Remove historical archive input, warm up and install current subscriptions, then admit targets after reconciliation. Live rejects every history combination method. `InitialNAV` deposits no live funds. See [Multi-factor strategies](./factor.md) and [Factor API](../api/factor.md) for behavior, pair registration, results and limits.
+Remove historical archive input, warm up and install current subscriptions, then admit targets after reconciliation. Live rejects every history combination method. `InitialNAV` deposits no live funds. See [Multi-factor strategies](./factor.md) and Factor API for behavior, pair registration, results and limits.
 
 ## Resource and control boundaries
 
 entry assembles the Runtime, accounts, exchange, sources and services for one live run. Shutdown waits for workers and callbacks before releasing owned resources. Embedded callers must inject dependencies and follow the owner’s Close/Stop/Join contract; changing package configuration cannot safely switch an active account.
 
-Live HTTP/WS and RPC provide control and observation through the session’s snapshot, accounts, clock, orders and wallets. They do not own the factor graph or computation state. Development WebUI factories create separate backtest Runtimes; their task boundary differs from the live ApiServer session. See [Web API](../api/web.md), [RPC API](../api/rpc.md) and [Runtime API](../api/runtime.md).
+Live HTTP/WS and RPC provide control and observation through the session’s snapshot, accounts, clock, orders and wallets. They do not own the factor graph or computation state. Development WebUI factories create separate backtest Runtimes; their task boundary differs from the live ApiServer session. See Web API, RPC API and Runtime API.

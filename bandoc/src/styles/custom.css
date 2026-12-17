@@ -7,23 +7,10 @@
     --sl-font-system: system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif;
     --sl-font-system-mono: ui-monospace, 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace;
 }
-:root[data-theme='light'] {
-    --sl-color-bg: #ffffff;
-    --sl-color-bg-nav: #ffffff;
-    --sl-color-bg-sidebar: #f4f6fa;
-    --sl-color-hairline-shade: #dfe3eb;
-    --sl-color-hairline: #dfe3eb;
-    --sl-color-text: #131722;
-}
 :root[data-theme='dark'] {
     --sl-color-accent-low: #0e2260;
     --sl-color-accent: #5b8cff;
     --sl-color-accent-high: #bcd0ff;
-    --sl-color-bg: #131722;
-    --sl-color-bg-nav: #131722;
-    --sl-color-bg-sidebar: #1a1f2e;
-    --sl-color-hairline-shade: #262c3d;
-    --sl-color-hairline: #2a3042;
 }
 .site-title img { height: 1.6rem; width: auto; }
 .sidebar-content a[aria-current='page'] { font-weight: 600; }
@@ -43,3 +30,6 @@
 
 /* 站点 logo 为深色字标，暗色主题下反色 */
 :root[data-theme='dark'] .site-title img { filter: brightness(0) invert(1); }
+
+/* 提示框统一用品牌蓝（Starlight 默认 tip 为紫色） */
+:root { --sl-color-purple-low: var(--sl-color-accent-low); --sl-color-purple: var(--sl-color-accent); --sl-color-purple-high: var(--sl-color-accent-high); }

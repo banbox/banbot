@@ -54,7 +54,7 @@ Inside a strategy callback:
 s.Exit(strat.Tag("close"), strat.Rate(0.5), strat.FilledOnly())
 ```
 
-Use `OrderID` to restrict the request to one order. See [Strategy API](../api/strat.md) for fields and return values.
+Use `OrderID` to restrict the request to one order. See Strategy API for fields and return values.
 
 ## Do configuration changes require a restart?
 
@@ -96,4 +96,4 @@ Check `GOPROXY`, connectivity and proxy nodes; retry with a reachable source or 
 
 ## What information helps with other questions?
 
-Check [Commands](./bot_usage.md) and [API](../api/index.md). For issues or community questions, include the version, command, redacted configuration, error logs and a minimal reproduction. Do not publish API keys, passwords or tokens.
+Check [Commands](./bot_usage.md) and API. For issues or community questions, include the version, command, redacted configuration, error logs and a minimal reproduction. Do not publish API keys, passwords or tokens.

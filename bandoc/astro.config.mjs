@@ -1,6 +1,7 @@
 import { defineConfig } from 'astro/config'
 import starlight from '@astrojs/starlight'
 import starlightLlmsTxt from 'starlight-llms-txt'
+import starlightThemeNova from 'starlight-theme-nova'
 import sidebar from './sidebar.mjs'
 import { unified } from '@astrojs/markdown-remark'
 import { remarkBandoc } from './src/plugins/remark-bandoc.mjs'
@@ -38,6 +39,13 @@ export default defineConfig({
             routeMiddleware: './src/routeData.ts',
             expressiveCode: { themes: ['github-light', 'github-dark'], styleOverrides: { borderRadius: '0.5rem' } },
             plugins: [
+                starlightThemeNova({
+                    nav: [
+                        { label: { 'zh-CN': '文档', 'en-US': 'Docs' }, href: { 'zh-CN': '/zh-CN/guide/start', 'en-US': '/en-US/guide/start' } },
+                        { label: { 'zh-CN': '多因子', 'en-US': 'Factors' }, href: { 'zh-CN': '/zh-CN/guide/factor', 'en-US': '/en-US/guide/factor' } },
+                        { label: { 'zh-CN': 'AI / MCP', 'en-US': 'AI / MCP' }, href: { 'zh-CN': '/zh-CN/advanced/ai_operate', 'en-US': '/en-US/advanced/ai_operate' } },
+                    ],
+                }),
                 starlightLlmsTxt({
                     projectName: 'Banbot',
                     description: 'Banbot 是高性能、事件驱动的量化交易机器人（回测、超参数优化、模拟与实盘、MCP/AI 操作）。文档为中英双语 Markdown。',

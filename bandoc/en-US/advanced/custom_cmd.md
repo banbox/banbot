@@ -59,4 +59,4 @@ bot tool bt-result --datadir /path/to/data --config report-config.yml --in /path
 
 `bt-result` uses `--in`, not a positional file argument. Supply configuration, market, wallet, and required historical data matching the original orders to generate reports such as `assets.html`, `enters.html`, `detail.json`, and `orders.csv`. It does not guarantee offline operation without database/market data and does not rebuild factor `events.jsonl` / account-ledger reports.
 
-See [entry API](../api/entry.md) for extension and cancellation interfaces and [opt API](../api/opt.md) for backtest dependencies.
+See entry API for extension and cancellation interfaces and opt API for backtest dependencies.

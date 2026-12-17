@@ -159,7 +159,7 @@ run_policy:
 
 因子普通回测输出 `config.yml`、`resolved.json`、`events.jsonl`、`run.json`，以及账户目录的 manifest 和 event/posting Gob。默认根目录为 `<datadir>/backtest/factor`，输出冲突时加编号后缀，也可用 `--out` 选择根路径；以日志打印的实际目录为准。`events.jsonl` 包含 panel/decision/diagnostics/summary 等记录；`run.json` 汇总完成状态。数据尾部标签尚未成熟会计入 `Unresolved`，即使命令未报执行错误也应核对状态和未完成数量。不能仅使用时序 `orders.gob` 判断因子结果。
 
-参见[多因子与截面指南](./factor.md)和[因子 API](../api/factor.md)。
+参见[多因子与截面指南](./factor.md)和因子 API。
 
 ## 严格回放与历史覆盖
 
@@ -241,4 +241,4 @@ charge_on_bomb: false
 
 ### 回测 Runtime
 
-普通入口为每次任务创建独立 Runtime、时钟、策略作业及账户执行状态；配置 Snapshot 只读。开发 WebUI 通过工厂创建任务，不应以包级 config/core/btime 状态切换并行回测。嵌入程序须按资源所有权执行 `Close` 后 `Join`；见 [Runtime API](../api/runtime.md)。
+普通入口为每次任务创建独立 Runtime、时钟、策略作业及账户执行状态；配置 Snapshot 只读。开发 WebUI 通过工厂创建任务，不应以包级 config/core/btime 状态切换并行回测。嵌入程序须按资源所有权执行 `Close` 后 `Join`；见 Runtime API。

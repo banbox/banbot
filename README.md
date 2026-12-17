@@ -58,7 +58,7 @@ Details: [Typical workflow](bandoc/en-US/guide/workflow.md) · [Quick start](ban
 
 ### Strategy engines
 
-Choose `run_policy.engine`: `time_series` (default) for per-symbol callbacks, or `factor` for native multi-factor/cross-sectional rounds. `bot backtest` and `bot trade` run either or both from one YAML configuration; mixed replay uses `execution.mode: events` and explicit account budgets. Factor research uses `bot research`, version archives `bot data archive`, and standalone expressions `bot validate` / `bot explain --spec`. See the [factor guide](bandoc/en-US/guide/factor.md) ([中文](bandoc/zh-CN/guide/factor.md)) and the [API](bandoc/en-US/api/factor.md).
+Choose `run_policy.engine`: `time_series` (default) for per-symbol callbacks, or `factor` for native multi-factor/cross-sectional rounds. `bot backtest` and `bot trade` run either or both from one YAML configuration; mixed replay uses `execution.mode: events` and explicit account budgets. Factor research uses `bot research`, version archives `bot data archive`, and standalone expressions `bot validate` / `bot explain --spec`. See the [factor guide](bandoc/en-US/guide/factor.md) ([中文](bandoc/zh-CN/guide/factor.md)).
 
 Factor live trading needs an application-registered verified transport, instrument/revision/funding evidence and startup reconciliation; missing capabilities fail explicitly. Paper/dry-run replay is a separate historical simulation.
 

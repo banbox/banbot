@@ -231,4 +231,4 @@ execution: {mode: weights, funding_policy: storage}
 - **窗口与缺口**：窗口是最近 N 个有效观测，不是日历 bar；某腿缺失的 bar 不进入窗口。
 - 示例的测试只覆盖配置解析、参数校验和合成数据下的行为，没有用真实行情验证。
 
-相关页面：[多因子与截面策略](./factor.md)、[回测](./backtest.md)、[因子 API](../api/factor.md)。
+相关页面：[多因子与截面策略](./factor.md)、[回测](./backtest.md)、因子 API。

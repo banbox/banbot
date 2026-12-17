@@ -25,7 +25,7 @@ banbot是一个高性能、易用、多品种、多策略、多周期、多账�
 | 研究截面因子、配对与组合 | [多因子与截面](./factor.md) |
 | 运行模拟盘、实盘与共享账户 | [实时交易](./live_trading.md) |
 | 管理数据库与历史行情 | [数据库](./database.md)、[数据工具](../advanced/kline_tools.md) |
-| 查询命令与开发接口 | [命令行](./bot_usage.md)、[API](../api/index.md) |
+| 查询命令与开发接口 | [命令行](./bot_usage.md)、API |
 
 ## 主要特征
 * 高性能：Go 与 banta 缓存指标计算状态；实际耗时取决于策略、数据、周期及品种规模
@@ -125,4 +125,4 @@ banbot是一个高性能、易用、多品种、多策略、多周期、多账�
 
 Banbot 支持 time_series 和 factor 双引擎：前者按品种事件驱动，后者每轮冻结 Universe，计算多列因子、截面变换和组合目标。两者可在同一 run_policy 中组合，省略 engine 保持时序行为。
 
-参见[多因子与截面指南](./factor.md)和[因子 API](../api/factor.md)。
+参见[多因子与截面指南](./factor.md)和因子 API。

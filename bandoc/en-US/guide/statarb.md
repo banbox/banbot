@@ -231,4 +231,4 @@ Check the completion status in `run.json` first, then `Results[]` (Go field name
 - **Windows and gaps**: a window is the last N valid observations, not calendar bars; bars where a leg is missing do not enter the window.
 - The example tests cover config parsing, parameter validation and behaviour on synthetic data only; they have not been run on real market data.
 
-Related pages: [Multi-factor and cross-sectional strategies](./factor.md), [Backtesting](./backtest.md), [Factor API](../api/factor.md).
+Related pages: [Multi-factor and cross-sectional strategies](./factor.md), [Backtesting](./backtest.md), Factor API.

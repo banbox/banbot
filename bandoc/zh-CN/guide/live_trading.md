@@ -204,7 +204,7 @@ Stop-Limit 入场、OCO 组、多级止盈和追踪止损在回测与实盘（�
 
 Telegram 自建模式配置 `token` 与 `chat_id`；未配置 token 的仪表盘中转模式可从启动日志中的绑定链接接入，`secret` 留空会生成，手动设置须为 UUID v4。中转模式需放通 `www.banbot.site` 的 HTTPS 和 TCP 6788；自建模式需可访问 Telegram API，可配置渠道 `proxy`。
 
-`/orders`、`/close`、`/status`、`/disable`、`/enable` 等命令可能影响交易。多账户先确认当前选择的账户；通道授权不等同于 Dashboard 账户角色。先在测试账户验证通知和控制范围。完整配置见[通知指南](./notifications.md)及 [RPC API](../api/rpc.md)。
+`/orders`、`/close`、`/status`、`/disable`、`/enable` 等命令可能影响交易。多账户先确认当前选择的账户；通道授权不等同于 Dashboard 账户角色。先在测试账户验证通知和控制范围。完整配置见[通知指南](./notifications.md)及 RPC API。
 
 ### 信号脚本
 
@@ -384,10 +384,10 @@ nodes:
 
 因子/混合实时策略也默认使用 Hub，不要求另行注册名为 `verified-session` 的工厂；该名称只是自定义生产嵌入示例。缺真实执行、标准元数据、数据可见性/资金费和对账证据时明确拒绝启动。不要把 provider 注册或 YAML 校验当作真实交易所验收。
 
-实盘移除历史 archive，预热并安装当前订阅，对账成功后接纳目标；全部 history 合成方法当前被拒绝。`InitialNAV` 不给真实账户充值。策略行为、配对注册、结果解释及限制见[多因子指南](./factor.md)和[因子 API](../api/factor.md)。
+实盘移除历史 archive，预热并安装当前订阅，对账成功后接纳目标；全部 history 合成方法当前被拒绝。`InitialNAV` 不给真实账户充值。策略行为、配对注册、结果解释及限制见[多因子指南](./factor.md)和因子 API。
 
 ## 资源与控制接口的边界
 
 entry 为本次实盘装配 Runtime、账户状态、交易所、数据源和服务；停止后等待 worker/回调退出再释放拥有的资源。嵌入调用者应使用显式依赖并遵守资源所有者的 Close/Stop/Join 合同，不能通过更换包级配置来切换正在运行的账户。
 
-实盘 HTTP/WS 和 RPC 是控制与观察接口，使用当前会话的配置快照、账户、时钟、订单和钱包依赖；它们不拥有因子图或计算状态。开发 WebUI 使用任务工厂创建独立回测 Runtime，与实盘 ApiServer 的会话边界不同。见 [Web API](../api/web.md)、[RPC API](../api/rpc.md) 和 [Runtime API](../api/runtime.md)。
+实盘 HTTP/WS 和 RPC 是控制与观察接口，使用当前会话的配置快照、账户、时钟、订单和钱包依赖；它们不拥有因子图或计算状态。开发 WebUI 使用任务工厂创建独立回测 Runtime，与实盘 ApiServer 的会话边界不同。见 Web API、RPC API 和 Runtime API。

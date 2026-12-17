@@ -54,7 +54,7 @@ Go 策略与 Banbot 一起编译成单个可执行文件。您可使用示例策
 s.Exit(strat.Tag("close"), strat.Rate(0.5), strat.FilledOnly())
 ```
 
-可通过 `OrderID` 限定订单。详细字段和返回值见[策略 API](../api/strat.md)。
+可通过 `OrderID` 限定订单。详细字段和返回值见策略 API。
 
 ## 修改配置后需要重新启动吗？
 
@@ -96,4 +96,4 @@ NaN/Inf 写入 SQLite 可能转换成 NULL。对必须为有限数值的订单/�
 
 ## 还有问题时提供什么信息？
 
-请结合[命令行](./bot_usage.md)和[API](../api/index.md)核查，并在项目 issue 或社区交流时附上版本、命令、脱敏配置、错误日志与最小复现。配置和日志中不要公开 API 密钥、密码或 token。
+请结合[命令行](./bot_usage.md)和API核查，并在项目 issue 或社区交流时附上版本、命令、脱敏配置、错误日志与最小复现。配置和日志中不要公开 API 密钥、密码或 token。

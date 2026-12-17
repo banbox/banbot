@@ -174,7 +174,7 @@ After its entry window closes, a cohort does not refill its original plan; late 
 
 For example, `holding.by_asset: {'BTC/USDT:USDT': {min_bars: 24}}` overrides the default; explicit zero removes the corresponding restriction. Asset names use canonical data SIDMap symbols. Go Config.PolicyContext supplies visible groups, volatility, beta, schedule/risk decisions and rule resolvers; missing required inputs produce diagnostics or errors. Explicit by_asset overrides take precedence over resolver rules, then defaults.
 
-RegisterPortfolioPolicy creates independent instances using versioned names and policy_params. RegisterPortfolioBuilder still produces the ideal portfolio. Full custom policies validate their own schema and may use bounded opaque JSON checkpoints. Owner admission atomically stores plan, target and checkpoint with version fences; recovery retains sequence and actual fill provenance. Admission remains valid when subsequent sending fails. See [Factor API](../api/factor.md#lifecycle-proposals-and-allocation-targets).
+RegisterPortfolioPolicy creates independent instances using versioned names and policy_params. RegisterPortfolioBuilder still produces the ideal portfolio. Full custom policies validate their own schema and may use bounded opaque JSON checkpoints. Owner admission atomically stores plan, target and checkpoint with version fences; recovery retains sequence and actual fill provenance. Admission remains valid when subsequent sending fails. See Factor API.
 
 swapPerBars/holdBars are not global aliases: use every_bars, min/max_bars or period_bars. Unknown, fractional, conflicting or unused fields fail validation. Geometric requires ratio/final_threshold in (0,1); target-step requires alpha in (0,1]. Exit transitions require quantity or weight basis; other transitions reject basis. Quantity outputs use versioned allocation-decision/allocation-accepted records and require a compatible consumer.
 
@@ -305,7 +305,7 @@ run_policy:
 
 Policy params.k controls portfolio selection; expressions.params.window controls formula history. They are not copied into one another. Expression policies need no same-name Go definition; do not also specify definition. Combination methods include equal, fixed, history-ic, history-rank-ic, history-icir, history-rank-icir and history-ewma. Historical methods use only mature, decision-visible samples; live rejects all history methods.
 
-For Go strategies register `runner.RegisterDefinition(name, builder)`, where builder is `func(runner.Config) (*fcore.Plan, research.ComboSpec, error)`. Register a uniquely versioned portfolio builder with RegisterPortfolioBuilder. Declare node versions and missing-data policies. See [Factor API](../api/factor.md).
+For Go strategies register `runner.RegisterDefinition(name, builder)`, where builder is `func(runner.Config) (*fcore.Plan, research.ComboSpec, error)`. Register a uniquely versioned portfolio builder with RegisterPortfolioBuilder. Declare node versions and missing-data policies. See Factor API.
 
 ### Expression operator reference
 
@@ -493,7 +493,7 @@ ComboSpec.Label selects the historical label. MinSamples/MinPairs constrain hist
 
 Advanced research uses native Go APIs. ScanPortfolioTrials isolates weights books and bounds trial counts; SelectParameters/ResolveParameters supply group/global shrinkage and PIT artifacts. Models support ridge/OLS, rolling windows, purge/embargo and hash/PIT publication/recovery. Risk APIs support diagonal/shrinkage covariance and projected optimization. Registered model/risk builders can be selected by portfolio.builder; no visible model skips new targets, and infeasible risk results cannot be ordinary targets.
 
-FactorRegistry, JSONL TrialLedger, out-of-sample comparisons, random baselines and bounded LRU preserve experiment evidence. Lifecycle, capital, capacity/funding and attribution reports consume caller-supplied verifiable events; CLI does not automatically produce complete per-batch fill attribution. No automatic online training platform or global-optimum guarantee is provided. See [Research APIs](../api/factor.md#native-go-research-extensions) and repository path `doc/factor_research_extensions.md` for fuller examples.
+FactorRegistry, JSONL TrialLedger, out-of-sample comparisons, random baselines and bounded LRU preserve experiment evidence. Lifecycle, capital, capacity/funding and attribution reports consume caller-supplied verifiable events; CLI does not automatically produce complete per-batch fill attribution. No automatic online training platform or global-optimum guarantee is provided. See Research APIs and repository path `doc/factor_research_extensions.md` for fuller examples.
 
 ## Backtest and research
 

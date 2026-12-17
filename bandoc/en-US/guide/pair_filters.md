@@ -200,4 +200,4 @@ PriceFilter uses the latest 1h close; `max_unit_value` checks the smallest buy u
 
 CorrelationFilter requires back_num≥10; fewer than four usable series returns the original list. Without sort: asc/desc it preserves input order, so top_n does not automatically choose the lowest correlations. Sorting is greedy, not cluster optimization. Setting only min does not activate filtering: also set max, top_n or top_rate.
 
-ShuffleFilter accepts a reproducible fixed seed. OffsetFilter reverses first only when `reverse: true`, then applies offset, then rate/limit; offset is zero-based and an out-of-range offset returns an empty list. See [goods API](../api/goods.md) for custom registration.
+ShuffleFilter accepts a reproducible fixed seed. OffsetFilter reverses first only when `reverse: true`, then applies offset, then rate/limit; offset is zero-based and an out-of-range offset returns an empty list. See goods API for custom registration.

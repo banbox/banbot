@@ -15,27 +15,6 @@ BanBot文档项目旨在为BanBot量化交易机器人的用户和开发者提�
 - ai_operate.md: 面向零基础用户的“用 AI 操作 Banbot”指南：一句话连接、示例对话、权限三档、真实账户开关与紧急停止。
 - mcp.md: MCP 接入指南（stdio/HTTP/网关、客户端安装与体检）。
 
-### `zh-CN/api/` (API文档)
-- biz.md: 核心业务逻辑包，包含订单、钱包和交易管理器等。
-- btime.md: 时间处理包，提供统一的时间接口，兼容回测与实盘模式。
-- config.md: 配置管理包，负责加载和解析项目的所有配置，包括命令行参数和YAML文件。
-- core.md: 核心类型包，定义项目运行模式、环境与核心数据结构；任务级可变状态由 Runtime 持有。
-- data.md: 数据处理包，提供数据提供者、数据喂食器和爬虫等功能，为回测和实盘提供统一的数据源。
-- entry.md: 程序入口包，提供命令行接口的入口方法。
-- exg.md: exg 包族（market 市场与场所会话、venue 能力访问、calendarsync 日历同步、rulemap 规则适配）。
-- factor.md: 因子与截面 API：因子图、表达式、组合与持仓生命周期、研究扩展、runner 的 replay/live 驱动与结果字段。
-- goods.md: 交易对筛选包，提供了多种过滤器用于筛选和管理交易对。
-- index.md: Go API 参考首页：按用途查找各包页面，说明 Runtime 依赖传递与嵌入约定。
-- live.md: 实盘交易包，提供了实时交易相关的功能，包括定时任务、交易器和Web API。
-- marketstate.md: 归属 Runtime 的市场状态包：按 sid 的价格、采集进度（PriceState/PairCopiedState/MarketState）。
-- opt.md: 回测与优化包，提供了策略回测和超参数优化的功能。
-- orm.md: 数据库交互包，提供了数据库访问和数据模型定义的功能。
-- runtime.md: Process/Runtime 生命周期、依赖注入与资源借用。
-- rpc.md: notify/channel 包（包名 channel）：通知会话、渠道与消息模板，用于消息通知和异常上报。
-- strat.md: 交易策略包，定义了策略的核心结构和管理逻辑。
-- utils.md: 原 utils 拆出的专职工具包（pkg/{fsx,stats,textx,colls,sysx,cliui,banio,sched}、notify、market/calendar）的主要导出 API。
-- web.md: Web服务包，提供了启动Web UI和监控面板的功能。
-
 ### `zh-CN/guide/` (使用指南)
 - multi_market.md: 多市场配置：markets/venues/accounts、行情场所与下单场所、基准货币与汇率、按配置切换市场。
 - calendar_sessions.md: 交易日历与时段：时段类型、日历来源、按日历分桶与策略侧的时段查询。

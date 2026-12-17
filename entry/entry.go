@@ -29,7 +29,7 @@ import (
 	"github.com/banbox/banexg/log"
 )
 
-// RunBackTest, RunTrade, RunTradeWith and RunDownData are the entry points of an embedding host (see bandoc api/entry).
+// RunBackTest, RunTrade, RunTradeWith and RunDownData are the entry points of an embedding host.
 func RunBackTest(opts RunOptions) *errs.Error {
 	return runExplicitBackTest(opts)
 }

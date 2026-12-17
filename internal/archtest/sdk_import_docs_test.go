@@ -19,8 +19,6 @@ var sdkDocFiles = []string{
 	"bandoc/zh-CN/guide/strat_custom.md", "bandoc/en-US/guide/strat_custom.md",
 	"bandoc/zh-CN/guide/factor.md", "bandoc/en-US/guide/factor.md",
 	"bandoc/zh-CN/guide/statarb.md", "bandoc/en-US/guide/statarb.md",
-	"bandoc/zh-CN/api/strat.md", "bandoc/en-US/api/strat.md",
-	"bandoc/zh-CN/api/factor.md", "bandoc/en-US/api/factor.md",
 	"bandoc/zh-CN/guide/init_project.md", "bandoc/en-US/guide/init_project.md",
 }
 

@@ -25,7 +25,7 @@ We strongly recommend that you have basic golang programming knowledge and under
 | Research factors, pairs and portfolios | [Multi-factor strategies](./factor.md) |
 | Run simulated/live trading and shared accounts | [Live trading](./live_trading.md) |
 | Manage storage and historical data | [Database](./database.md), [Data tools](../advanced/kline_tools.md) |
-| Look up commands and developer APIs | [Commands](./bot_usage.md), [API](../api/index.md) |
+| Look up commands and developer APIs | [Commands](./bot_usage.md), API |
 
 ## Main features
 * High performance: Go and banta cache indicator state; runtime depends on strategies, data, timeframes and universe size
@@ -125,4 +125,4 @@ When scanning the green WeChat QR code, please add the note “banbot.”
 
 Banbot supports time_series and factor engines: per-symbol event callbacks or Universe-wide factor rounds with multiple outputs, cross-sectional transforms and target portfolios. Both may appear in one run_policy; omitted engine retains time-series behavior.
 
-See [Multi-factor strategies](./factor.md) and [Factor API](../api/factor.md).
+See [Multi-factor strategies](./factor.md) and Factor API.
