@@ -206,3 +206,36 @@ func TestOHLCProfileSlippage053(t *testing.T) {
 		t.Fatal("sanity")
 	}
 }
+
+// Whatever the shape of the bar, the synthetic path never leaves [Low, High] and the remaining range around it is
+// ordered, for the pre-move leg of both candle directions.
+func TestPriceRangeStaysInsideBar(t *testing.T) {
+	rnd := uint64(88172645463325252)
+	next := func() float64 {
+		rnd ^= rnd << 13
+		rnd ^= rnd >> 7
+		rnd ^= rnd << 17
+		return float64(rnd>>11) / float64(1<<53)
+	}
+	for _, legacy := range []bool{false, true} {
+		p := OHLCProfile{LegacyIntrabar: legacy}
+		for i := 0; i < 20000; i++ {
+			lo := 100 * next()
+			span := 50 * next() * next()
+			hi := lo + span
+			bar := &orm.SeriesOHLCV{Low: lo, High: hi, Open: lo + span*next(), Close: lo + span*next()}
+			if i%7 == 0 {
+				bar.Open = lo // open at an extreme
+			} else if i%11 == 0 {
+				bar.Open = hi
+			}
+			for _, rate := range []float64{0, 0.01, next(), next(), 0.5, 0.998, 1} {
+				px, h, l := p.PriceRange(bar, rate)
+				const eps = 1e-9
+				if px < lo-eps || px > hi+eps || h > hi+eps || l < lo-eps || l > px+eps || h < px-eps {
+					t.Fatalf("legacy=%v bar O%v H%v L%v C%v rate %v: price %v range [%v,%v] leaves [%v,%v]", legacy, bar.Open, hi, lo, bar.Close, rate, px, l, h, lo, hi)
+				}
+			}
+		}
+	}
+}

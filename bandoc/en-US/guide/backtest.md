@@ -121,6 +121,7 @@ Notes:
 - When several instruments open at the same bar close, the funds check of each entry is ordered by fill time: margin freed by a take-profit or exit that triggers later in the bar is not available to entries of other instruments that fill near the bar's open (so concurrent positions cannot exceed the leverage limit through it).
 - Likewise, the open profit of other instruments' positions valued at the bar's close, and cash that a spot sale frees later in the same bar, are not available to entries that fill near the bar's open; those entries only use closes known at their fill time. `bt_compat: v0.9` applies the same rules.
 - Take-profit/stop-loss of an entry that just filled execute at their real point of the bar's price path, so cancelling the opposite pending order from `OnOrderChange` (e.g. an OCO of Buy Stop and Sell Stop) cannot happen before that order was due to fill; a bar that triggers both sides fills both.
+- The synthetic fill path inside a coarse bar never leaves that bar's [low, high] (the small opening counter-move is clamped to the bar's range).
 - A limit order whose limit already crosses the reference price when it is placed (marketable) is charged the taker fee with `bt_slippage_bps` slippage (never beyond its limit); only a limit that rests away from the price and later fills at its limit is a maker.
 
 ### Matching semantics

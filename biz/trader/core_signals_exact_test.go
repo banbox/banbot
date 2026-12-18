@@ -217,8 +217,8 @@ func TestCoreSignalsExactFixture(t *testing.T) {
 	for _, stream := range []struct {
 		name, first, second, wantHash string
 	}{
-		{"orders.txt", first.orders, second.orders, "5bc7303ad1becf315119bdcb140c9f33f47e27681cf4e3b17d46a3366b388089"},
-		{"equity.txt", first.equity, second.equity, "3d2ebc0eb04102a71332642a06b2a63adfed7976b8e7eca022e43eca0ea8fb88"},
+		{"orders.txt", first.orders, second.orders, "fa872b12d9063a489fec2baea4a01ce79e587a7ee7b808254b2181f580994774"},
+		{"equity.txt", first.equity, second.equity, "7a08b013afdb32b383ecf53353504511117f4c30265679a01dfc313a449dfd0e"},
 	} {
 		if stream.first != stream.second {
 			t.Errorf("%s changed between fixture runs", stream.name)

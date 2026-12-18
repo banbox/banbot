@@ -102,3 +102,26 @@ func CalcUlcerPerformanceByReturns(returns []float64, elapsedYears, annualRiskFr
 	}
 	return a.Performance(elapsedYears, annualRiskFree)
 }
+
+// PerformanceFloored is Performance with the Ulcer index floored at ulcerFloor (percentage points) in the UPI
+// denominator, so a curve without drawdown still has a finite, comparable UPI. floored reports that the floor was
+// applied; the returned ui is the real index.
+func (a *UlcerAccumulator) PerformanceFloored(elapsedYears, annualRiskFree, ulcerFloor float64) (ui, upi *float64, floored bool, err error) {
+	if a.count == 0 || a.invalid {
+		return nil, nil, false, fmt.Errorf("ulcer metrics require finite positive equity")
+	}
+	u := math.Sqrt(a.sum / float64(a.count))
+	if elapsedYears <= 0 || math.IsNaN(elapsedYears) || math.IsInf(elapsedYears, 0) {
+		return &u, nil, false, fmt.Errorf("ulcer performance requires finite positive elapsed years")
+	}
+	den := u
+	if den < ulcerFloor {
+		den, floored = ulcerFloor, true
+	}
+	cagr := math.Expm1((math.Log(a.last) - math.Log(a.first)) / elapsedYears)
+	v := (cagr - annualRiskFree) * 100 / den
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		return &u, nil, floored, fmt.Errorf("ulcer annual return is not finite")
+	}
+	return &u, &v, floored, nil
+}

@@ -512,7 +512,7 @@ func (p OHLCProfile) PriceRange(bar *orm.SeriesOHLCV, rate float64) (float64, fl
 	if openP <= closeP {
 		// close > open, generally first moves down to the lower shadow line, then rises to the highest point, and finally retreats slightly to form the upper shadow line.
 		// 阳线  一般是先下调走出下影线，然后上升到最高点，最后略微回撤，出现上影线
-		pa = (openP - lowP) * preMoveFactor // a向下前的小幅向上回调，模拟震荡
+		pa = min((openP-lowP)*preMoveFactor, highP-openP) // a向下前的小幅向上回调，模拟震荡
 		a = openP + pa - lowP
 		b = highP - lowP
 		c = (highP - closeP) * closeLegFactor // 多加些，模拟震荡
@@ -537,7 +537,7 @@ func (p OHLCProfile) PriceRange(bar *orm.SeriesOHLCV, rate float64) (float64, fl
 	} else {
 		// close < open. generally rises first and goes out of the upper shadow line, then drops to the lowest point, and finally pulls back slightly to form a lower shadow line.
 		// 阴线  一般是先上升走出上影线，然后下降到最低点，最后略微回调，出现下影线
-		pa = (highP - openP) * preMoveFactor // a向上前的小幅向下回调，模拟震荡
+		pa = min((highP-openP)*preMoveFactor, openP-lowP) // a向上前的小幅向下回调，模拟震荡
 		a = highP - (openP - pa)
 		b = highP - lowP
 		c = (closeP - lowP) * closeLegFactor // 模拟震荡
@@ -630,10 +630,10 @@ func (p OHLCProfile) MarketRate(bar *orm.SeriesOHLCV, price float64, isBuy, isTr
 	if openP <= closeP {
 		// close > open. generally first moves down to the lower shadow line, then rises to the highest point, and finally retreats slightly to form the upper shadow line.
 		// 阳线  一般是先下调走出下影线，然后上升到最高点，最后略微回撤，出现上影线
-		pa = (openP - lowP) * preMoveFactor   // a向下前的小幅向上回调，模拟震荡
-		a = openP + pa - lowP                 // open~low. 开盘~最低
-		b = highP - lowP                      // low~high. 最低~最高
-		c = (highP - closeP) * closeLegFactor // high~close. 最高~收盘，模拟震荡
+		pa = min((openP-lowP)*preMoveFactor, highP-openP) // a向下前的小幅向上回调，模拟震荡
+		a = openP + pa - lowP                             // open~low. 开盘~最低
+		b = highP - lowP                                  // low~high. 最低~最高
+		c = (highP - closeP) * closeLegFactor             // high~close. 最高~收盘，模拟震荡
 		totalLen = a + b + c + pa
 		if totalLen == 0 {
 			return 0.5
@@ -693,10 +693,10 @@ func (p OHLCProfile) MarketRate(bar *orm.SeriesOHLCV, price float64, isBuy, isTr
 	} else {
 		// close < open. generally rises first and goes out of the upper shadow line, then drops to the lowest point, and finally pulls back slightly to form a lower shadow line.
 		// 阴线  一般是先上升走出上影线，然后下降到最低点，最后略微回调，出现下影线
-		pa = (highP - openP) * preMoveFactor // a向上前的小幅回调向下，模拟震荡
-		a = highP - (openP - pa)             // 开盘~最高
-		b = highP - lowP                     // 最高~最低
-		c = (closeP - lowP) * closeLegFactor // 最低~收盘，模拟震荡
+		pa = min((highP-openP)*preMoveFactor, openP-lowP) // a向上前的小幅回调向下，模拟震荡
+		a = highP - (openP - pa)                          // 开盘~最高
+		b = highP - lowP                                  // 最高~最低
+		c = (closeP - lowP) * closeLegFactor              // 最低~收盘，模拟震荡
 		totalLen = a + b + c + pa
 		if totalLen == 0 {
 			return 0.5
