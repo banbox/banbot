@@ -51,6 +51,11 @@ type AccountLedger struct {
 	withdrawn map[string]dnum.Dec
 	deposits  int
 	tradeSeq  uint64
+	// releases are the funds (base currency) freed by exits booked ahead of the entry being checked, with the time
+	// of the exit; entryAsOfMS is the fill time of that entry (0: not checking a simulated entry). See NoteRelease.
+	releases     []fundRelease
+	maxReleaseMS int64
+	entryAsOfMS  int64
 
 	// ver changes with every ledger or mark change; value caches Book.Value for valVer.
 	Ver       uint64
@@ -839,6 +844,50 @@ func (l *AccountLedger) entryNeed(li *LedgerInst, buy bool, qty, price, leverage
 	return need
 }
 
+// fundRelease is the free funds an exit booked at atMS added to the account.
+type fundRelease struct {
+	atMS int64
+	base float64
+}
+
+// releaseKeepMS is how long a booked release stays relevant: entries are checked inside the bar being matched.
+const releaseKeepMS = 2 * 86400 * 1000
+
+// NoteRelease records the free funds (base currency) an exit filled at atMS added to the account. A simulated
+// matching pass books the fills of one bar symbol by symbol: an exit that fills later in the bar than another
+// symbol's entry is booked before that entry is checked, yet its funds did not exist at the entry's time.
+func (l *AccountLedger) NoteRelease(atMS int64, base float64) {
+	if !(base > 0) || atMS <= 0 {
+		return
+	}
+	l.releases = append(l.releases, fundRelease{atMS, base})
+	l.maxReleaseMS = max(l.maxReleaseMS, atMS)
+	if len(l.releases) > 64 && len(l.releases)&63 == 0 {
+		kept := l.releases[:0]
+		for _, r := range l.releases {
+			if r.atMS >= l.maxReleaseMS-releaseKeepMS {
+				kept = append(kept, r)
+			}
+		}
+		l.releases = kept
+	}
+}
+
+// SetEntryAsOf sets the time the next CheckEntry is made as of (a simulated fill time); 0 clears it. The funds
+// released by exits booked at a later time are then not available.
+func (l *AccountLedger) SetEntryAsOf(ms int64) { l.entryAsOfMS = ms }
+
+// releasedAfter is the sum of the releases booked for a time after asOfMS.
+func (l *AccountLedger) releasedAfter(asOfMS int64) float64 {
+	sum := 0.0
+	for _, r := range l.releases {
+		if r.atMS > asOfMS {
+			sum += r.base
+		}
+	}
+	return sum
+}
+
 // EntryCheck is the outcome of CheckEntry.
 type EntryCheck struct {
 	Steps int64
@@ -875,6 +924,9 @@ func (l *AccountLedger) CheckEntry(li *LedgerInst, buy bool, qty, price, leverag
 		rate, known := l.Rate(l.base, li.Settle)
 		if !ok || !known {
 			return out, &ledger.OrderRejection{Instrument: li.Id, Code: RejectValueUnavailable}
+		}
+		if l.entryAsOfMS > 0 && len(l.releases) > 0 {
+			free -= l.releasedAfter(l.entryAsOfMS)
 		}
 		out.Funds = free * rate
 	}

@@ -135,3 +135,60 @@ func TestExitDecisionOnFineBarFillsOnFineBars(t *testing.T) {
 		t.Fatalf("exit time %d not inside the bar after the decision [%d, %d)", at, decideMS, decideMS+dtf1m)
 	}
 }
+
+// Entries of several instruments fill at the same time into a bar and share the account's margin. A take-profit that
+// hits later in the bar frees margin only from its own time on, not for the entries of the other instruments that
+// fill at the open of the bar, even though the bar of that instrument is processed first.
+func TestSameBarTakeProfitDoesNotFundEarlierEntries(t *testing.T) {
+	var inss []*orm.Instrument
+	for i, sym := range []string{"AAA/USDT:USDT", "BBB/USDT:USDT", "CCC/USDT:USDT"} {
+		inss = append(inss, ledgerInsForTest(int32(201+i), sym, orm.KindPerp))
+	}
+	rig := newLedgerRigForTest(t, &config.Config{Leverage: 2, BTNetCost: 15}, inss...)
+	const hourMS = int64(3600 * 1000)
+	var ods []*ormo.InOutOrder
+	for _, ins := range inss {
+		rig.at(dtfStart, ins, 100)
+		// notional = the whole equity: at leverage 2 only two of the three fit
+		od, err := rig.mgr.EnterOrder(ins, "1h", &strat.EnterReq{Tag: "ent", StratName: "rig", LegalCost: 10_000, TakeProfit: 100.5})
+		if err != nil || od == nil {
+			t.Fatalf("enter %s: od=%v err=%v", ins.Symbol, od, err)
+		}
+		ods = append(ods, od)
+	}
+	for _, ins := range inss { // bar of each instrument, one after the other, as the feeder delivers them
+		dtfBar(t, rig, ins, "1h", dtfStart, hourMS, 100, 101, 99.9, 100.8)
+	}
+	entered := 0
+	for _, od := range ods {
+		if od.Enter.Filled > 0 {
+			entered++
+			if od.Status != ormo.InOutStatusFullExit || od.ExitTag != core.ExitTagTakeProfit {
+				t.Fatalf("%s: status=%d exit=%q, want take profit in the bar", od.Symbol, od.Status, od.ExitTag)
+			}
+			if od.Exit.UpdateAt <= od.Enter.UpdateAt {
+				t.Fatalf("%s: take profit at %d not after its entry at %d", od.Symbol, od.Exit.UpdateAt, od.Enter.UpdateAt)
+			}
+		}
+	}
+	if entered != 2 {
+		t.Fatalf("%d entries filled with margin for 2, the take-profits of the bar must not fund the third", entered)
+	}
+	// the next bar's entries do see the margin freed by then
+	for _, ins := range inss {
+		rig.at(dtfStart+hourMS, ins, 100)
+		od, err := rig.mgr.EnterOrder(ins, "1h", &strat.EnterReq{Tag: "ent2", StratName: "rig", LegalCost: 4_000})
+		if err != nil || od == nil {
+			t.Fatalf("second enter %s: od=%v err=%v", ins.Symbol, od, err)
+		}
+		ods = append(ods, od)
+	}
+	for _, ins := range inss {
+		dtfBar(t, rig, ins, "1h", dtfStart+hourMS, hourMS, 100, 100.2, 99.9, 100.1)
+	}
+	for _, od := range ods[3:] {
+		if od.Enter.Filled == 0 {
+			t.Fatalf("%s: entry in the next bar rejected although the margin is free", od.Symbol)
+		}
+	}
+}

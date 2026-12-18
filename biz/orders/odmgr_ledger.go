@@ -191,7 +191,12 @@ func (o *SimBroker) bookEntry(od *ormo.InOutOrder, price float64, fillMS int64, 
 			return rej, nil
 		}
 	}
+	if o.IsBacktest() {
+		// the funds freed by exits that fill later than this entry did not exist at its time
+		l.SetEntryAsOf(fillMS)
+	}
 	check, cErr := l.CheckEntry(li, buy, qty, price, od.Leverage, o.minOpenRate(), maker, status)
+	l.SetEntryAsOf(0)
 	wallets := o.WalletsForOrder()
 	if cErr != nil {
 		rej := rejectionOf(cErr)
@@ -272,7 +277,16 @@ func (o *SimBroker) bookExitWith(od *ormo.InOutOrder, price float64, fillMS int6
 	if li.Isolated {
 		reserved, held = l.IsolatedReserved(li, od.Short)
 	}
+	freeBefore, freeKnown := 0.0, false
+	if o.IsBacktest() && !li.Cash {
+		freeBefore, freeKnown = l.FreeFunds()
+	}
 	fill, fErr := l.FillExit(li, orderID, od.Short, qty, price, isMakerType(sub.OrderType), fillMS, status)
+	if freeKnown && fErr == nil {
+		if freeAfter, ok := l.FreeFunds(); ok {
+			l.NoteRelease(fillMS, freeAfter-freeBefore)
+		}
+	}
 	if fErr != nil && force && (rejectionOf(fErr) != nil || errors.Is(fErr, ledger.ErrNotSellable)) {
 		code := rule.NotSellable.String()
 		if rej := rejectionOf(fErr); rej != nil {

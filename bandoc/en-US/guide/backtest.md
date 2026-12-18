@@ -118,6 +118,7 @@ Notes:
 - Pending orders created inside an order callback (`OnOrderChange`) are matched only on the remaining price path after their creation time (including the `bt_net_cost` delay), so they never fill at prices before the callback.
 - When `Enter/Exit` plus `orders.ProcessJobOrders(s)` are called from an auxiliary-timeframe callback (a `Ref`/Info subscription such as 1m), the strategy's orders on that instrument are automatically matched on bars of that auxiliary timeframe, even without `refine_tf`: fill prices come from auxiliary bars after the decision time and the fill time matches the price used, so the high/low/close of the run-timeframe bar that only forms after the decision are never used. If the decision comes from another instrument's auxiliary series and this instrument has no bars of that timeframe, the order waits and matches from the open of the next run-timeframe bar. `bt_compat: v0.9` does not reproduce the old look-ahead; results of such strategies are more conservative than old results.
 - Finer granularity only reduces cases where the order of events inside one bar is undecidable; it is not tick-by-tick execution.
+- When several instruments open at the same bar close, the funds check of each entry is ordered by fill time: margin freed by a take-profit or exit that triggers later in the bar is not available to entries of other instruments that fill near the bar's open (so concurrent positions cannot exceed the leverage limit through it).
 
 ### Matching semantics
 
