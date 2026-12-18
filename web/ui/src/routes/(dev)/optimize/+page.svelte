@@ -8,7 +8,7 @@
 	import { registerFocusTarget, registerFormPrefill } from '$lib/agent/uibus';
 	import { browser } from '$app/env';
 	import { goto } from '$app/navigation';
-	import { PageHeader, Panel, EmptyState } from '$lib/ui';
+	import { PageHeader, Panel, EmptyState, Tip, Trunc, CopyButton } from '$lib/ui';
 	import { page as route } from '$app/state';
 	import { resolve } from '$app/paths';
 	import Icon from '$lib/Icon.svelte';
@@ -370,6 +370,7 @@
 		detailError = '';
 		await tick();
 		detailElement?.focus();
+		detailElement?.scrollIntoView({ block: 'nearest' });
 		if (trial.status === 'failed') return;
 		const response = await getTrialDetail(id, trial.id);
 		if (activeID !== id || selected?.id !== trial.id) return;
@@ -469,10 +470,22 @@
 		const value = trial.metrics?.[metric];
 		if (value == null || trial.status !== 'ok') return '';
 		const { min, max } = heatRange;
-		const fraction = min === max ? 0.5 : (value - min) / (max - min);
-		const intensity = metric === 'drawdown' ? 1 - fraction : fraction;
-		return `background: color-mix(in oklch, var(--color-primary) ${Math.round(10 + 31 * intensity)}%, var(--color-base-100))`;
+		let color = 'var(--bb-heat-down)';
+		let fraction = 0.5;
+		if (metric === 'drawdown') {
+			fraction = min === max ? 0.5 : (value - min) / (max - min);
+		} else {
+			const peak = Math.max(Math.abs(min), Math.abs(max)) || 1;
+			fraction = Math.abs(value) / peak;
+			if (value >= 0) color = 'var(--bb-heat-up)';
+		}
+		return `background: color-mix(in oklch, ${color} ${Math.round(10 + 40 * fraction)}%, var(--color-base-100))`;
 	}
+	const heatLegend = $derived(
+		metric === 'drawdown'
+			? 'linear-gradient(to right, var(--color-base-100), var(--bb-heat-down))'
+			: 'linear-gradient(to right, var(--bb-heat-down), var(--color-base-100), var(--bb-heat-up))'
+	);
 </script>
 
 <svelte:head><title>{m.opt_workbench()} | BanBot</title></svelte:head>
@@ -518,7 +531,7 @@
 {/snippet}
 
 <div class="bb-page">
-	<PageHeader title={m.opt_workbench()} description={m.dr_opt_desc()}>
+	<PageHeader title={m.opt_workbench()}>
 		{#snippet actions()}
 			<a
 				class="btn btn-sm"
@@ -530,7 +543,10 @@
 	</PageHeader>
 
 	<div class="grid min-w-0 items-start gap-4 lg:grid-cols-[minmax(18rem,22rem)_minmax(0,1fr)]">
-		<Panel title={m.opt_new()}>
+		<Panel
+			title={m.opt_new()}
+			class="lg:sticky lg:top-[calc(var(--bb-topbar-h)+1rem)] lg:max-h-[calc(100dvh-var(--bb-topbar-h)-2rem)] lg:overflow-auto"
+		>
 			<form class="flex flex-col gap-3" onsubmit={submit}>
 				<PrefillNote
 					show={prefilled}
@@ -546,19 +562,25 @@
 				</label>
 				<div class="grid grid-cols-2 gap-x-4 gap-y-3">
 					<label class="flex flex-col gap-1 text-sm"
-						><span class="bb-muted">{m.opt_sampler()}</span>
+						><span class="bb-muted"
+							>{m.opt_sampler()}<Tip text={m.opt_sampler_tip()} class="ml-1" /></span
+						>
 						<select class="select select-sm w-full" bind:value={sampler}>
 							{#each samplers as name (name)}<option value={name}>{name}</option>{/each}
 						</select>
 					</label>
 					<label class="flex flex-col gap-1 text-sm"
-						><span class="bb-muted">{m.opt_objective()}</span>
+						><span class="bb-muted"
+							>{m.opt_objective()}<Tip text={m.opt_objective_tip()} class="ml-1" /></span
+						>
 						<select class="select select-sm w-full" bind:value={picker}>
 							{#each pickers as name (name)}<option value={name}>{name}</option>{/each}
 						</select>
 					</label>
 					<label class="flex flex-col gap-1 text-sm"
-						><span class="bb-muted">{m.opt_rounds()}</span>
+						><span class="bb-muted" title={m.opt_max_500()}
+							>{m.opt_rounds()} <span class="bb-subtle text-xs">({m.opt_max_500()})</span></span
+						>
 						<input
 							class="input input-sm w-full"
 							type="number"
@@ -570,7 +592,9 @@
 						/>
 					</label>
 					<label class="flex flex-col gap-1 text-sm"
-						><span class="bb-muted">{m.opt_concurrency()}</span>
+						><span class="bb-muted" title={m.opt_max_4()}
+							>{m.opt_concurrency()} <span class="bb-subtle text-xs">({m.opt_max_4()})</span></span
+						>
 						<input
 							class="input input-sm w-full"
 							type="number"
@@ -593,6 +617,8 @@
 						<label class="flex flex-col gap-1 text-sm"
 							><span class="bb-muted">{m.opt_review_period()}</span><input
 								class="input input-sm w-full"
+								placeholder={m.opt_period_placeholder()}
+								title={m.opt_period_placeholder()}
 								bind:value={review}
 								required
 							/></label
@@ -600,6 +626,8 @@
 						<label class="flex flex-col gap-1 text-sm"
 							><span class="bb-muted">{m.opt_run_period()}</span><input
 								class="input input-sm w-full"
+								placeholder={m.opt_period_placeholder()}
+								title={m.opt_period_placeholder()}
 								bind:value={run}
 								required
 							/></label
@@ -689,27 +717,48 @@
 									{date(draftSource.start_ms)} – {date(draftSource.end_ms)}
 								</dd>
 							</div>
-							<div>
-								<dt class="bb-subtle text-xs">{m.bt_strategy_version()}</dt>
-								<dd class="break-all">{researchEvidence(draftSource.strategy_version) || '-'}</dd>
-							</div>
-							<div>
-								<dt class="bb-subtle text-xs">{m.bt_data_source()}</dt>
-								<dd class="break-all">{researchEvidence(draftSource.data_source) || '-'}</dd>
-							</div>
-							{#if draftSource.config_fingerprint}
-								<div>
-									<dt class="bb-subtle text-xs">{m.research_config_hash()}</dt>
-									<dd class="break-all font-mono text-xs">{draftSource.config_fingerprint}</dd>
-								</div>
-							{/if}
-							{#if draftSource.input_fingerprint}
-								<div>
-									<dt class="bb-subtle text-xs">{m.research_input_hash()}</dt>
-									<dd class="break-all font-mono text-xs">{draftSource.input_fingerprint}</dd>
-								</div>
-							{/if}
 						</dl>
+						<details class="text-[0.8125rem]">
+							<summary class="bb-muted cursor-pointer text-xs">{m.opt_provenance_fp()}</summary>
+							<dl class="mt-2 grid grid-cols-1 gap-2">
+								<div>
+									<dt class="bb-subtle text-xs">{m.bt_strategy_version()}</dt>
+									<dd class="break-all">{researchEvidence(draftSource.strategy_version) || '-'}</dd>
+								</div>
+								<div>
+									<dt class="bb-subtle text-xs">{m.bt_data_source()}</dt>
+									<dd class="break-all">{researchEvidence(draftSource.data_source) || '-'}</dd>
+								</div>
+								{#if draftSource.config_fingerprint}
+									<div>
+										<dt class="bb-subtle text-xs">{m.research_config_hash()}</dt>
+										<dd class="flex items-center gap-1">
+											<Trunc
+												text={draftSource.config_fingerprint}
+												mono
+												copy
+												max="14rem"
+												class="text-xs"
+											/>
+										</dd>
+									</div>
+								{/if}
+								{#if draftSource.input_fingerprint}
+									<div>
+										<dt class="bb-subtle text-xs">{m.research_input_hash()}</dt>
+										<dd class="flex items-center gap-1">
+											<Trunc
+												text={draftSource.input_fingerprint}
+												mono
+												copy
+												max="14rem"
+												class="text-xs"
+											/>
+										</dd>
+									</div>
+								{/if}
+							</dl>
+						</details>
 					</section>
 				{/if}
 				<details class="border-t border-base-300 pt-3" open={draftRequest !== null}>
@@ -723,7 +772,9 @@
 					></textarea>
 				</details>
 				{#if error}<p role="alert" class="break-words text-xs text-error">{error}</p>{/if}
-				<div class="flex justify-end border-t border-base-300 pt-3">
+				<div
+					class="sticky bottom-0 -mx-4 flex justify-end border-t border-base-300 bg-base-100 px-4 py-3"
+				>
 					<button
 						class="btn btn-sm btn-primary"
 						type="submit"
@@ -850,236 +901,6 @@
 					</Panel>
 				{/if}
 
-				{#if result.windows.length}
-					<Panel title={m.opt_windows()} count={result.windows.length} flush>
-						{#snippet actions()}
-							<span class="bb-muted text-xs"
-								>{m.u5_provenance_source()} <code>windows.jsonl</code></span
-							>
-						{/snippet}
-						<table class="table table-sm">
-							<thead
-								><tr
-									><th>{m.opt_training()}</th><th>{m.opt_testing()}</th><th>{m.opt_selected()}</th
-									><th class="num">{m.opt_test_orders()}</th><th>{m.opt_cumulative()}</th></tr
-								></thead
-							>
-							<tbody>
-								{#each result.windows as window (window.train_end_ms)}
-									<tr>
-										<td class="whitespace-nowrap"
-											><button
-												class="link link-primary text-left"
-												onclick={() => {
-													windowStart = String(window.train_start_ms);
-													resetFilters();
-												}}
-											>
-												{date(window.train_start_ms)}<br />{date(window.train_end_ms)}
-											</button></td
-										>
-										<td class="whitespace-nowrap"
-											>{date(window.train_end_ms)}<br />{date(window.test_end_ms)}</td
-										>
-										<td>
-											{#each Object.entries(window.policies ?? {}) as [name, entries] (name)}
-												<div class="min-w-36">
-													<span class="font-medium">{name}</span><br />{params(entries)}
-												</div>
-											{:else}<span class="bb-muted">{m.opt_skipped()}</span>{/each}
-										</td>
-										<td class="num">{window.cumulative ? window.test_orders : '-'}</td>
-										<td
-											>{#if window.cumulative}{@render metricSummary(
-													window.cumulative
-												)}{:else}-{/if}</td
-										>
-									</tr>
-								{/each}
-							</tbody>
-						</table>
-					</Panel>
-				{/if}
-
-				<Panel title={m.opt_trials()} count={result.trials.length} flush>
-					{#snippet actions()}
-						{#if result?.trials.length}
-							<select
-								class="select select-sm w-44"
-								aria-label={m.opt_group()}
-								bind:value={group}
-								onchange={resetFilters}
-							>
-								<option value="">{m.opt_group()}: {m.opt_all()}</option
-								>{#each groups as name (name)}<option value={name}>{name}</option>{/each}
-							</select>
-							{#if windows.length > 1}
-								<select
-									class="select select-sm w-52"
-									aria-label={m.opt_window()}
-									bind:value={windowStart}
-									onchange={resetFilters}
-								>
-									<option value="">{m.opt_window()}: {m.opt_all()}</option
-									>{#each windows as ms (ms)}<option value={String(ms)}>{date(ms)}</option>{/each}
-								</select>
-							{/if}
-							<select
-								class="select select-sm w-36"
-								aria-label={m.opt_status()}
-								bind:value={status}
-								onchange={() => (page = 0)}
-							>
-								<option value="">{m.opt_status()}: {m.opt_all()}</option>
-								{#each ['ok', 'failed', 'insufficient'] as state (state)}<option value={state}
-										>{trialStatus(state as Trial['status'])}</option
-									>{/each}
-							</select>
-						{/if}
-					{/snippet}
-					{#if result.trials.length}
-						<table class="table table-sm">
-							<thead
-								><tr
-									><th>ID</th><th>{m.opt_parameters()}</th><th>{m.opt_status()}</th>
-									{@render sortHead('score', m.opt_score())}
-									{#each metrics as key (key)}{@render sortHead(key, metricLabels[key]())}{/each}
-								</tr></thead
-							>
-							<tbody>
-								{#each filtered.slice(page * pageSize, (page + 1) * pageSize) as trial (trial.id)}
-									{@const top = bestIDs.has(trial.id)}
-									<tr
-										class="cursor-pointer"
-										class:font-semibold={top}
-										onclick={(event) => openRow(event, trial)}
-									>
-										<td class="whitespace-nowrap">
-											{#if trial.status === 'failed'}
-												<button
-													class="link link-primary font-mono"
-													title={trial.group}
-													onclick={() => void openTrial(trial)}>{trial.id}</button
-												>
-											{:else}
-												<a
-													class="link link-primary font-mono"
-													title={trial.group}
-													href={trialHref(trial)}>{trial.id}</a
-												>
-											{/if}
-											{#if top}<span
-													class="badge badge-sm badge-soft badge-primary ml-1.5 font-medium"
-													>{m.dr_opt_best()}</span
-												>{/if}
-										</td>
-										<td class="min-w-40">{params(trial.params)}</td>
-										<td
-											class="whitespace-nowrap"
-											class:text-error={trial.status === 'failed'}
-											class:bb-muted={trial.status === 'insufficient'}
-											>{trialStatus(trial.status)}</td
-										>
-										<td class="num">{number(trial.score)}</td>
-										{#each metrics as key (key)}
-											<td
-												class="num"
-												class:up={key === 'return' && (trial.metrics?.return ?? 0) > 0}
-												class:down={key === 'return' && (trial.metrics?.return ?? 0) < 0}
-												>{number(trial.metrics?.[key])}</td
-											>
-										{/each}
-									</tr>
-								{:else}<tr
-										><td colspan="8" class="bb-muted py-6 text-center">{m.dr_opt_filter_empty()}</td
-										></tr
-									>{/each}
-							</tbody>
-						</table>
-						{#if filtered.length > pageSize}
-							<div
-								class="flex items-center justify-end gap-3 border-t border-base-300 px-3 py-2 text-[0.8125rem]"
-							>
-								<span class="tabular-nums"
-									>{page + 1} / {Math.ceil(filtered.length / pageSize)}</span
-								>
-								<button class="btn btn-sm btn-ghost" disabled={page === 0} onclick={() => page--}
-									>{m.opt_previous()}</button
-								>
-								<button
-									class="btn btn-sm btn-ghost"
-									disabled={(page + 1) * pageSize >= filtered.length}
-									onclick={() => page++}>{m.opt_next()}</button
-								>
-							</div>
-						{/if}
-					{:else if result.task.status <= 2}
-						<p class="bb-muted flex items-center gap-2 p-4 text-sm" role="status">
-							<span class="loading loading-spinner loading-xs"></span>{taskStatus(
-								result.task.status
-							)}
-						</p>
-					{:else}
-						<EmptyState icon="sliders" title={m.opt_no_trials()} />
-					{/if}
-				</Panel>
-
-				{#if selected}
-					<section
-						class="bb-panel"
-						aria-label={m.opt_trial_detail()}
-						tabindex="-1"
-						bind:this={detailElement}
-					>
-						<div class="bb-panel-head">
-							<h2 class="bb-panel-title">
-								{m.opt_trial_detail()}
-								<span class="ml-1 font-mono text-xs font-normal">{selected.id}</span>
-							</h2>
-							<span
-								class="badge badge-sm badge-soft"
-								class:badge-error={selected.status === 'failed'}
-								>{trialStatus(selected.status)}</span
-							>
-							{#if activeID}
-								<a
-									class="btn btn-sm"
-									href={localizeHref(`/backtest/new?${trialSearch(activeID, selected.id)}`)}
-									>{m.research_trial_new()}</a
-								>
-							{/if}
-							<button class="btn btn-sm btn-ghost" onclick={() => (selected = undefined)}
-								><Icon name="x" class="size-4" />{m.opt_close()}</button
-							>
-						</div>
-						<div class="bb-panel-body space-y-3 text-sm">
-							<p class="bb-muted">{selected.group}</p>
-							<RunProvenance source={m.u5_provenance_trial_row()} {...selectedWindows} />
-							<p class="break-words tabular-nums">{params(selected.params)}</p>
-							{#if selected.metrics}{@render metricSummary(selected.metrics)}{/if}
-							{#if selected.error}<p class="break-words text-error">{selected.error}</p>{/if}
-							{#if detailError}<p role="alert" class="text-error">{detailError}</p>{/if}
-							{#if detail}
-								<details>
-									<summary class="cursor-pointer"
-										>{m.opt_details()} · {m.u5_provenance_trial_detail()}</summary
-									>
-									<pre
-										class="mt-2 max-h-96 overflow-auto rounded bg-base-200 p-3 text-xs">{JSON.stringify(
-											detail,
-											null,
-											2
-										)}</pre>
-								</details>
-							{:else if !detailError && selected.status !== 'failed'}
-								<p class="bb-muted flex items-center gap-2" role="status">
-									<span class="loading loading-spinner loading-xs"></span>{m.opt_loading()}
-								</p>
-							{/if}
-						</div>
-					</section>
-				{/if}
-
 				{#if result.trials.length}
 					<Panel title={m.opt_heatmap()}>
 						{#snippet actions()}
@@ -1143,6 +964,17 @@
 									</label>
 								{/each}
 							</div>
+							{#if Number.isFinite(heatRange.min)}
+								<div class="bb-muted mb-2 flex items-center gap-2 text-xs tabular-nums">
+									<span>{number(heatRange.min)}</span>
+									<span
+										class="h-2 w-40 rounded"
+										style="background: {heatLegend}; border: 1px solid var(--color-base-300)"
+										aria-hidden="true"
+									></span>
+									<span>{number(heatRange.max)}</span>
+								</div>
+							{/if}
 							<ul class="bb-muted mb-2 flex flex-wrap gap-x-4 gap-y-1 text-xs">
 								<li class="flex items-center gap-1">
 									<span class="bb-subtle">-</span>{m.opt_missing()}
@@ -1240,6 +1072,251 @@
 							</div>
 						{:else}<p class="bb-muted text-sm">{m.opt_heat_axes()}</p>{/if}
 					</Panel>
+				{/if}
+
+				{#if result.windows.length}
+					<Panel title={m.opt_windows()} count={result.windows.length} flush>
+						<table class="table table-sm table-pin-rows">
+							<thead>
+								<tr>
+									<th>{m.opt_training()}</th><th>{m.opt_testing()}</th><th>{m.opt_selected()}</th>
+									<th class="num">{m.opt_test_orders()}</th>
+									{#each metrics as key (key)}<th class="num">{metricLabels[key]()}</th>{/each}
+								</tr>
+							</thead>
+							<tbody>
+								{#each result.windows as window (window.train_end_ms)}
+									<tr>
+										<td class="whitespace-nowrap">
+											<button
+												class="link link-primary text-left"
+												onclick={() => {
+													windowStart = String(window.train_start_ms);
+													resetFilters();
+												}}
+											>
+												{date(window.train_start_ms)} → {date(window.train_end_ms)}
+											</button>
+										</td>
+										<td class="whitespace-nowrap"
+											>{date(window.train_end_ms)} → {date(window.test_end_ms)}</td
+										>
+										<td class="max-w-80">
+											{#each Object.entries(window.policies ?? {}) as [name, entries] (name)}
+												<div class="truncate" title="{name} {params(entries)}">
+													<span class="font-medium">{name}</span>
+													<span class="font-mono text-xs">{params(entries)}</span>
+												</div>
+											{:else}<span class="bb-muted">{m.opt_skipped()}</span>{/each}
+										</td>
+										<td class="num">{window.cumulative ? window.test_orders : '-'}</td>
+										{#each metrics as key (key)}
+											{@const v = window.cumulative?.[key]}
+											<td
+												class="num"
+												class:up={key === 'return' && (v ?? 0) > 0}
+												class:down={key === 'return' && (v ?? 0) < 0}>{number(v)}</td
+											>
+										{/each}
+									</tr>
+								{/each}
+							</tbody>
+						</table>
+					</Panel>
+				{/if}
+
+				<Panel title={m.opt_trials()} count={result.trials.length} flush>
+					{#snippet actions()}
+						{#if result?.trials.length}
+							<select
+								class="select select-sm w-44"
+								aria-label={m.opt_group()}
+								bind:value={group}
+								onchange={resetFilters}
+							>
+								<option value="">{m.opt_group()}: {m.opt_all()}</option
+								>{#each groups as name (name)}<option value={name}>{name}</option>{/each}
+							</select>
+							{#if windows.length > 1}
+								<select
+									class="select select-sm w-52"
+									aria-label={m.opt_window()}
+									bind:value={windowStart}
+									onchange={resetFilters}
+								>
+									<option value="">{m.opt_window()}: {m.opt_all()}</option
+									>{#each windows as ms (ms)}<option value={String(ms)}>{date(ms)}</option>{/each}
+								</select>
+							{/if}
+							<select
+								class="select select-sm w-36"
+								aria-label={m.opt_status()}
+								bind:value={status}
+								onchange={() => (page = 0)}
+							>
+								<option value="">{m.opt_status()}: {m.opt_all()}</option>
+								{#each ['ok', 'failed', 'insufficient'] as state (state)}<option value={state}
+										>{trialStatus(state as Trial['status'])}</option
+									>{/each}
+							</select>
+						{/if}
+					{/snippet}
+					{#if result.trials.length}
+						<table class="table table-sm table-pin-rows">
+							<thead
+								><tr
+									><th>{m.opt_trial_id()}</th><th>{m.opt_parameters()}</th><th>{m.opt_status()}</th>
+									{@render sortHead('score', m.opt_score())}
+									{#each metrics as key (key)}{@render sortHead(key, metricLabels[key]())}{/each}
+								</tr></thead
+							>
+							<tbody>
+								{#each filtered.slice(page * pageSize, (page + 1) * pageSize) as trial (trial.id)}
+									{@const top = bestIDs.has(trial.id)}
+									<tr
+										class="cursor-pointer"
+										class:font-semibold={top}
+										onclick={(event) => openRow(event, trial)}
+									>
+										<td class="max-w-40 whitespace-nowrap">
+											{#if trial.status === 'failed'}
+												<button
+													class="link link-primary font-mono"
+													title={trial.group}
+													onclick={() => void openTrial(trial)}>{trial.id}</button
+												>
+											{:else}
+												<a
+													class="link link-primary font-mono"
+													title={trial.group}
+													href={trialHref(trial)}>{trial.id}</a
+												>
+											{/if}
+											{#if top}<span
+													class="badge badge-sm badge-soft badge-primary ml-1.5 font-medium"
+													>{m.dr_opt_best()}</span
+												>{/if}
+										</td>
+										<td class="max-w-80 min-w-40">
+											<span class="block truncate font-mono text-xs" title={params(trial.params)}
+												>{params(trial.params)}</span
+											>
+										</td>
+										<td
+											class="whitespace-nowrap"
+											class:text-error={trial.status === 'failed'}
+											class:bb-muted={trial.status === 'insufficient'}
+											>{trialStatus(trial.status)}</td
+										>
+										<td class="num">{number(trial.score)}</td>
+										{#each metrics as key (key)}
+											<td
+												class="num"
+												class:up={key === 'return' && (trial.metrics?.return ?? 0) > 0}
+												class:down={key === 'return' && (trial.metrics?.return ?? 0) < 0}
+												>{number(trial.metrics?.[key])}</td
+											>
+										{/each}
+									</tr>
+								{:else}<tr
+										><td colspan={metrics.length + 4} class="bb-muted py-6 text-center"
+											>{m.dr_opt_filter_empty()}</td
+										></tr
+									>{/each}
+							</tbody>
+						</table>
+						{#if filtered.length > 0}
+							<div
+								class="flex items-center justify-end gap-3 border-t border-base-300 px-3 py-2 text-[0.8125rem]"
+							>
+								<span class="bb-muted mr-auto tabular-nums"
+									>{m.opt_trials_range({
+										from: page * pageSize + 1,
+										to: Math.min((page + 1) * pageSize, filtered.length),
+										total: filtered.length
+									})}</span
+								>
+								{#if filtered.length > pageSize}
+									<span class="tabular-nums"
+										>{page + 1} / {Math.ceil(filtered.length / pageSize)}</span
+									>
+									<button class="btn btn-sm btn-ghost" disabled={page === 0} onclick={() => page--}
+										>{m.opt_previous()}</button
+									>
+									<button
+										class="btn btn-sm btn-ghost"
+										disabled={(page + 1) * pageSize >= filtered.length}
+										onclick={() => page++}>{m.opt_next()}</button
+									>
+								{/if}
+							</div>
+						{/if}
+					{:else if result.task.status <= 2}
+						<p class="bb-muted flex items-center gap-2 p-4 text-sm" role="status">
+							<span class="loading loading-spinner loading-xs"></span>{taskStatus(
+								result.task.status
+							)}
+						</p>
+					{:else}
+						<EmptyState icon="sliders" title={m.opt_no_trials()} />
+					{/if}
+				</Panel>
+
+				{#if selected}
+					<section
+						class="bb-panel"
+						aria-label={m.opt_trial_detail()}
+						tabindex="-1"
+						bind:this={detailElement}
+					>
+						<div class="bb-panel-head">
+							<h2 class="bb-panel-title">
+								{m.opt_trial_detail()}
+								<span class="ml-1 font-mono text-xs font-normal">{selected.id}</span>
+							</h2>
+							<span
+								class="badge badge-sm badge-soft"
+								class:badge-error={selected.status === 'failed'}
+								>{trialStatus(selected.status)}</span
+							>
+							{#if activeID}
+								<a
+									class="btn btn-sm"
+									href={localizeHref(`/backtest/new?${trialSearch(activeID, selected.id)}`)}
+									>{m.research_trial_new()}</a
+								>
+							{/if}
+							<button class="btn btn-sm btn-ghost" onclick={() => (selected = undefined)}
+								><Icon name="x" class="size-4" />{m.opt_close()}</button
+							>
+						</div>
+						<div class="bb-panel-body space-y-3 text-sm">
+							<p class="bb-muted">{selected.group}</p>
+							<RunProvenance source={m.u5_provenance_trial_row()} {...selectedWindows} />
+							<p class="break-words tabular-nums">{params(selected.params)}</p>
+							{#if selected.metrics}{@render metricSummary(selected.metrics)}{/if}
+							{#if selected.error}<p class="break-words text-error">{selected.error}</p>{/if}
+							{#if detailError}<p role="alert" class="text-error">{detailError}</p>{/if}
+							{#if detail}
+								<details>
+									<summary class="cursor-pointer"
+										>{m.opt_details()} · {m.u5_provenance_trial_detail()}</summary
+									>
+									<CopyButton text={() => JSON.stringify(detail, null, 2)} size="xs" class="mt-1" />
+									<pre
+										class="mt-2 max-h-96 overflow-auto rounded bg-base-200 p-3 text-xs">{JSON.stringify(
+											detail,
+											null,
+											2
+										)}</pre>
+								</details>
+							{:else if !detailError && selected.status !== 'failed'}
+								<p class="bb-muted flex items-center gap-2" role="status">
+									<span class="loading loading-spinner loading-xs"></span>{m.opt_loading()}
+								</p>
+							{/if}
+						</div>
+					</section>
 				{/if}
 			{/if}
 		</div>

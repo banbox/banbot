@@ -11,6 +11,7 @@
 	import { alerts } from '$lib/stores/alerts';
 	import { modals } from '$lib/stores/modals';
 	import CodeMirror from '$lib/dev/CodeMirror.svelte';
+	import { clickCompile } from '$lib/dev/common';
 	import { site } from '$lib/stores/site';
 	import { localizeHref } from '$lib/paraglide/runtime';
 	import { safeStrategyPath } from '../../../lib/palette/results';
@@ -442,6 +443,11 @@
 		}
 	}
 
+	function retrySave() {
+		const tab = $tabs.find((tab) => tab.path === activePath);
+		if (tab) onTextChange(tab.content, tab.path);
+	}
+
 	function closeTab(idx: number, event: MouseEvent) {
 		event.stopPropagation();
 		editor?.flushChanges();
@@ -504,6 +510,9 @@
 						>
 					{:else if saveState === 'failed'}
 						<Icon name="alert" class="size-3.5" /><span>{m.dev_strat_save_failed()}</span>
+						<button type="button" class="btn btn-ghost btn-xs" onclick={retrySave}
+							>{m.u5_factor_retry()}</button
+						>
 					{:else}
 						<span class="max-sm:hidden">{m.dev_strat_autosave()}</span>
 					{/if}
@@ -513,9 +522,15 @@
 			{/if}
 		</div>
 		{#if needBuild}
-			<span class="badge badge-soft badge-warning badge-sm shrink-0 max-sm:hidden"
-				>{m.dev_strat_need_build()}</span
+			<button
+				type="button"
+				class="badge badge-soft badge-warning badge-sm shrink-0 cursor-pointer"
+				title={m.dev_strat_need_build()}
+				onclick={() => void clickCompile()}
 			>
+				<span class="max-sm:sr-only">{m.dev_strat_need_build()}</span>
+				<span class="size-1.5 rounded-full bg-warning sm:hidden" aria-hidden="true"></span>
+			</button>
 		{/if}
 		<a class="btn btn-sm" href={localizeHref('/backtest/new')}>
 			<span>{m.dev_strat_go_backtest()}</span><Icon name="arrow-right" class="size-4" />
@@ -528,14 +543,14 @@
 			id="strategy-tree"
 			aria-label={m.dev_strat_files()}
 			class:hidden={!showTree}
-			class="flex w-64 shrink-0 flex-col border-r border-base-300 bg-base-100 max-md:absolute max-md:inset-0 max-md:z-10 max-md:w-auto max-md:border-r-0"
+			class="flex w-64 shrink-0 flex-col lg:w-72 xl:w-80 border-r border-base-300 bg-base-100 max-md:absolute max-md:inset-0 max-md:z-10 max-md:w-auto max-md:border-r-0"
 		>
 			<div class="flex shrink-0 items-center gap-1 border-b border-base-300 p-2">
 				<label class="input input-sm flex min-w-0 flex-1 items-center gap-1.5">
 					<Icon name="search" class="size-3.5 shrink-0 bb-subtle" />
 					<input
 						type="search"
-						id="search"
+						id="strategy-search"
 						class="min-w-0 grow"
 						placeholder={m.dev_strat_search_files()}
 						aria-label={m.dev_strat_search_files()}

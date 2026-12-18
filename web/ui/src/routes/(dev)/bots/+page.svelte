@@ -6,7 +6,7 @@
 	import { localizeHref } from '$lib/paraglide/runtime';
 	import Icon from '$lib/Icon.svelte';
 	import Modal from '$lib/kline/Modal.svelte';
-	import { EmptyState, PageHeader, Panel } from '$lib/ui';
+	import { EmptyState, EnvBadge, PageHeader, Panel, Trunc } from '$lib/ui';
 	import ConnectBot from '$lib/dash/ConnectBot.svelte';
 	import ExportPackage from '$lib/dash/ExportPackage.svelte';
 	import { probeBot, type BotLink } from '$lib/dash/connect-net';
@@ -22,7 +22,7 @@
 	let showExport = $state(false);
 	let reloginTicket = $state<BotTicket | null>(null);
 	let showRelogin = $state(false);
-	let links = $state<Record<string, { link: Link; running?: boolean }>>({});
+	let links = $state<Record<string, { link: Link; running?: boolean; at?: number }>>({});
 	let lastProbe = 0;
 
 	const keyOf = (t: { url: string; user_name: string }) => `${t.url}|${t.user_name}`;
@@ -44,7 +44,7 @@
 	async function probeOne(t: BotTicket) {
 		if (t.needs_login) return;
 		const result = await probeBot(t);
-		links[keyOf(t)] = result;
+		links[keyOf(t)] = { ...result, at: Date.now() };
 		if (result.link === 'relogin') setNeedsLogin(t, true);
 	}
 
@@ -103,14 +103,9 @@
 		delete links[keyOf(t)];
 	}
 
-	function envLabel(env: string | undefined): string {
-		return env === 'dry_run'
-			? m.env_dry_run()
-			: env === 'prod'
-				? m.env_prod()
-				: env === 'test'
-					? m.env_test()
-					: (env ?? '');
+	function probedAt(t: BotTicket): string | undefined {
+		const at = links[keyOf(t)]?.at;
+		return at ? new Date(at).toLocaleTimeString() : undefined;
 	}
 	const statusText: Record<Link, () => string> = {
 		checking: m.lb_status_checking,
@@ -127,7 +122,7 @@
 </script>
 
 <div class="bb-page">
-	<PageHeader title={m.lb_bots_title()} description={m.lb_bots_desc()}>
+	<PageHeader title={m.lb_bots_title()} description={m.lb_bots_desc_short()}>
 		{#snippet actions()}
 			<button type="button" class="btn btn-sm" onclick={() => (showExport = true)}>
 				<Icon name="download" class="size-4" />{m.lb_export_title()}
@@ -143,7 +138,12 @@
 	</PageHeader>
 
 	{#if $save.tickets.length > 0}
-		<Panel title={m.lb_bots_panel()} count={$save.tickets.length} flush>
+		<Panel
+			title={m.lb_bots_panel()}
+			count={$save.tickets.length}
+			hint={m.lb_bots_poll_note()}
+			flush
+		>
 			<table class="table table-sm">
 				<thead>
 					<tr>
@@ -165,17 +165,13 @@
 									{m.username()}: {ticket.user_name || '-'}
 								</div>
 								<div class="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 md:hidden">
-									<span class="font-mono text-xs bb-muted wrap-anywhere">{ticket.url}</span>
-									{#if ticket.env}<span
-											class="badge badge-soft badge-sm {ticket.env === 'dry_run'
-												? ''
-												: 'badge-warning'}">{envLabel(ticket.env)}</span
-										>{/if}
+									<Trunc text={ticket.url} mono copy max="14rem" class="text-xs bb-muted" />
+									{#if ticket.env}<EnvBadge env={ticket.env} compact />{/if}
 								</div>
 							</td>
-							<td class="font-mono text-xs bb-muted wrap-anywhere min-w-44 max-md:hidden"
-								>{ticket.url}</td
-							>
+							<td class="max-md:hidden">
+								<Trunc text={ticket.url} mono copy max="18rem" class="text-xs bb-muted" />
+							</td>
 							<td class="text-[0.8125rem] max-md:hidden">
 								{#each Object.entries(ticket.accounts ?? {}) as [name, role] (name)}
 									<div class="whitespace-nowrap">
@@ -184,18 +180,13 @@
 								{:else}-{/each}
 							</td>
 							<td class="max-md:hidden">
-								{#if ticket.env}
-									<span
-										class="badge badge-soft badge-sm {ticket.env === 'dry_run'
-											? ''
-											: 'badge-warning'}">{envLabel(ticket.env)}</span
-									>
-								{:else}-{/if}
+								{#if ticket.env}<EnvBadge env={ticket.env} />{:else}-{/if}
 							</td>
 							<td>
 								<span
 									class="badge badge-soft badge-sm whitespace-nowrap {statusClass[link]}"
 									role="status"
+									title={probedAt(ticket) ? `${m.lb_last_probe()} ${probedAt(ticket)}` : undefined}
 								>
 									{#if link === 'checking'}<span
 											class="loading loading-spinner loading-xs"
@@ -235,9 +226,6 @@
 					{/each}
 				</tbody>
 			</table>
-			{#snippet footer()}
-				<p class="mr-auto text-xs bb-subtle">{m.lb_bots_poll_note()}</p>
-			{/snippet}
 		</Panel>
 	{:else}
 		<Panel>

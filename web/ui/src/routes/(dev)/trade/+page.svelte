@@ -7,7 +7,7 @@
 	import PrefillNote from '$lib/agent/PrefillNote.svelte';
 	import { page } from '$app/state';
 	import * as m from '../../../lib/paraglide/messages.js';
-	import { fmtTime } from '$lib/dateutil';
+	import { fmtTime, formatLogTimes } from '$lib/dateutil';
 	import { displayTimezone } from '$lib/stores/timezone';
 	import { getLocale, localizeHref } from '$lib/paraglide/runtime.js';
 	import { getApi, postApi, type ApiResult } from '$lib/netio';
@@ -15,7 +15,7 @@
 	import type { BtTask } from '$lib/dev/types';
 	import Icon from '$lib/Icon.svelte';
 	import ExportPackage from '$lib/dash/ExportPackage.svelte';
-	import { PageHeader, EmptyState } from '$lib/ui';
+	import { PageHeader, EmptyState, Disclosure } from '$lib/ui';
 	import { modals } from '$lib/stores/modals';
 	import {
 		canStop,
@@ -500,6 +500,13 @@
 	const runLive = $derived(!!run && run.status === 'running' && !!dashHref);
 	const primary = $derived(!preview ? 'preview' : canStart ? 'start' : runLive ? 'dash' : '');
 
+	function tallyCounts(items: Check[]) {
+		const count = (status: Check['status']) =>
+			items.filter((item) => item.status === status).length;
+		return { pass: count('pass'), warn: count('warn'), fail: count('fail') };
+	}
+	const severity: Record<Check['status'], number> = { fail: 0, warn: 1, pass: 2 };
+
 	function tally(items: Check[]) {
 		const count = (status: Check['status']) =>
 			items.filter((item) => item.status === status).length;
@@ -537,9 +544,24 @@
 
 <svelte:head><title>{m.deploy_title()} · Banbot</title></svelte:head>
 
+{#snippet tallyBadges(items: Check[])}
+	{@const t = tallyCounts(items)}
+	<span class="flex flex-wrap gap-1" title={tally(items)}>
+		{#if t.fail}<span class="badge badge-sm badge-soft badge-error num"
+				>{t.fail} {checkLabels.fail()}</span
+			>{/if}
+		{#if t.warn}<span class="badge badge-sm badge-soft badge-warning num"
+				>{t.warn} {checkLabels.warn()}</span
+			>{/if}
+		{#if !t.fail && !t.warn}<span class="badge badge-sm badge-soft badge-success"
+				>{checkLabels.pass()}</span
+			>{/if}
+	</span>
+{/snippet}
+
 {#snippet checks(items: Check[])}
 	<ul class="divide-y divide-base-300">
-		{#each items as check, _i (_i)}
+		{#each items.toSorted((a, b) => severity[a.status] - severity[b.status]) as check, _i (_i)}
 			<li
 				class="grid grid-cols-[4.5rem_minmax(0,1fr)_auto] items-center gap-3 px-4 py-2 text-[0.8125rem]"
 			>
@@ -576,7 +598,7 @@
 	</p>
 {/snippet}
 
-<div class="bb-page bb-page-mid">
+<div class="bb-page">
 	<PageHeader title={m.deploy_title()} description={m.dev_deploy_desc()}>
 		{#snippet actions()}
 			<a class="btn btn-sm" href={localizeHref('/bots')}>
@@ -623,7 +645,7 @@
 		{/if}
 	</dl>
 
-	<div class="grid items-start gap-4 lg:grid-cols-[minmax(0,5fr)_minmax(0,4fr)]">
+	<div class="grid items-start gap-4 lg:grid-cols-[minmax(0,5fr)_minmax(24rem,4fr)]">
 		<div class="flex min-w-0 flex-col gap-4">
 			<!-- 1 选择策略与配置 -->
 			<section class="bb-panel" aria-labelledby="paper-title">
@@ -917,7 +939,7 @@
 					<h2 id="preview-title" class="bb-panel-title">
 						<span class="deploy-no">2</span>{m.dev_deploy_step_check()}
 					</h2>
-					{#if preview}<span class="text-xs bb-muted">{tally(preview.checks)}</span>{/if}
+					{#if preview}{@render tallyBadges(preview.checks)}{/if}
 				</div>
 				{#if preview}
 					{#if preview.markets?.length > 1}
@@ -995,13 +1017,16 @@
 			</section>
 
 			<!-- 实盘配置预览：只读 -->
-			<section class="bb-panel" aria-labelledby="live-title" aria-busy={workingLive}>
-				<div class="bb-panel-head">
-					<h2 id="live-title" class="bb-panel-title">{m.deploy_live()}</h2>
-					{#if liveResult}<span class="text-xs bb-muted">{tally(liveResult.checks)}</span>{/if}
-				</div>
+			<Disclosure
+				variant="panel"
+				title={m.deploy_live()}
+				open={!!liveResult}
+				hint={m.dev_deploy_live_desc()}
+			>
+				{#snippet actions()}
+					{#if liveResult}{@render tallyBadges(liveResult.checks)}{/if}
+				{/snippet}
 				<div class="bb-panel-body flex flex-col gap-3">
-					<p class="max-w-[72ch] text-[0.8125rem] bb-muted">{m.dev_deploy_live_desc()}</p>
 					{#if options && !options.live_accounts.length}
 						<p class="text-[0.8125rem]">{m.deploy_no_live_accounts()}</p>
 					{:else if !preview}
@@ -1124,18 +1149,21 @@
 							<pre
 								class="max-h-64 overflow-auto rounded bg-base-200 p-3 text-xs"
 								tabindex="0"
-								aria-label={m.deploy_config_diff()}>{liveResult.diff}</pre>
+								aria-label={m.deploy_config_diff()}>{#each liveResult.diff.split('\n') as line, i (i)}<span
+										class:up={line.startsWith('+') && !line.startsWith('+++')}
+										class:down={line.startsWith('-') && !line.startsWith('---')}>{line + '\n'}</span
+									>{/each}</pre>
 						{:else}
 							<p class="text-[0.8125rem] bb-muted">{m.deploy_no_diff()}</p>
 						{/if}
 					</div>
 				{/if}
-			</section>
+			</Disclosure>
 		</div>
 
 		<!-- 运行记录 -->
 		<section
-			class="bb-panel min-w-0 lg:sticky lg:top-[calc(var(--bb-topbar-h)+3.75rem)]"
+			class="bb-panel min-w-0 lg:sticky lg:top-[calc(var(--bb-topbar-h)+3.75rem)] lg:max-h-[calc(100dvh-var(--bb-topbar-h)-5.5rem)] lg:overflow-auto"
 			aria-labelledby="runs-title"
 		>
 			<div class="bb-panel-head">
@@ -1249,9 +1277,9 @@
 						<h3 class="mb-1.5 text-sm font-semibold">{m.logs()}</h3>
 						{#if run.log}
 							<pre
-								class="max-h-80 overflow-auto rounded bg-base-200 p-3 text-xs leading-relaxed"
+								class="max-h-[40dvh] overflow-auto rounded bg-base-200 p-3 text-xs leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]"
 								tabindex="0"
-								aria-label={m.logs()}>{run.log}</pre>
+								aria-label={m.logs()}>{formatLogTimes(run.log, $displayTimezone)}</pre>
 						{:else}
 							<p class="text-[0.8125rem] bb-muted">{m.deploy_no_logs()}</p>
 						{/if}

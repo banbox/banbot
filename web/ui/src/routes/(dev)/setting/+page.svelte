@@ -163,8 +163,28 @@
 
 <svelte:head><title>{m.setting()} · Banbot</title></svelte:head>
 
-<div class="bb-page bb-page-narrow">
+<div class="bb-page {section === 'config' ? 'bb-page-mid' : 'bb-page-narrow'}">
 	<PageHeader title={m.setting()} description={m.dev_set_desc()}>
+		{#snippet actions()}
+			{#if section === 'config'}
+				<div class="join">
+					<button
+						type="button"
+						class="btn btn-sm join-item"
+						class:btn-active={configView === 'form'}
+						aria-pressed={configView === 'form'}
+						onclick={() => (configView = 'form')}>{m.setup_form()}</button
+					>
+					<button
+						type="button"
+						class="btn btn-sm join-item"
+						class:btn-active={configView === 'yaml'}
+						aria-pressed={configView === 'yaml'}
+						onclick={() => (configView = 'yaml')}>{m.setup_yaml()}</button
+					>
+				</div>
+			{/if}
+		{/snippet}
 		<div role="tablist" class="tabs tabs-border">
 			{#each tabs as tab (tab.key)}
 				<button
@@ -180,24 +200,6 @@
 	</PageHeader>
 
 	{#if section === 'config'}
-		<div class="bb-toolbar">
-			<div class="join">
-				<button
-					type="button"
-					class="btn btn-sm join-item"
-					class:btn-active={configView === 'form'}
-					aria-pressed={configView === 'form'}
-					onclick={() => (configView = 'form')}>{m.setup_form()}</button
-				>
-				<button
-					type="button"
-					class="btn btn-sm join-item"
-					class:btn-active={configView === 'yaml'}
-					aria-pressed={configView === 'yaml'}
-					onclick={() => (configView = 'yaml')}>{m.setup_yaml()}</button
-				>
-			</div>
-		</div>
 		{#if configView === 'form'}
 			<SetupForm />
 		{:else}
@@ -205,7 +207,9 @@
 		{/if}
 	{:else if section === 'build'}
 		<Panel title={m.dev_set_build_target()}>
-			<p class="mb-4 max-w-[72ch] text-[0.8125rem] bb-muted">{m.build_desc()}</p>
+			<p class="mb-4 line-clamp-2 text-[0.8125rem] bb-muted" title={m.build_desc()}>
+				{m.build_desc()}
+			</p>
 			{#if !buildEnvsLoaded}
 				<div class="grid gap-x-4 gap-y-3 sm:grid-cols-2" role="status" aria-label={m.loading()}>
 					<span class="skeleton h-8 w-full"></span><span class="skeleton h-8 w-full"></span>
@@ -280,11 +284,13 @@
 				</div>
 			{/if}
 		</Panel>
-		<p class="flex flex-wrap items-center gap-x-4 gap-y-1 text-[0.8125rem]">
-			<span class="bb-muted">{m.dev_next_step()}</span>
-			<a class="link link-primary" href={localizeHref('/trade')}>{m.deploy_title()}</a>
-			<a class="link link-primary" href={localizeHref('/tasks')}>{m.task_center()}</a>
-		</p>
+		{#if buildOk}
+			<p class="flex flex-wrap items-center gap-x-4 gap-y-1 text-[0.8125rem]">
+				<span class="bb-muted">{m.dev_next_step()}</span>
+				<a class="link link-primary" href={localizeHref('/trade')}>{m.deploy_title()}</a>
+				<a class="link link-primary" href={localizeHref('/tasks')}>{m.task_center()}</a>
+			</p>
+		{/if}
 	{:else}
 		<Panel title={m.dev_set_tab_interface()}>
 			<div class="grid gap-x-4 gap-y-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -321,7 +327,6 @@
 					</select>
 				</label>
 			</div>
-			<p class="mt-3 text-xs bb-subtle">{m.dev_set_interface_note()}</p>
 		</Panel>
 	{/if}
 </div>

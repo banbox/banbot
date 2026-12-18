@@ -106,8 +106,8 @@
 	</ul>
 {/snippet}
 
-<div class="bb-page bb-page-narrow">
-	<PageHeader title={m.nav_overview()} description={m.dev_home_desc()}>
+<div class="bb-page bb-page-mid">
+	<PageHeader title={m.nav_overview()}>
 		{#snippet meta()}
 			{#if status}
 				<span
@@ -134,9 +134,7 @@
 	{/if}
 
 	{#if continuation}
-		<div
-			class="flex flex-wrap items-center justify-between gap-2 rounded-md border border-base-300 px-4 py-2.5"
-		>
+		<div class="alert alert-soft flex-wrap justify-between" role="status">
 			<p class="text-sm font-medium">{m.onboarding_resume()}</p>
 			<a class="btn btn-primary btn-sm" href={localizeHref(onboardingTaskHref(continuation))}>
 				{continuation.kind === 'download' ? m.wp15_download_task() : m.backtest()} #{continuation.id}
@@ -145,158 +143,157 @@
 		</div>
 	{/if}
 
-	<Panel title={m.dev_home_readiness()} flush>
-		{#if probing || loading}
-			{@render skeletonRows(envChecks.length)}
-		{:else if failure}
-			<EmptyState
-				tone="error"
-				icon="alert"
-				title={failure === 'access' ? m.onboarding_access() : m.onboarding_unavailable()}
-			>
-				<a class="btn btn-sm" href={docsHref} target="_blank" rel="noreferrer">
-					{m.onboarding_install()}<Icon name="external" class="size-3.5" />
-				</a>
-				{#if failure === 'request'}
-					<a class="btn btn-sm" href={localizeHref('/setting')}>{m.onboarding_setup()}</a>
-				{/if}
-			</EmptyState>
-		{:else if status}
-			<ul class="divide-y divide-base-300">
-				{#each envChecks as name (name)}
-					<li class="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2.5">
-						<h3 class="text-sm font-medium">{checks[name]()}</h3>
-						{@render stateBadge(status[name])}
-						<div class="ml-auto flex flex-wrap items-center gap-x-4 gap-y-1 text-[0.8125rem]">
-							{#if name === 'data_dir'}
-								<a
-									class="link link-primary inline-flex items-center gap-1"
-									href={docsHref}
-									target="_blank"
-									rel="noreferrer"
+	<div class="grid gap-4 xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] xl:items-start">
+		<Panel title={m.dev_home_readiness()} flush>
+			{#if probing || loading}
+				{@render skeletonRows(envChecks.length)}
+			{:else if failure}
+				<EmptyState
+					tone="error"
+					icon="alert"
+					title={failure === 'access' ? m.onboarding_access() : m.onboarding_unavailable()}
+				>
+					<a class="btn btn-sm" href={docsHref} target="_blank" rel="noreferrer">
+						{m.onboarding_install()}<Icon name="external" class="size-3.5" />
+					</a>
+					{#if failure === 'request'}
+						<a class="btn btn-sm" href={localizeHref('/setting')}>{m.onboarding_setup()}</a>
+					{/if}
+				</EmptyState>
+			{:else if status}
+				<ul class="divide-y divide-base-300">
+					{#each envChecks as name (name)}
+						<li class="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2.5">
+							<h3 class="text-sm font-medium">{checks[name]()}</h3>
+							{@render stateBadge(status[name])}
+							<div class="ml-auto flex flex-wrap items-center gap-x-4 gap-y-1 text-[0.8125rem]">
+								{#if name === 'data_dir'}
+									<a class="btn btn-ghost btn-xs" href={docsHref} target="_blank" rel="noreferrer">
+										{m.onboarding_install()}<Icon name="external" class="size-3.5" />
+									</a>
+								{:else if name === 'database'}
+									<a class="btn btn-ghost btn-xs" href={localizeHref('/setting')}
+										>{m.onboarding_setup()}</a
+									>
+								{:else if !status.setupOnly && name === 'market_data'}
+									<a class="btn btn-ghost btn-xs" href={localizeHref('/data')}
+										>{m.onboarding_data_gaps()}</a
+									>
+								{/if}
+							</div>
+						</li>
+					{/each}
+				</ul>
+			{/if}
+		</Panel>
+
+		{#if !probing}
+			<Panel title={m.dev_home_pipeline()} flush>
+				<ol class="bb-chain divide-y divide-base-300">
+					<li>
+						<span class="bb-chain-no" aria-hidden="true">1</span>
+						<div class="bb-chain-main">
+							<h3>{m.strategy()}</h3>
+							{#if status}{@render stateBadge(status.strategy)}{/if}
+							<p title={m.dev_home_strategy_desc()}>{m.dev_home_strategy_desc()}</p>
+						</div>
+						<div class="bb-chain-links">
+							<a
+								class="btn btn-ghost btn-xs"
+								href="https://github.com/banbox/banstrats"
+								target="_blank"
+								rel="noreferrer"
+							>
+								{m.browse_example_strategy()}<Icon name="external" class="size-3.5" />
+							</a>
+							{#if research}
+								<a class="btn btn-ghost btn-xs" href={localizeHref('/setting?tab=build')}
+									>{m.build()}</a
 								>
-									{m.onboarding_install()}<Icon name="external" class="size-3.5" />
-								</a>
-							{:else if name === 'database'}
-								<a class="link link-primary" href={localizeHref('/setting')}
-									>{m.onboarding_setup()}</a
-								>
-							{:else if !status.setupOnly && name === 'market_data'}
-								<a class="link link-primary" href={localizeHref('/data')}
-									>{m.onboarding_data_gaps()}</a
-								>
+								<a class="btn btn-sm" href={localizeHref('/strategy')}>{m.dev_open_editor()}</a>
 							{/if}
 						</div>
 					</li>
-				{/each}
-			</ul>
-		{/if}
-	</Panel>
-
-	{#if !probing}
-		<Panel title={m.dev_home_pipeline()} flush>
-			<ol class="bb-chain divide-y divide-base-300">
-				<li>
-					<span class="bb-chain-no" aria-hidden="true">1</span>
-					<div class="bb-chain-main">
-						<h3>{m.strategy()}</h3>
-						{#if status}{@render stateBadge(status.strategy)}{/if}
-						<p>{m.dev_home_strategy_desc()}</p>
-					</div>
-					<div class="bb-chain-links">
-						<a
-							class="link link-primary inline-flex items-center gap-1"
-							href="https://github.com/banbox/banstrats"
-							target="_blank"
-							rel="noreferrer"
-						>
-							{m.browse_example_strategy()}<Icon name="external" class="size-3.5" />
-						</a>
-						{#if research}
-							<a class="link link-primary" href={localizeHref('/setting?tab=build')}>{m.build()}</a>
-							<a class="btn btn-sm" href={localizeHref('/strategy')}>{m.dev_open_editor()}</a>
-						{/if}
-					</div>
-				</li>
-				<li>
-					<span class="bb-chain-no" aria-hidden="true">2</span>
-					<div class="bb-chain-main">
-						<h3>{m.backtest()}</h3>
-						{#if status}{@render stateBadge(status.backtest)}{/if}
-						<p>
-							{m.dev_home_backtest_desc()}
+					<li>
+						<span class="bb-chain-no" aria-hidden="true">2</span>
+						<div class="bb-chain-main">
+							<h3>{m.backtest()}</h3>
+							{#if status}{@render stateBadge(status.backtest)}{/if}
 							{#if research && status?.latestBacktest}
 								<a
-									class="link link-primary ml-1"
+									class="link link-primary text-[0.8125rem] whitespace-nowrap"
 									href={localizeHref(onboardingTaskHref(status.latestBacktest))}
 								>
 									{m.dev_home_latest_backtest({ id: status.latestBacktest.id })}
 								</a>
 							{/if}
-						</p>
-					</div>
-					<div class="bb-chain-links">
-						{#if research}
-							{#if status && status.backtest !== 'ready' && status.strategy === 'ready'}
-								<a class="link link-primary" href={localizeHref('/setting#setup-group-starter')}
-									>{m.setup_first_strategy()}</a
+							<p title={m.dev_home_backtest_desc()}>{m.dev_home_backtest_desc()}</p>
+						</div>
+						<div class="bb-chain-links">
+							{#if research}
+								{#if status && status.backtest !== 'ready' && status.strategy === 'ready'}
+									<a
+										class="btn btn-ghost btn-xs"
+										href={localizeHref('/setting#setup-group-starter')}
+										>{m.setup_first_strategy()}</a
+									>
+								{/if}
+								<a class="btn btn-ghost btn-xs" href={localizeHref('/backtest')}
+									>{m.backtest_history()}</a
+								>
+								<a class="btn btn-sm" href={localizeHref('/backtest/new')}
+									>{m.onboarding_new_backtest()}</a
 								>
 							{/if}
-							<a class="link link-primary" href={localizeHref('/backtest')}
-								>{m.backtest_history()}</a
-							>
-							<a class="btn btn-sm" href={localizeHref('/backtest/new')}
-								>{m.onboarding_new_backtest()}</a
-							>
-						{/if}
-					</div>
-				</li>
-				<li>
-					<span class="bb-chain-no" aria-hidden="true">3</span>
-					<div class="bb-chain-main">
-						<h3>{m.optimize()}</h3>
-						<p>{m.dev_home_optimize_desc()}</p>
-					</div>
-					<div class="bb-chain-links">
-						{#if research}
-							<a class="btn btn-sm" href={localizeHref('/optimize')}>{m.opt_workbench()}</a>
-						{/if}
-					</div>
-				</li>
-				<li>
-					<span class="bb-chain-no" aria-hidden="true">4</span>
-					<div class="bb-chain-main">
-						<h3>{m.deploy_title()}</h3>
-						<p>{m.dev_home_deploy_desc()}</p>
-					</div>
-					<div class="bb-chain-links">
-						{#if research}
-							{#if status?.latestBacktest && status.backtest === 'ready'}
-								<a
-									class="link link-primary"
-									href={localizeHref(paperDeployHref(status.latestBacktest.id))}
-								>
-									{m.research_paper_preview()} #{status.latestBacktest.id}
-								</a>
+						</div>
+					</li>
+					<li>
+						<span class="bb-chain-no" aria-hidden="true">3</span>
+						<div class="bb-chain-main">
+							<h3>{m.optimize()}</h3>
+							<p title={m.dev_home_optimize_desc()}>{m.dev_home_optimize_desc()}</p>
+						</div>
+						<div class="bb-chain-links">
+							{#if research}
+								<a class="btn btn-sm" href={localizeHref('/optimize')}>{m.opt_workbench()}</a>
 							{/if}
-							<a class="link link-primary" href={localizeHref('/tasks')}>{m.task_center()}</a>
-							<a class="btn btn-sm" href={localizeHref('/trade')}>{m.dev_open_deploy()}</a>
-						{/if}
-					</div>
-				</li>
-				<li>
-					<span class="bb-chain-no" aria-hidden="true">5</span>
-					<div class="bb-chain-main">
-						<h3>{m.nav_live_dashboard()}</h3>
-						<p>{m.dev_home_dash_desc()}</p>
-					</div>
-					<div class="bb-chain-links">
-						<a class="btn btn-sm" href={localizeHref('/dash')}>{m.dev_open_dashboard()}</a>
-					</div>
-				</li>
-			</ol>
-		</Panel>
-	{/if}
+						</div>
+					</li>
+					<li>
+						<span class="bb-chain-no" aria-hidden="true">4</span>
+						<div class="bb-chain-main">
+							<h3>{m.deploy_title()}</h3>
+							<p title={m.dev_home_deploy_desc()}>{m.dev_home_deploy_desc()}</p>
+						</div>
+						<div class="bb-chain-links">
+							{#if research}
+								{#if status?.latestBacktest && status.backtest === 'ready'}
+									<a
+										class="btn btn-ghost btn-xs"
+										href={localizeHref(paperDeployHref(status.latestBacktest.id))}
+									>
+										{m.research_paper_preview()} #{status.latestBacktest.id}
+									</a>
+								{/if}
+								<a class="btn btn-ghost btn-xs" href={localizeHref('/tasks')}>{m.task_center()}</a>
+								<a class="btn btn-sm" href={localizeHref('/trade')}>{m.dev_open_deploy()}</a>
+							{/if}
+						</div>
+					</li>
+					<li>
+						<span class="bb-chain-no" aria-hidden="true">5</span>
+						<div class="bb-chain-main">
+							<h3>{m.nav_live_dashboard()}</h3>
+							<p title={m.dev_home_dash_desc()}>{m.dev_home_dash_desc()}</p>
+						</div>
+						<div class="bb-chain-links">
+							<a class="btn btn-sm" href={localizeHref('/dash')}>{m.dev_open_dashboard()}</a>
+						</div>
+					</li>
+				</ol>
+			</Panel>
+		{/if}
+	</div>
 </div>
 
 <style>
@@ -327,6 +324,9 @@
 		flex-basis: 100%;
 		font-size: 0.8125rem;
 		color: var(--bb-muted);
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
 	}
 	.bb-chain-links {
 		display: flex;
@@ -336,7 +336,7 @@
 		gap: 0.25rem 1rem;
 		font-size: 0.8125rem;
 	}
-	@media (max-width: 639px) {
+	@media (max-width: 767px) {
 		.bb-chain > li {
 			grid-template-columns: 1.5rem minmax(0, 1fr);
 			align-items: start;

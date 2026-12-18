@@ -24,7 +24,7 @@
 	import { agentContext, type SetAgentContext } from '$lib/agent/api';
 	import { pageDraft, pageSelection } from '$lib/agent/context';
 	import { registerFormPrefill } from '$lib/agent/uibus';
-	import { PageHeader, Panel, EmptyState } from '$lib/ui';
+	import { PageHeader, Panel, EmptyState, Notice, Tip } from '$lib/ui';
 
 	let config = $state('');
 	let inspected = $state<{ config: string; draft: Draft }>();
@@ -139,6 +139,16 @@
 		});
 	}
 
+	const fieldTips: Record<(typeof fieldKeys)[number], () => string> = {
+		definition: m.u5_factor_f_definition,
+		expressions: m.u5_factor_f_expressions,
+		'portfolio.builder': m.u5_factor_f_portfolio_builder,
+		'portfolio.mode': m.u5_factor_f_portfolio_mode,
+		'portfolio.k': m.u5_factor_f_portfolio_k,
+		'portfolio.long_notional': m.u5_factor_f_portfolio_long_notional,
+		'portfolio.short_notional': m.u5_factor_f_portfolio_short_notional
+	};
+
 	function importYaml(event: Event & { currentTarget: HTMLInputElement }) {
 		const file = event.currentTarget.files?.[0];
 		event.currentTarget.value = '';
@@ -166,11 +176,13 @@
 		{/snippet}
 	</PageHeader>
 
-	<div class="grid min-w-0 items-start gap-4 xl:grid-cols-[minmax(0,5fr)_minmax(0,6fr)]">
+	<div class="grid min-w-0 items-start gap-4 lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)]">
 		<div class="flex min-w-0 flex-col gap-4">
 			<section class="bb-panel" aria-labelledby="factor-config-heading">
 				<div class="bb-panel-head">
-					<h2 id="factor-config-heading" class="bb-panel-title">{m.u5_factor_config()}</h2>
+					<h2 id="factor-config-heading" class="bb-panel-title">
+						{m.u5_factor_config()}<Tip text={m.u5_factor_archive_hint()} class="ml-1" />
+					</h2>
 					<div class="bb-toolbar">
 						<button
 							class="btn btn-xs btn-ghost"
@@ -203,8 +215,11 @@
 					</div>
 				</div>
 				<div class="bb-panel-body flex flex-col gap-3">
+					{#if enabled === false}
+						<Notice tone="warn" compact>{m.u5_factor_disabled()}</Notice>
+					{/if}
 					<textarea
-						class="textarea field-sizing-fixed h-72 w-full min-w-0 font-mono text-[0.8125rem]"
+						class="textarea field-sizing-fixed h-[40dvh] min-h-72 resize-y w-full min-w-0 font-mono text-[0.8125rem]"
 						wrap="off"
 						spellcheck="false"
 						aria-labelledby="factor-config-heading"
@@ -212,7 +227,6 @@
 						value={config}
 						oninput={(event) => replaceConfig(event.currentTarget.value)}
 					></textarea>
-					<p class="bb-muted text-xs">{m.u5_factor_archive_hint()}</p>
 
 					{#if availabilityError}
 						<div class="flex flex-wrap items-center gap-3">
@@ -224,12 +238,6 @@
 					{:else if enabled === undefined}
 						<p role="status" class="bb-muted flex items-center gap-2 text-xs">
 							<span class="loading loading-spinner loading-xs"></span>{m.u5_factor_loading()}
-						</p>
-					{:else if !enabled}
-						<p class="flex items-start gap-2 break-words text-xs">
-							<Icon name="info" class="size-4 shrink-0 text-warning" /><span
-								class="bb-muted min-w-0">{m.u5_factor_disabled()}</span
-							>
 						</p>
 					{/if}
 					{#if error}
@@ -286,10 +294,12 @@
 										class="flex min-w-0 flex-col gap-1 text-sm"
 										class:sm:col-span-2={key === 'expressions'}
 									>
-										<code class="bb-muted text-xs">{key}</code>
+										<code class="bb-muted text-xs" title={fieldTips[key]()}
+											>{key}<Tip text={fieldTips[key]()} class="ml-1" /></code
+										>
 										{#if key === 'expressions'}
 											<textarea
-												class="textarea field-sizing-fixed h-48 w-full min-w-0 font-mono text-[0.8125rem]"
+												class="textarea field-sizing-fixed h-48 min-h-32 resize-y w-full min-w-0 font-mono text-[0.8125rem]"
 												wrap="off"
 												spellcheck="false"
 												disabled={busy}

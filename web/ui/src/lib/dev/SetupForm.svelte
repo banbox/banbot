@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { onMount, tick } from 'svelte';
 	import Icon from '../Icon.svelte';
-	import { EmptyState } from '../ui';
+	import { EmptyState, Tip } from '../ui';
 	import { getApi, postApi, type ApiResult } from '../netio';
 	import * as m from '../paraglide/messages.js';
 	import {
@@ -262,6 +262,18 @@
 		}
 	}
 
+	function hasDiff(field: SetupField) {
+		return field.running !== undefined && field.running !== field.value;
+	}
+
+	function metaTitle(field: SetupField) {
+		const parts = [field.effect === 'restart' ? m.setup_restart() : m.setup_next_run()];
+		if (field.source) parts.push(m.setup_source({ source: field.source }));
+		if (field.value !== undefined) parts.push(m.setup_saved({ value: display(field.value) }));
+		if (field.running !== undefined) parts.push(m.setup_running({ value: display(field.running) }));
+		return parts.join(' · ');
+	}
+
 	function display(value?: SetupValue) {
 		if (typeof value === 'boolean') return value ? m.yes() : m.no();
 		return value === undefined || value === '' ? m.setup_unset() : String(value);
@@ -294,9 +306,9 @@
 			onclick={() => load(accountInput.trim(), true)}>{m.setup_select_account()}</button
 		>
 	</div>
-	<p class="text-xs bb-muted">
+	<p class="flex items-center gap-1 text-xs bb-muted">
 		{m.setup_selected_account({ account: display(account) })}
-		{m.setup_account_help()}
+		<Tip text={m.setup_account_help()} />
 	</p>
 {/snippet}
 
@@ -348,11 +360,13 @@
 				}}>{m.setup_replace()}</button
 			>
 		{/if}
-		<p class="text-xs bb-muted">
-			{#if exchangeCredential}{m.setup_credential_help({
-					exchange
-				})}{:else}{m.setup_secret_help()}{/if}
-		</p>
+		{#if replacing[field.key]}
+			<p class="text-xs bb-muted">
+				{#if exchangeCredential}{m.setup_credential_help({
+						exchange
+					})}{:else}{m.setup_secret_help()}{/if}
+			</p>
+		{/if}
 	{:else if field.kind === 'select'}
 		{@const selectedIndex = (field.options ?? []).findIndex((option) => option === value)}
 		<select
@@ -419,7 +433,7 @@
 			void submit();
 		}}
 	>
-		<fieldset disabled={busy} class="flex min-w-0 flex-col gap-4">
+		<fieldset disabled={busy} class="grid min-w-0 items-start gap-4 2xl:grid-cols-2">
 			{#each groups as group (group.key)}
 				{@const fields = config.fields.filter((field) => field.group === group.key)}
 				{#if fields.length}
@@ -449,7 +463,9 @@
 									class="flex min-w-0 flex-col gap-1 text-sm"
 									class:sm:col-span-2={field.key === 'database.url' || field.key === 'account.name'}
 								>
-									<label class="bb-muted" for="setup-{field.key}">{labels[field.key]()}</label>
+									<label class="bb-muted" for="setup-{field.key}" title={metaTitle(field)}
+										>{labels[field.key]()}</label
+									>
 									{@render control(field)}
 									<div
 										id="setup-meta-{field.key}"
@@ -461,18 +477,18 @@
 										{#if field.key === 'time_start' && config.setup_only}
 											<span class="basis-full">{m.setup_time_start_help()}</span>
 										{/if}
-										<span
-											>{field.effect === 'restart' ? m.setup_restart() : m.setup_next_run()}</span
-										>
-										{#if field.source && !hidePrevious}<span
-												>{m.setup_source({ source: field.source })}</span
-											>{/if}
-										{#if field.value !== undefined && !hidePrevious}<span
-												>{m.setup_saved({ value: display(field.value) })}</span
-											>{/if}
-										{#if field.running !== undefined && !hidePrevious}<span
-												>{m.setup_running({ value: display(field.running) })}</span
-											>{/if}
+										{#if field.effect === 'restart'}
+											<span class="badge badge-warning badge-soft badge-xs"
+												>{m.setup_restart()}</span
+											>
+										{/if}
+										{#if hasDiff(field) && !hidePrevious}
+											{#if field.source}<span>{m.setup_source({ source: field.source })}</span>{/if}
+											{#if field.value !== undefined}<span
+													>{m.setup_saved({ value: display(field.value) })}</span
+												>{/if}
+											<span>{m.setup_running({ value: display(field.running) })}</span>
+										{/if}
 									</div>
 								</div>
 							{/each}
@@ -550,5 +566,8 @@
 		padding-block: 0.625rem;
 		border-top: 1px solid var(--color-base-300);
 		background: var(--color-base-100);
+		padding-inline: 0.75rem;
+		margin-inline: -0.75rem;
+		box-shadow: 0 -6px 12px -8px rgb(0 0 0 / 0.15);
 	}
 </style>

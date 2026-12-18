@@ -12,10 +12,10 @@
 	import { getApi } from '$lib/netio';
 	import { getLocale, localizeHref } from '$lib/paraglide/runtime';
 	import { clickCompile } from '$lib/dev/common';
-	import { onMount, setContext, untrack } from 'svelte';
+	import { onMount, setContext, tick, untrack } from 'svelte';
 	import AgentPanel from '$lib/agent/AgentPanel.svelte';
 	import { agentAsk } from '$lib/agent/ask';
-	import { AppShell, ThemeSwitch, type NavGroup } from '$lib/ui';
+	import { AppShell, CopyButton, ThemeSwitch, type NavGroup } from '$lib/ui';
 	import Palette from '../../lib/palette/Palette.svelte';
 	import {
 		agentContext,
@@ -130,7 +130,7 @@
 
 	let showLogs = $state(false);
 	let logs = $state('');
-	let logCursor = '';
+	let logCursor = $state('');
 
 	async function fetchLogs(cursor?: string) {
 		const params = cursor ? { cursor } : {};
@@ -148,10 +148,16 @@
 		}
 	}
 
+	let logsButton = $state<HTMLButtonElement>();
+	let logsClose = $state<HTMLButtonElement>();
+
 	function toggleLogs() {
 		showLogs = !showLogs;
-		if (showLogs && !logs) {
-			fetchLogs();
+		if (showLogs) {
+			if (!logs) fetchLogs();
+			void tick().then(() => logsClose?.focus());
+		} else {
+			logsButton?.focus();
 		}
 	}
 </script>
@@ -188,6 +194,7 @@
 			aria-label={m.logs()}
 			title={m.logs()}
 			aria-expanded={showLogs}
+			bind:this={logsButton}
 			onclick={toggleLogs}
 		>
 			<Icon name="terminal" class="size-[1.125rem]" />
@@ -241,6 +248,7 @@
 				<button
 					type="button"
 					class="btn btn-ghost btn-sm"
+					disabled={!logCursor}
 					onclick={() => logCursor && fetchLogs(logCursor)}
 				>
 					<Icon name="download" class="size-4" />{m.load_more()}
@@ -248,10 +256,12 @@
 				<button type="button" class="btn btn-ghost btn-sm" onclick={() => fetchLogs()}>
 					<Icon name="refresh" class="size-4" />{m.refresh()}
 				</button>
+				<CopyButton text={() => formatLogTimes(logs, $displayTimezone)} label={m.copy()} />
 				<button
 					type="button"
 					class="btn btn-ghost btn-sm btn-square"
 					aria-label={m.close()}
+					bind:this={logsClose}
 					onclick={toggleLogs}
 				>
 					<Icon name="x" class="size-4" />
@@ -264,7 +274,7 @@
 
 <svelte:window
 	onkeydown={(event) => {
-		if (event.key === 'Escape' && showLogs) showLogs = false;
+		if (event.key === 'Escape' && showLogs) toggleLogs();
 	}}
 />
 

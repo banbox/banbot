@@ -12,6 +12,7 @@
 	import { displayTimezone } from '$lib/stores/timezone';
 	import { site } from '$lib/stores/site';
 	import { modals } from '$lib/stores/modals';
+	import { alerts } from '$lib/stores/alerts';
 	import Icon from '$lib/Icon.svelte';
 	import * as m from '$lib/paraglide/messages.js';
 	import { paperDeployHref } from '$lib/backtest/research';
@@ -190,7 +191,7 @@
 		const url = new URL(taskHref(id), page.url.href).href;
 		try {
 			await navigator.clipboard.writeText(url);
-			notice = m.task_link_copied();
+			alerts.success(m.task_link_copied());
 		} catch {
 			notice = url;
 		}
@@ -350,7 +351,7 @@
 								<th class="num">{m.task_progress()}</th>
 								{#if !taskID}
 									<th class="max-md:hidden">{m.wp15_download_submitted()}</th>
-									<th class="num max-sm:hidden">{m.actions()}</th>
+									<th class="w-0 text-right max-sm:hidden">{m.actions()}</th>
 								{/if}
 							</tr>
 						</thead>
@@ -368,8 +369,8 @@
 											class="font-medium hover:text-primary"
 											aria-current={current ? 'page' : undefined}
 										>
-											{label(task)}
 											<span class="num text-xs font-normal bb-subtle">#{task.id}</span>
+											{label(task)}
 										</a>
 										{#if task.strats || task.pairs}
 											<p
@@ -396,7 +397,7 @@
 									<td class="num">{@render progressBar(task)}</td>
 									{#if !taskID}
 										<td class="whitespace-nowrap bb-muted max-md:hidden">{stamp(task.createAt)}</td>
-										<td class="num max-sm:hidden">
+										<td class="text-right max-sm:hidden">
 											<span class="inline-flex items-center justify-end gap-1">
 												{#if task.mode === 'optimize'}
 													<a
@@ -419,7 +420,6 @@
 														onclick={() => cancelTask(task)}>{m.cancel()}</button
 													>
 												{/if}
-												<a class="btn btn-ghost btn-xs" href={taskHref(task.id)}>{m.details()}</a>
 											</span>
 										</td>
 									{/if}
@@ -445,7 +445,10 @@
 		</section>
 
 		{#if taskID}
-			<section class="bb-panel min-w-0" aria-label={m.task_details()}>
+			<section
+				class="bb-panel min-w-0 lg:sticky lg:top-[calc(var(--bb-topbar-h)+1rem)] lg:max-h-[calc(100dvh-var(--bb-topbar-h)-2rem)] lg:overflow-auto"
+				aria-label={m.task_details()}
+			>
 				{#if detailError}
 					<EmptyState tone="error" icon="alert" title={detailError}>
 						<a class="btn btn-sm" href={localizeHref('/tasks')}>{m.back()}</a>
@@ -554,9 +557,9 @@
 								<dt>{m.wp15_download_submitted()}</dt>
 								<dd>{stamp(task.createAt)}</dd>
 								{#if task.strats}<dt>{m.strategy()}</dt>
-									<dd>{task.strats}</dd>{/if}
+									<dd class="max-h-24 overflow-auto" title={task.strats}>{task.strats}</dd>{/if}
 								{#if task.pairs}<dt>{m.symbols()}</dt>
-									<dd>{task.pairs}</dd>{/if}
+									<dd class="max-h-24 overflow-auto" title={task.pairs}>{task.pairs}</dd>{/if}
 								{#if task.periods}<dt>{m.timeframe()}</dt>
 									<dd>{task.periods}</dd>{/if}
 								{#if task.startAt && task.stopAt}<dt>{m.time_range()}</dt>

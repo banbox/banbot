@@ -10,7 +10,8 @@
 	import { equityPoints, type Curve } from '$lib/results/research';
 	import ResearchChart from '$lib/results/ResearchChart.svelte';
 	import Icon from '$lib/Icon.svelte';
-	import { PageHeader, Panel, EmptyState, Kpi } from '$lib/ui';
+	import { PageHeader, Panel, EmptyState, Kpi, Skeleton, Disclosure, CopyButton } from '$lib/ui';
+	import { fmtNum } from '$lib/format';
 
 	let { optimization, trial }: { optimization: string; trial: string } = $props();
 	let detail = $state<(Curve & Record<string, unknown>) | null>(null);
@@ -83,14 +84,7 @@
 	{/if}
 
 	{#if loading}
-		<div class="bb-kpis" role="status" aria-label={m.loading()}>
-			{#each fields as [key] (key)}
-				<div class="bb-kpi">
-					<div class="skeleton h-3 w-16"></div>
-					<div class="skeleton mt-1 h-6 w-24"></div>
-				</div>
-			{/each}
-		</div>
+		<Skeleton variant="kpis" count={fields.length} />
 	{:else if detail}
 		<div class="bb-kpis">
 			{#each fields as [key, label, unit] (key)}
@@ -100,14 +94,36 @@
 						? (detail[key] as number)
 						: undefined}
 					value={typeof detail[key] === 'number'
-						? (detail[key] as number).toLocaleString(undefined, { maximumFractionDigits: 3 }) + unit
+						? fmtNum(detail[key] as number, { digits: 3 }) + unit
 						: '-'}
 				/>
 			{/each}
 		</div>
 	{/if}
 
-	<Panel title={m.u5_provenance_title()}>
+	{#if detail}
+		{#if points.length >= 2}
+			<Panel title={m.bt_assets()}>
+				<ResearchChart
+					label={m.bt_assets()}
+					lines={[{ label: m.bt_assets(), points }]}
+					bounds={[points[0][0], points.at(-1)![0]]}
+				/>
+			</Panel>
+		{/if}
+		<Panel>
+			<details>
+				<summary class="cursor-pointer text-sm font-semibold">{m.opt_details()}</summary>
+				<CopyButton text={() => JSON.stringify(detail, null, 2)} size="xs" class="mt-1" />
+				<pre class="mt-2 max-h-96 overflow-auto rounded bg-base-200 p-3 text-xs">{JSON.stringify(
+						detail,
+						null,
+						2
+					)}</pre>
+			</details>
+		</Panel>
+	{/if}
+	<Disclosure variant="panel" title={m.u5_provenance_title()}>
 		<RunProvenance
 			source={detail
 				? m.u5_provenance_trial_detail()
@@ -126,27 +142,5 @@
 					.join(', ') || m.u5_provenance_missing()}
 			</p>
 		{/if}
-	</Panel>
-
-	{#if detail}
-		{#if points.length >= 2}
-			<Panel title={m.bt_assets()}>
-				<ResearchChart
-					label={m.bt_assets()}
-					lines={[{ label: m.bt_assets(), points }]}
-					bounds={[points[0][0], points.at(-1)![0]]}
-				/>
-			</Panel>
-		{/if}
-		<Panel>
-			<details>
-				<summary class="cursor-pointer text-sm font-semibold">{m.opt_details()}</summary>
-				<pre class="mt-2 max-h-96 overflow-auto rounded bg-base-200 p-3 text-xs">{JSON.stringify(
-						detail,
-						null,
-						2
-					)}</pre>
-			</details>
-		</Panel>
-	{/if}
+	</Disclosure>
 </div>

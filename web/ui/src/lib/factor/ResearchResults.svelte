@@ -1,6 +1,6 @@
 <script lang="ts">
 	import * as m from '$lib/paraglide/messages.js';
-	import { EmptyState } from '$lib/ui';
+	import { CopyButton, EmptyState, Trunc } from '$lib/ui';
 	import { researchArtifact, researchStatus } from './api';
 	import {
 		artifactKinds,
@@ -18,6 +18,7 @@
 	let retry = $state(0);
 	let kind = $state<ArtifactKind>('summary');
 	let offset = $state(0);
+	let pageNo = $state(1);
 	let artifact = $state<ArtifactPage>();
 	let artifactError = $state('');
 	let artifactRetry = $state(0);
@@ -83,6 +84,19 @@
 	function selectKind(value: ArtifactKind) {
 		kind = value;
 		offset = 0;
+		pageNo = 1;
+	}
+
+	function sign(value: number | null) {
+		return value === null || value === 0 ? '' : value > 0 ? 'up' : 'down';
+	}
+
+	function scalars(row: unknown): [string, string][] {
+		if (!row || typeof row !== 'object') return [];
+		return Object.entries(row as Record<string, unknown>)
+			.filter(([, v]) => ['string', 'number', 'boolean'].includes(typeof v))
+			.slice(0, 12)
+			.map(([k, v]) => [k, typeof v === 'number' ? metric(v) : String(v)]);
 	}
 
 	function metric(value: number | null) {
@@ -106,10 +120,12 @@
 		{:else}
 			<span class="badge badge-sm badge-soft badge-success">{m.opt_done()}</span>
 		{/if}
+		<span class="bb-muted ml-auto flex min-w-0 items-center gap-1 text-xs">
+			{m.dr_factor_run_id()}
+			<Trunc text={id} mono max="12rem" />
+			<CopyButton text={id} size="xs" />
+		</span>
 	</div>
-	<p class="bb-muted border-b border-base-300 px-4 py-2 text-xs">
-		{m.dr_factor_run_id()} <span class="ml-1 break-all font-mono">{id}</span>
-	</p>
 	{#if statusError}
 		<EmptyState tone="error" title={m.u5_factor_request_failed()} description={statusError}>
 			<button class="btn btn-sm" onclick={() => retry++}>{m.u5_factor_retry()}</button>
@@ -170,27 +186,39 @@
 									<thead>
 										<tr>
 											<th>{m.u5_factor_column()}</th><th>{m.u5_factor_label()}</th>
-											<th class="num">IC</th><th class="num">Rank IC</th><th class="num"
-												>{m.u5_factor_quintiles()}</th
-											>
+											<th class="num">IC</th><th class="num">Rank IC</th>
+											{#each Array.from({ length: Math.max(...metrics.map((e) => e.quintiles.length), 0) }, (_, q) => q) as q (q)}
+												<th class="num" title={m.u5_factor_quintiles()}>Q{q + 1}</th>
+											{/each}
 										</tr>
 									</thead>
 									<tbody>
 										{#each metrics as entry, _i (_i)}
 											<tr>
 												<td class="font-medium">{entry.column}</td><td>{entry.label}</td>
-												<td class="num">{metric(entry.ic)}</td><td class="num"
-													>{metric(entry.rankIC)}</td
+												<td class="num {sign(entry.ic)}">{metric(entry.ic)}</td><td
+													class="num {sign(entry.rankIC)}">{metric(entry.rankIC)}</td
 												>
-												<td class="num">{entry.quintiles.map(metric).join(' / ') || '-'}</td>
+												{#each entry.quintiles as q, qi (qi)}
+													<td class="num {sign(q)}">{metric(q)}</td>
+												{/each}
 											</tr>
 										{/each}
 									</tbody>
 								</table>
 							</div>
 						{/if}
-						<details class="px-4" open={kind === 'summary'}>
+						{#if !metrics.length && scalars(row).length}
+							<dl class="bb-dl px-4 text-xs">
+								{#each scalars(row) as [k, v] (k)}
+									<dt class="font-mono">{k}</dt>
+									<dd class="break-all font-mono">{v}</dd>
+								{/each}
+							</dl>
+						{/if}
+						<details class="px-4" open={kind === 'summary' && !scalars(row).length}>
 							<summary class="bb-muted cursor-pointer text-xs">{m.u5_factor_json()}</summary>
+							<CopyButton text={() => JSON.stringify(row, null, 2)} size="xs" class="mt-1" />
 							<pre
 								class="mt-2 max-h-96 max-w-full overflow-auto rounded bg-base-200 p-3 text-xs"
 								tabindex="0">{JSON.stringify(row, null, 2)}</pre>
@@ -200,17 +228,25 @@
 			</div>
 		{/if}
 		{#if offset > 0 || subsequentOffset !== undefined}
-			<div class="flex flex-wrap justify-end gap-2 border-t border-base-300 px-3 py-2">
+			<div class="flex flex-wrap items-center justify-end gap-2 border-t border-base-300 px-3 py-2">
+				<span class="bb-subtle mr-auto text-xs num">{m.u5_factor_page_n({ n: pageNo })}</span>
 				{#if offset > 0}
-					<button class="btn btn-sm btn-ghost" onclick={() => (offset = 0)}
-						>{m.u5_factor_first_page()}</button
+					<button
+						class="btn btn-sm btn-ghost"
+						onclick={() => {
+							offset = 0;
+							pageNo = 1;
+						}}>{m.u5_factor_first_page()}</button
 					>
 				{/if}
 				{#if subsequentOffset !== undefined}
 					<button
 						class="btn btn-sm btn-ghost"
 						onclick={() => {
-							if (subsequentOffset !== undefined) offset = subsequentOffset;
+							if (subsequentOffset !== undefined) {
+								offset = subsequentOffset;
+								pageNo++;
+							}
 						}}
 					>
 						{m.u5_factor_next_page()}

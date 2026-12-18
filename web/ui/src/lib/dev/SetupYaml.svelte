@@ -2,6 +2,7 @@
 	import { onMount } from 'svelte';
 	import { getApi, postApi } from '../netio';
 	import * as m from '../paraglide/messages.js';
+	import { Tip } from '../ui';
 
 	const files = { local: 'config.local.yml', base: 'config.yml' };
 	type File = keyof typeof files;
@@ -79,15 +80,15 @@
 		</div>
 	</div>
 	<div class="bb-panel-body flex flex-col gap-2">
-		<p class="text-[0.8125rem] bb-muted">
+		<p class="flex items-center gap-1 text-[0.8125rem] bb-muted" id="setup-yaml-help">
 			{file === 'local' ? m.local_config_desc() : m.global_config_desc()}
+			<Tip text={m.setup_yaml_help()} />
 		</p>
-		<p class="text-[0.8125rem] bb-muted" id="setup-yaml-help">{m.setup_yaml_help()}</p>
 		{#if digest !== undefined}
 			<label class="sr-only" for="setup-yaml">{m.setup_yaml()}</label>
 			<textarea
 				id="setup-yaml"
-				class="textarea min-h-[28rem] w-full resize-y font-mono text-xs leading-relaxed"
+				class="textarea h-[calc(100dvh-22rem)] min-h-[20rem] w-full resize-y font-mono text-xs leading-relaxed"
 				bind:value={content}
 				aria-describedby="setup-yaml-help"
 				spellcheck={false}
