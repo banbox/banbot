@@ -126,6 +126,9 @@ func (c *pendingCase) orphan() {
 	if err := series.On(c.sess).ReleaseInsertOwnership(c.ins.ID, pendingTF, ts); err != nil {
 		c.t.Fatal(err)
 	}
+	// QuestDB's WAL publishes the marker asynchronously and AddInsKline returns after the INSERT: a recovery that
+	// reads before it is visible finds no job and reports OrphanNone, which says nothing about the marker.
+	ormtest.RealDBEventually(c.t, "the planted marker to be visible", func() bool { return c.marker() != nil })
 }
 
 func (c *pendingCase) marker() *orm.InsKline {
