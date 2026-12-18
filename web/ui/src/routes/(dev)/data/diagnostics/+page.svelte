@@ -70,9 +70,12 @@
 
 <svelte:head><title>{m.u4_derived_title()} | BanBot</title></svelte:head>
 
-{#snippet fact(label: string, value: string | number | undefined)}
+{#snippet fact(label: string, value: string | number | undefined, unit?: string)}
 	<dt>{label}</dt>
-	<dd class="font-medium">{value ?? '-'}</dd>
+	<dd class="font-medium">
+		{typeof value === 'number' ? value.toLocaleString() : (value ?? '-')}{#if unit && value != null}
+			{unit}{/if}
+	</dd>
 {/snippet}
 
 <div class="grid min-w-0 items-start gap-4 lg:grid-cols-[minmax(0,26rem)_minmax(0,1fr)]">
@@ -97,6 +100,7 @@
 							bind:value={expression}
 							required
 							rows="3"
+							placeholder="BTC/USDT - ETH/USDT"
 						></textarea>
 					</label>
 				{:else}
@@ -213,14 +217,14 @@
 						<h3 class="text-sm font-semibold">{m.u4_derived_alignment()}</h3>
 						<dl class="bb-dl">
 							{@render fact(
-								m.u4_derived_alignment(),
+								m.u4_derived_mode(),
 								result.alignment.mode === 'closed_bar_timestamp'
 									? m.u4_derived_closed_bar()
 									: result.alignment.mode
 							)}
 							{@render fact(m.u4_derived_fill(), result.alignment.fill)}
-							{@render fact(m.u4_derived_max_wait(), result.alignment.max_wait_ms)}
-							{@render fact(m.u4_derived_live_wait(), result.alignment.live_wait_ms)}
+							{@render fact(m.u4_derived_max_wait(), result.alignment.max_wait_ms, 'ms')}
+							{@render fact(m.u4_derived_live_wait(), result.alignment.live_wait_ms, 'ms')}
 							{@render fact('OHLC', result.alignment.ohlc ? m.yes() : m.no())}
 						</dl>
 					</section>

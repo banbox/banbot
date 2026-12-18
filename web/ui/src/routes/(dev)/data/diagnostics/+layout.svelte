@@ -15,9 +15,18 @@
 </script>
 
 <div class="bb-page bb-page-mid min-w-0">
-	<PageHeader title={m.u4_diagnostics_nav()} description={isAudit ? undefined : m.u4_derived_go()}>
+	<PageHeader
+		title={m.u4_diagnostics_nav()}
+		description={isAudit ? undefined : m.u4_derived_purpose()}
+	>
 		{#snippet actions()}
-			<a class="btn btn-sm btn-ghost" href={docsHref} target="_blank" rel="noreferrer">
+			<a
+				class="btn btn-sm btn-ghost"
+				href={docsHref}
+				target="_blank"
+				rel="noreferrer"
+				title={m.u4_derived_go()}
+			>
 				<Icon name="book" class="size-4" />{m.u4_diagnostics_cli()}
 			</a>
 		{/snippet}

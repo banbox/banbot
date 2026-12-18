@@ -163,16 +163,22 @@
 		const bits = [op.state];
 		if (op.sid) bits.push(`sid ${op.sid}`);
 		if (op.timeframe) bits.push(op.timeframe);
-		if (op.rows !== undefined) bits.push(`${op.rows} rows`);
+		if (op.rows !== undefined) bits.push(`${op.rows.toLocaleString()} rows`);
 		if (op.subs !== undefined) bits.push(`${op.subs} subs`);
 		if (op.error) bits.push(op.error);
 		return bits.join(' · ');
 	}
 
+	function fmtAtMs(ms?: number) {
+		return ms ? fmtDateStr(ms, undefined, $displayTimezone) : '-';
+	}
+
+	const errorSources = $derived(dataSources.filter((s) => s.health === 'error').length);
+
 	function rangeRows(row: SeriesRangeSummary) {
 		const tfSecs = TFToSecs(row.timeframe);
 		if (!tfSecs) return '-';
-		return Math.round((row.stop_ms - row.start_ms) / 1000 / tfSecs).toString();
+		return Math.round((row.stop_ms - row.start_ms) / 1000 / tfSecs).toLocaleString();
 	}
 
 	function applySeriesFilters() {
@@ -282,7 +288,12 @@
 					>{m.agent_task_ref({ id: maintenanceTaskID })}</a
 				>
 			{/if}
-			<a href={localizeHref('/kline')} target="_blank" class="btn btn-sm btn-ghost">
+			{#if errorSources > 0 && view !== 'sources'}
+				<a class="badge badge-soft badge-error" href={viewHref('sources')}
+					>{m.dr_sources_error({ count: errorSources })}</a
+				>
+			{/if}
+			<a href={localizeHref('/kline')} target="_blank" rel="noopener" class="btn btn-sm btn-ghost">
 				<Icon name="candles" class="size-4" />{m.kline()}
 			</a>
 			<a class="btn btn-sm" href={localizeHref('/tasks')}>{m.task_center()}</a>
@@ -396,11 +407,15 @@
 						{#if rangesLoading}
 							{@render skeleton(9)}
 						{:else}
-							{#each seriesRanges as row, _i (_i)}
+							{#each seriesRanges as row (`${row.sid}:${row.table}:${row.timeframe}`)}
 								{@const href = itemHref(row.sid)}
 								<tr class="cursor-pointer" onclick={(event) => openRow(event, href)}>
 									<td class="whitespace-nowrap">
-										<a class="font-medium hover:underline" {href}>{row.symbol?.symbol || row.sid}</a
+										<a
+											class="block max-w-56 truncate font-medium hover:underline"
+											{href}
+											title={String(row.symbol?.symbol || row.sid)}
+											>{row.symbol?.symbol || row.sid}</a
 										>
 										<div class="bb-subtle text-xs">
 											{row.symbol?.venue || ''}
@@ -409,7 +424,9 @@
 									</td>
 									<td class="whitespace-nowrap">
 										{row.source}
-										<div class="bb-subtle text-xs">{row.table}</div>
+										<div class="bb-subtle max-w-40 truncate text-xs" title={row.table}>
+											{row.table}
+										</div>
 									</td>
 									<td class="font-medium">{row.timeframe}</td>
 									<td class="whitespace-nowrap"
@@ -546,11 +563,15 @@
 						{#if symbolsLoading && !symbols?.length}
 							{@render skeleton(8)}
 						{:else}
-							{#each symbols as symbol, _i (_i)}
+							{#each symbols as symbol (symbol.sid)}
 								{@const href = itemHref(symbol.sid)}
 								<tr class="cursor-pointer" onclick={(event) => openRow(event, href)}>
 									<td class="whitespace-nowrap"
-										><a class="font-medium hover:underline" {href}>{symbol.symbol}</a></td
+										><a
+											class="block max-w-56 truncate font-medium hover:underline"
+											{href}
+											title={symbol.symbol}>{symbol.symbol}</a
+										></td
 									>
 									<td>{symbol.venue}</td>
 									<td>{symbol.market}</td>
@@ -646,7 +667,9 @@
 												>{src.health}</span
 											>{:else}-{/if}</td
 									>
-									<td class="min-w-24">{cap.timeframes.join(', ')}</td>
+									<td class="min-w-24 max-w-48 truncate" title={cap.timeframes.join(', ')}
+										>{cap.timeframes.join(', ')}</td
+									>
 									<td
 										>{cap.visibility === 'observation'
 											? m.advanced_data_observation()
@@ -660,17 +683,27 @@
 									<td>{src?.table || '-'}</td>
 									<td class="min-w-40" title={src?.last_backfill?.error || ''}>
 										{#if src}
-											<div class="max-w-52 break-words">{opText(src.last_backfill)}</div>
+											<div
+												class="line-clamp-2 max-w-52 break-words"
+												class:text-error={!!src.last_backfill?.error}
+											>
+												{opText(src.last_backfill)}
+											</div>
 											<div class="bb-subtle text-xs">
-												{fmtDateStr(src.last_backfill?.at_ms ?? 0, undefined, $displayTimezone)}
+												{fmtAtMs(src.last_backfill?.at_ms)}
 											</div>
 										{:else}-{/if}
 									</td>
 									<td class="min-w-40" title={src?.subscription?.error || ''}>
 										{#if src}
-											<div class="max-w-52 break-words">{opText(src.subscription)}</div>
+											<div
+												class="line-clamp-2 max-w-52 break-words"
+												class:text-error={!!src.subscription?.error}
+											>
+												{opText(src.subscription)}
+											</div>
 											<div class="bb-subtle text-xs">
-												{fmtDateStr(src.subscription?.at_ms ?? 0, undefined, $displayTimezone)}
+												{fmtAtMs(src.subscription?.at_ms)}
 											</div>
 										{:else}-{/if}
 									</td>

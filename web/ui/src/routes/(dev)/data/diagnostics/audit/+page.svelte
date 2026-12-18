@@ -125,7 +125,7 @@
 	}
 
 	function timeLabel(value: number | undefined, zone: string) {
-		return value == null ? '-' : formatInstant(value, 'YYYY-MM-DD HH:mm:ss.SSS', zone);
+		return value == null ? '-' : formatInstant(value, 'YYYY-MM-DD HH:mm:ss', zone);
 	}
 
 	function openRow(event: MouseEvent, id: string) {
@@ -177,10 +177,12 @@
 	</dl>
 {/snippet}
 
-{#snippet count(label: string, value: number)}
+{#snippet count(label: string, value: number, risk = false)}
 	<div class="min-w-0">
 		<dt class="bb-subtle text-xs">{label}</dt>
-		<dd class="text-base font-semibold tabular-nums">{value}</dd>
+		<dd class="text-base font-semibold tabular-nums" class:text-warning={risk && value > 0}>
+			{value.toLocaleString()}
+		</dd>
 	</div>
 {/snippet}
 
@@ -226,28 +228,41 @@
 						{@render count(m.u4_audit_matched(), detail.value.report.matched)}
 						{@render count(
 							m.u4_audit_missing(),
-							detail.value.report.missing_from_ledger?.length ?? 0
+							detail.value.report.missing_from_ledger?.length ?? 0,
+							true
 						)}
-						{@render count(m.u4_audit_conflicts(), detail.value.report.conflicts?.length ?? 0)}
+						{@render count(
+							m.u4_audit_conflicts(),
+							detail.value.report.conflicts?.length ?? 0,
+							true
+						)}
 						{@render count(
 							m.u4_audit_ledger_only(),
-							detail.value.report.ledger_only_ids?.length ?? 0
+							detail.value.report.ledger_only_ids?.length ?? 0,
+							true
 						)}
 					{:else}
 						{@render count(m.u4_audit_baseline(), detail.value.report.review.baseline_rows)}
 						{@render count(m.u4_audit_candidate(), detail.value.report.review.candidate_rows)}
-						{@render count(m.u4_audit_changes(), detail.value.report.review.changes?.length ?? 0)}
+						{@render count(
+							m.u4_audit_changes(),
+							detail.value.report.review.changes?.length ?? 0,
+							true
+						)}
 						{@render count(
 							m.u4_audit_baseline_only(),
-							detail.value.report.review.baseline_only_rows_not_deleted
+							detail.value.report.review.baseline_only_rows_not_deleted,
+							true
 						)}
 						{@render count(
 							m.u4_audit_baseline_alerts(),
-							detail.value.report.baseline_alerts?.length ?? 0
+							detail.value.report.baseline_alerts?.length ?? 0,
+							true
 						)}
 						{@render count(
 							m.u4_audit_candidate_alerts(),
-							detail.value.report.candidate_alerts?.length ?? 0
+							detail.value.report.candidate_alerts?.length ?? 0,
+							true
 						)}
 						<div class="col-span-full min-w-0">
 							<dt class="bb-subtle text-xs">{m.u4_audit_sha()}</dt>

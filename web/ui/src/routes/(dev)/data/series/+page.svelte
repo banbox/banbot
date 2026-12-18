@@ -3,10 +3,10 @@
 	import { browser } from '$app/env';
 	import { page } from '$app/state';
 	import Icon from '$lib/Icon.svelte';
-	import { PageHeader, Panel, EmptyState, DateTimeInput } from '$lib/ui';
+	import { PageHeader, Panel, EmptyState, DateTimeInput, Notice } from '$lib/ui';
 	import { getApi, postApi } from '$lib/netio';
 	import { displayTimezone } from '$lib/stores/timezone';
-	import { formatInstant, fmtDateStr, parseInputTime } from '$lib/dateutil';
+	import { formatInstant, fmtDateStr, parseInputTime, TFToSecs } from '$lib/dateutil';
 	import { seriesCell } from '$lib/series/values';
 	import { seriesCSV, type SeriesExportRow } from '$lib/series/export';
 	import * as m from '../../../../lib/paraglide/messages.js';
@@ -30,6 +30,15 @@
 
 	const inputFormat = 'YYYY-MM-DDTHH:mm';
 	const endDefault = Math.floor(Date.now() / 60000) * 60000;
+	// 1 分钟以下周期的时间列带毫秒，避免重复显示。
+	const subMinute = $derived.by(() => {
+		const secs = TFToSecs(inspectedFrame);
+		return secs > 0 && secs < 60;
+	});
+	function fmtRowTime(ms?: number) {
+		if (!ms) return '-';
+		return fmtDateStr(ms, subMinute ? 'YYYY-MM-DD HH:mm:ss.SSS' : undefined, $displayTimezone);
+	}
 	const startDefault = endDefault - 30 * 86400000;
 	let sources = $state<Source[]>([]);
 	let catalogLoading = $state(true);
@@ -381,10 +390,9 @@
 					</label>
 				{/if}
 			</fieldset>
-			{#if error || downloadError}<p class="text-xs text-error" role="alert">
-					{error || downloadError}
-				</p>{/if}
-			{#if exportError}<p class="text-xs text-error" role="alert">{m.series_export_error()}</p>{/if}
+			{#if error || downloadError}<Notice tone="error" compact>{error || downloadError}</Notice
+				>{/if}
+			{#if exportError}<Notice tone="error" compact>{m.series_export_error()}</Notice>{/if}
 			<div class="flex flex-wrap items-center justify-end gap-2">
 				{#if downloadID}
 					<a
@@ -397,6 +405,7 @@
 					<button
 						class="btn btn-sm"
 						type="button"
+						title={m.series_download_hint()}
 						onclick={download}
 						disabled={!sid || knownDownloadUnavailable || downloadPending || loading}
 					>
@@ -635,6 +644,12 @@
 								{m.advanced_data_truncated()}
 							</p>
 						{/if}
+						<p class="border-b border-base-300 px-4 py-2 text-[0.8125rem]">
+							{m.series_coverage_summary({
+								covered: coverage.spans.filter((x) => x.state === 'covered').length,
+								gaps: coverage.spans.filter((x) => x.state !== 'covered').length
+							})}
+						</p>
 						<div class="bb-scroll-x max-h-72 overflow-auto">
 							<table class="table table-sm table-pin-rows">
 								<thead
@@ -670,7 +685,7 @@
 			<Panel title={m.advanced_data_values()} flush>
 				{#snippet actions()}
 					<span class="bb-muted text-xs"
-						>{m.series_export_count({ count: rows.length })} · {inspectedSource} · {inspectedFrame}</span
+						>{m.series_export_count({ count: rows.length.toLocaleString() })} · {inspectedSource} · {inspectedFrame}</span
 					>
 					{#if !exportView}
 						<button
@@ -716,13 +731,17 @@
 							<tbody>
 								{#each rows as row (row.time_ms)}
 									<tr>
+										<td class="whitespace-nowrap">{fmtRowTime(row.time_ms)}</td>
 										<td class="whitespace-nowrap"
-											>{fmtDateStr(row.time_ms, undefined, $displayTimezone)}</td
+											>{row.end_ms && row.end_ms !== row.time_ms ? fmtRowTime(row.end_ms) : '-'}</td
 										>
-										<td class="whitespace-nowrap"
-											>{fmtDateStr(row.end_ms, undefined, $displayTimezone)}</td
+										<td
+											>{row.end_ms && row.end_ms !== row.time_ms
+												? row.closed
+													? m.yes()
+													: m.no()
+												: '-'}</td
 										>
-										<td>{row.closed ? m.yes() : m.no()}</td>
 										{#each columns as field (field)}
 											{@const cell = seriesCell(row.values ?? {}, field)}
 											{#if cell.kind === 'missing' || cell.kind === 'null'}
@@ -735,9 +754,7 @@
 											{:else if numericColumns.has(field)}
 												<td class="num" title={cell.kind}>{cell.text}</td>
 											{:else}
-												<td title={cell.kind}
-													><div class="w-max max-w-80 break-all">{cell.text}</div></td
-												>
+												<td title={cell.text}><div class="max-w-72 truncate">{cell.text}</div></td>
 											{/if}
 										{/each}
 									</tr>

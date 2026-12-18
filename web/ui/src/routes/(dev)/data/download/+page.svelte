@@ -151,23 +151,24 @@
 				</div>
 			{/if}
 			<dl class="bb-dl">
-				<dt>{m.status()}</dt>
-				<dd class="font-medium">
-					{labels[task.status]?.() ?? m.live_unknown()}
-					{#if task.progress > 0}<span class="tabular-nums"
-							>· {Math.round(task.progress * 100)}%</span
-						>{/if}
-				</dd>
 				<dt>{m.wp15_download_submitted()}</dt>
 				<dd>{fmtDateStr(task.createAt, undefined, $displayTimezone)}</dd>
 				<dt>{m.symbol()}</dt>
-				<dd>{task.pairs || '-'}</dd>
+				<dd>
+					{#if task.pairs}
+						<div class="flex max-h-32 flex-wrap gap-1 overflow-auto">
+							{#each String(task.pairs).split(',').filter(Boolean) as pair (pair)}
+								<span class="badge badge-sm badge-soft">{pair.trim()}</span>
+							{/each}
+						</div>
+					{:else}-{/if}
+				</dd>
 				<dt>{m.timeframe()}</dt>
 				<dd>{task.periods || '-'}</dd>
 				<dt>{m.start_time()} ({$displayTimezone})</dt>
-				<dd>{fmtDateStr(task.startAt, undefined, $displayTimezone)}</dd>
+				<dd>{task.startAt ? fmtDateStr(task.startAt, undefined, $displayTimezone) : '-'}</dd>
 				<dt>{m.end_time()} ({$displayTimezone})</dt>
-				<dd>{fmtDateStr(task.stopAt, undefined, $displayTimezone)}</dd>
+				<dd>{task.stopAt ? fmtDateStr(task.stopAt, undefined, $displayTimezone) : '-'}</dd>
 			</dl>
 			{#if task.status === 4 || task.status === 6}
 				<div class="mt-4 flex flex-wrap items-center gap-3 border-t border-base-300 pt-3 text-sm">

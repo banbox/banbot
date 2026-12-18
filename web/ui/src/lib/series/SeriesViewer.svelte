@@ -8,7 +8,7 @@
 	import { seriesCell } from './values';
 	import * as m from '$lib/paraglide/messages';
 	import Icon from '$lib/Icon.svelte';
-	import { PageHeader, Panel, EmptyState, DateTimeInput } from '$lib/ui';
+	import { PageHeader, Panel, EmptyState, DateTimeInput, Skeleton } from '$lib/ui';
 
 	type Request = (path: string, query?: Record<string, unknown>) => Promise<ApiResult>;
 	type SourceStatus = { name: string; timeframe: string; table: string };
@@ -21,15 +21,28 @@
 		onQuery?: (selection: { sid: number; tf: string; start_ms: number; end_ms: number }) => void;
 		/** 渲染在页面标题下方的内容，例如关联诊断链接 */
 		below?: Snippet;
+		/** 可选品种列表：提供后「品种」输入可按名称选择并自动填入 SID */
+		symbols?: { symbol: string; sid: number }[];
 	}
 
-	let { request, initial, onQuery, below }: Props = $props();
+	let { request, initial, onQuery, below, symbols = [] }: Props = $props();
 	const stepMS = 60_000;
 	const endDefaultMS = Math.floor(Date.now() / stepMS) * stepMS;
 	const startDefaultMS = endDefaultMS - 30 * 24 * 60 * 60 * 1000;
 	const inputFormat = 'YYYY-MM-DDTHH:mm';
 	let source = $state('');
 	let sid = $state('');
+	let symbolText = $state('');
+	function pickSymbol() {
+		const hit = symbols.find((item) => item.symbol === symbolText.trim());
+		if (hit) sid = String(hit.sid);
+	}
+	// a linked/typed SID shows its symbol name once the list is known
+	$effect(() => {
+		if (symbolText || !sid || !symbols.length) return;
+		const hit = symbols.find((item) => String(item.sid) === sid);
+		if (hit) symbolText = hit.symbol;
+	});
 	let timeFrame = $state('');
 	let fields = $state('');
 	let startEdit = $state<string>();
@@ -193,16 +206,28 @@
 
 	<Panel>
 		<div class="grid min-w-0 gap-x-4 gap-y-3 sm:grid-cols-2 xl:grid-cols-4">
-			<label class="flex min-w-0 flex-col gap-1 text-sm">
+			<label class="flex min-w-0 flex-col gap-1 text-[0.8125rem]">
 				<span class="bb-muted">{m.diag_source()}</span>
 				<input
 					class="input input-sm w-full"
 					list="series-sources"
 					bind:value={source}
-					placeholder={m.diag_source()}
+					placeholder="kline"
 				/>
 			</label>
-			<label class="flex min-w-0 flex-col gap-1 text-sm">
+			{#if symbols.length}
+				<label class="flex min-w-0 flex-col gap-1 text-[0.8125rem]">
+					<span class="bb-muted">{m.kline_group_symbol()}</span>
+					<input
+						class="input input-sm w-full"
+						list="series-symbols"
+						bind:value={symbolText}
+						oninput={pickSymbol}
+						placeholder={m.series_symbol_ph()}
+					/>
+				</label>
+			{/if}
+			<label class="flex min-w-0 flex-col gap-1 text-[0.8125rem]">
 				<span class="bb-muted">{m.diag_symbol_id()}</span>
 				<input
 					class="input input-sm w-full"
@@ -212,33 +237,40 @@
 					placeholder={m.diag_symbol_id()}
 				/>
 			</label>
-			<label class="flex min-w-0 flex-col gap-1 text-sm">
+			<label class="flex min-w-0 flex-col gap-1 text-[0.8125rem]">
 				<span class="bb-muted">{m.timeframe()}</span>
 				<input class="input input-sm w-full" bind:value={timeFrame} placeholder="1h" />
 			</label>
-			<label class="flex min-w-0 flex-col gap-1 text-sm">
+			<label class="flex min-w-0 flex-col gap-1 text-[0.8125rem]">
 				<span class="bb-muted">{m.diag_fields()}</span>
-				<input class="input input-sm w-full" bind:value={fields} placeholder={m.all()} />
+				<input
+					class="input input-sm w-full"
+					bind:value={fields}
+					placeholder={m.series_fields_ph()}
+					title={m.series_fields_ph()}
+				/>
 			</label>
-			<label class="flex min-w-0 flex-col gap-1 text-sm">
+			<label class="flex min-w-0 flex-col gap-1 text-[0.8125rem]">
 				<span class="bb-muted">{m.start_time()} ({$displayTimezone})</span>
 				<DateTimeInput
 					class="input input-sm w-full"
 					bind:value={() => start, (value) => (startEdit = value)}
 				/>
 			</label>
-			<label class="flex min-w-0 flex-col gap-1 text-sm">
+			<label class="flex min-w-0 flex-col gap-1 text-[0.8125rem]">
 				<span class="bb-muted">{m.end_time()} ({$displayTimezone})</span>
 				<DateTimeInput
 					class="input input-sm w-full"
 					bind:value={() => end, (value) => (endEdit = value)}
 				/>
 			</label>
-			<label class="flex min-w-0 flex-col gap-1 text-sm">
-				<span class="bb-muted">{m.diag_row_limit()}</span>
+			<label class="flex min-w-0 flex-col gap-1 text-[0.8125rem]">
+				<span class="bb-muted"
+					>{m.diag_row_limit()} <span class="bb-subtle">({m.series_limit_max()})</span></span
+				>
 				<input class="input input-sm w-full" type="number" min="1" max="1000" bind:value={limit} />
 			</label>
-			<div class="flex items-end justify-end">
+			<div class="flex items-end justify-end sm:col-span-2 xl:col-span-1">
 				<button class="btn btn-sm btn-primary" onclick={loadSeries} disabled={loading}>
 					{#if loading}<span class="loading loading-spinner loading-xs"></span>{/if}{loading
 						? m.loading()
@@ -246,6 +278,11 @@
 				</button>
 			</div>
 		</div>
+		<datalist id="series-symbols">
+			{#each symbols as item (item.sid)}
+				<option value={item.symbol} label={String(item.sid)}></option>
+			{/each}
+		</datalist>
 		<datalist id="series-sources">
 			<option value="kline"></option>
 			{#each sourceOptions as item (`${item.name}:${item.timeframe}`)}
@@ -257,32 +294,29 @@
 	<section class="bb-panel flex min-h-0 flex-col">
 		{#if table || metadata.length}
 			<div class="flex flex-wrap items-center gap-2 border-b border-base-300 px-4 py-2 text-xs">
-				{#if table}<span class="bb-muted break-all">{table}</span>{/if}
+				{#if table}<span class="bb-muted break-all" title={table}>{table}</span>{/if}
 				{#each metadata as field (fieldName(field))}
 					<span class="badge badge-sm badge-soft"
 						>{fieldName(field)}{fieldType(field) ? ` (${fieldType(field)})` : ''}</span
 					>
 				{/each}
-				{#if rows.length}<span class="bb-subtle ml-auto tabular-nums">{rows.length}</span>{/if}
+				{#if rows.length}<span class="bb-subtle ml-auto tabular-nums"
+						>{m.series_rows({ n: rows.length })}</span
+					>{/if}
 			</div>
 		{/if}
 		{#if loading}
-			<div class="space-y-3 p-4">
-				<span class="sr-only" role="status">{m.loading()}</span>
-				<div class="skeleton h-4 w-full max-w-2xl"></div>
-				<div class="skeleton h-4 w-full max-w-xl"></div>
-				<div class="skeleton h-4 w-full max-w-2xl"></div>
-			</div>
+			<div class="p-4"><Skeleton lines={4} /></div>
 		{:else if failure}
 			<EmptyState tone="error" title={failure}>
 				<button class="btn btn-sm" onclick={loadSeries}>{m.refresh()}</button>
 			</EmptyState>
 		{:else if rows.length === 0}
-			<EmptyState icon="table" title={queried ? m.no_data() : m.diag_series_required()} />
+			<EmptyState icon="table" title={queried ? m.no_data() : m.series_viewer_idle()} />
 		{:else}
 			{@const names = visibleFields()}
 			{@const numeric = numericFields(names)}
-			<div class="bb-scroll-x min-h-0 max-h-[70dvh] overflow-auto">
+			<div class="bb-scroll-x min-h-0 overflow-x-auto">
 				<table class="table table-sm table-pin-rows">
 					<thead>
 						<tr>
@@ -302,7 +336,7 @@
 								>
 								<td class="whitespace-nowrap">{fmtTime(rowTime(row, 'EndMS'), $displayTimezone)}</td
 								>
-								<td>{(row.Closed ?? row.closed) ? m.yes() : m.no()}</td>
+								<td class="bb-subtle text-xs">{(row.Closed ?? row.closed) ? m.yes() : m.no()}</td>
 								{#each names as field (field)}
 									{@const kind = seriesCell(rowValues(row), field).kind}
 									{#if kind === 'missing' || kind === 'null'}
@@ -312,8 +346,8 @@
 									{:else if numeric.has(field)}
 										<td class="num" title={kind}>{valueText(row, field)}</td>
 									{:else}
-										<td title={kind}
-											><div class="w-max max-w-64 wrap-anywhere">{valueText(row, field)}</div></td
+										<td title={valueText(row, field)}
+											><div class="max-w-72 truncate">{valueText(row, field)}</div></td
 										>
 									{/if}
 								{/each}

@@ -9,10 +9,11 @@
 	import type { SymbolView } from '$lib/dev/common';
 	import * as m from '$lib/paraglide/messages.js';
 	import { alerts } from '$lib/stores/alerts';
+	import { fmtNum } from '$lib/format';
 	import { fmtDurationDays, fmtDateStr, TFToSecs, parseInputTime } from '$lib/dateutil';
 	import { makePeriod } from '$lib/kline/coms';
 	import Icon from '$lib/Icon.svelte';
-	import { PageHeader, Panel, EmptyState, Kpi } from '$lib/ui';
+	import { PageHeader, Panel, EmptyState, Kpi, Notice } from '$lib/ui';
 	import DrawerDataTools from '$lib/dev/DrawerDataTools.svelte';
 	import { pagination } from '$lib/Snippets.svelte';
 	import { localizeHref } from '$lib/paraglide/runtime';
@@ -59,14 +60,20 @@
 		loadSymbolInfo();
 	});
 
+	const tfKpiText = $derived.by(() => {
+		const tfs = getTimeframes();
+		if (!tfs.length) return '-';
+		return tfs.length > 5 ? `${tfs.slice(0, 5).join(' ')} +${tfs.length - 5}` : tfs.join(' ');
+	});
+
 	async function loadSymbolInfo() {
 		symbolLoading = true;
 		symbolError = '';
 		const rsp = await getApi('/dev/symbol_info', { id });
 		symbolLoading = false;
 		if (rsp.code != 200) {
-			symbolError = rsp.msg || 'load symbol info failed';
-			alerts.error(rsp.msg || 'load symbol info failed');
+			symbolError = rsp.msg || m.dr_load_symbol_failed();
+			alerts.error(rsp.msg || m.dr_load_symbol_failed());
 			return;
 		}
 		symbol = rsp.symbol;
@@ -134,11 +141,11 @@
 
 	async function loadGaps() {
 		if (!timeframe) {
-			alerts.error(m.timeframe() + ' is required');
+			alerts.error(m.dr_timeframe_required());
 			return;
 		}
-		const start = parseInputTime(startDate);
-		const end = parseInputTime(endDate);
+		const start = parseInputTime(startDate, $displayTimezone);
+		const end = parseInputTime(endDate, $displayTimezone);
 		if (Number.isNaN(start) || Number.isNaN(end)) {
 			alerts.error(m.invalid_input_time());
 			return;
@@ -154,7 +161,7 @@
 		});
 		listLoading = false;
 		if (rsp.code != 200) {
-			alerts.error(rsp.msg || 'load gaps failed');
+			alerts.error(rsp.msg || m.dr_load_gaps_failed());
 			return;
 		}
 		dataList = rsp.items;
@@ -163,14 +170,14 @@
 
 	async function loadData(start: number = 0, end: number = 0) {
 		if (!timeframe) {
-			alerts.error(m.timeframe() + ' is required');
+			alerts.error(m.dr_timeframe_required());
 			return;
 		}
 		if (!start && startDate) {
-			start = parseInputTime(startDate);
+			start = parseInputTime(startDate, $displayTimezone);
 		}
 		if (!end && endDate) {
-			end = parseInputTime(endDate);
+			end = parseInputTime(endDate, $displayTimezone);
 		}
 		if (Number.isNaN(start) || Number.isNaN(end)) {
 			alerts.error(m.invalid_input_time());
@@ -186,7 +193,7 @@
 		});
 		listLoading = false;
 		if (rsp.code != 200) {
-			alerts.error(rsp.msg || 'load data failed');
+			alerts.error(rsp.msg || m.dr_load_data_failed());
 			return;
 		}
 		dataList = rsp.data;
@@ -295,11 +302,11 @@
 	function filterAdjFactors() {
 		let filtered = [...adjFactors];
 		if (startDate) {
-			const start = parseInputTime(startDate);
+			const start = parseInputTime(startDate, $displayTimezone);
 			filtered = filtered.filter((f) => f.time >= start);
 		}
 		if (endDate) {
-			const end = parseInputTime(endDate);
+			const end = parseInputTime(endDate, $displayTimezone);
 			filtered = filtered.filter((f) => f.time <= end);
 		}
 		return filtered;
@@ -388,10 +395,7 @@
 		</Panel>
 	{:else}
 		{#if downloadRange?.sid === symbol.sid}
-			<div
-				class="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-md border border-base-300 bg-base-200 px-4 py-2.5 text-sm"
-			>
-				<Icon name="link-slash" class="size-4 text-warning" />
+			<Notice tone="warn" compact>
 				<span class="font-medium">{m.dr_gap_pending()}</span>
 				<span class="tabular-nums"
 					>{downloadRange.timeframe} · {fmtDateStr(
@@ -401,15 +405,23 @@
 					)} –
 					{fmtDateStr(downloadRange.end_ms, undefined, $displayTimezone)}</span
 				>
-				<button class="btn btn-sm btn-primary ml-auto" disabled={downloading} onclick={downloadGap}>
-					{#if downloading}<span class="loading loading-spinner loading-xs"
-						></span>{/if}{m.research_gap()}
-				</button>
-			</div>
+				{#snippet actions()}
+					<button class="btn btn-sm btn-primary" disabled={downloading} onclick={downloadGap}>
+						{#if downloading}<span class="loading loading-spinner loading-xs"
+							></span>{/if}{m.research_gap()}
+					</button>
+				{/snippet}
+			</Notice>
 		{/if}
 
 		<div class="bb-kpis">
-			<Kpi compact label={m.timeframe()} value={getTimeframes().join(' ') || '-'} />
+			<Kpi
+				compact
+				label={m.dr_gap_segments()}
+				value={fmtNum(holeCount, { digits: 0 })}
+				tone={holeCount > 0 ? 'warn' : 'neutral'}
+			/>
+			<Kpi compact label={m.timeframe()} value={tfKpiText} hint={getTimeframes().join(' ')} />
 			<Kpi
 				compact
 				label="{m.dr_range_start()} ({$displayTimezone})"
@@ -425,7 +437,6 @@
 				label={m.duration()}
 				value={firstMS && lastMS ? fmtDurationDays((lastMS - firstMS) / 1000) : '-'}
 			/>
-			<Kpi label={m.dr_gap_segments()} value={holeCount} />
 		</div>
 
 		{#if activeTab === 'sranges'}
@@ -500,7 +511,7 @@
 							</tr>
 						</thead>
 						<tbody>
-							{#each sranges as info, _i (_i)}
+							{#each sranges as info (`${info.timeframe}:${info.table}:${info.start_ms}:${info.stop_ms}`)}
 								<tr>
 									<td class="font-medium">{info.timeframe}</td>
 									<td>{info.table}</td>
@@ -565,7 +576,7 @@
 							</tr>
 						</thead>
 						<tbody>
-							{#each factors as adj, _i (_i)}
+							{#each factors as adj (adj.time)}
 								<tr>
 									<td class="whitespace-nowrap"
 										>{fmtDateStr(adj.time, undefined, $displayTimezone)}</td
@@ -591,7 +602,7 @@
 						onchange={reload}
 					>
 						<option value="">{m.timeframe()}</option>
-						{#each getTimeframes() as tf, _i (_i)}
+						{#each getTimeframes() as tf (tf)}
 							<option value={tf}>{tf}</option>
 						{/each}
 					</select>
@@ -640,7 +651,7 @@
 						<EmptyState
 							icon="candles"
 							title={m.advanced_data_no_rows()}
-							description={m.dr_gaps_empty_desc()}
+							description={m.dr_data_empty_desc()}
 						/>
 					{/if}
 				{:else}
@@ -655,7 +666,6 @@
 									<th>{m.indeed_empty()}</th>
 								{:else}
 									<th>{m.time()} ({$displayTimezone})</th>
-									<th class="num">{m.dr_timestamp_ms()}</th>
 									<th class="num">{m.kopen()}</th>
 									<th class="num">{m.khigh()}</th>
 									<th class="num">{m.klow()}</th>
@@ -665,7 +675,7 @@
 							</tr>
 						</thead>
 						<tbody>
-							{#each dataList as item, _i (_i)}
+							{#each dataList as item (activeTab === 'gaps' ? `${item.timeframe}:${item.start_ms}:${item.stop_ms}` : item[0])}
 								<tr>
 									{#if activeTab === 'gaps'}
 										<td class="font-medium">{item.timeframe}</td>
@@ -685,12 +695,11 @@
 										<td class="whitespace-nowrap"
 											>{fmtDateStr(item[0], undefined, $displayTimezone)}</td
 										>
-										<td class="num">{item[0]}</td>
 										<td class="num">{item[1]}</td>
 										<td class="num">{item[2]}</td>
 										<td class="num">{item[3]}</td>
 										<td class="num">{item[4]}</td>
-										<td class="num">{item[5]}</td>
+										<td class="num">{fmtNum(item[5], { digits: 8 })}</td>
 									{/if}
 								</tr>
 							{/each}
