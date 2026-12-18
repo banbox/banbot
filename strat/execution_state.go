@@ -25,6 +25,9 @@ type ExecState struct {
 	// CallbackEvent/CallbackOrdinal give the requests queued by one callback a stable command identity.
 	CallbackEvent   string
 	CallbackOrdinal int
+	// DecisionTF is the timeframe of the auxiliary-series callback in progress ("" outside one): requests drained
+	// while it is set were decided on a bar of that timeframe, not of the job's run timeframe.
+	DecisionTF string
 	// PairRemovalPending marks a job whose pair is being rotated out.
 	PairRemovalPending bool
 	// RollHeld are the roll entries held until the new contract has a price.

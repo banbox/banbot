@@ -49,12 +49,13 @@ func TestEnterReqCloneAndZapFieldsCompleteness(t *testing.T) {
 		TakeProfits: []strat.TakeProfitTarget{
 			{Price: 1880.0, Val: 70.0, Rate: 0.035, Limit: 1882.0, ExitRate: 0.5, MoveSLToBreakeven: true, Tag: "tp1"},
 		},
-		StopBars:  6,
-		ClientID:  "cli-9",
-		Infos:     map[string]string{"regime": "trend"},
-		Log:       true,
-		Rolled:    true,
-		SignalSid: 9,
+		StopBars:   6,
+		ClientID:   "cli-9",
+		Infos:      map[string]string{"regime": "trend"},
+		Log:        true,
+		Rolled:     true,
+		SignalSid:  9,
+		DecisionTF: "1m",
 	}
 
 	rv := reflect.ValueOf(orig).Elem()

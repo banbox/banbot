@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/banbox/banbot/execution/ledger"
 
@@ -34,16 +35,20 @@ import (
 // TSOrderMgr. The run mode is decided once when the broker is bound (backtest).
 type SimBroker struct {
 	EntryGate
-	CallBack        func(order *ormo.InOutOrder, isEnter bool)
-	AfterEnter      FuncHandleIOrder
-	AfterExit       FuncHandleIOrder
-	Prices          *marketstate.PriceState
-	Markets         *exgmarket.Markets
-	Symbols         *catalog.Catalog
-	Wallet          *accountpkg.VenueBalances
-	seenSeriesMu    sync.RWMutex
-	seenSeriesEndMS map[observedSeriesKey]int64
-	signalLog       *BacktestSignalLog
+	CallBack   func(order *ormo.InOutOrder, isEnter bool)
+	AfterEnter FuncHandleIOrder
+	AfterExit  FuncHandleIOrder
+	Prices     *marketstate.PriceState
+	Markets    *exgmarket.Markets
+	Symbols    *catalog.Catalog
+	Wallet     *accountpkg.VenueBalances
+	// decisionClocks is the finest auxiliary timeframe each (strategy, instrument) pair decides orders on (backtest).
+	decisionClockMu  sync.RWMutex
+	decisionClocks   map[decisionClockKey]string
+	hasDecisionClock atomic.Bool
+	seenSeriesMu     sync.RWMutex
+	seenSeriesEndMS  map[observedSeriesKey]int64
+	signalLog        *BacktestSignalLog
 	// sortedOpens caches the backtest order of the account's open orders, guarded by the open-order lock.
 	sortedOpens []*ormo.InOutOrder
 
@@ -447,6 +452,9 @@ func (o *SimBroker) planBarActions(actions []barActionItem, orders []*ormo.InOut
 					actions = append(actions, protectionAction(od, origIdx, bar, matchTf, pFill))
 				}
 			}
+			continue
+		}
+		if o.deferToNextBar(od, exOrder, evt, matchTf) {
 			continue
 		}
 		if evt != nil && evt.EndMS > 0 && evt.EndMS <= exOrder.CreateAt {

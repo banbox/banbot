@@ -335,6 +335,10 @@ type EnterReq struct {
 	ClientID        string             // used as suffix of ClientOrderID to exchange
 	Infos           map[string]string
 	Log             bool // 是否自动记录错误日志
+	// DecisionTF is the timeframe of the auxiliary (Info) callback event the request is processed in; the order manager
+	// fills it when the requests are drained, a backtest matches such an order on bars of that timeframe. Empty for requests
+	// drained from the run timeframe callback. 请求被处理时所在辅助周期回调事件的周期，由订单管理器在取出请求时填写；回测按该周期的bar撮合
+	DecisionTF string
 }
 
 /*
@@ -363,6 +367,8 @@ type ExitReq struct {
 	GapRecoverMS int64
 	// SignalSid restricts the exit to orders owned by this continuous instrument (ormo.InOutOrder.SignalSid), 0 = any.
 	SignalSid int32
+	// DecisionTF: see EnterReq.DecisionTF.
+	DecisionTF string
 }
 
 // Reasons counted by Host.AddFailOpen when an entry is refused.

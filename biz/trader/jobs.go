@@ -266,7 +266,9 @@ func tryFireBatches(state *engine.BatchState, currMS int64, isWarmUp bool,
 				num1 += inNum
 				num2 += outNum
 			}
-			item.Strategy.OnBatchInfos(item.TimeFrame, item.InfoJobs)
+			withDecisionTF(item.InfoJobs, item.TimeFrame, func() {
+				item.Strategy.OnBatchInfos(item.TimeFrame, item.InfoJobs)
+			})
 			num3, num4 := 0, 0
 			for _, j := range item.InfoJobs {
 				inNum, outNum := strat.GetJobInOutNum(j.Job)
@@ -315,4 +317,23 @@ func bindBatchJobRuntime(job *strat.StratJob, deps *biz.RuntimeDeps) {
 		prices = deps.Market.Prices
 	}
 	engine.Of(job).BindRuntimeMarket(prices, deps.Clock)
+}
+
+// withDecisionTF runs an OnBatchInfos callback with every job marked as deciding on a bar of tf.
+func withDecisionTF(jobs map[int32]*strat.JobEnv, tf string, callback func()) {
+	list := make([]*strat.StratJob, 0, len(jobs))
+	for _, j := range jobs {
+		if j != nil && j.Job != nil {
+			list = append(list, j.Job)
+		}
+	}
+	var nest func(i int)
+	nest = func(i int) {
+		if i == len(list) {
+			callback()
+			return
+		}
+		engine.Of(list[i]).WithDecisionTF(tf, func() { nest(i + 1) })
+	}
+	nest(0)
 }

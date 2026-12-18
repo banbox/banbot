@@ -93,6 +93,31 @@ func (e Job) WithOrderEvent(eventID string, callback func()) {
 	callback()
 }
 
+// WithDecisionTF marks callback as running on a closed bar of the auxiliary timeframe tf: orders requested and
+// drained inside it are decided at that bar's close (see strat.EnterReq.DecisionTF).
+func (e Job) WithDecisionTF(tf string, callback func()) {
+	state := e.Exec()
+	state.Mu.Lock()
+	previous := state.DecisionTF
+	state.DecisionTF = tf
+	state.Mu.Unlock()
+	defer func() {
+		state.Mu.Lock()
+		state.DecisionTF = previous
+		state.Mu.Unlock()
+	}()
+	callback()
+}
+
+// DecisionTF returns the timeframe of the auxiliary callback in progress, "" outside one.
+func (e Job) DecisionTF() string {
+	state := e.Exec()
+	state.Mu.Lock()
+	tf := state.DecisionTF
+	state.Mu.Unlock()
+	return tf
+}
+
 // ExecutionSnapshot returns a coherent copy of the job's mutable execution state.
 func (e Job) ExecutionSnapshot() strat.ExecutionSnapshot { return e.Eng().ExecutionSnapshot() }
 

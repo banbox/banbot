@@ -152,6 +152,7 @@ func (q *EnterReq) Clone() *EnterReq {
 		StopBars:        q.StopBars,
 		ClientID:        q.ClientID,
 		Log:             q.Log,
+		DecisionTF:      q.DecisionTF,
 	}
 	if q.TakeProfits != nil {
 		res.TakeProfits = make([]TakeProfitTarget, len(q.TakeProfits))
@@ -256,6 +257,7 @@ func (q *ExitReq) Clone() *ExitReq {
 		UnFillOnly: q.UnFillOnly,
 		FilledOnly: q.FilledOnly,
 		Force:      q.Force,
+		DecisionTF: q.DecisionTF,
 	}
 	return res
 }

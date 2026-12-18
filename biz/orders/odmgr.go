@@ -62,6 +62,12 @@ type runtimeOrderConfig struct {
 
 type fundingRatePoint = sim.FundingPoint
 
+// decisionClockKey identifies the (strategy, instrument) pair a decision clock belongs to.
+type decisionClockKey struct {
+	strategy string
+	sid      int64
+}
+
 type observedSeriesKey struct {
 	sid       int32
 	timeframe string
@@ -232,16 +238,16 @@ func (o *SimBroker) inSimOrderMatch() bool {
 	return o != nil && o.RuntimeCore != nil && o.RuntimeCore.InSimOrderMatch()
 }
 
-func (o *SimBroker) canClose(od *ormo.InOutOrder) bool {
+func (o *SimBroker) canClose(od *ormo.InOutOrder, decisionTF string) bool {
 	if od == nil || od.ExitTag != "" {
 		return false
 	}
 	if od.Timeframe == "ws" || o.inSimOrderMatch() {
 		return true
 	}
-	matchTf := o.refineTimeFrame(od.Strategy, od.Timeframe)
-	if matchTf == "" {
-		matchTf = od.Timeframe
+	matchTf := o.baseMatchTimeFrame(od)
+	if o.finerDecisionTF(decisionTF, matchTf) {
+		matchTf = decisionTF
 	}
 	if ins := o.instrument(od); SessionCalendar(ins) != nil {
 		return barsElapsed(ins, matchTf, od.RealEnterMS(), o.priceNow()) > 0.9
@@ -655,6 +661,79 @@ func (o *SimBroker) lastObservedSeriesEndMS(sid int32, tf string) int64 {
 	return endMS
 }
 
+// baseMatchTimeFrame is the timeframe od is matched on before any fallback to its run timeframe: the refine_tf of
+// its strategy, or the finer decision clock of its (strategy, instrument) pair in a backtest (see stampDecisionTF).
+func (o *SimBroker) baseMatchTimeFrame(od *ormo.InOutOrder) string {
+	matchTf := o.refineTimeFrame(od.Strategy, od.Timeframe)
+	if matchTf == "" {
+		matchTf = od.Timeframe
+	}
+	if sub := o.decisionClock(od); sub != "" && o.finerDecisionTF(sub, matchTf) {
+		return sub
+	}
+	return matchTf
+}
+
+// decisionClock returns the finest auxiliary timeframe the strategy has decided orders on for the instrument of od.
+func (o *SimBroker) decisionClock(od *ormo.InOutOrder) string {
+	if !o.IsBacktest() || !o.hasDecisionClock.Load() {
+		return ""
+	}
+	o.decisionClockMu.RLock()
+	tf := o.decisionClocks[decisionClockKey{od.Strategy, od.Sid}]
+	o.decisionClockMu.RUnlock()
+	return tf
+}
+
+// finerDecisionTF reports whether the decision timeframe tf is strictly finer than cur.
+func (o *SimBroker) finerDecisionTF(tf, cur string) bool {
+	if tf == "" || tf == cur {
+		return false
+	}
+	secs := utils.TFToSecs(tf)
+	return secs > 0 && secs < utils.TFToSecs(cur)
+}
+
+// stampDecisionTF records that the strategy decides orders of od's instrument on bars of the auxiliary timeframe tf,
+// finer than the timeframe od is matched on. A backtest only has the bars closed by the decision time: from then on
+// the orders of that (strategy, instrument) pair are matched on bars of tf, never on the synthetic path of the
+// coarser run-timeframe bar containing the decision, whose high/low/close do not exist yet. Matching the pair's
+// other orders (entries decided on the run timeframe, protections) on the same clock keeps the position state the
+// auxiliary callbacks see in step with the fills.
+func (o *SimBroker) stampDecisionTF(od *ormo.InOutOrder, tf string) {
+	if od == nil || !o.IsBacktest() || !o.finerDecisionTF(tf, o.baseMatchTimeFrame(od)) {
+		return
+	}
+	key := decisionClockKey{od.Strategy, od.Sid}
+	o.decisionClockMu.Lock()
+	if o.decisionClocks == nil {
+		o.decisionClocks = make(map[decisionClockKey]string)
+	}
+	if cur := o.decisionClocks[key]; cur == "" || o.finerDecisionTF(tf, cur) {
+		o.decisionClocks[key] = tf
+	}
+	o.decisionClockMu.Unlock()
+	o.hasDecisionClock.Store(true)
+	if o.RuntimeCore != nil {
+		o.RuntimeCore.SetOrderMatchEnabled(tf, true)
+	}
+}
+
+// deferToNextBar reports whether the pending order of od must skip the bar evt of a timeframe coarser than its
+// decision clock. That happens when the finer bars of the instrument are not delivered (the signal came from another
+// instrument's series): a decision inside the bar fills from the open of the next bar, instead of from the path of
+// the bar that already closed.
+func (o *SimBroker) deferToNextBar(od *ormo.InOutOrder, exOrder *ormo.ExOrder, evt *orm.DataSeries, matchTf string) bool {
+	if evt == nil || exOrder == nil {
+		return false
+	}
+	sub := o.decisionClock(od)
+	if sub == "" || sub == matchTf || !o.finerDecisionTF(sub, matchTf) {
+		return false
+	}
+	return exOrder.CreateAt >= evt.TimeMS+1000 && exOrder.CreateAt < SeriesEndMSForMatch(evt)
+}
+
 // effectiveMatchTimeFrame resolves the sub-bar matching timeframe for od, gracefully
 // degrading to od.Timeframe on a coarse bar in backtests ONLY when no finer refine_tf
 // sub-bar was delivered inside (evt.TimeMS, evtEndMS] (e.g. synthetic coarse-only tests).
@@ -662,10 +741,7 @@ func (o *SimBroker) EffectiveMatchTimeFrame(od *ormo.InOutOrder, evt *orm.DataSe
 	if od == nil {
 		return ""
 	}
-	matchTf := o.refineTimeFrame(od.Strategy, od.Timeframe)
-	if matchTf == "" {
-		matchTf = od.Timeframe
-	}
+	matchTf := o.baseMatchTimeFrame(od)
 	if evt == nil || matchTf == od.Timeframe || evt.TimeFrame == matchTf {
 		return matchTf
 	}
@@ -723,6 +799,7 @@ func (o *SimBroker) processJobOrders(job *strat.StratJob) ([]*ormo.InOutOrder, [
 		}
 	}()
 	var entOrders, extOrders []*ormo.InOutOrder
+	decisionTF := engine.Of(job).DecisionTF()
 	// orders live on actual contracts: the one in effect for a job on a continuous instrument
 	exs := job.Facts().Mapped()
 	exitPairs := ""
@@ -764,6 +841,7 @@ func (o *SimBroker) processJobOrders(job *strat.StratJob) ([]*ormo.InOutOrder, [
 				o.Logger().Warn("skip enters by allowOrderEnter", zap.Any("tags", reasons))
 			}
 			for _, ent := range enters {
+				ent.DecisionTF = decisionTF
 				if exs != job.Ins {
 					ent.SignalSid = job.Ins.ID
 				}
@@ -784,6 +862,7 @@ func (o *SimBroker) processJobOrders(job *strat.StratJob) ([]*ormo.InOutOrder, [
 		}
 		if len(exits) > 0 {
 			for _, exit := range exits {
+				exit.DecisionTF = decisionTF
 				pairs := exs.Symbol
 				if exitPairs != "" {
 					pairs = exitPairs
@@ -925,6 +1004,7 @@ func (o *SimBroker) enterOrder(exs *orm.Instrument, tf string, req *strat.EnterR
 	}
 	enterPrice := EntryInitPriceWith(req.Short, req.Stop, req.Limit, price, legacyIntrabar)
 	od := o.newEntryOrder(exs, tf, req, odSide, enterPrice)
+	o.stampDecisionTF(od, req.DecisionTF)
 	o.applyEntryLimitInfo(od, exs, req)
 	o.applyEntryInfo(od, req)
 	if err := applyEntryExitTriggers(od, req, enterPrice); err != nil {
@@ -1178,7 +1258,7 @@ func (o *SimBroker) ExitOpenOrders(pairs string, req *strat.ExitReq) ([]*ormo.In
 	})
 	var result []*ormo.InOutOrder
 	for i, od := range matches {
-		if !req.Force && !o.canClose(od) {
+		if !req.Force && !o.canClose(od, req.DecisionTF) {
 			continue
 		}
 		if exitAmount < od.Enter.Amount*0.01 {
@@ -1417,6 +1497,7 @@ func (o *SimBroker) ExitOrder(od *ormo.InOutOrder, req *strat.ExitReq) (*ormo.In
 }
 
 func (o *SimBroker) exitOrder(od *ormo.InOutOrder, req *strat.ExitReq) (*ormo.InOutOrder, *errs.Error) {
+	o.stampDecisionTF(od, req.DecisionTF)
 	// It has been confirmed externally that it is not a limit price stop profit
 	// 外部已确认不是限价止盈
 	odType := core.OrderTypeEnums[req.OrderType]
