@@ -67,6 +67,7 @@ func runStdioFixture(args []string) error {
 		return errors.New("stdio fixture requires datadir, project-dir and config")
 	}
 
+	registerFixtureStrategy()
 	cfg := &config.Config{Markets: config.SingleMarket("crypto", "binance", "spot"), BaseCurrency: "USDT"}
 	if cfgErr := cfg.NormalizeMarkets(); cfgErr != nil {
 		return cfgErr
@@ -118,13 +119,18 @@ func runStdioFixture(args []string) error {
 	return nil
 }
 
+// registerFixtureStrategy registers the strategy the fixture config runs, as a strategy project would from init.
+func registerFixtureStrategy() {
+	strat.RegisterStrategy(stdioFixtureStrategy, func(*config.RunPolicyConfig) *strat.TradeStrat {
+		return &strat.TradeStrat{}
+	})
+}
+
 func listFixtureStrategies(args []string) error {
 	if !slices.Equal(args, []string{"list_strats"}) {
 		return errors.New("expected tool list_strats")
 	}
-	strat.RegisterStrategy(stdioFixtureStrategy, func(*config.RunPolicyConfig) *strat.TradeStrat {
-		return &strat.TradeStrat{}
-	})
+	registerFixtureStrategy()
 	names := slices.Sorted(maps.Keys(strat.SnapshotStrategyFactories()))
 	fmt.Println(strings.Join(names, "\n"))
 	return nil

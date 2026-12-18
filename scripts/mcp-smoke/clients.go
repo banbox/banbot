@@ -242,7 +242,7 @@ func exerciseStdio(ctx context.Context, session *protocol.ClientSession, allowRe
 	if err != nil {
 		return err
 	}
-	if cancelled.ID != started.ID || cancelled.Status != cancelledStatus || final != cancelled {
+	if cancelled.ID != started.ID || cancelled.Status != cancelledStatus || final.ID != cancelled.ID || final.Status != cancelled.Status {
 		return fmt.Errorf("task %d cancellation was not persisted", started.ID)
 	}
 	return nil

@@ -168,17 +168,24 @@ func callTask(ctx context.Context, session *protocol.ClientSession, tool string,
 			TaskID int64 `json:"task_id"`
 		} `json:"source"`
 		Error struct {
-			Stage string `json:"stage"`
-			Field string `json:"field"`
+			Code    string `json:"code"`
+			Stage   string `json:"stage"`
+			Field   string `json:"field"`
+			Reason  string `json:"reason"`
+			Details any    `json:"details"`
 		} `json:"error"`
 	}
 	if err := json.Unmarshal(raw, &body); err != nil {
 		return result, fmt.Errorf("%s: invalid structured result: %w", tool, err)
 	}
 	if response.IsError {
-		return result, fmt.Errorf("%s: tool error at %s (%s)", tool, body.Error.Stage, body.Error.Field)
+		details, _ := json.Marshal(body.Error.Details)
+		return result, fmt.Errorf("%s: tool error %s at %s (%s): %s details=%s",
+			tool, body.Error.Code, body.Error.Stage, body.Error.Field, body.Error.Reason, details)
 	}
-	if body.Data.ID <= 0 || body.Data.ID != body.Source.TaskID || body.Data.Mode != "backtest" {
+	// cancel_task answers with the compact cancel result (id, status, stage), which carries no mode.
+	wantMode := tool == "cancel_task" && body.Data.Mode == "" || body.Data.Mode == "backtest"
+	if body.Data.ID <= 0 || body.Data.ID != body.Source.TaskID || !wantMode {
 		return result, fmt.Errorf("%s: invalid backtest task identity", tool)
 	}
 	return body.Data, nil

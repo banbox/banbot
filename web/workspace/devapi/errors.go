@@ -8,7 +8,9 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 
+	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/web/mcp"
 	"github.com/banbox/banbot/web/op"
 	"github.com/banbox/banbot/web/workspace/fail"
@@ -177,6 +179,15 @@ func McpResearchTaskError(err error, stage, field string) error {
 				Reason: fail.Bounded(httpErr.Message), Retryable: true, RetryAfterMS: 1000}
 		}
 		return &mcp.ToolError{Code: code, Stage: stage, Field: field, Reason: fail.Bounded(httpErr.Message)}
+	}
+	if issues := config.IssuesOf(err); len(issues) > 0 {
+		// A rejected configuration is the caller's to fix, not an internal fault.
+		parts := make([]string, len(issues))
+		for i := range issues {
+			parts[i] = issues[i].Field + ": " + issues[i].Message
+		}
+		return &mcp.ToolError{Code: mcp.CodeInvalidArgument, Stage: "validation", Field: field,
+			Reason: fail.Bounded(strings.Join(parts, "; ")), Details: issues}
 	}
 	return &mcp.ToolError{Code: mcp.CodeInternal, Stage: stage, Field: field, Reason: "research task operation failed"}
 }
