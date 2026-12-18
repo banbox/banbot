@@ -136,8 +136,14 @@
 												? 'flex min-h-8 items-center gap-2'
 												: 'space-y-1'}
 										>
-											<label class="bb-muted wrap-anywhere block text-sm" for={fieldId}
-												>{parameter.name}</label
+											<label
+												class="bb-muted wrap-anywhere block text-sm"
+												for={fieldId}
+												title={parameter.description || undefined}
+												>{parameter.name}{#if parameter.description}<span
+														class="bb-subtle ml-1 cursor-help"
+														aria-hidden="true">?</span
+													>{/if}</label
 											>
 											{#if parameter.type === 'boolean'}
 												<input
@@ -182,7 +188,7 @@
 											{/if}
 										</div>
 										<p id={fieldId + '-help'} class="bb-subtle wrap-anywhere mt-1 text-xs">
-											{parameter.description}
+											<span class="sr-only">{parameter.description}</span>
 											{#if numeric && parameter.minimum !== undefined && parameter.maximum !== undefined}
 												<span class="whitespace-nowrap tabular-nums"
 													>{parameter.minimum}–{parameter.maximum}</span

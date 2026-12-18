@@ -3,6 +3,7 @@
 	import * as m from '$lib/paraglide/messages';
 	import { displayTimezone } from '$lib/stores/timezone';
 	import { fmtDateStrTZ } from '$lib/dateutil';
+	import { Trunc } from '$lib/ui';
 	import { backtestSignals } from './api';
 	import { fillDelays, type SignalQuery, type SignalRecord } from './signals';
 
@@ -154,7 +155,7 @@
 										: m.wp16_exit_fill()}</td
 							>
 							<td class="whitespace-nowrap">{row.symbol} · {row.timeframe}</td>
-							<td>{row.strategy} / {row.account}</td>
+							<td><Trunc text={`${row.strategy} / ${row.account}`} max="14rem" /></td>
 							<td class="whitespace-nowrap"
 								>{row.direction === 'long'
 									? m.long()
@@ -162,12 +163,11 @@
 										? m.short()
 										: m.bt_signal_both()}</td
 							>
-							<td>{row.reason || '-'}</td>
+							<td><Trunc text={row.reason || '-'} max="16rem" /></td>
 							<td>
 								{#if row.status === 'rejected'}
-									<span class="text-error">{m.bt_signal_rejected()}</span>{row.rejection
-										? ` · ${row.rejection}`
-										: ''}
+									<span class="text-error">{m.bt_signal_rejected()}</span>{#if row.rejection}
+										· <Trunc text={row.rejection} max="16rem" class="align-bottom" />{/if}
 								{:else if row.status === 'accepted'}
 									{m.bt_signal_accepted()}
 									{#if delay !== undefined}
@@ -178,7 +178,13 @@
 										· {m.bt_signal_fill_pending()}{/if}
 								{:else}-{/if}
 							</td>
-							<td>{row.order_ids?.filter(Boolean).join(', ') || '-'}</td>
+							<td
+								><Trunc
+									text={row.order_ids?.filter(Boolean).join(', ') || '-'}
+									mono
+									max="10rem"
+								/></td
+							>
 							<td class="num"
 								>{row.kind === 'fill' ? `${row.price ?? '-'} / ${row.amount ?? '-'}` : '-'}</td
 							>

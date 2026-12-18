@@ -35,7 +35,7 @@
 		type FactorPolicy
 	} from '$lib/backtest/factorParams';
 	import Icon from '$lib/Icon.svelte';
-	import { PageHeader, Panel } from '$lib/ui';
+	import { PageHeader, Panel, Notice, Tip } from '$lib/ui';
 
 	let separateStrat = $state(false);
 	let theme: Extension | null = $state(oneDark);
@@ -419,7 +419,7 @@
 <div class="drawer drawer-end">
 	<input id="config-drawer" type="checkbox" class="drawer-toggle" bind:checked={configDrawer} />
 	<div class="drawer-content min-w-0">
-		<div class="bb-page bb-page-mid">
+		<div class="bb-page bb-page-wide">
 			<PageHeader
 				title={m.run_backtest()}
 				backHref={localizeHref('/backtest')}
@@ -433,13 +433,8 @@
 			</PageHeader>
 
 			{#if draftNotice || draftSource}
-				<section
-					class="rounded-md border border-base-300 bg-base-200 px-4 py-3 text-[0.8125rem]"
-					aria-label={m.bt_new_draft_source()}
-				>
-					{#if draftNotice}<p class="flex items-start gap-2" role="status">
-							<Icon name="info" class="mt-0.5 size-4 shrink-0 text-info" />{draftNotice}
-						</p>{/if}
+				<Notice tone="info" compact title={m.bt_new_draft_source()}>
+					{#if draftNotice}<p role="status">{draftNotice}</p>{/if}
 					{#if draftSource}
 						<dl class="bb-dl" class:mt-2={!!draftNotice}>
 							{#if draftSource.task_id}
@@ -466,7 +461,7 @@
 							</dd>
 						</dl>
 					{/if}
-				</section>
+				</Notice>
 			{/if}
 
 			<div class="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_17rem]">
@@ -486,14 +481,14 @@
 								{/each}
 							</div>
 						{/snippet}
-						<div class="relative h-[26rem] min-h-64 resize-y overflow-hidden">
+						<div class="relative h-[min(36rem,60vh)] min-h-64 resize-y overflow-auto">
 							<CodeMirror
 								bind:this={editor}
 								change={onTextChange}
 								{theme}
 								editable={configReady}
 								debounce_msecs={0}
-								class="h-full"
+								class="h-full overflow-hidden"
 							/>
 							{#if configFailed}
 								<p
@@ -512,16 +507,55 @@
 								</p>
 							{/if}
 						</div>
-						<p class="bb-muted border-t border-base-300 px-4 py-2 text-xs">
-							{sourceID
-								? m.bt_source_config({ id: sourceID })
-								: activeTab === 'config.local.yml'
-									? m.local_config_desc()
-									: m.global_config_desc()}
-						</p>
+						<div
+							class="bb-muted flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-base-300 px-4 py-2 text-xs"
+						>
+							<span class="inline-flex items-center gap-1"
+								>{sourceID
+									? m.bt_source_config({ id: sourceID })
+									: activeTab === 'config.local.yml'
+										? m.local_config_desc()
+										: m.global_config_desc()}</span
+							>
+						</div>
+						<div class="flex flex-col gap-2 border-t border-base-300 px-4 py-2 text-[0.8125rem]">
+							<div class="flex flex-wrap gap-x-8 gap-y-2">
+								<label class="flex cursor-pointer items-center gap-2" title={m.bt_separate_hint()}
+									><input
+										type="checkbox"
+										class="checkbox checkbox-sm"
+										bind:checked={separateStrat}
+									/>
+									{m.bt_separate_policies()}</label
+								>
+								<label class="flex cursor-pointer items-center gap-2" title={m.bt_grid_hint()}
+									><input type="checkbox" class="checkbox checkbox-sm" bind:checked={useGrid} />
+									{m.bt_run_grid()}</label
+								>
+							</div>
+							{#if useGrid}
+								<label class="flex flex-col gap-1">
+									<span class="bb-muted inline-flex items-center gap-1"
+										>{m.bt_grid_parameters()}<Tip text={m.bt_grid_limit()} /></span
+									>
+									<textarea
+										class="textarea w-full font-mono text-xs"
+										rows="4"
+										bind:value={gridText}
+										title={m.bt_grid_limit()}
+										placeholder={'{"lookback": [10, 20], "threshold": [0.2, 0.4]}'}
+									></textarea>
+								</label>
+							{/if}
+						</div>
 						{#if changes || (sourceConfig && separateStrat !== sourceSeparate)}
 							<details class="border-t border-base-300 px-4 py-2 text-[0.8125rem]" open>
-								<summary class="cursor-pointer font-medium">{m.bt_config_changes()}</summary>
+								<summary class="cursor-pointer font-medium"
+									>{m.bt_config_changes()}{#if changes}<span
+											class="bb-subtle ml-2 font-normal tabular-nums"
+											>+{changes.after.length} / -{changes.before.length}</span
+										>{/if}</summary
+								>
 								{#if sourceConfig && separateStrat !== sourceSeparate}
 									<p class="mt-2 flex flex-wrap items-center gap-1.5">
 										{m.bt_separate_policies()}:
@@ -544,37 +578,6 @@
 								{/if}
 							</details>
 						{/if}
-					</Panel>
-
-					<Panel title={m.bt_new_options()}>
-						<div class="flex flex-col gap-3 text-sm">
-							<div class="flex flex-wrap gap-x-8 gap-y-2">
-								<label class="flex cursor-pointer items-center gap-2"
-									><input
-										type="checkbox"
-										class="checkbox checkbox-sm"
-										bind:checked={separateStrat}
-									/>
-									{m.bt_separate_policies()}</label
-								>
-								<label class="flex cursor-pointer items-center gap-2"
-									><input type="checkbox" class="checkbox checkbox-sm" bind:checked={useGrid} />
-									{m.bt_run_grid()}</label
-								>
-							</div>
-							{#if useGrid}
-								<label class="flex flex-col gap-1">
-									<span class="bb-muted">{m.bt_grid_parameters()}</span>
-									<textarea
-										class="textarea w-full font-mono text-xs"
-										rows="4"
-										bind:value={gridText}
-										placeholder={'{"lookback": [10, 20], "threshold": [0.2, 0.4]}'}
-									></textarea>
-									<span class="bb-subtle text-xs">{m.bt_grid_limit()}</span>
-								</label>
-							{/if}
-						</div>
 					</Panel>
 
 					{#if configReady && Array.isArray(catalog?.factor_strategies)}
@@ -602,9 +605,22 @@
 
 					<section class="bb-panel" aria-label={m.preflight_static()}>
 						<div class="bb-panel-head">
-							<h2 class="bb-panel-title">{m.preflight_static()}</h2>
+							<h2 class="bb-panel-title">
+								{m.preflight_static()}<Tip text={m.catalog_factor_hint()} />
+							</h2>
 							<div class="bb-toolbar">
 								{#if inspection && checkedDraft === currentDraft}
+									{@const gapCount = (inspection.data_coverage ?? []).reduce(
+										(sum, row) => sum + (row.gaps?.length ?? 0),
+										0
+									)}
+									{#if gapCount}<span class="badge badge-sm badge-soft badge-warning"
+											>{m.bt_preflight_gaps({ count: gapCount })}</span
+										>{/if}
+									{#if inspection.warnings?.length}<span
+											class="badge badge-sm badge-soft badge-warning"
+											>{m.bt_preflight_warnings({ count: inspection.warnings.length })}</span
+										>{/if}
 									<span class="badge badge-sm badge-soft badge-success" role="status"
 										><Icon name="check" class="size-3" />{m.preflight_passed()}</span
 									>
@@ -616,13 +632,22 @@
 								<button class="btn btn-sm" disabled={checking} onclick={checkConfig}>
 									{#if checking}<span class="loading loading-spinner loading-xs" aria-hidden="true"
 										></span>{:else}<Icon name="clipboard-check" class="size-4" />{/if}
-									{m.preflight_check()}
+									{checking ? m.bt_checking() : m.preflight_check()}
 								</button>
 							</div>
 						</div>
 						<div class="bb-panel-body flex flex-col gap-3 text-[0.8125rem]">
-							<p class="bb-muted max-w-[80ch]">{m.catalog_factor_hint()}</p>
 							{#if checkError}<p class="text-error" role="alert">{checkError}</p>{/if}
+							{#if !inspection && !checkError}<p class="bb-muted">{m.bt_preflight_empty()}</p>{/if}
+							{#if inspection?.warnings?.length && checkedDraft === currentDraft}
+								<ul class="flex flex-col gap-1">
+									{#each inspection.warnings as warning, warnIndex (warnIndex)}
+										<li class="text-warning">
+											<span class="font-mono text-xs">{warning.code}</span> · {warning.message}
+										</li>
+									{/each}
+								</ul>
+							{/if}
 							{#if inspection && checkedDraft === currentDraft}
 								<div class="flex flex-wrap gap-2">
 									{#each inspection.engines as engine (engine)}<span
@@ -734,9 +759,12 @@
 				<aside
 					class="bb-panel order-last min-w-0 lg:sticky lg:top-[calc(var(--bb-topbar-h)+1rem)] lg:max-h-[calc(100dvh-var(--bb-topbar-h)-6rem)] lg:overflow-y-auto"
 				>
-					<div class="bb-panel-head"><h2 class="bb-panel-title">{m.bt_new_reference()}</h2></div>
+					<div class="bb-panel-head">
+						<h2 class="bb-panel-title">
+							{m.bt_new_reference()}<Tip text={m.bt_new_reference_hint()} />
+						</h2>
+					</div>
 					<div class="flex flex-col gap-3 p-3 text-[0.8125rem]">
-						<p class="bb-subtle text-xs">{m.bt_new_reference_hint()}</p>
 						<div>
 							<h3 class="bb-muted mb-1 text-xs font-semibold">
 								{m.registered_strats()}
@@ -749,7 +777,7 @@
 								class="input input-sm mb-1 w-full"
 								bind:value={searchQuery}
 							/>
-							<ul class="max-h-64 overflow-y-auto lg:max-h-none">
+							<ul class="max-h-48 overflow-y-auto">
 								{#each filteredStrats as strat, _i (_i)}
 									<li>
 										<button
@@ -771,7 +799,7 @@
 						{#if catalog}
 							<div class="border-t border-base-300 pt-3">
 								<h3 class="bb-muted mb-1 text-xs font-semibold">{m.catalog_definitions()}</h3>
-								<ul>
+								<ul class="max-h-48 overflow-y-auto">
 									{#each catalog.definitions as definition (definition)}
 										<li>
 											<button
@@ -790,7 +818,7 @@
 							</div>
 							<div class="border-t border-base-300 pt-3">
 								<h3 class="bb-muted mb-1 text-xs font-semibold">{m.catalog_builders()}</h3>
-								<ul>
+								<ul class="max-h-48 overflow-y-auto">
 									{#each catalog.portfolio_builders as builder (builder)}
 										<li>
 											<button
@@ -821,7 +849,7 @@
 				>
 					{#if submitting}<span class="loading loading-spinner loading-xs" aria-hidden="true"
 						></span>{:else}<Icon name="play" class="size-4" />{/if}
-					{useGrid ? m.bt_run_grid() : m.start_backtest()}
+					{useGrid ? m.bt_run_grid_batch() : m.start_backtest()}
 				</button>
 			</div>
 		</div>
@@ -830,6 +858,14 @@
 	<div class="drawer-side z-40">
 		<label for="config-drawer" aria-label={m.close()} class="drawer-overlay"></label>
 		<div class="min-h-full w-full max-w-3xl border-l border-base-300 bg-base-100 p-4 md:w-2/3">
+			<div class="mb-2 flex justify-end">
+				<label
+					for="config-drawer"
+					class="btn btn-sm btn-ghost btn-square"
+					aria-label={m.close()}
+					title={m.close()}><Icon name="x" class="size-4" /></label
+				>
+			</div>
 			<AllConfig />
 		</div>
 	</div>
@@ -869,17 +905,15 @@
 		justify-content: flex-end;
 		align-items: center;
 		gap: 0.5rem;
-		margin-inline: -1.5rem;
+		margin-inline: calc(var(--bb-page-px, 1.5rem) * -1);
 		margin-bottom: -2.5rem;
-		padding: 0.625rem 1.5rem;
+		padding: 0.625rem var(--bb-page-px, 1.5rem);
 		border-top: 1px solid var(--color-base-300);
 		background: var(--color-base-100);
 	}
 	@media (max-width: 767px) {
 		.submit-bar {
-			margin-inline: -0.75rem;
 			margin-bottom: -2rem;
-			padding-inline: 0.75rem;
 		}
 	}
 </style>

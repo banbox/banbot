@@ -33,7 +33,7 @@
 	import type { OverlayCreate } from 'klinecharts';
 	import type { TradeInfo } from '$lib/kline/types';
 	import { pagination } from '$lib/Snippets.svelte';
-	import { getFirstValid, fmtNumber } from '$lib/common';
+	import { getFirstValid, fmtNumber, fmtNum, fmtPct } from '$lib/common';
 
 	import type { UnifiedBacktestReport } from '$lib/dev/types';
 	import UnifiedReport from '$lib/results/UnifiedReport.svelte';
@@ -67,7 +67,18 @@
 		recordedFillRows,
 		type ReportOrder
 	} from '$lib/results/report-download';
-	import { PageHeader, Panel, EmptyState, Kpi, DateTimeInput } from '$lib/ui';
+	import {
+		PageHeader,
+		Panel,
+		EmptyState,
+		Kpi,
+		DateTimeInput,
+		Notice,
+		Disclosure,
+		Trunc,
+		CopyButton,
+		Tip
+	} from '$lib/ui';
 	import { annualReturnView } from '$lib/results/return-stats';
 	import {
 		drawdownPoints,
@@ -304,10 +315,9 @@
 	async function loadDetail() {
 		const rsp = await getApi('/dev/bt_detail', { task_id: id, research: true });
 		if (rsp.code != 200) {
-			alerts.error(rsp.msg || 'load detail failed');
+			alerts.error(rsp.msg || m.bt_load_failed());
 			return;
 		}
-		console.log('load task detail', rsp);
 		btPath = rsp.path;
 		detail = rsp.detail;
 		unified = readUnifiedReport(rsp.unified);
@@ -453,7 +463,7 @@
 	async function loadConfig() {
 		const rsp = await getApi('/dev/bt_config', { task_id: id });
 		if (rsp.code != 200) {
-			alerts.error(rsp.msg || 'load config failed');
+			alerts.error(rsp.msg || m.bt_load_failed());
 			return;
 		}
 		configText = rsp.data;
@@ -499,7 +509,7 @@
 		const rsp = await getApi('/dev/bt_strat_tree', { task_id: id });
 		if (rsp.code != 200) {
 			console.error('load strat tree failed', rsp);
-			alerts.error(rsp.msg || 'load strat tree failed');
+			alerts.error(rsp.msg || m.bt_load_failed());
 			return;
 		}
 		treeData.set(buildTree(rsp.files, true));
@@ -510,7 +520,7 @@
 		if (!event.node.id.endsWith('/')) {
 			const rsp = await getApi('/dev/bt_strat_text', { task_id: id, path: event.node.id });
 			if (rsp.code != 200) {
-				alerts.error(rsp.msg || 'load file content failed');
+				alerts.error(rsp.msg || m.bt_load_failed());
 				return;
 			}
 			stratCodeContent = rsp.data;
@@ -602,12 +612,8 @@
 		});
 	}
 
-	function formatNumber(num: number, decimals = 2) {
-		if (!num) return '0';
-		if (decimals >= 6 && num > 1) {
-			decimals = 4;
-		}
-		return num.toFixed(decimals);
+	function formatNumber(num: number | null | undefined, decimals = 2) {
+		return fmtNum(num, { digits: decimals });
 	}
 
 	function onOrderAnalysis(order: InOutOrder) {
@@ -616,7 +622,7 @@
 		drawOrder = order;
 		const exs = exsMap?.[order.symbol];
 		if (!exs) {
-			alerts.error(`symbol ${order.symbol} not found in ${Object.keys(exsMap || {}).length} items`);
+			alerts.error(`${m.bt_symbol_not_found()}: ${order.symbol}`);
 			return;
 		}
 		const period = makePeriod(order.timeframe);
@@ -660,7 +666,7 @@
 			});
 			if (request !== chartOrderRequest) return;
 			if (rsp.code != 200) {
-				alerts.error(rsp.msg || 'load orders failed');
+				alerts.error(rsp.msg || m.bt_load_failed());
 				return;
 			}
 			pairOrders = rsp.items;
@@ -759,9 +765,8 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
 		}
 	}
 
-	function formatPercent(num: number, decimals = 1) {
-		if (!num) return '0%';
-		return num.toFixed(decimals) + '%';
+	function formatPercent(num: number | null | undefined, decimals = 1) {
+		return fmtPct(num, decimals, { percent: true });
 	}
 
 	const annualReasons: Record<string, () => string> = {
@@ -907,8 +912,20 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
 		selectWindow(null);
 	}
 
+	function onTabKey(event: KeyboardEvent, current: string) {
+		const step = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0;
+		if (!step) return;
+		event.preventDefault();
+		const idx = navItems.findIndex((item) => item.id === current);
+		const next = navItems[(idx + step + navItems.length) % navItems.length];
+		if (!next) return;
+		setActiveTab(next.id);
+		document.getElementById(`bt-tab-${next.id}`)?.focus();
+	}
+
 	function orderProfitRate(order: InOutOrder) {
-		return (order.profit * 100) / ((order.enter?.filled || 0) * (order.enter?.average || 1));
+		const cost = (order.enter?.filled || 0) * (order.enter?.average || 1);
+		return cost ? (order.profit * 100) / cost : null;
 	}
 
 	// 页签：概览 / 订单 / 订单分析 / 收益分析 / 配置与来源 / 策略代码 / 运行日志，按结果实际包含的内容出现
@@ -960,17 +977,24 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
 		}
 	});
 
-	// 标题：策略与回测区间；任务信息未到时退回报告编号
+	// 标题：只放策略名（多策略显示 +N），区间与周期/币对放在 meta
+	const strategyNames = $derived((task?.strats || '').split(',').filter(Boolean));
 	const pageTitle = $derived.by(() => {
 		if (!task) return `${m.bt_report()} #${id}`;
-		const names = (task.strats || '').split(',').filter(Boolean);
-		const name =
-			names.length > 1 ? `${names[0]} +${names.length - 1}` : names[0] || `${m.bt_report()} #${id}`;
-		if (!(bounds[0] > 0 && bounds[1] > bounds[0])) return name;
-		// 日期区间作为不可拆分的整体换行：连字符与短横后加 U+2060（否则其后允许断行），短横两侧用不换行空格
-		const day = (ms: number) =>
-			fmtDateStr(ms, 'YYYY-MM-DD', $displayTimezone).replaceAll('-', '-\u2060');
-		return `${name} · ${day(bounds[0])}\u00a0–\u2060\u00a0${day(bounds[1])}`;
+		const names = strategyNames;
+		return names.length > 1
+			? `${names[0]} +${names.length - 1}`
+			: names[0] || `${m.bt_report()} #${id}`;
+	});
+	const rangeText = $derived(
+		bounds[0] > 0 && bounds[1] > bounds[0]
+			? `${fmtDateStr(bounds[0], 'YYYY-MM-DD', $displayTimezone)} – ${fmtDateStr(bounds[1], 'YYYY-MM-DD', $displayTimezone)}`
+			: ''
+	);
+	const pairsText = $derived.by(() => {
+		const list = (task?.pairs || '').split(',').filter(Boolean);
+		if (!list.length) return '-';
+		return list.length > 3 ? `${list.slice(0, 3).join(', ')} +${list.length - 3}` : list.join(', ');
 	});
 
 	const groupLabels = $derived({
@@ -1029,14 +1053,10 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
 				{ label: m.total_withdraw(), value: formatNumber(detail.finWithdraw) },
 				{
 					label: m.tot_fee(),
-					value: `${formatNumber(detail.totFee)} (${formatPercent((detail.totFee / detail.totProfit) * 100)})`
+					value: `${formatNumber(detail.totFee)}${detail.totProfit > 0 ? ` (${formatPercent((detail.totFee / detail.totProfit) * 100)})` : ''}`
 				}
 			],
 			[
-				{
-					label: m.max_drawdown(),
-					value: `${formatPercent(detail.maxDrawDownPct)} (${formatNumber(detail.maxDrawDownVal)} USD)`
-				},
 				{ label: m.bar_num(), value: detail.barNum.toString() },
 				{ label: m.symbol(), value: task?.pairs ? showPairs(task.pairs) : '-' },
 				{ label: m.max_open_orders(), value: detail.maxOpenOrders.toString() }
@@ -1070,19 +1090,18 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
 	}
 </script>
 
-{#snippet runInfoPanel()}
+{#snippet runInfoPanel(collapsed = false)}
 	{#if runInfo}
-		<section class="bb-panel" aria-label={m.research_run_info()}>
-			<div class="bb-panel-head"><h2 class="bb-panel-title">{m.research_run_info()}</h2></div>
-			<div class="bb-panel-body flex flex-col gap-3">
+		{#snippet runInfoBody(info: NonNullable<typeof runInfo>)}
+			<div class="flex flex-col gap-3 {collapsed ? 'p-3' : 'bb-panel-body'}">
 				<dl class="info-grid">
 					<div>
 						<dt>{m.research_binary_version()}</dt>
-						<dd>{showResearchValue(runInfo.inputs.binaryVersion)}</dd>
+						<dd>{showResearchValue(info.inputs.binaryVersion)}</dd>
 					</div>
 					<div>
 						<dt>{m.bt_strategy_version()}</dt>
-						<dd>{showResearchValue(runInfo.inputs.strategyVersion)}</dd>
+						<dd>{showResearchValue(info.inputs.strategyVersion)}</dd>
 					</div>
 					<div>
 						<dt>{m.time_range()}</dt>
@@ -1090,37 +1109,54 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
 					</div>
 					<div>
 						<dt>{m.bt_data_source()}</dt>
-						<dd>{showResearchValue(runInfo.inputs.dataSource)}</dd>
+						<dd>{showResearchValue(info.inputs.dataSource)}</dd>
 					</div>
 					<div>
 						<dt>{m.research_runtime()}</dt>
-						<dd>{runInfo.durationMS == null ? '-' : formatDuration(runInfo.durationMS)}</dd>
+						<dd>{info.durationMS == null ? '-' : formatDuration(info.durationMS)}</dd>
 					</div>
 					<div>
 						<dt>{m.tot_fee()}</dt>
-						<dd>{runInfo.totalFee == null ? '-' : formatNumber(runInfo.totalFee)}</dd>
+						<dd>{info.totalFee == null ? '-' : formatNumber(info.totalFee)}</dd>
 					</div>
 					<div>
 						<dt>{m.bt_costs()}</dt>
-						<dd>{showResearchValue(runInfo.inputs.fees)}</dd>
+						<dd>{showResearchValue(info.inputs.fees)}</dd>
 					</div>
 					<div>
 						<dt>{m.live_config_display_timezone()}</dt>
-						<dd>{showResearchValue(runInfo.inputs.displayTimezone)}</dd>
+						<dd>{showResearchValue(info.inputs.displayTimezone)}</dd>
 					</div>
 					<div class="wide">
 						<dt>{m.research_config_hash()}</dt>
-						<dd class="font-mono text-xs">{showResearchValue(runInfo.inputs.configFingerprint)}</dd>
+						<dd class="font-mono text-xs">{showResearchValue(info.inputs.configFingerprint)}</dd>
 					</div>
 					<div class="wide">
 						<dt>{m.research_input_hash()}</dt>
-						<dd class="font-mono text-xs">{showResearchValue(runInfo.inputs.inputFingerprint)}</dd>
+						<dd class="font-mono text-xs">{showResearchValue(info.inputs.inputFingerprint)}</dd>
 					</div>
 				</dl>
-				<p class="bb-subtle max-w-[90ch] text-xs">{m.research_input_scope()}</p>
 				<div class="border-t border-base-300 pt-3"><RunProvenance source={resultSource} /></div>
 			</div>
-		</section>
+		{/snippet}
+		{#if collapsed}
+			<Disclosure
+				title={m.bt_run_info_summary()}
+				hint={m.research_input_scope()}
+				variant="panel"
+				storageKey="bt-item-runinfo"
+			>
+				{@render runInfoBody(runInfo)}
+			</Disclosure>
+		{:else}
+			<section class="bb-panel" aria-label={m.research_run_info()}>
+				<div class="bb-panel-head">
+					<h2 class="bb-panel-title">{m.research_run_info()}</h2>
+					<Tip text={m.research_input_scope()} />
+				</div>
+				{@render runInfoBody(runInfo)}
+			</section>
+		{/if}
 	{/if}
 {/snippet}
 
@@ -1171,7 +1207,7 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
 	<div class="bb-page">
 		<PageHeader
 			title={pageTitle}
-			description={btPath || undefined}
+			compact
 			backHref={localizeHref('/backtest')}
 			backLabel={m.backtest_history()}
 		>
@@ -1179,8 +1215,12 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
 				{#if statusBadge}<span class="badge badge-sm {statusBadge.tone}">{statusBadge.label}</span
 					>{/if}
 				{#if task}
-					<span class="bb-muted text-[0.8125rem] tabular-nums"
-						>#{id} · {task.periods || '-'} · {task.pairs ? showPairs(task.pairs) : '-'}</span
+					<span
+						class="bb-muted max-w-full truncate text-[0.8125rem] tabular-nums"
+						title={[`#${id}`, rangeText, task.periods, task.pairs ? showPairs(task.pairs) : '']
+							.filter(Boolean)
+							.join(' · ')}
+						>#{id}{rangeText ? ` · ${rangeText}` : ''} · {task.periods || '-'} · {pairsText}</span
 					>
 				{/if}
 			{/snippet}
@@ -1192,23 +1232,40 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
 						onclick={cancelTask}>{m.bt_cancel_task()}</button
 					>
 				{/if}
-				{#if researchTaskID(id)}
-					<a class="btn btn-sm btn-ghost" href={localizeHref(`${resolve('/(dev)/tasks')}?id=${id}`)}
-						>{m.task_id()} #{id}</a
-					>
-				{/if}
 				{#if lifecycle}
 					<a class="btn btn-sm" href={localizeHref(`/backtest/new?from=${encodeURIComponent(id)}`)}>
 						<Icon name="doc-copy" class="size-4" />{m.bt_copy_config()}
 					</a>
 				{/if}
+				{#if researchTaskID(id)}
+					<div class="dropdown dropdown-end">
+						<button
+							type="button"
+							class="btn btn-sm btn-ghost"
+							tabindex="0"
+							aria-label={m.bt_more_actions()}
+							title={m.bt_more_actions()}
+						>
+							<Icon name="horz3" class="size-4" />
+						</button>
+						<ul
+							class="menu dropdown-content z-[var(--bb-z-dropdown)] mt-1 w-48 rounded-box border border-base-300 bg-base-100 p-1 shadow-lg"
+						>
+							<li>
+								<a href={localizeHref(`${resolve('/(dev)/tasks')}?id=${id}`)}>{m.task_id()} #{id}</a
+								>
+							</li>
+							{#if lifecycle === 3}
+								<li>
+									<a href={localizeHref(`${resolve('/(dev)/optimize')}?${backtestDraftSearch(id)}`)}
+										>{m.research_optimize_draft()}</a
+									>
+								</li>
+							{/if}
+						</ul>
+					</div>
+				{/if}
 				{#if researchTaskID(id) && lifecycle === 3}
-					<a
-						class="btn btn-sm"
-						href={localizeHref(`${resolve('/(dev)/optimize')}?${backtestDraftSearch(id)}`)}
-					>
-						<Icon name="sliders" class="size-4" />{m.research_optimize_draft()}
-					</a>
 					<a class="btn btn-sm btn-primary" href={localizeHref(paperDeployHref(id))}>
 						{m.research_paper_preview()}<Icon name="arrow-right" class="size-4" />
 					</a>
@@ -1219,9 +1276,13 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
 					{#each navItems as item (item.id)}
 						<button
 							role="tab"
+							id={`bt-tab-${item.id}`}
 							class="tab whitespace-nowrap"
 							class:tab-active={activeTab === item.id}
 							aria-selected={activeTab === item.id}
+							aria-controls="bt-tabpanel"
+							tabindex={activeTab === item.id ? 0 : -1}
+							onkeydown={(event) => onTabKey(event, item.id)}
 							onclick={() => setActiveTab(item.id)}>{item.label}</button
 						>
 					{/each}
@@ -1263,6 +1324,9 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
 					<span class="font-medium tabular-nums"
 						>{selectedDate(selection[0])} – {selectedDate(selection[1])}</span
 					>
+					<button class="btn btn-xs btn-ghost" onclick={() => setActiveTab('overview')}
+						>{m.bt_adjust_in_overview()}</button
+					>
 					<button class="btn btn-xs btn-ghost ml-auto" onclick={() => selectWindow(null)}
 						><Icon name="x" class="size-3.5" />{m.reset()}</button
 					>
@@ -1274,12 +1338,15 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
 					role="status"
 				>
 					<Icon name="alert" class="mt-0.5 size-4 shrink-0 text-error" />{m.bt_no_result_desc()}
+					<button class="btn btn-xs ml-auto" type="button" onclick={() => setActiveTab('logs')}
+						>{m.bt_view_logs()}</button
+					>
 				</p>
 			{/if}
 
 			<!-- K 线图区域：始终挂载，只在订单分析页签显示 -->
 			<section
-				class="bb-panel h-[60vh] min-h-[24rem] flex flex-col overflow-hidden"
+				class="bb-panel h-[clamp(24rem,60vh,48rem)] flex flex-col overflow-hidden"
 				class:hidden={activeTab !== 'analysis'}
 			>
 				<div
@@ -1388,6 +1455,7 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
 						<Kpi
 							label={m.max_drawdown()}
 							value={formatPercent(detail.showDrawDownPct)}
+							tone="danger"
 							sub={formatNumber(detail.showDrawDownVal)}
 						/>
 						<Kpi
@@ -1400,6 +1468,14 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
 							sub={`${m.order_num()} ${detail.orderNum}`}
 						/>
 						<Kpi
+							label={m.tot_fee()}
+							value={formatNumber(detail.totFee)}
+							sub={detail.totProfit > 0
+								? formatPercent((detail.totFee / detail.totProfit) * 100)
+								: undefined}
+							hint={m.bt_fee_share_hint()}
+						/>
+						<Kpi
 							label={m.init_amount()}
 							value={formatNumber(task?.walletAmount || 0, 0)}
 							sub={[
@@ -1409,41 +1485,18 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
 								.filter(Boolean)
 								.join(' · ') || undefined}
 						/>
-						<Kpi label={m.ulcer_index()} value={riskMetric(detail.ulcerIndex, '%')} />
 						<Kpi
-							label={m.ulcer_performance_index()}
-							value={riskMetric(detail.ulcerPerformanceIndex)}
+							label={m.ulcer_index()}
+							value={riskMetric(detail.ulcerIndex, '%')}
+							sub={`${m.ulcer_performance_index()} ${riskMetric(detail.ulcerPerformanceIndex)}`}
 						/>
 					</div>
 
 					{#if detail.fxUnavailable?.length}
-						<p class="text-xs text-warning" role="status">
+						<Notice tone="warn" compact>
 							{m.mm_fx_unavailable_day({ currencies: detail.fxUnavailable.join(', ') })}
-						</p>
+						</Notice>
 					{/if}
-
-					<Panel title={m.mm_reject_title()} count={rejectItems.length || undefined} flush>
-						{#if rejectItems.length}
-							<table class="table table-sm">
-								<thead>
-									<tr>
-										<th>{m.mm_reject_code()}</th>
-										<th class="num">{m.mm_reject_count()}</th>
-									</tr>
-								</thead>
-								<tbody>
-									{#each rejectItems as item (item.code)}
-										<tr>
-											<td>{rejectLabel(item.code)} <span class="bb-subtle">{item.code}</span></td>
-											<td class="num">{item.count}</td>
-										</tr>
-									{/each}
-								</tbody>
-							</table>
-						{:else}
-							<p class="px-4 py-3 text-[0.8125rem] bb-muted">{m.mm_reject_none()}</p>
-						{/if}
-					</Panel>
 
 					<Panel title={m.bt_assets()}>
 						{#snippet actions()}
@@ -1483,6 +1536,7 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
 								<ResearchChart
 									label={m.bt_assets()}
 									lines={[{ label: m.bt_assets(), points: equity }]}
+									height={280}
 									{bounds}
 									{selection}
 									select={selectWindow}
@@ -1491,6 +1545,8 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
 									<ResearchChart
 										label={m.research_drawdown()}
 										lines={[{ label: m.research_drawdown(), points: drawdownPoints(equity) }]}
+										height={140}
+										format="percent"
 										{bounds}
 										{selection}
 										select={selectWindow}
@@ -1516,14 +1572,14 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
 								<dl class="bb-dl content-start">
 									{#each column as item (item.label)}
 										<dt>{item.label}</dt>
-										<dd title={item.value_tip}>{item.value}</dd>
+										<dd title={item.value_tip} class="break-words">{item.value}</dd>
 									{/each}
 								</dl>
 							{/each}
 						</div>
 					</Panel>
 
-					{@render runInfoPanel()}
+					{@render runInfoPanel(true)}
 
 					<Panel title={m.bt_group_stats()} flush>
 						{#snippet actions()}
@@ -1551,14 +1607,14 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
 							</div>
 						</div>
 						{#if activeGroups.length}
-							<table class="table table-sm">
+							<table class="table table-sm bb-table-sticky-first">
 								<thead>
 									<tr>
 										<th>{groupTitle}</th>
 										<th class="num">{m.order_num()}</th>
-										<th class="num">{m.win_rate()}</th>
+										<th class="num" title={m.bt_win_rate_hint()}>{m.win_rate()}</th>
 										<th class="num">{m.tot_profit()}</th>
-										<th class="num">{m.profit_rate()}</th>
+										<th class="num" title={m.bt_return_on_cost_hint()}>{m.profit_rate()}</th>
 										{#if groupHasRisk}
 											<th class="num">{m.sharpe_ratio()} / {m.sortino_ratio()}</th>
 											<th class="num">{m.ulcer_index()}</th>
@@ -1569,10 +1625,12 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
 								<tbody>
 									{#each activeGroups as group, groupIndex (groupIndex)}
 										<tr>
-											<td class="whitespace-nowrap">{group.title}</td>
+											<td><Trunc text={group.title} max="14rem" /></td>
 											<td class="num">{group.orderNum || 0}</td>
 											<td class="num"
-												>{formatPercent((group.winCount * 100) / (group.orderNum || 1))}</td
+												>{formatPercent(
+													group.orderNum ? (group.winCount * 100) / group.orderNum : NaN
+												)}</td
 											>
 											<td
 												class="num"
@@ -1583,7 +1641,9 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
 												class="num"
 												class:up={group.profitSum > 0}
 												class:down={group.profitSum < 0}
-												>{formatPercent((group.profitSum * 100) / group.costSum)}</td
+												>{formatPercent(
+													group.costSum ? (group.profitSum * 100) / group.costSum : NaN
+												)}</td
 											>
 											{#if groupHasRisk}
 												<td class="num"
@@ -1597,11 +1657,30 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
 								</tbody>
 							</table>
 						{:else}
-							<p role="status" class="bb-muted px-4 py-6 text-center text-[0.8125rem]">
-								{m.no_data()}
-							</p>
+							<EmptyState compact title={m.no_data()} />
 						{/if}
 					</Panel>
+
+					{#if rejectItems.length}
+						<Panel title={m.mm_reject_title()} count={rejectItems.length} flush>
+							<table class="table table-sm">
+								<thead>
+									<tr>
+										<th>{m.mm_reject_code()}</th>
+										<th class="num">{m.mm_reject_count()}</th>
+									</tr>
+								</thead>
+								<tbody>
+									{#each rejectItems as item (item.code)}
+										<tr>
+											<td>{rejectLabel(item.code)} <span class="bb-subtle">{item.code}</span></td>
+											<td class="num">{item.count}</td>
+										</tr>
+									{/each}
+								</tbody>
+							</table>
+						</Panel>
+					{/if}
 				{/if}
 			{:else if activeTab === 'assets'}
 				{#if equity.length >= 2 && bounds[1] > bounds[0]}
@@ -1638,9 +1717,9 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
 				<Panel title={m.se_title()}>
 					<StrategyEquity block={detail?.strategyEquity} />
 				</Panel>
-				<div class="bb-panel p-4">
+				<Panel title={m.research_return_stats()}>
 					<ReturnAnalytics report={detail} />
-				</div>
+				</Panel>
 				<Panel title={m.bt_enters()} flush>
 					<FramePanel path={`/dev/bt_html?task_id=${id}&type=enters`} title={m.bt_enters()} />
 				</Panel>
@@ -1660,6 +1739,12 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
 				</details>
 			{:else if activeTab === 'config'}
 				{@render runInfoPanel()}
+				{#if btPath}
+					<p class="flex min-w-0 items-center gap-1 text-xs">
+						<Trunc text={btPath} mono max="48rem" />
+						<CopyButton text={btPath} size="xs" />
+					</p>
+				{/if}
 				<Panel title="config.yml" flush>
 					<div class="h-[70vh] min-h-80">
 						<CodeMirror bind:this={editor} {theme} readonly={true} class="h-full" />
@@ -1690,6 +1775,7 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
 							class="input input-sm w-32"
 							bind:value={symbol}
 							onchange={loadOrders}
+							onkeydown={(event) => event.key === 'Enter' && loadOrders()}
 						/>
 						<input
 							type="text"
@@ -1698,6 +1784,7 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
 							class="input input-sm w-32"
 							bind:value={strategy}
 							onchange={loadOrders}
+							onkeydown={(event) => event.key === 'Enter' && loadOrders()}
 						/>
 						<input
 							type="text"
@@ -1706,6 +1793,7 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
 							class="input input-sm w-28"
 							bind:value={enterTag}
 							onchange={loadOrders}
+							onkeydown={(event) => event.key === 'Enter' && loadOrders()}
 						/>
 						<input
 							type="text"
@@ -1714,6 +1802,7 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
 							class="input input-sm w-28"
 							bind:value={exitTag}
 							onchange={loadOrders}
+							onkeydown={(event) => event.key === 'Enter' && loadOrders()}
 						/>
 						<input
 							type="date"
@@ -1746,7 +1835,7 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
 						<span class="bb-subtle ml-auto text-xs">{m.timezone()}: {$displayTimezone}</span>
 					</div>
 					{#if orders.length}
-						<table class="table table-sm" class:is-loading={loadingOrders}>
+						<table class="table table-sm bb-table-sticky-first" class:is-loading={loadingOrders}>
 							<thead>
 								<tr>
 									{@render sortTh('symbol', m.symbol())}
@@ -1761,6 +1850,7 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
 									{@render sortTh('exit_price', m.exit_price(), true)}
 									{@render sortTh('exit_amount', m.exit_amount(), true)}
 									{@render sortTh('profit', m.profit(), true)}
+									<th scope="col" class="num">{m.profit_rate()}</th>
 									<th scope="col" class="text-right">{m.bt_analysis()}</th>
 								</tr>
 							</thead>
@@ -1773,7 +1863,7 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
 										<td class="whitespace-nowrap"
 											>{fmtDateStr(order.enter_at, undefined, $displayTimezone)}</td
 										>
-										<td>{order.enter_tag}</td>
+										<td><Trunc text={order.enter_tag} max="10rem" /></td>
 										<td class="num">{fmtNumber(order.enter?.average || order.enter?.price || 0)}</td
 										>
 										<td class="num">{fmtNumber(order.enter?.filled || order.enter?.amount || 0)}</td
@@ -1781,13 +1871,16 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
 										<td class="whitespace-nowrap"
 											>{fmtDateStr(order.exit_at, undefined, $displayTimezone)}</td
 										>
-										<td>{order.exit_tag}</td>
+										<td><Trunc text={order.exit_tag} max="10rem" /></td>
 										<td class="num">{fmtNumber(order.exit?.average || order.exit?.price || 0)}</td>
 										<td class="num">{fmtNumber(order.exit?.filled || order.exit?.amount || 0)}</td>
 										<td
 											class="num font-medium"
 											class:up={order.profit > 0}
 											class:down={order.profit < 0}>{formatNumber(order.profit)}</td
+										>
+										<td class="num" class:up={order.profit > 0} class:down={order.profit < 0}
+											>{formatPercent(orderProfitRate(order))}</td
 										>
 										<td class="text-right">
 											<button
@@ -1868,6 +1961,7 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
 							class="input input-sm w-28"
 							bind:value={symbol}
 							onchange={loadOrders}
+							onkeydown={(event) => event.key === 'Enter' && loadOrders()}
 							placeholder={m.symbol()}
 							aria-label={m.symbol()}
 						/>
@@ -1877,6 +1971,7 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
 							class="input input-sm w-28"
 							bind:value={strategy}
 							onchange={loadOrders}
+							onkeydown={(event) => event.key === 'Enter' && loadOrders()}
 							placeholder={m.strategy()}
 							aria-label={m.strategy()}
 						/>
@@ -1886,6 +1981,7 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
 							class="input input-sm w-28"
 							bind:value={enterTag}
 							onchange={loadOrders}
+							onkeydown={(event) => event.key === 'Enter' && loadOrders()}
 							placeholder={m.enter_tag()}
 							aria-label={m.enter_tag()}
 						/>
@@ -1895,6 +1991,7 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
 							class="input input-sm w-28"
 							bind:value={exitTag}
 							onchange={loadOrders}
+							onkeydown={(event) => event.key === 'Enter' && loadOrders()}
 							placeholder={m.exit_tag()}
 							aria-label={m.exit_tag()}
 						/>
@@ -1929,15 +2026,15 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
 											<td class="whitespace-nowrap"
 												>{order.short ? m.short() : m.long()} {leverageText(order.leverage)}</td
 											>
-											<td>{order.strategy}</td>
+											<td><Trunc text={order.strategy} max="12rem" /></td>
 											<td class="whitespace-nowrap"
 												>{fmtDateStr(order.enter_at, undefined, $displayTimezone)}</td
 											>
-											<td>{order.enter_tag}</td>
+											<td><Trunc text={order.enter_tag} max="10rem" /></td>
 											<td class="num"
 												>{fmtNumber(order.enter?.average || order.enter?.price || 0)}</td
 											>
-											<td>{order.exit_tag}</td>
+											<td><Trunc text={order.exit_tag} max="10rem" /></td>
 											<td
 												class="num font-medium"
 												class:up={order.profit > 0}
@@ -1977,6 +2074,7 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
 								role="status"
 								aria-label={m.loading()}
 							></span>{/if}
+						{#if logs}<CopyButton text={() => logs ?? ''} label={m.copy()} size="xs" />{/if}
 						{#if logMore && !logError}
 							<button
 								class="btn btn-sm"

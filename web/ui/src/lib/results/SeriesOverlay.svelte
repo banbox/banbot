@@ -145,7 +145,10 @@
 </script>
 
 <details class="min-w-0 shrink-0 text-[0.8125rem]" bind:open>
-	<summary class="cursor-pointer py-1 font-medium">{m.bt_series_overlay()}</summary>
+	<summary class="cursor-pointer py-1 font-medium"
+		>{m.bt_series_overlay()}
+		<span class="bb-subtle ml-2 text-xs font-normal">{m.bt_series_overlay_hint()}</span></summary
+	>
 	{#if !window}
 		<p class="bb-muted pb-1" role="status">{m.bt_series_waiting()}</p>
 	{:else if !sid}

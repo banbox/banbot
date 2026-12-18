@@ -11,13 +11,19 @@
 		label,
 		bounds,
 		selection = null,
-		select
+		select,
+		height = 190,
+		format = 'number'
 	}: {
 		lines: Line[];
 		label: string;
 		bounds: TimeWindow;
 		selection?: TimeWindow | null;
 		select?: (window: TimeWindow) => void;
+		/** 画布高度（px），概览核心图建议 280 */
+		height?: number;
+		/** y 轴与读数格式：number 或 percent（数值已是百分数） */
+		format?: 'number' | 'percent';
 	} = $props();
 
 	// 序列配色取自 --bb-series-N；画布无法直接使用 CSS 变量，主题切换时重新读取并重绘
@@ -37,8 +43,7 @@
 	let drag = $state<number | null>(null);
 	let cursor = $state<number | null>(null);
 	let hover = $state<number | null>(null);
-	const margin = 54;
-	const height = 190;
+	const margin = $derived(format === 'percent' ? 58 : 54);
 	const right = 12;
 	const top = 10;
 	const bottom = 26;
@@ -49,6 +54,10 @@
 		maximumFractionDigits: 2
 	});
 	const precise = new Intl.NumberFormat(undefined, { maximumFractionDigits: 4 });
+	const axisText = (value: number) =>
+		format === 'percent' ? `${compact.format(value)}%` : compact.format(value);
+	const readText = (value: number) =>
+		format === 'percent' ? `${precise.format(value)}%` : precise.format(value);
 	const xAt = (time: number) => margin + ((time - bounds[0]) / span) * (width - margin - right);
 	const timeAt = (event: PointerEvent) => {
 		const left = canvas?.getBoundingClientRect().left ?? 0;
@@ -75,11 +84,12 @@
 		if (!element || !colors.length || width <= margin + right || span <= 0) return;
 		const ctx = element.getContext('2d');
 		if (!ctx) return;
+		const styles0 = getComputedStyle(element);
 		const dpr = window.devicePixelRatio || 1;
 		element.width = Math.round(width * dpr);
 		element.height = height * dpr;
 		ctx.scale(dpr, dpr);
-		ctx.font = '11px system-ui';
+		ctx.font = `11px ${styles0.fontFamily || 'system-ui'}`;
 		let low = Infinity,
 			high = -Infinity;
 		for (const line of lines) {
@@ -106,7 +116,7 @@
 		for (let i = 0; i <= 4; i++) {
 			const value = high - (i / 4) * (high - low);
 			const y = Math.round(yAt(value)) + 0.5;
-			ctx.fillText(compact.format(value), 2, y + 4);
+			ctx.fillText(axisText(value), 2, y + 4);
 			ctx.globalAlpha = 0.12;
 			ctx.beginPath();
 			ctx.moveTo(margin, y);
@@ -176,7 +186,8 @@
 <div class="bb-muted min-w-0" bind:clientWidth={width}>
 	<canvas
 		bind:this={canvas}
-		class="block h-[190px] w-full touch-pan-y"
+		class="block w-full touch-pan-y"
+		style:height={`${height}px`}
 		class:cursor-crosshair={select}
 		role="img"
 		aria-label={label}
@@ -205,7 +216,7 @@
 				style:background={`var(--bb-series-${(index % seriesCount) + 1})`}
 			></span>
 			<span class="bb-muted break-all">{line.label}</span>
-			{#if point}<span class="font-medium tabular-nums">{precise.format(point[1])}</span>{/if}
+			{#if point}<span class="font-medium tabular-nums">{readText(point[1])}</span>{/if}
 		</li>
 	{/each}
 	{#if readout && hover !== null}

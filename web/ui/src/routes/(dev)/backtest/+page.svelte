@@ -149,6 +149,18 @@
 		hasNext = !!nextCursor;
 	}
 
+	function batchParamsText(params: Record<string, unknown>) {
+		const items = Object.entries(params).map(([key, value]) => `${key} = ${value}`);
+		return items.length > 3
+			? `${items.slice(0, 3).join(', ')} +${items.length - 3}`
+			: items.join(', ');
+	}
+
+	function profitText(value: number | undefined, unified: boolean) {
+		const text = legacyMetric(value, unified, 1, '%');
+		return value !== undefined && value > 0 && text !== '-' ? `+${text}` : text;
+	}
+
 	function showStrats(name: string) {
 		if (name.includes(',')) {
 			const parts = name.split(',');
@@ -401,7 +413,10 @@
 				<Icon name={expanded ? 'chevron-down' : 'chevron-right'} class="size-3.5" />
 			</button>
 		</td>
-		<td class="max-w-[16.5rem] min-w-44 sm:max-w-64" class:nested-cell={nested}>
+		<td
+			class="max-w-[16.5rem] min-w-44 sm:max-w-64 xl:max-w-96 2xl:max-w-[28rem]"
+			class:nested-cell={nested}
+		>
 			<div class="flex items-baseline gap-2">
 				{#if task.path}
 					<a
@@ -425,9 +440,7 @@
 						.map(([key, value]) => `${key} = ${value}`)
 						.join(', ')}
 				>
-					{Object.entries(task.batchParams)
-						.map(([key, value]) => `${key} = ${value}`)
-						.join(', ')}
+					{batchParamsText(task.batchParams)}
 				</p>
 			{/if}
 			{#if task.status === 4}
@@ -449,15 +462,15 @@
 						class:down={!isUnified && task.profitRate < 0}
 					>
 						<span class="bb-subtle font-normal">{m.profit_rate()}</span>
-						{legacyMetric(task.profitRate, isUnified, 1, '%')}
+						{profitText(task.profitRate, isUnified)}
 					</span>
 				{/if}
 			</div>
 		</td>
 		<td class="whitespace-nowrap">
-			{fmtDateStr(task.startAt, 'YYYYMMDD', $displayTimezone)} – {fmtDateStr(
+			{fmtDateStr(task.startAt, 'YYYY-MM-DD', $displayTimezone)} – {fmtDateStr(
 				task.stopAt,
-				'YYYYMMDD',
+				'YYYY-MM-DD',
 				$displayTimezone
 			)}
 		</td>
@@ -490,7 +503,7 @@
 			class:up={done && !isUnified && task.profitRate > 0}
 			class:down={done && !isUnified && task.profitRate < 0}
 		>
-			{done ? legacyMetric(task.profitRate, isUnified, 1, '%') : '-'}
+			{done ? profitText(task.profitRate, isUnified) : '-'}
 		</td>
 		<td class="num">{done ? legacyMetric(task.maxDrawdown, isUnified, 1, '%') : '-'}</td>
 		<td class="num">{done ? legacyMetric(task.sharpe, isUnified, 2) : '-'}</td>
@@ -505,7 +518,7 @@
 				>{task.createAt ? fmtDateStr(task.createAt, 'HH:mm:ss', $displayTimezone) : ''}</span
 			>
 		</td>
-		<td class="col-note max-w-36" onclick={(event) => event.stopPropagation()}>
+		<td class="col-note max-w-48" onclick={(event) => event.stopPropagation()}>
 			<button
 				class="note-cell"
 				class:bb-subtle={!task.note}
@@ -640,7 +653,7 @@
 			>
 				<option value="">{m.all_strats()}</option>
 				{#each strats as item, _i (_i)}
-					<option value={item.str}>{item.str}({item.val})</option>
+					<option value={item.str}>{item.str} ({item.val})</option>
 				{/each}
 			</select>
 			<select
@@ -677,12 +690,8 @@
 				<span class="text-[0.8125rem] font-medium tabular-nums" role="status"
 					>{m.bt_selected_count({ count: selectedTasks.length })}</span
 				>
-				{#if selectedTasks.length < 2 || selectedTasks.length > compareLimit}
-					<span
-						class="text-xs"
-						class:text-warning={selectedTasks.length > compareLimit}
-						class:bb-subtle={selectedTasks.length <= compareLimit}>{m.bt_compare_limit()}</span
-					>
+				{#if selectedTasks.length > compareLimit}
+					<span class="text-xs text-warning">{m.bt_compare_limit()}</span>
 				{/if}
 				<button class="btn btn-xs btn-ghost" onclick={() => (selectedTasks = [])}
 					>{m.bt_clear_selection()}</button
@@ -740,7 +749,7 @@
 						</th>
 						<th class="w-8 px-0!"></th>
 						<th>{m.strategy()}</th>
-						<th>{m.time_range()}</th>
+						<th>{m.bt_col_range()}</th>
 						<th class="max-sm:hidden">{m.status()}</th>
 						<th class="col-equity">{m.bt_equity()}</th>
 						<th class="num max-sm:hidden">{m.profit_rate()}</th>
@@ -826,12 +835,12 @@
 		padding-left: 1.5rem;
 	}
 	/* 次要列在放不下的宽度隐藏：备注在展开行里可见可改，净值曲线在详情页 */
-	@media (min-width: 640px) and (max-width: 1699px) {
+	@media (min-width: 640px) and (max-width: 1279px) {
 		.col-note {
 			display: none;
 		}
 	}
-	@media (min-width: 640px) and (max-width: 1359px) {
+	@media (min-width: 640px) and (max-width: 1099px) {
 		.col-equity {
 			display: none;
 		}

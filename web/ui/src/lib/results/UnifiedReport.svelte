@@ -4,6 +4,8 @@
 	import type { UnifiedBacktestReport } from '$lib/dev/types';
 	import { numericText, reportIdentity, reportStatus, reportBookAvailable } from './report';
 	import FactorTimeline from './FactorTimeline.svelte';
+	import { StatusBadge, Disclosure } from '$lib/ui';
+	import { fmtNum } from '$lib/format';
 
 	let { report }: { report: UnifiedBacktestReport } = $props();
 	const identity = $derived(reportIdentity(report));
@@ -16,11 +18,7 @@
 		<div class="bb-panel-head">
 			<h2 class="bb-panel-title">{m.overview()}</h2>
 			<div class="bb-toolbar">
-				<span
-					class="badge badge-sm badge-soft"
-					class:badge-success={status === 'complete'}
-					class:badge-error={status !== 'complete'}>{status}</span
-				>
+				<StatusBadge status={status === 'complete' ? 'done' : 'warn'} size="sm" />
 				<span class="badge badge-sm badge-ghost">v{report.Version}</span>
 			</div>
 		</div>
@@ -66,16 +64,18 @@
 					<span class="bb-subtle">{m.result_account_id()}</span>
 					<span class="break-all">{result.AccountID || '-'}</span>
 				</p>
-				<dl class="grid grid-cols-2 gap-x-6 gap-y-3 sm:grid-cols-4">
-					{#each [[m.result_decisions(), result.Decisions], [m.result_executions(), result.Executions], [m.result_skipped(), result.Skipped], [m.result_incomplete(), result.Incomplete], [m.result_unresolved(), result.Unresolved], [m.result_targets_accepted(), result.TargetsAccepted], [m.result_fills(), result.Fills], [m.result_account_fills(), result.AccountFills]] as [label, value] (label)}
-						<div class="min-w-0">
-							<dt class="bb-subtle text-xs">{label}</dt>
-							<dd class="text-sm font-semibold tabular-nums">
-								{result.Engine === 'factor' ? value : '-'}
-							</dd>
-						</div>
-					{/each}
-				</dl>
+				{#if result.Engine === 'factor'}
+					<dl class="grid grid-cols-2 gap-x-6 gap-y-3 sm:grid-cols-4">
+						{#each [[m.result_decisions(), result.Decisions], [m.result_executions(), result.Executions], [m.result_skipped(), result.Skipped], [m.result_incomplete(), result.Incomplete], [m.result_unresolved(), result.Unresolved], [m.result_targets_accepted(), result.TargetsAccepted], [m.result_fills(), result.Fills], [m.result_account_fills(), result.AccountFills]] as [label, value] (label)}
+							<div class="min-w-0">
+								<dt class="bb-subtle text-xs">{label}</dt>
+								<dd class="text-sm font-semibold tabular-nums">
+									{value}
+								</dd>
+							</div>
+						{/each}
+					</dl>
+				{/if}
 				{#if result.Unresolved > 0}<div
 						role="alert"
 						class="rounded border border-warning/40 bg-warning/10 px-3 py-2 text-warning"
@@ -94,9 +94,7 @@
 								<div class="min-w-0">
 									<dt class="bb-subtle text-xs">{label}</dt>
 									<dd class="tabular-nums break-all">
-										{typeof value === 'number'
-											? value.toLocaleString(undefined, { maximumFractionDigits: 8 })
-											: '-'}
+										{fmtNum(value, { digits: 8 })}
 									</dd>
 								</div>
 							{/each}
@@ -162,14 +160,16 @@
 				{/if}
 				<div class="flex flex-col gap-2 border-t border-base-300 pt-3">
 					<h4 class="text-sm font-semibold">{m.result_manifest()}</h4>
-					<dl class="bb-dl">
-						{#each [['ManifestID', result.ManifestID], ['StrategyHash', result.StrategyHash], ['CodeRevision', result.Manifest.CodeRevision], ['FactorPlanHash', result.Manifest.FactorPlanHash], ['UniverseVersion', result.Manifest.UniverseVersion], ['VisibilityPolicy', result.Manifest.VisibilityPolicy], ['StaticUniverse', String(result.Manifest.StaticUniverse)], ['LatencyAssumption', result.Manifest.LatencyAssumption]] as [label, value] (label)}
-							<dt>{label}</dt>
-							<dd class={/Hash|ID|Revision/.test(label) ? 'font-mono text-xs' : ''}>
-								{value || '-'}
-							</dd>
-						{/each}
-					</dl>
+					<Disclosure title={m.result_manifest()} variant="plain">
+						<dl class="bb-dl">
+							{#each [['ManifestID', result.ManifestID], ['StrategyHash', result.StrategyHash], ['CodeRevision', result.Manifest.CodeRevision], ['FactorPlanHash', result.Manifest.FactorPlanHash], ['UniverseVersion', result.Manifest.UniverseVersion], ['VisibilityPolicy', result.Manifest.VisibilityPolicy], ['StaticUniverse', String(result.Manifest.StaticUniverse)], ['LatencyAssumption', result.Manifest.LatencyAssumption]] as [label, value] (label)}
+								<dt>{label}</dt>
+								<dd class={/Hash|ID|Revision/.test(label) ? 'font-mono text-xs' : ''}>
+									{value || '-'}
+								</dd>
+							{/each}
+						</dl>
+					</Disclosure>
 					<details>
 						<summary class="cursor-pointer">{m.result_manifest()} · JSON</summary>
 						<pre

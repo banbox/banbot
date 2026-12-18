@@ -38,10 +38,13 @@
 <div class="flex min-w-0 flex-col gap-1.5">
 	<form class="flex flex-wrap items-end gap-2" onsubmit={load}>
 		<label class="flex flex-col gap-1 text-sm">
-			<span class="bb-muted text-xs">{m.research_benchmark_symbol()}</span>
+			<span class="bb-muted text-xs" title={m.research_benchmark_basis()}
+				>{m.research_benchmark_symbol()}</span
+			>
 			<input
 				class="input input-sm w-44"
-				placeholder={m.research_benchmark_symbol()}
+				placeholder="BTC/USDT"
+				title={m.research_benchmark_basis()}
 				bind:value={symbol}
 			/>
 		</label>
@@ -56,5 +59,4 @@
 		{/if}
 	</form>
 	{#if error}<p class="text-xs text-error" role="alert">{error}</p>{/if}
-	<p class="bb-subtle max-w-[80ch] text-xs">{m.research_benchmark_basis()}</p>
 </div>

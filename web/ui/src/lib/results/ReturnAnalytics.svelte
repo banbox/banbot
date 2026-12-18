@@ -156,22 +156,6 @@
 				<p class="bb-muted">{m.research_benchmark_overlap_missing()}</p>
 			{/if}
 		{/if}
-		<details>
-			<summary class="bb-muted cursor-pointer">{m.research_return_methodology()}</summary>
-			<p class="bb-subtle mt-1 max-w-[80ch] text-xs">{m.research_return_basis()}</p>
-			<p class="bb-subtle mt-1 max-w-[80ch] text-xs">
-				{m.research_return_annual_basis()}
-				{#if report?.annualDays}
-					{m.research_annual_basis_days({
-						days: report.annualDays,
-						source: report.annualDaysSource ?? '-'
-					})}
-				{/if}
-			</p>
-			{#if benchmark}<p class="bb-subtle mt-1 max-w-[80ch] text-xs">
-					{m.research_benchmark_excess_basis()}
-				</p>{/if}
-		</details>
 
 		<div class="flex flex-col gap-1.5 border-t border-base-300 pt-3">
 			<h4 class="text-xs font-semibold">{m.research_return_monthly()}</h4>
@@ -258,6 +242,23 @@
 				<p class="bb-muted">{m.research_return_no_samples()}</p>
 			{/if}
 		</div>
+
+		<details class="border-t border-base-300 pt-3">
+			<summary class="bb-muted cursor-pointer">{m.research_return_methodology()}</summary>
+			<p class="bb-subtle mt-1 max-w-[80ch] text-xs">{m.research_return_basis()}</p>
+			<p class="bb-subtle mt-1 max-w-[80ch] text-xs">
+				{m.research_return_annual_basis()}
+				{#if report?.annualDays}
+					{m.research_annual_basis_days({
+						days: report.annualDays,
+						source: report.annualDaysSource ?? '-'
+					})}
+				{/if}
+			</p>
+			{#if benchmark}<p class="bb-subtle mt-1 max-w-[80ch] text-xs">
+					{m.research_benchmark_excess_basis()}
+				</p>{/if}
+		</details>
 	{/if}
 </section>
 

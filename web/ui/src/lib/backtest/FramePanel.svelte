@@ -12,8 +12,16 @@
 		/** 为 false 时不发请求（例如折叠中的面板） */
 		active?: boolean;
 		class?: string;
+		/** iframe 区域高度（CSS 值），默认随视口自适应 */
+		height?: string;
 	}
-	let { path, title, active = true, class: classes = '' }: Props = $props();
+	let {
+		path,
+		title,
+		active = true,
+		class: classes = '',
+		height = 'clamp(420px, 70vh, 800px)'
+	}: Props = $props();
 
 	// 先用请求封装确认接口返回的是 HTML，再渲染 iframe；跨域 iframe 的内容无法读取
 	let phase = $state<'idle' | 'checking' | 'ready' | 'failed'>('idle');
@@ -45,7 +53,7 @@
 	});
 </script>
 
-<div class="frame {classes}" class:is-failed={phase === 'failed'}>
+<div class="frame {classes}" class:is-failed={phase === 'failed'} style:--frame-h={height}>
 	{#if phase === 'failed'}
 		<EmptyState
 			tone="error"
@@ -79,7 +87,7 @@
 		display: flex;
 		flex-direction: column;
 		justify-content: center;
-		height: 520px;
+		height: var(--frame-h);
 		background: var(--color-base-100);
 	}
 	.frame.is-failed {

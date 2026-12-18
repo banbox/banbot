@@ -49,9 +49,10 @@
 	class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs"
 	role="group"
 	aria-label={label}
+	title={label}
 >
 	<span class="bb-muted inline-flex items-center gap-1"
-		><Icon name="download" class="size-3.5" />{label}</span
+		><Icon name="download" class="size-3.5" /></span
 	>
 	<span class="join">
 		{#each ['csv', 'json'] as const as format (format)}

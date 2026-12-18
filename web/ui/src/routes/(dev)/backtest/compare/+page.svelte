@@ -35,7 +35,7 @@
 	import type { ExportRow } from '$lib/results/report-download';
 	import { annualReturnView, benchmarkExcess, savedReturnStats } from '$lib/results/return-stats';
 	import Icon from '$lib/Icon.svelte';
-	import { PageHeader, Panel, EmptyState } from '$lib/ui';
+	import { PageHeader, Panel, EmptyState, Notice, Tip } from '$lib/ui';
 
 	type SavedCurve = { data: Curve | null; error?: string };
 
@@ -56,7 +56,7 @@
 	const chartLines = $derived.by((): Line[] => {
 		const lines: Line[] = tasks
 			.map((task) => ({
-				label: `#${task.id}`,
+				label: taskLabel(task),
 				points: returnPoints(equityPoints(curves[task.id]?.data))
 			}))
 			.filter((line) => line.points.length >= 2);
@@ -67,6 +67,13 @@
 			});
 		return lines;
 	});
+	function taskLabel(task: ComparisonTask) {
+		const strats = task.inputs.strategies;
+		const name = (Array.isArray(strats) ? strats.join(',') : String(strats ?? '')).trim();
+		const short = name.length > 24 ? `${name.slice(0, 24)}…` : name;
+		return short ? `#${task.id} ${short}` : `#${task.id}`;
+	}
+	let showAllInputs = $state(false);
 	const curvesLoading = $derived(tasks.some((task) => task.status === 3 && !curves[task.id]));
 	const assetIDs = $derived(tasks.filter((task) => task.hasAssets).map((task) => task.id));
 	const inputFields = [
@@ -83,6 +90,9 @@
 		['parameters', m.bt_parameters],
 		['separate', m.bt_separate_policies]
 	] as const;
+	const visibleInputFields = $derived(
+		showAllInputs ? inputFields : inputFields.filter(([key]) => differences.includes(key))
+	);
 	const metricFields = [
 		{ key: 'profitRate', label: m.profit_rate, unit: '%', direction: 1 },
 		{ key: 'maxDrawdown', label: m.max_drawdown, unit: '%', direction: -1 },
@@ -350,6 +360,37 @@
 				>
 			{/if}
 		{/snippet}
+		{#snippet actions()}
+			{#if canCompareResults(tasks) && !loading && !error}
+				{#if comparedResults}
+					<span role="status" class="inline-flex items-center gap-2">
+						<span
+							class="badge badge-sm badge-soft {comparedResults.equal
+								? 'badge-success'
+								: 'badge-warning'}"
+						>
+							{comparedResults.equal ? m.bt_results_equal() : m.bt_results_differ()}
+						</span>
+						<span class="bb-subtle text-xs">v{comparedResults.version}</span>
+					</span>
+				{/if}
+				{#if resultsError}<span class="text-xs text-error" role="alert">{resultsError}</span>{/if}
+				<button
+					type="button"
+					class="btn btn-sm"
+					title={m.bt_consistency()}
+					disabled={checkingResults}
+					onclick={checkResults}
+				>
+					{#if checkingResults}<span
+							class="loading loading-spinner loading-xs"
+							role="status"
+							aria-label={m.loading()}
+						></span>{/if}
+					{m.bt_check_results()}
+				</button>
+			{/if}
+		{/snippet}
 	</PageHeader>
 
 	{#if batchIDs.length > compareLimit}
@@ -363,7 +404,9 @@
 					<Icon name="compare" class="size-4" />{m.bt_compare()}
 				</button>
 			{/snippet}
-			<fieldset class="flex flex-wrap items-center gap-x-4 gap-y-2 text-[0.8125rem]">
+			<fieldset
+				class="flex max-h-40 flex-wrap items-center gap-x-4 gap-y-2 overflow-auto text-[0.8125rem]"
+			>
 				<legend class="bb-muted mb-2 text-xs">{m.bt_compare_limit()}</legend>
 				{#each batchIDs as id (id)}
 					<label class="flex cursor-pointer items-center gap-1.5 tabular-nums">
@@ -422,9 +465,15 @@
 			</div>
 			<div class="bb-panel-body flex min-w-0 flex-col gap-3">
 				{#if benchmarkBounds && chartLines.length}
-					<ResearchChart label={m.research_return()} lines={chartLines} bounds={benchmarkBounds} />
+					<ResearchChart
+						label={m.research_return()}
+						lines={chartLines}
+						bounds={benchmarkBounds}
+						height={320}
+						format="percent"
+					/>
 				{:else if curvesLoading}
-					<div class="skeleton h-[190px] w-full" role="status" aria-label={m.loading()}></div>
+					<div class="skeleton h-[320px] w-full" role="status" aria-label={m.loading()}></div>
 				{:else}
 					<p class="bb-muted text-[0.8125rem]" role="status">{m.research_curve_missing()}</p>
 				{/if}
@@ -462,6 +511,12 @@
 									<a class="link link-primary" href={localizeHref(`/backtest/item?id=${task.id}`)}
 										>#{task.id}</a
 									>{#if index === 0}<span class="ml-1.5 font-normal">{m.bt_baseline()}</span>{/if}
+									<div
+										class="bb-muted max-w-48 truncate text-xs font-normal"
+										title={taskLabel(task)}
+									>
+										{taskLabel(task).replace(`#${task.id}`, '').trim()}
+									</div>
 								</th>
 							{/each}</tr
 						></thead
@@ -471,7 +526,7 @@
 							<tr
 								><th scope="row" class="bb-muted font-normal">{metric.label()}</th
 								>{#each metric.cells as { taskID, value, delta, best } (taskID)}
-									<td class="num" class:font-semibold={best}>
+									<td class="num" class:font-semibold={best} class:text-success={best}>
 										{value == null ? '-' : `${showNumber(value)}${metric.unit}`}{#if best}<span
 												class="sr-only"
 											>
@@ -493,37 +548,8 @@
 					>
 				</table>
 			</div>
-			{#if canCompareResults(tasks) && !loading && !error}
+			{#if canCompareResults(tasks) && !loading && !error && comparedResults?.difference}
 				<div class="flex flex-col gap-2 border-t border-base-300 px-4 py-2.5 text-[0.8125rem]">
-					<div class="flex flex-wrap items-center gap-x-3 gap-y-2">
-						<span class="bb-muted">{m.bt_consistency()}</span>
-						<button
-							type="button"
-							class="btn btn-xs"
-							disabled={checkingResults}
-							onclick={checkResults}
-						>
-							{#if checkingResults}<span
-									class="loading loading-spinner loading-xs"
-									role="status"
-									aria-label={m.loading()}
-								></span>{/if}
-							{m.bt_check_results()}
-						</button>
-						{#if comparedResults}
-							<span role="status" class="inline-flex items-center gap-2">
-								<span
-									class="badge badge-sm badge-soft {comparedResults.equal
-										? 'badge-success'
-										: 'badge-warning'}"
-								>
-									{comparedResults.equal ? m.bt_results_equal() : m.bt_results_differ()}
-								</span>
-								<span class="bb-subtle text-xs">v{comparedResults.version}</span>
-							</span>
-						{/if}
-						{#if resultsError}<span class="text-error" role="alert">{resultsError}</span>{/if}
-					</div>
 					{#if comparedResults?.difference}
 						<code class="break-all text-xs">{comparedResults.difference.path}</code>
 						<dl class="bb-dl">
@@ -544,8 +570,14 @@
 				<h2 id="backtest-inputs" class="bb-panel-title">
 					{m.bt_input_differences()}{#if differences.length}<span
 							class="bb-subtle ml-2 font-normal tabular-nums">{differences.length}</span
-						>{/if}
+						>{:else}<span class="badge badge-sm badge-soft badge-success ml-2"
+							>{m.bt_inputs_identical()}</span
+						>{/if}<Tip text={m.research_input_scope()} />
 				</h2>
+				<label class="flex cursor-pointer items-center gap-1.5 text-xs">
+					<input type="checkbox" class="checkbox checkbox-xs" bind:checked={showAllInputs} />
+					{m.bt_show_all_fields({ count: inputFields.length })}
+				</label>
 			</div>
 			<div class="bb-panel-flush">
 				<table class="table table-sm">
@@ -571,7 +603,7 @@
 								>
 							{/each}</tr
 						>
-						{#each inputFields as [key, label] (key)}
+						{#each visibleInputFields as [key, label] (key)}
 							{@const differs = differences.includes(key)}
 							<tr class:differs>
 								<th scope="row" class="font-normal" class:bb-muted={!differs}>
@@ -588,11 +620,9 @@
 									)}
 									<td class="align-top"
 										><div
-											class="max-h-40 overflow-auto whitespace-pre-wrap break-all {monoInputs.includes(
-												key
-											)
-												? 'font-mono text-xs'
-												: ''}"
+											class="max-h-40 overflow-auto whitespace-pre-wrap {key.endsWith('Fingerprint')
+												? 'break-all'
+												: 'break-words'} {monoInputs.includes(key) ? 'font-mono text-xs' : ''}"
 										>
 											{showInput(key, task.inputs[key], $displayTimezone)}
 										</div>
@@ -608,12 +638,11 @@
 					</tbody>
 				</table>
 			</div>
-			<div class="bb-subtle flex flex-col gap-1 border-t border-base-300 px-4 py-2 text-xs">
-				<p>{m.research_input_scope()}</p>
-				{#if tasks.some((task) => task.inputs.inputFingerprint == null)}
-					<p>{m.research_missing_snapshot()}</p>
-				{/if}
-			</div>
+			{#if tasks.some((task) => task.inputs.inputFingerprint == null)}
+				<div class="border-t border-base-300 p-2">
+					<Notice tone="warn" compact>{m.research_missing_snapshot()}</Notice>
+				</div>
+			{/if}
 		</section>
 
 		<Panel title={m.research_return_stats()} flush>
