@@ -48,6 +48,10 @@ const (
 	OdInfoClientID        = "ClientID"
 	OdInfoRetry           = "Retry"
 	OdInfoSLTP            = "SL_TP"
+	OdInfoMktLimitEnter   = "MktLimitEnter" // 回测：入场限价单下单时已穿越参考价（可立即成交），成交在开盘价时按taker计费
+	OdInfoMktLimitExit    = "MktLimitExit"  // 回测：出场限价单下单时已穿越参考价
+	OdInfoTakerEnter      = "TakerEnter"    // 回测：入场按taker成交
+	OdInfoTakerExit       = "TakerExit"     // 回测：出场按taker成交
 )
 
 const (

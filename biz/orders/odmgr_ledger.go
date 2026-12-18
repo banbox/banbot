@@ -3,6 +3,7 @@ package orders
 import (
 	"cmp"
 	"errors"
+	"math"
 	"slices"
 	"strings"
 
@@ -144,6 +145,29 @@ func isMakerType(orderType string) bool {
 	return strings.Contains(orderType, banexg.OdTypeLimit)
 }
 
+// takerLimitFill decides, at fill time, whether a limit order that was marketable when placed (its limit crossed the
+// reference price then, OdInfoMktLimit*) executes as a taker: it did when it filled at the market (a price other than
+// its limit), which is the first bar's open. It then pays the taker fee and the adverse slippage of market fills,
+// never beyond its limit; one that rested and later filled at its limit stays a maker. The decision uses only the
+// reference price at placement and the fill price.
+func (o *SimBroker) takerLimitFill(od *ormo.InOutOrder, enter bool, price float64) (float64, bool) {
+	sub, flag, mark := od.Exit, ormo.OdInfoMktLimitExit, ormo.OdInfoTakerExit
+	buy := od.Short
+	if enter {
+		sub, flag, mark, buy = od.Enter, ormo.OdInfoMktLimitEnter, ormo.OdInfoTakerEnter, !od.Short
+	}
+	if sub == nil || sub.Price <= 0 || od.GetInfoInt64(flag) == 0 || !isMakerType(sub.OrderType) ||
+		math.Abs(price-sub.Price) <= sub.Price*1e-9 {
+		return price, false
+	}
+	price = o.ohlcProfile().Slip(price, buy)
+	if buy && price > sub.Price || !buy && price < sub.Price {
+		price = sub.Price
+	}
+	od.SetInfo(mark, 1)
+	return price, true
+}
+
 // normOrderType names a filled limit order by its fee side, as the venue fee calculation did.
 func normOrderType(sub *ormo.ExOrder) {
 	if sub.OrderType == banexg.OdTypeLimit {
@@ -183,7 +207,7 @@ func (o *SimBroker) bookEntry(od *ormo.InOutOrder, price float64, fillMS int64, 
 	if rounded, why := l.RulesAt(li, fillMS).RoundPrice(price, 0); why == rule.OK {
 		price = rounded
 	}
-	maker := isMakerType(sub.OrderType)
+	maker := isMakerType(sub.OrderType) && od.GetInfoInt64(ormo.OdInfoTakerEnter) == 0
 	qty := sub.Amount
 	if qty == 0 {
 		var rej *ledger.OrderRejection
@@ -285,7 +309,7 @@ func (o *SimBroker) bookExitWith(od *ormo.InOutOrder, price float64, fillMS int6
 			freeBefore, freeKnown = l.FreeFunds()
 		}
 	}
-	fill, fErr := l.FillExit(li, orderID, od.Short, qty, price, isMakerType(sub.OrderType), fillMS, status)
+	fill, fErr := l.FillExit(li, orderID, od.Short, qty, price, isMakerType(sub.OrderType) && od.GetInfoInt64(ormo.OdInfoTakerExit) == 0, fillMS, status)
 	if fErr == nil && o.IsBacktest() {
 		if li.Cash {
 			l.NoteCashRelease(fillMS, l.CashPower(li)-freeBefore, li.Settle)
@@ -301,7 +325,7 @@ func (o *SimBroker) bookExitWith(od *ormo.InOutOrder, price float64, fillMS int6
 			code = rej.Code
 		}
 		od.SetInfo("forced_close", code)
-		fill, fErr = l.BookFact(li, orderID, od.Short, false, qty, price, isMakerType(sub.OrderType), nil, fillMS)
+		fill, fErr = l.BookFact(li, orderID, od.Short, false, qty, price, isMakerType(sub.OrderType) && od.GetInfoInt64(ormo.OdInfoTakerExit) == 0, nil, fillMS)
 	}
 	if fErr != nil {
 		if rej := rejectionOf(fErr); rej != nil {

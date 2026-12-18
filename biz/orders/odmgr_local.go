@@ -402,6 +402,8 @@ type barActionItem struct {
 	fillBarRate   float64
 	stopTriggered bool
 	ocoGroup      string
+	// afterRate: an actTrigger queued behind an entry fill only matches the part of the bar after that fill.
+	afterRate float64
 }
 
 type ocoKey struct{ symbol, strategy, group string }
@@ -421,12 +423,21 @@ func (o *SimBroker) FillPendingOrdersPass(orders []*ormo.InOutOrder, evt *orm.Da
 	if evt != nil && len(actions) > 1 && !preserveFrozenReplayExecutionOrder(o.ExecutionDeps()) {
 		sortBarActions(actions)
 	}
-	for i := range actions {
-		filled, err := o.runBarAction(&actions[i], orders, evt, bar)
+	sorted := evt != nil && !preserveFrozenReplayExecutionOrder(o.ExecutionDeps())
+	for i := 0; i < len(actions); i++ {
+		filled, follow, err := o.runBarAction(&actions[i], orders, evt, bar, sorted)
 		if err != nil {
 			return 0, 0, err
 		}
 		affectNum += filled
+		if follow != nil {
+			// the protections of the entry that just filled go back into the plan at their own position in the bar
+			j := i + 1
+			for j < len(actions) && compareBarActions(follow, &actions[j]) > 0 {
+				j++
+			}
+			actions = slices.Insert(actions, j, *follow)
+		}
 	}
 	o.expireStaleLimitEntries(orders)
 	return affectNum, 0, nil
@@ -551,61 +562,108 @@ func (o *SimBroker) planPendingAction(actions []barActionItem, od *ormo.InOutOrd
 
 // sortBarActions orders the plan by position inside the bar, ties by fill time and then by input order.
 func sortBarActions(actions []barActionItem) {
-	slices.SortStableFunc(actions, func(a, b barActionItem) int {
-		if math.Abs(a.fillBarRate-b.fillBarRate) > 1e-12 {
-			return cmp.Compare(a.fillBarRate, b.fillBarRate)
-		}
-		if a.fillMS != b.fillMS {
-			return cmp.Compare(a.fillMS, b.fillMS)
-		}
-		return cmp.Compare(a.origIdx, b.origIdx)
-	})
+	slices.SortStableFunc(actions, func(a, b barActionItem) int { return compareBarActions(&a, &b) })
 }
 
-// runBarAction executes one planned fill and returns the number of orders it affected.
-func (o *SimBroker) runBarAction(act *barActionItem, orders []*ormo.InOutOrder, evt *orm.DataSeries, bar *orm.SeriesOHLCV) (int, *errs.Error) {
+func compareBarActions(a, b *barActionItem) int {
+	if math.Abs(a.fillBarRate-b.fillBarRate) > 1e-12 {
+		return cmp.Compare(a.fillBarRate, b.fillBarRate)
+	}
+	if a.fillMS != b.fillMS {
+		return cmp.Compare(a.fillMS, b.fillMS)
+	}
+	return cmp.Compare(a.origIdx, b.origIdx)
+}
+
+// runBarAction executes one planned fill and returns the number of orders it affected. follow is the protection
+// fill of an entry that just filled, to be queued at its own position in the bar (nil when it ran at once).
+func (o *SimBroker) runBarAction(act *barActionItem, orders []*ormo.InOutOrder, evt *orm.DataSeries, bar *orm.SeriesOHLCV, sorted bool) (int, *barActionItem, *errs.Error) {
 	od := act.od
 	if od == nil || od.Status >= ormo.InOutStatusFullExit {
-		return 0, nil
+		return 0, nil, nil
 	}
 	switch act.kind {
 	case actTrigger:
 		if od.ExitTag == "" && getPendingSub(od) == nil {
-			return 0, o.TryFillTriggers(od, bar, act.matchTf, 0)
+			return 0, nil, o.TryFillTriggers(od, bar, act.matchTf, act.afterRate)
 		}
 	case actOCO:
-		return o.matchOCOPendingGroup(orders, od.Symbol, od.Strategy, act.ocoGroup, evt, bar, evt.TimeFrame)
+		n, err := o.matchOCOPendingGroup(orders, od.Symbol, od.Strategy, act.ocoGroup, evt, bar, evt.TimeFrame)
+		return n, nil, err
 	case actPending:
-		return o.runPendingAction(act, evt, bar)
+		return o.runPendingAction(act, evt, bar, sorted)
 	}
-	return 0, nil
+	return 0, nil, nil
 }
 
-func (o *SimBroker) runPendingAction(act *barActionItem, evt *orm.DataSeries, bar *orm.SeriesOHLCV) (int, *errs.Error) {
+func (o *SimBroker) runPendingAction(act *barActionItem, evt *orm.DataSeries, bar *orm.SeriesOHLCV, sorted bool) (int, *barActionItem, *errs.Error) {
 	od := act.od
 	if getPendingSub(od) != act.exOrder {
-		return 0, nil
+		return 0, nil, nil
 	}
 	if act.stopTriggered {
 		if err := validatePendingFillPrice(od.Symbol, act.price, act.fillMS, bar, act.fillBarRate); err != nil {
-			return 0, err
+			return 0, nil, err
 		}
 		od.Stop = 0
 	}
 	var err *errs.Error
+	var follow *barActionItem
 	if act.exOrder.Enter {
 		err = o.fillPendingEnterWithBar(od, act.price, act.fillMS, bar, act.fillBarRate)
 		if err == nil && evt != nil {
 			// 入场后可能立刻触发止损/止盈
-			err = o.TryFillTriggers(od, bar, act.matchTf, act.fillBarRate)
+			if follow = o.followProtection(act, od, bar, sorted); follow == nil {
+				err = o.TryFillTriggers(od, bar, act.matchTf, act.fillBarRate)
+			}
 		}
 	} else {
 		err = o.fillPendingExitWithBar(od, act.price, act.fillMS, bar, act.fillBarRate)
 	}
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
-	return 1, nil
+	return 1, follow, nil
+}
+
+// followProtection plans the protection fill of an order that just entered as an action at its own position in the
+// bar, so that its callbacks (a strategy cancelling sibling orders on it) cannot happen before the fills of other
+// orders that the price path reaches earlier. nil when there is no protection hit to defer.
+func (o *SimBroker) followProtection(act *barActionItem, od *ormo.InOutOrder, bar *orm.SeriesOHLCV, sorted bool) *barActionItem {
+	if !sorted || bar == nil || od.Status >= ormo.InOutStatusFullExit || od.ExitTag != "" || getPendingSub(od) != nil {
+		return nil
+	}
+	tfSecs := float64(utils.TFToSecs(act.matchTf))
+	cur, start := bar, 0.0
+	after := 0.0
+	if o.LegacyIntrabarEnabled() {
+		after = act.fillBarRate
+	} else if act.fillBarRate > 0 {
+		cur, start = o.CutSeriesFromRate(bar, int64(tfSecs*1000), act.fillBarRate), act.fillBarRate
+	}
+	sl := od.GetStopLoss()
+	_, rung, _ := od.NextTakeProfitRung()
+	var tpView *sim.OHLCProtection
+	if rung != nil {
+		tpView = &sim.OHLCProtection{Price: rung.Price, Limit: rung.Limit}
+	} else {
+		tpView = ohlcProtectionView(od.GetTakeProfit())
+	}
+	if sl == nil && tpView == nil {
+		return nil
+	}
+	fill := o.ohlcProfile().MatchProtection(cur, od.Short, ohlcProtectionView(sl), tpView, after, tfSecs, o.priceNow())
+	if !(fill.HitSL || fill.HitTP) || !fill.Ready {
+		return nil
+	}
+	rate := fill.Rate
+	if start > 0 {
+		rate = start + (1-start)*rate
+	}
+	return &barActionItem{
+		kind: actTrigger, origIdx: act.origIdx, od: od, matchTf: act.matchTf,
+		fillMS: fill.TimeMS, fillBarRate: rate, afterRate: act.fillBarRate,
+	}
 }
 
 // expireStaleLimitEntries force-exits limit entry orders that have not been executed within their timeout.
@@ -790,6 +848,9 @@ func (o *SimBroker) fillPendingEnterWithBar(od *ormo.InOutOrder, price float64, 
 	if err := validatePendingFillPrice(od.Symbol, price, fillMS, bar, fillBarRate); err != nil {
 		return err
 	}
+	if p, taker := o.takerLimitFill(od, true, price); taker {
+		price = clampToBar(p, bar)
+	}
 	rej, err := o.bookEntry(od, price, fillMS, o.curStatus(od))
 	if err != nil {
 		return err
@@ -965,6 +1026,9 @@ func (o *SimBroker) fillPendingExitWithBar(od *ormo.InOutOrder, price float64, f
 	}
 	exOrder := od.Exit
 	if od.Enter.Filled > 0 {
+		if p, taker := o.takerLimitFill(od, false, price); taker {
+			price = clampToBar(p, bar)
+		}
 		rej, err := o.bookExit(od, price, fillMS, o.curStatus(od))
 		if err != nil {
 			return err
@@ -1536,4 +1600,12 @@ func (o *SimBroker) rawOf(od *ormo.InOutOrder, price float64) float64 {
 		return w.Ledger().Insts[int32(od.Sid)].RawPrice(price)
 	}
 	return price
+}
+
+// clampToBar keeps a slipped taker fill price inside the bar's range.
+func clampToBar(price float64, bar *orm.SeriesOHLCV) float64 {
+	if bar == nil || bar.High <= 0 {
+		return price
+	}
+	return min(max(price, bar.Low), bar.High)
 }

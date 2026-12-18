@@ -1006,6 +1006,11 @@ func (o *SimBroker) enterOrder(exs *orm.Instrument, tf string, req *strat.EnterR
 	od := o.newEntryOrder(exs, tf, req, odSide, enterPrice)
 	o.stampDecisionTF(od, req.DecisionTF)
 	o.applyEntryLimitInfo(od, exs, req)
+	if req.Limit > 0 && req.Stop == 0 && strings.Contains(od.Enter.OrderType, banexg.OdTypeLimit) && price > 0 &&
+		(req.Limit-price)*float64(1-2*b2i(req.Short)) >= 0 {
+		// a limit order that already crosses the reference price takes liquidity (see takerLimitFill)
+		od.SetInfo(ormo.OdInfoMktLimitEnter, 1)
+	}
 	o.applyEntryInfo(od, req)
 	if err := applyEntryExitTriggers(od, req, enterPrice); err != nil {
 		return od, err
@@ -1532,6 +1537,10 @@ func (o *SimBroker) exitOrder(od *ormo.InOutOrder, req *strat.ExitReq) (*ormo.In
 		}
 	}
 	o.setExit(od, 0, req.Tag, odType, req.Limit)
+	if req.Limit > 0 && core.IsLimitOrder(req.OrderType) {
+		// reached here only when the limit does not rest beyond the price (ExitOrder routes those to take-profit)
+		od.SetInfo(ormo.OdInfoMktLimitExit, 1)
+	}
 	return o.postOrderExit(od)
 }
 
@@ -1681,4 +1690,11 @@ func fixedLeverage(exchange banexg.Venue, symbol, account string) float64 {
 	}
 	leverage, _ := brackets.GetLeverage(symbol, 0, account)
 	return leverage
+}
+
+func b2i(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
 }

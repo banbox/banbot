@@ -248,3 +248,65 @@ func TestSameBarSaleDoesNotFundEarlierPurchase(t *testing.T) {
 		t.Fatalf("purchase filled %v at the bar's open with the cash A's sale frees later in the bar", ob.Enter.Filled)
 	}
 }
+
+// A take-profit of an entry that just filled happens at its own point of the bar's price path: a strategy that
+// cancels the sibling pending order when the take-profit fills must not do so before the path reaches the
+// sibling's trigger.
+func TestProtectionFillOfNewEntryDoesNotCancelEarlierSibling(t *testing.T) {
+	rig, btc := dtfRig(t)
+	const hourMS = int64(3600 * 1000)
+	rig.at(dtfStart, btc, 100)
+	buy, err := rig.mgr.EnterOrder(btc, "1h", &strat.EnterReq{Tag: "buy", StratName: "rig", Stop: 100.07, Amount: 1, TakeProfit: 100.8})
+	if err != nil || buy == nil {
+		t.Fatalf("enter buy: %v %v", buy, err)
+	}
+	sell, err := rig.mgr.EnterOrder(btc, "1h", &strat.EnterReq{Tag: "sell", StratName: "rig", Short: true, Stop: 99.93, Amount: 1})
+	if err != nil || sell == nil {
+		t.Fatalf("enter sell: %v %v", sell, err)
+	}
+	rig.deps.Strategies.AccOdSubs["default"] = append(rig.deps.Strategies.AccOdSubs["default"],
+		func(acc string, od *ormo.InOutOrder, chg int) {
+			if chg == strat.OdChgExitFill && od.EnterTag == "buy" {
+				_ = rig.mgr.ExitAndFill([]*ormo.InOutOrder{sell}, &strat.ExitReq{Tag: "oco", Dirt: core.OdDirtBoth, UnFillOnly: true, Force: true})
+			}
+		})
+	// path: open 100 -> up to 100.15 (buy stop) -> down to 99.5 (sell stop) -> up to 101 (take-profit) -> 100.9
+	dtfBar(t, rig, btc, "1h", dtfStart, hourMS, 100, 101, 99.5, 100.9)
+	if buy.Status != ormo.InOutStatusFullExit || buy.ExitTag == "" {
+		t.Fatalf("buy not taken profit: status=%d exit=%q", buy.Status, buy.ExitTag)
+	}
+	if sell.Enter.Filled == 0 {
+		t.Fatalf("sell stop (reached before the take-profit) was cancelled by the later take-profit callback: status=%d exit=%q", sell.Status, sell.ExitTag)
+	}
+}
+
+// A limit order that already crosses the reference price when it is placed takes liquidity: it fills at the market
+// (the open) with the taker fee and slippage. A limit order resting beyond the price keeps the maker fee.
+func TestMarketableLimitPaysTakerFee(t *testing.T) {
+	btc := ledgerInsForTest(101, "BTC/USDT:USDT", orm.KindPerp)
+	btc.Maker, btc.Taker = 0.0002, 0.0005
+	rig := newLedgerRigForTest(t, &config.Config{Leverage: 2, BTNetCost: 15, BTSlippageBps: 2}, btc)
+	const hourMS = int64(3600 * 1000)
+	rig.at(dtfStart, btc, 100)
+	hit, err := rig.mgr.EnterOrder(btc, "1h", &strat.EnterReq{Tag: "mkt", StratName: "rig", Limit: 101, Amount: 1})
+	if err != nil || hit == nil {
+		t.Fatalf("enter: %v %v", hit, err)
+	}
+	rest, err := rig.mgr.EnterOrder(btc, "1h", &strat.EnterReq{Tag: "rest", StratName: "rig", Limit: 99.5, Amount: 1})
+	if err != nil || rest == nil {
+		t.Fatalf("enter: %v %v", rest, err)
+	}
+	dtfBar(t, rig, btc, "1h", dtfStart, hourMS, 100, 100.5, 99, 100.2)
+	if hit.Enter.Filled == 0 || rest.Enter.Filled == 0 {
+		t.Fatalf("fixture: filled hit=%v rest=%v", hit.Enter.Filled, rest.Enter.Filled)
+	}
+	if want := 100 * (1 + 0.0002); hit.Enter.Average < want-1e-9 || hit.Enter.Average > 101 {
+		t.Fatalf("marketable limit filled at %v, want the open with taker slippage (%v) within its limit", hit.Enter.Average, want)
+	}
+	if rate := hit.Enter.Fee / (hit.Enter.Average * hit.Enter.Filled); rate < 0.00049 || rate > 0.00051 {
+		t.Fatalf("marketable limit fee rate %v, want taker 0.0005", rate)
+	}
+	if rate := rest.Enter.Fee / (rest.Enter.Average * rest.Enter.Filled); rate < 0.00019 || rate > 0.00021 {
+		t.Fatalf("resting limit fee rate %v, want maker 0.0002", rate)
+	}
+}
