@@ -6,7 +6,8 @@
 	import { alerts } from '$lib/stores/alerts';
 	import { fmtDateStr, parseInputTime } from '$lib/dateutil';
 	import { acc } from '$lib/dash/store';
-	import { PageHeader, Panel, EmptyState, Kpi } from '$lib/ui';
+	import { PageHeader, Panel, EmptyState, Kpi, FilterBar, Skeleton, Tip, Trunc } from '$lib/ui';
+	import { fmtAmount } from '$lib/common';
 
 	interface Income {
 		tranId: string;
@@ -27,13 +28,7 @@
 	});
 
 	let itemList = $state<Income[]>([]);
-	let stats = $state({
-		load: false,
-		startMS: 0,
-		stopMS: 0,
-		num: '0',
-		assets: ''
-	});
+	let stats = $state({ load: false, startMS: 0, stopMS: 0 });
 	let loading = $state(false);
 	let searched = $state(false);
 	let timeError = $state(false);
@@ -59,16 +54,6 @@
 			? baseIncomeTypes.filter((type) => type.value !== 'REFERRAL_KICKBACK')
 			: baseIncomeTypes
 	);
-
-	function calcAssets(items: Income[]): string {
-		const data: Record<string, number> = {};
-		items.forEach((it) => {
-			data[it.asset] = (data[it.asset] || 0) + it.income;
-		});
-		return Object.entries(data)
-			.map(([k, v]) => `${k}: ${v.toFixed(8)}`)
-			.join('   ');
-	}
 
 	async function loadData() {
 		const startTime = parseInputTime(searchData.startTime);
@@ -96,93 +81,77 @@
 			return;
 		}
 		let res = [...(rsp.items ?? [])];
-		const orgNum = res.length;
-		rawCount = orgNum;
+		rawCount = res.length;
 		searched = true;
 
-		// Reset stats
 		stats.startMS = 0;
 		stats.stopMS = 0;
-		stats.num = '0';
-		stats.assets = '';
 		stats.load = false;
+		if (searchData.account) {
+			res = res.filter((it) => it.info === searchData.account);
+		}
 		if (res.length) {
 			stats.startMS = res[0].time;
 			stats.stopMS = res[res.length - 1].time;
 			stats.load = true;
 		}
 
-		if (searchData.account) {
-			res = res.filter((it) => it.info === searchData.account);
-		}
-
-		stats.num = `${res.length} (原始: ${orgNum})`;
-		if (res.length) {
-			stats.startMS = res[0].time;
-			stats.stopMS = res[res.length - 1].time;
-			stats.assets = calcAssets(res);
-		}
-
 		itemList = res;
 	}
 </script>
 
-<PrivateExchangeData onReady={loadData}>
+<PrivateExchangeData onReady={loadData} title={m.rebate()}>
 	<div class="bb-page">
 		<PageHeader title={m.rebate()} />
 
-		<Panel title={m.dash_rebate_filters()}>
-			<form
-				class="flex flex-col gap-4"
-				onsubmit={(event) => {
-					event.preventDefault();
-					loadData();
-				}}
-			>
-				<div class="grid gap-x-4 gap-y-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
-					<label class="flex flex-col gap-1 text-sm">
-						<span class="bb-muted">{m.income_type()}</span>
-						<select class="select select-sm w-full" bind:value={searchData.intype}>
-							{#each incomeTypes as type (type.value)}
-								<option value={type.value}>{type.label}</option>
-							{/each}
-						</select>
-					</label>
-					<label class="flex flex-col gap-1 text-sm">
-						<span class="bb-muted">{m.symbol()}</span>
-						<input type="text" class="input input-sm w-full" bind:value={searchData.symbol} />
-					</label>
-					<label class="flex flex-col gap-1 text-sm">
-						<span class="bb-muted">{m.start_time()} ({$displayTimezone})</span>
-						<input
-							type="text"
-							class="input input-sm w-full"
-							placeholder="20231012"
-							bind:value={searchData.startTime}
-							aria-invalid={timeError ? 'true' : undefined}
-						/>
-						{#if timeError}<span class="text-xs text-error" role="alert"
-								>{m.invalid_input_time()}</span
-							>{/if}
-					</label>
-					<label class="flex flex-col gap-1 text-sm">
-						<span class="bb-muted">{m.limit()}</span>
-						<input type="number" class="input input-sm w-full" bind:value={searchData.limit} />
-					</label>
-					<label class="flex flex-col gap-1 text-sm">
-						<span class="bb-muted">{m.account()}</span>
-						<input type="text" class="input input-sm w-full" bind:value={searchData.account} />
-						<span class="text-xs bb-subtle">{m.dash_rebate_account_hint()}</span>
-					</label>
-				</div>
-				<div class="flex justify-end">
-					<button type="submit" class="btn btn-sm btn-primary" disabled={loading}>
-						{#if loading}<span class="loading loading-spinner loading-xs" aria-hidden="true"
-							></span>{/if}
-						{m.search()}
-					</button>
-				</div>
-			</form>
+		<Panel>
+			<FilterBar onsubmit={loadData} busy={loading} submitLabel={m.search()}>
+				<label>
+					<span>{m.income_type()}</span>
+					<select class="select select-sm" bind:value={searchData.intype}>
+						{#each incomeTypes as type (type.value)}
+							<option value={type.value}>{type.label}</option>
+						{/each}
+					</select>
+				</label>
+				<label>
+					<span>{m.symbol()}</span>
+					<input type="text" class="input input-sm w-36" bind:value={searchData.symbol} />
+				</label>
+				<label>
+					<span>{m.start_time()} ({$displayTimezone})</span>
+					<input
+						type="text"
+						class="input input-sm w-36"
+						placeholder="YYYYMMDD"
+						bind:value={searchData.startTime}
+						aria-invalid={timeError ? 'true' : undefined}
+						aria-describedby={timeError ? 'rebate-time-err' : undefined}
+					/>
+				</label>
+				<label>
+					<span>{m.limit()}</span>
+					<input
+						type="number"
+						class="input input-sm w-20"
+						min="1"
+						max="1000"
+						title={m.rebate_limit_hint()}
+						bind:value={searchData.limit}
+					/>
+				</label>
+				<label>
+					<span class="inline-flex items-center gap-1"
+						>{m.account()}<Tip text={m.dash_rebate_account_hint()} /></span
+					>
+					<input type="text" class="input input-sm w-36" bind:value={searchData.account} />
+				</label>
+				{#if timeError}
+					<span id="rebate-time-err" class="basis-full text-xs text-error" role="alert"
+						>{m.invalid_input_time()}</span
+					>
+				{/if}
+			</FilterBar>
 		</Panel>
 
 		{#if stats.load}
@@ -197,19 +166,21 @@
 						<span class="flex flex-col text-base">
 							{#each assetTotals as [asset, sum] (asset)}
 								<span
-									><span class:up={sum > 0} class:down={sum < 0}>{sum.toFixed(8)}</span>
+									><span class:up={sum > 0} class:down={sum < 0}>{fmtAmount(sum, 6, 2)}</span>
 									<span class="text-xs font-normal bb-muted">{asset}</span></span
 								>
 							{/each}
 						</span>
 					{:else}-{/if}
 				</Kpi>
-				<Kpi compact label={m.start_time()}
-					><span>{fmtDateStr(stats.startMS, undefined, $displayTimezone)}</span></Kpi
-				>
-				<Kpi compact label={m.end_time()}
-					><span>{fmtDateStr(stats.stopMS, undefined, $displayTimezone)}</span></Kpi
-				>
+				<Kpi compact label={m.rebate_kpi_range()}>
+					<span
+						>{m.rebate_range_from_to({
+							start: fmtDateStr(stats.startMS, 'YYYY-MM-DD', $displayTimezone),
+							end: fmtDateStr(stats.stopMS, 'YYYY-MM-DD', $displayTimezone)
+						})}</span
+					>
+				</Kpi>
 			</div>
 		{/if}
 
@@ -224,35 +195,35 @@
 								<th class="num">{m.amount()}</th>
 								<th>{m.asset()}</th>
 								<th>{m.time()} ({$displayTimezone})</th>
-								<th class="num">{m.timestamp()}</th>
-								<th>{m.account()}</th>
+								<th title={m.dash_rebate_account_hint()}>{m.account()}</th>
 								<th>{m.trade_id()}</th>
 							</tr>
 						</thead>
 						<tbody>
-							{#each itemList as item, i (i)}
+							{#each itemList as item, i (`${item.tranId}-${i}`)}
 								<tr>
-									<td class="font-mono text-xs whitespace-nowrap">{item.tranId}</td>
+									<td class="whitespace-nowrap"
+										><Trunc text={item.tranId} mono copy max="12rem" /></td
+									>
 									<td class="whitespace-nowrap">{item.symbol}</td>
 									<td class="num" class:up={item.income > 0} class:down={item.income < 0}
-										>{item.income}</td
+										>{fmtAmount(item.income, 8, 2)}</td
 									>
 									<td>{item.asset}</td>
-									<td class="whitespace-nowrap"
+									<td class="whitespace-nowrap" title={m.rebate_col_time_ms({ ts: item.time })}
 										>{fmtDateStr(item.time, undefined, $displayTimezone)}</td
 									>
-									<td class="num bb-subtle">{item.time}</td>
 									<td class="max-w-56 wrap-anywhere">{item.info}</td>
-									<td class="font-mono text-xs whitespace-nowrap">{item.tradeId}</td>
+									<td class="whitespace-nowrap"
+										><Trunc text={item.tradeId} mono copy max="12rem" /></td
+									>
 								</tr>
 							{/each}
 						</tbody>
 					</table>
 				</div>
 			{:else if loading}
-				<p class="flex items-center gap-2 p-4 text-[0.8125rem] bb-muted" role="status">
-					<span class="loading loading-spinner loading-xs" aria-hidden="true"></span>{m.loading()}
-				</p>
+				<div class="p-4"><Skeleton variant="rows" rows={5} cols={6} /></div>
 			{:else if loadError}
 				<EmptyState
 					tone="error"

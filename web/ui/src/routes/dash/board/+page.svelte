@@ -26,7 +26,7 @@
 	import { fmtAmount } from '$lib/common';
 	import Icon from '$lib/Icon.svelte';
 	import ConnectHint from '$lib/ai/ConnectHint.svelte';
-	import { EmptyState, Kpi, PageHeader, Panel, PnlCurve } from '$lib/ui';
+	import { EmptyState, Kpi, PageHeader, Panel, PnlCurve, Skeleton } from '$lib/ui';
 	import {
 		buildEquityCurve,
 		curvePrefsKey,
@@ -126,6 +126,8 @@
 		env: ''
 	});
 
+	// statistics have not arrived yet: show placeholders instead of misleading zeros
+	let statsLoaded = $state(false);
 	let delayHours = $state(3);
 	const receiptSession = createReceiptSession();
 	let timingReceipt = $state<OperationReceipt>();
@@ -210,7 +212,7 @@
 		normal: { label: m.live_normal, color: 'text-success', badge: 'badge-success' },
 		stalled: { label: m.live_stalled, color: 'text-warning', badge: 'badge-warning' },
 		error: { label: m.live_error, color: 'text-error', badge: 'badge-error' },
-		unknown: { label: m.live_unknown, color: 'bb-subtle', badge: '' }
+		unknown: { label: m.live_unknown, color: 'bb-muted', badge: '' }
 	};
 
 	// 待审批数据由外壳定时刷新，这里只读取同一个 store，不额外发请求
@@ -245,6 +247,9 @@
 	function signed(value: number, digits: number) {
 		return (value > 0 ? '+' : '') + fmtAmount(value, digits, digits);
 	}
+	const signedPct = (value: number) => signed(value, 1) + '%';
+	/** CPU/RAM usage colouring: warn above 80%, error above 95% */
+	const loadCls = (pct: number) => (pct > 95 ? 'text-error' : pct > 80 ? 'text-warning' : '');
 
 	// 权益曲线：数据来自 /equity_curve；数据源与区间按机器人账户保存在 localStorage
 	type CurveState = 'loading' | 'ready' | 'failed' | 'unsupported';
@@ -383,7 +388,10 @@
 				if (changed.has('orders') || changed.has('balance')) {
 					requests.push(
 						getAccApi('/statistics').then((response) => {
-							if (isCurrent() && response.code === 200) Object.assign(data, response);
+							if (isCurrent() && response.code === 200) {
+								Object.assign(data, response);
+								statsLoaded = true;
+							}
 						})
 					);
 					{
@@ -420,8 +428,9 @@
 			<span class="badge badge-soft {entryAllowed ? 'badge-success' : 'badge-warning'}"
 				>{entryStatus}</span
 			>
-			{#if data.markets?.length}<span class="text-[0.8125rem] bb-muted"
-					>{marketsText(data.markets)}</span
+			{#if data.markets?.length}<span
+					class="max-w-[28rem] truncate text-[0.8125rem] bb-muted"
+					title={marketsText(data.markets)}>{marketsText(data.markets)}</span
 				>{/if}
 		{/snippet}
 	</PageHeader>
@@ -435,13 +444,17 @@
 				href={check.key === 'strategy'
 					? '#strategy-bars'
 					: localizeHref('/dash/log?topic=' + check.key)}
+				title={check.key === 'strategy' ? undefined : m.board_health_open_logs()}
 			>
 				<span class="text-xs bb-subtle">{check.label()}</span>
 				<span class="flex items-baseline gap-2">
 					<span class="flex items-center gap-1.5 text-sm font-semibold {state.color}">
 						<span class="bb-dot" aria-hidden="true"></span>{state.label()}
 					</span>
-					<span class="ml-auto truncate text-xs bb-subtle">
+					<span
+						class="ml-auto truncate text-xs bb-subtle"
+						title={fmtTime(signal?.updated_ms, $displayTimezone)}
+					>
 						{fmtTime(signal?.updated_ms, $displayTimezone, true)}
 					</span>
 				</span>
@@ -502,34 +515,136 @@
 		{/if}
 		<Kpi
 			label={m.dashm_kpi_total_pnl()}
-			value={signed(data.allProfitSum, 2)}
-			trend={data.allProfitSum}
-			sub={`${m.total_profit_rate()} ${signed(data.allProfitPctSum, 1)}%`}
+			value={statsLoaded ? signed(data.allProfitSum, 2) : null}
+			trend={statsLoaded ? data.allProfitSum : null}
+			sub={statsLoaded ? `${m.total_profit_rate()} ${signedPct(data.allProfitPctSum)}` : undefined}
 		/>
 		<Kpi
 			label={m.dashm_kpi_closed_pnl()}
-			value={signed(data.doneProfitSum, 2)}
-			trend={data.doneProfitSum}
-			sub={`${m.total_profit_rate()} ${signed(data.doneProfitPctSum, 1)}%`}
+			value={statsLoaded ? signed(data.doneProfitSum, 2) : null}
+			trend={statsLoaded ? data.doneProfitSum : null}
+			sub={statsLoaded ? `${m.total_profit_rate()} ${signedPct(data.doneProfitPctSum)}` : undefined}
 		/>
 		<Kpi
-			label={m.open_close_num()}
-			value={`${data.orderNum - data.doneOrderNum} / ${data.doneOrderNum}`}
+			label={m.board_kpi_max_dd()}
+			hint={m.board_max_dd_tip()}
+			value={statsLoaded ? `${fmtAmount(data.maxDrawdownPct, 1, 1)}%` : null}
+			tone={statsLoaded && data.maxDrawdownPct > 0 ? 'danger' : 'neutral'}
+			sub={statsLoaded ? fmtAmount(data.maxDrawdownVal, 2, 2) : undefined}
+		/>
+		<Kpi
+			label={m.board_kpi_expectancy()}
+			hint={m.board_expectancy_tip()}
+			value={statsLoaded ? signed(data.expectancy, 2) : null}
+			trend={statsLoaded ? data.expectancy : null}
+			sub={statsLoaded
+				? m.board_expectancy_ratio({ v: fmtAmount(data.expectancyRatio, 2, 2) })
+				: undefined}
+		/>
+		<Kpi
+			label={m.board_kpi_open_closed()}
+			value={statsLoaded ? `${data.orderNum - data.doneOrderNum} / ${data.doneOrderNum}` : null}
 			sub={`${m.watch_pairs()} ${data.pairs.length}`}
 		/>
 		<Kpi
-			label={m.win_loss_rate()}
-			sub={`${m.profit_factor()} ${fmtAmount(data.profitFactor, 2, 2)}`}
+			label={m.board_kpi_wlr()}
+			hint={m.board_wlr_tip()}
+			sub={statsLoaded ? `${m.profit_factor()} ${fmtAmount(data.profitFactor, 2, 2)}` : undefined}
 		>
-			<span class="up">{data.winNum}</span><span class="mx-1 bb-subtle font-normal">/</span><span
-				class="down">{data.lossNum}</span
-			><span class="mx-1 bb-subtle font-normal">/</span>{(data.winRate * 100).toFixed(0)}%
+			{#if statsLoaded}
+				<span class="up">{data.winNum}</span><span class="mx-1 bb-subtle font-normal">/</span><span
+					class="down">{data.lossNum}</span
+				><span class="mx-1 bb-subtle font-normal">/</span>{(data.winRate * 100).toFixed(0)}%
+			{:else}-{/if}
 		</Kpi>
 	</div>
 
-	<div class="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_20rem]">
+	<div class="grid gap-4 [grid-template-columns:repeat(auto-fit,minmax(min(100%,20rem),1fr))]">
+		{#if approvals}
+			<Panel title={m.approvals_pending()} count={approvals.pending_count} flush>
+				{#snippet actions()}
+					<a class="btn btn-ghost btn-xs" href={localizeHref('/dash/approvals')}>
+						{m.approvals_title()}<Icon name="arrow-right" class="size-3.5" />
+					</a>
+				{/snippet}
+				{#if pendingItems.length}
+					<ul>
+						{#each pendingItems.slice(0, 5) as item (item.id)}
+							<li class="border-b border-base-300 last:border-b-0">
+								<a
+									class="bb-pending"
+									href={localizeHref('/dash/approvals?id=' + encodeURIComponent(item.id))}
+								>
+									<span class="min-w-0">
+										<span class="block text-[0.8125rem] font-medium wrap-anywhere"
+											>{approvalActions[item.action]?.() ?? item.action}</span
+										>
+										<span class="block text-xs bb-subtle wrap-anywhere">
+											{item.applicant} ·
+											<span class="whitespace-nowrap"
+												>{fmtTime(item.created_at_ms, $displayTimezone, true)}</span
+											>
+										</span>
+									</span>
+									<span class="btn btn-primary btn-xs ml-auto shrink-0">{m.approvals_review()}</span
+									>
+								</a>
+							</li>
+						{/each}
+					</ul>
+				{:else}
+					<p class="px-4 py-3 text-[0.8125rem] bb-muted">{m.dashm_pending_none()}</p>
+				{/if}
+			</Panel>
+		{/if}
+
+		{#if canDelayEntry || !entryAllowed || timingReceipt}
+			<Panel title={m.dashm_entry_control()}>
+				{#if !entryAllowed}
+					<p class="text-[0.8125rem] font-medium text-warning">{entryStatus}</p>
+				{/if}
+				{#if canDelayEntry}
+					<form
+						class="flex items-end gap-2 {entryAllowed ? '' : 'mt-3'}"
+						novalidate
+						onsubmit={(event) => {
+							event.preventDefault();
+							saveAllowEntry();
+						}}
+					>
+						<label class="flex min-w-0 flex-1 flex-col gap-1 text-sm">
+							<span class="bb-muted">{m.delay_hours()}</span>
+							<input
+								type="number"
+								class="input input-sm w-full"
+								bind:value={delayHours}
+								min="0"
+								max="9999"
+								step="0.1"
+							/>
+						</label>
+						<button type="submit" class="btn btn-sm">{m.save()}</button>
+					</form>
+				{/if}
+				{#if timingReceipt}
+					<div class="mt-2">
+						<OperationReceiptView
+							receipt={timingReceipt}
+							action={m.delay_hours()}
+							success={m.u6_receipt_entry_updated()}
+						/>
+					</div>
+				{/if}
+			</Panel>
+		{/if}
+	</div>
+
+	<div class="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_22rem]">
 		<div class="flex min-w-0 flex-col gap-4">
-			<Panel title={m.eq_title()}>
+			<Panel
+				title={m.eq_title()}
+				hint={curveKind === 'bot' ? m.eq_note_bot() : m.eq_note_exchange()}
+			>
 				{#snippet actions()}
 					{#if curveState !== 'unsupported'}
 						<div class="join" role="group" aria-label={m.eq_kind()}>
@@ -558,96 +673,89 @@
 				{/snippet}
 				{#if curveState === 'unsupported'}
 					<EmptyState title={m.eq_unsupported()} />
+				{:else if curveState === 'loading' && !curvePoints.length}
+					<div class="skeleton h-[220px] w-full" aria-hidden="true"></div>
+				{:else if curveState === 'failed' && !curvePoints.length}
+					<EmptyState tone="error" title={m.eq_failed()} />
+				{:else if curveBlocked('bot') && curveBlocked('exchange')}
+					<EmptyState title={m.eq_unavailable()} />
+				{:else if !curvePoints.length}
+					<EmptyState title={m.eq_empty()} />
 				{:else}
-					{#if curveState === 'loading' && !curvePoints.length}
-						<div class="skeleton h-[220px] w-full" aria-hidden="true"></div>
-					{:else if curveState === 'failed' && !curvePoints.length}
-						<EmptyState tone="error" title={m.eq_failed()} />
-					{:else if curveBlocked('bot') && curveBlocked('exchange')}
-						<EmptyState title={m.eq_unavailable()} />
-					{:else if !curvePoints.length}
-						<EmptyState title={m.eq_empty()} />
-					{:else}
-						<PnlCurve
-							points={curvePoints}
-							kind={curveKind}
-							currency={curveCurrency}
-							zone={$displayTimezone}
-						/>
-					{/if}
-					<p class="mt-2 text-xs bb-subtle">
-						{curveKind === 'bot' ? m.eq_note_bot() : m.eq_note_exchange()}
-					</p>
+					<PnlCurve
+						points={curvePoints}
+						kind={curveKind}
+						currency={curveCurrency}
+						zone={$displayTimezone}
+					/>
 				{/if}
 			</Panel>
-			<section id="strategy-bars" class="scroll-mt-16">
-				<Panel
-					title={m.live_strategy_progress()}
-					count={execution?.strategy_jobs?.length || undefined}
-					flush
-				>
-					{#if execution?.strategy_jobs?.length}
-						<div class="bb-scroll-x max-h-[26rem] overflow-auto">
-							<table class="table table-sm table-pin-rows">
-								<thead>
+			<Panel
+				id="strategy-bars"
+				class="scroll-mt-16"
+				title={m.live_strategy_progress()}
+				count={execution?.strategy_jobs?.length || undefined}
+				flush
+			>
+				{#if execution?.strategy_jobs?.length}
+					<div class="bb-scroll-x max-h-[26rem] overflow-auto">
+						<table class="table table-sm table-pin-rows">
+							<thead>
+								<tr>
+									<th class="w-full">{m.result_strategy_id()}</th>
+									<th class="max-sm:hidden">{m.factor_instrument()}</th>
+									<th class="max-sm:hidden">{m.timeframe()}</th>
+									<th>{m.status()}</th>
+									<th>{m.live_last_bar()}</th>
+									<th class="max-sm:hidden">{m.live_expected_bar()}</th>
+								</tr>
+							</thead>
+							<tbody>
+								{#each execution.strategy_jobs as job (JSON.stringify( [job.pair, job.tf, job.strategy] ))}
+									{@const state = states[job.state] ?? states.unknown}
 									<tr>
-										<th class="w-full">{m.result_strategy_id()}</th>
-										<th class="max-sm:hidden">{m.factor_instrument()}</th>
-										<th class="max-sm:hidden">{m.timeframe()}</th>
-										<th>{m.status()}</th>
-										<th>{m.live_last_bar()}</th>
-										<th class="max-sm:hidden">{m.live_expected_bar()}</th>
+										<!-- 策略名占剩余宽度并截断；手机宽度下品种与周期并入第二行 -->
+										<td class="w-full max-w-0">
+											<span class="block min-w-[6.5rem] truncate" title={job.strategy}
+												>{job.strategy}</span
+											>
+											<span class="block truncate text-xs bb-muted sm:hidden"
+												>{job.pair} · {job.tf}</span
+											>
+										</td>
+										<td class="whitespace-nowrap font-medium max-sm:hidden">{job.pair}</td>
+										<td class="bb-muted max-sm:hidden">{job.tf}</td>
+										<td
+											><span class="badge badge-soft badge-sm whitespace-nowrap {state.badge}"
+												>{state.label()}</span
+											></td
+										>
+										<td
+											class="whitespace-nowrap"
+											title={fmtTime(job.last_bar_ms, $displayTimezone)}
+										>
+											<span class="sm:hidden"
+												>{fmtTime(job.last_bar_ms, $displayTimezone, true)}</span
+											>
+											<span class="max-sm:hidden">{fmtTime(job.last_bar_ms, $displayTimezone)}</span
+											>
+										</td>
+										<td class="whitespace-nowrap max-sm:hidden"
+											>{fmtTime(job.expected_bar_ms, $displayTimezone)}</td
+										>
 									</tr>
-								</thead>
-								<tbody>
-									{#each execution.strategy_jobs as job (JSON.stringify( [job.pair, job.tf, job.strategy] ))}
-										{@const state = states[job.state] ?? states.unknown}
-										<tr>
-											<!-- 策略名占剩余宽度并截断；手机宽度下品种与周期并入第二行 -->
-											<td class="w-full max-w-0">
-												<span class="block min-w-[6.5rem] truncate" title={job.strategy}
-													>{job.strategy}</span
-												>
-												<span class="block truncate text-xs bb-muted sm:hidden"
-													>{job.pair} · {job.tf}</span
-												>
-											</td>
-											<td class="whitespace-nowrap font-medium max-sm:hidden">{job.pair}</td>
-											<td class="bb-muted max-sm:hidden">{job.tf}</td>
-											<td
-												><span class="badge badge-soft badge-sm whitespace-nowrap {state.badge}"
-													>{state.label()}</span
-												></td
-											>
-											<td
-												class="whitespace-nowrap"
-												title={fmtTime(job.last_bar_ms, $displayTimezone)}
-											>
-												<span class="sm:hidden"
-													>{fmtTime(job.last_bar_ms, $displayTimezone, true)}</span
-												>
-												<span class="max-sm:hidden"
-													>{fmtTime(job.last_bar_ms, $displayTimezone)}</span
-												>
-											</td>
-											<td class="whitespace-nowrap max-sm:hidden"
-												>{fmtTime(job.expected_bar_ms, $displayTimezone)}</td
-											>
-										</tr>
-									{/each}
-								</tbody>
-							</table>
-						</div>
-					{:else}
-						<EmptyState
-							title={execution ? m.no_data() : m.live_unknown()}
-							description={m.dashm_progress_empty()}
-						>
-							<a class="btn btn-sm" href={localizeHref('/dash/strat_job')}>{m.strat_job()}</a>
-						</EmptyState>
-					{/if}
-				</Panel>
-			</section>
+								{/each}
+							</tbody>
+						</table>
+					</div>
+				{:else if execution == null}
+					<div class="p-4"><Skeleton lines={3} /></div>
+				{:else}
+					<EmptyState title={m.no_data()} description={m.dashm_progress_empty()}>
+						<a class="btn btn-sm" href={localizeHref('/dash/strat_job')}>{m.strat_job()}</a>
+					</EmptyState>
+				{/if}
+			</Panel>
 
 			{#if snapshot}
 				{#if walletReceipt}
@@ -689,16 +797,14 @@
 						</div>
 					{/if}
 					{#if balanceState === 'loading'}
-						<div class="flex flex-col gap-2 px-4 py-3" role="status" aria-label={m.loading()}>
-							<span class="skeleton h-4 w-2/3"></span><span class="skeleton h-4 w-1/2"></span>
-						</div>
+						<div class="p-4"><Skeleton lines={2} /></div>
 					{:else if balanceState === 'unavailable'}
 						<EmptyState
 							tone="error"
 							title={m.live_balance_unavailable()}
 							description={m.dash_status_unavailable_hint()}
 						/>
-					{:else if !data.balanceItems.length}
+					{:else if balanceState === 'ready' && !data.balanceItems.length}
 						<EmptyState title={m.no_data()} />
 					{/if}
 					{#if data.balanceItems.length}
@@ -735,140 +841,31 @@
 							<th>{m.dashm_stats_scope()}</th>
 							<th class="num">{m.avg_profit_rate()}</th>
 							<th class="num">{m.avg_profit()}</th>
-							<th class="num">{m.total_profit_rate()}</th>
-							<th class="num">{m.total_profit()}</th>
 						</tr>
 					</thead>
 					<tbody>
-						<tr>
-							<td class="font-medium">{m.all_orders()}</td>
-							<td
-								class="num"
-								class:up={data.allProfitPctMean > 0}
-								class:down={data.allProfitPctMean < 0}>{data.allProfitPctMean.toFixed(1)}%</td
-							>
-							<td class="num" class:up={data.allProfitMean > 0} class:down={data.allProfitMean < 0}
-								>{fmtAmount(data.allProfitMean, 4, 2)}</td
-							>
-							<td
-								class="num"
-								class:up={data.allProfitPctSum > 0}
-								class:down={data.allProfitPctSum < 0}>{data.allProfitPctSum.toFixed(1)}%</td
-							>
-							<td class="num" class:up={data.allProfitSum > 0} class:down={data.allProfitSum < 0}
-								>{fmtAmount(data.allProfitSum, 4, 2)}</td
-							>
-						</tr>
-						<tr>
-							<td class="font-medium">{m.closed_orders()}</td>
-							<td
-								class="num"
-								class:up={data.doneProfitPctMean > 0}
-								class:down={data.doneProfitPctMean < 0}>{data.doneProfitPctMean.toFixed(1)}%</td
-							>
-							<td
-								class="num"
-								class:up={data.doneProfitMean > 0}
-								class:down={data.doneProfitMean < 0}>{fmtAmount(data.doneProfitMean, 4, 2)}</td
-							>
-							<td
-								class="num"
-								class:up={data.doneProfitPctSum > 0}
-								class:down={data.doneProfitPctSum < 0}>{data.doneProfitPctSum.toFixed(1)}%</td
-							>
-							<td class="num" class:up={data.doneProfitSum > 0} class:down={data.doneProfitSum < 0}
-								>{fmtAmount(data.doneProfitSum, 4, 2)}</td
-							>
-						</tr>
+						{#each [{ label: m.all_orders(), pct: data.allProfitPctMean, val: data.allProfitMean }, { label: m.closed_orders(), pct: data.doneProfitPctMean, val: data.doneProfitMean }] as row (row.label)}
+							<tr>
+								<td class="font-medium">{row.label}</td>
+								<td class="num" class:up={row.pct > 0} class:down={row.pct < 0}
+									>{statsLoaded ? signedPct(row.pct) : '-'}</td
+								>
+								<td class="num" class:up={row.val > 0} class:down={row.val < 0}
+									>{statsLoaded ? signed(row.val, 2) : '-'}</td
+								>
+							</tr>
+						{/each}
 					</tbody>
 				</table>
 			</Panel>
 		</div>
 
 		<aside class="flex min-w-0 flex-col gap-4">
-			{#if approvals}
-				<Panel title={m.approvals_pending()} count={approvals.pending_count} flush>
-					{#snippet actions()}
-						<a class="btn btn-ghost btn-xs" href={localizeHref('/dash/approvals')}>
-							{m.approvals_title()}<Icon name="arrow-right" class="size-3.5" />
-						</a>
-					{/snippet}
-					{#if pendingItems.length}
-						<ul>
-							{#each pendingItems.slice(0, 5) as item (item.id)}
-								<li class="border-b border-base-300 last:border-b-0">
-									<a
-										class="bb-pending"
-										href={localizeHref('/dash/approvals?id=' + encodeURIComponent(item.id))}
-									>
-										<span class="min-w-0">
-											<span class="block text-[0.8125rem] font-medium wrap-anywhere"
-												>{approvalActions[item.action]?.() ?? item.action}</span
-											>
-											<span class="block text-xs bb-subtle wrap-anywhere">
-												{item.applicant} ·
-												<span class="whitespace-nowrap"
-													>{fmtTime(item.created_at_ms, $displayTimezone, true)}</span
-												>
-											</span>
-										</span>
-										<span class="btn btn-primary btn-xs ml-auto shrink-0"
-											>{m.approvals_review()}</span
-										>
-									</a>
-								</li>
-							{/each}
-						</ul>
-					{:else}
-						<p class="px-4 py-3 text-[0.8125rem] bb-muted">{m.dashm_pending_none()}</p>
-					{/if}
-				</Panel>
-			{/if}
-
 			{#if $acc.account && $acc.token}
 				{#key JSON.stringify([$acc.url, $acc.account, $acc.token])}
 					<Lifecycle />
 				{/key}
 			{/if}
-
-			<Panel title={m.dashm_entry_control()}>
-				<dl class="bb-dl">
-					<dt>{m.entry_status()}</dt>
-					<dd class={entryAllowed ? '' : 'font-medium text-warning'}>{entryStatus}</dd>
-				</dl>
-				{#if canDelayEntry}
-					<form
-						class="mt-3 flex items-end gap-2"
-						novalidate
-						onsubmit={(event) => {
-							event.preventDefault();
-							saveAllowEntry();
-						}}
-					>
-						<label class="flex min-w-0 flex-1 flex-col gap-1 text-sm">
-							<span class="bb-muted">{m.delay_hours()}</span>
-							<input
-								type="number"
-								class="input input-sm w-full"
-								bind:value={delayHours}
-								min="0"
-								max="9999"
-								step="0.1"
-							/>
-						</label>
-						<button type="submit" class="btn btn-sm">{m.save()}</button>
-					</form>
-				{/if}
-				{#if timingReceipt}
-					<div class="mt-2">
-						<OperationReceiptView
-							receipt={timingReceipt}
-							action={m.delay_hours()}
-							success={m.u6_receipt_entry_updated()}
-						/>
-					</div>
-				{/if}
-			</Panel>
 
 			{#if data.env !== 'dry_run'}
 				<PositionMode />
@@ -878,16 +875,19 @@
 				<dl class="bb-dl">
 					<dt>{m.run_env()}</dt>
 					<dd>{envText || '-'}</dd>
-					<dt>{m.market()}</dt>
-					<dd>{data.markets?.length ? marketsText(data.markets) : '-'}</dd>
 					<dt>{m.timeframes()}</dt>
-					<dd>{data.runTfs.join(', ') || '-'}</dd>
-					<dt>{m.watch_pairs()}</dt>
-					<dd>{data.pairs.length}</dd>
+					<dd>
+						{#if data.runTfs.length}
+							<span class="flex flex-wrap gap-1"
+								>{#each data.runTfs as tf (tf)}<span class="badge badge-soft badge-sm">{tf}</span
+									>{/each}</span
+							>
+						{:else}-{/if}
+					</dd>
 					<dt>CPU</dt>
-					<dd>{data.cpuPct.toFixed(1)}%</dd>
+					<dd class={loadCls(data.cpuPct)}>{fmtAmount(data.cpuPct, 1, 1)}%</dd>
 					<dt>RAM</dt>
-					<dd>{data.ramPct.toFixed(1)}%</dd>
+					<dd class={loadCls(data.ramPct)}>{fmtAmount(data.ramPct, 1, 1)}%</dd>
 					<dt>{m.last_active()}</dt>
 					<dd>{fmtTime(data.lastProcess, $displayTimezone)}</dd>
 					<dt>{m.start_time()}</dt>

@@ -6,7 +6,8 @@
 	import { acc } from '$lib/dash/store';
 	import { holdsRole } from '$lib/dash/roles';
 	import PrivateExchangeData from '$lib/dash/PrivateExchangeData.svelte';
-	import { PageHeader, Panel } from '$lib/ui';
+	import { alerts } from '$lib/stores/alerts';
+	import { CopyButton, EmptyState, PageHeader, Panel } from '$lib/ui';
 
 	let currentTool = $state('download_history');
 	let searchData = $state({
@@ -15,7 +16,9 @@
 		endTime: '',
 		downloadId: ''
 	});
-	let response = $state('');
+	let response = $state<Record<string, unknown> | null>(null);
+	const responseText = $derived(response ? JSON.stringify(response, null, 2) : '');
+	const responseFailed = $derived(response !== null && response.code !== 200);
 	let busy = $state(false);
 	// starting a download needs the operate role; reading a result does not
 	const canStart = $derived(holdsRole($acc.role, 'operate'));
@@ -31,10 +34,17 @@
 		}
 	];
 	const sourceTypes = [
-		{ value: 'income', label: 'income' },
-		{ value: 'order', label: 'order' },
-		{ value: 'trade', label: 'trade' }
+		{ value: 'income', label: m.tool_source_income(), tip: m.tool_source_income_tip() },
+		{ value: 'order', label: m.tool_source_order(), tip: m.tool_source_order_tip() },
+		{ value: 'trade', label: m.tool_source_trade(), tip: m.tool_source_trade_tip() }
 	];
+
+	/** The id of a freshly started download; the field name differs between robot versions */
+	function downloadIdOf(rsp: Record<string, unknown>): string {
+		const data = (rsp.data ?? {}) as Record<string, unknown>;
+		const raw = rsp.id ?? rsp.download_id ?? data.id ?? data.download_id;
+		return raw === undefined || raw === null ? '' : String(raw);
+	}
 
 	async function downloadHistory() {
 		if (busy) return;
@@ -53,7 +63,12 @@
 		busy = true;
 		try {
 			const rsp = await postAccApi('/start_trade_download', data);
-			response = JSON.stringify(rsp, null, 2);
+			response = rsp;
+			const id = rsp.code === 200 ? downloadIdOf(rsp) : '';
+			if (id) {
+				searchData.downloadId = id;
+				alerts.success(m.tool_submitted({ id }));
+			}
 		} finally {
 			busy = false;
 		}
@@ -72,47 +87,50 @@
 		};
 		busy = true;
 		try {
-			const rsp = await getAccApi('/trade_download', data);
-			response = JSON.stringify(rsp, null, 2);
+			response = await getAccApi('/trade_download', data);
 		} finally {
 			busy = false;
 		}
 	}
 
+	// switching tabs keeps the typed values: the download id of step one feeds step two
 	function switchTool(tool: string) {
 		currentTool = tool;
-		response = '';
+		response = null;
 		fieldError = undefined;
-		searchData = {
-			source: 'order',
-			startTime: '',
-			endTime: '',
-			downloadId: ''
-		};
 	}
 </script>
 
-<PrivateExchangeData>
+<PrivateExchangeData title={m.nav_trade_history_dl()}>
 	<div class="bb-page bb-page-narrow">
-		<PageHeader title={m.tools()}>
+		<PageHeader title={m.nav_trade_history_dl()} description={m.tool_desc()}>
 			<div class="tabs tabs-border" role="tablist" aria-label={menuItems[0].title}>
-				{#each menuItems as menuItem (menuItem.title)}
-					{#each menuItem.children as child (child.id)}
-						<button
-							type="button"
-							role="tab"
-							class="tab"
-							class:tab-active={currentTool === child.id}
-							aria-selected={currentTool === child.id}
-							onclick={() => switchTool(child.id)}>{child.text}</button
-						>
-					{/each}
+				{#each menuItems[0].children as child (child.id)}
+					<button
+						type="button"
+						role="tab"
+						class="tab"
+						class:tab-active={currentTool === child.id}
+						aria-selected={currentTool === child.id}
+						onclick={() => switchTool(child.id)}>{child.text}</button
+					>
 				{/each}
 			</div>
 		</PageHeader>
 
+		{#snippet sourceField()}
+			<label class="flex flex-col gap-1 text-[0.8125rem]">
+				<span class="bb-muted">{m.dash_tool_source()}</span>
+				<select class="select select-sm w-full" bind:value={searchData.source}>
+					{#each sourceTypes as type (type.value)}
+						<option value={type.value} title={type.tip}>{type.label}</option>
+					{/each}
+				</select>
+			</label>
+		{/snippet}
+
 		{#if currentTool === 'download_history'}
-			<Panel title={m.download_history()}>
+			<Panel>
 				<form
 					class="flex flex-col gap-4"
 					onsubmit={(event) => {
@@ -120,44 +138,53 @@
 						downloadHistory();
 					}}
 				>
-					<p class="max-w-prose text-[0.8125rem] bb-muted">{m.dash_tool_download_desc()}</p>
 					<div class="grid gap-x-4 gap-y-3 sm:grid-cols-2 lg:grid-cols-3">
-						<label class="flex flex-col gap-1 text-sm">
-							<span class="bb-muted">{m.dash_tool_source()}</span>
-							<select class="select select-sm w-full" bind:value={searchData.source}>
-								{#each sourceTypes as type (type.value)}
-									<option value={type.value}>{type.label}</option>
-								{/each}
-							</select>
-						</label>
-						<label class="flex flex-col gap-1 text-sm">
+						{@render sourceField()}
+						<label class="flex flex-col gap-1 text-[0.8125rem]">
 							<span class="bb-muted">{m.start_time()} ({$displayTimezone})</span>
 							<input
 								type="text"
 								class="input input-sm w-full"
 								bind:value={searchData.startTime}
-								placeholder="20231012"
+								placeholder="YYYYMMDD"
+								title={m.tool_time_hint()}
 								aria-invalid={fieldError === 'time' ? 'true' : undefined}
+								aria-describedby={fieldError === 'time' ? 'tool-time-err' : undefined}
 							/>
 						</label>
-						<label class="flex flex-col gap-1 text-sm">
+						<label class="flex flex-col gap-1 text-[0.8125rem]">
 							<span class="bb-muted">{m.end_time()} ({$displayTimezone})</span>
 							<input
 								type="text"
 								class="input input-sm w-full"
 								bind:value={searchData.endTime}
-								placeholder="20231112"
+								placeholder="YYYYMMDD"
+								title={m.tool_time_hint()}
 								aria-invalid={fieldError === 'time' ? 'true' : undefined}
+								aria-describedby={fieldError === 'time' ? 'tool-time-err' : undefined}
 							/>
 						</label>
+						<p class="text-xs bb-subtle sm:col-span-2 lg:col-span-3">{m.tool_time_hint()}</p>
 						{#if fieldError === 'time'}
-							<p class="text-xs text-error sm:col-span-2 lg:col-span-3" role="alert">
+							<p
+								id="tool-time-err"
+								class="text-xs text-error sm:col-span-2 lg:col-span-3"
+								role="alert"
+							>
 								{m.invalid_input_time()}
 							</p>
 						{/if}
 					</div>
-					<div class="flex justify-end">
-						<button type="submit" class="btn btn-sm btn-primary" disabled={busy || !canStart}>
+					<div class="flex items-center justify-end gap-3">
+						{#if !canStart}
+							<span class="text-xs bb-muted">{m.tool_need_operate()}</span>
+						{/if}
+						<button
+							type="submit"
+							class="btn btn-sm btn-primary"
+							disabled={busy || !canStart}
+							title={canStart ? undefined : m.dash_settings_readonly()}
+						>
 							{#if busy}<span class="loading loading-spinner loading-xs" aria-hidden="true"
 								></span>{/if}
 							{m.download()}
@@ -166,7 +193,7 @@
 				</form>
 			</Panel>
 		{:else if currentTool === 'download_result'}
-			<Panel title={m.get_download_result()}>
+			<Panel>
 				<form
 					class="flex flex-col gap-4"
 					onsubmit={(event) => {
@@ -174,26 +201,21 @@
 						getDownloadResult();
 					}}
 				>
-					<p class="max-w-prose text-[0.8125rem] bb-muted">{m.dash_tool_result_desc()}</p>
 					<div class="grid gap-x-4 gap-y-3 sm:grid-cols-2 lg:grid-cols-3">
-						<label class="flex flex-col gap-1 text-sm">
-							<span class="bb-muted">{m.dash_tool_source()}</span>
-							<select class="select select-sm w-full" bind:value={searchData.source}>
-								{#each sourceTypes as type (type.value)}
-									<option value={type.value}>{type.label}</option>
-								{/each}
-							</select>
-						</label>
-						<label class="flex flex-col gap-1 text-sm lg:col-span-2">
+						{@render sourceField()}
+						<label class="flex flex-col gap-1 text-[0.8125rem] lg:col-span-2">
 							<span class="bb-muted">{m.download_id()}</span>
 							<input
 								type="text"
 								class="input input-sm w-full font-mono"
 								bind:value={searchData.downloadId}
 								aria-invalid={fieldError === 'id' ? 'true' : undefined}
+								aria-describedby={fieldError === 'id' ? 'tool-id-err' : undefined}
 							/>
 							{#if fieldError === 'id'}
-								<span class="text-xs text-error" role="alert">{m.dash_tool_id_required()}</span>
+								<span id="tool-id-err" class="text-xs text-error" role="alert"
+									>{m.dash_tool_id_required()}</span
+								>
 							{/if}
 						</label>
 					</div>
@@ -210,9 +232,27 @@
 
 		{#if response}
 			<Panel title={m.response()} flush>
+				{#snippet actions()}
+					{#if currentTool === 'download_history' && !responseFailed && searchData.downloadId}
+						<button
+							type="button"
+							class="btn btn-ghost btn-xs"
+							onclick={() => switchTool('download_result')}>{m.tool_view_result()}</button
+						>
+					{/if}
+					<CopyButton text={responseText} size="xs" />
+				{/snippet}
+				{#if responseFailed}
+					<EmptyState
+						tone="error"
+						compact
+						title={m.live_operation_failed()}
+						description={String(response.msg ?? response.code ?? '')}
+					/>
+				{/if}
 				<pre
 					class="max-h-[60vh] overflow-auto p-4 font-mono text-xs whitespace-pre-wrap wrap-anywhere"
-					aria-live="polite">{response}</pre>
+					aria-live="polite">{responseText}</pre>
 			</Panel>
 		{/if}
 	</div>

@@ -5,9 +5,11 @@
 	import { getAccApi } from '$lib/netio';
 	import { acc } from '$lib/dash/store';
 	import { site } from '$lib/stores/site';
-	import { EmptyState } from '$lib/ui';
+	import { localizeHref } from '$lib/paraglide/runtime';
+	import { EmptyState, PageHeader, Skeleton } from '$lib/ui';
 
-	let { children, onReady }: { children: Snippet; onReady?: () => void } = $props();
+	let { children, onReady, title }: { children: Snippet; onReady?: () => void; title?: string } =
+		$props();
 	const apiReady = derived(site, (value) => value.apiReady);
 	type Capability = 'loading' | 'error' | 'hub' | 'ready';
 	let capability = $state<Capability>('loading');
@@ -55,10 +57,24 @@
 	});
 </script>
 
+{#snippet gateHead()}
+	{#if title}<PageHeader {title} />{/if}
+{/snippet}
+
 {#if $acc.env === 'dry_run'}
-	<div class="bb-page"><EmptyState icon="info" title={m.wp15_private_data_dry_run()} /></div>
+	<div class="bb-page bb-page-narrow">
+		{@render gateHead()}
+		<EmptyState
+			icon="info"
+			title={m.wp15_private_data_dry_run()}
+			description={m.pxd_dry_run_desc()}
+		>
+			<a class="btn btn-sm" href={localizeHref('/dash/board')}>{m.nav_overview()}</a>
+		</EmptyState>
+	</div>
 {:else if capability === 'hub'}
-	<div class="bb-page">
+	<div class="bb-page bb-page-narrow">
+		{@render gateHead()}
 		<EmptyState
 			icon="shield"
 			title={m.wp15_hub_credentials_title()}
@@ -68,7 +84,8 @@
 {:else if capability === 'ready'}
 	{@render children()}
 {:else if capability === 'error'}
-	<div class="bb-page">
+	<div class="bb-page bb-page-narrow">
+		{@render gateHead()}
 		<EmptyState tone="error" icon="alert" title={m.wp15_private_data_unavailable()}>
 			<button type="button" class="btn btn-sm" onclick={() => retry++}>
 				{m.refresh()}
@@ -76,7 +93,8 @@
 		</EmptyState>
 	</div>
 {:else if $acc.account}
-	<p class="flex items-center gap-2 p-4 text-sm bb-muted" role="status">
-		<span class="loading loading-spinner loading-xs" aria-hidden="true"></span>{m.loading()}
-	</p>
+	<div class="bb-page bb-page-narrow">
+		{@render gateHead()}
+		<Skeleton lines={4} />
+	</div>
 {/if}

@@ -8,7 +8,7 @@
 	import { configAccountIdentity } from './config-edit';
 	import { diagnosticFailure } from '$lib/dash/diagnostics';
 	import DiagnosticError from '$lib/dash/DiagnosticError.svelte';
-	import { Panel, EmptyState } from '$lib/ui';
+	import { Panel, EmptyState, Skeleton } from '$lib/ui';
 	import {
 		canSendNotificationTest,
 		notificationTestResults,
@@ -153,16 +153,14 @@
 		{/if}
 	{/snippet}
 	{#if status === undefined}
-		<p class="flex items-center gap-2 p-4 text-[0.8125rem] bb-muted" role="status">
-			<span class="loading loading-spinner loading-xs" aria-hidden="true"></span>{m.loading()}
-		</p>
+		<div class="p-4"><Skeleton lines={3} /></div>
 	{:else if status === 404}
 		<EmptyState title={m.u6_settings_notifications_unsupported()} />
 	{:else if failure}
 		<div class="p-4"><DiagnosticError state={failure} /></div>
 	{:else if channels !== undefined}
 		{#if channels.length === 0}
-			<EmptyState title={m.u6_settings_no_channels()} />
+			<EmptyState title={m.u6_settings_no_channels()} description={m.notif_no_channels_desc()} />
 		{:else}
 			<table class="table table-sm">
 				<thead>
@@ -170,7 +168,7 @@
 						<th scope="col">{m.u6_settings_channel_type()}</th>
 						<th scope="col">{m.u6_settings_channel_scope()}</th>
 						<th scope="col">{m.u6_settings_channel_status()}</th>
-						{#if results}<th scope="col">{m.u6_settings_test_result()}</th>{/if}
+						<th scope="col">{m.u6_settings_test_result()}</th>
 					</tr>
 				</thead>
 				<tbody>
@@ -178,7 +176,7 @@
 						{@const result = channel.id === undefined ? undefined : results?.[channel.id]}
 						<tr>
 							<th scope="row" class="font-medium whitespace-nowrap">{channelType(channel.type)}</th>
-							<td
+							<td title={m.notif_override_tip()}
 								>{channel.scope === 'account'
 									? m.u6_settings_account_override()
 									: m.u6_settings_bot_config()}</td
@@ -192,26 +190,24 @@
 									{channel.enabled ? m.u6_settings_enabled() : m.u6_settings_disabled()}
 								</span>
 							</td>
-							{#if results}
-								<td class="min-w-40">
-									{#if result}
-										<span
-											class="badge badge-soft badge-sm whitespace-nowrap {result.status === 'sent'
-												? 'badge-success'
-												: result.status === 'failed'
-													? 'badge-error'
-													: ''}">{resultStatuses[result.status]()}</span
+							<td class="min-w-40">
+								{#if result}
+									<span
+										class="badge badge-soft badge-sm whitespace-nowrap {result.status === 'sent'
+											? 'badge-success'
+											: result.status === 'failed'
+												? 'badge-error'
+												: ''}">{resultStatuses[result.status]()}</span
+									>
+									{#if result.reason}
+										<span class="mt-0.5 block text-xs wrap-anywhere bb-muted"
+											>{resultReasons[result.reason]()}</span
 										>
-										{#if result.reason}
-											<span class="mt-0.5 block text-xs wrap-anywhere bb-muted"
-												>{resultReasons[result.reason]()}</span
-											>
-										{/if}
-									{:else}
-										<span class="bb-subtle">{m.u6_settings_test_no_result()}</span>
 									{/if}
-								</td>
-							{/if}
+								{:else}
+									<span class="bb-subtle">{results ? m.u6_settings_test_no_result() : '-'}</span>
+								{/if}
+							</td>
 						</tr>
 					{/each}
 				</tbody>
@@ -219,7 +215,8 @@
 		{/if}
 		<div
 			role="status"
-			class="px-4 text-[0.8125rem] bb-muted {notice ? 'py-2.5' : ''} {notice && channels.length
+			class="min-h-[1.5rem] px-4 text-[0.8125rem] bb-muted {notice ? 'py-2.5' : ''} {notice &&
+			channels.length
 				? 'border-t border-base-300'
 				: ''}"
 		>

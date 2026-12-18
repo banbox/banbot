@@ -44,6 +44,17 @@
 		endTime: '',
 		groupBy: ''
 	});
+	// 'auto' keeps the legacy rule: group by the first filter that is left empty
+	type GroupMode = 'auto' | 'symbol' | 'strategy' | 'enterTag' | 'exitTag';
+	let groupMode = $state<GroupMode>('auto');
+	let timeError = $state('');
+	const groupModes: { key: GroupMode; label: () => string }[] = [
+		{ key: 'auto', label: m.kline_group_auto },
+		{ key: 'symbol', label: m.kline_group_symbol },
+		{ key: 'strategy', label: m.kline_group_strategy },
+		{ key: 'enterTag', label: m.kline_group_enter_tag },
+		{ key: 'exitTag', label: m.kline_group_exit_tag }
+	];
 
 	let job = $state({
 		strategy: '',
@@ -218,7 +229,9 @@
 	}
 
 	async function loadGroupStats() {
-		if (!search.symbol) {
+		if (groupMode !== 'auto') {
+			search.groupBy = groupMode;
+		} else if (!search.symbol) {
 			search.groupBy = 'symbol';
 		} else if (!search.strategy) {
 			search.groupBy = 'strategy';
@@ -230,9 +243,14 @@
 		const start = parseInputTime(search.startTime);
 		const end = parseInputTime(search.endTime);
 		if (Number.isNaN(start) || Number.isNaN(end)) {
-			alerts.error(m.invalid_input_time());
+			timeError = m.invalid_input_time();
 			return;
 		}
+		if (start && end && start >= end) {
+			timeError = m.kline_end_before_start();
+			return;
+		}
+		timeError = '';
 		// The API's optional string fields accept decimal Unix milliseconds.
 		groupStatus = 'loading';
 		const version = ++groupRequest;
@@ -503,7 +521,7 @@ ${m.holding()}: ${fmtDuration(Math.max(0, exitMS - enterMS) / 1000)}`;
 					void loadGroupStats();
 				}}
 			>
-				<label class="flex min-w-0 flex-col gap-1 text-xs">
+				<label class="flex min-w-0 flex-col gap-1 text-[0.8125rem]">
 					<span class="bb-muted">{m.symbol()}</span>
 					<input type="text" class="input input-sm w-full" bind:value={search.symbol} />
 				</label>
@@ -527,6 +545,8 @@ ${m.holding()}: ${fmtDuration(Math.max(0, exitMS - enterMS) / 1000)}`;
 						placeholder="YYYYMMDD"
 						inputmode="numeric"
 						autocomplete="off"
+						aria-invalid={timeError ? 'true' : undefined}
+						aria-describedby={timeError ? 'kl-time-err' : undefined}
 						bind:value={search.startTime}
 					/>
 				</label>
@@ -538,15 +558,38 @@ ${m.holding()}: ${fmtDuration(Math.max(0, exitMS - enterMS) / 1000)}`;
 						placeholder="YYYYMMDD"
 						inputmode="numeric"
 						autocomplete="off"
+						aria-invalid={timeError ? 'true' : undefined}
+						aria-describedby={timeError ? 'kl-time-err' : undefined}
 						bind:value={search.endTime}
 					/>
 				</label>
+				{#if timeError}
+					<p id="kl-time-err" class="col-span-2 text-xs text-error" role="alert">{timeError}</p>
+				{/if}
 				<button type="submit" class="btn btn-sm col-span-2 mt-1">
 					<Icon name="search" class="size-4" />{m.search()}
 				</button>
 			</form>
 
 			<!-- 分组统计 -->
+			<div class="flex flex-wrap items-center gap-2 border-b border-base-300 px-3 py-1.5">
+				<span class="text-[0.8125rem] bb-muted">{m.kline_group_by()}</span>
+				<div class="join" role="group" aria-label={m.kline_group_by()}>
+					{#each groupModes as option (option.key)}
+						<button
+							type="button"
+							class="btn btn-xs join-item {groupMode === option.key ? 'is-on' : ''}"
+							aria-pressed={groupMode === option.key}
+							onclick={() => {
+								if (groupMode === option.key) return;
+								groupMode = option.key;
+								activeGroup = '';
+								void loadGroupStats();
+							}}>{option.label()}</button
+						>
+					{/each}
+				</div>
+			</div>
 			<div class="min-h-0 flex-1 overflow-auto">
 				{#if groupStatus === 'loading'}
 					<div class="flex flex-col gap-2 p-3" role="status" aria-label={m.loading()}>
@@ -562,7 +605,7 @@ ${m.holding()}: ${fmtDuration(Math.max(0, exitMS - enterMS) / 1000)}`;
 					<table class="table table-xs table-pin-rows kl-groups">
 						<thead>
 							<tr>
-								<th>{groupLabel}</th>
+								<th title={m.kline_group_hint()}>{groupLabel}</th>
 								<th class="num">{m.orders()}</th>
 								<th class="num">{m.win_rate()}</th>
 								<th class="num">{m.tot_profit()}</th>
@@ -590,7 +633,6 @@ ${m.holding()}: ${fmtDuration(Math.max(0, exitMS - enterMS) / 1000)}`;
 							{/each}
 						</tbody>
 					</table>
-					{#if !activeGroup}<p class="px-3 py-2 text-xs bb-subtle">{m.kline_group_hint()}</p>{/if}
 				{/if}
 			</div>
 		</aside>
@@ -638,20 +680,31 @@ ${m.holding()}: ${fmtDuration(Math.max(0, exitMS - enterMS) / 1000)}`;
 					<span class="font-semibold">{m.kline_orders_panel()}</span>
 					{#if total > 0}<span class="num font-normal bb-subtle">{total}</span>{/if}
 				</button>
-				<div class="min-w-0 flex-1 py-1">
-					<DiagnosticLinks
-						current="kline"
-						selection={clickOrder
-							? linkedOrderDiagnostics(clickOrder, linked)
-							: {
-									pair: search.symbol || undefined,
-									strategy: search.strategy || undefined,
-									start_ms: parseInputTime(search.startTime) || undefined,
-									end_ms: parseInputTime(search.endTime) || undefined
-								}}
-					/>
-				</div>
-				<label class="flex shrink-0 cursor-pointer items-center gap-2 text-xs bb-muted">
+				<details class="dropdown dropdown-top">
+					<summary class="btn btn-ghost btn-sm gap-1 px-2">
+						{m.nav_diagnose()}<Icon name="chevron-down" class="size-3.5" />
+					</summary>
+					<div
+						class="dropdown-content z-30 mb-1 w-max max-w-[min(32rem,90vw)] rounded-md border border-base-300 bg-base-100 p-2 shadow-sm"
+					>
+						<DiagnosticLinks
+							current="kline"
+							selection={clickOrder
+								? linkedOrderDiagnostics(clickOrder, linked)
+								: {
+										pair: search.symbol || undefined,
+										strategy: search.strategy || undefined,
+										start_ms: parseInputTime(search.startTime) || undefined,
+										end_ms: parseInputTime(search.endTime) || undefined
+									}}
+						/>
+					</div>
+				</details>
+				<div class="min-w-0 flex-1"></div>
+				<label
+					class="flex shrink-0 cursor-pointer items-center gap-2 text-xs bb-muted"
+					title={m.kline_draw_multi_hint()}
+				>
 					<input
 						type="checkbox"
 						class="toggle toggle-xs"
@@ -684,7 +737,9 @@ ${m.holding()}: ${fmtDuration(Math.max(0, exitMS - enterMS) / 1000)}`;
 										<th class="num">{m.enter_price()}</th>
 										<th>{m.exit_tag()}</th>
 										<th class="num">{m.profit_rate()}</th>
+										<th class="num max-xl:hidden">{m.profit()}</th>
 										<th>{m.enter_time()}</th>
+										<th class="max-xl:hidden">{m.exit_time()}</th>
 										<th>{m.strategy()}</th>
 										<th class="kl-act"><span class="sr-only">{m.details()}</span></th>
 									</tr>
@@ -711,8 +766,16 @@ ${m.holding()}: ${fmtDuration(Math.max(0, exitMS - enterMS) / 1000)}`;
 											<td class="num" class:up={order.profit > 0} class:down={order.profit < 0}
 												>{orderProfitRate(order)}</td
 											>
+											<td
+												class="num max-xl:hidden"
+												class:up={order.profit > 0}
+												class:down={order.profit < 0}>{fmtAmount(order.profit, 2, 2)}</td
+											>
 											<td class="whitespace-nowrap tabular-nums"
 												>{fmtTime(order.enter_at, $displayTimezone)}</td
+											>
+											<td class="whitespace-nowrap tabular-nums max-xl:hidden"
+												>{order.exit_at > 0 ? fmtTime(order.exit_at, $displayTimezone) : '-'}</td
 											>
 											<td class="max-w-36 truncate" title={order.strategy}>{order.strategy}</td>
 											<td class="kl-act text-right">

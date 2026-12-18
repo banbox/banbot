@@ -10,7 +10,7 @@
 	import { site } from '$lib/stores/site';
 	import { localizeHref } from '$lib/paraglide/runtime';
 	import { onMount, setContext } from 'svelte';
-	import { AppShell, EmptyState, ThemeSwitch, type NavGroup } from '$lib/ui';
+	import { AppShell, EmptyState, Skeleton, ThemeSwitch, type NavGroup } from '$lib/ui';
 	import { factorMenuEnabled } from '$lib/results/live-api';
 	import AgentPanel from '$lib/agent/AgentPanel.svelte';
 	import { agentAsk } from '$lib/agent/ask';
@@ -123,7 +123,7 @@
 			label: m.nav_trading(),
 			items: [
 				{ href: localizeHref('/dash/exec'), label: m.exec_title(), icon: 'bolt' },
-				{ href: localizeHref('/dash/risk'), label: m.exec_risk_title(), icon: 'shield' },
+				{ href: localizeHref('/dash/risk'), label: m.exec_risk_title(), icon: 'alert' },
 				{
 					href: localizeHref('/dash/approvals'),
 					label: m.approvals_title(),
@@ -133,7 +133,11 @@
 				...(dryRun
 					? []
 					: [
-							{ href: localizeHref('/dash/tool'), label: m.tools(), icon: 'tool' },
+							{
+								href: localizeHref('/dash/tool'),
+								label: m.nav_trade_history_dl(),
+								icon: 'download'
+							},
 							{ href: localizeHref('/dash/rebate'), label: m.rebate(), icon: 'dollar' }
 						])
 			]
@@ -151,7 +155,7 @@
 			items: [
 				{ href: localizeHref('/dash/inspect'), label: m.inspect_title(), icon: 'pulse' },
 				{ href: localizeHref('/dash/audit'), label: m.live_audit(), icon: 'clipboard-check' },
-				{ href: localizeHref('/dash/log'), label: m.logs(), icon: 'terminal' }
+				{ href: localizeHref('/dash/log'), label: m.logs(), icon: 'document-text' }
 			]
 		},
 		{
@@ -166,6 +170,29 @@
 		}
 	]);
 	let accountMenu = $state<HTMLDetailsElement>();
+	// the native <details> dropdown stays open on outside clicks; close it on an outside pointerdown
+	$effect(() => {
+		const close = (ev: PointerEvent) => {
+			if (accountMenu && !accountMenu.contains(ev.target as Node))
+				accountMenu.removeAttribute('open');
+		};
+		window.addEventListener('pointerdown', close);
+		return () => window.removeEventListener('pointerdown', close);
+	});
+	function roleTip(role: string): string {
+		switch (role.toLowerCase()) {
+			case 'admin':
+				return m.role_tip_admin();
+			case 'operate':
+				return m.role_tip_operate();
+			case 'trade':
+				return m.role_tip_trade();
+			case 'read':
+				return m.role_tip_read();
+			default:
+				return role;
+		}
+	}
 
 	function clickAccount(acc: BotAccount) {
 		activeAcc(acc);
@@ -216,6 +243,7 @@
 				<summary
 					class="bb-account"
 					aria-label={m.nav_switch_account()}
+					aria-haspopup="menu"
 					title={`${$acc.name}/${$acc.account}`}
 				>
 					<span class="bb-account-name"
@@ -245,7 +273,9 @@
 								}}
 							>
 								<span class="wrap-anywhere text-left">{item.name}/{item.account}</span>
-								{#if item.role}<span class="bb-subtle ml-auto text-xs font-normal">{item.role}</span
+								{#if item.role}<span
+										class="bb-subtle ml-auto text-xs font-normal"
+										title={roleTip(item.role)}>{item.role}</span
 									>{/if}
 								{#if item.id === $save.current}<Icon name="check" class="size-4 shrink-0" />{/if}
 							</button>
@@ -318,11 +348,11 @@
 						{@render children()}
 					{/key}
 				{:else if accountsLoaded}
-					<p class="p-4 text-error" role="alert">{m.diag_scope_unavailable()}</p>
+					<div class="bb-page">
+						<EmptyState tone="error" icon="alert" title={m.diag_scope_unavailable()} />
+					</div>
 				{:else}
-					<p class="flex items-center gap-2 p-4 bb-muted" role="status">
-						<span class="loading loading-spinner loading-xs" aria-hidden="true"></span>{m.loading()}
-					</p>
+					<div class="bb-page"><Skeleton lines={4} /></div>
 				{/if}
 			</main>
 			{#if scopeReady && showAgent && $acc.token}

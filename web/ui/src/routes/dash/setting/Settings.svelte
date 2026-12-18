@@ -48,6 +48,35 @@
 		opsAvailable = ops.code === 200;
 		canWrite = opsAvailable && ops.can_write === true;
 		untilMS = opsAvailable ? ops.entry_until_ms : 0;
+		now = Date.now();
+	}
+
+	// preview of the pause end for the hours typed in
+	const pausePreview = $derived(
+		hoursInvalid ? '' : fmtTime(Date.now() + (hours ?? 0) * 3_600_000, $displayTimezone)
+	);
+
+	// roving tabindex + arrow keys, as ARIA tabs require
+	function tabKey(event: KeyboardEvent, index: number) {
+		const last = tabs.length - 1;
+		const next =
+			event.key === 'ArrowRight'
+				? index === last
+					? 0
+					: index + 1
+				: event.key === 'ArrowLeft'
+					? index === 0
+						? last
+						: index - 1
+					: event.key === 'Home'
+						? 0
+						: event.key === 'End'
+							? last
+							: -1;
+		if (next < 0) return;
+		event.preventDefault();
+		tab = tabs[next].id;
+		document.getElementById(`settings-tab-${tabs[next].id}`)?.focus();
 	}
 
 	async function setEntry(enabled: boolean) {
@@ -76,6 +105,7 @@
 			if (rsp.code !== 200) return;
 			pauseAttempt = undefined;
 			untilMS = rsp.entry_until_ms;
+			now = Date.now();
 		} finally {
 			busy = false;
 		}
@@ -84,18 +114,23 @@
 	onMount(() => {
 		mounted = true;
 		void loadData();
-		const clock = setInterval(() => (now = Date.now()), 1000);
 		return () => {
 			mounted = false;
-			clearInterval(clock);
 		};
+	});
+
+	// flip to "entries enabled" once when the pause expires, instead of ticking every second
+	$effect(() => {
+		if (untilMS <= now) return;
+		const timer = setTimeout(() => (now = Date.now()), untilMS - now + 50);
+		return () => clearTimeout(timer);
 	});
 </script>
 
 <div class="bb-page bb-page-narrow">
 	<PageHeader title={m.config()}>
 		<div class="tabs tabs-border" role="tablist" aria-label={m.config()}>
-			{#each tabs as item (item.id)}
+			{#each tabs as item, index (item.id)}
 				<button
 					type="button"
 					role="tab"
@@ -104,6 +139,8 @@
 					class:tab-active={tab === item.id}
 					aria-selected={tab === item.id}
 					aria-controls="settings-panel-{item.id}"
+					tabindex={tab === item.id ? 0 : -1}
+					onkeydown={(event) => tabKey(event, index)}
 					onclick={() => (tab = item.id)}>{item.label()}</button
 				>
 			{/each}
@@ -115,11 +152,12 @@
 		id="settings-panel-basic"
 		role="tabpanel"
 		aria-labelledby="settings-tab-basic"
+		tabindex="0"
 		class:hidden={tab !== 'basic'}
 	>
 		<div class="flex flex-col gap-4">
-			<Panel title={m.dash_settings_display()}>
-				<label class="flex max-w-sm flex-col gap-1 text-sm">
+			<Panel title={m.settings_browser_display()}>
+				<label class="flex max-w-sm flex-col gap-1 text-[0.8125rem]">
 					<span class="bb-muted">{m.timezone()}</span>
 					<TimezoneSelect class="select-sm w-full" />
 					<span class="text-xs bb-subtle">{m.dash_settings_timezone_hint()}</span>
@@ -146,7 +184,7 @@
 								setEntry(false);
 							}}
 						>
-							<label class="flex max-w-xs flex-col gap-1 text-sm">
+							<label class="flex max-w-xs flex-col gap-1 text-[0.8125rem]">
 								<span class="bb-muted">{m.live_pause_hours()}</span>
 								<input
 									class="input input-sm w-full"
@@ -160,6 +198,8 @@
 								/>
 								{#if hoursInvalid}<span class="text-xs text-error"
 										>{m.dash_settings_hours_error()}</span
+									>{:else if pausePreview}<span class="text-xs bb-muted"
+										>{m.settings_pause_until({ time: pausePreview })}</span
 									>{/if}
 							</label>
 							<OperationReceipt {receipt} action={receiptAction} />
@@ -167,14 +207,18 @@
 								{#if paused}
 									<button
 										type="button"
-										class="btn btn-sm"
+										class="btn btn-sm btn-primary"
 										disabled={busy}
 										onclick={() => setEntry(true)}
 									>
 										{m.live_resume_entry()}
 									</button>
 								{/if}
-								<button type="submit" class="btn btn-sm btn-primary" disabled={busy}>
+								<button
+									type="submit"
+									class="btn btn-sm {paused ? '' : 'btn-warning'}"
+									disabled={busy || hoursInvalid}
+								>
 									{#if busy}<span class="loading loading-spinner loading-xs" aria-hidden="true"
 										></span>{/if}
 									{m.live_pause_entry()}
@@ -193,6 +237,7 @@
 		id="settings-panel-config"
 		role="tabpanel"
 		aria-labelledby="settings-tab-config"
+		tabindex="0"
 		class:hidden={tab !== 'config'}
 	>
 		<ConfigEdit />
@@ -202,6 +247,7 @@
 		id="settings-panel-notify"
 		role="tabpanel"
 		aria-labelledby="settings-tab-notify"
+		tabindex="0"
 		class:hidden={tab !== 'notify'}
 	>
 		<NotificationSettings />

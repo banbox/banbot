@@ -90,25 +90,34 @@
 
 <Panel title={m.pm_title()}>
 	{#if info}
-		<dl class="bb-dl">
-			<dt>{m.pm_policy()}</dt>
-			<dd>{info.policy}</dd>
-			<dt>{m.pm_reported()}</dt>
-			<dd>{modeName(info.reported)}</dd>
-			{#if info.effective}
-				<dt>{m.pm_effective()}</dt>
-				<dd>{modeName(info.effective)}</dd>
-			{/if}
-		</dl>
-		{#if info.issue}
-			<p class="mt-2 text-sm font-medium text-warning" role="alert">
-				{m.pm_issue({ message: info.issue.message })}
+		{#if !info.issue && !target}
+			<!-- normal and not switchable: one compact line -->
+			<p class="flex flex-wrap items-center gap-x-2 text-[0.8125rem]" title={m.pm_ok()}>
+				<span class="bb-dot-ok" aria-hidden="true"></span>
+				<span class="font-medium">{modeName(info.effective ?? info.reported)}</span>
+				<span class="bb-muted">{m.pm_policy()} {info.policy}</span>
 			</p>
 		{:else}
-			<p class="mt-2 text-sm bb-muted">{m.pm_ok()}</p>
+			<dl class="bb-dl">
+				<dt>{m.pm_policy()}</dt>
+				<dd>{info.policy}</dd>
+				<dt>{m.pm_reported()}</dt>
+				<dd>{modeName(info.reported)}</dd>
+				{#if info.effective}
+					<dt>{m.pm_effective()}</dt>
+					<dd>{modeName(info.effective)}</dd>
+				{/if}
+			</dl>
+			{#if info.issue}
+				<p class="mt-2 text-[0.8125rem] font-medium text-warning" role="alert">
+					{m.pm_issue({ message: info.issue.message })}
+				</p>
+			{:else}
+				<p class="mt-2 text-[0.8125rem] bb-muted">{m.pm_ok()}</p>
+			{/if}
 		{/if}
 		{#if target && isAdmin}
-			<label class="mt-3 flex items-start gap-2 text-sm">
+			<label class="mt-3 flex items-start gap-2 text-[0.8125rem]">
 				<input type="checkbox" class="checkbox checkbox-sm" bind:checked={confirmed} />
 				<span>{m.pm_confirm()}</span>
 			</label>
@@ -121,16 +130,18 @@
 				{m.pm_switch_to({ mode: modeName(target) })}
 			</button>
 		{:else if target}
-			<p class="mt-2 text-sm bb-muted">{m.pm_read_only()}</p>
+			<p class="mt-2 text-[0.8125rem] bb-muted">{m.pm_read_only()}</p>
 		{:else if !info.switchable}
-			<p class="mt-2 text-sm bb-muted">{m.pm_not_switchable()}</p>
+			<p class="mt-2 text-[0.8125rem] bb-muted">{m.pm_not_switchable()}</p>
 		{/if}
 	{:else if loadError}
-		<p class="text-sm text-error" role="alert">{m.pm_load_failed({ message: loadError })}</p>
+		<p class="text-[0.8125rem] text-error" role="alert">
+			{m.pm_load_failed({ message: loadError })}
+		</p>
 	{/if}
 	{#if notice}
 		<p
-			class="mt-2 text-sm"
+			class="mt-2 text-[0.8125rem]"
 			class:text-success={notice.kind === 'ok'}
 			class:text-error={notice.kind === 'error'}
 			role="status"
@@ -139,3 +150,12 @@
 		</p>
 	{/if}
 </Panel>
+
+<style>
+	.bb-dot-ok {
+		width: 0.4375rem;
+		height: 0.4375rem;
+		border-radius: 9999px;
+		background: var(--color-success);
+	}
+</style>

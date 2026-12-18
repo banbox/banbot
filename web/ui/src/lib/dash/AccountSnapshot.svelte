@@ -1,7 +1,7 @@
 <script lang="ts">
 	import * as m from '$lib/paraglide/messages.js';
 	import { fmtAmount } from '$lib/common';
-	import { EmptyState, Panel } from '$lib/ui';
+	import { EmptyState, Notice, Panel } from '$lib/ui';
 	import {
 		baseTotal,
 		factsText,
@@ -25,6 +25,17 @@
 	const buckets = $derived(snapshot.buckets_known);
 	const bucket = (value: number) => (buckets ? fmtAmount(value) : '-');
 
+	// the base-currency unrealized column is redundant when every position is already in the base currency
+	const showBase = $derived(rows.some((row) => row.position.currency !== snapshot.base));
+	// buckets (sellable / today / yesterday) only matter for T+1 ledgers; explain them in the panel hint
+	const bucketsNote = $derived(
+		!buckets
+			? m.mm_buckets_unknown()
+			: rows.some((row) => row.position.buckets_assumed)
+				? m.mm_buckets_assumed()
+				: undefined
+	);
+
 	function symbolOf(row: HoldingRow): string {
 		return row.position.symbol || row.facts?.symbol || row.position.instrument;
 	}
@@ -32,12 +43,7 @@
 
 <Panel title={m.mm_cash_title()} flush>
 	{#snippet actions()}
-		{#if total.value != null}
-			<span class="num text-[0.8125rem] bb-muted"
-				>{m.mm_base_total({ base: snapshot.base })}
-				<span class="font-semibold text-base-content">{fmtAmount(total.value, 2, 2)}</span></span
-			>
-		{:else if total.missing.length}
+		{#if total.value == null && total.missing.length}
 			<span class="badge badge-soft badge-warning badge-sm"
 				>{m.mm_total_unavailable({ currencies: total.missing.join(', ') })}</span
 			>
@@ -88,7 +94,7 @@
 	{/if}
 </Panel>
 
-<Panel title={m.mm_positions_title()} count={rows.length} flush>
+<Panel title={m.mm_positions_title()} count={rows.length} hint={bucketsNote} flush>
 	{#if !snapshot.positions_available}
 		<p class="px-4 py-3 text-[0.8125rem] bb-muted">{m.mm_positions_not_available()}</p>
 	{:else if !rows.length}
@@ -102,13 +108,15 @@
 						<th class="max-md:hidden">{m.mm_col_type()}</th>
 						<th>{m.mm_col_direction()}</th>
 						<th class="num">{m.mm_col_qty()}</th>
-						<th class="num">{m.mm_col_sellable()}</th>
-						<th class="num">{m.mm_col_today()}</th>
-						<th class="num">{m.mm_col_yesterday()}</th>
+						{#if buckets}
+							<th class="num">{m.mm_col_sellable()}</th>
+							<th class="num">{m.mm_col_today()}</th>
+							<th class="num">{m.mm_col_yesterday()}</th>
+						{/if}
 						<th class="num">{m.mm_col_avg_cost()}</th>
 						<th class="num">{m.mm_col_mark()}</th>
 						<th class="num">{m.mm_col_unreal()}</th>
-						<th class="num">{m.mm_col_unreal_base({ base: snapshot.base })}</th>
+						{#if showBase}<th class="num">{m.mm_col_unreal_base({ base: snapshot.base })}</th>{/if}
 					</tr>
 				</thead>
 				<tbody>
@@ -121,13 +129,17 @@
 										>{row.facts.market}</span
 									>{/if}
 							</td>
-							<td class={row.direction === 'long' ? 'up' : 'down'}>
-								{row.direction === 'long' ? m.long() : m.short()}
+							<td>
+								<span class="badge badge-soft badge-sm"
+									>{row.direction === 'long' ? m.long() : m.short()}</span
+								>
 							</td>
 							<td class="num">{fmtAmount(row.side.qty)}</td>
-							<td class="num">{bucket(row.side.sellable)}</td>
-							<td class="num">{bucket(row.side.today)}</td>
-							<td class="num">{bucket(row.side.yesterday)}</td>
+							{#if buckets}
+								<td class="num">{bucket(row.side.sellable)}</td>
+								<td class="num">{bucket(row.side.today)}</td>
+								<td class="num">{bucket(row.side.yesterday)}</td>
+							{/if}
 							<td class="num">{fmtAmount(row.side.avg_price, 6)}</td>
 							<td class="num">
 								{#if row.position.mark != null}
@@ -144,31 +156,30 @@
 								{fmtAmount(row.position.unrealized, 4)}
 								<span class="bb-subtle">{row.position.currency}</span>
 							</td>
-							<td class="num">
-								{#if row.position.unrealized_base != null}
-									{fmtAmount(row.position.unrealized_base, 2, 2)}
-								{:else if row.position.unrealized != null}
-									<span class="badge badge-soft badge-warning badge-sm"
-										>{m.mm_rate_unavailable()}</span
-									>
-								{:else}
-									-
-								{/if}
-							</td>
+							{#if showBase}
+								<td class="num">
+									{#if row.position.unrealized_base != null}
+										{fmtAmount(row.position.unrealized_base, 2, 2)}
+									{:else if row.position.unrealized != null}
+										<span class="badge badge-soft badge-warning badge-sm"
+											>{m.mm_rate_unavailable()}</span
+										>
+									{:else}
+										-
+									{/if}
+								</td>
+							{/if}
 						</tr>
 					{/each}
 				</tbody>
 			</table>
 		</div>
-		{#if !buckets}
-			<p class="px-4 py-2 text-xs bb-subtle">{m.mm_buckets_unknown()}</p>
-		{:else if rows.some((row) => row.position.buckets_assumed)}
-			<p class="px-4 py-2 text-xs bb-subtle">{m.mm_buckets_assumed()}</p>
-		{/if}
 		{#if snapshot.missing_marks?.length}
-			<p class="px-4 py-2 text-xs bb-subtle">
-				{m.mm_missing_marks({ symbols: snapshot.missing_marks.join(', ') })}
-			</p>
+			<div class="p-2">
+				<Notice tone="warn" compact
+					>{m.mm_missing_marks({ symbols: snapshot.missing_marks.join(', ') })}</Notice
+				>
+			</div>
 		{/if}
 	{/if}
 </Panel>

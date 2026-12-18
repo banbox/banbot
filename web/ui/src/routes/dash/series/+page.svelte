@@ -13,7 +13,7 @@
 		type DiagnosticContext
 	} from '$lib/dash/diagnostics';
 	import type { SymbolView } from '$lib/dev/common';
-	import Icon from '$lib/Icon.svelte';
+	import { Notice, Skeleton } from '$lib/ui';
 
 	const linked = $derived(
 		readDiagnostics(typeof window !== 'undefined' ? page.url.searchParams : new URLSearchParams())
@@ -72,25 +72,23 @@
 		<div class="mt-2">
 			{#if error}<DiagnosticError state={error} />
 			{:else}
-				<p class="flex items-start gap-1.5 text-[0.8125rem] text-warning" role="status">
-					<Icon name="alert" class="mt-0.5 size-4 shrink-0" />
-					<span class="min-w-0 wrap-anywhere">{linked.pair}: {m.diag_symbol_unavailable()}</span>
-				</p>
+				<Notice tone="warn" compact>
+					<span class="wrap-anywhere">{linked.pair}: {m.diag_symbol_unavailable()}</span>
+				</Notice>
 			{/if}
 		</div>
 	{/if}
 {/snippet}
 
 {#if lookingUp}
-	<p class="flex items-center gap-2 px-3 py-4 text-[0.8125rem] bb-muted md:px-6" role="status">
-		<span class="loading loading-spinner loading-xs" aria-hidden="true"></span>{m.loading()}
-	</p>
+	<div class="bb-page"><Skeleton lines={4} /></div>
 {:else}
 	{#key JSON.stringify( [$acc.id, $acc.token, typeof window !== 'undefined' ? page.url.search : '', sid] )}
 		<SeriesViewer
 			request={getAccApi}
 			initial={{ sid, tf: linked.tf, start_ms: linked.start_ms, end_ms: linked.end_ms }}
 			onQuery={useSelection}
+			symbols={Object.values(symbols ?? {}).map((item) => ({ symbol: item.symbol, sid: item.sid }))}
 			below={$acc.token || (linked.pair && !sid) ? links : undefined}
 		/>
 	{/key}

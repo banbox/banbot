@@ -12,7 +12,7 @@
 		discardConfigPreview
 	} from './config-edit';
 	import type { ConfigDiff, ConfigValues } from './config-edit';
-	import { Panel, EmptyState } from '$lib/ui';
+	import { Panel, EmptyState, Skeleton } from '$lib/ui';
 
 	const account = configAccountIdentity(get(acc));
 	const empty: ConfigValues = { display_timezone: '', show_lang_code: '' };
@@ -136,22 +136,26 @@
 
 {#snippet provenanceNote(field: keyof ConfigValues)}
 	{#if running}
-		<span class="text-xs wrap-anywhere bb-subtle">
-			{m.live_config_running({ value: running[field] })} ({runningSource(field)})
+		<span
+			class="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs wrap-anywhere bb-subtle"
+			title={restartState(field) || undefined}
+		>
+			<span>{m.live_config_running({ value: running[field] })}</span>
+			<span class="badge badge-soft badge-xs">{runningSource(field)}</span>
+			{#if provenance[field]?.restart_state === 'differs_from_running'}
+				<span class="text-warning">{restartState(field)}</span>
+			{/if}
 		</span>
-		{#if restartState(field)}
-			<span class="text-xs wrap-anywhere bb-subtle">{restartState(field)}</span>
-		{/if}
 	{/if}
 {/snippet}
 
 {#if running || error}
-	<Panel title={m.live_config_restart_fields()}>
+	<Panel title={m.settings_bot_config_restart()}>
 		{#if running}
 			<form class="flex flex-col gap-4" onsubmit={showPreview}>
 				<div class="grid gap-x-4 gap-y-3 sm:grid-cols-2">
-					<label class="flex min-w-0 flex-col gap-1 text-sm">
-						<span class="bb-muted">{m.live_config_display_timezone()}</span>
+					<label class="flex min-w-0 flex-col gap-1 text-[0.8125rem]">
+						<span class="bb-muted">{m.settings_notify_tz_label()}</span>
 						<input
 							class="input input-sm w-full"
 							name="display_timezone"
@@ -163,7 +167,7 @@
 						/>
 						{@render provenanceNote('display_timezone')}
 					</label>
-					<label class="flex min-w-0 flex-col gap-1 text-sm">
+					<label class="flex min-w-0 flex-col gap-1 text-[0.8125rem]">
 						<span class="bb-muted">{m.live_config_notice_language()}</span>
 						<select
 							class="select select-sm w-full"
@@ -198,7 +202,7 @@
 			<div class="mt-4 space-y-3 border-t border-base-300 pt-4">
 				<h3 class="text-sm font-semibold">{m.live_config_preview_changes()}</h3>
 				<p class="max-w-prose text-[0.8125rem] bb-muted">{m.dash_config_confirm_desc()}</p>
-				<div class="bb-scroll-x -mx-4 overflow-x-auto">
+				<div class="bb-scroll-x overflow-x-auto rounded-md border border-base-300">
 					<table class="table table-sm">
 						<thead>
 							<tr
@@ -266,8 +270,6 @@
 	</Panel>
 {:else if !loaded}
 	<Panel>
-		<p class="flex items-center gap-2 text-[0.8125rem] bb-muted" role="status">
-			<span class="loading loading-spinner loading-xs" aria-hidden="true"></span>{m.loading()}
-		</p>
+		<Skeleton lines={3} />
 	</Panel>
 {/if}

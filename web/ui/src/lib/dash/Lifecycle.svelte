@@ -5,7 +5,7 @@
 	import { displayTimezone } from '../stores/timezone';
 	import { fmtTime } from '../dateutil';
 	import { watchDashboard } from './events';
-	import { Panel } from '$lib/ui';
+	import { Panel, Skeleton, Tip } from '$lib/ui';
 	import {
 		describeLifecycleRun,
 		type LifecycleEvent,
@@ -37,6 +37,10 @@
 		interrupted: { label: m.lifecycle_interrupted, color: 'text-warning' },
 		unknown: { label: m.live_unknown, color: 'bb-muted' }
 	} satisfies Record<LifecycleEvent['result'] | 'unknown', { label: () => string; color: string }>;
+
+	const attentionResults = new Set(['failed', 'interrupted', 'unconfirmed', 'not_performed']);
+	const needsAttention = (events: LifecycleEvent[], status: string) =>
+		status === 'interrupted' || events.some((event) => attentionResults.has(event.result));
 
 	onMount(() =>
 		watchDashboard(['lifecycle'], async (_, isCurrent) => {
@@ -108,17 +112,13 @@
 				{/if}
 			</dl>
 			{#if events.length}
-				{#if previous}
-					<!-- 上次运行只保留结论，事件明细按需展开 -->
-					<details class="mt-1.5">
-						<summary class="cursor-pointer text-xs link link-primary"
-							>{m.dash_show_details()} ({events.length})</summary
-						>
-						{@render steps(events, status)}
-					</details>
-				{:else}
+				<!-- 事件时间线是次要信息：默认折叠，仅当前运行出现失败/中断事件时展开 -->
+				<details class="mt-1.5" open={!previous && needsAttention(events, status)}>
+					<summary class="cursor-pointer text-xs link link-primary"
+						>{m.dash_show_details()} ({events.length})</summary
+					>
 					{@render steps(events, status)}
-				{/if}
+				</details>
 			{:else}
 				<p class="mt-2 text-xs bb-subtle">{m.lifecycle_no_events()}</p>
 			{/if}
@@ -128,9 +128,11 @@
 	</div>
 {/snippet}
 
-{#snippet scope(title: string, value: LifecycleScope)}
+{#snippet scope(title: string, value: LifecycleScope, tip?: string)}
 	<section class="bb-scope">
-		<h3 class="mb-2 text-[0.8125rem] font-semibold">{title}</h3>
+		<h3 class="mb-2 flex items-center gap-1 text-[0.8125rem] font-semibold">
+			{title}{#if tip}<Tip text={tip} />{/if}
+		</h3>
 		<div class="grid gap-4 @xl:grid-cols-2">
 			{@render run(m.lifecycle_current_run(), value.current, false)}
 			{@render run(m.lifecycle_previous_run(), value.previous, true)}
@@ -141,18 +143,18 @@
 <Panel title={m.lifecycle_title()} flush>
 	<div class="@container">
 		{#if availability !== 'ready'}
-			<p class="flex items-center gap-2 px-4 py-3 text-[0.8125rem] bb-muted" role="status">
-				{#if availability === 'loading'}
-					<span class="loading loading-spinner loading-xs" aria-hidden="true"></span>{m.loading()}
-				{:else}
+			{#if availability === 'loading'}
+				<div class="px-4 py-3"><Skeleton lines={2} /></div>
+			{:else}
+				<p class="px-4 py-3 text-[0.8125rem] bb-muted" role="status">
 					{snapshot ? m.lifecycle_stale() : m.lifecycle_unavailable()}
-				{/if}
-			</p>
+				</p>
+			{/if}
 		{/if}
 		{#if snapshot}
-			{@render scope(m.lifecycle_robot(), snapshot.robot)}
+			{@render scope(m.lifecycle_robot(), snapshot.robot, m.lc_robot_tip())}
 			{#if snapshot.owner}
-				{@render scope(m.lifecycle_owner(), snapshot.owner)}
+				{@render scope(m.lifecycle_owner(), snapshot.owner, m.lc_owner_tip())}
 			{/if}
 		{/if}
 	</div>
