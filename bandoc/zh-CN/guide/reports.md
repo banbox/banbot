@@ -93,6 +93,7 @@ pairs: [BTC/USDT, AAPL.US, 600519.SH]
 | `annualReturnReason` | `annualReturnPct` 为 `null` 的原因，有数值时为 `""`：`no_observations`（没有观测日收益）、`too_short`（观测日少于 30 个，外推倍数过大）、`total_loss`（某个观测日权益归零或为负，亏损 ≥ 100%，含爆仓）、`no_annual_days`（`annualDays` 不是正数）、`overflow`（复利结果不是有限数）。恒输出 |
 | 分组的 `sharpe`、`sortino` | 由该分组订单的日权益曲线计算，年化因子取该分组订单涉及的日历 |
 | `ulcerIndex`、`ulcerPerformanceIndex` | 来源 `ulcerSource: daily_equity`。`dailyEquity` 每个 UTC 日记录一行 `[UTC 日末毫秒, 权益]`，不抽样。组合含非全天候品种时，只有 UTC 日期属于交易日并集的行参与计算（初始权益总是第一个观测），周末和节假日的重复收盘不会稀释指数。UPI 的年数按日历时间（365.2425 天/年）计算，不随市场变化 |
+| `upiIntrabar`、`ulcerIntrabar`、`maxDrawDownIntrabarPct`、`equitySamplingTF`、`upiFloorApplied`；别名 `upiDaily`、`maxDrawDownDailyPct` | bar 级盯市口径：在回测各 bar 级周期（主周期、`refine_tf`、决策/Info 订阅）中最小者每根 bar 收盘后，用已观测价格对权益盯市（含未平仓浮盈亏），流式累计 Ulcer 与最大回撤，`equitySamplingTF` 为该周期。`upiIntrabar` 的分母取 `max(ulcerIntrabar, 0.5)`（百分点），用了下限时 `upiFloorApplied=true`，不返回 null。`upiDaily`、`maxDrawDownDailyPct` 分别等于 `ulcerPerformanceIndex`、`maxDrawDownPct`（旧口径，语义不变，`bt_compat` 与默认都不变；日权益在在市率很低时 Ulcer≈0，UPI 会虚高或为 null，bar 级字段用于对照）。 |
 | 分组的 `ulcerIndex`、`ulcerPerformanceIndex` | 来源 `ulcerSource: daily_order_equity`，由该分组订单的日权益曲线计算 |
 
 `annualDays` 不等于 365 时，文本报告的指标表多一行 `Trading Days / Year`。比较两份报告的夏普或索提诺之前，先确认它们的 `annualDays` 相同。文本报告的 `Annual Return %` 行恒输出：有数值时为 `12.3% (240 obs days, 242.0/yr)`，否则为 `n/a (原因, N obs days)`。分组行没有年化收益：分组曲线只覆盖该组订单自身的时间段，且以整个账户的初始资金为基数，年化后不可比。

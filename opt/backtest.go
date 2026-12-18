@@ -866,6 +866,9 @@ func (b *BackTest) FeedDataSeries(evt *orm.DataSeries) {
 			return
 		}
 	}
+	if !evt.IsWarmUp {
+		b.observeIntrabar(evt, seriesEndMS(evt))
+	}
 	if auxiliary {
 		_ = b.BackTestLite.FeedDataSeries(evt)
 		return

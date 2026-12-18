@@ -9,9 +9,11 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/opt/report"
+	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/pkg/stats"
 	"github.com/banbox/banbot/strat/engine"
+	banutils "github.com/banbox/banexg/utils"
 	"go.uber.org/zap"
 )
 
@@ -124,6 +126,42 @@ func (r *BTResult) collectUlcer() {
 	}
 	r.DailyReturns = r.ObservationReturns(r.obsCals)
 	r.setAnnualReturn(r.AnnualDays)
+}
+
+// observeIntrabar takes the bar-level equity (see metrics.IntrabarEquity) ahead of a bar being fed.
+func (r *BTResult) observeIntrabar(evt *orm.DataSeries, endMS int64) {
+	tfMS := int64(banutils.TFToSecs(evt.TimeFrame)) * 1000
+	r.stateMu.Lock()
+	defer r.stateMu.Unlock()
+	r.intrabar.Observe(endMS, evt.TimeFrame, tfMS, r.TotalInvest, func() float64 {
+		if wallets := r.reportWallet(); wallets != nil {
+			return r.equityNow(wallets)
+		}
+		return 0
+	})
+}
+
+// collectIntrabar fills the bar-level metrics and the aliases of the daily ones.
+func (r *BTResult) collectIntrabar() {
+	r.UpiDaily, r.MaxDrawDownDailyPct = r.UlcerPerformanceIndex, r.MaxDrawDownPct
+	wallets := r.reportWallet()
+	if wallets == nil {
+		return
+	}
+	final := r.equityNow(wallets)
+	if r.Liquidated {
+		final = 0
+	}
+	years := float64(r.EndMS-r.StartMS) / (stats.UlcerYearDays * 86400000)
+	sum, ok := r.intrabar.Summary(final, years)
+	if !ok {
+		return
+	}
+	r.UlcerIntrabar, r.UpiIntrabar, r.UpiFloorApplied = sum.Ulcer, sum.UPI, sum.Floored
+	r.MaxDrawDownIntrabarPct, r.EquitySamplingTF = sum.MaxDDPct, sum.TF
+	if r.Liquidated {
+		r.MaxDrawDownIntrabarPct = 100
+	}
 }
 
 // freshEquity: the logged equity is read from the open orders (default; off only with bt_fresh_equity: false, see config.Config.FreshEquity).

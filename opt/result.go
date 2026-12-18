@@ -87,6 +87,17 @@ type BTResult struct {
 	UlcerIndex            *float64               `json:"ulcerIndex"`
 	UlcerPerformanceIndex *float64               `json:"ulcerPerformanceIndex"`
 	UlcerSource           string                 `json:"ulcerSource,omitempty"`
+	// Bar-level mark-to-market metrics (metrics.IntrabarEquity): equity sampled at the end of every bar of the finest
+	// bar timeframe of the run (EquitySamplingTF), open profit included. UpiIntrabar divides by max(ulcer, 0.5pp);
+	// UpiFloorApplied says the floor was used. UpiDaily / MaxDrawDownDailyPct repeat UlcerPerformanceIndex /
+	// MaxDrawDownPct (the daily-close UPI and the per-step drawdown), which keep their meaning.
+	UpiIntrabar            *float64 `json:"upiIntrabar"`
+	UlcerIntrabar          *float64 `json:"ulcerIntrabar"`
+	MaxDrawDownIntrabarPct float64  `json:"maxDrawDownIntrabarPct"`
+	EquitySamplingTF       string   `json:"equitySamplingTF,omitempty"`
+	UpiFloorApplied        bool     `json:"upiFloorApplied"`
+	UpiDaily               *float64 `json:"upiDaily"`
+	MaxDrawDownDailyPct    float64  `json:"maxDrawDownDailyPct"`
 	// AnnualDays is the annualisation factor (daily observations per year) of Sharpe / Sortino, AnnualFactor of the
 	// calendars of the traded instruments: 365 for 24x7 markets, the trading days per year otherwise.
 	AnnualDays float64 `json:"annualDays"`
@@ -107,6 +118,7 @@ type BTResult struct {
 	obsCals         []*calendar.Calendar // calendars of the traded instruments: the Ulcer observation days
 	// DailyUlcer holds DailyEquity (052: [UTC day end ms, equity], every day, never decimated) and the Ulcer state.
 	metrics.DailyUlcer
+	intrabar metrics.IntrabarEquity
 	DetailExtras
 	// StrategyEquity is the daily contribution of each strategy and market to dailyEquity (metrics.StrategyEquity):
 	// absent in a file written before it existed.
@@ -398,6 +410,7 @@ func (r *BTResult) collect() *errs.Error {
 		r.SharpeRatio, r.SortinoRatio = sharpe, sortino
 	}
 	r.collectUlcer()
+	r.collectIntrabar()
 	r.collectStrategyEquity()
 	r.CalcDiff = math.Abs((r.FinBalance-r.TotProfit)/r.TotalInvest - 1)
 	if deps := r.reportRuntimeDeps(); deps != nil && deps.Config != nil && deps.Config.View().LegacyStability() {
