@@ -29,8 +29,7 @@
 		getThemeStyles,
 		makePeriod
 	} from './coms';
-	import { createAlertStore } from '../stores/alerts';
-	import Alert from '../Alert.svelte';
+	import { alerts } from '../stores/alerts';
 	import type { Writable } from 'svelte/store';
 	import { derived, writable } from 'svelte/store';
 	import MenuBar from './MenuBar.svelte';
@@ -95,7 +94,6 @@
 	let drawBarRef = $state<DrawBar>();
 	const chart: Writable<Nullable<kc.Chart>> = writable(null);
 	const batchNum = 500;
-	const alerts = createAlertStore();
 	let loadBump = $state(0);
 
 	setContext('ctx', ctx);
@@ -613,11 +611,6 @@
 </script>
 
 <div class="kline-main {className}" onclick={() => ($ctx.clickChart += 1)}>
-	<div class="alerts-container">
-		{#each $alerts as alert (alert.id)}
-			<Alert type={alert.type} text={alert.text} />
-		{/each}
-	</div>
 	<MenuBar {customLoad} {loadBump} {homeLink} />
 	{#if $save.curSymbols?.length}
 		<div class="agent-watch" role="group" aria-label={m.sc_watchlist()}>

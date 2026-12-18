@@ -1944,7 +1944,7 @@ MCP 申请人用 `list_operations` 分页读取同一节点与账户内自己的
 - 字段解析参考 `webHookItem`（`webhook.go`）。模板变量由 `FormatWithMap` 渲染，`msg` 中的 `account`、`type`、`name` 可用。
 
 ### 7.8 修改前端 web/ui
-- 新增或调整页面时沿用 `src/lib/ui/` 的页面骨架与 `src/style.css` 的令牌，不写死色值；导航入口在两端 `+layout.svelte` 的 `navGroups` 中登记。新增文案用 `node scripts/add-msg.mjs <key> "<中文>" "<English>"` 同步写入两种语言。
+- 新增或调整页面时沿用 `src/lib/ui/` 的页面骨架与共享原语（`Tip`、`Trunc`、`Disclosure`、`Notice`、`StatusBadge`、`Pagination` 等，清单见 `web/ui/README.md`「界面约定」）和 `src/style.css` 的令牌（字号 `text-label/text-caption`、`--bb-field-border`、页面宽度三档），不写死色值，不各页自写折叠、截断、提示条与分页；导航入口在两端 `+layout.svelte` 的 `navGroups` 中登记。新增文案用 `node scripts/add-msg.mjs <key> "<中文>" "<English>"` 同步写入两种语言。
 - Dashboard 导航在 `dry_run` 账户下显示订单和配置，隐藏返佣和工具。订单页 `/dash/order` 在此模式下仅显示机器人订单。
 - 前端修改后需编译打包，并更新 `core/data.go` 中的 `UIVersion`：`web/ui/run.go` 只在数据目录 `uidist` 记录的版本与 `UIVersion` 不同时才下载替换，版本号不变则已部署的 `uidist` 不会更新。
 - 提交前 `npm run lint`（prettier + eslint，0 错误）、`npm run check`、`npm run build` 与 `node --test` 的纯函数/脚本测试（`src/**/*.test.mjs`、`scripts/*.test.*`）须全部通过；eslint 禁用须带理由并限定到行。

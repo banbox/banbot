@@ -4,6 +4,8 @@
 		class?: string;
 		fill?: string;
 		lineWidth?: string;
+		/** 提供后图标有含义：role=img + <title>；省略则视为装饰，aria-hidden */
+		title?: string;
 		// eslint-disable-next-line @typescript-eslint/no-explicit-any -- untyped JSON / server payload boundary
 		onclick?: any;
 	}
@@ -12,6 +14,7 @@
 		class: classes = 'size-6',
 		fill = 'none',
 		lineWidth = '1.5',
+		title,
 		onclick
 	}: PropsType = $props();
 	// https://heroicons.com/
@@ -25,8 +28,11 @@
 	stroke-width={lineWidth}
 	stroke="currentColor"
 	class={classes}
+	aria-hidden={title ? undefined : 'true'}
+	role={title ? 'img' : undefined}
 	{onclick}
 >
+	{#if title}<title>{title}</title>{/if}
 	{#if name === 'home'}
 		<path
 			stroke-linecap="round"

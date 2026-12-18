@@ -165,3 +165,5 @@ export function fmtAmount(
 	const negative = num < 0 && (Number(integer) !== 0 || /[1-9]/.test(fraction));
 	return (negative ? '-' : '') + addThousandsSeparator(integer) + (fraction ? `.${fraction}` : '');
 }
+
+export * from './format';

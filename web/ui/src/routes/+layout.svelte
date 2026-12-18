@@ -2,6 +2,7 @@
 	import { alerts } from '$lib/stores/alerts';
 	import { page } from '$app/state';
 	import Alert from '$lib/Alert.svelte';
+	import * as m from '$lib/paraglide/messages.js';
 	import Modal from '$lib/kline/Modal.svelte';
 	import { modals } from '$lib/stores/modals';
 	import { initTimezone } from '$lib/stores/timezone';
@@ -24,10 +25,17 @@
 		<span class="loading loading-spinner loading-md text-primary"></span>
 	</div>
 {/if}
-<!-- 添加alerts显示区域 -->
-<div class="alerts-container z-[1000]">
+<!-- 全局唯一的 toast 区域：纵向堆叠，样式见 style.css 的 .bb-toasts -->
+<div class="bb-toasts" role="region" aria-label={m.ui_notifications()}>
 	{#each $alerts as alert (alert.id)}
-		<Alert type={alert.type} text={alert.text} />
+		<Alert
+			type={alert.type}
+			text={alert.text}
+			count={alert.count}
+			onclose={() => alerts.removeAlert(alert.id)}
+			onpause={() => alerts.pause(alert.id)}
+			onresume={() => alerts.resume(alert.id)}
+		/>
 	{/each}
 </div>
 {#each $modals as modal (modal.id)}
@@ -50,13 +58,3 @@
 		<a href={localizeHref(page.url.pathname, { locale })}>{locale}</a>
 	{/each}
 </div>
-
-<style>
-	.alerts-container {
-		position: fixed;
-		top: 0;
-		left: 0;
-		right: 0;
-		pointer-events: none; /* 允许点击alerts下面的元素 */
-	}
-</style>

@@ -3,6 +3,17 @@
 	themes: false;
 }
 
+/*
+ * 字号 token：生成 text-label / text-caption 工具类，也可直接 var(--text-label)。
+ * body = text-sm（0.875rem）；label = 控件、表格正文、面板内说明；caption = 表头、KPI 标签、辅助说明。
+ */
+@theme static {
+	--text-label: 0.8125rem;
+	--text-label--line-height: 1.5;
+	--text-caption: 0.78rem;
+	--text-caption--line-height: 1.45;
+}
+
 /* 浅色主题 */
 @plugin "daisyui/theme" {
 	name: 'light';
@@ -59,7 +70,7 @@
 	--color-neutral-content: #e6e8ec;
 	--color-info: #4aa3f0;
 	--color-info-content: #06131f;
-	--color-success: #26a69a;
+	--color-success: #2bb5a8;
 	--color-success-content: #04110f;
 	--color-warning: #f0a030;
 	--color-warning-content: #1a1000;
@@ -85,7 +96,11 @@
  * --bb-hover     行与菜单项的悬停底色
  * --bb-selected  当前选中项的底色
  * --bb-up/down   上涨与下跌，只用于会涨跌的数值
- * --bb-series-N  图表序列色（1 到 8），按顺序取用
+ * --bb-series-N  图表序列色（1 到 8），按顺序取用；只用于线与色块，图例文字用 --bb-muted
+ * --bb-field-border  输入框、下拉、默认按钮、复选框的边框（对面板底对比度 >= 3:1）；面板与分隔线仍用 base-300
+ * --bb-z-*       层级：sticky < topbar < rail < dropdown < modal < toast
+ * --bb-shadow-*  浮层阴影：float（下拉、命令面板）、modal（对话框、toast）
+ * --bb-heat-up/down  热力图的两端色
  */
 :root {
 	color-scheme: light;
@@ -106,6 +121,18 @@
 	--bb-series-6: #d6336c;
 	--bb-series-7: #1098ad;
 	--bb-series-8: #5c677d;
+	--bb-field-border: #7f889c;
+	--bb-heat-up: var(--bb-up);
+	--bb-heat-down: var(--bb-down);
+	--bb-z-sticky: 10;
+	--bb-z-topbar: 20;
+	--bb-z-rail: 30;
+	--bb-z-dropdown: 40;
+	--bb-z-modal: 60;
+	--bb-z-toast: 100;
+	--bb-shadow-float: 0 10px 28px -10px rgb(0 0 0 / 0.3);
+	--bb-shadow-modal: 0 16px 40px -12px rgb(0 0 0 / 0.35);
+	--bb-page-px: 1.5rem;
 	--bb-topbar-h: 3rem;
 	--bb-rail-w: 14.5rem;
 	--bb-rail-w-collapsed: 3.5rem;
@@ -123,6 +150,7 @@
 	--bb-selected: #22346a;
 	--bb-up: #2bb5a8;
 	--bb-down: #f0565b;
+	--bb-field-border: #6b7589;
 	--bb-series-1: #5b8cff;
 	--bb-series-2: #ff922b;
 	--bb-series-3: #2bb5a8;
@@ -211,7 +239,8 @@ table,
 .bb-kpi-value {
 	font-variant-numeric: tabular-nums;
 }
-.num {
+.num,
+th.num {
 	text-align: right;
 	white-space: nowrap;
 }
@@ -247,7 +276,7 @@ table,
 	.btn-outline
 ) {
 	background: var(--color-base-100);
-	border-color: var(--color-base-300);
+	border-color: var(--bb-field-border);
 	color: var(--color-base-content);
 }
 .btn:not(
@@ -266,7 +295,7 @@ table,
 	background: var(--bb-hover);
 }
 .btn-outline:not(.btn-primary, .btn-error, .btn-success, .btn-warning, .btn-info) {
-	border-color: var(--color-base-300);
+	border-color: var(--bb-field-border);
 	color: var(--color-base-content);
 	background: transparent;
 }
@@ -296,7 +325,7 @@ table,
 .input,
 .select,
 .textarea {
-	border-color: var(--color-base-300);
+	border-color: var(--bb-field-border);
 	background: var(--color-base-100);
 	transition:
 		border-color 150ms var(--bb-ease),
@@ -306,6 +335,16 @@ table,
 .select:hover,
 .textarea:hover {
 	border-color: var(--bb-subtle);
+}
+.checkbox,
+.toggle,
+.radio {
+	border-color: var(--bb-field-border);
+}
+.input[aria-invalid='true'],
+.select[aria-invalid='true'],
+.textarea[aria-invalid='true'] {
+	border-color: var(--color-error);
 }
 .input:focus,
 .input:focus-within,
@@ -344,12 +383,12 @@ input[type='date'] {
 
 /* 表格：紧凑行高、弱化表头、悬停行 */
 .table {
-	font-size: 0.8125rem;
+	font-size: var(--text-label);
 }
 .table :where(thead, tfoot) :where(th, td) {
 	color: var(--bb-subtle);
 	font-weight: 500;
-	font-size: 0.75rem;
+	font-size: var(--text-caption);
 	white-space: nowrap;
 	background: var(--color-base-100);
 }
@@ -417,12 +456,12 @@ input[type='date'] {
 .modal-box {
 	border: 1px solid var(--color-base-300);
 	background: var(--color-base-100);
-	box-shadow: 0 16px 40px -12px rgb(0 0 0 / 0.35);
+	box-shadow: var(--bb-shadow-modal);
 }
 .dropdown-content,
 .menu-dropdown {
 	border: 1px solid var(--color-base-300);
-	box-shadow: 0 10px 28px -10px rgb(0 0 0 / 0.3);
+	box-shadow: var(--bb-shadow-float);
 }
 .menu :where(li > a, li > button, li > summary) {
 	border-radius: var(--radius-field);
@@ -441,7 +480,17 @@ input[type='date'] {
 	border-radius: var(--radius-box);
 }
 .tooltip::before {
-	font-size: 0.75rem;
+	font-size: var(--text-caption);
+	max-width: min(20rem, 80vw);
+	white-space: normal;
+	text-align: start;
+	overflow-wrap: anywhere;
+}
+/* 触屏小控件：行内 xs 按钮点击区不低于 2rem */
+@media (pointer: coarse) {
+	.btn-xs {
+		min-height: 2rem;
+	}
 }
 
 /* 页面骨架 */
@@ -452,19 +501,96 @@ input[type='date'] {
 	width: 100%;
 	padding: 1.25rem 1.5rem 2.5rem;
 }
-/* 窄版页面靠左对齐，标题位置在所有页面保持一致；宽度只限制内容的行长 */
-.bb-page-narrow {
-	max-width: 62rem;
+/*
+ * 页面宽度三档，均靠左对齐，标题位置在所有页面保持一致：
+ *   无修饰               全宽：表格、图表、列表类页面
+ *   bb-page-mid          112rem（约 1680px）：多面板工作页
+ *   bb-page-narrow/-form 78rem（约 1170px）：表单与详情页；内部用 bb-split 做「表单 + 侧栏摘要」
+ *   bb-page-wide         120rem：需要上限但要尽量宽的页面
+ * 纯文字的行长用 .bb-prose（72ch），不要靠缩窄容器。
+ */
+.bb-page-narrow,
+.bb-page-form {
+	max-width: 78rem;
 	margin-inline: 0;
 }
 .bb-page-mid {
-	max-width: 90rem;
+	max-width: 112rem;
 	margin-inline: 0;
+}
+.bb-page-wide {
+	max-width: 120rem;
+	margin-inline: 0;
+}
+@media (min-width: 1920px) {
+	.bb-page {
+		--bb-page-px: 2rem;
+		padding-inline: var(--bb-page-px);
+	}
 }
 @media (max-width: 767px) {
 	.bb-page {
+		--bb-page-px: 0.75rem;
 		padding: 0.875rem 0.75rem 2rem;
 		gap: 0.75rem;
+	}
+}
+.bb-page-loading {
+	display: flex;
+	flex-direction: column;
+	gap: 1rem;
+	padding: 1.25rem var(--bb-page-px);
+}
+.bb-prose {
+	max-width: 72ch;
+}
+
+/* 间距三档：页内区块 gap-4（1rem），面板内部 gap-3（.75rem），控件组 gap-2（.5rem） */
+.bb-stack {
+	display: flex;
+	flex-direction: column;
+	gap: 0.75rem;
+	min-width: 0;
+}
+.bb-row {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 0.5rem;
+}
+/* 主区 + 侧栏摘要：>=1280px 双栏，>=1920px 的 -3 变体为三栏 */
+.bb-split {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: 1rem;
+	align-items: start;
+}
+@media (min-width: 1280px) {
+	.bb-split {
+		grid-template-columns: minmax(0, 1fr) minmax(18rem, 24rem);
+	}
+}
+@media (min-width: 1920px) {
+	.bb-split-3 {
+		grid-template-columns: minmax(0, 1fr) minmax(18rem, 24rem) minmax(18rem, 24rem);
+	}
+}
+/* 列表 + 详情：窄屏堆叠，>=1024px 左列定宽可吸顶 */
+.bb-master-detail {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: 1rem;
+	align-items: start;
+}
+@media (min-width: 1024px) {
+	.bb-master-detail {
+		grid-template-columns: minmax(17rem, 22rem) minmax(0, 1fr);
+	}
+	.bb-master-detail > :first-child {
+		position: sticky;
+		top: calc(var(--bb-topbar-h) + 0.5rem);
+		max-height: calc(100dvh - var(--bb-topbar-h) - 1rem);
+		overflow: auto;
 	}
 }
 
@@ -492,7 +618,28 @@ input[type='date'] {
 	padding: 1rem;
 }
 .bb-panel-flush {
-	overflow-x: auto;
+	overflow: auto;
+	max-height: var(--bb-panel-max-h, none);
+}
+/*
+ * table-pin-rows 的表头吸附在最近的滚动容器上；贴边面板自己就是滚动容器，
+ * 没有高度上限时表头不会动。因此含 pin-rows 的贴边面板默认限高，Panel 的 maxHeight 可覆盖。
+ */
+.bb-panel-flush:has(.table-pin-rows) {
+	max-height: var(--bb-panel-max-h, min(70dvh, 40rem));
+}
+/* 非面板内的限高表格容器，同样让 table-pin-rows 生效 */
+.bb-table-scroll {
+	overflow: auto;
+	max-height: var(--bb-panel-max-h, min(70dvh, 40rem));
+}
+/* 首列吸附：宽表横向滚动时仍能看到行标识 */
+.bb-table-sticky-first :where(th, td):first-child {
+	position: sticky;
+	left: 0;
+	z-index: 1;
+	background: var(--color-base-100);
+	box-shadow: 1px 0 0 var(--color-base-300);
 }
 /*
  * 横向滚动提示：内容超出容器时，仍有内容的一侧出现一道边缘阴影，滚到头后被遮住。
@@ -522,6 +669,13 @@ input[type='date'] {
 	flex-wrap: wrap;
 	gap: 0.5rem;
 }
+/* join 按钮组里的当前项 */
+.join .btn.is-on {
+	background: var(--bb-selected);
+	border-color: var(--bb-link);
+	color: var(--bb-link);
+	font-weight: 600;
+}
 
 .bb-kpis {
 	display: grid;
@@ -542,9 +696,47 @@ input[type='date'] {
 		0 1px 0 var(--color-base-300);
 	min-width: 0;
 }
+@media (min-width: 1536px) {
+	.bb-kpis {
+		grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+	}
+}
+/* 小屏固定两列，避免关键指标排成一长列 */
+@media (max-width: 640px) {
+	.bb-kpis {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
+}
 .bb-kpi-label {
-	font-size: 0.75rem;
+	display: flex;
+	align-items: center;
+	gap: 0.25rem;
+	min-width: 0;
+	font-size: var(--text-caption);
 	color: var(--bb-subtle);
+}
+.bb-kpi-label > .bb-kpi-label-text {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+a.bb-kpi {
+	color: inherit;
+	text-decoration: none;
+	transition: background-color 120ms var(--bb-ease);
+}
+a.bb-kpi:hover {
+	background: var(--bb-hover);
+}
+.bb-kpi.is-ok .bb-kpi-value {
+	color: var(--bb-up);
+}
+.bb-kpi.is-warn .bb-kpi-value {
+	color: var(--color-warning);
+}
+.bb-kpi.is-danger .bb-kpi-value {
+	color: var(--bb-down);
 }
 /* 数值变化的闪烁只用在指标数值上 */
 .bb-kpi-value {
@@ -554,23 +746,43 @@ input[type='date'] {
 	font-size: 1.25rem;
 	font-weight: 600;
 	line-height: 1.3;
-	overflow-wrap: anywhere;
+	/* 长文本单行省略；Kpi 组件会补 title */
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
 }
+.bb-kpi-value.is-compact,
 .bb-kpi-value.text-sm {
 	font-size: 0.875rem;
+	font-weight: 600;
 	line-height: 1.5;
 }
+.bb-kpi-value.is-mono {
+	font-family:
+		ui-monospace, 'SF Mono', 'JetBrains Mono', Menlo, Consolas, 'Liberation Mono', monospace;
+	font-size: 0.9375rem;
+}
+.bb-kpi-unit {
+	margin-left: 0.25rem;
+	font-size: var(--text-label);
+	font-weight: 400;
+	color: var(--bb-subtle);
+}
 .bb-kpi-sub {
-	font-size: 0.75rem;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-size: var(--text-caption);
 	color: var(--bb-muted);
 }
 
 /* 键值对列表：详情面板里的 标签 / 值 */
 .bb-dl {
 	display: grid;
-	grid-template-columns: max-content minmax(0, 1fr);
+	grid-template-columns: minmax(5rem, max-content) minmax(0, 1fr);
 	gap: 0.375rem 1rem;
-	font-size: 0.8125rem;
+	font-size: var(--text-label);
 }
 .bb-dl > dt {
 	color: var(--bb-subtle);
@@ -630,7 +842,7 @@ input[type='date'] {
 /* 表格操作单元格：固定两槽位，左槽「详情」、右槽危险操作，缺右槽的行留空，整列各行位置一致 */
 .bb-actions2 {
 	display: grid;
-	grid-template-columns: 4.5rem 7.5rem;
+	grid-template-columns: minmax(4.5rem, auto) minmax(7.5rem, auto);
 	justify-content: end;
 	gap: 0.25rem;
 	white-space: nowrap;
@@ -673,4 +885,188 @@ input[type='date'] {
 		animation-iteration-count: 1 !important;
 		transition-duration: 0.01ms !important;
 	}
+}
+
+/* ---------- 截断与标识 ---------- */
+/* 行内截断：宽度上限用 --bb-trunc-max 控制；组件 Trunc 会补 title */
+.bb-trunc {
+	display: inline-block;
+	max-width: var(--bb-trunc-max, 100%);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	vertical-align: bottom;
+}
+.bb-trunc-lines {
+	display: -webkit-box;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: var(--bb-trunc-lines, 2);
+	line-clamp: var(--bb-trunc-lines, 2);
+	max-width: var(--bb-trunc-max, 100%);
+	overflow: hidden;
+	overflow-wrap: anywhere;
+	white-space: normal;
+	vertical-align: bottom;
+}
+/* 表格单元格的长文本：单行省略 / 允许任意处换行 */
+.bb-cell-trunc {
+	max-width: var(--bb-cell-max, 14rem);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.bb-cell-wrap {
+	min-width: 8rem;
+	overflow-wrap: anywhere;
+}
+/* ID、哈希、路径：等宽小字，可在任意处断行 */
+.bb-id {
+	font-family:
+		ui-monospace, 'SF Mono', 'JetBrains Mono', Menlo, Consolas, 'Liberation Mono', monospace;
+	font-size: var(--text-caption);
+	overflow-wrap: anywhere;
+}
+
+/* ---------- 折叠区（原生 details） ---------- */
+.bb-disc > summary {
+	display: flex;
+	align-items: center;
+	gap: 0.375rem;
+	min-height: 2rem;
+	cursor: pointer;
+	list-style: none;
+	user-select: none;
+	font-weight: 500;
+	color: var(--bb-muted);
+}
+.bb-disc > summary::-webkit-details-marker {
+	display: none;
+}
+.bb-disc > summary::before {
+	content: '';
+	flex: none;
+	width: 0.4375rem;
+	height: 0.4375rem;
+	border-right: 1.5px solid currentColor;
+	border-bottom: 1.5px solid currentColor;
+	transform: rotate(-45deg);
+	transition: transform 150ms var(--bb-ease);
+}
+.bb-disc[open] > summary::before {
+	transform: rotate(45deg);
+}
+.bb-disc > summary:hover {
+	color: var(--color-base-content);
+}
+.bb-disc-section {
+	border-block: 1px solid var(--color-base-300);
+}
+
+/* ---------- 内联提示块（Notice 使用） ---------- */
+.bb-alert {
+	--bb-alert-tone: var(--color-info);
+	display: flex;
+	align-items: flex-start;
+	gap: 0.5rem;
+	padding: 0.5rem 0.75rem;
+	border: 1px solid color-mix(in oklab, var(--bb-alert-tone) 40%, var(--color-base-300));
+	border-radius: var(--radius-box);
+	background: color-mix(in oklab, var(--bb-alert-tone) 8%, var(--color-base-100));
+	font-size: var(--text-label);
+	line-height: 1.45;
+	min-width: 0;
+}
+.bb-alert.is-ok {
+	--bb-alert-tone: var(--color-success);
+}
+.bb-alert.is-warn {
+	--bb-alert-tone: var(--color-warning);
+}
+.bb-alert.is-error {
+	--bb-alert-tone: var(--color-error);
+}
+.bb-alert-icon {
+	flex: none;
+	margin-top: 0.125rem;
+	color: var(--bb-alert-tone);
+}
+.bb-alert-body {
+	flex: 1 1 auto;
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+.bb-alert-title {
+	font-weight: 600;
+}
+.bb-alert-actions {
+	display: flex;
+	flex: none;
+	align-items: center;
+	gap: 0.375rem;
+}
+
+/* ---------- 表格分组行 ---------- */
+.bb-group-row > th,
+.bb-group-row > td {
+	background: var(--color-base-200);
+	text-transform: none;
+	letter-spacing: 0;
+}
+
+/* ---------- 日志 / 原文块 ---------- */
+.bb-log {
+	max-height: var(--bb-log-max-h, 24rem);
+	overflow: auto;
+	padding: 0.5rem 0.75rem;
+	border-radius: var(--radius-field);
+	background: var(--color-base-200);
+	font-family:
+		ui-monospace, 'SF Mono', 'JetBrains Mono', Menlo, Consolas, 'Liberation Mono', monospace;
+	font-size: var(--text-caption);
+	line-height: 1.5;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
+/* ---------- 骨架屏 ---------- */
+@keyframes bb-skel {
+	from {
+		background-position: 200% 0;
+	}
+	to {
+		background-position: -200% 0;
+	}
+}
+.bb-skel {
+	display: block;
+	height: 0.875rem;
+	border-radius: 0.1875rem;
+	background:
+		linear-gradient(
+				90deg,
+				transparent,
+				color-mix(in oklab, var(--color-base-content) 7%, transparent),
+				transparent
+			)
+			0 0 / 200% 100%,
+		var(--color-base-200);
+	animation: bb-skel 1.4s linear infinite;
+}
+
+/* ---------- Toast 容器：所有 toast 纵向堆叠，不重叠 ---------- */
+.bb-toasts {
+	position: fixed;
+	top: calc(var(--bb-topbar-h) + 0.5rem);
+	left: 50%;
+	z-index: var(--bb-z-toast);
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 0.5rem;
+	width: max-content;
+	max-width: min(32rem, calc(100vw - 1.5rem));
+	max-height: calc(100dvh - var(--bb-topbar-h) - 1rem);
+	overflow: hidden;
+	transform: translateX(-50%);
+	pointer-events: none;
 }

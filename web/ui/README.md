@@ -25,29 +25,37 @@ npm run preview
 - 主题令牌与全局规则在 `src/style.css`（明暗两套 daisyUI 自定义主题），页面不写死色值。主色只用于主操作、当前选中和链接，涨跌色只用于会涨跌的数值。主题（light / dark / system）存于 localStorage `banbot-theme`，写入 `<html data-theme>`，`app.html` 首屏内联脚本与之一致。
 - 页面由 `PageHeader`、`Kpi` 与带边线的 `Panel` 组成；代码编辑器、K 线和日志是铺满主区的工作区。外壳 `AppShell`（左侧分组导航加顶栏）与命令面板（Cmd/Ctrl+K，`src/lib/palette/`）由 `(dev)` 与 `dash` 两个布局共用。
 - 导航入口在 `src/routes/(dev)/+layout.svelte` 与 `src/routes/dash/+layout.svelte` 的 `navGroups` 中登记。
-- 复杂交互用模态框和抽屉，操作反馈走全局 `Alert`（`stores/alerts.ts`），确认框走 `stores/modals.ts`。
+- 复杂交互用模态框和抽屉，确认框走 `stores/modals.ts`。操作反馈走全局 toast：`stores/alerts.ts` 的 `alerts.error/warning/info/success(text, secs?)`，由根布局 `routes/+layout.svelte` 渲染唯一的 `.bb-toasts` 容器（`Alert.svelte`），多条纵向堆叠、相同内容合并为 `×N`、可手动关闭、悬停暂停计时；省略 `secs` 时成功/信息 3 秒、警告 5 秒、错误按字数 6 至 30 秒，传 0 不自动关闭。K 线图 `Chart.svelte` 复用同一个全局 store。
+- 共享原语（`src/lib/ui/`，均从 `$lib/ui` 导入，新增 props 都是可选）：
+  - 布局与容器：`PageHeader`（`description` 一句话，`descriptionTip`/`compact` 把说明折成标题旁提示，`hint`、`titleMono`、`sticky`）、`Panel`（`hint`、`id`、`meta`、`toolbar`、`dense`、`maxHeight`、`loading`、`error`/`onretry`、`stickyFooter`）、`Kpi`（`tone`、`hint`、`href`、`unit`、`delta`、`mono`、`loading`；值与副标题单行省略并带 `title`）、`Disclosure`（折叠区，可记忆状态）、`Notice`（内联提示条，`tone` info/ok/warn/error）。
+  - 状态与空态：`EmptyState`（`compact`、`tone` neutral/error/loading/filtered、`onclear`/`onretry`）、`EmptyRow`（表格内空行）、`Skeleton`、`StatusBadge`/`EnvBadge`/`SideTag`（后端原值经 `status.ts` 的 `normalizeStatus/normalizeEnv/normalizeSide` 归一后映射为本地化文案与颜色，始终带文字）。
+  - 文本与交互：`Tip`（hover/focus 提示，替代字段说明段落）、`Trunc`（单行或多行省略，自动 `title`，可选等宽与复制）、`CopyButton`、`Pagination`（旧的 `Snippets.svelte` 的 `pagination` snippet 委托给它）、`FilterBar`（行内筛选表单）。
+  - 全局类（`src/style.css`）：页面宽度 `bb-page`（全宽）、`bb-page-mid`（112rem）、`bb-page-narrow`/`bb-page-form`（78rem）、`bb-page-wide`（120rem），1920px 起页边距加宽；`bb-split`（主区 + 侧栏摘要，1280px 起双栏）、`bb-master-detail`、`bb-stack`、`bb-row`；`bb-trunc`、`bb-cell-trunc`、`bb-cell-wrap`、`bb-id`；`bb-disc`（原生 `details` 折叠样式）、`bb-alert`、`bb-group-row`、`bb-log`、`bb-skel`、`bb-table-scroll`。含 `table-pin-rows` 的 `bb-panel-flush` 默认限高 `min(70dvh,40rem)`，使表头吸附生效。
+  - 令牌：字号 `text-label`（0.8125rem）、`text-caption`（0.78rem），正文 `text-sm`；`--bb-field-border`（输入框与默认按钮边框，对面板底对比度不低于 3:1）；`--bb-z-*` 层级与 `--bb-shadow-float/modal` 阴影；序列色 `--bb-series-N` 只用于线和色块，文字用 `--bb-muted`。
+  - 数字格式：`$lib/format.ts`（经 `$lib/common` 也可导入）的 `fmtNum`、`fmtPct`、`fmtMoney`、`fmtPnl` 对空值、NaN、Infinity 返回 `-`，千分位固定用英文逗号；时间戳用 `dateutil.ts` 的 `fmtTime`（0 与非法值返回 `-`）。
+  - `Icon` 默认 `aria-hidden`；传 `title` 时输出 `role="img"` 与 `<title>`。
 - API 请求集中在 `src/lib/netio.ts`（`getApi`、`postApi`、`getAccApi`、`postAccApi`，分别对应开发端与实盘账户接口）。
 - 所有面向用户的文案走 paraglide：`import * as m from '$lib/paraglide/messages.js'; m.hello()`。新增文案用 `node scripts/add-msg.mjs <key> "<中文>" "<English>"`，同时写入 `messages/zh-CN.json` 与 `messages/en-US.json`；新增语言需在 `project.inlang/settings.json` 登记并在 `messages/` 添加文件。
 - 云端指标：后端提供 `/kline/all_inds` 与 `/kline/calc_ind`，参数见 `src/lib/kline/indicators/cloudInds.ts`。
 
 ## 源码结构
 
-| 路径                                                                            | 内容                                                                                                                                                                                  |
-| ------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `src/app.html`、`src/hooks.ts`、`src/hooks.server.ts`                           | HTML 模板；国际化路由钩子                                                                                                                                                             |
-| `src/routes/+layout.svelte`                                                     | 全局布局：消息提醒与模态框                                                                                                                                                            |
-| `src/lib/ui/`                                                                   | 外壳与页面骨架：`AppShell`、`PageHeader`、`Panel`、`Kpi`、`EmptyState`、`ThemeSwitch`、`DateTimeInput`、`PnlCurve`，以及验证码组件 `PowCaptcha`、`Turnstile`                          |
-| `src/lib/stores/`                                                               | 全站状态（`site`、`alerts`、`modals`、`theme`、`timezone`）                                                                                                                           |
-| `src/lib/kline/`                                                                | K 线图：`Chart.svelte`、菜单与绘图工具栏、`mydatafeed.ts` 数据源、`indicators/`、`overlays/`、`figures/`、各设置模态框                                                                |
-| `src/lib/dev/`                                                                  | 开发端：`CodeMirror.svelte`（Go/YAML 高亮；`.js`/`.mjs` 无高亮）、配置抽屉、数据工具抽屉、首次配置向导（`Setup*`、`onboarding.ts`）、`websocket.ts` 实时消息、`ban_hints.ts` 代码提示 |
-| `src/lib/dash/`                                                                 | 实盘监控：机器人列表与接入（`ConnectBot`、`connect*.ts`）、部署包导出（`ExportPackage`）、审批（`approvals.ts`）、诊断跳转、日志、账户快照、生命周期、PoW 验证码求解（`pow.ts`）      |
-| `src/lib/agent/`、`src/lib/ai/`                                                 | 内置助手面板、结果渲染与页面命令总线；外部 AI 客户端连接与安全说明                                                                                                                    |
-| `src/lib/backtest/`、`src/lib/optimize/`、`src/lib/factor/`、`src/lib/results/` | 回测对比与出处、超参数优化报告、因子工作台与研究结果、统一报告与收益分析                                                                                                              |
-| `src/lib/series/`、`src/lib/order/`、`src/lib/script/`                          | 任意时序数据查看器、订单与持仓详情及生命周期、脚本管理（版本、差异、试跑、启用/回滚/停用）                                                                                            |
-| `src/lib/treeview/`                                                             | 文件树（改自 svelte-treeview-dnd）                                                                                                                                                    |
-| `src/lib/netio.ts`、`common.ts`、`dateutil.ts`、`cursor.ts`                     | 请求封装与通用函数                                                                                                                                                                    |
-| `messages/`、`project.inlang/`                                                  | 语言文件与 inlang 项目                                                                                                                                                                |
-| `scripts/`                                                                      | `add-msg.mjs` 与导航、分页、审批对账等 node 测试                                                                                                                                      |
+| 路径                                                                            | 内容                                                                                                                                                                                     |
+| ------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/app.html`、`src/hooks.ts`、`src/hooks.server.ts`                           | HTML 模板；国际化路由钩子                                                                                                                                                                |
+| `src/routes/+layout.svelte`                                                     | 全局布局：toast 容器与模态框                                                                                                                                                             |
+| `src/lib/ui/`                                                                   | 外壳与页面骨架：`AppShell`、`PageHeader`、`Panel`、`Kpi`、`EmptyState`、共享原语（见「界面约定」）、`ThemeSwitch`、`DateTimeInput`、`PnlCurve`，以及验证码组件 `PowCaptcha`、`Turnstile` |
+| `src/lib/stores/`                                                               | 全站状态（`site`、`alerts`、`modals`、`theme`、`timezone`）                                                                                                                              |
+| `src/lib/kline/`                                                                | K 线图：`Chart.svelte`、菜单与绘图工具栏、`mydatafeed.ts` 数据源、`indicators/`、`overlays/`、`figures/`、各设置模态框                                                                   |
+| `src/lib/dev/`                                                                  | 开发端：`CodeMirror.svelte`（Go/YAML 高亮；`.js`/`.mjs` 无高亮）、配置抽屉、数据工具抽屉、首次配置向导（`Setup*`、`onboarding.ts`）、`websocket.ts` 实时消息、`ban_hints.ts` 代码提示    |
+| `src/lib/dash/`                                                                 | 实盘监控：机器人列表与接入（`ConnectBot`、`connect*.ts`）、部署包导出（`ExportPackage`）、审批（`approvals.ts`）、诊断跳转、日志、账户快照、生命周期、PoW 验证码求解（`pow.ts`）         |
+| `src/lib/agent/`、`src/lib/ai/`                                                 | 内置助手面板、结果渲染与页面命令总线；外部 AI 客户端连接与安全说明                                                                                                                       |
+| `src/lib/backtest/`、`src/lib/optimize/`、`src/lib/factor/`、`src/lib/results/` | 回测对比与出处、超参数优化报告、因子工作台与研究结果、统一报告与收益分析                                                                                                                 |
+| `src/lib/series/`、`src/lib/order/`、`src/lib/script/`                          | 任意时序数据查看器、订单与持仓详情及生命周期、脚本管理（版本、差异、试跑、启用/回滚/停用）                                                                                               |
+| `src/lib/treeview/`                                                             | 文件树（改自 svelte-treeview-dnd）                                                                                                                                                       |
+| `src/lib/netio.ts`、`common.ts`、`format.ts`、`dateutil.ts`、`cursor.ts`        | 请求封装与通用函数                                                                                                                                                                       |
+| `messages/`、`project.inlang/`                                                  | 语言文件与 inlang 项目                                                                                                                                                                   |
+| `scripts/`                                                                      | `add-msg.mjs` 与导航、分页、审批对账等 node 测试                                                                                                                                         |
 
 ## 路由
 
