@@ -4,10 +4,11 @@
 	import { displayTimezone } from '$lib/stores/timezone';
 	import { fmtTime } from '$lib/dateutil';
 	import { fmtAmount } from '$lib/common';
+	import { fmtPct } from '$lib/format';
 	import * as m from '$lib/paraglide/messages';
 	import type { ExOrder, InOutOrder } from '$lib/order/types';
-	import Icon from '$lib/Icon.svelte';
-	import { alerts } from '$lib/stores/alerts';
+	import { Kpi, SideTag } from '$lib/ui';
+	import Copyable from './Copyable.svelte';
 	import DetailDrawer from './DetailDrawer.svelte';
 	import OrderLifecycle from './OrderLifecycle.svelte';
 	import OrderExcursion from './OrderExcursion.svelte';
@@ -91,37 +92,13 @@
 		'badge-error'
 	];
 
-	function trendClass(value: number | undefined): string {
-		return !value ? '' : value > 0 ? 'up' : 'down';
-	}
-
-	// 复制ID到剪贴板
-	function copyToClipboard(text: string) {
-		void navigator.clipboard.writeText(text).then(() => alerts.success(m.copied()));
-	}
-
-	// 格式化百分比
-	function formatPercent(value: number | undefined): string {
-		if (value === undefined) return '-';
-		return (value * 100).toFixed(2) + '%';
-	}
+	const orderTypes: Record<string, () => string> = {
+		market: m.market_order,
+		limit: m.limit_order
+	};
+	const orderTypeText = (type: string | undefined) =>
+		type ? (orderTypes[type.toLowerCase()]?.() ?? type) : '-';
 </script>
-
-{#snippet copyable(value: string | number | undefined | null)}
-	{#if value !== undefined && value !== null && value !== ''}
-		<span class="inline-flex max-w-full items-center gap-1">
-			<span class="min-w-0 font-mono wrap-anywhere">{value}</span>
-			<button
-				type="button"
-				class="btn btn-ghost btn-xs btn-square shrink-0"
-				title={m.copy_id()}
-				aria-label={m.copy_id()}
-				onclick={() => copyToClipboard(String(value))}
-				><Icon name="doc-copy" class="size-3.5" /></button
-			>
-		</span>
-	{:else}-{/if}
-{/snippet}
 
 {#snippet exOrder(title: string, od: ExOrder, tag: string, at: number, isEnter: boolean)}
 	<section class="bb-section">
@@ -135,9 +112,11 @@
 				<dt>{isEnter ? m.enter_tag() : m.exit_tag()}</dt>
 				<dd>{tag || '-'}</dd>
 				<dt>{m.order_type()}</dt>
-				<dd>{od.order_type || '-'}</dd>
+				<dd>{orderTypeText(od.order_type)}</dd>
 				<dt>{m.side()}</dt>
-				<dd>{od.side || '-'}</dd>
+				<dd>
+					{#if od.side}<SideTag side={od.side} />{:else}-{/if}
+				</dd>
 				{#if isEnter}
 					<dt>{m.trigger_price()}</dt>
 					<dd>{fmtAmount(currentOrder?.stop)}</dd>
@@ -153,7 +132,7 @@
 			</dl>
 			<dl class="bb-dl">
 				<dt>{m.order_id()}</dt>
-				<dd>{@render copyable(od.order_id)}</dd>
+				<dd><Copyable value={od.order_id} /></dd>
 				<dt>{m.update_time()}</dt>
 				<dd>{fmtTime(od.update_at, $displayTimezone)}</dd>
 				{#if od.filled > 0}
@@ -179,7 +158,7 @@
 		{#if currentOrder}
 			<span class="font-medium wrap-anywhere">{currentOrder.symbol}</span>
 			<span class="bb-muted">{currentOrder.timeframe}</span>
-			<span class="badge badge-soft badge-sm">{currentOrder.short ? m.short() : m.long()}</span>
+			<SideTag side={currentOrder.short ? 'short' : 'long'} />
 			{#if leverageText(currentOrder.leverage)}<span class="bb-muted"
 					>{leverageText(currentOrder.leverage)}</span
 				>{/if}
@@ -191,26 +170,20 @@
 	{#if currentOrder}
 		<section class="bb-section">
 			<div class="bb-kpis">
-				<div class="bb-kpi">
-					<span class="bb-kpi-label">{m.profit()}</span>
-					<span class="bb-kpi-value {trendClass(currentOrder.profit)}"
-						>{fmtAmount(currentOrder.profit)}</span
-					>
-				</div>
-				<div class="bb-kpi">
-					<span class="bb-kpi-label">{m.profit_rate()}</span>
-					<span class="bb-kpi-value {trendClass(currentOrder.profit_rate)}"
-						>{formatPercent(currentOrder.profit_rate)}</span
-					>
-				</div>
-				<div class="bb-kpi">
-					<span class="bb-kpi-label">{m.max_pft_rate()}</span>
-					<span class="bb-kpi-value">{formatPercent(currentOrder.max_pft_rate)}</span>
-				</div>
-				<div class="bb-kpi">
-					<span class="bb-kpi-label">{m.max_draw_down()}</span>
-					<span class="bb-kpi-value">{currentOrder.max_draw_down?.toFixed(2) ?? '-'}%</span>
-				</div>
+				<Kpi
+					compact
+					label={m.profit()}
+					value={fmtAmount(currentOrder.profit)}
+					trend={currentOrder.profit}
+				/>
+				<Kpi
+					compact
+					label={m.profit_rate()}
+					value={fmtPct(currentOrder.profit_rate, 2, { sign: true })}
+					trend={currentOrder.profit_rate}
+				/>
+				<Kpi compact label={m.max_pft_rate()} value={fmtPct(currentOrder.max_pft_rate)} />
+				<Kpi compact label={m.max_draw_down()} value={fmtPct(currentOrder.max_draw_down)} />
 			</div>
 		</section>
 
@@ -218,8 +191,8 @@
 			<h3 class="bb-section-title">{m.basic_info()}</h3>
 			<div class="bb-dl-cols">
 				<dl class="bb-dl">
-					<dt>ID</dt>
-					<dd>{@render copyable(currentOrder.id)}</dd>
+					<dt>{m.col_id()}</dt>
+					<dd><Copyable value={currentOrder.id} /></dd>
 					<dt>{m.task_id()}</dt>
 					<dd>{currentOrder.task_id ?? '-'}</dd>
 					<dt>{m.strategy()}</dt>

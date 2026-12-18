@@ -15,7 +15,7 @@
 	import { site } from '$lib/stores/site';
 	import { displayTimezone } from '$lib/stores/timezone';
 	import Icon from '$lib/Icon.svelte';
-	import { PageHeader, Panel, EmptyState, Kpi } from '$lib/ui';
+	import { PageHeader, Panel, EmptyState, Kpi, Notice, Skeleton } from '$lib/ui';
 
 	let result = $state<InspectionState>({ state: 'loading' });
 	let refresh = $state(0);
@@ -86,7 +86,7 @@
 	}
 </script>
 
-<div class="bb-page bb-page-mid">
+<div class="bb-page">
 	<PageHeader title={m.inspect_title()}>
 		{#snippet meta()}
 			{#if result.state === 'report'}
@@ -109,17 +109,19 @@
 	{#if result.state === 'report'}
 		{@const { report } = result}
 		<div class="bb-kpis">
-			<Kpi label={m.inspect_findings()}>
-				<span class:text-warning={report.findings.length > 0}>{report.findings.length}</span>
-			</Kpi>
+			<Kpi
+				label={m.inspect_findings()}
+				value={report.findings.length}
+				tone={report.findings.length > 0 ? 'warn' : 'ok'}
+			/>
 			<Kpi label={m.inspect_unavailable_checks()} value={report.unavailable.length} />
 			<Kpi compact label={m.inspect_snapshot_at()}>
 				<time class="whitespace-nowrap" datetime={report.snapshot_at}
 					>{fmtTime(report.snapshot_at, $displayTimezone)}</time
 				>
 			</Kpi>
-			<Kpi compact label={m.inspect_node()}><span>{report.node}</span></Kpi>
-			<Kpi compact label={m.account()}><span>{report.account}</span></Kpi>
+			<Kpi compact label={m.inspect_node()} value={report.node} />
+			<Kpi compact label={m.account()} value={report.account} />
 		</div>
 
 		{#if report.summary}
@@ -129,15 +131,14 @@
 		{/if}
 
 		{#if !targetIsActive && (report.findings.some((item) => item.path) || report.unavailable.some((item) => item.path))}
-			<div
-				class="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-md border border-base-300 bg-base-200 px-4 py-2.5 text-[0.8125rem]"
-			>
-				<Icon name="info" class="size-4 shrink-0 text-info" />
-				<p class="min-w-0 flex-1">{m.inspect_select_for_details()}</p>
-				<button type="button" class="btn btn-sm" onclick={selectTarget}
-					>{m.inspect_select_account()}</button
-				>
-			</div>
+			<Notice tone="info" compact>
+				{m.inspect_select_for_details()}
+				{#snippet actions()}
+					<button type="button" class="btn btn-sm" onclick={selectTarget}
+						>{m.inspect_select_account()}</button
+					>
+				{/snippet}
+			</Notice>
 		{/if}
 
 		<Panel title={m.inspect_findings()} count={visibleRows.length} flush>
@@ -151,7 +152,7 @@
 							aria-pressed={level === option.value}
 							onclick={() => (level = option.value as Level | '')}
 						>
-							{option.label}<span class="tabular-nums bb-subtle">{option.count}</span>
+							{option.label}<span class="tabular-nums opacity-70">{option.count}</span>
 						</button>
 					{/each}
 				</div>
@@ -160,9 +161,7 @@
 				<table class="table table-sm">
 					<thead>
 						<tr>
-							<th>{m.dash_log_level()}</th><th>{m.dash_inspect_check()}</th><th
-								>{m.dash_inspect_code()}</th
-							>
+							<th>{m.dash_log_level()}</th><th>{m.dash_inspect_check()}</th>
 							<th class="num">{m.count()}</th><th class="w-0"
 								><span class="sr-only">{m.details()}</span></th
 							>
@@ -176,13 +175,15 @@
 									<span
 										class="badge badge-soft badge-sm whitespace-nowrap {rowLevel === 'finding'
 											? 'badge-warning'
-											: ''}"
+											: 'badge-ghost'}"
 									>
-										{rowLevel === 'finding' ? m.live_error() : m.dash_inspect_unchecked()}
+										{rowLevel === 'finding' ? m.inspect_findings() : m.dash_inspect_unchecked()}
 									</span>
 								</td>
-								<td class="min-w-40 wrap-anywhere">{label}</td>
-								<td class="font-mono text-xs whitespace-nowrap bb-muted">{code}</td>
+								<td class="min-w-40 wrap-anywhere">
+									{label}
+									<span class="block font-mono text-xs bb-subtle">{code}</span>
+								</td>
 								<td class="num">{fmtAmount(count, 0)}</td>
 								<td class="text-right">
 									{#if path && targetIsActive}
@@ -213,13 +214,7 @@
 			<button type="button" class="btn btn-sm" onclick={() => (refresh += 1)}>{m.refresh()}</button>
 		</EmptyState>
 	{:else if result.state === 'loading'}
-		<div class="bb-kpis" role="status" aria-label={m.loading()}>
-			{#each { length: 5 }, i (i)}
-				<div class="bb-kpi">
-					<span class="skeleton h-3 w-20"></span><span class="skeleton mt-1.5 h-6 w-28"></span>
-				</div>
-			{/each}
-		</div>
+		<Skeleton variant="kpis" count={5} />
 	{:else}
 		<EmptyState
 			icon="pulse"
@@ -231,6 +226,8 @@
 		>
 			{#if result.state !== 'unavailable'}<a class="btn btn-sm" href={localizeHref('/dash')}
 					>{m.bot_list()}</a
+				>{:else}<button type="button" class="btn btn-sm" onclick={() => (refresh += 1)}
+					>{m.refresh()}</button
 				>{/if}
 		</EmptyState>
 	{/if}

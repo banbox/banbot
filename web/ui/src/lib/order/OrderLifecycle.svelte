@@ -7,6 +7,7 @@
 	import { mergeOrderLifecycle, type OrderEvent } from './lifecycle';
 	import OrderEventChart from './OrderEventChart.svelte';
 	import Icon from '$lib/Icon.svelte';
+	import { Tip } from '$lib/ui';
 
 	let {
 		order,
@@ -56,17 +57,26 @@
 				return m.wp16_close_reason();
 		}
 	}
+
+	const FULL = 'YYYY-MM-DD HH:mm:ss.SSS';
+	// 同一天的相邻事件只显示时分秒，换天时带上日期
+	function stamp(time: number, prev: number | null | undefined, zone: string) {
+		const day = (t: number) => fmtDateStrTZ(t, 'YYYY-MM-DD', zone);
+		return fmtDateStrTZ(time, prev && day(prev) === day(time) ? 'HH:mm:ss.SSS' : FULL, zone);
+	}
 </script>
 
 <section>
-	<h3 class="text-[0.8125rem] font-semibold">{m.wp16_lifecycle()}</h3>
-	<p class="bb-subtle mt-0.5 mb-2 text-xs">{m.wp16_lifecycle_basis()}</p>
+	<h3 class="mb-2 flex items-center gap-1 text-[0.8125rem] font-semibold">
+		{m.wp16_lifecycle()}
+		<Tip text={m.wp16_lifecycle_basis()} />
+	</h3>
 	<div class="bb-scroll-x overflow-x-auto">
 		<table class="table table-xs">
 			<thead>
 				<tr
-					><th>{m.wp16_event()}</th><th>{m.time()} ({$displayTimezone})</th><th
-						>{m.order_details()}</th
+					><th>{m.wp16_event()}</th><th title={$displayTimezone}>{m.time()}</th><th
+						>{m.col_description()}</th
 					></tr
 				>
 			</thead>
@@ -84,10 +94,10 @@
 									onclick={() => (selected = event)}
 								>
 									<Icon name="candles" class="size-3.5" />
-									{fmtDateStrTZ(event.time, 'YYYY-MM-DD HH:mm:ss.SSS', $displayTimezone)}
+									{stamp(event.time, events[_i - 1]?.time, $displayTimezone)}
 								</button>
 							{:else if event.time}
-								{fmtDateStrTZ(event.time, 'YYYY-MM-DD HH:mm:ss.SSS', $displayTimezone)}
+								{stamp(event.time, events[_i - 1]?.time, $displayTimezone)}
 							{:else}
 								-
 							{/if}

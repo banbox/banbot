@@ -5,9 +5,8 @@
 	import { fmtTime } from '$lib/dateutil';
 	import * as m from '$lib/paraglide/messages';
 	import type { Position } from '$lib/order/types';
-	import Icon from '$lib/Icon.svelte';
 	import { fmtAmount } from '$lib/common';
-	import { alerts } from '$lib/stores/alerts';
+	import Copyable from './Copyable.svelte';
 	import DetailDrawer from './DetailDrawer.svelte';
 
 	let {
@@ -29,9 +28,6 @@
 	}
 
 	// 复制ID到剪贴板
-	function copyToClipboard(text: string) {
-		void navigator.clipboard.writeText(text).then(() => alerts.success(m.copied()));
-	}
 
 	// 格式化百分比
 	function formatPercent(value: number | undefined): string {
@@ -92,21 +88,9 @@
 			<h3 class="bb-section-title">{m.basic_info()}</h3>
 			<div class="bb-dl-cols">
 				<dl class="bb-dl">
-					<dt>ID</dt>
+					<dt>{m.col_id()}</dt>
 					<dd>
-						{#if currentPos.id}
-							<span class="inline-flex max-w-full items-center gap-1">
-								<span class="min-w-0 font-mono wrap-anywhere">{currentPos.id}</span>
-								<button
-									type="button"
-									class="btn btn-ghost btn-xs btn-square shrink-0"
-									title={m.copy_id()}
-									aria-label={m.copy_id()}
-									onclick={() => currentPos?.id && copyToClipboard(currentPos.id.toString())}
-									><Icon name="doc-copy" class="size-3.5" /></button
-								>
-							</span>
-						{:else}-{/if}
+						<Copyable value={currentPos.id} />
 					</dd>
 					<dt>{m.update_time()}</dt>
 					<dd>{fmtTime(currentPos.timestamp, $displayTimezone)}</dd>

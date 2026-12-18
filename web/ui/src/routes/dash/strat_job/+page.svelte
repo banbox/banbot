@@ -18,7 +18,8 @@
 	import DiagnosticLinks from '$lib/dash/DiagnosticLinks.svelte';
 	import DiagnosticError from '$lib/dash/DiagnosticError.svelte';
 	import { diagnosticFailure, readDiagnostics } from '$lib/dash/diagnostics';
-	import { EmptyState, PageHeader, Panel } from '$lib/ui';
+	import { EmptyState, PageHeader, Panel, Skeleton } from '$lib/ui';
+	import { fmtNum } from '$lib/format';
 
 	interface StgyVer {
 		name: string;
@@ -246,6 +247,13 @@
 						<span class="bb-muted wrap-anywhere">{param.name}</span>
 						<input
 							class="input input-sm w-full"
+							placeholder={`${param.min}–${param.max}`}
+							title={m.dashm_param_range({ min: param.min, max: param.max })}
+							aria-invalid={draft[param.name] !== undefined &&
+							draft[param.name] !== null &&
+							(draft[param.name]! < param.min || draft[param.name]! > param.max)
+								? 'true'
+								: undefined}
 							type="number"
 							min={param.min}
 							max={param.max}
@@ -253,9 +261,11 @@
 							bind:value={draft[param.name]}
 							required
 						/>
-						<span class="text-xs bb-subtle"
-							>{m.dashm_param_range({ min: param.min, max: param.max })}</span
-						>
+						{#if draft[param.name] !== undefined && draft[param.name] !== null && (draft[param.name]! < param.min || draft[param.name]! > param.max)}
+							<span class="text-xs text-error"
+								>{m.dashm_param_range({ min: param.min, max: param.max })}</span
+							>
+						{/if}
 					</label>
 				{/each}
 			</div>
@@ -278,6 +288,11 @@
 
 <div class="bb-page">
 	<PageHeader title={m.strat_job()}>
+		{#snippet meta()}
+			{#if jobsStatus === 'ready'}<span class="badge badge-soft badge-sm tabular-nums"
+					>{visibleJobs.length}</span
+				>{/if}
+		{/snippet}
 		<DiagnosticLinks
 			current="strat_job"
 			selection={{
@@ -288,11 +303,7 @@
 		/>
 	</PageHeader>
 
-	<Panel
-		title={m.strat_job()}
-		count={jobsStatus === 'ready' ? visibleJobs.length : undefined}
-		flush
-	>
+	<Panel flush>
 		{#snippet actions()}
 			{#if selectedPair || selectedTimeframe}
 				<span class="badge badge-soft gap-1 wrap-anywhere">
@@ -307,12 +318,13 @@
 				</button>
 			{/if}
 			<select
-				class="select select-sm w-48 max-w-full"
+				class="select select-sm w-56 max-w-full"
 				aria-label={m.strategy()}
+				title={selectedStrategy === 'all' ? m.strategy() : selectedStrategy}
 				value={selectedStrategy}
 				onchange={(event) => selectStrategy(event.currentTarget.value)}
 			>
-				<option value="all">{m.all()} · {m.strategy()}</option>
+				<option value="all">{m.strategy()}: {m.all()}</option>
 				{#each strategyOptions as name (name)}
 					<option value={name}>{name}</option>
 				{/each}
@@ -320,11 +332,7 @@
 		{/snippet}
 
 		{#if jobsStatus === 'loading'}
-			<div class="flex flex-col gap-2.5 px-4 py-4" role="status" aria-label={m.loading()}>
-				<span class="skeleton h-4 w-full"></span><span class="skeleton h-4 w-5/6"></span><span
-					class="skeleton h-4 w-2/3"
-				></span>
-			</div>
+			<Skeleton variant="rows" rows={4} cols={6} />
 		{:else if jobsStatus !== 'ready'}
 			<div class="px-4 py-6"><DiagnosticError state={jobsStatus} /></div>
 		{:else if !groups.length}
@@ -347,7 +355,7 @@
 						<th>{m.timeframe()}</th>
 						<th class="num">{m.price()}</th>
 						<th class="num">{m.order_num()}</th>
-						<th>{m.recent_time()} ({$displayTimezone})</th>
+						<th title={$displayTimezone}>{m.recent_time()}</th>
 						<th>{m.status()}</th>
 						<th>{m.live_job_parameters()}</th>
 						<th class="w-0"><span class="sr-only">{m.actions()}</span></th>
@@ -366,30 +374,44 @@
 								<span class="ml-3 font-normal bb-subtle"
 									>{m.dashm_jobs_count({ num: group.rows.length })}</span
 								>
+								{#if group.rows.filter((row) => controls[jobKey(row)]?.enabled === false).length}
+									<span class="ml-2 font-normal text-warning"
+										>{m.dashm_jobs_paused_count({
+											num: group.rows.filter((row) => controls[jobKey(row)]?.enabled === false)
+												.length
+										})}</span
+									>
+								{/if}
 							</th>
 						</tr>
 						{#each group.rows as item (jobKey(item))}
 							{@const control = controls[jobKey(item)]}
-							<tr>
+							<tr class="group">
 								<td>
 									<div class="font-medium">{item.pair}</div>
-									<DiagnosticLinks
-										current="strat_job"
-										compact
-										targets={['order', 'kline', 'series']}
-										selection={{
-											pair: item.pair,
-											tf: item.tf || undefined,
-											strategy: item.strategy || undefined,
-											sid: undefined,
-											order_id: undefined
-										}}
-									/>
+									<div
+										class="opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 max-md:opacity-100"
+									>
+										<DiagnosticLinks
+											current="strat_job"
+											compact
+											targets={['order', 'kline', 'series']}
+											selection={{
+												pair: item.pair,
+												tf: item.tf || undefined,
+												strategy: item.strategy || undefined,
+												sid: undefined,
+												order_id: undefined
+											}}
+										/>
+									</div>
 								</td>
 								<td class="bb-muted">{item.tf}</td>
-								<td class="num">{item.price}</td>
-								<td class="num">{item.odNum}</td>
-								<td class="whitespace-nowrap">{fmtTime(item.lastBarMS, $displayTimezone)}</td>
+								<td class="num">{fmtNum(item.price, { digits: 8 })}</td>
+								<td class="num">{fmtNum(item.odNum, { digits: 0 })}</td>
+								<td class="whitespace-nowrap">
+									{item.lastBarMS ? fmtTime(item.lastBarMS, $displayTimezone) : '-'}
+								</td>
 								<td>
 									{#if control}
 										<span
@@ -405,9 +427,14 @@
 								</td>
 								<td class="max-w-[22rem]">
 									{#if control?.params.length}
-										<div class="flex flex-wrap gap-x-3 gap-y-0.5 font-mono text-xs bb-muted">
+										<div
+											class="flex max-h-[3.25rem] flex-wrap gap-x-3 gap-y-0.5 overflow-hidden font-mono text-xs bb-muted"
+											title={control.params
+												.map((param) => `${param.name}=${param.value}`)
+												.join('\n')}
+										>
 											{#each control.params as param (param.name)}
-												<span class="wrap-anywhere">{param.name}={param.value}</span>
+												<span class="whitespace-nowrap">{param.name}={param.value}</span>
 											{/each}
 										</div>
 									{:else}
@@ -426,7 +453,9 @@
 											{/if}
 											{#if control.can_toggle}
 												<button
-													class="btn btn-ghost btn-xs"
+													class="btn btn-ghost btn-xs {control.enabled
+														? 'text-warning'
+														: 'text-success'}"
 													disabled={busy}
 													onclick={() => toggleJob(control)}
 												>

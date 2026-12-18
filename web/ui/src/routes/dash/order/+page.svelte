@@ -11,14 +11,28 @@
 	import { getAccApi, postAccApi } from '$lib/netio';
 	import { alerts } from '$lib/stores/alerts';
 	import Modal from '$lib/kline/Modal.svelte';
-	import { fmtTime as formatTime, parseInputTime } from '$lib/dateutil';
+	import { fmtTime as formatTime, parseInputTime, fmtDateStr } from '$lib/dateutil';
 	import { InOutOrderDetail, ExgOrderDetail, ExgPositionDetail } from '$lib/order';
 	import type { InOutOrder, BanExgOrder, Position } from '$lib/order';
 	import TradeSummary from '$lib/order/TradeSummary.svelte';
 	import type { OrderEvent } from '$lib/order/lifecycle';
 	import { fmtAmount, getFirstValid } from '$lib/common';
+	import { fmtPct } from '$lib/format';
 	import Icon from '$lib/Icon.svelte';
-	import { EmptyState, PageHeader, Panel } from '$lib/ui';
+	import {
+		EmptyState,
+		PageHeader,
+		Panel,
+		Kpi,
+		SideTag,
+		EnvBadge,
+		StatusBadge,
+		Trunc,
+		Pagination,
+		Skeleton,
+		DateTimeInput,
+		Disclosure
+	} from '$lib/ui';
 	import { acc } from '$lib/dash/store';
 	import { watchDashboard } from '$lib/dash/events';
 	import DiagnosticLinks from '$lib/dash/DiagnosticLinks.svelte';
@@ -47,6 +61,8 @@
 	let pageSize = $state(15);
 	let limitSize = $state(30);
 	let currentPage = $state(1);
+	// 提交筛选（第 1 页查询）时递增，驱动交易汇总重新加载
+	let summaryRev = $state(0);
 	let showOdDetail = $state(false);
 	let showExOdDetail = $state(false);
 	let showExgPosDetail = $state(false);
@@ -248,6 +264,7 @@
 		} else {
 			data = { symbols: search.symbols || undefined };
 		}
+		if (tabName === 'bot' && page === 1) summaryRev++;
 		await fetchOrders(page, data);
 	}
 
@@ -480,6 +497,34 @@
 		void loadData(1);
 	}
 
+	// 深链带入的毫秒时间戳转成显示时区下的 DateTimeInput 值
+	function deepLinkTime(ms: number) {
+		return fmtDateStr(ms, 'YYYY-MM-DD[T]HH:mm:ss', $displayTimezone);
+	}
+
+	const marginModeLabel = (mode: string | undefined) =>
+		mode === 'cross' || mode === 'crossed'
+			? m.margin_cross()
+			: mode === 'isolated'
+				? m.isolated()
+				: mode || '-';
+	const liqNear = (pos: Position) => {
+		const liq = Number(pos.liquidationPrice);
+		const mark = Number(pos.markPrice);
+		return liq > 0 && mark > 0 && Math.abs(mark - liq) / mark < 0.1;
+	};
+	const posNotional = $derived(
+		exgposList.reduce((sum, pos) => sum + Math.abs(Number(pos.notional) || 0), 0)
+	);
+	const posPnl = $derived(
+		exgposList.reduce((sum, pos) => sum + (Number(pos.unrealizedPnl) || 0), 0)
+	);
+	const topShare = $derived(
+		posNotional > 0
+			? Math.max(...exgposList.map((pos) => Math.abs(Number(pos.notional) || 0))) / posNotional
+			: null
+	);
+
 	function fmtTime(ts: number) {
 		return formatTime(ts, $displayTimezone);
 	}
@@ -494,8 +539,8 @@
 		untrack(() => {
 			search.symbols = context.pair ?? '';
 			search.strategy = context.strategy ?? '';
-			search.startMs = context.start_ms ? String(context.start_ms) : '';
-			search.stopMs = context.end_ms ? String(context.end_ms) : '';
+			search.startMs = context.start_ms ? deepLinkTime(context.start_ms) : '';
+			search.stopMs = context.end_ms ? deepLinkTime(context.end_ms) : '';
 			botQuery = undefined;
 			if ($acc.token && tabName === 'bot') void loadData(1);
 		});
@@ -655,10 +700,13 @@
 {/snippet}
 
 {#snippet skeletonRows()}
-	<div class="flex flex-col gap-2.5 px-4 py-4" role="status" aria-label={m.loading()}>
-		<span class="skeleton h-4 w-full"></span><span class="skeleton h-4 w-5/6"></span><span
-			class="skeleton h-4 w-2/3"
-		></span>
+	<Skeleton variant="rows" rows={4} cols={6} />
+{/snippet}
+
+{#snippet pnlCell(order: InOutOrder)}
+	<div class={trend(order.profit)}>{fmtAmount(order.profit, 4, 2)}</div>
+	<div class="text-xs {trend(order.profit_rate)}">
+		{fmtPct(order.profit_rate, 2, { sign: true })}
 	</div>
 {/snippet}
 
@@ -772,15 +820,19 @@
 				</EmptyState>
 			</Panel>
 		{:else if $acc.env !== 'dry_run'}
-			<p class="flex items-center gap-2 text-sm bb-muted" role="status">
-				<span class="loading loading-spinner loading-xs" aria-hidden="true"></span>{m.loading()}
-			</p>
+			<Skeleton variant="lines" lines={3} />
 		{/if}
 	{/if}
 
 	{#if tabName === 'bot'}
+		<Disclosure variant="panel" open storageKey="order-summary" title={m.order_diagnostics()}>
+			{#key JSON.stringify([$acc.account, $acc.url, summaryRev])}
+				<TradeSummary auto request={loadTradeSummary} />
+			{/key}
+		</Disclosure>
+
 		<Panel title={m.bot_orders()} flush>
-			{#snippet actions()}
+			{#snippet toolbar()}
 				<form
 					class="bb-toolbar"
 					aria-label={m.dashm_order_filters()}
@@ -795,7 +847,7 @@
 						bind:value={search.status}
 						onchange={() => loadData(1)}
 					>
-						<option value="">{m.any_status()}</option>
+						<option value="">{m.status()}: {m.all()}</option>
 						<option value="wait">{m.pos_empty()}</option>
 						<option value="open">{m.pos_opened()}</option>
 						<option value="his">{m.closed()}</option>
@@ -806,7 +858,7 @@
 						bind:value={search.dirt}
 						onchange={() => loadData(1)}
 					>
-						<option value="">{m.any_dirt()}</option>
+						<option value="">{m.side()}: {m.all()}</option>
 						<option value="long">{m.long()}</option>
 						<option value="short">{m.short()}</option>
 					</select>
@@ -824,22 +876,16 @@
 						aria-label={m.symbol()}
 						bind:value={search.symbols}
 					/>
-					<input
-						type="text"
-						class="input input-sm w-40"
-						placeholder="YYYYMMDD"
+					<DateTimeInput
+						class="input-sm w-44"
+						placeholder={m.start_time()}
 						aria-label={m.start_time()}
-						inputmode="numeric"
-						autocomplete="off"
 						bind:value={search.startMs}
 					/>
-					<input
-						type="text"
-						class="input input-sm w-40"
-						placeholder="YYYYMMDD"
+					<DateTimeInput
+						class="input-sm w-44"
+						placeholder={m.end_time()}
 						aria-label={m.end_time()}
-						inputmode="numeric"
-						autocomplete="off"
 						bind:value={search.stopMs}
 					/>
 					<button
@@ -860,10 +906,10 @@
 							<th>{m.pair()}</th>
 							<th>{m.status()}</th>
 							<th class="num sm:hidden">{m.profit()}</th>
-							<th>{m.enter_time()}</th>
+							<th title={$displayTimezone}>{m.enter_time()}</th>
 							<th class="num">{m.enter_price()}</th>
 							<th class="num">{m.amount()}</th>
-							<th>{m.exit_time()}</th>
+							<th title={$displayTimezone}>{m.exit_time()}</th>
 							<th class="num max-sm:hidden">{m.profit()} / {m.profit_rate()}</th>
 							<th class="bb-sticky-end w-0"><span class="sr-only">{m.actions()}</span></th>
 						</tr>
@@ -880,10 +926,12 @@
 										>
 									</div>
 									<div
-										class="max-w-60 truncate text-xs bb-subtle max-sm:max-w-36"
+										class="flex max-w-72 gap-x-1.5 text-xs bb-subtle max-sm:max-w-44"
 										title={`#${order.id} · ${order.timeframe} · ${order.strategy}`}
 									>
-										#{order.id} · {order.timeframe} · {order.strategy}
+										<span class="shrink-0">#{order.id}</span>
+										<span class="shrink-0">{order.timeframe}</span>
+										<span class="min-w-0 truncate">{order.strategy}</span>
 									</div>
 								</td>
 								<td>
@@ -893,12 +941,7 @@
 										>{:else}{order.status}{/if}
 								</td>
 								<!-- 手机宽度下盈亏紧跟状态列，不必横向滚动 -->
-								<td class="num sm:hidden">
-									<div class={trend(order.profit)}>{fmtAmount(order.profit, 4, 2)}</div>
-									<div class="text-xs {trend(order.profit_rate)}">
-										{order.profit_rate == null ? '-' : (order.profit_rate * 100).toFixed(2) + '%'}
-									</div>
-								</td>
+								<td class="num sm:hidden">{@render pnlCell(order)}</td>
 								<td>
 									<div class="whitespace-nowrap">
 										{fmtTime(
@@ -932,12 +975,7 @@
 											{order.exit_tag}
 										</div>{/if}
 								</td>
-								<td class="num max-sm:hidden">
-									<div class={trend(order.profit)}>{fmtAmount(order.profit, 4, 2)}</div>
-									<div class="text-xs {trend(order.profit_rate)}">
-										{order.profit_rate == null ? '-' : (order.profit_rate * 100).toFixed(2) + '%'}
-									</div>
-								</td>
+								<td class="num max-sm:hidden">{@render pnlCell(order)}</td>
 								<td
 									class="bb-sticky-end cursor-default text-right"
 									onclick={(event) => event.stopPropagation()}
@@ -984,51 +1022,30 @@
 				/>
 			{/if}
 
-			<div class="flex flex-wrap items-center gap-2 border-t border-base-300 px-3 py-2">
-				<select
-					class="select select-sm w-32"
-					aria-label={m.page_size()}
-					bind:value={pageSize}
-					onchange={() => loadData(1)}
-				>
-					<option value={10}>10 / {m.page()}</option>
-					<option value={15}>15 / {m.page()}</option>
-					<option value={20}>20 / {m.page()}</option>
-					<option value={30}>30 / {m.page()}</option>
-					<option value={50}>50 / {m.page()}</option>
-				</select>
-				{#if fetching}<span class="loading loading-spinner loading-xs bb-subtle" aria-hidden="true"
-					></span>{/if}
-				<span class="ml-auto text-xs bb-subtle"
-					>{$displayTimezone} · {m.dashm_page_n({ page: currentPage })}</span
-				>
-				<div class="join">
-					<button
-						type="button"
-						class="join-item btn btn-sm"
-						disabled={currentPage === 1}
-						onclick={() => loadData(currentPage - 1)}
-					>
-						{m.prev_page()}
-					</button>
-					<button
-						type="button"
-						class="join-item btn btn-sm"
-						disabled={pageCursors[currentPage] === undefined}
-						onclick={() => loadData(currentPage + 1)}
-					>
-						{m.next_page()}
-					</button>
+			{#snippet footer()}
+				<div class="flex flex-wrap items-center gap-2">
+					<Pagination
+						dense
+						page={currentPage}
+						{pageSize}
+						pageSizes={[10, 15, 20, 30, 50]}
+						nextDisabled={pageCursors[currentPage] === undefined}
+						onpage={(p) => loadData(p)}
+						onsize={(n) => {
+							pageSize = n;
+							void loadData(1);
+						}}
+					/>
+					{#if fetching}<span
+							class="loading loading-spinner loading-xs bb-subtle"
+							aria-hidden="true"
+						></span>{/if}
 				</div>
-			</div>
+			{/snippet}
 		</Panel>
-
-		{#key JSON.stringify([$acc.account, $acc.url, search])}
-			<TradeSummary request={loadTradeSummary} />
-		{/key}
 	{:else if tabName === 'exchange' && $acc.env !== 'dry_run' && privateData === 'ready'}
 		<Panel title={m.exchange_orders()} count={exgodList.length || undefined} flush>
-			{#snippet actions()}
+			{#snippet toolbar()}
 				<form
 					class="bb-toolbar"
 					aria-label={m.dashm_order_filters()}
@@ -1039,7 +1056,7 @@
 				>
 					{#if exFilter}<span class="text-xs text-info">{exFilter}</span>{/if}
 					<select class="select select-sm w-28" aria-label={m.side()} bind:value={search.dirt}>
-						<option value="">{m.any_dirt()}</option>
+						<option value="">{m.side()}: {m.all()}</option>
 						<option value="long">{m.long()}</option>
 						<option value="short">{m.short()}</option>
 					</select>
@@ -1051,20 +1068,20 @@
 						bind:value={search.symbols}
 						required
 					/>
-					<input
-						type="text"
-						class="input input-sm w-40"
-						placeholder="YYYYMMDD"
+					<DateTimeInput
+						class="input-sm w-44"
+						placeholder={m.start_time()}
 						aria-label={m.start_time()}
-						inputmode="numeric"
-						autocomplete="off"
 						bind:value={search.startMs}
 					/>
 					<input
 						type="number"
+						min="1"
+						max="500"
 						class="input input-sm w-24"
 						placeholder={m.limit()}
 						aria-label={m.limit()}
+						title={m.limit()}
 						bind:value={limitSize}
 					/>
 					<button type="submit" class="btn btn-sm" disabled={fetching > 0}>
@@ -1097,17 +1114,20 @@
 					<tbody>
 						{#each exgodList as order, i (i)}
 							<tr class="cursor-pointer" onclick={() => showOrder(i)}>
-								<td class="font-mono text-xs">{order.id}</td>
-								<td class="max-w-56 truncate font-mono text-xs" title={order.clientOrderId}
-									>{order.clientOrderId}</td
-								>
+								<td><Trunc text={order.id} mono max="10rem" /></td>
+								<td><Trunc text={order.clientOrderId} mono max="14rem" /></td>
 								<td class="font-medium whitespace-nowrap">{order.symbol}</td>
 								<td class="whitespace-nowrap">{fmtTime(order.timestamp)}</td>
-								<td>{order.positionSide.toLowerCase() === 'long' ? m.long() : m.short()}</td>
+								<td
+									><SideTag
+										compact
+										side={order.positionSide.toLowerCase() === 'long' ? 'long' : 'short'}
+									/></td
+								>
 								<td>{order.reduceOnly ? m.close_position() : m.open_position()}</td>
 								<td class="num">{fmtAmount(order.average || order.price || null)}</td>
 								<td class="num">{fmtAmount(order.amount)}</td>
-								<td><span class="badge badge-soft badge-sm">{order.status}</span></td>
+								<td><StatusBadge status={order.status} size="xs" /></td>
 								<td
 									class="bb-sticky-end cursor-default text-right"
 									onclick={(event) => event.stopPropagation()}
@@ -1152,6 +1172,12 @@
 			{/snippet}
 
 			{#if exgposList.length}
+				<div class="bb-kpis px-3 pt-3">
+					<Kpi compact label={m.exchange_positions()} value={exgposList.length} />
+					<Kpi compact label={m.notional()} value={fmtAmount(posNotional, 2, 2)} />
+					<Kpi compact label={m.unrealized_pnl()} value={fmtAmount(posPnl, 4, 2)} trend={posPnl} />
+					<Kpi compact label={m.top_symbol_share()} value={fmtPct(topShare, 1)} />
+				</div>
 				<table class="table table-sm">
 					<thead>
 						<tr>
@@ -1164,8 +1190,7 @@
 							<th class="num">{m.notional()}</th>
 							<th class="num">{m.leverage()}</th>
 							<th class="num">{m.unrealized_pnl()}</th>
-							<th>{m.margin_mode()}</th>
-							<th>{m.time()}</th>
+							<th title={$displayTimezone}>{m.margin_mode()} / {m.time()}</th>
 							<th class="bb-sticky-end w-0"><span class="sr-only">{m.actions()}</span></th>
 						</tr>
 					</thead>
@@ -1173,16 +1198,24 @@
 						{#each exgposList as pos, i (i)}
 							<tr class="cursor-pointer" onclick={() => showOrder(i)}>
 								<td class="font-medium whitespace-nowrap">{pos.symbol}</td>
-								<td>{pos.side === 'long' ? m.long() : m.short()}</td>
+								<td><SideTag compact side={pos.side === 'long' ? 'long' : 'short'} /></td>
 								<td class="num">{fmtAmount(pos.contracts)}</td>
 								<td class="num">{fmtAmount(pos.entryPrice)}</td>
 								<td class="num">{fmtAmount(pos.markPrice)}</td>
-								<td class="num">{fmtAmount(pos.liquidationPrice || null)}</td>
+								<td
+									class="num"
+									class:text-warning={liqNear(pos)}
+									title={liqNear(pos) ? m.liq_price_near() : undefined}
+								>
+									{fmtAmount(pos.liquidationPrice || null)}
+								</td>
 								<td class="num">{fmtAmount(pos.notional, 2, 2)}</td>
 								<td class="num">{leverageText(pos.leverage) || '-'}</td>
 								<td class="num {trend(pos.unrealizedPnl)}">{fmtAmount(pos.unrealizedPnl, 4, 2)}</td>
-								<td>{pos.marginMode}</td>
-								<td class="whitespace-nowrap">{fmtTime(pos.timestamp)}</td>
+								<td class="whitespace-nowrap">
+									{marginModeLabel(pos.marginMode)}
+									<div class="text-xs bb-subtle">{fmtTime(pos.timestamp)}</div>
+								</td>
 								<td
 									class="bb-sticky-end cursor-default text-right"
 									onclick={(event) => event.stopPropagation()}
@@ -1265,22 +1298,14 @@
 			<dt>{m.live_account()}</dt>
 			<dd>
 				<span class="font-medium">{$acc.account}</span>
-				{#if $acc.env}
-					<span class="badge badge-soft badge-sm ml-1 {$acc.env === 'dry_run' ? '' : 'badge-error'}"
-						>{$acc.env === 'dry_run'
-							? m.env_dry_run()
-							: $acc.env === 'test'
-								? m.env_test()
-								: m.env_prod()}</span
-					>
-				{/if}
+				{#if $acc.env}<EnvBadge env={$acc.env} compact />{/if}
 			</dd>
 			<dt>{m.strat_job()}</dt>
 			<dd>{entryJob.pair} · {entryJob.tf} · {entryJob.strategy}</dd>
 			<dt>{m.side()}</dt>
-			<dd>{entrySide === 'long' ? m.long() : m.short()}</dd>
+			<dd><SideTag side={entrySide === 'long' ? 'long' : 'short'} /></dd>
 			<dt>{m.enter_cost()}</dt>
-			<dd>{entryCost} {getQuoteCode(entryJob.pair)}</dd>
+			<dd>{fmtAmount(entryCost ?? null)} {getQuoteCode(entryJob.pair) || '-'}</dd>
 			<dt>{m.order_type()}</dt>
 			<dd>{entryType === 'limit' ? `${m.limit_order()} · ${entryLimit}` : m.market_order()}</dd>
 			{#if entryStopLoss}
@@ -1393,12 +1418,11 @@
 				<dt>{m.hold_pos()}</dt>
 				<dd>{closeExgPos.initAmount}</dd>
 			</dl>
-			<input id="symbol" type="hidden" value={closeExgPos.symbol} />
 
-			<label class="flex flex-col gap-1 text-sm" for="amount">
+			<label class="flex flex-col gap-1 text-sm" for="close-amount">
 				<span class="bb-muted">{m.close_amount()}</span>
 				<input
-					id="amount"
+					id="close-amount"
 					type="number"
 					class="input input-sm w-full"
 					bind:value={closeExgPos.amount}
@@ -1406,16 +1430,18 @@
 				/>
 			</label>
 
-			<label class="flex flex-col gap-1 text-sm" for="percent">
-				<span class="bb-muted tabular-nums">{closeExgPos.percent}%</span>
+			<label class="flex flex-col gap-1 text-sm" for="close-percent">
+				<span class="bb-muted"
+					>{m.close_ratio()} <span class="tabular-nums">{closeExgPos.percent}%</span></span
+				>
 				<input
-					id="percent"
+					id="close-percent"
 					type="range"
 					min="0"
 					max="100"
 					class="range range-primary range-sm w-full"
 					bind:value={closeExgPos.percent}
-					onchange={() => onPosAmountChg(closeExgPos.percent)}
+					oninput={() => onPosAmountChg(closeExgPos.percent)}
 				/>
 			</label>
 
@@ -1444,10 +1470,10 @@
 			</fieldset>
 
 			{#if closeExgPos.orderType === 'limit'}
-				<label class="flex flex-col gap-1 text-sm" for="limitPrice">
+				<label class="flex flex-col gap-1 text-sm" for="close-limit-price">
 					<span class="bb-muted">{m.price()}</span>
 					<input
-						id="limitPrice"
+						id="close-limit-price"
 						type="number"
 						class="input input-sm w-full"
 						bind:value={closeExgPos.price}
@@ -1494,18 +1520,7 @@
 				<dt>{m.live_account()}</dt>
 				<dd>
 					<strong>{closeReview.account.account}</strong>
-					{#if closeReview.account.env}
-						<span
-							class="badge badge-soft badge-sm ml-1 {closeReview.account.env === 'dry_run'
-								? ''
-								: 'badge-error'}"
-							>{closeReview.account.env === 'dry_run'
-								? m.env_dry_run()
-								: closeReview.account.env === 'test'
-									? m.env_test()
-									: m.env_prod()}</span
-						>
-					{/if}
+					{#if closeReview.account.env}<EnvBadge env={closeReview.account.env} compact />{/if}
 				</dd>
 				{#if (target.source === 'bot' && target.orderId === 'all') || (target.source === 'position' && target.symbol === 'all')}
 					<dt>{m.dashm_close_scope()}</dt>
@@ -1553,7 +1568,7 @@
 										{#if row.order_id}<span class="bb-subtle font-normal">#{row.order_id}</span
 											>{/if}
 									</th>
-									<td>{row.side === 'short' ? m.short() : m.long()}</td>
+									<td><SideTag compact side={row.side === 'short' ? 'short' : 'long'} /></td>
 									<td class="num">{fmtAmount(row.quantity)}</td>
 									<td class="num">{fmtAmount(row.notional, 2, 2)}</td>
 									<td class="num {trend(row.pnl)}">{fmtAmount(row.pnl, 4, 2)}</td>

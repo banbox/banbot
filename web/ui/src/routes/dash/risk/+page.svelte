@@ -4,22 +4,28 @@
 	import { localizeHref } from '$lib/paraglide/runtime';
 	import { displayTimezone } from '$lib/stores/timezone';
 	import { fmtTime } from '$lib/dateutil';
-	import { fmtAmount } from '$lib/common';
+	import { fmtAmount, toFinite } from '$lib/common';
 	import { getRiskSummary, watchDashboard, type RiskSummary } from '$lib/dash/events';
-	import { PageHeader, Panel, EmptyState, Kpi } from '$lib/ui';
+	import { PageHeader, Panel, EmptyState, Kpi, SideTag, Skeleton } from '$lib/ui';
 
 	let risk = $state<RiskSummary | null>(null);
 	let loaded = $state(false);
 	const percent = (value: number | null) =>
 		value === null ? '-' : `${fmtAmount(value * 100, 2)}%`;
-	// 名义金额未知的持仓排在前面，其余保持后端顺序
+	// 名义金额未知的持仓排在前面，其余按名义金额倒序
 	const positions = $derived(
 		risk?.positions
-			? [...risk.positions].sort(
-					(a, b) => Number(a.notional !== null) - Number(b.notional !== null)
-				)
+			? [...risk.positions].sort((a, b) => {
+					if (a.notional === null || b.notional === null)
+						return Number(a.notional !== null) - Number(b.notional !== null);
+					return (toFinite(b.notional) ?? 0) - (toFinite(a.notional) ?? 0);
+				})
 			: null
 	);
+	const totalNotional = $derived(
+		positions?.reduce((sum, position) => sum + (toFinite(position.notional) ?? 0), 0) ?? 0
+	);
+	const ddTone = (value: number | null) => (value !== null && value > 0 ? 'danger' : 'neutral');
 	const unknownPositions = $derived(
 		positions?.filter((position) => position.notional === null).length ?? 0
 	);
@@ -94,15 +100,25 @@
 				value={fmtAmount(risk.margin_used)}
 				sub={risk.margin_used === null ? undefined : risk.currency}
 			/>
-			<Kpi label={m.exec_daily_drawdown()} value={percent(risk.daily_drawdown)} />
-			<Kpi label={m.exec_account_drawdown()} value={percent(risk.account_drawdown)} />
+			<Kpi
+				label={m.exec_daily_drawdown()}
+				value={percent(risk.daily_drawdown)}
+				tone={ddTone(risk.daily_drawdown)}
+				hint={m.exec_drawdown_hint()}
+			/>
+			<Kpi
+				label={m.exec_account_drawdown()}
+				value={percent(risk.account_drawdown)}
+				tone={ddTone(risk.account_drawdown)}
+				hint={m.exec_drawdown_hint()}
+			/>
 		</div>
 
 		<Panel title={m.exec_exposure_by_instrument()} count={positions?.length} flush>
 			{#snippet actions()}
 				{#if unknownPositions}
 					<span class="badge badge-soft badge-warning badge-sm"
-						>{m.exec_notional()} {m.live_unknown()} {unknownPositions}</span
+						>{m.exec_unknown_notional_count({ count: unknownPositions })}</span
 					>
 				{/if}
 			{/snippet}
@@ -113,19 +129,33 @@
 							><tr
 								><th>{m.exec_instrument()}</th><th>{m.direction()}</th><th class="num"
 									>{m.exec_notional()} ({risk.currency})</th
-								></tr
+								><th class="w-48">{m.exec_exposure_share()}</th></tr
 							></thead
 						>
 						<tbody>
 							{#each positions as position (position.instrument + ':' + position.direction)}
 								<tr>
 									<td class="whitespace-nowrap">{position.instrument}</td>
-									<td>{position.direction === 'long' ? m.long() : m.short()}</td>
+									<td><SideTag compact side={position.direction} /></td>
 									<td class="num">
 										{#if position.notional === null}
 											<span class="badge badge-soft badge-warning badge-sm">{m.live_unknown()}</span
 											>
 										{:else}{fmtAmount(position.notional)}{/if}
+									</td>
+									<td>
+										{#if position.notional !== null && totalNotional > 0}
+											<div class="flex items-center gap-2">
+												<progress
+													class="progress progress-primary w-24"
+													value={toFinite(position.notional) ?? 0}
+													max={totalNotional}
+												></progress>
+												<span class="bb-muted text-xs tabular-nums"
+													>{percent((toFinite(position.notional) ?? 0) / totalNotional)}</span
+												>
+											</div>
+										{:else}<span class="bb-muted">-</span>{/if}
 									</td>
 								</tr>
 							{/each}
@@ -145,12 +175,6 @@
 			description={m.dash_status_unavailable_hint()}
 		/>
 	{:else}
-		<div class="bb-kpis" role="status" aria-label={m.loading()}>
-			{#each { length: 5 }, i (i)}
-				<div class="bb-kpi">
-					<span class="skeleton h-3 w-20"></span><span class="skeleton mt-1.5 h-6 w-28"></span>
-				</div>
-			{/each}
-		</div>
+		<Skeleton variant="kpis" count={5} />
 	{/if}
 </div>

@@ -3,14 +3,19 @@
 	import { displayTimezone } from '$lib/stores/timezone';
 	import * as m from '$lib/paraglide/messages';
 	import Icon from '$lib/Icon.svelte';
+	import { onMount } from 'svelte';
+	import { fmtNum } from '$lib/format';
 
 	interface Summary {
 		drawdowns: { peak_ms: number; trough_ms: number; recovery_ms: number; depth: number }[] | null;
 		holding_duration: { from_ms: number; to_ms: number; count: number }[];
 	}
 	let {
-		request
+		request,
+		auto = false
 	}: {
+		/** 挂载后自动加载一次（默认需手动点击） */
+		auto?: boolean;
 		// A bare summary (live) or one wrapped in `data` (backtest reports).
 		request: () => Promise<{ code: number; msg?: string; data?: Summary } & Partial<Summary>>;
 	} = $props();
@@ -37,6 +42,10 @@
 		}
 	}
 
+	onMount(() => {
+		if (auto) void load();
+	});
+
 	function date(ms: number, tz: string) {
 		return ms ? fmtDateStr(ms, 'YYYY-MM-DD HH:mm:ss', tz) : '-';
 	}
@@ -54,8 +63,9 @@
 
 <div>
 	<button class="btn btn-sm" type="button" disabled={loading} onclick={load}>
-		<Icon name="chart-bar" class="size-4" />
-		{loading ? m.loading() : m.order_diagnostics()}
+		{#if loading}<span class="loading loading-spinner loading-xs" aria-hidden="true"
+			></span>{:else}<Icon name={auto ? 'refresh' : 'chart-bar'} class="size-4" />{/if}
+		{loading ? m.loading() : auto ? m.refresh() : m.order_diagnostics()}
 	</button>
 	{#if error}<p class="mt-2 text-xs text-error" role="alert">{error}</p>{/if}
 	{#if data}
@@ -77,7 +87,7 @@
 								<tr>
 									<td>{date(row.peak_ms, $displayTimezone)}</td>
 									<td>{date(row.trough_ms, $displayTimezone)}</td>
-									<td class="num">{row.depth.toPrecision(6)}</td>
+									<td class="num down">-{fmtNum(row.depth, { digits: 4 })}</td>
 									<td>{date(row.recovery_ms, $displayTimezone)}</td>
 									<td>{row.recovery_ms ? duration(row.recovery_ms - row.trough_ms) : '-'}</td>
 								</tr>

@@ -5,8 +5,9 @@
 	import { fmtAmount } from '$lib/common';
 	import * as m from '$lib/paraglide/messages';
 	import type { BanExgOrder } from '$lib/order/types';
-	import Icon from '$lib/Icon.svelte';
-	import { alerts } from '$lib/stores/alerts';
+	import { SideTag, StatusBadge, Trunc } from '$lib/ui';
+	import { fmtPct } from '$lib/format';
+	import Copyable from './Copyable.svelte';
 	import DetailDrawer from './DetailDrawer.svelte';
 
 	let {
@@ -24,39 +25,7 @@
 	let currentOrder = $derived<BanExgOrder | null>(order ?? null);
 
 	// 交易所订单状态对应的徽标色
-	function statusBadge(status: string): string {
-		switch ((status ?? '').toLowerCase()) {
-			case 'closed':
-				return 'badge-success';
-			case 'canceled':
-				return 'badge-neutral';
-			case 'open':
-				return 'badge-info';
-			default:
-				return '';
-		}
-	}
-
-	// 复制内容到剪贴板
-	function copyToClipboard(text: string): void {
-		void navigator.clipboard.writeText(text).then(() => alerts.success(m.copied()));
-	}
 </script>
-
-{#snippet copyable(value: string | undefined | null)}
-	{#if value}
-		<span class="inline-flex max-w-full items-center gap-1">
-			<span class="min-w-0 font-mono wrap-anywhere">{value}</span>
-			<button
-				type="button"
-				class="btn btn-ghost btn-xs btn-square shrink-0"
-				title={m.copy_id()}
-				aria-label={m.copy_id()}
-				onclick={() => copyToClipboard(value)}><Icon name="doc-copy" class="size-3.5" /></button
-			>
-		</span>
-	{:else}-{/if}
-{/snippet}
 
 <DetailDrawer
 	title={m.order_details()}
@@ -67,11 +36,9 @@
 	{#snippet meta()}
 		{#if currentOrder}
 			<span class="font-medium wrap-anywhere">{currentOrder.symbol}</span>
-			<span class="badge badge-soft badge-sm">{currentOrder.side}</span>
+			<SideTag side={currentOrder.side} />
 			<span class="bb-muted">{currentOrder.type}</span>
-			<span class="badge badge-soft badge-sm {statusBadge(currentOrder.status)}"
-				>{currentOrder.status}</span
-			>
+			<StatusBadge status={currentOrder.status} />
 		{/if}
 	{/snippet}
 	{#if currentOrder}
@@ -80,9 +47,9 @@
 			<div class="bb-dl-cols">
 				<dl class="bb-dl">
 					<dt>{m.order_id()}</dt>
-					<dd>{@render copyable(currentOrder.id)}</dd>
+					<dd><Copyable value={currentOrder.id} /></dd>
 					<dt>{m.client_order_id()}</dt>
-					<dd>{@render copyable(currentOrder.clientOrderId)}</dd>
+					<dd><Copyable value={currentOrder.clientOrderId} /></dd>
 					<dt>{m.time_in_force()}</dt>
 					<dd>{currentOrder.timeInForce || '-'}</dd>
 				</dl>
@@ -163,7 +130,7 @@
 					</dl>
 					<dl class="bb-dl">
 						<dt>{m.fee_rate()}</dt>
-						<dd>{fmtAmount(currentOrder.fee.rate)}</dd>
+						<dd>{fmtPct(currentOrder.fee.rate, 4)}</dd>
 						<dt>{m.is_maker()}</dt>
 						<dd>{currentOrder.fee.isMaker ? m.yes() : m.no()}</dd>
 					</dl>
@@ -194,11 +161,11 @@
 						<tbody>
 							{#each currentOrder.trades as trade, _i (_i)}
 								<tr>
-									<td class="font-mono">{trade.id}</td>
+									<td><Trunc text={String(trade.id)} mono max="7rem" /></td>
 									<td class="whitespace-nowrap"
 										>{fmtTime(trade.timestamp, $displayTimezone, true)}</td
 									>
-									<td>{trade.side}</td>
+									<td><SideTag compact side={trade.side} /></td>
 									<td class="num">{fmtAmount(trade.price)}</td>
 									<td class="num">{fmtAmount(trade.amount)}</td>
 									<td class="num">{fmtAmount(trade.cost)}</td>

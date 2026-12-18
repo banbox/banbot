@@ -17,8 +17,19 @@
 	import { site } from '$lib/stores/site';
 	import FactorPositions from '$lib/dash/FactorPositions.svelte';
 	import { readBotVersion } from './bot-version';
-	import { localizeHref } from '$lib/paraglide/runtime';
-	import { PageHeader, Panel, EmptyState, Kpi } from '$lib/ui';
+	import { localizeHref, getLocale } from '$lib/paraglide/runtime';
+	import {
+		PageHeader,
+		Panel,
+		EmptyState,
+		Kpi,
+		EnvBadge,
+		SideTag,
+		StatusBadge,
+		Skeleton,
+		Trunc,
+		Tip
+	} from '$lib/ui';
 
 	type EvidenceState = 'ready' | 'missing' | 'disabled' | 'offline';
 	type ShutdownEvidence = { state: EvidenceState; runs?: LifecycleScope };
@@ -80,8 +91,10 @@
 	};
 	const amount = (value: number | null) => fmtAmount(value);
 	const date = (value?: number) => (value && value > 0 ? fmtTime(value, $displayTimezone) : '-');
-	const seconds = new Intl.NumberFormat(undefined, { style: 'unit', unit: 'second' });
-	const percent = new Intl.NumberFormat(undefined, { style: 'percent', maximumFractionDigits: 2 });
+	const seconds = $derived(new Intl.NumberFormat(getLocale(), { style: 'unit', unit: 'second' }));
+	const percent = $derived(
+		new Intl.NumberFormat(getLocale(), { style: 'percent', maximumFractionDigits: 2 })
+	);
 	const evidence = {
 		ready: m.u6_hub_ready,
 		missing: m.u6_hub_missing,
@@ -246,13 +259,12 @@
 <div class="bb-page">
 	<PageHeader
 		title={m.exec_title()}
-		description={status?.mode === 'hub' ? m.exec_hub_credentials() : undefined}
+		hint={status?.mode === 'hub' ? m.exec_hub_credentials() : undefined}
 	>
 		{#snippet meta()}
 			{#if status}
 				<span class="badge badge-soft badge-sm">{modes[status.mode]()}</span>
-				{#if status.environment}<span class="badge badge-soft badge-sm">{status.environment}</span
-					>{/if}
+				{#if status.environment}<EnvBadge env={status.environment} />{/if}
 				{#if status.risk_frozen}<span class="badge badge-soft badge-error badge-sm"
 						>{m.exec_risk_frozen()}</span
 					>{/if}
@@ -271,6 +283,16 @@
 		{@const connection = status.health.connection.state}
 		{@const reconciliation = status.health.reconciliation.state}
 		<div class="bb-kpis">
+			<Kpi label={m.exec_equity()} sub={status.currency || undefined}>
+				<span class="whitespace-nowrap" title={amount(status.equity)}
+					>{fmtAmount(status.equity, 2, 2)}</span
+				>
+			</Kpi>
+			<Kpi label={m.exec_available()} sub={status.currency || undefined}>
+				<span class="whitespace-nowrap" title={amount(status.available)}
+					>{fmtAmount(status.available, 2, 2)}</span
+				>
+			</Kpi>
 			<Kpi compact label={m.live_execution_connection()}>
 				<span class={signalText(connection)}>{health[connection]()}</span>
 			</Kpi>
@@ -295,17 +317,6 @@
 							: m.exec_clear()}</span
 				>
 			</Kpi>
-			<!-- 指标格里按两位小数整体不换行，完整精度放在 title -->
-			<Kpi label={m.exec_equity()} sub={status.currency || undefined}>
-				<span class="whitespace-nowrap" title={amount(status.equity)}
-					>{fmtAmount(status.equity, 2, 2)}</span
-				>
-			</Kpi>
-			<Kpi label={m.exec_available()} sub={status.currency || undefined}>
-				<span class="whitespace-nowrap" title={amount(status.available)}
-					>{fmtAmount(status.available, 2, 2)}</span
-				>
-			</Kpi>
 		</div>
 	{/if}
 
@@ -323,7 +334,12 @@
 								>{/if}
 						</dd>
 						<dt>{m.u6_hub_account()}</dt>
-						<dd>{$acc.account}</dd>
+						<dd>
+							{$acc.account}{#if status?.environment}{SPACE}<EnvBadge
+									env={status.environment}
+									compact
+								/>{/if}
+						</dd>
 						{#if $acc.token}
 							<dt>{m.version()}</dt>
 							<dd aria-live="polite">
@@ -331,12 +347,6 @@
 							</dd>
 						{/if}
 						{#if status}
-							<dt>{m.exec_mode()}</dt>
-							<dd>{modes[status.mode]()}</dd>
-							{#if status.environment}<dt>{m.exec_environment()}</dt>
-								<dd>{status.environment}</dd>{/if}
-							{#if status.currency}<dt>{m.exec_currency()}</dt>
-								<dd>{status.currency}</dd>{/if}
 							<dt>{m.exec_sender_pid()}</dt>
 							<dd>{status.sender_pid ?? '-'}</dd>
 						{/if}
@@ -376,8 +386,11 @@
 							{/if}
 						</dl>
 						{#if diagnostic.backlog && (status.risk_frozen || status.health.reconciliation.state === 'stalled')}
-							<p class="mt-3 border-t border-base-300 pt-3 text-[0.8125rem] text-warning">
-								{m.u6_hub_mismatch_cause_missing()}
+							<p
+								class="mt-3 flex items-center gap-1.5 border-t border-base-300 pt-3 text-[0.8125rem] text-warning"
+							>
+								{m.unknown_cause_short()}
+								<Tip text={m.u6_hub_mismatch_cause_missing()} />
 							</p>
 						{/if}
 					{:else}
@@ -389,82 +402,85 @@
 	{/if}
 
 	{#if status}
-		<Panel title={m.exec_pending_orders()} count={orders?.length} flush>
-			{#snippet actions()}
-				{#if uncertainOrders}
-					<span class="badge badge-soft badge-warning badge-sm"
-						>{m.exec_unconfirmed()} {uncertainOrders}</span
-					>
+		<div class="grid items-start gap-4 lg:grid-cols-2">
+			<Panel title={m.exec_pending_orders()} count={orders?.length} flush>
+				{#snippet actions()}
+					{#if uncertainOrders}
+						<span class="badge badge-soft badge-warning badge-sm"
+							>{m.exec_unconfirmed()} {uncertainOrders}</span
+						>
+					{/if}
+				{/snippet}
+				{#if orders?.length}
+					<div class="bb-scroll-x max-h-[60vh] overflow-auto">
+						<table class="table table-sm table-pin-rows">
+							<thead
+								><tr
+									><th>{m.col_id()}</th><th>{m.exec_instrument()}</th><th>{m.direction()}</th><th
+										>{m.status()}</th
+									><th class="num">{m.exec_filled_steps()}</th></tr
+								></thead
+							>
+							<tbody>
+								{#each orders as order (order.id)}
+									<tr>
+										<td><Trunc text={order.id} mono max="14rem" /></td>
+										<td class="whitespace-nowrap">{order.instrument}</td>
+										<td><SideTag side={order.side} compact /></td>
+										<td>
+											<span class="flex flex-wrap items-center gap-1.5">
+												<StatusBadge status={order.state} size="xs" />
+												{#if order.uncertain}<span
+														class="badge badge-soft badge-warning badge-sm whitespace-nowrap"
+														>{m.exec_unconfirmed()}</span
+													>{/if}
+											</span>
+										</td>
+										<td class="num">{order.filled} / {order.steps}</td>
+									</tr>
+								{/each}
+							</tbody>
+						</table>
+					</div>
+				{:else if orders}
+					<EmptyState title={m.exec_empty()} description={m.dash_exec_orders_empty()} />
+				{:else}
+					<EmptyState title={m.exec_unavailable()} description={m.dash_status_unavailable_hint()} />
 				{/if}
-			{/snippet}
-			{#if orders?.length}
-				<div class="bb-scroll-x max-h-[60vh] overflow-auto">
-					<table class="table table-sm table-pin-rows">
-						<thead
-							><tr
-								><th>ID</th><th>{m.exec_instrument()}</th><th>{m.direction()}</th><th
-									>{m.status()}</th
-								><th class="num">{m.exec_filled_steps()}</th></tr
-							></thead
-						>
-						<tbody>
-							{#each orders as order (order.id)}
-								<tr>
-									<td class="max-w-64 wrap-anywhere">{order.id}</td>
-									<td class="whitespace-nowrap">{order.instrument}</td>
-									<td>{order.side}</td>
-									<td>
-										<span class="flex flex-wrap items-center gap-1.5">
-											{order.state}
-											{#if order.uncertain}<span
-													class="badge badge-soft badge-warning badge-sm whitespace-nowrap"
-													>{m.exec_unconfirmed()}</span
-												>{/if}
-										</span>
-									</td>
-									<td class="num">{order.filled} / {order.steps}</td>
-								</tr>
-							{/each}
-						</tbody>
-					</table>
-				</div>
-			{:else if orders}
-				<EmptyState title={m.exec_empty()} description={m.dash_exec_orders_empty()} />
-			{:else}
-				<EmptyState title={m.exec_unavailable()} description={m.dash_status_unavailable_hint()} />
-			{/if}
-		</Panel>
+			</Panel>
 
-		<Panel title={m.exec_lots()} count={status.lots?.length} flush>
-			{#if status.lots?.length}
-				<div class="bb-scroll-x max-h-[60vh] overflow-auto">
-					<table class="table table-sm table-pin-rows">
-						<thead
-							><tr
-								><th>ID</th><th>{m.exec_strategy()}</th><th>{m.exec_instrument()}</th><th
-									class="num">{m.exec_steps()}</th
-								><th class="num">{m.exec_cost_basis()}</th></tr
-							></thead
-						>
-						<tbody>
-							{#each status.lots as lot (JSON.stringify([lot.strategy, lot.instrument, lot.id]))}
-								<tr>
-									<td class="max-w-64 wrap-anywhere">{lot.id}</td>
-									<td class="max-w-64 wrap-anywhere">{lot.strategy}</td>
-									<td class="whitespace-nowrap">{lot.instrument}</td>
-									<td class="num">{lot.steps}</td>
-									<td class="num">{fmtAmount(lot.cost, 8, 2)}</td>
-								</tr>
-							{/each}
-						</tbody>
-					</table>
-				</div>
-			{:else if status.lots}
-				<EmptyState title={m.exec_empty()} description={m.dash_exec_lots_empty()} />
-			{:else}
-				<EmptyState title={m.exec_unavailable()} description={m.dash_status_unavailable_hint()} />
-			{/if}
-		</Panel>
+			<Panel title={m.exec_lots()} count={status.lots?.length} flush>
+				{#if status.lots?.length}
+					<div class="bb-scroll-x max-h-[60vh] overflow-auto">
+						<table class="table table-sm table-pin-rows">
+							<thead
+								><tr
+									><th>{m.col_id()}</th><th>{m.exec_strategy()}</th><th>{m.exec_instrument()}</th
+									><th class="num">{m.exec_steps()}</th><th class="num"
+										>{m.exec_cost_basis()}{status.currency ? ` (${status.currency})` : ''}</th
+									></tr
+								></thead
+							>
+							<tbody>
+								{#each status.lots as lot (JSON.stringify([lot.strategy, lot.instrument, lot.id]))}
+									<tr>
+										<td><Trunc text={lot.id} mono max="12rem" /></td>
+										<td><Trunc text={lot.strategy} max="14rem" /></td>
+										<td class="whitespace-nowrap">{lot.instrument}</td>
+										<td class="num">{lot.steps}</td>
+										<td class="num">{fmtAmount(lot.cost, 8, 2)}</td>
+									</tr>
+								{/each}
+							</tbody>
+						</table>
+					</div>
+				{:else if status.lots}
+					<EmptyState title={m.exec_empty()} description={m.dash_exec_lots_empty()} />
+				{:else}
+					<EmptyState title={m.exec_unavailable()} description={m.dash_status_unavailable_hint()} />
+				{/if}
+			</Panel>
+		</div>
 
 		{#if status.factor_targets}
 			<Panel
@@ -482,40 +498,42 @@
 			</Panel>
 		{/if}
 
-		{#if status.mode !== 'legacy'}
-			<Panel title={m.exec_last_loss_stop()}>
-				{#if status.last_loss_stop}
-					{@const trip = status.last_loss_stop}
-					<dl class="bb-dl">
-						<dt>{m.exec_loss_stop_at()}</dt>
-						<dd>{date(trip.tripped_at_ms)}</dd>
-						<dt>{m.exec_entry_until()}</dt>
-						<dd>{date(trip.paused_until_ms)}</dd>
-						<dt>{m.exec_loss_stop_window()}</dt>
-						<dd>{seconds.format(trip.window_ms / 1000)}</dd>
-						<dt>{m.exec_loss_stop_rate()}</dt>
-						<dd>{percent.format(Number(trip.loss_rate))}</dd>
-					</dl>
+		<div class="grid items-start gap-4 xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+			{#if status.mode !== 'legacy'}
+				<Panel title={m.exec_last_loss_stop()}>
+					{#if status.last_loss_stop}
+						{@const trip = status.last_loss_stop}
+						<dl class="bb-dl">
+							<dt>{m.exec_loss_stop_at()}</dt>
+							<dd>{date(trip.tripped_at_ms)}</dd>
+							<dt>{m.exec_entry_until()}</dt>
+							<dd>{date(trip.paused_until_ms)}</dd>
+							<dt>{m.exec_loss_stop_window()}</dt>
+							<dd>{seconds.format(trip.window_ms / 1000)}</dd>
+							<dt>{m.exec_loss_stop_rate()}</dt>
+							<dd>{percent.format(Number(trip.loss_rate))}</dd>
+						</dl>
+					{:else}
+						<p class="text-[0.8125rem] bb-muted">
+							{status.diagnostics && status.diagnostics.account_status !== 'ready'
+								? evidence[status.diagnostics.account_status]()
+								: m.exec_loss_stop_unavailable()}
+						</p>
+					{/if}
+				</Panel>
+			{/if}
+
+			<Panel title={m.lifecycle_title()}>
+				{#if status.diagnostics}
+					{@render shutdownScope(m.lifecycle_robot(), status.diagnostics.robot, true)}
+					{#if status.mode === 'hub'}
+						{@render shutdownScope(m.lifecycle_owner(), status.diagnostics.owner, false)}
+					{/if}
 				{:else}
-					<p class="text-[0.8125rem] bb-muted">
-						{status.diagnostics && status.diagnostics.account_status !== 'ready'
-							? evidence[status.diagnostics.account_status]()
-							: m.exec_loss_stop_unavailable()}
-					</p>
+					<p class="text-[0.8125rem] bb-muted">{m.u6_hub_missing()}</p>
 				{/if}
 			</Panel>
-		{/if}
-
-		<Panel title={m.lifecycle_title()}>
-			{#if status.diagnostics}
-				{@render shutdownScope(m.lifecycle_robot(), status.diagnostics.robot, true)}
-				{#if status.mode === 'hub'}
-					{@render shutdownScope(m.lifecycle_owner(), status.diagnostics.owner, false)}
-				{/if}
-			{:else}
-				<p class="text-[0.8125rem] bb-muted">{m.u6_hub_missing()}</p>
-			{/if}
-		</Panel>
+		</div>
 	{:else if current || !$acc.account || !$acc.token}
 		<EmptyState
 			tone={current ? 'error' : 'neutral'}
@@ -529,12 +547,6 @@
 			{#if !current}<a class="btn btn-sm" href={localizeHref('/dash')}>{m.bot_list()}</a>{/if}
 		</EmptyState>
 	{:else}
-		<div class="bb-kpis" role="status" aria-label={m.loading()}>
-			{#each { length: 6 }, i (i)}
-				<div class="bb-kpi">
-					<span class="skeleton h-3 w-20"></span><span class="skeleton mt-1.5 h-6 w-28"></span>
-				</div>
-			{/each}
-		</div>
+		<Skeleton variant="kpis" count={6} />
 	{/if}
 </div>
