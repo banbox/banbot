@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"github.com/banbox/banbot/cli/cmdkit"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -95,6 +96,13 @@ func runValidateLive(t *testing.T, yaml string, skip bool) *ValidateConfigResult
 }
 
 func TestValidateConfigLiveGolden(t *testing.T) {
+	// the report reads the data directory (BanDataDir): pin it to an empty one with an execution/ folder so the
+	// golden does not depend on the host environment
+	dataDir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dataDir, "execution"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("BanDataDir", dataDir)
 	got := make(map[string]*ValidateConfigResult)
 	for _, tc := range liveSamples {
 		got[tc.name] = runValidateLive(t, tc.yaml, tc.skip)

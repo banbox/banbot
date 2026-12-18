@@ -66,37 +66,43 @@ func BackendMissingError(port uint16) *errs.Error {
 			"or point database.url at a running server, or set database.db_type: timescale and run TimescaleDB", port)
 }
 
-// qdbPaths returns the QuestDB binary path and data directory if QuestDB is
-// installed, or ("", "") otherwise.
+// qdbPaths returns the QuestDB binary path (empty when QuestDB is not installed) and the data directory below
+// runDataDir, which does not depend on whether QuestDB is installed.
 func qdbPaths(runDataDir string) (bin string, dataDir string) {
 	dataDir = filepath.Join(runDataDir, "qdbdata")
+	bin = qdbBinPath()
+	return bin, dataDir
+}
+
+// qdbBinPath finds the installed QuestDB launcher of this OS, or "" when there is none.
+func qdbBinPath() string {
 	switch runtime.GOOS {
 	case "darwin":
 		// Homebrew
 		if p, err := exec.LookPath("questdb"); err == nil {
-			return p, dataDir
+			return p
 		}
 		// Check user dir fallback.
 		sh := filepath.Join(qdbUserDir(), "bin", "questdb.sh")
 		if _, err := os.Stat(sh); err == nil {
-			return sh, dataDir
+			return sh
 		}
 	case "linux":
 		// Check standard install location.
 		for _, dir := range []string{qdbInstallDir, qdbUserDir()} {
 			sh := filepath.Join(dir, "bin", "questdb.sh")
 			if _, err := os.Stat(sh); err == nil {
-				return sh, dataDir
+				return sh
 			}
 		}
 	case "windows":
 		home, _ := os.UserHomeDir()
 		exe := filepath.Join(home, "questdb", "bin", "questdb.exe")
 		if _, err := os.Stat(exe); err == nil {
-			return exe, dataDir
+			return exe
 		}
 	}
-	return "", ""
+	return ""
 }
 
 // startAndWait starts QuestDB and waits for the PGWire port to become reachable.

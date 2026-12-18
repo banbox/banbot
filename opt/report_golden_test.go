@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/opt/report"
 	"github.com/banbox/banbot/orm/ormo"
@@ -21,7 +22,8 @@ func goldenResult(t *testing.T) *BTResult {
 	calcMeasureByOrdersFn = func(orders []*ormo.InOutOrder, _ *ReportDeps) (float64, float64, *errs.Error) {
 		return 1.25 + float64(len(orders)), 0.5, nil
 	}
-	deps := replayReportDepsForTest(nil)
+	// the display timezone is part of the input: the default is the host timezone, which would shift the date labels
+	deps := replayReportDepsForTest(&config.Config{DisplayTimezone: "UTC"})
 	const hour = int64(3600_000)
 	base := int64(1_700_000_000_000)
 	var orders []*ormo.InOutOrder
