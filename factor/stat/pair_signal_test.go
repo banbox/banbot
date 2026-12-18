@@ -230,3 +230,31 @@ func TestRollingSpreadEvalWithBetaMatchesSampleZAndPreservesState(t *testing.T) 
 		t.Fatal("zero residual variance must return ok=false")
 	}
 }
+
+// After a max-hold close the block lifts when the spread comes back inside Exit or crosses the zero line it was
+// on; with Exit == 0 only the crossing can do it (|z| is never exactly 0).
+func TestBandTraderMaxHoldBlockLiftsOnZeroCrossing(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		exit float64
+		// z sequence and the positions expected
+		zs   []float64
+		want []int
+	}{
+		{"exit0 crossing", 0, []float64{2, 2, 2, 1.5, 0.5, -0.5, -2, -2}, []int{1, 1, 0, 0, 0, 0, -1, -1}},
+		{"exit0 still blocked on the same side", 0, []float64{2, 2, 2, 1.5, 2.5, 3}, []int{1, 1, 0, 0, 0, 0}},
+		{"exit>0 inside the exit band", 0.3, []float64{2, 2, 2, 1.5, 0.2, 2, 2}, []int{1, 1, 0, 0, 0, 1, 1}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b, err := NewBandTrader(BandConfig{Entry: 1.6, Exit: tc.exit, MaxHold: 2, Mode: BandModeMomentum})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for i, z := range tc.zs {
+				if got := b.Step(z); got != tc.want[i] {
+					t.Fatalf("step %d z=%v: position %d, want %d", i, z, got, tc.want[i])
+				}
+			}
+		})
+	}
+}

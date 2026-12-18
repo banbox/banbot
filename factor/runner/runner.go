@@ -54,6 +54,9 @@ type Config struct {
 	Observers *RunObservers `json:"-"`
 	// Registry resolves definitions, portfolio builders and policies; nil selects Default().
 	Registry *Registry `json:"-"`
+	// AllocationDefaulted records that the portfolio's Allocation block was filled by the policy defaults
+	// (ResolvePolicy) and not written by the user: a custom builder's weights are then kept as the ideal weights.
+	AllocationDefaulted bool `json:"-" mapstructure:"-"`
 }
 
 // InputConfig describes where a run reads its data: archive chunks or a

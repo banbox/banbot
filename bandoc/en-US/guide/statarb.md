@@ -75,7 +75,7 @@ The `Pair{Y, X}` symbols must match the runtime symbols exactly. `build` is call
 On each decision bar the spread is fitted on the last `Window` valid observations and `z = residual / residual std`:
 
 - `z <= -Entry` goes long the spread (buy Y, sell X), `z >= Entry` goes short, and `|z| <= Exit` takes profit.
-- `|z| >= Stop` (optional) stops out; `MaxHold` (optional, in decision bars) closes at expiry. After a stop or expiry, z must return inside `[-Exit, Exit]` before the pair may re-enter.
+- `|z| >= Stop` (optional) stops out; `MaxHold` (optional, in decision bars) closes at expiry. After a stop or expiry, z must return inside `[-Exit, Exit]` or cross the zero line it was on at the close (change sign) before the pair may re-enter; with `Exit = 0` only the zero crossing lifts the block.
 - `BandConfig.Mode` is `reversion` (default) or `momentum` (breakout following); `LongOnly`/`ShortOnly` restrict direction. Validation requires `Entry > 0` and `0 <= Exit < Entry`, in reversion mode `Stop` is 0 or greater than `Entry`, and in `momentum` mode `Stop` is 0 or greater than `Exit`. There are no built-in threshold defaults.
 - Each pair's gross notional is `Gross` (fraction of strategy NAV; default `1/pair count`; the total must not exceed 1). The Y leg weight is `s·G/(1+|β|)` and the X leg `-s·G·β/(1+|β|)`. Weights add up when a symbol appears in several pairs.
 

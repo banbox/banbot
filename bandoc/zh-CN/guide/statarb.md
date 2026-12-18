@@ -75,7 +75,7 @@ func init() {
 每个决策 bar，对最近 `Window` 个有效观测拟合价差，`z = 残差 / 残差标准差`：
 
 - `z <= -Entry` 做多价差（买 Y 卖 X），`z >= Entry` 做空价差，`|z| <= Exit` 止盈平仓。
-- `|z| >= Stop`（可选）止损；`MaxHold`（可选，决策 bar 数）到期平仓。止损或到期后，z 回到 `[-Exit, Exit]` 内才允许再入场。
+- `|z| >= Stop`（可选）止损；`MaxHold`（可选，决策 bar 数）到期平仓。止损或到期后，z 回到 `[-Exit, Exit]` 内或越过平仓时所在一侧的零线（z 变号）才允许再入场；`Exit = 0` 时只有过零才解锁。
 - `BandConfig.Mode` 取 `reversion`（默认，均值回归）或 `momentum`（顺势突破）；`LongOnly`/`ShortOnly` 限制方向。校验要求 `Entry > 0`、`0 <= Exit < Entry`，均值回归模式下 `Stop` 为 0 或大于 `Entry`，`momentum` 模式下 `Stop` 为 0 或大于 `Exit`。阈值没有内置默认值。
 - 每对总名义为 `Gross`（占策略 NAV，默认 `1/配对数`，合计不得超过 1）。Y 腿权重 `s·G/(1+|β|)`，X 腿 `-s·G·β/(1+|β|)`。同一品种出现在多对时权重叠加。
 

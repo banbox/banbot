@@ -18,14 +18,15 @@ const (
 // Mode selects directional semantics:
 //   - "" or "reversion" (default): +1 is long the spread (z <= -Entry), -1 is short the
 //     spread (z >= Entry). Exit closes when |z| <= Exit. Stop (optional, > Entry) closes
-//     when |z| >= Stop and blocks re-entry until |z| falls back inside Exit, so a diverging
+//     when |z| >= Stop and blocks re-entry until |z| falls back inside Exit or z crosses zero, so a diverging
 //     spread is never re-bought on the next bar.
 //   - "momentum": breakout/relative-strength mode where z >= Entry goes long the spread (+1)
 //     and z <= -Entry goes short the spread (-1). Positions take profit when reverting back
 //     to z <= Exit (long) or z >= -Exit (short), and if Stop > 0 (> Exit) stop out with
 //     re-entry block on reverse breakdown z <= -Stop (long) or z >= Stop (short).
 //
-// MaxHold (optional) closes after that many bars with the same re-entry block rule.
+// MaxHold (optional) closes after that many bars with the same re-entry block rule (the block lifts when |z| <=
+// Exit or when z crosses the zero line it was on at the close; with Exit == 0 only the crossing can lift it).
 type BandConfig struct {
 	Entry, Exit, Stop float64
 	MaxHold           int
@@ -93,6 +94,9 @@ type BandTrader struct {
 	pos     int
 	held    int
 	blocked bool
+	// blockSign is the side of the zero line z was on when the block was set: crossing zero lifts the block, which
+	// also gives Exit == 0 (where |z| <= Exit practically never holds) a way out.
+	blockSign int
 }
 
 func NewBandTrader(cfg BandConfig) (*BandTrader, error) {
@@ -118,29 +122,29 @@ func (b *BandTrader) Step(z float64) int {
 		return b.pos
 	}
 	abs := math.Abs(z)
-	if b.blocked && abs <= b.cfg.Exit {
-		b.blocked = false
+	if b.blocked && (abs <= b.cfg.Exit || b.blockSign > 0 && z <= 0 || b.blockSign < 0 && z >= 0) {
+		b.blocked, b.blockSign = false, 0
 	}
 	if b.pos != 0 {
 		b.held++
 		if b.cfg.isMomentum() {
 			switch {
 			case b.cfg.Stop > 0 && ((b.pos > 0 && z <= -b.cfg.Stop) || (b.pos < 0 && z >= b.cfg.Stop)):
-				b.close(true)
+				b.close(true, z)
 			case (b.pos > 0 && z <= b.cfg.Exit) || (b.pos < 0 && z >= -b.cfg.Exit):
-				b.close(false)
+				b.close(false, z)
 			case b.cfg.MaxHold > 0 && b.held >= b.cfg.MaxHold:
-				b.close(true)
+				b.close(true, z)
 			}
 			return b.pos
 		}
 		switch {
 		case b.cfg.Stop > 0 && abs >= b.cfg.Stop:
-			b.close(true)
+			b.close(true, z)
 		case abs <= b.cfg.Exit:
-			b.close(false)
+			b.close(false, z)
 		case b.cfg.MaxHold > 0 && b.held >= b.cfg.MaxHold:
-			b.close(true)
+			b.close(true, z)
 		}
 		return b.pos
 	}
@@ -170,10 +174,18 @@ func (b *BandTrader) Step(z float64) int {
 
 // Reset flattens the trader without blocking re-entry (067: a leg lost its data; the pair is closed and paused,
 // and may open again once both legs are back and the band says so).
-func (b *BandTrader) Reset() { b.pos, b.held, b.blocked = 0, 0, false }
+func (b *BandTrader) Reset() { b.pos, b.held, b.blocked, b.blockSign = 0, 0, false, 0 }
 
-func (b *BandTrader) close(block bool) {
-	b.pos, b.held, b.blocked = 0, 0, block
+func (b *BandTrader) close(block bool, z float64) {
+	b.pos, b.held, b.blocked, b.blockSign = 0, 0, block, 0
+	if block {
+		switch {
+		case z > 0:
+			b.blockSign = 1
+		case z < 0:
+			b.blockSign = -1
+		}
+	}
 }
 
 // SpreadPoint is the state of the latest window regression y = alpha + beta*x.

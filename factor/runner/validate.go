@@ -323,6 +323,10 @@ func (c *Config) resolvePortfolioPolicy() error {
 		if _, err := c.registry().NewPortfolioPolicy(policyConfig); err != nil {
 			return err
 		}
+		if c.Manifest.Portfolio.Allocation == nil {
+			// stays true on a second pass, when the block has been filled in by the first
+			c.AllocationDefaulted = true
+		}
 		c.Manifest.Portfolio, err = c.Manifest.Portfolio.ResolvePolicy()
 		if err != nil {
 			return err

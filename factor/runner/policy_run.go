@@ -125,7 +125,7 @@ func (p *policyRun) propose(ctx context.Context, c Config, frame fcore.Frame, un
 		context.BarLow = maps.Clone(p.lastBarLow)
 	}
 	if c.PortfolioBuilder != nil || (c.Manifest.Portfolio.Builder != "" && c.Manifest.Portfolio.Builder != "top-bottom-k-v1") {
-		context.PreserveIdealWeights = c.Manifest.Portfolio.Allocation == nil
+		context.PreserveIdealWeights = c.Manifest.Portfolio.Allocation == nil || c.AllocationDefaulted
 	} else {
 		context.Ideal = nil
 	}

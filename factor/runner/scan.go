@@ -41,6 +41,7 @@ func ScanPortfolioTrials(ctx context.Context, base Config, trials []PortfolioTri
 			return nil, err
 		}
 		config.Manifest.Portfolio = research.ClonePortfolioDefinition(trial.Portfolio)
+		config.AllocationDefaulted = false // decided again from the trial's own allocation
 		if trial.Portfolio.Builder != base.Manifest.Portfolio.Builder {
 			config.PortfolioBuilder = nil
 		}
