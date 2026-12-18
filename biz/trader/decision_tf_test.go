@@ -192,3 +192,59 @@ func TestSameBarTakeProfitDoesNotFundEarlierEntries(t *testing.T) {
 		}
 	}
 }
+
+// An entry that fills at the open of a bar is valued with the closes known then: the close of the bar's end of an
+// instrument processed earlier in the same bar is not known yet and must not lend its open profit to the entry.
+func TestSameBarCloseMarkDoesNotLendFundsToEarlierEntry(t *testing.T) {
+	a := ledgerInsForTest(301, "AAA/USDT:USDT", orm.KindPerp)
+	b := ledgerInsForTest(302, "BBB/USDT:USDT", orm.KindPerp)
+	rig := newLedgerRigForTest(t, &config.Config{Leverage: 2, BTNetCost: 15}, a, b)
+	const hourMS = int64(3600 * 1000)
+	prev := dtfStart - hourMS
+	dtfBar(t, rig, a, "1h", prev, hourMS, 100, 100, 100, 100) // the closes known at the open of the next bar
+	dtfBar(t, rig, b, "1h", prev, hourMS, 100, 100, 100, 100)
+	rig.at(dtfStart, a, 100)
+	// margin 9000 of the 10000 equity: about 1000 is free
+	oa := rig.Open(t, a, 100, &strat.EnterReq{Tag: "hold", StratName: "rig", LegalCost: 18_000})
+	rig.at(dtfStart, b, 100)
+	// needs a margin of 3000: refused with 1000 free, filled in part at the 1900 that A's close of 110 would free
+	ob, err := rig.mgr.EnterOrder(b, "1h", &strat.EnterReq{Tag: "ent", StratName: "rig", LegalCost: 6_000})
+	if err != nil || ob == nil {
+		t.Fatalf("enter: od=%v err=%v", ob, err)
+	}
+	dtfBar(t, rig, a, "1h", dtfStart, hourMS, 100, 110, 100, 110) // A first: its close is the bar's end
+	dtfBar(t, rig, b, "1h", dtfStart, hourMS, 100, 100.1, 99.9, 100)
+	if ob.Enter.Filled != 0 {
+		t.Fatalf("entry filled %v at the bar's open on the profit that A only shows at the bar's close", ob.Enter.Filled)
+	}
+	if oa.Enter.Filled == 0 {
+		t.Fatal("fixture: A was not held")
+	}
+}
+
+// Spot: the cash a sale frees later in the bar is not there for another instrument's purchase at the open.
+func TestSameBarSaleDoesNotFundEarlierPurchase(t *testing.T) {
+	a := ledgerInsForTest(311, "AAA/USDT", orm.KindSpot)
+	b := ledgerInsForTest(312, "BBB/USDT", orm.KindSpot)
+	rig := newLedgerRigForTest(t, &config.Config{Leverage: 1, BTNetCost: 15}, a, b)
+	const hourMS = int64(3600 * 1000)
+	rig.at(dtfStart, a, 100)
+	// 8000 of the 10000 cash is spent on A, which is sold at 100.5 later in the bar
+	oa, err := rig.mgr.EnterOrder(a, "1h", &strat.EnterReq{Tag: "hold", StratName: "rig", LegalCost: 8_000, TakeProfit: 100.5})
+	if err != nil || oa == nil {
+		t.Fatalf("enter A: od=%v err=%v", oa, err)
+	}
+	rig.at(dtfStart, b, 100)
+	ob, err := rig.mgr.EnterOrder(b, "1h", &strat.EnterReq{Tag: "ent", StratName: "rig", LegalCost: 5_000})
+	if err != nil || ob == nil {
+		t.Fatalf("enter B: od=%v err=%v", ob, err)
+	}
+	dtfBar(t, rig, a, "1h", dtfStart, hourMS, 100, 101, 99.9, 100.8)
+	dtfBar(t, rig, b, "1h", dtfStart, hourMS, 100, 100.1, 99.9, 100)
+	if oa.Status != ormo.InOutStatusFullExit {
+		t.Fatalf("fixture: A not sold in the bar, status=%d", oa.Status)
+	}
+	if ob.Enter.Filled != 0 {
+		t.Fatalf("purchase filled %v at the bar's open with the cash A's sale frees later in the bar", ob.Enter.Filled)
+	}
+}

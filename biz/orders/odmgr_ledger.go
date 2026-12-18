@@ -278,13 +278,21 @@ func (o *SimBroker) bookExitWith(od *ormo.InOutOrder, price float64, fillMS int6
 		reserved, held = l.IsolatedReserved(li, od.Short)
 	}
 	freeBefore, freeKnown := 0.0, false
-	if o.IsBacktest() && !li.Cash {
-		freeBefore, freeKnown = l.FreeFunds()
+	if o.IsBacktest() {
+		if li.Cash {
+			freeBefore = l.CashPower(li)
+		} else {
+			freeBefore, freeKnown = l.FreeFunds()
+		}
 	}
 	fill, fErr := l.FillExit(li, orderID, od.Short, qty, price, isMakerType(sub.OrderType), fillMS, status)
-	if freeKnown && fErr == nil {
-		if freeAfter, ok := l.FreeFunds(); ok {
-			l.NoteRelease(fillMS, freeAfter-freeBefore)
+	if fErr == nil && o.IsBacktest() {
+		if li.Cash {
+			l.NoteCashRelease(fillMS, l.CashPower(li)-freeBefore, li.Settle)
+		} else if freeKnown {
+			if freeAfter, ok := l.FreeFunds(); ok {
+				l.NoteRelease(fillMS, freeAfter-freeBefore)
+			}
 		}
 	}
 	if fErr != nil && force && (rejectionOf(fErr) != nil || errors.Is(fErr, ledger.ErrNotSellable)) {

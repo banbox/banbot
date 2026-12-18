@@ -55,6 +55,7 @@ type AccountLedger struct {
 	// of the exit; entryAsOfMS is the fill time of that entry (0: not checking a simulated entry). See NoteRelease.
 	releases     []fundRelease
 	maxReleaseMS int64
+	maxObsMS     int64 // the latest bar end observed for any instrument
 	entryAsOfMS  int64
 
 	// ver changes with every ledger or mark change; value caches Book.Value for valVer.
@@ -107,6 +108,9 @@ type LedgerInst struct {
 	// leverage is the leverage of the last order that opened a position: the initial margin of the
 	// position is computed with it (0 = the rule's default).
 	leverage float64
+	// marks are the last observed closes with the time they were observed (oldest first, at most markHistLen);
+	// the ledger values a simulated fill with the closes known at the fill time (AccountLedger.markCorrection).
+	marks    []markObs
 	closeRef *float64 // the emitter's last observed close of the instrument (SettleEmitter.CloseRef)
 	// fallback is set while the instrument has no observed close: its mark is the runtime's last bar price, which
 	// moves (or appears) without the ledger being told, so Value reports it to the book (l.fallback).
@@ -520,37 +524,67 @@ func (l *AccountLedger) exposure(each func(li *LedgerInst, margin, unrealized, h
 			ok = false
 			continue
 		}
-		var margin, unrealized, held float64
-		for k, steps := range [2]int64{long, short} {
-			if steps == 0 {
-				continue
-			}
-			side, sp := rule.Buy, posLong
-			if k == 1 {
-				side, sp = rule.Sell, posShort
-			}
-			qty := li.Inst.Quantity(steps)
-			value := li.Rules.Notional(mark, qty)
-			if li.Cash {
-				held += float64(side) * value
-				continue
-			}
-			cost := sp.Cost.InexactFloat64()
-			if li.Isolated {
-				// the margin reserved when the position was opened: it does not follow the mark
-				margin += li.reservedMargin(side, cost, qty)
-			} else {
-				margin += li.Rules.InitMargin(side, mark, qty, li.leverage)
-			}
-			if li.Rules.Inverse() {
-				unrealized += float64(side) * (cost - value)
-			} else {
-				unrealized += float64(side) * (value - cost)
-			}
-		}
+		margin, unrealized, held := positionExposure(li, posLong, posShort, mark)
 		each(li, margin, unrealized, held)
 	}
 	return ok
+}
+
+// positionMarginAtCost is the initial margin of a linear position valued at the price it was opened at (open
+// profit 0); cur is the current mark, from which the entry price is derived through the position's cost.
+func positionMarginAtCost(li *LedgerInst, posLong, posShort ledger.SidePosition, cur float64) float64 {
+	margin := 0.0
+	for k, sp := range [2]ledger.SidePosition{posLong, posShort} {
+		steps := sp.Total()
+		if steps == 0 {
+			continue
+		}
+		side := rule.Buy
+		if k == 1 {
+			side = rule.Sell
+		}
+		qty := li.Inst.Quantity(steps)
+		value := li.Rules.Notional(cur, qty)
+		cost := sp.Cost.InexactFloat64()
+		if !(value > 0) || !(cost > 0) {
+			continue
+		}
+		margin += li.Rules.InitMargin(side, cur*cost/value, qty, li.leverage)
+	}
+	return margin
+}
+
+// positionExposure is the initial margin, open profit and fully paid holding of the position of li valued at mark.
+func positionExposure(li *LedgerInst, posLong, posShort ledger.SidePosition, mark float64) (margin, unrealized, held float64) {
+	long, short := posLong.Total(), posShort.Total()
+	for k, steps := range [2]int64{long, short} {
+		if steps == 0 {
+			continue
+		}
+		side, sp := rule.Buy, posLong
+		if k == 1 {
+			side, sp = rule.Sell, posShort
+		}
+		qty := li.Inst.Quantity(steps)
+		value := li.Rules.Notional(mark, qty)
+		if li.Cash {
+			held += float64(side) * value
+			continue
+		}
+		cost := sp.Cost.InexactFloat64()
+		if li.Isolated {
+			// the margin reserved when the position was opened: it does not follow the mark
+			margin += li.reservedMargin(side, cost, qty)
+		} else {
+			margin += li.Rules.InitMargin(side, mark, qty, li.leverage)
+		}
+		if li.Rules.Inverse() {
+			unrealized += float64(side) * (cost - value)
+		} else {
+			unrealized += float64(side) * (value - cost)
+		}
+	}
+	return
 }
 
 // FreeFunds is what the account can still commit to new positions, in the base currency: its equity less the
@@ -844,10 +878,74 @@ func (l *AccountLedger) entryNeed(li *LedgerInst, buy bool, qty, price, leverage
 	return need
 }
 
+// markObs is a close observed at the end of a bar.
+type markObs struct {
+	atMS  int64
+	close float64
+}
+
+const markHistLen = 4
+
+// markAsOf is the last close observed at or before asOfMS.
+func (li *LedgerInst) markAsOf(asOfMS int64) (float64, bool) {
+	for i := len(li.marks) - 1; i >= 0; i-- {
+		if li.marks[i].atMS <= asOfMS {
+			return li.marks[i].close, true
+		}
+	}
+	return 0, false
+}
+
+// markCorrection is the change of the free funds (base currency) when every held cross-margined position is valued at
+// the close known at asOfMS instead of the latest one. In a simulated bar the instruments are processed one after
+// the other: an instrument already processed carries the close of the bar's end, which a fill earlier in the bar
+// cannot know.
+func (l *AccountLedger) markCorrection(asOfMS int64) float64 {
+	if l.maxObsMS <= asOfMS {
+		return 0
+	}
+	total := 0.0
+	for _, li := range l.Order {
+		if li.Cash || li.Isolated || len(li.marks) == 0 || li.marks[len(li.marks)-1].atMS <= asOfMS {
+			continue
+		}
+		posLong, posShort := l.book.Sides(li.Id)
+		if posLong.Total() == 0 && posShort.Total() == 0 {
+			continue
+		}
+		old, ok := li.markAsOf(asOfMS)
+		cur := l.markOf(li)
+		if !(cur > 0) || ok && old == cur {
+			continue
+		}
+		if !ok {
+			// opened inside this bar: before its first close the position is worth its cost
+			if li.Rules.Inverse() {
+				continue
+			}
+			old = -1
+		}
+		rate, known := l.Rate(li.Settle, l.base)
+		if !known {
+			continue
+		}
+		m1, u1, _ := positionExposure(li, posLong, posShort, cur)
+		var m0, u0 float64
+		if old < 0 {
+			m0 = positionMarginAtCost(li, posLong, posShort, cur)
+		} else {
+			m0, u0, _ = positionExposure(li, posLong, posShort, old)
+		}
+		total += ((u0 - u1) - (m0 - m1)) * rate
+	}
+	return total
+}
+
 // fundRelease is the free funds an exit booked at atMS added to the account.
 type fundRelease struct {
 	atMS int64
 	base float64
+	ccy  string // "" = free funds in the base currency; else the buying power of that settlement currency
 }
 
 // releaseKeepMS is how long a booked release stays relevant: entries are checked inside the bar being matched.
@@ -856,11 +954,24 @@ const releaseKeepMS = 2 * 86400 * 1000
 // NoteRelease records the free funds (base currency) an exit filled at atMS added to the account. A simulated
 // matching pass books the fills of one bar symbol by symbol: an exit that fills later in the bar than another
 // symbol's entry is booked before that entry is checked, yet its funds did not exist at the entry's time.
-func (l *AccountLedger) NoteRelease(atMS int64, base float64) {
+func (l *AccountLedger) NoteRelease(atMS int64, base float64) { l.noteRelease(atMS, base, "") }
+
+// NoteCashRelease is NoteRelease for a fully paid instrument: amount is the buying power its exit added to the
+// cash of the settlement currency ccy.
+func (l *AccountLedger) NoteCashRelease(atMS int64, amount float64, ccy string) {
+	l.noteRelease(atMS, amount, ccy)
+}
+
+// CashPower is the buying power of the settlement currency of a fully paid instrument.
+func (l *AccountLedger) CashPower(li *LedgerInst) float64 {
+	return l.book.Cash(li.Settle).BuyingPower(li.Rules.Settlement().CashReuse).InexactFloat64()
+}
+
+func (l *AccountLedger) noteRelease(atMS int64, base float64, ccy string) {
 	if !(base > 0) || atMS <= 0 {
 		return
 	}
-	l.releases = append(l.releases, fundRelease{atMS, base})
+	l.releases = append(l.releases, fundRelease{atMS, base, ccy})
 	l.maxReleaseMS = max(l.maxReleaseMS, atMS)
 	if len(l.releases) > 64 && len(l.releases)&63 == 0 {
 		kept := l.releases[:0]
@@ -878,10 +989,10 @@ func (l *AccountLedger) NoteRelease(atMS int64, base float64) {
 func (l *AccountLedger) SetEntryAsOf(ms int64) { l.entryAsOfMS = ms }
 
 // releasedAfter is the sum of the releases booked for a time after asOfMS.
-func (l *AccountLedger) releasedAfter(asOfMS int64) float64 {
+func (l *AccountLedger) releasedAfter(asOfMS int64, ccy string) float64 {
 	sum := 0.0
 	for _, r := range l.releases {
-		if r.atMS > asOfMS {
+		if r.atMS > asOfMS && r.ccy == ccy {
 			sum += r.base
 		}
 	}
@@ -919,14 +1030,20 @@ func (l *AccountLedger) CheckEntry(li *LedgerInst, buy bool, qty, price, leverag
 	out := EntryCheck{Steps: plan.Steps, Qty: plan.Qty, Currency: li.Settle}
 	if li.Cash {
 		out.Funds = l.book.Cash(li.Settle).BuyingPower(li.Rules.Settlement().CashReuse).InexactFloat64()
+		if l.entryAsOfMS > 0 && len(l.releases) > 0 {
+			out.Funds -= l.releasedAfter(l.entryAsOfMS, li.Settle)
+		}
 	} else {
 		free, ok := l.FreeFunds()
 		rate, known := l.Rate(l.base, li.Settle)
 		if !ok || !known {
 			return out, &ledger.OrderRejection{Instrument: li.Id, Code: RejectValueUnavailable}
 		}
-		if l.entryAsOfMS > 0 && len(l.releases) > 0 {
-			free -= l.releasedAfter(l.entryAsOfMS)
+		if l.entryAsOfMS > 0 {
+			free += l.markCorrection(l.entryAsOfMS)
+			if len(l.releases) > 0 {
+				free -= l.releasedAfter(l.entryAsOfMS, "")
+			}
 		}
 		out.Funds = free * rate
 	}
@@ -1136,6 +1253,14 @@ func (l *AccountLedger) Exposure(sid int32) Exposure {
 // settlement price of its trading day (the bar's settle column, else the day's last close).
 func (l *AccountLedger) ObserveBar(li *LedgerInst, endMS int64, close, settle float64) {
 	l.emitter.ObservePrice(li.Id, endMS, close)
+	if close > 0 {
+		if len(li.marks) == markHistLen {
+			copy(li.marks, li.marks[1:])
+			li.marks = li.marks[:markHistLen-1]
+		}
+		li.marks = append(li.marks, markObs{endMS, close})
+		l.maxObsMS = max(l.maxObsMS, endMS)
+	}
 	if settle > 0 {
 		l.emitter.ObserveSettle(li.Id, endMS, settle)
 	}
