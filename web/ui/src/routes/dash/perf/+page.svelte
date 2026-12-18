@@ -8,6 +8,7 @@
 	import { alerts } from '$lib/stores/alerts';
 	import { parseInputTime } from '$lib/dateutil';
 	import { fmtAmount } from '$lib/common';
+	import { fmtNum, fmtPct } from '$lib/format';
 	import { fmtHold, fmtWinRate, perfDurations, perfTotals } from '$lib/dash/perf';
 	import type { OdGroup } from '$lib/order/types';
 	import { localizeHref } from '$lib/paraglide/runtime';
@@ -65,6 +66,55 @@
 		return { rows, peak };
 	});
 
+	type SortKey = 'key' | 'closeNum' | 'winRate' | 'profitSum' | 'profitPct';
+	let sortKey = $state<SortKey | ''>('');
+	let sortDesc = $state(true);
+	let pairQuery = $state('');
+	const shownPairs = $derived(
+		allPairs.filter((pair) => pair.toLowerCase().includes(pairQuery.trim().toLowerCase()))
+	);
+
+	function sortValue(row: OdGroup, key: SortKey) {
+		if (key === 'key') return String(row.key);
+		if (key === 'winRate') return row.closeNum ? Number(row.winRate) || 0 : -1;
+		return Number(row[key]) || 0;
+	}
+	function sorted(rows: OdGroup[], sortable: boolean) {
+		if (!sortable || !sortKey) return rows;
+		const key = sortKey;
+		const dir = sortDesc ? -1 : 1;
+		return [...rows].sort((a, b) => {
+			const x = sortValue(a, key);
+			const y = sortValue(b, key);
+			return (typeof x === 'string' ? x.localeCompare(String(y)) : x - (y as number)) * dir;
+		});
+	}
+	function toggleSort(key: SortKey) {
+		if (sortKey === key) sortDesc = !sortDesc;
+		else {
+			sortKey = key;
+			sortDesc = key !== 'key';
+		}
+	}
+	function ariaSort(key: SortKey) {
+		return sortKey === key ? (sortDesc ? 'descending' : 'ascending') : 'none';
+	}
+
+	function dayText(offsetDays: number) {
+		const date = new Date(Date.now() - offsetDays * 86400000);
+		return new Intl.DateTimeFormat('en-CA', {
+			timeZone: $displayTimezone,
+			year: 'numeric',
+			month: '2-digit',
+			day: '2-digit'
+		}).format(date);
+	}
+	function setRange(days: number) {
+		search.startTime = days ? dayText(days) : '';
+		search.stopTime = '';
+		loadData();
+	}
+
 	function trend(value: number | undefined) {
 		return !value ? '' : value > 0 ? 'up' : 'down';
 	}
@@ -107,6 +157,16 @@
 		}
 	}
 
+	function tabKey(event: KeyboardEvent) {
+		if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
+		const index = tabLabels.findIndex((tab) => tab.name === tabName);
+		const next =
+			(index + (event.key === 'ArrowRight' ? 1 : -1) + tabLabels.length) % tabLabels.length;
+		event.preventDefault();
+		clickTab(tabLabels[next].name);
+		void tick().then(() => document.getElementById(`perf-tab-${tabLabels[next].name}`)?.focus());
+	}
+
 	function clickTab(name: string) {
 		tabName = name;
 		loadData();
@@ -120,34 +180,62 @@
 		const firstLoad = previousTimezone === undefined;
 		previousTimezone = timezone;
 		untrack(() => {
-			if (firstLoad || tabName !== 'symbol') void loadPerformance(timezone);
+			void loadPerformance(timezone);
 			if (firstLoad) void loadPairs();
 		});
 	});
 </script>
 
-{#snippet PerfTable(title: string, keyLabel: string, data: OdGroup[], pairLinks: boolean)}
+{#snippet PerfTable(
+	title: string,
+	keyLabel: string,
+	data: OdGroup[],
+	pairLinks: boolean,
+	sortable: boolean = false
+)}
 	<Panel {title} count={data.length || undefined} flush>
 		{#if data.length}
 			<table class="table table-sm">
 				<thead>
 					<tr>
-						<th>{keyLabel}</th>
-						<th class="num">{m.win_total_num()}</th>
-						<th class="num">{m.win_rate()}</th>
-						<th class="num">{m.total_profit()}</th>
-						<th class="num">{m.profit_rate()}</th>
+						{#snippet sortHead(key: SortKey, label: string, num: boolean, tip?: string)}
+							<th
+								class={num ? 'num' : ''}
+								aria-sort={sortable ? ariaSort(key) : undefined}
+								title={tip}
+							>
+								{#if sortable}
+									<button
+										type="button"
+										class="cursor-pointer hover:text-base-content"
+										onclick={() => toggleSort(key)}
+									>
+										{label}{#if sortKey === key}<Icon
+												name={sortDesc ? 'chevron-down' : 'chevron-up'}
+												class="ml-0.5 inline size-3"
+											/>{/if}
+									</button>
+								{:else}{label}{/if}
+							</th>
+						{/snippet}
+						{@render sortHead('key', keyLabel, false)}
+						{@render sortHead('closeNum', m.win_total_num(), true, m.perf_wins_closed_hint())}
+						{@render sortHead('winRate', m.win_rate(), true)}
+						{@render sortHead('profitSum', m.total_profit(), true)}
+						{@render sortHead('profitPct', m.profit_rate(), true)}
 						{#if pairLinks}<th class="w-0"><span class="sr-only">{m.actions()}</span></th>{/if}
 					</tr>
 				</thead>
 				<tbody>
-					{#each data as row (row.key)}
+					{#each sorted(data, sortable) as row (row.key)}
 						<tr>
-							<td class="font-medium wrap-anywhere">{row.key}</td>
+							<td class="font-medium wrap-anywhere" title={String(row.key)}>{row.key}</td>
 							<td class="num">{row.winNum}/{row.closeNum}</td>
 							<td class="num">{fmtWinRate(row)}</td>
-							<td class="num {trend(row.profitSum)}">{fmtAmount(row.profitSum, 4, 2)}</td>
-							<td class="num {trend(row.profitPct)}">{(row.profitPct * 100).toFixed(1)}%</td>
+							<td class="num {trend(row.profitSum)}" title={fmtAmount(row.profitSum, 4, 2)}
+								>{fmtNum(row.profitSum, { digits: 2, minDigits: 2 })}</td
+							>
+							<td class="num {trend(row.profitPct)}">{fmtPct(row.profitPct, 1)}</td>
 							{#if pairLinks}
 								<td class="text-right">
 									<a
@@ -172,16 +260,19 @@
 	</Panel>
 {/snippet}
 
-<div class="bb-page">
+<div class="bb-page" id="perf-panel" role="tabpanel" aria-labelledby="perf-tab-{tabName}">
 	<PageHeader title={m.perf()}>
-		<div class="tabs tabs-border" role="tablist">
+		<div class="tabs tabs-border" role="tablist" tabindex="-1" onkeydown={tabKey}>
 			{#each tabLabels as { name, title } (name)}
 				<button
 					type="button"
 					role="tab"
+					id="perf-tab-{name}"
 					class="tab"
 					class:tab-active={tabName === name}
 					aria-selected={tabName === name}
+					aria-controls="perf-panel"
+					tabindex={tabName === name ? 0 : -1}
 					onclick={() => clickTab(name)}
 				>
 					{title}
@@ -196,7 +287,8 @@
 			<input
 				type="text"
 				class="grow"
-				placeholder="20231012"
+				placeholder="YYYYMMDD"
+				title={m.perf_range_hint()}
 				bind:value={search.startTime}
 				onchange={loadData}
 			/>
@@ -206,12 +298,20 @@
 			<input
 				type="text"
 				class="grow"
-				placeholder="20231012"
+				placeholder="YYYYMMDD"
+				title={m.perf_range_hint()}
 				bind:value={search.stopTime}
 				onchange={loadData}
 			/>
 		</label>
 		<span class="text-xs bb-subtle">{$displayTimezone}</span>
+		<div class="join">
+			{#each [[7, m.perf_range_7d()], [30, m.perf_range_30d()], [90, m.perf_range_90d()], [0, m.perf_range_all()]] as [days, label] (days)}
+				<button type="button" class="btn btn-sm join-item" onclick={() => setRange(Number(days))}
+					>{label}</button
+				>
+			{/each}
+		</div>
 		{#if tabName !== 'symbol' && allPairs.length > 0}
 			<details class="dropdown">
 				<summary class="btn btn-sm">
@@ -240,8 +340,15 @@
 							}}>{m.dashm_select_none()}</button
 						>
 					</div>
+					<input
+						type="search"
+						class="input input-xs mb-1 w-full"
+						placeholder={m.perf_pairs_search()}
+						aria-label={m.perf_pairs_search()}
+						bind:value={pairQuery}
+					/>
 					<div class="flex max-h-72 flex-col overflow-y-auto">
-						{#each allPairs as pair (pair)}
+						{#each shownPairs as pair (pair)}
 							<label class="bb-check">
 								<input
 									type="checkbox"
@@ -284,9 +391,24 @@
 			value={`${totals.winNum}/${totals.closeNum}`}
 			sub={totals.closeNum ? `${m.win_rate()} ${fmtWinRate(totals, 1)}` : undefined}
 		/>
-		<Kpi compact label={m.win_duration()} value={fmtHold(durations.wins)} />
-		<Kpi compact label={m.draw_duration()} value={fmtHold(durations.draws)} />
-		<Kpi compact label={m.loss_duration()} value={fmtHold(durations.losses)} />
+		<Kpi
+			compact
+			label={m.win_duration()}
+			value={fmtHold(durations.wins)}
+			hint={m.perf_avg_hold()}
+		/>
+		<Kpi
+			compact
+			label={m.draw_duration()}
+			value={fmtHold(durations.draws)}
+			hint={m.perf_avg_hold()}
+		/>
+		<Kpi
+			compact
+			label={m.loss_duration()}
+			value={fmtHold(durations.losses)}
+			hint={m.perf_avg_hold()}
+		/>
 	</div>
 
 	{#if bars.rows.length > 1 && bars.peak > 0}
@@ -294,18 +416,31 @@
 			{#snippet actions()}
 				<span class="num text-xs bb-subtle">±{fmtAmount(bars.peak, 2, 2)}</span>
 			{/snippet}
-			<div class="bb-bars" role="img" aria-label={m.dashm_perf_chart()}>
-				{#each bars.rows as row (row.key)}
-					{@const size = Math.max(2, (Math.abs(row.profitSum) / bars.peak) * 100)}
-					<div class="bb-bar" title={`${row.key}: ${fmtAmount(row.profitSum, 4, 2)}`}>
-						<div class="bb-bar-half is-up">
-							{#if row.profitSum > 0}<span style="height: {size}%"></span>{/if}
+			<div class="bb-bars-wrap">
+				<div class="bb-bars-axis num text-xs bb-subtle" aria-hidden="true">
+					<span>+{fmtAmount(bars.peak, 2, 2)}</span><span>0</span><span
+						>-{fmtAmount(bars.peak, 2, 2)}</span
+					>
+				</div>
+				<div class="bb-bars" role="list" aria-label={m.dashm_perf_chart()}>
+					{#each bars.rows as row (row.key)}
+						{@const size = Math.max(2, (Math.abs(row.profitSum) / bars.peak) * 100)}
+						<div
+							class="bb-bar"
+							role="listitem"
+							tabindex="0"
+							title={`${row.key}: ${fmtAmount(row.profitSum, 4, 2)}`}
+							aria-label={`${row.key}: ${fmtAmount(row.profitSum, 4, 2)}`}
+						>
+							<div class="bb-bar-half is-up">
+								{#if row.profitSum > 0}<span style="height: {size}%"></span>{/if}
+							</div>
+							<div class="bb-bar-half is-down">
+								{#if row.profitSum < 0}<span style="height: {size}%"></span>{/if}
+							</div>
 						</div>
-						<div class="bb-bar-half is-down">
-							{#if row.profitSum < 0}<span style="height: {size}%"></span>{/if}
-						</div>
-					</div>
-				{/each}
+					{/each}
+				</div>
 			</div>
 			<div class="mt-1.5 flex justify-between gap-4 text-xs bb-subtle">
 				<span class="truncate">{bars.rows[0].key}</span>
@@ -324,12 +459,14 @@
 			: (tabLabels.find((tab) => tab.name === tabName)?.title ?? m.date()),
 		tabName === 'symbol' ? m.pair() : m.date(),
 		dataList,
-		tabName === 'symbol'
+
+		tabName === 'symbol',
+		true
 	)}
 
 	<div class="grid gap-4 lg:grid-cols-2">
-		{@render PerfTable(m.enter_reason(), m.enter_reason(), enterTags, false)}
-		{@render PerfTable(m.exit_reason(), m.exit_reason(), exitTags, false)}
+		{@render PerfTable(m.enter_reason(), m.perf_reason_col(), enterTags, false)}
+		{@render PerfTable(m.exit_reason(), m.perf_reason_col(), exitTags, false)}
 	</div>
 </div>
 
@@ -351,7 +488,9 @@
 		display: flex;
 		align-items: stretch;
 		gap: 2px;
-		height: 9rem;
+		height: 12rem;
+		flex: 1 1 auto;
+		min-width: 0;
 	}
 	.bb-bar {
 		display: flex;
@@ -360,7 +499,19 @@
 		min-width: 2px;
 		max-width: 5rem;
 	}
-	.bb-bar:hover {
+	.bb-bars-wrap {
+		display: flex;
+		gap: 0.5rem;
+	}
+	.bb-bars-axis {
+		display: flex;
+		flex-direction: column;
+		justify-content: space-between;
+		text-align: right;
+		flex: 0 0 auto;
+	}
+	.bb-bar:hover,
+	.bb-bar:focus-visible {
 		background: var(--bb-hover);
 	}
 	.bb-bar-half {

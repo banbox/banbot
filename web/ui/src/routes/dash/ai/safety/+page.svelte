@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import Icon from '$lib/Icon.svelte';
-	import { PageHeader, EmptyState } from '$lib/ui';
+	import { PageHeader, EmptyState, Kpi, Notice, Tip } from '$lib/ui';
 	import { localizeHref, getLocale } from '$lib/paraglide/runtime';
 	import * as m from '$lib/paraglide/messages';
 	import { acc } from '$lib/dash/store';
@@ -420,6 +420,15 @@
 		}
 	}
 
+	// 真实账户未开启时，开启指南默认展开
+	let guideSeen = false;
+	$effect(() => {
+		if (realState === 'off' && !guideSeen) {
+			guideSeen = true;
+			guideOpen = true;
+		}
+	});
+
 	function openGuide() {
 		guideOpen = true;
 		queueMicrotask(() => guideEl?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
@@ -466,7 +475,7 @@
 			></span
 		>
 		<progress
-			class="progress h-1 w-full {use.near ? 'progress-warning' : 'progress-primary'}"
+			class="progress h-1.5 w-full {use.near ? 'progress-warning' : 'progress-primary'}"
 			value={use.ratio}
 			max="1"
 			aria-label={label}
@@ -483,7 +492,7 @@
 			>{use.used}<span class="bb-subtle">&nbsp;/&nbsp;{use.limit}</span></span
 		>
 		<progress
-			class="progress h-1 w-full {use.near ? 'progress-warning' : 'progress-primary'}"
+			class="progress h-1.5 w-full {use.near ? 'progress-warning' : 'progress-primary'}"
 			value={use.ratio}
 			max="1"
 			aria-label={label}
@@ -500,7 +509,7 @@
 			>{amount(used)}<span class="bb-subtle">&nbsp;/&nbsp;{amount(max)}</span></span
 		>
 		<progress
-			class="progress h-1 w-full {usageNearLimit(used, max)
+			class="progress h-1.5 w-full {usageNearLimit(used, max)
 				? 'progress-warning'
 				: 'progress-primary'}"
 			value={usageRatio(used, max)}
@@ -510,7 +519,7 @@
 	</div>
 {/snippet}
 
-<div class="bb-page bb-page-mid">
+<div class="bb-page">
 	<PageHeader title={m.ais_title()} description={m.ais_desc()}>
 		{#snippet actions()}
 			<a class="btn btn-sm btn-ghost" href={localizeHref('/dash/ai')}>{m.ais_connect_link()}</a>
@@ -550,148 +559,147 @@
 		</section>
 	{:else}
 		<!-- 1. 状态条 -->
-		<section class="bb-panel {view.on ? 'ais-tripped' : ''}" aria-label={m.ais_status_label()}>
-			<div class="ais-strip">
-				<div class="bb-section">
-					<h2 class="bb-section-title">{m.ais_real_title()}</h2>
-					<p class="flex flex-wrap items-center gap-2 text-base font-semibold">
-						{#if realState === 'on'}
-							<span class="badge badge-warning badge-soft">{m.ais_state_on()}</span>
-						{:else if realState === 'off'}
-							<span class="badge badge-neutral">{m.ais_state_off()}</span>
-						{:else}
-							<span class="badge badge-soft">{m.ais_state_paper()}</span>
-						{/if}
-					</p>
-					<p class="mt-2 max-w-[60ch] text-[0.8125rem] bb-muted">
-						{#if realState === 'on'}{view.on ? m.ais_real_on_paused() : m.ais_real_on_desc()}
-						{:else if realState === 'off'}{m.ais_real_off_desc()}
-						{:else}{m.ais_real_paper_desc()}{/if}
-					</p>
-					{#if view.block_marker}
-						<p class="mt-2 text-[0.8125rem] text-warning" role="status">{m.ais_block_marker()}</p>
-					{/if}
-					{#if realState === 'off'}
-						<button type="button" class="btn btn-sm btn-ghost mt-2" onclick={openGuide}
-							>{m.ais_how_to_enable()}</button
-						>
-					{/if}
-				</div>
-				<div class="bb-section">
-					<h2 class="bb-section-title">{m.ais_kill_title()}</h2>
-					<p class="flex flex-wrap items-center gap-2 text-base font-semibold">
-						{#if view.on}
-							<span class="badge badge-error">{m.ais_kill_on()}</span>
-						{:else}
-							<span class="badge badge-soft badge-success">{m.ais_kill_off()}</span>
-						{/if}
-					</p>
-					<p
-						class="mt-2 max-w-[60ch] text-[0.8125rem] {view.on ? '' : 'bb-muted'}"
-						role={view.on ? 'alert' : undefined}
+		<div class="bb-kpis" aria-label={m.ais_status_label()}>
+			<Kpi
+				compact
+				label={m.ais_real_title()}
+				value={realState === 'on'
+					? m.ais_state_on()
+					: realState === 'off'
+						? m.ais_state_off()
+						: m.ais_state_paper()}
+				tone={realState === 'on' ? 'warn' : 'neutral'}
+				hint={realState === 'on'
+					? view.on
+						? m.ais_real_on_paused()
+						: m.ais_real_on_desc()
+					: realState === 'off'
+						? m.ais_real_off_desc()
+						: m.ais_real_paper_desc()}
+			/>
+			<Kpi
+				compact
+				label={m.ais_kill_title()}
+				value={view.on ? m.ais_kill_on() : m.ais_kill_off()}
+				tone={view.on ? 'danger' : 'ok'}
+				hint={view.on ? undefined : m.ais_kill_off_desc()}
+			/>
+			<Kpi label={m.ais_todo_title()} value={todoOpen} tone={todoOpen > 0 ? 'warn' : 'neutral'} />
+			<Kpi label={m.ais_rules_title()} value={limitRules?.data?.real_account ? ruleNow : null} />
+			<Kpi label={m.ais_pre_title()} value={pre?.data ? activeRules : null} />
+		</div>
+		{#if view.on}
+			<Notice tone="error" title={m.ais_kill_on()}>
+				<p>
+					{m.ais_kill_on_desc({
+						by: killBy(view.by),
+						at: view.at_ms ? time(view.at_ms) : '-',
+						reason: killReason(view.reason)
+					})}
+				</p>
+				<p class="bb-muted">{m.ais_kill_keeps()}</p>
+			</Notice>
+		{/if}
+		{#if realState === 'off'}
+			<Notice tone="warn" compact>
+				{m.ais_real_off_desc()}
+				{#snippet actions()}
+					<button type="button" class="btn btn-xs" onclick={openGuide}
+						>{m.ais_how_to_enable()}</button
 					>
-						{#if view.on}
-							{m.ais_kill_on_desc({
-								by: killBy(view.by),
-								at: view.at_ms ? time(view.at_ms) : '-',
-								reason: killReason(view.reason)
-							})}
-						{:else}
-							{m.ais_kill_off_desc()}
-						{/if}
-					</p>
-					{#if view.on}
-						<p class="mt-2 text-[0.8125rem] bb-muted">{m.ais_kill_keeps()}</p>
-					{/if}
-				</div>
-			</div>
-		</section>
+				{/snippet}
+			</Notice>
+		{/if}
+		{#if view.block_marker}
+			<Notice tone="warn" compact>{m.ais_block_marker()}</Notice>
+		{/if}
 
 		<!-- 2. 紧急停止 -->
 		<section class="bb-panel" aria-labelledby="ais-kill-h">
 			<div class="bb-panel-head">
-				<h2 class="bb-panel-title" id="ais-kill-h">{m.ais_stop_title()}</h2>
-			</div>
-			<div class="bb-section">
-				{#if !view.on}
-					<p class="max-w-[68ch] text-[0.8125rem] bb-muted">{m.ais_stop_desc()}</p>
-					{#if resetNote}
-						<p class="mt-2 text-[0.8125rem]" role="status">{m.ais_reset_done()}</p>
-					{/if}
-					{#if !tripOpen}
-						<div class="mt-3 flex flex-wrap items-center gap-3">
-							<button
-								type="button"
-								class="btn btn-error"
-								disabled={!canWrite}
-								onclick={() => {
-									tripOpen = true;
-									tripError = '';
-								}}
-							>
-								<Icon name="pause" class="size-4" />{m.ais_stop_button()}
-							</button>
-							{#if !canWrite}<span class="text-[0.8125rem] bb-subtle">{m.ais_need_operate()}</span
-								>{/if}
-						</div>
-					{:else}
-						<form
-							class="mt-3 flex flex-col gap-3 border-t border-base-300 pt-3"
-							onsubmit={(e) => {
-								e.preventDefault();
-								void trip();
+				<h2 class="bb-panel-title" id="ais-kill-h">
+					{m.ais_stop_title()}<Tip text={view.on ? m.ais_resume_desc() : m.ais_stop_desc()} />
+				</h2>
+				<div class="flex flex-wrap items-center gap-3">
+					{#if !view.on && !tripOpen}
+						{#if !canWrite}<span class="text-[0.8125rem] bb-subtle">{m.ais_need_operate()}</span
+							>{/if}
+						<button
+							type="button"
+							class="btn btn-error btn-sm"
+							disabled={!canWrite}
+							onclick={() => {
+								tripOpen = true;
+								tripError = '';
 							}}
 						>
-							<p class="text-[0.8125rem] font-semibold">{m.ais_stop_confirm()}</p>
-							<label class="flex max-w-xl flex-col gap-1 text-sm" for="ais-trip-reason">
-								<span class="bb-muted">{m.ais_stop_reason()}</span>
-								<input
-									id="ais-trip-reason"
-									class="input input-sm w-full"
-									maxlength="200"
-									autocomplete="off"
-									placeholder={m.ais_stop_reason_ph()}
-									bind:value={tripReason}
-									disabled={tripBusy}
-									use:focusMe
-								/>
-							</label>
-							{#if tripError}<p class="text-[0.8125rem] text-error" role="alert">
-									{tripError}
-								</p>{/if}
-							<div class="flex flex-wrap gap-2">
-								<button type="submit" class="btn btn-error" disabled={tripBusy}>
-									{#if tripBusy}<span class="loading loading-spinner loading-xs" aria-hidden="true"
-										></span>{/if}{m.ais_stop_do()}
-								</button>
-								<button
-									type="button"
-									class="btn btn-ghost"
-									disabled={tripBusy}
-									onclick={() => {
-										tripOpen = false;
-										tripError = '';
-									}}>{m.cancel()}</button
-								>
-							</div>
-						</form>
+							<Icon name="pause" class="size-4" />{m.ais_stop_button()}
+						</button>
+					{:else if view.on && isAdmin && !resetOpen}
+						<button
+							type="button"
+							class="btn btn-primary btn-sm"
+							onclick={() => {
+								resetOpen = true;
+								resetError = '';
+							}}>{m.ais_resume_button()}</button
+						>
 					{/if}
-				{:else}
-					<p class="max-w-[68ch] text-[0.8125rem] bb-muted">{m.ais_resume_desc()}</p>
-					{#if !isAdmin}
-						<p class="mt-3 text-[0.8125rem] font-semibold" role="status">{m.ais_resume_admin()}</p>
-					{:else if !resetOpen}
-						<div class="mt-3">
-							<button
-								type="button"
-								class="btn btn-primary"
-								onclick={() => {
-									resetOpen = true;
-									resetError = '';
-								}}>{m.ais_resume_button()}</button
+				</div>
+			</div>
+			{#if (!view.on && (tripOpen || resetNote)) || (view.on && (!isAdmin || resetOpen))}
+				<div class="bb-section">
+					{#if !view.on}
+						{#if resetNote}
+							<p class="text-[0.8125rem]" role="status">{m.ais_reset_done()}</p>
+						{/if}
+						{#if tripOpen}
+							<form
+								class="mt-3 flex flex-col gap-3 border-t border-base-300 pt-3"
+								onsubmit={(e) => {
+									e.preventDefault();
+									void trip();
+								}}
 							>
-						</div>
-					{:else}
+								<p class="text-[0.8125rem] font-semibold">{m.ais_stop_confirm()}</p>
+								<label class="flex max-w-xl flex-col gap-1 text-sm" for="ais-trip-reason">
+									<span class="bb-muted">{m.ais_stop_reason()}</span>
+									<input
+										id="ais-trip-reason"
+										class="input input-sm w-full"
+										maxlength="200"
+										autocomplete="off"
+										placeholder={m.ais_stop_reason_ph()}
+										bind:value={tripReason}
+										disabled={tripBusy}
+										use:focusMe
+									/>
+								</label>
+								{#if tripError}<p class="text-[0.8125rem] text-error" role="alert">
+										{tripError}
+									</p>{/if}
+								<div class="flex flex-wrap gap-2">
+									<button type="submit" class="btn btn-error" disabled={tripBusy}>
+										{#if tripBusy}<span
+												class="loading loading-spinner loading-xs"
+												aria-hidden="true"
+											></span>{/if}{m.ais_stop_do()}
+									</button>
+									<button
+										type="button"
+										class="btn btn-ghost"
+										disabled={tripBusy}
+										onclick={() => {
+											tripOpen = false;
+											tripError = '';
+										}}>{m.cancel()}</button
+									>
+								</div>
+							</form>
+						{/if}
+					{:else if !isAdmin}
+						<p class="text-[0.8125rem] font-semibold" role="status">{m.ais_resume_admin()}</p>
+					{:else if resetOpen}
 						<form
 							class="mt-3 flex flex-col gap-3 border-t border-base-300 pt-3"
 							onsubmit={(e) => {
@@ -736,8 +744,8 @@
 							</div>
 						</form>
 					{/if}
-				{/if}
-			</div>
+				</div>
+			{/if}
 		</section>
 
 		<!-- 3. 待你批准 -->
@@ -786,7 +794,7 @@
 												>{m.ais_needs_verify()}</span
 											>{/if}
 									</p>
-									<p class="wrap-anywhere text-xs bb-subtle">{todoSub(todo)}</p>
+									<p class="truncate text-xs bb-subtle" title={todoSub(todo)}>{todoSub(todo)}</p>
 								</div>
 								<div class="ais-meta">
 									<p class="num text-[0.8125rem]">
@@ -828,9 +836,12 @@
 								</div>
 							</div>
 							{#if todo.needsVerify}
-								<p class="px-4 pb-3 text-[0.8125rem] text-warning" role="status">
-									{m.approvals_unknown_help()}
-								</p>
+								<details class="px-4 pb-3 text-[0.8125rem]">
+									<summary class="cursor-pointer text-warning select-none"
+										>{m.approvals_verify_how()}</summary
+									>
+									<p class="mt-1 bb-muted">{m.approvals_unknown_help()}</p>
+								</details>
 							{/if}
 							{#if opened && todo.source === 'script'}
 								{@const item = todo.item as ScriptProposal}
@@ -929,21 +940,22 @@
 		<section class="bb-panel" aria-labelledby="ais-rules-h">
 			<div class="bb-panel-head">
 				<h2 class="bb-panel-title" id="ais-rules-h">
-					{m.ais_rules_title()}{#if limitRules?.data?.real_account}<span
+					{m.ais_rules_title()}<Tip
+						text={m.ais_rules_desc()}
+					/>{#if limitRules?.data?.real_account}<span
 							class="ml-2 font-normal tabular-nums bb-subtle">{ruleNow}</span
 						>{/if}
 				</h2>
 			</div>
-			<div class="bb-section">
-				<p class="max-w-[68ch] text-[0.8125rem] bb-muted">{m.ais_rules_desc()}</p>
-				{#if limitRules?.data?.real_account && ruleList.length}
-					{#if limitRules.data.kill_switch}
-						<p class="mt-2 text-[0.8125rem] text-warning" role="status">{m.ais_rules_kill()}</p>
-					{:else if !limitRules.data.approvals_enabled}
-						<p class="mt-2 text-[0.8125rem] text-warning" role="status">{m.ais_rules_disabled()}</p>
-					{/if}
+			{#if limitRules?.data?.real_account && ruleList.length}
+				{#if limitRules.data.kill_switch}
+					<p class="px-4 pb-2 text-[0.8125rem] text-warning" role="status">{m.ais_rules_kill()}</p>
+				{:else if !limitRules.data.approvals_enabled}
+					<p class="px-4 pb-2 text-[0.8125rem] text-warning" role="status">
+						{m.ais_rules_disabled()}
+					</p>
 				{/if}
-			</div>
+			{/if}
 			{#if !limitRules}
 				<div
 					class="space-y-2.5 border-t border-base-300 p-4"
@@ -1028,8 +1040,13 @@
 											>{rule.account}{#if rule.reduce_only}{DOT_SEP}{m.ais_reduce_tag()}{/if}</span
 										>
 									</td>
-									<td class="max-w-56 text-[0.8125rem] wrap-anywhere">{actionList(rule.actions)}</td
-									>
+									<td class="max-w-56" title={actionList(rule.actions)}>
+										<span class="flex flex-wrap gap-1">
+											{#each rule.actions as act (act)}<span class="badge badge-ghost badge-sm"
+													>{orderActions[act]?.() ?? act}</span
+												>{:else}{m.ais_rd_none()}{/each}
+										</span>
+									</td>
 									<td class="num">
 										{#if amounts.length}
 											<div class="flex flex-col items-end gap-2">
@@ -1067,10 +1084,9 @@
 													<dd class="wrap-anywhere">{joinList(rule.allow_symbols)}</dd>{/if}
 												<dt>{m.ais_rd_per_order()}</dt>
 												<dd class="num text-left">
-													{#each Object.entries(rule.max_order ?? {}) as [cur, v], i (cur)}{i
-															? ', '
-															: ''}{amount(v)}
-														{cur}{:else}{m.ais_rd_none()}{/each}
+													{#each Object.entries(rule.max_order ?? {}) as [cur, v] (cur)}<span
+															class="block">{amount(v)} {cur}</span
+														>{:else}{m.ais_rd_none()}{/each}
 												</dd>
 												<dt>
 													{m.ais_rd_cumulative({ span: spanText(limitRules.data.window_seconds) })}
@@ -1125,8 +1141,8 @@
 		<section class="bb-panel" aria-labelledby="ais-pre-h">
 			<div class="bb-panel-head">
 				<h2 class="bb-panel-title" id="ais-pre-h">
-					{m.ais_pre_title()}{#if pre?.data}<span class="ml-2 font-normal tabular-nums bb-subtle"
-							>{activeRules}</span
+					{m.ais_pre_title()}<Tip text={m.ais_pre_desc()} />{#if pre?.data}<span
+							class="ml-2 font-normal tabular-nums bb-subtle">{activeRules}</span
 						>{/if}
 				</h2>
 				{#if pre?.data?.enabled && pre.data.can_create && !readOnly && !formOpen}
@@ -1136,21 +1152,17 @@
 				{/if}
 			</div>
 			<div class="bb-section">
-				<p class="max-w-[68ch] text-[0.8125rem] bb-muted">{m.ais_pre_desc()}</p>
 				{#if realState === 'paper'}
-					<p class="mt-2 text-[0.8125rem]" role="status">{m.ais_pre_paper()}</p>
+					<p class="text-[0.8125rem]" role="status">{m.ais_pre_paper()}</p>
 				{:else if readOnly}
-					<p
-						class="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[0.8125rem]"
-						role="status"
-					>
+					<p class="flex flex-wrap items-center gap-x-3 gap-y-1 text-[0.8125rem]" role="status">
 						<span>{m.ais_pre_readonly()}</span>
 						<button type="button" class="btn btn-xs btn-ghost" onclick={openGuide}
 							>{m.ais_how_to_enable()}</button
 						>
 					</p>
 				{:else if pre?.data?.enabled && !pre.data.can_create}
-					<p class="mt-2 text-[0.8125rem] bb-muted" role="status">{m.ais_pre_admin_only()}</p>
+					<p class="text-[0.8125rem] bb-muted" role="status">{m.ais_pre_admin_only()}</p>
 				{/if}
 			</div>
 
@@ -1451,11 +1463,14 @@
 											)}{#if rule.reduce_only}{DOT_SEP}{m.ais_reduce_tag()}{/if}</span
 										>
 									</td>
-									<td class="min-w-36 max-w-48 text-[0.8125rem]"
-										>{#each rule.symbols as sym, i (i)}<span class="whitespace-nowrap"
-												>{sym}{i < rule.symbols.length - 1 ? ',' : ''}</span
-											>{SPACE}{/each}</td
-									>
+									<td class="min-w-36 max-w-56 text-[0.8125rem]" title={rule.symbols.join(', ')}>
+										{#each rule.symbols.slice(0, 3) as sym, i (i)}<span class="whitespace-nowrap"
+												>{sym}{i < Math.min(rule.symbols.length, 3) - 1 ? ',' : ''}</span
+											>{SPACE}{/each}{#if rule.symbols.length > 3}<span
+												class="badge badge-ghost badge-sm"
+												>{m.ais_more_n({ n: rule.symbols.length - 3 })}</span
+											>{/if}
+									</td>
 									<td class="num whitespace-nowrap"
 										>{rule.reduce_only ? '-' : amount(rule.max_cost)}</td
 									>
@@ -1490,7 +1505,7 @@
 													: m.approvals_expired()}
 										</span>
 									</td>
-									<td class="whitespace-nowrap pr-4 text-right">
+									<td class="w-40 whitespace-nowrap pr-4 text-right">
 										{#if st === 'active'}
 											{#if revokeId === rule.id}
 												<span class="inline-flex items-center gap-1">
@@ -1560,31 +1575,12 @@
 </div>
 
 <style>
-	.ais-tripped {
-		border-color: var(--color-error);
-		background: color-mix(in oklab, var(--color-error) 6%, var(--color-base-100));
-	}
 	.ais-row {
 		display: grid;
 		gap: 0.25rem 1rem;
 		align-items: center;
 		padding: 0.625rem 1rem;
 		grid-template-columns: minmax(0, 1fr);
-	}
-	.ais-strip {
-		display: grid;
-	}
-	.ais-strip > :global(.bb-section + .bb-section) {
-		border-top: 1px solid var(--color-base-300);
-	}
-	@media (min-width: 48rem) {
-		.ais-strip {
-			grid-template-columns: 1fr 1fr;
-		}
-		.ais-strip > :global(.bb-section + .bb-section) {
-			border-top: 0;
-			border-left: 1px solid var(--color-base-300);
-		}
 	}
 	.ais-head {
 		display: none;
@@ -1622,7 +1618,7 @@
 	}
 	@media (min-width: 48rem) {
 		.ais-row {
-			grid-template-columns: minmax(0, 1fr) 9rem 7rem 6.5rem 5.5rem;
+			grid-template-columns: minmax(0, 2fr) minmax(9rem, 1fr) minmax(7rem, 1fr) 7rem 6rem;
 		}
 		.ais-head {
 			display: grid;

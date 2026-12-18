@@ -3,7 +3,7 @@
 	import * as m from '$lib/paraglide/messages.js';
 	import { fmtTime } from '$lib/dateutil';
 	import { displayTimezone } from '$lib/stores/timezone';
-	import { EmptyState, Panel } from '$lib/ui';
+	import { EmptyState, Panel, Trunc } from '$lib/ui';
 	import type { TokenRow } from './connect';
 	import { levelLabel, statusLabel } from './text';
 
@@ -28,7 +28,11 @@
 
 	// 撤销不可恢复：第一次点击只进入确认状态
 	let confirming = $state('');
-	const badge = { active: 'badge-success', expired: '', revoked: '' } as const;
+	const badge = {
+		active: 'badge-success',
+		expired: 'badge-ghost',
+		revoked: 'badge-ghost'
+	} as const;
 </script>
 
 <Panel title={m.ai_conn_title()} titleId="ai-conn" flush count={rows.length || undefined}>
@@ -55,8 +59,8 @@
 				<tr>
 					<th>{m.ai_col_name()}</th>
 					<th>{m.ai_col_level()}</th>
-					<th class="text-right">{m.ai_col_last_used()}</th>
-					<th class="text-right">{m.ai_col_expires()}</th>
+					<th class="num">{m.ai_col_last_used()}</th>
+					<th class="num">{m.ai_col_expires()}</th>
 					<th>{m.ai_col_status()}</th>
 					<th class="text-right"><span class="sr-only">{m.actions()}</span></th>
 				</tr>
@@ -64,7 +68,12 @@
 			<tbody>
 				{#each rows as row (row.id)}
 					<tr class:opacity-60={row.status !== 'active'}>
-						<td class="max-w-64 wrap-anywhere font-medium">{row.label || '-'}</td>
+						<td class="font-medium">
+							{#if row.label}<Trunc text={row.label} max="16rem" />{:else}<span class="bb-muted"
+									>{m.ai_unnamed_conn()} ·
+									<span class="font-mono text-xs">{row.id.slice(0, 6)}</span></span
+								>{/if}
+						</td>
 						<td class="whitespace-nowrap">{levelLabel(row.level)}</td>
 						<td class="num whitespace-nowrap"
 							>{row.lastUsed ? fmtTime(row.lastUsed, $displayTimezone) : m.ai_never_used()}</td
@@ -129,9 +138,3 @@
 		</div>
 	{/if}
 </Panel>
-
-<style>
-	.num {
-		font-variant-numeric: tabular-nums;
-	}
-</style>

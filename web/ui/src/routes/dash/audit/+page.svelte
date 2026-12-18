@@ -12,10 +12,26 @@
 	import { filterAudit } from '$lib/dash/diagnostic-evidence';
 	import { localizeHref } from '$lib/paraglide/runtime';
 	import Icon from '$lib/Icon.svelte';
-	import { PageHeader, Panel, EmptyState } from '$lib/ui';
+	import { PageHeader, Panel, EmptyState, StatusBadge, Trunc, normalizeStatus } from '$lib/ui';
 
 	const sources = ['web', 'telegram', 'cli', 'mcp'];
 	const actions = ['close_order', 'trading_switch', ...liveActions];
+	const sourceLabels: Record<string, () => string> = {
+		web: m.audit_src_web,
+		telegram: m.audit_src_telegram,
+		cli: m.audit_src_cli,
+		mcp: m.audit_src_mcp
+	};
+	const actionLabels: Record<string, () => string> = {
+		close_order: m.approvals_action_close,
+		trading_switch: m.audit_act_trading_switch,
+		force_enter: m.approvals_action_enter,
+		set_job_params: m.approvals_action_params,
+		set_job_enabled: m.audit_act_set_job_enabled,
+		set_entry_pause: m.audit_act_set_entry_pause
+	};
+	const sourceLabel = (v: string) => sourceLabels[v]?.() ?? v;
+	const actionLabel = (v: string) => actionLabels[v]?.() ?? v;
 	let filters = $state({ source: '', actor: '', action: '' });
 	let records = $state<AuditRecord[]>([]);
 	let dropped = $state<number>();
@@ -66,7 +82,19 @@
 		);
 	}
 
+	function clearFilters() {
+		filters = { source: '', actor: '', action: '' };
+		void loadAudit();
+	}
+
+	let actorTimer: ReturnType<typeof setTimeout> | undefined;
+	function queueActor() {
+		clearTimeout(actorTimer);
+		actorTimer = setTimeout(() => void loadAudit(), 300);
+	}
+
 	async function loadAudit() {
+		clearTimeout(actorTimer);
 		loading = true;
 		error = undefined;
 		const account = $acc;
@@ -91,12 +119,13 @@
 		});
 		return () => {
 			request++;
+			clearTimeout(actorTimer);
 		};
 	});
 </script>
 
 <div class="bb-page">
-	<PageHeader title={m.live_audit()} description={scoped ? m.diag_audit_scope() : undefined}>
+	<PageHeader title={m.live_audit()} description={scoped ? m.diag_audit_scope() : m.audit_desc()}>
 		{#snippet meta()}
 			{#if dropped !== undefined}
 				<span
@@ -145,7 +174,7 @@
 			>
 				<option value="">{m.all()}</option>
 				{#each sources as source (source)}
-					<option value={source}>{source}</option>
+					<option value={source}>{sourceLabel(source)}</option>
 				{/each}
 			</select>
 		</label>
@@ -161,7 +190,7 @@
 			>
 				<option value="">{m.all()}</option>
 				{#each actions as action (action)}
-					<option value={action}>{action}</option>
+					<option value={action}>{actionLabel(action)}</option>
 				{/each}
 			</select>
 		</label>
@@ -171,22 +200,32 @@
 				class="input input-sm w-36"
 				type="search"
 				bind:value={filters.actor}
-				onchange={(event) => {
-					filters.actor = event.currentTarget.value;
-					loadAudit();
-				}}
+				title={m.audit_status_filter_hint()}
+				oninput={queueActor}
 			/>
 		</label>
+		{#if filtered}
+			<button type="button" class="btn btn-ghost btn-xs" onclick={clearFilters}
+				>{m.audit_clear_filters()}</button
+			>
+		{/if}
 	</form>
 
-	<Panel flush>
+	<Panel
+		title={m.live_audit()}
+		count={$acc.token && !error ? visibleRecords.length : undefined}
+		flush
+	>
+		{#snippet actions()}
+			<span class="bb-subtle text-xs">{$displayTimezone}</span>
+		{/snippet}
 		{#if !$acc.token}
 			<EmptyState icon="clipboard-check" title={m.u6_hub_no_account()}>
 				<a class="btn btn-sm" href={localizeHref('/dash')}>{m.bot_list()}</a>
 			</EmptyState>
 		{:else if error}
 			<div class="p-4"><DiagnosticError state={error} /></div>
-		{:else if loading}
+		{:else if loading && !records.length}
 			<p class="flex items-center gap-2 p-4 text-[0.8125rem] bb-muted" role="status">
 				<span class="loading loading-spinner loading-xs" aria-hidden="true"
 				></span>{m.live_loading_audit()}
@@ -198,12 +237,17 @@
 				description={filtered || scoped ? m.dash_audit_no_match_desc() : m.dash_audit_empty_desc()}
 			/>
 		{:else}
-			<div class="bb-scroll-x max-h-[calc(100dvh-var(--bb-topbar-h)-13rem)] min-h-64 overflow-auto">
+			<div
+				class="bb-scroll-x overflow-auto transition-opacity {loading
+					? 'pointer-events-none opacity-60'
+					: ''}"
+				aria-busy={loading}
+			>
 				<table class="table table-sm table-pin-rows">
 					<thead>
 						<tr>
 							<th class="w-0"><span class="sr-only">{m.details()}</span></th>
-							<th>{m.time()} ({$displayTimezone})</th><th>{m.live_audit_source()}</th><th
+							<th title={$displayTimezone}>{m.time()}</th><th>{m.live_audit_source()}</th><th
 								>{m.live_audit_actor()}</th
 							>
 							<th>{m.actions()}</th><th>{m.status()}</th><th>{m.live_audit_target()}</th>
@@ -235,28 +279,43 @@
 								</td>
 								<td class="whitespace-nowrap">{fmtTime(record.time_ms, $displayTimezone)}</td>
 								<td
-									><span class="badge badge-soft badge-sm whitespace-nowrap">{record.source}</span
+									><span class="badge badge-soft badge-sm whitespace-nowrap" title={record.source}
+										>{sourceLabel(record.source)}</span
 									></td
 								>
-								<td class="max-w-48 wrap-anywhere">{record.actor}</td>
-								<td class="whitespace-nowrap">{record.action}</td>
-								<td
-									><span
-										class="badge badge-soft badge-sm h-auto max-w-48 wrap-anywhere {statusTone(
-											record.status
-										)}">{record.status}</span
-									></td
+								<td><Trunc text={record.actor} max="12rem" /></td>
+								<td class="whitespace-nowrap" title={record.action}>{actionLabel(record.action)}</td
 								>
-								<td class="max-w-80 wrap-anywhere">
-									{#if record.job}{record.job.pair} · {record.job.tf} · {record.job.strategy}{/if}
-									{#if record.order_id}<span class="whitespace-nowrap"
-											>{record.job ? ' · ' : ''}#{record.order_id}</span
-										>{/if}
-									{#if !record.job && !record.order_id}
-										{#if record.parameters?.length}{record.parameters.join(', ')}
-										{:else if record.until_ms}{fmtTime(record.until_ms, $displayTimezone)}
-										{:else}<span class="bb-subtle">-</span>{/if}
+								<td title={record.status}>
+									{#if normalizeStatus(record.status)}
+										<StatusBadge status={record.status} />
+									{:else}
+										<span
+											class="badge badge-soft badge-sm h-auto max-w-48 wrap-anywhere {statusTone(
+												record.status
+											)}">{record.status}</span
+										>
 									{/if}
+								</td>
+								<td class="max-w-[28rem]">
+									{#if record.job}
+										<span class="flex min-w-0 items-baseline gap-2">
+											<span class="font-medium whitespace-nowrap">{record.job.pair}</span>
+											<Trunc
+												class="bb-subtle"
+												text="{record.job.tf} · {record.job.strategy}"
+												max="16rem"
+											/>
+											{#if record.order_id}<span class="font-mono text-xs whitespace-nowrap"
+													>#{record.order_id}</span
+												>{/if}
+										</span>
+									{:else if record.order_id}
+										<span class="font-mono text-xs whitespace-nowrap">#{record.order_id}</span>
+									{:else if record.parameters?.length}
+										<Trunc text={record.parameters.join(', ')} max="24rem" />
+									{:else if record.until_ms}{fmtTime(record.until_ms, $displayTimezone)}
+									{:else}<span class="bb-subtle">-</span>{/if}
 								</td>
 							</tr>
 							{#if open}
@@ -264,14 +323,6 @@
 									<td></td>
 									<td colspan="6" class="py-3">
 										<dl class="bb-dl max-w-3xl">
-											{#if record.job}
-												<dt>{m.pair()}</dt>
-												<dd>{record.job.pair}</dd>
-												<dt>{m.timeframe()}</dt>
-												<dd>{record.job.tf}</dd>
-												<dt>{m.strategy()}</dt>
-												<dd>{record.job.strategy}</dd>
-											{/if}
 											{#if record.order_id}
 												<dt>{m.order_id()}</dt>
 												<dd class="flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -286,7 +337,7 @@
 											{/if}
 											{#if record.parameters?.length}
 												<dt>{m.live_job_parameters()}</dt>
-												<dd class="font-mono text-xs">{record.parameters.join(', ')}</dd>
+												<dd><pre class="bb-json">{record.parameters.join(', ')}</pre></dd>
 											{/if}
 											{#if record.enabled !== undefined}
 												<dt>{m.status()}</dt>

@@ -88,7 +88,7 @@
 			{#if expired}{m.ai_expired()}{:else if feedback === 'copied'}{m.ai_copied()}{:else if feedback === 'failed'}{m.ai_copy_failed()}{/if}
 		</p>
 		{#if !expired}
-			<p class="num ml-auto text-[0.8125rem] bb-muted">
+			<p class="num text-[0.8125rem] bb-muted">
 				{m.ai_valid_for({ time: formatCountdown(left) })}
 			</p>
 		{/if}
@@ -107,6 +107,8 @@
 		font-size: 0.9375rem;
 		line-height: 1.6;
 		overflow-wrap: anywhere;
+		max-height: 12rem;
+		overflow: auto;
 		user-select: all;
 		cursor: text;
 		transition:

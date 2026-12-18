@@ -4,7 +4,7 @@
 	import { registerFocusTarget } from '$lib/agent/uibus';
 	import { pageSelection } from '$lib/agent/context';
 	import Icon from '$lib/Icon.svelte';
-	import { PageHeader, EmptyState } from '$lib/ui';
+	import { PageHeader, EmptyState, Notice } from '$lib/ui';
 	import { browser } from '$app/env';
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
@@ -61,13 +61,21 @@
 	const user = $derived(dashboardUser($acc.token));
 	const list = $derived($approvalList?.data);
 
-	// 待审批的排在前面，其余保持后端顺序
-	const items = $derived(
-		list
-			? [...list.items].sort(
-					(a, b) => Number(b.status === 'pending') - Number(a.status === 'pending')
-				)
-			: []
+	// 待审批与历史分两段展示，各自保持后端顺序
+	const items = $derived(list?.items ?? []);
+	const groups = $derived(
+		[
+			{
+				key: 'pending',
+				title: m.approvals_pending(),
+				rows: items.filter((i) => i.status === 'pending')
+			},
+			{
+				key: 'history',
+				title: m.approvals_group_history(),
+				rows: items.filter((i) => i.status !== 'pending')
+			}
+		].filter((g) => g.rows.length)
 	);
 
 	let detail = $state<Approval>();
@@ -158,7 +166,9 @@
 				? 'badge-success'
 				: status === 'failed' || status === 'rejected'
 					? 'badge-error'
-					: '';
+					: status === 'dispatching'
+						? 'badge-info'
+						: 'badge-ghost';
 	const hubTone = (status: string) =>
 		status === 'hub_rejected'
 			? 'badge-error'
@@ -186,11 +196,13 @@
 		return ms === 0 ? m.approvals_entries_active() : time(ms);
 	}
 
-	async function loadDetail(id: string) {
+	async function loadDetail(id: string, keep = false) {
 		const request = ++detailRequest;
 		const activeSession = session;
-		detail = undefined;
-		detailCode = undefined;
+		if (!keep) {
+			detail = undefined;
+			detailCode = undefined;
+		}
 		const response = await getApproval(id);
 		if (request !== detailRequest || id !== selected || session !== activeSession) return;
 		detail = response.item;
@@ -224,7 +236,7 @@
 		password = '';
 		const id = selected;
 		try {
-			await Promise.all([refreshApprovals(), isApprovalID(id) ? loadDetail(id) : undefined]);
+			await Promise.all([refreshApprovals(), isApprovalID(id) ? loadDetail(id, true) : undefined]);
 		} finally {
 			if (pendingRefresh === pending) pendingRefresh = undefined;
 		}
@@ -257,13 +269,13 @@
 								? 'denied'
 								: 'uncertain';
 					notice = { kind, decision, key, rule: ruleCode(response.msg) };
-					await Promise.all([loadDetail(id), refreshApprovals()]);
+					await Promise.all([loadDetail(id, true), refreshApprovals()]);
 					return;
 				}
 			}
 			await Promise.all([
 				refreshApprovals(),
-				id === selected && request !== detailRequest ? loadDetail(id) : undefined
+				id === selected && request !== detailRequest ? loadDetail(id, true) : undefined
 			]);
 		} finally {
 			if (pendingDecision === pending) pendingDecision = undefined;
@@ -354,7 +366,7 @@
 	{#if list?.kill_switch?.on}
 		<p
 			role="alert"
-			class="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md border border-error px-3 py-2 text-[0.8125rem]"
+			class="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md border border-error bg-error/5 px-3 py-2 text-[0.8125rem]"
 		>
 			<Icon name="alert" class="size-4 shrink-0 text-error" />
 			<span class="min-w-0 flex-1">{m.ais_ap_kill_banner()}</span>
@@ -367,11 +379,8 @@
 			<a class="btn btn-sm" href={localizeHref('/dash')}>{m.bot_list()}</a>
 		</EmptyState>
 	{:else}
-		<div class="grid min-w-0 items-start gap-4 lg:grid-cols-[minmax(17rem,22rem)_minmax(0,1fr)]">
-			<section
-				class="bb-panel lg:sticky lg:top-[calc(var(--bb-topbar-h)+1rem)]"
-				aria-label={m.dash_approvals_list()}
-			>
+		<div class="bb-master-detail min-w-0">
+			<section class="bb-panel" aria-label={m.dash_approvals_list()}>
 				<div class="bb-panel-head">
 					<h2 class="bb-panel-title">
 						{m.dash_approvals_list()}{#if items.length}<span
@@ -393,39 +402,48 @@
 						>
 					</EmptyState>
 				{:else if items.length}
-					<ul
-						class="max-h-72 divide-y divide-base-300 overflow-y-auto lg:max-h-[calc(100dvh-var(--bb-topbar-h)-8rem)]"
-					>
-						{#each items as item (item.id)}
-							<li>
-								<a
-									href={detailHref(item.id)}
-									aria-current={selected === item.id ? 'true' : undefined}
-									class="block px-4 py-2.5 text-[0.8125rem] transition-colors duration-150 {selected ===
-									item.id
-										? 'bg-[var(--bb-selected)]'
-										: 'hover:bg-[var(--bb-hover)]'}"
+					<div class="max-h-72 overflow-y-auto lg:max-h-none">
+						{#each groups as group (group.key)}
+							{#if groups.length > 1}
+								<h3
+									class="border-b border-base-300 bg-base-200 px-4 py-1 text-xs font-medium bb-subtle"
 								>
-									<div class="flex items-start justify-between gap-2">
-										<span class="min-w-0 wrap-anywhere font-medium"
-											>{actions[item.action]?.() ?? item.action}</span
+									{group.title} · {group.rows.length}
+								</h3>
+							{/if}
+							<ul class="divide-y divide-base-300 border-b border-base-300 last:border-b-0">
+								{#each group.rows as item (item.id)}
+									<li>
+										<a
+											href={detailHref(item.id)}
+											aria-current={selected === item.id ? 'true' : undefined}
+											class="block px-4 py-2.5 text-[0.8125rem] transition-colors duration-150 {selected ===
+											item.id
+												? 'bg-[var(--bb-selected)]'
+												: 'hover:bg-[var(--bb-hover)]'}"
 										>
-										<span class="flex shrink-0 flex-wrap justify-end gap-1">
-											{@render statusBadge(item.status)}
-											{#if item.status === 'unknown'}<span
-													class="badge badge-warning badge-sm whitespace-nowrap"
-													>{m.ais_needs_verify()}</span
-												>{/if}
-										</span>
-									</div>
-									<p class="mt-1 wrap-anywhere text-xs bb-muted">
-										{item.account} · {item.applicant}
-									</p>
-									<p class="text-xs tabular-nums bb-subtle">{time(item.created_at_ms)}</p>
-								</a>
-							</li>
+											<div class="flex items-start justify-between gap-2">
+												<span class="min-w-0 wrap-anywhere font-medium"
+													>{actions[item.action]?.() ?? item.action}</span
+												>
+												<span class="flex shrink-0 flex-wrap justify-end gap-1">
+													{@render statusBadge(item.status)}
+													{#if item.status === 'unknown'}<span
+															class="badge badge-warning badge-sm whitespace-nowrap"
+															>{m.ais_needs_verify()}</span
+														>{/if}
+												</span>
+											</div>
+											<p class="mt-1 wrap-anywhere text-xs bb-muted">
+												{item.account} · {item.applicant}
+											</p>
+											<p class="text-xs tabular-nums bb-subtle">{time(item.created_at_ms)}</p>
+										</a>
+									</li>
+								{/each}
+							</ul>
 						{/each}
-					</ul>
+					</div>
 					{#if list.next_cursor}
 						<div class="border-t border-base-300 p-2 text-center">
 							<button
@@ -493,82 +511,16 @@
 										class="badge badge-warning badge-sm whitespace-nowrap"
 										>{m.ais_needs_verify()}</span
 									>{/if}
-								{#if list?.real_account}<span class="badge badge-soft badge-sm whitespace-nowrap"
-										>{m.ais_real_tag()}</span
+								{#if list?.real_account}<span
+										class="badge badge-soft badge-sm whitespace-nowrap"
+										title={m.ais_real_usage()}>{m.ais_real_tag()}</span
 									>{/if}
 							</div>
-							{#if list?.real_account}
-								<p class="text-xs bb-subtle">{m.ais_real_usage()}</p>
-							{/if}
-							<dl class="bb-dl">
-								{@render field(m.approvals_id(), item.id)}
-								{@render field(m.approvals_node(), item.node)}
-								{@render field(m.account(), item.account)}
-								{@render field(m.approvals_applicant(), item.applicant)}
-								{@render field(m.approvals_approver(), item.approver)}
-								{@render field(m.approvals_created(), time(item.created_at_ms))}
-								{@render field(m.approvals_expires(), time(item.expires_at_ms))}
-								{@render field(
-									m.approvals_approved_at(),
-									item.approved_at_ms ? time(item.approved_at_ms) : undefined
-								)}
-								{@render field(
-									m.approvals_dispatched_at(),
-									item.dispatched_at_ms ? time(item.dispatched_at_ms) : undefined
-								)}
-								{@render field(
-									m.approvals_completed_at(),
-									item.completed_at_ms ? time(item.completed_at_ms) : undefined
-								)}
-								{@render field(
-									m.approvals_reason(),
-									item.reason || item.reason_code
-										? reasonCodeText(item.reason_code, item.reason)
-										: undefined
-								)}
-								{#if daily && (daily.amounts.length || daily.calls)}
-									<dt>{m.ais_daily_used()}</dt>
-									<dd class="num text-left">
-										{#each daily.amounts as use (use.currency)}
-											<span class="block {use.near ? 'text-warning' : ''}"
-												>{fmtAmount(use.used, 8, 0, String(use.used))} / {fmtAmount(
-													use.limit,
-													8,
-													0,
-													String(use.limit)
-												)}
-												{use.currency}<span class="bb-subtle">
-													· {m.ais_daily_left({
-														n: fmtAmount(use.remaining, 8, 0, String(use.remaining))
-													})}</span
-												></span
-											>
-										{/each}
-										{#if daily.calls}<span class="block {daily.calls.near ? 'text-warning' : ''}"
-												>{m.ais_daily_times({
-													used: daily.calls.used,
-													limit: daily.calls.limit
-												})}<span class="bb-subtle">
-													· {m.ais_daily_left({ n: daily.calls.remaining })}</span
-												></span
-											>{/if}
-										{#if item.rule_ref}<span class="block text-xs bb-subtle"
-												>{m.ais_daily_rule({ ref: item.rule_ref })}</span
-											>{/if}
-									</dd>
-								{/if}
-							</dl>
 						</div>
-
 						<div class="border-t border-base-300 p-4 text-[0.8125rem]">
 							<h3 class="text-sm font-semibold">{m.approvals_preview()}</h3>
 							<h4 class="mt-3 mb-1 text-xs bb-subtle">{m.approvals_parameters()}</h4>
-							<pre
-								class="max-h-64 overflow-auto rounded bg-base-200 p-2 font-mono text-xs whitespace-pre-wrap wrap-anywhere">{JSON.stringify(
-									item.preview.parameters,
-									null,
-									2
-								)}</pre>
+							<pre class="bb-json">{JSON.stringify(item.preview.parameters, null, 2)}</pre>
 							<h4 class="mt-3 mb-1 text-xs bb-subtle">{m.approvals_notional()}</h4>
 							<ul class="flex flex-wrap gap-x-4 gap-y-1 tabular-nums">
 								{#each Object.entries(item.preview.notional ?? {}) as [currency, amount] (currency)}
@@ -626,26 +578,92 @@
 							{/if}
 						</div>
 
+						<div class="space-y-3 border-t border-base-300 p-4">
+							<div class="bb-dl-cols">
+								<dl class="bb-dl">
+									{@render field(m.approvals_id(), item.id)}
+									{@render field(m.approvals_node(), item.node)}
+									{@render field(m.account(), item.account)}
+									{@render field(m.approvals_applicant(), item.applicant)}
+									{@render field(m.approvals_approver(), item.approver)}
+									{@render field(
+										m.approvals_reason(),
+										item.reason || item.reason_code
+											? reasonCodeText(item.reason_code, item.reason)
+											: undefined
+									)}
+								</dl>
+								<dl class="bb-dl" title={$displayTimezone}>
+									{@render field(m.approvals_created(), time(item.created_at_ms))}
+									{@render field(m.approvals_expires(), time(item.expires_at_ms))}
+									{@render field(
+										m.approvals_approved_at(),
+										item.approved_at_ms ? time(item.approved_at_ms) : undefined
+									)}
+									{@render field(
+										m.approvals_dispatched_at(),
+										item.dispatched_at_ms ? time(item.dispatched_at_ms) : undefined
+									)}
+									{@render field(
+										m.approvals_completed_at(),
+										item.completed_at_ms ? time(item.completed_at_ms) : undefined
+									)}
+								</dl>
+							</div>
+							<dl class="bb-dl mt-2">
+								{#if daily && (daily.amounts.length || daily.calls)}
+									<dt>{m.ais_daily_used()}</dt>
+									<dd class="num text-left">
+										{#each daily.amounts as use (use.currency)}
+											<span class="block {use.near ? 'text-warning' : ''}"
+												>{fmtAmount(use.used, 8, 0, String(use.used))} / {fmtAmount(
+													use.limit,
+													8,
+													0,
+													String(use.limit)
+												)}
+												{use.currency}<span class="bb-subtle">
+													· {m.ais_daily_left({
+														n: fmtAmount(use.remaining, 8, 0, String(use.remaining))
+													})}</span
+												></span
+											>
+										{/each}
+										{#if daily.calls}<span class="block {daily.calls.near ? 'text-warning' : ''}"
+												>{m.ais_daily_times({
+													used: daily.calls.used,
+													limit: daily.calls.limit
+												})}<span class="bb-subtle">
+													· {m.ais_daily_left({ n: daily.calls.remaining })}</span
+												></span
+											>{/if}
+										{#if item.rule_ref}<span class="block text-xs bb-subtle"
+												>{m.ais_daily_rule({ ref: item.rule_ref })}</span
+											>{/if}
+									</dd>
+								{/if}
+							</dl>
+						</div>
+
 						{#if item.result || item.evidence?.length || item.status === 'unknown' || item.status === 'dispatching'}
 							<div class="border-t border-base-300 p-4 text-[0.8125rem]">
 								<h3 class="mb-2 text-sm font-semibold">{m.approvals_result()}</h3>
-								{#if item.status === 'unknown' || item.status === 'dispatching'}
-									<p
-										role="status"
-										class="mb-2 {item.status === 'unknown' ? 'text-warning' : 'bb-muted'}"
-									>
-										{item.status === 'unknown'
-											? m.approvals_unknown_help()
-											: m.approvals_dispatching_help()}
-									</p>
-									{#if item.status === 'unknown'}
-										<p class="mb-2 font-medium">{m.ais_unknown_banner()}</p>
-										{#if canVerify}
-											<p class="mb-2 bb-muted">{m.ais_unknown_how()}</p>
-										{:else if !list?.can_verify || user === item.applicant}
-											<p class="mb-2 bb-muted">{m.ais_unknown_who()}</p>
+								{#if item.status === 'dispatching'}
+									<p role="status" class="mb-2 bb-muted">{m.approvals_dispatching_help()}</p>
+								{:else if item.status === 'unknown'}
+									<Notice tone="warn" compact class="mb-2" title={m.ais_unknown_banner()}>
+										<p>{m.approvals_unknown_help()}</p>
+										{#if canVerify || !list?.can_verify || user === item.applicant}
+											<details class="mt-1">
+												<summary class="cursor-pointer select-none font-medium"
+													>{m.approvals_verify_how()}</summary
+												>
+												<p class="mt-1 bb-muted">
+													{canVerify ? m.ais_unknown_how() : m.ais_unknown_who()}
+												</p>
+											</details>
 										{/if}
-									{/if}
+									</Notice>
 								{/if}
 								{#if item.result}
 									<dl class="bb-dl">
@@ -814,12 +832,29 @@
 											{/if}
 										</div>
 									</form>
-								{:else if item.status === 'pending' && list?.enabled && user === item.applicant}
-									<p class="text-[0.8125rem] bb-muted" role="status">{m.approvals_self()}</p>
-								{:else if item.status === 'pending' && list?.enabled && !list.can_approve}
-									<p class="text-[0.8125rem] bb-muted" role="status">
-										{m.approvals_admin_required()}
-									</p>
+								{:else if item.status === 'pending' && list?.enabled}
+									{@const why =
+										user === item.applicant ? m.approvals_self() : m.approvals_admin_required()}
+									<div
+										class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2"
+										role="status"
+									>
+										<span
+											class="badge badge-soft badge-warning badge-sm h-auto py-1 whitespace-normal"
+											>{why}</span
+										>
+										<div class="flex gap-2">
+											<button
+												type="button"
+												class="btn btn-sm btn-outline btn-error"
+												disabled
+												title={why}>{m.approvals_reject()}</button
+											>
+											<button type="button" class="btn btn-sm btn-primary" disabled title={why}
+												>{m.approvals_approve()}</button
+											>
+										</div>
+									</div>
 								{/if}
 							</div>
 						{/if}

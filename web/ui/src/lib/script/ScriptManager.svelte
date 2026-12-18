@@ -5,7 +5,7 @@
 	import { onMount, untrack } from 'svelte';
 	import CodeMirror from '$lib/dev/CodeMirror.svelte';
 	import Icon from '$lib/Icon.svelte';
-	import { PageHeader, Panel, EmptyState } from '$lib/ui';
+	import { PageHeader, Panel, EmptyState, Skeleton, Tip } from '$lib/ui';
 	import ResultView from '$lib/agent/ResultView.svelte';
 	import { parseScriptOutput, scriptNotes } from '$lib/agent/result';
 	import { askAssistant } from '$lib/agent/ask';
@@ -66,6 +66,15 @@
 	let diffSources = $state<[string, string]>(['', '']);
 	let diffFull = $state(false);
 	let params = $state('{}');
+	const paramsInvalid = $derived.by(() => {
+		if (!params.trim()) return false;
+		try {
+			JSON.parse(params);
+			return false;
+		} catch {
+			return true;
+		}
+	});
 	let running = $state(false);
 	let runOut = $state<RunOutput>();
 	let runErr = $state<ScriptErr>();
@@ -423,9 +432,10 @@
 			<button type="button" class="btn btn-sm" onclick={() => load()}>{m.sm_retry()}</button>
 		</EmptyState>
 	{:else if loading}
-		<p role="status" class="bb-muted flex items-center gap-2 text-sm">
-			<span class="loading loading-spinner loading-xs"></span>{m.loading()}
-		</p>
+		<div class="bb-master-detail" role="status" aria-label={m.loading()}>
+			<Panel><Skeleton variant="rows" rows={5} /></Panel>
+			<Panel><Skeleton variant="lines" lines={6} /></Panel>
+		</div>
 	{:else if !rows.length}
 		<Panel>
 			<EmptyState
@@ -461,7 +471,7 @@
 			</EmptyState>
 		</Panel>
 	{:else}
-		<div class="grid min-h-0 items-start gap-4 lg:grid-cols-[minmax(18rem,22rem)_minmax(0,1fr)]">
+		<div class="bb-master-detail min-h-0">
 			<Panel title={m.sc_list()} count={rows.length} flush>
 				{#if rows.length > 6}
 					<div class="border-b border-base-300 p-2">
@@ -550,6 +560,9 @@
 								type="button"
 								class="btn btn-sm btn-primary"
 								disabled={previewing || selected.active?.version === shown?.version}
+								title={selected.active?.version === shown?.version
+									? m.sm_version_running()
+									: undefined}
 								onclick={() => ask('activate', shown!.version)}
 							>
 								{#if previewing}<span class="loading loading-spinner loading-xs"
@@ -574,47 +587,51 @@
 						{/if}
 					{/snippet}
 
-					<dl class="bb-dl mb-3">
-						<dt>{m.status()}</dt>
-						<dd class="flex items-center gap-2">
-							<span class="size-2 rounded-full {stateDot[state]}" aria-hidden="true"
-							></span>{stateLabels[state]()}
-							{#if selected.active}<span class="bb-muted"
-									>v{selected.active.version} · {when(selected.active.activated_ms)}</span
-								>{/if}
-						</dd>
-						<dt>{m.sm_field_slot()}</dt>
-						<dd>{slotName(shown.slot)}</dd>
-						{#if shown.meta?.doc}
-							<dt>{m.sm_field_doc()}</dt>
-							<dd class="wrap-anywhere">{shown.meta.doc}</dd>
-						{/if}
-						<dt>{m.sm_field_last_run()}</dt>
-						<dd>
-							{#if selected.last_run}
-								<span class={selected.last_run.ok ? '' : 'text-error'}
-									>{selected.last_run.ok ? m.sm_log_ok() : m.sm_log_failed()}</span
-								>
-								· {ago(selected.last_run.time_ms)}{runBrief(selected.last_run, 100)
-									? ` · ${runBrief(selected.last_run, 100)}`
-									: ''}
-							{:else}<span class="bb-muted">{m.sm_never_run()}</span>{/if}
-						</dd>
-						<dt>{m.sm_field_caps()}</dt>
-						<dd>
-							<span class="flex flex-wrap gap-1">
-								{#each tags as tag (tag.cap)}
-									<span
-										class="badge badge-sm {tag.warn ? 'badge-warning badge-soft' : 'badge-ghost'}"
-										>{tagName(tag.cap)}</span
+					<div class="bb-dl-cols mb-3">
+						<dl class="bb-dl mb-3">
+							<dt>{m.status()}</dt>
+							<dd class="flex items-center gap-2">
+								<span class="size-2 rounded-full {stateDot[state]}" aria-hidden="true"
+								></span>{stateLabels[state]()}
+								{#if selected.active}<span class="bb-muted"
+										>v{selected.active.version} · {when(selected.active.activated_ms)}</span
+									>{/if}
+							</dd>
+							<dt>{m.sm_field_slot()}</dt>
+							<dd>{slotName(shown.slot)}</dd>
+							<dt>{m.sm_field_last_run()}</dt>
+							<dd>
+								{#if selected.last_run}
+									<span class={selected.last_run.ok ? '' : 'text-error'}
+										>{selected.last_run.ok ? m.sm_log_ok() : m.sm_log_failed()}</span
 									>
-								{:else}<span class="bb-muted">-</span>{/each}
-							</span>
-							{#if canTrade(tags.map((t) => t.cap))}<span class="bb-muted mt-1 block text-xs"
-									>{m.sm_trade_note()}</span
-								>{/if}
-						</dd>
-					</dl>
+									· {ago(selected.last_run.time_ms)}{runBrief(selected.last_run, 100)
+										? ` · ${runBrief(selected.last_run, 100)}`
+										: ''}
+								{:else}<span class="bb-muted">{m.sm_never_run()}</span>{/if}
+							</dd>
+						</dl>
+						<dl class="bb-dl">
+							{#if shown.meta?.doc}
+								<dt>{m.sm_field_doc()}</dt>
+								<dd class="wrap-anywhere">{shown.meta.doc}</dd>
+							{/if}
+							<dt>{m.sm_field_caps()}</dt>
+							<dd>
+								<span class="flex flex-wrap gap-1">
+									{#each tags as tag (tag.cap)}
+										<span
+											class="badge badge-sm {tag.warn ? 'badge-warning badge-soft' : 'badge-ghost'}"
+											>{tagName(tag.cap)}</span
+										>
+									{:else}<span class="bb-muted">-</span>{/each}
+								</span>
+								{#if canTrade(tags.map((t) => t.cap))}<span class="bb-muted mt-1 block text-xs"
+										>{m.sm_trade_note()}</span
+									>{/if}
+							</dd>
+						</dl>
+					</div>
 
 					{#if selected.auto_rolled_back}
 						<p
@@ -741,276 +758,318 @@
 						</p>
 					{/if}
 
-					<div role="tablist" class="tabs tabs-border mb-3 overflow-x-auto">
+					<div
+						role="tablist"
+						tabindex="-1"
+						class="tabs tabs-border mb-3 overflow-x-auto"
+						onkeydown={(event) => {
+							if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
+							const ids = tabs.map(([id]) => id);
+							const next =
+								ids[
+									(ids.indexOf(tab) + (event.key === 'ArrowRight' ? 1 : -1) + ids.length) %
+										ids.length
+								];
+							event.preventDefault();
+							tab = next;
+							queueMicrotask(() => document.getElementById('sm-tab-' + next)?.focus());
+						}}
+					>
 						{#each tabs as [id, label] (id)}
 							<button
 								type="button"
 								role="tab"
+								id="sm-tab-{id}"
 								class="tab"
 								class:tab-active={tab === id}
 								aria-selected={tab === id}
+								aria-controls="sm-tabpanel"
+								tabindex={tab === id ? 0 : -1}
 								onclick={() => (tab = id)}>{label()}</button
 							>
 						{/each}
 					</div>
-
-					{#if tab === 'source'}
-						<p class="bb-subtle mb-1 text-xs">
-							v{shown.version} · {m.sm_hash_label({ hash: shown.hash.slice(0, 8) })} · {when(
-								shown.created_ms
-							)}{shown.note ? ` · ${shown.note}` : ''}
-						</p>
-						<div class="h-96 overflow-hidden rounded-md border border-base-300">
-							<CodeMirror
-								bind:this={editor}
-								class="h-full"
-								editable={!live}
-								readonly={live}
-								debounce_msecs={0}
-								change={(text) => (draft = text)}
-							/>
-						</div>
-						<p class="bb-subtle mt-1 text-xs">
-							{live
-								? m.sm_source_readonly()
-								: edited
-									? m.sm_source_edit_hint()
-									: m.sm_source_plain()}
-						</p>
-					{:else if tab === 'versions'}
-						<ul class="divide-y divide-base-300 text-sm">
-							{#each [...versions].reverse() as v (v.version)}
-								<li class="flex flex-wrap items-center gap-x-3 gap-y-1 py-2">
-									<span class="w-10 font-medium tabular-nums">v{v.version}</span>
-									<span class="bb-muted min-w-0 flex-1 text-xs wrap-anywhere">
-										{when(v.created_ms)} · {v.author
-											? m.sm_by({ who: v.author })
-											: m.sm_by_unknown()} · {v.note || m.sm_no_note()} · {m.sm_hash_label({
-											hash: v.hash.slice(0, 8)
-										})}
-									</span>
-									{#if selected.active?.version === v.version}<span
-											class="badge badge-soft badge-success badge-sm">{m.sm_version_running()}</span
-										>{/if}
-									<button
-										type="button"
-										class="btn btn-xs btn-ghost"
-										onclick={() => {
-											void show(v.version);
-											tab = 'source';
-										}}>{m.sm_version_view()}</button
-									>
-									{#if !live && selected.active && v.version < selected.active.version}
+					<div id="sm-tabpanel" role="tabpanel" aria-labelledby="sm-tab-{tab}">
+						{#if tab === 'source'}
+							<p class="bb-subtle mb-1 text-xs">
+								v{shown.version} · {m.sm_hash_label({ hash: shown.hash.slice(0, 8) })} · {when(
+									shown.created_ms
+								)}{shown.note ? ` · ${shown.note}` : ''}<Tip
+									text={live
+										? m.sm_source_readonly()
+										: edited
+											? m.sm_source_edit_hint()
+											: m.sm_source_plain()}
+								/>
+							</p>
+							<div
+								class="h-[clamp(20rem,calc(100dvh-24rem),60rem)] overflow-hidden rounded-md border border-base-300"
+							>
+								<CodeMirror
+									bind:this={editor}
+									class="h-full"
+									editable={!live}
+									readonly={live}
+									debounce_msecs={0}
+									change={(text) => (draft = text)}
+								/>
+							</div>
+						{:else if tab === 'versions'}
+							<ul class="divide-y divide-base-300 text-sm">
+								{#each [...versions].reverse() as v (v.version)}
+									<li class="flex flex-wrap items-center gap-x-3 gap-y-1 py-2">
+										<span class="w-10 font-medium tabular-nums">v{v.version}</span>
+										<span class="bb-muted text-xs whitespace-nowrap">{when(v.created_ms)}</span>
+										<span class="bb-muted text-xs whitespace-nowrap"
+											>{v.author ? m.sm_by({ who: v.author }) : m.sm_by_unknown()}</span
+										>
+										<span
+											class="bb-muted min-w-0 flex-1 truncate text-xs"
+											title={v.note || m.sm_no_note()}>{v.note || m.sm_no_note()}</span
+										>
+										<code class="bb-subtle text-xs">{v.hash.slice(0, 8)}</code>
+										{#if selected.active?.version === v.version}<span
+												class="badge badge-soft badge-success badge-sm"
+												>{m.sm_version_running()}</span
+											>{/if}
 										<button
 											type="button"
-											class="btn btn-xs"
-											disabled={previewing}
-											onclick={() => ask('rollback', v.version)}>{m.sc_rollback()}</button
+											class="btn btn-xs btn-ghost"
+											onclick={() => {
+												void show(v.version);
+												tab = 'source';
+											}}>{m.sm_version_view()}</button
 										>
-									{/if}
-								</li>
-							{/each}
-						</ul>
-					{:else if tab === 'diff'}
-						<div class="mb-2 flex flex-wrap items-center gap-2 text-sm">
-							<select class="select select-sm w-28" bind:value={diffA} aria-label={m.sc_diff_from()}
-								>{#each versions as v, _i (_i)}<option value={v.version}>v{v.version}</option
-									>{/each}</select
-							>
-							<Icon name="arrow-right" class="size-4 bb-subtle" />
-							<select class="select select-sm w-28" bind:value={diffB} aria-label={m.sc_diff_to()}
-								>{#each versions as v, _i (_i)}<option value={v.version}>v{v.version}</option
-									>{/each}</select
-							>
-							<span class="bb-subtle text-xs tabular-nums"
-								>{m.sc_diff_changed({ count: changedLines(diff) })}</span
-							>
-							{#if changedLines(diff) > 0}
-								<button
-									type="button"
-									class="btn btn-ghost btn-xs ml-auto"
-									onclick={() => (diffFull = !diffFull)}
-									>{diffFull ? m.sm_diff_fold() : m.sm_diff_show_all()}</button
-								>
-							{/if}
-						</div>
-						{#if versions.length < 2}
-							<p class="bb-muted text-sm">{m.sm_diff_pick()}</p>
-						{:else if changedLines(diff) === 0}
-							<p class="bb-muted text-sm">{m.sc_diff_none()}</p>
-						{:else}
-							<div
-								class="sdiff max-h-96 overflow-auto rounded-md border border-base-300 font-mono text-xs leading-relaxed"
-								role="table"
-								aria-label={m.sc_tab_diff()}
-							>
-								{#each diffView as row, _i (_i)}
-									{#if row.kind === 'skip'}
-										<div class="sdiff-skip px-2 py-0.5 bb-subtle" role="row">
-											… {m.sm_diff_hidden({ count: row.count })}
-										</div>
-									{:else}
-										<div class="sdiff-{row.kind} flex" role="row">
-											<span class="w-9 shrink-0 select-none px-1 text-right bb-subtle tabular-nums"
-												>{row.a ?? ''}</span
+										{#if !live && selected.active && v.version < selected.active.version}
+											<button
+												type="button"
+												class="btn btn-xs"
+												disabled={previewing}
+												onclick={() => ask('rollback', v.version)}>{m.sc_rollback()}</button
 											>
-											<span class="w-9 shrink-0 select-none px-1 text-right bb-subtle tabular-nums"
-												>{row.b ?? ''}</span
-											>
-											<span class="w-4 shrink-0 select-none text-center"
-												>{row.kind === 'add' ? '+' : row.kind === 'del' ? '−' : ''}</span
-											>
-											<span class="min-w-0 flex-1 whitespace-pre-wrap break-all pr-2"
-												>{row.text}</span
-											>
-										</div>
-									{/if}
-								{/each}
-							</div>
-						{/if}
-					{:else if tab === 'run'}
-						{#if live}
-							<p class="bb-muted text-sm">{m.sm_live_readonly_hint()}</p>
-						{:else}
-							<div class="space-y-2">
-								<label class="flex flex-col gap-1 text-xs"
-									><span class="bb-muted">{m.sc_run_params()}</span>
-									<textarea
-										class="textarea textarea-sm w-full font-mono"
-										rows="3"
-										bind:value={params}
-										spellcheck="false"
-									></textarea>
-									<span class="bb-subtle">{m.sm_run_params_help()}</span></label
-								>
-								{#if edited}<p class="text-warning text-xs">{m.sc_run_edited()}</p>{/if}
-								<p class="bb-subtle text-xs">{m.sm_run_safe()}</p>
-								<button
-									type="button"
-									class="btn btn-sm btn-primary"
-									disabled={running}
-									onclick={trial}
-								>
-									{#if running}<span class="loading loading-spinner loading-xs"></span>{:else}<Icon
-											name="play"
-											class="size-4"
-										/>{/if}{running ? m.sc_running() : m.sc_run()}
-								</button>
-							</div>
-							{#if runErr}
-								{@const view = errorView(runErr)}
-								<div
-									role="alert"
-									class="-mx-4 mt-3 space-y-1 border-y border-error bg-base-200/60 px-4 py-3 text-sm"
-								>
-									<p class="font-medium text-error">
-										{m.sm_run_failed()} · {view.kind
-											? errLabels[view.kind]()
-											: m.sm_err_other()}{#if view.line}
-											· {m.sm_run_where({ line: view.line })}{/if}
-									</p>
-									<p class="wrap-anywhere">{view.message}</p>
-									<p class="wrap-anywhere">
-										<span class="font-medium">{m.sm_run_fix()}：</span>{view.hint ??
-											m.sm_run_no_hint()}
-									</p>
-									{#if view.kind !== 'params'}
-										<button type="button" class="btn btn-xs mt-1" onclick={() => askFix(runErr!)}
-											>{m.sm_run_ask_fix()}</button
-										>
-									{/if}
-								</div>
-							{/if}
-							{#if runOut}
-								{@const view = parseScriptOutput(runOut.output)}
-								{@const notes = scriptNotes(runOut.output)}
-								<div class="mt-3 space-y-2 text-sm">
-									<p class="font-medium">
-										{m.sm_run_ok()}
-										<span class="bb-subtle font-normal tabular-nums"
-											>{runOut.duration_ns
-												? ` · ${(runOut.duration_ns / 1e6).toFixed(1)} ms`
-												: ''}</span
-										>
-									</p>
-									{#if runOut.intents?.length}<p class="text-warning text-xs">
-											{m.sm_run_intents_note({ count: runOut.intents.length })}
-										</p>{/if}
-									{#if runOut.notices?.length}<p class="bb-muted text-xs">
-											{m.sm_run_notices_note({ count: runOut.notices.length })}
-										</p>{/if}
-									{#if view}<ResultView {view} {live} chart={false} />{/if}
-									{#each notes as note, _i (_i)}<p class="bb-muted wrap-anywhere">{note}</p>{/each}
-									<details class="text-xs" open={!view}>
-										<summary class="cursor-pointer font-medium">{m.sc_output()}</summary>
-										<pre class="bb-json mt-1">{JSON.stringify(runOut.output, null, 2)}</pre>
-									</details>
-									{#if runOut.intents?.length}
-										<details class="text-xs">
-											<summary class="cursor-pointer font-medium"
-												>{m.sc_intents({ count: runOut.intents.length })}</summary
-											>
-											<pre class="bb-json mt-1">{JSON.stringify(runOut.intents, null, 2)}</pre>
-										</details>
-									{/if}
-									{#if runOut.logs?.length}
-										<details class="text-xs">
-											<summary class="cursor-pointer font-medium"
-												>{m.sc_logs({ count: runOut.logs.length })}</summary
-											>
-											<pre class="bb-json mt-1">{runOut.logs
-													.map((l) => `[${l.level}] ${l.text}`)
-													.join('\n')}</pre>
-										</details>
-									{/if}
-								</div>
-							{/if}
-						{/if}
-					{:else}
-						{@const mine = runs.filter((r) => r.name === selected.name)}
-						{#if runsState === 'unavailable'}
-							<p class="bb-muted text-sm">{m.sm_log_unavailable()}</p>
-						{:else if runsState === 'error'}
-							<p class="text-error text-sm" role="alert">{m.sm_log_error()}</p>
-						{:else if !mine.length}
-							<p class="bb-muted text-sm">{m.sm_log_empty()}</p>
-						{:else}
-							<ul class="divide-y divide-base-300 text-sm">
-								{#each mine.slice(0, 50) as r (r.id)}
-									<li class="py-2">
-										<details>
-											<summary class="flex cursor-pointer flex-wrap items-center gap-x-3 gap-y-0.5">
-												<span
-													class="badge badge-sm badge-soft {r.ok ? 'badge-success' : 'badge-error'}"
-													>{r.ok ? m.sm_log_ok() : m.sm_log_failed()}</span
-												>
-												<span class="bb-muted text-xs tabular-nums" title={when(r.time_ms)}
-													>{ago(r.time_ms)}</span
-												>
-												<span class="bb-subtle text-xs"
-													>{r.origin === 'script_run'
-														? m.sm_log_origin_trial()
-														: m.sm_log_origin_runtime()}{r.version ? ` · v${r.version}` : ''}</span
-												>
-												{#if r.duration_ms !== undefined}<span
-														class="bb-subtle text-xs tabular-nums"
-														>{m.sm_log_ms({ ms: r.duration_ms })}</span
-													>{/if}
-												<span class="min-w-0 flex-1 truncate text-xs">{runBrief(r, 90)}</span>
-											</summary>
-											<div class="mt-1 space-y-1 text-xs">
-												{#if r.error}<p class="text-error wrap-anywhere">
-														{r.error_kind ? `${r.error_kind}: ` : ''}{r.error}
-													</p>{/if}
-												{#if r.output}<pre class="bb-json">{r.output}</pre>{/if}
-												{#if r.logs?.length}<pre class="bb-json">{r.logs.join('\n')}</pre>{/if}
-											</div>
-										</details>
+										{/if}
 									</li>
 								{/each}
 							</ul>
+						{:else if tab === 'diff'}
+							<div class="mb-2 flex flex-wrap items-center gap-2 text-sm">
+								<select
+									class="select select-sm w-28"
+									bind:value={diffA}
+									aria-label={m.sc_diff_from()}
+									>{#each versions as v, _i (_i)}<option value={v.version}>v{v.version}</option
+										>{/each}</select
+								>
+								<Icon name="arrow-right" class="size-4 bb-subtle" />
+								<select class="select select-sm w-28" bind:value={diffB} aria-label={m.sc_diff_to()}
+									>{#each versions as v, _i (_i)}<option value={v.version}>v{v.version}</option
+										>{/each}</select
+								>
+								<span class="bb-subtle text-xs tabular-nums"
+									>{m.sc_diff_changed({ count: changedLines(diff) })}</span
+								>
+								{#if changedLines(diff) > 0}
+									<button
+										type="button"
+										class="btn btn-ghost btn-xs ml-auto"
+										onclick={() => (diffFull = !diffFull)}
+										>{diffFull ? m.sm_diff_fold() : m.sm_diff_show_all()}</button
+									>
+								{/if}
+							</div>
+							{#if versions.length < 2}
+								<p class="bb-muted text-sm">{m.sm_diff_pick()}</p>
+							{:else if changedLines(diff) === 0}
+								<p class="bb-muted text-sm">{m.sc_diff_none()}</p>
+							{:else}
+								<div
+									class="sdiff max-h-96 overflow-auto rounded-md border border-base-300 font-mono text-xs leading-relaxed"
+									role="table"
+									aria-label={m.sc_tab_diff()}
+								>
+									{#each diffView as row, _i (_i)}
+										{#if row.kind === 'skip'}
+											<div class="sdiff-skip px-2 py-0.5 bb-subtle" role="row">
+												… {m.sm_diff_hidden({ count: row.count })}
+											</div>
+										{:else}
+											<div class="sdiff-{row.kind} flex" role="row">
+												<span
+													class="w-9 shrink-0 select-none px-1 text-right bb-subtle tabular-nums"
+													>{row.a ?? ''}</span
+												>
+												<span
+													class="w-9 shrink-0 select-none px-1 text-right bb-subtle tabular-nums"
+													>{row.b ?? ''}</span
+												>
+												<span class="w-4 shrink-0 select-none text-center"
+													>{row.kind === 'add' ? '+' : row.kind === 'del' ? '−' : ''}</span
+												>
+												<span class="min-w-0 flex-1 whitespace-pre-wrap break-words pr-2"
+													>{row.text}</span
+												>
+											</div>
+										{/if}
+									{/each}
+								</div>
+							{/if}
+						{:else if tab === 'run'}
+							{#if live}
+								<p class="bb-muted text-sm">{m.sm_live_readonly_hint()}</p>
+							{:else}
+								<div class="space-y-2">
+									<label class="flex flex-col gap-1 text-xs"
+										><span class="bb-muted"
+											>{m.sc_run_params()}<Tip
+												text={m.sm_run_params_help() + ' ' + m.sm_run_safe()}
+											/></span
+										>
+										<textarea
+											class="textarea textarea-sm w-full font-mono"
+											rows="3"
+											bind:value={params}
+											spellcheck="false"
+											aria-invalid={paramsInvalid}
+										></textarea>
+										{#if paramsInvalid}<span class="text-error" role="alert"
+												>{m.sc_params_invalid()}</span
+											>{/if}</label
+									>
+									{#if edited}<p class="text-warning text-xs">{m.sc_run_edited()}</p>{/if}
+									<button
+										type="button"
+										class="btn btn-sm btn-primary"
+										disabled={running || paramsInvalid}
+										onclick={trial}
+									>
+										{#if running}<span class="loading loading-spinner loading-xs"
+											></span>{:else}<Icon name="play" class="size-4" />{/if}{running
+											? m.sc_running()
+											: m.sc_run()}
+									</button>
+								</div>
+								{#if runErr}
+									{@const view = errorView(runErr)}
+									<div
+										role="alert"
+										class="-mx-4 mt-3 space-y-1 border-y border-error bg-base-200/60 px-4 py-3 text-sm"
+									>
+										<p class="font-medium text-error">
+											{m.sm_run_failed()} · {view.kind
+												? errLabels[view.kind]()
+												: m.sm_err_other()}{#if view.line}
+												· {m.sm_run_where({ line: view.line })}{/if}
+										</p>
+										<p class="wrap-anywhere">{view.message}</p>
+										<p class="wrap-anywhere">
+											<span class="font-medium">{m.sm_run_fix()}：</span>{view.hint ??
+												m.sm_run_no_hint()}
+										</p>
+										{#if view.kind !== 'params'}
+											<button type="button" class="btn btn-xs mt-1" onclick={() => askFix(runErr!)}
+												>{m.sm_run_ask_fix()}</button
+											>
+										{/if}
+									</div>
+								{/if}
+								{#if runOut}
+									{@const view = parseScriptOutput(runOut.output)}
+									{@const notes = scriptNotes(runOut.output)}
+									<div class="mt-3 space-y-2 text-sm">
+										<p class="font-medium">
+											{m.sm_run_ok()}
+											<span class="bb-subtle font-normal tabular-nums"
+												>{runOut.duration_ns
+													? ` · ${(runOut.duration_ns / 1e6).toFixed(1)} ms`
+													: ''}</span
+											>
+										</p>
+										{#if runOut.intents?.length}<p class="text-warning text-xs">
+												{m.sm_run_intents_note({ count: runOut.intents.length })}
+											</p>{/if}
+										{#if runOut.notices?.length}<p class="bb-muted text-xs">
+												{m.sm_run_notices_note({ count: runOut.notices.length })}
+											</p>{/if}
+										{#if view}<ResultView {view} {live} chart={false} />{/if}
+										{#each notes as note, _i (_i)}<p class="bb-muted wrap-anywhere">
+												{note}
+											</p>{/each}
+										<details class="text-xs" open={!view}>
+											<summary class="cursor-pointer font-medium">{m.sc_output()}</summary>
+											<pre class="bb-json mt-1">{JSON.stringify(runOut.output, null, 2)}</pre>
+										</details>
+										{#if runOut.intents?.length}
+											<details class="text-xs">
+												<summary class="cursor-pointer font-medium"
+													>{m.sc_intents({ count: runOut.intents.length })}</summary
+												>
+												<pre class="bb-json mt-1">{JSON.stringify(runOut.intents, null, 2)}</pre>
+											</details>
+										{/if}
+										{#if runOut.logs?.length}
+											<details class="text-xs">
+												<summary class="cursor-pointer font-medium"
+													>{m.sc_logs({ count: runOut.logs.length })}</summary
+												>
+												<pre class="bb-json mt-1">{runOut.logs
+														.map((l) => `[${l.level}] ${l.text}`)
+														.join('\n')}</pre>
+											</details>
+										{/if}
+									</div>
+								{/if}
+							{/if}
+						{:else}
+							{@const mine = runs.filter((r) => r.name === selected.name)}
+							{#if runsState === 'unavailable'}
+								<p class="bb-muted text-sm">{m.sm_log_unavailable()}</p>
+							{:else if runsState === 'error'}
+								<p class="text-error text-sm" role="alert">{m.sm_log_error()}</p>
+							{:else if !mine.length}
+								<p class="bb-muted text-sm">{m.sm_log_empty()}</p>
+							{:else}
+								<ul class="divide-y divide-base-300 text-sm">
+									{#each mine.slice(0, 50) as r (r.id)}
+										<li class="py-2">
+											<details>
+												<summary
+													class="flex cursor-pointer flex-wrap items-center gap-x-3 gap-y-0.5"
+												>
+													<span
+														class="badge badge-sm badge-soft {r.ok
+															? 'badge-success'
+															: 'badge-error'}">{r.ok ? m.sm_log_ok() : m.sm_log_failed()}</span
+													>
+													<span class="bb-muted text-xs tabular-nums" title={when(r.time_ms)}
+														>{ago(r.time_ms)}</span
+													>
+													<span class="bb-subtle text-xs"
+														>{r.origin === 'script_run'
+															? m.sm_log_origin_trial()
+															: m.sm_log_origin_runtime()}{r.version
+															? ` · v${r.version}`
+															: ''}</span
+													>
+													{#if r.duration_ms !== undefined}<span
+															class="bb-subtle text-xs tabular-nums"
+															>{m.sm_log_ms({ ms: r.duration_ms })}</span
+														>{/if}
+													<span class="min-w-0 flex-1 truncate text-xs">{runBrief(r, 90)}</span>
+												</summary>
+												<div class="mt-1 space-y-1 text-xs">
+													{#if r.error}<p class="text-error wrap-anywhere">
+															{r.error_kind ? `${r.error_kind}: ` : ''}{r.error}
+														</p>{/if}
+													{#if r.output}<pre class="bb-json">{r.output}</pre>{/if}
+													{#if r.logs?.length}<pre class="bb-json">{r.logs.join('\n')}</pre>{/if}
+												</div>
+											</details>
+										</li>
+									{/each}
+								</ul>
+							{/if}
 						{/if}
-					{/if}
+					</div>
 				</Panel>
 			{/if}
 		</div>

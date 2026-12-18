@@ -442,7 +442,7 @@
 			>
 		</p>
 	{/if}
-	{#if account || context.task_id || context.symbol || (!status && shareTradingData !== undefined)}
+	{#if account || context.task_id || context.symbol || (!status && shareTradingData === true)}
 		<div class="shrink-0 space-y-1 border-b border-base-300 bg-base-200 px-3 py-2 text-xs">
 			{#if account || context.task_id || context.symbol}
 				<div class="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
@@ -456,7 +456,7 @@
 						>{/if}
 				</div>
 			{/if}
-			{#if !status && shareTradingData !== undefined}
+			{#if !status && shareTradingData === true}
 				<p class="flex items-start gap-1.5 bb-muted">
 					<Icon
 						name="shield"

@@ -1,5 +1,6 @@
 <script lang="ts">
 	import * as m from '$lib/paraglide/messages.js';
+	import Icon from '$lib/Icon.svelte';
 
 	let { live }: { live: boolean } = $props();
 	type Kind = 'read' | 'operate' | 'approve';
@@ -45,9 +46,11 @@
 			<button type="button" class="phrase" onclick={() => copy(i, text())}>
 				<span class="min-w-0 flex-1 text-left">{text()}</span>
 				<span class="shrink-0 text-xs bb-subtle">{kindLabel(kind)}</span>
-				<span class="w-14 shrink-0 text-right text-xs font-medium" aria-hidden="true"
-					>{copied === i ? m.ai_try_copied() : ''}</span
-				>
+				<span class="flex w-16 shrink-0 items-center justify-end gap-1 text-xs" aria-hidden="true">
+					{#if copied === i}<Icon name="check" class="size-3.5" /><span class="font-medium"
+							>{m.ai_try_copied()}</span
+						>{:else}<Icon name="doc-copy" class="phrase-copy size-3.5 bb-subtle" />{/if}
+				</span>
 			</button>
 		</li>
 	{/each}
@@ -65,6 +68,12 @@
 		font-size: 0.8125rem;
 		cursor: pointer;
 		transition: background-color 150ms var(--bb-ease);
+	}
+	.phrase :global(.phrase-copy) {
+		opacity: 0.5;
+	}
+	.phrase:hover :global(.phrase-copy) {
+		opacity: 1;
 	}
 	.phrase:hover {
 		background: var(--bb-hover);

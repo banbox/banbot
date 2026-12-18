@@ -4,6 +4,7 @@
 	import { onMount, tick } from 'svelte';
 	import Icon from '$lib/Icon.svelte';
 	import { EmptyState } from '$lib/ui';
+	import { fmtNum } from '$lib/format';
 	import { getAccApi } from '$lib/netio';
 	import * as m from '$lib/paraglide/messages';
 	import { alerts } from '$lib/stores/alerts';
@@ -106,6 +107,14 @@
 		});
 	});
 
+	const filterActive = $derived(Boolean(minLevel || keyword.trim()));
+
+	function clearFilters() {
+		minLevel = '';
+		keyword = '';
+		if (topic) selectTopic('');
+	}
+
 	function onScroll() {
 		if (!viewport) return;
 		follow = viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight < 24;
@@ -196,7 +205,7 @@
 		<label class="flex items-center gap-1.5 text-xs">
 			<span class="bb-muted">{m.wp15_log_topic()}</span>
 			<select
-				class="select select-xs w-auto"
+				class="select select-xs w-auto max-sm:select-sm"
 				value={topic}
 				onchange={(event) => selectTopic(event.currentTarget.value)}
 			>
@@ -208,14 +217,14 @@
 		</label>
 		<label class="flex items-center gap-1.5 text-xs">
 			<span class="bb-muted">{m.dash_log_level()}</span>
-			<select class="select select-xs w-auto" bind:value={minLevel}>
+			<select class="select select-xs w-auto max-sm:select-sm" bind:value={minLevel}>
 				<option value="">{m.all()}</option>
 				{#each levels as level (level)}
 					<option value={level}>{level === 'ERROR' ? level : `${level}+`}</option>
 				{/each}
 			</select>
 		</label>
-		<label class="input input-xs w-44">
+		<label class="input input-xs w-44 max-sm:input-sm">
 			<Icon name="search" class="size-3.5 shrink-0 bb-subtle" />
 			<input
 				type="search"
@@ -224,13 +233,18 @@
 				aria-label={m.dash_log_search()}
 			/>
 		</label>
+		{#if $acc.token}<div class="min-w-0"><DiagnosticLinks current="log" /></div>{/if}
 		{#if topic === 'connection' || topic === 'reconciliation'}
 			<a class="link link-primary text-xs" href={localizeHref('/dash/exec')}>{m.exec_title()}</a>
 		{/if}
 		<div class="ml-auto flex flex-wrap items-center gap-x-3 gap-y-1.5">
 			{#if logStatus === 'ready'}
 				<span class="text-xs tabular-nums bb-subtle" role="status"
-					>{m.dash_log_lines({ count: shownLines.length.toLocaleString('en-US') })}</span
+					>{m.dash_log_lines({
+						count: filterActive
+							? `${fmtNum(shownLines.length, { digits: 0 })} / ${fmtNum(lines.length, { digits: 0 })}`
+							: fmtNum(shownLines.length, { digits: 0 })
+					})}</span
 				>
 				<span class="text-xs bb-subtle" title={m.timezone()}>{$displayTimezone}</span>
 			{/if}
@@ -243,7 +257,7 @@
 			</label>
 			<button
 				type="button"
-				class="btn btn-xs"
+				class="btn btn-xs max-sm:btn-sm"
 				aria-pressed={paused}
 				title={paused ? m.dash_log_paused() : undefined}
 				onclick={() => (paused = !paused)}
@@ -254,7 +268,7 @@
 			</button>
 			<button
 				type="button"
-				class="btn btn-xs"
+				class="btn btn-xs max-sm:btn-sm"
 				onclick={() => loadLogs('manual')}
 				disabled={loadingLogs}
 			>
@@ -265,19 +279,28 @@
 		</div>
 	</div>
 
-	{#if $acc.token || scoped || paused}
+	{#if scoped || paused}
 		<div
 			class="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-b border-base-300 bg-base-200 px-3 py-1.5"
 		>
-			<div class="min-w-0"><DiagnosticLinks current="log" /></div>
-			{#if scoped}<p class="text-xs bb-muted">{m.diag_log_scope()}</p>{/if}
+			{#if scoped}<span
+					class="badge badge-soft badge-info badge-sm h-auto"
+					title={m.diag_log_scope()}>{m.diag_log_scope()}</span
+				>{/if}
 			{#if paused}<span class="badge badge-soft badge-warning badge-sm ml-auto"
 					>{m.dash_log_paused()}</span
 				>{/if}
 		</div>
 	{/if}
 
-	<div class="min-h-0 flex-1 overflow-auto bg-base-100" bind:this={viewport} onscroll={onScroll}>
+	<div
+		class="min-h-0 flex-1 overflow-auto bg-base-100 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary"
+		bind:this={viewport}
+		onscroll={onScroll}
+		tabindex="0"
+		role="region"
+		aria-label={m.system_logs()}
+	>
 		{#if logStart > 0}
 			<div class="border-b border-base-300 px-3 py-1.5">
 				<button
@@ -291,14 +314,18 @@
 			</div>
 		{/if}
 		{#if logStatus === 'loading'}
-			<p class="flex items-center gap-2 p-3 text-[0.8125rem] bb-muted" role="status">
+			<p class="flex min-h-24 items-center gap-2 p-3 text-[0.8125rem] bb-muted" role="status">
 				<span class="loading loading-spinner loading-xs" aria-hidden="true"></span>{m.loading()}
 			</p>
 		{:else if logStatus !== 'ready'}
 			<div class="p-3"><DiagnosticError state={logStatus} /></div>
 		{:else if !shownLines.length}
 			{#if topic || scoped || minLevel || keyword.trim()}
-				<EmptyState icon="filter" title={m.wp15_log_no_matches()} />
+				<EmptyState icon="filter" title={m.wp15_log_no_matches()}>
+					<button type="button" class="btn btn-sm" onclick={clearFilters}
+						>{m.audit_clear_filters()}</button
+					>
+				</EmptyState>
 			{:else}
 				<EmptyState icon="terminal" title={m.no_data()} description={m.dash_log_empty_desc()} />
 			{/if}
@@ -309,7 +336,7 @@
 						class:text-error={line.level === 'ERROR'}
 						class:text-warning={line.level === 'WARN'}
 						class:is-cols={line.cols}
-						class:bb-subtle={line.level === 'DEBUG'}
+						class:bb-muted={line.level === 'DEBUG'}
 						>{#if line.cols}<span class="bb-log-cell">{line.cols.time}{TAB}</span><span
 								class="bb-log-cell">{line.cols.level}{TAB}</span
 							><span class="bb-log-msg">{line.cols.message}{NL}</span
@@ -339,7 +366,7 @@
 	@media (min-width: 640px) {
 		.bb-log-line.is-cols {
 			display: grid;
-			grid-template-columns: max-content 5ch minmax(0, 1fr);
+			grid-template-columns: 23ch 8ch minmax(0, 1fr);
 			column-gap: 1.5ch;
 		}
 		.bb-log-cell {

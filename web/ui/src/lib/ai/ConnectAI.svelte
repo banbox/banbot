@@ -4,7 +4,7 @@
 	import * as m from '$lib/paraglide/messages.js';
 	import { getLocale, localizeHref } from '$lib/paraglide/runtime';
 	import { acc } from '$lib/dash/store';
-	import { PageHeader, Panel } from '$lib/ui';
+	import { Disclosure, Notice, PageHeader, Panel, Tip } from '$lib/ui';
 	import { aiApi } from './api';
 	import {
 		connectErrorKind,
@@ -50,6 +50,7 @@
 	let mcpURL = $state<string>();
 	let revoking = $state('');
 	let revokeError = $state(false);
+	let advOpen = $state(false);
 	let realOff = $state<boolean>();
 	let killOn = $state(false);
 
@@ -62,6 +63,10 @@
 	);
 	const address = $derived(result?.url || mcpURL || '');
 	const expired = $derived(!!result && result.expiresAt <= now);
+
+	$effect(() => {
+		if (modeOff) advOpen = true;
+	});
 
 	onMount(() => {
 		void loadTokens();
@@ -149,7 +154,11 @@
 </script>
 
 <div class="bb-page bb-page-narrow">
-	<PageHeader title={m.ai_title()} description={live ? m.ai_desc_live() : m.ai_desc_dev()}>
+	<PageHeader
+		title={m.ai_title()}
+		description={live ? m.ai_desc_live() : m.ai_desc_dev()}
+		hint={m.ai_where()}
+	>
 		{#snippet actions()}
 			<a class="btn btn-sm" href={docs} target="_blank" rel="noreferrer">
 				<Icon name="book" class="size-4" />{m.ai_guide()}<Icon
@@ -158,7 +167,6 @@
 				/>
 			</a>
 		{/snippet}
-		<p class="max-w-[72ch] text-[0.8125rem] bb-muted">{m.ai_where()}</p>
 	</PageHeader>
 
 	{#if live && killOn}
@@ -171,87 +179,94 @@
 
 	<Panel title={m.ai_form_title()} titleId="ai-form">
 		<form
-			class="flex flex-col gap-5"
+			class="grid gap-5 lg:grid-cols-2 lg:gap-x-8"
 			onsubmit={(e) => {
 				e.preventDefault();
 				void generate();
 			}}
 			aria-labelledby="ai-form"
 		>
-			<ClientPicker bind:value={client} disabled={!admin || busy} />
+			<div class="flex min-w-0 flex-col gap-5">
+				<ClientPicker bind:value={client} disabled={!admin || busy} />
 
-			<fieldset class="m-0 min-w-0 border-0 p-0" disabled={!admin || busy}>
-				<legend class="mb-1.5 p-0 text-[0.8125rem] font-medium">{m.ai_level_label()}</legend>
-				<div class="rounded-md border border-base-300">
-					{#each levelsFor(live) as l (l)}
-						<label class="level">
+				<fieldset class="m-0 min-w-0 border-0 p-0" disabled={!admin || busy}>
+					<legend class="mb-1.5 p-0 text-[0.8125rem] font-medium">{m.ai_level_label()}</legend>
+					<div class="rounded-md border border-base-300">
+						{#each levelsFor(live) as l (l)}
+							<label class="level">
+								<input
+									type="radio"
+									name="ai-level"
+									class="radio radio-sm radio-primary"
+									value={l}
+									bind:group={level}
+									onchange={() => (ack = false)}
+								/>
+								<span class="min-w-0">
+									<span class="font-medium">{levelLabel(l)}</span>
+									<span class="ml-2 bb-muted">{levelDesc(l)}</span>
+								</span>
+							</label>
+						{/each}
+					</div>
+				</fieldset>
+			</div>
+
+			<div class="flex min-w-0 flex-col gap-5">
+				{#if level === 'trade'}
+					<Notice tone="warn" compact>
+						<p>{m.ai_trade_note()}</p>
+						{#if realOff}
+							<p class="font-medium">{m.ai_trade_real_off()}</p>
+						{/if}
+						<label class="mt-1.5 flex cursor-pointer items-center gap-2">
 							<input
-								type="radio"
-								name="ai-level"
-								class="radio radio-sm radio-primary"
-								value={l}
-								bind:group={level}
-								onchange={() => (ack = false)}
+								type="checkbox"
+								class="checkbox checkbox-sm checkbox-primary"
+								bind:checked={ack}
 							/>
-							<span class="min-w-0">
-								<span class="font-medium">{levelLabel(l)}</span>
-								<span class="ml-2 bb-muted">{levelDesc(l)}</span>
-							</span>
+							{m.ai_trade_ack()}
 						</label>
-					{/each}
-				</div>
-			</fieldset>
+					</Notice>
+				{/if}
 
-			{#if level === 'trade'}
-				<div class="space-y-2 text-[0.8125rem]">
-					<p class="max-w-[72ch]">{m.ai_trade_note()}</p>
-					{#if realOff}
-						<p class="max-w-[72ch] font-medium">{m.ai_trade_real_off()}</p>
-					{/if}
-					<label class="flex cursor-pointer items-center gap-2">
+				{#if live}
+					<div class="space-y-1">
+						<label class="text-[0.8125rem] font-medium" for="ai-password"
+							>{m.ai_password_label()}<Tip text={m.ai_password_help()} /></label
+						>
 						<input
-							type="checkbox"
-							class="checkbox checkbox-sm checkbox-primary"
-							bind:checked={ack}
+							id="ai-password"
+							type="password"
+							class="input input-sm w-full max-w-72"
+							autocomplete="current-password"
+							bind:value={password}
+							disabled={!admin || busy}
+							aria-invalid={error === 'password'}
 						/>
-						{m.ai_trade_ack()}
-					</label>
+					</div>
+				{/if}
+
+				{#if !admin}
+					<p class="text-[0.8125rem] font-medium" role="status">{m.ai_admin_required()}</p>
+				{:else if modeOff}
+					<p class="max-w-[72ch] text-[0.8125rem] font-medium" role="status">
+						{m.ai_err_off_dev()}
+					</p>
+				{/if}
+
+				<div class="flex flex-wrap items-center gap-3">
+					<button type="submit" class="btn btn-primary btn-sm" disabled={!canGenerate}>
+						{#if busy}<span class="loading loading-spinner loading-xs" aria-hidden="true"
+							></span>{m.ai_generating()}
+						{:else}{result ? m.ai_regenerate() : m.ai_generate()}{/if}
+					</button>
+					<div aria-live="polite">
+						{#if error}<p class="text-[0.8125rem] text-error" role="alert">
+								{errorText(error, live)}
+							</p>{/if}
+					</div>
 				</div>
-			{/if}
-
-			{#if live}
-				<div class="space-y-1">
-					<label class="text-[0.8125rem] font-medium" for="ai-password"
-						>{m.ai_password_label()}</label
-					>
-					<input
-						id="ai-password"
-						type="password"
-						class="input input-sm w-full max-w-72"
-						autocomplete="current-password"
-						bind:value={password}
-						disabled={!admin || busy}
-						aria-invalid={error === 'password'}
-					/>
-					<p class="max-w-[72ch] text-[0.8125rem] bb-muted">{m.ai_password_help()}</p>
-				</div>
-			{/if}
-
-			{#if !admin}
-				<p class="text-[0.8125rem] font-medium" role="status">{m.ai_admin_required()}</p>
-			{:else if modeOff}
-				<p class="max-w-[72ch] text-[0.8125rem] font-medium" role="status">{m.ai_err_off_dev()}</p>
-			{/if}
-
-			<div class="flex flex-wrap items-center gap-3">
-				<button type="submit" class="btn btn-primary btn-sm" disabled={!canGenerate}>
-					{#if busy}<span class="loading loading-spinner loading-xs" aria-hidden="true"
-						></span>{m.ai_generating()}
-					{:else}{result ? m.ai_regenerate() : m.ai_generate()}{/if}
-				</button>
-				<p class="text-[0.8125rem] text-error" role="alert">
-					{error ? errorText(error, live) : ''}
-				</p>
 			</div>
 		</form>
 	</Panel>
@@ -281,11 +296,6 @@
 		</section>
 	{/if}
 
-	<Panel title={m.ai_try_title()} flush>
-		{#snippet actions()}<span class="text-[0.8125rem] bb-subtle">{m.ai_try_hint()}</span>{/snippet}
-		<TryPhrases {live} />
-	</Panel>
-
 	<TokenTable
 		{rows}
 		{loading}
@@ -295,6 +305,10 @@
 		onretry={() => loadTokens()}
 		onrevoke={revoke}
 	/>
+
+	<Disclosure title={m.ai_try_title()} hint={m.ai_try_hint()} variant="panel">
+		<TryPhrases {live} />
+	</Disclosure>
 
 	{#if live}
 		<section class="bb-panel" aria-labelledby="ai-fleet">
@@ -313,13 +327,7 @@
 		</section>
 	{/if}
 
-	<details class="bb-panel group" open={modeOff}>
-		<summary class="bb-panel-head cursor-pointer select-none text-[0.875rem] font-semibold">
-			<Icon
-				name="chevron-right"
-				class="size-4 transition-transform group-open:rotate-90"
-			/>{m.ai_adv_title()}
-		</summary>
+	<Disclosure title={m.ai_adv_title()} variant="panel" bind:open={advOpen}>
 		<div class="bb-panel-body space-y-4">
 			<dl class="bb-dl">
 				<dt>{m.ai_adv_address()}</dt>
@@ -332,7 +340,9 @@
 				</dd>
 			</dl>
 			<div class="space-y-1">
-				<label class="text-[0.8125rem] font-medium" for="ai-label">{m.ai_adv_label()}</label>
+				<label class="text-[0.8125rem] font-medium" for="ai-label"
+					>{m.ai_adv_label()}<Tip text={m.ai_adv_label_help()} /></label
+				>
 				<input
 					id="ai-label"
 					class="input input-sm w-full max-w-72"
@@ -340,11 +350,12 @@
 					bind:value={label}
 					disabled={busy}
 				/>
-				<p class="text-[0.8125rem] bb-muted">{m.ai_adv_label_help()}</p>
 			</div>
 			{#if live}
 				<div class="space-y-1">
-					<label class="text-[0.8125rem] font-medium" for="ai-base">{m.ai_adv_base()}</label>
+					<label class="text-[0.8125rem] font-medium" for="ai-base"
+						>{m.ai_adv_base()}<Tip text={m.ai_adv_base_help()} /></label
+					>
 					<input
 						id="ai-base"
 						class="input input-sm w-full max-w-96"
@@ -355,7 +366,6 @@
 						autocomplete="off"
 						spellcheck="false"
 					/>
-					<p class="max-w-[72ch] text-[0.8125rem] bb-muted">{m.ai_adv_base_help()}</p>
 				</div>
 			{:else}
 				<div class="space-y-1.5">
@@ -373,7 +383,7 @@
 				>
 			</p>
 		</div>
-	</details>
+	</Disclosure>
 </div>
 
 <style>

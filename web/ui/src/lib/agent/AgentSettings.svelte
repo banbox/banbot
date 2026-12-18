@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import Icon from '../Icon.svelte';
-	import { EmptyState, PageHeader } from '../ui';
+	import { CopyButton, EmptyState, PageHeader, Tip } from '../ui';
 	import { getAccApi, getApi, postAccApi, postApi } from '../netio';
 	import * as m from '../paraglide/messages.js';
 	import { getLocale } from '../paraglide/runtime';
@@ -64,6 +64,12 @@
 				? { ok: result.ok === true, reason: probeReason(result.reason) }
 				: { ok: false, reason: requestError(result.code) };
 		testing = false;
+	}
+
+	function levelTone(level: string) {
+		if (/trade|live|admin|danger/i.test(level)) return 'badge-warning';
+		if (/write|operate|control|act/i.test(level)) return 'badge-info';
+		return 'badge-ghost';
 	}
 
 	function requestError(code: number) {
@@ -161,7 +167,9 @@
 				<dl class="bb-dl">
 					<dt>{m.account()}</dt>
 					<dd class="font-medium">{settings.account || m.agent_workspace()}</dd>
-					<dt>{m.agent_model_heading()}</dt>
+					<dt>
+						{m.status()}{#if settings.model_configured}<Tip text={m.agent_probe_scope()} />{/if}
+					</dt>
 					<dd>
 						<span
 							class="badge badge-soft badge-sm {settings.model_configured
@@ -171,7 +179,7 @@
 							{settings.model_configured ? m.agent_model_configured() : m.agent_model_missing()}
 						</span>
 					</dd>
-					<dt>{m.agent_sharing_label()}</dt>
+					<dt>{m.agent_sharing_label()}<Tip text={m.agent_sharing_scope()} /></dt>
 					<dd>
 						<span
 							class="badge badge-soft badge-sm {settings.share_trading_data ? 'badge-warning' : ''}"
@@ -184,10 +192,7 @@
 					<p>
 						{settings.share_trading_data ? m.wp15_agent_sharing_on() : m.wp15_agent_sharing_off()}
 					</p>
-					<p>{m.agent_sharing_scope()}</p>
-					{#if settings.model_configured}
-						<p>{m.agent_probe_scope()}</p>
-					{:else}
+					{#if !settings.model_configured}
 						<p class="text-base-content">{m.agent_model_unconfigured()}</p>
 					{/if}
 				</div>
@@ -208,9 +213,13 @@
 					</dd>
 				</dl>
 				{#if endpoint}
-					<code class="block wrap-anywhere rounded bg-base-200 px-2.5 py-1.5 text-xs"
-						>{endpoint}</code
-					>
+					<div class="flex items-start gap-2">
+						<code
+							class="block min-w-0 flex-1 rounded bg-base-200 px-2.5 py-1.5 text-xs wrap-anywhere select-all"
+							>{endpoint}</code
+						>
+						<CopyButton text={endpoint} size="xs" />
+					</div>
 				{/if}
 				{#if !endpoint && settings.mcp.enabled}
 					<p class="text-[0.8125rem] text-error">{m.agent_mcp_endpoint_unavailable()}</p>
@@ -253,7 +262,9 @@
 							<button type="button" class="btn btn-sm" onclick={(e) => copy(e.currentTarget)}>
 								<Icon name="doc-copy" class="size-4" />{m.copy()}
 							</button>
-							<p role="status" class="pb-1.5 text-[0.8125rem] bb-muted">{clipboard}</p>
+							{#if clipboard}<p role="status" class="pb-1.5 text-[0.8125rem] bb-muted">
+									{clipboard}
+								</p>{/if}
 						</div>
 						<label class="block">
 							<code class="mb-1 block wrap-anywhere text-xs bb-muted"
@@ -301,13 +312,20 @@
 				<p class="max-w-[72ch] px-4 pt-3 text-[0.8125rem] bb-muted">
 					{live ? m.agent_live_permissions_help() : m.agent_dev_level_help()}
 				</p>
-				<ul class="grid grid-cols-1 gap-x-8 px-4 pt-1 pb-3 sm:grid-cols-2">
+				<ul
+					class="grid grid-cols-1 gap-x-8 px-4 pt-1 pb-3 sm:grid-cols-2 lg:grid-cols-3 {settings
+						.tools.length > 20
+						? 'max-h-80 overflow-auto'
+						: ''}"
+				>
 					{#each settings.tools as tool (tool.name)}
 						<li
 							class="flex items-baseline justify-between gap-3 border-b border-base-300 py-1.5 text-xs"
 						>
 							<code class="min-w-0 wrap-anywhere">{tool.name}</code>
-							<code class="shrink-0 bb-subtle">{tool.level}</code>
+							<span class="badge badge-soft badge-xs shrink-0 {levelTone(tool.level)}"
+								>{tool.level}</span
+							>
 						</li>
 					{/each}
 				</ul>
