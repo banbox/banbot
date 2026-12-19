@@ -168,6 +168,7 @@ The keys of `rejectCounts` are part of the version 1 contract of `detail.json` a
 | `suspended`, `close_only` | The instrument is suspended, or only closing is allowed |
 | `limit_up`, `limit_down` | The price is at the upper or lower limit |
 | `insufficient_funds` | The account cannot pay for the order |
+| `insufficient_funds_pending` | With `bt_reserve_pending_margin`, the funds left after the margin and fees held by other entries still waiting for their fill cannot pay for the order; refused when placed |
 | `fx_unavailable`, `value_unavailable` | No FX rate for the conversion, or the account cannot be valued (missing mark or rate) |
 | `bad_input` | A quantity, price or amount that is not a positive finite number |
 | `session_closed`, `unknown_instrument`, `position_closed`, `expired` | Ledger admission: the instrument's market is not in session, the ledger does not know the instrument, there is no position to reduce, the contract expired |

@@ -84,6 +84,10 @@ bot backtest --datadir /path/to/data --config experiment.yml --separate
 
 ## 回测注意事项
 
+### 在途挂单占用保证金 (`bt_reserve_pending_margin`)
+
+默认回测不冻结未成交限价/触发入场单的保证金，策略可以每根 bar 叠挂新单，在途名义远超 钱包×杠杆也不会被拒，这会高估网格、做市和挂单类策略的容量与成交概率。`bt_reserve_pending_margin: true` 让这类入场单从下单起占用初始保证金与入场手续费，直到成交（转为持仓保证金）、撤销或过期；扣除其他在途入场单后自由资金不足时，下单即被拒，原因码 `insufficient_funds_pending`（进入 `rejectCounts`）。只对保证金品种的限价/触发入场单生效，市价单与现金（全额支付）品种不变；`bt_compat: v0.9` 恒关。它与只影响策略可见余额的 `pending_entry_reserve` 相互独立。
+
 ### 订单撮合周期 (`refine_tf`)
 
 默认情况下，BanBot 在策略的 K 线周期（`run_timeframes`）上撮合订单。例如，如果策略在 `1h` 周期上运行，订单的成交价将基于 `1h` K 线进行撮合。然而，这在某些场景下可能与实盘不符，例如：

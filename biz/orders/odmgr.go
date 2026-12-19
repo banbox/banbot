@@ -4,6 +4,8 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"github.com/banbox/banbot/biz/account"
+	"github.com/banbox/banbot/execution/ledger"
 	"maps"
 	"math"
 	"slices"
@@ -50,6 +52,7 @@ type runtimeOrderConfig struct {
 	backtestNetCost      float64
 	LegacyIntrabar       bool
 	SlippageBps          float64
+	reservePending       bool    // bt_reserve_pending_margin
 	IntrabarAdverse      bool    // bt_intrabar_policy: adverse
 	gapBars              int     // bt_gap_bars (also arms the delist exit)
 	gapMinHours          float64 // bt_gap_min_hours
@@ -542,6 +545,7 @@ func MakeRuntimeOrderConfig(deps *biz.RuntimeDeps, account string) runtimeOrderC
 	result.LegacyIntrabar = cfg.LegacyIntrabar()
 	result.SlippageBps = cfg.BTSlippageBps
 	result.IntrabarAdverse = cfg.IntrabarAdverse()
+	result.reservePending = cfg.ReservePendingMargin()
 	result.gapBars = cfg.BTGapBars
 	result.gapMinHours = cfg.BTGapMinHours
 	result.delistPenaltyBps = cfg.BTDelistPenaltyBps
@@ -1023,6 +1027,9 @@ func (o *SimBroker) enterOrder(exs *orm.Instrument, tf string, req *strat.EnterR
 	for k, v := range req.Infos {
 		od.SetInfo(k, v)
 	}
+	if o.reservePendingEntry(exs, tf, req, od) != nil {
+		return nil, nil
+	}
 	err = od.Save(o.ctx())
 	if err != nil {
 		return od, err
@@ -1033,6 +1040,37 @@ func (o *SimBroker) enterOrder(exs *orm.Instrument, tf string, req *strat.EnterR
 	}
 	return od, err
 }
+
+// reservePendingEntry is the bt_reserve_pending_margin gate of a new limit or stop entry: it must be payable (initial
+// margin plus entry fee) on top of the entries that still wait for their fill, as an exchange freezes the margin of
+// open orders. The reservation itself is derived from the order list (AccountLedger.PendingEntryNeed), so a fill,
+// cancellation or expiry releases it. The check uses the ledger at the decision time, nothing of the coming bars.
+func (o *SimBroker) reservePendingEntry(exs *orm.Instrument, tf string, req *strat.EnterReq, od *ormo.InOutOrder) *errs.Error {
+	if !o.RuntimeCfg.reservePending || !o.IsBacktest() || od.GetInfoInt64(ormo.OdInfoMktLimitEnter) != 0 ||
+		!(od.Stop > 0 || req.Limit > 0 && strings.Contains(od.Enter.OrderType, banexg.OdTypeLimit)) {
+		return nil
+	}
+	l, li, err := o.LedgerInst(od)
+	if err != nil || li.Cash {
+		return nil
+	}
+	openOds, lock := o.OpenOrders()
+	lock.Lock()
+	others := o.CachedOpenOrders(openOds)
+	lock.Unlock()
+	fits, need, funds := l.PendingEntryFits(od, others)
+	if fits {
+		return nil
+	}
+	o.WalletsForOrder().RecordFundShortage(account.FundShortageEvent{Kind: account.FundShortEntryReject, Order: od.Key(), Coin: l.Base(),
+		Required: need, Available: funds})
+	o.reportRequestRejection(exs, tf, req, ledger.RejectInsufficientFundsPending, "")
+	return errPendingRejected
+}
+
+// errPendingRejected marks an entry refused by reservePendingEntry: the request is dropped like one skipped by
+// allowOrderEnter, not raised to the caller.
+var errPendingRejected = errs.NewMsg(core.ErrRunTime, "entry rejected: "+ledger.RejectInsufficientFundsPending)
 
 // entryLeverageAdjustable reports whether the instrument's leverage is the caller's choice. What the instrument
 // allows comes from its rule set: short selling, and whether leverage applies at all (a fully paid instrument has

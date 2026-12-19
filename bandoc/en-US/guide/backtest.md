@@ -84,6 +84,10 @@ To pin a backtest to a fixed market table, export a snapshot: `banbot tool marke
 
 ## Backtesting Notes
 
+### Margin Held by Pending Orders (`bt_reserve_pending_margin`)
+
+By default a backtest holds no margin for limit or stop entries that are still waiting for their fill, so a strategy can stack a new order every bar and the pending notional can far exceed wallet x leverage without a refusal, which overstates the capacity and fill chances of grid, market-making and resting-order strategies. `bt_reserve_pending_margin: true` makes such an entry hold its initial margin and entry fee from the moment it is placed until it fills (it turns into position margin), is cancelled or expires; when the free funds minus the other pending entries cannot pay for a new one it is refused when placed, with the code `insufficient_funds_pending` (counted in `rejectCounts`). It applies to limit and stop entries of margined instruments; market orders and fully paid (cash) instruments are unchanged, and `bt_compat: v0.9` never reserves. It is independent of `pending_entry_reserve`, which only changes the balance a strategy sees.
+
 ### Order Matching Timeframe (`refine_tf`)
 
 By default, BanBot matches orders on the strategy's K-line timeframe (`run_timeframes`). For example, if the strategy runs on a `1h` timeframe, the order's execution price will be matched based on the `1h` K-line. However, this may not be consistent with live trading in some scenarios, for example:

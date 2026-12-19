@@ -669,6 +669,29 @@ func (l *AccountLedger) PendingEntryNeed(orders []*ormo.InOutOrder) float64 {
 	return total
 }
 
+// PendingEntryFits reports whether od, a new entry that will wait for its fill, can be paid on top of the entries
+// already waiting (others): its initial margin plus entry fee, priced as PendingEntryNeed does, must fit the free
+// funds minus theirs. need and funds are in the base currency. A fully paid instrument is checked against the
+// same free funds (cash is not tracked per currency here). Unpriced or unvalued orders fit: nothing is known to
+// refuse them on.
+func (l *AccountLedger) PendingEntryFits(od *ormo.InOutOrder, others []*ormo.InOutOrder) (fits bool, need, funds float64) {
+	need = l.pendingNeedOf(od)
+	if !(need > 0) {
+		return true, 0, 0
+	}
+	free, ok := l.FreeFunds()
+	if !ok {
+		return true, need, 0
+	}
+	funds = free - l.PendingEntryNeed(others)
+	return need <= funds*(1+1e-12), need, funds
+}
+
+// pendingNeedOf is PendingEntryNeed of one order that is not yet in a pending state.
+func (l *AccountLedger) pendingNeedOf(od *ormo.InOutOrder) float64 {
+	return l.PendingEntryNeed([]*ormo.InOutOrder{od})
+}
+
 // Balances is the cash of every currency of the account.
 func (l *AccountLedger) Balances() map[string]LedgerBalance {
 	res := map[string]LedgerBalance{}
