@@ -799,7 +799,7 @@ accounts:
 | `max_stake_amt` | number |  | >= 0 | 单笔上限，仅 stake_pct 有值时有效 |
 | `open_vol_rate` | number | 1 | >= 0 | 未指定数量开单时，最大允许开单数量/平均蜡烛成交量的比值 |
 | `min_open_rate` | number | 0.5 | >= 0 | 余额不足单笔金额时，余额/单笔金额高于此比率允许开单 |
-| `bt_reserve_pending_margin` | bool |  |  | 回测：限价/触发入场单从下单起占用初始保证金与入场手续费，直到成交、撤销或过期；扣除其他在途入场单后自由资金不足时下单即拒（insufficient_funds_pending），与交易所对未成交委托冻结保证金一致。默认开启（false 不占用）。bt_compat 下不生效 |
+| `bt_reserve_pending_margin` | bool |  |  | 回测可选严格模式：挂单（限价/触发入场）按余额提交，余额不足禁止挂单。挂单从下单起占用初始保证金与入场手续费，直到成交、撤销或过期；扣除其他在途入场单后自由资金不足时下单即拒（insufficient_funds_pending）。默认 false：按设计挂单可超过可用余额（挂单只在本地记录，快成交时才提交；先成交者胜，其余由 StopBars 或余额不足自动取消）。bt_compat 下不生效 |
 | `bt_volume_cap_pct` | number |  |  | 回测：入场成交量不超过成交 bar 成交额（计价币）的该百分比，超出部分不成交（余量低于最小手数按 below_lot 拒单）。0（默认）不限制；超过 bar 成交额 5% 的成交会记入 CAPACITY_VOLUME_PARTICIPATION 警告。bt_compat 下不生效 |
 | `bt_liquidation_intrabar` | bool |  |  | 回测：每根 bar（含撮合用的细周期 bar）都按不利价检测爆仓（权益低于维持保证金，逐仓持仓低于自身维持保证金），多头用最低价、空头用最高价，同一时刻的所有持仓同时取不利价，而不只看收盘价。默认开启（false 只看收盘价，粗周期 bar 内的影线爆仓会被漏掉）。bt_compat 下不生效 |
 | `pending_entry_reserve` | bool |  |  | 已创建但未成交的入场单是否占用策略可见的可用余额（初始保证金与入场手续费），默认 false 不占用，仅已成交持仓扣减 |

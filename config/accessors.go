@@ -170,9 +170,10 @@ func (c *Config) IntrabarAdverse() bool {
 	return c != nil && c.BTIntrabarPolicy != "legacy" && !c.compatV09()
 }
 
-// ReservePendingMargin reports bt_reserve_pending_margin; the bt_compat preset (v0.9.x) never reserves.
+// ReservePendingMargin reports bt_reserve_pending_margin, the optional strict mode that submits pending entries against
+// the balance (default off: pending orders may exceed the available balance by design); the bt_compat preset never reserves.
 func (c *Config) ReservePendingMargin() bool {
-	return c != nil && (c.BTReservePendingMargin == nil || *c.BTReservePendingMargin) && !c.compatV09()
+	return c != nil && c.BTReservePendingMargin && !c.compatV09()
 }
 
 // LiquidationIntrabar reports bt_liquidation_intrabar; the bt_compat preset (v0.9.x) tests closes only.

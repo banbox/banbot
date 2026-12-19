@@ -98,17 +98,18 @@ bot backtest --datadir /path/to/data --config experiment.yml --separate
 | `HIGH_TURNOVER_LOW_EDGE` | high | 成交额/初始权益 >100，且毛利 < 手续费+滑点，或手续费+滑点 ≥ 毛利的 80% | 提高单笔优势或降低换手 |
 | `CAPACITY_VOLUME_PARTICIPATION` | medium | 有成交超过所在 bar 成交额的 5%（给出最大值、p90、笔数） | 降低规模，或用 `bt_volume_cap_pct` 截断 |
 | `ZERO_SLIPPAGE` | medium | `bt_slippage_bps` 为 0 且订单数 >5000 | 设置合理滑点 |
-| `REJECT_HEAVY` | medium | 拒单数 > 成交订单数的 50% | 结果取决于资金放行了哪些单，增大本金或降低仓位后复核 |
+| `REJECT_HEAVY` | low | 拒单数 > 成交订单数的 50%。`insufficient_funds` 同时包含挂单成交时因余额不足被自动取消的订单，引擎目前无法按原因码区分“挂单竞争”与“真正的开仓被拒”，所以只作低级提示 | 可能是预期的挂单竞争（先成交者胜，其余因余额不足取消）；如关心路径依赖再增大本金或降低仓位复核 |
 | `LEVERAGE_OVER_LIMIT` | medium | 有订单杠杆高于配置杠杆（通常是策略用 `strat.Leverage` 指定了更高的杠杆） | 配置杠杆并非实际生效杠杆，确认是否有意 |
 | `CONCENTRATION` | medium | 订单数 <200，且利润前 3 笔订单或前 3 个 UTC 日占总利润 >60% | 结果不稳健 |
-| `PENDING_MARGIN_NOT_RESERVED` | medium | `bt_reserve_pending_margin` 已关闭（显式 false 或 `bt_compat`），且下单的限价/触发入场挂单（按下单次数计）≥3 笔且相当于已成交订单的 ≥5% | 未成交挂单不占保证金会高估容量；去掉该关闭配置复核 |
 | `NEG_STOP_PARAM` | medium | 止损/止盈阈值为负数，已按绝对值生效（Freqtrade 约定）；0 仍表示关闭 | 修正参数范围 |
 
 `bt_volume_cap_pct`（默认 0 关闭）：大于 0 时入场成交量不超过成交 bar 成交额的该百分比（所有入场单，不限于显式 Notional），超出部分不成交，余量低于最小手数按 `below_lot` 拒单。成交额取该 bar 的计价币成交额，无成交额的数据不受限。毛利按 利润+手续费 计，换手按 2×入场名义累计，滑点按 `bt_slippage_bps` 估算。
 
-### 在途挂单占用保证金 (`bt_reserve_pending_margin`)
+### 挂单与余额：默认允许挂单超过余额，`bt_reserve_pending_margin` 为可选严格模式
 
-不冻结未成交限价/触发入场单的保证金时，策略可以每根 bar 叠挂新单，在途名义远超 钱包×杠杆也不会被拒，这会高估网格、做市和挂单类策略的容量与成交概率。默认（`bt_reserve_pending_margin` 缺省即 true）让这类入场单从下单起占用初始保证金与入场手续费，直到成交（转为持仓保证金）、撤销或过期；扣除其他在途入场单后自由资金不足时，下单即被拒，原因码 `insufficient_funds_pending`（进入 `rejectCounts`）。只对保证金品种的限价/触发入场单生效，市价单与现金（全额支付）品种不变；`bt_compat: v0.9` 恒关；`bt_reserve_pending_margin: false` 恢复不冻结。它与只影响策略可见余额的 `pending_entry_reserve` 相互独立。
+**设计意图（默认）**：挂单离成交较远时不会提交到交易所，只在本地记录，快成交时才提交；因此可以同时挂很多单，哪个先成交算哪个，其余挂单之后由 `StopBars` 自动取消，或成交时因余额不足自动取消。这是默认行为，大多数策略依赖它，不是缺陷。
+
+可选严格模式 `bt_reserve_pending_margin: true`（默认 false，`bt_compat: v0.9` 恒关）让限价/触发入场单按余额提交、余额不足禁止挂单：从下单起占用初始保证金与入场手续费，直到成交（转为持仓保证金）、撤销或过期；扣除其他在途入场单后自由资金不足时下单即被拒，原因码 `insufficient_funds_pending`（进入 `rejectCounts`）。只对保证金品种的限价/触发入场单生效，市价单与现金（全额支付）品种不变。用它可以评估更接近“交易所冻结委托保证金”的容量，但这是更严格的口径，不代表默认结果不可信。它与只影响策略可见余额的 `pending_entry_reserve` 相互独立。
 
 ### 订单撮合周期 (`refine_tf`)
 

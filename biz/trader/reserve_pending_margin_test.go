@@ -11,8 +11,6 @@ import (
 )
 
 // stackPending places n deep limit buys of notional 500 each and returns the accepted ones.
-var no = false
-
 func stackPending(t *testing.T, cfg *config.Config, n int) (accepted []*ormo.InOutOrder, rig *ledgerRig, btc *orm.Instrument) {
 	t.Helper()
 	btc = ledgerInsForTest(101, "BTC/USDT:USDT", orm.KindPerp)
@@ -27,12 +25,12 @@ func stackPending(t *testing.T, cfg *config.Config, n int) (accepted []*ormo.InO
 	return accepted, rig, btc
 }
 
-// Unfilled limit orders hold their margin and fee when bt_reserve_pending_margin is on: the notional waiting for a
-// fill never exceeds wallet x leverage, and a cancelled order frees its share. Off (default) the strategy can stack
+// Unfilled limit orders hold their margin and fee when the optional strict mode bt_reserve_pending_margin is on: the notional waiting for a
+// fill never exceeds wallet x leverage, and a cancelled order frees its share. Off (default, by design) the strategy can stack
 // orders without bound; bt_compat v0.9 never reserves.
 func TestReservePendingMarginCapsStackedLimitOrders(t *testing.T) {
 	const wallet, lev, notional = 10_000.0, 2.0, 500.0
-	on, rig, btc := stackPending(t, &config.Config{Leverage: lev, BTNetCost: 15}, 60)
+	on, rig, btc := stackPending(t, &config.Config{Leverage: lev, BTNetCost: 15, BTReservePendingMargin: true}, 60)
 	if len(on) == 0 || float64(len(on))*notional > wallet*lev {
 		t.Fatalf("on: %d pending orders of %v notional exceed wallet x leverage %v", len(on), notional, wallet*lev)
 	}
@@ -51,11 +49,11 @@ func TestReservePendingMarginCapsStackedLimitOrders(t *testing.T) {
 		t.Fatalf("after cancelling the reservation is not released: od=%v err=%v", od, err)
 	}
 
-	off, _, _ := stackPending(t, &config.Config{Leverage: lev, BTNetCost: 15, BTReservePendingMargin: &no}, 60)
+	off, _, _ := stackPending(t, &config.Config{Leverage: lev, BTNetCost: 15}, 60)
 	if len(off) != 60 || float64(len(off))*notional <= wallet*lev {
 		t.Fatalf("off: %d accepted, want all 60 (more than wallet x leverage)", len(off))
 	}
-	compat, _, _ := stackPending(t, &config.Config{Leverage: lev, BTNetCost: 15, BTCompat: config.BtCompatV09}, 60)
+	compat, _, _ := stackPending(t, &config.Config{Leverage: lev, BTNetCost: 15, BTReservePendingMargin: true, BTCompat: config.BtCompatV09}, 60)
 	if len(compat) != 60 {
 		t.Fatalf("bt_compat v0.9: %d accepted, want all 60", len(compat))
 	}

@@ -28,7 +28,6 @@ const (
 	DistRejectHeavy         = "REJECT_HEAVY"
 	DistLeverageOverLimit   = "LEVERAGE_OVER_LIMIT"
 	DistConcentration       = "CONCENTRATION"
-	DistPendingNotReserved  = "PENDING_MARGIN_NOT_RESERVED"
 	DistNegStopParam        = engine.WarnNegStopParam
 )
 
@@ -94,7 +93,6 @@ type DistortionInput struct {
 	Liquidated    bool
 	IntrabarLiq   bool // bt_liquidation_intrabar was on
 	LiqReason     string
-	ReserveOff    bool // bt_reserve_pending_margin is off (explicitly, or by bt_compat)
 	SlippageBps   float64
 	Leverage      float64 // configured leverage, 0 = unknown
 	RejectCounts  map[string]int
@@ -226,12 +224,6 @@ func checkCapacity(in DistortionInput, add func(DistortionWarning)) {
 // checkRunHealth: slippage, refusals, leverage and profit concentration.
 func checkRunHealth(in DistortionInput, add func(DistortionWarning)) {
 	n := len(in.Orders)
-	if in.ReserveOff && n > 0 && in.Path.PendingEntries >= DistCoarseMinCount && float64(in.Path.PendingEntries)/float64(n) >= DistCoarseMinRatio {
-		add(DistortionWarning{Code: DistPendingNotReserved, Severity: SevMedium,
-			Message:   fmt.Sprintf("%d of %d orders entered by a limit/stop (pending) order while bt_reserve_pending_margin is off: unfilled orders hold no margin, so the pending notional may exceed wallet x leverage and the result overstates capacity", in.Path.PendingEntries, n),
-			MessageZh: fmt.Sprintf("%d/%d 笔订单为限价/触发入场，而 bt_reserve_pending_margin 已关闭：未成交挂单不占保证金，在途名义可超过 钱包×杠杆，结果高估容量", in.Path.PendingEntries, n),
-			Detail:    map[string]any{"pendingEntries": in.Path.PendingEntries, "orders": n}, Suggest: map[string]string{"bt_reserve_pending_margin": "true"}})
-	}
 	if in.SlippageBps == 0 && n > DistZeroSlippageOrders {
 		add(DistortionWarning{Code: DistZeroSlippage, Severity: SevMedium,
 			Message:   fmt.Sprintf("bt_slippage_bps is 0 with %d orders: a high-frequency result without slippage is not credible", n),
@@ -243,9 +235,9 @@ func checkRunHealth(in DistortionInput, add func(DistortionWarning)) {
 		rejected += c
 	}
 	if n > 0 && float64(rejected) > DistRejectShare*float64(n) {
-		add(DistortionWarning{Code: DistRejectHeavy, Severity: SevMedium,
-			Message:   fmt.Sprintf("%d refused orders against %d filled: the result depends on which orders the funds happened to admit", rejected, n),
-			MessageZh: fmt.Sprintf("拒单 %d 笔多于成交数 %d 的一半：结果取决于资金恰好放行了哪些订单（路径依赖）", rejected, n),
+		add(DistortionWarning{Code: DistRejectHeavy, Severity: SevLow,
+			Message:   fmt.Sprintf("%d refused orders against %d filled (insufficient-funds refusals include pending orders cancelled for lack of funds, which is the expected competition between resting orders): the result may depend on which orders the funds admitted", rejected, n),
+			MessageZh: fmt.Sprintf("拒单 %d 笔多于成交数 %d 的一半（insufficient_funds 含挂单因余额不足被自动取消，属挂单竞争的预期行为）：结果可能取决于资金放行了哪些订单", rejected, n),
 			Detail:    map[string]any{"rejected": rejected, "orders": n, "byReason": in.RejectCounts}})
 	}
 	if in.Leverage > 0 {
@@ -392,7 +384,6 @@ func (r *BTResult) collectDistortion(history []*ormo.InOutOrder, conv func(*ormo
 		in.SlippageBps = cfg.BTSlippageBps
 		in.Leverage = cfg.Leverage
 		in.IntrabarLiq = cfg.LiquidationIntrabar()
-		in.ReserveOff = !cfg.ReservePendingMargin()
 		in.RefineTF = hasRefine(cfg)
 	}
 	if deps.paths != nil {

@@ -23,7 +23,6 @@ type PathStats struct {
 	DecisionStamps         int       // orders decided on an auxiliary timeframe and matched on the decision timeframe
 	Participation          []float64 // notional / bar turnover of every fill that had a turnover
 	CapCuts                int       // fills cut by bt_volume_cap_pct
-	PendingEntries         int       // limit / stop entry orders placed (what bt_reserve_pending_margin would hold margin for)
 	AffectedOrders         int       // distinct orders whose fill needed an in-bar path assumption (exit inside the entry bar, stop-loss and take-profit both reachable)
 }
 
@@ -109,11 +108,5 @@ func (t *pathTracker) markAffected(od *ormo.InOutOrder) {
 func (t *pathTracker) noteBothReachable(od *ormo.InOutOrder) {
 	t.mu.Lock()
 	t.markAffected(od)
-	t.mu.Unlock()
-}
-
-func (t *pathTracker) notePendingEntry() {
-	t.mu.Lock()
-	t.PendingEntries++
 	t.mu.Unlock()
 }

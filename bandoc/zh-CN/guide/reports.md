@@ -168,7 +168,7 @@ pairs: [BTC/USDT, AAPL.US, 600519.SH]
 | `suspended`、`close_only` | 品种停牌，或只允许平仓 |
 | `limit_up`、`limit_down` | 触及涨停或跌停 |
 | `insufficient_funds` | 资金不足 |
-| `insufficient_funds_pending` | 开启 `bt_reserve_pending_margin` 时，扣除其他在途未成交入场单占用的保证金与手续费后资金不足，下单即被拒 |
+| `insufficient_funds_pending` | 开启可选严格模式 `bt_reserve_pending_margin` 时，扣除其他在途未成交入场单占用的保证金与手续费后资金不足，下单即被拒 |
 | `fx_unavailable`、`value_unavailable` | 缺少汇率无法换算，或账户无法估值（缺标记价或汇率） |
 | `bad_input` | 数量、价格或金额不是正的有限数 |
 | `session_closed`、`unknown_instrument`、`position_closed`、`expired` | 账本准入：品种所在市场不在交易时段、账本不认识该品种、没有可减的持仓、合约已到期 |
