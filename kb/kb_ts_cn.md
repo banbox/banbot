@@ -897,3 +897,13 @@ OnBatchJobs: func(jobs []*strat.StratJob) {
 - 状态：`ctx.state` 由 Go 按 Job 保存在内存（不进检查点，重启后随预热重建）；`meta.stateVersion` 变化时调用 `migrate(ctx)`（`ctx.fromVersion/toVersion`），无 migrate 则清空。
 - 热更新：回调是固定闭包，每次调用读取 Registry 当前版本，逻辑与参数可热切换且不影响已开订单；`timeframes/warmup/subs/回调集合` 变化被拒绝（日志 `hot update ... rejected`，继续用旧版本），需重启或重载 policy。缓存键含 `More.script_hash`，新建 Job 用新版本；`run_policy[].id` 不随版本变化。
 - 保护：任一调用失败不产生任何意图；实盘 `ReportFailure`（连续 N 次自动回滚），**回测中脚本报错直接中止本次回测**（报错含脚本、品种、周期与原因，不上报注册表、不回滚，保证结果可复现）；`onCheckExit` 失败回退默认止损；实盘真实账户默认拒绝脚本交易，需 `stratjs.SetTradeAuthorizer` 注入授权规则。
+
+## 12. 回测可信度规则（与结果里的 `distortionWarnings` 一致）
+- `StopLoss`/`TakeProfit` 及其 `*Val` 阈值必须为正数；负数现按绝对值生效并报 `NEG_STOP_PARAM`，不要依赖；0 才表示关闭。
+- 策略周期与原文/标题一致：日线/美股原文不要搬到加密 5m 上（指标周期的含义会变）。
+- 不要依赖 `OdChgNew` 回调：引擎从不派发，等待它的回调永远不会运行；用 `OdChgEnter`/`OdChgEnterFill`/`OdChgExit`。
+- 辅助周期（Info）回调里下单已由引擎按决策周期撮合，但仍应避免依赖（结果会带 `AUX_TF_ORDER_DECISION` 提示）。
+- 定仓不要用 `AccountEquity()` × 大系数使名义远超杠杆；名义/权益超过配置杠杆会触发 `LEVERAGE_OVER_LIMIT`。
+- 高频反手/每根 bar 调仓类必须覆盖往返成本（手续费+滑点），回测不要把 `bt_slippage_bps` 设 0（高频会报 `ZERO_SLIPPAGE`/`HIGH_TURNOVER_LOW_EDGE`）。
+- 主周期 ≥15m 且含止损/止盈/限价单/`StopBars`/追踪止损时设置 `refine_tf`（建议 `1m`），否则 bar 内顺序靠假设（`COARSE_BAR_NO_REFINE`）。
+- 结果出现 `distortionWarnings` 时按每项的 `suggest` 处理（如 `{"refine_tf":"1m"}`）后复核，不要把带 high 警告的结果当作可信收益；采用 `upiIntrabar` 而非日权益 UPI。
