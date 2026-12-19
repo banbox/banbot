@@ -867,10 +867,11 @@ func (f *SeriesFeeder) ingest(barTfMSecs int64, rows []*orm.DataSeries) ([]*orm.
 			}
 			return nil
 		}
-		// A coarse bar completes together with the last bar of the finest timeframe. When orders are matched on
-		// that finest timeframe (refine_tf) and not on the coarse one, the finest bar goes first: the orders see
+		// A coarse bar completes together with the last bar of the finest timeframe. When the finest timeframe is
+		// a refine_tf sub-timeframe (orders matched there, not on the coarse ones), it goes first: the orders see
 		// the whole coarse bar (fills, StopBars expiry) before the strategy's callback of the coarse bar. Otherwise
-		// the coarsest goes first, as before.
+		// (no refine_tf: the finest state is the strategy's own timeframe) the coarsest goes first, so an Info/Ref
+		// timeframe closing together with the strategy bar runs before the strategy's callback.
 		if !useHour && f.matchesOnFinestOnly() {
 			derivedLast = true
 		} else if err := feedDerived(); err != nil {
@@ -913,7 +914,9 @@ func (f *SeriesFeeder) matchesOnFinestOnly() bool {
 	if f.Deps == nil || f.Deps.Env == nil || f.Deps.Core == nil || len(f.States) < 2 || !f.FeedMode().Backtest {
 		return false
 	}
-	if !f.Deps.Core.OrderMatchEnabled(f.States[0].TimeFrame) {
+	// Only a refine sub-timeframe goes first. Without refine_tf States[0] is the strategy's own (finest) timeframe,
+	// and the coarser Info/Ref timeframes closing with it still fire before its callback (coarse to fine).
+	if !f.Deps.Core.OrderMatchEnabled(f.States[0].TimeFrame) || !f.Deps.Core.IsRefineTimeFrame(f.States[0].TimeFrame) {
 		return false
 	}
 	for _, st := range f.States[1:] {

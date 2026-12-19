@@ -52,6 +52,8 @@ type State struct {
 	stratPerfSta  map[string]*PerfSta
 	odBooks       map[int32]*banexg.OrderBook
 	orderMatchTfs map[string]bool
+	// refineTfs are the timeframes orders are matched on in place of a strategy timeframe (refine_tf)
+	refineTfs map[string]bool
 
 	tfPairHitsLock deadlock.RWMutex
 	lockOdMatch    sync.RWMutex
@@ -1078,6 +1080,30 @@ func (s *State) OrderMatchTfsSnapshot() map[string]bool {
 	result := maps.Clone(s.orderMatchTfs)
 	s.lockOdMatch.RUnlock()
 	return result
+}
+
+// MarkRefineTimeFrame records that orders are matched on timeFrame in place of a coarser strategy timeframe
+// (refine_tf): its bars are sub-bars of the strategy's, not a timeframe the strategy subscribed itself.
+func (s *State) MarkRefineTimeFrame(timeFrame string) {
+	if s == nil {
+		return
+	}
+	s.lockOdMatch.Lock()
+	if s.refineTfs == nil {
+		s.refineTfs = make(map[string]bool)
+	}
+	s.refineTfs[timeFrame] = true
+	s.lockOdMatch.Unlock()
+}
+
+// IsRefineTimeFrame reports whether timeFrame was marked by MarkRefineTimeFrame.
+func (s *State) IsRefineTimeFrame(timeFrame string) bool {
+	if s == nil {
+		return false
+	}
+	s.lockOdMatch.RLock()
+	defer s.lockOdMatch.RUnlock()
+	return s.refineTfs[timeFrame]
 }
 
 // SetOrderMatchEnabled updates one Runtime order-match flag.

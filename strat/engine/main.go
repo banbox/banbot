@@ -908,6 +908,9 @@ func (p *jobPass) publish() {
 	if p.rt.Core != nil {
 		p.rt.Core.EnsureRuntimeMaps()
 		p.rt.Core.SetOrderMatchEnabled(matchTf, true)
+		if matchTf != tf {
+			p.rt.Core.MarkRefineTimeFrame(matchTf)
+		}
 	}
 	for _, item := range p.prepared {
 		jobs := ss.accJobs[item.account]
