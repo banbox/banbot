@@ -22,7 +22,7 @@ var qualifierDirs = map[string]string{
 }
 
 // inputOnlyPaths are import paths of the OLD API that the migrator reads but never emits (they may be gone).
-var inputOnlyPaths = map[string]bool{utilsPath: true, exgPath: true}
+var inputOnlyPaths = map[string]bool{utilsPath: true, exgPath: true, factorPath: true, statisticsPath: true}
 
 type pkgInfo struct {
 	name    string
@@ -129,9 +129,13 @@ func TestEmittedImportPathsExist(t *testing.T) {
 		}
 	}
 	sort.Strings(sorted)
+	aliased := map[string]bool{factorCorePath: true, statarbPath: true}
 	for _, p := range sorted {
 		dir := strings.TrimPrefix(p, modulePath+"/")
 		info := loadPkg(t, dir)
+		if aliased[p] {
+			continue // imported under an alias (the package name differs from the directory)
+		}
 		if info.name != path.Base(p) {
 			t.Errorf("%s: package is named %q, the rewrite qualifies it as %q", p, info.name, path.Base(p))
 		}

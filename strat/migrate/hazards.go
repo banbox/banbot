@@ -41,7 +41,7 @@ func (p *pass) hazards(n ast.Node) {
 func (p *pass) localExitFunc(as *ast.AssignStmt) {
 	for i, rhs := range as.Rhs {
 		fn, ok := rhs.(*ast.FuncLit)
-		if !ok || fn.Type.Results == nil || i >= len(as.Lhs) {
+		if !ok || fn.Type.Results == nil || i >= len(as.Lhs) || p.convertedExit[fn] {
 			continue
 		}
 		for _, r := range fn.Type.Results.List {

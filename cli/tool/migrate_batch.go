@@ -109,6 +109,8 @@ type MigrationOptions struct {
 	// BtCompat is the config.UpgradeCompat* mode applied to configurations ("" = auto).
 	BtCompat string
 	Env      config.EnvPolicy
+	// StakeAmount is the run's stake_amount: GetStakeAmount calls in strategies become this constant (0 = manual site).
+	StakeAmount float64
 	// Diff receives a unified diff of every file that changes, when set.
 	Diff *bytes.Buffer
 }
@@ -223,7 +225,7 @@ func RunMigration(paths []string, opts MigrationOptions) (*MigrationReport, erro
 		var out []byte
 		switch in.kind {
 		case KindStrategy:
-			out = convertStrategy(file, in, raw)
+			out = convertStrategy(file, in, raw, opts)
 		default:
 			if !in.explicit && !looksLikeConfig(raw) {
 				continue // some other YAML file of the project
@@ -255,8 +257,8 @@ func displayPath(in migrationInput, multi bool) string {
 	return in.rel
 }
 
-func convertStrategy(file *MigrationFile, in migrationInput, raw []byte) []byte {
-	out, res, err := migrate.MigrateSource(in.path, raw)
+func convertStrategy(file *MigrationFile, in migrationInput, raw []byte, opts MigrationOptions) []byte {
+	out, res, err := migrate.MigrateSourceWith(in.path, raw, migrate.Options{StakeAmount: opts.StakeAmount})
 	if err != nil {
 		file.Status, file.Error = StatusFailed, strings.TrimPrefix(err.Error(), in.path+":")
 		return raw

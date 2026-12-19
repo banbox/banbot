@@ -22,13 +22,13 @@ title: "策略 API 迁移（v0.9.6 及以后）"
 | `OnData` 与 `OnBar` 互斥 | info: 可同时设置：主周期交给 `OnBar`，其余进 `OnData` |
 | `s.Orders().Open(&strat.EnterReq{Tag: "x", CostRate: 1.5, StopLoss: p})` | `s.Enter(strat.Long, strat.Tag("x"), strat.Cost(1.5), strat.StopLoss(p))`（`Orders().Open` 在第 3 步删除） |
 | `s.Orders().Close(&strat.ExitReq{Tag: "y", Dirt: core.OdDirtLong})` | `s.Exit(strat.Tag("y"), strat.OnSide(strat.Long))` |
-| `s.OpeningRange(a, n)`、`SessionRange`、`PrevDayOHLC`、`PrevNDaysStats`、`DualThrustBands`、`RBreakerLevels(By)` | `kit.OpeningRange(s, a, n)` 等（`github.com/banbox/banbot/strat/kit`） |
+| `s.OpeningRange(a, n)`、`OpeningRangeWithOpts`、`SessionRange`、`PrevDayOHLC`、`PrevNDaysStats`、`DualThrustBands`、`RBreakerLevels(By)`；`strat.OpeningRangeOptions` / `OpeningRangeSnapshot` | `kit.OpeningRange(s, a, n)` 等（`github.com/banbox/banbot/strat/kit`）；两个类型变为 `kit.OpeningRangeOptions` / `kit.OpeningRangeSnapshot` |
 | `s.MinutesSinceOpen()` / `s.MinutesToClose()` | `kit.MinutesSinceOpen(s)` / `kit.MinutesToClose(s)` |
 | `s.SetData`、`s.InitBar`、`s.BeginOrderProcessing` 等引擎方法 | `engine.Of(s).…`（`SetData`、`InitBar` 在内核上：`engine.Of(s).Eng().SetData(evt)`）（只给 biz/runtime/opt；`engine.Of(s).Eng()` 背后的内核只有本模块可达，策略不应调用） |
 | `strat.State`、`strat.NewState`、`strat.NewBatchState`、`strat.FinalizePairRotation`、`strat.CheckPolicy`、`strat.DataJobs`、`(*TradeStrat).UpdatePairs` | `engine.State`、`engine.NewState`、`engine.NewBatchState`、`engine.FinalizePairRotation`、`engine.CheckPolicy`、`engine.DataJobs`、`engine.UpdatePairs(stgy, req)`（`github.com/banbox/banbot/strat/engine`） |
 | `strat.RebalanceBatchWeights(jobs, targets, opts)` / `strat.InverseVolWeights(...)`（键为品种名的 `map[string]float64`） | 两个辅助函数仍在 `strat`（同名，`strat.BatchRebalanceOpts`、`strat.BatchRebalanceResult`）；权重与信号的键改为 sid（`job.Ins.ID`，`map[int32]float64`），碎单阈值为 `BatchRebalanceOpts.MinCost`。迁移器会改写局部的 `make(map[string]float64)` 映射（用 `m[job.Symbol.Symbol] = w` 填充并传给该调用）的声明类型和键；映射的其他用法为 manual |
 | `s.BarHistory()`、`s.Local(key, mk)`、`s.JobKey()`、`s.LastBarEndMS()`、`s.OrderCounts()` | `strat.Bars(s)`、`strat.Local(s, key, mk)`（供 `strat/kit` 等 SDK 扩展包使用）；`engine.Of(s).JobKey()/LastBarEndMS()/OrderCounts()` |
-| `onCheckExit := func(...) *strat.ExitReq {...}` 之类的局部函数变量 | manual: 迁移器只改写 `Handlers` 里的 `OnCheckExit` 字面量，局部函数需手工移植（返回用新选项构造的请求，或在回调里调用 `s.Exit(...)`） |
+| `onCheckExit := func(...) *strat.ExitReq {...}` 之类未直接声明在 `OnCheckExit` 函数体里的局部函数变量，或结果还在别处使用的包级函数 | manual: 需手工移植（返回用新选项构造的请求，或在回调里调用 `s.Exit(...)`）。直接声明在 `OnCheckExit` 函数体里的闭包，以及处理函数只 `return` 其结果的包级函数，会随处理函数一起转换（见上一行） |
 | `strat.OdChgNew` | manual: 引擎从不派发该事件，等待它的回调永远不会运行；改用 `OdChgEnter`（入场单已创建）、`OdChgEnterFill` 或 `OdChgExit` |
 | `StopLoss`/`StopLossVal`/`TakeProfit`/`TakeProfitVal` 取自参数或负数字面量 | info: 负阈值现按绝对值生效并报 `NEG_STOP_PARAM`（0 仍表示关闭）；迁移器在这些位置给出复核提示（规则 `stop-from-param`） |
 | `strat.ScriptHost`、`strat.NewScriptRegistrySource`、`state.SetScriptSource` | manual: `stratjs.Host`、`stratjs.NewRegistrySource`、`stratjs.SetSource(state, src)`（`github.com/banbox/banbot/script/stratjs`，先调用 `stratjs.Register()`） |
@@ -56,7 +56,7 @@ title: "策略 API 迁移（v0.9.6 及以后）"
 | --- | --- |
 | `s.Orders().Open(&strat.EnterReq{K1: v1, K2: v2, ...})`（带字段名的字面量） | `s.Enter(side, opt1, opt2, ...)`：字面量含 `Short: true` 时 `side` 为 `strat.Short`，否则为 `strat.Long`；其余每个字段变成一个选项（见 3.2 表），顺序任意，零值字段省略；字面量没写 `Log: true` 时追加 `strat.Quiet()`（旧字面量请求失败不自动记日志，`Enter` 默认记录）。返回值同为 `*errs.Error` |
 | `s.Orders().Close(&strat.ExitReq{K1: v1, ...})`（带字段名的字面量） | `s.Exit(opt1, opt2, ...)`：每个字段变成一个选项（见 3.3 表）；字面量没写 `Log: true` 时追加 `strat.Quiet()` |
-| `s.Orders().Open(req)` / `s.Orders().Close(req)`，`req` 是变量、函数返回值或被修改过的结构体 | manual: 请求是动态构造的，改成选项列表（`opts := []strat.Opt{...}` 后 `s.Enter(side, opts...)`） |
+| `s.Orders().Open(req)` / `s.Orders().Close(req)`，`req` 是变量、函数返回值或被修改过的结构体 | `req := &strat.EnterReq{...}` 加字段赋值（含 `if` / `else` 内、各分支重复赋值）和 `OpenOrder(req)` 调用，会改成 `enterOpts := []strat.Opt{...}`，每次赋值向它追加选项，最后 `s.Enter(side, enterOpts...)`；非字面量的 `Short` 以及对 `req.Short` / `req.Limit` 等的读取通过局部镜像变量；`ActivationPrice` + `CallbackPct` 变成 `strat.Trail`。请求逃逸、被重新赋值、设置了没有对应选项的字段、同一路径上同一下单量组（`Amount` / `CostRate` / `LegalCost` / `RiskRate`，两个止损或两个止盈字段）的两个字段、或赋值的值读取了请求本身时保持 manual，原因写在位点信息里。由函数返回值或 `ExitReq` 变量构造的请求保持 manual：改成选项列表 |
 | `&strat.EnterReq{...}` / `&strat.ExitReq{...}` 被保存、返回或传给除 `Orders().Open/Close` 以外的地方 | manual: 用 `[]strat.Opt` 代替结构体 |
 | 引擎侧/测试代码用预先构造的请求调用 `s.Orders().Open(req)` / `s.Orders().Close(req)` | manual: `engine.Of(s).SubmitEnter(req)` / `engine.Of(s).SubmitExit(req)`（引擎入口，策略不应调用） |
 | `OnCheckExit: func(s *strat.StratJob, od *ormo.InOutOrder) *strat.ExitReq { ...; return &strat.ExitReq{Tag: t, ...}; ...; return nil }` | `OnCheckExit: func(s *strat.StratJob, od *ormo.InOutOrder) []strat.Opt { ...; return []strat.Opt{strat.Tag(t), ...}; ...; return nil }`；字段按 3.3 表映射；删除 `OrderID` 和 `Dirt`（引擎把两者设为被检查的订单） |
@@ -128,17 +128,17 @@ title: "策略 API 迁移（v0.9.6 及以后）"
 | `len(s.LongOrders)` / `len(s.ShortOrders)` | `s.Orders().Count(strat.Long)` / `s.Orders().Count(strat.Short)` |
 | `s.LongOrders` / `s.ShortOrders`（读取） | `s.Orders().List(strat.Long)` / `s.Orders().List(strat.Short)`；两个列表一起用 `s.Orders().Lists()` |
 | `s.OrderNum`（读取） | `s.Orders().Count(strat.Both)`（仅在同一回调内更早排队的入场单上有差异；依赖该差异时 manual） |
-| `s.EnteredNum`（读取） | manual: 对 `s.Orders().List(strat.Both)` 统计 `od.Enter != nil && od.Enter.Filled > 0` |
+| `s.EnteredNum`（读取） | `enteredNum(s)`：在文件里生成包级辅助函数，统计 `s.Orders().List(strat.Both)` 中 `od.Enter != nil && od.Enter.Filled > 0` 的订单；对它赋值是 manual |
 | `s.CheckMS`（读取） | `s.NowMS()` |
 | `s.LastBarMS`（读取） | `s.Env.TimeStop` |
 | `s.Symbol`（字段读取） | `s.Ins`（`*orm.Instrument`，`ID` 与 `Symbol` 名称不变） |
-| `s.Symbol.Exchange` / `ExgReal` / `Market` | manual: 对应 `Instrument.Scope`（交易所）、`Asset` / `Kind` / `Inverse`（市场）；`Combined` 不变；已改名为 `s.Ins` |
+| `s.Symbol.Exchange` / `ExgReal` / `Market` | `ins.Market == "spot"` 改为 `ins.Kind == "spot"`，`e.MarketType == s.Symbol.Market` 改为 `e.MarketType == s.Env.MarketType`；其余 manual: 对应 `Instrument.Scope`（交易所）、`Asset` / `Kind` / `Inverse`（市场）；`Combined` 不变；已改名为 `s.Ins` |
 | `s.MaxOpenLong` / `s.MaxOpenShort`（读取） | manual: 用于判断方向是否被禁用时改为 `s.Orders().CanOpen(false)` / `s.Orders().CanOpen(true)`；其他用途 manual |
 | `s.MaxOpenLong = n` / `s.MaxOpenShort = n`（写入） | manual: 在策略声明里设置 `Spec.EachMaxLong` / `Spec.EachMaxShort`（`-1` 禁用该方向，`0` 不限） |
 | `len(s.Entrys)` / `len(s.Exits)` | `s.Orders().PendingEntries()` / `s.Orders().PendingExits()`（`Enter` / `Exit` 已排队、尚未提交的请求数；只读计数） |
 | `s.Entrys` / `s.Exits` / `s.TPMaxs` | manual: 队列归引擎所有：要查看或修改已排队的请求，请自行在 `s.More` 里记录提交过的内容；`s.TPMaxs` 是回撤记录，作者没有对应物 |
-| `s.ExgStopLoss = false`（或 job 字面量里的 `ExgStopLoss: false`） | manual: 策略声明里 `Spec.LocalStopLoss: true` |
-| `s.ExgTakeProfit = false`（或 `ExgTakeProfit: false`） | manual: 策略声明里 `Spec.LocalTakeProfit: true` |
+| `s.ExgStopLoss = false`（或任务字面量里的 `ExgStopLoss: false`） | 当它是策略字面量某个回调的顶层语句时，删除该语句并在 `Spec` 加 `LocalStopLoss: true`（之后字面量内任何位置再写 `false` 都是多余的，一并删除）；写入是有条件的或在字面量之外的辅助函数里时保持 manual |
+| `s.ExgTakeProfit = false`（或 `ExgTakeProfit: false`） | 同上，对应 `Spec.LocalTakeProfit: true` |
 | `s.ExgStopLoss = true` / `s.ExgTakeProfit = true` / `s.CloseLong = true` / `s.CloseShort = true`（或 job 字面量里的同名项） | 删除（本来就是默认值） |
 | `s.CloseLong = false` / `s.CloseShort = false` | manual: 不能再按 job 关闭平仓，改为在调用 `Exit` 前自行判断 |
 | `s.LongSLPrice = p` / `s.ShortSLPrice = p` | manual: 每个 job 的绝对默认止损价没有对应物；用 `Spec.StopLoss`（入场价比例）或给每次 `Enter` 传 `strat.StopLoss(p)` |
@@ -186,6 +186,7 @@ SDK 拆分过程中搬走或消失的包级标识符。`tool migrate-strategy` �
 | `btime.SessionNewYork`、`SessionLondon`、`SessionAsia`、`SessionUSCash`、`SessionCME`、`SessionUTC0`、`KillzoneAsia`、`KillzoneLondon`、`KillzoneNewYork`、`KillzoneLondonExit` | manual: `calendar.NamedSession("NewYork")` 返回 `(window, ok)`，或用上面的锚点分钟调用 `calendar.InUTCWindow(ms, startMin, endMin)` |
 | `biz.ProcessJobOrders(s)` | `orders.ProcessJobOrders(s)`（`github.com/banbox/banbot/biz/orders`；属引擎 API，不在[稳定 import 集合](./strat_custom.md#sdk_imports)内，每处使用同时以 `outside-stable-set` 报告） |
 | `entry.RunCmd()`（`main.go`） | `cli.RunCmd()`（`github.com/banbox/banbot/cli`） |
+| v0.9 因子引擎的 `factor.<Name>` / `statistics.<Name>` / `runner.<Name>` | `factor.X` 变为 `fcore.X`（`factor/core`），`statistics.X` 变为 `fstat.X`（`factor/stat`），`runner` 里的配对与篮子构建器（`RegisterPairs`、`PairsSpec`、`Pair`、`PairFilterContext`、`RegisterBaskets` 等）变为 `fstatarb.X`（`factor/strategies/statarb`），其 `Register*` 调用的第一个参数补 `runner.Default()`；不在新包里的符号为 manual |
 | `utils.<Name>`，该符号属于已拆散的 `utils` 包且只有一个新归属 | `colls`、`stats`、`corr`、`fsx`、`textx`、`sysx`、`banio`、`cliui`、`mail`、`sched` 中的 `<pkg>.<Name>`（位于 `pkg/` 与 `notify/` 下；同名同签名；这些包不在稳定 import 集合内，每处使用同时以 `outside-stable-set` 报告） |
 | `utils.<Name>`，其他符号 | manual: 没有一一对应的替代（`ReadXlsx`、邮件与网络锁辅助、`Dec*Ratio*` 等已删除或重写） |
 | `exg.<Name>`（进程级交易所 `exg.Default`） | manual: 用 `s.Ins` 与 `s.Facts().Rules()` 取市场信息（最小价位、手数、精度）；策略无法访问交易所 |
@@ -201,7 +202,7 @@ SDK 拆分过程中搬走或消失的包级标识符。`tool migrate-strategy` �
 | `orm.GetExSymbol` / `orm.GetSymbolByID` / `orm.GetExSymbolCur`（不在持有 Job 的函数内） | manual: 订阅其他品种时，把查找及由它构造的 `strat.DataSub{Ins: x, ...}` 字面量换成 `OnDataSubs` 里的 `s.Feeds().Ref(symbol, tf, warmup)`；Job 自身的品种是 `s.Ins`；运行时品种目录（`Catalog.Lookup`、`Catalog.BySID`）属引擎侧，从稳定集合取不到；品种类型为 `*orm.Instrument` |
 | `strat.DataSub{ExSymbol: x}`（也包括 <code v-pre>[]*strat.DataSub{{ExSymbol: x}}</code> 的元素） | `strat.DataSub{Ins: x}`（`x` 为 `*orm.Instrument`） |
 | `config.GetStakeAmount` / `config.GetAccLeverage` | manual: 用 `strat.Cost` / `strat.Notional` / `strat.Risk` 确定下单量，用 `strat.Leverage` 传杠杆 |
-| `s.GetStakeAmount()` / `s.Strat.GetStakeAmount(s)` | manual: 用 `strat.Cost` / `strat.Notional` / `strat.Risk` 确定下单量 |
+| `s.GetStakeAmount()` / `s.Strat.GetStakeAmount(s)` | manual（除非给出本次运行的 `stake_amount`）：`bot tool migrate-strategy --stake-amount N` 把每处调用替换为常量 `N` 并给出复核提示（旧方法返回的是配置里的下单额，是一次运行的常量）；不带该参数时：用 `strat.Cost` / `strat.Notional` / `strat.Risk` 确定下单量 |
 | `strat.GetJobs` / `strat.GetInfoJobs` / `strat.GetEnv` | manual: Job 注册表归运行时所有（`strat/engine.State`）；取其他品种的 K 线用 `s.Feeds().Env(symbol, tf)` |
 | `map[string]*strat.JobEnv`（`OnBatchInfos` 的 `jobs`） | 函数体只遍历值或取长度时改为 `map[int32]*strat.JobEnv`（给出复核提示）；读取了键时为 manual: 键是 sid，通过 `JobEnv` 取得品种 |
 | 行情环境（`*ta.BarEnv`）上的 `env.Data[k]`（`v, ok := env.Data[k]`、`env.Data[k] = v`、`delete(env.Data, k)`、单值读取） | `env.Data.Load(k)` / `env.Data.Store(k, v)` / `env.Data.Delete(k)`（`Data` 现为 `sync.Map`；单值读取变为 `func() any { v, _ := env.Data.Load(k); return v }()`） |

@@ -114,6 +114,10 @@ func (p *pass) enterOpts(lit *ast.CompositeLit) (opts []string, side string, ok 
 		v := vals[name]
 		switch {
 		case name == "Short":
+			if p.shortOverride != "" {
+				side = p.shortOverride
+				continue
+			}
 			b, isBool := boolIdent(v)
 			if !isBool {
 				side = p.sideVar(v)
@@ -135,9 +139,9 @@ func (p *pass) enterOpts(lit *ast.CompositeLit) (opts []string, side string, ok 
 		case name == "Rolled" || name == "SignalSid":
 			return nil, "", false, name + " is engine-owned: use s.Orders().RollEntry"
 		case name == "ActivationPrice":
-			activation = p.text(v)
+			activation = p.valueText(name, v)
 		case name == "CallbackPct":
-			callback = p.text(v)
+			callback = p.valueText(name, v)
 		case name == "TakeProfits":
 			lst, isList := v.(*ast.CompositeLit)
 			if !isList {
@@ -173,7 +177,7 @@ func (p *pass) enterOpts(lit *ast.CompositeLit) (opts []string, side string, ok 
 			if isZeroLit(v) {
 				continue
 			}
-			opts = append(opts, p.sel(enterSimple[name])+"("+p.text(v)+")")
+			opts = append(opts, p.sel(enterSimple[name])+"("+p.valueText(name, v)+")")
 		default:
 			return nil, "", false, "unknown EnterReq field " + name
 		}
@@ -285,7 +289,8 @@ func joinCall(recv, fn string, args ...string) string {
 func (p *pass) sideVar(expr ast.Expr) string {
 	stmt := p.hoistStmt()
 	if stmt == nil {
-		return ""
+		// not a plain statement: an immediately called function keeps the evaluation point of the old argument
+		return "func() " + p.sel("Side") + " {\nif " + p.text(expr) + " {\nreturn " + p.sel("Short") + "\n}\nreturn " + p.sel("Long") + "\n}()"
 	}
 	name := p.freshName("enterSide")
 	p.hoist = &hoist{stmt: stmt, name: name, text: name + " := " + p.sel("Long") + "\nif " + p.text(expr) + " {\n" + name + " = " + p.sel("Short") + "\n}\n"}
@@ -353,113 +358,4 @@ func (p *pass) enclosingBody() *ast.BlockStmt {
 		}
 	}
 	return nil
-}
-
-// enterVarCall rewrites the request-variable form
-//
-//	req := &strat.EnterReq{Tag: "x"}
-//	if cond { req.StopLossVal = d }
-//	_ = s.OpenOrder(req)
-//
-// into an option list that the field assignments append to:
-//
-//	opts := []strat.Opt{strat.Tag("x"), strat.Quiet()}
-//	if cond { opts = append(opts, strat.StopLossDist(d)) }
-//	_ = s.Enter(strat.Long, opts...)
-//
-// It only applies when the variable is declared once with an EnterReq literal, is passed to this one call, and is
-// otherwise only assigned simple fields (each field at most once, so the last-wins order of the old struct cannot
-// change the result). It reports whether the call was rewritten.
-func (p *pass) enterVarCall(call *ast.CallExpr, job ast.Expr) bool {
-	arg, ok := call.Args[0].(*ast.Ident)
-	body := p.enclosingBody()
-	if !ok || body == nil {
-		return false
-	}
-	name := arg.Name
-	var decl *ast.AssignStmt
-	var lit *ast.CompositeLit
-	var sets []*ast.AssignStmt
-	seen := map[string]bool{}
-	calls := 0
-	okAll := true
-	ast.Inspect(body, func(n ast.Node) bool {
-		if !okAll {
-			return false
-		}
-		switch x := n.(type) {
-		case *ast.AssignStmt:
-			if len(x.Lhs) == 1 && len(x.Rhs) == 1 {
-				if id, isID := x.Lhs[0].(*ast.Ident); isID && id.Name == name {
-					u, isU := x.Rhs[0].(*ast.UnaryExpr)
-					var l *ast.CompositeLit
-					if isU && u.Op == token.AND {
-						l, _ = u.X.(*ast.CompositeLit)
-					}
-					if x.Tok != token.DEFINE || decl != nil || l == nil || !p.isLit(l, "EnterReq") {
-						okAll = false
-						return false
-					}
-					decl, lit = x, l
-					return false
-				}
-				if sel, isSel := x.Lhs[0].(*ast.SelectorExpr); isSel {
-					if id, isID := sel.X.(*ast.Ident); isID && id.Name == name {
-						if x.Tok != token.ASSIGN || enterSimple[sel.Sel.Name] == "" || seen[sel.Sel.Name] {
-							okAll = false
-							return false
-						}
-						seen[sel.Sel.Name] = true
-						sets = append(sets, x)
-						ast.Inspect(x.Rhs[0], func(m ast.Node) bool {
-							if id2, isID2 := m.(*ast.Ident); isID2 && id2.Name == name {
-								okAll = false
-							}
-							return okAll
-						})
-						return false
-					}
-				}
-			}
-		case *ast.CallExpr:
-			if x == call {
-				calls++
-				return false
-			}
-		case *ast.Ident:
-			if x.Name == name {
-				okAll = false // any other use of the request
-			}
-		}
-		return true
-	})
-	if !okAll || decl == nil || calls != 1 || decl.Pos() > call.Pos() {
-		return false
-	}
-	for _, f := range lit.Elts {
-		if kv, isKV := f.(*ast.KeyValueExpr); isKV {
-			if id, isID := kv.Key.(*ast.Ident); isID && seen[id.Name] {
-				return false // the literal and a later assignment set the same field
-			}
-		}
-	}
-	p.hoist = nil
-	opts, side, ok, _ := p.enterOpts(lit)
-	if !ok || p.hoist != nil {
-		p.hoist = nil
-		return false
-	}
-	optsVar := p.freshName("enterOpts")
-	p.hoist = nil
-	for _, set := range sets {
-		sel := set.Lhs[0].(*ast.SelectorExpr)
-		if !p.replace(RuleEnterLiteral, set.Pos(), set.End(),
-			optsVar+" = append("+optsVar+", "+p.sel(enterSimple[sel.Sel.Name])+"("+p.text(set.Rhs[0])+"))") {
-			return false
-		}
-	}
-	if !p.replace(RuleEnterLiteral, decl.Pos(), decl.End(), optsVar+" := []"+p.sel("Opt")+"{"+strings.Join(opts, ", ")+"}") {
-		return false
-	}
-	return p.replace(RuleEnterLiteral, call.Pos(), call.End(), joinCall(p.text(job), "Enter", side, optsVar+"..."))
 }

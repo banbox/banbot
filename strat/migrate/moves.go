@@ -96,7 +96,24 @@ var manualJobMethods = map[string]string{
 
 // manualJobMethodSuggest is the replacement offered with a removed StratJob method (`s` is the job).
 var manualJobMethodSuggest = map[string]string{
-	"GetStakeAmount": "s.Wallet().Equity() (it already falls back to the configured capital before a wallet exists), or strat.Cost(rate) on Enter for a share of equity",
+	"GetStakeAmount": "re-run with --stake-amount N (the run's stake_amount) to get the constant, or size the order with strat.Cost(rate) / strat.Notional(quote) on Enter; s.Wallet().Equity() is the account equity, not the stake",
+}
+
+// stakeAmount replaces a GetStakeAmount call by the stake_amount given to the migration (Options.StakeAmount).
+// The old method returned the configured stake: a constant of the run, which is what the literal is.
+func (p *pass) stakeAmount(call *ast.CallExpr, method string) bool {
+	if method != "GetStakeAmount" || p.opts.StakeAmount <= 0 {
+		return false
+	}
+	text := strconv.FormatFloat(p.opts.StakeAmount, 'f', -1, 64)
+	if !strings.ContainsAny(text, ".eE") {
+		text += ".0"
+	}
+	if !p.replace(RulePackageMoves, call.Pos(), call.End(), text+" /* config stake_amount (old GetStakeAmount) */") {
+		return false
+	}
+	p.note(RulePackageMoves, call.Pos(), "GetStakeAmount -> the stake_amount given with --stake-amount: a constant of the run; edit it when the strategy is run with another stake")
+	return true
 }
 
 // pkgOf resolves an identifier to the import path it names, or "".
@@ -172,6 +189,8 @@ func (p *pass) packageSelector(x *ast.SelectorExpr, parent ast.Node, stack []ast
 				return true
 			}
 		}
+	case factorPath, statisticsPath, runnerPath:
+		return p.factorSelector(x, parent, pkg, name)
 	case entryPath:
 		if name == "RunCmd" {
 			p.moveTo(x, "cli", cliPath, entryPath)
@@ -205,6 +224,13 @@ func (p *pass) packageSelector(x *ast.SelectorExpr, parent ast.Node, stack []ast
 			return true
 		}
 	case stratPath:
+		if kitTypes[name] {
+			kit, key := p.pkg(kitPath)
+			if p.replace(RuleKitFuncs, x.X.Pos(), x.X.End(), kit) {
+				p.need(key)
+			}
+			return true
+		}
 		if name == "StratMake" {
 			if !p.isStratMakeAssign(parent, stack) {
 				p.skip(RuleManualSite, x.Pos(), "strat.StratMake is gone: register with strat.RegisterStrategy(name, factory)")
@@ -218,6 +244,9 @@ func (p *pass) packageSelector(x *ast.SelectorExpr, parent ast.Node, stack []ast
 	}
 	return false
 }
+
+// kitTypes are the option and result types of the kit helpers that used to be declared in package strat.
+var kitTypes = map[string]bool{"OpeningRangeOptions": true, "OpeningRangeSnapshot": true}
 
 // enclosingJob is the name of the nearest enclosing function parameter of type *strat.StratJob, or "".
 func (p *pass) enclosingJob() string {
@@ -316,8 +345,10 @@ func id(e ast.Expr) string {
 
 // moveTo replaces the package qualifier of x with the new package name and queues its import.
 func (p *pass) moveTo(x *ast.SelectorExpr, name, newPath, oldPath string) {
-	if p.replace(RulePackageMoves, x.X.Pos(), x.X.End(), name) {
-		p.need(newPath)
+	local, key := p.pkg(newPath)
+	_ = name // the package name is the last element of newPath
+	if p.replace(RulePackageMoves, x.X.Pos(), x.X.End(), local) {
+		p.need(key)
 		p.drops[oldPath] = true
 	}
 }
@@ -353,13 +384,17 @@ return ins, nil
 		return
 	}
 	if p.pkgOf(sel.X) == btimePath && sel.Sel.Name == "MinutesOfDayUTC" && len(x.Args) == 1 {
-		if p.replace(RulePackageMoves, x.Pos(), x.End(), "calendar.MinutesIntoSession("+p.text(x.Args[0])+", 0)") {
-			p.need(calendarPath)
+		cal, key := p.pkg(calendarPath)
+		if p.replace(RulePackageMoves, x.Pos(), x.End(), cal+".MinutesIntoSession("+p.text(x.Args[0])+", 0)") {
+			p.need(key)
 			p.drops[btimePath] = true
 		}
 		return
 	}
 	if p.isJob(sel.X) {
+		if p.stakeAmount(x, sel.Sel.Name) {
+			return
+		}
 		if why := manualJobMethods[sel.Sel.Name]; why != "" {
 			p.skip(RuleManualSite, x.Pos(), sel.Sel.Name+": "+why, manualJobMethodSuggest[sel.Sel.Name])
 		}
@@ -367,6 +402,9 @@ return ins, nil
 	}
 	// s.Strat.GetStakeAmount(s)
 	if inner, ok := sel.X.(*ast.SelectorExpr); ok && inner.Sel.Name == "Strat" && p.isJob(inner.X) {
+		if p.stakeAmount(x, sel.Sel.Name) {
+			return
+		}
 		if why := manualJobMethods[sel.Sel.Name]; why != "" {
 			p.skip(RuleManualSite, x.Pos(), sel.Sel.Name+": "+why, manualJobMethodSuggest[sel.Sel.Name])
 		}

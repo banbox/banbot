@@ -25,6 +25,7 @@ const (
 	RuleSide           = "side-typed-queries"
 	RuleJobFields      = "job-fields"
 	RuleJobFlagWrites  = "job-flag-writes"
+	RuleFactorMoves    = "factor-moves"
 	RuleBatchFlags     = "batch-flags"
 	RuleOnStratExit    = "on-strat-exit"
 	RuleOnPairInfos    = "on-pair-infos"
@@ -545,20 +546,106 @@ func (p *pass) appendElem(rule string, lit *ast.CompositeLit, elem string) bool 
 
 func (p *pass) onCheckExit(kv *ast.KeyValueExpr) {
 	fn, ok := kv.Value.(*ast.FuncLit)
-	if !ok || fn.Type.Results == nil || len(fn.Type.Results.List) != 1 {
+	if !ok || !p.returnsExitReq(fn.Type) {
 		return
 	}
-	star, ok := fn.Type.Results.List[0].Type.(*ast.StarExpr)
-	if !ok || !p.isStrat(star.X, "ExitReq") {
+	c := &exitConv{p: p, decls: map[string]*ast.FuncDecl{}, called: map[string]int{}, done: map[*ast.BlockStmt]bool{}}
+	for _, d := range p.file.Decls {
+		if fd, isFn := d.(*ast.FuncDecl); isFn && fd.Recv == nil && fd.Body != nil && p.returnsExitReq(fd.Type) {
+			c.decls[fd.Name.Name] = fd
+		}
+	}
+	if !c.body(fn.Body, true) {
 		return
 	}
-	type site struct {
-		from, to token.Pos
-		text     string
+	// the package-level helpers the handler returns the result of are converted with it, provided nothing else
+	// uses them (a use elsewhere expects the *ExitReq)
+	for i := 0; i < len(c.queue); i++ {
+		fd := c.queue[i]
+		if !c.body(fd.Body, false) {
+			return
+		}
+		res := fd.Type.Results.List[0].Type
+		c.sites = append(c.sites, exitSite{res.Pos(), res.End(), "[]" + p.sel("Opt")})
 	}
-	var sites []site
-	okAll := true
-	ast.Inspect(fn.Body, func(n ast.Node) bool {
+	for _, fd := range c.queue {
+		uses := 0
+		ast.Inspect(p.file, func(n ast.Node) bool {
+			if id, isID := n.(*ast.Ident); isID && id.Name == fd.Name.Name && id != fd.Name {
+				uses++
+			}
+			return true
+		})
+		if uses != c.called[fd.Name.Name] {
+			p.skip(RuleCheckExit, fd.Pos(), fd.Name.Name+" returns an ExitReq to OnCheckExit but is also used elsewhere: change its callers by hand")
+			return
+		}
+	}
+	for _, cl := range c.lits {
+		if p.convertedExit == nil {
+			p.convertedExit = map[*ast.FuncLit]bool{}
+		}
+		p.convertedExit[cl] = true
+	}
+	for _, s := range c.sites {
+		p.replace(RuleCheckExit, s.from, s.to, s.text)
+	}
+	res := fn.Type.Results.List[0].Type
+	p.replace(RuleCheckExit, res.Pos(), res.End(), "[]"+p.sel("Opt"))
+}
+
+type exitSite struct {
+	from, to token.Pos
+	text     string
+}
+
+// exitConv collects the rewrites of an OnCheckExit handler: its returns, the local closures `name := func(...)
+// *strat.ExitReq` declared directly in a converted body, and the package-level functions it returns the result of.
+type exitConv struct {
+	p      *pass
+	decls  map[string]*ast.FuncDecl
+	called map[string]int
+	done   map[*ast.BlockStmt]bool
+	queue  []*ast.FuncDecl
+	lits   []*ast.FuncLit
+	sites  []exitSite
+}
+
+// body converts the returns of one function body and of the closures declared in it.
+func (c *exitConv) body(body *ast.BlockStmt, handler bool) bool {
+	if c.done[body] {
+		return true
+	}
+	c.done[body] = true
+	closures := map[string]bool{}
+	for _, st := range body.List {
+		as, isAs := st.(*ast.AssignStmt)
+		if !isAs || as.Tok != token.DEFINE || len(as.Lhs) != 1 || len(as.Rhs) != 1 {
+			continue
+		}
+		id, isID := as.Lhs[0].(*ast.Ident)
+		cl, isFn := as.Rhs[0].(*ast.FuncLit)
+		if !isID || !isFn || !c.p.returnsExitReq(cl.Type) {
+			continue
+		}
+		if !c.body(cl.Body, false) {
+			return false
+		}
+		closures[id.Name] = true
+		c.lits = append(c.lits, cl)
+		t := cl.Type.Results.List[0].Type
+		c.sites = append(c.sites, exitSite{t.Pos(), t.End(), "[]" + c.p.sel("Opt")})
+	}
+	return c.returns(body, closures)
+}
+
+// returns converts the return statements of a body (not of the function literals nested in it): nil stays, an
+// &ExitReq literal becomes a []strat.Opt literal, a call of a converted closure or package function stays.
+// Anything else is reported and fails the conversion.
+func (c *exitConv) returns(body *ast.BlockStmt, closures map[string]bool) (okAll bool) {
+	p := c.p
+	okAll = true
+	ast.Inspect(body, func(n ast.Node) bool {
 		switch x := n.(type) {
 		case *ast.FuncLit:
 			return false
@@ -569,6 +656,24 @@ func (p *pass) onCheckExit(kv *ast.KeyValueExpr) {
 			}
 			if id, isID := x.Results[0].(*ast.Ident); isID && id.Name == "nil" {
 				return false
+			}
+			if call, isCall := x.Results[0].(*ast.CallExpr); isCall {
+				if id, isID := call.Fun.(*ast.Ident); isID {
+					if closures[id.Name] {
+						return false
+					}
+					if fd := c.decls[id.Name]; fd != nil {
+						c.called[id.Name]++
+						queued := false
+						for _, q := range c.queue {
+							queued = queued || q == fd
+						}
+						if !queued {
+							c.queue = append(c.queue, fd)
+						}
+						return false
+					}
+				}
 			}
 			u, isU := x.Results[0].(*ast.UnaryExpr)
 			var lit *ast.CompositeLit
@@ -586,17 +691,20 @@ func (p *pass) onCheckExit(kv *ast.KeyValueExpr) {
 				p.skip(RuleCheckExit, x.Pos(), why)
 				return false
 			}
-			sites = append(sites, site{u.Pos(), u.End(), "[]" + p.sel("Opt") + "{" + strings.Join(opts, ", ") + "}"})
+			c.sites = append(c.sites, exitSite{u.Pos(), u.End(), "[]" + p.sel("Opt") + "{" + strings.Join(opts, ", ") + "}"})
 		}
 		return true
 	})
-	if !okAll {
-		return
+	return okAll
+}
+
+// returnsExitReq reports a function type whose only result is *strat.ExitReq.
+func (p *pass) returnsExitReq(ft *ast.FuncType) bool {
+	if ft.Results == nil || len(ft.Results.List) != 1 {
+		return false
 	}
-	for _, s := range sites {
-		p.replace(RuleCheckExit, s.from, s.to, s.text)
-	}
-	p.replace(RuleCheckExit, star.Pos(), star.End(), "[]"+p.sel("Opt"))
+	star, ok := ft.Results.List[0].Type.(*ast.StarExpr)
+	return ok && p.isStrat(star.X, "ExitReq")
 }
 
 // eventParam makes the event of a `func(s *strat.StratJob, ..., ev strat.DataEvent)` callback or helper a

@@ -81,12 +81,24 @@ type pass struct {
 	// rewritten needs before its statement
 	idents map[string]bool
 	hoist  *hoist
+	// shortOverride / valueTexts replace the side and the field values of the EnterReq literal being converted
+	// (request variables whose fields are read later keep a local mirror of the field)
+	shortOverride string
+	valueTexts    map[string]string
+	enterVarDone  map[*ast.AssignStmt]bool
+	enterVarWhy   string
+	opts          Options
+	localNames    map[string]bool
+	flagsAdded    map[*ast.CompositeLit]map[string]bool
+	enteredHelper string
 
 	edits   []edit
 	applied []Item
 	skipped []Item
 	review  []Item
-	imports map[string]bool // import paths the edits need
+	// convertedExit are the local `*ExitReq` closures rewritten together with their OnCheckExit handler
+	convertedExit map[*ast.FuncLit]bool
+	imports       map[string]bool // import paths the edits need
 }
 
 func (p *pass) line(pos token.Pos) int { return p.fset.Position(pos).Line }
@@ -162,11 +174,21 @@ func (p *pass) scan() bool {
 				return true
 			}
 		}
-		return false
+		return p.factorImported()
 	}
 	p.scanJobs()
 	p.scanEnvs()
 	return true
+}
+
+// factorImported reports whether the file imports a package of the v0.9 factor API.
+func (p *pass) factorImported() bool {
+	for _, path := range p.imps {
+		if path == factorPath || path == statisticsPath {
+			return true
+		}
+	}
+	return false
 }
 
 // scanJobs finds the identifiers that hold jobs, and the ones that hold collections of them.
@@ -363,13 +385,13 @@ func (p *pass) run() {
 }
 
 // migratePass rewrites src once.
-func migratePass(name string, src []byte) (out []byte, p *pass, err error) {
+func migratePass(name string, src []byte, opts Options) (out []byte, p *pass, err error) {
 	fset := token.NewFileSet()
 	file, err := parser.ParseFile(fset, name, src, parser.ParseComments)
 	if err != nil {
 		return nil, nil, err
 	}
-	p = &pass{fset: fset, src: src, file: file, imports: map[string]bool{}, drops: map[string]bool{}}
+	p = &pass{fset: fset, src: src, file: file, imports: map[string]bool{}, drops: map[string]bool{}, opts: opts}
 	if !p.scan() {
 		return src, p, nil
 	}
@@ -406,13 +428,25 @@ func (l *sites) add(items []Item, source int) {
 // MigrateSource migrates one file. The result is gofmt-formatted when it changed; unchanged sources come back
 // byte for byte. The lines of the items are those of the original file (Line) and of the returned source (NewLine).
 func MigrateSource(name string, src []byte) ([]byte, *FileResult, error) {
+	return MigrateSourceWith(name, src, Options{})
+}
+
+// Options are the values the migration cannot read from the source.
+type Options struct {
+	// StakeAmount is the stake_amount of the run configuration. With it set, the removed GetStakeAmount calls
+	// become this constant (old GetStakeAmount returned the configured stake); without it they stay manual sites.
+	StakeAmount float64
+}
+
+// MigrateSourceWith is MigrateSource with the run-specific Options.
+func MigrateSourceWith(name string, src []byte, opts Options) ([]byte, *FileResult, error) {
 	res := &FileResult{Path: name, Applied: []Item{}, Skipped: []Item{}, Review: []Item{}}
 	trace := &tracker{sources: [][]byte{src}}
 	var applied, skipped, review sites
 	cur := src
 	needs, drops := map[string]bool{}, map[string]bool{}
 	for range maxPasses {
-		next, p, err := migratePass(name, cur)
+		next, p, err := migratePass(name, cur, opts)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -450,7 +484,7 @@ func MigrateSource(name string, src []byte) ([]byte, *FileResult, error) {
 		// Skipped sites of the last pass refer to the source before the imports were fixed; re-run once on the
 		// migrated file to be exact.
 		if res.Changed {
-			if _, p, perr := migratePass(name, out); perr == nil {
+			if _, p, perr := migratePass(name, out, opts); perr == nil {
 				skipped = sites{}
 				skipped.add(p.skipped, len(trace.stages))
 			}

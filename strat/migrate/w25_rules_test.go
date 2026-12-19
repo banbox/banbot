@@ -338,8 +338,8 @@ func f(s *strat.StratJob, sl, tp float64) {
 
 func g(s *strat.StratJob, sl float64) {
 	req := &strat.EnterReq{Tag: "x"}
-	req.StopLossVal = sl
-	req.StopLossVal = sl * 2
+	req.Amount = sl
+	req.LegalCost = sl * 2
 	_ = s.OpenOrder(req)
 }
 `)
@@ -350,9 +350,9 @@ func g(s *strat.StratJob, sl float64) {
 			t.Errorf("missing %q in\n%s", want, text)
 		}
 	}
-	// g assigns one field twice: left alone and reported
-	if !strings.Contains(text, "req.StopLossVal = sl * 2") || len(res.Skipped) != 1 {
-		t.Errorf("a field assigned twice stays manual:\n%s\n%+v", text, res.Skipped)
+	// g sets two fields of one sizing group: left alone and reported
+	if !strings.Contains(text, "req.LegalCost = sl * 2") || len(res.Skipped) != 1 {
+		t.Errorf("two fields of one sizing group stay manual:\n%s\n%+v", text, res.Skipped)
 	}
 }
 

@@ -32,7 +32,7 @@ var sideOld = map[string]bool{"GetOrders": true, "GetOrderNum": true, "PositionA
 var sideNew = map[string]bool{"List": true, "Count": true, "AvgPrice": true, "SetStopLoss": true, "SetTakeProfit": true}
 
 var kitFuncs = map[string]bool{
-	"OpeningRange": true, "SessionRange": true, "PrevDayOHLC": true, "PrevNDaysStats": true, "DualThrustBands": true,
+	"OpeningRange": true, "OpeningRangeWithOpts": true, "SessionRange": true, "PrevDayOHLC": true, "PrevNDaysStats": true, "DualThrustBands": true,
 	"RBreakerLevels": true, "RBreakerLevelsBy": true, "MinutesSinceOpen": true, "MinutesToClose": true,
 }
 
@@ -81,6 +81,38 @@ var exSymbolMoved = map[string]string{
 }
 
 func (p *pass) need(path string) { p.imports[path] = true }
+
+// pkg queues the import of path and returns the name the code must use for it: the package name, or an alias
+// (`<name>pkg`) when the file declares a local variable, parameter or constant of that name that would shadow it.
+// An alias is carried in the import key as "alias path".
+func (p *pass) pkg(path string) (name, key string) {
+	base := pathBase(path)
+	if p.shadowed(base) {
+		return base + "pkg", base + "pkg " + path
+	}
+	return base, path
+}
+
+func pathBase(path string) string {
+	if i := strings.LastIndex(path, "/"); i >= 0 {
+		return path[i+1:]
+	}
+	return path
+}
+
+// shadowed reports whether a local declaration in the file is named name.
+func (p *pass) shadowed(name string) bool {
+	if p.localNames == nil {
+		p.localNames = map[string]bool{}
+		ast.Inspect(p.file, func(n ast.Node) bool {
+			if id, ok := n.(*ast.Ident); ok && id.Obj != nil && id.Obj.Decl != nil && id.Obj.Kind != ast.Pkg {
+				p.localNames[id.Name] = true
+			}
+			return true
+		})
+	}
+	return p.localNames[name]
+}
 
 // orderCall matches `J.<old>(…)` or `J.Orders().<new>(…)` and returns the job expression.
 func (p *pass) orderCall(sel *ast.SelectorExpr, old, now string) (ast.Expr, bool) {
@@ -143,10 +175,15 @@ func (p *pass) callExpr(x *ast.CallExpr) {
 			p.hoist = nil
 			return
 		}
+		p.enterVarWhy = ""
 		if p.enterVarCall(x, job) {
 			return
 		}
-		p.skip(RuleEnterLiteral, x.Pos(), "the request is built dynamically: rebuild it as a []strat.Opt list")
+		why := "the request is built dynamically: rebuild it as a []strat.Opt list"
+		if p.enterVarWhy != "" {
+			why += " (" + p.enterVarWhy + ")"
+		}
+		p.skip(RuleEnterLiteral, x.Pos(), why)
 	}
 	if job, ok := p.orderCall(sel, "CloseOrders", "Close"); ok && len(x.Args) == 1 {
 		if lit := p.requestLit(x.Args[0], "ExitReq"); lit != nil {
@@ -176,16 +213,19 @@ func (p *pass) callExpr(x *ast.CallExpr) {
 		if strings.TrimSpace(args) != "" {
 			rest += ", " + args
 		}
-		if p.replace(RuleKitFuncs, x.Pos(), x.End(), "kit."+name+"("+rest+")") {
-			p.need(kitPath)
+		kit, key := p.pkg(kitPath)
+		if p.replace(RuleKitFuncs, x.Pos(), x.End(), kit+"."+name+"("+rest+")") {
+			p.need(key)
 		}
 	case engineMethods[name]:
-		if p.replace(RuleEngineMethods, sel.X.Pos(), sel.X.End(), "engine.Of("+recv+")") {
-			p.need(enginePath)
+		eng, key := p.pkg(enginePath)
+		if p.replace(RuleEngineMethods, sel.X.Pos(), sel.X.End(), eng+".Of("+recv+")") {
+			p.need(key)
 		}
 	case engineKernelMethods[name]:
-		if p.replace(RuleEngineMethods, sel.X.Pos(), sel.X.End(), "engine.Of("+recv+").Eng()") {
-			p.need(enginePath)
+		eng, key := p.pkg(enginePath)
+		if p.replace(RuleEngineMethods, sel.X.Pos(), sel.X.End(), eng+".Of("+recv+").Eng()") {
+			p.need(key)
 		}
 	case name == "BarHistory" && len(x.Args) == 0:
 		p.replace(RuleSDKHelpers, x.Pos(), x.End(), p.sel("Bars")+"("+recv+")")
@@ -260,8 +300,9 @@ func (p *pass) selectorExpr(x *ast.SelectorExpr, parent ast.Node, stack []ast.No
 	if id, ok := x.X.(*ast.Ident); ok && id.Name == p.names.strat {
 		switch {
 		case engineIdents[x.Sel.Name]:
-			if p.replace(RuleEngineTypes, x.Pos(), x.End(), "engine."+x.Sel.Name) {
-				p.need(enginePath)
+			eng, key := p.pkg(enginePath)
+			if p.replace(RuleEngineTypes, x.Pos(), x.End(), eng+"."+x.Sel.Name) {
+				p.need(key)
 			}
 		case x.Sel.Name == "RebalanceBatchWeights" || x.Sel.Name == "InverseVolWeights":
 			if call, isCall := parent.(*ast.CallExpr); isCall && call.Fun == ast.Expr(x) {
@@ -309,8 +350,15 @@ func (p *pass) selectorExpr(x *ast.SelectorExpr, parent ast.Node, stack []ast.No
 		p.replace(RuleJobFields, x.Pos(), x.End(), job+".NowMS()")
 	case "LastBarMS":
 		p.replace(RuleJobFields, x.Pos(), x.End(), job+".Env.TimeStop")
+	case "EnteredNum":
+		if p.isAssignTarget(x, parent) || !p.enteredNum(x) {
+			p.skip(RuleManualSite, x.Pos(), name+": "+manualJobFields[name], p.fieldSuggestion(name, x, parent))
+		}
 	default:
 		if why := manualJobFields[name]; why != "" {
+			if as, ok := parent.(*ast.AssignStmt); ok && localFlagFields[name] != "" && p.localFlag(name, as) {
+				return
+			}
 			if as, ok := parent.(*ast.AssignStmt); ok && len(as.Lhs) == 1 && len(as.Rhs) == 1 && as.Tok == token.ASSIGN {
 				if b, isBool := boolIdent(as.Rhs[0]); isBool && b && (name == "ExgStopLoss" || name == "ExgTakeProfit" || name == "CloseLong" || name == "CloseShort") {
 					return // the default value: the statement is deleted by assign()
@@ -351,7 +399,27 @@ func (p *pass) exSymbolField(x *ast.SelectorExpr, parent ast.Node) {
 		p.replace(RuleExSymbolMarket, x.Sel.Pos(), x.Sel.End(), "Kind")
 		return
 	}
+	if sel, isSel := x.X.(*ast.SelectorExpr); isSel && x.Sel.Name == "Market" && p.isJob(sel.X) && marketTypeTest(x, parent) {
+		// `e.MarketType == s.Symbol.Market`: the job's own market type is the environment's
+		p.replace(RuleExSymbolMarket, x.Pos(), x.End(), p.text(sel.X)+".Env.MarketType")
+		return
+	}
 	p.skip(RuleManualSite, x.Sel.Pos(), "ExSymbol."+x.Sel.Name+": "+why, exSymbolSuggest[x.Sel.Name])
+}
+
+// marketTypeTest reports `<expr>.MarketType ==/!= x` (either order): the comparison of a bar environment's market type
+// with the job symbol's.
+func marketTypeTest(x *ast.SelectorExpr, parent ast.Node) bool {
+	bin, ok := parent.(*ast.BinaryExpr)
+	if !ok || (bin.Op != token.EQL && bin.Op != token.NEQ) {
+		return false
+	}
+	other := bin.X
+	if other == ast.Expr(x) {
+		other = bin.Y
+	}
+	sel, isSel := other.(*ast.SelectorExpr)
+	return isSel && sel.Sel.Name == "MarketType"
 }
 
 // RuleExSymbolMarket is the rewrite of `ins.Market == "spot"` to `ins.Kind == "spot"` (Instrument.Kind is
@@ -423,9 +491,17 @@ func fixImports(name string, src []byte, needs, drops map[string]bool) ([]byte, 
 		have[strings.Trim(spec.Path.Value, `"`)] = spec
 	}
 	var add []string
-	for path := range needs {
+	for key := range needs {
+		alias, path := "", key
+		if i := strings.Index(key, " "); i >= 0 {
+			alias, path = key[:i], key[i+1:]
+		}
 		if have[path] == nil {
-			add = append(add, `"`+path+`"`)
+			if alias != "" {
+				add = append(add, alias+` "`+path+`"`)
+			} else {
+				add = append(add, `"`+path+`"`)
+			}
 		}
 	}
 	sort.Strings(add)

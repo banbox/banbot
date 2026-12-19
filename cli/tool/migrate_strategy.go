@@ -35,17 +35,22 @@ in the converted file.`,
 	}
 	var dryRun, diff bool
 	var out, btCompat string
+	var stakeAmount float64
 	var envFlag cmdkit.EnvFlag
 	envFlag.Bind(cmd.Flags())
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "report what would change without writing any file")
 	cmd.Flags().BoolVar(&diff, "diff", false, "print a unified diff of every file that changes (text output only; implies --dry-run unless --out is set)")
 	cmd.Flags().StringVarP(&out, "out", "o", "", "write the converted tree to this directory and leave the inputs untouched")
 	cmd.Flags().StringVar(&btCompat, "bt-compat", config.UpgradeCompatAuto, "bt_compat: v0.9 on old backtest configurations: auto, never or always (never = the current backtest defaults)")
+	cmd.Flags().Float64Var(&stakeAmount, "stake-amount", 0, "the run's stake_amount: GetStakeAmount calls in strategies become this constant (default 0: they stay manual sites)")
 	run := func(args []string, diffBuf *bytes.Buffer) (*MigrationReport, error) {
 		switch btCompat {
 		case config.UpgradeCompatAuto, config.UpgradeCompatNever, config.UpgradeCompatAlways:
 		default:
 			return nil, cmdkit.Fail("invalid_arguments", "--bt-compat must be auto, never or always.")
+		}
+		if stakeAmount < 0 {
+			return nil, cmdkit.Fail("invalid_arguments", "--stake-amount must not be negative.")
 		}
 		if out != "" {
 			for _, arg := range args {
@@ -56,7 +61,7 @@ in the converted file.`,
 				}
 			}
 		}
-		rep, err := RunMigration(args, MigrationOptions{Out: out, DryRun: dryRun || (diff && out == ""), BtCompat: btCompat, Env: envFlag.Env(), Diff: diffBuf})
+		rep, err := RunMigration(args, MigrationOptions{Out: out, DryRun: dryRun || (diff && out == ""), BtCompat: btCompat, StakeAmount: stakeAmount, Env: envFlag.Env(), Diff: diffBuf})
 		if err != nil {
 			return nil, cmdkit.Fail("invalid_arguments", fmt.Sprintf("Expected directories or .go/.yml files that exist (%v).", err))
 		}

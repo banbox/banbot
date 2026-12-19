@@ -28,6 +28,14 @@ func f(s *strat.StratJob) { _ = s.BarHistory() }
 import "github.com/banbox/banbot/strat"
 func f(s *strat.StratJob) { s.ExgStopLoss = true }
 `,
+	"factor-moves": `package p
+import (
+	"github.com/banbox/banbot/factor"
+	"github.com/banbox/banbot/factor/runner"
+)
+var _ = runner.RegisterFactor
+var _ *factor.Node
+`,
 	"stop-from-param": `package p
 import "github.com/banbox/banbot/strat"
 var _ = &strat.TradeStrat{Name: "x"}
