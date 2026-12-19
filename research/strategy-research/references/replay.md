@@ -123,6 +123,8 @@
 
 TS 结果的 `detail.json` 含 `orderNum`、`totProfitPct`、`showDrawDownPct`、`totFee`、`ulcerIndex`、`ulcerPerformanceIndex`、`ulcerSource`、`dailyEquity`。MCP `get_backtest_summary.data.detail` 返回同源报告。组合级使用 `daily_equity`，分组的 `daily_order_equity` 只做归因。UI 是从累计高水位的日净值回撤 RMS（百分点），UPI 是减去年化无风险收益后的 CAGR 除以 UI。引擎用 UTC 日末和起始净值，按 365.2425 天年化，Rf=0。UI=0 时 UPI 为 null，保留负值。爆仓后的零权益依引擎口径保留。定义与边界见 Banbot 源码中的 `doc/ulcer_metrics_sources.md`。
 
+`maxDrawDownPct` / `maxDrawDownIntrabarPct` 是真实最大回撤，用于风险评估；`showDrawDownPct` 是图表降采样点上的回撤，有意用于评估长期整体稳定性；两者用途不同、各自保留、互不替代。
+
 `bt_slippage_bps` 是 market/stop 单边不利滑点，`bt_net_cost` 是执行延迟秒数。在对应策略的 `run_policy` 项内设置 `refine_tf`。短跑从生效策略配置和实际成交使用的物理 bar 核对细化周期、缺档回退与同刻事件顺序。TS `orders.csv` 的 `exitFee` 已剥离单列的 `funding`，`totFee` = 手续费 + 有符号资金费。`bt_funding_apr: 0` 关闭近似费率，历史资金费仍可出现。成本压力应在同配置中改变一个成本因素，并比较实际费用和成交价格。
 
 按 [成交与交付核查](audit.md) 执行通用审计、前缀与滑点对照，再补充策略信号证据。

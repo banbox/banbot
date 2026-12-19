@@ -194,7 +194,7 @@
 
 - 输入：已平仓订单 `ReplayOrder`（品种/周期/方向/入场均价/成交量/入场费/利润/`e_create`/`e_update`/`x_update`）、初始资金、起止时间、时间步 `StepMS`（订单周期的基础周期 `ReplayBaseTF`：4h/8h→1h、3d→1d）、图表采样时刻 `PlotTimes`、取价回调 `ReplayPriceFunc`（基础周期 K 线收盘）、`AnnualDays`。
 - 模型：权益 = 初始资金 + 已平仓利润 + Σ 持仓订单 Profit。持仓 Profit 只在订单自身周期 bar 收盘刷新（入场后首次收盘前为 0），开仓费在余额与 Profit 各计一次。每步在首个事件后取样：`FirstSymbols`（单品种回测为该品种，多品种为空）之外的品种本步事件尚未处理（入场/出场不计、价格取上一根）。期末 = 初始资金 + 全部利润。
-- 指标复用引擎函数：日权益与 Ulcer 经 `metrics.DailyUlcer`，回撤 `stats.CalcDrawDown`（逐步 → `MaxDrawDownPct`，图表样本 → `ShowDrawDownPct`），Sharpe/Sortino 经 `CalcMeasuresByReal`。年化因子取 `ReplayParams.AnnualDays`（即 `detail.json` 的 `annualDays`）；0 表示 24x7 的 365，会话日历的运行必须传入自己的值（`TestReplayEquityAnnualisation`）。
+- 指标复用引擎函数：日权益与 Ulcer 经 `metrics.DailyUlcer`，回撤 `stats.CalcDrawDown`（逐步 → `MaxDrawDownPct`，图表样本 → `ShowDrawDownPct`；`maxDrawDownPct` / `maxDrawDownIntrabarPct` 是真实最大回撤，用于风险评估；`showDrawDownPct` 是图表降采样点上的回撤，有意用于评估长期整体稳定性；两者用途不同、各自保留、互不替代。），Sharpe/Sortino 经 `CalcMeasuresByReal`。年化因子取 `ReplayParams.AnnualDays`（即 `detail.json` 的 `annualDays`）；0 表示 24x7 的 365，会话日历的运行必须传入自己的值（`TestReplayEquityAnnualisation`）。
 - 重放权益 ≤ 0 返回 `NeedsRerun`：该回测的订单本身会变，不给指标（`TestReplayEquityNeedsRerun`）。
 - 精度：多品种池里哪个品种先处理不在订单账本中，`FirstSymbols` 为空时单步残差可达资金的约 0.3%。
 
@@ -1611,6 +1611,7 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 - `tfScoreMisses`（无低分品种时省略）列出最后一次加载中 K 线评分低于 `min_tf_score` 的品种：`policy`、`symbol`、`minTfScore`、`scores`（周期 → 评分，空表示没有存储 K 线）、`action`（`dropped` 无 Job，`kept_fixed_pool` 见 [04](04_strategy_runtime.md)）。
 - `distortionWarnings`（无警告为 `[]`）：`opt/distortion.go` 的 `DetectDistortions(DistortionInput)` 纯函数在 `BTResult.collect` 末尾汇总，每项 `{code, severity(high|medium|low), message, messageZh, detail, suggest?}`；`opt/report` 的 `Chart.Banner` 把它显示在 `assets.html` 顶部，`printBtResult` 的 `logDistortions` 用红/黄/青色打印；code 与阈值见 bandoc 回测指南“疑似失真警告”。
 - `rejectCounts`（无拒单为 `{}`）：`BTResult.RejectCounts` 按类型化原因码计数。原因码是封闭列表 `rule.RejectCodes()`（常量在 `market/rule/reject_codes.go`，`strat.Reject*`、`ledger.Reject*`、`rolls`/`orders` 的换月码都是它的别名；文档表由 `TestReportsDocListsEveryRejectCode` 对照）。来源按优先级：策略状态的计数器（`Enter` 预检、账本拒绝、Hub 丢弃），其次订单管理器的 `RejectCounts()`（键 `symbol code`，按 code 汇总），都没有时退化为历史订单的 `Info[Reject]`。文本报告对应 `Rejections` 行。
+- 回撤字段分工：`maxDrawDownPct` / `maxDrawDownIntrabarPct` 是真实最大回撤，用于风险评估；`showDrawDownPct` 是图表降采样点上的回撤，有意用于评估长期整体稳定性；两者用途不同、各自保留、互不替代。
 - bar 级盯市指标：`BackTest.FeedDataSeries` 在每根非预热 K 线喂入前调用 `BTResult.observeIntrabar`，`metrics.IntrabarEquity.Observe` 在 bar 结束时间前进时取一次 `equityNow`（含未平仓浮盈亏），流式累计 `UlcerAccumulator` 与峰谷（O(1) 内存），采样周期为所见 bar 周期的最小者；`Collect` 经 `collectIntrabar` 写入 `upiIntrabar/ulcerIntrabar/maxDrawDownIntrabarPct/equitySamplingTF/upiFloorApplied`（UPI 分母 `max(ulcer, 0.5)`，`stats.PerformanceFloored`），并写别名 `upiDaily/maxDrawDownDailyPct`。只新增字段，`ulcerPerformanceIndex/showDrawDownPct/maxDrawDownPct` 语义不变，compat 与默认都输出。回归 `opt/metrics/intrabar_test.go`。
 - 文件形状：`dumpDetail` 先 `normalizeDetailShape`，把 `fxUnavailable`、`rejectCounts`、各分组（含行的 `fxUnavailable`）、`drawDowns`、`entLabels`、`entDatasets`、`tfHits` 的 nil 变为空值；`liquidated*`、`fundShortage`、`ulcerSource`、行的 `market/asset/settle/profitShare` 按“出现时才有”省略。形状由 `opt/result_dims_test.go` 固定。
 
