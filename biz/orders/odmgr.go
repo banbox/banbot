@@ -50,6 +50,7 @@ type runtimeOrderConfig struct {
 	backtestNetCost      float64
 	LegacyIntrabar       bool
 	SlippageBps          float64
+	IntrabarAdverse      bool    // bt_intrabar_policy: adverse
 	gapBars              int     // bt_gap_bars (also arms the delist exit)
 	gapMinHours          float64 // bt_gap_min_hours
 	delistPenaltyBps     float64 // bt_delist_penalty_bps (071)
@@ -540,6 +541,7 @@ func MakeRuntimeOrderConfig(deps *biz.RuntimeDeps, account string) runtimeOrderC
 	}
 	result.LegacyIntrabar = cfg.LegacyIntrabar()
 	result.SlippageBps = cfg.BTSlippageBps
+	result.IntrabarAdverse = cfg.IntrabarAdverse()
 	result.gapBars = cfg.BTGapBars
 	result.gapMinHours = cfg.BTGapMinHours
 	result.delistPenaltyBps = cfg.BTDelistPenaltyBps

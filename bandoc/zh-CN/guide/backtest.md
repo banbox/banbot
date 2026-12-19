@@ -138,6 +138,8 @@ run_policy:
 | 追踪止损（`CallbackPct` / `ActivationPrice`） | 价格达到激活价后开始跟踪，从最优价回撤 `CallbackPct`% 触发退出；出场标签 `trailing_stop` |
 | OCO 组（`OCOGroup`） | 同账户、品种、策略、组名的待入场挂单中，同一根 K 线内按价格路径最早触发的一条成交，其余立即撤销，退出标签 `oco_cancel` |
 
+**bar 内顺序的歧义与 `bt_intrabar_policy`**：粗周期（5m 至 8h）bar 的合成路径按收盘颜色排序（阳线 O→L→H→C，阴线 O→H→L→C），而挂在 bar 之前的 Stop 入场、止盈、止损在决策时并不知道颜色，窄止损配宽止盈的突破策略因此会系统性偏乐观，撮合周期越粗越明显。`bt_intrabar_policy: adverse` 做悲观裁决：在 bar 内入场成交的订单，只要整根 bar 的范围触及其止损，就按止损出场（出场时刻紧随入场），且先于同一根 bar 的止盈；入场之前就已经形成的低点/高点也算在内。追踪止损同理：bar 内触及激活价且同 bar 达到止盈价时，按“激活价回撤 `CallbackPct`%”预先武装追踪止损（该 bar 触及则先于止盈成交；bar 已触及原有止损时不武装）。只有一个事件的 bar、已持仓订单、以及 `refine_tf` 细化后的 bar 不受影响。默认 `legacy`（现行路径）；`bt_compat: v0.9` 恒为 `legacy`。窄止损策略的粗周期结果应用 `refine_tf: 1m` 或 `adverse` 复核。
+
 字段含义和校验见[自定义策略](./strat_custom.md)。滑点只作用于市价类入场、止损止盈出场和强平；限价单不加滑点。
 
 ### 数据空洞与退市强平

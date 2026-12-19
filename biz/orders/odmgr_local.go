@@ -46,9 +46,12 @@ type SimBroker struct {
 	decisionClockMu  sync.RWMutex
 	decisionClocks   map[decisionClockKey]string
 	hasDecisionClock atomic.Bool
-	seenSeriesMu     sync.RWMutex
-	seenSeriesEndMS  map[observedSeriesKey]int64
-	signalLog        *BacktestSignalLog
+	// fullBarAfterEntry: while set, the protections of an order that entered in the bar are matched on the whole bar
+	// instead of what the synthetic path leaves after the entry (bt_intrabar_policy: adverse).
+	fullBarAfterEntry bool
+	seenSeriesMu      sync.RWMutex
+	seenSeriesEndMS   map[observedSeriesKey]int64
+	signalLog         *BacktestSignalLog
 	// sortedOpens caches the backtest order of the account's open orders, guarded by the open-order lock.
 	sortedOpens []*ormo.InOutOrder
 
@@ -364,6 +367,7 @@ func (o *SimBroker) peekProtectionMatch(od *ormo.InOutOrder, bar *orm.SeriesOHLC
 	if bar == nil || od == nil {
 		return sim.OHLCProtectionFill{}, false
 	}
+	o.adverseArmTrailing(od, bar)
 	sl := od.GetStopLoss()
 	_, rung, _ := od.NextTakeProfitRung()
 	var tpView *sim.OHLCProtection
@@ -404,6 +408,8 @@ type barActionItem struct {
 	ocoGroup      string
 	// afterRate: an actTrigger queued behind an entry fill only matches the part of the bar after that fill.
 	afterRate float64
+	// fullBar: the protections of an entry that filled in this bar are matched on the whole bar (adverse policy).
+	fullBar bool
 }
 
 type ocoKey struct{ symbol, strategy, group string }
@@ -585,6 +591,7 @@ func (o *SimBroker) runBarAction(act *barActionItem, orders []*ormo.InOutOrder, 
 	switch act.kind {
 	case actTrigger:
 		if od.ExitTag == "" && getPendingSub(od) == nil {
+			defer o.useFullBar(act.fullBar)()
 			return 0, nil, o.TryFillTriggers(od, bar, act.matchTf, act.afterRate)
 		}
 	case actOCO:
@@ -613,9 +620,12 @@ func (o *SimBroker) runPendingAction(act *barActionItem, evt *orm.DataSeries, ba
 		err = o.fillPendingEnterWithBar(od, act.price, act.fillMS, bar, act.fillBarRate)
 		if err == nil && evt != nil {
 			// 入场后可能立刻触发止损/止盈
+			act.fullBar = o.RuntimeCfg.IntrabarAdverse && !o.LegacyIntrabarEnabled()
+			restore := o.useFullBar(act.fullBar)
 			if follow = o.followProtection(act, od, bar, sorted); follow == nil {
 				err = o.TryFillTriggers(od, bar, act.matchTf, act.fillBarRate)
 			}
+			restore()
 		}
 	} else {
 		err = o.fillPendingExitWithBar(od, act.price, act.fillMS, bar, act.fillBarRate)
@@ -633,6 +643,7 @@ func (o *SimBroker) followProtection(act *barActionItem, od *ormo.InOutOrder, ba
 	if !sorted || bar == nil || od.Status >= ormo.InOutStatusFullExit || od.ExitTag != "" || getPendingSub(od) != nil {
 		return nil
 	}
+	o.adverseArmTrailing(od, bar)
 	tfSecs := float64(utils.TFToSecs(act.matchTf))
 	cur, start := bar, 0.0
 	after := 0.0
@@ -653,16 +664,21 @@ func (o *SimBroker) followProtection(act *barActionItem, od *ormo.InOutOrder, ba
 		return nil
 	}
 	fill := o.ohlcProfile().MatchProtection(cur, od.Short, ohlcProtectionView(sl), tpView, after, tfSecs, o.priceNow())
-	if !(fill.HitSL || fill.HitTP) || !fill.Ready {
-		return nil
-	}
 	rate := fill.Rate
 	if start > 0 {
 		rate = start + (1-start)*rate
 	}
+	if !fill.HitSL {
+		if adv, ok := o.adverseStopFill(od, sl, bar, tfSecs, act.fillBarRate); ok {
+			fill, rate = adv, adv.Rate
+		}
+	}
+	if !(fill.HitSL || fill.HitTP) || !fill.Ready {
+		return nil
+	}
 	return &barActionItem{
 		kind: actTrigger, origIdx: act.origIdx, od: od, matchTf: act.matchTf,
-		fillMS: fill.TimeMS, fillBarRate: rate, afterRate: act.fillBarRate,
+		fillMS: fill.TimeMS, fillBarRate: rate, afterRate: act.fillBarRate, fullBar: act.fullBar,
 	}
 }
 
@@ -700,6 +716,67 @@ func StopEntryTriggeredWith(isBuy bool, trigger, low, high float64, legacyIntrab
 
 func (o *SimBroker) CutSeriesFromRate(bar *orm.SeriesOHLCV, tfMSecs int64, rate float64) *orm.SeriesOHLCV {
 	return CutSeriesFromRateWithLegacy(bar, tfMSecs, rate, o.LegacyIntrabarEnabled())
+}
+
+// adverseStopFill is the bt_intrabar_policy: adverse rule for an order that entered in this bar: the entry's own
+// time inside the bar comes from the synthetic path, whose direction is the candle colour (the close), so the order
+// of the entry and the lows and highs of the bar is not known when the order was placed. The stop-loss is therefore
+// matched on the bar's whole range, as if the price went against the position right after the entry; a stop-loss that
+// the bar reaches wins over a take-profit of the same bar. rate is the path position of the entry; ok=false when the
+// whole bar does not reach the stop-loss (nothing changes then).
+func (o *SimBroker) adverseStopFill(od *ormo.InOutOrder, sl *ormo.TriggerState, bar *orm.SeriesOHLCV, tfSecs, rate float64) (sim.OHLCProtectionFill, bool) {
+	var none sim.OHLCProtectionFill
+	if !o.fullBarAfterEntry || sl == nil || bar == nil {
+		return none, false
+	}
+	profile := o.ohlcProfile()
+	fill := profile.MatchProtection(bar, od.Short, ohlcProtectionView(sl), nil, 0, tfSecs, o.priceNow())
+	if !fill.HitSL || !fill.Ready {
+		return none, false
+	}
+	fill.Rate = max(rate, fill.Rate)
+	fill.TimeMS = profile.ProtectionTime(bar, tfSecs, o.priceNow(), fill.Rate)
+	return fill, true
+}
+
+// adverseArmTrailing (bt_intrabar_policy: adverse) arms a trailing stop whose activation price the bar reaches: the
+// trailing stop normally starts only after the bar (UpdateByDataSeries), so a take-profit of the same bar is matched
+// as if no pullback could happen on the way to it, although the bar's range allows the price to reach the activation
+// price and fall back by the callback right away. The stop is armed at activation price x (1 - callback), the
+// worst consistent level; whether the bar reaches it is then matched like any stop-loss, which wins over the
+// take-profit of the same bar.
+func (o *SimBroker) adverseArmTrailing(od *ormo.InOutOrder, bar *orm.SeriesOHLCV) {
+	if !o.RuntimeCfg.IntrabarAdverse || o.LegacyIntrabarEnabled() || od == nil || bar == nil || od.Status < ormo.InOutStatusPartEnter ||
+		od.Status >= ormo.InOutStatusFullExit || od.GetInfoFloat64(ormo.OdInfoCallbackPct) <= 0 {
+		return
+	}
+	activePrice := od.GetInfoFloat64(ormo.OdInfoActivePrice)
+	if activePrice <= 0 || od.Short && bar.Low > activePrice || !od.Short && bar.High < activePrice {
+		return
+	}
+	// only the ambiguity between the trailing stop and a take-profit of this bar is resolved: the take-profit lies
+	// beyond the activation price and is reached, and the bar does not reach the stop-loss that is already armed.
+	var tpPrice float64
+	if _, rung, _ := od.NextTakeProfitRung(); rung != nil {
+		tpPrice = rung.Price
+	} else if tp := od.GetTakeProfit(); tp != nil {
+		tpPrice = tp.Price
+	}
+	if tpPrice <= 0 || od.Short && (bar.Low > tpPrice || tpPrice >= activePrice) || !od.Short && (bar.High < tpPrice || tpPrice <= activePrice) {
+		return
+	}
+	if sl := od.GetStopLoss(); sl != nil && sl.Price > 0 && (od.Short && bar.High >= sl.Price || !od.Short && bar.Low <= sl.Price) {
+		return
+	}
+	_ = od.UpdateTrailing(activePrice)
+}
+
+// useFullBar makes the protections of an entry that just filled be matched against the bar's whole range
+// (bt_intrabar_policy: adverse) until the returned function is called.
+func (o *SimBroker) useFullBar(on bool) func() {
+	prev := o.fullBarAfterEntry
+	o.fullBarAfterEntry = on
+	return func() { o.fullBarAfterEntry = prev }
 }
 
 func (o *SimBroker) withSimFillContext(od *ormo.InOutOrder, fillPrice float64, fillMS int64, bar *orm.SeriesOHLCV, fillBarRate float64, fn func()) {
@@ -1103,6 +1180,7 @@ func (o *SimBroker) TryFillTriggers(od *ormo.InOutOrder, bar *orm.SeriesOHLCV, t
 // triggerStep matches the protections once. done=false means a ladder rung filled and matching goes on with the
 // rest of the bar; otherwise err is the result of TryFillTriggers.
 func (o *SimBroker) triggerStep(od *ormo.InOutOrder, sc *triggerScan) (done bool, err *errs.Error) {
+	o.adverseArmTrailing(od, sc.origBar)
 	sl := od.GetStopLoss()
 	rungIdx, rung, cutFrac := od.NextTakeProfitRung()
 	var tp *ormo.TriggerState
@@ -1123,6 +1201,11 @@ func (o *SimBroker) triggerStep(od *ormo.InOutOrder, sc *triggerScan) (done bool
 	if fill.Ready && sc.curStartRate > 0 {
 		fill.Rate = sc.curStartRate + (1-sc.curStartRate)*fill.Rate
 		fill.TimeMS = profile.ProtectionTime(sc.origBar, sc.tfSecs, o.priceNow(), fill.Rate)
+	}
+	if !fill.HitSL {
+		if adv, ok := o.adverseStopFill(od, sl, sc.origBar, sc.tfSecs, sc.origProgressRate); ok {
+			fill = adv
+		}
 	}
 	if fill.Ready && od.Enter != nil && od.Enter.UpdateAt > fill.TimeMS {
 		// Entry times are truncated to seconds: a protection never fills before the entry it protects.

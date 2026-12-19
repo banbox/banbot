@@ -1005,6 +1005,17 @@
       "description": "The data hole must also exceed this many hours (default 48).",
       "minimum": 0
     },
+    "bt_intrabar_policy": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "How the order of events inside one coarse bar is decided when the bar alone does not tell it: legacy (default; the synthetic path follows the candle colour, which is only known at the close) or adverse (an order that enters inside the bar is stopped out whenever the whole bar reaches its stop-loss, before any take-profit of that bar; never applied under bt_compat).",
+      "enum": [
+        "legacy",
+        "adverse"
+      ]
+    },
     "bt_legacy_approx_funding": {
       "type": [
         "boolean",
