@@ -1072,6 +1072,13 @@
       ],
       "description": "Remove pairs of a fixed pool by the K-line score even when the policy has a single run timeframe, like v0.9.x (included in bt_compat)."
     },
+    "bt_liquidation_intrabar": {
+      "type": [
+        "boolean",
+        "null"
+      ],
+      "description": "Backtest: test the account for liquidation (equity below the maintenance margin, isolated positions below their own) on every bar, matching bar included, with each position valued at the bar's worst price (low for longs, high for shorts, all positions of the same bar time at once), not only at the close. Default false: closes only, so a wick that wipes out the account inside a coarse bar is missed. Not applied under bt_compat."
+    },
     "bt_net_cost": {
       "type": [
         "number",

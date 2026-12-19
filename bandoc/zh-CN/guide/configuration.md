@@ -800,6 +800,7 @@ accounts:
 | `open_vol_rate` | number | 1 | >= 0 | 未指定数量开单时，最大允许开单数量/平均蜡烛成交量的比值 |
 | `min_open_rate` | number | 0.5 | >= 0 | 余额不足单笔金额时，余额/单笔金额高于此比率允许开单 |
 | `bt_reserve_pending_margin` | bool |  |  | 回测：限价/触发入场单从下单起占用初始保证金与入场手续费，直到成交、撤销或过期；扣除其他在途入场单后自由资金不足时下单即拒（insufficient_funds_pending），与交易所对未成交委托冻结保证金一致。默认 false 不占用。bt_compat 下不生效 |
+| `bt_liquidation_intrabar` | bool |  |  | 回测：每根 bar（含撮合用的细周期 bar）都按不利价检测爆仓（权益低于维持保证金，逐仓持仓低于自身维持保证金），多头用最低价、空头用最高价，同一时刻的所有持仓同时取不利价，而不只看收盘价。默认 false 只看收盘价，粗周期 bar 内的影线爆仓会被漏掉。bt_compat 下不生效 |
 | `pending_entry_reserve` | bool |  |  | 已创建但未成交的入场单是否占用策略可见的可用余额（初始保证金与入场手续费），默认 false 不占用，仅已成交持仓扣减 |
 | `bt_net_cost` | number | 15 | >= 0 | 回测时下单延迟，可用于模拟滑点，单位：秒 |
 | `bt_compat` | string |  | `v0.9` | 旧引擎等价预设：v0.9 复现 v0.9.7 的回测，打开 bt_legacy_exit_price（v0.9.x 的出场价从不取整到 tick）、bt_legacy_open_equity（v0.9.x 的权益曲线重复扣除未平订单的入场费）、bt_legacy_stability（v0.9.x 稳定性分数的系数笔误）、bt_legacy_tf_score（v0.9.x 单一周期的固定品种池也按 K 线质量分数剔除品种）与 bt_legacy_date_groups（v0.9.x 报告的日期分组按入场时间）；显式设置的单项优先 |

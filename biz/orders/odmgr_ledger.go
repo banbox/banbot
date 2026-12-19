@@ -664,10 +664,19 @@ func (o *SimBroker) attribute(od *ormo.InOutOrder, li *account.LedgerInst, fundi
 // checkLiquidation applies the rule-driven liquidation test to the account: equity below the maintenance
 // margin of its margined positions. An account that cannot be valued is not liquidated (the ledger warns
 // once about what is missing).
-func (o *SimBroker) CheckLiquidation() *errs.Error {
+func (o *SimBroker) CheckLiquidation() *errs.Error { return o.CheckLiquidationAt(nil) }
+
+// CheckLiquidationAt is CheckLiquidation for the bar evt being matched: with bt_liquidation_intrabar the positions are
+// valued at the worst price of that bar.
+func (o *SimBroker) CheckLiquidationAt(evt *orm.DataSeries) *errs.Error {
 	w := o.Wallet
 	if w == nil || w.Ledger() == nil {
 		return nil
+	}
+	if o.RuntimeCfg.liqIntrabar && o.IsBacktest() && evt != nil {
+		if handled, err := o.checkLiquidationIntrabar(w.Ledger(), evt); handled {
+			return err
+		}
 	}
 	if err := o.liquidateIsolated(w.Ledger()); err != nil {
 		return err
@@ -684,7 +693,11 @@ func (o *SimBroker) CheckLiquidation() *errs.Error {
 // maintenance requirement (exit tag liquidation). The account goes on: the loss of such a position was limited to
 // its margin when it closed (AccountLedger.CapLoss).
 func (o *SimBroker) liquidateIsolated(l *account.AccountLedger) *errs.Error {
-	due := l.IsolatedDue()
+	return o.liquidateIsolatedSids(l, l.IsolatedDue())
+}
+
+// liquidateIsolatedSids closes the positions of the given isolated instruments (see liquidateIsolated).
+func (o *SimBroker) liquidateIsolatedSids(l *account.AccountLedger, due []*account.LedgerInst) *errs.Error {
 	if len(due) == 0 {
 		return nil
 	}
@@ -711,4 +724,52 @@ func (o *SimBroker) liquidateIsolated(l *account.AccountLedger) *errs.Error {
 	}
 	o.Logger().Warn("isolated margin liquidation", zap.String("account", o.Account), zap.Int("orders", len(hold)))
 	return nil
+}
+
+// checkLiquidationIntrabar is CheckLiquidation with the positions valued at the worst price of the bar being
+// matched (bt_liquidation_intrabar): the low of a net long, the high of a net short. The adverse prices of the
+// instruments already processed at the same bar time stay in force, so the positions of one bar time count at their
+// worst together. handled is false when the bar carries no usable range (the closes test runs instead).
+func (o *SimBroker) checkLiquidationIntrabar(l *account.AccountLedger, evt *orm.DataSeries) (handled bool, err *errs.Error) {
+	endMS := evt.EndMS
+	if endMS <= 0 {
+		endMS = evt.TimeMS
+	}
+	if o.liqSlotMS != endMS {
+		o.liqSlotMS, o.liqMarks = endMS, nil
+	}
+	if li := l.Insts[evt.Sid]; li != nil && !li.Cash {
+		high, hErr := evt.RawFloat("high")
+		low, lErr := evt.RawFloat("low")
+		if hErr == nil && lErr == nil && high > 0 && low > 0 {
+			if p := l.AdverseMark(li, high, low); p > 0 {
+				if o.liqMarks == nil {
+					o.liqMarks = make(map[*account.LedgerInst]float64)
+				}
+				o.liqMarks[li] = p
+			} else {
+				delete(o.liqMarks, li)
+			}
+		}
+	}
+	if len(o.liqMarks) == 0 {
+		return false, nil
+	}
+	// instruments that closed since their adverse price was taken no longer count
+	for li := range o.liqMarks {
+		if p := l.AdverseMark(li, 1, 1); p == 0 {
+			delete(o.liqMarks, li)
+		}
+	}
+	due, v, ok, isolated := l.LiquidationDueIntrabar(o.liqMarks)
+	if len(isolated) > 0 {
+		if err = o.liquidateIsolatedSids(l, isolated); err != nil {
+			return true, err
+		}
+	}
+	if !ok || !due {
+		return true, nil
+	}
+	return true, errs.NewMsg(core.ErrLiquidation, "account %s liquidation: equity %s < maintenance margin %s %s (intrabar)",
+		o.Account, v.Equity.StringFixed(4), v.MaintMargin.StringFixed(4), v.Base)
 }

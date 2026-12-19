@@ -116,7 +116,10 @@ type LedgerInst struct {
 	// moves (or appears) without the ledger being told, so Value reports it to the book (l.fallback).
 	fallback bool
 	markF    float64 // last mark handed to the book
-	markD    dnum.Dec
+	// advMark is the adverse intrabar price the liquidation test of the current bar values the position at
+	// (LiquidationDueIntrabar); 0 outside that test.
+	advMark float64
+	markD   dnum.Dec
 	// factor is the adjustment factor of the instrument's last fed bar (fed price = raw price x factor).
 	Factor float64
 	// funded holds the funding settlement times already scheduled.
@@ -411,6 +414,9 @@ func (l *AccountLedger) Mark(id string) (dnum.Dec, bool) {
 }
 
 func (l *AccountLedger) markOf(li *LedgerInst) float64 {
+	if li.advMark > 0 {
+		return li.advMark
+	}
 	if li.closeRef != nil {
 		if p := *li.closeRef; p > 0 {
 			return p
@@ -1462,6 +1468,45 @@ func (l *AccountLedger) LiquidationDue() (due bool, value ledger.AccountValue, o
 	due = maint > 0 && pool < maint
 	v.Equity, v.MaintMargin = dnum.NewFromFloat(pool), dnum.NewFromFloat(maint)
 	return due, v, true
+}
+
+// AdverseMark is the price of the bar that is worst for the position of li: the low for a net long, the high for a
+// net short (0 when the instrument is flat or the bar has no such price).
+func (l *AccountLedger) AdverseMark(li *LedgerInst, high, low float64) float64 {
+	posLong, posShort := l.book.Sides(li.Id)
+	long, short := posLong.Total(), posShort.Total()
+	switch {
+	case long == 0 && short == 0:
+		return 0
+	case long >= short:
+		return low
+	}
+	return high
+}
+
+// LiquidationDueIntrabar is the liquidation test (cross, and the isolated positions) with the positions valued at
+// the given adverse prices instead of their last closes: marks maps an instrument to the worst price of the bar
+// being processed, so that all positions of the same bar time count at their worst at once. The ledger's marks and
+// cached values are restored on return, so nothing else sees the adverse prices. due lists the isolated
+// instruments whose own margin no longer covers their maintenance requirement at those prices.
+func (l *AccountLedger) LiquidationDueIntrabar(marks map[*LedgerInst]float64) (due bool, value ledger.AccountValue, ok bool, isolated []*LedgerInst) {
+	lastGood := l.lastGood
+	for li, p := range marks {
+		li.advMark = p
+		l.book.MarkMoved(li.Id)
+	}
+	l.Ver++
+	defer func() {
+		for li := range marks {
+			li.advMark = 0
+			l.book.MarkMoved(li.Id)
+		}
+		l.lastGood = lastGood
+		l.Ver++
+	}()
+	isolated = l.IsolatedDue()
+	due, value, ok = l.LiquidationDue()
+	return
 }
 
 // crossPool is the equity and the maintenance margin of the cross part of an account that also holds isolated

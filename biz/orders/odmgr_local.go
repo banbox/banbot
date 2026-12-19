@@ -49,9 +49,13 @@ type SimBroker struct {
 	// fullBarAfterEntry: while set, the protections of an order that entered in the bar are matched on the whole bar
 	// instead of what the synthetic path leaves after the entry (bt_intrabar_policy: adverse).
 	fullBarAfterEntry bool
-	seenSeriesMu      sync.RWMutex
-	seenSeriesEndMS   map[observedSeriesKey]int64
-	signalLog         *BacktestSignalLog
+	// liqSlotMS and liqMarks hold the adverse prices of the instruments processed at the current bar time
+	// (bt_liquidation_intrabar).
+	liqSlotMS       int64
+	liqMarks        map[*accountpkg.LedgerInst]float64
+	seenSeriesMu    sync.RWMutex
+	seenSeriesEndMS map[observedSeriesKey]int64
+	signalLog       *BacktestSignalLog
 	// sortedOpens caches the backtest order of the account's open orders, guarded by the open-order lock.
 	sortedOpens []*ormo.InOutOrder
 
@@ -233,7 +237,7 @@ func (o *SimBroker) updateProfitAndWallets(allOpens, curOrders []*ormo.InOutOrde
 	}
 	if o.checkWallets() {
 		// liquidation is the ledger's decision: equity below the maintenance margin of the margined positions
-		err = o.CheckLiquidation()
+		err = o.CheckLiquidationAt(evt)
 	}
 	return err
 }
