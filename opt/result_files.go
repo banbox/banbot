@@ -31,8 +31,8 @@ func (r *BTResult) printBtResult(reset bool) *errs.Error {
 		r.logger().Warn("insufficient wallet balance during backtest, see `fundShortage` in detail.json",
 			zap.Int("entryRejects", short.EntryRejects), zap.Int("entryReduced", short.EntryReduced))
 	}
-	if r.HitSlTp > 0 {
-		r.logger().Warn("Stop-loss & take-profit triggered in one K-line — set proper `run_policy[i].refine_tf`",
+	if r.OrderNum > 0 && r.HitSlTp >= DistCoarseMinCount && float64(r.HitSlTp)/float64(r.OrderNum) >= DistCoarseMinRatio {
+		r.logger().Warn("Stop-loss & take-profit both reachable in one K-line for many orders — recheck with `run_policy[i].refine_tf`",
 			zap.Int("bad", r.HitSlTp), zap.Int("total", r.OrderNum))
 	}
 	r.logDistortions()

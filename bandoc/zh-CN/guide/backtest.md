@@ -90,7 +90,7 @@ bot backtest --datadir /path/to/data --config experiment.yml --separate
 
 | code | 严重度 | 触发 | 处置 |
 |---|---|---|---|
-| `COARSE_BAR_NO_REFINE` | high | 未设 `refine_tf`、主周期大于 1m，且主周期 ≥15m 或有止损/止盈触发，“入场 bar 内离场”与“止损止盈同 bar 可触及”的笔数 ≥20 或占订单 >2% | 设 `refine_tf: 1m` 复核 |
+| `COARSE_BAR_NO_REFINE` | high | 未设 `refine_tf`、主周期大于 1m，且主周期 ≥15m 或有止损/止盈触发；受影响订单（入场 bar 内离场、出口价落在入场 bar 内、止损止盈同 bar 都可触及等需要 bar 内路径假设的订单，去重）占已成交订单（历史订单记录数，分批平仓的子单分别计）的比例 ≥5%（常量 `DistCoarseMinRatio`）且不少于 3 笔（`DistCoarseMinCount`：1～2 笔看不出规律，避免小样本误报） | 先用主周期回测；出现此警告再用 `refine_tf: 1m` 复核。不要预先开启，小周期撮合有明显性能损耗；低于 5% 的零星订单不告警也不给 `suggest` |
 | `AUX_TF_ORDER_DECISION` | low | 有来自辅助周期回调的订单，已按决策周期撮合 | 仅提示 |
 | `UPI_METRIC_ARTIFACT` | high | `upiDaily / upiIntrabar > 20`，或在市时间占比 <5% 且 `upiDaily > 200` | 采用 `upiIntrabar` |
 | `EQUITY_DEPLETED_NOT_LIQUIDATED` | high | bar 级权益回撤 ≥90% 却未爆仓 | 检查杠杆与 `bt_liquidation_intrabar`，用 `refine_tf` 复核 |
@@ -99,7 +99,7 @@ bot backtest --datadir /path/to/data --config experiment.yml --separate
 | `CAPACITY_VOLUME_PARTICIPATION` | medium | 有成交超过所在 bar 成交额的 5%（给出最大值、p90、笔数） | 降低规模，或用 `bt_volume_cap_pct` 截断 |
 | `ZERO_SLIPPAGE` | medium | `bt_slippage_bps` 为 0 且订单数 >5000 | 设置合理滑点 |
 | `REJECT_HEAVY` | medium | 拒单数 > 成交订单数的 50% | 结果取决于资金放行了哪些单，增大本金或降低仓位后复核 |
-| `LEVERAGE_OVER_LIMIT` | high | 有订单杠杆高于配置杠杆（一致性自检，正常为 0） | 引擎缺陷，请报告 |
+| `LEVERAGE_OVER_LIMIT` | medium | 有订单杠杆高于配置杠杆（通常是策略用 `strat.Leverage` 指定了更高的杠杆） | 配置杠杆并非实际生效杠杆，确认是否有意 |
 | `CONCENTRATION` | medium | 订单数 <200，且利润前 3 笔订单或前 3 个 UTC 日占总利润 >60% | 结果不稳健 |
 | `NEG_STOP_PARAM` | medium | 止损/止盈阈值为负数，已按绝对值生效（Freqtrade 约定）；0 仍表示关闭 | 修正参数范围 |
 

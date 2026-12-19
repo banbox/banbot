@@ -1357,6 +1357,7 @@ func (o *SimBroker) fillProtection(od *ormo.InOutOrder, sc *triggerScan, fill *s
 	}
 	if hitSL && fill.HitTP {
 		targetOd.SetInfo(ormo.OdInfoSLTP, "yes")
+		o.paths.noteBothReachable(targetOd)
 	}
 	return o.exitProtected(targetOd, sc, fill, exitTag)
 }

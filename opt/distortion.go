@@ -40,8 +40,8 @@ const (
 
 // Thresholds of the distortion checks (documented in bandoc backtest guide, "Suspected distortion").
 const (
-	DistCoarseMinCount        = 20      // COARSE_BAR_NO_REFINE: affected fills at least this many ...
-	DistCoarseMinRatio        = 0.02    // ... or this share of the orders
+	DistCoarseMinRatio        = 0.05    // COARSE_BAR_NO_REFINE: affected orders / filled orders at least this ...
+	DistCoarseMinCount        = 3       // ... and at least this many orders (1-2 orders show no pattern)
 	DistCoarseMinTFSecs       = 15 * 60 // main timeframe that counts as coarse on its own
 	DistUPIRatio              = 20.0    // UPI_METRIC_ARTIFACT: upiDaily / upiIntrabar above this
 	DistUPIInMarket           = 0.05    // ... or the in-market share below this with upiDaily above DistUPIMinDaily
@@ -119,14 +119,14 @@ func checkPathAssumptions(in DistortionInput, add func(DistortionWarning)) {
 	_ = n
 	// path assumptions inside one bar
 	if !in.RefineTF && in.MainTFSecs > 60 && n > 0 {
-		affected := in.Path.ExitsInEntryBar + in.HitSlTp
+		affected := in.Path.AffectedOrders
 		ratio := float64(affected) / float64(n)
 		coarse := in.MainTFSecs >= DistCoarseMinTFSecs || in.Path.ProtectExits > 0
-		if coarse && (affected >= DistCoarseMinCount || ratio > DistCoarseMinRatio) {
+		if coarse && affected >= DistCoarseMinCount && ratio >= DistCoarseMinRatio {
 			add(DistortionWarning{Code: DistCoarseBarNoRefine, Severity: SevHigh,
-				Message:   fmt.Sprintf("%d of %d orders (%.1f%%) depend on an assumed price path inside a bar (exit in the entry bar, stop-loss and take-profit both reachable); set refine_tf", affected, n, ratio*100),
-				MessageZh: fmt.Sprintf("%d/%d 笔订单（%.1f%%）依赖 bar 内价格路径假设（入场 bar 内离场、止损止盈同 bar 可触及），请设置 refine_tf", affected, n, ratio*100),
-				Detail: map[string]any{"affected": affected, "orders": n, "ratio": f2(ratio), "exitsInEntryBar": in.Path.ExitsInEntryBar,
+				Message:   fmt.Sprintf("%d of %d orders (%.1f%%, threshold %.0f%%) depend on an assumed price path inside a bar (exit in the entry bar, stop-loss and take-profit both reachable); rerun with refine_tf to check", affected, n, ratio*100, DistCoarseMinRatio*100),
+				MessageZh: fmt.Sprintf("%d/%d 笔订单（%.1f%%，阈值 %.0f%%）依赖 bar 内价格路径假设（入场 bar 内离场、止损止盈同 bar 可触及），请用 refine_tf 复核", affected, n, ratio*100, DistCoarseMinRatio*100),
+				Detail: map[string]any{"affected": affected, "orders": n, "ratio": f2(ratio), "threshold": DistCoarseMinRatio, "minCount": DistCoarseMinCount, "exitsInEntryBar": in.Path.ExitsInEntryBar,
 					"protectExitsInEntryBar": in.Path.ProtectExitsInEntryBar, "slTpBothReachable": in.HitSlTp, "mainTimeframeSecs": in.MainTFSecs},
 				Suggest: map[string]string{"refine_tf": "1m"}})
 		}
@@ -251,9 +251,9 @@ func checkRunHealth(in DistortionInput, add func(DistortionWarning)) {
 			}
 		}
 		if over > 0 {
-			add(DistortionWarning{Code: DistLeverageOverLimit, Severity: SevHigh,
-				Message:   fmt.Sprintf("%d orders used a leverage above the configured %.4g (max %.4g): internal consistency check failed", over, in.Leverage, maxLev),
-				MessageZh: fmt.Sprintf("%d 笔订单杠杆超过配置的 %.4g（最大 %.4g）：一致性自检失败", over, in.Leverage, maxLev),
+			add(DistortionWarning{Code: DistLeverageOverLimit, Severity: SevMedium,
+				Message:   fmt.Sprintf("%d orders used a leverage above the configured %.4g (max %.4g, usually strat.Leverage in the strategy): the configured leverage is not the effective one", over, in.Leverage, maxLev),
+				MessageZh: fmt.Sprintf("%d 笔订单杠杆超过配置的 %.4g（最大 %.4g，通常来自策略的 strat.Leverage）：配置杠杆并非实际生效杠杆", over, in.Leverage, maxLev),
 				Detail:    map[string]any{"orders": over, "maxLeverage": maxLev, "configured": in.Leverage}})
 		}
 	}

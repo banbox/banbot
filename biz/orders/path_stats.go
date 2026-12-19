@@ -23,10 +23,12 @@ type PathStats struct {
 	DecisionStamps         int       // orders decided on an auxiliary timeframe and matched on the decision timeframe
 	Participation          []float64 // notional / bar turnover of every fill that had a turnover
 	CapCuts                int       // fills cut by bt_volume_cap_pct
+	AffectedOrders         int       // distinct orders whose fill needed an in-bar path assumption (exit inside the entry bar, stop-loss and take-profit both reachable)
 }
 
 type pathTracker struct {
-	mu sync.Mutex
+	mu       sync.Mutex
+	affected map[string]struct{}
 	PathStats
 }
 
@@ -35,6 +37,7 @@ func (t *pathTracker) snapshot() PathStats {
 	defer t.mu.Unlock()
 	out := t.PathStats
 	out.Participation = append([]float64(nil), t.Participation...)
+	out.AffectedOrders = len(t.affected)
 	return out
 }
 
@@ -63,6 +66,7 @@ func (t *pathTracker) noteFill(od *ormo.InOutOrder, bar *orm.SeriesOHLCV, price,
 		t.Exits++
 		if inEntryBar {
 			t.ExitsInEntryBar++
+			t.markAffected(od)
 		}
 		if protect {
 			t.ProtectExits++
@@ -89,5 +93,20 @@ func (o *SimBroker) PathStats() PathStats {
 func (t *pathTracker) noteCapCut() {
 	t.mu.Lock()
 	t.CapCuts++
+	t.mu.Unlock()
+}
+
+// markAffected records od as an order that relied on an assumed price path inside one bar (caller holds mu).
+func (t *pathTracker) markAffected(od *ormo.InOutOrder) {
+	if t.affected == nil {
+		t.affected = make(map[string]struct{})
+	}
+	t.affected[od.Key()] = struct{}{}
+}
+
+// noteBothReachable records an order whose stop-loss and take-profit were both reachable in one bar.
+func (t *pathTracker) noteBothReachable(od *ormo.InOutOrder) {
+	t.mu.Lock()
+	t.markAffected(od)
 	t.mu.Unlock()
 }

@@ -17,6 +17,12 @@ func manyOrders(n int, profit, notional float64) []DistOrder {
 	return out
 }
 
+// coarseCase has n orders of which affected relied on an in-bar path assumption.
+func coarseCase(n, affected, mainSecs int, refine bool) DistortionInput {
+	return DistortionInput{Orders: manyOrders(n, 10, 1000), MainTFSecs: mainSecs, RefineTF: refine, EndMS: int64(n+10) * 86_400_000,
+		TotalInvest: 1e9, SlippageBps: 5, Path: orders.PathStats{AffectedOrders: affected, ProtectExits: 1}}
+}
+
 func codes(ws []DistortionWarning) map[string]string {
 	m := map[string]string{}
 	for _, w := range ws {
@@ -33,12 +39,15 @@ func TestDetectDistortions(t *testing.T) {
 		want map[string]string // code -> severity; codes not listed must be absent
 	}{
 		{"clean", DistortionInput{Orders: manyOrders(300, 10, 1000), StartMS: 0, EndMS: week * 60, TotalInvest: 10000, Leverage: 2, SlippageBps: 5}, map[string]string{}},
-		{"coarse no refine by count", DistortionInput{Orders: manyOrders(300, 10, 1000), MainTFSecs: 900, StartMS: 0, EndMS: week * 60, TotalInvest: 10000, SlippageBps: 5,
-			Path: orders.PathStats{ExitsInEntryBar: 25}}, map[string]string{DistCoarseBarNoRefine: SevHigh}},
-		{"coarse by ratio", DistortionInput{Orders: manyOrders(100, 10, 1000), MainTFSecs: 300, StartMS: 0, EndMS: week * 60, TotalInvest: 10000, SlippageBps: 5,
-			HitSlTp: 5, Path: orders.PathStats{ProtectExits: 50}}, map[string]string{DistCoarseBarNoRefine: SevHigh}},
-		{"refine set silences coarse", DistortionInput{Orders: manyOrders(300, 10, 1000), MainTFSecs: 900, RefineTF: true, StartMS: 0, EndMS: week * 60, TotalInvest: 10000, SlippageBps: 5,
-			Path: orders.PathStats{ExitsInEntryBar: 100}}, map[string]string{}},
+		{"coarse 5.0% fires", coarseCase(1000, 50, 900, false), map[string]string{DistCoarseBarNoRefine: SevHigh}},
+		{"coarse 5.1% fires", coarseCase(1000, 51, 900, false), map[string]string{DistCoarseBarNoRefine: SevHigh}},
+		{"coarse 4.9% silent", coarseCase(1000, 49, 900, false), map[string]string{}},
+		{"coarse large sample 3% silent", coarseCase(20000, 600, 900, false), map[string]string{}},
+		{"coarse small sample 1 of 10 silent (below the count floor)", coarseCase(10, 1, 900, false), map[string]string{}},
+		{"coarse small sample 3 of 10 fires", coarseCase(10, 3, 900, false), map[string]string{DistCoarseBarNoRefine: SevHigh}},
+		{"coarse 5m main with protection exits", coarseCase(100, 6, 300, false), map[string]string{DistCoarseBarNoRefine: SevHigh}},
+		{"refine set silences coarse", coarseCase(1000, 200, 900, true), map[string]string{}},
+		{"1m main never asks for refine", coarseCase(1000, 200, 60, false), map[string]string{}},
 		{"aux decision", DistortionInput{Orders: manyOrders(300, 10, 1000), EndMS: week * 60, TotalInvest: 10000, SlippageBps: 5,
 			Path: orders.PathStats{DecisionStamps: 3}}, map[string]string{DistAuxTFOrderDecision: SevLow}},
 		{"upi artifact ratio", DistortionInput{Orders: manyOrders(300, 10, 1000), EndMS: week * 60, TotalInvest: 10000, SlippageBps: 5,
@@ -62,7 +71,7 @@ func TestDetectDistortions(t *testing.T) {
 		{"reject heavy", DistortionInput{Orders: manyOrders(100, 10, 1000), EndMS: week * 60, TotalInvest: 10000, SlippageBps: 5,
 			RejectCounts: map[string]int{"insufficient_funds": 80}}, map[string]string{DistRejectHeavy: SevMedium}},
 		{"leverage over limit", DistortionInput{Orders: append(manyOrders(299, 10, 1000), DistOrder{Leverage: 5, Notional: 1000, ExitMS: 1}), EndMS: week * 60,
-			TotalInvest: 10000, SlippageBps: 5, Leverage: 2}, map[string]string{DistLeverageOverLimit: SevHigh}},
+			TotalInvest: 10000, SlippageBps: 5, Leverage: 2}, map[string]string{DistLeverageOverLimit: SevMedium}},
 		{"concentration", DistortionInput{Orders: append(manyOrders(10, 1, 100), DistOrder{Profit: 1000, Notional: 100, Leverage: 2, ExitMS: 5 * 86400000}),
 			EndMS: week * 60, TotalInvest: 10000, SlippageBps: 5}, map[string]string{DistConcentration: SevMedium}},
 		{"neg stop param", DistortionInput{Orders: manyOrders(300, 10, 1000), EndMS: week * 60, TotalInvest: 10000, SlippageBps: 5,

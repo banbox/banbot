@@ -905,5 +905,5 @@ OnBatchJobs: func(jobs []*strat.StratJob) {
 - 辅助周期（Info）回调里下单已由引擎按决策周期撮合，但仍应避免依赖（结果会带 `AUX_TF_ORDER_DECISION` 提示）。
 - 定仓不要用 `AccountEquity()` × 大系数使名义远超杠杆；名义/权益超过配置杠杆会触发 `LEVERAGE_OVER_LIMIT`。
 - 高频反手/每根 bar 调仓类必须覆盖往返成本（手续费+滑点），回测不要把 `bt_slippage_bps` 设 0（高频会报 `ZERO_SLIPPAGE`/`HIGH_TURNOVER_LOW_EDGE`）。
-- 主周期 ≥15m 且含止损/止盈/限价单/`StopBars`/追踪止损时设置 `refine_tf`（建议 `1m`），否则 bar 内顺序靠假设（`COARSE_BAR_NO_REFINE`）。
+- 先用主周期回测；只有结果出现 `COARSE_BAR_NO_REFINE` 警告（≥5% 的订单依赖 bar 内价格路径假设，常见于 15m 及更粗主周期上的止损/止盈/限价单/`StopBars`/追踪止损）时，再设置 `refine_tf`（建议 `1m`）复核。不要预先开启：小周期撮合有明显性能损耗。
 - 结果出现 `distortionWarnings` 时按每项的 `suggest` 处理（如 `{"refine_tf":"1m"}`）后复核，不要把带 high 警告的结果当作可信收益；采用 `upiIntrabar` 而非日权益 UPI。

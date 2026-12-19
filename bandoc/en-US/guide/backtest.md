@@ -90,7 +90,7 @@ Distortions a backtest cannot avoid up front are collected when it ends into the
 
 | code | severity | trigger | what to do |
 |---|---|---|---|
-| `COARSE_BAR_NO_REFINE` | high | no `refine_tf`, main timeframe above 1m and either at least 15m or with stop/take-profit exits, and the fills that need an assumed path inside a bar (exit inside the entry bar, stop-loss and take-profit both reachable in one bar) number at least 20 or exceed 2% of the orders | rerun with `refine_tf: 1m` |
+| `COARSE_BAR_NO_REFINE` | high | no `refine_tf`, main timeframe above 1m and either at least 15m or with stop/take-profit exits, and the affected orders (distinct orders that need an assumed path inside a bar: exit inside the entry bar, stop-loss and take-profit both reachable in one bar) are at least 5% (`DistCoarseMinRatio`) of the filled orders (the history order records; the child orders of a partial exit count separately) and at least 3 (`DistCoarseMinCount`: 1-2 orders show no pattern, which avoids small-sample false alarms) | backtest on the main timeframe first; only when this warning appears recheck with `refine_tf: 1m`. Do not enable it up front, the fine-timeframe matching costs a lot of time; fewer than 5% scattered orders give neither a warning nor a `suggest` |
 | `AUX_TF_ORDER_DECISION` | low | orders came from an auxiliary-timeframe callback and were matched on the decision timeframe | information |
 | `UPI_METRIC_ARTIFACT` | high | `upiDaily / upiIntrabar > 20`, or in-market share below 5% with `upiDaily > 200` | use `upiIntrabar` |
 | `EQUITY_DEPLETED_NOT_LIQUIDATED` | high | bar-level drawdown of at least 90% without a liquidation | check leverage and `bt_liquidation_intrabar`, verify with `refine_tf` |
@@ -99,7 +99,7 @@ Distortions a backtest cannot avoid up front are collected when it ends into the
 | `CAPACITY_VOLUME_PARTICIPATION` | medium | some fills exceed 5% of their bar's turnover (max, p90 and count are given) | cut the size, or cap fills with `bt_volume_cap_pct` |
 | `ZERO_SLIPPAGE` | medium | `bt_slippage_bps` is 0 with more than 5000 orders | set a realistic slippage |
 | `REJECT_HEAVY` | medium | refused orders exceed 50% of the filled orders | the result depends on which orders the funds admitted: rerun with more capital or smaller size |
-| `LEVERAGE_OVER_LIMIT` | high | an order used more leverage than configured (a self-check, normally 0) | engine defect: report it |
+| `LEVERAGE_OVER_LIMIT` | medium | an order used more leverage than configured (usually the strategy sets a higher one with `strat.Leverage`) | the configured leverage is not the effective one: confirm it is intended |
 | `CONCENTRATION` | medium | fewer than 200 orders and the top 3 orders or top 3 UTC days make more than 60% of the total profit | the result is not robust |
 | `NEG_STOP_PARAM` | medium | a stop-loss / take-profit threshold was negative and its absolute value was used (the Freqtrade convention); 0 still disables it | fix the parameter range |
 
