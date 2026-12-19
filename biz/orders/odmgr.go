@@ -52,6 +52,7 @@ type runtimeOrderConfig struct {
 	backtestNetCost      float64
 	LegacyIntrabar       bool
 	SlippageBps          float64
+	volCapRate           float64 // bt_volume_cap_pct as a fraction
 	liqIntrabar          bool    // bt_liquidation_intrabar
 	reservePending       bool    // bt_reserve_pending_margin
 	IntrabarAdverse      bool    // bt_intrabar_policy: adverse
@@ -548,6 +549,7 @@ func MakeRuntimeOrderConfig(deps *biz.RuntimeDeps, account string) runtimeOrderC
 	result.IntrabarAdverse = cfg.IntrabarAdverse()
 	result.reservePending = cfg.ReservePendingMargin()
 	result.liqIntrabar = cfg.LiquidationIntrabar()
+	result.volCapRate = cfg.VolumeCapRate()
 	result.gapBars = cfg.BTGapBars
 	result.gapMinHours = cfg.BTGapMinHours
 	result.delistPenaltyBps = cfg.BTDelistPenaltyBps
@@ -722,6 +724,7 @@ func (o *SimBroker) stampDecisionTF(od *ormo.InOutOrder, tf string) {
 	}
 	o.decisionClockMu.Unlock()
 	o.hasDecisionClock.Store(true)
+	o.decisionStamps.Add(1)
 	if o.RuntimeCore != nil {
 		o.RuntimeCore.SetOrderMatchEnabled(tf, true)
 	}

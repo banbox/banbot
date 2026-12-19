@@ -130,6 +130,26 @@ func (s *StratJob) NowMS() int64 {
 	return 0
 }
 
+// warnNegStopParam is the code of the warning for a negative stop-loss / take-profit threshold (engine.WarnNegStopParam).
+const warnNegStopParam = "NEG_STOP_PARAM"
+
+// paramWarner is implemented by hosts that keep the corrections of run parameters (strat/engine.State).
+type paramWarner interface {
+	AddParamWarning(code, message string)
+}
+
+// absThreshold returns the stop-loss / take-profit threshold v by its absolute value (the Freqtrade convention
+// of a negative stop-loss); a negative v is reported as NEG_STOP_PARAM instead of silently meaning "off". 0 stays off.
+func (s *StratJob) absThreshold(name string, v float64) float64 {
+	if !(v < 0) {
+		return v
+	}
+	if w, ok := s.host().(paramWarner); ok {
+		w.AddParamWarning(warnNegStopParam, fmt.Sprintf("%s=%v is negative: its absolute value %v is used (0 disables it)", name, v, -v))
+	}
+	return -v
+}
+
 func (s *StratJob) addFailOpen(tag string) {
 	if h := s.host(); h != nil {
 		h.AddFailOpen(s.Account, tag)
@@ -678,9 +698,12 @@ func (s *StratJob) localTakeProfit() bool { return s.Strat != nil && s.Strat.Loc
 
 func (s *StratJob) resolveStopLossPrice(req *EnterReq, enterPrice, dirFlag float64) float64 {
 	var curSLPrice float64
-	if s.Strat != nil && s.Strat.StopLoss > 0 {
-		curSLPrice = enterPrice * (1 - s.Strat.StopLoss*dirFlag)
+	if s.Strat != nil {
+		if sl := s.absThreshold("StopLoss", s.Strat.StopLoss); sl > 0 {
+			curSLPrice = enterPrice * (1 - sl*dirFlag)
+		}
 	}
+	req.StopLossVal = s.absThreshold("StopLossVal", req.StopLossVal)
 	stopLoss := req.StopLoss
 	if req.StopLossLimit > 0 && stopLoss == 0 {
 		stopLoss = req.StopLossLimit
@@ -698,9 +721,12 @@ func (s *StratJob) resolveStopLossPrice(req *EnterReq, enterPrice, dirFlag float
 
 func (s *StratJob) resolveTakeProfitPrice(req *EnterReq, enterPrice, dirFlag float64) float64 {
 	var curTPPrice float64
-	if s.Strat != nil && s.Strat.TakeProfit > 0 {
-		curTPPrice = enterPrice * (1 + s.Strat.TakeProfit*dirFlag)
+	if s.Strat != nil {
+		if tp := s.absThreshold("TakeProfit", s.Strat.TakeProfit); tp > 0 {
+			curTPPrice = enterPrice * (1 + tp*dirFlag)
+		}
 	}
+	req.TakeProfitVal = s.absThreshold("TakeProfitVal", req.TakeProfitVal)
 	takeProfit := req.TakeProfit
 	if req.TakeProfitLimit > 0 && takeProfit == 0 {
 		takeProfit = req.TakeProfitLimit

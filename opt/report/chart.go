@@ -17,8 +17,9 @@ var LineChartData []byte
 /*
 DumpChart dump a chart html with datasets. draw line chart if tplData is nil
 */
-func DumpChart(path, title string, label []string, prec float64, tplData []byte, items []*ChartDs) *errs.Error {
+func DumpChart(path, title string, label []string, prec float64, tplData []byte, items []*ChartDs, banner ...BannerLine) *errs.Error {
 	g := Chart{
+		Banner:    banner,
 		TplData:   tplData,
 		Title:     title,
 		Labels:    label,
@@ -82,6 +83,14 @@ type Chart struct {
 	Title     string     `json:"title"`
 	Labels    []string   `json:"labels"`
 	Datasets  []*ChartDs `json:"datasets"`
+	// Banner lines are shown on top of the page (possible backtest distortion), most severe first.
+	Banner []BannerLine `json:"banner,omitempty"`
+}
+
+// BannerLine is one warning line of a chart page; Severity is high, medium or low.
+type BannerLine struct {
+	Severity string `json:"severity"`
+	Text     string `json:"text"`
 }
 
 type ChartDs struct {

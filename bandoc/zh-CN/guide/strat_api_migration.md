@@ -28,6 +28,9 @@ title: "策略 API 迁移（v0.9.6 及以后）"
 | `strat.State`、`strat.NewState`、`strat.NewBatchState`、`strat.FinalizePairRotation`、`strat.CheckPolicy`、`strat.DataJobs`、`(*TradeStrat).UpdatePairs` | `engine.State`、`engine.NewState`、`engine.NewBatchState`、`engine.FinalizePairRotation`、`engine.CheckPolicy`、`engine.DataJobs`、`engine.UpdatePairs(stgy, req)`（`github.com/banbox/banbot/strat/engine`） |
 | `strat.RebalanceBatchWeights(jobs, targets, opts)` / `strat.InverseVolWeights(...)`（键为品种名的 `map[string]float64`） | 两个辅助函数仍在 `strat`（同名，`strat.BatchRebalanceOpts`、`strat.BatchRebalanceResult`）；权重与信号的键改为 sid（`job.Ins.ID`，`map[int32]float64`），碎单阈值为 `BatchRebalanceOpts.MinCost`。迁移器会改写局部的 `make(map[string]float64)` 映射（用 `m[job.Symbol.Symbol] = w` 填充并传给该调用）的声明类型和键；映射的其他用法为 manual |
 | `s.BarHistory()`、`s.Local(key, mk)`、`s.JobKey()`、`s.LastBarEndMS()`、`s.OrderCounts()` | `strat.Bars(s)`、`strat.Local(s, key, mk)`（供 `strat/kit` 等 SDK 扩展包使用）；`engine.Of(s).JobKey()/LastBarEndMS()/OrderCounts()` |
+| `onCheckExit := func(...) *strat.ExitReq {...}` 之类的局部函数变量 | manual: 迁移器只改写 `Handlers` 里的 `OnCheckExit` 字面量，局部函数需手工移植（返回用新选项构造的请求，或在回调里调用 `s.Exit(...)`） |
+| `strat.OdChgNew` | manual: 引擎从不派发该事件，等待它的回调永远不会运行；改用 `OdChgEnter`（入场单已创建）、`OdChgEnterFill` 或 `OdChgExit` |
+| `StopLoss`/`StopLossVal`/`TakeProfit`/`TakeProfitVal` 取自参数或负数字面量 | info: 负阈值现按绝对值生效并报 `NEG_STOP_PARAM`（0 仍表示关闭）；迁移器在这些位置给出复核提示（规则 `stop-from-param`） |
 | `strat.ScriptHost`、`strat.NewScriptRegistrySource`、`state.SetScriptSource` | manual: `stratjs.Host`、`stratjs.NewRegistrySource`、`stratjs.SetSource(state, src)`（`github.com/banbox/banbot/script/stratjs`，先调用 `stratjs.Register()`） |
 | `strat.ListStrats` / `NewListStratsCommand` | manual: 命令行 `tool list-strats` 在 `cli/tool`；程序内用 `strat.SnapshotStrategyFactories()` |
 

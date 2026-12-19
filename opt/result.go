@@ -113,9 +113,13 @@ type BTResult struct {
 	// (TotProfit, TotFee, TotCost) exclude their orders, so a non-empty list marks the report as incomplete.
 	FXUnavailable []string `json:"fxUnavailable"`
 	// RejectCounts counts the orders the ledger refused, by typed reason code (below_lot, no_short, ...).
-	RejectCounts    map[string]int       `json:"rejectCounts"`
-	warnedCalendars map[string]bool      // unresolved calendars already reported by setAnnualDays
-	obsCals         []*calendar.Calendar // calendars of the traded instruments: the Ulcer observation days
+	RejectCounts map[string]int `json:"rejectCounts"`
+	// DistortionWarnings lists the suspected distortions of the result (DetectDistortions): each has code, severity
+	// (high / medium / low), message, messageZh, detail and optionally suggest. [] when none; a file written before it
+	// existed has no such key.
+	DistortionWarnings []DistortionWarning  `json:"distortionWarnings"`
+	warnedCalendars    map[string]bool      // unresolved calendars already reported by setAnnualDays
+	obsCals            []*calendar.Calendar // calendars of the traded instruments: the Ulcer observation days
 	// DailyUlcer holds DailyEquity (052: [UTC day end ms, equity], every day, never decimated) and the Ulcer state.
 	metrics.DailyUlcer
 	intrabar metrics.IntrabarEquity
@@ -411,6 +415,10 @@ func (r *BTResult) collect() *errs.Error {
 	}
 	r.collectUlcer()
 	r.collectIntrabar()
+	r.collectDistortion(orders, func(od *ormo.InOutOrder) float64 {
+		rate, _ := orderBaseRate(conv, od)
+		return rate
+	})
 	r.collectStrategyEquity()
 	r.CalcDiff = math.Abs((r.FinBalance-r.TotProfit)/r.TotalInvest - 1)
 	if deps := r.reportRuntimeDeps(); deps != nil && deps.Config != nil && deps.Config.View().LegacyStability() {
@@ -461,6 +469,9 @@ func (r *BTResult) normalizeDetailShape() {
 	}
 	if r.EntDatasets == nil {
 		r.EntDatasets = []*report.ChartDs{}
+	}
+	if r.DistortionWarnings == nil {
+		r.DistortionWarnings = []DistortionWarning{}
 	}
 	if r.TfHits == nil {
 		r.TfHits = map[string]int{}

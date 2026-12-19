@@ -52,6 +52,9 @@ type SimBroker struct {
 	// liqSlotMS and liqMarks hold the adverse prices of the instruments processed at the current bar time
 	// (bt_liquidation_intrabar).
 	liqSlotMS       int64
+	fillTurnover    float64     // turnover of the bar of the entry being booked (bt_volume_cap_pct)
+	paths           pathTracker // fills against their bars: path assumptions and participation (PathStats)
+	decisionStamps  atomic.Int64
 	liqMarks        map[*accountpkg.LedgerInst]float64
 	seenSeriesMu    sync.RWMutex
 	seenSeriesEndMS map[observedSeriesKey]int64
@@ -932,13 +935,16 @@ func (o *SimBroker) fillPendingEnterWithBar(od *ormo.InOutOrder, price float64, 
 	if p, taker := o.takerLimitFill(od, true, price); taker {
 		price = clampToBar(p, bar)
 	}
+	o.fillTurnover = barTurnover(bar)
 	rej, err := o.bookEntry(od, price, fillMS, o.curStatus(od))
+	o.fillTurnover = 0
 	if err != nil {
 		return err
 	}
 	if rej != nil {
 		return o.rejectEntry(od, rej.Code, fillMS)
 	}
+	o.paths.noteFill(od, bar, price, od.Enter.Filled, true, false)
 	exOrder := od.Enter
 	// price levels (protections, trailing) live in the fed price space
 	entPrice := exOrder.Average
@@ -1120,6 +1126,7 @@ func (o *SimBroker) fillPendingExitWithBar(od *ormo.InOutOrder, price float64, f
 			}
 			return nil
 		}
+		o.paths.noteFill(od, bar, price, od.Exit.Filled, false, false)
 	} else {
 		exOrder.Price = price
 		exOrder.Filled = 0
@@ -1252,6 +1259,9 @@ func (o *SimBroker) exitProtected(target *ormo.InOutOrder, sc *triggerScan, fill
 		return err
 	}
 	_ = o.finishOrder(target)
+	if target.Exit != nil {
+		o.paths.noteFill(target, sc.origBar, fill.Price, target.Exit.Filled, false, true)
+	}
 	o.withSimFillContext(target, fill.Price, fill.TimeMS, sc.origBar, fill.Rate, func() {
 		o.CallBack(target, false)
 		o.fireOdChange(target, strat.OdChgExitFill)

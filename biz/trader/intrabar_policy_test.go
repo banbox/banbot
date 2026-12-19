@@ -47,7 +47,7 @@ func ibpRun(t *testing.T, policy, compat string, c ibpCase) (*ormo.InOutOrder, f
 // low is before the entry and the take-profit fills; the adverse policy takes the low as after the entry.
 func TestIntrabarPolicyStopEntryWithBothProtections(t *testing.T) {
 	c := ibpCase{stop: 104, sl: 96, tp: 108, open: 100, high: 110, low: 94, closeVal: 108}
-	leg, _ := ibpRun(t, "", "", c)
+	leg, _ := ibpRun(t, "legacy", "", c)
 	if leg.ExitTag != "take_profit" && leg.ExitTag != "tp" && leg.Exit.Average < 107.9 {
 		t.Fatalf("legacy: exit=%q avg=%v, want the take-profit on the colour path", leg.ExitTag, leg.Exit.Average)
 	}
@@ -62,7 +62,7 @@ func TestIntrabarPolicyStopEntryWithBothProtections(t *testing.T) {
 	}
 	// a bar whose range does not reach the stop-loss is not changed
 	u := ibpCase{stop: 104, sl: 90, tp: 108, open: 100, high: 110, low: 94, closeVal: 108}
-	a, _ := ibpRun(t, "", "", u)
+	a, _ := ibpRun(t, "legacy", "", u)
 	b, _ := ibpRun(t, "adverse", "", u)
 	if a.Exit == nil || b.Exit == nil || a.Exit.Average != b.Exit.Average || a.Exit.UpdateAt != b.Exit.UpdateAt {
 		t.Fatalf("unambiguous bar changed: legacy=%v adverse=%v", a.Exit, b.Exit)
@@ -73,7 +73,7 @@ func TestIntrabarPolicyStopEntryWithBothProtections(t *testing.T) {
 // pullback; the adverse policy lets the bar's range arm it at the activation price.
 func TestIntrabarPolicyTrailingArmedInBar(t *testing.T) {
 	c := ibpCase{stop: 104, tp: 108, open: 100, high: 110, low: 94, closeVal: 108, callback: 0.5, activation: 106}
-	leg, _ := ibpRun(t, "", "", c)
+	leg, _ := ibpRun(t, "legacy", "", c)
 	if leg.Exit == nil || leg.Exit.Average < 107.9 {
 		t.Fatalf("legacy: exit=%v, want the take-profit", leg.Exit)
 	}
@@ -84,7 +84,7 @@ func TestIntrabarPolicyTrailingArmedInBar(t *testing.T) {
 	}
 	// a bar that never reaches the activation price is not changed
 	c.activation = 120
-	a, _ := ibpRun(t, "", "", c)
+	a, _ := ibpRun(t, "legacy", "", c)
 	b, _ := ibpRun(t, "adverse", "", c)
 	if a.Exit == nil || b.Exit == nil || a.Exit.Average != b.Exit.Average {
 		t.Fatalf("unreached activation changed the result: %v vs %v", a.Exit, b.Exit)
@@ -116,7 +116,7 @@ func TestIntrabarPolicyNeverMoreOptimistic(t *testing.T) {
 				c.activation = c.stop * (1 - 0.01*rng.Float64())
 			}
 		}
-		_, a := ibpRun(t, "", "", c)
+		_, a := ibpRun(t, "legacy", "", c)
 		_, b := ibpRun(t, "adverse", "", c)
 		if b > a+1e-9 {
 			t.Fatalf("case %+v: adverse %v better than legacy %v", c, b, a)

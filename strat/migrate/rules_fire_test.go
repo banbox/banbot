@@ -28,6 +28,11 @@ func f(s *strat.StratJob) { _ = s.BarHistory() }
 import "github.com/banbox/banbot/strat"
 func f(s *strat.StratJob) { s.ExgStopLoss = true }
 `,
+	"stop-from-param": `package p
+import "github.com/banbox/banbot/strat"
+var _ = &strat.TradeStrat{Name: "x"}
+var _ = &strat.EnterReq{StopLoss: -0.05}
+`,
 	"on-strat-exit": `package p
 import "github.com/banbox/banbot/strat"
 var _ = &strat.TradeStrat{OnStratExit: func(s *strat.StratJob) {}}

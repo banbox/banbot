@@ -331,6 +331,7 @@ func (p *pass) run() {
 		}
 		stack = append(stack, n)
 		p.stack = stack
+		p.hazards(n)
 		switch x := n.(type) {
 		case *ast.CompositeLit:
 			p.compositeLit(x)

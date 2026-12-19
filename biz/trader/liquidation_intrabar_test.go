@@ -12,6 +12,8 @@ import (
 
 // wickBar opens 5 units at 100 (10x leverage, 100 USDT account) and feeds a bar whose wick wipes the account out
 // while its close does not.
+var off = false
+
 func wickBar(t *testing.T, cfg *config.Config, short bool) *errs.Error {
 	t.Helper()
 	ins := ledgerInsForTest(1, "WICK/USDT:USDT", orm.KindPerp)
@@ -31,14 +33,14 @@ func wickBar(t *testing.T, cfg *config.Config, short bool) *errs.Error {
 // (closes only) and liquidates with bt_liquidation_intrabar; bt_compat never tests intrabar.
 func TestLiquidationIntrabarCatchesWick(t *testing.T) {
 	for _, short := range []bool{false, true} {
-		if err := wickBar(t, &config.Config{}, short); err != nil {
-			t.Fatalf("short=%v default: wick liquidated on the close-only test: %v", short, err)
+		if err := wickBar(t, &config.Config{BTLiquidationIntrabar: &off}, short); err != nil {
+			t.Fatalf("short=%v off: wick liquidated on the close-only test: %v", short, err)
 		}
-		err := wickBar(t, &config.Config{BTLiquidationIntrabar: true}, short)
+		err := wickBar(t, &config.Config{}, short)
 		if err == nil || err.Code != core.ErrLiquidation {
 			t.Fatalf("short=%v intrabar: error = %v, want liquidation", short, err)
 		}
-		if err := wickBar(t, &config.Config{BTLiquidationIntrabar: true, BTCompat: config.BtCompatV09}, short); err != nil {
+		if err := wickBar(t, &config.Config{BTCompat: config.BtCompatV09}, short); err != nil {
 			t.Fatalf("short=%v bt_compat: %v, want close-only test", short, err)
 		}
 	}
@@ -47,8 +49,7 @@ func TestLiquidationIntrabarCatchesWick(t *testing.T) {
 // A bar whose worst price still leaves the maintenance margin covered does not liquidate with the option on.
 func TestLiquidationIntrabarKeepsSafeBars(t *testing.T) {
 	ins := ledgerInsForTest(1, "SAFE/USDT:USDT", orm.KindPerp)
-	rig := newLedgerRigForTest(t, &config.Config{Leverage: 10, BTLiquidationIntrabar: true,
-		WalletAmounts: map[string]float64{"USDT": 100}}, ins)
+	rig := newLedgerRigForTest(t, &config.Config{Leverage: 10, WalletAmounts: map[string]float64{"USDT": 100}}, ins)
 	rig.deps.Core.SetCheckWallets(true)
 	rig.Open(t, ins, 100, &strat.EnterReq{Tag: "safe", Amount: 5})
 	if err := rig.bar(ins, "1h", rig.deps.Clock.TimeMS(), 3_600_000, 100, 101, 90, 95); err != nil {

@@ -85,6 +85,8 @@ type State struct {
 	pairHooksMu    sync.RWMutex
 	orderSubLock   sync.Mutex
 	failOpenLock   sync.Mutex
+	paramWarnMu    sync.Mutex
+	paramWarns     map[string]*ParamWarning
 	cacheMu        sync.Mutex
 	strategyMakeMu sync.Mutex
 	tmpEnvLock     sync.Mutex
@@ -972,7 +974,10 @@ func (state *State) newStrategy(pol *config.RunPolicyConfig) (*strat.TradeStrat,
 			if slRate > 0 {
 				stgy.StopLoss = slRate
 			} else if slRate < 0 {
-				state.Core.Log().Error("stop_loss should > 0", zap.String("policy", localPol.Name))
+				stgy.StopLoss = -slRate
+				msg := NegStopMessage("stop_loss of policy "+localPol.Name, slRate)
+				state.Core.Log().Warn("NEG_STOP_PARAM "+msg, zap.String("policy", localPol.Name))
+				state.AddParamWarning(WarnNegStopParam, msg)
 			}
 		} else if slStr, ok := localPol.StopLoss.(string); ok {
 			if strings.TrimSpace(slStr) != "" {
@@ -988,6 +993,11 @@ func (state *State) newStrategy(pol *config.RunPolicyConfig) (*strat.TradeStrat,
 					state.Core.Log().Error("invalid stop_loss", zap.String("policy", localPol.Name), zap.Error(err))
 				} else if slRate > 0 {
 					stgy.StopLoss = slRate
+				} else if slRate < 0 {
+					stgy.StopLoss = -slRate
+					msg := NegStopMessage("stop_loss of policy "+localPol.Name, slRate)
+					state.Core.Log().Warn("NEG_STOP_PARAM "+msg, zap.String("policy", localPol.Name))
+					state.AddParamWarning(WarnNegStopParam, msg)
 				}
 			}
 		} else if slInt, ok := localPol.StopLoss.(int); ok {

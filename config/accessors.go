@@ -157,19 +157,27 @@ func (c *Config) LegacyIntrabar() bool {
 	return c != nil && c.BTLegacyIntrabar
 }
 
+// VolumeCapRate is bt_volume_cap_pct as a fraction (0 = off). The bt_compat preset (v0.9.x) never caps.
+func (c *Config) VolumeCapRate() float64 {
+	if c == nil || c.BTVolumeCapPct <= 0 || c.compatV09() {
+		return 0
+	}
+	return c.BTVolumeCapPct / 100
+}
+
 // IntrabarAdverse reports bt_intrabar_policy: adverse. The bt_compat preset (v0.9.x) is always legacy.
 func (c *Config) IntrabarAdverse() bool {
-	return c != nil && c.BTIntrabarPolicy == "adverse" && !c.compatV09()
+	return c != nil && c.BTIntrabarPolicy != "legacy" && !c.compatV09()
 }
 
 // ReservePendingMargin reports bt_reserve_pending_margin; the bt_compat preset (v0.9.x) never reserves.
 func (c *Config) ReservePendingMargin() bool {
-	return c != nil && c.BTReservePendingMargin && !c.compatV09()
+	return c != nil && (c.BTReservePendingMargin == nil || *c.BTReservePendingMargin) && !c.compatV09()
 }
 
 // LiquidationIntrabar reports bt_liquidation_intrabar; the bt_compat preset (v0.9.x) tests closes only.
 func (c *Config) LiquidationIntrabar() bool {
-	return c != nil && c.BTLiquidationIntrabar && !c.compatV09()
+	return c != nil && (c.BTLiquidationIntrabar == nil || *c.BTLiquidationIntrabar) && !c.compatV09()
 }
 
 // LegacyExitPrice reports bt_legacy_exit_price or the bt_compat preset: exits are booked at the simulated fill price

@@ -1010,7 +1010,7 @@
         "string",
         "null"
       ],
-      "description": "How the order of events inside one coarse bar is decided when the bar alone does not tell it: legacy (default; the synthetic path follows the candle colour, which is only known at the close) or adverse (an order that enters inside the bar is stopped out whenever the whole bar reaches its stop-loss, before any take-profit of that bar; never applied under bt_compat).",
+      "description": "How the order of events inside one coarse bar is decided when the bar alone does not tell it: legacy (the synthetic path follows the candle colour, which is only known at the close) or adverse (default; an order that enters inside the bar is stopped out whenever the whole bar reaches its stop-loss, before any take-profit of that bar; never applied under bt_compat).",
       "enum": [
         "legacy",
         "adverse"
@@ -1077,7 +1077,7 @@
         "boolean",
         "null"
       ],
-      "description": "Backtest: test the account for liquidation (equity below the maintenance margin, isolated positions below their own) on every bar, matching bar included, with each position valued at the bar's worst price (low for longs, high for shorts, all positions of the same bar time at once), not only at the close. Default false: closes only, so a wick that wipes out the account inside a coarse bar is missed. Not applied under bt_compat."
+      "description": "Backtest: test the account for liquidation (equity below the maintenance margin, isolated positions below their own) on every bar, matching bar included, with each position valued at the bar's worst price (low for longs, high for shorts, all positions of the same bar time at once), not only at the close. Default on (false tests closes only, so a wick that wipes out the account inside a coarse bar is missed). Not applied under bt_compat."
     },
     "bt_net_cost": {
       "type": [
@@ -1107,7 +1107,7 @@
         "boolean",
         "null"
       ],
-      "description": "Backtest: a limit or stop entry holds its initial margin and entry fee from the moment it is placed until it fills, is cancelled or expires, and is refused (insufficient_funds_pending) when the free funds minus the other pending entries cannot cover it, as an exchange freezes margin for open orders. Default false: pending entries hold nothing. Not applied under bt_compat."
+      "description": "Backtest: a limit or stop entry holds its initial margin and entry fee from the moment it is placed until it fills, is cancelled or expires, and is refused (insufficient_funds_pending) when the free funds minus the other pending entries cannot cover it, as an exchange freezes margin for open orders. Default on (false: pending entries hold nothing). Not applied under bt_compat."
     },
     "bt_rules_before_first": {
       "type": [
@@ -1150,6 +1150,13 @@
         "null"
       ],
       "description": "Strict backtest mode (replay coverage / compatible wallet semantics)."
+    },
+    "bt_volume_cap_pct": {
+      "type": [
+        "number",
+        "null"
+      ],
+      "description": "Backtest: cap an entry fill at this percent of the turnover (quote volume) of the bar that fills it; the rest is not filled (a remainder below the lot size is refused as below_lot). 0 (default) = no cap; fills above 5% of a bar's turnover are reported as CAPACITY_VOLUME_PARTICIPATION. Not applied under bt_compat."
     },
     "charge_on_bomb": {
       "type": [

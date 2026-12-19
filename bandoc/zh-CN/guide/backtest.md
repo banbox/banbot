@@ -84,9 +84,30 @@ bot backtest --datadir /path/to/data --config experiment.yml --separate
 
 ## 回测注意事项
 
+### 疑似失真警告 (`distortionWarnings`)
+
+回测不能提前规避的失真，会在结束时汇总进 `detail.json` 顶层的 `distortionWarnings`（无警告为 `[]`；旧文件没有这个键），同时以红色（high）/黄色（medium）/青色（low）醒目行打印在 CLI 汇总里，并显示在 `assets.html` 页面顶部横幅。每项：`code`、`severity`（`high`/`medium`/`low`）、`message`（英文）、`messageZh`、`detail`（数字证据）、可选 `suggest`（如 `{"refine_tf":"1m"}`）。阈值是引擎常量（`opt/distortion.go`）。
+
+| code | 严重度 | 触发 | 处置 |
+|---|---|---|---|
+| `COARSE_BAR_NO_REFINE` | high | 未设 `refine_tf`、主周期大于 1m，且主周期 ≥15m 或有止损/止盈触发，“入场 bar 内离场”与“止损止盈同 bar 可触及”的笔数 ≥20 或占订单 >2% | 设 `refine_tf: 1m` 复核 |
+| `AUX_TF_ORDER_DECISION` | low | 有来自辅助周期回调的订单，已按决策周期撮合 | 仅提示 |
+| `UPI_METRIC_ARTIFACT` | high | `upiDaily / upiIntrabar > 20`，或在市时间占比 <5% 且 `upiDaily > 200` | 采用 `upiIntrabar` |
+| `EQUITY_DEPLETED_NOT_LIQUIDATED` | high | bar 级权益回撤 ≥90% 却未爆仓 | 检查杠杆与 `bt_liquidation_intrabar`，用 `refine_tf` 复核 |
+| `INTRABAR_LIQUIDATION` | high | 账户在 bar 内不利价触发爆仓 | 结果为 -100%，检查杠杆与仓位 |
+| `HIGH_TURNOVER_LOW_EDGE` | high | 成交额/初始权益 >100，且毛利 < 手续费+滑点，或手续费+滑点 ≥ 毛利的 80% | 提高单笔优势或降低换手 |
+| `CAPACITY_VOLUME_PARTICIPATION` | medium | 有成交超过所在 bar 成交额的 5%（给出最大值、p90、笔数） | 降低规模，或用 `bt_volume_cap_pct` 截断 |
+| `ZERO_SLIPPAGE` | medium | `bt_slippage_bps` 为 0 且订单数 >5000 | 设置合理滑点 |
+| `REJECT_HEAVY` | medium | 拒单数 > 成交订单数的 50% | 结果取决于资金放行了哪些单，增大本金或降低仓位后复核 |
+| `LEVERAGE_OVER_LIMIT` | high | 有订单杠杆高于配置杠杆（一致性自检，正常为 0） | 引擎缺陷，请报告 |
+| `CONCENTRATION` | medium | 订单数 <200，且利润前 3 笔订单或前 3 个 UTC 日占总利润 >60% | 结果不稳健 |
+| `NEG_STOP_PARAM` | medium | 止损/止盈阈值为负数，已按绝对值生效（Freqtrade 约定）；0 仍表示关闭 | 修正参数范围 |
+
+`bt_volume_cap_pct`（默认 0 关闭）：大于 0 时入场成交量不超过成交 bar 成交额的该百分比（所有入场单，不限于显式 Notional），超出部分不成交，余量低于最小手数按 `below_lot` 拒单。成交额取该 bar 的计价币成交额，无成交额的数据不受限。毛利按 利润+手续费 计，换手按 2×入场名义累计，滑点按 `bt_slippage_bps` 估算。
+
 ### 在途挂单占用保证金 (`bt_reserve_pending_margin`)
 
-默认回测不冻结未成交限价/触发入场单的保证金，策略可以每根 bar 叠挂新单，在途名义远超 钱包×杠杆也不会被拒，这会高估网格、做市和挂单类策略的容量与成交概率。`bt_reserve_pending_margin: true` 让这类入场单从下单起占用初始保证金与入场手续费，直到成交（转为持仓保证金）、撤销或过期；扣除其他在途入场单后自由资金不足时，下单即被拒，原因码 `insufficient_funds_pending`（进入 `rejectCounts`）。只对保证金品种的限价/触发入场单生效，市价单与现金（全额支付）品种不变；`bt_compat: v0.9` 恒关。它与只影响策略可见余额的 `pending_entry_reserve` 相互独立。
+不冻结未成交限价/触发入场单的保证金时，策略可以每根 bar 叠挂新单，在途名义远超 钱包×杠杆也不会被拒，这会高估网格、做市和挂单类策略的容量与成交概率。默认（`bt_reserve_pending_margin` 缺省即 true）让这类入场单从下单起占用初始保证金与入场手续费，直到成交（转为持仓保证金）、撤销或过期；扣除其他在途入场单后自由资金不足时，下单即被拒，原因码 `insufficient_funds_pending`（进入 `rejectCounts`）。只对保证金品种的限价/触发入场单生效，市价单与现金（全额支付）品种不变；`bt_compat: v0.9` 恒关；`bt_reserve_pending_margin: false` 恢复不冻结。它与只影响策略可见余额的 `pending_entry_reserve` 相互独立。
 
 ### 订单撮合周期 (`refine_tf`)
 
@@ -143,7 +164,7 @@ run_policy:
 | 追踪止损（`CallbackPct` / `ActivationPrice`） | 价格达到激活价后开始跟踪，从最优价回撤 `CallbackPct`% 触发退出；出场标签 `trailing_stop` |
 | OCO 组（`OCOGroup`） | 同账户、品种、策略、组名的待入场挂单中，同一根 K 线内按价格路径最早触发的一条成交，其余立即撤销，退出标签 `oco_cancel` |
 
-**bar 内顺序的歧义与 `bt_intrabar_policy`**：粗周期（5m 至 8h）bar 的合成路径按收盘颜色排序（阳线 O→L→H→C，阴线 O→H→L→C），而挂在 bar 之前的 Stop 入场、止盈、止损在决策时并不知道颜色，窄止损配宽止盈的突破策略因此会系统性偏乐观，撮合周期越粗越明显。`bt_intrabar_policy: adverse` 做悲观裁决：在 bar 内入场成交的订单，只要整根 bar 的范围触及其止损，就按止损出场（出场时刻紧随入场），且先于同一根 bar 的止盈；入场之前就已经形成的低点/高点也算在内。追踪止损同理：bar 内触及激活价且同 bar 达到止盈价时，按“激活价回撤 `CallbackPct`%”预先武装追踪止损（该 bar 触及则先于止盈成交；bar 已触及原有止损时不武装）。只有一个事件的 bar、已持仓订单、以及 `refine_tf` 细化后的 bar 不受影响。默认 `legacy`（现行路径）；`bt_compat: v0.9` 恒为 `legacy`。窄止损策略的粗周期结果应用 `refine_tf: 1m` 或 `adverse` 复核。
+**bar 内顺序的歧义与 `bt_intrabar_policy`**：粗周期（5m 至 8h）bar 的合成路径按收盘颜色排序（阳线 O→L→H→C，阴线 O→H→L→C），而挂在 bar 之前的 Stop 入场、止盈、止损在决策时并不知道颜色，窄止损配宽止盈的突破策略因此会系统性偏乐观，撮合周期越粗越明显。默认的 `adverse` 做悲观裁决：在 bar 内入场成交的订单，只要整根 bar 的范围触及其止损，就按止损出场（出场时刻紧随入场），且先于同一根 bar 的止盈；入场之前就已经形成的低点/高点也算在内。追踪止损同理：bar 内触及激活价且同 bar 达到止盈价时，按“激活价回撤 `CallbackPct`%”预先武装追踪止损（该 bar 触及则先于止盈成交；bar 已触及原有止损时不武装）。只有一个事件的 bar、已持仓订单、以及 `refine_tf` 细化后的 bar 不受影响。默认 `adverse`（悲观裁决）；`bt_intrabar_policy: legacy` 或 `bt_compat: v0.9` 为按颜色的旧路径。窄止损策略的粗周期结果仍应用 `refine_tf: 1m` 复核。
 
 字段含义和校验见[自定义策略](./strat_custom.md)。滑点只作用于市价类入场、止损止盈出场和强平；限价单不加滑点。
 
@@ -230,7 +251,7 @@ charge_on_bomb: false
 `margin_mode` 取 `cross`（全仓，默认）或 `isolated`（逐仓），只对合约（保证金）品种生效，现货、股票等全额支付品种忽略。优先级：`markets.<标签>.margin_mode` > `accounts.<名>.margin_mode` > 根级 `margin_mode` > `cross`。同一账户同一品种只有一种模式；不支持按单（`Enter`）或按策略切换。
 
 - 全仓：自由资金 = 权益 − 各持仓初始保证金，浮盈可用，爆仓按整个账户判定。
-- 爆仓检测默认只按每根 bar 的收盘价估值，粗周期 bar 内的影线爆仓会被漏掉（`refine_tf: 1m` 下可能整仓爆掉而 5m 下不爆）。`bt_liquidation_intrabar: true` 让每根 bar（含撮合用的细周期 bar）按不利价检测：多头用最低价、空头用最高价，同一时刻处理的各持仓同时取不利价，权益低于维持保证金（逐仓为该持仓自身保证金不足）即按上述规则触发；是保守估计（bar 内入场的持仓也按整根 bar 的不利价计）。默认关闭，`bt_compat: v0.9` 下不生效。
+- 只按每根 bar 的收盘价估值的爆仓检测会漏掉粗周期 bar 内的影线爆仓（`refine_tf: 1m` 下可能整仓爆掉而 5m 下不爆）。默认开启的 `bt_liquidation_intrabar` 让每根 bar（含撮合用的细周期 bar）按不利价检测：多头用最低价、空头用最高价，同一时刻处理的各持仓同时取不利价，权益低于维持保证金（逐仓为该持仓自身保证金不足）即按上述规则触发；是保守估计（bar 内入场的持仓也按整根 bar 的不利价计）。`bt_liquidation_intrabar: false` 或 `bt_compat: v0.9` 恢复只看收盘价。
 - 逐仓（回测与本地账本）：每个持仓在开仓时从现金预留自己的保证金（成本 / 杠杆；入场手续费计入准入所需资金，成交时从现金扣除）；自由资金 = 现金 − 各持仓预留保证金，**不计浮动盈亏**；单个持仓亏损以其保证金为限，其保证金加浮动盈亏低于其维持保证金（沿用规则集的维持保证金/杠杆分档）时只强平该持仓（`exitTag: liquidation`），账户继续运行；超出保证金的亏损被记回订单盈亏（`info.margin_cap`）。手续费与资金费都从账户现金结算，不占用也不消耗持仓保证金。显式 `Amount` 的入场在两种模式下都受自由资金约束，不足时按 `min_open_rate` 缩量或拒绝。
 - 实盘：`prod` 经 banexg 的 `SetMarginMode` 在账户上线时（杠杆之前）设到交易所；交易所不支持切换则启动报错（`cross` 例外，视为交易所默认）。未配置 `margin_mode` 时不触碰交易所设置。`dry_run` 的模拟账户（execution 路径）只模拟全仓，配置 `isolated` 会在启动时报错；要看逐仓结果请用回测。
 - 策略里 `Wallet().Available()` 在逐仓下是现金扣预留保证金，在全仓下是权益扣初始保证金；`Wallet().Equity()` 两种模式都是现金加全部浮动盈亏。`s.Wallet().MarginMode()` 返回 `"cross"`、`"isolated"`，全额支付品种返回空串。以 `Wallet().Available()`/`Wallet().Equity()` 定仓或满仓的策略在两种模式下结果会不同。`Wallet().Available()` 默认不计已创建但未成交的入场单（资金在成交时检查并占用，与 v0.9.7 一致）；配置 `pending_entry_reserve: true` 后，这些入场单的初始保证金与入场手续费会从中扣除，同一根 bar 上先后发出的入场不再按同一笔资金定仓。

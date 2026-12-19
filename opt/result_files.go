@@ -35,6 +35,7 @@ func (r *BTResult) printBtResult(reset bool) *errs.Error {
 		r.logger().Warn("Stop-loss & take-profit triggered in one K-line — set proper `run_policy[i].refine_tf`",
 			zap.Int("bad", r.HitSlTp), zap.Int("total", r.OrderNum))
 	}
+	r.logDistortions()
 	r.logger().Info("Saved", zap.String("at", r.OutDir))
 	// Intermediate snapshots exclude open-position margin from available cash.
 	// Reconcile the final balance only after the backtest has closed positions.
@@ -208,7 +209,7 @@ func (r *BTResult) DumpCharts() {
 	if len(r.Plots.More) > 0 {
 		dataList = append(dataList, r.Plots.More...)
 	}
-	err := report.DumpChart(outPath, title, r.Plots.Labels, 5, tplData, dataList)
+	err := report.DumpChart(outPath, title, r.Plots.Labels, 5, tplData, dataList, distortionBanner(r.DistortionWarnings)...)
 	if err != nil {
 		r.logger().Error("save assets.html fail", zap.Error(err))
 	} else if cerr := report.WriteCard(r.OutDir, report.NewCard(dataList[0].Data, dataList[1].Data)); cerr != nil {
