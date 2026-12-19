@@ -142,6 +142,11 @@ type BTResult struct {
 	// core.LiquidationEquityDepleted (account value <= 0 without a margin call). Level 10 / 11 detail.json has no cause
 	// (it can only be a margin liquidation).
 	LiquidatedCause string `json:"liquidated_cause,omitempty"`
+	// LiquidationResidual (liquidated runs only): what the order list implies the account holds after the forced close
+	// (TotalInvest + the sum of the order profits) minus the 0 equity the contract records, i.e. totProfit is clamped to
+	// -TotalInvest while the orders alone sum to totProfit + LiquidationResidual. Positive: the clamp is pessimistic (the
+	// account kept value after the close); negative: the account went below zero and the clamp is optimistic.
+	LiquidationResidual *float64 `json:"liquidationResidual,omitempty"`
 	// FundShortage records failed margin top-ups and rejected / reduced entries; absent when there were none.
 	FundShortage *acct.FundShortage `json:"fundShortage,omitempty"`
 	runtimeDeps  *biz.RuntimeDeps
@@ -364,8 +369,7 @@ func (r *BTResult) collect() *errs.Error {
 	r.TotProfitPct = r.TotProfit * 100 / r.TotalInvest
 	if r.Liquidated {
 		// equity is 0 after the liquidation: the whole investment is lost
-		r.TotProfit = -r.TotalInvest
-		r.TotProfitPct = -100
+		r.clampLiquidatedProfit(sumProfit)
 	}
 	if r.MinReal > r.MaxReal {
 		r.MinReal = r.MaxReal
@@ -554,4 +558,13 @@ func (r *BTResult) setAnnualDays(rdeps *ReportDeps, orders []*ormo.InOutOrder) {
 				zap.String("calendar", key))
 		}
 	}
+}
+
+// clampLiquidatedProfit applies the liquidation contract to the totals (profit -TotalInvest, -100%) and records the
+// residual of the order list, orderSum being the sum of the order profits.
+func (r *BTResult) clampLiquidatedProfit(orderSum float64) {
+	residual := r.TotalInvest + orderSum
+	r.LiquidationResidual = &residual
+	r.TotProfit = -r.TotalInvest
+	r.TotProfitPct = -100
 }

@@ -245,7 +245,7 @@ charge_on_bomb: false
 
 `bt_fresh_equity` 默认开启：权益曲线、日权益、回撤和风险指标使用余额加未平仓订单当下浮盈。现货 base 币已在钱包市值中，不重复加合约浮盈。设为 false 仅用于对比旧缓存浮盈曲线；破产判定仍使用新鲜权益。比较不同构建的报告时应记录此设置和数据版本。
 
-`charge_on_bomb: false` 时，账户强平或权益耗尽正常结束回测，退出码可为 0；最终收益为 −100%、最大回撤 100%、后续权益为 0，不再开仓。`detail.json` 可出现 `liquidated`、`liquidated_at_ms`、`liquidated_symbol`、`liquidated_reason` 和 `liquidated_cause`（`margin_liquidation` / `equity_depleted`）。`charge_on_bomb: true` 会重置余额继续，相当于追加本金；不可把这种报告当作固定本金结果。
+`charge_on_bomb: false` 时，账户强平或权益耗尽正常结束回测，退出码可为 0；最终收益为 −100%、最大回撤 100%、后续权益为 0，不再开仓。`detail.json` 可出现 `liquidated`、`liquidated_at_ms`、`liquidated_symbol`、`liquidated_reason` 和 `liquidated_cause`（`margin_liquidation` / `equity_depleted`）。`liquidationResidual` 是订单明细推算的爆仓后账户价值（初始资金加订单盈亏之和；最终收益被钳为 −100%，所以订单盈亏之和 = `totProfit + liquidationResidual`）：正值表示钳位偏悲观，负值表示账户已为负、钳位偏乐观。`charge_on_bomb: true` 会重置余额继续，相当于追加本金；不可把这种报告当作固定本金结果。
 
 回测中余额不足时，`detail.json` 会出现 `fundShortage`：`entryRejects`（因资金不足取消的入场，不出现在订单列表中）、`entryReduced`（按 `min_open_rate` 缩量开仓），`events` 记录前 1000 条明细。出现这些记录时，结果已受资金约束影响。
 

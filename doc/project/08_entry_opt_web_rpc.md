@@ -184,7 +184,7 @@
 - 曲线按爆仓前的采样密度补零样本，`dailyEquity` 逐日补 0，`minReal` 0，`maxDrawDownPct` 100；
 - `Collect` 令 `totProfit=-totalInvest`、`totProfitPct=-100`、`finBalance=0`；
 - Ulcer 累加器 `AllowZero` 使 0 权益按 −100% 回撤计、CAGR −1（UPI = −100/UI，有限）；累加器因爆仓前日收盘 ≤ 0 失效时按 `DailyEquity` 重建（≤0 记 0）（`TestApplyLiquidationZeroEquityMetrics`、`TestApplyLiquidationClampsNonPositiveDailyCloses`）；
-- `detail.json` 仅此时出现 `liquidated:true`、`liquidated_at_ms`、`liquidated_symbol`、`liquidated_reason`、`liquidated_cause`；`out.log` 指标表多一行 `Liquidated`。
+- `detail.json` 仅此时出现 `liquidated:true`、`liquidated_at_ms`、`liquidated_symbol`、`liquidated_reason`、`liquidated_cause`、`liquidationResidual`（= 订单明细推算的爆仓后账户价值 `TotalInvest + Σ订单盈亏` 减去契约记录的 0 权益；`totProfit` 被钳为 `-TotalInvest`，故订单盈亏之和 = `totProfit + liquidationResidual`；正值表示钳位偏悲观，负值表示账户已为负、钳位偏乐观；`opt/result.go:clampLiquidatedProfit`）；`out.log` 指标表多一行 `Liquidated`。
 
 优化试验与普通回测走同一条路径，同参同区间指标一致。爆仓契约对应 `BtFeatureLevel` 10，破产原因对应 12。组合引擎（factor/statarb）的 NAV ≤ 0 见 [07_factor_engine.md](07_factor_engine.md)。
 
