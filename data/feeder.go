@@ -830,6 +830,8 @@ func (f *SeriesFeeder) ingest(barTfMSecs int64, rows []*orm.DataSeries) ([]*orm.
 		hourBars = f.Adjust.Apply(hourBars)
 	}
 	minState, minOhlcvs := state, ohlcvs
+	var feedDerived func() *errs.Error
+	derivedLast := false
 	// 应该按周期从大到小触发
 	if len(f.States) > 1 {
 		// For the 2nd and subsequent coarse grains. OHLC updates from the first
@@ -847,20 +849,32 @@ func (f *SeriesFeeder) ingest(barTfMSecs int64, rows []*orm.DataSeries) ([]*orm.
 			// 前面过滤了>，这里一定相等
 			ohlcvs = rows
 		}
-		for i := len(f.States) - 1; i >= 1; i-- {
-			state = f.States[i]
-			curRows := ohlcvs
-			srcMSecs := staMSecs
-			if useHour && state.TFMS() >= hourMSecs {
-				if len(hourBars) == 0 {
-					continue
+		feedDerived = func() *errs.Error {
+			for i := len(f.States) - 1; i >= 1; i-- {
+				state := f.States[i]
+				curRows := ohlcvs
+				srcMSecs := staMSecs
+				if useHour && state.TFMS() >= hourMSecs {
+					if len(hourBars) == 0 {
+						continue
+					}
+					curRows = hourBars
+					srcMSecs = hourMSecs
 				}
-				curRows = hourBars
-				srcMSecs = hourMSecs
+				if err := f.feedDerivedState(state, curRows, srcMSecs); err != nil {
+					return err
+				}
 			}
-			if err := f.feedDerivedState(state, curRows, srcMSecs); err != nil {
-				return nil, err
-			}
+			return nil
+		}
+		// A coarse bar completes together with the last bar of the finest timeframe. When orders are matched on
+		// that finest timeframe (refine_tf) and not on the coarse one, the finest bar goes first: the orders see
+		// the whole coarse bar (fills, StopBars expiry) before the strategy's callback of the coarse bar. Otherwise
+		// the coarsest goes first, as before.
+		if !useHour && f.matchesOnFinestOnly() {
+			derivedLast = true
+		} else if err := feedDerived(); err != nil {
+			return nil, err
 		}
 	}
 	isWarmUp := false
@@ -885,7 +899,29 @@ func (f *SeriesFeeder) ingest(barTfMSecs int64, rows []*orm.DataSeries) ([]*orm.
 	if isWarmUp {
 		f.IsWarmUp = false
 	}
+	if derivedLast {
+		if err := feedDerived(); err != nil {
+			return nil, err
+		}
+	}
 	return doneBars, nil
+}
+
+// matchesOnFinestOnly reports whether the orders of this run are matched on the finest timeframe of the feeder and
+// on no coarser one (refine_tf): a backtest-only ordering rule of the bar callbacks, see ingest.
+func (f *SeriesFeeder) matchesOnFinestOnly() bool {
+	if f.Deps == nil || f.Deps.Env == nil || f.Deps.Core == nil || len(f.States) < 2 || !f.FeedMode().Backtest {
+		return false
+	}
+	if !f.Deps.Core.OrderMatchEnabled(f.States[0].TimeFrame) {
+		return false
+	}
+	for _, st := range f.States[1:] {
+		if f.Deps.Core.OrderMatchEnabled(st.TimeFrame) {
+			return false
+		}
+	}
+	return true
 }
 
 // feedDerivedState aggregates source bars of srcMSecs (the finest state's bars, or the coarse loader's) into a

@@ -333,7 +333,7 @@ data/feaserver gRPC 特征服务（FeaFeeder）       只依赖根包；监听�
 | runtime_logger.go | `RuntimeDeps.Logger()` |
 | pipeline_env.go | `BarEnv`（`pipeline.Env` 的 data 实现：以 RuntimeDeps 的品种目录重采样与读缺口，feeder 上附带复权）与 `feederPolicy`（一次解析 feeder 的准入策略） |
 | bar_cache.go | `BarWindowCache`：试验运行共享的只读历史窗口缓存，键为（sid, tf, 字段, 区间, 页长, 读取方式），已解码的 `[]*orm.DataSeries` 不改 `Values`；`Load` 给每个读者逐行浅拷贝（feeder 会就地写 `Ins/Sid/IsWarmUp`），同窗口并发读只触发一次读库，超过字节预算的窗口直通不缓存；`TfSeriesLoader.SetNext` 与 `Feeder.getTfKlines`（预热）经 `RuntimeDeps.SetBarCache` 安装的缓存读取 |
-| feeder.go | 单交易对 feeder：`Feeder` / `SeriesFeeder`，持有 `[]*pipeline.BarAssembler`，多周期聚合、预热、单一出口 `FireCallBacks`；`IDataFeeder` |
+| feeder.go | 单交易对 feeder：`Feeder` / `SeriesFeeder`，持有 `[]*pipeline.BarAssembler`，多周期聚合、预热、单一出口 `FireCallBacks`；`IDataFeeder`。`ingest` 默认粗周期先于最细周期触发；回测且订单只在最细周期撮合（`refine_tf`，`OrderMatchEnabled` 仅最细周期）时最细周期先触发（`matchesOnFinestOnly`），使策略 bar 回调前最后一根撮合 bar 的成交与 `StopBars` 到期已完成 |
 | db_feeder.go | 回测的库内 feeder：`DBSeriesFeeder`（`IHistFeeder`/`IHistDataFeeder`）与粗周期批次 `CoarseBatch` |
 | tf_loader.go | `TfSeriesLoader`：分批读库、逐行游标 |
 | feeder_adjust.go | feeder 的读取时复权（`FeederAdjust`：因子线、模式、锚点）、因子变化时的 `reAnchor`（`AdjEvent`、价位换算、预热重放）、实盘因子线刷新 |
