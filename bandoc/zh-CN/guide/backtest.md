@@ -90,7 +90,7 @@ bot backtest --datadir /path/to/data --config experiment.yml --separate
 
 | code | 严重度 | 触发 | 处置 |
 |---|---|---|---|
-| `COARSE_BAR_NO_REFINE` | high | 未设 `refine_tf`、主周期大于 1m，且主周期 ≥15m 或有止损/止盈触发；受影响订单（入场 bar 内离场、出口价落在入场 bar 内、止损止盈同 bar 都可触及等需要 bar 内路径假设的订单，去重）占已成交订单（历史订单记录数，分批平仓的子单分别计）的比例 ≥5%（常量 `DistCoarseMinRatio`）且不少于 3 笔（`DistCoarseMinCount`：1～2 笔看不出规律，避免小样本误报） | 先用主周期回测；出现此警告再用 `refine_tf: 1m` 复核。不要预先开启，小周期撮合有明显性能损耗；低于 5% 的零星订单不告警也不给 `suggest` |
+| `COARSE_BAR_NO_REFINE` | high | 未设 `refine_tf`、主周期大于 1m，且主周期 ≥15m 或有止损/止盈触发；受影响订单（入场 bar 内离场、出口价落在入场 bar 内、止损止盈同 bar 都可触及，以及同一品种同 bar 成交多个止损/限价入场、OCO 入场两侧同 bar 都可触发、同 bar 有入场因资金不足被拒时一起成交的入场——这些成交先后和谁能拿到保证金都由假设路径决定，等需要 bar 内路径假设的订单，去重）占已成交订单（历史订单记录数，分批平仓的子单分别计）的比例 ≥5%（常量 `DistCoarseMinRatio`；当至少 80% 的离场是止损/止盈/追踪触发时为 3%，`DistCoarseMinRatioProtect`）且不少于 3 笔（`DistCoarseMinCount`：1～2 笔看不出规律，避免小样本误报） | 先用主周期回测；出现此警告再用 `refine_tf: 1m` 复核。不要预先开启，小周期撮合有明显性能损耗；低于 5% 的零星订单不告警也不给 `suggest` |
 | `AUX_TF_ORDER_DECISION` | low | 有来自辅助周期回调的订单，已按决策周期撮合 | 仅提示 |
 | `UPI_METRIC_ARTIFACT` | high | `upiDaily / upiIntrabar > 20`，或在市时间占比 <5% 且 `upiDaily > 200` | 采用 `upiIntrabar` |
 | `EQUITY_DEPLETED_NOT_LIQUIDATED` | high | bar 级权益回撤 ≥90% 却未爆仓 | 检查杠杆与 `bt_liquidation_intrabar`，用 `refine_tf` 复核 |

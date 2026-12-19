@@ -624,6 +624,9 @@ func (o *SimBroker) runPendingAction(act *barActionItem, evt *orm.DataSeries, ba
 	var err *errs.Error
 	var follow *barActionItem
 	if act.exOrder.Enter {
+		if bar != nil && (act.stopTriggered || strings.Contains(act.exOrder.OrderType, banexg.OdTypeLimit)) {
+			o.paths.noteTriggerEntry(od, bar)
+		}
 		err = o.fillPendingEnterWithBar(od, act.price, act.fillMS, bar, act.fillBarRate)
 		if err == nil && evt != nil {
 			// 入场后可能立刻触发止损/止盈
@@ -919,6 +922,9 @@ func (o *SimBroker) rejectEntry(od *ormo.InOutOrder, code string, atMS int64) *e
 	err := o.LocalExit(od, atMS, tag, od.InitPrice, "rejected: "+code, "")
 	o.fireOdChange(od, strat.OdChgExitFill)
 	if code == ledger.RejectInsufficientFunds {
+		if evt := o.curEvt; evt != nil {
+			o.paths.noteFundsReject(evt.TimeMS)
+		}
 		o.onLowFunds()
 	}
 	return err
@@ -1052,6 +1058,16 @@ func (o *SimBroker) matchOCOPendingGroup(orders []*ormo.InOutOrder, symbol, stra
 	if winner.fill.StopTriggered {
 		winner.od.Stop = 0
 	}
+	matchedSides := 0
+	for _, c := range candidates {
+		if c.matched {
+			matchedSides++
+		}
+	}
+	if matchedSides >= 2 {
+		o.paths.noteOCOBothReachable(winner.od)
+	}
+	o.paths.noteTriggerEntry(winner.od, bar)
 	err := o.fillPendingEnterWithBar(winner.od, winner.fill.Price, winner.fill.TimeMS, bar, winner.fill.Rate)
 	if err != nil {
 		return 0, err

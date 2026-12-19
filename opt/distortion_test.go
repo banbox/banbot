@@ -23,6 +23,14 @@ func coarseCase(n, affected, mainSecs int, refine bool) DistortionInput {
 		TotalInvest: 1e9, SlippageBps: 5, Path: orders.PathStats{AffectedOrders: affected, ProtectExits: 1}}
 }
 
+// protectCase has n orders (n exits), of which protect left by a stop-loss / take-profit trigger, affected relied on
+// an assumed in-bar path.
+func protectCase(n, affected, protect int) DistortionInput {
+	in := coarseCase(n, affected, 900, false)
+	in.Path.Exits, in.Path.ProtectExits = n, protect
+	return in
+}
+
 func codes(ws []DistortionWarning) map[string]string {
 	m := map[string]string{}
 	for _, w := range ws {
@@ -46,6 +54,9 @@ func TestDetectDistortions(t *testing.T) {
 		{"coarse small sample 1 of 10 silent (below the count floor)", coarseCase(10, 1, 900, false), map[string]string{}},
 		{"coarse small sample 3 of 10 fires", coarseCase(10, 3, 900, false), map[string]string{DistCoarseBarNoRefine: SevHigh}},
 		{"coarse 5m main with protection exits", coarseCase(100, 6, 300, false), map[string]string{DistCoarseBarNoRefine: SevHigh}},
+		{"protect-heavy exits: 4.5% fires (27681 shape)", protectCase(851, 38, 837), map[string]string{DistCoarseBarNoRefine: SevHigh}},
+		{"protect-heavy exits: 2.9% silent", protectCase(1000, 29, 900), map[string]string{}},
+		{"few protect exits keep the 5% floor", protectCase(1000, 45, 100), map[string]string{}},
 		{"refine set silences coarse", coarseCase(1000, 200, 900, true), map[string]string{}},
 		{"1m main never asks for refine", coarseCase(1000, 200, 60, false), map[string]string{}},
 		{"aux decision", DistortionInput{Orders: manyOrders(300, 10, 1000), EndMS: week * 60, TotalInvest: 10000, SlippageBps: 5,
