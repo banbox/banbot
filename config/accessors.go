@@ -162,6 +162,11 @@ func (c *Config) IntrabarAdverse() bool {
 	return c != nil && c.BTIntrabarPolicy == "adverse" && !c.compatV09()
 }
 
+// ReservePendingMargin reports bt_reserve_pending_margin; the bt_compat preset (v0.9.x) never reserves.
+func (c *Config) ReservePendingMargin() bool {
+	return c != nil && c.BTReservePendingMargin && !c.compatV09()
+}
+
 // LegacyExitPrice reports bt_legacy_exit_price or the bt_compat preset: exits are booked at the simulated fill price
 // without rounding to the price tick (v0.9.x rounded entries only).
 func (c *Config) LegacyExitPrice() bool {

@@ -5,19 +5,20 @@ package rule
 // definition; the packages that raise a code (strat, execution/ledger, biz/rolls, biz/orders) alias these
 // constants instead of repeating the string. The rule.Reason codes come from Reason.String.
 const (
-	CodeFXUnavailable         = "fx_unavailable"         // the base currency cannot be converted to the settlement currency
-	CodeValueUnavailable      = "value_unavailable"      // the account cannot be valued (missing mark or rate)
-	CodeInsufficientFunds     = "insufficient_funds"     // the account cannot pay for the order
-	CodeRoundsToZero          = "rounds_to_zero"         // the sized quantity is zero
-	CodeSessionClosed         = "session_closed"         // the instrument's market is not in session
-	CodeUnknownInstrument     = "unknown_instrument"     // the ledger does not know the instrument
-	CodePositionClosed        = "position_closed"        // there is no position to reduce
-	CodeExpired               = "expired"                // the contract expired
-	CodePriceOffTick          = "price_off_tick"         // the limit price is not a multiple of the tick
-	CodeNoMarginModel         = "no_margin_model"        // a short option order whose margin no source declares
-	CodeUnderlyingUnavailable = "underlying_unavailable" // the underlying price the option margin needs is unknown
-	CodeRollCloseFailed       = "roll_close_failed"      // the old leg of a live contract roll could not be closed
-	CodeRollCloseDeferred     = "roll_close_deferred"    // the old leg of a back-test roll was closed at its last known price
+	CodeFXUnavailable            = "fx_unavailable"             // the base currency cannot be converted to the settlement currency
+	CodeValueUnavailable         = "value_unavailable"          // the account cannot be valued (missing mark or rate)
+	CodeInsufficientFunds        = "insufficient_funds"         // the account cannot pay for the order
+	CodeInsufficientFundsPending = "insufficient_funds_pending" // the account cannot pay for the order on top of the entries still waiting for their fill (bt_reserve_pending_margin)
+	CodeRoundsToZero             = "rounds_to_zero"             // the sized quantity is zero
+	CodeSessionClosed            = "session_closed"             // the instrument's market is not in session
+	CodeUnknownInstrument        = "unknown_instrument"         // the ledger does not know the instrument
+	CodePositionClosed           = "position_closed"            // there is no position to reduce
+	CodeExpired                  = "expired"                    // the contract expired
+	CodePriceOffTick             = "price_off_tick"             // the limit price is not a multiple of the tick
+	CodeNoMarginModel            = "no_margin_model"            // a short option order whose margin no source declares
+	CodeUnderlyingUnavailable    = "underlying_unavailable"     // the underlying price the option margin needs is unknown
+	CodeRollCloseFailed          = "roll_close_failed"          // the old leg of a live contract roll could not be closed
+	CodeRollCloseDeferred        = "roll_close_deferred"        // the old leg of a back-test roll was closed at its last known price
 )
 
 // RejectCode describes one code of RejectCodes.
@@ -36,7 +37,7 @@ func RejectCodes() []RejectCode {
 		out = append(out, RejectCode{r.String(), "rule"})
 	}
 	for _, c := range []RejectCode{
-		{CodeRoundsToZero, "sizing"}, {CodeFXUnavailable, "sizing"}, {CodeValueUnavailable, "sizing"}, {CodeInsufficientFunds, "sizing"},
+		{CodeRoundsToZero, "sizing"}, {CodeFXUnavailable, "sizing"}, {CodeValueUnavailable, "sizing"}, {CodeInsufficientFunds, "sizing"}, {CodeInsufficientFundsPending, "sizing"},
 		{CodeSessionClosed, "ledger"}, {CodeUnknownInstrument, "ledger"}, {CodePositionClosed, "ledger"}, {CodeExpired, "ledger"},
 		{CodePriceOffTick, "ledger"}, {CodeNoMarginModel, "ledger"}, {CodeUnderlyingUnavailable, "ledger"},
 		{CodeRollCloseFailed, "roll"}, {CodeRollCloseDeferred, "roll"},

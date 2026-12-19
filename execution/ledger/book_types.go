@@ -403,12 +403,13 @@ type OrderRejection struct {
 }
 
 const (
-	RejectInsufficientFunds = rule.CodeInsufficientFunds
-	RejectSessionClosed     = rule.CodeSessionClosed
-	RejectUnknownInstrument = rule.CodeUnknownInstrument
-	RejectPositionClosed    = rule.CodePositionClosed
-	RejectExpired           = rule.CodeExpired
-	RejectPriceOffTick      = rule.CodePriceOffTick
+	RejectInsufficientFunds        = rule.CodeInsufficientFunds
+	RejectInsufficientFundsPending = rule.CodeInsufficientFundsPending
+	RejectSessionClosed            = rule.CodeSessionClosed
+	RejectUnknownInstrument        = rule.CodeUnknownInstrument
+	RejectPositionClosed           = rule.CodePositionClosed
+	RejectExpired                  = rule.CodeExpired
+	RejectPriceOffTick             = rule.CodePriceOffTick
 	// RejectNoMarginModel: a short option order on an instrument whose margin neither the venue nor the rule
 	// set declares; RejectUnderlyingUnavailable: the underlying's price needed for that margin is not known.
 	RejectNoMarginModel         = rule.CodeNoMarginModel
