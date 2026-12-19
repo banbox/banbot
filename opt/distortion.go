@@ -40,13 +40,8 @@ const (
 
 // Thresholds of the distortion checks (documented in bandoc backtest guide, "Suspected distortion").
 const (
-	DistCoarseMinRatio = 0.05 // COARSE_BAR_NO_REFINE: affected orders / filled orders at least this ...
-	DistCoarseMinCount = 3    // ... and at least this many orders (1-2 orders show no pattern)
-	// DistCoarseMinRatioProtect replaces DistCoarseMinRatio for a strategy that leaves almost only by stop-loss /
-	// take-profit / trailing triggers (at least DistProtectExitShare of its exits): there every in-bar race is a
-	// fill the path decides, so a smaller share already moves the result.
-	DistCoarseMinRatioProtect = 0.03
-	DistProtectExitShare      = 0.8
+	DistCoarseMinRatio        = 0.05    // COARSE_BAR_NO_REFINE: affected orders / filled orders at least this ...
+	DistCoarseMinCount        = 3       // ... and at least this many orders (1-2 orders show no pattern)
 	DistCoarseMinTFSecs       = 15 * 60 // main timeframe that counts as coarse on its own
 	DistUPIRatio              = 20.0    // UPI_METRIC_ARTIFACT: upiDaily / upiIntrabar above this
 	DistUPIInMarket           = 0.05    // ... or the in-market share below this with upiDaily above DistUPIMinDaily
@@ -128,9 +123,6 @@ func checkPathAssumptions(in DistortionInput, add func(DistortionWarning)) {
 		ratio := float64(affected) / float64(n)
 		coarse := in.MainTFSecs >= DistCoarseMinTFSecs || in.Path.ProtectExits > 0
 		minRatio := DistCoarseMinRatio
-		if in.Path.Exits > 0 && float64(in.Path.ProtectExits) >= DistProtectExitShare*float64(in.Path.Exits) {
-			minRatio = DistCoarseMinRatioProtect
-		}
 		if coarse && affected >= DistCoarseMinCount && ratio >= minRatio {
 			add(DistortionWarning{Code: DistCoarseBarNoRefine, Severity: SevHigh,
 				Message:   fmt.Sprintf("%d of %d orders (%.1f%%, threshold %.0f%%) depend on an assumed price path inside a bar (exit in the entry bar, stop-loss and take-profit both reachable, several entry triggers or an OCO pair reachable in one bar, entries competing for funds in one bar); rerun with refine_tf to check", affected, n, ratio*100, minRatio*100),

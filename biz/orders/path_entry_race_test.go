@@ -30,6 +30,17 @@ func TestEntryRaceCounts(t *testing.T) {
 			t.Fatalf("got %+v", got)
 		}
 	})
+	t.Run("several instruments with one entry each per bar is no race", func(t *testing.T) {
+		var tr pathTracker
+		for bt := int64(1); bt <= 5; bt++ {
+			for sid := int64(1); sid <= 20; sid++ {
+				tr.fillTrigger(raceOrder(bt*100+sid, sid), bar(bt*1000))
+			}
+		}
+		if got := tr.snapshot(); got.AffectedOrders != 0 || got.MultiTriggerEntries != 0 {
+			t.Fatalf("got %+v", got)
+		}
+	})
 	t.Run("two trigger entries of one instrument in a bar", func(t *testing.T) {
 		var tr pathTracker
 		tr.fillTrigger(raceOrder(1, 1), bar(1000))
