@@ -74,6 +74,10 @@ func TestDetectDistortions(t *testing.T) {
 			TotalInvest: 10000, SlippageBps: 5, Leverage: 2}, map[string]string{DistLeverageOverLimit: SevMedium}},
 		{"concentration", DistortionInput{Orders: append(manyOrders(10, 1, 100), DistOrder{Profit: 1000, Notional: 100, Leverage: 2, ExitMS: 5 * 86400000}),
 			EndMS: week * 60, TotalInvest: 10000, SlippageBps: 5}, map[string]string{DistConcentration: SevMedium}},
+		{"pending not reserved", DistortionInput{Orders: manyOrders(300, 10, 1000), EndMS: week * 60, TotalInvest: 10000, SlippageBps: 5,
+			ReserveOff: true, Path: orders.PathStats{PendingEntries: 100}}, map[string]string{DistPendingNotReserved: SevMedium}},
+		{"pending not reserved but few limit entries", DistortionInput{Orders: manyOrders(300, 10, 1000), EndMS: week * 60, TotalInvest: 10000, SlippageBps: 5,
+			ReserveOff: true, Path: orders.PathStats{PendingEntries: 5}}, map[string]string{}},
 		{"neg stop param", DistortionInput{Orders: manyOrders(300, 10, 1000), EndMS: week * 60, TotalInvest: 10000, SlippageBps: 5,
 			ParamWarnings: []engine.ParamWarning{{Code: DistNegStopParam, Message: "StopLoss=-0.05 is negative", Count: 3}}}, map[string]string{DistNegStopParam: SevMedium}},
 	}

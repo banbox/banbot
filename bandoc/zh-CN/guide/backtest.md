@@ -101,6 +101,7 @@ bot backtest --datadir /path/to/data --config experiment.yml --separate
 | `REJECT_HEAVY` | medium | 拒单数 > 成交订单数的 50% | 结果取决于资金放行了哪些单，增大本金或降低仓位后复核 |
 | `LEVERAGE_OVER_LIMIT` | medium | 有订单杠杆高于配置杠杆（通常是策略用 `strat.Leverage` 指定了更高的杠杆） | 配置杠杆并非实际生效杠杆，确认是否有意 |
 | `CONCENTRATION` | medium | 订单数 <200，且利润前 3 笔订单或前 3 个 UTC 日占总利润 >60% | 结果不稳健 |
+| `PENDING_MARGIN_NOT_RESERVED` | medium | `bt_reserve_pending_margin` 已关闭（显式 false 或 `bt_compat`），且下单的限价/触发入场挂单（按下单次数计）≥3 笔且相当于已成交订单的 ≥5% | 未成交挂单不占保证金会高估容量；去掉该关闭配置复核 |
 | `NEG_STOP_PARAM` | medium | 止损/止盈阈值为负数，已按绝对值生效（Freqtrade 约定）；0 仍表示关闭 | 修正参数范围 |
 
 `bt_volume_cap_pct`（默认 0 关闭）：大于 0 时入场成交量不超过成交 bar 成交额的该百分比（所有入场单，不限于显式 Notional），超出部分不成交，余量低于最小手数按 `below_lot` 拒单。成交额取该 bar 的计价币成交额，无成交额的数据不受限。毛利按 利润+手续费 计，换手按 2×入场名义累计，滑点按 `bt_slippage_bps` 估算。

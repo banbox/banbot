@@ -1051,8 +1051,12 @@ func (o *SimBroker) enterOrder(exs *orm.Instrument, tf string, req *strat.EnterR
 // open orders. The reservation itself is derived from the order list (AccountLedger.PendingEntryNeed), so a fill,
 // cancellation or expiry releases it. The check uses the ledger at the decision time, nothing of the coming bars.
 func (o *SimBroker) reservePendingEntry(exs *orm.Instrument, tf string, req *strat.EnterReq, od *ormo.InOutOrder) (rejected bool) {
-	if !o.RuntimeCfg.reservePending || !o.IsBacktest() || od.GetInfoInt64(ormo.OdInfoMktLimitEnter) != 0 ||
+	if !o.IsBacktest() || od.GetInfoInt64(ormo.OdInfoMktLimitEnter) != 0 ||
 		!(od.Stop > 0 || req.Limit > 0 && strings.Contains(od.Enter.OrderType, banexg.OdTypeLimit)) {
+		return false
+	}
+	o.paths.notePendingEntry()
+	if !o.RuntimeCfg.reservePending {
 		return false
 	}
 	l, li, err := o.LedgerInst(od)
