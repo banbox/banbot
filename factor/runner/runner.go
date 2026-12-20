@@ -151,6 +151,13 @@ type OutputConfig struct {
 	// Panel selects the research panel rows ("" or "all": one row per instrument and column at every decision,
 	// "none": no panel rows; events, run.json Summary and every ledger number are unaffected).
 	Panel string `json:",omitempty"`
+	// ResearchQuantiles is the number of factor-value buckets of the evaluation (0 = research.AnalysisQuantiles).
+	// ResearchLags are the decisions of execution delay to scan, ResearchGroup names the DataSeries field that
+	// groups the instruments. They change only the evaluation report: not the strategy, its hash or the run identity,
+	// and a live run ignores them.
+	ResearchQuantiles int            `json:",omitempty"`
+	ResearchLags      []int          `json:",omitempty"`
+	ResearchGroup     *ResearchGroup `json:",omitempty"`
 }
 
 // Sink must persist/idempotently coordinate targets before returning success.
@@ -260,6 +267,9 @@ type evaluation struct {
 	weights, previous map[int32]float64
 	deadline          int64
 	previousColumns   map[string]map[int32]fcore.Numeric
+	// lagged and groups are captured at the decision and never mutated afterwards
+	lagged []research.LaggedColumns
+	groups map[int32]string
 }
 
 func (c AccountConfig) isSpotSID(sid int32) bool {

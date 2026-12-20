@@ -173,6 +173,10 @@ func (b *schemaBuilder) advancedSchema(path string, rule advRule) *jsonschema.Sc
 				child = advRule{Kind: advEnum, Enum: section.Modes}
 			case "method":
 				child = advRule{Kind: advEnum, Enum: section.Methods}
+			case "group":
+				if section.Name == "research" {
+					child = advRule{Kind: advMap}
+				}
 			}
 			childPath := path + "." + name
 			switch {
@@ -233,6 +237,8 @@ func (b *schemaBuilder) advancedSchema(path string, rule advRule) *jsonschema.Sc
 		res.Type = "array"
 	case advStrList:
 		res.Type, res.Items = "array", &jsonschema.Schema{Type: "string", MinLength: intPtr(1)}
+	case advPosInts:
+		res.Type, res.Items = "array", &jsonschema.Schema{Type: "integer", Minimum: f64(1)}
 	case advMap:
 		res.Type = "object"
 	case advDuration:

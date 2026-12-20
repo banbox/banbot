@@ -76,5 +76,10 @@ func (a AccountConfig) clone() AccountConfig {
 
 func (o OutputConfig) clone() OutputConfig {
 	o.Manifest = research.CloneManifestSpec(o.Manifest)
+	o.ResearchLags = slices.Clone(o.ResearchLags)
+	if o.ResearchGroup != nil {
+		g := *o.ResearchGroup
+		o.ResearchGroup = &g
+	}
 	return o
 }

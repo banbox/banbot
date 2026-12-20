@@ -37,6 +37,9 @@ func Run(ctx context.Context, c Config, sink Sink, out Output) (result Result, r
 	return rt.result, runErr
 }
 
+// evaluate is research.Evaluate; tests replace it to see the EvaluationSpec the runner builds.
+var evaluate = research.Evaluate
+
 // replayRun owns all mutable state of one Run. One replayRun is used by exactly
 // one goroutine.
 type replayRun struct {
@@ -57,6 +60,8 @@ type replayRun struct {
 	history           *research.ICHistory
 	labelSpec         research.LabelSpec
 	acc               *research.Accumulator
+	layers            *research.LayerBook
+	lags              *lagRing
 	barrier           fcore.RoundBarrier
 	k                 roundStep // the round-step kernel shared with Live
 
@@ -407,6 +412,8 @@ func (rt *replayRun) buildAccounting() (err error) {
 		if err != nil {
 			return err
 		}
+		rt.layers = research.NewLayerBook()
+		rt.lags = newLagRing(rt.c.ResearchLags)
 	}
 	rt.onClose(func(*error) { rt.barrier.Stop(); rt.barrier.Join() })
 	return nil
@@ -445,7 +452,7 @@ func (rt *replayRun) settleLabels(now int64) error {
 			}
 			labels = append(labels, l)
 		}
-		report, err := research.Evaluate(e.frame, evalUniv, labels, research.EvaluationSpec{AsOf: now, PrimaryLabel: e.label.Name, CostRate: rt.c.Manifest.Costs.FeeRate + rt.c.Manifest.Costs.SlippageRate, CurrentWeights: e.weights, PreviousWeights: e.previous, PreviousColumns: e.previousColumns})
+		report, err := evaluate(e.frame, evalUniv, labels, research.EvaluationSpec{AsOf: now, PrimaryLabel: e.label.Name, CostRate: rt.c.Manifest.Costs.FeeRate + rt.c.Manifest.Costs.SlippageRate, CurrentWeights: e.weights, PreviousWeights: e.previous, PreviousColumns: e.previousColumns, Quantiles: rt.c.ResearchQuantiles, Lagged: e.lagged, Groups: e.groups, Layers: rt.layers})
 		if err != nil {
 			return err
 		}
@@ -1021,6 +1028,9 @@ func (rt *replayRun) freezeSnapshot(ctx context.Context, spec fcore.SnapshotSpec
 	if reqErr != nil {
 		return nil, nil, reqErr
 	}
+	if !warming && rt.c.ResearchGroup != nil {
+		req = rt.groupRequirements(req, spec, grid)
+	}
 	requested := map[fcore.StreamKey]bool{}
 	for _, r := range req {
 		requested[fcore.StreamKey{SID: r.SID, Source: r.Source, TimeFrame: r.TimeFrame}] = true
@@ -1185,6 +1195,7 @@ func (rt *replayRun) freezeReduced(ctx context.Context, pitSpec fcore.SnapshotSp
 	if err != nil {
 		return nil, nil, err
 	}
+	pitReqs = rt.groupRequirements(pitReqs, pitSpec, grid)
 	pitToken, err := rt.barrier.Begin(ctx, rt.plan.Hash(), pitSpec, pitReqs, now+rt.c.ExpiryMS)
 	if err != nil {
 		return nil, nil, err
@@ -1392,14 +1403,20 @@ func (rt *replayRun) trackEvaluations(rd *round, dec decision, policyWeights map
 		if rt.rolling != nil {
 			evalUniv = spec.Universe
 		}
+		lagged := rt.lags.lagged()
+		var groups map[int32]string
+		if rt.c.ResearchGroup != nil {
+			groups = rt.decisionGroups(rd.snapshot, evalUniv.Evaluation)
+		}
 		for _, label := range rt.c.Manifest.Labels {
-			e := &evaluation{label: label, frame: frame, universe: evalUniv, begin: map[int32]backtest.Quote{}, end: map[int32]backtest.Quote{}, previous: rt.previousWeights, weights: weights, deadline: now + rt.c.ExpiryMS + label.Horizon + rt.c.LabelWaitMS, previousColumns: rt.previousColumns}
+			e := &evaluation{lagged: lagged, groups: groups, label: label, frame: frame, universe: evalUniv, begin: map[int32]backtest.Quote{}, end: map[int32]backtest.Quote{}, previous: rt.previousWeights, weights: weights, deadline: now + rt.c.ExpiryMS + label.Horizon + rt.c.LabelWaitMS, previousColumns: rt.previousColumns}
 			rt.evaluations = append(rt.evaluations, e)
 		}
 		if weights != nil {
 			rt.previousWeights = weights
 		}
 		rt.previousColumns = fcore.CloneFrame(frame).Values
+		rt.lags.push(rt.previousColumns)
 		rt.result.MaxPendingEvaluations = max(rt.result.MaxPendingEvaluations, len(rt.evaluations))
 	}
 	return nil

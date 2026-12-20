@@ -377,6 +377,20 @@ func applyFactorResearch(policy *config.RunPolicyConfig, c *runner.Config) error
 			if err := decodeFactorFields(map[string]any{"LabelWaitMS": value}, c); err != nil {
 				return err
 			}
+		case "quantiles":
+			if err := decodeFactorFields(map[string]any{"ResearchQuantiles": value}, c); err != nil {
+				return fmt.Errorf("factor research.quantiles: %w", err)
+			}
+		case "lags":
+			if err := decodeFactorFields(map[string]any{"ResearchLags": value}, c); err != nil {
+				return fmt.Errorf("factor research.lags: %w", err)
+			}
+			c.ResearchLags = runner.NormalizeLags(c.ResearchLags)
+		case "group":
+			c.ResearchGroup = nil
+			if err := decodeFactorFields(map[string]any{"ResearchGroup": value}, c); err != nil {
+				return fmt.Errorf("factor research.group: %w", err)
+			}
 		case "panel":
 			mode, isString := value.(string)
 			if !isString {
@@ -667,7 +681,7 @@ func inspectArchiveChunk(c *runner.Config, index int, sids map[int32]bool, schem
 		if err != nil {
 			return err
 		}
-		inputs = plan.ScopedInputs()
+		inputs = c.ResearchInputs(plan)
 	}
 	store, err := finput.OpenChunkStore(c.Chunks[index], c.MaxRecords)
 	if err != nil {

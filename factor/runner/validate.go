@@ -57,6 +57,9 @@ func validateReplayConfig(c Config, requireExecutionMetadata, checkInputs bool) 
 	if err := c.OutputConfig.validateIdentity(); err != nil {
 		return err
 	}
+	if err := c.OutputConfig.validateResearchOptions(); err != nil {
+		return err
+	}
 	_, combo, err := compileDecision(c)
 	if err != nil {
 		return err

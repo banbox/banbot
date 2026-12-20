@@ -493,6 +493,9 @@ llm_models:  # 浏览器助手使用的模型，按键排序选用首个；仅�
 #     research:
 #       label_wait_ms: 0
 #       panel: all # all(默认)|none：none 不写每个决策的 panel 行，事件/Summary/账本不变
+#       quantiles: 5 # 因子值分层桶数 2~50，默认 5；只改评估报告
+#       lags: [1, 2, 5] # 执行延迟扫描（决策次数，正整数，最多 32 个）；默认空
+#       group: {source: kline, field: sector} # 每个标的分组所在字段，按每次决策时刻读取；默认不分组
 #       labels:
 #         - name: next_return
 #           kind: executable-return # 当前归档驱动支持一个决策周期的此标签

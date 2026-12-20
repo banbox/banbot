@@ -572,7 +572,7 @@ func (a *factorStorageAssembly) addFundingRequests(task *runtimectx.Runtime, c *
 
 func (a *factorStorageAssembly) addScopedInputRequests(c *runner.Config, plan *fcore.Plan, factorIDs []int32) error {
 	needStopOHLC := c.Manifest.Portfolio.Holding != nil && c.Manifest.Portfolio.Holding.HasStopProtection()
-	scopedInputs := plan.ScopedInputs()
+	scopedInputs := c.ResearchInputs(plan)
 	hasAsOfLookback := false
 	for _, input := range scopedInputs {
 		if input.AsOfLatest && input.TimeFrame != "" && input.TimeFrame != "event" {

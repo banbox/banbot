@@ -4555,6 +4555,23 @@
           "research": {
             "type": "object",
             "properties": {
+              "group": {
+                "type": "object",
+                "properties": {
+                  "field": {
+                    "type": "string",
+                    "description": "Field of that source that names the group; strings, integers and other scalars are kept readable, NULL is no group. Required.",
+                    "minLength": 1
+                  },
+                  "source": {
+                    "type": "string",
+                    "description": "Data source of the group field, for example the source that carries industry labels. Required; it is subscribed for every instrument at the decision timeframe and read as of each decision.",
+                    "minLength": 1
+                  }
+                },
+                "description": "Mapping {source, field} naming the DataSeries field that holds each instrument's group (sector, board...), bound like group.demean(x, \"source\", \"field\") and read as of every decision. NULL or missing means no group. Default none.",
+                "additionalProperties": false
+              },
               "label_wait_ms": {
                 "type": "integer",
                 "description": "Extra milliseconds to wait past a label's horizon for its ending quote before the label is given up as unresolved. Non-negative, default 0.",
@@ -4594,8 +4611,22 @@
                 },
                 "description": "List of forward-return label specs {name, kind, horizon, overlapping, periods_per_year}. Omitted, one executable-return label per decision interval is used; an empty list is allowed only without research mode or history combos."
               },
+              "lags": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "description": "Execution delays to scan, as a list of positive integers counted in decisions (sorted and deduplicated on load, at most 32 values, each at most 1000). Each lag measures the factor value that many decisions old against the current label. Empty (default) keeps no frames."
+              },
               "panel": {
                 "description": "all (default) writes one panel row per instrument and column at every decision; none writes no panel rows. Events, summary and ledger numbers are unaffected."
+              },
+              "quantiles": {
+                "type": "integer",
+                "description": "Number of factor-value buckets of the evaluation, 2 to 50, default 5. Changes only the evaluation report, not the strategy.",
+                "minimum": 2,
+                "maximum": 50
               }
             },
             "description": "Research output settings: forward-return labels, how long to wait for a label to mature, and whether per-decision panel rows are written.",

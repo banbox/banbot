@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -117,5 +118,47 @@ func TestFactorYAMLPairsStrategyReportsPairs(t *testing.T) {
 	}
 	if len(run.Results) != 1 || len(run.Results[0].Pairs) != 1 || run.Results[0].Pairs[0].Y != "sid:1" || run.Results[0].Pairs[0].Bars == 0 || run.Results[0].Attribution == nil {
 		t.Fatalf("pairs/attribution missing from run.json: %s", raw)
+	}
+}
+
+func TestFactorYAMLResearchEvaluationSettings(t *testing.T) {
+	load := func(research string) ([]runner.Config, error) {
+		_, path := factorYAMLFixture(t)
+		body, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body = append(body, []byte("      research: "+research+"\n")...)
+		if err := os.WriteFile(path, body, 0600); err != nil {
+			t.Fatal(err)
+		}
+		spec, err := loadFactorYAMLSpec([]string{path})
+		if err != nil {
+			return nil, err
+		}
+		return buildFactorConfigs(spec, runner.Weights)
+	}
+	configs, err := load(`{quantiles: 10, lags: [5, 1, 5, 2], group: {source: kline, field: sector}}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := configs[0]
+	if c.ResearchQuantiles != 10 || !reflect.DeepEqual(c.ResearchLags, []int{1, 2, 5}) || c.ResearchGroup == nil || *c.ResearchGroup != (runner.ResearchGroup{Source: "kline", Field: "sector"}) {
+		t.Fatalf("settings not loaded: %+v %+v %+v", c.ResearchQuantiles, c.ResearchLags, c.ResearchGroup)
+	}
+	if configs, err = load(`{panel: all}`); err != nil || configs[0].ResearchQuantiles != 0 || configs[0].ResearchLags != nil || configs[0].ResearchGroup != nil {
+		t.Fatalf("defaults changed: %v", err)
+	}
+	if _, err = load(`{quantiles: 50}`); err != nil {
+		t.Fatalf("quantiles 50: %v", err)
+	}
+	for _, bad := range []string{
+		`{quantiles: 1}`, `{quantiles: 51}`, `{quantiles: 2.5}`, `{quantiles: "five"}`,
+		`{lags: [0]}`, `{lags: [-1]}`, `{lags: [1.5]}`, `{lags: 3}`, `{lags: [1001]}`,
+		`{group: {source: kline}}`, `{group: {field: sector}}`, `{group: sector}`, `{group: {source: kline, field: sector, extra: 1}}`,
+	} {
+		if _, err := load(bad); err == nil {
+			t.Errorf("research %s accepted", bad)
+		}
 	}
 }

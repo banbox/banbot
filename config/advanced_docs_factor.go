@@ -242,6 +242,26 @@ func advDocsFactorExpressions() map[string]advDoc {
 			En: `Extra milliseconds to wait past a label's horizon for its ending quote before the label is given up as unresolved. Non-negative, default 0.`,
 			Zh: `在标签期限之后额外等待其结束报价的毫秒数，超过则该标签记为未完成。非负，默认 0。`,
 		},
+		"research.quantiles": {
+			En: `Number of factor-value buckets of the evaluation, 2 to 50, default 5. Changes only the evaluation report, not the strategy.`,
+			Zh: `评估中因子值分层的桶数，2 到 50，默认 5。只改变评估报告，不改变策略。`,
+		},
+		"research.lags": {
+			En: `Execution delays to scan, as a list of positive integers counted in decisions (sorted and deduplicated on load, at most 32 values, each at most 1000). Each lag measures the factor value that many decisions old against the current label. Empty (default) keeps no frames.`,
+			Zh: `要扫描的执行延迟，为以决策次数计的正整数列表（加载时排序去重，最多 32 个，每个不超过 1000）。每个延迟度量更早那么多次决策的因子值对当前标签的预测力。空（默认）不保留任何帧。`,
+		},
+		"research.group": {
+			En: `Mapping {source, field} naming the DataSeries field that holds each instrument's group (sector, board...), bound like group.demean(x, "source", "field") and read as of every decision. NULL or missing means no group. Default none.`,
+			Zh: `映射 {source, field}，指定保存每个标的所属分组（行业、板块等）的 DataSeries 字段，绑定方式与 group.demean(x, "source", "field") 相同，按每次决策时刻读取。NULL 或缺失表示无分组。默认不分组。`,
+		},
+		"research_group.source": {
+			En: `Data source of the group field, for example the source that carries industry labels. Required; it is subscribed for every instrument at the decision timeframe and read as of each decision.`,
+			Zh: `分组字段所在的数据源，如提供行业标签的数据源。必填；会按决策周期为所有标的订阅，并按每次决策时刻读取。`,
+		},
+		"research_group.field": {
+			En: `Field of that source that names the group; strings, integers and other scalars are kept readable, NULL is no group. Required.`,
+			Zh: `该数据源中给出分组名的字段；字符串、整数等标量按可读形式保留，NULL 表示无分组。必填。`,
+		},
 		"research.panel": {
 			En: `all (default) writes one panel row per instrument and column at every decision; none writes no panel rows. Events, summary and ledger numbers are unaffected.`,
 			Zh: `all（默认）在每次决策为每个标的和列输出一行面板；none 不输出面板行。事件、汇总和账本数字不受影响。`,

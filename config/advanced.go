@@ -33,6 +33,7 @@ const (
 	advBool
 	advList     // list of anything
 	advStrList  // list of nonempty strings
+	advPosInts  // list of positive integers
 	advMap      // mapping (recursed into its own section)
 	advDuration // Go duration string
 	advRemoved  // removed key: always an error carrying Msg
@@ -93,7 +94,7 @@ func advancedRules() map[string]advRule {
 		"pit_min_universe_ratio": {Kind: advNumber, Hi: f64(1)}, "pit_delist_penalty_bps": {Kind: advNumber},
 		"margin_rate": {Kind: advDecimal}, "max_account_margin": {Kind: advDecimal}, "max_virtual_gross": {Kind: advDecimal}, "strategy_gross_limit": {Kind: advDecimal},
 		"static": {Kind: advBool}, "static_universe": {Kind: advBool}, "overlapping": {Kind: advBool}, "source_event_decisions": {Kind: advBool},
-		"columns": {Kind: advStrList},
+		"columns": {Kind: advStrList}, "lags": {Kind: advPosInts}, "quantiles": {Kind: advIntRange, Lo: f64(2), Hi: f64(50)},
 		// the stock-selection funnel (factor/screen)
 		"steps": {Kind: advList}, "rank": {Kind: advMap}, "top": {Kind: advIntRange, Lo: f64(1), Hi: f64(10000)}, "detail": {Kind: advBool},
 		"expr": {Kind: advString}, "order": {Kind: advEnum, Enum: []string{"asc", "desc"}, Msg: "%s must be asc or desc"},
@@ -198,7 +199,8 @@ func advancedSections() []advSection {
 		{Name: "transition", Match: has(".transition"), Keys: strings.Fields("mode exit_steps basis period_bars startup sizing on_reselect ratio final_threshold alpha entry_window_bars by_asset"), Modes: strings.Fields("direct linear-exit cohort geometric target-step")},
 		{Name: "transition_asset", Match: contains(".transition.by_asset."), Keys: strings.Fields("exit_steps ratio")},
 		{Name: "allocation", Match: has(".allocation"), Keys: strings.Fields("method volatility_column beta_column risk_window shrinkage risk_aversion reserve_ratio fixed_notional vol_target asset_cap group_caps turnover_limit drift_threshold net_cap beta_cap"), Methods: allocationMethod},
-		{Name: "research", Match: has(".research"), Keys: strings.Fields("labels label_wait_ms panel")},
+		{Name: "research", Match: has(".research"), Keys: strings.Fields("labels label_wait_ms panel quantiles lags group")},
+		{Name: "research_group", Match: has(".research.group"), Keys: strings.Fields("source field")},
 		{Name: "snapshot", Match: has(".snapshot"), Keys: strings.Fields("grid_time decision_time replay_time universe sid_map schemas source_versions adjustment_version visibility_policy")},
 		{Name: "snapshot_universe", Match: has(".snapshot.universe"), Keys: strings.Fields("version investable reference tradable evaluation tracked static")},
 		{Name: "screen", Match: has(".screen"), Keys: strings.Fields("steps rank top detail")},
@@ -243,7 +245,9 @@ func validateAdvanced(path string, fields map[string]any) error {
 			return ruleErrorf(CodeAdvancedInvalid, "%s cannot be null", field)
 		}
 		rule := rules[key]
-		if key == "mode" {
+		if key == "group" && section.Name == "research" {
+			rule = advRule{Kind: advMap}
+		} else if key == "mode" {
 			rule = advRule{Kind: advEnum, Enum: section.Modes, Msg: "%s has unsupported mode %v"}
 		} else if key == "method" {
 			rule = advRule{Kind: advEnum, Enum: section.Methods, Msg: "%s has unsupported combo method %v"}
@@ -365,6 +369,8 @@ func (r advRule) check(key, field string, value any) error {
 		}
 	case advStrList:
 		return checkStringList(key, field, value)
+	case advPosInts:
+		return checkPosIntList(field, value)
 	case advMap:
 		if reflect.TypeOf(value).Kind() != reflect.Map {
 			return ruleErrorf(CodeAdvancedInvalid, "%s must be a mapping", field)
@@ -515,4 +521,18 @@ func ParseDurationOverride(value any) (time.Duration, error) {
 		return 0, fmt.Errorf("invalid nonnegative duration %q", text)
 	}
 	return duration, nil
+}
+
+func checkPosIntList(field string, value any) error {
+	if kind := reflect.TypeOf(value).Kind(); kind != reflect.Slice {
+		return ruleErrorf(CodeAdvancedInvalid, "%s must be a list of positive integers", field)
+	}
+	list := reflect.ValueOf(value)
+	for i := range list.Len() {
+		item := list.Index(i).Interface()
+		if !nonnegativeInteger(item) || numeric(item) <= 0 {
+			return ruleErrorf(CodeAdvancedInvalid, "%s[%d] must be a positive integer", field, i)
+		}
+	}
+	return nil
 }

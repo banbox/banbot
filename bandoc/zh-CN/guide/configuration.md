@@ -1266,6 +1266,11 @@ accounts:
 | `research` | `labels` | 未来收益标签列表，每项含 name、kind、horizon、overlapping、periods_per_year。省略时每个决策周期默认一个 executable-return 标签；空列表仅在没有 research 模式和历史合成时允许。 |
 | `research` | `label_wait_ms` | 在标签期限之后额外等待其结束报价的毫秒数，超过则该标签记为未完成。非负，默认 0。 |
 | `research` | `panel` | all（默认）在每次决策为每个标的和列输出一行面板；none 不输出面板行。事件、汇总和账本数字不受影响。 |
+| `research` | `quantiles` | 评估中因子值分层的桶数，2 到 50，默认 5。只改变评估报告，不改变策略。 |
+| `research` | `lags` | 要扫描的执行延迟，为以决策次数计的正整数列表（加载时排序去重，最多 32 个，每个不超过 1000）。每个延迟度量更早那么多次决策的因子值对当前标签的预测力。空（默认）不保留任何帧。 |
+| `research` | `group` | 映射 {source, field}，指定保存每个标的所属分组（行业、板块等）的 DataSeries 字段，绑定方式与 group.demean(x, "source", "field") 相同，按每次决策时刻读取。NULL 或缺失表示无分组。默认不分组。 |
+| `research_group` | `source` | 分组字段所在的数据源，如提供行业标签的数据源。必填；会按决策周期为所有标的订阅，并按每次决策时刻读取。 |
+| `research_group` | `field` | 该数据源中给出分组名的字段；字符串、整数等标量按可读形式保留，NULL 表示无分组。必填。 |
 | `snapshot` | `grid_time` | 逻辑决策网格时刻（毫秒时间戳）。引擎在每次决策时覆盖它，写入的值对运行没有影响。 |
 | `snapshot` | `decision_time` | 快照的可见性截止时间（毫秒时间戳）。引擎在每次决策时覆盖它，写入的值对运行没有影响。 |
 | `snapshot` | `replay_time` | 任何非零值都会让可见性额外要求每行的本地接收时间不晚于截止时间（复现系统当时实际知道的内容），值本身会被替换为决策时间。默认 0 不考虑接收时间。 |
