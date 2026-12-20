@@ -118,6 +118,17 @@ func TestFactorReturnsCollinearColumnReportedMissing(t *testing.T) {
 	}
 }
 
+// A factor that explains nothing next to another one earned exactly 0: not its rounding error, and not "dropped".
+func TestFactorReturnsZeroCoefficientIsValid(t *testing.T) {
+	cols, sids := frFixture(40, 3, "a", "b")
+	byLabel := frLabel(sids, func(s int32) float64 { return .01 * cols["a"][s].Value })
+	for _, s := range factorReturnSections([]string{"a", "b"}, cols, sids, byLabel) {
+		if c := s.Coefs["b"]; !valid(c) || c.Value != 0 || !valid(s.Coefs["a"]) {
+			t.Fatalf("%+v", s.Coefs)
+		}
+	}
+}
+
 func TestFactorReturnsSampleRules(t *testing.T) {
 	cols, sids := frFixture(40, 4, "a", "b", "sparse", "flat")
 	z1 := frZ(cols["a"], sids)

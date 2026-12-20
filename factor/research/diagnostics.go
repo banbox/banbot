@@ -394,11 +394,26 @@ func (s *running) add(x float64) {
 	s.Mean += delta / float64(s.Count)
 	s.M2 += delta * (x - s.Mean)
 }
-func (s running) ir() fcore.Numeric {
+
+// noiseFloor is the relative size below which a spread or a coefficient is the rounding error of its inputs.
+const noiseFloor = 1e-12
+
+// std is the sample standard deviation; false when it is undefined or only the rounding error of a constant series
+// (a ratio over it would be an arbitrary huge number that differs between CPU architectures).
+func (s running) std() (float64, bool) {
 	if s.Count < 2 || s.M2 <= 0 {
+		return 0, false
+	}
+	std := math.Sqrt(s.M2 / float64(s.Count-1))
+	return std, std > noiseFloor*math.Abs(s.Mean)
+}
+
+func (s running) ir() fcore.Numeric {
+	std, ok := s.std()
+	if !ok {
 		return invalid()
 	}
-	return fcore.Numeric{Value: s.Mean / math.Sqrt(s.M2/float64(s.Count-1)), Validity: fcore.Valid}
+	return fcore.Numeric{Value: s.Mean / std, Validity: fcore.Valid}
 }
 
 type SeriesSummary struct {

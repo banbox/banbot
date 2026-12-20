@@ -406,15 +406,15 @@
             },
             {
               "factor": "value",
-              "ir": -1.18445681,
-              "mean": -0,
+              "ir": null,
+              "mean": 0,
               "p_value": null,
               "positive_share": 0,
               "returns": [
-                -0,
-                -0,
-                -0,
-                -0
+                0,
+                0,
+                0,
+                0
               ],
               "sections": 4,
               "t_stat": null
@@ -443,7 +443,7 @@
           "factors": [
             {
               "factor": "momentum",
-              "ir": -3562622799252225.5,
+              "ir": null,
               "mean": -0.030276504,
               "p_value": null,
               "positive_share": 0,
@@ -456,13 +456,13 @@
             },
             {
               "factor": "value",
-              "ir": -2.197118116,
-              "mean": -0,
+              "ir": null,
+              "mean": 0,
               "p_value": null,
               "positive_share": 0,
               "returns": [
-                -0,
-                -0
+                0,
+                0
               ],
               "sections": 2,
               "t_stat": null

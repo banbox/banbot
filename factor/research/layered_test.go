@@ -3,6 +3,8 @@ package research
 import (
 	"encoding/json"
 	"math"
+	"reflect"
+	"strings"
 	"testing"
 
 	fcore "github.com/banbox/banbot/factor/core"
@@ -344,5 +346,62 @@ func TestLayerNavStaysFinite(t *testing.T) {
 	}
 	if _, err := json.Marshal(s.stats("q1", 1)); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// The event form must give back exactly what Evaluate produced, costs included, and repeat nothing per quantile.
+func TestLayerSectionJSONRoundTrip(t *testing.T) {
+	book := NewLayerBook()
+	h := 20 * day
+	step(book, layerT0, h, 2, .0013, []int32{1, 2, 3, 4}, map[int32]float64{1: .1, 2: -.1, 3: .2, 4: 0})
+	full := step(book, layerT0+h, h, 2, .0013, []int32{3, 1, 4, 2}, map[int32]float64{1: .2, 2: -.2, 3: .1, 4: .1})
+	missing := step(book, layerT0+2*h, h, 2, .0013, []int32{1, 3, 2, 4}, map[int32]float64{1: .1, 3: .3, 2: -.2})
+	for i, sec := range []*LayerSection{full, missing} {
+		raw, err := json.Marshal(sec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var back LayerSection
+		if err := json.Unmarshal(raw, &back); err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(*sec, back) {
+			t.Fatalf("%+v became %+v", *sec, back)
+		}
+		if has := strings.Contains(string(raw), "Missing"); has != (i == 1) {
+			t.Fatalf("missing counts in %s", raw)
+		}
+	}
+	if err := json.Unmarshal([]byte(`{"Members":[1,2],"Gross":[0],"OneWayTurnover":[0,0]}`), new(LayerSection)); err == nil {
+		t.Fatal("ragged arrays accepted")
+	}
+}
+
+// A constant series has a standard deviation of rounding size: its ratio is undefined, not a huge number.
+func TestRunningRatioOfConstantSeries(t *testing.T) {
+	var s running
+	for _, v := range []float64{.1 + .2, .3, .1 + .2, .3} {
+		s.add(v)
+	}
+	if r := s.ir(); valid(r) {
+		t.Fatalf("ir = %v", r.Value)
+	}
+	s.add(.4)
+	if !valid(s.ir()) {
+		t.Fatal("a varying series has a ratio")
+	}
+}
+
+// A section with one value for every instrument has no order: bucketing it would backtest the instrument ids.
+func TestLayeredSkipsConstantSection(t *testing.T) {
+	ordered := []pair{{sid: 1, x: 2}, {sid: 2, x: 2}, {sid: 3, x: 2}}
+	returns := map[int32]fcore.Numeric{1: num(.1), 2: num(.2), 3: num(.3)}
+	spec := EvaluationSpec{Quantiles: 2, layerSpans: map[string]layerSpan{"l": {Decision: 1, Begin: 2, End: 3, Horizon: 1}}}
+	if sec := NewLayerBook().section("f", "l", ordered, returns, spec); sec != nil {
+		t.Fatalf("%+v", sec)
+	}
+	ordered[2].x = 3
+	if NewLayerBook().section("f", "l", ordered, returns, spec) == nil {
+		t.Fatal("two distinct values are enough")
 	}
 }

@@ -360,7 +360,7 @@ title: "CLI JSON 契约"
 | `skewness`、`excess_kurtosis` | 偏度与超额峰度（矩估计）；序列为常数时 `null` |
 | `adjusted_p` | Benjamini-Hochberg 校正后的 `p_value`（控制错误发现率）。校正族只含**本次运行**该策略的每个因子列（含 `score`）与每个标签，IC 与 Rank IC 分开校正；不含参数、策略或其他运行的试验，所以仍低估选择偏差。`p_value` 为 `null` 时也是 `null` |
 
-**`layers`**（`labels[]` 下）是各分位组合的净值回测；没有该数据的旧事件为 `null`。组合只在互不重叠的决策上调仓（距上次调仓至少一个标签期限），持有到该标签期末，所以逐期收益可以直接连乘。`periods` 是调仓次数，`decision_times`、`end_times` 是共同的时间轴（调仓决策与该期结束时刻），各 `layers[]` 的 `gross_nav`、`net_nav` 与之等长，每个点是该期结束后的净值（起点 1 不含在内）。
+**`layers`**（`labels[]` 下）是各分位组合的净值回测；没有该数据的旧事件，以及全截面始终只有一个取值的列（如 `exposure_scale`，无从排序）为 `null`。组合只在互不重叠的决策上调仓（距上次调仓至少一个标签期限），持有到该标签期末，所以逐期收益可以直接连乘。`periods` 是调仓次数，`decision_times`、`end_times` 是共同的时间轴（调仓决策与该期结束时刻），各 `layers[]` 的 `gross_nav`、`net_nav` 与之等长，每个点是该期结束后的净值（起点 1 不含在内）。
 
 | 字段 | 含义 |
 | --- | --- |

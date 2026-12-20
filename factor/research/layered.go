@@ -1,6 +1,8 @@
 package research
 
 import (
+	"encoding/json"
+	"errors"
 	"math"
 	"sort"
 	"strconv"
@@ -22,7 +24,8 @@ import (
 //   - Turnover is compared with the previous holdings drifted by their realized returns and renormalized: with
 //     dw = sum|w_new - w_drifted|, OneWayTurnover = dw/2 and Cost = CostRate*dw (as fillPerformance); the first buy
 //     has dw = 1, so a full build costs CostRate. Net return of a period = gross - cost.
-//   - A decision without any valid factor value does not rebalance.
+//   - A decision without two distinct factor values does not rebalance: there is no order to bucket, the members
+//     would follow the instrument ids (a column such as exposure_scale has one value for the whole section).
 
 // LayerQuantile is one quantile portfolio at one rebalance.
 type LayerQuantile struct {
@@ -35,8 +38,56 @@ type LayerQuantile struct {
 
 // LayerSection is the rebalance of the quantile portfolios at one evaluated decision.
 type LayerSection struct {
-	BeginAt, EndAt int64 // the label period the portfolios are held
+	BeginAt, EndAt int64   // the label period the portfolios are held
+	CostRate       float64 // of EvaluationSpec
 	Quantiles      []LayerQuantile
+}
+
+// layerSectionJSON is the event form of a LayerSection: one array per figure, lowest quantile first. An evaluation
+// event is written at every decision, so it repeats no key per quantile and leaves out what follows from the rest:
+// Missing when no member lacks a return, and the costs (CostRate * 2 * OneWayTurnover).
+type layerSectionJSON struct {
+	BeginAt, EndAt int64
+	CostRate       float64
+	Members        []int
+	Missing        []int `json:",omitempty"`
+	Gross          []float64
+	OneWayTurnover []float64
+}
+
+func (s LayerSection) MarshalJSON() ([]byte, error) {
+	n := len(s.Quantiles)
+	out := layerSectionJSON{BeginAt: s.BeginAt, EndAt: s.EndAt, CostRate: s.CostRate, Members: make([]int, n), Gross: make([]float64, n), OneWayTurnover: make([]float64, n)}
+	for i, q := range s.Quantiles {
+		out.Members[i], out.Gross[i], out.OneWayTurnover[i] = q.Members, q.Gross, q.OneWayTurnover
+		if q.Missing > 0 {
+			if out.Missing == nil {
+				out.Missing = make([]int, n)
+			}
+			out.Missing[i] = q.Missing
+		}
+	}
+	return json.Marshal(out)
+}
+
+func (s *LayerSection) UnmarshalJSON(raw []byte) error {
+	var in layerSectionJSON
+	if err := json.Unmarshal(raw, &in); err != nil {
+		return err
+	}
+	n := len(in.Members)
+	if len(in.Gross) != n || len(in.OneWayTurnover) != n || (in.Missing != nil && len(in.Missing) != n) {
+		return errors.New("research: layer section arrays differ in length")
+	}
+	*s = LayerSection{BeginAt: in.BeginAt, EndAt: in.EndAt, CostRate: in.CostRate, Quantiles: make([]LayerQuantile, n)}
+	for i := range s.Quantiles {
+		q := LayerQuantile{Members: in.Members[i], Gross: in.Gross[i], OneWayTurnover: in.OneWayTurnover[i], Cost: in.CostRate * (2 * in.OneWayTurnover[i])}
+		if in.Missing != nil {
+			q.Missing = in.Missing[i]
+		}
+		s.Quantiles[i] = q
+	}
+	return nil
 }
 
 type holding struct {
@@ -87,7 +138,7 @@ func layerSpans(decision int64, labels []Label, spec EvaluationSpec) map[string]
 // section advances the portfolios of one column and label; a nil book returns nil.
 func (b *LayerBook) section(column, label string, ordered []pair, returns map[int32]fcore.Numeric, spec EvaluationSpec) *LayerSection {
 	span, ok := spec.layerSpans[label]
-	if b == nil || !ok || len(ordered) == 0 || span.Horizon <= 0 {
+	if b == nil || !ok || len(ordered) == 0 || ordered[0].x == ordered[len(ordered)-1].x || span.Horizon <= 0 {
 		return nil
 	}
 	key := layerKey{column, label}
@@ -99,7 +150,7 @@ func (b *LayerBook) section(column, label string, ordered []pair, returns map[in
 	} else if span.Decision < slot.decision+span.Horizon {
 		return nil
 	}
-	sec := &LayerSection{BeginAt: span.Begin, EndAt: span.End, Quantiles: make([]LayerQuantile, quantiles)}
+	sec := &LayerSection{BeginAt: span.Begin, EndAt: span.End, CostRate: spec.CostRate, Quantiles: make([]LayerQuantile, quantiles)}
 	n := len(ordered)
 	lo := 0
 	for q := 0; q < quantiles; q++ {
@@ -329,9 +380,9 @@ func (s *layerSeries) stats(name string, years float64) LayerStats {
 	if net > 0 {
 		out.AnnualReturn = finitePtr(math.Expm1(math.Log(net) / years))
 	}
-	std := math.Sqrt(all.M2 / float64(n-1))
+	std, spread := all.std()
 	out.AnnualVolatility = finitePtr(std * math.Sqrt(perYear))
-	if std > 0 {
+	if spread {
 		out.Sharpe = finitePtr(all.Mean / std * math.Sqrt(perYear))
 	}
 	if dd := math.Sqrt(downside / float64(n)); dd > 0 {

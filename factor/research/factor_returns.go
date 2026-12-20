@@ -195,11 +195,21 @@ func factorReturnRegress(label string, factors []string, columns map[string]map[
 	for _, name := range factors {
 		s.Coefs[name] = invalid()
 	}
+	scale := 0.0
+	for _, v := range resp {
+		scale = math.Max(scale, math.Abs(v))
+	}
 	for k, j := range keep {
-		// LeastSquares leaves the coefficient of a dropped dependent column at exactly 0.
-		if coef[k+1] != 0 {
-			s.Coefs[used[j-1]] = factorReturnNum(coef[k+1])
+		c := coef[k+1]
+		// LeastSquares leaves the coefficient of a dropped dependent column at exactly 0; at full rank a 0 is a result.
+		if c == 0 && rank < q {
+			continue
 		}
+		// the columns are z-scored, so a coefficient is in units of the response: below its rounding error it is 0
+		if math.Abs(c) <= noiseFloor*scale {
+			c = 0
+		}
+		s.Coefs[used[j-1]] = factorReturnNum(c)
 	}
 	ybar := 0.0
 	for _, v := range resp {

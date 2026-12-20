@@ -305,3 +305,28 @@ func TestFactorSnapshotCommand(t *testing.T) {
 		t.Fatal("bad --at must fail")
 	}
 }
+
+// A strategy that rebalances every few bars writes decisions without a portfolio in between. They belong to the
+// strategy, with their evaluation, whether the event names it or (older runs) only the rebalances do.
+func TestFactorSnapshotDecisionWithoutPortfolio(t *testing.T) {
+	for _, tag := range []string{`"StrategyID":"s1",`, ""} {
+		var lines []string
+		for _, line := range strings.Split(string(snapshotRun(t, "s1", false)), "\n") {
+			if strings.HasPrefix(line, `{"Kind":"decision","DecisionTime":200`) {
+				line = `{"Kind":"allocation-decision","Version":1,` + tag + `"DecisionTime":200,"Diagnostics":null,"Portfolio":null}`
+			}
+			lines = append(lines, line)
+		}
+		out := mustSnapshot(t, []byte(strings.Join(lines, "\n")), snapshotOptions{AtMS: 200, Column: "momentum"})
+		if len(out.Strategies) != 1 {
+			t.Fatalf("tag %q: %d strategies", tag, len(out.Strategies))
+		}
+		s := out.Strategies[0]
+		if s.StrategyID != "s1" || s.DecisionTime != 200 || s.PreviousDecisionTime == nil || *s.PreviousDecisionTime != 100 {
+			t.Fatalf("tag %q: %+v", tag, s)
+		}
+		if s.Evaluation == nil || s.QuantilesSource != "evaluation" || s.WeightsAvailable {
+			t.Fatalf("tag %q: evaluation %+v source %s weights %v", tag, s.Evaluation, s.QuantilesSource, s.WeightsAvailable)
+		}
+	}
+}

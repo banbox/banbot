@@ -251,6 +251,7 @@ type snapshotOptions struct {
 // snapshotDecision is the part of a decision / allocation-decision event the snapshot reads.
 type snapshotDecision struct {
 	Kind         string
+	StrategyID   string // of a decision without a portfolio
 	DecisionTime int64
 	Spec         *snapshotSpec
 	Portfolio    *struct{ Spec snapshotSpec }
@@ -266,7 +267,7 @@ func (d snapshotDecision) spec() snapshotSpec {
 	case d.Portfolio != nil:
 		return d.Portfolio.Spec
 	}
-	return snapshotSpec{}
+	return snapshotSpec{StrategyID: d.StrategyID}
 }
 
 // snapshotPick is the chosen decision time of one strategy and its predecessor.
@@ -302,7 +303,7 @@ type evalReport struct {
 // before the requested time and its predecessor; the second keeps the panel rows, targets and evaluation reports
 // of just those decisions. Memory is bounded by one decision (plus its predecessor's targets) per strategy.
 func snapshotFactorRun(source fs.FS, opts snapshotOptions) (*FactorSnapshot, error) {
-	picks, err := pickSnapshotDecisions(source, opts.AtMS)
+	picks, untagged, err := pickSnapshotDecisions(source, opts.AtMS)
 	if err != nil {
 		return nil, err
 	}
@@ -322,7 +323,7 @@ func snapshotFactorRun(source fs.FS, opts snapshotOptions) (*FactorSnapshot, err
 	if len(picks) == 0 {
 		return nil, cmdkit.Fail("no_decision", "The run has no decision at or before "+utcTime(opts.AtMS)+".")
 	}
-	work, err := collectSnapshotWork(source, picks)
+	work, err := collectSnapshotWork(source, picks, untagged)
 	if err != nil {
 		return nil, err
 	}
@@ -382,10 +383,22 @@ func isDecisionLine(line []byte) bool {
 	return bytes.HasPrefix(line, decisionEventPrefix) || bytes.HasPrefix(line, allocationDecisionPrefix)
 }
 
-func pickSnapshotDecisions(source fs.FS, at int64) (map[string]*snapshotPick, error) {
+func (p *snapshotPick) add(t int64) {
+	switch {
+	case !p.hasAt || t > p.at:
+		p.prev, p.hasPrev = p.at, p.hasAt
+		p.at, p.hasAt = t, true
+	case t < p.at && (!p.hasPrev || t > p.prev):
+		p.prev, p.hasPrev = t, true
+	}
+}
+
+// pickSnapshotDecisions also returns the strategy that owns the decisions without a strategy id: runs written before
+// the id was added to decisions without a portfolio name it only at a rebalance. "" when the run has several.
+func pickSnapshotDecisions(source fs.FS, at int64) (map[string]*snapshotPick, string, error) {
 	reader, closeFn, err := openEventsReader(source)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	defer closeFn()
 	picks := make(map[string]*snapshotPick)
@@ -403,21 +416,30 @@ func pickSnapshotDecisions(source fs.FS, at int64) (map[string]*snapshotPick, er
 			p = &snapshotPick{}
 			picks[id] = p
 		}
-		t := d.DecisionTime
-		switch {
-		case t > at:
-		case !p.hasAt || t > p.at:
-			p.prev, p.hasPrev = p.at, p.hasAt
-			p.at, p.hasAt = t, true
-		case t < p.at && (!p.hasPrev || t > p.prev):
-			p.prev, p.hasPrev = t, true
+		if d.DecisionTime <= at {
+			p.add(d.DecisionTime)
 		}
 		return nil
 	})
-	return picks, err
+	anonymous := picks[""]
+	if err != nil || anonymous == nil || len(picks) != 2 {
+		return picks, "", err
+	}
+	delete(picks, "")
+	owner := ""
+	for id, p := range picks {
+		owner = id
+		if anonymous.hasAt {
+			p.add(anonymous.at)
+		}
+		if anonymous.hasPrev {
+			p.add(anonymous.prev)
+		}
+	}
+	return picks, owner, nil
 }
 
-func collectSnapshotWork(source fs.FS, picks map[string]*snapshotPick) (map[string]*snapshotWork, error) {
+func collectSnapshotWork(source fs.FS, picks map[string]*snapshotPick, untagged string) (map[string]*snapshotWork, error) {
 	reader, closeFn, err := openEventsReader(source)
 	if err != nil {
 		return nil, err
@@ -452,8 +474,12 @@ func collectSnapshotWork(source fs.FS, picks map[string]*snapshotPick) (map[stri
 				return err
 			}
 			spec := d.spec()
+			if spec.StrategyID == "" {
+				spec.StrategyID = untagged
+			}
 			w := work[spec.StrategyID]
 			if w == nil {
+				delete(pending, d.DecisionTime) // the rows right before the decision are its own
 				return nil
 			}
 			weighted := d.Kind == "decision" && d.Spec != nil

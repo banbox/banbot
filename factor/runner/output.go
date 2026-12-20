@@ -75,13 +75,18 @@ func (o *JSONOutput) DecisionAllocation(f fcore.Frame, p *fportfolio.PortfolioTa
 	if err := o.writePanel(f, columns); err != nil {
 		return err
 	}
+	owner := ""
+	if p == nil { // not a rebalance: nothing else in the event names the strategy
+		owner = o.StrategyID
+	}
 	return json.NewEncoder(o.Writer).Encode(struct {
 		Kind         string
 		Version      int
+		StrategyID   string `json:",omitempty"`
 		DecisionTime int64
 		Diagnostics  []fportfolio.Diagnostic
 		Portfolio    *fportfolio.PortfolioTarget
-	}{"allocation-decision", fportfolio.PortfolioTargetVersion, f.DecisionTime, d, p})
+	}{"allocation-decision", fportfolio.PortfolioTargetVersion, owner, f.DecisionTime, d, p})
 }
 func (o *JSONOutput) AllocationAccepted(p *fportfolio.PortfolioTarget, state backtest.State, at int64) error {
 	return json.NewEncoder(o.Writer).Encode(struct {

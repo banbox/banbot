@@ -140,7 +140,7 @@ func hacTTest(values []float64, lag int) (hacTest, bool) {
 		return hacTest{}, false
 	}
 	mean, naive, err := HACMean(values, 0)
-	if err != nil || naive <= 1e-12*math.Abs(mean) {
+	if err != nil || naive <= noiseFloor*math.Abs(mean) {
 		return hacTest{}, false
 	}
 	se, df := naive, float64(n-1)
