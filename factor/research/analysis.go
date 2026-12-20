@@ -13,8 +13,12 @@ import (
 // (`banbot tool factor-analysis --json`). Adding a field does not bump it; renaming, removing or re-defining one does.
 const AnalysisSchemaVersion = 1
 
-// AnalysisQuantiles is the number of factor-value buckets of the quantile returns (quintiles).
-const AnalysisQuantiles = 5
+// AnalysisQuantiles is the default number of factor-value buckets of the quantile returns (quintiles);
+// MaxAnalysisQuantiles bounds a configured count.
+const (
+	AnalysisQuantiles    = 5
+	MaxAnalysisQuantiles = 50
+)
 
 // Analysis is the single-factor analysis of one factor run: per strategy and factor column, the information
 // coefficient (IC) and rank IC per label horizon, the mean label return of each factor-value quantile, and the
@@ -45,6 +49,10 @@ type StrategyAnalysis struct {
 	Portfolio []PortfolioAnalysis `json:"portfolio"`
 	// Correlations is the cross-sectional correlation between the factor columns.
 	Correlations CorrelationMatrix `json:"correlations"`
+	// Redundancy clusters highly correlated factor columns; null with fewer than two columns.
+	Redundancy *RedundancyAnalysis `json:"redundancy"`
+	// FactorReturns are the factor returns of the multivariate cross-sectional regressions per label.
+	FactorReturns []FactorReturnAnalysis `json:"factor_returns"`
 }
 
 // PortfolioAnalysis is the portfolio-level result of one label: per decision the gross and net (after costs) return of
@@ -89,6 +97,8 @@ type ColumnAnalysis struct {
 	TopQuantileTurnover TurnoverStats   `json:"top_quantile_turnover"`
 	MeanRankAutocorr    *float64        `json:"mean_rank_autocorrelation"`
 	Labels              []LabelAnalysis `json:"labels"`
+	// Decay summarizes how the factor fades with horizon and execution delay; null when nothing is measurable.
+	Decay *DecayAnalysis `json:"decay"`
 }
 
 // TurnoverStats is the top-quantile turnover over the decisions: its mean and the per-decision series.
@@ -118,14 +128,21 @@ type LabelAnalysis struct {
 	MaturedSections   int `json:"matured_sections"`
 	UnmaturedSections int `json:"unmatured_sections"`
 	// MeanLongShort and LongShortIR describe the long-short series (highest minus lowest quantile mean return).
-	MeanLongShort *float64        `json:"mean_long_short"`
-	LongShortIR   *float64        `json:"long_short_ir"`
-	MeanIC        *float64        `json:"mean_ic"`
-	MeanRankIC    *float64        `json:"mean_rank_ic"`
-	ICIR          *float64        `json:"ic_ir"`
-	RankICIR      *float64        `json:"rank_ic_ir"`
-	QuantileMeans []*float64      `json:"quantile_means"`
-	Series        []SectionResult `json:"series"`
+	MeanLongShort *float64   `json:"mean_long_short"`
+	LongShortIR   *float64   `json:"long_short_ir"`
+	MeanIC        *float64   `json:"mean_ic"`
+	MeanRankIC    *float64   `json:"mean_rank_ic"`
+	ICIR          *float64   `json:"ic_ir"`
+	RankICIR      *float64   `json:"rank_ic_ir"`
+	QuantileMeans []*float64 `json:"quantile_means"`
+	// ICStats and RankICStats test the mean IC with overlap-robust standard errors; null with too few sections.
+	ICStats     *ICStats `json:"ic_stats"`
+	RankICStats *ICStats `json:"rank_ic_stats"`
+	// Layers is the backtest of the quantile portfolios; null for events written without it.
+	Layers *LayeredBacktest `json:"layers"`
+	// Groups splits the IC and long-short return by instrument group; empty unless a group is configured.
+	Groups []GroupAnalysis `json:"groups"`
+	Series []SectionResult `json:"series"`
 }
 
 // SectionResult is the cross-sectional result of one decision time: IC and rank IC against the label, and the
@@ -141,6 +158,26 @@ type SectionResult struct {
 	// LongShort is the highest quantile's mean label return minus the lowest one's, null when either is missing.
 	LongShort    *float64 `json:"long_short"`
 	Monotonicity *float64 `json:"monotonicity"`
+}
+
+// quantile returns bucket i, invalid when the report has no such bucket.
+func (lm LabelMetrics) quantile(i int) fcore.Numeric {
+	if i < 0 || i >= len(lm.QuintileReturns) {
+		return invalid()
+	}
+	return lm.QuintileReturns[i]
+}
+
+// QuantileCount is the bucket count of the analyzed reports, the default when they hold none.
+func (s StrategyAnalysis) QuantileCount() int {
+	for _, c := range s.Columns {
+		for _, l := range c.Labels {
+			if len(l.QuantileMeans) > 0 {
+				return len(l.QuantileMeans)
+			}
+		}
+	}
+	return AnalysisQuantiles
 }
 
 func numPtr(n fcore.Numeric) *float64 {
@@ -172,7 +209,7 @@ func meanPtr(sum float64, count int) *float64 {
 // horizon that has not matured for a decision simply has no report: that decision is excluded for that horizon only
 // (LabelAnalysis.UnmaturedSections). Two reports of the same decision time carrying the same label are an error.
 func BuildStrategyAnalysis(strategyID string, reports []Report) (StrategyAnalysis, error) {
-	out := StrategyAnalysis{StrategyID: strategyID, Evaluations: len(reports), Columns: []ColumnAnalysis{}, Portfolio: []PortfolioAnalysis{},
+	out := StrategyAnalysis{StrategyID: strategyID, Evaluations: len(reports), Columns: []ColumnAnalysis{}, Portfolio: []PortfolioAnalysis{}, FactorReturns: []FactorReturnAnalysis{},
 		Correlations: CorrelationMatrix{Columns: []string{}, Matrix: [][]*float64{}, Sections: [][]int{}}}
 	if len(reports) == 0 {
 		return out, nil
@@ -295,7 +332,7 @@ func BuildStrategyAnalysis(strategyID string, reports []Report) (StrategyAnalysi
 				point := SectionResult{DecisionTime: r.DecisionTime, AsOf: r.AsOf, Pairs: lm.Pairs,
 					IC: numPtr(lm.IC), RankIC: numPtr(lm.RankIC), QuantileReturns: numPtrs(lm.QuintileReturns[:]),
 					Monotonicity: numPtr(lm.Monotonicity)}
-				if hi, lo := numPtr(lm.QuintileReturns[AnalysisQuantiles-1]), numPtr(lm.QuintileReturns[0]); hi != nil && lo != nil {
+				if hi, lo := numPtr(lm.quantile(len(lm.QuintileReturns)-1)), numPtr(lm.quantile(0)); hi != nil && lo != nil {
 					v := *hi - *lo
 					point.LongShort = &v
 					spread.add(v)
@@ -307,12 +344,19 @@ func BuildStrategyAnalysis(strategyID string, reports []Report) (StrategyAnalysi
 				la.MeanLongShort = &mean
 			}
 			la.LongShortIR = numPtr(spread.ir())
+			la.ICStats, la.RankICStats = icStats(la.Series, la.HorizonMS, false), icStats(la.Series, la.HorizonMS, true)
+			la.Layers = buildLayers(reports, name, label)
+			la.Groups = buildGroups(reports, name, label)
 			col.Labels = append(col.Labels, la)
 		}
+		col.Decay = buildDecay(col, groups)
 		out.Columns = append(out.Columns, col)
 	}
 	out.Portfolio = buildPortfolioAnalysis(reports, horizons)
 	out.Correlations = buildCorrelationMatrix(groups)
+	adjustICStats(&out)
+	out.Redundancy = buildRedundancy(out)
+	out.FactorReturns = buildFactorReturns(reports, horizons)
 	return out, nil
 }
 

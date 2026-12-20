@@ -105,6 +105,10 @@ func analyzeEvaluationEvents(r io.Reader) (*research.Analysis, error) {
 			return nil, err
 		}
 		out.Strategies = append(out.Strategies, analysis)
+		// strategies may use different counts: each label's quantile_means has its own length, this is the first one's
+		if len(out.Strategies) == 1 {
+			out.Quantiles = analysis.QuantileCount()
+		}
 	}
 	return out, nil
 }

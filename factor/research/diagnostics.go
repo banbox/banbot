@@ -2,6 +2,7 @@ package research
 
 import (
 	"errors"
+	"fmt"
 	"maps"
 	"math"
 	"slices"
@@ -18,8 +19,11 @@ type LabelMetrics struct {
 	HorizonMS       int64
 	Pairs           int
 	IC, RankIC      fcore.Numeric
-	QuintileReturns [5]fcore.Numeric
+	QuintileReturns []fcore.Numeric // one entry per factor-value quantile (EvaluationSpec.Quantiles), lowest values first
 	Monotonicity    fcore.Numeric
+	LagIC           []LagIC        `json:",omitempty"` // EvaluationSpec.Lagged
+	Groups          []GroupMetrics `json:",omitempty"` // EvaluationSpec.Groups
+	Layers          *LayerSection  `json:",omitempty"` // EvaluationSpec.Layers
 }
 type ColumnMetrics struct {
 	Expected, Valid     int
@@ -28,6 +32,7 @@ type ColumnMetrics struct {
 	Labels              map[string]LabelMetrics
 	TopQuintileTurnover float64
 	RankAutocorrelation fcore.Numeric
+	LagAutocorrelation  []LagValue `json:",omitempty"` // EvaluationSpec.Lagged
 	RiskExposures       map[string]fcore.Numeric
 }
 type Correlation struct {
@@ -46,6 +51,7 @@ type Report struct {
 	DecisionTime, AsOf int64
 	Columns            map[string]ColumnMetrics
 	Correlations       []Correlation
+	FactorReturns      []FactorReturnSection `json:",omitempty"`
 	Performance        Performance
 	Diagnostics        []fportfolio.Diagnostic
 }
@@ -56,7 +62,31 @@ type EvaluationSpec struct {
 	CurrentWeights, PreviousWeights map[int32]float64
 	PreviousColumns                 map[string]map[int32]fcore.Numeric
 	Exposures                       map[string]map[int32]fcore.Numeric
+	// Quantiles is the number of factor-value buckets; 0 means AnalysisQuantiles.
+	Quantiles int
+	// Lagged holds the factor columns frozen Lag decisions before this one, for the execution-delay scan.
+	Lagged []LaggedColumns
+	// Groups maps instruments to their group (sector, board...) as visible at the decision; nil disables the split.
+	Groups map[int32]string
+	// Layers carries the quantile portfolios from one evaluation to the next of the same label; nil disables them.
+	Layers *LayerBook
 }
+
+func (s EvaluationSpec) quantiles() int {
+	if s.Quantiles == 0 {
+		return AnalysisQuantiles
+	}
+	return s.Quantiles
+}
+
+// ValidateQuantiles checks a configured quantile count (0 = default).
+func ValidateQuantiles(n int) error {
+	if n != 0 && (n < 2 || n > MaxAnalysisQuantiles) {
+		return fmt.Errorf("research: quantiles must be between 2 and %d, got %d", MaxAnalysisQuantiles, n)
+	}
+	return nil
+}
+
 type pair struct {
 	sid  int32
 	x, y float64
@@ -125,7 +155,7 @@ func paired(sids []int32, a, b map[int32]fcore.Numeric) []pair {
 	}
 	return rows
 }
-func topQuintile(sids []int32, values map[int32]fcore.Numeric) map[int32]bool {
+func topQuantile(sids []int32, values map[int32]fcore.Numeric, quantiles int) map[int32]bool {
 	var rows []pair
 	for _, sid := range sids {
 		if valid(values[sid]) {
@@ -139,7 +169,7 @@ func topQuintile(sids []int32, values map[int32]fcore.Numeric) map[int32]bool {
 		return rows[i].sid < rows[j].sid
 	})
 	set := make(map[int32]bool)
-	for _, row := range rows[:(len(rows)+4)/5] {
+	for _, row := range rows[:(len(rows)+quantiles-1)/quantiles] {
 		set[row.sid] = true
 	}
 	return set
@@ -150,6 +180,9 @@ func topQuintile(sids []int32, values map[int32]fcore.Numeric) map[int32]bool {
 func Evaluate(frame fcore.Frame, universe fcore.Universe, labels []Label, spec EvaluationSpec) (Report, error) {
 	if spec.AsOf < frame.DecisionTime || spec.CostRate < 0 || !stats.IsFinite(spec.CostRate) {
 		return Report{}, errors.New("research: invalid diagnostic as-of/cost")
+	}
+	if err := ValidateQuantiles(spec.Quantiles); err != nil {
+		return Report{}, err
 	}
 	sids := uniqueSIDs(universe.Evaluation)
 	names := make([]string, 0, len(frame.Values))
@@ -184,6 +217,7 @@ func Evaluate(frame fcore.Frame, universe fcore.Universe, labels []Label, spec E
 			report.Correlations = append(report.Correlations, Correlation{left, right, len(p), correlation(p, false)})
 		}
 	}
+	report.FactorReturns = factorReturnSections(names, frame.Values, sids, byLabel)
 	if err := fillPerformance(&report, spec, byLabel, labelKinds); err != nil {
 		return Report{}, err
 	}
@@ -249,11 +283,16 @@ func columnMetrics(name string, values map[int32]fcore.Numeric, sids []int32, by
 		return ordered[i].sid < ordered[j].sid
 	})
 	for label, returns := range byLabel {
-		m.Labels[label] = labelMetrics(sids, values, ordered, returns)
+		lm := labelMetrics(sids, values, ordered, returns, spec.quantiles())
+		lm.LagIC = lagICs(name, sids, returns, spec.Lagged)
+		lm.Groups = groupMetrics(sids, values, returns, spec.Groups)
+		lm.Layers = spec.Layers.section(name, label, ordered, returns, spec)
+		m.Labels[label] = lm
 	}
+	m.LagAutocorrelation = lagAutocorrelations(name, sids, values, spec.Lagged)
 	if previous := spec.PreviousColumns[name]; previous != nil {
 		m.RankAutocorrelation = correlation(paired(sids, previous, values), true)
-		before, after := topQuintile(sids, previous), topQuintile(sids, values)
+		before, after := topQuantile(sids, previous, spec.quantiles()), topQuantile(sids, values, spec.quantiles())
 		overlap := 0
 		for sid := range after {
 			if before[sid] {
@@ -270,18 +309,17 @@ func columnMetrics(name string, values map[int32]fcore.Numeric, sids []int32, by
 	return m
 }
 
-// labelMetrics computes IC, rank IC and quintile returns of one label against
+// labelMetrics computes IC, rank IC and quantile returns of one label against
 // the value-ordered column.
-func labelMetrics(sids []int32, values map[int32]fcore.Numeric, ordered []pair, returns map[int32]fcore.Numeric) LabelMetrics {
+func labelMetrics(sids []int32, values map[int32]fcore.Numeric, ordered []pair, returns map[int32]fcore.Numeric, quantiles int) LabelMetrics {
 	p := paired(sids, values, returns)
-	lm := LabelMetrics{Pairs: len(p), IC: correlation(p, false), RankIC: correlation(p, true)}
+	lm := LabelMetrics{Pairs: len(p), IC: correlation(p, false), RankIC: correlation(p, true), QuintileReturns: make([]fcore.Numeric, quantiles)}
 	for i := range lm.QuintileReturns {
 		lm.QuintileReturns[i] = invalid()
 	}
-	var sums [5]float64
-	var counts [5]int
+	sums, counts := make([]float64, quantiles), make([]int, quantiles)
 	for i, row := range ordered {
-		bucket := i * 5 / len(ordered)
+		bucket := i * quantiles / len(ordered)
 		if n := returns[row.sid]; valid(n) {
 			sums[bucket] += n.Value
 			counts[bucket]++
@@ -362,11 +400,11 @@ type SeriesSummary struct {
 	Sections           int
 	MeanIC, MeanRankIC float64
 	ICIR, RankICIR     fcore.Numeric
-	QuintileMean       [5]fcore.Numeric
+	QuintileMean       []fcore.Numeric // one entry per quantile
 }
 type accumulatorSlot struct {
 	ic, rank     running
-	q            [5]running
+	q            []running
 	lastDecision int64
 }
 
@@ -410,6 +448,9 @@ func (a *Accumulator) Add(r Report) error {
 			if r.DecisionTime <= slots[label].lastDecision {
 				return errors.New("research: repeated/out-of-order report for column/horizon")
 			}
+			if n := len(slots[label].q); n > 0 && n != len(m.Labels[label].QuintileReturns) {
+				return errors.New("research: quantile count changed between reports")
+			}
 		}
 	}
 	for name, m := range r.Columns {
@@ -421,6 +462,9 @@ func (a *Accumulator) Add(r Report) error {
 			}
 			if valid(lm.RankIC) {
 				s.rank.add(lm.RankIC.Value)
+			}
+			if s.q == nil {
+				s.q = make([]running, len(lm.QuintileReturns))
 			}
 			for i, n := range lm.QuintileReturns {
 				if valid(n) {
@@ -436,9 +480,11 @@ func (a *Accumulator) Summary() map[string]map[string]SeriesSummary {
 	for c, labels := range a.slots {
 		out[c] = make(map[string]SeriesSummary)
 		for name, s := range labels {
-			v := SeriesSummary{Sections: s.ic.Count, MeanIC: s.ic.Mean, MeanRankIC: s.rank.Mean, ICIR: s.ic.ir(), RankICIR: s.rank.ir()}
-			for i, q := range s.q {
+			v := SeriesSummary{Sections: s.ic.Count, MeanIC: s.ic.Mean, MeanRankIC: s.rank.Mean, ICIR: s.ic.ir(), RankICIR: s.rank.ir(), QuintileMean: make([]fcore.Numeric, max(len(s.q), a.quantiles()))}
+			for i := range v.QuintileMean {
 				v.QuintileMean[i] = invalid()
+			}
+			for i, q := range s.q {
 				if q.Count > 0 {
 					v.QuintileMean[i] = fcore.Numeric{Value: q.Mean, Validity: fcore.Valid}
 				}
@@ -447,6 +493,18 @@ func (a *Accumulator) Summary() map[string]map[string]SeriesSummary {
 		}
 	}
 	return out
+}
+
+// quantiles is the bucket count of the reports seen so far, the default before any.
+func (a *Accumulator) quantiles() int {
+	for _, labels := range a.slots {
+		for _, s := range labels {
+			if len(s.q) > 0 {
+				return len(s.q)
+			}
+		}
+	}
+	return AnalysisQuantiles
 }
 func (a *Accumulator) Slots() int {
 	n := 0

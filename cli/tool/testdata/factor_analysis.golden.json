@@ -7,11 +7,15 @@
       "columns": [
         {
           "column": "momentum",
+          "decay": null,
           "labels": [
             {
+              "groups": [],
               "horizon_ms": 10,
               "ic_ir": null,
+              "ic_stats": null,
               "label": "r10",
+              "layers": null,
               "long_short_ir": null,
               "matured_sections": 3,
               "mean_ic": 1,
@@ -25,6 +29,7 @@
                 0.095
               ],
               "rank_ic_ir": null,
+              "rank_ic_stats": null,
               "sections": 3,
               "series": [
                 {
@@ -113,18 +118,24 @@
       },
       "decisions": 3,
       "evaluations": 3,
+      "factor_returns": [],
       "portfolio": [],
+      "redundancy": null,
       "strategy_id": "s1"
     },
     {
       "columns": [
         {
           "column": "momentum",
+          "decay": null,
           "labels": [
             {
+              "groups": [],
               "horizon_ms": 10,
               "ic_ir": 0.288675135,
+              "ic_stats": null,
               "label": "r10",
+              "layers": null,
               "long_short_ir": 0.288675135,
               "matured_sections": 3,
               "mean_ic": 0.333333333,
@@ -138,6 +149,7 @@
                 0.068333333
               ],
               "rank_ic_ir": 0.288675135,
+              "rank_ic_stats": null,
               "sections": 3,
               "series": [
                 {
@@ -226,7 +238,9 @@
       },
       "decisions": 3,
       "evaluations": 3,
+      "factor_returns": [],
       "portfolio": [],
+      "redundancy": null,
       "strategy_id": "s2"
     }
   ]
