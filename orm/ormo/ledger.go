@@ -79,9 +79,6 @@ type OrderLedger struct {
 	ExitFees  FeeItems `json:"exit_fees,omitzero"`
 	// Legs are the fills with their open/close flags.
 	Legs []LedgerLeg `json:"legs,omitempty"`
-	// FundingAccrMS is the time the backtest's constant-rate funding approximation (bt_funding_apr) has been
-	// booked up to; 0 = not yet. Runtime state, not persisted. A part cut from the order inherits it.
-	FundingAccrMS int64 `json:"-"`
 }
 
 // Clone returns a deep copy.

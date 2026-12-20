@@ -210,16 +210,15 @@ func runExactCore(t *testing.T, opts exactOpts) (blResult, []*ormo.InOutOrder, f
 
 // The hashes are those of the account-ledger model: the same 24 trades (entry/exit time, side, exit tag) as
 // before it, with fills on the instrument's price grid, fees from its rule set, funding booked as cash apart
-// from the exit fee (the approximate funding accrues on the 8h grid while held; the sums differ from one charge in the
-// last float digit), and the order's ledger terms in its info. Final equity = 20000 + the orders' profits.
+// from the exit fee, and the order's ledger terms in its info. Final equity = 20000 + the orders' profits.
 func TestCoreSignalsExactFixture(t *testing.T) {
 	first := runCoreSignalsExact(t, nil)
 	second := runCoreSignalsExact(t, nil)
 	for _, stream := range []struct {
 		name, first, second, wantHash string
 	}{
-		{"orders.txt", first.orders, second.orders, "31b699d979e62b2926c614b556089630aeb099d78c30478cc1a63d542cfba0c3"},
-		{"equity.txt", first.equity, second.equity, "6c4b36ba4e206dd1552c1e66788d1c6713661a354abffcdf8821e35538e36a62"},
+		{"orders.txt", first.orders, second.orders, "fa872b12d9063a489fec2baea4a01ce79e587a7ee7b808254b2181f580994774"},
+		{"equity.txt", first.equity, second.equity, "7a08b013afdb32b383ecf53353504511117f4c30265679a01dfc313a449dfd0e"},
 	} {
 		if stream.first != stream.second {
 			t.Errorf("%s changed between fixture runs", stream.name)

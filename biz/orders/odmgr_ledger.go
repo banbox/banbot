@@ -377,105 +377,37 @@ func (o *SimBroker) bookExitWith(od *ormo.InOutOrder, price float64, fillMS int6
 	return nil, nil
 }
 
-// approxFundingStepMS is the grid the constant-rate funding approximation accrues on: the 8h settlement times of a
-// real perpetual (00:00, 08:00, 16:00 UTC).
-const approxFundingStepMS = 8 * 3600 * 1000
-
-// approxFundingOn tells whether the constant-rate funding approximation (bt_funding_apr) applies to an order: a
-// backtest perpetual that has no funding data of its own.
-func (o *SimBroker) approxFundingOn(li *account.LedgerInst, od *ormo.InOutOrder) bool {
+// settleApproxFunding charges the constant-rate funding approximation (bt_funding_apr) of an order on a
+// perpetual without funding data: notional at entry x apr x holding years, paid by longs and received by
+// shorts under a positive rate. It is booked to the ledger as a funding settlement and attributed to the order.
+func (o *SimBroker) settleApproxFunding(l *account.AccountLedger, li *account.LedgerInst, od *ormo.InOutOrder, exitMS int64) {
 	apr := o.RuntimeCfg.fundingApr
 	if apr == 0 || !o.IsBacktest() || !li.Rules.Settlement().Funding {
-		return false
-	}
-	if _, hasReal := o.SymbolFundingPoints(int32(od.Sid)); hasReal {
-		return false
-	}
-	return !(o.RuntimeCfg.legacyApproxFunding && (apr < 0 || od.Short))
-}
-
-// bookApproxFunding books the approximate funding of the order's entry notional from its accrued time to toMS: the
-// notional at entry x apr x holding years, paid by longs and received by shorts under a positive rate. It is a
-// funding settlement of the ledger attributed to the order. The accrued time moves to toMS, so the sum of the
-// bookings of a holding period equals one charge over the whole period.
-func (o *SimBroker) bookApproxFunding(l *account.AccountLedger, li *account.LedgerInst, od *ormo.InOutOrder, toMS int64) {
-	from := od.EnterAt
-	if acc := od.Ledger(); acc != nil && acc.FundingAccrMS > from {
-		from = acc.FundingAccrMS
-	}
-	if toMS == from {
 		return
 	}
-	// an exit dated before the accrued time (a delist or data-gap exit is dated at the symbol's last bar, which
-	// the accrual of that bar has already passed) gives the excess back
-	span, sign := toMS-from, 1.0
-	if span < 0 {
-		span, sign = -span, -1
+	if _, hasReal := o.SymbolFundingPoints(int32(od.Sid)); hasReal {
+		return
 	}
-	cost := sign * FundingApproxCost(od.Notional(od.Enter.Average, od.Enter.Filled), o.RuntimeCfg.fundingApr, span)
+	if o.RuntimeCfg.legacyApproxFunding && (apr < 0 || od.Short) {
+		return
+	}
+	enterMS := od.EnterAt
+	if exitMS <= enterMS {
+		exitMS = o.priceNow()
+	}
+	cost := FundingApproxCost(od.Notional(od.Enter.Average, od.Enter.Filled), apr, exitMS-enterMS)
 	if od.Short {
 		cost = -cost
 	}
 	if cost == 0 {
 		return
 	}
-	if od.Ledger() == nil {
-		od.SetLedger(&ormo.OrderLedger{Currency: li.Settle, Multiplier: li.Rules.Multiplier(), Inverse: li.Rules.Inverse()})
-	}
-	// the ledger books money in whole units of the settlement scale: book the change of the rounded cumulative
-	// funding, so the bookings of a holding period add up to the rounded single charge
-	unit := math.Pow10(int(li.Inst.MoneyScale))
-	was := od.Ledger().Funding
-	cash := math.Round((was-cost)*unit)/unit - math.Round(was*unit)/unit
-	if err := l.ApplyCash(li, ledger.EventFunding, cash, toMS); err != nil {
+	if err := l.ApplyCash(li, ledger.EventFunding, -cost, exitMS); err != nil {
 		o.Logger().Error("book approximate funding fail", zap.String("od", od.Key()), zap.Error(err))
 		return
 	}
 	od.Ledger().Funding -= cost
-	od.Ledger().FundingAccrMS = toMS
 	od.SetInfo("funding_mode", "approx")
-}
-
-// settleApproxFunding books what is left of the order's approximate funding at its exit.
-func (o *SimBroker) settleApproxFunding(l *account.AccountLedger, li *account.LedgerInst, od *ormo.InOutOrder, exitMS int64) {
-	if !o.approxFundingOn(li, od) {
-		return
-	}
-	if exitMS <= od.EnterAt {
-		exitMS = o.priceNow()
-	}
-	o.bookApproxFunding(l, li, od, exitMS)
-}
-
-// accrueApproxFunding books the approximate funding of the open orders of the bar's instrument up to the last 8h
-// settlement time the bar's end has reached, so the equity carries the funding while the position is held.
-func (o *SimBroker) accrueApproxFunding(evt *orm.DataSeries) {
-	l := o.Ledger()
-	if l == nil || o.RuntimeCfg.fundingApr == 0 || !o.IsBacktest() {
-		return
-	}
-	li := l.Insts[evt.Sid]
-	if li == nil || !li.Rules.Settlement().Funding {
-		return
-	}
-	endMS := evt.EndMS
-	if endMS <= 0 {
-		endMS = evt.TimeMS
-	}
-	grid := endMS / approxFundingStepMS * approxFundingStepMS
-	if grid <= o.approxAccr[evt.Sid] {
-		return
-	}
-	for _, od := range o.OpenOrdersOf(evt.Sid) {
-		if od.EnterAt >= grid || !o.approxFundingOn(li, od) {
-			continue
-		}
-		o.bookApproxFunding(l, li, od, grid)
-	}
-	if o.approxAccr == nil {
-		o.approxAccr = make(map[int32]int64)
-	}
-	o.approxAccr[evt.Sid] = grid
 }
 
 // exitRejection tells whether the ledger would refuse closing the order now (the quantity bought today on
@@ -579,7 +511,6 @@ func (o *SimBroker) observeClose(evt *orm.DataSeries) {
 		endMS = evt.TimeMS
 	}
 	w.Ledger().ObserveBar(li, endMS, closeVal, settle)
-	o.accrueApproxFunding(evt)
 }
 
 // openOrdersOf lists the account's open orders of an instrument that hold a position, in a stable order.

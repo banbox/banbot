@@ -51,15 +51,12 @@ type SimBroker struct {
 	fullBarAfterEntry bool
 	// SubBars reads the stored bars of the adverse window period (bt_intrabar_adverse_tf); nil reads the runtime's
 	// storage. Tests inject their own.
-	SubBars SubBarSource
-	// approxAccr is, per instrument, the last 8h settlement time accrueApproxFunding went through its open orders for
-	// (each order keeps the time its own funding is booked up to in its ledger terms).
-	approxAccr map[int32]int64
-	advMu      sync.Mutex
-	advWins    map[advKey][]*orm.SeriesOHLCV // adverse sub-bars per entry bar; a nil value is a bar that fell back
-	advMiss    map[*ormo.InOutOrder]struct{} // orders whose entry price no stored sub-bar contains
-	advWindow  atomic.Int64                  // entry bars whose window came from stored sub-bars
-	advFall    atomic.Int64                  // entry bars that fell back to the whole bar
+	SubBars   SubBarSource
+	advMu     sync.Mutex
+	advWins   map[advKey][]*orm.SeriesOHLCV // adverse sub-bars per entry bar; a nil value is a bar that fell back
+	advMiss   map[*ormo.InOutOrder]struct{} // orders whose entry price no stored sub-bar contains
+	advWindow atomic.Int64                  // entry bars whose window came from stored sub-bars
+	advFall   atomic.Int64                  // entry bars that fell back to the whole bar
 	// liqSlotMS and liqMarks hold the adverse prices of the instruments processed at the current bar time
 	// (bt_liquidation_intrabar).
 	liqSlotMS       int64
