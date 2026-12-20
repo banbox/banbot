@@ -15,7 +15,7 @@ func numMap(sids []int32, vs ...float64) map[int32]fcore.Numeric {
 	return m
 }
 
-func near(t *testing.T, name string, got fcore.Numeric, want float64) {
+func wantNear(t *testing.T, name string, got fcore.Numeric, want float64) {
 	t.Helper()
 	if !valid(got) || math.Abs(got.Value-want) > 1e-12 {
 		t.Fatalf("%s = %+v, want %v", name, got, want)
@@ -42,19 +42,19 @@ func TestGroupContributionsAreAdditive(t *testing.T) {
 	if len(gs) != 3 || gs[0].Group != "A" || gs[1].Group != "B" || !gs[2].Unlabeled || gs[2].Group != "" {
 		t.Fatalf("order/labels: %+v", gs)
 	}
-	near(t, "A", findGroup(t, gs, "A", false).Contribution, .4)
-	near(t, "B", findGroup(t, gs, "B", false).Contribution, -.05)
-	near(t, "unlabeled", findGroup(t, gs, "", true).Contribution, .45)
+	wantNear(t, "A", findGroup(t, gs, "A", false).Contribution, .4)
+	wantNear(t, "B", findGroup(t, gs, "B", false).Contribution, -.05)
+	wantNear(t, "unlabeled", findGroup(t, gs, "", true).Contribution, .45)
 	sum := 0.0
 	for _, g := range gs {
 		sum += g.Contribution.Value
 	}
-	near(t, "sum", number(sum), correlation(paired(sids, x, y), false).Value)
+	wantNear(t, "sum", number(sum), correlation(paired(sids, x, y), false).Value)
 	a := findGroup(t, gs, "A", false)
 	// inside A the two points (1,1),(2,3) are perfectly correlated; ranks 0..3 give positions (0+1/3)/2
-	near(t, "A ic", a.IC, 1)
-	near(t, "A mean return", a.MeanReturn, 2)
-	near(t, "A factor rank", a.FactorRank, 1.0/6)
+	wantNear(t, "A ic", a.IC, 1)
+	wantNear(t, "A mean return", a.MeanReturn, 2)
+	wantNear(t, "A factor rank", a.FactorRank, 1.0/6)
 	if valid(a.LongShort) {
 		t.Fatal("two members must have no long-short")
 	}
@@ -77,12 +77,12 @@ func TestGroupLongShortTercile(t *testing.T) {
 	}
 	x, y := numMap(sids, 1, 2, 3, 4, 5, 6), numMap(sids, 0, 1, 3, 2, 6, 5)
 	gs := groupMetrics(sids, x, y, grp)
-	near(t, "long-short", gs[0].LongShort, 5)
+	wantNear(t, "long-short", gs[0].LongShort, 5)
 	neg := numMap(sids, -1, -2, -3, -4, -5, -6)
 	gn := groupMetrics(sids, neg, y, grp)
-	near(t, "negated long-short", gn[0].LongShort, -5)
-	near(t, "negated ic", gn[0].IC, -gs[0].IC.Value)
-	near(t, "negated contribution", gn[0].Contribution, -gs[0].Contribution.Value)
+	wantNear(t, "negated long-short", gn[0].LongShort, -5)
+	wantNear(t, "negated ic", gn[0].IC, -gs[0].IC.Value)
+	wantNear(t, "negated contribution", gn[0].Contribution, -gs[0].Contribution.Value)
 	// one pair short of the minimum
 	gs = groupMetrics(sids[:5], x, y, grp)
 	if valid(gs[0].LongShort) {
@@ -101,7 +101,7 @@ func TestGroupEdgeCases(t *testing.T) {
 	if valid(gs[0].IC) || valid(gs[0].Contribution) || gs[0].Pairs != 3 {
 		t.Fatalf("%+v", gs[0])
 	}
-	near(t, "mean return", gs[0].MeanReturn, 5)
+	wantNear(t, "mean return", gs[0].MeanReturn, 5)
 	// missing values drop out of the pairs
 	x[2] = fcore.Numeric{Validity: fcore.Missing}
 	gs = groupMetrics(sids, x, y, map[int32]string{1: "A", 2: "A", 3: "A"})

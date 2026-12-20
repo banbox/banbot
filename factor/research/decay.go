@@ -1,8 +1,9 @@
 package research
 
 import (
+	"maps"
 	"math"
-	"sort"
+	"slices"
 
 	fcore "github.com/banbox/banbot/factor/core"
 )
@@ -205,7 +206,7 @@ func buildDecay(col ColumnAnalysis, groups [][]Report) *DecayAnalysis {
 		if zero.Retention != nil && *zero.MeanRankIC != 0 {
 			lags, rets = append(lags, 0), append(rets, 1)
 		}
-		for _, lag := range sortedLags(accs) {
+		for _, lag := range slices.Sorted(maps.Keys(accs)) {
 			a := accs[lag]
 			p := LagPoint{Lag: lag, Sections: a.rank.Count}
 			if a.ic.Count > 0 {
@@ -224,7 +225,7 @@ func buildDecay(col ColumnAnalysis, groups [][]Report) *DecayAnalysis {
 		out.LagCurves = append(out.LagCurves, curve)
 	}
 	lags, vals := []float64{0}, []float64{1}
-	for _, lag := range sortedRunningLags(autocorr) {
+	for _, lag := range slices.Sorted(maps.Keys(autocorr)) {
 		a := autocorr[lag]
 		out.Autocorrelation = append(out.Autocorrelation, AutocorrPoint{Lag: lag, Sections: a.Count, Mean: ptr(a.Mean)})
 		lags, vals = append(lags, float64(lag)), append(vals, a.Mean)
@@ -238,24 +239,6 @@ func buildDecay(col ColumnAnalysis, groups [][]Report) *DecayAnalysis {
 
 func ptr(v float64) *float64 { return &v }
 
-func sortedLags(m map[int]*lagAcc) []int {
-	keys := make([]int, 0, len(m))
-	for k := range m {
-		keys = append(keys, k)
-	}
-	sort.Ints(keys)
-	return keys
-}
-
-func sortedRunningLags(m map[int]*running) []int {
-	keys := make([]int, 0, len(m))
-	for k := range m {
-		keys = append(keys, k)
-	}
-	sort.Ints(keys)
-	return keys
-}
-
 // medianSpacing is the median positive gap between consecutive (ascending) decision times.
 func medianSpacing(times []int64) *int64 {
 	var gaps []int64
@@ -267,7 +250,7 @@ func medianSpacing(times []int64) *int64 {
 	if len(gaps) == 0 {
 		return nil
 	}
-	sort.Slice(gaps, func(i, j int) bool { return gaps[i] < gaps[j] })
+	slices.Sort(gaps)
 	mid := gaps[len(gaps)/2]
 	if len(gaps)%2 == 0 {
 		mid = (gaps[len(gaps)/2-1] + gaps[len(gaps)/2]) / 2

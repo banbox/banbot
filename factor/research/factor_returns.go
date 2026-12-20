@@ -19,8 +19,6 @@ import (
 // only proxies a correlated one shows a large IC and a small factor return.
 
 const (
-	// factorReturnScore is the composite column, a combination of the others and therefore collinear with them.
-	factorReturnScore = "score"
 	// factorReturnMinCoverage is the share of the label-bearing instruments a column must cover to be regressed.
 	// A column that is mostly missing (warmup) would shrink the complete-case sample for all the others, so it is
 	// left out of that decision's regression and reported as missing instead.
@@ -81,7 +79,7 @@ type FactorReturnSummary struct {
 func factorReturnSections(names []string, columns map[string]map[int32]fcore.Numeric, sids []int32, byLabel map[string]map[int32]fcore.Numeric) []FactorReturnSection {
 	var factors []string
 	for _, name := range names {
-		if name != factorReturnScore {
+		if name != scoreColumn {
 			factors = append(factors, name)
 		}
 	}
@@ -316,7 +314,7 @@ func buildFactorReturns(reports []Report, horizons map[string]int64) []FactorRet
 			}
 		}
 		fa.MeanInstruments = inst.Mean
-		fa.MeanR2, fa.MeanAdjR2, fa.MeanIntercept = runningMeanPtr(r2), runningMeanPtr(adj), runningMeanPtr(icpt)
+		fa.MeanR2, fa.MeanAdjR2, fa.MeanIntercept = runningMean(r2), runningMean(adj), runningMean(icpt)
 		names := make([]string, 0, len(seen))
 		for name := range seen {
 			names = append(names, name)
@@ -352,13 +350,6 @@ func buildFactorReturns(reports []Report, horizons map[string]int64) []FactorRet
 		out = append(out, fa)
 	}
 	return out
-}
-
-func runningMeanPtr(r running) *float64 {
-	if r.Count == 0 {
-		return nil
-	}
-	return factorReturnPtr(r.Mean)
 }
 
 func factorReturnNum(v float64) fcore.Numeric {

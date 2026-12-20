@@ -47,6 +47,7 @@ type RedundantColumn struct {
 	Inverted    bool     `json:"inverted"`
 }
 
+// scoreColumn is the composite of the other columns.
 const scoreColumn = "score"
 
 func buildRedundancy(out StrategyAnalysis) *RedundancyAnalysis {
