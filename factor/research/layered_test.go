@@ -14,7 +14,7 @@ const (
 
 func num(v float64) fcore.Numeric { return fcore.Numeric{Value: v, Validity: fcore.Valid} }
 
-func near(t *testing.T, name string, got float64, want float64) {
+func layerNear(t *testing.T, name string, got float64, want float64) {
 	t.Helper()
 	if math.Abs(got-want) > 1e-9 {
 		t.Fatalf("%s = %.12f, want %.12f", name, got, want)
@@ -26,7 +26,7 @@ func nearPtr(t *testing.T, name string, got *float64, want float64) {
 	if got == nil {
 		t.Fatalf("%s = nil, want %v", name, want)
 	}
-	near(t, name, *got, want)
+	layerNear(t, name, *got, want)
 }
 
 // layerSpec: label "L" begins at the decision and lasts horizon.
@@ -84,9 +84,9 @@ func TestLayeredThreeRebalances(t *testing.T) {
 			if g.Members != w.Members || g.Missing != w.Missing {
 				t.Fatalf("rebalance %d q%d counts %+v", i+1, q+1, g)
 			}
-			near(t, "gross", g.Gross, w.Gross)
-			near(t, "turnover", g.OneWayTurnover, w.OneWayTurnover)
-			near(t, "cost", g.Cost, w.Cost)
+			layerNear(t, "gross", g.Gross, w.Gross)
+			layerNear(t, "turnover", g.OneWayTurnover, w.OneWayTurnover)
+			layerNear(t, "cost", g.Cost, w.Cost)
 		}
 	}
 	if s1.BeginAt != layerT0 || s1.EndAt != layerT0+h {
@@ -107,14 +107,14 @@ func TestLayeredThreeRebalances(t *testing.T) {
 		t.Fatal(q1.Layer)
 	}
 	for i, w := range []float64{.99, .98901, 1.1769219} {
-		near(t, "q1 net nav", q1.NetNav[i], w)
+		layerNear(t, "q1 net nav", q1.NetNav[i], w)
 	}
 	for i, w := range []float64{1, 1, 1.2} {
-		near(t, "q1 gross nav", q1.GrossNav[i], w)
+		layerNear(t, "q1 gross nav", q1.GrossNav[i], w)
 	}
 	nearPtr(t, "total", q1.TotalReturn, .1769219)
 	nearPtr(t, "mean turnover", q1.MeanTurnover, (.5+.05+.5)/3)
-	near(t, "cost", q1.TotalCost, .021)
+	layerNear(t, "cost", q1.TotalCost, .021)
 	nearPtr(t, "win", q1.WinRate, 1./3)
 	nearPtr(t, "pl", q1.ProfitLossRatio, .19/.0055)
 	nearPtr(t, "mdd", q1.MaxDrawdown, 1-.98901/1) // peak stays 1 (nav 1 start), trough .98901 -> .01099
@@ -126,15 +126,15 @@ func TestLayeredThreeRebalances(t *testing.T) {
 	nearPtr(t, "calmar", q1.Calmar, 154.13104628652695)
 	// q2 net returns .09, .1-.01/11, -.01
 	q2 := lb.Layers[1]
-	near(t, "q2 nav1", q2.NetNav[0], 1.09)
-	near(t, "q2 nav3", q2.NetNav[2], 1.186029)
+	layerNear(t, "q2 nav1", q2.NetNav[0], 1.09)
+	layerNear(t, "q2 nav3", q2.NetNav[2], 1.186029)
 	// long-short: gross .5*(hi-lo) = .05,.05,-.1; cost .5*(c1+c2) = .01, .5*(.001+.01/11), .01
 	ls := lb.Layers[2]
 	if ls.Layer != "long_short" {
 		t.Fatal(ls.Layer)
 	}
-	near(t, "ls gross nav", ls.GrossNav[2], 1.05*1.05*.9)
-	near(t, "ls net nav", ls.NetNav[2], 0.9709964727272729)
+	layerNear(t, "ls gross nav", ls.GrossNav[2], 1.05*1.05*.9)
+	layerNear(t, "ls net nav", ls.NetNav[2], 0.9709964727272729)
 	nearPtr(t, "ls total", ls.TotalReturn, -0.029003527272727148)
 	nearPtr(t, "ls annual", ls.AnnualReturn, -0.16393370057206447)
 	nearPtr(t, "ls sharpe", ls.Sharpe, -0.3340406568595865)
@@ -157,7 +157,7 @@ func TestLayeredOverlappingLabelsRebalanceOnlyAfterHorizon(t *testing.T) {
 	// the skipped decision did not touch the holdings: the third rebalance has the same members and the drifted
 	// weights (1 name per quantile): no turnover
 	s := step(NewLayerBook(), layerT0, h, 2, .01, sids, rets)
-	near(t, "first turnover", s.Quantiles[0].OneWayTurnover, .5)
+	layerNear(t, "first turnover", s.Quantiles[0].OneWayTurnover, .5)
 	book2 := NewLayerBook()
 	step(book2, layerT0, h, 2, .01, sids, rets)
 	if step(book2, layerT0+h-1, h, 2, .01, sids, rets) != nil {
@@ -194,9 +194,9 @@ func TestLayeredWipedOutLayer(t *testing.T) {
 	// the first quantile loses everything in period 1, so period 2 is a full buy again (dw 1, not a drift of 0)
 	s1 := step(book, layerT0, h, 2, .01, []int32{1, 2, 3, 4}, map[int32]float64{1: -1, 2: -1, 3: .1, 4: .1})
 	s2 := step(book, layerT0+h, h, 2, .01, []int32{1, 2, 3, 4}, map[int32]float64{1: .5, 2: .5, 3: .1, 4: .1})
-	near(t, "gross1", s1.Quantiles[0].Gross, -1)
-	near(t, "dw2", s2.Quantiles[0].Cost, .01)
-	near(t, "turnover2", s2.Quantiles[0].OneWayTurnover, .5)
+	layerNear(t, "gross1", s1.Quantiles[0].Gross, -1)
+	layerNear(t, "dw2", s2.Quantiles[0].Cost, .01)
+	layerNear(t, "turnover2", s2.Quantiles[0].OneWayTurnover, .5)
 	s3 := step(book, layerT0+2*h, h, 2, .01, []int32{1, 2, 3, 4}, map[int32]float64{1: .5, 2: .5, 3: .1, 4: .1})
 	lb := buildLayers([]Report{reportOf(layerT0, s1), reportOf(layerT0+h, s2), reportOf(layerT0+2*h, s3)}, "f", "L")
 	q1 := lb.Layers[0]
@@ -241,16 +241,16 @@ func TestLayeredNegatingTheFactorSwapsLayers(t *testing.T) {
 	}
 	a, b := run(false), run(true)
 	for i, v := range a.Layers[0].NetNav {
-		near(t, "q1 vs negated q3", v, b.Layers[2].NetNav[i])
-		near(t, "q3 vs negated q1", a.Layers[2].NetNav[i], b.Layers[0].NetNav[i])
-		near(t, "q2", a.Layers[1].NetNav[i], b.Layers[1].NetNav[i])
+		layerNear(t, "q1 vs negated q3", v, b.Layers[2].NetNav[i])
+		layerNear(t, "q3 vs negated q1", a.Layers[2].NetNav[i], b.Layers[0].NetNav[i])
+		layerNear(t, "q2", a.Layers[1].NetNav[i], b.Layers[1].NetNav[i])
 	}
 	// long-short returns negate (no costs): compare through the compounding of 1/(1+r)
 	la, lb := a.Layers[3], b.Layers[3]
 	prevA, prevB := 1.0, 1.0
 	for i := range la.NetNav {
 		ra, rb := la.NetNav[i]/prevA-1, lb.NetNav[i]/prevB-1
-		near(t, "ls return", ra, -rb)
+		layerNear(t, "ls return", ra, -rb)
 		prevA, prevB = la.NetNav[i], lb.NetNav[i]
 	}
 }
@@ -279,7 +279,7 @@ func TestLayeredEmptyQuantileAndMissingLabels(t *testing.T) {
 		t.Fatalf("%+v", s2.Quantiles[3])
 	}
 	// quantile 3 held name 2 (drifted weight 1) and now holds name 3: dw = 1 + 1
-	near(t, "swap cost", s2.Quantiles[2].Cost, .02)
+	layerNear(t, "swap cost", s2.Quantiles[2].Cost, .02)
 	lb := buildLayers([]Report{reportOf(layerT0, s1), reportOf(layerT0+h, s2)}, "f", "L")
 	if lb.Layers[1].EmptyPeriods != 1 || lb.Layers[3].EmptyPeriods != 2 || lb.Layers[0].MissingReturns != 1 || lb.Layers[0].EmptyPeriods != 0 {
 		t.Fatalf("%+v", lb.Layers)
