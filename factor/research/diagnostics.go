@@ -70,6 +70,8 @@ type EvaluationSpec struct {
 	Groups map[int32]string
 	// Layers carries the quantile portfolios from one evaluation to the next of the same label; nil disables them.
 	Layers *LayerBook
+	// layerSpans is the time data of the visible labels, filled by Evaluate for the layers.
+	layerSpans map[string]layerSpan
 }
 
 func (s EvaluationSpec) quantiles() int {
@@ -203,6 +205,9 @@ func Evaluate(frame fcore.Frame, universe fcore.Universe, labels []Label, spec E
 		if _, visible := byLabel[label.Name]; visible {
 			horizons[label.Name] = label.EndAt - label.BeginAt
 		}
+	}
+	if spec.Layers != nil {
+		spec.layerSpans = layerSpans(frame.DecisionTime, labels, spec)
 	}
 	for _, name := range names {
 		report.Columns[name] = columnMetrics(name, frame.Values[name], sids, byLabel, spec)
