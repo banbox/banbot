@@ -1143,6 +1143,15 @@ args=ok,no,no,no
 use="factor-analysis DIR" short="single-factor analysis (IC, RankIC, quantile returns, turnover) of a factor run directory (research --out / backtest --out)" aliases=[] hidden=false runnable=true
 args=no,ok,no,no
   --json short="" type=bool default="false" hidden=false noopt="true" usage="emit a versioned JSON result on stdout"
+## banbot tool factor-snapshot
+use="factor-snapshot DIR" short="one decision of a finished factor run: per-instrument factor value, rank, quantile and target weight, with the decision's evaluation" aliases=[] hidden=false runnable=true
+args=no,ok,no,no
+  --at short="" type=string default="" hidden=false noopt="" usage="decision time (epoch ms, 2006-01-02, 2006-01-02 15:04[:05] UTC or RFC3339); the last decision at or before it is used"
+  --column short="" type=string default="" hidden=false noopt="" usage="factor column (default score, else the only column)"
+  --json short="" type=bool default="false" hidden=false noopt="true" usage="emit a versioned JSON result on stdout"
+  --label short="" type=string default="" hidden=false noopt="" usage="label of the evaluation summary (default the primary label)"
+  --quantiles short="" type=int default="0" hidden=false noopt="" usage="quantile count when the decision has no evaluation (default 5)"
+  --strategy short="" type=string default="" hidden=false noopt="" usage="strategy id (default every strategy of the run)"
 ## banbot tool fin-rows
 use="fin-rows" short="read the stored fundamentals rows of one instrument (point in time via --as-of-ms)" aliases=[] hidden=false runnable=true
 args=ok,no,no,no

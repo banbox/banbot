@@ -1,0 +1,239 @@
+{
+  "requested_time": 200,
+  "schema_version": 1,
+  "strategies": [
+    {
+      "column": "momentum",
+      "columns": [
+        "momentum",
+        "value"
+      ],
+      "decision_time": 200,
+      "decision_time_utc": "1970-01-01T00:00:00Z",
+      "evaluation": {
+        "as_of": 210,
+        "coverage": 0.9,
+        "expected": 10,
+        "groups": [],
+        "ic": 0.993041158,
+        "label": "r10",
+        "labels": [
+          "r10"
+        ],
+        "lag_ic": [],
+        "layers": {
+          "begin_at": 200,
+          "end_at": 210,
+          "quantiles": [
+            {
+              "cost": 0,
+              "gross": 0.015,
+              "members": 2,
+              "missing": 0,
+              "one_way_turnover": 0.5
+            },
+            {
+              "cost": 0,
+              "gross": 0.035,
+              "members": 2,
+              "missing": 0,
+              "one_way_turnover": 0.5
+            },
+            {
+              "cost": 0,
+              "gross": 0.055,
+              "members": 2,
+              "missing": 0,
+              "one_way_turnover": 0.5
+            },
+            {
+              "cost": 0,
+              "gross": 0.075,
+              "members": 2,
+              "missing": 0,
+              "one_way_turnover": 0.5
+            },
+            {
+              "cost": 0,
+              "gross": 0.09,
+              "members": 1,
+              "missing": 0,
+              "one_way_turnover": 0.5
+            }
+          ]
+        },
+        "missing": {
+          "missing": 1
+        },
+        "monotonicity": 0.998617829,
+        "pairs": 9,
+        "performance": {
+          "costs": 0,
+          "gross": 0,
+          "kind": "close-to-close",
+          "label": "r10",
+          "net": 0,
+          "one_way_turnover": 0
+        },
+        "quantile_returns": [
+          0.015,
+          0.035,
+          0.055,
+          0.075,
+          0.09
+        ],
+        "rank_autocorrelation": null,
+        "rank_ic": 0.995824616,
+        "reports": 1,
+        "top_quantile_turnover": 0,
+        "valid": 9
+      },
+      "exact": true,
+      "instruments": [
+        {
+          "factor_value": 9,
+          "previous_weight": 0.5,
+          "quantile": 5,
+          "rank": 9,
+          "sid": 9,
+          "validity": "valid",
+          "weight": 0.5,
+          "weight_change": 0
+        },
+        {
+          "factor_value": 8,
+          "previous_weight": 0,
+          "quantile": 4,
+          "rank": 8,
+          "sid": 8,
+          "validity": "valid",
+          "weight": 0,
+          "weight_change": 0
+        },
+        {
+          "factor_value": 7,
+          "previous_weight": 0,
+          "quantile": 4,
+          "rank": 7,
+          "sid": 7,
+          "validity": "valid",
+          "weight": 0,
+          "weight_change": 0
+        },
+        {
+          "factor_value": 6,
+          "previous_weight": 0,
+          "quantile": 3,
+          "rank": 6,
+          "sid": 6,
+          "validity": "valid",
+          "weight": 0,
+          "weight_change": 0
+        },
+        {
+          "factor_value": 5,
+          "previous_weight": 0,
+          "quantile": 3,
+          "rank": 5,
+          "sid": 5,
+          "validity": "valid",
+          "weight": 0,
+          "weight_change": 0
+        },
+        {
+          "factor_value": 3,
+          "previous_weight": 0,
+          "quantile": 2,
+          "rank": 4,
+          "sid": 4,
+          "validity": "valid",
+          "weight": 0,
+          "weight_change": 0
+        },
+        {
+          "factor_value": 3,
+          "previous_weight": 0,
+          "quantile": 2,
+          "rank": 3,
+          "sid": 3,
+          "validity": "valid",
+          "weight": 0,
+          "weight_change": 0
+        },
+        {
+          "factor_value": 2,
+          "previous_weight": 0,
+          "quantile": 1,
+          "rank": 2,
+          "sid": 2,
+          "validity": "valid",
+          "weight": 0,
+          "weight_change": 0
+        },
+        {
+          "factor_value": 1,
+          "previous_weight": -0.5,
+          "quantile": 1,
+          "rank": 1,
+          "sid": 1,
+          "validity": "valid",
+          "weight": -0.5,
+          "weight_change": 0
+        },
+        {
+          "factor_value": null,
+          "previous_weight": 0,
+          "quantile": null,
+          "rank": null,
+          "sid": 10,
+          "validity": "missing",
+          "weight": 0,
+          "weight_change": 0
+        }
+      ],
+      "previous_decision_time": 100,
+      "quantile_summary": [
+        {
+          "abs_weight_sum": 0.5,
+          "mean_return": 0.015,
+          "members": 2,
+          "quantile": 1,
+          "weight_sum": -0.5
+        },
+        {
+          "abs_weight_sum": 0,
+          "mean_return": 0.035,
+          "members": 2,
+          "quantile": 2,
+          "weight_sum": 0
+        },
+        {
+          "abs_weight_sum": 0,
+          "mean_return": 0.055,
+          "members": 2,
+          "quantile": 3,
+          "weight_sum": 0
+        },
+        {
+          "abs_weight_sum": 0,
+          "mean_return": 0.075,
+          "members": 2,
+          "quantile": 4,
+          "weight_sum": 0
+        },
+        {
+          "abs_weight_sum": 0.5,
+          "mean_return": 0.09,
+          "members": 1,
+          "quantile": 5,
+          "weight_sum": 0.5
+        }
+      ],
+      "quantiles": 5,
+      "quantiles_source": "evaluation",
+      "snapshot_id": "snap-s1",
+      "strategy_id": "s1",
+      "weights_available": true
+    }
+  ]
+}

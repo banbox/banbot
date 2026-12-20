@@ -282,6 +282,7 @@ func (a *App) registerBuiltInCommands(root *cobra.Command, groups map[string]*co
 	add("tool", clitool.NewCompareBacktests())
 	add("tool", clitool.NewBacktestSummary())
 	add("tool", clitool.NewFactorAnalysis())
+	add("tool", clitool.NewFactorSnapshot())
 	add("tool", clitool.NewDoctor())
 	add("tool", clitool.NewTaskStatus())
 	add("tool", clitool.NewValidateConfig())
