@@ -4,6 +4,7 @@ import (
 	"math"
 	"sort"
 
+	"github.com/banbox/banbot/pkg/stats"
 	"gonum.org/v1/gonum/stat/distuv"
 )
 
@@ -63,7 +64,7 @@ func icStats(series []SectionResult, horizonMS int64, rank bool) *ICStats {
 		if rank {
 			p = s.RankIC
 		}
-		if p != nil && !math.IsNaN(*p) && !math.IsInf(*p, 0) {
+		if p != nil && stats.IsFinite(*p) {
 			pts = append(pts, point{s.DecisionTime, *p})
 		}
 	}
@@ -103,7 +104,7 @@ func icStats(series []SectionResult, horizonMS int64, rank bool) *ICStats {
 	}
 	if popVar > 0 {
 		sk, ku := (m3/float64(n))/math.Pow(popVar, 1.5), (m4/float64(n))/(popVar*popVar)-3
-		if finite(sk) && finite(ku) {
+		if stats.IsFinite(sk) && stats.IsFinite(ku) {
 			out.Skewness, out.ExcessKurtosis = &sk, &ku
 		}
 	}
@@ -137,15 +138,13 @@ func hacTTest(values []float64, lag int) (hacTest, bool) {
 	}
 	mean, se, err := HACMean(values, lag)
 	_, naive, naiveErr := HACMean(values, 0)
-	if err != nil || naiveErr != nil || se <= 0 || naive <= 1e-12*math.Abs(mean) || !finite(mean/se) {
+	if err != nil || naiveErr != nil || se <= 0 || naive <= 1e-12*math.Abs(mean) || !stats.IsFinite(mean/se) {
 		return hacTest{}, false
 	}
 	out := hacTest{se: se, t: mean / se, effective: float64(n) * min(1, naive*naive/(se*se))}
 	out.p = twoSidedTP(out.t, max(out.effective-1, 1))
 	return out, true
 }
-
-func finite(x float64) bool { return !math.IsNaN(x) && !math.IsInf(x, 0) }
 
 // twoSidedTP is the two-sided p-value of Student's t with df degrees of freedom.
 func twoSidedTP(t, df float64) float64 {

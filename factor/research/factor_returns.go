@@ -224,13 +224,6 @@ func factorReturnRegress(label string, factors []string, columns map[string]map[
 	return s, true
 }
 
-func factorReturnPtr(v float64) *float64 {
-	if !stats.IsFinite(v) {
-		return nil
-	}
-	return &v
-}
-
 func buildFactorReturns(reports []Report, horizons map[string]int64) []FactorReturnAnalysis {
 	type point struct {
 		time int64
@@ -269,7 +262,7 @@ func buildFactorReturns(reports []Report, horizons map[string]int64) []FactorRet
 			inst.add(float64(pt.sec.Instruments))
 			if valid(pt.sec.R2) {
 				r2.add(pt.sec.R2.Value)
-				fa.R2[i] = factorReturnPtr(pt.sec.R2.Value)
+				fa.R2[i] = finitePtr(pt.sec.R2.Value)
 			}
 			if valid(pt.sec.AdjR2) {
 				adj.add(pt.sec.AdjR2.Value)
@@ -298,7 +291,7 @@ func buildFactorReturns(reports []Report, horizons map[string]int64) []FactorRet
 				if !ok || !valid(c) {
 					continue
 				}
-				fs.Returns[i] = factorReturnPtr(c.Value)
+				fs.Returns[i] = finitePtr(c.Value)
 				run.add(c.Value)
 				series = append(series, c.Value)
 				if c.Value > 0 {
@@ -307,7 +300,7 @@ func buildFactorReturns(reports []Report, horizons map[string]int64) []FactorRet
 			}
 			fs.Sections = run.Count
 			if run.Count > 0 {
-				fs.Mean = factorReturnPtr(run.Mean)
+				fs.Mean = finitePtr(run.Mean)
 				share := float64(positive) / float64(run.Count)
 				fs.PositiveShare = &share
 			}

@@ -324,7 +324,7 @@ func labelMetrics(sids []int32, values map[int32]fcore.Numeric, ordered []pair, 
 	}
 	sums, counts := make([]float64, quantiles), make([]int, quantiles)
 	for i, row := range ordered {
-		bucket := i * quantiles / len(ordered)
+		bucket := layerBucket(i, len(ordered), quantiles)
 		if n := returns[row.sid]; valid(n) {
 			sums[bucket] += n.Value
 			counts[bucket]++

@@ -84,7 +84,7 @@ func layerSpans(decision int64, labels []Label, spec EvaluationSpec) map[string]
 	return out
 }
 
-// layerBucket is the quantile of the i-th of n ascending values, the rule of labelMetrics.
+// layerBucket is the quantile of the i-th of n ascending values, shared by labelMetrics.
 func layerBucket(i, n, quantiles int) int { return i * quantiles / n }
 
 // section advances the portfolios of one column and label; a nil book returns nil.
