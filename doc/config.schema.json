@@ -1037,6 +1037,13 @@
       ],
       "description": "Report: group the Date table (dateGrps) by order entry time like v0.9.x instead of by exit time (included in bt_compat)."
     },
+    "bt_legacy_equity_sampling": {
+      "type": [
+        "boolean",
+        "null"
+      ],
+      "description": "Backtest equity curve is sampled like v0.9.x: once per bar time, right after the first bar of that time was processed, so the other symbols of the same bar time still carry the previous bar's close and the curve, the daily equity and the drawdown lag by one bar for multi-symbol runs. Default off: the curve is sampled when every bar of the bar time has been processed (marked at that bar time's close)."
+    },
     "bt_legacy_exit_price": {
       "type": [
         "boolean",

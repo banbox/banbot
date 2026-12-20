@@ -816,6 +816,7 @@ accounts:
 | `bt_slippage_bps` | number |  | >= 0 | 回测市价/止损成交的单边不利滑点（基点），0 关闭 |
 | `bt_funding_apr` | number |  |  | 回测线性合约持仓的近似资金费率（年化百分比，正数多头付空头收），0 关闭 |
 | `bt_legacy_exit_price` | bool |  |  | 回测：出场按未取整的模拟价成交，与 v0.9.x 一致（入场价始终按价格 tick 取整） |
+| `bt_legacy_equity_sampling` | bool |  |  | 回测权益曲线按 v0.9.x 的方式采样：每个 bar 时间只在其第一根 bar 处理完后采一次，同一 bar 时间的其他品种仍按上一根 bar 的收盘价估值，多品种回测的曲线、日权益与回撤因此滞后一根 bar。默认关闭：在该 bar 时间的所有 bar 都处理完之后采样（按该 bar 时间的收盘价估值） |
 | `bt_legacy_open_equity` | bool |  |  | 回测权益曲线按 v0.9.x 计值未平订单：钱包余额（已扣入场费）加各未平订单利润（再次扣除同一笔入场费），曲线因而低估未平订单的入场费；破产检查不变 |
 | `bt_legacy_stability` | bool |  |  | 报告：稳定性分数沿用 v0.9.x 的归一化系数（笔误，1e5 应为 1e-5，使回撤部分失去意义），以与 v0.9.x 结果一致 |
 | `bt_legacy_tf_score` | bool |  |  | 单一 run_timeframes 时固定品种池也按 K 线质量分数剔除品种，同 v0.9.x（已包含在 bt_compat 中） |

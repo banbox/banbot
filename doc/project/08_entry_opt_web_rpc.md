@@ -168,7 +168,7 @@
 
 **权益口径**
 
-`BTResult.equityNow`（曲线、Ulcer）默认取 `account.VenueBalances.EquityWithOrders`：余额 + 未平仓订单当下浮盈，仅对合约市场叠加订单浮盈，现货 base 币已在钱包估值里。`bt_fresh_equity: false` 时曲线回到钱包缓存浮盈口径；`bt_legacy_open_equity` 取 v0.9.x 口径（配置键见 [01](01_foundation.md)）。破产判定始终用 `EquityWithOrders`，不随这两个键变化。
+`BTResult.equityNow`（曲线、Ulcer）默认取 `account.VenueBalances.EquityWithOrders`：余额 + 未平仓订单当下浮盈，仅对合约市场叠加订单浮盈，现货 base 币已在钱包估值里。`bt_fresh_equity: false` 时曲线回到钱包缓存浮盈口径；`bt_legacy_open_equity` 取 v0.9.x 口径（配置键见 [01](01_foundation.md)）。曲线点由 `slotSampler` 在该 bar 时间的所有 bar 都处理完之后记录（`BackTest.FeedDataSeries` 在下一个 bar 时间的第一根 bar 喂入前，或 `RunContext` 在 `CleanUp` 前，`flushSlotSample`），每个品种都按该 bar 时间的收盘价估值；`bt_legacy_equity_sampling`（`bt_compat: v0.9` 同样）恢复在第一根 bar 之后采样的旧口径。破产判定始终用 `EquityWithOrders`，不随这两个键变化。
 
 **爆仓与破产**
 

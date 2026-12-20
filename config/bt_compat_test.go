@@ -22,6 +22,9 @@ func TestBtCompatPresetAccessors(t *testing.T) {
 	if !preset.LegacyExitPrice() {
 		t.Fatal("bt_compat v0.9 must book exits at the unrounded fill price")
 	}
+	if !preset.LegacyEquitySampling() || (&Config{}).LegacyEquitySampling() || !(&Config{BTLegacyEquitySampling: true}).LegacyEquitySampling() {
+		t.Fatal("bt_compat v0.9 (and the flat key) must keep the v0.9.x equity sampling; the default samples at the bar time's end")
+	}
 	if preset.LegacyIntrabar() || preset.LegacyOrderMetrics() || preset.LegacyApproxFunding() || preset.BarOrderSymbol() || !preset.FreshEquity() {
 		t.Fatal("bt_compat v0.9 must not switch on behaviours that v0.9.x did not have by default")
 	}

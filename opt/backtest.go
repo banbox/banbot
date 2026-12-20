@@ -77,10 +77,14 @@ type BackTest struct {
 	historicalCloseMS    []int64
 	historicalCloseIndex int
 	hasMarketReferences  bool
-	outputOwned          bool
-	schedulerMu          sync.Mutex
-	runScheduler         sched.Scheduler
-	runSchedulerOwned    bool
+	// slot is the equity sample of the bar time being processed: logState runs once all bars of the bar time have
+	// been fed (the first bar of the next bar time, or the end of the run, flushes it); bt_legacy_equity_sampling
+	// logs right after the first bar instead.
+	slot              slotSampler
+	outputOwned       bool
+	schedulerMu       sync.Mutex
+	runScheduler      sched.Scheduler
+	runSchedulerOwned bool
 }
 
 func (b *BackTest) SetAfterBacktest(callback func(*BackTest)) {
@@ -861,6 +865,7 @@ func (b *BackTest) FeedDataSeries(evt *orm.DataSeries) {
 		boundaryTime = seriesEndMS(evt) - 1
 	}
 	if (!b.hasMarketReferences || !evt.IsWarmUp) && b.shouldCloseHistoricalBoundary(boundaryTime) {
+		b.flushSlotSample() // the equity of the finished bar time, before the boundary closes positions
 		if err := b.closeHistoricalBoundaries(boundaryTime); err != nil {
 			b.setRunError(err)
 			return
@@ -874,15 +879,19 @@ func (b *BackTest) FeedDataSeries(evt *orm.DataSeries) {
 		return
 	}
 	curTime := b.TimeMS()
+	legacySampling := b.legacyEquitySampling()
+	if !legacySampling && !evt.IsWarmUp && b.slot.due(seriesEndMS(evt)) {
+		// every bar of the previous bar time has been fed: its equity is complete
+		b.flushSlotSample()
+	}
 	ok := b.BackTestLite.FeedDataSeries(evt)
 	if !evt.IsWarmUp && b.checkWallets() {
 		b.setCheckWallets(false)
-		account := b.defaultAccount()
-		odNum := 0
-		if deps := b.RuntimeDependencies(); deps != nil && deps.Orders != nil {
-			odNum = deps.Orders.OpenNum(account, ormo.InOutStatusPartEnter)
+		if legacySampling {
+			b.logState(evt.TimeMS, curTime, b.openOrderNum())
+		} else {
+			b.slot.arm(evt.TimeMS, seriesEndMS(evt))
 		}
-		b.logState(evt.TimeMS, curTime, odNum)
 	}
 	if ok && b.nextRefresh > 0 && evt.TimeMS >= b.nextRefresh {
 		// 刷新交易对
@@ -905,6 +914,25 @@ func (b *BackTest) FeedDataSeries(evt *orm.DataSeries) {
 			b.Logger().Info("refreshed pairs at", zap.String("date", dateStr))
 		}
 		b.dp.SetDirty()
+	}
+}
+
+func (b *BackTest) legacyEquitySampling() bool {
+	deps := b.RuntimeDependencies()
+	return deps != nil && deps.Config != nil && deps.Config.View().LegacyEquitySampling()
+}
+
+func (b *BackTest) openOrderNum() int {
+	if deps := b.RuntimeDependencies(); deps != nil && deps.Orders != nil {
+		return deps.Orders.OpenNum(b.defaultAccount(), ormo.InOutStatusPartEnter)
+	}
+	return 0
+}
+
+// flushSlotSample logs the equity of the finished bar time: every symbol marked at that bar time's close.
+func (b *BackTest) flushSlotSample() {
+	if startMS, stampMS, ok := b.slot.take(); ok {
+		b.logState(startMS, stampMS, b.openOrderNum())
 	}
 }
 
@@ -999,6 +1027,10 @@ func (b *BackTest) RunContext(ctx context.Context) *errs.Error {
 	if err != nil {
 		b.Logger().Error("backtest loop fail", zap.Error(err))
 		return err
+	}
+	if b.liquidation == nil {
+		// the last bar time's equity, before any position is closed
+		b.flushSlotSample()
 	}
 	// Some feeders finish without emitting a bar at or after a historical
 	// cutoff (for example when every series ends at the old baseline). Ensure

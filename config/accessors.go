@@ -227,6 +227,13 @@ func (c *Config) LegacyOpenEquity() bool {
 	return c != nil && (c.BTLegacyOpenEquity || c.compatV09())
 }
 
+// LegacyEquitySampling reports bt_legacy_equity_sampling or the bt_compat preset: the equity curve is sampled right
+// after the first bar of each bar time (the other symbols of that time are still marked at the previous close), as in
+// v0.9.x.
+func (c *Config) LegacyEquitySampling() bool {
+	return c != nil && (c.BTLegacyEquitySampling || c.compatV09())
+}
+
 // LegacyStability reports bt_legacy_stability or the bt_compat preset: the stability score keeps the v0.9.x drawdown
 // normalisation scale (a typo that makes the score meaningless).
 func (c *Config) LegacyStability() bool {
