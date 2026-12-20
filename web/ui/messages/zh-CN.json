@@ -3179,7 +3179,7 @@
 	"fa_mean": "均值",
 	"fa_adj_p": "校正 p",
 	"fa_effective": "有效样本",
-	"fa_hac_lag": "HAC 滞后",
+	"fa_hac_lag": "重叠阶数",
 	"fa_quantile_title": "分位平均收益",
 	"fa_quantile_hint": "Q1 为因子值最低的一组",
 	"fa_long_short": "多空",

@@ -296,7 +296,7 @@ banbot tool compare-backtests /path/to/left-run /path/to/right-run
 
 - 优化（`web/dev/research/ops_optimize.go`）：`GET opt_options`、`GET opt_tasks`、`GET opt_trials?task_id=&cursor=&limit=`（操作 `get_optimize_trials`，与 MCP 工具同一定义）、`GET opt_trial_detail?task_id=&trial=`（操作 `get_opt_trial_detail`）、`GET bt_optimize_draft`、`POST run_optimize`、`POST cancel_optimize`。表单留空时采用当前运行配置，填写 YAML 时使用完整运行配置。无效配置返回简短的字段诊断。
 - 因子工作台（草稿与研究任务在 `web/workspace/research`，路由与鉴权在 `web/dev/research/ops_factor.go`）使用开发端 Basic Auth。`POST factor_draft` 对提交的单文档 YAML 读取并回写所选因子策略的 definition、expressions、组合构造器、模式和名义额字段。返回草稿，保留未编辑的 YAML 节点。`POST factor_validate` 以 CLI 同款表达式编译器返回诊断或计划哈希、版本、输入、输出及状态预算。
-- 因子研究任务：`GET factor_research` 查询启用状态，`POST factor_research` 启动固定参数的历史 `research` 子进程，`GET factor_research/id` 查询任务，`GET factor_research/artifact` 按类别分页读取原有 CLI 产物。`--factor-research` 默认为关，开启时要求开发端 Basic Auth 密码；提交路由还要求已启用与同源。任务使用隔离的默认研究账户。执行快照接收归档目录内的相对路径及有限的研究配置，不接收账户凭据或账户存储设置。
+- 因子研究任务：`GET factor_research` 查询启用状态，`POST factor_research` 启动固定参数的历史 `research` 子进程，`GET factor_research/id` 查询任务，`GET factor_research/artifact` 按类别分页读取原有 CLI 产物，`GET factor_research/analysis` 返回与 `tool factor-analysis` 相同的 `research.Analysis`（每次由 `research.AnalyzeEvaluationEvents` 从任务输出重建，不缓存；仅供页面，不是 MCP 工具），结果页的「分析」标签据此展示 IC 显著性、分层净值、延迟衰减、分组、冗余与因子收益。`--factor-research` 默认为关，开启时要求开发端 Basic Auth 密码；提交路由还要求已启用与同源。任务使用隔离的默认研究账户。执行快照接收归档目录内的相对路径及有限的研究配置，不接收账户凭据或账户存储设置。
 - 请求配置的环境变量：`web --env-expand`（`CmdArgs.EnvExpand` → `Process.RequestEnv` → `DevDeps.RequestEnv` → `Core.RequestEnv`）默认为关：请求提交的配置（`LoadRunSpec`/`InspectBacktest` 预检、数据草稿 `DataDraftDeps.Env`、优化 `optimize.Source.Env`）按 `EnvDisabled` 解析，开启后才可读服务进程环境；服务自己的 `--config`/数据目录文件与默认优化来源始终 `EnvExpandAll`（`config.EnvPolicy` 见 01 章）。
 
 **任务中心与恢复**。

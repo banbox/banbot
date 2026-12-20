@@ -3179,7 +3179,7 @@
 	"fa_mean": "Mean",
 	"fa_adj_p": "Adj. p",
 	"fa_effective": "Effective n",
-	"fa_hac_lag": "HAC lag",
+	"fa_hac_lag": "Overlap lag",
 	"fa_quantile_title": "Mean return by quantile",
 	"fa_quantile_hint": "Q1 holds the lowest factor values",
 	"fa_long_short": "Long-short",

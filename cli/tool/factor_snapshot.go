@@ -33,6 +33,7 @@ const FactorSnapshotSchemaVersion = 1
 var (
 	panelRowPrefix           = []byte(`{"SnapshotID"`)
 	decisionEventPrefix      = []byte(`{"Kind":"decision"`)
+	evaluationEventPrefix    = []byte(`{"Kind":"evaluation"`)
 	allocationDecisionPrefix = []byte(`{"Kind":"allocation-decision"`)
 )
 

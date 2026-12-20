@@ -497,7 +497,7 @@ FactorRegistry, JSONL TrialLedger, out-of-sample comparisons, random baselines a
 
 ## Backtest and research
 
-On a developer Web server started with `--password`, open **Factor research** to load a YAML draft, edit the definition and portfolio fields, validate expressions, and download the updated YAML. To submit jobs, also set `--factor-research`. Put the archive inside `BanDataDir/factor-archives` and use a path relative to that directory. Declare `execution: {funding_policy: explicit-zero}` when the archive has no funding data.
+On a developer Web server started with `--password`, open **Factor research** to load a YAML draft, edit the definition and portfolio fields, validate expressions, and download the updated YAML. To submit jobs, also set `--factor-research`. Put the archive inside `BanDataDir/factor-archives` and use a path relative to that directory. Declare `execution: {funding_policy: explicit-zero}` when the archive has no funding data. The **Analysis** tab of a finished job shows the same single-factor analysis as `tool factor-analysis`; lag decay and groups appear only when the YAML sets `lags` and `group` under `research`.
 
 Reopen the result link on the same server to inspect label definitions, IC, rank IC, quintile returns, portfolio targets, and panel rows. Use the CLI for storage-backed research and custom Go builders. The browser workbench uses an isolated default research account.
 
