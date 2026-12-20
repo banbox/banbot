@@ -170,6 +170,40 @@ func (c *Config) IntrabarAdverse() bool {
 	return c != nil && c.BTIntrabarPolicy != "legacy" && !c.compatV09()
 }
 
+// IntrabarAdverseTFDefault is the default of bt_intrabar_adverse_tf.
+const IntrabarAdverseTFDefault = "5m"
+
+// IntrabarAdverseTF is the effective resolution of the adverse ruling (bt_intrabar_adverse_tf): "5m" when unset, ""
+// for the whole bar (bar / 0). It does not say whether the ruling applies at all (IntrabarAdverse).
+func (c *Config) IntrabarAdverseTF() string {
+	if c == nil {
+		return IntrabarAdverseTFDefault
+	}
+	switch tf := strings.TrimSpace(c.BTIntrabarAdverseTF); tf {
+	case "":
+		return IntrabarAdverseTFDefault
+	case "bar", "0":
+		return ""
+	default:
+		return tf
+	}
+}
+
+// validateIntrabarAdverseTF checks bt_intrabar_adverse_tf: empty, bar, 0 or a valid period.
+func (c *Config) validateIntrabarAdverseTF() error {
+	if c == nil {
+		return nil
+	}
+	tf := c.IntrabarAdverseTF()
+	if tf == "" {
+		return nil
+	}
+	if secs, err := utils.ParseTimeFrame(tf); err != nil || secs <= 0 {
+		return NewIssue(CodeInvalidValue, "bt_intrabar_adverse_tf", "bt_intrabar_adverse_tf %q is not a valid period (use e.g. 1m, 5m, 15m, or bar / 0 for the whole bar)", c.BTIntrabarAdverseTF)
+	}
+	return nil
+}
+
 // ReservePendingMargin reports bt_reserve_pending_margin, the optional strict mode that submits pending entries against
 // the balance (default off: pending orders may exceed the available balance by design); the bt_compat preset never reserves.
 func (c *Config) ReservePendingMargin() bool {

@@ -209,6 +209,9 @@ func (c *Config) validate() error {
 	if err := c.validateSections(); err != nil {
 		return err
 	}
+	if err := c.validateIntrabarAdverseTF(); err != nil {
+		return err
+	}
 	return c.validatePolicies()
 }
 

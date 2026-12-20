@@ -98,6 +98,11 @@ type BTResult struct {
 	UpiFloorApplied        bool     `json:"upiFloorApplied"`
 	UpiDaily               *float64 `json:"upiDaily"`
 	MaxDrawDownDailyPct    float64  `json:"maxDrawDownDailyPct"`
+	// IntrabarPolicy is the bar-internal ambiguity ruling in effect (adverse | legacy; bt_compat is legacy) and
+	// IntrabarAdverseTF the resolution of the adverse ruling: the period (bt_intrabar_adverse_tf), "bar" for the
+	// whole bar, "" when the ruling is not in effect.
+	IntrabarPolicy    string `json:"intrabarPolicy,omitempty"`
+	IntrabarAdverseTF string `json:"intrabarAdverseTF,omitempty"`
 	// AnnualDays is the annualisation factor (daily observations per year) of Sharpe / Sortino, AnnualFactor of the
 	// calendars of the traded instruments: 365 for 24x7 markets, the trading days per year otherwise.
 	AnnualDays float64 `json:"annualDays"`

@@ -22,6 +22,7 @@ const (
 	DistUPIMetricArtifact   = "UPI_METRIC_ARTIFACT"
 	DistEquityDepleted      = "EQUITY_DEPLETED_NOT_LIQUIDATED"
 	DistIntrabarLiquidation = "INTRABAR_LIQUIDATION"
+	DistAdverseFallback     = "ADVERSE_FALLBACK_WHOLE_BAR"
 	DistHighTurnoverLowEdge = "HIGH_TURNOVER_LOW_EDGE"
 	DistCapacityVolume      = "CAPACITY_VOLUME_PARTICIPATION"
 	DistZeroSlippage        = "ZERO_SLIPPAGE"
@@ -91,7 +92,8 @@ type DistortionInput struct {
 	UpiIntrabar   *float64
 	MaxDDIntraPct float64
 	Liquidated    bool
-	IntrabarLiq   bool // bt_liquidation_intrabar was on
+	IntrabarLiq   bool   // bt_liquidation_intrabar was on
+	AdverseTF     string // bt_intrabar_adverse_tf in effect ("" = whole bar or the ruling is off)
 	LiqReason     string
 	SlippageBps   float64
 	Leverage      float64 // configured leverage, 0 = unknown
@@ -133,6 +135,13 @@ func checkPathAssumptions(in DistortionInput, add func(DistortionWarning)) {
 					"fundsRejectBars": in.Path.FundsRejectBars, "fundsRejectEntries": in.Path.FundsRejectEntries},
 				Suggest: map[string]string{"refine_tf": "1m"}})
 		}
+	}
+	if in.Path.AdverseFallbackBars > 0 {
+		tf := in.AdverseTF
+		add(DistortionWarning{Code: DistAdverseFallback, Severity: SevMedium,
+			Message:   fmt.Sprintf("%d of %d entry bars have no usable stored %s bars (missing, or not matching the bar): the adverse ruling (bt_intrabar_policy) used the whole bar there, which is more pessimistic than bt_intrabar_adverse_tf; download the %s data or set bt_intrabar_adverse_tf: bar to accept the whole bar", in.Path.AdverseFallbackBars, in.Path.AdverseFallbackBars+in.Path.AdverseWindows, tf, tf),
+			MessageZh: fmt.Sprintf("%d/%d 个入场 bar 缺少可用的 %s K 线（缺失或与该 bar 不吻合），adverse 裁决在这些 bar 上退回整根 bar，比 bt_intrabar_adverse_tf 的设定更悲观；请补齐 %s 数据，或设 bt_intrabar_adverse_tf: bar 明确采用整根 bar", in.Path.AdverseFallbackBars, in.Path.AdverseFallbackBars+in.Path.AdverseWindows, tf, tf),
+			Detail:    map[string]any{"fallbackBars": in.Path.AdverseFallbackBars, "subBarWindows": in.Path.AdverseWindows, "adverseTF": tf}})
 	}
 	if in.Path.DecisionStamps > 0 {
 		add(DistortionWarning{Code: DistAuxTFOrderDecision, Severity: SevLow,
@@ -387,6 +396,14 @@ func (r *BTResult) collectDistortion(history []*ormo.InOutOrder, conv func(*ormo
 		in.SlippageBps = cfg.BTSlippageBps
 		in.Leverage = cfg.Leverage
 		in.IntrabarLiq = cfg.LiquidationIntrabar()
+		r.IntrabarPolicy, r.IntrabarAdverseTF = "legacy", ""
+		if cfg.IntrabarAdverse() && !cfg.LegacyIntrabar() {
+			in.AdverseTF = cfg.IntrabarAdverseTF()
+			r.IntrabarPolicy, r.IntrabarAdverseTF = "adverse", in.AdverseTF
+			if in.AdverseTF == "" {
+				r.IntrabarAdverseTF = "bar"
+			}
+		}
 		in.RefineTF = hasRefine(cfg)
 	}
 	if deps.paths != nil {

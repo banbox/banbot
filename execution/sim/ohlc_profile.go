@@ -425,6 +425,23 @@ func (p OHLCProfile) ProtectionTime(bar *orm.SeriesOHLCV, tfSecs float64, nowMS 
 	return nowMS - int64(tfSecs*(1-rate)*1000)
 }
 
+// RateAt is the progress (0..1) of the matching bar at ts: the inverse of ProtectionTime on a bar that closes at
+// its own end. bar is the complete matching bar, tfSecs its timeframe.
+func (p OHLCProfile) RateAt(bar *orm.SeriesOHLCV, tfSecs float64, ts int64) float64 {
+	if bar == nil {
+		return 0
+	}
+	return min(max(newOHLCClock(bar, int(tfSecs)).rate(ts), 0), 1)
+}
+
+// TimeAt is the instant the matching bar reaches rate (whole seconds of trading from its open): the inverse of RateAt.
+func (p OHLCProfile) TimeAt(bar *orm.SeriesOHLCV, tfSecs, rate float64) int64 {
+	if bar == nil {
+		return 0
+	}
+	return newOHLCClock(bar, int(tfSecs)).at(rate)
+}
+
 // MatchProtection preserves sticky hits, SL precedence on a dual hit, the
 // take-profit limit override, and the distinct millisecond exit clock.
 func (p OHLCProfile) MatchProtection(bar *orm.SeriesOHLCV, short bool, sl, tp *OHLCProtection, afterRate, tfSecs float64, nowMS int64) (fill OHLCProtectionFill) {

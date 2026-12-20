@@ -56,6 +56,8 @@ type runtimeOrderConfig struct {
 	liqIntrabar          bool    // bt_liquidation_intrabar
 	reservePending       bool    // bt_reserve_pending_margin
 	IntrabarAdverse      bool    // bt_intrabar_policy: adverse
+	adverseTF            string  // bt_intrabar_adverse_tf; "" = the whole bar
+	adverseSecs          float64 // adverseTF in seconds, 0 = the whole bar
 	gapBars              int     // bt_gap_bars (also arms the delist exit)
 	gapMinHours          float64 // bt_gap_min_hours
 	delistPenaltyBps     float64 // bt_delist_penalty_bps (071)
@@ -547,6 +549,12 @@ func MakeRuntimeOrderConfig(deps *biz.RuntimeDeps, account string) runtimeOrderC
 	result.LegacyIntrabar = cfg.LegacyIntrabar()
 	result.SlippageBps = cfg.BTSlippageBps
 	result.IntrabarAdverse = cfg.IntrabarAdverse()
+	if result.IntrabarAdverse {
+		result.adverseTF = cfg.IntrabarAdverseTF()
+		if result.adverseTF != "" {
+			result.adverseSecs = float64(utils.TFToSecs(result.adverseTF))
+		}
+	}
 	result.reservePending = cfg.ReservePendingMargin()
 	result.liqIntrabar = cfg.LiquidationIntrabar()
 	result.volCapRate = cfg.VolumeCapRate()

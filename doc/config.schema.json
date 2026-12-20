@@ -1005,12 +1005,19 @@
       "description": "The data hole must also exceed this many hours (default 48).",
       "minimum": 0
     },
+    "bt_intrabar_adverse_tf": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "Resolution of the bt_intrabar_policy: adverse ruling (default 5m): in an order's entry bar (period T) the pessimistic window is the bar of this period that holds the entry (its whole range counts as after the entry), later bars of this period follow their real order. Any valid period, e.g. 1m or 15m; bar or 0 = the whole bar of T. T equal to it: the whole bar; T finer: no adverse ruling (legacy order). Needs stored bars of this period; without them the whole bar is used and the result carries ADVERSE_FALLBACK_WHOLE_BAR. Ignored under legacy policy and bt_compat."
+    },
     "bt_intrabar_policy": {
       "type": [
         "string",
         "null"
       ],
-      "description": "How the order of events inside one coarse bar is decided when the bar alone does not tell it: legacy (the synthetic path follows the candle colour, which is only known at the close) or adverse (default; an order that enters inside the bar is stopped out whenever the whole bar reaches its stop-loss, before any take-profit of that bar; never applied under bt_compat).",
+      "description": "How the order of events inside one coarse bar is decided when the bar alone does not tell it: legacy (the synthetic path follows the candle colour, which is only known at the close) or adverse (default; an order that enters inside the bar is stopped out whenever the pessimistic window, by default the 5m bar that holds the entry (bt_intrabar_adverse_tf), reaches its stop-loss, before any take-profit of that window; never applied under bt_compat).",
       "enum": [
         "legacy",
         "adverse"

@@ -30,6 +30,10 @@ type PathStats struct {
 	OCOBothReachable    int // OCO entry groups whose sides were both reachable in the bar (the winner is the path's choice)
 	FundsRejectBars     int // bars in which an entry was refused for insufficient funds
 	FundsRejectEntries  int // trigger entries that filled in a bar where another entry was refused for insufficient funds
+	// Adverse windows (bt_intrabar_adverse_tf): entry bars ruled on stored sub-bars, and entry bars that fell back to
+	// the whole bar for lack of usable stored sub-bars.
+	AdverseWindows      int
+	AdverseFallbackBars int
 }
 
 type barKey struct {
@@ -193,6 +197,7 @@ func (o *SimBroker) PathStats() PathStats {
 	}
 	s := o.paths.snapshot()
 	s.DecisionStamps = int(o.decisionStamps.Load())
+	s.AdverseWindows, s.AdverseFallbackBars = o.AdverseWindowStats()
 	return s
 }
 
