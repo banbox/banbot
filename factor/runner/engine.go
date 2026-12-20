@@ -1028,9 +1028,6 @@ func (rt *replayRun) freezeSnapshot(ctx context.Context, spec fcore.SnapshotSpec
 	if reqErr != nil {
 		return nil, nil, reqErr
 	}
-	if !warming && rt.c.ResearchGroup != nil {
-		req = rt.groupRequirements(req, spec, grid)
-	}
 	requested := map[fcore.StreamKey]bool{}
 	for _, r := range req {
 		requested[fcore.StreamKey{SID: r.SID, Source: r.Source, TimeFrame: r.TimeFrame}] = true
@@ -1195,7 +1192,6 @@ func (rt *replayRun) freezeReduced(ctx context.Context, pitSpec fcore.SnapshotSp
 	if err != nil {
 		return nil, nil, err
 	}
-	pitReqs = rt.groupRequirements(pitReqs, pitSpec, grid)
 	pitToken, err := rt.barrier.Begin(ctx, rt.plan.Hash(), pitSpec, pitReqs, now+rt.c.ExpiryMS)
 	if err != nil {
 		return nil, nil, err
@@ -1406,7 +1402,7 @@ func (rt *replayRun) trackEvaluations(rd *round, dec decision, policyWeights map
 		lagged := rt.lags.lagged()
 		var groups map[int32]string
 		if rt.c.ResearchGroup != nil {
-			groups = rt.decisionGroups(rd.snapshot, evalUniv.Evaluation)
+			groups = rt.decisionGroups(rd.visible, rd.grid, evalUniv.Evaluation)
 		}
 		for _, label := range rt.c.Manifest.Labels {
 			e := &evaluation{lagged: lagged, groups: groups, label: label, frame: frame, universe: evalUniv, begin: map[int32]backtest.Quote{}, end: map[int32]backtest.Quote{}, previous: rt.previousWeights, weights: weights, deadline: now + rt.c.ExpiryMS + label.Horizon + rt.c.LabelWaitMS, previousColumns: rt.previousColumns}

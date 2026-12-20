@@ -7,7 +7,11 @@ import (
 	"strings"
 	"testing"
 
+	"reflect"
+
+	"github.com/banbox/banbot/factor/backtest"
 	fcore "github.com/banbox/banbot/factor/core"
+	fportfolio "github.com/banbox/banbot/factor/portfolio"
 	"github.com/banbox/banbot/factor/research"
 )
 
@@ -255,4 +259,134 @@ func TestResearchInputsSubscribeGroupStream(t *testing.T) {
 	if len(merged) != base || !strings.Contains(strings.Join(merged[0].Fields, ","), "zz_group") {
 		t.Fatalf("merged %+v", merged)
 	}
+}
+
+// The research group is report-only: whatever its rows look like, a run decides, trades and marks exactly as the
+// run without it, and the unlabeled instruments are simply absent from the map.
+func TestResearchGroupNeverChangesDecisions(t *testing.T) {
+	type runOut struct {
+		result  Result
+		targets map[int64]map[int32]float64
+		lines   []string // decision/executed/panel lines of the output, evaluation lines excluded
+		groups  []map[int32]string
+	}
+	run := func(cfg Config) runOut {
+		var buf strings.Builder
+		cap := &Capture{Targets: map[int64]map[int32]float64{}}
+		var seenGroups []map[int32]string
+		prev := evaluate
+		evaluate = func(f fcore.Frame, u fcore.Universe, l []research.Label, spec research.EvaluationSpec) (research.Report, error) {
+			seenGroups = append(seenGroups, spec.Groups)
+			return prev(f, u, l, spec)
+		}
+		defer func() { evaluate = prev }()
+		res, err := Run(context.Background(), cfg, nil, &teeOutput{cap, &JSONOutput{Writer: &buf, SIDs: cfg.Snapshot.Universe.Investable}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var lines []string
+		for _, l := range strings.Split(buf.String(), "\n") {
+			if l != "" && !strings.HasPrefix(l, `{"Kind":"evaluation"`) {
+				lines = append(lines, l)
+			}
+		}
+		res.MaxRawRecords = 0 // more data was read: the only legitimate difference besides identities
+		return runOut{res, cap.Targets, lines, seenGroups}
+	}
+	cases := map[string]func(put func(source, freq string, sid int32, at, available int64, values map[string]any)){
+		"never-exists": nil,
+		"some-instruments": func(put func(string, string, int32, int64, int64, map[string]any)) {
+			for sid := int32(1); sid <= 12; sid++ {
+				for bar := int64(1); bar <= 28; bar++ {
+					put("groups", "1h", sid, bar*testHour, bar*testHour, map[string]any{"sector": fmt.Sprint("s", sid%3)})
+				}
+			}
+		},
+		"late-rows": func(put func(string, string, int32, int64, int64, map[string]any)) {
+			for sid := int32(1); sid <= 24; sid++ {
+				for bar := int64(1); bar <= 28; bar++ {
+					put("groups", "1h", sid, bar*testHour, bar*testHour+5*testHour, map[string]any{"sector": "late"})
+				}
+			}
+		},
+		"starts-late": func(put func(string, string, int32, int64, int64, map[string]any)) {
+			for sid := int32(1); sid <= 24; sid++ {
+				put("groups", "1h", sid, 20*testHour, 20*testHour, map[string]any{"sector": "x"})
+			}
+		},
+	}
+	for name, extra := range cases {
+		archiveExtra = extra
+		base := ArchiveConfig(t, false)
+		base.Snapshot.Schemas = map[string]string{"kline": "s1", "tick": "s1", "funding": "s1", "groups": "s1"}
+		base.Snapshot.SourceVersions = map[string]string{"kline": "v1", "tick": "v1", "funding": "v1", "groups": "v1"}
+		with := base // same declared sources, so even the snapshot IDs must match
+		with.ResearchGroup = &ResearchGroup{Source: "groups", Field: "sector"}
+		want, got := run(base), run(with)
+		archiveExtra = nil
+		if want.result.TargetsAccepted == 0 {
+			t.Fatalf("%s: baseline not exercised: %+v", name, want.result)
+		}
+		if !reflect.DeepEqual(want.targets, got.targets) || !reflect.DeepEqual(want.lines, got.lines) {
+			t.Errorf("%s: decisions, targets, executions or panel rows differ", name)
+			for i := 0; i < min(len(want.lines), len(got.lines)); i++ {
+				if want.lines[i] != got.lines[i] {
+					t.Logf("first difference at line %d:\n%.600s\n%.600s", i, want.lines[i], got.lines[i])
+					break
+				}
+			}
+			t.Logf("lines %d vs %d, targets equal %v", len(want.lines), len(got.lines), reflect.DeepEqual(want.targets, got.targets))
+		}
+		a, b := want.result, got.result
+		a.ManifestID, b.ManifestID = "", ""
+		a.Manifest, b.Manifest = research.ManifestSpec{}, research.ManifestSpec{}
+		ja, _ := json.Marshal(a)
+		jb, _ := json.Marshal(b)
+		if string(ja) != string(jb) {
+			t.Errorf("%s: result differs:\n%s\n%s", name, ja, jb)
+		}
+		if name == "late-rows" || name == "some-instruments" {
+			labeled := 0
+			for _, g := range got.groups {
+				labeled += len(g)
+				for sid, v := range g {
+					if name == "some-instruments" && (sid > 12 || v != fmt.Sprint("s", sid%3)) {
+						t.Errorf("%s: sid %d group %q", name, sid, v)
+					}
+				}
+			}
+			if labeled == 0 {
+				t.Errorf("%s: nothing labeled", name)
+			}
+		}
+		if name == "never-exists" {
+			for _, g := range got.groups {
+				if len(g) != 0 {
+					t.Errorf("never-exists: groups %v", g)
+				}
+			}
+		}
+	}
+}
+
+// teeOutput sends every event to both outputs.
+type teeOutput struct{ a, b Output }
+
+func (o *teeOutput) Decision(f fcore.Frame, p *fportfolio.TargetPortfolio, d []fportfolio.Diagnostic) error {
+	if err := o.a.Decision(f, p, d); err != nil {
+		return err
+	}
+	return o.b.Decision(f, p, d)
+}
+func (o *teeOutput) Evaluation(r research.Report) error {
+	if err := o.a.Evaluation(r); err != nil {
+		return err
+	}
+	return o.b.Evaluation(r)
+}
+func (o *teeOutput) Executed(p *fportfolio.TargetPortfolio, s backtest.State, at int64) error {
+	if err := o.a.Executed(p, s, at); err != nil {
+		return err
+	}
+	return o.b.Executed(p, s, at)
 }

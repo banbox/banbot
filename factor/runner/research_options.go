@@ -7,6 +7,7 @@ import (
 
 	fcore "github.com/banbox/banbot/factor/core"
 	"github.com/banbox/banbot/factor/research"
+	fstore "github.com/banbox/banbot/factor/store"
 )
 
 // Bounds of the execution-delay scan: every lag keeps one frozen frame alive.
@@ -77,30 +78,12 @@ func (c Config) ResearchInputs(plan *fcore.Plan) []fcore.ScopedInputSpec {
 	return append(inputs, *extra)
 }
 
-// groupRequirements adds the group stream of the decision to its snapshot requirements.
-func (rt *replayRun) groupRequirements(reqs []fcore.Requirement, spec fcore.SnapshotSpec, at int64) []fcore.Requirement {
-	in := rt.c.groupInput(rt.plan.TimeFrame())
-	if in == nil {
-		return reqs
+// unclosedBar mirrors the snapshot's as-of rule: a bar still open at the grid is not yet a value.
+func unclosedBar(r *fstore.VersionRecord, grid int64) bool {
+	if r.Series.TimeFrame == "event" {
+		return false
 	}
-	have := make(map[int32]bool)
-	for _, r := range reqs {
-		if r.Source == in.Source && r.TimeFrame == in.TimeFrame {
-			have[r.SID] = true
-		}
-	}
-	u := spec.Universe
-	ids := append(slices.Clone(u.Reference), u.Investable...)
-	if !spec.TrackedQuotesOnly && len(u.Tracked) > 0 {
-		ids = append(ids, u.Tracked...)
-	}
-	slices.Sort(ids)
-	for _, sid := range slices.Compact(ids) {
-		if !have[sid] {
-			reqs = append(reqs, fcore.Requirement{SID: sid, Source: in.Source, TimeFrame: in.TimeFrame, EventTime: at, AsOfLatest: true})
-		}
-	}
-	return reqs
+	return !r.Series.Closed || r.Series.EndMS > 0 && r.Series.EndMS > grid
 }
 
 // groupName renders a group value readably; NULL and empty names are not groups.
@@ -120,20 +103,26 @@ func groupName(v any) (string, bool) {
 	return fmt.Sprint(v), true
 }
 
-// decisionGroups reads the group of every evaluated instrument from the snapshot visible at the decision.
-func (rt *replayRun) decisionGroups(snapshot *fcore.Snapshot, evaluation []int32) map[int32]string {
+// decisionGroups reads the group of every evaluated instrument from the rows visible at the decision. The group
+// stream is not a snapshot requirement: a missing, late or stale row only leaves the instrument unlabeled and can
+// never make a snapshot incomplete, so the group cannot change a decision.
+func (rt *replayRun) decisionGroups(visible []fstore.VersionRecord, grid int64, evaluation []int32) map[int32]string {
 	g := rt.c.ResearchGroup
-	if g == nil || snapshot == nil {
+	if g == nil {
 		return nil
 	}
 	tf := rt.plan.TimeFrame()
-	out := make(map[int32]string, len(evaluation))
-	for _, sid := range evaluation {
-		row, ok := snapshot.Row(sid, g.Source, tf)
-		if !ok {
+	rows := make(map[int32]map[string]any)
+	for i := range visible {
+		r := &visible[i]
+		if r.Series.Source != g.Source || r.Series.TimeFrame != tf || unclosedBar(r, grid) {
 			continue
 		}
-		if name, ok := groupName(row.Series.Values[g.Field]); ok {
+		rows[r.Series.Sid] = r.Series.Values
+	}
+	out := make(map[int32]string, len(evaluation))
+	for _, sid := range evaluation {
+		if name, ok := groupName(rows[sid][g.Field]); ok {
 			out[sid] = name
 		}
 	}

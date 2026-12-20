@@ -38,6 +38,10 @@ func (o *Capture) Executed(_ *fportfolio.TargetPortfolio, _ backtest.State, at i
 	o.executed = append(o.executed, at)
 	return nil
 }
+
+// archiveExtra lets a test add rows (put(source, timeframe, sid, eventTime, availableAt, values)) to the archive.
+var archiveExtra func(put func(source, freq string, sid int32, at, available int64, values map[string]any))
+
 func ArchiveConfig(t testing.TB, perturb bool) Config {
 	t.Helper()
 	store, _ := fstore.NewVersionStore(3000)
@@ -72,6 +76,9 @@ func ArchiveConfig(t testing.TB, perturb bool) Config {
 			}
 			put("funding", "event", sid, at+2, at+2, map[string]any{"rate": .0001})
 		}
+	}
+	if archiveExtra != nil {
+		archiveExtra(put)
 	}
 	path := filepath.Join(t.TempDir(), "raw.gob")
 	if _, err := store.Export(path); err != nil {
