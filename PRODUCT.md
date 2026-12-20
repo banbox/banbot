@@ -30,7 +30,7 @@ banbot 是 Go 编写的事件驱动量化交易机器人，支持多品种、多
 ## Capabilities and Constraints
 
 - 技术栈固定：SvelteKit 3 + Svelte 5 + Tailwind 4 + daisyUI 5，不引入新的 UI 框架。
-- 只改前端：不新增或修改 Go 侧 API 与返回字段。
+- 只改前端：不新增或修改 Go 侧 API 与返回字段。例外：只读接口 `GET factor_research/analysis`，让因子研究结果页与 `tool factor-analysis` 共用同一份计算结果，不在前端重算统计量。
 - 导航与页面可以重组、合并、拆分，跳转流程可以调整；现有 URL 与深链（如 `/dash/approvals?id=<编号>`）必须继续可用或重定向。
 - 浅色、深色、跟随系统三种主题都要完整支持。
 - 所有界面文案走 `messages/zh-CN.json` 与 `messages/en-US.json`，两种语言同步。
