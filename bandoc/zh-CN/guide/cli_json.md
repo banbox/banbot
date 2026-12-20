@@ -18,6 +18,7 @@ title: "CLI JSON 契约"
 | [`tool db-migrate`](#bot-tool-db-migrate-json) | `--json` | stdout（`data`） | 1 |
 | [`version`](#bot-version-json) | `--json` | stdout（`data`） | 1 |
 | [`tool factor-analysis`](#bot-tool-factor-analysis-json) | `--json` | stdout（`data`） | 1 |
+| [`tool factor-snapshot`](#bot-tool-factor-snapshot-json) | `--json` | stdout（`data`） | 1 |
 | [目录与覆盖查询](#目录与覆盖查询) | `--json` | stdout（`data`） | 1 |
 | [行情与参考数据读取](#行情与参考数据读取) | `--json` | stdout（`data`） | 1 |
 | [因子会话查询](#因子会话查询) | `--json` | stdout（`data`） | 1 |
@@ -421,6 +422,21 @@ title: "CLI JSON 契约"
 | `t_stat`、`p_value` | 与 `ic_stats` 相同的 HAC 检验（同样在不足 10 个互不重叠窗口、期限未知或方差为 0 时为 `null`）。**没有做多重检验校正**，不要与 `adjusted_p` 比较 |
 | `returns[]` | 逐决策的因子收益，未纳入回归的决策为 `null` |
 
+
+## `bot tool factor-snapshot --json`
+
+`bot tool factor-snapshot RUN_DIR --at TIME [--column C] [--label L] [--strategy ID] [--quantiles N] --json` 查看一次决策的白盒明细：每个标的的因子值、排名、分位、目标权重及其变化，以及该决策的评估摘要。读取与 `factor-analysis` 相同的运行目录，不连数据库。`--at` 接受 10/13 位时间戳、`2006-01-02[ 15:04[:05]]`（UTC）或 RFC3339；没有恰好对应的决策时取其之前最近的一次（`exact` 为 `false`）。`--column` 默认 `score`，否则为唯一的列；`--label` 默认主标签；`--quantiles` 只在该决策没有评估事件时使用（默认 5）。
+
+| 字段 | 含义 |
+| --- | --- |
+| `requested_time`、`strategies[]` | 请求时刻（毫秒）；每个在该时刻或之前有决策的策略一项，按 `strategy_id` 排序 |
+| `decision_time`、`decision_time_utc`、`exact`、`previous_decision_time` | 实际选用的决策、是否恰好命中、上一次决策（首次为 `null`） |
+| `column`、`columns[]`、`quantiles`、`quantiles_source` | 所看的因子列、可选列、分位数及其来源（`evaluation`、`flag`、`default`） |
+| `instruments[]` | `sid`、`factor_value`、`validity`、`rank`（有效值升序，从 1 起，并列按 sid）、`quantile`（1 最低）、`weight`、`previous_weight`、`weight_change`；按分位、排名降序，无有效值的在最后 |
+| `quantile_summary[]` | 每个分位的 `members`、`mean_return`（来自评估事件）、`weight_sum`、`abs_weight_sum` |
+| `evaluation` | 该决策所选标签的评估：IC、Rank IC、分位收益、覆盖率、`lag_ic[]`、`groups[]`、`layers`、`performance`；标签未成熟或无评估事件时为 `null` |
+
+`weights_available` 为 `false` 时（该决策没有权重型目标组合）权重字段为 `null`。运行产物不保存每个标的的标签收益，因此不能给出单个标的的收益贡献。`research.panel: none` 的运行没有逐标的数据，返回错误码 `no_panel`；其他错误码：`invalid_arguments`、`no_decision`、`unknown_strategy`、`unknown_column`、`ambiguous_column`、`invalid_artifact`。
 
 ## 目录与覆盖查询
 

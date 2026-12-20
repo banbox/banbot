@@ -84,9 +84,6 @@ func layerSpans(decision int64, labels []Label, spec EvaluationSpec) map[string]
 	return out
 }
 
-// layerBucket is the quantile of the i-th of n ascending values, shared by labelMetrics.
-func layerBucket(i, n, quantiles int) int { return i * quantiles / n }
-
 // section advances the portfolios of one column and label; a nil book returns nil.
 func (b *LayerBook) section(column, label string, ordered []pair, returns map[int32]fcore.Numeric, spec EvaluationSpec) *LayerSection {
 	span, ok := spec.layerSpans[label]
@@ -107,7 +104,7 @@ func (b *LayerBook) section(column, label string, ordered []pair, returns map[in
 	lo := 0
 	for q := 0; q < quantiles; q++ {
 		hi := lo
-		for hi < n && layerBucket(hi, n, quantiles) == q {
+		for hi < n && QuantileBucket(hi, n, quantiles) == q {
 			hi++
 		}
 		sec.Quantiles[q], slot.holdings[q] = b.rebalance(slot.holdings[q], ordered[lo:hi], returns, spec.CostRate)

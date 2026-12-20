@@ -333,7 +333,7 @@ func snapshotFactorRun(source fs.FS, opts snapshotOptions) (*FactorSnapshot, err
 		}
 	}
 	if panels == 0 {
-		return nil, cmdkit.Fail("no_panel", "events.jsonl holds no panel rows for the chosen decision: the run was written with research.panel: none. Rerun without it (research: {panel: <default>}) to inspect decisions.")
+		return nil, cmdkit.Fail("no_panel", "events.jsonl holds no panel rows for the chosen decision: the run was written with research.panel: none. Rerun without it (research: {panel: all}) to inspect decisions.")
 	}
 	for _, id := range slices.Sorted(maps.Keys(work)) {
 		w := work[id]

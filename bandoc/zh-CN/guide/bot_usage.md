@@ -34,6 +34,7 @@ bot --version
 | `bot tool expr-catalog --json`、`bot tool sdk-imports --json` | 表达式函数、K 线字段与基本面字段目录；策略项目的稳定 import 集合。均离线 |
 | `bot tool instrument-names import --file names.csv --json` | 导入用户提供的品种显示名（`--dry-run` 只检查不写入）；幂等，有记录问题时整批不写（TimescaleDB 写入是单个事务；QuestDB 中途失败时重跑补齐，见[数据库](./database.md)） |
 | `bot tool factor-analysis RUN_DIR --json` | 因子回测运行目录的单因子分析（IC 及其 HAC 显著性、分层净值回测、衰减与分组、因子收益），不连数据库，见[CLI JSON 契约](./cli_json.md#bot-tool-factor-analysis-json) |
+| `bot tool factor-snapshot RUN_DIR --at TIME --json` | 一次因子决策的逐标的明细（因子值、分位、目标权重及变化）与评估摘要，见[CLI JSON 契约](./cli_json.md#bot-tool-factor-snapshot-json) |
 | `bot tool list-strats --json`、`bot series list --json` | 注册的策略和时序数据源 |
 | `bot tool symbols --market cn_stock --kind spot --q 600 --limit 50 --json` | 品种搜索：`--scope`（`--exchange`，匹配品种的 scope：上市股票/期货是上市交易所 MIC 如 `XSHG`，加密/场外是场所 ID，不是数据场所）、`--venue`（承载该品种的场所：scope 等于该场所或该场所有它的别名，如 A 股用 `--venue tushare`）、`--market`、`--asset`、`--kind`、`--q` 关键字（含中英文显示名），`--cursor` 翻页（取上一页的 `next`）；`--sid 42` 取单品种详情 |
 | `bot tool market-snapshot --venue tushare --type spot --json` | 从品种主表导出 `venues.<场所>.market_snapshot` 文件并输出 `sha256`（默认写到 `@market_snapshot/<场所>_<type>.json`，`--out` 改路径）；缺事实的品种列在 `pending` |

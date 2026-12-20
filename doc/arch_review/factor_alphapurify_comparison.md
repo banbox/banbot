@@ -26,7 +26,7 @@ AlphaPurify 的价值集中在**分析广度**。对照后，下表的各项分�
 | P1-4 | 行业/分组贡献 | 已实现 | `GroupAnalysis`，由 `research.group` 指定的 DataSeries 字段分组 |
 | P2 | 因子暴露/收益归因 | 已实现 | `FactorReturnAnalysis`：Fama-MacBeth 式因子收益 |
 | P2 | IC 序列诊断 | 部分实现 | 偏度、峰度、正值占比已有；滚动/累计/Q-Q 有意不做 |
-| P2 | 白盒快照（trace） | 有意不做 | 见 §3 |
+| P2 | 白盒快照（trace） | 已实现 | `tool factor-snapshot`，不含逐标的收益 |
 | P2 | IC 年化口径 | 有意不做 | IR 不年化，文档写明 |
 | P3 | 文档/配置不一致 | 已解决 | 见 §5.4 |
 
@@ -90,7 +90,7 @@ AlphaPurify 的价值集中在**分析广度**。对照后，下表的各项分�
 ### P2 其他
 - **因子暴露/收益归因：已实现**。`FactorReturnAnalysis`（`research/factor_returns.go`）：每个决策把标签收益对全部非 `score` 因子列同时回归（各列截面 z-score，含截距），斜率是每一个截面标准差暴露的因子收益，再对决策序列求均值、IR 与 HAC t/p。这是样本内描述，不是因果或预测；单因子 IC 不控制其他因子，这里控制了。其 t/p **没有**做多重检验校正。
 - **IC 序列诊断：部分实现**。偏度、超额峰度、正值占比在 `ic_stats`；逐决策序列在 `series[]`。滚动/累计 IC 与 Q-Q 有意不做：它们是图表加工，前端可由 `series[]` 直接得到，不必占用 schema。
-- **白盒快照（trace）：有意不做**。分析只读 `evaluation` 事件、不读 panel，而事件里没有每个标的的分位成员与权重；要导出就得把逐标的明细写进事件，而逐品种逐列的明细已由 panel 行（`research.panel`）提供，不在事件里重复。
+- **白盒快照（trace）：已实现**。`tool factor-snapshot RUN_DIR --at TIME` 从 panel 行与决策事件给出一次决策的逐标的因子值、分位、目标权重及变化。逐标的标签收益不在运行产物里，加入会使事件文件成倍增大，因此没有提供单个标的的收益贡献。
 - **IC 年化口径：有意不做**。ICIR 不年化（AlphaPurify 也不年化），在 CLI JSON 文档的字段说明里写明（均值/标准差，不年化）。
 
 ## 4. 不采纳

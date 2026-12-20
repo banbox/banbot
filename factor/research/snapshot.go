@@ -8,7 +8,7 @@ import (
 
 // QuantileBucket is the zero-based quantile of the i-th of n ascending values: the rule of the evaluation's
 // quantile returns and layers.
-func QuantileBucket(i, n, quantiles int) int { return layerBucket(i, n, quantiles) }
+func QuantileBucket(i, n, quantiles int) int { return i * quantiles / n }
 
 // OrderedValid returns the instruments with a valid, finite value in ascending value order, ties by ascending
 // instrument id: the order the evaluation buckets into quantiles.

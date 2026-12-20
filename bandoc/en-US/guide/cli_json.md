@@ -18,6 +18,7 @@ Machine-readable CLI output is a versioned contract: every document carries a `s
 | [`tool db-migrate`](#bot-tool-db-migrate-json) | `--json` | stdout (`data`) | 1 |
 | [`version`](#bot-version-json) | `--json` | stdout (`data`) | 1 |
 | [`tool factor-analysis`](#bot-tool-factor-analysis-json) | `--json` | stdout (`data`) | 1 |
+| [`tool factor-snapshot`](#bot-tool-factor-snapshot-json) | `--json` | stdout (`data`) | 1 |
 | [Catalog and coverage queries](#catalog-and-coverage-queries) | `--json` | stdout (`data`) | 1 |
 | [Market and reference data reads](#market-and-reference-data-reads) | `--json` | stdout (`data`) | 1 |
 | [Factor session queries](#factor-session-queries) | `--json` | stdout (`data`) | 1 |
@@ -421,6 +422,21 @@ These objects hang off the levels above and are aggregated from the evaluation e
 | `t_stat`, `p_value` | The same HAC test as `ic_stats` (also `null` with fewer than 10 non-overlapping windows, an unknown horizon or zero variance). **Not adjusted for multiple testing**: do not compare them with `adjusted_p` |
 | `returns[]` | Factor return per decision, `null` where the column was not regressed |
 
+
+## `bot tool factor-snapshot --json`
+
+`bot tool factor-snapshot RUN_DIR --at TIME [--column C] [--label L] [--strategy ID] [--quantiles N] --json` is the white-box view of one decision: every instrument's factor value, rank, quantile, target weight and weight change, plus the evaluation summary of that decision. It reads the same run directory as `factor-analysis`, without a database. `--at` takes a 10/13-digit epoch, `2006-01-02[ 15:04[:05]]` (UTC) or RFC3339; without a decision at exactly that time the last one before it is used (`exact` is `false`). `--column` defaults to `score`, else the only column; `--label` to the primary label; `--quantiles` applies only when the decision has no evaluation event (default 5).
+
+| Field | Meaning |
+| --- | --- |
+| `requested_time`, `strategies[]` | The requested time (ms); one entry per strategy with a decision at or before it, sorted by `strategy_id` |
+| `decision_time`, `decision_time_utc`, `exact`, `previous_decision_time` | The decision used, whether it matched exactly, and the decision before it (`null` for the first) |
+| `column`, `columns[]`, `quantiles`, `quantiles_source` | The factor column shown, the available ones, the quantile count and where it came from (`evaluation`, `flag`, `default`) |
+| `instruments[]` | `sid`, `factor_value`, `validity`, `rank` (ascending over valid values from 1, ties by sid), `quantile` (1 is the lowest), `weight`, `previous_weight`, `weight_change`; ordered by quantile and rank descending, instruments without a valid value last |
+| `quantile_summary[]` | Per quantile `members`, `mean_return` (from the evaluation event), `weight_sum`, `abs_weight_sum` |
+| `evaluation` | The decision's evaluation for the chosen label: IC, rank IC, quantile returns, coverage, `lag_ic[]`, `groups[]`, `layers`, `performance`; `null` when the label has not matured or there is no evaluation event |
+
+The weight fields are `null` when `weights_available` is `false` (the decision has no weight-type target portfolio). Run artifacts do not store per-instrument label returns, so the contribution of a single instrument cannot be given. A run with `research.panel: none` has no per-instrument data and fails with the code `no_panel`; the other codes are `invalid_arguments`, `no_decision`, `unknown_strategy`, `unknown_column`, `ambiguous_column` and `invalid_artifact`.
 
 ## Catalog and coverage queries
 
