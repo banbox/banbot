@@ -46,7 +46,7 @@ type FactorReturnAnalysis struct {
 	HorizonMS int64  `json:"horizon_ms"`
 	// Sections is the number of decisions with a valid regression.
 	Sections int `json:"sections"`
-	// Lag is the HAC lag: ceil(horizon / median decision spacing) - 1, 0 when the horizon fits the spacing.
+	// Lag is the overlap lag of the test: ceil(horizon / median decision spacing) - 1, 0 when the horizon fits the spacing.
 	Lag             int      `json:"hac_lag"`
 	MeanInstruments float64  `json:"mean_instruments"`
 	MeanR2          *float64 `json:"mean_r2"`

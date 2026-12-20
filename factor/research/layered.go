@@ -297,8 +297,9 @@ func (s *layerSeries) stats(name string, years float64) LayerStats {
 	var wins, losses int
 	var downside, turnover float64
 	for i := range s.net {
-		gross *= 1 + s.gross[i]
-		net *= 1 + s.net[i]
+		// capped: an absurd price print compounded to infinity must not make the whole analysis unserializable
+		gross = math.Min(gross*(1+s.gross[i]), math.MaxFloat64)
+		net = math.Min(net*(1+s.net[i]), math.MaxFloat64)
 		out.GrossNav[i], out.NetNav[i] = gross, net
 		peak = math.Max(peak, net)
 		mdd = math.Max(mdd, 1-net/peak)

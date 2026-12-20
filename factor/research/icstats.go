@@ -22,17 +22,17 @@ type ICStats struct {
 	// OverlapKnown is false for events written without the label horizon; the overlap, hence the HAC lag, is then
 	// unknown and TStat, PValue and AdjustedP are null rather than a naive, possibly overstated, test.
 	OverlapKnown bool `json:"overlap_known"`
-	// Lag is the HAC lag ceil(horizon/spacing)-1: the number of following decisions whose label window overlaps
+	// Lag is the overlap lag ceil(horizon/spacing)-1: the number of following decisions whose label window overlaps
 	// the one of a decision. Spacing is the median gap between valid decision times. A horizon not longer than the
 	// spacing gives 0 (labels start after the decision, so equal values do not overlap). 0 when OverlapKnown is false.
 	Lag int `json:"lag"`
-	// StdErr is the HAC standard error of the mean (population variance, Bartlett weights). It is null, with TStat
+	// StdErr is the standard error of the mean: naive without overlap, else Newey-West with bandwidth 2*(Lag+1), see hacTTest. It is null, with TStat
 	// and PValue, when the overlap is unknown, the variance is zero, or the series spans fewer than minICSamples
 	// non-overlapping label windows (Samples/(Lag+1)): with so few the estimate is biased low and would report
 	// significance that is not there.
 	StdErr *float64 `json:"std_err"`
-	// TStat is Mean/StdErr; PValue the two-sided Student-t p-value with EffectiveSamples-1 degrees of freedom
-	// (at least 1). Student-t rather than normal because the effective sample can be small.
+	// TStat is Mean/StdErr; PValue the two-sided Student-t p-value with Samples-1 degrees of freedom, with overlap
+	// Samples/(2*(Lag+1)).
 	TStat  *float64 `json:"t_stat"`
 	PValue *float64 `json:"p_value"`
 	// EffectiveSamples is Samples times the naive over the HAC variance, capped at Samples: how many independent
@@ -117,7 +117,7 @@ func icStats(series []SectionResult, horizonMS int64, rank bool) *ICStats {
 	return out
 }
 
-// overlapLag is the HAC lag ceil(horizon/spacing)-1 for the median spacing of the ascending decision times; false when
+// overlapLag is the overlap lag ceil(horizon/spacing)-1 for the median spacing of the ascending decision times; false when
 // the horizon or the spacing is unknown.
 func overlapLag(times []int64, horizonMS int64) (int, bool) {
 	spacing := medianSpacing(times)
@@ -129,21 +129,34 @@ func overlapLag(times []int64, horizonMS int64) (int, bool) {
 
 type hacTest struct{ se, t, p, effective float64 }
 
-// hacTTest tests mean == 0 with the HAC standard error and Student's t with effective-1 degrees of freedom. It is not
-// ok with fewer than minICSamples non-overlapping windows or without variance.
+// hacTTest tests mean == 0 for a series whose neighbors overlap over lag steps. Without overlap it is the plain t-test
+// with n-1 degrees of freedom. With overlap the Bartlett weights at the bare lag shrink real autocovariances and
+// reject noise two to three times too often, so the bandwidth is twice the label window (2*(lag+1)), the variance is scaled by
+// n/(n-bandwidth) and the degrees of freedom are n/bandwidth (TestICStatsCalibration). It is not ok with fewer than
+// minICSamples non-overlapping windows or without variance.
 func hacTTest(values []float64, lag int) (hacTest, bool) {
 	n := len(values)
 	if n/(lag+1) < minICSamples {
 		return hacTest{}, false
 	}
-	mean, se, err := HACMean(values, lag)
-	_, naive, naiveErr := HACMean(values, 0)
-	if err != nil || naiveErr != nil || se <= 0 || naive <= 1e-12*math.Abs(mean) || !stats.IsFinite(mean/se) {
+	mean, naive, err := HACMean(values, 0)
+	if err != nil || naive <= 1e-12*math.Abs(mean) {
 		return hacTest{}, false
 	}
-	out := hacTest{se: se, t: mean / se, effective: float64(n) * min(1, naive*naive/(se*se))}
-	out.p = twoSidedTP(out.t, max(out.effective-1, 1))
-	return out, true
+	se, df := naive, float64(n-1)
+	if lag > 0 {
+		bandwidth := 2 * (lag + 1)
+		if _, se, err = HACMean(values, bandwidth); err != nil {
+			return hacTest{}, false
+		}
+		se *= math.Sqrt(float64(n) / float64(n-bandwidth))
+		df = float64(n) / float64(bandwidth)
+	}
+	if se <= 0 || !stats.IsFinite(mean/se) {
+		return hacTest{}, false
+	}
+	t := mean / se
+	return hacTest{se: se, t: t, p: twoSidedTP(t, df), effective: float64(n) * min(1, naive*naive/(se*se))}, true
 }
 
 // twoSidedTP is the two-sided p-value of Student's t with df degrees of freedom.

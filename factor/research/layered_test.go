@@ -1,6 +1,7 @@
 package research
 
 import (
+	"encoding/json"
 	"math"
 	"testing"
 
@@ -333,5 +334,15 @@ func TestEvaluateFillsLayerSpans(t *testing.T) {
 	got := layerSpans(100, labels, EvaluationSpec{AsOf: 120})["L"]
 	if got != (layerSpan{Decision: 100, Begin: 101, End: 113, Horizon: 11}) {
 		t.Fatalf("%+v", got)
+	}
+}
+
+func TestLayerNavStaysFinite(t *testing.T) {
+	s := newLayerSeries(400)
+	for range 400 {
+		s.add(50, 0, 0, 0, false)
+	}
+	if _, err := json.Marshal(s.stats("q1", 1)); err != nil {
+		t.Fatal(err)
 	}
 }

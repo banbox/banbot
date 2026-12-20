@@ -48,9 +48,9 @@ AlphaPurify 的价值集中在**分析广度**。对照后，下表的各项分�
 ### P0-1 IC 显著性（带重叠修正）：已实现
 - 起点：`running.ir()` 只有 `mean/sample_std`；`research.HACMean`（Bartlett/Newey-West）原本只用于参数选择，没有接入单因子分析，所以这一项是接线加多重检验校正，不是从零开始。
 - 实现：`LabelAnalysis.ICStats`/`RankICStats`（`research/icstats.go`）。
-  - 标准误用 `HACMean`，滞后 `ceil(标签期限 / 决策间隔中位数) - 1`；期限不超过间隔时为 0（标签从决策之后开始，相等不算重叠）。
+  - 标准误用 `HACMean`，重叠阶数 `lag = ceil(标签期限 / 决策间隔中位数) - 1`；期限不超过间隔时为 0（标签从决策之后开始，相等不算重叠）。有重叠时带宽取 `2(lag+1)` 并做小样本修正：模拟 5 期重叠标签的纯噪声，直接以 `lag` 为带宽时 p<0.05 的比例为 10%–17%，现为 4%–7%（`TestICStatsCalibration`）。
   - 序列不足 10 个互不重叠的标签窗口（`样本数 / (lag + 1) < 10`）时 HAC 估计偏小，会报出并不存在的显著性，所以此时 `std_err`/`t_stat`/`p_value` 为 null，而不是给出偏乐观的数字；标签期限未知（旧事件）或方差为 0 时同样为 null；有效 IC 少于 10 个时整个对象为 null。
-  - p 值用 Student-t（自由度 `max(有效样本 - 1, 1)`），因为有效样本可能很小；有效样本 = 样本数 × 朴素方差 / HAC 方差，不超过样本数；另输出偏度、超额峰度、正值占比。
+  - p 值用 Student-t（自由度无重叠 `n-1`、有重叠 `n/(2(lag+1))`），因为有效样本可能很小；有效样本 = 样本数 × 朴素方差 / HAC 方差，不超过样本数；另输出偏度、超额峰度、正值占比。
   - 多重检验：`adjusted_p` 是 Benjamini-Hochberg。校正族只含**本次运行**该策略的全部因子列（含 `score`）与标签，IC 与 Rank IC 分开。它**没有**接入 `TrialLedger`：分析只读本次运行的事件，台账是另一份产物，两者不在同一份数据里；所以 `adjusted_p` 仍低估选择偏差（参数、策略与其他运行的试验不在族内），用户须自己对这些试验折扣。Bonferroni 标志位与非重叠子采样的保守 t 值没有做：BH 已给出校正，HAC 已处理重叠。
 - 与提案的差别：新字段在 `ic_stats`/`rank_ic_stats` 对象内，而不是平铺的 `ic_t_stat` 等；增字段不升 `AnalysisSchemaVersion`。
 

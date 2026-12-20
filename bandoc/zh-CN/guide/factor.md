@@ -618,7 +618,7 @@ run_policy:
 
 可以作为结论依据的：
 
-- **`ic_stats.p_value` 与 `adjusted_p`**（Rank IC 同）。相邻决策的标签窗口重叠时 IC 序列自相关，朴素的“均值 / 标准差”会高估显著性，所以用 Newey-West（HAC）标准误，滞后阶数 `lag = ceil(标签期限 / 决策间隔) - 1`。序列不足 10 个互不重叠的标签窗口（`samples / (lag + 1) < 10`）时标准误估计偏小，会报出并不存在的显著性，因此此时 `p_value` 为 `null`：要么拉长回测，要么缩短标签期限。`effective_samples` 是这条序列相当于多少个独立决策。
+- **`ic_stats.p_value` 与 `adjusted_p`**（Rank IC 同）。相邻决策的标签窗口重叠时 IC 序列自相关，朴素的“均值 / 标准差”会高估显著性，所以用 Newey-West（HAC）标准误，带宽取标签窗口的两倍，即 `2 × (lag + 1)`，其中 `lag = ceil(标签期限 / 决策间隔) - 1`。序列不足 10 个互不重叠的标签窗口（`samples / (lag + 1) < 10`）时标准误估计偏小，会报出并不存在的显著性，因此此时 `p_value` 为 `null`：要么拉长回测，要么缩短标签期限。`effective_samples` 是这条序列相当于多少个独立决策。
 - **`adjusted_p`** 对同一策略、**本次运行**的所有因子列和标签做了 Benjamini-Hochberg 校正。它不知道你换过多少组参数、跑过多少个策略，所以挑了多个版本再看最好的那个，仍须自己折扣。
 - **`layers` 的 `net_nav` 与 `long_short`**：只在互不重叠的决策上调仓，成本已扣，缺失标签收益的成员按持平处理。`long_short` 是最高层多头、最低层空头各 0.5 名义，收益是各截面 `long_short` 的一半，不要与 `mean_long_short` 直接比较数值。成本看 `total_cost`，它按双边换手计费；`mean_turnover` 是单边换手（双边的一半），两者不是同一个量。
 - **`groups[].mean_contribution`**：各组之和精确等于平均 IC，用来判断因子的预测力来自哪些组、是否只靠一个行业；`mean_factor_rank` 远离 0.5 说明因子在系统性偏向某些组。

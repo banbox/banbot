@@ -353,9 +353,9 @@ title: "CLI JSON 契约"
 | --- | --- |
 | `samples`、`mean`、`std`、`positive_share` | 有效截面数；平均 IC；样本标准差（n-1）；IC 大于 0 的截面占比 |
 | `overlap_known` | 事件记录了标签期限、能算出重叠时为 `true`。为 `false`（旧事件）时 `lag` 为 0，`std_err`、`t_stat`、`p_value`、`effective_samples`、`adjusted_p` 都是 `null`，不给出朴素的检验 |
-| `lag` | HAC 滞后阶数 `ceil(horizon / 决策间隔中位数) - 1`：之后有多少个决策的标签窗口与当前决策重叠。期限不超过决策间隔时为 0 |
-| `std_err` | 均值的 Newey-West（Bartlett 权重）标准误。以下任一情况为 `null`（连同 `t_stat`、`p_value`、`effective_samples`）：重叠未知；IC 序列方差为 0；`samples / (lag + 1) < 10`，即序列不足 10 个互不重叠的标签窗口（此时估计偏小，会报出并不存在的显著性） |
-| `t_stat`、`p_value` | `mean / std_err`；双侧 Student-t p 值，自由度 `max(effective_samples - 1, 1)` |
+| `lag` | 标签重叠阶数 `ceil(horizon / 决策间隔中位数) - 1`：之后有多少个决策的标签窗口与当前决策重叠。期限不超过决策间隔时为 0 |
+| `std_err` | 均值的标准误：无重叠（`lag` 为 0）时是普通标准误；有重叠时用 Newey-West（Bartlett 权重），带宽取 `2 × (lag + 1)`，并按 `samples / (samples - 带宽)` 放大方差，使纯噪声的误报率接近名义水平。以下任一情况为 `null`（连同 `t_stat`、`p_value`、`effective_samples`）：重叠未知；IC 序列方差为 0；`samples / (lag + 1) < 10`，即序列不足 10 个互不重叠的标签窗口（此时估计偏小，会报出并不存在的显著性） |
+| `t_stat`、`p_value` | `mean / std_err`；双侧 Student-t p 值，自由度：无重叠时 `samples - 1`，有重叠时 `samples / (2 × (lag + 1))` |
 | `effective_samples` | `samples` 乘朴素方差与 HAC 方差之比，不超过 `samples`：这条序列相当于多少个独立决策 |
 | `skewness`、`excess_kurtosis` | 偏度与超额峰度（矩估计）；序列为常数时 `null` |
 | `adjusted_p` | Benjamini-Hochberg 校正后的 `p_value`（控制错误发现率）。校正族只含**本次运行**该策略的每个因子列（含 `score`）与每个标签，IC 与 Rank IC 分开校正；不含参数、策略或其他运行的试验，所以仍低估选择偏差。`p_value` 为 `null` 时也是 `null` |

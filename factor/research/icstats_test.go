@@ -173,3 +173,49 @@ func TestAdjustICStatsBH(t *testing.T) {
 		t.Fatal("untested pair must stay null")
 	}
 }
+
+// Pure noise must be rejected at about the nominal 5%, also with overlapping labels and a persistent factor, where a
+// Bartlett estimate at the bare overlap lag rejects 14-17%.
+func TestICStatsCalibration(t *testing.T) {
+	const seeds, instruments = 400, 30
+	for _, c := range []struct {
+		decisions, horizon int
+		rho                float64
+	}{{60, 1, .8}, {60, 5, .8}, {100, 5, .8}, {200, 5, 0}, {200, 5, .8}} {
+		rejected := 0
+		for seed := range seeds {
+			rng := rand.New(rand.NewSource(int64(seed*7919 + c.decisions)))
+			returns := make([][]float64, c.decisions+c.horizon)
+			for i := range returns {
+				returns[i] = make([]float64, instruments)
+				for s := range returns[i] {
+					returns[i][s] = rng.NormFloat64()
+				}
+			}
+			x, ics := make([]float64, instruments), make([]float64, c.decisions)
+			for s := range x {
+				x[s] = rng.NormFloat64()
+			}
+			points := make([]pair, instruments)
+			for i := range ics {
+				for s := range x {
+					x[s] = c.rho*x[s] + math.Sqrt(1-c.rho*c.rho)*rng.NormFloat64()
+					y := 0.0
+					for k := range c.horizon {
+						y += returns[i+k][s]
+					}
+					points[s] = pair{int32(s), x[s], y}
+				}
+				ics[i] = correlation(points, false).Value
+			}
+			if st := icStats(icSeries(ics, 10), int64(10*c.horizon), false); *st.PValue < .05 {
+				rejected++
+			}
+		}
+		share := float64(rejected) / seeds
+		t.Logf("%+v: %.1f%%", c, 100*share)
+		if share < .02 || share > .09 {
+			t.Errorf("%+v: %.1f%% of pure noise rejected at 5%%", c, 100*share)
+		}
+	}
+}
