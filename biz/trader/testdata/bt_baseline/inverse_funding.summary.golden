@@ -19,11 +19,11 @@ orders=5545
 1707306300000 equity=434527.438 open=18
 1707486300000 equity=447715.4915 open=20
 1707666300000 equity=472327.352 open=15
-final equity=473344.7179 total=473344.7179 available=473344.7179 open=0
-cash BTC free=1.006059346 margin=0 unsettled=0
+final equity=473344.4982 total=473344.4982 available=473344.4982 open=0
+cash BTC free=1.006059066 margin=0 unsettled=0
 cash DOGE free=202605.4428 margin=0 unsettled=0
 cash ETH free=10.04967481 margin=0 unsettled=0
-cash LINK free=1516.740902 margin=0 unsettled=0
-cash SOL free=201.7534717 margin=0 unsettled=0
+cash LINK free=1516.74003 margin=0 unsettled=0
+cash SOL free=201.753165 margin=0 unsettled=0
 cash USD free=20000 margin=0 unsettled=0
-cash XRP free=30262.84025 margin=0 unsettled=0
+cash XRP free=30262.72509 margin=0 unsettled=0

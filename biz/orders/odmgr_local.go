@@ -550,6 +550,11 @@ func (o *SimBroker) planPendingAction(actions []barActionItem, od *ormo.InOutOrd
 	if evt == nil {
 		if o.IsBacktest() {
 			price = o.lastBarPrice(int32(od.Sid))
+			if price > 0 {
+				// the final close of the run (CleanUp) is a market fill at the last price like every forced
+				// exit (fillExitNow): it pays the configured slippage, adverse to the order's side
+				price = o.ohlcProfile().Slip(price, exOrder.Side == banexg.OdSideBuy)
+			}
 		} else {
 			price = o.priceSafeExp(int32(od.Sid), "", marketstate.Day10MSecs)
 		}
