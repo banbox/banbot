@@ -115,7 +115,7 @@ Missing data: in weights replay, an investable symbol with missing or invalid in
 
 ## Independent rebalancing and holding lifecycle
 
-Enable `portfolio.policy: lifecycle-v1` to configure rebalancing, selection, holding, transitions and allocation independently. Omitting policy retains the original builder and weight targets.
+Enable `portfolio.policy: lifecycle-v1` to configure rebalancing, selection, holding, transitions and allocation independently. Omitting policy without any of those blocks retains the original builder and weight targets (with such blocks and no `policy_params`, `lifecycle-v1` is enabled automatically).
 
 | Omitted setting | lifecycle-v1 default |
 | --- | --- |
@@ -213,7 +213,7 @@ See [regime-gate.yml](https://github.com/banbox/banstrats/blob/main/examples/cro
 | `net_cap` / `beta_cap` | Portfolio net exposure / market beta caps |
 | `volatility_column` / `beta_column` | Risk column names, default `volatility` / `beta` |
 
-`inverse-volatility`, `vol-target`, `beta_cap` and the covariance methods read the reserved factor outputs `volatility` / `beta` (the default combination ignores them). When they are absent, the runner maintains a `risk_window` return matrix, volatility and market beta from decision-grid closes visible at decision time; while the covariance is still warming up it falls back smoothly to `inverse-volatility` or `equal`. Group caps still need Go `Config.PolicyContext` to supply groups. A `portfolio` block that sets `rebalance`/`selection`/`holding`/`transition`/`allocation` without `policy` enables `lifecycle-v1` automatically. Examples: [risk-hrp-exits.yml](https://github.com/banbox/banstrats/blob/main/examples/crosssection/advanced/risk-hrp-exits.yml), [risk-minvar-beta.yml](https://github.com/banbox/banstrats/blob/main/examples/crosssection/advanced/risk-minvar-beta.yml), [liquid-top-erc.yml](https://github.com/banbox/banstrats/blob/main/examples/crosssection/advanced/liquid-top-erc.yml).
+`inverse-volatility`, `vol-target`, `beta_cap` and the covariance methods read the reserved factor outputs `volatility` / `beta` (the default combination ignores them). When they are absent, the runner maintains a `risk_window` return matrix, volatility and market beta from decision-grid closes visible at decision time; while the covariance is still warming up it falls back smoothly to `inverse-volatility` or `equal`. Group caps still need Go `Config.PolicyContext` to supply groups. A `portfolio` block that sets `rebalance`/`selection`/`holding`/`transition`/`allocation` with neither `policy` nor `policy_params` enables `lifecycle-v1` automatically. Examples: [risk-hrp-exits.yml](https://github.com/banbox/banstrats/blob/main/examples/crosssection/advanced/risk-hrp-exits.yml), [risk-minvar-beta.yml](https://github.com/banbox/banstrats/blob/main/examples/crosssection/advanced/risk-minvar-beta.yml), [liquid-top-erc.yml](https://github.com/banbox/banstrats/blob/main/examples/crosssection/advanced/liquid-top-erc.yml).
 
 ### Stop loss, trailing stop and drift buffer
 
@@ -591,7 +591,46 @@ Completion follows output sync/close and resource cleanup; primary and cleanup e
 
 ### Single-factor analysis
 
-`bot tool factor-analysis RUN_DIR --json` takes that run directory directly (`research --out` or a factor `backtest --out`; the `events` artifact is found through `run-manifest.json`, and a directory without a manifest is searched for `events.jsonl` and `run/events.jsonl`). It reads the `evaluation` events in the run directory's `events.jsonl` and prints IC, rank IC, quantile returns, the long-short series and top-quantile turnover per factor column and label horizon, plus the portfolio-level gross/net return and one-way turnover and the factor correlation matrix. With several label horizons each matures independently: the `labels[]` of a factor column are ordered by `horizon_ms`, so the `mean_ic` values in turn are the IC decay curve; a decision whose horizon has not matured is excluded for that horizon only and counted in `unmatured_sections`; `portfolio[]` gives the gross/net return of the target weights per horizon and `correlations` the pairwise factor correlation. It does not connect to a database or recompute factors. Fields are in the [CLI JSON contract](./cli_json.md#bot-tool-factor-analysis-json).
+`bot tool factor-analysis RUN_DIR --json` takes that run directory directly (`research --out` or a factor `backtest --out`; the `events` artifact is found through `run-manifest.json`, and a directory without a manifest is searched for `events.jsonl` and `run/events.jsonl`). It reads the `evaluation` events in the run directory's `events.jsonl` and prints IC, rank IC, quantile returns (quintiles by default), the long-short series and top-quantile turnover per factor column and label horizon, plus the HAC significance of the IC, the layered net-value backtest, delay decay, group contributions, factor redundancy and factor returns, and the portfolio-level gross/net return and one-way turnover and the factor correlation matrix. With several label horizons each matures independently: the `labels[]` of a factor column are ordered by `horizon_ms`, so the `mean_ic` values in turn are the IC decay curve; a decision whose horizon has not matured is excluded for that horizon only and counted in `unmatured_sections`; `portfolio[]` gives the gross/net return of the target weights per horizon and `correlations` the pairwise factor correlation. It does not connect to a database or recompute factors. Fields are in the [CLI JSON contract](./cli_json.md#bot-tool-factor-analysis-json).
+
+### Research settings of the single-factor analysis
+
+These settings sit under `research` of a factor strategy entry, next to `labels` and `panel`, and **change only the evaluation report**: not the strategy, its hash or the run identity. A live run ignores them.
+
+```yaml
+run_policy:
+  - name: Momentum
+    engine: factor
+    # ... expressions / portfolio omitted
+    research:
+      quantiles: 10                          # number of quantiles, 2-50, default 5
+      lags: [1, 2, 4, 8]                     # execution delays to scan, in decisions
+      group: {source: sector, field: industry}   # DataSeries field that holds the group (sector, board)
+```
+
+- `quantiles`: the number of factor-value buckets. The cross section is sorted ascending by factor value and item `i` of `n` falls into bucket `i x quantiles / n` (integer division), so ties are split stably by instrument order; with fewer valid factor values than buckets some buckets are empty (their quantile return is `null`). The layered backtest, the top-quantile turnover and `quantile_means` all use it.
+- `lags`: a list of positive integers (sorted and deduplicated on load, at most 32 values, each at most 1000). Each lag measures the factor value frozen that many decisions earlier against the **current** label, answering how much is left of the signal when it is executed late. Every lag keeps one more frame of factor values; without it no frame is kept.
+- `group`: `source` and `field` are both required and name the DataSeries field that holds each instrument's group, bound like `group.demean(x, "source", "field")` and read as of every decision time, subscribed for every instrument. Strings, integers and other scalars become readable group names; an instrument with NULL, an empty string or no data at that time falls into the unlabeled group (`unlabeled: true`). The group is used only for the report, and a missing value never affects a decision.
+
+### Reading the single-factor analysis
+
+The field definitions are in the [CLI JSON contract](./cli_json.md#extended-fields). Read `issues` first, then `matured_sections`: with too few matured sections none of the numbers below mean anything.
+
+What can support a conclusion:
+
+- **`ic_stats.p_value` and `adjusted_p`** (same for the rank IC). When the label windows of consecutive decisions overlap, the IC series is autocorrelated and a naive mean / standard deviation overstates the significance, so the Newey-West (HAC) standard error is used with the lag `lag = ceil(label horizon / decision spacing) - 1`. With fewer than 10 non-overlapping label windows in the series (`samples / (lag + 1) < 10`) the standard error is biased low and would report significance that is not there, so `p_value` is `null`: lengthen the backtest or shorten the label horizon. `effective_samples` is how many independent decisions the series is worth.
+- **`adjusted_p`** applies a Benjamini-Hochberg correction over all factor columns and labels of the strategy in **this run**. It does not know how many parameter sets you tried or how many strategies you ran, so when you pick the best of several versions you must discount it yourself.
+- **`net_nav` and `long_short` of `layers`**: rebalanced only at non-overlapping decisions, costs deducted, members without a label return held flat. `long_short` is the highest layer long and the lowest short with 0.5 notional each, so its return is half of the sections' `long_short`; do not compare the numbers with `mean_long_short` directly. Read the cost from `total_cost`, which charges the two-way turnover; `mean_turnover` is the one-way turnover (half of the two-way), so they are not the same quantity.
+- **`groups[].mean_contribution`**: the contributions of all groups sum exactly to the mean IC, which shows where the predictive power comes from and whether it rests on one sector; a `mean_factor_rank` far from 0.5 means the factor systematically favors some groups.
+- **`decay`**: `retention` and `half_life` measure the **execution delay** (in decisions), not the holding period; the IC of a longer label horizon is a different, longer cumulative return and not the same signal decaying, so it is not fitted. With a non-empty `half_life.reason` there is no half-life: do not read it as 0 or infinity.
+
+What cannot stand alone as a conclusion:
+
+- `ic_ir`, `rank_ic_ir` and `mean_ic` by themselves: descriptive numbers; with overlapping labels they are not statistics of independent samples.
+- `redundancy`: a report only that removes no column; the representative is chosen on the same evaluation sample by `|rank_ic_ir|` and needs out-of-sample confirmation. A column with a negative correlation in a cluster is the same information inverted (`inverted`). To orthogonalize a factor against others use `group.ols(f, x1, x2)` in the expressions (the residual is orthogonal to `x1` and `x2`), not this report.
+- `factor_returns`: the return per one standard deviation of exposure, an in-sample description, neither causal nor a forecast; `t_stat` and `p_value` are not adjusted for multiple testing.
+- Gross/net return of `portfolio`: a `close-to-close` label is a statistical return, not an executable one.
+- Every number is computed on the same sample and has no out-of-sample meaning; after tuning or selecting factors confirm out of sample.
 
 ### Long/short attribution and large-pool output
 

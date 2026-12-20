@@ -288,7 +288,7 @@ title: "CLI JSON 契约"
 
 ## `bot tool factor-analysis --json`
 
-`bot tool factor-analysis RUN_DIR --json` 输出单因子分析：每个策略、每个因子列、每个标签期限的 IC、Rank IC、五分位收益，以及最高分位的换手。它读取因子运行目录（`research --out` 或因子 `backtest --out` 的输出，按 `run-manifest.json` 定位 `events` 产物；没有清单的旧目录读 `RUN_DIR` 或 `RUN_DIR/run` 的 `events.jsonl`）里 `events.jsonl` 的 `evaluation` 事件，即运行时 `research.Evaluate` 对每个决策时点算出的截面结果，并用与 `run.json` 的 `Summary` 相同的累加器汇总，所以均值与 IR 与 `run.json` 一致。不连数据库、不重算因子。每个因子策略默认有一个以决策周期命名的标签（如 `1h`，收益期限等于决策间隔）；用 `research: {labels: []}` 关闭标签后没有评估事件，`strategies` 为空数组。不带 `StrategyID` 的旧 `events.jsonl` 按一个空 `strategy_id` 归组。
+`bot tool factor-analysis RUN_DIR --json` 输出单因子分析：每个策略、每个因子列、每个标签期限的 IC、Rank IC、分位收益（默认五分位），以及最高分位的换手，并给出 IC 显著性、分层回测、衰减、分组、冗余和因子收益（见[扩展字段](#扩展字段)）。它读取因子运行目录（`research --out` 或因子 `backtest --out` 的输出，按 `run-manifest.json` 定位 `events` 产物；没有清单的旧目录读 `RUN_DIR` 或 `RUN_DIR/run` 的 `events.jsonl`）里 `events.jsonl` 的 `evaluation` 事件，即运行时 `research.Evaluate` 对每个决策时点算出的截面结果，并用与 `run.json` 的 `Summary` 相同的累加器汇总，所以均值与 IR 与 `run.json` 一致。不连数据库、不重算因子。每个因子策略默认有一个以决策周期命名的标签（如 `1h`，收益期限等于决策间隔）；用 `research: {labels: []}` 关闭标签后没有评估事件，`strategies` 为空数组。不带 `StrategyID` 的旧 `events.jsonl` 按一个空 `strategy_id` 归组。
 
 ```json
 {"version":1,"data":{
@@ -311,22 +311,116 @@ title: "CLI JSON 契约"
 
 | 字段 | 含义 |
 | --- | --- |
-| `quantiles` | 分位数，当前恒为 5（五分位） |
+| `quantiles` | 分位数，取自运行的 `research.quantiles`（2–50，默认 5）；下面所有 `quantile_means`、`quantile_returns` 与 `layers` 的分位层数都等于它 |
 | `strategies[].strategy_id`、`evaluations`、`decisions` | 策略 id；评估事件数（每个决策、每个已成熟期限一条）；其中不同决策时点数 |
 | `columns[].column` | 因子列（计划输出，或 `score` 组合分） |
 | `mean_coverage` | 评估宇宙中因子值有效的平均占比，0–1 |
-| `top_quantile_turnover` | 最高分位（因子值最高 20%）相邻决策间的换手：`0` 为成员不变，`1` 为全换；`series` 从第二个决策起，`mean` 在没有前一决策时为 `null` |
+| `top_quantile_turnover` | 最高分位（因子值最高的 1/`quantiles`）相邻决策间的换手：`0` 为成员不变，`1` 为全换；`series` 从第二个决策起，`mean` 在没有前一决策时为 `null` |
 | `mean_rank_autocorrelation` | 相邻决策因子值排名的平均相关；无则 `null` |
 | `labels[].label`、`horizon_ms` | 标签（收益期限）名；收益期限毫秒数（早于记录该值的旧事件为 0）。同一因子列的 `labels` 按期限、名称排序，逐项的 `mean_ic` 即 IC 衰减曲线 |
 | `sections`、`matured_sections`、`unmatured_sections` | 有效 IC 截面数；该期限已成熟并评估的决策数；策略已有其他期限的评估、但该期限尚未成熟的决策数。未成熟的截面只对该期限排除，不会令整份产物失败 |
 | `mean_long_short`、`long_short_ir` | 多空序列（最高分位减最低分位的平均标签收益）的均值，及均值/标准差（规则同 `ic_ir`） |
-| `mean_ic`、`mean_rank_ic`、`ic_ir`、`rank_ic_ir` | IC 与 Rank IC 的均值，及均值/标准差（至少 2 个截面且方差非零，否则 `null`） |
-| `quantile_means` | 长度 5，各分位标签收益在各截面上的均值；第 1 项为因子值最低的分位 |
+| `mean_ic`、`mean_rank_ic`、`ic_ir`、`rank_ic_ir` | IC 与 Rank IC 的均值，及均值/标准差，不年化（至少 2 个截面且方差非零，否则 `null`） |
+| `quantile_means` | 长度 `quantiles`，各分位标签收益在各截面上的均值；第 1 项为因子值最低的分位 |
 | `portfolio[]` | 组合层面（目标权重在各标签期限上的已实现收益）：`label`、`horizon_ms`、`kind`（`executable-return` 或 `close-to-close`，后者是统计收益而非可执行收益）、`mean_gross`、`mean_net`（扣成本后）、`mean_one_way_turnover`、`series[]`（`decision_time as_of gross net one_way_turnover costs`；有非零仓位而标签未成熟可见时 `gross`/`net` 为 `null`）。从未有过仓位（没有目标权重）的标签不出现，所以无组合的运行是空数组 |
 | `correlations` | 因子列两两的截面相关（Pearson）在各决策上的均值：`columns[]` 与同序的 `matrix[i][j]`（对角为 1，没有有效截面为 `null`）、`sections[i][j]`（参与均值的决策数） |
-| `series[]` | 逐决策时点的截面：`decision_time`、`as_of`（标签成熟可见的时刻）、`pairs`（因子与标签都有效的标的数）、`ic`、`rank_ic`、`quantile_returns`（长度 5）、`long_short`（最高分位减最低分位，任一分位缺失为 `null`）、`monotonicity`（分位收益与分位序号的相关） |
+| `series[]` | 逐决策时点的截面：`decision_time`、`as_of`（标签成熟可见的时刻）、`pairs`（因子与标签都有效的标的数）、`ic`、`rank_ic`、`quantile_returns`（长度 `quantiles`）、`long_short`（最高分位减最低分位，任一分位缺失为 `null`）、`monotonicity`（分位收益与分位序号的相关） |
 
-不可得的数值（样本不足、列为常数）是 `null`，不会写成 0。标签成熟前的决策对该期限没有截面（计入 `unmatured_sections`），多个期限各自成熟，互不影响。重叠标签（期限大于决策间隔）的截面不是独立样本，`ic_ir` 不代表统计显著性。新增字段不提升 `schema_version`。
+不可得的数值（样本不足、列为常数）是 `null`，不会写成 0。标签成熟前的决策对该期限没有截面（计入 `unmatured_sections`），多个期限各自成熟，互不影响。重叠标签（期限大于决策间隔）的截面不是独立样本，`ic_ir` 不代表统计显著性，显著性只看下面的 `ic_stats`。新增字段不提升 `schema_version`；缺少这些字段的旧事件照常分析，对应对象为 `null` 或空数组。
+
+### 扩展字段
+
+下面的对象都挂在已有层级上，由运行时评估事件汇总得出（`research.quantiles`、`lags`、`group` 的配置见[因子指南](./factor.md#单因子分析)）。
+
+```json
+"labels":[{"label":"16h", "...":"...",
+  "ic_stats":{"samples":240,"mean":0.021,"overlap_known":true,"lag":15,"std_err":0.009,"t_stat":2.3,"p_value":0.03,
+    "effective_samples":31.2,"std":0.11,"skewness":-0.2,"excess_kurtosis":0.4,"positive_share":0.58,"adjusted_p":0.09},
+  "rank_ic_stats":{"...":"..."},
+  "layers":{"quantiles":5,"periods":1,"decision_times":[0],"end_times":[0],
+    "layers":[{"layer":"q1","gross_nav":[1.0],"net_nav":[1.0],"total_return":0.1,"sharpe":0.8,"max_drawdown":0.2}]},
+  "groups":[{"group":"defi","unlabeled":false,"decisions":240,"sections":240,"mean_pairs":8.4,"share_of_pairs":0.3,
+    "mean_ic":0.03,"mean_contribution":0.008}]}],
+"decay":{"lag_curves":[{"label":"1h","horizon_ms":3600000,"points":[{"lag":0,"sections":200,"mean_ic":0.03,"mean_rank_ic":0.04,"retention":1}],
+  "half_life":{"decisions":3.1,"ms":11160000,"rate":0.22,"r2":0.97,"points":4}}],
+  "autocorrelation":[{"lag":1,"sections":239,"mean":0.9}],"autocorrelation_half_life":{"points":0,"reason":"too-few-points"},"median_decision_ms":3600000}
+```
+
+**`ic_stats`、`rank_ic_stats`**（`labels[]` 下，IC 与 Rank IC 各一份）检验“平均 IC 是否为 0”。有效 IC 截面少于 10 个时整个对象为 `null`。
+
+| 字段 | 含义 |
+| --- | --- |
+| `samples`、`mean`、`std`、`positive_share` | 有效截面数；平均 IC；样本标准差（n-1）；IC 大于 0 的截面占比 |
+| `overlap_known` | 事件记录了标签期限、能算出重叠时为 `true`。为 `false`（旧事件）时 `lag` 为 0，`std_err`、`t_stat`、`p_value`、`effective_samples`、`adjusted_p` 都是 `null`，不给出朴素的检验 |
+| `lag` | HAC 滞后阶数 `ceil(horizon / 决策间隔中位数) - 1`：之后有多少个决策的标签窗口与当前决策重叠。期限不超过决策间隔时为 0 |
+| `std_err` | 均值的 Newey-West（Bartlett 权重）标准误。以下任一情况为 `null`（连同 `t_stat`、`p_value`、`effective_samples`）：重叠未知；IC 序列方差为 0；`samples / (lag + 1) < 10`，即序列不足 10 个互不重叠的标签窗口（此时估计偏小，会报出并不存在的显著性） |
+| `t_stat`、`p_value` | `mean / std_err`；双侧 Student-t p 值，自由度 `max(effective_samples - 1, 1)` |
+| `effective_samples` | `samples` 乘朴素方差与 HAC 方差之比，不超过 `samples`：这条序列相当于多少个独立决策 |
+| `skewness`、`excess_kurtosis` | 偏度与超额峰度（矩估计）；序列为常数时 `null` |
+| `adjusted_p` | Benjamini-Hochberg 校正后的 `p_value`（控制错误发现率）。校正族只含**本次运行**该策略的每个因子列（含 `score`）与每个标签，IC 与 Rank IC 分开校正；不含参数、策略或其他运行的试验，所以仍低估选择偏差。`p_value` 为 `null` 时也是 `null` |
+
+**`layers`**（`labels[]` 下）是各分位组合的净值回测；没有该数据的旧事件为 `null`。组合只在互不重叠的决策上调仓（距上次调仓至少一个标签期限），持有到该标签期末，所以逐期收益可以直接连乘。`periods` 是调仓次数，`decision_times`、`end_times` 是共同的时间轴（调仓决策与该期结束时刻），各 `layers[]` 的 `gross_nav`、`net_nav` 与之等长，每个点是该期结束后的净值（起点 1 不含在内）。
+
+| 字段 | 含义 |
+| --- | --- |
+| `layers[].layer` | `q1`..`qN`（`q1` 因子值最低，各层等权满仓）与 `long_short`：最高层做多、最低层做空，各 0.5 名义（总敞口 1，所以收益是各截面 `long_short` 的**一半**），成本为两腿之和 |
+| `gross_nav`、`net_nav` | 成本前、后的净值；每期成本 = 手续费率与滑点率之和（`manifest.costs`）× 双边换手 `Σ|Δw|`（单边换手的两倍） |
+| `total_return` | 最终净值（扣成本）减 1 |
+| `annual_return` | 按实际经过的日历时间折算；时间跨度不足 30 天、少于 2 期、净值归零时为 `null` |
+| `annual_volatility`、`sharpe`、`sortino` | 按“每年期数 = 期数 / 经过年数”缩放（365 天为一年，无风险利率 0）；条件同 `annual_return`；波动为 0 时 `sharpe` 为 `null`，没有亏损期时 `sortino` 为 `null` |
+| `max_drawdown`、`calmar` | 净值最大回撤（正数）；`annual_return / max_drawdown`，任一不可得或无回撤时 `null` |
+| `win_rate`、`profit_loss_ratio` | 净收益为正的期占比；平均盈利 / 平均亏损绝对值，没有盈利期或亏损期时 `null` |
+| `mean_turnover`、`total_cost` | 每次调仓的平均单边换手（相对漂移后的旧持仓，首次建仓为 1，`long_short` 取两腿平均）；各期成本之和（NAV 比例） |
+| `missing_returns`、`empty_periods` | 没有已实现标签收益、按收益 0 持平持有的成员期数；某层没有成员而空仓的期数 |
+
+**`groups[]`**（`labels[]` 下）只在配置了 `research.group` 时非空，每个分组一项，按名称排序，未标注组排在最后。
+
+| 字段 | 含义 |
+| --- | --- |
+| `group`、`unlabeled` | 分组名；`unlabeled` 为 `true` 时是没有分组的标的合并成的一组，其 `group` 为空，不会与任何命名组混淆 |
+| `decisions`、`sections` | 该组至少有一个有效配对的决策数；其中 IC 有效的决策数 |
+| `mean_pairs`、`share_of_pairs` | 在场决策的平均配对数；该组配对占全部决策配对总数的比例（不在场的决策按 0 计） |
+| `mean_ic`、`mean_rank_ic`、`rank_ic_ir` | 组内 IC、Rank IC 的均值及 Rank IC 的均值/标准差 |
+| `mean_return` | 组内标签收益均值的均值 |
+| `mean_factor_rank` | 该组成员在**全截面**因子排名中的平均位置，0 最低、1 最高，0.5 为中性：显示因子系统性偏好或回避的组 |
+| `mean_contribution` | 该组对**全截面平均 IC** 的贡献，各组之和等于 `mean_ic`（精确可加）。某决策中缺席的组该次贡献按 0 计 |
+| `mean_long_short` | 组内按因子值三等分，最高三分之一减最低三分之一的平均标签收益；组内配对少于 6 的决策没有该值 |
+
+**`decay`**（因子列下）说明因子在**延迟执行**下如何衰减，没有延迟数据（未配置 `research.lags`，或决策数还不够多）时为 `null`。延迟以决策次数计，度量的是更早 `lag` 个决策时冻结的因子值对当前标签的预测力，与标签期限无关。
+
+| 字段 | 含义 |
+| --- | --- |
+| `lag_curves[]` | 每个有延迟数据的标签一条：`label`、`horizon_ms`、`points[]`、`half_life` |
+| `points[].lag`、`sections` | 延迟决策数（0 为不延迟，只取有延迟数据的那些决策）；该延迟下 Rank IC 有效的决策数 |
+| `points[].mean_ic`、`mean_rank_ic` | 该延迟下的平均 IC、Rank IC |
+| `points[].retention` | 该延迟的平均 Rank IC 除以同一批决策上延迟 0 的平均 Rank IC，所以早期没有延迟值的决策不会混入比值；基准为 0 或为空时 `null`；延迟 0 恒为 1 |
+| `half_life` | 对 `retention` 随延迟的指数拟合（`ln|retention|` 对延迟做最小二乘，只用与延迟 0 同号的点，至少 3 个点，衰减率须大于 0）：`decisions`（延迟多少个决策使 Rank IC 减半，`ln2 / rate`）、`ms`（乘以决策间隔中位数，间隔未知为 `null`）、`rate`、`r2`、`points`（参与拟合的点数）。无法拟合时数值全为 `null`，`reason` 为 `too-few-points`、`no-baseline`（延迟 0 缺失或为 0）或 `no-decay`（拟合衰减率不为正）；拟合成功时没有 `reason` |
+| `autocorrelation[]` | 因子值与 `lag` 个决策之前的值的平均截面排名相关（`lag`、`sections`、`mean`），延迟 0 恒为 1 |
+| `autocorrelation_half_life` | 同上格式，对自相关曲线拟合 |
+| `median_decision_ms` | 决策时间间隔的中位数；少于两个决策为 `null` |
+
+**`redundancy`**（策略层）列出信息重复的因子列，**只是报告**，不会从运行或结果中删除任何列。少于两个非 `score` 因子列时为 `null`；`score` 是其他列的合成，不参与。列按 `|平均截面相关|`（`correlations`）做完全连接层次聚类：只有两簇之间每一对的相似度都不小于阈值 `threshold`（0.7）才合并，所以簇内任意两列都达到阈值；相关为 `null` 视为不相似。
+
+| 字段 | 含义 |
+| --- | --- |
+| `clusters[]` | 两列及以上的簇：`columns`（按名称排序）、`max_abs_corr`、`mean_abs_corr`（簇内两两 `|相关|`）、`representative`、`representative_label`、`dropped[]` |
+| `representative` | 在 `representative_label`（任一成员有 Rank IC IR 的最短期限标签）上 `|rank_ic_ir|` 最大的列，并列取名称靠前者；没有成员有 Rank IC IR 时两者为空。代表列在评估样本内选出，只是建议，须样本外确认 |
+| `dropped[]` | 簇内其余列：`column`、`correlation`（与代表列的相关，保留符号）、`inverted`（相关为负，即同一信息的相反方向） |
+| `independent[]` | 没有进入任何簇的列 |
+
+**`factor_returns[]`**（策略层，每个标签一项，按期限排序）是 Fama-MacBeth 式的因子收益：每个决策把该标签的收益对**所有因子列同时**回归（各列截面 z-score，含截距），某列的斜率是“其他列不变时，暴露每高一个截面标准差的收益”。`score` 不参与。它只是样本内的描述，不是因果效应也不是预测；单因子 IC 不控制其他因子，这里控制了，所以只是另一个因子的代理的因子会有较大的 IC 与较小的因子收益。
+
+| 字段 | 含义 |
+| --- | --- |
+| `label`、`horizon_ms`、`sections` | 标签；期限；回归有效的决策数 |
+| `hac_lag` | HAC 滞后阶数，算法同 `ic_stats.lag`（用回归决策的时间间隔中位数） |
+| `mean_instruments`、`mean_r2`、`mean_adj_r2`、`mean_intercept` | 平均样本标的数（完整样本）、平均 R²、调整 R²、截距；标签恒定时 R² 为 `null` |
+| `decision_times`、`r2` | 与各因子 `returns` 对齐的时间轴与逐决策 R² |
+| `factors[].factor`、`sections` | 因子列；该列被纳入回归的决策数。有效值覆盖不足有标签标的一半、截面无方差或与其他列共线的决策，该列该次为 `null`，不计入 `sections`；完整样本少于每个回归参数（含截距）3 个标的时整次回归无效 |
+| `mean`、`ir`、`positive_share` | 每个标准差暴露的平均因子收益；均值/标准差；为正的决策占比 |
+| `t_stat`、`p_value` | 与 `ic_stats` 相同的 HAC 检验（同样在不足 10 个互不重叠窗口、期限未知或方差为 0 时为 `null`）。**没有做多重检验校正**，不要与 `adjusted_p` 比较 |
+| `returns[]` | 逐决策的因子收益，未纳入回归的决策为 `null` |
+
 
 ## 目录与覆盖查询
 

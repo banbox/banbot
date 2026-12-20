@@ -25,7 +25,7 @@ MAD 使用参考中位数和 `1.4826 × median(abs(x-median))`。MAD 为零时 r
 
 历史合成方法为 `history-ic`、`history-rank-ic`、`history-icir`、`history-rank-icir`、`history-ewma`。`ComboSpec.Label` 选择驱动中的成熟标签；单标签省略时保留原身份，多标签省略时选最短 horizon，同期限按名称排序，并将选择写入 manifest。`MinSamples` 是截面样本数，`MinPairs` 是每个截面有效资产对数。`MinConfidence` 是均值/标准误阈值，`Decay` 是 EWMA alpha，零值使用 0.2；`Direction` 为 signed（默认）或 positive；`Fallback` 为 equal（默认）、fixed 或 error。
 
-实盘驱动拒绝全部历史方法。所有样本在入库和选权重时检查成熟、可见与原始决策时间，不通过未来标签筛选当期证券池。置信度是未经重叠调整的门槛，不能据此宣称独立显著性。重叠收益研究可使用 `HACMean(values, lag)`，lag 由实际持有/采样周期决定。
+实盘驱动拒绝全部历史方法。所有样本在入库和选权重时检查成熟、可见与原始决策时间，不通过未来标签筛选当期证券池。合成的 `MinConfidence` 仍是未经重叠调整的“均值/朴素标准误”门槛，不能据此宣称独立显著性；单因子分析的 IC 检验已用 HAC，见下节 `ICStats`。重叠收益研究可使用 `HACMean(values, lag)`，lag 由实际持有/采样周期决定。
 
 `ColumnMetrics.RankAutocorrelation` 比较上次与本次冻结参考值，`Decay()` 提供分期限 IC。Accumulator 各 column/label 维护独立顺序，允许短期限的较新决策先于长期限的较旧决策成熟，同期限重复报告仍拒绝。
 
@@ -33,13 +33,21 @@ MAD 使用参考中位数和 `1.4826 × median(abs(x-median))`。MAD 为零时 r
 
 `research.labels` 可声明多个收益期限（配置见[表达式指南](factor_expression_guide.md#5-放入策略配置并运行)）。各期限共享冻结 Frame，独立捕获价格与成熟；每个决策在每个期限成熟后由 `Evaluate` 各产出一份 `Report`，写为 `events.jsonl` 的一条 `evaluation` 事件（带 `StrategyID`）。
 
-`BuildStrategyAnalysis(strategyID, reports)` 把一个策略的全部 `Report` 按决策时点分组，经与运行摘要相同的 `Accumulator` 汇总为 `StrategyAnalysis`，因此均值与 IR 与 `run.json` 的 `Summary` 一致；同一决策时点同一标签重复则报错。某期限对某决策未成熟时只是没有该份报告：该决策仅从这个期限剔除，并计入 `LabelAnalysis.UnmaturedSections`，其他期限不受影响。结果 `Analysis`（`AnalysisSchemaVersion` = 1，`AnalysisQuantiles` = 5）包含：
+`BuildStrategyAnalysis(strategyID, reports)` 把一个策略的全部 `Report` 按决策时点分组，经与运行摘要相同的 `Accumulator` 汇总为 `StrategyAnalysis`，因此均值与 IR 与 `run.json` 的 `Summary` 一致；同一决策时点同一标签重复则报错。某期限对某决策未成熟时只是没有该份报告：该决策仅从这个期限剔除，并计入 `LabelAnalysis.UnmaturedSections`，其他期限不受影响。结果 `Analysis`（`AnalysisSchemaVersion` = 1，`Quantiles` 默认 `AnalysisQuantiles` = 5，由 `research.quantiles` 配置为 2 到 `MaxAnalysisQuantiles` = 50）包含：
 
-- `ColumnAnalysis`：每个因子列的平均覆盖率、最高分位换手、排名自相关，以及每个标签期限的 `LabelAnalysis`（截面数与成熟/未成熟计数、IC/RankIC 均值与 IR、多空均值与 IR、分位均值、逐决策 `SectionResult`）；`labels` 按期限、名称排序，逐项 `mean_ic` 即 IC 衰减曲线。
+- `ColumnAnalysis`：每个因子列的平均覆盖率、最高分位换手、排名自相关，以及每个标签期限的 `LabelAnalysis`（截面数与成熟/未成熟计数、IC/RankIC 均值与 IR、多空均值与 IR、分位均值、逐决策 `SectionResult`，以及下面的 `ICStats`、`Layers`、`Groups`）；`labels` 按期限、名称排序，逐项 `mean_ic` 是 IC 随标签期限的曲线；`ColumnAnalysis.Decay` 另给出随**执行延迟**的衰减。
 - `PortfolioAnalysis`：目标权重在各标签期限上的毛/净收益与单边换手；有非零仓位而标签未成熟时该点为 null，从未有过目标权重的标签不出现。
 - `CorrelationMatrix`：因子列截面相关系数在各决策上的均值。
+- `ICStats`（`LabelAnalysis.ICStats`/`RankICStats`）：检验平均 IC 是否为 0。重叠标签使相邻决策的 IC 自相关，标准误用 Newey-West（Bartlett 权重，总体方差）`HACMean`，滞后 `lag = ceil(标签期限 / 决策间隔中位数) - 1`（期限不超过间隔时为 0），`t = 均值/标准误`，p 值用 Student-t，自由度 `max(有效样本 - 1, 1)`，有效样本 = 样本数 × 朴素方差 / HAC 方差（不超过样本数）。序列不足 10 个互不重叠的标签窗口（`样本数/(lag+1) < 10`）时 HAC 估计偏小，会报出并不存在的显著性，所以 `StdErr`/`TStat`/`PValue`/`EffectiveSamples` 为 null；重叠未知（旧事件无标签期限）、方差为 0 时同样为 null；有效 IC 少于 10 个时整个对象为 null。另含偏度、超额峰度与 IC 为正的占比。`AdjustedP` 是 Benjamini-Hochberg 校正，族只含**本次运行**该策略的全部因子列（含 `score`）与标签，IC 与 Rank IC 分开；不含参数、策略或 `TrialLedger` 里的试验，所以仍低估选择偏差。
+- `LayeredBacktest`（`LabelAnalysis.Layers`，`layered.go`）：每个分位是等权满仓组合，持有到该标签期末。只在距上次调仓决策至少一个标签期限的决策上调仓，所以各期互不重叠、净值可连乘。缺失标签收益的成员记 0 收益并保持权重（`MissingReturns` 计数）；成员为空的分位是现金（`EmptyPeriods`）。换手对比按已实现收益漂移并归一的旧持仓：`OneWayTurnover = Σ|Δw|/2`，成本 `CostRate × Σ|Δw|`（`CostRate` 为 manifest 手续费率 + 滑点率，买卖对称），首次建仓 `Σ|Δw| = 1`；单边换手与成本是两个量，成本按双边换手收取。`long_short` 层最高分位多头、最低分位空头，各 0.5 名义（总敞口 1），收益、成本、换手都是两腿的一半，所以是各截面 `long_short` 的**一半**。绩效基于每期净收益；年化按经过的日历时间（365 天/年）折算，跨度不足 30 天或少于 2 期时年化指标为 null。
+- `DecayAnalysis`（`ColumnAnalysis.Decay`，`decay.go`）：`research.lags` 里的每个延迟 L（决策数）度量 L 个决策前冻结的因子值对当前标签的 IC/Rank IC 与排名自相关。`Retention` 是该延迟平均 Rank IC 与同一批决策上延迟 0 平均 Rank IC 之比。半衰期对 `ln|Retention|` 随**延迟**做最小二乘（只用与延迟 0 同号的点，至少 3 个点，衰减率为正，否则 `Reason` 为 `too-few-points`/`no-baseline`/`no-decay`），换算成决策数与毫秒（乘决策间隔中位数）。不在标签期限上拟合：更长期限的 IC 是另一个更长的累计收益，不是同一信号的衰减。
+- `GroupAnalysis`（`LabelAnalysis.Groups`，`groups.go`）：按 `research.group` 指定的 DataSeries 字段把标的分组，给出组内 IC、Rank IC、均值收益、`MeanFactorRank`（组在全截面因子排名中的位置）、组内多空（按因子值三等分的最高减最低，每侧 `配对数/3`，少于 `MinGroupLongShort` = 6 个配对为 null）。没有分组值（缺失、NULL、空串）的标的并入 `Unlabeled` 组，只影响报告。`MeanContribution` 是该组对全截面平均 IC 的贡献：每个决策组的贡献为 `Σ(x-x̄)(y-ȳ)/(√Sxx√Syy)`（全截面均值与方差），各组之和精确等于 Pearson IC，对有效决策取均值（缺席计 0），所以各组 `MeanContribution` 之和等于平均 IC。
+- `RedundancyAnalysis`（`StrategyAnalysis.Redundancy`，`redundancy.go`）：对非 `score` 因子列按 `|平均截面相关|` 做完全连接层次聚类，阈值 `RedundancyThreshold` = 0.7，null 相关视为不相似；代表列是最短期限标签上 `|RankICIR|` 最大者，负相关的被淘汰列标 `Inverted`。**只是报告，不删除任何列**；代表列在评估样本内选出，是需要样本外确认的建议。需要把一个因子对另一些正交化时用表达式 `group.ols(f, x1, x2)` 的残差，不新增语法。
+- `FactorReturnAnalysis`（`StrategyAnalysis.FactorReturns`，`factor_returns.go`）：Fama-MacBeth 式。每个决策把标签收益对全部非 `score` 因子列同时回归（各列截面 z-score，含截距，覆盖不足有标签标的一半的列该次不参与），斜率是**每一个截面标准差暴露**的因子收益；再对决策序列求均值、IR 与 HAC t/p（条件同 `ICStats`）。它是样本内描述，不是因果也不是预测；t/p **没有**做多重检验校正，也不并入 `AdjustedP`。
 
-不可得的数值（配对过少、常数列）为 null，不填 0。命令行入口是 `banbot tool factor-analysis RUN_DIR --json`，JSON 字段见 [CLI JSON 契约](../bandoc/zh-CN/guide/cli_json.md)的 `bot tool factor-analysis --json` 一节。
+不可得的数值（配对过少、常数列）为 null，不填 0。命令行入口是 `banbot tool factor-analysis RUN_DIR --json`，JSON 字段与读法见 [CLI JSON 契约](../bandoc/zh-CN/guide/cli_json.md)的 `tool factor-analysis --json` 一节（bandoc 里的 `bot` 指用户编译出的策略可执行文件，本目录文档的命令统一写 `banbot`）。
+
+评估设置 `research.quantiles`、`lags`、`group` 位于 `OutputConfig`（`ResearchQuantiles`/`ResearchLags`/`ResearchGroup`），只改变评估报告：不进入策略哈希、manifest 和运行身份，实盘不使用。写法见[因子指南](../bandoc/zh-CN/guide/factor.md)。
 
 把多个运行的日收益合成一条组合曲线后计算年化夏普/索提诺，用 `opt/metrics` 的 `MeasuresByReturns(returns, annualDays)`：`annualDays` 取合成组合自身交易日历的年化天数（24×7 市场 365，A 股约 242），无风险利率为 0，空序列返回 0。返回值 `ReturnMeasures` 含 `Sharpe`、`Sortino` 与同一口径的年化收益 `AnnualReturn`（观测日几何收益按 `annualDays` 折算；观测日少于 30、权益归零或序列为空时 `Rate` 为 nil 并给出 `Reason`）。
 

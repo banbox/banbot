@@ -85,6 +85,7 @@ Events 归档回放最小示例：`execution: {mode: events, funding_policy: exp
 - `labels`：`[{name, kind, horizon, overlapping, periods_per_year}]`。`kind` 归档流水线只接受 `executable-return`（`close-to-close` 拒绝）；`horizon`（毫秒）与 `periods_per_year` 为正数；`overlapping` 布尔（默认 false）。
 - 未写 `research` 时自动一个标签：`name=run_timeframes 值`，`executable-return`，`horizon=决策间隔`，`periods_per_year=365.25×86400000/决策间隔毫秒`；写了 `research.labels` 则覆盖 `manifest.labels`。
 - `labels: []`：回测不生成标签；`research`/历史 IC 必须有标签。`label_wait_ms`≥0，默认 0。`research.panel`：`all`（默认）或 `none`。
+- 评估设置（只改变评估报告，不改策略哈希与运行身份，实盘忽略；未知键报错）：`quantiles` 分位数 2–50（默认 5）；`lags` 要扫描的执行延迟，决策次数的正整数列表（排序去重，至多 32 个，每个 ≤1000，每个延迟多保留一帧）；`group: {source, field}` 两者必填，指定保存分组的 DataSeries 字段，按决策时刻读取，缺失/NULL/空串的标的归入未标注组，只影响报告。例：`research: {quantiles: 10, lags: [1, 2, 4], group: {source: sector, field: industry}}`。
 - 示例：`labels: [{name: forward_16h, kind: executable-return, horizon: 57600000, periods_per_year: 547.875, overlapping: true}]`。未成熟标签记 unresolved（`Result.Unresolved`），不得填零；未来标签不得进入当期选股。
 
 ### 1.6 源事件决策（Information bars 等不规则观测）
@@ -314,7 +315,7 @@ type Config struct {
                    // Factor research.MomentumVolConfig（Source, Field, TimeFrame, Window, DDOF, WinsorTail, Standardize）, Combo research.ComboSpec（外层覆盖）,
                    // DecisionInterval, DecisionDelayMS, LatencyMS, ExpiryMS, LabelWaitMS, PITMinUniverseRatio, PITDelistPenaltyBps
     AccountConfig  // Execution faccount.ExecutionConfig, StrategyID, AccountID, InitialNAV, AccountInitialNAV, SpotSIDs
-    OutputConfig   // Manifest research.ManifestSpec（Parameters、Labels、Portfolio、Costs、Currency）, MaxRecords, MaxPending, Panel
+    OutputConfig   // Manifest research.ManifestSpec（Parameters、Labels、Portfolio、Costs、Currency）, MaxRecords, MaxPending, Panel, ResearchQuantiles, ResearchLags, ResearchGroup
     Registry *Registry // nil 即 runner.Default()
 }
 func (c Config) Params() *Params   // 读 Manifest.Parameters（私有副本）
@@ -424,7 +425,7 @@ func (p *Plan) Hash/TimeFrame/Outputs/Inputs/ScopedInputs/ReferenceSymbols/Warmu
 - `banbot validate|explain --spec f.yml`：独立表达式编译（无数据、无账户）。
 - `banbot data archive --input records.jsonl --out chunk.gob [--schema s.yml] [--max-records N]`：冻结 VersionRecord JSON 行为归档。
 - `banbot research --config cfg.yml`：因子研究，输出面板行、`decision`、`evaluation`（成熟诊断）、摘要 JSON 行；不创建账户。
-- `banbot tool factor-analysis RUN_DIR --json`：`RUN_DIR` 是 `research --out DIR` 或因子 `backtest --out DIR` 写出的运行目录（`run-manifest.json` 索引 `config.yml resolved.json events.jsonl run.json strategy-N.json`，`schema_version` 1；无清单的旧目录读 `events.jsonl`）；读运行目录 `events.jsonl` 的 `evaluation` 事件（每决策每标签期限成熟后一条），输出 `strategies[]{strategy_id, evaluations, decisions, columns[], portfolio[], correlations}`；`columns[].labels[]` 含 `label horizon_ms sections matured_sections unmatured_sections mean_ic mean_rank_ic ic_ir rank_ic_ir mean_long_short long_short_ir quantile_means series[]`，按期限排序即 IC 衰减曲线；不可得的数值为 null。不连库、不重算因子；`research: {labels: []}` 时 `strategies` 为空。
+- `banbot tool factor-analysis RUN_DIR --json`：`RUN_DIR` 是 `research --out DIR` 或因子 `backtest --out DIR` 写出的运行目录（`run-manifest.json` 索引 `config.yml resolved.json events.jsonl run.json strategy-N.json`，`schema_version` 1；无清单的旧目录读 `events.jsonl`）；读运行目录 `events.jsonl` 的 `evaluation` 事件（每决策每标签期限成熟后一条），输出 `quantiles` 与 `strategies[]{strategy_id, evaluations, decisions, columns[], portfolio[], correlations, redundancy, factor_returns[]}`；`columns[]` 另有 `decay`（延迟衰减：`lag_curves[]{points[], half_life}`、`autocorrelation[]`，半衰期按执行延迟拟合）；`columns[].labels[]` 含 `label horizon_ms sections matured_sections unmatured_sections mean_ic mean_rank_ic ic_ir rank_ic_ir mean_long_short long_short_ir quantile_means series[]`，按期限排序即 IC 随期限的曲线，另有 `ic_stats`/`rank_ic_stats`（HAC 显著性，`lag`、`std_err`、`t_stat`、`p_value`、`effective_samples`、`adjusted_p`；不足 10 个互不重叠标签窗口时检验为 null，`adjusted_p` 只校正本次运行的列与标签）、`layers`（分层净值回测，互不重叠调仓，`long_short` 各 0.5 名义，是各截面多空的一半）与 `groups[]`（分组 IC，`mean_contribution` 之和等于平均 IC）；`redundancy` 只报告不删列；`factor_returns` 是每个标准差暴露的因子收益，t/p 未校正多重检验；不可得的数值为 null。不连库、不重算因子；`research: {labels: []}` 时 `strategies` 为空。
 - `banbot tool expr-catalog --json`：函数、K 线字段与基本面字段目录（见 2.1）。
 - `banbot backtest [--mode weights|events] --config cfg.yml [--out DIR]`：因子回测；`--separate` 不支持因子；`--mode weights` 要求有因子策略。
 - `banbot trade --dry-run --config cfg.yml`：因子/混合 Events 历史回放（强制 events；纯时序模拟仍用 `env: dry_run`）。

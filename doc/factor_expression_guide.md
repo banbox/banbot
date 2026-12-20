@@ -234,9 +234,20 @@ research:
       overlapping: true
 ```
 
-这段映射直接放在 `run_policy[]` 的策略条目下。各期限分别占用有界 max_pending；长周期可能在回放尾端未成熟，未完成结果不能当零收益。纯交易回放使用固定/等权且不需要研究时，可显式设置 `research: {labels: []}`；`research` 和全部历史合成方法不能关闭标签。手工 Go 研究可另用 `research.ReturnLabel`、`LabelQueue`、`Evaluate`，并遵守各自标签的成熟和可见时间。
+这段映射直接放在 `run_policy[]` 的策略条目下（也可写进该条目的 `factor:` 映射，二者等价，同一键不能两处都写）。各期限分别占用有界 max_pending；长周期可能在回放尾端未成熟，未完成结果不能当零收益。纯交易回放使用固定/等权且不需要研究时，可显式设置 `research: {labels: []}`；`research` 和全部历史合成方法不能关闭标签。手工 Go 研究可另用 `research.ReturnLabel`、`LabelQueue`、`Evaluate`，并遵守各自标签的成熟和可见时间。
 
-每个决策在每个标签期限成熟后各写一条 `evaluation` 事件。`banbot tool factor-analysis RUN_DIR --json` 读取运行目录的 `events.jsonl`，按策略、因子列、标签期限汇总 IC、RankIC、IR、五分位收益、多空序列和最高分位换手，并给出组合毛/净收益、单边换手与因子相关矩阵；各期限独立成熟，未成熟的截面只从该期限剔除并计入 `unmatured_sections`，同一列的 `labels` 按期限排序即 IC 衰减曲线。字段见 [CLI JSON 契约](../bandoc/zh-CN/guide/cli_json.md)的 `bot tool factor-analysis --json` 一节，Go 类型见[研究扩展](factor_research_extensions.md#单因子分析与多期限)。
+每个决策在每个标签期限成熟后各写一条 `evaluation` 事件。`banbot tool factor-analysis RUN_DIR --json` 读取运行目录的 `events.jsonl`，按策略、因子列、标签期限汇总 IC、RankIC、IR、分位收益（默认五分位）、多空序列和最高分位换手，IC 的 HAC 显著性、分层净值回测、延迟衰减、分组贡献、因子冗余与因子收益，并给出组合毛/净收益、单边换手与因子相关矩阵；各期限独立成熟，未成熟的截面只从该期限剔除并计入 `unmatured_sections`，同一列的 `labels` 按期限排序即 IC 衰减曲线。字段见 [CLI JSON 契约](../bandoc/zh-CN/guide/cli_json.md)的 `tool factor-analysis --json` 一节，Go 类型见[研究扩展](factor_research_extensions.md#单因子分析与多期限)。
+
+同一 `research` 映射里的 `quantiles`（分位数，2–50，默认 5）、`lags`（要扫描的执行延迟，决策次数的正整数列表）与 `group`（`{source, field}`，保存分组的 DataSeries 字段）只改变评估报告，不改变策略、策略哈希和运行身份，实盘忽略：
+
+```yaml
+research:
+  quantiles: 10
+  lags: [1, 2, 4, 8]
+  group: {source: sector, field: industry}
+```
+
+没有分组值的标的归入“未标注”组，只影响报告。IC 显著性只看 `ic_stats`（HAC 标准误，不足 10 个互不重叠标签窗口时为 null）；`adjusted_p` 只校正本次运行的因子列与标签；分层回测只在互不重叠的决策上调仓，`long_short` 层各 0.5 名义，是各截面 `long_short` 的一半；半衰期按执行延迟拟合；`redundancy` 只是报告，不删除任何列；`factor_returns` 是每一个标准差暴露的样本内因子收益，未做多重检验校正。读法详见[因子指南](../bandoc/zh-CN/guide/factor.md#单因子分析)。
 
 从普通历史数据库读取时，使用已有数据库、市场、交易对池和 `time_range` 基础配置，移除 `archive`，声明 `data.pit_policy: static-approximation`。普通最新值存储不能证明历史修订的严格 PIT；需要严格 PIT 时使用具有可见性和版本记录的不可变归档或受验证的历史输入。
 

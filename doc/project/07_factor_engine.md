@@ -138,7 +138,13 @@
 
 | 文件 | 作用 |
 |---|---|
-| `analysis.go` | 单因子分析结果 `Analysis`/`StrategyAnalysis`（`BuildStrategyAnalysis`、`AnalysisSchemaVersion`，见「核心类型与接口」；`Analysis.Issues` 为运行问题列表） |
+| `analysis.go` | 单因子分析结果 `Analysis`/`StrategyAnalysis`（`BuildStrategyAnalysis`、`AnalysisSchemaVersion`，见「核心类型与接口」；`Analysis.Issues` 为运行问题列表）；`AnalysisQuantiles`（默认 5）与 `MaxAnalysisQuantiles`（50） |
+| `icstats.go` | `ICStats`：每个标签的 IC / Rank IC 序列的 HAC（Newey-West，Bartlett 权重）显著性、有效样本数、偏度峰度，以及 `adjustICStats` 的 Benjamini-Hochberg 校正 |
+| `layered.go` | 分层分位组合回测：`LayerBook`（评估间保存各列各标签的漂移持仓）、`LayerSection`（每次调仓一条，写入报告）、`LayeredBacktest`/`LayerStats`（`buildLayers` 汇总净值与绩效） |
+| `decay.go` | 延迟衰减：`LaggedColumns`/`LagIC`、`lagICs`/`lagAutocorrelations`（逐决策）、`DecayAnalysis`（`buildDecay`）与指数拟合 `fitHalfLife` |
+| `groups.go` | 分组拆分：`groupMetrics`（逐决策，含对全截面 Pearson IC 的精确可加贡献）、`GroupAnalysis`（`buildGroups`） |
+| `redundancy.go` | `buildRedundancy`：按 \|平均截面相关\| 完全连接聚类，只输出报告 |
+| `factor_returns.go` | `factorReturnSections`（逐决策的多因子截面回归）与 `FactorReturnAnalysis`（`buildFactorReturns`，Fama-MacBeth 式时间序列汇总） |
 | `experiment.go` | `Trial`/`TrialLedger`（经 `internal/trial` 的 JSONL 追加 + fsync，打开时严格拒绝未结尾的记录；`Records()`/`Trial.Record()` 转成与 opt `trials.jsonl` 相同的 `trial.Record`：窗口→`start_ms/end_ms`、`Parameters`→`params`、`Metrics`→`metrics.extra`、`OutOfSample`→`out_of_sample`，试验视图可统一读取）、`CompareTrials`、`SelectParameters`/`ResolveParameters`（按 AvailableAt 做 PIT 选择）、`ResearchCache`、`FactorRegistry`（`NewFactorRegistry`，`internal/registry` 值，重复名报错）、随机基线 |
 | `rundir.go` | 因子运行目录清单 `RunManifest`（`run-manifest.json`，`RunDirSchemaVersion` = 1，`kind` = `factor_run`，`command`/`status`/`strategies`/`artifacts[{role,path}]`，role 见 `Role*`）：`BuildRunManifest` 按目录根的文件名索引已存在的产物，`ReadRunManifest` 拒绝未知版本、其他 kind 与越出目录的路径（`ErrBadRunManifest`；缺文件为 `ErrNoRunManifest`），`OpenRunEvents` 按清单（无清单则回退 `events.jsonl`、`run/events.jsonl`）打开事件流。`entry` 在 `run.json` 之后最后写入；`research --out` 与因子 `backtest --out` 写同一布局 |
 | `manifest.go` | `ManifestSpec`/`Manifest`（身份哈希，`BuildManifest`）、`WritePanel`（面板输出到任意 `io.Writer`） |
@@ -146,7 +152,7 @@
 | `forest.go` | 随机森林 trainer，调用 `factor/stat` 的 `TrainRandomForest` |
 | `combine.go` | `ComboSpec`、`ICHistory`（滚动 IC）、`Combine`（截面打分）、动量/波动因子默认计划（`MomentumVolPlan`） |
 | `labels.go` | `LabelSpec`/`Label`、`ReturnLabel`、`LabelQueue`（Schedule/Resolve/Drain） |
-| `diagnostics.go` | `Evaluate`（IC、排序相关、分位收益、换手等报告）、`Accumulator`（跨期累加） |
+| `diagnostics.go` | `Evaluate`（IC、排序相关、分位收益、换手、延迟 IC、分组、分层调仓、多因子回归等逐决策报告；`EvaluationSpec` 带 `Quantiles`/`Lagged`/`Groups`/`Layers`）、`Accumulator`（跨期累加） |
 | `lifecycle.go` | `SummarizeLifecycles`（`MaxDrawdown` 经 `stats.CalcMaxDrawDown` 计算，路径从 0 起）、`SummarizeCapital`、`EstimateCapacityCost`、`Attribute`、`HACMean` |
 | `portfolio_definition.go` | `PortfolioDefinition`：组合定义 → `PortfolioPolicyConfig`，校验与解析；`PortfolioPolicyDefinition()` 返回共享的 `defs.Definition`（名称、版本、数值旋钮的 `ParamSchema`、`Build`＝`PolicyConfig`），`WithParams` 按 schema 校验后替换旋钮，供 `ScanPortfolioTrials` 等扫描使用 |
 
@@ -154,7 +160,7 @@
 
 | 文件 | 作用 |
 |---|---|
-| `runner.go` | `Config`（`Mode` + 四个内嵌阶段子结构 `InputConfig`〔归档/存储输入、价格/资金费/期权到期/终局结算源、快照、PIT 宇宙、Fin/Membership〕/`DecisionConfig`〔定义/表达式/组合 builder/决策间隔/延迟与过期窗口/PIT 规则〕/`AccountConfig`〔策略与账户标识、资金、纸面执行单元、现货 SID〕/`OutputConfig`〔Manifest、产物路径、`MaxRecords`/`MaxPending`、`Panel`〕，另有 `Observers`/`Registry`）、`Result`、`Mode`（Research/Weights/Events/Trade）；输出接口 `Sink`/`Output`。内嵌字段被提升，读取写 `c.Chunks` 即可，构造字面量须写 `Config{InputConfig: InputConfig{...}}`；每个子结构自带 `clone`（`config.go`）与校验方法（`validate.go` 回放、`live_validate.go` 实盘），阶段函数只接收自己的切片（如 `resolveFinSource(InputConfig)`、`AccountConfig.isSpotSID`） |
+| `runner.go` | `Config`（`Mode` + 四个内嵌阶段子结构 `InputConfig`〔归档/存储输入、价格/资金费/期权到期/终局结算源、快照、PIT 宇宙、Fin/Membership〕/`DecisionConfig`〔定义/表达式/组合 builder/决策间隔/延迟与过期窗口/PIT 规则〕/`AccountConfig`〔策略与账户标识、资金、纸面执行单元、现货 SID〕/`OutputConfig`〔Manifest、产物路径、`MaxRecords`/`MaxPending`、`Panel`、`ResearchQuantiles`/`ResearchLags`/`ResearchGroup`〕，另有 `Observers`/`Registry`）、`Result`、`Mode`（Research/Weights/Events/Trade）；输出接口 `Sink`/`Output`。内嵌字段被提升，读取写 `c.Chunks` 即可，构造字面量须写 `Config{InputConfig: InputConfig{...}}`；每个子结构自带 `clone`（`config.go`）与校验方法（`validate.go` 回放、`live_validate.go` 实盘），阶段函数只接收自己的切片（如 `resolveFinSource(InputConfig)`、`AccountConfig.isSpotSID`） |
 | `engine.go` | 回放入口 `Run` 与状态机 `replayRun`：`init`（`prepareConfig`→`buildEngine`→`buildAccounting`）→ 每个 chunk `replayChunk` → 每批 `begin`→`step`（`feed`→`checkLiquidation`→`settle`〔`settlePolicy`/`settleTargets`/`settleLabels`〕→`decisionGrid`→`snapshotStage`〔`rollingUniverse`/`freezeSnapshot`/`reducePIT`/`monitorIncomplete`〕→`decide`〔`buildDecision`/`recordDecision`/`trackEvaluations`〕）→ `finalizeResult` → `finalize`（产物与输入摘要）。关闭动作登记在 `closers`，按登记逆序执行以保持原 `defer` 语义。`Config` 由 `InputConfig`/`DecisionConfig`/`AccountConfig`/`OutputConfig` 四个内嵌子结构组成（JSON 形状保持扁平；配置文件格式由 `config.Spec` 决定，不受影响）；`alignment.go` 决策网格错位统计与 `factor_grid_misaligned` 问题；`issue.go`（`factor/research`）定义 `Issue`/`GridIssue`；`entry/factor_grid.go` 绑定参考日历 |
 | `step.go` | 回放与实盘共用的回合步进核 `roundStep`：`targetsReady`/`commitTargets`/`targetAccepted`（待执行目标的就绪判定、提交、回报）、`acceptProposal`/`proposalAccepted`/`receiptError`（策略提案接纳与回报）、`plan`/`spec`（证据、计划序号、理想组合与冻结 `PortfolioSpec`）、`navAt`、`monitor`（不完整轮次的仅风控提案）。核不持有可变回合状态，不加锁、不读时钟；回放与实盘各自拥有状态并决定何时、在什么锁下调用 |
 | `live.go` | 实盘 `Live`（推送源+屏障驱动）：`NewLive`、`Warmup`、`Observe`、`FlushAt`、`prepareRound`、`process`（喂入报价/资金费）、`settle`（普通策略，调 `roundStep`）、`Stop`/`Join` |
@@ -178,6 +184,7 @@
 | `computation.go` | 共享计算：`ComputationGroup`、`sharedComputation`、`computationKey`、`RunMany`（多消费者 lockstep） |
 | `decision.go` | `compileDecision`（默认合成列自动剔除 `exposure_scale`/`long_scale`/`short_scale`/`volatility`/`beta` 及显式 `volatility_column`/`beta_column` 保留列）、`decisionEngine`（`evaluate`→`combine`→`buildPortfolio`，支持动态敞口缩放与绝对分数门控） |
 | `validate.go` / `live_validate.go` | 回放/实盘配置校验，`ResolveDecisionPortfolio` |
+| `research_options.go` | 评估设置 `OutputConfig.ResearchQuantiles`/`ResearchLags`/`ResearchGroup` 的校验（`validateResearchOptions`）、`NormalizeLags`、延迟帧环 `lagRing`、分组流的订阅（`Config.ResearchInputs`、`groupRequirements`）与按决策读取分组（`decisionGroups`） |
 | `risk_builder.go` / `model_builder.go` | 自定义风险优化与模型组合 builder 的配置与构造 |
 | `config.go` | `CloneConfig` 与四个子结构的 `clone`；`Config.InputRules()`（`runner.go`）派生 `finput.Rules`，`Config.AccountSpec()`（`sinks.go`）派生 `faccount.Spec` |
 | `source_events.go` / `timeline.go` / `incomplete.go` / `rolling_universe.go` | 数据源事件、同账户回放时间线排序、未完整数据处理（`IncompleteStream` 汇总；`pitReduceUniverse` 推导决策网格的时点宇宙）、滚动流动性宇宙重组与退池持仓优雅平仓桥接 |
@@ -250,7 +257,7 @@
 | `Book` | `backtest/book.go` | 回测账本；`Mark`、`ApplyFunding`、`Execute`、`ExecuteAllocation`、`ApplyTerminalSettlement`；`SetSpotSIDs` 登记现货 SID（拒绝负权重/负数量做空，且在 `ApplyFunding` 与常值 `SetFundingApr` 下资金费恒为 0） |
 | `expr.Spec` / `expr.Binding` | `expr/compile.go` | 表达式规格与绑定别名（`kline.close` 中 `kline` 为绑定别名） |
 | `ComboSpec` / `ICHistory` | `factor/research/combine.go` | 合成方法（等权、IC 加权、质量加权等）与滚动 IC 窗口 |
-| `Analysis` / `StrategyAnalysis` / `ColumnAnalysis` / `LabelAnalysis` | `factor/research/analysis.go` | 单因子分析的稳定 JSON 结果（`AnalysisSchemaVersion` = 1）：`BuildStrategyAnalysis` 把一个策略按决策时点排序的 `Report`（`Evaluate` 的逐决策截面结果；运行时每个决策、每个标签期限成熟后各写一条 `evaluation` 事件，所以同一决策时点会有多条，按决策时点分组，同一标签重复才报错）经同一个 `Accumulator` 汇总，得到每因子列×标签的 IC/RankIC 均值与 IR（与 `run.json` 的 `Summary` 一致）、五分位（`AnalysisQuantiles`）均值、逐决策 `SectionResult`（`Pairs`、IC、RankIC、分位收益、`Monotonicity`）序列，及最高分位换手序列（`RankAutocorrelation` 有效性非空才表示存在前一决策）。`LabelMetrics.HorizonMS`（`EndAt-BeginAt`）使标签按期限排序成 IC 衰减曲线；某期限在某决策上尚未成熟则该决策不进该标签的统计，只计入 `LabelAnalysis.UnmaturedSections`（`MaturedSections` + `UnmaturedSections` = `StrategyAnalysis.Decisions`），不会拒绝整份产物。另有 `SectionResult.LongShort`/`MeanLongShort`/`LongShortIR`（最高减最低分位）、`StrategyAnalysis.Portfolio`（`Report.Performance` 逐标签的毛/净收益、单边换手、成本序列，从未有仓位的标签省略）与 `Correlations`（`Report.Correlations` 的因子列相关矩阵，逐决策取均值）。新增字段不提升 `AnalysisSchemaVersion`。不可得的数值为 `null`。入口 `banbot tool factor-analysis DIR --json`（`cli/tool/factor_analysis.go`，经运行目录清单读 `DIR` 的 `events` 产物，旧目录读 `DIR` 或 `DIR/run` 下 `events.jsonl`，读其中的 `evaluation` 事件，按 `StrategyID` 分组；无标签的运行得到空 `strategies`；`--json` 契约与错误码见 08） |
+| `Analysis` / `StrategyAnalysis` / `ColumnAnalysis` / `LabelAnalysis` | `factor/research/analysis.go` | 单因子分析的稳定 JSON 结果（`AnalysisSchemaVersion` = 1）：`BuildStrategyAnalysis` 把一个策略按决策时点排序的 `Report`（`Evaluate` 的逐决策截面结果；运行时每个决策、每个标签期限成熟后各写一条 `evaluation` 事件，所以同一决策时点会有多条，按决策时点分组，同一标签重复才报错）经同一个 `Accumulator` 汇总，得到每因子列×标签的 IC/RankIC 均值与 IR（与 `run.json` 的 `Summary` 一致）、分位（`Analysis.Quantiles`，默认 `AnalysisQuantiles` = 5，由 `research.quantiles` 配置）均值、逐决策 `SectionResult`（`Pairs`、IC、RankIC、分位收益、`Monotonicity`）序列，及最高分位换手序列（`RankAutocorrelation` 有效性非空才表示存在前一决策）。`LabelMetrics.HorizonMS`（`EndAt-BeginAt`）使标签按期限排序成 IC 衰减曲线；某期限在某决策上尚未成熟则该决策不进该标签的统计，只计入 `LabelAnalysis.UnmaturedSections`（`MaturedSections` + `UnmaturedSections` = `StrategyAnalysis.Decisions`），不会拒绝整份产物。另有 `SectionResult.LongShort`/`MeanLongShort`/`LongShortIR`（最高减最低分位）、`StrategyAnalysis.Portfolio`（`Report.Performance` 逐标签的毛/净收益、单边换手、成本序列，从未有仓位的标签省略）与 `Correlations`（`Report.Correlations` 的因子列相关矩阵，逐决策取均值）。新增字段不提升 `AnalysisSchemaVersion`。不可得的数值为 `null`。扩展对象见下方「单因子分析的扩展统计」。入口 `banbot tool factor-analysis DIR --json`（`cli/tool/factor_analysis.go`，经运行目录清单读 `DIR` 的 `events` 产物，旧目录读 `DIR` 或 `DIR/run` 下 `events.jsonl`，读其中的 `evaluation` 事件，按 `StrategyID` 分组；无标签的运行得到空 `strategies`；`--json` 契约与错误码见 08） |
 | `Manifest` / `ManifestSpec` | `factor/research/manifest.go` | 研究产物身份；strategy hash 排除部分字段 |
 | `Trial` / `TrialLedger` | `research/experiment.go` | 实验试验记录与追加式台账 |
 | `Trainer` / `Predictor` / `ModelArtifact` | `factor/research/model.go` | 模型训练接口与内容寻址产物 |
@@ -339,6 +346,19 @@ lifecycle policy 下的 PIT：被剔标的若已有标记/持仓/policy 状态�
 - 模型：`Models.Fit`（`model.go`）按窗口训练 → `Models.Publish`（内容寻址、同 ID 幂等写入）→ `Models.Load`/`Models.Restore` 按 AvailableAt 校验。
 - 实验：`TrialLedger.Append`（`experiment.go`）追加 JSONL 并 fsync；`SelectParameters`（`experiment.go`）→ `ResolveParameters`按 PIT 选择。
 - 落盘只发生在 `TrialLedger`、`Models.Publish` 与 `WritePanel`（任意 writer）三处；Manifest 本身不在本包落盘。
+
+**单因子分析的扩展统计**。数据流：`settleLabels` 在标签成熟时对每个（决策、标签期限）调用一次 `Evaluate`，产生的 `Report` 写成 `evaluation` 事件；分析只读这些事件，不读 panel、不重算因子。`Evaluate` 把评估设置（`research.quantiles`/`lags`/`group`）经 `EvaluationSpec` 带入，逐决策产出 `LabelMetrics.LagIC`/`Groups`/`Layers`、`ColumnMetrics.LagAutocorrelation` 与 `Report.FactorReturns`；`BuildStrategyAnalysis` 再汇总出 `Analysis`：
+
+| 类型 | 汇总位置 | 内容 |
+|---|---|---|
+| `ICStats` | `LabelAnalysis.ICStats`/`RankICStats` | 有效 IC 截面不足 10 个为 nil；HAC 滞后 `ceil(horizon / 决策间隔中位数) - 1`（`overlapLag`），序列不足 10 个互不重叠标签窗口（`n/(lag+1) < 10`）、方差为 0 或重叠未知时 `StdErr`/`TStat`/`PValue`/`EffectiveSamples` 为 nil，p 值用 Student-t（自由度 `max(有效样本-1, 1)`）；`AdjustedP` 是 Benjamini-Hochberg，族为该策略**本次运行**所有有 `PValue` 的列（含 `score`）与标签，IC 与 Rank IC 分开 |
+| `LayeredBacktest` | `LabelAnalysis.Layers` | 每个分位等权满仓、持有到标签期末；仅当决策不早于上次调仓决策 + 标签期限时才调仓（`LayerBook.section`，其余决策无 `LayerSection`），所以各期互不重叠、可连乘；缺标签收益的成员收益记 0 并保持权重（`Missing`）；空分位为现金；换手对比按已实现收益漂移并归一的旧持仓，`OneWayTurnover = Σ\|Δw\|/2`，`Cost = CostRate × Σ\|Δw\|`（`CostRate` = manifest 手续费率 + 滑点率，与 `fillPerformance` 同口径），首次建仓 `Σ\|Δw\| = 1`；`long_short` 层是最高层多头、最低层空头各 0.5，收益、成本、换手均为两腿的 0.5 倍和，即各截面 `long_short` 的一半；绩效按期净收益、以经过的日历时间（365 天/年）年化，跨度不足 30 天或少于 2 期时年化类指标为 nil |
+| `DecayAnalysis` | `ColumnAnalysis.Decay` | `lagRing` 保留最近若干决策的因子列；延迟 `L` 的 IC 是 `L` 个决策前冻结的因子值对当前标签的相关，`Retention` = 该延迟平均 Rank IC / 同一批决策上延迟 0 的平均 Rank IC；半衰期对 `Retention`（及排名自相关）随**延迟**做 `ln\|v\|` 的最小二乘拟合（同号点、至少 3 个、速率为正，否则 `Reason`），不拟合标签期限上的 IC 曲线，因为更长期限是另一个累计收益 |
+| `GroupAnalysis` | `LabelAnalysis.Groups` | 分组由 `decisionGroups` 在决策时刻按 `research.group` 的 DataSeries 字段读出；缺失/NULL/空串的标的并入 `Unlabeled` 组（`Group` 为空），只影响本报告；`Contribution` = 组内 `Σ(x-x̄)(y-ȳ)` / `√Sxx√Syy`（全截面均值与方差），所以各组之和精确等于该决策的 Pearson IC；`MeanContribution` 对有效决策数取均值（缺席的组该次计 0），各组之和等于平均 IC；组内多空是按因子值三等分（每侧 `配对数/3`，至少 6 个配对）的最高减最低 |
+| `RedundancyAnalysis` | `StrategyAnalysis.Redundancy` | 报告而非筛选，不删除任何列：对非 `score` 列按 \|平均截面相关\| 做完全连接层次聚类，阈值固定 `RedundancyThreshold` = 0.7，null 相关视为不相似；代表列取 `\|RankICIR\|` 最大者（在最短期限标签上），样本内选出，仅作建议；少于两个非 `score` 列时为 nil |
+| `FactorReturnAnalysis` | `StrategyAnalysis.FactorReturns` | 逐决策把每个标签的收益对所有非 `score` 因子列同时回归（各列截面 z-score、含截距）；覆盖不足有标签标的一半的列该次不参与，完整样本少于 3×参数数时整次无效；系数是每一个截面标准差暴露的收益，样本内描述，不是因果；时间序列汇总的 `t_stat`/`p_value` 与 `ICStats` 同一 HAC 检验，**未做多重检验校正** |
+
+不变量：（1）评估设置只改变报告，不进入 `StrategyHash`/`ManifestID`，实盘不使用；（2）每个新统计只用传入 `Evaluate` 时已成熟、可见的标签与已冻结的因子值，没有前视；（3）旧事件缺少新字段时照常分析，对应对象为 nil/空，不推断；（4）不可得的数值一律为 null，不输出 0、NaN、Inf；（5）对 map 的累加按排序后的键进行，结果逐位确定。
 
 开发端 `/factor` 的预览编译独立表达式规格。启用研究后，工作台将 `BanDataDir/factor-archives` 中的归档快照传给现有 `research` 命令，使用表达式或内置 `momentum-vol` 定义及 `top-bottom-k-v1` 组合。默认执行账户隔离，资金费口径可声明 `execution.funding_policy: explicit-zero` 或 `required-stream`。结果查看器直接读 CLI 的清单与统计摘要、评估事件（标签名、IC、Rank IC、五分位收益）、组合事件与 panel 行。未成熟标签与关闭 panel 的行为遵循 CLI。任务上限为单个开发端实例同时运行一个，每任务 10 分钟、归档快照 128 MiB、输出 64 MiB，`BanDataDir/factor-research` 最多保留 32 个任务目录，由本地管理员清理。
 
@@ -462,7 +482,7 @@ lifecycle policy 下的 PIT：被剔标的若已有标记/持仓/policy 状态�
   - `transition`：`mode`（direct/target-step/linear-exit/geometric/cohort）、`basis`、`exit_steps`、`ratio`、`final_threshold`、`alpha`、`period_bars`、`startup`、`sizing`、`on_reselect`、`entry_window_bars`、`by_asset`。
   - `allocation`：`method`（`equal`/`score`/`fixed-notional`/`inverse-volatility`/`vol-target`/`erc`/`risk-parity`/`hrp`/`min-variance`/`mean-variance`；`risk-parity` 规范化为 `erc`，协方差样本不足 `risk_window` 时优雅回退为 `inverse-volatility` 或 `equal`）、`volatility_column`、`beta_column`、`risk_window`（默认 20，范围 `[2, 10000]`）、`shrinkage`（`[0, 1]`）、`risk_aversion`（仅 `mean-variance`，默认 `1.0`）、`drift_threshold`（`[0, 1)`）、`reserve_ratio`、`fixed_notional`、`vol_target`、`asset_cap`、`group_caps`、`turnover_limit`、`net_cap`、`beta_cap`。在 `portfolio` 下配置 `rebalance`/`selection`/`holding`/`transition`/`allocation` 且未设 `policy_params` 时，若省略 `policy` 自动启用 `lifecycle-v1`。
   - cohort 要求 `every_bars > 0`，calendar/duration 调度与 cohort 互斥（`policy_config.go`）。
-- `run_policy[].factor.research` 键：`labels`、`label_wait_ms`、`panel`（字符串 `all`/`none`，其他类型或取值报错，见第 10 节）。
+- `research` 键（直接写在 `run_policy[]` 的因子策略条目下；也可写在该条目的 `factor:` 映射里，规范化时合并到条目层，同一键不能两处都写）：`labels`、`label_wait_ms`、`quantiles`（2–50，默认 5）、`lags`（决策次数的正整数列表，排序去重，至多 32 个，每个 ≤1000）、`group`（`{source, field}`，两者必填）、`panel`（字符串 `all`/`none`，其他类型或取值报错，见第 10 节）；未知键报错。`quantiles`/`lags`/`group` 属 `OutputConfig`，只改评估报告，不改策略哈希、manifest 与运行身份，实盘忽略。
 - 运行配置：`runner/runner.go` 的 `Config`（含 `Chunks`、`HistoricalInput`、`ComputationGroup`、`Execution`、`Manifest`、`DecisionInterval`、`LatencyMS`、`ExpiryMS`、`MaxRecords`、`Snapshot.VisibilityPolicy` 等）。`Execution` 中含 `StorePath`、`SenderLeaseDir`、`HistoryPath`、`MarginRate` 等。
 - 研究默认值：动量因子窗口 24、1h、winsor 0.01（`factor/research/combine.go`）；优化迭代默认 500、上限 10000（`pkg/stats/risk/optimize.go`）；滚动窗口上限 100000（`factor/research/model.go`）；Kalman 拟合 4000 次评估（`lab/chan/kalman_fit.go`）。
 - 旁路输入：`runner.Config.Fin`/`FinLoader`/`Membership` 为运行时对象（`json:"-"`），由装配方注入；生产实现为 `runner.NewOrmFin(*storage.Queries)` / `runner.NewStorageFin(*storage.Storage)`（每次读取各取一个池化连接，可与运行同寿）与 `runner.LoadStorageMembership`（经 `refdata.LoadMembershipIndex` 载入完整成分历史）。存储回放入口 `entry/factor_storage.go:assembleFactorStorageInputs` 在配置未给 `Fin`/`FinLoader`/`Membership` 时用后两者注入，所以经 YAML 启动的存储回放可直接读取基本面与成分。宇宙配置键 `group`、`exclude_groups` 与 `mode: members` 见 `universe_rolling.go`。
@@ -557,4 +577,7 @@ lifecycle policy 下的 PIT：被剔标的若已有标记/持仓/policy 状态�
 - 旁路叶子只在决策网格采样，不能放进 `mtf.asof`/`AsOfNode` 子周期作用域。
 - 成分宇宙（`mode: members`、`group`/`exclude_groups`）只在回放 `Run` 的滚动宇宙选择器中生效；`Live` 的作用域由装配方给定，实盘内按成分取舍用 `member()` 叶子。
 - 仅 `entry/factor_storage.go` 的存储回放装配注入 `Config.FinLoader`/`Config.Membership`；其他装配方（实盘入口、自写 Go 装配）读取基本面或成分时须自行设置，缺少输入时运行报错（`runner: the plan reads fundamentals; set Config.Fin or Config.FinLoader`）。
+- 单因子分析的 `adjusted_p` 只校正本次运行的因子列与标签，不含参数、策略或其他运行的试验；`factor_returns` 的 `t_stat`/`p_value` 不做多重检验校正；`redundancy` 阈值固定为 0.7 且只是样本内建议。
+- 分层回测的调仓间隔等于标签期限（期限越长期数越少），年化按经过的日历时间折算；`long_short` 层的收益是各截面 `long_short` 的一半。
+- 延迟扫描的半衰期按执行延迟（决策次数）拟合，不按标签期限；因子收益的 HAC 检验把某列实际参与回归的相邻决策视为相邻观测。
 - 面板缓存的指纹不能发现“相同发布时间原地改写”的行；`Config.Chunks` 为空的回放其基本面加载窗口不设上界。

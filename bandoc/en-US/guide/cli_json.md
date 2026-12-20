@@ -288,7 +288,7 @@ Compiled-in constants only; no database, file or network is touched.
 
 ## `bot tool factor-analysis --json`
 
-`bot tool factor-analysis RUN_DIR --json` prints the single-factor analysis: per strategy, factor column and label horizon the IC, rank IC and quintile returns, plus the turnover of the top quantile. It reads the `evaluation` events of the `events.jsonl` in a factor run directory (the output of `research --out` or a factor `backtest --out`, located through `run-manifest.json`; a directory without a manifest is read as `RUN_DIR` or `RUN_DIR/run` `events.jsonl`), the per-decision cross sections `research.Evaluate` computed during the run, and aggregates them with the same accumulator as `Summary` in `run.json`, so the means and IR equal `run.json`. It does not connect to a database or recompute factors. Every factor strategy has a default label named after its decision timeframe (such as `1h`, horizon equal to the decision interval); with `research: {labels: []}` there are no evaluation events and `strategies` is an empty array. An older `events.jsonl` without `StrategyID` is grouped under one empty `strategy_id`.
+`bot tool factor-analysis RUN_DIR --json` prints the single-factor analysis: per strategy, factor column and label horizon the IC, rank IC and quantile returns (quintiles by default), plus the turnover of the top quantile, and the IC significance, layered backtest, decay, groups, redundancy and factor returns (see [Extended fields](#extended-fields)). It reads the `evaluation` events of the `events.jsonl` in a factor run directory (the output of `research --out` or a factor `backtest --out`, located through `run-manifest.json`; a directory without a manifest is read as `RUN_DIR` or `RUN_DIR/run` `events.jsonl`), the per-decision cross sections `research.Evaluate` computed during the run, and aggregates them with the same accumulator as `Summary` in `run.json`, so the means and IR equal `run.json`. It does not connect to a database or recompute factors. Every factor strategy has a default label named after its decision timeframe (such as `1h`, horizon equal to the decision interval); with `research: {labels: []}` there are no evaluation events and `strategies` is an empty array. An older `events.jsonl` without `StrategyID` is grouped under one empty `strategy_id`.
 
 ```json
 {"version":1,"data":{
@@ -311,22 +311,116 @@ Compiled-in constants only; no database, file or network is touched.
 
 | Field | Meaning |
 | --- | --- |
-| `quantiles` | Number of quantiles, currently always 5 (quintiles) |
+| `quantiles` | Number of quantiles, taken from the run's `research.quantiles` (2-50, default 5); every `quantile_means`, `quantile_returns` and the layer count of `layers` below equal it |
 | `strategies[].strategy_id`, `evaluations`, `decisions` | Strategy id; number of evaluation events (one per decision and matured horizon); number of distinct decision times among them |
 | `columns[].column` | Factor column (a plan output, or the combined `score`) |
 | `mean_coverage` | Mean share of the evaluation universe with a valid factor value, 0-1 |
-| `top_quantile_turnover` | Turnover of the top quantile (highest 20% of factor values) between consecutive decisions: `0` same members, `1` all replaced; `series` starts at the second decision, `mean` is `null` without a previous decision |
+| `top_quantile_turnover` | Turnover of the top quantile (the highest 1/`quantiles` of factor values) between consecutive decisions: `0` same members, `1` all replaced; `series` starts at the second decision, `mean` is `null` without a previous decision |
 | `mean_rank_autocorrelation` | Mean correlation of the factor ranks of consecutive decisions; `null` when none |
 | `labels[].label`, `horizon_ms` | Label (return horizon) name; the horizon in milliseconds (0 for older events that did not record it). The `labels` of one factor column are ordered by horizon then name, so their `mean_ic` values are the IC decay curve |
 | `sections`, `matured_sections`, `unmatured_sections` | Number of valid IC sections; decisions whose label of this horizon matured and was evaluated; decisions the strategy evaluated for another horizon but whose label of this horizon has not matured. An unmatured cross section is excluded for that horizon only and never fails the artifact |
 | `mean_long_short`, `long_short_ir` | Mean of the long-short series (mean label return of the highest quantile minus the lowest), and mean over standard deviation (same rule as `ic_ir`) |
-| `mean_ic`, `mean_rank_ic`, `ic_ir`, `rank_ic_ir` | Mean IC and rank IC, and mean over standard deviation (needs at least 2 sections and a nonzero variance, else `null`) |
-| `quantile_means` | Length 5: mean over sections of each quantile's label return; item 1 is the quantile of the lowest factor values |
+| `mean_ic`, `mean_rank_ic`, `ic_ir`, `rank_ic_ir` | Mean IC and rank IC, and mean over standard deviation, not annualized (needs at least 2 sections and a nonzero variance, else `null`) |
+| `quantile_means` | Length `quantiles`: mean over sections of each quantile's label return; item 1 is the quantile of the lowest factor values |
 | `portfolio[]` | Portfolio level (realized return of the target weights per label horizon): `label`, `horizon_ms`, `kind` (`executable-return` or `close-to-close`; the latter is a statistical return, not an executable one), `mean_gross`, `mean_net` (after costs), `mean_one_way_turnover`, `series[]` (`decision_time as_of gross net one_way_turnover costs`; `gross`/`net` are `null` when a nonzero position had no matured visible label). A label that never had a position (no target weights) is omitted, so a run without a portfolio gives an empty array |
 | `correlations` | Mean over decisions of the cross-sectional (Pearson) correlation between factor columns: `columns[]` and the same-ordered `matrix[i][j]` (diagonal 1, `null` without any valid section) and `sections[i][j]` (decisions in the mean) |
-| `series[]` | Per decision time: `decision_time`, `as_of` (when the label matured and became visible), `pairs` (instruments with both a valid factor value and label), `ic`, `rank_ic`, `quantile_returns` (length 5), `long_short` (highest minus lowest quantile, `null` when either is missing), `monotonicity` (correlation of the quantile returns with the quantile index) |
+| `series[]` | Per decision time: `decision_time`, `as_of` (when the label matured and became visible), `pairs` (instruments with both a valid factor value and label), `ic`, `rank_ic`, `quantile_returns` (length `quantiles`), `long_short` (highest minus lowest quantile, `null` when either is missing), `monotonicity` (correlation of the quantile returns with the quantile index) |
 
-Unavailable numbers (too few samples, a constant column) are `null`, never 0. A decision whose label has not matured has no section for that horizon (counted in `unmatured_sections`); horizons mature independently. Sections of overlapping labels (horizon longer than the decision interval) are not independent samples, so `ic_ir` is not a significance claim. Added fields do not bump `schema_version`.
+Unavailable numbers (too few samples, a constant column) are `null`, never 0. A decision whose label has not matured has no section for that horizon (counted in `unmatured_sections`); horizons mature independently. Sections of overlapping labels (horizon longer than the decision interval) are not independent samples, so `ic_ir` is not a significance claim; read significance from `ic_stats` below. Added fields do not bump `schema_version`; older events without these fields still analyze, and the matching objects are `null` or empty arrays.
+
+### Extended fields
+
+These objects hang off the levels above and are aggregated from the evaluation events of the run (the settings `research.quantiles`, `lags` and `group` are in [the factor guide](./factor.md#single-factor-analysis)).
+
+```json
+"labels":[{"label":"16h", "...":"...",
+  "ic_stats":{"samples":240,"mean":0.021,"overlap_known":true,"lag":15,"std_err":0.009,"t_stat":2.3,"p_value":0.03,
+    "effective_samples":31.2,"std":0.11,"skewness":-0.2,"excess_kurtosis":0.4,"positive_share":0.58,"adjusted_p":0.09},
+  "rank_ic_stats":{"...":"..."},
+  "layers":{"quantiles":5,"periods":1,"decision_times":[0],"end_times":[0],
+    "layers":[{"layer":"q1","gross_nav":[1.0],"net_nav":[1.0],"total_return":0.1,"sharpe":0.8,"max_drawdown":0.2}]},
+  "groups":[{"group":"defi","unlabeled":false,"decisions":240,"sections":240,"mean_pairs":8.4,"share_of_pairs":0.3,
+    "mean_ic":0.03,"mean_contribution":0.008}]}],
+"decay":{"lag_curves":[{"label":"1h","horizon_ms":3600000,"points":[{"lag":0,"sections":200,"mean_ic":0.03,"mean_rank_ic":0.04,"retention":1}],
+  "half_life":{"decisions":3.1,"ms":11160000,"rate":0.22,"r2":0.97,"points":4}}],
+  "autocorrelation":[{"lag":1,"sections":239,"mean":0.9}],"autocorrelation_half_life":{"points":0,"reason":"too-few-points"},"median_decision_ms":3600000}
+```
+
+**`ic_stats`, `rank_ic_stats`** (under `labels[]`, one for the IC and one for the rank IC) test "the mean IC is zero". With fewer than 10 valid IC sections the whole object is `null`.
+
+| Field | Meaning |
+| --- | --- |
+| `samples`, `mean`, `std`, `positive_share` | Valid sections; mean IC; sample (n-1) standard deviation; share of sections with an IC above 0 |
+| `overlap_known` | `true` when the event recorded the label horizon so the overlap can be computed. When `false` (older events) `lag` is 0 and `std_err`, `t_stat`, `p_value`, `effective_samples` and `adjusted_p` are all `null`: no naive test is given |
+| `lag` | HAC lag `ceil(horizon / median decision spacing) - 1`: how many following decisions have a label window overlapping the current one. 0 when the horizon is not longer than the spacing |
+| `std_err` | Newey-West (Bartlett weights) standard error of the mean. It is `null` (with `t_stat`, `p_value`, `effective_samples`) when the overlap is unknown, the IC series has zero variance, or `samples / (lag + 1) < 10`, i.e. the series spans fewer than 10 non-overlapping label windows (the estimate would be biased low and report significance that is not there) |
+| `t_stat`, `p_value` | `mean / std_err`; two-sided Student-t p-value with `max(effective_samples - 1, 1)` degrees of freedom |
+| `effective_samples` | `samples` times the naive over the HAC variance, capped at `samples`: how many independent decisions the series is worth |
+| `skewness`, `excess_kurtosis` | Skewness and excess kurtosis (moment estimators); `null` for a constant series |
+| `adjusted_p` | Benjamini-Hochberg adjusted `p_value` (false discovery rate). The family is only the factor columns (the composite `score` included) and labels of this strategy in **this run**, IC and rank IC adjusted separately; parameter, strategy or other-run trials are not in it, so the selection bias is still understated. `null` when `p_value` is `null` |
+
+**`layers`** (under `labels[]`) is the net-value backtest of the quantile portfolios; `null` for events written without it. The portfolios rebalance only at non-overlapping decisions (at least one label horizon after the previous rebalance) and are held to the end of that label, so the per-period returns can be compounded. `periods` is the number of rebalances; `decision_times` and `end_times` are the shared time axis (the rebalance decision and the end of its period); `gross_nav` and `net_nav` of every `layers[]` entry have the same length, each point being the nav after that period (the starting 1 is not included).
+
+| Field | Meaning |
+| --- | --- |
+| `layers[].layer` | `q1`..`qN` (`q1` holds the lowest factor values, each layer equal weighted and fully invested) and `long_short`: the highest layer long and the lowest short with 0.5 notional on each side (gross exposure 1, so its return is **half** of the `long_short` of the sections), paying the costs of both legs |
+| `gross_nav`, `net_nav` | Nav before and after costs; the cost of a period = (fee rate + slippage rate, `manifest.costs`) x two-way turnover `sum|dw|` (twice the one-way turnover) |
+| `total_return` | Final net nav minus 1 |
+| `annual_return` | Compounded over the elapsed calendar time; `null` for a span under 30 days, fewer than 2 periods or a wiped-out nav |
+| `annual_volatility`, `sharpe`, `sortino` | Scaled by periods per year = periods / elapsed years (365-day year, risk-free 0); same conditions as `annual_return`; `sharpe` is `null` at zero volatility and `sortino` without a losing period |
+| `max_drawdown`, `calmar` | Largest peak-to-trough fall of the net nav (positive); `annual_return / max_drawdown`, `null` when either is unavailable or there is no drawdown |
+| `win_rate`, `profit_loss_ratio` | Share of periods with a positive net return; mean win / absolute mean loss, `null` without a winning or a losing period |
+| `mean_turnover`, `total_cost` | Mean one-way turnover per rebalance (against the drifted previous holdings; the first build is 1; `long_short` averages the two legs); sum of the per-period costs (fractions of NAV) |
+| `missing_returns`, `empty_periods` | Member-periods held flat (return 0) because they had no realized label return; periods in which a layer had no members and sat in cash |
+
+**`groups[]`** (under `labels[]`) is non-empty only when `research.group` is configured; one entry per group, ordered by name with the unlabeled group last.
+
+| Field | Meaning |
+| --- | --- |
+| `group`, `unlabeled` | Group name; `unlabeled: true` is the group formed by the instruments without a group, its `group` is empty so it can never be confused with a named group |
+| `decisions`, `sections` | Decisions in which the group had at least one valid pair; of those, the decisions with a valid IC |
+| `mean_pairs`, `share_of_pairs` | Mean pair count over the decisions the group is present in; the group's pairs over all pairs of all decisions (absent decisions count as 0) |
+| `mean_ic`, `mean_rank_ic`, `rank_ic_ir` | Mean IC and rank IC inside the group, and the mean over standard deviation of the rank IC |
+| `mean_return` | Mean of the within-group mean label return |
+| `mean_factor_rank` | Mean position of the group's members in the factor ranking of the **whole** cross section, 0 lowest, 1 highest, 0.5 neutral: it shows a group the factor systematically favors or avoids |
+| `mean_contribution` | The group's part of the **whole cross section's mean IC**; the contributions of all groups sum to `mean_ic` (exactly additive). A decision in which the group is absent contributes 0 |
+| `mean_long_short` | Inside the group, the top third by factor value minus the bottom third, mean label return; a decision with fewer than 6 pairs in the group has no value |
+
+**`decay`** (under a factor column) describes how the factor fades under **delayed execution**; `null` without delay data (no `research.lags` configured, or not enough decisions yet). The delay is counted in decisions and measures the factor value frozen `lag` decisions earlier against the current label, independent of the label horizon.
+
+| Field | Meaning |
+| --- | --- |
+| `lag_curves[]` | One per label with delay data: `label`, `horizon_ms`, `points[]`, `half_life` |
+| `points[].lag`, `sections` | Delay in decisions (0 is no delay, taken only over the decisions that have delay data); decisions with a valid rank IC at this delay |
+| `points[].mean_ic`, `mean_rank_ic` | Mean IC and rank IC at this delay |
+| `points[].retention` | Mean rank IC at this delay over the mean rank IC at delay 0 over the same decisions, so the early decisions without a delayed value do not mix into the ratio; `null` when that baseline is 0 or empty; always 1 at delay 0 |
+| `half_life` | Exponential fit of `retention` by delay (least squares of `ln|retention|` on the delay over the points of the same sign as delay 0, at least 3 points, a positive rate): `decisions` (how many decisions of delay halve the rank IC, `ln2 / rate`), `ms` (times the median decision spacing, `null` when unknown), `rate`, `r2`, `points` (points used). When no fit is possible all numbers are `null` and `reason` is `too-few-points`, `no-baseline` (delay 0 missing or 0) or `no-decay` (the fitted rate is not positive); a successful fit has no `reason` |
+| `autocorrelation[]` | Mean cross-sectional rank correlation between the factor and its value `lag` decisions earlier (`lag`, `sections`, `mean`); lag 0 is 1 by definition |
+| `autocorrelation_half_life` | Same shape, fitted on the autocorrelation curve |
+| `median_decision_ms` | Median spacing of the decision times; `null` with fewer than two decisions |
+
+**`redundancy`** (strategy level) lists factor columns that carry the same information and is **a report only**: nothing is removed from the run or the results. `null` with fewer than two non-`score` factor columns; `score` is a combination of the others and is left out. Columns are clustered hierarchically with complete linkage on `|mean cross-sectional correlation|` (`correlations`): two clusters merge only while every cross pair has a similarity of at least `threshold` (0.7), so every pair inside a cluster meets it; a `null` correlation is not similar.
+
+| Field | Meaning |
+| --- | --- |
+| `clusters[]` | Groups of two or more columns: `columns` (sorted by name), `max_abs_corr`, `mean_abs_corr` (over the pairs of the cluster), `representative`, `representative_label`, `dropped[]` |
+| `representative` | The column with the highest `|rank_ic_ir|` on `representative_label` (the shortest-horizon label on which at least one member has a rank IC IR), ties by name; both are empty when no member has one. It is chosen on the sample the factors were evaluated on, so it is a suggestion that needs out-of-sample confirmation |
+| `dropped[]` | The other columns of the cluster: `column`, `correlation` (to the representative, sign kept), `inverted` (negative correlation: the same information with inverted direction) |
+| `independent[]` | Columns that joined no cluster |
+
+**`factor_returns[]`** (strategy level, one entry per label, ordered by horizon) are Fama-MacBeth style factor returns: at each decision the label returns are regressed on **all factor columns at once** (each column z-scored across the sample, plus an intercept), and the slope of a column is the return per one cross-sectional standard deviation of exposure while the others are held fixed. `score` is not part of it. This is an in-sample description, not a causal effect and not a forecast; the single-factor IC ignores the other factors and this regression controls for them, so a factor that only proxies a correlated one shows a large IC and a small factor return.
+
+| Field | Meaning |
+| --- | --- |
+| `label`, `horizon_ms`, `sections` | Label; horizon; decisions with a valid regression |
+| `hac_lag` | HAC lag, computed like `ic_stats.lag` (median spacing of the regression decisions) |
+| `mean_instruments`, `mean_r2`, `mean_adj_r2`, `mean_intercept` | Mean complete-case instruments, mean R2, adjusted R2 and intercept; R2 is `null` when the labels are constant |
+| `decision_times`, `r2` | Time axis aligned with every factor's `returns`, and the R2 per decision |
+| `factors[].factor`, `sections` | Factor column; decisions in which the column was regressed. A decision in which the column covers less than half of the labelled instruments, has no variance or is collinear with the others has `null` for it and is not counted; a regression with fewer than 3 complete cases per parameter (intercept included) is invalid as a whole |
+| `mean`, `ir`, `positive_share` | Mean factor return per standard deviation of exposure; mean over standard deviation; share of decisions above 0 |
+| `t_stat`, `p_value` | The same HAC test as `ic_stats` (also `null` with fewer than 10 non-overlapping windows, an unknown horizon or zero variance). **Not adjusted for multiple testing**: do not compare them with `adjusted_p` |
+| `returns[]` | Factor return per decision, `null` where the column was not regressed |
+
 
 ## Catalog and coverage queries
 

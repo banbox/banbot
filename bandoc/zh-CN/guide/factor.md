@@ -115,7 +115,7 @@ universe:
 
 ## 独立调仓与持仓生命周期
 
-在已有因子策略的 `portfolio` 中显式启用 `lifecycle-v1`，可分别控制调仓、选股、持仓、退出与资金分配。省略 policy 时继续使用原有 builder 和纯权重目标。
+在已有因子策略的 `portfolio` 中显式启用 `lifecycle-v1`，可分别控制调仓、选股、持仓、退出与资金分配。省略 policy 且没有这些子块时继续使用原有 builder 和纯权重目标（写了子块而未设 `policy_params` 时自动启用）。
 
 | 未指定的设置 | `lifecycle-v1` 默认值 |
 | --- | --- |
@@ -213,7 +213,7 @@ outputs:
 | `net_cap` / `beta_cap` | 组合净敞口 / 市场 beta 上限 |
 | `volatility_column` / `beta_column` | 风险列名，默认 `volatility` / `beta` |
 
-`inverse-volatility`、`vol-target`、`beta_cap` 与协方差类方法读取因子输出中的保留列 `volatility` / `beta`（默认合成自动忽略它们）。未输出时，运行器用决策网格上当时可见的收盘价自动维护 `risk_window` 窗口的收益矩阵、波动率与市场 beta；协方差预热不足时平滑回退为 `inverse-volatility` 或 `equal`。分组上限仍需 Go `Config.PolicyContext` 提供分组。在 `portfolio` 中写了 `rebalance`/`selection`/`holding`/`transition`/`allocation` 且未指定 `policy` 时自动启用 `lifecycle-v1`。示例：[risk-hrp-exits.yml](https://github.com/banbox/banstrats/blob/main/examples/crosssection/advanced/risk-hrp-exits.yml)、[risk-minvar-beta.yml](https://github.com/banbox/banstrats/blob/main/examples/crosssection/advanced/risk-minvar-beta.yml)、[liquid-top-erc.yml](https://github.com/banbox/banstrats/blob/main/examples/crosssection/advanced/liquid-top-erc.yml)。
+`inverse-volatility`、`vol-target`、`beta_cap` 与协方差类方法读取因子输出中的保留列 `volatility` / `beta`（默认合成自动忽略它们）。未输出时，运行器用决策网格上当时可见的收盘价自动维护 `risk_window` 窗口的收益矩阵、波动率与市场 beta；协方差预热不足时平滑回退为 `inverse-volatility` 或 `equal`。分组上限仍需 Go `Config.PolicyContext` 提供分组。在 `portfolio` 中写了 `rebalance`/`selection`/`holding`/`transition`/`allocation` 且既未指定 `policy` 也未设 `policy_params` 时自动启用 `lifecycle-v1`。示例：[risk-hrp-exits.yml](https://github.com/banbox/banstrats/blob/main/examples/crosssection/advanced/risk-hrp-exits.yml)、[risk-minvar-beta.yml](https://github.com/banbox/banstrats/blob/main/examples/crosssection/advanced/risk-minvar-beta.yml)、[liquid-top-erc.yml](https://github.com/banbox/banstrats/blob/main/examples/crosssection/advanced/liquid-top-erc.yml)。
 
 ### 止损、追踪止盈与漂移缓冲
 
@@ -591,7 +591,46 @@ provider 选择顺序为 `--live-provider`、`accounts.<账户名>.live_provider
 
 ### 单因子分析
 
-`bot tool factor-analysis RUN_DIR --json` 直接接受上述运行目录（`research --out` 或因子 `backtest --out`），按 `run-manifest.json` 找到 `events` 产物；没有清单的旧目录按 `events.jsonl`、`run/events.jsonl` 查找。它读取运行目录 `events.jsonl` 里的 `evaluation` 事件，输出每个因子列、每个标签期限的 IC、Rank IC、五分位收益、多空序列和最高分位换手，以及组合层的毛/净收益、单边换手和因子相关矩阵。配置多个标签期限时各期限独立成熟：每个因子列的 `labels[]` 按 `horizon_ms` 排列，逐项 `mean_ic` 即 IC 衰减曲线；未成熟的决策只对该期限排除并计入 `unmatured_sections`；`portfolio[]` 给出各期限上目标权重的毛/净收益，`correlations` 给出因子列两两相关。不连数据库、不重算因子。字段见 [CLI JSON 契约](./cli_json.md#bot-tool-factor-analysis-json)。
+`bot tool factor-analysis RUN_DIR --json` 直接接受上述运行目录（`research --out` 或因子 `backtest --out`），按 `run-manifest.json` 找到 `events` 产物；没有清单的旧目录按 `events.jsonl`、`run/events.jsonl` 查找。它读取运行目录 `events.jsonl` 里的 `evaluation` 事件，输出每个因子列、每个标签期限的 IC、Rank IC、分位收益（默认五分位）、多空序列和最高分位换手，以及 IC 的 HAC 显著性、分层净值回测、延迟衰减、分组贡献、因子冗余与因子收益，和组合层的毛/净收益、单边换手与因子相关矩阵。配置多个标签期限时各期限独立成熟：每个因子列的 `labels[]` 按 `horizon_ms` 排列，逐项 `mean_ic` 即 IC 衰减曲线；未成熟的决策只对该期限排除并计入 `unmatured_sections`；`portfolio[]` 给出各期限上目标权重的毛/净收益，`correlations` 给出因子列两两相关。不连数据库、不重算因子。字段见 [CLI JSON 契约](./cli_json.md#bot-tool-factor-analysis-json)。
+
+### 单因子分析的研究设置
+
+这些设置写在因子策略条目的 `research` 下，与 `labels`、`panel` 并列，**只改变评估报告**：不改变策略、策略哈希和运行身份，实盘忽略它们。
+
+```yaml
+run_policy:
+  - name: Momentum
+    engine: factor
+    # ... expressions / portfolio 略
+    research:
+      quantiles: 10                          # 分位数，2–50，默认 5
+      lags: [1, 2, 4, 8]                     # 要扫描的执行延迟，单位是决策次数
+      group: {source: sector, field: industry}   # 保存分组（行业、板块）的 DataSeries 字段
+```
+
+- `quantiles`：因子值分层的桶数。把截面按因子值升序排列，第 `i` 个按 `i × quantiles / 个数` 取整落入桶，所以并列值按标的顺序稳定拆开；有效因子值少于桶数时部分桶为空（对应分位收益为 `null`）。分层净值、最高分位换手、`quantile_means` 都用这个数。
+- `lags`：正整数列表（加载时排序去重，至多 32 个，每个不超过 1000），每个延迟度量“更早那么多个决策时冻结的因子值”对**当前**标签的预测力，用来回答信号晚执行还剩多少。每个延迟要多保留一帧因子值；不配置不保留任何帧。
+- `group`：`source` 与 `field` 都必填，指向保存每个标的所属分组的 DataSeries 字段，绑定方式与 `group.demean(x, "source", "field")` 相同，按每个决策时刻 as-of 读取，并为全部标的订阅。字符串、整数等标量按可读形式作为组名；NULL、空串或该时刻没有数据的标的归入“未标注”组（`unlabeled: true`）。分组只用于报告，缺失不影响任何决策。
+
+### 怎样读单因子分析结果
+
+字段定义见 [CLI JSON 契约](./cli_json.md#扩展字段)。先看 `issues`，再看 `matured_sections`：成熟截面太少时下面的数字都没有意义。
+
+可以作为结论依据的：
+
+- **`ic_stats.p_value` 与 `adjusted_p`**（Rank IC 同）。相邻决策的标签窗口重叠时 IC 序列自相关，朴素的“均值 / 标准差”会高估显著性，所以用 Newey-West（HAC）标准误，滞后阶数 `lag = ceil(标签期限 / 决策间隔) - 1`。序列不足 10 个互不重叠的标签窗口（`samples / (lag + 1) < 10`）时标准误估计偏小，会报出并不存在的显著性，因此此时 `p_value` 为 `null`：要么拉长回测，要么缩短标签期限。`effective_samples` 是这条序列相当于多少个独立决策。
+- **`adjusted_p`** 对同一策略、**本次运行**的所有因子列和标签做了 Benjamini-Hochberg 校正。它不知道你换过多少组参数、跑过多少个策略，所以挑了多个版本再看最好的那个，仍须自己折扣。
+- **`layers` 的 `net_nav` 与 `long_short`**：只在互不重叠的决策上调仓，成本已扣，缺失标签收益的成员按持平处理。`long_short` 是最高层多头、最低层空头各 0.5 名义，收益是各截面 `long_short` 的一半，不要与 `mean_long_short` 直接比较数值。成本看 `total_cost`，它按双边换手计费；`mean_turnover` 是单边换手（双边的一半），两者不是同一个量。
+- **`groups[].mean_contribution`**：各组之和精确等于平均 IC，用来判断因子的预测力来自哪些组、是否只靠一个行业；`mean_factor_rank` 远离 0.5 说明因子在系统性偏向某些组。
+- **`decay`**：`retention` 与 `half_life` 度量的是**执行延迟**（决策次数），不是持有期；更长标签期限的 IC 是另一个更长的累计收益，不代表同一信号衰减，所以不拿它拟合。`half_life.reason` 非空时没有半衰期，不要当 0 或无穷。
+
+不能单独作为结论的：
+
+- `ic_ir`、`rank_ic_ir`、`mean_ic` 本身：描述性数字，重叠标签下不是独立样本的统计。
+- `redundancy`：只是报告，不删除任何列；代表列是在同一评估样本内按 `|rank_ic_ir|` 选的，要样本外确认。簇内相关为负的列是同一信息的反方向（`inverted`）。需要把一个因子对另一些因子正交化，用表达式里的 `group.ols(f, x1, x2)`（残差即对 `x1`、`x2` 正交），不是靠这份报告。
+- `factor_returns`：每一个标准差暴露的收益，是样本内描述，不是因果也不是预测；`t_stat`、`p_value` 没有做多重检验校正。
+- `portfolio` 的毛/净收益：`close-to-close` 标签是统计收益，不是可执行收益。
+- 所有数字都在同一段样本内算出，没有样本外含义；调参、选因子之后须另用样本外检验。
 
 ### 多空归因与大池输出
 
