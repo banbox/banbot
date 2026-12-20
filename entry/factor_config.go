@@ -681,7 +681,7 @@ func inspectArchiveChunk(c *runner.Config, index int, sids map[int32]bool, schem
 		if err != nil {
 			return err
 		}
-		inputs = c.ResearchInputs(plan)
+		inputs = runner.ResearchInputs(*c, plan)
 	}
 	store, err := finput.OpenChunkStore(c.Chunks[index], c.MaxRecords)
 	if err != nil {

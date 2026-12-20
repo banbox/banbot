@@ -184,7 +184,7 @@
 | `computation.go` | 共享计算：`ComputationGroup`、`sharedComputation`、`computationKey`、`RunMany`（多消费者 lockstep） |
 | `decision.go` | `compileDecision`（默认合成列自动剔除 `exposure_scale`/`long_scale`/`short_scale`/`volatility`/`beta` 及显式 `volatility_column`/`beta_column` 保留列）、`decisionEngine`（`evaluate`→`combine`→`buildPortfolio`，支持动态敞口缩放与绝对分数门控） |
 | `validate.go` / `live_validate.go` | 回放/实盘配置校验，`ResolveDecisionPortfolio` |
-| `research_options.go` | 评估设置 `OutputConfig.ResearchQuantiles`/`ResearchLags`/`ResearchGroup` 的校验（`validateResearchOptions`）、`NormalizeLags`、延迟帧环 `lagRing`、分组流的订阅（`Config.ResearchInputs`、`groupRequirements`）与按决策读取分组（`decisionGroups`） |
+| `research_options.go` | 评估设置 `OutputConfig.ResearchQuantiles`/`ResearchLags`/`ResearchGroup` 的校验（`validateResearchOptions`）、`NormalizeLags`、延迟帧环 `lagRing`、分组流的订阅（`ResearchInputs`，不是快照必需项，缺行只会使标的未标注）与按决策读取分组（`decisionGroups`） |
 | `risk_builder.go` / `model_builder.go` | 自定义风险优化与模型组合 builder 的配置与构造 |
 | `config.go` | `CloneConfig` 与四个子结构的 `clone`；`Config.InputRules()`（`runner.go`）派生 `finput.Rules`，`Config.AccountSpec()`（`sinks.go`）派生 `faccount.Spec` |
 | `source_events.go` / `timeline.go` / `incomplete.go` / `rolling_universe.go` | 数据源事件、同账户回放时间线排序、未完整数据处理（`IncompleteStream` 汇总；`pitReduceUniverse` 推导决策网格的时点宇宙）、滚动流动性宇宙重组与退池持仓优雅平仓桥接 |

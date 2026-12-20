@@ -61,7 +61,7 @@ func (c Config) groupInput(timeframe string) *fcore.ScopedInputSpec {
 
 // ResearchInputs are the plan's scoped inputs plus the stream of the research group field, which no expression
 // has to use. Storage assembly subscribes to exactly this list.
-func (c Config) ResearchInputs(plan *fcore.Plan) []fcore.ScopedInputSpec {
+func ResearchInputs(c Config, plan *fcore.Plan) []fcore.ScopedInputSpec {
 	inputs := plan.ScopedInputs()
 	extra := c.groupInput(plan.TimeFrame())
 	if extra == nil {

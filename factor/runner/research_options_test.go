@@ -243,9 +243,9 @@ func TestResearchInputsSubscribeGroupStream(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	base := len(c.ResearchInputs(plan))
+	base := len(ResearchInputs(c, plan))
 	c.ResearchGroup = &ResearchGroup{Source: "sector_feed", Field: "sector"}
-	inputs := c.ResearchInputs(plan)
+	inputs := ResearchInputs(c, plan)
 	if len(inputs) != base+1 {
 		t.Fatalf("group stream not added: %d -> %d", base, len(inputs))
 	}
@@ -255,7 +255,7 @@ func TestResearchInputsSubscribeGroupStream(t *testing.T) {
 	}
 	// a stream the plan already reads only gains the field
 	c.ResearchGroup = &ResearchGroup{Source: inputs[0].Source, Field: "zz_group"}
-	merged := c.ResearchInputs(plan)
+	merged := ResearchInputs(c, plan)
 	if len(merged) != base || !strings.Contains(strings.Join(merged[0].Fields, ","), "zz_group") {
 		t.Fatalf("merged %+v", merged)
 	}
