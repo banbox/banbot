@@ -54,6 +54,7 @@ type SimBroker struct {
 	SubBars   SubBarSource
 	advMu     sync.Mutex
 	advWins   map[advKey][]*orm.SeriesOHLCV // adverse sub-bars per entry bar; a nil value is a bar that fell back
+	advMiss   map[*ormo.InOutOrder]struct{} // orders whose entry price no stored sub-bar contains
 	advWindow atomic.Int64                  // entry bars whose window came from stored sub-bars
 	advFall   atomic.Int64                  // entry bars that fell back to the whole bar
 	// liqSlotMS and liqMarks hold the adverse prices of the instruments processed at the current bar time
@@ -685,7 +686,7 @@ func (o *SimBroker) followProtection(act *barActionItem, od *ormo.InOutOrder, ba
 	if start > 0 {
 		rate = start + (1-start)*rate
 	}
-	if adv, ok := o.adverseStopFill(od, sl, tpView, bar, tfSecs, act.fillBarRate, fill); ok {
+	if adv, ok := o.adverseStopFill(od, sl, tpView, bar, tfSecs, act.fillBarRate, 0, fill); ok {
 		fill, rate = adv, adv.Rate
 	}
 	if !(fill.HitSL || fill.HitTP) || !fill.Ready {
@@ -755,7 +756,7 @@ func (o *SimBroker) adverseArmTrailing(od *ormo.InOutOrder, bar *orm.SeriesOHLCV
 	}
 	if mode == adverseSub && o.fullBarAfterEntry {
 		// an order that entered in this bar: only the sub-bar of its entry is the pessimistic window
-		if win := o.adverseEntryWindow(bar, tfSecs, rate); win != bar {
+		if win := o.adverseEntryWindow(od, bar, tfSecs); win != bar {
 			if activePrice, ok = adverseTrailingActivation(od, win); !ok {
 				return
 			}
@@ -1184,6 +1185,7 @@ type triggerScan struct {
 	tfSecs                                       float64
 	tfMSecs                                      int64
 	curAfterRate, origProgressRate, curStartRate float64
+	rungMS                                       int64 // fill time of the last take-profit rung: the adverse scan starts there
 }
 
 // tryFillTriggers matches the protections of od on the part of bar after afterRate. bar is always the complete
@@ -1236,7 +1238,7 @@ func (o *SimBroker) triggerStep(od *ormo.InOutOrder, sc *triggerScan) (done bool
 		fill.Rate = sc.curStartRate + (1-sc.curStartRate)*fill.Rate
 		fill.TimeMS = profile.ProtectionTime(sc.origBar, sc.tfSecs, o.priceNow(), fill.Rate)
 	}
-	if adv, ok := o.adverseStopFill(od, sl, tpView, sc.origBar, sc.tfSecs, sc.origProgressRate, fill); ok {
+	if adv, ok := o.adverseStopFill(od, sl, tpView, sc.origBar, sc.tfSecs, sc.origProgressRate, sc.rungMS, fill); ok {
 		fill = adv
 	}
 	if fill.Ready && od.Enter != nil && od.Enter.UpdateAt > fill.TimeMS {
@@ -1324,6 +1326,7 @@ func (o *SimBroker) fillTakeProfitRung(od *ormo.InOutOrder, sc *triggerScan, fil
 	if err := o.exitProtected(part, sc, fill, exitTag); err != nil {
 		return true, err
 	}
+	sc.rungMS = fill.TimeMS
 	if o.LegacyIntrabarEnabled() {
 		sc.curAfterRate = fill.Rate
 	} else {

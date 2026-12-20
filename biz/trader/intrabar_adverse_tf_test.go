@@ -47,16 +47,24 @@ func abSubs(btc *orm.Instrument, special map[int]abBar) []*orm.SeriesOHLCV {
 // 5m reader returns.
 func abRun(t *testing.T, cfg config.Config, barTF string, barMS int64, c ibpCase, subs []*orm.SeriesOHLCV) *abRig {
 	t.Helper()
+	return abRunSrc(t, cfg, barTF, barMS, c, func(tf string) []*orm.SeriesOHLCV {
+		if tf == "5m" {
+			return subs
+		}
+		return nil
+	})
+}
+
+// abRunSrc is abRun with the stored bars per period.
+func abRunSrc(t *testing.T, cfg config.Config, barTF string, barMS int64, c ibpCase, src func(tf string) []*orm.SeriesOHLCV) *abRig {
+	t.Helper()
 	btc := ledgerInsForTest(101, "BTC/USDT:USDT", orm.KindPerp)
 	cfg.Leverage, cfg.BTNetCost = 2, 15
 	rig := newLedgerRigForTest(t, &cfg, btc)
 	out := &abRig{}
 	rig.mgr.SubBars = func(ins *orm.Instrument, tf string, startMS, endMS int64) ([]*orm.SeriesOHLCV, error) {
 		out.reads++
-		if tf != "5m" && tf != "1m" && tf != "15m" {
-			t.Fatalf("sub-bars read at %q", tf)
-		}
-		return subs, nil
+		return src(tf), nil
 	}
 	rig.at(dtfStart, btc, c.open)
 	od, err := rig.mgr.EnterOrder(btc, barTF, &strat.EnterReq{Tag: "e", StratName: "rig", Short: c.short, Stop: c.stop, Amount: 1, StopLoss: c.sl, TakeProfit: c.tp, CallbackPct: c.callback, ActivationPrice: c.activation})
@@ -130,19 +138,19 @@ func TestAdverseTFLaterSubBarsFollowRealOrder(t *testing.T) {
 	e := entrySub(t)
 	btc := ledgerInsForTest(101, "BTC/USDT:USDT", orm.KindPerp)
 	// take-profit bar first, stop-loss bar after: the take-profit fills
-	tpFirst := abSubs(btc, map[int]abBar{e - 3: {100, 110}, e: {103.5, 105}, e + 1: {100, 109}, e + 2: {94, 101}})
+	tpFirst := abSubs(btc, map[int]abBar{e: {103.5, 105}, e + 1: {100, 110}, e + 2: {94, 101}})
 	r := abRun(t, config.Config{}, "4h", dtf4h, abCase, tpFirst)
 	if r.od.Status != ormo.InOutStatusFullExit || r.exitPx < 107.9 {
 		t.Fatalf("tp first: exit=%v, want the take-profit", r.exitPx)
 	}
 	// stop-loss bar first
-	slFirst := abSubs(btc, map[int]abBar{e - 3: {100, 110}, e: {103.5, 105}, e + 1: {94, 101}, e + 2: {100, 109}})
+	slFirst := abSubs(btc, map[int]abBar{e: {103.5, 105}, e + 1: {94, 101}, e + 2: {100, 110}})
 	r = abRun(t, config.Config{}, "4h", dtf4h, abCase, slFirst)
 	if r.od.Status != ormo.InOutStatusFullExit || r.exitPx > 96.01 {
 		t.Fatalf("sl first: exit=%v, want the stop-loss", r.exitPx)
 	}
 	// nothing reached after the entry: the order stays open (both extremes formed before it)
-	none := abSubs(btc, map[int]abBar{e - 3: {94, 110}, e: {103.5, 105}})
+	none := abSubs(btc, map[int]abBar{e - 5: {105, 110}, e - 3: {94, 100}, e: {103.5, 105}})
 	r = abRun(t, config.Config{}, "4h", dtf4h, abCase, none)
 	if r.od.Status >= ormo.InOutStatusFullExit {
 		t.Fatalf("exit=%v status=%d, want the order still open", r.exitPx, r.od.Status)
@@ -229,5 +237,105 @@ func TestAdverseTFTrailingArmedInEntrySubBar(t *testing.T) {
 	w := abRun(t, config.Config{BTIntrabarAdverseTF: "bar"}, "4h", dtf4h, c, subs)
 	if want := 106 * 0.995; w.exitPx > want+0.01 || w.exitPx < want-0.5 {
 		t.Fatalf("A=bar: exit=%v, want the trailing stop near %v", w.exitPx, want)
+	}
+}
+
+// The entry window is found on the stored bars (the first whose range contains the entry price), not at the time
+// the synthetic path gives the entry: the real stop-loss may lie before that time.
+func TestAdverseTFWindowDoesNotDependOnSyntheticTime(t *testing.T) {
+	e := entrySub(t)
+	btc := ledgerInsForTest(101, "BTC/USDT:USDT", orm.KindPerp)
+	// an earlier bar already contains the entry price 104 and reaches the stop-loss 96; the bar at the synthetic
+	// entry time does not reach it
+	subs := abSubs(btc, map[int]abBar{e - 4: {94, 105}, e: {103.5, 105}, e + 2: {100, 110}})
+	r := abRun(t, config.Config{}, "4h", dtf4h, abCase, subs)
+	if r.od.Status != ormo.InOutStatusFullExit || r.exitPx > 96.01 {
+		t.Fatalf("exit=%v status=%d, want the stop-loss 96 of the first bar that contains the entry price", r.exitPx, r.od.Status)
+	}
+	// no stored bar contains the entry price: the whole bar, counted as a fallback
+	none := abSubs(btc, map[int]abBar{e - 3: {94, 100}, e: {105, 106}, e + 2: {105, 110}})
+	r = abRun(t, config.Config{}, "4h", dtf4h, abCase, none)
+	if r.exitPx > 96.01 || r.stats[1] != 1 {
+		t.Fatalf("exit=%v windows/fallbacks=%v, want the whole bar and one fallback", r.exitPx, r.stats)
+	}
+}
+
+// fineOf splits each 5m bar into five 1m bars whose aggregate is the 5m bar (open first, close last, the high in
+// the second minute and the low in the fourth).
+func fineOf(btc *orm.Instrument, subs []*orm.SeriesOHLCV, skip map[int64]bool) []*orm.SeriesOHLCV {
+	var out []*orm.SeriesOHLCV
+	for _, s := range subs {
+		for k := int64(0); k < 5; k++ {
+			tm := s.Time + k*60_000
+			if skip[tm] {
+				continue
+			}
+			o, h, l, c := s.Open, s.Open, s.Open, s.Open
+			switch k {
+			case 1:
+				h = s.High
+			case 3:
+				l = s.Low
+			case 4:
+				c = s.Close
+			}
+			out = append(out, &orm.SeriesOHLCV{Sid: btc.ID, Ins: btc, Time: tm, EndMS: tm + 60_000, TimeFrame: "1m", Open: o, High: max(o, h, c), Low: min(o, l, c), Close: c, Volume: 1, Closed: true})
+		}
+	}
+	return out
+}
+
+func TestAdverseTFRebuildsMissingBarsFrom1m(t *testing.T) {
+	e := entrySub(t)
+	btc := ledgerInsForTest(101, "BTC/USDT:USDT", orm.KindPerp)
+	for name, special := range map[string]map[int]abBar{
+		"tp":         {e - 3: {94, 100}, e: {103.5, 105}, e + 2: {100, 110}},
+		"sl":         {e - 3: {94, 100}, e: {95, 105}, e + 2: {100, 110}},
+		"tp then sl": {e: {103.5, 105}, e + 1: {100, 110}, e + 2: {94, 101}},
+	} {
+		subs := abSubs(btc, special)
+		direct := abRun(t, config.Config{}, "4h", dtf4h, abCase, subs)
+		// no 5m data at all: everything is rebuilt
+		rebuilt := abRunSrc(t, config.Config{}, "4h", dtf4h, abCase, func(tf string) []*orm.SeriesOHLCV {
+			if tf == "1m" {
+				return fineOf(btc, subs, nil)
+			}
+			return nil
+		})
+		// a hole in the 5m data: only that bar is rebuilt
+		var holey []*orm.SeriesOHLCV
+		for i, s := range subs {
+			if i != e && i != e+1 {
+				holey = append(holey, s)
+			}
+		}
+		patched := abRunSrc(t, config.Config{}, "4h", dtf4h, abCase, func(tf string) []*orm.SeriesOHLCV {
+			if tf == "1m" {
+				return fineOf(btc, subs, nil)
+			}
+			return holey
+		})
+		for what, got := range map[string]*abRig{"rebuilt": rebuilt, "patched": patched} {
+			if got.stats != [2]int{1, 0} || got.exitPx != direct.exitPx || got.od.ExitAt != direct.od.ExitAt || got.od.Status != direct.od.Status {
+				t.Fatalf("%s/%s: exit=%v at %d status=%d stats=%v, direct exit=%v at %d status=%d", name, what, got.exitPx, got.od.ExitAt, got.od.Status, got.stats, direct.exitPx, direct.od.ExitAt, direct.od.Status)
+			}
+		}
+	}
+}
+
+func TestAdverseTFIncompleteRebuildFallsBack(t *testing.T) {
+	e := entrySub(t)
+	btc := ledgerInsForTest(101, "BTC/USDT:USDT", orm.KindPerp)
+	subs := abSubs(btc, map[int]abBar{e - 3: {94, 100}, e: {103.5, 105}, e + 2: {100, 110}})
+	// one minute of the 5m bar holding the high is missing: the bucket is not rebuilt, the window falls back
+	skip := map[int64]bool{subs[e+2].Time + 60_000: true}
+	r := abRunSrc(t, config.Config{}, "4h", dtf4h, abCase, func(tf string) []*orm.SeriesOHLCV {
+		if tf == "1m" {
+			return fineOf(btc, subs, skip)
+		}
+		return nil
+	})
+	if r.stats != [2]int{0, 1} || r.exitPx > 96.01 {
+		t.Fatalf("exit=%v stats=%v, want the whole-bar fallback", r.exitPx, r.stats)
 	}
 }

@@ -15,9 +15,12 @@ import (
 // The adverse ruling of bt_intrabar_policy works at the resolution of bt_intrabar_adverse_tf (period A) for a
 // matching bar of period T:
 //
-//	T > A  the bar of period A that holds the entry is the pessimistic window: its whole range counts as after the
-//	       entry; the bars of period A after it follow their real order (stored bars of period A decide which of a
-//	       stop-loss and a take-profit comes first). Without stored bars the whole bar of T is the window.
+//	T > A  the pessimistic window is the first bar of period A inside the bar whose range really contains the entry
+//	       price (the synthetic entry time is not used to find it: the real stop-loss may lie before it): its whole
+//	       range counts as after the entry; the bars of period A after it follow their real order (stored bars of
+//	       period A decide which of a stop-loss and a take-profit comes first). Without usable stored bars, or when
+//	       none contains the entry price, the whole bar of T is the window. Missing bars of period A are rebuilt
+//	       from complete runs of 1m bars.
 //	T == A the whole bar (A = bar / 0: always the whole bar)
 //	T < A  no ruling: the ambiguity inside the bar is finer than the resolution (legacy order)
 
@@ -101,6 +104,19 @@ func (o *SimBroker) adverseSubBars(bar *orm.SeriesOHLCV, tfSecs float64) []*orm.
 	return subs
 }
 
+// noteNoEntryBar counts once per order that no stored sub-bar contains its entry price.
+func (o *SimBroker) noteNoEntryBar(od *ormo.InOutOrder) {
+	o.advMu.Lock()
+	defer o.advMu.Unlock()
+	if o.advMiss == nil || len(o.advMiss) > 1024 {
+		o.advMiss = make(map[*ormo.InOutOrder]struct{})
+	}
+	if _, ok := o.advMiss[od]; !ok {
+		o.advMiss[od] = struct{}{}
+		o.advFall.Add(1)
+	}
+}
+
 func (o *SimBroker) readAdverseSubBars(bar *orm.SeriesOHLCV, tfSecs float64) []*orm.SeriesOHLCV {
 	aSecs := o.RuntimeCfg.adverseSecs
 	if aSecs <= 0 || tfSecs <= aSecs || math.Mod(tfSecs, aSecs) != 0 {
@@ -110,11 +126,37 @@ func (o *SimBroker) readAdverseSubBars(bar *orm.SeriesOHLCV, tfSecs float64) []*
 	if end <= start {
 		end = bar.Time + int64(tfSecs*1000)
 	}
-	rows, err := o.fetchSubBars(bar, o.RuntimeCfg.adverseTF, start, end)
-	if err != nil || len(rows) == 0 {
+	aTF, aMS := o.RuntimeCfg.adverseTF, int64(aSecs*1000)
+	var subs []*orm.SeriesOHLCV
+	if rows, err := o.fetchSubBars(bar, aTF, start, end); err == nil {
+		subs = normalizeSubBars(rows, start, end, aTF, aMS)
+	}
+	// on a fixed-length grid every bar of period A must be there: a hole could hide the real stop-loss
+	want := 0
+	if sim.OHLCBarOpenMS(bar) == bar.Time && bar.EndMS-bar.Time == int64(tfSecs*1000) {
+		want = int((end - start) / aMS)
+	}
+	if len(subs) >= want && subsRebuildBar(subs, bar) {
+		return subs
+	}
+	// bars of period A are missing or incomplete: rebuild the missing ones from complete runs of 1m bars
+	const fineMS = int64(60 * 1000)
+	if aMS <= fineMS || aMS%fineMS != 0 {
 		return nil
 	}
-	aMS := int64(aSecs * 1000)
+	fine, err := o.fetchSubBars(bar, "1m", start, end)
+	if err != nil || len(fine) == 0 {
+		return nil
+	}
+	merged := mergeAggregatedSubBars(subs, fine, start, end, aTF, aMS, fineMS)
+	if len(merged) >= want && subsRebuildBar(merged, bar) {
+		return merged
+	}
+	return nil
+}
+
+// normalizeSubBars keeps the bars inside [start, end), completes EndMS/TimeFrame and sorts them by time.
+func normalizeSubBars(rows []*orm.SeriesOHLCV, start, end int64, tf string, aMS int64) []*orm.SeriesOHLCV {
 	subs := make([]*orm.SeriesOHLCV, 0, len(rows))
 	for _, r := range rows {
 		if r == nil || r.Time < start || r.Time >= end {
@@ -125,24 +167,75 @@ func (o *SimBroker) readAdverseSubBars(bar *orm.SeriesOHLCV, tfSecs float64) []*
 			if cp.EndMS <= cp.Time {
 				cp.EndMS = cp.Time + aMS
 			}
-			cp.TimeFrame = o.RuntimeCfg.adverseTF
+			cp.TimeFrame = tf
 			r = &cp
 		}
 		subs = append(subs, r)
 	}
-	if len(subs) == 0 {
-		return nil
-	}
 	sort.Slice(subs, func(i, j int) bool { return subs[i].Time < subs[j].Time })
+	return subs
+}
+
+// mergeAggregatedSubBars adds to subs (bars of period A) the bars of period A built from fine bars (1m) for the
+// buckets subs lacks. A bucket aligned to A is built only from a complete run of fine bars; an incomplete one is
+// left out.
+func mergeAggregatedSubBars(subs, fine []*orm.SeriesOHLCV, start, end int64, tf string, aMS, fineMS int64) []*orm.SeriesOHLCV {
+	have := make(map[int64]bool, len(subs))
+	for _, s := range subs {
+		have[s.Time] = true
+	}
+	need := int(aMS / fineMS)
+	buckets := make(map[int64][]*orm.SeriesOHLCV)
+	for _, f := range normalizeSubBars(fine, start, end, "1m", fineMS) {
+		k := f.Time - f.Time%aMS
+		if !have[k] {
+			buckets[k] = append(buckets[k], f)
+		}
+	}
+	out := append([]*orm.SeriesOHLCV(nil), subs...)
+	for k, fs := range buckets {
+		if len(fs) != need {
+			continue
+		}
+		complete := true
+		for i, f := range fs {
+			if f.Time != k+int64(i)*fineMS {
+				complete = false
+				break
+			}
+		}
+		if !complete {
+			continue
+		}
+		agg := *fs[0]
+		agg.Time, agg.EndMS, agg.TimeFrame = k, k+aMS, tf
+		agg.Close = fs[len(fs)-1].Close
+		agg.Volume, agg.Quote, agg.BuyVolume, agg.TradeNum = 0, 0, 0, 0
+		for _, f := range fs {
+			agg.High, agg.Low = max(agg.High, f.High), min(agg.Low, f.Low)
+			agg.Volume += f.Volume
+			agg.Quote += f.Quote
+			agg.BuyVolume += f.BuyVolume
+			agg.TradeNum += f.TradeNum
+		}
+		out = append(out, &agg)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Time < out[j].Time })
+	return out
+}
+
+// subsRebuildBar reports whether the sub-bars reproduce the extremes of the matching bar (within a tolerance for
+// rounding): adjusted prices, a partial read or another data source fail it.
+func subsRebuildBar(subs []*orm.SeriesOHLCV, bar *orm.SeriesOHLCV) bool {
+	if len(subs) == 0 {
+		return false
+	}
 	hi, lo := subs[0].High, subs[0].Low
 	for _, s := range subs[1:] {
 		hi, lo = max(hi, s.High), min(lo, s.Low)
 	}
 	tol := adverseSubBarTolerance * math.Max(math.Abs(bar.High), math.Abs(bar.Low))
-	if math.Abs(hi-bar.High) > tol || math.Abs(lo-bar.Low) > tol {
-		return nil
-	}
-	return subs
+	return math.Abs(hi-bar.High) <= tol && math.Abs(lo-bar.Low) <= tol
 }
 
 func (o *SimBroker) fetchSubBars(bar *orm.SeriesOHLCV, tf string, startMS, endMS int64) ([]*orm.SeriesOHLCV, error) {
@@ -183,21 +276,37 @@ func (o *SimBroker) fetchSubBars(bar *orm.SeriesOHLCV, tf string, startMS, endMS
 	return out, nil
 }
 
-// adverseEntryIndex is the index of the sub-bar that holds the entry at rate of the matching bar; len(subs) when
-// the entry is after the last sub-bar.
-func (o *SimBroker) adverseEntryIndex(subs []*orm.SeriesOHLCV, bar *orm.SeriesOHLCV, tfSecs, rate float64) (int, int64) {
-	entryMS := o.ohlcProfile().TimeAt(bar, tfSecs, rate)
-	for i, s := range subs {
-		if entryMS < s.EndMS {
-			return i, entryMS
-		}
+// entryPrice is the fill price of the entry of od.
+func entryPrice(od *ormo.InOutOrder) float64 {
+	if od.Enter != nil && od.Enter.Average > 0 {
+		return od.Enter.Average
 	}
-	return len(subs), entryMS
+	return od.InitPrice
 }
 
-// adverseEntryWindow is the bar whose whole range counts as after the entry at rate of the matching bar: the
-// sub-bar of the entry (T > A with stored bars), else bar itself.
-func (o *SimBroker) adverseEntryWindow(bar *orm.SeriesOHLCV, tfSecs, rate float64) *orm.SeriesOHLCV {
+// adverseEntryIndex is the index of the first sub-bar whose range contains the entry price (widened by the
+// slippage of the fill), at or after fromMS when that is set; -1 when none does. It reads only the stored bars: the
+// time the synthetic path gives the entry does not decide the window.
+func (o *SimBroker) adverseEntryIndex(subs []*orm.SeriesOHLCV, od *ormo.InOutOrder, fromMS int64) int {
+	px := entryPrice(od)
+	if px <= 0 {
+		return -1
+	}
+	slip := o.RuntimeCfg.SlippageBps / 1e4
+	for i, s := range subs {
+		if s.EndMS <= fromMS {
+			continue
+		}
+		if px >= s.Low*(1-slip) && px <= s.High*(1+slip) {
+			return i
+		}
+	}
+	return -1
+}
+
+// adverseEntryWindow is the bar whose whole range counts as after the entry of od: the first sub-bar that contains
+// the entry price (T > A with stored bars), else bar itself.
+func (o *SimBroker) adverseEntryWindow(od *ormo.InOutOrder, bar *orm.SeriesOHLCV, tfSecs float64) *orm.SeriesOHLCV {
 	if o.adverseModeOf(tfSecs) != adverseSub {
 		return bar
 	}
@@ -205,7 +314,7 @@ func (o *SimBroker) adverseEntryWindow(bar *orm.SeriesOHLCV, tfSecs, rate float6
 	if subs == nil {
 		return bar
 	}
-	if i, _ := o.adverseEntryIndex(subs, bar, tfSecs, rate); i < len(subs) {
+	if i := o.adverseEntryIndex(subs, od, 0); i >= 0 {
 		return subs[i]
 	}
 	return bar
@@ -223,7 +332,7 @@ func (o *SimBroker) adverseEntryWindow(bar *orm.SeriesOHLCV, tfSecs, rate float6
 // window period the result is the whole ruling and replaces base: the stop-loss over the whole sub-bar of the entry
 // (a take-profit only on what follows the entry inside it), then the later sub-bars in their real order. fill may
 // then have neither HitSL nor HitTP (nothing is reached after the entry). rate is the path position of the entry.
-func (o *SimBroker) adverseStopFill(od *ormo.InOutOrder, sl *ormo.TriggerState, tp *sim.OHLCProtection, bar *orm.SeriesOHLCV, tfSecs, rate float64, base sim.OHLCProtectionFill) (sim.OHLCProtectionFill, bool) {
+func (o *SimBroker) adverseStopFill(od *ormo.InOutOrder, sl *ormo.TriggerState, tp *sim.OHLCProtection, bar *orm.SeriesOHLCV, tfSecs, rate float64, fromMS int64, base sim.OHLCProtectionFill) (sim.OHLCProtectionFill, bool) {
 	var none sim.OHLCProtectionFill
 	if !o.fullBarAfterEntry || bar == nil {
 		return none, false
@@ -238,7 +347,10 @@ func (o *SimBroker) adverseStopFill(od *ormo.InOutOrder, sl *ormo.TriggerState, 
 			return none, false // the protections lie outside the bar: nothing to rule, nothing to read
 		}
 		if subs := o.adverseSubBars(bar, tfSecs); subs != nil {
-			return o.adverseSubFill(od, slv, tp, bar, tfSecs, rate, subs), true
+			if first := o.adverseEntryIndex(subs, od, fromMS); first >= 0 {
+				return o.adverseSubFill(od, slv, tp, bar, tfSecs, rate, first, subs), true
+			}
+			o.noteNoEntryBar(od) // no stored bar contains the entry price: the whole bar
 		}
 	}
 	if sl == nil || base.HitSL {
@@ -269,16 +381,16 @@ func protectionReachable(short bool, bar *orm.SeriesOHLCV, sl, tp *sim.OHLCProte
 // adverseSubFill matches the protections of an order that entered at rate of bar against the sub-bars of the
 // window period: the sub-bar that holds the entry first (pessimistic for the stop-loss), then the following
 // sub-bars as they are.
-func (o *SimBroker) adverseSubFill(od *ormo.InOutOrder, sl, tp *sim.OHLCProtection, bar *orm.SeriesOHLCV, tfSecs, rate float64, subs []*orm.SeriesOHLCV) sim.OHLCProtectionFill {
+func (o *SimBroker) adverseSubFill(od *ormo.InOutOrder, sl, tp *sim.OHLCProtection, bar *orm.SeriesOHLCV, tfSecs, rate float64, first int, subs []*orm.SeriesOHLCV) sim.OHLCProtectionFill {
 	profile := o.ohlcProfile()
 	aSecs := o.RuntimeCfg.adverseSecs
-	first, entryMS := o.adverseEntryIndex(subs, bar, tfSecs, rate)
+	entryMS := profile.TimeAt(bar, tfSecs, rate)
 	for i := first; i < len(subs); i++ {
 		sub := subs[i]
 		var fill sim.OHLCProtectionFill
 		if i == first {
 			rs := 0.0
-			if entryMS > sub.Time {
+			if entryMS > sub.Time && entryMS < sub.EndMS {
 				rs = profile.RateAt(sub, aSecs, entryMS)
 			}
 			cur := sub
