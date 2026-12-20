@@ -144,8 +144,11 @@ func TestICStatsEdgeCases(t *testing.T) {
 	if st := icStats(icSeries(c, 10), 10, false); st.TStat != nil || st.PValue != nil || st.Skewness != nil || st.PositiveShare != 1 {
 		t.Fatalf("%+v", st)
 	}
-	// lag clamped when the horizon spans more than the whole sample
-	if st := icStats(icSeries(x[:20], 10), 10000, false); st.Lag != 19 || !st.LagClamped {
+	// Too few non-overlapping windows: 20 decisions with lag 1 are 10 windows (tested), with lag 2 only 6 (not tested).
+	if st := icStats(icSeries(x[:20], 10), 20, false); st.Lag != 1 || st.PValue == nil {
+		t.Fatalf("%+v", st)
+	}
+	if st := icStats(icSeries(x[:20], 10), 30, false); st.Lag != 2 || !st.OverlapKnown || st.StdErr != nil || st.PValue != nil {
 		t.Fatalf("%+v", st)
 	}
 }

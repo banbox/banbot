@@ -64,7 +64,8 @@ type FactorReturnSummary struct {
 	// Sections is the number of decisions in which the column was regressed.
 	Sections int      `json:"sections"`
 	Mean     *float64 `json:"mean"`
-	// TStat and PValue test mean == 0 with a Bartlett HAC standard error (two-sided, normal reference).
+	// TStat and PValue test mean == 0 like ICStats (HAC standard error, two-sided Student t), null under the same
+	// conditions. They are not adjusted for multiple testing.
 	TStat  *float64 `json:"t_stat"`
 	PValue *float64 `json:"p_value"`
 	// IR is mean / standard deviation of the per-decision factor returns.
@@ -223,40 +224,6 @@ func factorReturnRegress(label string, factors []string, columns map[string]map[
 	return s, true
 }
 
-// factorReturnLag is ceil(horizon/spacing)-1 for the median spacing of the decision times (sorted), at least 0.
-func factorReturnLag(times []int64, horizon int64) int {
-	if horizon <= 0 || len(times) < 2 {
-		return 0
-	}
-	gaps := make([]int64, len(times)-1)
-	for i := range gaps {
-		gaps[i] = times[i+1] - times[i]
-	}
-	sort.Slice(gaps, func(i, j int) bool { return gaps[i] < gaps[j] })
-	d := gaps[len(gaps)/2]
-	if len(gaps)%2 == 0 {
-		d = (gaps[len(gaps)/2-1] + gaps[len(gaps)/2]) / 2
-	}
-	if d <= 0 {
-		return 0
-	}
-	return max(0, int((horizon+d-1)/d)-1)
-}
-
-// factorReturnTest is the HAC t statistic and two-sided normal p-value of mean zero.
-func factorReturnTest(values []float64, lag int) (t, p *float64) {
-	if len(values) < 2 {
-		return nil, nil
-	}
-	mean, se, err := HACMean(values, min(lag, len(values)-1))
-	if err != nil || se <= 0 || !stats.IsFinite(mean/se) {
-		return nil, nil
-	}
-	tv := mean / se
-	pv := math.Erfc(math.Abs(tv) / math.Sqrt2)
-	return &tv, &pv
-}
-
 func factorReturnPtr(v float64) *float64 {
 	if !stats.IsFinite(v) {
 		return nil
@@ -294,7 +261,8 @@ func buildFactorReturns(reports []Report, horizons map[string]int64) []FactorRet
 		for i, pt := range pts {
 			fa.DecisionTimes[i] = pt.time
 		}
-		fa.Lag = factorReturnLag(fa.DecisionTimes, fa.HorizonMS)
+		lag, overlapKnown := overlapLag(fa.DecisionTimes, fa.HorizonMS)
+		fa.Lag = lag
 		var inst, r2, adj, icpt running
 		seen := map[string]bool{}
 		for i, pt := range pts {
@@ -344,7 +312,9 @@ func buildFactorReturns(reports []Report, horizons map[string]int64) []FactorRet
 				fs.PositiveShare = &share
 			}
 			fs.IR = numPtr(run.ir())
-			fs.TStat, fs.PValue = factorReturnTest(series, fa.Lag)
+			if t, ok := hacTTest(series, lag); ok && overlapKnown {
+				fs.TStat, fs.PValue = &t.t, &t.p
+			}
 			fa.Factors = append(fa.Factors, fs)
 		}
 		out = append(out, fa)

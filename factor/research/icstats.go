@@ -25,10 +25,10 @@ type ICStats struct {
 	// the one of a decision. Spacing is the median gap between valid decision times. A horizon not longer than the
 	// spacing gives 0 (labels start after the decision, so equal values do not overlap). 0 when OverlapKnown is false.
 	Lag int `json:"lag"`
-	// LagClamped is true when the lag was cut to Samples-1 because the sample is shorter than the overlap.
-	LagClamped bool `json:"lag_clamped"`
-	// StdErr is the HAC standard error of the mean (population variance, Bartlett weights); null when the overlap is
-	// unknown or the variance is zero.
+	// StdErr is the HAC standard error of the mean (population variance, Bartlett weights). It is null, with TStat
+	// and PValue, when the overlap is unknown, the variance is zero, or the series spans fewer than minICSamples
+	// non-overlapping label windows (Samples/(Lag+1)): with so few the estimate is biased low and would report
+	// significance that is not there.
 	StdErr *float64 `json:"std_err"`
 	// TStat is Mean/StdErr; PValue the two-sided Student-t p-value with EffectiveSamples-1 degrees of freedom
 	// (at least 1). Student-t rather than normal because the effective sample can be small.
@@ -73,15 +73,12 @@ func icStats(series []SectionResult, horizonMS int64, rank bool) *ICStats {
 	}
 	sort.SliceStable(pts, func(i, j int) bool { return pts[i].t < pts[j].t })
 	values := make([]float64, n)
-	gaps := make([]int64, 0, n-1)
+	times := make([]int64, n)
 	positive := 0
 	for i, p := range pts {
-		values[i] = p.v
+		values[i], times[i] = p.v, p.t
 		if p.v > 0 {
 			positive++
-		}
-		if i > 0 && p.t > pts[i-1].t {
-			gaps = append(gaps, p.t-pts[i-1].t)
 		}
 	}
 	out := &ICStats{Samples: n, PositiveShare: float64(positive) / float64(n)}
@@ -110,35 +107,42 @@ func icStats(series []SectionResult, horizonMS int64, rank bool) *ICStats {
 			out.Skewness, out.ExcessKurtosis = &sk, &ku
 		}
 	}
-	if horizonMS <= 0 || len(gaps) == 0 {
+	if out.Lag, out.OverlapKnown = overlapLag(times, horizonMS); !out.OverlapKnown || popVar == 0 {
 		return out
 	}
-	sort.Slice(gaps, func(i, j int) bool { return gaps[i] < gaps[j] })
-	spacing := gaps[len(gaps)/2]
-	if len(gaps)%2 == 0 {
-		spacing = (gaps[len(gaps)/2-1] + gaps[len(gaps)/2]) / 2
-	}
-	if spacing <= 0 {
-		spacing = 1
-	}
-	out.OverlapKnown = true
-	out.Lag = int((horizonMS+spacing-1)/spacing) - 1
-	if out.Lag > n-1 {
-		out.Lag, out.LagClamped = n-1, true
-	}
-	_, se, err := HACMean(values, out.Lag)
-	if popVar == 0 || err != nil || !(se > 0) || !finite(se) {
-		return out
-	}
-	out.StdErr = &se
-	t := mean / se
-	nEff := math.Min(float64(n), popVar/(se*se))
-	out.EffectiveSamples = &nEff
-	if finite(t) && finite(nEff) {
-		p := twoSidedTP(t, math.Max(nEff-1, 1))
-		out.TStat, out.PValue = &t, &p
+	if t, ok := hacTTest(values, out.Lag); ok {
+		out.StdErr, out.TStat, out.PValue, out.EffectiveSamples = &t.se, &t.t, &t.p, &t.effective
 	}
 	return out
+}
+
+// overlapLag is the HAC lag ceil(horizon/spacing)-1 for the median spacing of the ascending decision times; false when
+// the horizon or the spacing is unknown.
+func overlapLag(times []int64, horizonMS int64) (int, bool) {
+	spacing := medianSpacing(times)
+	if horizonMS <= 0 || spacing == nil || *spacing <= 0 {
+		return 0, false
+	}
+	return int((horizonMS+*spacing-1) / *spacing) - 1, true
+}
+
+type hacTest struct{ se, t, p, effective float64 }
+
+// hacTTest tests mean == 0 with the HAC standard error and Student's t with effective-1 degrees of freedom. It is not
+// ok with fewer than minICSamples non-overlapping windows or without variance.
+func hacTTest(values []float64, lag int) (hacTest, bool) {
+	n := len(values)
+	if n/(lag+1) < minICSamples {
+		return hacTest{}, false
+	}
+	mean, se, err := HACMean(values, lag)
+	_, naive, naiveErr := HACMean(values, 0)
+	if err != nil || naiveErr != nil || se <= 0 || naive <= 1e-12*math.Abs(mean) || !finite(mean/se) {
+		return hacTest{}, false
+	}
+	out := hacTest{se: se, t: mean / se, effective: float64(n) * min(1, naive*naive/(se*se))}
+	out.p = twoSidedTP(out.t, max(out.effective-1, 1))
+	return out, true
 }
 
 func finite(x float64) bool { return !math.IsNaN(x) && !math.IsInf(x, 0) }
@@ -151,8 +155,7 @@ func twoSidedTP(t, df float64) float64 {
 
 // adjustICStats fills the multiple-testing adjusted p-values over every tested column and label of the strategy.
 // The composite "score" column is counted like any other: it is a different hypothesis (the combination), and
-// counting it keeps the adjustment conservative; Benjamini-Hochberg stays valid under the positive dependence
-// between a score and its factors.
+// Benjamini-Hochberg stays valid under the positive dependence between a score and its factors.
 func adjustICStats(out *StrategyAnalysis) {
 	for _, rank := range []bool{false, true} {
 		var family []*ICStats

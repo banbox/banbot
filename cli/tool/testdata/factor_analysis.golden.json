@@ -118,7 +118,44 @@
       },
       "decisions": 3,
       "evaluations": 3,
-      "factor_returns": [],
+      "factor_returns": [
+        {
+          "decision_times": [
+            100,
+            200,
+            300
+          ],
+          "factors": [
+            {
+              "factor": "momentum",
+              "ir": null,
+              "mean": 0.030276504,
+              "p_value": null,
+              "positive_share": 1,
+              "returns": [
+                0.030276504,
+                0.030276504,
+                0.030276504
+              ],
+              "sections": 3,
+              "t_stat": null
+            }
+          ],
+          "hac_lag": 0,
+          "horizon_ms": 10,
+          "label": "r10",
+          "mean_adj_r2": 1,
+          "mean_instruments": 10,
+          "mean_intercept": 0.055,
+          "mean_r2": 1,
+          "r2": [
+            1,
+            1,
+            1
+          ],
+          "sections": 3
+        }
+      ],
       "portfolio": [],
       "redundancy": null,
       "strategy_id": "s1"
@@ -238,7 +275,44 @@
       },
       "decisions": 3,
       "evaluations": 3,
-      "factor_returns": [],
+      "factor_returns": [
+        {
+          "decision_times": [
+            100,
+            200,
+            300
+          ],
+          "factors": [
+            {
+              "factor": "momentum",
+              "ir": 0.288675135,
+              "mean": 0.010092168,
+              "p_value": null,
+              "positive_share": 0.666666667,
+              "returns": [
+                0.030276504,
+                0.030276504,
+                -0.030276504
+              ],
+              "sections": 3,
+              "t_stat": null
+            }
+          ],
+          "hac_lag": 0,
+          "horizon_ms": 10,
+          "label": "r10",
+          "mean_adj_r2": 1,
+          "mean_instruments": 10,
+          "mean_intercept": 0.055,
+          "mean_r2": 1,
+          "r2": [
+            1,
+            1,
+            1
+          ],
+          "sections": 3
+        }
+      ],
       "portfolio": [],
       "redundancy": null,
       "strategy_id": "s2"

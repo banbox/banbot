@@ -147,20 +147,32 @@ func TestFactorReturnsSampleRules(t *testing.T) {
 	}
 }
 
-func TestFactorReturnLagAndHAC(t *testing.T) {
+func TestOverlapLagAndHACTTest(t *testing.T) {
 	times := []int64{0, 10, 20, 30, 40}
-	for horizon, want := range map[int64]int{0: 0, 10: 0, 11: 1, 30: 2, 35: 3} {
-		if got := factorReturnLag(times, horizon); got != want {
+	for horizon, want := range map[int64]int{10: 0, 11: 1, 30: 2, 35: 3} {
+		if got, ok := overlapLag(times, horizon); got != want || !ok {
 			t.Fatalf("horizon %d lag %d want %d", horizon, got, want)
 		}
 	}
-	// {1,2,3}: mean 2, population variance 2/3, se = sqrt(2/3/3), t = 2/se = 3*sqrt(2), p = erfc(3).
-	tv, pv := factorReturnTest([]float64{1, 2, 3}, 0)
-	if tv == nil || math.Abs(*tv-3*math.Sqrt2) > 1e-12 || math.Abs(*pv-2.209049699858544e-05) > 1e-15 {
-		t.Fatalf("%v %v", tv, pv)
+	if _, ok := overlapLag(times, 0); ok {
+		t.Fatal("unknown horizon has no known overlap")
 	}
-	if tv, _ := factorReturnTest([]float64{1}, 0); tv != nil {
-		t.Fatal("single value tested")
+	// Five pairs of 1,3: mean 2, population variance 1, se = sqrt(1/10), t = 2*sqrt(10), all 10 samples effective.
+	values := []float64{1, 3, 1, 3, 1, 3, 1, 3, 1, 3}
+	got, ok := hacTTest(values, 0)
+	if !ok || math.Abs(got.t-2*math.Sqrt(10)) > 1e-12 || math.Abs(got.effective-10) > 1e-9 || got.p <= 0 || got.p > 1e-3 {
+		t.Fatalf("%+v %v", got, ok)
+	}
+	if _, ok := hacTTest(values, 1); ok {
+		t.Fatal("five independent windows tested")
+	}
+	// The analysis reports the same test.
+	var reports []Report
+	for i, v := range values {
+		reports = append(reports, Report{DecisionTime: int64(10 * (i + 1)), FactorReturns: []FactorReturnSection{{Label: "l", Coefs: map[string]fcore.Numeric{"a": number(v)}}}})
+	}
+	if f := buildFactorReturns(reports, map[string]int64{"l": 10})[0].Factors[0]; f.TStat == nil || *f.TStat != got.t || *f.PValue != got.p {
+		t.Fatalf("%+v", f)
 	}
 }
 
@@ -182,8 +194,8 @@ func TestBuildFactorReturns(t *testing.T) {
 		t.Fatalf("%+v", l)
 	}
 	a := l.Factors[0]
-	// Series 1,2,3 with lag 1: gamma0 = 2/3, gamma1 = ((2-2)(1-2)... = (0*-1+1*0)/3) = 0, so se = sqrt(2/9) as lag 0.
-	if a.Factor != "a" || a.Sections != 3 || *a.Mean != 2 || *a.IR != 2 || *a.PositiveShare != 1 || math.Abs(*a.TStat-3*math.Sqrt2) > 1e-12 {
+	// Three decisions are too few to test.
+	if a.Factor != "a" || a.Sections != 3 || *a.Mean != 2 || *a.IR != 2 || *a.PositiveShare != 1 || a.TStat != nil {
 		t.Fatalf("%+v", a)
 	}
 	b := l.Factors[1]
